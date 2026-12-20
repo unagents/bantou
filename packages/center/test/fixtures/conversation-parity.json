@@ -1136,6 +1136,133 @@
   }
  },
  "improved": {
+  "B1 2 回落ちる": {
+   "why": "起こし直せずに終わる時も、途中の道具の枠と turn を閉じる",
+   "expect": {
+    "procs": 2,
+    "state": "failed",
+    "restarts": 1,
+    "inputLocked": false,
+    "locked": false,
+    "states": [
+     "starting>ready",
+     "ready>busy",
+     "busy>starting",
+     "starting>ready",
+     "ready>busy",
+     "busy>failed"
+    ],
+    "calls": [
+     "id:sess-1",
+     "restart:1"
+    ],
+    "events": [
+     "user_message text=one queued=false",
+     "status state=running",
+     "tool_call toolUseId=t-one",
+     "tool_result toolUseId=t-one outcome=interrupted",
+     "turn_end result=interrupted reason=restart",
+     "divider reason=restart",
+     "user_message text=two queued=false",
+     "status state=running",
+     "tool_call toolUseId=t-two",
+     "notice level=error code=process_exited text=claude の process が止まりました",
+     "tool_result toolUseId=t-two outcome=interrupted",
+     "turn_end result=interrupted reason=restart"
+    ]
+   }
+  },
+  "B2 起こし直しの子が initialize の前に落ちる": {
+   "why": "1 つの失敗に知らせは 1 件。理由を添える",
+   "expect": {
+    "procs": 2,
+    "state": "failed",
+    "restarts": 1,
+    "inputLocked": false,
+    "locked": false,
+    "states": [
+     "starting>ready",
+     "ready>busy",
+     "busy>starting",
+     "starting>failed"
+    ],
+    "calls": [
+     "id:sess-1",
+     "restart:1"
+    ],
+    "events": [
+     "user_message text=one queued=false",
+     "status state=running",
+     "tool_call toolUseId=t-one",
+     "tool_result toolUseId=t-one outcome=interrupted",
+     "turn_end result=interrupted reason=restart",
+     "divider reason=restart",
+     "notice level=error code=restart_failed text=claude の起こし直しに失敗しました（claude が終わった (code=3 signal=null)）"
+    ]
+   }
+  },
+  "B3 最初の起動で落ちる": {
+   "why": "1 つの失敗に知らせは 1 件。理由を添える",
+   "expect": {
+    "ok": false,
+    "reason": "initialize",
+    "procs": 1,
+    "state": "failed",
+    "restarts": 0,
+    "inputLocked": false,
+    "locked": false,
+    "states": [
+     "starting>failed"
+    ],
+    "calls": [
+     "first:false"
+    ],
+    "events": [
+     "notice level=error code=initialize_failed text=claude の起動に失敗しました（claude が終わった (code=3 signal=null)）"
+    ]
+   }
+  },
+  "B4 resume の起動で毎回落ちる": {
+   "why": "起動の失敗は起こし直さない（前も必ず捨てていた）ので、再起動の区切りを出さない。知らせは 1 件で理由つき",
+   "expect": {
+    "ok": false,
+    "reason": "initialize",
+    "state": "failed",
+    "restarts": 0,
+    "inputLocked": false,
+    "locked": false,
+    "states": [
+     "starting>failed"
+    ],
+    "calls": [
+     "first:false"
+    ],
+    "events": [
+     "notice level=error code=initialize_failed text=claude の起動に失敗しました（claude が終わった (code=3 signal=null)）"
+    ]
+   }
+  },
+  "B5 resume の起動が 1 回目だけ落ちる": {
+   "why": "起動の失敗は起こし直さない（前も必ず捨てていた）ので、再起動の区切りを出さない。知らせは 1 件で理由つき",
+   "expect": {
+    "ok": false,
+    "reason": "initialize",
+    "left": 0,
+    "state": "failed",
+    "restarts": 0,
+    "inputLocked": false,
+    "locked": false,
+    "states": [
+     "starting>failed"
+    ],
+    "calls": [
+     "first:false"
+    ],
+    "events": [
+     "notice level=error code=initialize_failed text=claude の起動に失敗しました（claude が終わった (code=3 signal=null)）"
+    ]
+   }
+  },
   "D5 道具の行と問いが同じ塊で来てすぐ落ちる": {
    "why": "見せる前に取り消された問いは、画面に出さない（札と取り消しが一瞬だけ並ばない）",
    "expect": {
@@ -1161,6 +1288,183 @@
      "tool_result toolUseId=t1 outcome=interrupted",
      "turn_end result=interrupted reason=restart",
      "divider reason=restart"
+    ]
+   }
+  },
+  "G2 Codex 2 回落ちる": {
+   "why": "途切れた turn に中断の印を付ける（前は作業中のまま残った）",
+   "expect": {
+    "procs": 2,
+    "state": "failed",
+    "restarts": 1,
+    "inputLocked": false,
+    "locked": false,
+    "states": [
+     "starting>ready",
+     "ready>busy",
+     "busy>starting",
+     "starting>ready",
+     "ready>busy",
+     "busy>failed"
+    ],
+    "calls": [
+     "id:th-1",
+     "restart:1"
+    ],
+    "events": [
+     "user_message text=one queued=false",
+     "status state=running",
+     "turn_end result=interrupted",
+     "divider reason=restart",
+     "user_message text=two queued=false",
+     "status state=running",
+     "notice level=error code=process_exited text=codex の process が止まりました",
+     "turn_end result=interrupted"
+    ]
+   }
+  },
+  "G3 Codex 中断した次の turn で落ちる": {
+   "why": "途切れた turn に中断の印を付ける（前は作業中のまま残った）",
+   "expect": {
+    "procs": 2,
+    "state": "ready",
+    "restarts": 1,
+    "inputLocked": false,
+    "locked": true,
+    "states": [
+     "starting>ready",
+     "ready>busy",
+     "busy>ready",
+     "ready>busy",
+     "busy>starting",
+     "starting>ready"
+    ],
+    "calls": [
+     "id:th-1",
+     "restart:1"
+    ],
+    "events": [
+     "user_message text=one queued=false",
+     "status state=running",
+     "turn_end result=interrupted",
+     "user_message text=two queued=false",
+     "status state=running",
+     "turn_end result=interrupted",
+     "divider reason=restart"
+    ]
+   }
+  },
+  "G8 Codex の起動の失敗": {
+   "why": "知らせに理由を添える",
+   "expect": {
+    "ok": false,
+    "reason": "initialize",
+    "state": "failed",
+    "restarts": 0,
+    "inputLocked": false,
+    "locked": false,
+    "states": [
+     "starting>failed"
+    ],
+    "calls": [],
+    "events": [
+     "notice level=error code=initialize_failed text=codex の起動に失敗しました（bad config）"
+    ]
+   }
+  },
+  "N claude 起動の失敗": {
+   "why": "知らせに理由を添える",
+   "expect": {
+    "state": "failed",
+    "locked": false,
+    "notices": [
+     "notice level=error code=initialize_failed text=claude の起動に失敗しました（claude の準備に失敗した: bad config）"
+    ]
+   }
+  },
+  "N claude 起動の失敗の間に止める": {
+   "why": "知らせに理由を添える。止めた後の状態は stopped",
+   "expect": {
+    "state": "stopped",
+    "locked": false,
+    "notices": [
+     "notice level=error code=initialize_failed text=claude の起動に失敗しました（claude の準備に失敗した: bad config）"
+    ]
+   }
+  },
+  "N claude 起こし直しの失敗": {
+   "why": "知らせに理由を添える",
+   "expect": {
+    "state": "failed",
+    "locked": false,
+    "notices": [
+     "notice level=error code=restart_failed text=claude の起こし直しに失敗しました（claude の準備に失敗した: bad config）"
+    ]
+   }
+  },
+  "N claude 起こし直しの失敗の間に止める": {
+   "why": "知らせに理由を添える。止めた後の状態は stopped",
+   "expect": {
+    "state": "stopped",
+    "locked": false,
+    "notices": [
+     "notice level=error code=restart_failed text=claude の起こし直しに失敗しました（claude の準備に失敗した: bad config）"
+    ]
+   }
+  },
+  "N codex 起動の失敗": {
+   "why": "知らせに理由を添える",
+   "expect": {
+    "state": "failed",
+    "locked": false,
+    "notices": [
+     "notice level=error code=initialize_failed text=codex の起動に失敗しました（bad config）"
+    ]
+   }
+  },
+  "N codex 起動の失敗の間に止める": {
+   "why": "知らせに理由を添える。止めた後の状態は stopped",
+   "expect": {
+    "state": "stopped",
+    "locked": false,
+    "notices": [
+     "notice level=error code=initialize_failed text=codex の起動に失敗しました（bad config）"
+    ]
+   }
+  },
+  "N codex 起こし直しの失敗": {
+   "why": "知らせに理由を添える",
+   "expect": {
+    "state": "failed",
+    "locked": false,
+    "notices": [
+     "notice level=error code=restart_failed text=codex の起こし直しに失敗しました（bad config）"
+    ]
+   }
+  },
+  "N codex 起こし直しの失敗の間に止める": {
+   "why": "知らせに理由を添える。止めた後の状態は stopped",
+   "expect": {
+    "state": "stopped",
+    "locked": false,
+    "notices": [
+     "notice level=error code=restart_failed text=codex の起こし直しに失敗しました（bad config）"
+    ]
+   }
+  },
+  "N 一時チャットが途中で落ちる": {
+   "why": "途中の道具の枠と turn を閉じる。状態は止まった（failed）と分かる",
+   "expect": {
+    "ok": true,
+    "state": "failed",
+    "procs": 1,
+    "events": [
+     "user_message text=one queued=false",
+     "status state=running",
+     "tool_call toolUseId=t-one",
+     "notice level=error code=process_exited text=claude の process が止まりました",
+     "tool_result toolUseId=t-one outcome=interrupted",
+     "turn_end result=interrupted reason=restart"
     ]
    }
   }

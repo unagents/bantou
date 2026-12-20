@@ -102,6 +102,8 @@ export function approvalBridge(broker: AskBroker | undefined, reasonOf?: () => s
   };
 }
 
+/** plugin が、run の失敗の理由を自分で知らせる notice の code。出ていれば、同じ失敗を重ねて知らせない（1 つの失敗に 1 件） */
+const FAILURE_NOTICES: ReadonlySet<string> = new Set(["spawn_failed", "initialize_failed", "process_exited", "restart_failed"]);
 const STATE_OF: Record<string, SupervisorState> = { starting: "starting", idle: "ready", running: "busy", waiting_ask: "busy", stopped: "stopped", error: "failed" };
 const DEFAULT_START_TIMEOUT_MS = 30_000;
 const DEFAULT_CLOSE_TIMEOUT_MS = DEFAULT_CLOSE_GRACE_MS + 1_000;
@@ -162,6 +164,14 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
     o.budget.setState(o.session, "stopped");
     setState(next);
   };
+  let failureTold = false;
+  /** 失敗の知らせ。plugin が既に理由を知らせていれば足さない */
+  const tellFailure = (code: string, text: string, level: "error" | "warn" = "error") => {
+    if (failureTold) return;
+    failureTold = true;
+    stamp({ kind: "notice", level, code, text });
+  };
+  const because = (text: string, why: string | undefined) => (why ? `${text}（${why}）` : text);
   const resolveReady = (r: SupervisorStartResult) => { const w = readyWaiter; readyWaiter = null; w?.(r); };
   /**
    * この run で始まり、終わりの知らせの来ていない道具と task。閉じるのは plugin の責任だが、close が上限で切れた・plugin が落ちた時に
@@ -207,9 +217,7 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
         const err = e.result.error;
         if (stopping) {
           // 止められる前に失敗が決まっていた（decidedBeforeStop）: 失敗の理由を画面の event に 1 回だけ残す。利用者が止めた普通の時（印なし）は変えない
-          if (e.decidedBeforeStop === true && e.result.outcome === "error") {
-            stamp({ kind: "notice", level: "error", code: err?.code ?? "process_exited", text: err?.message || "agent の process が止まりました" });
-          }
+          if (e.decidedBeforeStop === true && e.result.outcome === "error") tellFailure(err?.code ?? "process_exited", err?.message || "agent の process が止まりました");
           finishStopped();
           resolveReady({ ok: false, reason: "state" });
           return;
@@ -219,11 +227,10 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
         const failed = e.result.outcome === "error";
         interruptOpenTurn();
         // 起動の途中なら、失敗の notice は start が 1 件だけ出す
-        if (!starting) stamp(failed
-          ? { kind: "notice", level: "error", code: err?.code ?? "process_exited", text: "agent の process が止まりました" }
-          : { kind: "notice", level: "warn", code: "process_exited", text: "agent が終了しました" });
+        if (!starting && failed) tellFailure(err?.code ?? "process_exited", because("agent の process が止まりました", err?.message));
+        else if (!starting) tellFailure("process_exited", "agent が終了しました", "warn");
         finishRun(failed ? "failed" : "stopped");
-        resolveReady(failed ? { ok: false, reason: err?.code === "executable_missing" ? "spawn" : "initialize", message: err?.message } : { ok: false, reason: "state" });
+        resolveReady(failed ? { ok: false, reason: err?.code === "executable_missing" || err?.code === "permission_denied" ? "spawn" : "initialize", message: err?.message, ...(err ? { code: err.code } : {}) } : { ok: false, reason: "state" });
         return;
       }
       case "divider":
@@ -255,6 +262,7 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
         return;
       }
       default:
+        if (e.kind === "notice" && e.level === "error" && FAILURE_NOTICES.has(e.code)) failureTold = true;
         track(e);
         stamp(e);
     }
@@ -272,7 +280,7 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
     if (!isDead()) {
       const starting = readyWaiter !== null;
       interruptOpenTurn();
-      if (!starting) stamp({ kind: "notice", level: "error", code: "process_exited", text: "agent の process が止まりました" });
+      if (!starting) tellFailure("process_exited", "agent の process が止まりました");
       finishRun("failed");
       resolveReady({ ok: false, reason: "initialize" });
     }
@@ -399,19 +407,20 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
           runAbort.signal,
         );
       } catch (err) {
-        stamp({ kind: "notice", level: "error", code: "spawn_failed", text: "agent の起動に失敗しました" });
+        const message = err instanceof Error ? err.message : String(err);
+        tellFailure("spawn_failed", because("agent の起動に失敗しました", message));
         finishRun("failed");
-        return { ok: false, reason: "spawn", message: err instanceof Error ? err.message : String(err) };
+        return { ok: false, reason: "spawn", message };
       }
       const h = handle;
       pumped = pump(h);
       let timer: ReturnType<typeof setTimeout> | undefined;
-      const timeout = new Promise<SupervisorStartResult>((r) => { timer = setTimeout(() => r({ ok: false, reason: "initialize", message: "start timed out" }), o.startTimeoutMs ?? DEFAULT_START_TIMEOUT_MS); });
+      const timeout = new Promise<SupervisorStartResult>((r) => { timer = setTimeout(() => r({ ok: false, reason: "initialize", message: "start timed out", code: "timed_out" }), o.startTimeoutMs ?? DEFAULT_START_TIMEOUT_MS); });
       const r = await Promise.race([ready, timeout]);
       clearTimeout(timer);
       if (!r.ok && state !== "stopped" && !stopping) {
         // 起動の失敗の notice は 1 件
-        stamp({ kind: "notice", level: "error", code: "initialize_failed", text: "agent の起動に失敗しました" });
+        tellFailure("initialize_failed", because("agent の起動に失敗しました", r.message));
         if (state !== "failed") { readyWaiter = null; void h.close().catch(() => undefined); finishRun("failed"); }
       }
       if (!r.ok) { settleFirst(false); return r; }

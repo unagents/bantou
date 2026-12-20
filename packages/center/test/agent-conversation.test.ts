@@ -822,21 +822,39 @@ test("AP8-5 最初の発言の send 自体が返らなくても、上限で渡�
   await s.stop();
 });
 
-// 失敗が決まった後に利用者が止めた時（decidedBeforeStop 付きの error）: 画面の event に失敗の理由が 1 回だけ出る。
-// Claude・Codex・一時チャットは、どれもこの共通の管理（createAgentConversation）に plugin の終端を渡すので、同じ道で確かめる。
-for (const who of ["Claude", "Codex", "一時チャット"]) {
-  test(`${who}: 失敗が決まった後に止めた時、失敗の理由が notice で 1 回だけ出る（印あり）`, async () => {
-    const t = setup({ closeWithError: { decided: true } });
+// 1 つの失敗の notice は 1 件。本物の Claude・Codex・一時チャットの plugin での数と文は conversation-parity.test.ts の「N」の場面で見る
+test("失敗が決まった後に止めた時（印あり）: plugin が知らせていなければ、失敗の理由を notice で 1 回だけ出す", async () => {
+  const t = setup({ closeWithError: { decided: true } });
+  const s = t.mk();
+  await s.start();
+  await s.stop();
+  const notices = t.events().filter((e) => e.kind === "notice");
+  assert.equal(notices.length, 1, JSON.stringify(notices));
+  assert.equal((notices[0] as { code: string; text: string }).code, "crashed");
+  assert.match((notices[0] as { text: string }).text, /boom-decided/);
+  assert.equal(s.state, "stopped");
+});
+
+test("plugin が失敗の理由を知らせていれば、止めた時も止めない時も同じ失敗を重ねて知らせない。別の error の notice は数えない", async () => {
+  for (const stop of [true, false]) {
+    const t = setup(stop ? { closeWithError: { decided: true } } : {});
     const s = t.mk();
     await s.start();
-    await s.stop();
-    const notices = t.events().filter((e) => e.kind === "notice");
-    assert.equal(notices.length, 1, JSON.stringify(notices));
-    assert.equal((notices[0] as { code: string; text: string }).code, "crashed");
-    assert.match((notices[0] as { text: string }).text, /boom-decided/);
-    assert.equal(s.state, "stopped");
-  });
-}
+    t.f.emit({ kind: "notice", level: "error", code: "turn_start_failed", text: "発言の失敗" });
+    t.f.emit({ kind: "notice", level: "error", code: "restart_failed", text: "起こし直しの失敗（理由）" });
+    if (stop) await s.stop();
+    else { t.f.emit({ kind: "run_end", result: { outcome: "error", error: { code: "crashed", message: "again" } } }); await until(() => s.state === "failed"); }
+    assert.deepEqual(t.events().flatMap((e) => (e.kind === "notice" ? [e.text] : [])), ["発言の失敗", "起こし直しの失敗（理由）"]);
+  }
+  // 失敗を知らせていない plugin の、ほかの error の notice では黙らない
+  const t = setup();
+  const s = t.mk();
+  await s.start();
+  t.f.emit({ kind: "notice", level: "error", code: "turn_start_failed", text: "発言の失敗" });
+  t.f.emit({ kind: "run_end", result: { outcome: "error", error: { code: "crashed", message: "理由" } } });
+  await until(() => s.state === "failed");
+  assert.deepEqual(t.events().flatMap((e) => (e.kind === "notice" ? [e.text] : [])), ["発言の失敗", "agent の process が止まりました（理由）"]);
+});
 
 test("利用者が止めた普通の時（印なし）は、失敗の notice を足さない（error の終端でも、表示は今のまま）", async () => {
   const t = setup({ closeWithError: { decided: false } });

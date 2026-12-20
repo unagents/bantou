@@ -13,11 +13,6 @@ type Fixture = { capturedFrom: string; develop: Record<string, unknown>; improve
 const fixture = JSON.parse(readFileSync(fileURLToPath(new URL("./fixtures/conversation-parity.json", import.meta.url)), "utf8")) as Fixture;
 /** まだ直していない場面（直す commit で外す） */
 const LATER = new Set<string>([
-  "B1 2 回落ちる",
-  "B2 起こし直しの子が initialize の前に落ちる",
-  "B3 最初の起動で落ちる",
-  "B4 resume の起動で毎回落ちる",
-  "B5 resume の起動が 1 回目だけ落ちる",
   "C2 同じ tick で送って中断する",
   "C3 画像つきで送ってすぐ中断する",
   "C4 画像つきで送ってすぐ止める",
@@ -29,21 +24,9 @@ const LATER = new Set<string>([
   "F1 実行 file が裸の名前",
   "F2 Claude の起動の引数・env・止める段",
   "G1 Codex 続けて 4 つ送る",
-  "G2 Codex 2 回落ちる",
-  "G3 Codex 中断した次の turn で落ちる",
   "G4 Codex 追加の発言がはっきり断られる",
   "G6 Codex の起動の引数・env・止める段",
   "G7 Codex 最初の発言の答えの前の入力",
-  "G8 Codex の起動の失敗",
-  "N claude 起動の失敗",
-  "N claude 起動の失敗の間に止める",
-  "N claude 起こし直しの失敗",
-  "N claude 起こし直しの失敗の間に止める",
-  "N codex 起動の失敗",
-  "N codex 起動の失敗の間に止める",
-  "N codex 起こし直しの失敗",
-  "N codex 起こし直しの失敗の間に止める",
-  "N 一時チャットが途中で落ちる",
   "T1 Claude の initialize の答えが来ない",
   "T2 Codex の initialize 2 秒 + thread/resume 29 秒"
 ]);

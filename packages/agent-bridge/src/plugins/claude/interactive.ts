@@ -44,6 +44,8 @@ export type InteractiveDeps = AgentDeps & {
 };
 
 const SESSION_RE = /no conversation found/i;
+/** 失敗の知らせの文。理由が在れば添える（1 つの失敗に知らせは 1 件。理由の分からない文だけを残さない） */
+const withReason = (text: string, reason: string | undefined): string => (reason ? `${text}（${reason}）` : text);
 const RESTART_INTERRUPT_REASON = "restart";
 const RESTART_INTERRUPT_TEXT = "再起動で中断した";
 
@@ -288,7 +290,7 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
   };
 
   /** 1 つの process を起こして initialize まで。 */
-  const launch = async (resume: string | undefined): Promise<{ ok: true } | { ok: false; reason: "spawn" | "initialize"; message?: string }> => {
+  const launch = async (resume: string | undefined): Promise<{ ok: true } | { ok: false; code: RunErrorCode; message: string }> => {
     launches++;
     normalizer = createNormalizer({ sessionId: sessionId ?? "" });
     streamingId = null;
@@ -309,13 +311,32 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
     driver = d;
     const ch = createControlChannel({ send: (v) => d.send(v), onRequest, log: (m) => deps.logger.debug(m) });
     channel = ch;
-    if (d.pid === undefined || spawnError) return { ok: false, reason: "spawn" };
+    if (d.pid === undefined || spawnError) return { ok: false, ...spawnFailure(spawnError ??= new Error("spawn")) };
     const pid = d.pid;
     hook(() => hooks?.onSpawn?.({ pid, pgid: pid }));
     const init = await initializeControl(ch, {}, deps.initializeTimeoutMs ? { timeoutMs: deps.initializeTimeoutMs } : undefined);
-    if (!init.ok) return { ok: false, reason: "initialize", message: init.message ?? init.kind };
+    if (!init.ok) {
+      const why = init.kind === "timeout" ? `claude の準備の答えが来ない: ${init.message ?? ""}` : init.kind === "exited" ? "claude が準備の途中で終わった" : `claude の準備に失敗した: ${init.message ?? init.kind}`;
+      return { ok: false, code: "crashed", message: why };
+    }
     return { ok: true };
   };
+
+  /** 子の終わり方 → 契約の error（stderr の本文は出さない。秘密が混じりうる） */
+  const exitError = (e: ClaudeStreamExit): { code: RunErrorCode; message: string } => {
+    if (e.code !== 0 && AUTH_RE.test(stderrTail)) return { code: "auth_missing", message: `claude にログインしていない (code=${e.code} signal=${e.signal})` };
+    if (e.code !== 0 && SESSION_RE.test(stderrTail)) return { code: "session_missing", message: `続きにする会話が無い (code=${e.code} signal=${e.signal})` };
+    return { code: "crashed", message: `claude が終わった (code=${e.code} signal=${e.signal})` };
+  };
+  const spawnFailure = (e: Error): { code: RunErrorCode; message: string } => {
+    const code = (e as NodeJS.ErrnoException).code;
+    return code === "ENOENT" ? { code: "executable_missing", message: "claude の実行 file が見つからない" }
+      : code === "EACCES" ? { code: "permission_denied", message: "claude の実行 file を動かす権限が無い" }
+      : { code: "crashed", message: `claude を起こせない: ${code ?? e.name}` };
+  };
+  /** 最初の起動の失敗の知らせ（1 件） */
+  const noticeStartFailure = (reason: string) =>
+    emit({ kind: "notice", level: "error", code: spawnError ? "spawn_failed" : "initialize_failed", text: withReason("claude の起動に失敗しました", spawnError ? spawnFailure(spawnError).message : reason) });
 
   const closeRunning = () => {
     for (const o of normalizer.closeRunning()) if (o.type === "event") emitBody(bodyOf(o.event));
@@ -349,18 +370,14 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
     let result: RunEnd["result"];
     const base = { ...(sessionId ? { providerSessionId: sessionId } : {}), ...(finalText !== undefined ? { finalText } : {}), durationMs: Date.now() - startedAt };
     if (spawnError) {
-      const missing = (spawnError as NodeJS.ErrnoException).code === "ENOENT";
-      result = { ...base, outcome: "error", error: { code: missing ? "executable_missing" : "crashed", message: `claude を起こせない: ${spawnError.name}` } };
+      result = { ...base, outcome: "error", error: spawnFailure(spawnError) };
     } else if ((closing || signal.aborted) && !decidedFailure) {
       result = { ...base, outcome: "cancelled", signal: exit?.signal ?? null };
     } else if (failure) {
       result = { ...base, outcome: "error", error: failure };
-    } else if (exit && exit.code !== 0) {
-      const code: RunErrorCode = AUTH_RE.test(stderrTail) ? "auth_missing" : SESSION_RE.test(stderrTail) ? "session_missing" : "crashed";
-      result = { ...base, outcome: "error", signal: exit.signal, error: { code, message: `claude が異常終了した (code=${exit.code} signal=${exit.signal})` } };
     } else if (exit) {
       // 予期しない終了（code 0 でも対話の process は終わらない）
-      result = { ...base, outcome: "error", signal: exit.signal, error: { code: "crashed", message: "claude の process が止まりました" } };
+      result = { ...base, outcome: "error", signal: exit.signal, error: exitError(exit) };
     } else {
       result = { ...base, outcome: "ok" };
     }
@@ -372,8 +389,12 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
     if (closing || signal.aborted || ended || state === "stopped" || state === "failed") return finish(e);
     closeRunning();
     if (!launched || restarts >= maxRestarts || !sessionId) {
+      const restarting = launched && state === "starting";
       state = "failed";
-      if (!failure) emit({ kind: "notice", level: "error", code: "process_exited", text: "claude の process が止まりました" });
+      // 終わりの理由を知らせる（1 件。host は同じ失敗を重ねて知らせない）
+      if (!launched) noticeStartFailure(exitError(e).message);
+      else if (restarting) emit({ kind: "notice", level: "error", code: "restart_failed", text: withReason("claude の起こし直しに失敗しました", exitError(e).message) });
+      else emit({ kind: "notice", level: "error", code: "process_exited", text: withReason("claude の process が止まりました", failure?.message) });
       return finish(e);
     }
     restarts++;
@@ -387,8 +408,9 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
     if (closing || signal.aborted) return;
     if (!r.ok) {
       state = "failed";
-      emit({ kind: "notice", level: "error", code: "restart_failed", text: "claude の起こし直しに失敗しました" });
-      failure = failure ?? { code: "crashed", message: "claude の起こし直しに失敗しました" };
+      const text = withReason("claude の起こし直しに失敗しました", r.message);
+      emit({ kind: "notice", level: "error", code: "restart_failed", text });
+      failure = { code: r.code, message: text };
       decidedFailure = true;
       if (driver && !driver.exited) await driver.stop();
       return finish(null);
@@ -445,14 +467,16 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
     if (closing || ended) return;
     if (!claudePath) {
       spawnError = Object.assign(new Error("not found"), { code: "ENOENT" });
+      noticeStartFailure("");
       return finish(null);
     }
     const r = await launch(request.resumeRef);
     if (closing || ended) return;
     if (!r.ok) {
       state = "failed";
-      if (r.reason === "initialize") failure = failure ?? { code: "crashed", message: `claude の initialize に失敗した: ${r.message ?? ""}` };
-      decidedFailure = !!failure;
+      noticeStartFailure(r.message);
+      failure = { code: r.code, message: r.message };
+      decidedFailure = true;
       if (driver && !driver.exited) await driver.stop();
       return finish(null);
     }
