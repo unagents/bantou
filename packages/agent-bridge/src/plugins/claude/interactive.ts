@@ -96,7 +96,7 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
   let launched = false;
   let spawnError: Error | undefined;
   let stderrTail = "";
-  let normalizer: Normalizer = createNormalizer({ sessionId: sessionId ?? "" });
+  let normalizer: Normalizer = createNormalizer({ sessionId: sessionId ?? "", modelValue: request.modelValue });
   const abort = new AbortController();
   let channel: ControlChannel | undefined;
   let driver: ClaudeStreamDriver | undefined;
@@ -303,7 +303,7 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
   const launch = async (resume: string | undefined): Promise<{ ok: true } | { ok: false; code: RunErrorCode; message: string }> => {
     launches++;
     stderrTail = ""; // 今回の起動の stderr だけを見る（前の起動の古い警告を、後の crash に付けない）
-    normalizer = createNormalizer({ sessionId: sessionId ?? "" });
+    normalizer = createNormalizer({ sessionId: sessionId ?? "", modelValue: request.modelValue });
     streamingId = null;
     initSeen = false;
     const d = (deps.driverFactory ?? startClaudeStream)({

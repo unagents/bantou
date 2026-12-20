@@ -59,11 +59,11 @@ test("種類: 提供元の 404 / 400 / 403 の JSON・selected model の文・�
   const cases: [string, string, string][] = [
     ["404 JSON", `API Error: 404 {"type":"error","error":{"type":"not_found_error","message":"model: ${M}"}}`, "見つからない"],
     ["issue with the selected model（not exist）", `There's an issue with the selected model (${M}). It may not exist or you may not have access to it.`, "見つからない"],
-    ["400 JSON（model の断り）", `{"type":"error","error":{"type":"invalid_request_error","message":"invalid model ${M}"}}`, "分からない"],
+    ["400 JSON（model の断り）", `{"type":"error","error":{"type":"invalid_request_error","message":"model: ${M}"}}`, "分からない"],
     ["selected model だけ", `There's an issue with the selected model (${M}).`, "分からない"],
-    ["403 JSON", `API Error: 403 {"type":"error","error":{"type":"permission_error","message":"model access denied"}}`, "権限が無い"],
+    ["403 JSON", `API Error: 403 {"type":"error","error":{"type":"permission_error","message":"model: ${M}"}}`, "権限が無い"],
     ["地域", `model ${M} is not available in your region`, "この地域では使えない"],
-    ["country", `Model is not available in your country`, "この地域では使えない"],
+    ["country", `model ${M} is not available in your country`, "この地域では使えない"],
     ["codex not supported", `The '${M}' model is not supported when using Codex with a ChatGPT account.`, "この使い方では使えない"],
   ];
   for (const [label, text, kind] of cases) assert.equal(modelRefusalText(text, M), sentence(M, kind), label);
@@ -94,7 +94,7 @@ test("種類: 別名（opus）で起動して完全な名前が出る時も、�
 
 test("モデルの値: 制御文字を除いて 60 字まで / 値が無ければ何も出さない", () => {
   const v = `a\u0007b${"x".repeat(100)}`;
-  const out = modelRefusalText(`model ${"ab" + "x".repeat(58)} does not exist`, v)!;
+  const out = modelRefusalText(`There's an issue with the selected model. It may not exist.`, v)!;
   assert.equal(out, sentence(`ab${"x".repeat(58)}`, "見つからない"));
   assert.equal(modelRefusalText("model x does not exist", null), undefined);
   assert.equal(modelRefusalText("model x does not exist", ""), undefined);
@@ -151,7 +151,7 @@ test("D120: 値の整形", () => {
 
 test("D120: 正しい形は今の種類のまま", () => {
   assert.equal(modelRefusalText(`API Error: 404 {"type":"error","error":{"type":"not_found_error","message":"model: ${M}"}}`, M), sentence(M, "見つからない"));
-  assert.equal(modelRefusalText(`403 {"error":{"type":"permission_error","message":"model access"}}`, M), sentence(M, "権限が無い"));
+  assert.equal(modelRefusalText(`403 {"error":{"type":"permission_error","message":"model: ${M}"}}`, M), sentence(M, "権限が無い"));
   assert.equal(modelRefusalText(`model ${M} is not available in your region`, M), sentence(M, "この地域では使えない"));
   assert.equal(modelRefusalText(`The '${M}' model is not supported when using Codex with a ChatGPT account`, M), sentence(M, "この使い方では使えない"));
   assert.equal(modelRefusalText(`invalid model ${M}`, M), undefined);
@@ -161,8 +161,8 @@ test("D120: 正しい形は今の種類のまま", () => {
 import { createNormalizer } from "../../../src/plugins/claude/normalize.js";
 import { modelRefusalTextFromToken, resultReasonToken } from "../../../src/plugins/claude/errors.js";
 
-const resultReason = (text: string): { reason: string | undefined; json: string } => {
-  const n = createNormalizer({ sessionId: "s" });
+const resultReason = (text: string, model?: string): { reason: string | undefined; json: string } => {
+  const n = createNormalizer({ sessionId: "s", modelValue: model });
   const out = n.pushText(JSON.stringify({ type: "result", subtype: "success", is_error: true, result: text, session_id: "s" }));
   const te = out.find((o) => o.type === "event" && o.event.kind === "turn_end") as { event: { reason?: string } } | undefined;
   return { reason: te?.event.reason, json: JSON.stringify(out) };
@@ -183,8 +183,8 @@ test("D122: result 行の文 → 種類の token", () => {
     ["something else", "is_error"],
   ];
   for (const [text, token] of cases) {
-    assert.equal(resultReason(text).reason, token, text);
-    assert.equal(resultReasonToken(text), token);
+    assert.equal(resultReasonToken(text, M), token);
+    assert.equal(resultReason(text, M).reason, token, text);
   }
 });
 
@@ -241,11 +241,60 @@ test("D125: 既知の形 → 種類", () => {
     [`model ${M} does not exist`, "見つからない"],
     [`The model '${M}' does not exist`, "見つからない"],
     [`model ${M} is not available in your region`, "この地域では使えない"],
-    [`Model is not available in your country`, "この地域では使えない"],
+    [`model ${M} is not available in your country`, "この地域では使えない"],
   ];
   for (const [t, kind] of cases) assert.equal(modelRefusalText(t, M), sentence(M, kind), t);
   // 一時的な障害の行は除く
   assert.equal(modelRefusalText(`529 {"type":"error","error":{"type":"invalid_request_error","message":"model: ${M} overloaded"}}`, M), undefined);
   // JSON でも、モデルを名指さない message は断りにしない
   assert.equal(modelRefusalText(`{"error":{"type":"permission_error","message":"tool Read denied"}}`, M), undefined);
+});
+
+// D128: 断りと見なす形を絞る（主語が model の語なら何でも通る・message の先頭が model なだけで通る、を外す）
+const V = "claude-opus-4-1";
+const jerr = (type: string, message: string) => `{"type":"error","error":{"type":"${type}","message":"${message}"}}`;
+
+test("D128: 断りでない形は、決まった文を出さない（stderr の道・result の道）", () => {
+  const bad = [
+    "database model User does not exist",
+    "ORM model Foo does not exist",
+    "tool: the model 'x' does not exist yet, creating",
+    `model "Foo" is not available in your region`,
+    jerr("permission_error", "model files permission denied"),
+    jerr("not_found_error", "model directory not found"),
+    jerr("invalid_request_error", "model max tokens exceeded"),
+    jerr("invalid_request_error", "model-context-protocol server X failed"),
+    jerr("invalid_request_error", "model: Input should be a valid string"),
+  ];
+  for (const t of bad) {
+    assert.equal(modelRefusalText(t, V), undefined, t);
+    assert.equal(resultReasonToken(t, V), "is_error", t);
+  }
+});
+
+test("D128: 正しい形は種類のまま（stderr の道・result の道）", () => {
+  const ok: [string, string, string][] = [
+    [`There's an issue with the selected model (x). It may not exist or you may not have access to it.`, "見つからない", "model_refused:not_found"],
+    [`There's an issue with the selected model (x). It may not have access to it.`, "権限が無い", "model_refused:permission"],
+    [`There's an issue with the selected model (x).`, "分からない", "model_refused:unknown"],
+    [jerr("not_found_error", "model: claude-x"), "見つからない", "model_refused:not_found"],
+    [`403 ${jerr("permission_error", `model: ${V}`)}`, "権限が無い", "model_refused:permission"],
+    [`  ${jerr("invalid_request_error", ` model: claude-x `)}`, "分からない", "model_refused:unknown"],
+    [`The '${V}' model is not supported when using Codex with a ChatGPT account.`, "この使い方では使えない", "model_refused:usage"],
+    [`model ${V} does not exist`, "見つからない", "model_refused:not_found"],
+    [`The model '${V}' does not exist`, "見つからない", "model_refused:not_found"],
+    [`model "${V}" is not available in your region`, "この地域では使えない", "model_refused:region"],
+    [`model ${V} is not available in your country`, "この地域では使えない", "model_refused:region"],
+  ];
+  for (const [t, kind, token] of ok) {
+    assert.equal(modelRefusalText(t, V), sentence(V, kind), t);
+    assert.equal(resultReasonToken(t, V), token, t);
+  }
+  // 起動の値と違う <X> は断りにしない
+  assert.equal(modelRefusalText("model claude-other does not exist", V), undefined);
+  assert.equal(resultReasonToken("model claude-other does not exist", V), "is_error");
+  // 起動の値が分からない result の道では、4 の形は断りにしない
+  assert.equal(resultReasonToken(`model ${V} does not exist`), "is_error");
+  // 別の行の断りは断りとする（503 の行は除く）
+  assert.equal(modelRefusalText(`model ${V} does not exist\n503 service unavailable`, V), sentence(V, "見つからない"));
 });

@@ -15,18 +15,17 @@ const KIND_NOT_FOUND = MODEL_REFUSAL_KINDS[0]!;
 const KIND_PERMISSION = MODEL_REFUSAL_KINDS[1]!;
 const KIND_REGION = MODEL_REFUSAL_KINDS[2]!;
 const KIND_USAGE = MODEL_REFUSAL_KINDS[3]!;
-const MODEL_W = "(?<![A-Za-z0-9])model(?![A-Za-z0-9'’])";
 const JSON_ERROR_TYPE_RE = /"type"\s*:\s*"(not_found_error|permission_error|invalid_request_error)"/;
 const JSON_MESSAGE_RE = /"message"\s*:\s*"((?:[^"\\]|\\.){0,500})"/;
-/** message がモデルを名指す形（`model: <値>`・`model access …`・`invalid model <値>` など。先頭がモデル） */
-const MESSAGE_NAMES_MODEL_RE = /^\s*(?:the |an? )?(?:(?:invalid|unknown) )?model(?![A-Za-z0-9_'’])/i;
+/** message 全体が `model: <空白を含まない 1 語>`（前後の空白は許す。決め D128） */
+const MESSAGE_IS_MODEL_RE = /^\s*model:\s*[^\s]+\s*$/i;
 const SELECTED_MODEL_RE = /issue with the selected model/i;
 const CODEX_RE = /not supported when using Codex with a ChatGPT account/i;
-const SUBJECT_MODEL_RE = new RegExp(`${MODEL_W}\\s+(?:['"\`]?[^\\s'"\`]+['"\`]?,?\\s+)?(?:(does not exist)|is not available in your (?:region|country))`, "i");
-const SUBJECT_MODEL_FIRST_RE = new RegExp(`['"\`][^\\s'"\`]+['"\`]\\s+${MODEL_W}\\s+(?:(does not exist)|is not available in your (?:region|country))`, "i");
+/** `model <X> does not exist` / `model <X> is not available in your region|country`（X は引用符つきでもよい。起動の値と完全一致の時だけ使う） */
+const SUBJECT_MODEL_RE = /(?<![A-Za-z0-9])model\s+(?:'([^'\s]+)'|"([^"\s]+)"|`([^`\s]+)`|([^\s'"`]+))\s+(?:(does not exist)|is not available in your (?:region|country))/gi;
 
 /** 1 行が提供元の既知のモデルの断りの形なら、その種類（決め D125）。 */
-function knownRefusalKind(line: string): { kind: string; token: string } | undefined {
+function knownRefusalKind(line: string, model?: string | null): { kind: string; token: string } | undefined {
   if (SELECTED_MODEL_RE.test(line)) {
     const exist = /may not exist/i.test(line);
     const access = /may not have access/i.test(line);
@@ -35,13 +34,16 @@ function knownRefusalKind(line: string): { kind: string; token: string } | undef
   const t = JSON_ERROR_TYPE_RE.exec(line);
   if (t) {
     const msg = JSON_MESSAGE_RE.exec(line);
-    if (msg && MESSAGE_NAMES_MODEL_RE.test(msg[1]!)) {
+    if (msg && MESSAGE_IS_MODEL_RE.test(msg[1]!)) {
       return t[1] === "not_found_error" ? KIND_NOT_FOUND : t[1] === "permission_error" ? KIND_PERMISSION : { kind: MODEL_REFUSAL_UNKNOWN, token: MODEL_REFUSAL_UNKNOWN_TOKEN };
     }
   }
   if (CODEX_RE.test(line)) return KIND_USAGE;
-  const m = SUBJECT_MODEL_RE.exec(line) ?? SUBJECT_MODEL_FIRST_RE.exec(line);
-  if (m) return m[1] ? KIND_NOT_FOUND : KIND_REGION;
+  if (typeof model === "string" && model.trim() !== "") {
+    for (const m of line.matchAll(SUBJECT_MODEL_RE)) {
+      if ((m[1] ?? m[2] ?? m[3] ?? m[4]) === model.trim()) return m[5] ? KIND_NOT_FOUND : KIND_REGION;
+    }
+  }
   return undefined;
 }
 /** 一時的な障害（モデルの断りにしない） */
@@ -71,18 +73,18 @@ export function modelRefusalText(text: string | undefined, model?: string | null
   if (!text || typeof model !== "string") return undefined;
   const m = sanitizeModelValue(model);
   if (m === "") return undefined;
-  const kind = refusalKindOf(text);
+  const kind = refusalKindOf(text, model);
   if (kind === undefined) return undefined;
   return `claude がモデル「${m}」を使えないと答えた（${kind.kind}）。session の設定でモデルを選び直す`;
 }
 
 /** 文から断りの種類を決める（1 行ごと。提供元の既知の断りの形だけ。新しい行から見る）。 */
-function refusalKindOf(text: string): { kind: string; token: string } | undefined {
+function refusalKindOf(text: string, model?: string | null): { kind: string; token: string } | undefined {
   const lines = text.slice(-8000).split("\n");
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i]!;
     if (TRANSIENT_RE.test(line)) continue;
-    const k = knownRefusalKind(line);
+    const k = knownRefusalKind(line, model);
     if (k) return k;
   }
   return undefined;
@@ -92,10 +94,10 @@ function refusalKindOf(text: string): { kind: string; token: string } | undefine
  * result 行の文を「種類の token」にする（決め D122）。提供元の文は reason にも event にも載せない。
  * auth（ログインの切れ）/ model_refused:<種類> / is_error（それ以外・一時的な障害）。
  */
-export function resultReasonToken(text: string | undefined): string {
+export function resultReasonToken(text: string | undefined, model?: string | null): string {
   if (!text) return RESULT_ERROR_TOKEN;
   if (AUTH_RE.test(text)) return "auth";
-  return refusalKindOf(text)?.token ?? RESULT_ERROR_TOKEN;
+  return refusalKindOf(text, model)?.token ?? RESULT_ERROR_TOKEN;
 }
 
 /** token から決まった文（モデルの断り）。token が断りでない・モデルの値が無い時は undefined。 */

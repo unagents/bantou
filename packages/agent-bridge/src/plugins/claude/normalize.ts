@@ -48,6 +48,8 @@ export type NormalizerOptions = {
   now?: () => number;
   /** 行に session_id が無い時の既定 */
   sessionId?: string;
+  /** 起動のモデルの値（result の文の「model <X> does not exist」を起動の値と照合する） */
+  modelValue?: string | null;
 };
 
 export type Normalizer = {
@@ -486,7 +488,7 @@ export function createNormalizer(options: NormalizerOptions = {}): Normalizer {
     const interrupted = reasonText?.startsWith("aborted_") === true || /interrupt/i.test(reasonText ?? "") || /interrupt/i.test(line.subtype);
     const isError = line.is_error === true || line.subtype !== "success";
     const res: "success" | "error" | "interrupted" = interrupted ? "interrupted" : isError ? "error" : "success";
-    const reason = res === "success" ? undefined : (reasonText ?? (line.subtype !== "success" ? line.subtype : resultReasonToken(str(line.result))));
+    const reason = res === "success" ? undefined : (reasonText ?? (line.subtype !== "success" ? line.subtype : resultReasonToken(str(line.result), options.modelValue)));
     return [...closeChildren("turn"), ev({ kind: "turn_end", result: res, ...(reason !== undefined ? { reason } : {}) })];
   }
 
