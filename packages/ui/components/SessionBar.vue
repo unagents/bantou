@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { AGENT_COLOR_DEFAULT, sessionIconColor, sessionIconLabel, sessionModelTip } from "../composables/agentView";
+import { jaiContextView } from "../composables/jaiContext";
 import type { ContextUsage as Usage, Session } from "../types";
 
 // The bar above a session's terminal: name, context usage, marks, and the "remote" button that opens the session's remote work.
@@ -44,6 +45,9 @@ onBeforeUnmount(() => {
 watch(() => props.modelMark, () => nextTick(measure), { deep: true });
 // 0.1.112: the icon's colour is the session's agent's colour (no agent name in the header); the model stays
 const iconColor = computed(() => (props.modelMark ? sessionIconColor(props.modelMark) : AGENT_COLOR_DEFAULT));
+// JAI shows its own value only when it is valid; otherwise nothing is drawn, so the remote button must take the right edge itself.
+const jaiBar = computed(() => props.modelMark?.agent === "jai");
+const hasUsage = computed(() => (jaiBar.value ? jaiContextView(props.contextUsage) !== null : !!props.contextUsage));
 const showModel = computed(() => !!props.modelMark && props.modelMark.model !== undefined);
 </script>
 
@@ -70,7 +74,7 @@ const showModel = computed(() => !!props.modelMark && props.modelMark.model !== 
     </div>
     <SessionModelMark v-else-if="modelMark && showModel" class="min-w-7 shrink-[1000]" :session="modelMark" />
     <!-- Phone: the ctx bar lives in the conversation's status bar (StatusBar phone); here only back / name / model mark. -->
-    <ContextUsage v-if="!phone" :usage="contextUsage" class="ml-auto" data-scope="header" />
-    <SessionRemoteButton v-if="!phone" :class="contextUsage ? '' : 'ml-auto'" :name="name" />
+    <ContextUsage v-if="!phone" :usage="contextUsage" :agent="jaiBar ? 'jai' : undefined" class="ml-auto" data-scope="header" />
+    <SessionRemoteButton v-if="!phone" :class="hasUsage ? '' : 'ml-auto'" :name="name" />
   </div>
 </template>
