@@ -81,17 +81,13 @@ await main(async () => {
   // 絶対 path（作った人の home・作業 dir）。自分の home と repo の path、home の dir の形（作った人の user 名）を探す。展開した所の path は含めない
   const home = process.env.HOME ?? "";
   const needles = [REPO, home.length > 5 ? home : null, `/home/${userInfo().username}/`, `/Users/${userInfo().username}/`].filter(Boolean);
-  // 既知の例外: README.md の設定例（CLAUDE_CONFIG_DIR）が /home/vagrant/ を書いている。直すのは製品側（報告済みの事）なので、名指しで通して注意を出す
-  const KNOWN = new Set(["/README.md"]);
   const leaks = [];
-  const known = [];
   for (const f of files) {
     if (/\.map$/.test(f)) continue;
     const t = readFileSync(f, "latin1");
     const hit = needles.find((n) => t.includes(n));
-    if (hit) (KNOWN.has(f.slice(ext.length)) ? known : leaks).push(f.slice(ext.length));
+    if (hit) leaks.push(f.slice(ext.length));
   }
-  if (known.length) console.log(`注意 既知の例外（絶対 path を含む）: ${known.join(" ")}`);
   assert(leaks.length === 0, `絶対 path（作った人の home・作業 dir）が入っていない${leaks.length ? `: ${leaks.slice(0, 3).join(" / ")}` : ""}`);
 
   // ---- 起動 -----------------------------------------------------------
