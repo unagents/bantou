@@ -280,7 +280,7 @@ export function startJaiSdkChild(o: JaiSdkDriverOptions): JaiSdkDriver {
       return canWrite();
     },
     start(options, opts) {
-      if (exited) return Promise.resolve({ ok: false, kind: "exited" });
+      if (exited || child.pid === undefined) return Promise.resolve({ ok: false, kind: "exited" });
       if (startSent || !write({ op: "start", options })) return Promise.resolve({ ok: false, kind: "not_sent" });
       startSent = true;
       return new Promise<JaiSdkStartResult>((resolve) => {
