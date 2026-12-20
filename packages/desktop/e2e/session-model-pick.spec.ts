@@ -48,7 +48,7 @@ test.describe("session model choice", () => {
     await put(page, { name: "orph", model: "retired-1" });
     const dlg = await open(page, "orph");
     await expect(dlg.getByTestId("settings-model-input-select")).toHaveValue("retired-1");
-    await expect(dlg.getByTestId("settings-model-input-notice")).toContainText("今は使えません");
+    await expect(dlg.getByTestId("settings-model-input-notice")).toHaveText("このモデルは、いま選べるモデルの一覧にありません。選び直してください");
     await expect(dlg.getByTestId("settings-model-save")).toBeDisabled();
   });
 

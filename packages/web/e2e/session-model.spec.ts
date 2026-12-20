@@ -163,10 +163,11 @@ test.describe("phone: the session's model (W39)", () => {
     await openPhoneActions(page);
     await page.getByTestId("session-settings-open").first().click();
     const d = page.getByRole("dialog").last();
-    // what the screen shows: no select, no free input; the reason in the field, "center の更新が要る" in the help, save / default off
+    // what the screen shows: no select, no free input; the reason and what to do in the field (said once), save / default off
     await expect(d.getByTestId("settings-model-input-old")).toContainText("center が古い");
     await expect(d.getByTestId("settings-model-input").locator("input,select,textarea")).toHaveCount(0);
-    await expect(d.getByTestId("settings-model")).toContainText("center の更新が要る");
+    await expect(d.getByTestId("settings-model-input-old")).toContainText("center を更新すると選べます");
+    await expect(d.getByTestId("settings-model")).not.toContainText("center の更新が要る");
     await expect(d.getByTestId("settings-model-save")).toBeDisabled();
     await expect(d.getByTestId("settings-model-default")).toBeDisabled();
     await expect(d.getByTestId("settings-model-current")).toHaveCount(0);
@@ -181,7 +182,7 @@ test.describe("phone: the session's model (W39)", () => {
     await openPhoneActions(page);
     await page.getByTestId("session-settings-open").first().click();
     let d = page.getByRole("dialog").last();
-    await expect(d.getByTestId("settings-model-restart-blocked")).toContainText("今は起こし直せない（許可や問いの返答待ち（needs-input））");
+    await expect(d.getByTestId("settings-model-restart-blocked")).toContainText("今は起こし直せない（許可や問いの返答待ち）。次の起動から反映する");
     await page.keyboard.press("Escape");
     stack.center.tools.set("set_model_restart_refusal", "未完了の remote の指示が 1 件ある。終わってから申告する" as unknown as Record<string, unknown>[]);
     await page.goto("/s/rf1");

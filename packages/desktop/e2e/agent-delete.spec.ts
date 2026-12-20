@@ -63,6 +63,8 @@ test("remove: the last agent warns that the sessions stop", async ({ page }) => 
   const sec = await open(page, [WORK]);
   const c = await remove(page, sec, "work");
   await expect(c).toContainText("セッションは止まり、次にエージェントを追加するまで起動できません");
+  await expect(c).toContainText("使っているセッション: 1 件");
+  await expect(c).not.toContainText("移るセッション");
 });
 
 test("remove: a failure shows the reason; a double press sends once; a change asks again", async ({ page }) => {
@@ -113,8 +115,8 @@ for (const [label, size] of [["390", { width: 390, height: 780 }], ["320", { wid
     const c = await remove(page, sec, "work");
     await expect(c).toContainText("移るセッション: 2 件");
     const ok = c.getByTestId("named-agent-remove-ok");
-    await ok.scrollIntoViewIfNeeded();
-    await expect(ok).toBeInViewport();
+    // under the list: it comes into view by itself
+    await expect(ok).toBeInViewport({ ratio: 0.9 });
     const box = (await ok.boundingBox())!;
     expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(size.width);

@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
 import type { Stack } from "./stack";
+import { MODEL_KINDS } from "../../ui/e2e/agent-model.shared";
 
 // The agent removal confirmation (estimate + handover) on the web, at PC and phone width.
 const base = { path: null, version: null, versionReason: null, warning: null, login: "OK", isDefault: false, sessions: [], sessionCount: 0, loginHome: "TERMINAL" };
@@ -61,6 +62,11 @@ export function agentDeleteTests() {
     const c = await openRemove(page, sec, "work");
     await expect(c).toContainText("セッションは止まり、次にエージェントを追加するまで起動できません");
     await expect(c).not.toContainText("移行先");
+    // no agent is left to move to: not "移るセッション", and not "移しました" after it
+    await expect(c).toContainText("使っているセッション: 1 件");
+    await expect(c).not.toContainText("移るセッション");
+    await c.getByTestId("named-agent-remove-ok").click();
+    await expect(sec.getByTestId("named-agent-remove-result")).toHaveText("「work」を外しました。使っていた 1 件のセッションは、次にエージェントを追加するまで起動できません");
   });
 
   test("remove: a failure keeps the row and shows the reason; a double press sends once", async ({ page, stack }) => {
@@ -118,6 +124,19 @@ export function agentDeleteTests() {
 export function agentDelete320Tests() {
   test.describe("320", () => {
     test.use({ viewport: { width: 320, height: 640 } });
+    test("remove: the confirmation under a long list comes into view; models are said by their names", async ({ page, stack }) => {
+      stack.setAgents112(true); stack.setAgentsModel(true);
+      stack.center.tools.set("agent_list", MODEL_KINDS);
+      try {
+        const sec = await openAgents(page, stack, [{ ...CLAUDE, defaultModelId: "opus", defaultModelUsable: true }, CODEX, WORK]);
+        await expect(sec.getByTestId("named-agent-row-claude").getByTestId("named-agent-row-model")).toHaveText("モデル Opus");
+        const c = await openRemove(page, sec, "work");
+        await expect(c).toContainText("移行先: claude（モデル Opus）");
+        await expect(c.getByTestId("named-agent-remove-ok")).toBeInViewport({ ratio: 0.9 });
+      } finally {
+        stack.center.tools.delete("agent_list");
+      }
+    });
     test("remove: the confirmation fits", async ({ page, stack }) => {
       const sec = await openAgents(page, stack, [WORK]);
       const c = await openRemove(page, sec, "work");

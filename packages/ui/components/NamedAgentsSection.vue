@@ -149,6 +149,12 @@ const editModel = ref<string | null>(null);
 /** null: an older center (no lists). undefined: not read yet. */
 const kindModels = ref<KindModels[] | null | undefined>(undefined);
 const kindModelOf = (kind: string) => (kindModels.value ? kindModels.value.find((k) => k.id === kind) ?? null : kindModels.value);
+/** The rows and the removal confirmation say a model by its listed name, so the lists are read with the section (not first at 「変更」). */
+async function loadKindModels() {
+  if (kindModels.value !== undefined) return;
+  kindModels.value = await fetchKindModels().catch(() => []);
+}
+watch(() => list.state.value.kind === "ready" && !list.noModel.value, (ok) => ok && void loadKindModels(), { immediate: true });
 const modelShown = (a: NamedAgent) => !list.noModel.value && kindModels.value !== null;
 /** The sessions the changed path counts for from their next start (the answer's `sessions`). */
 const nextStart = ref<{ id: string; sessions: string[] } | null>(null);
@@ -180,7 +186,7 @@ function startEdit(a: NamedAgent) {
   editPath.value = a.path ?? "";
   editError.value = null;
   editModel.value = a.defaultModelUsable ? (a.defaultModelId ?? null) : null;
-  if (!list.noModel.value && kindModels.value === undefined) void fetchKindModels().then((l) => (kindModels.value = l)).catch(() => (kindModels.value = []));
+  if (!list.noModel.value) void loadKindModels();
 }
 async function saveEdit(a: NamedAgent) {
   if (editSaving.value) return;
@@ -235,6 +241,9 @@ const removing = ref(false);
 const removePhase = ref<DeletePhase>("loading");
 const removeEstimate = ref<AgentDeleteEstimate | null>(null);
 let removeSeq = 0;
+/** The confirmation is under the list: brought into view when it opens and when its lines are there (a long list / phone: else nothing seems to happen). */
+const removeEl = ref<HTMLElement | null>(null);
+watch([removeTarget, removePhase], ([t]) => t && void nextTick(() => removeEl.value?.scrollIntoView({ block: "nearest" })));
 /** Ask the estimate (a center without it keeps the old removal: refused when a session uses the agent). */
 async function loadEstimate(a: NamedAgent) {
   const seq = ++removeSeq;
@@ -416,7 +425,7 @@ const menuOf = (a: NamedAgent) => [
                 {{ loginView(a).line }}
               </span>
               · <span data-testid="named-agent-row-sessions">session {{ a.sessionCount }}</span>
-              <template v-if="a.defaultModelId !== undefined && !list.noModel.value">
+              <template v-if="a.defaultModelId !== undefined && !list.noModel.value && kindModels !== undefined">
                 · <span :class="a.defaultModelId && a.defaultModelUsable !== false ? '' : 'text-cork-warning-text'" data-testid="named-agent-row-model">{{ a.defaultModelId ? (a.defaultModelUsable === false ? `モデル ${a.defaultModelId}（一覧に無い）` : `モデル ${modelLabel(a)}`) : "モデル未定" }}</span>
               </template>
             </span>
@@ -473,7 +482,7 @@ const menuOf = (a: NamedAgent) => [
     </ul>
 
     <p v-if="removeResult && !removeTarget" class="text-cork-muted text-xs whitespace-pre-wrap" data-testid="named-agent-remove-result">{{ removeResult }}</p>
-    <div v-if="removeTarget" class="border-cork-border flex flex-col gap-2 rounded border p-2" data-testid="named-agent-remove-confirm">
+    <div v-if="removeTarget" ref="removeEl" class="border-cork-border flex flex-col gap-2 rounded border p-2" data-testid="named-agent-remove-confirm">
       <p class="text-sm">「{{ removeTarget.name }}」を外しますか</p>
       <p v-if="removePhase === 'loading'" class="text-cork-muted text-xs" data-testid="named-agent-remove-loading">影響を確かめています…</p>
       <template v-else-if="removePhase === 'ready' && removeEstimate">

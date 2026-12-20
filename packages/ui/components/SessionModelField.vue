@@ -47,7 +47,13 @@ const running = computed(() => !!props.row && !props.row.sleeping && (props.row.
 const working = computed(() => props.row?.activity === "working");
 const next = computed<string | null>(() => input.value || null);
 const changed = computed(() => next.value !== (current.value ?? null));
-const help = computed(() => `${agentName(props.row)} のモデルを一覧から選ぶ。「既定に戻す」= 既定（${modelDefaultNote(agentOf(props.row))}）`);
+/** What 「既定に戻す」 goes back to: the agent's own default model on a center with the model rule (it tells `modelSource`), else the older center's order. */
+const help = computed(() => {
+  const back = props.row?.modelSource !== undefined ? "エージェントの既定のモデルに戻す（center の設定 → エージェント で決める）" : `既定（${modelDefaultNote(agentOf(props.row))}）`;
+  return `${agentName(props.row)} のモデルを一覧から選ぶ。「既定に戻す」= ${back}`;
+});
+/** Not supported: one sentence (with no lists either, the choice part already says the center is old). */
+const oldHelp = computed(() => (kinds.value ? "この center は session ごとのモデルに対応していない（center の更新が要る）" : undefined));
 /** The model the launch really uses now (W38; absent on an older center). */
 const effective = ref<string | null | undefined>(props.row?.effectiveModel);
 // follow the row (the list is read again after a save or by another client)
@@ -70,7 +76,7 @@ const restartBlocked = computed<string | null>(() => {
   const r = props.row;
   if (!r) return null;
   if (r.inputLocked) return "起動の途中（入力の停止中）";
-  if (r.activity === "needs-input") return "許可や問いの返答待ち（needs-input）";
+  if (r.activity === "needs-input") return "許可や問いの返答待ち";
   if (r.remote && r.remote.running > 0) return `remote の指示が ${r.remote.running} 件動いている`;
   if (r.remote && r.remote.waitingReply > 0) return `返答待ちの ask / approve が ${r.remote.waitingReply} 件ある`;
   return null;
@@ -97,12 +103,12 @@ async function send(model: string | null, force = false) {
     // the center tells the launch's model (R20). An older one does not: back to the session's own or plain "default"
     effective.value = r.effectiveModel !== undefined ? r.effectiveModel : r.model;
     done.value = restart && r.modelRestarted === false
-      ? `model を ${modelLabel(nameOf(r.model))} にした（保存は済み）。今は起こし直せない（${r.modelRestartReason ?? "理由不明"}）。次の起動から反映する`
+      ? `モデルを ${modelLabel(nameOf(r.model))} にした（保存は済み）。今は起こし直せない（${r.modelRestartReason ?? "理由不明"}）。次の起動から反映する`
       : restart
-      ? `model を ${modelLabel(nameOf(r.model))} にして起こし直した`
+      ? `モデルを ${modelLabel(nameOf(r.model))} にして起こし直した`
       : running.value
-        ? `model を ${modelLabel(nameOf(r.model))} にした（次の起動から反映）`
-        : `model を ${modelLabel(nameOf(r.model))} にした（保存だけ。止まっている・眠っている session は次の起動から使う）`;
+        ? `モデルを ${modelLabel(nameOf(r.model))} にした（次の起動から反映）`
+        : `モデルを ${modelLabel(nameOf(r.model))} にした（保存だけ。止まっている・眠っている session は次の起動から使う）`;
     emit("updated");
   } catch (e) {
     // refused: the shown choice goes back to what the session has
@@ -116,9 +122,10 @@ async function send(model: string | null, force = false) {
 
 <template>
   <div class="border-cork-border flex flex-col gap-2 rounded border p-2" data-testid="settings-model">
-    <UFormField label="モデル" :help="supported ? help : 'この center は session ごとの model に対応していない（center の更新が要る）'">
+    <UFormField label="モデル" :help="supported ? help : oldHelp">
       <div class="flex flex-wrap items-center gap-2">
-        <div class="min-w-0 flex-1">
+        <!-- min-w: at phone width the two buttons go to the next line together, not the choice into a sliver -->
+        <div class="min-w-48 flex-1">
           <AgentModelSelect
             v-model="input"
             :models="modelChoices"
@@ -128,23 +135,25 @@ async function send(model: string | null, force = false) {
             testid="settings-model-input"
           />
         </div>
-        <UButton
-          label="model を保存"
-          size="sm"
-          :loading="busy"
-          :disabled="!supported || disabled || busy || !changed"
-          data-testid="settings-model-save"
-          @click="send(next)"
-        />
-        <UButton
-          label="既定に戻す"
-          size="sm"
-          color="neutral"
-          variant="subtle"
-          :disabled="!supported || disabled || busy || (row?.modelSource ? row.modelSource !== 'OVERRIDE' : current === null)"
-          data-testid="settings-model-default"
-          @click="send(null)"
-        />
+        <div class="flex items-center gap-2">
+          <UButton
+            label="モデルを保存"
+            size="sm"
+            :loading="busy"
+            :disabled="!supported || disabled || busy || !changed"
+            data-testid="settings-model-save"
+            @click="send(next)"
+          />
+          <UButton
+            label="既定に戻す"
+            size="sm"
+            color="neutral"
+            variant="subtle"
+            :disabled="!supported || disabled || busy || (row?.modelSource ? row.modelSource !== 'OVERRIDE' : current === null)"
+            data-testid="settings-model-default"
+            @click="send(null)"
+          />
+        </div>
       </div>
     </UFormField>
     <p v-if="supported && !modelLine" class="text-cork-muted text-xs" data-testid="settings-model-current">今: {{ modelLabel(nameOf(current), current ? undefined : effective) }}</p>
@@ -166,7 +175,7 @@ async function send(model: string | null, force = false) {
       この session は動いていないので、保存だけする（次の起動から使う）
     </p>
     <div v-if="confirming" class="border-warning flex flex-wrap items-center gap-2 rounded border p-2 text-xs" role="alert" data-testid="settings-model-confirm">
-      <span class="flex-1">この session は作業中。今すぐ起こし直すと、今の作業が中断される。続ける？</span>
+      <span class="min-w-48 flex-1">この session は作業中。今すぐ起こし直すと、今の作業が中断される。続ける？</span>
       <UButton size="xs" color="warning" label="中断して反映する" data-testid="settings-model-confirm-ok" @click="send(confirming.model, true)" />
       <UButton size="xs" color="neutral" variant="subtle" label="やめる" data-testid="settings-model-confirm-cancel" @click="confirming = null" />
     </div>

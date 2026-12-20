@@ -73,6 +73,9 @@ watch(agentsReady, preselect);
 const picked = computed(() => agents.value.find((a) => a.id === agent.value));
 const busy = ref(false);
 const actionError = ref<string | null>(null);
+/** The reason is under the create button, the dialog's end: without this a refused create looks like nothing happened. */
+const errorEl = ref<HTMLElement | null>(null);
+watch(actionError, (v) => v && void nextTick(() => errorEl.value?.scrollIntoView({ block: "nearest" })));
 
 const trimmed = computed(() => name.value.trim());
 const nameError = computed(() => {
@@ -217,7 +220,7 @@ async function create() {
           @click="create"
         />
         <p v-if="agentBlock" class="self-end text-xs break-words" :class="list === 'error' ? 'text-cork-danger-text' : 'text-cork-muted'" data-testid="add-agent-block">{{ agentBlock }}</p>
-        <p v-if="actionError" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="add-action-error">
+        <p v-if="actionError" ref="errorEl" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="add-action-error">
           {{ actionError }}
         </p>
       </div>

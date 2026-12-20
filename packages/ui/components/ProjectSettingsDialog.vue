@@ -123,7 +123,7 @@ async function saveAndRestart() {
 </script>
 
 <template>
-  <UModal v-model:open="open" :title="`${name} の設定`" description="このプロジェクト（session）の設定。center に保存される" :ui="{ content: 'max-w-2xl' }">
+  <UModal v-model:open="open" :title="`${name} の設定`" description="このプロジェクト（session）の設定。center に保存される" :ui="{ content: 'max-w-2xl', header: 'shrink-0 pe-12 sm:pe-14' }">
     <template #body>
       <div class="flex flex-col gap-3" data-testid="settings-dialog">
         <UFormField label="名前" :error="nameError ?? undefined" help="英数字と _ - のみ。center の一覧にある他の名前とは重複できない">

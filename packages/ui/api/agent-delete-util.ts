@@ -12,9 +12,14 @@ export function deleteConfirmLines(est: AgentDeleteEstimate, names: DeleteNames)
     const to = names.agentName(est.newDefaultId);
     lines.push(`移行先: ${to}${est.newDefaultModelId ? `（モデル ${names.modelLabel(est.newDefaultId, est.newDefaultModelId)}）` : ""}`);
   }
+  // no agent is left: nothing moves, the sessions stay without one
+  if (est.willBeUnassigned) {
+    if (total > 0) lines.push(`使っているセッション: ${total} 件`);
+    lines.push("残りのエージェントが 0 件になります。セッションは止まり、次にエージェントを追加するまで起動できません");
+    return lines;
+  }
   if (est.movingCount > 0) lines.push(`移るセッション: ${est.movingCount} 件`);
   if (est.deferredCount > 0) lines.push(`実行中で、後から移るセッション: ${est.deferredCount} 件（今の作業が終わってから移る）`);
-  if (est.willBeUnassigned) lines.push("残りのエージェントが 0 件になります。セッションは止まり、次にエージェントを追加するまで起動できません");
   return lines;
 }
 
@@ -44,8 +49,10 @@ export const deleteDifferenceText = (differences: string[]): string =>
   `状況が変わったので、まだ外していません。もう一度確かめてください${differences.length ? `（${[...new Set(differences.map(differenceText))].join("、")}）` : ""}`;
 
 /** The result line after the removal ran (the actual counts; the differences from the shown estimate are appended). */
-export function deleteResultText(name: string, r: { movedCount: number; deferredCount: number; differences: string[] }): string {
+export function deleteResultText(name: string, r: { movedCount: number; deferredCount: number; differences: string[]; estimate?: { willBeUnassigned: boolean } }): string {
   const parts = [`「${name}」を外しました`];
+  const total = r.movedCount + r.deferredCount;
+  if (r.estimate?.willBeUnassigned) return total > 0 ? `${parts[0]}。使っていた ${total} 件のセッションは、次にエージェントを追加するまで起動できません` : parts[0]!;
   if (r.movedCount > 0) parts.push(`${r.movedCount} 件のセッションを移しました`);
   if (r.deferredCount > 0) parts.push(`${r.deferredCount} 件は実行中なので、終わってから移ります`);
   return `${parts.join("。")}${r.differences.length ? `（${[...new Set(r.differences.map(differenceText))].join("、")}）` : ""}`;
