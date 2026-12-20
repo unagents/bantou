@@ -114,6 +114,11 @@ export const conversationMutationResolvers: Record<string, Resolver> = {
     // 文が空（空白だけ）でも添付が 1 つ以上在れば送れる（画像だけの発言）。どちらも無ければ断る
     if (typeof args.text !== "string" || (args.text.trim() === "" && ids.length === 0)) throw badInput("text: 空でない文字列");
     if (ids.some((x) => typeof x !== "string")) throw badInput("attachmentIds: 文字列の配列");
+    if (!isTempKey(session)) {
+      // 送信の入口: 未割当は断り、保留なら新しい会話へ移してから送る
+      const pre = await ctx.services.sessions.beforeSend?.(session);
+      if (pre && !pre.ok) throw new GraphQLError(pre.reason, { extensions: { code: "OPERATION_FAILED", reason: "send_refused" } });
+    }
     const c = conv(ctx, session);
     if (!c) throw notConversation(session);
     // D18: 一時チャットは「/」で始まる発言（slash command・skill）を、版と command の名前で断る

@@ -275,6 +275,12 @@ export interface SessionManager {
   unassignedReason(name: string): string | null;
   /** 実行中だった session の保留の切り替えを、送信の前に行う（移ったら applied。新しい会話から送る）。 */
   applyDeferred(name: string): Promise<{ applied: boolean; reason?: string }>;
+  /**
+   * 送信の入口の共通の前処理（GraphQL sendMessage・messenger の知らせ・身代わりの受け口が通る）。
+   * 未割当 → 断る。保留（旧 turn が終わった）→ 新しい定義へ移し、新しい会話を始めてから ok を返す（発言はその後に 1 回だけ渡す）。
+   * 移せない・起こし直せない時は ok:false（発言は渡っていない）。
+   */
+  beforeSend(name: string): Promise<{ ok: true; switched: boolean } | { ok: false; reason: string }>;
   /** この名前つきの agent を使う session の名前（sessions.json・agent-sessions.json の両方の記録から）。 */
   sessionsUsingAgent(agentId: string): string[];
   /** この行を使う session の作業 dir と参照の dir（起動の関門が問う dir）。 */
@@ -1003,16 +1009,26 @@ export function createSessionManager(opts: {
     // claude の記録は sessions.json、それ以外（使える物）は agent-sessions.json（前の版の center が claude として起こさない為）
     const isClaude = (r: SavedSession): boolean => isClaudeKind(r.agent);
     const mainItems = (): SavedSession[] => {
+      return collapsedPair().main;
+    };
+    const rawMain = (): SavedSession[] => {
       const savedNow = new Set(saved.values());
       const pending = [...restorePending].filter((r) => !savedNow.has(r) && isClaude(r) && !(typeof r.name === "string" && foreign.has(r.name)));
       return [...[...saved.values()].filter(isClaude), ...pending, ...[...foreign.values()].filter((r) => foreignInMain.has(r.name))];
     };
-    const othersItems = (): SavedSession[] => {
+    const rawOthers = (): SavedSession[] => {
       const savedNow = new Set(saved.values());
-      // E1i M1: restore の途中の保存で、まだ起こしていない agent-sessions.json の記録（codex 等）を落とさない（mainItems と同じ形）
       const pending = [...restorePending].filter((r) => !savedNow.has(r) && !isClaude(r) && !(typeof r.name === "string" && foreign.has(r.name)));
       return [...[...saved.values()].filter((r) => !isClaude(r)), ...pending, ...[...foreign.values()].filter((r) => !foreignInMain.has(r.name))];
     };
+    /** 移しの途中の名前が 2 つの file に重なる時は、journal の移し先の行だけを書く（collapseSessionRows。読む側と同じ）。 */
+    const collapsedPair = (): { main: SavedSession[]; others: SavedSession[] } => {
+      const m = rawMain();
+      const o = rawOthers();
+      if (!opts.handover) return { main: m, others: o };
+      try { const c = collapseSessionRows(m as never, o as never, opts.handover.readJournal()); return { main: c.main as never, others: c.others as never }; } catch { return { main: m, others: o }; }
+    };
+    const othersItems = (): SavedSession[] => collapsedPair().others;
     // E2-3g3: 書く直前にもう一度、設定 file の外からの変更を取り込む（取り込みと書き込みの間の窓を狭める）。書く側が関数を受ける store だけ
     const lazy = <T,>(st: { lazy?: boolean } | undefined, build: () => T[]): T[] | (() => T[]) =>
       st?.lazy === true && adopt
@@ -1515,6 +1531,19 @@ export function createSessionManager(opts: {
    * 起動の指示（run）があれば、入力を止めて prompt つきで start する。start が投げた・起動しなかった時は解く（指示は渡らなかった扱い）。
    * run が無ければ今までの start（指示も入力の停止も無い）。
    */
+  /** 移した session の会話 log に divider{migrated} を 1 回だけ入れる（dividerFor の一覧。log に同じ印が在れば入れない = 再起動で 2 重にならない）。 */
+  const pushMigratedDivider = (name: string): void => {
+    try {
+      const j = opts.handover?.readJournal();
+      if (!j) return;
+      const listed = Object.values(j.entries).some((e) => e.plan.dividerFor.includes(name) || e.plan.deferred.includes(name) || name in e.plan.deferredMoves);
+      if (!listed) return;
+      const marker = `handover:${saved.get(name)?.agentId ?? ""}`;
+      const page = conv.hub.page(name, { latest: true }, 200).events as Array<{ event?: { kind?: string; reason?: string; sessionId?: string } }>;
+      if (page.some((x) => x.event?.kind === "divider" && x.event.reason === "migrated" && x.event.sessionId === marker)) return;
+      conv.hub.push(name, { type: "event", event: { kind: "divider", reason: "migrated", at: Date.now(), sessionId: marker } } as NormalizedOutput);
+    } catch (e) { log(`区切りを入れられない: ${name} ${e instanceof Error ? e.message : String(e)}`); }
+  };
   /** journal が file を書き換えた後、in-memory の記録を読み直す（同じ object を直す。起動中の session の参照を保つ）。 */
   const reloadFromDisk = async (): Promise<void> => {
     let list = await store.load();
@@ -1524,12 +1553,16 @@ export function createSessionManager(opts: {
     }
     const byName = new Map<string, SavedSession>();
     for (const r of [...list, ...agentList]) if (typeof r.name === "string") byName.set(r.name, r);
+    const movedNames: string[] = [];
     for (const [name, cur] of saved) {
       const fresh = byName.get(name);
       if (!fresh) continue;
+      if (cur.agentId !== fresh.agentId || cur.agent !== fresh.agent) movedNames.push(name);
       for (const k of Object.keys(cur)) if (!(k in fresh)) delete (cur as unknown as Record<string, unknown>)[k];
       Object.assign(cur, fresh);
     }
+    // 移った session ごとに、今ある session の変更の知らせを 1 回出す（journal の続きで起動時に移った物も）
+    for (const name of movedNames) opts.events?.publish({ reason: "updated", name });
   };
   /** 未割当（削除で定義が無くなった）session は Claude として起動せず断る。 */
   const unassignedReason = (name: string): string | null => {
@@ -2389,6 +2422,8 @@ export function createSessionManager(opts: {
     },
     conversationBlock: (name) => {
       if (!isConversation(name)) return null;
+      const un = unassignedReason(name);
+      if (un) return un;
       const s = conv.sessions.get(name);
       const failed = convFailure(name);
       if (failed !== undefined) return `会話の claude の起動に失敗している（${failed}）`;
@@ -2580,6 +2615,28 @@ export function createSessionManager(opts: {
 
     unassignedReason,
     reloadFromDisk,
+    async beforeSend(name) {
+      const un = unassignedReason(name);
+      if (un) return { ok: false, reason: un };
+      if (!opts.handover) return { ok: true, switched: false };
+      let r: { applied: boolean; reason?: string };
+      try {
+        r = await manager.applyDeferred(name);
+      } catch (e) {
+        return { ok: false, reason: `新しい定義へ移せなかった（発言は送っていない）: ${e instanceof Error ? e.message : String(e)}` };
+      }
+      if (!r.applied) return { ok: true, switched: false };
+      if (unassignedReason(name)) return { ok: false, reason: UNASSIGNED_REASON };
+      // 新しい会話を始める（旧い providerSessionId は再開に使わない）。眠っている session は起こさない
+      if (saved.get(name)?.sleeping) return { ok: true, switched: true };
+      try {
+        await manager.restartFresh(name);
+      } catch (e) {
+        return { ok: false, reason: `新しい会話を始められなかった（発言は送っていない）: ${e instanceof Error ? e.message : String(e)}` };
+      }
+      pushMigratedDivider(name);
+      return { ok: true, switched: true };
+    },
     async applyDeferred(name) {
       if (!opts.handover) return { applied: false };
       const r = await opts.handover.applyDeferred(name);

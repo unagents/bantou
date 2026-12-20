@@ -450,7 +450,11 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     isStandIn: (name) => infoOf(name)?.capabilities?.messenger === "stand-in",
     isSleeping: (name) => infoOf(name)?.sleeping === true,
     stateOf: (name) => infoOf(name)?.activity ?? "unknown",
-    enqueue: (name, text, state, o) => supervisor.enqueueNotice(name, text, state, o),
+    enqueue: async (name, text, state, o) => {
+      const pre = await sessions.beforeSend(name);
+      if (!pre.ok) return { queued: false, reason: pre.reason };
+      return supervisor.enqueueNotice(name, text, state, o);
+    },
     probe: (name) => supervisor.noticeProbe(name),
     wake: (name) => sessions.wake(name),
     store: createNoticeStore(join(stateDir, "pending-notices"), log),
