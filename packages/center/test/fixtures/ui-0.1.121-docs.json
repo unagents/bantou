@@ -1,0 +1,397 @@
+{
+ "source": "packages/ui（api/*.ts と composables/tempChat.ts）の GraphQL の document。公開版 tag v0.1.121 = commit 3e58eeed5536d136d07ead7bc1d295bea94f5551 から、export された定数と、field の組（0.1.80 / 0.1.81 / 全部）で組み立てる関数の結果を書き出した。同一の文字列は 1 つにまとめてある",
+ "docs": [
+  {
+   "name": "api/approval-docs.ts#M_REJECT_APPROVAL",
+   "doc": "mutation RejectApproval($id: String!) { rejectApproval(id: $id) { id session question options operation target digest status askedAt option\n  resolvedBy { kind id } resolvedAt revokedBy { kind id } revokedAt withdrawnAt ackedAt declineReason sessionGoneAt } }"
+  },
+  {
+   "name": "api/approval-docs.ts#M_RESOLVE_APPROVAL",
+   "doc": "mutation ResolveApproval($id: String!, $option: String!) { resolveApproval(id: $id, option: $option) { id session question options operation target digest status askedAt option\n  resolvedBy { kind id } resolvedAt revokedBy { kind id } revokedAt withdrawnAt ackedAt declineReason sessionGoneAt } }"
+  },
+  {
+   "name": "api/approval-docs.ts#M_REVOKE_APPROVAL",
+   "doc": "mutation RevokeApproval($id: String!) { revokeApproval(id: $id) { id session question options operation target digest status askedAt option\n  resolvedBy { kind id } resolvedAt revokedBy { kind id } revokedAt withdrawnAt ackedAt declineReason sessionGoneAt } }"
+  },
+  {
+   "name": "api/approval-docs.ts#Q_APPROVALS",
+   "doc": "query Approvals { pendingApprovals { id session question options operation target digest status askedAt option\n  resolvedBy { kind id } resolvedAt revokedBy { kind id } revokedAt withdrawnAt ackedAt declineReason sessionGoneAt } approvals { id session question options operation target digest status askedAt option\n  resolvedBy { kind id } resolvedAt revokedBy { kind id } revokedAt withdrawnAt ackedAt declineReason sessionGoneAt } }"
+  },
+  {
+   "name": "api/approval-docs.ts#Q_CLIENT_KIND",
+   "doc": "query ApprovalClientKind { centerInfo { clientKind } }"
+  },
+  {
+   "name": "api/approval-docs.ts#S_APPROVALS_CHANGED",
+   "doc": "subscription ApprovalsChanged { approvalsChanged { reason approval { id session question options operation target digest status askedAt option\n  resolvedBy { kind id } resolvedAt revokedBy { kind id } revokedAt withdrawnAt ackedAt declineReason sessionGoneAt } } }"
+  },
+  {
+   "name": "api/center-features.ts#Q_CENTER_FEATURES",
+   "doc": "query CenterFeatures { centerVersion { protocolFeatures } }"
+  },
+  {
+   "name": "api/conversation.ts#M_ANSWER_ASK",
+   "doc": "mutation AnswerAsk($session: String!, $askId: String!, $reply: AskReplyInput!) { answerAsk(session: $session, askId: $askId, reply: $reply) { result decision by message queued resolution } }"
+  },
+  {
+   "name": "api/conversation.ts#M_INTERRUPT",
+   "doc": "mutation Interrupt($session: String!) { interrupt(session: $session) }"
+  },
+  {
+   "name": "api/conversation.ts#M_SEND_MESSAGE",
+   "doc": "mutation SendMessage($session: String!, $text: String!, $attachmentIds: [String!]) { sendMessage(session: $session, text: $text, attachmentIds: $attachmentIds) { result } }"
+  },
+  {
+   "name": "api/conversation.ts#Q_CONVERSATION_PAGE",
+   "doc": "query ConversationPage($session: String!, $before: Int, $limit: Int) { conversationPage(session: $session, before: $before, limit: $limit) { events { kind seq at sessionId data } oldestSeq headSeq epoch hasOlder truncatedBefore partial { sessionId messageId index textDelta thinking } } }"
+  },
+  {
+   "name": "api/conversation.ts#Q_CONVERSATION_PAGE_OLD",
+   "doc": "query ConversationPage($session: String!, $before: Int, $limit: Int) { conversationPage(session: $session, before: $before, limit: $limit) { events { kind seq at sessionId data } oldestSeq headSeq epoch hasOlder truncatedBefore partial { sessionId messageId index textDelta } } }"
+  },
+  {
+   "name": "api/conversation.ts#Q_PENDING_ASKS",
+   "doc": "query PendingAsks($session: String!) { pendingAsks(session: $session) { askId data } }"
+  },
+  {
+   "name": "api/conversation.ts#S_CONVERSATION",
+   "doc": "subscription Conversation($session: String!, $after: Int!, $epoch: String) { conversation(session: $session, after: $after, epoch: $epoch) { kind seq at sessionId data } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#M_ATTACH_TO_SESSION",
+   "doc": "mutation AttachToSession($session: String!, $type: String!, $dataB64: String!) { attachToSession(session: $session, type: $type, dataB64: $dataB64) { path bytes } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#M_CANCEL_AGENT_LOGIN",
+   "doc": "mutation CancelAgentLogin($attemptId: String!) { cancelAgentLogin(attemptId: $attemptId) { attemptId agentId kind state loginUrl deviceCode reason startedAt expiresAt } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#M_CHECK_AGENT_EXECUTABLE",
+   "doc": "mutation CheckAgentExecutable($kind: String!, $path: String!) { checkAgentExecutable(kind: $kind, path: $path) { ok kind resolvedPath version reason warning } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#M_CHECK_AGENT_LOGIN",
+   "doc": "mutation CheckAgentLogin($agentId: String!) { checkAgentLogin(agentId: $agentId) { id name kind isDefault path version versionReason warning login sessions sessionCount loginStatus loginReason loginExpiresAt loginHome loginMethod checkedAt color isNewSessionDefault } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#M_CHECK_CENTER_UPDATE",
+   "doc": "mutation CheckCenterUpdate { checkCenterUpdate { currentVersion appVersion latestVersion checkedAt state step message canUpdate canUpdateReason host workingSessions { name state } available resultAt } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#M_CREATE_NAMED_AGENT",
+   "doc": "mutation CreateNamedAgent($name: String!, $kind: String!, $path: String, $color: String) { createNamedAgent(name: $name, kind: $kind, path: $path, color: $color) { id name kind isDefault path version versionReason warning login sessions sessionCount loginStatus loginReason loginExpiresAt loginHome loginMethod checkedAt color isNewSessionDefault } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#M_DELETE_NAMED_AGENT",
+   "doc": "mutation DeleteNamedAgent($id: String!) { deleteNamedAgent(id: $id) }"
+  },
+  {
+   "name": "api/graphql-docs.ts#M_DELETE_SESSION_REQUEST",
+   "doc": "mutation DeleteSessionRequest($session: String!, $id: String!) { deleteSessionRequest(session: $session, id: $id) { id title change } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#M_RESTART_SESSION",
+   "doc": "mutation RestartSession($name: String!) { restartSession(name: $name) }"
+  },
+  {
+   "name": "api/graphql-docs.ts#M_SET_DEFAULT_AGENT",
+   "doc": "mutation SetDefaultAgent($agentId: String) { setDefaultAgent(agentId: $agentId) { id } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#M_SET_SERVER_MAX_PARALLEL",
+   "doc": "mutation SetServerMaxParallel($server: String!, $maxParallel: Int) { setServerMaxParallel(server: $server, maxParallel: $maxParallel) { server ok error maxParallel { setting default effective } } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#M_SET_SESSION_AGENT",
+   "doc": "mutation SetSessionAgent($name: String!, $agentId: String!, $acknowledgeNewConversation: Boolean) { setSessionAgent(name: $name, agentId: $agentId, acknowledgeNewConversation: $acknowledgeNewConversation) { name agent agentId agentName model state sleeping } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#M_SET_SESSION_AGENT_INSTRUCTIONS",
+   "doc": "mutation SetSessionAgentInstructions($name: String!, $settings: ProjectSettingsInput!) { updateSessionSettings(name: $name, settings: $settings) { agentInstructions } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#M_SET_SESSION_AGENT_OPTION",
+   "doc": "mutation SetSessionAgentOption($name: String!, $key: String!, $value: String) { setSessionAgentOption(name: $name, key: $key, value: $value) { name agentOptions { key value } } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#M_SET_SESSION_MODEL",
+   "doc": "mutation SetSessionModel($name: String!, $model: String, $restart: Boolean) { setSessionModel(name: $name, model: $model, restart: $restart) { name model modelRestarted modelRestartReason } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#M_SET_SESSION_MODEL_INTERRUPT",
+   "doc": "mutation SetSessionModel($name: String!, $model: String, $restart: Boolean, $interrupt: Boolean) { setSessionModel(name: $name, model: $model, restart: $restart, interrupt: $interrupt) { name model effectiveModel modelRestarted modelRestartReason } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#M_SET_SESSION_MODEL_OLD",
+   "doc": "mutation SetSessionModel($name: String!, $model: String, $restart: Boolean) { setSessionModel(name: $name, model: $model, restart: $restart) { name model } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#M_SLEEP_SESSION",
+   "doc": "mutation SleepSession($name: String!) { sleepSession(name: $name) { name state accepted sleeping pending } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#M_SLEEP_SESSION_ACK",
+   "doc": "mutation SleepSessionAck($name: String!, $ack: Boolean) { sleepSession(name: $name, acknowledgeUnknownBackground: $ack) { name state accepted sleeping pending } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#M_START_AGENT_LOGIN",
+   "doc": "mutation StartAgentLogin($agentId: String!) { startAgentLogin(agentId: $agentId) { attemptId agentId kind state loginUrl deviceCode reason startedAt expiresAt } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#M_START_CENTER_UPDATE",
+   "doc": "mutation StartCenterUpdate($version: String!, $host: String!, $acknowledgedSessions: [String!]!) { startCenterUpdate(version: $version, host: $host, acknowledgedSessions: $acknowledgedSessions) { accepted } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#M_START_SESSION_LOGIN",
+   "doc": "mutation StartSessionLogin($name: String!) { startSessionLogin(name: $name) { name loginUrl } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#M_SUBMIT_AGENT_CREDENTIAL",
+   "doc": "mutation SubmitAgentCredential($agentId: String!, $credential: String!) { submitAgentCredential(agentId: $agentId, credential: $credential) { ok reason agent { id loginStatus loginReason } } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#M_SUBMIT_AGENT_LOGIN_CODE",
+   "doc": "mutation SubmitAgentLoginCode($attemptId: String!, $code: String!) { submitAgentLoginCode(attemptId: $attemptId, code: $code) { attemptId agentId kind state loginUrl deviceCode reason startedAt expiresAt } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#M_SUBMIT_SESSION_LOGIN_CODE",
+   "doc": "mutation SubmitSessionLoginCode($name: String!, $code: String!) { submitSessionLoginCode(name: $name, code: $code) { name ok auth error } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#M_SUBMIT_SESSION_LOGIN_CODE_KIND",
+   "doc": "mutation SubmitSessionLoginCode($name: String!, $code: String!) { submitSessionLoginCode(name: $name, code: $code) { name ok auth error reason } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#M_UPDATE_CENTER_SETTINGS",
+   "doc": "mutation UpdateCenterSettings($settings: CenterSettingsInput!) { updateCenterSettings(settings: $settings) { instructions addDirs outputStyle guardrailSchemas openspecUrl workerArgs mcpServers memory projectMemory mcp mcpConnections mcpSecrets coordinator } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#M_UPDATE_NAMED_AGENT",
+   "doc": "mutation UpdateNamedAgent($id: String!, $name: String, $path: String, $clearPath: Boolean, $color: String) { updateNamedAgent(id: $id, name: $name, path: $path, clearPath: $clearPath, color: $color) { id name kind isDefault path version versionReason warning login sessions sessionCount loginStatus loginReason loginExpiresAt loginHome loginMethod checkedAt color isNewSessionDefault } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#M_UPDATE_SESSION_SETTINGS",
+   "doc": "mutation UpdateSessionSettings($name: String!, $settings: ProjectSettingsInput!) { updateSessionSettings(name: $name, settings: $settings) { instructions addDirs outputStyle servers mcpServers memory projectMemory mcp mcpConnections mcpSecrets coordinator } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#Q_AGENTS",
+   "doc": "query Agents { agents { id label available reason capabilities { label remoteUrl backgroundCount outputStyle instructions } } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#Q_AGENT_LOGIN_ATTEMPT",
+   "doc": "query AgentLoginAttempt($attemptId: String!) { agentLoginAttempt(attemptId: $attemptId) { attemptId agentId kind state loginUrl deviceCode reason startedAt expiresAt } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#Q_AGENT_LOGIN_KINDS",
+   "doc": "query AgentLoginKinds { agents { id login } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#Q_AGENT_OPTIONS",
+   "doc": "query AgentOptions { agents { id options { key label kind choices { value label } help applies } } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#Q_CENTER_INFO",
+   "doc": "query CenterInfo { centerInfo { workspace } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#Q_CENTER_SETTINGS",
+   "doc": "query CenterSettings { centerSettings { instructions addDirs outputStyle guardrailSchemas openspecUrl workerArgs mcpServers memory projectMemory mcp mcpConnections mcpSecrets coordinator } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#Q_CENTER_UPDATE",
+   "doc": "query CenterUpdate { centerUpdate { currentVersion appVersion latestVersion checkedAt state step message canUpdate canUpdateReason host workingSessions { name state } available resultAt } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#Q_NAMED_AGENTS",
+   "doc": "query NamedAgents($refreshVersions: Boolean) { namedAgents(refreshVersions: $refreshVersions) { id name kind isDefault path version versionReason warning login sessions sessionCount loginStatus loginReason loginExpiresAt loginHome loginMethod checkedAt color isNewSessionDefault } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#Q_RC_STATUS",
+   "doc": "query RcStatus { rcStatus { project path state pid sessionUrl restarts lastError } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#Q_REMOTES",
+   "doc": "query Remotes { remotes { remote_id session server state model createdAt finishedAt } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#Q_REMOTES_SERVERS",
+   "doc": "query Servers { servers { name host protocol lastSeen } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#Q_SERVER_MAX_PARALLEL",
+   "doc": "query ServerMaxParallel { serverMaxParallel { brokerError servers { name connected supported version maxParallel { setting default effective } } } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#Q_SESSION_AGENT_INSTRUCTIONS",
+   "doc": "query SessionAgentInstructions($name: String!) { sessionSettings(name: $name) { agentInstructions } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#Q_SESSION_AGENT_OPTIONS",
+   "doc": "query SessionAgentOptions($name: String!) { session(name: $name) { name agentOptions { key value } } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#Q_SESSION_CHANGES",
+   "doc": "query SessionChanges($session: String!) { sessionChanges(session: $session) { name title status } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#Q_SESSION_CHANGES_NAMES",
+   "doc": "query SessionChanges($session: String!) { sessionChanges(session: $session) { name } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#Q_SESSION_CHANGES_NO_STATUS",
+   "doc": "query SessionChanges($session: String!) { sessionChanges(session: $session) { name title } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#Q_SESSION_CHANGES_WITH_ID",
+   "doc": "query SessionChanges($session: String!) { sessionChanges(session: $session) { name title status requirementId } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#Q_SESSION_REQUEST",
+   "doc": "query SessionRequest($session: String!, $id: String!) { sessionRequest(session: $session, id: $id) { id title lane project kind protocol tags change updatedAt body artifacts { name capability status present approval { approved approvedAt } } missingSources { item artifact service kind reason detail } deletable } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#Q_SESSION_REQUEST_ARTIFACT",
+   "doc": "query SessionRequestArtifact($session: String!, $id: String!, $name: String!, $capability: String) { sessionRequestArtifact(session: $session, id: $id, name: $name, capability: $capability) { name capability content } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#Q_SESSION_SETTINGS",
+   "doc": "query SessionSettings($name: String!) { sessionSettings(name: $name) { instructions addDirs outputStyle servers mcpServers memory projectMemory mcp mcpConnections mcpSecrets coordinator } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#S_NAMED_AGENT_CHANGED",
+   "doc": "subscription NamedAgentChanged { namedAgentChanged { id removed agent { id name kind isDefault path version versionReason warning login sessions sessionCount loginStatus loginReason loginExpiresAt loginHome loginMethod checkedAt color isNewSessionDefault } } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#S_NAMED_AGENT_CHANGED_111",
+   "doc": "subscription NamedAgentChanged { namedAgentChanged { id removed agent { id name kind isDefault path version versionReason warning login sessions sessionCount loginStatus loginReason loginExpiresAt loginHome loginMethod checkedAt } } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#S_SESSIONS_CHANGED",
+   "doc": "subscription SessionsChanged { sessionsChanged { reason name detail } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#S_SESSIONS_CHANGED_NO_DETAIL",
+   "doc": "subscription SessionsChanged { sessionsChanged { reason name } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#S_SESSION_MESSAGE",
+   "doc": "subscription SessionMessage { sessionMessage { session text at } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#mCreateSession(all)",
+   "doc": "mutation CreateSession($name: String!, $path: String, $settings: ProjectSettingsInput) { createSession(name: $name, path: $path, settings: $settings) { name state sessionUrl source lastError path\n  contextUsage { usedTokens windowTokens percent updatedAt }\n  instructions activity activityAt background { subagents tasks }\n  remote { running waitingReply unreachable { server remoteId lastOkAt at kind taskId detail } lost { server remoteId lastOkAt at kind taskId detail } stopped { server remoteId lastOkAt at kind taskId detail } }\n  auth loginUrl loginError sleeping inputLocked agent backgroundKnown capabilities { label remoteUrl backgroundCount outputStyle instructions tempChat modelExample } model effectiveModel agentId agentName view } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#mCreateSession(all,agent)",
+   "doc": "mutation CreateSession($name: String!, $path: String, $settings: ProjectSettingsInput, $agent: String) { createSession(name: $name, path: $path, settings: $settings, agent: $agent) { name state sessionUrl source lastError path\n  contextUsage { usedTokens windowTokens percent updatedAt }\n  instructions activity activityAt background { subagents tasks }\n  remote { running waitingReply unreachable { server remoteId lastOkAt at kind taskId detail } lost { server remoteId lastOkAt at kind taskId detail } stopped { server remoteId lastOkAt at kind taskId detail } }\n  auth loginUrl loginError sleeping inputLocked agent backgroundKnown capabilities { label remoteUrl backgroundCount outputStyle instructions tempChat modelExample } model effectiveModel agentId agentName view } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#mCreateSession(0.1.81)",
+   "doc": "mutation CreateSession($name: String!, $path: String, $settings: ProjectSettingsInput) { createSession(name: $name, path: $path, settings: $settings) { name state sessionUrl source lastError path\n  contextUsage { usedTokens windowTokens percent updatedAt }\n  instructions activity activityAt background { subagents tasks }\n  remote { running waitingReply unreachable { server remoteId lastOkAt at kind taskId detail } lost { server remoteId lastOkAt at kind taskId detail } stopped { server remoteId lastOkAt at kind taskId detail } }\n  auth loginUrl loginError sleeping inputLocked } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#mCreateSession(0.1.81,agent)",
+   "doc": "mutation CreateSession($name: String!, $path: String, $settings: ProjectSettingsInput, $agent: String) { createSession(name: $name, path: $path, settings: $settings, agent: $agent) { name state sessionUrl source lastError path\n  contextUsage { usedTokens windowTokens percent updatedAt }\n  instructions activity activityAt background { subagents tasks }\n  remote { running waitingReply unreachable { server remoteId lastOkAt at kind taskId detail } lost { server remoteId lastOkAt at kind taskId detail } stopped { server remoteId lastOkAt at kind taskId detail } }\n  auth loginUrl loginError sleeping inputLocked } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#mCreateSession(0.1.80)",
+   "doc": "mutation CreateSession($name: String!, $path: String, $settings: ProjectSettingsInput) { createSession(name: $name, path: $path, settings: $settings) { name state sessionUrl source lastError path\n  contextUsage { usedTokens windowTokens percent updatedAt }\n  instructions activity activityAt background { subagents tasks }\n  remote { running waitingReply unreachable { server remoteId lastOkAt at kind taskId detail } lost { server remoteId lastOkAt at kind taskId detail } stopped { server remoteId lastOkAt at kind taskId detail } }\n  auth loginUrl loginError sleeping } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#mCreateSession(0.1.80,agent)",
+   "doc": "mutation CreateSession($name: String!, $path: String, $settings: ProjectSettingsInput, $agent: String) { createSession(name: $name, path: $path, settings: $settings, agent: $agent) { name state sessionUrl source lastError path\n  contextUsage { usedTokens windowTokens percent updatedAt }\n  instructions activity activityAt background { subagents tasks }\n  remote { running waitingReply unreachable { server remoteId lastOkAt at kind taskId detail } lost { server remoteId lastOkAt at kind taskId detail } stopped { server remoteId lastOkAt at kind taskId detail } }\n  auth loginUrl loginError sleeping } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#mCreateSessionWithAgentId(all)",
+   "doc": "mutation CreateSession($name: String!, $path: String, $settings: ProjectSettingsInput, $agentId: String) { createSession(name: $name, path: $path, settings: $settings, agentId: $agentId) { name state sessionUrl source lastError path\n  contextUsage { usedTokens windowTokens percent updatedAt }\n  instructions activity activityAt background { subagents tasks }\n  remote { running waitingReply unreachable { server remoteId lastOkAt at kind taskId detail } lost { server remoteId lastOkAt at kind taskId detail } stopped { server remoteId lastOkAt at kind taskId detail } }\n  auth loginUrl loginError sleeping inputLocked agent backgroundKnown capabilities { label remoteUrl backgroundCount outputStyle instructions tempChat modelExample } model effectiveModel agentId agentName view } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#mCreateSessionWithAgentId(0.1.81)",
+   "doc": "mutation CreateSession($name: String!, $path: String, $settings: ProjectSettingsInput, $agentId: String) { createSession(name: $name, path: $path, settings: $settings, agentId: $agentId) { name state sessionUrl source lastError path\n  contextUsage { usedTokens windowTokens percent updatedAt }\n  instructions activity activityAt background { subagents tasks }\n  remote { running waitingReply unreachable { server remoteId lastOkAt at kind taskId detail } lost { server remoteId lastOkAt at kind taskId detail } stopped { server remoteId lastOkAt at kind taskId detail } }\n  auth loginUrl loginError sleeping inputLocked } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#mCreateSessionWithAgentId(0.1.80)",
+   "doc": "mutation CreateSession($name: String!, $path: String, $settings: ProjectSettingsInput, $agentId: String) { createSession(name: $name, path: $path, settings: $settings, agentId: $agentId) { name state sessionUrl source lastError path\n  contextUsage { usedTokens windowTokens percent updatedAt }\n  instructions activity activityAt background { subagents tasks }\n  remote { running waitingReply unreachable { server remoteId lastOkAt at kind taskId detail } lost { server remoteId lastOkAt at kind taskId detail } stopped { server remoteId lastOkAt at kind taskId detail } }\n  auth loginUrl loginError sleeping } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#mUpdateSession(all)",
+   "doc": "mutation UpdateSession($name: String!, $newName: String, $path: String, $move: Boolean) { updateSession(name: $name, newName: $newName, path: $path, move: $move) { name state sessionUrl source lastError path\n  contextUsage { usedTokens windowTokens percent updatedAt }\n  instructions activity activityAt background { subagents tasks }\n  remote { running waitingReply unreachable { server remoteId lastOkAt at kind taskId detail } lost { server remoteId lastOkAt at kind taskId detail } stopped { server remoteId lastOkAt at kind taskId detail } }\n  auth loginUrl loginError sleeping inputLocked agent backgroundKnown capabilities { label remoteUrl backgroundCount outputStyle instructions tempChat modelExample } model effectiveModel agentId agentName view } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#mUpdateSession(0.1.81)",
+   "doc": "mutation UpdateSession($name: String!, $newName: String, $path: String, $move: Boolean) { updateSession(name: $name, newName: $newName, path: $path, move: $move) { name state sessionUrl source lastError path\n  contextUsage { usedTokens windowTokens percent updatedAt }\n  instructions activity activityAt background { subagents tasks }\n  remote { running waitingReply unreachable { server remoteId lastOkAt at kind taskId detail } lost { server remoteId lastOkAt at kind taskId detail } stopped { server remoteId lastOkAt at kind taskId detail } }\n  auth loginUrl loginError sleeping inputLocked } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#mUpdateSession(0.1.80)",
+   "doc": "mutation UpdateSession($name: String!, $newName: String, $path: String, $move: Boolean) { updateSession(name: $name, newName: $newName, path: $path, move: $move) { name state sessionUrl source lastError path\n  contextUsage { usedTokens windowTokens percent updatedAt }\n  instructions activity activityAt background { subagents tasks }\n  remote { running waitingReply unreachable { server remoteId lastOkAt at kind taskId detail } lost { server remoteId lastOkAt at kind taskId detail } stopped { server remoteId lastOkAt at kind taskId detail } }\n  auth loginUrl loginError sleeping } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#mWakeSession(all)",
+   "doc": "mutation WakeSession($name: String!) { wakeSession(name: $name) { name state sessionUrl source lastError path\n  contextUsage { usedTokens windowTokens percent updatedAt }\n  instructions activity activityAt background { subagents tasks }\n  remote { running waitingReply unreachable { server remoteId lastOkAt at kind taskId detail } lost { server remoteId lastOkAt at kind taskId detail } stopped { server remoteId lastOkAt at kind taskId detail } }\n  auth loginUrl loginError sleeping inputLocked agent backgroundKnown capabilities { label remoteUrl backgroundCount outputStyle instructions tempChat modelExample } model effectiveModel agentId agentName view } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#mWakeSession(0.1.81)",
+   "doc": "mutation WakeSession($name: String!) { wakeSession(name: $name) { name state sessionUrl source lastError path\n  contextUsage { usedTokens windowTokens percent updatedAt }\n  instructions activity activityAt background { subagents tasks }\n  remote { running waitingReply unreachable { server remoteId lastOkAt at kind taskId detail } lost { server remoteId lastOkAt at kind taskId detail } stopped { server remoteId lastOkAt at kind taskId detail } }\n  auth loginUrl loginError sleeping inputLocked } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#mWakeSession(0.1.80)",
+   "doc": "mutation WakeSession($name: String!) { wakeSession(name: $name) { name state sessionUrl source lastError path\n  contextUsage { usedTokens windowTokens percent updatedAt }\n  instructions activity activityAt background { subagents tasks }\n  remote { running waitingReply unreachable { server remoteId lastOkAt at kind taskId detail } lost { server remoteId lastOkAt at kind taskId detail } stopped { server remoteId lastOkAt at kind taskId detail } }\n  auth loginUrl loginError sleeping } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#namedAgentDocs(legacy).Q_NAMED_AGENTS",
+   "doc": "query NamedAgents($refreshVersions: Boolean) { namedAgents(refreshVersions: $refreshVersions) { id name kind isDefault path version versionReason warning login sessions sessionCount } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#namedAgentDocs(legacy).M_CREATE_NAMED_AGENT",
+   "doc": "mutation CreateNamedAgent($name: String!, $kind: String!, $path: String) { createNamedAgent(name: $name, kind: $kind, path: $path) { id name kind isDefault path version versionReason warning login sessions sessionCount } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#namedAgentDocs(legacy).M_UPDATE_NAMED_AGENT",
+   "doc": "mutation UpdateNamedAgent($id: String!, $name: String, $path: String, $clearPath: Boolean) { updateNamedAgent(id: $id, name: $name, path: $path, clearPath: $clearPath) { id name kind isDefault path version versionReason warning login sessions sessionCount } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#namedAgentDocs(legacy).M_CHECK_AGENT_LOGIN",
+   "doc": "mutation CheckAgentLogin($agentId: String!) { checkAgentLogin(agentId: $agentId) { id name kind isDefault path version versionReason warning login sessions sessionCount } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#namedAgentDocs(0.1.111).Q_NAMED_AGENTS",
+   "doc": "query NamedAgents($refreshVersions: Boolean) { namedAgents(refreshVersions: $refreshVersions) { id name kind isDefault path version versionReason warning login sessions sessionCount loginStatus loginReason loginExpiresAt loginHome loginMethod checkedAt } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#namedAgentDocs(0.1.111).M_CREATE_NAMED_AGENT",
+   "doc": "mutation CreateNamedAgent($name: String!, $kind: String!, $path: String) { createNamedAgent(name: $name, kind: $kind, path: $path) { id name kind isDefault path version versionReason warning login sessions sessionCount loginStatus loginReason loginExpiresAt loginHome loginMethod checkedAt } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#namedAgentDocs(0.1.111).M_UPDATE_NAMED_AGENT",
+   "doc": "mutation UpdateNamedAgent($id: String!, $name: String, $path: String, $clearPath: Boolean) { updateNamedAgent(id: $id, name: $name, path: $path, clearPath: $clearPath) { id name kind isDefault path version versionReason warning login sessions sessionCount loginStatus loginReason loginExpiresAt loginHome loginMethod checkedAt } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#namedAgentDocs(0.1.111).M_CHECK_AGENT_LOGIN",
+   "doc": "mutation CheckAgentLogin($agentId: String!) { checkAgentLogin(agentId: $agentId) { id name kind isDefault path version versionReason warning login sessions sessionCount loginStatus loginReason loginExpiresAt loginHome loginMethod checkedAt } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#qSessions(all)",
+   "doc": "query Sessions { sessions { reachable reason sessions { name state sessionUrl source lastError path\n  contextUsage { usedTokens windowTokens percent updatedAt }\n  instructions activity activityAt background { subagents tasks }\n  remote { running waitingReply unreachable { server remoteId lastOkAt at kind taskId detail } lost { server remoteId lastOkAt at kind taskId detail } stopped { server remoteId lastOkAt at kind taskId detail } }\n  auth loginUrl loginError sleeping inputLocked agent backgroundKnown capabilities { label remoteUrl backgroundCount outputStyle instructions tempChat modelExample } model effectiveModel agentId agentName view } } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#qSessions(0.1.81)",
+   "doc": "query Sessions { sessions { reachable reason sessions { name state sessionUrl source lastError path\n  contextUsage { usedTokens windowTokens percent updatedAt }\n  instructions activity activityAt background { subagents tasks }\n  remote { running waitingReply unreachable { server remoteId lastOkAt at kind taskId detail } lost { server remoteId lastOkAt at kind taskId detail } stopped { server remoteId lastOkAt at kind taskId detail } }\n  auth loginUrl loginError sleeping inputLocked } } }"
+  },
+  {
+   "name": "api/graphql-docs.ts#qSessions(0.1.80)",
+   "doc": "query Sessions { sessions { reachable reason sessions { name state sessionUrl source lastError path\n  contextUsage { usedTokens windowTokens percent updatedAt }\n  instructions activity activityAt background { subagents tasks }\n  remote { running waitingReply unreachable { server remoteId lastOkAt at kind taskId detail } lost { server remoteId lastOkAt at kind taskId detail } stopped { server remoteId lastOkAt at kind taskId detail } }\n  auth loginUrl loginError sleeping } } }"
+  },
+  {
+   "name": "composables/tempChat.ts#M_CLOSE_TEMP",
+   "doc": "mutation CloseTempChat($session: String!) { closeTempChat(session: $session) }"
+  },
+  {
+   "name": "composables/tempChat.ts#M_OPEN_TEMP",
+   "doc": "mutation OpenTempChat($session: String!) { openTempChat(session: $session) { key state claudeSessionId } }"
+  },
+  {
+   "name": "composables/tempChat.ts#Q_TEMP_CHAT",
+   "doc": "query TempChat($session: String!) { tempChat(session: $session) { key state } }"
+  }
+ ]
+}
