@@ -86,11 +86,13 @@ export interface RemoteRecord {
   /** 最後の launch に付けた選択（2.5.0 の agentSelection）のエージェントとモデルの id。選択を付けない launch では無い。 */
   pluginId?: string;
   modelId?: string;
+  /** 登録の id で指されて名前に直した launch の、その id（最後の 1 つ）。server が起動し直して id が替わった後も、その id で指されればこの控えを引く。一覧には出さない。 */
+  launchedAs?: string;
   createdAt: string;
 }
 
 /** remote_list が返す 1 件。desktop の画面に出す項目名は旧 1.x のまま。 */
-export type RemoteView = RemoteRecord & {
+export type RemoteView = Omit<RemoteRecord, "launchedAs"> & {
   state: RemoteState;
   /** 止まっている（state=stopped）時だけ。ws の最後の書き込みの時刻（ISO）。 */
   finishedAt?: string;
@@ -274,8 +276,9 @@ export function createRemoteManager(opts: {
   const viewOf = (r: RemoteRecord): RemoteView => {
     const state = stateOf(r);
     const last = tracker.lastAt(parentOf(r));
+    const { launchedAs: _hidden, ...shown } = r;
     return {
-      ...r,
+      ...shown,
       state,
       ...(state === "stopped" && last !== undefined ? { finishedAt: new Date(last).toISOString() } : {}),
       owners: [r.session],
@@ -398,6 +401,18 @@ export function createRemoteManager(opts: {
   });
 
   const find = (session: string, server: string): RemoteRecord | undefined => records.find((r) => r.session === session && r.server === server);
+  /**
+   * 控えを引く道具（remote_stop・worker_reply・remote_wait）の、渡された server を控えの server に直す。渡された文字のままの控えが在ればそれ（名前で指した時は今までと同じ）。
+   * 無ければ、その id で指して起動した控え、次に broker の表（send と同じ link.targetOf）で登録の名前に直す。直せなければ渡された文字のまま。owner 省略 = 全部の session の控え。
+   */
+  const serverOfRecord = async (server: string, owner?: string): Promise<string> => {
+    const own = records.filter((r) => owner === undefined || r.session === owner);
+    if (own.some((r) => r.server === server)) return server;
+    const launched = own.find((r) => r.launchedAs === server);
+    if (launched) return launched.server;
+    const at = await link.targetOf(server);
+    return at.ok ? at.name : server;
+  };
 
   /** launch ごとの控え用の id（外部記憶の task event の識別。protocol には出ない）。 */
   const newLaunchId = (): string => `l-${nowMs().toString(36)}-${randomBytes(3).toString("hex")}`;
@@ -450,6 +465,7 @@ export function createRemoteManager(opts: {
           serverName: r.server,
           ...(typeof r.model === "string" ? { model: r.model } : {}),
           ...(isValidPluginId(r.pluginId) && isValidModelId(r.modelId) ? { pluginId: r.pluginId, modelId: r.modelId } : {}),
+          ...(typeof r.launchedAs === "string" ? { launchedAs: r.launchedAs } : {}),
           createdAt: typeof r.createdAt === "string" ? r.createdAt : new Date(nowMs()).toISOString(),
         });
       }
@@ -561,6 +577,12 @@ export function createRemoteManager(opts: {
         delete rec.modelId;
         Object.assign(rec, agent);
       }
+      if (server !== input.server) {
+        rec.launchedAs = input.server;
+        // 選択を持つ前に、id のまま作った控えが在れば、名前の控え 1 つにまとめる
+        const byId = find(input.owner, input.server);
+        if (byId) records.splice(records.indexOf(byId), 1);
+      }
       await persist();
       wake();
       opts.memoryEvents?.task(input.owner, { capId: parentId, taskId: newLaunchId(), goal: input.prompt });
@@ -568,9 +590,10 @@ export function createRemoteManager(opts: {
       return { remote_id: remoteIdOf(parentId, server), server, ...(model !== undefined ? { model } : {}), sent: true };
     },
 
-    async stop({ owner, server }) {
+    async stop({ owner, server: given }) {
       checkOwner(owner);
-      checkServer(server);
+      checkServer(given);
+      const server = await serverOfRecord(given, owner);
       const rec = find(owner, server);
       const parentId = capSessionName(owner);
       // server の名前が broker の表に居ない（止まっている・broker から一時的に外れている・名前が変わった）時は stop を送れない。控えが在れば、控えだけ消す（消せないと、古い名前の控えが残り続ける）
@@ -602,12 +625,14 @@ export function createRemoteManager(opts: {
       return { remote_id: remoteIdOf(parentId, server), server, sent: note === undefined, forgotten, ...(note !== undefined ? { note } : {}) };
     },
 
-    async reply({ owner, server, session_id, order, content }) {
+    async reply({ owner, server: given, session_id, order, content }) {
       if (owner !== undefined) checkOwner(owner);
-      checkServer(server);
+      checkServer(given);
       if (session_id.length === 0 || session_id.includes("\0")) throw new Error("session_id が不正（空・NUL 文字は不可）");
       if (content !== undefined && content.includes("\0")) throw new Error("content が不正（NUL 文字は不可）");
-      if (owner !== undefined) checkScope(owner, server);
+      if (owner !== undefined) checkScope(owner, given);
+      // owner の無い desktop の口は控えを引かないので、渡された server のまま送る
+      const server = owner === undefined ? given : await serverOfRecord(given, owner);
       await link.reply(server, { sessionId: session_id, order, ...(content !== undefined ? { content } : {}) });
       if (owner !== undefined) {
         const rec = find(owner, server);
@@ -657,8 +682,9 @@ export function createRemoteManager(opts: {
       return { servers, out_of_scope: servers === undefined ? 0 : records.filter((r) => r.session === owner && !inRange(r.server, servers)).length };
     },
 
-    async wait({ remote_id, server, owner, timeoutSec }) {
+    async wait({ remote_id, server: given, owner, timeoutSec }) {
       const sec = Math.min(Math.max(timeoutSec ?? WAIT_DEFAULT_SEC, 1), WAIT_MAX_SEC);
+      const server = given === undefined ? undefined : await serverOfRecord(given, owner);
       let targets = records.filter((r) => (owner === undefined || r.session === owner) && (remote_id === undefined || r.remote_id === remote_id) && (server === undefined || r.server === server));
       if (remote_id === undefined && server === undefined && owner === undefined) throw new Error("remote_id を省略するには owner（session）が必要");
       if (targets.length === 0) throw new Error(`待つ remote が無い${remote_id !== undefined ? `: ${remote_id}` : ""}`);

@@ -41,6 +41,20 @@ session の記録（sessions.json / agent-sessions.json の 1 件）に、ロー
 
 test（`packages/center/test/remote-agents.test.ts`）: 「記録 × server の指し方: …」、「remote_send と remote_create: …」、「登録の id で指した時も、…」、「登録の id で指し、…」、「名前に直す間の変更: …」、「選択の無い session: …」、「選択を持つ session の起動の時に broker が切れた: …」。
 
+### 控えを引く道具（remote_stop・worker_reply・remote_wait）
+
+server を登録の id で指されても、起動の時に作った控えを引く（`remotes.ts` の `serverOfRecord`。選択の有無に依らない）。順は次のとおり。
+
+1. 渡された文字のままの控えが在れば、それ。名前で指した時の宛先・返り値・控え・server が表に居ない時の `sent: false` は、今までと同じ。
+2. その id で指して起動した控え（控えの `launchedAs`。一覧には出さない）。server が起動し直して id が替わっていても引ける。
+3. broker の表で登録の名前に直す（起動と同じ `ServerLink.targetOf`）。直せなければ、渡された文字のまま今までの道へ。
+
+- 直した時は、送る先・返り値の server も登録の名前になる。owner の無い口（画面からの `replyWorker`）は控えを引かないので、直さない。
+- 選択を持つ前に id のまま作った控えは、選択を持った後の id での起動で、名前の控え 1 つにまとめる。
+- 選択の無い session が id で起動した控えは id のままなので（今までと同じ）、名前で指した `remote_stop` では消えない。id で指して消す。
+
+test: 「remote_stop: …」（選択の有無 × 起動の指し方 × 止める指し方 × server の状態）、「控えを引く道具: …」。
+
 ### 選択が在る時
 
 その session × その server に選択が在る時だけ、次の順で送る。

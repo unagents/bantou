@@ -107,18 +107,22 @@ function setup(workerArgs?: () => string[] | undefined, realLink?: ServerLink) {
   const fl = { ...fakeLink(), ...(realLink ? { link: realLink } : {}) };
   const settled: string[] = [];
   const remoteAgents = createRemoteAgents({ link: fl.link, sessions, onSettled: (n) => settled.push(n) });
+  const time = { now: 1 };
+  const tracker = createWorkerTracker({ now: () => time.now, silentMs: 60_000 });
+  const replies: unknown[] = [];
   const remotes = createRemoteManager({
     link: fl.link,
     store: { load: async () => recs, save: async (items: RemoteRecord[]) => void (recs = items) },
     log,
-    tracker: createWorkerTracker({ now: () => 1, silentMs: 60_000 }),
+    tracker,
+    memoryEvents: { task: () => {}, reply: (owner, e) => void replies.push([owner, e]) },
     wsUrl: () => WS,
     ...(workerArgs ? { workerArgs } : {}),
     agentSelections: (o) => sessions.remoteAgentRecordOf(o),
     serversOf: (o) => sessions.serversOf(o),
     summaryCheckMs: 0,
   });
-  return { ...fl, ...fs, sessions, remoteAgents, remotes, events, settled, managerLogs: logs };
+  return { ...fl, ...fs, sessions, remoteAgents, remotes, events, settled, managerLogs: logs, replies, tracker, time };
 }
 
 const refused = async (p: Promise<unknown>, kind: string): Promise<void> => {
@@ -1015,4 +1019,75 @@ test("選択を持つ session の起動の時に broker が切れた: 生の文�
       await a.link.close();
     }
   }
+});
+
+// ---- 控えを引く道具（remote_stop・worker_reply・remote_wait）の server の指し方（D79） ----
+
+/** 起動した後の broker の表。 */
+const AFTER = { "そのまま": (r: Reg[]) => r, "server が起動し直した（id が替わった）": (r: Reg[]) => r.map((x) => (x.id === "i1" ? { ...x, id: "n1" } : x)), "server が居ない": (r: Reg[]) => r.filter((x) => x.id !== "i1") };
+type Stopped = { to: string[]; server: string; sent: boolean; forgotten: boolean; note: boolean; left: string[] } | "error";
+const ok = (to: string, server: string, forgotten = true, left: string[] = []): Stopped => ({ to: [to], server, sent: true, forgotten, note: false, left });
+const gone = (server: string): Stopped => ({ to: [], server, sent: false, forgotten: true, note: true, left: [] });
+// 選択の有無・起動の指し方・止める指し方 → 表の 3 つの状態（AFTER の順）の結果
+const STOPS: [string, unknown, "s1" | "i1", "s1" | "i1", [Stopped, Stopped, Stopped]][] = [
+  ["選択なし", NONE, "s1", "s1", [ok("i1", "s1"), ok("n1", "s1"), gone("s1")]],
+  ["選択なし", NONE, "s1", "i1", [ok("i1", "s1"), "error", "error"]],
+  ["選択なし", NONE, "i1", "i1", [ok("i1", "i1"), gone("i1"), gone("i1")]],
+  ["選択なし", NONE, "i1", "s1", [ok("i1", "s1", false, ["i1"]), ok("n1", "s1", false, ["i1"]), "error"]],
+  ["s1 の選択", [S1], "s1", "s1", [ok("i1", "s1"), ok("n1", "s1"), gone("s1")]],
+  ["s1 の選択", [S1], "s1", "i1", [ok("i1", "s1"), "error", "error"]],
+  ["s1 の選択", [S1], "i1", "i1", [ok("i1", "s1"), ok("n1", "s1"), gone("s1")]],
+  ["s1 の選択", [S1], "i1", "s1", [ok("i1", "s1"), ok("n1", "s1"), gone("s1")]],
+];
+for (const [what, record, launchAs, stopAs, expected] of STOPS) {
+  test(`remote_stop: ${what}・${launchAs} で起動して ${stopAs} で止める（そのまま / 起動し直した / 居ない）`, async () => {
+    const got: Stopped[] = [];
+    for (const after of Object.values(AFTER)) {
+      recs = [];
+      const a = await recorded(record);
+      await a.remotes.send({ owner: "p1", server: launchAs, prompt: "go" });
+      assert.deepEqual(Object.keys(a.remotes.list()[0]!).filter((k) => /as$/i.test(k)), [], "一覧に内部の項目を出さない");
+      // center を起こし直しても同じ（控えは file から読む）
+      recs = structuredClone(recs);
+      await a.remotes.restore();
+      a.broker.regs = after(a.broker.regs);
+      const r = await a.remotes.stop({ owner: "p1", server: stopAs }).catch((e: Error) => (assert.match(e.message, /表に居ない/), undefined));
+      const to = a.broker.sent.filter((m) => m.body.order === "stop").map((m) => m.to);
+      if (r) assert.equal(r.remote_id, `p1-cap@${r.server}`);
+      got.push(r ? { to, server: r.server, sent: r.sent, forgotten: r.forgotten, note: r.note !== undefined, left: a.remotes.list().map((x) => x.server) } : "error");
+      await a.link.close();
+    }
+    assert.deepEqual(got, expected);
+  });
+}
+
+test("控えを引く道具: id で指しても名前の控えを引く。選択を持つ前に id で作った控えは、次の起動で名前の控え 1 つにまとまる", async () => {
+  const a = await recorded(NONE);
+  await a.remotes.send({ owner: "p1", server: "i1", prompt: "go" });
+  assert.deepEqual(a.remotes.list().map((x) => x.remote_id), ["p1-cap@i1"]);
+  await a.remoteAgents.save("p1", "s1", "claude", "sonnet");
+  await a.remotes.send({ owner: "p1", server: "i1", prompt: "go" });
+  assert.deepEqual(a.remotes.list().map((x) => x.remote_id), ["p1-cap@s1"]);
+  a.tracker.note("p1-cap");
+  a.time.now += 120_000;
+  for (const server of ["s1", "i1"]) {
+    assert.equal((await a.remotes.wait({ owner: "p1", server, timeoutSec: 1 })).remote_id, "p1-cap@s1", `remote_wait ${server}`);
+    assert.deepEqual(await a.remotes.reply({ owner: "p1", server, session_id: "w1", order: "approve" }), { server: "s1", session_id: "w1", order: "approve", sent: true }, `worker_reply ${server}`);
+  }
+  assert.deepEqual(a.replies, [0, 1].map(() => ["p1", { capId: "p1-cap@s1", workerId: "w1", text: "approve" }]));
+  assert.deepEqual(a.broker.sent.filter((m) => m.body.callType === "reply").map((m) => m.to), ["i1", "i1"]);
+  await assert.rejects(a.remotes.wait({ owner: "p1", server: "i2" }), /^Error: 待つ remote が無い$/);
+  // 別の session が同じ id のまま作った控えは見ない（その控えも消さない）
+  recs = [...structuredClone(recs), { remote_id: "q1-cap@i1", session: "q1", server: "i1", serverName: "i1", createdAt: "2026-12-21T00:00:00.000Z" }];
+  await a.remotes.restore();
+  assert.equal((await a.remotes.stop({ owner: "p1", server: "i1" })).forgotten, true);
+  assert.deepEqual(a.remotes.list().map((x) => x.remote_id), ["q1-cap@i1"]);
+  // 名前で起動した控えを、覚えの無い id で引く（表から直す）
+  await a.remotes.send({ owner: "p1", server: "s2", prompt: "go" });
+  a.tracker.note("p1-cap");
+  a.time.now += 120_000;
+  assert.equal((await a.remotes.wait({ owner: "p1", server: "i2", timeoutSec: 1 })).remote_id, "p1-cap@s2");
+  await a.remotes.reply({ owner: "p1", server: "i2", session_id: "w2", order: "reject" });
+  assert.deepEqual(a.replies.at(-1), ["p1", { capId: "p1-cap@s2", workerId: "w2", text: "reject" }]);
+  await a.link.close();
 });
