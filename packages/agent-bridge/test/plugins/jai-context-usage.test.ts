@@ -83,7 +83,7 @@ describe("JAI usage probe", () => {
     probe.advance(); // モデルの変更・再開・停止
     release(single(77));
     await tick();
-    assert.deepEqual(out, []);
+    assert.equal(out.length, 0);
     probe.onRunEnd("r2", { getUsage: async () => single(5) });
     await tick();
     assert.equal(out[0]!.totalTokens, 5);
@@ -103,6 +103,6 @@ describe("JAI usage probe", () => {
     b.probe.advance();
     await tick();
     assert.equal(a.out[0]!.totalTokens, 1);
-    assert.deepEqual(b.out, []);
+    assert.equal(b.out.length, 0);
   });
 });
