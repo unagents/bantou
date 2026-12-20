@@ -12,6 +12,7 @@ async function start(code: string) {
   const broken: string[] = [];
   const stdin = createChildStdin(child, (c) => broken.push(c));
   const closed = once(child, "close");
+  const eof = once(child.stdout!, "end");
   await once(child.stdout!, "data");
   const kill = async () => {
     try {
@@ -21,7 +22,12 @@ async function start(code: string) {
     }
     await closed;
   };
-  return { child, stdin, broken, closed, kill };
+  /** 子が終わり、口が閉じた事を OS の側で確かめる（子の stdout の EOF + 全 thread の終了）。固定の時間は待たない。 */
+  const dead = async () => {
+    await eof;
+    waitDeadSync(child.pid!);
+  };
+  return { child, stdin, broken, closed, kill, dead };
 }
 
 const ALIVE = "setInterval(() => {}, 1000)";
@@ -41,7 +47,7 @@ test("child-stdin: 子が stdin だけを閉じた → 最初の write から fa
 
 test("child-stdin: 子が自分で終わった → exit の知らせの前でも false", async () => {
   const c = await start("setTimeout(() => process.exit(0), 20)");
-  waitDeadSync(c.child.pid!);
+  await c.dead();
   const wrote = c.stdin.write("x\n");
   await c.closed;
   assert.equal(wrote, false);
@@ -51,7 +57,7 @@ test("child-stdin: 子が自分で終わった → exit の知らせの前でも
 test("child-stdin: 子が group ごと殺された → exit の知らせの前でも false", async () => {
   const c = await start(ALIVE);
   process.kill(-c.child.pid!, "SIGKILL");
-  waitDeadSync(c.child.pid!);
+  await c.dead();
   const wrote = c.stdin.write("x\n");
   await c.closed;
   assert.equal(wrote, false);
