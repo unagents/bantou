@@ -7,7 +7,7 @@ import { DEFAULT_SESSION, DEFAULT_UPDATE, type Config } from "../../../../server
 
 const cfg = (allowed: string[]): Config => ({
   workspace: "", broker: { port: 0, bind: "127.0.0.1", discovery: "off", token: "" }, mcp: { port: 0, bind: "127.0.0.1" },
-  session: { ...structuredClone(DEFAULT_SESSION), claude: "/nonexistent/claude" }, update: { ...DEFAULT_UPDATE }, extraMcp: {}, agents: { allowed },
+  session: { ...structuredClone(DEFAULT_SESSION), claude: "/nonexistent/claude", maxParallel: 2 }, update: { ...DEFAULT_UPDATE }, extraMcp: {}, agents: { allowed },
 });
 const plugin = (id: string, probe: () => Promise<ProbeResult>): AgentPlugin => ({
   manifest: {
