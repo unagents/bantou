@@ -182,8 +182,8 @@ export type AgentEvent =
       clear?: true;
       /** 変化の通知の要否を部品が決める時だけ。無ければ本体が値（使用量・窓・％・モデル）の変化で決める。 */
       notify?: boolean;
-      /** JAI だけ。その run を始めた時のモデル（今の session のモデルと違えば捨てる）。 */
-      runModel?: string;
+      /** JAI だけ。その run を始めた時に session に設定されていたモデルの値（既定のままなら null。今の session のモデルと違えば捨てる）。 */
+      runModel?: string | null;
       /** JAI だけ。その run を始めてから知らせを作るまでの経過 ms（時計の違う process の時刻は比べない。受け取った時刻から引いて run の始めを見る）。 */
       runAgeMs?: number;
     }

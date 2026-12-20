@@ -2475,6 +2475,7 @@ export function createSessionManager(opts: {
           replaceSaved(name, prev);
           throw new Error(`状態ファイルに保存できない: ${(e as Error).message}`);
         }
+        opts.onUsageEpoch?.(name);
         const label = `${opts.namedAgentInfo?.(curId)?.name ?? curId} -> ${na.name}`;
         if (!running) {
           // 眠っている・止まっている session は記録と起動の登録だけ替える（起こさない）。引継ぎの参照・未読は記録・身代わりに残る

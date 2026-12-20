@@ -9,10 +9,11 @@ export type VerifiedJaiContextUsage = { usedTokens: number; windowTokens: null; 
 
 /**
  * host へ渡す使用量の知らせ。会話の stream の event（ContextBody）とは別の型で、会話の stream・履歴・保存には載せない（使用量の経路だけ）。
- * 「測れない」は数値の欄を持たない。runModel = その run を始めた時のモデル、runAgeMs = その run を始めてから知らせを作るまでの経過（ms。
- * 時計の違う process の間で時刻を比べない為、host は受け取った時刻から引いて run の始めを見積もる）。
+ * 「測れない」は数値の欄を持たない。runModel / runAgeMs は必須（欠けた知らせは host が値として受けない）。
+ * runModel = 「その run を始めた時に、その session に設定されていたモデルの値。既定のままなら null」。実行子が解決した実モデル名ではない。
+ * runAgeMs = その run を始めてから知らせを作るまでの経過（有限で 0 以上の ms。時計の違う process の間で時刻を比べない為、host は受け取った時刻から引いて run の始めを見積もる）。
  */
-export type JaiUsageReport = { measured: true; usedTokens: number; runModel?: string; runAgeMs?: number } | { measured: false; runModel?: string; runAgeMs?: number };
+export type JaiUsageReport = { measured: true; usedTokens: number; runModel: string | null; runAgeMs: number } | { measured: false; runModel: string | null; runAgeMs: number };
 
 /** `usage.context.single === true` で inputTokens が有限の非負整数の時だけ値。それ以外は null（測れない）。キャッシュ分は足さない。 */
 export function normalizeJaiUsage(raw: unknown): VerifiedJaiContextUsage | null {
@@ -42,12 +43,15 @@ export type JaiUsageProbeOptions = {
   now?: () => number;
 };
 
-/** run の始めの情報（#7 の実行子が渡す）。model = その run を始めた時のモデル、startedAtMs = その run の始めの now()（同じ process の時計）。 */
-export type JaiRunInfo = { model?: string | null; startedAtMs?: number };
+/**
+ * run の始めの情報（#7 の実行子が渡す。必須）。model = その run を始めた時に session に設定されていたモデルの値（既定のままなら null。実行子が解決した実モデル名ではない）、
+ * startedAtMs = その run の始めの now()（同じ process の時計）。startedAtMs が有限の数でない・未来なら「測れない」にする。
+ */
+export type JaiRunInfo = { model: string | null; startedAtMs: number };
 
 export interface JaiUsageProbe {
   /** run の終わりに 1 行で呼ぶ（待たない・投げない）。同じ runId は 2 回目以降は何もしない。前の run とモデルが違えば自分で世代を進める。 */
-  onRunEnd(runId: string, query: JaiQueryUsageLike | null | undefined, run?: JaiRunInfo): void;
+  onRunEnd(runId: string, query: JaiQueryUsageLike | null | undefined, run: JaiRunInfo): void;
   /** 世代を進める（再開・停止。モデル変更は onRunEnd が見る）。進む前に始めた取得の答えは捨てる。 */
   advance(): void;
 }
@@ -65,9 +69,12 @@ export function createJaiUsageProbe(o: JaiUsageProbeOptions): JaiUsageProbe {
       if (done.has(runId)) return;
       done.add(runId);
       if (done.size > 64) done.delete(done.values().next().value as string);
-      const model = run?.model;
-      if (model !== undefined && lastModel !== undefined && model !== lastModel) generation++;
-      if (model !== undefined) lastModel = model;
+      const model: string | null = typeof run?.model === "string" ? run.model : null;
+      if (lastModel !== undefined && model !== lastModel) generation++;
+      lastModel = model;
+      const startedAtMs = run?.startedAtMs;
+      const ageMs = typeof startedAtMs === "number" && Number.isFinite(startedAtMs) ? now() - startedAtMs : NaN;
+      const runValid = (run?.model === null || typeof run?.model === "string") && Number.isFinite(ageMs) && ageMs >= 0;
       const gen = generation;
       let settled = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -76,12 +83,9 @@ export function createJaiUsageProbe(o: JaiUsageProbeOptions): JaiUsageProbe {
         settled = true;
         clearTimeout(timer);
         if (gen !== generation) return;
-        const meta = {
-          ...(typeof model === "string" ? { runModel: model } : {}),
-          ...(run?.startedAtMs !== undefined ? { runAgeMs: Math.max(0, now() - run.startedAtMs) } : {}),
-        };
+        const meta = { runModel: model, runAgeMs: runValid ? ageMs : 0 };
         try {
-          o.emit(u ? { measured: true, usedTokens: u.usedTokens, ...meta } : { measured: false, ...meta });
+          o.emit(u && runValid ? { measured: true, usedTokens: u.usedTokens, ...meta } : { measured: false, ...meta });
         } catch {
           /* 出口の失敗で会話を止めない */
         }

@@ -66,9 +66,13 @@ export function createContextUsageTracker(opts: { targets: () => UsageTarget[]; 
   const since = new Map<string, number>();
   /** JAI: 旧い run の答え（別のモデル・起動・モデル変更より前に始めた run）か。時刻は Center が受け取った時刻 e.at と、event の経過 runAgeMs だけで見る。 */
   const stale = (name: string, t: UsageTarget, e: Extract<AgentEvent, { type: "usage" }>): boolean => {
-    if (e.runModel !== undefined && jaiUsageKey("jai", e.runModel) !== t.key) return true;
-    if (e.runAgeMs === undefined) return false;
-    const runStart = e.at - e.runAgeMs;
+    const modelOk = e.runModel === null || typeof e.runModel === "string";
+    const ageOk = typeof e.runAgeMs === "number" && Number.isFinite(e.runAgeMs) && e.runAgeMs >= 0;
+    // 値（測れた）は run の情報が揃い世代が合う時だけ受ける。欠けた・不正な物は出さない。測れないは、欠けていれば前の値を消す側（旧い run の物と分かる時だけ捨てる）
+    if (!e.clear && !(modelOk && ageOk)) return true;
+    if (modelOk && jaiUsageKey("jai", e.runModel as string | null) !== t.key) return true;
+    if (!ageOk) return false;
+    const runStart = e.at - (e.runAgeMs as number);
     const started = t.startedAt ? Date.parse(t.startedAt) : NaN;
     return runStart < Math.max(since.get(name) ?? -Infinity, Number.isNaN(started) ? -Infinity : started);
   };
@@ -111,6 +115,7 @@ export function createContextUsageTracker(opts: { targets: () => UsageTarget[]; 
     attach: (hub) => hub.subscribe((name, events) => events.forEach((e) => handle(name, e))),
     sweep() {
       const targets = opts.targets();
+      for (const name of [...since.keys()]) if (!targets.some((x) => x.name === name)) since.delete(name);
       for (const [name, v] of [...seen]) {
         const t = targets.find((x) => x.name === name);
         if (!t) {

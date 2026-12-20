@@ -1,12 +1,17 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { createJaiUsageProbe, normalizeJaiUsage, type JaiUsageReport } from "../../src/plugins/jai/context-usage.ts";
+import { createJaiUsageProbe, normalizeJaiUsage, type JaiRunInfo, type JaiUsageReport } from "../../src/plugins/jai/context-usage.ts";
 
 const single = (n: unknown) => ({ context: { single: true, inputTokens: n }, total: { inputTokens: 999999 }, estimatedSentTokens: 888888 });
 const tick = () => new Promise((r) => setTimeout(r, 15));
+const RUN: JaiRunInfo = { model: null, startedAtMs: 1000 };
+const NONE = { runModel: null, runAgeMs: 0 };
 const rig = (timeoutMs = 50) => {
   const out: JaiUsageReport[] = [];
-  return { out, probe: createJaiUsageProbe({ emit: (e) => out.push(e), timeoutMs }) };
+  const p = createJaiUsageProbe({ emit: (e) => out.push(e), timeoutMs, now: () => 1000 });
+  // 既定の run の情報（model: null = 既定のままの session）を足す
+  const probe = { ...p, onRunEnd: (id: string, q: Parameters<typeof p.onRunEnd>[1], run: JaiRunInfo = RUN) => p.onRunEnd(id, q, run) };
+  return { out, probe };
 };
 
 describe("normalizeJaiUsage", () => {
@@ -30,7 +35,7 @@ describe("JAI usage probe", () => {
     const { out, probe } = rig();
     probe.onRunEnd("r1", { getUsage: async () => single(12440) });
     await tick();
-    assert.deepEqual(out, [{ measured: true, usedTokens: 12440 }]);
+    assert.deepEqual(out, [{ measured: true, usedTokens: 12440, ...NONE }]);
   });
   it("null / single:false / 不正値 → 測れない", async () => {
     for (const raw of [null, { context: { single: false, inputTokens: 3 } }, single(-4)]) {
@@ -38,14 +43,14 @@ describe("JAI usage probe", () => {
       probe.onRunEnd("r", { getUsage: async () => raw });
       await tick();
       assert.equal(out.length, 1);
-      assert.deepEqual(out[0], { measured: false });
+      assert.deepEqual(out[0], { measured: false, ...NONE });
     }
   });
   it("累計や推定だけ → 測れない", async () => {
     const { out, probe } = rig();
     probe.onRunEnd("r", { getUsage: async () => ({ total: { inputTokens: 9 }, estimatedSentTokens: 9 }) });
     await tick();
-    assert.deepEqual(out[0], { measured: false });
+    assert.deepEqual(out[0], { measured: false, ...NONE });
   });
   it("例外・同期の例外・時間切れ・getUsage 無し・query 無し: 呼びは即戻り、測れないになるだけ", async () => {
     const cases: Array<unknown> = [
@@ -62,7 +67,7 @@ describe("JAI usage probe", () => {
       assert.ok(Date.now() - t0 < 10, "run の終端を待たせない");
       await new Promise((r) => setTimeout(r, 60));
       assert.equal(out.length, 1);
-      assert.deepEqual(out[0], { measured: false });
+      assert.deepEqual(out[0], { measured: false, ...NONE });
     }
   });
   it("1 run に 1 回まで", async () => {
@@ -92,7 +97,7 @@ describe("JAI usage probe", () => {
     probe.onRunEnd("r", { getUsage: () => new Promise((r) => setTimeout(() => r(single(9)), 40)) });
     await new Promise((r) => setTimeout(r, 70));
     assert.equal(out.length, 1);
-    assert.deepEqual(out[0], { measured: false });
+    assert.deepEqual(out[0], { measured: false, ...NONE });
   });
   it("2 つの session が混ざらない", async () => {
     const a = rig();
@@ -113,7 +118,7 @@ describe("JAI usage probe", () => {
       const raw = { get context(): never { throw new Error("getter"); } };
       probe.onRunEnd("r", { getUsage: async () => raw });
       await new Promise((r) => setTimeout(r, 60));
-      assert.deepEqual(out, [{ measured: false }]);
+      assert.deepEqual(out, [{ measured: false, ...NONE }]);
       assert.equal(normalizeJaiUsage(raw), null);
       assert.equal(normalizeJaiUsage({ context: { single: true, get inputTokens(): number { throw new Error("g2"); } } }), null);
       assert.deepEqual(un, []);
@@ -125,7 +130,7 @@ describe("JAI usage probe", () => {
     const { out, probe } = rig(10);
     probe.onRunEnd("r", { getUsage: () => new Promise((_, rej) => setTimeout(() => rej(new Error("late")), 30)) });
     await new Promise((r) => setTimeout(r, 70));
-    assert.deepEqual(out, [{ measured: false }]);
+    assert.deepEqual(out, [{ measured: false, ...NONE }]);
   });
   it("知らせに run のモデルと経過が載る。モデルが前と違えば自分で世代を進める（advance を呼ばなくても）", async () => {
     let t = 1000;
@@ -141,5 +146,25 @@ describe("JAI usage probe", () => {
     await tick();
     assert.equal(out.length, 2);
     assert.equal((out[1] as { usedTokens: number }).usedTokens, 30);
+  });
+});
+
+describe("run の情報は必須（欠け・不正は「測れない」）と runModel の意味", () => {
+  it("既定のままの session（model: null）の run は runModel: null で値が出る（実行子の実モデル名ではない）", async () => {
+    const { out, probe } = rig();
+    probe.onRunEnd("r", { getUsage: async () => single(5) }, { model: null, startedAtMs: 1000 });
+    await tick();
+    assert.deepEqual(out, [{ measured: true, usedTokens: 5, runModel: null, runAgeMs: 0 }]);
+  });
+  it("startedAtMs が NaN・Infinity・未来・数でない、run が無い → 値があっても測れない（1 回）", async () => {
+    for (const run of [{ model: "m", startedAtMs: NaN }, { model: "m", startedAtMs: Infinity }, { model: "m", startedAtMs: 5000 }, { model: "m", startedAtMs: "1" }, { model: "m" }, undefined, { model: 3, startedAtMs: 1000 }]) {
+      const out: JaiUsageReport[] = [];
+      const probe = createJaiUsageProbe({ emit: (e) => out.push(e), timeoutMs: 50, now: () => 1000 });
+      probe.onRunEnd("r", { getUsage: async () => single(9) }, run as never);
+      await tick();
+      assert.equal(out.length, 1, JSON.stringify(run));
+      assert.equal(out[0]?.measured, false, JSON.stringify(run));
+      assert.ok(Number.isFinite(out[0]?.runAgeMs) && (out[0]?.runAgeMs as number) >= 0);
+    }
   });
 });

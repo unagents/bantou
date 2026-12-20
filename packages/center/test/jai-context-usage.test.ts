@@ -4,11 +4,10 @@
  * 削除→同名の作り直し・リセッション・眠り→起き・モデル変更は、本物の SessionManager（usage-wiring と同じ配線）を通す。
  */
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, test } from "node:test";
 import { createAgentEventHub } from "../src/agents/events-hub.js";
 import type { AgentEvent } from "../src/agents/types.js";
@@ -30,10 +29,10 @@ test("橋: JAI の値・測れないは usage だけ（percent は null、数値
   const got: AgentEvent[] = [];
   const b = createConversationAgentEvents({ publish: (e) => got.push(...e), now: () => 5 });
   b.jaiUsage({ measured: true, usedTokens: 12440, runModel: "m1", runAgeMs: 3 });
-  b.jaiUsage({ measured: false, runModel: "m1" });
+  b.jaiUsage({ measured: false, runModel: null, runAgeMs: 0 });
   assert.deepEqual(got, [
     { type: "usage", at: 5, usedTokens: 12440, windowTokens: null, percent: null, runModel: "m1", runAgeMs: 3 },
-    { type: "usage", at: 5, usedTokens: null, windowTokens: null, percent: null, clear: true, runModel: "m1" },
+    { type: "usage", at: 5, usedTokens: null, windowTokens: null, percent: null, clear: true, runModel: null, runAgeMs: 0 },
   ]);
   // golden（develop d89c1906 の出力そのまま）
   got.length = 0;
@@ -54,8 +53,8 @@ test("JAI の知らせは会話の hub（stream・履歴）に 1 件も出ず、
   const hubSeen: string[] = [];
   hub.subscribe("j", hub.page("j", { latest: true }, 1).headSeq, hub.epoch, (i) => hubSeen.push(i.kind));
   const b = createConversationAgentEvents({ publish: (e) => agentEvents.publish("j", e) });
-  b.jaiUsage({ measured: true, usedTokens: 1 });
-  b.jaiUsage({ measured: false });
+  b.jaiUsage({ measured: true, usedTokens: 1, runModel: null, runAgeMs: 0 });
+  b.jaiUsage({ measured: false, runModel: null, runAgeMs: 0 });
   assert.equal(subs.length, 2);
   assert.deepEqual(hubSeen, []);
   assert.equal(hub.page("j", { latest: true }, 50).events.length, 0);
@@ -77,7 +76,7 @@ const mk = () => {
   };
   const val = (at: number, n: number, extra: Partial<Extract<AgentEvent, { type: "usage" }>> = {}): AgentEvent => ({ type: "usage", at, usedTokens: n, windowTokens: null, percent: null, ...extra });
   const clear = (at: number, extra: Partial<Extract<AgentEvent, { type: "usage" }>> = {}): AgentEvent => ({ type: "usage", at, usedTokens: null, windowTokens: null, percent: null, clear: true, ...extra });
-  return { hub, set, get, tracker, val, clear, at: (t: number) => void (clock = t) };
+  return { hub, targets, set, get, tracker, val, clear, at: (t: number) => void (clock = t) };
 };
 
 test("遅い値: m1 で 100 → m2 に変更 → 旧い run（m1 始まり）の 777 は、時刻が変更の前でも後でも捨てる", () => {
@@ -127,7 +126,7 @@ test("時計: at は Center が受け取った時刻。別の process の時刻�
   assert.equal(r.get("j")?.usedTokens, 10);
   r.hub.publish("j", [r.clear(T0 + 2100, { runModel: "m1", runAgeMs: 50 })]);
   assert.equal(r.get("j"), null, "測れないは前の値を消す（捨てない）");
-  r.hub.publish("j", [r.val(T0 + 2200, 11)]); // 経過・モデル無し（古い部品）も受ける
+  r.hub.publish("j", [r.val(T0 + 2200, 11, { runModel: "m1", runAgeMs: 0 })]);
   assert.equal(r.get("j")?.usedTokens, 11);
   // 起動の時刻（Center の時計）より前に始まった run は別の起動のもの
   r.set("j", "m1", "2026-11-03T10:05:00.000Z");
@@ -135,17 +134,85 @@ test("時計: at は Center が受け取った時刻。別の process の時刻�
   assert.equal(r.get("j"), null);
 });
 
+test("run の情報が欠けた・不正な値（測れた）は出さない: runModel 無し / runAgeMs が NaN・-5・無し / 両方無し（m1 で 100 → m2 に変更 → 旧い run の 777）", () => {
+  const r = mk();
+  r.set("j", "m1");
+  r.tracker.bump("j");
+  r.hub.publish("j", [r.val(T0 + 2000, 100, { runModel: "m1", runAgeMs: 10 })]);
+  assert.equal(r.get("j")?.usedTokens, 100);
+  r.at(T0 + 5000);
+  r.set("j", "m2");
+  r.tracker.bump("j");
+  const bad: Array<Partial<Extract<AgentEvent, { type: "usage" }>>> = [
+    {},
+    { runModel: "m2" },
+    { runModel: "m2", runAgeMs: Number.NaN },
+    { runModel: "m2", runAgeMs: -5 },
+    { runModel: "m2", runAgeMs: Number.POSITIVE_INFINITY },
+    { runAgeMs: 10 },
+    { runModel: "m1", runAgeMs: 10 },
+  ];
+  for (const extra of bad) {
+    r.hub.publish("j", [r.val(T0 + 9000, 777, extra)]);
+    assert.equal(r.get("j"), null, JSON.stringify(extra));
+  }
+  r.hub.publish("j", [r.val(T0 + 9100, 5, { runModel: "m2", runAgeMs: 10 })]);
+  assert.equal(r.get("j")?.usedTokens, 5);
+});
+
+test("測れない（clear）: 情報が欠けていれば前の値を消し、旧い run の物と分かれば捨てる", () => {
+  const r = mk();
+  r.set("j", "m1");
+  r.tracker.bump("j");
+  for (const extra of [{}, { runModel: "m1" }, { runAgeMs: Number.NaN }, { runModel: "m1", runAgeMs: -1 }]) {
+    r.hub.publish("j", [r.val(T0 + 2000, 100, { runModel: "m1", runAgeMs: 10 })]);
+    assert.equal(r.get("j")?.usedTokens, 100);
+    r.hub.publish("j", [r.clear(T0 + 2100, extra)]);
+    assert.equal(r.get("j"), null, `欠け: ${JSON.stringify(extra)}`);
+  }
+  r.hub.publish("j", [r.val(T0 + 2000, 100, { runModel: "m1", runAgeMs: 10 })]);
+  r.hub.publish("j", [r.clear(T0 + 2100, { runModel: "m2", runAgeMs: 10 })]); // 別のモデルの run = 旧い
+  r.hub.publish("j", [r.clear(T0 + 2100, { runModel: "m1", runAgeMs: 100_000 })]); // 起動より前に始まった run = 旧い
+  assert.equal(r.get("j")?.usedTokens, 100, "旧い run の測れないでは消えない");
+});
+
+test("既定のままの session（model なし）の run は runModel: null で値が出る。モデルを持つ session の null の run は旧い", () => {
+  const r = mk();
+  r.set("j", null);
+  r.tracker.bump("j");
+  r.hub.publish("j", [r.val(T0 + 2000, 42, { runModel: null, runAgeMs: 10 })]);
+  assert.equal(r.get("j")?.usedTokens, 42);
+  r.set("j", "m1");
+  r.tracker.bump("j");
+  r.hub.publish("j", [r.val(T0 + 3000, 43, { runModel: null, runAgeMs: 10 })]);
+  assert.equal(r.get("j"), null);
+});
+
+test("sweep: いなくなった session の since を消す（同名で作り直した時に、前の世代の時刻が残らない）", () => {
+  const r = mk();
+  r.at(T0 + 50_000);
+  r.set("j", "m1");
+  r.tracker.bump("j"); // since = T0 + 50000
+  r.hub.publish("j", [r.val(T0 + 60_000, 1, { runModel: "m1", runAgeMs: 100 })]);
+  assert.equal(r.get("j")?.usedTokens, 1);
+  r.targets.delete("j");
+  r.tracker.sweep();
+  r.at(T0 + 1000);
+  r.set("j", "m1"); // 作り直し（bump 無し）。前の since が残っていれば、下の T0+2000 の run は旧いと見なされて捨てられる
+  r.hub.publish("j", [r.val(T0 + 2000, 2, { runModel: "m1", runAgeMs: 10 })]);
+  assert.equal(r.get("j")?.usedTokens, 2);
+});
+
 // ---- 本物の SessionManager（usage-wiring と同じ配線）----
 let dir: string;
 /** center の確かめを通す為の、SDK の置き場の偽物（repo の .jai-sdk/<版>/。作った時だけ後で消す。SDK の中身は無い）。 */
-let placedFake: string | null = null;
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "center-jai-usage-"));
 });
 afterEach(async () => {
   delete process.env.JAI_ADDON_PATH;
-  if (placedFake) await rm(placedFake, { recursive: true, force: true });
-  placedFake = null;
+  delete process.env.NODE_PATH;
+  (createRequire(import.meta.url)("node:module") as unknown as { _initPaths(): void })._initPaths();
   setProbeForTest("jai", { ok: false, reason: "test 後" });
   await new Promise((r) => setTimeout(r, 50));
   await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
@@ -189,21 +256,21 @@ test("sessions の API: 値 → モデル変更 → 旧い run の答え / 削�
     contextUsage: (n, now) => contextUsage.get(n, now),
     onUsageEpoch: (n) => contextUsage.bump(n),
   });
-  const root = fileURLToPath(new URL("../../../", import.meta.url));
-  const ver = (JSON.parse(readFileSync(join(root, "packages/agent-bridge/scripts/jai/sdk.lock.json"), "utf8")) as { version: string }).version;
-  const sdkDir = join(root, ".jai-sdk", ver);
-  if (!existsSync(sdkDir)) {
-    placedFake = join(root, ".jai-sdk");
-    if (existsSync(placedFake)) placedFake = sdkDir;
-    await mkdir(join(sdkDir, "dist"), { recursive: true });
-    await writeFile(join(sdkDir, "dist", "index.js"), "export {};\n");
-    await writeFile(join(sdkDir, "package.json"), JSON.stringify({ version: ver }));
-  }
-  await writeFile(join(dir, "jai-addon.linux-x64.node"), "x");
-  process.env.JAI_ADDON_PATH = join(dir, "jai-addon.linux-x64.node");
+  // create / restore は JAI の確かめ（probeAgents）を自分で走らせる。SDK の偽物は repo の root（.jai-sdk/）でなく、この test の一時 dir に置き、
+  // addon は JAI_ADDON_PATH、SDK の package は NODE_PATH（既存の探し方）で見つけさせる。本体に環境変数・設定は足さない。
+  const nm = join(dir, "nm");
+  const pkg = join(nm, "@jai-tools", "agent-sdk");
+  await mkdir(join(pkg, "dist"), { recursive: true });
+  await writeFile(join(pkg, "dist", "index.js"), "export {};\n");
+  await writeFile(join(pkg, "package.json"), JSON.stringify({ name: "@jai-tools/agent-sdk", version: "0.0.0-test", exports: { ".": "./dist/index.js" } }));
+  const addon = join(dir, process.platform === "darwin" ? `jai-addon.darwin-${process.arch}.node` : `jai-addon.${process.platform}-${process.arch}.node`);
+  await writeFile(addon, "x");
+  process.env.JAI_ADDON_PATH = addon;
+  process.env.NODE_PATH = nm;
+  (createRequire(import.meta.url)("node:module") as unknown as { _initPaths(): void })._initPaths();
   await mgr.restore();
   map.clear();
-  setProbeForTest("jai", { ok: true, path: "/nonexistent/jai", source: "test" });
+  setProbeForTest("jai", { ok: true, path: addon, source: "test" });
   const mkJai = async (): Promise<void> => {
     await mgr.create({ name: "j1", path: join(dir, "j1"), agent: "jai", start: false });
     await mgr.setModel("j1", "m1");
@@ -223,7 +290,7 @@ test("sessions の API: 値 → モデル変更 → 旧い run の答え / 削�
   await mgr.setModel("j1", "m2");
   assert.equal(info()?.contextUsage, null, "モデルを変えたら消える");
   send({ measured: true, usedTokens: 777, runModel: "m1", runAgeMs: 1 });
-  send({ measured: true, usedTokens: 777, runModel: "m1" });
+  send({ measured: true, usedTokens: 777, runModel: "m1", runAgeMs: Number.NaN });
   assert.equal(info()?.contextUsage, null, "旧い run の答えで戻らない");
   // A→B→A
   await mgr.setModel("j1", "m1");
@@ -242,7 +309,7 @@ test("sessions の API: 値 → モデル変更 → 旧い run の答え / 削�
   await mgr.sleep("j1");
   await mgr.wake("j1").catch(() => {});
   assert.equal(info()?.contextUsage, null);
-  send({ measured: false, runModel: "m1" });
+  send({ measured: false, runModel: "m1", runAgeMs: 0 });
   assert.equal(info()?.contextUsage, null);
 
   // 削除 → 同名の作り直し
