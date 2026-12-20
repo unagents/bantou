@@ -1,4 +1,4 @@
-// 偽の `codex app-server`（対話用）。env: FAKE_LOG（受けた request を jsonl で追記）、FAKE_STATE（crash の目印の dir）、FAKE_STARTED=1（turn/started を出す）。
+// 偽の `codex app-server`（対話用）。env: FAKE_LOG（受けた request を jsonl で追記）、FAKE_STATE（crash の目印の dir）、FAKE_STARTED=1（turn/started を出す）、FAKE_SPLIT=ms（MODEL の agent message と turn/completed の間をあける。実機・負荷で別々の chunk になる順を決めて作る）。
 // turn/start の text で振る舞いが変わる: CRASH = 1 回だけ落ちる / DIE = 毎回落ちる / SLOW = interrupt まで終わらない /
 //   ASK・ASKQ・ASKHANG = 許可・質問の request を出して答えを agent message にする（HANG は答えを待つだけ）/ MODEL = turn/start の model を返す。
 import { appendFileSync, existsSync, writeFileSync } from "node:fs";
@@ -41,7 +41,13 @@ rl.on("line", (line) => {
       if (!existsSync(mark)) { writeFileSync(mark, "1"); process.exit(7); }
     }
     if (t === "SLOW") { active.slow = true; return; }
-    if (t === "MODEL") { msg(`model:${m.params.model ?? ""}`); return complete(); }
+    if (t === "MODEL") {
+      msg(`model:${m.params.model ?? ""}`);
+      const a = active, ms = Number(process.env.FAKE_SPLIT ?? 0);
+      if (!ms) return complete();
+      a.timer = setTimeout(() => complete("completed", a), ms);
+      return;
+    }
     if (t === "ASK" || t === "ASKQ" || t === "ASKHANG" || t.startsWith("ask:")) {
       pendingAsk = { hang: t === "ASKHANG" || t.startsWith("ask:") };
       return out(t === "ASKQ"
