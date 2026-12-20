@@ -253,6 +253,7 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
     push({
       kind: "run_end",
       result: { ...result, ...(session.sessionId ? { providerSessionId: session.sessionId } : {}), durationMs: Date.now() - startedAt },
+      ...(result.outcome !== "cancelled" ? { decidedBeforeStop: true as const } : {}),
     });
   }
 

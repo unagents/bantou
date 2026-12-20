@@ -163,6 +163,7 @@ export function startCodexWorker(req: RunRequest, signal: AbortSignal, deps: Cod
     push({
       kind: "run_end",
       result: { ...result, ...(threadId ? { providerSessionId: threadId } : {}), ...(usage ? { usage } : {}), durationMs: Date.now() - startedAt },
+      ...(result.outcome !== "cancelled" ? { decidedBeforeStop: true as const } : {}),
     });
   }
   const fail = (code: RunErrorCode, message: string, extra: Partial<RunResult> = {}) => finish({ outcome: "error", error: { code, message }, ...extra });

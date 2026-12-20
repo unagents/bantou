@@ -56,7 +56,12 @@ export type RunResult = {
 };
 
 /** run の終端。1 run に必ず 1 回（runtime の包みが守る）。seq / at / sessionId は host が付ける。 */
-export type RunEnd = { kind: "run_end"; result: RunResult };
+export type RunEnd = {
+  kind: "run_end";
+  result: RunResult;
+  /** plugin が「止められる前に自分で終わりの理由を決めた」印（失敗など）。閉じ始めた後に届いても、guard はこの印がある時だけ理由を cancelled に替えない。 */
+  decidedBeforeStop?: true;
+};
 
 /**
  * provider 側の会話の id の知らせ（init・/clear・再開で替わる）。対話は run が終わらず RunEnd が使えないので、これで知らせる。

@@ -231,7 +231,9 @@ export function guardHandle(inner: AgentHandle, signal: AbortSignal, opts: Guard
   };
   const cancelled = (reason: string): RunEnd => ({ kind: "run_end", result: { outcome: "cancelled", durationMs: Date.now() - startedAt, reason } });
   /** 閉じ始めた後の run_end: 終わりの理由は cancelled に揃え、会話の id・本文・使用量などは残す。 */
-  const closedEnd = (ev: RunEnd, reason: string): RunEnd => normalizeEnd({ kind: "run_end", result: { ...ev.result, outcome: "cancelled", reason } }, opts, startedAt);
+  const closedEnd = (ev: RunEnd, reason: string): RunEnd => ev.decidedBeforeStop === true && ev.result.outcome !== "cancelled"
+    ? { ...normalizeEnd(ev, opts, startedAt), decidedBeforeStop: true }
+    : normalizeEnd({ kind: "run_end", result: { ...ev.result, outcome: "cancelled", reason } }, opts, startedAt);
   /** stream が終端無しで終わった・例外を投げた。閉じている時は、plugin の close が済むのを待って cancelled で終わる（closeInner が出す）。 */
   const streamDown = (message: string) => {
     streamEnded = true;

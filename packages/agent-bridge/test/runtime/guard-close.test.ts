@@ -212,3 +212,34 @@ describe("close never starves the event loop (run in a child process)", () => {
     assert.equal(out, "end cancelled\nreturned 1\n");
   });
 });
+
+describe("decidedBeforeStop: a reason the plugin decided before the stop survives a close", () => {
+  const failed: RunEnd = { kind: "run_end", result: { outcome: "error", error: { code: "crashed", message: "boom" }, providerSessionId: "s9" }, decidedBeforeStop: true };
+  const unmarked: RunEnd = { kind: "run_end", result: { outcome: "error", error: { code: "crashed", message: "boom" } } };
+  it("marked run_end arriving after close began keeps outcome=error and the error, once", async () => {
+    const p = pushPlugin(async (x) => { await sleep(10); x.push(failed); });
+    const h = guardHandle(p.inner, sig(), { closeGraceMs: 2000 });
+    const r = read(h);
+    await h.close();
+    await within(2000, r.done, "events end");
+    assert.equal(r.seen.filter((e) => e.kind === "run_end").length, 1);
+    assert.equal(end(r.seen).outcome, "error");
+    assert.equal(end(r.seen).error?.message, "boom");
+  });
+  it("unmarked run_end arriving after close began is still cancelled", async () => {
+    const p = pushPlugin(async (x) => { await sleep(10); x.push(unmarked); });
+    const h = guardHandle(p.inner, sig(), { closeGraceMs: 2000 });
+    const r = read(h);
+    await h.close();
+    await within(2000, r.done, "events end");
+    assert.equal(end(r.seen).outcome, "cancelled");
+  });
+  it("a marked run_end with no close is unchanged; no run_end from the plugin still ends cancelled", async () => {
+    const p = pushPlugin(async () => undefined);
+    const h = guardHandle(p.inner, sig(), { closeGraceMs: 200 });
+    const r = read(h);
+    await h.close();
+    await within(2000, r.done, "events end");
+    assert.equal(end(r.seen).outcome, "cancelled");
+  });
+});

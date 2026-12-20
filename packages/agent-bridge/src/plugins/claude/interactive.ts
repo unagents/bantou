@@ -321,6 +321,8 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
     emit({ kind: "turn_end", result: "interrupted", reason: RESTART_INTERRUPT_REASON });
   };
 
+  /** 起動・起こし直しの失敗で、止められる前に終わりの理由を決めた（driver.stop の間に close が来ても、失敗の理由を残す） */
+  let decidedFailure = false;
   const finish = (exit: ClaudeStreamExit | null) => {
     if (ended || finished) return;
     finished = true;
@@ -338,7 +340,7 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
     if (spawnError) {
       const missing = (spawnError as NodeJS.ErrnoException).code === "ENOENT";
       result = { ...base, outcome: "error", error: { code: missing ? "executable_missing" : "crashed", message: `claude を起こせない: ${spawnError.name}` } };
-    } else if (closing || signal.aborted) {
+    } else if ((closing || signal.aborted) && !decidedFailure) {
       result = { ...base, outcome: "cancelled", signal: exit?.signal ?? null };
     } else if (failure) {
       result = { ...base, outcome: "error", error: failure };
@@ -351,7 +353,7 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
     } else {
       result = { ...base, outcome: "ok" };
     }
-    emit({ kind: "run_end", result });
+    emit({ kind: "run_end", result, ...(decidedFailure && result.outcome === "error" ? { decidedBeforeStop: true as const } : {}) });
   };
 
   const onExit = async (e: ClaudeStreamExit) => {
@@ -377,6 +379,7 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
       state = "failed";
       emit({ kind: "notice", level: "error", code: "restart_failed", text: "claude の起こし直しに失敗しました" });
       failure = failure ?? { code: "crashed", message: "claude の起こし直しに失敗しました" };
+      decidedFailure = true;
       if (driver && !driver.exited) await driver.stop();
       return finish(null);
     }
@@ -438,6 +441,7 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
     if (!r.ok) {
       state = "failed";
       if (r.reason === "initialize") failure = failure ?? { code: "crashed", message: `claude の initialize に失敗した: ${r.message ?? ""}` };
+      decidedFailure = !!failure;
       if (driver && !driver.exited) await driver.stop();
       return finish(null);
     }

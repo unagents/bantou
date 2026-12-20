@@ -1,0 +1,75 @@
+/**
+ * 失敗の回答が「中断」にならない（Issue #8 の 2 段目）。終わる理由が決まってから run_end を出すまでの間に close が来ても、
+ * 決めた理由（失敗）を残す。間は deferred で決める（固定の時間待ちを使わない）。決まりの本文は docs/design/agent-plugins.md「閉じる時」。
+ */
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { startInteractive } from "../../src/plugins/claude/interactive.ts";
+import { startClaudeStream } from "../../src/plugins/claude/stream-driver.ts";
+import { guardHandle, type AgentHandle, type RunEnd, type RuntimeEvent } from "../../src/runtime/index.ts";
+import { testDeps } from "@agent-hand/bantou-agent-bridge/runtime/testing";
+
+const SUP = fileURLToPath(new URL("./claude/fixtures/fake-claude-supervisor.mjs", import.meta.url));
+const TMP = mkdtempSync(join(tmpdir(), "close-decided-"));
+const HANG = join(TMP, "hang.mjs");
+writeFileSync(HANG, "setInterval(() => {}, 1000);\n");
+after(() => rmSync(TMP, { recursive: true, force: true }));
+
+const until = async (f: () => boolean, ms = 5000) => {
+  const end = Date.now() + ms;
+  while (!f()) { if (Date.now() > end) throw new Error("timeout"); await new Promise((r) => setTimeout(r, 5)); }
+};
+function deferred() { let go!: () => void; const p = new Promise<void>((r) => { go = r; }); return { p, go }; }
+const runEnd = (seen: RuntimeEvent[]) => seen.filter((e): e is RunEnd => e.kind === "run_end");
+
+/** driver.stop の返りを gate で止める。止めている間は stop が呼ばれた事（stopCalled）を知らせる。 */
+function gatedFactory(gate: Promise<void>, onStop: () => void): typeof startClaudeStream {
+  return ((o: Parameters<typeof startClaudeStream>[0]) => {
+    const d = startClaudeStream(o);
+    const stop = d.stop.bind(d);
+    return Object.assign(Object.create(Object.getPrototypeOf(d)), d, { get pid() { return d.pid; }, get exited() { return d.exited; }, send: d.send.bind(d), stop: () => { onStop(); return gate.then(() => stop()); } });
+  }) as typeof startClaudeStream;
+}
+
+for (const via of ["raw", "guard"] as const) {
+  test(`Claude 対話: 起動の失敗（initialize）の後の driver.stop の間に close が来ても、error のまま（${via}）`, async () => {
+    const gate = deferred();
+    let stopCalled = false;
+    const ctl = new AbortController();
+    const inner: AgentHandle = startInteractive(
+      { ...testDeps(), claudePath: process.execPath, prefixArgs: [HANG], fs: { ...testDeps().fs, exists: async () => true }, initializeTimeoutMs: 50, driverFactory: gatedFactory(gate.p, () => { stopCalled = true; }) },
+      { mode: "interactive", cwd: process.cwd(), profileRef: "p", modelValue: null, env: { PATH: process.env.PATH ?? "" }, permissionPolicy: { mode: "default" }, input: { text: "" }, closeGraceMs: 300 },
+      ctl.signal,
+    );
+    const h = via === "guard" ? guardHandle(inner, ctl.signal, { closeGraceMs: 3000 }) : inner;
+    const seen: RuntimeEvent[] = [];
+    const reading = (async () => { for await (const e of h.events) seen.push(e); })();
+    await until(() => stopCalled); // 失敗の理由は決まり、driver.stop の返りを待っている
+    const closing = h.close(); // この間に close
+    gate.go();
+    await closing;
+    await reading;
+    assert.equal(runEnd(seen).length, 1);
+    assert.equal(runEnd(seen)[0].result.outcome, "error", "失敗が中断に替わらない");
+    assert.equal(runEnd(seen)[0].result.error?.code, "crashed");
+  });
+}
+
+test("Claude 対話: 起動が済む前（理由が決まる前）の close は cancelled のまま", async () => {
+  const ctl = new AbortController();
+  const h = guardHandle(startInteractive(
+    { ...testDeps(), claudePath: process.execPath, prefixArgs: [HANG], fs: { ...testDeps().fs, exists: async () => true }, initializeTimeoutMs: 5000 },
+    { mode: "interactive", cwd: process.cwd(), profileRef: "p", modelValue: null, env: { PATH: process.env.PATH ?? "" }, permissionPolicy: { mode: "default" }, input: { text: "" }, closeGraceMs: 300 },
+    ctl.signal,
+  ), ctl.signal, { closeGraceMs: 3000 });
+  const seen: RuntimeEvent[] = [];
+  const reading = (async () => { for await (const e of h.events) seen.push(e); })();
+  await h.close();
+  await reading;
+  assert.equal(runEnd(seen).length, 1);
+  assert.equal(runEnd(seen)[0].result.outcome, "cancelled");
+});

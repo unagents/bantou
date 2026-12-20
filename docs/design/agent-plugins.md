@@ -107,6 +107,12 @@ RunErrorCode = auth_missing | permission_denied | unsupported_platform | executa
 | 3. 終端 | `cancelled` を 1 回だけ出す（`reason` は close なら "closed"、abort なら `signal.reason`）。plugin が閉じている間に出した `run_end` は `cancelled` に揃え、`providerSessionId`・`finalText`・`usage` などは残す（`error` は消す） | `run_end` の outcome は気にしなくてよい |
 | 4. 終端の後 | 来た物は全部捨てる。`close()` はここで返る | — |
 
+- **失敗の理由を、停止の間の close に取られない（「止められる前に自分で決めた」印）**: 失敗（is_error の result・起動の失敗・Codex の turn の失敗など）で終わると決めてから `run_end` を出すまでの間には、子を止める待ち（`driver.stop`・`stopAll`）がある。その間に `close` が来ると、`run_end` が「閉じ始めた後」に届き、上の規則で `cancelled` になって、利用者には「失敗」が「中断」と見える。これを防ぐ決まり:
+  1. 終わる理由を決める所を plugin の中の **1 か所**にする。先に決めた方が勝つ（2 度目の `finish` は、同じ Promise・同じ理由を返す。`close` が後から来ても理由は変わらない）。
+  2. 理由を **子を止める前に**決めた `run_end` には、`decidedBeforeStop: true` を付ける（`RunEnd` の項目。`result` の中ではない）。付けるのは `error`・`ok` など、plugin が自分で決めた物だけ。`close`・abort が決めた `cancelled` には付けない。
+  3. 包みは、閉じ始めた後に届いた `run_end` が **印を持ち、outcome が `cancelled` でない時だけ**、`outcome`・`error`・`providerSessionId` などをそのまま残す。**印の無い `run_end` は今までどおり `cancelled` に揃える**。終端は必ず 1 回。
+  4. 理由が決まる**前**に来た `close` は、今までどおり `cancelled`。対話の Claude で、is_error の result を受けただけの時は process が終わらない（run は続く）ので、**その後**に利用者が止めたなら `cancelled` が正しい（印は付けない）。
+  5. Center の `finishStopped` などは outcome を見ないので、失敗の理由は、画面に出る event（notice など）でも利用者に見える様にする。
 - 閉じ始める**前に**包みが受けた `run_end` は、その理由のまま（plugin が先に自分で終わっていた）。境は「包みが受けた順」で決まる。
 - 上限で必ず終わる: plugin の `close()` が返らない・例外を投げる、stream が終わらない・例外を投げる、誰も events を読まない、のどれでも、上限までに終端を出して返す。plugin の `close()` が済めば上限は待たない（`run_end` が無くても、出してある event を受け終えたら終端を出す）。timer・listener は残らない。
 - plugin の `close()` は 1 回しか呼ばれないが、**signal の abort と `close()` は続けて来る**（包みは abort を受けると `close()` も呼ぶ）。2 度目の停止にすぐ返すと、包みは「片付けが済んだ」と見て終端を出してしまう。停止の処理は 1 つの Promise にして、どちらにも同じ物を返す。
