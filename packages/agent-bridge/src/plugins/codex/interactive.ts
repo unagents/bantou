@@ -73,6 +73,7 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
   };
   const startedAt = Date.now();
   let ended = false;
+  let lastPid: number | undefined;
   /** 終わり始めた（終端はまだ）。この後は app-server を起こさない */
   let finishing = false;
   let closing: Promise<void> | null = null;
@@ -181,6 +182,7 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
         }
       },
       onSpawn: (pid) => {
+        lastPid = pid;
         guarded(req.hooks?.onSpawn)({ pid, pgid: pid });
       },
       onResumed: opt?.onResumed ? (thread, threadId) => opt.onResumed!(thread, threadId) : undefined,
@@ -243,7 +245,7 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
     status(result.outcome === "error" ? "error" : "stopped");
     ended = true;
     try {
-      req.hooks?.onExit?.();
+      req.hooks?.onExit?.(lastPid);
     } catch {
       /* 無視 */
     }

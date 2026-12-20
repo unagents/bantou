@@ -283,7 +283,7 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
       stream: streamOpts(resume),
       onLine: (l) => { if (driver === d) onLine(l); },
       onRawLine: (t) => hook(() => hooks?.onRawLine?.(t)),
-      onExit: (e) => { if (driver === d) { hook(() => hooks?.onExit?.()); void onExit(e); } else hook(() => hooks?.onExit?.()); },
+      onExit: (e) => { if (driver === d) { hook(() => hooks?.onExit?.(d.pid)); void onExit(e); } else hook(() => hooks?.onExit?.(d.pid)); },
       onError: (e) => { spawnError = e; },
       onStderr: (t) => { stderrTail = (stderrTail + t).slice(-2000); },
       closeGraceMs: request.closeGraceMs,

@@ -113,6 +113,7 @@ export function startCodexWorker(req: RunRequest, signal: AbortSignal, deps: Cod
   };
   const startedAt = Date.now();
   let ended = false;
+  let lastPid: number | undefined;
   let driver: CodexAppServerDriver | null = null;
   let threadId: string | undefined;
   let turnId: string | undefined;
@@ -152,7 +153,7 @@ export function startCodexWorker(req: RunRequest, signal: AbortSignal, deps: Cod
     if (timer) clearTimeout(timer);
     await stopAll();
     try {
-      req.hooks?.onExit?.();
+      req.hooks?.onExit?.(lastPid);
     } catch {
       /* host の hook の例外は run を壊さない */
     }
@@ -265,6 +266,7 @@ export function startCodexWorker(req: RunRequest, signal: AbortSignal, deps: Cod
     driver = d;
     if (d.pid !== undefined) {
       try {
+        lastPid = d.pid;
         req.hooks?.onSpawn?.({ pid: d.pid, pgid: d.pid });
       } catch {
         /* 無視 */

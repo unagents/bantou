@@ -59,7 +59,7 @@ export function toRunOptions(req: RunRequest, claude: string): ClaudeRunOptions 
     ...(req.outputSchema ? { jsonSchema: JSON.stringify(req.outputSchema) } : {}),
     onSpawn: (c: ChildProcess) => { if (c.pid !== undefined) hooks?.onSpawn?.({ pid: c.pid, pgid: c.pid }); },
     onLine: (l: string) => hooks?.onRawLine?.(l),
-    onExit: () => hooks?.onExit?.(),
+    onExit: (pid) => hooks?.onExit?.(pid),
   };
 }
 
