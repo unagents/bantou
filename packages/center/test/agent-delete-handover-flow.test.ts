@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
+import { createHandoverPort } from "../src/handover-port.js";
 import { createAgentDeleteHandover, JOURNAL_FILE } from "../src/agent-delete-handover.js";
 import { parseConfig, type ProjectConfig } from "../src/config.js";
 import { createSessionManager, type SavedSession } from "../src/sessions.js";
@@ -52,7 +53,8 @@ async function boot(o: { running?: Set<string>; fault?: (p: string) => void; res
   const mgr = createSessionManager({ config, supervisor: fakeSupervisor(started), store, agentStore, log: () => {}, waitMs: 0, conversation: { claudePath: process.execPath, prefixArgs: [FAKE_CLAUDE] }, handover: { readJournal: () => handover.readJournal(), applyDeferred: (n: string) => handover.applyDeferred(n) }, events: { publish: (e: { reason: string; name?: string }) => void events.push(e) } } as never);
   await mgr.restore();
   mgrs.push(mgr as never);
-  return { mgr, handover, events, running, started, resumed };
+  const port = createHandoverPort(handover, () => mgr);
+  return { mgr, handover, port, events, running, started, resumed };
 }
 const rows = (f: string): any[] => JSON.parse(readFileSync(join(dir, f), "utf8"));
 const all = (): any[] => [...rows("sessions.json"), ...rows("agent-sessions.json")];
@@ -118,8 +120,8 @@ test("同時の（削除 と 追加）: 最後の 1 件の削除の後に追加�
 test("2 つの削除が同時: 両方終わり、session は 1 行ずつ", async () => {
   await seed({ agents: [A1, A2, A3], defaultAgentId: "a-1", main: [{ name: "x", agentId: "a-2" }, { name: "y", agentId: "a-3" }] });
   const b = await boot();
-  await Promise.all([b.handover.remove("a-2"), b.handover.remove("a-3")]);
-  await b.mgr.reloadFromDisk();
+  // 本番と同じ配線（sessions の直列の中で行い、読み直しも中で行う）。handover を直に並べると、manager の保存が引き継ぎの書き込みを旧い行で上書きし得る（本番はこの道を通らない）
+  await Promise.all([b.port.remove("a-2"), b.port.remove("a-3")]);
   assert.equal(one("x").agentId, "a-1");
   assert.equal(one("y").agentId, "a-1");
   assert.deepEqual(b.handover.readJournal().entries, {});
@@ -171,8 +173,7 @@ test("眠り・手での再起動・model 変更の起こし直しの前に、�
   await seed({ agents: [A1, A2], defaultAgentId: "a-1", main: [{ name: "w", agentId: "a-2", conversationId: "cw", sleeping: true }, { name: "r", agentId: "a-2", conversationId: "cr" }, { name: "m", agentId: "a-2", conversationId: "cm" }] });
   const running = new Set(["w", "r", "m"]);
   const b = await boot({ running });
-  await b.handover.remove("a-2");
-  await b.mgr.reloadFromDisk();
+  await b.port.remove("a-2");
   running.clear();
   await b.mgr.wake("w").catch(() => undefined);
   assert.equal(one("w").agentId, "a-1", "wake の前");
