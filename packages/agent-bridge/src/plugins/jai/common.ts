@@ -15,6 +15,8 @@ export type JaiRunDeps = {
   driverFactory?: (o: JaiSdkDriverOptions) => JaiSdkDriver;
   readyTimeoutMs?: number;
   turnStartTimeoutMs?: number;
+  /** この host の manifest に出した catalog。起動前の再検証に使う。 */
+  catalog?: import("../../runtime/manifest.ts").ModelCatalog | null;
 };
 
 export class EventQueue {

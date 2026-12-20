@@ -46,7 +46,8 @@ function open(env: Record<string, string> = {}, request: Partial<RunRequest> = {
   let wake = () => {};
   const changed = () => { const w = wake; wake = () => {}; w(); };
   const childEnv = { PATH: process.env.PATH ?? "", HOME: root, XDG_CONFIG_HOME: root, XDG_DATA_HOME: root, JAI_SDK_DIR: root, ...env };
-  const plugin = createJaiPlugin({ sdk: { env: {}, execPath: "/x", exists: () => false, readText: () => null, packageDir: () => null }, launch: { command: process.execPath, args: ["--import", "tsx", join(PKG, "src", "plugins", "jai", "entry.ts")], env: childEnv }, catalog: null });
+  const catalog = { schemaVersion: 1 as const, recommendedModelId: "m1", models: [{ id: "m1", label: "M1", value: "m1" }, { id: "m2", label: "M2", value: "m2" }] };
+  const plugin = createJaiPlugin({ sdk: { env: {}, execPath: "/x", exists: () => false, readText: () => null, packageDir: () => null }, launch: { command: process.execPath, args: ["--import", "tsx", join(PKG, "src", "plugins", "jai", "entry.ts")], env: childEnv }, catalog });
   const h = createRegistry([plugin]).create("jai", testDeps()).start({ mode: "interactive", cwd: PKG, profileRef: "p", modelValue: null, env: {}, permissionPolicy: { mode: "default" }, input: { text: "" }, closeGraceMs: 2000, providerOptions: { jai: { onUsage: (r) => { reports.push(r); changed(); } } }, ...request }, new AbortController().signal);
   const all = (async () => { for await (const e of h.events) { seen.push(e); changed(); } })();
   const until = async (f: () => boolean) => {

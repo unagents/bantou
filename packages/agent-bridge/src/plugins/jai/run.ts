@@ -1,3 +1,4 @@
+import { assertJaiLaunchInput } from "./launch-input.js";
 /** worker の 1 run: 実行子を起こす → query → 終端ちょうど 1 回 → 実行子を止める。許可の問いは自動で許可せず断る。 */
 import { AgentRuntimeError, type AgentHandle, type RunErrorCode, type RunRequest } from "../../runtime/index.ts";
 import type { RunEnd, RuntimeEvent } from "../../runtime/events.ts";
@@ -8,6 +9,7 @@ export const jaiSchemaInstruction = (schema: Record<string, unknown>): string =>
   `最後の返答は、次の JSON schema に合う JSON だけにしてください（前後に説明や code fence を付けない）。\n${JSON.stringify(schema)}`;
 
 export function startWorkerRun(deps: JaiRunDeps, request: RunRequest, signal: AbortSignal): AgentHandle {
+  assertJaiLaunchInput(request, deps.catalog ?? null);
   const q = new EventQueue();
   const startedAt = Date.now();
   let ended = false;

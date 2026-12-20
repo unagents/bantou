@@ -77,7 +77,8 @@ export function createJaiPlugin(o: CreateJaiPluginOptions): AgentPlugin {
       catalog: typeof o.catalog === "function" ? o.catalog() : o.catalog,
     },
     create(deps): AgentInstance {
-      const runDeps: JaiRunDeps = { agent: deps, launch: o.launch, ...o.run };
+      const catalog = typeof o.catalog === "function" ? o.catalog() : o.catalog;
+      const runDeps: JaiRunDeps = { agent: deps, launch: o.launch, catalog, ...o.run };
       return {
         async probe(host: ProbeHost): Promise<ProbeResult> {
           const sdk = { ...o.sdk, env: { ...o.sdk.env, ...host.env } };

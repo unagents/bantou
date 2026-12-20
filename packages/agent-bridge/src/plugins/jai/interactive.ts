@@ -1,3 +1,4 @@
+import { assertJaiLaunchInput } from "./launch-input.js";
 /**
  * 対話: 1 回の query に続けて発言を送る。resume は保存済みの sessionId（project は足さない = 元の認証のまま）。
  * start は発言を受けない（input は空）。起動が済んだ事は最初の `status: idle` で知らせ、それまでの send は待たせる。
@@ -18,6 +19,7 @@ type StatusState = Extract<RuntimeEvent, { kind: "status" }>["state"];
 export const JAI_INTERACTIVE_CAPABILITIES: HandleCapabilities = { interrupt: true, setModel: "next_turn", setPermissionMode: false, steer: true, images: false, contextUsage: false, resume: true };
 
 export function startInteractive(deps: JaiRunDeps, request: RunRequest, signal: AbortSignal): AgentHandle {
+  assertJaiLaunchInput(request, deps.catalog ?? null);
   if (request.input.text !== "" || (request.input.attachments?.length ?? 0) > 0) throw new AgentRuntimeError("invalid_request", "interactive start takes no input; use send");
   const q = new EventQueue();
   const startedAt = Date.now();
