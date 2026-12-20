@@ -415,6 +415,8 @@ export async function checkExecutable(kind: AgentKind, p: string, deps: CheckDep
 export interface HandoverPort {
   estimate(id: string): Promise<import("./agent-delete-handover.js").Estimate>;
   remove(id: string, expected?: never): Promise<unknown>;
+  /** 途中で止まっている・もう外した定義か（もう一度押された削除は、一覧に無くても続きを終えて成功を返す）。 */
+  removing?(id: string): boolean;
   /** 追加の直後: 削除で未割当になった session だけを新しい定義へ移す（起動・送信はしない）。 */
   assignUnassigned?(id: string): Promise<unknown>;
 }
@@ -703,7 +705,12 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
       return serial(async () => {
         const f = await load();
         const i = f.agents.findIndex((a) => a.id === id);
-        if (i < 0) throw new NamedAgentError(AGENT_GONE);
+        if (i < 0) {
+          if (!opts.handover?.removing?.(id)) throw new NamedAgentError(AGENT_GONE);
+          lastRemove = await opts.handover.remove(id);
+          ropts?.report?.({ result: lastRemove as never });
+          return true;
+        }
         if (opts.handover) {
           if (ropts?.view) {
             // 列の中で取り直した見積りと、画面が見せた要点を比べる（移行先・モデル・未割当かが違えば実行しない）

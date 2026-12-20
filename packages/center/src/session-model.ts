@@ -57,3 +57,24 @@ export function launchRefusal(kind: string, id: string | null | undefined, value
   const d = describeStored(kind, id, value);
   return d && d.listed === false ? `モデル ${id} は今の ${kind} の一覧に無いので起動しない。session の設定でモデルを選び直す` : null;
 }
+
+/**
+ * 起動の固定の、定義に依らない部分（公開版の記録の正規化。純粋）。modelId と値が食い違う / 値だけ在って一覧に在る時、値を正として id を引き直し「このセッションだけの指定」の印を付ける。
+ * 一覧に無い値なら id を外して値を残す。変えたら true。sessions の起動の固定と、引き継ぎの「利用者が選んだか」の比べが同じ規則を使う。
+ */
+export function pinStoredModel(kind: string, r: { modelId?: string; modelOverride?: true; agentConfig?: Record<string, unknown> }): boolean {
+  const val = typeof r.agentConfig?.model === "string" && r.agentConfig.model !== "" ? r.agentConfig.model : undefined;
+  if (val === undefined) return false;
+  if (r.modelId) {
+    const d = describeStored(kind, r.modelId, null);
+    if (d && d.value === val) return false;
+    const f = describeStored(kind, null, val);
+    if (f && f.listed) r.modelId = f.id;
+    else delete r.modelId;
+    r.modelOverride = true;
+    return true;
+  }
+  const f = describeStored(kind, null, val);
+  if (f?.listed) { r.modelId = f.id; r.modelOverride = true; return true; }
+  return false;
+}

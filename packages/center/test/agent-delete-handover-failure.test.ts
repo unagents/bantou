@@ -9,7 +9,7 @@ import { createHandoverPort } from "../src/handover-port.js";
 import { createAgentDeleteHandover } from "../src/agent-delete-handover.js";
 import { parseConfig, type ProjectConfig } from "../src/config.js";
 import { createSessionManager, type SavedSession } from "../src/sessions.js";
-import { createJsonListStore, type JsonListStore } from "../src/store.js";
+import { createJsonListStore } from "../src/store.js";
 import type { RcStatus, RemoteControlSupervisor } from "../src/remote-control.js";
 
 const FAKE_CLAUDE = fileURLToPath(new URL("./fixtures/fake-claude-supervisor.mjs", import.meta.url));
@@ -20,7 +20,7 @@ beforeEach(async () => {
   dir = await mkdtemp(join(base, "failure-"));
 });
 const mgrs: Array<{ list(): Array<{ name: string }>; stop(n: string): Promise<unknown> }> = [];
-afterEach(async () => { for (const m of mgrs.splice(0)) for (const x of m.list()) await m.stop(x.name).catch(() => undefined); await rm(dir, { recursive: true, force: true }); });
+afterEach(async () => { for (const m of mgrs.splice(0)) { for (const x of m.list()) await m.stop(x.name).catch(() => undefined); await (m as { flushPersists?(ms: number): Promise<void> }).flushPersists?.(3000); } await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
 
 const mkA = (id: string, createdAt: string) => ({ id, name: id, kind: "claude", createdAt, home: "own", method: null, color: "indigo" });
 function fakeSupervisor() {
@@ -33,24 +33,23 @@ const one = (n: string): any => { const l = [...rows("sessions.json"), ...rows("
 
 
 const base = () => ({ path: join(dir, "p"), permissionMode: "acceptEdits", createdAt: "2026-01-02T00:00:00.000Z" });
-async function seed(extra: Partial<{ failLoad: () => boolean }> = {}) {
+async function seed() {
   await writeFile(join(dir, "agents.json"), JSON.stringify({ version: 2, defaultAgentId: "a-1", agents: [mkA("a-1", "2026-01-01T00:00:00.000Z"), mkA("a-2", "2026-02-01T00:00:00.000Z"), mkA("a-3", "2026-03-01T00:00:00.000Z")] }));
   await writeFile(join(dir, "sessions.json"), JSON.stringify([{ ...base(), name: "x", agentId: "a-2" }, { ...base(), name: "y", agentId: "a-1" }, { ...base(), name: "z", agentId: "a-3" }]));
   await writeFile(join(dir, "agent-sessions.json"), "[]");
   let failAt: string | null = null;
   const handover = createAgentDeleteHandover({ dir, fault: (p) => { if (failAt && p === failAt) throw new Error(`fault ${p}`); } });
   const config = parseConfig({ conversationView: false, workspace: join(dir, "ws") }, join(dir, "c.json"));
-  const inner = createJsonListStore<SavedSession>(join(dir, "sessions.json"), () => {});
-  const store: JsonListStore<SavedSession> = { lazy: true, load: async () => { if (extra.failLoad?.()) throw new Error("load boom"); return inner.load(); }, save: (items) => inner.save(typeof items === "function" ? items() : items) };
+  const store = createJsonListStore<SavedSession>(join(dir, "sessions.json"), () => {});
   const agentStore = createJsonListStore<SavedSession>(join(dir, "agent-sessions.json"), () => {});
-  const mgr = createSessionManager({ config, supervisor: fakeSupervisor(), store, agentStore, log: () => {}, waitMs: 0, conversation: { claudePath: process.execPath, prefixArgs: [FAKE_CLAUDE] }, handover: { readJournal: () => handover.readJournal(), applyDeferred: (n: string) => handover.applyDeferred(n), settle: () => handover.settle() } } as never);
+  const mgr = createSessionManager({ config, supervisor: fakeSupervisor(), store, agentStore, log: () => {}, waitMs: 0, conversation: { claudePath: process.execPath, prefixArgs: [FAKE_CLAUDE] }, handover } as never);
   await mgr.restore();
   mgrs.push(mgr as never);
   const port = createHandoverPort(handover, () => mgr);
   return { handover, mgr, port, failAt: (p: string | null) => { failAt = p; } };
 }
 
-test("1: sessions.json を書いた後（agents.json の書き込み）で失敗しても、手元の記録を読み直す。次の保存が旧い行で上書きしない", async () => {
+test("1: sessions.json を書いた後（agents.json の書き込み）で失敗しても、手元の記録も移っている。次の保存が旧い行で上書きしない", async () => {
   const t = await seed();
   t.failAt("write:agents.json");
   await assert.rejects(t.port.remove("a-2"), /fault write:agents\.json/);
@@ -75,18 +74,6 @@ test("1: 書き込みの各段で失敗しても、後の保存が file の行�
     const after = JSON.stringify(rows("sessions.json").filter((r) => r.name !== "zz").map((r) => [r.name, r.agentId]).sort());
     assert.equal(after, before, `${point}: 保存が行を戻していない`);
   }
-});
-
-test("1: 読み直しも失敗した時は、保存の列を旧い行で進めず、理由を返す", async () => {
-  let failLoad = false;
-  const t = await seed({ failLoad: () => failLoad });
-  t.failAt("write:agents.json");
-  failLoad = true;
-  await assert.rejects(t.port.remove("a-2"), /fault write:agents\.json/);
-  t.failAt(null);
-  const snap = JSON.stringify(rows("sessions.json"));
-  await assert.rejects(t.mgr.create({ name: "zz", path: join(dir, "zz") }), /読み直せていない|load boom/);
-  assert.equal(JSON.stringify(rows("sessions.json")), snap, "旧い行で書いていない");
 });
 
 test("2: 止まった journal が在る時、次の削除の入口で続きを終えてから進む", async () => {

@@ -119,6 +119,30 @@ test("cause: 出力だけで始まった turn にだけ cause:output。lifecycle
   assert.deepEqual(t.afterIdle().flatMap((e) => (e.kind === "status" && e.state === "running" ? [e.cause ?? null] : [])), [null]);
 });
 
+test("発言の受け取りの合図（command_lifecycle、印は msg_lifecycle_v1）は、CLI が出す時だけ使う。知らない CLI でも発言・状態・終わりは同じ", async () => {
+  const flow = async (env: Record<string, string>) => {
+    const raw: string[] = [];
+    const t = setup({ env, req: { hooks: { onRawLine: (l) => raw.push(l) } } });
+    await until(() => t.states().at(-1) === "idle");
+    const r = await t.h.send({ text: "hi" });
+    assert.ok(r.accepted && !r.queued);
+    await until(() => t.events.some((e) => e.kind === "turn_end") && t.states().at(-1) === "idle");
+    await new Promise((res) => setTimeout(res, 30)); // 終わりの後に遅れて来る合図（completed）で、状態が戻らない事も見る
+    const lines = raw.map((l) => JSON.parse(l) as { type?: string; response?: { response?: { capabilities?: string[] } } });
+    return {
+      advertised: lines.some((l) => l.response?.response?.capabilities?.includes("msg_lifecycle_v1")),
+      signals: lines.filter((l) => l.type === "command_lifecycle").length,
+      seen: t.afterIdle().flatMap((e) => (e.kind === "status" ? [`status:${e.state}${e.record ? ":record" : ""}`] : e.kind === "provider_session" || e.kind === "context" ? [] : [e.kind])),
+    };
+  };
+  const known = await flow({ FAKE_ECHO: "1" });
+  const unknown = await flow({ FAKE_CAPS: "none" });
+  assert.deepEqual([known.advertised, known.signals], [true, 2]);
+  assert.deepEqual([unknown.advertised, unknown.signals], [false, 0]);
+  assert.deepEqual(known.seen, unknown.seen);
+  assert.deepEqual(unknown.seen, ["status:idle", "status:running", "assistant_block", "turn_end", "status:idle"]);
+});
+
 test("askId は CLI の request_id を元にし、起こし直した後の子では重ならない。description を渡す", async () => {
   const seen: ApprovalRequest[] = [];
   const t = setup({ fake: SIMPLE, deps: { approval: async (r) => { seen.push(r); return { decision: "allow" }; } } });

@@ -1,4 +1,3 @@
-import { accessSync, constants as fsConstants } from "node:fs";
 import { CLAUDE_CAPABILITIES, createClaudeAdapter, type ClaudeAdapterDeps } from "./claude/adapter.js";
 import { CLAUDE_WORDING } from "./claude/wording.js";
 import { CODEX_CAPABILITIES } from "./codex/adapter.js";
@@ -8,6 +7,10 @@ import { log as defaultLog, type Logger } from "../log.js";
 import { CODEX_WORDING } from "./codex/wording.js";
 import type { AgentWording } from "./wording.js";
 import type { AgentCapabilities, AgentId, InteractiveAgentAdapter } from "./types.js";
+import { createCodexPlugin, CODEX_VERSION_TIMEOUT_MS } from "@agent-hand/bantou-agent-bridge/plugins/codex";
+import { hostDeps } from "./claude/conversation.js";
+import { createBuiltinRegistry, type BuiltinRegistryOptions } from "@agent-hand/bantou-agent-bridge/plugins/builtin";
+import type { AgentRegistry } from "@agent-hand/bantou-agent-bridge/runtime";
 import { MODEL_OPTION, type AgentDescriptor, type AgentOptionSpec, type AgentProbe } from "./descriptor.js";
 import type { ResolvedClaude } from "./claude/path.js";
 import { CLAUDE_HOME, CLAUDE_LOGIN, CLAUDE_SHARED, CLAUDE_VERSION } from "./claude/named.js";
@@ -33,6 +36,21 @@ export const isClaudeKind = (id: AgentId | undefined): boolean => agentOf(id) ==
 /** 既定の部品か（agent が未指定の古い記録も既定の部品）。 */
 export const isDefaultAgent = (id: AgentId | undefined): boolean => agentOf(id) === DEFAULT_AGENT;
 
+/**
+ * 共有の組み込み registry（名前・id の取り元。manifest だけを読み、process は起こさない）。
+ * JAI の plugin ができたら、ここへ `sharedRegistry({ jai: createJaiPlugin(...) })` の 1 行で載せる（口 = setSharedRegistryOptions）。
+ */
+let sharedOpts: BuiltinRegistryOptions = {};
+let shared: AgentRegistry | undefined;
+export const sharedRegistry = (): AgentRegistry => (shared ??= createBuiltinRegistry(sharedOpts));
+/** 共有 registry の作り方を差し替える（JAI の plugin を載せる口。次の読みから効く）。 */
+export function setSharedRegistryOptions(o: BuiltinRegistryOptions): void { sharedOpts = o; shared = undefined; }
+
+/** 一覧に出す名前: 共有の manifest の label（claude の manifest の label が画面の値「Claude」）。manifest が無い部品は能力表の label、無ければ id。 */
+function labelOf(id: AgentId, fallback: string | undefined): string {
+  try { return sharedRegistry().manifest(id).label; } catch { return fallback ?? id; }
+}
+
 /** center が使えるエージェントの一覧の 1 件（GraphQL の agents query の元）。 */
 export interface AgentAvailability {
   id: AgentId;
@@ -49,8 +67,12 @@ export interface AgentAvailability {
 
 /** codex の実行 file の確かめ（版は持たない）。 */
 const codexProbeWith = (resolve: typeof resolveCodex) => async (log: Logger): Promise<AgentProbe> => {
-  const r = await resolve(undefined, log);
-  return r.ok ? { ok: true, path: r.path, source: r.source } : { ok: false, reason: r.reason };
+  // 判定は共有の plugin（agent-bridge）の probe。実行 file の path・source は plugin の probe が返さないので、同じ resolve の結果を控えて使う
+  let found: Awaited<ReturnType<typeof resolveCodex>> | undefined;
+  const plugin = createCodexPlugin({ catalog: null, resolve: async () => (found = await resolve(undefined, log)) });
+  const r = await plugin.create(hostDeps((m) => log(m))).probe({ platform: process.platform, env: process.env });
+  if (r.available && found?.ok) return { ok: true, path: found.path, source: found.source };
+  return { ok: false, reason: r.available ? (found && !found.ok ? found.reason : "codex の実行 file を確かめられない") : r.reason };
 };
 
 /** JAI の SDK の addon の確かめ（見つからない・版を読めない時は理由つきで選べない）。path = addon の場所。 */
@@ -84,21 +106,70 @@ export function conversationFactoryFor(id: AgentId): NonNullable<AgentDescriptor
 /** 実行 file の確かめの結果（probeAgents が更新する。確かめる前は「未確認」で選べない）。 */
 const probes = new Map<AgentId, AgentProbe>();
 const probeOf = (id: AgentId): AgentProbe => probes.get(id) ?? { ok: false, reason: `${id} の実行 file をまだ確かめていない` };
+/** 一覧の外側の上限 = plugin の確かめの上限 + 1 秒。plugin の上限で出た「使えない + 理由」を先に受け取り、外側まで過ぎた時だけ前の答え（無ければ「使える」）のまま（起動の時に理由が出る）。 */
+export const PROBE_TIMEOUT_MS = CODEX_VERSION_TIMEOUT_MS + 1000;
+let probeTimeoutMs = PROBE_TIMEOUT_MS;
+/** test 用: 上限を縮める（undefined で戻す）。前の答えも空にする。 */
+export function resetProbesForTest(timeoutMs?: number): void { flights.clear(); probeFlight = null; probeAppliedSeq.clear(); probes.clear(); probeTimeoutMs = timeoutMs ?? PROBE_TIMEOUT_MS; }
+let probeFlight: Promise<void> | null = null;
+/** 部品ごとの確かめの 1 つ。上限を過ぎた物（late）には新しい依頼が合流しない。late でも終われば答えは控えに入る（後から答えが変われば一覧も変わる）。 */
+interface Flight { p: Promise<void>; late: boolean }
+const flights = new Map<AgentId, Flight>();
+let probeSeq = 0;
+const probeAppliedSeq = new Map<AgentId, number>();
 
 /**
  * 確かめの要る部品の実行 file を確かめ直す（遅い host を待たせないよう、API の入口で呼ぶ）。
  * resolve = codex の探し方の差し替え（test 用）。
+ * 同時に聞かれたら 1 つに合流する。ただし上限を過ぎた確かめには合流しない。
  */
-export async function probeAgents(resolve?: typeof resolveCodex): Promise<void> {
+export function probeAgents(resolve?: typeof resolveCodex): Promise<void> {
+  if (resolve) return runProbes({ resolve });
+  return (probeFlight ??= runProbes({}).finally(() => { probeFlight = null; }));
+}
+/** 起動・復帰用: 依頼より前に始まった確かめに合流せず、新しく確かめる。 */
+export function probeAgentsFresh(): Promise<void> { return runProbes({ fresh: true }); }
+/** 一覧用: 毎回、確かめの答えを待つ（上限は PROBE_TIMEOUT_MS。過ぎた時は控え、無ければ「使える」。時間切れは控えに書かない）。 */
+export async function settleProbesForList(): Promise<void> {
+  await probeAgents().catch(() => undefined);
+}
+
+const withTimeout = <T,>(p: Promise<T>, ms: number): Promise<T | "timeout"> => {
+  let t: ReturnType<typeof setTimeout>;
+  return Promise.race([p, new Promise<"timeout">((r) => { t = setTimeout(() => r("timeout"), ms); })]).finally(() => clearTimeout(t));
+};
+
+function startFlight(d: AgentDescriptor, probe: NonNullable<AgentDescriptor["probe"]>, shared: boolean): Flight {
+  const seq = ++probeSeq;
+  const f: Flight = { late: false, p: Promise.resolve() };
+  f.p = (async () => {
+    let r: AgentProbe;
+    try { r = await probe(defaultLog); }
+    catch (e) { r = { ok: false, reason: `${d.id} の実行 file を確かめられない: ${e instanceof Error ? e.message : String(e)}` }; }
+    // 確かめの最中に確かめ方が差し替わった時は古い答えを控えに入れない。後に始まった確かめの答えを古い物で上書きしない
+    if (shared && d.probe !== probe) return;
+    if (seq < (probeAppliedSeq.get(d.id) ?? 0)) return;
+    probeAppliedSeq.set(d.id, seq);
+    probes.set(d.id, r);
+  })();
+  if (shared) {
+    flights.set(d.id, f);
+    void f.p.finally(() => { if (flights.get(d.id) === f) flights.delete(d.id); });
+  }
+  return f;
+}
+
+async function runProbes(o: { resolve?: typeof resolveCodex; fresh?: boolean }): Promise<void> {
   await Promise.all(
     agentDescriptors().map(async (d) => {
-      const probe = resolve && d.id === "codex" ? codexProbeWith(resolve) : d.probe;
+      const probe = o.resolve && d.id === "codex" ? codexProbeWith(o.resolve) : d.probe;
       if (!probe) return;
-      try {
-        probes.set(d.id, await probe(defaultLog));
-      } catch (e) {
-        probes.set(d.id, { ok: false, reason: `${d.id} の実行 file を確かめられない: ${e instanceof Error ? e.message : String(e)}` });
-      }
+      // 差し替えの resolve の確かめはその場で（共有の物に載せない）
+      const shared = !o.resolve;
+      let f = shared && !o.fresh ? flights.get(d.id) : undefined;
+      if (!f || f.late) f = startFlight(d, probe, shared);
+      const r = await withTimeout(f.p, probeTimeoutMs);
+      if (r === "timeout") f.late = true; // 上限を過ぎた確かめには合流しない。控えには書かない（控えが無ければ一覧は「使える」）
     }),
   );
 }
@@ -106,12 +177,8 @@ export async function probeAgents(resolve?: typeof resolveCodex): Promise<void> 
 /** claude の実行 file の確かめ元（daemon が起動時に渡す。無い間は確かめず available: true）。 */
 let claudeCheck: (() => string | null) | null = null;
 export function setClaudeCheck(f: (() => string | null) | null): void { claudeCheck = f; }
-/** PATH・指定 path から実行 file が見つかるか。見つからない時は理由。 */
-export function claudeExecutableProblem(path: string): string | null {
-  const cands = path.includes("/") ? [path] : (process.env.PATH ?? "").split(":").filter(Boolean).map((d) => `${d}/${path}`);
-  for (const c of cands) { try { accessSync(c, fsConstants.X_OK); return null; } catch { /* 次 */ } }
-  return `claude の実行 file が見つからない: ${path}`;
-}
+/** PATH・指定 path から実行 file が見つかるか（判定は agent-bridge の claude plugin の 1 か所。Center が呼ぶ）。 */
+export { claudeExecutableProblem } from "@agent-hand/bantou-agent-bridge/plugins/claude";
 
 /** test 用: 確かめの結果を直接決める。 */
 export function setProbeForTest(id: AgentId, p: AgentProbe): void {
@@ -142,13 +209,24 @@ export async function findExecutable(id: AgentId, log: Logger): Promise<string> 
 
 const claudeReason = (): string | null => (claudeCheck ? claudeCheck() : null);
 
+/**
+ * 一覧の能力。manifest の真偽値と重なる項目は manifest から導く（conversation = interactive）。
+ * 残る項目（remoteUrl・messenger・history・options・login・wording 等）は Center の GraphQL の約束なので記述表のまま。
+ */
+function capabilitiesOf(d: AgentDescriptor): AgentCapabilities {
+  const { label: _own, ...rest } = d.capabilities;
+  const label = labelOf(d.id, _own); // label を先頭に置く（画面・golden の項目の並びは変えない）
+  try { return { label, ...rest, conversation: sharedRegistry().manifest(d.id).capabilities.interactive }; } catch { return { label, ...rest }; }
+}
+
 /** この版の center が使えるエージェント。確かめの要る部品は実行 file が確かめられた時だけ選べる。 */
 export function listAgents(): AgentAvailability[] {
   return agentDescriptors().map((d) => {
-    const p: AgentProbe | null = d.probe ? probeOf(d.id) : null;
+    // まだ確かめていない間は「使える」（一覧の答えを確かめで待たせない。起動の時に理由が出る）
+    const p: AgentProbe | null = d.probe ? (probes.get(d.id) ?? { ok: true, path: d.id, source: "PATH" }) : null;
     // 確かめの無い部品（既定の部品）は、daemon が渡した確かめ元で見る（渡される前は選べる）
     const reason = p ? (p.ok ? null : p.reason) : d.id === DEFAULT_AGENT ? claudeReason() : null;
-    return { id: d.id, label: d.capabilities.label, available: reason === null, reason, capabilities: d.capabilities, options: d.options, login: d.login !== null };
+    return { id: d.id, label: labelOf(d.id, d.capabilities.label), available: reason === null, reason, capabilities: capabilitiesOf(d), options: d.options, login: d.login !== null };
   });
 }
 
@@ -179,4 +257,4 @@ export { eventsFromHook } from "./claude/hook-events.js";
 
 export { DEFAULT_WORDING } from "./wording.js";
 /** 部品の能力が分からない時の既定（今の動き = claude）。読み込みの順に依らないよう関数にする。 */
-export const defaultCapabilities = (): AgentCapabilities => CLAUDE_CAPABILITIES;
+export const defaultCapabilities = (): AgentCapabilities => ({ ...CLAUDE_CAPABILITIES, label: labelOf(DEFAULT_AGENT, undefined) });

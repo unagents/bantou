@@ -34,7 +34,7 @@ async function setup(agents: object[], main: SessionRow[], others: SessionRow[] 
 const D = {
   a1: mk("a1", "claude", "2026-01-01T00:00:00.000Z", { defaultModelId: "opus" }),
   a2c: mk("a2", "claude", "2026-02-01T00:00:00.000Z", { defaultModelId: "sonnet" }),
-  a2x: mk("a2", "codex", "2026-02-01T00:00:00.000Z", { defaultModelId: "gpt-x" }),
+  a2x: mk("a2", "codex", "2026-02-01T00:00:00.000Z", { defaultModelId: "gpt-5.4" }),
   a3: mk("a3", "claude", "2026-03-01T00:00:00.000Z", { defaultModelId: "haiku" }),
 };
 const find = (name: string): any => [...j("sessions.json"), ...j("agent-sessions.json")].find((r: any) => r.name === name);

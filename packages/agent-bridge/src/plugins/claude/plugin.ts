@@ -1,5 +1,6 @@
 import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { accessSync, constants as fsConstants } from "node:fs";
 import type {
   AgentDeps, AgentHandle, AgentInstance, AgentManifest, AgentPlugin, ProbeHost, ProbeResult, RunInput, RunRequest, RuntimeEvent, RunResult,
 } from "../../runtime/index.ts";
@@ -25,12 +26,19 @@ export type ClaudePluginOptions = {
 };
 
 export const claudeManifest: AgentManifest = {
-  schemaVersion: 1, id: "claude", label: "Claude Code", transport: "cli",
+  schemaVersion: 1, id: "claude", label: "Claude", transport: "cli",
   capabilities: { interactive: true, worker: true, resume: true, interrupt: true, approval: true, usage: true },
   catalog: claudeCatalog,
 };
 
 export { buildMcpConfig };
+
+/** PATH・指定 path から実行 file が見つかるか。見つからない時は理由（Claude の「使えるか」の判定の 1 か所。Center が呼ぶ）。 */
+export function claudeExecutableProblem(path: string, searchPath: string | undefined = process.env.PATH): string | null {
+  const cands = path.includes("/") ? [path] : (searchPath ?? "").split(":").filter(Boolean).map((d) => `${d}/${path}`);
+  for (const c of cands) { try { accessSync(c, fsConstants.X_OK); return null; } catch { /* 次 */ } }
+  return `claude の実行 file が見つからない: ${path}`;
+}
 
 /** RunRequest → 今の ClaudeRunOptions（claude と hooks 以外）。 */
 export function toRunOptions(req: RunRequest, claude: string): ClaudeRunOptions {
@@ -104,6 +112,20 @@ function workerHandle(req: RunRequest, signal: AbortSignal, find: () => Promise<
     if (e.kind === "run_end") ended = true;
     q.push(e); wake?.(); wake = null;
   };
+  /** result の行で決まった結果（子はまだ終わっていない）。次の turn が始まれば null に戻る */
+  let decided: ClaudeRunResult | null = null;
+  /** 結果を event と終端にする。beforeStop = 止められる前に決まっていた（包みが cancelled に替えない） */
+  const pushResult = (r: ClaudeRunResult, sessionId: string, beforeStop = false) => {
+    const res = toRunResult(r);
+    if (res.outcome === "ok") {
+      if (res.finalText) push({ kind: "assistant_block", messageId: res.providerSessionId ?? sessionId, index: 0, block: "text", text: res.finalText });
+      push({ kind: "turn_end", result: "success" });
+    } else {
+      push({ kind: "turn_end", result: "error", reason: res.error?.code });
+    }
+    push({ kind: "run_end", result: res, ...(beforeStop ? { decidedBeforeStop: true as const } : {}) });
+  };
+  let sessionId = "";
   /** 終端 run_end は ended で 1 回に絞る（abort・close・時間切れ・自然の終わりが競り合っても 1 回）。 */
   const stop = () => {
     closed = true;
@@ -114,7 +136,8 @@ function workerHandle(req: RunRequest, signal: AbortSignal, find: () => Promise<
       const t = setTimeout(() => { try { killGroup(c, "SIGKILL", { mode: "strict" }); } catch { /* 終わっている */ } }, WORKER_STOP_GRACE_MS);
       t.unref?.();
     }
-    push({ kind: "run_end", result: { outcome: "cancelled" } });
+    if (decided) pushResult(decided, sessionId, true);
+    else push({ kind: "run_end", result: { outcome: "cancelled" } });
     wake?.(); wake = null;
   };
   signal.addEventListener("abort", stop, { once: true });
@@ -125,18 +148,13 @@ function workerHandle(req: RunRequest, signal: AbortSignal, find: () => Promise<
       if (!exe) { push({ kind: "run_end", result: { outcome: "error", error: { code: "executable_missing", message: "claude の実行 file が見つからない" } } }); return; }
       if (closed) return;
       const o = toRunOptions(req, exe);
+      sessionId = o.sessionId;
+      o.onDecided = (r) => { decided = r; };
       const spawnHook = o.onSpawn;
       o.onSpawn = (c) => { child = c; spawnHook?.(c); if (closed) stop(); };
       const r = await runClaude(o);
       if (closed) return;
-      const res = toRunResult(r);
-      if (res.outcome === "ok") {
-        if (res.finalText) push({ kind: "assistant_block", messageId: res.providerSessionId ?? o.sessionId, index: 0, block: "text", text: res.finalText });
-        push({ kind: "turn_end", result: "success" });
-      } else {
-        push({ kind: "turn_end", result: "error", reason: res.error?.code });
-      }
-      push({ kind: "run_end", result: res });
+      pushResult(r, o.sessionId);
     } catch (e) {
       push({ kind: "run_end", result: { outcome: "error", error: { code: "crashed", message: e instanceof Error ? e.message : String(e) } } });
     }

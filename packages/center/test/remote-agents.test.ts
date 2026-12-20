@@ -254,12 +254,12 @@ test("ローカルの設定と互いに影響しない（model・agentConfig を
   a.answers.s1 = withCaps(CAPS);
   await a.sessions.create({ name: "p1" });
   await a.remoteAgents.save("p1", "s1", "claude", "sonnet");
-  await a.sessions.setModel("p1", "claude-local");
+  await a.sessions.setModel("p1", "opus");
   assert.deepEqual(a.sessions.remoteAgentsOf("p1"), [{ server: "s1", pluginId: "claude", modelId: "sonnet" }]);
-  assert.deepEqual(a.agentConfig.get("p1"), { model: "claude-local" });
+  assert.deepEqual(a.agentConfig.get("p1"), { model: "opus" });
   await a.remoteAgents.remove("p1", "s1");
-  assert.deepEqual(a.agentConfig.get("p1"), { model: "claude-local" }, "リモートの選択を消してもローカルの model は変わらない");
-  assert.equal(a.sessions.list().find((s) => s.name === "p1")?.model, "claude-local");
+  assert.deepEqual(a.agentConfig.get("p1"), { model: "opus" }, "リモートの選択を消してもローカルの model は変わらない");
+  assert.equal(a.sessions.list().find((s) => s.name === "p1")?.model, "opus");
 });
 
 // ---- 本物の server-link を通す（server-info の本文 → 控え → 照合 → 送る本文） ----
@@ -361,15 +361,24 @@ function fakeClock() {
 const flush = async (): Promise<void> => {
   for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
 };
-const until = async (what: string, ok: () => boolean): Promise<void> => {
-  for (let i = 0; i < 2_000 && !ok(); i++) await new Promise((r) => setImmediate(r));
-  assert.ok(ok(), `待っても起きない: ${what}`);
+/** 完了を条件に待つ（回数で打ち切らない。止まれば test の上限で落ちる）。実際の I/O（保存）を挟む依頼用。 */
+const settle = async <T>(_what: string, p: Promise<T>): Promise<T> => p;
+/** 条件が満ちるまで待つ。上限は本物の時計で数秒（遅い disk・混んだ CPU でも足りる。偽の時計は使わない）。過ぎたら待った物と今の状態を出して落とす。 */
+const UNTIL_MS = 10_000;
+const until = async (what: string, ok: () => boolean, state?: () => string): Promise<void> => {
+  const start = Date.now();
+  let turns = 0;
+  while (!ok()) {
+    if (Date.now() - start > UNTIL_MS) assert.fail(`待っても起きない: ${what}（実時間 ${Date.now() - start} ms・${turns} 回待った${state ? `・今の状態: ${state()}` : ""}）`);
+    // 溜まった続きは setImmediate で流れる。本物の I/O を待つ間は CPU を占めないよう、時々 1 ms 休む。
+    await new Promise((r) => (++turns % 100 === 0 ? setTimeout(r, 1) : setImmediate(r)));
+  }
 };
 /** 時計を進めずに済む事（黙っている server を待っていない事）。 */
 const now = async <T>(what: string, p: Promise<T>): Promise<T> => {
   let done = false;
   void p.then(() => (done = true), () => (done = true));
-  await until(what, () => done);
+  await until(what, () => done, () => "答えがまだ来ていない");
   return p;
 };
 
@@ -725,17 +734,25 @@ async function recorded(remoteAgents: unknown, regs: Reg[] = [{ id: "i1", name: 
   await a.sessions.restore();
   const onDisk = async (): Promise<unknown> => (JSON.parse(await readFile(join(dir, "sessions.json"), "utf8")) as SavedSession[]).find((s) => s.name === "p1")?.remoteAgents;
   /** 1 回送った結果: 断りの種類（選択の断りでない error は "error"）か、届いた launch。 */
-  const go = async (server: string): Promise<unknown> => {
+  /** 直近の go が "error" で終わった時の文（assert の message に出す。断りの種類でない error の中身を見失わない）。 */
+  let lastError = "";
+  /** wait 既定 = now（時計を進めずに済む事を見る。回数で打ち切る）。保存などの実際の I/O を待つ依頼は、完了を条件に待つ物（settle）を渡す。 */
+  const go = async (server: string, wait: typeof now = now): Promise<unknown> => {
     const before = a.launched().length;
-    const why = await now(`${server} への起動の答え`, a.remotes.send({ owner: "p1", server, prompt: "go" })).then(
+    lastError = "";
+    const why = await wait(`${server} への起動の答え`, a.remotes.send({ owner: "p1", server, prompt: "go" })).then(
       () => null,
-      (e: unknown) => (e instanceof RemoteAgentRefusal ? e.kind : "error"),
+      (e: unknown) => {
+        if (e instanceof RemoteAgentRefusal) return e.kind;
+        lastError = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+        return "error";
+      },
     );
     const got = a.launched().slice(before);
     assert.ok(why === null || got.length === 0, `断った時は 0 通: ${server} ${String(why)} ${JSON.stringify(got)}`);
     return why ?? got.map((l) => [l.to, (l.sel as { modelId?: string } | undefined)?.modelId ?? "選択なし"]);
   };
-  return { ...a, onDisk, go };
+  return { ...a, onDisk, go, lastError: () => lastError };
 }
 
 // 行 = session の記録、列 = server の指し方（s1・s2 = 登録の名前、i1・i2 = 登録の id、s9 = 表に居ない名前）
@@ -839,19 +856,21 @@ test("名前に直す間の変更: 選択を保存すればその選択を照ら
     a.broker.onList = undefined;
     await a.sessions.setRemoteAgent("p1", "s2", { pluginId: "codex", modelId: "gpt-x" });
   };
-  assert.deepEqual(await a.go("i2"), [["i2", "gpt-x"]], "待つ間に保存した選択を見落とさない");
+  assert.deepEqual(await a.go("i2", settle), [["i2", "gpt-x"]], `待つ間に保存した選択を見落とさない（error の文: ${a.lastError()}）`);
   await a.sessions.setRemoteAgent("p1", "s2", null);
   a.broker.onList = async () => {
     a.broker.onList = undefined;
     await a.sessions.updateSettings("p1", { servers: ["s1"] });
   };
-  assert.equal(await a.go("s2"), "error");
+  assert.equal(await a.go("s2", settle), "error");
+  assert.match(a.lastError(), /servers に無い: s2/, "範囲から外した断り（待ちの打ち切りで error になった物ではない）");
   await a.sessions.updateSettings("p1", { servers: null });
   a.broker.onList = async () => {
     a.broker.onList = undefined;
     await a.sessions.updateSettings("p1", { servers: ["s1"] });
   };
-  assert.equal(await a.go("i1"), "error", "渡された id が範囲の外になった（名前は範囲の中）");
+  assert.equal(await a.go("i1", settle), "error", "渡された id が範囲の外になった（名前は範囲の中）");
+  assert.match(a.lastError(), /servers に無い: i1/);
   await a.sessions.updateSettings("p1", { servers: null });
   a.broker.down = "connect ECONNREFUSED 127.0.0.1:7899";
   for (const p of ["i1", "s2", "i2"]) assert.equal(await a.go(p), "unreachable", p);
@@ -1091,3 +1110,72 @@ test("控えを引く道具: id で指しても名前の控えを引く。選択
   assert.deepEqual(a.replies.at(-1), ["p1", { capId: "p1-cap@s2", workerId: "w2", text: "reject" }]);
   await a.link.close();
 });
+
+// ---- 送る間に選択を保存した時（#43・#40）: 選択なしで・古い選択で送らない ----
+type Step = "save" | "list" | "info";
+const ORDERS: Step[][] = [["save", "list", "info"], ["save", "info", "list"], ["list", "save", "info"], ["list", "info", "save"], ["info", "save", "list"], ["info", "list", "save"]];
+const SAVES: [string, { pluginId: string; modelId: string } | null][] = [["同じ", { pluginId: "claude", modelId: "sonnet" }], ["別のエージェント", { pluginId: "claude", modelId: "opus" }], ["消す", null]];
+const START = { pluginId: "claude", modelId: "sonnet" };
+const selOf = (a: { sessions: { remoteAgentsOf(n: string): { pluginId: string; modelId: string }[] } }): string => {
+  const r = a.sessions.remoteAgentsOf("p1")[0];
+  return r === undefined ? "選択なし" : r.modelId;
+};
+/** broker の一覧の答え・server-info の答え・選択の保存を 1 つずつ止め、order の順に放す。送った物と断りの理由を返す。 */
+async function raceOnce(order: Step[], start: boolean, save: { pluginId: string; modelId: string } | null): Promise<{ sent: string[]; refused: string | null; atSend: string[] }> {
+  const a = await scene([{ id: "i1", name: "s1", caps: CAPS }]);
+  await a.sessions.create({ name: "p1" });
+  if (start) await a.sessions.setRemoteAgent("p1", "s1", START);
+  const gate = (): { open: () => void; wait: Promise<void> } => {
+    let open!: () => void;
+    const wait = new Promise<void>((r) => (open = r));
+    return { open, wait };
+  };
+  const list = gate();
+  const info = gate();
+  let listCalls = 0;
+  a.broker.onList = () => (++listCalls === 1 ? list.wait : undefined);
+  const real = a.broker.inbound;
+  let infoHeld = 0;
+  a.broker.inbound = (m) => {
+    // 最初の server-info の答えだけ止める
+    if (++infoHeld === 1) void info.wait.then(() => real(m));
+    else real(m);
+  };
+  const atSend: string[] = [];
+  a.broker.beforeLaunch = () => void atSend.push(selOf(a));
+  let result: "ok" | string = "";
+  const p = a.remotes.send({ owner: "p1", server: "s1", prompt: "go" }).then(
+    () => (result = "ok"),
+    (e: unknown) => (result = e instanceof RemoteAgentRefusal ? e.kind : `error:${e instanceof Error ? e.message : String(e)}`),
+  );
+  // 先に着いている待ちへ進める。止まった所（list・info の答え）の手前で足踏みしない
+  await flush();
+  for (const step of order) {
+    if (step === "save") await a.sessions.setRemoteAgent("p1", "s1", save);
+    else if (step === "list") list.open();
+    else info.open();
+    await flush();
+  }
+  list.open();
+  info.open();
+  await until("送る・断るのどちらかで終わる", () => result !== "", () => `order=${order.join(">")}`);
+  await p;
+  await a.link.close();
+  return { sent: a.launched().map((l) => String((l.sel as { modelId?: string } | undefined)?.modelId ?? "選択なし")), refused: result === "ok" ? null : result, atSend };
+}
+
+for (const start of [false, true]) {
+  test(`送る間の保存（始めの選択 ${start ? "在り" : "無し"}）× 保存の中身 × 終わる順 6 通り: 選択なしで・古い選択で送らない`, async () => {
+    const rows: string[] = [];
+    for (const [what, save] of SAVES) {
+      for (const order of ORDERS) {
+        const r = await raceOnce(order, start, save);
+        rows.push(`始め=${start ? "在り" : "無し"} 保存=${what} 順=${order.join(">")} → 送った=${JSON.stringify(r.sent)} 断り=${r.refused ?? "-"}`);
+        assert.equal(r.sent.length, r.atSend.length);
+        for (let i = 0; i < r.sent.length; i++) assert.equal(r.sent[i], r.atSend[i], `送った時に保存されていた選択と違う（選択なし・古い選択で送った）: ${rows.at(-1)}`);
+        assert.ok(r.sent.length <= 1, `2 通以上送った: ${rows.at(-1)}`);
+      }
+    }
+    console.log(rows.join("\n"));
+  });
+}

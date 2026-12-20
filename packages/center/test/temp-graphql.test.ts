@@ -13,10 +13,12 @@ import type { GraphqlContext } from "../src/graphql/context.js";
 import { createBufferBudget } from "../src/conversation/buffer-budget.js";
 import { createConversationHub } from "../src/conversation/conversation-hub.js";
 import { createProcessGuard, lockFileIn } from "../src/conversation/process-guard.js";
-import { createConversationSupervisor, type ConversationSupervisor } from "../src/conversation/conversation-supervisor.js";
+import type { ConversationSupervisor } from "../src/conversation/conversation-supervisor.js";
+import { createClaudeTestConversation } from "./helpers/claude-conversation.js";
 import { buildClaudeStreamArgs } from "../src/agents/claude/launch.js";
 import { createTempChats, type TempChats } from "../src/temp/temp-chats.js";
 import { isTempKey } from "../src/temp/types.js";
+import { waitUntil } from "./helpers/wait-until.js";
 
 const ROOT = mkdtempSync(join(fileURLToPath(new URL("./", import.meta.url)), ".tmp-temp-gql-"));
 const FAKE_MAIN = fileURLToPath(new URL("./fixtures/fake-claude-supervisor.mjs", import.meta.url));
@@ -57,7 +59,7 @@ const revoked: string[] = [];
 let tokenSeq = 0;
 
 const mkMain = (name: string) => {
-  const sup = createConversationSupervisor({ session: name, guard, hub, budget, claudePath: process.execPath, prefixArgs: [FAKE_MAIN], cwd: process.cwd(), env: { ...process.env, FAKE_USER_OUT: MAIN_USER } });
+  const sup = createClaudeTestConversation({ session: name, guard, hub, budget, claudePath: process.execPath, prefixArgs: [FAKE_MAIN], cwd: process.cwd(), env: { ...process.env, FAKE_USER_OUT: MAIN_USER } });
   stops.push(() => sup.stop());
   mainSups.set(name, sup);
   return sup;
@@ -241,10 +243,10 @@ test("6: can_use_tool: Edit は断る、ls は通る、rm x は断る、表に�
   for (const [decision, want] of [["allow", "allow"], ["deny", "deny"]] as const) {
     const n = await callTool("Bash", { command: "zzz-unknown-cmd --x" });
     let asks: { askId: string; data: { reason?: unknown } }[] = [];
-    for (let i = 0; i < 200 && asks.length === 0; i++) {
+    await waitUntil("pendingAsks に聞きが出る", async () => {
       asks = (await run(ASKS, { s: "proj#temp" })).data!.pendingAsks;
-      if (asks.length === 0) await new Promise((r) => setTimeout(r, 10));
-    }
+      return asks.length > 0;
+    }, { state: () => asks });
     assert.equal(asks.length, 1, "表に無い command は pendingAsks に出る");
     assert.equal(typeof asks[0].data.reason, "string", "関門が聞く理由が付く");
     assert.ok((asks[0].data.reason as string).length > 0);

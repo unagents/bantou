@@ -285,3 +285,37 @@ test("runClaude: exit の後も pipe を握る孫がいれば、closeGraceMs の
     }
   });
 });
+
+const okLine = `JSON.stringify({type:"result",subtype:"success",is_error:false,session_id:"sid-1",result:"done"}) + "\\n"`;
+
+test("runClaude: 成功の result の後に子が終わらず時間切れになっても、成功のまま（理由を替えない）", async () => {
+  const script = `
+process.stdout.write(${okLine});
+setInterval(() => {}, 1000);
+`;
+  await withFake(script, async (exe, dir) => {
+    const r = await runClaude({ ...base, claude: exe, cwd: dir, timeoutMs: 4000 }); // 子の起動が遅れても、result を読む前に切れない長さ
+    assert.equal(r.ok, true, JSON.stringify(r));
+    if (r.ok) assert.equal(r.resultText, "done");
+  });
+});
+
+test("runClaude: 成功の result の後に signal で終わっても、成功のまま", async () => {
+  const script = `
+process.stdout.write(${okLine}, () => process.kill(process.pid, "SIGTERM"));
+setInterval(() => {}, 1000);
+`;
+  await withFake(script, async (exe, dir) => {
+    const r = await runClaude({ ...base, claude: exe, cwd: dir, timeoutMs: 5000 });
+    assert.equal(r.ok, true, JSON.stringify(r));
+  });
+});
+
+test("runClaude: result の無いまま終わらない子は、従来どおり時間切れ", async () => {
+  const script = `setInterval(() => {}, 1000);`;
+  await withFake(script, async (exe, dir) => {
+    const r = await runClaude({ ...base, claude: exe, cwd: dir, timeoutMs: 300 });
+    assert.equal(r.ok, false);
+    if (!r.ok) assert.equal(r.timedOut, true);
+  });
+});

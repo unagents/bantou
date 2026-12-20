@@ -7,13 +7,16 @@
 //     → assistant text "peer-reply" → result → command_lifecycle completed。
 //   FAKE_ECHO=1 なら center の発言を command_lifecycle で挟み、user の echo（isReplay、origin 無し）を返す。
 //   FAKE_CRASH_ON_RESUME=1 なら --resume で起きた時も initialize の後すぐ code 3 で終わる。
-//   FAKE_FAIL_FILE の file が在れば、起動してすぐ code 3 で終わる（起動の失敗。B13 の起床の失敗）。
+//   FAKE_FAIL_FILE の file が在れば、起動してすぐ code 3 で終わる（起動の失敗。B13 の起床の失敗）。中身が "once" なら file を消してから終わる（1 回目だけ落ちる）。
 //   FAKE_SLOW_MARK を含む発言は、応答（assistant・result）を FAKE_SLOW_MS（既定 300）遅らせる（turn の最中に道具を呼ぶ間を作る。B13）。
 import { createInterface } from "node:readline";
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
-if (process.env.FAKE_FAIL_FILE && existsSync(process.env.FAKE_FAIL_FILE)) process.exit(3);
+if (process.env.FAKE_FAIL_FILE && existsSync(process.env.FAKE_FAIL_FILE)) {
+  if (readFileSync(process.env.FAKE_FAIL_FILE, "utf8") === "once") rmSync(process.env.FAKE_FAIL_FILE, { force: true });
+  process.exit(3);
+}
 const out = (v) => process.stdout.write(JSON.stringify(v) + "\n");
 const argv = process.argv.slice(2);
 const ri = argv.indexOf("--resume");

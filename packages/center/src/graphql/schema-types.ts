@@ -319,7 +319,7 @@ export const typeDefs = /* GraphQL */ `
 
   type SessionList {
     sessions: [Session!]!
-    """ false: center に聞けなかった（sessions は古い一覧）。 """
+    """ false: 一覧を信用できない（center に聞けなかった、または center が session の記録を読めていない）。sessions は古いか、欠けている。理由は reason。 """
     reachable: Boolean!
     reason: String
   }

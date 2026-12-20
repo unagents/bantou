@@ -197,7 +197,13 @@ test("modelId が在り agentConfig.model が無い記録（前の版が値だ�
   assert.equal(arg, "sonnet", "上書きは無かった物として既定（sonnet）");
   const v = view(b.mgr, "nv");
   assert.deepEqual([v.modelId, v.modelSource], ["sonnet", "DEFAULT"]);
-  const rec = ((await b.store.load()) as SavedSession[]).find((r) => r.name === "nv");
+  // 固定の保存は起動の裏で行う: 保存された事を条件に待つ
+  let rec: SavedSession | undefined;
+  for (let i = 0; i < 500; i++) {
+    rec = ((await b.store.load()) as SavedSession[]).find((r) => r.name === "nv");
+    if (rec?.modelId === "sonnet") break;
+    await new Promise((r) => setImmediate(r));
+  }
   assert.equal(rec?.modelId, "sonnet");
 });
 

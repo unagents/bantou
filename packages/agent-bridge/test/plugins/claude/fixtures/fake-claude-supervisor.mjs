@@ -6,6 +6,7 @@
 //     command_lifecycle started → system/init → system/status → user（isReplay・isSynthetic・origin peer）→ tool_use → tool_result
 //     → assistant text "peer-reply" → result → command_lifecycle completed。
 //   FAKE_ECHO=1 なら center の発言を command_lifecycle で挟み、user の echo（isReplay、origin 無し）を返す。
+//   FAKE_CAPS=none なら initialize の答えに機能の印（msg_lifecycle_v1）を載せない（受け取りの合図を知らない CLI）。
 //   FAKE_CRASH_ON_RESUME=1 なら --resume で起きた時も initialize の後すぐ code 3 で終わる。
 //   FAKE_FAIL_FILE の file が在れば、起動してすぐ code 3 で終わる（起動の失敗。B13 の起床の失敗）。
 //   FAKE_SLOW_MARK を含む発言は、応答（assistant・result）を FAKE_SLOW_MS（既定 300）遅らせる（turn の最中に道具を呼ぶ間を作る。B13）。
@@ -68,7 +69,7 @@ rl.on("line", async (l) => {
       const d = Number(process.env.FAKE_CTX_DELAY_MS ?? 0);
       return d > 0 ? void setTimeout(reply, d) : reply();
     }
-    out({ type: "control_response", response: { subtype: "success", request_id: v.request_id, response: v.request.subtype === "initialize" ? { capabilities: ["msg_lifecycle_v1"], commands: [] } : {} } });
+    out({ type: "control_response", response: { subtype: "success", request_id: v.request_id, response: v.request.subtype === "initialize" ? { ...(process.env.FAKE_CAPS === "none" ? {} : { capabilities: ["msg_lifecycle_v1"] }), commands: [] } : {} } });
     if (v.request.subtype === "initialize" && process.env.FAKE_PEER === "1") setTimeout(peerTurn, 30);
     // FAKE_SPONT=output: 発言も lifecycle も無く、assistant の出力だけで turn を始める。lifecycle: command_lifecycle で始まり終わる
     if (v.request.subtype === "initialize" && process.env.FAKE_SPONT === "output") setTimeout(() => { out({ type: "assistant", session_id: sid, message: { id: "m-sp", role: "assistant", content: [{ type: "text", text: "spont" }] } }); out({ type: "result", subtype: "success", session_id: sid, is_error: false, result: "spont" }); }, 60);
@@ -102,6 +103,7 @@ rl.on("line", async (l) => {
       out({ type: "system", subtype: "init", session_id: sid });
       return out({ type: "result", subtype: "success", session_id: sid, is_error: false });
     }
+    if (text === "usage-limit" && process.env.FAKE_LIMIT_THEN_CRASH === "1") setTimeout(() => process.exit(3), 20); // 失敗の result の直後に落ちる
     if (text === "usage-limit") return out({ type: "result", subtype: "error_during_execution", session_id: sid, is_error: true, terminal_reason: "usage_limit_exceeded" });
     const id = `c-${++cmd}`;
     if (process.env.FAKE_SLOW_MARK && typeof text === "string" && text.includes(process.env.FAKE_SLOW_MARK)) {

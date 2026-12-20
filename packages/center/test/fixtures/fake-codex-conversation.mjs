@@ -64,6 +64,8 @@ rl.on("line", async (line) => {
     const text = m.params.input[0].text;
     // FAKE_CODEX_TURNS があれば、受けた発言の本文を 1 行ずつ足す（起こし・リセッションの最初の入力に引継ぎが入ったかを通しの test が見る）
     if (process.env.FAKE_CODEX_TURNS) appendFileSync(process.env.FAKE_CODEX_TURNS, JSON.stringify({ text, pid: process.pid }) + "\n");
+    // FAKE_CODEX_TURN_HOLD=<file>: その file が在る間、turn/start の答えと turn/started を返さない（発言の直後・turn の id が決まる前の場面）
+    if (process.env.FAKE_CODEX_TURN_HOLD) while (existsSync(process.env.FAKE_CODEX_TURN_HOLD)) await new Promise((r) => setTimeout(r, 20));
     out({ id: m.id, result: { turn: { id: turn, status: "inProgress" } } });
     out({ method: "turn/started", params: { threadId: thread, turn: { id: turn, status: "inProgress" } } });
     if (text === "die") process.exit(9);

@@ -5,8 +5,8 @@ import type { ApprovalStatus } from "../../approvals.js";
 import type { GraphqlContext } from "../context.js";
 import type { NamedAgent } from "../../named-agents.js";
 import type { AgentAuthView } from "../../agent-auth.js";
-import { listAgents, probeAgents } from "../../agents/registry.js";
-import { catalogFor } from "../../agent-catalogs.js";
+import { executableFor, listAgents, settleProbesForList } from "../../agents/registry.js";
+import { catalogFor, refreshCodexCatalog } from "../../agent-catalogs.js";
 import { appVersion } from "../../version.js";
 import { SESSION_NAME } from "../../sessions.js";
 import { describeSystemInstructions } from "../../system-instructions.js";
@@ -48,8 +48,12 @@ function checkSessionName(name: string): string {
 }
 
 export const queryResolvers: Record<string, Resolver> = {
-  // session_list。reachable / reason は「desktop が center に聞けたか」の印で、GraphQL に届いた時点で聞けている
-  sessions: (_p, _a, { services }) => ({ sessions: services.sessions.list(), reachable: true, reason: null }),
+  // session_list。reachable / reason は「一覧を信用できるか」の印。GraphQL に届いた時点で center には聞けているが、center が sessions.json を読めていない間は一覧が欠けているので、
+  // 聞けなかった時と同じに返す（画面は今までの一覧・下書きを捨てず、理由を出す）。agent-sessions.json だけ読めない時は、claude の session は普段どおり使えるので理由だけを載せる
+  sessions: (_p, _a, { services }) => {
+    const p = services.sessions.recordsProblem?.() ?? null;
+    return { sessions: services.sessions.list(), reachable: p?.all !== true, reason: p?.reason ?? null };
+  },
 
   agentLoginAttempt: (_p, args, { services }) => services.agentLogin?.agentLoginAttempt(String(args.attemptId)) ?? null,
   agentDeleteEstimate: async (_p, args, { services }) => {
@@ -69,7 +73,10 @@ export const queryResolvers: Record<string, Resolver> = {
   defaultAgentId: async (_p, _a, { services }) => (services.namedAgents ? await services.namedAgents.defaultId() : null),
 
   agents: async () => {
-    await probeAgents();
+    await settleProbesForList(); // 毎回、確かめの答えを上限つきで待つ
+    // 一覧を開いた時: Codex の追加のモデルを裏で取り直す（待たない。間隔・失敗の決まりは refreshCodexCatalog）
+    const codex = listAgents().find((a) => a.id === "codex");
+    if (codex?.available) refreshCodexCatalog({ codexPath: executableFor("codex", { path: "claude", source: "PATH" }).path });
     return listAgents().map((a) => {
       const cat = catalogFor(a.id);
       return { ...a, models: (cat?.models ?? []).map((m) => ({ id: m.id, label: m.label })), recommendedModelId: cat?.recommendedModelId ?? null, catalogAvailable: cat !== null, catalogReason: cat ? null : "モデルの一覧を用意できない（選べない）" };

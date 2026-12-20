@@ -1,0 +1,5 @@
+{
+  "capturedFrom": "origin/develop d89a2074",
+  "test": "agents-availability-snapshot.test.ts（develop の code にそのまま当てて取り直し）",
+  "result": "availability.json と完全に一致（diff 0、5 場面 × 3 行 + 知らない id）"
+}

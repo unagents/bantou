@@ -13,10 +13,12 @@ import type { GraphqlContext } from "../src/graphql/context.js";
 import { createBufferBudget } from "../src/conversation/buffer-budget.js";
 import { createConversationHub } from "../src/conversation/conversation-hub.js";
 import { createProcessGuard, lockFileIn } from "../src/conversation/process-guard.js";
-import { createConversationSupervisor, type ConversationSupervisor } from "../src/conversation/conversation-supervisor.js";
+import type { ConversationSupervisor } from "../src/conversation/conversation-supervisor.js";
+import { createClaudeTestConversation } from "./helpers/claude-conversation.js";
 import { buildClaudeStreamArgs } from "../src/agents/claude/launch.js";
 import { createTempChats, type TempChats } from "../src/temp/temp-chats.js";
 import { isTempKey } from "../src/temp/types.js";
+import { waitUntil } from "./helpers/wait-until.js";
 
 const ROOT = mkdtempSync(join(fileURLToPath(new URL("./", import.meta.url)), ".tmp-temp-life-"));
 const FAKE_MAIN = fileURLToPath(new URL("./fixtures/fake-claude-supervisor.mjs", import.meta.url));
@@ -57,7 +59,7 @@ const revoked: string[] = [];
 let tokenSeq = 0;
 
 const mkMain = (name: string) => {
-  const sup = createConversationSupervisor({ session: name, guard, hub, budget, claudePath: process.execPath, prefixArgs: [FAKE_MAIN], cwd: process.cwd(), env: { ...process.env, FAKE_USER_OUT: MAIN_USER } });
+  const sup = createClaudeTestConversation({ session: name, guard, hub, budget, claudePath: process.execPath, prefixArgs: [FAKE_MAIN], cwd: process.cwd(), env: { ...process.env, FAKE_USER_OUT: MAIN_USER } });
   stops.push(() => sup.stop());
   mainSups.set(name, sup);
   return sup;
@@ -166,7 +168,7 @@ test("寿命: parked から 10 分で閉じる（process が無い・token が�
   assert.ok(alive(pid));
   await advance(TEN_MIN);
   await until(() => !alive(pid));
-  for (let i = 0; i < 300 && (await state()) !== undefined; i++) await new Promise((r) => setTimeout(r, 10));
+  await waitUntil("一時チャットの state が消える", async () => (await state()) === undefined, { state: () => "state が残っている" });
   assert.equal(await state(), undefined);
   assert.ok(revoked.includes("proj#temp"), `token が無効になる ${tok}`);
   assert.equal((await run(`query { tempChat(session: "proj") { key } }`)).data!.tempChat, null);

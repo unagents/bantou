@@ -68,13 +68,3 @@ export async function resolveAttachments(o: { workspace: string | undefined; ses
 
 /** 画像以外の添付の path を、pty の道と同じ「 <path> 」の書き方で文に足す。 */
 export const withPathText = (text: string, paths: readonly string[]): string => text + paths.map((p) => ` ${p} `).join("");
-
-/** claude の user の content（添付が無ければ文のまま）。 */
-export function claudeUserContent(text: string, attachments: readonly UserAttachment[]): string | unknown[] {
-  if (attachments.length === 0) return text;
-  const body = withPathText(text, attachments.filter((a) => !a.image).map((a) => a.path));
-  const blocks: unknown[] = attachments.filter((a) => a.image).map((a) => ({ type: "image", source: { type: "base64", media_type: a.image!.mediaType, data: a.image!.data } }));
-  // 文が空なら text の block は付けない（claude は空の text の block を断る）
-  if (body.trim() !== "") blocks.push({ type: "text", text: body });
-  return blocks;
-}

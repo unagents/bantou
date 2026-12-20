@@ -22,7 +22,7 @@ function rig(opts: { timerMs?: number } = {}) {
   });
   return { d, sent, setProbe: (p: Probe) => { probe = p; }, setReply: (r: NoticeResult) => { reply = r; }, tick: (ms: number) => { t += ms; } };
 }
-const until = async (f: () => boolean): Promise<void> => { for (let i = 0; i < 200 && !f(); i++) await new Promise((r) => setTimeout(r, 10)); };
+const until = async (f: () => boolean): Promise<void> => { await waitUntil(`条件 ${f.toString().slice(0, 120)}`, f); };
 
 test("1. 起動の指示の turn の途中（busyStartup）の依頼は保たれ、timer だけで満ちた時に渡る（poke を待たない）", async () => {
   const r = rig({ timerMs: 20 });
@@ -97,9 +97,10 @@ import { afterEach, beforeEach } from "node:test";
 import { parseConfig, type Config, type ProjectConfig } from "../src/config.js";
 import type { RcStatus, RemoteControlSupervisor } from "../src/remote-control.js";
 import { fileURLToPath } from "node:url";
-import { startCodexAppServer } from "../src/conversation/codex-app-server-driver.js";
+import { startCodexAppServer } from "@agent-hand/bantou-agent-bridge/plugins/codex";
 import { createSessionManager, type SavedSession } from "../src/sessions.js";
 import { createJsonListStore } from "../src/store.js";
+import { waitUntil } from "./helpers/wait-until.js";
 
 // codex の session は常に会話の道（app-server）。偽の app-server（initialize → thread/start 等に応える）を実行 file にする
 const FAKE_CODEX_APP_SERVER = fileURLToPath(new URL("./fixtures/fake-codex-conversation.mjs", import.meta.url));

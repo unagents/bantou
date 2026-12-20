@@ -21,7 +21,7 @@ beforeEach(async () => {
   dir = await mkdtemp(join(base, "flow-"));
 });
 const mgrs: Array<{ list(): Array<{ name: string }>; stop(n: string): Promise<unknown> }> = [];
-afterEach(async () => { for (const m of mgrs.splice(0)) for (const x of m.list()) await m.stop(x.name).catch(() => undefined); await rm(dir, { recursive: true, force: true }); });
+afterEach(async () => { for (const m of mgrs.splice(0)) { for (const x of m.list()) await m.stop(x.name).catch(() => undefined); await (m as { flushPersists?(ms: number): Promise<void> }).flushPersists?.(3000); } await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
 
 const mkA = (id: string, kind: string, createdAt: string, extra: object = {}) => ({ id, name: id, kind, createdAt, home: "own", method: null, color: "indigo", ...extra });
 const A1 = mkA("a-1", "claude", "2026-01-01T00:00:00.000Z");
@@ -50,7 +50,7 @@ async function boot(o: { running?: Set<string>; fault?: (p: string) => void; res
   const store = createJsonListStore<SavedSession>(join(dir, "sessions.json"), () => {});
   const agentStore = createJsonListStore<SavedSession>(join(dir, "agent-sessions.json"), () => {});
   const events: Array<{ reason: string; name?: string }> = [];
-  const mgr = createSessionManager({ config, supervisor: fakeSupervisor(started), store, agentStore, log: () => {}, waitMs: 0, conversation: { claudePath: process.execPath, prefixArgs: [FAKE_CLAUDE] }, handover: { readJournal: () => handover.readJournal(), applyDeferred: (n: string) => handover.applyDeferred(n) }, events: { publish: (e: { reason: string; name?: string }) => void events.push(e) } } as never);
+  const mgr = createSessionManager({ config, supervisor: fakeSupervisor(started), store, agentStore, log: () => {}, waitMs: 0, conversation: { claudePath: process.execPath, prefixArgs: [FAKE_CLAUDE] }, handover, events: { publish: (e: { reason: string; name?: string }) => void events.push(e) } } as never);
   await mgr.restore();
   mgrs.push(mgr as never);
   const port = createHandoverPort(handover, () => mgr);
@@ -65,7 +65,6 @@ test("実行中 → 完了 → 次の送信: 新しい会話が 1 回だけ始�
   const running = new Set(["run"]);
   const b = await boot({ running });
   assert.deepEqual((await b.handover.remove("a-2")).deferred, ["run"]);
-  await b.mgr.reloadFromDisk();
   running.clear();
   b.started.length = 0;
   const r1 = await b.mgr.beforeSend("run");
@@ -84,7 +83,6 @@ test("同時の（削除 と 送信）: どちらの順でも session は 1 行�
   const [rm1, pre] = await Promise.all([b.handover.remove("a-2"), b.mgr.beforeSend("s")]);
   void rm1;
   assert.equal(pre.ok, true);
-  await b.mgr.reloadFromDisk();
   assert.equal(one("s").agentId, "a-1");
   assert.equal(b.handover.readJournal().entries["a-2"], undefined);
 });
@@ -93,7 +91,6 @@ test("同時の（削除 と エージェントの切り替え）: 1 行・journ
   await seed({ agents: [A1, A2, A3], defaultAgentId: "a-1", main: [{ name: "s", agentId: "a-2", conversationId: "c" }] });
   const b = await boot();
   const res = await Promise.allSettled([b.handover.remove("a-2"), b.mgr.setAgent("s", "a-3", { acknowledgeNewConversation: true, refusal: () => null })]);
-  await b.mgr.reloadFromDisk();
   assert.equal(res[0]!.status, "fulfilled");
   const row = one("s");
   assert.equal(["a-1", "a-3"].includes(row.agentId), true, `agentId=${row.agentId}`);
@@ -104,14 +101,12 @@ test("同時の（削除 と 追加）: 最後の 1 件の削除の後に追加�
   await seed({ agents: [A1], defaultAgentId: "a-1", main: [{ name: "s", agentId: "a-1", conversationId: "c" }] });
   const b = await boot();
   await b.handover.remove("a-1");
-  await b.mgr.reloadFromDisk();
   assert.equal(typeof one("s").unassignedBy?.agentId, "string", "未割当になる");
   const raw = JSON.parse(readFileSync(join(dir, "agents.json"), "utf8"));
   raw.agents.push(A2);
   raw.defaultAgentId = "a-2";
   await writeFile(join(dir, "agents.json"), JSON.stringify(raw));
   await Promise.all([b.handover.assignUnassigned("a-2"), b.handover.estimate("a-2")]);
-  await b.mgr.reloadFromDisk();
   assert.equal(one("s").agentId, "a-2");
   assert.equal(one("s").unassignedBy, undefined);
   assert.deepEqual(b.handover.readJournal().entries, {});
@@ -135,7 +130,6 @@ for (const point of ["write:sessions.json", "wrote:sessions.json", "write:agents
     await b0.handover.remove("a-2").catch(() => undefined);
     const b = await boot();
     assert.equal((await b.mgr.beforeSend("s")).ok, true);
-    await b.mgr.reloadFromDisk();
     assert.equal(one("s").agentId, "a-1");
     assert.equal(b.handover.readJournal().entries["a-2"], undefined);
   });

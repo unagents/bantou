@@ -24,6 +24,7 @@ import { createSessionMcpServer } from "../src/server.js";
 import { createSessionTokens } from "../src/session-auth.js";
 import type { SessionInfo } from "../src/sessions.js";
 import { applicableParts, buildSystemInstructions, partLabel } from "../src/system-instructions.js";
+import { waitUntil } from "./helpers/wait-until.js";
 
 const NOW = Date.parse("2026-01-01T01:00:00Z");
 const iso = (minAgo: number): string => new Date(NOW - minAgo * 60_000).toISOString();
@@ -409,14 +410,14 @@ test("startCoordinatorChild: 子に center の token を env で渡し（argv �
     const out = join(dir, "out.txt");
     const script = `require("fs").appendFileSync(${JSON.stringify(out)}, (process.env.${CENTER_TOKEN_ENV} ?? "none") + "\\n"); setInterval(()=>{}, 1000)`;
     const child = startCoordinatorChild({ stateDir: dir, centerUrl: "http://127.0.0.1:1/mcp", token: "TOK-123", log: (m) => logs.push(m), command: [process.execPath, "-e", script] });
-    for (let i = 0; i < 100 && !existsSync(out); i++) await new Promise((r) => setTimeout(r, 50));
+    await waitUntil("子 process が token を書いた file", () => existsSync(out), { state: () => logs });
     child.stop();
     assert.equal((await readFile(out, "utf8")).trim(), "TOK-123");
     assert.ok(!logs.join("\n").includes("TOK-123"));
     // 落ちる子: 終了と再起動の予定が log に出る
     const logs2: string[] = [];
     const c2 = startCoordinatorChild({ stateDir: dir, centerUrl: "http://127.0.0.1:1/mcp", token: "T", log: (m) => logs2.push(m), command: [process.execPath, "-e", "process.exit(3)"] });
-    for (let i = 0; i < 100 && !logs2.some((l) => l.includes("再起動")); i++) await new Promise((r) => setTimeout(r, 50));
+    await waitUntil("落ちた子の再起動の予定が log に出る", () => logs2.some((l) => l.includes("再起動")), { state: () => logs2 });
     c2.stop();
     assert.ok(logs2.some((l) => l.includes("code=3") && l.includes("再起動")));
   } finally {

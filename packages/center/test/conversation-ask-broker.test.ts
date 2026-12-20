@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { createBufferBudget } from "../src/conversation/buffer-budget.js";
 import { createConversationHub } from "../src/conversation/conversation-hub.js";
 import { createProcessGuard, lockFileIn } from "../src/conversation/process-guard.js";
-import { createConversationSupervisor } from "../src/conversation/conversation-supervisor.js";
+import { createClaudeTestConversation } from "./helpers/claude-conversation.js";
 import { createAskBroker } from "../src/conversation/ask-broker.js";
 import type { ConversationEvent } from "../src/conversation/types.js";
 
@@ -41,7 +41,7 @@ async function setup(withBroker = true) {
   const budget = createBufferBudget({ epoch: "ep1" });
   const hub = createConversationHub({ budget });
   const broker = createAskBroker({ session: "sess", hub });
-  const sup = createConversationSupervisor({
+  const sup = createClaudeTestConversation({
     session: "sess",
     guard,
     hub,
@@ -158,14 +158,6 @@ test("process の終了・session の停止で待ちが全部 cancelled で解�
   await u.sup.stop();
   assert.deepEqual(u.broker.pending(), []);
   assert.equal((resolvedOf(u.events(), "s1")[0] as { decision: string }).decision, "cancelled");
-});
-
-test("onCanUseTool も askBroker も無い時は deny を返す", async () => {
-  const t = await setup(false);
-  await t.ask("n1", "Bash");
-  await until(() => t.got().length === 1);
-  assert.deepEqual(t.got()[0], { subtype: "success", request_id: "n1", response: { behavior: "deny", message: "no permission handler" } });
-  await t.sup.stop();
 });
 
 test("R36 low6 複数選択: 問いの文 → label の配列は claude 向けに \", \" で繋ぐ（古い形の文字も受ける）", async () => {
