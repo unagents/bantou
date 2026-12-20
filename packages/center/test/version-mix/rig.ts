@@ -1,0 +1,89 @@
+// 旧版混在の test の台。公開版の実物（npm の Server 0.13.0・git の tag・branch の Center）を、環境変数の置き場から読む。無ければ失敗（skip にしない）。
+// broker は Server に内蔵の物（本物。loopback・discovery off・port は空いた物・state は作業 dir の中）。偽の claude は PATH でなく config の session.claude に置く。
+import { spawn, type ChildProcess } from "node:child_process";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
+import { join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+export const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+export const here = fileURLToPath(new URL(".", import.meta.url));
+export const FAKE_CLAUDE = join(here, "fake-claude.mjs");
+
+export function need(name: string): string {
+  const v = process.env[name];
+  if (!v || !existsSync(v)) throw new Error(`${name} が無い（公開版の取得が済んでいない。npm run test:version-mix で流す）`);
+  return resolve(v);
+}
+/** repo の root（この test file の 3 つ上: packages/center/test/version-mix → root）。 */
+export const NEW_ROOT = resolve(here, "../../../..");
+
+export async function freePort(): Promise<number> {
+  return await new Promise((res, rej) => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const p = (s.address() as { port: number }).port; s.close(() => res(p)); }); s.on("error", rej); });
+}
+
+export interface Center {
+  link: any; manager: any; createClient: (n: string, log: (m: string) => void, url?: string) => any; capSessionName: (p: string) => string;
+}
+/** root の checkout の Center の module を、test の中で直に使う（本物の process は Linux では起きない）。 */
+export async function loadCenter(root: string, brokerUrl: string, opts: { selection?: () => { pluginId: string; modelId: string } | undefined } = {}): Promise<Center> {
+  const m = async (f: string): Promise<any> => import(pathToFileURL(join(root, "packages/center/src", f)).href);
+  const [sl, rm_, wk, sn] = await Promise.all([m("server-link.ts"), m("remotes.ts"), m("worker-ws.ts"), m("session-name.ts")]);
+  const log = (_: string): void => {};
+  const link = sl.createServerLink({ name: `bantou-center-vmix-${Math.random().toString(36).slice(2, 6)}`, log, brokerUrl, retryMs: 500 });
+  let saved: unknown[] = [];
+  const manager = rm_.createRemoteManager({
+    link, log, tracker: wk.createWorkerTracker({ now: () => 1, silentMs: 60_000 }),
+    store: { load: async () => structuredClone(saved), save: async (x: unknown[]) => void (saved = structuredClone(x)) },
+    wsUrl: () => "ws://127.0.0.1:9/ws/worker?token=t", workerArgs: () => [], agentSelectionOf: opts.selection ?? (() => undefined), summaryCheckMs: 0,
+  });
+  await link.connect();
+  await manager.restore();
+  return { link, manager, createClient: sl.createClient, capSessionName: sn.capSessionName };
+}
+
+export interface Rig { dir: string; ws: string; ctl: string; count: string; port: number; configPath: string; brokerUrl: string; write(config?: Record<string, unknown>): Promise<void>; setCtl(v: string): Promise<void>; calls(): Promise<number>; done(): Promise<void> }
+export async function mkRig(maxParallel = 2): Promise<Rig> {
+  const base = process.env.VMIX_TMP ? resolve(process.env.VMIX_TMP) : join(NEW_ROOT, ".vmix-tmp");
+  await mkdir(base, { recursive: true });
+  const dir = await mkdtemp(join(base, "rig-"));
+  const ws = join(dir, "ws");
+  await mkdir(ws, { recursive: true });
+  const port = await freePort();
+  const r: Rig = {
+    dir, ws, ctl: join(dir, "ctl"), count: join(dir, "count"), port, configPath: join(dir, "config.json"), brokerUrl: `http://127.0.0.1:${port}`,
+    write: async (extra = {}) => writeFile(r.configPath, JSON.stringify({
+      workspace: ws, broker: { port, bind: "127.0.0.1", discovery: "off" }, mcp: { port: 0, bind: "127.0.0.1" },
+      session: { claude: FAKE_CLAUDE, maxParallel, env: { FAKE_CTL: r.ctl, FAKE_COUNT: r.count } },
+      update: { checkIntervalMs: 86_400_000 }, ...extra,
+    })),
+    setCtl: (v) => writeFile(r.ctl, v),
+    calls: async () => { try { return (await import("node:fs/promises")).readFile(r.count, "utf8").then((s) => s.length); } catch { return 0; } },
+    done: async () => { await rm(dir, { recursive: true, force: true }); },
+  };
+  await r.write();
+  await r.setCtl("ok");
+  await writeFile(r.count, "");
+  return r;
+}
+
+const envOf = (rig: Rig): NodeJS.ProcessEnv => ({ PATH: process.env.PATH, LANG: "en_US.UTF-8", HOME: rig.dir, TMPDIR: rig.dir, AGENT_MESSENGER_HOST: "127.0.0.1", AGENT_MESSENGER_PORT: String(rig.port), AGENT_MESSENGER_DISCOVERY: "off", BANTOU_SERVER_HOST_LOCK: join(rig.dir, "host.lock") });
+
+export interface Srv { name: string; pid: number; stop(): Promise<void>; kill(): Promise<void>; log(): string }
+/** 公開版の Server（npm の bantou 0.13.0）を別の process で起こす。 */
+async function spawnServer(rig: Rig, cmd: string, args: string[], cwd: string): Promise<Srv> {
+  const child: ChildProcess = spawn(cmd, args, { cwd, env: envOf(rig), stdio: ["ignore", "pipe", "pipe"], detached: true });
+  let out = "";
+  child.stdout?.on("data", (d) => (out += d)); child.stderr?.on("data", (d) => (out += d));
+  const exited = new Promise<void>((r) => child.once("exit", () => r()));
+  const end = Date.now() + 90_000;
+  while (!out.includes("常駐開始")) { if (child.exitCode !== null || Date.now() > end) throw new Error(`Server が起きない: ${out.slice(-600)}`); await sleep(100); }
+  const name = /名前: (\S+)/.exec(out)?.[1] ?? "";
+  const stop = async (sig: NodeJS.Signals): Promise<void> => { if (child.exitCode === null) { child.kill(sig); await Promise.race([exited, sleep(30_000)]); } };
+  return { name, pid: child.pid!, stop: () => stop("SIGTERM"), kill: () => stop("SIGKILL"), log: () => out };
+}
+/** 公開版の Server（npm の bantou 0.13.0）を別の process で起こす。 */
+export const startNpmServer = (rig: Rig): Promise<Srv> => spawnServer(rig, join(need("VMIX_NPM"), "node_modules/.bin/bantou"), ["--config", rig.configPath], rig.dir);
+/** 今の Server（develop の daemon）を別の process で起こす（同じ process だと、同じ pid の登録を broker が入れ替える）。 */
+export const startNewServer = (rig: Rig, root = NEW_ROOT): Promise<Srv> => spawnServer(rig, process.execPath, ["--import", "tsx", join(here, "server-main.ts"), rig.configPath, root], join(root, "packages/center"));

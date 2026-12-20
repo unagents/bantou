@@ -72,3 +72,10 @@ bash .github/ci/check.sh screens
 ## 戻し方
 
 `.github/workflows/pr-checks.yml` を消す PR を `develop` に入れる。すぐ止めるだけなら `gh workflow disable pr-checks.yml`（戻すのは `enable`）。製品の code・依存・lockfile は変えていないので、ほかに戻す物は無い。
+
+## 旧版混在の test（手元。公開の必須の job には入れない）
+
+`npm run test:version-mix`（`scripts/version-mix/run.mjs`、test は `packages/center/test/version-mix/`）。公開版の実物（npm の `bantou@0.13.0`・git の tag v0.1.121・branch `feat/remote-agent-center`）を取得して、今の版と混ぜる。取得・install に失敗したら skip でなく失敗にする。
+- 置き場: `${VMIX_DIR:-<repo>/.vmix}`（取得物・install・一時の state。commit しない）。bun が PATH に無ければ `VMIX_BUN` で指す。
+- 実物: broker（Server 内蔵・loopback・discovery off）・npm の Server・Center の module。偽: claude（`fake-claude.mjs`）と worker の ws。本物の Center の process は Linux で起きないので module を直に使う。
+- 同じ process の messenger の client は同じ pid の登録を入れ替えるので、Server は別の process、cap の client は test の中に 1 つだけ。
