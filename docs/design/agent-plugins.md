@@ -84,6 +84,7 @@ RunErrorCode = auth_missing | permission_denied | unsupported_platform | executa
 - `StatusBody.cause: "output"` = 発言が無いのに相手が自分で始めた turn。付けるのは plugin。
 - `StatusBody.stateOnly: true` = 会話の状態だけを動かし、画面への記録には入れない（`record: true` の逆）。turn の始まりの `running` は画面へ 1 つだけ出す: Claude は stream の init の status（`record`）が出すので、状態の `running` に `stateOnly` を付ける。問いの答えの後に同じ turn へ戻る `running` にも付ける（Codex）。どちらの印も Center が外してから流す。
 - `interrupt()` は止める turn が無い時、`AgentRuntimeError("not_running")`。
+- **問いの順**: 問いは `deps.approval` を呼ぶので、`events` の列を通らない。そのままでは、先に出した説明の文・道具の行より問いの札が先に見える。plugin は呼ぶ直前に `{ kind: "ask_order", askId }` を `events` に流し、`inOrder: true` を付けて `approval` を呼ぶ。registry の包みは、印より前の event を host が読み終えた所（次の `next()` を待っている所）で問いを host に渡す。印は host に配らない。印が届く前に signal が abort された問い・印の届かないまま run が終わった問いは、host に渡らず deny になる（札が残らない）。`send` の返事を待つ間の問いは待たせず、溜めた event ごと先に渡す（Codex の追加の発言の返事は、問いの答えを待つ事が在る）。
 - `ApprovalRequest.askId` は相手の側の id を元にした一意な値で、host はそれをそのまま問いの id に使う。`description` は問いの説明（任意）。allow の `remember` は今後も許可（今の ask-broker は来た suggestions を丸ごと返すので、選んだ案を返す `updatedPermissions` は足さない）。
 - `ProbeResult` の available の `catalog?: ModelCatalog | null` は実行時に変わる一覧。在れば manifest の一覧より優先。包みが #4 の検証（`validateCatalog`）を通し、通らない物は捨てて warn。
 
@@ -92,6 +93,9 @@ RunErrorCode = auth_missing | permission_denied | unsupported_platform | executa
 - 必ず `run_end` を 1 回出す。`run_end` の後に何も出さない。
 - 終わる時に、終わりの知らせの来ていない task（notification）・tool_call（tool_result）を閉じる。`close`・abort で終わる時も同じ（下の「閉じる時」）。
 - 問いの signal の abort（下）。
+- 対話の子が落ちたら、理由に依らず 1 回だけ続きから起こし直す（起動が済んだ後だけ。済む前に落ちたら起動の失敗）。前の turn の失敗・stderr の文字で、起こし直しをやめない。利用者の中断を、CLI が失敗の result で返す事が在る（Claude）。失敗の理由は、もう起こし直せずに終わる時の終端にだけ使う。
+- 失敗で終わる時（起動・起こし直しの失敗、もう起こし直せない落ち）は、理由の分かる notice を 1 件出す（code は `spawn_failed`・`initialize_failed`・`restart_failed`・`process_exited`）。Center は、この code の notice が出ていれば同じ失敗を重ねて知らせない。「timeout」の様な答えの種類だけの語を文にしない。
+- 起動の上限は plugin が段ごとに持つ（Claude の準備 30 秒。Codex の `initialize` 30 秒と、`thread/start`・`thread/resume` 30 秒は別々）。Center の `startTimeoutMs`（既定 120 秒）は、plugin が何も知らせない時の最後の保険で、切れた時は子が終わってから lock を外して返る。
 
 - handle: `send`・`interrupt`・`setModel(value | null)`・`close`。`setModel` が使えない plugin は `AgentRuntimeError("unsupported_operation")`。
 - 許可の問いは deps の `approval(req)`: `{ askId, toolName, input, mode, signal }` を渡し、`{ decision: "allow" | "deny", reason? }` を返す。signal は問いの取り消し。**run の終了（close・abort・終端）で、plugin が待っている問いの signal を abort する。これは plugin の責任**（問いを出すのは plugin なので包みは代行できない。abort した後は待ち続けない）。契約 test が守る。**host に届くのは `mode === "interactive"` の問いだけ**。worker・未知・無指定の問いは registry の包みが host に届けず deny する（自動許可しない）。
@@ -103,7 +107,7 @@ RunErrorCode = auth_missing | permission_denied | unsupported_platform | executa
 | | 包み（`guardHandle`）がする事 | plugin がする事 |
 |---|---|---|
 | 1. 閉じ始め | 新しい send・setModel・setPermissionMode は `run_closed`、interrupt は何もしない。終端はまだ出さない | 待っている問いの signal を**すぐ** abort する（子の終わりを待たない）。新しい問いを host に届けない |
-| 2. 閉じている間 | plugin の `close()` を 1 回呼び、済むか `closeGraceMs`（既定 5 秒）が来るまで、plugin の event を順のまま読む側へ流す | 子を止める → 開いている tool_call・task を閉じる event → `run_end` の順に出し、**全部出してから `close()` を返す** |
+| 2. 閉じている間 | plugin の `close()` を 1 回呼び、済むか `closeGraceMs`（既定は worker 5 秒、会話 9 秒）が来るまで、plugin の event を順のまま読む側へ流す | 子を止める → 開いている tool_call・task を閉じる event → `run_end` の順に出し、**全部出してから `close()` を返す** |
 | 3. 終端 | `cancelled` を 1 回だけ出す（`reason` は close なら "closed"、abort なら `signal.reason`）。plugin が閉じている間に出した `run_end` は `cancelled` に揃え、`providerSessionId`・`finalText`・`usage` などは残す（`error` は消す） | `run_end` の outcome は気にしなくてよい |
 | 4. 終端の後 | 来た物は全部捨てる。`close()` はここで返る | — |
 
@@ -112,14 +116,15 @@ RunErrorCode = auth_missing | permission_denied | unsupported_platform | executa
   2. 理由を **子を止める前に**決めた `run_end` には、`decidedBeforeStop: true` を付ける（`RunEnd` の項目。`result` の中ではない）。付けるのは `error`・`ok` など、plugin が自分で決めた物だけ。`close`・abort が決めた `cancelled` には付けない。
   3. 包みは、閉じ始めた後に届いた `run_end` が **印を持ち、outcome が `cancelled` でない時だけ**、`outcome`・`error`・`providerSessionId` などをそのまま残す。**印の無い `run_end` は今までどおり `cancelled` に揃える**。終端は必ず 1 回。
   4. 理由が決まる**前**に来た `close` は、今までどおり `cancelled`。対話の Claude で、is_error の result を受けただけの時は process が終わらない（run は続く）ので、**その後**に利用者が止めたなら `cancelled` が正しい（印は付けない）。
-  5. Center の `finishStopped` などは outcome を見ないので、失敗の理由は、画面に出る event（notice など）でも利用者に見える様にする。
+  5. worker の Claude は、stdout の最後の `result` の行で結果が決まる（成功も失敗も）。成功の後に失敗の `result` か次の turn の行（`system/init`・`assistant`・`user`・`stream_event`。裏の仕事の終わりで CLI が続ける）が来たら、決めた物を捨てる。決まった後の close・abort・時間切れ・signal では替えず、止める側はその結果を `decidedBeforeStop` 付きで出す。決まる前に止めれば `cancelled`。
+  6. Center の `finishStopped` などは outcome を見ないので、失敗の理由は、画面に出る event（notice など）でも利用者に見える様にする。
 - 閉じ始める**前に**包みが受けた `run_end` は、その理由のまま（plugin が先に自分で終わっていた）。境は「包みが受けた順」で決まる。
 - 上限で必ず終わる: plugin の `close()` が返らない・例外を投げる、stream が終わらない・例外を投げる、誰も events を読まない、のどれでも、上限までに終端を出して返す。plugin の `close()` が済めば上限は待たない（`run_end` が無くても、出してある event を受け終えたら終端を出す）。timer・listener は残らない。
 - plugin の `close()` は 1 回しか呼ばれないが、**signal の abort と `close()` は続けて来る**（包みは abort を受けると `close()` も呼ぶ）。2 度目の停止にすぐ返すと、包みは「片付けが済んだ」と見て終端を出してしまう。停止の処理は 1 つの Promise にして、どちらにも同じ物を返す。
-- 子の止め方（stdin を閉じる → SIGTERM → SIGKILL）は `closeGraceMs` の中に収める。段の合計が上限を越えると、子が終わる前に終端が出て、閉じる event が捨てられる。`stopStages(request.closeGraceMs)`（`./runtime/process`）が段の長さを返す（既定の 5 秒なら 3 秒で SIGTERM、4 秒で SIGKILL）。
+- 子の止め方（stdin を閉じる → SIGTERM → SIGKILL）は `closeGraceMs` の中に収める。段の合計が上限を越えると、子が終わる前に終端が出て、閉じる event が捨てられる。段の長さは `./runtime/process` の 2 つが返す。worker は `stopStages(request.closeGraceMs)`（既定の 5 秒なら 3 秒で SIGTERM、4 秒で SIGKILL）、会話は `conversationStopStages(request.closeGraceMs)`（既定の 9 秒なら 5 秒で SIGTERM、8 秒で SIGKILL）。会話は作業中の turn と会話の記録を書き終える間が要るので、worker より長い（会話の管理を plugin に移す前と同じ段）。
 - 途切れた本体の turn の `turn_end`（interrupted）は、出しても出さなくてもよい（出さなければ Center が足す）。出すなら 1 回で、**tool_result・task より後ろ**に置く（前に出すと、Center が「まだ開いた turn」と見て 2 つ目を足す）。
 - 止めた為の失敗（答えの来なかった要求など）を notice で知らせない。
-- 読む側は終端まで読み切ってから「止まった」とする。Center の `agent-conversation` の `stop()` はそうしていて、包みの上限 + 1 秒を自分の上限に持つ（読む側が止まっていても返る）。plugin が閉じ残した枠は、run の終わりに Center が閉じる（保険。plugin の責任は変わらない）。
+- 読む側は終端まで読み切ってから「止まった」とする。Center の `agent-conversation` の `stop()` はそうしていて、包みの上限 + 1 秒（会話は 10 秒）を自分の上限に持つ（読む側が止まっていても返る）。plugin が閉じ残した枠は、run の終わりに Center が閉じる（保険。plugin の責任は変わらない）。
 - 包みの書き方の注意: 終わった stream の `next()` を呼び続けない・閉じている間も溜まりの上限を外さない。どちらも microtask だけで回り、event loop を塞いで、上限の timer も test の時間切れも動かなくなる（`test/runtime/guard-close.test.ts` が別の process で守る）。
 
 ## process の知らせ（hooks）
@@ -135,7 +140,7 @@ RunErrorCode = auth_missing | permission_denied | unsupported_platform | executa
 - 終端は 1 run に必ず 1 回。終端の後の event と 2 回目の終端は捨てる。plugin が終端を出さずに stream を終えた・例外を投げた時は `error`（`crashed`）の終端を作る。signal の abort・`close` は、plugin が片付け終わるのを上限まで待ってから `cancelled`（上の「閉じる時」。abort の `reason` は `signal.reason`: Error は message、文字列はそのまま、200 文字で切る。無ければ "aborted"）。abort と close が同時でも 1 回。
 - 順序は plugin が出した順のまま。読む側が遅くても欠けない。読まれない event は捨てず、溜まりが `MAX_BUFFERED_EVENTS`（1,000 件）を越えたら plugin からの取り出しを止め、読まれたら再開する。終端・close・abort は止まっている間も効く。`events` は 1 回だけ回せる。`next()` の並行呼びは全部、順に返る。
 - events を途中でやめる（break / return）と run を閉じる（終端 = cancelled、`reason` つき）。plugin の close も呼ぶ。
-- `close` は何度でも・並行して呼んでよい（plugin の close は 1 回）。返るのは終端を出した後（上の「閉じる時」。上限は request の `closeGraceMs`、既定 `DEFAULT_CLOSE_GRACE_MS` = 5,000ms）。plugin の iterator の `return()` は終端の後に呼ぶ（返りを待たない）。timer は残さない。
+- `close` は何度でも・並行して呼んでよい（plugin の close は 1 回）。返るのは終端を出した後（上の「閉じる時」。上限は request の `closeGraceMs`、既定は worker が `DEFAULT_CLOSE_GRACE_MS` = 5,000ms、registry を通した会話が `CONVERSATION_CLOSE_GRACE_MS` = 9,000ms）。plugin の iterator の `return()` は終端の後に呼ぶ（返りを待たない）。timer は残さない。
 - 読まれずに溜まった物が上限で止まっている時に閉じると、上限をもう 1 つ分だけ広げて、閉じる event を受ける。
 - plugin の create / probe / start / send / interrupt / setModel の例外は `plugin_error` の `AgentRuntimeError` に包む（元は `cause`）。未知の `mode` は `invalid_request`、未知の `outcome` は error の終端にする。
 - manifest は検証時に own property だけから複製して freeze する。registry と guard はその複製だけを使う（plugin 側を後で書き換えても効かない）。`createRegistry([null])` などは `invalid_manifest`。
@@ -239,9 +244,12 @@ RunErrorCode = auth_missing | permission_denied | unsupported_platform | executa
 ### 切り替わった今の形（S3a〜S3d）
 
 - Claude・Codex・一時チャットの会話は、共通の管理（`conversation/agent-conversation.ts`）+ 各 plugin（Claude は `startInteractive`、Codex は app-server の対話）で動く。`ConversationSupervisor.capabilities` の型は契約の `HandleCapabilities | null` に 1 つに揃え、Codex の薄い包みは外した。画面・GraphQL へ出る値は変えない（supervisor の capabilities は外へ使われていない）。
-- 一時チャット（`temp/temp-chats.ts`）: `claudeInteractivePlugin`（`agents/claude/conversation.ts` で共有）+ `createAgentConversation`。道具の判定（`judgeTool`）は plugin の `approval` の中で行い、allow / deny は画面に出さず返し、ask だけ `approvalBridge(askBroker, reason)` で AskBroker へ。`maxRestarts: 0`、`initializeTimeoutMs` と `startTimeoutMs` は同じ値。実行 file の存在は見ない（`resolveClaude`）。起動失敗の log の stderr と pid は、driverFactory の包みで横取りする。
+- 一時チャット（`temp/temp-chats.ts`）: `claudeInteractivePlugin`（`agents/claude/conversation.ts` で共有）+ `createAgentConversation`。道具の判定（`judgeTool`）は plugin の `approval` の中で行い、allow / deny は画面に出さず返し、ask だけ `approvalBridge(askBroker, reason)` で AskBroker へ。`maxRestarts: 0`、準備の上限は plugin の `initializeTimeoutMs`。実行 file の存在は見ない（`resolveClaude`）。起動失敗の log の stderr と pid は、driverFactory の包みで横取りする。
 - `providerOptions.codex.extraArgs`: Codex の app-server の起動に足す引数（agent-bridge の対話の plugin が受ける）。
 - 消した物: `conversation/codex-conversation-supervisor.ts`・`codex-app-server-driver.ts`・`codex-app-server-types.ts`（S3b）。
 - 消した物（S3h）: `createConversationSupervisor` と、それだけが使った `conversation/claude-stream-driver.ts`・`control-channel.ts`・`capabilities.ts`・`context-poll.ts`・`attachment-input.ts` の `claudeUserContent`、agent-bridge の公開の口 `./plugins/claude/control-channel`・`./plugins/claude/capabilities`。`conversation/conversation-supervisor.ts` は型だけ（`ConversationSupervisor`・`SupervisorState`・`SupervisorStartResult`・`ControlResult`。JAI の会話も使う）。問いの形の型は `conversation/ask-broker.ts`。
 - Codex の会話も registry（契約の包み）を通す（S3h まで `startInteractive` を直に呼んでいて、終端・上限・順の保証が無かった）。
-- 止める（`agent-conversation` の `stop()`）: 問いをすぐ取り消す → plugin を閉じる → 終端まで読み切る → 作業中だった turn に `turn_end`（interrupted、reason 無し = 画面は「中断した」）を 1 回 → `stopped`。止めている間の `status` は状態を動かさず、止まった後に来た event は会話に足さない。起き直しで付ける印（reason `restart` = 「再起動で中断した」）は、印の無い時だけ付くので 2 つにならない。
+- 止める（`agent-conversation` の `stop()`）: 問いをすぐ取り消す → plugin を閉じる → 終端まで読み切る → 作業中だった turn に `turn_end`（interrupted、reason 無し = 画面は「中断した」）を 1 回 → `stopped`。止めている間の `status` は状態を動かさず、止まった後に来た event は会話に足さない。起き直しで付ける印（reason `restart` = 「再起動で中断した」）は、印の無い時だけ付くので 2 つにならない。center が止めた為の終わりは `AgentEvent` の `turn-ended` に `stopped: true` が付き、スリープの依頼の「依頼の turn が中断で終わった」には数えない（利用者が止めた session を、代わりに眠らせない）。
+- 発言と操作の順: 中断・モデル・権限の mode は、先に頼まれた発言を plugin へ渡し終えてから渡す（発言は添付を読む間などに遅れる。待たないと「送る → 中断」の中断が先に届く）。
+- 切り替えの前後で動きが同じ事は、`packages/center/test/conversation-parity.test.ts` と `packages/agent-bridge/test/plugins/claude/worker-parity.test.ts` が守る。期待は切り替える前の版（a9c18335）で取った答えで、良くした場面だけ理由（`why`）つきで今の答えを置く。
+
