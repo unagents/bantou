@@ -10,6 +10,7 @@ import type { RcStatus, RemoteControlSupervisor } from "../src/remote-control.js
 import { createSessionManager, type SavedSession } from "../src/sessions.js";
 import { createJsonListStore, createJsonObjectStore } from "../src/store.js";
 import type { ProjectSettings } from "../src/project-settings.js";
+import { waitUntil } from "./helpers/wait-until.js";
 
 const mgrs: { list(): { name: string }[]; stop(n: string): Promise<unknown> }[] = [];
 let dir: string;
@@ -61,10 +62,10 @@ function setup() {
 }
 const unlistDefault = () => { defs.plain!.defaultModelId = "removed-model"; };
 const settle = (p: Promise<unknown>) => p.then(() => null, (e: unknown) => (e instanceof Error ? e.message : String(e)));
-async function running() {
+async function running(extra: Partial<SavedSession> = {}) {
   const t = setup();
   // create は claude を会話の session にする（supervisor.start を通らない）。記録を直に置いて restore し、端末の supervisor の道で動かす
-  await t.inner.save([{ name: "s", path: join(dir, "ws", "s"), agentId: "plain", agent: "claude" } as SavedSession]);
+  await t.inner.save([{ name: "s", path: join(dir, "ws", "s"), agentId: "plain", agent: "claude", ...extra } as SavedSession]);
   // 端末で動いている形（状態が connected の登録）で復帰する。会話の道への引き継ぎ（止まっている session の初回）を通さない
   t.hooks.live = true;
   await t.mgr.restore();
@@ -109,4 +110,16 @@ test("D134 門を通った直後の起動で、理由が 2 回出ない（一覧
   unlistDefault();
   const why = await settle(t.mgr.start("s"));
   assert.equal((why ?? "").split("一覧に無いので起動しない").length - 1, 1, why ?? "");
+});
+
+test("D134 新しい会話の起動（リセッション）: 止める間に記録が断られる物になったら、会話の id を記録から消す前に断る", async () => {
+  const t = await running({ conversationId: "conv-old" });
+  const before = startsOf(t);
+  t.hooks.onStop = unlistDefault;
+  const why = await settle(t.mgr.restartFresh("s"));
+  assert.match(why ?? "", UNLISTED);
+  assert.equal(startsOf(t) - before, 0, `起動しない: ${t.logs.join(" | ")}`);
+  // 門の固定（modelId を書く）の保存が済んでから、記録の会話の id を見る
+  const rec = await waitUntil("門の固定が保存される", async () => ((await t.inner.load()).find((r) => r.name === "s" && r.modelId === "removed-model")));
+  assert.equal(rec.conversationId, "conv-old", `会話の id が記録に残る: ${JSON.stringify(rec)}`);
 });
