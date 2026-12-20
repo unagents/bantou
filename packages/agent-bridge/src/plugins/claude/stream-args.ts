@@ -1,7 +1,7 @@
 // claude の stream の形の引数（center の agents/claude/launch.ts から移した。出力は test/claude/golden/stream-args.json で固定）。
 
 /**
- * claude の引数（stream の形。会話の表示 = conversation/claude-stream-driver.ts が使う）。
+ * claude の引数（stream の形。会話の表示 = stream-driver.ts が使う）。
  * `-p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --permission-prompt-tool stdio`
  * に、任意の `--resume <id>`・`--model`・`--append-system-prompt`・`--plugin-dir`・`--mcp-config`・`--settings` を足す。
  * TUI の形（buildClaudeArgs）は変えない。指示は引数でなく stdin の JSON 行で渡す。

@@ -13,7 +13,8 @@ import type { GraphqlContext } from "../src/graphql/context.js";
 import { createBufferBudget } from "../src/conversation/buffer-budget.js";
 import { createConversationHub } from "../src/conversation/conversation-hub.js";
 import { createProcessGuard, lockFileIn } from "../src/conversation/process-guard.js";
-import { createConversationSupervisor, type ConversationSupervisor } from "../src/conversation/conversation-supervisor.js";
+import type { ConversationSupervisor } from "../src/conversation/conversation-supervisor.js";
+import { createClaudeTestConversation } from "./helpers/claude-conversation.js";
 import { buildClaudeStreamArgs } from "../src/agents/claude/launch.js";
 import { createTempChats, type TempChats } from "../src/temp/temp-chats.js";
 import { isTempKey } from "../src/temp/types.js";
@@ -57,7 +58,7 @@ const revoked: string[] = [];
 let tokenSeq = 0;
 
 const mkMain = (name: string) => {
-  const sup = createConversationSupervisor({ session: name, guard, hub, budget, claudePath: process.execPath, prefixArgs: [FAKE_MAIN], cwd: process.cwd(), env: { ...process.env, FAKE_USER_OUT: MAIN_USER } });
+  const sup = createClaudeTestConversation({ session: name, guard, hub, budget, claudePath: process.execPath, prefixArgs: [FAKE_MAIN], cwd: process.cwd(), env: { ...process.env, FAKE_USER_OUT: MAIN_USER } });
   stops.push(() => sup.stop());
   mainSups.set(name, sup);
   return sup;

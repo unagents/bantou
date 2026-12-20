@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { describe, it } from "node:test";
-import { isGroupAlive, killGroup, LineSplitter, parsePs, withoutClaudeParentMarkers, CLAUDE_PARENT_SESSION_ENV_NAMES } from "../../src/runtime/process/index.ts";
+import { conversationStopStages, isGroupAlive, killGroup, LineSplitter, parsePs, stopStages, withoutClaudeParentMarkers, CLAUDE_PARENT_SESSION_ENV_NAMES } from "../../src/runtime/process/index.ts";
 
 describe("process utils", () => {
   it("LineSplitter joins chunks and flushes the tail", () => {
@@ -51,4 +51,10 @@ describe("process utils", () => {
     } finally { process.kill = orig; }
     assert.deepEqual(calls, []);
   });
+});
+
+it("会話の子を止める段: 既定は 5 秒で SIGTERM、さらに 3 秒で SIGKILL。上限（9 秒）に収まり、短い上限でも同じ割合で収まる。worker の段は別", () => {
+  assert.deepEqual(conversationStopStages(), { closeGraceMs: 5000, killGraceMs: 3000 });
+  for (const limit of [300, 9000]) { const s = conversationStopStages(limit); assert.ok(s.closeGraceMs + s.killGraceMs < limit, String(limit)); }
+  assert.deepEqual(stopStages(), { closeGraceMs: 3000, killGraceMs: 1000 });
 });

@@ -10,18 +10,17 @@ import { z } from "zod";
 import { createBufferBudget, type BufferBudget } from "./conversation/buffer-budget.js";
 import { createConversationHub, type ConversationHub } from "./conversation/conversation-hub.js";
 import { closeOpenTurn } from "./conversation/interrupted-turn.js";
-import { type ConversationSupervisor, type ConversationSupervisorOptions } from "./conversation/conversation-supervisor.js";
 import { editRemoteAgents, readRemoteAgents, type RemoteAgentRecord, type RemoteAgentRef } from "./remote-agent-record.js";
 import { createProcessGuard, lockFileIn, type ProcessGuard } from "./conversation/process-guard.js";
 import { createConversationAgentEvents } from "./conversation/agent-events.js";
-import { type CodexConversationSupervisorOptions } from "./conversation/codex-conversation-supervisor.js";
+import type { CodexInteractiveDeps } from "@agent-hand/bantou-agent-bridge/plugins/codex";
 import { createAskBroker, type AskBroker } from "./conversation/ask-broker.js";
 import { createTempChats, type TempChats } from "./temp/temp-chats.js";
 import type { TempTraceStore } from "./temp/temp-registry.js";
 import { isTempKey } from "./temp/types.js";
 import { createTrustStore, runLaunchGate, type TrustStore } from "./conversation/launch-gate.js";
 import type { AgentEvent } from "./agents/types.js";
-import type { SupervisorState } from "./conversation/conversation-supervisor.js";
+import type { ConversationSupervisor, SupervisorState } from "./conversation/conversation-supervisor.js";
 import type { NormalizedOutput } from "./conversation/normalize.js";
 import { projectSchema, PERMISSION_MODES, type Config, type ProjectConfig } from "./config.js";
 import { MODEL_MAX_LENGTH, MODEL_PATTERN } from "@agent-hand/bantou-agent-bridge/runtime";
@@ -40,6 +39,7 @@ import { jaiKeyField, type ContextUsage } from "./context-usage.js";
 import type { SessionActivityView, SessionBackground } from "./session-activity.js";
 import type { RemoteSummary } from "./remotes.js";
 import { STAND_IN_STOP_TIMEOUT_MS } from "./stand-in.js";
+import type { ConversationOverrides } from "./agents/descriptor.js";
 import { agentAvailability, agentOf, conversationFactoryFor, descriptorOf, isClaudeKind, probeAgents, defaultCapabilities } from "./agents/registry.js";
 import type { AgentCapabilities } from "./agents/types.js";
 import { INPUT_LOCKED_SLEEP_REASON, restartBlockReason } from "./restart-safety.js";
@@ -439,7 +439,8 @@ export function createSessionManager(opts: {
    * 会話の表示（config.conversationView が true の時だけ使う）。hub・budget・guard を渡せば使い、無ければ center に 1 つずつ作る。
    * claudePath は省略時 config.remoteControl.claude ?? "claude"。prefixArgs・driverFactory は test 用。
    */
-  conversation?: Partial<Pick<ConversationSupervisorOptions, "claudePath" | "prefixArgs" | "driverFactory" | "env">> & {
+  conversation?: Pick<ConversationOverrides, "claudePath" | "prefixArgs" | "driverFactory"> & {
+    env?: NodeJS.ProcessEnv;
     hub?: ConversationHub;
     budget?: BufferBudget;
     guard?: ProcessGuard;
@@ -449,7 +450,7 @@ export function createSessionManager(opts: {
     /** X4: codex の会話の session の実行 file（省略時は conversationLaunch の実行 file か "codex"）。prefixArgs・driverFactory は test 用。 */
     codexPath?: string;
     codexPrefixArgs?: string[];
-    codexDriverFactory?: CodexConversationSupervisorOptions["driverFactory"];
+    codexDriverFactory?: CodexInteractiveDeps["driverFactory"];
   };
   /** 一時チャットの関門（POST /temp-gate）の URL（この center の loopback の port。待ち受ける前は undefined）。無ければ一時チャットは開けない。 */
   tempGateUrl?: () => string | undefined;
@@ -516,6 +517,10 @@ export function createSessionManager(opts: {
   const convStopSeq = new Map<string, number>();
   /** E1i low: 会話の起動が失敗した理由の種類（supervisor の start の reason。resume の失敗の判定に文言でなくこれを使う）。 */
   const convFailKind = new Map<string, string>();
+  /** center が会話の process を止めている間の session（その間に切れた turn は、agent・利用者の中断と分けて知らせる） */
+  const convStopping = new Set<string>();
+  /** 続きから起こし直す為に止めている session（モデルの変更・動いている session の起動し直し） */
+  const convRestarting = new Set<string>();
   /** 新しい claude の session を supervisor で起こす（会話の session だけ。resumeSessionId が在れば --resume でその会話に戻る）。 */
   /** 一時チャット（sub）。rec・一覧・保存・通知・activity には出ない（center の memory 内だけ）。 */
   const tempChats: TempChats = createTempChats({
@@ -601,7 +606,7 @@ export function createSessionManager(opts: {
     // L1: conversationLaunch が出した BANTOU_SESSION_TOKEN（止める時に revoke する）
     if (spec) conv.tokens.add(rec.name);
     // B15: supervisor の状態と hub の event から今の AgentEvent を作り、daemon の購読者へ流す
-    const bridge = createConversationAgentEvents({ publish: (evs) => opts.onConversationAgentEvents?.(rec.name, evs) });
+    const bridge = createConversationAgentEvents({ publish: (evs) => opts.onConversationAgentEvents?.(rec.name, convStopping.has(rec.name) ? evs.map((e) => (e.type === "turn-ended" && e.outcome === "aborted" ? { ...e, stopped: true as const } : e)) : evs) });
     conv.unsub.get(rec.name)?.();
     conv.startedAt.set(rec.name, new Date().toISOString());
     opts.onUsageEpoch?.(rec.name);
@@ -747,7 +752,8 @@ export function createSessionManager(opts: {
     conv.brokers.get(name)?.cancelAll();
     conv.brokers.delete(name);
     if (s) {
-      await s.stop();
+      convStopping.add(name);
+      try { await s.stop(convRestarting.has(name) ? { restarting: true } : undefined); } finally { convStopping.delete(name); }
       // R35 L1: 止めている間に新しい supervisor が入った（直列化された start の restartFresh・wake）なら、名前の entry・token・購読・broker・原因は新しい方の物。
       // 名前だけで消すと新しい process が追跡から外れる（止められない）。ここで置いた原因だけを外して戻る
       if (conv.sessions.get(name) !== s) {
@@ -851,7 +857,8 @@ export function createSessionManager(opts: {
           // B12: 起動の指示は最初の発言で渡す（本文は log に出さない）。前の起動の指示は startWith の begin が片付け済み（古い supervisor の結末で新しい指示を落とさない）
           if (o.prompt !== undefined) firstPending.delete(name);
           if (cancelled()) return abortStart("引き継ぎの準備");
-          await stopConversation(name, "stop");
+          if (o.resume === true) convRestarting.add(name);
+          try { await stopConversation(name, "stop"); } finally { convRestarting.delete(name); }
           // 自分の stop で進んだ世代を取り直す（以降の await の間に来た外からの stop だけを見張る）
           gen = convStopSeq.get(name) ?? 0;
           let resumeId = o.resume === true ? (o.conversationId ?? rec.conversationId) : undefined;
@@ -2488,7 +2495,8 @@ export function createSessionManager(opts: {
           if (saved1.activity === "working" && setOpts?.interrupt !== true) return skip("作業中。中断して反映するには確認が要る");
         }
         try {
-          await supervisor.stop(name);
+          convRestarting.add(name);
+          try { await supervisor.stop(name); } finally { convRestarting.delete(name); }
           await supervisor.start(name, { resume: true });
         } catch (e) {
           const reason = `保存は済み、起こし直しに失敗: ${(e as Error).message}`;

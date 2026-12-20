@@ -15,12 +15,14 @@ import type { ConversationEvent } from "./types.js";
 
 export const RESTART_INTERRUPT_REASON = "restart";
 export const RESTART_INTERRUPT_TEXT = "再起動で中断した";
+/** 止めた為に切れた turn（起き直しではない）で閉じる道具の文。turn_end に reason は付けない（画面は「中断した」） */
+export const STOP_INTERRUPT_TEXT = "中断した";
 const CENTER = { kind: "center" } as const;
 /** 1 回に読む件数と、turn の始まり（最後の turn_end）まで戻る時の上限（件）。 */
 const SCAN = 400;
 const SCAN_MAX = 10_000;
 
-export function closeOpenTurn(hub: ConversationHub, session: string, o: { sessionId: string; imported?: boolean; /** E6: center が正しく止まった時に busy だった（SavedSession.turnCut）。在れば assistant の text で終わっていても切れた turn とみなす */ stoppedBusy?: boolean; now?: () => number }): boolean {
+export function closeOpenTurn(hub: ConversationHub, session: string, o: { sessionId: string; imported?: boolean; /** E6: center が正しく止まった時に busy だった（SavedSession.turnCut）。在れば assistant の text で終わっていても切れた turn とみなす */ stoppedBusy?: boolean; /** 止めた為の中断（既定は起き直し） */ stopped?: boolean; now?: () => number }): boolean {
   let page = hub.page(session, { latest: true }, SCAN);
   let events = page.events;
   // 最後の turn_end（turn の始まり）が見えるまで、古い方へ頁を足して戻る（上限 SCAN_MAX 件）
@@ -52,12 +54,12 @@ export function closeOpenTurn(hub: ConversationHub, session: string, o: { sessio
   for (const e of tail) {
     if (e.kind === "tool_call" && !results.has(e.toolUseId)) {
       results.add(e.toolUseId);
-      push({ kind: "tool_result", toolUseId: e.toolUseId, content: RESTART_INTERRUPT_TEXT, isError: true, outcome: "interrupted", ...(e.parentToolUseId ? { parentToolUseId: e.parentToolUseId } : {}) });
+      push({ kind: "tool_result", toolUseId: e.toolUseId, content: o.stopped ? STOP_INTERRUPT_TEXT : RESTART_INTERRUPT_TEXT, isError: true, outcome: "interrupted", ...(e.parentToolUseId ? { parentToolUseId: e.parentToolUseId } : {}) });
     } else if (e.kind === "ask" && !resolved.has(e.askId)) {
       resolved.add(e.askId);
       push({ kind: "ask_resolved", askId: e.askId, decision: "cancelled", by: CENTER });
     }
   }
-  push({ kind: "turn_end", result: "interrupted", reason: RESTART_INTERRUPT_REASON });
+  push({ kind: "turn_end", result: "interrupted", ...(o.stopped ? {} : { reason: RESTART_INTERRUPT_REASON }) });
   return true;
 }

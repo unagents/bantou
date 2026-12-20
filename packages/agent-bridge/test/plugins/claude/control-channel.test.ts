@@ -1,5 +1,5 @@
 /**
- * control の対応づけ（src/conversation/control-channel.ts・capabilities.ts、計画の単位 B3）の test。
+ * control の対応づけ（src/plugins/claude/control-channel.ts・capabilities.ts、計画の単位 B3）の test。
  * 本物の claude は起こさない。偽の claude（test/fixtures/fake-claude-control.mjs）を B2 の driver で起こす。
  */
 import { test } from "node:test";

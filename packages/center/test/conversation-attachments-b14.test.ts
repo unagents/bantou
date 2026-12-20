@@ -14,9 +14,10 @@ import type { GraphqlContext } from "../src/graphql/context.js";
 import { createConversationHub } from "../src/conversation/conversation-hub.js";
 import { createBufferBudget } from "../src/conversation/buffer-budget.js";
 import { createProcessGuard, lockFileIn } from "../src/conversation/process-guard.js";
-import { createConversationSupervisor } from "../src/conversation/conversation-supervisor.js";
-import { createCodexConversationSupervisor } from "../src/conversation/codex-conversation-supervisor.js";
-import { startCodexAppServer, type CodexAppServerDriverOptions } from "../src/conversation/codex-app-server-driver.js";
+import { createClaudeTestConversation } from "./helpers/claude-conversation.js";
+import { createCodexConversation } from "../src/agents/codex/conversation.js";
+import { startCodexAppServer, type CodexAppServerDriverOptions } from "@agent-hand/bantou-agent-bridge/plugins/codex";
+import { createAskBroker } from "../src/conversation/ask-broker.js";
 import { resolveAttachments } from "../src/conversation/attachment-input.js";
 
 const ROOT = mkdtempSync(join(fileURLToPath(new URL(".", import.meta.url)), ".tmp-b14-"));
@@ -46,7 +47,7 @@ const USER_OUT = join(ROOT, "user-lines.jsonl");
 const budget = createBufferBudget({ epoch: "ep1" });
 const hub = createConversationHub({ budget });
 const guard = createProcessGuard({ lockPath: (s) => lockFileIn(join(ROOT, "locks", s)) });
-const sup = createConversationSupervisor({ session: "sess", guard, hub, budget, claudePath: process.execPath, prefixArgs: [FAKE], cwd: process.cwd(), env: { ...process.env, FAKE_USER_OUT: USER_OUT } });
+const sup = createClaudeTestConversation({ session: "sess", guard, hub, budget, claudePath: process.execPath, prefixArgs: [FAKE], cwd: process.cwd(), env: { ...process.env, FAKE_USER_OUT: USER_OUT } });
 stops.push(() => sup.stop());
 const ctx = {
   services: { sessions: { conversationOf: (n: string) => (n === "sess" ? { supervisor: sup, hub, budget } : undefined) }, workspace: WS },
@@ -123,16 +124,21 @@ test("codex: 画像は UserInput の localImage、画像以外は path の文で
     };
     return d;
   };
-  const c = createCodexConversationSupervisor({
+  const c = createCodexConversation({
     session: "sess",
+    askBroker: createAskBroker({ session: "sess", hub: chub }),
     guard: createProcessGuard({ lockPath: (s) => lockFileIn(join(ROOT, "clocks", s)) }),
     hub: chub,
     budget: createBufferBudget({ epoch: "ep1" }),
-    codexPath: process.execPath,
-    prefixArgs: [CODEX],
     cwd: process.cwd(),
     env: { ...process.env },
-    driverFactory,
+    permissionMode: "acceptEdits",
+    addDirs: () => [],
+    onStateChange: () => {},
+    onRestart: () => {},
+    onSessionId: () => {},
+    log: () => {},
+    overrides: { codexPath: process.execPath, codexPrefixArgs: [CODEX], codexDriverFactory: driverFactory },
   });
   stops.push(() => c.stop());
   assert.deepEqual(await c.start(), { ok: true });
@@ -175,16 +181,22 @@ test("I12 codex: 文が空で画像だけなら input は localImage だけ", as
     };
     return d;
   };
-  const c = createCodexConversationSupervisor({
+  const hub2 = createConversationHub({ budget: createBufferBudget({ epoch: "ep1" }) });
+  const c = createCodexConversation({
     session: "sess",
+    askBroker: createAskBroker({ session: "sess", hub: hub2 }),
     guard: createProcessGuard({ lockPath: (s) => lockFileIn(join(ROOT, "clocks2", s)) }),
-    hub: createConversationHub({ budget: createBufferBudget({ epoch: "ep1" }) }),
+    hub: hub2,
     budget: createBufferBudget({ epoch: "ep1" }),
-    codexPath: process.execPath,
-    prefixArgs: [CODEX],
     cwd: process.cwd(),
     env: { ...process.env },
-    driverFactory,
+    permissionMode: "acceptEdits",
+    addDirs: () => [],
+    onStateChange: () => {},
+    onRestart: () => {},
+    onSessionId: () => {},
+    log: () => {},
+    overrides: { codexPath: process.execPath, codexPrefixArgs: [CODEX], codexDriverFactory: driverFactory },
   });
   stops.push(() => c.stop());
   assert.deepEqual(await c.start(), { ok: true });

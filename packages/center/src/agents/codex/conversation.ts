@@ -3,9 +3,14 @@
  * sessions.ts に在った codexThreadOf・codexConversation と組み立てを移した物で、動きは同じ。
  */
 import { join } from "node:path";
-import { createCodexConversationSupervisor, type CodexConversationSupervisorOptions } from "../../conversation/codex-conversation-supervisor.js";
-import { codexAppServerFromArgs, codexPermissionOf, codexTrusts, readCodexTrustedProjects, readCodexWorkspaceWriteNetworkAccess } from "../../conversation/codex-launch.js";
+import { createRegistry } from "@agent-hand/bantou-agent-bridge/runtime";
+import { createCodexPlugin, startInteractive } from "@agent-hand/bantou-agent-bridge/plugins/codex";
+import { createAgentConversation } from "../../conversation/agent-conversation.js";
+import { createAttachmentMatcher, codexTurnsOutputs, importHistoryIfEmpty } from "../../conversation/history-import.js";
+import { readSent } from "../../conversation/sent-log.js";
+import { codexAppServerFromArgs, codexTrusts, readCodexTrustedProjects, readCodexWorkspaceWriteNetworkAccess } from "../../conversation/codex-launch.js";
 import type { ConversationSupervisor } from "../../conversation/conversation-supervisor.js";
+import { hostDeps } from "../claude/conversation.js";
 import type { ConversationCreateInput } from "../descriptor.js";
 
 /** X4: codex の設定の置き場。CODEX_HOME（無ければ ~/.codex）。 */
@@ -17,94 +22,69 @@ export function codexLaunchTrust(env: NodeJS.ProcessEnv): { trusts(dir: string):
   return trusted ? { trusts: (d: string) => codexTrusts(trusted, d), label: "codex" } : undefined;
 }
 
-/** X4: codex の thread/start に渡す物（TUI の起動の引数から `-c` の設定と model、permission mode から approvalPolicy・sandbox）。 */
-function codexThreadOf(args: readonly string[] | undefined, permissionMode: string): Pick<CodexConversationSupervisorOptions, "extraArgs" | "thread"> {
-  const { extraArgs, model } = codexAppServerFromArgs(args ?? []);
-  return { ...(extraArgs.length ? { extraArgs } : {}), thread: { ...(model ? { model } : {}), ...codexPermissionOf(permissionMode) } };
-}
-
 /**
- * X4: codex の会話の supervisor を claude の supervisor の口（ConversationSupervisor）に合わせる。
- * capabilities は無い（null）。inputLocked は最初の turn が始まるまで（firstMessage が無ければ ready まで。止まった・落ちたら解く）。
- * onFirstMessage は最初の turn/start の結果で決める（成功 = 送った、失敗 = 送れなかった）。結果の前に止まった・落ちたら送れなかったとする。
- * busy は turn/start の結果より前に立つので、busy では決めない（R35 M3。失敗した時に引継ぎが「渡った」扱いで失われる）。
+ * X4: codex の会話は共通の管理（agent-conversation）+ codex の対話の plugin（startInteractive）で動かす。
+ * thread/start に渡す物は RunRequest（modelValue = TUI の `-m`、permissionPolicy.mode、providerOptions.codex.extraArgs = TUI の `-c`）。
+ * 再開の時の前の会話の取り込みは providerOptions.codex.onResumed（plugin が thread/resume の答えを渡し、保留の知らせはその後に流す）。
  */
-function codexConversation(o: CodexConversationSupervisorOptions, onFirstMessage?: (sent: boolean) => void): ConversationSupervisor {
-  let inputLocked = true;
-  let firstDone = onFirstMessage === undefined;
-  const inner = createCodexConversationSupervisor({
-    ...o,
-    onStateChange: (state, prev) => {
-      if (state === "busy" || (state === "ready" && o.firstMessage === undefined) || state === "stopped" || state === "failed") inputLocked = false;
-      if (!firstDone && (state === "stopped" || state === "failed")) {
-        firstDone = true;
-        onFirstMessage?.(false);
-      }
-      o.onStateChange?.(state, prev);
-    },
-    onTurnStart: (ok) => {
-      if (!firstDone) {
-        firstDone = true;
-        onFirstMessage?.(ok);
-      }
-      o.onTurnStart?.(ok);
-    },
-  });
-  return {
-    start: () => inner.start(),
-    send: (text, from, attachments) => Promise.resolve(inner.send(text, from, attachments)),
-    interrupt: () => inner.interrupt(),
-    setModel: (m) => inner.setModel(m),
-    setPermissionMode: (m) => inner.setPermissionMode(m),
-    stop: () => inner.stop(),
-    get state() {
-      return inner.state;
-    },
-    get sessionId() {
-      return inner.sessionId;
-    },
-    capabilities: null,
-    get pid() {
-      return inner.pid;
-    },
-    get restarts() {
-      return inner.restarts;
-    },
-    get inputLocked() {
-      return inputLocked;
-    },
-  };
-}
-
 export function createCodexConversation(i: ConversationCreateInput): ConversationSupervisor {
   const c = i.overrides;
   // TUI の `--add-dir`（書ける dir を足す）を app-server の sandbox の書ける root に写す
   const roots = i.addDirs();
-  return codexConversation(
-    {
-      session: i.session,
-      askBroker: i.askBroker,
-      ...(i.preflight ? { preflight: i.preflight } : {}),
-      guard: i.guard,
-      hub: i.hub,
-      budget: i.budget,
-      codexPath: c?.codexPath ?? (i.launch ? i.launch.command : "codex"),
+  const { extraArgs, model } = codexAppServerFromArgs(i.launch?.args ?? []);
+  const codexPath = c?.codexPath ?? (i.launch ? i.launch.command : "codex");
+  const attachmentsDir = i.sessionDir ? join(i.sessionDir, "attachments") : undefined;
+  const sentLog = i.sessionDir ? join(i.sessionDir, "sent-messages.jsonl") : undefined;
+  const now = Date.now;
+  const log = i.log;
+  // E1b: resume で hub に前の会話が無ければ、thread/resume の答えの turns から取り込む
+  const onResumed = async (thread: unknown, threadId: string): Promise<void> => {
+    try {
+      const matcher = attachmentsDir ? await createAttachmentMatcher(attachmentsDir) : undefined;
+      importHistoryIfEmpty(i.hub, i.session, codexTurnsOutputs((thread as { turns?: unknown } | undefined)?.turns, threadId, now, matcher, readSent(sentLog)));
+    } catch (e) {
+      log(`codex の前の会話の取り込みに失敗: ${i.session} ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+  // 契約の包み（registry）を通す。終端 1 回・閉じる上限・event の順は包みが守る（Claude・一時チャットと同じ）
+  const reg = createRegistry([{
+    manifest: createCodexPlugin().manifest,
+    create: (deps) => ({
+      probe: async () => ({ available: true }),
+      start: (req, signal) => startInteractive({ approval: deps.approval, codexPath, ...(c?.codexPrefixArgs ? { prefixArgs: c.codexPrefixArgs } : {}), ...(c?.codexDriverFactory ? { driverFactory: c.codexDriverFactory } : {}), log }, req, signal),
+    }),
+  }]);
+  const conv = createAgentConversation({
+    session: i.session,
+    guard: i.guard,
+    hub: i.hub,
+    budget: i.budget,
+    askBroker: i.askBroker,
+    ...(i.preflight ? { preflight: i.preflight } : {}),
+    agent: (approval) => reg.create("codex", { ...hostDeps(log), approval }),
+    request: {
       cwd: i.cwd,
-      env: i.env,
-      ...(i.sessionDir ? { attachmentsDir: join(i.sessionDir, "attachments"), sentLog: join(i.sessionDir, "sent-messages.jsonl") } : {}),
-      ...(c?.codexPrefixArgs ? { prefixArgs: c.codexPrefixArgs } : {}),
-      ...(c?.codexDriverFactory ? { driverFactory: c.codexDriverFactory } : {}),
-      ...codexThreadOf(i.launch?.args, i.permissionMode),
-      ...(roots.length ? { writableRoots: roots } : {}),
-      // R35 L7 permission mode を変えた turn/start の networkAccess は利用者の codex の設定に合わせる（無ければ codex の既定）
-      ...(readCodexWorkspaceWriteNetworkAccess(codexHomeOf(i.env)) === true ? { workspaceWriteNetworkAccess: true } : {}),
-      ...(i.resumeSessionId ? { resumeSessionId: i.resumeSessionId } : {}),
-      ...(i.firstMessage ? { firstMessage: i.firstMessage } : {}),
-      onStateChange: i.onStateChange,
-      onRestart: i.onRestart,
-      onSessionId: i.onSessionId,
-      log: i.log,
+      profileRef: "",
+      modelValue: model ?? null,
+      env: i.env as Record<string, string>,
+      permissionPolicy: { mode: i.permissionMode },
+      ...(i.resumeSessionId ? { resumeRef: i.resumeSessionId } : {}),
+      providerOptions: {
+        codex: {
+          ...(roots.length ? { writableRoots: roots } : {}),
+          // R35 L7 permission mode を変えた turn/start の networkAccess は利用者の codex の設定に合わせる（無ければ codex の既定）
+          ...(readCodexWorkspaceWriteNetworkAccess(codexHomeOf(i.env)) === true ? { workspaceWriteNetworkAccess: true } : {}),
+          ...(extraArgs.length ? { extraArgs } : {}),
+          onResumed,
+        },
+      },
     },
-    i.firstMessage ? i.onFirstMessage : undefined,
-  );
+    ...(sentLog ? { sentLog } : {}),
+    ...(i.firstMessage ? { firstMessage: i.firstMessage, onFirstMessage: i.onFirstMessage } : {}),
+    onStateChange: i.onStateChange,
+    onRestart: i.onRestart,
+    onSessionId: i.onSessionId,
+    log,
+  });
+  return conv;
 }
