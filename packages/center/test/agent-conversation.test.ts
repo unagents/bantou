@@ -95,8 +95,8 @@ test("落ちたら --resume <id> で 1 回起こし直し、divider(restart) が
   const pid1 = s.pid;
   await s.send("crash");
   await until(() => s.restarts === 1 && s.state === "ready");
-  // 包みは onSpawn を run ごとに 1 回しか host に届けない（契約）。plugin 内の起こし直しの新しい pid は届かない（報告に記載）
-  assert.equal(s.pid, pid1);
+  assert.notEqual(s.pid, pid1);
+  assert.equal((JSON.parse(readFileSync(t.lockPath, "utf8")) as { pid: number }).pid, s.pid, "起こし直した子の pid が lock に入る");
   assert.deepEqual(restarts, [{ attempt: 1, sessionId: "s1" }]);
   assert.ok(t.events().some((e) => e.kind === "divider" && (e as { reason: string }).reason === "restart"));
   await s.send("again");
@@ -115,6 +115,7 @@ test("起こし直しの後にも落ちたら failed と notice、lock が外れ
   assert.ok(t.events().some((e) => e.kind === "notice" && (e as { level: string }).level === "error"));
   assert.equal(existsSync(t.lockPath), false);
   assert.equal(t.budget.state("sess"), "stopped");
+  assert.equal(s.pid, undefined, "子が終わった後は古い pid を返さない");
 });
 
 test("/clear で session_id が替わると新しい id を覚えて知らせる", async () => {
@@ -747,13 +748,20 @@ test("AP8-4 started を待つ間の stop で start が返り、結末は false",
   assert.equal(s.inputLocked, false);
 });
 
+/** 期限内に決着しなければ assert で落とす（上限が外れた時に「終わらない」で検知しない） */
+const within = <T>(p: Promise<T>, ms: number, what: string): Promise<T> => {
+  let t: ReturnType<typeof setTimeout> | undefined;
+  const to = new Promise<never>((_, rej) => { t = setTimeout(() => rej(new assert.AssertionError({ message: `${what}: not settled within ${ms}ms` })), ms); });
+  return Promise.race([p, to]).finally(() => clearTimeout(t));
+};
+
 test("AP8-4 started が決着しなくても上限で start が返り、結末は false", async () => {
   const results: boolean[] = [];
   const t = setup({ started: "hang" }, { firstMessage: { text: "hi" }, onFirstMessage: (x) => results.push(x), firstStartedCapMs: 50 });
   const s = t.mk();
-  assert.deepEqual(await s.start(), { ok: true });
+  assert.deepEqual(await within(s.start(), 2000, "start"), { ok: true });
   assert.equal(s.inputLocked, true);
-  await until(() => results.length === 1);
+  await within(until(() => results.length === 1), 2000, "onFirstMessage");
   assert.deepEqual(results, [false]);
   assert.equal(s.inputLocked, false);
   await s.stop();
@@ -808,7 +816,7 @@ test("AP8-5 最初の発言の send 自体が返らなくても、上限で渡�
   const results: boolean[] = [];
   const t = setup({ holdSend: true }, { firstMessage: { text: "hi" }, onFirstMessage: (x) => results.push(x), firstStartedCapMs: 50 });
   const s = t.mk();
-  assert.deepEqual(await s.start(), { ok: true });
+  assert.deepEqual(await within(s.start(), 2000, "start"), { ok: true });
   assert.deepEqual(results, [false]);
   assert.equal(s.inputLocked, false);
   await s.stop();

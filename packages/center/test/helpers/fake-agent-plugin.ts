@@ -77,6 +77,7 @@ export function fakePlugin(opts: FakeOptions = {}) {
         emit({ kind: "assistant_block", messageId: "m", index: 0, block: "text", text: "partial" });
         emit({ kind: "divider", reason: "restart", attempt: 1 });
         emit({ kind: "status", state: "starting" });
+        hooks?.onExit?.();
         hooks?.onSpawn?.({ pid: ++nextPid, pgid: nextPid });
         if (opts.failAfterRestart) { emit({ kind: "run_end", result: { outcome: "error", error: { code: "crashed", message: "again" } } }); return receipt; }
         emit({ kind: "status", state: "idle" });

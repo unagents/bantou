@@ -92,6 +92,46 @@ describe("onExit ordering", () => {
   });
 });
 
+describe("respawn (interactive)", () => {
+  it("each child gets onSpawn, onExit before the next onSpawn, last exit before run_end; same pid dedups", async () => {
+    const log: string[] = [];
+    const { hooks, state } = wrapHooks({ onSpawn: (p) => log.push(`spawn${p.pid}`), onExit: () => log.push("exit") });
+    hooks.onSpawn!({ pid: 1, pgid: 1 }); hooks.onSpawn!({ pid: 1, pgid: 1 });
+    hooks.onExit!();
+    hooks.onSpawn!({ pid: 2, pgid: 2 });
+    hooks.onSpawn!({ pid: 3, pgid: 3 }); // exit を呼ばない起こし直し: 包みが先に exit を届ける
+    const h = guardHandle(handle(gen([turn, ok])), sig(), { process: state });
+    for await (const e of h.events) log.push(e.kind);
+    hooks.onSpawn!({ pid: 4, pgid: 4 });
+    assert.deepEqual(log, ["spawn1", "exit", "spawn2", "exit", "spawn3", "turn_end", "exit", "run_end"]);
+  });
+  it("a late pid-less onExit of an old child does not erase the new child; the new child's own exit still arrives", () => {
+    const log: string[] = [];
+    const { hooks, state } = wrapHooks({ onSpawn: (p) => log.push(`spawn${p.pid}`), onExit: () => log.push("exit") });
+    hooks.onSpawn!({ pid: 1, pgid: 1 }); hooks.onSpawn!({ pid: 2, pgid: 2 });
+    hooks.onExit!(); // 旧い子（1）の遅れた知らせ
+    assert.equal(state.live, 2);
+    hooks.onExit!(2); // 新しい子の本当の終わり
+    assert.deepEqual(log, ["spawn1", "exit", "spawn2", "exit"]);
+    assert.equal(state.live, null);
+  });
+  it("onExit(pid) of an old child is dropped; the current child's pid exits once", () => {
+    const log: string[] = [];
+    const { hooks, state } = wrapHooks({ onSpawn: (p) => log.push(`spawn${p.pid}`), onExit: () => log.push("exit") });
+    hooks.onSpawn!({ pid: 1, pgid: 1 }); hooks.onSpawn!({ pid: 2, pgid: 2 });
+    hooks.onExit!(1);
+    assert.equal(state.live, 2);
+    hooks.onExit!(2); hooks.onExit!(2);
+    assert.deepEqual(log, ["spawn1", "exit", "spawn2", "exit"]);
+  });
+  it("worker: one spawn and one exit", () => {
+    const log: string[] = [];
+    const { hooks } = wrapHooks({ onSpawn: (p) => log.push(`spawn${p.pid}`), onExit: () => log.push("exit") }, undefined, "worker");
+    hooks.onSpawn!({ pid: 1, pgid: 1 }); hooks.onSpawn!({ pid: 2, pgid: 2 }); hooks.onExit!(); hooks.onExit!();
+    assert.deepEqual(log, ["spawn1", "exit"]);
+  });
+});
+
 describe("abort listener and close timer are cleaned up", () => {
   it("removes the abort listener once the run has ended", async () => {
     const ac = new AbortController();
@@ -170,5 +210,32 @@ describe("hooks after the terminal", () => {
     state.fireExit();
     assert.deepEqual(log, []);
     assert.equal(warns.length, 1);
+  });
+});
+
+describe("send timeout", () => {
+  it("a send that never returns fails as timed_out (not retried); later sends proceed; held events flow; a late result is not returned twice", async () => {
+    let calls = 0;
+    let releaseFirst: (v: { accepted: true; queued: boolean }) => void = () => undefined;
+    const pending = new Promise<{ accepted: true; queued: boolean }>((r) => { releaseFirst = r; });
+    let push: (e: RuntimeEvent) => void = () => undefined;
+    const events = (async function* () {
+      while (true) { const e = await new Promise<RuntimeEvent>((r) => { push = r; }); yield e; if (e.kind === "run_end") return; }
+    })();
+    const inner: AgentHandle = { ...handle(events), send: async () => (++calls === 1 ? pending : { accepted: true as const, queued: false }) };
+    const h = guardHandle(inner, sig(), { sendTimeoutMs: 30 });
+    const it = h.events[Symbol.asyncIterator]();
+    const first = h.send({ text: "a" });
+    await new Promise((r) => setTimeout(r, 0));
+    push(turn); // 送信中の event は溜まる
+    const r1 = await first;
+    assert.equal(r1.accepted, false);
+    assert.equal(r1.accepted === false && r1.code, "timed_out");
+    assert.equal((await it.next()).value?.kind, "turn_end"); // 溜めた event は流れる
+    const r2 = await h.send({ text: "b" });
+    assert.equal(r2.accepted, true);
+    assert.equal(calls, 2, "自動で送り直さない");
+    releaseFirst({ accepted: true, queued: false }); // 遅れた結末は何も起こさない
+    await h.close();
   });
 });

@@ -13,25 +13,37 @@ export type GuardOptions = {
   closeGraceMs?: number;
   /** 読まれない event の溜まりの上限。越えたら plugin からの取り出しを止める。既定 MAX_BUFFERED_EVENTS */
   maxBuffered?: number;
+  /** send の返事を待つ上限（ms）。越えたら「結末が分からない」失敗（timed_out）で返し、送り直さない。既定 DEFAULT_SEND_TIMEOUT_MS */
+  sendTimeoutMs?: number;
   agentId?: string;
 };
 export const MAX_BUFFERED_EVENTS = 1000;
+export const DEFAULT_SEND_TIMEOUT_MS = 60_000;
 export const DEFAULT_CLOSE_GRACE_MS = 5000;
 const OUTCOMES: readonly string[] = ["ok", "error", "cancelled"];
-/** terminated = 終端を出した後。以後の onSpawn・onExit は host へ届けない。 */
-export type ProcessState = { spawned: boolean; exited: boolean; terminated: boolean; fireExit(): void };
+/** terminated = 終端を出した後。以後の onSpawn・onExit は host へ届けない。live = 今生きている子の pid（無ければ null）。 */
+export type ProcessState = { spawned: boolean; exited: boolean; terminated: boolean; live: number | null; absorbExit: boolean; fireExit(byWrapper?: boolean): void };
 
 /**
- * host の hooks を包む。onExit は onSpawn の後に限り、ちょうど 1 回、同期で呼ぶ（終端の event より前は guardHandle が守る）。
+ * host の hooks を包む。
+ *  - interactive: onSpawn は plugin が子を起こすたびに届ける（起こし直しで複数回）。onExit はその子が終わるたびに 1 回で、次の onSpawn より前
+ *    （plugin が onExit を呼ばずに次の子を起こした時は、包みが先に onExit を届ける）。同じ pid の二重の onSpawn は 1 回にまとめる。
+ *  - onExit(pid) の pid が今の子と違えば捨てる（旧い子の遅れた知らせが新しい子の記録を消さない）。pid の無い onExit は、包みが旧い子の分を先に届けていれば 1 回だけ吸収する。
+ *  - worker: onSpawn・onExit は run ごとに 1 回ずつ。
+ *  - 終端の前に、最後の子の onExit を必ず 1 回（guardHandle が同期で呼ぶ）。終端の後の onSpawn・onExit は host へ届けない。
  * host の hook の例外は run を壊さない。
  */
-export function wrapHooks(hooks: RunHooks | undefined, logger?: AgentLogger): { hooks: RunHooks; state: ProcessState } {
+export function wrapHooks(hooks: RunHooks | undefined, logger?: AgentLogger, mode: RunMode = "interactive"): { hooks: RunHooks; state: ProcessState } {
   const state: ProcessState = {
     spawned: false,
     exited: false,
     terminated: false,
-    fireExit() {
-      if (!state.spawned || state.exited || state.terminated) return;
+    live: null,
+    absorbExit: false, // 包みが先に旧い子の onExit を届けた。その子の遅れた pid 無しの onExit を 1 回だけ吸収する
+    fireExit(byWrapper = false) {
+      if (state.live === null || state.terminated) return;
+      state.live = null;
+      if (byWrapper) state.absorbExit = true;
       state.exited = true;
       try { hooks?.onExit?.(); } catch { /* host の hook の例外は無視 */ }
     },
@@ -41,9 +53,19 @@ export function wrapHooks(hooks: RunHooks | undefined, logger?: AgentLogger): { 
     hooks: {
       onSpawn(p) {
         if (state.terminated) { try { logger?.warn("onSpawn after the run ended (not forwarded to host)", { pid: p?.pid }); } catch { /* 無視 */ } return; }
-        if (state.spawned) return; state.spawned = true; try { hooks?.onSpawn?.(p); } catch { /* 無視 */ }
+        if (mode === "worker" && state.spawned) return;
+        if (state.live !== null && state.live === p?.pid) return; // 同じ子の二重の知らせ
+        state.fireExit(true); // 前の子の onExit は次の onSpawn より前
+        state.spawned = true;
+        state.exited = false;
+        state.live = p?.pid ?? -1;
+        try { hooks?.onSpawn?.(p); } catch { /* 無視 */ }
       },
-      onExit: () => state.fireExit(),
+      onExit(pid) {
+        if (typeof pid === "number" && state.live !== null && state.live !== -1 && pid !== state.live) { state.absorbExit = false; return; } // 旧い子の遅れた onExit
+        if (pid === undefined && state.absorbExit) { state.absorbExit = false; return; } // 包みが届け済みの旧い子の分
+        state.fireExit();
+      },
       onRawLine(line) { try { hooks?.onRawLine?.(line); } catch { /* 無視 */ } },
     },
   };
@@ -116,6 +138,7 @@ export function guardHandle(inner: AgentHandle, signal: AbortSignal, opts: Guard
   const mode = opts.mode ?? "interactive";
   const graceMs = opts.closeGraceMs ?? DEFAULT_CLOSE_GRACE_MS;
   const maxBuffered = opts.maxBuffered ?? MAX_BUFFERED_EVENTS;
+  const sendTimeoutMs = opts.sendTimeoutMs ?? DEFAULT_SEND_TIMEOUT_MS;
   const startedAt = Date.now();
   const queue: RuntimeEvent[] = [];
   const waiters: Array<(r: IteratorResult<RuntimeEvent>) => void> = [];
@@ -127,6 +150,7 @@ export function guardHandle(inner: AgentHandle, signal: AbortSignal, opts: Guard
   // send の返事を待つ間に来た event は、返事の後に渡す（終端・問いの取り消しは止めない）。
   let sending = 0;
   const held: RuntimeEvent[] = [];
+  const sendTimers = new Set<ReturnType<typeof setTimeout>>(); // 終端で消す（返らない send の timer が process を引き止めない）
   const flushHeld = () => {
     if (sending > 0 || !held.length) return;
     queue.push(...held.splice(0));
@@ -158,6 +182,8 @@ export function guardHandle(inner: AgentHandle, signal: AbortSignal, opts: Guard
     if (ended) return;
     ended = true;
     signal.removeEventListener("abort", onAbort);
+    for (const t of sendTimers) clearTimeout(t);
+    sendTimers.clear();
     opts.process?.fireExit();
     if (opts.process) opts.process.terminated = true;
     queue.push(...held.splice(0));
@@ -226,8 +252,17 @@ export function guardHandle(inner: AgentHandle, signal: AbortSignal, opts: Guard
       if (mode === "worker") throw new AgentRuntimeError("unsupported_mode", "worker run takes input only at start", opts.agentId);
       sending++;
       try {
-        const r = await wrap("send", () => inner.send(input));
-        return normalizeReceipt(r, opts.agentId);
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const sent = wrap("send", () => inner.send(input));
+        const timedOut = new Promise<"timeout">((res) => { timer = setTimeout(() => res("timeout"), sendTimeoutMs); sendTimers.add(timer); });
+        try {
+          const r = await Promise.race([sent, timedOut]);
+          if (r === "timeout") {
+            sent.catch(() => undefined); // 遅れた結末は捨てる（二重に返さない・送り直さない）
+            return { accepted: false, code: "timed_out", reason: "send outcome unknown (timed out); not retried" };
+          }
+          return normalizeReceipt(r, opts.agentId);
+        } finally { clearTimeout(timer); if (timer) sendTimers.delete(timer); }
       } finally {
         sending--;
         // 流す時機: 返事を受けた側は microtask だけで続き（user_message 等）を出し終えるので、次の macrotask で流せば
@@ -278,10 +313,10 @@ export function guardInstance(manifest: AgentManifest, inst: AgentInstance, defa
         const bad = findUnsupportedKeyword(request.outputSchema);
         if (bad) throw new AgentRuntimeError("invalid_request", `outputSchema: ${bad}`, id);
       }
-      const { hooks, state } = wrapHooks(request.hooks, logger);
+      const { hooks, state } = wrapHooks(request.hooks, logger, request.mode);
       let inner: AgentHandle;
       try { inner = inst.start({ ...request, hooks }, signal); } catch (e) { throw wrapPluginError(e, "start", id); }
-      return guardHandle(inner, signal, { mode: request.mode, outputSchema: request.outputSchema, process: state, closeGraceMs: request.closeGraceMs ?? defaultCloseGraceMs, agentId: id });
+      return guardHandle(inner, signal, { mode: request.mode, outputSchema: request.outputSchema, process: state, closeGraceMs: request.closeGraceMs ?? defaultCloseGraceMs, sendTimeoutMs: request.sendTimeoutMs, agentId: id });
     },
   };
 }
