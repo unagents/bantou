@@ -15,6 +15,9 @@ import { createSessionTokens } from "../src/session-auth.js";
 import { catalogFor, catalogRefreshIdle, refreshCodexCatalog, resetCatalogsForTest } from "../src/agent-catalogs.js";
 import { descriptorOf } from "../src/agents/registry.js";
 import { waitUntil } from "./helpers/wait-until.js";
+import { execute, parse } from "graphql";
+import { buildSchema } from "../src/graphql/schema.js";
+import type { GraphqlContext } from "../src/graphql/context.js";
 
 const ROOT = mkdtempSync(join(fileURLToPath(new URL("./", import.meta.url)), ".tmp-modelreject-"));
 const FAKE = fileURLToPath(new URL("./fixtures/fake-claude-supervisor.mjs", import.meta.url));
@@ -295,12 +298,20 @@ test("一時チャットのモデル: 親が作業中でも、親と同じ値で
   assert.equal((r as { ok?: boolean }).ok, false, JSON.stringify(r));
 });
 
-// ---- #13 追補: claude の断りの理由が lastError・起動失敗の理由に出る（秘密らしい物は伏せる・2 重にしない） ----
+// ---- #13 追補・D118: claude の断りの理由は、提供元の文を出さず、決まった文と理由の種類だけが lastError・起動失敗の理由に出る（2 重にしない） ----
+const FIXED = "claude がモデル「sonnet」を使えないと答えた（見つからない）。session の設定でモデルを選び直す";
+/** GraphQL の sessions { lastError }（resolver まで通す） */
+const gqlLastError = async (m: SessionManager, name: string): Promise<string> => {
+  const r = (await execute({ schema: buildSchema(), document: parse("{ sessions { sessions { name lastError } } }"), contextValue: { services: { sessions: m }, launcher: false, client: { kind: "desktop", id: "d1" } } as unknown as GraphqlContext })) as { data?: { sessions: { sessions: { name: string; lastError: string | null }[] } }; errors?: unknown };
+  assert.ok(r.data, JSON.stringify(r.errors));
+  return String(r.data.sessions.sessions.find((x) => x.name === name)?.lastError ?? "");
+};
+const countOf = (t: string, x: string) => t.split(x).length - 1;
 const SECRETS = "\nANTHROPIC_API_KEY=sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWX token=abcd1234 Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig https://example.com/x?k=1";
 const lastErrorOf = (m: SessionManager, name: string) => String(m.list().find((x) => x.name === name)?.lastError ?? "");
 const noLeak = (t: string) => assert.doesNotMatch(t, /sk-ant|ABCDEFGHIJKLMNOP|abcd1234|eyJhbGci|example\.com/);
 
-test("claude 最初の turn が error の result: lastError に提供元の文の始め（200 字まで）が入る・秘密は伏せる・会話は turn_end の 1 回だけ（notice を足さない）・選び直すと動く", async () => {
+test("claude 最初の turn が error の result: lastError は決まった文だけ（提供元の文は出ない）・会話は turn_end の 1 回だけ（notice を足さない）・選び直すと動く", async () => {
   const w = world();
   process.env.FAKE_REJECT_MODEL = "sonnet"; process.env.FAKE_REJECT_EXTRA = SECRETS;
   try {
@@ -308,10 +319,11 @@ test("claude 最初の turn が error の result: lastError に提供元の文�
     await mgr.create({ name: "a" });
     await settle(w, mgr, "a", 1);
     assert.equal(await mgr.conversationSend?.("a", "hello"), true);
-    await waitUntil("lastError に理由", () => (/issue with the selected model/.test(lastErrorOf(mgr, "a")) ? true : null), { state: () => dump(mgr, "a") });
+    await waitUntil("lastError に理由", () => (lastErrorOf(mgr, "a").includes("claude がモデル") ? true : null), { state: () => dump(mgr, "a") });
     const le = lastErrorOf(mgr, "a");
-    assert.match(le, /^turn が error で終わった: other: There's an issue with the selected model \(sonnet\)/);
-    assert.ok(le.length <= 400, le);
+    assert.equal(le, FIXED);
+    assert.doesNotMatch(le, /issue with|selected model|may not exist|access/);
+    assert.equal(await gqlLastError(mgr, "a"), FIXED, "GraphQL の lastError");
     assert.doesNotMatch(le, /[\r\n\u0000-\u001f]/);
     noLeak(le);
     assert.equal(errNotices(mgr, "a").length, 0, "会話に notice を足さない（turn_end の reason が見える。2 重にしない）");
@@ -322,11 +334,11 @@ test("claude 最初の turn が error の result: lastError に提供元の文�
     await settle(w, mgr, "a", 2);
     assert.equal(await mgr.conversationSend?.("a", "again"), true);
     await waitUntil("成功", () => (eventsOf(mgr, "a").some((e) => e.kind === "turn_end" && e.result === "success") ? true : null), { state: () => dump(mgr, "a") });
-    assert.doesNotMatch(lastErrorOf(mgr, "a"), /issue with the selected model/);
+    assert.doesNotMatch(lastErrorOf(mgr, "a"), /claude がモデル/);
   } finally { delete process.env.FAKE_REJECT_MODEL; delete process.env.FAKE_REJECT_EXTRA; }
 });
 
-test("claude 起動してすぐ終わる: notice 1 件・lastError ともに stderr の末尾（提供元の文）を含む・秘密は伏せる・選び直すと動く", async () => {
+test("claude 起動してすぐ終わる: notice 1 件・lastError ともに決まった文が 1 回ずつ（提供元の文は出ない）・選び直すと動く", async () => {
   const w = world();
   process.env.FAKE_REJECT_MODEL = "sonnet"; process.env.FAKE_REJECT_MODE = "exit"; process.env.FAKE_REJECT_EXTRA = SECRETS;
   try {
@@ -335,13 +347,15 @@ test("claude 起動してすぐ終わる: notice 1 件・lastError ともに std
     await waitUntil("state が error", () => (stateOf(mgr, "a") === "error" ? true : null), { state: () => dump(mgr, "a") });
     const ns = errNotices(mgr, "a");
     assert.equal(ns.length, 1, dump(mgr, "a"));
-    for (const t of [String(ns[0]!.text), lastErrorOf(mgr, "a")]) {
+    for (const t of [String(ns[0]!.text), lastErrorOf(mgr, "a"), await gqlLastError(mgr, "a")]) {
       assert.match(t, /code=1/);
       noLeak(t);
       assert.doesNotMatch(t, /[\r\n]/);
     }
-    assert.match(String(ns[0]!.text), /may not exist or you may not have access/);
-    assert.match(lastErrorOf(mgr, "a"), /may not exist or you may not have access/);
+    for (const t of [String(ns[0]!.text), lastErrorOf(mgr, "a")]) {
+      assert.equal(countOf(t, FIXED), 1, t);
+      assert.doesNotMatch(t, /issue with|selected model|may not exist|access/);
+    }
     delete process.env.FAKE_REJECT_MODEL; delete process.env.FAKE_REJECT_MODE; delete process.env.FAKE_REJECT_EXTRA;
     await mgr.setModel("a", "opus", { restart: true, interrupt: true });
     await settle(w, mgr, "a", 2);

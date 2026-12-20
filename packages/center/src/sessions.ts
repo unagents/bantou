@@ -5,7 +5,7 @@ import { readSent } from "./conversation/sent-log.js";
 import { AGENT_GONE, type PickResult } from "./named-agents.js";
 import { turnErrorText, type NamedLaunch, type NamedResolve } from "./remote-control.js";
 import { errorClassOf } from "./agents/codex/rollout.js";
-import { safeDetail } from "@agent-hand/bantou-agent-bridge/plugins/claude";
+import { modelRefusalText } from "@agent-hand/bantou-agent-bridge/plugins/claude";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { createBufferBudget, type BufferBudget } from "./conversation/buffer-budget.js";
@@ -627,10 +627,11 @@ export function createSessionManager(opts: {
           // 次の turn が user_message 無しで成功した時（turn_end の success）も前の error を消す
           if (convTurnError.delete(rec.name)) opts.events?.publish({ reason: "changed", name: rec.name });
         } else if (item.kind === "turn_end" && item.result === "error" && item.reason) {
-          // 種類の名前（token の形の時）。文の時は、伏せ字を通した先頭 200 字を添える（専用の文が在る class は今のまま）
+          // 種類の名前（token の形の時）。モデルの断りの文は、提供元の文を出さず、決まった文だけにする（D118。それ以外は今のまま）
           const kind = /^[A-Za-z0-9_.-]{1,60}(:\d{3})?$/.test(item.reason) ? item.reason : undefined;
           const cls = errorClassOf(item.reason);
-          convTurnError.set(rec.name, turnErrorText(cls, kind, kind === undefined && cls === "other" ? safeDetail(item.reason, typeof rec.agentConfig?.model === "string" ? rec.agentConfig.model : null) : undefined));
+          const refusal = kind === undefined && cls === "other" ? modelRefusalText(item.reason, typeof rec.agentConfig?.model === "string" ? rec.agentConfig.model : null) : undefined;
+          convTurnError.set(rec.name, refusal ?? turnErrorText(cls, kind));
           opts.events?.publish({ reason: "changed", name: rec.name });
         }
         if (item.kind !== "partial") bridge.onEvent(item);

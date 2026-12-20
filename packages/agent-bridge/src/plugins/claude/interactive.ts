@@ -15,7 +15,7 @@ import { conversationStopStages } from "../../runtime/process/index.ts";
 import { randomUUID } from "node:crypto";
 import { isAbsolute } from "node:path";
 import { claudeContentOf } from "./attachment-input.js";
-import { AUTH_RE, safeDetail } from "./errors.js";
+import { AUTH_RE, modelRefusalText } from "./errors.js";
 import { buildMcpConfig } from "./mcp.js";
 import { createContextPoll } from "./context-poll.js";
 import { createControlChannel, initializeControl, type ControlChannel, type ControlResult } from "./control-channel.js";
@@ -338,7 +338,7 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
   const exitError = (e: ClaudeStreamExit): { code: RunErrorCode; message: string } => {
     if (e.code !== 0 && AUTH_RE.test(stderrTail)) return { code: "auth_missing", message: `claude にログインしていない (code=${e.code} signal=${e.signal})` };
     if (e.code !== 0 && SESSION_RE.test(stderrTail)) return { code: "session_missing", message: `続きにする会話が無い (code=${e.code} signal=${e.signal})` };
-    const why = safeDetail(stderrTail, request.modelValue);
+    const why = modelRefusalText(stderrTail, request.modelValue);
     return { code: "crashed", message: `claude が終わった (code=${e.code} signal=${e.signal})${why ? `: ${why}` : ""}` };
   };
   const spawnFailure = (e: Error): { code: RunErrorCode; message: string } => {

@@ -17,4 +17,4 @@ export * from "./context-usage.js";
 export * from "./transcript.js";
 export * from "./mcp.js";
 export * from "./path.js";
-export { safeDetail } from "./errors.js";
+export { modelRefusalText } from "./errors.js";
