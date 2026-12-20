@@ -5,6 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
+import { waitDeadSync } from "../../support/wait-dead.ts";
 import { LineSplitter, classifyRawLine, startClaudeStream, type ClaudeStreamDriverOptions } from "../../../src/plugins/claude/stream-driver.ts";
 import { buildClaudeStreamArgs } from "../../../src/plugins/claude/stream-args.ts";
 import type { ClassifiedStreamLine } from "../../../src/plugins/claude/stream-types.ts";
@@ -109,6 +110,64 @@ test("停止: stdin が先に壊れても（EPIPE）SIGTERM の timer は仕掛�
   for (let i = 0; i < 50 && d.send({ type: "user", message: { content: "x".repeat(1000) } }); i++) await new Promise((r) => setTimeout(r, 10));
   assert.equal(d.send({ type: "user" }), false);
   assert.deepEqual(await d.stop(), { code: null, signal: "SIGTERM" });
+});
+
+test("送信: 子が stdin だけを閉じて生きている時、最初の send から false（小さい行も大きい行も）", async () => {
+  for (const size of [10, 200_000]) {
+    const { d, lines, logs } = run("epipe", { closeGraceMs: 50, killGraceMs: 2000 });
+    await until(() => lines.length >= 1);
+    const sent = [d.send({ type: "user", message: { content: "x".repeat(size) } }), d.send({ type: "user" })];
+    const exited = d.exited;
+    const end = await d.stop();
+    assert.deepEqual(sent, [false, false], `${size} 文字`);
+    assert.equal(exited, null, "子は生きている");
+    assert.deepEqual(end, { code: null, signal: "SIGTERM" });
+    assert.equal(logs.filter((m) => m.includes("stdin が壊れた: EPIPE")).length, 1);
+  }
+});
+
+test("送信: 子が自分で終わった後は、exit の知らせが届く前でも false", async () => {
+  const { d, lines, exit } = run("crash");
+  await until(() => lines.length >= 1);
+  waitDeadSync(d.pid!);
+  const sent = d.send({ type: "user", message: { content: "hi" } });
+  const before = d.exited;
+  assert.deepEqual(await exit, { code: 3, signal: null });
+  assert.equal(before, null, "exit の知らせはまだ");
+  assert.equal(sent, false);
+  assert.equal(d.send({ type: "user" }), false);
+});
+
+test("送信: 子が group ごと殺された後は、exit の知らせが届く前でも false", async () => {
+  const { d, lines, exit } = run("hang");
+  await until(() => lines.length >= 1);
+  process.kill(-d.pid!, "SIGKILL");
+  waitDeadSync(d.pid!);
+  const sent = d.send({ type: "user", message: { content: "hi" } });
+  const before = d.exited;
+  assert.deepEqual(await exit, { code: null, signal: "SIGKILL" });
+  assert.equal(before, null, "exit の知らせはまだ");
+  assert.equal(sent, false);
+  assert.equal(d.send({ type: "user" }), false);
+});
+
+test("停止: stdin が壊れていて send が 1 度も無くても、SIGTERM → 猶予 → SIGKILL で stop が解ける", async () => {
+  const { d, lines } = run("epipe-stubborn", { closeGraceMs: 50, killGraceMs: 100 });
+  await until(() => lines.length >= 1);
+  assert.deepEqual(await d.stop(), { code: null, signal: "SIGKILL" });
+});
+
+test("送信: 大きい行も 1 回だけ、順のまま、文字を壊さずに届く", async () => {
+  const { d, lines } = run("echo");
+  await until(() => lines.length >= 1);
+  const texts = ["一", "あ😀".repeat(40_000), "二"];
+  for (const content of texts) assert.equal(d.send({ type: "user", message: { role: "user", content } }), true);
+  // 偽の claude は stdin が閉じると出力を流し切らずに終わり得るので、返事を受けてから止める
+  await until(() => lines.filter((l) => l.kind === "assistant").length >= 3);
+  await d.stop();
+  const got = lines.filter((l) => l.kind === "assistant").map((l) => (l.line as { message: { content: { text: string }[] } }).message.content[0].text);
+  assert.equal(got.length, 3);
+  assert.ok(got.every((g, i) => g === `echo:${texts[i]}`));
 });
 
 test("終わりは stdout を読み終えた後: leader の exit の後に届く最後の result も onExit より前に渡す", async () => {
