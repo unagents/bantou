@@ -32,6 +32,13 @@
 | 一覧の印 | 既定の行に小さな印「新しい session の既定」。「メイン」などの格の違いに見える言葉は使わない。選ぶのは「新しい session の既定」の select（無しも可） |
 | 互換 | agents.json の version は 2 のまま |
 
+### B.1b 定義の既定モデルと既定の行の決まり（Issue #10）
+
+- 行に任意の `defaultModelId`（catalog の id。version は 2 のまま）。無い = モデル未定。新規・編集は種類の catalog で検証する（`model_required` / `unknown_model` / `wrong_plugin` / `catalog_unavailable`）。保存の層は常に必須。
+- 起動時、v1 → v2 の移行の後に `fillDefaultModels`（欠けた行だけ・冪等・backup は 1 つ）。claude の行は center 共通の model が catalog に在ればその id、他は推奨。落ちても起動し、行は未定のまま。
+- `defaultAgentId` の決め: 0 件 → 無し。行を指す → そのまま。**key が無い → 今の版の既定を保つ（id `claude` の行が在ればその行、無ければ最古）**。null・無い id → 最古（createdAt、同じなら id の昇順）。null は 0 件の時だけ設定できる。
+- GraphQL の古い画面の補い: 入力に `defaultModelId` の項目そのものが無い時だけ、作成は plugin の推奨、編集は今の値（未定の行は推奨）。項目が在って null・空・catalog に無い値は断る。補いは `agent-model-input.ts` の 1 か所。
+
 ### B.2 0.1.111 の center との互換
 
 - 読み手（`parseRows`）は行を `{ ...a }` で写し、書き手は `agents` の行をそのまま書く。**行の `color` は 0.1.111 の center が書き戻しても残る**。
