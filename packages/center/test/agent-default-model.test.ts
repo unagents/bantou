@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import type { ModelCatalog } from "@agent-hand/bantou-agent-runtime";
 import { createNamedAgentStore, DefaultAgentError, DefaultModelError, defaultAfterRemoval, oldestAgentId, resolveDefaultId, type NamedAgentRecord } from "../src/named-agents.js";
+import { catalogFor } from "../src/agent-catalogs.js";
 import { fillDefaultModels, MODEL_BACKUP_SUFFIX } from "../src/agents-migrate.js";
 
 let dir: string;
@@ -41,9 +42,11 @@ test("1: 新規・編集は defaultModelId 必須。legacy・未知・別の plu
   assert.equal(await code(s.update(a.id, { defaultModelId: "zzz" })), "unknown_model");
   assert.equal((await s.update(a.id, { defaultModelId: "c-b" })).defaultModelId, "c-b");
   assert.equal((await s.update(a.id, { name: "n2" })).defaultModelId, "c-b"); // 指定が無ければ今の値のまま
-  // 未定の行の編集は選び直しが要る
+  // 未定の行をモデルを触らず編集しても通る（store は未定のまま。推奨で埋めるのは GraphQL の補い）
   await put([rec("old1")]);
-  assert.equal(await code(mk().update("old1", { name: "x" })), "model_required");
+  const u = await mk().update("old1", { name: "x" });
+  assert.equal(u.name, "x");
+  assert.equal(u.defaultModelId, undefined);
 });
 
 test("2: 移行は欠けた行だけ。claude は共通 model が catalog の id / value なら一致、他は推奨。既存の値は変えない", async () => {
@@ -57,13 +60,13 @@ test("2: 移行は欠けた行だけ。claude は共通 model が catalog の id
   const before = await readFile(file(), "utf8");
   assert.equal(fillDefaultModels({ dir, catalogOf: (k) => CATS[k], currentModel: "other" }).status, "unchanged");
   assert.equal(await readFile(file(), "utf8"), before);
-  // catalog に無い共通 model → 推奨。id で一致 → その id
+  // catalog に無い共通 model → 推奨。id と同じ文字列は value ではないので一致しない（value とだけ照合）
   await put([rec("claude"), rec("a-1")]);
   fillDefaultModels({ dir, catalogOf: (k) => CATS[k], currentModel: "my-custom-model" });
   assert.deepEqual((await raw()).agents.map((a) => a.defaultModelId), ["c-b", "c-b"]);
   await put([rec("claude")]);
   fillDefaultModels({ dir, catalogOf: (k) => CATS[k], currentModel: "c-a" });
-  assert.equal((await raw()).agents[0]!.defaultModelId, "c-a");
+  assert.equal((await raw()).agents[0]!.defaultModelId, "c-b");
 });
 
 test("2: session の記録・他の key・既定は 1 つも変わらない", async () => {
@@ -190,4 +193,30 @@ test("7: version は 2 のまま・defaultModelId は任意の項目。落ちた
   await writeFile(file(), JSON.stringify(j));
   assert.equal((await mk().list()).length, 1); // 欠けていても読める
   assert.deepEqual(fillDefaultModels({ dir, catalogOf: (k) => CATS[k] }).filled, ["claude"]);
+});
+
+test("#10: モデルを触らない編集は、今の id が catalog に無くても名前・path・色を通し、id は残す。項目が在る時だけ検証する", async () => {
+  await put([rec("gone", { defaultModelId: "no-longer" })]);
+  const s = mk();
+  const u = await s.update("gone", { name: "renamed", color: "rose" });
+  assert.equal(u.name, "renamed");
+  assert.equal(u.color, "rose");
+  assert.equal(u.defaultModelId, "no-longer");
+  assert.equal((await raw()).agents[0]!.defaultModelId, "no-longer");
+  // catalog が無い種類でも通る
+  await put([rec("j", { kind: "jai", defaultModelId: "whatever" })]);
+  assert.equal((await mk().update("j", { name: "j2" })).defaultModelId, "whatever");
+  // 項目が在れば検証する
+  await put([rec("gone", { defaultModelId: "no-longer" })]);
+  await assert.rejects(mk().update("gone", { defaultModelId: "zzz" }), DefaultModelError);
+  assert.equal((await mk().update("gone", { defaultModelId: "c-a" })).defaultModelId, "c-a");
+});
+
+test("#10: modelForUpdate: 項目が無ければ今の id は検証しない・未定は catalog が在れば推奨、無ければ未定のまま。項目が在って null・空は model_required", async () => {
+  const { modelForUpdate } = await import("../src/agent-model-input.js");
+  assert.equal(modelForUpdate("claude", "no-longer", {}), undefined);
+  assert.equal(modelForUpdate("claude", undefined, {}), catalogFor("claude")!.recommendedModelId);
+  assert.equal(modelForUpdate("jai", undefined, {}), undefined);
+  assert.equal(modelForUpdate("claude", "x", { defaultModelId: "c-a" }), "c-a");
+  for (const v of [null, "", "  "]) assert.throws(() => modelForUpdate("claude", "x", { defaultModelId: v }), DefaultModelError);
 });

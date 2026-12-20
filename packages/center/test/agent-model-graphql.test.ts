@@ -1,6 +1,6 @@
 // AP10-2: GraphQL の defaultModelId（古い client の補い・error の code・既定を外せない・catalog の一覧）
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { test, before, after } from "node:test";
 import { mutationResolvers } from "../src/graphql/resolvers/mutation.js";
@@ -74,4 +74,28 @@ test("agents の一覧: 種類ごとの models・推奨・catalogAvailable", asy
   assert.equal(claude.catalogAvailable, true);
   const jai = list.find((x: { id: string }) => x.id === "jai");
   if (jai) { assert.equal(jai.catalogAvailable, false); assert.deepEqual(jai.models, []); assert.equal(jai.recommendedModelId, null); assert.ok(jai.catalogReason); }
+});
+
+test("#10: id が catalog に無い定義は defaultModelUsable=false で、モデルを触らない編集（名前・色）は通り id は残る。未定の行は catalog が在れば推奨で埋め、無ければ未定のまま", async () => {
+  const c = ctx();
+  const d = join(dir, `c${n}`);
+  await mkdir(d, { recursive: true });
+  const row = (id: string, o: object) => ({ id, name: id, kind: "claude", createdAt: "2026-01-01T00:00:00.000Z", ...o });
+  await writeFile(join(d, "agents.json"), JSON.stringify({ version: 2, agents: [row("gone", { defaultModelId: "retired" }), row("blank", {}), row("j", { kind: "jai" }), row("fine", { defaultModelId: "haiku" })], defaultAgentId: "gone" }));
+  const list = await (queryResolvers.namedAgents as any)(null, {}, c);
+  const by = (id: string) => list.find((x: { id: string }) => x.id === id);
+  assert.equal(by("gone").defaultModelUsable, false);
+  assert.equal(by("gone").defaultModelId, "retired"); // 別の物に替えない
+  assert.equal(by("blank").defaultModelUsable, null);
+  assert.equal(by("fine").defaultModelUsable, true);
+  const r = await call("updateNamedAgent", c, { id: "gone", name: "renamed", color: "rose" });
+  assert.equal(r.name, "renamed");
+  assert.equal(r.defaultModelId, "retired");
+  assert.equal(r.defaultModelUsable, false);
+  assert.equal(await failCode(call("updateNamedAgent", c, { id: "gone", defaultModelId: "zzz" })), "unknown_model");
+  const b = await call("updateNamedAgent", c, { id: "blank", name: "b2" });
+  assert.equal(b.defaultModelId, catalogFor("claude")!.recommendedModelId);
+  const j = await call("updateNamedAgent", c, { id: "j", name: "j2" });
+  assert.equal(j.defaultModelId, null);
+  assert.equal(j.defaultModelUsable, null);
 });
