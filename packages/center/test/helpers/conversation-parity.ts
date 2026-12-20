@@ -27,8 +27,10 @@ export const cleanup = (): void => rmSync(ROOT, { recursive: true, force: true }
 const realTimeout = globalThis.setTimeout;
 /** 出す物が出切るまで event loop を回す（時間ではなく回数。mock の timer の時は 0ms の timer も進める） */
 let mocked = false;
+/** 本物の file の読み書きが残っているか。残る間は落ち着いたと見ない（混んだ機械で、mock の時計だけが先へ進まない様に） */
+const readingFiles = (): boolean => process.getActiveResourcesInfo().some((x) => x.startsWith("FSReq"));
 const settle = async (turns = 15): Promise<void> => {
-  for (let i = 0; i < turns; i++) {
+  for (let left = turns; left > 0; left = readingFiles() ? Math.max(left, 3) : left - 1) {
     if (mocked) mock.timers.tick(0);
     await new Promise<void>((r) => realTimeout(r, 0));
     await new Promise<void>((r) => setImmediate(r));
