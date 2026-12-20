@@ -1,17 +1,22 @@
 /**
- * 契約の対話の側（Claude）。stream driver・control channel・normalize を包んで AgentHandle にするだけで、新しい動きは足さない。
+ * 契約の対話の側（Claude）。center の conversation-supervisor が持つ provider の側の仕事（状態・session id・起こし直し・
+ * 許可の問い・添付・context の問い合わせ）を、利用者に見える動きを変えずに plugin の側へ置く。
  * - 許可の問い（can_use_tool）は deps.approval へ渡す。run の終了・中断（signal）は問いの signal に伝える。
  * - 認証の home・env は request.env をそのまま子へ渡す（足し引きしない。親の claude の印を外すのは driver の今の動き）。
  * - 失敗は契約の error の code に対応させる（実行 file が無い = executable_missing、認証切れ = auth_missing、
  *   session が無い = session_missing、子の異常終了 = crashed）。
  * center の supervisor はまだこれを使わない（#8 で切り替える）。
  */
-import type { AgentDeps, AgentHandle, McpServerDef, RunRequest, RunInput } from "@agent-hand/bantou-agent-runtime";
+import type { AgentDeps, AgentHandle, HandleCapabilities, McpServerDef, RunRequest, RunInput } from "@agent-hand/bantou-agent-runtime";
 import type { RunEnd, RunErrorCode, RuntimeEvent } from "@agent-hand/bantou-agent-runtime";
+import { AgentRuntimeError } from "@agent-hand/bantou-agent-runtime";
 import { randomUUID } from "node:crypto";
-import { createControlChannel, type ControlChannel } from "./control-channel.ts";
-import { createNormalizer } from "./normalize.ts";
+import { claudeContentOf } from "./attachment-input.ts";
+import { createContextPoll } from "./context-poll.ts";
+import { createControlChannel, initializeControl, type ControlChannel, type ControlResult } from "./control-channel.ts";
+import { createNormalizer, type Normalizer } from "./normalize.ts";
 import { startClaudeStream, type ClaudeStreamDriver, type ClaudeStreamExit } from "./stream-driver.ts";
+import type { ClassifiedStreamLine } from "./stream-types.ts";
 
 export type InteractiveDeps = AgentDeps & {
   /** claude の実行 file（解決済み）。無ければ `resolveClaude` で start の中で解く。 */
@@ -20,10 +25,22 @@ export type InteractiveDeps = AgentDeps & {
   resolveClaude?: () => Promise<string | null>;
   /** 実行 file の前に足す引数（test で偽の script を node に渡す等）。 */
   prefixArgs?: string[];
+  /** initialize の時間切れ（ms）。既定は control-channel の既定（30 秒）。 */
+  initializeTimeoutMs?: number;
+  /** 起こし直しの上限（既定 1） */
+  maxRestarts?: number;
+  /** 画像を content に入れる上限（byte）。test 用。 */
+  maxImageBytes?: number;
 };
 
 const AUTH_RE = /authentication_failed|not logged in|please run \/login|invalid api key/i;
 const SESSION_RE = /no conversation found/i;
+const RESTART_INTERRUPT_REASON = "restart";
+const RESTART_INTERRUPT_TEXT = "再起動で中断した";
+
+export const CLAUDE_INTERACTIVE_CAPABILITIES: HandleCapabilities = {
+  interrupt: true, setModel: "now", setPermissionMode: "now", steer: true, images: true, contextUsage: true, resume: true,
+};
 
 function mcpConfigOf(defs: McpServerDef[] | undefined): string | null {
   if (!defs || defs.length === 0) return null;
@@ -32,21 +49,51 @@ function mcpConfigOf(defs: McpServerDef[] | undefined): string | null {
   return JSON.stringify({ mcpServers });
 }
 
+const askKind = (toolName: string): "permission" | "question" | "plan" =>
+  toolName === "AskUserQuestion" ? "question" : toolName === "ExitPlanMode" ? "plan" : "permission";
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const labels = (v: string | readonly string[]): string[] => (typeof v === "string" ? [v] : [...v]);
+
+/** 制御の失敗 → 契約の error（supervisor が返していた ControlResult の kind に対応）。 */
+function controlError(r: Extract<ControlResult, { ok: false }>): AgentRuntimeError {
+  const msg = `${r.subtype}: ${r.kind}${r.message ? ` (${r.message})` : ""}`;
+  if (r.kind === "unsupported") return new AgentRuntimeError("unsupported_operation", msg, "claude");
+  if (r.kind === "not_sent" || r.kind === "exited" || r.kind === "cancelled") return new AgentRuntimeError("run_closed", msg, "claude");
+  return new AgentRuntimeError("plugin_error", msg, "claude");
+}
+
+type SState = "starting" | "ready" | "busy" | "stopped" | "failed";
+
 export function startInteractive(deps: InteractiveDeps, request: RunRequest, signal: AbortSignal): AgentHandle {
   const startedAt = Date.now();
   const queue: RuntimeEvent[] = [];
   const waiters: ((r: IteratorResult<RuntimeEvent>) => void)[] = [];
+  const maxRestarts = deps.maxRestarts ?? 1;
   let ended = false;
   let closing = false;
-  let sessionId = request.resumeRef;
+  let sessionId: string | undefined = request.resumeRef;
   let finalText: string | undefined;
   let failure: { code: RunErrorCode; message: string } | undefined;
   let spawnError: Error | undefined;
   let stderrTail = "";
-  const normalizer = createNormalizer({ sessionId: sessionId ?? "" });
+  let normalizer: Normalizer = createNormalizer({ sessionId: sessionId ?? "" });
   const abort = new AbortController();
   let channel: ControlChannel | undefined;
   let driver: ClaudeStreamDriver | undefined;
+  let state: SState = "starting";
+  let restarts = 0;
+  let restarting = false;
+  // 状態（status event の元）。busy の時だけ running / waiting_ask、ready は idle
+  let askPending = 0;
+  let lastStatus: string | null = null;
+  // center の send の無い turn の判定（supervisor の onLine と同じ）
+  let selfTurn = false;
+  const seenMessageIds = new Set<string>();
+  let initSeen = false;
+  let streamingId: string | null = null;
+  // 途切れた turn を閉じる為の追跡（hub を読めないので plugin が持つ）
+  let turnOpen = false;
+  const openCalls = new Map<string, string | undefined>();
 
   const emit = (e: RuntimeEvent) => {
     if (ended) return;
@@ -57,9 +104,202 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
     if (ended) for (const x of waiters.splice(0)) x({ value: undefined, done: true });
   };
 
+  const bodyOf = (e: { at: number; sessionId: string } & Record<string, unknown>): RuntimeEvent => {
+    const { at: _a, sessionId: _s, ...body } = e;
+    return body as unknown as RuntimeEvent;
+  };
+
+  /** normalizer の出力を流し、turn の追跡を更新する。 */
+  const emitBody = (b: RuntimeEvent) => {
+    if (b.kind === "turn_end") { turnOpen = false; openCalls.clear(); }
+    else if (b.kind === "tool_call") { if (!b.parentToolUseId) turnOpen = true; openCalls.set(b.toolUseId, b.parentToolUseId); }
+    else if (b.kind === "tool_result") { openCalls.delete(b.toolUseId); if (!b.parentToolUseId) turnOpen = true; }
+    else if (b.kind === "assistant_block" || b.kind === "user_message") { if (!("parentToolUseId" in b && b.parentToolUseId)) turnOpen = true; }
+    emit(b);
+  };
+
+  const status = () => {
+    const next = state === "busy" ? (askPending > 0 ? "waiting_ask" : "running") : state === "ready" ? "idle" : null;
+    if (!next || next === lastStatus) return;
+    lastStatus = next;
+    emit({ kind: "status", state: next });
+  };
+  const setState = (next: SState) => {
+    if (next === state) return;
+    state = next;
+    if (next !== "ready" && next !== "busy") lastStatus = null;
+    status();
+  };
+
+  const rememberSessionId = (id: unknown) => {
+    if (typeof id !== "string" || !id || id === sessionId) return;
+    const prev = sessionId ?? null;
+    sessionId = id;
+    emit({ kind: "provider_session", id, prev });
+  };
+
+  const control = (subtype: string, body: Record<string, unknown> = {}): Promise<ControlResult> => {
+    if (!channel) return Promise.resolve({ ok: false, kind: "not_sent", subtype });
+    return channel.request(subtype, body);
+  };
+  const contextPoll = createContextPoll({ request: (st) => control(st), onContext: (b) => emit(b), log: (m) => deps.logger.debug(m) });
+
+  const turnOutputId = (line: ClassifiedStreamLine): string | null | undefined => {
+    if ((line.line as { parent_tool_use_id?: unknown }).parent_tool_use_id) return undefined;
+    if (line.kind === "assistant") {
+      if ((line.line as { isReplay?: unknown }).isReplay) return undefined;
+      return typeof line.line.message.id === "string" && line.line.message.id ? line.line.message.id : (line.line.uuid ?? null);
+    }
+    if (line.kind === "stream_event") {
+      const ev = line.line.event as { type: string; message?: { id?: unknown } };
+      if (ev.type === "message_start") streamingId = typeof ev.message?.id === "string" ? ev.message.id : null;
+      return streamingId;
+    }
+    return undefined;
+  };
+
+  const onLine = (line: ClassifiedStreamLine) => {
+    if (channel?.handleLine(line)) return;
+    if (line.kind === "system" && line.line.subtype === "init") rememberSessionId(line.line.session_id);
+    if (line.kind === "result") {
+      rememberSessionId(line.line.session_id);
+      if (typeof line.line.result === "string") finalText = line.line.result;
+    }
+    const out = normalizer.push(line);
+    let external = false;
+    for (const o of out) {
+      if (o.type !== "event") continue;
+      if (o.event.kind === "notice" && o.event.code === "auth_required") failure = { code: "auth_missing", message: o.event.text };
+      if (o.event.kind === "user_message") external = true;
+      emitBody(bodyOf(o.event));
+    }
+    const outputId = turnOutputId(line);
+    const fresh = outputId !== undefined && outputId !== null && !seenMessageIds.has(outputId);
+    if (outputId) {
+      seenMessageIds.add(outputId);
+      if (seenMessageIds.size > 500) seenMessageIds.delete(seenMessageIds.values().next().value as string);
+    }
+    if (line.kind === "system" && line.line.subtype === "init") initSeen = true;
+    const turnStart = initSeen && line.kind === "system" && line.line.subtype === "status" && line.line.status === "requesting";
+    if (line.kind === "result") { initSeen = false; selfTurn = false; }
+    if (line.kind === "result" && state === "busy") setState("ready");
+    if (line.kind === "result") contextPoll.afterTurn();
+    const lifecycle = line.kind === "unknown" && line.line.type === "command_lifecycle" ? (line.line as { state?: unknown }).state : undefined;
+    if (state === "ready" && (fresh || turnStart || lifecycle === "started" || external)) {
+      selfTurn = true;
+      setState("busy");
+    } else if (lifecycle === "completed" && selfTurn) {
+      selfTurn = false;
+      if (state === "busy") setState("ready");
+    }
+  };
+
+  const onRequest = async (req: Parameters<NonNullable<Parameters<typeof createControlChannel>[0]["onRequest"]>>[0]) => {
+    if (req.subtype !== "can_use_tool") return { ok: false as const, error: `unsupported: ${req.subtype}` };
+    const body = req.request as { tool_name?: string; input?: unknown; permission_suggestions?: unknown };
+    const toolName = String(body.tool_name ?? "");
+    const kind = askKind(toolName);
+    const input = isRecord(body.input) ? body.input : {};
+    const merged = new AbortController();
+    const fwd = () => merged.abort();
+    req.signal.addEventListener("abort", fwd, { once: true });
+    abort.signal.addEventListener("abort", fwd, { once: true });
+    askPending++;
+    status();
+    try {
+      const d = await deps.approval({
+        askId: req.requestId, toolName, input: body.input, mode: request.mode, signal: merged.signal, kind,
+        ...(body.permission_suggestions !== undefined ? { suggestions: body.permission_suggestions } : {}),
+      });
+      if (d.decision === "allow") {
+        if (kind === "question") return { ok: true as const, response: { behavior: "deny", message: "denied" } };
+        const response: Record<string, unknown> = { behavior: "allow", updatedInput: d.updatedInput ?? input };
+        const sg = body.permission_suggestions;
+        if (d.remember && kind === "permission" && Array.isArray(sg) && sg.length > 0) response.updatedPermissions = sg;
+        return { ok: true as const, response };
+      }
+      if (d.decision === "answer") {
+        if (kind !== "question" || !isRecord(d.answers)) return { ok: true as const, response: { behavior: "deny", message: "denied" } };
+        const joined: Record<string, string> = {};
+        for (const [q, v] of Object.entries(d.answers)) joined[q] = labels(v).join(", ");
+        return { ok: true as const, response: { behavior: "allow", updatedInput: { ...input, answers: joined } } };
+      }
+      return { ok: true as const, response: { behavior: "deny", message: d.reason || "ユーザーが拒否しました" } };
+    } catch {
+      return { ok: true as const, response: { behavior: "deny", message: "approval failed" } };
+    } finally {
+      askPending--;
+      status();
+      req.signal.removeEventListener("abort", fwd);
+      abort.signal.removeEventListener("abort", fwd);
+    }
+  };
+
+  const resolveClaude = async (): Promise<string | null> => {
+    const p = deps.claudePath ?? (await deps.resolveClaude?.().catch(() => null)) ?? null;
+    if (!p || (deps.claudePath !== undefined && !(await deps.fs.exists(p).catch(() => true)))) return null;
+    return p;
+  };
+  let claudePath: string | null = null;
+
+  const streamOpts = (resume: string | undefined) => {
+    const po = request.providerOptions?.claude;
+    return {
+      ...(resume ? { resume } : {}),
+      permissionMode: request.permissionPolicy.mode,
+      ...(request.modelValue ? { model: request.modelValue } : {}),
+      ...((po?.appendSystemPrompt ?? request.instructions) ? { appendSystemPrompt: po?.appendSystemPrompt ?? request.instructions } : {}),
+      ...(po?.pluginDirs ? { pluginDirs: po.pluginDirs } : {}),
+      mcpConfig: po?.mcpConfig !== undefined ? po.mcpConfig : mcpConfigOf(request.mcpServers),
+      ...(po?.settings !== undefined ? { settings: po.settings } : {}),
+    };
+  };
+
+  /** 1 つの process を起こして initialize まで。 */
+  const launch = async (resume: string | undefined): Promise<{ ok: true } | { ok: false; reason: "spawn" | "initialize"; message?: string }> => {
+    normalizer = createNormalizer({ sessionId: sessionId ?? "" });
+    streamingId = null;
+    initSeen = false;
+    const d = startClaudeStream({
+      claudePath: claudePath!,
+      cwd: request.cwd,
+      env: request.env,
+      prefixArgs: deps.prefixArgs,
+      stream: streamOpts(resume),
+      onLine: (l) => { if (driver === d) onLine(l); },
+      onExit: (e) => { if (driver === d) void onExit(e); },
+      onError: (e) => { spawnError = e; },
+      onStderr: (t) => { stderrTail = (stderrTail + t).slice(-2000); },
+      closeGraceMs: request.closeGraceMs,
+    });
+    driver = d;
+    const ch = createControlChannel({ send: (v) => d.send(v), onRequest, log: (m) => deps.logger.debug(m) });
+    channel = ch;
+    if (d.pid === undefined || spawnError) return { ok: false, reason: "spawn" };
+    const init = await initializeControl(ch, {}, deps.initializeTimeoutMs ? { timeoutMs: deps.initializeTimeoutMs } : undefined);
+    if (!init.ok) return { ok: false, reason: "initialize", message: init.message ?? init.kind };
+    return { ok: true };
+  };
+
+  const closeRunning = () => {
+    for (const o of normalizer.closeRunning()) if (o.type === "event") emitBody(bodyOf(o.event));
+  };
+
+  /** 途中で切れた turn に interrupted を 1 回足す（動作中の tool_call は error の tool_result で閉じる）。 */
+  const closeOpenTurn = () => {
+    if (!turnOpen && state !== "busy" && openCalls.size === 0) return;
+    for (const [id, parent] of [...openCalls]) {
+      emit({ kind: "tool_result", toolUseId: id, content: RESTART_INTERRUPT_TEXT, isError: true, outcome: "interrupted", ...(parent ? { parentToolUseId: parent } : {}) });
+    }
+    openCalls.clear();
+    turnOpen = false;
+    emit({ kind: "turn_end", result: "interrupted", reason: RESTART_INTERRUPT_REASON });
+  };
+
   const finish = (exit: ClaudeStreamExit | null) => {
     if (ended) return;
-    for (const o of normalizer.closeRunning()) if (o.type === "event") emit(bodyOf(o.event));
+    closeRunning();
+    state = "stopped";
     abort.abort();
     channel?.close("exit");
     let result: RunEnd["result"];
@@ -72,95 +312,84 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
     } else if (failure) {
       result = { ...base, outcome: "error", error: failure };
     } else if (exit && exit.code !== 0) {
-      const text = stderrTail;
-      const code: RunErrorCode = AUTH_RE.test(text) ? "auth_missing" : SESSION_RE.test(text) ? "session_missing" : "crashed";
+      const code: RunErrorCode = AUTH_RE.test(stderrTail) ? "auth_missing" : SESSION_RE.test(stderrTail) ? "session_missing" : "crashed";
       result = { ...base, outcome: "error", signal: exit.signal, error: { code, message: `claude が異常終了した (code=${exit.code} signal=${exit.signal})` } };
+    } else if (exit) {
+      // 予期しない終了（code 0 でも対話の process は終わらない）
+      result = { ...base, outcome: "error", signal: exit.signal, error: { code: "crashed", message: "claude の process が止まりました" } };
     } else {
       result = { ...base, outcome: "ok" };
     }
     emit({ kind: "run_end", result });
   };
 
-  const bodyOf = (e: { at: number; sessionId: string } & Record<string, unknown>): RuntimeEvent => {
-    const { at: _a, sessionId: _s, ...body } = e;
-    return body as unknown as RuntimeEvent;
+  const onExit = async (e: ClaudeStreamExit) => {
+    channel?.close("exited");
+    if (closing || signal.aborted || ended || state === "stopped" || state === "failed") return finish(e);
+    closeRunning();
+    const retryable = !failure && !(AUTH_RE.test(stderrTail) || SESSION_RE.test(stderrTail));
+    if (!retryable || restarts >= maxRestarts || !sessionId) {
+      state = "failed";
+      return finish(e);
+    }
+    restarts++;
+    restarting = true;
+    setState("starting");
+    closeOpenTurn();
+    emit({ kind: "divider", reason: "restart", attempt: restarts });
+    contextPoll.reset();
+    stderrTail = "";
+    const r = await launch(sessionId);
+    restarting = false;
+    if (closing || signal.aborted) return;
+    if (!r.ok) {
+      state = "failed";
+      failure = failure ?? { code: "crashed", message: "claude の起こし直しに失敗しました" };
+      if (driver && !driver.exited) await driver.stop();
+      return finish(null);
+    }
+    setState("ready");
+  };
+
+  const sendUser = async (input: RunInput): Promise<boolean> => {
+    const content = await claudeContentOf(input.text, input.attachments, deps.maxImageBytes);
+    const d = driver;
+    if (!d || (state !== "ready" && state !== "busy")) return false;
+    const ok = d.send({ type: "user", message: { role: "user", content }, parent_tool_use_id: null, session_id: sessionId ?? "", uuid: randomUUID() });
+    if (!ok) return false;
+    selfTurn = false;
+    setState("busy");
+    return true;
   };
 
   const start = async () => {
-    // 解決の口（resolveClaude）が返した物は存在を確かめ済み。claudePath を直接渡された時だけ fs で確かめる。
-    const claudePath = deps.claudePath ?? (await deps.resolveClaude?.().catch(() => null)) ?? null;
-    if (closing || ended) return; // 起こす前に close・abort された: 子を起こさない
-    if (!claudePath || (deps.claudePath !== undefined && !(await deps.fs.exists(claudePath).catch(() => true)))) {
+    claudePath = await resolveClaude();
+    if (closing || ended) return;
+    if (!claudePath) {
       spawnError = Object.assign(new Error("not found"), { code: "ENOENT" });
       return finish(null);
     }
-    driver = startClaudeStream({
-      claudePath,
-      cwd: request.cwd,
-      env: request.env,
-      prefixArgs: deps.prefixArgs,
-      stream: {
-        ...(request.resumeRef ? { resume: request.resumeRef } : {}),
-        permissionMode: request.permissionPolicy.mode,
-        ...(request.modelValue ? { model: request.modelValue } : {}),
-        ...(request.instructions ? { appendSystemPrompt: request.instructions } : {}),
-        mcpConfig: mcpConfigOf(request.mcpServers),
-      },
-      onLine: (line) => {
-        if (channel?.handleLine(line)) return;
-        if (line.kind === "system" && line.line.subtype === "init" && typeof line.line.session_id === "string") sessionId = line.line.session_id;
-        if (line.kind === "result") {
-          if (typeof line.line.session_id === "string") sessionId = line.line.session_id;
-          if (typeof line.line.result === "string") finalText = line.line.result;
-        }
-        for (const o of normalizer.push(line)) {
-          if (o.type !== "event") continue;
-          if (o.event.kind === "notice" && o.event.code === "auth_required") failure = { code: "auth_missing", message: o.event.text };
-          emit(bodyOf(o.event));
-        }
-      },
-      onExit: (e) => finish(e),
-      onError: (e) => {
-        spawnError = e;
-      },
-      onStderr: (t) => {
-        stderrTail = (stderrTail + t).slice(-2000);
-      },
-      closeGraceMs: request.closeGraceMs,
-    });
-    channel = createControlChannel({
-      send: (v) => driver!.send(v),
-      onRequest: async (req) => {
-        if (req.subtype !== "can_use_tool") return { ok: false, error: `unsupported: ${req.subtype}` };
-        const body = req.request as { tool_name?: string; input?: unknown };
-        const askId = req.requestId;
-        const merged = new AbortController();
-        const fwd = () => merged.abort();
-        req.signal.addEventListener("abort", fwd, { once: true });
-        abort.signal.addEventListener("abort", fwd, { once: true });
-        try {
-          const d = await deps.approval({ askId, toolName: String(body.tool_name ?? ""), input: body.input, mode: request.mode, signal: merged.signal });
-          if (d.decision === "allow") return { ok: true, response: { behavior: "allow", updatedInput: body.input ?? {} } };
-          return { ok: true, response: { behavior: "deny", message: d.reason || "denied" } };
-        } catch {
-          return { ok: true, response: { behavior: "deny", message: "approval failed" } };
-        } finally {
-          req.signal.removeEventListener("abort", fwd);
-          abort.signal.removeEventListener("abort", fwd);
-        }
-      },
-      log: (m) => deps.logger.debug(m),
-    });
-    deliver(request.input);
+    const r = await launch(request.resumeRef);
+    if (closing || ended) return;
+    if (!r.ok) {
+      state = "failed";
+      if (r.reason === "initialize") failure = failure ?? { code: "crashed", message: `claude の initialize に失敗した: ${r.message ?? ""}` };
+      if (driver && !driver.exited) await driver.stop();
+      return finish(null);
+    }
+    setState("ready");
+    // 起動の指示は initialize の後の user の 1 行（空なら発言なし）
+    if (request.input.text !== "" || (request.input.attachments?.length ?? 0) > 0) {
+      const sent = await sendUser(request.input).catch(() => false);
+      if (!sent) deps.logger.debug("claude interactive: 最初の発言を書けない");
+    }
   };
-
-  const deliver = (input: RunInput): boolean =>
-    driver?.send({ type: "user", message: { role: "user", content: input.text }, parent_tool_use_id: null, session_id: sessionId ?? "", uuid: randomUUID() }) ?? false;
 
   const stop = async () => {
     if (closing) return;
     closing = true;
-    if (driver) await driver.stop();
+    state = "stopped";
+    if (driver && !driver.exited) await driver.stop();
     else finish(null);
   };
 
@@ -173,6 +402,7 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
   });
 
   return {
+    capabilities: CLAUDE_INTERACTIVE_CAPABILITIES,
     events: {
       [Symbol.asyncIterator]() {
         return {
@@ -187,15 +417,22 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
     },
     async send(input) {
       await ready;
-      if (!deliver(input)) throw new Error("run_closed");
+      if (!(await sendUser(input))) throw new AgentRuntimeError("run_closed", "send: not_sent", "claude");
     },
     async interrupt() {
       await ready;
-      await channel?.request("interrupt");
+      const r = await control("interrupt");
+      if (!r.ok) throw controlError(r);
     },
     async setModel(modelValue) {
       await ready;
-      await channel?.request("set_model", modelValue ? { model: modelValue } : {});
+      const r = await control("set_model", modelValue ? { model: modelValue } : {});
+      if (!r.ok) throw controlError(r);
+    },
+    async setPermissionMode(mode) {
+      await ready;
+      const r = await control("set_permission_mode", { mode });
+      if (!r.ok) throw controlError(r);
     },
     async close() {
       await ready;
