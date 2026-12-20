@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { createChildStdin } from "../../src/runtime/process/index.ts";
-import { waitDeadSync } from "../support/wait-dead.ts";
+import { stdinPipeOf, waitDeadSync } from "../support/wait-dead.ts";
 
 /** 子を起こし、最初の出力（ready）まで待つ。 */
 async function start(code: string) {
@@ -14,6 +14,7 @@ async function start(code: string) {
   const closed = once(child, "close");
   const eof = once(child.stdout!, "end");
   await once(child.stdout!, "data");
+  const pipe = stdinPipeOf(child.pid!);
   const kill = async () => {
     try {
       process.kill(-child.pid!, "SIGKILL");
@@ -22,10 +23,10 @@ async function start(code: string) {
     }
     await closed;
   };
-  /** 子が終わり、口が閉じた事を OS の側で確かめる（子の stdout の EOF + 全 thread の終了）。固定の時間は待たない。 */
+  /** 子が終わり、口が閉じた事を OS の側で確かめる（子の stdout の EOF + 全 thread の終了 + stdin の読み側を持つ process が無い事）。固定の時間は待たない。 */
   const dead = async () => {
     await eof;
-    waitDeadSync(child.pid!);
+    waitDeadSync(child.pid!, 5000, pipe);
   };
   return { child, stdin, broken, closed, kill, dead };
 }
