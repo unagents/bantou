@@ -37,7 +37,7 @@ export async function fetchSessionRemoteAgents(name: string): Promise<RemoteAgen
 export const setRemoteAgent = async (session: string, server: string, pluginId: string, modelId: string) =>
   (await graphql.request<{ setRemoteAgent: RemoteAgentSelection }>(M_SET, { session, server, pluginId, modelId })).setRemoteAgent;
 export const removeRemoteAgent = async (session: string, server: string) =>
-  (await graphql.request<{ removeRemoteAgent: RemoteAgentSelection[] | RemoteAgentSelection | null }>(M_REMOVE, { session, server })).removeRemoteAgent;
+  (await graphql.request<{ removeRemoteAgent: RemoteAgentSelection[] }>(M_REMOVE, { session, server })).removeRemoteAgent;
 
 /** What the screen says per state (the Center's own `message` is added when it has one). */
 export const REMOTE_STATE_TEXT: Record<RemoteAgentState, string> = {

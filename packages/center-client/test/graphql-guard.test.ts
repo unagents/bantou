@@ -226,3 +226,8 @@ test("refusal: the temporary chat's openTempChat / closeTempChat pass from the w
   assert.equal(graphqlRefusal(body('mutation { openTempChat(session: "s") { key } }')), undefined);
   assert.equal(graphqlRefusal(body('mutation { closeTempChat(session: "s") }')), undefined);
 });
+
+test("remote agent: setRemoteAgent and removeRemoteAgent pass the web's list", () => {
+  assert.equal(graphqlRefusal(body('mutation { setRemoteAgent(session: "s", server: "v", pluginId: "claude", modelId: "m") { server } }')), undefined);
+  assert.equal(graphqlRefusal(body('mutation { removeRemoteAgent(session: "s", server: "v") { server } }')), undefined);
+});

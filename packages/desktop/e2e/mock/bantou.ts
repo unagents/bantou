@@ -170,6 +170,17 @@ export class MockBantou {
   centerServers: Record<string, unknown>[] = [{ name: "srv1", host: "mac200", protocol: "2.0.0", last_seen: "2026-10-31T00:00:00.000Z" }];
   /** When set, `server_list` fails with this message. */
   centerServersError: string | null = null;
+  /** #43: `remoteAgentServers` (null = an older center without it). `remoteSelections`: saved selections per session. */
+  remoteAgentServers: { name: string; connected: boolean; state: string; version: string | null; agents: { pluginId: string; defaultModelId: string | null; models: { modelId: string; label: string }[] }[] | null }[] | null = [
+    { name: "srv1", connected: true, state: "known", version: "2.5.0", agents: [{ pluginId: "claude", defaultModelId: "sonnet", models: [{ modelId: "sonnet", label: "Sonnet" }, { modelId: "opus", label: "Opus" }] }, { pluginId: "codex", defaultModelId: null, models: [{ modelId: "gpt-5", label: "GPT-5" }] }] },
+    { name: "srv2", connected: true, state: "known", version: "2.5.0", agents: [{ pluginId: "claude", defaultModelId: "haiku", models: [{ modelId: "haiku", label: "Haiku" }] }] },
+    { name: "old1", connected: true, state: "unsupported", version: "2.3.0", agents: null },
+  ];
+  remoteSelections: Record<string, { server: string; pluginId: string; modelId: string; state: string; message: string | null }[]> = {};
+  /** When set, `setRemoteAgent` fails with this message. */
+  remoteSetError: string | null = null;
+  /** What each `setRemoteAgent` carried. */
+  setRemoteRequests: Record<string, unknown>[] = [];
   /** `remote_list` result (center `RemoteView[]`): one remote-cap per server (`remote_id` = cap_id, `owners`, `pending`, latest `result`; no history). */
   centerRemotes: unknown[] = [];
   /** While true, `remotes` reads wait (pending ones are counted in `centerRemotesPending`) until it turns false. */
@@ -983,6 +994,25 @@ export class MockBantou {
         };
       case "RcStatus":
         return { rcStatus: (await this.centerTool("rc_list")).map((r: Record<string, unknown>) => ({ lastError: null, ...r })) };
+      case "RemoteAgentServers":
+        if (!this.remoteAgentServers) throw new MockGqlError('Cannot query field "remoteAgentServers" on type "Query".', "GRAPHQL_VALIDATION_FAILED");
+        return { remoteAgentServers: { brokerError: null, servers: structuredClone(this.remoteAgentServers) } };
+      case "SessionRemoteAgents":
+        if (!this.remoteAgentServers) throw new MockGqlError('Cannot query field "remoteAgents" on type "Session".', "GRAPHQL_VALIDATION_FAILED");
+        return { sessions: this.centerSessions.map((x) => ({ name: x.name, remoteAgents: structuredClone(this.remoteSelections[x.name as string] ?? []) })) };
+      case "SetRemoteAgent": {
+        this.setRemoteRequests.push({ ...v });
+        if (this.remoteSetError) throw new MockGqlError(this.remoteSetError, "OPERATION_FAILED");
+        const sess = v.session as string;
+        const sel = { server: v.server as string, pluginId: v.pluginId as string, modelId: v.modelId as string, state: "usable", message: null };
+        this.remoteSelections[sess] = [...(this.remoteSelections[sess] ?? []).filter((r) => r.server !== sel.server), sel];
+        return { setRemoteAgent: sel };
+      }
+      case "RemoveRemoteAgent": {
+        const sess = v.session as string;
+        this.remoteSelections[sess] = (this.remoteSelections[sess] ?? []).filter((r) => r.server !== v.server);
+        return { removeRemoteAgent: structuredClone(this.remoteSelections[sess]) };
+      }
       case "Agents":
         if (this.centerWithoutAgents) throw new MockGqlError('Cannot query field "agents" on type "Query".', "GRAPHQL_VALIDATION_FAILED");
         return { agents: structuredClone(this.centerAgents) };

@@ -102,8 +102,8 @@ async function remove(sv: string) {
   error.value = null;
   done.value = null;
   try {
-    await removeRemoteAgent(props.name, sv);
-    saved.value = saved.value.filter((x) => x.server !== sv);
+    const rest = await removeRemoteAgent(props.name, sv);
+    saved.value = Array.isArray(rest) ? rest : saved.value.filter((x) => x.server !== sv);
     done.value = `${sv} の選択を消した`;
     emit("updated");
   } catch (e) {
