@@ -5,6 +5,7 @@ import { readSent } from "./conversation/sent-log.js";
 import { AGENT_GONE, type PickResult } from "./named-agents.js";
 import { turnErrorText, type NamedLaunch, type NamedResolve } from "./remote-control.js";
 import { errorClassOf } from "./agents/codex/rollout.js";
+import { modelRefusalText } from "@agent-hand/bantou-agent-bridge/plugins/claude";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { createBufferBudget, type BufferBudget } from "./conversation/buffer-budget.js";
@@ -545,7 +546,7 @@ export function createSessionManager(opts: {
       if (!rec) return `session が無い: ${name}`;
       if (agentCaps(rec.agent)?.tempChat === false) return `${agentOf(rec.agent)} の session では一時チャットは使えない（claude の session だけ）`;
       if (rec.conversation !== true || !conv.sessions.get(name)) return `会話の表示で動いている claude の session でない: ${name}`;
-      return undefined;
+      return launchRefusal(agentOf(rec.agent), rec.modelId, typeof rec.agentConfig?.model === "string" ? rec.agentConfig.model : null) ?? undefined;
     },
     mainSend: async (name, text, from) => {
       // 削除の引き継ぎ: 通常の送信と同じ入口を通す（保留の適用・新しい会話・断り）
@@ -626,9 +627,11 @@ export function createSessionManager(opts: {
           // 次の turn が user_message 無しで成功した時（turn_end の success）も前の error を消す
           if (convTurnError.delete(rec.name)) opts.events?.publish({ reason: "changed", name: rec.name });
         } else if (item.kind === "turn_end" && item.result === "error" && item.reason) {
-          // 種類の名前だけ（本文・URL を含みうる文は出さない）
+          // 種類の名前（token の形の時）。モデルの断りの文は、提供元の文を出さず、決まった文だけにする（D118。それ以外は今のまま）
           const kind = /^[A-Za-z0-9_.-]{1,60}(:\d{3})?$/.test(item.reason) ? item.reason : undefined;
-          convTurnError.set(rec.name, turnErrorText(errorClassOf(item.reason), kind));
+          const cls = errorClassOf(item.reason);
+          const refusal = kind === undefined && cls === "other" ? modelRefusalText(item.reason, typeof rec.agentConfig?.model === "string" ? rec.agentConfig.model : null) : undefined;
+          convTurnError.set(rec.name, refusal ?? turnErrorText(cls, kind));
           opts.events?.publish({ reason: "changed", name: rec.name });
         }
         if (item.kind !== "partial") bridge.onEvent(item);
