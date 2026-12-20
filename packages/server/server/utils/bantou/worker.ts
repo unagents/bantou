@@ -310,7 +310,7 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
           ...(openspec ? ([{ name: "openspec", type: "http", url: openspecUrl! }] as McpServerDef[]) : []),
         ];
         log(`${route} 起動: kind=${kind} worker_id=${input.workerId} parent_id=${input.parentId} session=${input.sessionId} cwd=${input.dir}`);
-        const pr = await runPlugin(route, mcpDefs, modelValue, isClaude ? [...extra.allowedTools, ...(openspec ? ["mcp__openspec__*"] : [])] : []);
+        const pr = await runPlugin(route, mcpDefs, modelValue, [...extra.allowedTools, ...(openspec ? ["mcp__openspec__*"] : [])]);
         child = undefined;
         beginSettle();
         // Claude は前の版が読む session_id に書く（plugin 用の provider_session_id・plugin_id は Claude の分には足さない）

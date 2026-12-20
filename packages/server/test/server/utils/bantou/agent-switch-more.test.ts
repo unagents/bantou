@@ -107,3 +107,28 @@ test("偽の claude を registry 経由で通した run: worker mode の start �
     assert.equal(e.providerSessionId, "sess-1");
   } finally { await r.done(); await rm(dir, { recursive: true, force: true }); }
 });
+
+test("Codex の worker の permissionPolicy.allowedTools には、Claude の worker と同じ Server の接続（mcp__bantou__* と extraMcp・openspec）を渡す", async () => {
+  const { createRegistry } = await import("@agent-hand/bantou-agent-runtime");
+  const seen: Record<string, string[]> = {};
+  const mk = (id: string) => ({
+    manifest: { schemaVersion: 1 as const, id, label: id, transport: "cli" as const, capabilities: { interactive: false, worker: true, resume: true, interrupt: true, approval: false, usage: false }, catalog: { schemaVersion: 1 as const, recommendedModelId: "m1", models: [{ id: "m1", label: "M1", value: "m1" }] } },
+    create: () => ({
+      probe: async () => ({ available: true as const }),
+      start: (req: { permissionPolicy: { allowedTools?: string[] } }) => { seen[id] = req.permissionPolicy.allowedTools ?? []; return { events: (async function* () { yield { kind: "run_end" as const, result: { outcome: "error" as const, error: { code: "crashed" as const, message: "x" } } }; })(), send: async () => {}, interrupt: async () => {}, setModel: async () => {}, close: async () => {} }; },
+    }),
+  });
+  const r = await rig(["claude", "codex"]);
+  try {
+    r.config.extraMcp = { fetch: { command: "npx", args: ["-y", "some-mcp"], env: {}, targets: ["worker"] } };
+    const host = createAgentHost({ config: r.config, log: () => {}, registry: createRegistry([mk("claude"), mk("codex")]) });
+    await host.start();
+    const deps: WorkerDeps = { config: r.config, agents: host, mcpUrl: () => "http://127.0.0.1:1/mcp", sendToCap: async () => {}, makeTracker: () => ({ touch() {}, refresh() {}, setWaiting() {}, close() {} }), log: () => {} };
+    await new Promise<void>((res) => void createWorkerJob(deps, r.input({ pluginId: "claude", workerId: "w-a1", dir: join(r.ws, "cap-main", "w-a1") }), "launch", res).start());
+    await new Promise<void>((res) => void createWorkerJob(deps, r.input({ pluginId: "codex", modelId: "m1", workerId: "w-a2", dir: join(r.ws, "cap-main", "w-a2") }), "launch", res).start());
+    host.stop();
+    assert.ok((seen.codex ?? []).includes("mcp__bantou__bash") && (seen.codex ?? []).includes("mcp__bantou__prepare_workspace"));
+    assert.ok((seen.codex ?? []).includes("mcp__fetch"));
+    assert.deepEqual(seen.codex, seen.claude);
+  } finally { await r.done(); }
+});
