@@ -32,7 +32,6 @@ async function rig(allowed: string[], opts: { claudePath?: string; catalogs?: ty
   const sent: Array<CapMessage | CapReport> = [];
   const deps: WorkerDeps = {
     config, agents: host,
-    runner: { run: async () => { throw new Error("旧い runner は呼ばれない"); } },
     mcpUrl: () => "http://127.0.0.1:1/mcp",
     sendToCap: async (_to, b) => { sent.push(b); },
     makeTracker: () => ({ touch() {}, refresh() {}, setWaiting() {}, close() {} }),

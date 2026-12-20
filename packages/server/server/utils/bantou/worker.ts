@@ -12,7 +12,6 @@ import { WORKER_ID_HEADER } from "./mcp";
 import { jsonlFile } from "./paths";
 import { WORKER_GUIDE } from "./prompts";
 import { WORKER_SCHEMA_JSON, interpretAgentResult, interpretResult, interpretStructured, type CapMessage, type CapReport } from "./result";
-import type { AgentRunner } from "./runner";
 import { stateStore, type WorkerHit, type WorkerState } from "./state";
 import { createTracker, type Tracker, type TrackerOptions } from "./tracker";
 import type { Job } from "./queue";
@@ -29,11 +28,8 @@ export const SERVER_DISALLOWED_TOOLS: readonly string[] = ["Bash(git clone:*)"];
 
 export interface WorkerDeps {
   config: Config;
-  runner: AgentRunner;
-  /** plugin（claude 以外・pluginId つきの launch）の registry と許可。省略時は plugin の launch を全部断る。 */
-  agents?: AgentHost;
-  /** true なら、pluginId の無い・claude の launch / reply も registry の claude plugin の worker で動かす（共有の入口）。false / 省略は今の runner（test の差し替え口が残る間の橋）。 */
-  claudeViaRegistry?: boolean;
+  /** plugin（Claude を含む）の registry と許可。launch / reply は全部この入口の plugin の worker で動かす。 */
+  agents: AgentHost;
   /** worker の bash 道具の URL（/mcp）。未起動なら undefined。 */
   mcpUrl: () => string | undefined;
   /** cap（parent-id の名前）へ、ふつうの agent-messenger の message を送る（delivery pull、meta 無し）。 */
@@ -166,7 +162,7 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
   /** plugin の worker を 1 回動かし、終端の結果を返す。例外は crashed の結果にする（呼ぶ側は結果を 1 回だけ送る）。 */
   const runPlugin = async (plug: string, mcpServers: McpServerDef[], modelValue: string | undefined, extraAllowed: string[] = []): Promise<RunResult> => {
     const isClaude = plug === "claude";
-    const agents = deps.agents!;
+    const agents = deps.agents;
     const logFile = jsonlFile(dirname(input.dir), input.workerId);
     let handle: AgentHandle | undefined;
     let end: RunResult | undefined;
@@ -217,8 +213,8 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
         agentAbort.signal,
       );
       for await (const ev of handle.events) {
-        tracker?.touch();
         if (ev.kind === "run_end") { end = ev.result; break; }
+        tracker?.touch();
       }
     } catch (e) {
       end = { outcome: "error", error: { code: "crashed", message: errMsg(e) } };
@@ -263,9 +259,7 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
       let modelValue: string | undefined = input.model;
       const plug = input.pluginId;
       if (plug !== undefined) {
-        const chk = deps.agents === undefined
-          ? ({ ok: false, message: "この server は plugin を動かせない設定" } as const)
-          : deps.agents.check(plug, kind === "launch" ? input.modelId : undefined, { requireModel: kind === "launch" && plug !== "claude" });
+        const chk = deps.agents.check(plug, kind === "launch" ? input.modelId : undefined, { requireModel: kind === "launch" && plug !== "claude" });
         if (!chk.ok) {
           log(`plugin の launch / reply を断る: worker_id=${input.workerId} plugin=${plug} kind=${kind}`);
           if (!aborted) await send({ status: "failed", content: `worker を起こさなかった: ${chk.message}` });
@@ -307,7 +301,7 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
       const mcpConfig = JSON.stringify({ mcpServers });
       if (aborted) return;
       // 共有の入口（registry）が在れば、Claude も plugin の worker で動かす。無い時（test の差し替え）は今の runner
-      if (deps.agents !== undefined && ((plug ?? "claude") !== "claude" || deps.claudeViaRegistry === true)) {
+      {
         const route = plug ?? "claude";
         const isClaude = route === "claude";
         const mcpDefs: McpServerDef[] = [
@@ -334,53 +328,6 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
           : { status: "failed", content: `worker が最後の出力を返さずに終わった: ${pr.error?.message ?? "不明"}` });
         return;
       }
-      log(`claude 起動: kind=${kind} worker_id=${input.workerId} parent_id=${input.parentId} mode=${input.mode} session=${input.sessionId} cwd=${input.dir}`);
-      const running = deps.runner.run({
-        claude: config.session.claude,
-        sessionId: input.sessionId,
-        mode: input.mode,
-        prompt: input.prompt,
-        cwd: input.dir,
-        permissionMode: config.session.permissionMode,
-        allowedTools: config.session.allowedTools,
-        disallowedTools: config.session.disallowedTools,
-        capBashSandbox: config.session.capBashSandbox,
-        extraArgs: config.session.extraArgs,
-        ...(input.workerArgs !== undefined ? { workerArgs: input.workerArgs } : {}),
-        model: modelValue,
-        timeoutMs: config.session.timeoutMs,
-        // 起こし直しでも同じ file に追記する（cap の path の jsonl/<worker の id>.jsonl）
-        logFile: jsonlFile(dirname(input.dir), input.workerId),
-        // 印（WORKER_MARK_ENV）は、次の起動で前の worker の group の残りを見分ける時に使う。設定の env より後に置いて上書きさせない
-        env: { ...stripNpxEnv(process.env), ...config.session.env, [WORKER_MARK_ENV]: input.workerId },
-        mcpConfig,
-        appendSystemPrompt: WORKER_GUIDE,
-        jsonSchema: WORKER_SCHEMA_JSON,
-        extraAllowedTools: [...SERVER_ALLOWED_TOOLS, ...extra.allowedTools, ...(openspec ? ["mcp__openspec__*"] : [])],
-        // 作業の環境は prepare_workspace 経由でだけ用意する（自分で clone させない）
-        extraDisallowedTools: [...SERVER_DISALLOWED_TOOLS],
-        onSpawn: (c) => {
-          child = c;
-          if (c.pid !== undefined) deps.running?.setPid(input.workerId, c.pid);
-          // spawn の間に stop が来ていた
-          if (aborted) abort();
-        },
-        onLine: () => tracker.touch(),
-        // 本物の runner は process の終わりを知った所で同期に登録する
-        onExit: beginSettle,
-      });
-      // 偽の runner など onExit を呼ばない物のために、promise が解けた同じ checkpoint（await の続きより前）で登録する
-      running.then(beginSettle, beginSettle);
-      const result = await running;
-      child = undefined;
-      beginSettle();
-      state = { ...state, ...(result.ok ? { session_id: result.sessionId } : {}), last_finished_at: new Date().toISOString() };
-      await states.put(state).catch((e: unknown) => log(`state を書けない: worker_id=${input.workerId} ${errMsg(e)}`));
-      if (aborted) {
-        log(`stop で止めた worker の結果は cap へ送らない: worker_id=${input.workerId} parent_id=${input.parentId}`);
-        return;
-      }
-      await send(interpretResult(result));
     } catch (e) {
       beginSettle();
       log(`worker の実行に失敗: worker_id=${input.workerId} ${errMsg(e)}`);

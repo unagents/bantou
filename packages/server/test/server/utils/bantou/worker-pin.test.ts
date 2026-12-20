@@ -6,7 +6,6 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DEFAULT_SESSION, DEFAULT_UPDATE, type Config } from "../../../../server/utils/bantou/config";
 import { createAgentHost } from "../../../../server/utils/bantou/agents";
-import { cliRunner } from "../../../../server/utils/bantou/runner";
 import { dropStateStore, stateStore } from "../../../../server/utils/bantou/state";
 import { createWorkerJob, resumeInput, type WorkerDeps, type WorkerRunInput } from "../../../../server/utils/bantou/worker";
 import { WORKER_GUIDE } from "../../../../server/utils/bantou/prompts";
@@ -53,7 +52,7 @@ async function rig(mode: string, over: Partial<Config["session"]> = {}): Promise
   const sent: Rig["sent"] = [];
   const events: string[] = [];
   const deps: WorkerDeps = {
-    config, runner: cliRunner, agents: createAgentHost({ config, log: () => {} }), claudeViaRegistry: true, mcpUrl: () => "http://127.0.0.1:7902/mcp",
+    config, agents: createAgentHost({ config, log: () => {} }), mcpUrl: () => "http://127.0.0.1:7902/mcp",
     sendToCap: async (_to, body) => { sent.push({ body }); events.push("send"); },
     running: { add: () => void events.push("add"), setPid: () => void events.push("pid"), remove: () => void events.push("remove") },
     makeTracker: (): Tracker => ({ touch() {}, refresh() {}, setWaiting() {}, close() {} }),

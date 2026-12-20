@@ -33,7 +33,6 @@ import { createOutbox, peerHeardAfter } from "./outbox";
 import { createWorkQueue, LOAD_FACTOR, type Job, type WorkQueue } from "./queue";
 import { createSelfUpdater, type SelfUpdater, type SelfUpdaterDeps } from "./update";
 import { removeReadyFile, writeReadyFile } from "./ready";
-import { cliRunner } from "./runner";
 import { stateStore } from "./state";
 import { createWorkerJob, resumeInput, STOP_GRACE_MS, type WorkerDeps, type WorkerRunInput } from "./worker";
 import { createBrokerVersion } from "./broker-version";
@@ -310,8 +309,6 @@ export interface DaemonDeps {
   loadavg1?: () => number;
   /** plugin の registry・許可（テストで差し替える）。 */
   agents?: AgentHost;
-  /** claude の実行（テストで差し替える）。 */
-  runner?: WorkerDeps["runner"];
   /** agent-messenger の client の作り方（テストで差し替える）。 */
   createClient?: typeof createMessengerClient;
   /** 自己更新の入れ替えのための終了を頼む（plugin の shutdown）。未指定なら自己更新は動かさない。 */
@@ -444,8 +441,6 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
       unreachable: (n) => asker.ask(n, "候補の全部に繋げない"),
       watch: (n, fn) => asker.watch(n, fn),
     },
-    runner: deps.runner ?? cliRunner,
-    claudeViaRegistry: deps.runner === undefined,
     running,
     outbox,
     settling,

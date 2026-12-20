@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createBuiltinRegistry } from "@agent-hand/bantou-agent-plugins";
 import { createAgentHost } from "../../../../server/utils/bantou/agents";
+import { withFakeClaude } from "../../../helpers/fake-claude";
 import { DEFAULT_SESSION, DEFAULT_UPDATE, type Config } from "../../../../server/utils/bantou/config";
 import { interpretAgentResult, type CapMessage, type CapReport } from "../../../../server/utils/bantou/result";
 import { dropStateStore, parseWorkerState, stateStore } from "../../../../server/utils/bantou/state";
@@ -27,14 +28,13 @@ async function rig(allowed: string[], env: Record<string, string> = {}) {
     agents: { allowed },
   };
   const registry = createBuiltinRegistry({ codex: { codexPath: process.execPath, prefixArgs: [FAKE], rpcTimeoutMs: 3000 }, catalogs: { codex: catalog } });
-  const host = createAgentHost({ config, log: () => {}, registry });
-  await host.start();
   const claudeRuns: unknown[] = [];
+  const host = createAgentHost({ config, log: () => {}, registry: withFakeClaude(registry, { run: async (o) => { claudeRuns.push(o); return { ok: false, detail: "fake", timedOut: false, signal: null, sessionMissing: false, durationMs: 1 } as never; } }, config) });
+  await host.start();
   const sent: Array<CapMessage | CapReport> = [];
   const deps: WorkerDeps = {
     config,
     agents: host,
-    runner: { run: async (o) => { claudeRuns.push(o); return { ok: false, detail: "fake", timedOut: false, signal: null, sessionMissing: false, durationMs: 1 } as never; } },
     mcpUrl: () => "http://127.0.0.1:1/mcp",
     sendToCap: async (_to, b) => { sent.push(b); },
     makeTracker: () => ({ touch() {}, refresh() {}, setWaiting() {}, close() {} }),
