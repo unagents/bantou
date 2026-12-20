@@ -1451,6 +1451,24 @@ test("setAgent: 眠っている session は起こさず記録だけ替える（�
   assert.equal(s.sleeping, true);
 });
 
+test("setAgent: エージェントごとの追加指示は、替えた先の agent の文に組み直す（他の agent の文は付けない）。保存した文は今の agent の分だけ反映", async () => {
+  await writeFile(join(dir, "sessions.json"), JSON.stringify([{ ...rec("sl"), sleeping: true, settings: { instructions: "S", agentInstructions: { claude: "A-claude", "a-work": "A-work" } } }]));
+  const { mgr, opts } = setup({ namedAgentInfo: swInfo, namedLaunch: swLaunch });
+  await mgr.restore();
+  const instr = (): string | undefined => (opts.add.sl as { instructions?: string } | undefined)?.instructions;
+  assert.equal(instr(), "S\n\nA-claude");
+  await mgr.setAgent("sl", "a-work", { refusal: ok });
+  assert.equal(instr(), "S\n\nA-work");
+  await mgr.setAgent("sl", "a-work2", { refusal: ok });
+  assert.equal(instr(), "S");
+  // 今の agent（a-work2）の文を保存すると反映される。他の agent の文を保存しても今の文は変わらない
+  await mgr.updateSettings("sl", { agentInstructions: { "a-work2": "A-w2" } } as never);
+  assert.equal(opts.setInstr.sl, "S\n\nA-w2");
+  await mgr.updateSettings("sl", { agentInstructions: { claude: "A-claude-2" } } as never);
+  assert.equal(opts.setInstr.sl, "S\n\nA-w2");
+  assert.deepEqual((await readSaved()).find((x) => x.name === "sl")?.settings, { instructions: "S", agentInstructions: { claude: "A-claude-2", "a-work": "A-work", "a-work2": "A-w2" } });
+});
+
 test("setAgent: 外された agent を指す眠っている session（W54）は理由つきで起こせず、別の agent を選び直すと次の起動から引ける", async () => {
   await writeFile(join(dir, "sessions.json"), JSON.stringify([{ ...rec("gone"), sleeping: true, agentId: "a-gone" }]));
   const launch = (id: string) => swLaunch(id) ?? (id === "a-gone" ? { error: "そのエージェントは無い（外された）。session の設定でエージェントを選び直す" } : undefined);
