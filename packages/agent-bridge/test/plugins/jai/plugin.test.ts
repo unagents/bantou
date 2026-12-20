@@ -151,12 +151,12 @@ describe("jai plugin", () => {
       assert.equal(r.outcome, "error", `${mode}/${text}`);
       assert.equal(r.error?.code, code, `${mode}/${text}: ${r.error?.message}`);
     }
-    // 403 の文はそのまま載る
+    // SDK の文はそのまま載せない（決まった文だけ）
     const { inst } = mk();
     const r = end(await all(begin(inst, req({ input: { text: "forbidden" } }), sig()))).result;
-    assert.match(r.error!.message, /403 Forbidden/);
+    assert.doesNotMatch(r.error!.message, /403 Forbidden/);
     const c = end(await all(begin(inst, req({ input: { text: "credit" } }), sig()))).result;
-    assert.match(c.error!.message, /daily credit limit/);
+    assert.doesNotMatch(c.error!.message, /daily credit limit/);
     assert.notEqual(c.error!.code, "auth_missing", "credit の上限（403）は認証の欠落ではない");
   });
   test("crash の隔離: 親は生きていて次の run が動く", async () => {

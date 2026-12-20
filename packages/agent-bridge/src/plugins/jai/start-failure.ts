@@ -43,6 +43,13 @@ const TEXT: Partial<Record<JaiStartCause, string>> = {
   auth_config: "jai-tui の config.json を読めないか、形が崩れています。jai-tui で設定し直してください",
   auth_project:
     "Studio の project の認証を使えません（project に当たる profile が無いか、項目が欠けている）。jai-tui で project を設定し直すか、project の指定を外してください。JAI_API_KEY を使う時は project を指定できません",
+  sdk_missing: "JAI の SDK が置かれていません。管理者が SDK を置くと使えます",
+  sdk_version: "JAI の SDK の版が、この bantou の対応の版と違います。対応の版の SDK を置き直してください",
+  platform: "JAI は、この OS・CPU では使えません",
+  addon: "JAI の SDK の addon を読み込めず、実行子を起こせません。SDK を置き直してください",
+  auth: "JAI の認証の資格情報が足りません。jai-tui で認証し直すか、JAI_API_KEY と JAI_USER_ID を確かめてください",
+  session: "前の会話を JAI の SDK から再開できません。新しい会話で始めてください",
+  lost: "JAI の実行子が、起動の途中で終わりました。もう一度試してください",
   cwd: "作業 dir がありません",
   spawn: "JAI の実行子の実行 file を起こせません",
 };
@@ -73,4 +80,16 @@ export function jaiStartCauseOf(e: { kind?: string; code?: string; message?: str
 }
 
 export const jaiStartCode = (cause: JaiStartCause | undefined): RunErrorCode => (cause ? CODE[cause] : "provider_error");
+/** SDK の error の code のうち、そのまま名前として出してよい物（こちらで決めた語だけ。他は "error"）。 */
+const KNOWN_NAMES: ReadonlySet<string> = new Set(["internal", "resumeFailed", "version", "spawn", "exited", "protocol", "invalidConfig", "unsupportedPlatform", "unsupported", "timeout", "not_sent", "busy", "error"]);
+export const jaiSafeName = (x: string | undefined): string => (x !== undefined && KNOWN_NAMES.has(x) ? x : "error");
+/** 原因が決まらない時の、名前ごとの決まった文（SDK・OS の文は使わない）。 */
+const BY_NAME: Record<string, string> = {
+  protocol: "JAI の子 process の出力を読めませんでした",
+  exited: "JAI の実行子が、起動の途中で終わりました。もう一度試してください",
+  version: "JAI の SDK の版が、この bantou の対応の版と違います。対応の版の SDK を置き直してください",
+  resumeFailed: "前の会話を JAI の SDK から再開できません。新しい会話で始めてください",
+  spawn: "JAI の実行子を起こせません。SDK を置き直してください",
+};
+export const jaiStartTextByName = (name: string): string => BY_NAME[name] ?? "JAI の起動中に内部の error が起きました。設定と SDK を確かめ、もう一度試してください";
 export const jaiStartText = (cause: JaiStartCause | undefined): string | undefined => (cause ? TEXT[cause] : undefined);

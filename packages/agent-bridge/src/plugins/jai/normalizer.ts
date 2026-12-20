@@ -10,7 +10,7 @@
  *   subrun.finished    → 貯めたサブエージェントの文を assistant_block + 親の tool_result
  *   run.completed      → 貯めた文を assistant_block + turn_end success（delta が 1 つも無かった時は text を assistant_block にする）
  *   run.cancelled      → 閉じていない道具と subrun を閉じる + turn_end interrupted
- *   run.failed         → 閉じていない道具と subrun を閉じる + notice（資格情報の文なら auth_required、他は jai_error。先頭 512 文字）+ turn_end error
+ *   run.failed         → 閉じていない道具と subrun を閉じる + notice（資格情報の文なら auth_required、他は jai_error。SDK の文は出さず決まった文）+ turn_end error
  *   run.limitReached   → 閉じていない道具と subrun を閉じる + notice jai_limit + turn_end error
  *   他（query.*・input.delivered・tool.requested・checkpoint.saved）→ 出さない
  * subrunId の在る turn.started・text.delta・道具はサブエージェントの物。サブエージェントは並んで動くので、文は subrunId ごとに貯め、
@@ -263,12 +263,12 @@ export function createJaiNormalizer(options: JaiNormalizerOptions): JaiNormalize
           endRun();
           const text = e.errors.join("\n");
           const auth = AUTH_MARKS.some((m) => text.includes(m));
-          return [...out, notice("error", auth ? "auth_required" : "jai_error", text || "JAI の応答がエラーで終わりました"), ev({ kind: "turn_end", result: "error", ...(auth ? { reason: "auth" } : {}) })];
+          return [...out, notice("error", auth ? "auth_required" : "jai_error", auth ? "JAI の認証に失敗しました。jai-tui で認証し直すか、JAI_API_KEY と JAI_USER_ID を確かめてください" : "JAI の応答がエラーで終わりました"), ev({ kind: "turn_end", result: "error", ...(auth ? { reason: "auth" } : {}) })];
         }
         case "run.limitReached": {
           const out = closeOpen(false);
           endRun();
-          return [...out, notice("warn", "jai_limit", `JAI が上限で止まりました: ${e.limit.slice(0, 64)}`), ev({ kind: "turn_end", result: "error", reason: "limit" })];
+          return [...out, notice("warn", "jai_limit", "JAI が上限で止まりました"), ev({ kind: "turn_end", result: "error", reason: "limit" })];
         }
       }
     },

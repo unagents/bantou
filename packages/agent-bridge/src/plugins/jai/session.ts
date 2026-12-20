@@ -14,7 +14,7 @@ import { createJaiNormalizer, type JaiNormalizer } from "./normalizer.js";
 import { startJaiSdkChild, type JaiSdkDriver, type JaiSdkDriverOptions, type JaiSdkExit, type JaiSdkStartResult } from "./sdk-driver.js";
 import type { JaiEvent, PermissionResult } from "./sdk-types.js";
 import type { JaiChildFatal, JaiChildStart, JaiPermissionAsk } from "./session-child.js";
-import { jaiStartCauseOf, jaiStartCode, jaiStartText, type JaiStartCause } from "./start-failure.ts";
+import { jaiSafeName, jaiStartCauseOf, jaiStartCode, jaiStartText, jaiStartTextByName, type JaiStartCause } from "./start-failure.ts";
 import type { RunErrorCode } from "../../runtime/errors.ts";
 
 export const DEFAULT_JAI_READY_TIMEOUT_MS = 60_000;
@@ -22,8 +22,6 @@ export const DEFAULT_JAI_TURN_START_TIMEOUT_MS = 30_000;
 
 export type JaiSessionState = "starting" | "ready" | "busy" | "stopped" | "failed";
 const RUN_ENDS: ReadonlySet<string> = new Set(["run.completed", "run.failed", "run.cancelled", "run.limitReached"]);
-/** start の失敗のうち、SDK の文を画面に出す物（設定の値を写し得る invalidConfig などは名前だけ）。 */
-const SHOWN_CODES: ReadonlySet<string> = new Set(["internal", "resumeFailed", "version", "spawn", "exited", "protocol"]);
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** 許可の問いの答え（呼ぶ側が決める）。updatedInput は変更が在る時だけ渡す。 */
@@ -96,10 +94,10 @@ export interface JaiSession {
 const startError = (r: Extract<JaiSdkStartResult, { ok: false }>): { code: RunErrorCode; message: string } => {
   if (r.kind !== "error") return { code: "crashed", message: `start: ${r.kind}` };
   const cause: JaiStartCause | undefined = r.cause ?? jaiStartCauseOf({ kind: r.hostKind, code: r.code, message: r.message });
-  const name = r.code ?? r.hostKind ?? "error";
-  const fixed = jaiStartText(cause);
-  const text = fixed ?? (r.message && SHOWN_CODES.has(name) ? r.message.slice(0, 200) : "");
-  return { code: jaiStartCode(cause), message: `start: ${name}${text ? ` ${text}` : ""}` };
+  // SDK・OS の文は出さない（path・設定の値・鍵を写し得る）。名前も、こちらが知っている語だけ
+  const name = jaiSafeName(r.code ?? r.hostKind);
+  const text = jaiStartText(cause) ?? jaiStartTextByName(name);
+  return { code: jaiStartCode(cause), message: `start: ${name} ${text}` };
 };
 
 export function createJaiSession(o: JaiSessionOptions): JaiSession {
@@ -243,8 +241,8 @@ export function createJaiSession(o: JaiSessionOptions): JaiSession {
   };
 
   const onFatal = (f: JaiChildFatal) => {
-    // 文は設定の値を写し得るので、名前だけを出す。この後、子は終わる（onExit が起こし直すか failed にする）
-    const what = (f.code ?? f.kind).slice(0, 64);
+    // 文は設定の値を写し得るので、名前（既知の語だけ）を出す。この後、子は終わる（onExit が起こし直すか failed にする）
+    const what = jaiSafeName(f.code ?? f.kind);
     log(`jai-session: SDK が失敗で終わった ${what}`);
     pushEvent({ kind: "notice", level: "warn", code: "jai_sdk_failed", text: `JAI の SDK が失敗で終わりました: ${what}` });
   };
