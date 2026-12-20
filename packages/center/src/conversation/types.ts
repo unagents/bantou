@@ -26,14 +26,14 @@ export function userMessageDisplayText(text: string): string {
   return text.trim() === "" ? IMAGE_ONLY_TEXT : text;
 }
 
-// event の語彙（ClientRef・AttachmentRef・各 Body・ConversationEventBody・CONVERSATION_EVENT_KINDS）の正本は agent-runtime。
+// event の語彙（ClientRef・AttachmentRef・各 Body・ConversationEventBody・CONVERSATION_EVENT_KINDS）の正本は agent-bridge の runtime。
 // 解説の注釈もそこにある。center の中の import path を変えない為にここから再 export する。
-import type { AttachmentRef, ClientRef, ConversationEventBody, ConversationEventKind } from "@agent-hand/bantou-agent-runtime/events";
-export { CONVERSATION_EVENT_KINDS } from "@agent-hand/bantou-agent-runtime/events";
+import type { AttachmentRef, ClientRef, ConversationEventBody, ConversationEventKind } from "@agent-hand/bantou-agent-bridge/runtime/events";
+export { CONVERSATION_EVENT_KINDS } from "@agent-hand/bantou-agent-bridge/runtime/events";
 export type {
   AskBody, AskResolvedBody, AssistantBlockBody, AttachmentRef, ClientRef, ContextBody, ConversationEventBody, ConversationEventKind,
   DividerBody, NoticeBody, ResyncBody, StatusBody, TaskBody, ToolCallBody, ToolResultBody, TurnEndBody, UserMessageBody,
-} from "@agent-hand/bantou-agent-runtime/events";
+} from "@agent-hand/bantou-agent-bridge/runtime/events";
 
 /** center が buffer に入れ、client に配る会話の event（設計 3.1）。 */
 export type ConversationEvent = ConversationEventHead & ConversationEventBody;

@@ -63,13 +63,13 @@ on_exit() {
 
 [[ -f "$KEY" ]] || { echo "error: signing key not found: $KEY" >&2; exit 1; }
 gh auth status >/dev/null 2>&1 || { echo "error: gh is not logged in to github.com" >&2; exit 1; }
-# JAI の SDK（非公開）は公開の依存に無い。clone の中で scripts/jai-sdk.mjs が、固定した版を gh の認証で取って置く（手元の tgz は env JAI_SDK_TGZ）。
+# JAI の SDK（非公開）は公開の依存に無い。clone の中で packages/agent-bridge/scripts/jai/sdk.mjs が、固定した版を gh の認証で取って置く（手元の tgz は env JAI_SDK_TGZ）。
 # 置けない・入っていない時は、ここか build で止める（JAI の抜けた app を出さない。docs/ops/release.md の 1.4 節）
 if [[ -n "${JAI_SDK_TGZ:-}" ]]; then
   [[ "$JAI_SDK_TGZ" == /* ]] || JAI_SDK_TGZ="$PWD/$JAI_SDK_TGZ"
   export JAI_SDK_TGZ
 fi
-node "$(dirname "${BASH_SOURCE[0]}")/../../../scripts/jai-sdk.mjs" --check || { echo "error: the JAI SDK is not available. See docs/ops/release.md section 1.4" >&2; exit 1; }
+node "$(dirname "${BASH_SOURCE[0]}")/../../../packages/agent-bridge/scripts/jai/sdk.mjs" --check || { echo "error: the JAI SDK is not available. See docs/ops/release.md section 1.4" >&2; exit 1; }
 export BANTOU_REQUIRE_JAI_SDK=1
 [[ -e "$WORK" || -e "$OUT" ]] && { echo "error: $WORK or $OUT already exists (left by an earlier run?)" >&2; exit 1; }
 if gh release view "v$VERSION" -R unagents/bantou >/dev/null 2>&1; then
@@ -89,7 +89,7 @@ commit() {
 # 出来た app に、固定した版の JAI の SDK の addon が入っているか
 check_jai_sdk() {
   local dir="$1/Contents/Resources/jai-sdk" want
-  want="$(jq -r .version scripts/jai-sdk.lock.json)"
+  want="$(jq -r .version packages/agent-bridge/scripts/jai/sdk.lock.json)"
   [[ -s "$dir/jai-addon.darwin-arm64.node" && "$(cat "$dir/jai-addon.version" 2>/dev/null)" == "$want" ]] || { echo "error: $1 does not hold the JAI SDK $want" >&2; exit 1; }
   echo "jai sdk: $(basename "$1") holds $want"
 }
@@ -120,7 +120,7 @@ bun install
 (cd packages/protocol && npm run build)
 bun install
 git checkout -- bun.lock # bun install が書き換えることがある
-node scripts/jai-sdk.mjs
+node packages/agent-bridge/scripts/jai/sdk.mjs
 if [[ "$SKIP_E2E" == 1 ]]; then
   echo "skip e2e (--skip-e2e)"
   (cd packages/desktop && bun run build:sidecar)

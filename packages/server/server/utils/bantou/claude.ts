@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { killGroup as killGroupShared } from "@agent-hand/bantou-agent-runtime/process";
+import { killGroup as killGroupShared } from "@agent-hand/bantou-agent-bridge/runtime/process";
 import { createWriteStream, type WriteStream } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";

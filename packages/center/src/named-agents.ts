@@ -5,7 +5,7 @@ import { randomBytes } from "node:crypto";
 import { mkdir, readFile, realpath, rename, rm, stat, writeFile, access, constants as fsc } from "node:fs/promises";
 import { writeFileSync, accessSync, constants as fscSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync, readlinkSync, realpathSync, statSync, symlinkSync, unlinkSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
-import { ModelSelectionError, resolveNewSelection, type SelectionSource } from "@agent-hand/bantou-agent-runtime";
+import { ModelSelectionError, resolveNewSelection, type SelectionSource } from "@agent-hand/bantou-agent-bridge/runtime";
 import { atomicWriteSync } from "./atomic-file.js";
 import { copyClaudeSettings, copyClaudeSettingsSync, settingsHasToken } from "./agent-home-switch.js";
 import { versionAtLeast } from "./agents/codex/path.js";
