@@ -8,6 +8,7 @@ import { useComposerVariant } from "../../composables/useComposerVariant";
 import { useConversationStore } from "../../composables/useConversationStore";
 import { barPermissionCheckingOf } from "../../composables/toolRun";
 import { backgroundMarksOf, canInterrupt, loginNeededOf, contextLabelOf, queuedCountOf, statusOf, WORK_LABEL } from "../../composables/conversationInput";
+import { jaiContextView } from "../../composables/jaiContext";
 import type { ContextUsage as ContextUsageT, Session } from "../../types/index";
 
 const props = defineProps<{ session: string; info?: Session | null; auth?: string | null; phone?: boolean }>();
@@ -17,7 +18,10 @@ const { store, version } = useConversationStore();
 
 const events = sessionEventsOf(store, version, () => props.session);
 const status = computed(() => statusOf(props.info, events.value, isTempKey(props.session)));
-const contextLabel = computed(() => contextLabelOf(status.value.context));
+// JAI (not a temp chat): the measured input is shown by ContextUsage only (desktop: session-bar, phone: this band), so no "context N" text here (no duplicate).
+const jai = computed(() => props.info?.agent === "jai" && !isTempKey(props.session));
+const jaiUsage = computed(() => (jai.value ? (props.info?.contextUsage ?? null) : null));
+const contextLabel = computed(() => (jai.value ? null : contextLabelOf(status.value.context)));
 // Phone: ctx is a bar + percent (ContextUsage bar). Value: the band's own (conversation event) first, else the session list's.
 const barUsage = computed<ContextUsageT | null>(() => {
   const c = status.value.context;
@@ -90,7 +94,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => ro?.disconnect());
 watch(
-  () => [props.phone, status.value.work, status.value.model, status.value.permissionMode, contextLabel.value, bgMarks.value.join("|"), queued.value, permissionChecking.value, showInterrupt.value],
+  () => [props.phone, status.value.work, status.value.model, status.value.permissionMode, contextLabel.value, jaiContextView(jaiUsage.value)?.label ?? "", bgMarks.value.join("|"), queued.value, permissionChecking.value, showInterrupt.value],
   () => void fit(),
   { flush: "post" },
 );
@@ -139,7 +143,7 @@ async function interrupt() {
       <span v-else-if="queued > 0" :class="phone ? 'shrink-0 whitespace-nowrap' : ''" data-testid="status-queued">待ち {{ queued }} 件</span>
       <span v-if="contextLabel && !phone" data-testid="status-context">{{ contextLabel }}</span>
       <span v-if="status.model && !(phone && level >= 5)" :class="phone ? (level >= 4 ? 'min-w-12 shrink truncate' : 'shrink-0 whitespace-nowrap') : ''" data-testid="status-model">{{ status.model }}</span>
-      <ContextUsage v-if="phone" class="shrink-0" :usage="props.info?.agent === 'jai' ? (props.info?.contextUsage ?? null) : barUsage" :agent="props.info?.agent" :bar="props.info?.agent !== 'jai'" data-scope="status" />
+      <ContextUsage v-if="phone" class="shrink-0" :usage="jai ? jaiUsage : barUsage" :agent="jai ? 'jai' : undefined" :bar="!jai" data-scope="status" />
       <span v-if="status.permissionMode && !isTempKey(session) && !(phone && level >= 2)" :class="phone ? 'shrink-0 whitespace-nowrap' : ''" data-testid="status-permission">{{ status.permissionMode }}</span>
       <UTooltip
         v-if="loginNeeded"

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 
 import { formatJaiContextTokens, jaiContextAccessibleName, jaiContextLabel, jaiContextView, jaiMeasuredTokens } from "../composables/jaiContext";
@@ -30,7 +31,6 @@ describe("JAI context format", () => {
     assert.equal(jaiContextAccessibleName(12_440), "JAIの直近の入力: 12,440トークン");
     assert.equal(jaiContextAccessibleName(0), "JAIの直近の入力: 0トークン");
   });
-});
 
   test("view is empty unless the window and percent are both absent", () => {
     const ok = jaiContextView({ usedTokens: 12_440, windowTokens: null, percent: null });
@@ -40,5 +40,20 @@ describe("JAI context format", () => {
     assert.equal(jaiContextView({ usedTokens: 12_440, windowTokens: null, percent: 12 }), null);
     assert.equal(jaiContextView({ usedTokens: 1.5, windowTokens: null, percent: null }), null);
     assert.equal(jaiContextView(null), null);
+  });
+});
+
+describe("Claude / Codex format is unchanged", () => {
+  // ContextUsage.vue's non-JAI path (the compact() + label rules); read the source so a change is caught.
+  const src = readFileSync(new URL("../components/ContextUsage.vue", import.meta.url), "utf8");
+  test("compact() and the Claude / Codex label lines are kept as before", () => {
+    assert.ok(src.includes("if (n >= 1000) return `${Math.round((n / 1000) * 10) / 10}k`;"));
+    assert.ok(src.includes("return `ctx ${compact(u.usedTokens)}`;"));
+    assert.ok(src.includes("return `ctx ${Math.round(u.percent)}% ${compact(u.usedTokens)}/${compact(u.windowTokens)}`;"));
+    assert.ok(src.includes("const WARN_PERCENT = 80;"));
+  });
+  test("JAI formatting is separate from Claude's lowercase k", () => {
+    assert.equal(jaiContextLabel(84_000), "ctx 84K");
+    assert.notEqual(jaiContextLabel(84_000), "ctx 84k");
   });
 });
