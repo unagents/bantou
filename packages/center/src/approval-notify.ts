@@ -49,7 +49,7 @@ export function createApprovalNotifier(deps: {
    * 会話の表示（stream）の session なら、その supervisor の口（B18）。在れば ready の知らせ直しは pty へ貼らず発言（send。from は center）で 1 回入れる。
    * blocked は画面でなく supervisor の状態で決める（ready / busy 以外 = starting・関門の待ち・止まった、は入れない）。
    */
-  conversationOf?: (session: string) => { readonly state: string; send(text: string): boolean } | undefined;
+  conversationOf?: (session: string) => { readonly state: string; send(text: string): Promise<boolean> } | undefined;
   log: Logger;
 }): ApprovalNotifier {
   const { approvals, log } = deps;
@@ -65,6 +65,8 @@ export function createApprovalNotifier(deps: {
       log(`承認の知らせで例外: session=${r.session} id=${r.id} ${e instanceof Error ? e.message : String(e)}`);
     }
   };
+
+  const inFlight = new Set<string>();
 
   const unsub = approvals.subscribe((c: ApprovalChange) => {
     if ((NOTIFY_STATUSES as readonly string[]).includes(c.reason)) void send(c.approval);
@@ -95,10 +97,18 @@ export function createApprovalNotifier(deps: {
           if (conv.state !== "ready" && conv.state !== "busy") return;
           const s = suffixFor(session);
           if (!s) return;
-          if (conv.send(s.text)) {
-            s.sent();
-            log(`承認の知らせ直しを会話の発言で入れた: session=${session}`);
-          } else log(`承認の知らせ直しを会話の発言で入れられない: session=${session}`);
+          // send は Promise。待つ間に同じ pending を二重に送らない（in-flight の印）。false の時だけ知らせ直しに残す
+          if (inFlight.has(session)) return;
+          inFlight.add(session);
+          void conv.send(s.text).then(
+            (ok) => {
+              if (ok) {
+                s.sent();
+                log(`承認の知らせ直しを会話の発言で入れた: session=${session}`);
+              } else log(`承認の知らせ直しを会話の発言で入れられない: session=${session}`);
+            },
+            (e: unknown) => log(`承認の知らせ直しで例外: session=${session} ${e instanceof Error ? e.message : String(e)}`),
+          ).finally(() => inFlight.delete(session));
           return;
         }
         if (deps.blocked?.(session)) return;

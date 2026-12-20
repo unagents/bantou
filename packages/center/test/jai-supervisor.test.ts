@@ -84,7 +84,7 @@ test("起動 → hello → start → ready → 最初の発言が流れ、run.co
   await t.s.stop();
   assert.equal(t.s.state, "stopped");
   assert.ok(!existsSync(t.lockPath));
-  assert.equal(t.s.send("x"), false);
+  assert.equal(await t.s.send("x"), false);
 });
 
 test("start の項目が橋に渡る（MCP は stdio だけ）。setModel は待機中ならすぐ、run 中なら run の終わりに届く。許可の方式は unsupported", async () => {
@@ -146,7 +146,7 @@ test("run 中の発言は queued。interrupt で turn_end interrupted になり 
   t.s.send("hold");
   await until(() => t.events().some((e) => e.kind === "status" && e.state === "running"));
   assert.equal(t.s.state, "busy");
-  assert.equal(t.s.send("more"), true);
+  assert.equal(await t.s.send("more"), true);
   assert.ok(t.events().some((e) => e.kind === "user_message" && e.text === "more" && e.queued === true));
   await new Promise((r) => setTimeout(r, 100));
   assert.equal((await t.s.interrupt()).ok, true);
@@ -189,7 +189,7 @@ test("core 互換の橋で、通常承認と同値の入力の承認は updatedI
     { text: "ask-nested", reply: { decision: "allow" as const, updatedInput: { options: { b: [true, null, { z: 2, x: "y" }], a: 1 }, command: "rm x" } } },
   ];
   for (const [i, c] of cases.entries()) {
-    assert.equal(t.s.send(c.text), true);
+    assert.equal(await t.s.send(c.text), true);
     await until(() => t.broker.pending().length === 1);
     assert.deepEqual(t.broker.answer(t.broker.pending()[0]!.askId, c.reply, { kind: "center" }), { ok: true, decision: "allow" });
     await until(() => t.s.state === "ready");
@@ -301,7 +301,7 @@ test("橋が落ちたら同じ会話で 1 回だけ起こし直す（過去の�
   await until(() => t.s.state === "failed");
   assert.ok(t.notices().includes("process_exited"));
   assert.ok(!existsSync(t.lockPath));
-  assert.equal(t.s.send("x"), false);
+  assert.equal(await t.s.send("x"), false);
 });
 
 test("起動の失敗: start のエラー・start の答えが来ない・続けられない会話", async () => {

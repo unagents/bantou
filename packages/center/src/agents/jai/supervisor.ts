@@ -284,7 +284,7 @@ export function createJaiConversationSupervisor(o: JaiConversationSupervisorOpti
       }
       return { ok: true };
     },
-    send(text, from = CENTER, attachments = []) {
+    async send(text, from = CENTER, attachments = []) {
       return sendUser(text, from, attachments);
     },
     async interrupt(): Promise<ControlResult> {

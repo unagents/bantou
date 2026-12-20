@@ -185,7 +185,7 @@ export interface ResessionDeps {
    * B13: 会話の session に center の発言（from は center）を入れる（supervisor の send）。入れたら true。
    * 会話の session のスリープの依頼は pty への貼り付け（core.input）でなく、ここを通す。
    */
-  conversationSend?: (session: string, text: string) => boolean;
+  conversationSend?: (session: string, text: string) => Promise<boolean>;
   /** B13: 会話の session に依頼を入れられない理由（supervisor の状態: 起動中・関門の待ち・失敗・lock）。入れられるなら null。画面の読み取り（startupStalled）の代わり。 */
   conversationBlock?: (session: string) => string | null;
   /** 代替の引継ぎの材料（会話の履歴。hub の直近の頁）。無い・取れない時は履歴なしで作る。投げない物として呼ぶ（呼ぶ側で握る）。 */
@@ -516,7 +516,7 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
     if (isConv(session)) {
       const blocked = deps.conversationBlock?.(session) ?? null;
       if (blocked !== null) throw new Error(blocked);
-      if (!deps.conversationSend?.(session, text)) throw new Error("session が実行中でない");
+      if (!(await deps.conversationSend?.(session, text))) throw new Error("session が実行中でない");
       return;
     }
     if (deps.info(session)?.startupStalled) throw new Error(deps.stallReason?.(session) ?? STARTUP_STALL_REASON);

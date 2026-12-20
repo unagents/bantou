@@ -103,7 +103,7 @@ function rig(o: { standIn?: boolean } = {}) {
     },
     startupPending: (name) => startup.pending(name),
     conversation: (name) => mgr.isConversationSession?.(name) === true,
-    conversationSend: (name, text) => mgr.conversationSend?.(name, text) === true,
+    conversationSend: async (name, text) => (await mgr.conversationSend?.(name, text)) === true,
     conversationBlock: (name) => mgr.conversationBlock?.(name) ?? null,
     dir: join(dir, "handoffs"),
     log,
@@ -199,7 +199,7 @@ test("B13 リセッション: turn の中の申告 → turn_end → 新しい pr
   await ready(r, "cr1");
   const pidBefore = r.mgr.conversationOf?.("cr1")?.supervisor?.pid;
   // turn の最中（遅い発言）に agent が session_resession を呼ぶ
-  assert.equal(r.mgr.conversationSend?.("cr1", "スリープの依頼ではない遅い作業"), true);
+  assert.equal(await r.mgr.conversationSend?.("cr1", "スリープの依頼ではない遅い作業"), true);
   await until(() => r.info("cr1").activity === "working");
   const acc = await r.resession.request("cr1", HANDOFF);
   const before = r.users().length;
@@ -246,7 +246,7 @@ test("B13 会話の session の依頼は supervisor の状態で断る（起動�
   assert.equal(r.mgr.conversationBlock?.("cb1"), null);
   await r.mgr.stop("cb1");
   assert.equal(r.mgr.conversationBlock?.("cb1"), "session が実行中でない");
-  assert.equal(r.mgr.conversationSend?.("cb1", "x"), false);
+  assert.equal(await r.mgr.conversationSend?.("cb1", "x"), false);
   assert.deepEqual(r.pty, { push: 0, input: 0 });
   await r.mgr.delete("cb1");
 });
@@ -255,7 +255,7 @@ test("W137 リセッション（会話の道）: 同じ名前の登録が center
   const r = rig();
   await r.mgr.create({ name: "cr9" });
   await ready(r, "cr9");
-  assert.equal(r.mgr.conversationSend?.("cr9", "スリープの依頼ではない遅い作業"), true);
+  assert.equal(await r.mgr.conversationSend?.("cr9", "スリープの依頼ではない遅い作業"), true);
   await until(() => r.info("cr9").activity === "working");
   const acc = await r.resession.request("cr9", HANDOFF);
   assert.equal(acc.accepted, true);

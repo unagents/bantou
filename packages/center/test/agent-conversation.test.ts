@@ -115,6 +115,7 @@ test("起こし直しの後にも落ちたら failed と notice、lock が外れ
   assert.ok(t.events().some((e) => e.kind === "notice" && (e as { level: string }).level === "error"));
   assert.equal(existsSync(t.lockPath), false);
   assert.equal(t.budget.state("sess"), "stopped");
+  assert.equal(s.pid, undefined, "子が終わった後は古い pid を返さない");
 });
 
 test("/clear で session_id が替わると新しい id を覚えて知らせる", async () => {

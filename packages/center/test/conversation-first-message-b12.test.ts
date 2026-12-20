@@ -260,7 +260,7 @@ test("B12 lock: 最初の発言を送るまで（関門の待ちの間も）inpu
   assert.deepEqual(sent, [true]);
   // client の発言は解けた後なら届く
   await until(() => s.state === "ready");
-  assert.equal(s.send("次", { kind: "desktop", id: "d" } as never), true);
+  assert.equal(await s.send("次", { kind: "desktop", id: "d" } as never), true);
   await s.stop();
 });
 

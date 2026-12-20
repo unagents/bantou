@@ -100,8 +100,9 @@ RunErrorCode = auth_missing | permission_denied | unsupported_platform | executa
 ## process の知らせ（hooks）
 
 - `onSpawn({pid, pgid})`: plugin が子を起こすたびに呼ぶ（対話の起こし直しでは複数回。worker は 1 回）。同じ pid の二重は包みが 1 回にまとめる。worker の running の登録と、Center の guard への pid の記録し直しに使う。
-- `onExit()`: その子が終わるたびに 1 回で、**次の `onSpawn` より前**（呼び忘れて次の子を起こしても、包みが先に届ける）。最後の子の分は**同期で、終端の event より前**に必ず 1 回。onSpawn の無い run では呼ばれない。plugin が呼び忘れても、包みが終端を出す直前に同期で呼ぶ。host の hook の例外は run を壊さない。test/guard.test.ts が守る。
+- `onExit(pid?)`: その子が終わるたびに 1 回で（pid はその子の pid。Claude・Codex の plugin は渡す。今の子と違う pid の onExit は包みが捨て、旧い子の遅れた知らせが新しい子の記録を消さない。pid の無い onExit は、包みが旧い子の分を先に届けていれば 1 回だけ吸収する）、**次の `onSpawn` より前**（呼び忘れて次の子を起こしても、包みが先に届ける）。最後の子の分は**同期で、終端の event より前**に必ず 1 回。onSpawn の無い run では呼ばれない。plugin が呼び忘れても、包みが終端を出す直前に同期で呼ぶ。host の hook の例外は run を壊さない。test/guard.test.ts が守る。
 - `onRawLine(line)`: log の生の行。
+- `send` の返事には上限の時間がある（包みの `DEFAULT_SEND_TIMEOUT_MS`、request の `sendTimeoutMs` で短くできる）。切れた send は `{accepted:false, code:"timed_out"}`（結末が分からない失敗）で返し、自動で送り直さない。溜めた event は流し、後の send は進める。遅れて届いた結末は捨てる。
 - 終端の後の `onSpawn` / `onExit` は host へ届けない（`onSpawn` は logger に warn を残す）。abort が spawn に勝って子が遅れて起きた時は、plugin が自分でその子を止める（契約 test が守る。plugin の `close` は包みが必ず呼ぶ）。
 
 ## 守る事（runtime の包み `guardHandle` が守る。plugin に任せない）
@@ -160,6 +161,14 @@ RunErrorCode = auth_missing | permission_denied | unsupported_platform | executa
 | `approval-notify.ts:52・93・98` | `conv.send(text)` が true の時だけ `s.sent()`、false なら知らせ直しに残す | 型を `Promise<boolean>`、`await` して同じ分岐。`await` の間に同じ pending を二重に送らない（in-flight の印を付ける） |
 | `temp/temp-chats.ts:40・166・283` | `mainSend` の `SendToMainResult`・`createSendToMain.deliver`・`sup.start()` | `mainSend`・`deliver` を Promise にし、`SendToMainResult` の組み立てを `await` の後に。`sup.start()` は `accepted` で返る（`started` は待たない。結末は `onFirstMessage`） |
 | `agents/{claude,codex,jai}/conversation.ts` の包み | 今の supervisor に同期で転送（codex は `inner.send(...)` をそのまま返す） | 共通の supervisor を返す形にそろえ、`send` を `Promise<boolean>` で通す。`queued` の決め方・`inputLocked`・`onFirstMessage` の意味は変えない |
+
+### 切り替えの file の分け方（Claude・Codex を別々の worker が並行で行う為）
+
+- 共通（この回で確定。切り替えでは触らない）: `conversation/agent-conversation.ts`（session の記録・claim・log・許可の問い・通知とのつなぎ）、`conversation/conversation-supervisor.ts` の `send: Promise<boolean>`、呼ぶ側（sessions・resolver・daemon・approval-notify・resession・temp-chats）。
+- Claude の切り替え: `agents/claude/` と対応する test だけ（`conversation/conversation-supervisor.ts` の削除・`agents/claude/conversation.ts` の差し替え）。
+- Codex の切り替え: `agents/codex/` と対応する test だけ（`conversation/codex-conversation-supervisor.ts` の削除・`agents/codex/conversation.ts` の差し替え）。
+- 共通の file に足したい物が出たら、切り替えの worker は直さず cap へ報告する（衝突の元）。
+- 呼ぶ側の test の `send` は `await` 済み。await 忘れは `test/send-await-guard.test.ts` が見つける。
 
 ### 見直しで出た注意
 
