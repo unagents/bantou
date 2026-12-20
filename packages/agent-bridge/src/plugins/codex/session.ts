@@ -203,12 +203,14 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
    * （まだ始まっていない turn へ中断・追加の発言を向けない）。
    */
   let unstarted: { seq: number; id: string }[] = [];
-  /** 今の turn の id が無い作業中に、答えで分かった id のうち先に出した物を今の turn にする。skip = 答えが失敗に決まった発言（まだ sends に居る） */
-  const adopt = (skip?: Send) => {
+  /** 答えを待つ turn/start（id がまだ分からない）。失敗に決まった物は seq を外すので、一覧から外れる前（finally の前）でも入れない */
+  const awaiting = (x: Send) => x.how === "start" && x.turn === null && x.seq !== undefined;
+  /** 今の turn の id が無い作業中に、答えで分かった id のうち先に出した物を今の turn にする */
+  const adopt = () => {
     unstarted = unstarted.filter((x) => !ended.has(x.id) && !begun.has(x.id)); // 始まった turn は、始まりの知らせが今の turn にする
     if (state !== "busy" || turnId !== null || !unstarted.length) return;
     const next = unstarted.reduce((a, b) => (b.seq < a.seq ? b : a));
-    if (sends.some((x) => x !== skip && x.how === "start" && x.turn === null && x.seq !== undefined && x.seq < next.seq)) return;
+    if (sends.some((x) => awaiting(x) && x.seq! < next.seq)) return;
     unstarted = unstarted.filter((x) => x !== next);
     turnId = next.id;
   };
@@ -227,7 +229,7 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
         turnId = named;
         if (!known.has(named)) {
           // 答えを待たずに、始まった turn の id が分かった。id のまだ分からない turn/start のうち、先に出した物の turn
-          const first = sends.reduce<Send | undefined>((a, s) => (s.how === "start" && s.turn === null && (!a || (s.seq ?? 0) < (a.seq ?? 0)) ? s : a), undefined);
+          const first = sends.reduce<Send | undefined>((a, s) => (awaiting(s) && (!a || s.seq! < a.seq!) ? s : a), undefined);
           if (first) {
             first.turn = named;
             mine = true;
@@ -463,6 +465,8 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
   let ownStart = false;
   let starts = 0;
   const startTurn = (s: Send): Promise<CodexSendOutcome> => {
+    // 待機から出す turn/start: 答えで id が分かったが始まらなかった turn（codex が前の turn に混ぜた・中断で捨てた等）を、この turn と取り違えない
+    if (state === "ready") unstarted = [];
     s.seq = ++starts;
     ownStart = true;
     setState("busy");
@@ -490,9 +494,12 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
           return { ok: true };
         }
         hooks.onNotice("error", "turn_start_failed", replyReason(r));
-        adopt(s); // 先に出した turn/start が失敗した。後の答えで分かった turn が、今の turn になる
+        // 先に出した turn/start が失敗した。後の答えで分かった turn が、今の turn になる。
+        // 後の答えが同じ流れで続けて来る（この発言が一覧から外れる前に、後の答えの adopt が走る）時にも塞がない様に、答えを待つ物から外す
+        s.seq = undefined;
+        adopt();
         // 動いている turn か、答えを待つほかの turn/start が在れば、待機に戻さない
-        if (state === "busy" && turnId === null && !sends.some((x) => x !== s && x.how === "start" && x.turn === null)) setState("ready");
+        if (state === "busy" && turnId === null && !sends.some(awaiting)) setState("ready");
         return { ok: false, message: r.error?.message ?? r.kind };
       });
   };
