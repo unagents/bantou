@@ -103,6 +103,8 @@ await main(async () => {
     for (const n of ["claude", "codex"]) if (!which.includes(n)) rmSync(join(d, n));
     return { d, counts };
   };
+  // 偽の claude が「待ちに入った」（門が開くまで動いている）と記録に書いた事
+  const claudeWaiting = (counts) => existsSync(join(counts, "claude.log")) && readFileSync(join(counts, "claude.log"), "utf8").includes("待ちに入った");
   const countOf = (counts, n) => (existsSync(join(counts, n)) ? readFileSync(join(counts, n), "utf8").split("\n").filter(Boolean).length : 0);
 
   const v = spawnSync(process.execPath, [pkgFile("bin/bantou.mjs"), "--version"], { encoding: "utf8", env: { PATH: dirname(process.execPath), HOME: root } });
@@ -245,7 +247,8 @@ await main(async () => {
     try { if (ctx.s2) L.push(`今の state: ${JSON.stringify(snap(ctx.s2))}`); } catch (e) { L.push(`今の state を読めない: ${e.message}`); }
     L.push(`止める前の Server の log の末尾:\n${tail(ctx.s.out().slice(0, ctx.cut ?? undefined), 25)}`);
     if (ctx.s2) L.push(`起こし直した Server の log の末尾:\n${tail(ctx.s2.out(), 40)}`);
-    for (const [n, c] of Object.entries({ cap1: ctx.cap, cap2: ctx.cap2 })) if (c) L.push(`${n} が受けた物（${c.messages.length} 件）: ${JSON.stringify(bodies(c).map((b) => ({ status: b.status, "worker-id": b["worker-id"], "report-id": b["report-id"], content: String(b.content ?? "").slice(0, 80) })))}`);
+    for (const [n, c] of Object.entries({ cap1: ctx.cap, cap2: ctx.cap2 })) if (c) L.push(`${n} が受けた物（${c.messages.length} 件）: ${JSON.stringify(bodies(c).map((b) => ({ status: b.status, "worker-id": b["worker-id"], "report-id": b["report-id"], content: String(b.content ?? "").slice(0, 800) })))}`);
+    try { L.push(`偽の claude の記録:\n${readFileSync(join(ctx.s.fb.counts, "claude.log"), "utf8")}`); } catch { L.push("偽の claude の記録: 無い"); }
     L.push(`偽の CLI の記録: claude=${countOf(ctx.s.fb.counts, "claude")} codex=${countOf(ctx.s.fb.counts, "codex")}`);
     console.log(L.join("\n"));
   };
@@ -262,6 +265,7 @@ await main(async () => {
     const to = serverName(s);
     center.send(to, launchBody({ model: claudeModels.recommendedModelId }), meta); // 終わらない作業（claude）
     await waitUntil("終わらない作業が始まる", 30_000, () => countOf(s.fb.counts, "claude") === 1);
+    await waitUntil("偽の claude が門を待っている", 20_000, () => claudeWaiting(s.fb.counts));
     center.send(to, launchBody({ agentSelection: { version: 1, pluginId: "codex", modelId: codexModels.models[0].id } }), meta); // 待ちの作業（codex）
     await waitUntil("待ちの作業が受かる", 20_000, () => (s.out().match(/指示受信: invoke\/launch/g) ?? []).length >= 2);
     // 止める前に、途中の作業と待ちの作業が「本当に在る」事を、file で確かめる（log の「受信」だけでは、待ちの file に書かれる前に止めうる）
@@ -305,6 +309,7 @@ await main(async () => {
       await center.ready;
       center.send(serverName(s), launchBody({ model: claudeModels.recommendedModelId }), meta);
       await waitUntil("作業が始まる", 30_000, () => countOf(s.fb.counts, "claude") === 1);
+      await waitUntil("偽の claude が門を待っている", 20_000, () => claudeWaiting(s.fb.counts));
       center.close();
       return stop(s);
     },

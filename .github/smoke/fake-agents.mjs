@@ -6,12 +6,36 @@ import { join } from "node:path";
 const RESULT = JSON.stringify({ lastType: "report", status: "success", content: "DONE" });
 
 export function makeFakeAgents(bin, counts) {
-  const claude = `#!/bin/sh
-if [ "$1" = "--version" ]; then echo "2.0.0 (fake)"; exit 0; fi
-echo run >> "${counts}/claude"
-# gate の dir が消えたら（台本の終わり）、自分で終わる
-while [ -n "$FAKE_GATE" ] && [ ! -e "$FAKE_GATE" ]; do [ -d "$(dirname "$FAKE_GATE")" ] || exit 1; sleep 0.05; done
-echo '${JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "", session_id: "00000000-0000-4000-8000-000000000001", structured_output: JSON.parse(RESULT) })}'
+  // 偽の claude は node 製（PATH には node の dir しか無い。公開 runner では dirname・date・sleep が PATH に無く、sh の版は 8ms で落ちた）。
+  // 終わる条件は、gate が開いた・台が終わった（gate の dir が無い）・上限の時間、だけ。終わる時は理由を <counts>/claude.log に 1 行残す。
+  const claude = `#!${process.execPath}
+const fs = require("node:fs");
+const path = require("node:path");
+const counts = ${JSON.stringify(counts)};
+if (process.argv[2] === "--version") { console.log("2.0.0 (fake)"); process.exit(0); }
+fs.appendFileSync(counts + "/claude", "run\\n");
+const gate = process.env.FAKE_GATE;
+const note = (m) => { try { fs.appendFileSync(counts + "/claude.log", Date.now() + " pid=" + process.pid + " ppid=" + process.ppid + " " + m + "\\n"); } catch {} };
+for (const sig of ["SIGTERM", "SIGHUP", "SIGINT"]) process.on(sig, () => { note("信号 " + sig); process.exit(1); });
+process.on("uncaughtException", (e) => { note("例外 " + (e && e.stack || e)); process.exit(1); });
+process.stdin.on("error", () => {}); process.stdout.on("error", (e) => note("stdout の失敗 " + e.code));
+process.stdin.resume(); // stdin が先に閉じても、gate が開くまで残る（読み捨てる）
+note("起動 gate=" + (gate ? "有" : "無") + " cwd=" + process.cwd());
+const finish = () => {
+  note("gate が開いた");
+  process.stdout.write(${JSON.stringify(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "", session_id: "00000000-0000-4000-8000-000000000001", structured_output: JSON.parse(RESULT) }))} + "\\n", () => { note("結果を出した"); process.exit(0); });
+};
+if (!gate) { note("gate なし: すぐ返す"); finish(); } else {
+  note("待ちに入った");
+  const limit = Date.now() + 120000;
+  const tick = () => {
+    if (fs.existsSync(gate)) return finish();
+    if (!fs.existsSync(path.dirname(gate))) { note("台が終わった（gate の dir が無い）"); process.exit(1); }
+    if (Date.now() > limit) { note("上限の時間（120s）"); process.exit(1); }
+    setTimeout(tick, 50);
+  };
+  tick();
+}
 `;
   const codex = `#!${process.execPath}
 const fs = require("node:fs");
