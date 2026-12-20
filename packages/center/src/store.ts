@@ -8,6 +8,8 @@ let tmpSeq = 0;
 /** center の状態ファイル（JSON 配列）。壊れた・無いファイルは空として読み、書込は tmp + rename。 */
 export interface JsonListStore<T> {
   load(): Promise<T[]>;
+  /** load と同じだが、在るのに読めない・壊れている時は、空にせず投げる（空の一覧で上書きしない為。無い file は空）。 */
+  loadStrict?(): Promise<T[]>;
   /** items が関数なら、書く直前（tmp を書く前）に呼んで中身を決める（呼ぶ前に外から書かれた変更を取り込み直せる）。lazy = 関数を受ける。 */
   save(items: T[] | (() => T[])): Promise<void>;
   readonly lazy?: boolean;
@@ -16,6 +18,23 @@ export interface JsonListStore<T> {
 export function createJsonListStore<T>(path: string, log: (m: string) => void): JsonListStore<T> {
   return {
     lazy: true,
+    async loadStrict() {
+      let raw: string;
+      try {
+        raw = await readFile(path, "utf8");
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
+        throw new Error(`状態ファイルを読めない: ${path} ${(e as Error).message}`);
+      }
+      let v: unknown;
+      try {
+        v = JSON.parse(raw);
+      } catch (e) {
+        throw new Error(`状態ファイルが JSON として不正: ${path} ${(e as Error).message}`);
+      }
+      if (!Array.isArray(v)) throw new Error(`状態ファイルが配列でない: ${path}`);
+      return v as T[];
+    },
     async load() {
       let raw: string;
       try {

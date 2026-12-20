@@ -160,6 +160,32 @@ for (const [how, spoil] of Object.entries(breakIt)) {
     await restart(h);
     check("起動し直した後");
   }));
+
+  for (const file of ["sessions.json", "agent-sessions.json"] as const) {
+    test(`起動の時に ${file} が${how}: 空と見なして上書きせず、直して起動し直せば全部戻る`, () => withCenter("usable", async (h) => {
+      h.seed({ agents: [A1, A2, CX], defaultAgentId: "a-1", main: [{ name: "s1", agentId: "a-2", conversationId: "c1", sleeping: true }], others: [codexRow("k1", { sleeping: true })] });
+      const path = join(h.dir, file);
+      const good = readFileSync(path, "utf8");
+      spoil(path);
+      const spoiled = how.startsWith("壊") ? readFileSync(path, "utf8") : good;
+      const c = await h.boot();
+      const make = (name: string, agentId: string) => c.mgr.create({ name, path: join(h.dir, "work", name), agentId, start: false });
+      // 読めなかった file を書く操作は、理由つきで断る
+      await assert.rejects(make("n-bad", file === "sessions.json" ? "a-1" : "cx"), /読めなかったので、上書きしない/);
+      // 読めた側の session は普段どおり使える（sessions.json は保存のたびに書くので、読めない間は全部断る）
+      if (file === "agent-sessions.json") { await c.mgr.setModel("s1", "user-m"); await make("n-ok", "a-1"); }
+      // 定義の削除も、何も書かずに断る
+      await assert.rejects(c.port.remove("a-2"), /読めない|壊れている/);
+      assert.ok(h.agents().some((a) => a.id === "a-2"));
+      chmodSync(path, 0o600);
+      assert.equal(readFileSync(path, "utf8"), spoiled, "書き換えていない");
+      writeFileSync(path, good);
+      const again = await restart(h);
+      assert.deepEqual(again.mgr.list().map((s: Row) => s.name).sort(), file === "sessions.json" ? ["k1", "s1"] : ["k1", "n-ok", "s1"]);
+      await again.port.remove("a-2");
+      assert.equal(h.row("s1")!.agentId, "a-1");
+    }));
+  }
 }
 
 // ---- 途中で止まった後の操作 ----

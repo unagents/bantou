@@ -1031,6 +1031,8 @@ export function createSessionManager(opts: {
   /** restore の読み込み（file を読んでから手元に並べるまで）。引き継ぎは、これが済んでから始める（読んだ後の file を書き換えない）。 */
   let loading: Promise<void> | null = null;
   let rowsLoaded = (): void => undefined;
+  /** 起動の時に読めなかった記録の file と理由。在る間は、その file を手元の一覧（空）で上書きしない。 */
+  const unreadable: { main?: string; others?: string } = {};
   const trackPersist = (p: Promise<void>): void => {
     pendingPersists.add(p);
     void p.finally(() => pendingPersists.delete(p));
@@ -1097,6 +1099,8 @@ export function createSessionManager(opts: {
         : build();
     const others = [...saved.values()].filter((r) => !isClaude(r));
     const writeOthers = opts.agentStore !== undefined && (others.length > 0 || agentDirty || [...restorePending].some((r) => !isClaude(r)));
+    const unread = unreadable.main ?? (writeOthers ? unreadable.others : undefined);
+    if (unread) return Promise.reject(new Error(`起動の時に session の記録を読めなかったので、上書きしない（file を直して center を起動し直す）: ${unread}`));
     const main = store.save(lazy(store, mainItems) as never);
     if (writeOthers) {
       agentDirty = others.length > 0 || [...restorePending].some((r) => !isClaude(r));
@@ -1766,8 +1770,16 @@ export function createSessionManager(opts: {
     },
     async restore() {
       let rawCommon: unknown = opts.centerStore ? await opts.centerStore.load() : undefined;
-      let list = await store.load();
-      let agentList = opts.agentStore ? await opts.agentStore.load() : [];
+      // 読めない・壊れた file は空と見なさない（unreadable が在る間は上書きしない）。片方だけ読めない時は、読めた側の session は起こす
+      const read = async (st: JsonListStore<SavedSession>, which: "main" | "others"): Promise<SavedSession[]> => {
+        try { return await (st.loadStrict ? st.loadStrict() : st.load()); } catch (e) {
+          unreadable[which] = e instanceof Error ? e.message : String(e);
+          log(`session の記録を読めない（この file には保存しない）: ${unreadable[which]}`);
+          return [];
+        }
+      };
+      let list = await read(store, "main");
+      let agentList = opts.agentStore ? await read(opts.agentStore, "others") : [];
       if (opts.handover) {
         try {
           const c = collapseSessionRows(list as never, agentList as never, opts.handover.readJournal());
