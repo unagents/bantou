@@ -50,6 +50,15 @@ const INTERNAL = ["server-info", "能力", "settings.servers", "[un", "[out", "S
 
 const TID = (s: string) => `settings-remote-agent${s ? "-" + s : ""}`;
 
+/**
+ * One round of the checks: 2 s pass, then the next read reaches the center, or the screen has given up. The last read reaches the center
+ * before the screen has its answer (and gives up): waiting for one more read then would wait for one that never comes.
+ */
+async function nextRound(env: RemoteEnv, sec: Locator, expect: Expect): Promise<void> {
+  const before = await env.serverReads();
+  await env.page.clock.runFor(2000);
+  await expect.poll(async () => (await env.serverReads()) > before || (await sec.getByTestId(TID("stalled")).count()) > 0).toBe(true);
+}
 export function remoteAgentTests(reg: Reg, expect: Expect, shot: (name: string) => string) {
   reg("pick server -> agent -> model, save, read back after reopening, another server keeps the first, remove", async (env) => {
     const dlg = await env.open("ra1");
@@ -209,9 +218,7 @@ export function remoteAgentTests(reg: Reg, expect: Expect, shot: (name: string) 
     await sec.getByTestId(TID("server")).selectOption("srv1");
     await expect(sec.getByTestId(TID("server-note"))).toContainText("確かめています");
     for (let i = 0; i < 20 && (await sec.getByTestId(TID("stalled")).count()) === 0; i++) {
-      const before = await env.serverReads();
-      await env.page.clock.runFor(2000);
-      await expect.poll(() => env.serverReads()).toBeGreaterThan(before);
+      await nextRound(env, sec, expect);
     }
     await expect(sec.getByTestId(TID("stalled"))).toContainText("srv1 から答えが来ません");
     // given up: nothing says it is still being checked
@@ -345,9 +352,7 @@ export function remoteAgentTests(reg: Reg, expect: Expect, shot: (name: string) 
       const sec = dlg.getByTestId(TID(""));
       await sec.getByTestId(TID("server")).selectOption("srv1");
       for (let i = 0; i < 20 && (await sec.getByTestId(TID("stalled")).count()) === 0; i++) {
-        const before = await env.serverReads();
-        await env.page.clock.runFor(2000);
-        await expect.poll(() => env.serverReads()).toBeGreaterThan(before);
+        await nextRound(env, sec, expect);
       }
       await expect(sec.getByTestId(TID("stalled"))).toContainText("srv1 から答えが来ません");
       await fits(env, sec, ["recheck"]);
