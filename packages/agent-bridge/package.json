@@ -14,6 +14,7 @@
     "./runtime/testing": "./src/runtime/testing/index.ts",
     "./plugins": "./src/plugins/index.ts",
     "./plugins/catalogs": "./src/plugins/catalogs.ts",
+    "./plugins/builtin": "./src/plugins/builtin.ts",
     "./runtime/executable": "./src/runtime/executable/index.ts",
     "./runtime/normalize": "./src/runtime/normalize.ts",
     "./plugins/claude": "./src/plugins/claude/index.ts",
