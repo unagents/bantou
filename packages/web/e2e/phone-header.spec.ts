@@ -256,3 +256,64 @@ test.describe("PC 1440x900", () => {
     await expect(page.getByTestId("session-bar").getByTestId("session-remote-open")).toBeVisible();
   });
 });
+
+// JAI (#23): "ctx 12.4K" at the meter's place in the status band (phone) / in the session bar (PC). No meter, percent, window or warning colour; the value is shown once.
+const jaiUsage = (tokens: number) => ({ usedTokens: tokens, windowTokens: null, percent: null, updatedAt: "2026-11-03T10:00:00.000Z" });
+const NAME = "JAIの直近の入力: 12,440トークン";
+for (const [w, h] of [[390, 844], [320, 640]] as const) {
+  test.describe(`phone header JAI ${w}px`, () => {
+    test.use({ viewport: { width: w, height: h } });
+
+    test("ctx 12.4K in the band: reading name, no meter / percent, no second copy, fits", async ({ page, stack }) => {
+      conv(stack, { row: { agent: "jai", contextUsage: jaiUsage(12_440) }, busy: true });
+      await page.goto(`/s/${CONV}`);
+      const sb = page.getByTestId("status-bar");
+      const ctx = sb.getByTestId("context-usage");
+      await expect(ctx).toHaveText("ctx 12.4K");
+      await expect(ctx).toHaveAttribute("aria-label", NAME);
+      await expect(ctx).toHaveAttribute("title", NAME);
+      await expect(page.locator('[role="meter"], [role="progressbar"]')).toHaveCount(0);
+      await expect(ctx).not.toContainText("%");
+      await expect(sb.getByTestId("status-context")).toHaveCount(0);
+      await expect(page.getByTestId("session-bar").getByTestId("context-usage")).toHaveCount(0);
+      await expect(page.getByText("12.4K")).toHaveCount(1);
+      const b = (await ctx.boundingBox())!;
+      expect(b.x).toBeGreaterThanOrEqual(0);
+      expect(b.x + b.width).toBeLessThanOrEqual(w);
+      const g = (await sb.boundingBox())!;
+      expect(b.x + b.width).toBeLessThanOrEqual(g.x + g.width + 0.5);
+      expect(await noX(page)).toBeLessThanOrEqual(0);
+    });
+
+    test("no value (null, or with a window / percent): nothing in the band and the band still fits", async ({ page, stack }) => {
+      conv(stack, { row: { agent: "jai", contextUsage: null }, busy: true });
+      await page.goto(`/s/${CONV}`);
+      await expect(page.getByTestId("status-bar")).toBeVisible();
+      await expect(page.getByTestId("context-usage")).toHaveCount(0);
+      expect(await noX(page)).toBeLessThanOrEqual(0);
+      conv(stack, { row: { agent: "jai", contextUsage: usage(22) }, busy: true });
+      await page.goto(`/s/${CONV}`);
+      await expect(page.getByTestId("status-bar")).toBeVisible();
+      await expect(page.getByTestId("context-usage")).toHaveCount(0);
+      expect(await noX(page)).toBeLessThanOrEqual(0);
+    });
+  });
+}
+
+test.describe("PC width JAI", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+  test("ctx 12.4K only in the session bar; the band has no context text", async ({ page, stack }) => {
+    conv(stack, { row: { agent: "jai", contextUsage: jaiUsage(12_440) }, ctx: 61 });
+    await page.goto(`/s/${CONV}`);
+    await expect(page.getByTestId("pane-row")).toBeVisible();
+    const hdr = page.getByTestId("session-bar").getByTestId("context-usage");
+    await expect(hdr).toHaveText("ctx 12.4K");
+    await expect(hdr).toHaveAttribute("aria-label", NAME);
+    const sb = page.getByTestId("status-bar");
+    await expect(sb).toBeVisible();
+    await expect(sb.getByTestId("status-context")).toHaveCount(0);
+    await expect(sb.getByTestId("context-usage")).toHaveCount(0);
+    await expect(page.locator('[role="meter"], [role="progressbar"]')).toHaveCount(0);
+    await expect(page.getByTestId("session-bar").getByTestId("session-remote-open")).toBeVisible();
+  });
+});

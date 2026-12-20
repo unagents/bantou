@@ -13,7 +13,8 @@
     "./runtime/process": "./src/runtime/process/index.ts",
     "./runtime/testing": "./src/runtime/testing/index.ts",
     "./plugins": "./src/plugins/index.ts",
-    "./plugins/catalogs": "./src/plugins/catalogs.ts"
+    "./plugins/catalogs": "./src/plugins/catalogs.ts",
+    "./plugins/jai-usage": "./src/plugins/jai/context-usage.ts"
   },
   "scripts": {
     "test": "node --import tsx --test --test-timeout=60000 \"test/**/*.test.ts\"",

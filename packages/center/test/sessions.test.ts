@@ -2016,3 +2016,16 @@ test("C5: 行が 0 件・決まらない時、create は理由つきで断り、
     assert.equal((JSON.parse(await readFile(join(dir, "sessions.json"), "utf8")) as SavedSession[]).length, 1);
   }
 });
+
+test("setAgent: 止まっている session（startConversation が走らない道）の入れ替えでも、使用量の世代を進める（onUsageEpoch）", async () => {
+  const epochs: string[] = [];
+  const { mgr } = setup({ namedAgentInfo: swInfo, namedLaunch: swLaunch, onUsageEpoch: (n: string) => void epochs.push(n) });
+  await mgr.create({ name: "pm1", agentId: "a-work", start: false });
+  epochs.length = 0;
+  const r = await mgr.setAgent("pm1", "a-work2", { refusal: ok });
+  assert.equal(r.changed, true);
+  assert.equal(r.restarted, false, "起こさない道");
+  assert.deepEqual(epochs, ["pm1"]);
+  await mgr.setAgent("pm1", "a-work2", { refusal: ok }); // 変わらない時は進めない
+  assert.deepEqual(epochs, ["pm1"]);
+});
