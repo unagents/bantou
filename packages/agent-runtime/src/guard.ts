@@ -181,6 +181,7 @@ export function guardHandle(inner: AgentHandle, signal: AbortSignal, opts: Guard
 
   const wrap = <T>(what: string, f: () => Promise<T>): Promise<T> => Promise.resolve().then(f).catch((e) => { throw wrapPluginError(e, what, opts.agentId); });
   return {
+    get capabilities() { return inner.capabilities; },
     events,
     async send(input: RunInput) {
       if (ended) throw new AgentRuntimeError("run_closed", "run already ended", opts.agentId);
@@ -195,6 +196,11 @@ export function guardHandle(inner: AgentHandle, signal: AbortSignal, opts: Guard
       if (ended) throw new AgentRuntimeError("run_closed", "run already ended", opts.agentId);
       if (typeof inner.setModel !== "function") throw new AgentRuntimeError("unsupported_operation", "setModel is not supported", opts.agentId);
       await wrap("setModel", () => inner.setModel(modelValue));
+    },
+    async setPermissionMode(mode: string) {
+      if (ended) throw new AgentRuntimeError("run_closed", "run already ended", opts.agentId);
+      if (typeof inner.setPermissionMode !== "function") throw new AgentRuntimeError("unsupported_operation", "setPermissionMode is not supported", opts.agentId);
+      await wrap("setPermissionMode", () => inner.setPermissionMode(mode));
     },
     async close() {
       finish(cancelled("closed"));

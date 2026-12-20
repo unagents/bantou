@@ -1,6 +1,6 @@
 /** 契約 test 用のダミー 3 種（CLI 型・in-process SDK 型・native SDK 型）と、test 用の deps。本番の入口からは読まない。 */
 import { AgentRuntimeError } from "../errors.ts";
-import type { AgentDeps, AgentHandle, AgentInstance, AgentPlugin, RunRequest } from "../contract.ts";
+import type { AgentDeps, AgentHandle, AgentInstance, AgentPlugin, HandleCapabilities, RunInput, RunRequest } from "../contract.ts";
 import type { RuntimeEvent } from "../events.ts";
 import type { AgentManifest, AgentTransport } from "../manifest.ts";
 
@@ -23,24 +23,31 @@ export function dummyManifest(id: string, transport: AgentTransport): AgentManif
   };
 }
 
+export const dummyCapabilities: HandleCapabilities = { interrupt: true, setModel: false, setPermissionMode: "next_turn", steer: false, images: true, contextUsage: false, resume: true };
+
 /** 素直な handle: input を受けて text を 1 つ返し、turn_end と run_end を出す。 */
 function simpleHandle(req: RunRequest, signal: AbortSignal, deps: AgentDeps): AgentHandle {
   const q: RuntimeEvent[] = [];
   let wake: (() => void) | null = null;
   let closed = false;
   const push = (e: RuntimeEvent) => { q.push(e); wake?.(); wake = null; };
-  const reply = (text: string) => {
-    push({ kind: "assistant_block", messageId: "m", index: 0, block: "text", text: `echo:${text}` });
+  const reply = (input: RunInput) => {
+    // 添付は path と image を notice で知らせる（test が見る）
+    if (input.attachments?.length) push({ kind: "notice", level: "info", code: "attachments", text: input.attachments.map((a) => `${a.ref.id}|${a.path}|${a.image}`).join(",") });
+    push({ kind: "assistant_block", messageId: "m", index: 0, block: "text", text: `echo:${input.text}` });
     push({ kind: "turn_end", result: "success" });
   };
+  let permissionMode = req.permissionPolicy.mode;
   // 許可の問いは問いごとの AbortController を持ち、run の終了（close・abort）で abort する（plugin の責任）。
   const asks = new Set<AbortController>();
   const abortAsks = () => { for (const a of asks) a.abort(); asks.clear(); };
+  // "ask:question:..." = 問い（kind: question）、"ask:plan:..." = plan、他は permission。答えは notice(approval) に JSON で出す。
   const ask = (text: string) => {
     const ac = new AbortController();
     asks.add(ac);
-    void deps.approval({ askId: `ask-${asks.size}`, toolName: "Bash", input: { text }, mode: req.mode, signal: ac.signal })
-      .then(() => undefined, () => undefined)
+    const kind = text.startsWith("ask:question:") ? "question" : text.startsWith("ask:plan:") ? "plan" : undefined;
+    void deps.approval({ askId: `ask-${asks.size}`, toolName: "Bash", input: { text }, mode: req.mode, signal: ac.signal, ...(kind ? { kind } : {}), suggestions: [{ rule: "Bash" }] })
+      .then((d) => { if (!closed) push({ kind: "notice", level: "info", code: "approval", text: JSON.stringify(d) }); }, () => undefined)
       .finally(() => asks.delete(ac));
   };
   // 子の起動は遅れてよい。起きた時に run が終わっていたら、plugin が自分で止める（host へは知らせない）。
@@ -53,7 +60,8 @@ function simpleHandle(req: RunRequest, signal: AbortSignal, deps: AgentDeps): Ag
       req.hooks?.onSpawn?.({ pid: 4242, pgid: 4242 });
     }, () => undefined);
   }
-  reply(req.input.text);
+  if (req.mode === "interactive") push({ kind: "provider_session", id: req.resumeRef ?? "dummy-session", prev: null });
+  reply(req.input);
   if (req.input.text.startsWith("ask:")) ask(req.input.text);
   if (req.mode === "worker") {
     req.hooks?.onRawLine?.("raw");
@@ -63,6 +71,7 @@ function simpleHandle(req: RunRequest, signal: AbortSignal, deps: AgentDeps): Ag
   }
   signal.addEventListener("abort", () => { closed = true; abortAsks(); killChild(); wake?.(); }, { once: true });
   return {
+    capabilities: dummyCapabilities,
     events: (async function* () {
       while (true) {
         const e = q.shift();
@@ -71,9 +80,11 @@ function simpleHandle(req: RunRequest, signal: AbortSignal, deps: AgentDeps): Ag
         await new Promise<void>((r) => (wake = r));
       }
     })(),
-    async send(i) { reply(i.text); if (i.text.startsWith("ask:")) ask(i.text); },
+    async send(i) { reply(i); if (i.text.startsWith("ask:")) ask(i.text); },
     async interrupt() { push({ kind: "turn_end", result: "interrupted" }); },
     async setModel() { throw new AgentRuntimeError("unsupported_operation", "setModel is not supported"); },
+    // 次の turn から効く（効いた値は次の応答の notice に出す）
+    async setPermissionMode(mode) { permissionMode = mode; push({ kind: "status", state: "idle", permissionMode }); },
     async close() { closed = true; abortAsks(); killChild(); wake?.(); },
   };
 }
@@ -88,7 +99,13 @@ function plugin(id: string, transport: AgentTransport, wrap: (h: AgentHandle) =>
 }
 
 export const dummyCli = (): AgentPlugin => plugin("dummy-cli", "cli");
-export const dummySdk = (): AgentPlugin => plugin("dummy-sdk", "sdk");
+/** SDK 型: 権限 mode の変更に未対応（capabilities は false、操作は unsupported_operation）。 */
+export const dummySdk = (): AgentPlugin =>
+  plugin("dummy-sdk", "sdk", (h) => ({
+    ...h,
+    capabilities: { ...dummyCapabilities, setPermissionMode: false },
+    setPermissionMode: async () => { throw new AgentRuntimeError("unsupported_operation", "setPermissionMode is not supported"); },
+  }));
 /** native SDK 型: close が非同期で遅く、plugin が終端を出し忘れ・二重に出す、悪い実装でも runtime の包みが守る事を見る。 */
 export const dummyNative = (): AgentPlugin =>
   plugin("dummy-native", "native-sdk", (h) => ({
@@ -134,10 +151,12 @@ export function misbehavingPlugin(id: string, kind: Misbehavior, opts: { count?:
     },
   });
   const handle = (): AgentHandle => ({
+    capabilities: dummyCapabilities,
     events: events(),
     async send() { stats.sends++; if (kind === "send-throw") throw new Error("send boom"); },
     async interrupt() { if (kind === "interrupt-throw") throw new Error("interrupt boom"); },
     async setModel() { throw new AgentRuntimeError("unsupported_operation", "setModel is not supported"); },
+    async setPermissionMode() { throw new AgentRuntimeError("unsupported_operation", "setPermissionMode is not supported"); },
     close() { stats.closes++; return kind === "close-hang" ? new Promise<void>(() => undefined) : Promise.resolve(); },
   });
   const plugin: AgentPlugin = {

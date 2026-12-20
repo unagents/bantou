@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { AgentRuntimeError, MAX_BUFFERED_EVENTS, createRegistry, type AgentHandle, type RunEnd, type RuntimeEvent } from "../src/index.ts";
 import { baseRequest } from "../src/testing/contract.ts";
-import { dummyManifest, misbehavingPlugin, testDeps, type Misbehavior } from "../src/testing/dummies.ts";
+import { dummyCapabilities, dummyManifest, misbehavingPlugin, testDeps, type Misbehavior } from "../src/testing/dummies.ts";
 import type { AgentPlugin } from "../src/index.ts";
 
 async function within<T>(ms: number, p: Promise<T>, what: string): Promise<T> {
@@ -23,7 +23,7 @@ const ends = (a: RuntimeEvent[]) => a.filter((e): e is RunEnd => e.kind === "run
 
 describe("guard: terminal", () => {
   it("keeps exactly one terminal when the plugin emits two, and drops events after it", async () => {
-    const plugin: AgentPlugin = { manifest: dummyManifest("twice", "cli"), create: () => ({ probe: async () => ({ available: true }), start: () => ({
+    const plugin: AgentPlugin = { manifest: dummyManifest("twice", "cli"), create: () => ({ probe: async () => ({ available: true }), start: () => ({ capabilities: dummyCapabilities, setPermissionMode: async () => undefined,
       events: (async function* () { yield { kind: "run_end", result: { outcome: "ok" } } as RuntimeEvent; yield { kind: "run_end", result: { outcome: "error", error: { code: "crashed", message: "x" } } } as RuntimeEvent; yield { kind: "notice", level: "info", code: "late", text: "late" } as RuntimeEvent; })(),
       send: async () => undefined, interrupt: async () => undefined, setModel: async () => undefined, close: async () => undefined }) }) };
     const h = createRegistry([plugin]).create("twice", testDeps()).start(baseRequest(plugin), new AbortController().signal);
@@ -54,7 +54,7 @@ describe("guard: terminal", () => {
     assert.equal(stats.closes, 1);
   });
   it("unknown outcome is rejected as an error terminal", async () => {
-    const plugin: AgentPlugin = { manifest: dummyManifest("oc", "cli"), create: () => ({ probe: async () => ({ available: true }), start: () => ({
+    const plugin: AgentPlugin = { manifest: dummyManifest("oc", "cli"), create: () => ({ probe: async () => ({ available: true }), start: () => ({ capabilities: dummyCapabilities, setPermissionMode: async () => undefined,
       events: (async function* () { yield { kind: "run_end", result: { outcome: "weird" } } as unknown as RuntimeEvent; })(),
       send: async () => undefined, interrupt: async () => undefined, setModel: async () => undefined, close: async () => undefined }) }) };
     const a = await collect(createRegistry([plugin]).create("oc", testDeps()).start(baseRequest(plugin), new AbortController().signal));

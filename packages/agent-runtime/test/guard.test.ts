@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { dummyCapabilities } from "../src/testing/dummies.ts";
 import { guardHandle, wrapHooks, type AgentHandle, type RunEnd, type RuntimeEvent } from "../src/index.ts";
 
 const ok: RunEnd = { kind: "run_end", result: { outcome: "ok" } };
 const turn: RuntimeEvent = { kind: "turn_end", result: "success" };
 const handle = (events: AsyncIterable<RuntimeEvent>, close: () => Promise<void> = async () => undefined): AgentHandle => ({
+  capabilities: dummyCapabilities, setPermissionMode: async () => undefined,
   events, send: async () => undefined, interrupt: async () => undefined, setModel: async () => undefined, close,
 });
 const gen = (evs: RuntimeEvent[]) => (async function* () { yield* evs; })();
