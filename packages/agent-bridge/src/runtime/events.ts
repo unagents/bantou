@@ -15,7 +15,7 @@ export type ToolResultBody = { kind: "tool_result"; toolUseId: string; content: 
 export type AskBody = { kind: "ask"; askId: string; type: "permission" | "question" | "plan"; toolName: string; input: unknown; description?: string; suggestions?: unknown; reason?: string | null };
 export type AskResolvedBody = { kind: "ask_resolved"; askId: string; decision: "allow" | "deny" | "answered" | "cancelled"; by: ClientRef };
 export type TaskBody = { kind: "task"; taskId: string; phase: "started" | "updated" | "notification"; toolUseId?: string; summary?: string; taskType?: string; backgrounded?: boolean; taskStatus?: string; ownedBySubagent?: true };
-export type StatusBody = { kind: "status"; state: "starting" | "idle" | "running" | "waiting_ask" | "stopped" | "error"; permissionMode?: string; model?: string; /** 発言が無いのに相手が自分で始めた turn（plugin が付ける） */ cause?: "output" };
+export type StatusBody = { kind: "status"; state: "starting" | "idle" | "running" | "waiting_ask" | "stopped" | "error"; permissionMode?: string; model?: string; /** 発言が無いのに相手が自分で始めた turn（plugin が付ける） */ cause?: "output"; /** 表示用の記録（stream の init・permission mode の知らせ）。会話の状態は動かさない（plugin が自分の状態から出す status だけが動かす） */ record?: true };
 export type TurnEndBody = { kind: "turn_end"; result: "success" | "error" | "interrupted"; reason?: string };
 export type ContextBody = { kind: "context"; totalTokens: number; percentage: number; windowTokens?: number; model?: string };
 /** attempt: reason が restart の時の、何回目の起こし直しか（plugin が起こし直しを持つ為、host はこれで知る） */

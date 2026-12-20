@@ -218,14 +218,14 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
         statusSeq++;
         const next = STATE_OF[e.state];
         // 起動・起こし直しの最中（starting）に来る running は、stream の init の表示用の記録（Claude の normalizer）。状態は ready の status で動かす
-        const recordOnly = state === "starting" && (e.state === "running" || e.state === "waiting_ask");
+        const recordOnly = e.record === true || (state === "starting" && (e.state === "running" || e.state === "waiting_ask"));
         if (next && next !== "stopped" && next !== "failed" && !recordOnly) {
           setState(next, e.cause);
           if ((next === "ready" || next === "busy") && readyWaiter) resolveReady({ ok: true });
         }
         // hub へは今の 3 者の normalizer と同じ物だけ流す（running と、permissionMode を運ぶ物）。待機・起動の知らせは流さない
         if (e.state === "running" || e.permissionMode !== undefined) {
-          const { cause: _cause, ...body } = e;
+          const { cause: _cause, record: _record, ...body } = e;
           stamp(body);
         }
         return;

@@ -185,7 +185,8 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
       if (o.type !== "event") continue;
       if (o.event.kind === "notice" && o.event.code === "auth_required") failure = { code: "auth_missing", message: o.event.text };
       if (o.event.kind === "user_message") external = true;
-      emitBody(bodyOf(o.event));
+      const body = bodyOf(o.event);
+      emitBody(body.kind === "status" ? { ...body, record: true } : body);
     }
     const outputId = turnOutputId(line);
     const fresh = outputId !== undefined && outputId !== null && !seenMessageIds.has(outputId);

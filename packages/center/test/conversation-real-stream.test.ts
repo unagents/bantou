@@ -13,7 +13,8 @@ import { createConversationAgentEvents } from "../src/conversation/agent-events.
 import { createBufferBudget } from "../src/conversation/buffer-budget.js";
 import { createConversationHub } from "../src/conversation/conversation-hub.js";
 import { claudeTranscriptOutputs } from "../src/conversation/history-import.js";
-import { createConversationSupervisor, type SupervisorState } from "../src/conversation/conversation-supervisor.js";
+import type { SupervisorState } from "../src/conversation/conversation-supervisor.js";
+import { createConversationSupervisor } from "./helpers/claude-conversation.js";
 import { closeOpenTurn } from "../src/conversation/interrupted-turn.js";
 import { createProcessGuard, lockFileIn } from "../src/conversation/process-guard.js";
 import { classifyStreamLine, type ConversationEvent, type ConversationEventOf } from "../src/conversation/types.js";
@@ -55,7 +56,7 @@ async function setup() {
   let feed: (v: unknown) => void = () => {};
   let exit: () => void = () => {};
   const sup = createConversationSupervisor({
-    session: name, guard, hub, budget, askBroker, claudePath: "x", cwd: ROOT, env: {}, contextPoll: false,
+    session: name, guard, hub, budget, askBroker, claudePath: process.execPath, cwd: ROOT, env: {}, contextPoll: false,
     onStateChange: (st, prev, cause) => {
       states.push(st);
       bridge.onStateChange(st, prev, cause);
