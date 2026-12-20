@@ -105,3 +105,20 @@ test("remove: an older center keeps the old removal and its refusal", async ({ p
   await expect(c.getByTestId("named-agent-remove-error")).toContainText("pm-a");
   expect((await ops(page)).length).toBe(0);
 });
+
+for (const [label, size] of [["390", { width: 390, height: 780 }], ["320", { width: 320, height: 640 }]] as const) {
+  test(`${label}: the removal confirmation can be scrolled to its end and answered`, async ({ page }) => {
+    await page.setViewportSize(size);
+    const sec = await open(page, [CLAUDE, CODEX, { ...WORK, sessions: ["pm-a", "pm-b"], sessionCount: 2 }]);
+    const c = await remove(page, sec, "work");
+    await expect(c).toContainText("移るセッション: 2 件");
+    const ok = c.getByTestId("named-agent-remove-ok");
+    await ok.scrollIntoViewIfNeeded();
+    await expect(ok).toBeInViewport();
+    const box = (await ok.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(size.width);
+    await ok.click();
+    await expect(sec.getByTestId("named-agent-row-work")).toHaveCount(0);
+  });
+}
