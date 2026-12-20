@@ -1,6 +1,7 @@
 /** Codex の発言が相手を待つ間の、落ち・中断・答えの無い相手。どの発言も、届くのは 1 回か、理由つきの断り。 */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { guardHandle } from "@agent-hand/bantou-agent-bridge/runtime";
 import { openRun, settle, watch } from "./helpers/manual-app-server.ts";
 
 describe("次の発言が前の返事を待つ間に app-server が落ちる", () => {
@@ -66,5 +67,41 @@ describe("次の発言が前の返事を待つ間に app-server が落ちる", (
     q.call("start:m2").ok({ turn: { id: "tu-1" } }); await settle();
     assert.deepEqual([m2.started, next.r, q.names()], ["始まった", "渡した", ["start:m2", "steer:next"]]);
     await t.h.close();
+  });
+});
+
+describe("「失敗」と返した発言は、後から送らない", () => {
+  it("答えも知らせも来ない turn/start が 2 回続く: 3 つ目は、包みの上限（60 秒）より前に理由つきで断り、後から届かない", async (c) => {
+    c.mock.timers.enable({ apis: ["setTimeout"] });
+    const t = await openRun();
+    const h = guardHandle(t.h, new AbortController().signal); // Center と同じ包みを通す
+    const tick = async (ms: number) => { for (let i = 0; i < ms; i += 1000) { c.mock.timers.tick(1000); await settle(4); } };
+    const [a, b, d] = ["a", "b", "c"].map((text) => watch(h.send({ text }))); await settle();
+    const p = t.p;
+    assert.deepEqual([a!.r, b!.r, d!.r, p.names()], ["渡した", "待ち", "待ち", ["start:a"]]);
+    await tick(30_000); p.call("start:a").timeout(); await settle();
+    assert.deepEqual([b!.r, d!.r, p.names()], ["渡した", "待ち", ["start:a", "start:b"]]);
+    await tick(29_000);
+    assert.match(d!.r, /前の発言に答えないので/);
+    await tick(1000); p.call("start:b").timeout(); await settle(); await tick(5_000);
+    assert.deepEqual(p.names(), ["start:a", "start:b"], "失敗と返した発言は届かない");
+    const again = watch(h.send({ text: "c" })); await settle();
+    assert.deepEqual([again.r, p.names()], ["渡した", ["start:a", "start:b", "start:c"]], "利用者が送り直した分が 1 回だけ届く");
+    await h.close();
+  });
+
+  it("上限は、頼んだ時から数える（起こし直しを待つ間も含む）。短い sendTimeoutMs にも従う", async (c) => {
+    c.mock.timers.enable({ apis: ["setTimeout"] });
+    const t = await openRun({ prepare: (n) => (n === 2 ? "hold" : "ok") }, { request: { sendTimeoutMs: 1000 } });
+    const h = guardHandle(t.h, new AbortController().signal, { sendTimeoutMs: 1000 });
+    const a = watch(h.send({ text: "a" })); const b = watch(h.send({ text: "b" })); await settle();
+    c.mock.timers.tick(500); t.p.crash(); await settle();
+    assert.deepEqual([a.r, b.r], ["渡した", "待ち"]);
+    c.mock.timers.tick(499); await settle();
+    assert.match(b.r, /起動が終わらないので/);
+    for (let i = 0; i < 3; i++) { t.f.release(); await settle(); }
+    c.mock.timers.tick(1000); await settle();
+    assert.deepEqual(t.p.names(), []);
+    await h.close();
   });
 });
