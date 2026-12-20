@@ -1,4 +1,4 @@
-import { AgentRuntimeError, type RunErrorCode } from "./errors.ts";
+import { AgentRuntimeError, wrapPluginError, type RunErrorCode } from "./errors.ts";
 import type { AgentHandle, AgentInstance, RunHooks, RunInput, RunMode } from "./contract.ts";
 import type { RunEnd, RuntimeEvent } from "./events.ts";
 import type { AgentManifest } from "./manifest.ts";
@@ -9,7 +9,15 @@ export type GuardOptions = {
   outputSchema?: Record<string, unknown>;
   /** 包みが plugin に渡した hooks の状態。finish が onExit を終端より前に同期で呼ぶのに使う */
   process?: ProcessState;
+  /** plugin の close を待つ上限（ms）。越えたら待たずに返す。既定 DEFAULT_CLOSE_GRACE_MS */
+  closeGraceMs?: number;
+  /** 読まれない event の溜まりの上限。越えたら plugin からの取り出しを止める。既定 MAX_BUFFERED_EVENTS */
+  maxBuffered?: number;
+  agentId?: string;
 };
+export const MAX_BUFFERED_EVENTS = 1000;
+export const DEFAULT_CLOSE_GRACE_MS = 5000;
+const OUTCOMES: readonly string[] = ["ok", "error", "cancelled"];
 export type ProcessState = { spawned: boolean; exited: boolean; fireExit(): void };
 
 /**
@@ -42,6 +50,7 @@ const errEnd = (code: RunErrorCode, message: string, startedAt: number): RunEnd 
 /** 終端の result を整える: structuredOutput は schema で検証済みの時だけ残す。durationMs が無ければ補う。 */
 function normalizeEnd(ev: RunEnd, opts: GuardOptions, startedAt: number): RunEnd {
   const r = { ...ev.result };
+  if (!OUTCOMES.includes(r.outcome as string)) { r.outcome = "error"; r.error = { code: "provider_error", message: `unknown outcome: ${String(r.outcome)}` }; delete r.structuredOutput; }
   if (r.durationMs === undefined) r.durationMs = Date.now() - startedAt;
   if (r.structuredOutput !== undefined) {
     const problem = opts.outputSchema ? validateAgainstSchema(r.structuredOutput, opts.outputSchema) : "no outputSchema requested";
@@ -59,53 +68,81 @@ function normalizeEnd(ev: RunEnd, opts: GuardOptions, startedAt: number): RunEnd
  * plugin の handle の包み。次の事は plugin に任せず、ここで守る:
  *  - 終端（run_end）は必ず 1 回。2 回目以降と、終端の後の event は捨てる。終端無しで終わった・例外を投げた時は error の終端を作る。
  *  - onExit（process があった時）は終端より前に、同期で、ちょうど 1 回。
- *  - event の順序は plugin の出した順のまま（並べ替え・重複の取り込みをしない。読む側が遅くても欠けない）。
- *  - close は何度呼んでもよい（plugin の close は 1 回だけ呼ぶ）。
+ *  - event の順序は plugin の出した順のまま。読まれない event は捨てず、溜まりが上限を越えたら plugin からの取り出しを止める（終端・close・abort は止まっていても効く）。
+ *  - events を途中でやめる（return）と run を閉じる（cancelled・理由つき）。next() の並行呼びは全部返る。
+ *  - close は何度呼んでもよい（plugin の close は 1 回だけ。closeGraceMs を越えたら待たずに返す）。
  */
 export function guardHandle(inner: AgentHandle, signal: AbortSignal, opts: GuardOptions = {}): AgentHandle {
   const mode = opts.mode ?? "interactive";
+  const graceMs = opts.closeGraceMs ?? DEFAULT_CLOSE_GRACE_MS;
+  const maxBuffered = opts.maxBuffered ?? MAX_BUFFERED_EVENTS;
   const startedAt = Date.now();
   const queue: RuntimeEvent[] = [];
-  let wake: (() => void) | null = null;
+  const waiters: Array<(r: IteratorResult<RuntimeEvent>) => void> = [];
+  let resumePump: (() => void) | null = null;
   let ended = false;
+  let done = false; // 読む側が終端まで読んだ、またはやめた
   let closePromise: Promise<void> | null = null;
+  let pluginIter: AsyncIterator<RuntimeEvent> | null = null;
 
-  const notify = () => {
-    const w = wake;
-    wake = null;
-    w?.();
+  const drain = () => {
+    while (waiters.length) {
+      if (queue.length) {
+        const ev = queue.shift()!;
+        if (ev.kind === "run_end") done = true;
+        waiters.shift()!({ value: ev, done: false });
+      } else if (done) waiters.shift()!({ value: undefined, done: true });
+      else break;
+    }
+    if (done) { for (const w of waiters.splice(0)) w({ value: undefined, done: true }); queue.length = 0; }
+    if (queue.length < maxBuffered) { const r = resumePump; resumePump = null; r?.(); }
   };
-  const closeInner = (): Promise<void> => (closePromise ??= Promise.resolve().then(() => inner.close()).catch(() => undefined));
+  const closeInner = (): Promise<void> => (closePromise ??= (async () => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const grace = new Promise<void>((r) => { timer = setTimeout(r, graceMs); });
+    const swallow = (f: () => unknown) => Promise.resolve().then(f).then(() => undefined, () => undefined);
+    try {
+      void swallow(() => pluginIter?.return?.()); // 返らなくても待たない
+      await Promise.race([swallow(() => inner.close()), grace]);
+    } finally {
+      clearTimeout(timer);
+    }
+  })());
   const finish = (end: RunEnd) => {
     if (ended) return;
     ended = true;
+    signal.removeEventListener("abort", onAbort);
     opts.process?.fireExit();
     queue.push(end);
-    notify();
+    drain();
+    const r = resumePump; resumePump = null; r?.();
     void closeInner();
   };
-  const cancelled = (): RunEnd => ({ kind: "run_end", result: { outcome: "cancelled", durationMs: Date.now() - startedAt } });
+  const cancelled = (reason: string): RunEnd => ({ kind: "run_end", result: { outcome: "cancelled", durationMs: Date.now() - startedAt, reason } });
+  function onAbort() { finish(cancelled("aborted")); }
 
-  const onAbort = () => finish(cancelled());
   if (signal.aborted) onAbort();
   else signal.addEventListener("abort", onAbort, { once: true });
 
+  try { pluginIter = inner.events[Symbol.asyncIterator](); } catch (e) { finish(errEnd("crashed", codeOf(e), startedAt)); }
+
   void (async () => {
+    if (!pluginIter) return;
     try {
-      for await (const ev of inner.events) {
-        if (ended) break;
-        if (ev.kind === "run_end") {
-          finish(normalizeEnd(ev, opts, startedAt));
-          break;
-        }
+      while (!ended) {
+        while (!ended && queue.length >= maxBuffered) await new Promise<void>((r) => (resumePump = r));
+        if (ended) return;
+        const r = await pluginIter.next();
+        if (ended) return;
+        if (r.done) break;
+        const ev = r.value;
+        if (ev.kind === "run_end") { finish(normalizeEnd(ev, opts, startedAt)); return; }
         queue.push(ev);
-        notify();
+        drain();
       }
       finish(errEnd("crashed", "stream ended without terminal event", startedAt));
     } catch (e) {
       finish(errEnd("crashed", codeOf(e), startedAt));
-    } finally {
-      signal.removeEventListener("abort", onAbort);
     }
   })();
 
@@ -114,60 +151,61 @@ export function guardHandle(inner: AgentHandle, signal: AbortSignal, opts: Guard
     [Symbol.asyncIterator]() {
       if (consumed) throw new AgentRuntimeError("run_closed", "events can be iterated once");
       consumed = true;
-      let done = false;
       return {
-        async next() {
-          while (true) {
-            if (done) return { value: undefined, done: true };
-            const ev = queue.shift();
-            if (ev) {
-              if (ev.kind === "run_end") done = true;
-              return { value: ev, done: false };
-            }
-            await new Promise<void>((r) => (wake = r));
-          }
+        next() {
+          return new Promise<IteratorResult<RuntimeEvent>>((resolve) => { waiters.push(resolve); drain(); });
         },
         async return() {
+          if (!ended) finish(cancelled("events iteration stopped"));
           done = true;
+          drain();
+          await closeInner();
           return { value: undefined, done: true };
         },
       };
     },
   };
 
+  const wrap = <T>(what: string, f: () => Promise<T>): Promise<T> => Promise.resolve().then(f).catch((e) => { throw wrapPluginError(e, what, opts.agentId); });
   return {
     events,
     async send(input: RunInput) {
-      if (ended) throw new AgentRuntimeError("run_closed", "run already ended");
-      if (mode === "worker") throw new AgentRuntimeError("unsupported_mode", "worker run takes input only at start");
-      await inner.send(input);
+      if (ended) throw new AgentRuntimeError("run_closed", "run already ended", opts.agentId);
+      if (mode === "worker") throw new AgentRuntimeError("unsupported_mode", "worker run takes input only at start", opts.agentId);
+      await wrap("send", () => inner.send(input));
     },
     async interrupt() {
       if (ended) return;
-      await inner.interrupt();
+      await wrap("interrupt", () => inner.interrupt());
     },
     async setModel(modelValue: string | null) {
-      if (ended) throw new AgentRuntimeError("run_closed", "run already ended");
-      if (typeof inner.setModel !== "function") throw new AgentRuntimeError("unsupported_operation", "setModel is not supported");
-      await inner.setModel(modelValue);
+      if (ended) throw new AgentRuntimeError("run_closed", "run already ended", opts.agentId);
+      if (typeof inner.setModel !== "function") throw new AgentRuntimeError("unsupported_operation", "setModel is not supported", opts.agentId);
+      await wrap("setModel", () => inner.setModel(modelValue));
     },
     async close() {
-      finish(cancelled());
+      finish(cancelled("closed"));
       await closeInner();
     },
   };
 }
 
-export function guardInstance(manifest: AgentManifest, inst: AgentInstance): AgentInstance {
+export function guardInstance(manifest: AgentManifest, inst: AgentInstance, defaultCloseGraceMs?: number): AgentInstance {
+  const id = manifest.id;
   return {
-    probe: (host) => inst.probe(host),
+    probe: async (host) => {
+      try { return await inst.probe(host); } catch (e) { throw wrapPluginError(e, "probe", id); }
+    },
     start(request, signal) {
       const caps = manifest.capabilities;
-      if (request.mode === "interactive" && !caps.interactive) throw new AgentRuntimeError("unsupported_mode", `${manifest.id} is not interactive`, manifest.id);
-      if (request.mode === "worker" && !caps.worker) throw new AgentRuntimeError("unsupported_mode", `${manifest.id} has no worker mode`, manifest.id);
-      if (request.resumeRef && !caps.resume) throw new AgentRuntimeError("invalid_request", `${manifest.id} cannot resume`, manifest.id);
+      if (request.mode !== "interactive" && request.mode !== "worker") throw new AgentRuntimeError("invalid_request", `unknown mode: ${String(request.mode)}`, id);
+      if (request.mode === "interactive" && !caps.interactive) throw new AgentRuntimeError("unsupported_mode", `${id} is not interactive`, id);
+      if (request.mode === "worker" && !caps.worker) throw new AgentRuntimeError("unsupported_mode", `${id} has no worker mode`, id);
+      if (request.resumeRef && !caps.resume) throw new AgentRuntimeError("invalid_request", `${id} cannot resume`, id);
       const { hooks, state } = wrapHooks(request.hooks);
-      return guardHandle(inst.start({ ...request, hooks }, signal), signal, { mode: request.mode, outputSchema: request.outputSchema, process: state });
+      let inner: AgentHandle;
+      try { inner = inst.start({ ...request, hooks }, signal); } catch (e) { throw wrapPluginError(e, "start", id); }
+      return guardHandle(inner, signal, { mode: request.mode, outputSchema: request.outputSchema, process: state, closeGraceMs: request.closeGraceMs ?? defaultCloseGraceMs, agentId: id });
     },
   };
 }
