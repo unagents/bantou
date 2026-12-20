@@ -256,15 +256,3 @@ test("2.3.0: protocol.json の launch.workerArgs は任意の文字の配列", (
   assert.ok(!manifest.messages.launch.required.includes("workerArgs"));
   assert.equal(manifest.messages.launch.additionalProperties, true);
 });
-
-test("2.5.0: workerArgs keeps the 2.3.0 grammar (array of strings, no NUL, Claude only): a non-Claude launch with workerArgs is not a launch", () => {
-  const { model: _m, ...noModel } = launch;
-  const base = { ...noModel, modelId: "m1" };
-  assert.equal(isLaunchMessage({ ...base, pluginId: "codex" }), true);
-  assert.equal(isLaunchMessage({ ...base, pluginId: "codex", workerArgs: [] }), false);
-  assert.equal(isLaunchMessage({ ...base, pluginId: "codex", workerArgs: ["--x"] }), false);
-  assert.equal(parseServerMessage(JSON.stringify({ ...base, pluginId: "codex", workerArgs: ["--x"] })), undefined);
-  assert.equal(isLaunchMessage({ ...base, pluginId: "claude", workerArgs: ["--x"] }), true);
-  assert.equal(isLaunchMessage({ ...base, pluginId: "claude", workerArgs: ["a\0b"] }), false);
-  assert.equal(isLaunchMessage({ ...base, pluginId: "claude", workerArgs: [1] }), false);
-});

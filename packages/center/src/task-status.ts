@@ -39,8 +39,6 @@ export function buildTaskStatus(
   now: number,
   filter?: { remote_id?: string },
   versionOf?: (server: string) => string | undefined,
-  /** server-info の plugins の今使える agent の id（null・省略 = 不明。足すだけで、版の行の形は変えない） */
-  agentsOf?: (server: string) => string[] | null | undefined,
 ): TaskStatusResult {
   const rows: TaskStatusLine[] = [];
   const servers: string[] = [];
@@ -55,8 +53,7 @@ export function buildTaskStatus(
       v.state === "stopped" && !Number.isNaN(stoppedAt) ? `最後の書き込み ${minutes(now - stoppedAt)} 分前` : "",
     ].filter((p) => p !== "");
     rows.push({ remote_id: v.remote_id, server: v.server, line: clip(parts.join(" | "), TASK_STATUS_LINE_MAX) });
-    const ag = agentsOf?.(v.server);
-    const ver = `${v.server_label} | server ${versionOf?.(v.server) ?? "不明"}${ag ? ` | 使える agent: ${ag.join(", ") || "無し"}` : ""}`;
+    const ver = `${v.server_label} | server ${versionOf?.(v.server) ?? "不明"}`;
     if (servers.length < TASK_STATUS_MAX_SERVERS && !servers.includes(ver)) servers.push(ver);
   }
   const caps = rows.slice(0, TASK_STATUS_MAX_LINES);
