@@ -2,6 +2,7 @@
  * #11 AP11-17: 乱数の操作列（種を固定）。session の作成・削除・改名・眠り・起こし・設定・モデル・定義の選び直しと、定義の追加・削除（書き込みの途中で落ちる物を含む）、
  * center の起動し直し、codex の使える / 使えないの入れ替えを続け、各段で file・一覧・supervisor の登録を突き合わせる。
  * 落ちた時は、種と操作の列が文に出る。その種だけを流すには、環境変数 HO_SEED に数（, で並べられる）を入れる。
+ * 2 つ目の組（HO_SEED2）は、既定の変更と、起動の途中（記録を読み終える前・1 つずつ起こしている間）に届く操作を足した列。
  */
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
@@ -11,6 +12,7 @@ import { collapseSessionRows } from "../src/agent-delete-handover.js";
 import { def, HandoverCenter, type Row } from "./helpers/handover-center.js";
 
 const SEEDS = process.env.HO_SEED ? process.env.HO_SEED.split(",").map(Number) : [1, 2, 4, 11, 21, 22, 43, 47];
+const SEEDS2 = process.env.HO_SEED2 ? process.env.HO_SEED2.split(",").map(Number) : [1, 2, 3, 4, 5, 6, 7, 8];
 const POINTS = ["write:sessions.json", "wrote:sessions.json", "write:agent-sessions.json", "wrote:agent-sessions.json", "write:agents.json", "wrote:agents.json", "write:agent-delete-journal.json", "wrote:agent-delete-journal.json", "rm:home"];
 const NAMES = ["p", "q", "r", "s"];
 
@@ -29,7 +31,7 @@ function rng(seed: number) {
 /** 在るはずの session。id = 作った時刻（改名しても同じ）、notes = 利用者が最後に入れた指示、olds = 旧い定義の会話の id。 */
 interface Model { id: string; notes?: string; olds: Set<string> }
 
-async function sequence(seed: number): Promise<void> {
+async function sequence(seed: number, more = false): Promise<void> {
   const r = rng(seed);
   const trail: string[] = [];
   const h = new HandoverCenter("usable");
@@ -40,6 +42,8 @@ async function sequence(seed: number): Promise<void> {
   /** 会話の id → その会話を始めた定義（最初から在る物だけ。別の定義で再開していないかを見る）。 */
   const owner = new Map<string, string>();
   let freed = "";
+  /** 利用者が最後に選んだ既定（その定義を消したら、決まりで引かれる）。 */
+  let chosen: string | null = null;
   const boot = (): Promise<Row> => h.boot({ onLaunch: () => new Promise((ok) => setTimeout(ok, Math.floor(r.next() * 8))), fault: (p) => { if (p === fault) { fault = null; throw new Error(`fault ${p}`); } } });
   const fileRows = (): Row[] => { const c = collapseSessionRows(h.main() as never, h.others() as never, h.journal() as never); return [...c.main, ...c.others] as Row[]; };
   let c!: Row;
@@ -58,6 +62,8 @@ async function sequence(seed: number): Promise<void> {
     }
     const ids = new Set(h.agents().map((a) => a.id));
     const journal = h.journal();
+    if (chosen && !ids.has(chosen)) chosen = null;
+    if (chosen) assert.equal(h.defaultId(), chosen, "利用者が選んだ既定が戻らない");
     const main = new Set(h.main().map((x) => x.name));
     for (const row of rows) {
       const m = model.get(row.name)!;
@@ -149,6 +155,39 @@ async function sequence(seed: number): Promise<void> {
     [2, "起動し直し", async () => reboot("起動し直し")],
     [1, "codex の入れ替え", async () => { codex = codex === "usable" ? "broken" : "usable"; h.codex(codex); await reboot(`codex を${codex === "usable" ? "使える" : "使えない"}にして起動し直し`); }],
   ];
+  if (more) ops.push(
+    [4, "既定の変更", async () => {
+      if (!h.agents().length) return;
+      const a = r.pick(h.agents());
+      if (await attempt(`既定 → ${a.id}`, () => c.store.setDefault(a.id))) chosen = a.id;
+    }],
+    [4, "起動の途中の操作", async () => {
+      await h.shutdown();
+      const free = NAMES.filter((n) => !model.has(n));
+      const used = [...model.keys()];
+      const usable = h.agents().filter((a) => a.kind === "claude" || codex === "usable");
+      const booting = boot();
+      const l = h.last!;
+      const wait = r.next() * 25;
+      if (r.chance(0.5)) await new Promise((ok) => setTimeout(ok, wait));
+      const made = free.length && usable.length ? r.pick(free) : null;
+      const gone = used.length ? r.pick(used) : null;
+      const set = used.filter((n) => n !== gone).length ? r.pick(used.filter((n) => n !== gone)) : null;
+      const v = `b-${trail.length}`;
+      trail.push(`起動の途中: 作成 ${made} 削除 ${gone} 設定 ${set}`);
+      const no = (): undefined => undefined;
+      const [m, g, s] = await Promise.all([
+        made ? l.mgr.create({ name: made, path: join(h.dir, "work", `${made}-b${trail.length}`), agentId: r.pick(usable).id, start: false }).catch(no) : no(),
+        gone ? l.mgr.delete(gone).catch(no) : no(),
+        set ? l.mgr.updateSettings(set, { instructions: v }).catch(no) : no(),
+      ]);
+      c = await booting;
+      await c.mgr.flushPersists(3000);
+      if (g) { model.delete(gone!); freed = gone!; }
+      if (s) model.get(set!)!.notes = v;
+      if (m) remember(made!);
+    }],
+  );
   const reboot = async (what: string): Promise<void> => { trail.push(what); await h.shutdown(); c = await boot(); };
   const bag = ops.flatMap(([w, , f]) => Array.from({ length: w }, () => f));
   const aroundStuck = ops.filter(([, what]) => ["作成", "削除", "改名", "定義の削除"].includes(what)).map(([, , f]) => f);
@@ -177,5 +216,11 @@ async function sequence(seed: number): Promise<void> {
 test(`乱数の操作列 ${SEEDS.length} 列: 各段で file・一覧・登録が合い、session も利用者の設定も消えない`, async () => {
   const bad: string[] = [];
   for (const seed of SEEDS) await sequence(seed).catch((e: Error) => bad.push(e.message));
+  if (bad.length) assert.fail(`${bad.length} 列で食い違い（種 ${bad.map((m) => /種 (\d+)/.exec(m)?.[1]).join(",")}）\n${bad.slice(0, 3).join("\n\n")}`);
+});
+
+test(`乱数の操作列（既定の変更・起動の途中の操作つき） ${SEEDS2.length} 列: 記録は 1 件も消えず、替えた既定は戻らない`, async () => {
+  const bad: string[] = [];
+  for (const seed of SEEDS2) await sequence(seed, true).catch((e: Error) => bad.push(e.message));
   if (bad.length) assert.fail(`${bad.length} 列で食い違い（種 ${bad.map((m) => /種 (\d+)/.exec(m)?.[1]).join(",")}）\n${bad.slice(0, 3).join("\n\n")}`);
 });

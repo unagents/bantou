@@ -109,6 +109,7 @@ export class HandoverCenter {
     for (const r of [...(fx.main ?? []), ...(fx.others ?? [])]) mkdirSync(join(this.dir, "work", r.name), { recursive: true });
   }
   writeAgents(agents: Row[], defaultAgentId: string | null): void { writeFileSync(join(this.dir, "agents.json"), JSON.stringify({ version: 2, defaultAgentId, agents })); }
+  defaultId(): string | null { return JSON.parse(readFileSync(join(this.dir, "agents.json"), "utf8")).defaultAgentId ?? null; }
   agents(): Row[] { return JSON.parse(readFileSync(join(this.dir, "agents.json"), "utf8")).agents; }
 
   /** center の起動 1 回（daemon と同じ順 = startup-restore.ts: 止まった削除の続き → session の復帰）。 */
