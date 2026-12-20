@@ -1646,7 +1646,12 @@ export function createSessionManager(opts: {
         const f = fresh as unknown as Record<string, unknown>;
         if (!HANDOVER_MOVE_KEYS.some((k) => j(c[k]) !== j(f[k]))) continue;
         // sleeping / turnCut は未割当・再割当で引き継ぎが決める
+        // sleeping は未割当の印を付けた・外した時だけ、turnCut は引き継ぎが外した時だけ file から取る（それ以外は手元が正）
+        const unassignedChanged = j(c.unassignedBy) !== j(f.unassignedBy);
+        const turnCutRemoved = "turnCut" in c && !("turnCut" in f);
         for (const k of HANDOVER_KEYS) {
+          if (k === "sleeping" && !unassignedChanged) continue;
+          if (k === "turnCut" && !turnCutRemoved) continue;
           if (k in f) c[k] = f[k];
           else delete c[k];
         }
