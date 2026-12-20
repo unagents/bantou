@@ -116,3 +116,12 @@ RunErrorCode = auth_missing | permission_denied | unsupported_platform | executa
 - `test/runtime/boundary.test.ts`: TypeScript の構文木で import / export from / `import()` / `require` / `import.meta.resolve` の指定子を全部取り、workspace の package.json から集めた名前（と `bantou`・`bantou-center-app`・`bantou-web`）、agent-bridge の外へ出る相対・絶対 path、文字列でない動的 import を落とす。package.json の依存も見る。
 - browser の入口（`./manifest`・`./events`）から import を辿り、全 file に node の module（`fs` など `node:` 無しも）と `process` が無い事を見る。
 - `test/guard-contract.test.ts`: 終端・send・close・順序・溜まりの上限・並行 next・error の形を、悪い plugin のダミー（`misbehavingPlugin`）で守る。
+
+## JAI のコンテキスト使用量（Issue #23。#7 の実行子と #8 の supervisor が守る事）
+
+型の正本は `./plugins/jai-usage`（`src/plugins/jai/context-usage.ts`）。center は type だけを import する（写しを書かない）。JAI の使用量は会話の stream・履歴・保存に流さない（使用量の経路 = `AgentEvent` の usage だけ）。
+
+- 実行子（#7）: session ごとに `createJaiUsageProbe` を 1 つ作り、run の終わりに `onRunEnd(runId, query, { model, startedAtMs })` を 1 回だけ呼ぶ（待たない・投げない）。`model` と `startedAtMs` は必須。`startedAtMs` はその run を始めた時の `now()`（同じ process の時計）。不正なら部品が「測れない」にする。
+- 渡す `model` の意味: その run を始めた時に、その session に設定されていたモデルの値。既定のままなら `null`。実行子が解決した実モデル名ではない（center の session の設定と比べる為）。
+- 再開・停止では `advance()` を呼ぶ。モデルが前の run と違えば `onRunEnd` が自分で世代を進める。
+- supervisor（#8）/ Center: モデル変更・起こし直し（起動・再開・リセッション・眠りからの起床）・agent の切り替え（眠っている session の種類替えを含む）で `onUsageEpoch` を呼び、使用量の世代を進める。値（`measured: true`）は `runModel`（string か null）と `runAgeMs`（有限で 0 以上）が揃い、世代が合う時だけ受ける。「測れない」は、旧い run の物と分かれば捨て、情報が欠けていれば前の値を消す。
