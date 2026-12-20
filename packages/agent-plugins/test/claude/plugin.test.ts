@@ -183,5 +183,5 @@ describe("claude plugin: argv golden through the contract", () => {
 });
 
 // 対話は AP5-2a の合流までダミーの実装を注入して、契約 suite の残りを通す。
-const withDummyInteractive = () => createClaudePlugin({ catalog: dummyCli().manifest.catalog, findExecutable: async () => join(dir, "claude"), startInteractive: (deps, req, sig) => dummyCli().create(deps).start(req, sig) });
+const withDummyInteractive = () => createClaudePlugin({ catalog: dummyCli().manifest.catalog!, findExecutable: async () => join(dir, "claude"), startInteractive: (deps, req, sig) => dummyCli().create(deps).start(req, sig) });
 runContractSuite("claude", () => withDummyInteractive());
