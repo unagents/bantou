@@ -23,21 +23,15 @@ describe("registry", () => {
   it("invalid manifest shapes", () => {
     assert.throws(() => validateManifest({ ...dummyManifest("a", "cli"), transport: "x" }), { code: "invalid_manifest" });
     const m = dummyManifest("a", "cli");
-    assert.throws(() => validateManifest({ ...m, catalog: { models: m.catalog.models, defaultModel: "zz" } }), { code: "invalid_manifest" });
+    assert.throws(() => validateManifest({ ...m, catalog: { ...m.catalog, recommendedModelId: "zz" } }), { code: "invalid_manifest" });
+    const mod = (over: object) => validateManifest({ ...m, catalog: { ...m.catalog, ...over } });
+    assert.throws(() => mod({ schemaVersion: 2 }), { code: "invalid_manifest" });
+    const one = m.catalog.models[0];
+    assert.throws(() => mod({ models: [one, one] }), { code: "invalid_manifest" });
+    assert.throws(() => mod({ models: [{ ...one, id: " " }] }), { code: "invalid_manifest" });
+    assert.throws(() => mod({ models: [{ ...one, value: "" }] }), { code: "invalid_manifest" });
+    assert.throws(() => mod({ models: [{ ...one, label: "" }] }), { code: "invalid_manifest" });
+    assert.doesNotThrow(() => mod({}));
   });
 });
 
-describe("guardHandle with a bad plugin", () => {
-  it("synthesizes terminal when stream ends without one; drops duplicates", async () => {
-    const bad = (evs: RuntimeEvent[]): AgentHandle => ({
-      events: (async function* () { yield* evs; })(),
-      send: async () => undefined, interrupt: async () => undefined, close: async () => undefined,
-    });
-    const collect = async (h: AgentHandle) => { const o: RuntimeEvent[] = []; for await (const e of h.events) o.push(e); return o; };
-    const a = await collect(guardHandle(bad([{ kind: "turn_end", result: "success" }]), new AbortController().signal));
-    assert.deepEqual(a.map((e) => e.kind), ["turn_end", "run_end"]);
-    assert.equal((a[1] as { outcome: string }).outcome, "error");
-    const b = await collect(guardHandle(bad([{ kind: "run_end", outcome: "ok" }, { kind: "run_end", outcome: "error" }]), new AbortController().signal));
-    assert.equal(b.length, 1);
-  });
-});

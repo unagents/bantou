@@ -1,6 +1,6 @@
 # エージェントプラグインの契約（V1）
 
-Issue: unagents/bantou #3（親 #2）。Center（対話）と Server（worker）が同じ組み込みプラグインを読む為の契約。今回は契約だけで、Center・Server の動きは変えない。
+Issue: unagents/bantou #3（親 #2）。Center（対話）と Server（worker）が同じ組み込みプラグインを読む為の契約。契約だけで、Center・Server の動きは変えない（center が変えたのは event の型の再 export だけ）。
 
 ## package
 
@@ -8,33 +8,78 @@ Issue: unagents/bantou #3（親 #2）。Center（対話）と Server（worker）
 - `packages/agent-plugins`（`@agent-hand/bantou-agent-plugins`、private、ESM）= `src/{claude,codex,jai}` の場所と、固定の `builtinPlugins`。実装は #5〜#7。
 - 入口: `.`（全部）、`./manifest`（manifest・catalog の型と検証。node の module を使わず browser から読める）、`./events`、`./testing`（契約 test。test 専用）。
 - 形: 生の ts を export する（`packages/center-client` と同じ）。`bun build --compile` も Nitro の bundle も ts をそのまま取り込めるので、build 工程を足さない（protocol の tsc build 方式だと両方の前に build が要る）。
-- center・server・ui・desktop を import しない（型だけも不可）。`test/boundary.test.ts` が守る。event の語彙は center の写しで、`test/events-sync.test.ts` が kind の一覧の食い違いを見る。
+- center・server・ui・desktop を import しない（型だけも不可）。`test/boundary.test.ts` が守る。center が agent-runtime に依る（event の型の正本は agent-runtime）。
 
 ## manifest V1
 
 ```ts
 { schemaVersion: 1; id; label; transport: "cli" | "sdk" | "native-sdk";
   capabilities: { interactive, worker, resume, interrupt, approval, usage: boolean };
-  catalog: { models: { value; label }[]; defaultModel: string } }
+  catalog: ModelCatalog }
+
+// Issue #4 の形。型と検証（validateCatalog）は browser から読める `./manifest` にある。
+ModelCatalog = { schemaVersion: 1; recommendedModelId: string; models: { id; label; value }[] }
 ```
+
+検証: schemaVersion が 1、id・label・value が空でない、id の重複なし、recommendedModelId が models の id に在る。`defaultModel` は無い。
 
 ## 実行の入口
 
-`plugin.create(deps)` → `{ probe(host), start(request, signal) }`。`start` は `{ events, send, interrupt, close }` を返す。
-request = `{ mode: "interactive"|"worker", cwd, profileRef, modelValue, instructions?, permissionPolicy, resumeRef?, input }`。
+`plugin.create(deps)` → `{ probe(host), start(request, signal) }`。`start` は `{ events, send, interrupt, setModel, close }` を返す。
 worker は同じ `start` の `mode: "worker"`。input は start で渡し、1 run で閉じる（worker の `send` は `unsupported_mode`）。
+
+### モデルの扱い
+
+runtime は `modelValue` を catalog と突き合わせない。catalog での検証は「新しく選ぶ時」（#4 の関数。id で選び value へ変換）の仕事で、runtime は解決済みの value をそのまま provider に渡す。古い記録の catalog 外のモデルは保全し、実行できるかは provider が判定する（Codex は実行時に増えるモデルが在る）。`modelValue: string | null`（null = 古い記録でモデルの指定が無い。provider の既定に任せる）。
+
+### request
+
+| 項目 | 内容 |
+|---|---|
+| mode / cwd / profileRef / modelValue | 上の通り |
+| env | 呼ぶ側が filter 済み。plugin は足し引きしない（center と server の filter は別） |
+| appendInstructions | 追加の指示（system prompt の後ろ） |
+| mcpServers | 中立の定義（stdio / http / sse）。claude の JSON・codex の TOML への変換は plugin |
+| outputSchema | worker の構造化の結果の JSON schema |
+| permissionPolicy | `{ mode: string, allowedTools?, disallowedTools?, sandbox? }`。mode は今の permissionMode の値をそのまま運ぶ |
+| resumeRef / newSessionId | 続きの会話の id / 新しく始める時に使う会話の id |
+| timeoutMs / closeGraceMs | 時間の上限 / 終了後に pipe を閉じるまでの猶予 |
+| providerOptions | plugin ごとの型付きの追加。`claude: { extraArgs, workerArgs }` など今の互換の為の物だけ |
+| hooks | `onSpawn({pid,pgid})` / `onExit()` / `onRawLine(line)`（下） |
+| input | `{ text, attachments? }` |
 
 ## event
 
-`events` は center の `ConversationEventBody` と同じ名前・同じ形（新しい語彙は作らない）に、run の終端 `{ kind: "run_end", outcome: "ok"|"error"|"cancelled", reason? }` を足した物。
-`seq` / `at` / `sessionId` は host が付ける。
+`events` は center の `ConversationEventBody` と同じ物（**型の正本は agent-runtime の `./events`**。center の `conversation/types.ts` はそこから再 export する。写しは無い）に、run の終端 `run_end` を足した物。`seq` / `at` / `sessionId` は host が付ける。
+
+```ts
+RunEnd = { kind: "run_end"; result: RunResult }
+RunResult = { outcome: "ok"|"error"|"cancelled"; providerSessionId?; finalText?; structuredOutput?;
+  usage?: { contextTokens; contextWindow }; durationMs?; signal?; timedOut?; error?: { code; message } }
+RunErrorCode = auth_missing | permission_denied | unsupported_platform | executable_missing | session_missing
+             | timed_out | crashed | output_invalid | provider_error
+```
+
+- `structuredOutput` は `outputSchema` を渡し、その schema で検証済みの時だけ残る（包みが検める。通らなければ消し、ok なら `output_invalid` の error にする）。
+- probe の「使えない理由」も同じ code: `{ available: false; code; reason }`。
+
+## 会話の操作と許可
+
+- handle: `send`・`interrupt`・`setModel(value | null)`・`close`。`setModel` が使えない plugin は `AgentRuntimeError("unsupported_operation")`。
+- 許可の問いは deps の `approval(req)`: `{ askId, toolName, input, mode, signal }` を渡し、`{ decision: "allow" | "deny", reason? }` を返す。signal は問いの取り消し。**worker の問いは registry の包みが host に届けず deny する**（自動許可しない）。
+
+## process の知らせ（hooks）
+
+- `onSpawn({pid, pgid})`: process を起こした時。worker の running の登録に使う。
+- `onExit()`: **同期で、ちょうど 1 回、終端の event より前**。onSpawn の無い run では呼ばれない。plugin が呼び忘れても、包みが終端を出す直前に同期で呼ぶ。host の hook の例外は run を壊さない。test/guard.test.ts が守る。
+- `onRawLine(line)`: log の生の行。
 
 ## 守る事（runtime の包み `guardHandle` が守る。plugin に任せない）
 
-- 終端は 1 run に必ず 1 回。終端の後の event と 2 回目の終端は捨てる。終端無しで終わったら `error` を作る。signal の abort・`close` は `cancelled`。
-- 順序は plugin が出した順のまま。`events` は 1 回だけ回せる。
+- 終端は 1 run に必ず 1 回。終端の後の event と 2 回目の終端は捨てる。plugin が終端を出さずに stream を終えた・例外を投げた時は `error`（`crashed`）の終端を作る。signal の abort・`close` は `cancelled`。abort と close が同時でも 1 回。
+- 順序は plugin が出した順のまま。読む側が遅くても欠けない（queue は溢れない）。`events` は 1 回だけ回せる。
 - `close` は何度でも・並行して呼んでよい（plugin の close は 1 回）。
-- start の前に manifest の capabilities と catalog で検める（`unsupported_mode` / `invalid_request`）。
+- start の前に manifest の capabilities で検める（`unsupported_mode` / `invalid_request`）。modelValue は検めない。
 
 ## deps（host が注入。plugin は fs・child_process・console を直に使わない）
 
@@ -43,10 +88,10 @@ worker は同じ `start` の `mode: "worker"`。input は start で渡し、1 ru
 ## registry と error
 
 `createRegistry(plugins)` は固定の一覧だけ。外部の code の動的 load は無い。`AgentRuntimeError.code`:
-`unknown_agent` / `duplicate_agent` / `schema_version_mismatch` / `invalid_manifest` / `invalid_request` / `unsupported_mode` / `run_closed`。
+`unknown_agent` / `duplicate_agent` / `schema_version_mismatch` / `invalid_manifest` / `invalid_request` / `unsupported_mode` / `unsupported_operation` / `run_closed`。
 
 ## 後の Issue が守る事
 
 - plugin は `AgentPlugin`（manifest + create）を export し、`agent-plugins/src/index.ts` の `builtinPlugins` に足す。
 - test は `runContractSuite(name, () => plugin)`（`@agent-hand/bantou-agent-runtime/testing`）をそのまま通す。
-- 新しい event の語彙を足す時は、先に center の types.ts と合わせる。host 依存は deps 経由だけ。
+- 新しい event の語彙は agent-runtime の `events.ts` に足す（center は再 export）。host 依存は deps 経由だけ。

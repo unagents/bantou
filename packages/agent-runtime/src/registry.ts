@@ -30,7 +30,10 @@ export function createRegistry(plugins: readonly AgentPlugin[]): AgentRegistry {
     manifest: (id) => get(id).manifest,
     create(id, deps) {
       const p = get(id);
-      return guardInstance(p.manifest, p.create(deps));
+      // worker で来た許可の問いは host に届けず deny（自動許可しない）。
+      const approval: AgentDeps["approval"] = async (req) =>
+        req.mode === "worker" ? { decision: "deny", reason: "worker run: permission requests are denied" } : deps.approval(req);
+      return guardInstance(p.manifest, p.create({ ...deps, approval }));
     },
   };
 }

@@ -16,7 +16,7 @@ function walk(dir: string): string[] {
 describe("boundary", () => {
   it("agent-runtime / agent-plugins never import center / server / ui / desktop (type-only too)", () => {
     for (const pkg of ["agent-runtime", "agent-plugins"]) {
-      for (const f of [...walk(join(pkgs, pkg, "src")), ...walk(join(pkgs, pkg, "test")).filter((x) => !x.endsWith("boundary.test.ts") && !x.endsWith("events-sync.test.ts"))]) {
+      for (const f of [...walk(join(pkgs, pkg, "src")), ...walk(join(pkgs, pkg, "test")).filter((x) => !x.endsWith("boundary.test.ts"))]) {
         assert.ok(!FORBIDDEN.test(readFileSync(f, "utf8")), `forbidden import in ${f}`);
       }
     }

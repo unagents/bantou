@@ -1,4 +1,5 @@
 /** 契約 test 用のダミー 3 種（CLI 型・in-process SDK 型・native SDK 型）と、test 用の deps。本番の入口からは読まない。 */
+import { AgentRuntimeError } from "../errors.ts";
 import type { AgentDeps, AgentHandle, AgentInstance, AgentPlugin, RunRequest } from "../contract.ts";
 import type { RuntimeEvent } from "../events.ts";
 import type { AgentManifest, AgentTransport } from "../manifest.ts";
@@ -10,7 +11,7 @@ export function testDeps(): AgentDeps {
     cli: { launch: async () => { throw new Error("not used"); } },
     logger: { debug: noop, info: noop, warn: noop, error: noop },
     credentials: { resolve: async () => null },
-    approval: { request: async () => "deny" },
+    approval: async () => ({ decision: "deny" }),
   };
 }
 
@@ -18,7 +19,7 @@ export function dummyManifest(id: string, transport: AgentTransport): AgentManif
   return {
     schemaVersion: 1, id, label: id, transport,
     capabilities: { interactive: true, worker: true, resume: true, interrupt: true, approval: false, usage: false },
-    catalog: { models: [{ value: "m1", label: "M1" }], defaultModel: "m1" },
+    catalog: { schemaVersion: 1, recommendedModelId: "m1", models: [{ id: "m1", label: "M1", value: "m1" }] },
   };
 }
 
@@ -33,7 +34,12 @@ function simpleHandle(req: RunRequest, signal: AbortSignal): AgentHandle {
     push({ kind: "turn_end", result: "success" });
   };
   reply(req.input.text);
-  if (req.mode === "worker") push({ kind: "run_end", outcome: "ok" });
+  if (req.mode === "worker") {
+    req.hooks?.onSpawn?.({ pid: 4242, pgid: 4242 });
+    req.hooks?.onRawLine?.("raw");
+    req.hooks?.onExit?.();
+    push({ kind: "run_end", result: { outcome: "ok", finalText: `echo:${req.input.text}`, providerSessionId: "dummy-session" } });
+  }
   signal.addEventListener("abort", () => { closed = true; wake?.(); }, { once: true });
   return {
     events: (async function* () {
@@ -46,6 +52,7 @@ function simpleHandle(req: RunRequest, signal: AbortSignal): AgentHandle {
     })(),
     async send(i) { reply(i.text); },
     async interrupt() { push({ kind: "turn_end", result: "interrupted" }); },
+    async setModel() { throw new AgentRuntimeError("unsupported_operation", "setModel is not supported"); },
     async close() { closed = true; wake?.(); },
   };
 }

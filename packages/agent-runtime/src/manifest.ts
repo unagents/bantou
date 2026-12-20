@@ -13,9 +13,11 @@ export type AgentCapabilities = {
   usage: boolean;
 };
 
-export type CatalogModel = { value: string; label: string };
-/** 選べるモデルの一覧。defaultModel は models の value のどれか（必須の既定。自由入力は無い）。 */
-export type AgentCatalog = { models: CatalogModel[]; defaultModel: string };
+export const CATALOG_SCHEMA_VERSION = 1 as const;
+/** id = 保存・選択に使う安定した識別子、value = provider に渡す値（`--model` など）。 */
+export type CatalogModel = { id: string; label: string; value: string };
+/** 選べるモデルの一覧（Issue #4）。recommendedModelId は models の id のどれか。 */
+export type ModelCatalog = { schemaVersion: typeof CATALOG_SCHEMA_VERSION; recommendedModelId: string; models: CatalogModel[] };
 
 export type AgentManifest = {
   schemaVersion: typeof MANIFEST_SCHEMA_VERSION;
@@ -23,7 +25,7 @@ export type AgentManifest = {
   label: string;
   transport: AgentTransport;
   capabilities: AgentCapabilities;
-  catalog: AgentCatalog;
+  catalog: ModelCatalog;
 };
 
 const TRANSPORTS: readonly string[] = ["cli", "sdk", "native-sdk"];
@@ -35,16 +37,20 @@ const bad = (m: string): never => {
   throw new AgentRuntimeError("invalid_manifest", m);
 };
 
-export function validateCatalog(c: unknown): AgentCatalog {
-  if (!isObj(c) || !Array.isArray(c.models)) return bad("catalog.models must be an array");
-  const seen = new Set<string>();
+export function validateCatalog(c: unknown): ModelCatalog {
+  if (!isObj(c)) return bad("catalog must be an object");
+  if (c.schemaVersion !== CATALOG_SCHEMA_VERSION) return bad(`catalog.schemaVersion must be ${CATALOG_SCHEMA_VERSION}`);
+  if (!Array.isArray(c.models)) return bad("catalog.models must be an array");
+  const ids = new Set<string>();
   for (const m of c.models) {
-    if (!isObj(m) || typeof m.value !== "string" || !m.value || typeof m.label !== "string") return bad("catalog model needs value and label");
-    if (seen.has(m.value)) return bad(`catalog model duplicated: ${m.value}`);
-    seen.add(m.value);
+    if (!isObj(m) || typeof m.id !== "string" || !m.id.trim()) return bad("catalog model needs id");
+    if (typeof m.label !== "string" || !m.label.trim()) return bad(`catalog model ${m.id}: label required`);
+    if (typeof m.value !== "string" || !m.value.trim()) return bad(`catalog model ${m.id}: value required`);
+    if (ids.has(m.id)) return bad(`catalog model id duplicated: ${m.id}`);
+    ids.add(m.id);
   }
-  if (typeof c.defaultModel !== "string" || !seen.has(c.defaultModel)) return bad("catalog.defaultModel must be one of models");
-  return c as AgentCatalog;
+  if (typeof c.recommendedModelId !== "string" || !ids.has(c.recommendedModelId)) return bad("catalog.recommendedModelId must be one of models");
+  return c as ModelCatalog;
 }
 
 /** schemaVersion の不一致は `schema_version_mismatch`、他の形の誤りは `invalid_manifest`。 */

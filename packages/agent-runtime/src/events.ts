@@ -1,8 +1,10 @@
 /**
- * 会話の event の語彙。packages/center/src/conversation/types.ts の `ConversationEventBody` と同じ名前・同じ形の写し。
- * center を import できない（依存を戻さない）ので、ここに写す。食い違いは test/events-sync.test.ts が見張る。
- * 新しい語彙は作らない。ただし run の終端 `RunEnd` だけは契約が要る（ok / error / cancelled）。
+ * 会話の event の語彙の正本。center の `conversation/types.ts` はここから再 export する（写しは無い）。
+ * 新しい語彙を足す時はここに足す。`RunEnd` だけは契約が要る run の終端（ok / error / cancelled と結果）。
+ * browser から読める（node の module を import しない）。
  */
+import type { RunErrorCode } from "./errors.ts";
+
 export type ClientRef = { kind: string; id?: string; label?: string };
 export type AttachmentRef = { id: string; name?: string; mimeType?: string };
 
@@ -31,8 +33,26 @@ export const CONVERSATION_EVENT_KINDS = [
   "status", "turn_end", "context", "divider", "notice", "resync",
 ] as const satisfies readonly ConversationEventKind[];
 
+export type RunOutcome = "ok" | "error" | "cancelled";
+export type RunUsage = { contextTokens: number; contextWindow: number };
+/** 1 run の結果。終端の event に載る。error の時は `error` が付く。 */
+export type RunResult = {
+  outcome: RunOutcome;
+  /** provider 側の会話の id（次の resumeRef にする） */
+  providerSessionId?: string;
+  finalText?: string;
+  /** outputSchema を渡し、その schema で検証済みの時だけ付く */
+  structuredOutput?: unknown;
+  usage?: RunUsage;
+  durationMs?: number;
+  /** 子 process を止めた signal（無ければ null / 省略） */
+  signal?: string | null;
+  timedOut?: boolean;
+  error?: { code: RunErrorCode; message: string };
+};
+
 /** run の終端。1 run に必ず 1 回（runtime の包みが守る）。seq / at / sessionId は host が付ける。 */
-export type RunEnd = { kind: "run_end"; outcome: "ok" | "error" | "cancelled"; reason?: string };
+export type RunEnd = { kind: "run_end"; result: RunResult };
 
 /** plugin が流し、handle.events に出る物。 */
 export type RuntimeEvent = ConversationEventBody | RunEnd;
