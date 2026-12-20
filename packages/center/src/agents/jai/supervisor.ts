@@ -24,7 +24,8 @@ import type { GuardClaim, ProcessGuard } from "../../conversation/process-guard.
 import type { ClientRef, ConversationEventBody } from "../../conversation/types.js";
 import { expandEnvRefs } from "../../mcp-server-def.js";
 import { JAI_DEFAULT_AGENT_ID } from "./options.js";
-import { createJaiSession, DEFAULT_JAI_READY_TIMEOUT_MS, DEFAULT_JAI_TURN_START_TIMEOUT_MS, type JaiApprovalAnswer, type JaiSession, type JaiSdkDriver, type JaiSdkDriverOptions } from "@agent-hand/bantou-agent-plugins/jai";
+import { createJaiSession, DEFAULT_JAI_READY_TIMEOUT_MS, DEFAULT_JAI_TURN_START_TIMEOUT_MS, type JaiApprovalAnswer, type JaiSession }
+import type { JaiSdkDriver, JaiSdkDriverOptions } from "@agent-hand/bantou-agent-plugins/jai" from "@agent-hand/bantou-agent-plugins/jai/session";
 
 export { DEFAULT_JAI_READY_TIMEOUT_MS, DEFAULT_JAI_TURN_START_TIMEOUT_MS };
 

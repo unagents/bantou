@@ -98,7 +98,11 @@ function input(p) {
     say("merged");
     return complete("merged");
   }
+  if (text === "forbidden") return endRun({ type: "run.failed", errors: ["[エラー] 403 Forbidden: usage limit"] });
+  if (text === "think-frag") { say("<th"); say("ink>reason</th"); say("ink>answer"); return complete("<think>reason</think>answer"); }
+  if (text.startsWith("say:")) { say(text.slice(4)); return complete(text.slice(4)); }
   if (text === "nodelta") return complete("only final");
+  if (mode === "contract") { say(`echo:${text}`); return complete(`echo:${text}`); }
   say("echo ");
   say(text);
   return complete(`echo ${text}`);
