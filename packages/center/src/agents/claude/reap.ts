@@ -9,9 +9,9 @@ import {
   type MatchOptions as SharedMatchOptions,
   type ProcInfo as SharedProcInfo,
   type ReapDeps as SharedReapDeps,
-} from "@agent-hand/bantou-agent-runtime/process";
+} from "@agent-hand/bantou-agent-bridge/runtime/process";
 
-// process の一覧・孤児の掃除の本体は agent-runtime の `./process`。ここは claude の remote-control の照合（matchesRc）と、その既定だけを持つ。
+// process の一覧・孤児の掃除の本体は agent-bridge の `./runtime/process`。ここは claude の remote-control の照合（matchesRc）と、その既定だけを持つ。
 export type ProcInfo = SharedProcInfo;
 export type MatchOptions = Partial<Pick<SharedMatchOptions, "matchCommand">> & Omit<SharedMatchOptions, "matchCommand">;
 export type ReapDeps = Omit<SharedReapDeps, "match"> & { match?: MatchOptions };
@@ -46,7 +46,7 @@ export function matchOrphan(proc: ProcInfo, project: string, opts: MatchOptions 
   return matchOrphanShared(proc, project, { ...opts, matchCommand: opts.matchCommand ?? matchesRc });
 }
 
-/** 同じ project の remote-control の孤児を止める（SIGTERM → graceMs → SIGKILL）。本体は agent-runtime。 */
+/** 同じ project の remote-control の孤児を止める（SIGTERM → graceMs → SIGKILL）。本体は agent-bridge の runtime。 */
 export function reapOrphans(project: string, deps: ReapDeps = {}): Promise<number> {
   return reapOrphansShared(project, { ...deps, match: { ...deps.match, matchCommand: deps.match?.matchCommand ?? matchesRc } });
 }

@@ -442,7 +442,7 @@ npm run build:bin -- --target=bun-darwin-arm64 --outfile dist-bin/bantou-center-
 - `--outfile`: 既定は `dist-bin/bantou-center`。`dist-bin` は git 管理外。
 - 実行: `./dist-bin/bantou-center --transport http --port 7910 --config <path>`。
 - バイナリ内では package.json を読めないため、MCP の server version は `0.0.0` になる。
-- JAI の SDK（非公開）は依存に無い。repo root の `node scripts/jai-sdk.mjs` で置いた host で build すると、SDK の ts が binary に入り、addon が binary の隣に出る。置いていない host では JAI の入らない binary になる（JAI だけが理由つきで選べない。`docs/ops/release.md` の 1.4 節）。
+- JAI の SDK（非公開）は依存に無い。repo root の `node packages/agent-bridge/scripts/jai/sdk.mjs` で置いた host で build すると、SDK の ts が binary に入り、addon が binary の隣に出る。置いていない host では JAI の入らない binary になる（JAI だけが理由つきで選べない。`docs/ops/release.md` の 1.4 節）。
 
 ## e2e
 

@@ -2,7 +2,8 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, copyFileSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { jaiBuildArtifact, jaiBuildDefine, stageJaiAddon } from "../../center/scripts/stage-jai-addon.js";
+import { jaiBuild } from "../../agent-bridge/scripts/jai/index.ts";
+import { jaiBuildHost } from "../../center/scripts/jai-host.ts";
 
 // Compiles `packages/center` into a single binary, staging it as a Tauri sidecar.
 // Tauri requires the `-<target-triple>` suffix (see tauri.conf.json `bundle.externalBin`),
@@ -79,7 +80,7 @@ function main() {
   }
 
   // null when this host has no JAI SDK (the app is built without JAI; release.sh sets BANTOU_REQUIRE_JAI_SDK=1 to fail here instead).
-  const addon = jaiBuildArtifact(bunTarget);
+  const jai = jaiBuild(jaiBuildHost, bunTarget);
   const protocolDir = join(packagesDir, "protocol");
   console.log("Building packages/protocol...");
   execFileSync("npm", ["run", "build"], { cwd: protocolDir, stdio: "inherit" });
@@ -100,7 +101,7 @@ function main() {
       "--target",
       bunTarget,
       "--env=BANTOU_PAIR_*",
-      ...jaiBuildDefine(addon),
+      ...jai.define,
       "--outfile",
       dest,
     ],
@@ -109,7 +110,7 @@ function main() {
   chmodSync(dest, 0o755);
 
   console.log(`Sidecar staged: ${dest}`);
-  stageJaiAddon(join(binariesDir, "jai-sdk"), addon, { target: bunTarget, mark: true });
+  jai.stage(join(binariesDir, "jai-sdk"), { mark: true });
 
   buildLegacyWrapperStub(triple, binariesDir);
 }

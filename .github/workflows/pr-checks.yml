@@ -73,7 +73,7 @@ jobs:
       - name: build
         run: bash .github/ci/check.sh server build
 
-  # 共通契約: protocol の型・定義の hash・互換の test。agent-runtime と agent-plugins（#3・#4）は、在れば足して流す
+  # 共通契約: protocol の型・定義の hash・互換の test。agent の契約の package（packages/agent-bridge）の typecheck と test も流す。無ければ失敗
   contracts:
     name: contracts
     runs-on: ubuntu-24.04
