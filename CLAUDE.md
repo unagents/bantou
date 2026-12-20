@@ -5,6 +5,7 @@
 - `packages/desktop/`: Tauri 2 + Nuxt 4。`src/`（Nuxt。`pages/index.vue`・`AppHeader`・`src/tauri/` など desktop 固有の部分）と `src-tauri/`（Rust）。画面の共有部品は `packages/ui` から取り込む（`nuxt.config.ts` の `extends: ["../ui"]`）。
 - `packages/ui/`: bantou-ui（private）。desktop（将来は web も）が共有する Nuxt 4 layer。`components/` `composables/` `types/` `assets/` `api/`。Tauri の package に依存しない。
 - `packages/server/`: TypeScript。npm package として npx で起動。desktop からの remote session 起動と remote cap の起動を担う。雛形のみ。
+- `packages/agent-bridge/`: `@agent-hand/bantou-agent-bridge`（private ESM。center・server が共有する agent の runtime と built-in の plugin を 1 つに集めた物）。公開面は exports の `./runtime`（契約・registry・events・process・testing）と `./plugins`（catalogs）の 2 つの根だけ。`src/runtime`・`src/plugins`・`test/{runtime,plugins}`・`scripts/jai/`（JAI の取得・catalog・staging・build の入口）。center・server・ui を import しない。設計は `docs/design/agent-plugins.md`。
 - `packages/protocol/`: desktop・server 共通のメッセージ仕様と TS 型。雛形のみ。
 - `docs/`: 共通資料。`concept.md`（概念、設計判断の前提） / `protocol.md` / `handoff.md`。
 - `packages/memory/`: 外部記憶（Nuxt 4 + MCP server、PostgreSQL + pgvector）。設計は `docs/design/external-memory.md` / `memory-design.md`。

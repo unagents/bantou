@@ -2,7 +2,7 @@
 
 ## 最新の再開入口（2026-12-20：JAI は jai-tui の SDK を module として読む。`jai-host` は使わない。以下の全節より優先）
 
-- **SDK の取り方は替わった（この節の GitHub Packages・`bunfig.toml`・bun の cache・`jai-sdk-cache.sh` の記述より優先）。** SDK は公開の依存に無く、`scripts/jai-sdk.lock.json` に固定した版（0.1.19）を `scripts/jai-sdk.mjs` が認証つきの Release から置く。今の手順は `docs/ops/release.md` の 1.4・1.5 節。
+- **SDK の取り方は替わった（この節の GitHub Packages・`bunfig.toml`・bun の cache・`jai-sdk-cache.sh` の記述より優先）。** SDK は公開の依存に無く、`packages/agent-bridge/scripts/jai/sdk.lock.json` に固定した版（0.1.19）を `packages/agent-bridge/scripts/jai/sdk.mjs` が認証つきの Release から置く。今の手順は `docs/ops/release.md` の 1.4・1.5 節。
 
 - **release をする session（mac200）へ: する事は 3 つ。質問はしない。**
   1. `docs/ops/release.md` の 1.5 節の block（`# release: jai-sdk-update`）を 1 回流す。mac200 の `koube` では `jai-sdk: registry を読めない（今の版のまま release する）` が出る。これは正常で、そのまま次へ進む。ほかの結果の手は 1.5 節に在る。
