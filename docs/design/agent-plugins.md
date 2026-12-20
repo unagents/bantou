@@ -77,8 +77,11 @@ RunErrorCode = auth_missing | permission_denied | unsupported_platform | executa
 ## 守る事（runtime の包み `guardHandle` が守る。plugin に任せない）
 
 - 終端は 1 run に必ず 1 回。終端の後の event と 2 回目の終端は捨てる。plugin が終端を出さずに stream を終えた・例外を投げた時は `error`（`crashed`）の終端を作る。signal の abort・`close` は `cancelled`。abort と close が同時でも 1 回。
-- 順序は plugin が出した順のまま。読む側が遅くても欠けない（queue は溢れない）。`events` は 1 回だけ回せる。
-- `close` は何度でも・並行して呼んでよい（plugin の close は 1 回）。
+- 順序は plugin が出した順のまま。読む側が遅くても欠けない。読まれない event は捨てず、溜まりが `MAX_BUFFERED_EVENTS`（1,000 件）を越えたら plugin からの取り出しを止め、読まれたら再開する。終端・close・abort は止まっている間も効く。`events` は 1 回だけ回せる。`next()` の並行呼びは全部、順に返る。
+- events を途中でやめる（break / return）と run を閉じる（終端 = cancelled、`reason` つき）。plugin の close も呼ぶ。
+- `close` は何度でも・並行して呼んでよい（plugin の close は 1 回）。plugin の close が `closeGraceMs`（request の値。既定 `DEFAULT_CLOSE_GRACE_MS` = 5,000ms）を越えても返らなければ、待たずに返す（終端は先に出ている）。plugin の iterator の `return()` も呼ぶ（返りを待たない）。timer は残さない。
+- plugin の create / probe / start / send / interrupt / setModel の例外は `plugin_error` の `AgentRuntimeError` に包む（元は `cause`）。未知の `mode` は `invalid_request`、未知の `outcome` は error の終端にする。
+- manifest は検証時に own property だけから複製して freeze する。registry と guard はその複製だけを使う（plugin 側を後で書き換えても効かない）。`createRegistry([null])` などは `invalid_manifest`。
 - start の前に manifest の capabilities で検める（`unsupported_mode` / `invalid_request`）。modelValue は検めない。
 
 ## deps（host が注入。plugin は fs・child_process・console を直に使わない）
@@ -88,7 +91,7 @@ RunErrorCode = auth_missing | permission_denied | unsupported_platform | executa
 ## registry と error
 
 `createRegistry(plugins)` は固定の一覧だけ。外部の code の動的 load は無い。`AgentRuntimeError.code`:
-`unknown_agent` / `duplicate_agent` / `schema_version_mismatch` / `invalid_manifest` / `invalid_request` / `unsupported_mode` / `unsupported_operation` / `run_closed`。
+`unknown_agent` / `duplicate_agent` / `schema_version_mismatch` / `invalid_manifest` / `invalid_request` / `unsupported_mode` / `unsupported_operation` / `run_closed` / `plugin_error`。
 
 ## 後の Issue が守る事
 
@@ -102,5 +105,11 @@ RunErrorCode = auth_missing | permission_denied | unsupported_platform | executa
 - 固定の catalog: `agent-plugins/src/{claude,codex}/models.json`（`<id>/catalog.ts` が `validateCatalog` を通して export）。Claude = sonnet/opus/haiku（推奨 sonnet）、Codex = gpt-5.4。JSON は `import … with { type: "json" }` で読む（Node 22・bun・tsc は確認済み）。
 - JAI: 値は非公開の SDK から作る。`scripts/build-jai-models.ts <sdk dir>` が `model-catalog.json` を検証して `src/jai/models.json`（.gitignore 済み）を作る。SDK・file が無ければ何も作らず成功。壊れていれば失敗。JAI は静的 import しない（file が無い build を通す為）。`jaiCatalogFrom(raw)` が raw=無し → null。結び付けは #7。
 - 選択: `resolveSelection(manifest|{id,catalog}, pluginId, modelId)` → value。`ModelSelectionError.code` = `unknown_model` / `wrong_plugin` / `catalog_unavailable` / `model_required`。value を id として受けない。`resolveNewSelection` は `{kind:"legacy"}` も実行時に断る。入口は `./catalog`（browser-safe）。
-- 古い記録: `LegacyModel = {kind:"legacy", value}`（読取専用）。`classifyStoredModel(catalog, stored)` → `selected(id,value)` / `legacy(value)` / `unresolved`。legacy は新しい定義・編集で選べない（`resolveSelection` は id しか受けず、型は string）。
+- 古い記録: `LegacyModel = {kind:"legacy", value}`（読取専用）。`classifyStoredModel(catalog, stored)` は **value とだけ**照合（記録の文字列は実行時に渡した値）→ `selected(id,value)` / `legacy(value)` / `unresolved`。新しい記録の id は `resolveStoredId(catalog, id)`（無くなった id は `unknown_model`、別のモデルに替えない）。catalog の id・value は `MODEL_PATTERN`・200 字、label は 100 字・制御文字なし・前後の空白なし、value の重複も不可。legacy は新しい定義・編集で選べない（`resolveSelection` は id しか受けず、型は string）。
 - Codex の追加: `./model-list`。`extendCatalogFromModelList(fixed, call, opts)`。`hidden` を除き、壊れた行・重複は logger.warn で捨てる。固定と id/value が同じ物は固定優先、追加分は id 昇順で後ろ。失敗・時間切れ・-32601・同じ cursor・頁数の上限（既定 20）では固定だけを `extraError` 付きで返す。実際の接続は #6。
+
+## 境界・browser の test
+
+- `test/boundary.test.ts`: TypeScript の構文木で import / export from / `import()` / `require` / `import.meta.resolve` の指定子を全部取り、workspace の package.json から集めた名前（と `bantou`・`bantou-center-app`・`bantou-web`）、agent-runtime・agent-plugins の外へ出る相対・絶対 path、文字列でない動的 import を落とす。package.json の依存も見る。
+- browser の入口（`./manifest`・`./events`）から import を辿り、全 file に node の module（`fs` など `node:` 無しも）と `process` が無い事を見る。
+- `test/guard-contract.test.ts`: 終端・send・close・順序・溜まりの上限・並行 next・error の形を、悪い plugin のダミー（`misbehavingPlugin`）で守る。

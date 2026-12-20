@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, existsSync, rmSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdtempSync, writeFileSync, readdirSync, existsSync, rmSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { resolveSelection } from "@agent-hand/bantou-agent-runtime/catalog";
@@ -35,11 +34,12 @@ describe("jai", () => {
   it("synthetic catalog", () => assert.equal(jaiCatalogFrom(SYNTH)?.models[0].id, "synthetic-fixture-a"));
   it("broken catalog throws", () => assert.throws(() => jaiCatalogFrom({ ...SYNTH, recommendedModelId: "nope" }), { code: "invalid_manifest" }));
   it("build script: skipped / built / broken", () => {
-    const d = mkdtempSync(join(tmpdir(), "jai-synth-"));
+    const d = mkdtempSync(join(import.meta.dirname, ".tmp-jai-"));
     try {
       const out = join(d, "models.json");
       assert.equal(buildJaiModels(undefined, out), "skipped");
       assert.equal(buildJaiModels(join(d, "none"), out), "skipped");
+      assert.throws(() => buildJaiModels(d, out), /model-catalog\.json is missing/); // dir exists, file missing -> failure
       writeFileSync(join(d, "model-catalog.json"), JSON.stringify(SYNTH));
       assert.equal(buildJaiModels(d, out), "built");
       assert.deepEqual(JSON.parse(readFileSync(out, "utf8")), SYNTH);
@@ -47,6 +47,26 @@ describe("jai", () => {
       assert.throws(() => buildJaiModels(d, out), { code: "invalid_manifest" });
       assert.equal(buildJaiModels(undefined, out), "skipped");
       assert.ok(!existsSync(out));
+    } finally { rmSync(d, { recursive: true, force: true }); }
+  });
+  it("a failure removes a previously built models.json; no temp file is left", () => {
+    const d = mkdtempSync(join(import.meta.dirname, ".tmp-jai-"));
+    try {
+      const out = join(d, "models.json");
+      writeFileSync(join(d, "model-catalog.json"), JSON.stringify(SYNTH));
+      assert.equal(buildJaiModels(d, out), "built");
+      assert.ok(existsSync(out));
+      for (const broken of ["{not json", JSON.stringify({ ...SYNTH, models: [{ ...SYNTH.models[0], label: "A\nB" }] })]) {
+        writeFileSync(join(d, "model-catalog.json"), broken);
+        assert.throws(() => buildJaiModels(d, out));
+        assert.ok(!existsSync(out));
+      }
+      writeFileSync(join(d, "model-catalog.json"), JSON.stringify(SYNTH));
+      assert.equal(buildJaiModels(d, out), "built");
+      rmSync(join(d, "model-catalog.json"));
+      assert.throws(() => buildJaiModels(d, out));
+      assert.ok(!existsSync(out));
+      assert.deepEqual(readdirSync(d), []);
     } finally { rmSync(d, { recursive: true, force: true }); }
   });
   it("generated file is gitignored", () => {
