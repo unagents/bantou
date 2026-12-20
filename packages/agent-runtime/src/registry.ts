@@ -1,5 +1,5 @@
 import type { AgentDeps, AgentInstance, AgentPlugin } from "./contract.ts";
-import { AgentRuntimeError } from "./errors.ts";
+import { AgentRuntimeError, wrapPluginError } from "./errors.ts";
 import { guardInstance } from "./guard.ts";
 import { validateManifest, type AgentManifest } from "./manifest.ts";
 
@@ -13,11 +13,16 @@ export type AgentRegistry = {
 
 /** 固定の一覧から registry を作る。外部の code の動的 load は無い。 */
 export function createRegistry(plugins: readonly AgentPlugin[]): AgentRegistry {
+  // 検証した複製（freeze 済み）だけを持つ。plugin 側の manifest を後から書き換えても効かない。
   const map = new Map<string, AgentPlugin>();
   for (const p of plugins) {
-    const manifest = validateManifest(p.manifest);
+    if (typeof p !== "object" || p === null) throw new AgentRuntimeError("invalid_manifest", "plugin must be an object");
+    const rawManifest: unknown = Object.hasOwn(p, "manifest") ? p.manifest : undefined;
+    const create: unknown = p.create;
+    const manifest = validateManifest(rawManifest);
+    if (typeof create !== "function") throw new AgentRuntimeError("invalid_manifest", "plugin.create must be a function", manifest.id);
     if (map.has(manifest.id)) throw new AgentRuntimeError("duplicate_agent", `duplicate agent id: ${manifest.id}`, manifest.id);
-    map.set(manifest.id, p);
+    map.set(manifest.id, { manifest, create: (deps) => (create as AgentPlugin["create"]).call(p, deps) });
   }
   const get = (id: string) => {
     const p = map.get(id);
@@ -30,10 +35,13 @@ export function createRegistry(plugins: readonly AgentPlugin[]): AgentRegistry {
     manifest: (id) => get(id).manifest,
     create(id, deps) {
       const p = get(id);
-      // worker で来た許可の問いは host に届けず deny（自動許可しない）。
+      // host に届けるのは interactive の問いだけ。worker・未知・無指定は host に届けず deny（自動許可しない）。
       const approval: AgentDeps["approval"] = async (req) =>
-        req.mode === "worker" ? { decision: "deny", reason: "worker run: permission requests are denied" } : deps.approval(req);
-      return guardInstance(p.manifest, p.create({ ...deps, approval }));
+        req.mode === "interactive" ? deps.approval(req) : { decision: "deny", reason: "only interactive permission requests reach the host" };
+      let inst: AgentInstance;
+      try { inst = p.create({ ...deps, approval }); } catch (e) { throw wrapPluginError(e, "create", id); }
+      if (typeof inst !== "object" || inst === null || typeof inst.start !== "function" || typeof inst.probe !== "function") throw new AgentRuntimeError("plugin_error", "create returned an invalid instance", id);
+      return guardInstance(p.manifest, inst, undefined, deps.logger);
     },
   };
 }
