@@ -185,7 +185,9 @@ export function guardHandle(inner: AgentHandle, signal: AbortSignal, opts: Guard
         if (r.done) break;
         const ev = r.value;
         if (ev.kind === "run_end") { finish(normalizeEnd(ev, opts, startedAt)); return; }
-        if (sending > 0 && !(ev.kind === "ask_resolved" && ev.decision === "cancelled")) { held.push(ev); continue; }
+        // 溜めた物が残っている間は、送信中でなくても必ず後ろに積む（追い越さない）。取り消しも同じ。
+        // 送信中で溜めが空の時だけ、問いの取り消しは止めずに通す（追い越す相手が無い）。
+        if (held.length > 0 || (sending > 0 && !(ev.kind === "ask_resolved" && ev.decision === "cancelled"))) { held.push(ev); continue; }
         queue.push(ev);
         drain();
       }
@@ -228,7 +230,8 @@ export function guardHandle(inner: AgentHandle, signal: AbortSignal, opts: Guard
         return normalizeReceipt(r, opts.agentId);
       } finally {
         sending--;
-        // 返事を受けた側が続きを処理してから held を流す（返事の後に event が来る）
+        // 流す時機: 返事を受けた側は microtask だけで続き（user_message 等）を出し終えるので、次の macrotask で流せば
+        // 時間に頼らず「受け手の継続の後」になる。溜めが残る間は新しい event も後ろに積むので順は崩れない。
         setTimeout(flushHeld, 0);
       }
     },

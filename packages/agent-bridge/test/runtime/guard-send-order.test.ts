@@ -53,3 +53,34 @@ describe("guard: events caused by send come after the receipt", () => {
     await g.close();
   });
 });
+
+describe("guard: held events are never overtaken", () => {
+  it("keeps order for events arriving after the receipt but before the flush (10k, no starvation)", async () => {
+    const { h, push, release } = fake();
+    const g = guardHandle(h, new AbortController().signal, { maxBuffered: 100000 });
+    const seen: string[] = [];
+    void (async () => { for await (const e of g.events) if (e.kind === "notice") seen.push(e.code); })();
+    const p = g.send({ text: "a" }); // pushes "early" while pending
+    await new Promise((r) => setTimeout(r, 5));
+    release(); await p;
+    for (let i = 0; i < 10000; i++) push({ kind: "notice", level: "info", code: `n${i}`, text: "x" }); // right after the receipt
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(seen.length, 10001);
+    assert.equal(seen[0], "early");
+    for (let i = 0; i < 10000; i++) assert.equal(seen[i + 1], `n${i}`);
+    await g.close();
+  });
+  it("a cancel of an ask queues behind held events; terminal flushes them first", async () => {
+    const { h, push, release } = fake();
+    const g = guardHandle(h, new AbortController().signal);
+    const seen: string[] = [];
+    const done = (async () => { for await (const e of g.events) seen.push(e.kind === "notice" ? e.code : e.kind); })();
+    const p = g.send({ text: "a" });
+    await new Promise((r) => setTimeout(r, 5));
+    release(); await p;
+    push({ kind: "ask_resolved", askId: "q", decision: "cancelled" } as RuntimeEvent);
+    push({ kind: "run_end", result: { outcome: "ok" } } as RuntimeEvent);
+    await done;
+    assert.deepEqual(seen, ["early", "ask_resolved", "run_end"]);
+  });
+});
