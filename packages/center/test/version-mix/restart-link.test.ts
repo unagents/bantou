@@ -71,8 +71,9 @@ async function scene(downMs: number, label: string): Promise<Record<string, unkn
     r.outboxLog = servers.map((s) => s.log().split("\n").filter((l) => /送信箱|cap へ返信|繋ぎ直|送り直/.test(l)).map((l) => l.slice(0, 200)).slice(-20));
     r.fakeCli = readFileSync(fakeLog, "utf8").split("\n").filter(Boolean).map((l) => l.split(" ")[1]);
     save(label, r);
-    for (const s of sis) assert.equal(s.got.length, 1, `${s.name} が受けた数は 1（届かない・2 重でない）: ${JSON.stringify(s.got)}`);
     assert.equal(decoyHits.length, 0, `付け替え先（おとり）へ接続しない: ${JSON.stringify(decoyHits.slice(0, 5))}`);
+    for (const s of sis) assert.ok(s.got.length > 0 && (s.got[0]!.t - Tup) / 1000 <= 20, `${s.name} は Server が戻ってから 20 秒以内に受ける: ${JSON.stringify(s.got.map((g) => (g.t - Tup) / 1000))}`);
+    for (const s of sis) assert.equal(s.got.length, 1, `${s.name} が受けた数は 1（届かない・2 重でない）: ${JSON.stringify(s.got)}`);
     return r;
   } catch (e) { r.error = String(e); save(`${label}（失敗）`, r); throw e; }
   finally {
