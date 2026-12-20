@@ -208,6 +208,8 @@ export interface ServerMaxParallelEntry {
   version: string | null;
   /** 未対応・未取得は null。 */
   maxParallel: MaxParallelState | null;
+  /** 今使える agent の id（server-info の plugins から。一覧が無い・旧い server は null）。 */
+  agents: string[] | null;
 }
 
 /** listMaxParallel の答え。brokerError = broker に一覧を聞けなかった時の訳（この時どの行も connected は判断できず false）。聞けた時は null。 */
@@ -629,7 +631,7 @@ export function createServerLink(opts: {
           // つながっている server には毎回聞き直す（控えは古いかもしれない）。答えが無ければ控え
           const info = connected ? await infoOf(n, timeoutMs, true) : infos.get(n);
           const mp = info?.maxParallel ?? null;
-          return { name: n, connected, supported: mp !== null, version: info?.version ?? null, maxParallel: mp };
+          return { name: n, connected, supported: mp !== null, version: info?.version ?? null, maxParallel: mp, agents: availableAgentIds(info) };
         }),
       );
       return { brokerError, servers };

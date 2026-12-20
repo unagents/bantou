@@ -57,3 +57,9 @@ test("行数・servers の数の上限。越えたら truncated と omitted", ()
   assert.equal(r.omitted, 5);
   assert.equal(r.servers.length, TASK_STATUS_MAX_SERVERS);
 });
+
+test("servers: 使える agent の id を足す（旧い server・一覧なしは付かず、今までの行のまま）", () => {
+  const views = [view({ session: "pm1", server: "srv-a" }), view({ session: "pm1", server: "srv-b" })];
+  const r = buildTaskStatus(views, "pm1", NOW, undefined, () => "2.5.0", (s) => (s === "srv-a" ? ["claude", "codex"] : null));
+  assert.deepEqual(r.servers, ["srv-a | server 2.5.0 | 使える agent: claude, codex", "srv-b | server 2.5.0"]);
+});

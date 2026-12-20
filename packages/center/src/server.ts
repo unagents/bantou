@@ -42,7 +42,7 @@ export function createCenterServer(deps: {
 }
 
 /** session 向け窓口（/mcp/session）の MCP server。owner = 認証済みの呼び出し元 session 名。 */
-export function createSessionMcpServer(deps: { remotes: RemoteManager; link?: Pick<ServerLink, "serverVersionOf">; owner: string; resession?: Resessioner; approvals?: Approvals; messenger?: SessionMessenger; wording?: AgentWording; /** 役割 sub（一時チャット）。owner = main の session 名 */ sub?: SubDeps }): McpServer {
+export function createSessionMcpServer(deps: { remotes: RemoteManager; link?: Pick<ServerLink, "serverVersionOf" | "serverInfoOf">; owner: string; resession?: Resessioner; approvals?: Approvals; messenger?: SessionMessenger; wording?: AgentWording; /** 役割 sub（一時チャット）。owner = main の session 名 */ sub?: SubDeps }): McpServer {
   const server = new McpServer({ name: "bantou-center-session", version: packageVersion() });
   registerSessionTools(server, { ...(deps.messenger ? { messenger: deps.messenger } : {}), remotes: deps.remotes, owner: deps.owner, ...(deps.link ? { link: deps.link } : {}), ...(deps.resession ? { resession: deps.resession } : {}), ...(deps.approvals ? { approvals: deps.approvals } : {}), ...(deps.wording ? { wording: deps.wording } : {}), ...(deps.sub ? { sub: deps.sub } : {}) });
   return server;

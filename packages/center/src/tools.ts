@@ -5,7 +5,7 @@ import type { RemoteControlSupervisor } from "./remote-control.js";
 import { assertCenterOnly, centerSettingsPatchSchema, projectSettingsPatchSchema, withoutLauncherKeys } from "./project-settings.js";
 import { LOGIN_CODE, type LoginFlow } from "./login.js";
 import { sessionCreateSchema, sessionUpdateSchema, SESSION_NAME, type SessionManager } from "./sessions.js";
-import type { ServerLink } from "./server-link.js";
+import { availableAgentIds, type ServerLink } from "./server-link.js";
 import type { Logger } from "./log.js";
 import { DEFAULT_WORDING, type AgentWording } from "./agents/wording.js";
 import type { Resessioner } from "./resession.js";
@@ -357,7 +357,7 @@ export function registerTools(
  * session 向けの窓口（/mcp/session）の tool。owner は呼び出し元 session（認証済みの header X-Bantou-Session）で、
  * 引数では受けない（自己申告させない）。
  */
-export function registerSessionTools(server: McpServer, deps: { remotes: RemoteManager; owner: string; link?: Pick<ServerLink, "serverVersionOf">; resession?: Pick<Resessioner, "request">; approvals?: Approvals; messenger?: SessionMessenger; /** この session のエージェントの語（省略 = claude）。 */ wording?: AgentWording;
+export function registerSessionTools(server: McpServer, deps: { remotes: RemoteManager; owner: string; link?: Pick<ServerLink, "serverVersionOf" | "serverInfoOf">; resession?: Pick<Resessioner, "request">; approvals?: Approvals; messenger?: SessionMessenger; /** この session のエージェントの語（省略 = claude）。 */ wording?: AgentWording;
   /** 役割 sub（一時チャット）の窓口にする。owner は main の session 名（remote_list・task_status は main の物を見せる）。許可リストの道具だけを出す。 */
   sub?: SubDeps }): void {
   const { remotes, owner, link, resession, approvals, messenger } = deps;
@@ -457,7 +457,7 @@ export function registerSessionTools(server: McpServer, deps: { remotes: RemoteM
         "この session の cap ごとに 1 行の状態確認（本文は入らない）。返り値 { at, caps: [{ remote_id, server, line }], servers（この session の cap のある server ごとの版。server-info の答えを控えた物。未取得は不明）, truncated, omitted }。line は `<remote_id> | <実行中 / 止まっている> [| 最後の書き込み <分> 分前]`（状態は ws の接続から。切れて 15 秒で止まっている。旧い server は最後の書き込みから 60 秒）。1 回 40 行まで。他の session の cap は見えない。remote_id で 1 つの cap に絞れる",
       inputSchema: { remote_id: z.string().min(1).optional() },
     },
-    ({ remote_id }) => guard(() => json(buildTaskStatus(remotes.list({ owner, includeOutOfScope: true }), owner, Date.now(), remote_id ? { remote_id } : undefined, link ? (s) => link.serverVersionOf(s) : undefined))),
+    ({ remote_id }) => guard(() => json(buildTaskStatus(remotes.list({ owner, includeOutOfScope: true }), owner, Date.now(), remote_id ? { remote_id } : undefined, link ? (s) => link.serverVersionOf(s) : undefined, link ? (s) => availableAgentIds(link.serverInfoOf?.(s)) : undefined))),
   );
   server.registerTool(
     "remote_wait",
