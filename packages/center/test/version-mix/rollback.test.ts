@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { FAKE_CLAUDE, loadCenter, mkRig, NEW_ROOT, sleep, startNewServer, startNpmServer, until, type Rig, type Srv } from "./rig";
+import { countReplies, FAKE_CLAUDE, loadCenter, mkRig, NEW_ROOT, sleep, startNewServer, startNpmServer, until, type Rig, type Srv } from "./rig";
 
 const sha = (p: string): string => (existsSync(p) ? createHash("sha256").update(readFileSync(p)).digest("hex") : "(無い)");
 const save = (scene: string, v: unknown): void => console.log(`RECORD ${scene}: ${JSON.stringify(v)}`);
@@ -23,7 +23,7 @@ async function mk() {
   const all: Srv[] = []; let cur = { name: "" }; const sel = new Map<string, string>(); let models: Record<string, string> = {};
   let c: any;
   const mkC = async (): Promise<void> => { c = await loadCenter(NEW_ROOT, rig.brokerUrl, { selection: (o) => (sel.has(o) ? { server: cur.name, pluginId: sel.get(o)!, modelId: models[sel.get(o)!] ?? "m1" } : undefined) }); };
-  const placed = (o: string): number => all.reduce((n, s) => n + (s.log().match(new RegExp(`cap (?:への返信を送信箱に置いた|へ返信): to=${o}-cap`, "g")) ?? []).length, 0);
+  const placed = (o: string, status?: string): number => countReplies(rig.ws, all.map((s) => s.log()), o, status);
   const up = async (kind: "new" | "npm"): Promise<Srv> => { const s = await (kind === "new" ? startNewServer : startNpmServer)(rig, { FAKE_LOG: fakeLog, FAKE_GATE: gate }); all.push(s); cur = s; if (!c) await mkC(); return s; };
   const logs = (): string => all.map((s) => s.log()).join("\n=====\n");
   const send = (owner: string, selection?: string): Promise<unknown> => { if (selection) sel.set(owner, selection); return c.manager.send({ owner, server: cur.name, prompt: owner }); };
@@ -109,14 +109,24 @@ test("途中が codex を選んだ作業の時に新しい Server を止め、0.
     await sleep(6000);
     r.cliOld = logLines(t.fakeLog).slice(mark); r.cliCountOld = cliCounts(t.fakeLog);
     assert.equal((await t.c.link.freshServerInfo(old.name, 8000)).info?.version, "0.13.0", "戻した process は 0.13.0");
-    assert.equal(t.placed("pmX"), 0, "0.13.0 は codex の作業を動かさない（結果 0 件）");
-    r.repliesOld = { pmX: t.placed("pmX") }; r.oldLogTail = old.log().slice(-1500); r.stateOld = wsFiles(t.rig);
+    // 約束（D104）: 0.13.0 に戻すと、途中の codex の作業は 失敗が 1 回・成功 0 回・claude の起動 0 回・codex の起動し直し 0 回。0.13.0 は起きた時に残っていた worker を止めて report status=failed を 1 回返す（製品の動き）
+    const codexBefore = (cliCounts(t.fakeLog).codex ?? 0);
+    await until(() => t.placed("pmX", "failed") >= 1, 30_000, "0.13.0 が返す failed の返信", t.logs);
+    await sleep(2000); // 2 回目が来ないかを少し見る（結果が出た後の確かめ）
+    r.repliesOld = { pmX_failed: t.placed("pmX", "failed"), pmX_success: t.placed("pmX", "success"), pmX_all: t.placed("pmX") };
+    assert.equal(t.placed("pmX", "failed"), 1, "0.13.0 に戻すと、途中の codex の作業は失敗が 1 回返る");
+    assert.equal(t.placed("pmX", "success"), 0, "成功は 0 回");
+    assert.equal(t.placed("pmX"), 1, "返信はこの 1 回だけ（failed 以外が無い）");
+    assert.equal(cliCounts(t.fakeLog).claude ?? 0, 0, "claude の起動は 0 回");
+    assert.equal(cliCounts(t.fakeLog).codex ?? 0, codexBefore, "codex の起動し直しは 0 回"); r.oldLogTail = old.log().slice(-1500); r.stateOld = wsFiles(t.rig);
     writeFileSync(t.gate, ""); await sleep(3000);
-    r.cliOldAfterGate = cliCounts(t.fakeLog); r.repliesOldAfterGate = t.placed("pmX");
+    r.cliOldAfterGate = cliCounts(t.fakeLog); r.repliesOldAfterGate = { failed: t.placed("pmX", "failed"), success: t.placed("pmX", "success") };
+    assert.equal(t.placed("pmX", "failed"), 1, "門を開けた後も failed は 1 回のまま");
+    assert.equal(t.placed("pmX", "success"), 0, "門を開けた後も成功は 0 回");
     const mark2 = logLines(t.fakeLog).length;
     await old.stop();
     const nu2 = await t.up("new"); await sleep(6000);
-    r.cliNewAgain = logLines(t.fakeLog).slice(mark2); r.repliesNewAgain = t.placed("pmX"); r.newLogTail = nu2.log().slice(-1500); r.stateNew = wsFiles(t.rig);
+    r.cliNewAgain = logLines(t.fakeLog).slice(mark2); r.repliesNewAgain = { failed: t.placed("pmX", "failed"), success: t.placed("pmX", "success") }; r.newLogTail = nu2.log().slice(-1500); r.stateNew = wsFiles(t.rig);
     save("途中が codex の作業で 0.13.0 へ戻す", r);
     assert.equal(cliCounts(t.fakeLog).claude ?? 0, 0, "codex を選んだ作業が Claude で起こし直されない");
   } catch (e) { r.error = String(e); save("途中の記録（失敗）", r); throw e; } finally { await t.finish(); }

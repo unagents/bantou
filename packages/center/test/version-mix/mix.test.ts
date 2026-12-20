@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { loadCenter, mkRig, need, NEW_ROOT, sleep, startNewServer, startNpmServer, until, type Rig, type Srv } from "./rig";
+import { countReplies, loadCenter, mkRig, need, NEW_ROOT, sleep, startNewServer, startNpmServer, until, type Rig, type Srv } from "./rig";
 
 const OLD = (): string => need("VMIX_OLD");
 const SID = "00000000-0000-4000-8000-000000000001";
@@ -83,7 +83,7 @@ test("4. 状態の file: 旧 Server の待ち・途中の作業 → 新しい Se
   const capA = await capOf(c, rig, "pmA");
   const all: Srv[] = [];
   const allLogs = (): string => all.map((s) => s.log()).join("\n=====\n");
-  const placed = (o: string): number => all.reduce((n, s) => n + (s.log().match(new RegExp(`cap への返信を送信箱に置いた: to=${o}-cap`, "g")) ?? []).length, 0);
+  const placed = (o: string, status?: string): number => countReplies(rig.ws, all.map((s) => s.log()), o, status);
   all.push(old);
   let cur: Srv = old;
   try {
@@ -165,7 +165,7 @@ test("6. 基準: 公開版 0.13.0 同士の起こし直し。途中の作業は 
   const a = await startNpmServer(rig);
   const c = await loadCenter(OLD(), rig.brokerUrl);
   const all: Srv[] = [a];
-  const n = (re: string): number => all.reduce((k, s) => k + (s.log().match(new RegExp(re, "g")) ?? []).length, 0);
+  const n = (owner: string, status?: string): number => countReplies(rig.ws, all.map((s) => s.log()), owner, status);
   let cur: Srv = a;
   try {
     await c.manager.send({ owner: "pmA", server: a.name, prompt: "A" });
@@ -176,11 +176,13 @@ test("6. 基準: 公開版 0.13.0 同士の起こし直し。途中の作業は 
     const b = await startNpmServer(rig); cur = b; all.push(b);
     await sleep(3000);
     await writeFile(gate, "");
-    await until(() => n("cap への返信を送信箱に置いた: to=pmB-cap") >= 1, 30_000, "B の結果", () => all.map((s) => s.log()).join("\n=====\n"));
+    await until(() => n("pmB") >= 1, 30_000, "B の結果", () => all.map((s) => s.log()).join("\n=====\n"));
     await sleep(2000);
-    const r = { A_failed: n("cap へ返信: to=pmA-cap .*status=failed"), A_置いた: n("送信箱に置いた: to=pmA-cap"), B_置いた: n("送信箱に置いた: to=pmB-cap"), claudeCalls: await rig.calls() };
+    const r = { A_failed: n("pmA", "failed"), A_全部: n("pmA"), A_success: n("pmA", "success"), B_置いた: n("pmB"), claudeCalls: await rig.calls() };
     rec("0.13.0 同士の起こし直し", r);
-    assert.equal(r.A_failed + r.A_置いた, 1, "途中の作業の結果（failed）は 1 回");
+    assert.equal(r.A_failed, 1, "途中の作業の結果（failed）は 1 回");
+    assert.equal(r.A_success, 0, "成功は 0 回");
+    assert.equal(r.A_全部, 1, "返信はこの 1 回だけ");
     assert.equal(r.B_置いた, 1, "待ちは 1 回だけ動く");
   } finally { await c.link.close?.(); await cur.stop().catch(() => {}); await rig.done(); }
 });
