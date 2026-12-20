@@ -208,3 +208,80 @@ pluginId/modelId を足す時に変わる file: protocol（envelope.ts・guards.
 
 ## 付記
 - 書けなかった所: ui/desktop/web の model 欄の個別 component の確認、MCP 変換の center／server 差の厳密な比較（推測と明記）、jai の launch/supervisor が実行子 command をどう組むかの細部。
+
+## 11. protocol の版と、新旧の混在（#9・#14）
+元 = origin/develop 3e58eeed。protocol は今 2.4.0（`packages/protocol/src/server.ts:7`）。
+
+### 11.1 過去の minor の上げで、旧い相手との接続をどう保ったか
+- 版の履歴（`git log -- packages/protocol/messenger/versions.json`）: 2.0.0 = f013456c（2026-11-23）、2.1.0 = 10f7fd7e・53d6adfa（12-02、launch の任意 `center`・`center-info`）、2.2.0 = b7e03803（12-02、schema の Authorization 必須を外す）、2.3.0 = 246522b7（12-02、任意 `workerArgs`）、2.4.0 = 2d5864ad・17f22375（12-10、`max-parallel` と server-info の任意 `maxParallel`）。どれも「足す」変更で、毎回 `versions.json` に hash を 1 行足している。
+- 守り方は版の判定ではなく**形（guard）の互換**。`isProtocolCompatible`（`src/server.ts:14`、minor が違えば false）は **test 以外から呼ばれていない**（`grep -rn isProtocolCompatible packages`: 定義と `test/` のみ）。`compat.test.mjs` も「minor が違うので false。判定を使う所は無い」と書く（:67・:120・:168・:172）。
+- `test/compat.test.mjs` と `test/fixtures/v2.0.0|v2.1.0|v2.2.0`（旧版の dist をそのまま置いた物。2.3.0 の fixture は無い）が守る物:
+  - 旧 server × 新 center: 新しい項目が付いた launch を旧 guard が launch と読み、項目は使わずに動く（2.0.0 × `center`、2.2.0 × `workerArgs`）。
+  - 新 server × 旧 center: 項目の無い launch を新 guard が読む。
+  - **例外（起きた事の記録）**: 2.1.0 × 2.2.0 は、Authorization の無い schema 入りの launch を旧 server が launch と見ず**捨てる**（:87）。つまり「任意項目の追加は無害」ではなく、既存項目の形を緩めると旧 server が黙って捨てる。
+- minor が違う時に実際に起きる事（code で確かめた所）:
+  - center の発見: `listPeers("all", { protocol: "bantou" })`（`center/src/server-link.ts:359,471,601`）。**名前だけで絞る。版では選別しない**。一覧（`listServers`）には peer の宣言した版を `protocol` として出すだけ（:606）。旧 1.x だけは `isLegacyPeer`（:281）で移行の橋（update_server）に回す。
+  - server の受信: `classifyMeta`（`server/server/utils/bantou/daemon.ts:42`）は `meta.protocol` が bantou かだけを見て、版は見ない。他 protocol なら無視（:120）。
+  - 版が効くのは broker 側（`@unagents/messenger-broker`）の登録: 同じ版で定義の hash が違うと `PROTOCOL_CONFLICT` で断り、その server が発見から消える（protocol/README.md の 2026-11-11 の事故）。broker の中で minor 差を弾くかは**この調べでは確かめていない**（node_modules が無く broker の code を読めず）。center の側に弾く code は無い。
+  - 結論: minor が違っても「受けない / 一覧に出ない」は起きない。起きるのは「旧 guard が知らない項目を黙って捨てる（launch は通る）」と、2.2.0 のように形が変わった時の「launch ごと捨てる」。warn も出ない。
+
+### 11.2 guard の実測（手元）
+`packages/protocol/src` を tsc で /tmp に build（2.4.0 の guard）し、2.2.0 の fixture guard と並べて `isLaunchMessage` を実行（`pluginId`/`modelId` は未実装の仮の名前）:
+
+| launch | 旧（2.2.0 fixture） | 今（2.4.0） |
+|---|---|---|
+| 項目なし（今の形） | 通す | 通す |
+| `pluginId:"codex"`, `modelId:"gpt-5.4"` 付き | **通す**（項目を無視） | **通す**（未知の項目は見ない） |
+| `pluginId` のみ | 通す | 通す |
+
+- `src/guards.ts:72-83` は項目ごとに型を見るだけで、未知の key を断らない。よって旧 server は新しい launch を**断らず、Claude として黙って動かす**。`model` も同じ launch に入るので、`modelId` の他に `model:"gpt-5.4"` を載せれば旧 server は `claude --model gpt-5.4` を起こし、失敗は server 側で遅れて出る。
+- 新 server が項目の無い launch を通す事は上の表のとおり（#9 の「旧送信は既存 Claude 経路」はそのまま成り立つ）。
+
+### 11.3 自己更新の順（実際に起こる組み合わせ）
+- server: `checkIntervalMs: 600_000`（10 分、`server/server/utils/bantou/config.ts:25`）ごとに `npx -y --package=<spec@latest> -- bantou --version` で npm の最新を見て（`update.ts`）、動いている worker が全部終わるのを待ってから supervisor が入れ替える。つまり npm に出せば**数十分以内に全 server が新版**になる。待ちが長引く・失敗（`update.json` の failed）・停止中の server は旧版が残る。
+- center: center-app の更新（button／cask。`docs/design/center-update-button.md`）で、利用者の操作か配布の時機に依る。
+- 組み合わせ: 新 server を npm に出した直後から、center が更新されるまで **「旧 Center + 新 Server」が長く続く**（中心の状態。#14 が要求する側）。「新 Center + 旧 Server」は、更新が遅れた・失敗した・worker が終わらない server が在る間だけ（通常は 10 分〜数時間、止まった host は無期限）。center を先に出す運用なら逆になる。どちらも起こり得るので両方を守る。
+
+### 11.4 選べる形
+| 案 | 中身 | 旧 Center + 新 Server | 新 Center + 旧 Server | README の決まり |
+|---|---|---|---|---|
+| (a) minor を上げ（2.5.0）、guard は両方読む | 任意項目 `pluginId`/`modelId` と server-info の任意の能力欄を足す。center は旧 server に新項目を送らない | 旧 center の launch は項目無し → 新 server が Claude 経路で動く（2.0→2.4 と同じ型） | Claude は従来どおり。Codex/JAI は能力欄が無いので**送る前に center が断る**（11.5） | 合う（版を上げ、hash・fixture v2.4.0・compat test を足す） |
+| (b) minor を上げ、center が版で互換を緩める | `isProtocolCompatible` を使って center が旧 server を弾く／緩める | 同上 | 版で弾くと旧 server を丸ごと使えなくなる（Claude も） | 合うが、今は判定を使う所が無く、緩める根拠も README に無い。**#14 の「止めない」に反する** |
+| (c) 定義の版を上げず別の道（`workerArgs` や schema の経由など）で渡す | 定義を変えない | 動くが旧 server は未知を無視 | **旧 server が Codex を Claude として黙って動かす**（11.2）。検出の手段も無い | **反する**（optional の追加でも版を上げる） |
+| (d) patch だけ上げる | — | — | — | 反する（形が変わる。patch は付け直し専用） |
+
+**おすすめ: (a)**。理由: (1) 過去 5 回の minor の上げと同じ型で、guard の互換（`compat.test` の型）で新旧とも守れる。(2) 旧 Center の launch は新項目が無い＝今の形のまま。Claude の経路は変わらない。(3) 旧 server が Codex/JAI を黙って Claude にする危険は、(a) でも**版ではなく能力の宣言で**防ぐ必要がある（11.5）。版を上げるのは README の決まりと、能力欄・fixture を載せる器の為。(b) は Claude まで巻き込み、(c) は決まりに反し黙って誤動作する。
+- 実装の注意: 新項目の無い launch（旧形）は Claude の場合は**従来の形のまま**送る（新項目を常に付けない）と、新 Center + 旧 Server の Claude が一番安全。2.2.0 の例のとおり、既存項目の形は変えない。
+
+### 11.5 旧 Server に Codex/JAI を頼む前に確実に断る為に見る物
+- 旧 server は新 launch を断らない（11.2）ので、**送り手の center が送る前に判断する**しかない。
+- 見る物（優先順）:
+  1. server-info の答えの新しい任意の能力欄（案: `plugins: [{id, models?}]` の様な、server が実行できる plugin の一覧）。`maxParallel` と同じ型（`protocol/src/envelope.ts:127`「Absent = 旧版」、center の `server-link.ts:142,489-492`「形が崩れれば未対応と同じ」）。**欄が無い・形が崩れている・目的の id が無い = 送らず center が拒否**（`setMaxParallel` が持つ「対応していない server には送らず投げる」と同じ型）。能力欄は新 server が「SDK が無く JAI は無効」（#14）の時に JAI を載せない事にも使える（版では表せない）。
+  2. 補助: `listPeers` の peer の宣言版（`protocols[bantou].version` ≥ 2.5.0）。ただし版が新しくても JAI の SDK が無い server は在るので、**版だけでは足りず**、能力欄が本命。
+- 控えが無ければ server-info を取り直してから判断する（`setMaxParallel` と同じ）。取れなければ Claude 以外は送らない（安全側）。
+
+## 12. Server の npm package と private workspace の取り込み（#9・#14）
+**確かめた範囲**: `packages/server/package.json`・`nuxt.config.ts`・`scripts/`・`bin/` を読んだ。この host には bun・node_modules が無く、`nuxt build`・`npm pack` は**実行できなかった**（手元の試しは未実施。下の「入れ方」は code の読みと Nitro の既知の動きによる推定）。また develop には `agent-runtime`・`agent-plugins` の package が**まだ無い**（`packages/` の一覧に無い）ので、同じ道で入れる試しは出来ない。
+- 今の取り込み: `@agent-hand/bantou-protocol`・zod・messenger の client/broker 等は**全部 `devDependencies`**（`dependencies` は 0）。`package.json` の `files` は `bin`・`.output`・`protocol`。つまり npm 利用者は何も install せず、`nuxt build`（Nitro の `node-listener`）が作る `.output/` に **bundle された**物を使う。`bundledDependencies` は使っていない。`protocol/`（protocol.json・PROTOCOL.md）は `scripts/copy-protocol.mjs` が build・prepack の先頭で `packages/protocol/messenger/` からコピーして同梱する（実行時に broker へ登録する為の素の file）。
+- agent-runtime / agent-plugins（private・生の ts を export）: workspace の symlink は node_modules ではなく実 path に解決されるので、protocol と同じく Nitro（rollup + esbuild）が ts のまま取り込めるはず。**同じ道（devDependencies + bundle）で入る**のが第一候補。要確認: package の `exports` が ts を指す事、`.output` を別の場所で動かした時に import が残らない事（`npm pack` → 空 dir で起動の試験。#14 の「workspace 外で起動」）。
+- 別 entry の file（JAI の実行子）: bundle に入らない。足し方は (1) `scripts/copy-protocol.mjs` と同じ型の copy script を `build`/`prepack` に足し、`files` に dir を足す。(2) 起動側（`bin/*.mjs`）が `import.meta.url` からの相対で解く。Nitro の `externals.traceInclude`／`serverAssets` でも入れられるが、copy + `files` のほうが `npm pack` の中身を目で確かめやすい。native addon・非公開 SDK は bundle も `files` も入れず、実行時に取得済みの物を解く（#14: 無ければ JAI のみ無効）。
+- models.json が抜けない形: 実行時に `readFile` で読むと `files` から漏れる事故が起きる（`protocol/` を copy している理由と同じ）。**`import x from "./models.json"` で bundle に入れる**（rollup が inline）か、copy script + `files` に載せて、`npm pack --dry-run` の file 一覧に 3 つの models.json が在る事を test で見る（#14 の「3 種の model JSON が欠落しない」）。JAI の json は build 時生成なので、生成を `prepack` の先頭に置く（`gen-instructions.mjs` の位置）。
+
+## 13. Codex のモデル一覧（#4）
+**出どころ**: この host に codex は無く**実測していない**。今の code と、公式文書 https://developers.openai.com/codex/app-server.md の「List models (`model/list`)」節（line 1074-1120、2026-12-20 に取得）による。center の型は 0.177.4 の `generate-ts` を写した物（`center/src/conversation/codex-app-server-types.ts:2`）。
+- **今の code に呼ぶ所は在るか**: 本番 code には**無い**。`rg model/list packages/center/src` は 0 件。在るのは `test/conversation-codex-app-server-driver.test.ts:53` が汎用の `driver.request("model/list", {})` を fake に投げて echo を見る test だけ。driver は汎用の `request<T>(method, params, {timeoutMs})`（`codex-app-server-driver.ts:77,269`）を持ち、結果は `RpcResult`（`{ok:true,result}` / `{ok:false,kind:"exited"|"not_sent"|"timeout",method,error?}`、:43-44）で**投げずに返す**。model/list 用の名前つき method と型を足せばよい。
+- method・引数（文書）: `model/list`、params = `{ limit?: number, cursor?: string, includeHidden?: boolean, modelProvider?: string }`（文書の例は `{limit:20, includeHidden:false}`）。cursor は文書の例に出ない（下の nextCursor で送る値。送る名前は `cursor` と思われるが**文書の本文では確認できていない**。第三者の mirror の commit は limit・cursor・include_hidden を渡す）。**既定は picker に出る物だけ**。全部が要るなら `includeHidden:true` にして client 側で `hidden` を見て除く。
+- 返り（文書）: `{ data: Model[], nextCursor: string|null }`。Model = `{ id, model, displayName, hidden, defaultReasoningEffort, supportedReasoningEfforts:[{reasoningEffort,description}], inputModalities?, supportsPersonality(常に false), isDefault, upgrade?, upgradeInfo? }`。
+  - ページの送り: `nextCursor` が null になるまで `cursor` に入れて繰り返す。
+  - 隠す印: `hidden: true`。表示名: `displayName`。正規の ID: `id` と `model`（同じ値の例。違う場合は turn/start に渡すのは `model`。**どちらが正かは実測が要る**）。
+  - `inputModalities` が無ければ `["text","image"]`。
+- #4 の「表示可能な正規 ID と名称のみ検証後に追加」= `hidden !== true` かつ `id`・`displayName` が空でなく ID が `MODEL_PATTERN`（`protocol/src/server.ts:27`）に合う物だけ採る、で足りる。
+- 認証が無い時・古い codex: **文書・code の範囲では確認できていない**（実測不可）。文書にあるのは、未知の `modelProvider` で `-32600`（`data.type: "modelProviderNotConfigured"`）。method が無い古い codex は JSON-RPC の標準なら `-32601`（Method not found）の error が返り、driver では `{ok:false, kind:?, error}`（response の error は `RpcFailureKind` のどれかに入る。`codex-app-server-driver.ts:193` 付近を実装時に確認）になるはず。どちらも「取得失敗 = 固定カタログだけで続ける」（#4 のテストの「取得失敗」）に落とす。認証が無くても固定カタログ（claude/codex の models.json）は読める。
+- 偽の app-server に足す物: `test/fixtures/fake-codex-app-server.mjs` の末尾は未知 method を `{echo: method}` で返す（:36）。足す: `model/list` で(1) 2 ページ（1 ページ目 `nextCursor:"c2"`、2 ページ目 null）、(2) `hidden:true` の entry、(3) `displayName` 無し・不正 ID の entry、(4) `FAKE_MODE=no-model-list` で `error:{code:-32601,message:"Method not found"}`、(5) `FAKE_MODE=unauth` でエラー、(6) 応答しない（timeout）。
+- **`turn/start` の出力 schema**: **在る**。文書（line 1691・1749）の例の param は `outputSchema`（JSON Schema の object）で、「`outputSchema` は今の turn だけに効く」。`turn/steer` は受けない（line 1814）。今の center の `TurnStartParams`（`codex-app-server-types.ts:52`）は `outputSchema` を持たない（`& Loose` なので渡す事は出来る）。型に足すだけ。古い codex が知らない時の挙動は未確認。
+
+## 14. この調べで確かめられなかった所
+- 12 の `nuxt build`・`npm pack`・agent-runtime/agent-plugins の取り込みの手元の試し（bun・node_modules 無し、develop に package も無い）。
+- broker（`@unagents/messenger-broker`）が minor 差で何かするか。
+- 13 の実測（codex 無し）。`cursor` の param 名、認証無し・古い codex の返り。
+- 2.3.0 の fixture は無い（compat.test は 2.2.0 × 2.3.0 を 2.2.0 の fixture で見ている）。
