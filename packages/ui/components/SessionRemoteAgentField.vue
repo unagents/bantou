@@ -41,6 +41,51 @@ async function load() {
   }
 }
 onMounted(load);
+
+// A Server list has no change event: while something is `checking` (a Server or a selection), ask again every 2 s, up to POLL_MAX times; stop when none is left or the screen goes away.
+const POLL_MS = 2000;
+const POLL_MAX = 15;
+let timer: ReturnType<typeof setTimeout> | null = null;
+let polls = 0;
+let alive = true;
+const checking = () => (Array.isArray(servers.value) && servers.value.some((s) => s.state === "checking")) || saved.value.some((x) => x.state === "checking");
+function stopPoll() {
+  if (timer) clearTimeout(timer);
+  timer = null;
+}
+async function pollOnce() {
+  timer = null;
+  if (!alive || servers.value === "old") return;
+  polls++;
+  if (!busy.value) {
+    try {
+      const [s, sel] = await Promise.all([fetchRemoteAgentServers(), fetchSessionRemoteAgents(props.name)]);
+      if (!alive) return;
+      if (s) {
+        servers.value = s.servers;
+        brokerError.value = s.brokerError;
+      }
+      if (sel) saved.value = sel;
+    } catch {
+      // keep what is shown; the next round tries again
+    }
+  }
+  schedulePoll();
+}
+function schedulePoll() {
+  if (!alive || timer || !checking() || polls >= POLL_MAX) return;
+  timer = setTimeout(pollOnce, POLL_MS);
+}
+watch([servers, saved], () => {
+  if (!checking()) {
+    stopPoll();
+    polls = 0;
+  } else schedulePoll();
+});
+onBeforeUnmount(() => {
+  alive = false;
+  stopPoll();
+});
 // the center tells a change by sessionsChanged (the row is replaced): read the saved selections again
 watch(() => props.row, async () => {
   if (servers.value === "old" || busy.value) return;
@@ -68,6 +113,8 @@ const agents = computed<PickerAgent[]>(() =>
 const serverNote = computed(() => {
   const s = server.value;
   if (!s) return null;
+  if (s.state !== "known" && s.message) return plainReason(s.message);
+  if (s.state === "checking") return "確かめています";
   if (s.state === "unsupported") return "この server は古く、エージェントを選べない（server の更新が要る）";
   if (s.state === "unknown") return "この server の一覧を今は取れない（応答なし）";
   return s.agents && !s.agents.length ? "この server に選べるエージェントが無い" : null;
@@ -89,8 +136,8 @@ async function save() {
   done.value = null;
   try {
     const r = await setRemoteAgent(props.name, serverId.value!, agentId.value!, modelId.value!);
-    saved.value = [...saved.value.filter((x) => x.server !== r.server), r];
-    done.value = `${r.server} の選択を保存した`;
+    saved.value = Array.isArray(r) ? r : saved.value;
+    done.value = `${serverId.value} の選択を保存した`;
     emit("updated");
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e);
@@ -130,7 +177,7 @@ async function remove(sv: string) {
               <span :class="s.state === 'usable' ? 'text-cork-muted' : 'text-cork-warning-text'" class="text-xs break-words" :data-testid="`settings-remote-agent-state-${s.server}`">
                 （{{ remoteStateText(s.state) }}{{ s.state !== "usable" && s.message ? `: ${plainReason(s.message)}` : "" }}）
               </span>
-              <span v-if="s.state !== 'usable'" class="text-cork-warning-text block text-xs" :data-testid="`settings-remote-agent-blocked-${s.server}`">{{ REMOTE_BLOCKED_NOTE }}</span>
+              <span v-if="s.state !== 'usable' && s.state !== 'checking'" class="text-cork-warning-text block text-xs" :data-testid="`settings-remote-agent-blocked-${s.server}`">{{ REMOTE_BLOCKED_NOTE }}</span>
             </span>
             <UButton size="xs" color="neutral" variant="subtle" label="消す" :disabled="disabled || busy" :aria-label="`${s.server} の選択を消す`" :data-testid="`settings-remote-agent-remove-${s.server}`" @click="remove(s.server)" />
           </li>

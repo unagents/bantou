@@ -171,7 +171,7 @@ export class MockBantou {
   /** When set, `server_list` fails with this message. */
   centerServersError: string | null = null;
   /** #43: `remoteAgentServers` (null = an older center without it). `remoteSelections`: saved selections per session. */
-  remoteAgentServers: { name: string; connected: boolean; state: string; version: string | null; agents: { pluginId: string; defaultModelId: string | null; models: { modelId: string; label: string }[] }[] | null }[] | null = [
+  remoteAgentServers: { name: string; connected: boolean; state: string; version: string | null; message?: string | null; agents: { pluginId: string; defaultModelId: string | null; models: { modelId: string; label: string }[] }[] | null }[] | null = [
     { name: "srv1", connected: true, state: "known", version: "2.5.0", agents: [{ pluginId: "claude", defaultModelId: "sonnet", models: [{ modelId: "sonnet", label: "Sonnet" }, { modelId: "opus", label: "Opus" }] }, { pluginId: "codex", defaultModelId: null, models: [{ modelId: "gpt-5", label: "GPT-5" }] }] },
     { name: "srv2", connected: true, state: "known", version: "2.5.0", agents: [{ pluginId: "claude", defaultModelId: "haiku", models: [{ modelId: "haiku", label: "Haiku" }] }] },
     { name: "old1", connected: true, state: "unsupported", version: "2.3.0", agents: null },
@@ -1002,14 +1002,14 @@ export class MockBantou {
         return { remoteAgentServers: { brokerError: null, servers: structuredClone(this.remoteAgentServers) } };
       case "SessionRemoteAgents":
         if (!this.remoteAgentServers) throw new MockGqlError('Cannot query field "remoteAgents" on type "Session".', "GRAPHQL_VALIDATION_FAILED");
-        return { sessions: { sessions: this.centerSessions.map((x) => ({ name: x.name, remoteAgents: structuredClone(this.remoteSelections[x.name as string] ?? []) })) } };
+        return { session: { name: v.name as string, remoteAgents: structuredClone(this.remoteSelections[v.name as string] ?? []) } };
       case "SetRemoteAgent": {
         this.setRemoteRequests.push({ ...v });
         if (this.remoteSetError) throw new MockGqlError(this.remoteSetError, "OPERATION_FAILED");
         const sess = v.session as string;
         const sel = { server: v.server as string, pluginId: v.pluginId as string, modelId: v.modelId as string, state: "usable", message: null };
         this.remoteSelections[sess] = [...(this.remoteSelections[sess] ?? []).filter((r) => r.server !== sel.server), sel];
-        return { setRemoteAgent: sel };
+        return { setRemoteAgent: structuredClone(this.remoteSelections[sess]) };
       }
       case "RemoveRemoteAgent": {
         const sess = v.session as string;
