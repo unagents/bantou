@@ -21,25 +21,23 @@ export async function claudeContentOf(text: string, attachments: readonly RunAtt
   if (attachments.length > MAX_ATTACHMENTS_PER_MESSAGE) throw new AgentRuntimeError("invalid_request", `添付は 1 発言 ${MAX_ATTACHMENTS_PER_MESSAGE} 個まで`, "claude");
   const items: Resolved[] = [];
   for (const a of attachments) {
-    const mediaType = a.image ? IMAGE_TYPES[extname(a.path).toLowerCase()] : undefined;
-    if (!mediaType) { items.push({ path: a.path }); continue; }
-    // 読めない画像（無い・symlink・dir）は画像として渡せない。path を文に足す形に落とす（center は保存時に確かめ済みの物だけを渡す）
+    // 読めない物（無い・symlink・dir）は、center が今そうしている通り断る
     let size: number;
     try {
       const st = await lstat(a.path);
       if (!st.isFile()) throw new Error("not file");
       size = st.size;
     } catch {
-      items.push({ path: a.path });
-      continue;
+      throw new AgentRuntimeError("invalid_request", `この session の添付に無い: ${a.ref.id}`, "claude");
     }
+    const mediaType = a.image ? IMAGE_TYPES[extname(a.path).toLowerCase()] : undefined;
+    if (!mediaType) { items.push({ path: a.path }); continue; }
     if (size > maxImageBytes) throw new AgentRuntimeError("invalid_request", `画像が大きすぎる（${size} bytes。上限 ${maxImageBytes} bytes）: ${a.ref.id}`, "claude");
     let data: string;
     try {
       data = (await readFile(a.path, { flag: constants.O_RDONLY | constants.O_NOFOLLOW })).toString("base64");
     } catch {
-      items.push({ path: a.path });
-      continue;
+      throw new AgentRuntimeError("invalid_request", `この session の添付に無い: ${a.ref.id}`, "claude");
     }
     items.push({ path: a.path, image: { mediaType, data } });
   }

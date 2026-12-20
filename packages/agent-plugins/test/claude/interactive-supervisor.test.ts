@@ -9,7 +9,8 @@ import { mkdtempSync, readFileSync, rmSync, existsSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { startInteractive, type InteractiveDeps } from "../../src/claude/interactive.ts";
+import { type InteractiveDeps } from "../../src/claude/interactive.ts";
+import { startWith } from "./helpers/start-with.ts";
 import type { AgentHandle, RunRequest, RuntimeEvent, ToolApproval } from "@agent-hand/bantou-agent-runtime";
 import { testDeps } from "@agent-hand/bantou-agent-runtime/testing";
 
@@ -24,7 +25,7 @@ const until = async (f: () => boolean, ms = 5000) => {
 };
 function setup(over: Partial<RunRequest> = {}, env: Record<string, string> = {}, deps: Partial<InteractiveDeps> = {}) {
   const events: RuntimeEvent[] = [];
-  const h = startInteractive(
+  const h = startWith(
     { ...testDeps(), claudePath: process.execPath, prefixArgs: [FAKE], fs: { ...testDeps().fs, exists: async () => true }, initializeTimeoutMs: 3000, ...deps },
     { mode: "interactive", cwd: process.cwd(), profileRef: "p", modelValue: null, env: { PATH: process.env.PATH ?? "", ...env }, permissionPolicy: { mode: "default" }, input: { text: "" }, closeGraceMs: 500, ...over },
     new AbortController().signal,
@@ -62,6 +63,10 @@ test("発言 → 応答の event が出て、interrupt・setPermissionMode が c
   await until(() => t.states().includes("idle"));
   await t.h.send({ text: "q1" });
   await until(() => t.kinds().includes("turn_end"));
+  await until(() => t.states().at(-1) === "idle");
+  await assert.rejects(() => t.h.interrupt(), (e: unknown) => (e as { code?: string }).code === "not_running");
+  await t.h.send({ text: "midturn" });
+  await until(() => t.states().at(-1) === "running");
   await t.h.interrupt();
   await t.h.setPermissionMode("plan");
   const lines = readFileSync(out, "utf8").trim().split("\n").map((l) => JSON.parse(l));

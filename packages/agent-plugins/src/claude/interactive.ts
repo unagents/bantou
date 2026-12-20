@@ -7,7 +7,7 @@
  *   session が無い = session_missing、子の異常終了 = crashed）。
  * center の supervisor はまだこれを使わない（#8 で切り替える）。
  */
-import type { AgentDeps, AgentHandle, HandleCapabilities, RunRequest, RunInput } from "@agent-hand/bantou-agent-runtime";
+import type { AgentDeps, AgentHandle, HandleCapabilities, RunRequest, SendReceipt, RunInput } from "@agent-hand/bantou-agent-runtime";
 import type { RunEnd, RunErrorCode, RuntimeEvent } from "@agent-hand/bantou-agent-runtime";
 import { AgentRuntimeError } from "@agent-hand/bantou-agent-runtime";
 import { randomUUID } from "node:crypto";
@@ -33,6 +33,8 @@ export type InteractiveDeps = AgentDeps & {
   maxRestarts?: number;
   /** 画像を content に入れる上限（byte）。test 用。 */
   maxImageBytes?: number;
+  /** ready（最初の idle）までの send を待たせる上限（ms）。既定 60 秒。 */
+  sendWaitMs?: number;
 };
 
 const SESSION_RE = /no conversation found/i;
@@ -64,7 +66,15 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
   const waiters: ((r: IteratorResult<RuntimeEvent>) => void)[] = [];
   const maxRestarts = deps.maxRestarts ?? 1;
   let ended = false;
+  let finished = false;
   let closing = false;
+  // send の返事より前に、その発言が原因の event を出さない為に、返事の後まで預かる
+  let held: RuntimeEvent[] | null = null;
+  const readyWake: (() => void)[] = [];
+  const wakeReady = () => { for (const f of readyWake.splice(0)) f(); };
+  let launches = 0;
+  const hooks = request.hooks;
+  const hook = (f: (() => void) | undefined) => { try { f?.(); } catch (e) { deps.logger.debug(`claude interactive: hook が投げた: ${e instanceof Error ? e.name : "error"}`); } };
   let sessionId: string | undefined = request.resumeRef;
   let finalText: string | undefined;
   let failure: { code: RunErrorCode; message: string } | undefined;
@@ -89,6 +99,7 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
   const openCalls = new Map<string, string | undefined>();
 
   const emit = (e: RuntimeEvent) => {
+    if (held) { held.push(e); return; }
     if (ended) return;
     if (e.kind === "run_end") ended = true;
     const w = waiters.shift();
@@ -111,17 +122,18 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
     emit(b);
   };
 
-  const status = () => {
+  const status = (cause?: "output") => {
     const next = state === "busy" ? (askPending > 0 ? "waiting_ask" : "running") : state === "ready" ? "idle" : null;
     if (!next || next === lastStatus) return;
     lastStatus = next;
-    emit({ kind: "status", state: next });
+    emit({ kind: "status", state: next, ...(cause ? { cause } : {}) });
   };
-  const setState = (next: SState) => {
+  const setState = (next: SState, cause?: "output") => {
     if (next === state) return;
     state = next;
     if (next !== "ready" && next !== "busy") lastStatus = null;
-    status();
+    status(cause);
+    wakeReady();
   };
 
   const rememberSessionId = (id: unknown) => {
@@ -187,7 +199,8 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
     const lifecycle = line.kind === "unknown" && line.line.type === "command_lifecycle" ? (line.line as { state?: unknown }).state : undefined;
     if (state === "ready" && (fresh || turnStart || lifecycle === "started" || external)) {
       selfTurn = true;
-      setState("busy");
+      // 出力で始まった turn だけ cause: "output"（/compact などの lifecycle と外から来た発言は付けない）
+      setState("busy", lifecycle !== "started" && !external ? "output" : undefined);
     } else if (lifecycle === "completed" && selfTurn) {
       selfTurn = false;
       if (state === "busy") setState("ready");
@@ -196,7 +209,7 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
 
   const onRequest = async (req: Parameters<NonNullable<Parameters<typeof createControlChannel>[0]["onRequest"]>>[0]) => {
     if (req.subtype !== "can_use_tool") return { ok: false as const, error: `unsupported: ${req.subtype}` };
-    const body = req.request as { tool_name?: string; input?: unknown; permission_suggestions?: unknown };
+    const body = req.request as { tool_name?: string; input?: unknown; permission_suggestions?: unknown; description?: unknown };
     const toolName = String(body.tool_name ?? "");
     const kind = askKind(toolName);
     const input = isRecord(body.input) ? body.input : {};
@@ -208,8 +221,9 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
     status();
     try {
       const d = await deps.approval({
-        askId: req.requestId, toolName, input: body.input, mode: request.mode, signal: merged.signal, kind,
+        askId: launches > 1 ? `${req.requestId}~${launches}` : req.requestId, toolName, input: body.input, mode: request.mode, signal: merged.signal, kind,
         ...(body.permission_suggestions !== undefined ? { suggestions: body.permission_suggestions } : {}),
+        ...(typeof body.description === "string" && body.description !== "" ? { description: body.description } : {}),
       });
       if (d.decision === "allow") {
         if (kind === "question") return { ok: true as const, response: { behavior: "deny", message: "denied" } };
@@ -257,6 +271,7 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
 
   /** 1 つの process を起こして initialize まで。 */
   const launch = async (resume: string | undefined): Promise<{ ok: true } | { ok: false; reason: "spawn" | "initialize"; message?: string }> => {
+    launches++;
     normalizer = createNormalizer({ sessionId: sessionId ?? "" });
     streamingId = null;
     initSeen = false;
@@ -267,7 +282,8 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
       prefixArgs: deps.prefixArgs,
       stream: streamOpts(resume),
       onLine: (l) => { if (driver === d) onLine(l); },
-      onExit: (e) => { if (driver === d) void onExit(e); },
+      onRawLine: (t) => hook(() => hooks?.onRawLine?.(t)),
+      onExit: (e) => { if (driver === d) { hook(() => hooks?.onExit?.()); void onExit(e); } else hook(() => hooks?.onExit?.()); },
       onError: (e) => { spawnError = e; },
       onStderr: (t) => { stderrTail = (stderrTail + t).slice(-2000); },
       closeGraceMs: request.closeGraceMs,
@@ -276,6 +292,8 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
     const ch = createControlChannel({ send: (v) => d.send(v), onRequest, log: (m) => deps.logger.debug(m) });
     channel = ch;
     if (d.pid === undefined || spawnError) return { ok: false, reason: "spawn" };
+    const pid = d.pid;
+    hook(() => hooks?.onSpawn?.({ pid, pgid: pid }));
     const init = await initializeControl(ch, {}, deps.initializeTimeoutMs ? { timeoutMs: deps.initializeTimeoutMs } : undefined);
     if (!init.ok) return { ok: false, reason: "initialize", message: init.message ?? init.kind };
     return { ok: true };
@@ -297,9 +315,11 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
   };
 
   const finish = (exit: ClaudeStreamExit | null) => {
-    if (ended) return;
+    if (ended || finished) return;
+    finished = true;
     closeRunning();
     state = "stopped";
+    wakeReady();
     abort.abort();
     channel?.close("exit");
     let result: RunEnd["result"];
@@ -330,6 +350,7 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
     const retryable = !failure && !(AUTH_RE.test(stderrTail) || SESSION_RE.test(stderrTail));
     if (!retryable || restarts >= maxRestarts || !sessionId) {
       state = "failed";
+      if (!failure) emit({ kind: "notice", level: "error", code: "process_exited", text: "claude の process が止まりました" });
       return finish(e);
     }
     restarts++;
@@ -343,6 +364,7 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
     if (closing || signal.aborted) return;
     if (!r.ok) {
       state = "failed";
+      emit({ kind: "notice", level: "error", code: "restart_failed", text: "claude の起こし直しに失敗しました" });
       failure = failure ?? { code: "crashed", message: "claude の起こし直しに失敗しました" };
       if (driver && !driver.exited) await driver.stop();
       return finish(null);
@@ -350,15 +372,47 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
     setState("ready");
   };
 
-  const sendUser = async (input: RunInput): Promise<boolean> => {
+  /** ready（最初の idle・起こし直しの後の idle）まで待たせる。止めた・落ちた・上限で必ず決着する。 */
+  const awaitReady = async (): Promise<"ready" | "closed" | "timeout"> => {
+    const deadline = Date.now() + (deps.sendWaitMs ?? 60_000);
+    for (;;) {
+      if (state === "ready" || state === "busy") return "ready";
+      if (ended || finished || closing || state === "stopped" || state === "failed") return "closed";
+      const left = deadline - Date.now();
+      if (left <= 0) return "timeout";
+      await new Promise<void>((res) => {
+        const t = setTimeout(() => { const i = readyWake.indexOf(wake); if (i >= 0) readyWake.splice(i, 1); res(); }, left);
+        t.unref?.();
+        const wake = () => { clearTimeout(t); res(); };
+        readyWake.push(wake);
+      });
+    }
+  };
+
+  const flushHeld = () => {
+    const h = held;
+    held = null;
+    for (const e of h ?? []) emit(e);
+  };
+
+  const sendUser = async (input: RunInput): Promise<SendReceipt> => {
+    // 添付の不正（読めない・大きすぎる・多すぎる）は invalid_request で断る（center が今、送る前に断っている物）
     const content = await claudeContentOf(input.text, input.attachments, deps.maxImageBytes);
+    const w = await awaitReady();
+    if (w === "closed") return { accepted: false, code: "crashed", reason: "claude の process が終わっている" };
+    if (w === "timeout") return { accepted: false, code: "timed_out", reason: "claude の起動を待ちきれない" };
     const d = driver;
-    if (!d || (state !== "ready" && state !== "busy")) return false;
-    const ok = d.send({ type: "user", message: { role: "user", content }, parent_tool_use_id: null, session_id: sessionId ?? "", uuid: randomUUID() });
-    if (!ok) return false;
+    const uuid = randomUUID();
+    if (!d || !d.send({ type: "user", message: { role: "user", content }, parent_tool_use_id: null, session_id: sessionId ?? "", uuid })) {
+      return { accepted: false, code: "crashed", reason: "claude へ書けなかった" };
+    }
+    const queued = state === "busy";
+    // その発言が原因の event（status: running など）は、返事の後に出す
+    held = held ?? [];
     selfTurn = false;
     setState("busy");
-    return true;
+    setImmediate(flushHeld);
+    return { accepted: true, queued, ref: { uuid } };
   };
 
   const start = async () => {
@@ -377,17 +431,13 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
       return finish(null);
     }
     setState("ready");
-    // 起動の指示は initialize の後の user の 1 行（空なら発言なし）
-    if (request.input.text !== "" || (request.input.attachments?.length ?? 0) > 0) {
-      const sent = await sendUser(request.input).catch(() => false);
-      if (!sent) deps.logger.debug("claude interactive: 最初の発言を書けない");
-    }
   };
 
   const stop = async () => {
     if (closing) return;
     closing = true;
     state = "stopped";
+    wakeReady();
     if (driver && !driver.exited) await driver.stop();
     else finish(null);
   };
@@ -399,6 +449,8 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
     failure = { code: "crashed", message: e instanceof Error ? e.name : "error" };
     finish(null);
   });
+
+  let sendChain: Promise<void> = Promise.resolve();
 
   return {
     capabilities: CLAUDE_INTERACTIVE_CAPABILITIES,
@@ -414,12 +466,14 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
         };
       },
     },
-    async send(input) {
-      await ready;
-      if (!(await sendUser(input))) throw new AgentRuntimeError("run_closed", "send: not_sent", "claude");
+    send(input) {
+      const r = sendChain.then(() => sendUser(input));
+      sendChain = r.then(() => undefined, () => undefined);
+      return r;
     },
     async interrupt() {
       await ready;
+      if (state !== "busy") throw new AgentRuntimeError("not_running", "interrupt: 止める turn が無い", "claude");
       const r = await control("interrupt");
       if (!r.ok) throw controlError(r);
     },
