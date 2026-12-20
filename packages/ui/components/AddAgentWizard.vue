@@ -163,8 +163,8 @@ const STEP_TEXT = computed<Record<Step, string | undefined>>(() => ({ kind: `1/$
           <UFormField v-if="existingColors" label="色" description="session 一覧と見出しのアイコンの色">
             <AgentColorPicker v-model="color" testid="wizard-color" />
           </UFormField>
-          <UFormField v-if="models" label="既定のモデル" :description="kindModels === null ? undefined : '選んだモデルで session が始まる（session ごとに替えられる）'">
-            <AgentModelSelect v-model="modelId" :kind="kindModel" testid="wizard-model" />
+          <UFormField label="既定のモデル" :description="kindModels === null || !models ? undefined : '選んだモデルで session が始まる（session ごとに替えられる）'">
+            <AgentModelSelect v-model="modelId" :kind="models ? kindModel : null" testid="wizard-model" />
           </UFormField>
           <p v-if="modelMissing && !modelBlocked" class="text-cork-muted text-xs" data-testid="wizard-model-needed">既定のモデルを選ぶと追加できます</p>
           <p v-if="error" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="wizard-error">{{ error }}</p>

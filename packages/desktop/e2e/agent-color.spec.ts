@@ -104,7 +104,7 @@ test("new-session default: chosen in the settings, marked in the list, selected 
   await expect(sec.getByTestId("named-agent-row-claude").getByTestId("named-agent-row-default")).toHaveText("新しい session の既定");
   await expect(sec.getByTestId("named-agent-row-default")).toHaveCount(1);
   await expect(sec).not.toContainText("メイン");
-  await sec.getByTestId("named-agents-default-select").selectOption("a2");
+  await sec.getByTestId("named-agent-row-work").getByTestId("named-agent-row-set-default").click();
   await expect(sec.getByTestId("named-agent-row-work").getByTestId("named-agent-row-default")).toBeVisible();
   await expect(sec.getByTestId("named-agent-row-default")).toHaveCount(1);
   await page.keyboard.press("Escape");
@@ -121,15 +121,6 @@ test("new-session default: chosen in the settings, marked in the list, selected 
   await dlg.getByTestId("add-named-agent").getByText("codex（Codex）").click();
   await expect(dlg.getByTestId("add-named-agent").getByRole("radio", { name: /codex/ })).toBeChecked();
   await page.keyboard.press("Escape");
-  // none
-  await page.getByTestId("open-center").click();
-  await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント" }).click();
-  await sec.getByTestId("named-agents-default-select").selectOption("");
-  await expect(sec.getByTestId("named-agent-row-default")).toHaveCount(0);
-  await page.keyboard.press("Escape");
-  await page.getByTestId("open-add-session").click();
-  await expect(dlg.getByTestId("add-named-agent").getByRole("radio", { checked: true })).toHaveCount(0);
-  await expect(dlg.getByTestId("add-agent-block")).toHaveText("エージェントを選ぶと作成できる");
 });
 
 test("first run: the first agent added becomes the new-session default and has a starting colour", async ({ page }) => {
@@ -148,7 +139,7 @@ test("first run: the first agent added becomes the new-session default and has a
   const row = page.getByTestId("named-agent-row-claude");
   await expect(row.getByTestId("named-agent-row-default")).toBeVisible();
   await expect(row.getByTestId("named-agent-row-color")).toHaveAttribute("data-color", "emerald");
-  await expect(page.getByTestId("named-agents-default-select")).toHaveValue("a0");
+  await expect(row.getByTestId("named-agent-row-set-default")).toBeDisabled();
 });
 
 test("a 0.1.111 center (no colour, no default): icons stay purple, no colour or default choice, nothing breaks", async ({ page }) => {
@@ -161,7 +152,7 @@ test("a 0.1.111 center (no colour, no default): icons stay purple, no colour or 
   await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント" }).click();
   const sec = page.getByTestId("named-agents");
   await expect(sec.getByTestId("named-agent-list")).toBeVisible();
-  await expect(sec.getByTestId("named-agents-default-select")).toHaveCount(0);
+  await expect(sec.getByTestId("named-agent-row-set-default")).toHaveCount(0);
   await expect(sec.getByTestId("named-agent-row-color")).toHaveCount(0);
   await sec.getByTestId("named-agent-row-work").getByTestId("named-agent-row-menu").click();
   await page.getByRole("menuitem", { name: "変更" }).click();
@@ -180,7 +171,6 @@ test("removing the default row leaves no default (nothing else becomes it)", asy
   await sec.getByTestId("named-agent-remove-ok").click();
   await expect(sec.getByTestId("named-agent-row-claude")).toHaveCount(0);
   await expect(sec.getByTestId("named-agent-row-default")).toHaveCount(0);
-  await expect(sec.getByTestId("named-agents-default-select")).toHaveValue("");
   await page.keyboard.press("Escape");
   await page.getByTestId("open-add-session").click();
   await expect(page.getByTestId("add-dialog").getByTestId("add-named-agent").getByRole("radio", { checked: true })).toHaveCount(0);

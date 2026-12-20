@@ -28,11 +28,12 @@ const notice = computed(() => {
     </p>
     <template v-else>
       <select
-        v-model="value"
+        :value="value ?? ''"
         class="border-cork-border bg-cork-surface text-cork-text min-h-11 w-full rounded border px-2 text-sm"
         :data-testid="`${testid}-select`"
+        @change="value = ($event.target as HTMLSelectElement).value || null"
       >
-        <option :value="null" disabled>選んでください</option>
+        <option value="" disabled>選んでください</option>
         <option v-for="i in items" :key="i.value" :value="i.value">{{ i.label }}</option>
       </select>
       <p v-if="notice" class="text-cork-warning-text text-xs" :data-testid="`${testid}-notice`">{{ notice }}</p>

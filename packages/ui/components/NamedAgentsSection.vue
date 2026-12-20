@@ -352,7 +352,7 @@ const menuOf = (a: NamedAgent) => [
               />
               <span class="truncate text-sm font-medium" data-testid="named-agent-row-name">{{ a.name }}</span>
               <UBadge :label="agentKindLabel(a.kind)" variant="subtle" color="neutral" size="sm" data-testid="named-agent-row-kind" />
-              <UBadge v-if="a.isNewSessionDefault" label="既定" variant="outline" color="primary" size="sm" class="whitespace-nowrap" data-testid="named-agent-row-default" />
+              <UBadge v-if="a.isNewSessionDefault" label="新しい session の既定" variant="outline" color="primary" size="sm" class="whitespace-nowrap" data-testid="named-agent-row-default" />
             </div>
             <span class="text-cork-muted truncate font-mono text-xs" data-testid="named-agent-row-path">{{ agentPathLabel(a) }}</span>
             <span v-if="a.warning" class="text-cork-warning-text text-xs" data-testid="named-agent-row-warning">注意: {{ a.warning }}</span>
