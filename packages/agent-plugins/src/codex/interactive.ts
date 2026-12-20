@@ -1,6 +1,6 @@
 /**
  * codex の対話の 1 run（契約の `start(request, signal)`、mode: "interactive"）。session.ts の部品を包んで契約の AgentHandle にする。新しい動きは足さない。
- *   request の mode・env・model・resumeRef・appendInstructions・mcpServers → run.ts（worker）と同じ対応で app-server の起動・thread に載せる。
+ *   request の mode・env・model・resumeRef・instructions・mcpServers → run.ts（worker）と同じ対応で app-server の起動・thread に載せる。
  *   送信（send）: idle なら turn/start、turn 中なら turn/steer（今の対話と同じ）。request.input.text が最初の発言。順序は呼んだ順。
  *   許可の問い → `deps.approval`（mode: "interactive"）へ。app-server が問いを取り消す・run が終わる時は signal が abort される。
  *     答え: allow / deny は decision（allow の remember、deny の reason）。利用者への質問は decision に添えた `answers`（問い → label）。
@@ -9,9 +9,9 @@
  * 発言の user_message の event は、ここ（center の代わり）が作る。添付（RunInput.attachments）は path を持たない為、まだ送らない。
  */
 import { AgentRuntimeError, type AgentHandle, type RunErrorCode, type RunRequest, type RuntimeEvent, type ToolApproval } from "@agent-hand/bantou-agent-runtime";
-import { isAuthError, workerConfigArgs } from "./run.js";
+import { workerConfigArgs } from "./run.js";
 import { CODEX_DEFAULT_PERMISSION, codexPermissionOf } from "./launch.js";
-import type { AskReply } from "./normalize.js";
+import { isAuthError, type AskReply } from "./normalize.js";
 import { createCodexSession, type CodexSessionOptions, type CodexStartResult } from "./session.js";
 
 export type CodexInteractiveDeps = {
@@ -127,7 +127,7 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
         if (sig.aborted) return undefined;
         try {
           const decision = (await Promise.race([
-            deps.approval({ askId: r.requestId, toolName: r.ask.toolName, input: r.ask.input, mode: "interactive", signal: sig }),
+            deps.approval({ askId: r.requestId, toolName: r.ask.toolName, input: r.ask.input, mode: req.mode, signal: sig }),
             new Promise<undefined>((res) => sig.addEventListener("abort", () => res(undefined), { once: true })),
           ])) as DecisionExt | undefined;
           return decision && !sig.aborted ? decisionToAskReply(decision) : undefined;
@@ -143,6 +143,7 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
   async function finish(result: { outcome: "error" | "cancelled"; error?: { code: RunErrorCode; message: string } }): Promise<void> {
     if (ended) return;
     ended = true;
+    cancelAsks(); // 答え待ちの許可の問いを取り消す（終端・close・abort）
     await session.stop();
     for (const r of stateWaiters.splice(0)) r();
     try {
@@ -156,7 +157,8 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
     });
   }
 
-  const ready: Promise<boolean> = session.start().then(
+  // start の直後の abort を先に受ける（終端の後に app-server を起こさない・host に onSpawn を届けない）
+  const ready: Promise<boolean> = Promise.resolve().then(() => (ended ? ({ ok: false, reason: "state" } as CodexStartResult) : session.start())).then(
     async (r) => {
       if (r.ok) return true;
       if (!ended && r.reason !== "state") await finish({ outcome: "error", error: { code: startFailureCode(r, !!req.resumeRef), message: r.message ?? "codex を起動できない" } });

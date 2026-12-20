@@ -42,8 +42,8 @@ rl.on("line", (line) => {
     }
     if (t === "SLOW") { active.slow = true; return; }
     if (t === "MODEL") { msg(`model:${m.params.model ?? ""}`); return complete(); }
-    if (t === "ASK" || t === "ASKQ" || t === "ASKHANG") {
-      pendingAsk = { hang: t === "ASKHANG" };
+    if (t === "ASK" || t === "ASKQ" || t === "ASKHANG" || t.startsWith("ask:")) {
+      pendingAsk = { hang: t === "ASKHANG" || t.startsWith("ask:") };
       return out(t === "ASKQ"
         ? { id: "a1", method: "item/tool/requestUserInput", params: { itemId: "i1", questions: [{ id: "q1", question: "Pick?" }] } }
         : { id: "a1", method: "item/commandExecution/requestApproval", params: { threadId: "th-1", itemId: "i1", command: "ls", cwd: "/tmp" } });

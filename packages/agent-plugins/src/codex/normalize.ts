@@ -85,6 +85,14 @@ function httpStatusOf(info: unknown): number | undefined {
   return undefined;
 }
 
+/** codexErrorInfo → 認証が要る（unauthorized か HTTP 401。willRetry の間の 401 は除く）。認証の error の判定はここだけ。 */
+export function isAuthError(info: unknown, willRetry = false): boolean {
+  if (info === "unauthorized") return true;
+  if (!isRec(info)) return false;
+  if ("unauthorized" in info) return true;
+  return !willRetry && httpStatusOf(info) === 401;
+}
+
 export type CodexNotification = { method: string; params?: unknown };
 
 export type CodexNormalizerOptions = { now?: () => number; sessionId: string };
@@ -221,7 +229,7 @@ export function createCodexNormalizer(options: CodexNormalizerOptions): CodexNor
         const err = isRec(p.error) ? p.error : {};
         const info = err.codexErrorInfo;
         const message = str(err.message) ?? safeJson(p);
-        if (info === "unauthorized" || (isRec(info) && "unauthorized" in info) || (p.willRetry !== true && httpStatusOf(info) === 401)) return [notice("error", "auth_required", message)];
+        if (isAuthError(info, p.willRetry === true)) return [notice("error", "auth_required", message)];
         return [notice(p.willRetry === true ? "warn" : "error", "codex_error", message)];
       }
       case NOTIFICATION_METHODS.accountUpdated:

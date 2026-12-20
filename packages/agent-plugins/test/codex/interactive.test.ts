@@ -197,17 +197,3 @@ describe("codex interactive", () => {
     assert.equal(end.result.outcome, "cancelled");
   });
 });
-
-// 契約 test（対話の分を含む）。worker は run.ts、interactive は startInteractive。
-const plugin = (): AgentPlugin => ({
-  manifest: dummyManifest("codex-test", "cli"),
-  create: (d) => ({
-    probe: async () => ({ available: true }),
-    start: (req, signal) => {
-      const base = { codexPath: process.execPath, prefixArgs: [FAKE] };
-      const withEnv = { ...req, env: { ...req.env, PATH: process.env.PATH ?? "" } };
-      return req.mode === "interactive" ? startInteractive({ ...base, approval: d.approval }, withEnv, signal) : startCodexWorker(withEnv, signal, base);
-    },
-  }),
-});
-runContractSuite("codex interactive (fake app-server)", plugin);

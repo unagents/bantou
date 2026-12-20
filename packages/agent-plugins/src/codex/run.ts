@@ -5,7 +5,7 @@
  * RunRequest → app-server:
  *   cwd → spawn の cwd・thread/start（resume）の cwd / env → 子の env（そのまま。足し引きしない）
  *   modelValue → thread・turn の model（null は渡さない。別の model にしない）/ permissionPolicy.mode → codexPermissionOf（approvalPolicy・sandbox）
- *   appendInstructions → `-c developer_instructions` / mcpServers → `-c mcp_servers.*`（+ 秘密の env）/ shell_environment_policy.filters（対話と同じ）
+ *   instructions → `-c developer_instructions` / mcpServers → `-c mcp_servers.*`（+ 秘密の env）/ shell_environment_policy.filters（対話と同じ）
  *   resumeRef → thread/resume の threadId / outputSchema → turn/start の outputSchema / input.text → turn/start の input
  *   timeoutMs → run 全体の時間切れ / closeGraceMs → 止める時の猶予
  * 許可の問い・追加の権限・利用者への質問・MCP の elicitation は断る（自動で許可しない）。turn は続ける。
@@ -16,8 +16,13 @@ import { startCodexAppServer, type CodexAppServerDriver, type IncomingServerRequ
 import { NOTIFICATION_METHODS, SERVER_REQUEST_METHODS, type JsonRpcNotification } from "./app-server-types.js";
 import { CODEX_DEFAULT_PERMISSION, codexPermissionOf } from "./launch.js";
 import { SHELL_ENV_EXCLUDE_PATTERNS, toCodexMcp, type McpServerDef } from "./mcp.js";
-import { createCodexNormalizer } from "./normalize.js";
+import { createCodexNormalizer, isAuthError } from "./normalize.js";
 import { tomlString, tomlTable } from "./toml.js";
+
+export { isAuthError };
+
+/** worker の run に timeoutMs が無い時の既定（Claude の worker と同じ 60 分）。対話には付けない。 */
+export const WORKER_DEFAULT_TIMEOUT_MS = 60 * 60 * 1000;
 
 export type CodexRunDeps = {
   /** codex の実行 file（test では node） */
@@ -36,14 +41,6 @@ const str = (v: unknown): string | undefined => (typeof v === "string" ? v : und
 /** `${VAR}` / `${VAR:-既定}` の展開。 */
 const expandEnvRefs = (s: string, env: Record<string, string | undefined>): string =>
   s.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g, (_m, name: string, d?: string) => env[name] ?? d ?? "");
-
-/** codexErrorInfo → 認証が要る（unauthorized か HTTP 401） */
-export function isAuthError(info: unknown): boolean {
-  if (info === "unauthorized") return true;
-  if (!isRec(info)) return false;
-  if ("unauthorized" in info) return true;
-  return Object.values(info).some((v) => isRec(v) && v.httpStatusCode === 401);
-}
 
 /** worker の server → client の request への答え。どれも許可しない。 */
 export function workerServerReply(method: string): { reply: ServerRequestReply; declined: boolean } {
@@ -70,7 +67,7 @@ export function workerConfigArgs(req: RunRequest): { args: string[]; env: Record
   const args: string[] = [];
   const conf = (k: string, v: string) => args.push("-c", `${k}=${v}`);
   conf("shell_environment_policy.filters", tomlTable(SHELL_ENV_EXCLUDE_PATTERNS.map((p): [string, string] => [p, tomlString("exclude")]), true));
-  if (req.appendInstructions) conf("developer_instructions", tomlString(req.appendInstructions));
+  if (req.instructions) conf("developer_instructions", tomlString(req.instructions));
   const extraEnv: Record<string, string> = {};
   if (req.mcpServers?.length) {
     const defs: Record<string, McpServerDef> = {};
@@ -162,7 +159,7 @@ export function startCodexWorker(req: RunRequest, signal: AbortSignal, deps: Cod
       const u = isRec(p.tokenUsage) ? p.tokenUsage : {};
       const total = isRec(u.total) && typeof u.total.totalTokens === "number" ? u.total.totalTokens : undefined;
       const win = typeof u.modelContextWindow === "number" ? u.modelContextWindow : undefined;
-      if (total !== undefined) usage = { contextTokens: total, contextWindow: win ?? 0 };
+      if (total !== undefined) usage = { contextTokens: total, contextWindow: win ?? null };
     }
     if (n.method === NOTIFICATION_METHODS.error) {
       const err = isRec(p.error) ? p.error : {};
@@ -189,6 +186,9 @@ export function startCodexWorker(req: RunRequest, signal: AbortSignal, deps: Cod
   }
 
   async function main(): Promise<void> {
+    // start の直後の abort を先に受ける（終端の後に子を起こさない・host に onSpawn を届けない）
+    await Promise.resolve();
+    if (ended) return;
     const cfg = workerConfigArgs(req);
     const d = startCodexAppServer({
       codexPath: deps.codexPath,
@@ -221,7 +221,7 @@ export function startCodexWorker(req: RunRequest, signal: AbortSignal, deps: Cod
         /* 無視 */
       }
     }
-    if (ended) return stopAll();
+    if (ended) return stopAll(); // 終端の後に起きた子は plugin 自身が止める
 
     const init = await d.initialize({ clientInfo: { name: "bantou-worker", version: "0" } }, deps.rpcTimeoutMs ? { timeoutMs: deps.rpcTimeoutMs } : undefined);
     if (!init.ok) return rpcFailure(init, "initialize");
@@ -281,7 +281,8 @@ export function startCodexWorker(req: RunRequest, signal: AbortSignal, deps: Cod
     return finish({ outcome: "ok", finalText: text });
   }
 
-  if (req.timeoutMs && req.timeoutMs > 0) timer = setTimeout(() => void fail("timed_out", `時間切れ（${req.timeoutMs}ms）`, { timedOut: true }), req.timeoutMs);
+  const limitMs = req.timeoutMs && req.timeoutMs > 0 ? req.timeoutMs : WORKER_DEFAULT_TIMEOUT_MS;
+  timer = setTimeout(() => void fail("timed_out", `時間切れ（${limitMs}ms）`, { timedOut: true }), limitMs);
   const onAbort = () => void finish({ outcome: "cancelled" });
   if (signal.aborted) onAbort();
   else signal.addEventListener("abort", onAbort, { once: true });
