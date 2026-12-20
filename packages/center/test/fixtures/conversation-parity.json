@@ -4649,6 +4649,43 @@
     ]
    }
   },
+  "G5 Codex 追加の発言の答えが来ない": {
+   "why": "知らせの理由を、日本語の文にする（前は timeout の語だけ）",
+   "expect": {
+    "sent": true,
+    "requests": [
+     [
+      "turnStart",
+      "one"
+     ],
+     [
+      "turnSteer",
+      "two"
+     ]
+    ],
+    "state": "busy",
+    "restarts": 0,
+    "inputLocked": false,
+    "locked": true,
+    "states": [
+     "starting>ready",
+     "ready>busy"
+    ],
+    "calls": [
+     "id:th-1"
+    ],
+    "events": [
+     "user_message text=one queued=false from=center",
+     "status state=running",
+     "user_message text=two queued=true from=center",
+     "notice level=warn code=steer_failed text=codex の答えが時間内に来ない"
+    ],
+    "sentLog": [
+     "text=one files= from=center thread=th-1",
+     "text=two files= from=center thread=th-1"
+    ]
+   }
+  },
   "G7 Codex 最初の発言の答えの前の入力": {
    "why": "起動の指示が渡ったと分かるまで、入力を受けない",
    "expect": {

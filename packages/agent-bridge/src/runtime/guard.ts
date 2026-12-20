@@ -178,7 +178,7 @@ function normalizeReceipt(r: unknown, agentId?: string): SendReceipt {
     if (!(r.started instanceof Promise) && !(isObj(r.started) && typeof (r.started as { then?: unknown }).then === "function")) throw new AgentRuntimeError("plugin_error", "send returned an invalid receipt (started)", agentId);
     return { ...base, started: normalizeStarted(r.started as Promise<unknown>, agentId) };
   }
-  if (isObj(r) && r.accepted === false && typeof r.code === "string" && typeof r.reason === "string") return { accepted: false, code: r.code as RunErrorCode, reason: r.reason };
+  if (isObj(r) && r.accepted === false && typeof r.code === "string" && typeof r.reason === "string") return { accepted: false, code: r.code as RunErrorCode, reason: r.reason, ...(r.interrupted === true ? { interrupted: true as const } : {}) };
   throw new AgentRuntimeError("plugin_error", "send returned an invalid receipt", agentId);
 }
 

@@ -330,7 +330,7 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
       const restarting = session.state === "starting";
       if (finishing || (!restarting && !session.canSend())) throw stopped();
       if (late.delete(no)) return { accepted: false, code: "timed_out", reason: SEND_LATE_TEXT }; // 断りはもう返してある
-      if (no <= dropped) return { accepted: false, code: "provider_error", reason: SEND_INTERRUPTED_TEXT };
+      if (no <= dropped) return { accepted: false, code: "provider_error", reason: SEND_INTERRUPTED_TEXT, interrupted: true };
       if (restarting) await order.peer(settledState(no));
       // turn の id が分かるまでは、追加の発言の相手が決まらない。終わった turn への追加が断られて送り直す間も、追い越さない様に待つ（上限つき）
       else if (blocked(no)) await order.peer(unblocked(no)); // 待つ間に落ちたら、上へ戻って起こし直しを待つ
@@ -411,7 +411,7 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
       }
     })(),
     send(input) {
-      if (finishing) return Promise.reject(new AgentRuntimeError("run_closed", "the run is closed"));
+      if (finishing) return Promise.reject(stopped());
       const no = ++asked;
       let timer: ReturnType<typeof setTimeout> | undefined;
       const limit = new Promise<SendReceipt>((resolve) => {

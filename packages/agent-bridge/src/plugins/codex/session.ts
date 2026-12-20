@@ -129,6 +129,11 @@ export interface CodexSession {
 /** 失敗の知らせに添える理由（答えの種類だけの語を、そのまま画面へ出さない） */
 const failureReason = (r: { message?: string; rpcKind?: string }): string | undefined =>
   r.rpcKind === "timeout" ? "codex の答えが時間内に来ない" : r.rpcKind === "exited" ? "codex が途中で終わった" : r.message;
+/** 相手の返事の失敗を、知らせの文にする */
+const replyReason = (r: { kind: string; error?: { message: string } }): string => failureReason({ message: r.error?.message, rpcKind: r.kind }) || "codex へ送れなかった";
+/** 断られた追加の発言を送り直さなかった理由（利用者に出る文） */
+const RESEND_INTERRUPTED_TEXT = "中断したので、追加の発言は送りませんでした";
+const RESEND_STOPPED_TEXT = "codex が止まったので、追加の発言は送りませんでした";
 const withReason = (text: string, reason: string | undefined): string => (reason ? `${text}（${reason}）` : text);
 
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -325,7 +330,7 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
       const cut = s.cut !== interrupts;
       if (!cut && state === "starting") continue;
       s.at = "again";
-      s.resend!(cut ? "中断したので、断られた発言は送り直さない" : !driver || stopping || (state !== "ready" && state !== "busy") ? "app-server が止まりました" : null);
+      s.resend!(cut ? RESEND_INTERRUPTED_TEXT : !driver || stopping || (state !== "ready" && state !== "busy") ? RESEND_STOPPED_TEXT : null);
     }
     // 使い終わった turn の timer を残さない
     for (const [turn, o] of overTurns) if (!sends.some((s) => s.turn === turn && s.how === "steer")) { clearTimeout(o.timer); overTurns.delete(turn); }
@@ -338,7 +343,7 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
   const dropSends = () => {
     for (const o of overTurns.values()) clearTimeout(o.timer);
     overTurns.clear();
-    for (const s of sends) if (s.at === "refused") { s.at = "again"; s.resend!("app-server が止まりました"); }
+    for (const s of sends) if (s.at === "refused") { s.at = "again"; s.resend!(RESEND_STOPPED_TEXT); }
   };
 
   const fail = async (code: string, text: string) => {
@@ -390,12 +395,16 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
   const steerTurn = async (s: Send): Promise<CodexSendOutcome> => {
     const r = await s.d.turnSteer({ threadId: s.tid, input: s.input, expectedTurnId: s.turn! });
     if (r.ok) return { ok: true };
-    if (driver === s.d && !stopping) hooks.onNotice("warn", "steer_failed", r.error?.message ?? r.kind);
     // turn が終わった直後の追加の発言: app-server が「はっきり断った」（JSON-RPC の error の応答）時だけ、1 回だけ turn/start で送り直す。
     // 時間切れ・切断・書けなかった（届いたか分からない）時は送り直さない（二重に送らない）。断りの文は見ず、code と型だけで決める。
-    if (r.kind !== "error" || r.error?.code !== RPC_INVALID_REQUEST) return { ok: false, message: r.error?.message ?? r.kind };
+    if (r.kind !== "error" || r.error?.code !== RPC_INVALID_REQUEST) {
+      if (driver === s.d && !stopping) hooks.onNotice("warn", "steer_failed", replyReason(r));
+      return { ok: false, message: r.error?.message ?? r.kind };
+    }
     const go = await new Promise<{ sent: Promise<CodexSendOutcome> } | { why: string }>((resolve) => {
       s.resend = (why) => {
+        // 知らせは、送り直すかが決まった所で 1 件だけ出す（止めた時は出さない）
+        if (!stopping) hooks.onNotice("warn", "steer_failed", why ?? replyReason(r));
         if (why !== null) return resolve({ why });
         s.d = driver!; // 起こし直した後は、新しい process
         s.tid = sessionId!;
@@ -434,7 +443,7 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
           }
           return { ok: true };
         }
-        hooks.onNotice("error", "turn_start_failed", r.error?.message ?? r.kind);
+        hooks.onNotice("error", "turn_start_failed", replyReason(r));
         // 動いている turn か、答えを待つほかの turn/start が在れば、待機に戻さない
         if (state === "busy" && turnId === null && !sends.some((x) => x !== s && x.how === "start" && x.turn === null)) setState("ready");
         return { ok: false, message: r.error?.message ?? r.kind };

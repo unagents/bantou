@@ -86,10 +86,12 @@ export function sendBlockOf(o: { text: string; locked: boolean; sending: boolean
 
 export const LOCKED_TEXT = "起動の直後で入力が止められています。少し待ってから送ってください";
 
-/** 送った結果の知らせ（null = 知らせ無し）。 */
-export function sendNoticeOf(result: SendMessageResult): string | null {
+/** 送った結果の知らせ（null = 知らせ無し）。interrupted = 渡す前に中断で取りやめた、refused = 動いているが渡せなかった（center が返す。理由は会話に出る）。 */
+export function sendNoticeOf(result: SendMessageResult | "interrupted" | "refused"): string | null {
   if (result === "ok") return null;
   if (result === "locked") return LOCKED_TEXT;
+  if (result === "interrupted") return "中断したので送りませんでした";
+  if (result === "refused") return "送れませんでした。理由は会話に出ています";
   return "session が動いていないので送れませんでした";
 }
 

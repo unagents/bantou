@@ -123,6 +123,9 @@ describe("composer (UI5)", () => {
   test("result notices", () => {
     assert.equal(sendNoticeOf("ok"), null);
     assert.match(sendNoticeOf("not_running")!, /動いていない/);
+    // 中断で取りやめた・動いているが渡せなかった時は、「動いていない」と言わない
+    assert.equal(sendNoticeOf("interrupted"), "中断したので送りませんでした");
+    assert.equal(sendNoticeOf("refused"), "送れませんでした。理由は会話に出ています");
     assert.match(sendNoticeOf("locked")!, /止められて/);
   });
   test("Esc interrupts only while working, not while composing or with candidates shown", () => {
