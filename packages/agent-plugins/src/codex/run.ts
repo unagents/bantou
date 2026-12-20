@@ -142,7 +142,7 @@ export function startCodexWorker(req: RunRequest, signal: AbortSignal, deps: Cod
 
   /** rpc の失敗 → error の code */
   function rpcFailure(r: Extract<RpcResult, { ok: false }>, what: string): Promise<void> {
-    if (spawnFailed) return fail("executable_missing", "codex を起こせない");
+    if (spawnFailed || (driver && driver.pid === undefined)) return fail("executable_missing", "codex を起こせない");
     if (r.kind === "exited") return fail("crashed", `app-server が終わった（${what}。${exitInfo ? `code=${exitInfo.code} signal=${exitInfo.signal}` : "exit 不明"}）`);
     if (r.kind === "timeout") return fail("provider_error", `${what} に app-server が応答しない`);
     if (r.kind === "not_sent") return fail("crashed", `${what} を送れない`);
@@ -256,7 +256,7 @@ export function startCodexWorker(req: RunRequest, signal: AbortSignal, deps: Cod
     const done = await completed;
     if (ended) return;
     if (done.__exited) {
-      if (spawnFailed) return fail("executable_missing", "codex を起こせない");
+      if (spawnFailed || d.pid === undefined) return fail("executable_missing", "codex を起こせない");
       const e = exitInfo as { code: number | null; signal: NodeJS.Signals | null } | null;
       return fail("crashed", `turn の途中で app-server が終わった（code=${e?.code} signal=${e?.signal}）`, e?.signal ? { signal: e.signal } : {});
     }
