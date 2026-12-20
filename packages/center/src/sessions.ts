@@ -577,8 +577,11 @@ export function createSessionManager(opts: {
    * 順番が来る前に利用者が起こした・止めた・眠らせた・消した・改名した物は、起動の入口（下の supervisor）がここから外す（後から起こさない）。
    */
   const toRestore = new Map<string, "waiting" | "starting">();
+  /** 組み立て中に眠らせた session。残りの組み立てが済む（起こさずに捨てる）のを待たずに「眠り」と見せる。定義はその間もまだ使っている（starting は外さない）。 */
+  const sleptWhileStarting = new Set<string>();
   const whileStarting = async <T,>(name: string, fn: () => Promise<T>): Promise<T> => {
     starting.set(name, (starting.get(name) ?? 0) + 1);
+    sleptWhileStarting.delete(name);
     try {
       return await fn();
     } finally {
@@ -586,6 +589,7 @@ export function createSessionManager(opts: {
       if (n > 0) starting.set(name, n);
       else {
         starting.delete(name);
+        sleptWhileStarting.delete(name);
         // 起きずに終わった: 一覧の「起動中」を見た画面に、元の状態を知らせる
         if (!conv.sessions.has(name)) opts.events?.publish({ reason: "changed", name });
       }
@@ -1233,7 +1237,7 @@ export function createSessionManager(opts: {
   const info = (raw: RcStatus): SessionInfo => {
     const sup = conv?.sessions.get(raw.project);
     const s0 = statusOf(raw);
-    const booting = s0.state === "stopped" && (starting.has(raw.project) || toRestore.has(raw.project));
+    const booting = s0.state === "stopped" && !sleptWhileStarting.has(raw.project) && (starting.has(raw.project) || toRestore.has(raw.project));
     const s: RcStatus = booting ? { ...s0, state: "starting" } : s0;
     const base = infoOfStatus(s);
     if (!sup) return base;
@@ -2458,7 +2462,8 @@ export function createSessionManager(opts: {
     sleep: (name, sleepOpts) =>
       serial(async () => {
         const rec = savedOrThrow(name);
-        if (rec.sleeping === true && supervisor.status(name).state === "stopped") return info(supervisor.status(name));
+        // 起動の組み立て中は「もう眠っている」と見なさない（組み立てを止めないと、この後に起きる）
+        if (rec.sleeping === true && supervisor.status(name).state === "stopped" && !starting.has(name)) return info(supervisor.status(name));
         // 会話の id が未着のまま止めると、起こす時に直近の会話へ戻る。先に待って記録に入れる
         if (rec.sleeping !== true) {
           const id = await awaitConversationId(name, rec.agent);
@@ -2471,11 +2476,13 @@ export function createSessionManager(opts: {
         if (sleepOpts?.handoff) rec.sleepHandoff = { id: sleepOpts.handoff.id, stored: sleepOpts.handoff.stored, ...(sleepOpts.handoff.session ? { session: sleepOpts.handoff.session } : {}), ...(sleepOpts.handoff.fallback ? { fallback: true as const } : {}) };
         else delete rec.sleepHandoff;
         const undo = (): void => {
+          sleptWhileStarting.delete(name);
           delete rec.sleeping;
           if (prevHandoff) rec.sleepHandoff = prevHandoff;
           else delete rec.sleepHandoff;
         };
         rec.sleeping = true;
+        if (starting.has(name)) sleptWhileStarting.add(name);
         stopping(name, true);
         try {
           await persist();
