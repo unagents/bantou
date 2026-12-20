@@ -18,6 +18,7 @@ import { createClaudeTestConversation } from "./helpers/claude-conversation.js";
 import { buildClaudeStreamArgs } from "../src/agents/claude/launch.js";
 import { createTempChats, type TempChats } from "../src/temp/temp-chats.js";
 import { isTempKey } from "../src/temp/types.js";
+import { waitUntil } from "./helpers/wait-until.js";
 
 const ROOT = mkdtempSync(join(fileURLToPath(new URL("./", import.meta.url)), ".tmp-temp-gql-"));
 const FAKE_MAIN = fileURLToPath(new URL("./fixtures/fake-claude-supervisor.mjs", import.meta.url));
@@ -242,10 +243,10 @@ test("6: can_use_tool: Edit は断る、ls は通る、rm x は断る、表に�
   for (const [decision, want] of [["allow", "allow"], ["deny", "deny"]] as const) {
     const n = await callTool("Bash", { command: "zzz-unknown-cmd --x" });
     let asks: { askId: string; data: { reason?: unknown } }[] = [];
-    for (let i = 0; i < 200 && asks.length === 0; i++) {
+    await waitUntil("pendingAsks に聞きが出る", async () => {
       asks = (await run(ASKS, { s: "proj#temp" })).data!.pendingAsks;
-      if (asks.length === 0) await new Promise((r) => setTimeout(r, 10));
-    }
+      return asks.length > 0;
+    }, { state: () => asks });
     assert.equal(asks.length, 1, "表に無い command は pendingAsks に出る");
     assert.equal(typeof asks[0].data.reason, "string", "関門が聞く理由が付く");
     assert.ok((asks[0].data.reason as string).length > 0);

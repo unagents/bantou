@@ -26,6 +26,13 @@
 - **center の job が通っても、実 SDK の型・起動に合う事の証拠にはならない。**
 - 実 SDK の typecheck・binary・会話の起動、署名、既存の版からの更新は、今までどおり認可済みの環境で行う（`docs/ops/release.md`・`docs/ops/jai-setup.md`）。
 
+## test の決まり（本物の CLI を起動しない）
+- test は本物の `claude`・`codex` を起動しない。`scripts/test-guard/`（cli-guard.mjs・run.mjs）が、center・server・agent-bridge の `npm test`（bun の組も）と、公開の center の job（`.github/ci/center-test.mjs`）で、子の環境だけ（PATH の先頭・HOME・SHELL）に、呼ばれたら rc 99 で落ちる偽を置く。必要な物は、偽の実行 file を設定で明示して閉じる（host の claude・codex の有無で結果が替わる test を作らない）。
+- 番人そのものの test（`scripts/test-guard/cli-guard.test.mjs`）は、`packages/center/scripts/test.mjs` と、公開の center の job（`.github/ci/center-test.mjs`。件数は check.sh の「# tests N」に数えられる）で流す。center・server・agent-bridge の入口は、Ctrl-C・SIGTERM で番人の一時 dir を消してから終わる。
+- 番人を通らない入口: 公開の `screens`（ui の `bun test`・center-client・web の unit）は、claude・codex を起動しない（子 process を起こす web の test も、これらを呼ばない）ので、番人なしで流す。
+- 本物が要る確かめ（実 SDK の受入など）は、番人を通さず手で流す（`npm test` でなく、test の file を直接 `node --import tsx --test <file>`）。公開の検証には入れない。
+- 本物の I/O（file・子 process・socket）を待つ時は、回数の loop でなく `waitUntil`（packages/center/test/helpers/wait-until.ts）で、実時間で待つ。
+
 ## 流していない test（center）
 
 公開の Linux の runner で成り立たない物は、`.github/ci/center-test.mjs` が名前と理由を log に出して外す。**合格ではなく、未検証。** macOS で流す（`packages/center` で `npm test`。release の前の test は `docs/ops/release.md` の 3 節）。
