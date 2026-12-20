@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { killGroup as killGroupShared } from "@agent-hand/bantou-agent-runtime/process";
 import { createWriteStream, type WriteStream } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
@@ -218,16 +219,7 @@ export function readResultDetails(lastLine: string): { usage: ResultUsage | null
  * 孫まで止める。group が無い・pid が無い場合は子 1 本へ送る。
  */
 export function killGroup(child: Pick<ChildProcess, "pid" | "kill">, signal: NodeJS.Signals): void {
-  if (child.pid !== undefined && child.pid > 1) {
-    try {
-      process.kill(-child.pid, signal);
-      return;
-    } catch (e) {
-      const code = (e as NodeJS.ErrnoException).code;
-      if (code !== "ESRCH" && code !== "EPERM") throw e;
-    }
-  }
-  child.kill(signal);
+  killGroupShared(child, signal, { mode: "strict" });
 }
 
 /** claude -p を 1 回起動する。reject しない。 */

@@ -133,6 +133,7 @@
         "bantou": "bin/bantou.mjs",
       },
       "devDependencies": {
+        "@agent-hand/bantou-agent-runtime": "workspace:*",
         "@agent-hand/bantou-protocol": "^0.2.0",
         "@modelcontextprotocol/sdk": "^1.32.2",
         "@types/node": "^22.0.0",

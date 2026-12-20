@@ -34,7 +34,8 @@ export const CONVERSATION_EVENT_KINDS = [
 ] as const satisfies readonly ConversationEventKind[];
 
 export type RunOutcome = "ok" | "error" | "cancelled";
-export type RunUsage = { contextTokens: number; contextWindow: number };
+/** 片方だけ分かる時に値を落とさないよう、各項目は null を取れる。両方 null の時は usage を付けない。 */
+export type RunUsage = { contextTokens: number | null; contextWindow: number | null };
 /** 1 run の結果。終端の event に載る。error の時は `error` が付く。 */
 export type RunResult = {
   outcome: RunOutcome;

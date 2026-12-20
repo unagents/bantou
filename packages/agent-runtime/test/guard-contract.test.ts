@@ -197,6 +197,28 @@ describe("guard: concurrent next / return", () => {
   });
 });
 
+describe("guard: terminal delivered once to concurrent readers", () => {
+  it("abort + close at once with 3 pending next(): [run_end, done, done]", async () => {
+    const ac = new AbortController();
+    const { h } = start("close-hang", { closeGraceMs: 20 }, {}, ac.signal);
+    const it = h.events[Symbol.asyncIterator]();
+    const ps = [it.next(), it.next(), it.next()];
+    ac.abort();
+    void h.close();
+    const rs = await within(1000, Promise.all(ps), "3 next");
+    assert.deepEqual(rs.map((r) => (r.done ? "done" : r.value.kind)), ["run_end", "done", "done"]);
+  });
+  it("return() while next() is pending closes the run: send -> run_closed, plugin closed once", async () => {
+    const { h, stats } = start("close-hang", { closeGraceMs: 20 });
+    const it = h.events[Symbol.asyncIterator]();
+    const p = it.next();
+    await it.return!();
+    await within(500, p, "pending next");
+    await assert.rejects(h.send({ text: "x" }), { code: "run_closed" });
+    assert.equal(stats.closes, 1);
+  });
+});
+
 describe("error shapes", () => {
   const code = (c: string) => (e: unknown) => e instanceof AgentRuntimeError && e.code === c && e.cause instanceof Error;
   it("create / probe (sync and async) / send / interrupt exceptions become typed errors with cause", async () => {

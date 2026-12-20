@@ -89,3 +89,84 @@ describe("onExit ordering", () => {
     assert.deepEqual(log, ["exit", "run_end"]);
   });
 });
+
+describe("abort listener and close timer are cleaned up", () => {
+  it("removes the abort listener once the run has ended", async () => {
+    const ac = new AbortController();
+    const calls: string[] = [];
+    const orig = ac.signal.removeEventListener.bind(ac.signal);
+    (ac.signal as { removeEventListener: unknown }).removeEventListener = (t: string, ...rest: unknown[]) => { calls.push(t); return (orig as (...a: unknown[]) => void)(t, ...rest); };
+    await collect(guardHandle(handle(gen([ok])), ac.signal));
+    assert.ok(calls.includes("abort"), "removeEventListener('abort') was called");
+  });
+  it("clears the close grace timer (asserts, does not hang)", async () => {
+    const made: unknown[] = [];
+    const cleared: unknown[] = [];
+    const realSet = globalThis.setTimeout, realClear = globalThis.clearTimeout;
+    globalThis.setTimeout = ((fn: () => void, ms?: number, ...a: unknown[]) => { const t = realSet(fn, ms, ...a); if (ms === 777_000) made.push(t); return t; }) as typeof setTimeout;
+    globalThis.clearTimeout = ((t: Parameters<typeof clearTimeout>[0]) => { cleared.push(t); return realClear(t); }) as typeof clearTimeout;
+    let leftover: ReturnType<typeof realSet> | undefined;
+    try {
+      const h = guardHandle(handle(gen([ok])), sig(), { closeGraceMs: 777_000 });
+      await collect(h);
+      await h.close();
+      assert.equal(made.length, 1, "one grace timer was made");
+      assert.ok(cleared.includes(made[0]), "the grace timer was cleared");
+    } finally {
+      globalThis.setTimeout = realSet; globalThis.clearTimeout = realClear;
+      for (const t of made) { leftover = t as ReturnType<typeof realSet>; realClear(leftover); } // 失敗した時に test process を止めない
+    }
+  });
+});
+
+describe("output and abort reasons", () => {
+  const schema = { type: "object", properties: { a: { type: "string" } } };
+  it("ok without structuredOutput under an outputSchema is output_invalid, keeping the other fields", async () => {
+    const r = end((await collect(guardHandle(handle(gen([{ kind: "run_end", result: { outcome: "ok", finalText: "t", providerSessionId: "s", usage: { contextTokens: 1, contextWindow: 2 }, durationMs: 7 } }])), sig(), { outputSchema: schema })))[0]);
+    assert.equal(r.outcome, "error");
+    assert.equal(r.error?.code, "output_invalid");
+    assert.equal(r.finalText, "t");
+    assert.equal(r.providerSessionId, "s");
+    assert.deepEqual(r.usage, { contextTokens: 1, contextWindow: 2 });
+    assert.equal(r.durationMs, 7);
+  });
+  it("invalid structuredOutput keeps finalText / providerSessionId / usage / durationMs", async () => {
+    const r = end((await collect(guardHandle(handle(gen([{ kind: "run_end", result: { outcome: "ok", structuredOutput: { a: 1 }, finalText: "t", providerSessionId: "s", durationMs: 7 } }])), sig(), { outputSchema: schema })))[0]);
+    assert.equal(r.error?.code, "output_invalid");
+    assert.equal(r.finalText, "t");
+    assert.equal(r.providerSessionId, "s");
+    assert.equal(r.durationMs, 7);
+  });
+  it("no outputSchema: ok without structuredOutput stays ok", async () => {
+    assert.equal(end((await collect(guardHandle(handle(gen([ok])), sig())))[0]).outcome, "ok");
+  });
+  const abortWith = async (reason?: unknown) => {
+    const ac = new AbortController();
+    const h = guardHandle(handle((async function* () { await new Promise(() => undefined); yield turn; })()), ac.signal);
+    if (reason === undefined) ac.abort(); else ac.abort(reason);
+    return end((await collect(h))[0]).reason;
+  };
+  it("abort reason: Error message, string as is, truncated, default 'aborted'", async () => {
+    assert.equal(await abortWith(new Error("user pressed stop")), "user pressed stop");
+    assert.equal(await abortWith("timeout 5s"), "timeout 5s");
+    assert.equal((await abortWith("x".repeat(1000)))?.length, 200);
+    assert.equal(await abortWith(), "aborted");
+    assert.equal(await abortWith(42), "aborted");
+  });
+});
+
+describe("hooks after the terminal", () => {
+  it("onSpawn / onExit after the terminal are not forwarded to the host; onSpawn is logged", async () => {
+    const log: string[] = [];
+    const warns: string[] = [];
+    const logger = { debug() {}, info() {}, warn: (m: string) => { warns.push(m); }, error() {} };
+    const { hooks, state } = wrapHooks({ onSpawn: () => log.push("spawn"), onExit: () => log.push("exit") }, logger);
+    const h = guardHandle(handle(gen([ok])), sig(), { process: state });
+    await collect(h);
+    hooks.onSpawn!({ pid: 1, pgid: 1 });
+    hooks.onExit!();
+    state.fireExit();
+    assert.deepEqual(log, []);
+    assert.equal(warns.length, 1);
+  });
+});
