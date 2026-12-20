@@ -8,6 +8,8 @@ import { log as defaultLog, type Logger } from "../log.js";
 import { CODEX_WORDING } from "./codex/wording.js";
 import type { AgentWording } from "./wording.js";
 import type { AgentCapabilities, AgentId, InteractiveAgentAdapter } from "./types.js";
+import { createCodexPlugin } from "@agent-hand/bantou-agent-bridge/plugins/codex";
+import { hostDeps } from "./claude/conversation.js";
 import { createBuiltinRegistry, type BuiltinRegistryOptions } from "@agent-hand/bantou-agent-bridge/plugins/builtin";
 import type { AgentRegistry } from "@agent-hand/bantou-agent-bridge/runtime";
 import { MODEL_OPTION, type AgentDescriptor, type AgentOptionSpec, type AgentProbe } from "./descriptor.js";
@@ -69,8 +71,12 @@ export interface AgentAvailability {
 
 /** codex の実行 file の確かめ（版は持たない）。 */
 const codexProbeWith = (resolve: typeof resolveCodex) => async (log: Logger): Promise<AgentProbe> => {
-  const r = await resolve(undefined, log);
-  return r.ok ? { ok: true, path: r.path, source: r.source } : { ok: false, reason: r.reason };
+  // 判定は共有の plugin（agent-bridge）の probe。実行 file の path・source は plugin の probe が返さないので、同じ resolve の結果を控えて使う
+  let found: Awaited<ReturnType<typeof resolveCodex>> | undefined;
+  const plugin = createCodexPlugin({ catalog: null, resolve: async () => (found = await resolve(undefined, log)) });
+  const r = await plugin.create(hostDeps((m) => log(m))).probe({ platform: process.platform, env: process.env });
+  if (r.available && found?.ok) return { ok: true, path: found.path, source: found.source };
+  return { ok: false, reason: r.available ? (found && !found.ok ? found.reason : "codex の実行 file を確かめられない") : r.reason };
 };
 
 /** JAI の SDK の addon の確かめ（見つからない・版を読めない時は理由つきで選べない）。path = addon の場所。 */
@@ -104,18 +110,36 @@ export function conversationFactoryFor(id: AgentId): NonNullable<AgentDescriptor
 /** 実行 file の確かめの結果（probeAgents が更新する。確かめる前は「未確認」で選べない）。 */
 const probes = new Map<AgentId, AgentProbe>();
 const probeOf = (id: AgentId): AgentProbe => probes.get(id) ?? { ok: false, reason: `${id} の実行 file をまだ確かめていない` };
+/** 確かめがこの時間で終わらない時は前の答え（無ければ「使える」）のまま（起動の時に理由が出る）。 */
+export const PROBE_TIMEOUT_MS = 5000;
+let probeFlight: Promise<void> | null = null;
 
 /**
  * 確かめの要る部品の実行 file を確かめ直す（遅い host を待たせないよう、API の入口で呼ぶ）。
  * resolve = codex の探し方の差し替え（test 用）。
  */
-export async function probeAgents(resolve?: typeof resolveCodex): Promise<void> {
+export function probeAgents(resolve?: typeof resolveCodex): Promise<void> {
+  // 同時に何回聞かれても確かめは 1 つ（差し替えの resolve を渡した test は、その場で確かめる）
+  if (resolve) return runProbes(resolve);
+  return (probeFlight ??= runProbes().finally(() => { probeFlight = null; }));
+}
+/** 一覧用: 確かめを始めるだけで待たない（前の答え・「使える」を返し、裏で更新）。 */
+export function refreshProbesInBackground(): void { void probeAgents().catch(() => undefined); }
+
+const withTimeout = <T,>(p: Promise<T>, ms: number): Promise<T | "timeout"> => {
+  let t: ReturnType<typeof setTimeout>;
+  return Promise.race([p, new Promise<"timeout">((r) => { t = setTimeout(() => r("timeout"), ms); })]).finally(() => clearTimeout(t));
+};
+
+async function runProbes(resolve?: typeof resolveCodex): Promise<void> {
   await Promise.all(
     agentDescriptors().map(async (d) => {
       const probe = resolve && d.id === "codex" ? codexProbeWith(resolve) : d.probe;
       if (!probe) return;
       try {
-        probes.set(d.id, await probe(defaultLog));
+        const r = await withTimeout(probe(defaultLog), PROBE_TIMEOUT_MS);
+        if (r !== "timeout") probes.set(d.id, r);
+        else if (!probes.has(d.id)) probes.set(d.id, { ok: true, path: d.id, source: "PATH" }); // 時間切れは「使える」
       } catch (e) {
         probes.set(d.id, { ok: false, reason: `${d.id} の実行 file を確かめられない: ${e instanceof Error ? e.message : String(e)}` });
       }
@@ -165,7 +189,8 @@ const claudeReason = (): string | null => (claudeCheck ? claudeCheck() : null);
 /** この版の center が使えるエージェント。確かめの要る部品は実行 file が確かめられた時だけ選べる。 */
 export function listAgents(): AgentAvailability[] {
   return agentDescriptors().map((d) => {
-    const p: AgentProbe | null = d.probe ? probeOf(d.id) : null;
+    // まだ確かめていない間は「使える」（一覧の答えを確かめで待たせない。起動の時に理由が出る）
+    const p: AgentProbe | null = d.probe ? (probes.get(d.id) ?? { ok: true, path: d.id, source: "PATH" }) : null;
     // 確かめの無い部品（既定の部品）は、daemon が渡した確かめ元で見る（渡される前は選べる）
     const reason = p ? (p.ok ? null : p.reason) : d.id === DEFAULT_AGENT ? claudeReason() : null;
     return { id: d.id, label: labelOf(d.id, d.capabilities.label), available: reason === null, reason, capabilities: d.capabilities, options: d.options, login: d.login !== null };
