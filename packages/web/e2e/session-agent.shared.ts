@@ -114,6 +114,9 @@ export function sessionAgentTests(phone: boolean) {
     await expect(f.getByTestId("settings-agent-current")).toHaveText("今: codex（Codex）");
     await expect(model.getByTestId("settings-model-current")).toContainText("既定");
     await expect(model.getByTestId("settings-model-current")).not.toContainText("Opus");
+    // the help names the new agent only (not the old one's name)
+    await expect(model).toContainText("Codex のモデルを");
+    await expect(model).not.toContainText("Claude のモデルを");
     // codex has no model list (the catalog is unavailable): nothing is chosen, so the field stays on the default
     await expect(model.getByTestId("settings-model-input-unavailable")).toContainText("選べません");
     await expect(model.getByTestId("settings-model-input-select")).toHaveCount(0);

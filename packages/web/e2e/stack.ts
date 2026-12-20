@@ -599,7 +599,12 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
       if (!row || !a) return fail("no such session / agent", "OPERATION_FAILED");
       if (a.kind !== (row.agent ?? "claude") && v.acknowledgeNewConversation !== true) return fail("会話は新しく始まる。確認が要る", "OPERATION_FAILED");
       // another kind: the center drops the session's own model (R22)
-      if (a.kind !== (row.agent ?? "claude")) Object.assign(row, { model: null, effectiveModel: null });
+      // the center's row answers the new kind's capabilities (sessions.ts: capabilities follow the saved agent), so the label follows
+      if (a.kind !== (row.agent ?? "claude")) {
+        Object.assign(row, { model: null, effectiveModel: null });
+        const caps = ((tool("agent_list") ?? []) as { id: string; capabilities?: Record<string, unknown> }[]).find((k) => k.id === a.kind)?.capabilities;
+        if (caps) Object.assign(row, { capabilities: caps });
+      }
       Object.assign(row, { agent: String(a.kind), agentId: String(a.id), agentName: String(a.name) });
       const s2 = sessionOf(row as { name: string; state: string });
       return json({ setSessionAgent: { name: s2.name, agent: s2.agent, agentId: s2.agentId, agentName: s2.agentName, model: s2.model, state: s2.state, sleeping: s2.sleeping } }), true;
