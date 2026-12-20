@@ -32,6 +32,8 @@ export type AgentEvent =
       errorKind?: string;
       /** outcome が error の時、本体が使う種類（利用の上限・認証・その他）。部品が写す。無ければ本体は「その他」と見る（claude は今のまま errorKind だけ）。 */
       errorClass?: ErrorClass;
+      /** outcome が aborted の時だけ。center が process を止めた為に切れた（停止・起こし直し。agent・利用者の中断ではない）。 */
+      stopped?: true;
     }
   /** 待機中と分かった（turn の終わりではない。turn の終わりを待つ機能は動かさない）。 */
   | { type: "idle"; at: number }

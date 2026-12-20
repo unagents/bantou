@@ -469,6 +469,8 @@ export function createSessionManager(opts: {
   const convStopSeq = new Map<string, number>();
   /** E1i low: 会話の起動が失敗した理由の種類（supervisor の start の reason。resume の失敗の判定に文言でなくこれを使う）。 */
   const convFailKind = new Map<string, string>();
+  /** center が会話の process を止めている間の session（その間に切れた turn は、agent・利用者の中断と分けて知らせる） */
+  const convStopping = new Set<string>();
   /** 新しい claude の session を supervisor で起こす（会話の session だけ。resumeSessionId が在れば --resume でその会話に戻る）。 */
   /** 一時チャット（sub）。rec・一覧・保存・通知・activity には出ない（center の memory 内だけ）。 */
   const tempChats: TempChats = createTempChats({
@@ -531,7 +533,7 @@ export function createSessionManager(opts: {
     // L1: conversationLaunch が出した BANTOU_SESSION_TOKEN（止める時に revoke する）
     if (spec) conv.tokens.add(rec.name);
     // B15: supervisor の状態と hub の event から今の AgentEvent を作り、daemon の購読者へ流す
-    const bridge = createConversationAgentEvents({ publish: (evs) => opts.onConversationAgentEvents?.(rec.name, evs) });
+    const bridge = createConversationAgentEvents({ publish: (evs) => opts.onConversationAgentEvents?.(rec.name, convStopping.has(rec.name) ? evs.map((e) => (e.type === "turn-ended" && e.outcome === "aborted" ? { ...e, stopped: true as const } : e)) : evs) });
     conv.unsub.get(rec.name)?.();
     conv.startedAt.set(rec.name, new Date().toISOString());
     opts.onUsageEpoch?.(rec.name);
@@ -667,7 +669,8 @@ export function createSessionManager(opts: {
     conv.brokers.get(name)?.cancelAll();
     conv.brokers.delete(name);
     if (s) {
-      await s.stop();
+      convStopping.add(name);
+      try { await s.stop(); } finally { convStopping.delete(name); }
       // R35 L1: 止めている間に新しい supervisor が入った（直列化された start の restartFresh・wake）なら、名前の entry・token・購読・broker・原因は新しい方の物。
       // 名前だけで消すと新しい process が追跡から外れる（止められない）。ここで置いた原因だけを外して戻る
       if (conv.sessions.get(name) !== s) {
