@@ -425,7 +425,11 @@ test("codex 12b: 一覧に無いモデルで起動して provider が断った�
       mgr = await w.rebuild();
       await waitUntil("provider の断りが出る", () => (w.codexRecs().filter((r) => r.method === "thread/start" || r.method === "thread/resume").length >= 2 ? true : null), { state: () => w.codexRecs().map((r) => r.method ?? "spawn") });
       const s = mgr.list().find((x) => x.name === "c") as unknown as Record<string, unknown>;
-      assert.ok(JSON.stringify(s).includes("gpt-x1 is not available") || mgr.list().find((x) => x.name === "c")?.state !== "connected", JSON.stringify(s));
+      await waitUntil("state が error", () => (mgr.list().find((x) => x.name === "c")?.state === "error" ? true : null), { state: () => s });
+      assert.match(String(mgr.list().find((x) => x.name === "c")?.lastError), /gpt-x1 is not available/);
+      const notices = (mgr.conversationOf?.("c")?.hub.page("c", { latest: true }, 200).events ?? []).filter((e) => e.kind === "notice" && e.level === "error");
+      assert.equal(notices.length, 1, JSON.stringify(notices));
+      assert.match(String((notices[0] as { text?: string }).text), /gpt-x1 is not available/);
     } finally { delete process.env.FAKE_REJECT_MODEL; }
     // 起動の値がどこにも無く id だけ一覧に無い（定義の既定が一覧に無い）: center が理由つきで断る
     w.defs.codex!.defaultModelId = "gpt-x1";

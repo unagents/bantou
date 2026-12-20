@@ -33,6 +33,10 @@ if (process.env.FAKE_ARGV_LOG) {
     execFileSync("curl", ["-s", "--data-binary", "@-", `${process.env.FAKE_REC_URL}/?f=${encodeURIComponent(process.env.FAKE_ARGV_LOG)}`], { input: line });
   }
 }
+// FAKE_REJECT_MODEL=<id>: --model がその値なら、FAKE_REJECT_MODE が exit の時は起動してすぐ stderr に理由を書いて終わる。他（既定）は、最初の発言の turn を「モデルが無い」の error の result で返す
+const rejectModel = process.env.FAKE_REJECT_MODEL && argv.indexOf("--model") >= 0 && argv[argv.indexOf("--model") + 1] === process.env.FAKE_REJECT_MODEL ? process.env.FAKE_REJECT_MODEL : null;
+const rejectText = rejectModel ? `There's an issue with the selected model (${rejectModel}). It may not exist or you may not have access to it.` : "";
+if (rejectModel && process.env.FAKE_REJECT_MODE === "exit") { process.stderr.write(rejectText + "\n"); process.exit(1); }
 out({ type: "system", subtype: "init", session_id: sid, argv });
 const echo = process.env.FAKE_ECHO === "1";
 let cmd = 0;
@@ -108,6 +112,7 @@ rl.on("line", async (l) => {
     }
     // "midturn": 文章を出したまま result を出さない（turn の途中。center の SIGTERM の test 用）
     if (text === "midturn") return out({ type: "assistant", session_id: sid, message: { id: `m-mid-${Date.now()}`, role: "assistant", content: [{ type: "text", text: "partway" }] } });
+    if (rejectModel) return out({ type: "result", subtype: "success", session_id: sid, is_error: true, result: rejectText });
     if (text === "crash") return setTimeout(() => process.exit(3), 10);
     if (text === "ask") return out({ type: "control_request", request_id: "cu1", request: { subtype: "can_use_tool", tool_name: "Bash", input: { command: "ls" }, tool_use_id: "tu-ask" } });
     if (text === "/clear") {
