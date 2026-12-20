@@ -164,7 +164,31 @@ describe("run の情報は必須（欠け・不正は「測れない」）と ru
       await tick();
       assert.equal(out.length, 1, JSON.stringify(run));
       assert.equal(out[0]?.measured, false, JSON.stringify(run));
-      assert.ok(Number.isFinite(out[0]?.runAgeMs) && (out[0]?.runAgeMs as number) >= 0);
+      // 不正な欄は載せない（置き物の値は、host が「別の run の物」と見て捨て、前の値が残る）。正しい欄は載せる
+      const okModel = typeof run?.model === "string", okStart = run?.startedAtMs === 1000;
+      assert.deepEqual(out[0], { measured: false, ...(okModel ? { runModel: run?.model } : {}), ...(okStart ? { runAgeMs: 0 } : {}) }, JSON.stringify(run));
     }
+  });
+  it("不正な run の情報では、覚えているモデルも世代も動かない（前の正しい run の答えを捨てない）", async () => {
+    const out: JaiUsageReport[] = [];
+    const probe = createJaiUsageProbe({ emit: (e) => out.push(e), timeoutMs: 500, now: () => 1000 });
+    let release!: (v: unknown) => void;
+    probe.onRunEnd("r1", { getUsage: () => new Promise((r) => (release = r)) }, { model: "m1", startedAtMs: 900 });
+    probe.onRunEnd("r2", { getUsage: async () => single(9) }, { model: "m2", startedAtMs: NaN });
+    probe.onRunEnd("r3", { getUsage: async () => single(9) }, undefined as never);
+    release(single(10));
+    await tick();
+    assert.deepEqual(out.filter((r) => r.measured), [{ measured: true, usedTokens: 10, runModel: "m1", runAgeMs: 100 }]);
+  });
+  it("経過は、取得を待った分を含む（モデルを A→B→A と戻す間に来た旧い A の答えを、host が見分けられる）", async () => {
+    let t = 1000;
+    const out: JaiUsageReport[] = [];
+    const probe = createJaiUsageProbe({ emit: (e) => out.push(e), timeoutMs: 500, now: () => t });
+    let release!: (v: unknown) => void;
+    probe.onRunEnd("r1", { getUsage: () => new Promise((r) => (release = r)) }, { model: "A", startedAtMs: 900 });
+    t = 3000;
+    release(single(10));
+    await tick();
+    assert.deepEqual(out, [{ measured: true, usedTokens: 10, runModel: "A", runAgeMs: 2100 }]);
   });
 });

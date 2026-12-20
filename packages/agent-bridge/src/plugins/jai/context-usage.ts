@@ -13,7 +13,10 @@ export type VerifiedJaiContextUsage = { usedTokens: number; windowTokens: null; 
  * runModel = 「その run を始めた時に、その session に設定されていたモデルの値。既定のままなら null」。実行子が解決した実モデル名ではない。
  * runAgeMs = その run を始めてから知らせを作るまでの経過（有限で 0 以上の ms。時計の違う process の間で時刻を比べない為、host は受け取った時刻から引いて run の始めを見積もる）。
  */
-export type JaiUsageReport = { measured: true; usedTokens: number; runModel: string | null; runAgeMs: number } | { measured: false; runModel: string | null; runAgeMs: number };
+export type JaiUsageReport =
+  | { measured: true; usedTokens: number; runModel: string | null; runAgeMs: number }
+  /** run の情報が不正だった時は、その欄を載せない（置き物の値を入れると、host が別の run の物と見て捨て、前の値が残る）。 */
+  | { measured: false; runModel?: string | null; runAgeMs?: number };
 
 /** `usage.context.single === true` で inputTokens が有限の非負整数の時だけ値。それ以外は null（測れない）。キャッシュ分は足さない。 */
 export function normalizeJaiUsage(raw: unknown): VerifiedJaiContextUsage | null {
@@ -69,12 +72,14 @@ export function createJaiUsageProbe(o: JaiUsageProbeOptions): JaiUsageProbe {
       if (done.has(runId)) return;
       done.add(runId);
       if (done.size > 64) done.delete(done.values().next().value as string);
-      const model: string | null = typeof run?.model === "string" ? run.model : null;
-      if (lastModel !== undefined && model !== lastModel) generation++;
-      lastModel = model;
+      const model = run?.model === null || typeof run?.model === "string" ? run.model : undefined;
       const startedAtMs = run?.startedAtMs;
-      const ageMs = typeof startedAtMs === "number" && Number.isFinite(startedAtMs) ? now() - startedAtMs : NaN;
-      const runValid = (run?.model === null || typeof run?.model === "string") && Number.isFinite(ageMs) && ageMs >= 0;
+      const startValid = typeof startedAtMs === "number" && Number.isFinite(startedAtMs) && now() >= startedAtMs;
+      // 不正な run の情報では、覚えているモデルも世代も動かさない
+      if (model !== undefined && startValid) {
+        if (lastModel !== undefined && model !== lastModel) generation++;
+        lastModel = model;
+      }
       const gen = generation;
       let settled = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -83,9 +88,11 @@ export function createJaiUsageProbe(o: JaiUsageProbeOptions): JaiUsageProbe {
         settled = true;
         clearTimeout(timer);
         if (gen !== generation) return;
-        const meta = { runModel: model, runAgeMs: runValid ? ageMs : 0 };
+        // 経過は、知らせを作る今までの物（getUsage を待った分も入れる。host は受け取った時刻から引いて run の始めを見積もる）
+        const runAgeMs = startValid ? Math.max(0, now() - startedAtMs) : undefined;
         try {
-          o.emit(u && runValid ? { measured: true, usedTokens: u.usedTokens, ...meta } : { measured: false, ...meta });
+          if (u && model !== undefined && runAgeMs !== undefined) o.emit({ measured: true, usedTokens: u.usedTokens, runModel: model, runAgeMs });
+          else o.emit({ measured: false, ...(model !== undefined ? { runModel: model } : {}), ...(runAgeMs !== undefined ? { runAgeMs } : {}) });
         } catch {
           /* 出口の失敗で会話を止めない */
         }

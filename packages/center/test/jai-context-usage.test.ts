@@ -8,6 +8,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, test } from "node:test";
 import { createAgentEventHub } from "../src/agents/events-hub.js";
 import type { AgentEvent } from "../src/agents/types.js";
@@ -209,9 +210,15 @@ let dir: string;
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "center-jai-usage-"));
 });
+/** test が替える環境変数の、元の値（後で戻す。元が無ければ消す）。 */
+const ENV = ["JAI_ADDON_PATH", "NODE_PATH"] as const;
+const before = new Map(ENV.map((k) => [k, process.env[k]]));
 afterEach(async () => {
-  delete process.env.JAI_ADDON_PATH;
-  delete process.env.NODE_PATH;
+  for (const k of ENV) {
+    const v = before.get(k);
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
   (createRequire(import.meta.url)("node:module") as unknown as { _initPaths(): void })._initPaths();
   setProbeForTest("jai", { ok: false, reason: "test 後" });
   await new Promise((r) => setTimeout(r, 50));
@@ -325,4 +332,72 @@ test("sessions の API: 値 → モデル変更 → 旧い run の答え / 削�
   send({ measured: true, usedTokens: 8, runModel: "m1", runAgeMs: 0 });
   assert.equal(info()?.contextUsage?.usedTokens, 8);
   for (const n of mgr.list().map((s) => s.name)) await mgr.stop(n).catch(() => {});
+});
+
+test("配線: JAI の会話の実行子が出した知らせが、SessionManager の一覧に出る（hub には入らない）。測れない・モデル変更で消える", { timeout: 30_000 }, async () => {
+  const nm = join(dir, "nm"), pkg = join(nm, "@jai-tools", "agent-sdk"), addon = join(dir, `jai-addon.${process.platform}-${process.arch}.node`);
+  await mkdir(join(pkg, "dist"), { recursive: true });
+  await writeFile(join(pkg, "dist", "index.js"), "export {};\n");
+  await writeFile(join(pkg, "package.json"), JSON.stringify({ name: "@jai-tools/agent-sdk", version: JAI_SDK_PINNED_VERSION, exports: { ".": "./dist/index.js" } }));
+  await writeFile(addon, "x");
+  process.env.JAI_ADDON_PATH = addon;
+  process.env.NODE_PATH = nm;
+  (createRequire(import.meta.url)("node:module") as unknown as { _initPaths(): void })._initPaths();
+  const map = new Map<string, RcStatus>();
+  const base: Record<string | symbol, unknown> = {
+    add: (p: { name: string; path: string }) => void map.set(p.name, { project: p.name, path: p.path, state: "stopped", pid: null, sessionUrl: null, environmentUrl: null, restarts: 0, lastExit: null, startedAt: null, args: null, instructions: false, claude: { path: "claude", source: "PATH" }, lastError: null } as unknown as RcStatus),
+    remove: async (n: string) => void map.delete(n),
+    stop: async (n: string) => ({ ...map.get(n) }),
+    status: (n: string) => ({ ...map.get(n)! }),
+    list: () => [...map.values()].map((s) => ({ ...s })),
+  };
+  const supervisor = new Proxy(base, { get: (t, k) => (k in t ? t[k] : k === "then" || k === "conversationLaunch" ? undefined : () => {}) }) as unknown as RemoteControlSupervisor;
+  const agentEvents = createAgentEventHub();
+  let mgr: ReturnType<typeof createSessionManager>;
+  const { contextUsage } = wireContextUsage({ agentEvents, list: () => mgr.list(), publishContext: () => {} });
+  mgr = createSessionManager({
+    config: parseConfig({ workspace: join(dir, "ws"), projects: [], conversationView: true }, join(dir, "c.json")),
+    supervisor, log: () => {}, waitMs: 0,
+    store: createJsonListStore<SavedSession>(join(dir, "sessions.json"), () => {}),
+    agentStore: createJsonListStore<SavedSession>(join(dir, "agent-sessions.json"), () => {}),
+    contextUsage: (n, now) => contextUsage.get(n, now),
+    onUsageEpoch: (n) => contextUsage.bump(n),
+    onConversationAgentEvents: (n, evs) => agentEvents.publish(n, evs),
+    conversation: { jaiPath: process.execPath, jaiPrefixArgs: [fileURLToPath(new URL("../../agent-bridge/test/plugins/jai/fixtures/fake-jai-session.mjs", import.meta.url))] },
+  } as Parameters<typeof createSessionManager>[0]);
+  const until = async (f: () => boolean) => {
+    const end = Date.now() + 8000;
+    while (!f()) {
+      if (Date.now() > end) throw new Error("timeout");
+      await new Promise((r) => setTimeout(r, 10));
+    }
+  };
+  try {
+    await mgr.create({ name: "j2", agent: "jai" });
+    const conv = () => mgr.conversationOf?.("j2");
+    await until(() => conv()?.supervisor.state === "ready");
+    const used = () => mgr.list().find((s) => s.name === "j2")?.contextUsage ?? null;
+    const say = async (text: string) => {
+      await until(() => conv()?.supervisor.state === "ready");
+      assert.equal(mgr.conversationSend?.("j2", text), true);
+    };
+    assert.equal(used(), null);
+    await say("usage:12440");
+    await until(() => used() !== null);
+    assert.deepEqual([used()?.usedTokens, used()?.windowTokens, used()?.percent], [12440, null, null]);
+    assert.ok(!(conv()?.hub.page("j2", { latest: true }, 200).events ?? []).some((e) => e.kind === "context"));
+    await say("usage:none");
+    await until(() => used() === null);
+    await say("usage:5");
+    await until(() => used()?.usedTokens === 5);
+    await mgr.setModel("j2", "m2"); // 次の起動から効く。動いている子の run は、まだ前のモデル
+    assert.equal(used(), null);
+    await say("usage:777");
+    await until(() => (conv()?.hub.page("j2", { latest: true }, 200).events ?? []).filter((e) => e.kind === "turn_end").length === 4);
+    await say("say:end"); // この run が済む時には、前の run の知らせは届いている（行の順）
+    await until(() => (conv()?.hub.page("j2", { latest: true }, 200).events ?? []).filter((e) => e.kind === "turn_end").length === 5);
+    assert.equal(used(), null, "前のモデルで始めた run の値は出さない");
+  } finally {
+    for (const s of mgr.list()) await mgr.stop(s.name).catch(() => {});
+  }
 });

@@ -149,7 +149,7 @@ export function createConversationAgentEvents(o: ConversationAgentEventsOptions)
       emit({ type: "usage", at: now(), ...u });
     },
     jaiUsage(r) {
-      const meta = { runModel: r.runModel, runAgeMs: r.runAgeMs };
+      const meta = { ...(r.runModel !== undefined ? { runModel: r.runModel } : {}), ...(r.runAgeMs !== undefined ? { runAgeMs: r.runAgeMs } : {}) };
       if (r.measured) emit({ type: "usage", at: now(), usedTokens: r.usedTokens, windowTokens: null, percent: null, ...meta });
       else emit({ type: "usage", at: now(), usedTokens: null, windowTokens: null, percent: null, clear: true, ...meta });
     },

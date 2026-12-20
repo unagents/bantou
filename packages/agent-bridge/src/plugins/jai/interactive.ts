@@ -76,6 +76,7 @@ export function startInteractive(deps: JaiRunDeps, request: RunRequest, signal: 
       }
     },
     onSessionId: announceId,
+    onUsage: (r) => { if (!ended) request.providerOptions?.jai?.onUsage?.(r); },
     onAsksCancelled: () => openAsks.clear(),
     onChildExit: () => { try { request.hooks?.onExit?.(); } catch { /* host の例外は会話を止めない */ } },
     onProcess: (pid) => {

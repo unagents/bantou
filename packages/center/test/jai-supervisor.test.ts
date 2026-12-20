@@ -96,7 +96,7 @@ test("start の項目が橋に渡る（MCP は stdio だけ）。setModel は待
   // addon（JAI_ADDON_PATH）は test の環境で変わるので比べない
   const firstParams = { ...t.params()[0]! };
   delete firstParams.addon;
-  assert.deepEqual(firstParams, { agent: "ag-1", model: "jai-a", project: "p1", resume: null, systemPrompt: "inst", cwd: process.cwd(), mcp: ["local"], mcpServers: { local: { command: "node", args: ["x"] } }, builtinTools: true, toolRuns: 0 });
+  assert.deepEqual(firstParams, { agent: "ag-1", model: "jai-a", project: "p1", resume: null, systemPrompt: "inst", instructions: null, cwd: process.cwd(), mcp: ["local"], mcpServers: { local: { command: "node", args: ["x"] } }, builtinTools: true, toolRuns: 0 });
   await until(() => t.s.state === "ready");
   assert.deepEqual(await t.s.setModel("jai-b"), { ok: true, response: { model: "jai-b" } });
   const mode = await t.s.setPermissionMode("default");
@@ -363,4 +363,18 @@ test("発言を受けた合図（run.started）が来なければ時間切れで
   await until(() => t.s.state === "ready");
   assert.deepEqual(t.firsts, [false]);
   assert.ok(t.notices().includes("turn_start_timeout"));
+});
+
+test("使用量の知らせは onUsage だけに渡し、会話の hub には入れない。形の違う知らせは渡さない", async () => {
+  const got: unknown[] = [];
+  const t = setup({ onUsage: (r) => got.push(r) });
+  assert.deepEqual(await t.s.start(), { ok: true });
+  for (const text of ["usage:bad", "usage:12440", "usage:none"]) {
+    await until(() => t.s.state === "ready");
+    assert.equal(t.s.send(text), true);
+    await until(() => t.s.state === "ready");
+  }
+  await until(() => got.length === 2);
+  assert.deepEqual(got, [{ measured: true, usedTokens: 12440, runModel: null, runAgeMs: 1 }, { measured: false, runModel: null, runAgeMs: 1 }]);
+  assert.ok(!t.events().some((e) => e.kind === "context"));
 });

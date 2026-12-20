@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { jaiAuthOptions } from "./auth-options.js";
 import { loadJaiSdk } from "./sdk.js";
+import { createJaiUsageProbe, type JaiUsageReport } from "./context-usage.ts";
 import { JaiStartError, jaiStartCauseOf, type JaiStartCause } from "./start-failure.ts";
 import type { JaiEvent, JaiQuery, JaiStartOptions, JaiUserInput, PermissionResult } from "./sdk-types.js";
 
@@ -27,6 +28,8 @@ export type JaiChildOut =
   | { t: "cancel"; id: string }
   | { t: "result"; rid: string; ok: boolean; kind?: string; code?: string; message?: string }
   | ({ t: "error" } & JaiChildFatal)
+  /** 直近のメインの 1 リクエストの実測の入力（検証済み。SDK の生の答えは載せない）。run の終わりの後に 1 回。 */
+  | { t: "usage"; report: JaiUsageReport }
   | { t: "end" };
 
 class InputQueue implements AsyncIterable<JaiUserInput> {
@@ -77,6 +80,18 @@ export async function runJaiSessionChild(): Promise<number> {
   const send = (message: object): void => {
     if (!process.stdout.destroyed) process.stdout.write(JSON.stringify(message) + "\n");
   };
+  /** 使用量の取得（Issue #23）。この会話に 1 つ。run の始めのモデルと時刻を控え、終わりに 1 回だけ取る（run の終わりを待たせない）。 */
+  const usage = createJaiUsageProbe({ emit: (report) => { if (!closing && !ended) send({ t: "usage", report }); } });
+  /** 今この会話に設定されているモデルの値（既定のままなら null）。 */
+  let model: string | null = null;
+  let run: { id: string; model: string | null; startedAtMs: number } | null = null;
+  const watchUsage = (event: JaiEvent): void => {
+    if (event.type === "run.started") run = { id: event.runId, model, startedAtMs: Date.now() };
+    else if (event.type === "run.completed" || event.type === "run.failed" || event.type === "run.cancelled" || event.type === "run.limitReached") {
+      if (run?.id === event.runId) usage.onRunEnd(event.runId, query, { model: run.model, startedAtMs: run.startedAtMs });
+      run = null;
+    }
+  };
   const denyAll = (): void => {
     for (const finish of permissions.values()) finish({ behavior: "deny", message: "Session closed" });
     permissions.clear();
@@ -84,6 +99,7 @@ export async function runJaiSessionChild(): Promise<number> {
   const close = (): void => {
     if (closing) return;
     closing = true;
+    usage.advance(); // 止めた後の答えは使わない
     denyAll();
     inputs.close();
     query?.close();
@@ -112,6 +128,8 @@ export async function runJaiSessionChild(): Promise<number> {
     const sdk = await loadJaiSdk();
     if (closing) { end(); return; }
     const opts = jaiAuthOptions(options as JaiStartOptions);
+    model = opts.model ?? null;
+    if (opts.resume !== undefined) usage.advance();
     given = { project: typeof opts.project === "string" && opts.project !== "", cwdMissing: typeof opts.cwd === "string" && !existsSync(opts.cwd) };
     query = sdk.query({
       prompt: inputs,
@@ -144,6 +162,7 @@ export async function runJaiSessionChild(): Promise<number> {
       for await (const event of query) {
         ready = true;
         send({ t: "event", event });
+        watchUsage(event);
       }
     } catch (e) {
       if (!closing) { fatal(e); return; }
@@ -181,6 +200,7 @@ export async function runJaiSessionChild(): Promise<number> {
       else {
         if (message.model !== undefined && typeof message.model !== "string") throw new Error("Invalid model");
         await query.setModel(message.model as string | undefined);
+        model = (message.model as string | undefined) ?? null;
       }
       send({ t: "result", rid: message.rid, ok: true });
     } catch (e) {

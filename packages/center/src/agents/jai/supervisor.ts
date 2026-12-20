@@ -26,6 +26,7 @@ import type { ClientRef, ConversationEventBody } from "../../conversation/types.
 import { expandEnvRefs } from "../../mcp-server-def.js";
 import { JAI_DEFAULT_AGENT_ID } from "./options.js";
 import { createJaiSession, DEFAULT_JAI_READY_TIMEOUT_MS, DEFAULT_JAI_TURN_START_TIMEOUT_MS, type JaiApprovalAnswer, type JaiSession } from "@agent-hand/bantou-agent-bridge/plugins/jai/session";
+import type { JaiUsageReport } from "@agent-hand/bantou-agent-bridge/plugins/jai-usage";
 import type { JaiSdkDriver, JaiSdkDriverOptions } from "@agent-hand/bantou-agent-bridge/plugins/jai";
 
 export { DEFAULT_JAI_READY_TIMEOUT_MS, DEFAULT_JAI_TURN_START_TIMEOUT_MS };
@@ -66,6 +67,8 @@ export interface JaiConversationSupervisorOptions {
   onStateChange?: (state: SupervisorState, prev: SupervisorState) => void;
   onTurnStart?: (ok: boolean) => void;
   onSessionId?: (id: string, prev: string | null) => void;
+  /** 使用量の知らせ（実行子が取った物をそのまま渡す。ここでは取らない・hub に入れない）。 */
+  onUsage?: (r: JaiUsageReport) => void;
   onRestart?: (info: { attempt: number; sessionId: string | null }) => void;
   /** start（query.ready）を待つ時間。 */
   readyTimeoutMs?: number;
@@ -227,6 +230,7 @@ export function createJaiConversationSupervisor(o: JaiConversationSupervisorOpti
         first(ok);
       },
       onSessionId: o.onSessionId,
+      onUsage: o.onUsage,
       onRestart: o.onRestart,
       readyTimeoutMs: o.readyTimeoutMs,
       turnStartTimeoutMs: o.turnStartTimeoutMs,

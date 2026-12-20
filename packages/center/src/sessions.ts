@@ -624,6 +624,7 @@ export function createSessionManager(opts: {
       onStateChange,
       onRestart,
       onSessionId,
+      onJaiUsage: (r) => bridge.jaiUsage(r),
       log: (m) => log(m),
       ...(c ? { overrides: c } : {}),
     });

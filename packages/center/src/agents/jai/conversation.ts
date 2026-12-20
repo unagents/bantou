@@ -41,6 +41,7 @@ export function createJaiConversation(i: ConversationCreateInput): ConversationS
     onStateChange: i.onStateChange,
     onRestart: i.onRestart,
     onSessionId: i.onSessionId,
+    ...(i.onJaiUsage ? { onUsage: i.onJaiUsage } : {}),
     log: i.log,
   });
 }

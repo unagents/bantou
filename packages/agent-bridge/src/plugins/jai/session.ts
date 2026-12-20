@@ -8,6 +8,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { AttachmentRef, ClientRef, ConversationEventBody } from "../../runtime/events.ts";
 import type { NormalizedOutput } from "../../runtime/normalize.ts";
+import type { JaiUsageReport } from "./context-usage.ts";
 import { jaiEventShape } from "./event-shape.js";
 import { createJaiNormalizer, type JaiNormalizer } from "./normalizer.js";
 import { startJaiSdkChild, type JaiSdkDriver, type JaiSdkDriverOptions, type JaiSdkExit, type JaiSdkStartResult } from "./sdk-driver.js";
@@ -58,6 +59,8 @@ export interface JaiSessionOptions {
   onStopped?(): void;
   onTurnStart?(ok: boolean, why?: "timeout" | "dropped"): void;
   onSessionId?(id: string, prev: string | null): void;
+  /** 使用量の知らせ（Issue #23）。会話の stream（emit）には流さない。起こし直した前の子の物は渡さない。 */
+  onUsage?(r: JaiUsageReport): void;
   onRestart?(info: { attempt: number; sessionId: string | null }): void;
   /** 実行子の終了（起こし直しの前）。run の層が `crashed` を決める為の知らせ。 */
   onChildExit?(info: { code: number | null; signal: string | null; protocolBroken: boolean; willRestart: boolean }): void;
@@ -267,6 +270,9 @@ export function createJaiSession(o: JaiSessionOptions): JaiSession {
       },
       onFatal: (f) => {
         if (driver === d) onFatal(f);
+      },
+      onUsage: (r) => {
+        if (driver === d && !stopping) o.onUsage?.(r);
       },
       onProtocolError: (code) => {
         if (driver !== d) return;

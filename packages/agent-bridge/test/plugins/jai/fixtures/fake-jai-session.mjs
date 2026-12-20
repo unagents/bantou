@@ -119,6 +119,12 @@ function input(p) {
   if (text === "credit") return endRun({ type: "run.failed", errors: ["[エラー] 403 Forbidden: daily credit limit"] });
   if (text === "forbidden") return endRun({ type: "run.failed", errors: ["[エラー] 403 Forbidden: usage limit"] });
   if (text === "think-frag") { say("<th"); say("ink>reason</th"); say("ink>answer"); return complete("<think>reason</think>answer"); }
+  if (text.startsWith("usage:")) {
+    // 使用量の行は、run の終わりの後に来る
+    complete("used");
+    const v = text.slice(6);
+    return write({ t: "usage", report: v === "none" ? { measured: false, runModel: model ?? null, runAgeMs: 1 } : v === "bad" ? { measured: true, usedTokens: "x", runModel: null, runAgeMs: 1 } : { measured: true, usedTokens: Number(v), runModel: model ?? null, runAgeMs: 1 } });
+  }
   if (text.startsWith("say:")) { say(text.slice(4)); return complete(text.slice(4)); }
   if (text === "nodelta") return complete("only final");
   if (mode === "contract") { say(`echo:${text}`); return complete(`echo:${text}`); }

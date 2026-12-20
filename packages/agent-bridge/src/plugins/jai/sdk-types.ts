@@ -60,6 +60,8 @@ export type JaiEvent =
 export interface JaiQuery extends AsyncIterable<JaiEvent> {
   interrupt(): Promise<unknown>;
   setModel(model?: string): Promise<unknown>;
+  /** 使用量（読むのは context-usage.ts だけ。欄の形はそこに書く）。 */
+  getUsage?(): Promise<unknown>;
   close(): void;
 }
 

@@ -10,6 +10,7 @@
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
+import type { JaiUsageReport } from "./context-usage.ts";
 import { createDescendants, type Descendants, type ProcRow } from "./descendants.ts";
 import type { JaiEvent, PermissionResult } from "./sdk-types.js";
 import type { JaiStartCause } from "./start-failure.ts";
@@ -41,6 +42,8 @@ export interface JaiSdkDriverOptions {
   onCancel?: (id: string) => void;
   /** 始まった後の致命の失敗（この後、子は終わる）。 */
   onFatal?: (f: JaiChildFatal) => void;
+  /** 使用量の知らせ（形の違う物は渡さない）。 */
+  onUsage?: (r: JaiUsageReport) => void;
   onProtocolError?: (code: JaiSdkProtocolErrorCode) => void;
   onExit?: (exit: JaiSdkExit) => void;
   onError?: (err: Error) => void;
@@ -67,6 +70,16 @@ export interface JaiSdkDriver {
 }
 
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** 子の使用量の行の形を確かめる。値は、数と run の情報が全部揃う時だけ。揃わない「測れない」は、分かる欄だけを渡す。 */
+function usageReport(v: unknown): JaiUsageReport | null {
+  if (!isRec(v)) return null;
+  const count = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x) && x >= 0;
+  const runModel = v.runModel === null || typeof v.runModel === "string" ? v.runModel : undefined;
+  const runAgeMs = count(v.runAgeMs) ? v.runAgeMs : undefined;
+  if (v.measured === true) return count(v.usedTokens) && Number.isInteger(v.usedTokens) && runModel !== undefined && runAgeMs !== undefined ? { measured: true, usedTokens: v.usedTokens, runModel, runAgeMs } : null;
+  return v.measured === false ? { measured: false, ...(runModel !== undefined ? { runModel } : {}), ...(runAgeMs !== undefined ? { runAgeMs } : {}) } : null;
+}
 
 export function startJaiSdkChild(o: JaiSdkDriverOptions): JaiSdkDriver {
   const log = o.log ?? (() => {});
@@ -182,6 +195,11 @@ export function startJaiSdkChild(o: JaiSdkDriverOptions): JaiSdkDriver {
         const f: JaiChildFatal = { kind: typeof m.kind === "string" ? m.kind : "internal", ...(typeof m.code === "string" ? { code: m.code } : {}), message: typeof m.message === "string" ? m.message : "", ...(typeof m.cause === "string" ? { cause: m.cause } : {}) };
         if (startWait) settleStart({ ok: false, kind: "error", hostKind: f.kind, ...(f.code ? { code: f.code } : {}), message: f.message, ...(f.cause ? { cause: f.cause } : {}) });
         else if (o.onFatal) safe(() => o.onFatal!(f), "致命の失敗の受け手");
+        return;
+      }
+      case "usage": {
+        const r = usageReport(m.report);
+        if (r && o.onUsage) safe(() => o.onUsage!(r), "使用量の受け手");
         return;
       }
       case "end":
