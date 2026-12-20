@@ -79,6 +79,8 @@ export const typeDefs = /* GraphQL */ `
     """ background の数が分かっているか。false の間、background は 0 / 0 だが本当に無いとは限らない。 """
     backgroundKnown: Boolean!
     remote: SessionRemote
+    """ Server で動かすエージェントとモデルの保存（今の能力で照らした状態つき。選択の在る、範囲の中の server だけに聞く）。無ければ空。保存が変わった時は sessionsChanged の reason updated、checking だった照合が済んだ時は reason changed で知らせる。 """
+    remoteAgents: [RemoteAgentSelection!]!
     auth: AuthState
     loginUrl: String
     loginError: String
@@ -442,6 +444,9 @@ export const typeDefs = /* GraphQL */ `
     server_label: String
     state: RemoteState!
     model: String
+    """ 保存した選択（remoteAgents）を付けて起動した時だけ: 使ったエージェントとモデルの id。 """
+    pluginId: String
+    modelId: String
     createdAt: String!
     finishedAt: String
   }
@@ -484,6 +489,45 @@ export const typeDefs = /* GraphQL */ `
     ok: Boolean!
     error: String
     maxParallel: MaxParallelState!
+  }
+
+  """ サーバーが動かせるエージェントのモデル（protocol 2.5.0 の workerCapabilities）。 """
+  type RemoteAgentModel {
+    modelId: String!
+    """ 画面に出す名前（server が決める 1〜200 文字）。 """
+    label: String!
+  }
+
+  """ サーバーが今動かせるエージェント 1 つ（使える物だけ）。defaultModelId は models の 1 つ。 """
+  type RemoteAgentPlugin {
+    pluginId: String!
+    models: [RemoteAgentModel!]!
+    defaultModelId: String
+  }
+
+  """ 使える Server 1 件の能力。state = known（能力の通知が在る。agents に中身）/ unsupported（答えは在るが選択を送れない: 能力の通知が無い、または通知は在るがこの Center では読めない。version では判断しない）/ checking（聞いている途中。答えの遅い server を待たずに返した。もう一度問えば続きの答えが出る。長くても約 5 秒で決まる）/ unknown（今は不明: 切れた・答えが無い。古い値は出さない）。agents は known の時だけ。message = known 以外の分かる文（「選択に対応していない」と「この Center では読めない」は、どちらも unsupported で、文が分かれる）。 """
+  type RemoteAgentServer {
+    name: String!
+    connected: Boolean!
+    state: String!
+    version: String
+    agents: [RemoteAgentPlugin!]
+    message: String
+  }
+
+  """ remoteAgentServers の答え。brokerError = broker に一覧を聞けなかった時の訳。 """
+  type RemoteAgentServerList {
+    brokerError: String
+    servers: [RemoteAgentServer!]!
+  }
+
+  """ session に保存した、Server で動かすエージェントとモデル（server ごとに 1 件まで）。state = usable / unreachable / unsupported-server / unknown-plugin / unknown-model（今の能力で照らした結果）/ out-of-scope（server が session の servers の範囲の外。聞かない。送れない）/ checking（聞いている途中。済んで状態が変われば sessionsChanged の reason changed で知らせる。もう一度問えば続きの答えが出る）/ unreadable（保存した記録を読めないか、同じ server の記録が 2 つ以上在るので、黙って Claude を起動しないように起動を断る。pluginId・modelId は読めなければ空文字。その server を保存し直すか消せば直る）。server が空文字の行 = どの server の物か読めない記録（在る間はその session の全部の行が unreadable で、どの server にも送らない。removeRemoteAgent に空文字を渡して消せば直る）。message = usable 以外の分かる文。ローカルのモデル・エージェントとは別の項目。 """
+  type RemoteAgentSelection {
+    server: String!
+    pluginId: String!
+    modelId: String!
+    state: String!
+    message: String
   }
 
   type RcStatus {

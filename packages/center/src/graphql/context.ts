@@ -16,6 +16,7 @@ import type { DeletedRequest } from "../request-delete.js";
 import type { RequestDetail } from "../request-detail.js";
 import type { Resessioner } from "../resession.js";
 import type { RemoteControlSupervisor } from "../remote-control.js";
+import type { RemoteAgents } from "../remote-agents.js";
 import type { RemoteManager } from "../remotes.js";
 import type { ServerLink } from "../server-link.js";
 import type { SessionManager } from "../sessions.js";
@@ -34,6 +35,8 @@ export interface GraphqlServices {
   /** session を眠らせる入口（引継ぎを書かせてから眠らせる。MCP の session_sleep と同じ resession.requestSleep。sessions.sleep は直接呼ばない）。 */
   resession: Pick<Resessioner, "requestSleep"> & Partial<Pick<Resessioner, "switchRefusal">>;
   remotes: RemoteManager;
+  /** リモートの Server で動かすエージェントとモデルの保存・照合（protocol 2.5.0）。無ければ remoteAgents 系は断る。 */
+  remoteAgents?: RemoteAgents;
   login: LoginFlow;
   /** pty 出力の queue と入力・サイズ変更の受け口（terminal 系）。 */
   core: Core;

@@ -304,6 +304,18 @@ export const mutationResolvers: Record<string, Resolver> = {
       return r.ok ? { server: r.server, ok: true, error: null, maxParallel: r.maxParallel } : { server: r.server, ok: false, error: r.error, maxParallel: r.maxParallel };
     }),
 
+  setRemoteAgent: (_p, args, { services }) =>
+    run(async () => {
+      if (!services.remoteAgents) throw new Error("remoteAgents が使えない");
+      return services.remoteAgents.save(String(args.session), String(args.server), String(args.pluginId), String(args.modelId));
+    }),
+
+  removeRemoteAgent: (_p, args, { services }) =>
+    run(async () => {
+      if (!services.remoteAgents) throw new Error("remoteAgents が使えない");
+      return services.remoteAgents.remove(String(args.session), String(args.server));
+    }),
+
   replyWorker: (_p, args, { services }) =>
     run(async () => {
       const input = parse(workerReplySchema, dropNull({ server: args.server, session_id: args.sessionId, order: args.order, content: args.content }));
