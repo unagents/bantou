@@ -9,7 +9,7 @@
  *   落ちた時: 1 回だけ thread/resume で起こし直す（divider{restart, attempt}、途切れた turn に interrupted を 1 回、終わりの来ない tool_call・task を閉じる）。2 回目は run_end（error, crashed）。
  *   close・signal の abort: 子を止めて run_end（cancelled）をちょうど 1 回。止めた時は起こし直さない。
  */
-import { AgentRuntimeError, type AgentHandle, type HandleCapabilities, type RunErrorCode, type RunInput, type RunRequest, type RuntimeEvent, type SendReceipt, type StatusBody, type ToolApproval } from "@agent-hand/bantou-agent-runtime";
+import { AgentRuntimeError, type AgentHandle, type HandleCapabilities, type RunErrorCode, type RunInput, type RunRequest, type RuntimeEvent, type SendReceipt, type SendStarted, type StatusBody, type ToolApproval } from "@agent-hand/bantou-agent-runtime";
 import { workerConfigArgs } from "./run.js";
 import { CODEX_DEFAULT_PERMISSION, codexPermissionOf } from "./launch.js";
 import { isAuthError, type AskReply } from "./normalize.js";
@@ -238,6 +238,7 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
     cancelAsks(); // 答え待ちの許可の問いを取り消す（終端・close・abort）
     await session.stop();
     for (const r of stateWaiters.splice(0)) r();
+    for (const settle of [...startedWaiters]) settle({ ok: false, code: "crashed", reason: "the run ended before the turn started" });
     closeOpen();
     status(result.outcome === "error" ? "error" : "stopped");
     ended = true;
@@ -276,13 +277,35 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
     if (!(await ready)) throw new AgentRuntimeError("run_closed", "the run is closed");
     await settledState();
     if (finishing || !session.canSend()) throw new AgentRuntimeError("run_closed", "the run is closed");
+    // 前の turn/start の答え（turn の id）が来るまでは steer の相手が決まらない。turn/start の分だけ待つ
+    if (startPending) await startPending;
+    if (finishing || !session.canSend()) throw new AgentRuntimeError("run_closed", "the run is closed");
     selfStart = true;
-    const p = session.sendTurn(codexUserInput(input));
+    const issued = session.sendTurn(codexUserInput(input));
     selfStart = false;
-    if (!p) return { accepted: false, code: "crashed", reason: "codex に送れる状態ではありません" };
-    const r = await p;
-    return r.ok ? { accepted: true, queued: r.queued, ref: { thread: r.threadId } } : { accepted: false, code: "provider_error", reason: r.message };
+    if (!issued) return { accepted: false, code: "crashed", reason: "codex に送れる状態ではありません" };
+    if (!issued.queued) {
+      const mine = issued.outcome.then(() => undefined, () => undefined);
+      startPending = mine;
+      void mine.then(() => { if (startPending === mine) startPending = null; });
+    }
+    // turn/start（turn 中は turn/steer）を出した所ですぐ返す。成否は started。止めた・落ちた時は必ず ok:false で決着する
+    const started = new Promise<SendStarted>((resolve) => {
+      const settle = (v: SendStarted) => {
+        startedWaiters.delete(settle);
+        resolve(v);
+      };
+      startedWaiters.add(settle);
+      void issued.outcome.then(
+        (r) => settle(r.ok ? { ok: true } : { ok: false, code: "provider_error", reason: r.message }),
+        (e) => settle({ ok: false, code: "provider_error", reason: e instanceof Error ? e.message : String(e) }),
+      );
+    });
+    return { accepted: true, queued: issued.queued, ref: { thread: issued.threadId }, started };
   };
+  /** 決着していない started（終わる時に ok:false で決着させる） */
+  let startPending: Promise<void> | null = null;
+  const startedWaiters = new Set<(v: SendStarted) => void>();
 
   const close = (): Promise<void> => (closing ??= finish({ outcome: "cancelled" }));
   if (signal.aborted) void close();

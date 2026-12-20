@@ -63,8 +63,6 @@ export interface CodexAppServerDriverOptions {
   /** 子の stdout の 1 行ごと（host の log 用の生の行）。例外は無視する */
   onRawLine?: (line: string) => void;
   onUnknownLine?: (raw: string) => void;
-  /** stdout の 1 行（空行以外。parse の前の生の行）。契約の hooks.onRawLine 用。 */
-  onRawLine?: (raw: string) => void;
   onExit?: (exit: CodexAppServerExit) => void;
   onError?: (err: Error) => void;
   log?: (msg: string) => void;

@@ -87,21 +87,56 @@ describe("codex interactive", () => {
     const e = env({ FAKE_STARTED: "1" });
     const { h, rc } = begin(deps(), request({ env: e.env }), "SLOW");
     const it = h.events[Symbol.asyncIterator](); const seen: RuntimeEvent[] = [];
-    assert.deepEqual(await rc, { accepted: true, queued: false, ref: { thread: "th-1" } });
+    const r1 = await rc;
+    assert.ok(r1.accepted);
+    assert.deepEqual({ ...r1, started: undefined }, { accepted: true, queued: false, ref: { thread: "th-1" }, started: undefined });
+    assert.deepEqual(await r1.started, { ok: true });
     await until(it, seen, (x) => x.kind === "status" && x.state === "running");
     const r2 = await h.send({ text: "more" });
-    assert.deepEqual(r2, { accepted: true, queued: true, ref: { thread: "th-1" } });
+    assert.ok(r2.accepted);
+    assert.deepEqual({ ...r2, started: undefined }, { accepted: true, queued: true, ref: { thread: "th-1" }, started: undefined });
+    assert.deepEqual(await r2.started, { ok: true });
     const steer = lines(e.log).find((l) => l.method === "turn/steer")!;
     assert.equal(steer.params.input[0].text, "more");
     assert.ok(steer.params.expectedTurnId);
     await h.close();
   });
 
+  it("send は turn/start を出した所で受け取りを返し、失敗は started が ok:false・turn_start_failed と status idle は受け取りの後", async () => {
+    const e = env();
+    const h = startInteractive(deps(), request({ env: e.env }), new AbortController().signal);
+    const it = h.events[Symbol.asyncIterator](); const seen: RuntimeEvent[] = [];
+    await until(it, seen, (x) => x.kind === "status" && x.state === "idle");
+    const r = await h.send({ text: "FAIL" });
+    assert.ok(r.accepted && r.started, "渡せた = accepted。成否は started");
+    assert.deepEqual(await r.started, { ok: false, code: "provider_error", reason: "boom" });
+    const n = await until(it, seen, (x) => x.kind === "notice" && x.code === "turn_start_failed");
+    assert.equal((n as any).level, "error");
+    await until(it, seen, (x) => x.kind === "status" && x.state === "idle" && seen.filter((y) => y.kind === "status" && y.state === "idle").length >= 2);
+    await h.close();
+  });
+
+  it("止めた時、決着していない started は ok:false で決着する（時間切れを待たない）", async () => {
+    const e = env();
+    const h = startInteractive(deps(), request({ env: e.env }), new AbortController().signal);
+    const r = await h.send({ text: "NOREPLY" });
+    assert.ok(r.accepted && r.started);
+    let settled = false;
+    void r.started.then(() => { settled = true; });
+    await new Promise((res) => setTimeout(res, 100));
+    assert.equal(settled, false, "turn/start の答えが無い間は決着しない（受け取りは先に返っている）");
+    await h.close();
+    const v = await Promise.race([r.started, new Promise((res) => setTimeout(() => res("hang"), 3000))]) as any;
+    assert.equal(v.ok, false);
+  });
+
   it("割り込み: turn/interrupt → turn_end(interrupted)。idle の時は何もしない", async () => {
     const e = env({ FAKE_STARTED: "1" });
     const { h, rc } = begin(deps(), request({ env: e.env }), "SLOW");
     const it = h.events[Symbol.asyncIterator](); const seen: RuntimeEvent[] = [];
-    await rc; // turn/start の成功 = turn の id が分かる
+    const rcv = await rc; // 渡せた = すぐ返る。turn/start の成功（started）= turn の id が分かる
+    assert.ok(rcv.accepted && rcv.started);
+    await rcv.started;
     await h.interrupt();
     const end = await until(it, seen, (x) => x.kind === "turn_end") as any;
     assert.equal(end.result, "interrupted");
@@ -254,7 +289,8 @@ describe("codex interactive", () => {
   it("添付: 画像は localImage、ほかは path を文に足す", async () => {
     const e = env();
     const h = startInteractive(deps(), request({ env: e.env }), new AbortController().signal);
-    await h.send({ text: "see", attachments: [{ ref: { id: "1" }, path: "/t/x.png", image: true }, { ref: { id: "2" }, path: "/t/y.txt", image: false }] });
+    const r = await h.send({ text: "see", attachments: [{ ref: { id: "1" }, path: "/t/x.png", image: true }, { ref: { id: "2" }, path: "/t/y.txt", image: false }] });
+    if (r.accepted) await r.started;
     const ts = lines(e.log).find((l) => l.method === "turn/start")!;
     assert.deepEqual(ts.params.input, [{ type: "localImage", path: "/t/x.png" }, { type: "text", text: "see /t/y.txt ", text_elements: [] }]);
     await h.close();
@@ -265,7 +301,8 @@ describe("codex interactive", () => {
     const h = startInteractive(deps(), request({ env: e.env, permissionPolicy: { mode: "acceptEdits" }, providerOptions: { codex: { writableRoots: ["/ref"], workspaceWriteNetworkAccess: true } } }), new AbortController().signal);
     await h.setPermissionMode("acceptEdits");
     await assert.rejects(h.setPermissionMode("nope"), (err: unknown) => err instanceof AgentRuntimeError && err.code === "invalid_request");
-    await h.send({ text: "hi" });
+    const r = await h.send({ text: "hi" });
+    if (r.accepted) await r.started;
     const ls = lines(e.log);
     assert.deepEqual(ls.find((l) => l.method === "thread/start")!.params.config.sandbox_workspace_write.writable_roots, ["/ref"]);
     const sp = ls.find((l) => l.method === "turn/start")!.params.sandboxPolicy;

@@ -78,7 +78,9 @@ export type CodexSessionOptions = {
 };
 
 /** 発言の行き先の結果。turn/start の成功 = accepted、turn 中の turn/steer の成功 = accepted + queued。 */
-export type CodexSendOutcome = { ok: true; queued: boolean; threadId: string } | { ok: false; message: string };
+export type CodexSendOutcome = { ok: true } | { ok: false; message: string };
+/** 発言を出した所（turn/start・turn/steer を書いた所）ですぐ返る。成否は outcome。 */
+export type CodexSendIssued = { queued: boolean; threadId: string; outcome: Promise<CodexSendOutcome> };
 
 export interface CodexSession {
   start(): Promise<CodexStartResult>;
@@ -87,7 +89,7 @@ export interface CodexSession {
   /** idle なら turn/start、turn 中なら turn/steer。送れなければ false */
   send(input: UserInput[]): boolean;
   /** send と同じ動きで、turn/start・turn/steer の成否を返す。送れる状態でなければ null（状態は呼んだ時に同期で変わる） */
-  sendTurn(input: UserInput[]): Promise<CodexSendOutcome> | null;
+  sendTurn(input: UserInput[]): CodexSendIssued | null;
   interrupt(): Promise<CodexControlResult>;
   setModel(model: string): Promise<CodexControlResult>;
   setPermissionMode(mode: string): Promise<CodexControlResult>;
@@ -264,19 +266,20 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
     setState("ready");
   };
 
-  const sendTurn = (input: UserInput[]): Promise<CodexSendOutcome> | null => {
+  const sendTurn = (input: UserInput[]): CodexSendIssued | null => {
     const d = driver;
     const tid = sessionId;
     if (!d || !tid || (state !== "ready" && state !== "busy")) return null;
     if (state === "busy" && turnId) {
       const expected = turnId;
-      return d.turnSteer({ threadId: tid, input, expectedTurnId: expected }).then((r): CodexSendOutcome => {
+      const outcome = d.turnSteer({ threadId: tid, input, expectedTurnId: expected }).then((r): CodexSendOutcome => {
         if (!r.ok && driver === d) hooks.onNotice("warn", "steer_failed", r.error?.message ?? r.kind);
-        return r.ok ? { ok: true, queued: true, threadId: tid } : { ok: false, message: r.error?.message ?? r.kind };
+        return r.ok ? { ok: true } : { ok: false, message: r.error?.message ?? r.kind };
       });
+      return { queued: true, threadId: tid, outcome };
     }
     setState("busy");
-    return d
+    const outcome = d
       .turnStart({
         threadId: tid,
         input,
@@ -288,12 +291,13 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
         hooks.onTurnStart?.(r.ok);
         if (r.ok) {
           if (typeof r.result.turn?.id === "string" && state === "busy") turnId ??= r.result.turn.id;
-          return { ok: true, queued: false, threadId: tid };
+          return { ok: true };
         }
         hooks.onNotice("error", "turn_start_failed", r.error?.message ?? r.kind);
         if (state === "busy") setState("ready");
         return { ok: false, message: r.error?.message ?? r.kind };
       });
+    return { queued: false, threadId: tid, outcome };
   };
 
   return {

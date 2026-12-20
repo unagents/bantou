@@ -66,7 +66,7 @@ export function createCodexPlugin(opts: CodexPluginOptions = {}): AgentPlugin {
           const ml = opts.modelList === true ? {} : opts.modelList;
           try {
             const ext = await codexCatalogWithModelList(
-              { codexPath: opts.codexPath ?? resolvedPath ?? "codex", prefixArgs: opts.prefixArgs, cwd: process.cwd(), env: host.env as NodeJS.ProcessEnv, rpcTimeoutMs: ml.timeoutMs ?? opts.rpcTimeoutMs },
+              { codexPath: opts.codexPath ?? resolvedPath ?? "codex", prefixArgs: opts.prefixArgs, cwd: (host as { cwd?: string }).cwd ?? process.cwd(), env: host.env as NodeJS.ProcessEnv, rpcTimeoutMs: ml.timeoutMs ?? opts.rpcTimeoutMs },
               { fixed: opts.catalog ?? undefined, logger: deps.logger, limit: ml.limit, maxPages: ml.maxPages, timeoutMs: ml.timeoutMs },
             );
             return { ...r, catalog: ext.catalog };

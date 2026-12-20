@@ -37,6 +37,8 @@ rl.on("line", (line) => {
   if (m.method === "thread/resume") return out({ id: m.id, result: { thread: { id: m.params.threadId, turns: [] } } });
   if (m.method === "turn/start") {
     const t = text(m.params);
+    if (t === "FAIL") return out({ id: m.id, error: { code: -32000, message: "boom" } }); // turn/start の失敗
+    if (t === "NOREPLY") return; // turn/start に答えない（止めた時の決着の test）
     const id = `tu-${++turnSeq}`;
     active = { id, inputs: [] };
     out({ id: m.id, result: { turn: { id } } });
