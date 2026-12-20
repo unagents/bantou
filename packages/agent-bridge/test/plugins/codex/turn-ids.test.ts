@@ -39,6 +39,20 @@ test("同時に送り直した 2 つの答えが来た後の、始まりの知�
   await t.h.close();
 });
 
+test("同時に送り直した 2 つの答えが逆の順（m2 が先）で来ても、2 つ目の turn の終わりは host に届く", async () => {
+  const { t, p } = await resent();
+  p.call("start:m2").ok({ turn: { id: "tu-2" } }); await settle();
+  p.started("tu-1"); p.call("start:m1").ok({ turn: { id: "tu-1" } }); await settle();
+  p.completed("tu-1"); await settle();
+  assert.equal(t.states().at(-1), "idle");
+  // 答えで id が分かっただけの tu-2 は、tu-1 が始まっても終わっていない。始まりの知らせで作業中に戻る（m2 の turn なので cause は付けない）
+  p.started("tu-2"); await settle();
+  assert.deepEqual(t.seen.filter((e) => e.kind === "status").at(-1), { kind: "status", state: "running" });
+  p.completed("tu-2"); await settle();
+  assert.deepEqual([ends(t), t.states().at(-1)], [["success", "success", "success"], "idle"]);
+  await t.h.close();
+});
+
 test("終わった turn の始まりの知らせが遅れて来ても、作業中に戻らず、次の発言にも当てない", async () => {
   const t = await openRun();
   void t.h.send({ text: "a" }); await settle();

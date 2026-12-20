@@ -184,6 +184,9 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
   /** 発言への当てはめの済んだ turn（答えか、始まりの知らせで分かった物）と、終わった turn。同じ id の知らせが後から来ても、当て直さない */
   const known = new Set<string>();
   const ended = new Set<string>();
+  /** 始まりの知らせが来た turn と、こちらの turn/start の答えで id が分かった turn（答えだけの turn は、まだ始まっていないかもしれない） */
+  const begun = new Set<string>();
+  const answered = new Set<string>();
   const remember = (set: Set<string>, id: string) => {
     set.add(id);
     if (set.size > 200) set.delete(set.values().next().value!); // 遅れて来る知らせの分だけ覚える
@@ -202,7 +205,9 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
     if (n.method === "turn/started") {
       if (named && ended.has(named)) return; // 終わった turn の知らせが遅れて来た
       if (named) {
-        if (turnId && turnId !== named) endTurn(turnId);
+        // 始まった今の turn だけを終わりにする。答えで id が分かっただけの turn（同時に出した turn/start の後の方）は、この後に始まる
+        if (turnId && turnId !== named && begun.has(turnId)) endTurn(turnId);
+        remember(begun, named);
         turnId = named;
         if (!known.has(named)) {
           const first = sends.find((s) => s.how === "start" && s.turn === null);
@@ -210,7 +215,12 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
           remember(known, named);
         }
       }
-      if (state === "ready") setState("busy");
+      if (state === "ready") {
+        // 答えで id が分かっていた turn が、前の turn の後に始まった = こちらの発言の turn（相手が自分で始めた物でない）
+        ownStart = named !== null && answered.has(named);
+        setState("busy");
+        ownStart = false;
+      }
     }
     if (n.method === "turn/completed" && named !== null && !isCurrent(named)) {
       // 今の turn でない turn の終わり（次の turn が始まった後に遅れて来た・2 度目に来た・知らない turn）。
@@ -260,6 +270,8 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
     turnId = null;
     known.clear();
     ended.clear();
+    begun.clear();
+    answered.clear();
     let spawnError: Error | null = null;
     const d = factory({
       codexPath: o.codexPath,
@@ -424,7 +436,7 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
     });
     return "why" in go ? { ok: false, message: go.why } : go.sent;
   };
-  /** turn/start を出している所（この間に busy になるのは、相手が自分で始めた turn ではない） */
+  /** turn/start を出している所か、答えで id が分かっていた turn の始まりの所（この間に busy になるのは、相手が自分で始めた turn ではない） */
   let ownStart = false;
   const startTurn = (s: Send): Promise<CodexSendOutcome> => {
     ownStart = true;
@@ -445,6 +457,7 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
           if (typeof id === "string") {
             s.turn = id; // 知らせから当てた id と違えば、答えの方が正しい
             remember(known, id);
+            remember(answered, id);
             if (state === "busy" && !ended.has(id)) turnId ??= id; // 答えより先に終わった turn を、今の turn に戻さない
           }
           return { ok: true };
