@@ -92,7 +92,12 @@ interface AgentsFile {
   agents: NamedAgentRecord[];
   /** 0.1.112: 新しい session の既定の行の id。無い key = まだ決めていない、null = 利用者が「無し」にした。0.1.111 の center は書き戻しで消す。 */
   defaultAgentId?: string | null;
+  /** 読んだ時に在った、知らない top-level の key。書き戻しで残す（新しい版が足した key を落とさない）。 */
+  extra?: Record<string, unknown>;
 }
+
+/** 知っている top-level の key。これ以外は extra として残す。 */
+const KNOWN_TOP_KEYS = new Set(["version", "agents", "defaultAgentId"]);
 
 /** createdAt の順の key。読めない・無い・壊れた値は最後（同じ中では id の昇順）。 */
 function createdKey(r: NamedAgentRecord): number {
@@ -133,7 +138,9 @@ function parseFile(raw: string): AgentsFile {
   const j = JSON.parse(raw) as { version?: unknown; agents?: unknown; defaultAgentId?: unknown };
   const agents = withColors(parseRows(j));
   const d = effectiveDefaultId(agents, j.defaultAgentId);
-  return { version: j.version === 2 ? 2 : 1, agents, ...(d !== undefined ? { defaultAgentId: d } : {}) };
+  const extra: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(j as Record<string, unknown>)) if (!KNOWN_TOP_KEYS.has(k)) extra[k] = v;
+  return { version: j.version === 2 ? 2 : 1, agents, ...(d !== undefined ? { defaultAgentId: d } : {}), ...(Object.keys(extra).length ? { extra } : {}) };
 }
 
 /** 行の home（無い = own）。 */
@@ -590,7 +597,8 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
     return r;
   }
   async function save(f: AgentsFile): Promise<void> {
-    atomicWriteSync(file, JSON.stringify(f, null, 2) + "\n");
+    const { extra, ...known } = f;
+    atomicWriteSync(file, JSON.stringify({ ...(extra ?? {}), ...known }, null, 2) + "\n");
   }
   /** defaultModelId の検証（catalogOf が在る時だけ。legacy・未知・別の plugin・空・catalog 無しは断る）。 */
   function checkModel(kind: AgentKind, id: string | null | undefined): string | undefined {
