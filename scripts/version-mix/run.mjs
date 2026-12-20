@@ -29,7 +29,7 @@ step("旧 Center の install", () => { try { sh(bun, ["install", "--frozen-lockf
 const fc = join(dir, "wt-fc");
 if (!existsSync(fc)) step("branch の checkout", () => sh("git", ["worktree", "add", "--detach", fc, `origin/${FC_BRANCH}`]));
 step("fc の install", () => sh("node", [".github/ci/prepare.mjs", "center", join(dir, "fc")], fc, { PATH: `${dirname(bun)}:${process.env.PATH}` }));
-step("今の版の install", () => sh("node", [".github/ci/prepare.mjs", "center", join(dir, "new")]));
+step("今の版の install", () => sh("node", [".github/ci/prepare.mjs", "center", join(dir, "new")], repo, { PATH: `${dirname(resolve(bun))}:${process.env.PATH}` }));
 // 4. 流す（process の時機を見るので 1 つずつ）。今の版の置き場へ test を写して流す
 const newCenter = join(dir, "new/packages/center");
 step("test の写し", () => sh("cp", ["-r", join(repo, "packages/center/test/version-mix"), join(newCenter, "test/")]));

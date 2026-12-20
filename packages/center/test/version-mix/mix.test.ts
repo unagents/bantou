@@ -65,7 +65,7 @@ test("2'. 新しい Center（feat/remote-agent-center）→ 公開版 Server 0.1
 test("3. 新しい Center（feat/remote-agent-center）→ 公開版 Server 0.13.0。選択の在る起動は依頼 0 通で非対応", { timeout: 120_000 }, async () => {
   const rig = await mkRig();
   const srv = await startNpmServer(rig);
-  const c = await loadCenter(FC(), rig.brokerUrl, { selection: () => ({ pluginId: "claude", modelId: "m1" }) });
+  const c = await loadCenter(FC(), rig.brokerUrl, { selection: () => ({ server: srv.name, pluginId: "claude", modelId: "m1" }) });
   try {
     let err = "";
     try { await c.manager.send({ owner: "pm1", server: srv.name, prompt: "do" }); err = "(投げなかった)"; } catch (e) { err = e instanceof Error ? e.message : String(e); }
@@ -115,7 +115,7 @@ test("4. 状態の file: 旧 Server の待ち・途中の作業 → 新しい Se
     await rm_(gate);
     await c.link.close?.(); await capA.close();
     let modelId = "";
-    const fc = await loadCenter(FC(), rig.brokerUrl, { selection: () => ({ pluginId: "claude", modelId }) });
+    const fc = await loadCenter(FC(), rig.brokerUrl, { selection: () => ({ server: nu.name, pluginId: "claude", modelId }) });
     const caps = (await fc.link.freshServerInfo(nu.name, 8000)).info?.workerCapabilities?.agents?.find((a: { pluginId: string }) => a.pluginId === "claude");
     modelId = caps?.models?.[0]?.modelId ?? "";
     rec("新Server の claude のモデル", modelId);
@@ -184,3 +184,4 @@ test("6. 基準: 公開版 0.13.0 同士の起こし直し。途中の作業は 
     assert.equal(r.B_置いた, 1, "待ちは 1 回だけ動く");
   } finally { await c.link.close?.(); await cur.stop().catch(() => {}); await rig.done(); }
 });
+

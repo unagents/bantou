@@ -6,6 +6,7 @@ import { appendFileSync, existsSync, readFileSync } from "node:fs";
 const mode = (existsSync(process.env.FAKE_CTL ?? "") ? readFileSync(process.env.FAKE_CTL, "utf8") : "ok").trim();
 let n = 0;
 if (process.env.FAKE_COUNT) { try { n = readFileSync(process.env.FAKE_COUNT, "utf8").length; } catch {} appendFileSync(process.env.FAKE_COUNT, "x"); }
+if (process.env.FAKE_ARGS) appendFileSync(process.env.FAKE_ARGS, JSON.stringify(process.argv.slice(2)) + "\n");
 process.stdin.resume();
 const out = (o) => { console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "", session_id: "00000000-0000-4000-8000-000000000001", total_cost_usd: 0.01, usage: { input_tokens: 10, output_tokens: 5 }, structured_output: o })); process.exit(0); };
 const report = (c) => out({ lastType: "report", status: "success", content: c });

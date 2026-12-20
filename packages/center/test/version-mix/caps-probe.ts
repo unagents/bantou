@@ -1,5 +1,5 @@
 // A の確かめ: server-info の workerCapabilities を、起こした直後と 10 秒後で取る（手元用。.test.ts でないので通しには入らない）。
-// 使い方: node --import tsx caps-probe.ts <src|test|npm> [npm の展開 dir]。環境変数: VMIX_TMP
+// 使い方: node --import tsx caps-probe.ts <test|npm> [npm の展開 dir]。環境変数: VMIX_TMP
 import { mkRig, loadCenter, startNewServer, NEW_ROOT, sleep, here } from "./rig";
 import { spawn } from "node:child_process";
 import { join } from "node:path";

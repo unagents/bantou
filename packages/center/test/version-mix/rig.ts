@@ -27,17 +27,27 @@ export interface Center {
   link: any; manager: any; createClient: (n: string, log: (m: string) => void, url?: string) => any; capSessionName: (p: string) => string;
 }
 /** root の checkout の Center の module を、test の中で直に使う（本物の process は Linux では起きない）。 */
-export async function loadCenter(root: string, brokerUrl: string, opts: { selection?: () => { pluginId: string; modelId: string } | undefined } = {}): Promise<Center> {
+export async function loadCenter(root: string, brokerUrl: string, opts: { selection?: (owner: string) => { server: string; pluginId: string; modelId: string } | undefined } = {}): Promise<Center> {
   const m = async (f: string): Promise<any> => import(pathToFileURL(join(root, "packages/center/src", f)).href);
   const [sl, rm_, wk, sn] = await Promise.all([m("server-link.ts"), m("remotes.ts"), m("worker-ws.ts"), m("session-name.ts")]);
   const log = (_: string): void => {};
   const link = sl.createServerLink({ name: `bantou-center-vmix-${Math.random().toString(36).slice(2, 6)}`, log, brokerUrl, retryMs: 500 });
   let saved: unknown[] = [];
+  // 選択の渡し方は fc 以降 agentSelections: (owner) => 記録（readRemoteAgents の答え）。古い名前（agentSelectionOf）を渡すと黙って選択なしで動くので、記録の module が無い Center に選択は渡させない
+  let agentSelections: ((owner: string) => unknown) | undefined;
+  if (opts.selection) {
+    if (!existsSync(join(root, "packages/center/src/remote-agent-record.ts"))) throw new Error("この Center には選択の記録（remote-agent-record.ts）が無い");
+    const { readRemoteAgents } = await m("remote-agent-record.ts");
+    agentSelections = (owner) => { const s = opts.selection!(owner); return readRemoteAgents(s === undefined ? undefined : [s]); };
+  }
   const manager = rm_.createRemoteManager({
     link, log, tracker: wk.createWorkerTracker({ now: () => 1, silentMs: 60_000 }),
     store: { load: async () => structuredClone(saved), save: async (x: unknown[]) => void (saved = structuredClone(x)) },
-    wsUrl: () => "ws://127.0.0.1:9/ws/worker?token=t", workerArgs: () => [], agentSelectionOf: opts.selection ?? (() => undefined), summaryCheckMs: 0,
+    wsUrl: () => "ws://127.0.0.1:9/ws/worker?token=t", workerArgs: () => [], ...(agentSelections !== undefined ? { agentSelections } : {}), summaryCheckMs: 0,
   });
+  // manager は定期の確認の timer（setInterval）を持つ。link.close と一緒に閉じる（閉じないと test の process が終わらない）
+  const linkClose = link.close.bind(link);
+  link.close = async (): Promise<void> => { manager.close?.(); await linkClose(); };
   await link.connect();
   await manager.restore();
   return { link, manager, createClient: sl.createClient, capSessionName: sn.capSessionName };
@@ -86,4 +96,4 @@ async function spawnServer(rig: Rig, cmd: string, args: string[], cwd: string): 
 /** 公開版の Server（npm の bantou 0.13.0）を別の process で起こす。 */
 export const startNpmServer = (rig: Rig): Promise<Srv> => spawnServer(rig, join(need("VMIX_NPM"), "node_modules/.bin/bantou"), ["--config", rig.configPath], rig.dir);
 /** 今の Server（develop の daemon）を別の process で起こす（同じ process だと、同じ pid の登録を broker が入れ替える）。 */
-export const startNewServer = (rig: Rig, root = NEW_ROOT): Promise<Srv> => spawnServer(rig, process.execPath, ["--import", "tsx", join(here, "server-main.ts"), rig.configPath, root], join(root, "packages/center"));
+export const startNewServer = (rig: Rig, root = NEW_ROOT, codexLog?: string): Promise<Srv> => spawnServer(rig, process.execPath, ["--import", "tsx", join(here, "server-main.ts"), rig.configPath, root, ...(codexLog ? [codexLog] : [])], join(root, "packages/center"));
