@@ -379,14 +379,21 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
       if (first) {
         // ready の直後に stop した時は送らない
         if (stopping) { settleFirst(false); return r; }
-        const d = await deliver(first.text, first.from ?? CENTER, [], true);
+        // start は最初の発言の accepted で返す。started の待ちは外で続け、入力の lock と onFirstMessage の結末をそこで決める。
+        // send 自体が返事を返さない時の上限（保険）も同じ cap。上限の後は「渡せなかった」と同じ結末。
+        const cap = o.firstStartedCapMs ?? FIRST_STARTED_CAP_MS;
+        const deliverP = deliver(first.text, first.from ?? CENTER, [], true);
+        const capped = new Promise<{ ok: boolean; started?: undefined }>((res) => { const t = setTimeout(() => res({ ok: false }), cap); void endedP.then(() => clearTimeout(t)); void deliverP.then(() => clearTimeout(t), () => clearTimeout(t)); });
+        const d = await Promise.race([deliverP, capped]);
         if (!d.ok || !d.started) { settleFirst(d.ok); return r; }
-        // started を待つ。stop・crash・上限で必ず決着する
-        let capTimer: ReturnType<typeof setTimeout> | undefined;
-        const cap = new Promise<{ ok: false }>((res) => { capTimer = setTimeout(() => res({ ok: false }), o.firstStartedCapMs ?? FIRST_STARTED_CAP_MS); });
-        const st = await Promise.race([d.started.catch(() => ({ ok: false })), endedP.then(() => ({ ok: false })), cap]);
-        clearTimeout(capTimer);
-        settleFirst(st.ok === true && !stopping);
+        const startedP = d.started;
+        void (async () => {
+          let capTimer: ReturnType<typeof setTimeout> | undefined;
+          const capP = new Promise<{ ok: false }>((res) => { capTimer = setTimeout(() => res({ ok: false }), cap); });
+          const st = await Promise.race([startedP.catch(() => ({ ok: false })), endedP.then(() => ({ ok: false })), capP]);
+          clearTimeout(capTimer);
+          settleFirst(st.ok === true && !stopping);
+        })();
       }
       return r;
     },

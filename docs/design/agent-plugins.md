@@ -71,7 +71,7 @@ RunErrorCode = auth_missing | permission_denied | unsupported_platform | executa
 
 - interactive の `start` は発言を受けない（`input` は空。空でなければ `invalid_request`）。最初の発言も `send` で送る。起動が済んだ事（ready）は最初の `status: idle` で知らせる。それまでに `send` が呼ばれたら plugin が待たせる。
 - `send(input)` は `SendReceipt = { accepted: true; queued: boolean; ref?: Record<string,string>; started?: Promise<{ ok: true } | { ok: false; code; reason }> } | { accepted: false; code; reason }` を返す。「渡せた」(`accepted`) と「始まった」(`started`) を分ける。`accepted` は、相手に渡せた所ですぐ返す（相手の仕事の始まりを待たない）。`started` は最初の発言の結末と、始まらなかった時の扱いに使う（無い = 渡せた時に始まったと見なす）。plugin が上限を持ち（JAI は 30 秒）、止めた・落ちた時は必ず `ok:false` で決着する。始まらなかった時の notice（`turn_start_failed`・`turn_start_timeout`）と `status: idle` は plugin が出す。`queued` = 今の turn の後ろに積まれた / 割り込みで入った。`ref` は provider の側の id（Claude の `uuid`、Codex の `thread`）で、host が sent-log に残す。形の違う返りは包みが `plugin_error` にする（`started` の形違い・reject は `ok:false` で決着させる）。
-- 順の決まり: その発言が原因の event は `accepted` を返した後に出す。包みも守る: `send` の返事を待つ間に plugin から来た event は返事の後に渡す（終端・問いの取り消し `ask_resolved: cancelled` は止めない。溜めは `maxBuffered` まで）。
+- 順の決まり: その発言が原因の event は `accepted` を返した後に出す。包みも守る: `send` の返事を待つ間に plugin から来た event は返事の後に渡す。溜めた物が残っている間は、送信中でなくても新しい event を必ずその後ろに積む（追い越さない。問いの取り消し `ask_resolved: cancelled` も、溜めが在れば後ろ）。溜めが空で送信中の時だけ、取り消しは止めずに通す。終端は溜めを先に全部流してから出す（止まっている間も中止は効く）。流す時機は返事の次の macrotask: 返事を受けた側の継続（`user_message` の発行）は microtask だけで終わるので、時間ではなく順で「受け手の継続の後」になる。溜めは `maxBuffered` まで。
 - 3 者の当てはめ:
 
 | | accepted を返す時機 | started | 最初の発言の結末 |
@@ -150,11 +150,19 @@ RunErrorCode = auth_missing | permission_denied | unsupported_platform | executa
 |---|---|---|
 | `graphql/resolvers/conversation.ts:135` | `send(...) ? "ok" : "not_running"` | `await` して同じ三項。resolver は async にする |
 | `sessions.ts:490` | `queued = s.state === "busy"` を先に控え、`s.send` の真偽で `{ok}` | `queued` を `await` の前に控えたまま、`await s.send` の真偽で返す（戻りを Promise にする） |
-| `sessions.ts:631` | `s.start()` の後、替わった supervisor には触らない | `start()` は最初の発言の結末まで待つ（今と同じ時に返る）。待つ間に替わったかの照合（`convStopSeq`）を `await` の後でも保つ |
+| `sessions.ts:631` | `s.start()` の後、替わった supervisor には触らない | `start()` は最初の発言の `accepted` で返る（`started` の待ちは外で続き、入力の lock と `onFirstMessage` の結末はそこで決まる。`inputLocked` は結末まで true）。待つ間に替わったかの照合（`convStopSeq`）を `await` の後でも保つ |
 | `sessions.ts:652` | 止める時に `convStopSeq` を進め、`convError` を消す | `stop()` は未決の send・started を false で決着させる。順は今のまま（`closeForMain` → seq 加算 → stop） |
 | `sessions.ts:2336`（`conversationSend`） | 同期の真偽を返す | `Promise<boolean>` にし、`resession.ts`・`daemon.ts` の型も合わせる |
 | `daemon.ts:483` | `sessions.conversationSend?.(...) === true` | `(await sessions.conversationSend?.(...)) === true` |
 | `resession.ts:188・519` | `if (!deps.conversationSend?.(...)) throw` | 型を `Promise<boolean>`、呼びを `await`。`blocked`（lock・起動中の理由）の確認は `await` の前のまま |
 | `approval-notify.ts:52・93・98` | `conv.send(text)` が true の時だけ `s.sent()`、false なら知らせ直しに残す | 型を `Promise<boolean>`、`await` して同じ分岐。`await` の間に同じ pending を二重に送らない（in-flight の印を付ける） |
-| `temp/temp-chats.ts:40・166・283` | `mainSend` の `SendToMainResult`・`createSendToMain.deliver`・`sup.start()` | `mainSend`・`deliver` を Promise にし、`SendToMainResult` の組み立てを `await` の後に。`sup.start()` の待ちは今と同じ（最初の発言の結末まで） |
+| `temp/temp-chats.ts:40・166・283` | `mainSend` の `SendToMainResult`・`createSendToMain.deliver`・`sup.start()` | `mainSend`・`deliver` を Promise にし、`SendToMainResult` の組み立てを `await` の後に。`sup.start()` は `accepted` で返る（`started` は待たない。結末は `onFirstMessage`） |
 | `agents/{claude,codex,jai}/conversation.ts` の包み | 今の supervisor に同期で転送（codex は `inner.send(...)` をそのまま返す） | 共通の supervisor を返す形にそろえ、`send` を `Promise<boolean>` で通す。`queued` の決め方・`inputLocked`・`onFirstMessage` の意味は変えない |
+
+### 見直しで出た注意
+
+- `graphql/resolvers/conversation.ts:135` のような三項は、`await` を忘れると Promise が真として扱われ、必ず真（`"ok"`）になる。型を `Promise<boolean>` にしても三項は型エラーにならないので、1 件ずつ `await` を確かめる。
+- `resession.ts:554` の説明の文は、同期の真偽を前提に書かれている。型を替える時に文も直す。
+- `sessions.ts:2192` は端末用（plugin の会話ではない）で対象外。
+- 最初の発言の `send` 自体が返事を返さない時は、`firstStartedCapMs` の上限で「渡せなかった」と同じ結末になる（契約では plugin の責任。保険）。
+- 包みは `onSpawn` を run ごとに 1 回しか host に届けない。plugin の中の起こし直しで pid が変わっても、Center の `pid` は最初のまま。

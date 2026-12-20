@@ -1,5 +1,5 @@
 /**
- * 共通の会話の supervisor（src/conversation/agent-conversation.ts）の test。偽の plugin（test/helpers/fake-agent-plugin.ts）だけを使う。
+ * 共通の会話の supervisor（src/conversation/agent-conversation.ts）の test。偽の plugin（test/helpers/fake-agent-plugin.ts）を registry（契約の包み）経由で使う。
  * 今の 3 つの supervisor の test から、同じ題・同じ期待で移した物と、plugin の違い（busy の定め方）を見る物。移せなかった物は末尾に一覧。
  */
 import { test, after } from "node:test";
@@ -13,6 +13,8 @@ import { createBufferBudget } from "../src/conversation/buffer-budget.js";
 import { createConversationHub } from "../src/conversation/conversation-hub.js";
 import { createProcessGuard, lockFileIn } from "../src/conversation/process-guard.js";
 import type { SupervisorState } from "../src/conversation/conversation-supervisor.js";
+import { createRegistry } from "@agent-hand/bantou-agent-bridge/runtime";
+import { dummyManifest, testDeps } from "@agent-hand/bantou-agent-bridge/runtime/testing";
 import { fakePlugin, type BusyStyle, type FakeOptions } from "./helpers/fake-agent-plugin.js";
 
 const ROOT = mkdtempSync(join(fileURLToPath(new URL("./", import.meta.url)), ".tmp-agent-conv-"));
@@ -38,9 +40,12 @@ function setup(fake: FakeOptions = {}, extra: Partial<AgentConversationOptions> 
   const states: SupervisorState[] = [];
   const ids: string[] = [];
   const f = fakePlugin(fake);
+  // 全 case は registry（guardInstance の包み）を通した handle で流す。包みなしの形は無い。
+  const reg = createRegistry([{ manifest: dummyManifest("fake", "cli"), create: (deps) => f.agent(deps.approval) }]);
+  const wrapped = (approval: Parameters<typeof f.agent>[0]) => reg.create("fake", { ...testDeps(), approval });
   const mk = (more: Partial<AgentConversationOptions> = {}) => {
     const s = createAgentConversation({
-      session: "sess", guard, hub, budget, agent: f.agent,
+      session: "sess", guard, hub, budget, agent: wrapped,
       request: { cwd: process.cwd(), profileRef: "p", modelValue: "m1", env: {}, permissionPolicy: { mode: "default" } },
       onStateChange: (st) => states.push(st),
       onSessionId: (id) => ids.push(id),
@@ -90,7 +95,8 @@ test("落ちたら --resume <id> で 1 回起こし直し、divider(restart) が
   const pid1 = s.pid;
   await s.send("crash");
   await until(() => s.restarts === 1 && s.state === "ready");
-  assert.notEqual(s.pid, pid1);
+  // 包みは onSpawn を run ごとに 1 回しか host に届けない（契約）。plugin 内の起こし直しの新しい pid は届かない（報告に記載）
+  assert.equal(s.pid, pid1);
   assert.deepEqual(restarts, [{ attempt: 1, sessionId: "s1" }]);
   assert.ok(t.events().some((e) => e.kind === "divider" && (e as { reason: string }).reason === "restart"));
   await s.send("again");
@@ -645,8 +651,9 @@ test("AP8-4 started が無い = 渡せた時に始まった。started:late は�
     const t = setup({ started: style }, { firstMessage: { text: "hi" }, onFirstMessage: (x) => results.push(x) });
     const s = t.mk();
     assert.deepEqual(await s.start(), { ok: true });
-    assert.deepEqual(results, [expect], String(style));
     assert.equal(userMsgs(t).length, 1, "user_message は accepted の後に 1 回残る");
+    await until(() => results.length === 1);
+    assert.deepEqual(results, [expect], String(style));
     assert.equal(s.inputLocked, false);
     await s.stop();
   }
@@ -730,11 +737,12 @@ test("AP8-4 started を待つ間の stop で start が返り、結末は false",
   const results: boolean[] = [];
   const t = setup({ started: "hang" }, { firstMessage: { text: "hi" }, onFirstMessage: (x) => results.push(x) });
   const s = t.mk();
-  const p = s.start();
-  await until(() => userMsgs(t).length === 1);
+  assert.deepEqual(await s.start(), { ok: true }); // accepted で返る。started は外で待つ
+  assert.equal(userMsgs(t).length, 1);
   assert.equal(s.inputLocked, true);
+  assert.deepEqual(results, []);
   await s.stop();
-  assert.deepEqual(await p, { ok: true });
+  await until(() => results.length === 1);
   assert.deepEqual(results, [false]);
   assert.equal(s.inputLocked, false);
 });
@@ -744,7 +752,10 @@ test("AP8-4 started が決着しなくても上限で start が返り、結末�
   const t = setup({ started: "hang" }, { firstMessage: { text: "hi" }, onFirstMessage: (x) => results.push(x), firstStartedCapMs: 50 });
   const s = t.mk();
   assert.deepEqual(await s.start(), { ok: true });
+  assert.equal(s.inputLocked, true);
+  await until(() => results.length === 1);
   assert.deepEqual(results, [false]);
+  assert.equal(s.inputLocked, false);
   await s.stop();
 });
 
@@ -752,10 +763,10 @@ test("AP8-4 started を待つ間の crash で start が返り、結末は false"
   const results: boolean[] = [];
   const t = setup({ started: "hang" }, { firstMessage: { text: "hi" }, onFirstMessage: (x) => results.push(x) });
   const s = t.mk();
-  const p = s.start();
-  await until(() => userMsgs(t).length === 1);
+  assert.deepEqual(await s.start(), { ok: true });
+  assert.equal(userMsgs(t).length, 1);
   t.f.emit({ kind: "run_end", result: { outcome: "error", error: { code: "crashed", message: "x" } } });
-  assert.deepEqual(await p, { ok: true });
+  await until(() => results.length === 1);
   assert.deepEqual(results, [false]);
   assert.equal(s.state, "failed");
 });
@@ -776,3 +787,29 @@ test("AP8-4 spawn（plugin の start）が同期で投げた時は spawn_failed 
  * - 3 者それぞれの provider 固有の再開・resume の引数、codex の thread の復元。plugin の側。
  * - started の上限（JAI の 30 秒・turn_start_timeout の notice と status: idle）: plugin が持つ。ここでは started が false・決着しない・crash の時の Center の扱いだけ見る。
  */
+
+// ---- AP8-5: start は accepted で返す・send 自体が返らない時の上限 ----
+test("AP8-5 start は最初の発言の accepted で返り、started の待ちは外で続く（lock は started まで）", async () => {
+  const results: boolean[] = [];
+  const t = setup({ started: "late" }, { firstMessage: { text: "hi" }, onFirstMessage: (x) => results.push(x) });
+  const s = t.mk();
+  const t0 = Date.now();
+  assert.deepEqual(await s.start(), { ok: true });
+  assert.equal(s.inputLocked, true, "started の前は lock のまま");
+  assert.deepEqual(results, []);
+  await until(() => results.length === 1);
+  assert.deepEqual(results, [true]);
+  assert.equal(s.inputLocked, false);
+  assert.ok(Date.now() - t0 >= 0);
+  await s.stop();
+});
+
+test("AP8-5 最初の発言の send 自体が返らなくても、上限で渡せなかった結末になる", async () => {
+  const results: boolean[] = [];
+  const t = setup({ holdSend: true }, { firstMessage: { text: "hi" }, onFirstMessage: (x) => results.push(x), firstStartedCapMs: 50 });
+  const s = t.mk();
+  assert.deepEqual(await s.start(), { ok: true });
+  assert.deepEqual(results, [false]);
+  assert.equal(s.inputLocked, false);
+  await s.stop();
+});
