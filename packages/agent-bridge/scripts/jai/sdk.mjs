@@ -2,17 +2,18 @@
 /**
  * JAI の SDK（非公開）を、認証つきの GitHub Release から repo root の `.jai-sdk/<版>/`（gitignore 済み、700）へ置く。
  * SDK は公開の依存（package.json・bun.lock）に書かない。版と SHA-256 は sdk.lock.json に固定し、照合に通った物だけを展開する。
- * 使い方: node packages/agent-bridge/scripts/jai/sdk.mjs [--tgz <file>] [--check]
+ * 使い方: node packages/agent-bridge/scripts/jai/sdk.mjs [--tgz <file>] [--zod <dir>] [--check]
  *   （無し）       : 置いてあれば何もしない。無ければ `gh release download` で取って置く（gh の認証がその Release を読める事）
  *   --tgz <file>   : 手元の tgz から置く（env JAI_SDK_TGZ でも指せる。引数が勝つ）。元の file は変えない
+ *   --zod <dir>    : SDK の peer の zod の dir（既定は repo root からの探索）
  *   --check        : 置かずに、置ける状態かだけを見る（release-preflight.sh が使う）
  * 終了コード: 0 = 置いてある・置ける、1 = 置けない、2 = 使い方の誤り
  * node の標準の module と、`tar`・`gh` の command だけを使う。token は gh に任せ、ここでは読まない・出さない。
  */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -45,6 +46,12 @@ export function isPlaced(lock, root = ROOT) {
   }
 }
 
+/** SDK が peer に持つ zod の場所。host が渡さない時は、repo root から探す（packages/center → 他の packages → root の順。どれも無ければ center の下の場所）。 */
+export function findZod(root = ROOT) {
+  const dirs = [join(root, "packages", "center"), ...(existsSync(join(root, "packages")) ? readdirSync(join(root, "packages")).sort().map((d) => join(root, "packages", d)) : []), root];
+  return dirs.map((d) => join(d, "node_modules", "zod")).find((z) => existsSync(z)) ?? join(root, "packages", "center", "node_modules", "zod");
+}
+
 /** gh を流す。失敗の理由は stderr の 1 行目だけを返す。GH_DEBUG は header を出すので切る。 */
 function gh(args) {
   try {
@@ -75,7 +82,7 @@ export function checkJaiSdk({ lock = readLock(), root = ROOT, tgz } = {}) {
 }
 
 /** 固定した版を置く。照合に落ちたら、取った物を消して投げる（手元の tgz は消さない）。 */
-export function placeJaiSdk({ lock = readLock(), root = ROOT, tgz, log = console.log } = {}) {
+export function placeJaiSdk({ lock = readLock(), root = ROOT, tgz, zodDir = findZod(root), log = console.log } = {}) {
   const base = join(root, ".jai-sdk");
   const dest = join(base, lock.version);
   if (isPlaced(lock, root)) {
@@ -101,7 +108,7 @@ export function placeJaiSdk({ lock = readLock(), root = ROOT, tgz, log = console
     if (!existsSync(join(out, "dist", "index.js"))) throw new Error("tgz に dist/index.js が無い");
     // SDK は zod を peer に持つ。ここは node_modules の外なので、center の zod を見せる（bun install の前に置いた時は、install の後に届く）
     mkdirSync(join(out, "node_modules"), { recursive: true });
-    symlinkSync(join("..", "..", "..", "packages", "center", "node_modules", "zod"), join(out, "node_modules", "zod"));
+    symlinkSync(relative(join(dest, "node_modules"), zodDir), join(out, "node_modules", "zod"));
     writeFileSync(join(out, STAMP), `${lock.sha256}\n`);
     rmSync(dest, { recursive: true, force: true });
     renameSync(out, dest);
@@ -115,18 +122,20 @@ export function placeJaiSdk({ lock = readLock(), root = ROOT, tgz, log = console
 function main(argv) {
   let tgz = process.env.JAI_SDK_TGZ || undefined;
   let check = false;
+  let zodDir;
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--check") check = true;
     else if (argv[i] === "--tgz" && argv[i + 1]) tgz = argv[++i];
+    else if (argv[i] === "--zod" && argv[i + 1]) zodDir = resolve(argv[++i]);
     else {
-      console.error("usage: node packages/agent-bridge/scripts/jai/sdk.mjs [--tgz <file>] [--check]");
+      console.error("usage: node packages/agent-bridge/scripts/jai/sdk.mjs [--tgz <file>] [--zod <dir>] [--check]");
       return 2;
     }
   }
   process.umask(0o077);
   try {
     if (!check) {
-      placeJaiSdk({ tgz });
+      placeJaiSdk({ tgz, ...(zodDir && { zodDir }) });
       return 0;
     }
     const r = checkJaiSdk({ tgz });

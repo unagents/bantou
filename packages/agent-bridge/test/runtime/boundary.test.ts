@@ -44,7 +44,7 @@ describe("boundary", () => {
     const bad: string[] = [];
     for (const pkg of OWN) {
       bad.push(...depViolations(join(pkgsDir, pkg, "package.json"), names));
-      for (const dir of ["src", "test"]) for (const f of walk(join(pkgsDir, pkg, dir))) bad.push(...violations(readFileSync(f, "utf8"), f, names));
+      for (const dir of ["src", "test", "scripts"]) for (const f of walk(join(pkgsDir, pkg, dir))) bad.push(...violations(readFileSync(f, "utf8"), f, names));
     }
     assert.deepEqual(bad, []);
   });

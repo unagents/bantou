@@ -15,7 +15,7 @@
 - runner は `ubuntu-24.04`、各 job の上限は 15 分。同じ PR に push すると、旧い実行は取り消される。手動の実行は取り消されない。
 - runner の空き待ちで、job の始まりがずれる事がある（5 分ずれた例がある）。job どうしの待ち合わせではない。
 - `packages/desktop`・`ui`・`web`・`memory`・`center-client`・`center-app` は、この検証では見ない。center の test が `packages/ui/api` の GraphQL の文書を schema に照らす所だけは見る。
-- agent の契約の package は、`packages/agent-bridge` が在ればそれ、無ければ `packages/agent-runtime` と `packages/agent-plugins` の 2 つ（#21 で 1 つに集約する）。どちらの形でもない時（無い・片方だけ・新旧が並ぶ）は、contracts の job が落ちる。
+- agent の契約の package は `packages/agent-bridge` だけ。無い時と、集約前の 2 つの dir が残っている時は、contracts の job が落ちる。
 - 必須の check には指定していない。変更した path による省略も入れていない。
 
 ## 公開の検証と、実 SDK の受入の境界

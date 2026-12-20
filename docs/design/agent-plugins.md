@@ -5,6 +5,8 @@ Issue: unagents/bantou #3（親 #2）。Center（対話）と Server（worker）
 ## package
 
 - `packages/agent-bridge`（`@agent-hand/bantou-agent-bridge`、private、ESM。公開面は exports の `./runtime` と `./plugins` の 2 つの根）。`src/runtime` = 契約・registry・包み、`src/plugins` = `{claude,codex,jai}` の場所と固定の `builtinPlugins`（実装は #5〜#7）、`test/{runtime,plugins}` = 契約 test・境界の test、`scripts/jai/` = JAI の取得・catalog 生成・staging・build への組み込み（入口は `index.ts`）。
+- exports を `./runtime` と `./plugins` の下の用途別の path に分けるのは、browser から読む物に node の module を入れない・test 用を本番から読まない・一覧だけを読む時に実装を読み込まない為。
+- 新しい path を足す時は、用途（browser／node／test）を 1 つに決め、`test/*/boundary.test.ts` の browser の検査（browser 用なら）に足す。
 - 入口: `.`（全部）、`./manifest`（manifest・catalog の型と検証。node の module を使わず browser から読める）、`./events`、`./testing`（契約 test。test 専用）。
 - 形: 生の ts を export する（`packages/center-client` と同じ）。`bun build --compile` も Nitro の bundle も ts をそのまま取り込めるので、build 工程を足さない（protocol の tsc build 方式だと両方の前に build が要る）。
 - center・server・ui・desktop を import しない（型だけも不可）。`test/runtime/boundary.test.ts` が守る（旧い 2 つの package 名が残っていたら落ちる検査も同じ file）。center が bridge の runtime に依る（event の型の正本は `./runtime/events`）。
