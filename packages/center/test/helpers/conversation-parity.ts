@@ -8,7 +8,7 @@
  * 出た物を fixtures/conversation-parity.json の develop に入れる。
  */
 import { mock } from "node:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createClaudeConversation } from "../../src/agents/claude/conversation.js";
@@ -20,6 +20,13 @@ import { createConversationHub } from "../../src/conversation/conversation-hub.j
 import { createProcessGuard, lockFileIn } from "../../src/conversation/process-guard.js";
 import { classifyStreamLine } from "../../src/conversation/types.js";
 import { createTempChats } from "../../src/temp/temp-chats.js";
+import { parseConfig } from "../../src/config.js";
+import { createCore } from "../../src/core.js";
+import type { ProjectSettings } from "../../src/project-settings.js";
+import { createRemoteControlSupervisor } from "../../src/remote-control.js";
+import { createSessionTokens } from "../../src/session-auth.js";
+import { createSessionManager, type SavedSession, type SessionManager } from "../../src/sessions.js";
+import { createJsonListStore, createJsonObjectStore } from "../../src/store.js";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const ROOT = mkdtempSync(join(fileURLToPath(new URL("./", import.meta.url)), ".tmp-parity-"));
@@ -101,6 +108,7 @@ type CodexFake = {
   /** n 番目の process の initialize・thread の答え: ok（既定）・error・timeout */
   init?: (n: number) => "ok" | "error" | "timeout";
   initMs?: number; resumeMs?: number;
+  initGate?: Promise<void>;
   stopGate?: (n: number) => Promise<void> | undefined;
   turnGate?: Promise<void>;
   steerGate?: Promise<void>;
@@ -116,7 +124,7 @@ function fakeCodex(o: CodexFake = {}) {
     const notify = (method: string, params: unknown) => { if (!exited) d.onNotification?.({ method, params }); };
     const exit = (code: number) => { if (exited) return; exited = { code, signal: null }; for (const w of waiting.splice(0)) w({ ok: false, kind: "exited", method: "x" }); d.onExit?.(exited); };
     const p: any = { opts: d, calls: [] as unknown[][], crash: () => exit(1), stops: 0, turnId: null };
-    p.ask = () => void d.onServerRequest?.({ id: "a1", method: "item/commandExecution/requestApproval", params: { threadId: "th-1", itemId: "i1", command: "ls", cwd: "/tmp" }, signal: new AbortController().signal });
+    p.ask = () => void d.onServerRequest?.({ id: "a1", method: "item/commandExecution/requestApproval", params: { threadId: "th-1", itemId: "i1", command: "ls", cwd: "/tmp", reason: "見る", proposedExecpolicyAmendment: ["ls"] }, signal: new AbortController().signal });
     p.complete = (status: string) => { const id = p.turnId; p.turnId = null; notify("turn/completed", { threadId: "th-1", turn: { id, status, items: [] } }); };
     procs.push(p);
     const n = procs.length;
@@ -128,12 +136,13 @@ function fakeCodex(o: CodexFake = {}) {
         const how = o.init?.(n) ?? "ok";
         if (how === "error") return Promise.resolve({ ok: false, kind: "error", method: "initialize", error: { code: -32000, message: "bad config" } });
         if (how === "timeout") return Promise.resolve({ ok: false, kind: "timeout", method: "initialize" });
-        return reply({}, o.initMs);
+        return o.initGate ? o.initGate.then(() => reply({})) : reply({}, o.initMs);
       },
       threadStart: (a: any) => { p.calls.push(["threadStart", a]); return reply({ thread: { id: "th-1" } }); },
       threadResume: (a: any) => { p.calls.push(["threadResume", a]); return reply({ thread: { id: "th-1", turns: [] } }, o.resumeMs); },
       turnStart: async (a: any) => {
         p.calls.push(["turnStart", text(a)]);
+        p.turnSettings = { model: a.model, approvalPolicy: a.approvalPolicy };
         const id = `tu-${++turn}`;
         await o.turnGate;
         p.turnId = id;
@@ -148,8 +157,22 @@ function fakeCodex(o: CodexFake = {}) {
   return { procs, factory };
 }
 
-/** hub の event 1 つを 1 行に（時刻・番号・path・起こし直しの回数 attempt は見ない。attempt は今の版だけが足す） */
-const line = (e: any): string => [e.kind, ...["level", "code", "text", "result", "reason", "state", "decision", "queued", "toolUseId", "outcome"].flatMap((f) => (e[f] === undefined || e[f] === null ? [] : [`${f}=${e[f]}`]))].join(" ");
+const who = (r: any): string => [r?.kind, r?.id, r?.label].filter((x) => x !== undefined).join(":");
+const brief = (v: unknown): string => (typeof v === "string" ? v : JSON.stringify(v)).slice(0, 120);
+/** hub の event 1 つを 1 行に（時刻・番号・path は見ない） */
+const line = (e: any): string => [
+  e.kind,
+  ...["level", "code", "text", "result", "reason", "state", "decision", "queued", "toolUseId", "outcome", "isError", "attempt", "askId", "type", "toolName", "description"].flatMap((f) => (e[f] === undefined || e[f] === null ? [] : [`${f}=${e[f]}`])),
+  ...(e.suggestions !== undefined ? [`suggestions=${brief(e.suggestions)}`] : []),
+  ...(e.kind === "ask" && e.input !== undefined ? [`input=${brief(e.input)}`] : []),
+  ...(e.kind === "tool_result" ? [`content=${brief(e.content)}`] : []),
+  ...(e.from ? [`from=${who(e.from)}`] : []),
+  ...(e.by ? [`by=${who(e.by)}`] : []),
+  ...(e.attachments ? [`attachments=${e.attachments.map((a: any) => a.id).join()}`] : []),
+].join(" ");
+/** 送った発言の記録（起こし直した時の履歴の元）。uuid は在るかだけを見る */
+const sentLog = (file: string): string[] =>
+  existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)).map((e) => `text=${e.text} files=${e.files.join()} from=${who(e.from)}${e.uuid ? " uuid" : ""}${e.thread ? ` thread=${e.thread}` : ""}${e.sid ? ` sid=${e.sid}` : ""}`) : [];
 
 let seq = 0;
 function setup(kind: "claude" | "codex", overrides: object, extra: Partial<ConversationCreateInput> & { first?: string } = {}) {
@@ -169,7 +192,7 @@ function setup(kind: "claude" | "codex", overrides: object, extra: Partial<Conve
     onStateChange: (a, b, c) => states.push(`${b}>${a}${c ? `(${c})` : ""}`), onRestart: (i) => calls.push(`restart:${i.attempt}`), onSessionId: (i) => calls.push(`id:${i}`), log: () => {},
     overrides, ...rest,
   } as ConversationCreateInput);
-  const view = () => ({ state: s.state, restarts: s.restarts, inputLocked: s.inputLocked, locked: guard.readLock("s") !== null, states, calls, events: hub.page("s", { latest: true }, 400).events.map(line) });
+  const view = () => ({ state: s.state, restarts: s.restarts, inputLocked: s.inputLocked, locked: guard.readLock("s") !== null, states, calls, events: hub.page("s", { latest: true }, 400).events.map(line), sentLog: sentLog(join(base, "sd", "sent-messages.jsonl")) });
   return { s, hub, broker, guard, view, base };
 }
 const claude = (o: ClaudeFake = {}, extra: Parameters<typeof setup>[2] = {}) => { const f = fakeClaude(o); return { f, ...setup("claude", { claudePath: process.execPath, driverFactory: f.factory }, extra) }; };
@@ -208,8 +231,36 @@ const temp = (o: ClaudeFake, extra: object = {}) => {
     revoke: () => {}, canOpen: () => undefined, mainSend: async () => ({ ok: false, reason: "x" }), driverFactory: f.factory, ...extra,
   } as Parameters<typeof createTempChats>[0]);
   const watch = () => hub.subscribe("p#temp", hub.page("p#temp", { latest: true }, 1).headSeq, hub.epoch, (e) => { if (e.kind !== "partial" && e.kind !== "resync") events.push(line(e)); });
-  return { f, chats, events, watch };
+  return { f, hub, chats, events, watch };
 };
+/** 操作の結果: 落ち着くまでに返ったか（相手の返事を待たずに返るか）と、その中身 */
+const op = (p: Promise<any>) => { const o: { returned: boolean; r?: unknown } = { returned: false }; void p.then((r) => { o.returned = true; o.r = r === undefined ? "done" : { ok: r.ok, kind: r.kind }; }); return o; };
+/** 会話の session を、center の session の管理を通して動かす（モデルの変更・眠りなど） */
+async function managed(agent: "claude" | "codex") {
+  const dir = join(ROOT, `m${++seq}`);
+  const log = () => {};
+  const config = parseConfig({ workspace: join(dir, "ws"), projects: [], conversationView: true, remoteControl: { claude: "fake-claude" }, logDir: join(dir, "logs") }, join(dir, "c.json"));
+  let mgr!: SessionManager;
+  const tui = createRemoteControlSupervisor({
+    config, log, spawnImpl: () => { throw new Error("端末の道の起動はしない"); }, memoryOf: (name) => mgr.memoryOf(name),
+    wrapper: { core: createCore(), tokens: createSessionTokens(), path: "/fake/wrapper", mcpUrl: () => "http://127.0.0.1:4567/mcp/session", statusLineSelf: ["/fake/center"] },
+  });
+  const c = fakeClaude({ onUser: working });
+  const x = fakeCodex();
+  // codex の実行 file の確かめ（--version）は、版を答えるだけの偽の codex で通す。本物の codex は探さない
+  mkdirSync(join(dir, "bin"), { recursive: true });
+  writeFileSync(join(dir, "bin", "codex"), '#!/bin/sh\necho "codex-cli 0.200.0"\n', { mode: 0o755 });
+  const path = process.env.PATH;
+  process.env.PATH = `${join(dir, "bin")}:${path}`;
+  mgr = createSessionManager({
+    config, supervisor: tui, store: createJsonListStore<SavedSession>(join(dir, "sessions.json"), log), centerStore: createJsonObjectStore<ProjectSettings>(join(dir, "center-settings.json"), log), log, waitMs: 0,
+    conversation: { claudePath: process.execPath, driverFactory: c.factory, codexPath: "codex", codexDriverFactory: x.factory, env: { HOME: dir, CODEX_HOME: join(dir, "codex") } },
+  } as Parameters<typeof createSessionManager>[0]);
+  await mgr.create({ name: "a", ...(agent === "codex" ? { agent: "codex" } : {}) });
+  await settle();
+  const events = () => mgr.conversationOf!("a")!.hub.page("a", { latest: true }, 400).events.map(line);
+  return { mgr, events, info: () => { const s = mgr.list()[0]!; return { state: s.state, activity: s.activity, sleeping: s.sleeping }; }, done: async () => { process.env.PATH = path; await mgr.stop("a").catch(() => {}); await tui.shutdown(); } };
+}
 
 export const scenarios: Record<string, () => Promise<unknown>> = {
   // ---- 落ちた後の起こし直し（Claude） ----
@@ -390,6 +441,75 @@ export const scenarios: Record<string, () => Promise<unknown>> = {
     await t.s.start(); await t.s.send("one"); await settle(); t.f.procs[0]!.crash(); await settle(); await t.s.stop(); await settle();
     return { left: t.f.procs.filter((p) => p.alive()).length, ...t.view() };
   },
+  // ---- 相手の返事を待つ発言が在る間の操作（中断・停止・モデルの変更は、待たずに返る） ----
+  ...Object.fromEntries((["追加の発言", "最初の発言"] as const).flatMap((which) => [1, 2, 3].flatMap((n) => (["中断", "停止", "モデルの変更"] as const).map((what) => [
+    `O Codex ${which} ${n} つの返事が来ない間の${what}`,
+    async () => {
+      const gate = deferred();
+      const t = codex(which === "追加の発言" ? { steerGate: gate.p } : { turnGate: gate.p });
+      await t.s.start();
+      if (which === "追加の発言") { await t.s.send("zero"); await settle(); }
+      const sending = Array.from({ length: n }, (_, i) => t.s.send(`m${i + 1}`)); await settle();
+      const o = op(what === "中断" ? t.s.interrupt() : what === "停止" ? t.s.stop() : t.s.setModel("other")); await settle();
+      const during = { ...o, requests: t.f.procs[0].calls.slice(1) };
+      gate.go(); const sent = await Promise.all(sending); await settle();
+      return { during, after: o, sent, requests: t.f.procs[0].calls.slice(1), state: t.s.state };
+    },
+  ] as const)))),
+  ...Object.fromEntries([1, 2, 3].flatMap((n) => (["中断", "停止", "モデルの変更"] as const).map((what) => [
+    `O Claude 作業中に発言 ${n} つを送ってすぐの${what}`,
+    async () => {
+      const t = claude({ onUser: (p, x) => { if (x === "zero") working(p, x); } });
+      await t.s.start(); await t.s.send("zero"); await settle();
+      const sending = Array.from({ length: n }, (_, i) => t.s.send(`m${i + 1}`));
+      const o = op(what === "中断" ? t.s.interrupt() : what === "停止" ? t.s.stop() : t.s.setModel("other")); await settle();
+      return { ...o, sent: await Promise.all(sending), wrote: wrote(t.f.procs[0]!), state: t.s.state };
+    },
+  ] as const))),
+  // ---- 許可の問いを待つ間の操作（Codex） ----
+  ...Object.fromEntries((["停止", "落ち", "中断", "モデルの変更", "発言の後の中断"] as const).map((what) => [
+    `O Codex 問いを待つ間の${what}`,
+    async () => {
+      const t = codex();
+      await t.s.start(); await t.s.send("zero"); await settle(); t.f.procs[0].ask(); await settle();
+      const waiting = t.broker.pending().length;
+      if (what === "発言の後の中断") void t.s.send("m1");
+      const o = what === "落ち" ? (t.f.procs[0].crash(), undefined) : op(what === "停止" ? t.s.stop() : what === "モデルの変更" ? t.s.setModel("other") : t.s.interrupt());
+      await settle();
+      return { waiting, ...(o ?? {}), left: t.broker.pending().length, requests: t.f.procs[0].calls.slice(1), ...t.view() };
+    },
+  ] as const)),
+  // ---- 起動の準備の間の操作 ----
+  ...Object.fromEntries((["claude", "codex"] as const).flatMap((kind) => (["中断", "モデルの変更", "権限の変更"] as const).map((what) => [
+    `O ${kind} 起動の準備の間の${what}`,
+    async () => {
+      const gate = deferred();
+      const t = kind === "claude" ? claude({ init: () => "gate", initGate: gate.p }) : codex({ initGate: gate.p });
+      const started = t.s.start(); await settle();
+      const o = op(what === "中断" ? t.s.interrupt() : what === "モデルの変更" ? t.s.setModel("other") : t.s.setPermissionMode("plan")); await settle();
+      const during = { ...o };
+      gate.go(); const r = await started; await settle(); await t.s.send("m1"); await settle();
+      const p = t.f.procs[0]!;
+      return { during, started: r.ok, wrote: kind === "claude" ? wrote(p as ClaudeProc) : (p as any).calls.slice(1), settings: kind === "codex" ? (p as any).turnSettings : undefined, state: t.s.state };
+    },
+  ] as const))),
+  "O claude 待機中の中断": async () => { const t = claude(); await t.s.start(); const o = op(t.s.interrupt()); await settle(); return { ...o, wrote: wrote(t.f.procs[0]!) }; },
+  "O codex 待機中の中断": async () => { const t = codex(); await t.s.start(); const o = op(t.s.interrupt()); await settle(); return { ...o, requests: t.f.procs[0].calls.slice(1) }; },
+  // ---- 作業中のモデルの変更（中断して起こし直す）・眠りと起床（session の管理を通す） ----
+  ...Object.fromEntries((["claude", "codex"] as const).flatMap((agent) => (["モデルの変更", "眠りと起床", "停止と起動"] as const).map((what) => [
+    `M ${agent} 作業中の${what}`,
+    async () => {
+      const t = await managed(agent);
+      await t.mgr.conversationSend!("a", "one"); await settle();
+      if (what === "モデルの変更") await t.mgr.setModel("a", "other", { restart: true, interrupt: true });
+      else if (what === "眠りと起床") { await t.mgr.sleep("a"); await settle(); await t.mgr.wake("a"); }
+      else { await t.mgr.stop("a"); await settle(); await t.mgr.start("a"); }
+      await settle();
+      const r = { ...t.info(), events: t.events() };
+      await t.done();
+      return r;
+    },
+  ] as const))),
   // ---- 起動の形 ----
   "F1 実行 file が裸の名前": async () => {
     const f = fakeClaude();
@@ -469,6 +589,14 @@ export const scenarios: Record<string, () => Promise<unknown>> = {
       return { state: v.state, locked: v.locked, notices: v.events.filter((e) => e.startsWith("notice")) };
     },
   ] as const)))),
+  "N 一時チャットの起動の失敗の間に閉じる": async () => {
+    const gate = deferred();
+    const t = temp({ init: () => "error", stopGate: () => gate.p });
+    const opening = t.chats.open("p"); await settle();
+    const notices = t.hub.page("p#temp", { latest: true }, 50).events.map(line);
+    const closing = t.chats.close("p"); await settle(); gate.go(); await closing;
+    return { r: await opening, notices, left: t.f.procs.filter((p) => p.alive()).length, open: t.chats.get("p") !== undefined };
+  },
   "N 一時チャットが途中で落ちる": async () => {
     const t = temp({ onUser: working });
     const r = await t.chats.open("p"); t.watch(); const c = t.chats.conversationOf("p#temp")!;
