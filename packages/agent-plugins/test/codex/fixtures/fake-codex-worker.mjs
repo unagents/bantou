@@ -11,6 +11,13 @@ if (mode === "grandchild") {
   const g = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], { stdio: "ignore" });
   (await import("node:fs")).writeFileSync(process.env.FAKE_GCFILE, String(g.pid));
 }
+if (process.env.FAKE_ARGVFILE) (await import("node:fs")).writeFileSync(process.env.FAKE_ARGVFILE, JSON.stringify(process.argv.slice(2)));
+if (process.env.FAKE_STDERR) process.stderr.write(process.env.FAKE_STDERR + "\n");
+if (mode === "orphan") {
+  // leader は stdin が閉じたら終わる。孫は同じ process group に残り、SIGTERM を無視する
+  const g = spawn(process.execPath, ["-e", "process.on('SIGTERM',()=>{});setInterval(()=>{},1000)"], { stdio: "ignore" });
+  (await import("node:fs")).writeFileSync(process.env.FAKE_GCFILE, String(g.pid));
+}
 const err = (id, code, message, data) => out({ id, error: { code, message, data } });
 const completed = (turn) => out({ method: "turn/completed", params: { threadId: "th-1", turn } });
 const agent = (t) => out({ method: "item/completed", params: { item: { type: "agentMessage", id: "a1", text: t } } });
@@ -29,6 +36,8 @@ rl.on("line", async (line) => {
   }
   if (m.method === "thread/start" || m.method === "thread/resume") {
     if (mode === "auth-thread") return err(m.id, -32000, "unauthorized", { codexErrorInfo: "unauthorized" });
+    process.env.FAKE_THREADECHO && (await import("node:fs")).writeFileSync(process.env.FAKE_THREADECHO, JSON.stringify({ method: m.method, params: m.params }));
+    if (m.method === "thread/resume" && mode === "auth-resume") return err(m.id, -32000, "unauthorized", { codexErrorInfo: "unauthorized" });
     if (m.method === "thread/resume" && mode === "no-thread") return err(m.id, -32600, "no rollout found");
     if (m.method === "thread/resume") process.stderr.write("");
     return out({ id: m.id, result: { thread: { id: m.method === "thread/resume" ? m.params.threadId : "th-1" } } });
@@ -45,7 +54,7 @@ rl.on("line", async (line) => {
     if (mode === "auth-fail") return completed({ id: "tu-1", status: "failed", error: { message: "x", codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 401 } } } });
     if (mode === "exit-race") { agent(text); completed({ id: "tu-1", status: "completed" }); return process.exit(0); }
     if (mode.startsWith("ask-")) {
-      const kinds = { "ask-cmd": ["item/commandExecution/requestApproval", {}], "ask-file": ["item/fileChange/requestApproval", {}], "ask-perm": ["item/permissions/requestApproval", { permissions: { network: true } }], "ask-q": ["item/tool/requestUserInput", { questions: [] }], "ask-legacy": ["execCommandApproval", {}], "ask-elic": ["mcpServer/elicitation/request", {}] };
+      const kinds = { "ask-cmd": ["item/commandExecution/requestApproval", {}], "ask-file": ["item/fileChange/requestApproval", {}], "ask-perm": ["item/permissions/requestApproval", { permissions: { network: true } }], "ask-q": ["item/tool/requestUserInput", { questions: [] }], "ask-legacy": ["execCommandApproval", {}], "ask-unknown": ["foo/unknown", {}], "ask-elic": ["mcpServer/elicitation/request", {}] };
       turnReq = m;
       const [method, params] = kinds[mode.replace(/-deny$/, "")];
       return out({ id: "srv-1", method, params });
@@ -62,3 +71,4 @@ rl.on("line", async (line) => {
     return completed({ id: "tu-1", status: "completed" });
   }
 });
+if (mode === "orphan") rl.on("close", () => process.exit(0));

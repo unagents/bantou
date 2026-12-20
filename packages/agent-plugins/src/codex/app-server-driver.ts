@@ -61,6 +61,8 @@ export interface CodexAppServerDriverOptions {
   onNotification?: (n: JsonRpcNotification) => void;
   onServerRequest?: ServerRequestHandler;
   onUnknownLine?: (raw: string) => void;
+  /** stdout の 1 行（空行以外。parse の前の生の行）。契約の hooks.onRawLine 用。 */
+  onRawLine?: (raw: string) => void;
   onExit?: (exit: CodexAppServerExit) => void;
   onError?: (err: Error) => void;
   log?: (msg: string) => void;
@@ -159,6 +161,7 @@ export function startCodexAppServer(o: CodexAppServerDriverOptions): CodexAppSer
   function handleLine(text: string) {
     const trimmed = text.trim();
     if (trimmed === "") return;
+    if (o.onRawLine) safe(() => o.onRawLine!(trimmed), "raw の行の受け手");
     let msg: unknown;
     try {
       msg = JSON.parse(trimmed);
