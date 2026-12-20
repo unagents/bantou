@@ -1,9 +1,17 @@
-import { execFile } from "node:child_process";
-import { access, stat } from "node:fs/promises";
-import { constants } from "node:fs";
-import { homedir } from "node:os";
-import { delimiter, isAbsolute, join } from "node:path";
+import { join } from "node:path";
+import {
+  LOGIN_SHELL_TIMEOUT_MS,
+  defaultExecutableResolveDeps,
+  disableLoginShellDiscovery,
+  findInPath,
+  findViaLoginShell,
+  isLoginShellDiscoveryEnabled,
+  type ExecutableResolveDeps,
+} from "@agent-hand/bantou-agent-runtime/executable";
 import type { Logger } from "../../log.js";
+
+// 実行 file の探し方の本体は agent-runtime の `./executable`。ここは claude の名前と既知パスだけを持つ。
+export { LOGIN_SHELL_TIMEOUT_MS, disableLoginShellDiscovery, findInPath, findViaLoginShell };
 
 /** claude 実行ファイルをどこから決めたか。 */
 export type ClaudeSource = "config" | "login-shell" | "fallback-path" | "PATH";
@@ -13,77 +21,15 @@ export interface ResolvedClaude {
   source: ClaudeSource;
 }
 
-/** login shell への問い合わせの待ち上限。 */
-export const LOGIN_SHELL_TIMEOUT_MS = 5000;
+export type ClaudeResolveDeps = ExecutableResolveDeps;
 
-// 一度サービスとして起動した process では、後続の adapter / probe も login shell を使わない。
-let loginShellDiscoveryEnabled = true;
-export function disableLoginShellDiscovery(): void {
-  loginShellDiscoveryEnabled = false;
-}
-
-export interface ClaudeResolveDeps {
-  /** false の場合、明示 PATH だけで探索する（サービス用）。 */
-  allowLoginShell?: boolean;
-  /** コマンドを実行して stdout を返す。失敗・タイムアウトは reject。 */
-  exec: (file: string, args: string[], timeoutMs: number) => Promise<string>;
-  /** 実在し実行可能なファイルか。 */
-  isExecutable: (path: string) => Promise<boolean>;
-  env: NodeJS.ProcessEnv;
-  home: string;
-}
-
-export const defaultClaudeResolveDeps = (): ClaudeResolveDeps => ({
-  exec: (file, args, timeoutMs) =>
-    new Promise((resolve, reject) => {
-      execFile(file, args, { timeout: timeoutMs, encoding: "utf8" }, (err, stdout) =>
-        err ? reject(err) : resolve(stdout),
-      );
-    }),
-  isExecutable: async (path) => {
-    try {
-      if (!(await stat(path)).isFile()) return false;
-      await access(path, constants.X_OK);
-      return true;
-    } catch {
-      return false;
-    }
-  },
-  env: process.env,
-  home: homedir(),
-  allowLoginShell: loginShellDiscoveryEnabled,
-});
+export const defaultClaudeResolveDeps = (): ClaudeResolveDeps => defaultExecutableResolveDeps();
 
 /** login shell 経由の探索パス（home 相対と絶対）。 */
 export const claudeFallbackPaths = (home: string): string[] => [
   join(home, ".local", "bin", "claude"),
   "/opt/homebrew/bin/claude",
 ];
-
-/** login shell の `command -v <name>` で絶対 path を探す（agent の実行 file の探し方の共用部品。名前だけ替えて使う）。見つからなければ null。 */
-export async function findViaLoginShell(name: string, deps: ClaudeResolveDeps, log: Logger): Promise<string | null> {
-  if (!loginShellDiscoveryEnabled || deps.allowLoginShell === false) return null;
-  const shell = deps.env.SHELL || "/bin/sh";
-  try {
-    const out = await deps.exec(shell, ["-lc", `command -v ${name}`], LOGIN_SHELL_TIMEOUT_MS);
-    const last = out.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).pop();
-    if (last && isAbsolute(last) && (await deps.isExecutable(last))) return last;
-    log(`login shell の解決結果が使えない: name=${name} shell=${shell} out=${JSON.stringify(last ?? "")}`);
-  } catch (e) {
-    log(`login shell での解決に失敗: name=${name} shell=${shell} ${e instanceof Error ? e.message : String(e)}`);
-  }
-  return null;
-}
-
-/** PATH（deps.env.PATH）の中から、実行できる <name> の絶対 path を探す。 */
-export async function findInPath(name: string, deps: ClaudeResolveDeps): Promise<string | null> {
-  for (const dir of (deps.env.PATH ?? "").split(delimiter)) {
-    if (!dir || !isAbsolute(dir)) continue;
-    const p = join(dir, name);
-    if (await deps.isExecutable(p)) return p;
-  }
-  return null;
-}
 
 /**
  * claude 実行ファイルを決める。優先順: config > login shell の `command -v claude` > 既知パス > PATH 任せの `claude`。
@@ -100,7 +46,7 @@ export async function resolveClaude(
   };
   if (configured !== undefined) return done({ path: configured, source: "config" });
 
-  if (!loginShellDiscoveryEnabled || deps.allowLoginShell === false) {
+  if (!isLoginShellDiscoveryEnabled() || deps.allowLoginShell === false) {
     const path = await findInPath("claude", deps);
     if (path) return done({ path, source: "PATH" });
     log("警告: 明示 PATH に claude が見つからない。login shell や固定候補には探索を広げない");
