@@ -18,8 +18,13 @@ const plugin = (id: string, rec: string, ids: string[]): AgentPlugin => ({
   } as never,
   create: () => ({ probe: async () => ({ available: true }), start: () => { throw new Error("not used"); } }) as never,
 });
+// 実の registry は崩れた id を manifest の検証で弾く。別の版の bridge が通した場合に備え、検証を通さない registry でも見る
+const rawRegistry = (plugins: AgentPlugin[]) => {
+  const real = createRegistry(plugins.map((p) => ({ ...p, manifest: { ...p.manifest, catalog: { ...p.manifest.catalog!, models: [{ id: "ok0", label: "ok0", value: "ok0" }], recommendedModelId: "ok0" } } }))) as never as { ids(): string[]; manifest(id: string): unknown; create(id: string, d: never): unknown };
+  return { ...real, ids: () => real.ids(), manifest: (id: string) => plugins.find((p) => p.manifest.id === id)!.manifest, create: real.create.bind(real) } as never;
+};
 const build = async (plugins: AgentPlugin[], logs: string[] = []) => {
-  const host = createAgentHost({ config: cfg(plugins.map((p) => p.manifest.id)), log: (m) => logs.push(m), now: () => 0, registry: createRegistry(plugins) });
+  const host = createAgentHost({ config: cfg(plugins.map((p) => p.manifest.id)), log: (m) => logs.push(m), now: () => 0, registry: rawRegistry(plugins) });
   await host.start();
   host.stop();
   return host;
