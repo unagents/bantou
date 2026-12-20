@@ -411,6 +411,7 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
       return finish(e);
     }
     restarts++;
+    failure = undefined; // 落ちる前の turn の失敗は、起こし直しの間・後の終わりの理由にしない
     const wasBusy = state === "busy";
     setState("starting");
     closeOpenTurn(wasBusy);
@@ -428,7 +429,6 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
       if (driver && !driver.exited) await driver.stop();
       return finish(null);
     }
-    failure = undefined; // 落ちる前の turn の失敗は、起こし直した後の終わりの理由にしない
     setState("ready");
   };
 

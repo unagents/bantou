@@ -117,7 +117,7 @@ test("Claude 対話: 失敗の turn の後に次の turn が成功すれば、�
   await h.close();
 });
 
-// 起こし直しの失敗（restart_failed）: 起動は通り、--resume の子が initialize を断って居座る（driver は生きている = stop を待つ間が在る）。
+// 起こし直しの失敗（restart_failed）: 起動は通り、--resume の子が initialize を断る・答えない形で居座る（driver は生きている = stop を待つ間が在る）。
 // 子が先に落ちる形（FAKE_EXIT_ON_RESUME）では driver.exited が真なので stop を待たず、理由を決めてから終端までの間が無い。
 const RESUME_REFUSED = join(TMP, "resume-refused.mjs");
 writeFileSync(RESUME_REFUSED, `if (!process.argv.includes("--resume")) await import(${JSON.stringify(SUP)});
@@ -127,15 +127,19 @@ else {
 }
 `);
 
-for (const via of ["raw", "guard"] as const) {
-  test(`Claude 対話: 起こし直しの失敗の後の driver.stop の間に close が来ても、error のまま（${via}）`, async () => {
+const RESUME_HANG = join(TMP, "resume-hang.mjs");
+writeFileSync(RESUME_HANG, `if (process.argv.includes("--resume")) setInterval(() => {}, 1000); else await import(${JSON.stringify(SUP)});\n`);
+
+// 答えない形は準備の上限（1.5 秒。最初の起動が通る長さ）まで待つ
+for (const [how, script, limit] of [["断る", RESUME_REFUSED, undefined], ["答えない（時間切れ）", RESUME_HANG, 1500]] as const) for (const via of ["raw", "guard"] as const) {
+  test(`Claude 対話: 起こし直しの失敗（子が ${how}）の後の driver.stop の間に close が来ても、error のまま（${via}）`, async () => {
     const gate = deferred();
     let stopCalled = false;
     let launches = 0;
     const ctl = new AbortController();
     const inner: AgentHandle = startInteractive(
       {
-        ...testDeps(), claudePath: process.execPath, prefixArgs: [RESUME_REFUSED], fs: { ...testDeps().fs, exists: async () => true },
+        ...testDeps(), claudePath: process.execPath, prefixArgs: [script], fs: { ...testDeps().fs, exists: async () => true }, ...(limit ? { initializeTimeoutMs: limit } : {}),
         // 2 回目の起動（起こし直し）の driver だけ、stop の返りを止める
         driverFactory: ((o: Parameters<typeof startClaudeStream>[0]) => (++launches === 2 ? gatedFactory(gate.p, () => { stopCalled = true; })(o) : startClaudeStream(o))) as typeof startClaudeStream,
       },
@@ -146,7 +150,7 @@ for (const via of ["raw", "guard"] as const) {
     const seen: RuntimeEvent[] = [];
     const reading = (async () => { for await (const e of h.events) seen.push(e); })();
     await until(() => seen.some((e) => e.kind === "status" && e.state === "idle"));
-    await h.send({ text: "crash" }); // 落ちる → 起こし直し → --resume の子が断る
+    await h.send({ text: "crash" }); // 落ちる → 起こし直し → --resume の子が断る・答えない
     await until(() => stopCalled); // 失敗の理由は決まり、driver.stop の返りを待っている
     const closing = h.close(); // この間に close
     gate.go();
@@ -156,3 +160,21 @@ for (const via of ["raw", "guard"] as const) {
     assert.equal(runEnd(seen)[0].result.outcome, "error", "失敗が中断に替わらない");
   });
 }
+
+test("Claude 対話: 失敗の turn の直後に落ち、起こし直しの最中にも落ちたら、終端の理由は起こし直しの落ち（前の turn の失敗ではない）", async () => {
+  const h = startInteractive(
+    { ...testDeps(), claudePath: process.execPath, prefixArgs: [SUP], fs: { ...testDeps().fs, exists: async () => true }, initializeTimeoutMs: 10_000 },
+    { mode: "interactive", cwd: process.cwd(), profileRef: "p", modelValue: null, env: { PATH: process.env.PATH ?? "", FAKE_LIMIT_THEN_CRASH: "1", FAKE_EXIT_ON_RESUME: "1" }, permissionPolicy: { mode: "default" }, input: { text: "" }, closeGraceMs: 500 },
+    new AbortController().signal,
+  );
+  const seen: RuntimeEvent[] = [];
+  const reading = (async () => { for await (const e of h.events) seen.push(e); })();
+  await until(() => seen.some((e) => e.kind === "status" && e.state === "idle"));
+  await h.send({ text: "usage-limit" }); // 失敗の result を返して、そのまま落ちる
+  await reading;
+  assert.equal(seen.filter((e) => e.kind === "divider").length, 1, "起こし直した");
+  const end = runEnd(seen)[0].result;
+  assert.equal(end.error?.code, "crashed");
+  assert.match(end.error?.message ?? "", /code=3/);
+  assert.doesNotMatch(end.error?.message ?? "", /usage/);
+});

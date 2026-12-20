@@ -103,6 +103,7 @@ rl.on("line", async (l) => {
       out({ type: "system", subtype: "init", session_id: sid });
       return out({ type: "result", subtype: "success", session_id: sid, is_error: false });
     }
+    if (text === "usage-limit" && process.env.FAKE_LIMIT_THEN_CRASH === "1") setTimeout(() => process.exit(3), 20); // 失敗の result の直後に落ちる
     if (text === "usage-limit") return out({ type: "result", subtype: "error_during_execution", session_id: sid, is_error: true, terminal_reason: "usage_limit_exceeded" });
     const id = `c-${++cmd}`;
     if (process.env.FAKE_SLOW_MARK && typeof text === "string" && text.includes(process.env.FAKE_SLOW_MARK)) {
