@@ -172,7 +172,7 @@ test("launch: 宛先は server の名前そのまま。本文は 1 つの JSON�
   await link.close();
 });
 
-test("2.1.0: launch に center を載せる（ws は載せたまま）。center-info は status / center-info で、meta の版は今の版（2.4.0）", async () => {
+test("2.1.0: launch に center を載せる（ws は載せたまま）。center-info は status / center-info で、meta の版は今の版（2.5.0）", async () => {
   const { link, client } = setup();
   await link.connect();
   const center = { hosts: ["192.168.1.200", "fd00::5"], port: 7910, token: "derived" };
@@ -184,8 +184,8 @@ test("2.1.0: launch に center を載せる（ws は載せたまま）。center-
   assert.deepEqual(info!.body, { protocol: "bantou", callType: "status", order: "center-info", center });
   assert.ok(isServerMessage(info!.body));
   assert.equal(info!.to, "srv");
-  assert.deepEqual(info!.meta, { protocol: "bantou", version: "2.4.0" });
-  assert.deepEqual(launch!.meta, { protocol: "bantou", version: "2.4.0" });
+  assert.deepEqual(info!.meta, { protocol: "bantou", version: "2.5.0" });
+  assert.deepEqual(launch!.meta, { protocol: "bantou", version: "2.5.0" });
   await link.close();
 });
 
@@ -466,7 +466,7 @@ test("2.4.0 server-info: maxParallel の形が壊れていれば supported:false
   await link.close();
 });
 
-test("2.4.0 変える口: 成功は答えの値を返し、server-info の控えが新しい値になる。requestId を付け、meta は 2.4.0", async () => {
+test("2.4.0 変える口: 成功は答えの値を返し、server-info の控えが新しい値になる。requestId を付け、meta は 2.5.0", async () => {
   const { link, client } = setup([peer("srv")]);
   await link.connect();
   client.inbound({ from_name: "srv", text: infoReply("0.1.88", MP) });
@@ -477,7 +477,7 @@ test("2.4.0 変える口: 成功は答えの値を返し、server-info の控え
   assert.equal(typeof body.requestId, "string");
   assert.ok((body.requestId as string).length > 0);
   assert.deepEqual(body, { protocol: "bantou", callType: "invoke", order: "max-parallel", requestId: body.requestId, maxParallel: 10 });
-  assert.deepEqual(sent.meta, { protocol: "bantou", version: "2.4.0" });
+  assert.deepEqual(sent.meta, { protocol: "bantou", version: "2.5.0" });
   const next = { setting: 10, default: 6, effective: 10 };
   client.inbound({ from_name: "srv", text: mpReply(String(body.requestId), next) });
   assert.deepEqual(await p, { server: "srv", ok: true, maxParallel: next });
@@ -587,5 +587,78 @@ test("2.4.0 変える口: 答えが来なければ時間切れの error", async 
   client.inbound({ from_name: "srv", text: infoReply("0.1.88", MP) });
   await assert.rejects(link.setMaxParallel("srv", 4, 30), /時間切れ/);
   assert.equal(client.sent.length, 1);
+  await link.close();
+});
+
+// ---- protocol 2.5.0: 能力（workerCapabilities）。控えで済ませない ----
+
+const CAPS25 = { launchSchemaVersion: 1, agents: [{ pluginId: "claude", models: [{ modelId: "opus", label: "Opus" }], defaultModelId: "opus" }] };
+const infoWithCaps = (version: string, caps: unknown): string => JSON.stringify({ protocol: "bantou", callType: "status", order: "server-info", version, workerCapabilities: caps });
+
+test("2.5.0 freshServerInfo: 聞いた相手の id からの答えだけを返す。答えが無ければ訳つきの ok:false（控えを返さない。能力は控えない）", async () => {
+  const { link, client } = setup([peer("s")]);
+  await link.connect();
+  client.inbound({ from_id: "id-s", from_name: "s", text: infoWithCaps("2.5.0", CAPS25) });
+  assert.equal(link.serverInfoOf("s")?.workerCapabilities, undefined, "能力は控えない");
+  assert.equal(link.serverInfoOf("s")?.version, "2.5.0", "版は控える");
+  const silent = await link.freshServerInfo("s", 20);
+  assert.ok(!silent.ok && /答えが .* 秒の内に無い/.test(silent.why), "時間切れ = 不達");
+  const p = link.freshServerInfo("s", 1000);
+  await tick();
+  client.inbound({ from_id: "id-other", from_name: "s", text: infoWithCaps("9.9.9", CAPS25) });
+  client.inbound({ from_name: "s", text: infoWithCaps("9.9.8", CAPS25) });
+  client.inbound({ from_id: "id-s", from_name: "s", text: infoWithCaps("2.5.1", { ...CAPS25, agents: [] }) });
+  const got = await p;
+  assert.ok(got.ok);
+  assert.deepEqual([got.peerId, got.info.version, got.info.workerCapabilities], ["id-s", "2.5.1", { ...CAPS25, agents: [] }]);
+  await link.close();
+});
+
+test("2.5.0 freshServerInfo・peerOf: どの相手か決まらなければ、名前のまま送らずに本当の訳を返す（居ない・別の host に 2 つ・broker に聞けない・送れない）", async () => {
+  const { link, client } = setup([]);
+  await link.connect();
+  const why = async (): Promise<string> => {
+    const [a, b] = [await link.freshServerInfo("s", 20), await link.peerOf("s")];
+    assert.ok(!a.ok && !b.ok);
+    assert.equal(a.why, b.why);
+    return a.why;
+  };
+  assert.match(await why(), /表に居ない/);
+  client.peers = [{ ...peer("s", "a"), hostname: "h1" }, { ...peer("s", "b"), hostname: "h2" }];
+  assert.match(await why(), /別の host に複数在る.*h1, h2/);
+  client.peers = undefined;
+  assert.match(await why(), /broker に聞けない: BROKER_UNSUPPORTED/);
+  assert.equal(client.sent.length, 0);
+  client.peers = [peer("s")];
+  client.failSend = true;
+  const r = await link.freshServerInfo("s", 20);
+  assert.ok(!r.ok && /送れない: send failed/.test(r.why));
+  assert.deepEqual(await link.peerOf("s"), { ok: true, peerId: "id-s" });
+  await link.close();
+});
+
+test("launch: 相手の id を渡すと、名前から引き直さずにその id だけに送る。本文は id を渡さない時と同じ", async () => {
+  const { link, client } = setup([peer("srv", "id-new")]);
+  await link.connect();
+  const input = { parentId: "pm1-cap", prompt: "p", ws: "ws://h/ws/worker" };
+  await link.launch("srv", input, "id-checked");
+  assert.deepEqual(client.listCalls, []);
+  await link.launch("srv", input);
+  assert.deepEqual(client.sent.map((s) => s.to), ["id-checked", "id-new"]);
+  assert.equal(client.sent[0]!.text, client.sent[1]!.text);
+  assert.deepEqual(client.sent[0]!.meta, client.sent[1]!.meta);
+  await link.close();
+});
+
+test("2.5.0 listCapabilities: known / unsupported（能力なし）/ unknown（切れた・答えが無い）。切れた server の能力は出さない", async () => {
+  const { link, client } = setup([peer("new"), peer("old"), peer("mute")]);
+  await link.connect();
+  client.inbound({ from_name: "gone", text: infoWithCaps("2.5.0", CAPS25) });
+  const p = link.listCapabilities({ timeoutMs: 100 });
+  await tick();
+  client.inbound({ from_id: "id-new", from_name: "new", text: infoWithCaps("2.5.0", CAPS25) });
+  client.inbound({ from_id: "id-old", from_name: "old", text: infoReply("2.4.0", MP) });
+  const l = await p;
+  assert.deepEqual(l.servers.map((s) => [s.name, s.connected, s.state, s.capabilities !== null]), [["gone", false, "unknown", false], ["mute", true, "unknown", false], ["new", true, "known", true], ["old", true, "unsupported", false]]);
   await link.close();
 });

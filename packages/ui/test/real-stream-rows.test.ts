@@ -8,7 +8,7 @@ import { rowsOf, taskProgressOf } from "../composables/conversationView";
 import { groupToolRuns, runBackgroundOf, runDeniedOf, runFailedOf, runInterruptedOf, runRunningOf } from "../composables/toolRun";
 import type { ConversationEvent } from "../types/conversation";
 
-const DIR = join(import.meta.dirname, "..", "..", "center", "test", "fixtures", "conversation");
+const DIR = join(import.meta.dirname, "..", "..", "agent-bridge", "test", "plugins", "claude", "fixtures", "conversation");
 function eventsOf(name: string): ConversationEvent[] {
   const n = createNormalizer({ sessionId: "s", now: () => 1 });
   const out: ConversationEvent[] = [];

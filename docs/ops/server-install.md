@@ -117,6 +117,7 @@ host 再起動後は OS が自動で起動し、server が peer 登録して cen
 - いつ替わるか: server は `update.checkIntervalMs`（既定 10 分）ごとに npm の最新版を見る。新しい版を見つけると新しい launch を取り出さなくなり、動いている worker が全部終わった所で終了し、supervisor が新しい版で起こし直す。新しい版が起動できなければ前の版に戻し、その版は再び試さない。
 - 待つ時間: 動いている worker を最大 `update.maxWaitMs`（既定 30 分）待つ。worker が無ければ見つけてすぐ替わる。
 - 動いている worker: 上限までに終わった worker の結果は普段どおり cap に返る。上限を越えた worker は止められ、その結果は cap に送られない。待ちの間に届いた launch・返事は `pending-jobs.json` に残り、新しい版の server が続きを流す。
+- 起こした直後・待ちから外す書き込みの前に server が落ちると、起動し直した時にその job が 1 回余分に走り得る（Claude も plugin の job も同じ条件。余分に走るのは最大 1 回で、結果の知らせは走った run ごとに 1 回＝最大 2 つ届く）。待ちの順（queue）は変えない。
 - 止めたい時: 自己更新を切る設定は無い（`update.spec` は `{version}` を含む必要があり、固定版は書けない）。`--version` で固定しても自己更新は動き、restart / host 再起動のたびに固定版で起動し直してから、また最新版へ上がる。公開を避けられない時は、cap が空の時間に公開するか、`update.maxWaitMs` を長くして worker が止められないようにする。
 
 - 既定の `latest` なら、自己更新で上がった版が restart / host 再起動後も保たれる（`npx -y bantou@latest`）。
@@ -125,6 +126,18 @@ host 再起動後は OS が自動で起動し、server が peer 登録して cen
 ### 多重起動 guard（host lock）
 
 1 host に bantou-server は 1 つだけ。launcher は起動時に host 共通の lock `/tmp/bantou-server.lock`（user をまたぐ固定パス。0666、中身は pid / user / workspace / 起動時刻）を取り、既に別の bantou-server が生きていれば、既存の pid・user・止め方を stderr（`server.log`）に出して **専用の exit code 75** で終了する。symlink・hardlink・通常 file でない・読めない/書けない lock（他 user が置いた不正な file を含む）も、辿らず/触らず同じく 75 で止まり、message に消し方（root が `rm /tmp/bantou-server.lock`）が出る。systemd unit には `RestartPreventExitStatus=75` が入っており、無効にし忘れた 2 つ目の unit は 75 で再起動が止まる（`Restart=always` でも 10 秒ごとに `npx` が走り続けない）。launchd の plist は exit code ごとの再起動除外ができないため同等の設定は無く、2 つ目を無効にし忘れると `ThrottleInterval` の 10 秒ごとに再試行して `server.log` に message が追記され続ける（`sudo launchctl bootout system/com.unagents.bantou` で止める）。test・開発で意図して複数動かす時だけ env `BANTOU_SERVER_ALLOW_MULTI=1` で外せる（取得も解放もしない）。lock は正常終了で消え、SIGKILL・OOM・host 再起動で残った lock は、pid の生存と起動時刻（pid 再利用の判別）で stale と判断して次の起動が取り直すため、手で消す必要はない。`<workspace>/server.lock` は別物で、supervisor の交代・引き継ぎを workspace 内で守るもの（host lock は launcher の寿命の間だけ保持され、自己更新で supervisor が替わっても自分の lock と衝突しない）。既に配置済みの unit には `RestartPreventExitStatus=75` が無いので、`install-service.sh` を再実行して unit を更新する。
+
+## 4.5 使う agent の許可（`agents.allowed`）
+
+worker を動かせる agent は `$HOME/config.json` の `agents.allowed`（plugin id の配列）で許可する。**省略時の既定は `["claude"]` だけ**で、codex など他の agent は許可しない限り launch が断られる（断りは cap へ `failed` の report で返る）。
+
+```json
+{ "agents": { "allowed": ["claude", "codex"] } }
+```
+
+- 許可しても、その host に実行 file と認証が無ければ server-info の `plugins` で使えない物（理由つき）として載り、launch は断られる。
+- `pluginId` を省いた launch は従来どおり Claude で動く。許可を外した後の reply は、その worker を起こさず `failed` を返す。
+- 設定を変えたら server を再起動する。
 
 ## 4.5 server の見分け方（server_id）
 
@@ -161,6 +174,7 @@ host に入って root で止めずに、center から server を退役させる
 
 - `/home/bantou/server.log`（起動・設定読込・broker・`peer 登録: name=bantou-server id=...`・`指示受信`/`返信`）。所有は bantou、`640`（script が先に作る）。他ユーザーは読めないので `sudo tail -f /home/bantou/server.log`。
   - 運用メモ: `server.log` は追記のみでローテーションしない。放置すると無限に伸びるので、`du -h /home/bantou/server.log` を時々見て、大きければ設置者が `sudo logrotate` 等で整理する（`copytruncate` が安全。`append:` で開いたままなので mv だけでは書き先が変わらない）。
+  - worker の log（`<workspace>/<cap>/jsonl/<worker_id>.jsonl`）: 書き込みが遅い disk で溜まる文字列は 4 MiB まで。越えた行は file へ書かずに捨て、終わりに「何行を捨てた」を 1 行だけ残す（結果・報告は減らない）。worker の終わりが log の書き終わりを待つのは最大 5 秒。
 - `sudo journalctl -u bantou-server -e`: systemd の起動/停止/再起動のメッセージ程度。unit は `StandardOutput` / `StandardError` を `append:` で `server.log` に向けているので、**server と npx の出力（起動失敗の本文を含む）は journal に出ず `server.log` にだけ出る**。起動失敗の原因は必ず `server.log` を見る（macOS は `server.log` のみ）。
 - `sudo systemctl status bantou-server` が failed → 原因は `server.log` の末尾（`sudo tail -n 50 /home/bantou/server.log`）。journal は「いつ落ちて再起動したか」の確認用。`Restart=always` / `RestartSec=10` なので連続失敗でも 10 秒間隔で再試行する。
 - 起動しない: `config.json` の JSON と `workspace`、node ≥ 22 が bantou の PATH にあるか、ポート衝突（`ss -tulnp | grep -E ':79[01][0-9]'`）。

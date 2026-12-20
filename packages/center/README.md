@@ -162,7 +162,7 @@ center は wrapper 経由の session（master-cap）を起動するたび（新�
 | `remote_create`（session 向けのみ） | 同上 | `remote_send` の互換の別名（同じ処理） |
 | `worker_reply` | `server`, `session_id`, `order`, `content?` | `{ server, session_id, order, sent: true }`。session 向け・外向けの両方 |
 | `remote_stop`（session 向けのみ） | `server` | `{ remote_id, server, sent, forgotten, note? }`。server の名前が、center が今つないでいる broker の表に居ない時（server が止まっている・broker から一時的に外れている・名前が変わった）は、stop は送れないが控えは消す（`sent: false, forgotten: true`。`note` に訳と、今 登録されている server の名前と host）。この時 worker は止めていない。server が同じ名前で戻ったら、もう一度 `remote_stop` を送れば止められる |
-| `remote_list` | `owner?`（外向け。無ければ全件）。session 向けは `include_out_of_scope?` | `RemoteView[]`: `remote_id`, `session`, `server`, `serverName`, `server_label`, `state`, `finishedAt?`, `model`, `createdAt`, `owners` |
+| `remote_list` | `owner?`（外向け。無ければ全件）。session 向けは `include_out_of_scope?` | `RemoteView[]`: `remote_id`, `session`, `server`, `serverName`, `server_label`, `state`, `finishedAt?`, `model`, `pluginId?`・`modelId?`（保存した選択を付けて起動した時だけ）, `createdAt`, `owners` |
 | `remote_wait` | `remote_id?`（`<parent-id>@<server>`）, `server?`, `timeout_sec?`（既定 600、上限 1800）, `owner?`（外向けのみ） | `RemoteView`。timeout なら `state: "running"` のまま |
 | `rc_list` | なし | `RcStatus[]` |
 | `rc_start` | `project`, `resume?` | `RcStatus`（起動済みなら現状を返す。`resume: true` で `--continue`、復帰できなければ素の起動） |
