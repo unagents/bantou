@@ -12,3 +12,4 @@ packages/center/tmp-*/
 
 # JAI の SDK（非公開。scripts/jai-sdk.mjs が置く）。中身を repo に入れない
 /.jai-sdk/
+packages/agent-plugins/dist/

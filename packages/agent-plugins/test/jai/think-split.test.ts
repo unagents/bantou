@@ -1,7 +1,7 @@
 /** JAI の文から思考を分ける部品（src/agents/jai/think-split.ts）の test。タグは file にそのまま書かず、組み立てる。 */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createThinkSplitter } from "../src/agents/jai/think-split.js";
+import { createThinkSplitter } from "../../src/jai/think-split.ts";
 
 const O = "<" + "think>";
 const C = "<" + "/think>";

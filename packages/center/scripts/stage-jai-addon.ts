@@ -1,13 +1,12 @@
 /**
  * JAI の SDK を配布物へ入れる build の部品。SDK は scripts/jai-sdk.mjs が置いた物（repo root の .jai-sdk/<版>/）、無ければ node_modules の package。
- *   SDK が在る: ts は `bun build --define` で binary に入れ（jaiBuildDefine）、native addon と版は binary の外へ写す（stageJaiAddon）。対象の addon が無ければ build を失敗させる。
+ *   SDK が在る: SDK の ts は binary に入れない（実行子が JAI_SDK_DIR・実行 file の隣の jai-sdk/ の dist/index.js から動的に読む）。native addon と版は binary の外へ写す（stageJaiAddon）。SDK の ts の配布の置き方は次の回。対象の addon が無ければ build を失敗させる。
  *   SDK が無い: JAI の入らない binary を作る（JAI だけが理由つきで使えない）。前の build が残した addon は消す。
  *   env BANTOU_REQUIRE_JAI_SDK=1 の時は、SDK が無ければ build を失敗させる（release.sh が付ける。JAI の抜けた app を黙って出さない）。
  */
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, relative, sep } from "node:path";
-import { fileURLToPath } from "node:url";
-import { JAI_SDK_VERSION_FILE, jaiAddonName, jaiSdkDir } from "../src/agents/jai/sdk.js";
+import { join } from "node:path";
+import { JAI_SDK_VERSION_FILE, jaiAddonName, jaiSdkDir } from "@agent-hand/bantou-agent-plugins/jai";
 
 export const JAI_REQUIRE_ENV = "BANTOU_REQUIRE_JAI_SDK";
 /** addon の無い build で、写す先の dir に置く印（tauri の resources は空でない dir を要る為）。 */
@@ -37,14 +36,6 @@ export function jaiTargetAddonName(target?: string): string {
   const match = /^bun-(darwin|linux|windows)-(arm64|x64)(?:-baseline|-modern)?$/.exec(target);
   if (!match) throw new Error(`Unsupported JAI addon build target: ${target}`);
   return jaiAddonName(match[1] === "windows" ? "win32" : match[1], match[2]);
-}
-
-/** `bun build` に足す引数。sdk.ts の import(BANTOU_JAI_SDK_ENTRY) を SDK の入口に置き換える（path は sdk.ts から見た相対。作った Mac の path を binary に残さない）。 */
-export function jaiBuildDefine(artifact: JaiArtifact | null): string[] {
-  if (!artifact) return [];
-  const from = join(dirname(fileURLToPath(import.meta.url)), "..", "src", "agents", "jai");
-  const rel = relative(from, artifact.entry).split(sep).join("/");
-  return ["--define", `BANTOU_JAI_SDK_ENTRY=${JSON.stringify(rel)}`];
 }
 
 /** addon と版を写す。artifact が null の時は、その対象の addon を消す（mark = addon が 1 つも無い dir に印を置く）。 */

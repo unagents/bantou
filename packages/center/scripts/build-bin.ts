@@ -6,7 +6,7 @@
 import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { jaiBuildArtifact, jaiBuildDefine, stageJaiAddon } from "./stage-jai-addon.js";
+import { jaiBuildArtifact, stageJaiAddon } from "./stage-jai-addon.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 let target: string | undefined;
@@ -26,7 +26,7 @@ for (let i = 0; i < argv.length; i++) {
 
 // compile の前に対象の native が揃っている事を確かめる（SDK が無ければ JAI の入らない binary になる）。
 const addon = jaiBuildArtifact(target);
-const args = ["build", "--compile", join(root, "src", "cli.ts"), "--outfile", outfile, ...jaiBuildDefine(addon)];
+const args = ["build", "--compile", join(root, "src", "cli.ts"), "--outfile", outfile];
 if (target) args.push("--target", target);
 console.error(`bun ${args.join(" ")}`);
 const r = spawnSync("bun", args, { cwd: root, stdio: "inherit" });

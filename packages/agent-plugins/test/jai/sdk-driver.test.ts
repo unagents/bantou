@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
-import { startJaiSdkChild, type JaiSdkDriverOptions } from "../src/agents/jai/sdk-driver.js";
+import { startJaiSdkChild, type JaiSdkDriverOptions } from "../../src/jai/sdk-driver.ts";
 
 const fixture = fileURLToPath(new URL("./fixtures/fake-jai-session.mjs", import.meta.url));
 const options = { agent: "test-agent", cwd: process.cwd(), builtinTools: true };

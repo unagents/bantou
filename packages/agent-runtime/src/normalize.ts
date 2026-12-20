@@ -18,3 +18,9 @@ export function truncateLarge(value: unknown): { value: unknown; truncated?: tru
   if (head.endsWith("�")) head = head.replace(/�+$/, "");
   return { value: head, truncated: true, originalBytes: bytes };
 }
+
+/** 進行中の block の文の差分（live だけ。buffer に入れない）。center の PartialEvent と同じ形。 */
+export type PartialEvent = { kind: "partial"; sessionId: string; messageId: string; index: number; textDelta: string; thinking?: boolean };
+
+/** 正規化器が返す物（確定の event か、進行中の差分）。 */
+export type NormalizedOutput = { type: "event"; event: UnsequencedEvent } | { type: "partial"; partial: PartialEvent };

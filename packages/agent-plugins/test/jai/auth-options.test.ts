@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { jaiAuthOptions } from "../src/agents/jai/auth-options.js";
+import { jaiAuthOptions } from "../../src/jai/auth-options.ts";
 
 function fixture(t: { after(fn: () => void): void }) {
   const root = mkdtempSync(join(import.meta.dirname, ".tmp-jai-auth-"));

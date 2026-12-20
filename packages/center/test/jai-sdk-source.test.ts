@@ -11,8 +11,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkJaiSdk, isPlaced, placeJaiSdk, readLock, releaseOf } from "../../../scripts/jai-sdk.mjs";
-import { findJaiAddon, jaiAddonName, jaiRepoRoot, jaiSdkDir, jaiSdkVersion, loadJaiSdk, placedJaiSdkDir, JAI_SDK_VERSION_FILE, type JaiSdkDeps } from "../src/agents/jai/sdk.js";
-import { JAI_ABSENT_FILE, jaiBuildArtifact, jaiBuildDefine, stageJaiAddon } from "../scripts/stage-jai-addon.js";
+import { findJaiAddon, jaiAddonName, jaiRepoRoot, jaiSdkDir, jaiSdkVersion, loadJaiSdk, placedJaiSdkDir, JAI_SDK_VERSION_FILE, type JaiSdkDeps } from "@agent-hand/bantou-agent-plugins/jai";
+import { JAI_ABSENT_FILE, jaiBuildArtifact, stageJaiAddon } from "../scripts/stage-jai-addon.js";
 
 const REPO = fileURLToPath(new URL("../../../", import.meta.url));
 const name = jaiAddonName();
@@ -116,7 +116,7 @@ test("取得: 使い方の誤りは 2、gh の失敗は理由だけを出す（t
   assert.deepEqual(readdirSync(join(root, ".jai-sdk")), []);
 });
 
-test("SDK: repo root は固定 file の在る dir（sdk.ts を移したら、深さも直す）", () => {
+test("SDK: repo root は固定 file の在る dir（plugin の sdk.ts から上へ辿って探す。深さに頼らない）", () => {
   const root = jaiRepoRoot();
   assert.ok(root);
   assert.equal(existsSync(join(root, "scripts", "jai-sdk.lock.json")), true);
@@ -127,7 +127,7 @@ test("SDK: 設定 > env > repo の置き場 > 配布物 > package の順で選�
   const dir = placeJaiSdk({ lock, root, tgz, log: silent });
   const bundled = join("/app/jai-sdk", name);
   const here = new Set([bundled, "/config.node", "/env.node", join("/sdk/native", name), join(dir, "native", name)]);
-  const d = deps({ placedDir: () => placedJaiSdkDir(root), packageDir: () => "/sdk", exists: (p) => here.has(p), embedded: false });
+  const d = deps({ placedDir: () => placedJaiSdkDir(root), packageDir: () => "/sdk", exists: (p) => here.has(p) });
   assert.deepEqual(findJaiAddon(undefined, d), { ok: true, path: join(dir, "native", name), source: "placed", version: "9.9.9" });
   assert.equal(jaiSdkVersion(undefined, d), "9.9.9");
   const config = findJaiAddon("/config.node", d);
@@ -143,12 +143,10 @@ test("SDK: 置き場の SDK を読み込む。どこにも無ければ理由を�
   const sdk = await loadJaiSdk(deps({ placedDir: () => placedJaiSdkDir(root) }));
   assert.equal((sdk.query as unknown as () => string)(), "fake 9.9.9");
   await assert.rejects(loadJaiSdk(deps()), /JAI の SDK（@jai-tools\/agent-sdk）の本体が無い/);
-  const only = deps({ exists: () => true, readText: () => "0.1.13", embedded: false });
+  const only = deps({ exists: (p) => !p.endsWith("index.js"), readText: () => "0.1.13", requireSdk: true });
   const r = findJaiAddon(undefined, only);
   assert.equal(r.ok, false);
   assert.match(r.ok ? "" : r.reason, /本体が無い/);
-  // 配布した app（SDK の ts が binary に入っている）は、隣の addon だけで足りる
-  assert.equal(findJaiAddon(undefined, { ...only, embedded: true }).ok, true);
 });
 
 test("build: SDK が在れば addon と版を写し、入口を相対の path で渡す。無ければ JAI 抜きで通し、必須の指定なら止まる", (t) => {
@@ -158,14 +156,10 @@ test("build: SDK が在れば addon と版を写し、入口を相対の path �
   const artifact = jaiBuildArtifact(undefined, dir, {});
   assert.ok(artifact);
   assert.equal(artifact.version, "9.9.9");
-  const [flag, value] = jaiBuildDefine(artifact);
-  assert.equal(flag, "--define");
-  assert.match(value ?? "", /^BANTOU_JAI_SDK_ENTRY="(\.\.\/)+.*dist\/index\.js"$/);
   stageJaiAddon(out, artifact, { mark: true });
   assert.deepEqual(readdirSync(out).sort(), [JAI_SDK_VERSION_FILE, name].sort());
 
   assert.equal(jaiBuildArtifact(undefined, null, {}), null);
-  assert.deepEqual(jaiBuildDefine(null), []);
   // 前の build の addon を残さない
   stageJaiAddon(out, null, { mark: true });
   assert.deepEqual(readdirSync(out), [JAI_ABSENT_FILE]);

@@ -5,7 +5,7 @@ import {
   findJaiAddon, jaiAddonName, jaiAddonVersion, jaiBundledAddonCandidates,
   jaiChildEnv, jaiSdkVersion, resolveJai,
   JAI_ADDON_PATH_ENV, JAI_SDK_VERSION_FILE, type JaiSdkDeps,
-} from "../src/agents/jai/sdk.js";
+} from "../../src/jai/sdk.ts";
 
 function setup(options: { env?: NodeJS.ProcessEnv; execPath?: string; packageDir?: string | null; files?: Record<string, string> } = {}): JaiSdkDeps {
   const files = options.files ?? {};
