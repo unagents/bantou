@@ -42,7 +42,7 @@ import { STAND_IN_STOP_TIMEOUT_MS } from "./stand-in.js";
 import type { ConversationOverrides } from "./agents/descriptor.js";
 import { agentAvailability, agentOf, conversationFactoryFor, descriptorOf, isClaudeKind, probeAgentsFresh, defaultCapabilities } from "./agents/registry.js";
 import type { AgentCapabilities } from "./agents/types.js";
-import { SessionModelError, resolveExplicit, describeStored, launchRefusal } from "./session-model.js";
+import { SessionModelError, resolveExplicit, describeStored, launchRefusal, pinStoredModel } from "./session-model.js";
 import { INPUT_LOCKED_SLEEP_REASON, restartBlockReason } from "./restart-safety.js";
 
 export const SESSION_NAME = /^[A-Za-z0-9_-]+$/;
@@ -1314,23 +1314,8 @@ export function createSessionManager(opts: {
   const pinModel = (r: SavedSession): boolean => {
     const kind = agentOf(r.agent);
     const val = typeof r.agentConfig?.model === "string" && r.agentConfig.model !== "" ? r.agentConfig.model : undefined;
-    if (r.modelId) {
-      // 値が無い（前の版が値だけ消した）: 値を正とするので、上書きは無かった物と見て、定義の既定へ解決し直す（id も直す）
-      if (val === undefined) return applyModelDefault(r);
-      const d = describeStored(kind, r.modelId, null);
-      if (d && d.value === val) return false;
-      // 食い違い（前の版が替えた）: agentConfig.model を正として、id を引き直す。一覧に無ければ id を外す（値は残す）
-      const f = describeStored(kind, null, val);
-      if (f && f.listed) r.modelId = f.id;
-      else delete r.modelId;
-      r.modelOverride = true;
-      return true;
-    }
-    if (val !== undefined) {
-      const f = describeStored(kind, null, val);
-      if (f?.listed) { r.modelId = f.id; r.modelOverride = true; return true; }
-      return false;
-    }
+    if (r.modelId && val === undefined) return applyModelDefault(r);
+    if (r.modelId || val !== undefined) return pinStoredModel(kind, r);
     return applyModelDefault(r);
   };
   const modelView = (r: SavedSession | undefined): Pick<SessionInfo, "modelId" | "modelLabel" | "modelListed" | "modelSource"> => {

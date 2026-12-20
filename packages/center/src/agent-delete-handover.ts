@@ -5,7 +5,8 @@ import { existsSync, lstatSync, readFileSync, realpathSync, unlinkSync } from "n
 import { rm } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { atomicWriteSync } from "./atomic-file.js";
-import { isClaudeKind } from "./agents/registry.js";
+import { agentOf, isClaudeKind } from "./agents/registry.js";
+import { pinStoredModel } from "./session-model.js";
 import { EMPTY_FILE_HINT, isTransientRead, READ_RETRY_WAITS } from "./store.js";
 import { AGENT_GONE, AGENT_ID_RE, defaultAfterRemoval, homeOfRecord, pickAgentRow, readRemovedDefaults, REMOVED_DEFAULTS_FILE, resolveDefaultId, type NamedAgentRecord } from "./named-agents.js";
 
@@ -209,7 +210,15 @@ export function moveRow(row: SessionRow, m: Move): SessionRow | null {
   }
   return next;
 }
-const modelKey = (r: SessionRow): string => JSON.stringify([r.modelId ?? null, (r.agentConfig as Record<string, unknown> | undefined)?.model ?? null]);
+/**
+ * 計画の時と手元の行のモデルの比べ: 起動の固定（pinStoredModel。sessions と同じ関数）に通した写しで見る。起動の固定は利用者の変更ではない。
+ * 「このセッションだけの指定」の印が無い行は、id・値が何であれ「定義の既定」（既定への解決は定義に依るので比べない）。
+ */
+export const modelKey = (r: SessionRow): string => {
+  const p = { modelId: r.modelId as string | undefined, modelOverride: r.modelOverride as true | undefined, agentConfig: r.agentConfig as Record<string, unknown> | undefined };
+  pinStoredModel(agentOf(r.agent as string | undefined), p);
+  return p.modelOverride === true ? JSON.stringify([p.modelId ?? null, p.agentConfig?.model ?? null]) : "default";
+};
 
 /** 引き継ぎの後に届いた、旧い定義の会話の id を履歴にだけ足す（再開には使わない）。足したら true。 */
 export function noteOldConversation(row: SessionRow, p: PreviousSession): boolean {
