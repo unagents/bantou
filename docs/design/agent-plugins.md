@@ -55,7 +55,7 @@ runtime は `modelValue` を catalog と突き合わせない。catalog での�
 ```ts
 RunEnd = { kind: "run_end"; result: RunResult }
 RunResult = { outcome: "ok"|"error"|"cancelled"; providerSessionId?; finalText?; structuredOutput?;
-  usage?: { contextTokens; contextWindow }; durationMs?; signal?; timedOut?; error?: { code; message } }
+  usage?: { contextTokens: number | null; contextWindow: number | null }（両方 null なら付けない）; durationMs?; signal?; timedOut?; error?: { code; message } }
 RunErrorCode = auth_missing | permission_denied | unsupported_platform | executable_missing | session_missing
              | timed_out | crashed | output_invalid | provider_error
 ```
@@ -88,7 +88,7 @@ RunErrorCode = auth_missing | permission_denied | unsupported_platform | executa
 
 ## deps（host が注入。plugin は fs・child_process・console を直に使わない）
 
-`{ fs, cli（CLI の起動）, logger, credentials, approval }`。型は `contract.ts`。
+`{ fs, cli（CLI の起動）, logger, credentials, approval, resolveExecutable? }`。型は `contract.ts`。`resolveExecutable(name): Promise<string | null>` は host が実行 file の場所を決める口（任意。無ければ plugin の今の探し方）。
 
 ## registry と error
 
