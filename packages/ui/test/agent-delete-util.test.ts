@@ -12,7 +12,7 @@ describe("deleteConfirmLines", () => {
   test("running deferred", () => assert.ok((deleteConfirmLines(est({ movingCount: 1, deferredCount: 1 }), names)).includes("実行中で、後から移るセッション: 1 件（今の作業が終わってから移る）")));
   test("last one", () => {
     const l = deleteConfirmLines(est({ movingCount: 1, willBeUnassigned: true, newDefaultId: null, newDefaultModelId: null }), names);
-    assert.ok((l.at(-1)).includes("セッションは止まり、次にエージェントを追加するまで起動できません"));
+    assert.ok(l.at(-1)!.includes("セッションは止まり、次にエージェントを追加するまで起動できません"));
     assert.equal(l.some((x) => x.startsWith("移行先")), false);
   });
   test("last one with no sessions still warns", () => assert.equal((deleteConfirmLines(est({ willBeUnassigned: true, newDefaultId: null }), names)).length, 1));
