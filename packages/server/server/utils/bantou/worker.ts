@@ -40,7 +40,17 @@ export function toServerLevelTools(tools: readonly string[]): string[] {
   return out;
 }
 
+/** worker の log の file へ書く列に溜められる文字列の上限（byte）。遅い・止まった disk で増え続けないため。越えた分は捨てる（file の log だけ。結果・報告・tracker は減らさない）。 */
+export const LOG_PENDING_MAX_BYTES = 4 * 1024 * 1024;
+
+/** worker の終わりで log の書き終わりを待つ上限（ms）。書き込みが止まっても worker の終わりはこの時間で進む。 */
+export const LOG_DRAIN_LIMIT_MS = 5000;
+
 export interface WorkerDeps {
+  /** log の file へ 1 行追記する処理（テストで差し替える）。省略時は appendFile。 */
+  logWrite?: (file: string, text: string) => Promise<void>;
+  /** log の溜まりの上限 byte / 終わりの待ちの上限 ms（テストで小さくする）。省略時は上の定数。 */
+  logLimits?: { pendingMaxBytes?: number; drainLimitMs?: number };
   config: Config;
   /** plugin（Claude を含む）の registry と許可。launch / reply は全部この入口の plugin の worker で動かす。 */
   agents: AgentHost;
@@ -180,9 +190,32 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
     let end: RunResult | undefined;
     // 中止の後も、子が終わるまで queue の枠を返さない（共有の入口は中止で events をすぐ閉じるため、子の終わりを onExit で待つ）
     let spawnedPid: number | undefined;
-    // 1 行ずつ前の書き込みの後に書く（並行の appendFile は順が入れ替わる）。終わる前に待つ
+    // 1 行ずつ前の書き込みの後に書く（並行の appendFile は順が入れ替わる）。終わる前に待つ（上限の時間まで）
+    const write = deps.logWrite ?? ((f: string, t: string) => appendFile(f, t));
+    const pendingMax = deps.logLimits?.pendingMaxBytes ?? LOG_PENDING_MAX_BYTES;
+    const drainLimit = deps.logLimits?.drainLimitMs ?? LOG_DRAIN_LIMIT_MS;
     let logChain: Promise<void> = Promise.resolve();
-    const rawLog = (l: string): void => { logChain = logChain.then(() => appendFile(logFile, l.endsWith("\n") ? l : `${l}\n`)).catch(() => {}); };
+    let pendingBytes = 0;
+    let droppedLines = 0;
+    const rawLog = (l: string): void => {
+      const text = l.endsWith("\n") ? l : `${l}\n`;
+      const n = Buffer.byteLength(text);
+      // 溜まりが上限を越える分は file へ書かずに捨てる（tracker・結果には影響しない）
+      if (pendingBytes + n > pendingMax) { droppedLines++; return; }
+      pendingBytes += n;
+      logChain = logChain.then(() => write(logFile, text)).catch(() => {}).then(() => { pendingBytes -= n; });
+    };
+    /** 書き終わりを上限の時間まで待つ。捨てた行が在れば、その数を 1 行だけ log に残す。 */
+    const drainLog = async (): Promise<void> => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timedOut = await Promise.race([logChain.then(() => false), new Promise<boolean>((r) => { timer = setTimeout(() => r(true), drainLimit); })]);
+      clearTimeout(timer);
+      if (droppedLines > 0) {
+        log(`worker の log の溜まりが上限を越えた: worker_id=${input.workerId} 捨てた行=${droppedLines}`);
+        const note = `# ${droppedLines} 行を捨てた（log の書き込みが遅く、溜まりが ${pendingMax} byte を越えた）\n`;
+        if (!timedOut) await Promise.race([write(logFile, note).catch(() => {}), new Promise<void>((r) => { setTimeout(r, drainLimit); })]);
+      }
+    };
     try {
       // Claude の log の先頭行（今までは runClaude が書いていた）。plugin の生の行より前に Server が書く
       if (isClaude) {
@@ -234,7 +267,7 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
       end = { outcome: "error", error: { code: "crashed", message: errMsg(e) } };
     } finally {
       await handle?.close().catch(() => {});
-      await logChain;
+      await drainLog();
       if (isClaude && aborted && spawnedPid !== undefined) await groupGone(spawnedPid, STOP_GRACE_MS + 7000);
     }
     return end ?? { outcome: aborted ? "cancelled" : "error", ...(aborted ? {} : { error: { code: "crashed" as const, message: "終端が無かった" } }) };
