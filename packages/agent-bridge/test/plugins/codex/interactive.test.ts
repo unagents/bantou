@@ -248,6 +248,7 @@ describe("codex interactive", () => {
     await h.setModel("m2");
     await h.send({ text: "MODEL" });
     await until(it, seen, text("model:m2"));
+    await until(it, seen, (x) => x.kind === "turn_end"); // turn の終わりの行は後から来る。先に送ると turn/steer になり、返事が来ない
     await h.setModel(null);
     await h.send({ text: "MODEL" });
     await until(it, seen, text("model:"));
