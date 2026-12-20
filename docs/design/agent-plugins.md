@@ -140,3 +140,20 @@ RunErrorCode = auth_missing | permission_denied | unsupported_platform | executa
 - `test/boundary.test.ts`: TypeScript の構文木で import / export from / `import()` / `require` / `import.meta.resolve` の指定子を全部取り、workspace の package.json から集めた名前（と `bantou`・`bantou-center-app`・`bantou-web`）、agent-runtime・agent-plugins の外へ出る相対・絶対 path、文字列でない動的 import を落とす。package.json の依存も見る。
 - browser の入口（`./manifest`・`./events`）から import を辿り、全 file に node の module（`fs` など `node:` 無しも）と `process` が無い事を見る。
 - `test/guard-contract.test.ts`: 終端・send・close・順序・溜まりの上限・並行 next・error の形を、悪い plugin のダミー（`misbehavingPlugin`）で守る。
+
+## Center のつなぎ（`ConversationSupervisor.send` を `Promise<boolean>` に替える時に直す所）
+
+共通の supervisor（`packages/center/src/conversation/agent-conversation.ts`）の `send` は `Promise<boolean>`（true = plugin が受け取った）。今の `ConversationSupervisor.send` は同期の真偽なので、呼ぶ側を次の通り直す。まだ直していない（呼ぶ側の切替の作業）。決まり: 真偽を見る所は `await` して同じ真偽で分岐する。`queued` は送る前に `state === "busy"` で決めている所を変えない（送る前の値を先に控える）。知らせ直し（通知・pending の再送）は、false の時だけ今のまま残す。
+
+| 場所 | 今の動き | 直し方 |
+|---|---|---|
+| `graphql/resolvers/conversation.ts:135` | `send(...) ? "ok" : "not_running"` | `await` して同じ三項。resolver は async にする |
+| `sessions.ts:490` | `queued = s.state === "busy"` を先に控え、`s.send` の真偽で `{ok}` | `queued` を `await` の前に控えたまま、`await s.send` の真偽で返す（戻りを Promise にする） |
+| `sessions.ts:631` | `s.start()` の後、替わった supervisor には触らない | `start()` は最初の発言の結末まで待つ（今と同じ時に返る）。待つ間に替わったかの照合（`convStopSeq`）を `await` の後でも保つ |
+| `sessions.ts:652` | 止める時に `convStopSeq` を進め、`convError` を消す | `stop()` は未決の send・started を false で決着させる。順は今のまま（`closeForMain` → seq 加算 → stop） |
+| `sessions.ts:2336`（`conversationSend`） | 同期の真偽を返す | `Promise<boolean>` にし、`resession.ts`・`daemon.ts` の型も合わせる |
+| `daemon.ts:483` | `sessions.conversationSend?.(...) === true` | `(await sessions.conversationSend?.(...)) === true` |
+| `resession.ts:188・519` | `if (!deps.conversationSend?.(...)) throw` | 型を `Promise<boolean>`、呼びを `await`。`blocked`（lock・起動中の理由）の確認は `await` の前のまま |
+| `approval-notify.ts:52・93・98` | `conv.send(text)` が true の時だけ `s.sent()`、false なら知らせ直しに残す | 型を `Promise<boolean>`、`await` して同じ分岐。`await` の間に同じ pending を二重に送らない（in-flight の印を付ける） |
+| `temp/temp-chats.ts:40・166・283` | `mainSend` の `SendToMainResult`・`createSendToMain.deliver`・`sup.start()` | `mainSend`・`deliver` を Promise にし、`SendToMainResult` の組み立てを `await` の後に。`sup.start()` の待ちは今と同じ（最初の発言の結末まで） |
+| `agents/{claude,codex,jai}/conversation.ts` の包み | 今の supervisor に同期で転送（codex は `inner.send(...)` をそのまま返す） | 共通の supervisor を返す形にそろえ、`send` を `Promise<boolean>` で通す。`queued` の決め方・`inputLocked`・`onFirstMessage` の意味は変えない |

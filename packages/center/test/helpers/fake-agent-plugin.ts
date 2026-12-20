@@ -21,6 +21,12 @@ export type FakeOptions = {
   closeHang?: boolean;
   /** send の返りの ref */
   ref?: Record<string, string>;
+  /** started: late = 少し後に ok:true、false = 少し後に ok:false、hang = 決着しない、無い = 付けない */
+  started?: "late" | "false" | "hang";
+  /** send の返事を、返す側が release するまで返さない（遅れて来る返事） */
+  holdSend?: boolean;
+  /** start が同期で例外を投げる */
+  throwStart?: boolean;
   /** onSpawn を呼ばない（pid が分からない） */
   noSpawn?: boolean;
   /** provider_session の後に onSpawn（attach の順の test 用） */
@@ -30,6 +36,8 @@ export type FakeOptions = {
 export function fakePlugin(opts: FakeOptions = {}) {
   const style = opts.style ?? "output";
   const caps: HandleCapabilities = { interrupt: true, setModel: "next_turn", setPermissionMode: "next_turn", steer: false, images: true, contextUsage: false, resume: true, ...opts.caps };
+  let releaseSend: () => void = () => undefined;
+  const sendGate = new Promise<void>((r) => { releaseSend = r; });
   const log = { sends: [] as RunInput[], models: [] as Array<string | null>, modes: [] as string[], interrupts: 0, requests: [] as RunRequest[], decisions: [] as ApprovalDecision[], closes: 0, signals: [] as AbortSignal[], approval: null as ToolApproval | null };
   const q: RuntimeEvent[] = [];
   let wake: (() => void) | null = null;
@@ -59,7 +67,11 @@ export function fakePlugin(opts: FakeOptions = {}) {
       if (opts.throwSend) throw new Error("send boom");
       if (opts.rejectSend) return { accepted: false, code: "crashed", reason: "rejected" };
       const t = input.text;
-      const receipt: SendReceipt = { accepted: true, queued: false, ...(opts.ref ? { ref: opts.ref } : {}) };
+      const startedP = opts.started === "late" ? new Promise<{ ok: true }>((r) => setTimeout(() => r({ ok: true }), 30))
+        : opts.started === "false" ? new Promise<{ ok: false; code: "crashed"; reason: string }>((r) => setTimeout(() => r({ ok: false, code: "crashed", reason: "not started" }), 30))
+        : opts.started === "hang" ? new Promise<{ ok: true }>(() => undefined) : undefined;
+      const receipt: SendReceipt = { accepted: true, queued: false, ...(opts.ref ? { ref: opts.ref } : {}), ...(startedP ? { started: startedP } : {}) };
+      if (opts.holdSend) await sendGate;
       if (t === "crash") {
         emit({ kind: "status", state: "running" });
         emit({ kind: "assistant_block", messageId: "m", index: 0, block: "text", text: "partial" });
@@ -90,6 +102,7 @@ export function fakePlugin(opts: FakeOptions = {}) {
     return {
       probe: async () => ({ available: true }),
       start(req, signal) {
+        if (opts.throwStart) throw new Error("spawn boom");
         log.requests.push(req);
         log.signals.push(signal);
         hooks = req.hooks;
@@ -106,5 +119,5 @@ export function fakePlugin(opts: FakeOptions = {}) {
       },
     };
   };
-  return { agent, log, emit, endStream };
+  return { agent, log, emit, endStream, releaseSend: () => releaseSend() };
 }

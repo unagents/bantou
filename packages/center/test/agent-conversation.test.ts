@@ -611,3 +611,168 @@ test("B9 attach の順: 会話の id が先でも pid が後でも、lock に pi
   assert.equal(lock.sessionId, "s1");
   await s.stop();
 });
+
+// ---- AP8-4: 渡せた(accepted)と始まった(started)・送る順・stop との競り合い ----
+const userMsgs = (t: ReturnType<typeof setup>) => t.events().filter((e) => e.kind === "user_message") as unknown as { text: string }[];
+const sentLogOf = (p: string) => (existsSync(p) ? readFileSync(p, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { text: string }) : []);
+
+test("AP8-4 最初の発言が断られる: user_message も sent-log も残さず、結末は false、start は ok", async () => {
+  const sentLog = join(ROOT, "sent-reject.jsonl");
+  const results: boolean[] = [];
+  const t = setup({ rejectSend: true }, { firstMessage: { text: "hi" }, sentLog, onFirstMessage: (x) => results.push(x) });
+  const s = t.mk();
+  assert.deepEqual(await s.start(), { ok: true });
+  assert.deepEqual(results, [false]);
+  assert.equal(userMsgs(t).length, 0);
+  assert.equal(sentLogOf(sentLog).length, 0);
+  assert.ok(t.events().some((e) => e.kind === "notice" && (e as { code?: string }).code === "send_failed"));
+  assert.equal(s.inputLocked, false);
+  await s.stop();
+});
+
+test("AP8-4 断られた発言は hub に残らない（2 回目以降）", async () => {
+  const t = setup({ rejectSend: true });
+  const s = t.mk();
+  await s.start();
+  assert.equal(await s.send("x"), false);
+  assert.equal(userMsgs(t).length, 0);
+  await s.stop();
+});
+
+test("AP8-4 started が無い = 渡せた時に始まった。started:late は待ってから結末 true", async () => {
+  for (const [style, expect] of [[undefined, true], ["late", true], ["false", false]] as const) {
+    const results: boolean[] = [];
+    const t = setup({ started: style }, { firstMessage: { text: "hi" }, onFirstMessage: (x) => results.push(x) });
+    const s = t.mk();
+    assert.deepEqual(await s.start(), { ok: true });
+    assert.deepEqual(results, [expect], String(style));
+    assert.equal(userMsgs(t).length, 1, "user_message は accepted の後に 1 回残る");
+    assert.equal(s.inputLocked, false);
+    await s.stop();
+  }
+});
+
+test("AP8-4 user_message はその発言の event より前に出る（sent-log も同じ順）", async () => {
+  const sentLog = join(ROOT, "sent-order.jsonl");
+  const t = setup({ holdSend: true }, { sentLog });
+  const s = t.mk();
+  await s.start();
+  const p = s.send("one");
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(userMsgs(t).length, 0, "返事の前は出さない");
+  t.f.releaseSend();
+  assert.equal(await p, true);
+  await until(() => t.kinds().includes("turn_end"));
+  const k = t.kinds();
+  assert.ok(k.indexOf("user_message") < k.indexOf("assistant_block"));
+  assert.deepEqual(sentLogOf(sentLog).map((x) => x.text), ["one"]);
+  await s.stop();
+});
+
+test("AP8-4 ready の直後に stop: 最初の発言を送らない", async () => {
+  const results: boolean[] = [];
+  let conv: { stop(): Promise<void> } | undefined;
+  const t = setup({}, { firstMessage: { text: "hi" }, onFirstMessage: (x) => results.push(x), onStateChange: (st) => { if (st === "ready") void conv?.stop(); } });
+  const s = t.mk();
+  conv = s;
+  await s.start();
+  await s.stop();
+  assert.equal(t.f.log.sends.length, 0);
+  assert.equal(userMsgs(t).length, 0);
+  assert.deepEqual(results, [false]);
+});
+
+test("AP8-4 stop の後に遅れて来た返事は sent-log・user_message・状態を変えない。start も返る", async () => {
+  const sentLog = join(ROOT, "sent-late.jsonl");
+  const results: boolean[] = [];
+  const t = setup({ holdSend: true }, { sentLog, firstMessage: { text: "hi" }, onFirstMessage: (x) => results.push(x) });
+  const s = t.mk();
+  const p = s.start();
+  await until(() => t.f.log.sends.length === 1);
+  await s.stop();
+  assert.deepEqual(await p, { ok: true });
+  t.f.releaseSend();
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(userMsgs(t).length, 0);
+  assert.equal(sentLogOf(sentLog).length, 0);
+  assert.equal(s.state, "stopped");
+  assert.deepEqual(results, [false]);
+});
+
+test("AP8-4 続けて 2 回送る: 順に 1 つずつ渡り、user_message・sent-log・相手に渡る順が同じ", async () => {
+  const sentLog = join(ROOT, "sent-two.jsonl");
+  const t = setup({ holdSend: true }, { sentLog });
+  const s = t.mk();
+  await s.start();
+  const a = s.send("A"), b = s.send("B");
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(t.f.log.sends.map((x) => x.text), ["A"], "前の返事まで次は渡さない");
+  t.f.releaseSend();
+  assert.deepEqual(await Promise.all([a, b]), [true, true]);
+  assert.deepEqual(t.f.log.sends.map((x) => x.text), ["A", "B"]);
+  assert.deepEqual(userMsgs(t).map((x) => x.text), ["A", "B"]);
+  assert.deepEqual(sentLogOf(sentLog).map((x) => x.text), ["A", "B"]);
+  await s.stop();
+});
+
+test("AP8-4 前の 1 つが詰まっても stop で全部が決着する", async () => {
+  const t = setup({ holdSend: true });
+  const s = t.mk();
+  await s.start();
+  const a = s.send("A"), b = s.send("B");
+  await new Promise((r) => setTimeout(r, 10));
+  await s.stop();
+  assert.deepEqual(await Promise.all([a, b]), [false, false]);
+  assert.equal(userMsgs(t).length, 0);
+});
+
+test("AP8-4 started を待つ間の stop で start が返り、結末は false", async () => {
+  const results: boolean[] = [];
+  const t = setup({ started: "hang" }, { firstMessage: { text: "hi" }, onFirstMessage: (x) => results.push(x) });
+  const s = t.mk();
+  const p = s.start();
+  await until(() => userMsgs(t).length === 1);
+  assert.equal(s.inputLocked, true);
+  await s.stop();
+  assert.deepEqual(await p, { ok: true });
+  assert.deepEqual(results, [false]);
+  assert.equal(s.inputLocked, false);
+});
+
+test("AP8-4 started が決着しなくても上限で start が返り、結末は false", async () => {
+  const results: boolean[] = [];
+  const t = setup({ started: "hang" }, { firstMessage: { text: "hi" }, onFirstMessage: (x) => results.push(x), firstStartedCapMs: 50 });
+  const s = t.mk();
+  assert.deepEqual(await s.start(), { ok: true });
+  assert.deepEqual(results, [false]);
+  await s.stop();
+});
+
+test("AP8-4 started を待つ間の crash で start が返り、結末は false", async () => {
+  const results: boolean[] = [];
+  const t = setup({ started: "hang" }, { firstMessage: { text: "hi" }, onFirstMessage: (x) => results.push(x) });
+  const s = t.mk();
+  const p = s.start();
+  await until(() => userMsgs(t).length === 1);
+  t.f.emit({ kind: "run_end", result: { outcome: "error", error: { code: "crashed", message: "x" } } });
+  assert.deepEqual(await p, { ok: true });
+  assert.deepEqual(results, [false]);
+  assert.equal(s.state, "failed");
+});
+
+test("AP8-4 spawn（plugin の start）が同期で投げた時は spawn_failed の notice 1 件・failed", async () => {
+  const t = setup({ throwStart: true });
+  const s = t.mk();
+  const r = await s.start();
+  assert.equal(r.ok, false);
+  assert.equal((r as { reason: string }).reason, "spawn");
+  assert.equal(t.events().filter((e) => (e as { code?: string }).code === "spawn_failed").length, 1);
+  assert.equal(s.state, "failed");
+});
+
+/*
+ * 移せなかった物の一覧（今の 3 つの supervisor の test のうち、共通の supervisor では同じ形で見られない物）:
+ * - 実 process（fake-claude・fake-codex・JAI の子）の stdin・stdout の形に依る物（行の書き方・JSON-RPC の id・30 秒の run の始まりの待ち）。plugin の側（#5〜#7）の test で見る。
+ * - 3 者それぞれの provider 固有の再開・resume の引数、codex の thread の復元。plugin の側。
+ * - started の上限（JAI の 30 秒・turn_start_timeout の notice と status: idle）: plugin が持つ。ここでは started が false・決着しない・crash の時の Center の扱いだけ見る。
+ */

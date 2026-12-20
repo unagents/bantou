@@ -57,6 +57,8 @@ export type AgentConversationOptions = {
   startTimeoutMs?: number;
   /** stop で plugin の close を待つ上限。既定 5 秒 */
   closeTimeoutMs?: number;
+  /** 最初の発言の started を待つ上限（plugin が上限を持つので、取りこぼしへの保険）。既定 60 秒 */
+  firstStartedCapMs?: number;
 };
 
 export interface AgentConversation {
@@ -152,6 +154,7 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
     if (next === state) return;
     const prev = state;
     state = next;
+    if (next === "stopped" || next === "failed") ended();
     if (next === "ready" && !o.firstMessage) inputLocked = false;
     if (next === "stopped" || next === "failed") settleFirst(false);
     safe("onStateChange", () => o.onStateChange?.(next, prev, cause));
@@ -258,38 +261,56 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
 
   const sendFailed = (text: string) => stamp({ kind: "notice", level: "error", code: "send_failed", text });
 
-  /** 発言を送る。user_message は送る直前に出し、state は送った直後に busy にする。sent-log は plugin が受け取った後に ref つきで残す。 */
-  const deliver = async (text: string, from: ClientRef, attachments: readonly UserAttachment[]): Promise<boolean> => {
+  /** stop・crash・上限の待ちを切る為の、終わった知らせ（finishRun で解く） */
+  let ended!: () => void;
+  const endedP = new Promise<void>((r) => { ended = r; });
+  const FIRST_STARTED_CAP_MS = 60_000; // 契約の started は plugin が上限を持つ。ここは取りこぼしへの最後の保険
+  const isDead = (): boolean => state === "stopped" || state === "failed";
+  let sendChain: Promise<unknown> = Promise.resolve();
+
+  /**
+   * 発言を 1 つずつ順に渡す。user_message と sent-log は plugin が受け取った（accepted）後に出す（断られたら残さない）。
+   * 返すのは「渡せたか」。started は first の時だけ待つ。
+   */
+  const deliverOne = async (text: string, from: ClientRef, attachments: readonly UserAttachment[], first: boolean): Promise<{ ok: boolean; started?: Promise<{ ok: boolean }> }> => {
     const h = handle;
-    if (!h) return false;
+    if (!h || stopping || isDead()) return { ok: false };
     const wasBusy = state === "busy";
-    stamp({ kind: "user_message", text, ...(attachments.length > 0 ? { attachments: attachments.map((a) => ({ ...a.ref })) } : {}), from, queued: wasBusy });
     const seqAtSend = statusSeq;
-    if (state === "ready") setState("busy");
-    const revert = () => { if (!wasBusy && state === "busy" && statusSeq === seqAtSend) setState("ready"); };
-    let r: SendReceipt;
+    let r: SendReceipt | "ended";
     try {
-      r = await h.send({ text, ...(attachments.length ? { attachments: attachments.map((a) => ({ ref: { ...a.ref }, path: a.path, image: !!a.image })) } : {}) });
+      r = await Promise.race([
+        h.send({ text, ...(attachments.length ? { attachments: attachments.map((a) => ({ ref: { ...a.ref }, path: a.path, image: !!a.image })) } : {}) }),
+        endedP.then(() => "ended" as const),
+      ]);
     } catch (err) {
-      sendFailed(err instanceof Error ? err.message : String(err));
-      revert();
-      return false;
+      if (!stopping && !isDead()) sendFailed(err instanceof Error ? err.message : String(err));
+      return { ok: false };
     }
+    // stop の後に遅れて来た返事は、何も変えない
+    if (r === "ended" || stopping || isDead()) return { ok: false };
     if (!r.accepted) {
       sendFailed(r.reason);
-      revert();
-      return false;
+      return { ok: false };
     }
+    stamp({ kind: "user_message", text, ...(attachments.length > 0 ? { attachments: attachments.map((a) => ({ ...a.ref })) } : {}), from, queued: wasBusy });
     appendSent(o.sentLog, {
       at: Date.now(), text, files: attachments.filter((a) => a.image).map((a) => basename(a.path)), from,
       ...(r.ref?.uuid ? { uuid: r.ref.uuid } : {}), ...(r.ref?.thread ? { thread: r.ref.thread } : {}), ...(sessionId ? { sid: sessionId } : {}),
     });
-    return true;
+    if (state === "ready" && statusSeq === seqAtSend) setState("busy");
+    if (!first || !r.started) return { ok: true };
+    return { ok: true, started: r.started };
+  };
+  const deliver = (text: string, from: ClientRef, attachments: readonly UserAttachment[], first = false) => {
+    const run = sendChain.then(() => deliverOne(text, from, attachments, first));
+    sendChain = run.catch(() => undefined);
+    return run;
   };
 
-  const sendUser = (text: string, from: ClientRef, attachments: readonly UserAttachment[] = []): Promise<boolean> => {
-    if (!handle || (state !== "ready" && state !== "busy")) return Promise.resolve(false);
-    return deliver(text, from, attachments);
+  const sendUser = async (text: string, from: ClientRef, attachments: readonly UserAttachment[] = []): Promise<boolean> => {
+    if (!handle || (state !== "ready" && state !== "busy")) return false;
+    return (await deliver(text, from, attachments)).ok;
   };
 
   const stopNow = async () => {
@@ -302,6 +323,7 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
       try { await Promise.race([h.close().catch(() => undefined), limit]); } finally { clearTimeout(timer); }
     }
     runAbort.abort();
+    ended();
     // close が返らなくても、lock・budget・待っている問いを片付けて返る
     if (state !== "stopped" && state !== "failed") finishRun("stopped");
     o.askBroker?.cancelAll();
@@ -355,8 +377,16 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
       if (!r.ok) { settleFirst(false); return r; }
       const first = o.firstMessage;
       if (first) {
-        const sent = await deliver(first.text, first.from ?? CENTER, []);
-        settleFirst(sent);
+        // ready の直後に stop した時は送らない
+        if (stopping) { settleFirst(false); return r; }
+        const d = await deliver(first.text, first.from ?? CENTER, [], true);
+        if (!d.ok || !d.started) { settleFirst(d.ok); return r; }
+        // started を待つ。stop・crash・上限で必ず決着する
+        let capTimer: ReturnType<typeof setTimeout> | undefined;
+        const cap = new Promise<{ ok: false }>((res) => { capTimer = setTimeout(() => res({ ok: false }), o.firstStartedCapMs ?? FIRST_STARTED_CAP_MS); });
+        const st = await Promise.race([d.started.catch(() => ({ ok: false })), endedP.then(() => ({ ok: false })), cap]);
+        clearTimeout(capTimer);
+        settleFirst(st.ok === true && !stopping);
       }
       return r;
     },
