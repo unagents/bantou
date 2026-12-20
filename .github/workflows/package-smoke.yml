@@ -1,0 +1,76 @@
+# 配布候補の手動のスモーク（#16）。説明・手元での流し方・見ていない物は docs/ops/ci-package-smoke.md。
+# 公開の code と合成の設定だけを使う。署名・公開・配備はしない。成果物は runner の一時領域だけで使い、upload しない。
+name: package-smoke
+
+on:
+  workflow_dispatch:
+  # 一時的: 同じ job を確かめる為。最後に消す
+  pull_request:
+    branches: [develop]
+
+permissions:
+  contents: read
+
+env:
+  # pr-checks.yml と同じ版
+  NODE_VERSION: 22.23.5
+  BUN_VERSION: 1.4.2
+
+jobs:
+  # npm package `bantou`: npm pack → repo の外の dir に install → 起動
+  linux-server:
+    name: linux-server
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+      - name: 対象の commit と bun
+        run: |
+          echo "checkout=$(git rev-parse HEAD)"
+          npm install --global --no-fund --no-audit "bun@$BUN_VERSION"
+      - name: 導入
+        run: bash .github/smoke/run.sh server prepare
+      - name: npm pack
+        run: bash .github/smoke/run.sh server pack
+      - name: 別の dir に install
+        run: bash .github/smoke/run.sh server install
+      - name: 成果物に秘密・非公開の物が無い
+        run: bash .github/smoke/run.sh server check
+      - name: 起動
+        run: bash .github/smoke/run.sh server start
+
+  # 署名なしの Center の binary と Desktop の build と起動。非公開の SDK は入れない
+  macos-apps:
+    name: macos-apps
+    runs-on: macos-15 # 標準の arm64 の runner（公開の repo は無料）。-large・-xlarge は有料なので使わない
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+      - name: 対象の commit と bun
+        run: |
+          echo "checkout=$(git rev-parse HEAD)"
+          npm install --global --no-fund --no-audit "bun@$BUN_VERSION"
+      - name: 導入
+        run: bash .github/smoke/run.sh macos prepare
+      - name: Center の binary の build
+        run: bash .github/smoke/run.sh macos center-build
+      - name: Center の起動
+        run: bash .github/smoke/run.sh macos center-start
+      - name: Desktop の build（署名・updater の鍵なし）
+        run: bash .github/smoke/run.sh macos desktop-build
+      - name: 成果物に秘密・非公開の SDK が無い
+        run: bash .github/smoke/run.sh macos check
+      - name: Desktop の起動
+        run: bash .github/smoke/run.sh macos desktop-start
