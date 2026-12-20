@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { guardRealClis } from "../../packages/center/scripts/cli-guard.mjs";
+import { guardRealClis } from "../../scripts/test-guard/cli-guard.mjs";
 
 // 本物の claude・codex を test から起こさせない（cwd は packages/center。子の process が環境を引き継ぐ）
 guardRealClis();

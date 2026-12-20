@@ -4,7 +4,7 @@
 // 新しい通しの file は、名前を daemon-smoke-<何か>.test.ts にすれば、漏れずに通しの組へ入る。
 import { spawnSync } from "node:child_process";
 import { readdirSync } from "node:fs";
-import { guardRealClis } from "./cli-guard.mjs";
+import { guardRealClis } from "../../../scripts/test-guard/cli-guard.mjs";
 
 // 本物の claude・codex を test から起こさせない（PATH・~/.local/bin に、呼ばれたら落ちる番人を置く）
 guardRealClis();
@@ -19,6 +19,7 @@ const run = (cmd, args) => spawnSync(cmd, args, { stdio: "inherit" }).status ===
 const results = [
   run(process.execPath, [...base, ...parallel]),
   run(process.execPath, [...base, "--test-concurrency=1", ...serial]),
+  run(process.execPath, ["--test", "../../scripts/test-guard/cli-guard.test.mjs"]), // 番人が働いている事
   run("bun", ["test", "--timeout", "60000", "test/conn-guard.test.ts", "test/graphql-subscription.test.ts", "test/graphql-subscription-leak.test.ts", "test/codex-copy-sqlite.test.ts"]),
 ];
 process.exit(results.every(Boolean) ? 0 : 1);

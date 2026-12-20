@@ -824,11 +824,14 @@ function fakeClientFactory(opts: { connectError?: Error }): { create: NonNullabl
   return { create, names, closed: () => closed };
 }
 
+const FAKE_CLAUDE_VERSION = fileURLToPath(new URL("../../../fixtures/fake-claude-version.sh", import.meta.url));
+
 async function daemonConfig(dir: string, extra: Record<string, unknown> = {}): Promise<string> {
   const configPath = join(dir, "config.json");
   await writeFile(
     configPath,
-    JSON.stringify({ workspace: join(dir, "ws"), broker: { port: 0, bind: "127.0.0.1", discovery: "off" }, mcp: { port: 0, bind: "127.0.0.1" }, ...extra }),
+    // session.claude は偽の実行 file を明示する（probe の claude --version が、本物の claude を起こさない為）
+    JSON.stringify({ workspace: join(dir, "ws"), broker: { port: 0, bind: "127.0.0.1", discovery: "off" }, mcp: { port: 0, bind: "127.0.0.1" }, ...extra, session: { claude: FAKE_CLAUDE_VERSION, ...(extra.session as object | undefined) } }),
   );
   return configPath;
 }
