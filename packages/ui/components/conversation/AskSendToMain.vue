@@ -27,7 +27,7 @@ async function answer(allow: boolean) {
     if (r.result === "ok") {
       // center の答え: decision = allow（送れた）/ deny（やめた・送れなかった。送れなかった理由は message）
       local.value = { ...local.value, [props.ask.askId]: { decision: r.decision === "allow" ? "allow" : r.message ? "cancelled" : "deny", reason: r.message ?? null, queued: r.queued === true, resolution: r.resolution ?? null } };
-    } else if (r.result === "unknown") error.value = "この確認はもう在りません（期限切れ、または一時チャットが閉じました）";
+    } else if (r.result === "unknown") error.value = "この確認はもうありません（期限切れ、または一時チャットが閉じました）";
     else if (r.result === "invalid") error.value = r.message ?? "答えの形が合いません";
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e);

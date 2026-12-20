@@ -1,6 +1,6 @@
 import { getPlatform, getTransport } from "~/tauri";
 import { graphql, targetKey } from "./graphql";
-import { dropNulls, M_RESTART_SESSION, M_SET_SESSION_MODEL, M_SET_SESSION_MODEL_OLD, M_START_SESSION_LOGIN, M_SUBMIT_SESSION_LOGIN_CODE, M_SUBMIT_SESSION_LOGIN_CODE_KIND, M_UPDATE_CENTER_SETTINGS, M_CHECK_CENTER_UPDATE, M_START_CENTER_UPDATE, Q_CENTER_SETTINGS, Q_CENTER_UPDATE, Q_RC_STATUS, Q_REMOTES, Q_REMOTES_SERVERS, Q_SERVER_MAX_PARALLEL, M_SET_SERVER_MAX_PARALLEL, Q_NAMED_AGENTS, M_CREATE_NAMED_AGENT, M_UPDATE_NAMED_AGENT, M_DELETE_NAMED_AGENT, M_CHECK_AGENT_EXECUTABLE, M_SUBMIT_AGENT_CREDENTIAL, S_NAMED_AGENT_CHANGED, S_NAMED_AGENT_CHANGED_112, S_NAMED_AGENT_CHANGED_111, NAMED_AGENT_FIELDS_112, Q_AGENT_MODELS, M_SET_DEFAULT_AGENT, namedAgentDocs, NAMED_AGENT_FIELDS_LEGACY, NAMED_AGENT_FIELDS_111, NAMED_AGENT_FIELDS, Q_AGENT_LOGIN_ATTEMPT, M_START_AGENT_LOGIN, M_SUBMIT_AGENT_LOGIN_CODE, M_CANCEL_AGENT_LOGIN, M_CHECK_AGENT_LOGIN, toRc, toServer } from "./graphql-docs";
+import { dropNulls, M_RESTART_SESSION, M_SET_SESSION_MODEL, M_SET_SESSION_MODEL_OLD, M_START_SESSION_LOGIN, M_SUBMIT_SESSION_LOGIN_CODE, M_SUBMIT_SESSION_LOGIN_CODE_KIND, M_UPDATE_CENTER_SETTINGS, M_CHECK_CENTER_UPDATE, M_START_CENTER_UPDATE, Q_CENTER_SETTINGS, Q_CENTER_UPDATE, Q_RC_STATUS, Q_REMOTES, Q_REMOTES_SERVERS, Q_SERVER_MAX_PARALLEL, M_SET_SERVER_MAX_PARALLEL, Q_NAMED_AGENTS, M_CREATE_NAMED_AGENT, M_UPDATE_NAMED_AGENT, M_DELETE_NAMED_AGENT, Q_AGENT_DELETE_ESTIMATE, M_DELETE_NAMED_AGENT_HANDOVER, M_CHECK_AGENT_EXECUTABLE, M_SUBMIT_AGENT_CREDENTIAL, S_NAMED_AGENT_CHANGED, S_NAMED_AGENT_CHANGED_112, S_NAMED_AGENT_CHANGED_111, NAMED_AGENT_FIELDS_112, Q_AGENT_MODELS, M_SET_DEFAULT_AGENT, namedAgentDocs, NAMED_AGENT_FIELDS_LEGACY, NAMED_AGENT_FIELDS_111, NAMED_AGENT_FIELDS, Q_AGENT_LOGIN_ATTEMPT, M_START_AGENT_LOGIN, M_SUBMIT_AGENT_LOGIN_CODE, M_CANCEL_AGENT_LOGIN, M_CHECK_AGENT_LOGIN, toRc, toServer } from "./graphql-docs";
 import { M_SET_SESSION_MODEL_INTERRUPT } from "./graphql-docs";
 import { M_SET_SESSION_AGENT } from "./graphql-docs";
 import { compatFor, resetNamedAgentCompat, withCompat, withLoginFields, CREDENTIAL_UNSUPPORTED, type CompatState, type NamedAgentLogin, type NamedAgentLoginFields, type AgentCredentialResult } from "./named-agents-compat";
@@ -209,6 +209,12 @@ export type NamedAgentKind = string;
 export type { NamedAgentLogin, AgentLoginStatus, AgentLoginHome, AgentLoginMethod, AgentCredentialResult } from "./named-agents-compat";
 export type NamedAgent = { id: string; name: string; kind: string; isDefault: boolean; /** 0.1.112: absent from a 0.1.111 center (the icon stays purple). */ color?: string; /** The default model's id (null: not decided). Absent from a center older than the model choice. */ defaultModelId?: string | null; /** false: the id is not in the kind's list now; null: not decided; absent: an older center. */ defaultModelUsable?: boolean | null; /** 0.1.112: the new-session default row (absent from a 0.1.111 center). */ isNewSessionDefault?: boolean; path: string | null; version: string | null; versionReason?: string | null; warning?: string | null; login: NamedAgentLogin; sessions: string[]; sessionCount: number } & NamedAgentLoginFields;
 /** A change of one agent (`namedAgentChanged`). `removed`: the agent is gone (`agent` is null). */
+export type AgentDeleteMove = { session: string; running: boolean; sleeping: boolean; kindChange: boolean; toAgentId: string | null; toKind: string | null; toModelId: string | null; deferred: boolean };
+export type AgentDeleteEstimate = { agentId: string; movingCount: number; deferredCount: number; willBeUnassigned: boolean; newDefaultId: string | null; newDefaultModelId: string | null; moves: AgentDeleteMove[] };
+/** What the confirmation showed (sent back so the center can tell the estimate changed). */
+export type AgentDeleteExpected = { targetAgentId: string | null; targetModelId: string | null; willBeUnassigned: boolean; movingCount: number; deferredCount: number };
+/** `executed: false` = the target / model / unassigned differs from what was shown: nothing was done, `estimate` is the new one. Absent from an older center (= executed). */
+export type AgentDeleteResult = { executed?: boolean; removed: boolean; movedCount: number; deferredCount: number; differences: string[]; estimate: AgentDeleteEstimate };
 export type NamedAgentChange = { id: string; removed: boolean; agent: NamedAgent | null };
 export type AgentExecutableCheck = { ok: boolean; kind: string | null; resolvedPath: string | null; version: string | null; reason: string | null; warning?: string | null };
 
@@ -248,6 +254,21 @@ export async function namedAgentSetDefault(agentId: string | null): Promise<void
 /** Remove a named agent (the center refuses one in use). */
 export async function namedAgentDelete(id: string): Promise<boolean> {
   return (await graphql.request<{ deleteNamedAgent: boolean }>(M_DELETE_NAMED_AGENT, { id })).deleteNamedAgent;
+}
+/** The delete estimate of an agent; `null` = this center has no estimate (use `namedAgentDelete`). Other failures throw. */
+export async function namedAgentDeleteEstimate(id: string): Promise<AgentDeleteEstimate | null> {
+  try {
+    return (await graphql.request<{ agentDeleteEstimate: AgentDeleteEstimate }>(Q_AGENT_DELETE_ESTIMATE, { id })).agentDeleteEstimate;
+  } catch (e) {
+    if (isSchemaRejection(e)) return null;
+    throw e;
+  }
+}
+/** The points of an estimate that the center compares with its own at removal. */
+export const expectedOf = (e: AgentDeleteEstimate): AgentDeleteExpected => ({ targetAgentId: e.newDefaultId, targetModelId: e.newDefaultModelId, willBeUnassigned: e.willBeUnassigned, movingCount: e.movingCount, deferredCount: e.deferredCount });
+/** Remove after the estimate was shown (sends what was shown). `executed: false`: nothing was removed, show `estimate` again. */
+export async function namedAgentDeleteConfirmed(id: string, shown: AgentDeleteEstimate): Promise<AgentDeleteResult> {
+  return (await graphql.request<{ deleteNamedAgentWithHandover: AgentDeleteResult }>(M_DELETE_NAMED_AGENT_HANDOVER, { id, confirmed: true, expected: expectedOf(shown) })).deleteNamedAgentWithHandover;
 }
 /** Check an executable before saving (version or the reason). */
 export async function agentExecutableCheck(kind: string, path: string): Promise<AgentExecutableCheck> {

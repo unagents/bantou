@@ -18,7 +18,7 @@ export const sessionFields = (f: SessionFieldSet = ALL_SESSION_FIELDS) => `name 
   contextUsage { usedTokens windowTokens percent updatedAt }
   instructions activity activityAt background { subagents tasks }
   remote { running waitingReply unreachable { ${ISSUE} } lost { ${ISSUE} } stopped { ${ISSUE} } }
-  auth loginUrl loginError sleeping${f.inputLocked ? " inputLocked" : ""}${f.agent ? ` agent backgroundKnown capabilities { ${CAPABILITIES_FIELDS}${f.agentExtras ? ` ${CAPABILITIES_EXTRA_FIELDS}` : ""} }` : ""}${f.model ? " model" : ""}${f.effectiveModel ? " effectiveModel" : ""}${f.agentId ? " agentId agentName" : ""}${f.view ? " view" : ""}`;
+  auth loginUrl loginError sleeping${f.inputLocked ? " inputLocked" : ""}${f.agent ? ` agent backgroundKnown capabilities { ${CAPABILITIES_FIELDS}${f.agentExtras ? ` ${CAPABILITIES_EXTRA_FIELDS}` : ""} }` : ""}${f.model ? " model" : ""}${f.effectiveModel ? " effectiveModel" : ""}${f.agentId ? " agentId agentName" : ""}${f.view ? " view" : ""}${f.modelView ? " modelId modelLabel modelListed modelSource" : ""}`;
 
 export const SESSION_FIELDS = sessionFields();
 const SETTINGS_FIELDS = "instructions addDirs outputStyle servers mcpServers memory projectMemory mcp mcpConnections mcpSecrets coordinator";
@@ -59,8 +59,8 @@ export const Q_RC_STATUS = "query RcStatus { rcStatus { project path state pid s
 export const mCreateSession = (f?: SessionFieldSet, withAgent = false) =>
   `mutation CreateSession($name: String!, $path: String, $settings: ProjectSettingsInput${withAgent ? ", $agent: String" : ""}) { createSession(name: $name, path: $path, settings: $settings${withAgent ? ", agent: $agent" : ""}) { ${sessionFields(f)} } }`;
 /** createSession with a named agent (`agentId`; a center with `namedAgents` only). */
-export const mCreateSessionWithAgentId = (f?: SessionFieldSet) =>
-  `mutation CreateSession($name: String!, $path: String, $settings: ProjectSettingsInput, $agentId: String) { createSession(name: $name, path: $path, settings: $settings, agentId: $agentId) { ${sessionFields(f)} } }`;
+export const mCreateSessionWithAgentId = (f?: SessionFieldSet, withModel = false) =>
+  `mutation CreateSession($name: String!, $path: String, $settings: ProjectSettingsInput, $agentId: String${withModel ? ", $model: String" : ""}) { createSession(name: $name, path: $path, settings: $settings, agentId: $agentId${withModel ? ", model: $model" : ""}) { ${sessionFields(f)} } }`;
 export const mUpdateSession = (f?: SessionFieldSet) => `mutation UpdateSession($name: String!, $newName: String, $path: String, $move: Boolean) { updateSession(name: $name, newName: $newName, path: $path, move: $move) { ${sessionFields(f)} } }`;
 /** Only used with the user's acknowledgement: a center before this argument rejects the document, so the plain one above stays for the normal sleep. */
 export const M_SLEEP_SESSION_ACK = "mutation SleepSessionAck($name: String!, $ack: Boolean) { sleepSession(name: $name, acknowledgeUnknownBackground: $ack) { name state accepted sleeping pending } }";
@@ -82,7 +82,9 @@ export const M_ATTACH_TO_SESSION = "mutation AttachToSession($session: String!, 
 
 // -- subscription documents ---------------------------------------------------------------------------------
 
-export const S_SESSIONS_CHANGED = "subscription SessionsChanged { sessionsChanged { reason name detail } }";
+export const S_SESSIONS_CHANGED = "subscription SessionsChanged { sessionsChanged { reason name detail cause } }";
+/** For a center whose schema has `detail` but no `cause` (before the model rule). */
+export const S_SESSIONS_CHANGED_NO_CAUSE = "subscription SessionsChanged { sessionsChanged { reason name detail } }";
 /** For a center whose schema has no `detail` yet (an older host): the same stream without it. */
 export const S_SESSIONS_CHANGED_NO_DETAIL = "subscription SessionsChanged { sessionsChanged { reason name } }";
 export const S_SESSION_MESSAGE = "subscription SessionMessage { sessionMessage { session text at } }";
@@ -187,6 +189,9 @@ export const S_NAMED_AGENT_CHANGED = `subscription NamedAgentChanged { namedAgen
 export const S_NAMED_AGENT_CHANGED_112 = `subscription NamedAgentChanged { namedAgentChanged { id removed agent { ${NAMED_AGENT_FIELDS_112} } } }`;
 export const S_NAMED_AGENT_CHANGED_111 = `subscription NamedAgentChanged { namedAgentChanged { id removed agent { ${NAMED_AGENT_FIELDS_111} } } }`;
 export const M_DELETE_NAMED_AGENT = `mutation DeleteNamedAgent($id: String!) { deleteNamedAgent(id: $id) }`;
+/** Delete estimate (centers with agentDeleteEstimate; an older one rejects the schema). */
+export const Q_AGENT_DELETE_ESTIMATE = `query AgentDeleteEstimate($id: String!) { agentDeleteEstimate(id: $id) { agentId movingCount deferredCount willBeUnassigned newDefaultId newDefaultModelId moves { session running sleeping kindChange toAgentId toKind toModelId deferred } } }`;
+export const M_DELETE_NAMED_AGENT_HANDOVER = `mutation DeleteNamedAgentWithHandover($id: String!, $confirmed: Boolean!, $expected: AgentDeleteExpectedInput) { deleteNamedAgentWithHandover(id: $id, confirmed: $confirmed, expected: $expected) { executed removed movedCount deferredCount differences estimate { agentId movingCount deferredCount willBeUnassigned newDefaultId newDefaultModelId moves { session running sleeping kindChange toAgentId toKind toModelId deferred } } } }`;
 /** Switch a session's agent (setSessionAgent). Refused with the reason (busy, kind change without acknowledgement, ...). */
 export const M_SET_SESSION_AGENT = `mutation SetSessionAgent($name: String!, $agentId: String!, $acknowledgeNewConversation: Boolean) { setSessionAgent(name: $name, agentId: $agentId, acknowledgeNewConversation: $acknowledgeNewConversation) { name agent agentId agentName model state sleeping } }`;
 export const M_CHECK_AGENT_EXECUTABLE = `mutation CheckAgentExecutable($kind: String!, $path: String!) { checkAgentExecutable(kind: $kind, path: $path) { ok kind resolvedPath version reason warning } }`;

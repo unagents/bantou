@@ -1,5 +1,6 @@
 import { CONVERSATION_VIEW_NOTICE, PROTOCOL_FEATURES } from "../../conversation-compat.js";
 import { GraphQLError } from "graphql";
+import { estimateView } from "./mutation.js";
 import type { ApprovalStatus } from "../../approvals.js";
 import type { GraphqlContext } from "../context.js";
 import type { NamedAgent } from "../../named-agents.js";
@@ -51,6 +52,10 @@ export const queryResolvers: Record<string, Resolver> = {
   sessions: (_p, _a, { services }) => ({ sessions: services.sessions.list(), reachable: true, reason: null }),
 
   agentLoginAttempt: (_p, args, { services }) => services.agentLogin?.agentLoginAttempt(String(args.attemptId)) ?? null,
+  agentDeleteEstimate: async (_p, args, { services }) => {
+    if (!services.agentHandover) throw new GraphQLError("削除の見積りを扱えない center", { extensions: { code: "OPERATION_FAILED" } });
+    try { return estimateView(await services.agentHandover.estimate(String(args.id))); } catch (e) { throw new GraphQLError(e instanceof Error ? e.message : String(e), { extensions: { code: "OPERATION_FAILED" } }); }
+  },
   namedAgents: async (_p, args, { services }) => {
     const store = services.namedAgents;
     if (!store) return fail(new Error("名前つきの agent を扱えない center"));

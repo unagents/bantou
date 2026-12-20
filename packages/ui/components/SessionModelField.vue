@@ -5,6 +5,7 @@
 import { sessionSetModel } from "../api";
 import { fetchKindModels, type KindModels } from "../api/center";
 import { agentName, agentOf, modelDefaultNote, modelLabel } from "../composables/agentView";
+import { createRefusalText, sessionModelLine } from "../api/session-model-text";
 import type { Session } from "../types";
 
 const props = defineProps<{ name: string; row?: Session; disabled?: boolean }>();
@@ -31,6 +32,8 @@ watch(() => props.row?.agent, loadKinds);
 const kindModels = computed(() => (kinds.value ? kinds.value.find((k) => k.id === agentOf(props.row)) : undefined));
 const modelChoices = computed(() => (kinds.value === null ? null : (kindModels.value?.models ?? [])));
 const listReason = computed(() => listError.value ?? (kindModels.value && !kindModels.value.catalogAvailable ? (kindModels.value.catalogReason ?? "モデルの一覧を用意できません") : kinds.value && !kindModels.value ? "このエージェントの一覧がありません" : null));
+/** The listed name of a model id (the list this dialog chooses from); an id not on the list stays as it is. */
+const nameOf = (id: string | null | undefined): string | null | undefined => (id ? (kindModels.value?.models.find((m) => m.id === id)?.label ?? id) : id);
 const when = ref<"now" | "next">("next");
 const busy = ref(false);
 const error = ref<string | null>(null);
@@ -38,6 +41,7 @@ const done = ref<string | null>(null);
 /** The "work is interrupted" confirmation is shown (once per save). */
 const confirming = ref<null | { model: string | null }>(null);
 
+const modelLine = computed(() => (props.row ? sessionModelLine(props.row) : null));
 const supported = computed(() => current.value !== undefined);
 const running = computed(() => !!props.row && !props.row.sleeping && (props.row.state === "connected" || props.row.state === "starting"));
 const working = computed(() => props.row?.activity === "working");
@@ -93,15 +97,17 @@ async function send(model: string | null, force = false) {
     // the center tells the launch's model (R20). An older one does not: back to the session's own or plain "default"
     effective.value = r.effectiveModel !== undefined ? r.effectiveModel : r.model;
     done.value = restart && r.modelRestarted === false
-      ? `model を ${modelLabel(r.model)} にした（保存は済み）。今は起こし直せない（${r.modelRestartReason ?? "理由不明"}）。次の起動から反映する`
+      ? `model を ${modelLabel(nameOf(r.model))} にした（保存は済み）。今は起こし直せない（${r.modelRestartReason ?? "理由不明"}）。次の起動から反映する`
       : restart
-      ? `model を ${modelLabel(r.model)} にして起こし直した`
+      ? `model を ${modelLabel(nameOf(r.model))} にして起こし直した`
       : running.value
-        ? `model を ${modelLabel(r.model)} にした（次の起動から反映）`
-        : `model を ${modelLabel(r.model)} にした（保存だけ。止まっている・眠っている session は次の起動から使う）`;
+        ? `model を ${modelLabel(nameOf(r.model))} にした（次の起動から反映）`
+        : `model を ${modelLabel(nameOf(r.model))} にした（保存だけ。止まっている・眠っている session は次の起動から使う）`;
     emit("updated");
   } catch (e) {
-    error.value = e instanceof Error ? e.message : String(e);
+    // refused: the shown choice goes back to what the session has
+    input.value = current.value ?? null;
+    error.value = createRefusalText(e);
   } finally {
     busy.value = false;
   }
@@ -135,13 +141,14 @@ async function send(model: string | null, force = false) {
           size="sm"
           color="neutral"
           variant="subtle"
-          :disabled="!supported || disabled || busy || current === null"
+          :disabled="!supported || disabled || busy || (row?.modelSource ? row.modelSource !== 'OVERRIDE' : current === null)"
           data-testid="settings-model-default"
           @click="send(null)"
         />
       </div>
     </UFormField>
-    <p v-if="supported" class="text-cork-muted text-xs" data-testid="settings-model-current">今: {{ modelLabel(current, current ? undefined : effective) }}</p>
+    <p v-if="supported && !modelLine" class="text-cork-muted text-xs" data-testid="settings-model-current">今: {{ modelLabel(nameOf(current), current ? undefined : effective) }}</p>
+    <p v-if="modelLine" class="text-xs" :class="modelLine.unlisted ? 'text-cork-warning-text' : 'text-cork-muted'" data-testid="settings-model-current">今: {{ modelLine.text }}</p>
     <URadioGroup
       v-if="supported && running"
       v-model="when"

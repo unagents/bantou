@@ -276,6 +276,12 @@ export class MockBantou {
   agentsModel = false;
   /** How long the agent mutations take (ms), and a message the next one refuses with (once; `failAgentCode` as its agentCode). */
   agentOpDelayMs = 0;
+  /** The center has `agentDeleteEstimate` / `deleteNamedAgentWithHandover` (false = an older center: a validation error). */
+  agentDelete = false;
+  /** Sessions that are running (their move is deferred), and: the next removal finds the estimate changed (nothing removed). */
+  deleteRunning: string[] = [];
+  deleteDiffer = false;
+  deleteCountDiffer = false;
   failNextAgentOp: string | null = null;
   failAgentCode: string | null = null;
   /** 0.1.111: how long the center takes to answer `namedAgents` (it asks the versions first). */
@@ -386,6 +392,8 @@ export class MockBantou {
       agentName: (e.agentName as string | undefined) ?? ((e.agent as string | undefined) ?? "claude"),
       // how the screens show the session: always the conversation (E3a-4)
       view: ((e.view as "conversation" | "terminal" | undefined) ?? "conversation"),
+      // AP13-5: the center's model rule (absent = a center before it)
+      ...(e.modelSource !== undefined ? { modelId: e.modelId as string | null, modelLabel: (e.modelLabel as string | null | undefined) ?? null, modelListed: (e.modelListed as boolean | null | undefined) ?? null, modelSource: e.modelSource as Session["modelSource"] } : {}),
     };
   }
 
@@ -676,8 +684,8 @@ export class MockBantou {
     const fail = (m: string) => {
       throw new MockGqlError(m, "OPERATION_FAILED");
     };
-    if (this.agentOpDelayMs && /^(CreateNamedAgent|UpdateNamedAgent|SetDefaultAgent)$/.test(op)) await new Promise((r) => setTimeout(r, this.agentOpDelayMs));
-    if (this.failNextAgentOp && /^(CreateNamedAgent|UpdateNamedAgent|SetDefaultAgent)$/.test(op)) {
+    if (this.agentOpDelayMs && /^(CreateNamedAgent|UpdateNamedAgent|SetDefaultAgent|DeleteNamedAgentWithHandover)$/.test(op)) await new Promise((r) => setTimeout(r, this.agentOpDelayMs));
+    if (this.failNextAgentOp && /^(CreateNamedAgent|UpdateNamedAgent|SetDefaultAgent|DeleteNamedAgentWithHandover)$/.test(op)) {
       const m = this.failNextAgentOp;
       this.failNextAgentOp = null;
       throw new MockGqlError(m, "OPERATION_FAILED", this.failAgentCode ? { agentCode: this.failAgentCode } : {});
@@ -754,6 +762,32 @@ export class MockBantou {
     }
     const a = list.find((x) => x.id === v.id);
     if (!a) return fail("agent が無い");
+    if (op === "AgentDeleteEstimate" || op === "DeleteNamedAgentWithHandover") {
+      const est = () => {
+        const ss = a.sessions as string[];
+        const others = list.filter((x) => x.id !== a.id);
+        const to = others.find((x) => x.isDefault) ?? others[0];
+        const deferred = ss.filter((n) => this.deleteRunning.includes(n)).length;
+        return { agentId: String(a.id), movingCount: ss.length - deferred, deferredCount: deferred, willBeUnassigned: !to, newDefaultId: to ? String(to.id) : null, newDefaultModelId: to ? ((to.defaultModelId as string | null | undefined) ?? null) : null, moves: [] };
+      };
+      if (op === "AgentDeleteEstimate") return { agentDeleteEstimate: est() };
+      // `deleteDiffer`: the target's model changed after the estimate was shown. `deleteCountDiffer`: a session became running (only the counts change).
+      const others = list.filter((x) => x.id !== a.id);
+      const target = others.find((x) => x.isDefault) ?? others[0];
+      if (this.deleteDiffer && target) { this.deleteDiffer = false; target.defaultModelId = "changed-model"; }
+      if (this.deleteCountDiffer) { this.deleteCountDiffer = false; const s0 = (a.sessions as string[]).find((n) => !this.deleteRunning.includes(n)); if (s0) this.deleteRunning.push(s0); }
+      const e = est();
+      const ex = v.expected as { targetAgentId: string | null; targetModelId: string | null; willBeUnassigned: boolean; movingCount: number; deferredCount: number } | null | undefined;
+      if (ex && (ex.targetAgentId !== e.newDefaultId || ex.targetModelId !== e.newDefaultModelId || ex.willBeUnassigned !== e.willBeUnassigned)) {
+        return { deleteNamedAgentWithHandover: { executed: false, removed: false, movedCount: 0, deferredCount: 0, differences: [], estimate: e } };
+      }
+      const differences: string[] = [];
+      if (ex && ex.movingCount !== e.movingCount) differences.push(`移す数が見積りと違う（見積り ${ex.movingCount} → 実際 ${e.movingCount}）`);
+      if (ex && ex.deferredCount !== e.deferredCount) differences.push(`後から移す数が見積りと違う（見積り ${ex.deferredCount} → 実際 ${e.deferredCount}）`);
+      list.splice(list.indexOf(a), 1);
+      this.centerNamedAgentChanged(String(a.id), true);
+      return { deleteNamedAgentWithHandover: { executed: true, removed: true, movedCount: e.movingCount, deferredCount: e.deferredCount, differences, estimate: e } };
+    }
     if (op === "DeleteNamedAgent") {
       if ((a.sessions as string[]).length) fail(`使っている session が在る: ${(a.sessions as string[]).join(", ")}`);
       list.splice(list.indexOf(a), 1);
@@ -1040,6 +1074,10 @@ export class MockBantou {
       case "SetDefaultAgent":
       case "UpdateNamedAgent":
       case "DeleteNamedAgent":
+      case "AgentDeleteEstimate":
+      case "DeleteNamedAgentWithHandover":
+        if ((op === "AgentDeleteEstimate" || op === "DeleteNamedAgentWithHandover") && !this.agentDelete) throw new MockGqlError(`Cannot query field "${op === "AgentDeleteEstimate" ? "agentDeleteEstimate" : "deleteNamedAgentWithHandover"}" on type "${op === "AgentDeleteEstimate" ? "Query" : "Mutation"}".`, "GRAPHQL_VALIDATION_FAILED");
+        return await this.namedAgentOp(op, v);
       case "CheckAgentExecutable":
         return await this.namedAgentOp(op, v);
       case "SubmitAgentCredential":

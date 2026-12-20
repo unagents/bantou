@@ -1,4 +1,6 @@
 import { mkdir, rename } from "node:fs/promises";
+import { HANDOVER_KEYS, HANDOVER_MOVE_KEYS } from "./handover-fields.js";
+import { collapseSessionRows } from "./agent-delete-handover.js";
 import { claudeTranscriptOutputsAsync, createAttachmentMatcher, findClaudeTranscript, hubIsEmpty, importHistoryIfEmpty, latestClaudeSessionId, readTranscriptTailAsync } from "./conversation/history-import.js";
 import { readSent } from "./conversation/sent-log.js";
 import { AGENT_GONE, type PickResult } from "./named-agents.js";
@@ -41,6 +43,7 @@ import type { RemoteSummary } from "./remotes.js";
 import { STAND_IN_STOP_TIMEOUT_MS } from "./stand-in.js";
 import { agentAvailability, agentOf, conversationFactoryFor, descriptorOf, isClaudeKind, probeAgents, defaultCapabilities } from "./agents/registry.js";
 import type { AgentCapabilities } from "./agents/types.js";
+import { SessionModelError, resolveExplicit, describeStored, launchRefusal } from "./session-model.js";
 import { INPUT_LOCKED_SLEEP_REASON, restartBlockReason } from "./restart-safety.js";
 
 export const SESSION_NAME = /^[A-Za-z0-9_-]+$/;
@@ -49,6 +52,7 @@ export const SESSION_NAME = /^[A-Za-z0-9_-]+$/;
 const agentCaps = (agent: string | undefined): AgentCapabilities | null => agentAvailability(agentOf(agent)).capabilities;
 
 /** center が自前で保存する session（config の projects には書かない）。 */
+export const UNASSIGNED_REASON = "エージェントが割り当てられていない（設定 → エージェントで追加すると割り当て直される）";
 export interface SavedSession {
   name: string;
   /** 会話の表示（stream）で動かす session の印（create で付ける。conversationView の設定が後で替わっても、この session は会話の session のまま）。 */
@@ -77,6 +81,14 @@ export interface SavedSession {
   agentConfig?: Record<string, unknown>;
   /** 会話の id（部品が知らせた物。無ければ「その dir の直近」）。 */
   conversationId?: string;
+  /** 削除の引き継ぎで移した前の会話の id（履歴専用。再開の引数には入れない）。 */
+  previousSessions?: { agentId: string; kind: string; providerSessionId: string; at: string }[];
+  /** 定義の削除で未割当になった印（agentId は残す）。wasSleeping = その前の sleeping。 */
+  unassignedBy?: { agentId: string; at: string; wasSleeping?: boolean };
+  /** モデルの一覧の id（agentConfig.model は実行に渡す値）。 */
+  modelId?: string;
+  /** モデルを session で選んだ（真）。無い = 定義の既定。同じ定義の中では保ち、別の定義へ替えたら外して新しい既定に戻す。前の版は無視する。 */
+  modelOverride?: true;
   /**
    * 引継ぎつきで起こしたが、まだ渡ったと分からない（確認の画面で止まっている等）。渡し終えた・渡せたか分からない・眠りに戻した時に外す。
    * これが残ったまま center が終わった時は、次の center が同じ引継ぎで起こし直す（restore）。
@@ -152,6 +164,11 @@ export interface SessionInfo {
   model: string | null;
   /** 次の起動で実際に使う model（session の model > center 共通の model（claude だけ）> null = 部品の既定。W38）。 */
   effectiveModel?: string | null;
+  /** 使っているモデルの一覧の id・表示名・この版の一覧に在るか（null = 分からない）・上書きか既定か。モデルが決まっていない session は全部 null。 */
+  modelId?: string | null;
+  modelLabel?: string | null;
+  modelListed?: boolean | null;
+  modelSource?: "OVERRIDE" | "DEFAULT" | null;
   /** model 以外の、エージェントごとの設定の今の値（記述表 options に在る鍵で、値の在る物だけ）。 */
   agentOptions?: { key: string; value: string }[];
   /** そのエージェントのできる事。この版の center が使えないエージェントの session は null。 */
@@ -165,6 +182,7 @@ export const sessionCreateSchema = {
   start: z.boolean().optional().describe("false = 作って保存するだけで起動しない。省略時は起動する"),
   agent: z.string().optional().describe("エージェントの種類（claude・codex）。省略時は種類と同じ id の行、無ければ行が 1 件だけの時その行"),
   agentId: z.string().optional().describe("全体設定のエージェントの id。在ればその行"),
+  model: z.string().max(200).optional().describe("モデルの一覧の id（そのエージェントの種類の一覧で照らす。一覧に無い・別の種類の物は断る）。省略時はそのエージェントの定義の既定モデル"),
   agentName: z.string().optional().describe("全体設定のエージェントの名前（統括の道具から）。coordinator = true と使う"),
   coordinator: z.boolean().optional().describe("統括の道具から: 名前が無い時、行が 1 件ならその行・複数は断る（claude の行を黙って選ばない）"),
   settings: projectSettingsPatchSchema.optional().describe("プロジェクトごとの設定（{ instructions?: string, addDirs?: string[], outputStyle?: string, servers?: string[], … }）。instructions は --append-system-prompt、addDirs（参照フォルダ。絶対パス）は --settings の permissions.additionalDirectories で渡し（中の .claude の skill・command・agent も使える）、outputStyle（claude の output style の markdown 本文）は session のフォルダの .claude/output-styles/bantou.md に書いて --settings で選ぶ（再起動・--continue でも付く）。servers（server の名前）はこの session が使う server の範囲（未設定 = 全部、空配列 = 使わない）。mcpServers（追加の MCP の server。Claude Code の mcp.json の mcpServers と同じ形）と memory（外部記憶の MCP の server）は center を起動した所からだけ書ける（他からは error）"),
@@ -209,7 +227,7 @@ export interface SessionManager {
   restore(): Promise<void>;
   /** 今の接続の設定（center 共通 + 各 session の mcpServers から呼ぶたびに作る。割り当ての判定と --mcp-config が使う。書く経路は無い）。 */
   mcpConnections(): { data: ConnectionsData; problems: string[] };
-  create(input: { name: string; path?: string; /** 省略 = claude。center が使えないエージェントは理由つきで断る。 */ agent?: string; /** 統括の道具から: エージェントの名前（全体設定で付けた名前。在る時はこの名前の行、無ければ行が 1 件ならその行・複数は断る）。 */ agentName?: string; coordinator?: boolean; /** 名前つきの agent の id。省く = 種類の既定。在る時は種類をその agent に合わせ、食い違う agent の指定・無い id は断る。 */ agentId?: string; permissionMode?: ProjectConfig["permissionMode"]; settings?: ProjectSettingsPatch; /** false = 作って保存するだけで起動しない。省略 = 起動する。 */ start?: boolean }): Promise<SessionInfo>;
+  create(input: { name: string; path?: string; /** 省略 = claude。center が使えないエージェントは理由つきで断る。 */ agent?: string; /** 統括の道具から: エージェントの名前（全体設定で付けた名前。在る時はこの名前の行、無ければ行が 1 件ならその行・複数は断る）。 */ agentName?: string; coordinator?: boolean; /** 名前つきの agent の id。省く = 種類の既定。在る時は種類をその agent に合わせ、食い違う agent の指定・無い id は断る。 */ agentId?: string; /** モデルの一覧の id。省略 = 定義の既定モデル。 */ model?: string; permissionMode?: ProjectConfig["permissionMode"]; settings?: ProjectSettingsPatch; /** false = 作って保存するだけで起動しない。省略 = 起動する。 */ start?: boolean }): Promise<SessionInfo>;
   /** session の settings を返す（未設定・config 由来の project は `{}`。未定義の name は例外）。 */
   getSettings(name: string): { name: string; settings: ProjectSettings };
   /**
@@ -277,6 +295,22 @@ export interface SessionManager {
   list(): SessionInfo[];
   /** 会話の道を含む起動の入口（rc_start・autostart）。会話の session は会話の supervisor を起こし、状態は SessionInfo で返す。 */
   start(name: string, o?: { resume?: boolean }): Promise<SessionInfo>;
+  /** journal が file を書き換えた後の、in-memory の読み直し。 */
+  reloadFromDisk(): Promise<void>;
+  /** journal が file を書き換える操作（削除・再割り当て）を、ほかの保存と同じ直列の中で行い、移した件数が 1 以上なら続けて読み直す。呼ぶ側は読み直さない。 */
+  runHandover<T>(fn: () => Promise<T>, moved: (r: T) => boolean): Promise<T>;
+  /** 起動の入口。その session が止まった削除の journal に関わる時、続きを終えてから進む（失敗したら理由つきで断る）。 */
+  settleFor(name: string): Promise<void>;
+  /** 未割当なら断る理由（無ければ null）。 */
+  unassignedReason(name: string): string | null;
+  /** 実行中だった session の保留の切り替えを、送信の前に行う（移ったら applied。新しい会話から送る）。 */
+  applyDeferred(name: string): Promise<{ applied: boolean; reason?: string }>;
+  /**
+   * 送信の入口の共通の前処理（GraphQL sendMessage・messenger の知らせ・身代わりの受け口が通る）。
+   * 未割当 → 断る。保留（旧 turn が終わった）→ 新しい定義へ移し、新しい会話を始めてから ok を返す（発言はその後に 1 回だけ渡す）。
+   * 移せない・起こし直せない時は ok:false（発言は渡っていない）。
+   */
+  beforeSend(name: string): Promise<{ ok: true; switched: boolean } | { ok: false; reason: string }>;
   /** この名前つきの agent を使う session の名前（sessions.json・agent-sessions.json の両方の記録から）。 */
   sessionsUsingAgent(agentId: string): string[];
   /** この行を使う session の作業 dir と参照の dir（起動の関門が問う dir）。 */
@@ -303,10 +337,19 @@ export type SessionModelResult = SessionInfo & { modelRestarted: boolean | null;
  */
 export function createSessionManager(opts: {
   config: Config;
+  /** test 用の差し替え: 保存の列（persist）を受け取る（直列の外からの保存を起こす test の為。本番は渡さない）。 */
+  testPersistProbe?: (persist: () => Promise<void>) => void;
   /** 名前つきの agent の起動の差分（agentId から）。無い・既定の agent は undefined = 今と同じ起動。 */
   namedLaunch?: (agentId: string) => NamedLaunch | { error: string } | undefined;
+  /** 削除の引き継ぎ（agent-delete-handover）。restore / persist で 2 つの file の重なりを畳み、送信の前に保留の切り替えを行う。 */
+  handover?: {
+    readJournal(): import("./agent-delete-handover.js").Journal;
+    applyDeferred(name: string): Promise<{ applied: boolean; reason?: string }>;
+    /** 止まっている journal の続きを終える（失敗したら投げる）。 */
+    settle?(): Promise<void>;
+  };
   /** 名前つきの agent を引く（無い id は null）。createSession の agentId の検査と、Session の agentName に使う。 */
-  namedAgentInfo?: (agentId: string) => { kind: string; name: string } | null;
+  namedAgentInfo?: (agentId: string) => { kind: string; name: string; defaultModelId?: string } | null;
   /** session の記録（agentId・agent）→ 使う行（named-agents.ts の pickAgentRow。唯一の引き方）。無い時は旧来（agentId の無い記録は暗黙の既定）。 */
   pickAgent?: (rec: { agentId?: string | undefined; agent?: string | undefined; anyIfSingle?: boolean; coordinator?: { agentName?: string | undefined } }) => PickResult;
   supervisor: RemoteControlSupervisor;
@@ -502,6 +545,9 @@ export function createSessionManager(opts: {
       return undefined;
     },
     mainSend: async (name, text, from) => {
+      // 削除の引き継ぎ: 通常の送信と同じ入口を通す（保留の適用・新しい会話・断り）
+      const pre = await manager.beforeSend(name);
+      if (!pre.ok) return { ok: false, reason: pre.reason };
       const s = conv.sessions.get(name);
       if (!s || s.state === "stopped" || s.state === "failed" || s.state === "starting") return { ok: false, reason: "main が動いていない（眠り・停止・起動中）" };
       const queued = s.state === "busy";
@@ -611,13 +657,25 @@ export function createSessionManager(opts: {
       conv.startedAt.set(rec.name, new Date().toISOString());
       bridge.onRestart(info);
     };
-    const onSessionId = (id: string, prev: string | null): void => {
-      bridge.onSessionId(id, prev);
+    // この起動が使った定義（会話の id は、この定義・この起動の物だけを再開用に書く）
+    const launchAgentId = agentIdent(rec).agentId;
+    const applyConvId = (id: string): void => {
+      // 引き継ぎの間は、読み直しの後の行に当てる（今当てても読み直しで消える）
+      if (persistHolds > 0) { afterHold.push(() => applyConvId(id)); return; }
+      // 読み直しに失敗している間は、手元の行が旧い定義のまま。読み直しが通ってから当てる
+      if (reloadFailure) { afterReload.push(() => applyConvId(id)); return; }
       const r = saved.get(rec.name);
-      if (r && r.conversationId !== id) {
+      const cur = conv.sessions.get(rec.name);
+      // 旧い定義・旧い起動の会話の id は、新しいエージェントの再開用に書かない（履歴だけ）
+      if (!r || (cur && cur !== s) || agentIdent(r).agentId !== launchAgentId) return;
+      if (r.conversationId !== id) {
         r.conversationId = id;
         trackPersist(persist().catch((e) => log(`会話の id を保存できない: ${rec.name} ${(e as Error).message}`)));
       }
+    };
+    const onSessionId = (id: string, prev: string | null): void => {
+      bridge.onSessionId(id, prev);
+      applyConvId(id);
     };
     const s: ConversationSupervisor = conversationFactoryFor(agentOf(rec.agent))({
       session: rec.name,
@@ -989,30 +1047,95 @@ export function createSessionManager(opts: {
 
   /** restore の途中で、まだ起こしていない sessions.json の記録。途中の保存（会話の印など）が、後ろの session の記録（settings の mcpServers・memory）を落とさないよう、一緒に書く。 */
   const restorePending = new Set<SavedSession>();
+  /** 起動の入口の検査（一覧に無いモデルを断る）。restore も同じ物を通す（後ろの guardModel で入る）。 */
+  const guardModelRef: { fn: (name: string) => void } = { fn: () => {} };
   /** agent-sessions.json に使える agent の記録を書いた事があるか（全部消えた時も書き直す）。 */
   let agentDirty = false;
   /** 待たずに投げた保存（会話の id）。center の終わりで flushPersists が待つ。 */
   const pendingPersists = new Set<Promise<void>>();
+  let persistChain: Promise<unknown> = Promise.resolve();
+  let persistQueued = 0;
+  let persistHolds = 0;
+  const persistWaiters: Array<() => void> = [];
+  const afterHold: Array<() => void> = [];
+  /** 引き継ぎの後の読み直しに失敗した理由（成功すると null）。ある間は保存の列を進めない。 */
+  let reloadFailure: string | null = null;
+  /** reloadFailure を log に出した理由（同じ理由を続けて出さない）。 */
+  let reloadFailureLogged: string | null = null;
+  /** 読み直しに失敗している間に届いた会話の id（読み直しが通った後、新しい行の定義・起動と照らして当てる）。 */
+  const afterReload: Array<() => void> = [];
+  const reloadOk = (): void => {
+    reloadFailure = null;
+    reloadFailureLogged = null;
+    for (const a of afterReload.splice(0)) a();
+  };
   const trackPersist = (p: Promise<void>): void => {
     pendingPersists.add(p);
     void p.finally(() => pendingPersists.delete(p));
   };
   /** 記録を保存する。adopt = 先に設定 file の mcpServers / memory を写す（更新の保存では、更新の前に写してから false で呼ぶ）。 */
   const persist = (adopt = true): Promise<void> => {
+    // 保存はすべて 1 本の列で行う（待たずに投げる物も同じ。書く時に手元の最新を読む）。serial とは別の列で、serial の中から待っても入れ子で固まらない
+    persistQueued++;
+    const run = persistChain.then(async () => {
+      while (persistHolds > 0) await new Promise<void>((r) => persistWaiters.push(r));
+      // 引き継ぎの後の読み直しに失敗している間は、旧い行で書かない（消えた定義を指す行を戻さない）
+      if (reloadFailure) {
+        // 保存の入口で読み直しを 1 回試す。通れば解いて保存する。駄目なら断り、log は同じ理由で 1 回だけ（続けて出さない）
+        try { await reloadFromDisk(true); reloadOk(); } catch (e) {
+          reloadFailure = e instanceof Error ? e.message : String(e);
+        }
+        if (reloadFailure) {
+          if (reloadFailureLogged !== reloadFailure) { reloadFailureLogged = reloadFailure; log(`引き継ぎの後に記録を読み直せていないので保存しない: ${reloadFailure}`); }
+          throw new Error(`引き継ぎの後に記録を読み直せていないので保存しない: ${reloadFailure}`);
+        }
+      }
+      return persistNow(adopt);
+    });
+    persistChain = run.catch(() => undefined);
+    void persistChain.then(() => void persistQueued--);
+    return run;
+  };
+  /** 保存の列を止めて fn を行う（引き継ぎ）。始める前に、投げ済みの保存が済むのを待つ。止めている間に届いた会話の id は、終わりの後（読み直しの後）に当てる。fn は保存を呼ばない事。 */
+  const holdPersists = async <T,>(fn: () => Promise<T>): Promise<T> => {
+    while (persistQueued > 0) await persistChain;
+    persistHolds++;
+    try {
+      return await fn();
+    } finally {
+      persistHolds--;
+      if (persistHolds === 0) {
+        for (const w of persistWaiters.splice(0)) w();
+        for (const a of afterHold.splice(0)) a();
+      }
+    }
+  };
+  opts.testPersistProbe?.(() => persist());
+  const persistNow = (adopt: boolean): Promise<void> => {
     if (adopt) adoptMcpFromDisk();
     // claude の記録は sessions.json、それ以外（使える物）は agent-sessions.json（前の版の center が claude として起こさない為）
     const isClaude = (r: SavedSession): boolean => isClaudeKind(r.agent);
     const mainItems = (): SavedSession[] => {
+      return collapsedPair().main;
+    };
+    const rawMain = (): SavedSession[] => {
       const savedNow = new Set(saved.values());
       const pending = [...restorePending].filter((r) => !savedNow.has(r) && isClaude(r) && !(typeof r.name === "string" && foreign.has(r.name)));
       return [...[...saved.values()].filter(isClaude), ...pending, ...[...foreign.values()].filter((r) => foreignInMain.has(r.name))];
     };
-    const othersItems = (): SavedSession[] => {
+    const rawOthers = (): SavedSession[] => {
       const savedNow = new Set(saved.values());
-      // E1i M1: restore の途中の保存で、まだ起こしていない agent-sessions.json の記録（codex 等）を落とさない（mainItems と同じ形）
       const pending = [...restorePending].filter((r) => !savedNow.has(r) && !isClaude(r) && !(typeof r.name === "string" && foreign.has(r.name)));
       return [...[...saved.values()].filter((r) => !isClaude(r)), ...pending, ...[...foreign.values()].filter((r) => !foreignInMain.has(r.name))];
     };
+    /** 移しの途中の名前が 2 つの file に重なる時は、journal の移し先の行だけを書く（collapseSessionRows。読む側と同じ）。 */
+    const collapsedPair = (): { main: SavedSession[]; others: SavedSession[] } => {
+      const m = rawMain();
+      const o = rawOthers();
+      if (!opts.handover) return { main: m, others: o };
+      try { const c = collapseSessionRows(m as never, o as never, opts.handover.readJournal()); return { main: c.main as never, others: c.others as never }; } catch { return { main: m, others: o }; }
+    };
+    const othersItems = (): SavedSession[] => collapsedPair().others;
     // E2-3g3: 書く直前にもう一度、設定 file の外からの変更を取り込む（取り込みと書き込みの間の窓を狭める）。書く側が関数を受ける store だけ
     const lazy = <T,>(st: { lazy?: boolean } | undefined, build: () => T[]): T[] | (() => T[]) =>
       st?.lazy === true && adopt
@@ -1097,6 +1220,7 @@ export function createSessionManager(opts: {
     ...agentIdent(saved.get(s.project)),
     model: modelOf(saved.get(s.project)),
     effectiveModel: supervisor.effectiveModel?.(s.project) ?? modelOf(saved.get(s.project)),
+    ...modelView(saved.get(s.project)),
     agentOptions: optionValuesOf(saved.get(s.project)),
     capabilities: agentAvailability(agentOf(saved.get(s.project)?.agent)).capabilities ?? defaultCapabilities(),
   });
@@ -1127,10 +1251,60 @@ export function createSessionManager(opts: {
     ...agentIdent(r),
     model: modelOf(r),
     effectiveModel: modelOf(r),
+    ...modelView(r),
     agentOptions: optionValuesOf(r),
     capabilities: null,
   });
 
+  /** 定義の既定モデルの id（無い = 旧い定義。今までどおり CLI の既定）。 */
+  const defaultModelOf = (agentId: string | undefined): string | undefined => (agentId ? opts.namedAgentInfo?.(agentId)?.defaultModelId || undefined : undefined);
+  /** 記録に、使うモデルを書く（上書きの無い所は定義の既定。同じ記録に既に在れば触らない）。変えたら true。 */
+  const applyModelDefault = (r: SavedSession): boolean => {
+    const def = defaultModelOf(agentIdent(r).agentId);
+    if (!def) return false;
+    const d = describeStored(agentOf(r.agent), def, null);
+    if (!d) return false;
+    const cfg = { ...(r.agentConfig ?? {}) };
+    r.modelId = def;
+    delete r.modelOverride;
+    if (d.listed !== false) cfg.model = d.value;
+    else delete cfg.model;
+    r.agentConfig = cfg;
+    return true;
+  };
+  /** 起動の時: 旧い記録（モデルの記録なし）に解決した値を書いて固定する。前の版が agentConfig.model を替えて食い違えば agentConfig.model を正とする。変えたら true。 */
+  const pinModel = (r: SavedSession): boolean => {
+    const kind = agentOf(r.agent);
+    const val = typeof r.agentConfig?.model === "string" && r.agentConfig.model !== "" ? r.agentConfig.model : undefined;
+    if (r.modelId) {
+      // 値が無い（前の版が値だけ消した）: 値を正とするので、上書きは無かった物と見て、定義の既定へ解決し直す（id も直す）
+      if (val === undefined) return applyModelDefault(r);
+      const d = describeStored(kind, r.modelId, null);
+      if (d && d.value === val) return false;
+      // 食い違い（前の版が替えた）: agentConfig.model を正として、id を引き直す。一覧に無ければ id を外す（値は残す）
+      const f = describeStored(kind, null, val);
+      if (f && f.listed) r.modelId = f.id;
+      else delete r.modelId;
+      r.modelOverride = true;
+      return true;
+    }
+    if (val !== undefined) {
+      const f = describeStored(kind, null, val);
+      if (f?.listed) { r.modelId = f.id; r.modelOverride = true; return true; }
+      return false;
+    }
+    return applyModelDefault(r);
+  };
+  const modelView = (r: SavedSession | undefined): Pick<SessionInfo, "modelId" | "modelLabel" | "modelListed" | "modelSource"> => {
+    const none = { modelId: null, modelLabel: null, modelListed: null, modelSource: null };
+    if (!r) return none;
+    const val = typeof r.agentConfig?.model === "string" && r.agentConfig.model !== "" ? r.agentConfig.model : null;
+    // 値が無い時は id が残っていても値を正とする（起動の引数に載らない id を画面に出さない）。pinModel と同じく既定へ解決する
+    const id = (val ? r.modelId : defaultModelOf(agentIdent(r).agentId)) ?? null;
+    const d = describeStored(agentOf(r.agent), id, val);
+    if (!d) return none;
+    return { modelId: r.modelId || (id ?? (d.listed ? d.id : null)), modelLabel: d.label, modelListed: d.listed, modelSource: r.modelOverride === true || (!r.modelId && val) ? "OVERRIDE" as const : "DEFAULT" as const };
+  };
   const modelOf = (r: SavedSession | undefined): string | null => (typeof r?.agentConfig?.model === "string" && r.agentConfig.model !== "" ? r.agentConfig.model : null);
 
   /** model 以外の、エージェントごとの設定の値（その部品の記述表 options に在る鍵で、値の在る物だけ）。 */
@@ -1172,7 +1346,7 @@ export function createSessionManager(opts: {
       },
     };
   };
-  const addOpts = (s: SavedSession) => ({ wrapper: true as const, agent: agentOf(s.agent), ...(s.agentConfig ? { agentConfig: s.agentConfig } : {}), ...instrOpt(s.settings, agentIdent(s).agentId), ...namedOpt(s) });
+  const addOpts = (s: SavedSession) => (pinModel(s), { wrapper: true as const, agent: agentOf(s.agent), ...(s.agentConfig ? { agentConfig: s.agentConfig } : {}), ...instrOpt(s.settings, agentIdent(s).agentId), ...namedOpt(s) });
   /** 元の会話で起こす start の引数（claude は --continue、codex は会話の id を渡す）。 */
   const resumeOpts = (s: Pick<SavedSession, "conversationId">, conversationId: string | undefined = s.conversationId): { resume: true; conversationId?: string } => ({ resume: true, ...(conversationId ? { conversationId } : {}) });
 
@@ -1515,7 +1689,73 @@ export function createSessionManager(opts: {
    * 起動の指示（run）があれば、入力を止めて prompt つきで start する。start が投げた・起動しなかった時は解く（指示は渡らなかった扱い）。
    * run が無ければ今までの start（指示も入力の停止も無い）。
    */
+  /** 移した session の会話 log に divider{migrated} を 1 回だけ入れる（dividerFor の一覧。log に同じ印が在れば入れない = 再起動で 2 重にならない）。 */
+  const pushMigratedDivider = (name: string, applied = false): void => {
+    try {
+      const j = opts.handover?.readJournal();
+      if (!j) return;
+      // applied: 保留を今適用した（journal の項目は適用で消えているので、一覧を引かない）
+      const listed = applied || Object.values(j.entries).some((e) => e.plan.dividerFor.includes(name) || e.plan.deferred.includes(name) || name in e.plan.deferredMoves);
+      if (!listed) return;
+      const marker = `handover:${saved.get(name)?.agentId ?? ""}`;
+      const page = conv.hub.page(name, { latest: true }, 200).events as Array<{ event?: { kind?: string; reason?: string; sessionId?: string } }>;
+      if (page.some((x) => x.event?.kind === "divider" && x.event.reason === "migrated" && x.event.sessionId === marker)) return;
+      conv.hub.push(name, { type: "event", event: { kind: "divider", reason: "migrated", at: Date.now(), sessionId: marker } } as NormalizedOutput);
+    } catch (e) { log(`区切りを入れられない: ${name} ${e instanceof Error ? e.message : String(e)}`); }
+  };
+  /** journal が file を書き換えた後、in-memory の記録を読み直す（同じ object を直す。起動中の session の参照を保つ）。 */
+  const reloadFromDisk = async (narrow = false): Promise<void> => {
+    let list = await store.load();
+    let agentList = opts.agentStore ? await opts.agentStore.load() : [];
+    if (opts.handover) {
+      try { const c = collapseSessionRows(list as never, agentList as never, opts.handover.readJournal()); list = c.main as never; agentList = c.others as never; } catch { /* 畳まない */ }
+    }
+    const byName = new Map<string, SavedSession>();
+    for (const r of [...list, ...agentList]) if (typeof r.name === "string") byName.set(r.name, r);
+    const movedNames: string[] = [];
+    for (const [name, cur] of saved) {
+      const fresh = byName.get(name);
+      if (!fresh) continue;
+      if (cur.agentId !== fresh.agentId || cur.agent !== fresh.agent) movedNames.push(name);
+      if (narrow) {
+        // 戻る時の読み直し: 引き継ぎが変える項目だけ file から取り込み、それ以外は手元の値を正とする。動かしていない行は手元のまま
+        const j = (v: unknown): string => JSON.stringify(v ?? null);
+        const c = cur as unknown as Record<string, unknown>;
+        const f = fresh as unknown as Record<string, unknown>;
+        if (!HANDOVER_MOVE_KEYS.some((k) => j(c[k]) !== j(f[k]))) continue;
+        // sleeping / turnCut は未割当・再割当で引き継ぎが決める
+        // sleeping は未割当の印を付けた・外した時だけ、turnCut は引き継ぎが外した時だけ file から取る（それ以外は手元が正）
+        const unassignedChanged = j(c.unassignedBy) !== j(f.unassignedBy);
+        const turnCutRemoved = "turnCut" in c && !("turnCut" in f);
+        for (const k of HANDOVER_KEYS) {
+          if (k === "sleeping" && !unassignedChanged) continue;
+          if (k === "turnCut" && !turnCutRemoved) continue;
+          if (k in f) c[k] = f[k];
+          else delete c[k];
+        }
+        const cfg = { ...((cur.agentConfig as Record<string, unknown> | undefined) ?? {}) };
+        const fm = (fresh.agentConfig as Record<string, unknown> | undefined)?.model;
+        if (fm !== undefined) cfg.model = fm;
+        else delete cfg.model;
+        if (Object.keys(cfg).length) cur.agentConfig = cfg;
+        else delete cur.agentConfig;
+        continue;
+      }
+      for (const k of Object.keys(cur)) if (!(k in fresh)) delete (cur as unknown as Record<string, unknown>)[k];
+      Object.assign(cur, fresh);
+    }
+    // 移った session ごとに、今ある session の変更の知らせを 1 回出す（journal の続きで起動時に移った物も）
+    for (const name of movedNames) opts.events?.publish({ reason: "updated", name, cause: "agent-deleted" });
+  };
+  /** 未割当（削除で定義が無くなった）session は Claude として起動せず断る。 */
+  const unassignedReason = (name: string): string | null => {
+    const r = saved.get(name) ?? foreign.get(name);
+    return r?.unassignedBy ? UNASSIGNED_REASON : null;
+  };
   const startWith = async (name: string, startOpts: { resume?: boolean; conversationId?: string }, run?: StartupRun): Promise<RcStatus> => {
+    await manager.settleFor(name);
+    const unassigned = unassignedReason(name);
+    if (unassigned) throw new Error(unassigned);
     // 新しい会話の起動では、前の会話の id を記録から捨てる（center が再起動しても前の会話を指さない）
     const old = saved.get(name);
     if (startOpts.resume !== true && old?.conversationId !== undefined) {
@@ -1619,8 +1859,15 @@ export function createSessionManager(opts: {
     },
     async restore() {
       let rawCommon: unknown = opts.centerStore ? await opts.centerStore.load() : undefined;
-      const list = await store.load();
-      const agentList = opts.agentStore ? await opts.agentStore.load() : [];
+      let list = await store.load();
+      let agentList = opts.agentStore ? await opts.agentStore.load() : [];
+      if (opts.handover) {
+        try {
+          const c = collapseSessionRows(list as never, agentList as never, opts.handover.readJournal());
+          list = c.main as never;
+          agentList = c.others as never;
+        } catch (e) { log(`journal を読めないので記録の重なりを畳まない: ${e instanceof Error ? e.message : String(e)}`); }
+      }
       // codex の記録は agent-sessions.json に在る。どちらかに claude 以外の記録が在る時だけ、実行 file を確かめる（claude だけの host は待たない）
       if ([...list, ...agentList].some((r) => r.agent !== undefined && !isClaudeKind(r.agent))) await probeAgents();
       rawCommon = await migrateLegacyMcp(rawCommon, list);
@@ -1683,6 +1930,7 @@ export function createSessionManager(opts: {
           } catch (e) {
             log(`app 再起動の起動の指示を作れない（指示なしで起こす）: ${s.name} ${e instanceof Error ? e.message : String(e)}`);
           }
+          guardModelRef.fn(s.name);
           await startWith(s.name, resumeOpts(s), run);
           log(`session 復帰: ${s.name} (${s.path})`);
         } catch (e) {
@@ -1712,7 +1960,7 @@ export function createSessionManager(opts: {
         let kind = input.agent;
         if (input.agentId !== undefined) {
           const na = opts.namedAgentInfo?.(input.agentId) ?? null;
-          if (!na) throw new Error(AGENT_GONE);
+          if (!na) throw new SessionModelError("unknown_agent", AGENT_GONE);
           if (input.agent !== undefined && agentOf(input.agent) !== agentOf(na.kind)) throw new Error(`agent の種類が食い違う: 指定 ${input.agent}、agent「${na.name}」は ${na.kind}`);
           kind = na.kind;
           // 新しく作る session には常に agentId を書く
@@ -1728,6 +1976,8 @@ export function createSessionManager(opts: {
           if (opts.namedAgentInfo(k)) agentId = k;
         }
         const agent = agentOf(kind);
+        // モデル: 明示 → 定義の既定。一覧に無い・別の種類は Center の側で断る（別の物に替えない）
+        const explicitModel = input.model !== undefined && input.model !== "" ? resolveExplicit(agent, input.model) : undefined;
         if (!isClaudeKind(agent)) await probeAgents();
         const av = agentAvailability(agent);
         if (!av.available) throw new Error(`エージェント ${agent} は使えない: ${av.reason ?? "理由不明"}`);
@@ -1766,6 +2016,11 @@ export function createSessionManager(opts: {
           ...(agentCaps(agent)?.conversation === true ? { conversation: true as const } : {}),
           createdAt: new Date().toISOString(),
         };
+        if (explicitModel) {
+          rec.modelId = explicitModel.id;
+          rec.modelOverride = true;
+          rec.agentConfig = { ...(rec.agentConfig ?? {}), model: explicitModel.value };
+        } else applyModelDefault(rec);
         supervisor.add(toProject(rec), addOpts(rec));
         // 設定 file の値を記録へ写してから足す（新しい記録の mcpServers / memory は disk に無いので、写した後に入れる）
         adoptMcpFromDisk();
@@ -2175,21 +2430,46 @@ export function createSessionManager(opts: {
           const known = supervisor.list().some((p) => p.project === name);
           throw new Error(known ? `session_create で作ったものではない（config 由来）: ${name}` : `未定義の session: ${name}`);
         }
-        const next = model === null || model === "" ? undefined : model;
-        if (next !== undefined && !MODEL_PATTERN.test(next)) throw new Error("model は英数字と . _ [ ] - のみ（先頭は - 不可）");
-        if (next !== undefined && next.length > MODEL_MAX_LENGTH) throw new Error(`model の名前が長すぎる（${MODEL_MAX_LENGTH} 文字まで）`);
+        const wanted = model === null || model === "" ? undefined : model;
+        if (wanted !== undefined && !MODEL_PATTERN.test(wanted)) throw new Error("model は英数字と . _ [ ] - のみ（先頭は - 不可）");
+        if (wanted !== undefined && wanted.length > MODEL_MAX_LENGTH) throw new Error(`model の名前が長すぎる（${MODEL_MAX_LENGTH} 文字まで）`);
+        // 一覧の id で選ぶ。一覧に無い・別の種類は断る（保存しない）。一覧の無い種類は値のまま通す（CLI に判定させる）
+        const picked = wanted !== undefined ? resolveExplicit(agentOf(rec.agent), wanted) : undefined;
         const prevConfig = rec.agentConfig;
+        const prevModelId = rec.modelId;
+        const prevOverride = rec.modelOverride;
         const cfg: Record<string, unknown> = { ...(prevConfig ?? {}) };
-        if (next === undefined) delete cfg.model;
-        else cfg.model = next;
-        const agentConfig = Object.keys(cfg).length > 0 ? cfg : undefined;
-        if (agentConfig) rec.agentConfig = agentConfig;
-        else delete rec.agentConfig;
+        const next = picked?.value;
+        if (picked) {
+          cfg.model = picked.value;
+          rec.modelId = picked.id;
+          rec.modelOverride = true;
+          rec.agentConfig = cfg;
+        } else {
+          // 既定へ戻す: 定義の既定モデル（無ければ消して今までどおり）
+          delete cfg.model;
+          delete rec.modelId;
+          delete rec.modelOverride;
+          rec.agentConfig = cfg;
+          applyModelDefault(rec);
+          if (Object.keys(rec.agentConfig ?? {}).length === 0) delete rec.agentConfig;
+          // 起こし直す時は、ほかの起動の入口と同じ検査（定義の既定が一覧に無ければ断る。保存しない）
+          const why = setOpts?.restart === true ? launchRefusal(agentOf(rec.agent), rec.modelId, typeof rec.agentConfig?.model === "string" ? rec.agentConfig.model : null) : null;
+          if (why) {
+            if (prevConfig) rec.agentConfig = prevConfig; else delete rec.agentConfig;
+            if (prevModelId) rec.modelId = prevModelId; else delete rec.modelId;
+            if (prevOverride) rec.modelOverride = prevOverride; else delete rec.modelOverride;
+            throw new Error(why);
+          }
+        }
+        const agentConfig = rec.agentConfig;
         try {
           await persist();
         } catch (e) {
           if (prevConfig) rec.agentConfig = prevConfig;
           else delete rec.agentConfig;
+          if (prevModelId) rec.modelId = prevModelId; else delete rec.modelId;
+          if (prevOverride) rec.modelOverride = prevOverride; else delete rec.modelOverride;
           throw new Error(`状態ファイルに保存できない: ${(e as Error).message}`);
         }
         supervisor.setAgentConfig?.(name, agentConfig);
@@ -2398,6 +2678,8 @@ export function createSessionManager(opts: {
     },
     conversationBlock: (name) => {
       if (!isConversation(name)) return null;
+      const un = unassignedReason(name);
+      if (un) return un;
       const s = conv.sessions.get(name);
       const failed = convFailure(name);
       if (failed !== undefined) return `会話の claude の起動に失敗している（${failed}）`;
@@ -2473,7 +2755,7 @@ export function createSessionManager(opts: {
       serial(async () => {
         const rec = savedOrThrow(name);
         const na = opts.namedAgentInfo?.(agentId) ?? null;
-        if (!na) throw new Error(AGENT_GONE);
+        if (!na) throw new SessionModelError("unknown_agent", AGENT_GONE);
         const curId = rec.agentId ?? agentOf(rec.agent);
         const cur = (): SessionInfo => {
           const st = supervisor.list().find((p) => p.project === name);
@@ -2498,6 +2780,7 @@ export function createSessionManager(opts: {
         const prev: SavedSession = { ...rec };
         const next: SavedSession = { ...rec };
         next.agentId = agentId;
+        if (next.unassignedBy) { if (next.unassignedBy.wasSleeping !== true) delete next.sleeping; delete next.unassignedBy; }
         // 種類を替える止まっている・眠っている session: 会話の文章は渡らないので、引継ぎ（agent が書いた物が在ればそれ、無ければ center の代替）を用意してから替える。
         // 止まっている session は眠りの形にして、次に起こした時に引継ぎが最初の発言で渡る
         if (kindChange && !running && !next.sleepHandoff && opts.fallbackHandoff) {
@@ -2508,16 +2791,35 @@ export function createSessionManager(opts: {
           }
           next.sleeping = true;
         }
-        if (kindChange) {
-          if (isClaudeKind(toKind)) delete next.agent;
-          else next.agent = toKind;
-          delete next.conversationId;
+        // 別の定義へ替えたら（同じ種類でも）モデルの上書きを消し、新しい定義の既定に戻す
+        {
+          delete next.modelId;
+          delete next.modelOverride;
           if (next.agentConfig) {
             const cfg = { ...next.agentConfig };
             delete cfg.model;
             if (Object.keys(cfg).length) next.agentConfig = cfg;
             else delete next.agentConfig;
           }
+          const kindOfNext = toKind;
+          const def = na.defaultModelId || undefined;
+          if (def) {
+            const d = describeStored(agentOf(kindOfNext), def, null);
+            if (d) {
+              next.modelId = def;
+              next.agentConfig = { ...(next.agentConfig ?? {}), ...(d.listed !== false ? { model: d.value } : {}) };
+            }
+          }
+        }
+        // 動いている session は、新しい定義の既定で起こし直す。ほかの起動の入口と同じ検査（一覧に無ければ断る。保存しない）
+        if (running) {
+          const why = launchRefusal(agentOf(toKind), next.modelId, typeof next.agentConfig?.model === "string" ? next.agentConfig.model : null);
+          if (why) throw new Error(why);
+        }
+        if (kindChange) {
+          if (isClaudeKind(toKind)) delete next.agent;
+          else next.agent = toKind;
+          delete next.conversationId;
         }
         // 動いている session は今の会話の id を控えて resume する（会話は続く）
         const liveConversationId = running ? await awaitConversationId(name, rec.agent) : undefined;
@@ -2587,10 +2889,107 @@ export function createSessionManager(opts: {
         return { info: info(await settle(name, st)), restarted: true, changed: true };
       }),
 
+    unassignedReason,
+    reloadFromDisk,
+    runHandover: <T>(fn: () => Promise<T>, moved: (r: T) => boolean): Promise<T> =>
+      serial(() => holdPersists(async () => {
+        // 成功でも失敗でも、file を触った可能性があれば必ず読み直す（途中で落ちた時も旧い行で上書きしない）
+        let r: T | undefined;
+        let failed: unknown;
+        let threw = false;
+        try { r = await fn(); } catch (e) { threw = true; failed = e; }
+        void moved;
+        try { await reloadFromDisk(); reloadOk(); } catch (e) {
+          reloadFailure = e instanceof Error ? e.message : String(e);
+          if (!threw) throw new Error(`引き継ぎは済んだが記録を読み直せない: ${reloadFailure}`);
+        }
+        if (threw) throw failed;
+        return r as T;
+      })),
+    /** その session が止まった journal に関わる時、続きを終えてから進む。続きが失敗したら理由を投げる。 */
+    settleFor: async (name: string): Promise<void> => {
+      const h = opts.handover;
+      if (!h?.settle) return;
+      let involved = false;
+      try { involved = Object.values(h.readJournal().entries).some((e) => e.plan.moves.some((m) => m.name === name) || e.plan.deferred.includes(name) || e.plan.dividerFor.includes(name)); } catch { return; }
+      if (!involved) return;
+      await holdPersists(async () => {
+        let err: unknown; let threw = false;
+        try { await h.settle!(); } catch (e) { threw = true; err = e; }
+        try { await reloadFromDisk(); reloadOk(); } catch (e) { reloadFailure = e instanceof Error ? e.message : String(e); }
+        if (threw) throw new Error(`この session は、止まっている削除の続きを終えるまで起動しない: ${err instanceof Error ? err.message : String(err)}`);
+      });
+    },
+    async beforeSend(name) {
+      const un = unassignedReason(name);
+      if (un) return { ok: false, reason: un };
+      if (!opts.handover) return { ok: true, switched: false };
+      let r: { applied: boolean; reason?: string };
+      try {
+        r = await manager.applyDeferred(name);
+      } catch (e) {
+        return { ok: false, reason: `新しい定義へ移せなかった（発言は送っていない）: ${e instanceof Error ? e.message : String(e)}` };
+      }
+      if (!r.applied) return { ok: true, switched: false };
+      if (unassignedReason(name)) return { ok: false, reason: UNASSIGNED_REASON };
+      // 新しい会話を始める（旧い providerSessionId は再開に使わない）。眠っている session は起こさない
+      if (saved.get(name)?.sleeping) return { ok: true, switched: true };
+      try {
+        await manager.restartFresh(name);
+      } catch (e) {
+        return { ok: false, reason: `新しい会話を始められなかった（発言は送っていない）: ${e instanceof Error ? e.message : String(e)}` };
+      }
+      pushMigratedDivider(name, true);
+      return { ok: true, switched: true };
+    },
+    async applyDeferred(name) {
+      if (!opts.handover) return { applied: false };
+      return holdPersists(async () => {
+        const r = await opts.handover!.applyDeferred(name);
+        if (r.applied) await reloadFromDisk();
+        return r;
+      });
+    },
     sessionsUsingAgent: (agentId: string) => [...new Set([...saved.values(), ...foreign.values()].filter((r) => usesAgent(r, agentId)).map((r) => r.name))],
     launchDirsUsingAgent: (agentId: string) => [...new Set([...saved.values(), ...foreign.values()].filter((r) => usesAgent(r, agentId)).flatMap((r) => [resolve(r.path), ...composeAddDirs(common, r.settings)]))],
     start: async (name, o = {}) => info(await supervisor.start(name, o.resume ? { resume: true } : {})),
     list: () => [...supervisor.list().map(info), ...[...foreign.values()].filter((r) => !supervisor.list().some((s) => s.project === r.name)).map(foreignInfo)],
   };
+  // 削除の保留が残っていれば、眠りからの起こし・手での再起動・model 変更の起こし直しの前に適用する（旧い定義で起こさない）
+  if (opts.handover) {
+    const applyFirst = async (name: string): Promise<void> => {
+      try { await manager.applyDeferred(name); } catch (e) { log(`保留の移しに失敗（そのまま続ける）: ${name} ${e instanceof Error ? e.message : String(e)}`); }
+    };
+    const { wake, restartFresh, setModel, start } = manager;
+    // start の入口（rc_start・autostart）: 保留を適用してから起動する。適用できない時は断る（旧い資格情報で新しい turn を走らせない）
+    manager.start = async (name, o) => {
+      let r: { applied: boolean; reason?: string };
+      try { r = await manager.applyDeferred(name); } catch (e) { throw new Error(`削除の保留を適用できないので起動しない: ${e instanceof Error ? e.message : String(e)}`); }
+      if (!r.applied && r.reason && r.reason !== "移しの保留は無い" && r.reason !== "まだ動いている" && r.reason !== "session が無い") throw new Error(`削除の保留を適用できないので起動しない: ${r.reason}`);
+      return start(name, o);
+    };
+    manager.wake = async (name) => { await applyFirst(name); return wake(name); };
+    manager.restartFresh = async (name, startup) => { await applyFirst(name); return restartFresh(name, startup); };
+    manager.setModel = async (name, model, o) => { if (o?.restart) await applyFirst(name); return setModel(name, model, o); };
+  }
+  // 起動の入口（start・wake・restartFresh・モデル変更の起こし直し）: 旧い記録にモデルを書いて固定し、一覧に無いと分かった物は理由つきで断る（一覧を取れない・旧い記録専用の値は断らない）
+  {
+    const guardModel = (name: string): void => {
+      const rec = saved.get(name);
+      if (!rec) return;
+      if (pinModel(rec)) {
+        supervisor.setAgentConfig?.(name, rec.agentConfig);
+        void persist().catch((e) => log(`モデルの固定を保存できない: ${name} ${(e as Error).message}`));
+      }
+      const why = launchRefusal(agentOf(rec.agent), rec.modelId, typeof rec.agentConfig?.model === "string" ? rec.agentConfig.model : null);
+      if (why) throw new Error(why);
+    };
+    guardModelRef.fn = guardModel;
+    const { wake, restartFresh, start, setModel } = manager;
+    manager.start = async (name, o) => { guardModel(name); return start(name, o); };
+    manager.wake = async (name) => { guardModel(name); return wake(name); };
+    manager.restartFresh = async (name, startup) => { guardModel(name); return restartFresh(name, startup); };
+    manager.setModel = async (name, model, o) => { const r = await setModel(name, model, o); return r; };
+  }
   return manager;
 }

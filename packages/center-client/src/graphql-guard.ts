@@ -35,6 +35,7 @@ export const WEB_ALLOWED_MUTATIONS: readonly string[] = [
   "updateNamedAgent",
   "setDefaultAgent",
   "deleteNamedAgent",
+  "deleteNamedAgentWithHandover",
   "checkAgentExecutable",
   // a named agent's login (the same as the desktop); the center refuses a default agent and checks the code itself
   "startAgentLogin",
