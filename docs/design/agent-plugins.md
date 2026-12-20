@@ -169,11 +169,22 @@ RunErrorCode = auth_missing | permission_denied | unsupported_platform | executa
 - 最初の発言の `send` 自体が返事を返さない時は、`firstStartedCapMs` の上限で「渡せなかった」と同じ結末になる（契約では plugin の責任。保険）。
 - 対話の起こし直しで子の pid が変わると、包みは `onExit`（前の子）→ `onSpawn`（新しい子）の順で届け、Center は新しい pid で guard に attach し直す（孤児の掃除・二重起動の判定が依る）。
 
+## JAI の plugin の決まり（Issue #7）
+
+- 起動の失敗の code は文から決めない。実行子が原因（`src/plugins/jai/start-failure.ts` の `JaiStartCause`）を決めて親へ渡し、親が契約の code と、設定の値・path を写さない決まった文にする。probe の code も、SDK を探した結果の種類（`JaiUnavailable.code`）から決める。
+- 認証: 環境変数の鍵の組か、個人の認証の保存場所の組が要る。Studio の project の構成だけでは使えない（SDK は project の鍵で話す時も個人の認証を要る）。環境変数の鍵の組が在る時は、保存済みの project を補わない。
+- 追加の指示は SDK の `instructions` で渡す（system prompt の後ろに付き、サブエージェントにも届く）。
+- run の途中の発言は、道具の区切りで今の run に合流する（`steer: true`、`queued: true`。発言 2 つに `turn_end` は 1 回）。区切りが来ないまま run が終われば、続けて次の run になる。`started` は発言の id で照らし、合流した時か、その run が始まった時に決着する。
+- 実行子が落ちた時: 話した会話は続きから 1 回だけ起こし直す。1 回も run の始まっていない会話は記録が無いので、新しい会話で起こし直す（`provider_session` で id の替わりを知らせる）。
+- 道具の command は SDK が別の process group で起こす。道具が動いている間だけ子孫の pid・group・始まりの時刻を控え（argv・env は読まない）、実行子が落ちた時・signal で終わった時に止める（`descendants.ts`）。
+
 ## JAI のコンテキスト使用量（Issue #23。#7 の実行子と #8 の supervisor が守る事）
 
 型の正本は `./plugins/jai-usage`（`src/plugins/jai/context-usage.ts`）。center は type だけを import する（写しを書かない）。JAI の使用量は会話の stream・履歴・保存に流さない（使用量の経路 = `AgentEvent` の usage だけ）。
 
 - 実行子（#7）: session ごとに `createJaiUsageProbe` を 1 つ作り、run の終わりに `onRunEnd(runId, query, { model, startedAtMs })` を 1 回だけ呼ぶ（待たない・投げない）。`model` と `startedAtMs` は必須。`startedAtMs` はその run を始めた時の `now()`（同じ process の時計）。不正なら部品が「測れない」にする。
 - 渡す `model` の意味: その run を始めた時に、その session に設定されていたモデルの値。既定のままなら `null`。実行子が解決した実モデル名ではない（center の session の設定と比べる為）。
+- 出口: 実行子は検証済みの知らせ（`JaiUsageReport`）を会話の event と別の行で親へ渡す。plugin の対話は `providerOptions.jai.onUsage`、#8 までの Center の対話の道は `ConversationCreateInput.onJaiUsage` で受け、どちらも `bridge.jaiUsage(report)` へ渡す。取得は実行子の 1 か所だけ。
+- `runAgeMs` は、知らせを作る時の経過（取得を待った分を含む）。run の情報が不正な時の「測れない」には、その欄を載せない。
 - 再開・停止では `advance()` を呼ぶ。モデルが前の run と違えば `onRunEnd` が自分で世代を進める。
 - supervisor（#8）/ Center: モデル変更・起こし直し（起動・再開・リセッション・眠りからの起床）・agent の切り替え（眠っている session の種類替えを含む）で `onUsageEpoch` を呼び、使用量の世代を進める。値（`measured: true`）は `runModel`（string か null）と `runAgeMs`（有限で 0 以上）が揃い、世代が合う時だけ受ける。「測れない」は、旧い run の物と分かれば捨て、情報が欠けていれば前の値を消す。
