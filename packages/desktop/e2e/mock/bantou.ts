@@ -375,6 +375,8 @@ export class MockBantou {
       agentName: (e.agentName as string | undefined) ?? ((e.agent as string | undefined) ?? "claude"),
       // how the screens show the session: always the conversation (E3a-4)
       view: ((e.view as "conversation" | "terminal" | undefined) ?? "conversation"),
+      // AP13-5: the center's model rule (absent = a center before it)
+      ...(e.modelSource !== undefined ? { modelId: e.modelId as string | null, modelLabel: (e.modelLabel as string | null | undefined) ?? null, modelListed: (e.modelListed as boolean | null | undefined) ?? null, modelSource: e.modelSource as Session["modelSource"] } : {}),
     };
   }
 
