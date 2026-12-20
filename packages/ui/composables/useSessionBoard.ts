@@ -99,7 +99,7 @@ export function useSessionBoard(board: Pick<Board, "sessions" | "centerList" | "
   });
   async function tellAgentDeleted(name: string) {
     await refreshSessions();
-    const s = sessions.value.find((x) => x.name === name);
+    const s = centerList.value.sessions.find((x) => x.name === name);
     if (!s) return;
     toast.add({ title: agentDeletedNotice(name, s.agentName ?? agentName(s), s.modelLabel ?? s.modelId ?? null), color: "info" });
   }
