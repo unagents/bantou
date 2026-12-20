@@ -1,4 +1,5 @@
 import { mkdir, rename } from "node:fs/promises";
+import { HANDOVER_KEYS, HANDOVER_MOVE_KEYS } from "./handover-fields.js";
 import { collapseSessionRows } from "./agent-delete-handover.js";
 import { claudeTranscriptOutputsAsync, createAttachmentMatcher, findClaudeTranscript, hubIsEmpty, importHistoryIfEmpty, latestClaudeSessionId, readTranscriptTailAsync } from "./conversation/history-import.js";
 import { readSent } from "./conversation/sent-log.js";
@@ -645,6 +646,8 @@ export function createSessionManager(opts: {
     const applyConvId = (id: string): void => {
       // 引き継ぎの間は、読み直しの後の行に当てる（今当てても読み直しで消える）
       if (persistHolds > 0) { afterHold.push(() => applyConvId(id)); return; }
+      // 読み直しに失敗している間は、手元の行が旧い定義のまま。読み直しが通ってから当てる
+      if (reloadFailure) { afterReload.push(() => applyConvId(id)); return; }
       const r = saved.get(rec.name);
       const cur = conv.sessions.get(rec.name);
       // 旧い定義・旧い起動の会話の id は、新しいエージェントの再開用に書かない（履歴だけ）
@@ -1041,6 +1044,15 @@ export function createSessionManager(opts: {
   const afterHold: Array<() => void> = [];
   /** 引き継ぎの後の読み直しに失敗した理由（成功すると null）。ある間は保存の列を進めない。 */
   let reloadFailure: string | null = null;
+  /** reloadFailure を log に出した理由（同じ理由を続けて出さない）。 */
+  let reloadFailureLogged: string | null = null;
+  /** 読み直しに失敗している間に届いた会話の id（読み直しが通った後、新しい行の定義・起動と照らして当てる）。 */
+  const afterReload: Array<() => void> = [];
+  const reloadOk = (): void => {
+    reloadFailure = null;
+    reloadFailureLogged = null;
+    for (const a of afterReload.splice(0)) a();
+  };
   const trackPersist = (p: Promise<void>): void => {
     pendingPersists.add(p);
     void p.finally(() => pendingPersists.delete(p));
@@ -1052,7 +1064,16 @@ export function createSessionManager(opts: {
     const run = persistChain.then(async () => {
       while (persistHolds > 0) await new Promise<void>((r) => persistWaiters.push(r));
       // 引き継ぎの後の読み直しに失敗している間は、旧い行で書かない（消えた定義を指す行を戻さない）
-      if (reloadFailure) throw new Error(`引き継ぎの後に記録を読み直せていないので保存しない: ${reloadFailure}`);
+      if (reloadFailure) {
+        // 保存の入口で読み直しを 1 回試す。通れば解いて保存する。駄目なら断り、log は同じ理由で 1 回だけ（続けて出さない）
+        try { await reloadFromDisk(true); reloadOk(); } catch (e) {
+          reloadFailure = e instanceof Error ? e.message : String(e);
+        }
+        if (reloadFailure) {
+          if (reloadFailureLogged !== reloadFailure) { reloadFailureLogged = reloadFailure; log(`引き継ぎの後に記録を読み直せていないので保存しない: ${reloadFailure}`); }
+          throw new Error(`引き継ぎの後に記録を読み直せていないので保存しない: ${reloadFailure}`);
+        }
+      }
       return persistNow(adopt);
     });
     persistChain = run.catch(() => undefined);
@@ -1665,7 +1686,7 @@ export function createSessionManager(opts: {
     } catch (e) { log(`区切りを入れられない: ${name} ${e instanceof Error ? e.message : String(e)}`); }
   };
   /** journal が file を書き換えた後、in-memory の記録を読み直す（同じ object を直す。起動中の session の参照を保つ）。 */
-  const reloadFromDisk = async (): Promise<void> => {
+  const reloadFromDisk = async (narrow = false): Promise<void> => {
     let list = await store.load();
     let agentList = opts.agentStore ? await opts.agentStore.load() : [];
     if (opts.handover) {
@@ -1678,6 +1699,25 @@ export function createSessionManager(opts: {
       const fresh = byName.get(name);
       if (!fresh) continue;
       if (cur.agentId !== fresh.agentId || cur.agent !== fresh.agent) movedNames.push(name);
+      if (narrow) {
+        // 戻る時の読み直し: 引き継ぎが変える項目だけ file から取り込み、それ以外は手元の値を正とする。動かしていない行は手元のまま
+        const j = (v: unknown): string => JSON.stringify(v ?? null);
+        const c = cur as unknown as Record<string, unknown>;
+        const f = fresh as unknown as Record<string, unknown>;
+        if (!HANDOVER_MOVE_KEYS.some((k) => j(c[k]) !== j(f[k]))) continue;
+        // sleeping / turnCut は未割当・再割当で引き継ぎが決める
+        for (const k of HANDOVER_KEYS) {
+          if (k in f) c[k] = f[k];
+          else delete c[k];
+        }
+        const cfg = { ...((cur.agentConfig as Record<string, unknown> | undefined) ?? {}) };
+        const fm = (fresh.agentConfig as Record<string, unknown> | undefined)?.model;
+        if (fm !== undefined) cfg.model = fm;
+        else delete cfg.model;
+        if (Object.keys(cfg).length) cur.agentConfig = cfg;
+        else delete cur.agentConfig;
+        continue;
+      }
       for (const k of Object.keys(cur)) if (!(k in fresh)) delete (cur as unknown as Record<string, unknown>)[k];
       Object.assign(cur, fresh);
     }
@@ -2785,7 +2825,7 @@ export function createSessionManager(opts: {
         let threw = false;
         try { r = await fn(); } catch (e) { threw = true; failed = e; }
         void moved;
-        try { await reloadFromDisk(); reloadFailure = null; } catch (e) {
+        try { await reloadFromDisk(); reloadOk(); } catch (e) {
           reloadFailure = e instanceof Error ? e.message : String(e);
           if (!threw) throw new Error(`引き継ぎは済んだが記録を読み直せない: ${reloadFailure}`);
         }
@@ -2802,7 +2842,7 @@ export function createSessionManager(opts: {
       await holdPersists(async () => {
         let err: unknown; let threw = false;
         try { await h.settle!(); } catch (e) { threw = true; err = e; }
-        try { await reloadFromDisk(); reloadFailure = null; } catch (e) { reloadFailure = e instanceof Error ? e.message : String(e); }
+        try { await reloadFromDisk(); reloadOk(); } catch (e) { reloadFailure = e instanceof Error ? e.message : String(e); }
         if (threw) throw new Error(`この session は、止まっている削除の続きを終えるまで起動しない: ${err instanceof Error ? err.message : String(err)}`);
       });
     },
