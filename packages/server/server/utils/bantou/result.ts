@@ -1,5 +1,4 @@
 import type { RunResult } from "@agent-hand/bantou-agent-runtime";
-import type { ClaudeRunResult } from "./claude";
 
 /**
  * worker の最後の返答の形（claude の --json-schema）。全部必須。
@@ -33,16 +32,6 @@ export interface CapReport {
 }
 
 const failed = (content: string): CapReport => ({ status: "failed", content });
-
-/**
- * worker の 1 回の実行の結果から、cap へ返す message を作る。
- * - 最後の result の structured_output と session_id を使う（session-id は message の時だけ付く）。
- * - process が落ちた・最後の出力が無い・structured_output が schema の形でない時は、server が failed を付ける。
- */
-export function interpretResult(r: ClaudeRunResult): CapMessage | CapReport {
-  if (!r.ok) return failed(`worker が最後の出力を返さずに終わった: ${r.detail}`);
-  return interpretStructured(r.structuredOutput, r.sessionId);
-}
 
 /** structured_output（schema の形）から cap へ返す message を作る。claude と plugin の両方が使う。 */
 export function interpretStructured(o: unknown, sessionId: string): CapMessage | CapReport {
