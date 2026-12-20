@@ -9,8 +9,8 @@ export const mutationTypeDefs = /* GraphQL */ `
     setDefaultAgent(agentId: String): [NamedAgent!]!
     """ 外す。既定の agent と、使う session が在る agent は断る（OPERATION_FAILED）。 """
     deleteNamedAgent(id: String!): Boolean!
-    """ 見積りを確かめた上で外す（使う session を既定の agent へ移す）。confirmed: false は deleteNamedAgent と同じく、使う session が在れば断る。 """
-    deleteNamedAgentWithHandover(id: String!, confirmed: Boolean!): AgentDeleteResult!
+    """ 見積りを確かめた上で外す（使う session を既定の agent へ移す）。confirmed: false は deleteNamedAgent と同じく、使う session が在れば断る。expected（確認で見せた見積りの要点）が無い時も、使う session が在れば断る。移行先・モデル・未割当かが違えば実行せず新しい見積りを返す（executed: false）。数だけが違えば実行し、実際の数を返す。 """
+    deleteNamedAgentWithHandover(id: String!, confirmed: Boolean!, expected: AgentDeleteExpectedInput): AgentDeleteResult!
     """ 名前つきの agent の login を始める（docs/design/named-agents.md の credential の取得）。既定の agent・無い agent・10 秒の間隔・同時の上限は OPERATION_FAILED。動いている login が在ればそれを返す。 """
     startAgentLogin(agentId: String!): AgentLoginAttempt!
     """ claude の login に code を入れる。形の違う code・codex・code を受けられない状態は OPERATION_FAILED。 """
