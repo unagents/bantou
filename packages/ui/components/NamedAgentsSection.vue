@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { agentExecutableCheck, agentLoginAttemptGet, agentLoginCheck, namedAgentDelete, namedAgentSetDefault, namedAgentUpdate, agentErrorText, fetchKindModels, type KindModels, type NamedAgent, type NamedAgentKind } from "../api/center";
+import { deleteCanPress, deleteConfirmLines, deleteDifferenceText, type DeletePhase } from "../api/agent-delete-util";
+import { agentExecutableCheck, agentLoginAttemptGet, agentLoginCheck, namedAgentDelete, namedAgentDeleteConfirmed, namedAgentDeleteEstimate, namedAgentSetDefault, namedAgentUpdate, agentErrorText, fetchKindModels, type AgentDeleteEstimate, type KindModels, type NamedAgent, type NamedAgentKind } from "../api/center";
 import { isSchemaRejection } from "../api/session-changes-util";
 import { fetchNoLoginKinds } from "../api/agent-options";
 import { useAgentList } from "../composables/agentList";
@@ -227,14 +228,55 @@ async function setDefault(id: string) {
 // --- remove ---
 const removeTarget = ref<NamedAgent | null>(null);
 const removeError = ref<string | null>(null);
+const removeNote = ref<string | null>(null);
 const removing = ref(false);
+const removePhase = ref<DeletePhase>("loading");
+const removeEstimate = ref<AgentDeleteEstimate | null>(null);
+let removeSeq = 0;
+/** Ask the estimate (a center without it keeps the old removal: refused when a session uses the agent). */
+async function loadEstimate(a: NamedAgent) {
+  const seq = ++removeSeq;
+  removePhase.value = "loading";
+  removeEstimate.value = null;
+  try {
+    const est = await namedAgentDeleteEstimate(a.id);
+    if (seq !== removeSeq) return;
+    removeEstimate.value = est;
+    removePhase.value = est ? "ready" : "legacy";
+  } catch (e) {
+    if (seq !== removeSeq) return;
+    removeError.value = messageOf(e);
+    removePhase.value = "error";
+  }
+}
+function openRemove(a: NamedAgent) {
+  removeError.value = null;
+  removeNote.value = null;
+  removeTarget.value = a;
+  void loadEstimate(a);
+}
+function closeRemove() {
+  removeSeq++;
+  removeTarget.value = null;
+}
 async function remove() {
   const a = removeTarget.value;
-  if (!a) return;
+  if (!a || !deleteCanPress(removePhase.value, removing.value)) return;
   removing.value = true;
   removeError.value = null;
+  removeNote.value = null;
   try {
-    await namedAgentDelete(a.id);
+    if (removePhase.value === "legacy") {
+      await namedAgentDelete(a.id);
+    } else {
+      const r = await namedAgentDeleteConfirmed(a.id);
+      if (!r.removed || r.differences.length) {
+        removeEstimate.value = r.estimate;
+        removeNote.value = deleteDifferenceText(r.differences);
+        return;
+      }
+    }
+    removeSeq++;
     removeTarget.value = null;
     await load(true);
   } catch (e) {
@@ -243,6 +285,13 @@ async function remove() {
     removing.value = false;
   }
 }
+const removeNames = {
+  agentName: (id: string) => rows.value.find((r) => r.id === id)?.name ?? id,
+  modelLabel: (agentId: string, modelId: string) => {
+    const k = rows.value.find((r) => r.id === agentId)?.kind;
+    return (k ? kindModelOf(k)?.models.find((m) => m.id === modelId)?.label : null) ?? modelId;
+  },
+};
 
 const modelLabel = (a: NamedAgent) => kindModelOf(a.kind)?.models.find((m) => m.id === a.defaultModelId)?.label ?? a.defaultModelId;
 const menuOf = (a: NamedAgent) => [
@@ -257,10 +306,7 @@ const menuOf = (a: NamedAgent) => [
     label: "外す",
     icon: "i-lucide-trash-2",
     color: "error" as const,
-    onSelect: () => {
-      removeError.value = null;
-      removeTarget.value = a;
-    },
+    onSelect: () => openRemove(a),
   },
 ];
 </script>
@@ -422,10 +468,16 @@ const menuOf = (a: NamedAgent) => [
 
     <div v-if="removeTarget" class="border-cork-border flex flex-col gap-2 rounded border p-2" data-testid="named-agent-remove-confirm">
       <p class="text-sm">「{{ removeTarget.name }}」を外しますか</p>
+      <p v-if="removePhase === 'loading'" class="text-cork-muted text-xs" data-testid="named-agent-remove-loading">見積りを取っています…</p>
+      <template v-else-if="removePhase === 'ready' && removeEstimate">
+        <p v-for="(l, i) in deleteConfirmLines(removeEstimate, removeNames)" :key="i" class="text-xs whitespace-pre-wrap" :class="removeEstimate.willBeUnassigned && i === deleteConfirmLines(removeEstimate, removeNames).length - 1 ? 'text-cork-warning-text' : ''" data-testid="named-agent-remove-line">{{ l }}</p>
+      </template>
+      <p v-if="removeNote" class="text-cork-warning-text text-xs whitespace-pre-wrap" data-testid="named-agent-remove-note">{{ removeNote }}</p>
       <p v-if="removeError" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="named-agent-remove-error">{{ removeError }}</p>
       <div class="flex justify-end gap-2">
-        <UButton size="sm" variant="ghost" color="neutral" label="やめる" @click="removeTarget = null" />
-        <UButton size="sm" color="error" label="外す" :loading="removing" data-testid="named-agent-remove-ok" @click="remove" />
+        <UButton v-if="removePhase === 'error'" size="sm" variant="soft" color="neutral" label="見積りを取り直す" data-testid="named-agent-remove-retry" @click="openRemove(removeTarget)" />
+        <UButton size="sm" variant="ghost" color="neutral" label="やめる" data-testid="named-agent-remove-cancel" @click="closeRemove" />
+        <UButton size="sm" color="error" label="外す" :loading="removing" :disabled="!deleteCanPress(removePhase, removing)" data-testid="named-agent-remove-ok" @click="remove" />
       </div>
     </div>
   </div>

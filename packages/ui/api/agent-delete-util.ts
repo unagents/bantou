@@ -1,0 +1,27 @@
+/** The wording of the agent removal confirmation (pure; the screen and the unit test share it). */
+import type { AgentDeleteEstimate } from "./center";
+
+export type DeleteNames = { agentName: (id: string) => string; modelLabel: (agentId: string, modelId: string) => string };
+
+/** Lines shown under 「X を外しますか」 for an estimate. */
+export function deleteConfirmLines(est: AgentDeleteEstimate, names: DeleteNames): string[] {
+  const lines: string[] = [];
+  const total = est.movingCount + est.deferredCount;
+  if (total === 0 && !est.willBeUnassigned) return ["使っているセッションは在りません"];
+  if (est.newDefaultId) {
+    const to = names.agentName(est.newDefaultId);
+    lines.push(`移行先: ${to}${est.newDefaultModelId ? `（モデル ${names.modelLabel(est.newDefaultId, est.newDefaultModelId)}）` : ""}`);
+  }
+  if (est.movingCount > 0) lines.push(`移るセッション: ${est.movingCount} 件`);
+  if (est.deferredCount > 0) lines.push(`実行中で、後から移るセッション: ${est.deferredCount} 件（今の作業が終わってから移る）`);
+  if (est.willBeUnassigned) lines.push("残りのエージェントが 0 件になります。セッションは止まり、次にエージェントを追加するまで起動できません");
+  return lines;
+}
+
+/** The note when the estimate changed between the estimate and the removal (nothing was removed). */
+export const deleteDifferenceText = (differences: string[]): string =>
+  `見積りが変わったので、まだ外していません。新しい見積りを確かめてください${differences.length ? `（${differences.join("、")}）` : ""}`;
+
+export type DeletePhase = "loading" | "ready" | "legacy" | "error";
+/** The remove button is pressable only when the estimate is known (or the center has none) and no request is in flight. */
+export const deleteCanPress = (phase: DeletePhase, busy: boolean): boolean => !busy && (phase === "ready" || phase === "legacy");

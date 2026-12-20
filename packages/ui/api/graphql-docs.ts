@@ -187,6 +187,9 @@ export const S_NAMED_AGENT_CHANGED = `subscription NamedAgentChanged { namedAgen
 export const S_NAMED_AGENT_CHANGED_112 = `subscription NamedAgentChanged { namedAgentChanged { id removed agent { ${NAMED_AGENT_FIELDS_112} } } }`;
 export const S_NAMED_AGENT_CHANGED_111 = `subscription NamedAgentChanged { namedAgentChanged { id removed agent { ${NAMED_AGENT_FIELDS_111} } } }`;
 export const M_DELETE_NAMED_AGENT = `mutation DeleteNamedAgent($id: String!) { deleteNamedAgent(id: $id) }`;
+/** Delete estimate (centers with agentDeleteEstimate; an older one rejects the schema). */
+export const Q_AGENT_DELETE_ESTIMATE = `query AgentDeleteEstimate($id: String!) { agentDeleteEstimate(id: $id) { agentId movingCount deferredCount willBeUnassigned newDefaultId newDefaultModelId moves { session running sleeping kindChange toAgentId toKind toModelId deferred } } }`;
+export const M_DELETE_NAMED_AGENT_HANDOVER = `mutation DeleteNamedAgentWithHandover($id: String!, $confirmed: Boolean!) { deleteNamedAgentWithHandover(id: $id, confirmed: $confirmed) { removed movedCount deferredCount differences estimate { agentId movingCount deferredCount willBeUnassigned newDefaultId newDefaultModelId moves { session running sleeping kindChange toAgentId toKind toModelId deferred } } } }`;
 /** Switch a session's agent (setSessionAgent). Refused with the reason (busy, kind change without acknowledgement, ...). */
 export const M_SET_SESSION_AGENT = `mutation SetSessionAgent($name: String!, $agentId: String!, $acknowledgeNewConversation: Boolean) { setSessionAgent(name: $name, agentId: $agentId, acknowledgeNewConversation: $acknowledgeNewConversation) { name agent agentId agentName model state sleeping } }`;
 export const M_CHECK_AGENT_EXECUTABLE = `mutation CheckAgentExecutable($kind: String!, $path: String!) { checkAgentExecutable(kind: $kind, path: $path) { ok kind resolvedPath version reason warning } }`;
