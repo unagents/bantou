@@ -1,5 +1,5 @@
 // 偽の `codex app-server`（対話用）。env: FAKE_LOG（受けた request を jsonl で追記）、FAKE_STATE（crash の目印の dir）、FAKE_STARTED=1（turn/started を出す）、FAKE_SPLIT=ms（MODEL の agent message と turn/completed の間をあける。実機・負荷で別々の chunk になる順を決めて作る）。
-// turn/start の text で振る舞いが変わる: CRASH = 1 回だけ落ちる / DIE = 毎回落ちる / SLOW = interrupt まで終わらない /
+// turn/start の text で振る舞いが変わる: TOOLCRASH = tool_call を出して 1 回だけ落ちる / CRASH = 1 回だけ落ちる / DIE = 毎回落ちる / SLOW = interrupt まで終わらない /
 //   ASK・ASKQ・ASKHANG = 許可・質問の request を出して答えを agent message にする（HANG は答えを待つだけ）/ MODEL = turn/start の model を返す。
 import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -27,10 +27,18 @@ rl.on("line", (line) => {
   const m = JSON.parse(line);
   if (m.method) log({ method: m.method, params: m.params });
   if (m.method === "initialize") return out({ id: m.id, result: { userAgent: "fake/0.177.4" } });
-  if (m.method === "thread/start") return out({ id: m.id, result: { thread: { id: "th-1" }, model: "gpt-x" } });
+  if (m.method === "thread/start") {
+    out({ id: m.id, result: { thread: { id: "th-1" }, model: "gpt-x" } });
+    // FAKE_AUTO=1: 発言が無いのに相手が自分で turn を始める（status の cause: "output"）
+    if (process.env.FAKE_AUTO) setTimeout(() => { out({ method: "turn/started", params: { threadId: "th-1", turn: { id: "tu-auto" } } }); out({ method: "item/completed", params: { threadId: "th-1", turnId: "tu-auto", item: { type: "agentMessage", id: "m-auto", text: "auto" } } }); out({ method: "turn/completed", params: { threadId: "th-1", turn: { id: "tu-auto", status: "completed" } } }); }, 150);
+    return;
+  }
+  if (m.method === "thread/resume" && process.env.FAKE_PRE_RESUME) out({ method: "item/completed", params: { threadId: "th-old", turnId: "tu-pre", item: { type: "agentMessage", id: "m-pre", text: "pre-resume" } } });
   if (m.method === "thread/resume") return out({ id: m.id, result: { thread: { id: m.params.threadId, turns: [] } } });
   if (m.method === "turn/start") {
     const t = text(m.params);
+    if (t === "FAIL") return out({ id: m.id, error: { code: -32000, message: "boom" } }); // turn/start の失敗
+    if (t === "NOREPLY") return; // turn/start に答えない（止めた時の決着の test）
     const id = `tu-${++turnSeq}`;
     active = { id, inputs: [] };
     out({ id: m.id, result: { turn: { id } } });
@@ -38,6 +46,11 @@ rl.on("line", (line) => {
     if (t === "DIE") process.exit(7);
     if (t === "CRASH") {
       const mark = join(process.env.FAKE_STATE ?? ".", "crashed");
+      if (!existsSync(mark)) { writeFileSync(mark, "1"); process.exit(7); }
+    }
+    if (t === "TOOLCRASH") {
+      out({ method: "item/started", params: { threadId: "th-1", turnId: id, item: { type: "commandExecution", id: "c1", command: "ls", cwd: "/tmp", status: "inProgress" } } });
+      const mark = join(process.env.FAKE_STATE ?? ".", "crashed-tool");
       if (!existsSync(mark)) { writeFileSync(mark, "1"); process.exit(7); }
     }
     if (t === "SLOW") { active.slow = true; return; }

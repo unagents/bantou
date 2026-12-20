@@ -113,6 +113,7 @@ export function startCodexWorker(req: RunRequest, signal: AbortSignal, deps: Cod
   };
   const startedAt = Date.now();
   let ended = false;
+  let lastPid: number | undefined;
   let driver: CodexAppServerDriver | null = null;
   let threadId: string | undefined;
   let turnId: string | undefined;
@@ -152,7 +153,7 @@ export function startCodexWorker(req: RunRequest, signal: AbortSignal, deps: Cod
     if (timer) clearTimeout(timer);
     await stopAll();
     try {
-      req.hooks?.onExit?.();
+      req.hooks?.onExit?.(lastPid);
     } catch {
       /* host の hook の例外は run を壊さない */
     }
@@ -265,6 +266,7 @@ export function startCodexWorker(req: RunRequest, signal: AbortSignal, deps: Cod
     driver = d;
     if (d.pid !== undefined) {
       try {
+        lastPid = d.pid;
         req.hooks?.onSpawn?.({ pid: d.pid, pgid: d.pid });
       } catch {
         /* 無視 */
@@ -345,6 +347,7 @@ export function startCodexWorker(req: RunRequest, signal: AbortSignal, deps: Cod
     .finally(() => signal.removeEventListener("abort", onAbort));
 
   return {
+    capabilities: { interrupt: true, setModel: false, setPermissionMode: false, steer: false, images: false, contextUsage: false, resume: true },
     events: (async function* () {
       while (true) {
         const e = queue.shift();
@@ -360,10 +363,14 @@ export function startCodexWorker(req: RunRequest, signal: AbortSignal, deps: Cod
       throw new AgentRuntimeError("unsupported_mode", "worker run takes input only at start");
     },
     async interrupt() {
-      if (driver && threadId && turnId) await driver.turnInterrupt({ threadId, turnId });
+      if (!(driver && threadId && turnId)) throw new AgentRuntimeError("not_running", "no turn to interrupt");
+      await driver.turnInterrupt({ threadId, turnId });
     },
     async setModel() {
       throw new AgentRuntimeError("unsupported_operation", "setModel is not supported");
+    },
+    async setPermissionMode() {
+      throw new AgentRuntimeError("unsupported_operation", "setPermissionMode is not supported");
     },
     async close() {
       await finish({ outcome: "cancelled" });

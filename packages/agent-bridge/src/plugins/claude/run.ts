@@ -124,7 +124,7 @@ export function runClaude(o: ClaudeRunOptions): Promise<ClaudeRunResult> {
       if (closeHandled) return;
       closeHandled = true;
       try {
-        o.onExit?.();
+        o.onExit?.(child.pid);
       } catch {
         // 通知の失敗で実行を壊さない
       }
