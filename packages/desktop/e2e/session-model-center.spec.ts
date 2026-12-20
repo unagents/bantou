@@ -23,7 +23,8 @@ test.describe("session model from the center's rule", () => {
       const dlg = page.getByTestId("settings-dialog");
       await expect(dlg.getByTestId("settings-model-current")).toContainText("Opus（既定）");
       await expect(dlg.getByTestId("settings-model-default")).toBeDisabled();
-      await dlg.getByRole("button", { name: /閉じる|close/i }).first().click().catch(() => {});
+      await page.keyboard.press("Escape");
+      await expect(dlg).toBeHidden();
       await put(page, { name: "mu", model: "old-x", modelId: "old-x", modelLabel: null, modelListed: false, modelSource: "OVERRIDE" });
       await pickSession(page, "mu");
       await page.locator('[data-testid=session-settings-open][data-name="mu"]').click();

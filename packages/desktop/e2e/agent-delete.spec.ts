@@ -8,6 +8,8 @@ type M = {
   namedAgents: Record<string, unknown>[] | null;
   namedAgentOps: { op: string; vars: Record<string, unknown> }[];
   agentsV2: boolean;
+  agents112: boolean;
+  agentsModel: boolean;
   agentDelete: boolean;
   deleteRunning: string[];
   deleteDiffer: boolean;
@@ -28,7 +30,7 @@ const WORK = { ...base, id: "a2", name: "work", kind: "claude", path: "/opt/clau
 
 async function open(page: Page, named: Record<string, unknown>[], estimate = true) {
   await page.goto("/");
-  await mock(page, (m, a) => { m.center.enabled = true; m.agentsV2 = true; m.agentDelete = a.est; m.namedAgents = structuredClone(a.named); }, { named, est: estimate });
+  await mock(page, (m, a) => { m.center.enabled = true; m.agentsV2 = true; m.agents112 = true; m.agentsModel = true; m.agentDelete = a.est; m.namedAgents = structuredClone(a.named); }, { named, est: estimate });
   await page.getByTestId("open-center").click();
   await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント" }).click();
   const sec = page.getByTestId("named-agents");
