@@ -26,7 +26,7 @@ after(() => rmSync(ROOT, { recursive: true, force: true }));
 
 type Line = Record<string, any>;
 type Row = { dir: "in" | "out"; line: Line };
-const fixture = (name: string): Row[] => readFileSync(join(import.meta.dirname, "..", "..", "agent-bridge/plugins", "test", "claude", "fixtures", "conversation", `real-${name}.jsonl`), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+const fixture = (name: string): Row[] => readFileSync(join(import.meta.dirname, "..", "..", "agent-bridge", "test", "plugins", "claude", "fixtures", "conversation", `real-${name}.jsonl`), "utf8").trim().split("\n").map((l) => JSON.parse(l));
 const tick = () => new Promise<void>((r) => setImmediate(r));
 
 async function setup() {
