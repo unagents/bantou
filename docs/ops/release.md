@@ -7,7 +7,7 @@ bantou の desktop（`bantou.app`・`bantou-center.app`・web の版）を出す
 ## 0. 先に知っておく事
 
 - **JAI は jai-tui の SDK（`@jai-tools/agent-sdk`。非公開。native addon と ts）を module として読む。SDK は公開の依存（`package.json`・`bun.lock`）に書かない。** `bun install` は認証の無い host でも通る。SDK は、固定した版（`scripts/jai-sdk.lock.json` の版と SHA-256）を `scripts/jai-sdk.mjs` が認証つきの GitHub Release から取って置く（1.4 節）。release で要る条件は 1 つ: 流す利用者がその版を置ける事。`release-preflight.sh` と `release.sh` が見る。
-- build は SDK の ts を center の binary に入れ、addon を配布物へ写す（`bantou.app`・`bantou-center.app` の `Contents/Resources/jai-sdk/`）。SDK の無い host の build は、JAI の入らない app を作る（JAI だけが理由つきで選べない）。**release では許さない**: `release.sh` は `BANTOU_REQUIRE_JAI_SDK=1` を付け、SDK が無ければ build で止まり、出来た 2 つの app の addon の版も見る。
+- **SDK は公開の成果物（npm の package・dmg・`bantou.app.tar.gz`・app）に入れない。** build は SDK も addon も写さない。各 host が、置き場 `${XDG_DATA_HOME:-~/.local/share}/bantou/jai-sdk/<版>/` に取得済みの SDK を、実行の時に実行子の中だけで読む（親の process には読み込まない）。置き場に無い・版が違う host では JAI だけが理由つきで選べない（ほかは普通に動く）。**release では SDK を要らない**: `release.sh` は出来た app・tar に SDK の物が入っていない事を `scripts/check-no-jai-sdk.mjs` で調べ、入っていれば止まる（1.4 節）。
 - center の test は偽の子（`packages/center/test/fixtures/fake-jai-session.mjs`）を使い、本物の JAI へは繋がない。
 - SDK の版を上げるかどうかは 1.5 節。上げなければ `scripts/jai-sdk.lock.json` の版（2026-12-20 時点は 0.1.19）のまま出る。
 - **bantou の中での JAI の起動の確かめは、release をする session が自分で行う（画面なし）。** 入れ替えの後、repo の root で `export CENTER_USER=koube` をしてから `docs/ops/jai-setup.md` の 6.1 節の block（`# jai-setup: verify`）を流す。`RESULT: OK`・`exit=0` で済み。利用者に操作を頼まない・誰が行うかを質問しない。center の鍵は script が読む（許可は取り直さない）。通らない時は 6.1 節の表、それでも通らなければ出力を報告して終える（release は取り消さない）。
@@ -34,20 +34,36 @@ packages/desktop/scripts/release-preflight.sh 0.1.116
 ## 1.4 JAI の SDK の取り方
 
 - 固定: `scripts/jai-sdk.lock.json` の版と SHA-256。取る元は、そこに書いた repo の Release `v<版>` の資産 `jai-tools-agent-sdk-<版>.tgz`（認証が要る）。SDK の中身・型の宣言・認証は、この repo に入れない。
-- **release をする session は、この節では何もしない。** `release.sh` が clone の中で `node scripts/jai-sdk.mjs` を流し、SHA-256 を照合してから `.jai-sdk/<版>/`（gitignore 済み、700）へ展開する。token は `gh` に任せ、script は読まない・出さない。
+- **release をする session は、SDK を取らない・置かない**（release に SDK は要らない）。`release.sh` は SDK の取得をせず、出来た成果物に SDK が入っていない事の検査（下）だけを行う。SDK を置くのは、JAI を使う host（Center・Server を動かす host）の管理者。token は `gh` に任せ、script は読まない・出さない。
 - repo から center を動かす時・手で build する時は、clone の root で 1 回流す:
 
 ```bash
-node scripts/jai-sdk.mjs                       # gh の認証で取る。置いてあれば何もしない
+node scripts/jai-sdk.mjs                       # gh の認証で取って置き場へ置く。置いてあれば何もしない
 node scripts/jai-sdk.mjs --tgz <手元の tgz>     # 手元の物から置く（env JAI_SDK_TGZ でも指せる）。元の file は変えない
-node scripts/jai-sdk.mjs --check               # 置かずに、置けるかだけを見る（preflight と同じ）
+node scripts/jai-sdk.mjs check                 # 置かずに、置いてある・置けるかだけを見る
+node scripts/jai-sdk.mjs --prune               # 置いた後に前の版を消す（既定は前の版を残す）
 ```
+
+- 置き場: `${XDG_DATA_HOME:-~/.local/share}/bantou/jai-sdk/<版>/`（700）。中は SDK の package、`node_modules/zod`（peer。repo に在ればそれを写し、無ければ npm の registry から版と integrity を固定して取る）、`jai-sdk.record.json`、`models.json`（SDK の `model-catalog.json` を検証して作る）、完了の印 `.jai-sdk.sha256`（最後に書く。無ければ「無い」と同じ）。**`scripts/jai-sdk.mjs` と `scripts/jai-sdk.lock.json` の 2 file だけで動く**（repo の無い host は、この 2 file を置いて流す）。同時に 2 つ流すと後の方が「別の process が置いている」で止まる。
+- 解決の順（SDK の dir）: env `JAI_SDK_DIR` > この置き場 > 開発用の repo の `.jai-sdk/<版>/`。addon は 設定の path > env `JAI_ADDON_PATH` > 選んだ SDK dir の `native/`。0.1.121 までの app の `Contents/Resources/jai-sdk/` の addon は、SDK の code と版が揃わないので新しい版では使わない。
+
+### 成果物の検査（release.sh が自動で流す）
+
+```bash
+node scripts/check-no-jai-sdk.mjs <成果物の path>...    # app・binary・dir・tgz。入っていれば exit 1
+node scripts/check-no-jai-sdk.mjs --no-sdk <path>...     # 名前と module の path だけ（SDK が手元に無い host・CI）
+packages/server: npm run check:no-jai-sdk                # server の prepack（nuxt build）の後に流す
+```
+
+- 見る物: （段 1・常に）`jai-addon*.node`・`jai-addon.version`・`model-catalog.json`・`jai-sdk/`・`.jai-sdk/`・`node_modules/@jai-tools/`、binary の中の SDK の module の path。（段 2・手元に SDK が在る時だけ）SDK の中から取る目印（file の SHA-256・addon の断片・dist の行・モデルの値）。目印は公開 repo に書かず、毎回 SDK から取る。tgz・tar は開いて見る。`.dmg` は開けないので失敗にする（中の `.app` を渡す）。見つかった path と種類だけを出し、目印の値は出さない。
 
 - preflight の `== JAI の SDK` の行が NG の時: その利用者の `gh` が Release を読めない（または手元の tgz の SHA-256 が違う）。`gh auth refresh` は画面の操作が要るので流さない。認可された利用者から固定と同じ版の tgz を受け取ってあれば、`JAI_SDK_TGZ=<tgz の絶対 path>` を付けて preflight と `release.sh` の両方を流す。無ければ NG の行を報告して終える。
 - `SHA-256 が固定の値と違う`: 取った物は消してある。固定の値を手で合わせて通さない。資産が差し替わっていないかを確かめ、報告する。
-- 取り消し: `.jai-sdk/` を消す（JAI だけが使えなくなる）。
+- 取り消し: 置き場の `<版>/` を消す（JAI だけが使えなくなる）。
 
 ## 1.5 JAI の SDK の版を上げる（jai-tui の新しい版へ追従する）
+
+- 版を上げる時は、`scripts/jai-sdk.lock.json` に加えて `packages/agent-plugins/src/jai/sdk.ts` の `JAI_SDK_PINNED_VERSION` も同じ値へ替える（test が一致を見る）。上げた後、各 host で SDK を置き直す（置くまで、その host の JAI だけ「版が違う」で使えない）。
 
 release の前に、develop の最新を取った clone の root で 1 回流す（`bun install` → `(cd packages/protocol && npm run build)` → `bun install` の後）。質問はしない。結果がどれでも、次の節へ進む。
 
@@ -109,7 +125,7 @@ packages/desktop/scripts/release.sh --skip-e2e --no-swap 0.1.116 2>&1 | tee /tmp
 ```
 
 - 時間が掛かるので background で流し、log を見る。e2e を clone の中で流すなら `--skip-e2e` を外す。
-- 順: clone → build:sidecar・cargo test → 版上げの commit `bantou X.Y.Z` → 署名 build → （server が npm に無ければ publish）→ develop を push・main を同じ commit へ早送り → GitHub release（dmg・`bantou.app.tar.gz`・`.sig`・`latest.json`）→ cask（tap の更新と commit `bantou X.Y.Z cask`、push）→ clone を消す。
+- 順: clone → build:sidecar・cargo test → 版上げの commit `bantou X.Y.Z` → 署名 build → 成果物に JAI の SDK が入っていない事の検査（入っていれば止まる。1.4 節）→ （server が npm に無ければ publish。publish の前に `packages/server` で `npm run check:no-jai-sdk` を流す）→ develop を push・main を同じ commit へ早送り → GitHub release（dmg・`bantou.app.tar.gz`・`.sig`・`latest.json`）→ cask（tap の更新と commit `bantou X.Y.Z cask`、push）→ clone を消す。
 - `--no-swap` は、公開と後始末までで終わる。付けないと、末尾で app の入れ替え（`sudo -n` と user `koube`、`brew upgrade --cask`）まで行う。app の中の session から流す時は、自分を止める事になるので必ず `--no-swap` を付ける。
 - commit の名義は script が clone の中で `claude.cli <claude.cli@local.host>` にする。commit の末尾に足す行は `~/.config/bantou/release-trailer`（在れば）。
 - 証明書つきの署名にした時、script は build の後で app の DR を見て、`cdhash`（ad-hoc）のままなら止まる。
@@ -129,6 +145,7 @@ git ls-remote origin refs/heads/develop refs/heads/main refs/tags/v0.1.116
 
 - `--no-swap` で出した時は、利用者が app の「アップデートを確認」、または `/opt/homebrew/bin/brew update` → `/opt/homebrew/bin/brew upgrade --cask bantou`（tap `unagents/tap`。`/usr/local/bin/brew` は使わない）。
 - 入った版は `/Applications/bantou.app/Contents/Info.plist` の `CFBundleShortVersionString`。
+- **app を上げた後に、JAI を使う host で SDK を置く**（`node scripts/jai-sdk.mjs`。手順は 1.4 節、jai-setup.md の 3 節）。app には SDK が入らないので、置くまで JAI だけが使えない（ほかは普通に動く）。置いた後、center は次の確かめ（agents の一覧の入口）で JAI を使えると読む。center の起こし直しは要らない（動かして確かめた。画面の更新は要る）。0.1.121 までの app から上げる利用者は、app を上げただけでは JAI が使えなくなる（旧い app の addon は新しい版では使わない）ので、この 1 手が要る。
 
 ## 8. 途中で止まった時
 
@@ -139,7 +156,7 @@ git ls-remote origin refs/heads/develop refs/heads/main refs/tags/v0.1.116
 
 ## 9. 確かめていない事（2026-12-20）
 
-- SDK の取り方を `scripts/jai-sdk.mjs` に替えた後の release の通し（`release.sh` の dry-run、`tauri build` で出来た app の `Contents/Resources/jai-sdk/`）は流していない。確かめたのは、SDK の取得（gh・手元の tgz）、`build:bin`・`build:sidecar`、出来た binary の実行子から SDK と addon を読む所まで（mac200、2026-12-20）。
+- SDK を置き場へ置く形（`scripts/jai-sdk.mjs`）と成果物の検査は、合成の tgz でだけ確かめた。実物の SDK での確かめ・`release.sh` の dry-run（`tauri build` の app への検査）は流していない。
 - `release.sh` の `--no-swap` の分岐と、証明書つきの署名の段は、dry-run では通らないので、この整備の中では流していない（`bash -n` と dry-run の通しまで）。
 - 0.1.112・0.1.113 を出した Mac と、その署名が証明書つきか。
 - 自己署名の証明書で、ローカルネットワークの許可が更新をまたいで保たれるか（`desktop-signing.md` の 3 節）。
@@ -147,7 +164,7 @@ git ls-remote origin refs/heads/develop refs/heads/main refs/tags/v0.1.116
 ## 関係する file
 
 - `packages/desktop/scripts/release-preflight.sh`: 流す Mac の条件を見る。
-- `scripts/jai-sdk.mjs`・`scripts/jai-sdk.lock.json`: JAI の SDK の取得と、版と SHA-256 の固定。
+- `scripts/jai-sdk.mjs`・`scripts/jai-sdk.lock.json`: JAI の SDK を置き場へ置く script と、版・SHA-256・zod の固定。`scripts/check-no-jai-sdk.mjs`: 成果物に SDK が入っていない事の検査。
 - `packages/desktop/scripts/release.sh`: release の本体。
 - `packages/desktop/scripts/bundle-center-app.sh`・`make-latest-json.sh`・`publish-cask.sh`: `release.sh` が呼ぶ。
 - `docs/ops/desktop-signing.md`: 署名の証明書。

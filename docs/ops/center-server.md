@@ -174,3 +174,8 @@ center が動いていないと、menu bar も desktop も使えない。Termina
 - [ ] menu bar「center を更新」: 開いただけでは「最新: 未確認」のまま。「更新を確認」の後に開き直すと、版と時刻が出る。network を切って押すと、理由が出て center は動き続ける。
 - [ ] 「X.Y.Z に更新…」で確かめの画面が前面に出て、Mac の名前・版・作業中の session が合っている。作業中の session が在る時は、checkbox を入れるまで「更新する」を押せない。「やめる」で何も変わらない。
 - [ ] 「更新する」で center が止まり、新しい版で戻り、session が `--continue` で戻る。menu bar の「最後の更新」が「成功」になる（入れ替え役が app の停止に巻き込まれない。新しい app が launchd の instance として動く: log に「start（launchd の instance）」）。
+
+## JAI の SDK（app・server を上げた後）
+
+- app（`bantou-center.app`）にも server の npm package にも、JAI の SDK は入らない。**app・server を上げた後に、JAI を使う host で SDK を置く**（`node scripts/jai-sdk.mjs`。手順は `jai-setup.md` の 3 節）。置くまで JAI だけが「SDK がこの host に置かれていません」で使えない（ほかは普通に動く）。置いた後の center の起こし直しは要らない。
+- 0.1.121 までの app に入っていた addon は、新しい版では使わない。旧い app からの更新では、この 1 手が要る。

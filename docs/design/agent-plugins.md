@@ -30,6 +30,8 @@ worker は同じ `start` の `mode: "worker"`。input は start で渡し、1 ru
 
 ### モデルの扱い
 
+- JAI の `models.json` は、build 時でなく **SDK を置く時**（`scripts/jai-sdk.mjs`）に、置き場の `<版>/` へ作る。build 時に作ると、SDK のモデルの値が公開の成果物に入る為（Issue #4 の「build 時に生成」をこの決定で替える）。
+
 runtime は `modelValue` を catalog と突き合わせない。catalog での検証は「新しく選ぶ時」（#4 の関数。id で選び value へ変換）の仕事で、runtime は解決済みの value をそのまま provider に渡す。古い記録の catalog 外のモデルは保全し、実行できるかは provider が判定する（Codex は実行時に増えるモデルが在る）。`modelValue: string | null`（null = 古い記録でモデルの指定が無い。provider の既定に任せる）。
 
 ### request
