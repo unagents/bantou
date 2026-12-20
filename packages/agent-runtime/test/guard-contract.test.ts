@@ -25,7 +25,7 @@ describe("guard: terminal", () => {
   it("keeps exactly one terminal when the plugin emits two, and drops events after it", async () => {
     const plugin: AgentPlugin = { manifest: dummyManifest("twice", "cli"), create: () => ({ probe: async () => ({ available: true }), start: () => ({ capabilities: dummyCapabilities, setPermissionMode: async () => undefined,
       events: (async function* () { yield { kind: "run_end", result: { outcome: "ok" } } as RuntimeEvent; yield { kind: "run_end", result: { outcome: "error", error: { code: "crashed", message: "x" } } } as RuntimeEvent; yield { kind: "notice", level: "info", code: "late", text: "late" } as RuntimeEvent; })(),
-      send: async () => undefined, interrupt: async () => undefined, setModel: async () => undefined, close: async () => undefined }) }) };
+      send: async () => ({ accepted: true, queued: false }), interrupt: async () => undefined, setModel: async () => undefined, close: async () => undefined }) }) };
     const h = createRegistry([plugin]).create("twice", testDeps()).start(baseRequest(plugin), new AbortController().signal);
     const a = await collect(h);
     assert.equal(a.length, 1);
@@ -56,7 +56,7 @@ describe("guard: terminal", () => {
   it("unknown outcome is rejected as an error terminal", async () => {
     const plugin: AgentPlugin = { manifest: dummyManifest("oc", "cli"), create: () => ({ probe: async () => ({ available: true }), start: () => ({ capabilities: dummyCapabilities, setPermissionMode: async () => undefined,
       events: (async function* () { yield { kind: "run_end", result: { outcome: "weird" } } as unknown as RuntimeEvent; })(),
-      send: async () => undefined, interrupt: async () => undefined, setModel: async () => undefined, close: async () => undefined }) }) };
+      send: async () => ({ accepted: true, queued: false }), interrupt: async () => undefined, setModel: async () => undefined, close: async () => undefined }) }) };
     const a = await collect(createRegistry([plugin]).create("oc", testDeps()).start(baseRequest(plugin), new AbortController().signal));
     assert.equal(ends(a)[0].result.outcome, "error");
     assert.match(ends(a)[0].result.error?.message ?? "", /unknown outcome/);
@@ -233,5 +233,35 @@ describe("error shapes", () => {
     await assert.rejects(s.h.send({ text: "x" }), code("plugin_error"));
     const i = start("interrupt-throw");
     await assert.rejects(i.h.interrupt(), code("plugin_error"));
+  });
+});
+
+describe("guard: receipt and probe catalog", () => {
+  const mk = (send: () => Promise<unknown>, probe: () => Promise<unknown> = async () => ({ available: true })): AgentPlugin => ({ manifest: dummyManifest("rc", "cli"), create: () => ({ probe: probe as never, start: () => ({ capabilities: dummyCapabilities, setPermissionMode: async () => undefined,
+    events: (async function* () { await new Promise(() => undefined); })(), send: send as never, interrupt: async () => undefined, setModel: async () => undefined, close: async () => undefined }) }) });
+  it("send returns a valid receipt as is, and an invalid shape is plugin_error", async () => {
+    const good = mk(async () => ({ accepted: true, queued: true, ref: { uuid: "u" } }));
+    const h = createRegistry([good]).create("rc", testDeps()).start(baseRequest(good, { mode: "interactive" }), new AbortController().signal);
+    assert.deepEqual(await h.send({ text: "x" }), { accepted: true, queued: true, ref: { uuid: "u" } });
+    await h.close();
+    for (const bad of [undefined, { accepted: true }, { accepted: "yes", queued: false }, { accepted: false }]) {
+      const p = mk(async () => bad);
+      const h2 = createRegistry([p]).create("rc", testDeps()).start(baseRequest(p, { mode: "interactive" }), new AbortController().signal);
+      await assert.rejects(h2.send({ text: "x" }), (e: unknown) => e instanceof AgentRuntimeError && e.code === "plugin_error");
+      await h2.close();
+    }
+    const rej = mk(async () => ({ accepted: false, code: "timed_out", reason: "late" }));
+    const h3 = createRegistry([rej]).create("rc", testDeps()).start(baseRequest(rej, { mode: "interactive" }), new AbortController().signal);
+    assert.deepEqual(await h3.send({ text: "x" }), { accepted: false, code: "timed_out", reason: "late" });
+    await h3.close();
+  });
+  it("probe catalog is validated: a valid one passes, an invalid one is dropped", async () => {
+    const cat = { schemaVersion: 1, recommendedModelId: "a", models: [{ id: "a", label: "A", value: "a" }] };
+    const p = mk(async () => ({ accepted: true, queued: false }), async () => ({ available: true, catalog: cat }));
+    const r = await createRegistry([p]).create("rc", testDeps()).probe({ platform: "linux", env: {} });
+    assert.deepEqual(r.available && r.catalog, cat);
+    const q = mk(async () => ({ accepted: true, queued: false }), async () => ({ available: true, catalog: { schemaVersion: 1, models: [] } }));
+    const r2 = await createRegistry([q]).create("rc", testDeps()).probe({ platform: "linux", env: {} });
+    assert.equal(r2.available && r2.catalog, undefined);
   });
 });
