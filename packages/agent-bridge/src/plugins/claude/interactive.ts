@@ -181,7 +181,7 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
           : Array.isArray(line.line.errors) ? line.line.errors.filter((x): x is string => typeof x === "string").join("; ") : "";
         const msg = t || "claude が error の result を返した";
         failure = { code: AUTH_RE.test(msg) ? "auth_missing" : "provider_error", message: msg };
-      }
+      } else failure = undefined; // 次の turn が成功した。前の turn の失敗を持ち越さない（その後に process が落ちたら、古い理由で終えず起こし直す）
     }
     const out = normalizer.push(line);
     let external = false;

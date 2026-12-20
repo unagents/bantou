@@ -1,0 +1,4262 @@
+TAP version 13
+# Subtest: plugin places exist and registry list is empty for now
+ok 1 - plugin places exist and registry list is empty for now
+  ---
+  duration_ms: 2.257137
+  type: 'test'
+  ...
+# Subtest: fixed catalogs
+    # Subtest: claude
+    ok 1 - claude
+      ---
+      duration_ms: 2.323951
+      type: 'test'
+      ...
+    # Subtest: codex
+    ok 2 - codex
+      ---
+      duration_ms: 0.374719
+      type: 'test'
+      ...
+    # Subtest: select by id; other plugin refused
+    ok 3 - select by id; other plugin refused
+      ---
+      duration_ms: 0.997549
+      type: 'test'
+      ...
+    1..3
+ok 2 - fixed catalogs
+  ---
+  duration_ms: 5.609198
+  type: 'suite'
+  ...
+# Subtest: jai
+    # Subtest: no SDK -> null catalog; unselectable
+    ok 1 - no SDK -> null catalog; unselectable
+      ---
+      duration_ms: 0.727622
+      type: 'test'
+      ...
+    # Subtest: synthetic catalog
+    ok 2 - synthetic catalog
+      ---
+      duration_ms: 0.364897
+      type: 'test'
+      ...
+    # Subtest: broken catalog throws
+    ok 3 - broken catalog throws
+      ---
+      duration_ms: 0.400448
+      type: 'test'
+      ...
+    # Subtest: build script: skipped / built / broken
+    ok 4 - build script: skipped / built / broken
+      ---
+      duration_ms: 7.190448
+      type: 'test'
+      ...
+    # Subtest: a failure removes a previously built models.json; no temp file is left
+    ok 5 - a failure removes a previously built models.json; no temp file is left
+      ---
+      duration_ms: 2.986542
+      type: 'test'
+      ...
+    # Subtest: generated file is gitignored
+    ok 6 - generated file is gitignored
+      ---
+      duration_ms: 0.425774
+      type: 'test'
+      ...
+    1..6
+ok 3 - jai
+  ---
+  duration_ms: 13.260114
+  type: 'suite'
+  ...
+# Subtest: findAuthUrl: 短い形（claude.ai/oauth/authorize?<値>）を拾う
+ok 4 - findAuthUrl: 短い形（claude.ai/oauth/authorize?<値>）を拾う
+  ---
+  duration_ms: 2.41721
+  type: 'test'
+  ...
+# Subtest: findAuthUrl: 長い形も拾う
+ok 5 - findAuthUrl: 長い形も拾う
+  ---
+  duration_ms: 0.866421
+  type: 'test'
+  ...
+# Subtest: findAuthUrl: URL の直後が単独の改行 + Paste… でも Paste をつなげない
+ok 6 - findAuthUrl: URL の直後が単独の改行 + Paste… でも Paste をつなげない
+  ---
+  duration_ms: 0.373708
+  type: 'test'
+  ...
+# Subtest: findAuthUrl: 空行 + Paste… でも切れる
+ok 7 - findAuthUrl: 空行 + Paste… でも切れる
+  ---
+  duration_ms: 0.22068
+  type: 'test'
+  ...
+# Subtest: findAuthUrl: 幅で折り返した短い形（値の途中で改行）をつなぐ
+ok 8 - findAuthUrl: 幅で折り返した短い形（値の途中で改行）をつなぐ
+  ---
+  duration_ms: 0.284636
+  type: 'test'
+  ...
+# Subtest: findAuthUrl: 幅で折り返した長い形をつなぐ
+ok 9 - findAuthUrl: 幅で折り返した長い形をつなぐ
+  ---
+  duration_ms: 0.410957
+  type: 'test'
+  ...
+# Subtest: findAuthUrl: sub domain と anthropic.com を拾う
+ok 10 - findAuthUrl: sub domain と anthropic.com を拾う
+  ---
+  duration_ms: 0.327607
+  type: 'test'
+  ...
+# Subtest: findAuthUrl: domain の外の URL は拾わない
+ok 11 - findAuthUrl: domain の外の URL は拾わない
+  ---
+  duration_ms: 0.6144
+  type: 'test'
+  ...
+# Subtest: findAuthUrl: 認証の頁の形でない URL は拾わない（visit: の次の行も同じ）
+ok 12 - findAuthUrl: 認証の頁の形でない URL は拾わない（visit: の次の行も同じ）
+  ---
+  duration_ms: 0.792748
+  type: 'test'
+  ...
+# Subtest: findAuthUrl: チャンクの末尾で切れた途中の URL は採らない
+ok 13 - findAuthUrl: チャンクの末尾で切れた途中の URL は採らない
+  ---
+  duration_ms: 0.973824
+  type: 'test'
+  ...
+# Subtest: context-poll 単体: 古い呼びの答えは捨て、timeout・exited で落ちず、unsupported で止まる
+ok 14 - context-poll 単体: 古い呼びの答えは捨て、timeout・exited で落ちず、unsupported で止まる
+  ---
+  duration_ms: 6.511462
+  type: 'test'
+  ...
+# Subtest: initialize → capabilities を覚え、interrupt・set_model・get_context_usage が往復する
+ok 15 - initialize → capabilities を覚え、interrupt・set_model・get_context_usage が往復する
+  ---
+  duration_ms: 82.246239
+  type: 'test'
+  ...
+# Subtest: unsupported_request は型どおりの unsupported になり、以後その機能は呼ばない
+ok 16 - unsupported_request は型どおりの unsupported になり、以後その機能は呼ばない
+  ---
+  duration_ms: 90.424018
+  type: 'test'
+  ...
+# Subtest: capabilities に interrupt の名前が無くても interrupt を送る
+ok 17 - capabilities に interrupt の名前が無くても interrupt を送る
+  ---
+  duration_ms: 1.779769
+  type: 'test'
+  ...
+# Subtest: 一度 unsupported_request が返った subtype だけ書かずに unsupported を返す（initialize は除く）
+ok 18 - 一度 unsupported_request が返った subtype だけ書かずに unsupported を返す（initialize は除く）
+  ---
+  duration_ms: 0.869825
+  type: 'test'
+  ...
+# Subtest: 答えが来なければ timeout になる
+ok 19 - 答えが来なければ timeout になる
+  ---
+  duration_ms: 173.02645
+  type: 'test'
+  ...
+# Subtest: process が終わると待ちが全部 exited で解け、以後の request も exited
+ok 20 - process が終わると待ちが全部 exited で解け、以後の request も exited
+  ---
+  duration_ms: 85.593853
+  type: 'test'
+  ...
+# Subtest: claude からの can_use_tool を handler に渡し、返事の control_response を書く
+ok 21 - claude からの can_use_tool を handler に渡し、返事の control_response を書く
+  ---
+  duration_ms: 76.724945
+  type: 'test'
+  ...
+# Subtest: handler が無い・投げた時は error の control_response を書く
+ok 22 - handler が無い・投げた時は error の control_response を書く
+  ---
+  duration_ms: 10.390668
+  type: 'test'
+  ...
+# Subtest: claude の control_cancel_request で handler が abort され、返事は書かない
+ok 23 - claude の control_cancel_request で handler が abort され、返事は書かない
+  ---
+  duration_ms: 101.53057
+  type: 'test'
+  ...
+# Subtest: center の取り消し（AbortSignal）は cancelled になり、control_cancel_request を書く
+ok 24 - center の取り消し（AbortSignal）は cancelled になり、control_cancel_request を書く
+  ---
+  duration_ms: 48.92001
+  type: 'test'
+  ...
+# Subtest: error の答え（unsupported 以外）は error、知らない形の initialize の答えでも落ちない
+ok 25 - error の答え（unsupported 以外）は error、知らない形の initialize の答えでも落ちない
+  ---
+  duration_ms: 0.716623
+  type: 'test'
+  ...
+# Subtest: request.subtype が無い・文字列でない control_request にも error の control_response を書く（claude を待たせない）
+ok 26 - request.subtype が無い・文字列でない control_request にも error の control_response を書く（claude を待たせない）
+  ---
+  duration_ms: 0.289438
+  type: 'test'
+  ...
+# Subtest: error_code が在る時は文の一致で unsupported と見ない
+ok 27 - error_code が在る時は文の一致で unsupported と見ない
+  ---
+  duration_ms: 0.103191
+  type: 'test'
+  ...
+# Subtest: stream の引数 golden 10 組: providerOptions.claude の値が 1 字も変わらず、契約の入口から引数になる
+ok 28 - stream の引数 golden 10 組: providerOptions.claude の値が 1 字も変わらず、契約の入口から引数になる
+  ---
+  duration_ms: 608.290456
+  type: 'test'
+  ...
+# Subtest: send: accepted:true・queued・ref.uuid。ready 前の send は待たされ、返事の後に status: running が出る
+ok 29 - send: accepted:true・queued・ref.uuid。ready 前の send は待たされ、返事の後に status: running が出る
+  ---
+  duration_ms: 63.011281
+  type: 'test'
+  ...
+# Subtest: send: busy 中の send は queued:true
+ok 30 - send: busy 中の send は queued:true
+  ---
+  duration_ms: 49.573876
+  type: 'test'
+  ...
+# Subtest: send: 止めた後・起動できなかった run の send は accepted:false で決着する（待ちっぱなしにならない）
+ok 31 - send: 止めた後・起動できなかった run の send は accepted:false で決着する（待ちっぱなしにならない）
+  ---
+  duration_ms: 61.130539
+  type: 'test'
+  ...
+# Subtest: send: ready にならない間は上限で accepted:false（timed_out）
+ok 32 - send: ready にならない間は上限で accepted:false（timed_out）
+  ---
+  duration_ms: 100.920371
+  type: 'test'
+  ...
+# Subtest: cause: 出力だけで始まった turn にだけ cause:output。lifecycle と外から来た発言には付けない・自分の send にも付けない
+ok 33 - cause: 出力だけで始まった turn にだけ cause:output。lifecycle と外から来た発言には付けない・自分の send にも付けない
+  ---
+  duration_ms: 405.952132
+  type: 'test'
+  ...
+# Subtest: 発言の受け取りの合図（command_lifecycle、印は msg_lifecycle_v1）は、CLI が出す時だけ使う。知らない CLI でも発言・状態・終わりは同じ
+ok 34 - 発言の受け取りの合図（command_lifecycle、印は msg_lifecycle_v1）は、CLI が出す時だけ使う。知らない CLI でも発言・状態・終わりは同じ
+  ---
+  duration_ms: 192.761839
+  type: 'test'
+  ...
+# Subtest: askId は CLI の request_id を元にし、起こし直した後の子では重ならない。description を渡す
+ok 35 - askId は CLI の request_id を元にし、起こし直した後の子では重ならない。description を渡す
+  ---
+  duration_ms: 120.361049
+  type: 'test'
+  ...
+# Subtest: hooks: onSpawn（起こし直しの子も）・onExit・onRawLine が対話でも呼ばれる
+ok 36 - hooks: onSpawn（起こし直しの子も）・onExit・onRawLine が対話でも呼ばれる
+  ---
+  duration_ms: 107.162512
+  type: 'test'
+  ...
+# Subtest: 起こし直しの失敗・2 回目の終了は notice（code と文は center の今の物）の後に run_end
+ok 37 - 起こし直しの失敗・2 回目の終了は notice（code と文は center の今の物）の後に run_end
+  ---
+  duration_ms: 237.420648
+  type: 'test'
+  ...
+# Subtest: 添付: 読めない画像・大きすぎる画像は invalid_request で断り、claude へは何も書かない。sent-log 用に uuid が ref に載る
+ok 38 - 添付: 読めない画像・大きすぎる画像は invalid_request で断り、claude へは何も書かない。sent-log 用に uuid が ref に載る
+  ---
+  duration_ms: 64.656537
+  type: 'test'
+  ...
+# Subtest: 許可: remember は suggestions を updatedPermissions に・description が届く。answer は label を ", " でつないだ答えに組み直す
+ok 39 - 許可: remember は suggestions を updatedPermissions に・description が届く。answer は label を ", " でつないだ答えに組み直す
+  ---
+  duration_ms: 124.038644
+  type: 'test'
+  ...
+# Subtest: context: 答えを待つ間に次の turn の問いが出たら、古い答えは捨てて新しい答えだけを出す
+ok 40 - context: 答えを待つ間に次の turn の問いが出たら、古い答えは捨てて新しい答えだけを出す
+  ---
+  duration_ms: 1084.933536
+  type: 'test'
+  ...
+# Subtest: closeRunning: 終わりの知らせの来ない task は、終わる時に stopped の notification で閉じてから run_end
+ok 41 - closeRunning: 終わりの知らせの来ない task は、終わる時に stopped の notification で閉じてから run_end
+  ---
+  duration_ms: 190.004878
+  type: 'test'
+  ...
+# Subtest: 起動 → initialize → idle → 最初の発言が送られ応答が出る（status は idle → running → idle）
+ok 42 - 起動 → initialize → idle → 最初の発言が送られ応答が出る（status は idle → running → idle）
+  ---
+  duration_ms: 82.600937
+  type: 'test'
+  ...
+# Subtest: input が空なら最初の発言を送らない（idle のまま）
+ok 43 - input が空なら最初の発言を送らない（idle のまま）
+  ---
+  duration_ms: 201.606901
+  type: 'test'
+  ...
+# Subtest: 発言 → 応答の event が出て、interrupt・setPermissionMode が control で通る
+ok 44 - 発言 → 応答の event が出て、interrupt・setPermissionMode が control で通る
+  ---
+  duration_ms: 87.801945
+  type: 'test'
+  ...
+# Subtest: 落ちたら --resume <id> で 1 回起こし直し、divider(restart, attempt 1) と interrupted の turn_end が 1 回入る
+ok 45 - 落ちたら --resume <id> で 1 回起こし直し、divider(restart, attempt 1) と interrupted の turn_end が 1 回入る
+  ---
+  duration_ms: 142.925399
+  type: 'test'
+  ...
+# Subtest: 起こし直しの後にも落ちたら終端の error（crashed）。止めた時は起こし直さない
+ok 46 - 起こし直しの後にも落ちたら終端の error（crashed）。止めた時は起こし直さない
+  ---
+  duration_ms: 202.384673
+  type: 'test'
+  ...
+# Subtest: /clear で session_id が替わると provider_session が 1 度だけ出る
+ok 47 - /clear で session_id が替わると provider_session が 1 度だけ出る
+  ---
+  duration_ms: 49.865173
+  type: 'test'
+  ...
+# Subtest: resume の起動: 同じ id は知らせない
+ok 48 - resume の起動: 同じ id は知らせない
+  ---
+  duration_ms: 40.949762
+  type: 'test'
+  ...
+# Subtest: 許可の問い: kind・suggestions が host に届き、allow + remember は updatedPermissions になる。status は waiting_ask → running
+ok 49 - 許可の問い: kind・suggestions が host に届き、allow + remember は updatedPermissions になる。status は waiting_ask → running
+  ---
+  duration_ms: 62.135971
+  type: 'test'
+  ...
+# Subtest: 許可の問い: deny・answer の形
+ok 50 - 許可の問い: deny・answer の形
+  ---
+  duration_ms: 51.706858
+  type: 'test'
+  ...
+# Subtest: context: result の後に get_context_usage を 1 回聞き、context の event を出す。unsupported なら以後呼ばない
+ok 51 - context: result の後に get_context_usage を 1 回聞き、context の event を出す。unsupported なら以後呼ばない
+  ---
+  duration_ms: 194.623556
+  type: 'test'
+  ...
+# Subtest: center の send の無い turn（peer）も running になる
+ok 52 - center の send の無い turn（peer）も running になる
+  ---
+  duration_ms: 102.093908
+  type: 'test'
+  ...
+# Subtest: 途中（result 前）で落ちた turn は interrupted の turn_end で 1 回閉じる
+ok 53 - 途中（result 前）で落ちた turn は interrupted の turn_end で 1 回閉じる
+  ---
+  duration_ms: 83.702016
+  type: 'test'
+  ...
+# Subtest: 添付: 画像は content block、ほかは path を文に足す。大きすぎる画像は断る
+ok 54 - 添付: 画像は content block、ほかは path を文に足す。大きすぎる画像は断る
+  ---
+  duration_ms: 139.481513
+  type: 'test'
+  ...
+# Subtest: 起動の引数: providerOptions の pluginDirs・mcpConfig・settings・appendSystemPrompt がそのまま渡る
+ok 55 - 起動の引数: providerOptions の pluginDirs・mcpConfig・settings・appendSystemPrompt がそのまま渡る
+  ---
+  duration_ms: 61.42049
+  type: 'test'
+  ...
+# Subtest: 新規: echo して close で cancelled 1 回
+ok 56 - 新規: echo して close で cancelled 1 回
+  ---
+  duration_ms: 76.570251
+  type: 'test'
+  ...
+# Subtest: resume: --resume が渡り、session id が続く
+ok 57 - resume: --resume が渡り、session id が続く
+  ---
+  duration_ms: 49.187015
+  type: 'test'
+  ...
+# Subtest: 断片に割れた行も 1 つの event になる
+ok 58 - 断片に割れた行も 1 つの event になる
+  ---
+  duration_ms: 85.052737
+  type: 'test'
+  ...
+# Subtest: crash は 1 回起こし直し、2 回目は crashed、session 無しは session_missing
+ok 59 - crash は 1 回起こし直し、2 回目は crashed、session 無しは session_missing
+  ---
+  duration_ms: 415.388833
+  type: 'test'
+  ...
+# Subtest: 実行 file が無い: executable_missing
+ok 60 - 実行 file が無い: executable_missing
+  ---
+  duration_ms: 5.351101
+  type: 'test'
+  ...
+# Subtest: 許可: allow / deny が claude へ返る
+ok 61 - 許可: allow / deny が claude へ返る
+  ---
+  duration_ms: 118.194908
+  type: 'test'
+  ...
+# Subtest: 許可の取り消し: claude が取り消すと問いの signal が abort される
+ok 62 - 許可の取り消し: claude が取り消すと問いの signal が abort される
+  ---
+  duration_ms: 57.753178
+  type: 'test'
+  ...
+# Subtest: 割り込み・setModel は control で通る
+ok 63 - 割り込み・setModel は control で通る
+  ---
+  duration_ms: 54.369427
+  type: 'test'
+  ...
+# Subtest: signal の abort で cancelled、子孫の process が残らない
+ok 64 - signal の abort で cancelled、子孫の process が残らない
+  ---
+  duration_ms: 345.907349
+  type: 'test'
+  ...
+# Subtest: is_error / 非 success subtype の result は provider_error（文は元のまま）、認証切れは auth_missing
+ok 65 - is_error / 非 success subtype の result は provider_error（文は元のまま）、認証切れは auth_missing
+  ---
+  duration_ms: 425.648726
+  type: 'test'
+  ...
+# Subtest: fixture の行の列から期待の event 列（seq は付けない）
+ok 66 - fixture の行の列から期待の event 列（seq は付けない）
+  ---
+  duration_ms: 6.973272
+  type: 'test'
+  ...
+# Subtest: partial の合成: 差分は partial で出し、確定の assistant で消える
+ok 67 - partial の合成: 差分は partial で出し、確定の assistant で消える
+  ---
+  duration_ms: 1.134503
+  type: 'test'
+  ...
+# Subtest: tool_call と tool_result の id が対になり、subagent の子は親の tool_use_id を持つ
+ok 68 - tool_call と tool_result の id が対になり、subagent の子は親の tool_use_id を持つ
+  ---
+  duration_ms: 1.436855
+  type: 'test'
+  ...
+# Subtest: 64 KiB 超の tool_result・tool_call.input は先頭 16 KiB と truncated
+ok 69 - 64 KiB 超の tool_result・tool_call.input は先頭 16 KiB と truncated
+  ---
+  duration_ms: 1.799468
+  type: 'test'
+  ...
+# Subtest: 未知の行・JSON でない行・知らない system は notice（落とさない）、空行・hook は出さない
+ok 70 - 未知の行・JSON でない行・知らない system は notice（落とさない）、空行・hook は出さない
+  ---
+  duration_ms: 1.083254
+  type: 'test'
+  ...
+# Subtest: login 切れ: assistant の authentication_failed は notice auth_required、result は turn_end error
+ok 71 - login 切れ: assistant の authentication_failed は notice auth_required、result は turn_end error
+  ---
+  duration_ms: 0.472742
+  type: 'test'
+  ...
+# Subtest: 答えた ask は後の control_cancel_request で cancelled にしない
+ok 72 - 答えた ask は後の control_cancel_request で cancelled にしない
+  ---
+  duration_ms: 0.54724
+  type: 'test'
+  ...
+# Subtest: system/status は notice にしない: permissionMode が在れば status（turn の途中は running、待機中は idle）、無ければ出さない
+ok 73 - system/status は notice にしない: permissionMode が在れば status（turn の途中は running、待機中は idle）、無ければ出さない
+  ---
+  duration_ms: 4.819462
+  type: 'test'
+  ...
+# Subtest: task: 実測の形（task_id と tool_use_id は別。task_updated は覚えた対応で toolUseId を埋める）
+ok 74 - task: 実測の形（task_id と tool_use_id は別。task_updated は覚えた対応で toolUseId を埋める）
+  ---
+  duration_ms: 1.272406
+  type: 'test'
+  ...
+# Subtest: 知らない行の notice は type の名前だけ（生の JSON・利用制限の値を本文に入れない）、rate_limit_event は読み捨て
+ok 75 - 知らない行の notice は type の名前だけ（生の JSON・利用制限の値を本文に入れない）、rate_limit_event は読み捨て
+  ---
+  duration_ms: 3.833994
+  type: 'test'
+  ...
+# Subtest: system init の status は running（turn の始めに idle を出さない）
+ok 76 - system init の status は running（turn の始めに idle を出さない）
+  ---
+  duration_ms: 0.38027
+  type: 'test'
+  ...
+# Subtest: assistant の知らない block の notice は type の名前だけ（生の JSON を入れない）
+ok 77 - assistant の知らない block の notice は type の名前だけ（生の JSON を入れない）
+  ---
+  duration_ms: 0.358874
+  type: 'test'
+  ...
+# Subtest: isExternalUserLine: origin.kind human は自分の発言（外ではない）。live の normalizer も出さない
+ok 78 - isExternalUserLine: origin.kind human は自分の発言（外ではない）。live の normalizer も出さない
+  ---
+  duration_ms: 20.372928
+  type: 'test'
+  ...
+# Subtest: system permission_check_status は text に status（checking / done）を入れる。知らない system は他の項目を text に添える
+ok 79 - system permission_check_status は text に status（checking / done）を入れる。知らない system は他の項目を text に添える
+  ---
+  duration_ms: 0.410677
+  type: 'test'
+  ...
+# Subtest: 知らない system の level（warning / error）は notice の level に残す
+ok 80 - 知らない system の level（warning / error）は notice の level に残す
+  ---
+  duration_ms: 0.341433
+  type: 'test'
+  ...
+# Subtest: permission_check_status は tool_use_id・agent_id を添える（無ければ付けない）
+ok 81 - permission_check_status は tool_use_id・agent_id を添える（無ければ付けない）
+  ---
+  duration_ms: 0.311688
+  type: 'test'
+  ...
+# Subtest: 知らない system は決めた項目だけ（512 文字まで）。memory_* は名前だけ
+ok 82 - 知らない system は決めた項目だけ（512 文字まで）。memory_* は名前だけ
+  ---
+  duration_ms: 0.355939
+  type: 'test'
+  ...
+# Subtest: file_attachments_missing・files_persisted・plugin_install・圧縮の失敗は独立して出る
+ok 83 - file_attachments_missing・files_persisted・plugin_install・圧縮の失敗は独立して出る
+  ---
+  duration_ms: 0.977491
+  type: 'test'
+  ...
+# Subtest: rate_limit_event: allowed は出さず、allowed 以外は日本語 1 行で、同じ状態が続く間は 1 回だけ
+ok 84 - rate_limit_event: allowed は出さず、allowed 以外は日本語 1 行で、同じ状態が続く間は 1 回だけ
+  ---
+  duration_ms: 0.694571
+  type: 'test'
+  ...
+# Subtest: claude plugin: worker through the contract
+    # Subtest: new run: session id / events / result
+    ok 1 - new run: session id / events / result
+      ---
+      duration_ms: 59.649387
+      type: 'test'
+      ...
+    # Subtest: resume uses --resume with resumeRef
+    ok 2 - resume uses --resume with resumeRef
+      ---
+      duration_ms: 36.493733
+      type: 'test'
+      ...
+    # Subtest: stdout split across chunks
+    ok 3 - stdout split across chunks
+      ---
+      duration_ms: 107.317803
+      type: 'test'
+      ...
+    # Subtest: failure: provider_error with stderr
+    ok 4 - failure: provider_error with stderr
+      ---
+      duration_ms: 42.49425
+      type: 'test'
+      ...
+    # Subtest: session missing
+    ok 5 - session missing
+      ---
+      duration_ms: 47.632101
+      type: 'test'
+      ...
+    # Subtest: no result line: output_invalid
+    ok 6 - no result line: output_invalid
+      ---
+      duration_ms: 37.620048
+      type: 'test'
+      ...
+    # Subtest: is_error / non-success subtype result: provider_error with original text (worker)
+    ok 7 - is_error / non-success subtype result: provider_error with original text (worker)
+      ---
+      duration_ms: 236.812453
+      type: 'test'
+      ...
+    # Subtest: auth expiry -> auth_missing; usage limit / model refusal stay provider_error with text
+    ok 8 - auth expiry -> auth_missing; usage limit / model refusal stay provider_error with text
+      ---
+      duration_ms: 664.990125
+      type: 'test'
+      ...
+    # Subtest: close() mid-run emits exactly one cancelled run_end, even racing with abort
+    ok 9 - close() mid-run emits exactly one cancelled run_end, even racing with abort
+      ---
+      duration_ms: 309.073449
+      type: 'test'
+      ...
+    # Subtest: timeout kills and reports timed_out
+    ok 10 - timeout kills and reports timed_out
+      ---
+      duration_ms: 323.761922
+      type: 'test'
+      ...
+    # Subtest: abort kills the process group and ends cancelled
+    ok 11 - abort kills the process group and ends cancelled
+      ---
+      duration_ms: 511.537707
+      type: 'test'
+      ...
+    # Subtest: grandchild holding the pipe: run returns after closeGraceMs, grandchild left only if it escaped (no hang)
+    ok 12 - grandchild holding the pipe: run returns after closeGraceMs, grandchild left only if it escaped (no hang)
+      ---
+      duration_ms: 467.827665
+      type: 'test'
+      ...
+    # Subtest: hooks: onSpawn, onRawLine, onExit once (before terminal)
+    ok 13 - hooks: onSpawn, onRawLine, onExit once (before terminal)
+      ---
+      duration_ms: 54.430692
+      type: 'test'
+      ...
+    # Subtest: structured output: kept when schema matches, dropped + output_invalid when not, absent when none
+    ok 14 - structured output: kept when schema matches, dropped + output_invalid when not, absent when none
+      ---
+      duration_ms: 178.225083
+      type: 'test'
+      ...
+    # Subtest: executable missing
+    ok 15 - executable missing
+      ---
+      duration_ms: 14.527884
+      type: 'test'
+      ...
+    # Subtest: probe: version and missing
+    ok 16 - probe: version and missing
+      ---
+      duration_ms: 12.865696
+      type: 'test'
+      ...
+    # Subtest: RunResult mapping covers every ClaudeRunResult field
+    ok 17 - RunResult mapping covers every ClaudeRunResult field
+      ---
+      duration_ms: 3.62092
+      type: 'test'
+      ...
+    1..17
+ok 85 - claude plugin: worker through the contract
+  ---
+  duration_ms: 3118.465282
+  type: 'suite'
+  ...
+# Subtest: claude plugin: argv golden through the contract
+    # Subtest: golden: new_min
+    ok 1 - golden: new_min
+      ---
+      duration_ms: 90.823783
+      type: 'test'
+      ...
+    # Subtest: golden: resume_min
+    ok 2 - golden: resume_min
+      ---
+      duration_ms: 64.111267
+      type: 'test'
+      ...
+    # Subtest: golden: new_model
+    ok 3 - golden: new_model
+      ---
+      duration_ms: 43.9089
+      type: 'test'
+      ...
+    # Subtest: golden: resume_model
+    ok 4 - golden: resume_model
+      ---
+      duration_ms: 58.17905
+      type: 'test'
+      ...
+    # Subtest: golden: extra_args
+    ok 5 - golden: extra_args
+      ---
+      duration_ms: 36.657185
+      type: 'test'
+      ...
+    # Subtest: golden: worker_args
+    ok 6 - golden: worker_args
+      ---
+      duration_ms: 34.527384
+      type: 'test'
+      ...
+    # Subtest: golden: mcp
+    ok 7 - golden: mcp
+      ---
+      duration_ms: 44.005546
+      type: 'test'
+      ...
+    # Subtest: golden: schema
+    ok 8 - golden: schema
+      ---
+      duration_ms: 45.63062
+      type: 'test'
+      ...
+    # Subtest: golden: dash_prompt
+    ok 9 - golden: dash_prompt
+      ---
+      duration_ms: 35.261042
+      type: 'test'
+      ...
+    # Subtest: golden: empty_tools
+    ok 10 - golden: empty_tools
+      ---
+      duration_ms: 50.183485
+      type: 'test'
+      ...
+    # Subtest: golden: extra_tools
+    ok 11 - golden: extra_tools
+      ---
+      duration_ms: 33.134638
+      type: 'test'
+      ...
+    # Subtest: golden: sandbox_on
+    ok 12 - golden: sandbox_on
+      ---
+      duration_ms: 40.239044
+      type: 'test'
+      ...
+    # Subtest: golden: sandbox_off
+    ok 13 - golden: sandbox_off
+      ---
+      duration_ms: 49.252737
+      type: 'test'
+      ...
+    # Subtest: golden: all
+    ok 14 - golden: all
+      ---
+      duration_ms: 48.829858
+      type: 'test'
+      ...
+    1..14
+ok 86 - claude plugin: argv golden through the contract
+  ---
+  duration_ms: 676.189829
+  type: 'suite'
+  ...
+# Subtest: 名前: ref-<フォルダの名前>。使えない文字は - に置き換え、空と重なりは番号を付ける
+ok 87 - 名前: ref-<フォルダの名前>。使えない文字は - に置き換え、空と重なりは番号を付ける
+  ---
+  duration_ms: 14.583434
+  type: 'test'
+  ...
+# Subtest: sync: .claude に在る skills・commands・agents だけを symlink にする。hooks と settings は渡さない。参照フォルダは変わらない
+ok 88 - sync: .claude に在る skills・commands・agents だけを symlink にする。hooks と settings は渡さない。参照フォルダは変わらない
+  ---
+  duration_ms: 40.659491
+  type: 'test'
+  ...
+# Subtest: sync: 参照フォルダが無い・どれにも .claude が無い時は置き場を作らない
+ok 89 - sync: 参照フォルダが無い・どれにも .claude が無い時は置き場を作らない
+  ---
+  duration_ms: 10.695205
+  type: 'test'
+  ...
+# Subtest: sync: 起動のたびに作り直す（外したフォルダ・足された .claude・置き場に足された symlink）。作りかけと古い物は残らず、参照フォルダは残る
+ok 90 - sync: 起動のたびに作り直す（外したフォルダ・足された .claude・置き場に足された symlink）。作りかけと古い物は残らず、参照フォルダは残る
+  ---
+  duration_ms: 18.335294
+  type: 'test'
+  ...
+# Subtest: session の名前の大文字と小文字だけが違っても、置き場は別
+ok 91 - session の名前の大文字と小文字だけが違っても、置き場は別
+  ---
+  duration_ms: 8.16053
+  type: 'test'
+  ...
+# Subtest: remove: その session の置き場だけを消す。symlink の先は残る。無い時は何もしない
+ok 92 - remove: その session の置き場だけを消す。symlink の先は残る。無い時は何もしない
+  ---
+  duration_ms: 11.288756
+  type: 'test'
+  ...
+# Subtest: 片付け: center が作った物でない file は消さない。置き場が symlink に差し替えられていても、先に触らない
+ok 93 - 片付け: center が作った物でない file は消さない。置き場が symlink に差し替えられていても、先に触らない
+  ---
+  duration_ms: 16.027622
+  type: 'test'
+  ...
+# Subtest: sync: 置き場に書けない時は投げず、plugin 無しを返し、log に理由が 1 行。書けるようになれば次の起動で作る
+ok 94 - sync: 置き場に書けない時は投げず、plugin 無しを返し、log に理由が 1 行。書けるようになれば次の起動で作る
+  ---
+  duration_ms: 3.619563
+  type: 'test'
+  ...
+# Subtest: sync: 作った後に置き場へ入れ替えられない時も同じ。作りかけは残さず、参照フォルダは残る
+ok 95 - sync: 作った後に置き場へ入れ替えられない時も同じ。作りかけは残さず、参照フォルダは残る
+  ---
+  duration_ms: 4.628325
+  type: 'test'
+  ...
+# Subtest: 同時の作り直し: 別の process が同じ session の置き場を作り直し続けても、どれも失敗せず、最後は揃った 1 つだけが残る
+ok 96 - 同時の作り直し: 別の process が同じ session の置き場を作り直し続けても、どれも失敗せず、最後は揃った 1 つだけが残る
+  ---
+  duration_ms: 1528.948454
+  type: 'test'
+  ...
+# Subtest: 同時の作り直し: 参照フォルダが違う process が重なっても、どれも失敗せず、最後はどちらかの揃った 1 つだけが残る
+ok 97 - 同時の作り直し: 参照フォルダが違う process が重なっても、どれも失敗せず、最後はどちらかの揃った 1 つだけが残る
+  ---
+  duration_ms: 1610.686107
+  type: 'test'
+  ...
+# Subtest: 同じ中身の置き場は、作り直さない（動いている claude の足元を入れ替えない）
+ok 98 - 同じ中身の置き場は、作り直さない（動いている claude の足元を入れ替えない）
+  ---
+  duration_ms: 4.875776
+  type: 'test'
+  ...
+# Subtest: worker: process の扱い
+    # Subtest: detached: 子は自分の group の leader（pgid == pid）
+    ok 1 - detached: 子は自分の group の leader（pgid == pid）
+      ---
+      duration_ms: 442.431811
+      type: 'test'
+      ...
+    # Subtest: 時間切れは SIGKILL（SIGTERM を無視する子も死ぬ）
+    ok 2 - 時間切れは SIGKILL（SIGTERM を無視する子も死ぬ）
+      ---
+      duration_ms: 322.48608
+      type: 'test'
+      ...
+    # Subtest: exit の後に pipe を握る孫: closeGraceMs で pipe を破棄して返る
+    ok 3 - exit の後に pipe を握る孫: closeGraceMs で pipe を破棄して返る
+      ---
+      duration_ms: 366.910856
+      type: 'test'
+      ...
+    # Subtest: onExit は終端の前に 1 回
+    ok 4 - onExit は終端の前に 1 回
+      ---
+      duration_ms: 51.536702
+      type: 'test'
+      ...
+    1..4
+ok 99 - worker: process の扱い
+  ---
+  duration_ms: 1193.279411
+  type: 'suite'
+  ...
+# Subtest: 起動前の abort の競り合い（実 process）
+    # Subtest: worker: 実行 file の解決中に abort → 子を起こさず cancelled 1 回
+    ok 1 - worker: 実行 file の解決中に abort → 子を起こさず cancelled 1 回
+      ---
+      duration_ms: 555.332248
+      type: 'test'
+      ...
+    # Subtest: worker: spawn の直後（onSpawn の中）で abort → 子が残らない
+    ok 2 - worker: spawn の直後（onSpawn の中）で abort → 子が残らない
+      ---
+      duration_ms: 54.499794
+      type: 'test'
+      ...
+    # Subtest: 対話: 実行 file の解決中に abort → 子を起こさず cancelled
+    ok 3 - 対話: 実行 file の解決中に abort → 子を起こさず cancelled
+      ---
+      duration_ms: 553.464766
+      type: 'test'
+      ...
+    1..3
+ok 100 - 起動前の abort の競り合い（実 process）
+  ---
+  duration_ms: 1164.06078
+  type: 'suite'
+  ...
+# Subtest: MCP・AUTH_RE
+    # Subtest: buildMcpConfig: http の headers・stdio の env と args を載せる
+    ok 1 - buildMcpConfig: http の headers・stdio の env と args を載せる
+      ---
+      duration_ms: 1.163562
+      type: 'test'
+      ...
+    # Subtest: AUTH_RE: 認証切れに当たり、上限・model の拒否には当たらない
+    ok 2 - AUTH_RE: 認証切れに当たり、上限・model の拒否には当たらない
+      ---
+      duration_ms: 0.479442
+      type: 'test'
+      ...
+    1..2
+ok 101 - MCP・AUTH_RE
+  ---
+  duration_ms: 1.995542
+  type: 'suite'
+  ...
+# Subtest: runClaude: 最後の result の structured_output を返す
+ok 102 - runClaude: 最後の result の structured_output を返す
+  ---
+  duration_ms: 74.870778
+  type: 'test'
+  ...
+# Subtest: runClaude: 成功（最終行に改行無し、ログ追記）
+ok 103 - runClaude: 成功（最終行に改行無し、ログ追記）
+  ---
+  duration_ms: 35.866333
+  type: 'test'
+  ...
+# Subtest: runClaude: env が子プロセスに渡る
+ok 104 - runClaude: env が子プロセスに渡る
+  ---
+  duration_ms: 35.09602
+  type: 'test'
+  ...
+# Subtest: runClaude: 非ゼロ終了は stderr を detail にする
+ok 105 - runClaude: 非ゼロ終了は stderr を detail にする
+  ---
+  duration_ms: 38.005532
+  type: 'test'
+  ...
+# Subtest: runClaude: stderr 無しの非ゼロ終了は終了コード
+ok 106 - runClaude: stderr 無しの非ゼロ終了は終了コード
+  ---
+  duration_ms: 32.768058
+  type: 'test'
+  ...
+# Subtest: runClaude: タイムアウト
+ok 107 - runClaude: タイムアウト
+  ---
+  duration_ms: 205.539183
+  type: 'test'
+  ...
+# Subtest: runClaude: session 無しを sessionMissing として返す
+ok 108 - runClaude: session 無しを sessionMissing として返す
+  ---
+  duration_ms: 40.630192
+  type: 'test'
+  ...
+# Subtest: runClaude: 成功として読めない応答は失敗
+ok 109 - runClaude: 成功として読めない応答は失敗
+  ---
+  duration_ms: 40.847594
+  type: 'test'
+  ...
+# Subtest: runClaude: 起動できない実行ファイルは reject せず失敗
+ok 110 - runClaude: 起動できない実行ファイルは reject せず失敗
+  ---
+  duration_ms: 4.932443
+  type: 'test'
+  ...
+# Subtest: killGroup: pid 無しの子は child.kill に落ちる。実プロセスは process group ごと止める
+ok 111 - killGroup: pid 無しの子は child.kill に落ちる。実プロセスは process group ごと止める
+  ---
+  duration_ms: 116.635663
+  type: 'test'
+  ...
+# Subtest: runClaude: onLine は空でない行ごとに呼ばれ、例外は握る。ログ・結果は変わらない
+ok 112 - runClaude: onLine は空でない行ごとに呼ばれ、例外は握る。ログ・結果は変わらない
+  ---
+  duration_ms: 39.512652
+  type: 'test'
+  ...
+# Subtest: runClaude: signal で終了した子は signal を返す。タイムアウトは timedOut
+ok 113 - runClaude: signal で終了した子は signal を返す。タイムアウトは timedOut
+  ---
+  duration_ms: 63.52422
+  type: 'test'
+  ...
+# Subtest: runClaude: 終了コード 1 + result 行が Prompt is too long なら detail と errorText にその文が出る
+ok 114 - runClaude: 終了コード 1 + result 行が Prompt is too long なら detail と errorText にその文が出る
+  ---
+  duration_ms: 33.049255
+  type: 'test'
+  ...
+# Subtest: runClaude: 成功の result 行から usage を返す
+ok 115 - runClaude: 成功の result 行から usage を返す
+  ---
+  duration_ms: 32.787313
+  type: 'test'
+  ...
+# Subtest: runClaude: 終了した子の stdout を別 process group の孫が握っていても、猶予の後に結果を返す
+ok 116 - runClaude: 終了した子の stdout を別 process group の孫が握っていても、猶予の後に結果を返す
+  ---
+  duration_ms: 343.679451
+  type: 'test'
+  ...
+# Subtest: runClaude: onExit は run の終わりに 1 回呼ばれる
+ok 117 - runClaude: onExit は run の終わりに 1 回呼ばれる
+  ---
+  duration_ms: 58.638663
+  type: 'test'
+  ...
+# Subtest: runClaude: exit の後も pipe を握る孫がいれば、closeGraceMs の後に pipe を破棄する
+ok 118 - runClaude: exit の後も pipe を握る孫がいれば、closeGraceMs の後に pipe を破棄する
+  ---
+  duration_ms: 277.660967
+  type: 'test'
+  ...
+# Subtest: stream の引数は移す前の出力と 1 字も変わらない
+ok 119 - stream の引数は移す前の出力と 1 字も変わらない
+  ---
+  duration_ms: 2.700028
+  type: 'test'
+  ...
+# Subtest: TUI の引数から stream の引数を抜く結果も変わらない
+ok 120 - TUI の引数から stream の引数を抜く結果も変わらない
+  ---
+  duration_ms: 0.431993
+  type: 'test'
+  ...
+# Subtest: buildClaudeStreamArgs: stream の形の引数と任意の引数
+ok 121 - buildClaudeStreamArgs: stream の形の引数と任意の引数
+  ---
+  duration_ms: 3.046688
+  type: 'test'
+  ...
+# Subtest: LineSplitter・classifyRawLine: chunk をつなぎ、壊れた行は unknown
+ok 122 - LineSplitter・classifyRawLine: chunk をつなぎ、壊れた行は unknown
+  ---
+  duration_ms: 0.760606
+  type: 'test'
+  ...
+# Subtest: 行の往復: stdin へ書いた行に偽の claude が返し、stdin を閉じると code 0 で終わる
+ok 123 - 行の往復: stdin へ書いた行に偽の claude が返し、stdin を閉じると code 0 で終わる
+  ---
+  duration_ms: 66.859264
+  type: 'test'
+  ...
+# Subtest: chunk の分かれ・壊れた行・改行の無い最後の行・stderr の本文を log に出さない
+ok 124 - chunk の分かれ・壊れた行・改行の無い最後の行・stderr の本文を log に出さない
+  ---
+  duration_ms: 83.779227
+  type: 'test'
+  ...
+# Subtest: 停止: stdin を閉じても終わらなければ SIGTERM
+ok 125 - 停止: stdin を閉じても終わらなければ SIGTERM
+  ---
+  duration_ms: 147.088434
+  type: 'test'
+  ...
+# Subtest: 停止: SIGTERM も無視すれば SIGKILL
+ok 126 - 停止: SIGTERM も無視すれば SIGKILL
+  ---
+  duration_ms: 353.273768
+  type: 'test'
+  ...
+# Subtest: 停止: stdin が先に壊れても（EPIPE）SIGTERM の timer は仕掛けられ、stop が解ける
+ok 127 - 停止: stdin が先に壊れても（EPIPE）SIGTERM の timer は仕掛けられ、stop が解ける
+  ---
+  duration_ms: 177.057912
+  type: 'test'
+  ...
+# Subtest: 終わりは stdout を読み終えた後: leader の exit の後に届く最後の result も onExit より前に渡す
+ok 128 - 終わりは stdout を読み終えた後: leader の exit の後に届く最後の result も onExit より前に渡す
+  ---
+  duration_ms: 407.474556
+  type: 'test'
+  ...
+# Subtest: leader が先に終わっても、stop で子の process group（孫）に signal が届く
+ok 129 - leader が先に終わっても、stop で子の process group（孫）に signal が届く
+  ---
+  duration_ms: 109.483405
+  type: 'test'
+  ...
+# Subtest: 子の異常終了: code を知らせる
+ok 130 - 子の異常終了: code を知らせる
+  ---
+  duration_ms: 74.166522
+  type: 'test'
+  ...
+# Subtest: 起動の失敗: 無い実行ファイルは onError と onExit
+ok 131 - 起動の失敗: 無い実行ファイルは onError と onExit
+  ---
+  duration_ms: 13.03557
+  type: 'test'
+  ...
+# Subtest: 先頭の byte: 別の会話の先頭の行は 64 byte では見分けられず、照らす長さなら見分けられる
+ok 132 - 先頭の byte: 別の会話の先頭の行は 64 byte では見分けられず、照らす長さなら見分けられる
+  ---
+  duration_ms: 24.366721
+  type: 'test'
+  ...
+# Subtest: 作り直し: 消えて、前より大きい file に替わっても、頭から読む（watch）
+ok 133 - 作り直し: 消えて、前より大きい file に替わっても、頭から読む（watch）
+  ---
+  duration_ms: 97.260321
+  type: 'test'
+  ...
+# Subtest: 作り直し: 消えずに中身が書き換わり、前より大きくても、頭から読む（watch）
+ok 134 - 作り直し: 消えずに中身が書き換わり、前より大きくても、頭から読む（watch）
+  ---
+  duration_ms: 94.604186
+  type: 'test'
+  ...
+# Subtest: 作り直し: 起こす前に在った file が、消えて大きい file に替わった（promptWritten）
+ok 135 - 作り直し: 起こす前に在った file が、消えて大きい file に替わった（promptWritten）
+  ---
+  duration_ms: 4.317804
+  type: 'test'
+  ...
+# Subtest: 作り直し: 消えずに書き換わった（promptWritten）
+ok 136 - 作り直し: 消えずに書き換わった（promptWritten）
+  ---
+  duration_ms: 4.018703
+  type: 'test'
+  ...
+# Subtest: 追記だけ: 前に在った行は読み直さず、増えた分だけを 1 回だけ見る
+ok 137 - 追記だけ: 前に在った行は読み直さず、増えた分だけを 1 回だけ見る
+  ---
+  duration_ms: 330.180865
+  type: 'test'
+  ...
+# Subtest: 消えて戻った時（F）: 開く時に消えていたら控えを忘れ、同じ inode・同じ先頭で大きくなって戻った file を頭から読む（watch）
+ok 138 - 消えて戻った時（F）: 開く時に消えていたら控えを忘れ、同じ inode・同じ先頭で大きくなって戻った file を頭から読む（watch）
+  ---
+  duration_ms: 215.629363
+  type: 'test'
+  ...
+# Subtest: argv golden: new_min
+ok 139 - argv golden: new_min
+  ---
+  duration_ms: 3.105419
+  type: 'test'
+  ...
+# Subtest: argv golden: resume_min
+ok 140 - argv golden: resume_min
+  ---
+  duration_ms: 0.369226
+  type: 'test'
+  ...
+# Subtest: argv golden: new_model
+ok 141 - argv golden: new_model
+  ---
+  duration_ms: 0.186129
+  type: 'test'
+  ...
+# Subtest: argv golden: resume_model
+ok 142 - argv golden: resume_model
+  ---
+  duration_ms: 0.170572
+  type: 'test'
+  ...
+# Subtest: argv golden: extra_args
+ok 143 - argv golden: extra_args
+  ---
+  duration_ms: 0.292197
+  type: 'test'
+  ...
+# Subtest: argv golden: worker_args
+ok 144 - argv golden: worker_args
+  ---
+  duration_ms: 0.247446
+  type: 'test'
+  ...
+# Subtest: argv golden: mcp
+ok 145 - argv golden: mcp
+  ---
+  duration_ms: 0.210791
+  type: 'test'
+  ...
+# Subtest: argv golden: schema
+ok 146 - argv golden: schema
+  ---
+  duration_ms: 0.223345
+  type: 'test'
+  ...
+# Subtest: argv golden: dash_prompt
+ok 147 - argv golden: dash_prompt
+  ---
+  duration_ms: 0.411012
+  type: 'test'
+  ...
+# Subtest: argv golden: empty_tools
+ok 148 - argv golden: empty_tools
+  ---
+  duration_ms: 0.474918
+  type: 'test'
+  ...
+# Subtest: argv golden: extra_tools
+ok 149 - argv golden: extra_tools
+  ---
+  duration_ms: 0.132921
+  type: 'test'
+  ...
+# Subtest: argv golden: sandbox_on
+ok 150 - argv golden: sandbox_on
+  ---
+  duration_ms: 0.106061
+  type: 'test'
+  ...
+# Subtest: argv golden: sandbox_off
+ok 151 - argv golden: sandbox_off
+  ---
+  duration_ms: 0.081648
+  type: 'test'
+  ...
+# Subtest: argv golden: all
+ok 152 - argv golden: all
+  ---
+  duration_ms: 0.083358
+  type: 'test'
+  ...
+# Subtest: claude: buildClaudeArgs new（ツール指定なし）
+ok 153 - claude: buildClaudeArgs new（ツール指定なし）
+  ---
+  duration_ms: 8.028908
+  type: 'test'
+  ...
+# Subtest: claude: capBashSandbox true は --settings に sandbox を入れず、remember の plugin は切る（new / resume）
+ok 154 - claude: capBashSandbox true は --settings に sandbox を入れず、remember の plugin は切る（new / resume）
+  ---
+  duration_ms: 0.792762
+  type: 'test'
+  ...
+# Subtest: claude: --settings の enabledPlugins は remember だけを false にする（sandbox を切る時・切らない時、new / resume）
+ok 155 - claude: --settings の enabledPlugins は remember だけを false にする（sandbox を切る時・切らない時、new / resume）
+  ---
+  duration_ms: 7.886056
+  type: 'test'
+  ...
+# Subtest: claude: --settings は new / resume とも既定で付き、id と -- の前・値は 1 つ
+ok 156 - claude: --settings は new / resume とも既定で付き、id と -- の前・値は 1 つ
+  ---
+  duration_ms: 0.49148
+  type: 'test'
+  ...
+# Subtest: claude: --setting-sources project,local は new / resume とも 1 つ付き、値は 1 要素。--settings の後・extraArgs の前
+ok 157 - claude: --setting-sources project,local は new / resume とも 1 つ付き、値は 1 要素。--settings の後・extraArgs の前
+  ---
+  duration_ms: 0.509506
+  type: 'test'
+  ...
+# Subtest: claude: buildClaudeArgs resume + ツール + extraArgs
+ok 158 - claude: buildClaudeArgs resume + ツール + extraArgs
+  ---
+  duration_ms: 0.313601
+  type: 'test'
+  ...
+# Subtest: claude: extraAllowedTools・extraDisallowedTools は config の値の後ろに足す。config が空でも付く
+ok 159 - claude: extraAllowedTools・extraDisallowedTools は config の値の後ろに足す。config が空でも付く
+  ---
+  duration_ms: 0.416051
+  type: 'test'
+  ...
+# Subtest: claude: jsonSchema は --json-schema <値 1 つ> で、-- の前・session id の前に付く。無ければ付けない
+ok 160 - claude: jsonSchema は --json-schema <値 1 つ> で、-- の前・session id の前に付く。無ければ付けない
+  ---
+  duration_ms: 0.430097
+  type: 'test'
+  ...
+# Subtest: claude: readResultEnvelope は structured_output と session_id も返す
+ok 161 - claude: readResultEnvelope は structured_output と session_id も返す
+  ---
+  duration_ms: 0.709662
+  type: 'test'
+  ...
+# Subtest: claude: readResultEnvelope
+ok 162 - claude: readResultEnvelope
+  ---
+  duration_ms: 0.832228
+  type: 'test'
+  ...
+# Subtest: claude: mcp-config（JSON の文字列）/ append-system-prompt（文）/ extraAllowedTools の並び。file の path の option は使わない
+ok 163 - claude: mcp-config（JSON の文字列）/ append-system-prompt（文）/ extraAllowedTools の並び。file の path の option は使わない
+  ---
+  duration_ms: 0.524352
+  type: 'test'
+  ...
+# Subtest: readResultDetails: 最後の応答の context（累計でなく iterations の最後）と主モデルの contextWindow を読む
+ok 164 - readResultDetails: 最後の応答の context（累計でなく iterations の最後）と主モデルの contextWindow を読む
+  ---
+  duration_ms: 0.671038
+  type: 'test'
+  ...
+# Subtest: readResultDetails: is_error の result 文・errors 配列を error 文にする。result 行でなければ全部 null
+ok 165 - readResultDetails: is_error の result 文・errors 配列を error 文にする。result 行でなければ全部 null
+  ---
+  duration_ms: 0.352739
+  type: 'test'
+  ...
+# Subtest: claude: workerArgs（launch の画面の引数）は extraArgs の直後、--model・--session-id / --resume・-- の前に付く（new / resume）
+ok 166 - claude: workerArgs（launch の画面の引数）は extraArgs の直後、--model・--session-id / --resume・-- の前に付く（new / resume）
+  ---
+  duration_ms: 0.399898
+  type: 'test'
+  ...
+# Subtest: claude: workerArgs の --model は launch の model に負ける（launch の model が後ろ）。model が無ければ workerArgs の --model が残る
+ok 167 - claude: workerArgs の --model は launch の model に負ける（launch の model が後ろ）。model が無ければ workerArgs の --model が残る
+  ---
+  duration_ms: 0.380182
+  type: 'test'
+  ...
+# Subtest: claude: workerArgs が無い・空の配列なら、今までと同じ引数
+ok 168 - claude: workerArgs が無い・空の配列なら、今までと同じ引数
+  ---
+  duration_ms: 0.247926
+  type: 'test'
+  ...
+# Subtest: closing: claude
+    # Subtest: plugin だけ: abort に続く close() は、閉じる event と run_end を全部出し終えてから返る（すぐ返らない）
+    ok 1 - plugin だけ: abort に続く close() は、閉じる event と run_end を全部出し終えてから返る（すぐ返らない）
+      ---
+      duration_ms: 1272.620188
+      type: 'test'
+      ...
+    # Subtest: 包みを通す: stdin を閉じても SIGTERM でも終わらない process を上限の中で止め、閉じる event は cancelled の終端より前に届く
+    ok 2 - 包みを通す: stdin を閉じても SIGTERM でも終わらない process を上限の中で止め、閉じる event は cancelled の終端より前に届く
+      ---
+      duration_ms: 1264.06192
+      type: 'test'
+      ...
+    1..2
+ok 169 - closing: claude
+  ---
+  duration_ms: 2539.340563
+  type: 'suite'
+  ...
+# Subtest: closing: codex
+    # Subtest: plugin だけ: abort に続く close() は、閉じる event と run_end を全部出し終えてから返る（すぐ返らない）
+    ok 1 - plugin だけ: abort に続く close() は、閉じる event と run_end を全部出し終えてから返る（すぐ返らない）
+      ---
+      duration_ms: 1344.56947
+      type: 'test'
+      ...
+    # Subtest: 包みを通す: stdin を閉じても SIGTERM でも終わらない process を上限の中で止め、閉じる event は cancelled の終端より前に届く
+    ok 2 - 包みを通す: stdin を閉じても SIGTERM でも終わらない process を上限の中で止め、閉じる event は cancelled の終端より前に届く
+      ---
+      duration_ms: 1286.647424
+      type: 'test'
+      ...
+    1..2
+ok 170 - closing: codex
+  ---
+  duration_ms: 2633.017407
+  type: 'suite'
+  ...
+# Subtest: Claude 対話: 起動の失敗（initialize）の後の driver.stop の間に close が来ても、error のまま（raw）
+ok 171 - Claude 対話: 起動の失敗（initialize）の後の driver.stop の間に close が来ても、error のまま（raw）
+  ---
+  duration_ms: 273.70509
+  type: 'test'
+  ...
+# Subtest: Claude 対話: 起動の失敗（initialize）の後の driver.stop の間に close が来ても、error のまま（guard）
+ok 172 - Claude 対話: 起動の失敗（initialize）の後の driver.stop の間に close が来ても、error のまま（guard）
+  ---
+  duration_ms: 242.870741
+  type: 'test'
+  ...
+# Subtest: Claude 対話: 起動が済む前（理由が決まる前）の close は cancelled のまま
+ok 173 - Claude 対話: 起動が済む前（理由が決まる前）の close は cancelled のまま
+  ---
+  duration_ms: 0.948531
+  type: 'test'
+  ...
+# Subtest: initialize の往復の後に initialized を送り、未知の通知と JSON でない行も渡す
+ok 174 - initialize の往復の後に initialized を送り、未知の通知と JSON でない行も渡す
+  ---
+  duration_ms: 60.567597
+  type: 'test'
+  ...
+# Subtest: request と response を id で対応づけ、通知（thread/started）を渡す。error の response は kind error
+ok 175 - request と response を id で対応づけ、通知（thread/started）を渡す。error の response は kind error
+  ---
+  duration_ms: 49.592624
+  type: 'test'
+  ...
+# Subtest: 答えが来なければ timeout
+ok 176 - 答えが来なければ timeout
+  ---
+  duration_ms: 108.540554
+  type: 'test'
+  ...
+# Subtest: process が終わると待ちは全部 exited で解け、以後の request も exited
+ok 177 - process が終わると待ちは全部 exited で解け、以後の request も exited
+  ---
+  duration_ms: 41.75657
+  type: 'test'
+  ...
+# Subtest: server からの許可の request は handler に渡り、答えが response で返る
+ok 178 - server からの許可の request は handler に渡り、答えが response で返る
+  ---
+  duration_ms: 50.046019
+  type: 'test'
+  ...
+# Subtest: handler が無い時、許可は decline で返り、未知の request は error で返る
+ok 179 - handler が無い時、許可は decline で返り、未知の request は error で返る
+  ---
+  duration_ms: 49.055723
+  type: 'test'
+  ...
+# Subtest: handler が投げた時も decline で返る
+ok 180 - handler が投げた時も decline で返る
+  ---
+  duration_ms: 56.801193
+  type: 'test'
+  ...
+# Subtest: fallbackReply: fileChange は decline、他は error
+ok 181 - fallbackReply: fileChange は decline、他は error
+  ---
+  duration_ms: 0.460867
+  type: 'test'
+  ...
+# Subtest: 停止: stdin を閉じれば終わる
+ok 182 - 停止: stdin を閉じれば終わる
+  ---
+  duration_ms: 58.224142
+  type: 'test'
+  ...
+# Subtest: 停止: stdin を閉じても終わらなければ SIGTERM（group へ）
+ok 183 - 停止: stdin を閉じても終わらなければ SIGTERM（group へ）
+  ---
+  duration_ms: 140.602003
+  type: 'test'
+  ...
+# Subtest: 停止: SIGTERM も無視すれば SIGKILL
+ok 184 - 停止: SIGTERM も無視すれば SIGKILL
+  ---
+  duration_ms: 191.81968
+  type: 'test'
+  ...
+# Subtest: Codex worker: 失敗の turn の後、子を止める間に close が来ても outcome は error（cancelled にならない）
+ok 185 - Codex worker: 失敗の turn の後、子を止める間に close が来ても outcome は error（cancelled にならない）
+  ---
+  duration_ms: 53.754869
+  type: 'test'
+  ...
+# Subtest: contract: codex plugin (fake app-server, both modes)
+    # Subtest: send: accepted comes first; events caused by it come after the receipt; started (if any) settles
+    ok 1 - send: accepted comes first; events caused by it come after the receipt; started (if any) settles
+      ---
+      duration_ms: 112.450044
+      type: 'test'
+      ...
+    # Subtest: probe returns a result
+    ok 2 - probe returns a result
+      ---
+      duration_ms: 0.601599
+      type: 'test'
+      ...
+    # Subtest: worker run: exactly one terminal, last, order kept
+    ok 3 - worker run: exactly one terminal, last, order kept
+      ---
+      duration_ms: 90.298162
+      type: 'test'
+      ...
+    # Subtest: interactive run: send keeps order; close ends with cancelled once; close is idempotent
+    ok 4 - interactive run: send keeps order; close ends with cancelled once; close is idempotent
+      ---
+      duration_ms: 93.330215
+      type: 'test'
+      ...
+    # Subtest: interactive start takes no input (non-empty is invalid_request), and announces ready with a first status idle
+    ok 5 - interactive start takes no input (non-empty is invalid_request), and announces ready with a first status idle
+      ---
+      duration_ms: 61.211709
+      type: 'test'
+      ...
+    # Subtest: interrupt with no running turn is a typed not_running error
+    ok 6 - interrupt with no running turn is a typed not_running error
+      ---
+      duration_ms: 46.014905
+      type: 'test'
+      ...
+    # Subtest: abort signal ends the run as cancelled
+    ok 7 - abort signal ends the run as cancelled
+      ---
+      duration_ms: 1.085777
+      type: 'test'
+      ...
+    # Subtest: passes modelValue through without checking the catalog (unknown value and null)
+    ok 8 - passes modelValue through without checking the catalog (unknown value and null)
+      ---
+      duration_ms: 168.061933
+      type: 'test'
+      ...
+    # Subtest: resolveExecutable is optional and passed through to the plugin
+    ok 9 - resolveExecutable is optional and passed through to the plugin
+      ---
+      duration_ms: 0.604648
+      type: 'test'
+      ...
+    # Subtest: interactive run announces the provider session id as an event (not a hub/UI kind)
+    ok 10 - interactive run announces the provider session id as an event (not a hub/UI kind)
+      ---
+      duration_ms: 57.999031
+      type: 'test'
+      ...
+    # Subtest: setPermissionMode follows capabilities: supported works, unsupported is unsupported_operation
+    ok 11 - setPermissionMode follows capabilities: supported works, unsupported is unsupported_operation
+      ---
+      duration_ms: 45.066341
+      type: 'test'
+      ...
+    # Subtest: attachments reach the plugin with path and image flag
+    ok 12 - attachments reach the plugin with path and image flag
+      ---
+      duration_ms: 83.32598
+      type: 'test'
+      ...
+    # Subtest: approval decision (allow with remember and updatedInput) and kind/suggestions reach the host; the answer reaches the other side
+    ok 13 - approval decision (allow with remember and updatedInput) and kind/suggestions reach the host; the answer reaches the other side
+      ---
+      duration_ms: 55.666637
+      type: 'test'
+      ...
+    # Subtest: approval decision (deny with reason) and kind/suggestions reach the host; the answer reaches the other side
+    ok 14 - approval decision (deny with reason) and kind/suggestions reach the host; the answer reaches the other side
+      ---
+      duration_ms: 53.854084
+      type: 'test'
+      ...
+    # Subtest: approval decision (answer to a question) and kind/suggestions reach the host; the answer reaches the other side
+    ok 15 - approval decision (answer to a question) and kind/suggestions reach the host; the answer reaches the other side
+      ---
+      duration_ms: 52.767074
+      type: 'test'
+      ...
+    # Subtest: an answer decision is denied for a worker run (the question never reaches the host)
+    ok 16 - an answer decision is denied for a worker run (the question never reaches the host)
+      ---
+      duration_ms: 0.372996
+      type: 'test'
+      ...
+    # Subtest: RunUsage allows null per field
+    ok 17 - RunUsage allows null per field
+      ---
+      duration_ms: 0.104168
+      type: 'test'
+      ...
+    # Subtest: worker approval requests are denied without reaching the host
+    ok 18 - worker approval requests are denied without reaching the host
+      ---
+      duration_ms: 0.29718
+      type: 'test'
+      ...
+    # Subtest: abort that wins the spawn race: the plugin stops the late child itself, and the host hears nothing after the terminal
+    ok 19 - abort that wins the spawn race: the plugin stops the late child itself, and the host hears nothing after the terminal
+      ---
+      duration_ms: 121.496632
+      type: 'test'
+      ...
+    # Subtest: an unanswered permission request is cancelled (its signal aborts) when the run closes
+    ok 20 - an unanswered permission request is cancelled (its signal aborts) when the run closes
+      ---
+      duration_ms: 160.656062
+      type: 'test'
+      ...
+    # Subtest: an unanswered permission request is cancelled (its signal aborts) when the run aborts
+    ok 21 - an unanswered permission request is cancelled (its signal aborts) when the run aborts
+      ---
+      duration_ms: 49.71064
+      type: 'test'
+      ...
+    1..21
+ok 186 - contract: codex plugin (fake app-server, both modes)
+  ---
+  duration_ms: 1258.238769
+  type: 'suite'
+  ...
+# Subtest: codex interactive
+    # Subtest: 新規: thread/start → 最初の発言 → 返事。close で cancelled が 1 回、子は残らない
+    ok 1 - 新規: thread/start → 最初の発言 → 返事。close で cancelled が 1 回、子は残らない
+      ---
+      duration_ms: 111.748289
+      type: 'test'
+      ...
+    # Subtest: resume: resumeRef は thread/resume の threadId になる
+    ok 2 - resume: resumeRef は thread/resume の threadId になる
+      ---
+      duration_ms: 82.804607
+      type: 'test'
+      ...
+    # Subtest: 続けて 2 turn: turn が終わってからの発言は新しい turn/start
+    ok 3 - 続けて 2 turn: turn が終わってからの発言は新しい turn/start
+      ---
+      duration_ms: 125.021705
+      type: 'test'
+      ...
+    # Subtest: 送信中の追加の発言は turn/steer（expectedTurnId = 今の turn）。受け取りは queued:true と ref.thread
+    ok 4 - 送信中の追加の発言は turn/steer（expectedTurnId = 今の turn）。受け取りは queued:true と ref.thread
+      ---
+      duration_ms: 47.447551
+      type: 'test'
+      ...
+    # Subtest: turn/steer を断られた時（turn が終わった直後の追加の発言）
+        # Subtest: はっきり断られたら、turn/start で 1 回だけ送り直す。受け取り・started は 1 回で ok
+        ok 1 - はっきり断られたら、turn/start で 1 回だけ送り直す。受け取り・started は 1 回で ok
+          ---
+          duration_ms: 41.453814
+          type: 'test'
+          ...
+        # Subtest: 断りの直後に新しい turn が始まっていても、送り直しは 1 回。続く発言は送り直しの後に出る（順を守る）
+        ok 2 - 断りの直後に新しい turn が始まっていても、送り直しは 1 回。続く発言は送り直しの後に出る（順を守る）
+          ---
+          duration_ms: 41.187422
+          type: 'test'
+          ...
+        # Subtest: 別の code の断りは送り直さず、契約の失敗（started ok:false）
+        ok 3 - 別の code の断りは送り直さず、契約の失敗（started ok:false）
+          ---
+          duration_ms: 43.465246
+          type: 'test'
+          ...
+        # Subtest: 答えない（時間切れ）時は、届いたか分からないので送り直さない
+        ok 4 - 答えない（時間切れ）時は、届いたか分からないので送り直さない
+          ---
+          duration_ms: 359.783374
+          type: 'test'
+          ...
+        1..4
+    ok 5 - turn/steer を断られた時（turn が終わった直後の追加の発言）
+      ---
+      duration_ms: 487.071119
+      type: 'suite'
+      ...
+    # Subtest: send は turn/start を出した所で受け取りを返し、失敗は started が ok:false・turn_start_failed と status idle は受け取りの後
+    ok 6 - send は turn/start を出した所で受け取りを返し、失敗は started が ok:false・turn_start_failed と status idle は受け取りの後
+      ---
+      duration_ms: 66.120335
+      type: 'test'
+      ...
+    # Subtest: 止めた時、決着していない started は ok:false で決着する（時間切れを待たない）
+    ok 7 - 止めた時、決着していない started は ok:false で決着する（時間切れを待たない）
+      ---
+      duration_ms: 155.525196
+      type: 'test'
+      ...
+    # Subtest: 割り込み: turn/interrupt → turn_end(interrupted)。idle の時は何もしない
+    ok 8 - 割り込み: turn/interrupt → turn_end(interrupted)。idle の時は何もしない
+      ---
+      duration_ms: 142.908585
+      type: 'test'
+      ...
+    # Subtest: 許可: allow / deny は app-server の decision に、askId・toolName・mode・signal は approval に届く
+    ok 9 - 許可: allow / deny は app-server の decision に、askId・toolName・mode・signal は approval に届く
+      ---
+      duration_ms: 84.67314
+      type: 'test'
+      ...
+    # Subtest: 質問の answers は問いの id に引き直して返る。remember は acceptForSession
+    ok 10 - 質問の answers は問いの id に引き直して返る。remember は acceptForSession
+      ---
+      duration_ms: 40.067836
+      type: 'test'
+      ...
+    # Subtest: 許可の取り消し: run を閉じると approval の signal が abort され、app-server には cancel が返る
+    ok 11 - 許可の取り消し: run を閉じると approval の signal が abort され、app-server には cancel が返る
+      ---
+      duration_ms: 46.084958
+      type: 'test'
+      ...
+    # Subtest: model の変更は次の turn/start に載る。null は載せない（agent message と turn/completed の間 0ms）
+    ok 12 - model の変更は次の turn/start に載る。null は載せない（agent message と turn/completed の間 0ms）
+      ---
+      duration_ms: 82.221034
+      type: 'test'
+      ...
+    # Subtest: model の変更は次の turn/start に載る。null は載せない（agent message と turn/completed の間 150ms）
+    ok 13 - model の変更は次の turn/start に載る。null は載せない（agent message と turn/completed の間 150ms）
+      ---
+      duration_ms: 404.815971
+      type: 'test'
+      ...
+    # Subtest: turn の text が出てから turn/completed の前の send は turn/steer になる（turn/start ではない）
+    ok 14 - turn の text が出てから turn/completed の前の send は turn/steer になる（turn/start ではない）
+      ---
+      duration_ms: 352.967998
+      type: 'test'
+      ...
+    # Subtest: 途中の crash: 1 回だけ thread/resume で起こし直し、divider(restart) が出て続けられる。孤児は残らない
+    ok 15 - 途中の crash: 1 回だけ thread/resume で起こし直し、divider(restart) が出て続けられる。孤児は残らない
+      ---
+      duration_ms: 181.724733
+      type: 'test'
+      ...
+    # Subtest: 2 回目の crash は run_end(error, crashed)
+    ok 16 - 2 回目の crash は run_end(error, crashed)
+      ---
+      duration_ms: 111.837582
+      type: 'test'
+      ...
+    # Subtest: 起動できない: executable_missing
+    ok 17 - 起動できない: executable_missing
+      ---
+      duration_ms: 3.87498
+      type: 'test'
+      ...
+    # Subtest: abort signal で停止: cancelled が 1 回
+    ok 18 - abort signal で停止: cancelled が 1 回
+      ---
+      duration_ms: 85.867186
+      type: 'test'
+      ...
+    # Subtest: status: idle → running → idle（発言が起こした turn に cause は付かない）。capabilities は steer・images・model と権限は next_turn
+    ok 19 - status: idle → running → idle（発言が起こした turn に cause は付かない）。capabilities は steer・images・model と権限は next_turn
+      ---
+      duration_ms: 87.820903
+      type: 'test'
+      ...
+    # Subtest: status: 発言が無いのに相手が始めた turn は cause: output
+    ok 20 - status: 発言が無いのに相手が始めた turn は cause: output
+      ---
+      duration_ms: 200.408685
+      type: 'test'
+      ...
+    # Subtest: status: 許可の問いの間は waiting_ask、答えた後は running。ask の kind・description が approval に届く
+    ok 21 - status: 許可の問いの間は waiting_ask、答えた後は running。ask の kind・description が approval に届く
+      ---
+      duration_ms: 60.877233
+      type: 'test'
+      ...
+    # Subtest: 質問は kind: question。answers は配列のまま codex へ（answer の decision）
+    ok 22 - 質問は kind: question。answers は配列のまま codex へ（answer の decision）
+      ---
+      duration_ms: 54.360961
+      type: 'test'
+      ...
+    # Subtest: 添付: 画像は localImage、ほかは path を文に足す
+    ok 23 - 添付: 画像は localImage、ほかは path を文に足す
+      ---
+      duration_ms: 53.12923
+      type: 'test'
+      ...
+    # Subtest: 権限 mode と writableRoots: thread/start の config に載り、次の turn/start の sandboxPolicy に載る
+    ok 24 - 権限 mode と writableRoots: thread/start の config に載り、次の turn/start の sandboxPolicy に載る
+      ---
+      duration_ms: 42.530906
+      type: 'test'
+      ...
+    # Subtest: resume: onResumed の後に、答えより前に来た知らせを流す
+    ok 25 - resume: onResumed の後に、答えより前に来た知らせを流す
+      ---
+      duration_ms: 39.662451
+      type: 'test'
+      ...
+    # Subtest: hooks: onSpawn・onExit（終端の前に 1 回）・onRawLine（対話でも呼ぶ）
+    ok 26 - hooks: onSpawn・onExit（終端の前に 1 回）・onRawLine（対話でも呼ぶ）
+      ---
+      duration_ms: 81.993592
+      type: 'test'
+      ...
+    # Subtest: 起こし直し: divider{restart, attempt:1}、途切れた turn に interrupted を 1 回、終わりの来ない tool_call を閉じる。止めた時は起こし直さない
+    ok 27 - 起こし直し: divider{restart, attempt:1}、途切れた turn に interrupted を 1 回、終わりの来ない tool_call を閉じる。止めた時は起こし直さない
+      ---
+      duration_ms: 268.008385
+      type: 'test'
+      ...
+    # Subtest: 起こし直しのたびに onSpawn を新しい pid で呼ぶ（plugin の段。包みを通さない）
+    ok 28 - 起こし直しのたびに onSpawn を新しい pid で呼ぶ（plugin の段。包みを通さない）
+      ---
+      duration_ms: 114.823305
+      type: 'test'
+      ...
+    # Subtest: start の直後の abort: app-server を起こさず、onSpawn も届かない（cancelled が 1 回）
+    ok 29 - start の直後の abort: app-server を起こさず、onSpawn も届かない（cancelled が 1 回）
+      ---
+      duration_ms: 101.619143
+      type: 'test'
+      ...
+    1..29
+ok 187 - codex interactive
+  ---
+  duration_ms: 3723.597789
+  type: 'suite'
+  ...
+# Subtest: 前の会話の照合: 40 MiB の記録の先頭の知らせと turn の終わりを見つけ、読む間の event loop の止まりは 150 ms 未満
+ok 188 - 前の会話の照合: 40 MiB の記録の先頭の知らせと turn の終わりを見つけ、読む間の event loop の止まりは 150 ms 未満
+  ---
+  duration_ms: 539.696248
+  type: 'test'
+  ...
+# Subtest: codex plugin
+    # Subtest: catalog: fixed codexCatalog by default, null is allowed
+    ok 1 - catalog: fixed codexCatalog by default, null is allowed
+      ---
+      duration_ms: 1.543316
+      type: 'test'
+      ...
+    # Subtest: worker timeout default is 60 minutes
+    ok 2 - worker timeout default is 60 minutes
+      ---
+      duration_ms: 0.212819
+      type: 'test'
+      ...
+    # Subtest: outputSchema: ok carries structuredOutput; non-JSON is output_invalid and keeps finalText
+    ok 3 - outputSchema: ok carries structuredOutput; non-JSON is output_invalid and keeps finalText
+      ---
+      duration_ms: 112.869687
+      type: 'test'
+      ...
+    # Subtest: instructions go to -c developer_instructions (interactive spawn args)
+    ok 4 - instructions go to -c developer_instructions (interactive spawn args)
+      ---
+      duration_ms: 2048.421296
+      type: 'test'
+      ...
+    # Subtest: permission question carries the run's mode and reaches the host only for interactive
+    ok 5 - permission question carries the run's mode and reaches the host only for interactive
+      ---
+      duration_ms: 67.511752
+      type: 'test'
+      ...
+    # Subtest: probe uses deps.resolveExecutable when given (null = executable_missing)
+    ok 6 - probe uses deps.resolveExecutable when given (null = executable_missing)
+      ---
+      duration_ms: 1.484623
+      type: 'test'
+      ...
+    # Subtest: codexCatalogWithModelList: adds listed models; any failure keeps the fixed catalog
+    ok 7 - codexCatalogWithModelList: adds listed models; any failure keeps the fixed catalog
+      ---
+      duration_ms: 672.303742
+      type: 'test'
+      ...
+    # Subtest: probe の catalog: modelList を選んだ時だけ実行時の一覧を返す。失敗しても probe は使え、固定の一覧のまま
+    ok 8 - probe の catalog: modelList を選んだ時だけ実行時の一覧を返す。失敗しても probe は使え、固定の一覧のまま
+      ---
+      duration_ms: 107.996076
+      type: 'test'
+      ...
+    1..8
+ok 189 - codex plugin
+  ---
+  duration_ms: 3014.746891
+  type: 'suite'
+  ...
+# Subtest: 消えている間に read() が走り、同じ内容か大きい内容で戻っても、次の read() は replaced: true（E）
+ok 190 - 消えている間に read() が走り、同じ内容か大きい内容で戻っても、次の read() は replaced: true（E）
+  ---
+  duration_ms: 13.18466
+  type: 'test'
+  ...
+# Subtest: 始めから無かった file が初めて現れた時は、replaced: false
+ok 191 - 始めから無かった file が初めて現れた時は、replaced: false
+  ---
+  duration_ms: 3.647267
+  type: 'test'
+  ...
+# Subtest: 更新時刻が変わっていれば、同じ inode・同じ大きさで先頭の小さい file の書き換えも読み直す（C）
+ok 192 - 更新時刻が変わっていれば、同じ inode・同じ大きさで先頭の小さい file の書き換えも読み直す（C）
+  ---
+  duration_ms: 3.421119
+  type: 'test'
+  ...
+# Subtest: 先頭は同じで縮んだ file は、置き換わりとして頭から読む（B）
+ok 193 - 先頭は同じで縮んだ file は、置き換わりとして頭から読む（B）
+  ---
+  duration_ms: 4.720215
+  type: 'test'
+  ...
+# Subtest: wasReplaced: 先頭の byte・inode が同じでも、前の位置より小さければ置き換わり（B）
+ok 194 - wasReplaced: 先頭の byte・inode が同じでも、前の位置より小さければ置き換わり（B）
+  ---
+  duration_ms: 0.62227
+  type: 'test'
+  ...
+# Subtest: 消えて、別の file が rename で入った時も replaced: true
+ok 195 - 消えて、別の file が rename で入った時も replaced: true
+  ---
+  duration_ms: 3.267149
+  type: 'test'
+  ...
+# Subtest: codex worker review fixes
+    # Subtest: [1] resume + auth error is auth_missing (not session_missing)
+    ok 1 - [1] resume + auth error is auth_missing (not session_missing)
+      ---
+      duration_ms: 86.092448
+      type: 'test'
+      ...
+    # Subtest: [2] MCP approval needs mcp__<server> in allowedTools; a name alone does not
+    ok 2 - [2] MCP approval needs mcp__<server> in allowedTools; a name alone does not
+      ---
+      duration_ms: 234.702503
+      type: 'test'
+      ...
+    # Subtest: [2] interactive's name list is unchanged (toCodexMcp default)
+    ok 3 - [2] interactive's name list is unchanged (toCodexMcp default)
+      ---
+      duration_ms: 0.453447
+      type: 'test'
+      ...
+    # Subtest: [3] inapplicable policy items are named once in the logger (and as a notice); nothing is loosened
+    ok 4 - [3] inapplicable policy items are named once in the logger (and as a notice); nothing is loosened
+      ---
+      duration_ms: 90.625544
+      type: 'test'
+      ...
+    # Subtest: [4] ${VAR} is expanded from request.env only; unexpandable server is dropped, name-only notice
+    ok 5 - [4] ${VAR} is expanded from request.env only; unexpandable server is dropped, name-only notice
+      ---
+      duration_ms: 48.15551
+      type: 'test'
+      ...
+    # Subtest: [5] start before probe resolves the executable via deps.resolveExecutable
+    ok 6 - [5] start before probe resolves the executable via deps.resolveExecutable
+      ---
+      duration_ms: 45.720728
+      type: 'test'
+      ...
+    # Subtest: [5] resolveExecutable null is executable_missing; abort while resolving never spawns
+    ok 7 - [5] resolveExecutable null is executable_missing; abort while resolving never spawns
+      ---
+      duration_ms: 502.031188
+      type: 'test'
+      ...
+    # Subtest: [6] a page's rpc timeout in codexCatalogWithModelList is code timeout
+    ok 8 - [6] a page's rpc timeout in codexCatalogWithModelList is code timeout
+      ---
+      duration_ms: 383.543487
+      type: 'test'
+      ...
+    # Subtest: [7] an unknown server request is refused with -32601 and the turn continues
+    ok 9 - [7] an unknown server request is refused with -32601 and the turn continues
+      ---
+      duration_ms: 97.475493
+      type: 'test'
+      ...
+    # Subtest: [7] finish is guarded: abort + close + completion at once gives one run_end and one onExit (no contract wrapper)
+    ok 10 - [7] finish is guarded: abort + close + completion at once gives one run_end and one onExit (no contract wrapper)
+      ---
+      duration_ms: 43.304185
+      type: 'test'
+      ...
+    # Subtest: [7] permission mode table reaches thread/start (all modes + unknown)
+    ok 11 - [7] permission mode table reaches thread/start (all modes + unknown)
+      ---
+      duration_ms: 233.361566
+      type: 'test'
+      ...
+    # Subtest: [7] SIGKILL reaches a surviving member of the process group (leader exited, SIGTERM ignored)
+    ok 12 - [7] SIGKILL reaches a surviving member of the process group (leader exited, SIGTERM ignored)
+      ---
+      duration_ms: 213.550253
+      type: 'test'
+      ...
+    # Subtest: [8] logs, errors, events carry no secret / stderr body / prompt; stderr is length only; onRawLine is called
+    ok 13 - [8] logs, errors, events carry no secret / stderr body / prompt; stderr is length only; onRawLine is called
+      ---
+      duration_ms: 91.401793
+      type: 'test'
+      ...
+    1..13
+ok 196 - codex worker review fixes
+  ---
+  duration_ms: 2074.171763
+  type: 'suite'
+  ...
+# Subtest: codex worker run
+    # Subtest: new thread: ok, finalText, providerSessionId, hooks order
+    ok 1 - new thread: ok, finalText, providerSessionId, hooks order
+      ---
+      duration_ms: 74.040661
+      type: 'test'
+      ...
+    # Subtest: resume keeps the thread id
+    ok 2 - resume keeps the thread id
+      ---
+      duration_ms: 44.521143
+      type: 'test'
+      ...
+    # Subtest: resume of a missing thread is session_missing
+    ok 3 - resume of a missing thread is session_missing
+      ---
+      duration_ms: 44.935214
+      type: 'test'
+      ...
+    # Subtest: passes outputSchema, model and input to turn/start; structuredOutput parsed
+    ok 4 - passes outputSchema, model and input to turn/start; structuredOutput parsed
+      ---
+      duration_ms: 64.093472
+      type: 'test'
+      ...
+    # Subtest: no schema: no structuredOutput and no outputSchema sent
+    ok 5 - no schema: no structuredOutput and no outputSchema sent
+      ---
+      duration_ms: 48.35083
+      type: 'test'
+      ...
+    # Subtest: non-JSON result with schema is output_invalid (no scraping)
+    ok 6 - non-JSON result with schema is output_invalid (no scraping)
+      ---
+      duration_ms: 44.123742
+      type: 'test'
+      ...
+    # Subtest: schema mismatch is output_invalid (wrapper)
+    ok 7 - schema mismatch is output_invalid (wrapper)
+      ---
+      duration_ms: 44.200238
+      type: 'test'
+      ...
+    # Subtest: declines ask-cmd and continues the turn
+    ok 8 - declines ask-cmd and continues the turn
+      ---
+      duration_ms: 47.860548
+      type: 'test'
+      ...
+    # Subtest: declines ask-file and continues the turn
+    ok 9 - declines ask-file and continues the turn
+      ---
+      duration_ms: 48.357596
+      type: 'test'
+      ...
+    # Subtest: declines ask-perm and continues the turn
+    ok 10 - declines ask-perm and continues the turn
+      ---
+      duration_ms: 45.629333
+      type: 'test'
+      ...
+    # Subtest: declines ask-q and continues the turn
+    ok 11 - declines ask-q and continues the turn
+      ---
+      duration_ms: 42.124659
+      type: 'test'
+      ...
+    # Subtest: declines ask-legacy and continues the turn
+    ok 12 - declines ask-legacy and continues the turn
+      ---
+      duration_ms: 43.455959
+      type: 'test'
+      ...
+    # Subtest: declines ask-elic and continues the turn
+    ok 13 - declines ask-elic and continues the turn
+      ---
+      duration_ms: 41.675677
+      type: 'test'
+      ...
+    # Subtest: declined and turn failed is permission_denied
+    ok 14 - declined and turn failed is permission_denied
+      ---
+      duration_ms: 43.416663
+      type: 'test'
+      ...
+    # Subtest: auth missing at thread/start, turn/start and turn failure is auth_missing
+    ok 15 - auth missing at thread/start, turn/start and turn failure is auth_missing
+      ---
+      duration_ms: 129.326074
+      type: 'test'
+      ...
+    # Subtest: model rejected is provider_error
+    ok 16 - model rejected is provider_error
+      ---
+      duration_ms: 46.094844
+      type: 'test'
+      ...
+    # Subtest: turn failure is provider_error with message
+    ok 17 - turn failure is provider_error with message
+      ---
+      duration_ms: 40.573885
+      type: 'test'
+      ...
+    # Subtest: abort cancels once and leaves no process
+    ok 18 - abort cancels once and leaves no process
+      ---
+      duration_ms: 419.991802
+      type: 'test'
+      ...
+    # Subtest: timeout is timed_out and kills child and grandchild
+    ok 19 - timeout is timed_out and kills child and grandchild
+      ---
+      duration_ms: 829.431508
+      type: 'test'
+      ...
+    # Subtest: crash mid-turn is crashed
+    ok 20 - crash mid-turn is crashed
+      ---
+      duration_ms: 67.759697
+      type: 'test'
+      ...
+    # Subtest: no response to initialize is provider_error and the child is stopped
+    ok 21 - no response to initialize is provider_error and the child is stopped
+      ---
+      duration_ms: 1624.27798
+      type: 'test'
+      ...
+    # Subtest: no response to turn/start is provider_error
+    ok 22 - no response to turn/start is provider_error
+      ---
+      duration_ms: 1571.437402
+      type: 'test'
+      ...
+    # Subtest: exit right after turn/completed still ends ok exactly once
+    ok 23 - exit right after turn/completed still ends ok exactly once
+      ---
+      duration_ms: 64.337632
+      type: 'test'
+      ...
+    # Subtest: missing executable is executable_missing
+    ok 24 - missing executable is executable_missing
+      ---
+      duration_ms: 8.965513
+      type: 'test'
+      ...
+    # Subtest: probe: ok with fixed path, executable_missing from resolver, unsupported_platform
+    ok 25 - probe: ok with fixed path, executable_missing from resolver, unsupported_platform
+      ---
+      duration_ms: 1.143266
+      type: 'test'
+      ...
+    1..25
+ok 197 - codex worker run
+  ---
+  duration_ms: 5484.100639
+  type: 'suite'
+  ...
+# Subtest: codex model/list
+    # Subtest: 2 pages incl. hidden row come back via call
+    ok 1 - 2 pages incl. hidden row come back via call
+      ---
+      duration_ms: 42.149571
+      type: 'test'
+      ...
+    # Subtest: method not found surfaces code -32601 to the caller, no throw
+    ok 2 - method not found surfaces code -32601 to the caller, no throw
+      ---
+      duration_ms: 39.835774
+      type: 'test'
+      ...
+    # Subtest: timeout is reported as timedOut error, not thrown
+    ok 3 - timeout is reported as timedOut error, not thrown
+      ---
+      duration_ms: 840.257508
+      type: 'test'
+      ...
+    # Subtest: initialize failure returns a reason
+    ok 4 - initialize failure returns a reason
+      ---
+      duration_ms: 811.087874
+      type: 'test'
+      ...
+    # Subtest: missing executable returns a reason without throwing
+    ok 5 - missing executable returns a reason without throwing
+      ---
+      duration_ms: 5.81268
+      type: 'test'
+      ...
+    # Subtest: child is stopped after use
+    ok 6 - child is stopped after use
+      ---
+      duration_ms: 180.724568
+      type: 'test'
+      ...
+    1..6
+ok 198 - codex model/list
+  ---
+  duration_ms: 1920.457902
+  type: 'suite'
+  ...
+# Subtest: codex の起動の組み立て（golden）
+    # Subtest: 引数の形: 新しい会話・再開（id あり）・指示・! の指示
+    ok 1 - 引数の形: 新しい会話・再開（id あり）・指示・! の指示
+      ---
+      duration_ms: 6.866989
+      type: 'test'
+      ...
+    # Subtest: 許可と sandbox を外す引数を使わない / --no-daemon が在る / 指示の無い時は -- も付けない
+    ok 2 - 許可と sandbox を外す引数を使わない / --no-daemon が在る / 指示の無い時は -- も付けない
+      ---
+      duration_ms: 1.774573
+      type: 'test'
+      ...
+    # Subtest: ! で始まる指示は先頭に空白を 1 つ足す
+    ok 3 - ! で始まる指示は先頭に空白を 1 つ足す
+      ---
+      duration_ms: 0.24656
+      type: 'test'
+      ...
+    # Subtest: 鍵の env が BANTOU_ で始まらなければ断る / 長すぎる指示は断る
+    ok 4 - 鍵の env が BANTOU_ で始まらなければ断る / 長すぎる指示は断る
+      ---
+      duration_ms: 3.220174
+      type: 'test'
+      ...
+    1..4
+ok 199 - codex の起動の組み立て（golden）
+  ---
+  duration_ms: 13.970922
+  type: 'suite'
+  ...
+# Subtest: 利用者の追加指示（userInstructions）
+    # Subtest: developer_instructions に system 指示の後ろ・道具の注意の前で入り、display には本文が出ない
+    ok 1 - developer_instructions に system 指示の後ろ・道具の注意の前で入り、display には本文が出ない
+      ---
+      duration_ms: 0.598374
+      type: 'test'
+      ...
+    # Subtest: 指示が無ければ hasInstructions は false
+    ok 2 - 指示が無ければ hasInstructions は false
+      ---
+      duration_ms: 0.318045
+      type: 'test'
+      ...
+    1..2
+ok 200 - 利用者の追加指示（userInstructions）
+  ---
+  duration_ms: 1.222088
+  type: 'suite'
+  ...
+# Subtest: normalizeJaiUsage
+    # Subtest: single:true と有限の非負整数だけが値。窓・％ は null
+    ok 1 - single:true と有限の非負整数だけが値。窓・％ は null
+      ---
+      duration_ms: 1.669002
+      type: 'test'
+      ...
+    # Subtest: null・single:false・不正値・欠けは測れない
+    ok 2 - null・single:false・不正値・欠けは測れない
+      ---
+      duration_ms: 0.320572
+      type: 'test'
+      ...
+    # Subtest: 累計・推定だけでは測れない（キャッシュも足さない）
+    ok 3 - 累計・推定だけでは測れない（キャッシュも足さない）
+      ---
+      duration_ms: 0.309786
+      type: 'test'
+      ...
+    1..3
+ok 201 - normalizeJaiUsage
+  ---
+  duration_ms: 3.412666
+  type: 'suite'
+  ...
+# Subtest: JAI usage probe
+    # Subtest: single:true → 値の知らせ（context event ではない）
+    ok 1 - single:true → 値の知らせ（context event ではない）
+      ---
+      duration_ms: 16.084565
+      type: 'test'
+      ...
+    # Subtest: null / single:false / 不正値 → 測れない
+    ok 2 - null / single:false / 不正値 → 測れない
+      ---
+      duration_ms: 46.137749
+      type: 'test'
+      ...
+    # Subtest: 累計や推定だけ → 測れない
+    ok 3 - 累計や推定だけ → 測れない
+      ---
+      duration_ms: 15.296209
+      type: 'test'
+      ...
+    # Subtest: 例外・同期の例外・時間切れ・getUsage 無し・query 無し: 呼びは即戻り、測れないになるだけ
+    ok 4 - 例外・同期の例外・時間切れ・getUsage 無し・query 無し: 呼びは即戻り、測れないになるだけ
+      ---
+      duration_ms: 302.445841
+      type: 'test'
+      ...
+    # Subtest: 1 run に 1 回まで
+    ok 5 - 1 run に 1 回まで
+      ---
+      duration_ms: 15.998753
+      type: 'test'
+      ...
+    # Subtest: 世代が進んだ後に来た遅い答えは捨てる
+    ok 6 - 世代が進んだ後に来た遅い答えは捨てる
+      ---
+      duration_ms: 30.449008
+      type: 'test'
+      ...
+    # Subtest: 時間切れの後に来た答えは反映しない
+    ok 7 - 時間切れの後に来た答えは反映しない
+      ---
+      duration_ms: 70.445167
+      type: 'test'
+      ...
+    # Subtest: 2 つの session が混ざらない
+    ok 8 - 2 つの session が混ざらない
+      ---
+      duration_ms: 15.019078
+      type: 'test'
+      ...
+    # Subtest: 取得の答えの getter が投げても unhandled rejection にならず、測れない 1 回
+    ok 9 - 取得の答えの getter が投げても unhandled rejection にならず、測れない 1 回
+      ---
+      duration_ms: 61.274678
+      type: 'test'
+      ...
+    # Subtest: 時間切れの後に reject が来ても、測れないは 1 回だけ
+    ok 10 - 時間切れの後に reject が来ても、測れないは 1 回だけ
+      ---
+      duration_ms: 70.764193
+      type: 'test'
+      ...
+    # Subtest: 知らせに run のモデルと経過が載る。モデルが前と違えば自分で世代を進める（advance を呼ばなくても）
+    ok 11 - 知らせに run のモデルと経過が載る。モデルが前と違えば自分で世代を進める（advance を呼ばなくても）
+      ---
+      duration_ms: 31.538695
+      type: 'test'
+      ...
+    1..11
+ok 202 - JAI usage probe
+  ---
+  duration_ms: 676.935216
+  type: 'suite'
+  ...
+# Subtest: run の情報は必須（欠け・不正は「測れない」）と runModel の意味
+    # Subtest: 既定のままの session（model: null）の run は runModel: null で値が出る（実行子の実モデル名ではない）
+    ok 1 - 既定のままの session（model: null）の run は runModel: null で値が出る（実行子の実モデル名ではない）
+      ---
+      duration_ms: 15.672205
+      type: 'test'
+      ...
+    # Subtest: startedAtMs が NaN・Infinity・未来・数でない、run が無い → 値があっても測れない（1 回）
+    ok 2 - startedAtMs が NaN・Infinity・未来・数でない、run が無い → 値があっても測れない（1 回）
+      ---
+      duration_ms: 105.427588
+      type: 'test'
+      ...
+    1..2
+ok 203 - run の情報は必須（欠け・不正は「測れない」）と runModel の意味
+  ---
+  duration_ms: 121.422266
+  type: 'suite'
+  ...
+# Subtest: boundary checker catches every way to reach outside
+    # Subtest: rejects: server package name
+    ok 1 - rejects: server package name
+      ---
+      duration_ms: 7.959756
+      type: 'test'
+      ...
+    # Subtest: rejects: server subpath
+    ok 2 - rejects: server subpath
+      ---
+      duration_ms: 0.838118
+      type: 'test'
+      ...
+    # Subtest: rejects: center-app
+    ok 3 - rejects: center-app
+      ---
+      duration_ms: 0.602741
+      type: 'test'
+      ...
+    # Subtest: rejects: web
+    ok 4 - rejects: web
+      ---
+      duration_ms: 0.570801
+      type: 'test'
+      ...
+    # Subtest: rejects: relative packages/center
+    ok 5 - rejects: relative packages/center
+      ---
+      duration_ms: 0.867795
+      type: 'test'
+      ...
+    # Subtest: rejects: relative center-client
+    ok 6 - rejects: relative center-client
+      ---
+      duration_ms: 0.623846
+      type: 'test'
+      ...
+    # Subtest: rejects: workspace name collected from package.json
+    ok 7 - rejects: workspace name collected from package.json
+      ---
+      duration_ms: 0.487987
+      type: 'test'
+      ...
+    # Subtest: rejects: dynamic import with a variable
+    ok 8 - rejects: dynamic import with a variable
+      ---
+      duration_ms: 4.376812
+      type: 'test'
+      ...
+    # Subtest: rejects: dynamic import with a template
+    ok 9 - rejects: dynamic import with a template
+      ---
+      duration_ms: 2.426217
+      type: 'test'
+      ...
+    # Subtest: rejects: require
+    ok 10 - rejects: require
+      ---
+      duration_ms: 0.975822
+      type: 'test'
+      ...
+    # Subtest: rejects: require with a variable
+    ok 11 - rejects: require with a variable
+      ---
+      duration_ms: 0.334098
+      type: 'test'
+      ...
+    # Subtest: rejects: import.meta.resolve
+    ok 12 - rejects: import.meta.resolve
+      ---
+      duration_ms: 0.768884
+      type: 'test'
+      ...
+    # Subtest: rejects: absolute path
+    ok 13 - rejects: absolute path
+      ---
+      duration_ms: 0.233152
+      type: 'test'
+      ...
+    # Subtest: rejects: export from
+    ok 14 - rejects: export from
+      ---
+      duration_ms: 0.401359
+      type: 'test'
+      ...
+    # Subtest: rejects: type-only import
+    ok 15 - rejects: type-only import
+      ---
+      duration_ms: 0.721296
+      type: 'test'
+      ...
+    # Subtest: rejects: import type node
+    ok 16 - rejects: import type node
+      ---
+      duration_ms: 0.975761
+      type: 'test'
+      ...
+    # Subtest: rejects: import = require
+    ok 17 - rejects: import = require
+      ---
+      duration_ms: 0.457406
+      type: 'test'
+      ...
+    # Subtest: rejects: literal dynamic import
+    ok 18 - rejects: literal dynamic import
+      ---
+      duration_ms: 0.413839
+      type: 'test'
+      ...
+    # Subtest: accepts agent-bridge, node and external packages
+    ok 19 - accepts agent-bridge, node and external packages
+      ---
+      duration_ms: 1.994425
+      type: 'test'
+      ...
+    # Subtest: sees .cts / .tsx / .mjs files as source
+    ok 20 - sees .cts / .tsx / .mjs files as source
+      ---
+      duration_ms: 0.69495
+      type: 'test'
+      ...
+    1..20
+ok 204 - boundary checker catches every way to reach outside
+  ---
+  duration_ms: 28.941632
+  type: 'suite'
+  ...
+# Subtest: boundary
+    # Subtest: agent-bridge sources and package.json never reach other packages
+    ok 1 - agent-bridge sources and package.json never reach other packages
+      ---
+      duration_ms: 706.114032
+      type: 'test'
+      ...
+    # Subtest: browser entries (./manifest, ./events) reach no node module and no process
+    ok 2 - browser entries (./manifest, ./events) reach no node module and no process
+      ---
+      duration_ms: 47.717838
+      type: 'test'
+      ...
+    # Subtest: browser checker catches node modules (with and without node:) and process
+    ok 3 - browser checker catches node modules (with and without node:) and process
+      ---
+      duration_ms: 0.835384
+      type: 'test'
+      ...
+    1..3
+ok 205 - boundary
+  ---
+  duration_ms: 754.998959
+  type: 'suite'
+  ...
+# Subtest: old package names are gone
+    # Subtest: no tracked file (outside docs/ history) mentions the old two workspaces
+    ok 1 - no tracked file (outside docs/ history) mentions the old two workspaces
+      ---
+      duration_ms: 574.89936
+      type: 'test'
+      ...
+    1..1
+ok 206 - old package names are gone
+  ---
+  duration_ms: 575.036997
+  type: 'suite'
+  ...
+# Subtest: validateCatalog recommendedModelId
+    # Subtest: rejects a catalog without recommendedModelId
+    ok 1 - rejects a catalog without recommendedModelId
+      ---
+      duration_ms: 2.361644
+      type: 'test'
+      ...
+    # Subtest: rejects an empty recommendedModelId
+    ok 2 - rejects an empty recommendedModelId
+      ---
+      duration_ms: 0.382734
+      type: 'test'
+      ...
+    # Subtest: rejects a recommendedModelId that is not in models
+    ok 3 - rejects a recommendedModelId that is not in models
+      ---
+      duration_ms: 0.246621
+      type: 'test'
+      ...
+    1..3
+ok 207 - validateCatalog recommendedModelId
+  ---
+  duration_ms: 7.442705
+  type: 'suite'
+  ...
+# Subtest: resolveSelection
+    # Subtest: id -> value
+    ok 1 - id -> value
+      ---
+      duration_ms: 1.856358
+      type: 'test'
+      ...
+    # Subtest: rejects value as id
+    ok 2 - rejects value as id
+      ---
+      duration_ms: 1.191976
+      type: 'test'
+      ...
+    # Subtest: unknown id
+    ok 3 - unknown id
+      ---
+      duration_ms: 0.268944
+      type: 'test'
+      ...
+    # Subtest: wrong plugin
+    ok 4 - wrong plugin
+      ---
+      duration_ms: 0.269792
+      type: 'test'
+      ...
+    # Subtest: no catalog
+    ok 5 - no catalog
+      ---
+      duration_ms: 0.27212
+      type: 'test'
+      ...
+    # Subtest: empty / missing
+    ok 6 - empty / missing
+      ---
+      duration_ms: 0.365589
+      type: 'test'
+      ...
+    # Subtest: legacy object is refused at runtime
+    ok 7 - legacy object is refused at runtime
+      ---
+      duration_ms: 0.465582
+      type: 'test'
+      ...
+    # Subtest: error type
+    ok 8 - error type
+      ---
+      duration_ms: 0.352502
+      type: 'test'
+      ...
+    1..8
+ok 208 - resolveSelection
+  ---
+  duration_ms: 7.068652
+  type: 'suite'
+  ...
+# Subtest: classifyStoredModel (stored string = value that was passed to the provider)
+    # Subtest: value -> selected
+    ok 1 - value -> selected
+      ---
+      duration_ms: 0.943961
+      type: 'test'
+      ...
+    # Subtest: an id-looking string is NOT matched by id -> legacy
+    ok 2 - an id-looking string is NOT matched by id -> legacy
+      ---
+      duration_ms: 0.449999
+      type: 'test'
+      ...
+    # Subtest: swapped catalog {a->v-b},{b->a} with stored 'a' -> B (by value only)
+    ok 3 - swapped catalog {a->v-b},{b->a} with stored 'a' -> B (by value only)
+      ---
+      duration_ms: 0.252525
+      type: 'test'
+      ...
+    # Subtest: old value -> legacy (kept as is)
+    ok 4 - old value -> legacy (kept as is)
+      ---
+      duration_ms: 0.182855
+      type: 'test'
+      ...
+    # Subtest: no value -> unresolved
+    ok 5 - no value -> unresolved
+      ---
+      duration_ms: 0.325031
+      type: 'test'
+      ...
+    # Subtest: no catalog -> legacy
+    ok 6 - no catalog -> legacy
+      ---
+      duration_ms: 0.246431
+      type: 'test'
+      ...
+    1..6
+ok 209 - classifyStoredModel (stored string = value that was passed to the provider)
+  ---
+  duration_ms: 2.9445
+  type: 'suite'
+  ...
+# Subtest: resolveStoredId
+    # Subtest: id -> {id,value}
+    ok 1 - id -> {id,value}
+      ---
+      duration_ms: 0.389368
+      type: 'test'
+      ...
+    # Subtest: an id removed from the catalog is an explicit error (no fallback)
+    ok 2 - an id removed from the catalog is an explicit error (no fallback)
+      ---
+      duration_ms: 0.242086
+      type: 'test'
+      ...
+    # Subtest: value is not an id
+    ok 3 - value is not an id
+      ---
+      duration_ms: 0.321107
+      type: 'test'
+      ...
+    # Subtest: empty / no catalog
+    ok 4 - empty / no catalog
+      ---
+      duration_ms: 0.265732
+      type: 'test'
+      ...
+    1..4
+ok 210 - resolveStoredId
+  ---
+  duration_ms: 1.514161
+  type: 'suite'
+  ...
+# Subtest: validateCatalog rules
+    # Subtest: accepts a normal catalog
+    ok 1 - accepts a normal catalog
+      ---
+      duration_ms: 0.859857
+      type: 'test'
+      ...
+    # Subtest: duplicated value
+    ok 2 - duplicated value
+      ---
+      duration_ms: 0.417832
+      type: 'test'
+      ...
+    # Subtest: surrounding spaces in id / label / value
+    ok 3 - surrounding spaces in id / label / value
+      ---
+      duration_ms: 0.409744
+      type: 'test'
+      ...
+    # Subtest: control characters
+    ok 4 - control characters
+      ---
+      duration_ms: 0.329228
+      type: 'test'
+      ...
+    # Subtest: length limits
+    ok 5 - length limits
+      ---
+      duration_ms: 0.421731
+      type: 'test'
+      ...
+    # Subtest: value / id must fit the model pattern
+    ok 6 - value / id must fit the model pattern
+      ---
+      duration_ms: 0.288783
+      type: 'test'
+      ...
+    1..6
+ok 211 - validateCatalog rules
+  ---
+  duration_ms: 3.15804
+  type: 'suite'
+  ...
+# Subtest: modelsFromPages
+    # Subtest: drops hidden, broken and duplicate rows with reasons
+    ok 1 - drops hidden, broken and duplicate rows with reasons
+      ---
+      duration_ms: 0.795861
+      type: 'test'
+      ...
+    # Subtest: row without model is dropped (!str(model))
+    ok 2 - row without model is dropped (!str(model))
+      ---
+      duration_ms: 0.46021
+      type: 'test'
+      ...
+    # Subtest: hidden that is not a boolean is dropped, true is hidden, false is shown
+    ok 3 - hidden that is not a boolean is dropped, true is hidden, false is shown
+      ---
+      duration_ms: 1.994733
+      type: 'test'
+      ...
+    # Subtest: rows that break the catalog rules are dropped; control characters never reach the log
+    ok 4 - rows that break the catalog rules are dropped; control characters never reach the log
+      ---
+      duration_ms: 0.426038
+      type: 'test'
+      ...
+    1..4
+ok 212 - modelsFromPages
+  ---
+  duration_ms: 4.104858
+  type: 'suite'
+  ...
+# Subtest: mergeCatalog
+    # Subtest: fixed wins on same id or value; extras sorted after fixed; dropped rows are logged
+    ok 1 - fixed wins on same id or value; extras sorted after fixed; dropped rows are logged
+      ---
+      duration_ms: 0.560861
+      type: 'test'
+      ...
+    # Subtest: the merged catalog always passes validateCatalog (dups among extras, bad rows dropped)
+    ok 2 - the merged catalog always passes validateCatalog (dups among extras, bad rows dropped)
+      ---
+      duration_ms: 0.567965
+      type: 'test'
+      ...
+    1..2
+ok 213 - mergeCatalog
+  ---
+  duration_ms: 1.312432
+  type: 'suite'
+  ...
+# Subtest: paging
+    # Subtest: 2 pages + empty page
+    ok 1 - 2 pages + empty page
+      ---
+      duration_ms: 1.470766
+      type: 'test'
+      ...
+    # Subtest: repeated cursor -> fixed only + reason
+    ok 2 - repeated cursor -> fixed only + reason
+      ---
+      duration_ms: 0.591948
+      type: 'test'
+      ...
+    # Subtest: page limit
+    ok 3 - page limit
+      ---
+      duration_ms: 0.691269
+      type: 'test'
+      ...
+    # Subtest: failure / -32601 / timeout -> fixed only
+    ok 4 - failure / -32601 / timeout -> fixed only
+      ---
+      duration_ms: 91.139484
+      type: 'test'
+      ...
+    # Subtest: failure on 2nd page discards partial extras
+    ok 5 - failure on 2nd page discards partial extras
+      ---
+      duration_ms: 0.534031
+      type: 'test'
+      ...
+    # Subtest: timeoutMs / maxPages of 0, NaN, negative fall back to the defaults
+    ok 6 - timeoutMs / maxPages of 0, NaN, negative fall back to the defaults
+      ---
+      duration_ms: 0.997605
+      type: 'test'
+      ...
+    # Subtest: broken page shapes are a mid-way failure (fixed only), not a silent partial
+    ok 7 - broken page shapes are a mid-way failure (fixed only), not a silent partial
+      ---
+      duration_ms: 4.158462
+      type: 'test'
+      ...
+    # Subtest: call gets an AbortSignal that is aborted on timeout and on the caller's abort
+    ok 8 - call gets an AbortSignal that is aborted on timeout and on the caller's abort
+      ---
+      duration_ms: 21.442959
+      type: 'test'
+      ...
+    # Subtest: clearTimeout: the timer is cleared after a fast call (no pending timer)
+    ok 9 - clearTimeout: the timer is cleared after a fast call (no pending timer)
+      ---
+      duration_ms: 3.470609
+      type: 'test'
+      ...
+    # Subtest: includeHidden defaults to false and is passed through when true
+    ok 10 - includeHidden defaults to false and is passed through when true
+      ---
+      duration_ms: 1.404718
+      type: 'test'
+      ...
+    1..10
+ok 214 - paging
+  ---
+  duration_ms: 127.246422
+  type: 'suite'
+  ...
+# Subtest: validateCatalog: recommendedModelId
+    # Subtest: accepts a recommendation that is one of models
+    ok 1 - accepts a recommendation that is one of models
+      ---
+      duration_ms: 0.300179
+      type: 'test'
+      ...
+    # Subtest: missing recommendation
+    ok 2 - missing recommendation
+      ---
+      duration_ms: 0.904099
+      type: 'test'
+      ...
+    # Subtest: empty recommendation
+    ok 3 - empty recommendation
+      ---
+      duration_ms: 0.229848
+      type: 'test'
+      ...
+    # Subtest: recommendation not in models (value is not an id)
+    ok 4 - recommendation not in models (value is not an id)
+      ---
+      duration_ms: 0.246427
+      type: 'test'
+      ...
+    1..4
+ok 215 - validateCatalog: recommendedModelId
+  ---
+  duration_ms: 1.950709
+  type: 'suite'
+  ...
+# Subtest: contract: cli dummy
+    # Subtest: send: accepted comes first; events caused by it come after the receipt; started (if any) settles
+    ok 1 - send: accepted comes first; events caused by it come after the receipt; started (if any) settles
+      ---
+      duration_ms: 20.019922
+      type: 'test'
+      ...
+    # Subtest: probe returns a result
+    ok 2 - probe returns a result
+      ---
+      duration_ms: 0.792604
+      type: 'test'
+      ...
+    # Subtest: worker run: exactly one terminal, last, order kept
+    ok 3 - worker run: exactly one terminal, last, order kept
+      ---
+      duration_ms: 2.09353
+      type: 'test'
+      ...
+    # Subtest: interactive run: send keeps order; close ends with cancelled once; close is idempotent
+    ok 4 - interactive run: send keeps order; close ends with cancelled once; close is idempotent
+      ---
+      duration_ms: 4.809858
+      type: 'test'
+      ...
+    # Subtest: interactive start takes no input (non-empty is invalid_request), and announces ready with a first status idle
+    ok 5 - interactive start takes no input (non-empty is invalid_request), and announces ready with a first status idle
+      ---
+      duration_ms: 1.710511
+      type: 'test'
+      ...
+    # Subtest: interrupt with no running turn is a typed not_running error
+    ok 6 - interrupt with no running turn is a typed not_running error
+      ---
+      duration_ms: 1.366947
+      type: 'test'
+      ...
+    # Subtest: abort signal ends the run as cancelled
+    ok 7 - abort signal ends the run as cancelled
+      ---
+      duration_ms: 9.021805
+      type: 'test'
+      ...
+    # Subtest: passes modelValue through without checking the catalog (unknown value and null)
+    ok 8 - passes modelValue through without checking the catalog (unknown value and null)
+      ---
+      duration_ms: 1.6511
+      type: 'test'
+      ...
+    # Subtest: resolveExecutable is optional and passed through to the plugin
+    ok 9 - resolveExecutable is optional and passed through to the plugin
+      ---
+      duration_ms: 3.778299
+      type: 'test'
+      ...
+    # Subtest: interactive run announces the provider session id as an event (not a hub/UI kind)
+    ok 10 - interactive run announces the provider session id as an event (not a hub/UI kind)
+      ---
+      duration_ms: 1.580676
+      type: 'test'
+      ...
+    # Subtest: setPermissionMode follows capabilities: supported works, unsupported is unsupported_operation
+    ok 11 - setPermissionMode follows capabilities: supported works, unsupported is unsupported_operation
+      ---
+      duration_ms: 1.449234
+      type: 'test'
+      ...
+    # Subtest: attachments reach the plugin with path and image flag
+    ok 12 - attachments reach the plugin with path and image flag
+      ---
+      duration_ms: 11.956212
+      type: 'test'
+      ...
+    # Subtest: approval decision (allow with remember and updatedInput) and kind/suggestions reach the host; the answer reaches the other side
+    ok 13 - approval decision (allow with remember and updatedInput) and kind/suggestions reach the host; the answer reaches the other side
+      ---
+      duration_ms: 2.821417
+      type: 'test'
+      ...
+    # Subtest: approval decision (deny with reason) and kind/suggestions reach the host; the answer reaches the other side
+    ok 14 - approval decision (deny with reason) and kind/suggestions reach the host; the answer reaches the other side
+      ---
+      duration_ms: 1.930091
+      type: 'test'
+      ...
+    # Subtest: approval decision (answer to a question) and kind/suggestions reach the host; the answer reaches the other side
+    ok 15 - approval decision (answer to a question) and kind/suggestions reach the host; the answer reaches the other side
+      ---
+      duration_ms: 1.872352
+      type: 'test'
+      ...
+    # Subtest: an answer decision is denied for a worker run (the question never reaches the host)
+    ok 16 - an answer decision is denied for a worker run (the question never reaches the host)
+      ---
+      duration_ms: 0.512782
+      type: 'test'
+      ...
+    # Subtest: RunUsage allows null per field
+    ok 17 - RunUsage allows null per field
+      ---
+      duration_ms: 0.155266
+      type: 'test'
+      ...
+    # Subtest: worker approval requests are denied without reaching the host
+    ok 18 - worker approval requests are denied without reaching the host
+      ---
+      duration_ms: 0.565906
+      type: 'test'
+      ...
+    # Subtest: abort that wins the spawn race: the plugin stops the late child itself, and the host hears nothing after the terminal
+    ok 19 - abort that wins the spawn race: the plugin stops the late child itself, and the host hears nothing after the terminal
+      ---
+      duration_ms: 121.944937
+      type: 'test'
+      ...
+    # Subtest: an unanswered permission request is cancelled (its signal aborts) when the run closes
+    ok 20 - an unanswered permission request is cancelled (its signal aborts) when the run closes
+      ---
+      duration_ms: 0.794471
+      type: 'test'
+      ...
+    # Subtest: an unanswered permission request is cancelled (its signal aborts) when the run aborts
+    ok 21 - an unanswered permission request is cancelled (its signal aborts) when the run aborts
+      ---
+      duration_ms: 0.618347
+      type: 'test'
+      ...
+    1..21
+ok 216 - contract: cli dummy
+  ---
+  duration_ms: 194.898154
+  type: 'suite'
+  ...
+# Subtest: contract: sdk dummy
+    # Subtest: send: accepted comes first; events caused by it come after the receipt; started (if any) settles
+    ok 1 - send: accepted comes first; events caused by it come after the receipt; started (if any) settles
+      ---
+      duration_ms: 5.041121
+      type: 'test'
+      ...
+    # Subtest: probe returns a result
+    ok 2 - probe returns a result
+      ---
+      duration_ms: 0.302463
+      type: 'test'
+      ...
+    # Subtest: worker run: exactly one terminal, last, order kept
+    ok 3 - worker run: exactly one terminal, last, order kept
+      ---
+      duration_ms: 0.688956
+      type: 'test'
+      ...
+    # Subtest: interactive run: send keeps order; close ends with cancelled once; close is idempotent
+    ok 4 - interactive run: send keeps order; close ends with cancelled once; close is idempotent
+      ---
+      duration_ms: 3.330153
+      type: 'test'
+      ...
+    # Subtest: interactive start takes no input (non-empty is invalid_request), and announces ready with a first status idle
+    ok 5 - interactive start takes no input (non-empty is invalid_request), and announces ready with a first status idle
+      ---
+      duration_ms: 0.751484
+      type: 'test'
+      ...
+    # Subtest: interrupt with no running turn is a typed not_running error
+    ok 6 - interrupt with no running turn is a typed not_running error
+      ---
+      duration_ms: 0.457728
+      type: 'test'
+      ...
+    # Subtest: abort signal ends the run as cancelled
+    ok 7 - abort signal ends the run as cancelled
+      ---
+      duration_ms: 1.728423
+      type: 'test'
+      ...
+    # Subtest: passes modelValue through without checking the catalog (unknown value and null)
+    ok 8 - passes modelValue through without checking the catalog (unknown value and null)
+      ---
+      duration_ms: 0.813046
+      type: 'test'
+      ...
+    # Subtest: resolveExecutable is optional and passed through to the plugin
+    ok 9 - resolveExecutable is optional and passed through to the plugin
+      ---
+      duration_ms: 0.222494
+      type: 'test'
+      ...
+    # Subtest: interactive run announces the provider session id as an event (not a hub/UI kind)
+    ok 10 - interactive run announces the provider session id as an event (not a hub/UI kind)
+      ---
+      duration_ms: 0.326736
+      type: 'test'
+      ...
+    # Subtest: setPermissionMode follows capabilities: supported works, unsupported is unsupported_operation
+    ok 11 - setPermissionMode follows capabilities: supported works, unsupported is unsupported_operation
+      ---
+      duration_ms: 0.912635
+      type: 'test'
+      ...
+    # Subtest: attachments reach the plugin with path and image flag
+    ok 12 - attachments reach the plugin with path and image flag
+      ---
+      duration_ms: 3.26072
+      type: 'test'
+      ...
+    # Subtest: approval decision (allow with remember and updatedInput) and kind/suggestions reach the host; the answer reaches the other side
+    ok 13 - approval decision (allow with remember and updatedInput) and kind/suggestions reach the host; the answer reaches the other side
+      ---
+      duration_ms: 3.951014
+      type: 'test'
+      ...
+    # Subtest: approval decision (deny with reason) and kind/suggestions reach the host; the answer reaches the other side
+    ok 14 - approval decision (deny with reason) and kind/suggestions reach the host; the answer reaches the other side
+      ---
+      duration_ms: 0.96073
+      type: 'test'
+      ...
+    # Subtest: approval decision (answer to a question) and kind/suggestions reach the host; the answer reaches the other side
+    ok 15 - approval decision (answer to a question) and kind/suggestions reach the host; the answer reaches the other side
+      ---
+      duration_ms: 0.858664
+      type: 'test'
+      ...
+    # Subtest: an answer decision is denied for a worker run (the question never reaches the host)
+    ok 16 - an answer decision is denied for a worker run (the question never reaches the host)
+      ---
+      duration_ms: 0.248946
+      type: 'test'
+      ...
+    # Subtest: RunUsage allows null per field
+    ok 17 - RunUsage allows null per field
+      ---
+      duration_ms: 0.095465
+      type: 'test'
+      ...
+    # Subtest: worker approval requests are denied without reaching the host
+    ok 18 - worker approval requests are denied without reaching the host
+      ---
+      duration_ms: 0.193141
+      type: 'test'
+      ...
+    # Subtest: abort that wins the spawn race: the plugin stops the late child itself, and the host hears nothing after the terminal
+    ok 19 - abort that wins the spawn race: the plugin stops the late child itself, and the host hears nothing after the terminal
+      ---
+      duration_ms: 121.174106
+      type: 'test'
+      ...
+    # Subtest: an unanswered permission request is cancelled (its signal aborts) when the run closes
+    ok 20 - an unanswered permission request is cancelled (its signal aborts) when the run closes
+      ---
+      duration_ms: 1.364397
+      type: 'test'
+      ...
+    # Subtest: an unanswered permission request is cancelled (its signal aborts) when the run aborts
+    ok 21 - an unanswered permission request is cancelled (its signal aborts) when the run aborts
+      ---
+      duration_ms: 0.818693
+      type: 'test'
+      ...
+    1..21
+ok 217 - contract: sdk dummy
+  ---
+  duration_ms: 149.078889
+  type: 'suite'
+  ...
+# Subtest: contract: native-sdk dummy
+    # Subtest: send: accepted comes first; events caused by it come after the receipt; started (if any) settles
+    ok 1 - send: accepted comes first; events caused by it come after the receipt; started (if any) settles
+      ---
+      duration_ms: 15.319504
+      type: 'test'
+      ...
+    # Subtest: probe returns a result
+    ok 2 - probe returns a result
+      ---
+      duration_ms: 0.480379
+      type: 'test'
+      ...
+    # Subtest: worker run: exactly one terminal, last, order kept
+    ok 3 - worker run: exactly one terminal, last, order kept
+      ---
+      duration_ms: 6.841244
+      type: 'test'
+      ...
+    # Subtest: interactive run: send keeps order; close ends with cancelled once; close is idempotent
+    ok 4 - interactive run: send keeps order; close ends with cancelled once; close is idempotent
+      ---
+      duration_ms: 7.833096
+      type: 'test'
+      ...
+    # Subtest: interactive start takes no input (non-empty is invalid_request), and announces ready with a first status idle
+    ok 5 - interactive start takes no input (non-empty is invalid_request), and announces ready with a first status idle
+      ---
+      duration_ms: 7.350455
+      type: 'test'
+      ...
+    # Subtest: interrupt with no running turn is a typed not_running error
+    ok 6 - interrupt with no running turn is a typed not_running error
+      ---
+      duration_ms: 5.872754
+      type: 'test'
+      ...
+    # Subtest: abort signal ends the run as cancelled
+    ok 7 - abort signal ends the run as cancelled
+      ---
+      duration_ms: 5.939729
+      type: 'test'
+      ...
+    # Subtest: passes modelValue through without checking the catalog (unknown value and null)
+    ok 8 - passes modelValue through without checking the catalog (unknown value and null)
+      ---
+      duration_ms: 1.437666
+      type: 'test'
+      ...
+    # Subtest: resolveExecutable is optional and passed through to the plugin
+    ok 9 - resolveExecutable is optional and passed through to the plugin
+      ---
+      duration_ms: 0.319033
+      type: 'test'
+      ...
+    # Subtest: interactive run announces the provider session id as an event (not a hub/UI kind)
+    ok 10 - interactive run announces the provider session id as an event (not a hub/UI kind)
+      ---
+      duration_ms: 5.985741
+      type: 'test'
+      ...
+    # Subtest: setPermissionMode follows capabilities: supported works, unsupported is unsupported_operation
+    ok 11 - setPermissionMode follows capabilities: supported works, unsupported is unsupported_operation
+      ---
+      duration_ms: 6.270371
+      type: 'test'
+      ...
+    # Subtest: attachments reach the plugin with path and image flag
+    ok 12 - attachments reach the plugin with path and image flag
+      ---
+      duration_ms: 7.011125
+      type: 'test'
+      ...
+    # Subtest: approval decision (allow with remember and updatedInput) and kind/suggestions reach the host; the answer reaches the other side
+    ok 13 - approval decision (allow with remember and updatedInput) and kind/suggestions reach the host; the answer reaches the other side
+      ---
+      duration_ms: 8.275408
+      type: 'test'
+      ...
+    # Subtest: approval decision (deny with reason) and kind/suggestions reach the host; the answer reaches the other side
+    ok 14 - approval decision (deny with reason) and kind/suggestions reach the host; the answer reaches the other side
+      ---
+      duration_ms: 7.205422
+      type: 'test'
+      ...
+    # Subtest: approval decision (answer to a question) and kind/suggestions reach the host; the answer reaches the other side
+    ok 15 - approval decision (answer to a question) and kind/suggestions reach the host; the answer reaches the other side
+      ---
+      duration_ms: 7.376793
+      type: 'test'
+      ...
+    # Subtest: an answer decision is denied for a worker run (the question never reaches the host)
+    ok 16 - an answer decision is denied for a worker run (the question never reaches the host)
+      ---
+      duration_ms: 0.546782
+      type: 'test'
+      ...
+    # Subtest: RunUsage allows null per field
+    ok 17 - RunUsage allows null per field
+      ---
+      duration_ms: 0.144839
+      type: 'test'
+      ...
+    # Subtest: worker approval requests are denied without reaching the host
+    ok 18 - worker approval requests are denied without reaching the host
+      ---
+      duration_ms: 0.332676
+      type: 'test'
+      ...
+    # Subtest: abort that wins the spawn race: the plugin stops the late child itself, and the host hears nothing after the terminal
+    ok 19 - abort that wins the spawn race: the plugin stops the late child itself, and the host hears nothing after the terminal
+      ---
+      duration_ms: 131.571893
+      type: 'test'
+      ...
+    # Subtest: an unanswered permission request is cancelled (its signal aborts) when the run closes
+    ok 20 - an unanswered permission request is cancelled (its signal aborts) when the run closes
+      ---
+      duration_ms: 6.539977
+      type: 'test'
+      ...
+    # Subtest: an unanswered permission request is cancelled (its signal aborts) when the run aborts
+    ok 21 - an unanswered permission request is cancelled (its signal aborts) when the run aborts
+      ---
+      duration_ms: 5.326071
+      type: 'test'
+      ...
+    1..21
+ok 218 - contract: native-sdk dummy
+  ---
+  duration_ms: 240.984694
+  type: 'suite'
+  ...
+# Subtest: contract: late-start dummy
+    # Subtest: send: accepted comes first; events caused by it come after the receipt; started (if any) settles
+    ok 1 - send: accepted comes first; events caused by it come after the receipt; started (if any) settles
+      ---
+      duration_ms: 15.568455
+      type: 'test'
+      ...
+    # Subtest: probe returns a result
+    ok 2 - probe returns a result
+      ---
+      duration_ms: 0.177157
+      type: 'test'
+      ...
+    # Subtest: worker run: exactly one terminal, last, order kept
+    ok 3 - worker run: exactly one terminal, last, order kept
+      ---
+      duration_ms: 0.338995
+      type: 'test'
+      ...
+    # Subtest: interactive run: send keeps order; close ends with cancelled once; close is idempotent
+    ok 4 - interactive run: send keeps order; close ends with cancelled once; close is idempotent
+      ---
+      duration_ms: 1.302595
+      type: 'test'
+      ...
+    # Subtest: interactive start takes no input (non-empty is invalid_request), and announces ready with a first status idle
+    ok 5 - interactive start takes no input (non-empty is invalid_request), and announces ready with a first status idle
+      ---
+      duration_ms: 0.385949
+      type: 'test'
+      ...
+    # Subtest: interrupt with no running turn is a typed not_running error
+    ok 6 - interrupt with no running turn is a typed not_running error
+      ---
+      duration_ms: 0.300916
+      type: 'test'
+      ...
+    # Subtest: abort signal ends the run as cancelled
+    ok 7 - abort signal ends the run as cancelled
+      ---
+      duration_ms: 1.457232
+      type: 'test'
+      ...
+    # Subtest: passes modelValue through without checking the catalog (unknown value and null)
+    ok 8 - passes modelValue through without checking the catalog (unknown value and null)
+      ---
+      duration_ms: 0.747855
+      type: 'test'
+      ...
+    # Subtest: resolveExecutable is optional and passed through to the plugin
+    ok 9 - resolveExecutable is optional and passed through to the plugin
+      ---
+      duration_ms: 0.159667
+      type: 'test'
+      ...
+    # Subtest: interactive run announces the provider session id as an event (not a hub/UI kind)
+    ok 10 - interactive run announces the provider session id as an event (not a hub/UI kind)
+      ---
+      duration_ms: 0.257686
+      type: 'test'
+      ...
+    # Subtest: setPermissionMode follows capabilities: supported works, unsupported is unsupported_operation
+    ok 11 - setPermissionMode follows capabilities: supported works, unsupported is unsupported_operation
+      ---
+      duration_ms: 0.329103
+      type: 'test'
+      ...
+    # Subtest: attachments reach the plugin with path and image flag
+    ok 12 - attachments reach the plugin with path and image flag
+      ---
+      duration_ms: 2.150062
+      type: 'test'
+      ...
+    # Subtest: approval decision (allow with remember and updatedInput) and kind/suggestions reach the host; the answer reaches the other side
+    ok 13 - approval decision (allow with remember and updatedInput) and kind/suggestions reach the host; the answer reaches the other side
+      ---
+      duration_ms: 2.101545
+      type: 'test'
+      ...
+    # Subtest: approval decision (deny with reason) and kind/suggestions reach the host; the answer reaches the other side
+    ok 14 - approval decision (deny with reason) and kind/suggestions reach the host; the answer reaches the other side
+      ---
+      duration_ms: 1.832451
+      type: 'test'
+      ...
+    # Subtest: approval decision (answer to a question) and kind/suggestions reach the host; the answer reaches the other side
+    ok 15 - approval decision (answer to a question) and kind/suggestions reach the host; the answer reaches the other side
+      ---
+      duration_ms: 1.837781
+      type: 'test'
+      ...
+    # Subtest: an answer decision is denied for a worker run (the question never reaches the host)
+    ok 16 - an answer decision is denied for a worker run (the question never reaches the host)
+      ---
+      duration_ms: 0.170812
+      type: 'test'
+      ...
+    # Subtest: RunUsage allows null per field
+    ok 17 - RunUsage allows null per field
+      ---
+      duration_ms: 0.070305
+      type: 'test'
+      ...
+    # Subtest: worker approval requests are denied without reaching the host
+    ok 18 - worker approval requests are denied without reaching the host
+      ---
+      duration_ms: 0.122771
+      type: 'test'
+      ...
+    # Subtest: abort that wins the spawn race: the plugin stops the late child itself, and the host hears nothing after the terminal
+    ok 19 - abort that wins the spawn race: the plugin stops the late child itself, and the host hears nothing after the terminal
+      ---
+      duration_ms: 120.163693
+      type: 'test'
+      ...
+    # Subtest: an unanswered permission request is cancelled (its signal aborts) when the run closes
+    ok 20 - an unanswered permission request is cancelled (its signal aborts) when the run closes
+      ---
+      duration_ms: 0.395934
+      type: 'test'
+      ...
+    # Subtest: an unanswered permission request is cancelled (its signal aborts) when the run aborts
+    ok 21 - an unanswered permission request is cancelled (its signal aborts) when the run aborts
+      ---
+      duration_ms: 0.286887
+      type: 'test'
+      ...
+    1..21
+ok 219 - contract: late-start dummy
+  ---
+  duration_ms: 151.199269
+  type: 'suite'
+  ...
+# Subtest: contract: never-start dummy
+    # Subtest: send: accepted comes first; events caused by it come after the receipt; started (if any) settles
+    ok 1 - send: accepted comes first; events caused by it come after the receipt; started (if any) settles
+      ---
+      duration_ms: 10.481185
+      type: 'test'
+      ...
+    # Subtest: probe returns a result
+    ok 2 - probe returns a result
+      ---
+      duration_ms: 0.253291
+      type: 'test'
+      ...
+    # Subtest: worker run: exactly one terminal, last, order kept
+    ok 3 - worker run: exactly one terminal, last, order kept
+      ---
+      duration_ms: 0.367076
+      type: 'test'
+      ...
+    # Subtest: interactive run: send keeps order; close ends with cancelled once; close is idempotent
+    ok 4 - interactive run: send keeps order; close ends with cancelled once; close is idempotent
+      ---
+      duration_ms: 1.776686
+      type: 'test'
+      ...
+    # Subtest: interactive start takes no input (non-empty is invalid_request), and announces ready with a first status idle
+    ok 5 - interactive start takes no input (non-empty is invalid_request), and announces ready with a first status idle
+      ---
+      duration_ms: 0.413103
+      type: 'test'
+      ...
+    # Subtest: interrupt with no running turn is a typed not_running error
+    ok 6 - interrupt with no running turn is a typed not_running error
+      ---
+      duration_ms: 0.284467
+      type: 'test'
+      ...
+    # Subtest: abort signal ends the run as cancelled
+    ok 7 - abort signal ends the run as cancelled
+      ---
+      duration_ms: 1.470934
+      type: 'test'
+      ...
+    # Subtest: passes modelValue through without checking the catalog (unknown value and null)
+    ok 8 - passes modelValue through without checking the catalog (unknown value and null)
+      ---
+      duration_ms: 0.690893
+      type: 'test'
+      ...
+    # Subtest: resolveExecutable is optional and passed through to the plugin
+    ok 9 - resolveExecutable is optional and passed through to the plugin
+      ---
+      duration_ms: 0.164383
+      type: 'test'
+      ...
+    # Subtest: interactive run announces the provider session id as an event (not a hub/UI kind)
+    ok 10 - interactive run announces the provider session id as an event (not a hub/UI kind)
+      ---
+      duration_ms: 1.355745
+      type: 'test'
+      ...
+    # Subtest: setPermissionMode follows capabilities: supported works, unsupported is unsupported_operation
+    ok 11 - setPermissionMode follows capabilities: supported works, unsupported is unsupported_operation
+      ---
+      duration_ms: 0.533851
+      type: 'test'
+      ...
+    # Subtest: attachments reach the plugin with path and image flag
+    ok 12 - attachments reach the plugin with path and image flag
+      ---
+      duration_ms: 1.299772
+      type: 'test'
+      ...
+    # Subtest: approval decision (allow with remember and updatedInput) and kind/suggestions reach the host; the answer reaches the other side
+    ok 13 - approval decision (allow with remember and updatedInput) and kind/suggestions reach the host; the answer reaches the other side
+      ---
+      duration_ms: 2.064293
+      type: 'test'
+      ...
+    # Subtest: approval decision (deny with reason) and kind/suggestions reach the host; the answer reaches the other side
+    ok 14 - approval decision (deny with reason) and kind/suggestions reach the host; the answer reaches the other side
+      ---
+      duration_ms: 2.178299
+      type: 'test'
+      ...
+    # Subtest: approval decision (answer to a question) and kind/suggestions reach the host; the answer reaches the other side
+    ok 15 - approval decision (answer to a question) and kind/suggestions reach the host; the answer reaches the other side
+      ---
+      duration_ms: 1.106743
+      type: 'test'
+      ...
+    # Subtest: an answer decision is denied for a worker run (the question never reaches the host)
+    ok 16 - an answer decision is denied for a worker run (the question never reaches the host)
+      ---
+      duration_ms: 0.2219
+      type: 'test'
+      ...
+    # Subtest: RunUsage allows null per field
+    ok 17 - RunUsage allows null per field
+      ---
+      duration_ms: 0.072819
+      type: 'test'
+      ...
+    # Subtest: worker approval requests are denied without reaching the host
+    ok 18 - worker approval requests are denied without reaching the host
+      ---
+      duration_ms: 0.279682
+      type: 'test'
+      ...
+    # Subtest: abort that wins the spawn race: the plugin stops the late child itself, and the host hears nothing after the terminal
+    ok 19 - abort that wins the spawn race: the plugin stops the late child itself, and the host hears nothing after the terminal
+      ---
+      duration_ms: 121.886241
+      type: 'test'
+      ...
+    # Subtest: an unanswered permission request is cancelled (its signal aborts) when the run closes
+    ok 20 - an unanswered permission request is cancelled (its signal aborts) when the run closes
+      ---
+      duration_ms: 1.458838
+      type: 'test'
+      ...
+    # Subtest: an unanswered permission request is cancelled (its signal aborts) when the run aborts
+    ok 21 - an unanswered permission request is cancelled (its signal aborts) when the run aborts
+      ---
+      duration_ms: 2.192652
+      type: 'test'
+      ...
+    1..21
+ok 220 - contract: never-start dummy
+  ---
+  duration_ms: 151.779804
+  type: 'suite'
+  ...
+# Subtest: findViaLoginShell: 名前は引数。最後の絶対 path を使う
+ok 221 - findViaLoginShell: 名前は引数。最後の絶対 path を使う
+  ---
+  duration_ms: 1.61347
+  type: 'test'
+  ...
+# Subtest: findInPath: 相対 dir は無視、最初の実行可能
+ok 222 - findInPath: 相対 dir は無視、最初の実行可能
+  ---
+  duration_ms: 0.406815
+  type: 'test'
+  ...
+# Subtest: truncateLarge: 小さければそのまま、大きければ先頭だけ
+ok 223 - truncateLarge: 小さければそのまま、大きければ先頭だけ
+  ---
+  duration_ms: 1.209379
+  type: 'test'
+  ...
+# Subtest: close keeps the plugin's events flowing, then one terminal
+    # Subtest: close (interactive): events emitted while closing are delivered in order, the plugin's run_end becomes cancelled, once
+    ok 1 - close (interactive): events emitted while closing are delivered in order, the plugin's run_end becomes cancelled, once
+      ---
+      duration_ms: 21.833303
+      type: 'test'
+      ...
+    # Subtest: close (worker): events emitted while closing are delivered in order, the plugin's run_end becomes cancelled, once
+    ok 2 - close (worker): events emitted while closing are delivered in order, the plugin's run_end becomes cancelled, once
+      ---
+      duration_ms: 19.207378
+      type: 'test'
+      ...
+    # Subtest: abort (interactive): events emitted while closing are delivered in order, the plugin's run_end becomes cancelled, once
+    ok 3 - abort (interactive): events emitted while closing are delivered in order, the plugin's run_end becomes cancelled, once
+      ---
+      duration_ms: 19.745119
+      type: 'test'
+      ...
+    # Subtest: abort (worker): events emitted while closing are delivered in order, the plugin's run_end becomes cancelled, once
+    ok 4 - abort (worker): events emitted while closing are delivered in order, the plugin's run_end becomes cancelled, once
+      ---
+      duration_ms: 21.07237
+      type: 'test'
+      ...
+    # Subtest: the terminal waits for the plugin's close even when no run_end is emitted; onExit of the child comes first
+    ok 5 - the terminal waits for the plugin's close even when no run_end is emitted; onExit of the child comes first
+      ---
+      duration_ms: 26.078255
+      type: 'test'
+      ...
+    # Subtest: a run_end received before close keeps its own reason
+    ok 6 - a run_end received before close keeps its own reason
+      ---
+      duration_ms: 3.13071
+      type: 'test'
+      ...
+    # Subtest: new operations are refused as soon as close starts, before the plugin has closed
+    ok 7 - new operations are refused as soon as close starts, before the plugin has closed
+      ---
+      duration_ms: 32.956296
+      type: 'test'
+      ...
+    # Subtest: events held by a pending send are delivered before the terminal
+    ok 8 - events held by a pending send are delivered before the terminal
+      ---
+      duration_ms: 9.166073
+      type: 'test'
+      ...
+    1..8
+ok 224 - close keeps the plugin's events flowing, then one terminal
+  ---
+  duration_ms: 156.238459
+  type: 'suite'
+  ...
+# Subtest: close always ends within the limit
+    # Subtest: plugin close hangs: events so far are delivered, later ones dropped, terminal at the limit
+    ok 1 - plugin close hangs: events so far are delivered, later ones dropped, terminal at the limit
+      ---
+      duration_ms: 41.726012
+      type: 'test'
+      ...
+    # Subtest: the stream ends without a terminal: still cancelled, once, without waiting for the limit
+    ok 2 - the stream ends without a terminal: still cancelled, once, without waiting for the limit
+      ---
+      duration_ms: 16.176751
+      type: 'test'
+      ...
+    # Subtest: the stream throws: still cancelled, once, without waiting for the limit
+    ok 3 - the stream throws: still cancelled, once, without waiting for the limit
+      ---
+      duration_ms: 15.487425
+      type: 'test'
+      ...
+    # Subtest: close rejects: still cancelled, once, without waiting for the limit
+    ok 4 - close rejects: still cancelled, once, without waiting for the limit
+      ---
+      duration_ms: 7.536465
+      type: 'test'
+      ...
+    # Subtest: close returns but the stream never ends: still cancelled, once, without waiting for the limit
+    ok 5 - close returns but the stream never ends: still cancelled, once, without waiting for the limit
+      ---
+      duration_ms: 3.415698
+      type: 'test'
+      ...
+    # Subtest: nobody reads: close returns, and the closing events are there for a later reader
+    ok 6 - nobody reads: close returns, and the closing events are there for a later reader
+      ---
+      duration_ms: 6.692944
+      type: 'test'
+      ...
+    # Subtest: nobody reads and the plugin has more than the widened buffer: close returns at the limit
+    ok 7 - nobody reads and the plugin has more than the widened buffer: close returns at the limit
+      ---
+      duration_ms: 52.87402
+      type: 'test'
+      ...
+    # Subtest: the reader leaves while closing: the run ends at once, with the reason of the close
+    ok 8 - the reader leaves while closing: the run ends at once, with the reason of the close
+      ---
+      duration_ms: 20.310165
+      type: 'test'
+      ...
+    1..8
+ok 225 - close always ends within the limit
+  ---
+  duration_ms: 165.348109
+  type: 'suite'
+  ...
+# Subtest: close never starves the event loop (run in a child process)
+    # Subtest: the stream is already over while the plugin's close is still running
+    ok 1 - the stream is already over while the plugin's close is still running
+      ---
+      duration_ms: 244.844761
+      type: 'test'
+      ...
+    # Subtest: the plugin keeps emitting without ever leaving the microtask queue, and its close hangs
+    ok 2 - the plugin keeps emitting without ever leaving the microtask queue, and its close hangs
+      ---
+      duration_ms: 374.539847
+      type: 'test'
+      ...
+    1..2
+ok 226 - close never starves the event loop (run in a child process)
+  ---
+  duration_ms: 619.873703
+  type: 'suite'
+  ...
+# Subtest: decidedBeforeStop: a reason the plugin decided before the stop survives a close
+    # Subtest: marked run_end arriving after close began keeps outcome=error and the error, once
+    ok 1 - marked run_end arriving after close began keeps outcome=error and the error, once
+      ---
+      duration_ms: 11.340119
+      type: 'test'
+      ...
+    # Subtest: unmarked run_end arriving after close began is still cancelled
+    ok 2 - unmarked run_end arriving after close began is still cancelled
+      ---
+      duration_ms: 11.75401
+      type: 'test'
+      ...
+    # Subtest: a marked run_end with no close is unchanged; no run_end from the plugin still ends cancelled
+    ok 3 - a marked run_end with no close is unchanged; no run_end from the plugin still ends cancelled
+      ---
+      duration_ms: 5.410629
+      type: 'test'
+      ...
+    1..3
+ok 227 - decidedBeforeStop: a reason the plugin decided before the stop survives a close
+  ---
+  duration_ms: 29.817578
+  type: 'suite'
+  ...
+# Subtest: guard: terminal
+    # Subtest: keeps exactly one terminal when the plugin emits two, and drops events after it
+    ok 1 - keeps exactly one terminal when the plugin emits two, and drops events after it
+      ---
+      duration_ms: 4.949167
+      type: 'test'
+      ...
+    # Subtest: plugin exception -> exactly one error terminal, after the earlier events
+    ok 2 - plugin exception -> exactly one error terminal, after the earlier events
+      ---
+      duration_ms: 2.788895
+      type: 'test'
+      ...
+    # Subtest: plugin stream ending without a terminal -> one error terminal
+    ok 3 - plugin stream ending without a terminal -> one error terminal
+      ---
+      duration_ms: 2.039037
+      type: 'test'
+      ...
+    # Subtest: a signal already aborted at start -> cancelled terminal only, plugin closed once
+    ok 4 - a signal already aborted at start -> cancelled terminal only, plugin closed once
+      ---
+      duration_ms: 21.922479
+      type: 'test'
+      ...
+    # Subtest: unknown outcome is rejected as an error terminal
+    ok 5 - unknown outcome is rejected as an error terminal
+      ---
+      duration_ms: 1.307219
+      type: 'test'
+      ...
+    1..5
+ok 228 - guard: terminal
+  ---
+  duration_ms: 34.901308
+  type: 'suite'
+  ...
+# Subtest: guard: send / modes
+    # Subtest: send to a worker run is rejected with unsupported_mode and never reaches the plugin
+    ok 1 - send to a worker run is rejected with unsupported_mode and never reaches the plugin
+      ---
+      duration_ms: 1.887931
+      type: 'test'
+      ...
+    # Subtest: send after the run ended -> run_closed
+    ok 2 - send after the run ended -> run_closed
+      ---
+      duration_ms: 0.865402
+      type: 'test'
+      ...
+    # Subtest: mode without capability and resume without capability are rejected
+    ok 3 - mode without capability and resume without capability are rejected
+      ---
+      duration_ms: 1.042546
+      type: 'test'
+      ...
+    # Subtest: unknown mode is rejected
+    ok 4 - unknown mode is rejected
+      ---
+      duration_ms: 0.352155
+      type: 'test'
+      ...
+    1..4
+ok 229 - guard: send / modes
+  ---
+  duration_ms: 4.921449
+  type: 'suite'
+  ...
+# Subtest: guard: close
+    # Subtest: plugin close is called exactly once however many times close / abort / end happen
+    ok 1 - plugin close is called exactly once however many times close / abort / end happen
+      ---
+      duration_ms: 0.91401
+      type: 'test'
+      ...
+    # Subtest: close that never returns: close() returns after closeGraceMs with one terminal, iterator.return() was called
+    ok 2 - close that never returns: close() returns after closeGraceMs with one terminal, iterator.return() was called
+      ---
+      duration_ms: 31.189175
+      type: 'test'
+      ...
+    # Subtest: breaking out of events closes the run (cancelled with a reason) and the plugin
+    ok 3 - breaking out of events closes the run (cancelled with a reason) and the plugin
+      ---
+      duration_ms: 25.349444
+      type: 'test'
+      ...
+    # Subtest: a hung plugin leaves no timer: close with grace returns, process can exit (timer cleared)
+    ok 4 - a hung plugin leaves no timer: close with grace returns, process can exit (timer cleared)
+      ---
+      duration_ms: 1.508159
+      type: 'test'
+      ...
+    1..4
+ok 230 - guard: close
+  ---
+  duration_ms: 59.377036
+  type: 'suite'
+  ...
+# Subtest: guard: order and flow control
+    # Subtest: burst: many events pile up in one read; none lost, order kept, one terminal last
+    ok 1 - burst: many events pile up in one read; none lost, order kept, one terminal last
+      ---
+      duration_ms: 13.718916
+      type: 'test'
+      ...
+    # Subtest: slow producer, fast reader: order kept
+    ok 2 - slow producer, fast reader: order kept
+      ---
+      duration_ms: 39.472406
+      type: 'test'
+      ...
+    # Subtest: slow reader: nothing lost
+    ok 3 - slow reader: nothing lost
+      ---
+      duration_ms: 53.834219
+      type: 'test'
+      ...
+    # Subtest: unread events stop the pull at the limit and resume when read; abort / close still work while stopped
+    ok 4 - unread events stop the pull at the limit and resume when read; abort / close still work while stopped
+      ---
+      duration_ms: 150.068436
+      type: 'test'
+      ...
+    # Subtest: abort while paused delivers the terminal
+    ok 5 - abort while paused delivers the terminal
+      ---
+      duration_ms: 121.153072
+      type: 'test'
+      ...
+    1..5
+ok 231 - guard: order and flow control
+  ---
+  duration_ms: 379.191451
+  type: 'suite'
+  ...
+# Subtest: guard: concurrent next / return
+    # Subtest: concurrent next() calls all resolve, in order
+    ok 1 - concurrent next() calls all resolve, in order
+      ---
+      duration_ms: 13.058296
+      type: 'test'
+      ...
+    # Subtest: pending next() calls are resolved by return()
+    ok 2 - pending next() calls are resolved by return()
+      ---
+      duration_ms: 35.24651
+      type: 'test'
+      ...
+    1..2
+ok 232 - guard: concurrent next / return
+  ---
+  duration_ms: 48.709081
+  type: 'suite'
+  ...
+# Subtest: guard: terminal delivered once to concurrent readers
+    # Subtest: abort + close at once with 3 pending next(): [run_end, done, done]
+    ok 1 - abort + close at once with 3 pending next(): [run_end, done, done]
+      ---
+      duration_ms: 20.637416
+      type: 'test'
+      ...
+    # Subtest: return() while next() is pending closes the run: send -> run_closed, plugin closed once
+    ok 2 - return() while next() is pending closes the run: send -> run_closed, plugin closed once
+      ---
+      duration_ms: 19.877354
+      type: 'test'
+      ...
+    1..2
+ok 233 - guard: terminal delivered once to concurrent readers
+  ---
+  duration_ms: 40.745869
+  type: 'suite'
+  ...
+# Subtest: error shapes
+    # Subtest: create / probe (sync and async) / send / interrupt exceptions become typed errors with cause
+    ok 1 - create / probe (sync and async) / send / interrupt exceptions become typed errors with cause
+      ---
+      duration_ms: 1.370062
+      type: 'test'
+      ...
+    1..1
+ok 234 - error shapes
+  ---
+  duration_ms: 1.462553
+  type: 'suite'
+  ...
+# Subtest: guard: receipt and probe catalog
+    # Subtest: send returns a valid receipt as is, and an invalid shape is plugin_error
+    ok 1 - send returns a valid receipt as is, and an invalid shape is plugin_error
+      ---
+      duration_ms: 17.496183
+      type: 'test'
+      ...
+    # Subtest: probe catalog is validated: a valid one passes, an invalid one is dropped
+    ok 2 - probe catalog is validated: a valid one passes, an invalid one is dropped
+      ---
+      duration_ms: 0.478101
+      type: 'test'
+      ...
+    1..2
+ok 235 - guard: receipt and probe catalog
+  ---
+  duration_ms: 18.103213
+  type: 'suite'
+  ...
+# Subtest: guard: events caused by send come after the receipt
+    # Subtest: holds events while send is pending
+    ok 1 - holds events while send is pending
+      ---
+      duration_ms: 49.496035
+      type: 'test'
+      ...
+    # Subtest: terminal is not held: held events then the end are delivered when aborted during send
+    ok 2 - terminal is not held: held events then the end are delivered when aborted during send
+      ---
+      duration_ms: 13.536009
+      type: 'test'
+      ...
+    # Subtest: a started that rejects or is malformed settles as ok:false
+    ok 3 - a started that rejects or is malformed settles as ok:false
+      ---
+      duration_ms: 4.0455
+      type: 'test'
+      ...
+    1..3
+ok 236 - guard: events caused by send come after the receipt
+  ---
+  duration_ms: 70.940483
+  type: 'suite'
+  ...
+# Subtest: guard: held events are never overtaken
+    # Subtest: keeps order for events arriving after the receipt but before the flush (10k, no starvation)
+    ok 1 - keeps order for events arriving after the receipt but before the flush (10k, no starvation)
+      ---
+      duration_ms: 267.491274
+      type: 'test'
+      ...
+    # Subtest: a cancel of an ask queues behind held events; terminal flushes them first
+    ok 2 - a cancel of an ask queues behind held events; terminal flushes them first
+      ---
+      duration_ms: 6.042908
+      type: 'test'
+      ...
+    1..2
+ok 237 - guard: held events are never overtaken
+  ---
+  duration_ms: 273.992516
+  type: 'suite'
+  ...
+# Subtest: guardHandle with a bad plugin
+    # Subtest: synthesizes an error terminal when the stream ends without one
+    ok 1 - synthesizes an error terminal when the stream ends without one
+      ---
+      duration_ms: 7.526777
+      type: 'test'
+      ...
+    # Subtest: synthesizes an error terminal once when the plugin throws
+    ok 2 - synthesizes an error terminal once when the plugin throws
+      ---
+      duration_ms: 0.980622
+      type: 'test'
+      ...
+    # Subtest: drops events after the terminal and a second terminal
+    ok 3 - drops events after the terminal and a second terminal
+      ---
+      duration_ms: 0.656464
+      type: 'test'
+      ...
+    # Subtest: abort and close at the same time still give one terminal; close called once
+    ok 4 - abort and close at the same time still give one terminal; close called once
+      ---
+      duration_ms: 20.453101
+      type: 'test'
+      ...
+    # Subtest: a slow reader loses nothing and sees the order kept
+    ok 5 - a slow reader loses nothing and sees the order kept
+      ---
+      duration_ms: 27.819829
+      type: 'test'
+      ...
+    # Subtest: structuredOutput survives only when valid against outputSchema
+    ok 6 - structuredOutput survives only when valid against outputSchema
+      ---
+      duration_ms: 1.557163
+      type: 'test'
+      ...
+    1..6
+ok 238 - guardHandle with a bad plugin
+  ---
+  duration_ms: 65.653736
+  type: 'suite'
+  ...
+# Subtest: onExit ordering
+    # Subtest: plugin calls onExit then ends: exit once, before run_end
+    ok 1 - plugin calls onExit then ends: exit once, before run_end
+      ---
+      duration_ms: 1.319712
+      type: 'test'
+      ...
+    # Subtest: plugin forgets onExit: the guard fires it synchronously before run_end
+    ok 2 - plugin forgets onExit: the guard fires it synchronously before run_end
+      ---
+      duration_ms: 0.923558
+      type: 'test'
+      ...
+    # Subtest: no process, no onExit
+    ok 3 - no process, no onExit
+      ---
+      duration_ms: 0.572503
+      type: 'test'
+      ...
+    # Subtest: close before the plugin ends: exit before the cancelled terminal
+    ok 4 - close before the plugin ends: exit before the cancelled terminal
+      ---
+      duration_ms: 6.430515
+      type: 'test'
+      ...
+    1..4
+ok 239 - onExit ordering
+  ---
+  duration_ms: 9.900143
+  type: 'suite'
+  ...
+# Subtest: respawn (interactive)
+    # Subtest: each child gets onSpawn, onExit before the next onSpawn, last exit before run_end; same pid dedups
+    ok 1 - each child gets onSpawn, onExit before the next onSpawn, last exit before run_end; same pid dedups
+      ---
+      duration_ms: 0.917358
+      type: 'test'
+      ...
+    # Subtest: a late pid-less onExit of an old child does not erase the new child; the new child's own exit still arrives
+    ok 2 - a late pid-less onExit of an old child does not erase the new child; the new child's own exit still arrives
+      ---
+      duration_ms: 0.290018
+      type: 'test'
+      ...
+    # Subtest: onExit(pid) of an old child is dropped; the current child's pid exits once
+    ok 3 - onExit(pid) of an old child is dropped; the current child's pid exits once
+      ---
+      duration_ms: 0.243833
+      type: 'test'
+      ...
+    # Subtest: worker: one spawn and one exit
+    ok 4 - worker: one spawn and one exit
+      ---
+      duration_ms: 0.243697
+      type: 'test'
+      ...
+    1..4
+ok 240 - respawn (interactive)
+  ---
+  duration_ms: 1.966761
+  type: 'suite'
+  ...
+# Subtest: abort listener and close timer are cleaned up
+    # Subtest: removes the abort listener once the run has ended
+    ok 1 - removes the abort listener once the run has ended
+      ---
+      duration_ms: 0.713756
+      type: 'test'
+      ...
+    # Subtest: clears the close grace timer (asserts, does not hang)
+    ok 2 - clears the close grace timer (asserts, does not hang)
+      ---
+      duration_ms: 0.595556
+      type: 'test'
+      ...
+    1..2
+ok 241 - abort listener and close timer are cleaned up
+  ---
+  duration_ms: 1.4686
+  type: 'suite'
+  ...
+# Subtest: output and abort reasons
+    # Subtest: ok without structuredOutput under an outputSchema is output_invalid, keeping the other fields
+    ok 1 - ok without structuredOutput under an outputSchema is output_invalid, keeping the other fields
+      ---
+      duration_ms: 1.526545
+      type: 'test'
+      ...
+    # Subtest: invalid structuredOutput keeps finalText / providerSessionId / usage / durationMs
+    ok 2 - invalid structuredOutput keeps finalText / providerSessionId / usage / durationMs
+      ---
+      duration_ms: 0.556215
+      type: 'test'
+      ...
+    # Subtest: no outputSchema: ok without structuredOutput stays ok
+    ok 3 - no outputSchema: ok without structuredOutput stays ok
+      ---
+      duration_ms: 0.326121
+      type: 'test'
+      ...
+    # Subtest: abort reason: Error message, string as is, truncated, default 'aborted'
+    ok 4 - abort reason: Error message, string as is, truncated, default 'aborted'
+      ---
+      duration_ms: 28.505584
+      type: 'test'
+      ...
+    1..4
+ok 242 - output and abort reasons
+  ---
+  duration_ms: 31.447782
+  type: 'suite'
+  ...
+# Subtest: hooks after the terminal
+    # Subtest: onSpawn / onExit after the terminal are not forwarded to the host; onSpawn is logged
+    ok 1 - onSpawn / onExit after the terminal are not forwarded to the host; onSpawn is logged
+      ---
+      duration_ms: 0.72713
+      type: 'test'
+      ...
+    1..1
+ok 243 - hooks after the terminal
+  ---
+  duration_ms: 0.873268
+  type: 'suite'
+  ...
+# Subtest: send timeout
+    # Subtest: a send that never returns fails as timed_out (not retried); later sends proceed; held events flow; a late result is not returned twice
+    ok 1 - a send that never returns fails as timed_out (not retried); later sends proceed; held events flow; a late result is not returned twice
+      ---
+      duration_ms: 34.618627
+      type: 'test'
+      ...
+    1..1
+ok 244 - send timeout
+  ---
+  duration_ms: 34.788231
+  type: 'suite'
+  ...
+# Subtest: process utils
+    # Subtest: LineSplitter joins chunks and flushes the tail
+    ok 1 - LineSplitter joins chunks and flushes the tail
+      ---
+      duration_ms: 3.305372
+      type: 'test'
+      ...
+    # Subtest: withoutClaudeParentMarkers removes the markers and keeps the rest
+    ok 2 - withoutClaudeParentMarkers removes the markers and keeps the rest
+      ---
+      duration_ms: 0.447812
+      type: 'test'
+      ...
+    # Subtest: parsePs parses pid / ppid / pgid / command
+    ok 3 - parsePs parses pid / ppid / pgid / command
+      ---
+      duration_ms: 0.710793
+      type: 'test'
+      ...
+    # Subtest: killGroup (both modes) stops a detached group including grandchildren
+    ok 4 - killGroup (both modes) stops a detached group including grandchildren
+      ---
+      duration_ms: 414.585587
+      type: 'test'
+      ...
+    # Subtest: killGroup strict never signals a group for pid <= 1; lenient does nothing without pid
+    ok 5 - killGroup strict never signals a group for pid <= 1; lenient does nothing without pid
+      ---
+      duration_ms: 2.427721
+      type: 'test'
+      ...
+    # Subtest: killGroup lenient does nothing for pid 0 and 1 (never signals own group / all processes)
+    ok 6 - killGroup lenient does nothing for pid 0 and 1 (never signals own group / all processes)
+      ---
+      duration_ms: 1.170486
+      type: 'test'
+      ...
+    1..6
+ok 245 - process utils
+  ---
+  duration_ms: 426.098451
+  type: 'suite'
+  ...
+# Subtest: registry
+    # Subtest: lists fixed plugins
+    ok 1 - lists fixed plugins
+      ---
+      duration_ms: 3.328759
+      type: 'test'
+      ...
+    # Subtest: unknown id -> unknown_agent
+    ok 2 - unknown id -> unknown_agent
+      ---
+      duration_ms: 0.983577
+      type: 'test'
+      ...
+    # Subtest: duplicate id -> duplicate_agent
+    ok 3 - duplicate id -> duplicate_agent
+      ---
+      duration_ms: 0.65495
+      type: 'test'
+      ...
+    # Subtest: schemaVersion mismatch -> schema_version_mismatch
+    ok 4 - schemaVersion mismatch -> schema_version_mismatch
+      ---
+      duration_ms: 0.405629
+      type: 'test'
+      ...
+    # Subtest: invalid manifest shapes
+    ok 5 - invalid manifest shapes
+      ---
+      duration_ms: 1.422488
+      type: 'test'
+      ...
+    1..5
+ok 246 - registry
+  ---
+  duration_ms: 8.548012
+  type: 'suite'
+  ...
+# Subtest: manifest is copied and frozen
+    # Subtest: changing the plugin's manifest after registration changes nothing the registry or guard use
+    ok 1 - changing the plugin's manifest after registration changes nothing the registry or guard use
+      ---
+      duration_ms: 3.577525
+      type: 'test'
+      ...
+    # Subtest: capabilities / catalog / fields that exist only by inheritance are rejected
+    ok 2 - capabilities / catalog / fields that exist only by inheritance are rejected
+      ---
+      duration_ms: 0.746166
+      type: 'test'
+      ...
+    # Subtest: bad plugin entries give typed errors
+    ok 3 - bad plugin entries give typed errors
+      ---
+      duration_ms: 0.653077
+      type: 'test'
+      ...
+    1..3
+ok 247 - manifest is copied and frozen
+  ---
+  duration_ms: 5.56724
+  type: 'suite'
+  ...
+# Subtest: approval wrapper
+    # Subtest: only interactive reaches the host
+    ok 1 - only interactive reaches the host
+      ---
+      duration_ms: 2.372889
+      type: 'test'
+      ...
+    1..1
+ok 248 - approval wrapper
+  ---
+  duration_ms: 2.787213
+  type: 'suite'
+  ...
+# Subtest: outputSchema keywords
+    # Subtest: unsupported keywords are found, at any depth
+    ok 1 - unsupported keywords are found, at any depth
+      ---
+      duration_ms: 1.644055
+      type: 'test'
+      ...
+    # Subtest: non-validating keywords pass
+    ok 2 - non-validating keywords pass
+      ---
+      duration_ms: 0.312645
+      type: 'test'
+      ...
+    # Subtest: start rejects an unsupported schema with invalid_request, accepts a plain one
+    ok 3 - start rejects an unsupported schema with invalid_request, accepts a plain one
+      ---
+      duration_ms: 4.706647
+      type: 'test'
+      ...
+    # Subtest: required looks at own properties only
+    ok 4 - required looks at own properties only
+      ---
+      duration_ms: 0.64625
+      type: 'test'
+      ...
+    1..4
+ok 249 - outputSchema keywords
+  ---
+  duration_ms: 8.836865
+  type: 'suite'
+  ...
+1..249
+# tests 634
+# suites 64
+# pass 634
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 24344.836823
