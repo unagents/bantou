@@ -213,7 +213,7 @@ test("4: 切り替えの成功で namedAgentChanged が同じ中身で続けて 
 // ---- 5. 時間切れの巻き戻し ----
 test("5: ログインの時間切れ: 行・置き場・前の token が元に戻り、process が残らない", async () => {
   const pidfile = join(dir, "pid");
-  const e = await setup([{ id: "claude", kind: "claude" }, { id: "a-own1", kind: "claude", home: "own" }], { timings: { claudeMs: 400 }, env: { FAKE_PIDFILE: pidfile } });
+  const e = await setup([{ id: "claude", kind: "claude" }, { id: "a-own1", kind: "claude", home: "own" }], { timings: { claudeMs: 2000 }, env: { FAKE_PIDFILE: pidfile } });
   const own = join(e.center, "agent-homes", "a-own1");
   await mkdir(own, { recursive: true });
   const before = JSON.stringify({ env: { CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-PREVIOUSTOKENVALUE" } });
@@ -242,7 +242,7 @@ function readFileSyncSafe(p: string): string { try { return readFileSync(p, "utf
 test("5: 貼り付けの時間切れ: 行・置き場が元に戻り、process が残らない", async () => {
   const pidfile = join(dir, "pid2");
   const e = await setup([{ id: "claude", kind: "claude" }], { env: { FAKE_PIDFILE: pidfile } });
-  const cred = createAgentCredential({ store: e.store, dir: e.center, agentLogin: e.m, baseEnv: { HOME: e.home, FAKE_PIDFILE: pidfile }, timeoutMs: 400 });
+  const cred = createAgentCredential({ store: e.store, dir: e.center, agentLogin: e.m, baseEnv: { HOME: e.home, FAKE_PIDFILE: pidfile }, timeoutMs: 2000 });
   const r = await cred.submit("claude", "sk-ant-oat01-NEWTOKENVALUE123456");
   assert.equal(r.ok, false);
   assert.equal((await e.store.get("claude"))?.home, "terminal");

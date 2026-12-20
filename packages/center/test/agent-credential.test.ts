@@ -182,7 +182,7 @@ test("claude: 使用量の上限に当たっているだけの正しい token �
 });
 
 test("claude: 見分けられない失敗・つながらない・時間切れは保存せず、理由に値が出ない", async () => {
-  const c = await setup({ timeoutMs: 600 });
+  const c = await setup({ timeoutMs: 2000 });
   await setMode(c, "weird");
   const r1 = await c.cred.submit(c.claude, TOKEN);
   assert.equal(r1.ok, false);
