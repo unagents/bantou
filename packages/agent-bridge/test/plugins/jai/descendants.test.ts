@@ -132,3 +132,46 @@ test("ps が使えない（busybox 等で列が違い失敗する・無い）hos
     assert.equal(await d.stop(true), 0);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("守り: pid 1 と自分自身には、group にも単独にも signal を送らない（数にも入れない）", async () => {
+  const r = rig([row(100, 1), row(1, 100), row(process.pid, 100), row(200, 100)]);
+  r.d.toolStarted("t");
+  await until(() => r.d.pids().length === 3);
+  assert.equal(await r.d.stop(true), 1);
+  await new Promise((res) => setTimeout(res, 40)); // SIGKILL の分も出し切る
+  assert.ok(r.sent.length >= 1);
+  for (const [pid] of r.sent) assert.ok(![1, -1, process.pid, -process.pid, 0].includes(pid), `送ってはいけない pid ${pid}`);
+  assert.deepEqual(r.sent.filter(([, s]) => s === "SIGTERM"), [[-200, "SIGTERM"]]);
+});
+
+test("猶予の後の SIGKILL の前に再照合する: 猶予の間に pid が使い回された物には SIGKILL を送らない", async () => {
+  const r = rig([row(100, 1), row(200, 100), row(210, 100)]);
+  r.d.toolStarted("t");
+  await until(() => r.d.pids().length === 2);
+  r.state.rows = [row(200, 1), row(210, 1)];
+  assert.equal(await r.d.stop(true), 2);
+  r.state.rows = [row(200, 1, 200, "別の時刻"), row(210, 1, 210, "別の時刻")]; // 猶予の間に、終わって pid が別の process に
+  await new Promise((res) => setTimeout(res, 60));
+  assert.deepEqual(r.sent.filter(([, s]) => s === "SIGKILL"), []);
+});
+
+test("実行子の pid の使い回し: 始まりの時刻が違う root の子は数えない。時刻が合う間・取れない時は今までどおり", async () => {
+  const r = rig([row(100, 1, 100, "A"), row(200, 100)]);
+  r.d.toolStarted("t");
+  await until(() => r.d.pids().length === 1);
+  r.d.toolFinished("t");
+  // 実行子が死に、同じ pid の別の process が現れて子を持つ
+  r.state.rows = [row(100, 1, 100, "B"), row(300, 100)];
+  r.d.toolStarted("t2");
+  await new Promise((res) => setTimeout(res, 60));
+  assert.ok(!r.d.pids().includes(300), "別の process の子を足さない");
+  assert.equal(await r.d.stop(true), 0);
+  assert.deepEqual(r.sent, []);
+});
+
+test("時刻が取れない host（started が空）では、pid だけで見る", async () => {
+  const r = rig([row(100, 1, 100, ""), row(200, 100)]);
+  r.d.toolStarted("t");
+  await until(() => r.d.pids().length === 1);
+  assert.deepEqual(r.d.pids(), [200]);
+});

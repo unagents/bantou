@@ -58,6 +58,8 @@ export function createDescendants(o: DescendantsOptions): Descendants {
   let step = 0;
   let looking: Promise<void> | null = null;
   let stopped = false;
+  /** 実行子の始まりの時刻（最初の一覧で控える）。後で同じ pid の別の process が居ても、その子は数えない。取れなければ pid だけで見る（今までどおり）。 */
+  let rootStarted: string | undefined;
 
   /** 実行子と、控えた物の子孫を足し、居なくなった物を落とす。 */
   const look = async (): Promise<void> => {
@@ -71,7 +73,10 @@ export function createDescendants(o: DescendantsOptions): Descendants {
     }
     const children = new Map<number, ProcRow[]>();
     for (const r of rows) children.set(r.ppid, [...(children.get(r.ppid) ?? []), r]);
-    const queue = [o.root, ...next.keys()];
+    const rootNow = byPid.get(o.root);
+    if (rootStarted === undefined && rootNow?.started) rootStarted = rootNow.started;
+    const rootIsOurs = !rootNow || rootStarted === undefined || rootNow.started === rootStarted;
+    const queue = [...(rootIsOurs ? [o.root] : []), ...next.keys()];
     for (let pid = queue.shift(); pid !== undefined; pid = queue.shift()) {
       for (const c of children.get(pid) ?? []) {
         if (c.pid === o.root || next.has(c.pid)) continue;
