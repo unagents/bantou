@@ -82,7 +82,7 @@ bash .github/ci/check.sh screens
 - 固定: npm は `0.13.0` と integrity（取得した中身が違えば失敗）、tag は `v0.1.121` の commit（付け替えられたら失敗）。取得・install・固定の確認のどれかが失敗したら skip でなく失敗（rc 1）。test の側も、取得物が無ければ失敗。
 - かかる時間: 取得と install と test の秒数は、run.mjs が終わりに出す。空の置き場からの 1 回の実測は 取得と install 5 秒（npm・bun の cache が温かい host。cache が無ければ数分）・test 173 秒（10 件）・rc 0。
 - 実物: broker（Server 内蔵・loopback・discovery off・HOME と state は作業 dir の中）・npm の Server（別の process）・Center の module。偽: claude・codex（`fake-claude.mjs`・`fake-codex.mjs`。config の `session.claude` と Server の子として起動。本物は PATH から拾わない）と worker の ws。本物の Center の process は Linux で起きないので module を直に使う。
-- 同じ process の messenger の client は同じ pid の登録を入れ替えるので、Server は別の process、cap の client は test の中に 1 つだけ。Server は process group で起こし、止める時・起動に失敗した時・test が落ちた時の後始末で group ごと掃く（偽の CLI も残らない）。
+- 同じ process の messenger の client は同じ pid の登録を入れ替えるので、Server は別の process、cap の client は test の中に 1 つだけ。Server は process group で起こし、台は自分の子の handle（exit の知らせが来ていない物）の group だけを、起こした時に控えた番号で止める（test が落ちた時・SIGINT・SIGTERM の時も）。process を名前・path で探して止めない。偽の CLI（`fake-claude.mjs`・`fake-codex.mjs`）は `guard.mjs` で、親が替わったら（1 秒ごとに確認）・上限 3 分で、自分で終わる。run.mjs の SIGINT・SIGTERM は子の test に伝えて終わりを待つ。
 - 待ちの失敗: 時間切れの文に、何を待っていたかと、その時の Server の log の末尾が出る。
 
 何を確かめているか（組 × 場面 × 約束）:

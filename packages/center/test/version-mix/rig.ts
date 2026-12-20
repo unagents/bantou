@@ -7,9 +7,6 @@ import { createServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-// @ts-ignore 後始末の共有 module（scripts/version-mix/sweep.mjs）
-import { sweepMarked } from "../../../../scripts/version-mix/sweep.mjs";
-
 export const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 /** 条件が成るまで待つ。時間切れの時は、何を待っていたか（what）と、Server の log の末尾（logs。待った後に評価する）を文に出す。 */
 export async function until(f: () => boolean, ms: number, what: string, logs?: () => string): Promise<void> {
@@ -64,9 +61,10 @@ export async function loadCenter(root: string, brokerUrl: string, opts: { select
   return { link, manager, createClient: sl.createClient, capSessionName: sn.capSessionName };
 }
 
-/** 生きている台の置き場。落ちた時・SIGINT・SIGTERM・終了の時に、置き場の path を印にして、台が起こした物（別の process group の偽の CLI も）だけを番号で止める。 */
-const live = new Set<string>();
-const sweepAll = (): void => { for (const d of live) sweepMarked(d); };
+/** 台が起こした Server の handle（exit の知らせが来ていない物だけ）。落ちた時・SIGINT・SIGTERM・終了の時に、その group だけを控えた番号で止める（番号の使い回しに当たらない）。名前・path で process を探さない。 */
+const liveChildren = new Set<ChildProcess>();
+const killGroup = (c: ChildProcess): void => { if (c.exitCode === null && c.signalCode === null && c.pid) { try { process.kill(-c.pid, "SIGKILL"); } catch { /* もう無い */ } } };
+const sweepAll = (): void => { for (const c of liveChildren) killGroup(c); };
 let hooked = false;
 function hook(): void {
   if (hooked) return; hooked = true;
@@ -82,7 +80,7 @@ export async function mkRig(maxParallel = 2): Promise<Rig> {
   const ws = join(dir, "ws");
   await mkdir(ws, { recursive: true });
   const port = await freePort();
-  hook(); live.add(dir);
+  hook();
   // PATH の先頭に、偽の claude・codex（起動されたら記録する）。Server が PATH の本物を拾わない事を、記録で確かめる
   const bin = join(dir, "bin"); await mkdir(bin, { recursive: true });
   const hitLog = join(dir, "pathhit.log"); writeFileSync(hitLog, "");
@@ -98,7 +96,6 @@ export async function mkRig(maxParallel = 2): Promise<Rig> {
     calls: async () => { try { return (await import("node:fs/promises")).readFile(r.count, "utf8").then((s) => s.length); } catch { return 0; } },
     pathHits: () => readFileSync(hitLog, "utf8").split("\n").filter((l) => l && !/ --version$/.test(l)),
     done: async () => {
-      sweepMarked(dir); live.delete(dir);
       const hits = r.pathHits(); // PATH の偽の claude・codex が（--version の確かめ以外で）起動されていれば、Server が PATH の CLI を拾った
       await rm(dir, { recursive: true, force: true });
       if (hits.length) throw new Error(`Server が PATH の claude・codex を起動した: ${hits.join(" | ")}`);
@@ -116,8 +113,9 @@ export interface Srv { name: string; pid: number; stop(): Promise<void>; kill():
 /** Server を別の process で起こす（起きない時・止める時は group ごと掃く）。 */
 async function spawnServer(rig: Rig, cmd: string, args: string[], cwd: string, extraEnv: Record<string, string> = {}): Promise<Srv> {
   const child: ChildProcess = spawn(cmd, args, { cwd, env: envOf(rig, extraEnv), stdio: ["ignore", "pipe", "pipe"], detached: true });
-  // Server とその子（偽の CLI）は 1 つの process group。test が途中で落ちても、止める時に group ごと SIGKILL で掃く
-  const sweep = (): void => { try { process.kill(-child.pid!, "SIGKILL"); } catch { /* もう無い */ } };
+  // Server とその子は 1 つの process group。自分の handle が生きている間だけ、group ごと SIGKILL で止める（偽の CLI は自分でも終わる）
+  liveChildren.add(child); child.once("exit", () => liveChildren.delete(child));
+  const sweep = (): void => killGroup(child);
   let out = "";
   child.stdout?.on("data", (d) => (out += d)); child.stderr?.on("data", (d) => (out += d));
   const exited = new Promise<void>((r) => child.once("exit", () => r()));

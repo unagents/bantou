@@ -2,7 +2,6 @@
 // 取得できない時は skip でなく失敗にする（流したつもりにならない）。置き場: ${VMIX_DIR:-<repo>/.vmix}（新=develop の写し・old=tag・npm-server=npm の bantou）。
 // 前提: bun（無ければ npm の bun を VMIX_BUN で指す）・node 22・npm・git・network。
 import { execFileSync, spawn } from "node:child_process";
-import { sweepMarked } from "./sweep.mjs";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -44,13 +43,11 @@ step("旧 Center の install", () => { try { sh(bun, ["install", "--frozen-lockf
 step("今の版の install", () => sh("node", [".github/ci/prepare.mjs", "center", join(dir, "new")], repo, { PATH: `${dirname(resolve(bun))}:${process.env.PATH}` }));
 // 4. 流す（process の時機を見るので 1 つずつ）。今の版の置き場へ test を写して流す
 const newCenter = join(dir, "new/packages/center");
-step("test の写し", () => { rmSync(join(newCenter, "test/version-mix"), { recursive: true, force: true }); cpSync(join(repo, "packages/center/test/version-mix"), join(newCenter, "test/version-mix"), { recursive: true }); mkdirSync(join(dir, "new/scripts/version-mix"), { recursive: true }); cpSync(join(repo, "scripts/version-mix/sweep.mjs"), join(dir, "new/scripts/version-mix/sweep.mjs")); });
+step("test の写し", () => { rmSync(join(newCenter, "test/version-mix"), { recursive: true, force: true }); cpSync(join(repo, "packages/center/test/version-mix"), join(newCenter, "test/version-mix"), { recursive: true }); });
 const t1 = Date.now();
 if (process.env.VMIX_PREP_ONLY) { console.log("準備だけ（VMIX_PREP_ONLY）"); process.exit(0); }
 console.log(`取得と install: ${Math.round((t1 - t0) / 1000)} 秒`);
-// 後始末: 落ちた時・Ctrl-C・SIGTERM の時に、台が起こした物（置き場 <dir>/tmp/rig- を印に持つ Server・偽の CLI。別の process group の物も）だけを番号で止める
-const marker = join(dir, "tmp", "rig-");
-const sweep = () => { const p = sweepMarked(marker); if (p.length) console.error(`台が起こした process を止めた: ${p.join(" ")}`); };
+// 後始末: 台（test の process）が、自分の起こした Server の group だけを番号で止める（rig.ts）。ここは process を探さない。SIGINT・SIGTERM は子の test に伝えて、終わりを待つ。
 const child = spawn("node", ["--import", "tsx", "--test", "--test-concurrency=1", ...FILES.map((f) => `test/version-mix/${f}`)], { cwd: newCenter, stdio: "inherit", env: { ...process.env, VMIX_OLD: old, VMIX_NPM: npmDir, VMIX_TMP: join(dir, "tmp") } });
-for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => { child.kill(sig); setTimeout(() => { sweep(); process.exit(sig === "SIGINT" ? 130 : 143); }, 1500); });
-child.on("exit", (code, sig) => { sweep(); console.log(`test: ${Math.round((Date.now() - t1) / 1000)} 秒`); process.exit(code ?? (sig ? 1 : 0)); });
+for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => { child.kill(sig); });
+child.on("exit", (code, sig) => { console.log(`test: ${Math.round((Date.now() - t1) / 1000)} 秒`); process.exit(code ?? (sig ? 1 : 0)); });

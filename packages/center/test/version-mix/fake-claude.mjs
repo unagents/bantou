@@ -3,6 +3,7 @@
 //   chain = 1 回目に質問・2 回目に承認の依頼・3 回目以後に report / ok = 毎回 report / hang = 終わらない / gate:<file> = <file> ができるまで待ってから report
 // 呼ばれた回数は FAKE_COUNT の file に足す。FAKE_LOG があれば、名前・引数・時刻を 1 行足す（どの CLI が起動されたかの記録）。stream-json の result を 1 行出して終わる（stdin は読まない）。
 // --version には答えて終わる（能力の確かめ。記録・回数に混ぜない。無いと claude の能力が出ず選べない）。
+import "./guard.mjs";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 if (process.argv.includes("--version")) { console.log("2.0.0 (fake)"); process.exit(0); }
 const mode = (existsSync(process.env.FAKE_CTL ?? "") ? readFileSync(process.env.FAKE_CTL, "utf8") : "ok").trim();
