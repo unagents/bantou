@@ -176,3 +176,21 @@ test("眠り・手での再起動・model 変更の起こし直しの前に、�
   await b.mgr.setModel("m", "sonnet", { restart: true }).catch(() => undefined);
   assert.equal(one("m").agentId, "a-1", "setModel(restart) の前");
 });
+
+test("D115 の疑問: 一覧に無い固定値（公開版の旧い名前）で、利用者が何も選んでいない session は、定義の削除で移し先の既定になる（旧い値を保たない）", async () => {
+  const A1m = mkA("a-1", "claude", "2026-01-01T00:00:00.000Z", { defaultModelId: "opus" });
+  await seed({ agents: [A1m, A2], defaultAgentId: "a-1", main: [{ name: "old", agentId: "a-2", agentConfig: { model: "claude-sonnet-4-20250514" } }] });
+  const b = await boot();
+  // 復帰（起動の固定）の後も、値は一覧に無い旧い名前のまま = 前提
+  assert.equal(b.mgr.list().find((s) => s.name === "old")?.modelListed, false);
+  assert.deepEqual((await b.handover.remove("a-2")).deferred ?? [], []);
+  const r = one("old");
+  assert.equal(r.agentId, "a-1");
+  assert.equal(r.modelId, "opus", "移し先の既定");
+  assert.equal(r.agentConfig?.model, "opus", "起動の値も既定（旧い名前を保たない）");
+  assert.equal(r.modelOverride, undefined);
+  // 起こし直した後も既定
+  const b2 = await boot();
+  const s = b2.mgr.list().find((x) => x.name === "old") as unknown as { modelId: string; modelListed: boolean; modelSource: string };
+  assert.deepEqual([s.modelId, s.modelListed, s.modelSource], ["opus", true, "DEFAULT"]);
+});
