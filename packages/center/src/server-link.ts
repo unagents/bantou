@@ -273,12 +273,16 @@ export function stripWarning(text: string): string {
 }
 
 /**
- * brokerUrl（config）を指した時の client の option。env の host を外し・discovery を切り、その URL だけを broker にする。
+ * brokerUrl（config）を指した時の client の option。discovery を切り、client の config の host・port を brokerUrl から作る（決め D133）。
+ * host を持つ config は、client が最初から最後まで http://<host>:<port> だけへ繋ぐ（届かない間も同じ URL へ繋ぎ直す）。env の port・ローカル fallback（127.0.0.1:7901）へは付け替わらない。
  * brokerUrl が無ければ空（普通の解決: env → config → UDP 発見 → ローカル fallback）。
  */
 export function brokerOptions(brokerUrl: string | undefined, env: NodeJS.ProcessEnv = process.env): { brokers?: string[]; config?: ClientConfig } {
   if (brokerUrl === undefined) return {};
-  return { brokers: [brokerUrl], config: { ...loadMessengerConfig(env), host: "", discoveryEnabled: false } };
+  const base = loadMessengerConfig(env);
+  let host = "", port = base.port;
+  try { const u = new URL(brokerUrl); host = u.hostname; if (u.port !== "") port = Number(u.port); } catch { /* URL でない: host を空にして従来の解決（brokers の 1 つ） */ }
+  return { brokers: [brokerUrl], config: { ...base, host, port, discoveryEnabled: false } };
 }
 
 /** 実 client を作る。名前は center の名前（bantou-center-<key>）。brokerUrl があればそれに繋ぐ。無ければ普通の解決で broker につなぐ。 */

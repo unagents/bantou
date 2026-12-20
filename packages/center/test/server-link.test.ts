@@ -129,6 +129,22 @@ test("brokerOptions: brokerUrl があればそれだけを broker にして disc
   assert.equal(o.config?.discoveryEnabled, false);
 });
 
+test("brokerOptions: client の config の host・port を brokerUrl から作る（env の port・別 host に付け替えない。決め D133）", () => {
+  const env = { AGENT_MESSENGER_PORT: "9999", AGENT_MESSENGER_HOST: "10.0.0.9" };
+  const a = brokerOptions("http://127.0.0.1:7910", env);
+  assert.equal(a.config?.host, "127.0.0.1");
+  assert.equal(a.config?.port, 7910);
+  const b = brokerOptions("http://192.168.1.203:7901", env);
+  assert.equal(b.config?.host, "192.168.1.203");
+  assert.equal(b.config?.port, 7901);
+  assert.equal(b.config?.discoveryEnabled, false);
+  // 既定の port（7901）の brokerUrl も今までどおり
+  const c = brokerOptions("http://127.0.0.1:7901", {});
+  assert.equal(c.config?.host, "127.0.0.1");
+  assert.equal(c.config?.port, 7901);
+  assert.deepEqual(c.brokers, ["http://127.0.0.1:7901"]);
+});
+
 test("launch: schema があれば本文に入る（guard を通る）。無ければ schema を入れない", async () => {
   const { link, client } = setup();
   await link.connect();
