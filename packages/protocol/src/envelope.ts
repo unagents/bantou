@@ -77,13 +77,52 @@ export interface LaunchMessage extends MessageBase {
    */
   workerArgs?: string[];
   /**
-   * 2.5.0: the plugin that runs the worker (isValidPluginId). Optional; absent = the Claude path as before.
-   * A 2.4.0 server ignores it and runs Claude: the sender must check the server's `plugins` (pluginSupport) first.
-   * With a pluginId other than "claude", `model` and `workerArgs` (Claude's arguments) must be absent.
+   * 2.5.0: the agent and model the worker runs. Optional. Absent = the launch of 2.4.0 and before, unchanged (`model` / `workerArgs`).
+   * A launch whose `agentSelection` is present but invalid is not read as an old launch: see classifyLaunch.
+   * An older server ignores this item and runs Claude, so send it only to a server whose `workerCapabilities` lists it (checkAgentSelection).
    */
-  pluginId?: string;
-  /** 2.5.0: a model id of the plugin's catalog (isValidModelId). Optional; needs `pluginId`; not together with `model`. */
-  modelId?: string;
+  agentSelection?: AgentSelection;
+}
+
+/** 2.5.0: `agentSelection` of launch. Both ids are required. Nothing else (no CLI argument, env, executable path, credential or permission). */
+export interface AgentSelection {
+  version: 1;
+  /** isValidPluginId. */
+  pluginId: string;
+  /** isValidModelId. */
+  modelId: string;
+  /** Only an empty object for now (a non-empty one is refused). */
+  agentOptions?: Record<string, never>;
+}
+
+/** 2.5.0: why an agentSelection is refused. The first three come from the guard (classifyLaunch), the next two from checkAgentSelection / the server, `legacy-conflict` from the guard. */
+export type AgentSelectionRejectReason =
+  | "malformed"
+  | "unsupported-version"
+  | "unknown-plugin"
+  | "unavailable-plugin"
+  | "unknown-model"
+  | "legacy-conflict";
+
+/** 2.5.0: one model of an agent in `workerCapabilities`. */
+export interface WorkerCapabilityModel {
+  modelId: string;
+  label: string;
+}
+
+/** 2.5.0: one agent the server can run now. */
+export interface WorkerAgentCapability {
+  pluginId: string;
+  /** In the catalog's order. */
+  models: WorkerCapabilityModel[];
+  /** A modelId in `models`. */
+  defaultModelId?: string;
+}
+
+/** 2.5.0: what the server can run now (server-info). Only usable agents, `agents` in pluginId order. No credential, external path or process setup. */
+export interface WorkerCapabilities {
+  launchSchemaVersion: 1;
+  agents: WorkerAgentCapability[];
 }
 
 /** center -> server: stop the workers of the cap `parent-id`. */
@@ -135,52 +174,11 @@ export interface ServerInfoReply extends MessageBase {
   /** 2.4.0: the worker parallelism of the server. Absent = the server cannot change it (older than 2.4.0). */
   maxParallel?: MaxParallelState;
   /**
-   * 2.5.0: the plugins this server can run. Absent = an older server (only Claude, by the old launch).
-   * Read it with pluginSupport(): a list in another shape is "unknown". It has no value, path or credential.
+   * 2.5.0: what the server can run now. Absent = a server older than 2.5.0 (do not send an agentSelection).
+   * isServerInfoReply does not check its shape (the answer is still read for `version`): check it with isWorkerCapabilities (checkAgentSelection does).
    */
-  plugins?: PluginInfo[];
+  workerCapabilities?: WorkerCapabilities;
 }
-
-/** Limits of `plugins` (2.5.0). A list over a limit is treated as malformed (unknown). */
-export const PLUGINS_MAX = 16;
-export const PLUGIN_MODELS_MAX = 64;
-export const PLUGIN_MODEL_LABEL_MAX = 100;
-export const PLUGIN_REASON_CODE_MAX = 64;
-export const PLUGIN_REASON_MESSAGE_MAX = 200;
-
-/** 2.5.0: a model the user can choose for a plugin. */
-export interface PluginModelInfo {
-  /** The modelId of launch (isValidModelId). */
-  id: string;
-  /** Display name (1-100 characters). */
-  label: string;
-}
-
-/** 2.5.0: why a plugin cannot run. */
-export interface PluginUnavailableReason {
-  /** `/^[a-z][a-z0-9_-]*$/`, at most 64 characters (for example "not-installed", "sdk-missing", "not-authenticated"). */
-  code: string;
-  /** A short text (at most 200 characters). Never a path or a credential. */
-  message: string;
-}
-
-/** 2.5.0: one plugin of server-info's `plugins`. */
-export interface PluginInfo {
-  /** isValidPluginId. Unique in the list. */
-  id: string;
-  /** true = can run now. */
-  available: boolean;
-  /** Required when `available` is false (and only then). */
-  reason?: PluginUnavailableReason;
-  /** The models to choose (at most 64). */
-  models: PluginModelInfo[];
-}
-
-/** 2.5.0: the answer of pluginSupport(). `unknown` = the sender cannot tell from server-info. */
-export type PluginSupport =
-  | { status: "supported"; models?: PluginModelInfo[] }
-  | { status: "unavailable"; reason: PluginUnavailableReason }
-  | { status: "unknown" };
 
 /** 2.4.0: the worker parallelism of a server. */
 export interface MaxParallelState {

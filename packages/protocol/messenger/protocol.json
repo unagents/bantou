@@ -1,7 +1,7 @@
 {
   "name": "bantou",
   "version": "2.5.0",
-  "description": "bantou protocol v2. center to server: launch, stop, max-parallel (callType invoke), answer, approve, reject (callType reply), server-info, center-info (callType status). server to center: server-info with the version and the worker parallelism (to the sender of server-info), max-parallel answer (to the sender of max-parallel), center-info without center (the question). Message body is one JSON object in the text; `protocol: \"bantou\"` marks it. callType `exec` is accepted as a callType but has no defined order (ignored).",
+  "description": "bantou protocol v2. center to server: launch, stop, max-parallel (callType invoke), answer, approve, reject (callType reply), server-info, center-info (callType status). server to center: server-info with the version, the worker parallelism and (2.5.0) workerCapabilities (to the sender of server-info), max-parallel answer (to the sender of max-parallel), center-info without center (the question). Message body is one JSON object in the text; `protocol: \"bantou\"` marks it. callType `exec` is accepted as a callType but has no defined order (ignored).",
   "messages": {
     "launch": {
       "type": "object",
@@ -41,13 +41,23 @@
           },
           "additionalProperties": true
         },
+        "agentSelection": {
+          "type": "object",
+          "description": "2.5.0. Optional. The agent and model of the worker. Absent = the launch of 2.4.0, unchanged. Present but invalid, or together with `model` / `workerArgs`, it is refused (never run as an old launch). A server older than 2.5.0 ignores it and runs Claude: send it only to a server whose server-info has workerCapabilities listing the pluginId and modelId.",
+          "required": ["version", "pluginId", "modelId"],
+          "properties": {
+            "version": { "const": 1 },
+            "pluginId": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$", "maxLength": 64 },
+            "modelId": { "type": "string", "pattern": "^[A-Za-z0-9._\\[\\]][A-Za-z0-9._\\[\\]-]*$", "maxLength": 200 },
+            "agentOptions": { "type": "object", "maxProperties": 0, "description": "Empty for now." }
+          },
+          "additionalProperties": false
+        },
         "workerArgs": {
           "type": "array",
           "items": { "type": "string" },
           "description": "Optional. Arguments the server adds to the worker's claude as-is (each item is one argument), after the server's own extra arguments and before --model, --session-id / --resume and --. Absent means none."
-        },
-        "pluginId": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$", "maxLength": 64, "description": "2.5.0. Optional. The plugin that runs the worker. Absent = Claude as before. A launch whose pluginId has another shape is not a launch. A server older than 2.5.0 ignores it and runs Claude: the center checks server-info `plugins` before sending. With a pluginId other than claude, `model` and `workerArgs` must be absent." },
-        "modelId": { "type": "string", "pattern": "^[A-Za-z0-9._\\[\\]][A-Za-z0-9._\\[\\]-]*$", "maxLength": 200, "description": "2.5.0. Optional. A model id of the plugin's catalog. Needs pluginId; not together with `model`." }
+        }
       },
       "additionalProperties": true
     },
@@ -159,13 +169,48 @@
     },
     "server-info_reply": {
       "type": "object",
-      "description": "server to the sender of server-info. Same callType and order as server-info, plus `version`, (2.4.0) `maxParallel` and (2.5.0) `plugins`.",
+      "description": "server to the sender of server-info. Same callType and order as server-info, plus `version` and (2.4.0) `maxParallel`.",
       "required": ["protocol", "callType", "order", "version"],
       "properties": {
         "protocol": { "const": "bantou" },
         "callType": { "const": "status" },
         "order": { "const": "server-info" },
         "version": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$", "description": "npm `bantou` version of the running server." },
+        "workerCapabilities": {
+          "type": "object",
+          "description": "2.5.0. What the server can run now: only usable agents, agents in pluginId order, models in the catalog's order. No credential, external path or process setup. Absent = a server older than 2.5.0.",
+          "required": ["launchSchemaVersion", "agents"],
+          "properties": {
+            "launchSchemaVersion": { "const": 1 },
+            "agents": {
+              "type": "array",
+              "maxItems": 16,
+              "items": {
+                "type": "object",
+                "required": ["pluginId", "models"],
+                "properties": {
+                  "pluginId": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$", "maxLength": 64 },
+                  "models": {
+                    "type": "array",
+                    "maxItems": 64,
+                    "items": {
+                      "type": "object",
+                      "required": ["modelId", "label"],
+                      "properties": {
+                        "modelId": { "type": "string", "pattern": "^[A-Za-z0-9._\\[\\]][A-Za-z0-9._\\[\\]-]*$", "maxLength": 200 },
+                        "label": { "type": "string", "minLength": 1, "maxLength": 200 }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "defaultModelId": { "type": "string", "description": "A modelId in models." }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "additionalProperties": false
+        },
         "maxParallel": {
           "type": "object",
           "description": "2.4.0. The worker parallelism of the server. Absent = the server does not support max-parallel.",
@@ -176,44 +221,6 @@
             "effective": { "type": "integer", "minimum": 1, "description": "The value in effect: setting, or default when setting is null." }
           },
           "additionalProperties": true
-        },
-        "plugins": {
-          "type": "array",
-          "maxItems": 16,
-          "description": "2.5.0. The plugins the server can run (no value, path or credential). Absent = a server older than 2.5.0 (only Claude). A list in another shape is read as unknown.",
-          "items": {
-            "type": "object",
-            "required": ["id", "available", "models"],
-            "properties": {
-              "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$", "maxLength": 64, "description": "Plugin id. Unique in the list." },
-              "available": { "type": "boolean", "description": "true = can run now." },
-              "reason": {
-                "type": "object",
-                "description": "Required when available is false, and only then.",
-                "required": ["code", "message"],
-                "properties": {
-                  "code": { "type": "string", "pattern": "^[a-z][a-z0-9_-]*$", "maxLength": 64 },
-                  "message": { "type": "string", "maxLength": 200 }
-                },
-                "additionalProperties": true
-              },
-              "models": {
-                "type": "array",
-                "maxItems": 64,
-                "description": "The models to choose.",
-                "items": {
-                  "type": "object",
-                  "required": ["id", "label"],
-                  "properties": {
-                    "id": { "type": "string", "pattern": "^[A-Za-z0-9._\\[\\]][A-Za-z0-9._\\[\\]-]*$", "maxLength": 200, "description": "The modelId of launch." },
-                    "label": { "type": "string", "minLength": 1, "maxLength": 100 }
-                  },
-                  "additionalProperties": true
-                }
-              }
-            },
-            "additionalProperties": true
-          }
         }
       },
       "additionalProperties": true

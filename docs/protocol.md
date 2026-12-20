@@ -12,7 +12,7 @@ This document covers the messenger protocol `bantou` and agent ↔ center
 ## Messenger protocol `bantou`
 
 The protocol definition is `packages/protocol/messenger/protocol.json`
-and `PROTOCOL.md`. It is the agent-messenger protocol version (`2.3.0`).
+and `PROTOCOL.md`. It is the agent-messenger protocol version (`2.5.0`).
 Changing the definition needs a new protocol
 `version` (same name and version with other content is `PROTOCOL_CONFLICT`).
 
@@ -128,15 +128,12 @@ types `/login` into the session's pty and waits for the URL, then for the result
 The center's `GET /events` reports `{"reason":"changed","name"}` when `auth` / `loginUrl` / `loginError` change.
 
 
-### 2.5.0: `pluginId` / `modelId` of launch, `plugins` of server-info
+### 2.5.0: `agentSelection` of launch, `workerCapabilities` of server-info (Issue #42)
 
-Adds only optional items. Spec of record: `packages/protocol/messenger/PROTOCOL.md`; types, guards and `pluginSupport` in `packages/protocol/src`.
+Adds only optional items. Spec of record: `packages/protocol/messenger/PROTOCOL.md`; types and guards in `packages/protocol/src`. 2.4.0's definition and hash are unchanged.
 
-- launch `pluginId` (optional): the plugin that runs the worker. `^[a-z][a-z0-9-]*$` (the id of an agent-bridge runtime manifest), at most 64 characters. Absent = the Claude path as before.
-- launch `modelId` (optional): a model id of the plugin's catalog (the characters of `model`, at most 200). It needs `pluginId` and is not given together with `model`.
-- `model` and `workerArgs` keep their meaning and checks (Claude's model name and Claude's arguments). With `pluginId: "claude"` they work as before. With a `pluginId` other than `claude` they must be absent.
-- These launches are refused (not a launch; no worker starts): `pluginId` / `modelId` present in another shape; `modelId` without `pluginId`; `modelId` together with `model`; a `pluginId` other than `claude` together with `model` or `workerArgs`.
-- server-info `plugins` (optional, same place as `maxParallel`): the plugins the server can run, at most 16. Each: `id`, `available`, `reason: {code, message}` (only when not available; code up to 64, message up to 200 characters), `models: [{id, label}]` (at most 64; label 1-100 characters). No value, path or credential. Over a limit, duplicated ids or any other shape = the list is malformed and read as "unknown"; the server-info answer itself is still read (its `version` and `maxParallel` are used).
-- Reading it: `pluginSupport(info, pluginId)` returns `supported` / `unavailable(reason)` / `unknown`. A server without a usable list (older than 2.5.0): `claude` is `supported` (send the old form of launch, no new items), any other plugin is `unknown`. Do not send `unknown` or `unavailable`.
-- `workerArgs` keeps the grammar of 2.3.0 (an array of strings, no NUL, only where 2.3.0 allowed it) and is for Claude only: a launch with a plugin other than `claude` that has `workerArgs` is not a launch (no narrowing is added).
-- Compatibility: **a server older than 2.5.0 does not refuse a launch that has `pluginId` / `modelId`: it takes it as a launch, ignores the new items and runs Claude** (with `model` if any). So the sender must look at server-info before sending a non-Claude launch, and refuse itself when the server has no `plugins` or does not list the plugin as available. A Claude launch is sent without the new items, so every server version runs it as before. An older reader of server-info ignores `plugins`. `packages/protocol/test/compat.test.mjs` checks the pairs with `test/fixtures/v2.4.0` (and `v2.3.0`).
+- server-info `workerCapabilities?: { launchSchemaVersion: 1, agents: [{ pluginId, models: [{ modelId, label }], defaultModelId? }] }`. Only what the server can use now, `agents` in pluginId order, `models` in the catalog's order. No credential, external path or process setup. `defaultModelId` is in `models`; ids are valid and unique. Absent = a server older than 2.5.0.
+- launch `agentSelection?: { version: 1, pluginId, modelId, agentOptions?: {} }`. Both ids required; `agentOptions` only empty; unknown keys, `version` other than 1, and `model` / `workerArgs` together with it are refused. No place for raw CLI arguments, env, executable path, credential or permission. A launch without `agentSelection` is the 2.4.0 launch, same meaning.
+- **A present but invalid `agentSelection` is never run as an old launch.** `classifyLaunch(v)` / `parseLaunch(text)` return `launch` / `invalid-selection { parentId, reason }` / `not-launch`. The server answers the parent `parentId` with a failure and `reason` (`AgentSelectionRejectReason`): `malformed`, `unsupported-version`, `unknown-plugin`, `unavailable-plugin`, `unknown-model`, `legacy-conflict`. The guard returns `malformed` / `unsupported-version` / `legacy-conflict`; `checkAgentSelection` returns `unknown-plugin` / `unknown-model`; `unavailable-plugin` is for the server when a listed plugin cannot start. `isLaunchMessage` / `parseServerMessage` are false / `undefined` for an invalid selection (as for any non-launch), so a server that wants to answer must use `parseLaunch`.
+- `checkAgentSelection(capabilities, selection)` → `{ ok: true }` or `{ ok: false, reason }`, used by the center before sending and by the server on receipt. `capabilities` absent or malformed (an old server) → `unsupported-server`: do not send. **An explicit selection is never rewritten into `model`**; only a launch without selection is sent in the old form.
+- Compatibility: an older server (2.3.0 / 2.4.0) does not refuse a launch with `agentSelection`: it reads it as a launch, ignores the item and runs Claude. So the center sends it only after server-info showed the pair in `workerCapabilities`. An older reader of server-info ignores `workerCapabilities`. Checked in `packages/protocol/test/compat.test.mjs` with `test/fixtures/v2.3.0` / `v2.4.0`.
