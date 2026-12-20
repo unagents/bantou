@@ -65,6 +65,17 @@ test.describe("session remote agent: more scenes (#43)", () => {
     expect(await withMock(page, (m) => m.setModelRequests.length)).toBe(0);
   });
 
+  test("saving the local model sends no remote mutation (the reverse direction)", async ({ page }) => {
+    await page.goto("/");
+    await page.evaluate(() => { (window as unknown as { __BANTOU_MOCK__: { agentsModel: boolean } }).__BANTOU_MOCK__.agentsModel = true; });
+    const dlg = await open(page, "rk2b");
+    await dlg.getByTestId("settings-model-input-select").selectOption("sonnet");
+    await dlg.getByTestId("settings-model-save").click();
+    await expect(dlg.getByTestId("settings-model-current")).toContainText("sonnet");
+    expect(await withMock(page, (m) => m.setModelRequests.length)).toBe(1);
+    expect(await withMock(page, (m) => m.setRemoteRequests.length)).toBe(0);
+  });
+
   test("an agent the server does not report (jai) is not offered; one it reports is", async ({ page }) => {
     await page.goto("/");
     await withMock(page, (m) => {
