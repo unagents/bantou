@@ -648,6 +648,8 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     }
     // add session: the new session is listed from now on (its path is what the screen sent)
     if (/createSession\(/.test(q)) {
+      const refuse = tool("create_session_error") as unknown as { message: string; agentCode: string } | undefined;
+      if (refuse) return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: null, errors: [{ message: refuse.message, extensions: { code: "OPERATION_FAILED", agentCode: refuse.agentCode } }] })), true;
       const named = v.agentId ? (namedAgents ?? []).find((a) => a.id === v.agentId) : undefined;
       const made = { name: String(v.name), state: "connected", ...(named ? { agent: String(named.kind), agentId: String(named.id), agentName: String(named.name) } : {}) };
       center.tools.set("session_list", [...((tool("session_list") ?? []) as { name: string; state: string }[]), made]);
