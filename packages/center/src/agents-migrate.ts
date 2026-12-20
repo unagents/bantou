@@ -41,7 +41,7 @@ export function migrateAgentsV2(opts: MigrateOpts): MigrateResult {
   const log = opts.log ?? (() => undefined);
   const file = join(opts.dir, "agents.json");
   const sessionFiles = opts.sessionFiles ?? ["sessions.json", "agent-sessions.json"];
-  let cur: { version?: unknown; agents?: unknown } | undefined;
+  let cur: ({ version?: unknown; agents?: unknown; defaultAgentId?: unknown } & Record<string, unknown>) | undefined;
   const hasAgentsFile = existsSync(file);
   if (hasAgentsFile) {
     cur = readJson(file) as typeof cur;
@@ -74,8 +74,11 @@ export function migrateAgentsV2(opts: MigrateOpts): MigrateResult {
   // 並びは claude・codex を先頭に（unshift の順で codex が前に来るので揃える）
   rows.sort((a, b) => (rank(a) - rank(b)));
   mkdirSync(opts.dir, { recursive: true });
+  // 知らない top-level の key は捨てずに引き継ぐ（defaultAgentId も）
+  const carried: Record<string, unknown> = {};
+  if (cur) for (const [k, v] of Object.entries(cur)) if (k !== "version" && k !== "agents" && k !== "defaultAgentId") carried[k] = v;
   const tmp = `${file}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
-  writeFileSync(tmp, JSON.stringify({ version: 2, agents: rows }, null, 2) + "\n", { mode: 0o600 });
+  writeFileSync(tmp, JSON.stringify({ ...carried, version: 2, agents: rows, ...(cur && "defaultAgentId" in cur ? { defaultAgentId: cur.defaultAgentId } : {}) }, null, 2) + "\n", { mode: 0o600 });
   renameSync(tmp, file);
   log(`agents.json を version 2 に移行した（行 ${rows.length}）`);
   return "migrated";
