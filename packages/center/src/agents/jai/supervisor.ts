@@ -13,6 +13,7 @@
  *   落ちた時: 予期しない終了は resume で 1 回だけ起こし直す（divider restart）。2 回目は failed。子の出力を読めない時は起こし直さず failed。
  *   過去の会話の取り込みは無い（SDK に履歴を返す口が無い）。会話の本文・子の stderr は log に出さない。
  */
+import { JAI_AUTO_ALLOW_MODES } from "@agent-hand/bantou-agent-plugins/jai";
 import type { AskBroker } from "../../conversation/ask-broker.js";
 import { withPathText, type UserAttachment } from "../../conversation/attachment-input.js";
 import type { BufferBudget } from "../../conversation/buffer-budget.js";
@@ -82,8 +83,8 @@ const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object
 const isStrRec = (v: unknown): v is Record<string, string> => isRec(v) && Object.values(v).every((x) => typeof x === "string");
 const isStrArr = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string");
 
-/** 道具の許可を broker に問わずに許す permissionMode。SDK は許可を常に問うので、auto は center の側で答える。 */
-export const JAI_AUTO_ALLOW_MODES: ReadonlySet<string> = new Set(["auto", "bypassPermissions"]);
+/** 道具の許可を broker に問わずに許す permissionMode（定数は plugin に 1 つ。SDK は許可を常に問うので、auto は center の側で答える）。 */
+export { JAI_AUTO_ALLOW_MODES } from "@agent-hand/bantou-agent-plugins/jai";
 
 type StdioMcp = { command: string; args?: string[]; env?: Record<string, string> };
 

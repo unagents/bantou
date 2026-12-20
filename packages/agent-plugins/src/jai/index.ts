@@ -4,6 +4,7 @@ export * from "./event-shape.js";
 export * from "./named.js";
 export * from "./normalizer.js";
 export * from "./options.js";
+export * from "./permission.js";
 export * from "./sdk-driver.js";
 export * from "./sdk-types.js";
 export * from "./sdk.js";

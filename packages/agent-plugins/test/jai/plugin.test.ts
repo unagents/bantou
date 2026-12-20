@@ -106,6 +106,7 @@ describe("jai plugin", () => {
       ["auth", "hi", {}, "auth_missing"],
       ["resume-fail", "hi", { resumeRef: "gone" }, "session_missing"],
       ["normal", "forbidden", {}, "provider_error"],
+      ["normal", "credit", {}, "provider_error"],
       ["normal", "expire", {}, "auth_missing"],
       ["normal", "die", {}, "crashed"],
       ["normal", "hold", { timeoutMs: 300 }, "timed_out"],
@@ -120,6 +121,9 @@ describe("jai plugin", () => {
     const { inst } = mk();
     const r = end(await all(inst.start(req({ input: { text: "forbidden" } }), sig()))).result;
     assert.match(r.error!.message, /403 Forbidden/);
+    const c = end(await all(inst.start(req({ input: { text: "credit" } }), sig()))).result;
+    assert.match(c.error!.message, /daily credit limit/);
+    assert.notEqual(c.error!.code, "auth_missing", "credit の上限（403）は認証の欠落ではない");
   });
   test("crash の隔離: 親は生きていて次の run が動く", async () => {
     const { inst } = mk();

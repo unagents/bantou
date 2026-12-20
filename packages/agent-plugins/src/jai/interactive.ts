@@ -3,8 +3,7 @@ import { AgentRuntimeError, type AgentHandle, type RunErrorCode, type RunRequest
 import type { RunEnd } from "@agent-hand/bantou-agent-runtime/events";
 import { classifyStartFailure, EventQueue, makeSession, toRuntime, type JaiRunDeps } from "./common.js";
 
-/** center の permissionMode のうち、道具の許可を問わずに許す物。 */
-export const JAI_AUTO_ALLOW_MODES: ReadonlySet<string> = new Set(["auto", "bypassPermissions"]);
+import { JAI_AUTO_ALLOW_MODES } from "./permission.js";
 const CLIENT = { kind: "user" } as const;
 
 export function startInteractive(deps: JaiRunDeps, request: RunRequest, signal: AbortSignal): AgentHandle {

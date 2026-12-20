@@ -98,6 +98,7 @@ function input(p) {
     say("merged");
     return complete("merged");
   }
+  if (text === "credit") return endRun({ type: "run.failed", errors: ["[エラー] 403 Forbidden: daily credit limit"] });
   if (text === "forbidden") return endRun({ type: "run.failed", errors: ["[エラー] 403 Forbidden: usage limit"] });
   if (text === "think-frag") { say("<th"); say("ink>reason</th"); say("ink>answer"); return complete("<think>reason</think>answer"); }
   if (text.startsWith("say:")) { say(text.slice(4)); return complete(text.slice(4)); }
