@@ -12,6 +12,7 @@
     "./catalog": "./src/catalog.ts",
     "./model-list": "./src/model-list.ts",
     "./events": "./src/events.ts",
+    "./process": "./src/process/index.ts",
     "./testing": "./src/testing/index.ts"
   },
   "scripts": {

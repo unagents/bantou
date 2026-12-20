@@ -10,7 +10,7 @@
  * - stderr の本文は log に出さない（長さだけ）。
  */
 import { spawn, type ChildProcess } from "node:child_process";
-import { LineSplitter } from "./claude-stream-driver.js";
+import { isGroupAlive, killGroup as killGroupShared, LineSplitter } from "@agent-hand/bantou-agent-runtime/process";
 import {
   SERVER_REQUEST_METHODS,
   type InitializeParams,
@@ -227,15 +227,7 @@ export function startCodexAppServer(o: CodexAppServerDriverOptions): CodexAppSer
     finish(leaderExit ?? { code, signal });
   });
 
-  function groupAlive(): boolean {
-    if (child.pid === undefined) return false;
-    try {
-      process.kill(-child.pid, 0);
-      return true;
-    } catch {
-      return false;
-    }
-  }
+  const groupAlive = (): boolean => isGroupAlive(child.pid);
 
   function finish(e: CodexAppServerExit) {
     if (exited) return;
@@ -252,19 +244,7 @@ export function startCodexAppServer(o: CodexAppServerDriverOptions): CodexAppSer
     for (const w of waiters.splice(0)) w(e);
   }
 
-  function killGroup(sig: NodeJS.Signals) {
-    if (child.pid === undefined) return;
-    try {
-      process.kill(-child.pid, sig);
-    } catch {
-      if (exited || leaderExit) return;
-      try {
-        child.kill(sig);
-      } catch {
-        /* 居ない */
-      }
-    }
-  }
+  const killGroup = (sig: NodeJS.Signals): void => killGroupShared(child, sig, { skipFallback: () => exited !== null || leaderExit !== null });
 
   function request<T>(method: string, params?: unknown, opts?: { timeoutMs?: number }): Promise<RpcResult<T>> {
     if (exited) return Promise.resolve({ ok: false, kind: "exited", method });

@@ -86,13 +86,10 @@ export function guardHandle(inner: AgentHandle, signal: AbortSignal, opts: Guard
   let pluginIter: AsyncIterator<RuntimeEvent> | null = null;
 
   const drain = () => {
-    while (waiters.length) {
-      if (queue.length) {
-        const ev = queue.shift()!;
-        if (ev.kind === "run_end") done = true;
-        waiters.shift()!({ value: ev, done: false });
-      } else if (done) waiters.shift()!({ value: undefined, done: true });
-      else break;
+    while (waiters.length && !done && queue.length) {
+      const ev = queue.shift()!;
+      if (ev.kind === "run_end") done = true; // 終端を渡したら、後ろに何が残っていても配らない
+      waiters.shift()!({ value: ev, done: false });
     }
     if (done) { for (const w of waiters.splice(0)) w({ value: undefined, done: true }); queue.length = 0; }
     if (queue.length < maxBuffered) { const r = resumePump; resumePump = null; r?.(); }
