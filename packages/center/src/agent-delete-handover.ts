@@ -105,7 +105,17 @@ export interface HandoverDeps {
 const MAIN = "sessions.json";
 const OTHERS = "agent-sessions.json";
 const fileFor = (row: SessionRow): string => (isClaudeKind(row.agent as never) ? MAIN : OTHERS);
-const idOf = (r: SessionRow): string => (typeof r.agentId === "string" && r.agentId ? r.agentId : ((r.agent as string | undefined) ?? "claude"));
+/**
+ * 記録が定義 id を使うか。agentId が在ればそれだけ。無い古い記録は、種類と同じ id の行、無ければその種類の行が 1 件だけの時にその行
+ * （sessions.ts の usesAgent / pickAgentRow の考え方。defaultId・pickAgent は読まない）。
+ */
+const usesDef = (r: SessionRow, id: string, defs: readonly NamedAgentRecord[]): boolean => {
+  if (typeof r.agentId === "string" && r.agentId) return r.agentId === id;
+  const kind = kindOfRow(r);
+  if (defs.some((d) => d.id === kind)) return kind === id;
+  const same = defs.filter((d) => d.kind === kind);
+  return same.length === 1 && same[0]!.id === id;
+};
 const kindOfRow = (r: SessionRow): string => (r.agent as string | undefined) ?? "claude";
 
 /** 利用者が自分で別の定義に替えた時に、unassignedBy を消す（setAgent から呼ぶ。次の回）。 */
@@ -256,7 +266,7 @@ export function createAgentDeleteHandover(deps: HandoverDeps) {
     const deferred: string[] = [];
     const estMoves: MoveEstimate[] = [];
     for (const row of allRows()) {
-      if (idOf(row) !== agentId || (row.unassignedBy as UnassignedBy | undefined)?.agentId === agentId) continue;
+      if (!usesDef(row, agentId, rows) || (row.unassignedBy as UnassignedBy | undefined)?.agentId === agentId) continue;
       const running = row.sleeping !== true && isRunning(row.name);
       const fromKind = removed.kind;
       const kindChange = target ? target.kind !== fromKind : false;
@@ -346,8 +356,8 @@ export function createAgentDeleteHandover(deps: HandoverDeps) {
       try { if (realpathSync(homeDirOf(o.id)) === realHome) return keep(`ほかの定義（${o.id}）と共用`); } catch { /* 無い */ }
     }
     for (const r of allRows()) {
-      if (idOf(r) === def.id && (r.unassignedBy as UnassignedBy | undefined)?.agentId !== def.id) return keep(`session が使っている（${r.name}）`);
-      if (idOf(r) === def.id && isRunning(r.name)) return keep(`動いている（${r.name}）`);
+      if (typeof r.agentId === "string" && r.agentId === def.id && (r.unassignedBy as UnassignedBy | undefined)?.agentId !== def.id) return keep(`session が使っている（${r.name}）`);
+      if (r.agentId === def.id && isRunning(r.name)) return keep(`動いている（${r.name}）`);
     }
     if (deps.beforeRemoveHome && def.method !== "token") await deps.beforeRemoveHome(def, home).catch(() => undefined);
     fault("rm:home");
