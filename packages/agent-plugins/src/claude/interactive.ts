@@ -7,16 +7,18 @@
  *   session が無い = session_missing、子の異常終了 = crashed）。
  * center の supervisor はまだこれを使わない（#8 で切り替える）。
  */
-import type { AgentDeps, AgentHandle, HandleCapabilities, McpServerDef, RunRequest, RunInput } from "@agent-hand/bantou-agent-runtime";
+import type { AgentDeps, AgentHandle, HandleCapabilities, RunRequest, RunInput } from "@agent-hand/bantou-agent-runtime";
 import type { RunEnd, RunErrorCode, RuntimeEvent } from "@agent-hand/bantou-agent-runtime";
 import { AgentRuntimeError } from "@agent-hand/bantou-agent-runtime";
 import { randomUUID } from "node:crypto";
-import { claudeContentOf } from "./attachment-input.ts";
-import { createContextPoll } from "./context-poll.ts";
-import { createControlChannel, initializeControl, type ControlChannel, type ControlResult } from "./control-channel.ts";
-import { createNormalizer, type Normalizer } from "./normalize.ts";
-import { startClaudeStream, type ClaudeStreamDriver, type ClaudeStreamExit } from "./stream-driver.ts";
-import type { ClassifiedStreamLine } from "./stream-types.ts";
+import { claudeContentOf } from "./attachment-input.js";
+import { AUTH_RE } from "./errors.js";
+import { buildMcpConfig } from "./mcp.js";
+import { createContextPoll } from "./context-poll.js";
+import { createControlChannel, initializeControl, type ControlChannel, type ControlResult } from "./control-channel.js";
+import { createNormalizer, type Normalizer } from "./normalize.js";
+import { startClaudeStream, type ClaudeStreamDriver, type ClaudeStreamExit } from "./stream-driver.js";
+import type { ClassifiedStreamLine } from "./stream-types.js";
 
 export type InteractiveDeps = AgentDeps & {
   /** claude の実行 file（解決済み）。無ければ `resolveClaude` で start の中で解く。 */
@@ -33,7 +35,6 @@ export type InteractiveDeps = AgentDeps & {
   maxImageBytes?: number;
 };
 
-const AUTH_RE = /authentication_failed|not logged in|please run \/login|invalid api key/i;
 const SESSION_RE = /no conversation found/i;
 const RESTART_INTERRUPT_REASON = "restart";
 const RESTART_INTERRUPT_TEXT = "再起動で中断した";
@@ -41,13 +42,6 @@ const RESTART_INTERRUPT_TEXT = "再起動で中断した";
 export const CLAUDE_INTERACTIVE_CAPABILITIES: HandleCapabilities = {
   interrupt: true, setModel: "now", setPermissionMode: "now", steer: true, images: true, contextUsage: true, resume: true,
 };
-
-function mcpConfigOf(defs: McpServerDef[] | undefined): string | null {
-  if (!defs || defs.length === 0) return null;
-  const mcpServers: Record<string, unknown> = {};
-  for (const { name, ...rest } of defs) mcpServers[name] = rest;
-  return JSON.stringify({ mcpServers });
-}
 
 const askKind = (toolName: string): "permission" | "question" | "plan" =>
   toolName === "AskUserQuestion" ? "question" : toolName === "ExitPlanMode" ? "plan" : "permission";
@@ -163,6 +157,13 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
     if (line.kind === "result") {
       rememberSessionId(line.line.session_id);
       if (typeof line.line.result === "string") finalText = line.line.result;
+      const sub = line.line.subtype;
+      if (line.line.is_error === true || (typeof sub === "string" && sub !== "success")) {
+        const t = typeof line.line.result === "string" && line.line.result.trim() !== "" ? line.line.result.trim()
+          : Array.isArray(line.line.errors) ? line.line.errors.filter((x): x is string => typeof x === "string").join("; ") : "";
+        const msg = t || "claude が error の result を返した";
+        failure = { code: AUTH_RE.test(msg) ? "auth_missing" : "provider_error", message: msg };
+      }
     }
     const out = normalizer.push(line);
     let external = false;
@@ -249,7 +250,7 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
       ...(request.modelValue ? { model: request.modelValue } : {}),
       ...((po?.appendSystemPrompt ?? request.instructions) ? { appendSystemPrompt: po?.appendSystemPrompt ?? request.instructions } : {}),
       ...(po?.pluginDirs ? { pluginDirs: po.pluginDirs } : {}),
-      mcpConfig: po?.mcpConfig !== undefined ? po.mcpConfig : mcpConfigOf(request.mcpServers),
+      mcpConfig: po?.mcpConfig !== undefined ? po.mcpConfig : request.mcpServers && request.mcpServers.length > 0 ? buildMcpConfig(request.mcpServers) : null,
       ...(po?.settings !== undefined ? { settings: po.settings } : {}),
     };
   };

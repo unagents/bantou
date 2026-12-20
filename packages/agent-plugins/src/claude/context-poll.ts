@@ -10,7 +10,7 @@
  *     始まっても、その答えは前の turn の終わりの値として採る（turn の状態には触らない）。
  *   - unsupported: 以後呼ばない。timeout・exited・error 等は投げずに捨て、次の turn の終わりにまた呼ぶ。
  */
-import type { ControlResult } from "./control-channel.ts";
+import type { ControlResult } from "./control-channel.js";
 import type { ContextBody } from "@agent-hand/bantou-agent-runtime";
 
 export interface ContextPollOptions {

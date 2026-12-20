@@ -102,3 +102,17 @@ test("signal の abort で cancelled、子孫の process が残らない", async
   }
   assert.equal(alive, false, "孫が残った");
 });
+
+test("is_error / 非 success subtype の result は provider_error（文は元のまま）、認証切れは auth_missing", async () => {
+  for (const [text, code] of [["iserr:Prompt is too long", "provider_error"], ["errsub", "provider_error"], ["iserr:Please run /login", "auth_missing"], ["iserr:Claude usage limit reached", "provider_error"]] as const) {
+    const h = startInteractive(mk(), req({ input: { text } }), new AbortController().signal);
+    await new Promise((r) => setTimeout(r, 600));
+    await h.close();
+    const evs: RuntimeEvent[] = [];
+    for await (const e of h.events) evs.push(e);
+    const r = end(evs);
+    assert.equal(r.outcome, "error", text);
+    assert.equal(r.error?.code, code, text);
+    if (text.startsWith("iserr:")) assert.equal(r.error?.message, text.slice(6));
+  }
+});
