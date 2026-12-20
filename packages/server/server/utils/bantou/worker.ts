@@ -272,7 +272,7 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
       const selection = input.agentSelection;
       const plug = selection?.pluginId;
       if (plug !== undefined && selection !== undefined) {
-        const chk = deps.agents.check(plug, selection.modelId, { requireModel: true });
+        const chk = deps.agents.check(plug, kind === "launch" ? selection.modelId : undefined, { requireModel: kind === "launch" });
         if (!chk.ok) {
           log(`plugin の launch / reply を断る: worker_id=${input.workerId} plugin=${plug} kind=${kind}`);
           // 失敗の知らせも他の経路と同じく、server の停止の待ち（settling）に入れる

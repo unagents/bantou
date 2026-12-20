@@ -1704,3 +1704,72 @@ test("dispatcher: agentSelection が不正な launch は、待ちに入れず、
     await r.cleanup();
   }
 });
+
+// ---- 2.5.0 agentSelection: 不正な選択・知らない id は、待ちに入れず、worker が 0 個で、親へ失敗の知らせが 1 回 ----
+const CAPS = { launchSchemaVersion: 1 as const, agents: [{ pluginId: "claude", models: [{ modelId: "sonnet", label: "Sonnet" }] }, { pluginId: "codex", models: [{ modelId: "m1", label: "M1" }] }] };
+const selBody = (sel: unknown, extra: Record<string, unknown> = {}) => {
+  const { model: _m, ...rest } = launchBody;
+  return { ...rest, agentSelection: sel, ...extra };
+};
+const okSel = { version: 1, pluginId: "codex", modelId: "m1" };
+
+test("dispatcher: agentSelection が不正・知らない・版違い・併用の launch は、待ちに入れず worker 0 個、failed を 1 回だけ（Claude に替えない）", async () => {
+  const r = await drig();
+  try {
+    const sent: Array<{ to: string; body: { status: string; content: string } }> = [];
+    r.d.sendToCap = async (to, body) => void sent.push({ to, body });
+    r.d.capabilities = () => CAPS;
+    let submitted = 0;
+    r.d.queue = { submit: () => void submitted++, stop: r.d.queue.stop };
+    const disp = createDispatcher(r.d);
+    const table: Array<[string, Record<string, unknown>, string]> = [
+      ["形が崩れた（文字列）", selBody("codex"), "malformed"],
+      ["pluginId が数", selBody({ version: 1, pluginId: 5, modelId: "m1" }), "malformed"],
+      ["余計な key", selBody({ ...okSel, argv: ["x"] }), "malformed"],
+      ["agentOptions が空でない", selBody({ ...okSel, agentOptions: { a: 1 } }), "malformed"],
+      ["版違い", selBody({ ...okSel, version: 2 }), "unsupported-version"],
+      ["model との併用", { ...selBody(okSel), model: "opus" }, "legacy-conflict"],
+      ["workerArgs との併用", { ...selBody(okSel), workerArgs: ["--x"] }, "legacy-conflict"],
+      ["知らない plugin", selBody({ ...okSel, pluginId: "nope" }), "unknown-plugin"],
+      ["知らない model", selBody({ ...okSel, modelId: "zzz" }), "unknown-model"],
+    ];
+    for (const [name, body, reason] of table) {
+      const before = sent.length;
+      await disp.handle(msg(body));
+      assert.equal(sent.length, before + 1, `${name}: 失敗の知らせは 1 回`);
+      assert.equal(sent.at(-1)!.to, "cap-1");
+      assert.equal(sent.at(-1)!.body.status, "failed");
+      assert.match(sent.at(-1)!.body.content, new RegExp(reason), name);
+    }
+    assert.equal(submitted, 0, "待ちに入れない");
+    assert.equal(r.jobs.length, 0, "worker を作らない");
+    assert.deepEqual(r.replies, []);
+    // 正しい選択は待ちに入り、入力に agentSelection（版・pluginId・modelId・空の option）が載る。model は載らない
+    await disp.handle(msg(selBody(okSel)));
+    assert.equal(submitted, 1);
+    assert.equal(sent.length, table.length);
+    assert.deepEqual(r.jobs[0]!.input.agentSelection, { version: 1, pluginId: "codex", modelId: "m1", agentOptions: {} });
+    assert.equal(r.jobs[0]!.input.model, undefined);
+    // 能力を持たない server: 選択つきは断る。選択なしは今まで通り
+    r.d.capabilities = undefined;
+    await disp.handle(msg(selBody(okSel)));
+    assert.equal(sent.length, table.length + 1);
+    await disp.handle(msg(launchBody));
+    assert.equal(submitted, 2);
+    assert.equal(r.jobs[1]!.input.agentSelection, undefined);
+    assert.equal(r.jobs[1]!.input.model, "opus[1m]");
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test("dispatcher: server-info の workerCapabilities はそのまま載る（能力が無い時は載せない）", async () => {
+  const r = await drig("0.7.1");
+  try {
+    r.d.capabilities = () => CAPS;
+    await createDispatcher(r.d).handle(msg({ protocol: "bantou", callType: "status", order: "server-info" }));
+    assert.deepEqual((JSON.parse(r.replies[0]!.text) as { workerCapabilities: unknown }).workerCapabilities, CAPS);
+  } finally {
+    await r.cleanup();
+  }
+});

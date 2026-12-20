@@ -89,7 +89,7 @@ test("待ちの file: 書く途中の一時 file が残っても（rename 前に
 
 test("state: plugin の記録の書き込みが落ちても Claude の file は変わらず、起動し直した後に worker は 1 回ずつ", async () => {
   await withWs(async (ws) => {
-    const rec = (id: string, plugin: boolean): WorkerState => ({ worker_id: id, session_id: "11111111-1111-4111-8111-111111111111", parent_id: "cap-a", ws: "ws://c/ws", model: "m", last_started_at: "2026-11-23T00:00:00.000Z", last_finished_at: null, ...(plugin ? { plugin_id: "codex", model_id: "m1" } : {}) } as WorkerState);
+    const rec = (id: string, plugin: boolean): WorkerState => ({ worker_id: id, session_id: "11111111-1111-4111-8111-111111111111", parent_id: "cap-a", ws: "ws://c/ws", model: "m", last_started_at: "2026-11-23T00:00:00.000Z", last_finished_at: null, ...(plugin ? { agent_selection: { version: 1, pluginId: "codex", modelId: "m1", agentOptions: {} } } : {}) } as WorkerState);
     const s1 = createStateStore(ws);
     await s1.put(rec("w-0000000001", false));
     await s1.put(rec("w-0000000002", true));

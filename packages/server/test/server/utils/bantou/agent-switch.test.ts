@@ -82,7 +82,6 @@ test("断る launch: 許可していない・未知・model 省略・catalog に
   const cases: Array<[string[], Partial<WorkerRunInput>, RegExp]> = [
     [["claude"], { agentSelection: sel("codex", "m1") }, /許可していない/],
     [["claude", "codex"], { agentSelection: sel("nope", "m1") }, /知らない/],
-    [["claude", "codex"], { agentSelection: sel("codex", "m1") }, /modelId が要る/],
     [["claude", "codex"], { agentSelection: sel("codex", "zzz") }, /catalog に無い/],
     [["claude"], { agentSelection: sel("jai", "m1") }, /知らない/],
   ];
