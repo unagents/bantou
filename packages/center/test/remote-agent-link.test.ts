@@ -54,8 +54,18 @@ async function rig(opts: { allowed: string[]; legacy?: boolean }) {
   let centerHandler: (m: LinkInbound) => void | Promise<void> = () => {};
   let legacy = opts.legacy === true;
   const sentLaunches: Array<Record<string, unknown>> = [];
+  // 答え方（AP9-13）: normal / malformed（能力の形が崩れた）/ silent（答えない）/ swapped（別の peer id の旧い Server に入れ替わった）
+  let answerMode: "normal" | "malformed" | "silent" | "swapped" = "normal";
   const toCenter = (text: string, meta: unknown): void => {
     let t = text;
+    {
+      const b = JSON.parse(text) as Record<string, unknown>;
+      if (b.order === "server-info") {
+        if (answerMode === "silent") return;
+        if (answerMode === "malformed") { b.workerCapabilities = { launchSchemaVersion: 1, agents: [{ pluginId: "claude", models: "oops" }] }; t = JSON.stringify(b); }
+        if (answerMode === "swapped") { delete b.plugins; delete b.workerCapabilities; b.version = "2.4.0"; t = JSON.stringify(b); serverPeerId = "srv-id-swapped"; }
+      }
+    }
     if (legacy) {
       // protocol 2.4.0 の fixture: plugins の無い server-info（version 2.4.0）
       const b = JSON.parse(text) as Record<string, unknown>;
@@ -143,7 +153,7 @@ async function rig(opts: { allowed: string[]; legacy?: boolean }) {
   return {
     manager, link, caps, waitCap, sentLaunches, jaiStarts, arm: () => void (armed = true),
     rawLaunch: (b: Record<string, unknown>) => inbox.get("server")!({ text: JSON.stringify({ protocol: "bantou", callType: "invoke", order: "launch", ...b }), meta: { protocol: "bantou", version: "2.4.0" }, from_id: "center-id", from_name: "bantou-center-old", mode: "pull" } as unknown as InboundMessage), claudeRuns: () => claudeRuns, setLegacy: (v: boolean) => void (legacy = v),
-    name: () => serverName,
+    name: () => serverName, setAnswer: (m: typeof answerMode) => void (answerMode = m),
     restartServer: async (allowed: string[]) => {
       await daemon?.stop();
       await writeConfig(allowed);
@@ -270,5 +280,57 @@ test("f. 旧い Center（2.4.0 の形の依頼）: 新しい Server で今の形
     assert.equal(caps[0]!.to, "cap-old");
     assert.equal(caps[0]!.body.content, "claude done");
     assert.equal(r.claudeRuns().length, 1);
+  } finally { await r.done(); }
+});
+
+// ---- AP9-13: 旧い remotes-plugin.test.ts の「能力の形が崩れた」「答えない」「入れ替わる」「古い控え」を、本物の Server との通しで ----
+test("g. 能力の形が崩れた Server: 非対応として断る。launch は 0 通・Claude に替えない", { timeout: 60_000 }, async () => {
+  const r = await rig({ allowed: ["claude", "codex"] });
+  try {
+    r.setAnswer("malformed");
+    pick("claude", "m1");
+    await assert.rejects(() => send(r), /unsupported-server|旧い/);
+    await quiet();
+    assert.equal(r.sentLaunches.length, 0);
+    assert.equal(r.caps.length, 0);
+    assert.equal(r.claudeRuns().length, 0);
+  } finally { await r.done(); }
+});
+
+test("h. 答えない Server: 時間切れで断る。launch は 0 通", { timeout: 60_000 }, async () => {
+  const r = await rig({ allowed: ["claude", "codex"] });
+  try {
+    r.setAnswer("silent");
+    pick("codex", "m1");
+    await assert.rejects(() => send(r), /unreachable|答えが無い|時間切れ/);
+    assert.equal(r.sentLaunches.length, 0);
+    assert.equal(r.claudeRuns().length, 0);
+  } finally { await r.done(); }
+});
+
+test("i. 古い控えを使わない: 1 度届いた後に Server が答えなくなったら、控えの能力では送らない", { timeout: 60_000 }, async () => {
+  const r = await rig({ allowed: ["claude", "codex"] });
+  try {
+    pick("codex", "m1");
+    await send(r);
+    await r.waitCap(1);
+    await quiet();
+    assert.equal(r.sentLaunches.length, 1);
+    r.setAnswer("silent");
+    await assert.rejects(() => send(r), /unreachable|答えが無い|時間切れ/);
+    assert.equal(r.sentLaunches.length, 1, "2 通目は送らない");
+  } finally { await r.done(); }
+});
+
+test("j. 照合の間に相手が別の peer（旧い版）に入れ替わる: 前の能力の控えで送らず、新しい答えで断る", { timeout: 60_000 }, async () => {
+  const r = await rig({ allowed: ["claude", "codex"] });
+  try {
+    pick("codex", "m1");
+    await send(r);
+    await r.waitCap(1);
+    await quiet();
+    r.setAnswer("swapped");
+    await assert.rejects(() => send(r), /unsupported-server|旧い/);
+    assert.equal(r.sentLaunches.length, 1, "入れ替わった後は送らない");
   } finally { await r.done(); }
 });
