@@ -186,6 +186,14 @@ export async function findExecutable(id: AgentId, log: Logger): Promise<string> 
 
 const claudeReason = (): string | null => (claudeCheck ? claudeCheck() : null);
 
+/**
+ * 一覧の能力。manifest の真偽値と重なる項目は manifest から導く（conversation = interactive）。
+ * 残る項目（remoteUrl・messenger・history・options・login・wording 等）は Center の GraphQL の約束なので記述表のまま。
+ */
+function capabilitiesOf(d: AgentDescriptor): AgentCapabilities {
+  try { return { ...d.capabilities, conversation: sharedRegistry().manifest(d.id).capabilities.interactive }; } catch { return d.capabilities; }
+}
+
 /** この版の center が使えるエージェント。確かめの要る部品は実行 file が確かめられた時だけ選べる。 */
 export function listAgents(): AgentAvailability[] {
   return agentDescriptors().map((d) => {
@@ -193,7 +201,7 @@ export function listAgents(): AgentAvailability[] {
     const p: AgentProbe | null = d.probe ? (probes.get(d.id) ?? { ok: true, path: d.id, source: "PATH" }) : null;
     // 確かめの無い部品（既定の部品）は、daemon が渡した確かめ元で見る（渡される前は選べる）
     const reason = p ? (p.ok ? null : p.reason) : d.id === DEFAULT_AGENT ? claudeReason() : null;
-    return { id: d.id, label: labelOf(d.id, d.capabilities.label), available: reason === null, reason, capabilities: d.capabilities, options: d.options, login: d.login !== null };
+    return { id: d.id, label: labelOf(d.id, d.capabilities.label), available: reason === null, reason, capabilities: capabilitiesOf(d), options: d.options, login: d.login !== null };
   });
 }
 
