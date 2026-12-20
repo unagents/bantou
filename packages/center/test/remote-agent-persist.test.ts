@@ -93,7 +93,7 @@ const OPS: Array<[string, (b: B, name: string) => Promise<string>]> = [
   ["リセッション（restartFresh）", async (b, n) => { await b.sessions.restartFresh(n); return n; }],
   ["ローカルのモデルの替え", async (b, n) => { await b.sessions.setModel(n, "opus"); await b.sessions.setModel(n, null); return n; }],
   ["設定の変更（servers・instructions）", async (b, n) => { await b.sessions.updateSettings(n, { instructions: "x" } as never); return n; }],
-  ["ローカルのエージェントの option の替え", async (b, n) => { await b.sessions.setAgentOption(n, "effort", "high").catch(() => {}); return n; }],
+  ["ローカルのエージェントの option の替え", async (b, n) => { await assert.rejects(b.sessions.setAgentOption(n, "effort", "high"), /このエージェントに無い設定/); return n; /* claude の option は model のみ。断られる事を確かめ（黙って握りつぶさない）、断りの後も選択が変わらない事を見る */ }],
   ["改名", async (b, n) => { await b.sessions.update({ name: n, newName: `${n}x` }); return `${n}x`; }],
   ["center の再起動（同じ state で作り直す）", async (_b, n) => { return n; }],
 ];
@@ -172,10 +172,10 @@ test("A. 範囲（settings.servers）から外す → 戻す: 外れた間は送
   await b.sessions.updateSettings("p1", { servers: ["s2"] } as never);
   assert.deepEqual(await onDisk("p1"), [S1], "外しても記録は残る");
   const out = await b.sendTo("p1", "s1");
-  assert.ok(out === "送られず" || String(out).startsWith("断り:"), `範囲外は送られない: ${String(out)}`);
+  assert.ok(String(out).startsWith("断り:"), `範囲外は断られる（remotes.ts の checkScope が throw する。送られない・黙って 0 通ではない）: ${String(out)}`);
   await b.sessions.updateSettings("p1", { servers: ["s1", "s2"] } as never);
   assert.equal(await b.sendTo("p1", "s1"), "codex/gpt-x", "戻すと同じ選択");
-  await b.sessions.updateSettings("p1", { servers: null } as never).catch(() => {});
+  await b.sessions.updateSettings("p1", { servers: null } as never);
 });
 
 test("A. ローカルのエージェントの替え（setAgent。名前つきの定義 2 つ）の後も、リモートの選択が残る", { timeout: 60_000 }, async () => {
