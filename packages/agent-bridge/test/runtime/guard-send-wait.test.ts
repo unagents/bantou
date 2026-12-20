@@ -91,6 +91,23 @@ describe("events while a send is pending", () => {
     await t.h.close();
   });
 
+  it("an event after the receipt arrives without the clock moving (no timer delay)", async () => {
+    const t = setup();
+    const sent = t.send("a");
+    await turns();
+    const real = globalThis.setTimeout;
+    const tick = () => new Promise<void>((r) => setImmediate(r));
+    globalThis.setTimeout = ((() => 0) as unknown) as typeof setTimeout; // 時計が進まない
+    try {
+      t.replies[0]!(OK);
+      await sent;
+      t.push(note("later"));
+      for (let i = 0; i < 5; i++) await tick();
+      assert.deepEqual(t.log, ["sent:a", "later"]);
+    } finally { globalThis.setTimeout = real; }
+    await t.h.close();
+  });
+
   it("the marks are not delivered to the host, and the terminal still comes while a send is waiting", async () => {
     const t = setup();
     void t.send("a").catch(() => undefined);

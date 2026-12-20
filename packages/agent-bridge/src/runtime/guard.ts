@@ -331,7 +331,7 @@ export function guardHandle(inner: AgentHandle, signal: AbortSignal, opts: Guard
         if (ev.kind === "send_wait") {
           sendWaits = ev.waiting;
           // 溜めた物は次の macrotask で流す（先に返事を返した発言の続き = user_message 等を、受け手が出し終えてから）
-          if (sendWaits) setTimeout(flushHeld, 0);
+          if (sendWaits) setImmediate(flushHeld);
           continue;
         }
         // まだ誰も events を読んでいない host には、守る順が無い。待つと問いが止まったままになるので、すぐ渡す
@@ -396,8 +396,9 @@ export function guardHandle(inner: AgentHandle, signal: AbortSignal, opts: Guard
         sending--;
         // 流す時機: 返事を受けた側は microtask だけで続き（user_message 等）を出し終えるので、次の macrotask で流せば
         // 時間に頼らず「受け手の継続の後」になる。溜めが残る間は新しい event も後ろに積むので順は崩れない。
+        // setTimeout(0) は 1 ms 以上かかり、返事の後に来た event まで遅らせるので使わない。
         recording++;
-        setTimeout(() => { recording--; flushHeld(); }, 0);
+        setImmediate(() => { recording--; flushHeld(); });
       }
     },
     async interrupt() {
