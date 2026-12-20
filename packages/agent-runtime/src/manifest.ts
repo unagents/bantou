@@ -25,7 +25,8 @@ export type AgentManifest = {
   label: string;
   transport: AgentTransport;
   capabilities: AgentCapabilities;
-  catalog: ModelCatalog;
+  /** null = モデル一覧を用意できない（JAI の SDK が無い等）。選ぶと `catalog_unavailable`。 */
+  catalog: ModelCatalog | null;
 };
 
 const TRANSPORTS: readonly string[] = ["cli", "sdk", "native-sdk"];
@@ -64,6 +65,6 @@ export function validateManifest(m: unknown): AgentManifest {
   if (typeof m.transport !== "string" || !TRANSPORTS.includes(m.transport)) return bad("transport must be cli | sdk | native-sdk");
   if (!isObj(m.capabilities)) return bad("capabilities required");
   for (const k of CAP_KEYS) if (typeof m.capabilities[k] !== "boolean") return bad(`capabilities.${k} must be boolean`);
-  validateCatalog(m.catalog);
+  if (m.catalog !== null) validateCatalog(m.catalog);
   return m as AgentManifest;
 }

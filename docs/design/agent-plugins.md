@@ -95,3 +95,12 @@ RunErrorCode = auth_missing | permission_denied | unsupported_platform | executa
 - plugin は `AgentPlugin`（manifest + create）を export し、`agent-plugins/src/index.ts` の `builtinPlugins` に足す。
 - test は `runContractSuite(name, () => plugin)`（`@agent-hand/bantou-agent-runtime/testing`）をそのまま通す。
 - 新しい event の語彙は agent-runtime の `events.ts` に足す（center は再 export）。host 依存は deps 経由だけ。
+
+## モデルの catalog と選択（Issue #4）
+
+- `AgentManifest.catalog: ModelCatalog | null`。null = 使えない（JAI の SDK 無し）。選ぶと `catalog_unavailable`。
+- 固定の catalog: `agent-plugins/src/{claude,codex}/models.json`（`<id>/catalog.ts` が `validateCatalog` を通して export）。Claude = sonnet/opus/haiku（推奨 sonnet）、Codex = gpt-5.4。JSON は `import … with { type: "json" }` で読む（Node 22・bun・tsc は確認済み）。
+- JAI: 値は非公開の SDK から作る。`scripts/build-jai-models.ts <sdk dir>` が `model-catalog.json` を検証して `src/jai/models.json`（.gitignore 済み）を作る。SDK・file が無ければ何も作らず成功。壊れていれば失敗。JAI は静的 import しない（file が無い build を通す為）。`jaiCatalogFrom(raw)` が raw=無し → null。結び付けは #7。
+- 選択: `resolveSelection(manifest|{id,catalog}, pluginId, modelId)` → value。`ModelSelectionError.code` = `unknown_model` / `wrong_plugin` / `catalog_unavailable` / `model_required`。value を id として受けない。`resolveNewSelection` は `{kind:"legacy"}` も実行時に断る。入口は `./catalog`（browser-safe）。
+- 古い記録: `LegacyModel = {kind:"legacy", value}`（読取専用）。`classifyStoredModel(catalog, stored)` → `selected(id,value)` / `legacy(value)` / `unresolved`。legacy は新しい定義・編集で選べない（`resolveSelection` は id しか受けず、型は string）。
+- Codex の追加: `./model-list`。`extendCatalogFromModelList(fixed, call, opts)`。`hidden` を除き、壊れた行・重複は logger.warn で捨てる。固定と id/value が同じ物は固定優先、追加分は id 昇順で後ろ。失敗・時間切れ・-32601・同じ cursor・頁数の上限（既定 20）では固定だけを `extraError` 付きで返す。実際の接続は #6。

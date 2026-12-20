@@ -22,7 +22,7 @@ describe("boundary", () => {
     }
   });
   it("manifest.ts stays browser-safe (no node: imports)", () => {
-    const src = readFileSync(join(pkgs, "agent-runtime", "src", "manifest.ts"), "utf8") + readFileSync(join(pkgs, "agent-runtime", "src", "events.ts"), "utf8");
+    const src = readFileSync(join(pkgs, "agent-runtime", "src", "manifest.ts"), "utf8") + readFileSync(join(pkgs, "agent-runtime", "src", "events.ts"), "utf8") + readFileSync(join(pkgs, "agent-runtime", "src", "catalog.ts"), "utf8") + readFileSync(join(pkgs, "agent-runtime", "src", "model-list.ts"), "utf8");
     assert.ok(!/["']node:/.test(src));
   });
 });

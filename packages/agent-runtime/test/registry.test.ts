@@ -26,7 +26,7 @@ describe("registry", () => {
     assert.throws(() => validateManifest({ ...m, catalog: { ...m.catalog, recommendedModelId: "zz" } }), { code: "invalid_manifest" });
     const mod = (over: object) => validateManifest({ ...m, catalog: { ...m.catalog, ...over } });
     assert.throws(() => mod({ schemaVersion: 2 }), { code: "invalid_manifest" });
-    const one = m.catalog.models[0];
+    const one = m.catalog!.models[0];
     assert.throws(() => mod({ models: [one, one] }), { code: "invalid_manifest" });
     assert.throws(() => mod({ models: [{ ...one, id: " " }] }), { code: "invalid_manifest" });
     assert.throws(() => mod({ models: [{ ...one, value: "" }] }), { code: "invalid_manifest" });

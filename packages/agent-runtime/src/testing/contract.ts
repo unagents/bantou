@@ -8,7 +8,7 @@ import { testDeps } from "./dummies.ts";
 
 export function baseRequest(plugin: AgentPlugin, over: Partial<RunRequest> = {}): RunRequest {
   return {
-    mode: "worker", cwd: "/tmp", profileRef: "p", modelValue: plugin.manifest.catalog.models[0].value, env: {},
+    mode: "worker", cwd: "/tmp", profileRef: "p", modelValue: plugin.manifest.catalog?.models[0]?.value ?? "model", env: {},
     permissionPolicy: { mode: "default" }, input: { text: "hi" }, ...over,
   };
 }
