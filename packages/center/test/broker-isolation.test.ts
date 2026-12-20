@@ -22,7 +22,8 @@ test("偽の broker を閉じても、client の fallback の先は偽の broker
   await client.connect().catch(() => {}); // 繋がらなくてよい
   await client.close?.();
   const text = logs.join("\n");
-  assert.match(text, /config broker not reachable/);
+  // 決め D133: brokerUrl（偽の broker）だけへ繋ぐ。届かなくても local fallback へ付け替えない
+  assert.doesNotMatch(text, /local fallback/);
   assert.match(text, new RegExp(`127\\.0\\.0\\.1:${port}`));
   assert.doesNotMatch(text, /:7901\b/);
 });

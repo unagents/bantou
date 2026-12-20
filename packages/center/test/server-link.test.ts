@@ -121,11 +121,11 @@ test("connectKeeping: close で繋ぎ直しを止める", async () => {
   assert.equal(calls, n);
 });
 
-test("brokerOptions: brokerUrl があればそれだけを broker にして discovery を切る。無ければ空", () => {
+test("brokerOptions: brokerUrl があればそれだけを broker にして discovery を切り、env の host に従わない。無ければ空", () => {
   assert.deepEqual(brokerOptions(undefined), {});
   const o = brokerOptions("http://192.168.1.203:7901", { AGENT_MESSENGER_HOST: "10.0.0.9" });
   assert.deepEqual(o.brokers, ["http://192.168.1.203:7901"]);
-  assert.equal(o.config?.host, "");
+  assert.equal(o.config?.host, "192.168.1.203");
   assert.equal(o.config?.discoveryEnabled, false);
 });
 
