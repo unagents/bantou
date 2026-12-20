@@ -108,7 +108,7 @@ export function sessionAgentTests(phone: boolean) {
     await expect(model.getByTestId("settings-model-current")).toContainText("既定");
     await expect(model.getByTestId("settings-model-current")).not.toContainText("opus");
     // codex has no model list (the catalog is unavailable): nothing is chosen, so the field stays on the default
-    await expect(model.getByTestId("settings-model-input-select")).toHaveValue("");
+    await expect(model.getByTestId("settings-model-save")).toBeDisabled();
   });
 
   test("session agent: the picked agent's extra instructions are saved per agent (the other agent's text stays)", async ({ page, stack }) => {
