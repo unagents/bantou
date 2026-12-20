@@ -137,7 +137,7 @@ test("login 切れ: assistant の authentication_failed は notice auth_required
   assert.deepEqual(evs, [
     { kind: "notice", level: "error", code: "auth_required", text: "claude の login が切れている（authentication_failed）" },
     { kind: "assistant_block", messageId: "m9", index: 0, block: "text", text: "Not logged in" },
-    { kind: "turn_end", result: "error", reason: "is_error" },
+    { kind: "turn_end", result: "error", reason: "auth" },
     { kind: "turn_end", result: "interrupted", reason: "aborted_streaming" },
   ]);
 });

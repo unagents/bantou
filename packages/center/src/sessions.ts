@@ -5,7 +5,7 @@ import { readSent } from "./conversation/sent-log.js";
 import { AGENT_GONE, type PickResult } from "./named-agents.js";
 import { turnErrorText, type NamedLaunch, type NamedResolve } from "./remote-control.js";
 import { errorClassOf } from "./agents/codex/rollout.js";
-import { modelRefusalText } from "@agent-hand/bantou-agent-bridge/plugins/claude";
+import { modelRefusalTextFromToken } from "@agent-hand/bantou-agent-bridge/plugins/claude";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { createBufferBudget, type BufferBudget } from "./conversation/buffer-budget.js";
@@ -628,9 +628,10 @@ export function createSessionManager(opts: {
           if (convTurnError.delete(rec.name)) opts.events?.publish({ reason: "changed", name: rec.name });
         } else if (item.kind === "turn_end" && item.result === "error" && item.reason) {
           // 種類の名前（token の形の時）。モデルの断りの文は、提供元の文を出さず、決まった文だけにする（D118。それ以外は今のまま）
-          const kind = /^[A-Za-z0-9_.-]{1,60}(:\d{3})?$/.test(item.reason) ? item.reason : undefined;
+          const kind = /^[A-Za-z0-9_.-]{1,60}(:\d{3}|:[a-z_]{1,30})?$/.test(item.reason) ? item.reason : undefined;
           const cls = errorClassOf(item.reason);
-          const refusal = kind === undefined && cls === "other" ? modelRefusalText(item.reason, typeof rec.agentConfig?.model === "string" ? rec.agentConfig.model : null) : undefined;
+          // D122: 提供元の文は reason に来ない（normalize が種類の token にする）。model_refused:* は決まった文にする
+          const refusal = kind !== undefined && cls === "other" ? modelRefusalTextFromToken(kind, typeof rec.agentConfig?.model === "string" ? rec.agentConfig.model : null) : undefined;
           convTurnError.set(rec.name, refusal ?? turnErrorText(cls, kind));
           opts.events?.publish({ reason: "changed", name: rec.name });
         }

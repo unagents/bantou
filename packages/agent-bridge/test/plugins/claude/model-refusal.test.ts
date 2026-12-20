@@ -158,3 +158,58 @@ test("D120: 正しい形は今の種類のまま", () => {
   assert.equal(modelRefusalText(`The '${M}' model is not supported when using Codex`, M), sentence(M, "この使い方では使えない"));
   assert.equal(modelRefusalText(`invalid model ${M}`, M), sentence(M, "分からない"));
 });
+
+// D122: result 行の文は normalize が種類の token にする。提供元の文は reason・event に載らない
+import { createNormalizer } from "../../../src/plugins/claude/normalize.js";
+import { modelRefusalTextFromToken, resultReasonToken } from "../../../src/plugins/claude/errors.js";
+
+const resultReason = (text: string): { reason: string | undefined; json: string } => {
+  const n = createNormalizer({ sessionId: "s" });
+  const out = n.pushText(JSON.stringify({ type: "result", subtype: "success", is_error: true, result: text, session_id: "s" }));
+  const te = out.find((o) => o.type === "event" && o.event.kind === "turn_end") as { event: { reason?: string } } | undefined;
+  return { reason: te?.event.reason, json: JSON.stringify(out) };
+};
+
+test("D122: result 行の文 → 種類の token", () => {
+  const cases: [string, string][] = [
+    [`There's an issue with the selected model (${M}). It may not exist or you may not have access to it.`, "model_refused:not_found"],
+    [`API Error: 404 {"type":"error","error":{"type":"not_found_error","message":"model: ${M}"}}`, "model_refused:not_found"],
+    [`API Error: 403 {"type":"error","error":{"type":"permission_error","message":"model: ${M}"}}`, "model_refused:permission"],
+    [`The model ${M} is not available in your region`, "model_refused:region"],
+    [`There's an issue with the selected model (${M}).`, "model_refused:unknown"],
+    ["Not logged in · Please run /login", "auth"],
+    ["API Error: 401 authentication_failed", "auth"],
+    ["API Error: 529 Overloaded", "is_error"],
+    [`API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"model ${M} Overloaded"}}`, "is_error"],
+    ["rate limit reached for model", "is_error"],
+    ["something else", "is_error"],
+  ];
+  for (const [text, token] of cases) {
+    assert.equal(resultReason(text).reason, token, text);
+    assert.equal(resultReasonToken(text), token);
+  }
+});
+
+test("D122: token → 決まった文（モデルの値が在る時だけ。auth・is_error は出さない）", () => {
+  assert.equal(modelRefusalTextFromToken("model_refused:not_found", M), sentence(M, "見つからない"));
+  assert.equal(modelRefusalTextFromToken("model_refused:permission", M), sentence(M, "権限が無い"));
+  assert.equal(modelRefusalTextFromToken("model_refused:region", M), sentence(M, "この地域では使えない"));
+  assert.equal(modelRefusalTextFromToken("model_refused:usage", M), sentence(M, "この使い方では使えない"));
+  assert.equal(modelRefusalTextFromToken("model_refused:unknown", M), sentence(M, "分からない"));
+  for (const t of ["auth", "is_error", "x", undefined]) assert.equal(modelRefusalTextFromToken(t, M), undefined);
+  assert.equal(modelRefusalTextFromToken("model_refused:not_found", null), undefined);
+});
+
+test("D122 漏れ: result 行の道でも、提供元の文の語は reason・event に出ない（形 × 秘密 × 前置）", () => {
+  let n = 0;
+  for (const shape of SHAPES) for (const s of SECRETS) for (const pre of PREFIX) {
+    const input = pre + shape(s);
+    const { reason, json } = resultReason(input);
+    n++;
+    assert.match(String(reason), /^(auth|is_error|model_refused:(not_found|permission|region|usage|unknown))$/, input);
+    for (const w of words(input).filter((w) => w.length >= 5 && !/^(error|model|region|country|permission|forbidden|supported|selected|issue|type|token|authorization|bearer|message|api_key|password|authentication_failed)$/i.test(w) && !["event", "turn_end"].includes(w))) {
+      assert.ok(!json.includes(w), `${JSON.stringify(input)} -> 漏れた語: ${w}`);
+    }
+  }
+  assert.ok(n >= 144, String(n));
+});

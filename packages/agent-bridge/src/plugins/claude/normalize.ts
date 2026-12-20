@@ -36,6 +36,7 @@ import {
   type UnsequencedEvent,
 } from "../../runtime/normalize.ts";
 import type { ClientRef, ConversationEventBody } from "../../runtime/events.ts";
+import { resultReasonToken } from "./errors.js";
 import { parseStreamLine, type ClassifiedStreamLine, type PartialEvent, type StreamContentBlock } from "./stream-types.js";
 
 // 共通の部分（UnsequencedEvent・truncateLarge）の本体は agent-bridge/runtime の `./normalize`。
@@ -485,7 +486,7 @@ export function createNormalizer(options: NormalizerOptions = {}): Normalizer {
     const interrupted = reasonText?.startsWith("aborted_") === true || /interrupt/i.test(reasonText ?? "") || /interrupt/i.test(line.subtype);
     const isError = line.is_error === true || line.subtype !== "success";
     const res: "success" | "error" | "interrupted" = interrupted ? "interrupted" : isError ? "error" : "success";
-    const reason = res === "success" ? undefined : (reasonText ?? (line.subtype !== "success" ? line.subtype : "is_error"));
+    const reason = res === "success" ? undefined : (reasonText ?? (line.subtype !== "success" ? line.subtype : resultReasonToken(str(line.result))));
     return [...closeChildren("turn"), ev({ kind: "turn_end", result: res, ...(reason !== undefined ? { reason } : {}) })];
   }
 

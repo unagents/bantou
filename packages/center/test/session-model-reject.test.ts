@@ -210,7 +210,7 @@ test("claude 起動後の最初の turn が「モデルが無い」の error の
     await waitUntil("turn_end", () => (te().length >= 1 ? true : null), { state: () => dump(mgr, "a") });
     assert.equal(te().length, 1);
     assert.equal(te()[0]!.result, "error");
-    assert.equal(te()[0]!.reason, "is_error", "D120: 提供元の文は reason に載せない（種類の token だけ）");
+    assert.equal(te()[0]!.reason, "model_refused:not_found", "D122: 提供元の文は reason に載せない（種類の token だけ）");
     assert.deepEqual(userMsgs(mgr, "a"), ["hello"]);
     assert.equal(w.launches().length, 1, "起こし直さない");
     delete process.env.FAKE_REJECT_MODEL;
@@ -320,11 +320,11 @@ test("claude 最初の turn が error の result: lastError は決まった文�
     await settle(w, mgr, "a", 1);
     assert.equal(await mgr.conversationSend?.("a", "hello"), true);
     await waitUntil("turn_end の error", () => (eventsOf(mgr, "a").some((e) => e.kind === "turn_end" && e.result === "error") ? true : null), { state: () => dump(mgr, "a") });
-    // D120: result 行の提供元の文は reason に入れない（token の "is_error"）ので、決まった文は出ない。提供元の文・秘密も出ない
+    // D122: result 行の文は種類の token（model_refused:*）になり、center が決まった文にする。提供元の文・秘密は出ない
     const le = lastErrorOf(mgr, "a");
-    assert.doesNotMatch(le, /claude がモデル/);
+    assert.equal(le, FIXED);
     assert.doesNotMatch(le, /issue with|selected model|may not exist|access/);
-    assert.doesNotMatch(await gqlLastError(mgr, "a"), /issue with|selected model|may not exist|access|claude がモデル/, "GraphQL の lastError");
+    assert.equal(await gqlLastError(mgr, "a"), FIXED, "GraphQL の lastError");
     assert.doesNotMatch(le, /[\r\n\u0000-\u001f]/);
     noLeak(le);
     assert.equal(errNotices(mgr, "a").length, 0, "会話に notice を足さない（turn_end の reason が見える。2 重にしない）");
