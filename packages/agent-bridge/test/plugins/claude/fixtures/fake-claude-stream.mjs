@@ -5,6 +5,7 @@
 //   stubborn: SIGTERM も無視する（SIGKILL で終わる）
 //   crash: 1 行書いて code 3 で終わる
 //   epipe: stdin（fd 0）を自分で閉じ、終わらない（driver の書き込みが EPIPE になる。SIGTERM で終わる）
+//   epipe-stubborn: epipe と同じで、SIGTERM も無視する（SIGKILL で終わる）
 //   orphan: stdio を持たない孫を残して先に code 0 で終わる（孫の pid を init に載せる）
 //   late: 孫に stdout を渡して先に code 0 で終わる。孫が少し後に result を書く（leader の exit の後に stdout の残りが届く）
 import { createInterface } from "node:readline";
@@ -24,7 +25,8 @@ if (mode === "split") {
       process.exit(0);
     }, 20);
   }, 20);
-} else if (mode === "epipe") {
+} else if (mode === "epipe" || mode === "epipe-stubborn") {
+  if (mode === "epipe-stubborn") process.on("SIGTERM", () => {});
   closeSync(0);
   out({ type: "system", subtype: "init", session_id: "s1" });
   keep();
