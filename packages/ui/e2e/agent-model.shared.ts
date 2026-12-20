@@ -1,6 +1,9 @@
 // The default-model choice of the agents screen (#12). One set of expectations for the desktop (mock IPC) and the web (fake center, PC and phone width):
 // each side gives `open` (the screen in a center with / without the model fields), `setFail`, `setDelay` and `ops`.
-import type { Locator, Page } from "@playwright/test";
+// ui has no @playwright/test dependency: the Playwright types are written by shape (each side's own Page / Locator fit them).
+/* eslint-disable @typescript-eslint/no-explicit-any */
+type Locator = any;
+type Page = { screenshot(options: { path: string }): Promise<unknown>; [method: string]: any };
 
 const base = { path: null, version: null, versionReason: null, warning: null, login: "OK", isDefault: false, sessions: [], sessionCount: 0, color: "indigo" };
 export const MODEL_AGENTS = [
