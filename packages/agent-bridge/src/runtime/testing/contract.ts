@@ -1,15 +1,16 @@
 /** 契約 test。claude・codex・jai の plugin も `runContractSuite(() => plugin)` でそのまま通す。test 用の入口。 */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { AgentDeps, AgentPlugin, RunMode, RunRequest } from "../contract.ts";
+import type { AgentDeps, AgentPlugin, ApprovalDecision, RunMode, RunRequest } from "../contract.ts";
 import type { RunEnd, RunUsage, RuntimeEvent } from "../events.ts";
+import { AgentRuntimeError } from "../errors.ts";
 import { createRegistry } from "../registry.ts";
 import { testDeps } from "./dummies.ts";
 
 export function baseRequest(plugin: AgentPlugin, over: Partial<RunRequest> = {}): RunRequest {
   return {
     mode: "worker", cwd: "/tmp", profileRef: "p", modelValue: plugin.manifest.catalog?.models[0]?.value ?? "model", env: {},
-    permissionPolicy: { mode: "default" }, input: { text: "hi" }, ...over,
+    permissionPolicy: { mode: "default" }, input: { text: over.mode === "interactive" ? "" : "hi" }, ...over,
   };
 }
 
@@ -22,6 +23,24 @@ async function collect(it: AsyncIterable<RuntimeEvent>): Promise<RuntimeEvent[]>
 export function runContractSuite(name: string, make: () => AgentPlugin): void {
   describe(`contract: ${name}`, () => {
     const inst = () => { const p = make(); return { p, a: createRegistry([p]).create(p.manifest.id, testDeps()) }; };
+
+    it("send: accepted comes first; events caused by it come after the receipt; started (if any) settles", async () => {
+      const { p, a } = inst();
+      const h = a.start(baseRequest(p, { mode: "interactive" }), new AbortController().signal);
+      const order: string[] = [];
+      const reader = (async () => { for await (const e of h.events) { if (e.kind === "assistant_block" || (e.kind === "notice" && e.code === "turn_start_failed")) { order.push("event"); break; } } })();
+      const r = await h.send({ text: "one" });
+      order.push("receipt");
+      assert.equal(r.accepted, true);
+      await reader;
+      assert.deepEqual(order, ["receipt", "event"]);
+      if (r.accepted && r.started) {
+        const st = await Promise.race([r.started, new Promise<"hang">((res) => setTimeout(() => res("hang"), 2000))]);
+        assert.notEqual(st, "hang", "started always settles");
+      }
+      await h.close();
+      if (r.accepted && r.started) assert.ok(await Promise.race([r.started, new Promise((res) => setTimeout(() => res(null), 2000))]), "started settles after close");
+    });
 
     it("probe returns a result", async () => {
       const { a } = inst();
@@ -46,6 +65,9 @@ export function runContractSuite(name: string, make: () => AgentPlugin): void {
     it("interactive run: send keeps order; close ends with cancelled once; close is idempotent", async () => {
       const { p, a } = inst();
       const h = a.start(baseRequest(p, { mode: "interactive" }), new AbortController().signal);
+      const r1 = await h.send({ text: "one" });
+      assert.equal(r1.accepted, true);
+      assert.equal(r1.accepted && r1.queued, false);
       await h.send({ text: "two" });
       const it = h.events[Symbol.asyncIterator]();
       const texts: string[] = [];
@@ -53,7 +75,7 @@ export function runContractSuite(name: string, make: () => AgentPlugin): void {
         const r = await it.next();
         if (r.value.kind === "assistant_block") texts.push(r.value.text);
       }
-      assert.deepEqual(texts, ["echo:hi", "echo:two"]);
+      assert.deepEqual(texts, ["echo:one", "echo:two"]);
       await Promise.all([h.close(), h.close()]);
       await h.close();
       const rest: RuntimeEvent[] = [];
@@ -61,6 +83,24 @@ export function runContractSuite(name: string, make: () => AgentPlugin): void {
       assert.equal(rest.filter((e) => e.kind === "run_end").length, 1);
       assert.equal(rest.at(-1)?.kind, "run_end");
       assert.equal((rest.at(-1) as RunEnd).result.outcome, "cancelled");
+    });
+
+    it("interactive start takes no input (non-empty is invalid_request), and announces ready with a first status idle", async () => {
+      const { p, a } = inst();
+      assert.throws(() => a.start(baseRequest(p, { mode: "interactive", input: { text: "hi" } }), new AbortController().signal), (e) => e instanceof AgentRuntimeError && e.code === "invalid_request");
+      const h = a.start(baseRequest(p, { mode: "interactive" }), new AbortController().signal);
+      const it = h.events[Symbol.asyncIterator]();
+      let first: RuntimeEvent | undefined;
+      for (let i = 0; i < 10 && !first; i++) { const r = await it.next(); if (r.done) break; if (r.value.kind === "status") first = r.value; }
+      assert.deepEqual(first, { kind: "status", state: "idle" });
+      await h.close();
+    });
+
+    it("interrupt with no running turn is a typed not_running error", async () => {
+      const { p, a } = inst();
+      const h = a.start(baseRequest(p, { mode: "interactive" }), new AbortController().signal);
+      await assert.rejects(() => h.interrupt(), (e) => e instanceof AgentRuntimeError && e.code === "not_running");
+      await h.close();
     });
 
     it("abort signal ends the run as cancelled", async () => {
@@ -92,6 +132,83 @@ export function runContractSuite(name: string, make: () => AgentPlugin): void {
       deps.resolveExecutable = async (n) => `/x/${n}`;
       createRegistry([spy]).create(spy.manifest.id, deps);
       assert.equal(typeof captured!.resolveExecutable, "function");
+    });
+
+    it("interactive run announces the provider session id as an event (not a hub/UI kind)", async () => {
+      const { p, a } = inst();
+      const h = a.start(baseRequest(p, { mode: "interactive" }), new AbortController().signal);
+      const it = h.events[Symbol.asyncIterator]();
+      let ps: Extract<RuntimeEvent, { kind: "provider_session" }> | undefined;
+      for (let i = 0; i < 10 && !ps; i++) { const r = await it.next(); if (r.done) break; if (r.value.kind === "provider_session") ps = r.value; }
+      assert.ok(ps, "provider_session event");
+      assert.equal(typeof ps.id, "string");
+      assert.ok(ps.prev === null || typeof ps.prev === "string");
+      await h.close();
+    });
+
+    it("setPermissionMode follows capabilities: supported works, unsupported is unsupported_operation", async () => {
+      const { p, a } = inst();
+      const h = a.start(baseRequest(p, { mode: "interactive" }), new AbortController().signal);
+      assert.ok(["now", "next_turn", false].includes(h.capabilities.setPermissionMode));
+      if (h.capabilities.setPermissionMode) await h.setPermissionMode("acceptEdits");
+      else await assert.rejects(() => h.setPermissionMode("acceptEdits"), (e) => e instanceof AgentRuntimeError && e.code === "unsupported_operation");
+      if (!h.capabilities.setModel) await assert.rejects(() => h.setModel("m1"), (e) => e instanceof AgentRuntimeError && e.code === "unsupported_operation");
+      await h.close();
+      await assert.rejects(() => h.setPermissionMode("plan"), (e) => e instanceof AgentRuntimeError && (e.code === "run_closed" || e.code === "unsupported_operation"));
+    });
+
+    it("attachments reach the plugin with path and image flag", async () => {
+      const { p, a } = inst();
+      const att = [{ ref: { id: "a1", name: "x.png", mimeType: "image/png" }, path: "/tmp/x.png", image: true }, { ref: { id: "a2" }, path: "/tmp/y.txt", image: false }];
+      const h = a.start(baseRequest(p, { mode: "interactive" }), new AbortController().signal);
+      assert.equal((await h.send({ text: "see", attachments: att })).accepted, true);
+      const it = h.events[Symbol.asyncIterator]();
+      let seen = false;
+      for (let i = 0; i < 10 && !seen; i++) { const r = await it.next(); if (r.done) break; if (r.value.kind === "assistant_block") seen = true; }
+      assert.ok(seen, "the turn ran with attachments");
+      await h.close();
+    });
+
+    const decisions: Array<[string, string, ApprovalDecision]> = [
+      ["allow with remember and updatedInput", "ask:perm", { decision: "allow", remember: true, updatedInput: { cmd: "ls" } }],
+      ["deny with reason", "ask:perm2", { decision: "deny", reason: "no" }],
+      ["answer to a question", "ask:question:q", { decision: "answer", answers: { "Which?": ["A", "B"], "Other": "C" } }],
+    ];
+    for (const [label, text, decision] of decisions) {
+      it(`approval decision (${label}) and kind/suggestions reach the host; the plugin gets the decision as given`, async () => {
+        const p = make();
+        const deps = testDeps();
+        let req: { kind?: string; suggestions?: unknown } | undefined;
+        deps.approval = async (r) => { req = r; return decision; };
+        const a = createRegistry([p]).create(p.manifest.id, deps);
+        const h = a.start(baseRequest(p, { mode: "interactive" }), new AbortController().signal);
+        await h.send({ text });
+        const it = h.events[Symbol.asyncIterator]();
+        let got: string | undefined;
+        for (let i = 0; i < 30 && got === undefined; i++) {
+          const r = await it.next();
+          if (r.done) break;
+          if (r.value.kind === "notice" && r.value.code === "approval") got = r.value.text;
+        }
+        assert.ok(req, "the question reached the host");
+        assert.equal(req.kind, text.startsWith("ask:question:") ? "question" : undefined);
+        assert.ok(req.suggestions !== undefined);
+        assert.deepEqual(JSON.parse(got ?? "null"), decision);
+        await h.close();
+      });
+    }
+
+    it("an answer decision is denied for a worker run (the question never reaches the host)", async () => {
+      const p = make();
+      const deps = testDeps();
+      let reached = 0;
+      let captured: AgentDeps | undefined;
+      const spy: AgentPlugin = { manifest: p.manifest, create: (d) => { captured = d; return p.create(d); } };
+      deps.approval = async () => { reached++; return { decision: "answer", answers: { q: "a" } }; };
+      createRegistry([spy]).create(spy.manifest.id, deps);
+      const r = await captured!.approval({ askId: "w", toolName: "Ask", input: {}, mode: "worker", kind: "question", signal: new AbortController().signal });
+      assert.equal(r.decision, "deny");
+      assert.equal(reached, 0);
     });
 
     it("RunUsage allows null per field", () => {
@@ -153,7 +270,8 @@ export function runContractSuite(name: string, make: () => AgentPlugin): void {
         });
         const a = createRegistry([p]).create(p.manifest.id, deps);
         const ac = new AbortController();
-        const h = a.start(baseRequest(p, { mode: "interactive", input: { text: "ask:rm" } }), ac.signal);
+        const h = a.start(baseRequest(p, { mode: "interactive" }), ac.signal);
+        await h.send({ text: "ask:rm" });
         for (let i = 0; i < 100 && !seen; i++) await new Promise((r) => setTimeout(r, 5));
         assert.ok(seen, "the question reached the host");
         assert.equal(seen.aborted, false);

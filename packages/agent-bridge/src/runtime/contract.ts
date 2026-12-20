@@ -1,6 +1,6 @@
 import type { AttachmentRef, RuntimeEvent } from "./events.ts";
 import type { RunErrorCode } from "./errors.ts";
-import type { AgentManifest } from "./manifest.ts";
+import type { AgentManifest, ModelCatalog } from "./manifest.ts";
 
 /** host に依る物は全部ここから注入する（plugin は fs・child_process・console を直接使わない）。 */
 export type HostFs = {
@@ -18,8 +18,24 @@ export type CliLauncher = { launch(cmd: string, args: string[], opts: { cwd: str
 export type AgentLogger = { debug(m: string, f?: unknown): void; info(m: string, f?: unknown): void; warn(m: string, f?: unknown): void; error(m: string, f?: unknown): void };
 export type CredentialAdapter = { resolve(profileRef: string): Promise<{ env: Record<string, string> } | null> };
 /** 許可の問い。signal は問いの取り消し。plugin が問いごとに作り、run の終了（close・abort・終端）で abort する（plugin の責任。包みは代行できない）。mode が interactive の問いだけ host に届き、それ以外は runtime の包みが deny する。 */
-export type ApprovalRequest = { askId: string; toolName: string; input: unknown; mode: RunMode; signal: AbortSignal };
-export type ApprovalDecision = { decision: "allow" | "deny"; reason?: string };
+export type ApprovalRequest = {
+  /** 相手（provider）の側の id を元にした、一意な値。Center はそのまま問いの id に使う（`#n` を足さない）。 */
+  askId: string; toolName: string; input: unknown; mode: RunMode; signal: AbortSignal;
+  /** 無い = permission */
+  kind?: "permission" | "question" | "plan";
+  /** 今後も許可する案の元（claude の permission_suggestions） */
+  suggestions?: unknown;
+  /** 問いの説明（Codex の問いの説明など） */
+  description?: string;
+};
+/**
+ * allow の remember = 今後も許可（今の ask-broker は来た suggestions を丸ごと返す。利用者が案を選ぶ形ではないので updatedPermissions は足さない）、updatedInput = 入力の書き換え。answer は kind が question の時だけ（問い文 → 選んだ label）。
+ * worker の問いは包みが全部 deny する（answer も返させない）。
+ */
+export type ApprovalDecision =
+  | { decision: "allow"; reason?: string; remember?: boolean; updatedInput?: Record<string, unknown> }
+  | { decision: "deny"; reason?: string }
+  | { decision: "answer"; answers: Record<string, string | readonly string[]> };
 export type ToolApproval = (req: ApprovalRequest) => Promise<ApprovalDecision>;
 
 export type AgentDeps = {
@@ -30,7 +46,7 @@ export type AgentDeps = {
 
 export type ProbeHost = { platform: string; env: Record<string, string | undefined> };
 /** 使えない理由は結果の error と同じ code。 */
-export type ProbeResult = { available: true; version?: string } | { available: false; code: RunErrorCode; reason: string };
+export type ProbeResult = { available: true; version?: string; /** 実行時に変わるモデルの一覧。在れば manifest の一覧より優先。形は validateCatalog（#4）を通す */ catalog?: ModelCatalog | null } | { available: false; code: RunErrorCode; reason: string };
 
 export type RunMode = "interactive" | "worker";
 /**
@@ -38,15 +54,35 @@ export type RunMode = "interactive" | "worker";
  * 値の意味は plugin が決める。sandbox: undefined = plugin の既定。
  */
 export type PermissionPolicy = { mode: string; allowedTools?: string[]; disallowedTools?: string[]; sandbox?: boolean };
-export type RunInput = { text: string; attachments?: AttachmentRef[] };
+/** 添付。Center が保存した path を渡し、読むのは plugin。image は画像として渡せる物。 */
+export type RunAttachment = { ref: AttachmentRef; path: string; image: boolean };
+export type RunInput = { text: string; attachments?: RunAttachment[] };
 
 /** provider に依らない MCP server の定義。claude の JSON・codex の TOML への変換は plugin がする。 */
 export type McpServerDef =
   | { name: string; type: "stdio"; command: string; args?: string[]; env?: Record<string, string> }
   | { name: string; type: "http" | "sse"; url: string; headers?: Record<string, string> };
 
-/** plugin ごとの型付きの追加。今の互換の為の物だけを置く。 */
-export type ProviderOptions = { claude?: { extraArgs?: string[]; workerArgs?: string[] } };
+/** plugin ごとの型付きの追加。その provider の plugin だけが読む。 */
+export type ProviderOptions = {
+  claude?: {
+    extraArgs?: string[]; workerArgs?: string[];
+    /** 対話の起動で center が組んでいる物（今の ClaudeStreamLaunchOpts）。無い項目は RunRequest の値から plugin が決める */
+    pluginDirs?: string[];
+    /** --mcp-config の値（JSON 文字列または path） */
+    mcpConfig?: string | null;
+    /** --settings の値（JSON 文字列） */
+    settings?: string | null;
+    appendSystemPrompt?: string;
+  };
+  codex?: {
+    writableRoots?: readonly string[];
+    workspaceWriteNetworkAccess?: boolean;
+    /** thread/resume の答えを受けた時（前の会話の取り込み用。取り込み先 hub は Center が持つ） */
+    onResumed?(thread: unknown, threadId: string): void | Promise<void>;
+  };
+  jai?: { project?: string; agent?: string };
+};
 
 /** process の知らせ。onExit は「同期で、ちょうど 1 回、終端の event より前」（包みが守る）。onSpawn の無い run では呼ばれない。終端の後の onSpawn・onExit は host へ届けない（logger に残す）。 */
 export type RunHooks = {
@@ -81,12 +117,52 @@ export type RunRequest = {
   input: RunInput;
 };
 
+/** 能力。start の戻りで確定している（後から変えない）。 */
+export type HandleCapabilities = {
+  interrupt: boolean;
+  /** "now" = すぐ効く、"next_turn" = 次の turn から、false = 未対応（unsupported_operation） */
+  setModel: "now" | "next_turn" | false;
+  setPermissionMode: "now" | "next_turn" | false;
+  /** busy 中の send が今の turn に入るか（false = 列に積む） */
+  steer: boolean;
+  /** image の添付を画像として受けるか（false = path を文に足す） */
+  images: boolean;
+  /** context の event を出すか */
+  contextUsage: boolean;
+  resume: boolean;
+};
+
+/**
+ * 発言の受け取り。「渡せた」(accepted) と「始まった」(started) を分ける。
+ * accepted は、相手に渡せた所ですぐ返す（相手の仕事の始まりを待たない）。Claude = 行を書けた、Codex = turn/start を出した、JAI = 子へ書けた。
+ * started は最初の発言の結末と、始まらなかった時の扱いに使う。無い = 渡せた時に始まったと見なす。plugin が上限を持ち（JAI は 30 秒）、
+ * 止めた・落ちた時は必ず ok:false で決着する（宙に残さない）。始まらなかった時の notice（turn_start_failed・turn_start_timeout）と status: idle は plugin が出す。
+ * 順: その発言が原因の event は accepted を返した後に出す（包みも、send の返事を待つ間の event を返事の後に渡す）。
+ * accepted:false は渡せなかった（plugin が上限を持つ）。queued = 今の turn の後ろに積まれた / 割り込みで入った。
+ * ref = provider の側の id（Claude の uuid、Codex の thread など。sent-log に残す）。
+ */
+export type SendStarted = { ok: true } | { ok: false; code: RunErrorCode; reason: string };
+export type SendReceipt =
+  | { accepted: true; queued: boolean; ref?: Record<string, string>; started?: Promise<SendStarted> }
+  | { accepted: false; code: RunErrorCode; reason: string };
+
+/**
+ * plugin の責任（包みは代行しない物を含む）:
+ *  - 必ず run_end を 1 回出す。close の後には何も出さない。
+ *  - 終わる時に、終わりの知らせの来ていない task・tool_call を閉じる（task は notification、tool_call は tool_result）。
+ *  - interactive の start は発言を受けない（input は空。空でなければ invalid_request）。起動が済んだ事は最初の `status: idle` で知らせ、それまでの send は plugin が待たせる。
+ *  - 発言が無いのに相手が自分で始めた turn の status には cause: "output" を付ける。
+ *  - interrupt は止める turn が無い時、AgentRuntimeError("not_running")。
+ */
 export type AgentHandle = {
+  readonly capabilities: HandleCapabilities;
   events: AsyncIterable<RuntimeEvent>;
-  send(input: RunInput): Promise<void>;
+  send(input: RunInput): Promise<SendReceipt>;
   interrupt(): Promise<void>;
   /** 使えない plugin は AgentRuntimeError("unsupported_operation") */
   setModel(modelValue: string | null): Promise<void>;
+  /** mode は PermissionPolicy.mode と同じ値。使えない plugin は AgentRuntimeError("unsupported_operation") */
+  setPermissionMode(mode: string): Promise<void>;
   close(): Promise<void>;
 };
 
