@@ -19,6 +19,7 @@ import { AUTH_RE } from "./errors.js";
 import { buildMcpConfig } from "./mcp.js";
 import { createContextPoll } from "./context-poll.js";
 import { createControlChannel, initializeControl, type ControlChannel, type ControlResult } from "./control-channel.js";
+import { createSendOrder } from "../shared/send-order.js";
 import { createNormalizer, INTERRUPTED_TEXT, type Normalizer } from "./normalize.js";
 import { startClaudeStream, type ClaudeStreamDriver, type ClaudeStreamExit } from "./stream-driver.js";
 import type { ClassifiedStreamLine } from "./stream-types.js";
@@ -164,6 +165,13 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
     if (!channel) return Promise.resolve({ ok: false, kind: "not_sent", subtype });
     return channel.request(subtype, body);
   };
+  /** 最初の子の control の口が開くまで（実行 file を確かめる間）。準備（initialize）の答えは待たない */
+  let channelOpen!: () => void;
+  const channelReady = new Promise<void>((r) => { channelOpen = r; });
+  const order = createSendOrder();
+  /** 操作を claude へ渡す。口が開く前・終わった後は run_closed */
+  const operate = (subtype: string, body: () => Record<string, unknown>): Promise<ControlResult> =>
+    order.op(() => control(subtype, body()), channelReady);
   const contextPoll = createContextPoll({ request: (st) => control(st), onContext: (b) => emit(b), log: (m) => deps.logger.debug(m) });
 
   const turnOutputId = (line: ClassifiedStreamLine): string | null | undefined => {
@@ -313,6 +321,7 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
     driver = d;
     const ch = createControlChannel({ send: (v) => d.send(v), onRequest, log: (m) => deps.logger.debug(m) });
     channel = ch;
+    channelOpen();
     if (d.pid === undefined && !spawnError) await new Promise<void>((r) => setImmediate(r)); // 起こせなかった理由（error）は、spawn の次の tick に来る
     if (d.pid === undefined || spawnError) return { ok: false, ...spawnFailure(spawnError ??= new Error("spawn")) };
     const pid = d.pid;
@@ -368,6 +377,7 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
     for (const [id, parent] of [...openCalls]) emitBody({ kind: "tool_result", toolUseId: id, content: INTERRUPTED_TEXT, isError: true, outcome: "interrupted", ...(parent ? { parentToolUseId: parent } : {}) });
     state = "stopped";
     wakeReady();
+    channelOpen();
     abort.abort();
     channel?.close("exit");
     let result: RunEnd["result"];
@@ -448,7 +458,7 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
   const sendUser = async (input: RunInput): Promise<SendReceipt> => {
     // 添付の不正（読めない・大きすぎる・多すぎる）は invalid_request で断る（center が今、送る前に断っている物）
     const content = await claudeContentOf(input.text, input.attachments, deps.maxImageBytes);
-    const w = await awaitReady();
+    const w = state === "ready" || state === "busy" ? "ready" : await order.peer(awaitReady());
     if (w === "closed") return { accepted: false, code: "crashed", reason: "claude の process が終わっている" };
     if (w === "timeout") return { accepted: false, code: "timed_out", reason: "claude の起動を待ちきれない" };
     const d = driver;
@@ -508,7 +518,7 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
     finish(null);
   });
 
-  let sendChain: Promise<void> = Promise.resolve();
+  void ready;
 
   return {
     capabilities: CAPABILITIES,
@@ -525,27 +535,22 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
       },
     },
     send(input) {
-      const r = sendChain.then(() => sendUser(input));
-      sendChain = r.then(() => undefined, () => undefined);
-      return r;
+      return order.send(() => sendUser(input));
     },
     async interrupt() {
-      await ready;
       // 終わった・終わりかけは run_closed（今は channel が閉じて not_sent / exited の失敗）。待機中だけが not_running
       if (ended || finished || closing || state === "stopped" || state === "failed") throw new AgentRuntimeError("run_closed", "interrupt: run is closed", "claude");
-      // 待機中も claude へは送る（待機中に動いている background の subagent・task を止める。旧い管理も送っていた）。止める turn は無いので、届いても not_running
-      const r = await control("interrupt");
+      // 準備の間・待機中も claude へは送る（待機中に動いている background の subagent・task を止める。旧い管理も送っていた）。止める turn は無いので、届いても not_running
+      const r = await operate("interrupt", () => ({}));
       if (!r.ok) throw controlError(r);
       if (state !== "busy") throw new AgentRuntimeError("not_running", "interrupt: 止める turn が無い", "claude");
     },
     async setModel(modelValue) {
-      await ready;
-      const r = await control("set_model", modelValue ? { model: modelValue } : {});
+      const r = await operate("set_model", () => (modelValue ? { model: modelValue } : {}));
       if (!r.ok) throw controlError(r);
     },
     async setPermissionMode(mode) {
-      await ready;
-      const r = await control("set_permission_mode", { mode });
+      const r = await operate("set_permission_mode", () => ({ mode }));
       if (!r.ok) throw controlError(r);
     },
     close: stop, // 起動の途中でも待たずに止める

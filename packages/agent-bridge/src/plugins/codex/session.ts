@@ -81,7 +81,8 @@ export type CodexSessionOptions = {
 /** 発言の行き先の結果。turn/start の成功 = accepted、turn 中の turn/steer の成功 = accepted + queued。 */
 export type CodexSendOutcome = { ok: true } | { ok: false; message: string };
 /** 発言を出した所（turn/start・turn/steer を書いた所）ですぐ返る。成否は outcome。 */
-export type CodexSendIssued = { queued: boolean; threadId: string; outcome: Promise<CodexSendOutcome> };
+/** steered = 追加の発言（turn/steer）の時の、相手の turn の id。turn/start なら null */
+export type CodexSendIssued = { queued: boolean; threadId: string; steered: string | null; outcome: Promise<CodexSendOutcome> };
 
 export interface CodexSession {
   start(): Promise<CodexStartResult>;
@@ -273,25 +274,32 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
     setState("ready");
   };
 
+  /** 先に出した発言の成否（送り直しを含む）。断られた発言の送り直しの順を守る為に覚える */
+  let lastOutcome: Promise<unknown> = Promise.resolve();
+  const issued = (i: CodexSendIssued): CodexSendIssued => {
+    lastOutcome = i.outcome.then(() => undefined, () => undefined);
+    return i;
+  };
   const sendTurn = (input: UserInput[]): CodexSendIssued | null => {
     const d = driver;
     const tid = sessionId;
     if (!d || !tid || (state !== "ready" && state !== "busy")) return null;
     if (state === "busy" && turnId) {
       const expected = turnId;
-      const outcome = d.turnSteer({ threadId: tid, input, expectedTurnId: expected }).then((r): CodexSendOutcome | Promise<CodexSendOutcome> => {
+      const before = lastOutcome;
+      const outcome = d.turnSteer({ threadId: tid, input, expectedTurnId: expected }).then(async (r): Promise<CodexSendOutcome> => {
         if (r.ok) return { ok: true };
         if (driver === d && !stopping) hooks.onNotice("warn", "steer_failed", r.error?.message ?? r.kind);
         // turn が終わった直後の追加の発言: app-server が「はっきり断った」（JSON-RPC の error の応答）時だけ、1 回だけ turn/start で送り直す。
         // 時間切れ・切断・書けなかった（届いたか分からない）時は送り直さない（二重に送らない）。断りの文は見ず、code と型だけで決める。
-        if (r.kind === "error" && r.error?.code === RPC_INVALID_REQUEST && driver === d && !stopping && (state === "ready" || state === "busy")) {
-          return startTurn(d, tid, input);
-        }
-        return { ok: false, message: r.error?.message ?? r.kind };
+        if (r.kind !== "error" || r.error?.code !== RPC_INVALID_REQUEST) return { ok: false, message: r.error?.message ?? r.kind };
+        await before; // 先の発言（一緒に断られて送り直している物）の後に送り直す
+        if (driver !== d || stopping || (state !== "ready" && state !== "busy")) return { ok: false, message: "app-server が止まりました" };
+        return startTurn(d, tid, input);
       });
-      return { queued: true, threadId: tid, outcome };
+      return issued({ queued: true, threadId: tid, steered: expected, outcome });
     }
-    return { queued: false, threadId: tid, outcome: startTurn(d, tid, input) };
+    return issued({ queued: false, threadId: tid, steered: null, outcome: startTurn(d, tid, input) });
   };
 
   const startTurn = (d: CodexAppServerDriver, tid: string, input: UserInput[]): Promise<CodexSendOutcome> => {
