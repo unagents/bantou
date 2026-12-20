@@ -140,12 +140,12 @@ function input(p) {
 }
 
 function permit(p) {
+  const r = p.result ?? {};
+  // 待ちを消したあと（interrupt の cancel）に届く deny も記録する
+  if (process.env.FAKE_LOG) appendFileSync(process.env.FAKE_LOG, JSON.stringify({ askAnswer: r, id: p.id }) + "\n");
   const w = waiting.get(p.id);
   if (!w) return;
   waiting.delete(p.id);
-  const r = p.result ?? {};
-  // 契約 test が「答えが相手に届いたか」を見る記録
-  if (process.env.FAKE_LOG) appendFileSync(process.env.FAKE_LOG, JSON.stringify({ askAnswer: r }) + "\n");
   if (r.behavior === "allow") {
     // 調査した core と同じく、updatedInput が在れば同値でも実行せずエラーにする。
     if (mode === "core-approval" && r.updatedInput != null) {

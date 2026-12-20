@@ -159,8 +159,19 @@ export function createJaiSession(o: JaiSessionOptions): JaiSession {
   const dropInputs = () => {
     for (const id of [...inputs.keys()]) settleInput(id, { ok: false, why: "dropped" });
   };
+  const denied = new Set<string>();
+  /** 未回答の問いを子へ明示の deny で返す。済みの答えは上書きしない。 */
+  const denyAsk = (d: JaiSdkDriver | null, id: string, message: string) => {
+    if (!d || d.exited || denied.has(id)) return;
+    denied.add(id);
+    d.permit(id, { behavior: "deny", message });
+  };
   const abortAsks = () => {
-    for (const a of [...asks.values()]) a.abort();
+    const d = driver;
+    for (const id of [...asks.keys()]) {
+      asks.get(id)?.abort();
+      denyAsk(d, id, "cancelled");
+    }
     asks.clear();
   };
   /** 今の子との間で開いている物を全部閉じる（終了・失敗・停止）。 */
@@ -179,7 +190,9 @@ export function createJaiSession(o: JaiSessionOptions): JaiSession {
     const call = normalizer.toolCall(p.toolUseID, p.toolName, input);
     if (call.length) o.emit(call);
     const answer = (result: PermissionResult) => {
-      if (driver === d && !d.exited) d.permit(p.id, result);
+      if (driver !== d || d.exited || denied.has(p.id)) return;
+      denied.add(p.id);
+      d.permit(p.id, result);
     };
     const ac = new AbortController();
     asks.set(p.id, ac);
@@ -264,7 +277,9 @@ export function createJaiSession(o: JaiSessionOptions): JaiSession {
         else d.permit(p.id, { behavior: "deny", message: "stale" });
       },
       onCancel: (id) => {
-        if (driver === d) asks.get(id)?.abort();
+        if (driver !== d) return;
+        asks.get(id)?.abort();
+        denyAsk(d, id, "cancelled");
       },
       onFatal: (f) => {
         if (driver === d) onFatal(f);
@@ -393,6 +408,11 @@ export function createJaiSession(o: JaiSessionOptions): JaiSession {
     async interrupt() {
       const d = driver;
       if (!d || state !== "busy") return false;
+      // 子が待ちを消す前に、未回答の質問へ明示の deny を返す
+      for (const id of [...asks.keys()]) {
+        asks.get(id)?.abort();
+        denyAsk(d, id, "cancelled");
+      }
       return (await d.interrupt()).ok;
     },
     async setModel(m) {

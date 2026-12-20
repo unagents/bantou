@@ -1,7 +1,7 @@
 /** center の jai-supervisor の test のうち provider の側の物を、同じ題・同じ期待で plugin の対話に移した物（偽の実行子）。center の test は残す。 */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -338,3 +338,19 @@ test("問いの途中で実行子が落ちた後も、次の問いの後に runn
   assert.deepEqual(states(t.seen.slice(from)), ["running", "waiting_ask", "running", "idle"]);
   await t.h.close();
 });
+
+test("問いの途中で interrupt すると、未回答の質問を子へ deny cancelled で返す", async (tc) => {
+  const dir = mkdtempSync(join(tmpdir(), "jai-ask-deny-"));
+  const log = join(dir, "permits.log");
+  tc.after(() => rmSync(dir, { recursive: true, force: true }));
+  // launch.env は plugin 作成時に写すので、子が見る FAKE_LOG は start の env で渡す
+  const t = start({ env: { FAKE_LOG: log } }, "normal", { approval: () => new Promise(() => {}) });
+  await t.h.send({ text: "askq" });
+  await t.until((e) => e.kind === "status" && e.state === "waiting_ask");
+  await t.h.interrupt();
+  await t.until((e) => e.kind === "turn_end");
+  const lines = readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((s) => JSON.parse(s) as { askAnswer?: { behavior?: string; message?: string } });
+  assert.ok(lines.some((x) => x.askAnswer?.behavior === "deny" && x.askAnswer?.message === "cancelled"), JSON.stringify(lines));
+  await t.h.close();
+});
+
