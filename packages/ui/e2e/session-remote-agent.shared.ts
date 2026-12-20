@@ -29,6 +29,12 @@ export type RemoteEnv = {
   requests(): Promise<Record<string, unknown>[]>;
   /** The center's saved selections of the session changed: told to the screen without a re-read. */
   changed(name: string, selections: RemoteSel[]): Promise<void>;
+  /** The Servers' list the center answers from now on (a check finished). */
+  setServers(servers: RemoteServer[]): Promise<void>;
+  /** How many times the Servers' list was read. */
+  serverReads(): Promise<number>;
+  /** The next saves fail: "center" = the Center refuses with "保存できない" (an error of the GraphQL answer), "network" = the connection is cut, null = they work. */
+  failSave(kind: "center" | "network" | null): Promise<void>;
   /** The settings dialog is closed and opened again (what was saved is read back). */
   reopen(name: string): Promise<Locator>;
 };
@@ -160,6 +166,83 @@ export function remoteAgentTests(reg: Reg, expect: Expect, shot: (name: string) 
     await expect(sec.getByTestId(TID("state-srv1"))).toContainText("応答なし");
     await expect(sec.getByTestId(TID("state-srv1"))).toContainText("server-info の答えが無い");
     await expect(sec.getByTestId(TID("state-srv1"))).not.toContainText("[unreachable]");
+  });
+
+  const checkingServers = (): RemoteServer[] => [{ ...REMOTE_SERVERS[0], state: "checking", agents: null }, REMOTE_SERVERS[1]];
+
+  reg("checking: shown while the answer is awaited, then usable without a re-read", async (env) => {
+    const dlg = await env.open("rc1", { servers: checkingServers(), selections: [{ server: "srv1", pluginId: "claude", modelId: "sonnet", state: "checking", message: null }] });
+    const sec = dlg.getByTestId(TID(""));
+    await expect(sec.getByTestId(TID("state-srv1"))).toContainText("確かめています");
+    await expect(sec.getByTestId(TID("blocked-srv1"))).toHaveCount(0);
+    await sec.getByTestId(TID("server")).selectOption("srv1");
+    await expect(sec.getByTestId(TID("server-note"))).toContainText("確かめています");
+    await expect(sec.getByTestId(TID("picker-agent"))).toHaveCount(0);
+    await env.setServers(structuredClone(REMOTE_SERVERS));
+    await env.changed("rc1", [{ server: "srv1", pluginId: "claude", modelId: "sonnet", state: "usable", message: null }]);
+    await expect(sec.getByTestId(TID("state-srv1"))).toContainText("使える");
+    await expect(sec.getByTestId(TID("picker-agent"))).toBeVisible();
+    await expect(sec.getByTestId(TID("server-note"))).toHaveCount(0);
+  });
+
+  reg("checking that never answers does not freeze: it says so and can be asked again", async (env) => {
+    await env.page.clock.install();
+    const dlg = await env.open("rc2", { servers: checkingServers() });
+    const sec = dlg.getByTestId(TID(""));
+    await sec.getByTestId(TID("server")).selectOption("srv1");
+    await expect(sec.getByTestId(TID("server-note"))).toContainText("確かめています");
+    for (let i = 0; i < 20 && (await sec.getByTestId(TID("stalled")).count()) === 0; i++) {
+      const before = await env.serverReads();
+      await env.page.clock.runFor(2000);
+      await expect.poll(() => env.serverReads()).toBeGreaterThan(before);
+    }
+    await expect(sec.getByTestId(TID("stalled"))).toContainText("確かめの答えが来ない");
+    await env.setServers(structuredClone(REMOTE_SERVERS));
+    await sec.getByTestId(TID("recheck")).click();
+    await expect(sec.getByTestId(TID("stalled"))).toHaveCount(0);
+    await expect(sec.getByTestId(TID("picker-agent"))).toBeVisible();
+  });
+
+  for (const kind of ["center", "network"] as const) {
+    reg(`a failed save (${kind}): the reason is shown, nothing is saved, saving again works`, async (env) => {
+      const dlg = await env.open("rf1");
+      const sec = dlg.getByTestId(TID(""));
+      await env.failSave(kind);
+      await sec.getByTestId(TID("server")).selectOption("srv1");
+      await sec.getByTestId(TID("picker-agent")).selectOption("claude");
+      await sec.getByTestId(TID("save")).click();
+      await expect(sec.getByTestId(TID("error"))).toContainText("保存していません");
+      if (kind === "center") await expect(sec.getByTestId(TID("error"))).toContainText("保存できない");
+      await expect(sec.getByTestId(TID("done"))).toHaveCount(0);
+      await expect(sec.getByTestId(TID("row-srv1"))).toHaveCount(0);
+      await expect(sec.getByTestId(TID("none"))).toBeVisible();
+      await expect(sec.getByTestId(TID("save"))).toBeEnabled();
+      await env.failSave(null);
+      await sec.getByTestId(TID("save")).click();
+      await expect(sec.getByTestId(TID("state-srv1"))).toContainText("使える");
+      await expect(sec.getByTestId(TID("error"))).toHaveCount(0);
+    });
+  }
+
+  reg("unreadable records (the same Server twice, an agent not readable): picking again and saving makes it usable, other Servers stay", async (env) => {
+    const dlg = await env.open("ru1", {
+      selections: [
+        { server: "srv1", pluginId: "claude", modelId: "sonnet", state: "unreadable", message: null },
+        { server: "srv1", pluginId: "", modelId: "", state: "unreadable", message: null },
+        { server: "srv2", pluginId: "claude", modelId: "haiku", state: "usable", message: null },
+      ],
+    });
+    const sec = dlg.getByTestId(TID(""));
+    await expect(sec.getByTestId(TID("row-srv1"))).toHaveCount(2);
+    await sec.getByTestId(TID("server")).selectOption("srv1");
+    await sec.getByTestId(TID("picker-agent")).selectOption("claude");
+    await expect(sec.getByTestId(TID("picker-model-select"))).toHaveValue("sonnet");
+    await expect(sec.getByTestId(TID("save"))).toBeEnabled();
+    await sec.getByTestId(TID("save")).click();
+    await expect(sec.getByTestId(TID("row-srv1"))).toHaveCount(1);
+    await expect(sec.getByTestId(TID("state-srv1"))).toContainText("使える");
+    await expect(sec.getByTestId(TID("state-srv1"))).not.toContainText("読めません");
+    await expect(sec.getByTestId(TID("row-srv2"))).toBeVisible();
   });
 
   for (const width of [390, 320]) {

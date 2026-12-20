@@ -5,7 +5,7 @@ import type { Stack } from "./stack";
 
 // #43: the remote agent of a session's settings. The expectations are the desktop's too (packages/ui/e2e/session-remote-agent.shared.ts); this is the fake center's side.
 export function remoteAgentWebTests() {
-  test.afterEach(({ stack }) => void Object.assign(stack.remote, { servers: null, selections: {}, setError: null, serversError: null, setRequests: [] }));
+  test.afterEach(({ stack }) => void Object.assign(stack.remote, { servers: null, selections: {}, setError: null, serversError: null, setRequests: [], serversReads: 0 }));
   const env = (page: Page, stack: Stack): RemoteEnv => {
     const dialog = async (name: string) => {
       const phone = (page.viewportSize()?.width ?? 1280) < 1024;
@@ -25,12 +25,20 @@ export function remoteAgentWebTests() {
         stack.remote.setError = init.setError ?? null;
         stack.remote.serversError = init.serversError ?? null;
         stack.remote.setRequests = [];
+        stack.remote.serversReads = 0;
         return dialog(name);
       },
       reopen: async (name) => {
         await page.keyboard.press("Escape");
         await expect(page.getByTestId("settings-dialog")).toHaveCount(0);
         return dialog(name);
+      },
+      setServers: async (servers) => void (stack.remote.servers = servers),
+      serverReads: async () => stack.remote.serversReads,
+      failSave: async (kind) => {
+        stack.remote.setError = kind === "center" ? "保存できない" : null;
+        await page.unroute("**/graphql**");
+        if (kind === "network") await page.route("**/graphql**", (r) => (r.request().postData()?.includes("setRemoteAgent(") ? r.abort("connectionfailed") : r.fallback()));
       },
       requests: async () => stack.remote.setRequests,
       changed: async (name, selections) => {

@@ -48,6 +48,8 @@ const POLL_MAX = 15;
 let timer: ReturnType<typeof setTimeout> | null = null;
 let polls = 0;
 let alive = true;
+/** Polling gave up while something is still `checking`: the screen says so and offers to ask again. */
+const stalled = ref(false);
 const checking = () => (Array.isArray(servers.value) && servers.value.some((s) => s.state === "checking")) || saved.value.some((x) => x.state === "checking");
 function stopPoll() {
   if (timer) clearTimeout(timer);
@@ -73,15 +75,26 @@ async function pollOnce() {
   schedulePoll();
 }
 function schedulePoll() {
-  if (!alive || timer || !checking() || polls >= POLL_MAX) return;
+  if (!alive || timer || !checking()) return;
+  if (polls >= POLL_MAX) {
+    stalled.value = true;
+    return;
+  }
   timer = setTimeout(pollOnce, POLL_MS);
 }
 watch([servers, saved], () => {
   if (!checking()) {
     stopPoll();
     polls = 0;
+    stalled.value = false;
   } else schedulePoll();
 });
+function recheck() {
+  stalled.value = false;
+  polls = 0;
+  stopPoll();
+  void pollOnce();
+}
 onBeforeUnmount(() => {
   alive = false;
   stopPoll();
@@ -120,7 +133,7 @@ const serverNote = computed(() => {
   return s.agents && !s.agents.length ? "この server に選べるエージェントが無い" : null;
 });
 const canSave = computed(() => !!server.value && server.value.state === "known" && !!agentId.value && !!modelId.value);
-const unchanged = computed(() => saved.value.some((x) => x.server === serverId.value && x.pluginId === agentId.value && x.modelId === modelId.value));
+const unchanged = computed(() => saved.value.some((x) => x.server === serverId.value && x.pluginId === agentId.value && x.modelId === modelId.value && x.state === "usable"));
 // another server: pick again (the saved choice of the other server stays as it is)
 function onServer(e: Event) {
   serverId.value = (e.target as HTMLSelectElement).value || null;
@@ -140,7 +153,7 @@ async function save() {
     done.value = `${serverId.value} の選択を保存した`;
     emit("updated");
   } catch (e) {
-    error.value = e instanceof Error ? e.message : String(e);
+    error.value = `保存していません: ${e instanceof Error ? e.message : String(e)}`;
   } finally {
     busy.value = false;
   }
@@ -169,9 +182,13 @@ async function remove(sv: string) {
       <div class="flex flex-col gap-3">
         <p v-if="servers === null" class="text-cork-muted text-xs" role="status">読み込み中…</p>
         <p v-if="loadError" class="text-cork-danger-text text-xs" data-testid="settings-remote-agent-load-error">server の一覧を取れない: {{ loadError }}</p>
+        <p v-if="stalled" class="text-cork-warning-text flex flex-wrap items-center gap-2 text-xs" data-testid="settings-remote-agent-stalled">
+          確かめの答えが来ない。
+          <UButton size="xs" color="neutral" variant="subtle" label="確かめ直す" data-testid="settings-remote-agent-recheck" @click="recheck" />
+        </p>
         <p v-if="brokerError" class="text-cork-warning-text text-xs" data-testid="settings-remote-agent-broker-error">{{ brokerError }}</p>
         <ul v-if="saved.length" class="flex flex-col gap-1" data-testid="settings-remote-agent-list">
-          <li v-for="s in saved" :key="s.server" class="flex flex-wrap items-center gap-2 text-sm" :data-testid="`settings-remote-agent-row-${s.server}`">
+          <li v-for="(s, i) in saved" :key="`${i}:${s.server}`" class="flex flex-wrap items-center gap-2 text-sm" :data-testid="`settings-remote-agent-row-${s.server}`">
             <span v-if="s.server === ''" class="min-w-0 flex-1" :data-testid="`settings-remote-agent-nameless`">
               <span class="font-medium">Server の名前が読めない設定</span>
               <span class="text-cork-warning-text block text-xs break-words" data-testid="settings-remote-agent-state-">{{ remoteStateText("unreadable") }}</span>

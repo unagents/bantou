@@ -15,6 +15,8 @@ type Mock = {
   remoteSetError: string | null;
   remoteServersError: string | null;
   setRemoteRequests: Record<string, unknown>[];
+  remoteSetNetworkDown: boolean;
+  remoteServersReads: number;
 };
 const withMock = <T, A = undefined>(page: Page, fn: (m: Mock, a: A) => T, arg?: A) =>
   page.evaluate(
@@ -39,6 +41,8 @@ const env = (page: Page): RemoteEnv => {
         m.remoteAgentServers = a.servers;
         m.remoteSelections[a.name] = a.selections;
         m.remoteSetError = a.setError;
+        m.remoteSetNetworkDown = false;
+        m.remoteServersReads = 0;
         m.remoteServersError = a.serversError;
         m.centerSessions.push({ path: "/x", state: "connected", pid: 1, sessionUrl: null, startedAt: null, source: "session", name: a.name });
         m.centerSessionsChanged("changed", a.name);
@@ -50,6 +54,9 @@ const env = (page: Page): RemoteEnv => {
       await expect(page.getByTestId("settings-dialog")).toHaveCount(0);
       return dialog(name);
     },
+    setServers: (servers) => withMock(page, (m, a) => { m.remoteAgentServers = a; }, servers as never),
+    serverReads: () => withMock(page, (m) => m.remoteServersReads),
+    failSave: (kind) => withMock(page, (m, k) => { m.remoteSetNetworkDown = k === "network"; m.remoteSetError = k === "center" ? "保存できない" : null; }, kind as never),
     requests: () => withMock(page, (m) => m.setRemoteRequests),
     changed: (name, selections) => withMock(page, (m, a) => { m.remoteSelections[a.name] = a.selections; m.centerSessionsChanged("changed", a.name); }, { name, selections } as never),
   };

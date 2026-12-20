@@ -75,6 +75,8 @@ export interface Stack {
     serversError: string | null;
     /** What each `setRemoteAgent` carried. */
     setRequests: Record<string, unknown>[];
+    /** How many times `remoteAgentServers` was read. */
+    serversReads: number;
   };
   /** The add / update / setDefault requests: how long they take (ms), and one refusal for the next of them (`agentCode` = extensions.agentCode). */
   setAgentOp(o: { delayMs?: number; failNext?: string | null; agentCode?: string | null }): void;
@@ -159,7 +161,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
   let agentsV2 = false;
   let agents112 = false;
   let agentsModel = false;
-  const remote: Stack["remote"] = { servers: null, selections: {}, setError: null, serversError: null, setRequests: [] };
+  const remote: Stack["remote"] = { servers: null, selections: {}, setError: null, serversError: null, setRequests: [], serversReads: 0 };
   let agentOp: { delayMs: number; failNext: string | null; agentCode: string | null } = { delayMs: 0, failNext: null, agentCode: null };
   let agentCredentialResult: { ok: boolean; reason: string | null } = { ok: true, reason: null };
   let agentCredentialHold = false;
@@ -506,6 +508,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     if (/remoteAgentServers\s*\{|remoteAgents\s*\{|setRemoteAgent\(|removeRemoteAgent\(/.test(q)) {
       const err = (message: string, code = "GRAPHQL_VALIDATION_FAILED") => (res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: null, errors: [{ message, extensions: { code } }] })), true);
       if (!remote.servers) return err(/remoteAgentServers/.test(q) ? 'Cannot query field "remoteAgentServers" on type "Query".' : 'Cannot query field "remoteAgents" on type "Session".');
+      if (/remoteAgentServers\s*\{/.test(q)) remote.serversReads++;
       if (/remoteAgentServers\s*\{/.test(q)) return remote.serversError ? err(remote.serversError, "INTERNAL") : (json({ remoteAgentServers: { brokerError: null, servers: structuredClone(remote.servers) } }), true);
       if (/setRemoteAgent\(/.test(q)) {
         remote.setRequests.push({ ...v });
@@ -779,7 +782,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
       agentsV2 = false;
       agents112 = false;
       agentsModel = false;
-      Object.assign(remote, { servers: null, selections: {}, setError: null, serversError: null, setRequests: [] });
+      Object.assign(remote, { servers: null, selections: {}, setError: null, serversError: null, setRequests: [], serversReads: 0 });
       agentOp = { delayMs: 0, failNext: null, agentCode: null };
       agentCredentialResult = { ok: true, reason: null };
       agentCredentialHold = false;

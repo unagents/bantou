@@ -181,6 +181,10 @@ export class MockBantou {
   remoteServersError: string | null = null;
   /** When set, `setRemoteAgent` fails with this message. */
   remoteSetError: string | null = null;
+  /** When true, `setRemoteAgent` fails like a cut connection. */
+  remoteSetNetworkDown = false;
+  /** How many times `remoteAgentServers` was read. */
+  remoteServersReads = 0;
   /** What each `setRemoteAgent` carried. */
   setRemoteRequests: Record<string, unknown>[] = [];
   /** `remote_list` result (center `RemoteView[]`): one remote-cap per server (`remote_id` = cap_id, `owners`, `pending`, latest `result`; no history). */
@@ -997,6 +1001,7 @@ export class MockBantou {
       case "RcStatus":
         return { rcStatus: (await this.centerTool("rc_list")).map((r: Record<string, unknown>) => ({ lastError: null, ...r })) };
       case "RemoteAgentServers":
+        this.remoteServersReads++;
         if (!this.remoteAgentServers) throw new MockGqlError('Cannot query field "remoteAgentServers" on type "Query".', "GRAPHQL_VALIDATION_FAILED");
         if (this.remoteServersError) throw new MockGqlError(this.remoteServersError, "INTERNAL");
         return { remoteAgentServers: { brokerError: null, servers: structuredClone(this.remoteAgentServers) } };
@@ -1005,6 +1010,7 @@ export class MockBantou {
         return { session: { name: v.name as string, remoteAgents: structuredClone(this.remoteSelections[v.name as string] ?? []) } };
       case "SetRemoteAgent": {
         this.setRemoteRequests.push({ ...v });
+        if (this.remoteSetNetworkDown) throw new Error("Failed to fetch");
         if (this.remoteSetError) throw new MockGqlError(this.remoteSetError, "OPERATION_FAILED");
         const sess = v.session as string;
         const sel = { server: v.server as string, pluginId: v.pluginId as string, modelId: v.modelId as string, state: "usable", message: null };
