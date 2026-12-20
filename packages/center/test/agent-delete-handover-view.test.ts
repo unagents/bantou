@@ -60,6 +60,13 @@ const migratedDividers = (mgr: any, name: string): number => {
   if (!c) return -1;
   return (c.hub.page(name, { latest: true }, 500).events as any[]).filter((x) => (x.event ?? x).kind === "divider" && (x.event ?? x).reason === "migrated").length;
 };
+const until = async (f: () => boolean, what: string, ms = 10_000): Promise<void> => {
+  const end = Date.now() + ms;
+  while (!f()) {
+    if (Date.now() > end) assert.fail(`待っても来ない: ${what}`);
+    await new Promise((r) => setTimeout(r, 20));
+  }
+};
 const tick = () => new Promise((r) => setTimeout(r, 50));
 
 test("(a) 一時チャット → main の送信は、保留の適用と未割当の断りを通る。断られた時は一時チャットの側に失敗が出る", async () => {
@@ -76,8 +83,13 @@ test("(a) 一時チャット → main の送信は、保留の適用と未割当
   await p1.catch(() => undefined);
   assert.equal(rows("sessions.json")[0].agentId, "a-1", "送信の入口で保留が適用され、新しい既定へ移った");
   assert.equal(handover.readJournal().entries["a-2"], undefined);
-  // 未割当（最後の 1 件）→ 断り（前の manager は止めてから、同じ dir を作り直す）
-  for (const m of mgrs.splice(0)) for (const x of m.list()) await m.stop(x.name).catch(() => undefined);
+  // 未割当（最後の 1 件）→ 断り（前の manager は止めてから、同じ dir を作り直す）。移った後に起こし直した会話の id の保存が済んでから止める
+  // （遅れた保存が、作り直した sessions.json を前の一覧で上書きすると、下の s1 が居なくなる）
+  await until(() => rows("sessions.json")[0].conversationId === "s1", "新しい会話の id の保存");
+  for (const m of mgrs.splice(0)) {
+    for (const x of m.list()) await m.stop(x.name).catch(() => undefined);
+    await (m as unknown as { flushPersists(ms: number): Promise<void> }).flushPersists(5000);
+  }
   await seed({ agents: [A1], defaultAgentId: "a-1", main: [{ name: "s1", agentId: "a-1", conversationId: "c1", conversation: true }] });
   await rm(join(dir, JOURNAL_FILE), { force: true });
   const b = await boot();
