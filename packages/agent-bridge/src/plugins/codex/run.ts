@@ -345,7 +345,7 @@ export function startCodexWorker(req: RunRequest, signal: AbortSignal, deps: Cod
     .finally(() => signal.removeEventListener("abort", onAbort));
 
   return {
-    capabilities: { interrupt: true, setModel: false, setPermissionMode: false, steer: false, images: false, contextUsage: false, resume: false },
+    capabilities: { interrupt: true, setModel: false, setPermissionMode: false, steer: false, images: false, contextUsage: false, resume: true },
     events: (async function* () {
       while (true) {
         const e = queue.shift();
@@ -361,7 +361,8 @@ export function startCodexWorker(req: RunRequest, signal: AbortSignal, deps: Cod
       throw new AgentRuntimeError("unsupported_mode", "worker run takes input only at start");
     },
     async interrupt() {
-      if (driver && threadId && turnId) await driver.turnInterrupt({ threadId, turnId });
+      if (!(driver && threadId && turnId)) throw new AgentRuntimeError("not_running", "no turn to interrupt");
+      await driver.turnInterrupt({ threadId, turnId });
     },
     async setModel() {
       throw new AgentRuntimeError("unsupported_operation", "setModel is not supported");
