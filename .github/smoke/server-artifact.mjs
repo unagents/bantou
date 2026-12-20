@@ -217,24 +217,68 @@ await main(async () => {
   }
 
   // ---- 止める（終わらない作業を持って SIGTERM → 起こし直す）------------
+  // 落ちた時に原因が分かる記録（環境変数は出さない）。止める前・後の file の中身の要約と、log の末尾、cap が受けた物、偽の CLI の記録
+  const STATE_FILES = ["pending-jobs.json", "pending-plugin-jobs.json", "running-workers.json", "plugin-state.json"];
+  const snap = (s) => {
+    const out = {};
+    let files = [];
+    try { files = walk(s.ws); } catch { /* 消えている最中 */ }
+    for (const f of files) {
+      const rel = f.slice(s.ws.length + 1);
+      const base = rel.split("/").pop();
+      let j;
+      try { j = JSON.parse(readFileSync(f, "utf8")); } catch { j = undefined; }
+      if (STATE_FILES.includes(base)) {
+        const list = Array.isArray(j) ? j : Object.values(j ?? {}).find(Array.isArray) ?? (j && typeof j === "object" ? Object.keys(j) : []);
+        out[rel] = { n: list.length, ids: list.map((x) => (typeof x === "string" ? x : x?.input?.workerId ?? x?.worker_id ?? x?.workerId ?? x?.id ?? "?")) };
+      } else if (/(^|\/)outbox\/[^/]+\.json$/.test(rel) && j) {
+        out[rel] = { status: j.body?.status, "worker-id": j.worker_id, to: j.to, sent_at: j.sent_at ?? null, verify_at: j.verify_at ?? null };
+      }
+    }
+    return out;
+  };
+  const dumpStop = (why, ctx) => {
+    const tail = (x, n) => x.split("\n").slice(-n).join("\n");
+    const L = [`==== 記録（${why}）====`];
+    L.push(`止める前の state: ${JSON.stringify(ctx.before ?? null)}`);
+    L.push(`止めた後の state: ${JSON.stringify(ctx.after ?? null)}`);
+    try { if (ctx.s2) L.push(`今の state: ${JSON.stringify(snap(ctx.s2))}`); } catch (e) { L.push(`今の state を読めない: ${e.message}`); }
+    L.push(`止める前の Server の log の末尾:\n${tail(ctx.s.out().slice(0, ctx.cut ?? undefined), 25)}`);
+    if (ctx.s2) L.push(`起こし直した Server の log の末尾:\n${tail(ctx.s2.out(), 40)}`);
+    for (const [n, c] of Object.entries({ cap1: ctx.cap, cap2: ctx.cap2 })) if (c) L.push(`${n} が受けた物（${c.messages.length} 件）: ${JSON.stringify(bodies(c).map((b) => ({ status: b.status, "worker-id": b["worker-id"], "report-id": b["report-id"], content: String(b.content ?? "").slice(0, 80) })))}`);
+    L.push(`偽の CLI の記録: claude=${countOf(ctx.s.fb.counts, "claude")} codex=${countOf(ctx.s.fb.counts, "codex")}`);
+    console.log(L.join("\n"));
+  };
   {
+    const ctx = {};
+    try {
     const gate = join(root, "gate-stop");
     const s = await boot("stop", { which: ["claude", "codex"], gate, maxParallel: 1 });
+    ctx.s = s;
     const cap = peer(s, "cap-1");
     const center = peer(s, "center-s");
+    ctx.cap = cap;
     await Promise.all([cap.ready, center.ready]);
     const to = serverName(s);
     center.send(to, launchBody({ model: claudeModels.recommendedModelId }), meta); // 終わらない作業（claude）
     await waitUntil("終わらない作業が始まる", 30_000, () => countOf(s.fb.counts, "claude") === 1);
     center.send(to, launchBody({ agentSelection: { version: 1, pluginId: "codex", modelId: codexModels.models[0].id } }), meta); // 待ちの作業（codex）
     await waitUntil("待ちの作業が受かる", 20_000, () => (s.out().match(/指示受信: invoke\/launch/g) ?? []).length >= 2);
+    // 止める前に、途中の作業と待ちの作業が「本当に在る」事を、file で確かめる（log の「受信」だけでは、待ちの file に書かれる前に止めうる）
+    await waitUntil("途中の作業が running-workers.json に在る", 20_000, () => { const x = snap(s); return Object.entries(x).some(([k, v]) => k.endsWith("running-workers.json") && v.n >= 1); });
+    await waitUntil("待ちの作業が pending-plugin-jobs.json に在る", 20_000, () => { const x = snap(s); return Object.entries(x).some(([k, v]) => k.endsWith("pending-plugin-jobs.json") && v.n >= 1); });
+    ctx.before = snap(s);
     center.close(); cap.close();
+    ctx.cut = s.out().length;
     const ms = await stop(s);
+    ctx.after = snap(s);
     assert(ms < 2000, `終わらない作業を持って SIGTERM: ${ms.toFixed(0)}ms で 3 つとも終わる（< 2000ms）`);
     // 起こし直す（同じ state・同じ port）。gate を開けて、待ちの作業が動けるようにする
     writeFileSync(gate, "");
     const s2 = await boot("stop-restart", { keep: s.fb, dir: "stop", gate });
+    ctx.s2 = s2;
     const cap2 = peer(s2, "cap-1");
+    ctx.cap2 = cap2;
     await cap2.ready;
     await waitUntil("起こし直した後の結果", 40_000, () => reports(cap2).length >= 2);
     await waitUntil("待ちの作業が動いた", 20_000, () => countOf(s.fb.counts, "codex") >= 1);
@@ -243,6 +287,10 @@ await main(async () => {
     assert(countOf(s.fb.counts, "codex") === 1 && countOf(s.fb.counts, "claude") === 1, "待ちの作業は選んだエージェント（codex）で 1 回だけ動き、claude は増えない");
     cap2.close();
     await stop(s2);
+    } catch (e) {
+      if (ctx.s) dumpStop(String(e.message ?? e).slice(0, 80), ctx);
+      throw e;
+    }
   }
 
   // ---- SIGTERM の所要時間（5 回の中央値。測る間はほかの物を流さない: 上の確かめは全部終わっている）----
