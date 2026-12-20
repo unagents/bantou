@@ -165,3 +165,41 @@ test("D129: setModel・既定に戻す・削除・眠り・ほかの session・�
   assert.equal(get("s-unlisted_id_only"), undefined);
   assert.equal(get("s-listed")!.lastError, undefined);
 });
+
+// D131: 改名で起こし直す時も guardModel を通す
+const once = (s: string | undefined, re: RegExp) => (s ?? "").split(re.source.slice(0, 8)).length - 1;
+for (const k of ["broken", "unlisted_id_only"]) {
+  test(`D131: 改名で起こし直す道も断る（${k}）: 改名は済み・止まっている・理由 1 回・選び直すと起こせる`, async () => {
+    const { b, get } = await boot([k, "listed"]);
+    const re = k === "broken" ? BROKEN : UNLISTED;
+    const from = `s-${k}`;
+    // 起動していた扱いにする（restore は断って止めたまま）。手で起こせない記録なので、記録の側を直さず改名する
+    const reply = await b.mgr.update({ name: from, newName: "s-moved" } as never) as unknown as V;
+    assert.equal(get(from), undefined, "古い名前は残らない");
+    assert.ok(get("s-moved"), "記録は新しい名前で残る");
+    assert.equal(get("s-moved")!.state, "stopped", "止まっている");
+    assert.equal(reply.state, "stopped", "返事も止まっている（成功のまま）");
+    assert.match(reply.lastError ?? "", re, "返事に理由");
+    assert.equal(once(reply.lastError, re), 1, "理由は 1 回");
+    assert.match(get("s-moved")!.lastError ?? "", re, "一覧にも理由");
+    assert.equal(once(get("s-moved")!.lastError, re), 1);
+    assert.equal(b.calls.filter((c) => c === "start:s-moved").length + starts(b.logs, "s-moved"), 0, "起動していない");
+    // 選び直すと起こせる
+    if (k === "broken") await b.mgr.setModel("s-moved", "opus"); else await b.mgr.setAgent("s-moved", "claude", { refusal: () => null });
+    assert.equal(get("s-moved")!.lastError, undefined);
+    await b.mgr.start("s-moved");
+    assert.notEqual(get("s-moved")!.state, "stopped", "起こせた");
+  });
+}
+
+test("D131: 正しい値の session の改名は今までどおり起動し直す・起動の値が在り一覧に無い記録（D115）も起動する", async () => {
+  const { b, get } = await boot(["listed", "removed_with_value"]);
+  for (const k of ["listed", "removed_with_value"]) {
+    await b.mgr.start(`s-${k}`);
+    const reply = await b.mgr.update({ name: `s-${k}`, newName: `s-${k}-n` } as never) as unknown as V;
+    assert.equal(get(`s-${k}`), undefined);
+    assert.notEqual(get(`s-${k}-n`)!.state, "stopped", `${k}: 起動し直した`);
+    assert.equal(reply.lastError, undefined, `${k}: 理由なし`);
+    assert.equal(get(`s-${k}-n`)!.lastError, undefined);
+  }
+});
