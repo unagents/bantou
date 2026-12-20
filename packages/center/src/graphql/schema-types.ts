@@ -79,6 +79,8 @@ export const typeDefs = /* GraphQL */ `
     """ background の数が分かっているか。false の間、background は 0 / 0 だが本当に無いとは限らない。 """
     backgroundKnown: Boolean!
     remote: SessionRemote
+    """ Server で動かすエージェントとモデルの保存（今の能力で新しく照らした状態つき）。無ければ空。変わった時は sessionsChanged の reason updated で知らせる。 """
+    remoteAgents: [RemoteAgentSelection!]!
     auth: AuthState
     loginUrl: String
     loginError: String
@@ -444,6 +446,44 @@ export const typeDefs = /* GraphQL */ `
     ok: Boolean!
     error: String
     maxParallel: MaxParallelState!
+  }
+
+  """ サーバーが動かせるエージェントのモデル（protocol 2.5.0 の workerCapabilities）。 """
+  type RemoteAgentModel {
+    modelId: String!
+    """ 画面に出す名前（server が決める 1〜200 文字）。 """
+    label: String!
+  }
+
+  """ サーバーが今動かせるエージェント 1 つ（使える物だけ）。defaultModelId は models の 1 つ。 """
+  type RemoteAgentPlugin {
+    pluginId: String!
+    models: [RemoteAgentModel!]!
+    defaultModelId: String
+  }
+
+  """ 使える Server 1 件の能力。state = known（能力の通知が在る。agents に中身）/ unsupported（答えは在るが能力の通知が無い旧い版。選択は送れない）/ unknown（今は不明: 切れた・答えが無い。古い値は出さない）。agents は known の時だけ。 """
+  type RemoteAgentServer {
+    name: String!
+    connected: Boolean!
+    state: String!
+    version: String
+    agents: [RemoteAgentPlugin!]
+  }
+
+  """ remoteAgentServers の答え。brokerError = broker に一覧を聞けなかった時の訳。 """
+  type RemoteAgentServerList {
+    brokerError: String
+    servers: [RemoteAgentServer!]!
+  }
+
+  """ session に保存した、Server で動かすエージェントとモデル（server ごとに 1 件まで）。state = usable / unreachable / unsupported-server / unknown-plugin / unknown-model（保存の時と今の能力を新しく照らした結果）。message = usable 以外の分かる文。ローカルのモデル・エージェントとは別の項目。 """
+  type RemoteAgentSelection {
+    server: String!
+    pluginId: String!
+    modelId: String!
+    state: String!
+    message: String
   }
 
   type RcStatus {

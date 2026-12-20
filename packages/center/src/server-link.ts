@@ -3,8 +3,8 @@ import { hostname } from "node:os";
 import { createBrokerClient, createMessengerClient, loadConfig as loadMessengerConfig, resolveBroker } from "@unagents/messenger-client";
 import { messageKey } from "./message-key.js";
 import type { ClientConfig } from "@unagents/messenger-client";
-import { isMaxParallelState, MESSENGER_PROTOCOL, parseCenterInfoRequest, parseMaxParallelReply, parseServerInfoReply } from "@agent-hand/bantou-protocol";
-import type { AnswerMessage, ApproveMessage, CenterEndpoint, CenterInfoMessage, LaunchMessage, MaxParallelMessage, MaxParallelState, RejectMessage, SchemaDiscovery, ServerInfoMessage, ServerInfoReply, StopMessage } from "@agent-hand/bantou-protocol";
+import { isMaxParallelState, isWorkerCapabilities, MESSENGER_PROTOCOL, parseCenterInfoRequest, parseMaxParallelReply, parseServerInfoReply } from "@agent-hand/bantou-protocol";
+import type { AgentSelection, AnswerMessage, ApproveMessage, CenterEndpoint, CenterInfoMessage, LaunchMessage, MaxParallelMessage, MaxParallelState, RejectMessage, SchemaDiscovery, WorkerCapabilities, ServerInfoMessage, ServerInfoReply, StopMessage } from "@agent-hand/bantou-protocol";
 import type { Logger } from "./log.js";
 
 /** messenger の meta（protocol 名と version）。 */
@@ -93,6 +93,8 @@ export interface LaunchInput {
   schema?: SchemaDiscovery;
   /** worker の claude に足す引数（protocol 2.3.0）。省略すると launch に workerArgs を入れない。 */
   workerArgs?: string[];
+  /** 2.5.0: 動かすエージェントとモデル。在る時は呼び出し側が model・workerArgs を渡さない。省略すると launch に入れない（今までと同じ）。 */
+  agentSelection?: AgentSelection;
 }
 
 /** reply の入力。 */
@@ -131,6 +133,15 @@ export interface ServerLink {
   serverVersionOf(server: string): string | undefined;
   /** server-info の答えの控え（未取得は undefined）。 */
   serverInfoOf(server: string): ServerInfoReply | undefined;
+  /**
+   * server-info を今送って、**その答え**を返す（控えで済ませない）。送れない・時間切れ・broker に居ない時は undefined（古い控えは返さず、控えの能力も捨てる）。
+   */
+  freshServerInfo(server: string, timeoutMs?: number): Promise<ServerInfoReply | undefined>;
+  /**
+   * 使える Server の一覧と能力（2.5.0）。つながっている server には毎回 server-info を聞く。切れた・答えが無い server の能力は捨てて state=unknown にする（古い値を使わせない）。
+   * 投げない（broker に聞けなければ brokerError に訳）。
+   */
+  listCapabilities(timeoutMs?: number): Promise<ServerCapabilityList>;
   /**
    * center が知っている server（broker に居る物と、server-info の控えの在る物）ごとの同時実行数。
    * つながっている server には毎回 server-info を送り（server ごとに並べて）、答えを timeoutMs（既定 5 秒）まで待つ。答えが来なければ控えを使う。
@@ -189,6 +200,19 @@ export interface ServerMaxParallelList {
 
 /** max-parallel の結果（server の答え）。ok:false は server が断った（error は server の文のまま、maxParallel は変わらない状態）。 */
 export type SetMaxParallelResult = { server: string; maxParallel: MaxParallelState } & ({ ok: true } | { ok: false; error: string });
+
+/** 2.5.0: server の能力の読み。known = 能力の通知が在る / unsupported = 答えは在るが能力の通知が無い・形が正しくない（旧い版）/ unknown = 今は不明（切れた・答えが無い）。 */
+export interface ServerCapabilityEntry {
+  name: string;
+  connected: boolean;
+  state: "known" | "unsupported" | "unknown";
+  version: string | null;
+  capabilities: WorkerCapabilities | null;
+}
+export interface ServerCapabilityList {
+  brokerError: string | null;
+  servers: ServerCapabilityEntry[];
+}
 
 /** 同時実行数の範囲（protocol 2.4.0）。 */
 export const MAX_PARALLEL_MIN = 1;
@@ -323,6 +347,16 @@ export function createServerLink(opts: {
   const versions = new Map<string, string>();
   const infos = new Map<string, ServerInfoReply>();
   const infoWaiters = new Map<string, Set<() => void>>();
+  /** server-info の答えを受けた回数（freshServerInfo が「問い合わせの後の答えか」を見分ける）。 */
+  const infoSeq = new Map<string, number>();
+  /** 答えが無い・切れた server の控えから能力を捨てる（古い能力で起動の照合をさせない）。他の項目（版・maxParallel）は残す。 */
+  const dropCapabilities = (server: string): void => {
+    const cur = infos.get(server);
+    if (cur?.workerCapabilities !== undefined) {
+      const { workerCapabilities: _drop, ...rest } = cur;
+      infos.set(server, rest);
+    }
+  };
   /** max-parallel の答えを待つ物。key は `<server>\0<requestId>`。 */
   const mpWaiters = new Map<string, Set<(r: SetMaxParallelResult) => void>>();
   const mpKey = (server: string, requestId: string): string => `${server}\0${requestId}`;
@@ -492,6 +526,7 @@ export function createServerLink(opts: {
           if (rawMp !== undefined && !info.maxParallel) log(`server-info: ${m.from_name} の maxParallel の形が正しくない（未対応として扱う）`);
           versions.set(m.from_name, info.version);
           infos.set(m.from_name, info);
+          infoSeq.set(m.from_name, (infoSeq.get(m.from_name) ?? 0) + 1);
           log(`server-info: ${m.from_name} version=${info.version}${info.maxParallel ? ` maxParallel=${info.maxParallel.effective}` : ""}`);
           for (const w of [...(infoWaiters.get(m.from_name) ?? [])]) w();
           return;
@@ -540,7 +575,7 @@ export function createServerLink(opts: {
       };
       await attempt();
     },
-    launch: (server, i) => sendTo(server, { protocol: "bantou", callType: "invoke", order: "launch", "parent-id": i.parentId, ...(i.model !== undefined ? { model: i.model } : {}), prompt: i.prompt, ws: i.ws, ...(i.center !== undefined ? { center: i.center } : {}), ...(i.schema !== undefined ? { schema: i.schema } : {}), ...(i.workerArgs !== undefined ? { workerArgs: i.workerArgs } : {}) }),
+    launch: (server, i) => sendTo(server, { protocol: "bantou", callType: "invoke", order: "launch", "parent-id": i.parentId, ...(i.model !== undefined ? { model: i.model } : {}), prompt: i.prompt, ws: i.ws, ...(i.center !== undefined ? { center: i.center } : {}), ...(i.schema !== undefined ? { schema: i.schema } : {}), ...(i.workerArgs !== undefined ? { workerArgs: i.workerArgs } : {}), ...(i.agentSelection !== undefined ? { agentSelection: i.agentSelection } : {}) }),
     stop: (server, parentId) => sendTo(server, { protocol: "bantou", callType: "invoke", order: "stop", "parent-id": parentId }),
     reply: (server, i) =>
       i.order === "answer"
@@ -554,6 +589,42 @@ export function createServerLink(opts: {
     },
     serverVersionOf: (server) => versions.get(server),
     serverInfoOf: (server) => infos.get(server),
+    async freshServerInfo(server, timeoutMs = SERVER_INFO_TIMEOUT_MS) {
+      const before = infoSeq.get(server) ?? 0;
+      const w = waitFor<void>(infoWaiters as Map<string, Set<(v: void) => void>>, server, timeoutMs);
+      try {
+        await sendTo(server, { protocol: "bantou", callType: "status", order: "server-info" });
+      } catch (e) {
+        log(`server-info: 送れない to=${server} ${e instanceof Error ? e.message : String(e)}`);
+        w.cancel();
+        dropCapabilities(server);
+        return undefined;
+      }
+      await w.promise;
+      // この問い合わせの後に答えが来ていなければ、控えは古い: 使わない
+      if ((infoSeq.get(server) ?? 0) === before) {
+        dropCapabilities(server);
+        return undefined;
+      }
+      return infos.get(server);
+    },
+    async listCapabilities(timeoutMs = SERVER_INFO_TIMEOUT_MS) {
+      const live = await connectedNames();
+      const names = [...new Set([...(live.names ?? []), ...infos.keys()])].sort();
+      const brokerError = live.error === null ? null : `broker に聞けない: ${live.error}`;
+      const servers = await Promise.all(
+        names.map(async (n): Promise<ServerCapabilityEntry> => {
+          const connected = live.names?.has(n) ?? false;
+          const info = connected ? await this.freshServerInfo(n, timeoutMs) : (dropCapabilities(n), undefined);
+          if (!info) return { name: n, connected, state: "unknown", version: null, capabilities: null };
+          const caps = info.workerCapabilities;
+          return isWorkerCapabilities(caps)
+            ? { name: n, connected, state: "known", version: info.version, capabilities: caps }
+            : { name: n, connected, state: "unsupported", version: info.version, capabilities: null };
+        }),
+      );
+      return { brokerError, servers };
+    },
     async listMaxParallel(timeoutMs = SERVER_INFO_TIMEOUT_MS) {
       const live = await connectedNames();
       const names = [...new Set([...(live.names ?? []), ...infos.keys()])].sort();
