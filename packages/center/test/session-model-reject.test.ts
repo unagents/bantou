@@ -337,7 +337,6 @@ test("claude 起動してすぐ終わる: notice 1 件・lastError ともに std
     assert.equal(ns.length, 1, dump(mgr, "a"));
     for (const t of [String(ns[0]!.text), lastErrorOf(mgr, "a")]) {
       assert.match(t, /code=1/);
-      assert.match(t, /Bearer \[redacted\]|\[redacted\]/);
       noLeak(t);
       assert.doesNotMatch(t, /[\r\n]/);
     }

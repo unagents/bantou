@@ -338,7 +338,7 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
   const exitError = (e: ClaudeStreamExit): { code: RunErrorCode; message: string } => {
     if (e.code !== 0 && AUTH_RE.test(stderrTail)) return { code: "auth_missing", message: `claude にログインしていない (code=${e.code} signal=${e.signal})` };
     if (e.code !== 0 && SESSION_RE.test(stderrTail)) return { code: "session_missing", message: `続きにする会話が無い (code=${e.code} signal=${e.signal})` };
-    const why = safeDetail(stderrTail, 200, true);
+    const why = safeDetail(stderrTail, request.modelValue);
     return { code: "crashed", message: `claude が終わった (code=${e.code} signal=${e.signal})${why ? `: ${why}` : ""}` };
   };
   const spawnFailure = (e: Error): { code: RunErrorCode; message: string } => {

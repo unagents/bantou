@@ -630,7 +630,7 @@ export function createSessionManager(opts: {
           // 種類の名前（token の形の時）。文の時は、伏せ字を通した先頭 200 字を添える（専用の文が在る class は今のまま）
           const kind = /^[A-Za-z0-9_.-]{1,60}(:\d{3})?$/.test(item.reason) ? item.reason : undefined;
           const cls = errorClassOf(item.reason);
-          convTurnError.set(rec.name, turnErrorText(cls, kind, kind === undefined && cls === "other" ? safeDetail(item.reason) : undefined));
+          convTurnError.set(rec.name, turnErrorText(cls, kind, kind === undefined && cls === "other" ? safeDetail(item.reason, typeof rec.agentConfig?.model === "string" ? rec.agentConfig.model : null) : undefined));
           opts.events?.publish({ reason: "changed", name: rec.name });
         }
         if (item.kind !== "partial") bridge.onEvent(item);
