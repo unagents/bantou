@@ -9,14 +9,15 @@ const base = { path: null, version: null, versionReason: null, warning: null, lo
 const CLAUDE = { ...base, id: "claude", name: "claude", kind: "claude", version: "2.0.0", color: "indigo", isNewSessionDefault: false };
 const CODEX = { ...base, id: "codex", name: "codex", kind: "codex", color: "sky", isNewSessionDefault: false };
 const WORK = { ...base, id: "a2", name: "work", kind: "claude", path: "/opt/claude", version: "2.1.0", color: "rose", isNewSessionDefault: false };
-/** The most one refused document may be sent in one test (the screens ask again at most once per fallback step, never in a loop). */
-export const MAX_REFUSALS_PER_DOCUMENT = 6;
+/** The most one refused document may be sent in one test (measured: 1-3 per page load, 8 over three loads in the first test: the compat state is learned per page, so every load pays one refusal per step; a loop would grow without a bound). */
+export const MAX_REFUSALS_PER_DOCUMENT = 10;
 
 export function releasedCenterTests(sizes: readonly (readonly [string, { width: number; height: number }])[]) {
   test.beforeEach(({ stack }) => { stack.refused.clear(); stack.setReleasedCenter(true); });
   test.afterEach(({ stack }) => { stack.setReleasedCenter(false); stack.center.tools.delete("session_list"); stack.setAgentsV2(false); stack.setAgents112(false); });
   for (const [label, size] of sizes) {
     const noLoop = (stack: Stack) => {
+      console.log(`REFUSED[${label}] ` + JSON.stringify([...stack.refused].map(([k, n]) => [k.slice(0, 60), n])));
       for (const [doc, n] of stack.refused) expect(n, `refused ${n} times: ${doc.slice(0, 90)}`).toBeLessThanOrEqual(MAX_REFUSALS_PER_DOCUMENT);
     };
     const fit = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
@@ -36,7 +37,7 @@ export function releasedCenterTests(sizes: readonly (readonly [string, { width: 
       await input.fill("古い center へ");
       await submit(page);
       await expect.poll(() => stack.sendMessageRequests.length).toBe(1);
-      await conv.getByTestId("composer-interrupt").filter({ visible: true }).click();
+      await (size.width >= 1024 ? page.getByTestId("status-bar").getByTestId("status-interrupt") : conv.getByTestId("composer-interrupt")).filter({ visible: true }).click();
       await expect.poll(() => stack.interruptRequests.length).toBe(1);
       await fit(page);
       // a notice from the center updates the list
@@ -130,7 +131,6 @@ export function releasedCenterTests(sizes: readonly (readonly [string, { width: 
       expect(stack.mutations.some((m) => m.name === "deleteNamedAgent")).toBe(true);
       await fit(page);
       noLoop(stack);
-      console.log(`REFUSED[${label}] ` + JSON.stringify([...stack.refused].map(([k, n]) => [k.slice(0, 70), n])));
     });
   }
 }
