@@ -22,7 +22,11 @@ export type ApprovalRequest = { askId: string; toolName: string; input: unknown;
 export type ApprovalDecision = { decision: "allow" | "deny"; reason?: string };
 export type ToolApproval = (req: ApprovalRequest) => Promise<ApprovalDecision>;
 
-export type AgentDeps = { fs: HostFs; cli: CliLauncher; logger: AgentLogger; credentials: CredentialAdapter; approval: ToolApproval };
+export type AgentDeps = {
+  fs: HostFs; cli: CliLauncher; logger: AgentLogger; credentials: CredentialAdapter; approval: ToolApproval;
+  /** host が実行 file の場所を決める口。null は見つからない。無ければ plugin の今の探し方。 */
+  resolveExecutable?(name: string): Promise<string | null>;
+};
 
 export type ProbeHost = { platform: string; env: Record<string, string | undefined> };
 /** 使えない理由は結果の error と同じ code。 */

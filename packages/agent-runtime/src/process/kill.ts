@@ -6,7 +6,7 @@ export type KillTarget = Pick<ChildProcess, "pid" | "kill">;
 export type KillGroupOptions = {
   /**
    * strict（server の worker 用）: pid > 1 の時だけ group に送る。ESRCH / EPERM は子 1 本への kill に落とし、それ以外の error は投げる。
-   * lenient（center の対話用・既定）: pid が無ければ何もしない（pid > 1 の条件は無い）。group への送信が何で失敗しても子 1 本へ送り、その失敗は握る。
+   * lenient（center の対話用・既定）: pid が無い・pid <= 1 なら何もしない（0・1 で自分の group や全 process へ送らない）。group への送信が何で失敗しても子 1 本へ送り、その失敗は握る。
    */
   mode?: "strict" | "lenient";
   /** lenient: group への送信が失敗した時、子 1 本への kill をしない条件（子が既に終わっている時） */
@@ -27,7 +27,7 @@ export function killGroup(child: KillTarget, signal: NodeJS.Signals, opts: KillG
     child.kill(signal);
     return;
   }
-  if (child.pid === undefined) return;
+  if (child.pid === undefined || child.pid <= 1) return;
   try {
     process.kill(-child.pid, signal);
   } catch {
