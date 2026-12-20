@@ -8,3 +8,5 @@ export * from "./stream-driver.ts";
 export * from "./control-channel.ts";
 export * from "./capabilities.ts";
 export * from "./interactive.ts";
+export * from "./run.ts";
+export * from "./plugin.ts";
