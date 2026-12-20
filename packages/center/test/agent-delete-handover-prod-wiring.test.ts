@@ -118,10 +118,12 @@ test("再起動をまたぐ: 保留ありの削除 → 新しい manager と han
   const b1 = await boot();
   assert.equal(named("run").length, 1);
   assert.equal(named("run")[0].agentId, "a-1", "resume で移る");
-  const snap = JSON.stringify([rows("sessions.json"), rows("agent-sessions.json")]);
+  // 会話の id（conversationId）は比べから外す: 会話の session は起動の後に fake の supervisor が自分の id を非同期で返し、noteConversation がそれを書く（引き継ぎの結果ではなく、起動からの経過時間で入る時期が変わる）。agentId・previousSessions など意味の在る項目は比べる
+  const stable = () => JSON.stringify([rows("sessions.json"), rows("agent-sessions.json")].map((l) => l.map(({ conversationId: _c, ...r }: any) => r)));
+  const snap = stable();
   assert.deepEqual(b1.handover.readJournal().entries, {});
   await boot();
-  assert.equal(JSON.stringify([rows("sessions.json"), rows("agent-sessions.json")]), snap, "2 回目の再起動で何も変わらない");
+  assert.equal(stable(), snap, "2 回目の再起動で何も変わらない");
   assert.equal(existsSync(join(dir, JOURNAL_FILE)) && Object.keys(JSON.parse(readFileSync(join(dir, JOURNAL_FILE), "utf8")).entries ?? {}).length > 0, false, "journal に項目が残らない");
 });
 
