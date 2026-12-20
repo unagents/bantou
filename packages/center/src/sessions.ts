@@ -273,6 +273,8 @@ export interface SessionManager {
   reloadFromDisk(): Promise<void>;
   /** journal が file を書き換える操作（削除・再割り当て）を、ほかの保存と同じ直列の中で行い、移した件数が 1 以上なら続けて読み直す。呼ぶ側は読み直さない。 */
   runHandover<T>(fn: () => Promise<T>, moved: (r: T) => boolean): Promise<T>;
+  /** 起動の入口。その session が止まった削除の journal に関わる時、続きを終えてから進む（失敗したら理由つきで断る）。 */
+  settleFor(name: string): Promise<void>;
   /** 未割当なら断る理由（無ければ null）。 */
   unassignedReason(name: string): string | null;
   /** 実行中だった session の保留の切り替えを、送信の前に行う（移ったら applied。新しい会話から送る）。 */
@@ -315,6 +317,8 @@ export function createSessionManager(opts: {
   handover?: {
     readJournal(): import("./agent-delete-handover.js").Journal;
     applyDeferred(name: string): Promise<{ applied: boolean; reason?: string }>;
+    /** 止まっている journal の続きを終える（失敗したら投げる）。 */
+    settle?(): Promise<void>;
   };
   /** 名前つきの agent を引く（無い id は null）。createSession の agentId の検査と、Session の agentName に使う。 */
   namedAgentInfo?: (agentId: string) => { kind: string; name: string } | null;
@@ -1022,6 +1026,8 @@ export function createSessionManager(opts: {
   let persistHolds = 0;
   const persistWaiters: Array<() => void> = [];
   const afterHold: Array<() => void> = [];
+  /** 引き継ぎの後の読み直しに失敗した理由（成功すると null）。ある間は保存の列を進めない。 */
+  let reloadFailure: string | null = null;
   const trackPersist = (p: Promise<void>): void => {
     pendingPersists.add(p);
     void p.finally(() => pendingPersists.delete(p));
@@ -1032,6 +1038,8 @@ export function createSessionManager(opts: {
     persistQueued++;
     const run = persistChain.then(async () => {
       while (persistHolds > 0) await new Promise<void>((r) => persistWaiters.push(r));
+      // 引き継ぎの後の読み直しに失敗している間は、旧い行で書かない（消えた定義を指す行を戻さない）
+      if (reloadFailure) throw new Error(`引き継ぎの後に記録を読み直せていないので保存しない: ${reloadFailure}`);
       return persistNow(adopt);
     });
     persistChain = run.catch(() => undefined);
@@ -1619,6 +1627,7 @@ export function createSessionManager(opts: {
     return r?.unassignedBy ? UNASSIGNED_REASON : null;
   };
   const startWith = async (name: string, startOpts: { resume?: boolean; conversationId?: string }, run?: StartupRun): Promise<RcStatus> => {
+    await manager.settleFor(name);
     const unassigned = unassignedReason(name);
     if (unassigned) throw new Error(unassigned);
     // 新しい会話の起動では、前の会話の id を記録から捨てる（center が再起動しても前の会話を指さない）
@@ -2667,7 +2676,34 @@ export function createSessionManager(opts: {
     unassignedReason,
     reloadFromDisk,
     runHandover: <T>(fn: () => Promise<T>, moved: (r: T) => boolean): Promise<T> =>
-      serial(() => holdPersists(async () => { const r = await fn(); if (moved(r)) await reloadFromDisk(); return r; })),
+      serial(() => holdPersists(async () => {
+        // 成功でも失敗でも、file を触った可能性があれば必ず読み直す（途中で落ちた時も旧い行で上書きしない）
+        let r: T | undefined;
+        let failed: unknown;
+        let threw = false;
+        try { r = await fn(); } catch (e) { threw = true; failed = e; }
+        void moved;
+        try { await reloadFromDisk(); reloadFailure = null; } catch (e) {
+          reloadFailure = e instanceof Error ? e.message : String(e);
+          if (!threw) throw new Error(`引き継ぎは済んだが記録を読み直せない: ${reloadFailure}`);
+        }
+        if (threw) throw failed;
+        return r as T;
+      })),
+    /** その session が止まった journal に関わる時、続きを終えてから進む。続きが失敗したら理由を投げる。 */
+    settleFor: async (name: string): Promise<void> => {
+      const h = opts.handover;
+      if (!h?.settle) return;
+      let involved = false;
+      try { involved = Object.values(h.readJournal().entries).some((e) => e.plan.moves.some((m) => m.name === name) || e.plan.deferred.includes(name) || e.plan.dividerFor.includes(name)); } catch { return; }
+      if (!involved) return;
+      await holdPersists(async () => {
+        let err: unknown; let threw = false;
+        try { await h.settle!(); } catch (e) { threw = true; err = e; }
+        try { await reloadFromDisk(); reloadFailure = null; } catch (e) { reloadFailure = e instanceof Error ? e.message : String(e); }
+        if (threw) throw new Error(`この session は、止まっている削除の続きを終えるまで起動しない: ${err instanceof Error ? err.message : String(err)}`);
+      });
+    },
     async beforeSend(name) {
       const un = unassignedReason(name);
       if (un) return { ok: false, reason: un };
