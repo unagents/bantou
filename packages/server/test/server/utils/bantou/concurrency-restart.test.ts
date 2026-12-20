@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ctlDaemon, sleep } from "../../../helpers/ctl-daemon";
+const sel = (pluginId: string, modelId: string) => ({ version: 1 as const, pluginId, modelId, agentOptions: {} });
 
 const P = (id: string) => ({ pluginId: id, modelId: "m1" });
 const withDir = async (f: (dir: string) => Promise<void>): Promise<void> => {

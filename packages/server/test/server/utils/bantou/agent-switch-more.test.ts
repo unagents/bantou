@@ -10,6 +10,7 @@ import { DEFAULT_SESSION, DEFAULT_UPDATE, type Config } from "../../../../server
 import type { CapMessage, CapReport } from "../../../../server/utils/bantou/result";
 import { dropStateStore, stateStore } from "../../../../server/utils/bantou/state";
 import { createWorkerJob, resumeInput, type WorkerDeps, type WorkerRunInput } from "../../../../server/utils/bantou/worker";
+const sel = (pluginId: string, modelId: string) => ({ version: 1 as const, pluginId, modelId, agentOptions: {} });
 
 const FAKE = fileURLToPath(new URL("../../../../../agent-bridge/test/plugins/codex/fixtures/fake-codex-worker.mjs", import.meta.url));
 const catalog = { schemaVersion: 1 as const, recommendedModelId: "m1", models: [{ id: "m1", label: "M1", value: "m1-value" }] };
@@ -48,7 +49,7 @@ async function rig(allowed: string[], opts: { claudePath?: string; catalogs?: ty
 test("許可リストを外した後の reply: worker を起こさず、理由つきの failed を 1 回だけ返す", async () => {
   const r = await rig(["claude", "codex"]);
   try {
-    await r.run(r.input({ pluginId: "codex", modelId: "m1" }));
+    await r.run(r.input({ agentSelection: sel("codex", "m1") }));
     assert.equal(r.sent.length, 1);
     // codex を許可から外した server を真似る（同じ workspace・同じ state）
     dropStateStore(r.ws);
@@ -66,7 +67,7 @@ test("許可リストを外した後の reply: worker を起こさず、理由�
 test("保存した plugin が使えなくなった後の reply: 起こさず failed を 1 回だけ。保存した model が catalog から消えていても、保存した値で再開する", async () => {
   const r = await rig(["claude", "codex"]);
   try {
-    await r.run(r.input({ pluginId: "codex", modelId: "m1" }));
+    await r.run(r.input({ agentSelection: sel("codex", "m1") }));
     const hit = (await stateStore(r.ws).findByWorkerId("w-sw2"))!;
     // catalog から m1 が消えた: reply は model を引き直さない（保存した値 m1-value のまま）
     const gone = { ...catalog, recommendedModelId: "m2", models: [{ id: "m2", label: "M2", value: "m2-value" }] };
@@ -77,7 +78,7 @@ test("保存した plugin が使えなくなった後の reply: 起こさず fai
       assert.equal(r2.sent[0]!.status, "success");
     } finally { await r2.done(); }
     // plugin が使えない（未知）: failed 1 回
-    const bad = { ...hit, state: { ...hit.state, plugin_id: "gone-plugin" } };
+    const bad = { ...hit, state: { ...hit.state, agent_selection: sel("gone-plugin", "m1") } };
     const r3 = await rig(["claude", "codex"]);
     try {
       await r3.run(resumeInput(bad, "答え"), "reply");
@@ -124,8 +125,8 @@ test("Codex の worker の permissionPolicy.allowedTools には、Claude の wor
     const host = createAgentHost({ config: r.config, log: () => {}, registry: createRegistry([mk("claude"), mk("codex")]) });
     await host.start();
     const deps: WorkerDeps = { config: r.config, agents: host, mcpUrl: () => "http://127.0.0.1:1/mcp", sendToCap: async () => {}, makeTracker: () => ({ touch() {}, refresh() {}, setWaiting() {}, close() {} }), log: () => {} };
-    await new Promise<void>((res) => void createWorkerJob(deps, r.input({ pluginId: "claude", workerId: "w-a1", dir: join(r.ws, "cap-main", "w-a1") }), "launch", res).start());
-    await new Promise<void>((res) => void createWorkerJob(deps, r.input({ pluginId: "codex", modelId: "m1", workerId: "w-a2", dir: join(r.ws, "cap-main", "w-a2") }), "launch", res).start());
+    await new Promise<void>((res) => void createWorkerJob(deps, r.input({ agentSelection: sel("claude", "m1"), workerId: "w-a1", dir: join(r.ws, "cap-main", "w-a1") }), "launch", res).start());
+    await new Promise<void>((res) => void createWorkerJob(deps, r.input({ agentSelection: sel("codex", "m1"), workerId: "w-a2", dir: join(r.ws, "cap-main", "w-a2") }), "launch", res).start());
     host.stop();
     // Codex の plugin は server 単位（mcp__<server>）しか受けない。許す server は Claude と同じ
     assert.deepEqual(seen.codex, ["mcp__bantou", "mcp__fetch"]);

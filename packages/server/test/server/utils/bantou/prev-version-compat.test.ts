@@ -21,8 +21,6 @@ const sel = (pluginId: string, modelId: string) => ({ version: 1 as const, plugi
 
 test("前の版との行き来: Claude の worker は前の版が読み書きしても壊れない。Codex の worker は前の版が読み飛ばす（Claude として再開しない）", async (t) => {
   const oldDir = join(pkgDir, "test/fixtures/prev-3e58eeed"); // 前の公開版の写し（git の無い写しでも動く）
-    oldDir = await mkdtemp(join(pkgDir, ".prev-compat-"));
-  } catch { return t.skip("作業 dir を作れない"); }
   const ws = await mkdtemp(join(tmpdir(), "bantou-prev-ws-"));
   try {
     const prev = (await import(pathToFileURL(join(oldDir, "state.ts")).href)) as { createStateStore(ws: string): { put(s: unknown): Promise<void>; list(c: string): Promise<Array<{ worker_id: string }>>; flush(): Promise<void> } };

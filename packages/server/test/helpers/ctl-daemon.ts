@@ -100,7 +100,7 @@ export async function ctlDaemon(o: { dir: string; allowed: string[]; maxParallel
   const inbound = (body: Record<string, unknown>): void =>
     handler!({ text: JSON.stringify({ protocol: "bantou", ...body }), meta: { protocol: "bantou", version: MESSENGER_PROTOCOL.version }, from_id: "id-1", from_name: "center-1", mode: "pull" } as unknown as InboundMessage);
   const launch = (cap: string, prompt: string, plugin?: { pluginId: string; modelId: string }): void =>
-    inbound({ callType: "invoke", order: "launch", "parent-id": cap, prompt, ws: "ws://127.0.0.1:9/ws/worker?token=t", ...(plugin ?? {}) });
+    inbound({ callType: "invoke", order: "launch", "parent-id": cap, prompt, ws: "ws://127.0.0.1:9/ws/worker?token=t", ...(plugin ? { agentSelection: { version: 1, pluginId: plugin.pluginId, modelId: plugin.modelId } } : {}) });
   const reply = (sessionId: string, content: string): void => inbound({ callType: "reply", order: "answer", "session-id": sessionId, content });
   const until = async (f: () => boolean, what: string, ms = 15_000): Promise<void> => {
     const end = Date.now() + ms;

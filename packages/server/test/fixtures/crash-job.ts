@@ -6,6 +6,7 @@ import { createAgentHost } from "../../server/utils/bantou/agents";
 import { DEFAULT_SESSION, DEFAULT_UPDATE, type Config } from "../../server/utils/bantou/config";
 import { createRunningBook } from "../../server/utils/bantou/running";
 import { createWorkerJob } from "../../server/utils/bantou/worker";
+const sel = (pluginId: string, modelId: string) => ({ version: 1 as const, pluginId, modelId, agentOptions: {} });
 
 const ws = process.argv[2]!;
 const FAKE = fileURLToPath(new URL("../../../agent-bridge/test/plugins/codex/fixtures/fake-codex-worker.mjs", import.meta.url));
@@ -23,5 +24,5 @@ const host = createAgentHost({ config, log: () => {}, registry: createBuiltinReg
 await host.start();
 const running = createRunningBook(ws, () => {});
 void createWorkerJob({ config, agents: host, running, mcpUrl: () => "http://127.0.0.1:1/mcp", sendToCap: async () => {}, makeTracker: () => ({ touch() {}, refresh() {}, setWaiting() {}, close() {} }), log: () => {} },
-  { workerId: "w-orph1", dir: join(ws, "cap-main", "w-orph1"), parentId: "cap-main", ws: "ws://127.0.0.1:1/c", mode: "new", sessionId: "11111111-1111-4111-8111-111111111111", prompt: "go", pluginId: "codex", modelId: "m1" }, "launch").start();
+  { workerId: "w-orph1", dir: join(ws, "cap-main", "w-orph1"), parentId: "cap-main", ws: "ws://127.0.0.1:1/c", mode: "new", sessionId: "11111111-1111-4111-8111-111111111111", prompt: "go", agentSelection: sel("codex", "m1") }, "launch").start();
 setInterval(() => {}, 1000);

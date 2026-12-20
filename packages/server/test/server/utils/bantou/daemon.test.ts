@@ -706,9 +706,9 @@ test("daemon 通し: launch → ask（message）→ answer → success（report�
     await send({ ...base, callType: "status", order: "server-info" });
     const info = await waitFor(() => center.got[0], "server-info");
     // 2.5.0: server-info に plugins が付く（それ以外は今までと同じ）
-    const { plugins: infoPlugins, ...infoRest } = JSON.parse(info.text) as Record<string, unknown> & { plugins?: Array<{ id: string; available: boolean }> };
+    const { workerCapabilities: infoCaps, ...infoRest } = JSON.parse(info.text) as Record<string, unknown> & { workerCapabilities?: { agents: Array<{ pluginId: string }> } };
     assert.deepEqual(infoRest, { protocol: "bantou", callType: "status", order: "server-info", version: "0.7.1", maxParallel: { setting: 2, default: 6, effective: 2 } });
-    assert.deepEqual(infoPlugins?.map((p) => [p.id, p.available]), [["claude", true], ["codex", false]]);
+    assert.deepEqual(infoCaps?.agents.map((a) => a.pluginId), ["claude"]);
     assert.equal(info.meta?.protocol, "bantou");
     assert.equal(info.from_name, name);
     assert.equal(info.mode, "pull", "center への返事は pull");
@@ -1682,7 +1682,7 @@ for (const timing of SETTLE_TIMINGS) {
   }
 }
 
-test("dispatcher: plugin の指定が崩れた launch は、新しい形の status を作らず、parent-id へ failed の report を 1 回送る（読めない時は log だけ）", async () => {
+test("dispatcher: agentSelection が不正な launch は、待ちに入れず、parent-id へ failed の report を 1 回送る（読めない時は log だけ）", async () => {
   const r = await drig();
   try {
     const sent: Array<{ to: string; body: unknown }> = [];
@@ -1690,14 +1690,14 @@ test("dispatcher: plugin の指定が崩れた launch は、新しい形の stat
     r.d.sendToCap = async (to, body) => void sent.push({ to, body });
     r.d.log = (m) => void logs.push(m);
     const disp = createDispatcher(r.d);
-    await disp.handle(msg({ ...launchBody, pluginId: 5 }));
+    await disp.handle(msg({ ...launchBody, agentSelection: { version: 1, pluginId: 5, modelId: "m" } }));
     assert.equal(sent.length, 1);
     assert.equal(sent[0]!.to, "cap-1");
     assert.equal((sent[0]!.body as { status: string }).status, "failed");
     assert.deepEqual(r.replies, []);
     assert.equal(r.jobs.length, 0);
     // parent-id が cap の名前でない: 送らず log
-    await disp.handle(msg({ ...launchBody, "parent-id": "../x", pluginId: 5 }));
+    await disp.handle(msg({ ...launchBody, "parent-id": "../x", agentSelection: { version: 1, pluginId: 5, modelId: "m" } }));
     assert.equal(sent.length, 1);
     assert.ok(logs.some((l) => l.includes("parent-id")));
   } finally {

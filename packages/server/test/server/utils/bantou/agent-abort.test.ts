@@ -9,6 +9,7 @@ import { createAgentHost } from "../../../../server/utils/bantou/agents";
 import { DEFAULT_SESSION, DEFAULT_UPDATE, type Config } from "../../../../server/utils/bantou/config";
 import { dropStateStore } from "../../../../server/utils/bantou/state";
 import { createWorkerJob } from "../../../../server/utils/bantou/worker";
+const sel = (pluginId: string, modelId: string) => ({ version: 1 as const, pluginId, modelId, agentOptions: {} });
 
 const FAKE = fileURLToPath(new URL("../../../../../agent-bridge/test/plugins/codex/fixtures/fake-codex-worker.mjs", import.meta.url));
 const catalog = { schemaVersion: 1 as const, recommendedModelId: "m1", models: [{ id: "m1", label: "M1", value: "m1-value" }] };
@@ -31,7 +32,7 @@ test("中止（Codex）: 動いている worker を止めると app-server と�
   const sent: unknown[] = [];
   try {
     const job = createWorkerJob({ config, agents: host, mcpUrl: () => "http://127.0.0.1:1/mcp", sendToCap: async (_t, b) => { sent.push(b); }, makeTracker: () => ({ touch() {}, refresh() {}, setWaiting() {}, close() {} }), log: () => {} },
-      { workerId: "w-ab1", dir: join(ws, "cap-main", "w-ab1"), parentId: "cap-main", ws: "ws://127.0.0.1:1/c", mode: "new", sessionId: "11111111-1111-4111-8111-111111111111", prompt: "go", pluginId: "codex", modelId: "m1" }, "launch");
+      { workerId: "w-ab1", dir: join(ws, "cap-main", "w-ab1"), parentId: "cap-main", ws: "ws://127.0.0.1:1/c", mode: "new", sessionId: "11111111-1111-4111-8111-111111111111", prompt: "go", agentSelection: sel("codex", "m1") }, "launch");
     const done = job.start();
     let head = 0, gc = 0;
     for (let i = 0; i < 100 && (head === 0 || gc === 0); i++) {

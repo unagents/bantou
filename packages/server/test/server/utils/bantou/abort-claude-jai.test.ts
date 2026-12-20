@@ -9,6 +9,7 @@ import { DEFAULT_SESSION, DEFAULT_UPDATE, type Config } from "../../../../server
 import { dropStateStore } from "../../../../server/utils/bantou/state";
 import { createWorkerJob } from "../../../../server/utils/bantou/worker";
 import { ctlDaemon, sleep } from "../../../helpers/ctl-daemon";
+const sel = (pluginId: string, modelId: string) => ({ version: 1 as const, pluginId, modelId, agentOptions: {} });
 
 const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
@@ -67,7 +68,7 @@ const withDir = async (f: (dir: string) => Promise<void>): Promise<void> => {
   const dir = await mkdtemp(join(tmpdir(), "bantou-jai-"));
   try { await f(dir); } finally { await rm(dir, { recursive: true, force: true }); }
 };
-const J = { pluginId: "jai", modelId: "m1" };
+const J = { agentSelection: sel("jai", "m1") };
 
 test("合成の plugin（JAI の契約の型）: launch → ask → reply で同じ会話が続き、結果は 1 回", { timeout: 60_000 }, async () => {
   await withDir(async (dir) => {

@@ -11,6 +11,7 @@ import { DEFAULT_SESSION, DEFAULT_UPDATE, type Config } from "../../../../server
 import { interpretAgentResult, type CapMessage, type CapReport } from "../../../../server/utils/bantou/result";
 import { dropStateStore, parseWorkerState, stateStore } from "../../../../server/utils/bantou/state";
 import { createWorkerJob, resumeInput, type WorkerDeps, type WorkerRunInput } from "../../../../server/utils/bantou/worker";
+const sel = (pluginId: string, modelId: string) => ({ version: 1 as const, pluginId, modelId, agentOptions: {} });
 
 const FAKE = fileURLToPath(new URL("../../../../../agent-bridge/test/plugins/codex/fixtures/fake-codex-worker.mjs", import.meta.url));
 const catalog = { schemaVersion: 1 as const, recommendedModelId: "m1", models: [{ id: "m1", label: "M1", value: "m1-value" }] };
@@ -56,13 +57,12 @@ async function rig(allowed: string[], env: Record<string, string> = {}) {
 test("許可した codex の launch: 結果は 1 回、state に plugin・model・provider の会話の id、reply は同じ thread を再開する", async () => {
   const r = await rig(["claude", "codex"]);
   try {
-    const i = r.input({ pluginId: "codex", modelId: "m1" });
+    const i = r.input({ agentSelection: sel("codex", "m1") });
     await r.run(i);
     assert.equal(r.sent.length, 1);
     assert.deepEqual(r.sent[0], { "session-id": i.sessionId, status: "ask", content: "どちらにしますか" });
     const hit = (await stateStore(r.ws).findByWorkerId("w-sw1"))!;
-    assert.equal(hit.state.plugin_id, "codex");
-    assert.equal(hit.state.model_id, "m1");
+    assert.deepEqual(hit.state.agent_selection, sel("codex", "m1"));
     assert.equal(hit.state.model, "m1-value");
     assert.equal(hit.state.provider_session_id, "th-1");
     assert.equal(r.claudeRuns.length, 0);
@@ -70,7 +70,7 @@ test("許可した codex の launch: 結果は 1 回、state に plugin・model�
     dropStateStore(r.ws);
     const hit2 = (await stateStore(r.ws).findBySession(i.sessionId))!;
     const ri = resumeInput(hit2, "答え");
-    assert.deepEqual([ri.pluginId, ri.modelId, ri.providerSessionId, ri.model, ri.mode], ["codex", "m1", "th-1", "m1-value", "resume"]);
+    assert.deepEqual([ri.agentSelection?.pluginId, ri.agentSelection?.modelId, ri.providerSessionId, ri.model, ri.mode], ["codex", "m1", "th-1", "m1-value", "resume"]);
     await r.run(ri, "reply");
     assert.equal(r.sent.length, 2);
     assert.equal((await stateStore(r.ws).findByWorkerId("w-sw1"))!.state.provider_session_id, "th-1");
@@ -80,11 +80,11 @@ test("許可した codex の launch: 結果は 1 回、state に plugin・model�
 
 test("断る launch: 許可していない・未知・model 省略・catalog に無い model・使えない plugin は、起こさずに failed をちょうど 1 回", async () => {
   const cases: Array<[string[], Partial<WorkerRunInput>, RegExp]> = [
-    [["claude"], { pluginId: "codex", modelId: "m1" }, /許可していない/],
-    [["claude", "codex"], { pluginId: "nope", modelId: "m1" }, /知らない/],
-    [["claude", "codex"], { pluginId: "codex" }, /modelId が要る/],
-    [["claude", "codex"], { pluginId: "codex", modelId: "zzz" }, /catalog に無い/],
-    [["claude"], { pluginId: "jai", modelId: "m1" }, /知らない/],
+    [["claude"], { agentSelection: sel("codex", "m1") }, /許可していない/],
+    [["claude", "codex"], { agentSelection: sel("nope", "m1") }, /知らない/],
+    [["claude", "codex"], { agentSelection: sel("codex", "m1") }, /modelId が要る/],
+    [["claude", "codex"], { agentSelection: sel("codex", "zzz") }, /catalog に無い/],
+    [["claude"], { agentSelection: sel("jai", "m1") }, /知らない/],
   ];
   for (const [allowed, over, re] of cases) {
     const r = await rig(allowed);
@@ -106,10 +106,9 @@ test("使えない plugin（実行 file が無い）は理由つきで断り、s
     const registry = createBuiltinRegistry({ claude: { findExecutable: async () => null }, codex: { resolve: async () => ({ ok: false as const, reason: "/secret/path not found" }) }, catalogs: { codex: catalog } });
     const host = createAgentHost({ config, log: () => {}, registry });
     await host.start();
-    const list = host.plugins();
+    const caps = host.workerCapabilities();
     host.stop();
-    assert.deepEqual(list.map((p) => [p.id, p.available]), [["claude", false], ["codex", false]]);
-    assert.ok(list.every((p) => p.reason && !JSON.stringify(p).includes("/nonexistent") && !JSON.stringify(p).includes("/secret")));
+    assert.deepEqual(caps, { launchSchemaVersion: 1, agents: [] });
     const chk = host.check("claude", undefined, { requireModel: false });
     assert.equal(chk.ok, false);
   } finally { dropStateStore(ws); await rm(ws, { recursive: true, force: true }); }
@@ -122,17 +121,17 @@ test("pluginId の無い古い launch は今の runner の経路のまま、stat
     assert.equal(r.claudeRuns.length, 1);
     assert.equal((r.claudeRuns[0] as { model: string }).model, "sonnet");
     const st = (await stateStore(r.ws).findByWorkerId("w-sw1"))!.state;
-    assert.equal("plugin_id" in st || "model_id" in st || "provider_session_id" in st, false);
+    assert.equal("agent_selection" in st || "provider_session_id" in st, false);
   } finally { await r.done(); }
 });
 
 test("state: 項目の無い古い記録は Claude として読める。新しい項目は残る", () => {
   const base = { worker_id: "w-a", session_id: "s", parent_id: "c", ws: "ws://x", last_started_at: null, last_finished_at: null };
   const old = parseWorkerState(base)!;
-  assert.equal(old.plugin_id, undefined);
-  assert.equal(resumeInput({ capName: "c", dir: "/d", state: old }, "p").pluginId, undefined);
-  const nw = parseWorkerState({ ...base, plugin_id: "codex", model_id: "m1", provider_session_id: "th" })!;
-  assert.deepEqual([nw.plugin_id, nw.model_id, nw.provider_session_id], ["codex", "m1", "th"]);
+  assert.equal(old.agent_selection, undefined);
+  assert.equal(resumeInput({ capName: "c", dir: "/d", state: old }, "p").agentSelection, undefined);
+  const nw = parseWorkerState({ ...base, agent_selection: sel("codex", "m1"), provider_session_id: "th" })!;
+  assert.deepEqual([nw.agent_selection, nw.provider_session_id], [sel("codex", "m1"), "th"]);
 });
 
 test("結果の理由: 短い日本語で、token・path を含まない", () => {
@@ -149,7 +148,7 @@ test("結果の理由: 短い日本語で、token・path を含まない", () =>
 test("plugin の依頼を断る失敗の知らせは、server の停止の待ち（settling）に入った状態で送る。終われば外れる", async () => {
   const r = await rig(["claude"]); // codex は許可しない = 断る
   try {
-    await r.run(r.input({ pluginId: "codex", modelId: "m1" }));
+    await r.run(r.input({ agentSelection: sel("codex", "m1") }));
     assert.equal(r.sent.length, 1);
     assert.equal((r.sent[0] as CapReport).status, "failed");
     assert.deepEqual(r.settlingAtSend, [1]);

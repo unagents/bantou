@@ -11,10 +11,11 @@ import { workerDir } from "../../../../server/utils/bantou/paths";
 import { createStateStore, dropStateStore, type WorkerState } from "../../../../server/utils/bantou/state";
 import { capPluginStateFile, capStateFile, capDir } from "../../../../server/utils/bantou/paths";
 import type { Job } from "../../../../server/utils/bantou/queue";
+const sel = (pluginId: string, modelId: string) => ({ version: 1 as const, pluginId, modelId, agentOptions: {} });
 
 const mk = (ws: string, name: string, plugin: boolean): Job => {
   const workerId = `w-${name.padStart(10, "0")}`;
-  const input = { workerId, dir: workerDir(ws, "cap-a", workerId), parentId: "cap-a", ws: "ws://c/ws", mode: "new", sessionId: "11111111-1111-4111-8111-111111111111", prompt: name, ...(plugin ? { pluginId: "codex", modelId: "m1" } : {}) };
+  const input = { workerId, dir: workerDir(ws, "cap-a", workerId), parentId: "cap-a", ws: "ws://c/ws", mode: "new", sessionId: "11111111-1111-4111-8111-111111111111", prompt: name, ...(plugin ? { agentSelection: sel("codex", "m1") } : {}) };
   return { kind: "launch", parentId: "cap-a", workerId, input, start: async () => {}, abort: () => {} } as unknown as Job;
 };
 const names = (r: { jobs: Array<{ input: { prompt: string } }> }): string[] => r.jobs.map((j) => j.input.prompt);

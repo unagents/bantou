@@ -93,7 +93,7 @@ test("pin: launch(new) の argv・env・cwd・log・running・state・cap への
     const st = (await stateStore(r.deps.config.workspace).findByWorkerId("w-pin1"))!.state;
     assert.equal(st.session_id, "sess-out");
     assert.equal(st.model, "sonnet");
-    assert.equal(st.plugin_id, undefined);
+    assert.equal(st.agent_selection, undefined);
     assert.equal(st.provider_session_id, undefined);
     assert.equal(typeof st.last_finished_at, "string");
   } finally { await r.cleanup(); }
