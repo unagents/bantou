@@ -44,7 +44,6 @@ after(() => rmSync(logDir, { recursive: true, force: true }));
 let logSeq = 0;
 runContractSuite("jai (fake child)", () => mk("contract").plugin, {
   suggestions: false, // SDK の問いに案は無い
-  questions: false, // SDK の問いは道具の許可だけ
   answerProbe: () => {
     const log = join(logDir, `ask${++logSeq}.jsonl`);
     return {
@@ -59,10 +58,16 @@ runContractSuite("jai (fake child)", () => mk("contract").plugin, {
       },
     };
   },
-  expectReached: (d) =>
-    d.decision === "allow" ? { behavior: "allow", ...(d.updatedInput ? { updatedInput: d.updatedInput } : {}) }
-    : d.decision === "deny" ? { behavior: "deny", message: d.reason ?? "denied" }
-    : { behavior: "deny", message: "denied" }, // 許可の問いへの answer は、許可と取り違えない
+  expectReached: (d, kind) => {
+    if (d.decision === "allow") return { behavior: "allow", ...(d.updatedInput ? { updatedInput: d.updatedInput } : {}) };
+    if (d.decision === "deny") return { behavior: "deny", message: d.reason ?? "denied" };
+    // 質問の answer は updatedInput.answers。入力は偽の子が出す questions。許可の問いへの answer は拒否。
+    if (kind === "question") {
+      const joined = Object.fromEntries(Object.entries(d.answers).map(([k, v]) => [k, (typeof v === "string" ? [v] : [...v]).join(", ")]));
+      return { behavior: "allow", updatedInput: { questions: [{ question: "Which?" }], answers: joined } };
+    }
+    return { behavior: "deny", message: "denied" };
+  },
 });
 
 describe("jai plugin", () => {

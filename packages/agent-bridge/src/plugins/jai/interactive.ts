@@ -74,7 +74,19 @@ export function startInteractive(deps: JaiRunDeps, request: RunRequest, signal: 
       openAsks.add(ask.askId);
       status("waiting_ask");
       try {
-        const r = await deps.agent.approval({ askId: ask.askId, toolName: ask.toolName, input: ask.input, mode: "interactive", signal: sig });
+        // SDK の canUseTool は道具の許可だけ。質問に当たる道具名だけ、既存の ApprovalRequest.kind へ写す（wire は変えない）。
+        // 答えは Claude と同じく updatedInput.answers で子へ返す（PermissionResult に答えの欄は無い。label は ", " で結ぶ）。
+        const kind = ask.toolName === "AskUserQuestion" ? "question" : "permission";
+        const r = await deps.agent.approval({ askId: ask.askId, toolName: ask.toolName, input: ask.input, mode: "interactive", kind, signal: sig });
+        if (kind === "question") {
+          if (r.decision === "answer") {
+            const joined: Record<string, string> = {};
+            for (const [q, v] of Object.entries(r.answers)) joined[q] = (typeof v === "string" ? [v] : [...v]).join(", ");
+            return { decision: "allow", updatedInput: { ...ask.input, answers: joined } };
+          }
+          // 質問への allow は許可と取り違えない。deny の理由は残す。
+          return { decision: "deny", reason: r.decision === "deny" && r.reason ? r.reason : "denied" };
+        }
         if (r.decision === "allow") return { decision: "allow", ...(r.updatedInput ? { updatedInput: r.updatedInput } : {}) };
         return { decision: "deny", ...(r.decision === "deny" && r.reason ? { reason: r.reason } : {}) };
       } finally {

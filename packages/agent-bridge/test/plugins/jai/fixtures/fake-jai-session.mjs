@@ -75,6 +75,12 @@ function input(p) {
   }
   if (text === "die") process.exit(7);
   if (text === "fatal") return fatal("exited", undefined, "host exited");
+  if (text === "askq" || text.startsWith("ask:question")) {
+    runEvent({ type: "approval.required", toolUseID, toolName: "AskUserQuestion" });
+    const id = `p-${++pid}`;
+    waiting.set(id, { toolUseID });
+    return write({ t: "permission", id, toolName: "AskUserQuestion", input: { questions: [{ question: "Which?" }] }, toolUseID, runId: run.id, preview: "Which?" });
+  }
   if (text === "ask" || text === "ask-nested" || text.startsWith("ask:")) {
     runEvent({ type: "approval.required", toolUseID, toolName: "shell" });
     const args = text === "ask-nested" ? { command: "rm x", options: { a: 1, b: [true, null, { x: "y", z: 2 }] } } : { command: "rm x" };

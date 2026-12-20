@@ -124,6 +124,27 @@ test("許可の要る道具は host の ask になり、allow / deny が橋に�
   }
 });
 
+test("AskUserQuestion は kind question で host に届き、answer は updatedInput.answers で子へ返る。allow は拒否する", async () => {
+  const t = start({}, "normal", { approval: async (r) => {
+    assert.equal(r.kind, "question");
+    assert.equal(r.toolName, "AskUserQuestion");
+    return { decision: "answer", answers: { "Which?": ["A", "B"], Other: "C" } };
+  } });
+  await t.h.send({ text: "askq" });
+  const got = await t.until((e) => e.kind === "assistant_block" && e.text.includes("answers"));
+  assert.match((got as { text: string }).text, /"Which\?":"A, B"/);
+  assert.match((got as { text: string }).text, /"Other":"C"/);
+  await t.h.close();
+
+  const t2 = start({}, "normal", { approval: async (r) => {
+    assert.equal(r.kind, "question");
+    return { decision: "allow" };
+  } });
+  await t2.h.send({ text: "askq" });
+  await t2.until((e) => e.kind === "assistant_block" && e.text.startsWith("denied"));
+  await t2.h.close();
+});
+
 test("permissionMode が auto・bypassPermissions の時は、許可の要る道具を host に問わず許す。default は問う。worker は問わず断る", async () => {
   for (const mode of ["auto", "bypassPermissions"]) {
     let asked = 0;
