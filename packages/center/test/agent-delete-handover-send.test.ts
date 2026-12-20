@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { createAgentDeleteHandover, JOURNAL_FILE } from "../src/agent-delete-handover.js";
+import { createHandoverPort } from "../src/handover-port.js";
 import { parseConfig, type ProjectConfig } from "../src/config.js";
 import { createSessionManager, UNASSIGNED_REASON, type SavedSession } from "../src/sessions.js";
 import { createJsonListStore } from "../src/store.js";
@@ -46,14 +47,13 @@ async function build(opts: { agents: object[]; defaultAgentId: string; main?: ob
   const mgr = createSessionManager({ config, supervisor: fakeSupervisor(), store, agentStore, log: () => {}, waitMs: 0, conversation: { claudePath: process.execPath, prefixArgs: [FAKE_CLAUDE] }, handover: { readJournal: () => handover.readJournal(), applyDeferred: (n: string) => handover.applyDeferred(n) }, events: { publish: (e: { reason: string; name?: string }) => void events.push(e) } } as never);
   await mgr.restore();
   mgrs.push(mgr as never);
-  return { mgr, handover, events, running };
+  return { mgr, handover, events, running, port: createHandoverPort(handover, () => mgr) };
 }
 const rows = (f: string): any[] => JSON.parse(readFileSync(join(dir, f), "utf8"));
 
 test("未割当（最後の 1 件の削除）の session は、送信の入口で「エージェントが割り当てられていない」と断る", async () => {
-  const { mgr, handover } = await build({ agents: [A1], defaultAgentId: "a-1", main: [{ name: "s1", agentId: "a-1", conversationId: "c1" }] });
-  await handover.remove("a-1");
-  await mgr.reloadFromDisk();
+  const { mgr, handover, port } = await build({ agents: [A1], defaultAgentId: "a-1", main: [{ name: "s1", agentId: "a-1", conversationId: "c1" }] });
+  await port.remove("a-1");
   const r = await mgr.beforeSend("s1");
   assert.deepEqual(r, { ok: false, reason: UNASSIGNED_REASON });
   assert.match(UNASSIGNED_REASON, /エージェントが割り当てられていない/);
@@ -62,10 +62,9 @@ test("未割当（最後の 1 件の削除）の session は、送信の入口�
 
 test("保留の session: 実行中は旧いまま通す（止めない）。終わった後の最初の送信で新しい定義へ移り、知らせが 1 回出る", async () => {
   const running = new Set(["run"]);
-  const { mgr, handover, events } = await build({ agents: [A1, A2], defaultAgentId: "a-1", running, main: [{ name: "run", agentId: "a-2", conversationId: "c-run", sleeping: false }] });
-  const rm1 = await handover.remove("a-2");
+  const { mgr, handover, port, events } = await build({ agents: [A1, A2], defaultAgentId: "a-1", running, main: [{ name: "run", agentId: "a-2", conversationId: "c-run", sleeping: false }] });
+  const rm1 = await port.remove("a-2");
   assert.deepEqual(rm1.deferred, ["run"]);
-  await mgr.reloadFromDisk();
   events.length = 0;
   assert.deepEqual(await mgr.beforeSend("run"), { ok: true, switched: false }, "実行中は旧い定義のまま");
   assert.equal(rows("sessions.json")[0].agentId, "a-2");
@@ -84,9 +83,9 @@ test("保留の session: 実行中は旧いまま通す（止めない）。終�
 
 test("移せない時は発言を送らない（ok:false）。journal は残り、次の送信でやり直せる", async () => {
   const running = new Set<string>();
-  const { mgr, handover } = await build({ agents: [A1, A2], defaultAgentId: "a-1", running, main: [{ name: "run", agentId: "a-2", conversationId: "c-run" }] });
+  const { mgr, handover, port } = await build({ agents: [A1, A2], defaultAgentId: "a-1", running, main: [{ name: "run", agentId: "a-2", conversationId: "c-run" }] });
   running.add("run");
-  await handover.remove("a-2");
+  await port.remove("a-2");
   running.clear();
   const bad = { ...mgr, applyDeferred: async () => { throw new Error("disk full"); } };
   void bad;
@@ -98,9 +97,8 @@ test("移せない時は発言を送らない（ok:false）。journal は残り�
 });
 
 test("別種へ（claude → codex）・同種別 account・最後の 1 件 → 追加で戻る: 知らせが出て、file を跨いでも 1 行だけ", async () => {
-  const { mgr, handover, events } = await build({ agents: [A1, A3, A2], defaultAgentId: "a-1", main: [{ name: "s1", agentId: "a-1", conversationId: "c1" }, { name: "s2", agentId: "a-2", conversationId: "c2" }] });
-  await handover.remove("a-1");
-  await mgr.reloadFromDisk();
+  const { mgr, handover, port, events } = await build({ agents: [A1, A3, A2], defaultAgentId: "a-1", main: [{ name: "s1", agentId: "a-1", conversationId: "c1" }, { name: "s2", agentId: "a-2", conversationId: "c2" }] });
+  await port.remove("a-1");
   const all = [...rows("sessions.json"), ...rows("agent-sessions.json")];
   assert.equal(all.filter((r) => r.name === "s1").length, 1);
   assert.equal(events.some((e) => e.reason === "updated" && e.name === "s1"), true);
