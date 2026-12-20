@@ -21,17 +21,18 @@ export function startInteractive(deps: JaiRunDeps, request: RunRequest, signal: 
   const fail = (code: RunErrorCode, message: string) =>
     finish({ kind: "run_end", result: { outcome: "error", durationMs: Date.now() - startedAt, error: { code, message } } });
   const session = makeSession(deps, request, {
-    instructions: request.appendInstructions,
+    instructions: request.instructions,
     emit: (outs) => { for (const o of outs) { const e = toRuntime(o); if (e) q.push(e); } },
     decide: async (ask, sig) => {
       if (autoAllow) return { decision: "allow" };
       const r = await deps.agent.approval({ askId: ask.askId, toolName: ask.toolName, input: ask.input, mode: "interactive", signal: sig });
       return r.decision === "allow" ? { decision: "allow" } : { decision: "deny", reason: r.reason };
     },
-    onProcess: (pid) => request.hooks?.onSpawn?.({ pid, pgid: pid }),
+    onProcess: (pid) => { if (!ended) request.hooks?.onSpawn?.({ pid, pgid: pid }); },
     onFail: (code, text) => fail(code === "process_exited" || code === "protocol_error" || code === "restart_failed" ? "crashed" : classifyStartFailure(text).code, text),
   });
-  const ready = session.start().then((r) => {
+  const ready = Promise.resolve().then(() => (ended ? { ok: false as const, reason: "state" as const, message: "closed" } : session.start())).then((r) => {
+    if (ended) return false;
     if (!r.ok) {
       const c = classifyStartFailure(r.message ?? "start failed");
       fail(c.code, c.message);

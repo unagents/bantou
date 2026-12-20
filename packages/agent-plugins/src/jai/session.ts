@@ -265,6 +265,8 @@ export function createJaiSession(o: JaiSessionOptions): JaiSession {
       { timeoutMs: o.readyTimeoutMs ?? DEFAULT_JAI_READY_TIMEOUT_MS },
     );
     if (!r.ok) return { ok: false, reason: "initialize", message: protocolBroken ? "start: protocol" : startError(r) };
+    // 起動の途中で止められていたら、遅れて起きた実行子は自分で止める
+    if (stopping) { if (!d.exited) await d.stop(); return { ok: false, reason: "initialize", message: "stopped" }; }
     rememberSessionId(r.sessionId);
     return { ok: true };
   };
@@ -316,7 +318,7 @@ export function createJaiSession(o: JaiSessionOptions): JaiSession {
 
   return {
     async start() {
-      if (started) return { ok: false, reason: "state" };
+      if (started || stopping) return { ok: false, reason: "state" };
       started = true;
       o.onRunning?.();
       const r = await launch(o.resumeSessionId ?? null);

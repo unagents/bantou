@@ -14,7 +14,7 @@ export function startWorkerRun(deps: JaiRunDeps, request: RunRequest, signal: Ab
   let lastText = "";
   let failure: { code: RunErrorCode; message: string } | null = null;
   let timer: NodeJS.Timeout | undefined;
-  const instructions = [request.appendInstructions, request.outputSchema ? jaiSchemaInstruction(request.outputSchema) : undefined].filter(Boolean).join("\n\n") || undefined;
+  const instructions = [request.instructions, request.outputSchema ? jaiSchemaInstruction(request.outputSchema) : undefined].filter(Boolean).join("\n\n") || undefined;
 
   const finish = (result: RunEnd["result"]) => {
     if (ended) return;
@@ -53,7 +53,7 @@ export function startWorkerRun(deps: JaiRunDeps, request: RunRequest, signal: Ab
       }
     },
     decide: denyAll,
-    onProcess: (pid) => request.hooks?.onSpawn?.({ pid, pgid: pid }),
+    onProcess: (pid) => { if (!ended) request.hooks?.onSpawn?.({ pid, pgid: pid }); },
     onFail: (code, text) => err(code === "process_exited" || code === "protocol_error" || code === "restart_failed" ? "crashed" : classifyStartFailure(text).code, text),
   });
 
@@ -61,8 +61,9 @@ export function startWorkerRun(deps: JaiRunDeps, request: RunRequest, signal: Ab
   if (signal.aborted) onAbort(); else signal.addEventListener("abort", onAbort, { once: true });
   if (request.timeoutMs) timer = setTimeout(() => err("timed_out", `timed out after ${request.timeoutMs}ms`, { timedOut: true }), request.timeoutMs);
 
-  void session.start().then((r) => {
-    if (ended) return;
+  // 呼び出しの直後の abort に勝てるよう、実行子は 1 tick 待ってから起こす（起こした後に止められた子は plugin が止める）
+  void Promise.resolve().then(() => (ended ? { ok: false as const, reason: "state" as const, message: undefined } : session.start())).then((r) => {
+    if (ended) { void session.stop(); return; }
     if (!r.ok) { const c = classifyStartFailure(r.message ?? "start failed"); return err(c.code, c.message); }
     if (!session.send(request.input.text, { text: request.input.text, from: { kind: "user" } })) err("crashed", "could not send the input");
   });

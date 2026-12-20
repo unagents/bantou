@@ -57,7 +57,7 @@ function input(p) {
   if (text === "hold") return;
   if (text === "die") process.exit(7);
   if (text === "fatal") return fatal("exited", undefined, "host exited");
-  if (text === "ask" || text === "ask-nested") {
+  if (text === "ask" || text === "ask-nested" || text.startsWith("ask:")) {
     runEvent({ type: "approval.required", toolUseID, toolName: "shell" });
     const args = text === "ask-nested" ? { command: "rm x", options: { a: 1, b: [true, null, { x: "y", z: 2 }] } } : { command: "rm x" };
     const id = `p-${++pid}`;
