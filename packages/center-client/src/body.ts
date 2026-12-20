@@ -8,6 +8,8 @@ const DRAIN_FACTOR = 4;
 
 /** The most time spent dropping an unread body so the refusal can still reach the client. */
 const DRAIN_MS = 5000;
+/** No byte for this long: the client is not sending the body (it waits for the answer), so answer now. */
+const DRAIN_IDLE_MS = 300;
 
 export type BodyRead = { ok: true; text: string } | { ok: false };
 export type BytesRead = { ok: true; bytes: Buffer } | { ok: false };
@@ -23,7 +25,7 @@ export async function readBodyLimited(req: IncomingMessage, max = MAX_BODY_BYTES
 }
 
 /**
- * Drop the body that was refused without keeping it: up to `max * 4` bytes and `DRAIN_MS`, whichever comes first.
+ * Drop the body that was refused without keeping it: up to `max * 4` bytes, `DRAIN_MS`, or a pause of `DRAIN_IDLE_MS` without bytes, whichever comes first.
  * Closing a connection with an unread body makes the OS reset it, and the client then loses the 413/415 that was
  * already sent. Resolves when the body ended, the connection went away, or a bound was reached (never throws).
  */
@@ -32,8 +34,10 @@ export function drainBody(req: IncomingMessage, max = MAX_BODY_BYTES): Promise<v
   return new Promise((resolve) => {
     let total = 0;
     const timer = setTimeout(done, DRAIN_MS);
+    let idle = setTimeout(done, DRAIN_IDLE_MS);
     function done() {
       clearTimeout(timer);
+      clearTimeout(idle);
       req.off("data", onData);
       req.off("end", done);
       req.off("error", done);
@@ -43,6 +47,8 @@ export function drainBody(req: IncomingMessage, max = MAX_BODY_BYTES): Promise<v
     }
     function onData(c: Buffer | string) {
       total += typeof c === "string" ? Buffer.byteLength(c) : c.length;
+      clearTimeout(idle);
+      idle = setTimeout(done, DRAIN_IDLE_MS);
       if (total > max * DRAIN_FACTOR) done();
     }
     req.on("data", onData);
