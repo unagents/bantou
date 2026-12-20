@@ -46,13 +46,23 @@ export interface WorkerHit {
 const isString = (v: unknown): v is string => typeof v === "string" && v.length > 0;
 const isNullableString = (v: unknown): v is string | null => v === null || typeof v === "string";
 
+/**
+ * file に書く形。Claude 以外の plugin の worker は、前の版の server（plugin_id を知らず、session_id を Claude の会話として --resume する）が
+ * Claude として誤って再開しないよう、session_id を null にして plugin_session_id へ移す（前の版は読み飛ばす）。読む側（parseWorkerState）が戻す。
+ */
+function toStored(st: WorkerState): Record<string, unknown> {
+  if (st.plugin_id === undefined || st.plugin_id === "claude") return st as unknown as Record<string, unknown>;
+  const { session_id, ...rest } = st;
+  return { ...rest, session_id: null, plugin_session_id: session_id };
+}
+
 /** 記録 1 つの形を確かめる。合わなければ undefined。 */
 export function parseWorkerState(d: unknown): WorkerState | undefined {
   const o = d as Record<string, unknown> | null;
   if (
     typeof o !== "object" || o === null || Array.isArray(o) ||
     !isString(o.worker_id) || !isValidWorkerId(o.worker_id) ||
-    !isString(o.session_id) ||
+    !(isString(o.session_id) || (o.session_id === null && isString(o.plugin_session_id) && isString(o.plugin_id) && o.plugin_id !== "claude")) ||
     !isString(o.parent_id) ||
     !isString(o.ws) ||
     (o.center_name !== undefined && !isString(o.center_name)) ||
@@ -70,7 +80,7 @@ export function parseWorkerState(d: unknown): WorkerState | undefined {
   }
   return {
     worker_id: o.worker_id,
-    session_id: o.session_id,
+    session_id: o.session_id === null ? (o.plugin_session_id as string) : o.session_id,
     parent_id: o.parent_id,
     ws: o.ws,
     ...(o.center_name !== undefined ? { center_name: o.center_name } : {}),
@@ -206,7 +216,7 @@ export function createStateStore(workspace: string, log: (msg: string) => void =
       const b = await book(capName);
       b.records.set(state.worker_id, { ...state });
       // 書く中身は、置き換えた時点のメモリの写し（後の put の写しが後に書かれる）
-      const text = JSON.stringify({ workers: [...b.records.values()] }, null, 2) + "\n";
+      const text = JSON.stringify({ workers: [...b.records.values()].map(toStored) }, null, 2) + "\n";
       const p = b.chain.then(() => write(capName, text));
       b.chain = p.catch(() => {});
       return p;
