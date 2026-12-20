@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { collapseSessionRows, JOURNAL_FILE } from "../src/agent-delete-handover.js";
+import { collapseSessionRows, heldOf, JOURNAL_FILE, moveRow } from "../src/agent-delete-handover.js";
 import { mutationResolvers } from "../src/graphql/resolvers/mutation.js";
 import { def, HandoverCenter, until, type Row } from "./helpers/handover-center.js";
 
@@ -366,6 +366,71 @@ test("未割当になった後に、動いたままだった旧い起動の会�
   await c.mgr.conversationSend("s", "/clear");
   await until(() => prev(h.row("s")).includes("a-2/claude/s-clear"), "遅れた id が履歴に入る");
   assert.deepEqual([h.row("s")!.conversationId, h.row("s")!.unassignedBy?.agentId, prev(h.row("s"))], [undefined, "a-2", ["a-2/claude/s1", "a-2/claude/s-clear"]]);
+}));
+
+// ---- 保存と引き継ぎの重なり ----
+const held = (): { p: Promise<void>; open: () => void } => { let open!: () => void; const p = new Promise<void>((r) => (open = r)); return { p, open }; };
+test("書く途中の遅い保存が在る時の削除: 保存が済むのを待つ（旧い行の保存が、後から引き継ぎを上書きしない）", () => withCenter("usable", async (h) => {
+  h.seed({ agents: [A1, A2], defaultAgentId: "a-1", main: [{ name: "s", agentId: "a-2", sleeping: true }] });
+  const slow = held();
+  let arm = false;
+  let reached = false;
+  let persist!: () => Promise<void>;
+  const c = await h.boot({ persistProbe: (p) => { persist = p; }, onSave: async () => { if (arm) { arm = false; reached = true; await slow.p; } } });
+  arm = true;
+  const saving = persist(); // 旧い行の中身を決めた所で止まる
+  await until(() => reached, "保存が書く前で止まる");
+  const removing = c.port.remove("a-2");
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(h.row("s")!.agentId, "a-2", "保存が済むまで、引き継ぎは書かない");
+  slow.open();
+  await Promise.all([saving, removing]);
+  assert.equal(h.row("s")!.agentId, "a-1");
+}));
+test("引き継ぎの途中で始まった遅い保存: 引き継ぎが済んでから、移った行で書く", () => withCenter("usable", async (h) => {
+  h.seed({ agents: [CX, A2], defaultAgentId: "cx", main: [{ name: "s", agentId: "a-2", sleeping: true }] });
+  const plan = held();
+  let planning = false;
+  let saves = 0;
+  let persist!: () => Promise<void>;
+  const c = await h.boot({ persistProbe: (p) => { persist = p; }, onSave: async () => { saves++; await new Promise((r) => setTimeout(r, 60)); }, makeHandoff: async () => { planning = true; await plan.p; return { id: "h1", stored: "file" }; } });
+  saves = 0;
+  const removing = c.port.remove("a-2");
+  await until(() => planning, "引き継ぎの計画の途中");
+  const saving = persist();
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(saves, 0, "引き継ぎの間は、保存の中身を決めない");
+  plan.open();
+  await Promise.all([removing, saving]);
+  assert.deepEqual([h.main().length, h.row("s")!.agentId, h.row("s")!.agent], [0, "cx", "codex"]);
+}));
+
+// ---- 「計画の時の定義のままの時だけ」の守り ----
+test("moveRow: 定義・種類・未割当の印のどれかが計画の時と違う行、もう移した行には当てない", () => {
+  const row = { name: "s", agentId: "a-2", conversationId: "c", createdAt: "t" };
+  const move = { name: "s", held: heldOf(row), from: { agentId: "a-2", kind: "claude" }, to: { agentId: "a-1", kind: "claude" }, at: "T" };
+  const next = moveRow(row, move)!;
+  assert.equal(next.agentId, "a-1");
+  assert.equal(moveRow(next, move), null, "2 度目は当てない");
+  for (const [what, changed] of Object.entries({ 別の定義: { agentId: "a-3" }, 定義の無い行: { agentId: undefined }, 種類: { agent: "codex" }, 未割当の印: { unassignedBy: { agentId: "a-2", at: "t" } } }))
+    assert.equal(moveRow({ ...row, ...changed }, move), null, what);
+  assert.ok(moveRow({ ...row, conversationId: "c2", settings: { x: 1 }, name: "改名" }, move), "ほかの項目が替わっただけなら当てる");
+});
+test("割り当て直しが途中で止まった後に、利用者が別の定義を選んだ session は、続きで上書きしない", () => withCenter("usable", async (h) => {
+  const un = (name: string): Row => ({ name, agentId: "a-2", sleeping: true, unassignedBy: { agentId: "a-2", at: "t", wasSleeping: true } });
+  h.seed({ agents: [A1], defaultAgentId: "a-1", main: [un("s"), un("t")] });
+  let failAt: string | null = "write:sessions.json";
+  const c = await h.boot({ fault: (p) => { if (p === failAt) throw new Error(`fault ${p}`); } });
+  await assert.rejects(c.port.assignUnassigned!("a-1"), /fault/);
+  failAt = null;
+  h.writeAgents([A1, A3], "a-1");
+  await c.mgr.setAgent("s", "a-3", { refusal: () => null });
+  for (const where of ["続きの後", "起動し直した後"]) {
+    if (where === "続きの後") await c.port.remove("a-none").catch(() => undefined);
+    else await restart(h);
+    assert.deepEqual([h.row("s")!.agentId, h.row("t")!.agentId, h.row("t")!.unassignedBy], ["a-3", "a-1", undefined], where);
+  }
+  assert.equal(h.journal(), null);
 }));
 
 // ---- 起動の途中 ----

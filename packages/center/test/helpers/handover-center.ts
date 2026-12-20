@@ -71,6 +71,10 @@ export interface BootOpts {
   brokenAgents?: { has(id: string): boolean };
   /** sessions.json を読んだ後、手元に並べる前に待たせる（起動の途中の場面）。 */
   onLoad?: () => Promise<void>;
+  /** sessions.json の保存で、中身を決めた後・書く前に待たせる（遅い保存の場面）。 */
+  onSave?: () => Promise<void> | void;
+  /** 保存の列を受け取る（直列の外からの保存を起こす。createSessionManager の testPersistProbe）。 */
+  persistProbe?: (persist: () => Promise<void>) => void;
   /** 前の版の接続の設定（createSessionManager の legacyConnections）。 */
   legacyConnections?: unknown;
 }
@@ -120,7 +124,8 @@ export class HandoverCenter {
     mgr = createSessionManager({
       config: parseConfig({ conversationView: false, workspace: join(this.dir, "ws") }, join(this.dir, "c.json")),
       supervisor: fakeSupervisor(regs, launches, o.onLaunch),
-      store: { ...main, load: held(main.load)!, loadStrict: held(main.loadStrict) },
+      ...(o.persistProbe ? { testPersistProbe: o.persistProbe } : {}),
+      store: { ...main, save: async (items: Row[] | (() => Row[])) => { const snap = typeof items === "function" ? items() : items; await o.onSave?.(); return main.save(snap as never); }, load: held(main.load)!, loadStrict: held(main.loadStrict) },
       agentStore: createJsonListStore<SavedSession>(join(this.dir, "agent-sessions.json"), (m) => void this.logs.push(m)),
       log: (m: string) => void this.logs.push(m),
       waitMs: 0,

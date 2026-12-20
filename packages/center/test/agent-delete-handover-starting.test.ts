@@ -143,3 +143,21 @@ test("起動の続きに失敗した削除が、復帰の入口で終わって�
     assert.deepEqual([h.row("s")!.agentId, h.row("s")!.conversationId, prev(h.row("s")), c.launches.map((l) => l.agentId)], ["a-1", "s1", ["c-old"], ["a-1"]]);
   } finally { await h.close(); }
 });
+test("復帰で前の session を起こしている間の削除: まだ起こしていない行も手元で移り、新しい定義で起きる", async () => {
+  const gate = gateAt("定義を引いた後");
+  const h = new HandoverCenter("usable");
+  try {
+    h.seed({ agents: [A1, A2], defaultAgentId: "a-1", main: [{ name: "first", agentId: "a-1" }, OLD, { name: "z", agentId: "a-2", sleeping: true }] });
+    gate.arm();
+    const booting = h.boot({ onLaunch: gate.onLaunch });
+    await gate.reached; // first を起こしている途中。s と z は、読んだだけでまだ並んでいない
+    const c = h.last! as Row;
+    assert.deepEqual((await c.port.remove("a-2") as Row).deferred, []);
+    gate.open();
+    await booting;
+    await until(() => h.row("s")?.conversationId === "s1", "s の会話の id");
+    assert.deepEqual(c.launches.map((l: Row) => [l.name, l.agentId]), [["first", "a-1"], ["s", "a-1"]], "消した定義で起こさない");
+    for (const n of ["s", "z"]) assert.equal(h.row(n)!.agentId, "a-1", `${n}: 次の保存で戻らない`);
+    assert.deepEqual([prev(h.row("s")), c.mgr.list().find((x: Row) => x.name === "z").agentId], [["c-old"], "a-1"]);
+  } finally { gate.open(); await h.close(); }
+});
