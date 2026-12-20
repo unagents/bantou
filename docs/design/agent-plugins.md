@@ -184,3 +184,11 @@ RunErrorCode = auth_missing | permission_denied | unsupported_platform | executa
 - 渡す `model` の意味: その run を始めた時に、その session に設定されていたモデルの値。既定のままなら `null`。実行子が解決した実モデル名ではない（center の session の設定と比べる為）。
 - 再開・停止では `advance()` を呼ぶ。モデルが前の run と違えば `onRunEnd` が自分で世代を進める。
 - supervisor（#8）/ Center: モデル変更・起こし直し（起動・再開・リセッション・眠りからの起床）・agent の切り替え（眠っている session の種類替えを含む）で `onUsageEpoch` を呼び、使用量の世代を進める。値（`measured: true`）は `runModel`（string か null）と `runAgeMs`（有限で 0 以上）が揃い、世代が合う時だけ受ける。「測れない」は、旧い run の物と分かれば捨て、情報が欠けていれば前の値を消す。
+
+### 切り替わった今の形（S3a〜S3d）
+
+- Claude・Codex・一時チャットの会話は、共通の管理（`conversation/agent-conversation.ts`）+ 各 plugin（Claude は `startInteractive`、Codex は app-server の対話）で動く。`ConversationSupervisor.capabilities` の型は契約の `HandleCapabilities | null` に 1 つに揃え、Codex の薄い包みは外した。画面・GraphQL へ出る値は変えない（supervisor の capabilities は外へ使われていない）。
+- 一時チャット（`temp/temp-chats.ts`）: `claudeInteractivePlugin`（`agents/claude/conversation.ts` で共有）+ `createAgentConversation`。道具の判定（`judgeTool`）は plugin の `approval` の中で行い、allow / deny は画面に出さず返し、ask だけ `approvalBridge(askBroker, reason)` で AskBroker へ。`maxRestarts: 0`、`initializeTimeoutMs` と `startTimeoutMs` は同じ値。実行 file の存在は見ない（`resolveClaude`）。起動失敗の log の stderr と pid は、driverFactory の包みで横取りする。
+- `providerOptions.codex.extraArgs`: Codex の app-server の起動に足す引数（agent-bridge の対話の plugin が受ける）。
+- 消した物: `conversation/codex-conversation-supervisor.ts`・`codex-app-server-driver.ts`・`codex-app-server-types.ts`（S3b）。
+- まだ残す物: `conversation/conversation-supervisor.ts` の `createConversationSupervisor` 本体と、それを使う test（16 file）。本番の呼び出しは無くなった（JAI は型と `SupervisorState` 等だけを使う）。test を共通の管理へ移してから本体・`claude-stream-driver.ts` / `control-channel.ts` / `capabilities.ts` の再 export を消す（次の回）。

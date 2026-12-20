@@ -63,7 +63,6 @@ test("起動 → initialize → ready → 最初の発言が送られ応答が h
   const t = setup({ firstMessage: { text: "hello" } });
   const s = t.mk();
   assert.deepEqual(await s.start(), { ok: true });
-  assert.ok(s.capabilities?.hasFeature("msg_lifecycle_v1"));
   assert.equal(s.sessionId, "s1");
   await until(() => t.kinds().includes("turn_end"));
   const k = t.kinds();
