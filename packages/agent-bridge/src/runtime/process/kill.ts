@@ -1,5 +1,6 @@
 /** process group への signal（node 用）。3 箇所に在った実装の差を option で残している。 */
 import type { ChildProcess } from "node:child_process";
+import { DEFAULT_CLOSE_GRACE_MS } from "../guard.ts";
 
 export type KillTarget = Pick<ChildProcess, "pid" | "kill">;
 
@@ -38,6 +39,14 @@ export function killGroup(child: KillTarget, signal: NodeJS.Signals, opts: KillG
       /* 居ない */
     }
   }
+}
+
+/**
+ * 子を止める段（stdin を閉じる → closeGraceMs → SIGTERM → killGraceMs → SIGKILL）を、閉じる上限（request の closeGraceMs）の中に収める。
+ * 段の合計が上限を越えると、子が終わる前に包みが終端を出し、動いていた subagent・道具を閉じる event が捨てられる。
+ */
+export function stopStages(limitMs: number = DEFAULT_CLOSE_GRACE_MS): { closeGraceMs: number; killGraceMs: number } {
+  return { closeGraceMs: Math.floor(limitMs * 0.6), killGraceMs: Math.floor(limitMs * 0.2) };
 }
 
 /** 子の process group が残っているか（leader が先に終わっても、孫が居れば true）。 */

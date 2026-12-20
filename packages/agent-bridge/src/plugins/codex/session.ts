@@ -69,6 +69,7 @@ export type CodexSessionOptions = {
   initializeTimeoutMs?: number;
   defaultTimeoutMs?: number;
   closeGraceMs?: number;
+  killGraceMs?: number;
   maxRestarts?: number;
   driverFactory?: (o: CodexAppServerDriverOptions) => CodexAppServerDriver;
   clientInfo?: { name: string; version: string };
@@ -199,6 +200,7 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
       extraArgs: o.extraArgs,
       defaultTimeoutMs: o.defaultTimeoutMs,
       closeGraceMs: o.closeGraceMs,
+      killGraceMs: o.killGraceMs,
       onNotification: (n) => {
         if (driver !== d) return;
         if (held) held.push(n);
@@ -274,7 +276,7 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
       const expected = turnId;
       const outcome = d.turnSteer({ threadId: tid, input, expectedTurnId: expected }).then((r): CodexSendOutcome | Promise<CodexSendOutcome> => {
         if (r.ok) return { ok: true };
-        if (driver === d) hooks.onNotice("warn", "steer_failed", r.error?.message ?? r.kind);
+        if (driver === d && !stopping) hooks.onNotice("warn", "steer_failed", r.error?.message ?? r.kind);
         // turn が終わった直後の追加の発言: app-server が「はっきり断った」（JSON-RPC の error の応答）時だけ、1 回だけ turn/start で送り直す。
         // 時間切れ・切断・書けなかった（届いたか分からない）時は送り直さない（二重に送らない）。断りの文は見ず、code と型だけで決める。
         if (r.kind === "error" && r.error?.code === RPC_INVALID_REQUEST && driver === d && !stopping && (state === "ready" || state === "busy")) {
@@ -297,7 +299,7 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
         ...(perm ? { approvalPolicy: perm.approvalPolicy, sandboxPolicy: sandboxPolicyOf(perm.sandbox, roots, o.workspaceWriteNetworkAccess === true) } : {}),
       })
       .then((r): CodexSendOutcome => {
-        if (driver !== d) return { ok: false, message: "app-server が止まりました" };
+        if (driver !== d || stopping) return { ok: false, message: "app-server が止まりました" }; // 止めた為に答えが来ないのは、失敗として知らせない
         hooks.onTurnStart?.(r.ok);
         if (r.ok) {
           if (typeof r.result.turn?.id === "string" && state === "busy") turnId ??= r.result.turn.id;
