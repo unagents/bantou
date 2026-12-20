@@ -31,6 +31,8 @@ export type InteractiveDeps = AgentDeps & {
   initializeTimeoutMs?: number;
   /** 起こし直しの上限（既定 1） */
   maxRestarts?: number;
+  /** stream の driver の作り方（test の差し替え。既定 startClaudeStream）。 */
+  driverFactory?: typeof startClaudeStream;
   /** 画像を content に入れる上限（byte）。test 用。 */
   maxImageBytes?: number;
   /** ready（最初の idle）までの send を待たせる上限（ms）。既定 60 秒。 */
@@ -275,7 +277,7 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
     normalizer = createNormalizer({ sessionId: sessionId ?? "" });
     streamingId = null;
     initSeen = false;
-    const d = startClaudeStream({
+    const d = (deps.driverFactory ?? startClaudeStream)({
       claudePath: claudePath!,
       cwd: request.cwd,
       env: request.env,
