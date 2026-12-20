@@ -165,3 +165,47 @@ test("前の版が書いた形（agentId の無い行・agent-sessions.json に 
   assert.equal(rows("sessions.json")[0].conversationId, "c1", "claude の行の会話 id は noteConversation で変わらない");
   assert.equal(rows("agent-sessions.json")[0].agentId, "a-3", "codex の行は別 file のまま");
 });
+
+// ---- 前の版（公開版 3e58eeed の SavedSession）が書く形の fixture ----
+const PREV_FULL = { conversation: true, sleeping: true, sleepHandoff: { id: "h1", stored: "file", session: "full" }, waking: true, turnCut: true, settings: { instructions: "i", mcpServers: { x: {} } }, conversationId: "cv", unknownField: { keep: 1 } };
+
+test("前の版が書いた codex の行（agent: codex・agentId 無し・agent-sessions.json）: codex の定義が 1 件ならその定義に割り当たり、その削除で既定へ移る", async () => {
+  await writeFile(join(dir, "agents.json"), JSON.stringify({ version: 2, defaultAgentId: "a-1", agents: [A1, A3] }));
+  const base = { path: join(dir, "p"), permissionMode: "acceptEdits", createdAt: "2026-01-02T00:00:00.000Z" };
+  await writeFile(join(dir, "sessions.json"), "[]");
+  await writeFile(join(dir, "agent-sessions.json"), JSON.stringify([{ ...base, name: "old-cx", agent: "codex", conversationId: "cx-1", agentConfig: { model: "gpt-old" } }]));
+  const b = await boot();
+  const est = await b.port.estimate("a-3");
+  assert.deepEqual(est.moves.map((m: any) => [m.name, m.fromAgentId, m.toAgentId]), [["old-cx", "a-3", "a-1"]]);
+  await b.port.remove("a-3");
+  const l = named("old-cx");
+  assert.equal(l.length, 1);
+  assert.equal(rows("agent-sessions.json").length, 0, "claude へ移ったので agent-sessions.json から出る");
+  assert.equal(l[0].agentId, "a-1"); assert.equal(l[0].agent, undefined);
+  assert.equal(l[0].conversationId, undefined);
+  assert.equal(l[0].previousSessions[0].providerSessionId, "cx-1");
+});
+
+test("前の版の全部の項目を持つ行（conversation・sleeping・sleepHandoff・waking・turnCut・settings・agentId 無しの claude）: claude の定義が 1 件ならその定義に割り当たり、項目は残る（turnCut と会話の id だけ外れる）", async () => {
+  await seed([A1, A3], "a-1", [{ ...PREV_FULL, name: "full" }]);
+  const b = await boot();
+  await b.port.remove("a-1"); // 唯一の claude の定義 → codex（a-3）へ
+  const l = named("full");
+  assert.equal(l.length, 1);
+  const r = l[0];
+  assert.equal(r.agentId, "a-3"); assert.equal(r.agent, "codex");
+  assert.equal(rows("sessions.json").length, 0);
+  assert.deepEqual([r.conversation, r.sleeping, r.sleepHandoff, r.waking, r.settings, r.unknownField], [true, true, PREV_FULL.sleepHandoff, true, PREV_FULL.settings, { keep: 1 }]);
+  assert.equal(r.turnCut, undefined); assert.equal(r.conversationId, undefined);
+  assert.equal(r.previousSessions[0].providerSessionId, "cv");
+});
+
+test("agentId の無い claude の行: claude の定義が 2 件ある時は、どちらの削除でも移らない（行は変わらない）", async () => {
+  await seed([A1, A2], "a-1", [{ name: "loose", conversationId: "c0" }]);
+  const b = await boot();
+  assert.deepEqual((await b.port.estimate("a-2")).moves, []);
+  assert.deepEqual((await b.port.estimate("a-1")).moves, []);
+  await b.port.remove("a-2");
+  const r = named("loose")[0];
+  assert.equal(r.agentId, undefined); assert.equal(r.conversationId, "c0");
+});
