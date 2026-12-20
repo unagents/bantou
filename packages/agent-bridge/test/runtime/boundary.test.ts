@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { OWN, browserViolations, depViolations, pkgsDir, specifiers, violations, walk, workspaceNames } from "./boundary-lib.ts";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 
 const here = join(pkgsDir, "agent-bridge", "test", "runtime", "x.ts");
@@ -44,7 +44,7 @@ describe("boundary", () => {
     const bad: string[] = [];
     for (const pkg of OWN) {
       bad.push(...depViolations(join(pkgsDir, pkg, "package.json"), names));
-      for (const dir of ["src", "test"]) for (const f of walk(join(pkgsDir, pkg, dir))) bad.push(...violations(readFileSync(f, "utf8"), f, names));
+      for (const dir of ["src", "test", "scripts"]) for (const f of walk(join(pkgsDir, pkg, dir))) bad.push(...violations(readFileSync(f, "utf8"), f, names));
     }
     assert.deepEqual(bad, []);
   });
@@ -66,7 +66,18 @@ describe("old package names are gone", () => {
     // 旧い名前は連結で作る（この file 自身が引っかからないように）
     const old = ["agent-" + "runtime", "agent-" + "plugins"].map((o) => new RegExp(o + "(?!\\.md)"));
     const root = join(pkgsDir, "..");
-    const files = execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8" }).split("\0").filter((f) => f && !f.startsWith("docs/") && !f.startsWith("reports/") && existsSync(join(root, f)));
+    // git の管理下（root に .git がある）なら git ls-files。git の無い写し（git archive の展開）は dir を歩く。失敗は握りつぶさない
+    const SKIP = new Set(["node_modules", ".git", "dist", ".output", ".nuxt", "target", ".jai-sdk", "docs", "reports"]);
+    const walkAll = (rel: string): string[] => readdirSync(join(root, rel), { withFileTypes: true }).flatMap((e) => {
+      const r = rel ? rel + "/" + e.name : e.name;
+      if (e.isDirectory()) return SKIP.has(e.name) ? [] : walkAll(r);
+      return e.isFile() ? [r] : [];
+    });
+    const listed = existsSync(join(root, ".git"))
+      ? execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8", env: { ...process.env, GIT_CEILING_DIRECTORIES: join(root, "..") } }).split("\0")
+      : walkAll("");
+    const files = listed.filter((f) => f && !f.startsWith("docs/") && !f.startsWith("reports/") && existsSync(join(root, f)));
+    assert.ok(files.length >= 50, `too few files seen: ${files.length}`);
     const bad = files.filter((f) => { const t = readFileSync(join(root, f)); return !t.includes(0) && old.some((o) => o.test(t.toString("utf8"))); });
     assert.deepEqual(bad, []);
     assert.ok(!existsSync(join(pkgsDir, "agent-" + "runtime")) && !existsSync(join(pkgsDir, "agent-" + "plugins")));
