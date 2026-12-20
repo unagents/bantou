@@ -50,6 +50,24 @@ export function releasedCenterTests(sizes: readonly (readonly [string, { width: 
       noLoop(stack);
     });
 
+    test(`${label}: 60 s (a fake clock) with the list open: the refusals do not grow`, async ({ page, stack }) => {
+      await page.setViewportSize(size);
+      stack.setSessions(["alpha"]);
+      stack.setAgentsV2(true); stack.setAgents112(true);
+      stack.setNamedAgents([CLAUDE, CODEX]);
+      await page.clock.install();
+      await page.goto("/");
+      await expect(page.getByTestId("side-row")).toHaveCount(1);
+      await page.clock.runFor(5_000);
+      const before = JSON.stringify([...stack.refused]);
+      const was = new Map(stack.refused);
+      await page.clock.runFor(60_000);
+      await page.waitForTimeout(500);
+      console.log(`REFUSED60[${label}] grown ${JSON.stringify([...stack.refused].filter(([k, n]) => n !== (was.get(k) ?? 0)).map(([k, n]) => [k.slice(0, 160), was.get(k) ?? 0, n]))}`);
+      expect(JSON.stringify([...stack.refused])).toBe(before);
+      noLoop(stack);
+    });
+
     test(`${label}: add a session (no model argument), the session's settings, the remote section is absent`, async ({ page, stack }) => {
       await page.setViewportSize(size);
       stack.setSessions(["alpha"]);
