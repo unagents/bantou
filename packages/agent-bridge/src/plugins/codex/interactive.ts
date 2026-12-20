@@ -196,6 +196,7 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
   else signal.addEventListener("abort", () => void close(), { once: true });
 
   return {
+    capabilities: { interrupt: true, setModel: "now", setPermissionMode: false, steer: false, images: false, contextUsage: false, resume: false },
     events: (async function* () {
       while (true) {
         const e = queue.shift();
@@ -210,6 +211,10 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
     async send(input) {
       if (ended) throw new AgentRuntimeError("run_closed", "the run is closed");
       await enqueue(input.text);
+      return { accepted: true, queued: false };
+    },
+    async setPermissionMode() {
+      throw new AgentRuntimeError("unsupported_operation", "setPermissionMode is not supported");
     },
     async interrupt() {
       if (!ended) await session.interrupt();
