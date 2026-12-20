@@ -19,6 +19,7 @@ import { readRemoteAgents } from "../src/remote-agent-record";
 import { createRemoteManager, type RemoteRecord } from "../src/remotes";
 import { createServerLink, type LinkClient, type LinkInbound, type LinkPeer } from "../src/server-link";
 import { createWorkerTracker } from "../src/worker-ws";
+import { waitUntil } from "./helpers/wait-until.js";
 
 const FAKE_CODEX = fileURLToPath(new URL("../../agent-bridge/test/plugins/codex/fixtures/fake-codex-worker.mjs", import.meta.url));
 const catalog = { schemaVersion: 1 as const, recommendedModelId: "m1", models: [{ id: "m1", label: "M1", value: "m1-value" }] };
@@ -219,7 +220,7 @@ test("b. JAI（合成）を選ぶ: JAI だけが動き、report が 1 回", { ti
   try {
     pick("jai", "m1");
     await send(r);
-    for (let i = 0; i < 500 && r.jaiStarts.length === 0; i++) await sleep(20);
+    await waitUntil("jai が起動する", () => r.jaiStarts.length > 0, { state: () => ({ jaiStarts: r.jaiStarts.length }) });
     assert.equal(r.jaiStarts.length, 1);
     r.jaiStarts[0]!.finish();
     const caps = await r.waitCap(1);
