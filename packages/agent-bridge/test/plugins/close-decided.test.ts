@@ -74,6 +74,27 @@ test("Claude 対話: 起動が済む前（理由が決まる前）の close は 
   assert.equal(runEnd(seen)[0].result.outcome, "cancelled");
 });
 
+test("Claude 対話: 失敗の turn の直後・その次の turn の途中で落ちても 1 回起こし直す。失敗の理由は、もう起こし直せない時の終端にだけ、最後の turn の物が付く", async () => {
+  const ctl = new AbortController();
+  const h = startInteractive(
+    { ...testDeps(), claudePath: process.execPath, prefixArgs: [SUP], fs: { ...testDeps().fs, exists: async () => true }, initializeTimeoutMs: 3000 },
+    { mode: "interactive", cwd: process.cwd(), profileRef: "p", modelValue: null, env: { PATH: process.env.PATH ?? "" }, permissionPolicy: { mode: "default" }, input: { text: "" }, closeGraceMs: 500 },
+    ctl.signal,
+  );
+  const seen: RuntimeEvent[] = [];
+  const reading = (async () => { for await (const e of h.events) seen.push(e); })();
+  const idles = () => seen.filter((e) => e.kind === "status" && e.state === "idle").length;
+  await until(() => idles() === 1);
+  await h.send({ text: "usage-limit" }); // 失敗の turn（is_error の result）
+  await until(() => idles() === 2);
+  await h.send({ text: "crash" }); // 次の turn の途中で落ちる
+  await until(() => idles() === 3); // 起こし直した
+  assert.equal(seen.filter((e) => e.kind === "divider").length, 1);
+  await h.send({ text: "crash" }); // 2 回目は起こし直せない
+  await reading;
+  assert.equal(runEnd(seen)[0].result.error?.code, "crashed", "前の turn の失敗（上限）を理由にしない");
+});
+
 test("Claude 対話: 失敗の turn の後に次の turn が成功すれば、その後の process の落ちは古い理由で終わらず、起こし直す", async () => {
   const ctl = new AbortController();
   const h = startInteractive(

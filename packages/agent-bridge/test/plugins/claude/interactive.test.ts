@@ -110,9 +110,10 @@ test("signal の abort で cancelled、子孫の process が残らない", async
 
 test("is_error / 非 success subtype の result は provider_error（文は元のまま）、認証切れは auth_missing", async () => {
   for (const [text, code] of [["iserr:Prompt is too long", "provider_error"], ["errsub", "provider_error"], ["iserr:Please run /login", "auth_missing"], ["iserr:Claude usage limit reached", "provider_error"]] as const) {
-    const h = startWith(mk(), req({ input: { text } }), new AbortController().signal);
+    // 偽の CLI は result の後に自分で終わる。もう起こし直せない時の終端に、最後の turn の失敗の理由が残る
+    const h = startWith(mk({ maxRestarts: 0 }), req({ input: { text } }), new AbortController().signal);
     const evs: RuntimeEvent[] = [];
-    for await (const e of h.events) evs.push(e); // 偽の CLI は result の後に自分で終わる
+    for await (const e of h.events) evs.push(e);
     await h.close();
     const r = end(evs);
     assert.equal(r.outcome, "error", text);

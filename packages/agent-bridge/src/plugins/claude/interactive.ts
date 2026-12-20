@@ -5,7 +5,8 @@
  * - 認証の home・env は request.env をそのまま子へ渡す（足し引きしない。親の claude の印を外すのは driver の今の動き）。
  * - 失敗は契約の error の code に対応させる（実行 file が無い = executable_missing、認証切れ = auth_missing、
  *   session が無い = session_missing、子の異常終了 = crashed）。
- * center の supervisor はまだこれを使わない（#8 で切り替える）。
+ * - 落ちた時: 起動が済んでいれば、理由に依らず 1 回だけ `--resume` で起こし直す。失敗の理由は、もう起こし直せずに終わる時の終端にだけ使う。
+ * center の会話・一時チャットは、共通の管理（conversation/agent-conversation.ts）からこれを使う。
  */
 import type { AgentDeps, AgentHandle, HandleCapabilities, RunRequest, SendReceipt, RunInput } from "../../runtime/index.ts";
 import type { RunEnd, RunErrorCode, RuntimeEvent } from "../../runtime/index.ts";
@@ -82,7 +83,13 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
   const hook = (f: (() => void) | undefined) => { try { f?.(); } catch (e) { deps.logger.debug(`claude interactive: hook が投げた: ${e instanceof Error ? e.name : "error"}`); } };
   let sessionId: string | undefined = request.resumeRef;
   let finalText: string | undefined;
+  /**
+   * 今の turn の失敗（失敗の result・認証切れ）。もう起こし直せずに終わる時の理由にだけ使い、起こし直すかどうかには使わない。
+   * 利用者の中断は失敗ではない。次の turn が始まった・成功した・起こし直した時に消す（古い理由で終わらない）。
+   */
   let failure: { code: RunErrorCode; message: string } | undefined;
+  /** 最初の起動（initialize）が済んだ。済む前に落ちたら、起こし直さず起動の失敗にする */
+  let launched = false;
   let spawnError: Error | undefined;
   let stderrTail = "";
   let normalizer: Normalizer = createNormalizer({ sessionId: sessionId ?? "" });
@@ -137,6 +144,7 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
   const setState = (next: SState, cause?: "output") => {
     if (next === state) return;
     state = next;
+    if (next === "busy") failure = undefined;
     if (next !== "ready" && next !== "busy") lastStatus = null;
     status(cause);
     wakeReady();
@@ -181,13 +189,14 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
           : Array.isArray(line.line.errors) ? line.line.errors.filter((x): x is string => typeof x === "string").join("; ") : "";
         const msg = t || "claude が error の result を返した";
         failure = { code: AUTH_RE.test(msg) ? "auth_missing" : "provider_error", message: msg };
-      } else failure = undefined; // 次の turn が成功した。前の turn の失敗を持ち越さない（その後に process が落ちたら、古い理由で終えず起こし直す）
+      } else failure = undefined;
     }
     const out = normalizer.push(line);
     let external = false;
     for (const o of out) {
       if (o.type !== "event") continue;
       if (o.event.kind === "notice" && o.event.code === "auth_required") failure = { code: "auth_missing", message: o.event.text };
+      if (o.event.kind === "turn_end" && o.event.result === "interrupted") failure = undefined; // 利用者の中断（CLI は is_error で返す）
       if (o.event.kind === "user_message") external = true;
       const body = bodyOf(o.event);
       emitBody(body.kind === "status" ? { ...body, record: true } : body);
@@ -360,8 +369,7 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
     channel?.close("exited");
     if (closing || signal.aborted || ended || state === "stopped" || state === "failed") return finish(e);
     closeRunning();
-    const retryable = !failure && !(AUTH_RE.test(stderrTail) || SESSION_RE.test(stderrTail));
-    if (!retryable || restarts >= maxRestarts || !sessionId) {
+    if (!launched || restarts >= maxRestarts || !sessionId) {
       state = "failed";
       if (!failure) emit({ kind: "notice", level: "error", code: "process_exited", text: "claude の process が止まりました" });
       return finish(e);
@@ -383,6 +391,7 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
       if (driver && !driver.exited) await driver.stop();
       return finish(null);
     }
+    failure = undefined; // 落ちる前の turn の失敗は、起こし直した後の終わりの理由にしない
     setState("ready");
   };
 
@@ -445,6 +454,7 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
       if (driver && !driver.exited) await driver.stop();
       return finish(null);
     }
+    launched = true;
     setState("ready");
   };
 
