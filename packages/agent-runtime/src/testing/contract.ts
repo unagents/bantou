@@ -1,7 +1,7 @@
 /** 契約 test。claude・codex・jai の plugin も `runContractSuite(() => plugin)` でそのまま通す。test 用の入口。 */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { AgentDeps, AgentPlugin, RunRequest } from "../contract.ts";
+import type { AgentDeps, AgentPlugin, RunMode, RunRequest } from "../contract.ts";
 import type { RunEnd, RunUsage, RuntimeEvent } from "../events.ts";
 import { createRegistry } from "../registry.ts";
 import { testDeps } from "./dummies.ts";
@@ -112,6 +112,57 @@ export function runContractSuite(name: string, make: () => AgentPlugin): void {
       assert.equal(reached, 0);
       assert.equal((await captured!.approval({ askId: "b", toolName: "Bash", input: {}, mode: "interactive", signal: sig })).decision, "allow");
       assert.equal(reached, 1);
+      for (const mode of [undefined, "other", "WORKER", null] as unknown as RunMode[]) {
+        assert.equal((await captured!.approval({ askId: "c", toolName: "Bash", input: {}, mode, signal: sig })).decision, "deny");
+      }
+      assert.equal(reached, 1, "only mode === interactive reaches the host");
     });
+
+    it("abort that wins the spawn race: the plugin stops the late child itself, and the host hears nothing after the terminal", async () => {
+      const p = make();
+      const deps = testDeps();
+      let launches = 0, kills = 0;
+      const spawns: string[] = [];
+      deps.cli = { launch: async () => {
+        launches++;
+        await new Promise((r) => setTimeout(r, 30));
+        return { stdout: (async function* () { /* none */ })(), write: async () => undefined, kill: async () => { kills++; }, exited: new Promise<number>(() => undefined) };
+      } };
+      const a = createRegistry([p]).create(p.manifest.id, deps);
+      const ac = new AbortController();
+      const h = a.start(baseRequest(p, { input: { text: "hold" }, hooks: { onSpawn: () => spawns.push("spawn"), onExit: () => spawns.push("exit") } }), ac.signal);
+      ac.abort();
+      const evs = await collect(h.events);
+      assert.equal((evs.at(-1) as RunEnd).result.outcome, "cancelled");
+      await h.close();
+      await new Promise((r) => setTimeout(r, 120));
+      assert.equal(kills, launches, "every child that was launched is stopped by the plugin");
+      assert.deepEqual(spawns.filter((x) => x === "spawn"), [], "no onSpawn reaches the host after the terminal");
+      assert.ok(!spawns.includes("exit"));
+    });
+
+    for (const how of ["close", "abort"] as const) {
+      it(`an unanswered permission request is cancelled (its signal aborts) when the run ${how}s`, async () => {
+        const p = make();
+        const deps = testDeps();
+        let seen: AbortSignal | undefined;
+        let settled = false;
+        deps.approval = (req) => new Promise((resolve) => {
+          seen = req.signal;
+          req.signal.addEventListener("abort", () => { settled = true; resolve({ decision: "deny" }); }, { once: true });
+        });
+        const a = createRegistry([p]).create(p.manifest.id, deps);
+        const ac = new AbortController();
+        const h = a.start(baseRequest(p, { mode: "interactive", input: { text: "ask:rm" } }), ac.signal);
+        for (let i = 0; i < 100 && !seen; i++) await new Promise((r) => setTimeout(r, 5));
+        assert.ok(seen, "the question reached the host");
+        assert.equal(seen.aborted, false);
+        if (how === "close") await h.close(); else ac.abort();
+        for (let i = 0; i < 100 && !seen.aborted; i++) await new Promise((r) => setTimeout(r, 5));
+        assert.equal(seen.aborted, true, "the question's signal is aborted by the plugin");
+        assert.equal(settled, true);
+        await h.close();
+      });
+    }
   });
 }

@@ -1,8 +1,8 @@
 import { AgentRuntimeError, wrapPluginError, type RunErrorCode } from "./errors.ts";
-import type { AgentHandle, AgentInstance, RunHooks, RunInput, RunMode } from "./contract.ts";
+import type { AgentHandle, AgentInstance, AgentLogger, RunHooks, RunInput, RunMode } from "./contract.ts";
 import type { RunEnd, RuntimeEvent } from "./events.ts";
 import type { AgentManifest } from "./manifest.ts";
-import { validateAgainstSchema } from "./schema.ts";
+import { findUnsupportedKeyword, validateAgainstSchema } from "./schema.ts";
 
 export type GuardOptions = {
   mode?: RunMode;
@@ -18,18 +18,20 @@ export type GuardOptions = {
 export const MAX_BUFFERED_EVENTS = 1000;
 export const DEFAULT_CLOSE_GRACE_MS = 5000;
 const OUTCOMES: readonly string[] = ["ok", "error", "cancelled"];
-export type ProcessState = { spawned: boolean; exited: boolean; fireExit(): void };
+/** terminated = 終端を出した後。以後の onSpawn・onExit は host へ届けない。 */
+export type ProcessState = { spawned: boolean; exited: boolean; terminated: boolean; fireExit(): void };
 
 /**
  * host の hooks を包む。onExit は onSpawn の後に限り、ちょうど 1 回、同期で呼ぶ（終端の event より前は guardHandle が守る）。
  * host の hook の例外は run を壊さない。
  */
-export function wrapHooks(hooks: RunHooks | undefined): { hooks: RunHooks; state: ProcessState } {
+export function wrapHooks(hooks: RunHooks | undefined, logger?: AgentLogger): { hooks: RunHooks; state: ProcessState } {
   const state: ProcessState = {
     spawned: false,
     exited: false,
+    terminated: false,
     fireExit() {
-      if (!state.spawned || state.exited) return;
+      if (!state.spawned || state.exited || state.terminated) return;
       state.exited = true;
       try { hooks?.onExit?.(); } catch { /* host の hook の例外は無視 */ }
     },
@@ -37,13 +39,25 @@ export function wrapHooks(hooks: RunHooks | undefined): { hooks: RunHooks; state
   return {
     state,
     hooks: {
-      onSpawn(p) { if (state.spawned) return; state.spawned = true; try { hooks?.onSpawn?.(p); } catch { /* 無視 */ } },
+      onSpawn(p) {
+        if (state.terminated) { try { logger?.warn("onSpawn after the run ended (not forwarded to host)", { pid: p?.pid }); } catch { /* 無視 */ } return; }
+        if (state.spawned) return; state.spawned = true; try { hooks?.onSpawn?.(p); } catch { /* 無視 */ }
+      },
       onExit: () => state.fireExit(),
       onRawLine(line) { try { hooks?.onRawLine?.(line); } catch { /* 無視 */ } },
     },
   };
 }
 
+const MAX_REASON = 200;
+/** signal.reason を終端の reason にする（Error は message、文字列はそのまま、長さは切る）。無ければ "aborted"。 */
+function abortReason(signal: AbortSignal): string {
+  const r: unknown = signal.reason;
+  let text: string | undefined;
+  if (typeof r === "string") text = r;
+  else if (r instanceof Error && !(r.name === "AbortError" && typeof DOMException !== "undefined" && r instanceof DOMException)) text = r.message;
+  return text ? text.slice(0, MAX_REASON) : "aborted";
+}
 const codeOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const errEnd = (code: RunErrorCode, message: string, startedAt: number): RunEnd => ({ kind: "run_end", result: { outcome: "error", durationMs: Date.now() - startedAt, error: { code, message } } });
 
@@ -59,6 +73,7 @@ function normalizeEnd(ev: RunEnd, opts: GuardOptions, startedAt: number): RunEnd
       if (opts.outputSchema && r.outcome === "ok") { r.outcome = "error"; r.error = { code: "output_invalid", message: problem }; }
     }
   }
+  else if (opts.outputSchema && r.outcome === "ok") { r.outcome = "error"; r.error = { code: "output_invalid", message: "outputSchema was given but no structuredOutput" }; }
   if (r.outcome === "error" && !r.error) r.error = { code: "provider_error", message: "error without detail" };
   if (r.outcome !== "error") delete r.error;
   return { kind: "run_end", result: r };
@@ -110,13 +125,14 @@ export function guardHandle(inner: AgentHandle, signal: AbortSignal, opts: Guard
     ended = true;
     signal.removeEventListener("abort", onAbort);
     opts.process?.fireExit();
+    if (opts.process) opts.process.terminated = true;
     queue.push(end);
     drain();
     const r = resumePump; resumePump = null; r?.();
     void closeInner();
   };
   const cancelled = (reason: string): RunEnd => ({ kind: "run_end", result: { outcome: "cancelled", durationMs: Date.now() - startedAt, reason } });
-  function onAbort() { finish(cancelled("aborted")); }
+  function onAbort() { finish(cancelled(abortReason(signal))); }
 
   if (signal.aborted) onAbort();
   else signal.addEventListener("abort", onAbort, { once: true });
@@ -187,7 +203,7 @@ export function guardHandle(inner: AgentHandle, signal: AbortSignal, opts: Guard
   };
 }
 
-export function guardInstance(manifest: AgentManifest, inst: AgentInstance, defaultCloseGraceMs?: number): AgentInstance {
+export function guardInstance(manifest: AgentManifest, inst: AgentInstance, defaultCloseGraceMs?: number, logger?: AgentLogger): AgentInstance {
   const id = manifest.id;
   return {
     probe: async (host) => {
@@ -199,7 +215,11 @@ export function guardInstance(manifest: AgentManifest, inst: AgentInstance, defa
       if (request.mode === "interactive" && !caps.interactive) throw new AgentRuntimeError("unsupported_mode", `${id} is not interactive`, id);
       if (request.mode === "worker" && !caps.worker) throw new AgentRuntimeError("unsupported_mode", `${id} has no worker mode`, id);
       if (request.resumeRef && !caps.resume) throw new AgentRuntimeError("invalid_request", `${id} cannot resume`, id);
-      const { hooks, state } = wrapHooks(request.hooks);
+      if (request.outputSchema !== undefined) {
+        const bad = findUnsupportedKeyword(request.outputSchema);
+        if (bad) throw new AgentRuntimeError("invalid_request", `outputSchema: ${bad}`, id);
+      }
+      const { hooks, state } = wrapHooks(request.hooks, logger);
       let inner: AgentHandle;
       try { inner = inst.start({ ...request, hooks }, signal); } catch (e) { throw wrapPluginError(e, "start", id); }
       return guardHandle(inner, signal, { mode: request.mode, outputSchema: request.outputSchema, process: state, closeGraceMs: request.closeGraceMs ?? defaultCloseGraceMs, agentId: id });
