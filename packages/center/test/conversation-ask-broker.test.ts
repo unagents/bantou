@@ -60,7 +60,7 @@ async function setup(withBroker = true) {
   const got = (): { request_id: string; subtype: string; response?: Record<string, unknown>; error?: string }[] =>
     existsSync(gotFile) ? readFileSync(gotFile, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
   const ask = async (id: string, tool: string) => {
-    assert.equal(sup.send(`ask ${id} ${tool}`), true);
+    assert.equal(await sup.send(`ask ${id} ${tool}`), true);
     if (withBroker) await until(() => broker.pending().some((p) => p.askId === id));
   };
   return { sup, hub, broker, events, got, ask };

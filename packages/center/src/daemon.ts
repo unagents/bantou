@@ -481,7 +481,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     // B12: 会話の session の起動の指示は最初の発言（引数の上限で引継ぎを切らない）
     conversation: (name) => sessions.isConversationSession?.(name) === true,
     // B13: 会話の session のスリープの依頼は supervisor の発言（from は center）で入れ、入れられるかは supervisor の状態で見る（pty・画面に触らない）
-    conversationSend: (name, text) => sessions.conversationSend?.(name, text) === true,
+    conversationSend: async (name, text) => (await sessions.conversationSend?.(name, text)) === true,
     conversationBlock: (name) => sessions.conversationBlock?.(name) ?? null,
     // 代替の引継ぎの材料: hub に残っている直近の会話（止めた・眠った session の buffer も残っていれば使う）
     fallbackEvents: (name) => sessions.conversationOf?.(name)?.hub.page(name, { latest: true }, 40).events,

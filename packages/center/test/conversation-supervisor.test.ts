@@ -77,7 +77,7 @@ test("発言 → 応答の event が hub に入り、user_message は center が
   const t = setup();
   const s = t.mk();
   await s.start();
-  assert.equal(s.send("q1", { kind: "web", id: "c1" }), true);
+  assert.equal(await s.send("q1", { kind: "web", id: "c1" }), true);
   await until(() => t.kinds().includes("turn_end"));
   const ev = t.hub.page("sess", { latest: true }, 200).events;
   const um = ev.filter((e) => e.kind === "user_message");
@@ -142,7 +142,7 @@ test("stop で lock が外れ stopped。2 回目の start は guard で断られ
   await s1.stop();
   assert.equal(s1.state, "stopped");
   assert.equal(existsSync(t.lockPath), false);
-  assert.equal(s1.send("x"), false);
+  assert.equal(await s1.send("x"), false);
 });
 
 test("can_use_tool は handler が無ければ deny で返す", async () => {
