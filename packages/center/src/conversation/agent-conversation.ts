@@ -201,6 +201,8 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
       case "provider_session":
         rememberSessionId(e.id);
         return;
+      case "ask_order":
+        return; // 包みが取る印。問いそのものは ask-broker が hub に入れる
       case "run_end": {
         const err = e.result.error;
         if (stopping) {

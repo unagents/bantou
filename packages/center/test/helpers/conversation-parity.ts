@@ -101,6 +101,7 @@ type CodexFake = {
   initMs?: number; resumeMs?: number;
   stopGate?: (n: number) => Promise<void> | undefined;
   turnGate?: Promise<void>;
+  steerGate?: Promise<void>;
   steer?: object;
 };
 function fakeCodex(o: CodexFake = {}) {
@@ -113,6 +114,7 @@ function fakeCodex(o: CodexFake = {}) {
     const notify = (method: string, params: unknown) => { if (!exited) d.onNotification?.({ method, params }); };
     const exit = (code: number) => { if (exited) return; exited = { code, signal: null }; for (const w of waiting.splice(0)) w({ ok: false, kind: "exited", method: "x" }); d.onExit?.(exited); };
     const p: any = { opts: d, calls: [] as unknown[][], crash: () => exit(1), stops: 0, turnId: null };
+    p.ask = () => void d.onServerRequest?.({ id: "a1", method: "item/commandExecution/requestApproval", params: { threadId: "th-1", itemId: "i1", command: "ls", cwd: "/tmp" }, signal: new AbortController().signal });
     p.complete = (status: string) => { const id = p.turnId; p.turnId = null; notify("turn/completed", { threadId: "th-1", turn: { id, status, items: [] } }); };
     procs.push(p);
     const n = procs.length;
@@ -136,7 +138,7 @@ function fakeCodex(o: CodexFake = {}) {
         setImmediate(() => notify("turn/started", { threadId: "th-1", turn: { id, status: "inProgress", items: [] } }));
         return reply({ turn: { id } });
       },
-      turnSteer: (a: any) => { p.calls.push(["turnSteer", text(a)]); return o.steer ? Promise.resolve(o.steer) : reply({}); },
+      turnSteer: async (a: any) => { p.calls.push(["turnSteer", text(a)]); await o.steerGate; return o.steer ? Promise.resolve(o.steer) : reply({}); },
       turnInterrupt: () => { p.calls.push(["turnInterrupt"]); setImmediate(() => p.complete("interrupted")); return reply({}); },
       stop: async () => { p.stops++; await (o.stopGate?.(n) ?? new Promise<void>((r) => setImmediate(r))); exit(0); return exited; },
     };
@@ -339,6 +341,29 @@ export const scenarios: Record<string, () => Promise<unknown>> = {
     await t.s.start(); await t.s.send("one"); await settle();
     say.text(t.f.procs[0]!, "m1", "実行する"); say.tool(t.f.procs[0]!, "t1"); say.ask(t.f.procs[0]!, "q1", "Bash", {}); await settle();
     return { events: t.view().events };
+  },
+  "D5 道具の行と問いが同じ塊で来てすぐ落ちる": async () => {
+    const t = claude({ onUser: (p) => say.init(p) });
+    await t.s.start(); await t.s.send("one"); await settle();
+    const p = t.f.procs[0]!; say.tool(p, "t1"); say.ask(p, "q1", "Bash", {}); p.crash(); await settle();
+    return { left: t.broker.pending().length, ...t.view() };
+  },
+  "D6 道具の行と問いが同じ塊で来てすぐ止める": async () => {
+    const t = claude({ onUser: (p) => say.init(p) });
+    await t.s.start(); await t.s.send("one"); await settle();
+    const p = t.f.procs[0]!; say.tool(p, "t1"); say.ask(p, "q1", "Bash", {}); await t.s.stop(); await settle();
+    return { left: t.broker.pending().length, ...t.view() };
+  },
+  "D7 Codex 追加の発言の答えを待つ間の問い": async () => {
+    const gate = deferred();
+    const t = codex({ steerGate: gate.p });
+    await t.s.start(); await t.s.send("one"); await settle();
+    const sending = [t.s.send("two"), t.s.send("three")]; await settle();
+    t.f.procs[0].ask(); await settle();
+    const waiting = t.broker.pending().length; // 追加の発言の答えは、この問いに答えるまで来ない
+    if (waiting) t.broker.answer(t.broker.pending()[0]!.askId, { decision: "allow" }, { kind: "web" });
+    await settle(); gate.go(); const sent = await Promise.all(sending); await settle();
+    return { waiting, sent, requests: t.f.procs[0].calls.slice(1), left: t.broker.pending().length, state: t.s.state };
   },
   // ---- 止める ----
   "E1 作業中に止め、止まる前に turn が終わる": async () => {

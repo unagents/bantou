@@ -206,10 +206,12 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
         if (finishing || sig.aborted) return undefined; // 終わり始めた後の問いは host に届けない
         pendingAsks++;
         status("waiting_ask");
+        push({ kind: "ask_order", askId: r.requestId }); // 先に出した文・道具の行の後で、問いが見える
         try {
           const decision = (await Promise.race([
             deps.approval({
               askId: r.requestId,
+              inOrder: true,
               toolName: r.ask.toolName,
               input: r.ask.input,
               mode: req.mode,

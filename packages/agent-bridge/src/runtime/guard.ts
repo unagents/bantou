@@ -1,5 +1,5 @@
 import { AgentRuntimeError, wrapPluginError, type RunErrorCode } from "./errors.ts";
-import type { AgentHandle, AgentInstance, AgentLogger, ProbeResult, RunHooks, RunInput, RunMode, SendReceipt } from "./contract.ts";
+import type { AgentHandle, AgentInstance, AgentLogger, ApprovalDecision, ApprovalRequest, ProbeResult, RunHooks, RunInput, RunMode, SendReceipt } from "./contract.ts";
 import type { RunEnd, RuntimeEvent } from "./events.ts";
 import { validateCatalog, type AgentManifest } from "./manifest.ts";
 import { findUnsupportedKeyword, validateAgainstSchema } from "./schema.ts";
@@ -16,6 +16,8 @@ export type GuardOptions = {
   /** send の返事を待つ上限（ms）。越えたら「結末が分からない」失敗（timed_out）で返し、送り直さない。既定 DEFAULT_SEND_TIMEOUT_MS */
   sendTimeoutMs?: number;
   agentId?: string;
+  /** 順を待っている許可の問い（registry が作り、approval の包みと分け合う） */
+  asks?: AskGate;
 };
 export const MAX_BUFFERED_EVENTS = 1000;
 export const DEFAULT_SEND_TIMEOUT_MS = 60_000;
@@ -71,6 +73,53 @@ export function wrapHooks(hooks: RunHooks | undefined, logger?: AgentLogger, mod
         state.fireExit();
       },
       onRawLine(line) { try { hooks?.onRawLine?.(line); } catch { /* 無視 */ } },
+    },
+  };
+}
+
+/** event の順を待っている許可の問い（instance に 1 つ）。hold で預け、包みが印（ask_order）を配る所で reach を呼ぶ。 */
+export type AskGate = {
+  hold(req: ApprovalRequest, show: () => Promise<ApprovalDecision>): Promise<ApprovalDecision>;
+  reach(askId: string): void;
+  /** run の始まり。返る物を run の終わりで 1 回呼ぶ。動いている run が無くなったら、印の届かなかった問いを断る（返事を待ち続けない） */
+  run(): () => void;
+};
+export function createAskGate(): AskGate {
+  type Entry = { show(): void; cancel(): void };
+  const waiting = new Map<string, Entry[]>();
+  let runs = 0;
+  const remove = (askId: string, entry: Entry) => {
+    const rest = (waiting.get(askId) ?? []).filter((x) => x !== entry);
+    if (rest.length) waiting.set(askId, rest);
+    else waiting.delete(askId);
+  };
+  return {
+    hold(req, show) {
+      return new Promise((resolve, reject) => {
+        // 見せる前に取り消された問い（止めた・落ちた・相手が取り下げた）は host に渡さない。札が残らない
+        const cancelled = () => resolve({ decision: "deny", reason: "cancelled" });
+        if (req.signal.aborted || runs === 0) return cancelled();
+        const leave = () => { remove(req.askId, entry); req.signal.removeEventListener("abort", entry.cancel); };
+        const entry: Entry = {
+          show() {
+            leave();
+            try { show().then(resolve, reject); } catch (e) { reject(e instanceof Error ? e : new Error(String(e))); }
+          },
+          cancel() { leave(); cancelled(); },
+        };
+        req.signal.addEventListener("abort", entry.cancel, { once: true });
+        waiting.set(req.askId, [...(waiting.get(req.askId) ?? []), entry]);
+      });
+    },
+    reach: (askId) => waiting.get(askId)?.[0]?.show(),
+    run() {
+      let open = true;
+      runs++;
+      return () => {
+        if (!open) return;
+        open = false;
+        if (--runs === 0) for (const entry of [...waiting.values()].flat()) entry.cancel();
+      };
     },
   };
 }
@@ -137,6 +186,7 @@ function normalizeReceipt(r: unknown, agentId?: string): SendReceipt {
  *    最後に cancelled の終端を 1 回出す。閉じ始めた後に plugin が出した run_end は cancelled に揃える（他の項目は残す）。
  *    閉じ始める前に包みが受けた run_end は、その理由のまま。plugin の close が返らない・stream が終わらない・例外を投げる時も、上限で終端を出す。
  *  - onExit（process があった時）は終端より前に、同期で、ちょうど 1 回。
+ *  - 許可の問いは event と同じ順: 印（ask_order）より前の event を読む側が読み終えて次を待っている所で、問いを host に渡す。印は読む側に配らない。
  *  - event の順序は plugin の出した順のまま。読まれない event は捨てず、溜まりが上限を越えたら plugin からの取り出しを止める（終端・close・abort は止まっていても効く）。
  *  - events を途中でやめる（return）と run を閉じる（cancelled・理由つき）。next() の並行呼びは全部返る。
  *  - close は何度呼んでもよい（plugin の close は 1 回だけ）。返るのは終端を出した後。
@@ -147,6 +197,7 @@ export function guardHandle(inner: AgentHandle, signal: AbortSignal, opts: Guard
   const maxBuffered = opts.maxBuffered ?? MAX_BUFFERED_EVENTS;
   const sendTimeoutMs = opts.sendTimeoutMs ?? DEFAULT_SEND_TIMEOUT_MS;
   const startedAt = Date.now();
+  const asksDone = opts.asks?.run();
   const queue: RuntimeEvent[] = [];
   const waiters: Array<(r: IteratorResult<RuntimeEvent>) => void> = [];
   const resumeWaiters: Array<() => void> = []; // 溜まりの上限で止まっている取り出しと、その再開を待つ物
@@ -176,6 +227,7 @@ export function guardHandle(inner: AgentHandle, signal: AbortSignal, opts: Guard
   const drain = () => {
     while (waiters.length && !done && queue.length) {
       const ev = queue.shift()!;
+      if (ev.kind === "ask_order") { opts.asks?.reach(ev.askId); continue; } // 読む側は次を待っている = ここまでの event は読み終えた
       if (ev.kind === "run_end") done = true; // 終端を渡したら、後ろに何が残っていても配らない
       waiters.shift()!({ value: ev, done: false });
     }
@@ -225,6 +277,7 @@ export function guardHandle(inner: AgentHandle, signal: AbortSignal, opts: Guard
     queue.push(...held.splice(0));
     queue.push(end);
     drain();
+    asksDone?.();
     resume();
     void swallow(() => pluginIter?.return?.()); // 返らなくても待たない。終端の前に呼ぶと、閉じる間の event が切れる
     void closeInner();
@@ -266,6 +319,8 @@ export function guardHandle(inner: AgentHandle, signal: AbortSignal, opts: Guard
         pulled++;
         const ev = r.value;
         if (ev.kind === "run_end") { finish(closingReason === null ? normalizeEnd(ev, opts, startedAt) : closedEnd(ev, closingReason)); return; }
+        // 送信中に問いが来たら、溜めた物ごと先に渡す。送信の返事が問いの答えを待っている事が在り（Codex の追加の発言）、待つと両方止まる
+        if (ev.kind === "ask_order" && sending > 0) { queue.push(...held.splice(0), ev); drain(); continue; }
         // 溜めた物が残っている間は、送信中でなくても必ず後ろに積む（追い越さない）。取り消しも同じ。
         // 送信中で溜めが空の時だけ、問いの取り消しは止めずに通す（追い越す相手が無い）。
         if (held.length > 0 || (sending > 0 && !(ev.kind === "ask_resolved" && ev.decision === "cancelled"))) { held.push(ev); continue; }
@@ -346,7 +401,7 @@ export function guardHandle(inner: AgentHandle, signal: AbortSignal, opts: Guard
   };
 }
 
-export function guardInstance(manifest: AgentManifest, inst: AgentInstance, defaultCloseGraceMs?: number, logger?: AgentLogger): AgentInstance {
+export function guardInstance(manifest: AgentManifest, inst: AgentInstance, defaultCloseGraceMs?: number, logger?: AgentLogger, asks?: AskGate): AgentInstance {
   const id = manifest.id;
   return {
     probe: async (host) => {
@@ -371,7 +426,7 @@ export function guardInstance(manifest: AgentManifest, inst: AgentInstance, defa
       const { hooks, state } = wrapHooks(request.hooks, logger, request.mode);
       let inner: AgentHandle;
       try { inner = inst.start({ ...request, hooks }, signal); } catch (e) { throw wrapPluginError(e, "start", id); }
-      return guardHandle(inner, signal, { mode: request.mode, outputSchema: request.outputSchema, process: state, closeGraceMs: request.closeGraceMs ?? defaultCloseGraceMs, sendTimeoutMs: request.sendTimeoutMs, agentId: id });
+      return guardHandle(inner, signal, { mode: request.mode, outputSchema: request.outputSchema, process: state, closeGraceMs: request.closeGraceMs ?? defaultCloseGraceMs, sendTimeoutMs: request.sendTimeoutMs, agentId: id, ...(asks ? { asks } : {}) });
     },
   };
 }

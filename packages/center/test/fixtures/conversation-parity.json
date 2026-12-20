@@ -613,6 +613,78 @@
     "ask"
    ]
   },
+  "D5 道具の行と問いが同じ塊で来てすぐ落ちる": {
+   "left": 0,
+   "state": "ready",
+   "restarts": 1,
+   "inputLocked": false,
+   "locked": true,
+   "states": [
+    "starting>ready",
+    "ready>busy",
+    "busy>starting",
+    "starting>ready"
+   ],
+   "calls": [
+    "id:sess-1",
+    "restart:1"
+   ],
+   "events": [
+    "user_message text=one queued=false",
+    "status state=running",
+    "tool_call toolUseId=t1",
+    "ask",
+    "ask_resolved decision=cancelled",
+    "tool_result toolUseId=t1 outcome=interrupted",
+    "turn_end result=interrupted reason=restart",
+    "divider reason=restart"
+   ]
+  },
+  "D6 道具の行と問いが同じ塊で来てすぐ止める": {
+   "left": 0,
+   "state": "stopped",
+   "restarts": 0,
+   "inputLocked": false,
+   "locked": false,
+   "states": [
+    "starting>ready",
+    "ready>busy",
+    "busy>stopped"
+   ],
+   "calls": [
+    "id:sess-1"
+   ],
+   "events": [
+    "user_message text=one queued=false",
+    "status state=running",
+    "tool_call toolUseId=t1",
+    "ask",
+    "ask_resolved decision=cancelled"
+   ]
+  },
+  "D7 Codex 追加の発言の答えを待つ間の問い": {
+   "waiting": 1,
+   "sent": [
+    true,
+    true
+   ],
+   "requests": [
+    [
+     "turnStart",
+     "one"
+    ],
+    [
+     "turnSteer",
+     "two"
+    ],
+    [
+     "turnSteer",
+     "three"
+    ]
+   ],
+   "left": 0,
+   "state": "busy"
+  },
   "E1 作業中に止め、止まる前に turn が終わる": {
    "state": "stopped",
    "restarts": 0,
@@ -1063,5 +1135,34 @@
    "sec": 30
   }
  },
- "improved": {}
+ "improved": {
+  "D5 道具の行と問いが同じ塊で来てすぐ落ちる": {
+   "why": "見せる前に取り消された問いは、画面に出さない（札と取り消しが一瞬だけ並ばない）",
+   "expect": {
+    "left": 0,
+    "state": "ready",
+    "restarts": 1,
+    "inputLocked": false,
+    "locked": true,
+    "states": [
+     "starting>ready",
+     "ready>busy",
+     "busy>starting",
+     "starting>ready"
+    ],
+    "calls": [
+     "id:sess-1",
+     "restart:1"
+    ],
+    "events": [
+     "user_message text=one queued=false",
+     "status state=running",
+     "tool_call toolUseId=t1",
+     "tool_result toolUseId=t1 outcome=interrupted",
+     "turn_end result=interrupted reason=restart",
+     "divider reason=restart"
+    ]
+   }
+  }
+ }
 }

@@ -27,6 +27,11 @@ export type ApprovalRequest = {
   suggestions?: unknown;
   /** 問いの説明（Codex の問いの説明など） */
   description?: string;
+  /**
+   * 問いを event と同じ順で host に渡す。plugin は呼ぶ直前に `{ kind: "ask_order", askId }` を events に流す。
+   * 無い時は呼んだ所ですぐ渡るので、先に出した説明の文・道具の行より前に見える事が在る。印が届く前に signal が abort された問いは、host に渡らず deny になる。
+   */
+  inOrder?: true;
 };
 /**
  * allow の remember = 今後も許可（今の ask-broker は来た suggestions を丸ごと返す。利用者が案を選ぶ形ではないので updatedPermissions は足さない）、updatedInput = 入力の書き換え。answer は kind が question の時だけ（問い文 → 選んだ label）。

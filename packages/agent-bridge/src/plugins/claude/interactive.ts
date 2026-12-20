@@ -235,9 +235,11 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
     abort.signal.addEventListener("abort", fwd, { once: true });
     askPending++;
     status();
+    const askId = launches > 1 ? `${req.requestId}~${launches}` : req.requestId;
+    emit({ kind: "ask_order", askId }); // 先に出した説明の文・道具の行の後で、問いが見える
     try {
       const d = await deps.approval({
-        askId: launches > 1 ? `${req.requestId}~${launches}` : req.requestId, toolName, input: body.input, mode: request.mode, signal: merged.signal, kind,
+        askId, inOrder: true, toolName, input: body.input, mode: request.mode, signal: merged.signal, kind,
         ...(body.permission_suggestions !== undefined ? { suggestions: body.permission_suggestions } : {}),
         ...(typeof body.description === "string" && body.description !== "" ? { description: body.description } : {}),
       });
