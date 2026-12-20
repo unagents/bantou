@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { createRegistry, type RunEnd, type RuntimeEvent } from "@agent-hand/bantou-agent-runtime";
+import { createRegistry, type AgentPlugin, type RunEnd, type RuntimeEvent } from "@agent-hand/bantou-agent-runtime";
 import { baseRequest, testDeps } from "@agent-hand/bantou-agent-runtime/testing";
 import { codexCatalog, codexCatalogWithModelList, createCodexPlugin, WORKER_DEFAULT_TIMEOUT_MS } from "../../src/codex/index.js";
 
@@ -54,7 +54,8 @@ describe("codex plugin", () => {
     deps.approval = async (r) => { seen.push(r.mode); return { decision: "allow" }; };
     const a = createRegistry([p]).create("codex", deps);
     const ac = new AbortController();
-    const h = a.start(baseRequest(p, { mode: "interactive", input: { text: "ASK" }, env: process.env as Record<string, string> }), ac.signal);
+    const h = a.start(baseRequest(p, { mode: "interactive", env: process.env as Record<string, string> }), ac.signal);
+    await h.send({ text: "ASK" });
     for (let i = 0; i < 100 && !seen.length; i++) await new Promise((r) => setTimeout(r, 20));
     assert.deepEqual(seen, ["interactive"]);
     await h.close();
@@ -76,5 +77,17 @@ describe("codex plugin", () => {
       assert.equal(r.catalog.models.length, codexCatalog.models.length);
       assert.ok(r.extraError);
     }
+  });
+  it("probe の catalog: modelList を選んだ時だけ実行時の一覧を返す。失敗しても probe は使え、固定の一覧のまま", async () => {
+    const mk = (modelList?: boolean) => createCodexPlugin({ codexPath: process.execPath, prefixArgs: [W], rpcTimeoutMs: 800, ...(modelList ? { modelList } : {}), resolve: undefined });
+    const probe = (p: AgentPlugin, mode: string) => createRegistry([p]).create("codex", testDeps()).probe({ platform: "linux", env: { ...process.env, FAKE_MODE: mode } as Record<string, string> });
+    const off = await probe(mk(), "ok");
+    assert.deepEqual(off, { available: true });
+    const on = (await probe(mk(true), "ok")) as { available: true; catalog?: { models: Array<{ id: string }> } };
+    assert.equal(on.available, true);
+    assert.deepEqual(on.catalog!.models.slice(codexCatalog.models.length).map((m) => m.id), ["a", "b"]);
+    const bad = (await probe(mk(true), "no-method")) as { available: true; catalog?: { models: unknown[] } };
+    assert.equal(bad.available, true);
+    assert.equal(bad.catalog!.models.length, codexCatalog.models.length);
   });
 });

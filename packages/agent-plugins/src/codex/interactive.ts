@@ -171,6 +171,11 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
         for (const o of outs) {
           if (o.type !== "event") continue;
           const e = o.event as RuntimeEvent;
+          // status は session の状態から出す（normalizer の turn/started の running と重ねない）
+          if (e.kind === "status") {
+            status(e.state);
+            continue;
+          }
           track(e);
           push(e);
         }

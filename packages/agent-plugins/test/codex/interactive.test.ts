@@ -22,7 +22,7 @@ function env(extra: Record<string, string> = {}) {
   return { state: base, log: `${base}.jsonl`, env: { PATH: process.env.PATH ?? "", FAKE_LOG: `${base}.jsonl`, FAKE_STATE: dir, ...extra } };
 }
 const deps = (over: Partial<CodexInteractiveDeps> = {}): CodexInteractiveDeps => ({ approval: async () => ({ decision: "deny" }), codexPath: process.execPath, prefixArgs: [FAKE], ...over });
-const request = (over: Partial<RunRequest> = {}): RunRequest => ({ mode: "interactive", cwd: process.cwd(), profileRef: "p", modelValue: "m1", env: {}, permissionPolicy: { mode: "default" }, input: { text: "hi" }, ...over });
+const request = (over: Partial<RunRequest> = {}): RunRequest => ({ mode: "interactive", cwd: process.cwd(), profileRef: "p", modelValue: "m1", env: {}, permissionPolicy: { mode: "default" }, input: { text: "" }, ...over });
 const lines = (f: string): Array<Record<string, any>> => (existsSync(f) ? readFileSync(f, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
 
 /** 条件に合う event が出るまで集める */
@@ -35,15 +35,22 @@ async function until(it: AsyncIterator<RuntimeEvent>, seen: RuntimeEvent[], pred
   }
 }
 const text = (t: string) => (e: RuntimeEvent) => e.kind === "assistant_block" && e.text === t;
+/** 起動して最初の発言を送る（interactive の start は発言を受けない） */
+function begin(d: CodexInteractiveDeps, r: RunRequest, first = "hi", signal = new AbortController().signal) {
+  const h = startInteractive(d, r, signal);
+  const rc = h.send({ text: first });
+  rc.catch(() => {});
+  return { h, rc };
+}
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
 describe("codex interactive", () => {
   it("新規: thread/start → 最初の発言 → 返事。close で cancelled が 1 回、子は残らない", async () => {
     const e = env();
-    const h = startInteractive(deps(), request({ env: e.env }), new AbortController().signal);
+    const { h } = begin(deps(), request({ env: e.env }));
     const it = h.events[Symbol.asyncIterator](); const seen: RuntimeEvent[] = [];
     await until(it, seen, text("echo:hi"));
-    assert.equal(seen[0].kind, "user_message");
+    assert.deepEqual(seen.slice(0, 2).map((x) => x.kind), ["provider_session", "status"]); // user_message は Center が作る
     await h.close(); await h.close();
     const rest = await until(it, seen, (x) => x.kind === "run_end") as Extract<RuntimeEvent, { kind: "run_end" }>;
     assert.equal(rest.result.outcome, "cancelled");
@@ -57,7 +64,7 @@ describe("codex interactive", () => {
 
   it("resume: resumeRef は thread/resume の threadId になる", async () => {
     const e = env();
-    const h = startInteractive(deps(), request({ env: e.env, resumeRef: "th-old" }), new AbortController().signal);
+    const { h } = begin(deps(), request({ env: e.env, resumeRef: "th-old" }));
     const it = h.events[Symbol.asyncIterator](); const seen: RuntimeEvent[] = [];
     await until(it, seen, text("echo:hi"));
     await h.close();
@@ -67,7 +74,7 @@ describe("codex interactive", () => {
 
   it("続けて 2 turn: turn が終わってからの発言は新しい turn/start", async () => {
     const e = env();
-    const h = startInteractive(deps(), request({ env: e.env }), new AbortController().signal);
+    const { h } = begin(deps(), request({ env: e.env }));
     const it = h.events[Symbol.asyncIterator](); const seen: RuntimeEvent[] = [];
     await until(it, seen, (x) => x.kind === "turn_end");
     await h.send({ text: "two" });
@@ -76,29 +83,30 @@ describe("codex interactive", () => {
     assert.equal(lines(e.log).filter((l) => l.method === "turn/start").length, 2);
   });
 
-  it("送信中の追加の発言は turn/steer（expectedTurnId = 今の turn）", async () => {
+  it("送信中の追加の発言は turn/steer（expectedTurnId = 今の turn）。受け取りは queued:true と ref.thread", async () => {
     const e = env({ FAKE_STARTED: "1" });
-    const h = startInteractive(deps(), request({ env: e.env, input: { text: "SLOW" } }), new AbortController().signal);
+    const { h, rc } = begin(deps(), request({ env: e.env }), "SLOW");
     const it = h.events[Symbol.asyncIterator](); const seen: RuntimeEvent[] = [];
-    await until(it, seen, (x) => x.kind === "status");
-    await h.send({ text: "more" });
-    for (let i = 0; i < 100 && !lines(e.log).some((l) => l.method === "turn/steer"); i++) await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(await rc, { accepted: true, queued: false, ref: { thread: "th-1" } });
+    await until(it, seen, (x) => x.kind === "status" && x.state === "running");
+    const r2 = await h.send({ text: "more" });
+    assert.deepEqual(r2, { accepted: true, queued: true, ref: { thread: "th-1" } });
     const steer = lines(e.log).find((l) => l.method === "turn/steer")!;
     assert.equal(steer.params.input[0].text, "more");
     assert.ok(steer.params.expectedTurnId);
-    await until(it, seen, (x) => x.kind === "user_message" && x.text === "more" && x.queued === true);
     await h.close();
   });
 
   it("割り込み: turn/interrupt → turn_end(interrupted)。idle の時は何もしない", async () => {
     const e = env({ FAKE_STARTED: "1" });
-    const h = startInteractive(deps(), request({ env: e.env, input: { text: "SLOW" } }), new AbortController().signal);
+    const { h, rc } = begin(deps(), request({ env: e.env }), "SLOW");
     const it = h.events[Symbol.asyncIterator](); const seen: RuntimeEvent[] = [];
-    await until(it, seen, (x) => x.kind === "status");
+    await rc; // turn/start の成功 = turn の id が分かる
     await h.interrupt();
     const end = await until(it, seen, (x) => x.kind === "turn_end") as any;
     assert.equal(end.result, "interrupted");
-    await h.interrupt(); // idle
+    await until(it, seen, (x) => x.kind === "status" && x.state === "idle" && seen.filter((y) => y.kind === "status").length > 2);
+    await assert.rejects(h.interrupt(), (err: unknown) => err instanceof AgentRuntimeError && err.code === "not_running"); // turn が無い
     await h.close();
   });
 
@@ -106,7 +114,7 @@ describe("codex interactive", () => {
     for (const [decision, expected] of [["allow", "accept"], ["deny", "decline"]] as const) {
       const e = env();
       let got: any;
-      const h = startInteractive(deps({ approval: async (r) => { got = r; return { decision }; } }), request({ env: e.env, input: { text: "ASK" } }), new AbortController().signal);
+      const { h } = begin(deps({ approval: async (r) => { got = r; return { decision }; } }), request({ env: e.env }), "ASK");
       const it = h.events[Symbol.asyncIterator](); const seen: RuntimeEvent[] = [];
       await until(it, seen, (x) => x.kind === "assistant_block" && x.text.startsWith("ask:"));
       assert.equal(got.toolName, "Bash"); assert.equal(got.mode, "interactive"); assert.ok(got.askId); assert.ok(got.signal instanceof AbortSignal);
@@ -117,7 +125,7 @@ describe("codex interactive", () => {
 
   it("質問の answers は問いの id に引き直して返る。remember は acceptForSession", async () => {
     const e = env();
-    const h = startInteractive(deps({ approval: async () => ({ decision: "allow", answers: { "Pick?": ["a"] } } as any) }), request({ env: e.env, input: { text: "ASKQ" } }), new AbortController().signal);
+    const { h } = begin(deps({ approval: async () => ({ decision: "allow", answers: { "Pick?": ["a"] } } as any) }), request({ env: e.env }), "ASKQ");
     const it = h.events[Symbol.asyncIterator](); const seen: RuntimeEvent[] = [];
     await until(it, seen, (x) => x.kind === "assistant_block" && x.text.startsWith("ask:"));
     assert.deepEqual(lines(e.log).find((l) => l.askAnswer)!.askAnswer, { answers: { q1: { answers: ["a"] } } });
@@ -128,7 +136,7 @@ describe("codex interactive", () => {
   it("許可の取り消し: run を閉じると approval の signal が abort され、app-server には cancel が返る", async () => {
     const e = env();
     let sig: AbortSignal | undefined;
-    const h = startInteractive(deps({ approval: (r) => { sig = r.signal; return new Promise(() => {}); } }), request({ env: e.env, input: { text: "ASKHANG" } }), new AbortController().signal);
+    const { h } = begin(deps({ approval: (r) => { sig = r.signal; return new Promise(() => {}); } }), request({ env: e.env }), "ASKHANG");
     const it = h.events[Symbol.asyncIterator](); const seen: RuntimeEvent[] = [];
     while (!sig) await new Promise((r) => setTimeout(r, 10));
     assert.equal(sig.aborted, false);
@@ -139,7 +147,7 @@ describe("codex interactive", () => {
 
   it("model の変更は次の turn/start に載る。null は載せない", async () => {
     const e = env();
-    const h = startInteractive(deps(), request({ env: e.env }), new AbortController().signal);
+    const { h } = begin(deps(), request({ env: e.env }));
     const it = h.events[Symbol.asyncIterator](); const seen: RuntimeEvent[] = [];
     await until(it, seen, (x) => x.kind === "turn_end");
     await h.setModel("m2");
@@ -153,7 +161,7 @@ describe("codex interactive", () => {
 
   it("途中の crash: 1 回だけ thread/resume で起こし直し、divider(restart) が出て続けられる。孤児は残らない", async () => {
     const e = env();
-    const h = startInteractive(deps(), request({ env: e.env, input: { text: "CRASH" } }), new AbortController().signal);
+    const { h } = begin(deps(), request({ env: e.env }), "CRASH");
     const it = h.events[Symbol.asyncIterator](); const seen: RuntimeEvent[] = [];
     await until(it, seen, (x) => x.kind === "divider");
     await h.send({ text: "again" });
@@ -167,7 +175,7 @@ describe("codex interactive", () => {
 
   it("2 回目の crash は run_end(error, crashed)", async () => {
     const e = env();
-    const h = startInteractive(deps(), request({ env: e.env, input: { text: "DIE" } }), new AbortController().signal);
+    const { h } = begin(deps(), request({ env: e.env }), "DIE");
     const it = h.events[Symbol.asyncIterator](); const seen: RuntimeEvent[] = [];
     await until(it, seen, (x) => x.kind === "divider");
     await h.send({ text: "DIE" }); // 起こし直した app-server も落ちる
@@ -189,11 +197,122 @@ describe("codex interactive", () => {
   it("abort signal で停止: cancelled が 1 回", async () => {
     const e = env();
     const ac = new AbortController();
-    const h = startInteractive(deps(), request({ env: e.env }), ac.signal);
+    const { h } = begin(deps(), request({ env: e.env }), "hi", ac.signal);
     const it = h.events[Symbol.asyncIterator](); const seen: RuntimeEvent[] = [];
     await until(it, seen, text("echo:hi"));
     ac.abort();
     const end = await until(it, seen, (x) => x.kind === "run_end") as any;
     assert.equal(end.result.outcome, "cancelled");
+  });
+
+  it("status: idle → running → idle（発言が起こした turn に cause は付かない）。capabilities は steer・images・model と権限は next_turn", async () => {
+    const e = env({ FAKE_STARTED: "1" });
+    const { h } = begin(deps(), request({ env: e.env }));
+    assert.deepEqual(h.capabilities, { interrupt: true, setModel: "next_turn", setPermissionMode: "next_turn", steer: true, images: true, contextUsage: true, resume: true });
+    const it = h.events[Symbol.asyncIterator](); const seen: RuntimeEvent[] = [];
+    await until(it, seen, (x) => x.kind === "turn_end");
+    await until(it, seen, (x) => x.kind === "status" && x.state === "idle" && seen.filter((y) => y.kind === "status").length === 3);
+    assert.deepEqual(seen.filter((x) => x.kind === "status"), [{ kind: "status", state: "idle" }, { kind: "status", state: "running" }, { kind: "status", state: "idle" }]);
+    assert.ok(seen.findIndex((x) => x.kind === "turn_end") < seen.map((x) => x.kind).lastIndexOf("status"), "turn_end は idle より前");
+    await h.close();
+  });
+
+  it("status: 発言が無いのに相手が始めた turn は cause: output", async () => {
+    const e = env({ FAKE_STARTED: "1", FAKE_AUTO: "1" });
+    const h = startInteractive(deps(), request({ env: e.env }), new AbortController().signal);
+    const it = h.events[Symbol.asyncIterator](); const seen: RuntimeEvent[] = [];
+    await until(it, seen, (x) => x.kind === "status" && x.state === "running");
+    assert.deepEqual(seen.at(-1), { kind: "status", state: "running", cause: "output" });
+    await h.close();
+  });
+
+  it("status: 許可の問いの間は waiting_ask、答えた後は running。ask の kind・description が approval に届く", async () => {
+    const e = env();
+    let release!: () => void; let got: any;
+    const h = startInteractive(deps({ approval: async (r) => { got = r; await new Promise<void>((res) => (release = res)); return { decision: "allow" }; } }), request({ env: e.env }), new AbortController().signal);
+    const it = h.events[Symbol.asyncIterator](); const seen: RuntimeEvent[] = [];
+    await h.send({ text: "ASK" });
+    await until(it, seen, (x) => x.kind === "status" && x.state === "waiting_ask");
+    assert.equal(got.kind, "permission"); assert.match(got.askId, /^codex-\d+-a1$/);
+    release();
+    await until(it, seen, (x) => x.kind === "status" && x.state === "running" && seen.some((y) => y.kind === "status" && y.state === "waiting_ask"));
+    await h.close();
+  });
+
+  it("質問は kind: question。answers は配列のまま codex へ（answer の decision）", async () => {
+    const e = env();
+    let got: any;
+    const h = startInteractive(deps({ approval: async (r) => { got = r; return { decision: "answer", answers: { "Pick?": ["a", "b"] } }; } }), request({ env: e.env }), new AbortController().signal);
+    const it = h.events[Symbol.asyncIterator](); const seen: RuntimeEvent[] = [];
+    await h.send({ text: "ASKQ" });
+    await until(it, seen, (x) => x.kind === "assistant_block" && x.text.startsWith("ask:"));
+    assert.equal(got.kind, "question");
+    assert.deepEqual(lines(e.log).find((l) => l.askAnswer)!.askAnswer, { answers: { q1: { answers: ["a", "b"] } } });
+    await h.close();
+  });
+
+  it("添付: 画像は localImage、ほかは path を文に足す", async () => {
+    const e = env();
+    const h = startInteractive(deps(), request({ env: e.env }), new AbortController().signal);
+    await h.send({ text: "see", attachments: [{ ref: { id: "1" }, path: "/t/x.png", image: true }, { ref: { id: "2" }, path: "/t/y.txt", image: false }] });
+    const ts = lines(e.log).find((l) => l.method === "turn/start")!;
+    assert.deepEqual(ts.params.input, [{ type: "localImage", path: "/t/x.png" }, { type: "text", text: "see /t/y.txt ", text_elements: [] }]);
+    await h.close();
+  });
+
+  it("権限 mode と writableRoots: thread/start の config に載り、次の turn/start の sandboxPolicy に載る", async () => {
+    const e = env();
+    const h = startInteractive(deps(), request({ env: e.env, permissionPolicy: { mode: "acceptEdits" }, providerOptions: { codex: { writableRoots: ["/ref"], workspaceWriteNetworkAccess: true } } }), new AbortController().signal);
+    await h.setPermissionMode("acceptEdits");
+    await assert.rejects(h.setPermissionMode("nope"), (err: unknown) => err instanceof AgentRuntimeError && err.code === "invalid_request");
+    await h.send({ text: "hi" });
+    const ls = lines(e.log);
+    assert.deepEqual(ls.find((l) => l.method === "thread/start")!.params.config.sandbox_workspace_write.writable_roots, ["/ref"]);
+    const sp = ls.find((l) => l.method === "turn/start")!.params.sandboxPolicy;
+    assert.deepEqual([sp.type, sp.writableRoots, sp.networkAccess], ["workspaceWrite", ["/ref"], true]);
+    await h.close();
+  });
+
+  it("resume: onResumed の後に、答えより前に来た知らせを流す", async () => {
+    const e = env({ FAKE_PRE_RESUME: "1" });
+    const order: string[] = [];
+    const h = startInteractive(deps(), request({ env: e.env, resumeRef: "th-old", providerOptions: { codex: { onResumed: (_t: unknown, id: string) => { order.push(`resumed:${id}`); } } } }), new AbortController().signal);
+    const it = h.events[Symbol.asyncIterator](); const seen: RuntimeEvent[] = [];
+    await until(it, seen, text("pre-resume"));
+    order.push("pre-resume event");
+    assert.deepEqual(order, ["resumed:th-old", "pre-resume event"]);
+    await h.close();
+  });
+
+  it("hooks: onSpawn・onExit（終端の前に 1 回）・onRawLine（対話でも呼ぶ）", async () => {
+    const e = env();
+    const calls: string[] = []; const raws: string[] = [];
+    const h = startInteractive(deps(), request({ env: e.env, hooks: { onSpawn: (p) => calls.push(`spawn:${typeof p.pid}`), onExit: () => calls.push("exit"), onRawLine: (l) => raws.push(l) } }), new AbortController().signal);
+    const it = h.events[Symbol.asyncIterator](); const seen: RuntimeEvent[] = [];
+    await h.send({ text: "hi" });
+    await until(it, seen, text("echo:hi"));
+    await h.close();
+    await until(it, seen, (x) => x.kind === "run_end");
+    assert.deepEqual(calls, ["spawn:number", "exit"]);
+    assert.ok(raws.some((l) => l.includes("turn/completed")));
+  });
+
+  it("起こし直し: divider{restart, attempt:1}、途切れた turn に interrupted を 1 回、終わりの来ない tool_call を閉じる。止めた時は起こし直さない", async () => {
+    const e = env();
+    const h = startInteractive(deps(), request({ env: e.env }), new AbortController().signal);
+    const it = h.events[Symbol.asyncIterator](); const seen: RuntimeEvent[] = [];
+    void h.send({ text: "TOOLCRASH" });
+    await until(it, seen, (x) => x.kind === "divider");
+    const k = seen.map((x) => x.kind);
+    assert.deepEqual(seen.at(-1), { kind: "divider", reason: "restart", attempt: 1 });
+    assert.equal(seen.filter((x) => x.kind === "turn_end" && x.result === "interrupted").length, 1);
+    const tr = seen.find((x) => x.kind === "tool_result") as any;
+    assert.equal(tr.toolUseId, "c1"); assert.equal(tr.outcome, "interrupted");
+    assert.ok(k.indexOf("tool_call") < k.indexOf("tool_result") && k.indexOf("tool_result") < k.indexOf("divider"));
+    await h.close();
+    const n = lines(e.log).filter((l) => l.spawn).length;
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(lines(e.log).filter((l) => l.spawn).length, n, "close の後に起こし直さない");
+    rmSync(join(dir, "crashed-tool"), { force: true });
   });
 });
