@@ -138,13 +138,13 @@ test("再起動（restore）: 明示・既定・旧い記録・定義の既定�
   assert.ok(restoredLog(b, "ex") && restoredLog(b, "df"));
 });
 
-test("再起動: 一覧から消えたモデルの session は起動せず（消さず・眠らせず）理由を返し、ほかの session は復帰する", async () => {
+test("再起動: 一覧から消えたモデルでも、記録に起動の値が在れば今までの値で起動する（D115。表示は「一覧に無い」・消さず・眠らせず。可否は provider が判定する）", async () => {
   const rows = await seed(async (m) => {
     await m.create({ name: "bad", agentId: "claude", model: "opus", start: false });
     await m.create({ name: "good", agentId: "claude", model: "haiku", start: false });
   }, (rs) => { for (const r of rs) if (r.name === "bad") { r.modelId = "removed-model"; r.agentConfig = { ...(r.agentConfig ?? {}), model: "removed-model" }; } });
   const b = await reboot(rows);
-  assert.ok(!restoredLog(b, "bad"), "断った session は起動しない");
+  assert.ok(restoredLog(b, "bad"), "起動の値が在るので、一覧に無くても今までの値で起動する");
   assert.ok(restoredLog(b, "good"), "ほかの session の復帰は止めない");
   const v = view(b.mgr, "bad");
   assert.ok(v, "一覧には残る");
@@ -153,7 +153,8 @@ test("再起動: 一覧から消えたモデルの session は起動せず（消
   const rec = saved.find((r) => r.name === "bad");
   assert.ok(rec, "記録は消さない");
   assert.notEqual(rec!.sleeping, true, "眠らせない");
-  assert.ok(b.logs.some((l) => /復帰失敗: bad .*一覧に無い/.test(l)));
+  assert.ok(!b.logs.some((l) => /復帰失敗: bad/.test(l)));
+  assert.equal(b.agentConfig.get("bad")?.model, "removed-model");
 });
 
 test("再起動: 旧い記録専用の値・一覧の無い JAI は、今までどおり起動する", async () => {
