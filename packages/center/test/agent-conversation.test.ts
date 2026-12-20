@@ -569,6 +569,19 @@ test("B9 起動の待ちに上限がある: status が来ないと failed と in
   assert.equal(existsSync(t.lockPath), false);
 });
 
+test("起動の上限を過ぎた時は、子が終わってから lock を外して返る（同じ会話の子が 2 つ動かない）。閉じる間に来た物は会話に足さない", async () => {
+  const t = setup({ holdReady: true, closeHang: true }, { startTimeoutMs: 50, request: { cwd: process.cwd(), profileRef: "p", modelValue: "m1", env: {}, permissionPolicy: { mode: "default" }, closeGraceMs: 300 } });
+  const s = t.mk();
+  const starting = s.start();
+  await until(() => t.f.log.closes === 1);
+  assert.equal(existsSync(t.lockPath), true, "子を閉じている間は lock を持つ");
+  t.f.emit({ kind: "status", state: "idle" });
+  t.f.emit({ kind: "assistant_block", messageId: "m", index: 0, block: "text", text: "late" });
+  const r = await starting;
+  assert.deepEqual([r.ok, s.state, existsSync(t.lockPath)], [false, "failed", false]);
+  assert.deepEqual(t.kinds(), ["notice"]);
+});
+
 test("B9 別の center の lock: guard が断れば起動せず stopped（plugin を起こさない）", async () => {
   const t = setup();
   const other = t.guard.claim("sess");

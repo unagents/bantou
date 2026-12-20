@@ -1,6 +1,6 @@
 /**
  * codex の対話の 1 run（契約の `start(request, signal)`、mode: "interactive"）。session.ts の部品を包んで契約の AgentHandle にする。
- * 今の Center の codex-conversation-supervisor と同じ動きを、plugin の側で運ぶ（対応表は docs/design/agent-plugins.md）。
+ * Center の共通の管理（conversation/agent-conversation.ts）から使う（対応表は docs/design/agent-plugins.md）。
  *   start は発言を受けない（input は空）。起動の済みは最初の `status: idle`（その前に `provider_session`）。それまでの send は待たせる。
  *   send: idle なら turn/start、turn 中なら turn/steer（expectedTurnId）。その成否で SendReceipt（accepted / queued、ref.thread）。user_message は Center が作る。
  *   status: busy → running（発言が無いのに始まった turn は cause: "output"）、turn の終わり → idle、許可の問い中 → waiting_ask、起こし直し → starting。
@@ -54,7 +54,7 @@ function startFailureCode(r: Extract<CodexStartResult, { ok: false }>, resuming:
 const CAPABILITIES: HandleCapabilities = { interrupt: true, setModel: "next_turn", setPermissionMode: "next_turn", steer: true, images: true, contextUsage: true, resume: true };
 
 /** 添付 → UserInput。画像は localImage、ほかは path を文に足す（今の supervisor と同じ）。文が空（画像だけ）なら text は付けない。 */
-export function codexUserInput(input: RunInput): UserInput[] {
+function codexUserInput(input: RunInput): UserInput[] {
   const atts = input.attachments ?? [];
   const body = input.text + atts.filter((a) => !a.image).map((a) => ` ${a.path} `).join("");
   return [
@@ -119,6 +119,9 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
   const cfg = workerConfigArgs(req);
   const perm = codexPermissionOf(req.permissionPolicy.mode);
   const opt = req.providerOptions?.codex;
+  const extraArgs = opt?.extraArgs ?? [];
+  // 同じ設定を host も渡す時（Center は TUI の起動の引数から写す）は、plugin の分を付けない
+  const own = cfg.args.flatMap((a, i) => (i % 2 === 1 && !extraArgs.some((x) => x.startsWith(a.slice(0, a.indexOf("=") + 1))) ? ["-c", a] : []));
   const guarded = <A extends unknown[]>(f: ((...a: A) => void) | undefined) => (...a: A) => {
     try {
       f?.(...a);
@@ -133,7 +136,7 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
       prefixArgs: deps.prefixArgs,
       cwd: req.cwd,
       env: { ...req.env, ...cfg.env } as NodeJS.ProcessEnv,
-      extraArgs: [...cfg.args, ...(opt?.extraArgs ?? [])],
+      extraArgs: [...own, ...extraArgs],
       thread: {
         approvalPolicy: perm.approvalPolicy ?? CODEX_DEFAULT_PERMISSION.approvalPolicy,
         sandbox: perm.sandbox,

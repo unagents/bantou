@@ -301,7 +301,6 @@ export function createTempChats(d: TempChatsDeps): TempChats {
           },
         },
       },
-      ...(d.initializeTimeoutMs ? { startTimeoutMs: d.initializeTimeoutMs } : {}),
       onStateChange: (state) => {
         if ((state === "stopped" || state === "failed") && !ended) {
           ended = true;
@@ -319,7 +318,7 @@ export function createTempChats(d: TempChatsDeps): TempChats {
       d.revoke(key);
       const tail = redactTail(stderrTail, 2).slice(0, 300);
       const timeoutMs = d.initializeTimeoutMs ?? 30_000;
-      const timedOut = r.code === "timed_out" || /の答えが来ない: \d+ms$/.test(r.message ?? ""); // 管理の上限か、plugin の準備の上限
+      const timedOut = r.code === "timed_out" || /の答えが来ない: \d+ms$/.test(r.message ?? ""); // plugin の準備の上限（前者は管理の最後の保険）
       log(`一時チャットの claude が準備を終えない: session=${session} 段=${r.reason} ${timedOut ? `${timeoutMs}ms` : (r.message ?? "")} pid=${spawnedPid ?? "-"} ${((Date.now() - t0) / 1000).toFixed(1)}s stderr=${tail || "（無し）"}`);
       if (spawnedPid && launch.command === SANDBOX_EXEC) void recentDenials(spawnedPid).then((x) => log(`一時チャットの壁の拒否（原因とは限らない）: session=${session} pid=${spawnedPid} ${x.length} 種${x.length > 0 ? ` 最後: ${x.slice(-2).join(" | ")}` : ""}`));
       const what = r.reason === "spawn" ? "claude を起動できません" : timedOut ? `claude が ${Math.round(timeoutMs / 1000)} 秒以内に準備を終えませんでした。少し待って開き直してください` : "claude が準備の途中で終わりました";

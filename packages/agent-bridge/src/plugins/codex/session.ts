@@ -1,5 +1,5 @@
 /**
- * codex の対話の session（center の codex-conversation-supervisor から割った、plugin の側）。動きは変えない。
+ * codex の対話の session（app-server の process・thread・turn・起こし直し）。hub・保存・画面の状態は持たない。
  *   持つ物: app-server の起動・initialize・thread/start（resume）・turn/start・turn/steer・turn/interrupt・通知の正規化・
  *           許可の問い → 1 つの関数（`hooks.ask`）への変換と返事・取り消し・app-server が落ちた時の 1 回の起こし直し・状態（busy / ready）。
  *   持たない物（center か呼び手）: hub・ask-broker・添付の保存・process-guard・session の一覧と保存・状態の表示。呼び手は `hooks` で受ける。

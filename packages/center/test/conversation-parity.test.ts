@@ -11,25 +11,6 @@ import { cleanup, scenarios } from "./helpers/conversation-parity.js";
 
 type Fixture = { capturedFrom: string; develop: Record<string, unknown>; improved: Record<string, { why: string; expect: unknown }> };
 const fixture = JSON.parse(readFileSync(fileURLToPath(new URL("./fixtures/conversation-parity.json", import.meta.url)), "utf8")) as Fixture;
-/** まだ直していない場面（直す commit で外す） */
-const LATER = new Set<string>([
-  "C2 同じ tick で送って中断する",
-  "C3 画像つきで送ってすぐ中断する",
-  "C4 画像つきで送ってすぐ止める",
-  "C7 入力口が壊れている",
-  "C8 同じ tick でモデルを変えて送り、また変える",
-  "D1 承認を待つ間に止める",
-  "D6 道具の行と問いが同じ塊で来てすぐ止める",
-  "E1 作業中に止め、止まる前に turn が終わる",
-  "F1 実行 file が裸の名前",
-  "F2 Claude の起動の引数・env・止める段",
-  "G1 Codex 続けて 4 つ送る",
-  "G4 Codex 追加の発言がはっきり断られる",
-  "G6 Codex の起動の引数・env・止める段",
-  "G7 Codex 最初の発言の答えの前の入力",
-  "T1 Claude の initialize の答えが来ない",
-  "T2 Codex の initialize 2 秒 + thread/resume 29 秒"
-]);
 after(cleanup);
 
 test("台本と、切り替える前の答えの場面が揃っている", () => {
@@ -43,7 +24,7 @@ test("台本と、切り替える前の答えの場面が揃っている", () =>
 
 for (const [name, run] of Object.entries(scenarios)) {
   const better = fixture.improved[name];
-  test(`${name}${better ? `（develop と違う: ${better.why}）` : ""}`, { skip: LATER.has(name) }, async () => {
+  test(`${name}${better ? `（develop と違う: ${better.why}）` : ""}`, async () => {
     assert.deepEqual(JSON.parse(JSON.stringify(await run())), better ? better.expect : fixture.develop[name]);
   });
 }

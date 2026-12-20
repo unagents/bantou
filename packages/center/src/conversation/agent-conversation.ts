@@ -52,7 +52,10 @@ export type AgentConversationOptions = {
   onRestart?: (info: { attempt: number; sessionId: string | null }) => void;
   now?: () => number;
   log?: (msg: string) => void;
-  /** 起動（最初の status: idle まで）を待つ上限。既定は今の initialize の上限と同じ 30 秒 */
+  /**
+   * 起動（最初の status: idle まで）を待つ上限。plugin が何も知らせない時の最後の保険で、既定 120 秒。
+   * 上限は plugin が段ごとに持つ（Claude の準備 30 秒、Codex の initialize 30 秒と thread/start・resume 30 秒）。ここを短くすると、後の段の持ち分が減る
+   */
   startTimeoutMs?: number;
   /** stop で、終端を読み切るのを待つ上限。既定は包みの上限（9 秒。ここで必ず終端が来る）+ 1 秒 */
   closeTimeoutMs?: number;
@@ -105,7 +108,7 @@ export function approvalBridge(broker: AskBroker | undefined, reasonOf?: () => s
 /** plugin が、run の失敗の理由を自分で知らせる notice の code。出ていれば、同じ失敗を重ねて知らせない（1 つの失敗に 1 件） */
 const FAILURE_NOTICES: ReadonlySet<string> = new Set(["spawn_failed", "initialize_failed", "process_exited", "restart_failed"]);
 const STATE_OF: Record<string, SupervisorState> = { starting: "starting", idle: "ready", running: "busy", waiting_ask: "busy", stopped: "stopped", error: "failed" };
-const DEFAULT_START_TIMEOUT_MS = 30_000;
+const DEFAULT_START_TIMEOUT_MS = 120_000;
 const DEFAULT_CLOSE_TIMEOUT_MS = CONVERSATION_CLOSE_GRACE_MS + 1_000;
 
 export function createAgentConversation(o: AgentConversationOptions): AgentConversation {
@@ -205,8 +208,10 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
     finishRun("stopped");
   };
 
+  /** 起動を諦めた（上限を過ぎた）。子が終わるのを待っている間に来る物は、会話に足さない */
+  let gaveUp = false;
   const onEvent = (e: RuntimeEvent) => {
-    if (isDead()) return; // 止まった・落ちたと決めた後に遅れて来た物は、会話に足さない
+    if (isDead() || gaveUp) return; // 止まった・落ちたと決めた後に遅れて来た物は、会話に足さない
     switch (e.kind) {
       case "provider_session":
         rememberSessionId(e.id);
@@ -277,7 +282,7 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
       log(`agent-conversation: events が例外 (${o.session}) ${err instanceof Error ? err.message : String(err)}`);
     }
     if (stopping && !isDead()) finishStopped();
-    if (!isDead()) {
+    if (!isDead() && !gaveUp) {
       const starting = readyWaiter !== null;
       interruptOpenTurn();
       if (!starting) tellFailure("process_exited", "agent の process が止まりました");
@@ -348,10 +353,20 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
     if (!first || !r.started) return { ok: true };
     return { ok: true, started: r.started };
   };
+  let delivering = 0;
   const deliver = (text: string, from: ClientRef, attachments: readonly UserAttachment[], first = false) => {
+    delivering++;
     const run = sendChain.then(() => deliverOne(text, from, attachments, first));
-    sendChain = run.catch(() => undefined);
+    sendChain = run.then(() => undefined, () => undefined).then(() => { delivering--; });
     return run;
+  };
+  /**
+   * 先に頼まれた発言を渡し終えてから、操作（中断・モデル・権限の mode）を渡す。発言は添付を読む間などに遅れるので、
+   * 待たないと「送る → 中断」の中断が先に届き、turn が止まらない。渡している発言が無ければ、すぐ渡す。
+   */
+  const afterSends = async (f: () => Promise<ControlResult>): Promise<ControlResult> => {
+    if (delivering > 0) await Promise.race([sendChain, endedP]);
+    return f();
   };
 
   const sendUser = async (text: string, from: ClientRef, attachments: readonly UserAttachment[] = []): Promise<boolean> => {
@@ -421,7 +436,13 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
       if (!r.ok && state !== "stopped" && !stopping) {
         // 起動の失敗の notice は 1 件
         tellFailure("initialize_failed", because("agent の起動に失敗しました", r.message));
-        if (state !== "failed") { readyWaiter = null; void h.close().catch(() => undefined); finishRun("failed"); }
+        if (state !== "failed") {
+          // 子が終わってから lock を外して返る。先に返ると、同じ会話の子が 2 つ動きうる
+          readyWaiter = null;
+          gaveUp = true;
+          await h.close().catch(() => undefined);
+          if (!isDead()) finishRun(stopping ? "stopped" : "failed");
+        }
       }
       if (!r.ok) { settleFirst(false); return r; }
       const first = o.firstMessage;
@@ -450,9 +471,9 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
       return sendUser(text, from, attachments);
     },
     // stop を始めた後は、今まで channel が閉じていて not_sent（届かない）。plugin の close より前でも同じにする
-    interrupt: () => (stopping ? Promise.resolve({ ok: false, kind: "not_sent", subtype: "interrupt" } as ControlResult) : result("interrupt", () => handle!.interrupt())),
-    setModel: (model) => result("set_model", () => handle!.setModel(model)),
-    setPermissionMode: (mode) => result("set_permission_mode", () => handle!.setPermissionMode(mode)),
+    interrupt: () => afterSends(async () => (stopping ? { ok: false, kind: "not_sent", subtype: "interrupt" } : result("interrupt", () => handle!.interrupt()))),
+    setModel: (model) => afterSends(() => result("set_model", () => handle!.setModel(model))),
+    setPermissionMode: (mode) => afterSends(() => result("set_permission_mode", () => handle!.setPermissionMode(mode))),
     stop() {
       stopping = true;
       return (stopPromise ??= stopNow());

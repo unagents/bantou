@@ -1263,6 +1263,66 @@
     ]
    }
   },
+  "C4 画像つきで送ってすぐ止める": {
+   "why": "止める前に書けなかった発言は、送れなかったと返す（前は送った事にして記録し、答えは来なかった）",
+   "expect": {
+    "sent": false,
+    "wrote": [
+     "initialize"
+    ],
+    "events": [],
+    "state": "stopped"
+   }
+  },
+  "C7 入力口が壊れている": {
+   "why": "送れなかった理由を会話に残す",
+   "expect": {
+    "sent": false,
+    "state": "ready",
+    "restarts": 0,
+    "inputLocked": false,
+    "locked": true,
+    "states": [
+     "starting>ready"
+    ],
+    "calls": [],
+    "events": [
+     "notice level=error code=send_failed text=claude へ書けなかった"
+    ]
+   }
+  },
+  "D1 承認を待つ間に止める": {
+   "why": "止めた時に、途中の道具の枠と turn を閉じる",
+   "expect": {
+    "waiting": 1,
+    "left": 0,
+    "wrote": [
+     "initialize",
+     "user"
+    ],
+    "state": "stopped",
+    "restarts": 0,
+    "inputLocked": false,
+    "locked": false,
+    "states": [
+     "starting>ready",
+     "ready>busy",
+     "busy>stopped"
+    ],
+    "calls": [
+     "id:sess-1"
+    ],
+    "events": [
+     "user_message text=one queued=false",
+     "status state=running",
+     "tool_call toolUseId=t-one",
+     "ask",
+     "ask_resolved decision=cancelled",
+     "tool_result toolUseId=t-one outcome=interrupted",
+     "turn_end result=interrupted"
+    ]
+   }
+  },
   "D5 道具の行と問いが同じ塊で来てすぐ落ちる": {
    "why": "見せる前に取り消された問いは、画面に出さない（札と取り消しが一瞬だけ並ばない）",
    "expect": {
@@ -1288,6 +1348,105 @@
      "tool_result toolUseId=t1 outcome=interrupted",
      "turn_end result=interrupted reason=restart",
      "divider reason=restart"
+    ]
+   }
+  },
+  "D6 道具の行と問いが同じ塊で来てすぐ止める": {
+   "why": "見せる前に取り消された問いは出さない。途中の道具の枠と turn を閉じる",
+   "expect": {
+    "left": 0,
+    "state": "stopped",
+    "restarts": 0,
+    "inputLocked": false,
+    "locked": false,
+    "states": [
+     "starting>ready",
+     "ready>busy",
+     "busy>stopped"
+    ],
+    "calls": [
+     "id:sess-1"
+    ],
+    "events": [
+     "user_message text=one queued=false",
+     "status state=running",
+     "tool_call toolUseId=t1",
+     "tool_result toolUseId=t1 outcome=interrupted",
+     "turn_end result=interrupted"
+    ]
+   }
+  },
+  "E1 作業中に止め、止まる前に turn が終わる": {
+   "why": "止めている間は待機中に戻さない（待っていた発言を、止まる相手へ渡さない）",
+   "expect": {
+    "state": "stopped",
+    "restarts": 0,
+    "inputLocked": false,
+    "locked": false,
+    "states": [
+     "starting>ready",
+     "ready>busy",
+     "busy>stopped"
+    ],
+    "calls": [
+     "id:sess-1"
+    ],
+    "events": [
+     "user_message text=one queued=false",
+     "status state=running",
+     "tool_call toolUseId=t-one",
+     "tool_result toolUseId=t-one",
+     "assistant_block text=終わった",
+     "turn_end result=success"
+    ]
+   }
+  },
+  "G1 Codex 続けて 4 つ送る": {
+   "why": "前の発言の答えを待ってから、追加の発言として順に渡す（前は turn/start を重ねて出していた）。作業中の記録は 1 つ",
+   "expect": {
+    "sent": [
+     true,
+     true,
+     true,
+     true
+    ],
+    "requests": [
+     [
+      "turnStart",
+      "a"
+     ],
+     [
+      "turnSteer",
+      "b"
+     ],
+     [
+      "turnSteer",
+      "c"
+     ],
+     [
+      "turnSteer",
+      "d"
+     ]
+    ],
+    "state": "ready",
+    "restarts": 0,
+    "inputLocked": false,
+    "locked": true,
+    "states": [
+     "starting>ready",
+     "ready>busy",
+     "busy>ready"
+    ],
+    "calls": [
+     "id:th-1"
+    ],
+    "events": [
+     "user_message text=a queued=false",
+     "user_message text=b queued=true",
+     "user_message text=c queued=true",
+     "user_message text=d queued=true",
+     "status state=running",
+     "turn_end result=success"
     ]
    }
   },
@@ -1351,6 +1510,65 @@
      "status state=running",
      "turn_end result=interrupted",
      "divider reason=restart"
+    ]
+   }
+  },
+  "G4 Codex 追加の発言がはっきり断られる": {
+   "why": "turn が終わった直後に断られた発言は、1 回だけ送り直す（前は届かないまま消えた）",
+   "expect": {
+    "sent": true,
+    "requests": [
+     [
+      "turnStart",
+      "one"
+     ],
+     [
+      "turnSteer",
+      "two"
+     ],
+     [
+      "turnStart",
+      "two"
+     ]
+    ],
+    "state": "busy",
+    "restarts": 0,
+    "inputLocked": false,
+    "locked": true,
+    "states": [
+     "starting>ready",
+     "ready>busy"
+    ],
+    "calls": [
+     "id:th-1"
+    ],
+    "events": [
+     "user_message text=one queued=false",
+     "status state=running",
+     "user_message text=two queued=true",
+     "notice level=warn code=steer_failed text=no active turn"
+    ]
+   }
+  },
+  "G7 Codex 最初の発言の答えの前の入力": {
+   "why": "起動の指示が渡ったと分かるまで、入力を受けない",
+   "expect": {
+    "before": true,
+    "state": "busy",
+    "restarts": 0,
+    "inputLocked": false,
+    "locked": true,
+    "states": [
+     "starting>ready",
+     "ready>busy"
+    ],
+    "calls": [
+     "id:th-1",
+     "first:true"
+    ],
+    "events": [
+     "user_message text=go queued=false",
+     "status state=running"
     ]
    }
   },
@@ -1465,6 +1683,21 @@
      "notice level=error code=process_exited text=claude の process が止まりました",
      "tool_result toolUseId=t-one outcome=interrupted",
      "turn_end result=interrupted reason=restart"
+    ]
+   }
+  },
+  "T1 Claude の initialize の答えが来ない": {
+   "why": "知らせに理由を添える",
+   "expect": {
+    "ok": false,
+    "reason": "initialize",
+    "sec": 33,
+    "atReturn": {
+     "left": 0,
+     "locked": false
+    },
+    "notices": [
+     "notice level=error code=initialize_failed text=claude の起動に失敗しました（claude の準備の答えが来ない: 30000ms）"
     ]
    }
   }
