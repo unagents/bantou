@@ -9,7 +9,8 @@ export function makeFakeAgents(bin, counts) {
   const claude = `#!/bin/sh
 if [ "$1" = "--version" ]; then echo "2.0.0 (fake)"; exit 0; fi
 echo run >> "${counts}/claude"
-while [ -n "$FAKE_GATE" ] && [ ! -e "$FAKE_GATE" ]; do sleep 0.05; done
+# gate の dir が消えたら（台本の終わり）、自分で終わる
+while [ -n "$FAKE_GATE" ] && [ ! -e "$FAKE_GATE" ]; do [ -d "$(dirname "$FAKE_GATE")" ] || exit 1; sleep 0.05; done
 echo '${JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "", session_id: "00000000-0000-4000-8000-000000000001", structured_output: JSON.parse(RESULT) })}'
 `;
   const codex = `#!${process.execPath}
@@ -35,7 +36,7 @@ process.stdin.setEncoding("utf8").on("data", (d) => {
         send({ method: "item/completed", params: { threadId: "t-1", turnId: "u-1", item: { type: "agentMessage", id: "i-1", text: ${JSON.stringify(RESULT)} } } });
         send({ method: "turn/completed", params: { threadId: "t-1", turn: { id: "u-1", status: "completed" } } });
       };
-      const wait = () => (!process.env.FAKE_GATE || fs.existsSync(process.env.FAKE_GATE)) ? fin() : setTimeout(wait, 50);
+      const wait = () => { const g = process.env.FAKE_GATE; if (!g || fs.existsSync(g)) return fin(); if (!fs.existsSync(require("node:path").dirname(g))) process.exit(1); setTimeout(wait, 50); };
       wait();
     } else send({ id: m.id, result: {} });
   }
