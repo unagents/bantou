@@ -95,3 +95,38 @@ test("Claude 対話: 失敗の turn の後に次の turn が成功すれば、�
   assert.equal(runEnd(seen).length, 0);
   await h.close();
 });
+
+// 起こし直しの失敗（restart_failed）: 起動は通り、--resume の子が initialize に答えずに居座る（driver は生きている = stop を待つ間が在る）。
+// 子が先に落ちる形（FAKE_EXIT_ON_RESUME）では driver.exited が真なので stop を待たず、理由を決めてから終端までの間が無い。
+const RESUME_HANG = join(TMP, "resume-hang.mjs");
+writeFileSync(RESUME_HANG, `if (process.argv.includes("--resume")) setInterval(() => {}, 1000); else await import(${JSON.stringify(SUP)});\n`);
+
+for (const via of ["raw", "guard"] as const) {
+  test(`Claude 対話: 起こし直しの失敗の後の driver.stop の間に close が来ても、error のまま（${via}）`, async () => {
+    const gate = deferred();
+    let stopCalled = false;
+    let launches = 0;
+    const ctl = new AbortController();
+    const inner: AgentHandle = startInteractive(
+      {
+        ...testDeps(), claudePath: process.execPath, prefixArgs: [RESUME_HANG], fs: { ...testDeps().fs, exists: async () => true }, initializeTimeoutMs: 300,
+        // 2 回目の起動（起こし直し）の driver だけ、stop の返りを止める
+        driverFactory: ((o: Parameters<typeof startClaudeStream>[0]) => (++launches === 2 ? gatedFactory(gate.p, () => { stopCalled = true; })(o) : startClaudeStream(o))) as typeof startClaudeStream,
+      },
+      { mode: "interactive", cwd: process.cwd(), profileRef: "p", modelValue: null, env: { PATH: process.env.PATH ?? "" }, permissionPolicy: { mode: "default" }, input: { text: "" }, closeGraceMs: 300 },
+      ctl.signal,
+    );
+    const h = via === "guard" ? guardHandle(inner, ctl.signal, { closeGraceMs: 3000 }) : inner;
+    const seen: RuntimeEvent[] = [];
+    const reading = (async () => { for await (const e of h.events) seen.push(e); })();
+    await until(() => seen.some((e) => e.kind === "status" && e.state === "idle"));
+    await h.send({ text: "crash" }); // 落ちる → 起こし直し → --resume の子が答えない
+    await until(() => stopCalled); // 失敗の理由は決まり、driver.stop の返りを待っている
+    const closing = h.close(); // この間に close
+    gate.go();
+    await closing;
+    await reading;
+    assert.equal(runEnd(seen).length, 1);
+    assert.equal(runEnd(seen)[0].result.outcome, "error", "失敗が中断に替わらない");
+  });
+}
