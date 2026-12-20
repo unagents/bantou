@@ -201,8 +201,9 @@ const sameHeld = (a: Held, b: Held): boolean => a.agentId === b.agentId && a.kin
 export function moveRow(row: SessionRow, m: Move): SessionRow | null {
   if (!sameHeld(heldOf(row), m.held)) return null;
   const next = migrateRow(m.handoff && !row.sleepHandoff ? { ...row, sleepHandoff: m.handoff, sleeping: true } : row, m.from, m.to, m.at);
-  // 計画の後に利用者が選んだモデルは、同じ種類の定義へ移る間は残す（種類が替わると使えない値なので、移し先の既定にする）
-  if (m.to && m.model !== undefined && m.to.kind === m.held.kind && modelKey(row) !== m.model) {
+  // 計画の後に利用者が選んだモデルは、同じ種類の定義へ移る間は残す（種類が替わると使えない値なので、移し先の既定にする）。
+  // 「このセッションだけの指定」の印が無い行（既定へ戻した行）は残さず、移し先の既定へ解決する
+  if (m.to && m.model !== undefined && m.to.kind === m.held.kind && modelKey(row) !== "default" && modelKey(row) !== m.model) {
     for (const k of ["modelId", "modelOverride", "agentConfig"] as const) {
       if (row[k] === undefined) delete next[k];
       else next[k] = row[k];
