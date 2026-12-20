@@ -316,7 +316,7 @@ test("起動の失敗: start のエラー・start の答えが来ない・続け
   assert.deepEqual(await silent.s.start(), { ok: false, reason: "initialize", message: "start: timeout" });
   assert.equal(silent.s.state, "failed");
   const gone = setup({ resumeSessionId: "jc-9" }, "resume-fail");
-  assert.deepEqual(await gone.s.start(), { ok: false, reason: "initialize", message: "start: resumeFailed no such session" });
+  assert.deepEqual(await gone.s.start(), { ok: false, reason: "initialize", message: "start: resumeFailed 前の会話を JAI の SDK から再開できません。新しい会話で始めてください" });
 });
 
 test("run の失敗・上限は notice と turn_end error。子は生きたまま ready に戻る", async () => {
