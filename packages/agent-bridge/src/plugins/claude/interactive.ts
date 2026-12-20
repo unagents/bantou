@@ -302,6 +302,7 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
   /** 1 つの process を起こして initialize まで。 */
   const launch = async (resume: string | undefined): Promise<{ ok: true } | { ok: false; code: RunErrorCode; message: string }> => {
     launches++;
+    stderrTail = ""; // 今回の起動の stderr だけを見る（前の起動の古い警告を、後の crash に付けない）
     normalizer = createNormalizer({ sessionId: sessionId ?? "" });
     streamingId = null;
     initSeen = false;
@@ -315,7 +316,7 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
       onRawLine: (t) => hook(() => hooks?.onRawLine?.(t)),
       onExit: (e) => { if (driver === d) { hook(() => hooks?.onExit?.(d.pid)); void onExit(e); } else hook(() => hooks?.onExit?.(d.pid)); },
       onError: (e) => { spawnError = e; },
-      onStderr: (t) => { stderrTail = (stderrTail + t).slice(-2000); },
+      onStderr: (t) => { if (driver === d) stderrTail = (stderrTail + t).slice(-2000); },
       ...conversationStopStages(request.closeGraceMs),
     });
     driver = d;

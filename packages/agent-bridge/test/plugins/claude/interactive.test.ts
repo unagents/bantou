@@ -56,6 +56,14 @@ test("crash は 1 回起こし直し、2 回目は crashed、session 無しは s
   for await (const e of h2.events) got2.push(e);
   assert.equal(end(got2).error?.code, "session_missing");
 });
+test("D120: 前の起動の古い stderr（model foo not found）を、後の無関係な crash に付けない", async () => {
+  const h = startWith(mk(), req({ modelValue: "foo", input: { text: "failmsg:model foo not found" } }), new AbortController().signal);
+  const got: RuntimeEvent[] = [];
+  const it = h.events[Symbol.asyncIterator]();
+  for (;;) { const r = await it.next(); if (r.done) break; got.push(r.value); if (r.value.kind === "divider") { setTimeout(() => void h.send({ text: "failmsg:Segmentation fault" }).catch(() => {}), 300); } }
+  assert.equal(end(got).error?.code, "crashed");
+  assert.ok(!/foo/.test(end(got).error?.message ?? ""), end(got).error?.message);
+});
 test("実行 file が無い: executable_missing", async () => {
   const h = startWith(mk({ claudePath: "/nonexistent/claude", prefixArgs: [], fs: { ...testDeps().fs, exists: async () => false } }), req(), new AbortController().signal);
   const got: RuntimeEvent[] = [];

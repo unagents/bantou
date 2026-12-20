@@ -99,7 +99,7 @@
    "events": [
     "user_message text=one queued=false from=center",
     "status state=running",
-    "turn_end result=error reason=API Error: 529 Overloaded",
+    "turn_end result=error reason=is_error",
     "user_message text=two queued=false from=center",
     "status state=running",
     "tool_call toolUseId=t-two",
@@ -2636,7 +2636,7 @@
     "events": [
      "user_message text=one queued=false from=center",
      "status state=running",
-     "turn_end result=error reason=API Error: 529 Overloaded",
+     "turn_end result=error reason=is_error",
      "user_message text=two queued=false from=center",
      "status state=running",
      "tool_call toolUseId=t-two",

@@ -66,7 +66,6 @@ test("種類: 提供元の 404 / 400 / 403 の JSON・selected model の文・�
     ["地域", `model ${M} is not available in your region`, "この地域では使えない"],
     ["country", `Model is not available in your country`, "この地域では使えない"],
     ["codex not supported", `The '${M}' model is not supported when using Codex with a ChatGPT account.`, "この使い方では使えない"],
-    ["英語以外（値あり）", `モデル ${M} は使えません`, "分からない"],
   ];
   for (const [label, text, kind] of cases) assert.equal(modelRefusalText(text, M), sentence(M, kind), label);
 });
@@ -95,10 +94,11 @@ test("種類: 別名（opus）で起動して完全な名前が出る時も、�
 });
 
 test("モデルの値: 制御文字を除いて 60 字まで / 値が無ければ何も出さない", () => {
-  const out = modelRefusalText("model not found", `a\u0007b\n${"x".repeat(100)}`)!;
+  const v = `a\u0007b${"x".repeat(100)}`;
+  const out = modelRefusalText(`${"ab" + "x".repeat(58)} not found`, v)!;
   assert.equal(out, sentence(`ab${"x".repeat(58)}`, "見つからない"));
-  assert.equal(modelRefusalText("model not found", null), undefined);
-  assert.equal(modelRefusalText("model not found", ""), undefined);
+  assert.equal(modelRefusalText("invalid model x", null), undefined);
+  assert.equal(modelRefusalText("invalid model x", ""), undefined);
 });
 
 test("目印の無い失敗は何も足さない（undefined）", () => {
@@ -107,7 +107,54 @@ test("目印の無い失敗は何も足さない（undefined）", () => {
 
 test("大きい入力は速い", () => {
   let t = Date.now();
-  modelRefusalText(`model not found\n${"x".repeat(10 * 1024 * 1024)}`, M);
+  modelRefusalText(`invalid model\n${"x".repeat(10 * 1024 * 1024)}`, M);
   modelRefusalText("a".repeat(100000), M);
   assert.ok(Date.now() - t < 200);
+});
+
+test("D120: 見直しの入力の形は、決まった文を出さない", () => {
+  const none: [string, string][] = [
+    ["loading models\nEACCES: permission denied, open '/tmp/x'", M],
+    ["ENOENT: not found /home/u/.cache/models/x", M],
+    ["model: cannot list regions", M],
+    ["error: unknown option '--thinking' not supported by model", M],
+    ["503 The model is temporarily unavailable", M],
+    [`529 overloaded_error model ${M}`, M],
+    [`429 rate limit for ${M}`, M],
+    ["ENOENT not found: /usr/bin/node", "o"],
+    ["エラー: opus で失敗", "opus"],
+    ["model foo not found\nSegmentation fault", "opus"],
+    ["regions: 404 opus2", "opus"],
+  ];
+  for (const [t, m] of none) {
+    const out = modelRefusalText(t, m);
+    // 「model foo not found」は値 foo が無い起動なので、前の起動の分は interactive 側で捨てる。ここでは値 opus の語が無い行は出ない
+    assert.equal(out, undefined, t);
+  }
+});
+
+test("D120: 同じ行の中で文脈と種類が合う時だけ（別の行の目印は拾わない）", () => {
+  assert.equal(modelRefusalText(`model ${M} ok\nEACCES: permission denied`, M), undefined);
+  assert.equal(modelRefusalText(`not found\nusing ${M}`, M), undefined);
+  assert.equal(modelRefusalText(`${M} not found`, M), sentence(M, "見つからない"));
+});
+
+test("D120: 値の整形", () => {
+  const f = (v: string) => modelRefusalText(`invalid model`, v);
+  assert.equal(f("\u001b[31mopus\u001b[0m"), sentence("opus", "分からない"));
+  assert.equal(f("op\u200bus"), sentence("opus", "分からない"));
+  assert.equal(f("a\u202eb"), sentence("ab", "分からない"));
+  assert.equal(f("「x」。session"), sentence("x。session", "分からない"));
+  assert.equal(f("a".repeat(59) + "😀"), sentence("a".repeat(59) + "😀", "分からない"));
+  assert.equal(f("a".repeat(59) + "😀😀"), sentence("a".repeat(59) + "😀", "分からない"));
+  assert.equal(f("a".repeat(59) + " y"), sentence("a".repeat(59), "分からない"));
+});
+
+test("D120: 正しい形は今の種類のまま", () => {
+  assert.equal(modelRefusalText(`API Error: 404 {"type":"error","error":{"type":"not_found_error","message":"model: ${M}"}}`, M), sentence(M, "見つからない"));
+  assert.equal(modelRefusalText(`403 {"error":{"type":"permission_error","message":"model access"}}`, M), sentence(M, "権限が無い"));
+  assert.equal(modelRefusalText(`403 permission_error for opus`, "opus"), sentence("opus", "権限が無い"));
+  assert.equal(modelRefusalText(`model ${M} is not available in your region`, M), sentence(M, "この地域では使えない"));
+  assert.equal(modelRefusalText(`The '${M}' model is not supported when using Codex`, M), sentence(M, "この使い方では使えない"));
+  assert.equal(modelRefusalText(`invalid model ${M}`, M), sentence(M, "分からない"));
 });
