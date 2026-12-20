@@ -23,6 +23,8 @@
     "./claude/context-usage": "./src/claude/context-usage.ts",
     "./claude/transcript": "./src/claude/transcript.ts",
     "./claude/wording": "./src/claude/wording.ts",
+    "./claude/mcp": "./src/claude/mcp.ts",
+    "./claude/path": "./src/claude/path.ts",
     "./shared": "./src/shared/index.ts"
   },
   "scripts": {

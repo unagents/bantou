@@ -12,7 +12,7 @@ import {
   buildClaudeArgs,
   readResultDetails,
   readResultEnvelope,
-} from "./worker.ts";
+} from "./worker.js";
 
 // worker の 1 run（claude -p）。server の utils/bantou/claude.ts から動きを変えずに移した物。
 

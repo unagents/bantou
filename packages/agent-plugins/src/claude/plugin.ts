@@ -1,16 +1,17 @@
 import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import type {
-  AgentDeps, AgentHandle, AgentInstance, AgentManifest, AgentPlugin, ProbeHost, ProbeResult, RunInput, RunRequest, RuntimeEvent, RunResult, McpServerDef,
+  AgentDeps, AgentHandle, AgentInstance, AgentManifest, AgentPlugin, ProbeHost, ProbeResult, RunInput, RunRequest, RuntimeEvent, RunResult,
 } from "@agent-hand/bantou-agent-runtime";
 import { AgentRuntimeError } from "@agent-hand/bantou-agent-runtime";
-import { defaultExecutableResolveDeps, findInPath, findViaLoginShell } from "@agent-hand/bantou-agent-runtime/executable";
+import { findClaude } from "./path.js";
 import { killGroup } from "@agent-hand/bantou-agent-runtime/process";
-import { runClaude } from "./run.ts";
-import { claudeCatalog } from "./catalog.ts";
-import { startInteractive } from "./interactive.ts";
-import { AUTH_RE } from "./errors.ts";
-import type { ClaudeRunOptions, ClaudeRunResult } from "./worker.ts";
+import { runClaude } from "./run.js";
+import { claudeCatalog } from "./catalog.js";
+import { startInteractive } from "./interactive.js";
+import { AUTH_RE } from "./errors.js";
+import { buildMcpConfig } from "./mcp.js";
+import type { ClaudeRunOptions, ClaudeRunResult } from "./worker.js";
 
 /** timeoutMs を省いた run の上限（ms）。 */
 export const DEFAULT_RUN_TIMEOUT_MS = 60 * 60 * 1000;
@@ -29,16 +30,7 @@ export const claudeManifest: AgentManifest = {
   catalog: claudeCatalog,
 };
 
-/** McpServerDef[] → `--mcp-config` の値。stdio は claude の既定の型なので type を書かない。 */
-export function buildMcpConfig(defs: McpServerDef[]): string {
-  const mcpServers: Record<string, unknown> = {};
-  for (const d of defs) {
-    mcpServers[d.name] = d.type === "stdio"
-      ? { command: d.command, ...(d.args ? { args: d.args } : {}), ...(d.env ? { env: d.env } : {}) }
-      : { type: d.type, url: d.url, ...(d.headers ? { headers: d.headers } : {}) };
-  }
-  return JSON.stringify({ mcpServers });
-}
+export { buildMcpConfig };
 
 /** RunRequest → 今の ClaudeRunOptions（claude と hooks 以外）。 */
 export function toRunOptions(req: RunRequest, claude: string): ClaudeRunOptions {
@@ -96,11 +88,6 @@ export function toRunResult(r: ClaudeRunResult): RunResult {
     ...(usage ? { usage } : {}),
     error: { code, message: r.detail },
   };
-}
-
-async function findClaude(env: Record<string, string | undefined>): Promise<string | null> {
-  const d = { ...defaultExecutableResolveDeps(), env: env as NodeJS.ProcessEnv };
-  return (await findInPath("claude", d)) ?? (await findViaLoginShell("claude", d, () => undefined));
 }
 
 function workerHandle(req: RunRequest, signal: AbortSignal, find: () => Promise<string | null>): AgentHandle {

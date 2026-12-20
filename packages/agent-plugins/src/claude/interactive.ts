@@ -6,13 +6,14 @@
  *   session が無い = session_missing、子の異常終了 = crashed）。
  * center の supervisor はまだこれを使わない（#8 で切り替える）。
  */
-import type { AgentDeps, AgentHandle, McpServerDef, RunRequest, RunInput } from "@agent-hand/bantou-agent-runtime";
+import type { AgentDeps, AgentHandle, RunRequest, RunInput } from "@agent-hand/bantou-agent-runtime";
 import type { RunEnd, RunErrorCode, RuntimeEvent } from "@agent-hand/bantou-agent-runtime";
 import { randomUUID } from "node:crypto";
-import { createControlChannel, type ControlChannel } from "./control-channel.ts";
-import { AUTH_RE } from "./errors.ts";
-import { createNormalizer } from "./normalize.ts";
-import { startClaudeStream, type ClaudeStreamDriver, type ClaudeStreamExit } from "./stream-driver.ts";
+import { createControlChannel, type ControlChannel } from "./control-channel.js";
+import { AUTH_RE } from "./errors.js";
+import { buildMcpConfig } from "./mcp.js";
+import { createNormalizer } from "./normalize.js";
+import { startClaudeStream, type ClaudeStreamDriver, type ClaudeStreamExit } from "./stream-driver.js";
 
 export type InteractiveDeps = AgentDeps & {
   /** claude の実行 file（解決済み）。無ければ `resolveClaude` で start の中で解く。 */
@@ -24,13 +25,6 @@ export type InteractiveDeps = AgentDeps & {
 };
 
 const SESSION_RE = /no conversation found/i;
-
-function mcpConfigOf(defs: McpServerDef[] | undefined): string | null {
-  if (!defs || defs.length === 0) return null;
-  const mcpServers: Record<string, unknown> = {};
-  for (const { name, ...rest } of defs) mcpServers[name] = rest;
-  return JSON.stringify({ mcpServers });
-}
 
 export function startInteractive(deps: InteractiveDeps, request: RunRequest, signal: AbortSignal): AgentHandle {
   const startedAt = Date.now();
@@ -104,7 +98,7 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
         permissionMode: request.permissionPolicy.mode,
         ...(request.modelValue ? { model: request.modelValue } : {}),
         ...(request.instructions ? { appendSystemPrompt: request.instructions } : {}),
-        mcpConfig: mcpConfigOf(request.mcpServers),
+        mcpConfig: request.mcpServers && request.mcpServers.length > 0 ? buildMcpConfig(request.mcpServers) : null,
       },
       onLine: (line) => {
         if (channel?.handleLine(line)) return;
