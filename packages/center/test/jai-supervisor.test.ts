@@ -306,7 +306,7 @@ test("橋が落ちたら同じ会話で 1 回だけ起こし直す（過去の�
 
 test("起動の失敗: start のエラー・start の答えが来ない・続けられない会話", async () => {
   const auth = setup({ firstMessage: { text: "hello" } }, "auth");
-  assert.deepEqual(await auth.s.start(), { ok: false, reason: "initialize", message: "start: internal 資格情報がない" });
+  assert.deepEqual(await auth.s.start(), { ok: false, reason: "initialize", message: "start: internal JAI の認証の資格情報が足りません。jai-tui で認証し直すか、JAI_API_KEY と JAI_USER_ID を確かめてください" });
   assert.equal(auth.s.state, "failed");
   assert.ok(auth.notices().includes("initialize_failed"));
   assert.deepEqual(auth.firsts, [false]);
