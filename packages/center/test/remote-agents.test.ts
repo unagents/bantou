@@ -13,7 +13,8 @@ import { createJsonListStore, createJsonObjectStore } from "../src/store.js";
 import type { ProjectSettings } from "../src/project-settings.js";
 import { createRemoteAgents, RemoteAgentRefusal } from "../src/remote-agents.js";
 import { createRemoteManager, type RemoteRecord } from "../src/remotes.js";
-import type { LaunchInput, ServerCapabilityEntry, ServerLink } from "../src/server-link.js";
+import { queryResolvers } from "../src/graphql/resolvers/query.js";
+import { createServerLink, type LaunchInput, type LinkClient, type LinkInbound, type LinkPeer, type ServerCapabilityEntry, type ServerLink } from "../src/server-link.js";
 import { createWorkerTracker } from "../src/worker-ws.js";
 
 const FAKE_CLAUDE = fileURLToPath(new URL("./fixtures/fake-claude-supervisor.mjs", import.meta.url));
@@ -87,14 +88,14 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-function setup(workerArgs?: () => string[] | undefined) {
+function setup(workerArgs?: () => string[] | undefined, realLink?: ServerLink) {
   const fs = fakeSupervisor();
   const store = createJsonListStore<SavedSession>(join(dir, "sessions.json"), () => {});
   const centerStore = createJsonObjectStore<ProjectSettings>(join(dir, "center-settings.json"), () => {});
   const events: string[] = [];
   const sessions = createSessionManager({ config, supervisor: fs.sup, store, centerStore, log: () => {}, waitMs: 0, conversation: { claudePath: process.execPath, prefixArgs: [FAKE_CLAUDE] }, events: { publish: (e: { reason: string; name: string }) => void events.push(`${e.reason}:${e.name}`) } } as unknown as Parameters<typeof createSessionManager>[0]);
   mgrs.push(sessions);
-  const fl = fakeLink();
+  const fl = { ...fakeLink(), ...(realLink ? { link: realLink } : {}) };
   const remoteAgents = createRemoteAgents({ link: fl.link, sessions });
   let recs: RemoteRecord[] = [];
   const remotes = createRemoteManager({
@@ -246,3 +247,74 @@ test("ローカルの設定と互いに影響しない（model・agentConfig を
   assert.deepEqual(a.agentConfig.get("p1"), { model: "claude-local" }, "リモートの選択を消してもローカルの model は変わらない");
   assert.equal(a.sessions.list().find((s) => s.name === "p1")?.model, "claude-local");
 });
+
+// ---- 本物の server-link を通す（server-info の本文 → 控え → 照合 → 送る本文） ----
+
+/** 本物の server-link と、server-info に決めた本文で答える偽の broker client。caps[server] = workerCapabilities の生の値（undefined = 項目なし）。 */
+async function wired(caps: Record<string, unknown>, version = "2.5.0") {
+  const sent: Array<{ to: string; body: Record<string, unknown> }> = [];
+  let handler: (m: LinkInbound) => void = () => {};
+  const client = {
+    peer: { id: "center" },
+    connect: async () => {},
+    close: async () => {},
+    listPeers: async (): Promise<LinkPeer[]> => Object.keys(caps).map((name) => ({ id: `id-${name}`, name, hostname: "h", protocols: [{ name: "bantou", version }] })),
+    onMessage: (h: (m: LinkInbound) => void) => ((handler = h), () => {}),
+    send: async (to: string, text: string) => {
+      const body = JSON.parse(text) as Record<string, unknown>;
+      sent.push({ to, body });
+      const name = to.replace(/^id-/, "");
+      if (body.order === "server-info") setTimeout(() => handler({ from_id: to, from_name: name, text: JSON.stringify({ ...OLD, version, ...(caps[name] !== undefined ? { workerCapabilities: caps[name] } : {}) }) }), 0);
+      return {};
+    },
+  } as unknown as LinkClient;
+  const logs: string[] = [];
+  const link = createServerLink({ name: "bantou-center-test", log: (m) => logs.push(m), clientFactory: () => client });
+  await link.connect();
+  return { ...setup(undefined, link), link, caps, logs, launched: () => sent.filter((s) => s.body.order === "launch") };
+}
+
+test("通知に知らない key（将来の版の項目）が在っても選択を保存・送信でき、知らない key は返り値にも画面にも出ない", async () => {
+  const future = { ...CAPS, updatedAt: "SECRET-top", agents: CAPS.agents.map((x) => ({ ...x, label: "SECRET-agent", models: x.models.map((m) => ({ ...m, path: "SECRET-model" })) })) };
+  const a = await wired({ s1: future });
+  await a.sessions.create({ name: "p1" });
+  const saved = await a.remoteAgents.save("p1", "s1", "codex", "gpt-x");
+  assert.deepEqual(saved, [{ server: "s1", pluginId: "codex", modelId: "gpt-x", state: "usable", message: null }]);
+  await a.remotes.send({ owner: "p1", server: "s1", prompt: "go" });
+  assert.deepEqual(a.launched().map((l) => [l.to, l.body.agentSelection]), [["id-s1", { version: 1, pluginId: "codex", modelId: "gpt-x" }]]);
+  const list = await a.remoteAgents.servers();
+  assert.deepEqual(list.servers, [{ name: "s1", connected: true, state: "known", version: "2.5.0", capabilities: CAPS }]);
+  const shown = await queryResolvers.remoteAgentServers!({}, {}, { services: { remoteAgents: a.remoteAgents } } as never, {} as never);
+  for (const [what, v] of Object.entries({ list, shown, info: a.link.serverInfoOf("s1"), logs: a.logs })) assert.ok(!JSON.stringify(v).includes("SECRET"), what);
+  assert.ok(JSON.stringify(shown).includes("gpt-x"));
+  await a.link.close();
+});
+
+for (const [what, caps, words, not] of [
+  ["通知なし（2.5.0 を名乗っていても）", undefined, /はエージェントの選択に対応していない/, /この Center では読めない/],
+  ["知らない版の通知", { ...CAPS, launchSchemaVersion: 2 }, /この Center では読めない（Center の更新が要る事が在る）/, /対応していない/],
+  ["既知の key の形が違う通知", { ...CAPS, agents: [{ pluginId: "claude", models: "opus" }] }, /この Center では読めない/, /対応していない/],
+  ["null の通知", null, /この Center では読めない/, /対応していない/],
+] as const) {
+  test(`${what}: 理由の種類は unsupported-server、文は分かれる。保存せず、起動は 0 通`, async () => {
+    const a = await wired({ s1: CAPS });
+    await a.sessions.create({ name: "p1" });
+    await a.remoteAgents.save("p1", "s1", "claude", "opus");
+    a.caps.s1 = caps;
+    const check = (e: unknown): boolean => e instanceof RemoteAgentRefusal && e.kind === "unsupported-server" && e.message.startsWith("[unsupported-server]") && words.test(e.message) && !not.test(e.message);
+    await assert.rejects(a.remotes.send({ owner: "p1", server: "s1", prompt: "go" }), check);
+    await assert.rejects(a.remoteAgents.save("p1", "s1", "codex", "gpt-x"), check);
+    assert.equal(a.launched().length, 0, "止めた時の依頼は 0 通");
+    assert.deepEqual(a.sessions.remoteAgentsOf("p1"), [{ server: "s1", pluginId: "claude", modelId: "opus" }], "前の保存は変わらない");
+    const [st] = await a.remoteAgents.statuses("p1");
+    assert.equal(st!.state, "unsupported-server");
+    assert.match(st!.message!, words);
+    const { servers } = await a.remoteAgents.servers();
+    assert.deepEqual(servers.map((s) => [s.state, s.capabilities]), [["unsupported", null]], "GraphQL の state の値は増やさない");
+    // 読める通知に戻れば、また送れる
+    a.caps.s1 = CAPS;
+    await a.remotes.send({ owner: "p1", server: "s1", prompt: "go" });
+    assert.equal(a.launched().length, 1);
+    await a.link.close();
+  });
+}

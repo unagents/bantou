@@ -21,7 +21,8 @@ session の記録（sessions.json / agent-sessions.json の 1 件）に、ロー
 | --- | --- | --- |
 | 使える | 送る。`agentSelection` を付け、center 共通の `workerArgs` と `model` は付けない | — |
 | 不達（答えが無い・時間切れ・broker に居ない） | 送らない（0 通） | `[unreachable]` |
-| 非対応（能力の通知が無い = 2.5.0 より前の Server、能力の形が不正） | 送らない | `[unsupported-server]`（送ると黙って Claude が起動するため） |
+| 能力の通知が無い（版の番号では判断しない。2.5.0 を名乗って通知の無い Server も在る） | 送らない | `[unsupported-server]` 「エージェントの選択に対応していない」（送ると黙って Claude が起動し得るため） |
+| 通知は在るが、この Center では読めない（知らない `launchSchemaVersion`・既知の key の形が違う） | 送らない | `[unsupported-server]` 「この Center では読めない（Center の更新が要る事が在る）」 |
 | plugin が今の能力に無い | 送らない | `[unknown-plugin]` |
 | model がその plugin に無い | 送らない | `[unknown-model]` |
 | 選択が在るのに `model` の引数が付いた | 送らない（どちらも無視しない） | `[model-conflict]` |
@@ -32,7 +33,7 @@ session の記録（sessions.json / agent-sessions.json の 1 件）に、ロー
 
 ## 表示の状態
 
-`ServerLink.listCapabilities()`（server-info の取得に能力を足した物）が、つながっている server には毎回聞く。切れた・答えが無い server は能力を捨てて `unknown` にする（古い値を使わせない）。版が変わった・入れ替わった時は、新しい答えで全部置き換わる。保存した選択ごとの状態は `usable` / `unreachable` / `unsupported-server` / `unknown-plugin` / `unknown-model`。
+`ServerLink.listCapabilities()`（server-info の取得に能力を足した物）が、つながっている server には毎回聞く。切れた・答えが無い server は能力を捨てて `unknown` にする（古い値を使わせない）。版が変わった・入れ替わった時は、新しい答えで全部置き換わる。控えるのは `readWorkerCapabilities` が返す既知の key の写しだけで、知らない key（将来の版が足す項目）は画面へ渡さない。保存した選択ごとの状態は `usable` / `unreachable` / `unsupported-server` / `unknown-plugin` / `unknown-model`。
 
 ## GraphQL
 

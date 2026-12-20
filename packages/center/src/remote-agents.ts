@@ -1,6 +1,6 @@
 import { checkAgentSelection, isValidModelId, isValidPluginId } from "@agent-hand/bantou-protocol";
-import type { AgentSelection, WorkerCapabilities } from "@agent-hand/bantou-protocol";
-import type { ServerCapabilityEntry, ServerLink } from "./server-link.js";
+import type { AgentSelection } from "@agent-hand/bantou-protocol";
+import type { KnownServerInfo, ServerCapabilityEntry, ServerLink } from "./server-link.js";
 import type { RemoteAgentRef, SessionManager } from "./sessions.js";
 
 /**
@@ -22,17 +22,24 @@ export class RemoteAgentRefusal extends Error {
 
 const WORDING: Record<Exclude<RemoteAgentState, "usable">, (server: string, sel: { pluginId: string; modelId: string }) => string> = {
   unreachable: (server) => `server「${server}」から server-info の答えが無い（切れている・時間切れ）ので、選んだエージェントを照らせない。送らない（別の server・別のモデル・Claude には替えない）`,
-  "unsupported-server": (server) => `server「${server}」は能力の通知（protocol 2.5.0 の workerCapabilities）が無い旧い版。選択を送ると黙って Claude が起動するので送らない。server を更新するか、選択を消す`,
+  "unsupported-server": (server) => `server「${server}」はエージェントの選択に対応していない（能力の通知が無い）。選択を送ると黙って Claude が起動し得るので送らない。選択を消せば、今までの形で送れる`,
   "unknown-plugin": (server, sel) => `server「${server}」が今動かせるエージェントに「${sel.pluginId}」が無い。送らない（選び直すか、選択を消す）`,
   "unknown-model": (server, sel) => `server「${server}」の「${sel.pluginId}」に、モデル「${sel.modelId}」が無い。送らない（選び直すか、選択を消す）`,
 };
 
-export const refusalMessage = (state: Exclude<RemoteAgentState, "usable">, server: string, sel: { pluginId: string; modelId: string }): string => WORDING[state](server, sel);
+/** 能力の通知は在るが読めない時の文。理由の種類は unsupported-server のまま（通知が無い時と、する事が違うので文だけ分ける）。 */
+const unreadableMessage = (server: string): string => `server「${server}」の能力の通知を、この Center では読めない（Center の更新が要る事が在る）。選択を照らせないので送らない`;
 
-/** 能力（無い・形が違う = 非対応）で選択を照らす。 */
-export function stateOf(capabilities: unknown, sel: { pluginId: string; modelId: string }): RemoteAgentState {
-  const r = checkAgentSelection(capabilities, { version: 1, pluginId: sel.pluginId, modelId: sel.modelId });
-  return r.ok ? "usable" : r.reason;
+/**
+ * server の今の答え（undefined = 答えが無い）で選択を照らす。保存・表示・起動の直前の全部がこれを使う。
+ * 能力の通知の有無と中身だけで決め、版の番号は見ない。message は usable の時 null。
+ */
+export function judgeSelection(info: Pick<KnownServerInfo, "workerCapabilities" | "capabilitiesUnreadable"> | undefined, server: string, sel: { pluginId: string; modelId: string }): { state: "usable"; message: null } | { state: Exclude<RemoteAgentState, "usable">; message: string } {
+  if (info === undefined) return { state: "unreachable", message: WORDING.unreachable(server, sel) };
+  const r = checkAgentSelection(info.workerCapabilities, toAgentSelection(sel));
+  if (r.ok) return { state: "usable", message: null };
+  const unreadable = r.reason === "unsupported-server" && (info.capabilitiesUnreadable === true || info.workerCapabilities !== undefined);
+  return { state: r.reason, message: unreadable ? unreadableMessage(server) : WORDING[r.reason](server, sel) };
 }
 
 export function toAgentSelection(sel: { pluginId: string; modelId: string }): AgentSelection {
@@ -61,8 +68,8 @@ export interface RemoteAgents {
 export function createRemoteAgents(opts: { link: ServerLink; sessions: Pick<SessionManager, "remoteAgentsOf" | "setRemoteAgent" | "serversOf"> }): RemoteAgents {
   const { link, sessions } = opts;
   const statusOfRef = (ref: RemoteAgentRef, entry: ServerCapabilityEntry | undefined): RemoteAgentStatus => {
-    const state: RemoteAgentState = !entry || entry.state === "unknown" ? "unreachable" : entry.state === "unsupported" ? "unsupported-server" : stateOf(entry.capabilities, ref);
-    return { ...ref, state, message: state === "usable" ? null : refusalMessage(state, ref.server, ref) };
+    const info = !entry || entry.state === "unknown" ? undefined : { ...(entry.capabilities ? { workerCapabilities: entry.capabilities } : {}), ...(entry.unreadable ? { capabilitiesUnreadable: true as const } : {}) };
+    return { ...ref, ...judgeSelection(info, ref.server, ref) };
   };
   const statuses = async (session: string): Promise<RemoteAgentStatus[]> => {
     const refs = sessions.remoteAgentsOf(session);
@@ -79,10 +86,8 @@ export function createRemoteAgents(opts: { link: ServerLink; sessions: Pick<Sess
       if (!isValidModelId(modelId)) throw new Error("modelId が不正");
       const allowed = sessions.serversOf(session);
       if (allowed !== undefined && !allowed.includes(server)) throw new RemoteAgentRefusal("out-of-scope", `server「${server}」はこの session の servers の範囲に無い`);
-      const info = await link.freshServerInfo(server);
-      const caps: WorkerCapabilities | undefined = info?.workerCapabilities;
-      const state: RemoteAgentState = !info ? "unreachable" : caps === undefined ? "unsupported-server" : stateOf(caps, { pluginId, modelId });
-      if (state !== "usable") throw new RemoteAgentRefusal(state, refusalMessage(state, server, { pluginId, modelId }));
+      const r = judgeSelection(await link.freshServerInfo(server), server, { pluginId, modelId });
+      if (r.state !== "usable") throw new RemoteAgentRefusal(r.state, r.message);
       await sessions.setRemoteAgent(session, server, { pluginId, modelId });
       return statuses(session);
     },

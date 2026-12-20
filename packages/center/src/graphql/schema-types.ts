@@ -462,7 +462,7 @@ export const typeDefs = /* GraphQL */ `
     defaultModelId: String
   }
 
-  """ 使える Server 1 件の能力。state = known（能力の通知が在る。agents に中身）/ unsupported（答えは在るが能力の通知が無い旧い版。選択は送れない）/ unknown（今は不明: 切れた・答えが無い。古い値は出さない）。agents は known の時だけ。 """
+  """ 使える Server 1 件の能力。state = known（能力の通知が在る。agents に中身）/ unsupported（答えは在るが選択を送れない: 能力の通知が無い、または通知は在るがこの Center では読めない。version では判断しない）/ unknown（今は不明: 切れた・答えが無い。古い値は出さない）。agents は known の時だけ。 """
   type RemoteAgentServer {
     name: String!
     connected: Boolean!

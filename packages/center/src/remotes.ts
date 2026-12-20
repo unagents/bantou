@@ -8,7 +8,7 @@ import type { ServerLink } from "./server-link.js";
 import type { JsonListStore } from "./store.js";
 import { capSessionName } from "./session-name.js";
 import { serverAllowed } from "./project-settings.js";
-import { RemoteAgentRefusal, refusalMessage, stateOf as agentStateOf, toAgentSelection } from "./remote-agents.js";
+import { judgeSelection, RemoteAgentRefusal, toAgentSelection } from "./remote-agents.js";
 import type { CenterMemoryEvents } from "./memory-events.js";
 import type { WorkerTracker } from "./worker-ws.js";
 
@@ -473,11 +473,10 @@ export function createRemoteManager(opts: {
       let agentSelection: ReturnType<typeof toAgentSelection> | undefined;
       if (picked !== undefined) {
         if (model !== undefined) throw new RemoteAgentRefusal("model-conflict", `server「${input.server}」にはこの session のエージェントの選択（${picked.pluginId} / ${picked.modelId}）が在るので、model の引数は付けられない（どちらも無視しない）。model を外すか、選択を消す`);
-        const info = await link.freshServerInfo(input.server);
-        const state = info === undefined ? ("unreachable" as const) : agentStateOf(info.workerCapabilities, picked);
-        if (state !== "usable") {
-          log(`remote launch を止めた: parent-id=${parentId} server=${input.server} reason=${state}`);
-          throw new RemoteAgentRefusal(state, refusalMessage(state, input.server, picked));
+        const r = judgeSelection(await link.freshServerInfo(input.server), input.server, picked);
+        if (r.state !== "usable") {
+          log(`remote launch を止めた: parent-id=${parentId} server=${input.server} reason=${r.state}`);
+          throw new RemoteAgentRefusal(r.state, r.message);
         }
         agentSelection = toAgentSelection(picked);
       }

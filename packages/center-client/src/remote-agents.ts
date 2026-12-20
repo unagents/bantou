@@ -4,7 +4,7 @@
 /** The state of a saved selection, checked against the Server's capabilities now. Only `usable` is sent. */
 export type RemoteAgentState = "usable" | "unreachable" | "unsupported-server" | "unknown-plugin" | "unknown-model";
 
-/** `known` = capabilities listed / `unsupported` = answered without them (an older Server: a selection cannot be sent) / `unknown` = not known now (disconnected, no answer). */
+/** `known` = capabilities listed / `unsupported` = a selection cannot be sent (answered without them, or with ones this Center cannot read; do not judge by `version`) / `unknown` = not known now (disconnected, no answer). */
 export type RemoteAgentServerState = "known" | "unsupported" | "unknown";
 
 export interface RemoteAgentModel {
