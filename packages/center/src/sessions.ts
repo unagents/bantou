@@ -1535,11 +1535,12 @@ export function createSessionManager(opts: {
    * run が無ければ今までの start（指示も入力の停止も無い）。
    */
   /** 移した session の会話 log に divider{migrated} を 1 回だけ入れる（dividerFor の一覧。log に同じ印が在れば入れない = 再起動で 2 重にならない）。 */
-  const pushMigratedDivider = (name: string): void => {
+  const pushMigratedDivider = (name: string, applied = false): void => {
     try {
       const j = opts.handover?.readJournal();
       if (!j) return;
-      const listed = Object.values(j.entries).some((e) => e.plan.dividerFor.includes(name) || e.plan.deferred.includes(name) || name in e.plan.deferredMoves);
+      // applied: 保留を今適用した（journal の項目は適用で消えているので、一覧を引かない）
+      const listed = applied || Object.values(j.entries).some((e) => e.plan.dividerFor.includes(name) || e.plan.deferred.includes(name) || name in e.plan.deferredMoves);
       if (!listed) return;
       const marker = `handover:${saved.get(name)?.agentId ?? ""}`;
       const page = conv.hub.page(name, { latest: true }, 200).events as Array<{ event?: { kind?: string; reason?: string; sessionId?: string } }>;
@@ -2637,7 +2638,7 @@ export function createSessionManager(opts: {
       } catch (e) {
         return { ok: false, reason: `新しい会話を始められなかった（発言は送っていない）: ${e instanceof Error ? e.message : String(e)}` };
       }
-      pushMigratedDivider(name);
+      pushMigratedDivider(name, true);
       return { ok: true, switched: true };
     },
     async applyDeferred(name) {
