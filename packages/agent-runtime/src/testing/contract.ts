@@ -1,0 +1,151 @@
+/** 契約 test。claude・codex・jai の plugin も `runContractSuite(() => plugin)` でそのまま通す。test 用の入口。 */
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import type { AgentDeps, AgentPlugin, RunMode, RunRequest } from "../contract.ts";
+import type { RunEnd, RuntimeEvent } from "../events.ts";
+import { createRegistry } from "../registry.ts";
+import { testDeps } from "./dummies.ts";
+
+export function baseRequest(plugin: AgentPlugin, over: Partial<RunRequest> = {}): RunRequest {
+  return {
+    mode: "worker", cwd: "/tmp", profileRef: "p", modelValue: plugin.manifest.catalog.models[0].value, env: {},
+    permissionPolicy: { mode: "default" }, input: { text: "hi" }, ...over,
+  };
+}
+
+async function collect(it: AsyncIterable<RuntimeEvent>): Promise<RuntimeEvent[]> {
+  const out: RuntimeEvent[] = [];
+  for await (const e of it) out.push(e);
+  return out;
+}
+
+export function runContractSuite(name: string, make: () => AgentPlugin): void {
+  describe(`contract: ${name}`, () => {
+    const inst = () => { const p = make(); return { p, a: createRegistry([p]).create(p.manifest.id, testDeps()) }; };
+
+    it("probe returns a result", async () => {
+      const { a } = inst();
+      const r = await a.probe({ platform: "linux", env: {} });
+      assert.equal(typeof r.available, "boolean");
+    });
+
+    it("worker run: exactly one terminal, last, order kept", async () => {
+      const { p, a } = inst();
+      const h = a.start(baseRequest(p), new AbortController().signal);
+      const evs = await collect(h.events);
+      const ends = evs.filter((e): e is RunEnd => e.kind === "run_end");
+      assert.equal(ends.length, 1);
+      assert.equal(evs.at(-1)?.kind, "run_end");
+      assert.equal(ends[0].result.outcome, "ok");
+      assert.equal(typeof ends[0].result.durationMs, "number");
+      assert.deepEqual(evs.slice(0, -1).map((e) => e.kind), ["assistant_block", "turn_end"]);
+      await h.close();
+      await h.close();
+    });
+
+    it("interactive run: send keeps order; close ends with cancelled once; close is idempotent", async () => {
+      const { p, a } = inst();
+      const h = a.start(baseRequest(p, { mode: "interactive" }), new AbortController().signal);
+      await h.send({ text: "two" });
+      const it = h.events[Symbol.asyncIterator]();
+      const texts: string[] = [];
+      while (texts.length < 2) {
+        const r = await it.next();
+        if (r.value.kind === "assistant_block") texts.push(r.value.text);
+      }
+      assert.deepEqual(texts, ["echo:hi", "echo:two"]);
+      await Promise.all([h.close(), h.close()]);
+      await h.close();
+      const rest: RuntimeEvent[] = [];
+      for (let r = await it.next(); !r.done; r = await it.next()) rest.push(r.value);
+      assert.equal(rest.filter((e) => e.kind === "run_end").length, 1);
+      assert.equal(rest.at(-1)?.kind, "run_end");
+      assert.equal((rest.at(-1) as RunEnd).result.outcome, "cancelled");
+    });
+
+    it("abort signal ends the run as cancelled", async () => {
+      const { p, a } = inst();
+      const ac = new AbortController();
+      const h = a.start(baseRequest(p, { mode: "interactive" }), ac.signal);
+      ac.abort();
+      const evs = await collect(h.events);
+      assert.equal(evs.filter((e) => e.kind === "run_end").length, 1);
+      assert.equal((evs.at(-1) as RunEnd).result.outcome, "cancelled");
+    });
+
+    it("passes modelValue through without checking the catalog (unknown value and null)", async () => {
+      const { p, a } = inst();
+      for (const modelValue of ["not-in-catalog", null]) {
+        const h = a.start(baseRequest(p, { modelValue }), new AbortController().signal);
+        const evs = await collect(h.events);
+        assert.equal((evs.at(-1) as RunEnd).result.outcome, "ok");
+      }
+    });
+
+    it("worker approval requests are denied without reaching the host", async () => {
+      const p = make();
+      let reached = 0;
+      let captured: AgentDeps | undefined;
+      const spy: AgentPlugin = { manifest: p.manifest, create: (deps) => { captured = deps; return p.create(deps); } };
+      const deps = testDeps();
+      deps.approval = async () => { reached++; return { decision: "allow" }; };
+      createRegistry([spy]).create(spy.manifest.id, deps);
+      const sig = new AbortController().signal;
+      assert.equal((await captured!.approval({ askId: "a", toolName: "Bash", input: {}, mode: "worker", signal: sig })).decision, "deny");
+      assert.equal(reached, 0);
+      assert.equal((await captured!.approval({ askId: "b", toolName: "Bash", input: {}, mode: "interactive", signal: sig })).decision, "allow");
+      assert.equal(reached, 1);
+      for (const mode of [undefined, "other", "WORKER", null] as unknown as RunMode[]) {
+        assert.equal((await captured!.approval({ askId: "c", toolName: "Bash", input: {}, mode, signal: sig })).decision, "deny");
+      }
+      assert.equal(reached, 1, "only mode === interactive reaches the host");
+    });
+
+    it("abort that wins the spawn race: the plugin stops the late child itself, and the host hears nothing after the terminal", async () => {
+      const p = make();
+      const deps = testDeps();
+      let launches = 0, kills = 0;
+      const spawns: string[] = [];
+      deps.cli = { launch: async () => {
+        launches++;
+        await new Promise((r) => setTimeout(r, 30));
+        return { stdout: (async function* () { /* none */ })(), write: async () => undefined, kill: async () => { kills++; }, exited: new Promise<number>(() => undefined) };
+      } };
+      const a = createRegistry([p]).create(p.manifest.id, deps);
+      const ac = new AbortController();
+      const h = a.start(baseRequest(p, { input: { text: "hold" }, hooks: { onSpawn: () => spawns.push("spawn"), onExit: () => spawns.push("exit") } }), ac.signal);
+      ac.abort();
+      const evs = await collect(h.events);
+      assert.equal((evs.at(-1) as RunEnd).result.outcome, "cancelled");
+      await h.close();
+      await new Promise((r) => setTimeout(r, 120));
+      assert.equal(kills, launches, "every child that was launched is stopped by the plugin");
+      assert.deepEqual(spawns.filter((x) => x === "spawn"), [], "no onSpawn reaches the host after the terminal");
+      assert.ok(!spawns.includes("exit"));
+    });
+
+    for (const how of ["close", "abort"] as const) {
+      it(`an unanswered permission request is cancelled (its signal aborts) when the run ${how}s`, async () => {
+        const p = make();
+        const deps = testDeps();
+        let seen: AbortSignal | undefined;
+        let settled = false;
+        deps.approval = (req) => new Promise((resolve) => {
+          seen = req.signal;
+          req.signal.addEventListener("abort", () => { settled = true; resolve({ decision: "deny" }); }, { once: true });
+        });
+        const a = createRegistry([p]).create(p.manifest.id, deps);
+        const ac = new AbortController();
+        const h = a.start(baseRequest(p, { mode: "interactive", input: { text: "ask:rm" } }), ac.signal);
+        for (let i = 0; i < 100 && !seen; i++) await new Promise((r) => setTimeout(r, 5));
+        assert.ok(seen, "the question reached the host");
+        assert.equal(seen.aborted, false);
+        if (how === "close") await h.close(); else ac.abort();
+        for (let i = 0; i < 100 && !seen.aborted; i++) await new Promise((r) => setTimeout(r, 5));
+        assert.equal(seen.aborted, true, "the question's signal is aborted by the plugin");
+        assert.equal(settled, true);
+        await h.close();
+      });
+    }
+  });
+}
