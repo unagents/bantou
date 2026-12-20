@@ -12,6 +12,7 @@ type Mock = {
   conversations: Record<string, { kind: string; seq: number; at: number; data: Record<string, unknown> }[]>;
   conversationPendingAsks: Record<string, Record<string, unknown>[]>;
   conversationPush: (session: string, body: Record<string, unknown>) => void;
+  conversationPartial: (session: string, data: { messageId: string; index: number; textDelta: string; thinking?: boolean }) => void;
   subscribed: (op: string) => boolean;
   sendMessageRequests: { session: unknown; text: unknown; attachmentIds?: unknown }[];
   pickFiles: string[];
@@ -67,6 +68,33 @@ test.describe("conversation session (UI6)", () => {
     await expect(main.getByText("こんにちは")).toBeVisible();
     await withMock(page, (m) => m.conversationPush("talk", { kind: "assistant_block", messageId: "m2", index: 0, block: "text", text: "応答が届いた" }));
     await expect(main.getByTestId("message-assistant").filter({ hasText: "応答が届いた" })).toBeVisible();
+  });
+
+  test("a thinking partial shows the blinking 考え中 with no text; the thinking block replaces it with the folded row", async ({ page }) => {
+    await page.goto("/");
+    await putConversationSession(page);
+    await pickSession(page, CONV);
+    const main = sessionMain(page, CONV);
+    await expect.poll(() => withMock(page, (m) => m.subscribed("Conversation"))).toBe(true);
+
+    await withMock(page, (m) => m.conversationPartial("talk", { messageId: "m2", index: 0, textDelta: "", thinking: true }));
+    const thinking = main.getByTestId("message-thinking");
+    await expect(thinking).toBeVisible();
+    await expect(thinking).toHaveText("考え中");
+    await expect(thinking).toHaveClass(/animate-pulse/);
+    await page.screenshot({ path: "node_modules/.cache/bantou-e2e/shots/thinking.png" });
+
+    await withMock(page, (m) => m.conversationPush("talk", { kind: "assistant_block", messageId: "m2", index: 0, block: "thinking", text: "内緒の考え" }));
+    await expect(main.getByTestId("message-thinking")).toHaveCount(0);
+    await expect(main.locator("summary").filter({ hasText: "考えた事" })).toBeVisible();
+    await expect(main.getByText("内緒の考え")).toBeHidden();
+
+    await withMock(page, (m) => m.conversationPartial("talk", { messageId: "m2", index: 1, textDelta: "答えは" }));
+    await expect(main.locator('[data-testid="message-assistant"][data-streaming="true"]').filter({ hasText: "答えは" })).toBeVisible();
+    await withMock(page, (m) => m.conversationPush("talk", { kind: "assistant_block", messageId: "m2", index: 1, block: "text", text: "答えは 4" }));
+    await expect(main.getByTestId("message-assistant").filter({ hasText: "答えは 4" })).toBeVisible();
+    await expect(main.locator('[data-streaming="true"]')).toHaveCount(0);
+    await page.screenshot({ path: "node_modules/.cache/bantou-e2e/shots/thinking-done.png" });
   });
 
   test("the resession button asks first: 「やめる」 sends nothing, 「リセッション」 sends the fixed text once to this session and keeps the draft", async ({ page }) => {

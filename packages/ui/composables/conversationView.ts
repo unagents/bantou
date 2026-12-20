@@ -174,7 +174,7 @@ export function rowsOf(
   if (partials && partials.size > 0) {
     const done = new Set<string>();
     for (const e of events) if (e.kind === "assistant_block") done.add(`${e.messageId}:${e.index}`);
-    for (const [k, p] of partials) if (!done.has(k) && p.text) rows.push({ key: `p${k}`, type: "partial", partial: p });
+    for (const [k, p] of partials) if (!done.has(k) && (p.text || p.thinking)) rows.push({ key: `p${k}`, type: "partial", partial: p });
   }
   return rows;
 }

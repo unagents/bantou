@@ -21,6 +21,8 @@ export interface PartialText {
   messageId: string;
   index: number;
   text: string;
+  /** 思考の途中（文は空。「考え中」を出す）。 */
+  thinking?: boolean;
 }
 
 /** 1 session の手元の分。 */
@@ -77,8 +79,10 @@ export function createConversationStore(api: ConversationApi, opts: Conversation
   function addPartial(s: ConversationSessionState, p: PartialEvent) {
     const key = partialKey(p.messageId, p.index);
     const cur = s.partials.get(key);
-    if (cur) cur.text += p.textDelta;
-    else s.partials.set(key, { messageId: p.messageId, index: p.index, text: p.textDelta });
+    if (cur) {
+      cur.text += p.textDelta;
+      if (p.thinking) cur.thinking = true;
+    } else s.partials.set(key, { messageId: p.messageId, index: p.index, text: p.textDelta, ...(p.thinking ? { thinking: true } : {}) });
   }
 
   function applyLatestPage(session: string, page: ConversationPage): ConversationSessionState {

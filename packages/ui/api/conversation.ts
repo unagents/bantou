@@ -1,11 +1,15 @@
 // 会話の表示の api（center の GraphQL: conversationPage・conversation・sendMessage・interrupt。設計 3.2・計画 C1/UI1）。
 import type { AnswerAskResult, AskReply, ConversationEvent, ConversationLiveItem, ConversationPage, PartialEvent, PendingAsk, SendMessageResult } from "../types/conversation";
 import type { GraphqlClient, SubscribeHandlers } from "./graphql-client";
+import { isSchemaRejection } from "./session-changes-util";
 
 const EVENT_FIELDS = "kind seq at sessionId data";
 const PARTIAL_FIELDS = "sessionId messageId index textDelta";
 
-export const Q_CONVERSATION_PAGE = `query ConversationPage($session: String!, $before: Int, $limit: Int) { conversationPage(session: $session, before: $before, limit: $limit) { events { ${EVENT_FIELDS} } oldestSeq headSeq epoch hasOlder truncatedBefore partial { ${PARTIAL_FIELDS} } } }`;
+const pageDoc = (partialFields: string) => `query ConversationPage($session: String!, $before: Int, $limit: Int) { conversationPage(session: $session, before: $before, limit: $limit) { events { ${EVENT_FIELDS} } oldestSeq headSeq epoch hasOlder truncatedBefore partial { ${partialFields} } } }`;
+export const Q_CONVERSATION_PAGE = pageDoc(`${PARTIAL_FIELDS} thinking`);
+/** PartialGql に thinking が無い古い center 向け（Q_CONVERSATION_PAGE が断られた時に使う）。 */
+export const Q_CONVERSATION_PAGE_OLD = pageDoc(PARTIAL_FIELDS);
 export const S_CONVERSATION = `subscription Conversation($session: String!, $after: Int!, $epoch: String) { conversation(session: $session, after: $after, epoch: $epoch) { ${EVENT_FIELDS} } }`;
 export const M_SEND_MESSAGE = "mutation SendMessage($session: String!, $text: String!, $attachmentIds: [String!]) { sendMessage(session: $session, text: $text, attachmentIds: $attachmentIds) { result } }";
 export const M_INTERRUPT = "mutation Interrupt($session: String!) { interrupt(session: $session) }";
@@ -26,18 +30,19 @@ interface PartialGql {
   messageId: string;
   index: number;
   textDelta: string;
+  thinking?: boolean | null;
 }
 
 /** GraphQL の 1 件 → 画面の型（data の中身を頭に広げる）。 */
 export function fromGql(e: ConversationEventGql): ConversationLiveItem {
   const data = e.data ?? {};
   if (e.kind === "partial") {
-    return { kind: "partial", sessionId: e.sessionId, messageId: String(data.messageId ?? ""), index: Number(data.index ?? 0), textDelta: String(data.textDelta ?? "") };
+    return { kind: "partial", sessionId: e.sessionId, messageId: String(data.messageId ?? ""), index: Number(data.index ?? 0), textDelta: String(data.textDelta ?? ""), ...(data.thinking === true ? { thinking: true } : {}) };
   }
   return { ...data, kind: e.kind, seq: e.seq ?? 0, at: e.at ?? 0, sessionId: e.sessionId } as ConversationEvent;
 }
 
-const partialOf = (p: PartialGql): PartialEvent => ({ kind: "partial", ...p });
+const partialOf = (p: PartialGql): PartialEvent => ({ kind: "partial", sessionId: p.sessionId, messageId: p.messageId, index: p.index, textDelta: p.textDelta, ...(p.thinking === true ? { thinking: true } : {}) });
 
 /** store が使う口（test では偽物を渡す）。 */
 export interface ConversationApi {
@@ -57,12 +62,20 @@ export interface ConversationApi {
 }
 
 export function createConversationApi(client: GraphqlClient): ConversationApi {
+  /** center が PartialGql の thinking を知らない（古い）と分かった後は、古い文で聞く。 */
+  let oldPage = false;
   return {
     async page(session, before, limit) {
-      const r = await client.request<{ conversationPage: Omit<ConversationPage, "events" | "partial"> & { events: ConversationEventGql[]; partial: PartialGql[] } }>(
-        Q_CONVERSATION_PAGE,
-        { session, before, ...(limit !== undefined ? { limit } : {}) },
-      );
+      type PageAnswer = { conversationPage: Omit<ConversationPage, "events" | "partial"> & { events: ConversationEventGql[]; partial: PartialGql[] } };
+      const vars = { session, before, ...(limit !== undefined ? { limit } : {}) };
+      let r: PageAnswer;
+      try {
+        r = await client.request<PageAnswer>(oldPage ? Q_CONVERSATION_PAGE_OLD : Q_CONVERSATION_PAGE, vars);
+      } catch (e) {
+        if (oldPage || !isSchemaRejection(e)) throw e;
+        oldPage = true;
+        r = await client.request<PageAnswer>(Q_CONVERSATION_PAGE_OLD, vars);
+      }
       const p = r.conversationPage;
       return { ...p, events: p.events.map(fromGql).filter((e): e is ConversationEvent => e.kind !== "partial"), partial: p.partial.map(partialOf) };
     },

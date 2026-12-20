@@ -16,10 +16,15 @@
  * subrunId の在る turn.started・text.delta・道具はサブエージェントの物。サブエージェントは並んで動くので、文は subrunId ごとに貯め、
  * assistant_block・tool_call・tool_result に parentToolUseId（= 親の toolUseId）を付ける。
  * サブエージェントの進行中の文は partial に出さない（partial に親を表す項目が無く、出すと main の本文に見える）。確定した assistant_block だけを出す。
+ * 思考（think タグで囲まれた部分。SDK に思考用の event は無く、text.delta と run.completed の text に混ざって届く。分けるのは think-split.ts）:
+ *   本文にも partial の文にも出さない。思考の始まりで partial（thinking: true、文は空）を出し、画面は「考え中」を点滅させる（main だけ）。
+ *   思考の終わり・文の区切りで assistant_block（block は thinking）にする。同じ messageId:index なので hub が partial を消す。
+ *   思考の直後の本文の頭の空白と、思考の直前の空白だけの文は捨てる（空の本文の行を作らない）。空白だけの間は partial を出さない。
  */
 import { truncateLarge, type NormalizedOutput, type UnsequencedEvent } from "../../conversation/normalize.js";
 import type { ConversationEventBody, PartialEvent } from "../../conversation/types.js";
 import type { JaiEvent } from "@jai-tools/agent-sdk";
+import { createThinkSplitter, type ThinkPiece, type ThinkSplitter } from "./think-split.js";
 
 const NOTICE_TEXT_MAX = 512;
 /** 資格情報が原因の失敗の印（jai-tui の is_credential_error と同じ文）。 */
@@ -42,14 +47,26 @@ export type JaiNormalizer = {
 };
 
 /** 貯めている文の 1 本（main か、subrun の 1 件）。 */
-type Stream = { messageId: string | null; index: number; partial: string };
+type Stream = {
+  messageId: string | null;
+  index: number;
+  partial: string;
+  split: ThinkSplitter;
+  /** 貯めている思考の文。 */
+  think: string;
+  /** 思考の途中。 */
+  inThink: boolean;
+  /** 思考の直後（本文の頭の空白を捨てる）。 */
+  afterThink: boolean;
+};
+const newStream = (): Stream => ({ messageId: null, index: 0, partial: "", split: createThinkSplitter(), think: "", inThink: false, afterThink: false });
 
 export function createJaiNormalizer(options: JaiNormalizerOptions): JaiNormalizer {
   const now = options.now ?? Date.now;
   const sessionId = options.sessionId;
   let epoch = 0;
   let seq = 0;
-  const main: Stream = { messageId: null, index: 0, partial: "" };
+  const main = newStream();
   /** subrunId → サブエージェントの文。 */
   const streams = new Map<string, Stream>();
   /** 始まって、まだ終わっていない subrun。 */
@@ -72,7 +89,7 @@ export function createJaiNormalizer(options: JaiNormalizerOptions): JaiNormalize
     if (sub === undefined) return main;
     let s = streams.get(sub);
     if (!s) {
-      s = { messageId: null, index: 0, partial: "" };
+      s = newStream();
       streams.set(sub, s);
     }
     return s;
@@ -82,7 +99,54 @@ export function createJaiNormalizer(options: JaiNormalizerOptions): JaiNormalize
     if (sub !== undefined) subOf.set(callId, sub);
   }
 
+  const live = (s: Stream, textDelta: string, thinking = false): NormalizedOutput => ({ type: "partial", partial: { kind: "partial", sessionId, messageId: mid(s), index: s.index, textDelta, ...(thinking ? { thinking: true } : {}) } });
+
+  /** 進行中の思考を閉じ、thinking の block にする（文が空でも出す。hub が「考え中」の partial を消す）。 */
+  function closeThink(sub: string | undefined, s: Stream): NormalizedOutput[] {
+    if (!s.inThink) return [];
+    const out = ev({ kind: "assistant_block", messageId: mid(s), index: s.index, block: "thinking", text: s.think.trim(), ...parent(sub) });
+    s.index++;
+    s.think = "";
+    s.inThink = false;
+    s.afterThink = true;
+    if (sub === undefined) ranText = true;
+    return [out];
+  }
+
+  /** 分けた文を貯め、進行中の文（main だけ）と、思考の区切りの block を出す。 */
+  function take(sub: string | undefined, s: Stream, pieces: ThinkPiece[]): NormalizedOutput[] {
+    const out: NormalizedOutput[] = [];
+    for (const p of pieces) {
+      if (p.kind === "open") {
+        if (s.partial.trim() === "") s.partial = "";
+        out.push(...closeText(sub));
+        s.inThink = true;
+        if (sub === undefined) out.push(live(s, "", true));
+      } else if (p.kind === "close") out.push(...closeThink(sub, s));
+      else if (p.kind === "thinking") s.think += p.text;
+      else {
+        const text = s.afterThink && s.partial === "" ? p.text.trimStart() : p.text;
+        if (text === "") continue;
+        s.afterThink = false;
+        const before = s.partial;
+        s.partial += text;
+        // 空白だけの間は出さず、字が来た時にまとめて出す
+        if (sub === undefined && s.partial.trim() !== "") out.push(live(s, before.trim() === "" ? s.partial : text));
+      }
+    }
+    return out;
+  }
+
+  /** 文の区切り。持っていた末尾を出し、閉じていない思考と貯めた本文を block にする。 */
   function flush(sub?: string): NormalizedOutput[] {
+    const s = streamOf(sub);
+    const out = take(sub, s, s.split.end());
+    out.push(...closeThink(sub, s), ...closeText(sub));
+    s.afterThink = false;
+    return out;
+  }
+
+  function closeText(sub: string | undefined): NormalizedOutput[] {
     const s = streamOf(sub);
     if (s.partial === "") return [];
     const out = ev({ kind: "assistant_block", messageId: mid(s), index: s.index, block: "text", text: s.partial, ...parent(sub) });
@@ -120,6 +184,10 @@ export function createJaiNormalizer(options: JaiNormalizerOptions): JaiNormalize
     main.messageId = null;
     main.index = 0;
     main.partial = "";
+    main.split = createThinkSplitter();
+    main.think = "";
+    main.inThink = false;
+    main.afterThink = false;
     streams.clear();
     ranText = false;
   }
@@ -156,9 +224,7 @@ export function createJaiNormalizer(options: JaiNormalizerOptions): JaiNormalize
         case "text.delta": {
           if (e.text === "") return [];
           const s = streamOf(e.subrunId);
-          s.partial += e.text;
-          if (e.subrunId !== undefined) return [];
-          return [{ type: "partial", partial: { kind: "partial", sessionId, messageId: mid(s), index: s.index, textDelta: e.text } }];
+          return take(e.subrunId, s, s.split.push(e.text));
         }
         case "tool.requested":
         case "approval.required":
@@ -181,7 +247,8 @@ export function createJaiNormalizer(options: JaiNormalizerOptions): JaiNormalize
         }
         case "run.completed": {
           const out = flush();
-          if (!ranText && e.text !== "") out.push(ev({ kind: "assistant_block", messageId: mid(main), index: main.index, block: "text", text: e.text }));
+          // delta が無かった時の text にも思考が混ざるので、同じ道で分ける（確定だけ出す）
+          if (!ranText && e.text !== "") out.push(...[...take(undefined, main, main.split.push(e.text)), ...flush()].filter((o) => o.type === "event"));
           out.push(...closeOpen(false));
           endRun();
           return [...out, ev({ kind: "turn_end", result: "success" })];
@@ -207,7 +274,9 @@ export function createJaiNormalizer(options: JaiNormalizerOptions): JaiNormalize
     },
     toolCall: call,
     partials() {
-      return main.messageId && main.partial ? [{ kind: "partial", sessionId, messageId: main.messageId, index: main.index, textDelta: main.partial }] : [];
+      if (!main.messageId) return [];
+      if (main.inThink) return [{ kind: "partial", sessionId, messageId: main.messageId, index: main.index, textDelta: "", thinking: true }];
+      return main.partial.trim() ? [{ kind: "partial", sessionId, messageId: main.messageId, index: main.index, textDelta: main.partial }] : [];
     },
     closeOpen,
     nextEpoch() {
