@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 公開の検証の 1 job 分（.github/workflows/pr-checks.yml と手元で同じ物を流す。説明は docs/ops/ci.md）。
 #   bash .github/ci/check.sh <center|server|contracts> [prepare|typecheck|test|build|all]
-# 置き場: $BANTOU_CI_DIR（無ければ $RUNNER_TEMP か $TMPDIR の下の bantou-ci）/<job>。all（既定）は終わりに消す。
+# 置き場: $BANTOU_CI_DIR（無ければ $RUNNER_TEMP か $TMPDIR の下の bantou-ci）/<job>。all（既定）は、自分で作った置き場だけを終わりに消す。
 set -euo pipefail
 
 JOB="${1:-}"
@@ -19,13 +19,12 @@ unset JAI_NPM_TOKEN GH_TOKEN GITHUB_TOKEN NODE_AUTH_TOKEN ANTHROPIC_API_KEY OPEN
 export NUXT_TELEMETRY_DISABLED=1
 
 in_pkg() { echo "== packages/$1: ${*:2}"; (cd "$DIR/packages/$1" && "${@:2}"); }
-# #3・#4 の workspace は、在る時だけ流す（在って script が無い・落ちるのは失敗）
+# protocol と、prepare.mjs が決めた agent の契約の package（印の file に 1 行ずつ）を流す
 contracts() {
   in_pkg protocol npm run "$1"
+  [[ -s "$DIR/.bantou-ci" ]] || { echo "agent の契約の package が決まっていない。先に prepare を流す" >&2; exit 1; }
   local p
-  for p in agent-runtime agent-plugins; do
-    if [[ -d "$DIR/packages/$p" ]]; then in_pkg "$p" npm run "$1"; else echo "== packages/$p: まだ無い（#3・#4）"; fi
-  done
+  while IFS= read -r p; do in_pkg "$p" npm run "$1" </dev/null; done <"$DIR/.bantou-ci"
 }
 center_typecheck() {
   if [[ -f "$DIR/packages/center/tsconfig.public.json" ]]; then in_pkg center node_modules/.bin/tsc --noEmit -p tsconfig.public.json; else in_pkg center npm run typecheck; fi
@@ -43,8 +42,9 @@ step() {
 }
 
 if [[ "$STEP" != all ]]; then step "$STEP"; exit; fi
-trap 'rm -rf "$DIR"' EXIT
+# prepare が通った後だけ片付ける。通らない時（置き場が他人の dir で断られた時も）は何も消さない
 step prepare
+trap '[[ ! -f "$DIR/.bantou-ci" ]] || rm -rf "$DIR"' EXIT
 step typecheck
 step test
 if [[ "$JOB" == server ]]; then step build; fi

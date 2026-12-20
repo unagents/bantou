@@ -13,10 +13,12 @@ const SDK = "@jai-tools/agent-sdk";
 const JOBS = {
   center: ["center", "server"], // center の test は packages/server の src も読む（remotes・worker-ws）
   server: ["server"],
-  contracts: ["protocol", "agent-runtime", "agent-plugins"],
+  contracts: ["protocol"], // agent の契約の package は contractPackages が足す
 };
-/** まだ develop に無い workspace（#3・#4）。無い事だけを許す。 */
-const OPTIONAL = new Set(["agent-runtime", "agent-plugins"]);
+/** agent の契約の package。#21 で旧い 2 つを新しい 1 つに集約する。 */
+const BRIDGE = "agent-bridge";
+const BEFORE_BRIDGE = ["agent-runtime", "agent-plugins"];
+/** この script が作った置き場の印。中身は contracts の job が流す agent の package（1 行に 1 つ。check.sh が読む）。 */
 const MARK = ".bantou-ci";
 
 const [job, destArg] = process.argv.slice(2);
@@ -43,21 +45,31 @@ execFileSync("tar", ["-xf", "-"], { cwd: dest, input: tar });
 const readJson = (p) => JSON.parse(readFileSync(p, "utf8"));
 const pkgPath = (dir) => join(dest, "packages", dir, "package.json");
 
+/** 今の agent の契約の package。集約の前か後のどちらかの形だけを通す（無い・欠けている・新旧が並ぶのは失敗）。 */
+function contractPackages() {
+  const has = (dir) => existsSync(join(dest, "packages", dir));
+  const old = BEFORE_BRIDGE.filter(has);
+  if (has(BRIDGE) && old.length > 0) throw new Error(`packages/${BRIDGE} と旧い package（${old.join("・")}）が並んでいる。旧い方を消す（#21）`);
+  if (has(BRIDGE)) return [BRIDGE];
+  if (old.length === BEFORE_BRIDGE.length) return old;
+  throw new Error(`agent の契約の package が無い（packages/${BRIDGE}、または packages/${BEFORE_BRIDGE.join(" と packages/")} の両方が要る）`);
+}
+
 // 2. 要る workspace（workspace どうしの依存をたどる）
 const byName = new Map(readdirSync(join(dest, "packages")).filter((d) => existsSync(pkgPath(d))).map((d) => [readJson(pkgPath(d)).name, d]));
 const need = new Map();
 const add = (dir) => {
-  if (!existsSync(pkgPath(dir))) {
-    if (OPTIONAL.has(dir)) return;
-    throw new Error(`packages/${dir} が無い`);
-  }
+  if (!existsSync(pkgPath(dir))) throw new Error(`packages/${dir}/package.json が無い`);
   const pkg = readJson(pkgPath(dir));
   if (need.has(dir)) return;
   need.set(dir, pkg.name);
   for (const dep of Object.keys({ ...pkg.dependencies, ...pkg.devDependencies })) if (byName.has(dep)) add(byName.get(dep));
 };
-for (const dir of [...JOBS[job], "protocol"]) add(dir);
+const contracts = job === "contracts" ? contractPackages() : [];
+writeFileSync(join(dest, MARK), contracts.map((d) => `${d}\n`).join(""));
+for (const dir of [...JOBS[job], ...contracts, "protocol"]) add(dir);
 console.log(`workspace: ${[...need.keys()].join(" ")}`);
+
 // 3. 非公開の SDK の境界（center を入れる job だけ。ほかの job は元の lockfile のまま）
 const centerPkg = readJson(pkgPath("center"));
 if (!need.has("center")) console.log("SDK の境界: この job は center を入れない。lockfile をそのまま使う");

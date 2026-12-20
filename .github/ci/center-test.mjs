@@ -6,10 +6,21 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-/** 1 file ずつ流す組（scripts/test.mjs と同じ式。違えば下で落ちる）。全部が本物の center を起こす。 */
+/** 1 file ずつ流す組（scripts/test.mjs と同じ式。違えば下で落ちる）。 */
 const SERIAL = /^(daemon-smoke(-.+)?|rc-orphan)\.test\.ts$/;
-/** 組の外で、file の全部が本物の center を起こす物。 */
-const REAL_CENTER = ["headless-start.test.ts", "temp-daemon.test.ts"];
+/** file の全部が本物の center を起こす物。1 つずつ名前で挙げる（式では外さない。式に当たるのにここに無い file が在れば下で落ちる）。 */
+const REAL_CENTER = [
+  "daemon-smoke-cut.test.ts",
+  "daemon-smoke-migrate.test.ts",
+  "daemon-smoke-owner.test.ts",
+  "daemon-smoke-rename.test.ts",
+  "daemon-smoke-service.test.ts",
+  "daemon-smoke-sleep.test.ts",
+  "daemon-smoke.test.ts",
+  "headless-start.test.ts",
+  "rc-orphan.test.ts",
+  "temp-daemon.test.ts",
+];
 const mac = process.platform === "darwin";
 const noSdk = existsSync("tsconfig.public.json"); // prepare.mjs が SDK の境界を合成の型で埋めた印
 
@@ -21,6 +32,8 @@ const fail = (why) => {
 
 const files = readdirSync("test").filter((f) => f.endsWith(".test.ts")).sort();
 if (!readFileSync("scripts/test.mjs", "utf8").includes(SERIAL.source)) fail("scripts/test.mjs の組の分け方が変わった");
+const unlisted = files.filter((f) => SERIAL.test(f) && !REAL_CENTER.includes(f));
+if (unlisted.length > 0) fail(`一覧に無い通しの test が在る: ${unlisted.join(" ")}（Linux で流すか、理由を挙げて外すかを決める）`);
 
 /** file ごと外す物と、名前で外す物。 */
 const dropFiles = new Map();
@@ -33,7 +46,7 @@ if (!mac) {
   const { status } = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", probe], { stdio: "inherit" });
   rmSync(dir, { recursive: true, force: true });
   if (status !== 3) fail(`この OS で center を起こせない、という前提が変わった（state の排他の確かめ: ${status}）`);
-  for (const f of [...files.filter((f) => SERIAL.test(f)), ...REAL_CENTER]) dropFiles.set(f, "本物の center を起こす。state の排他（O_EXLOCK）が macOS だけ");
+  for (const f of REAL_CENTER) dropFiles.set(f, "本物の center を起こす。state の排他（O_EXLOCK）が macOS だけ");
   dropTests.push(["temp-refs.test.ts", "selfCheck: center の起動の時に、壁と写しの結果を 1 行残す。壁が使えなければその理由", "一時チャットの壁（sandbox-exec）が macOS だけ"]);
 }
 if (noSdk) dropTests.push(["temp-gate.test.ts", "配る形: compile した binary が作れる", "Bun の binary は非公開の SDK を要る（SDK が在る環境の枠）"]);

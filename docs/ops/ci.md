@@ -10,11 +10,12 @@
 | --- | --- | --- |
 | center | `packages/center` の typecheck と test（下の「流していない test」を除く） | 本物の center の起動、Bun の binary、実 SDK の型・起動・結合 |
 | server | `packages/server` の typecheck・test・Nitro の build | npm package の中身と起動、実際の claude・broker |
-| contracts | `packages/protocol` の typecheck と test（定義の hash・版の互換）。`packages/agent-runtime`・`packages/agent-plugins` は、在れば typecheck と test を足す | 実 agent の plugin の結合 |
+| contracts | `packages/protocol` の typecheck と test（定義の hash・版の互換）と、agent の契約の package の typecheck と test | 実 agent の plugin の結合 |
 
 - runner は `ubuntu-24.04`、各 job の上限は 15 分。同じ PR に push すると、旧い実行は取り消される。手動の実行は取り消されない。
 - runner の空き待ちで、job の始まりがずれる事がある（5 分ずれた例がある）。job どうしの待ち合わせではない。
 - `packages/desktop`・`ui`・`web`・`memory`・`center-client`・`center-app` は、この検証では見ない。center の test が `packages/ui/api` の GraphQL の文書を schema に照らす所だけは見る。
+- agent の契約の package は、`packages/agent-bridge` が在ればそれ、無ければ `packages/agent-runtime` と `packages/agent-plugins` の 2 つ（#21 で 1 つに集約する）。どちらの形でもない時（無い・片方だけ・新旧が並ぶ）は、contracts の job が落ちる。
 - 必須の check には指定していない。変更した path による省略も入れていない。
 
 ## 公開の検証と、実 SDK の受入の境界
@@ -36,7 +37,8 @@
 | `temp-gate.test.ts` の「配る形: compile した binary が作れる」 | Bun の binary は非公開の SDK を要る。center が SDK を依存に持たなくなれば、自動で流れる |
 
 - このほかに、test が自分で飛ばす macOS だけの物（`temp-sandbox.test.ts` の 7 件、`state-lock.test.ts` の 3 件）も Linux では流れない。
-- 前提が変わった時（Linux で排他が効く、外す test の名前や組の分け方が変わる）は job が落ちる。一覧とこの表を直す。
+- 外す file は、script の中に 1 つずつ名前で挙げてある。`daemon-smoke-<何か>.test.ts` を足すと、一覧に無いので job が落ちる。Linux で流すか、理由を挙げて一覧に足すかを決める。
+- 前提が変わった時（Linux で排他が効く、外す test の名前や組の分け方が変わる）も job が落ちる。一覧とこの表を直す。
 
 ## 手元で流す
 
@@ -49,7 +51,8 @@ bash .github/ci/check.sh contracts
 ```
 
 - 要る物: node 22 系、bun 1.4.2、git。版は workflow の `env` に書いてある。
-- **見るのは commit 済みの中身（HEAD）。** `$TMPDIR/bantou-ci/<job>` に写して、そこで導入と検証をし、終わると消す。作業 tree は変えない。置き場は `BANTOU_CI_DIR` で替えられる。
+- **見るのは commit 済みの中身（HEAD）。** `$TMPDIR/bantou-ci/<job>` に写して、そこで導入と検証をし、終わると消す。作業 tree は変えない。
+- 置き場は `BANTOU_CI_DIR` で替えられる（その下に `<job>` の dir を作る）。この script が作った物でない、空でない dir は断り、消さない。
 - 段を 1 つだけ流す時は、末尾に `prepare`・`typecheck`・`test`・`build`（server だけ）を付ける。この時、置き場は残る。
 - center の test は重い。稼働中の center が在る Mac では全件を流さず、Actions の結果を見る。
 
