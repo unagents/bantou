@@ -4,7 +4,7 @@
  * 使い方（branch に develop を merge した後、repo root で 1 回）: node scripts/agent-bridge-codemod.mjs [--dry]
  * 何度流しても同じ結果。依存は node の標準だけ。やる事:
  *   1. 旧い dir に残った file を git mv で新しい dir へ（merge が追えなかった物）
- *   2. 旧い package 名・path・JAI script の path を書き換え（docs/ の経緯の記録と、この script 自身は除く）
+ *   2. 旧い package 名・path・JAI script の path を書き換え（docs/ の経緯の記録・.github/（CI は bridge 側の物をそのまま取る）・この script 自身は除く）
  *   3. package.json の依存の重なりを 1 つにする
  * 流す所: 「develop を merge して conflict を解いている途中」（旧い package.json が HEAD に在る間。exports を写す為）。
  * 手で先に解く物: package.json の依存行（bridge を 1 行）・bun.lock（ours を取って bun install）。
@@ -67,6 +67,12 @@ const RULES = [
   [/(?<![\w/.-])scripts\/jai-sdk\.mjs/g, "packages/agent-bridge/scripts/jai/sdk.mjs"],
   [/(?<![\w/.-])scripts\/jai-sdk\.lock\.json/g, "packages/agent-bridge/scripts/jai/sdk.lock.json"],
   [/packages\/center\/scripts\/stage-jai-addon\.ts/g, "packages/agent-bridge/scripts/jai/stage.ts"],
+  // packages/ を前に持たない path（コメント・相対 path の中）。`agent-bridge/plugins/src/...` にならないよう、dir の形を先に直す
+  [new RegExp(`(?<![\\w@-])${R}/(src|test)\\b`, "g"), "agent-bridge/$1/runtime"],
+  [new RegExp(`(?<![\\w@-])${P}/(src|test)\\b`, "g"), "agent-bridge/$1/plugins"],
+  // path を join("..", "agent-plugins", "test", ...) のように分けて組む fixture
+  [new RegExp(`"${R}",\\s*"(src|test)"`, "g"), '"agent-bridge", "$1", "runtime"'],
+  [new RegExp(`"${P}",\\s*"(src|test)"`, "g"), '"agent-bridge", "$1", "plugins"'],
   // コメント・文の中の名前（上の規則の後。docs/ の経緯は対象外）
   [new RegExp(`(?<![\\w/@.-])${R}(?![\\w-]|\\.md)`, "g"), "agent-bridge/runtime"],
   [new RegExp(`(?<![\\w/@.-])${P}(?![\\w-]|\\.md)`, "g"), "agent-bridge/plugins"],
@@ -100,7 +106,7 @@ const selfRel = (f, s) => {
 // "x.ts" が無くて "x/index.ts" が在る物は、index へ向ける（旧い package の exports は dir の index を指していた）
 const dirIndex = (f, s) => !f.startsWith("packages/agent-bridge/") ? s : s.replace(/((?:from|import)\s*\(?\s*)"(\.{1,2}\/[^"]+)\.ts"/g, (all, pre, spec) =>
   !existsSync(join(dirname(f), spec + ".ts")) && existsSync(join(dirname(f), spec, "index.ts")) ? `${pre}"${spec}/index.ts"` : all);
-const SKIP = (f) => f.startsWith("docs/") || f === "bun.lock" || f === "scripts/agent-bridge-codemod.mjs" || /\.(png|jpg|ico|icns|woff2?|gz|tgz|node)$/.test(f);
+const SKIP = (f) => f.startsWith("docs/") || f.startsWith(".github/") || f === "bun.lock" || f === "scripts/agent-bridge-codemod.mjs" || /\.(png|jpg|ico|icns|woff2?|gz|tgz|node)$/.test(f);
 let changed = 0;
 for (const f of git("ls-files", "-z").split("\0").filter(Boolean)) {
   const path = dry && moved.length ? f : f;
