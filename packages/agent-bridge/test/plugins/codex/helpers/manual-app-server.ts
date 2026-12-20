@@ -4,7 +4,7 @@
  */
 import type { CodexAppServerDriver, CodexAppServerDriverOptions, CodexAppServerExit, RpcResult } from "../../../../src/plugins/codex/app-server-driver.ts";
 import { startInteractive, type CodexInteractiveDeps } from "../../../../src/plugins/codex/interactive.ts";
-import type { RunRequest, RuntimeEvent } from "@agent-hand/bantou-agent-bridge/runtime";
+import { guardHandle, type RunRequest, type RuntimeEvent } from "@agent-hand/bantou-agent-bridge/runtime";
 
 export const OWN = "th-1";
 export const CHILD = "th-child";
@@ -103,11 +103,13 @@ export function manualCodex(o: { prepare?: (n: number) => "ok" | "error" | "hold
   return { procs, factory, release: () => { for (const f of held.splice(0)) f(); } };
 }
 
-/** 対話の run を偽の app-server で起こし、出た event を集める */
-export async function openRun(o: Parameters<typeof manualCodex>[0] = {}, over: { deps?: Partial<CodexInteractiveDeps>; request?: Partial<RunRequest> } = {}) {
+/** 対話の run を偽の app-server で起こし、出た event を集める。guard = Center と同じ包みを通す */
+export async function openRun(o: Parameters<typeof manualCodex>[0] = {}, over: { deps?: Partial<CodexInteractiveDeps>; request?: Partial<RunRequest>; guard?: boolean } = {}) {
   const f = manualCodex(o);
   const req: RunRequest = { mode: "interactive", cwd: process.cwd(), profileRef: "p", modelValue: "m1", env: {}, permissionPolicy: { mode: "default" }, input: { text: "" }, ...over.request };
-  const h = startInteractive({ approval: async () => ({ decision: "deny" }), codexPath: "codex", driverFactory: f.factory, ...over.deps }, req, new AbortController().signal);
+  const signal = new AbortController().signal;
+  const raw = startInteractive({ approval: async () => ({ decision: "deny" }), codexPath: "codex", driverFactory: f.factory, ...over.deps }, req, signal);
+  const h = over.guard ? guardHandle(raw, signal, { sendTimeoutMs: req.sendTimeoutMs }) : raw;
   const seen: RuntimeEvent[] = [];
   void (async () => { for await (const e of h.events) seen.push(e); })();
   await settle();
@@ -122,6 +124,13 @@ export async function openRun(o: Parameters<typeof manualCodex>[0] = {}, over: {
     return p;
   };
   return { f, h, seen, states, notices, working, get p() { return f.procs.at(-1)!; } };
+}
+/** 偽の時計の下で閉じる（包みの close は 0 ms の timer を待つので、進めながら待つ） */
+export async function closeWith(tick: (ms: number) => void, h: { close(): Promise<void> }): Promise<void> {
+  let done = false;
+  const p = h.close().finally(() => { done = true; });
+  while (!done) { tick(10); await settle(1); }
+  await p;
 }
 /** 受け取りを、まだ返っていなければ "待ち"、渡せたら "渡した"、断りなら理由の文にする */
 export function watch(p: Promise<any>) {

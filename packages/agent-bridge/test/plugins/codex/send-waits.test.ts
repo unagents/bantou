@@ -1,8 +1,7 @@
 /** Codex の発言が相手を待つ間の、落ち・中断・答えの無い相手。どの発言も、届くのは 1 回か、理由つきの断り。 */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { guardHandle } from "@agent-hand/bantou-agent-bridge/runtime";
-import { openRun, settle, watch } from "./helpers/manual-app-server.ts";
+import { closeWith, openRun, settle, watch } from "./helpers/manual-app-server.ts";
 
 describe("次の発言が前の返事を待つ間に app-server が落ちる", () => {
   /** 追加の発言 m1 に答えないまま turn が終わり、next・next2 が m1 の返事を待っている所 */
@@ -73,8 +72,8 @@ describe("次の発言が前の返事を待つ間に app-server が落ちる", (
 describe("「失敗」と返した発言は、後から送らない", () => {
   it("答えも知らせも来ない turn/start が 2 回続く: 3 つ目は、包みの上限（60 秒）より前に理由つきで断り、後から届かない", async (c) => {
     c.mock.timers.enable({ apis: ["setTimeout"] });
-    const t = await openRun();
-    const h = guardHandle(t.h, new AbortController().signal); // Center と同じ包みを通す
+    const t = await openRun({}, { guard: true });
+    const h = t.h;
     const tick = async (ms: number) => { for (let i = 0; i < ms; i += 1000) { c.mock.timers.tick(1000); await settle(4); } };
     const [a, b, d] = ["a", "b", "c"].map((text) => watch(h.send({ text }))); await settle();
     const p = t.p;
@@ -87,13 +86,13 @@ describe("「失敗」と返した発言は、後から送らない", () => {
     assert.deepEqual(p.names(), ["start:a", "start:b"], "失敗と返した発言は届かない");
     const again = watch(h.send({ text: "c" })); await settle();
     assert.deepEqual([again.r, p.names()], ["渡した", ["start:a", "start:b", "start:c"]], "利用者が送り直した分が 1 回だけ届く");
-    await h.close();
+    await closeWith((ms) => c.mock.timers.tick(ms), h);
   });
 
   it("上限は、頼んだ時から数える（起こし直しを待つ間も含む）。短い sendTimeoutMs にも従う", async (c) => {
     c.mock.timers.enable({ apis: ["setTimeout"] });
-    const t = await openRun({ prepare: (n) => (n === 2 ? "hold" : "ok") }, { request: { sendTimeoutMs: 1000 } });
-    const h = guardHandle(t.h, new AbortController().signal, { sendTimeoutMs: 1000 });
+    const t = await openRun({ prepare: (n) => (n === 2 ? "hold" : "ok") }, { request: { sendTimeoutMs: 1000 }, guard: true });
+    const h = t.h;
     const a = watch(h.send({ text: "a" })); const b = watch(h.send({ text: "b" })); await settle();
     c.mock.timers.tick(500); t.p.crash(); await settle();
     assert.deepEqual([a.r, b.r], ["渡した", "待ち"]);
@@ -102,6 +101,6 @@ describe("「失敗」と返した発言は、後から送らない", () => {
     for (let i = 0; i < 3; i++) { t.f.release(); await settle(); }
     c.mock.timers.tick(1000); await settle();
     assert.deepEqual(t.p.names(), []);
-    await h.close();
+    await closeWith((ms) => c.mock.timers.tick(ms), h);
   });
 });
