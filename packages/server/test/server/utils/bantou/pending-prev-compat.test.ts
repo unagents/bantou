@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { PENDING_FILE, takePending, writePending } from "../../../../server/utils/bantou/pending";
+import { PENDING_FILE, PENDING_PLUGIN_FILE, takePending, writePending } from "../../../../server/utils/bantou/pending";
 import { workerDir } from "../../../../server/utils/bantou/paths";
 import type { Job } from "../../../../server/utils/bantou/queue";
 
@@ -46,11 +46,14 @@ test("待ちの列の file: 前の版が読み書きしても Claude の分は�
     // 前の版が書き直す: Claude の分は壊れず、新しい版が読める
     await prev.writePending(ws, seen.jobs.map((j) => ({ ...j, parentId: "cap-a", workerId: j.input.workerId, start: async () => {}, abort: () => {} })));
     const after = await takePending(ws);
-    assert.deepEqual(after.jobs.map((j) => j.input.prompt), ["p1", "p4"]);
+    // plugin を指した待ちは別の file（前の版が読まず・書き直さない）にあるので残り、元の順で続きになる
+    assert.deepEqual(after.jobs.map((j) => j.input.prompt), ["p1", "p2", "p3", "p4"]);
+    assert.equal(after.jobs[1]!.input.pluginId, "codex");
     assert.equal(after.skipped, 0);
 
     // 旧い形（pluginJobs の key が無い file）も読める
     await mkdir(ws, { recursive: true });
+    await rm(join(ws, PENDING_PLUGIN_FILE), { force: true });
     await writeFile(join(ws, PENDING_FILE), JSON.stringify({ jobs: [{ kind: "launch", input: jobs[0]!.input, queuedAt: "2026-12-20T00:00:00.000Z" }] }));
     assert.deepEqual((await takePending(ws)).jobs.map((j) => j.input.prompt), ["p1"]);
     assert.match(await readFile(join(ws, PENDING_FILE), "utf8"), /p1/);

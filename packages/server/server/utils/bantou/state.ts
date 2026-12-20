@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { mkdir, readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isCenterEndpoint, isSchemaDiscovery, isWorkerArgs, type CenterEndpoint, type SchemaDiscovery } from "@agent-hand/bantou-protocol";
-import { capDir, capStateFile, isValidCapName, isValidWorkerId, workerDir } from "./paths";
+import { capDir, capPluginStateFile, capStateFile, isValidCapName, isValidWorkerId, workerDir } from "./paths";
 
 /**
  * worker の記録。cap ごとに 1 file（<workspace>/<cap の名前>/state.json）に並べる。書くのも読むのも server。
@@ -46,15 +46,7 @@ export interface WorkerHit {
 const isString = (v: unknown): v is string => typeof v === "string" && v.length > 0;
 const isNullableString = (v: unknown): v is string | null => v === null || typeof v === "string";
 
-/**
- * file に書く形。Claude 以外の plugin の worker は、前の版の server（plugin_id を知らず、session_id を Claude の会話として --resume する）が
- * Claude として誤って再開しないよう、session_id を null にして plugin_session_id へ移す（前の版は読み飛ばす）。読む側（parseWorkerState）が戻す。
- */
-function toStored(st: WorkerState): Record<string, unknown> {
-  if (st.plugin_id === undefined || st.plugin_id === "claude") return st as unknown as Record<string, unknown>;
-  const { session_id, ...rest } = st;
-  return { ...rest, session_id: null, plugin_session_id: session_id };
-}
+const isPluginRecord = (st: WorkerState): boolean => st.plugin_id !== undefined && st.plugin_id !== "claude";
 
 /** 記録 1 つの形を確かめる。合わなければ undefined。 */
 export function parseWorkerState(d: unknown): WorkerState | undefined {
@@ -62,7 +54,7 @@ export function parseWorkerState(d: unknown): WorkerState | undefined {
   if (
     typeof o !== "object" || o === null || Array.isArray(o) ||
     !isString(o.worker_id) || !isValidWorkerId(o.worker_id) ||
-    !(isString(o.session_id) || (o.session_id === null && isString(o.plugin_session_id) && isString(o.plugin_id) && o.plugin_id !== "claude")) ||
+    !isString(o.session_id) ||
     !isString(o.parent_id) ||
     !isString(o.ws) ||
     (o.center_name !== undefined && !isString(o.center_name)) ||
@@ -80,7 +72,7 @@ export function parseWorkerState(d: unknown): WorkerState | undefined {
   }
   return {
     worker_id: o.worker_id,
-    session_id: o.session_id === null ? (o.plugin_session_id as string) : o.session_id,
+    session_id: o.session_id,
     parent_id: o.parent_id,
     ws: o.ws,
     ...(o.center_name !== undefined ? { center_name: o.center_name } : {}),
@@ -123,15 +115,15 @@ export function createStateStore(workspace: string, log: (msg: string) => void =
   const books = new Map<string, Promise<CapBook>>();
 
   const loadBook = async (capName: string): Promise<CapBook> => {
-    const path = capStateFile(capDir(workspace, capName));
     const records = new Map<string, WorkerState>();
-    let raw: string | undefined;
-    try {
-      raw = await readFile(path, "utf8");
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw new Error(`state を読めない: ${path} (${(e as Error).message})`);
-    }
-    if (raw !== undefined) {
+    for (const path of [capStateFile(capDir(workspace, capName)), capPluginStateFile(capDir(workspace, capName))]) {
+      let raw: string | undefined;
+      try {
+        raw = await readFile(path, "utf8");
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw new Error(`state を読めない: ${path} (${(e as Error).message})`);
+      }
+      if (raw === undefined) continue;
       let list: unknown[] = [];
       try {
         const d = JSON.parse(raw) as { workers?: unknown } | null;
@@ -166,9 +158,9 @@ export function createStateStore(workspace: string, log: (msg: string) => void =
     return p;
   };
 
-  const write = async (capName: string, text: string): Promise<void> => {
+  const write = async (capName: string, plugin: boolean, text: string): Promise<void> => {
     const dir = capDir(workspace, capName);
-    const path = capStateFile(dir);
+    const path = plugin ? capPluginStateFile(dir) : capStateFile(dir);
     const tmp = join(dir, `.state.json.tmp-${process.pid}-${randomBytes(4).toString("hex")}`);
     try {
       await mkdir(dir, { recursive: true });
@@ -216,8 +208,10 @@ export function createStateStore(workspace: string, log: (msg: string) => void =
       const b = await book(capName);
       b.records.set(state.worker_id, { ...state });
       // 書く中身は、置き換えた時点のメモリの写し（後の put の写しが後に書かれる）
-      const text = JSON.stringify({ workers: [...b.records.values()].map(toStored) }, null, 2) + "\n";
-      const p = b.chain.then(() => write(capName, text));
+      // Claude の記録は今までの state.json、Claude 以外は別の plugin-state.json（前の版は後者を読まず・書き直さない）。書くのは変えた側の file だけ
+      const plugin = isPluginRecord(state);
+      const text = JSON.stringify({ workers: [...b.records.values()].filter((r) => isPluginRecord(r) === plugin) }, null, 2) + "\n";
+      const p = b.chain.then(() => write(capName, plugin, text));
       b.chain = p.catch(() => {});
       return p;
     },

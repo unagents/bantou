@@ -8,6 +8,8 @@ import type { WorkerRunInput } from "./worker";
 
 /** 自己更新の再起動をまたいで続ける、queue で待っている launch / reply を持つ file（<workspace> 直下）。 */
 export const PENDING_FILE = "pending-jobs.json";
+/** Claude 以外の plugin の待ちの job を持つ file。前の版の server は読まず・書き直さない（PENDING_FILE に混ぜると、前の版が書き直す時に消す）。seq は PENDING_FILE の `jobs` の何件目の前か（届いた順に戻す為）。 */
+export const PENDING_PLUGIN_FILE = "pending-plugin-jobs.json";
 
 export interface PendingJob {
   kind: "launch" | "reply";
@@ -40,10 +42,22 @@ function parseJob(v: unknown): PendingJob | undefined {
   return { kind: o.kind, input: i as unknown as WorkerRunInput, ...(isStr(o.queuedAt) && !Number.isNaN(Date.parse(o.queuedAt)) ? { queuedAt: o.queuedAt } : {}) };
 }
 
+async function atomicWrite(path: string, text: string | undefined): Promise<void> {
+  if (text === undefined) {
+    await rm(path, { force: true });
+    return;
+  }
+  await mkdir(dirname(path), { recursive: true });
+  // 一時 file の名前は書くたびに変える（変化のたびの持ち出しと、自己更新の持ち出しが重なっても互いに壊さない）
+  const tmp = `${path}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+  await writeFile(tmp, text, { mode: 0o600 });
+  await rename(tmp, path);
+}
+
 /** 待っている Job を file に書く（原子的）。ws の token（2.1.0 の center から来た launch では schema の Authorization の値も）が生で入るので本人だけが読める mode（0600）。 */
 export async function writePending(workspace: string, jobs: Job[]): Promise<number> {
   const items: PendingJob[] = jobs.flatMap((j) => (j.input !== undefined ? [{ kind: j.kind, input: j.input, ...(j.queuedAt !== undefined ? { queuedAt: j.queuedAt } : {}) }] : []));
-  // plugin を指した物（pluginId 在り）は `jobs` に入れない。前の版は `jobs` を全部 Claude として起こすため、別の key `pluginJobs` に置いて読み飛ばさせる。
+  // plugin を指した物（pluginId 在り）は PENDING_FILE に入れない。前の版は `jobs` を全部 Claude として起こすため、別の file に置いて読ませない。
   // seq = その物の前に在る `jobs` の件数（元の順に戻す為）
   const plain: PendingJob[] = [];
   const plugin: Array<PendingJob & { seq: number }> = [];
@@ -51,40 +65,43 @@ export async function writePending(workspace: string, jobs: Job[]): Promise<numb
     if (j.input.pluginId !== undefined) plugin.push({ ...j, seq: plain.length });
     else plain.push(j);
   }
-  const path = join(workspace, PENDING_FILE);
-  await mkdir(dirname(path), { recursive: true });
-  // 一時 file の名前は書くたびに変える（変化のたびの持ち出しと、自己更新の持ち出しが重なっても互いに壊さない）
-  const tmp = `${path}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
-  await writeFile(tmp, JSON.stringify({ jobs: plain, ...(plugin.length > 0 ? { pluginJobs: plugin } : {}) }) + "\n", { mode: 0o600 });
-  await rename(tmp, path);
+  await mkdir(workspace, { recursive: true });
+  // 先に plugin の file、次に Claude の file。片方だけ書けて落ちても、job は 0 回にも 2 回にもならない
+  // （落ちた時の plugin file は新しい待ちを持ち、Claude の file は 1 つ前の待ち。1 つ前にあって今は無い job は、起動時に続きとして走る＝重なるのは「走り終えた直後の」物だけ）。
+  await atomicWrite(join(workspace, PENDING_PLUGIN_FILE), plugin.length > 0 ? JSON.stringify({ pluginJobs: plugin }) + "\n" : undefined);
+  await atomicWrite(join(workspace, PENDING_FILE), JSON.stringify({ jobs: plain }) + "\n");
   return items.length;
 }
 
 /** file から読む（読めた分だけ返す。壊れた項目は読み飛ばす）。無ければ空。file は消さない: 続きの job を全部 submit し終えてから clearPending で消す。 */
 export async function takePending(workspace: string): Promise<{ jobs: PendingJob[]; skipped: number }> {
   const path = join(workspace, PENDING_FILE);
-  let raw: string;
-  try {
-    raw = await readFile(path, "utf8");
-  } catch {
-    return { jobs: [], skipped: 0 };
-  }
-  let list: unknown[] = [];
-  try {
-    const d = JSON.parse(raw) as { jobs?: unknown; pluginJobs?: unknown };
-    if (Array.isArray(d.jobs)) list = [...d.jobs];
-    // plugin を指した待ち（seq の位置へ戻す）。`jobs` の方に pluginId が混ざっていても、そのまま読む
-    if (Array.isArray(d.pluginJobs)) {
-      const extra = d.pluginJobs.filter((x): x is Record<string, unknown> => typeof x === "object" && x !== null);
-      let shift = 0;
-      for (const x of [...extra].sort((a, b) => (typeof a.seq === "number" ? a.seq : Infinity) - (typeof b.seq === "number" ? b.seq : Infinity))) {
-        const at = typeof x.seq === "number" && x.seq >= 0 ? Math.min(x.seq + shift, list.length) : list.length;
-        list.splice(at, 0, x);
-        shift++;
-      }
+  const readJson = async (file: string): Promise<{ d?: { jobs?: unknown; pluginJobs?: unknown }; bad: boolean }> => {
+    let raw: string;
+    try {
+      raw = await readFile(join(workspace, file), "utf8");
+    } catch {
+      return { bad: false };
     }
-  } catch {
-    return { jobs: [], skipped: 1 };
+    try {
+      return { d: JSON.parse(raw) as { jobs?: unknown; pluginJobs?: unknown }, bad: false };
+    } catch {
+      return { bad: true };
+    }
+  };
+  const main = await readJson(PENDING_FILE);
+  const plug = await readJson(PENDING_PLUGIN_FILE);
+  let list: unknown[] = [];
+  const badFiles = (main.bad ? 1 : 0) + (plug.bad ? 1 : 0);
+  if (Array.isArray(main.d?.jobs)) list = [...main.d.jobs];
+  // plugin を指した待ち（seq の位置へ戻す）。`jobs` の方に pluginId が混ざっていても、そのまま読む
+  const pj = [...(Array.isArray(plug.d?.pluginJobs) ? plug.d.pluginJobs : []), ...(Array.isArray(main.d?.pluginJobs) ? main.d.pluginJobs : [])];
+  const extra = pj.filter((x): x is Record<string, unknown> => typeof x === "object" && x !== null);
+  let shift = 0;
+  for (const x of [...extra].sort((a, b) => (typeof a.seq === "number" ? a.seq : Infinity) - (typeof b.seq === "number" ? b.seq : Infinity))) {
+    const at = typeof x.seq === "number" && x.seq >= 0 ? Math.min(x.seq + shift, list.length) : list.length;
+    list.splice(at, 0, x);
+    shift++;
   }
   const jobs = list.flatMap((x) => {
     const j = parseJob(x);
@@ -92,11 +109,12 @@ export async function takePending(workspace: string): Promise<{ jobs: PendingJob
     // 旧い作り方（<workspace>/workers/<id>/）の待ちは合わないので捨てる）
     return j && isValidCapName(j.input.parentId) && isValidWorkerId(j.input.workerId) && j.input.dir === workerDir(workspace, j.input.parentId, j.input.workerId) ? [j] : [];
   });
-  return { jobs, skipped: list.length - jobs.length };
+  return { jobs, skipped: list.length - jobs.length + badFiles };
 }
 
 /** file を消す（読んだ待ちを全部 submit し終えた後）。 */
 export async function clearPending(workspace: string): Promise<void> {
+  await rm(join(workspace, PENDING_PLUGIN_FILE), { force: true });
   await rm(join(workspace, PENDING_FILE), { force: true });
 }
 
