@@ -101,25 +101,42 @@ async function findClaude(env: Record<string, string | undefined>): Promise<stri
   return (await findInPath("claude", d)) ?? (await findViaLoginShell("claude", d, () => undefined));
 }
 
+/** 中止の時、SIGTERM の後に SIGKILL を送るまでの猶予（ms）。 */
+export const WORKER_STOP_GRACE_MS = 3000;
+
 function workerHandle(req: RunRequest, signal: AbortSignal, find: () => Promise<string | null>): AgentHandle {
   const q: RuntimeEvent[] = [];
   let wake: (() => void) | null = null;
   let closed = false;
+  let runDone = false; // 中止の後も、子が終わる（run が返る）まで events を閉じない（job は子の終わりまで枠を持つ）
   let child: ChildProcess | undefined;
+  const kick = (): void => { wake?.(); wake = null; };
   const push = (e: RuntimeEvent) => { q.push(e); wake?.(); wake = null; };
-  const stop = () => { closed = true; if (child) killGroup(child, "SIGKILL", { mode: "strict" }); wake?.(); wake = null; };
+  // 中止（abort・close）は SIGTERM → 猶予 → SIGKILL（今の server の止め方）。時間切れの SIGKILL は run 側（runClaude）が即座に行う
+  const stop = () => {
+    if (closed) return;
+    closed = true;
+    const c = child;
+    if (c) {
+      try { killGroup(c, "SIGTERM", { mode: "strict" }); } catch { /* 終わっている */ }
+      const t = setTimeout(() => { try { killGroup(c, "SIGKILL", { mode: "strict" }); } catch { /* 終わっている */ } }, WORKER_STOP_GRACE_MS);
+      t.unref?.();
+    }
+    wake?.(); wake = null;
+  };
   signal.addEventListener("abort", stop, { once: true });
 
   void (async () => {
     try {
       const exe = await find();
-      if (!exe) { push({ kind: "run_end", result: { outcome: "error", error: { code: "executable_missing", message: "claude の実行 file が見つからない" } } }); return; }
-      if (closed) return;
+      if (!exe) { runDone = true; push({ kind: "run_end", result: { outcome: "error", error: { code: "executable_missing", message: "claude の実行 file が見つからない" } } }); return; }
+      if (closed) { runDone = true; kick(); return; }
       const o = toRunOptions(req, exe);
       const spawnHook = o.onSpawn;
       o.onSpawn = (c) => { child = c; spawnHook?.(c); if (closed) stop(); };
       const r = await runClaude(o);
-      if (closed) return;
+      runDone = true;
+      if (closed) { kick(); return; }
       const res = toRunResult(r);
       if (res.outcome === "ok") {
         if (res.finalText) push({ kind: "assistant_block", messageId: res.providerSessionId ?? o.sessionId, index: 0, block: "text", text: res.finalText });
@@ -129,6 +146,7 @@ function workerHandle(req: RunRequest, signal: AbortSignal, find: () => Promise<
       }
       push({ kind: "run_end", result: res });
     } catch (e) {
+      runDone = true;
       push({ kind: "run_end", result: { outcome: "error", error: { code: "crashed", message: e instanceof Error ? e.message : String(e) } } });
     }
   })();
@@ -138,7 +156,7 @@ function workerHandle(req: RunRequest, signal: AbortSignal, find: () => Promise<
       while (true) {
         const e = q.shift();
         if (e) { yield e; if (e.kind === "run_end") return; continue; }
-        if (closed) return;
+        if (closed && runDone) return;
         await new Promise<void>((r) => (wake = r));
       }
     })(),

@@ -11,7 +11,7 @@ import { buildExtraMcp } from "./extra-mcp";
 import { WORKER_ID_HEADER } from "./mcp";
 import { jsonlFile } from "./paths";
 import { WORKER_GUIDE } from "./prompts";
-import { WORKER_SCHEMA_JSON, interpretAgentResult, interpretResult, type CapMessage, type CapReport } from "./result";
+import { WORKER_SCHEMA_JSON, interpretAgentResult, interpretResult, interpretStructured, type CapMessage, type CapReport } from "./result";
 import type { AgentRunner } from "./runner";
 import { stateStore, type WorkerHit, type WorkerState } from "./state";
 import { createTracker, type Tracker, type TrackerOptions } from "./tracker";
@@ -32,6 +32,8 @@ export interface WorkerDeps {
   runner: AgentRunner;
   /** plugin（claude 以外・pluginId つきの launch）の registry と許可。省略時は plugin の launch を全部断る。 */
   agents?: AgentHost;
+  /** true なら、pluginId の無い・claude の launch / reply も registry の claude plugin の worker で動かす（共有の入口）。false / 省略は今の runner（test の差し替え口が残る間の橋）。 */
+  claudeViaRegistry?: boolean;
   /** worker の bash 道具の URL（/mcp）。未起動なら undefined。 */
   mcpUrl: () => string | undefined;
   /** cap（parent-id の名前）へ、ふつうの agent-messenger の message を送る（delivery pull、meta 無し）。 */
@@ -84,6 +86,15 @@ export interface WorkerRunInput {
   /** new はこの id で作る。resume はこの id を --resume する。 */
   sessionId: string;
   prompt: string;
+}
+
+/** process group が無くなるまで待つ（上限 ms）。中止の後、子が終わるまで queue の枠を返さないため（SIGTERM → 猶予 → SIGKILL の最後まで）。 */
+async function groupGone(pid: number, limitMs: number): Promise<void> {
+  const end = Date.now() + limitMs;
+  while (Date.now() < end) {
+    try { process.kill(-pid, 0); } catch { return; }
+    await new Promise<void>((r) => setTimeout(r, 50));
+  }
 }
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
@@ -153,12 +164,21 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
   };
 
   /** plugin の worker を 1 回動かし、終端の結果を返す。例外は crashed の結果にする（呼ぶ側は結果を 1 回だけ送る）。 */
-  const runPlugin = async (plug: string, mcpServers: McpServerDef[], modelValue: string | undefined): Promise<RunResult> => {
+  const runPlugin = async (plug: string, mcpServers: McpServerDef[], modelValue: string | undefined, extraAllowed: string[] = []): Promise<RunResult> => {
+    const isClaude = plug === "claude";
     const agents = deps.agents!;
     const logFile = jsonlFile(dirname(input.dir), input.workerId);
     let handle: AgentHandle | undefined;
     let end: RunResult | undefined;
+    // 中止の後も、子が終わるまで queue の枠を返さない（共有の入口は中止で events をすぐ閉じるため、子の終わりを onExit で待つ）
+    let spawnedPid: number | undefined;
+    const rawLog = (l: string): void => { void appendFile(logFile, l.endsWith("\n") ? l : `${l}\n`).catch(() => {}); };
     try {
+      // Claude の log の先頭行（今までは runClaude が書いていた）。plugin の生の行より前に Server が書く
+      if (isClaude) {
+        await mkdir(dirname(logFile), { recursive: true }).catch(() => {});
+        await appendFile(logFile, `# ${new Date().toISOString()} mode=${input.mode} session=${input.sessionId}\n`).catch(() => {});
+      }
       const inst = agents.registry.create(plug, agents.deps);
       handle = inst.start(
         {
@@ -172,21 +192,24 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
           outputSchema: JSON.parse(WORKER_SCHEMA_JSON) as Record<string, unknown>,
           permissionPolicy: {
             mode: config.session.permissionMode,
-            allowedTools: [...config.session.allowedTools, ...SERVER_ALLOWED_TOOLS],
+            allowedTools: [...config.session.allowedTools, ...SERVER_ALLOWED_TOOLS, ...extraAllowed],
             disallowedTools: [...config.session.disallowedTools, ...SERVER_DISALLOWED_TOOLS],
             sandbox: config.session.capBashSandbox,
           },
-          ...(input.mode === "resume" ? { resumeRef: input.providerSessionId ?? input.sessionId } : {}),
+          ...(input.mode === "resume" ? { resumeRef: input.providerSessionId ?? input.sessionId } : isClaude ? { newSessionId: input.sessionId } : {}),
+          ...(isClaude ? { providerOptions: { claude: { extraArgs: config.session.extraArgs, ...(input.workerArgs !== undefined ? { workerArgs: input.workerArgs } : {}) } } } : {}),
           timeoutMs: config.session.timeoutMs,
           hooks: {
             onSpawn: (p) => {
-              child = { pid: p.pid, kill: (sig) => { try { process.kill(p.pid, sig ?? "SIGTERM"); return true; } catch { return false; } } };
+              spawnedPid = p.pid;
+              // Claude の中止は plugin が SIGTERM → 猶予 → SIGKILL で行う（二重に送らない）。pid の記録だけ持つ
+              if (!isClaude) child = { pid: p.pid, kill: (sig) => { try { process.kill(p.pid, sig ?? "SIGTERM"); return true; } catch { return false; } } };
               deps.running?.setPid(input.workerId, p.pid);
               if (aborted) abort();
             },
             onRawLine: (l) => {
               tracker?.touch();
-              void appendFile(logFile, l.endsWith("\n") ? l : `${l}\n`).catch(() => {});
+              rawLog(l);
             },
           },
           input: { text: input.prompt },
@@ -201,6 +224,7 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
       end = { outcome: "error", error: { code: "crashed", message: errMsg(e) } };
     } finally {
       await handle?.close().catch(() => {});
+      if (isClaude && aborted && spawnedPid !== undefined) await groupGone(spawnedPid, STOP_GRACE_MS + 7000);
     }
     return end ?? { outcome: aborted ? "cancelled" : "error", ...(aborted ? {} : { error: { code: "crashed" as const, message: "終端が無かった" } }) };
   };
@@ -282,23 +306,32 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
       // extraMcp の env に値が書いてあれば、その値も引数に出て ps で読める（利用者の決定 D9 で受け入れ済み）
       const mcpConfig = JSON.stringify({ mcpServers });
       if (aborted) return;
-      if (plug !== undefined && plug !== "claude") {
+      // 共有の入口（registry）が在れば、Claude も plugin の worker で動かす。無い時（test の差し替え）は今の runner
+      if (deps.agents !== undefined && ((plug ?? "claude") !== "claude" || deps.claudeViaRegistry === true)) {
+        const route = plug ?? "claude";
+        const isClaude = route === "claude";
         const mcpDefs: McpServerDef[] = [
           { name: "bantou", type: "http", url, headers: { [WORKER_ID_HEADER]: input.workerId } },
           ...Object.entries(extra.servers).map(([name, d]): McpServerDef => ({ name, type: "stdio", command: d.command, args: d.args, ...(d.env ? { env: d.env } : {}) })),
           ...(openspec ? ([{ name: "openspec", type: "http", url: openspecUrl! }] as McpServerDef[]) : []),
         ];
-        log(`${plug} 起動: kind=${kind} worker_id=${input.workerId} parent_id=${input.parentId} session=${input.sessionId} cwd=${input.dir}`);
-        const pr = await runPlugin(plug, mcpDefs, modelValue);
+        log(`${route} 起動: kind=${kind} worker_id=${input.workerId} parent_id=${input.parentId} session=${input.sessionId} cwd=${input.dir}`);
+        const pr = await runPlugin(route, mcpDefs, modelValue, isClaude ? [...extra.allowedTools, ...(openspec ? ["mcp__openspec__*"] : [])] : []);
         child = undefined;
         beginSettle();
-        state = { ...state, ...(pr.providerSessionId !== undefined ? { provider_session_id: pr.providerSessionId } : {}), last_finished_at: new Date().toISOString() };
+        // Claude は前の版が読む session_id に書く（plugin 用の provider_session_id・plugin_id は Claude の分には足さない）
+        state = { ...state, ...(isClaude ? (pr.providerSessionId !== undefined ? { session_id: pr.providerSessionId } : {}) : (pr.providerSessionId !== undefined ? { provider_session_id: pr.providerSessionId } : {})), last_finished_at: new Date().toISOString() };
         await states.put(state).catch((e: unknown) => log(`state を書けない: worker_id=${input.workerId} ${errMsg(e)}`));
         if (aborted) {
           log(`stop で止めた worker の結果は cap へ送らない: worker_id=${input.workerId} parent_id=${input.parentId}`);
           return;
         }
-        await send(interpretAgentResult(pr, input.sessionId));
+        const sid = isClaude ? (pr.providerSessionId ?? input.sessionId) : input.sessionId;
+        // pluginId の無い launch は、今までと同じ文（plugin が持つ元の詳しい文・structured_output の無い時の文）で cap へ返す
+        await send(plug !== undefined || pr.outcome === "cancelled" ? interpretAgentResult(pr, sid)
+          : pr.outcome === "ok" ? interpretStructured(pr.structuredOutput, sid)
+          : pr.error?.message === "outputSchema was given but no structuredOutput" ? { status: "failed", content: "worker の最後の出力に structured_output が無い" } // 共有の検査の文を今の文へ
+          : { status: "failed", content: `worker が最後の出力を返さずに終わった: ${pr.error?.message ?? "不明"}` });
         return;
       }
       log(`claude 起動: kind=${kind} worker_id=${input.workerId} parent_id=${input.parentId} mode=${input.mode} session=${input.sessionId} cwd=${input.dir}`);

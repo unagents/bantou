@@ -445,6 +445,7 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
       watch: (n, fn) => asker.watch(n, fn),
     },
     runner: deps.runner ?? cliRunner,
+    claudeViaRegistry: deps.runner === undefined,
     running,
     outbox,
     settling,
