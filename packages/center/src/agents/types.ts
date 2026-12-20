@@ -1,11 +1,15 @@
 import type { McpServerDef } from "../mcp-server-def.js";
 import type { SessionActivity } from "../session-activity.js";
 
+/** 部品の能力表（label は manifest から付くので持たない。JAI は manifest が無い間だけ持つ）。 */
+export type AgentCapabilityTable = Omit<AgentCapabilities, "label"> & { label?: string };
+
 /** 部品の識別。保存と API ではこの文字列をそのまま使う。 */
 export type AgentId = string; // "claude" | "codex" | …
 
 /** できる事の一覧。本体と画面はこれを見て機能を出すか隠すかを決める。エージェント名では分岐しない。 */
 export interface AgentCapabilities {
+  /** 一覧に出す名前（manifest の label から付ける。能力表には持たない）。 */
   label: string;
   /** 遠隔の URL を持つか（false の部品は remote-url を出さない）。 */
   remoteUrl: boolean;
@@ -228,7 +232,7 @@ export interface NoticeSession {
 
 export interface InteractiveAgentAdapter {
   readonly id: AgentId;
-  readonly capabilities: AgentCapabilities;
+  readonly capabilities: AgentCapabilityTable;
 
   /** 部品の login の置き場の既定（env の指定があればそれを見る）。 */
   defaultHome(env: NodeJS.ProcessEnv): AgentHome;

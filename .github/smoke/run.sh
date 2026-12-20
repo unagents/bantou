@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 配布候補のスモーク（.github/workflows/package-smoke.yml と手元で同じ物を流す。説明は docs/ops/ci-package-smoke.md）。
-#   bash .github/smoke/run.sh server [prepare|pack|install|check|start]
+#   bash .github/smoke/run.sh server [prepare|pack|install|check|artifact|start]
 #   bash .github/smoke/run.sh macos  [prepare|center-build|center-start|desktop-build|check|desktop-start]
 # 段を省くと順に全部流す。server の置き場は $RUNNER_TEMP か $TMPDIR の下（repo の外）。macos は今の checkout の中で build する。
 set -euo pipefail
@@ -48,6 +48,8 @@ step() {
       clean "$WORK/install" && mkdir -p "$WORK/install" && (cd "$WORK/install" && npm install --no-fund --no-audit "${tgz[0]}")
       ;;
     server:check) node "$SMOKE/check-artifact.mjs" "$WORK/install/node_modules/bantou" ;;
+    # 配る形の検査（中身・能力・起動の依頼・止める・SIGTERM の時間）。置き場は $WORK/artifact の中
+    server:artifact) BANTOU_ARTIFACT_DIR="$WORK/artifact" BANTOU_ARTIFACT_PEER="$BANTOU_CI_DIR/server/$SERVER/test/fixtures/peer.mjs" node "$SMOKE/server-artifact.mjs" "$WORK"/pack/bantou-*.tgz ;;
     server:start) (cd "$WORK/install" && node "$SMOKE/server.mjs" "$WORK/install" "$(version_of "$SERVER")") ;;
 
     macos:prepare) (cd "$REPO" && bun install --frozen-lockfile && cd "$PROTOCOL" && npm run build) ;;
@@ -67,7 +69,7 @@ step() {
 JOB="${1:-}"
 if [[ $# -ge 2 ]]; then step "$JOB:$2"; exit; fi
 case "$JOB" in
-  server) for s in prepare pack install check start; do step "server:$s"; done ;;
+  server) for s in prepare pack install check artifact start; do step "server:$s"; done ;;
   macos) for s in prepare center-build center-start desktop-build check desktop-start; do step "macos:$s"; done ;;
   *) step "$JOB:" ;;
 esac
