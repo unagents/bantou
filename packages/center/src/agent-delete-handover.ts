@@ -128,6 +128,13 @@ export function clearUnassigned(rec: SessionRow): SessionRow {
 /** 記録を移し先の定義へ移した形にする（純関数。同じ入力 = 同じ出力）。target が null = 未割当。 */
 export function migrateRow(before: SessionRow, from: { agentId: string; kind: string }, target: TargetDef | null, at: string): SessionRow {
   const after: SessionRow = { ...before };
+  // 旧い会話の id は履歴専用へ（再開に使う項目から消す。別のアカウントへ移る時も、未割当の時も同じ。
+  // 未割当の記録を今の公開版が claude として起こしても、旧い認証の会話を別の認証で再開しない）
+  const prev = Array.isArray(after.previousSessions) ? ([...after.previousSessions] as PreviousSession[]) : [];
+  const conv = typeof before.conversationId === "string" && before.conversationId ? before.conversationId : null;
+  if (conv && !prev.some((p) => p.providerSessionId === conv && p.agentId === from.agentId)) prev.push({ agentId: from.agentId, kind: from.kind, providerSessionId: conv, at });
+  if (prev.length) after.previousSessions = prev;
+  delete after.conversationId;
   if (!target) {
     after.unassignedBy = { agentId: from.agentId, at } satisfies UnassignedBy;
     return after;
@@ -137,12 +144,6 @@ export function migrateRow(before: SessionRow, from: { agentId: string; kind: st
   else after.agent = target.kind;
   delete after.unassignedBy;
   delete after.turnCut;
-  // 旧い会話の id は履歴専用へ（再開に使う項目から消す。別のアカウントへ移る時も同じ）
-  const prev = Array.isArray(after.previousSessions) ? ([...after.previousSessions] as PreviousSession[]) : [];
-  const conv = typeof before.conversationId === "string" && before.conversationId ? before.conversationId : null;
-  if (conv && !prev.some((p) => p.providerSessionId === conv && p.agentId === from.agentId)) prev.push({ agentId: from.agentId, kind: from.kind, providerSessionId: conv, at });
-  if (prev.length) after.previousSessions = prev;
-  delete after.conversationId;
   // モデルの個別指定は消し、新しい定義の既定モデルにする
   const cfg = { ...((before.agentConfig as Record<string, unknown> | undefined) ?? {}) };
   delete cfg.model;

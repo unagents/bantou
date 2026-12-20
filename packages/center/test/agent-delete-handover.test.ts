@@ -125,7 +125,8 @@ test("最後の 1 件: 未割当（agentId を残し unassignedBy）→ 最初�
   await h.remove("a-cl0");
   const r = rows("sessions.json");
   assert.equal(r[0].agentId, "a-cl0"); assert.deepEqual(r[0].unassignedBy, { agentId: "a-cl0", at: AT.toISOString() });
-  assert.equal(r[0].conversationId, "conv-u1", "未割当の間は記録を旧いまま");
+  assert.equal(r[0].conversationId, undefined, "未割当でも旧い id は再開の項目に残さない");
+  assert.equal(r[0].previousSessions[0].providerSessionId, "conv-u1");
   assert.equal(j("agents.json").defaultAgentId, null);
   // 利用者が元から未割当にした物（unassignedBy 無し・agentId 無し）は触らない
   const plain = sess("plain", undefined, "claude"); delete (plain as any).agentId;
@@ -134,7 +135,7 @@ test("最後の 1 件: 未割当（agentId を残し unassignedBy）→ 最初�
   assert.deepEqual((await h.assignUnassigned("a-cdx")).moved.sort(), ["u1", "u2"]);
   const o = rows("agent-sessions.json");
   assert.deepEqual(o.map((x) => x.name).sort(), ["u1", "u2"]);
-  assert.equal(o[0].unassignedBy, undefined); assert.equal(o[0].agent, "codex"); assert.equal(o[0].previousSessions[0].providerSessionId, `conv-${o[0].name}`);
+  assert.equal(o[0].unassignedBy, undefined); assert.equal(o[0].agent, "codex"); assert.equal(o[0].previousSessions.length, 1); assert.equal(o[0].previousSessions[0].providerSessionId, `conv-${o[0].name}`);
   assert.equal(rows("sessions.json").map((x) => x.name).join(), "plain");
   assert.equal(existsSync(join(dir, JOURNAL_FILE)), false);
 });
