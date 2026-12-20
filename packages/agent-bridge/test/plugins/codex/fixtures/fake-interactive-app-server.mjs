@@ -23,6 +23,7 @@ const finishSoon = () => {
 };
 let pendingAsk = null;
 let goneTurn = null;
+let refuseLeft = Number(process.env.FAKE_REFUSE_COUNT ?? 0);
 const rl = createInterface({ input: process.stdin });
 rl.on("line", (line) => {
   const m = JSON.parse(line);
@@ -40,6 +41,11 @@ rl.on("line", (line) => {
     const t = text(m.params);
     if (t === "FAIL") return out({ id: m.id, error: { code: -32000, message: "boom" } }); // turn/start の失敗
     if (t === "NOREPLY") return; // turn/start に答えない（止めた時の決着の test）
+    if (t === "STARTED_ONLY") { // turn/start に答えないが、turn は始まり、文も出る
+      active = { id: `tu-${++turnSeq}`, inputs: [], slow: true };
+      out({ method: "turn/started", params: { threadId: "th-1", turn: { id: active.id } } });
+      return msg("途中の文");
+    }
     const id = `tu-${++turnSeq}`;
     active = { id, inputs: [] };
     out({ id: m.id, result: { turn: { id } } });
@@ -73,9 +79,12 @@ rl.on("line", (line) => {
   }
   if (m.method === "turn/steer") {
     log({ steered: text(m.params) });
-    // REFUSE = 走っている turn が無い断り（-32600）/ REFUSE_NEW = 断る直前に新しい turn が始まっている / SILENT = 答えない / REFUSE_OTHER = 別の code の断り
+    // REFUSE = 走っている turn が無い断り（-32600）/ REFUSE_NEW = 断る直前に新しい turn が始まっている / SILENT = 答えない / REFUSE_OTHER = 別の code の断り / SILENT_END = 答えないまま turn を終える
+    // FAKE_REFUSE_COUNT=n: 最初の n 個の追加の発言だけを断る（-32600）。走っている turn と、後の追加の発言は受ける
     // REFUSE・REFUSE_NEW の turn はもう終わっているので、同じ turn への後の追加も断る（本物と同じ）
     const st = text(m.params);
+    if (refuseLeft > 0) { refuseLeft--; return out({ id: m.id, error: { code: -32600, message: "refused" } }); }
+    if (st === "SILENT_END") return complete();
     if (m.params.expectedTurnId === goneTurn) return out({ id: m.id, error: { code: -32600, message: "refused" } });
     if (st === "REFUSE" || st === "REFUSE_NEW") goneTurn = m.params.expectedTurnId;
     if (st.startsWith("REFUSE") || st === "SILENT") {

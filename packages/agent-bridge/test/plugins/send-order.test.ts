@@ -68,11 +68,39 @@ describe("発言と操作の順", () => {
     const o = createSendOrder();
     const wrote: string[] = [];
     const open = deferred();
-    const all = [o.op(async () => { wrote.push("model1"); }, open.p), o.send(async () => { wrote.push("a"); }), o.op(async () => { wrote.push("model2"); }, open.p)];
+    const all = [o.op(async () => { wrote.push("model1"); }, { open: open.p }), o.send(async () => { wrote.push("a"); }), o.op(async () => { wrote.push("model2"); }, { open: open.p })];
     await settle();
     assert.deepEqual(wrote, []);
     open.go();
     await Promise.all(all);
     assert.deepEqual(wrote, ["model1", "a", "model2"]);
+  });
+
+  it("中断（hurry）: 相手を待つ発言を進められる時は、進めて全部渡してから渡す。進められない時は待たない", async () => {
+    for (const can of [true, false]) {
+      const o = createSendOrder();
+      const wrote: string[] = [];
+      const answer = deferred();
+      const sends = [o.send(async () => { await o.peer(answer.p); wrote.push("a"); }), o.send(async () => { wrote.push("b"); })];
+      const stop = o.op(async () => { wrote.push("interrupt"); }, { hurry: () => { if (can) answer.go(); return can; } });
+      await settle();
+      assert.deepEqual(wrote, can ? ["a", "b", "interrupt"] : ["interrupt"]);
+      answer.go();
+      await Promise.all([...sends, stop]);
+    }
+  });
+
+  it("相手を待つ間だけ印を知らせる。quiet の待ちは知らせない", async () => {
+    const marks: unknown[] = [];
+    const o = createSendOrder((w) => marks.push(w));
+    await o.send(async () => { await o.peer(Promise.resolve(), true); });
+    assert.equal(marks.length, 0);
+    const answer = deferred();
+    const sent = o.send(async () => { await o.peer(answer.p); marks.push(marks.length === 2); });
+    await settle();
+    assert.deepEqual(marks, [true]);
+    answer.go();
+    await sent;
+    assert.deepEqual(marks, [true, false, true], "書く前に、待ち終えた印が出ている");
   });
 });
