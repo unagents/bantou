@@ -94,6 +94,7 @@ export function fakeClaudePlugin(runner: FakeRunner, config: Config): AgentPlugi
           push({ kind: "run_end", result });
         })();
         return {
+          capabilities: { interrupt: true, setModel: false as const, setPermissionMode: false as const, steer: false, images: false, contextUsage: false, resume: false },
           events: (async function* () {
             while (true) {
               const e = q.shift();
@@ -102,7 +103,7 @@ export function fakeClaudePlugin(runner: FakeRunner, config: Config): AgentPlugi
               await new Promise<void>((r) => { wake = r; });
             }
           })(),
-          send: async () => ({ accepted: false as const, code: "crashed" as const, reason: "worker は発言を受けない" }), interrupt: async () => {}, setModel: async () => {}, close: async () => {},
+          send: async () => ({ accepted: false as const, code: "crashed" as const, reason: "worker は発言を受けない" }), interrupt: async () => {}, setModel: async () => {}, setPermissionMode: async () => {}, close: async () => {},
         };
       },
     }),

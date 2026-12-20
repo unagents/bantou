@@ -46,6 +46,7 @@ export function ctlPlugin(id: string, starts: PluginStart[]): AgentPlugin {
         starts.push(st);
         signal.addEventListener("abort", () => { st.aborted = true; push({ kind: "run_end", result: { outcome: "cancelled" } as never }); }, { once: true });
         return {
+          capabilities: { interrupt: true, setModel: false as const, setPermissionMode: false as const, steer: false, images: false, contextUsage: false, resume: false },
           events: (async function* () {
             for (;;) {
               const e = q.shift();
@@ -54,7 +55,7 @@ export function ctlPlugin(id: string, starts: PluginStart[]): AgentPlugin {
               await new Promise<void>((r) => { wake = r; });
             }
           })(),
-          send: async () => ({ accepted: false as const, code: "crashed" as const, reason: "worker は発言を受けない" }), interrupt: async () => {}, setModel: async () => {}, close: async () => {},
+          send: async () => ({ accepted: false as const, code: "crashed" as const, reason: "worker は発言を受けない" }), interrupt: async () => {}, setModel: async () => {}, setPermissionMode: async () => {}, close: async () => {},
         };
       },
     }),
