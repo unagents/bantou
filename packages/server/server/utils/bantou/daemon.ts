@@ -109,6 +109,8 @@ export interface DispatchDeps {
   };
   /** protocol の message（meta 付き）を、送ってきた名前へ返す。 */
   replyToSender: (to: string, text: string) => Promise<void>;
+  /** cap（parent-id の名前）へ failed の report を送る。崩れた launch への答えに使う。省略時は log だけ。 */
+  sendToCap?: (to: string, body: { status: "failed"; content: string }) => Promise<void>;
   log: (msg: string) => void;
 }
 
@@ -146,8 +148,14 @@ export function createDispatcher(d: DispatchDeps): Dispatcher {
       const bad = brokenPluginLaunch(m.text);
       if (bad !== undefined) {
         d.log(`launch を断る（plugin の指定が崩れている）: from=${from} ${bad}`);
-        const body = { protocol: PROTOCOL_NAME, callType: "status", order: "launch", ok: false, error: `launch の plugin の指定が崩れている: ${bad}` };
-        await d.replyToSender(m.from_name || m.from_id, JSON.stringify(body)).catch((e: unknown) => d.log(`返信失敗: ${e instanceof Error ? e.message : String(e)}`));
+        // 新しい形の status は作らない。parent-id が読めるなら、ほかの断りと同じ failed の report を 1 回送る。読めない時だけ log に残す
+        let parentId: unknown;
+        try { parentId = (JSON.parse(m.text) as Record<string, unknown>)["parent-id"]; } catch { parentId = undefined; }
+        if (isValidCapName(parentId) && d.sendToCap !== undefined) {
+          await d.sendToCap(parentId, { status: "failed", content: `worker を起こさなかった: launch の plugin の指定が崩れている: ${bad}` }).catch((e: unknown) => d.log(`断りの report を送れない: ${e instanceof Error ? e.message : String(e)}`));
+        } else {
+          d.log(`断りの送り先（parent-id）が読めない: from=${from}`);
+        }
         return;
       }
       d.log(`無視: from=${from} text=${ignoreText(m.text)}`);
@@ -451,6 +459,7 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
   let updater: SelfUpdater | undefined;
   const dispatcher = createDispatcher({
     workspace: config.workspace,
+    sendToCap: workerDeps.sendToCap,
     serverVersion,
     queue: { submit: (j) => queue.submit(j), stop: (parentId) => {
       // stop: その cap 宛ての、答え待ちの質問は届けない（stop された worker の結果は届ける）
