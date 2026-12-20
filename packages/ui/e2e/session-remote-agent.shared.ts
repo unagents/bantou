@@ -280,4 +280,103 @@ export function remoteAgentTests(reg: Reg, expect: Expect, shot: (name: string) 
       await sec.screenshot({ path: shot(`remote-agent-${width}`) });
     });
   }
+
+  // The 4 scenes of "リモート実行" at the 2 narrow widths, each named by its width: the sentences and buttons do not run out of the
+  // section / the screen, the sentences are not cut, and the buttons can be pressed (a trial click: it is reached and not covered).
+  const fits = async (env: RemoteEnv, sec: Locator, buttons: string[]) => {
+    const over = await sec.evaluate((el: Element) => {
+      const box = el.getBoundingClientRect();
+      const bad = [...el.querySelectorAll("*")].filter((c) => {
+        const r = c.getBoundingClientRect();
+        return r.width > 0 && (r.right > box.right + 1 || r.left < box.left - 1);
+      });
+      const cut = [...el.querySelectorAll("[data-testid^='settings-remote-agent-state-'], [data-testid='settings-remote-agent-server-note'], [data-testid='settings-remote-agent-stalled'], [data-testid='settings-remote-agent-error']")].filter((c) => c.scrollWidth > c.clientWidth + 1);
+      return { scroll: el.scrollWidth - el.clientWidth, bad: bad.map((c) => c.tagName + "." + c.className.toString().slice(0, 40)), cut: cut.length };
+    });
+    expect(over.scroll).toBeLessThanOrEqual(1);
+    expect(over.bad).toEqual([]);
+    expect(over.cut).toBe(0);
+    expect(await env.page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
+    for (const b of buttons) {
+      const btn = sec.getByTestId(TID(b));
+      await btn.scrollIntoViewIfNeeded();
+      await btn.click({ trial: true });
+    }
+  };
+  const SAVE_FAIL = { center: "保存できない", network: "保存していません" } as const;
+
+  for (const width of [390, 320]) {
+    reg(`${width}px, checking -> usable: the sentences and buttons fit and can be pressed`, async (env) => {
+      await env.page.setViewportSize({ width, height: 900 });
+      const dlg = await env.open("rn1", { servers: checkingServers(), selections: [{ server: "srv1", pluginId: "claude", modelId: "sonnet", state: "checking", message: null }] });
+      const sec = dlg.getByTestId(TID(""));
+      await sec.getByTestId(TID("server")).selectOption("srv1");
+      await expect(sec.getByTestId(TID("server-note"))).toContainText("確かめています");
+      await fits(env, sec, []);
+      await env.setServers(structuredClone(REMOTE_SERVERS));
+      await env.changed("rn1", [{ server: "srv1", pluginId: "claude", modelId: "sonnet", state: "usable", message: null }]);
+      await expect(sec.getByTestId(TID("state-srv1"))).toContainText("使える");
+      await sec.getByTestId(TID("picker-agent")).selectOption("claude");
+      await fits(env, sec, ["remove-srv1"]);
+    });
+
+    reg(`${width}px, checking never answers -> check again: the sentence and the button fit and can be pressed`, async (env) => {
+      await env.page.setViewportSize({ width, height: 900 });
+      await env.page.clock.install();
+      const dlg = await env.open("rn2", { servers: checkingServers() });
+      const sec = dlg.getByTestId(TID(""));
+      await sec.getByTestId(TID("server")).selectOption("srv1");
+      for (let i = 0; i < 20 && (await sec.getByTestId(TID("stalled")).count()) === 0; i++) {
+        const before = await env.serverReads();
+        await env.page.clock.runFor(2000);
+        await expect.poll(() => env.serverReads()).toBeGreaterThan(before);
+      }
+      await expect(sec.getByTestId(TID("stalled"))).toContainText("確かめの答えが来ない");
+      await fits(env, sec, ["recheck"]);
+      await env.setServers(structuredClone(REMOTE_SERVERS));
+      await sec.getByTestId(TID("recheck")).click();
+      await expect(sec.getByTestId(TID("stalled"))).toHaveCount(0);
+      await expect(sec.getByTestId(TID("picker-agent"))).toBeVisible();
+    });
+
+    for (const kind of ["center", "network"] as const) {
+      reg(`${width}px, a failed save (${kind}): the reason fits, the save button can be pressed again and works`, async (env) => {
+        await env.page.setViewportSize({ width, height: 900 });
+        const dlg = await env.open("rn3");
+        const sec = dlg.getByTestId(TID(""));
+        await env.failSave(kind);
+        await sec.getByTestId(TID("server")).selectOption("srv1");
+        await sec.getByTestId(TID("picker-agent")).selectOption("claude");
+        await sec.getByTestId(TID("save")).scrollIntoViewIfNeeded();
+        await sec.getByTestId(TID("save")).click();
+        await expect(sec.getByTestId(TID("error"))).toContainText(SAVE_FAIL[kind]);
+        await fits(env, sec, ["save"]);
+        await env.failSave(null);
+        await sec.getByTestId(TID("save")).click();
+        await expect(sec.getByTestId(TID("state-srv1"))).toContainText("使える");
+        await expect(sec.getByTestId(TID("error"))).toHaveCount(0);
+      });
+    }
+
+    reg(`${width}px, unreadable records: the sentences fit, saving again makes it usable`, async (env) => {
+      await env.page.setViewportSize({ width, height: 900 });
+      const dlg = await env.open("rn4", {
+        selections: [
+          { server: "srv1", pluginId: "claude", modelId: "sonnet", state: "unreadable", message: null },
+          { server: "srv1", pluginId: "", modelId: "", state: "unreadable", message: null },
+          { server: "srv2", pluginId: "claude", modelId: "haiku", state: "usable", message: null },
+        ],
+      });
+      const sec = dlg.getByTestId(TID(""));
+      await expect(sec.getByTestId(TID("row-srv1"))).toHaveCount(2);
+      await fits(env, sec, ["remove-srv2"]);
+      await sec.getByTestId(TID("server")).selectOption("srv1");
+      await sec.getByTestId(TID("picker-agent")).selectOption("claude");
+      await fits(env, sec, ["save"]);
+      await sec.getByTestId(TID("save")).click();
+      await expect(sec.getByTestId(TID("row-srv1"))).toHaveCount(1);
+      await expect(sec.getByTestId(TID("state-srv1"))).toContainText("使える");
+      await fits(env, sec, ["remove-srv1"]);
+    });
+  }
 }
