@@ -17,7 +17,11 @@ export type AskResolvedBody = { kind: "ask_resolved"; askId: string; decision: "
 export type TaskBody = { kind: "task"; taskId: string; phase: "started" | "updated" | "notification"; toolUseId?: string; summary?: string; taskType?: string; backgrounded?: boolean; taskStatus?: string; ownedBySubagent?: true };
 export type StatusBody = { kind: "status"; state: "starting" | "idle" | "running" | "waiting_ask" | "stopped" | "error"; permissionMode?: string; model?: string };
 export type TurnEndBody = { kind: "turn_end"; result: "success" | "error" | "interrupted"; reason?: string };
-export type ContextBody = { kind: "context"; totalTokens: number; percentage: number; windowTokens?: number; model?: string };
+/**
+ * `basis: "last-input"` = 直近のメインリクエストに送った入力（窓・％ は無い。percentage は 0 の置き物で読まない）。
+ * `unmeasured: true` = 測れなかった（前の値を消す。数値は置き物）。どちらも JAI だけが付ける。無ければ従来（claude / codex）の意味。
+ */
+export type ContextBody = { kind: "context"; totalTokens: number; percentage: number; windowTokens?: number; model?: string; basis?: "last-input"; unmeasured?: true };
 export type DividerBody = { kind: "divider"; reason: "resession" | "wake" | "clear" | "compact" | "restart" | "migrated" };
 export type NoticeBody = { kind: "notice"; level: "info" | "warn" | "error"; code: string; text: string; toolUseId?: string; agentId?: string };
 export type ResyncBody = { kind: "resync"; epoch: string };

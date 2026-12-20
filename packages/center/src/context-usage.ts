@@ -35,12 +35,22 @@ export interface UsageTarget {
    * 省略 = 従来どおり（定期の sweep が消すまで前の値が残る。claude）。
    */
   freshStart?: boolean;
+  /** JAI だけ（jaiUsageKey）。値を取った時と違う（モデル・agent が変わった）と、前の値は見せない。また古い run の遅れた値で戻らない。 */
+  key?: string;
 }
+
+/** JAI の session の使用量の鍵（agent と model）。JAI 以外は undefined（従来どおり）。 */
+export const jaiUsageKey = (agent: string | undefined, model: string | null | undefined): string | undefined => (agent === "jai" ? `jai:${model ?? ""}` : undefined);
+/** `{ key }` か `{}`（JAI 以外は何も足さない）。 */
+export const jaiKeyField = (agent: string | undefined, model: string | null | undefined): { key?: string } => {
+  const key = jaiUsageKey(agent, model);
+  return key === undefined ? {} : { key };
+};
 
 /** 正規化 event の usage を受けて、session ごとの最新の使用量を持ち、変わった時に知らせる。agent の名前も記録の形も知らない。 */
 export interface ContextUsageTracker {
   /** now を渡すと、起動し直した freshStart の session の古い値を出さない。一覧を作る口は呼ばない（info() の中から呼ばれるため、呼ぶと無限再帰になる）。 */
-  get(name: string, now?: { startedAt: string | null; freshStart: boolean }): ContextUsage | null;
+  get(name: string, now?: { startedAt: string | null; freshStart: boolean; key?: string }): ContextUsage | null;
   /** hub の event を受ける。解除する関数を返す。 */
   attach(hub: AgentEventHub): () => void;
   /** 起動し直した session の値を捨てる（古い起動の値を見せない）。消えた session は黙って捨てる。 */
@@ -48,16 +58,30 @@ export interface ContextUsageTracker {
 }
 
 export function createContextUsageTracker(opts: { targets: () => UsageTarget[]; onChange: (name: string) => void }): ContextUsageTracker {
-  const seen = new Map<string, { startedAt: string | null; usage: ContextUsage }>();
+  const seen = new Map<string, { startedAt: string | null; usage: ContextUsage; key?: string }>();
+  /** JAI の session ごとの、最後に受けた event の時刻（古い run の遅れた値を捨てる）。 */
+  const lastAt = new Map<string, { startedAt: string | null; key: string; at: number }>();
+  /** JAI: 今の起動より前・同じ起動の中で戻った時刻の event は旧い run / 別の起動のもの。捨てる。 */
+  const acceptJai = (name: string, t: UsageTarget, at: number): boolean => {
+    const started = t.startedAt ? Date.parse(t.startedAt) : NaN;
+    if (!Number.isNaN(started) && at < started) return false;
+    const prev = lastAt.get(name);
+    const same = prev && prev.startedAt === t.startedAt && prev.key === t.key;
+    if (same && at < prev.at) return false;
+    lastAt.set(name, { startedAt: t.startedAt, key: t.key as string, at });
+    return true;
+  };
   const handle = (name: string, e: AgentEvent): void => {
     if (e.type !== "usage") return;
+    const tgt = opts.targets().find((t) => t.name === name);
+    if (tgt?.key !== undefined && !acceptJai(name, tgt, e.at)) return;
     if (e.clear) {
       const had = seen.delete(name);
       if (e.notify ?? had) opts.onChange(name);
       return;
     }
     if (e.usedTokens === null) return;
-    const startedAt = opts.targets().find((t) => t.name === name)?.startedAt ?? null;
+    const startedAt = tgt?.startedAt ?? null;
     const usage: ContextUsage = {
       usedTokens: e.usedTokens,
       windowTokens: e.windowTokens,
@@ -67,7 +91,7 @@ export function createContextUsageTracker(opts: { targets: () => UsageTarget[]; 
     };
     const prev = seen.get(name);
     const before = prev && prev.startedAt === startedAt ? prev.usage : null;
-    seen.set(name, { startedAt, usage });
+    seen.set(name, { startedAt, usage, ...(tgt?.key !== undefined ? { key: tgt.key } : {}) });
     const same = !!before && before.usedTokens === usage.usedTokens && before.windowTokens === usage.windowTokens && before.percent === usage.percent && before.model === usage.model;
     if (e.notify ?? !same) opts.onChange(name);
   };
@@ -75,6 +99,7 @@ export function createContextUsageTracker(opts: { targets: () => UsageTarget[]; 
     get: (name, now) => {
       const v = seen.get(name);
       if (!v) return null;
+      if (v.key !== now?.key && (v.key !== undefined || now?.key !== undefined)) return null; // JAI: モデル・agent が変わった
       return now?.freshStart && now.startedAt !== v.startedAt ? null : v.usage;
     },
     attach: (hub) => hub.subscribe((name, events) => events.forEach((e) => handle(name, e))),
@@ -82,8 +107,10 @@ export function createContextUsageTracker(opts: { targets: () => UsageTarget[]; 
       const targets = opts.targets();
       for (const [name, v] of [...seen]) {
         const t = targets.find((x) => x.name === name);
-        if (!t) seen.delete(name);
-        else if (t.startedAt !== v.startedAt) {
+        if (!t) {
+          seen.delete(name);
+          lastAt.delete(name);
+        } else if (t.startedAt !== v.startedAt || t.key !== v.key) {
           seen.delete(name);
           opts.onChange(name);
         }

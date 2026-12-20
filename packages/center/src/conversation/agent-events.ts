@@ -133,6 +133,8 @@ export function createConversationAgentEvents(o: ConversationAgentEventsOptions)
           return;
         }
         case "context":
+          if (ev.unmeasured) return emit({ type: "usage", at, usedTokens: null, windowTokens: null, percent: null, clear: true }); // JAI: 測れない = 前の値を消す
+          if (ev.basis === "last-input") return emit({ type: "usage", at, usedTokens: ev.totalTokens, windowTokens: null, percent: null }); // JAI: 窓・％ は null のまま
           emit({ type: "usage", at, usedTokens: ev.totalTokens, windowTokens: ev.windowTokens ?? null, percent: ev.percentage, ...(ev.model ? { model: ev.model } : {}) });
           return;
         default:

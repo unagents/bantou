@@ -34,7 +34,7 @@ import type { StartupInput, StartupRun } from "./startup-input.js";
 import type { RcStatus, RemoteControlSupervisor } from "./remote-control.js";
 import type { EventHub } from "./events.js";
 import type { JsonListStore, JsonObjectStore } from "./store.js";
-import type { ContextUsage } from "./context-usage.js";
+import { jaiKeyField, type ContextUsage } from "./context-usage.js";
 import type { SessionActivityView, SessionBackground } from "./session-activity.js";
 import type { RemoteSummary } from "./remotes.js";
 import { STAND_IN_STOP_TIMEOUT_MS } from "./stand-in.js";
@@ -323,7 +323,7 @@ export function createSessionManager(opts: {
   /** session の増減を通知する先（GET /events）。省略時は通知しない。 */
   events?: EventHub;
   /** session ごとのコンテキスト使用状況の取得元。省略時は常に null。 */
-  contextUsage?: (name: string, now: { startedAt: string | null; freshStart: boolean }) => ContextUsage | null;
+  contextUsage?: (name: string, now: { startedAt: string | null; freshStart: boolean; key?: string }) => ContextUsage | null;
   /** session ごとの作業状態の取得元（startedAt = 今回の起動時刻、running = 起動中か）。省略時は常に unknown。 */
   activity?: (name: string, startedAt: string | null, running: boolean) => SessionActivityView;
   /** session ごとの remote 集計の取得元。省略時は常に 0 / 0。 */
@@ -1064,7 +1064,7 @@ export function createSessionManager(opts: {
     startedAt: s.startedAt,
     source: saved.has(s.project) ? "session" : "config",
     ...(s.lastError ? { lastError: s.lastError } : {}),
-    contextUsage: opts.contextUsage?.(s.project, { startedAt: s.startedAt, freshStart: !isClaudeKind(saved.get(s.project)?.agent) }) ?? null,
+    contextUsage: opts.contextUsage?.(s.project, { startedAt: s.startedAt, freshStart: !isClaudeKind(saved.get(s.project)?.agent), ...jaiKeyField(agentOf(saved.get(s.project)?.agent), modelOf(saved.get(s.project))) }) ?? null,
     ...(opts.activity?.(s.project, s.startedAt, s.state === "starting" || s.state === "connected") ?? { activity: "unknown" as const, activityAt: null, background: { subagents: 0, tasks: 0 }, backgroundKnown: true }),
     // 起動の途中で止まった印は、SessionStart で待機中になる所より優先する（新しい状態の値は足さない）
     ...(s.startupStall && (s.state === "starting" || s.state === "connected") ? { activity: "needs-input" as const, activityAt: s.startupStall.at, startupStalled: true } : {}),
