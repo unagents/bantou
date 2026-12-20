@@ -2,13 +2,13 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { AgentDeps, AgentPlugin, RunRequest } from "../contract.ts";
-import type { RunEnd, RuntimeEvent } from "../events.ts";
+import type { RunEnd, RunUsage, RuntimeEvent } from "../events.ts";
 import { createRegistry } from "../registry.ts";
 import { testDeps } from "./dummies.ts";
 
 export function baseRequest(plugin: AgentPlugin, over: Partial<RunRequest> = {}): RunRequest {
   return {
-    mode: "worker", cwd: "/tmp", profileRef: "p", modelValue: plugin.manifest.catalog.models[0].value, env: {},
+    mode: "worker", cwd: "/tmp", profileRef: "p", modelValue: plugin.manifest.catalog?.models[0]?.value ?? "model", env: {},
     permissionPolicy: { mode: "default" }, input: { text: "hi" }, ...over,
   };
 }
@@ -80,6 +80,23 @@ export function runContractSuite(name: string, make: () => AgentPlugin): void {
         const evs = await collect(h.events);
         assert.equal((evs.at(-1) as RunEnd).result.outcome, "ok");
       }
+    });
+
+    it("resolveExecutable is optional and passed through to the plugin", () => {
+      const p = make();
+      let captured: AgentDeps | undefined;
+      const spy: AgentPlugin = { manifest: p.manifest, create: (deps) => { captured = deps; return p.create(deps); } };
+      createRegistry([spy]).create(spy.manifest.id, testDeps());
+      assert.equal(captured!.resolveExecutable, undefined);
+      const deps = testDeps();
+      deps.resolveExecutable = async (n) => `/x/${n}`;
+      createRegistry([spy]).create(spy.manifest.id, deps);
+      assert.equal(typeof captured!.resolveExecutable, "function");
+    });
+
+    it("RunUsage allows null per field", () => {
+      const u: RunUsage = { contextTokens: 5, contextWindow: null };
+      assert.equal(u.contextWindow, null);
     });
 
     it("worker approval requests are denied without reaching the host", async () => {
