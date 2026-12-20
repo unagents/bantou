@@ -72,7 +72,7 @@ export function toRunOptions(req: RunRequest, claude: string): ClaudeRunOptions 
 
 /** ClaudeRunResult → RunResult */
 export function toRunResult(r: ClaudeRunResult): RunResult {
-  const usage = r.usage && r.usage.contextTokens !== null && r.usage.contextWindow !== null
+  const usage = r.usage && (r.usage.contextTokens !== null || r.usage.contextWindow !== null)
     ? { contextTokens: r.usage.contextTokens, contextWindow: r.usage.contextWindow } : undefined;
   if (r.ok) {
     return {
