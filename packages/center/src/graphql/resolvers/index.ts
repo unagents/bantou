@@ -36,6 +36,7 @@ export const resolvers = {
   JSON: JSONScalar,
   // C3: 会話の session（conversationOf が在る）は conversation、それ以外は terminal
   Session: {
+    remoteAgents: (s: { name: string }, _a: unknown, ctx: GraphqlContext) => ctx.services.remoteAgents?.statuses(s.name) ?? [],
     view: (s: { name: string }, _a: unknown, ctx: GraphqlContext) => (ctx.services.sessions.conversationOf?.(s.name) ? "conversation" : "terminal"),
   },
   ...enumValues,

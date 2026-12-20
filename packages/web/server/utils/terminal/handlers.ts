@@ -9,6 +9,7 @@ import {
 } from "h3";
 import {
   MAX_ATTACHMENT_BYTES,
+  drainBody,
   MAX_BODY_BYTES,
   TerminalError,
   checkSessionName,
@@ -99,7 +100,14 @@ export function createAttachmentsHandler(getClient: () => CenterClient): EventHa
   return defineEventHandler(async (event) => {
     const c = getClient();
     const name = await sessionName(c, event);
-    const type = imageType(event);
+    let type: ReturnType<typeof imageType>;
+    try {
+      type = imageType(event);
+    } catch (e) {
+      // 型違い（415）も、読まない本文を捨ててから返す（捨てずに閉じると、断りの応答が利用者に届かない事がある）
+      await drainBody(event.node.req, MAX_ATTACHMENT_BYTES);
+      throw e;
+    }
     const body = await readBytes413(event, MAX_ATTACHMENT_BYTES);
     return deliver(c, name, type, body);
   });

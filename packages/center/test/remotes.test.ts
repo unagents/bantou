@@ -37,6 +37,7 @@ function fakeLink() {
     },
     connected: () => linkUp,
     onCenterInfoRequest: (fn) => void (onRequest = fn),
+    targetOf: async (server: string) => ({ ok: true as const, name: server, peerId: `id-${server}` }),
     serverVersionOf: () => undefined,
     notifyPeer: async () => ({ ok: false, reason: "n/a" }),
     listServers: async () => [],
