@@ -15,7 +15,7 @@ import { parseConfig, type ProjectConfig } from "../src/config.js";
 import { createBufferBudget } from "../src/conversation/buffer-budget.js";
 import { createConversationHub } from "../src/conversation/conversation-hub.js";
 import type { ConversationSupervisor } from "../src/conversation/conversation-supervisor.js";
-import { createConversationSupervisor } from "./helpers/claude-conversation.js";
+import { createClaudeTestConversation } from "./helpers/claude-conversation.js";
 import { createProcessGuard, lockFileIn } from "../src/conversation/process-guard.js";
 import { createInputLock } from "../src/input-lock.js";
 import type { RcStatus, RemoteControlSupervisor } from "../src/remote-control.js";
@@ -235,7 +235,7 @@ test("B12 lock: 最初の発言を送るまで（関門の待ちの間も）inpu
   const budget = createBufferBudget({ epoch: "e" });
   const hub = createConversationHub({ budget });
   const sent: boolean[] = [];
-  const s: ConversationSupervisor = createConversationSupervisor({
+  const s: ConversationSupervisor = createClaudeTestConversation({
     session: "cl1",
     guard: createProcessGuard({ lockPath: (x) => lockFileIn(join(dir, x)) }),
     hub,
@@ -269,8 +269,8 @@ test("B12 lock: 最初の発言が無ければ ready で解ける。止めたら
   const dir = join(ROOT, `l${++n}`);
   const budget = createBufferBudget({ epoch: "e" });
   const hub = createConversationHub({ budget });
-  const mk = (session: string, o: Partial<Parameters<typeof createConversationSupervisor>[0]> = {}) => {
-    const s = createConversationSupervisor({ session, guard: createProcessGuard({ lockPath: (x) => lockFileIn(join(dir, x)) }), hub, budget, claudePath: process.execPath, prefixArgs: [FAKE], cwd: process.cwd(), env: { ...process.env }, ...o });
+  const mk = (session: string, o: Partial<Parameters<typeof createClaudeTestConversation>[0]> = {}) => {
+    const s = createClaudeTestConversation({ session, guard: createProcessGuard({ lockPath: (x) => lockFileIn(join(dir, x)) }), hub, budget, claudePath: process.execPath, prefixArgs: [FAKE], cwd: process.cwd(), env: { ...process.env }, ...o });
     cleanups.push(() => s.stop());
     return s;
   };

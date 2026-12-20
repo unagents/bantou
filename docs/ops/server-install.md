@@ -174,6 +174,7 @@ host に入って root で止めずに、center から server を退役させる
 
 - `/home/bantou/server.log`（起動・設定読込・broker・`peer 登録: name=bantou-server id=...`・`指示受信`/`返信`）。所有は bantou、`640`（script が先に作る）。他ユーザーは読めないので `sudo tail -f /home/bantou/server.log`。
   - 運用メモ: `server.log` は追記のみでローテーションしない。放置すると無限に伸びるので、`du -h /home/bantou/server.log` を時々見て、大きければ設置者が `sudo logrotate` 等で整理する（`copytruncate` が安全。`append:` で開いたままなので mv だけでは書き先が変わらない）。
+  - worker の log（`<workspace>/<cap>/jsonl/<worker_id>.jsonl`）: 書き込みが遅い disk で溜まる文字列は 4 MiB まで。越えた行は file へ書かずに捨て、終わりに「何行を捨てた」を 1 行だけ残す（結果・報告は減らない）。worker の終わりが log の書き終わりを待つのは最大 5 秒。
 - `sudo journalctl -u bantou-server -e`: systemd の起動/停止/再起動のメッセージ程度。unit は `StandardOutput` / `StandardError` を `append:` で `server.log` に向けているので、**server と npx の出力（起動失敗の本文を含む）は journal に出ず `server.log` にだけ出る**。起動失敗の原因は必ず `server.log` を見る（macOS は `server.log` のみ）。
 - `sudo systemctl status bantou-server` が failed → 原因は `server.log` の末尾（`sudo tail -n 50 /home/bantou/server.log`）。journal は「いつ落ちて再起動したか」の確認用。`Restart=always` / `RestartSec=10` なので連続失敗でも 10 秒間隔で再試行する。
 - 起動しない: `config.json` の JSON と `workspace`、node ≥ 22 が bantou の PATH にあるか、ポート衝突（`ss -tulnp | grep -E ':79[01][0-9]'`）。

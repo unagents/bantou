@@ -8,9 +8,9 @@ import { createBufferBudget } from "../src/conversation/buffer-budget.js";
 import { createConversationHub } from "../src/conversation/conversation-hub.js";
 import { createAskBroker } from "../src/conversation/ask-broker.js";
 import { createProcessGuard, lockFileIn } from "../src/conversation/process-guard.js";
-import { createConversationSupervisor } from "./helpers/claude-conversation.js";
+import { createClaudeTestConversation } from "./helpers/claude-conversation.js";
 import { createTrustStore, conversationJsonlPath, runLaunchGate, GATE_OWNER_TOOL, GATE_TRUST_TOOL } from "../src/conversation/launch-gate.js";
-import type { ClaudeStreamDriverOptions } from "../src/conversation/claude-stream-driver.js";
+import type { ClaudeStreamDriverOptions } from "@agent-hand/bantou-agent-bridge/plugins/claude/stream-driver";
 
 const ROOT = mkdtempSync(join(fileURLToPath(new URL("./", import.meta.url)), ".tmp-launch-gate-"));
 after(() => rmSync(ROOT, { recursive: true, force: true }));
@@ -55,7 +55,7 @@ function countingFactory() {
 
 function supervisor(t: ReturnType<typeof setup>, extra: { addDirs?: string[] } = {}) {
   const f = countingFactory();
-  const s = createConversationSupervisor({
+  const s = createClaudeTestConversation({
     session: "sess",
     guard: t.guard,
     hub: t.hub,
@@ -101,7 +101,7 @@ test("信頼するで起動し、center の記録（0600・agent ごと）に残
   assert.deepEqual(rec, { version: 1, agents: { default: [t.work] } });
   assert.equal(statSync(t.trustFile).mode & 0o777, 0o600);
   assert.equal(await t.store.trusts("other-agent", t.work), false);
-  const b = createConversationSupervisor({
+  const b = createClaudeTestConversation({
     session: "sess2", guard: t.guard, hub: t.hub, budget: t.budget, claudePath: process.execPath, cwd: t.work, env: {},
     driverFactory: countingFactory().factory,
     preflight: (signal) => runLaunchGate({ agent: "default", configDir: t.config, cwd: t.work, store: t.store, broker: t.broker, signal }),

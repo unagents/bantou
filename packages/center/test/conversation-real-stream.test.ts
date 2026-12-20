@@ -5,7 +5,7 @@
  */
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createAskBroker } from "../src/conversation/ask-broker.js";
@@ -14,11 +14,12 @@ import { createBufferBudget } from "../src/conversation/buffer-budget.js";
 import { createConversationHub } from "../src/conversation/conversation-hub.js";
 import { claudeTranscriptOutputs } from "../src/conversation/history-import.js";
 import type { SupervisorState } from "../src/conversation/conversation-supervisor.js";
-import { createConversationSupervisor } from "./helpers/claude-conversation.js";
+import { createClaudeTestConversation } from "./helpers/claude-conversation.js";
 import { closeOpenTurn } from "../src/conversation/interrupted-turn.js";
+import { createNormalizer } from "../src/conversation/normalize.js";
 import { createProcessGuard, lockFileIn } from "../src/conversation/process-guard.js";
 import { classifyStreamLine, type ConversationEvent, type ConversationEventOf } from "../src/conversation/types.js";
-import type { ClaudeStreamDriverOptions } from "../src/conversation/claude-stream-driver.js";
+import type { ClaudeStreamDriverOptions } from "@agent-hand/bantou-agent-bridge/plugins/claude/stream-driver";
 import type { AgentEvent } from "../src/agents/types.js";
 import { createSessionActivityTracker } from "../src/session-activity.js";
 
@@ -27,7 +28,8 @@ after(() => rmSync(ROOT, { recursive: true, force: true }));
 
 type Line = Record<string, any>;
 type Row = { dir: "in" | "out"; line: Line };
-const fixture = (name: string): Row[] => readFileSync(join(import.meta.dirname, "..", "..", "agent-bridge", "test", "plugins", "claude", "fixtures", "conversation", `real-${name}.jsonl`), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+const FIXTURES = join(import.meta.dirname, "..", "..", "agent-bridge", "test", "plugins", "claude", "fixtures", "conversation");
+const fixture = (name: string): Row[] => readFileSync(join(FIXTURES, `real-${name}.jsonl`), "utf8").trim().split("\n").map((l) => JSON.parse(l));
 const tick = () => new Promise<void>((r) => setImmediate(r));
 /** plugin の event は非同期の口を通って管理へ届く。流した行が届き切るまで macrotask を数回回す */
 const settle = async () => { for (let i = 0; i < 5; i++) await tick(); };
@@ -57,7 +59,7 @@ async function setup() {
   });
   let feed: (v: unknown) => void = () => {};
   let exit: () => void = () => {};
-  const sup = createConversationSupervisor({
+  const sup = createClaudeTestConversation({
     session: name, guard, hub, budget, askBroker, claudePath: process.execPath, cwd: ROOT, env: {}, contextPoll: false,
     onStateChange: (st, prev, cause) => {
       states.push(st);
@@ -312,6 +314,22 @@ test("待機中に permission mode を替えた時の status は idle（作業�
   await t.feed({ type: "system", subtype: "init", session_id: "sess-1", permissionMode: "plan" });
   await t.feed({ type: "system", subtype: "status", status: null, permissionMode: "default", session_id: "sess-1" });
   assert.equal(t.of("status").at(-1)!.state, "running");
+});
+
+// ---- 画面への status は、旧い管理と同じ数 ----
+
+test("status の event は stream の行の分だけ（turn の始まりに余分な running を足さない）。全 fixture で、順と中身が normalizer の出力と同じ", async () => {
+  const names = readdirSync(FIXTURES).flatMap((f) => /^real-(.+)\.jsonl$/.exec(f)?.[1] ?? []);
+  assert.ok(names.length >= 10);
+  const strip = (e: object) => { const { seq: _s, at: _a, sessionId: _i, ...b } = e as Record<string, unknown>; return b; };
+  for (const name of names) {
+    const t = await play(name);
+    // 旧い管理が hub に入れていた物 = stream の行の normalizer の出力（許可の問いは ask-broker、発言は管理が出す）
+    const n = createNormalizer({ sessionId: "" });
+    const want = fixture(name).filter((r) => r.dir === "out").flatMap((r) => n.push(classifyStreamLine(r.line))).flatMap((o) => (o.type === "event" ? [strip(o.event)] : []));
+    const view = (l: Record<string, unknown>[]) => l.filter((e) => e.kind === "status" || e.kind === "turn_end" || e.kind === "divider");
+    assert.deepEqual(view(t.events.map(strip)), view(want), name);
+  }
 });
 
 // ---- 8: background で起動した道具は、終わりの知らせまで動いている ----

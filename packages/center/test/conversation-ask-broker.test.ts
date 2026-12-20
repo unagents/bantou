@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { createBufferBudget } from "../src/conversation/buffer-budget.js";
 import { createConversationHub } from "../src/conversation/conversation-hub.js";
 import { createProcessGuard, lockFileIn } from "../src/conversation/process-guard.js";
-import { createConversationSupervisor } from "./helpers/claude-conversation.js";
+import { createClaudeTestConversation } from "./helpers/claude-conversation.js";
 import { createAskBroker } from "../src/conversation/ask-broker.js";
 import type { ConversationEvent } from "../src/conversation/types.js";
 
@@ -41,7 +41,7 @@ async function setup(withBroker = true) {
   const budget = createBufferBudget({ epoch: "ep1" });
   const hub = createConversationHub({ budget });
   const broker = createAskBroker({ session: "sess", hub });
-  const sup = createConversationSupervisor({
+  const sup = createClaudeTestConversation({
     session: "sess",
     guard,
     hub,

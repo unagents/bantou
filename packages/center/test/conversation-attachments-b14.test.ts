@@ -14,7 +14,7 @@ import type { GraphqlContext } from "../src/graphql/context.js";
 import { createConversationHub } from "../src/conversation/conversation-hub.js";
 import { createBufferBudget } from "../src/conversation/buffer-budget.js";
 import { createProcessGuard, lockFileIn } from "../src/conversation/process-guard.js";
-import { createConversationSupervisor } from "./helpers/claude-conversation.js";
+import { createClaudeTestConversation } from "./helpers/claude-conversation.js";
 import { createCodexConversation } from "../src/agents/codex/conversation.js";
 import { startCodexAppServer, type CodexAppServerDriverOptions } from "@agent-hand/bantou-agent-bridge/plugins/codex";
 import { createAskBroker } from "../src/conversation/ask-broker.js";
@@ -47,7 +47,7 @@ const USER_OUT = join(ROOT, "user-lines.jsonl");
 const budget = createBufferBudget({ epoch: "ep1" });
 const hub = createConversationHub({ budget });
 const guard = createProcessGuard({ lockPath: (s) => lockFileIn(join(ROOT, "locks", s)) });
-const sup = createConversationSupervisor({ session: "sess", guard, hub, budget, claudePath: process.execPath, prefixArgs: [FAKE], cwd: process.cwd(), env: { ...process.env, FAKE_USER_OUT: USER_OUT } });
+const sup = createClaudeTestConversation({ session: "sess", guard, hub, budget, claudePath: process.execPath, prefixArgs: [FAKE], cwd: process.cwd(), env: { ...process.env, FAKE_USER_OUT: USER_OUT } });
 stops.push(() => sup.stop());
 const ctx = {
   services: { sessions: { conversationOf: (n: string) => (n === "sess" ? { supervisor: sup, hub, budget } : undefined) }, workspace: WS },

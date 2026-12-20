@@ -1,5 +1,5 @@
 /**
- * supervisor（src/conversation/conversation-supervisor.ts、計画の単位 B9）の test。偽の claude だけを起こす。
+ * Claude の会話（src/conversation/agent-conversation.ts + Claude の plugin。計画の単位 B9）の test。偽の claude だけを起こす。
  * 一時の dir（lock）は test の dir の中に作り、最後に消す。
  */
 import { test, after } from "node:test";
@@ -10,8 +10,8 @@ import { fileURLToPath } from "node:url";
 import { createBufferBudget } from "../src/conversation/buffer-budget.js";
 import { createConversationHub } from "../src/conversation/conversation-hub.js";
 import { createProcessGuard, lockFileIn } from "../src/conversation/process-guard.js";
-import type { ConversationSupervisorOptions, SupervisorState } from "../src/conversation/conversation-supervisor.js";
-import { createConversationSupervisor } from "./helpers/claude-conversation.js";
+import type { SupervisorState } from "../src/conversation/conversation-supervisor.js";
+import { createClaudeTestConversation, type ClaudeTestConversationOptions } from "./helpers/claude-conversation.js";
 
 const ROOT = mkdtempSync(join(fileURLToPath(new URL("./", import.meta.url)), ".tmp-supervisor-"));
 const FAKE = fileURLToPath(new URL("./fixtures/fake-claude-supervisor.mjs", import.meta.url));
@@ -30,15 +30,15 @@ const until = async (f: () => boolean, ms = 5000) => {
 };
 
 let n = 0;
-function setup(extra: Partial<ConversationSupervisorOptions> = {}, env: Record<string, string> = {}) {
+function setup(extra: Partial<ClaudeTestConversationOptions> = {}, env: Record<string, string> = {}) {
   const base = join(ROOT, `g${++n}`);
   const guard = createProcessGuard({ lockPath: (s) => lockFileIn(join(base, s)) });
   const budget = createBufferBudget({ epoch: "ep1" });
   const hub = createConversationHub({ budget });
   const states: SupervisorState[] = [];
   const ids: string[] = [];
-  const mk = (more: Partial<ConversationSupervisorOptions> = {}) => {
-    const s = createConversationSupervisor({
+  const mk = (more: Partial<ClaudeTestConversationOptions> = {}) => {
+    const s = createClaudeTestConversation({
       session: "sess",
       guard,
       hub,

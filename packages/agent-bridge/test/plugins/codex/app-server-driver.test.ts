@@ -141,3 +141,16 @@ test("停止: SIGTERM も無視すれば SIGKILL", async () => {
   const e = await d.stop();
   assert.equal(e.signal, "SIGKILL");
 });
+
+test("送信: 子が stdin だけを閉じて生きている時、request は timeout を待たず not_sent、stop は SIGTERM で解ける", async () => {
+  const { d, waitNote } = run("stdin-closed", { closeGraceMs: 50, killGraceMs: 2000, defaultTimeoutMs: 300 });
+  await waitNote("fake/stdinClosed");
+  const r = await d.request("turn/start", { threadId: "t" });
+  const n = d.notify("initialized");
+  const exited = d.exited;
+  const e = await d.stop();
+  assert.deepEqual(r, { ok: false, kind: "not_sent", method: "turn/start" });
+  assert.equal(n, false);
+  assert.equal(exited, null, "子は生きている");
+  assert.equal(e.signal, "SIGTERM");
+});

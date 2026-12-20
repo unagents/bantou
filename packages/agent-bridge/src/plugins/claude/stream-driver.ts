@@ -8,7 +8,7 @@
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { buildClaudeStreamArgs } from "./stream-args.js";
-import { isGroupAlive, killGroup as killGroupShared, LineSplitter } from "../../runtime/process/index.ts";
+import { createChildStdin, isGroupAlive, killGroup as killGroupShared, LineSplitter } from "../../runtime/process/index.ts";
 import { withoutClaudeParentMarkers } from "../../runtime/process/index.ts";
 import { classifyStreamLine, type ClassifiedStreamLine } from "./stream-types.js";
 
@@ -43,7 +43,10 @@ export interface ClaudeStreamDriverOptions {
 
 export interface ClaudeStreamDriver {
   readonly pid: number | undefined;
-  /** JSON にして 1 行書く。閉じた後・子が居ない時は false。 */
+  /**
+   * JSON にして 1 行書く。false = もう届かない（閉じた・壊れた・子が居ない）。
+   * true は claude の stdin へ渡した（または渡す列に入れた）印で、claude が読んだ印ではない（child-stdin.ts）。
+   */
   send(value: unknown): boolean;
   /** 止める（stdin を閉じる → 猶予 → SIGTERM → 猶予 → SIGKILL）。子の終了で resolve。 */
   stop(): Promise<ClaudeStreamExit>;
@@ -76,7 +79,7 @@ export function startClaudeStream(o: ClaudeStreamDriverOptions): ClaudeStreamDri
     detached: true,
   });
   let exited: ClaudeStreamExit | null = null;
-  let stdinOpen = true;
+  const stdin = createChildStdin(child, (code) => log(`claude の stdin が壊れた: ${code}`));
   let stopArmed = false;
   let leaderExit: ClaudeStreamExit | null = null;
   const waiters: ((e: ClaudeStreamExit) => void)[] = [];
@@ -105,9 +108,6 @@ export function startClaudeStream(o: ClaudeStreamDriverOptions): ClaudeStreamDri
     log(`claude の stderr: ${chunk.length} bytes`);
     o.onStderr?.(chunk.toString("utf8"));
   });
-  child.stdin?.on("error", () => {
-    stdinOpen = false;
-  });
 
   child.on("error", (err) => {
     log(`claude を起こせない: ${err.name}`);
@@ -116,11 +116,9 @@ export function startClaudeStream(o: ClaudeStreamDriverOptions): ClaudeStreamDri
   });
   // 'exit' の後も stdout に残り（最後の result）が在りうるので、終わりは 'close'（stdout を読み終えた後）で知らせる
   child.on("exit", (code, signal) => {
-    stdinOpen = false;
     leaderExit = { code, signal };
   });
   child.on("close", (code, signal) => {
-    stdinOpen = false;
     finish(leaderExit ?? { code, signal });
   });
 
@@ -146,9 +144,7 @@ export function startClaudeStream(o: ClaudeStreamDriverOptions): ClaudeStreamDri
       return exited;
     },
     send(value) {
-      if (exited || !stdinOpen || !child.stdin || child.stdin.destroyed) return false;
-      child.stdin.write(JSON.stringify(value) + "\n");
-      return true;
+      return !exited && stdin.write(JSON.stringify(value) + "\n");
     },
     stop() {
       if (exited) {
@@ -157,10 +153,7 @@ export function startClaudeStream(o: ClaudeStreamDriverOptions): ClaudeStreamDri
         return Promise.resolve(exited);
       }
       const p = new Promise<ClaudeStreamExit>((r) => waiters.push(r));
-      if (stdinOpen) {
-        stdinOpen = false;
-        child.stdin?.end();
-      }
+      stdin.end();
       // stdin が先に壊れていても（EPIPE 等）停止の timer は 1 回だけ仕掛ける
       if (!stopArmed) {
         stopArmed = true;

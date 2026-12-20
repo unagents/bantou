@@ -10,6 +10,8 @@
  *   close・signal の abort: 子を止めて run_end（cancelled）をちょうど 1 回。止めた時は起こし直さない。
  */
 import { AgentRuntimeError, type AgentHandle, type HandleCapabilities, type RunErrorCode, type RunInput, type RunRequest, type RuntimeEvent, type SendReceipt, type SendStarted, type StatusBody, type ToolApproval } from "@agent-hand/bantou-agent-bridge/runtime";
+import { stopStages } from "@agent-hand/bantou-agent-bridge/runtime/process";
+import { createOpenItems } from "./open-items.js";
 import { workerConfigArgs } from "./run.js";
 import { CODEX_DEFAULT_PERMISSION, codexPermissionOf } from "./launch.js";
 import { isAuthError, type AskReply } from "./normalize.js";
@@ -76,7 +78,7 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
   let lastPid: number | undefined;
   /** 終わり始めた（終端はまだ）。この後は app-server を起こさない */
   let finishing = false;
-  let closing: Promise<void> | null = null;
+  let finished: Promise<void> | null = null;
   let failCode: RunErrorCode | undefined;
   let failMessage: string | undefined;
   /** 問いの取り消し（process の終了・run の終了）。取り消すたびに作り直す（起こし直しの後の問いは生きる）。 */
@@ -91,33 +93,27 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
   let lastStatus: StatusBody["state"] | null = null;
   const status = (state: StatusBody["state"], cause?: "output") => {
     if (ended || state === lastStatus) return;
+    const back = lastStatus === "waiting_ask" && state === "running"; // 問いの後に同じ turn へ戻っただけ。画面への記録は turn の始まりの 1 つ
     lastStatus = state;
-    push({ kind: "status", state, ...(cause ? { cause } : {}) });
+    push({ kind: "status", state, ...(cause ? { cause } : {}), ...(back ? { stateOnly: true as const } : {}) });
   };
   /** 発言（send）が起こした turn か（false で busy になれば、相手が自分で始めた turn） */
   let selfStart = false;
   let pendingAsks = 0;
   /** 終わりの来ていない turn・tool_call・task（落ちた時・終わる時に閉じる） */
   let turnOpen = false;
-  const openTools = new Set<string>();
-  const openTasks = new Set<string>();
+  const open = createOpenItems(push);
   const track = (e: RuntimeEvent) => {
-    if (e.kind === "tool_call") openTools.add(e.toolUseId);
-    else if (e.kind === "tool_result") openTools.delete(e.toolUseId);
-    else if (e.kind === "task") {
-      if (e.phase === "notification") openTasks.delete(e.taskId);
-      else openTasks.add(e.taskId);
-    } else if (e.kind === "turn_end") turnOpen = false;
+    open.track(e);
+    if (e.kind === "turn_end") turnOpen = false;
   };
   const closeOpen = () => {
+    open.close();
+    // 途切れた turn の終わりは最後に出す（後ろに tool_result が来ると、host が「まだ開いた turn」と見て中断の印を 2 つにする）
     if (turnOpen) {
       turnOpen = false;
       push({ kind: "turn_end", result: "interrupted" });
     }
-    for (const id of openTools) push({ kind: "tool_result", toolUseId: id, content: "", isError: true, outcome: "interrupted" });
-    for (const id of openTasks) push({ kind: "task", taskId: id, phase: "notification", taskStatus: "stopped" });
-    openTools.clear();
-    openTasks.clear();
   };
 
   const cfg = workerConfigArgs(req);
@@ -148,7 +144,7 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
       resumeThreadId: req.resumeRef,
       defaultTimeoutMs: deps.rpcTimeoutMs,
       initializeTimeoutMs: deps.initializeTimeoutMs,
-      closeGraceMs: req.closeGraceMs,
+      ...stopStages(req.closeGraceMs),
       maxRestarts: deps.maxRestarts,
       driverFactory: deps.driverFactory,
       onRawLine: req.hooks?.onRawLine ? (l) => onRawLine(l) : undefined,
@@ -192,6 +188,8 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
         push({ kind: "divider", reason: "restart", attempt: info.attempt });
       },
       onNotice: (level, code, text) => {
+        // 失敗の理由が決まった（子を止める前）。終端を出し終えるまで、close は理由を替えない
+        if (!finishing && (code === "process_exited" || code === "restart_failed" || code === "spawn_failed" || code === "initialize_failed")) failureDecided ??= deferred();
         if (code === "process_exited" || code === "restart_failed") {
           failCode = "crashed";
           failMessage = text;
@@ -205,7 +203,7 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
       },
       ask: async (r) => {
         const sig = AbortSignal.any([r.signal, askAbort.signal]);
-        if (sig.aborted) return undefined;
+        if (finishing || sig.aborted) return undefined; // 終わり始めた後の問いは host に届けない
         pendingAsks++;
         status("waiting_ask");
         try {
@@ -234,9 +232,17 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
     },
   );
 
-  async function finish(result: { outcome: "error" | "cancelled"; error?: { code: RunErrorCode; message: string } }): Promise<void> {
-    if (finishing) return;
+  let failureDecided: { p: Promise<void>; go: () => void } | null = null;
+  const deferred = () => { let go!: () => void; const p = new Promise<void>((r) => { go = r; }); return { p, go }; };
+  type EndResult = { outcome: "error" | "cancelled"; error?: { code: RunErrorCode; message: string } };
+  /** 終わらせる。理由は最初の 1 回で決まり、2 度目以降（close が後から来る）も、終端を出し終えるまで待てる様に同じ Promise を返す。 */
+  function finish(result: EndResult): Promise<void> {
+    if (result.outcome === "error") failureDecided?.go();
+    return (finished ??= finishNow(result));
+  }
+  async function finishNow(result: EndResult): Promise<void> {
     finishing = true;
+    signal.removeEventListener("abort", onAbort);
     cancelAsks(); // 答え待ちの許可の問いを取り消す（終端・close・abort）
     await session.stop();
     for (const r of stateWaiters.splice(0)) r();
@@ -252,6 +258,7 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
     push({
       kind: "run_end",
       result: { ...result, ...(session.sessionId ? { providerSessionId: session.sessionId } : {}), durationMs: Date.now() - startedAt },
+      ...(result.outcome !== "cancelled" ? { decidedBeforeStop: true as const } : {}),
     });
   }
 
@@ -310,9 +317,14 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
   let sendsInFlight = 0;
   const startedWaiters = new Set<(v: SendStarted) => void>();
 
-  const close = (): Promise<void> => (closing ??= finish({ outcome: "cancelled" }));
-  if (signal.aborted) void close();
-  else signal.addEventListener("abort", () => void close(), { once: true });
+  /** 失敗の理由が決まっていて終端がまだなら、その終端（error）を待ってから閉じる（最初の理由が残る）。 */
+  const close = async (): Promise<void> => {
+    if (failureDecided && !finishing) await failureDecided.p;
+    return finish({ outcome: "cancelled" });
+  };
+  function onAbort() { void close(); }
+  if (signal.aborted) onAbort();
+  else signal.addEventListener("abort", onAbort, { once: true });
 
   return {
     capabilities: CAPABILITIES,

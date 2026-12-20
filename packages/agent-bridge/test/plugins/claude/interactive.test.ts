@@ -74,8 +74,10 @@ test("許可: allow / deny が claude へ返る", async () => {
 });
 test("許可の取り消し: claude が取り消すと問いの signal が abort される", async () => {
   let aborted = false;
-  const h = startWith(mk({ approval: (r) => new Promise((res) => r.signal.addEventListener("abort", () => { aborted = true; res({ decision: "deny" }); })) }), req({ input: { text: "ask-cancel" } }), new AbortController().signal);
-  await new Promise((r) => setTimeout(r, 800));
+  let asked = () => {};
+  const reached = new Promise<void>((r) => { asked = r; });
+  const h = startWith(mk({ approval: (r) => new Promise((res) => (asked(), r.signal.addEventListener("abort", () => { aborted = true; res({ decision: "deny" }); }))) }), req({ input: { text: "ask-cancel" } }), new AbortController().signal);
+  await reached; // 問いが届くまで（close は起動の途中でもすぐ止めるので、時間では待たない）
   await h.close();
   assert.equal(aborted, true);
 });
@@ -109,10 +111,9 @@ test("signal の abort で cancelled、子孫の process が残らない", async
 test("is_error / 非 success subtype の result は provider_error（文は元のまま）、認証切れは auth_missing", async () => {
   for (const [text, code] of [["iserr:Prompt is too long", "provider_error"], ["errsub", "provider_error"], ["iserr:Please run /login", "auth_missing"], ["iserr:Claude usage limit reached", "provider_error"]] as const) {
     const h = startWith(mk(), req({ input: { text } }), new AbortController().signal);
-    await new Promise((r) => setTimeout(r, 600));
-    await h.close();
     const evs: RuntimeEvent[] = [];
-    for await (const e of h.events) evs.push(e);
+    for await (const e of h.events) evs.push(e); // 偽の CLI は result の後に自分で終わる
+    await h.close();
     const r = end(evs);
     assert.equal(r.outcome, "error", text);
     assert.equal(r.error?.code, code, text);

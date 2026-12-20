@@ -10,13 +10,14 @@
  *   timeoutMs → run 全体の時間切れ / closeGraceMs → 止める時の猶予
  * 許可の問い・追加の権限・利用者への質問・MCP の elicitation は断る（自動で許可しない）。turn は続ける。
  */
-import { isGroupAlive } from "../../runtime/process/index.ts";
+import { isGroupAlive, stopStages } from "../../runtime/process/index.ts";
 import { AgentRuntimeError, type AgentHandle, type RunErrorCode, type RunRequest, type RunResult, type RuntimeEvent } from "../../runtime/index.ts";
 import { startCodexAppServer, type CodexAppServerDriver, type IncomingServerRequest, type RpcResult, type ServerRequestReply } from "./app-server-driver.js";
 import { NOTIFICATION_METHODS, SERVER_REQUEST_METHODS, type JsonRpcNotification } from "./app-server-types.js";
 import { CODEX_DEFAULT_PERMISSION, codexPermissionOf } from "./launch.js";
 import { SHELL_ENV_EXCLUDE_PATTERNS, toCodexMcp, type McpServerDef } from "./mcp.js";
 import { createCodexNormalizer, isAuthError } from "./normalize.js";
+import { createOpenItems } from "./open-items.js";
 import { tomlString, tomlTable } from "./toml.js";
 
 export { isAuthError };
@@ -111,6 +112,7 @@ export function startCodexWorker(req: RunRequest, signal: AbortSignal, deps: Cod
     wake?.();
     wake = null;
   };
+  const open = createOpenItems(push);
   const startedAt = Date.now();
   let ended = false;
   let lastPid: number | undefined;
@@ -152,6 +154,7 @@ export function startCodexWorker(req: RunRequest, signal: AbortSignal, deps: Cod
     ended = true;
     if (timer) clearTimeout(timer);
     await stopAll();
+    open.close();
     try {
       req.hooks?.onExit?.(lastPid);
     } catch {
@@ -160,6 +163,7 @@ export function startCodexWorker(req: RunRequest, signal: AbortSignal, deps: Cod
     push({
       kind: "run_end",
       result: { ...result, ...(threadId ? { providerSessionId: threadId } : {}), ...(usage ? { usage } : {}), durationMs: Date.now() - startedAt },
+      ...(result.outcome !== "cancelled" ? { decidedBeforeStop: true as const } : {}),
     });
   }
   const fail = (code: RunErrorCode, message: string, extra: Partial<RunResult> = {}) => finish({ outcome: "error", error: { code, message }, ...extra });
@@ -194,7 +198,7 @@ export function startCodexWorker(req: RunRequest, signal: AbortSignal, deps: Cod
     }
     if (!ended) {
       // worker は 1 run で終わる。帯の状態（status）は流さない
-      for (const o of normalizer.push(n)) if (o.type === "event" && o.event.kind !== "status") push(o.event as RuntimeEvent);
+      for (const o of normalizer.push(n)) if (o.type === "event" && o.event.kind !== "status") { open.track(o.event as RuntimeEvent); push(o.event as RuntimeEvent); }
     }
     if (n.method === NOTIFICATION_METHODS.turnCompleted) {
       const r = resolveTurn;
@@ -240,7 +244,7 @@ export function startCodexWorker(req: RunRequest, signal: AbortSignal, deps: Cod
       env: { ...req.env, ...cfg.env } as NodeJS.ProcessEnv,
       extraArgs: cfg.args,
       defaultTimeoutMs: deps.rpcTimeoutMs,
-      closeGraceMs: req.closeGraceMs,
+      ...stopStages(req.closeGraceMs),
       onNotification,
       onServerRequest,
       onRawLine: (l) => {

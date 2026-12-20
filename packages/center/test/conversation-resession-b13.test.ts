@@ -199,8 +199,10 @@ test("B13 リセッション: turn の中の申告 → turn_end → 新しい pr
   await ready(r, "cr1");
   const pidBefore = r.mgr.conversationOf?.("cr1")?.supervisor?.pid;
   // turn の最中（遅い発言）に agent が session_resession を呼ぶ
+  const sent = r.users().length;
   assert.equal(await r.mgr.conversationSend?.("cr1", "スリープの依頼ではない遅い作業"), true);
   await until(() => r.info("cr1").activity === "working");
+  await until(() => r.users().length > sent); // 子がこの発言を書き終えてから、次の発言を数え始める
   const acc = await r.resession.request("cr1", HANDOFF);
   const before = r.users().length;
   await until(() => r.users().length > before);
@@ -255,8 +257,10 @@ test("W137 リセッション（会話の道）: 同じ名前の登録が center
   const r = rig();
   await r.mgr.create({ name: "cr9" });
   await ready(r, "cr9");
+  const sent = r.users().length;
   assert.equal(await r.mgr.conversationSend?.("cr9", "スリープの依頼ではない遅い作業"), true);
   await until(() => r.info("cr9").activity === "working");
+  await until(() => r.users().length > sent);
   const acc = await r.resession.request("cr9", HANDOFF);
   assert.equal(acc.accepted, true);
   const before = r.users().length;

@@ -10,7 +10,7 @@
  * - stderr の本文は log に出さない（長さだけ）。
  */
 import { spawn, type ChildProcess } from "node:child_process";
-import { isGroupAlive, killGroup as killGroupShared, LineSplitter } from "../../runtime/process/index.ts";
+import { createChildStdin, isGroupAlive, killGroup as killGroupShared, LineSplitter } from "../../runtime/process/index.ts";
 import {
   SERVER_REQUEST_METHODS,
   type InitializeParams,
@@ -118,7 +118,7 @@ export function startCodexAppServer(o: CodexAppServerDriverOptions): CodexAppSer
   });
   let exited: CodexAppServerExit | null = null;
   let leaderExit: CodexAppServerExit | null = null;
-  let stdinOpen = true;
+  const stdin = createChildStdin(child, (code) => log(`codex の stdin が壊れた: ${code}`));
   let stopArmed = false;
   let nextId = 1;
   const pending = new Map<RequestId, Pending>();
@@ -127,9 +127,7 @@ export function startCodexAppServer(o: CodexAppServerDriverOptions): CodexAppSer
   const timers: NodeJS.Timeout[] = [];
 
   function write(value: unknown): boolean {
-    if (exited || !stdinOpen || !child.stdin || child.stdin.destroyed) return false;
-    child.stdin.write(JSON.stringify(value) + "\n");
-    return true;
+    return !exited && stdin.write(JSON.stringify(value) + "\n");
   }
 
   function safe(fn: () => void, what: string) {
@@ -215,20 +213,15 @@ export function startCodexAppServer(o: CodexAppServerDriverOptions): CodexAppSer
     for (const l of splitter.flush()) handleLine(l);
   });
   child.stderr?.on("data", (chunk: Buffer) => log(`codex の stderr: ${chunk.length} bytes`));
-  child.stdin?.on("error", () => {
-    stdinOpen = false;
-  });
   child.on("error", (err) => {
     log(`codex を起こせない: ${err.name}`);
     o.onError?.(err);
     finish({ code: null, signal: null });
   });
   child.on("exit", (code, signal) => {
-    stdinOpen = false;
     leaderExit = { code, signal };
   });
   child.on("close", (code, signal) => {
-    stdinOpen = false;
     finish(leaderExit ?? { code, signal });
   });
 
@@ -298,10 +291,7 @@ export function startCodexAppServer(o: CodexAppServerDriverOptions): CodexAppSer
         return Promise.resolve(exited);
       }
       const p = new Promise<CodexAppServerExit>((r) => waiters.push(r));
-      if (stdinOpen) {
-        stdinOpen = false;
-        child.stdin?.end();
-      }
+      stdin.end();
       if (!stopArmed) {
         stopArmed = true;
         timers.push(

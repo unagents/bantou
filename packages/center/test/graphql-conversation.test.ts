@@ -14,7 +14,7 @@ import { createBufferBudget } from "../src/conversation/buffer-budget.js";
 import { createConversationHub, type ConversationHub } from "../src/conversation/conversation-hub.js";
 import { createProcessGuard, lockFileIn } from "../src/conversation/process-guard.js";
 import type { ConversationSupervisor } from "../src/conversation/conversation-supervisor.js";
-import { createConversationSupervisor } from "./helpers/claude-conversation.js";
+import { createClaudeTestConversation } from "./helpers/claude-conversation.js";
 import type { BufferBudget } from "../src/conversation/buffer-budget.js";
 
 const ROOT = mkdtempSync(join(fileURLToPath(new URL("./", import.meta.url)), ".tmp-gql-conv-"));
@@ -50,7 +50,7 @@ const PAGE = `query($s: String!, $b: Int, $l: Int) { conversationPage(session: $
 
 // 発言 1 つで 1 turn 返す偽の claude を "sess" に、200 件超の event を持つだけの "big" に
 const guard = createProcessGuard({ lockPath: (s) => lockFileIn(join(ROOT, s)) });
-const sup = createConversationSupervisor({ session: "sess", guard, hub, budget, claudePath: process.execPath, prefixArgs: [FAKE], cwd: process.cwd(), env: { ...process.env } });
+const sup = createClaudeTestConversation({ session: "sess", guard, hub, budget, claudePath: process.execPath, prefixArgs: [FAKE], cwd: process.cwd(), env: { ...process.env } });
 stops.push(() => sup.stop());
 sups.set("sess", sup);
 sups.set("big", { send: () => false, interrupt: async () => ({ ok: true, response: {} }) } as unknown as ConversationSupervisor);
@@ -152,7 +152,7 @@ test("会話の表示でない session: 頁は空、発言・interrupt・購読�
 });
 
 test("B12: 起動の直後（最初の turn の前）の sendMessage は locked、最初の turn の後は ok", async () => {
-  const lsup = createConversationSupervisor({ session: "lock", guard, hub, budget, claudePath: process.execPath, prefixArgs: [FAKE], cwd: process.cwd(), env: { ...process.env }, firstMessage: { text: "起動の指示" } });
+  const lsup = createClaudeTestConversation({ session: "lock", guard, hub, budget, claudePath: process.execPath, prefixArgs: [FAKE], cwd: process.cwd(), env: { ...process.env }, firstMessage: { text: "起動の指示" } });
   stops.push(() => lsup.stop());
   sups.set("lock", lsup);
   const starting = lsup.start();

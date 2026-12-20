@@ -10,13 +10,14 @@
 import type { AgentDeps, AgentHandle, HandleCapabilities, RunRequest, SendReceipt, RunInput } from "../../runtime/index.ts";
 import type { RunEnd, RunErrorCode, RuntimeEvent } from "../../runtime/index.ts";
 import { AgentRuntimeError } from "../../runtime/index.ts";
+import { stopStages } from "../../runtime/process/index.ts";
 import { randomUUID } from "node:crypto";
 import { claudeContentOf } from "./attachment-input.js";
 import { AUTH_RE } from "./errors.js";
 import { buildMcpConfig } from "./mcp.js";
 import { createContextPoll } from "./context-poll.js";
 import { createControlChannel, initializeControl, type ControlChannel, type ControlResult } from "./control-channel.js";
-import { createNormalizer, type Normalizer } from "./normalize.js";
+import { createNormalizer, INTERRUPTED_TEXT, type Normalizer } from "./normalize.js";
 import { startClaudeStream, type ClaudeStreamDriver, type ClaudeStreamExit } from "./stream-driver.js";
 import type { ClassifiedStreamLine } from "./stream-types.js";
 
@@ -130,7 +131,8 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
     const next = state === "busy" ? (askPending > 0 ? "waiting_ask" : "running") : state === "ready" ? "idle" : null;
     if (!next || next === lastStatus) return;
     lastStatus = next;
-    emit({ kind: "status", state: next, ...(cause ? { cause } : {}) });
+    // 画面への記録は stream の init の status（record）が turn ごとに 1 つ出すので、ここの running は状態だけを動かす
+    emit({ kind: "status", state: next, ...(cause ? { cause } : {}), ...(next === "running" ? { stateOnly: true as const } : {}) });
   };
   const setState = (next: SState, cause?: "output") => {
     if (next === state) return;
@@ -179,7 +181,7 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
           : Array.isArray(line.line.errors) ? line.line.errors.filter((x): x is string => typeof x === "string").join("; ") : "";
         const msg = t || "claude が error の result を返した";
         failure = { code: AUTH_RE.test(msg) ? "auth_missing" : "provider_error", message: msg };
-      }
+      } else failure = undefined; // 次の turn が成功した。前の turn の失敗を持ち越さない（その後に process が落ちたら、古い理由で終えず起こし直す）
     }
     const out = normalizer.push(line);
     let external = false;
@@ -291,7 +293,7 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
       onExit: (e) => { if (driver === d) { hook(() => hooks?.onExit?.(d.pid)); void onExit(e); } else hook(() => hooks?.onExit?.(d.pid)); },
       onError: (e) => { spawnError = e; },
       onStderr: (t) => { stderrTail = (stderrTail + t).slice(-2000); },
-      closeGraceMs: request.closeGraceMs,
+      ...stopStages(request.closeGraceMs),
     });
     driver = d;
     const ch = createControlChannel({ send: (v) => d.send(v), onRequest, log: (m) => deps.logger.debug(m) });
@@ -319,10 +321,16 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
     emit({ kind: "turn_end", result: "interrupted", reason: RESTART_INTERRUPT_REASON });
   };
 
+  /** 起動・起こし直しの失敗で、止められる前に終わりの理由を決めた（driver.stop の間に close が来ても、失敗の理由を残す） */
+  let decidedFailure = false;
   const finish = (exit: ClaudeStreamExit | null) => {
     if (ended || finished) return;
     finished = true;
+    signal.removeEventListener("abort", onAbort);
+    flushHeld(); // 送った直後に終わった時、預かった event と終端を残さない
     closeRunning();
+    // 本体の turn の、結果の来ない道具も閉じる（途切れた turn の turn_end は host が足す）
+    for (const [id, parent] of [...openCalls]) emitBody({ kind: "tool_result", toolUseId: id, content: INTERRUPTED_TEXT, isError: true, outcome: "interrupted", ...(parent ? { parentToolUseId: parent } : {}) });
     state = "stopped";
     wakeReady();
     abort.abort();
@@ -332,7 +340,7 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
     if (spawnError) {
       const missing = (spawnError as NodeJS.ErrnoException).code === "ENOENT";
       result = { ...base, outcome: "error", error: { code: missing ? "executable_missing" : "crashed", message: `claude を起こせない: ${spawnError.name}` } };
-    } else if (closing || signal.aborted) {
+    } else if ((closing || signal.aborted) && !decidedFailure) {
       result = { ...base, outcome: "cancelled", signal: exit?.signal ?? null };
     } else if (failure) {
       result = { ...base, outcome: "error", error: failure };
@@ -345,7 +353,7 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
     } else {
       result = { ...base, outcome: "ok" };
     }
-    emit({ kind: "run_end", result });
+    emit({ kind: "run_end", result, ...(decidedFailure && result.outcome === "error" ? { decidedBeforeStop: true as const } : {}) });
   };
 
   const onExit = async (e: ClaudeStreamExit) => {
@@ -371,6 +379,7 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
       state = "failed";
       emit({ kind: "notice", level: "error", code: "restart_failed", text: "claude の起こし直しに失敗しました" });
       failure = failure ?? { code: "crashed", message: "claude の起こし直しに失敗しました" };
+      decidedFailure = true;
       if (driver && !driver.exited) await driver.stop();
       return finish(null);
     }
@@ -432,20 +441,25 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
     if (!r.ok) {
       state = "failed";
       if (r.reason === "initialize") failure = failure ?? { code: "crashed", message: `claude の initialize に失敗した: ${r.message ?? ""}` };
+      decidedFailure = !!failure;
       if (driver && !driver.exited) await driver.stop();
       return finish(null);
     }
     setState("ready");
   };
 
-  const stop = async () => {
-    if (closing) return;
+  /** 止める。2 度目以降（abort と close が続けて来る）も、終わりの event を出し終えるまで待てる様に、同じ Promise を返す。 */
+  let stopping: Promise<void> | null = null;
+  const stop = (): Promise<void> => (stopping ??= (async () => {
     closing = true;
     state = "stopped";
     wakeReady();
+    // 先に口を閉じる: 待っている問いはすぐ取り消し、その答え（deny）は claude へ書かない。新しい問いも受けない
+    channel?.close("stopped");
+    abort.abort();
     if (driver && !driver.exited) await driver.stop();
-    else finish(null);
-  };
+    finish(null);
+  })());
 
   const onAbort = () => void stop();
   if (signal.aborted) onAbort();
@@ -495,9 +509,6 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
       const r = await control("set_permission_mode", { mode });
       if (!r.ok) throw controlError(r);
     },
-    async close() {
-      await ready;
-      await stop();
-    },
+    close: stop, // 起動の途中でも待たずに止める
   };
 }
