@@ -45,7 +45,7 @@ async function scene(downMs: number, label: string): Promise<Record<string, unkn
     await sleep(1000);
     const T0 = Date.now(); await s1.stop(); const Tstop = Date.now();
     await sleep(downMs);
-    const s2 = await up(); const Tup = Date.now(); writeFileSync(gate, "");
+    const s2 = await up(); const Tup = Date.now(); writeFileSync(gate, ""); save(label + " 起こし直した", { at: new Date(Tup).toISOString() }); for (const s of sis) s.child.stdout!.on("data", () => save(label + " 受け取り", { name: s.name, afterUpSec: (Date.now() - Tup) / 1000 }));
     const peers = async (): Promise<unknown> => { try { const j: any = await (await fetch(`${rig.brokerUrl}/list-peers`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ scope: "all" }) })).json(); return (Array.isArray(j) ? j : j.peers ?? []).map((p: any) => `${p.name}#${p.pid}@${p.registered_at}`); } catch (e) { return String(e); } };
     let relinkS: number | string = "未";
     const rl = (async () => { for (let i = 0; i < 200 && relinkS === "未"; i++) { const a = await c.link.freshServerInfo(s2.name, 1500).catch(() => ({ ok: false })); if (a.ok) relinkS = (Date.now() - Tup) / 1000; else await sleep(500); } })();
