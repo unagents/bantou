@@ -17,9 +17,8 @@ import { JAI_AUTO_ALLOW_MODES } from "@agent-hand/bantou-agent-bridge/plugins/ja
 import type { AskBroker } from "../../conversation/ask-broker.js";
 import { withPathText, type UserAttachment } from "../../conversation/attachment-input.js";
 import type { BufferBudget } from "../../conversation/buffer-budget.js";
-import type { ControlResult } from "../../conversation/control-channel.js";
 import type { ConversationHub } from "../../conversation/conversation-hub.js";
-import type { ConversationSupervisor, SupervisorStartResult, SupervisorState } from "../../conversation/conversation-supervisor.js";
+import type { ControlResult, ConversationSupervisor, SupervisorStartResult, SupervisorState } from "../../conversation/conversation-supervisor.js";
 import type { NormalizedOutput } from "../../conversation/normalize.js";
 import type { GuardClaim, ProcessGuard } from "../../conversation/process-guard.js";
 import type { ClientRef, ConversationEventBody } from "../../conversation/types.js";

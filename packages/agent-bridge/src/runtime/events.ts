@@ -15,7 +15,7 @@ export type ToolResultBody = { kind: "tool_result"; toolUseId: string; content: 
 export type AskBody = { kind: "ask"; askId: string; type: "permission" | "question" | "plan"; toolName: string; input: unknown; description?: string; suggestions?: unknown; reason?: string | null };
 export type AskResolvedBody = { kind: "ask_resolved"; askId: string; decision: "allow" | "deny" | "answered" | "cancelled"; by: ClientRef };
 export type TaskBody = { kind: "task"; taskId: string; phase: "started" | "updated" | "notification"; toolUseId?: string; summary?: string; taskType?: string; backgrounded?: boolean; taskStatus?: string; ownedBySubagent?: true };
-export type StatusBody = { kind: "status"; state: "starting" | "idle" | "running" | "waiting_ask" | "stopped" | "error"; permissionMode?: string; model?: string; /** 発言が無いのに相手が自分で始めた turn（plugin が付ける） */ cause?: "output" };
+export type StatusBody = { kind: "status"; state: "starting" | "idle" | "running" | "waiting_ask" | "stopped" | "error"; permissionMode?: string; model?: string; /** 発言が無いのに相手が自分で始めた turn（plugin が付ける） */ cause?: "output"; /** 表示用の記録（stream の init・permission mode の知らせ）。会話の状態は動かさない（plugin が自分の状態から出す status だけが動かす） */ record?: true; /** record の逆: 会話の状態だけを動かし、画面への記録には入れない（同じ turn の始まりを別の status で知らせる plugin が付ける。同じ内容が 2 つ並ばない様に） */ stateOnly?: true };
 export type TurnEndBody = { kind: "turn_end"; result: "success" | "error" | "interrupted"; reason?: string };
 export type ContextBody = { kind: "context"; totalTokens: number; percentage: number; windowTokens?: number; model?: string };
 /** attempt: reason が restart の時の、何回目の起こし直しか（plugin が起こし直しを持つ為、host はこれで知る） */
@@ -56,7 +56,12 @@ export type RunResult = {
 };
 
 /** run の終端。1 run に必ず 1 回（runtime の包みが守る）。seq / at / sessionId は host が付ける。 */
-export type RunEnd = { kind: "run_end"; result: RunResult };
+export type RunEnd = {
+  kind: "run_end";
+  result: RunResult;
+  /** plugin が「止められる前に自分で終わりの理由を決めた」印（失敗など）。閉じ始めた後に届いても、guard はこの印がある時だけ理由を cancelled に替えない。 */
+  decidedBeforeStop?: true;
+};
 
 /**
  * provider 側の会話の id の知らせ（init・/clear・再開で替わる）。対話は run が終わらず RunEnd が使えないので、これで知らせる。
@@ -64,5 +69,11 @@ export type RunEnd = { kind: "run_end"; result: RunResult };
  */
 export type ProviderSessionBody = { kind: "provider_session"; id: string; prev: string | null };
 
-/** plugin が流し、handle.events に出る物。 */
-export type RuntimeEvent = ConversationEventBody | ProviderSessionBody | RunEnd;
+/**
+ * 許可の問いを出した所の印。plugin は、問い（deps.approval。`inOrder: true`）を呼ぶ直前に同じ askId で流す。
+ * 包みが受け取り、印より前の event を host が読み終えた所で、問いを host に渡す（host の events には出ない）。
+ */
+export type AskOrderMark = { kind: "ask_order"; askId: string };
+
+/** plugin が流し、handle.events に出る物（ask_order は包みが取る）。 */
+export type RuntimeEvent = ConversationEventBody | ProviderSessionBody | AskOrderMark | RunEnd;

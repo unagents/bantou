@@ -140,7 +140,8 @@ export interface ServerLink {
    */
   connectKeeping(): Promise<void>;
   /** peerId を渡すと、その id の相手だけに送る（名前から引き直さない。送るまで待ちを挟まない）。居なければ broker の not found が投げられる。 */
-  launch(server: string, input: LaunchInput, peerId?: string): Promise<void>;
+  /** beforeSend: 名前から相手を引いた後、broker に要求を出す直前（待ちを挟まない同期の区間）に呼ぶ。投げれば送らない。peerId を渡す時は、待ちを挟まず送るので使わない。 */
+  launch(server: string, input: LaunchInput, peerId?: string, beforeSend?: () => void): Promise<void>;
   stop(server: string, parentId: string): Promise<void>;
   reply(server: string, input: ReplyInput): Promise<void>;
   /** server-info を送る（答えは onMessage で受け、serverVersionOf に控える）。 */
@@ -494,18 +495,20 @@ export function createServerLink(opts: {
     return pickPeer(server, hits, log)?.id;
   };
 
-  const sendTo = async (server: string, message: Parameters<typeof body>[0]): Promise<void> => {
+  const sendTo = async (server: string, message: Parameters<typeof body>[0], beforeSend?: () => void): Promise<void> => {
     const c = clientOrThrow();
     const text = body(message);
     const meta = { protocol: MESSENGER_PROTOCOL.protocol, version: MESSENGER_PROTOCOL.version };
     const to = (await resolveServer(c, server)) ?? server;
     try {
+      beforeSend?.();
       await c.send(to, text, "pull", meta);
     } catch (e) {
       // 解決と送信の間に同名の登録が入れ替わった時は、解決をやり直して id で 1 回だけ送り直す
       if (!isAmbiguous(e)) throw e;
       const again = await resolveServer(c, server);
       if (again === undefined) throw e;
+      beforeSend?.();
       log(`送り先の名前が重複（解決をやり直して送り直す）: name=${server} -> ${again}`);
       // 送り直しの失敗は、送り直しの error を投げる（not found なら呼び手の not found の扱いが効く）。元の ambiguous は cause に付ける
       await c.send(again, text, "pull", meta).catch((e2: unknown) => {
@@ -693,9 +696,9 @@ export function createServerLink(opts: {
       };
       await attempt();
     },
-    launch(server, i, peerId) {
+    launch(server, i, peerId, beforeSend) {
       const message: LaunchMessage = { protocol: "bantou", callType: "invoke", order: "launch", "parent-id": i.parentId, ...(i.model !== undefined ? { model: i.model } : {}), prompt: i.prompt, ws: i.ws, ...(i.center !== undefined ? { center: i.center } : {}), ...(i.schema !== undefined ? { schema: i.schema } : {}), ...(i.workerArgs !== undefined ? { workerArgs: i.workerArgs } : {}), ...(i.agentSelection !== undefined ? { agentSelection: i.agentSelection } : {}) };
-      return peerId === undefined ? sendTo(server, message) : sendToPeer(server, peerId, message);
+      return peerId === undefined ? sendTo(server, message, beforeSend) : sendToPeer(server, peerId, message);
     },
     stop: (server, parentId) => sendTo(server, { protocol: "bantou", callType: "invoke", order: "stop", "parent-id": parentId }),
     reply: (server, i) =>

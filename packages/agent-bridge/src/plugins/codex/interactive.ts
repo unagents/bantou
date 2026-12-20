@@ -1,15 +1,18 @@
 /**
  * codex の対話の 1 run（契約の `start(request, signal)`、mode: "interactive"）。session.ts の部品を包んで契約の AgentHandle にする。
- * 今の Center の codex-conversation-supervisor と同じ動きを、plugin の側で運ぶ（対応表は docs/design/agent-plugins.md）。
+ * Center の共通の管理（conversation/agent-conversation.ts）から使う（対応表は docs/design/agent-plugins.md）。
  *   start は発言を受けない（input は空）。起動の済みは最初の `status: idle`（その前に `provider_session`）。それまでの send は待たせる。
- *   send: idle なら turn/start、turn 中なら turn/steer（expectedTurnId）。その成否で SendReceipt（accepted / queued、ref.thread）。user_message は Center が作る。
+ *   send: idle なら turn/start、turn 中なら turn/steer（expectedTurnId）。追加の発言は前の返事を待たずに出す。中断・モデルの変更は、相手の返事を待つ発言を待たない（shared/send-order.ts）。その成否で SendReceipt（accepted / queued、ref.thread）。user_message は Center が作る。
  *   status: busy → running（発言が無いのに始まった turn は cause: "output"）、turn の終わり → idle、許可の問い中 → waiting_ask、起こし直し → starting。
  *   model・権限 mode は次の turn/start から効く。thread/resume の答えは providerOptions.codex.onResumed へ渡し、その後で保留の知らせを流す。
  *   許可の問い → `deps.approval`（kind・description 付き、askId = 相手の id を元にした一意な値）。取り消し（process の終了・run の終了）は signal の abort。
  *   落ちた時: 1 回だけ thread/resume で起こし直す（divider{restart, attempt}、途切れた turn に interrupted を 1 回、終わりの来ない tool_call・task を閉じる）。2 回目は run_end（error, crashed）。
  *   close・signal の abort: 子を止めて run_end（cancelled）をちょうど 1 回。止めた時は起こし直さない。
  */
-import { AgentRuntimeError, type AgentHandle, type HandleCapabilities, type RunErrorCode, type RunInput, type RunRequest, type RuntimeEvent, type SendReceipt, type SendStarted, type StatusBody, type ToolApproval } from "@agent-hand/bantou-agent-bridge/runtime";
+import { AgentRuntimeError, ASK_RUN_ENDED, type AgentHandle, type HandleCapabilities, type RunErrorCode, type RunInput, type RunRequest, type RuntimeEvent, type SendReceipt, type SendStarted, type StatusBody, type ToolApproval } from "@agent-hand/bantou-agent-bridge/runtime";
+import { conversationStopStages } from "@agent-hand/bantou-agent-bridge/runtime/process";
+import { createSendOrder } from "../shared/send-order.js";
+import { createOpenItems } from "./open-items.js";
 import { workerConfigArgs } from "./run.js";
 import { CODEX_DEFAULT_PERMISSION, codexPermissionOf } from "./launch.js";
 import { isAuthError, type AskReply } from "./normalize.js";
@@ -52,7 +55,7 @@ function startFailureCode(r: Extract<CodexStartResult, { ok: false }>, resuming:
 const CAPABILITIES: HandleCapabilities = { interrupt: true, setModel: "next_turn", setPermissionMode: "next_turn", steer: true, images: true, contextUsage: true, resume: true };
 
 /** 添付 → UserInput。画像は localImage、ほかは path を文に足す（今の supervisor と同じ）。文が空（画像だけ）なら text は付けない。 */
-export function codexUserInput(input: RunInput): UserInput[] {
+function codexUserInput(input: RunInput): UserInput[] {
   const atts = input.attachments ?? [];
   const body = input.text + atts.filter((a) => !a.image).map((a) => ` ${a.path} `).join("");
   return [
@@ -76,7 +79,7 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
   let lastPid: number | undefined;
   /** 終わり始めた（終端はまだ）。この後は app-server を起こさない */
   let finishing = false;
-  let closing: Promise<void> | null = null;
+  let finished: Promise<void> | null = null;
   let failCode: RunErrorCode | undefined;
   let failMessage: string | undefined;
   /** 問いの取り消し（process の終了・run の終了）。取り消すたびに作り直す（起こし直しの後の問いは生きる）。 */
@@ -84,45 +87,43 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
   const cancelAsks = () => {
     const a = askAbort;
     askAbort = new AbortController();
-    a.abort();
+    a.abort(ASK_RUN_ENDED);
   };
 
   // status: 同じ状態は続けて出さない
   let lastStatus: StatusBody["state"] | null = null;
   const status = (state: StatusBody["state"], cause?: "output") => {
     if (ended || state === lastStatus) return;
+    const back = lastStatus === "waiting_ask" && state === "running"; // 問いの後に同じ turn へ戻っただけ。画面への記録は turn の始まりの 1 つ
     lastStatus = state;
-    push({ kind: "status", state, ...(cause ? { cause } : {}) });
+    push({ kind: "status", state, ...(cause ? { cause } : {}), ...(back ? { stateOnly: true as const } : {}) });
   };
   /** 発言（send）が起こした turn か（false で busy になれば、相手が自分で始めた turn） */
   let selfStart = false;
   let pendingAsks = 0;
   /** 終わりの来ていない turn・tool_call・task（落ちた時・終わる時に閉じる） */
   let turnOpen = false;
-  const openTools = new Set<string>();
-  const openTasks = new Set<string>();
+  const open = createOpenItems(push);
   const track = (e: RuntimeEvent) => {
-    if (e.kind === "tool_call") openTools.add(e.toolUseId);
-    else if (e.kind === "tool_result") openTools.delete(e.toolUseId);
-    else if (e.kind === "task") {
-      if (e.phase === "notification") openTasks.delete(e.taskId);
-      else openTasks.add(e.taskId);
-    } else if (e.kind === "turn_end") turnOpen = false;
+    open.track(e);
+    if (e.kind === "turn_end") turnOpen = false;
   };
-  const closeOpen = () => {
+  /** 起こし直しで途切れた turn を閉じる。run の終わりに途切れた turn の turn_end は host が足す（止めた為か、起こし直す為かは host が知っている） */
+  const closeCut = () => {
+    open.close();
+    // 途切れた turn の終わりは最後に出す（後ろに tool_result が来ると、host が「まだ開いた turn」と見て中断の印を 2 つにする）
     if (turnOpen) {
       turnOpen = false;
-      push({ kind: "turn_end", result: "interrupted" });
+      push({ kind: "turn_end", result: "interrupted", reason: "restart" });
     }
-    for (const id of openTools) push({ kind: "tool_result", toolUseId: id, content: "", isError: true, outcome: "interrupted" });
-    for (const id of openTasks) push({ kind: "task", taskId: id, phase: "notification", taskStatus: "stopped" });
-    openTools.clear();
-    openTasks.clear();
   };
 
   const cfg = workerConfigArgs(req);
   const perm = codexPermissionOf(req.permissionPolicy.mode);
   const opt = req.providerOptions?.codex;
+  const extraArgs = opt?.extraArgs ?? [];
+  // 同じ設定を host も渡す時（Center は TUI の起動の引数から写す）は、plugin の分を付けない
+  const own = cfg.args.flatMap((a, i) => (i % 2 === 1 && !extraArgs.some((x) => x.startsWith(a.slice(0, a.indexOf("=") + 1))) ? ["-c", a] : []));
   const guarded = <A extends unknown[]>(f: ((...a: A) => void) | undefined) => (...a: A) => {
     try {
       f?.(...a);
@@ -137,7 +138,7 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
       prefixArgs: deps.prefixArgs,
       cwd: req.cwd,
       env: { ...req.env, ...cfg.env } as NodeJS.ProcessEnv,
-      extraArgs: cfg.args,
+      extraArgs: [...own, ...extraArgs],
       thread: {
         approvalPolicy: perm.approvalPolicy ?? CODEX_DEFAULT_PERMISSION.approvalPolicy,
         sandbox: perm.sandbox,
@@ -148,7 +149,7 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
       resumeThreadId: req.resumeRef,
       defaultTimeoutMs: deps.rpcTimeoutMs,
       initializeTimeoutMs: deps.initializeTimeoutMs,
-      closeGraceMs: req.closeGraceMs,
+      ...conversationStopStages(req.closeGraceMs),
       maxRestarts: deps.maxRestarts,
       driverFactory: deps.driverFactory,
       onRawLine: req.hooks?.onRawLine ? (l) => onRawLine(l) : undefined,
@@ -188,10 +189,12 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
       onResumed: opt?.onResumed ? (thread, threadId) => opt.onResumed!(thread, threadId) : undefined,
       onRestart: (info) => {
         if (ended) return;
-        closeOpen();
+        closeCut();
         push({ kind: "divider", reason: "restart", attempt: info.attempt });
       },
       onNotice: (level, code, text) => {
+        // 失敗の理由が決まった（子を止める前）。終端を出し終えるまで、close は理由を替えない
+        if (!finishing && (code === "process_exited" || code === "restart_failed" || code === "spawn_failed" || code === "initialize_failed")) failureDecided ??= deferred();
         if (code === "process_exited" || code === "restart_failed") {
           failCode = "crashed";
           failMessage = text;
@@ -205,13 +208,15 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
       },
       ask: async (r) => {
         const sig = AbortSignal.any([r.signal, askAbort.signal]);
-        if (sig.aborted) return undefined;
+        if (finishing || sig.aborted) return undefined; // 終わり始めた後の問いは host に届けない
         pendingAsks++;
         status("waiting_ask");
+        push({ kind: "ask_order", askId: r.requestId }); // 先に出した文・道具の行の後で、問いが見える
         try {
           const decision = (await Promise.race([
             deps.approval({
               askId: r.requestId,
+              inOrder: true,
               toolName: r.ask.toolName,
               input: r.ask.input,
               mode: req.mode,
@@ -234,14 +239,22 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
     },
   );
 
-  async function finish(result: { outcome: "error" | "cancelled"; error?: { code: RunErrorCode; message: string } }): Promise<void> {
-    if (finishing) return;
+  let failureDecided: { p: Promise<void>; go: () => void } | null = null;
+  const deferred = () => { let go!: () => void; const p = new Promise<void>((r) => { go = r; }); return { p, go }; };
+  type EndResult = { outcome: "error" | "cancelled"; error?: { code: RunErrorCode; message: string } };
+  /** 終わらせる。理由は最初の 1 回で決まり、2 度目以降（close が後から来る）も、終端を出し終えるまで待てる様に同じ Promise を返す。 */
+  function finish(result: EndResult): Promise<void> {
+    if (result.outcome === "error") failureDecided?.go();
+    return (finished ??= finishNow(result));
+  }
+  async function finishNow(result: EndResult): Promise<void> {
     finishing = true;
+    signal.removeEventListener("abort", onAbort);
     cancelAsks(); // 答え待ちの許可の問いを取り消す（終端・close・abort）
     await session.stop();
     for (const r of stateWaiters.splice(0)) r();
     for (const settle of [...startedWaiters]) settle({ ok: false, code: "crashed", reason: "the run ended before the turn started" });
-    closeOpen();
+    open.close();
     status(result.outcome === "error" ? "error" : "stopped");
     ended = true;
     try {
@@ -252,6 +265,7 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
     push({
       kind: "run_end",
       result: { ...result, ...(session.sessionId ? { providerSessionId: session.sessionId } : {}), durationMs: Date.now() - startedAt },
+      ...(result.outcome !== "cancelled" ? { decidedBeforeStop: true as const } : {}),
     });
   }
 
@@ -273,24 +287,25 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
   const settledState = async () => {
     while (!finishing && session.state === "starting") await new Promise<void>((r) => stateWaiters.push(r));
   };
-  /** 送信の順序（呼んだ順）。 */
-  let chain: Promise<unknown> = Promise.resolve();
+  /** 発言と操作の順 */
+  const order = createSendOrder();
+  /** 成否の決まっていない発言。turn = 追加の発言（turn/steer）の相手の turn の id（turn/start なら null） */
+  const unanswered = new Map<Promise<void>, string | null>();
+  /** 前の発言の成否を待たずに出せるか: 今の turn への追加の発言だけが残っている時（同じ turn への追加なので、出した順が届く順になる） */
+  const canFollow = () => [...unanswered.values()].every((turn) => turn !== null && session.state === "busy" && session.turnId === turn);
   const sendNow = async (input: RunInput): Promise<SendReceipt> => {
-    if (!(await ready)) throw new AgentRuntimeError("run_closed", "the run is closed");
-    await settledState();
+    if (!(await order.peer(ready))) throw new AgentRuntimeError("run_closed", "the run is closed");
+    if (session.state === "starting") await order.peer(settledState());
     if (finishing || !session.canSend()) throw new AgentRuntimeError("run_closed", "the run is closed");
-    // 前の turn/start の答え（turn の id）が来るまでは steer の相手が決まらない。turn/start の分だけ待つ
-    if (startPending) await startPending;
+    // turn/start の答え（turn の id）が来るまでは、追加の発言の相手が決まらない。断られた発言の送り直しの間も、追い越さない様に待つ
+    while (!finishing && !canFollow()) await order.peer(Promise.race([...unanswered.keys()]));
     if (finishing || !session.canSend()) throw new AgentRuntimeError("run_closed", "the run is closed");
     selfStart = true;
     const issued = session.sendTurn(codexUserInput(input));
     selfStart = false;
     if (!issued) return { accepted: false, code: "crashed", reason: "codex に送れる状態ではありません" };
-    if (!issued.queued) {
-      const mine = issued.outcome.then(() => undefined, () => undefined);
-      startPending = mine;
-      void mine.then(() => { if (startPending === mine) startPending = null; });
-    }
+    const mine: Promise<void> = issued.outcome.then(() => undefined, () => undefined).then(() => { unanswered.delete(mine); });
+    unanswered.set(mine, issued.steered);
     // turn/start（turn 中は turn/steer）を出した所ですぐ返す。成否は started。止めた・落ちた時は必ず ok:false で決着する
     const started = new Promise<SendStarted>((resolve) => {
       const settle = (v: SendStarted) => {
@@ -306,12 +321,16 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
     return { accepted: true, queued: issued.queued, ref: { thread: issued.threadId }, started };
   };
   /** 決着していない started（終わる時に ok:false で決着させる） */
-  let startPending: Promise<void> | null = null;
   const startedWaiters = new Set<(v: SendStarted) => void>();
 
-  const close = (): Promise<void> => (closing ??= finish({ outcome: "cancelled" }));
-  if (signal.aborted) void close();
-  else signal.addEventListener("abort", () => void close(), { once: true });
+  /** 失敗の理由が決まっていて終端がまだなら、その終端（error）を待ってから閉じる（最初の理由が残る）。 */
+  const close = async (): Promise<void> => {
+    if (failureDecided && !finishing) await failureDecided.p;
+    return finish({ outcome: "cancelled" });
+  };
+  function onAbort() { void close(); }
+  if (signal.aborted) onAbort();
+  else signal.addEventListener("abort", onAbort, { once: true });
 
   return {
     capabilities: CAPABILITIES,
@@ -328,24 +347,28 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
     })(),
     send(input) {
       if (finishing) return Promise.reject(new AgentRuntimeError("run_closed", "the run is closed"));
-      const p = chain.then(() => sendNow(input));
-      chain = p.catch(() => {});
-      return p;
+      return order.send(() => sendNow(input));
     },
-    async interrupt() {
-      if (ended) throw new AgentRuntimeError("run_closed", "the run is closed");
+    interrupt: () => order.op(async () => {
+      if (ended || finishing) throw new AgentRuntimeError("run_closed", "the run is closed");
       const r = await session.interrupt();
-      if (!r.ok) throw r.kind === "not_sent" ? new AgentRuntimeError("not_running", "no turn to interrupt") : new AgentRuntimeError("plugin_error", r.message ?? "interrupt failed");
-    },
-    async setModel(modelValue) {
+      if (r.ok) return;
+      if (r.kind !== "not_sent") throw new AgentRuntimeError("plugin_error", r.message ?? "interrupt failed");
+      // 発言を送った後で turn の id がまだ決まっていない（送る途中・turn/start の答え待ち）時は、止める指示が届かない。待機中の not_running と分ける
+      if (order.sending || unanswered.size > 0 || session.state === "busy") throw new AgentRuntimeError("turn_starting", "turn is starting; interrupt not delivered");
+      const none = new AgentRuntimeError("not_running", "no turn to interrupt");
+      if (session.state === "starting") none.undelivered = true; // 起動・起こし直しの途中
+      throw none;
+    }),
+    setModel: (modelValue) => order.op(async () => {
       if (ended) throw new AgentRuntimeError("run_closed", "the run is closed");
       await session.setModel(modelValue ?? "");
-    },
-    async setPermissionMode(mode) {
+    }),
+    setPermissionMode: (mode) => order.op(async () => {
       if (ended) throw new AgentRuntimeError("run_closed", "the run is closed");
       const r = await session.setPermissionMode(mode);
       if (!r.ok) throw new AgentRuntimeError("invalid_request", r.message ?? `unsupported permission mode: ${mode}`);
-    },
+    }),
     close,
   };
 }

@@ -28,7 +28,17 @@ export type ApprovalRequest = {
   suggestions?: unknown;
   /** 問いの説明（Codex の問いの説明など） */
   description?: string;
+  /**
+   * 問いを event と同じ順で host に渡す。plugin は呼ぶ直前に `{ kind: "ask_order", askId }` を events に流す。
+   * 無い時は呼んだ所ですぐ渡るので、先に出した説明の文・道具の行より前に見える事が在る。印が届く前に signal が abort された問いは、host に渡らず deny になる。
+   */
+  inOrder?: true;
 };
+/**
+ * 問いの signal の reason。run・process が終わった為に取り消した（相手が問いを取り下げたのではない）時に plugin が入れる。
+ * host は、取り消した人を「相手」ではなく自分（center）と記録する。無い時は相手の取り下げと見る。
+ */
+export const ASK_RUN_ENDED = "run_ended";
 /**
  * allow の remember = 今後も許可（今の ask-broker は来た suggestions を丸ごと返す。利用者が案を選ぶ形ではないので updatedPermissions は足さない）、updatedInput = 入力の書き換え。answer は kind が question の時だけ（問い文 → 選んだ label）。
  * worker の問いは包みが全部 deny する（answer も返させない）。
@@ -79,6 +89,8 @@ export type ProviderOptions = {
   codex?: {
     writableRoots?: readonly string[];
     workspaceWriteNetworkAccess?: boolean;
+    /** 対話の app-server の起動に足す `-c` の引数（Center が TUI の起動の引数から写す物。worker は読まない） */
+    extraArgs?: readonly string[];
     /** thread/resume の答えを受けた時（前の会話の取り込み用。取り込み先 hub は Center が持つ） */
     onResumed?(thread: unknown, threadId: string): void | Promise<void>;
   };
@@ -161,7 +173,7 @@ export type SendReceipt =
  *  - 終わる時に、終わりの知らせの来ていない task・tool_call を閉じる（task は notification、tool_call は tool_result）。
  *  - interactive の start は発言を受けない（input は空。空でなければ invalid_request）。起動が済んだ事は最初の `status: idle` で知らせ、それまでの send は plugin が待たせる。
  *  - 発言が無いのに相手が自分で始めた turn の status には cause: "output" を付ける。
- *  - interrupt は止める turn が無い時、AgentRuntimeError("not_running")。
+ *  - interrupt は止める turn が無い（待機中）時、AgentRuntimeError("not_running")。発言を送った後で turn がまだ始まっていない（turn の id が決まる前）時は "turn_starting"（止める指示は届かない。呼び手は失敗として扱う）。
  */
 export type AgentHandle = {
   readonly capabilities: HandleCapabilities;

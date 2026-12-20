@@ -73,6 +73,8 @@ center ─ ConversationHub ─ EventBuffer(session ごと、memory だけ) ─ N
 
 ### 2.1 center の部品（新しい file は `packages/center/src/conversation/`）【決定】
 
+> 今の置き場（Issue #8 の切り替えの後）: 下の表の `claude-stream-driver.ts`・`control-channel.ts`・`capabilities.ts`・`context-poll.ts` と、`conversation-supervisor.ts` の Claude の側（起こし直し・session の id）は `packages/agent-bridge/src/plugins/claude/`（`stream-driver.ts`・`control-channel.ts`・`capabilities.ts`・`context-poll.ts`・`interactive.ts`）へ移した。center の側は `conversation/agent-conversation.ts`（Claude・Codex・一時チャットで共通）。`conversation-supervisor.ts` は外から見える形の型だけ。つなぎは `docs/design/agent-plugins.md`。
+
 | file | 役 | 要点 |
 |---|---|---|
 | `claude-stream-driver.ts` | claude を子 process で起こし、stdin に JSON 行を書き stdout の JSON 行を読む | 起動の引数は `agents/claude/launch.ts` の stream 版（`buildClaudeStreamArgs`）。pty も pty-wrapper も使わない。stderr は log へ（本文を含み得るので先頭 N byte・level debug）。process group で起こし、止める時は `stdin` を閉じ → 猶予 → SIGTERM（今の `groupKill` を流用） |

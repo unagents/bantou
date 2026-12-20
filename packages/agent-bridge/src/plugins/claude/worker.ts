@@ -31,6 +31,11 @@ export interface ClaudeRunOptions {
   onSpawn?: (child: ChildProcess) => void;
   /** stdout の空でない 1 行ごとに呼ぶ（activity 用）。例外は握る。 */
   onLine?: (line: string) => void;
+  /**
+   * run の結果が決まった所（result の行を読んだ時。createRunDecision）で呼ぶ。null = 決めた物を捨てた（続きが在る）。
+   * 子が終わる前に止める時、止める側がこの結果を使う。onLine より前に呼ぶ。例外は握る。
+   */
+  onDecided?: (result: ClaudeRunResult | null) => void;
   /** claude の process の終わりを知った最初の所（close、または exit 後の待ちの上限）で、同期に 1 回呼ぶ。await・microtask を挟まない。例外は握る。 */
   onExit?: (pid?: number) => void;
   /** `--mcp-config <JSON の文字列>`（`{"mcpServers":{...}}` を file にせず直接渡す）。 */
@@ -149,6 +154,56 @@ export function readResultEnvelope(
     sessionId: typeof e.session_id === "string" ? e.session_id : null,
     resultText: typeof e.result === "string" ? e.result : "",
     ...(e.structured_output !== undefined ? { structuredOutput: e.structured_output } : {}),
+  };
+}
+
+/**
+ * run の結果が、どの `result` の行で決まったかを追う（stdout の行を順に渡す）。CLI は裏の仕事（background の Bash・subagent）が在ると、
+ * 途中の答えを `result` で返した後、仕事の終わりを待って次の turn を続ける。途中の答えを run の答えにしない為の決まり:
+ *  - 失敗の `result` は、その時に決まる。
+ *  - 成功の `result` は、終わっていない裏の仕事が無い時だけ決まる。仕事が残る答えは「途中」で、決めない。
+ *  - 成功に決まった後に、仕事の行（始まり・途中・終わりの知らせ）が来たら捨てる（終わりの知らせの後は、次の turn が来る）。
+ *  - 次の turn の行（system/init、assistant・user・stream_event。subagent の行も含む）が来たら捨てる。
+ * 仕事は `task_started`・`task_updated`・`task_progress`・`background_tasks_changed` の一覧のどれかに出たら「在る」、`task_notification` が来たら「終わった」と見る。
+ * 終わりの知らせの来ない仕事は残ったままと見る（分からない時は決めない。決まっていない run は、終わり方で結果が決まる）。
+ */
+export function createRunDecision(): { take(line: string): void; /** 結果を決めた行。決まっていなければ null */ readonly line: string | null } {
+  const open = new Set<string>();
+  let decided: string | null = null;
+  let failed = false;
+  const id = (v: unknown): string => (typeof v === "string" ? v : "");
+  return {
+    take(line) {
+      let d: unknown;
+      try {
+        d = JSON.parse(line);
+      } catch {
+        return;
+      }
+      if (typeof d !== "object" || d === null || Array.isArray(d)) return;
+      const e = d as { type?: unknown; subtype?: unknown; is_error?: unknown; task_id?: unknown; tasks?: unknown };
+      if (e.type === "result") {
+        failed = e.subtype !== "success" || e.is_error === true;
+        decided = failed || open.size === 0 ? line : null;
+        return;
+      }
+      if (e.type === "assistant" || e.type === "user" || e.type === "stream_event" || (e.type === "system" && e.subtype === "init")) {
+        decided = null;
+        return;
+      }
+      if (e.type !== "system") return;
+      if (e.subtype === "background_tasks_changed") {
+        const listed = Array.isArray(e.tasks) ? e.tasks : [];
+        for (const t of listed) open.add(id((t as { task_id?: unknown } | null)?.task_id));
+        if (listed.length === 0) return; // 一覧から消えただけでは、終わったと見ない（終わりの知らせが先に来る）
+      } else if (e.subtype === "task_started" || e.subtype === "task_updated" || e.subtype === "task_progress") open.add(id(e.task_id));
+      else if (e.subtype === "task_notification") open.delete(id(e.task_id));
+      else return;
+      if (!failed) decided = null;
+    },
+    get line() {
+      return decided;
+    },
   };
 }
 

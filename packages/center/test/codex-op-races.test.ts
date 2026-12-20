@@ -97,7 +97,7 @@ import { afterEach, beforeEach } from "node:test";
 import { parseConfig, type Config, type ProjectConfig } from "../src/config.js";
 import type { RcStatus, RemoteControlSupervisor } from "../src/remote-control.js";
 import { fileURLToPath } from "node:url";
-import { startCodexAppServer } from "../src/conversation/codex-app-server-driver.js";
+import { startCodexAppServer } from "@agent-hand/bantou-agent-bridge/plugins/codex";
 import { createSessionManager, type SavedSession } from "../src/sessions.js";
 import { createJsonListStore } from "../src/store.js";
 

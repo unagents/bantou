@@ -1,11 +1,11 @@
 /**
- * codex の対話の session（center の codex-conversation-supervisor から割った、plugin の側）。動きは変えない。
+ * codex の対話の session（app-server の process・thread・turn・起こし直し）。hub・保存・画面の状態は持たない。
  *   持つ物: app-server の起動・initialize・thread/start（resume）・turn/start・turn/steer・turn/interrupt・通知の正規化・
  *           許可の問い → 1 つの関数（`hooks.ask`）への変換と返事・取り消し・app-server が落ちた時の 1 回の起こし直し・状態（busy / ready）。
  *   持たない物（center か呼び手）: hub・ask-broker・添付の保存・process-guard・session の一覧と保存・状態の表示。呼び手は `hooks` で受ける。
  * 会話の本文は log に出さない。
  */
-import { fallbackReply, startCodexAppServer, type CodexAppServerDriver, type CodexAppServerDriverOptions, type CodexAppServerExit, type RpcResult, type ServerRequestHandler } from "./app-server-driver.js";
+import { fallbackReply, RPC_INVALID_REQUEST, startCodexAppServer, type CodexAppServerDriver, type CodexAppServerDriverOptions, type CodexAppServerExit, type RpcResult, type ServerRequestHandler } from "./app-server-driver.js";
 import type { AskForApproval, JsonRpcNotification, SandboxMode, ThreadStartParams, UserInput } from "./app-server-types.js";
 import { PERMISSION_MODE_TO_CODEX } from "./launch.js";
 import { askReplyToCodex, codexRequestToAsk, createCodexNormalizer, LEGACY_APPROVAL_METHODS, type AskReply, type CodexAskContent, type CodexNormalizer, type NormalizedOutput } from "./normalize.js";
@@ -69,6 +69,7 @@ export type CodexSessionOptions = {
   initializeTimeoutMs?: number;
   defaultTimeoutMs?: number;
   closeGraceMs?: number;
+  killGraceMs?: number;
   maxRestarts?: number;
   driverFactory?: (o: CodexAppServerDriverOptions) => CodexAppServerDriver;
   clientInfo?: { name: string; version: string };
@@ -80,7 +81,8 @@ export type CodexSessionOptions = {
 /** 発言の行き先の結果。turn/start の成功 = accepted、turn 中の turn/steer の成功 = accepted + queued。 */
 export type CodexSendOutcome = { ok: true } | { ok: false; message: string };
 /** 発言を出した所（turn/start・turn/steer を書いた所）ですぐ返る。成否は outcome。 */
-export type CodexSendIssued = { queued: boolean; threadId: string; outcome: Promise<CodexSendOutcome> };
+/** steered = 追加の発言（turn/steer）の時の、相手の turn の id。turn/start なら null */
+export type CodexSendIssued = { queued: boolean; threadId: string; steered: string | null; outcome: Promise<CodexSendOutcome> };
 
 export interface CodexSession {
   start(): Promise<CodexStartResult>;
@@ -101,6 +103,11 @@ export interface CodexSession {
   readonly restarts: number;
   readonly turnId: string | null;
 }
+
+/** 失敗の知らせに添える理由（答えの種類だけの語を、そのまま画面へ出さない） */
+const failureReason = (r: { message?: string; rpcKind?: string }): string | undefined =>
+  r.rpcKind === "timeout" ? "codex の答えが時間内に来ない" : r.rpcKind === "exited" ? "codex が途中で終わった" : r.message;
+const withReason = (text: string, reason: string | undefined): string => (reason ? `${text}（${reason}）` : text);
 
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -199,6 +206,7 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
       extraArgs: o.extraArgs,
       defaultTimeoutMs: o.defaultTimeoutMs,
       closeGraceMs: o.closeGraceMs,
+      killGraceMs: o.killGraceMs,
       onNotification: (n) => {
         if (driver !== d) return;
         if (held) held.push(n);
@@ -260,26 +268,43 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
     const r = await launch(sessionId);
     if (stopping) return;
     if (!r.ok) {
-      await fail("restart_failed", "codex の起こし直しに失敗しました");
+      await fail("restart_failed", withReason("codex の起こし直しに失敗しました", failureReason(r)));
       return;
     }
     setState("ready");
   };
 
+  /** 先に出した発言の成否（送り直しを含む）。断られた発言の送り直しの順を守る為に覚える */
+  let lastOutcome: Promise<unknown> = Promise.resolve();
+  const issued = (i: CodexSendIssued): CodexSendIssued => {
+    lastOutcome = i.outcome.then(() => undefined, () => undefined);
+    return i;
+  };
   const sendTurn = (input: UserInput[]): CodexSendIssued | null => {
     const d = driver;
     const tid = sessionId;
     if (!d || !tid || (state !== "ready" && state !== "busy")) return null;
     if (state === "busy" && turnId) {
       const expected = turnId;
-      const outcome = d.turnSteer({ threadId: tid, input, expectedTurnId: expected }).then((r): CodexSendOutcome => {
-        if (!r.ok && driver === d) hooks.onNotice("warn", "steer_failed", r.error?.message ?? r.kind);
-        return r.ok ? { ok: true } : { ok: false, message: r.error?.message ?? r.kind };
+      const before = lastOutcome;
+      const outcome = d.turnSteer({ threadId: tid, input, expectedTurnId: expected }).then(async (r): Promise<CodexSendOutcome> => {
+        if (r.ok) return { ok: true };
+        if (driver === d && !stopping) hooks.onNotice("warn", "steer_failed", r.error?.message ?? r.kind);
+        // turn が終わった直後の追加の発言: app-server が「はっきり断った」（JSON-RPC の error の応答）時だけ、1 回だけ turn/start で送り直す。
+        // 時間切れ・切断・書けなかった（届いたか分からない）時は送り直さない（二重に送らない）。断りの文は見ず、code と型だけで決める。
+        if (r.kind !== "error" || r.error?.code !== RPC_INVALID_REQUEST) return { ok: false, message: r.error?.message ?? r.kind };
+        await before; // 先の発言（一緒に断られて送り直している物）の後に送り直す
+        if (driver !== d || stopping || (state !== "ready" && state !== "busy")) return { ok: false, message: "app-server が止まりました" };
+        return startTurn(d, tid, input);
       });
-      return { queued: true, threadId: tid, outcome };
+      return issued({ queued: true, threadId: tid, steered: expected, outcome });
     }
+    return issued({ queued: false, threadId: tid, steered: null, outcome: startTurn(d, tid, input) });
+  };
+
+  const startTurn = (d: CodexAppServerDriver, tid: string, input: UserInput[]): Promise<CodexSendOutcome> => {
     setState("busy");
-    const outcome = d
+    return d
       .turnStart({
         threadId: tid,
         input,
@@ -287,7 +312,7 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
         ...(perm ? { approvalPolicy: perm.approvalPolicy, sandboxPolicy: sandboxPolicyOf(perm.sandbox, roots, o.workspaceWriteNetworkAccess === true) } : {}),
       })
       .then((r): CodexSendOutcome => {
-        if (driver !== d) return { ok: false, message: "app-server が止まりました" };
+        if (driver !== d || stopping) return { ok: false, message: "app-server が止まりました" }; // 止めた為に答えが来ないのは、失敗として知らせない
         hooks.onTurnStart?.(r.ok);
         if (r.ok) {
           if (typeof r.result.turn?.id === "string" && state === "busy") turnId ??= r.result.turn.id;
@@ -297,7 +322,6 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
         if (state === "busy") setState("ready");
         return { ok: false, message: r.error?.message ?? r.kind };
       });
-    return { queued: false, threadId: tid, outcome };
   };
 
   return {
@@ -307,8 +331,9 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
       const r = await launch(o.resumeThreadId ?? null);
       if (stopping) return { ok: false, reason: "state" };
       if (!r.ok) {
-        await fail(r.reason === "spawn" ? "spawn_failed" : "initialize_failed", "codex の起動に失敗しました");
-        return r;
+        const message = failureReason(r);
+        await fail(r.reason === "spawn" ? "spawn_failed" : "initialize_failed", withReason("codex の起動に失敗しました", message));
+        return { ...r, message };
       }
       setState("ready");
       return { ok: true };
