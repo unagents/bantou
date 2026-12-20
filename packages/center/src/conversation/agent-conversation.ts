@@ -355,7 +355,7 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
       try {
         const inst = o.agent(approvalBridge(o.askBroker));
         handle = inst.start(
-          { ...o.request, mode: "interactive", input: { text: "" }, hooks: { onSpawn: (p) => { if (p && p.pid > 0) { pid = p.pid; attachNow(); } } } },
+          { ...o.request, mode: "interactive", input: { text: "" }, hooks: { onSpawn: (p) => { if (p && p.pid > 0) { pid = p.pid; attachNow(); } }, onExit: () => { pid = undefined; } } },
           runAbort.signal,
         );
       } catch (err) {

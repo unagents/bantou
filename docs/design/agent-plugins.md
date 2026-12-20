@@ -98,8 +98,9 @@ RunErrorCode = auth_missing | permission_denied | unsupported_platform | executa
 ## process の知らせ（hooks）
 
 - `onSpawn({pid, pgid})`: plugin が子を起こすたびに呼ぶ（対話の起こし直しでは複数回。worker は 1 回）。同じ pid の二重は包みが 1 回にまとめる。worker の running の登録と、Center の guard への pid の記録し直しに使う。
-- `onExit()`: その子が終わるたびに 1 回で、**次の `onSpawn` より前**（呼び忘れて次の子を起こしても、包みが先に届ける）。最後の子の分は**同期で、終端の event より前**に必ず 1 回。onSpawn の無い run では呼ばれない。plugin が呼び忘れても、包みが終端を出す直前に同期で呼ぶ。host の hook の例外は run を壊さない。test/guard.test.ts が守る。
+- `onExit(pid?)`: その子が終わるたびに 1 回で（pid はその子の pid。Claude・Codex の plugin は渡す。今の子と違う pid の onExit は包みが捨て、旧い子の遅れた知らせが新しい子の記録を消さない。pid の無い onExit は、包みが旧い子の分を先に届けていれば 1 回だけ吸収する）、**次の `onSpawn` より前**（呼び忘れて次の子を起こしても、包みが先に届ける）。最後の子の分は**同期で、終端の event より前**に必ず 1 回。onSpawn の無い run では呼ばれない。plugin が呼び忘れても、包みが終端を出す直前に同期で呼ぶ。host の hook の例外は run を壊さない。test/guard.test.ts が守る。
 - `onRawLine(line)`: log の生の行。
+- `send` の返事には上限の時間がある（包みの `DEFAULT_SEND_TIMEOUT_MS`、request の `sendTimeoutMs` で短くできる）。切れた send は `{accepted:false, code:"timed_out"}`（結末が分からない失敗）で返し、自動で送り直さない。溜めた event は流し、後の send は進める。遅れて届いた結末は捨てる。
 - 終端の後の `onSpawn` / `onExit` は host へ届けない（`onSpawn` は logger に warn を残す）。abort が spawn に勝って子が遅れて起きた時は、plugin が自分でその子を止める（契約 test が守る。plugin の `close` は包みが必ず呼ぶ）。
 
 ## 守る事（runtime の包み `guardHandle` が守る。plugin に任せない）
