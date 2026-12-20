@@ -33,6 +33,8 @@
     "./plugins/claude/wording": "./src/plugins/claude/wording.ts",
     "./plugins/claude/mcp": "./src/plugins/claude/mcp.ts",
     "./plugins/claude/path": "./src/plugins/claude/path.ts",
+    "./plugins/codex": "./src/plugins/codex/index.ts",
+    "./plugins/codex/tui": "./src/plugins/codex/tui/index.ts",
     "./plugins/shared": "./src/plugins/shared/index.ts",
     "./plugins/jai-usage": "./src/plugins/jai/context-usage.ts"
   },
