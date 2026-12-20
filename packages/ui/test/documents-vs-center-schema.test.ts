@@ -6,12 +6,18 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
-import { describe, test } from "bun:test";
+import { describe, test } from "node:test";
 
-const root = join(import.meta.dir, "..", "..");
+const root = join(import.meta.dirname, "..", "..");
 const req = createRequire(join(root, "center", "package.json"));
+// graphql is a dependency of packages/center (not of the layers that typecheck this file), so it is loaded from there and typed by hand.
+type Gql = {
+  buildASTSchema(doc: unknown, opts: { assumeValidSDL: boolean }): unknown;
+  parse(text: string): unknown;
+  validate(schema: unknown, doc: unknown): readonly Error[];
+};
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const gql = req("graphql") as typeof import("graphql");
+const gql = req("graphql") as Gql;
 
 import { SESSION_FIELDS } from "../api/graphql-docs";
 
@@ -20,8 +26,9 @@ async function sdl(): Promise<string> {
   const parts: string[] = [];
   for (const [file, name] of [["schema-types.ts", "typeDefs"], ["schema-query.ts", "queryTypeDefs"], ["schema-mutation.ts", "mutationTypeDefs"], ["schema-subscription.ts", "subscriptionTypeDefs"], ["schema-request.ts", "requestTypeDefs"], ["schema-conversation.ts", "conversationTypeDefs"]] as const) {
     const m = (await import(join(dir, file))) as Record<string, string>;
-    assert.equal(typeof m[name], "string", `${file} exports ${name}`);
-    parts.push(m[name]);
+    const text = m[name];
+    assert.equal(typeof text, "string", `${file} exports ${name}`);
+    parts.push(text as string);
   }
   return parts.join("\n");
 }
@@ -37,7 +44,7 @@ function collect(): { docs: Doc[]; unchecked: string[] } {
   for (const file of [...walk(join(uiDir, "api")), ...walk(join(uiDir, "composables")), ...walk(join(uiDir, "components"))]) {
     const src = readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
     const consts = new Map<string, string>();
-    for (const m of src.matchAll(/(?:export\s+)?const\s+(\w+)\s*(?::[^=]+)?=\s*(?:`([^`]*)`|"([^"\n]*)")/g)) consts.set(m[1], m[2] ?? m[3]);
+    for (const m of src.matchAll(/(?:export\s+)?const\s+(\w+)\s*(?::[^=]+)?=\s*(?:`([^`]*)`|"([^"\n]*)")/g)) consts.set(m[1] as string, (m[2] ?? m[3]) as string);
     const resolve = (t: string, depth = 0): string | null => {
       let bad = false;
       // `${sessionFields(...)}` = the full field set; `${cond ? "a" : ""}` = the optional part included
@@ -55,8 +62,9 @@ function collect(): { docs: Doc[]; unchecked: string[] } {
       return bad ? null : out;
     };
     for (const m of src.matchAll(/`\s*((?:query|mutation|subscription)\b[^`]*)`/g)) {
-      const r = resolve(m[1]);
-      if (r === null) unchecked.push(`${file.slice(root.length + 1)}: ${m[1].slice(0, 60)}`);
+      const body = m[1] as string;
+      const r = resolve(body);
+      if (r === null) unchecked.push(`${file.slice(root.length + 1)}: ${body.slice(0, 60)}`);
       else docs.push({ file: file.slice(root.length + 1), text: r });
     }
   }
