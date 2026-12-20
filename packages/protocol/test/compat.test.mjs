@@ -316,7 +316,7 @@ test("断る launch（2.5.0）: pluginId / modelId の形・組み合わせ", ()
   for (const x of ok) assert.ok(now.isLaunchMessage({ ...base, ...x }), JSON.stringify(x));
   const ng = [
     { pluginId: "" }, { pluginId: "Codex" }, { pluginId: "1x" }, { pluginId: "a_b" }, { pluginId: "a".repeat(65) }, { pluginId: 1 }, { pluginId: null },
-    { pluginId: "codex", modelId: "" }, { pluginId: "codex", modelId: "-x" }, { pluginId: "codex", modelId: "a b" }, { pluginId: "codex", modelId: "a".repeat(129) }, { pluginId: "codex", modelId: 3 },
+    { pluginId: "codex", modelId: "" }, { pluginId: "codex", modelId: "-x" }, { pluginId: "codex", modelId: "a b" }, { pluginId: "codex", modelId: "a".repeat(201) }, { pluginId: "codex", modelId: 3 },
     { modelId: "gpt-5.4" },
     { pluginId: "codex", model: "gpt-5.4" }, { pluginId: "codex", workerArgs: [] }, { pluginId: "jai", workerArgs: ["--x"] },
     { pluginId: "claude", model: "sonnet", modelId: "sonnet" },
@@ -326,5 +326,5 @@ test("断る launch（2.5.0）: pluginId / modelId の形・組み合わせ", ()
     assert.equal(now.parseServerMessage(JSON.stringify({ ...base, ...x })), undefined);
   }
   assert.ok(now.isLaunchMessage({ ...base, pluginId: "a".repeat(64) }));
-  assert.ok(now.isLaunchMessage({ ...base, pluginId: "codex", modelId: "a".repeat(128) }));
+  assert.ok(now.isLaunchMessage({ ...base, pluginId: "codex", modelId: "a".repeat(200) }));
 });

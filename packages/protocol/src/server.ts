@@ -41,9 +41,9 @@ export function isValidPluginId(v: unknown): v is string {
 }
 
 /** Model id of a plugin's catalog (2.5.0): the same characters as MODEL_PATTERN (never starts with '-'), at most MODEL_ID_MAX_LENGTH characters. */
-export const MODEL_ID_MAX_LENGTH = 128;
+export const MODEL_ID_MAX_LENGTH = 200;
 
-/** A catalog model id: matches MODEL_PATTERN, 1-128 characters. */
+/** A catalog model id: matches MODEL_PATTERN, 1-200 characters. */
 export function isValidModelId(v: unknown): v is string {
   return typeof v === "string" && v.length <= MODEL_ID_MAX_LENGTH && MODEL_PATTERN.test(v);
 }

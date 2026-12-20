@@ -133,7 +133,7 @@ The center's `GET /events` reports `{"reason":"changed","name"}` when `auth` / `
 Adds only optional items. Spec of record: `packages/protocol/messenger/PROTOCOL.md`; types, guards and `pluginSupport` in `packages/protocol/src`.
 
 - launch `pluginId` (optional): the plugin that runs the worker. `^[a-z][a-z0-9-]*$` (the id of an agent-runtime manifest), at most 64 characters. Absent = the Claude path as before.
-- launch `modelId` (optional): a model id of the plugin's catalog (the characters of `model`, at most 128). It needs `pluginId` and is not given together with `model`.
+- launch `modelId` (optional): a model id of the plugin's catalog (the characters of `model`, at most 200). It needs `pluginId` and is not given together with `model`.
 - `model` and `workerArgs` keep their meaning and checks (Claude's model name and Claude's arguments). With `pluginId: "claude"` they work as before. With a `pluginId` other than `claude` they must be absent.
 - These launches are refused (not a launch; no worker starts): `pluginId` / `modelId` present in another shape; `modelId` without `pluginId`; `modelId` together with `model`; a `pluginId` other than `claude` together with `model` or `workerArgs`.
 - server-info `plugins` (optional, same place as `maxParallel`): the plugins the server can run, at most 16. Each: `id`, `available`, `reason: {code, message}` (only when not available; code up to 64, message up to 200 characters), `models: [{id, label}]` (at most 64; label 1-100 characters). No value, path or credential. Over a limit, duplicated ids or any other shape = the list is malformed and read as "unknown"; the server-info answer itself is still read (its `version` and `maxParallel` are used).

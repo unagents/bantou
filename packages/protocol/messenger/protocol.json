@@ -47,7 +47,7 @@
           "description": "Optional. Arguments the server adds to the worker's claude as-is (each item is one argument), after the server's own extra arguments and before --model, --session-id / --resume and --. Absent means none."
         },
         "pluginId": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$", "maxLength": 64, "description": "2.5.0. Optional. The plugin that runs the worker. Absent = Claude as before. A launch whose pluginId has another shape is not a launch. A server older than 2.5.0 ignores it and runs Claude: the center checks server-info `plugins` before sending. With a pluginId other than claude, `model` and `workerArgs` must be absent." },
-        "modelId": { "type": "string", "pattern": "^[A-Za-z0-9._\\[\\]][A-Za-z0-9._\\[\\]-]*$", "maxLength": 128, "description": "2.5.0. Optional. A model id of the plugin's catalog. Needs pluginId; not together with `model`." }
+        "modelId": { "type": "string", "pattern": "^[A-Za-z0-9._\\[\\]][A-Za-z0-9._\\[\\]-]*$", "maxLength": 200, "description": "2.5.0. Optional. A model id of the plugin's catalog. Needs pluginId; not together with `model`." }
       },
       "additionalProperties": true
     },
@@ -205,7 +205,7 @@
                   "type": "object",
                   "required": ["id", "label"],
                   "properties": {
-                    "id": { "type": "string", "pattern": "^[A-Za-z0-9._\\[\\]][A-Za-z0-9._\\[\\]-]*$", "maxLength": 128, "description": "The modelId of launch." },
+                    "id": { "type": "string", "pattern": "^[A-Za-z0-9._\\[\\]][A-Za-z0-9._\\[\\]-]*$", "maxLength": 200, "description": "The modelId of launch." },
                     "label": { "type": "string", "minLength": 1, "maxLength": 100 }
                   },
                   "additionalProperties": true
