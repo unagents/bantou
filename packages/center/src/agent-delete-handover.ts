@@ -15,13 +15,13 @@ export const OWN_LOGIN_MARK = ".bantou-own-login";
 /** 記録 1 行（SavedSession と同じ形。知らない項目は触らずに持つ）。 */
 export type SessionRow = Record<string, unknown> & { name: string };
 export interface PreviousSession { agentId: string; kind: string; providerSessionId: string; at: string }
-export interface UnassignedBy { agentId: string; at: string }
+export interface UnassignedBy { agentId: string; at: string; /** 未割当にする前の sleeping（再割当で戻す）。 */ wasSleeping?: boolean }
 
 export type EntryState = "planned" | "sessions_written" | "source_removed" | "agent_removed";
 const STATES: readonly EntryState[] = ["planned", "sessions_written", "source_removed", "agent_removed"];
 
 export interface Move { name: string; before: SessionRow; after: SessionRow }
-export interface TargetDef { agentId: string; kind: string; defaultModelId?: string }
+export interface TargetDef { agentId: string; kind: string; defaultModelId?: string; /** 実行に渡すモデルの値（一覧の id から引いた物。無ければ id をそのまま書く）。 */ defaultModelValue?: string }
 /** journal に残す旧い定義の写し（実行に要る情報。資格情報・token は含まない）。 */
 export interface DefinitionSnapshot { id: string; name: string; kind: string; path?: string; createdAt: string; home: "terminal" | "own"; method?: string | null; homeDir: string; defaultModelId?: string }
 export interface JournalEntry {
@@ -98,6 +98,8 @@ export interface HandoverDeps {
   beforeRemoveHome?: (rec: DefinitionSnapshot, home: string) => Promise<void>;
   /** 同じ列に載せる（named-agents の serial）。省略時はこの module の中の列。 */
   serial?: <T>(fn: () => Promise<T>) => Promise<T>;
+  /** 一覧の id → 実行に渡す値（D25）。省略 = id のまま。 */
+  modelValueOf?: (kind: string, id: string) => string | undefined;
   /** 試験用: file の書き込みの直前・直後（`write:<file>` / `wrote:<file>` / `rm:home`）に呼ぶ。投げると「そこで落ちた」。 */
   fault?: (point: string) => void;
 }
@@ -136,18 +138,24 @@ export function migrateRow(before: SessionRow, from: { agentId: string; kind: st
   if (prev.length) after.previousSessions = prev;
   delete after.conversationId;
   if (!target) {
-    after.unassignedBy = { agentId: from.agentId, at } satisfies UnassignedBy;
+    const prevBy = before.unassignedBy as UnassignedBy | undefined;
+    // 公開版は定義の無い session を claude として起こすので、未割当の間は眠らせる（元の値を控え、再割当で戻す）
+    after.unassignedBy = { agentId: from.agentId, at, wasSleeping: prevBy ? prevBy.wasSleeping === true : before.sleeping === true } satisfies UnassignedBy;
+    after.sleeping = true;
     return after;
   }
   after.agentId = target.agentId;
   if (isClaudeKind(target.kind as never)) delete after.agent;
   else after.agent = target.kind;
+  const by = before.unassignedBy as UnassignedBy | undefined;
+  if (by) { if (by.wasSleeping) after.sleeping = true; else delete after.sleeping; }
   delete after.unassignedBy;
   delete after.turnCut;
-  // モデルの個別指定は消し、新しい定義の既定モデルにする
+  // モデルの個別指定は消し、新しい定義の既定モデルを明示して書く（modelId = 一覧の id、agentConfig.model = 実行に渡す値）
   const cfg = { ...((before.agentConfig as Record<string, unknown> | undefined) ?? {}) };
   delete cfg.model;
-  if (target.defaultModelId) cfg.model = target.defaultModelId;
+  delete after.modelId;
+  if (target.defaultModelId) { after.modelId = target.defaultModelId; cfg.model = target.defaultModelValue ?? target.defaultModelId; }
   if (Object.keys(cfg).length) after.agentConfig = cfg;
   else delete after.agentConfig;
   return after;
@@ -248,7 +256,11 @@ export function createAgentDeleteHandover(deps: HandoverDeps) {
     id: r.id, name: r.name, kind: r.kind, ...(r.path ? { path: r.path } : {}), createdAt: r.createdAt,
     home: homeOfRecord(r), method: r.method ?? null, homeDir: homeDirOf(r.id), ...(r.defaultModelId ? { defaultModelId: r.defaultModelId } : {}),
   });
-  const targetOf = (r: NamedAgentRecord | undefined): TargetDef | null => (r ? { agentId: r.id, kind: r.kind, ...(r.defaultModelId ? { defaultModelId: r.defaultModelId } : {}) } : null);
+  const targetOf = (r: NamedAgentRecord | undefined): TargetDef | null => {
+    if (!r) return null;
+    const v = r.defaultModelId ? deps.modelValueOf?.(r.kind, r.defaultModelId) : undefined;
+    return { agentId: r.id, kind: r.kind, ...(r.defaultModelId ? { defaultModelId: r.defaultModelId } : {}), ...(v ? { defaultModelValue: v } : {}) };
+  };
   const allRows = (): SessionRow[] => {
     const c = collapseSessionRows(readRows(MAIN), readRows(OTHERS), loadJournal());
     return [...c.main, ...c.others];

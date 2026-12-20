@@ -3,7 +3,7 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, realpath, rename, rm, stat, writeFile, access, constants as fsc } from "node:fs/promises";
-import { accessSync, constants as fscSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync, readlinkSync, realpathSync, statSync, symlinkSync, unlinkSync } from "node:fs";
+import { writeFileSync, accessSync, constants as fscSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync, readlinkSync, realpathSync, statSync, symlinkSync, unlinkSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { ModelSelectionError, resolveNewSelection, type SelectionSource } from "@agent-hand/bantou-agent-runtime";
 import { atomicWriteSync } from "./atomic-file.js";
@@ -411,6 +411,14 @@ export async function checkExecutable(kind: AgentKind, p: string, deps: CheckDep
   return { ok: true, kind, resolvedPath: resolved, version: v, ...(warning ? { warning } : {}) };
 }
 
+/** agent-delete-handover との間口（循環 import を避ける為の型）。 */
+export interface HandoverPort {
+  estimate(id: string): Promise<{ movingCount: number; deferredCount: number }>;
+  remove(id: string, expected?: never): Promise<unknown>;
+}
+export const OWN_HOME_MARK = ".bantou-own-login";
+const writeOwnMark = (d: string): void => { try { writeFileSync(join(d, OWN_HOME_MARK), "", { flag: "wx", mode: 0o600 }); } catch { /* 在る・書けない = 付けない（消さない側） */ } };
+
 export interface NamedAgentStoreOpts {
   /** center の設定 dir（agents.json と agent-homes/ を置く）。 */
   dir: string;
@@ -424,6 +432,8 @@ export interface NamedAgentStoreOpts {
   /** 置き場を消す前に呼ぶ（L7: 置き場の env で logout）。失敗しても外す処理は続ける。 */
   beforeRemoveHome?: (agent: NamedAgentRecord, home: string) => Promise<void>;
   log?: (msg: string) => void;
+  /** 削除の引き継ぎ（agent-delete-handover）。在れば remove は「使う session が在れば断る」でなくこの手順を通る。 */
+  handover?: HandoverPort;
   /** 種類（plugin id）の model catalog。渡された時だけ defaultModelId を必須にして検証する（resolveNewSelection）。 */
   catalogOf?: (kind: AgentKind) => SelectionSource | null | undefined;
 }
@@ -513,7 +523,10 @@ export interface NamedAgentStore {
   get(id: string): Promise<NamedAgent | null>;
   create(input: { name: string; kind: string; path?: string | null; color?: string | null; defaultModelId?: string | null }): Promise<NamedAgent>;
   update(id: string, input: { name?: string | null; path?: string | null; clearPath?: boolean | null; color?: string | null; defaultModelId?: string | null }): Promise<NamedAgent>;
-  remove(id: string): Promise<boolean>;
+  /** confirmed = 見積り（移す・保留の数）を確かめた印。無い時は、使う session が在れば今までどおり断る。 */
+  remove(id: string, opts?: { confirmed?: boolean; expected?: unknown }): Promise<boolean>;
+  /** 削除の結果の詳細（handover を通った時だけ）。 */
+  lastRemoveResult?(): unknown;
   /** agent ごとの置き場（既定の agent は null = 今の home のまま）。dir を 0700 で作る。 */
   ensureHome(id: string): Promise<string | null>;
   /** 起動の時: 行の無い空の置き場（ログインの途中で落ちて残った物）だけを消す。中に何か在る物・行の在る物は消さない。 */
@@ -590,6 +603,7 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
     try { return parseFile(raw); } catch { return { version: 1, agents: [] }; }
   }
   // 読む → 検査 → 書くを 1 つずつ行う直列の列（同時の create・update・remove で記録が消えないように）
+  let lastRemove: unknown = null;
   let chain: Promise<unknown> = Promise.resolve();
   function serial<T>(fn: () => Promise<T>): Promise<T> {
     const r = chain.then(fn, fn);
@@ -677,11 +691,19 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
         return view(f, rec);
       });
     },
-    async remove(id) {
+    async remove(id, ropts) {
       return serial(async () => {
         const f = await load();
         const i = f.agents.findIndex((a) => a.id === id);
         if (i < 0) throw new NamedAgentError(AGENT_GONE);
+        if (opts.handover) {
+          if (!ropts?.confirmed) {
+            const est = await opts.handover.estimate(id);
+            if (est.movingCount + est.deferredCount > 0) throw new NamedAgentError(`この agent を使う session が在る: ${using(id).join(", ")}`);
+          }
+          lastRemove = await opts.handover.remove(id, ropts?.expected as never);
+          return true;
+        }
         // 使う session の判定は書く直前（列の中）で行う。session の作成は launchFor・getSync で file を読み直すので、外した後に作られた session は「見つからない」で止まる
         const s = using(id);
         if (s.length > 0) throw new NamedAgentError(`この agent を使う session が在る: ${s.join(", ")}`);
@@ -706,6 +728,7 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
         return true;
       });
     },
+    lastRemoveResult() { return lastRemove; },
     sweepEmptyHomes() {
       try {
         const root = join(opts.dir, "agent-homes");
@@ -727,6 +750,7 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
       const d = join(root, id);
       const fresh = isFreshDir(d);
       await mkdir(d, { recursive: true, mode: 0o700 });
+      if (fresh) writeOwnMark(d);
       // 新しい claude の行の置き場は、端末の settings.json の写し（認証に関わる key を除く。在る物は上書きしない）で始める
       if (fresh && cur?.kind === "claude") await copyClaudeSettings(homeFor("claude"), d);
       if (cur) linkSharedEntries(cur.kind, d, homeFor(cur.kind), log);
@@ -742,6 +766,7 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
       let created = false;
       try { lstatSync(d); } catch { created = true; }
       await mkdir(d, { recursive: true, mode: 0o700 });
+      if (created) writeOwnMark(d);
       linkSharedEntries(cur.kind, d, homeFor(cur.kind), log);
       return { dir: d, created };
     },
