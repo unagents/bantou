@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  findJaiAddon, jaiAddonName, jaiAddonVersion, jaiChildEnv, jaiDataRoot, jaiPlaceState, jaiSdkDir, jaiSdkVersion, resolveJai,
+  findJaiAddon, jaiAddonName, jaiAddonVersion, jaiChildEnv, jaiDataRoot, jaiPlaceState, jaiSdkDir, jaiSdkVersion, readJaiModels, resolveJai,
   JAI_ADDON_PATH_ENV, JAI_SDK_PINNED_VERSION, JAI_SDK_STAMP, type JaiSdkDeps,
 } from "../../../src/plugins/jai/sdk.ts";
 
@@ -114,4 +114,24 @@ test("SDK: resolve と名前つき agent の版検査", async () => {
   assert.equal(logs.length, 1);
   assert.deepEqual(await jaiAddonVersion(join(ROOT, V, "native", name), deps), { ok: true, version: V });
   assert.equal((await jaiAddonVersion("/missing.node", deps)).ok, false);
+});
+
+test("SDK: 使えない時の code は、理由の文でなく種類から決まる（無い・壊れ = executable_missing、版違い・対象外の CPU = unsupported_platform）", () => {
+  const code = (d: JaiSdkDeps, configured?: string) => { const r = findJaiAddon(configured, d); return r.ok ? "ok" : r.code; };
+  assert.equal(code(setup()), "executable_missing");
+  const broken = placedFiles(); delete broken[join(ROOT, V, JAI_SDK_STAMP)];
+  assert.equal(code(setup({ files: broken })), "executable_missing");
+  assert.equal(code(setup({ files: placedFiles() }), "/none.node"), "executable_missing");
+  assert.equal(code(setup({ files: placedFiles("0.0.1") })), "unsupported_platform");
+  assert.equal(code(setup({ files: { "/o/dist/index.js": "", "/o/package.json": JSON.stringify({ version: "0.0.2" }), [`/o/native/${name}`]: "" }, env: { JAI_SDK_DIR: "/o" } })), "unsupported_platform");
+  const arch = Object.getOwnPropertyDescriptor(process, "arch")!;
+  Object.defineProperty(process, "arch", { ...arch, value: "ia32" });
+  try { assert.equal(code(setup({ files: placedFiles() })), "unsupported_platform"); } finally { Object.defineProperty(process, "arch", arch); }
+});
+
+test("SDK: モデルの一覧は、使う SDK の dir から読む（JAI_SDK_DIR だけで指した時も出る）", () => {
+  const files = { "/o/dist/index.js": "", "/o/models.json": JSON.stringify({ mark: "o" }) };
+  assert.deepEqual(readJaiModels(setup({ files, env: { JAI_SDK_DIR: "/o" } })), { mark: "o" });
+  assert.deepEqual(readJaiModels(setup({ files: { ...placedFiles(), [join(ROOT, V, "models.json")]: JSON.stringify({ mark: "data" }) } })), { mark: "data" });
+  assert.equal(readJaiModels(setup({ files: { "/o/dist/index.js": "" }, env: { JAI_SDK_DIR: "/o" } })), null);
 });

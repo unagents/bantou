@@ -12,6 +12,8 @@ export type JaiStartOptions = {
   agent: string;
   model?: string;
   systemPrompt?: string;
+  /** 追加の指示。system prompt の後ろに付き、main とサブエージェントの両方に毎回届く（履歴には残らない）。 */
+  instructions?: string;
   project?: string;
   cwd?: string;
   builtinTools?: boolean;

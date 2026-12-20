@@ -13,6 +13,8 @@ import { createJaiNormalizer, type JaiNormalizer } from "./normalizer.js";
 import { startJaiSdkChild, type JaiSdkDriver, type JaiSdkDriverOptions, type JaiSdkExit, type JaiSdkStartResult } from "./sdk-driver.js";
 import type { JaiEvent, PermissionResult } from "./sdk-types.js";
 import type { JaiChildFatal, JaiChildStart, JaiPermissionAsk } from "./session-child.js";
+import { jaiStartCauseOf, jaiStartCode, jaiStartText, type JaiStartCause } from "./start-failure.ts";
+import type { RunErrorCode } from "../../runtime/errors.ts";
 
 export const DEFAULT_JAI_READY_TIMEOUT_MS = 60_000;
 export const DEFAULT_JAI_TURN_START_TIMEOUT_MS = 30_000;
@@ -27,7 +29,10 @@ const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object
 export type JaiApprovalAnswer = { decision: "allow"; updatedInput?: Record<string, unknown> } | { decision: "deny"; reason?: string };
 export type JaiApprovalAsk = { askId: string; toolUseId: string; toolName: string; input: Record<string, unknown> };
 export type JaiStartPlan = { options: Omit<JaiChildStart, "cwd" | "resume" | "model">; notices?: { level: "info" | "warn" | "error"; code: string; text: string }[] };
-export type JaiSessionStartResult = { ok: true } | { ok: false; reason: "spawn" | "initialize" | "state"; message?: string };
+/** code = 契約の code（原因から決める。文からは決めない）。 */
+export type JaiSessionStartResult = { ok: true } | { ok: false; reason: "spawn" | "initialize" | "state"; message?: string; code?: RunErrorCode };
+/** 送った発言の結末。started = その発言の run が始まった・動いている run に入った。 */
+export type JaiInputOutcome = { ok: true } | { ok: false; why: "timeout" | "dropped" };
 
 export interface JaiSessionOptions {
   /** 実行子を起こす実行 file と引数・環境（Center の自己起動 / Node の独立 entry）。 */
@@ -52,14 +57,12 @@ export interface JaiSessionOptions {
   onRunning?(): void;
   onStopped?(): void;
   onTurnStart?(ok: boolean, why?: "timeout" | "dropped"): void;
-  /** 子の run.started を受けるたび（待機中の発言の物も、列に積んだ発言の物も）。 */
-  onRunStarted?(): void;
   onSessionId?(id: string, prev: string | null): void;
   onRestart?(info: { attempt: number; sessionId: string | null }): void;
   /** 実行子の終了（起こし直しの前）。run の層が `crashed` を決める為の知らせ。 */
   onChildExit?(info: { code: number | null; signal: string | null; protocolBroken: boolean; willRestart: boolean }): void;
-  /** 失敗で終わった（fail の code と文）。 */
-  onFail?(code: string, text: string): void;
+  /** 失敗で終わった（fail の code と文、契約の code）。 */
+  onFail?(code: string, text: string, runCode: RunErrorCode): void;
   readyTimeoutMs?: number;
   turnStartTimeoutMs?: number;
   maxRestarts?: number;
@@ -70,8 +73,12 @@ export interface JaiSessionOptions {
 
 export interface JaiSession {
   start(): Promise<JaiSessionStartResult>;
-  /** 発言を送る。送れた時だけ user_message を出す。 */
-  send(body: string, user: { text: string; from: ClientRef; attachments?: AttachmentRef[] }): boolean;
+  /**
+   * 発言を送る。送れた時だけ user_message を出す。
+   * onOutcome は、送れた発言ごとに 1 回: run が始まった・動いている run に合流した（SDK は道具の区切りで、待っている発言を今の run に入れる）・
+   * 合図が来ない・止まった / 落ちた。発言の id で照らすので、合流した発言と次の発言を取り違えない。
+   */
+  send(body: string, user: { text: string; from: ClientRef; attachments?: AttachmentRef[] }, onOutcome?: (o: JaiInputOutcome) => void): boolean;
   interrupt(): Promise<boolean>;
   setModel(model: string | undefined): Promise<boolean>;
   stop(): Promise<void>;
@@ -83,10 +90,13 @@ export interface JaiSession {
   readonly restarts: number;
 }
 
-const startError = (r: Extract<JaiSdkStartResult, { ok: false }>): string => {
-  if (r.kind !== "error") return `start: ${r.kind}`;
-  const code = r.code ?? r.hostKind ?? "error";
-  return `start: ${code}${r.message && SHOWN_CODES.has(code) ? ` ${r.message.slice(0, 200)}` : ""}`;
+const startError = (r: Extract<JaiSdkStartResult, { ok: false }>): { code: RunErrorCode; message: string } => {
+  if (r.kind !== "error") return { code: "crashed", message: `start: ${r.kind}` };
+  const cause: JaiStartCause | undefined = r.cause ?? jaiStartCauseOf({ kind: r.hostKind, code: r.code, message: r.message });
+  const name = r.code ?? r.hostKind ?? "error";
+  const fixed = jaiStartText(cause);
+  const text = fixed ?? (r.message && SHOWN_CODES.has(name) ? r.message.slice(0, 200) : "");
+  return { code: jaiStartCode(cause), message: `start: ${name}${text ? ` ${text}` : ""}` };
 };
 
 export function createJaiSession(o: JaiSessionOptions): JaiSession {
@@ -108,6 +118,10 @@ export function createJaiSession(o: JaiSessionOptions): JaiSession {
   let pendingModel = false;
   let askSeq = 0;
   let userSeq = 0;
+  /** SDK に、この会話の記録が在る（続きから始められる）。記録は run の始まりに出来る。 */
+  let recorded = o.resumeSessionId !== undefined;
+  /** 送った発言のうち、まだ始まっていない物（発言の id → 結末の受け手）。 */
+  const inputs = new Map<string, (r: JaiInputOutcome) => void>();
   /** 待機中に送った発言の run.started の待ち。 */
   let turnWait: NodeJS.Timeout | null = null;
   /** 開いている許可の問い（鍵は子の問いの id）。 */
@@ -126,7 +140,7 @@ export function createJaiSession(o: JaiSessionOptions): JaiSession {
     if (!id || id === sessionId) return;
     const prev = sessionId;
     sessionId = id;
-    normalizer = createJaiNormalizer({ now, sessionId: id });
+    normalizer = createJaiNormalizer({ now, sessionId: id, epoch: restarts });
     o.onProcess?.(driver?.pid ?? 0, id);
     o.onSessionId?.(id, prev);
   };
@@ -135,6 +149,14 @@ export function createJaiSession(o: JaiSessionOptions): JaiSession {
     clearTimeout(turnWait);
     turnWait = null;
     o.onTurnStart?.(ok, why);
+  };
+  const settleInput = (id: string, r: JaiInputOutcome) => {
+    const done = inputs.get(id);
+    inputs.delete(id);
+    done?.(r);
+  };
+  const dropInputs = () => {
+    for (const id of [...inputs.keys()]) settleInput(id, { ok: false, why: "dropped" });
   };
   const abortAsks = () => {
     for (const a of [...asks.values()]) a.abort();
@@ -145,6 +167,7 @@ export function createJaiSession(o: JaiSessionOptions): JaiSession {
     abortAsks();
     o.onAsksCancelled?.();
     turnStarted(false, "dropped");
+    dropInputs();
     const open = normalizer.closeOpen(true);
     if (open.length) o.emit(open);
     if (state === "busy") pushEvent({ kind: "turn_end", result, ...(reason ? { reason } : {}) });
@@ -201,10 +224,11 @@ export function createJaiSession(o: JaiSessionOptions): JaiSession {
       return;
     }
     if (e.type === "run.started") {
+      recorded = true;
       turnStarted(true);
       if (state === "ready") setState("busy");
-      o.onRunStarted?.();
-    }
+      for (const id of e.inputIds) settleInput(id, { ok: true });
+    } else if (e.type === "input.delivered") settleInput(e.inputId, { ok: true });
     const out = normalizer.push(e);
     if (out.length) o.emit(out);
     if (RUN_ENDS.has(e.type)) {
@@ -259,7 +283,7 @@ export function createJaiSession(o: JaiSessionOptions): JaiSession {
       log,
     });
     driver = d;
-    if (d.pid === undefined || spawnError) return { ok: false, reason: "spawn", message: (spawnError as Error | null)?.message };
+    if (d.pid === undefined || spawnError) return { ok: false, reason: "spawn", code: jaiStartCode("spawn"), message: `start: spawn ${jaiStartText("spawn") ?? ""}` };
     o.onProcess?.(d.pid, sessionId);
     const plan = o.plan();
     for (const n of plan.notices ?? []) pushEvent({ kind: "notice", ...n });
@@ -267,7 +291,7 @@ export function createJaiSession(o: JaiSessionOptions): JaiSession {
       { ...plan.options, ...(model ? { model } : {}), cwd: o.cwd, ...(resume ? { resume } : {}) },
       { timeoutMs: o.readyTimeoutMs ?? DEFAULT_JAI_READY_TIMEOUT_MS },
     );
-    if (!r.ok) return { ok: false, reason: "initialize", message: protocolBroken ? "start: protocol" : startError(r) };
+    if (!r.ok) return { ok: false, reason: "initialize", ...(protocolBroken ? { code: "crashed", message: "start: protocol" } : startError(r)) };
     // 起動の途中で止められていたら、遅れて起きた実行子は自分で止める
     if (stopping) { if (!d.exited) await d.stop(); return { ok: false, reason: "initialize", message: "stopped" }; }
     rememberSessionId(r.sessionId);
@@ -283,7 +307,7 @@ export function createJaiSession(o: JaiSessionOptions): JaiSession {
     }
   };
 
-  async function fail(code: string, text: string): Promise<void> {
+  async function fail(code: string, text: string, runCode: RunErrorCode = "crashed"): Promise<void> {
     if (stopping || state === "failed" || state === "stopped") return;
     dropRun("error", code);
     pushEvent({ kind: "notice", level: "error", code, text });
@@ -291,7 +315,7 @@ export function createJaiSession(o: JaiSessionOptions): JaiSession {
     driver = null;
     o.onStopped?.();
     setState("failed");
-    o.onFail?.(code, text);
+    o.onFail?.(code, text, runCode);
     if (d && !d.exited) await d.stop();
   }
 
@@ -311,7 +335,10 @@ export function createJaiSession(o: JaiSessionOptions): JaiSession {
     o.onRunning?.();
     o.onRestart?.({ attempt: restarts, sessionId });
     normalizer.nextEpoch();
-    const r = await launch(sessionId);
+    // 記録の無い会話（1 回も run が始まっていない）は続けられないので、新しく始める。
+    // 発言を送った後は、run の始まりの知らせの前に記録が出来ている事が在るので、先に続きを試す
+    let r = await launch(recorded || userSeq > 0 ? sessionId : null);
+    if (!r.ok && !recorded && r.code === "session_missing" && !stopping) r = await launch(null);
     if (stopping) return;
     if (!r.ok) return fail("restart_failed", "JAI の子 process の起こし直しに失敗しました");
     setState("ready");
@@ -327,17 +354,19 @@ export function createJaiSession(o: JaiSessionOptions): JaiSession {
       const r = await launch(o.resumeSessionId ?? null);
       if (stopping) return { ok: false, reason: "state" };
       if (!r.ok) {
-        await fail(r.reason === "spawn" ? "spawn_failed" : "initialize_failed", r.message ? `JAI の起動に失敗しました（${r.message}）` : "JAI の起動に失敗しました");
+        await fail(r.reason === "spawn" ? "spawn_failed" : "initialize_failed", r.message ? `JAI の起動に失敗しました（${r.message}）` : "JAI の起動に失敗しました", r.code);
         return r;
       }
       setState("ready");
       return { ok: true };
     },
-    send(body, user) {
+    send(body, user, onOutcome) {
       const d = driver;
       if (!d || !d.writable || !sessionId || (state !== "ready" && state !== "busy")) return false;
       const wasReady = state === "ready";
-      if (!d.input(`u-${++userSeq}`, body)) return false;
+      const id = `u-${++userSeq}`;
+      if (!d.input(id, body)) return false;
+      inputs.set(id, onOutcome ?? (() => {}));
       pushEvent({
         kind: "user_message",
         text: user.text,
@@ -350,6 +379,7 @@ export function createJaiSession(o: JaiSessionOptions): JaiSession {
         turnWait = setTimeout(() => {
           if (driver !== d || !turnWait) return;
           turnStarted(false, "timeout");
+          settleInput(id, { ok: false, why: "timeout" });
           pushEvent({ kind: "notice", level: "warn", code: "turn_start_timeout", text: "JAI が発言を受けた合図を返しませんでした" });
           if (state === "busy") setState("ready");
         }, o.turnStartTimeoutMs ?? DEFAULT_JAI_TURN_START_TIMEOUT_MS);

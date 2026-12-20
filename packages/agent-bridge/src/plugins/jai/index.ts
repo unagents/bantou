@@ -11,5 +11,6 @@ export * from "./sdk.js";
 export * from "./session-child.js";
 export * from "./session.js";
 export * from "./session-launch.js";
+export * from "./start-failure.js";
 export * from "./think-split.js";
 export * from "./wording.js";

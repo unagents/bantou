@@ -52,3 +52,13 @@ test("壊れた設定では個人認証へ黙って切り替えず、秘密を�
     f.write(value); assert.throws(() => jaiAuthOptions({}, f.env), /Invalid jai-tui/);
   }
 });
+
+test("環境変数の鍵の組が在る時は project を補わない（SDK は env の鍵と project の鍵を併せて使えない）。片方だけなら今までどおり", (t) => {
+  const f = fixture(t); f.write({ project: "jai" });
+  const options = { agent: "a" };
+  assert.equal(jaiAuthOptions(options, { ...f.env, JAI_API_KEY: "k", JAI_USER_ID: "u" }), options);
+  assert.deepEqual(jaiAuthOptions(options, { ...f.env, JAI_API_KEY: "k" }), { agent: "a", project: "jai" });
+  // 使わない設定 file の壊れは、起動を止めない
+  writeFileSync(join(f.dir, "config.json"), "broken");
+  assert.equal(jaiAuthOptions(options, { ...f.env, JAI_API_KEY: "k", JAI_USER_ID: "u" }), options);
+});

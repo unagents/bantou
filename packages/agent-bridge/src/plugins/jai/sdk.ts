@@ -13,6 +13,7 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { JaiSdkModule } from "./sdk-types.js";
+import { JaiStartError } from "./start-failure.ts";
 
 /** ログの口（center の Logger と同じ形）。 */
 export type Logger = (msg: string) => void;
@@ -84,7 +85,10 @@ export const jaiRepoRoot = (from: string = import.meta.url): string | null => {
 };
 
 export type JaiSource = "config" | "env" | "data" | "placed" | "package";
-export type JaiResolve = { ok: true; path: string; source: JaiSource; version: string } | { ok: false; reason: string };
+/** 使えない時の code（probe の code と同じ言葉。理由の文からは決めない）。 */
+export type JaiUnavailableCode = "executable_missing" | "unsupported_platform";
+export type JaiUnavailable = { ok: false; code: JaiUnavailableCode; reason: string };
+export type JaiResolve = { ok: true; path: string; source: JaiSource; version: string } | JaiUnavailable;
 
 export interface JaiSdkDeps {
   env: NodeJS.ProcessEnv;
@@ -154,21 +158,23 @@ export const JAI_REASONS = {
   broken: `置いてある JAI の SDK が壊れているか、置く途中で止まっています。管理者が SDK を置き直すと使えます。`,
 } as const;
 
-/** SDK の dir が決まらない時の理由。 */
-export function jaiMissingReason(deps: JaiSdkDeps = defaultJaiSdkDeps()): string {
-  if (!jaiPlatformSupported()) return JAI_REASONS.unsupported(process.platform, process.arch);
+const missing = (reason: string): JaiUnavailable => ({ ok: false, code: "executable_missing", reason });
+const unsupported = (reason: string): JaiUnavailable => ({ ok: false, code: "unsupported_platform", reason });
+
+/** SDK の dir が決まらない時の code と理由。 */
+export function jaiUnavailable(deps: JaiSdkDeps = defaultJaiSdkDeps()): JaiUnavailable {
+  if (!jaiPlatformSupported()) return unsupported(JAI_REASONS.unsupported(process.platform, process.arch));
   const s = jaiPlaceState(dataRootOf(deps), deps.exists, deps.readText, deps.listDir);
-  if (s.kind === "wrong-version") return JAI_REASONS.wrongVersion(JAI_SDK_PINNED_VERSION, s.found);
-  if (s.kind === "broken") return JAI_REASONS.broken;
-  return JAI_REASONS.missing;
+  if (s.kind === "wrong-version") return unsupported(JAI_REASONS.wrongVersion(JAI_SDK_PINNED_VERSION, s.found));
+  return missing(s.kind === "broken" ? JAI_REASONS.broken : JAI_REASONS.missing);
 }
 
 /**
- * 置き場の models.json（SDK を置く時に、SDK の model-catalog.json を検証して作った物）の中身。無い・読めなければ null（= JAI のモデルは選べない）。
+ * 使う SDK の dir（jaiSdkDir。env JAI_SDK_DIR で指した物を含む）の models.json（SDK を置く時に、SDK の model-catalog.json を検証して作った物）の中身。無い・読めなければ null（= JAI のモデルは選べない）。
  * 値の検証は消費側（agent-bridge/runtime の validateCatalog）が行う。公開の成果物には入らない。
  */
 export function readJaiModels(deps: JaiSdkDeps = defaultJaiSdkDeps()): unknown {
-  const dir = dataJaiSdkDir(deps);
+  const dir = jaiSdkDir(deps);
   const text = dir ? deps.readText(join(dir, "models.json")) : null;
   try {
     return text === null ? null : JSON.parse(text);
@@ -180,8 +186,15 @@ export function readJaiModels(deps: JaiSdkDeps = defaultJaiSdkDeps()): unknown {
 /** SDK を、渡された dir（無ければ jaiSdkDir）から動的に読み込む（実行子だけが呼ぶ）。static import も bundle への取り込みも無い。無ければ投げる。 */
 export async function loadJaiSdk(deps: JaiSdkDeps = defaultJaiSdkDeps(), sdkDir?: string): Promise<JaiSdkModule> {
   const dir = sdkDir ?? jaiSdkDir(deps);
-  if (dir === null) throw new Error(jaiMissingReason(deps));
-  return (await import(pathToFileURL(join(dir, ENTRY)).href)) as JaiSdkModule;
+  if (dir === null) {
+    const u = jaiUnavailable(deps);
+    throw new JaiStartError(u.code === "unsupported_platform" ? (jaiPlatformSupported() ? "sdk_version" : "platform") : "sdk_missing", u.reason);
+  }
+  try {
+    return (await import(pathToFileURL(join(dir, ENTRY)).href)) as JaiSdkModule;
+  } catch (e) {
+    throw new JaiStartError("sdk_broken", e instanceof Error ? e.message : String(e));
+  }
 }
 
 /** SDK の版（SDK の dir の package.json）。読めなければ null。 */
@@ -200,16 +213,16 @@ export function jaiSdkVersion(_addonPath: string | undefined, deps: JaiSdkDeps =
 /** addon を探す（同期。理由に path の値は入れない）。設定の path・env の path が使えない時は、他を探さずに断る。 */
 export function findJaiAddon(configured: string | undefined, deps: JaiSdkDeps = defaultJaiSdkDeps()): JaiResolve {
   const name = jaiAddonName();
-  if (!jaiPlatformSupported()) return { ok: false, reason: JAI_REASONS.unsupported(process.platform, process.arch) };
+  if (!jaiPlatformSupported()) return unsupported(JAI_REASONS.unsupported(process.platform, process.arch));
   let path: string | null = null;
   let source: JaiSource = "package";
   const fromEnv = deps.env[JAI_ADDON_PATH_ENV];
   if (configured !== undefined) {
-    if (!deps.exists(configured)) return { ok: false, reason: "設定の JAI の addon の path に file が無い。設定を直すか、空にしてください" };
+    if (!deps.exists(configured)) return missing("設定の JAI の addon の path に file が無い。設定を直すか、空にしてください");
     path = configured;
     source = "config";
   } else if (fromEnv !== undefined && fromEnv !== "") {
-    if (!deps.exists(fromEnv)) return { ok: false, reason: `${JAI_ADDON_PATH_ENV} の path に file が無い。env を直すか、外してください` };
+    if (!deps.exists(fromEnv)) return missing(`${JAI_ADDON_PATH_ENV} の path に file が無い。env を直すか、外してください`);
     path = fromEnv;
     source = "env";
   } else {
@@ -222,17 +235,17 @@ export function findJaiAddon(configured: string | undefined, deps: JaiSdkDeps = 
       [deps.packageDir(), "package"],
     ];
     const dir = candidates.find(([d]) => d)?.[0] ?? null;
-    if (!dir) return { ok: false, reason: jaiMissingReason(deps) };
+    if (!dir) return jaiUnavailable(deps);
     const found = candidates.find(([d]) => d)!;
     path = join(dir, "native", name);
     source = found[1];
-    if (!deps.exists(path)) return { ok: false, reason: JAI_REASONS.broken };
+    if (!deps.exists(path)) return missing(JAI_REASONS.broken);
   }
   // addon だけが在っても会話は始められない
-  if (deps.requireSdk === true && jaiSdkDir(deps) === null) return { ok: false, reason: jaiMissingReason(deps) };
+  if (deps.requireSdk === true && jaiSdkDir(deps) === null) return jaiUnavailable(deps);
   const version = jaiSdkVersion(path, deps);
-  if (!version) return { ok: false, reason: JAI_REASONS.broken };
-  if (version !== JAI_SDK_PINNED_VERSION) return { ok: false, reason: JAI_REASONS.wrongVersion(JAI_SDK_PINNED_VERSION, [version]) };
+  if (!version) return missing(JAI_REASONS.broken);
+  if (version !== JAI_SDK_PINNED_VERSION) return unsupported(JAI_REASONS.wrongVersion(JAI_SDK_PINNED_VERSION, [version]));
   return { ok: true, path, source, version };
 }
 

@@ -1,0 +1,94 @@
+/** 起動の失敗の code: 本物の実行子（entry.ts）と、決まった error を投げる合成の SDK で、契約の入口から見る。文の中の path や名前で code が化けない事。 */
+import { after, test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createRegistry, type RunRequest } from "@agent-hand/bantou-agent-bridge/runtime";
+import type { RunEnd, RuntimeEvent } from "@agent-hand/bantou-agent-bridge/runtime/events";
+import { testDeps } from "@agent-hand/bantou-agent-bridge/runtime/testing";
+import { createJaiPlugin } from "../../../src/plugins/jai/plugin.ts";
+import type { JaiSessionLaunch } from "../../../src/plugins/jai/session-launch.ts";
+
+const PKG = join(import.meta.dirname, "..", "..", "..");
+const root = mkdtempSync(join(tmpdir(), "jai-start-"));
+after(() => rmSync(root, { recursive: true, force: true }));
+let n = 0;
+
+/** 投げる error を env（THROW）で指す合成の SDK。 */
+const sdkDir = join(root, "sdk");
+mkdirSync(join(sdkDir, "dist"), { recursive: true });
+writeFileSync(join(sdkDir, "package.json"), JSON.stringify({ name: "@jai-tools/agent-sdk", version: "9.9.9", type: "module" }));
+writeFileSync(join(sdkDir, "dist", "index.js"), `export function query({ options }) {
+  const e = Object.assign(new Error("x"), JSON.parse(process.env.THROW));
+  return { close() {}, async interrupt() {}, async setModel() {}, async *[Symbol.asyncIterator]() { throw e; } };
+}
+`);
+const brokenSdk = join(root, "broken");
+mkdirSync(join(brokenSdk, "dist"), { recursive: true });
+writeFileSync(join(brokenSdk, "package.json"), JSON.stringify({ type: "module" }));
+writeFileSync(join(brokenSdk, "dist", "index.js"), 'import "./gone.js";\n');
+
+type Opt = { throws?: object; sdk?: string | null; config?: string; request?: Partial<RunRequest>; launch?: Partial<JaiSessionLaunch>; env?: Record<string, string> };
+async function failure(o: Opt): Promise<{ code: string | undefined; message: string; kinds: string[] }> {
+  const home = join(root, `h${++n}`);
+  mkdirSync(join(home, ".config", "jai-tui"), { recursive: true });
+  if (o.config !== undefined) writeFileSync(join(home, ".config", "jai-tui", "config.json"), o.config);
+  const env = { PATH: process.env.PATH ?? "", HOME: home, XDG_CONFIG_HOME: join(home, ".config"), XDG_DATA_HOME: join(home, "data"), THROW: JSON.stringify(o.throws ?? {}), ...(o.sdk === null ? {} : { JAI_SDK_DIR: o.sdk ?? sdkDir }), ...o.env };
+  const launch = { command: process.execPath, args: ["--import", "tsx", join(PKG, "src", "plugins", "jai", "entry.ts")], env, ...o.launch };
+  const plugin = createJaiPlugin({ sdk: { env: {}, execPath: "/x", exists: () => false, readText: () => null, packageDir: () => null }, launch, catalog: null });
+  const h = createRegistry([plugin]).create("jai", testDeps()).start({ mode: "interactive", cwd: PKG, profileRef: "p", modelValue: null, env: {}, permissionPolicy: { mode: "default" }, input: { text: "" }, closeGraceMs: 500, ...o.request }, new AbortController().signal);
+  const evs: RuntimeEvent[] = [];
+  for await (const e of h.events) evs.push(e);
+  const r = (evs.at(-1) as RunEnd).result;
+  assert.equal(r.outcome, "error");
+  return { code: r.error?.code, message: r.error?.message ?? "", kinds: evs.map((e) => e.kind) };
+}
+
+test("SDK が無い host（probe を通さない起動）は executable_missing。置き方の文が出る", async () => {
+  const r = await failure({ sdk: null });
+  assert.equal(r.code, "executable_missing", r.message);
+  assert.match(r.message, /置かれていません/);
+});
+test("置いてある SDK を import できない時は executable_missing（path を出さない）", async () => {
+  const r = await failure({ sdk: brokenSdk });
+  assert.equal(r.code, "executable_missing", r.message);
+  assert.equal(r.message.includes(root), false);
+});
+test("実行子の実行 file が無い時は executable_missing で、文が空でない", async () => {
+  const r = await failure({ launch: { command: "/nonexistent/jai-session", args: [] } });
+  assert.equal(r.code, "executable_missing", r.message);
+  assert.match(r.message, /実行 file を起こせません/);
+});
+test("addon を読めない時は executable_missing。path に auth などの語が在っても認証の欠落に化けない", async () => {
+  const r = await failure({ throws: { kind: "spawn", message: "cannot load (/home/auth-user/credential/api key/x.node): dlopen" } });
+  assert.equal(r.code, "executable_missing", r.message);
+});
+test("別の CPU 用の addon は unsupported_platform（macOS・Linux の loader の文）", async () => {
+  for (const m of ["dlopen(/auth/x.node): (mach-o file, but is an incompatible architecture (have 'x86_64', need 'arm64'))", "/x.node: wrong ELF class: ELFCLASS32"]) assert.equal((await failure({ throws: { kind: "spawn", message: m } })).code, "unsupported_platform", m);
+});
+test("SDK の版・対象外の OS は unsupported_platform、続けられない会話は session_missing、個人の認証の欠落は auth_missing", async () => {
+  assert.equal((await failure({ throws: { kind: "version", message: "x" } })).code, "unsupported_platform");
+  assert.equal((await failure({ throws: { kind: "unsupported", message: "x" } })).code, "unsupported_platform");
+  assert.equal((await failure({ throws: { kind: "protocol", code: "resumeFailed", message: "auth/sessions/1: no such file" }, request: { resumeRef: "gone" } })).code, "session_missing");
+  assert.equal((await failure({ throws: { kind: "protocol", code: "internal", message: "資格情報がない" } })).code, "auth_missing");
+});
+test("project の鍵を引けない時は auth_missing と直し方の文。設定の値（project の名前・SDK の文）は出さない", async () => {
+  const throws = { code: "invalidConfig", message: "no key: secret-proj" };
+  for (const r of [await failure({ throws, config: JSON.stringify({ project: "secret-proj" }) }), await failure({ throws, request: { providerOptions: { jai: { project: "secret-proj" } } } })]) {
+    assert.equal(r.code, "auth_missing", r.message);
+    assert.match(r.message, /Studio の project の認証を使えません/);
+    assert.equal(r.message.includes("secret-proj"), false);
+  }
+});
+test("project を渡していない・作業 dir が無い時の invalidConfig は、認証のせいにしない", async () => {
+  const throws = { code: "invalidConfig", message: "bad: secret-value" };
+  const a = await failure({ throws });
+  assert.equal(a.code, "provider_error");
+  assert.equal(a.message.includes("secret-value"), false);
+});
+test("jai-tui の設定が壊れている時は auth_missing（値・path を出さない）", async () => {
+  const r = await failure({ config: "secret-invalid-json" });
+  assert.equal(r.code, "auth_missing", r.message);
+  assert.equal(r.message.includes("secret") || r.message.includes(root), false);
+});

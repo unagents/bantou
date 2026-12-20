@@ -32,7 +32,7 @@ const AUTH_MARKS = ["Invalid API key", "User not found", "requires userId"];
 /** subrun の親の道具の名前（画面が subagent の束として描く名前）。 */
 const SUBAGENT_TOOL = "Agent";
 
-export type JaiNormalizerOptions = { now?: () => number; sessionId: string };
+export type JaiNormalizerOptions = { now?: () => number; sessionId: string; /** 起こし直しの回数（id を前の子の物と別にする）。既定 0。 */ epoch?: number };
 
 export type JaiNormalizer = {
   push(e: JaiEvent): NormalizedOutput[];
@@ -64,7 +64,7 @@ const newStream = (): Stream => ({ messageId: null, index: 0, partial: "", split
 export function createJaiNormalizer(options: JaiNormalizerOptions): JaiNormalizer {
   const now = options.now ?? Date.now;
   const sessionId = options.sessionId;
-  let epoch = 0;
+  let epoch = options.epoch ?? 0;
   let seq = 0;
   const main = newStream();
   /** subrunId → サブエージェントの文。 */

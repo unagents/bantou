@@ -1,7 +1,9 @@
 /** Session-local SDK host. Only bantou messages cross this process boundary; SDK IPC stays inside the SDK. */
+import { existsSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { jaiAuthOptions } from "./auth-options.js";
 import { loadJaiSdk } from "./sdk.js";
+import { JaiStartError, jaiStartCauseOf, type JaiStartCause } from "./start-failure.ts";
 import type { JaiEvent, JaiQuery, JaiStartOptions, JaiUserInput, PermissionResult } from "./sdk-types.js";
 
 /** 親 → 子の start に載せる SDK の options（関数・process 内の物は子が足す。MCP は stdio の定義だけ）。 */
@@ -9,7 +11,7 @@ export type JaiChildStart = JaiStartOptions;
 /** 子 → 親の道具の許可の問い（id は子が振る。答えは permit で返す）。 */
 export type JaiPermissionAsk = { id: string; toolName: string; input: Record<string, unknown>; toolUseID: string; runId?: string; subrunId?: string; preview: string };
 /** 子 → 親の致命の失敗（kind は SDK の JaiHostError の kind、他は internal）。 */
-export type JaiChildFatal = { kind: string; code?: string; message: string };
+export type JaiChildFatal = { kind: string; code?: string; message: string; /** 起動の失敗の原因（実行子が分かった時だけ）。 */ cause?: JaiStartCause };
 /** 親 → 子の 1 行。 */
 export type JaiChildIn =
   | { op: "start"; options: JaiChildStart }
@@ -69,6 +71,9 @@ export async function runJaiSessionChild(): Promise<number> {
   let ended = false;
   let failed = false;
   let permissionSeq = 0;
+  /** 会話が始まる（最初の event）までの失敗だけに、起動の失敗の原因を付ける。 */
+  let ready = false;
+  let given: { project: boolean; cwdMissing: boolean } = { project: false, cwdMissing: false };
   const send = (message: object): void => {
     if (!process.stdout.destroyed) process.stdout.write(JSON.stringify(message) + "\n");
   };
@@ -95,7 +100,9 @@ export async function runJaiSessionChild(): Promise<number> {
   const fatal = (e: unknown): void => {
     if (ended) return;
     failed = true;
-    send({ t: "error", ...errorOf(e) });
+    const err = errorOf(e);
+    const cause = ready ? undefined : e instanceof JaiStartError ? e.startCause : jaiStartCauseOf(err, given);
+    send({ t: "error", ...err, ...(cause ? { cause } : {}) });
     close();
     end();
   };
@@ -104,10 +111,12 @@ export async function runJaiSessionChild(): Promise<number> {
     starting = true;
     const sdk = await loadJaiSdk();
     if (closing) { end(); return; }
+    const opts = jaiAuthOptions(options as JaiStartOptions);
+    given = { project: typeof opts.project === "string" && opts.project !== "", cwdMissing: typeof opts.cwd === "string" && !existsSync(opts.cwd) };
     query = sdk.query({
       prompt: inputs,
       options: {
-        ...jaiAuthOptions(options as JaiStartOptions),
+        ...opts,
         abortController: abort,
         stderr: (data: string) => { process.stderr.write(data); },
         canUseTool: (toolName, input, extra) => new Promise<PermissionResult>((resolve) => {
@@ -132,7 +141,10 @@ export async function runJaiSessionChild(): Promise<number> {
       },
     });
     try {
-      for await (const event of query) send({ t: "event", event });
+      for await (const event of query) {
+        ready = true;
+        send({ t: "event", event });
+      }
     } catch (e) {
       if (!closing) { fatal(e); return; }
     } finally {

@@ -1,7 +1,7 @@
 /** worker の 1 run: 実行子を起こす → query → 終端ちょうど 1 回 → 実行子を止める。許可の問いは自動で許可せず断る。 */
 import { AgentRuntimeError, type AgentHandle, type RunErrorCode, type RunRequest } from "../../runtime/index.ts";
 import type { RunEnd, RuntimeEvent } from "../../runtime/events.ts";
-import { classifyStartFailure, codeOfNotice, denyAll, EventQueue, makeSession, toRuntime, type JaiRunDeps } from "./common.js";
+import { codeOfNotice, denyAll, EventQueue, makeSession, toRuntime, type JaiRunDeps } from "./common.js";
 
 /** outputSchema を追加の指示に足す文（1 か所）。SDK に構造化の結果の option が在るかは非公開で確かめられないので、文で頼む。 */
 export const jaiSchemaInstruction = (schema: Record<string, unknown>): string =>
@@ -54,7 +54,7 @@ export function startWorkerRun(deps: JaiRunDeps, request: RunRequest, signal: Ab
     },
     decide: denyAll,
     onProcess: (pid) => { if (!ended) request.hooks?.onSpawn?.({ pid, pgid: pid }); },
-    onFail: (code, text) => err(code === "process_exited" || code === "protocol_error" || code === "restart_failed" ? "crashed" : classifyStartFailure(text).code, text),
+    onFail: (_code, text, runCode) => err(runCode, text),
   });
 
   const onAbort = () => finish({ outcome: "cancelled", reason: "aborted" });
@@ -64,7 +64,7 @@ export function startWorkerRun(deps: JaiRunDeps, request: RunRequest, signal: Ab
   // 呼び出しの直後の abort に勝てるよう、実行子は 1 tick 待ってから起こす（起こした後に止められた子は plugin が止める）
   void Promise.resolve().then(() => (ended ? { ok: false as const, reason: "state" as const, message: undefined } : session.start())).then((r) => {
     if (ended) { void session.stop(); return; }
-    if (!r.ok) { const c = classifyStartFailure(r.message ?? "start failed"); return err(c.code, c.message); }
+    if (!r.ok) return err(r.code ?? "crashed", r.message ?? "start failed");
     if (!session.send(request.input.text, { text: request.input.text, from: { kind: "user" } })) err("crashed", "could not send the input");
   });
 

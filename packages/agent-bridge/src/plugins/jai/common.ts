@@ -52,17 +52,6 @@ export function toRuntime(out: NormalizedOutput): RuntimeEvent | null {
   return body as RuntimeEvent;
 }
 
-/** 起動の失敗の文（"start: <code> <message>"）→ 契約の code。文はそのまま載せる（別の認証・model に替えない）。 */
-export function classifyStartFailure(message: string): { code: RunErrorCode; message: string } {
-  const m = message;
-  if (/resumeFailed/.test(m)) return { code: "session_missing", message: m };
-  if (/資格情報|credential|api key|userId|User not found|auth/i.test(m)) return { code: "auth_missing", message: m };
-  if (/本体が無い|Cannot find|MODULE_NOT_FOUND|addon|spawn/i.test(m)) return { code: "executable_missing", message: m };
-  if (/start: version|platform|unsupported|arch/i.test(m)) return { code: "unsupported_platform", message: m };
-  if (/exited|protocol|timeout/.test(m)) return { code: "crashed", message: m };
-  return { code: "provider_error", message: m };
-}
-
 /** run 中の失敗の notice（正規化器の code）→ 契約の code。 */
 export const codeOfNotice = (code: string): RunErrorCode | null =>
   code === "auth_required" ? "auth_missing" : code === "jai_error" || code === "jai_limit" || code === "jai_sdk_failed" ? "provider_error" : null;
@@ -95,7 +84,7 @@ export function jaiStdioMcp(defs: McpServerDef[] | undefined, env: Record<string
   return { servers, dropped, unresolved };
 }
 
-export type SessionWiring = Pick<JaiSessionOptions, "emit" | "onProcess" | "onFail" | "onStateChange" | "onTurnStart" | "onRunStarted" | "onSessionId" | "maxRestarts" | "onAsksCancelled"> & { decide: JaiSessionOptions["decide"]; instructions?: string };
+export type SessionWiring = Pick<JaiSessionOptions, "emit" | "onProcess" | "onFail" | "onStateChange" | "onTurnStart" | "onSessionId" | "onChildExit" | "maxRestarts" | "onAsksCancelled"> & { decide: JaiSessionOptions["decide"]; instructions?: string };
 
 export function makeSession(deps: JaiRunDeps, req: RunRequest, w: SessionWiring): JaiSession {
   const env = { ...deps.launch.env, ...req.env };
@@ -116,7 +105,8 @@ export function makeSession(deps: JaiRunDeps, req: RunRequest, w: SessionWiring)
       return {
         options: {
           agent: jai?.agent || JAI_DEFAULT_AGENT_ID,
-          ...(w.instructions ? { systemPrompt: w.instructions } : {}),
+          // system prompt の後ろに付き、サブエージェントにも届く口（systemPrompt は main の先頭に入り、サブエージェントに届かない）
+          ...(w.instructions ? { instructions: w.instructions } : {}),
           // resume は保存済みの会話の認証のまま（project を足さない）
           ...(jai?.project && !req.resumeRef ? { project: jai.project } : {}),
           builtinTools: true,
@@ -138,7 +128,7 @@ export function makeSession(deps: JaiRunDeps, req: RunRequest, w: SessionWiring)
     onFail: w.onFail,
     onStateChange: w.onStateChange,
     onTurnStart: w.onTurnStart,
-    onRunStarted: w.onRunStarted,
+    onChildExit: w.onChildExit,
     onSessionId: w.onSessionId,
     onAsksCancelled: w.onAsksCancelled,
     maxRestarts: w.maxRestarts,

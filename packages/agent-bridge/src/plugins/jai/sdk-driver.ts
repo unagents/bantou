@@ -5,11 +5,14 @@
  * - 子 → 親の event は onEvent（SDK の JaiEvent のまま）、道具の許可の問いは onPermission、取り消しは onCancel。答えは permit()。
  * - 子の行を読めない・行が長すぎる時は fail closed: onProtocolError を呼び、子を止める。
  * - 止める: close を送る → stdin を閉じる → 猶予 → SIGTERM → 猶予 → SIGKILL。signal は子の process group（detached）へ。
+ * - 止めたのでなく落ちた時（signal で終わった時を含む）は、動いていた道具の command を止める（SDK は道具を別の process group で起こす。descendants.ts）。
  * - stderr の本文・行の中身は log に出さない（長さ・名前だけ）。
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
+import { createDescendants, type Descendants, type ProcRow } from "./descendants.ts";
 import type { JaiEvent, PermissionResult } from "./sdk-types.js";
+import type { JaiStartCause } from "./start-failure.ts";
 import type { JaiChildFatal, JaiChildIn, JaiChildOut, JaiChildStart, JaiPermissionAsk } from "./session-child.js";
 
 export const DEFAULT_JAI_START_TIMEOUT_MS = 60_000;
@@ -23,7 +26,7 @@ export type JaiSdkProtocolErrorCode = "invalid_json" | "invalid_object" | "line_
 export type JaiSdkStartResult =
   | { ok: true; sessionId: string }
   /** error = SDK が失敗で答えた（hostKind は JaiHostError の kind・usage・run・internal）。 */
-  | { ok: false; kind: "timeout" | "exited" | "not_sent" | "error"; hostKind?: string; code?: string; message?: string };
+  | { ok: false; kind: "timeout" | "exited" | "not_sent" | "error"; hostKind?: string; code?: string; message?: string; cause?: JaiStartCause };
 
 export type JaiSdkResult = { ok: true } | { ok: false; kind: "timeout" | "exited" | "not_sent" | "error"; code?: string; message?: string };
 
@@ -44,6 +47,8 @@ export interface JaiSdkDriverOptions {
   log?: (msg: string) => void;
   closeGraceMs?: number;
   killGraceMs?: number;
+  /** test 用: process の一覧の取り方。 */
+  listProcRows?: () => Promise<ProcRow[] | null>;
 }
 
 export interface JaiSdkDriver {
@@ -57,6 +62,8 @@ export interface JaiSdkDriver {
   setModel(model: string | undefined, opts?: { timeoutMs?: number }): Promise<JaiSdkResult>;
   permit(id: string, result: PermissionResult): boolean;
   stop(): Promise<JaiSdkExit>;
+  /** 控えている、実行子の子孫の pid（道具が動いている間だけ増える。test・log 用）。 */
+  descendants(): number[];
 }
 
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -76,6 +83,7 @@ export function startJaiSdkChild(o: JaiSdkDriverOptions): JaiSdkDriver {
   const waiters: ((e: JaiSdkExit) => void)[] = [];
   const timers: NodeJS.Timeout[] = [];
   const decoder = new StringDecoder("utf8");
+  const tree: Descendants | null = child.pid === undefined ? null : createDescendants({ root: child.pid, log, ...(o.killGraceMs !== undefined ? { killGraceMs: o.killGraceMs } : {}), ...(o.listProcRows ? { list: o.listProcRows } : {}) });
   let rest = "";
 
   function safe(fn: () => void, what: string) {
@@ -150,6 +158,9 @@ export function startJaiSdkChild(o: JaiSdkDriverOptions): JaiSdkDriver {
         const e = m.event;
         if (!isRec(e) || typeof e.type !== "string") return protocolFail("invalid_object");
         if (e.type === "query.ready" && typeof e.sessionId === "string" && e.sessionId !== "") settleStart({ ok: true, sessionId: e.sessionId });
+        if (e.type === "tool.started" && typeof e.toolUseID === "string") tree?.toolStarted(e.toolUseID);
+        else if (e.type === "tool.finished" && typeof e.toolUseID === "string") tree?.toolFinished(e.toolUseID);
+        else if (e.type === "run.completed" || e.type === "run.failed" || e.type === "run.cancelled" || e.type === "run.limitReached") tree?.runEnded();
         if (o.onEvent) safe(() => o.onEvent!(e), "event の受け手");
         return;
       }
@@ -168,8 +179,8 @@ export function startJaiSdkChild(o: JaiSdkDriverOptions): JaiSdkDriver {
         settle(m.rid, m.ok === true ? { ok: true } : { ok: false, kind: "error", ...(typeof m.code === "string" ? { code: m.code } : {}), ...(typeof m.message === "string" ? { message: m.message } : {}) });
         return;
       case "error": {
-        const f: JaiChildFatal = { kind: typeof m.kind === "string" ? m.kind : "internal", ...(typeof m.code === "string" ? { code: m.code } : {}), message: typeof m.message === "string" ? m.message : "" };
-        if (startWait) settleStart({ ok: false, kind: "error", hostKind: f.kind, ...(f.code ? { code: f.code } : {}), message: f.message });
+        const f: JaiChildFatal = { kind: typeof m.kind === "string" ? m.kind : "internal", ...(typeof m.code === "string" ? { code: m.code } : {}), message: typeof m.message === "string" ? m.message : "", ...(typeof m.cause === "string" ? { cause: m.cause } : {}) };
+        if (startWait) settleStart({ ok: false, kind: "error", hostKind: f.kind, ...(f.code ? { code: f.code } : {}), message: f.message, ...(f.cause ? { cause: f.cause } : {}) });
         else if (o.onFatal) safe(() => o.onFatal!(f), "致命の失敗の受け手");
         return;
       }
@@ -206,6 +217,8 @@ export function startJaiSdkChild(o: JaiSdkDriverOptions): JaiSdkDriver {
   child.on("exit", (code, signal) => {
     stdinOpen = false;
     leaderExit = { code, signal };
+    // close を送って自分で終わった時は、SDK が道具を片付けている。落ちた時・signal で終わった時だけ、残った command を止める
+    void tree?.stop(!stopArmed || signal !== null);
   });
   child.on("close", (code, signal) => {
     stdinOpen = false;
@@ -293,5 +306,6 @@ export function startJaiSdkChild(o: JaiSdkDriverOptions): JaiSdkDriver {
     setModel: (model, opts) => ask((rid) => ({ op: "setModel", rid, ...(model !== undefined ? { model } : {}) }), opts?.timeoutMs),
     permit: (id, result) => write({ op: "permit", id, result }),
     stop,
+    descendants: () => tree?.pids() ?? [],
   };
 }

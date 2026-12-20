@@ -83,14 +83,14 @@ export function createJaiPlugin(o: CreateJaiPluginOptions): AgentPlugin {
           const sdk = { ...o.sdk, env: { ...o.sdk.env, ...host.env } };
           if (host.platform !== process.platform) return { available: false, code: "unsupported_platform", reason: `JAI は ${host.platform} では使えない` };
           const r = findJaiAddon(undefined, sdk);
-          if (!r.ok) return { available: false, code: r.reason.includes("版") ? "unsupported_platform" : "executable_missing", reason: r.reason };
+          if (!r.ok) return { available: false, code: r.code, reason: r.reason };
           // 認証: 環境変数の鍵の組か、個人の認証の保存場所（credentials.enc と secret.key）の有無だけを見る（中身は読まない）。
-          // config.json は設定（project の名前など）で認証ではない。Studio の project の保存場所は確かめられていないので見ない。
-          // Studio の project の構成（config.json の project が jai-studio の profiles に在る）も「在る」と見る。形が崩れていて分からない時は
-          // auth_missing と決めつけず、起動の時の error に任せる。
+          // SDK は、Studio の project の鍵で話す時も個人の認証の組を要る。project の構成だけの host は使えない（理由だけ変える）。
+          // 個人の認証が在って project の構成が崩れている時は、ここで決めつけず、起動の時の error（auth_missing と直し方の文）に任せる。
           if (!(await jaiAuthPresent(host.env, (p) => deps.fs.exists(p)))) {
             const studio = await jaiStudioProjectPresent(host.env, deps.fs);
-            if (studio === false) return { available: false, code: "auth_missing", reason: "JAI の認証情報（jai-tui の credentials.enc と secret.key、Studio の project の構成、または JAI_API_KEY・JAI_USER_ID）が無い" };
+            const what = "個人の認証（jai-tui の credentials.enc と secret.key、または JAI_API_KEY・JAI_USER_ID）";
+            return { available: false, code: "auth_missing", reason: studio ? `Studio の project の構成は在るが、JAI の${what}が無い。project で使う時も要る` : `JAI の${what}が無い` };
           }
           // SDK を後から置いた時の一覧は manifest（登録の時に固まる）より新しい。probe の度に置き場から読み直して返す。
           const catalog = jaiCatalogNow(o.sdk);

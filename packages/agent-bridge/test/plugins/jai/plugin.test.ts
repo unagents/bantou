@@ -224,7 +224,7 @@ describe("jai plugin", () => {
     text = null;
     assert.equal(createJaiPlugin({ sdk, launch: { command: "x", args: [], env: {} }, catalog: () => jaiCatalogNow(sdk) }).manifest.catalog, null);
   });
-  test("probe: catalog は置いた直後の probe で出る・壊れた時は無し。Studio の判定（設定が在る / 名前が無い / 形が崩れている）が probe から返る", async () => {
+  test("probe: catalog は置いた直後の probe で出る・壊れた時は無し。Studio の project の構成だけでは使えると答えない", async () => {
     let models: string | null = null;
     const sdkFiles = new Map<string, string>([
       [`/d/${JAI_SDK_PINNED_VERSION}/${JAI_SDK_STAMP}`, "a".repeat(64)], [`/d/${JAI_SDK_PINNED_VERSION}/package.json`, JSON.stringify({ version: JAI_SDK_PINNED_VERSION })],
@@ -249,11 +249,15 @@ describe("jai plugin", () => {
     models = "{bad";
     const r2 = await probe(withAuth);
     assert.equal(r2.available && r2.catalog, undefined, "壊れた時は一覧が無い（probe は使える）");
-    // Studio（個人の認証が無い host）
-    assert.equal((await probe({ ...tui("proj"), ...studio({ proj: { k: 1 } }) })).available, true, "project の設定が在る");
+    // Studio の project の構成だけ（個人の認証が無い host）では使えない。SDK は project の鍵で話す時も個人の認証を要る
+    const only = await probe({ ...tui("proj"), ...studio({ proj: { k: 1 } }) });
+    assert.equal(only.available === false && only.code, "auth_missing", "project の構成だけでは足りない");
+    assert.match(only.available === false ? only.reason : "", /Studio の project の構成は在る/);
     const noName = await probe({ ...tui("proj"), ...studio({ other: {} }) });
     assert.equal(noName.available === false && noName.code, "auth_missing", "名前が無い");
-    const bad = await probe({ ...tui("proj"), "/h/.config/jai-studio/config.json": "{not json" });
-    assert.equal(bad.available, true, "形が崩れていて分からない時は止めない");
+    assert.doesNotMatch(noName.available === false ? noName.reason : "Studio", /Studio/);
+    assert.equal((await probe({ ...withAuth, ...tui("proj"), ...studio({ proj: { k: 1 } }) })).available, true, "個人の認証と project の構成が在る");
+    const bad = await probe({ ...withAuth, ...tui("proj"), "/h/.config/jai-studio/config.json": "{not json" });
+    assert.equal(bad.available, true, "個人の認証が在れば、構成の崩れは起動の時の error に任せる");
   });
 });

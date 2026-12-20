@@ -1,6 +1,9 @@
 /** center の jai-supervisor の test のうち provider の側の物を、同じ題・同じ期待で plugin の対話に移した物（偽の実行子）。center の test は残す。 */
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRegistry, AgentRuntimeError, type AgentDeps, type AgentHandle, type RunRequest } from "@agent-hand/bantou-agent-bridge/runtime";
 import type { RunEnd, RuntimeEvent } from "@agent-hand/bantou-agent-bridge/runtime/events";
@@ -49,7 +52,7 @@ test("起動 → ready（status idle）→ 最初の発言が流れ、run.comple
   await t.until((e) => e.kind === "status" && e.state === "idle", t.seen.findIndex((e) => e.kind === "status" && e.state === "running"));
   assert.deepEqual(states(t.seen), ["idle", "running", "idle"]);
   assert.deepEqual(text(t.seen), ["echo hi"]);
-  assert.deepEqual(t.h.capabilities, { interrupt: true, setModel: "next_turn", setPermissionMode: false, steer: false, images: false, contextUsage: false, resume: true });
+  assert.deepEqual(t.h.capabilities, { interrupt: true, setModel: "next_turn", setPermissionMode: false, steer: true, images: false, contextUsage: false, resume: true });
   await t.h.close();
 });
 
@@ -68,7 +71,8 @@ test("start の項目が橋に渡る（MCP は stdio だけ）。setModel は待
   assert.equal(b.agent, "jai-default" in b ? "" : b.agent);
   assert.deepEqual(b.mcp, ["ok"]);
   assert.deepEqual(b.mcpServers.ok, { command: "node", args: ["--x=v1"], env: { K: "v1" } });
-  assert.equal(b.systemPrompt, "be brief");
+  assert.equal(b.instructions, "be brief", "追加の指示は、サブエージェントにも届く口で渡す");
+  assert.equal(b.systemPrompt, null);
   const notices = t.seen.filter((e) => e.kind === "notice" && e.code.startsWith("jai_mcp")) as { code: string; text: string }[];
   assert.deepEqual(notices.map((n) => n.code).sort(), ["jai_mcp_env_missing", "jai_mcp_unsupported"]);
   assert.ok(notices.every((n) => !n.text.includes("secret-url") && !n.text.includes("v1")));
@@ -224,4 +228,92 @@ test("添付は path を文に足す。子の stderr と設定の値は event �
   await t.h.close();
   const all = JSON.stringify(t.seen);
   assert.ok(!all.includes("fake session diagnostics") && !all.includes("sk-secret-value"));
+});
+
+test("run の途中の発言は今の run に合流する（steer）。started はその時に決着し、次の発言の started と取り違えない", async () => {
+  const t = start();
+  assert.equal(t.h.capabilities.steer, true);
+  const order: string[] = [];
+  const say = async (text: string) => {
+    const r = await t.h.send({ text });
+    assert.equal(r.accepted, true);
+    const s = (r as { started: Promise<{ ok: boolean }> }).started.then((v) => { order.push(`${text}:${v.ok}`); return v; });
+    return { queued: (r as { queued: boolean }).queued, s };
+  };
+  await (await say("hold")).s;
+  const joined = await say("joined");
+  assert.equal(joined.queued, true);
+  assert.deepEqual(await joined.s, { ok: true }, "合流した発言は、run の途中で決着する");
+  assert.ok(!t.seen.some((e) => e.kind === "turn_end"), "まだ同じ run の中");
+  await t.h.interrupt();
+  await t.until((e) => e.kind === "turn_end");
+  await t.until((e) => e.kind === "status" && e.state === "idle", t.seen.findIndex((e) => e.kind === "turn_end"));
+  assert.equal(t.seen.filter((e) => e.kind === "turn_end").length, 1, "発言 2 つに turn_end は 1 回");
+  const lost = await say("swallow"); // 合図の来ない発言。前の合流の待ちが残っていると、ここがずれる
+  await t.h.close();
+  assert.equal((await lost.s).ok, false);
+  assert.deepEqual(order, ["hold:true", "joined:true", "swallow:false"]);
+});
+
+const withRecords = (t: { after(f: () => void): void }) => {
+  const dir = mkdtempSync(join(tmpdir(), "jai-rec-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return join(dir, "records");
+};
+const ids = (seen: RuntimeEvent[]) => seen.filter((e) => e.kind === "provider_session") as { id: string; prev: string | null }[];
+
+test("1 回も話していない会話で実行子が落ちても、新しい会話で起こし直す（続きから始めようとしない）", async (tc) => {
+  const pids: number[] = [];
+  const t = start({ env: { FAKE_RECORDS: withRecords(tc) }, hooks: { onSpawn: (p) => pids.push(p.pid) } });
+  await t.until((e) => e.kind === "status" && e.state === "idle");
+  process.kill(pids[0]!, "SIGKILL");
+  const dv = await t.until((e) => e.kind === "divider");
+  await t.until((e) => e.kind === "status" && e.state === "idle", t.seen.indexOf(dv));
+  const s = ids(t.seen);
+  assert.equal(s.length, 2);
+  assert.equal(s[1]!.prev, s[0]!.id, "会話の id が替わった事を知らせる");
+  await t.h.send({ text: "hi" });
+  await t.until((e) => e.kind === "assistant_block" && e.text === "echo hi");
+  await t.h.close();
+});
+
+test("発言を渡した後、run の始まりの前に落ちた時: 記録が無ければ新しい会話で起こし直し、その発言の started は ok:false", async (tc) => {
+  const t = start({ env: { FAKE_RECORDS: withRecords(tc) } });
+  const r = await t.h.send({ text: "die-early" });
+  assert.equal((await (r as { started: Promise<{ ok: boolean }> }).started).ok, false);
+  const dv = await t.until((e) => e.kind === "divider");
+  await t.until((e) => e.kind === "status" && e.state === "idle", t.seen.indexOf(dv));
+  assert.equal(ids(t.seen).length, 2);
+  await t.h.close();
+});
+
+test("話した後に落ちた会話は、同じ会話を続きから起こす（新しい会話にしない）", async (tc) => {
+  const t = start({ env: { FAKE_RECORDS: withRecords(tc) } });
+  await t.h.send({ text: "die" });
+  const dv = await t.until((e) => e.kind === "divider");
+  await t.until((e) => e.kind === "status" && e.state === "idle", t.seen.indexOf(dv));
+  await t.h.send({ text: "params" });
+  const p = JSON.parse(((await t.until((e) => e.kind === "assistant_block", t.seen.indexOf(dv))) as { text: string }).text);
+  assert.equal(p.resume, ids(t.seen)[0]!.id);
+  assert.equal(ids(t.seen).length, 1);
+  await t.h.close();
+});
+
+test("問いの途中で実行子が落ちた後も、次の問いの後に running へ戻る（問いの数が狂わない）", async () => {
+  const pids: number[] = [];
+  let n = 0;
+  const t = start({ hooks: { onSpawn: (p) => pids.push(p.pid) } }, "normal", {
+    approval: (r) => (++n === 1 ? new Promise((_res, rej) => r.signal.addEventListener("abort", () => rej(new Error("aborted")))) : Promise.resolve({ decision: "allow" })),
+  });
+  await t.h.send({ text: "ask" });
+  await t.until((e) => e.kind === "status" && e.state === "waiting_ask");
+  process.kill(pids[0]!, "SIGKILL");
+  const dv = await t.until((e) => e.kind === "divider");
+  const idle = await t.until((e) => e.kind === "status" && e.state === "idle", t.seen.indexOf(dv));
+  const from = t.seen.indexOf(idle) + 1;
+  await t.h.send({ text: "ask" });
+  await t.until((e) => e.kind === "turn_end", from);
+  await t.until((e) => e.kind === "status" && e.state === "idle", from);
+  assert.deepEqual(states(t.seen.slice(from)), ["running", "waiting_ask", "running", "idle"]);
+  await t.h.close();
 });
