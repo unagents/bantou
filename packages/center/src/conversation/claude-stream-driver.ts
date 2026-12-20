@@ -9,6 +9,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { buildClaudeStreamArgs } from "../agents/claude/launch.js";
 import { withoutClaudeParentMarkers } from "../agents/claude/parent-env.js";
+import { isGroupAlive, killGroup as killGroupShared, LineSplitter } from "@agent-hand/bantou-agent-runtime/process";
 import { classifyStreamLine, type ClassifiedStreamLine } from "./types.js";
 
 export type ClaudeStreamExit = { code: number | null; signal: NodeJS.Signals | null };
@@ -48,21 +49,7 @@ export interface ClaudeStreamDriver {
   readonly exited: ClaudeStreamExit | null;
 }
 
-/** 行の途中で切れた chunk をつなぎ、行を返す（test 用に分けて出す）。 */
-export class LineSplitter {
-  private rest = "";
-  push(chunk: string): string[] {
-    const parts = (this.rest + chunk).split("\n");
-    this.rest = parts.pop() ?? "";
-    return parts;
-  }
-  /** 終わりに残った改行の無い行。 */
-  flush(): string[] {
-    const r = this.rest;
-    this.rest = "";
-    return r === "" ? [] : [r];
-  }
-}
+export { LineSplitter };
 
 /** 1 行（文字列）を見分ける。空行は undefined。JSON でない行は unknown（raw に本文）。 */
 export function classifyRawLine(text: string): ClassifiedStreamLine | undefined {
@@ -135,15 +122,7 @@ export function startClaudeStream(o: ClaudeStreamDriverOptions): ClaudeStreamDri
   });
 
   /** 子の process group が残っているか（leader が先に終わっても、孫の MCP server 等が居れば true）。 */
-  function groupAlive(): boolean {
-    if (child.pid === undefined) return false;
-    try {
-      process.kill(-child.pid, 0);
-      return true;
-    } catch {
-      return false;
-    }
-  }
+  const groupAlive = (): boolean => isGroupAlive(child.pid);
 
   function finish(e: ClaudeStreamExit) {
     if (exited) return;
@@ -154,19 +133,7 @@ export function startClaudeStream(o: ClaudeStreamDriverOptions): ClaudeStreamDri
     for (const w of waiters.splice(0)) w(e);
   }
 
-  function killGroup(sig: NodeJS.Signals) {
-    if (child.pid === undefined) return;
-    try {
-      process.kill(-child.pid, sig);
-    } catch {
-      if (exited || leaderExit) return;
-      try {
-        child.kill(sig);
-      } catch {
-        /* 居ない */
-      }
-    }
-  }
+  const killGroup = (sig: NodeJS.Signals): void => killGroupShared(child, sig, { skipFallback: () => exited !== null || leaderExit !== null });
 
   return {
     get pid() {

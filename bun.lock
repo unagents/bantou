@@ -5,6 +5,27 @@
     "": {
       "name": "bantou-monorepo",
     },
+    "packages/agent-plugins": {
+      "name": "@agent-hand/bantou-agent-plugins",
+      "version": "0.0.0",
+      "dependencies": {
+        "@agent-hand/bantou-agent-runtime": "workspace:*",
+      },
+      "devDependencies": {
+        "@types/node": "^22.0.0",
+        "tsx": "^4.19.0",
+        "typescript": "~5.9.0",
+      },
+    },
+    "packages/agent-runtime": {
+      "name": "@agent-hand/bantou-agent-runtime",
+      "version": "0.0.0",
+      "devDependencies": {
+        "@types/node": "^22.0.0",
+        "tsx": "^4.19.0",
+        "typescript": "~5.9.0",
+      },
+    },
     "packages/center": {
       "name": "@agent-hand/bantou-center",
       "version": "0.2.0",
@@ -12,6 +33,7 @@
         "bantou-center": "dist/cli.js",
       },
       "dependencies": {
+        "@agent-hand/bantou-agent-runtime": "workspace:*",
         "@agent-hand/bantou-protocol": "^0.2.0",
         "@jai-tools/agent-sdk": "^0.1.13",
         "@modelcontextprotocol/sdk": "1.32.2",
@@ -110,6 +132,7 @@
         "bantou": "bin/bantou.mjs",
       },
       "devDependencies": {
+        "@agent-hand/bantou-agent-runtime": "workspace:*",
         "@agent-hand/bantou-protocol": "^0.2.0",
         "@modelcontextprotocol/sdk": "^1.32.2",
         "@types/node": "^22.0.0",
@@ -161,6 +184,10 @@
     },
   },
   "packages": {
+    "@agent-hand/bantou-agent-plugins": ["@agent-hand/bantou-agent-plugins@workspace:packages/agent-plugins"],
+
+    "@agent-hand/bantou-agent-runtime": ["@agent-hand/bantou-agent-runtime@workspace:packages/agent-runtime"],
+
     "@agent-hand/bantou-center": ["@agent-hand/bantou-center@workspace:packages/center"],
 
     "@agent-hand/bantou-protocol": ["@agent-hand/bantou-protocol@workspace:packages/protocol"],

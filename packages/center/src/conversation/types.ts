@@ -11,23 +11,6 @@
  * ここは型だけ。実行時の値は小さな見分けの関数（`classifyStreamLine` 等）だけを置く。
  */
 
-/** 誰からの発言・返事か（desktop / web / 統括 / center 自身）。 */
-export type ClientRef = {
-  /** client の種類。今の client の識別（client-identity.ts）に合わせて緩い文字列で持つ */
-  kind: string;
-  /** client の id（端末ごと）。center 自身の発言（起動の指示・リセッション等）では無い */
-  id?: string;
-  /** 画面に出す名前 */
-  label?: string;
-};
-
-/** 発言に付けた添付（attachToSession が返す id）。 */
-export type AttachmentRef = {
-  id: string;
-  name?: string;
-  mimeType?: string;
-};
-
 /** 全 event に共通の頭。`seq` は session ごと・center の起動ごとに 1 から（設計 3.1、S5）。 */
 export type ConversationEventHead = {
   seq: number;
@@ -43,111 +26,21 @@ export function userMessageDisplayText(text: string): string {
   return text.trim() === "" ? IMAGE_ONLY_TEXT : text;
 }
 
-export type UserMessageBody = { kind: "user_message"; text: string; attachments?: AttachmentRef[]; from: ClientRef; queued: boolean; /** 再起動で claude に届かなかった発言（起こし直しの履歴にだけ付く） */ undelivered?: boolean };
-export type AssistantBlockBody = {
-  kind: "assistant_block";
-  messageId: string;
-  index: number;
-  block: "text" | "thinking";
-  /** thinking は空（本文は来ない。設計 1 の 16） */
-  text: string;
-  thinkingTokens?: number;
-  parentToolUseId?: string;
-};
-/** `truncated` の時 `originalBytes` = 切り詰める前の大きさ（JSON の UTF-8 の byte。設計 3.4.5） */
-export type ToolCallBody = { kind: "tool_call"; toolUseId: string; name: string; input: unknown; parentToolUseId?: string; truncated?: boolean; originalBytes?: number };
-/**
- * outcome は道具が失敗した訳でない時だけ付く: denied = 許可されなかった、interrupted = 利用者の中断・再起動で止まった（どちらも isError は true のまま。本当の失敗・成功では付かない）。
- * backgrounded は「background で起動した」知らせの結果（作業はまだ続く）。終わりは同じ toolUseId の task の phase "notification"。
- */
-export type ToolResultBody = { kind: "tool_result"; toolUseId: string; content: unknown; isError: boolean; outcome?: "denied" | "interrupted"; backgrounded?: true; parentToolUseId?: string; truncated?: boolean; originalBytes?: number };
-export type AskBody = {
-  kind: "ask";
-  askId: string;
-  type: "permission" | "question" | "plan";
-  toolName: string;
-  input: unknown;
-  description?: string;
-  suggestions?: unknown;
-  /** center の関門（一時チャット）が聞く理由の短い文。無ければ null。古い画面は無視する */
-  reason?: string | null;
-};
-export type AskResolvedBody = { kind: "ask_resolved"; askId: string; decision: "allow" | "deny" | "answered" | "cancelled"; by: ClientRef };
-/** taskId は task_id（無ければ tool_use_id）。toolUseId は task を起こした親の tool_use の id（task_updated は覚えた対応で埋める）。 */
-export type TaskBody = {
-  kind: "task";
-  taskId: string;
-  phase: "started" | "updated" | "notification";
-  toolUseId?: string;
-  summary?: string;
-  /** claude の task_type（"local_agent" = subagent、"local_bash" = shell 等）。古い claude には無い */
-  taskType?: string;
-  /** false = 前景（本体の turn が待っている）、true = background。updated の true は途中で background に移った印。古い claude には無い */
-  backgrounded?: boolean;
-  /** 終わり方（phase "notification" だけ）。claude の status のまま: "completed" / "failed"（0 以外の終了）/ "stopped"（中断・停止） */
-  taskStatus?: string;
-  /** subagent の中で起きた task */
-  ownedBySubagent?: true;
-};
-export type StatusBody = {
-  kind: "status";
-  state: "starting" | "idle" | "running" | "waiting_ask" | "stopped" | "error";
-  permissionMode?: string;
-  model?: string;
-};
-export type TurnEndBody = { kind: "turn_end"; result: "success" | "error" | "interrupted"; reason?: string };
-/** windowTokens・model は分かる時だけ（B10。claude の get_context_usage、codex の modelContextWindow） */
-export type ContextBody = { kind: "context"; totalTokens: number; percentage: number; windowTokens?: number; model?: string };
-export type DividerBody = { kind: "divider"; reason: "resession" | "wake" | "clear" | "compact" | "restart" | "migrated" };
-/** login 切れ = code "auth_required" */
-export type NoticeBody = { kind: "notice"; level: "info" | "warn" | "error"; code: string; text: string; /** permission_check_status だけ: 判定中の道具の id と、subagent の中なら agent の id（古い event には無い） */ toolUseId?: string; agentId?: string };
-/** client は覚えている分を捨て latest の頁から取り直す（S4・S5）。`epoch` は今の center の起動の印 */
-export type ResyncBody = { kind: "resync"; epoch: string };
-
-export type ConversationEventBody =
-  | UserMessageBody
-  | AssistantBlockBody
-  | ToolCallBody
-  | ToolResultBody
-  | AskBody
-  | AskResolvedBody
-  | TaskBody
-  | StatusBody
-  | TurnEndBody
-  | ContextBody
-  | DividerBody
-  | NoticeBody
-  | ResyncBody;
+// event の語彙（ClientRef・AttachmentRef・各 Body・ConversationEventBody・CONVERSATION_EVENT_KINDS）の正本は agent-runtime。
+// 解説の注釈もそこにある。center の中の import path を変えない為にここから再 export する。
+import type { AttachmentRef, ClientRef, ConversationEventBody, ConversationEventKind } from "@agent-hand/bantou-agent-runtime/events";
+export { CONVERSATION_EVENT_KINDS } from "@agent-hand/bantou-agent-runtime/events";
+export type {
+  AskBody, AskResolvedBody, AssistantBlockBody, AttachmentRef, ClientRef, ContextBody, ConversationEventBody, ConversationEventKind,
+  DividerBody, NoticeBody, ResyncBody, StatusBody, TaskBody, ToolCallBody, ToolResultBody, TurnEndBody, UserMessageBody,
+} from "@agent-hand/bantou-agent-runtime/events";
 
 /** center が buffer に入れ、client に配る会話の event（設計 3.1）。 */
 export type ConversationEvent = ConversationEventHead & ConversationEventBody;
 
-export type ConversationEventKind = ConversationEventBody["kind"];
 
 /** kind から event の型を引く。 */
 export type ConversationEventOf<K extends ConversationEventKind> = ConversationEventHead & Extract<ConversationEventBody, { kind: K }>;
-
-/** 全 kind の一覧（実行時の確かめ・GraphQL の enum の元）。型の一覧と食い違えば typecheck で落ちる。 */
-export const CONVERSATION_EVENT_KINDS = [
-  "user_message",
-  "assistant_block",
-  "tool_call",
-  "tool_result",
-  "ask",
-  "ask_resolved",
-  "task",
-  "status",
-  "turn_end",
-  "context",
-  "divider",
-  "notice",
-  "resync",
-] as const satisfies readonly ConversationEventKind[];
-
-// 一覧の漏れを型で検める（kind を足して一覧に足し忘れると、ここが never でなくなり落ちる）
-type _MissingKinds = Exclude<ConversationEventKind, (typeof CONVERSATION_EVENT_KINDS)[number]>;
-const _kindsComplete: [_MissingKinds] extends [never] ? true : false = true;
-void _kindsComplete;
 
 /** 進行中の block の文。live だけ配り、buffer に入れない（seq を持たない）。 */
 export type PartialEvent = { kind: "partial"; sessionId: string; messageId: string; index: number; textDelta: string; /** 思考の途中（文は空。画面は「考え中」を出す）。同じ messageId:index の assistant_block（thinking）で消える。 */ thinking?: boolean };
