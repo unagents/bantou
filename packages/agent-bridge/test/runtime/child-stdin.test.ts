@@ -193,3 +193,17 @@ test("child-stdin(守り): 口を引けない時は log を 1 回だけ出し、
   assert.equal(logs.length, 1);
   assert.match(logs[0]!, /見分けられない/);
 });
+
+test("child-stdin: 製品の最大の 1 行（画像 20 MB を base64 にした約 27 MB）を、少し遅れて読む子へ送れる（壊れた扱いにしない）", async () => {
+  const code = `let n = 0; setTimeout(() => { process.stdin.on("data", (b) => { n += b.length; if (n >= 27_000_001) process.stdout.write("got\\n"); }); }, 300)`;
+  const c = await start(code);
+  const line = "x".repeat(27_000_000) + "\n";
+  assert.equal(c.stdin.write(line), true);
+  assert.equal(c.stdin.open, true);
+  assert.deepEqual(c.broken, []);
+  while (!c.out().includes("got")) await once(c.child.stdout!, "data");
+  assert.equal(c.stdin.write("y\n"), true);
+  c.stdin.end();
+  await c.kill();
+  assert.deepEqual(c.broken, []);
+});
