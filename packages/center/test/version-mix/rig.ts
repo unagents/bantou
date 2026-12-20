@@ -25,19 +25,28 @@ export const FAKE_CLAUDE = join(here, "fake-claude.mjs");
 export interface Reply { to: string; workerId: string; status: string }
 export function repliesOf(ws: string, logs: string[]): Reply[] {
   const m = new Map<string, Reply>();
+  // 失敗の知らせは id に時刻が入る（n-…-<時刻>）。同じ worker に 2 回失敗が返れば 2 件と数える（worker ごとに 1 件に潰さない）。
+  // log の行（送れて file が消えた物も残る）の数と、送信箱に残る file の数の大きい方（file は log の行の前に置かれる・送れた file は消える）。
+  const nLog = new Map<string, number>(), nFile = new Map<string, number>();
   for (const l of logs) {
     for (const x of l.matchAll(/cap への返信を送信箱に置いた: to=(\S+) worker_id=(\S+) report-id=(\S+) (?:report|message) status=(\S+)/g)) m.set(x[3]!, { to: x[1]!, workerId: x[2]!, status: x[4]! });
-    for (const x of l.matchAll(/cap へ返信: to=(\S+) worker_id=(\S+) report status=failed/g)) m.set(`n:${x[1]}:${x[2]}`, { to: x[1]!, workerId: x[2]!, status: "failed" });
+    for (const x of l.matchAll(/cap へ返信: to=(\S+) worker_id=(\S+) report status=failed/g)) { const k = `${x[1]}\0${x[2]}`; nLog.set(k, (nLog.get(k) ?? 0) + 1); }
   }
   let files: string[] = [];
   try { files = readdirSync(join(ws, "outbox")).filter((f) => f.endsWith(".json")); } catch { /* まだ無い */ }
   for (const f of files) {
     try {
       const it = JSON.parse(readFileSync(join(ws, "outbox", f), "utf8")) as { id: string; to: string; worker_id: string; body: { status?: string } };
-      m.set(it.id.startsWith("n-") ? `n:${it.to}:${it.worker_id}` : it.id, { to: it.to, workerId: it.worker_id, status: String(it.body?.status) });
+      if (it.id.startsWith("n-")) { const k = `${it.to}\0${it.worker_id}`; nFile.set(k, (nFile.get(k) ?? 0) + 1); }
+      else m.set(it.id, { to: it.to, workerId: it.worker_id, status: String(it.body?.status) });
     } catch { /* 書いている途中・壊れた物 */ }
   }
-  return [...m.values()];
+  const out = [...m.values()];
+  for (const k of new Set([...nLog.keys(), ...nFile.keys()])) {
+    const [to, workerId] = k.split("\0") as [string, string];
+    for (let i = Math.max(nLog.get(k) ?? 0, nFile.get(k) ?? 0); i > 0; i--) out.push({ to, workerId, status: "failed" });
+  }
+  return out;
 }
 /** owner（to=<owner>-cap）宛ての返信の数。status を渡せばその status だけ。 */
 export const countReplies = (ws: string, logs: string[], owner: string, status?: string): number =>
@@ -95,7 +104,17 @@ const startOf = (pid: number): string | null => { try { const t = readFileSync(`
 const aliveT = (t: Tracked): boolean => startOf(t.pid) === t.start;
 const killT = (t: Tracked, sig: NodeJS.Signals): void => { if (aliveT(t)) { try { process.kill(t.pid, sig); } catch { /* もう無い */ } try { process.kill(-t.pid, sig); } catch { /* group が無い */ } } };
 const killGroup = (c: ChildProcess): void => { if (c.exitCode === null && c.signalCode === null && c.pid) { try { process.kill(-c.pid, "SIGKILL"); } catch { /* もう無い */ } } };
-const sweepAll = (): void => { for (const c of liveChildren) killGroup(c); for (const t of tracked) killT(t, "SIGKILL"); };
+/** 偽の CLI が起きた時に足した「番号 起動時刻」の file（FAKE_PIDS）。そこに在り、起動時刻が一致する物だけを止める。名前・path では探さない。 */
+const fakeFiles = new Set<string>();
+export function sweepFakes(file: string): void {
+  let txt = ""; try { txt = readFileSync(file, "utf8"); } catch { return; }
+  for (const l of txt.split("\n")) {
+    const [p, st] = l.split(" "); const pid = Number(p);
+    if (Number.isInteger(pid) && pid > 0 && st && startOf(pid) === st) { try { process.kill(pid, "SIGKILL"); } catch { /* もう無い */ } }
+  }
+}
+export const fakesAlive = (file: string): number[] => { let txt = ""; try { txt = readFileSync(file, "utf8"); } catch { return []; } return txt.split("\n").map((l) => l.split(" ")).filter(([p, st]) => st && startOf(Number(p)) === st).map(([p]) => Number(p)); };
+const sweepAll = (): void => { for (const c of liveChildren) killGroup(c); for (const t of tracked) killT(t, "SIGKILL"); for (const f of fakeFiles) sweepFakes(f); };
 let hooked = false;
 function hook(): void {
   if (hooked) return; hooked = true;
@@ -104,6 +123,7 @@ function hook(): void {
 }
 /** 台の workspace の state（server.lock・server.ready）から、0.13.0 の親と子の番号を控える（起動時刻の token つき）。 */
 async function trackNpmPids(ws: string, what: string): Promise<Tracked[]> {
+  if (!existsSync("/proc/self/stat")) throw new Error("この host には /proc が無い（macOS など）: 0.13.0 の親・子の番号と起動時刻を控えられず、後始末で止められない。Linux で流す");
   const got = new Map<number, Tracked>();
   const end = Date.now() + 15_000;
   const read = (f: string): Record<string, unknown> | null => { try { return JSON.parse(readFileSync(join(ws, f), "utf8")); } catch { return null; } };
@@ -130,6 +150,7 @@ export async function mkRig(maxParallel = 2): Promise<Rig> {
   await mkdir(ws, { recursive: true });
   const port = await freePort();
   hook();
+  const fakePids = join(dir, "fakepids"); writeFileSync(fakePids, ""); fakeFiles.add(fakePids);
   // PATH の先頭に、偽の claude・codex（起動されたら記録する）。Server が PATH の本物を拾わない事を、記録で確かめる
   const bin = join(dir, "bin"); await mkdir(bin, { recursive: true });
   const hitLog = join(dir, "pathhit.log"); writeFileSync(hitLog, "");
@@ -138,13 +159,14 @@ export async function mkRig(maxParallel = 2): Promise<Rig> {
     dir, ws, ctl: join(dir, "ctl"), count: join(dir, "count"), port, configPath: join(dir, "config.json"), brokerUrl: `http://127.0.0.1:${port}`,
     write: async (extra = {}) => writeFile(r.configPath, JSON.stringify({
       workspace: ws, broker: { port, bind: "127.0.0.1", discovery: "off" }, mcp: { port: 0, bind: "127.0.0.1" },
-      session: { claude: FAKE_CLAUDE, maxParallel, env: { FAKE_CTL: r.ctl, FAKE_COUNT: r.count } },
+      session: { claude: FAKE_CLAUDE, maxParallel, env: { FAKE_CTL: r.ctl, FAKE_COUNT: r.count, FAKE_PIDS: fakePids } },
       update: { checkIntervalMs: 86_400_000 }, ...extra,
     })),
     setCtl: (v) => writeFile(r.ctl, v),
     calls: async () => { try { return (await import("node:fs/promises")).readFile(r.count, "utf8").then((s) => s.length); } catch { return 0; } },
     pathHits: () => readFileSync(hitLog, "utf8").split("\n").filter((l) => l && !/ --version$/.test(l)),
     done: async () => {
+      sweepFakes(fakePids); fakeFiles.delete(fakePids); // この台の偽の CLI（Server の group の外に残る物）
       const hits = r.pathHits(); // PATH の偽の claude・codex が（--version の確かめ以外で）起動されていれば、Server が PATH の CLI を拾った
       await rm(dir, { recursive: true, force: true });
       if (hits.length) throw new Error(`Server が PATH の claude・codex を起動した: ${hits.join(" | ")}`);
@@ -156,7 +178,7 @@ export async function mkRig(maxParallel = 2): Promise<Rig> {
   return r;
 }
 
-const envOf = (rig: Rig, extra: Record<string, string> = {}): NodeJS.ProcessEnv => ({ ...extra, PATH: `${join(rig.dir, "bin")}:${dirname(process.execPath)}:/usr/bin:/bin`, LANG: "en_US.UTF-8", HOME: rig.dir, TMPDIR: rig.dir, AGENT_MESSENGER_HOST: "127.0.0.1", AGENT_MESSENGER_PORT: String(rig.port), AGENT_MESSENGER_DISCOVERY: "off", BANTOU_SERVER_HOST_LOCK: join(rig.dir, "host.lock") });
+const envOf = (rig: Rig, extra: Record<string, string> = {}): NodeJS.ProcessEnv => ({ ...extra, PATH: `${join(rig.dir, "bin")}:${dirname(process.execPath)}:/usr/bin:/bin`, LANG: "en_US.UTF-8", HOME: rig.dir, TMPDIR: rig.dir, AGENT_MESSENGER_HOST: "127.0.0.1", AGENT_MESSENGER_PORT: String(rig.port), AGENT_MESSENGER_DISCOVERY: "off", FAKE_PIDS: join(rig.dir, "fakepids"), BANTOU_SERVER_HOST_LOCK: join(rig.dir, "host.lock") });
 
 export interface Srv { name: string; pid: number; pids: number[]; stop(): Promise<void>; kill(): Promise<void>; log(): string }
 /** Server を別の process で起こす（起きない時・止める時は group ごと掃く）。 */

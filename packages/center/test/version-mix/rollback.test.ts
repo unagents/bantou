@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { countReplies, FAKE_CLAUDE, loadCenter, mkRig, NEW_ROOT, sleep, startNewServer, startNpmServer, until, type Rig, type Srv } from "./rig";
+import { countReplies, fakesAlive, FAKE_CLAUDE, sweepFakes, loadCenter, mkRig, NEW_ROOT, sleep, startNewServer, startNpmServer, until, type Rig, type Srv } from "./rig";
 
 const sha = (p: string): string => (existsSync(p) ? createHash("sha256").update(readFileSync(p)).digest("hex") : "(無い)");
 const save = (scene: string, v: unknown): void => console.log(`RECORD ${scene}: ${JSON.stringify(v)}`);
@@ -18,7 +18,7 @@ const wsFiles = (rig: Rig): Record<string, string> => { const o: Record<string, 
 async function mk() {
   const rig = await mkRig(1);
   const gate = join(rig.dir, "gate"); const fakeLog = join(rig.dir, "fake.log"); writeFileSync(fakeLog, "");
-  await rig.write({ agents: { allowed: ["claude", "codex"] }, session: { claude: FAKE_CLAUDE, maxParallel: 1, env: { FAKE_CTL: rig.ctl, FAKE_COUNT: rig.count, FAKE_LOG: fakeLog } } });
+  await rig.write({ agents: { allowed: ["claude", "codex"] }, session: { claude: FAKE_CLAUDE, maxParallel: 1, env: { FAKE_CTL: rig.ctl, FAKE_COUNT: rig.count, FAKE_LOG: fakeLog, FAKE_PIDS: join(rig.dir, "fakepids") } } });
   await rig.setCtl(`gate:${gate}`);
   const all: Srv[] = []; let cur = { name: "" }; const sel = new Map<string, string>(); let models: Record<string, string> = {};
   let c: any;
@@ -129,5 +129,30 @@ test("途中が codex を選んだ作業の時に新しい Server を止め、0.
     r.cliNewAgain = logLines(t.fakeLog).slice(mark2); r.repliesNewAgain = { failed: t.placed("pmX", "failed"), success: t.placed("pmX", "success") }; r.newLogTail = nu2.log().slice(-1500); r.stateNew = wsFiles(t.rig);
     save("途中が codex の作業で 0.13.0 へ戻す", r);
     assert.equal(cliCounts(t.fakeLog).claude ?? 0, 0, "codex を選んだ作業が Claude で起こし直されない");
+  } catch (e) { r.error = String(e); save("途中の記録（失敗）", r); throw e; } finally { await t.finish(); }
+});
+
+test("途中が codex の作業で、新しい Server を止め、その worker の process も終わった後に 0.13.0 を起こす。失敗が 1 回返る", { timeout: 300_000 }, async () => {
+  const t = await mk(); const r: Record<string, unknown> = {};
+  try {
+    const nu = await t.up("new");
+    t.setModels({ claude: "", codex: "m1" });
+    await t.send("pmZ", "codex");
+    const pidsFile = join(t.rig.dir, "fakepids");
+    await until(() => logLines(t.fakeLog).some((l) => l.includes(" codex ")) && logLines(pidsFile).length >= 1, 20_000, "codex の起動と番号の記録", t.logs);
+    await nu.stop();
+    // worker の process が Server を止めても残っている事を確かめてから、その物（番号と起動時刻が一致）だけを終える
+    r.aliveAfterNewStop = fakesAlive(pidsFile).length;
+    sweepFakes(pidsFile);
+    await until(() => fakesAlive(pidsFile).length === 0, 10_000, "worker の process が終わる");
+    const old = await t.up("npm");
+    assert.equal((await t.c.link.freshServerInfo(old.name, 8000)).info?.version, "0.13.0", "戻した process は 0.13.0");
+    // 製品の動き（記録）: worker が先に消えていても、0.13.0 は起きた時の残りの記録から失敗を返すはず。0 回なら親が待ち続ける
+    try { await until(() => t.placed("pmZ", "failed") >= 1, 30_000, "0.13.0 が返す failed の返信", t.logs); } catch (e) { r.noFailed = String(e).split("\n")[0]; }
+    await sleep(2000);
+    r.replies = { failed: t.placed("pmZ", "failed"), success: t.placed("pmZ", "success"), all: t.placed("pmZ") }; r.oldLogTail = old.log().slice(-1500);
+    save("worker が先に消えていた場面で 0.13.0 を起こす", r);
+    assert.equal(t.placed("pmZ", "failed"), 1, "worker が先に消えていても、失敗が 1 回返る");
+    assert.equal(t.placed("pmZ", "success"), 0, "成功は 0 回");
   } catch (e) { r.error = String(e); save("途中の記録（失敗）", r); throw e; } finally { await t.finish(); }
 });
