@@ -307,6 +307,10 @@ export function createRolloutThread(since: number): RolloutThread {
   let startedAt = 0;
   let lastAt = 0;
   let lastOrdinal = -1;
+  const startedIds = new Set<string>(); // 始まった turn / 終わった turn の id（置き換わった file に同じ turn が戻ってきても、もう一度出さない）
+  const endedIds = new Set<string>();
+  let replayStarted = new Set<string>();
+  let replayEnded = new Set<string>();
   let seen: { at: number; ordinal: number } | null = null;
   let model: string | undefined;
   let windowTokens: number | null = null;
@@ -327,6 +331,8 @@ export function createRolloutThread(since: number): RolloutThread {
     },
     replaced() {
       seen = { at: lastAt, ordinal: lastOrdinal };
+      replayStarted = new Set(startedIds);
+      replayEnded = new Set(endedIds);
     },
     line(text, now) {
       const none = { events: [], facts: [] };
@@ -358,6 +364,8 @@ export function createRolloutThread(since: number): RolloutThread {
       if (f.type === "turn-started") {
         windowTokens = f.windowTokens ?? windowTokens;
         if (turn && turn.id === f.turnId) return none;
+        if (f.turnId !== null && replayStarted.has(f.turnId)) return none; // 置き換わる前に出した turn が、時刻を変えて戻った
+        if (f.turnId !== null) startedIds.add(f.turnId);
         overtaken = turn?.id ?? null;
         turn = { id: f.turnId };
         startedAt = at;
@@ -366,6 +374,8 @@ export function createRolloutThread(since: number): RolloutThread {
       if (f.type === "turn-ended") {
         // 同じ終わりをもう一度・後から始まった turn に追い越された turn の終わり
         if (f.turnId !== null && (f.turnId === lastEnded || (f.turnId === overtaken && turn?.id !== f.turnId))) return none;
+        if (f.turnId !== null && replayEnded.has(f.turnId)) return none;
+        if (f.turnId !== null) endedIds.add(f.turnId);
         lastEnded = f.turnId;
         turn = null;
         return { events: [{ type: "turn-ended", at, outcome: f.outcome, lastMessage: f.lastMessage, ...(f.errorKind !== undefined ? { errorKind: f.errorKind, errorClass: errorClassOf(f.errorKind) } : {}) }], facts: [f] };

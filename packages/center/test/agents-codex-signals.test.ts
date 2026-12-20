@@ -353,6 +353,49 @@ test("読み手: 記録が消えている間に読んでも、同じ内容を含
   assert.doesNotMatch(out, /turn-ended/, out);
 });
 
+test("読み手: 同じ内容を含んで戻った file に足された新しい行の event は出す", async (t) => {
+  const clock = { ms: 0 };
+  const g = stage(t, clock);
+  g.start();
+  g.open(A);
+  g.started(A, "a");
+  g.ended(A, "a");
+  assert.match(await g.next(), /turn-ended/);
+  rmSync(g.path(A));
+  clock.ms += 100;
+  await g.next();
+  g.open(A);
+  g.started(A, "a");
+  g.ended(A, "a");
+  g.started(A, "b");
+  g.ended(A, "b");
+  clock.ms += 100;
+  const out = await g.next();
+  assert.equal(out.split(" | ").filter((e) => e === "turn-started").length, 1, out);
+  assert.match(out, /turn-ended complete "b"/, out);
+  assert.doesNotMatch(out, /turn-ended complete "a"/, out);
+});
+
+test("読み手: 消えて戻った file の中身が別の会話に替わっていたら、新しい会話の event を普通に出す", async (t) => {
+  const clock = { ms: 0 };
+  const g = stage(t, clock);
+  g.start();
+  g.open(A);
+  g.started(A, "a");
+  g.ended(A, "a");
+  assert.match(await g.next(), /turn-ended/);
+  rmSync(g.path(A));
+  clock.ms += 100;
+  await g.next();
+  g.open(A);
+  g.started(A, "x");
+  g.ended(A, "x");
+  clock.ms += 100;
+  const out = await g.next();
+  assert.match(out, /turn-started/, out);
+  assert.match(out, /turn-ended complete "x"/, out);
+});
+
 test("読み手: 会話を移る時、前の会話の最後に書かれた終わりを落とさない", async (t) => {
   const clock = { ms: 0 };
   const g = stage(t, clock);
