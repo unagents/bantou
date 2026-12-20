@@ -290,19 +290,18 @@ test("checkAgentSelection: 使える / 知らない plugin / 知らない model 
   }
 });
 
-test("isWorkerCapabilities: 崩れた能力は無効（重複 / 空 id / defaultModelId が models に無い / 上限超え / 余りの key）", () => {
+test("isWorkerCapabilities: 崩れた能力は無効（重複 / 空 id / defaultModelId が models に無い / 上限超え）", () => {
   const a = (x) => ({ launchSchemaVersion: 1, agents: [{ pluginId: "codex", models: [{ modelId: "m", label: "l" }], ...x }] });
   assert.ok(now.isWorkerCapabilities(a({})) && now.isWorkerCapabilities(a({ defaultModelId: "m" })));
   assert.ok(now.isWorkerCapabilities({ launchSchemaVersion: 1, agents: [] }));
   const ng = [
-    a({ defaultModelId: "zz" }), a({ defaultModelId: "" }), a({ pluginId: "" }), a({ pluginId: "Codex" }), a({ extra: 1 }),
+    a({ defaultModelId: "zz" }), a({ defaultModelId: "" }), a({ pluginId: "" }), a({ pluginId: "Codex" }),
     a({ models: [{ modelId: "", label: "l" }] }), a({ models: [{ modelId: "m", label: "" }] }), a({ models: [{ modelId: 3, label: "l" }] }),
-    a({ models: [{ modelId: "m", label: "l" }, { modelId: "m", label: "l2" }] }), a({ models: [{ modelId: "m", label: "l", path: "/x" }] }),
+    a({ models: [{ modelId: "m", label: "l" }, { modelId: "m", label: "l2" }] }),
     a({ models: [{ modelId: "m", label: "l".repeat(201) }] }), a({ models: [{ modelId: "-m", label: "l" }] }),
-    a({ models: Array.from({ length: 65 }, (_, i) => ({ modelId: `m${i}`, label: "l" })) }),
+    a({ models: Array.from({ length: 201 }, (_, i) => ({ modelId: `m${i}`, label: "l" })) }),
     { launchSchemaVersion: 1, agents: [a({}).agents[0], a({}).agents[0]] },
     { launchSchemaVersion: 1, agents: Array.from({ length: 17 }, (_, i) => ({ pluginId: `p${i}`, models: [] })) },
-    { launchSchemaVersion: 1, agents: [], extra: 1 },
   ];
   for (const x of ng) assert.equal(now.isWorkerCapabilities(x), false, JSON.stringify(x).slice(0, 80));
   // 崩れていても server-info の答え自体は読める
@@ -379,4 +378,52 @@ test("理由の種類は型付きで 6 つ。知らない plugin / model は che
   reasons.add(now.checkAgentSelection(caps, { ...sel, modelId: "zz" }).reason);
   assert.deepEqual([...reasons].sort(), ["legacy-conflict", "malformed", "unknown-model", "unknown-plugin", "unsupported-version"]);
   // unavailable-plugin は server が、能力に載せた plugin を起動の時点で使えなかった時に使う（型だけで、guard は返さない）
+});
+
+test("能力の通知の知らない key（将来の版が足す項目）は無視する: 選択は照らせて、readWorkerCapabilities は既知の key だけを写す", () => {
+  const future = JSON.parse(JSON.stringify(caps));
+  future.updatedAt = "2027-01-01";
+  future.agents[1].label = "Codex";
+  future.agents[1].models[0].description = "x";
+  const rows = [
+    ["top", { ...caps, updatedAt: "x" }],
+    ["agent", { ...caps, agents: [caps.agents[0], { ...caps.agents[1], label: "Codex" }] }],
+    ["model", { ...caps, agents: [caps.agents[0], { ...caps.agents[1], models: [{ ...caps.agents[1].models[0], description: "x" }] }] }],
+    ["__proto__", JSON.parse(`{"__proto__":{"x":1},"launchSchemaVersion":1,"agents":${JSON.stringify(caps.agents)}}`)],
+    ["全部", future],
+  ];
+  for (const [name, v] of rows) {
+    const got = now.parseServerInfoReply(JSON.stringify({ ...infoNew, workerCapabilities: v })).workerCapabilities;
+    assert.equal(now.isWorkerCapabilities(got), true, name);
+    assert.deepEqual(now.checkAgentSelection(got, sel), { ok: true }, name);
+    assert.deepEqual(now.checkAgentSelection(got, { ...sel, pluginId: "claude", modelId: "sonnet" }), { ok: true }, name);
+    const read = now.readWorkerCapabilities(v);
+    assert.deepEqual(read, caps, name);
+    assert.equal(JSON.stringify(read), JSON.stringify(caps), name);
+  }
+  assert.equal(future.agents[1].label, "Codex", "元の値は変えない");
+  // 既知の key が崩れていれば、今までどおり無効（知らない key が在っても無くても）
+  for (const bad of [undefined, null, "x", [], {}, { ...caps, launchSchemaVersion: 2 }, { ...future, agents: [{ ...future.agents[0], defaultModelId: "zz" }] }, { ...caps, agents: [{ pluginId: "codex", label: "Codex" }] }]) {
+    assert.equal(now.readWorkerCapabilities(bad), undefined, JSON.stringify(bad));
+    assert.deepEqual(now.checkAgentSelection(bad, sel), { ok: false, reason: "unsupported-server" });
+  }
+});
+
+test("選択が在れば、旧い項目は在るか無いかだけを見る: 値の形が崩れていても legacy-conflict で親に返せる", () => {
+  const broken = [{ model: null }, { model: "" }, { model: "-x" }, { model: "a b" }, { model: 1 }, { workerArgs: null }, { workerArgs: "x" }, { workerArgs: [1] }, { workerArgs: ["a\0"] }, { model: "", workerArgs: "x" }];
+  for (const x of broken) {
+    const name = JSON.stringify(x);
+    const m = { ...base, ...x, agentSelection: sel };
+    for (const c of [now.classifyLaunch(m), now.parseLaunch(JSON.stringify(m))]) assert.deepEqual(c, { kind: "invalid-selection", parentId: "pm1-cap", reason: "legacy-conflict" }, name);
+    assert.equal(now.isLaunchMessage(m), false, name);
+    assert.equal(now.parseServerMessage(JSON.stringify(m)), undefined, name);
+    // 選択も崩れていれば、選択の理由を返す
+    assert.deepEqual(now.classifyLaunch({ ...m, agentSelection: { ...sel, version: 2 } }), { kind: "invalid-selection", parentId: "pm1-cap", reason: "unsupported-version" }, name);
+    assert.equal(now.classifyLaunch({ ...m, agentSelection: null }).reason, "malformed", name);
+    // 選択が無ければ 2.4.0 と同じ（launch ではない）。parent-id が読めなければ、返す先が無いので launch ではない
+    assert.equal(now.classifyLaunch({ ...base, ...x }).kind, "not-launch", name);
+    assert.equal(old24.isLaunchMessage({ ...base, ...x }), false, name);
+    for (const id of ["", null, 1, "a\0"]) assert.equal(now.classifyLaunch({ ...m, "parent-id": id }).kind, "not-launch", name);
+    for (const y of [{ protocol: "x" }, { callType: "reply" }, { order: "stop" }]) assert.equal(now.classifyLaunch({ ...m, ...y }).kind, "not-launch", name);
+  }
 });
