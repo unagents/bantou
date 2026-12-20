@@ -1,7 +1,7 @@
 // The agent list as one screen reads it (named-agents.md A.5): read once, then kept by `namedAgentChanged`. Without that stream (an older
 // center, or a browser that may not keep one more connection, see `canStreamAgents`) it is read again at an interval.
 import { onBeforeUnmount, ref } from "vue";
-import { canStreamAgents, namedAgentList, namedAgentsLegacy, namedAgentsNoColor, onNamedAgentChanged, type NamedAgent } from "../api/center";
+import { canStreamAgents, namedAgentList, namedAgentsHaveModel, namedAgentsLegacy, namedAgentsNoColor, onNamedAgentChanged, type NamedAgent } from "../api/center";
 import { onSessionsChanged } from "../api/sessions";
 import { isSchemaRejection } from "../api/session-changes-util";
 import { setAgentColors, setNamedAgentCount } from "./agentView";
@@ -18,6 +18,8 @@ export function useAgentList(follow: "always" | "empty" = "always") {
   const legacy = ref(false);
   /** The center is older than 0.1.112: no colour, no new-session default (nothing to choose). */
   const noColor = ref(false);
+  /** The center has no default-model choice (older than it): the model field says to update the center. */
+  const noModel = ref(false);
   let started = false;
   let gone = false;
   let stopStream: (() => void) | null = null;
@@ -55,6 +57,7 @@ export function useAgentList(follow: "always" | "empty" = "always") {
       if (gone || read !== reads) return; // a later read answers
       legacy.value = old;
       noColor.value = await namedAgentsNoColor();
+      noModel.value = !(await namedAgentsHaveModel());
       answeredAt = Date.now();
       show(mergeAgentList(list, during));
     } catch (e) {
@@ -146,5 +149,5 @@ export function useAgentList(follow: "always" | "empty" = "always") {
     if (timer) clearTimeout(timer);
     if (started) document.removeEventListener("visibilitychange", onVisible);
   });
-  return { state, rows, legacy, noColor, reload, afterLogin, start };
+  return { state, rows, legacy, noColor, noModel, reload, afterLogin, start };
 }

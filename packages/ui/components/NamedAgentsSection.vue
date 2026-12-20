@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { agentExecutableCheck, agentLoginAttemptGet, agentLoginCheck, namedAgentDelete, namedAgentSetDefault, namedAgentUpdate, type NamedAgent, type NamedAgentKind } from "../api/center";
+import { agentExecutableCheck, agentLoginAttemptGet, agentLoginCheck, namedAgentDelete, namedAgentSetDefault, namedAgentUpdate, agentErrorText, fetchKindModels, type KindModels, type NamedAgent, type NamedAgentKind } from "../api/center";
 import { isSchemaRejection } from "../api/session-changes-util";
 import { fetchNoLoginKinds } from "../api/agent-options";
 import { useAgentList } from "../composables/agentList";
@@ -143,6 +143,12 @@ const editPath = ref("");
 const editColor = ref("indigo");
 const editError = ref<string | null>(null);
 const editSaving = ref(false);
+/** The model picked in the form (null: not picked / untouched; only a picked one is sent). */
+const editModel = ref<string | null>(null);
+/** null: an older center (no lists). undefined: not read yet. */
+const kindModels = ref<KindModels[] | null | undefined>(undefined);
+const kindModelOf = (kind: string) => (kindModels.value ? kindModels.value.find((k) => k.id === kind) ?? null : kindModels.value);
+const modelShown = (a: NamedAgent) => !list.noModel.value && kindModels.value !== null;
 /** The sessions the changed path counts for from their next start (the answer's `sessions`). */
 const nextStart = ref<{ id: string; sessions: string[] } | null>(null);
 
@@ -172,8 +178,11 @@ function startEdit(a: NamedAgent) {
   editColor.value = a.color ?? "indigo";
   editPath.value = a.path ?? "";
   editError.value = null;
+  editModel.value = a.defaultModelUsable ? (a.defaultModelId ?? null) : null;
+  if (!list.noModel.value && kindModels.value === undefined) void fetchKindModels().then((l) => (kindModels.value = l)).catch(() => (kindModels.value = []));
 }
 async function saveEdit(a: NamedAgent) {
+  if (editSaving.value) return;
   editSaving.value = true;
   editError.value = null;
   try {
@@ -183,29 +192,32 @@ async function saveEdit(a: NamedAgent) {
       ...(editName.value.trim() !== a.name ? { name: editName.value.trim() } : {}),
       ...(pathChanged ? (path ? { path } : { clearPath: true }) : {}),
       ...(!list.noColor.value && editColor.value !== (a.color ?? "indigo") ? { color: editColor.value } : {}),
+      ...(editModel.value && editModel.value !== a.defaultModelId ? { defaultModelId: editModel.value } : {}),
     });
     nextStart.value = pathChanged && res.sessions.length ? { id: a.id, sessions: res.sessions } : null;
     editId.value = null;
     await load(true);
   } catch (e) {
-    editError.value = messageOf(e);
+    editError.value = agentErrorText(e);
+    await load(true);
   } finally {
     editSaving.value = false;
   }
 }
 
 // --- the new-session default (0.1.112; a 0.1.111 center has none) ---
-const defaultId = computed(() => rows.value.find((r) => r.isNewSessionDefault)?.id ?? "");
 const defaultSaving = ref(false);
 const defaultError = ref<string | null>(null);
+/** 「既定にする」: one press at a time; a failure reads the list again, so the old mark comes back. */
 async function setDefault(id: string) {
+  if (defaultSaving.value) return;
   defaultSaving.value = true;
   defaultError.value = null;
   try {
-    await namedAgentSetDefault(id || null);
+    await namedAgentSetDefault(id);
     await load(true);
   } catch (e) {
-    defaultError.value = messageOf(e);
+    defaultError.value = agentErrorText(e);
     await load(true);
   } finally {
     defaultSaving.value = false;
@@ -232,6 +244,7 @@ async function remove() {
   }
 }
 
+const modelLabel = (a: NamedAgent) => kindModelOf(a.kind)?.models.find((m) => m.id === a.defaultModelId)?.label ?? a.defaultModelId;
 const menuOf = (a: NamedAgent) => [
   ...(loginSupported.value !== false && !noLoginKinds.value.includes(a.kind)
     ? [
@@ -272,23 +285,9 @@ const menuOf = (a: NamedAgent) => [
     <p v-else-if="loadError" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="named-agents-error">{{ loadError }}</p>
     <p v-if="!loading && !unsupported" class="text-cork-muted text-xs" data-testid="named-agents-note">ログインはエージェントごと。skill・command・過去の会話は共通</p>
 
-    <div v-if="!loading && !unsupported && !list.noColor.value && rows.length" class="flex flex-col gap-1" data-testid="named-agents-default">
-      <label class="text-sm font-medium" for="named-agents-default-select">新しい session の既定</label>
-      <select
-        id="named-agents-default-select"
-        class="border-cork-border bg-cork-surface text-cork-text min-h-11 w-full max-w-sm rounded border px-2 text-sm"
-        :value="defaultId"
-        :disabled="defaultSaving"
-        data-testid="named-agents-default-select"
-        @change="setDefault(($event.target as HTMLSelectElement).value)"
-      >
-        <option value="">無し（session を作る時に選ぶ）</option>
-        <option v-for="r in rows" :key="r.id" :value="r.id">{{ r.name }}</option>
-      </select>
-      <p v-if="defaultError" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="named-agents-default-error">{{ defaultError }}</p>
-    </div>
+    <p v-if="defaultError" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="named-agents-default-error">{{ defaultError }}</p>
 
-    <AddAgentWizard v-if="wizardOpen" ref="wizard" v-model:open="wizardOpen" :existing="rows.map((r) => r.name)" :existing-colors="list.noColor.value ? null : rows.map((r) => r.color ?? 'indigo')" :paste="!list.legacy.value" :can-login="loginSupported !== false" @changed="onWizardChanged" />
+    <AddAgentWizard v-if="wizardOpen" ref="wizard" v-model:open="wizardOpen" :existing="rows.map((r) => r.name)" :existing-colors="list.noColor.value ? null : rows.map((r) => r.color ?? 'indigo')" :paste="!list.legacy.value" :models="!list.noModel.value" :can-login="loginSupported !== false" @changed="onWizardChanged" />
 
     <ul v-if="!loading && !unsupported" class="flex flex-col gap-2" data-testid="named-agent-list">
       <li
@@ -304,6 +303,17 @@ const menuOf = (a: NamedAgent) => [
             </UFormField>
             <UFormField v-if="!list.noColor.value" label="色">
               <AgentColorPicker v-model="editColor" testid="named-agent-edit-color" />
+            </UFormField>
+            <UFormField v-if="modelShown(a)" label="既定のモデル">
+              <AgentModelSelect
+                v-model="editModel"
+                :kind="kindModelOf(a.kind)"
+                :current="{ id: a.defaultModelId, usable: a.defaultModelUsable }"
+                testid="named-agent-edit-model"
+              />
+            </UFormField>
+            <UFormField v-else-if="list.noModel.value" label="既定のモデル">
+              <p class="text-cork-muted text-xs" data-testid="named-agent-edit-model-old">center を更新すると選べます</p>
             </UFormField>
             <UFormField label="実行 file の path（任意。空なら既定）">
               <div class="flex gap-2">
@@ -322,8 +332,8 @@ const menuOf = (a: NamedAgent) => [
             <p v-if="editCheckResult?.warning" class="text-cork-warning-text text-xs whitespace-pre-wrap" data-testid="named-agent-edit-check-warning">注意: {{ editCheckResult.warning }}</p>
             <p v-if="editError" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="named-agent-edit-error">{{ editError }}</p>
             <div class="flex justify-end gap-2">
-              <UButton size="sm" variant="ghost" color="neutral" label="やめる" @click="editId = null" />
-              <UButton size="sm" label="保存" :loading="editSaving" data-testid="named-agent-edit-save" @click="saveEdit(a)" />
+              <UButton size="sm" variant="ghost" color="neutral" label="やめる" :disabled="editSaving" @click="editId = null" />
+              <UButton size="sm" label="保存" :loading="editSaving" :disabled="editSaving" data-testid="named-agent-edit-save" @click="saveEdit(a)" />
             </div>
           </div>
         </template>
@@ -342,7 +352,7 @@ const menuOf = (a: NamedAgent) => [
               />
               <span class="truncate text-sm font-medium" data-testid="named-agent-row-name">{{ a.name }}</span>
               <UBadge :label="agentKindLabel(a.kind)" variant="subtle" color="neutral" size="sm" data-testid="named-agent-row-kind" />
-              <UBadge v-if="a.isNewSessionDefault" label="新しい session の既定" variant="outline" color="primary" size="sm" class="whitespace-nowrap" data-testid="named-agent-row-default" />
+              <UBadge v-if="a.isNewSessionDefault" label="既定" variant="outline" color="primary" size="sm" class="whitespace-nowrap" data-testid="named-agent-row-default" />
             </div>
             <span class="text-cork-muted truncate font-mono text-xs" data-testid="named-agent-row-path">{{ agentPathLabel(a) }}</span>
             <span v-if="a.warning" class="text-cork-warning-text text-xs" data-testid="named-agent-row-warning">注意: {{ a.warning }}</span>
@@ -354,6 +364,9 @@ const menuOf = (a: NamedAgent) => [
                 {{ loginView(a).line }}
               </span>
               · <span data-testid="named-agent-row-sessions">session {{ a.sessionCount }}</span>
+              <template v-if="a.defaultModelId !== undefined && !list.noModel.value">
+                · <span :class="a.defaultModelId && a.defaultModelUsable !== false ? '' : 'text-cork-warning-text'" data-testid="named-agent-row-model">{{ a.defaultModelId ? (a.defaultModelUsable === false ? `モデル ${a.defaultModelId}（一覧に無い）` : `モデル ${modelLabel(a)}`) : "モデル未定" }}</span>
+              </template>
             </span>
             <p v-if="nextStart?.id === a.id" class="text-cork-muted text-xs" data-testid="named-agent-next-start">
               次の起動から使う session: {{ nextStart.sessions.join("、") }}
@@ -371,6 +384,18 @@ const menuOf = (a: NamedAgent) => [
               :aria-expanded="loginId === a.id"
               data-testid="named-agent-row-login-button"
               @click="pressLogin(a)"
+            />
+            <UButton
+              v-if="!list.noColor.value"
+              size="xs"
+              variant="soft"
+              color="neutral"
+              class="min-h-11 min-w-11"
+              icon="i-lucide-star"
+              :label="a.isNewSessionDefault ? '既定' : '既定にする'"
+              :disabled="a.isNewSessionDefault || defaultSaving"
+              data-testid="named-agent-row-set-default"
+              @click="setDefault(a.id)"
             />
             <UDropdownMenu :items="menuOf(a)" :ui="{ item: 'pointer-coarse:min-h-11 pointer-coarse:items-center' }">
               <UButton size="xs" variant="ghost" color="neutral" class="min-h-11 min-w-11" icon="i-lucide-ellipsis" aria-label="操作" data-testid="named-agent-row-menu" />

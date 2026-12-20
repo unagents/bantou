@@ -69,7 +69,7 @@ class MockGqlError extends Error {
   constructor(
     message: string,
     readonly code: string,
-    readonly extra: { reason?: string; missing?: string[] } = {},
+    readonly extra: { reason?: string; missing?: string[]; agentCode?: string } = {},
   ) {
     super(message);
   }
@@ -255,6 +255,12 @@ export class MockBantou {
   agentsV2 = false;
   /** 0.1.112: the center has the agents' colour and the new-session default (`color`, `isNewSessionDefault`, `setDefaultAgent`). false = a 0.1.111 center: each is a validation error. Needs `agentsV2`. */
   agents112 = false;
+  /** The center has the default model (`defaultModelId`, `defaultModelUsable`, `agents.models`). false = a 0.1.112 center: each is a validation error. Needs `agents112`. */
+  agentsModel = false;
+  /** How long the agent mutations take (ms), and a message the next one refuses with (once; `failAgentCode` as its agentCode). */
+  agentOpDelayMs = 0;
+  failNextAgentOp: string | null = null;
+  failAgentCode: string | null = null;
   /** 0.1.111: how long the center takes to answer `namedAgents` (it asks the versions first). */
   namedAgentsDelayMs = 0;
   /** 0.1.111: what `submitAgentCredential` answers (ok false + reason = the center's refusal). The pasted value is never kept (its length is). */
@@ -486,7 +492,7 @@ export class MockBantou {
   /** 0.1.111: an agent as the 0.1.111 center lists it (a seed may leave the new fields out). */
   private v2Agent(a: Record<string, unknown>): Record<string, unknown> {
     const ok = a.login === "OK";
-    return { loginStatus: ok ? "SIGNED_IN" : "NEEDS_LOGIN", loginReason: ok ? null : "ログインしていない", loginExpiresAt: null, loginHome: "OWN", loginMethod: null, checkedAt: 1, ...(this.agents112 ? { color: "indigo", isNewSessionDefault: false } : {}), ...structuredClone(a), isDefault: false };
+    return { loginStatus: ok ? "SIGNED_IN" : "NEEDS_LOGIN", loginReason: ok ? null : "ログインしていない", loginExpiresAt: null, loginHome: "OWN", loginMethod: null, checkedAt: 1, ...(this.agents112 ? { color: "indigo", isNewSessionDefault: false } : {}), ...(this.agentsModel ? { defaultModelId: null, defaultModelUsable: null } : {}), ...structuredClone(a), isDefault: false };
   }
   private static readonly COLORS = ["indigo", "sky", "emerald", "lime", "amber", "orange", "rose", "fuchsia"];
   private nextAgentColor(): string {
@@ -645,7 +651,7 @@ export class MockBantou {
 
   /** A `Session` as the GraphQL schema answers it: the enum value cannot hold a `-` (`needs-input` → `needs_input`). */
   /** W41: the named-agent mutations, as the center answers them (a duplicate name, a path not found, an agent in use). */
-  private namedAgentOp(op: string, v: Record<string, unknown>): unknown {
+  private async namedAgentOp(op: string, v: Record<string, unknown>): Promise<unknown> {
     // the pasted value is not kept (as the center does not log it)
     this.namedAgentOps.push({ op, vars: structuredClone(op === "SubmitAgentCredential" ? { agentId: v.agentId, credentialLength: String(v.credential).length } : v) });
     const list = this.namedAgents ?? [];
@@ -653,6 +659,12 @@ export class MockBantou {
     const fail = (m: string) => {
       throw new MockGqlError(m, "OPERATION_FAILED");
     };
+    if (this.agentOpDelayMs && /^(CreateNamedAgent|UpdateNamedAgent|SetDefaultAgent)$/.test(op)) await new Promise((r) => setTimeout(r, this.agentOpDelayMs));
+    if (this.failNextAgentOp && /^(CreateNamedAgent|UpdateNamedAgent|SetDefaultAgent)$/.test(op)) {
+      const m = this.failNextAgentOp;
+      this.failNextAgentOp = null;
+      throw new MockGqlError(m, "OPERATION_FAILED", this.failAgentCode ? { agentCode: this.failAgentCode } : {});
+    }
     if (op === "CheckAgentExecutable") {
       const ok = !String(v.path).includes("missing");
       return { checkAgentExecutable: { ok, kind: v.kind, resolvedPath: ok ? v.path : null, version: ok ? "9.9.9" : null, reason: ok ? null : "実行 file が見つからない", warning: ok && String(v.path).includes("groupw") ? "path の親の dir に group の書き込み権が在る" : null } };
@@ -701,6 +713,13 @@ export class MockBantou {
       if (v.name === "over-limit") fail("名前つきの agent は 50 個までしか作れない。使わない agent を外してから作る");
       const a: Record<string, unknown> = { id: `a${list.length}`, name: v.name, kind: v.kind, isDefault: false, path: v.path ?? null, version: v.path ? "9.9.9" : null, versionReason: null, warning: null, login: "UNKNOWN", sessions: [], sessionCount: 0 };
       if (this.agents112) Object.assign(a, { color: v.color ?? this.nextAgentColor(), isNewSessionDefault: list.length === 0 });
+      if (this.agentsModel) {
+        const k = this.centerAgents.find((x) => x.id === v.kind);
+        const ids = ((k?.models as { id: string }[] | undefined) ?? []).map((m) => m.id);
+        if (!v.defaultModelId) throw new MockGqlError("defaultModelId が要る", "OPERATION_FAILED", { agentCode: "model_required" });
+        if (!ids.includes(String(v.defaultModelId))) throw new MockGqlError("そのモデルは無い", "OPERATION_FAILED", { agentCode: "unknown_model" });
+        Object.assign(a, { defaultModelId: v.defaultModelId, defaultModelUsable: true });
+      }
       list.push(a);
       this.centerNamedAgentChanged(String(a.id));
       return { createNamedAgent: rowOf(a) };
@@ -730,6 +749,11 @@ export class MockBantou {
     if (!("versionReason" in a)) a.versionReason = null;
     if (!("warning" in a)) a.warning = null;
     if (this.agents112 && v.color) a.color = v.color;
+    if (this.agentsModel && v.defaultModelId) {
+      const k = this.centerAgents.find((x) => x.id === a.kind);
+      if (!((k?.models as { id: string }[] | undefined) ?? []).some((m) => m.id === v.defaultModelId)) throw new MockGqlError("そのモデルは無い", "OPERATION_FAILED", { agentCode: "unknown_model" });
+      Object.assign(a, { defaultModelId: v.defaultModelId, defaultModelUsable: true });
+    }
     if (this.agents112) this.centerNamedAgentChanged(String(a.id));
     return { updateNamedAgent: rowOf(a) };
   }
@@ -962,6 +986,9 @@ export class MockBantou {
       case "Agents":
         if (this.centerWithoutAgents) throw new MockGqlError('Cannot query field "agents" on type "Query".', "GRAPHQL_VALIDATION_FAILED");
         return { agents: structuredClone(this.centerAgents) };
+      case "AgentModels":
+        if (this.centerWithoutAgents) throw new MockGqlError('Cannot query field "agents" on type "Query".', "GRAPHQL_VALIDATION_FAILED");
+        return { agents: this.centerAgents.map((a) => ({ id: a.id, label: a.label, models: [], recommendedModelId: null, catalogAvailable: true, catalogReason: null, ...structuredClone(a) })) };
       case "AgentLoginKinds":
         // a row without `login` is a kind with a login (the older specs keep their screen)
         if (this.centerWithoutAgents) throw new MockGqlError('Cannot query field "agents" on type "Query".', "GRAPHQL_VALIDATION_FAILED");
@@ -975,18 +1002,18 @@ export class MockBantou {
       case "UpdateNamedAgent":
       case "DeleteNamedAgent":
       case "CheckAgentExecutable":
-        return this.namedAgentOp(op, v);
+        return await this.namedAgentOp(op, v);
       case "SubmitAgentCredential":
         if (!this.agentsV2) throw new MockGqlError('Cannot query field "submitAgentCredential" on type "Mutation".', "GRAPHQL_VALIDATION_FAILED");
         while (this.agentCredentialHold) await new Promise((r) => setTimeout(r, 20));
-        return this.namedAgentOp(op, v);
+        return await this.namedAgentOp(op, v);
       case "StartAgentLogin":
       case "AgentLoginAttempt":
       case "SubmitAgentLoginCode":
       case "CancelAgentLogin":
       case "CheckAgentLogin":
         if (!this.agentLoginSupported) throw new MockGqlError(`Cannot query field "${op[0].toLowerCase() + op.slice(1)}" on type "Mutation".`, "GRAPHQL_VALIDATION_FAILED");
-        return this.namedAgentOp(op, v);
+        return await this.namedAgentOp(op, v);
       case "CreateSession":
         this.createRequests.push({ agent: v.agent, documentHasAgent: "agent" in v });
         this.createAgentIds.push(v.agentId);
@@ -1288,7 +1315,7 @@ export class MockBantou {
           const [kind, op] = [m?.[1], m?.[2] ?? ""];
           if (kind === "subscription") {
             const vars = variables ?? {};
-            if (op === "NamedAgentChanged" && (!this.agentsV2 || (!this.agents112 && /\bcolor\b/.test(query)))) {
+            if (op === "NamedAgentChanged" && (!this.agentsV2 || (!this.agents112 && /\bcolor\b/.test(query)) || (!this.agentsModel && /\bdefaultModelId\b/.test(query)))) {
               send({ kind: "head", status: 400, contentType: "application/json" });
               send({ kind: "chunk", text: JSON.stringify({ errors: [{ message: 'Cannot query field "namedAgentChanged" on type "Subscription".', extensions: { code: "GRAPHQL_VALIDATION_FAILED" } }] }) });
               send({ kind: "end" });
@@ -1310,6 +1337,9 @@ export class MockBantou {
           try {
             if (!this.agents112 && this.namedAgents && (/\bisNewSessionDefault\b/.test(query) || op === "SetDefaultAgent" || (/\bcolor\b/.test(query) && /NamedAgent|CheckAgentLogin/.test(op)))) {
               throw new MockGqlError('Cannot query field "color" on type "NamedAgent".', "GRAPHQL_VALIDATION_FAILED");
+            }
+            if (!this.agentsModel && (/\bdefaultModelId\b|\bdefaultModelUsable\b/.test(query) || op === "AgentModels")) {
+              throw new MockGqlError('Cannot query field "defaultModelId" on type "NamedAgent".', "GRAPHQL_VALIDATION_FAILED");
             }
             if (!this.agentsV2 && this.namedAgents && /\bloginStatus\b/.test(query) && op !== "SubmitAgentCredential") {
               throw new MockGqlError('Cannot query field "loginStatus" on type "NamedAgent".', "GRAPHQL_VALIDATION_FAILED");
