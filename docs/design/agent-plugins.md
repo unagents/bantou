@@ -97,8 +97,8 @@ RunErrorCode = auth_missing | permission_denied | unsupported_platform | executa
 
 ## process の知らせ（hooks）
 
-- `onSpawn({pid, pgid})`: process を起こした時。worker の running の登録に使う。
-- `onExit()`: **同期で、ちょうど 1 回、終端の event より前**。onSpawn の無い run では呼ばれない。plugin が呼び忘れても、包みが終端を出す直前に同期で呼ぶ。host の hook の例外は run を壊さない。test/guard.test.ts が守る。
+- `onSpawn({pid, pgid})`: plugin が子を起こすたびに呼ぶ（対話の起こし直しでは複数回。worker は 1 回）。同じ pid の二重は包みが 1 回にまとめる。worker の running の登録と、Center の guard への pid の記録し直しに使う。
+- `onExit()`: その子が終わるたびに 1 回で、**次の `onSpawn` より前**（呼び忘れて次の子を起こしても、包みが先に届ける）。最後の子の分は**同期で、終端の event より前**に必ず 1 回。onSpawn の無い run では呼ばれない。plugin が呼び忘れても、包みが終端を出す直前に同期で呼ぶ。host の hook の例外は run を壊さない。test/guard.test.ts が守る。
 - `onRawLine(line)`: log の生の行。
 - 終端の後の `onSpawn` / `onExit` は host へ届けない（`onSpawn` は logger に warn を残す）。abort が spawn に勝って子が遅れて起きた時は、plugin が自分でその子を止める（契約 test が守る。plugin の `close` は包みが必ず呼ぶ）。
 
@@ -165,4 +165,4 @@ RunErrorCode = auth_missing | permission_denied | unsupported_platform | executa
 - `resession.ts:554` の説明の文は、同期の真偽を前提に書かれている。型を替える時に文も直す。
 - `sessions.ts:2192` は端末用（plugin の会話ではない）で対象外。
 - 最初の発言の `send` 自体が返事を返さない時は、`firstStartedCapMs` の上限で「渡せなかった」と同じ結末になる（契約では plugin の責任。保険）。
-- 包みは `onSpawn` を run ごとに 1 回しか host に届けない。plugin の中の起こし直しで pid が変わっても、Center の `pid` は最初のまま。
+- 対話の起こし直しで子の pid が変わると、包みは `onExit`（前の子）→ `onSpawn`（新しい子）の順で届け、Center は新しい pid で guard に attach し直す（孤児の掃除・二重起動の判定が依る）。

@@ -18,20 +18,26 @@ export type GuardOptions = {
 export const MAX_BUFFERED_EVENTS = 1000;
 export const DEFAULT_CLOSE_GRACE_MS = 5000;
 const OUTCOMES: readonly string[] = ["ok", "error", "cancelled"];
-/** terminated = 終端を出した後。以後の onSpawn・onExit は host へ届けない。 */
-export type ProcessState = { spawned: boolean; exited: boolean; terminated: boolean; fireExit(): void };
+/** terminated = 終端を出した後。以後の onSpawn・onExit は host へ届けない。live = 今生きている子の pid（無ければ null）。 */
+export type ProcessState = { spawned: boolean; exited: boolean; terminated: boolean; live: number | null; fireExit(): void };
 
 /**
- * host の hooks を包む。onExit は onSpawn の後に限り、ちょうど 1 回、同期で呼ぶ（終端の event より前は guardHandle が守る）。
+ * host の hooks を包む。
+ *  - interactive: onSpawn は plugin が子を起こすたびに届ける（起こし直しで複数回）。onExit はその子が終わるたびに 1 回で、次の onSpawn より前
+ *    （plugin が onExit を呼ばずに次の子を起こした時は、包みが先に onExit を届ける）。同じ pid の二重の onSpawn は 1 回にまとめる。
+ *  - worker: onSpawn・onExit は run ごとに 1 回ずつ。
+ *  - 終端の前に、最後の子の onExit を必ず 1 回（guardHandle が同期で呼ぶ）。終端の後の onSpawn・onExit は host へ届けない。
  * host の hook の例外は run を壊さない。
  */
-export function wrapHooks(hooks: RunHooks | undefined, logger?: AgentLogger): { hooks: RunHooks; state: ProcessState } {
+export function wrapHooks(hooks: RunHooks | undefined, logger?: AgentLogger, mode: RunMode = "interactive"): { hooks: RunHooks; state: ProcessState } {
   const state: ProcessState = {
     spawned: false,
     exited: false,
     terminated: false,
+    live: null,
     fireExit() {
-      if (!state.spawned || state.exited || state.terminated) return;
+      if (state.live === null || state.terminated) return;
+      state.live = null;
       state.exited = true;
       try { hooks?.onExit?.(); } catch { /* host の hook の例外は無視 */ }
     },
@@ -41,7 +47,13 @@ export function wrapHooks(hooks: RunHooks | undefined, logger?: AgentLogger): { 
     hooks: {
       onSpawn(p) {
         if (state.terminated) { try { logger?.warn("onSpawn after the run ended (not forwarded to host)", { pid: p?.pid }); } catch { /* 無視 */ } return; }
-        if (state.spawned) return; state.spawned = true; try { hooks?.onSpawn?.(p); } catch { /* 無視 */ }
+        if (mode === "worker" && state.spawned) return;
+        if (state.live !== null && state.live === p?.pid) return; // 同じ子の二重の知らせ
+        state.fireExit(); // 前の子の onExit は次の onSpawn より前
+        state.spawned = true;
+        state.exited = false;
+        state.live = p?.pid ?? -1;
+        try { hooks?.onSpawn?.(p); } catch { /* 無視 */ }
       },
       onExit: () => state.fireExit(),
       onRawLine(line) { try { hooks?.onRawLine?.(line); } catch { /* 無視 */ } },
@@ -278,7 +290,7 @@ export function guardInstance(manifest: AgentManifest, inst: AgentInstance, defa
         const bad = findUnsupportedKeyword(request.outputSchema);
         if (bad) throw new AgentRuntimeError("invalid_request", `outputSchema: ${bad}`, id);
       }
-      const { hooks, state } = wrapHooks(request.hooks, logger);
+      const { hooks, state } = wrapHooks(request.hooks, logger, request.mode);
       let inner: AgentHandle;
       try { inner = inst.start({ ...request, hooks }, signal); } catch (e) { throw wrapPluginError(e, "start", id); }
       return guardHandle(inner, signal, { mode: request.mode, outputSchema: request.outputSchema, process: state, closeGraceMs: request.closeGraceMs ?? defaultCloseGraceMs, agentId: id });

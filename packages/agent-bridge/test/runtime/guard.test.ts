@@ -92,6 +92,27 @@ describe("onExit ordering", () => {
   });
 });
 
+describe("respawn (interactive)", () => {
+  it("each child gets onSpawn, onExit before the next onSpawn, last exit before run_end; same pid dedups", async () => {
+    const log: string[] = [];
+    const { hooks, state } = wrapHooks({ onSpawn: (p) => log.push(`spawn${p.pid}`), onExit: () => log.push("exit") });
+    hooks.onSpawn!({ pid: 1, pgid: 1 }); hooks.onSpawn!({ pid: 1, pgid: 1 });
+    hooks.onExit!();
+    hooks.onSpawn!({ pid: 2, pgid: 2 });
+    hooks.onSpawn!({ pid: 3, pgid: 3 }); // exit を呼ばない起こし直し: 包みが先に exit を届ける
+    const h = guardHandle(handle(gen([turn, ok])), sig(), { process: state });
+    for await (const e of h.events) log.push(e.kind);
+    hooks.onSpawn!({ pid: 4, pgid: 4 });
+    assert.deepEqual(log, ["spawn1", "exit", "spawn2", "exit", "spawn3", "turn_end", "exit", "run_end"]);
+  });
+  it("worker: one spawn and one exit", () => {
+    const log: string[] = [];
+    const { hooks } = wrapHooks({ onSpawn: (p) => log.push(`spawn${p.pid}`), onExit: () => log.push("exit") }, undefined, "worker");
+    hooks.onSpawn!({ pid: 1, pgid: 1 }); hooks.onSpawn!({ pid: 2, pgid: 2 }); hooks.onExit!(); hooks.onExit!();
+    assert.deepEqual(log, ["spawn1", "exit"]);
+  });
+});
+
 describe("abort listener and close timer are cleaned up", () => {
   it("removes the abort listener once the run has ended", async () => {
     const ac = new AbortController();
