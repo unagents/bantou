@@ -9,7 +9,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { buildClaudeStreamArgs } from "../agents/claude/launch.js";
 import { withoutClaudeParentMarkers } from "../agents/claude/parent-env.js";
-import { isGroupAlive, killGroup as killGroupShared, LineSplitter } from "@agent-hand/bantou-agent-runtime/process";
+import { isGroupAlive, killGroup as killGroupShared, LineSplitter } from "@agent-hand/bantou-agent-bridge/runtime/process";
 import { classifyStreamLine, type ClassifiedStreamLine } from "./types.js";
 
 export type ClaudeStreamExit = { code: number | null; signal: NodeJS.Signals | null };

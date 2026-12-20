@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile, readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import type { ModelCatalog } from "@agent-hand/bantou-agent-runtime";
+import type { ModelCatalog } from "@agent-hand/bantou-agent-bridge/runtime";
 import { createNamedAgentStore, DefaultAgentError, DefaultModelError, defaultAfterRemoval, oldestAgentId, resolveDefaultId, type NamedAgentRecord } from "../src/named-agents.js";
 import { catalogFor } from "../src/agent-catalogs.js";
 import { fillDefaultModels, MODEL_BACKUP_SUFFIX } from "../src/agents-migrate.js";

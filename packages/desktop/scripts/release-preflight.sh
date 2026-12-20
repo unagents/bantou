@@ -4,7 +4,7 @@
 #   version : これから出す版（例 0.1.113。先頭の v は付けない）
 # 読むだけで、repo・remote・keychain の中身は変えない。署名の試しだけ、一時 dir に写した /usr/bin/true に署名して、その dir を消す。
 # 終了コード: 0 = NG が無い、1 = NG が在る（NG の行を直すか、別の Mac で流す）、2 = 使い方の誤り
-# JAI の SDK（非公開）は、repo の固定（scripts/jai-sdk.lock.json）の版を置けるか（置いてある・手元の tgz・gh で Release を読める）を見る。置けなければ NG。
+# JAI の SDK（非公開）は、repo の固定（packages/agent-bridge/scripts/jai/sdk.lock.json）の版を置けるか（置いてある・手元の tgz・gh で Release を読める）を見る。置けなければ NG。
 set -u
 
 VERSION="${1:-}"
@@ -80,7 +80,7 @@ fi
 
 echo "== JAI の SDK"
 # 置かずに見るだけ。手元の tgz で出す時は env JAI_SDK_TGZ（docs/ops/release.md の 1.4 節）。gh の token は出さない
-if JAI="$(node "$SCRIPT_DIR/../../../scripts/jai-sdk.mjs" --check 2>&1)"; then ok "$JAI"; else ng "$JAI（docs/ops/release.md の 1.4 節。JAI の抜けた app は出さない）"; fi
+if JAI="$(node "$SCRIPT_DIR/../../../packages/agent-bridge/scripts/jai/sdk.mjs" --check 2>&1)"; then ok "$JAI"; else ng "$JAI（docs/ops/release.md の 1.4 節。JAI の抜けた app は出さない）"; fi
 
 echo "== GitHub（gh）"
 if gh auth status >/dev/null 2>&1; then

@@ -2,13 +2,13 @@
 
 ## 最新の再開入口（2026-12-20：JAI は jai-tui の SDK を module として読む。`jai-host` は使わない。以下の全節より優先）
 
-- **SDK の取り方は替わった（この節の GitHub Packages・`bunfig.toml`・bun の cache・`jai-sdk-cache.sh` の記述より優先）。** SDK は公開の依存に無く、`scripts/jai-sdk.lock.json` に固定した版（0.1.19）を `scripts/jai-sdk.mjs` が認証つきの Release から置く。今の手順は `docs/ops/release.md` の 1.4・1.5 節。
+- **SDK の取り方は替わった（この節の GitHub Packages・`bunfig.toml`・bun の cache・`jai-sdk-cache.sh` の記述より優先）。** SDK は公開の依存に無く、`packages/agent-bridge/scripts/jai/sdk.lock.json` に固定した版（0.1.19）を `packages/agent-bridge/scripts/jai/sdk.mjs` が認証つきの Release から置く。今の手順は `docs/ops/release.md` の 1.4・1.5 節。
 
 - **release をする session（mac200）へ: する事は 3 つ。質問はしない。**
   1. `docs/ops/release.md` の 1.5 節の block（`# release: jai-sdk-update`）を 1 回流す。mac200 の `koube` では `jai-sdk: registry を読めない（今の版のまま release する）` が出る。これは正常で、そのまま次へ進む。ほかの結果の手は 1.5 節に在る。
   2. `docs/ops/release.md` のとおりに次の版を公開する（preflight → dry-run → 公開 → 入れ替え）。SDK は mac200 の `koube` の bun の cache に置いてある（2026-12-20、0.1.13。`release.md` の 1.4 節）ので、`koube` の token が GitHub Packages を読めなくても preflight と `bun install` は通る。preflight が「GitHub Packages の @jai-tools/agent-sdk を読めず、bun の cache にも無い」と出した時だけ、NG の行を報告して終える（`koube` では直せない。`gh auth refresh` は流さない）。
   3. 入れ替えの後、`docs/ops/jai-setup.md` の 3 節の block で addon が app に入っている事を見て、repo の root で `export CENTER_USER=koube` をしてから 6.1 節の `# jai-setup: verify` の block を 1 回流す。末尾が `jai-verify: RESULT: OK` と `exit=0` なら済み。通らない時は 6.1 節の表の手を行い、それでも通らない時は出力を報告して終える。
-- 中身: 独自の橋の実装（`driver.ts`・`jsonl.ts`・`protocol.ts`・`path.ts` と、その test・偽の橋）を外し、`@jai-tools/agent-sdk`（範囲 `^0.1.13`、GitHub Packages、`bunfig.toml`）を依存に足した。center は session ごとに自分自身を `jai-session` の subcommand で子 process として起こし、子の中で SDK の `query()` を呼ぶ（`packages/center/src/agents/jai/session-child.ts`・`sdk-driver.ts`）。addon の場所は `sdk.ts` が決める。build は addon を配布物へ写す（`packages/center/scripts/stage-jai-addon.ts`、`build-bin.ts`、desktop の `build-sidecar.ts`、両方の `tauri.conf.json` の resources）。
+- 中身: 独自の橋の実装（`driver.ts`・`jsonl.ts`・`protocol.ts`・`path.ts` と、その test・偽の橋）を外し、`@jai-tools/agent-sdk`（範囲 `^0.1.13`、GitHub Packages、`bunfig.toml`）を依存に足した。center は session ごとに自分自身を `jai-session` の subcommand で子 process として起こし、子の中で SDK の `query()` を呼ぶ（`packages/center/src/agents/jai/session-child.ts`・`sdk-driver.ts`）。addon の場所は `sdk.ts` が決める。build は addon を配布物へ写す（`packages/agent-bridge/scripts/jai/stage.ts`、`build-bin.ts`、desktop の `build-sidecar.ts`、両方の `tauri.conf.json` の resources）。
 - 画面・center の設定は変えていない（JAI の設定は model だけ。agent は固定、project は渡さない、道具の許可は auto）。
 - 確かめた事（MacBook-Pro2023）: center の typecheck、center の test の全件（fail 0）、`build:bin`（addon が binary の隣に出る）。
 - 確かめていない事: `tauri build` で出来た app の中の addon の場所、release の dry-run、mac200 の動いている center での 6.1 節（どれも次の release の中で分かる）。`docs/ops/release.md` の 1.5 節の block。

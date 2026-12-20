@@ -1,7 +1,7 @@
-import { withoutClaudeParentMarkers } from "@agent-hand/bantou-agent-runtime/process";
+import { withoutClaudeParentMarkers } from "@agent-hand/bantou-agent-bridge/runtime/process";
 
-// 親の claude の印の一覧と外す関数の本体は agent-runtime の `./process`。
-export { CLAUDE_PARENT_SESSION_ENV, CLAUDE_PARENT_SESSION_ENV_NAMES, withoutClaudeParentMarkers } from "@agent-hand/bantou-agent-runtime/process";
+// 親の claude の印の一覧と外す関数の本体は agent-bridge の `./runtime/process`。
+export { CLAUDE_PARENT_SESSION_ENV, CLAUDE_PARENT_SESSION_ENV_NAMES, withoutClaudeParentMarkers } from "@agent-hand/bantou-agent-bridge/runtime/process";
 
 /**
  * 子プロセスの環境変数を合成する。優先順は base < 設定 file の env。
