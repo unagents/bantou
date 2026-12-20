@@ -146,3 +146,30 @@ test("store.pickFor: 統括の道具（agent 省略）と古い画面の createS
   assert.equal(s.pickFor({ coordinator: {} } as never).ok, false);
   assert.equal(s.pickFor({ anyIfSingle: true }).ok, false);
 });
+
+// #10 / #11・#12 が使う「既定の行」の形
+test("既定の削除の形: 既定でない行の削除は既定を変えない・既定の削除は最古（createdAt が同じなら id の昇順）・最後の 1 件で null・その後の最初の追加が自動の既定", async () => {
+  const ids = ["a-3", "a-1", "a-2", "a-4"];
+  const s = createNamedAgentStore({ dir, newId: () => ids.shift()!, now: () => new Date("2026-02-02T00:00:00.000Z"), check: async () => ({ ok: true, version: "9.9.9", resolvedPath: "" }) as never });
+  const first = await s.create({ name: "n3", kind: "claude" });
+  await s.create({ name: "n1", kind: "claude" });
+  await s.create({ name: "n2", kind: "claude" });
+  assert.equal(first.id, "a-3");
+  assert.equal(await s.defaultId(), "a-3");
+  // 既定でない行の削除: 既定は変わらない
+  await s.remove("a-1");
+  assert.equal(await s.defaultId(), "a-3");
+  // 既定の削除: createdAt が全部同じなので id の昇順で最小の行（a-2）
+  await s.remove("a-3");
+  assert.equal(await s.defaultId(), "a-2");
+  assert.equal((await raw()).defaultAgentId, "a-2");
+  // 最後の 1 件の削除で null
+  await s.remove("a-2");
+  assert.equal(await s.defaultId(), null);
+  assert.equal((await raw()).defaultAgentId, null);
+  // その後の最初の追加が自動の既定
+  const again = await s.create({ name: "n4", kind: "claude" });
+  assert.equal(again.id, "a-4");
+  assert.equal(again.isNewSessionDefault, true);
+  assert.equal(await s.defaultId(), "a-4");
+});
