@@ -64,3 +64,19 @@ describe("manifest is copied and frozen", () => {
     }
   });
 });
+
+describe("approval wrapper", () => {
+  it("only interactive reaches the host", async () => {
+    let reached = 0;
+    const deps = testDeps();
+    deps.approval = async () => { reached++; return { decision: "allow" }; };
+    let captured: typeof deps | undefined;
+    const p = dummyCli();
+    createRegistry([{ manifest: p.manifest, create: (d) => { captured = d; return p.create(d); } }]).create("dummy-cli", deps);
+    const sig = new AbortController().signal;
+    for (const mode of ["worker", undefined, "x"] as never[]) assert.equal((await captured!.approval({ askId: "a", toolName: "t", input: {}, mode, signal: sig })).decision, "deny");
+    assert.equal(reached, 0);
+    assert.equal((await captured!.approval({ askId: "a", toolName: "t", input: {}, mode: "interactive", signal: sig })).decision, "allow");
+    assert.equal(reached, 1);
+  });
+});
