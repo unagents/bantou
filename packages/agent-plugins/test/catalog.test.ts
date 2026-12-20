@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readdirSync, existsSync, rmSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { resolveSelection } from "@agent-hand/bantou-agent-runtime/catalog";
 import { claudeCatalog } from "../src/claude/catalog.ts";
 import { codexCatalog } from "../src/codex/catalog.ts";
+import { validateCatalog } from "@agent-hand/bantou-agent-runtime/manifest";
 import { jaiCatalogFrom } from "../src/jai/catalog.ts";
-import { buildJaiModels, JAI_GITIGNORE_LINE } from "../scripts/build-jai-models.ts";
 
 const SYNTH = { schemaVersion: 1, recommendedModelId: "synthetic-fixture-a", models: [{ id: "synthetic-fixture-a", label: "Synthetic A", value: "synthetic-fixture-value-a" }] };
 
@@ -33,43 +33,28 @@ describe("jai", () => {
   });
   it("synthetic catalog", () => assert.equal(jaiCatalogFrom(SYNTH)?.models[0].id, "synthetic-fixture-a"));
   it("broken catalog throws", () => assert.throws(() => jaiCatalogFrom({ ...SYNTH, recommendedModelId: "nope" }), { code: "invalid_manifest" }));
-  it("build script: skipped / built / broken", () => {
-    const d = mkdtempSync(join(import.meta.dirname, ".tmp-jai-"));
-    try {
-      const out = join(d, "models.json");
-      assert.equal(buildJaiModels(undefined, out), "skipped");
-      assert.equal(buildJaiModels(join(d, "none"), out), "skipped");
-      assert.throws(() => buildJaiModels(d, out), /model-catalog\.json is missing/); // dir exists, file missing -> failure
-      writeFileSync(join(d, "model-catalog.json"), JSON.stringify(SYNTH));
-      assert.equal(buildJaiModels(d, out), "built");
-      assert.deepEqual(JSON.parse(readFileSync(out, "utf8")), SYNTH);
-      writeFileSync(join(d, "model-catalog.json"), JSON.stringify({ ...SYNTH, models: [] }));
-      assert.throws(() => buildJaiModels(d, out), { code: "invalid_manifest" });
-      assert.equal(buildJaiModels(undefined, out), "skipped");
-      assert.ok(!existsSync(out));
-    } finally { rmSync(d, { recursive: true, force: true }); }
+  it("jai-sdk.mjs の validateCatalog は agent-runtime の validateCatalog と同じ入力で同じ判定（一覧を作る検証は 1 つ）", async () => {
+    // @ts-expect-error 単独で動く .mjs（型なし）
+    const { validateCatalog: scriptValidate } = await import("../../../scripts/jai-sdk.mjs");
+    const m = SYNTH.models[0];
+    const table: unknown[] = [
+      SYNTH, null, [], "x", {}, { ...SYNTH, schemaVersion: 2 }, { ...SYNTH, models: {} }, { ...SYNTH, models: [] },
+      { ...SYNTH, models: [null] }, { ...SYNTH, recommendedModelId: "nope" }, { ...SYNTH, recommendedModelId: 1 },
+      { ...SYNTH, models: [{ ...m, id: " a" }] }, { ...SYNTH, models: [{ ...m, id: "a b" }] }, { ...SYNTH, models: [{ ...m, id: "" }] },
+      { ...SYNTH, models: [{ ...m, label: "A\nB" }] }, { ...SYNTH, models: [{ ...m, label: " A" }] }, { ...SYNTH, models: [{ ...m, label: "x".repeat(101) }] },
+      { ...SYNTH, models: [{ ...m, value: "v".repeat(201) }] }, { ...SYNTH, models: [{ ...m, value: "-v" }] }, { ...SYNTH, models: [{ ...m, value: 1 }] },
+      { ...SYNTH, models: [m, { ...m, value: "other" }] }, { ...SYNTH, models: [m, { ...m, id: "other" }] },
+      { ...SYNTH, models: [m, { id: "b", label: "B", value: "vb" }] },
+    ];
+    for (const c of table) {
+      let a = "ok", b = "ok";
+      try { validateCatalog(c); } catch { a = "bad"; }
+      try { scriptValidate(c); } catch { b = "bad"; }
+      assert.equal(b, a, JSON.stringify(c).slice(0, 80));
+    }
+    assert.deepEqual(scriptValidate(SYNTH), validateCatalog(SYNTH));
   });
-  it("a failure removes a previously built models.json; no temp file is left", () => {
-    const d = mkdtempSync(join(import.meta.dirname, ".tmp-jai-"));
-    try {
-      const out = join(d, "models.json");
-      writeFileSync(join(d, "model-catalog.json"), JSON.stringify(SYNTH));
-      assert.equal(buildJaiModels(d, out), "built");
-      assert.ok(existsSync(out));
-      for (const broken of ["{not json", JSON.stringify({ ...SYNTH, models: [{ ...SYNTH.models[0], label: "A\nB" }] })]) {
-        writeFileSync(join(d, "model-catalog.json"), broken);
-        assert.throws(() => buildJaiModels(d, out));
-        assert.ok(!existsSync(out));
-      }
-      writeFileSync(join(d, "model-catalog.json"), JSON.stringify(SYNTH));
-      assert.equal(buildJaiModels(d, out), "built");
-      rmSync(join(d, "model-catalog.json"));
-      assert.throws(() => buildJaiModels(d, out));
-      assert.ok(!existsSync(out));
-      assert.deepEqual(readdirSync(d), []);
-    } finally { rmSync(d, { recursive: true, force: true }); }
-  });
-  it("generated file is gitignored", () => {
-    assert.ok(readFileSync(join(import.meta.dirname, "..", "..", "..", ".gitignore"), "utf8").split("\n").includes(JAI_GITIGNORE_LINE));
+  it("models.json は公開の成果物にも commit にも入らない（置き場の .jai-sdk は gitignore 済み）", () => {
+    assert.ok(readFileSync(join(import.meta.dirname, "..", "..", "..", ".gitignore"), "utf8").split("\n").includes("/.jai-sdk/"));
   });
 });

@@ -5,7 +5,8 @@ import { createRegistry, type AgentDeps, type AgentHandle, type RunRequest } fro
 import type { RunEnd, RuntimeEvent } from "@agent-hand/bantou-agent-runtime/events";
 import { runContractSuite } from "@agent-hand/bantou-agent-runtime/testing";
 import { testDeps } from "@agent-hand/bantou-agent-runtime/testing";
-import { createJaiPlugin, loadJaiCatalog } from "../../src/jai/plugin.ts";
+import { createJaiPlugin, jaiAuthPresent, jaiCatalogNow } from "../../src/jai/plugin.ts";
+import { JAI_SDK_PINNED_VERSION, JAI_SDK_STAMP, jaiAddonName } from "../../src/jai/sdk.ts";
 import { jaiSchemaInstruction } from "../../src/jai/run.ts";
 
 const fixture = fileURLToPath(new URL("./fixtures/fake-jai-session.mjs", import.meta.url));
@@ -134,12 +135,55 @@ describe("jai plugin", () => {
     assert.equal(ng.error?.code, "output_invalid");
     assert.match(jaiSchemaInstruction(outputSchema), /JSON schema/);
   });
-  test("probe: SDK が無い・catalog が null は使えない理由を返す", async () => {
-    const { inst } = mk();
-    const r = await inst.probe({ platform: process.platform, env: {} });
-    assert.equal(r.available, false);
-    assert.equal(loadJaiCatalog("/none", () => null), null);
-    assert.equal(loadJaiCatalog("/x", () => "{bad"), null);
-    assert.ok(loadJaiCatalog("/x", () => JSON.stringify(catalog)));
+  test("probe: SDK が無い・版違い・対応外の OS・壊れた置き場は、使えない理由を返す（一覧の有無とは関係しない）", async () => {
+    const files = (over: Record<string, string> = {}, pinned = JAI_SDK_PINNED_VERSION) => {
+      const m = new Map<string, string>(Object.entries({
+        [`/d/${pinned}/${JAI_SDK_STAMP}`]: "a".repeat(64), [`/d/${pinned}/package.json`]: JSON.stringify({ version: pinned }),
+        [`/d/${pinned}/dist/index.js`]: "", [`/d/${pinned}/native/${jaiAddonName()}`]: "", ...over,
+      }));
+      return m;
+    };
+    const probeWith = async (m: Map<string, string>, over: { catalog?: null; platform?: string; env?: Record<string, string>; auth?: boolean } = {}) => {
+      const sdk = { env: {}, execPath: "/x", dataRoot: () => "/d", exists: (p: string) => [...m.keys()].some((k) => k === p || k.startsWith(p + "/")), readText: (p: string) => m.get(p) ?? null, listDir: (p: string) => [...new Set([...m.keys()].filter((k) => k.startsWith(p + "/")).map((k) => k.slice(p.length + 1).split("/")[0]))], packageDir: () => null };
+      const plugin = createJaiPlugin({ sdk, launch: { command: "x", args: [], env: {} }, catalog: over.catalog === null ? null : catalog });
+      const inst = createRegistry([plugin]).create("jai", { ...testDeps(), fs: { readFile: async () => "", writeFile: async () => undefined, exists: async () => over.auth !== false } });
+      return inst.probe({ platform: over.platform ?? process.platform, env: { JAI_API_KEY: "k", JAI_USER_ID: "u", ...over.env } });
+    };
+    const ok = await probeWith(files());
+    assert.deepEqual(ok, { available: true, version: JAI_SDK_PINNED_VERSION });
+    assert.equal((await probeWith(files(), { catalog: null })).available, true, "一覧が無くても probe は使える（選べないだけ）");
+    const none = await probeWith(new Map());
+    assert.equal(none.available === false && none.code, "executable_missing");
+    const wrong = await probeWith(files({}, "0.0.1"));
+    assert.equal(wrong.available === false && wrong.code, "unsupported_platform");
+    assert.match(wrong.available === false ? wrong.reason : "", /版/);
+    const win = await probeWith(files(), { platform: "win32" });
+    assert.equal(win.available === false && win.code, "unsupported_platform");
+    const broken = await probeWith(files({ [`/d/${JAI_SDK_PINNED_VERSION}/${JAI_SDK_STAMP}`]: "" }));
+    assert.equal(broken.available, false);
+    const noAddon = files(); noAddon.delete(`/d/${JAI_SDK_PINNED_VERSION}/native/${jaiAddonName()}`);
+    assert.equal((await probeWith(noAddon)).available, false);
+  });
+  test("probe: 認証は credentials.enc と secret.key の組か env の鍵の組の有無だけ（config.json は認証ではない）", async () => {
+    const env = { HOME: "/h" };
+    const present = (paths: string[]) => async (p: string) => paths.includes(p);
+    assert.equal(await jaiAuthPresent({ ...env, JAI_API_KEY: "k", JAI_USER_ID: "u" }, present([])), true);
+    assert.equal(await jaiAuthPresent({ ...env, JAI_API_KEY: "k" }, present([])), false, "片方だけでは認証にならない");
+    assert.equal(await jaiAuthPresent(env, present(["/h/.config/jai-tui/config.json"])), false, "config.json だけは認証ではない");
+    assert.equal(await jaiAuthPresent(env, present(["/h/.config/jai-tui/credentials.enc"])), false, "鍵 file が無い");
+    assert.equal(await jaiAuthPresent(env, present(["/h/.config/jai-tui/credentials.enc", "/h/.local/share/jai-tui/secret.key"])), true);
+    assert.equal(await jaiAuthPresent({ ...env, XDG_CONFIG_HOME: "/c", XDG_DATA_HOME: "/x" }, present(["/c/jai-tui/credentials.enc", "/x/jai-tui/secret.key"])), true);
+  });
+  test("catalog: 置き場の models.json を呼ぶ度に読む（SDK を後から置いても次の plugin で一覧が出る）・無い／壊れていれば null", () => {
+    let text: string | null = null;
+    const sdk = { env: {}, execPath: "/x", dataRoot: () => "/d", exists: () => true, readText: (p: string) => (p.endsWith("models.json") ? text : p.endsWith(JAI_SDK_STAMP) ? "a".repeat(64) : p.endsWith("package.json") ? JSON.stringify({ version: JAI_SDK_PINNED_VERSION }) : null), listDir: () => [], packageDir: () => null };
+    assert.equal(jaiCatalogNow(sdk), null);
+    text = "{bad"; assert.equal(jaiCatalogNow(sdk), null);
+    text = JSON.stringify({ ...catalog, recommendedModelId: "nope" }); assert.equal(jaiCatalogNow(sdk), null);
+    text = JSON.stringify(catalog); assert.equal(jaiCatalogNow(sdk)?.models[0].id, "m");
+    const p = createJaiPlugin({ sdk, launch: { command: "x", args: [], env: {} }, catalog: () => jaiCatalogNow(sdk) });
+    assert.equal(p.manifest.catalog?.recommendedModelId, "m");
+    text = null;
+    assert.equal(createJaiPlugin({ sdk, launch: { command: "x", args: [], env: {} }, catalog: () => jaiCatalogNow(sdk) }).manifest.catalog, null);
   });
 });

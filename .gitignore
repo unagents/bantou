@@ -14,5 +14,3 @@ packages/center/tmp-*/
 /.jai-sdk/
 packages/agent-plugins/dist/
 
-# JAI のモデル一覧は非公開の SDK から build の時に作る（commit しない）
-packages/agent-plugins/src/jai/models.json
