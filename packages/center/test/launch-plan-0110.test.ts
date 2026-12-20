@@ -32,7 +32,8 @@ async function plan(agent: "claude" | "codex", row: string) {
   await mkdir(proj, { recursive: true });
   const cfg = parseConfig({ remoteControl: { restartDelayMs: 30, maxRestarts: 0, stopGraceMs: 200 }, logDir: join(dir, "logs") }, join(dir, "c.json"));
   const sup = createRemoteControlSupervisor({
-    config: cfg, log: () => {}, adapters: { codex: createCodexAdapter({ log: () => {} }) } as never,
+    config: cfg, log: () => {}, claude: { path: "/fake/default-claude", source: "test" }, // 既定の claude も明示（PATH・HOME の host の claude に頼らない）
+    adapters: { codex: createCodexAdapter({ log: () => {} }) } as never,
     executables: { claude: { path: "/fake/default-claude", source: "test" }, codex: { path: "/fake/default-codex", source: "test" } },
     wrapper: { core: createCore(), tokens: createSessionTokens(), path: "/fake/bantou-pty-wrapper", mcpUrl: () => null },
   });

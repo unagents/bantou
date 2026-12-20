@@ -41,7 +41,7 @@ import type { RemoteSummary } from "./remotes.js";
 import { STAND_IN_STOP_TIMEOUT_MS } from "./stand-in.js";
 import { createLoadGate } from "./load-gate.js";
 import type { ConversationOverrides } from "./agents/descriptor.js";
-import { agentAvailability, agentOf, conversationFactoryFor, descriptorOf, isClaudeKind, probeAgents, defaultCapabilities } from "./agents/registry.js";
+import { agentAvailability, agentOf, conversationFactoryFor, descriptorOf, isClaudeKind, probeAgentsFresh, defaultCapabilities } from "./agents/registry.js";
 import type { AgentCapabilities } from "./agents/types.js";
 import { INPUT_LOCKED_SLEEP_REASON, restartBlockReason } from "./restart-safety.js";
 
@@ -1892,7 +1892,7 @@ export function createSessionManager(opts: {
       } catch (e) { log(`journal を読めないので記録の重なりを畳まない: ${e instanceof Error ? e.message : String(e)}`); }
     }
     // codex の記録は agent-sessions.json に在る。どちらかに claude 以外の記録が在る時だけ、実行 file を確かめる（claude だけの host は待たない）
-    if ([...list, ...agentList].some((r) => r.agent !== undefined && !isClaudeKind(r.agent))) await probeAgents();
+    if ([...list, ...agentList].some((r) => r.agent !== undefined && !isClaudeKind(r.agent))) await probeAgentsFresh();
     if (halted) return null;
     rawCommon = await migrateLegacyMcp(rawCommon, list);
     const mem = await migrateLegacyMemory(rawCommon, list);
@@ -2062,7 +2062,7 @@ export function createSessionManager(opts: {
           if (opts.namedAgentInfo(k)) agentId = k;
         }
         const agent = agentOf(kind);
-        if (!isClaudeKind(agent)) await probeAgents();
+        if (!isClaudeKind(agent)) await probeAgentsFresh();
         const av = agentAvailability(agent);
         if (!av.available) throw new Error(`エージェント ${agent} は使えない: ${av.reason ?? "理由不明"}`);
         if (foreign.has(name)) throw new Error(`name が既に使われている（使えないエージェントの session）: ${name}`);

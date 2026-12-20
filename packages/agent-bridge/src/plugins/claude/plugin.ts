@@ -1,5 +1,6 @@
 import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { accessSync, constants as fsConstants } from "node:fs";
 import type {
   AgentDeps, AgentHandle, AgentInstance, AgentManifest, AgentPlugin, ProbeHost, ProbeResult, RunInput, RunRequest, RuntimeEvent, RunResult,
 } from "../../runtime/index.ts";
@@ -25,12 +26,19 @@ export type ClaudePluginOptions = {
 };
 
 export const claudeManifest: AgentManifest = {
-  schemaVersion: 1, id: "claude", label: "Claude Code", transport: "cli",
+  schemaVersion: 1, id: "claude", label: "Claude", transport: "cli",
   capabilities: { interactive: true, worker: true, resume: true, interrupt: true, approval: true, usage: true },
   catalog: claudeCatalog,
 };
 
 export { buildMcpConfig };
+
+/** PATH・指定 path から実行 file が見つかるか。見つからない時は理由（Claude の「使えるか」の判定の 1 か所。Center が呼ぶ）。 */
+export function claudeExecutableProblem(path: string, searchPath: string | undefined = process.env.PATH): string | null {
+  const cands = path.includes("/") ? [path] : (searchPath ?? "").split(":").filter(Boolean).map((d) => `${d}/${path}`);
+  for (const c of cands) { try { accessSync(c, fsConstants.X_OK); return null; } catch { /* 次 */ } }
+  return `claude の実行 file が見つからない: ${path}`;
+}
 
 /** RunRequest → 今の ClaudeRunOptions（claude と hooks 以外）。 */
 export function toRunOptions(req: RunRequest, claude: string): ClaudeRunOptions {

@@ -26,7 +26,7 @@ test("adapter: 型を満たし、capabilities は表どおり", () => {
   const a: InteractiveAgentAdapter = createCodexAdapter();
   assert.equal(a.id, "codex");
   assert.deepEqual(a.capabilities, CODEX_CAPABILITIES);
-  assert.deepEqual(CODEX_CAPABILITIES, { label: "Codex", remoteUrl: false, backgroundCount: true, outputStyle: false, instructions: "frozen-at-conversation-start", conversationId: "agent-assigned", messenger: "stand-in", centerModel: false, conversation: true, tempChat: false, modelExample: "gpt-5-codex、gpt-5", launchContext: "center", history: "self" });
+  assert.deepEqual(CODEX_CAPABILITIES, { remoteUrl: false, backgroundCount: true, outputStyle: false, instructions: "frozen-at-conversation-start", conversationId: "agent-assigned", messenger: "stand-in", centerModel: false, conversation: true, tempChat: false, modelExample: "gpt-5-codex、gpt-5", launchContext: "center", history: "self" });
 });
 
 test("adapter: bantou-messenger の MCP は付けない（身代わりと名前が重なる）。他は付く", async () => {

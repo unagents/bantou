@@ -12,10 +12,9 @@ import { reapOrphans } from "./reap.js";
 import { claudeConfigDir } from "./context-usage.js";
 import { resolveClaude } from "./path.js";
 import type { ReferencePlugins } from "./reference-plugins.js";
-import type { AgentCapabilities, AgentHost, InteractiveAgentAdapter, LaunchInput, LaunchPlan } from "../types.js";
+import type { AgentCapabilityTable, AgentHost, InteractiveAgentAdapter, LaunchInput, LaunchPlan } from "../types.js";
 
-export const CLAUDE_CAPABILITIES: AgentCapabilities = {
-  label: "Claude",
+export const CLAUDE_CAPABILITIES: AgentCapabilityTable = {
   remoteUrl: true,
   backgroundCount: true,
   outputStyle: true,

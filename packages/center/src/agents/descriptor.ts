@@ -1,7 +1,7 @@
 import type { ClaudeAdapterDeps } from "./claude/adapter.js";
 import type { Logger } from "../log.js";
 import type { AgentWording } from "./wording.js";
-import type { AgentCapabilities, AgentId, InteractiveAgentAdapter } from "./types.js";
+import type { AgentCapabilityTable, AgentId, InteractiveAgentAdapter } from "./types.js";
 import type { AskBroker } from "../conversation/ask-broker.js";
 import type { BufferBudget } from "../conversation/buffer-budget.js";
 import type { ConversationHub } from "../conversation/conversation-hub.js";
@@ -99,7 +99,7 @@ export const MODEL_OPTION: AgentOptionSpec = { key: "model", label: "model", kin
  */
 export interface AgentDescriptor {
   id: AgentId;
-  capabilities: AgentCapabilities;
+  capabilities: AgentCapabilityTable;
   /** 画面・知らせの語。 */
   wording: AgentWording;
   createAdapter(deps: AgentAdapterDeps): InteractiveAgentAdapter;
