@@ -59,3 +59,27 @@ export function sessionModelCreateTests(sizes: readonly (readonly [string, { wid
     }
   }
 }
+
+/** The center moved a session to another agent because the agent was removed: the user is told; a change the user made says nothing. */
+export function agentDeletedNoticeTests(sizes: readonly (readonly [string, { width: number; height: number }])[]) {
+  for (const [label, size] of sizes) {
+    test(`${label}: the notice after an agent's removal (cause agent-deleted); none for the user's own change`, async ({ page, stack }) => {
+      await page.setViewportSize(size);
+      stack.setAgentsV2(true); stack.setAgents112(true); stack.setAgentsModel(true);
+      stack.center.tools.set("agent_list", MODEL_KINDS);
+      stack.center.tools.set("session_list", [{ name: "alpha", state: "connected", agent: "claude", agentId: "a2", agentName: "work", model: "opus", modelId: "opus", modelLabel: "Opus" }]);
+      await page.goto("/");
+      await expect(page.getByText("alpha").first()).toBeVisible();
+      // the user's own change: no notice
+      stack.center.tools.set("session_list", [{ name: "alpha", state: "connected", agent: "claude", agentId: "claude", agentName: "claude", model: null }]);
+      await stack.pushSessionsEvent("updated", "alpha");
+      await page.waitForTimeout(0);
+      await expect(page.getByText("エージェントを外したので")).toHaveCount(0);
+      // the center's automatic move
+      stack.center.tools.set("session_list", [{ name: "alpha", state: "connected", agent: "claude", agentId: "claude", agentName: "claude", model: "sonnet", modelId: "sonnet", modelLabel: "Sonnet" }]);
+      await stack.pushSessionsEvent("updated", "alpha", "agent-deleted");
+      await expect(page.getByText("エージェントを外したので、alpha のエージェントを claude（Sonnet）に替えました")).toBeVisible();
+      stack.center.tools.delete("agent_list");
+    });
+  }
+}

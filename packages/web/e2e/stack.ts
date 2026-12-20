@@ -42,7 +42,7 @@ export interface Stack {
   /** Put a waiting question (`asked`) in the approval ledger. */
   approvalAsk(a: { id: string; session: string; question: string; options: string[] }): void;
   /** Push a `sessions` event from the center to the web backend. */
-  pushSessionsEvent(reason: string, name: string): Promise<void>;
+  pushSessionsEvent(reason: string, name: string, cause?: string): Promise<void>;
   /** Push a `session-message` event (a session's last response of a turn) from the center to the web backend. */
   pushSessionMessage(session: string, text: string, at: string): Promise<void>;
   /** Set the center-wide settings (`centerSettings`; the fields left out are null). */
@@ -735,9 +735,9 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     approvalAsk: (a) => {
       approvals.push({ operation: "merge", target: {}, digest: `sha256-${a.id}`, status: "asked", askedAt: new Date().toISOString(), option: null, resolvedBy: null, resolvedAt: null, revokedBy: null, revokedAt: null, withdrawnAt: null, ackedAt: null, declineReason: null, sessionGoneAt: null, ...a });
     },
-    pushSessionsEvent: async (reason, name) => {
+    pushSessionsEvent: async (reason, name, cause) => {
       for (let i = 0; i < 100 && conns.length === 0; i++) await new Promise((r) => setTimeout(r, 50));
-      for (const c of conns.filter((x) => kindOf.get(x) === "sessionsChanged")) next(c, { sessionsChanged: { reason, name, detail: null } });
+      for (const c of conns.filter((x) => kindOf.get(x) === "sessionsChanged")) next(c, { sessionsChanged: { reason, name, detail: null, cause: cause ?? null } });
     },
     pushSessionMessage: async (session, text, at) => {
       for (let i = 0; i < 100 && conns.length === 0; i++) await new Promise((r) => setTimeout(r, 50));
