@@ -129,3 +129,23 @@ test("is_error / 非 success subtype の result は provider_error（文は元�
     if (text.startsWith("iserr:")) assert.equal(r.error?.message, text.slice(6));
   }
 });
+
+test("D130: モデルの断りの result の後に終わる時、notice・run_end に提供元の文を出さず、決まった文を 1 回だけ出す", async () => {
+  const provider = "There's an issue with the selected model (m-x). It may not exist or you may not have access to it. PROVIDERWORD";
+  for (const modelValue of ["m-x", null] as const) {
+    const h = startWith(mk({ maxRestarts: 0 }), req({ modelValue, input: { text: `iserr:${provider}` } }), new AbortController().signal);
+    const evs: RuntimeEvent[] = [];
+    for await (const e of h.events) evs.push(e);
+    await h.close();
+    const r = end(evs);
+    assert.equal(r.outcome, "error");
+    const notices = evs.flatMap((e) => (e.kind === "notice" && e.code === "process_exited" ? [e.text] : []));
+    assert.equal(notices.length, 1);
+    const all = JSON.stringify([notices, r.error]);
+    assert.ok(!/PROVIDERWORD|selected model|may not exist/.test(all), all);
+    const fixed = modelValue ? "claude がモデル「m-x」を使えないと答えた（見つからない）。session の設定でモデルを選び直す" : "claude がモデルを使えないと答えた。session の設定でモデルを選び直す";
+    assert.equal(r.error?.message, fixed);
+    assert.equal(notices[0], `claude の process が止まりました（${fixed}）`);
+    assert.equal(notices[0]!.split(fixed).length - 1, 1);
+  }
+});

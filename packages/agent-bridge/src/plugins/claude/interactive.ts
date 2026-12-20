@@ -15,7 +15,7 @@ import { conversationStopStages } from "../../runtime/process/index.ts";
 import { randomUUID } from "node:crypto";
 import { isAbsolute } from "node:path";
 import { claudeContentOf } from "./attachment-input.js";
-import { AUTH_RE, modelRefusalText } from "./errors.js";
+import { AUTH_RE, modelRefusalText, modelRefusalTextFromToken, resultReasonToken } from "./errors.js";
 import { buildMcpConfig } from "./mcp.js";
 import { createContextPoll } from "./context-poll.js";
 import { createControlChannel, initializeControl, type ControlChannel, type ControlResult } from "./control-channel.js";
@@ -198,7 +198,11 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
       if (line.line.is_error === true || (typeof sub === "string" && sub !== "success")) {
         const t = typeof line.line.result === "string" && line.line.result.trim() !== "" ? line.line.result.trim()
           : Array.isArray(line.line.errors) ? line.line.errors.filter((x): x is string => typeof x === "string").join("; ") : "";
-        const msg = t || "claude が error の result を返した";
+        // 決め D130: モデルの断りの result は、提供元の文を載せず決まった文にする（値が無い時は値なしの決まった文）
+        const refused = t && resultReasonToken(t, request.modelValue).startsWith("model_refused:");
+        const msg = refused
+          ? (modelRefusalTextFromToken(resultReasonToken(t, request.modelValue), request.modelValue) ?? "claude がモデルを使えないと答えた。session の設定でモデルを選び直す")
+          : t || "claude が error の result を返した";
         failure = { code: AUTH_RE.test(msg) ? "auth_missing" : "provider_error", message: msg };
       } else failure = undefined;
     }
