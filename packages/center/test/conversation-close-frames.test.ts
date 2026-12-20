@@ -369,7 +369,7 @@ test("sleep → wake: 眠った時点で枠が閉じ、中断の印は起きた�
 
 test("作業中の model の変更（中断して起こし直す）: 枠が閉じ、中断の印は 1 回、起きた後は待機中", async () => {
   const t = await manager();
-  const r = await t.mgr.setModel("a", "claude-y", { restart: true, interrupt: true });
+  const r = await t.mgr.setModel("a", "opus", { restart: true, interrupt: true });
   assert.equal(r.modelRestarted, true);
   await until(() => t.claude.procs.length === 2 && t.mgr.list()[0]!.state === "connected", "起こし直し");
   const f = framesOf(t.events());
