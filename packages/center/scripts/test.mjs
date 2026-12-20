@@ -4,6 +4,10 @@
 // 新しい通しの file は、名前を daemon-smoke-<何か>.test.ts にすれば、漏れずに通しの組へ入る。
 import { spawnSync } from "node:child_process";
 import { readdirSync } from "node:fs";
+import { guardRealClis } from "./cli-guard.mjs";
+
+// 本物の claude・codex を test から起こさせない（PATH・~/.local/bin に、呼ばれたら落ちる番人を置く）
+guardRealClis();
 
 const SERIAL = /^(daemon-smoke(-.+)?|rc-orphan)\.test\.ts$/;
 const files = readdirSync("test").filter((f) => f.endsWith(".test.ts")).sort();
