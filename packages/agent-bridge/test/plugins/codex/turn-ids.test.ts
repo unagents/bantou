@@ -71,6 +71,37 @@ test("相手が自分で始めた turn の知らせを先に当てても、turn/
   await t.h.close();
 });
 
+test("答えより先に終わった turn を、遅れた答えで今の turn に戻さない（始まりの知らせが在る時も、無い時も）", async () => {
+  for (const told of [true, false]) {
+    const t = await openRun();
+    void t.h.send({ text: "a" }); await settle();
+    const p = t.p;
+    if (told) p.started("tu-1");
+    p.completed("tu-1"); await settle();
+    void t.h.send({ text: "b" }); await settle(); // 始まりの知らせが無い時は、a の答えを待つ
+    p.call("start:a").ok({ turn: { id: "tu-1" } }); await settle();
+    assert.ok(p.names().includes("start:b"), `${told}: ${p.names().join()}`);
+    await assert.rejects(t.h.interrupt(), { code: "turn_starting" }, `${told}: 中断を、終わった turn へ向けない`);
+    const c = watch(t.h.send({ text: "c" })); await settle();
+    assert.equal(c.r, "待ち", `${told}: 終わった turn への追加にしない`);
+    p.started("tu-2"); await settle();
+    assert.equal(p.call("steer:c").params.expectedTurnId, "tu-2");
+    await t.h.close();
+  }
+});
+
+test("動いている turn が在る間の turn/start の失敗で、待機に戻さない", async () => {
+  const t = await openRun();
+  const p = await t.working();
+  const m1 = watch(t.h.send({ text: "m1" })); await settle();
+  p.call("steer:m1").refuse(); await settle(); // 断られたが、tu-0 はまだ動いている
+  p.call("start:m1").refuse(-32000, "boom"); await settle();
+  assert.deepEqual([m1.started, t.states()], ["boom", ["idle", "running"]]);
+  const stop = t.h.interrupt(); await settle();
+  p.call("interrupt:tu-0").ok(); await stop;
+  await t.h.close();
+});
+
 test("同時に送り直した 2 つのうち 1 つが失敗しても、残りが始まるまで待機に戻さない", async () => {
   const { t, p } = await resent();
   const before = t.states().length;
