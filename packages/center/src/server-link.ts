@@ -105,8 +105,8 @@ export interface KnownServerInfo extends ServerInfoReply {
   capabilitiesUnreadable?: true;
 }
 
-/** server の名前が今指す相手（broker の登録の id）。ok:false の why = 決まらない本当の訳（利用者に出す文の一部）。 */
-export type ServerPeer = { ok: true; peerId: string } | { ok: false; why: string };
+/** server の名前が今指す相手（broker の登録の id）。ok:false の why = 決まらない本当の訳（利用者に出す文の一部）。absent = broker には聞けて、表に居ない。 */
+export type ServerPeer = { ok: true; peerId: string } | { ok: false; why: string; absent?: true };
 /** server-info を今聞いた結果。peerId = 聞いた相手で、答えた相手（答えは、聞いた相手の id からの物だけを受ける）。why = 答えを得られない本当の訳。 */
 export type ServerAnswer = { ok: true; peerId: string; info: KnownServerInfo } | { ok: false; why: string };
 
@@ -162,6 +162,8 @@ export interface ServerLink {
   freshServerInfo(server: string, timeoutMs?: number): Promise<ServerAnswer>;
   /** server の名前が今指す相手（投げない）。照らした後に、同じ相手のままかを見る。 */
   peerOf(server: string): Promise<ServerPeer>;
+  /** server（登録の名前か、登録の id）を、登録の名前と、その名前が今指す相手に直す（投げない）。起動の選択は名前で持つので、選択を引く前に通す。名前が同じ登録が在れば、id より先に見る（送る時の解決と同じ順）。 */
+  targetOf(server: string): Promise<{ ok: true; name: string; peerId: string } | Extract<ServerPeer, { ok: false }>>;
   /**
    * 表示の為の能力の一覧（2.5.0）。起動・保存の照合には使わない。servers を渡すとその server だけに聞く。
    * 同じ相手への同時の問いは 1 つにまとめ、済んだ答えは DISPLAY_KEEP_MS の間は聞き直さない（相手が入れ替われば id が違うので聞く）。
@@ -529,7 +531,7 @@ export function createServerLink(opts: {
     if (now.error !== null) return { ok: false, why: now.error };
     try {
       const hit = pickPeer(server, now.peers.filter((p) => p.name === server), log);
-      return hit ? { ok: true, peerId: hit.id } : { ok: false, why: "broker（agent-messenger）の表に居ない（止まっている・一時的に外れている・名前が変わった、のどれか）" };
+      return hit ? { ok: true, peerId: hit.id } : { ok: false, why: "broker（agent-messenger）の表に居ない（止まっている・一時的に外れている・名前が変わった、のどれか）", absent: true };
     } catch (e) {
       return { ok: false, why: e instanceof Error ? e.message : String(e) };
     }
@@ -697,6 +699,12 @@ export function createServerLink(opts: {
       return at.ok ? askPeer(server, at.peerId, timeoutMs) : at;
     },
     peerOf: async (server) => locate(server, await peersNow()),
+    async targetOf(server) {
+      const now = await peersNow();
+      const named = now.peers?.some((p) => p.name === server) ? server : now.peers?.find((p) => p.id === server)?.name || server;
+      const at = locate(named, now);
+      return at.ok ? { ok: true, name: named, peerId: at.peerId } : at;
+    },
     async listCapabilities(o = {}) {
       const [now, live] = await Promise.all([peersNow(), o.servers === undefined ? connectedNames() : undefined]);
       const names = o.servers !== undefined ? [...new Set(o.servers)] : [...new Set([...(live?.names ?? []), ...infos.keys()])].sort();

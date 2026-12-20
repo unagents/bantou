@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, test } from "node:test";
-import type { ServerInfoReply, WorkerCapabilities } from "@agent-hand/bantou-protocol";
+import { MESSENGER_PROTOCOL, type ServerInfoReply, type WorkerCapabilities } from "@agent-hand/bantou-protocol";
 import { parseConfig, type Config, type ProjectConfig } from "../src/config.js";
 import type { RcStatus, RemoteControlSupervisor } from "../src/remote-control.js";
 import { createSessionManager, type SavedSession } from "../src/sessions.js";
@@ -15,6 +15,7 @@ import { createRemoteAgents, RemoteAgentRefusal } from "../src/remote-agents.js"
 import { createRemoteManager, type RemoteRecord } from "../src/remotes.js";
 import { queryResolvers } from "../src/graphql/resolvers/query.js";
 import { createServerLink, type LaunchInput, type LinkClient, type LinkClock, type LinkInbound, type LinkPeer, type ServerCapabilityEntry, type ServerLink } from "../src/server-link.js";
+import { registerSessionTools } from "../src/tools.js";
 import { createWorkerTracker } from "../src/worker-ws.js";
 
 const FAKE_CLAUDE = fileURLToPath(new URL("./fixtures/fake-claude-supervisor.mjs", import.meta.url));
@@ -732,6 +733,168 @@ async function recorded(remoteAgents: unknown, regs: Reg[] = [{ id: "i1", name: 
   };
   return { ...a, onDisk, go };
 }
+
+// 行 = session の記録、列 = server の指し方（s1・s2 = 登録の名前、i1・i2 = 登録の id、s9 = 表に居ない名前）
+const POINTS = ["s1", "i1", "s2", "i2", "s9"] as const;
+const plain = { s1: [["i1", "選択なし"]], i1: [["i1", "選択なし"]], s2: [["i2", "選択なし"]], i2: [["i2", "選択なし"]] };
+const blocked = { s1: "unreadable", i1: "unreadable", s2: "unreadable", i2: "unreadable", s9: "unreadable" };
+const s1Only = { s1: "unreadable", i1: "unreadable", s2: [["i2", "gpt-x"]], i2: [["i2", "gpt-x"]], s9: "unreachable" };
+const TABLE: [string, unknown, Record<(typeof POINTS)[number], unknown>][] = [
+  ["key が無い", NONE, { ...plain, s9: "error" }],
+  ["空の配列", [], { ...plain, s9: "error" }],
+  ["s1 の選択だけ", [S1], { ...plain, s1: [["i1", "sonnet"]], i1: [["i1", "sonnet"]], s9: "unreachable" }],
+  ["s2 の選択だけ", [S2], { ...plain, s2: [["i2", "gpt-x"]], i2: [["i2", "gpt-x"]], s9: "unreachable" }],
+  ["両方の選択", [S1, S2], { s1: [["i1", "sonnet"]], i1: [["i1", "sonnet"]], s2: [["i2", "gpt-x"]], i2: [["i2", "gpt-x"]], s9: "unreachable" }],
+  ["居ない s9 の選択だけ", [{ ...S1, server: "s9" }], { ...plain, s9: "unreachable" }],
+  ["s1 の pluginId が無い", [{ server: "s1" }, S2], s1Only],
+  ["s1 の pluginId・modelId の形が違う", [{ server: "s1", pluginId: 5, modelId: ["x"] }, S2], s1Only],
+  ["s1 の項目が 2 つ", [S1, S2, { ...S1, modelId: "opus" }], s1Only],
+  ["s1 の同じ項目が 2 つ", [S1, S1, S2], s1Only],
+  ["s1 の項目が 2 つ（片方は読めない）", [S1, { server: "s1" }, S2], s1Only],
+  ["object", { s1: "claude" }, blocked],
+  ["選択 1 つの形の object（配列でない）", S1, blocked],
+  ["文字", "claude", blocked],
+  ["null", null, blocked],
+  ["数", 0, blocked],
+  ["null の項目", [null, S1, S2], blocked],
+  ["文字の項目", ["s1", S2], blocked],
+  ["server が無い項目", [{ pluginId: "claude", modelId: "opus" }, S1, S2], blocked],
+  ["server が文字でない項目", [{ ...S1, server: 3 }, S2], blocked],
+  ["server が空の項目", [{ ...S1, server: "" }, S2], blocked],
+  ["server に制御文字の在る項目", [{ ...S1, server: "s1\n" }, S2], blocked],
+];
+for (const [what, record, expected] of TABLE) {
+  test(`記録 × server の指し方: ${what}`, async () => {
+    const a = await recorded(record);
+    const got: Record<string, unknown> = {};
+    for (const p of POINTS) got[p] = await a.go(p);
+    assert.deepEqual(got, expected);
+    if (expected === blocked) assert.deepEqual(a.broker.sent, [], "session の全部を止める時は、server-info も送らない");
+    assert.deepEqual(await a.onDisk(), record === NONE ? undefined : JSON.parse(JSON.stringify(record)), "起動では記録を書き換えない");
+    await a.link.close();
+  });
+}
+
+test("remote_send と remote_create: server に登録の id を渡しても、その名前の選択で起動する。控え・返り値は登録の名前", async () => {
+  const a = await recorded([S1]);
+  const tools: Record<string, (args: unknown) => Promise<{ content: { text: string }[]; isError?: boolean }>> = {};
+  registerSessionTools({ registerTool: (n: string, _d: unknown, h: never) => void (tools[n] = h) } as never, { remotes: a.remotes, owner: "p1" });
+  for (const name of ["remote_send", "remote_create"]) {
+    const r = await tools[name]!({ server: "i1", prompt: "go" });
+    assert.deepEqual(a.launched().splice(-1), [{ to: "i1", sel: SEL() }], name);
+    assert.deepEqual(JSON.parse(r.content[0]!.text), { remote_id: "p1-cap@s1", server: "s1", sent: true }, name);
+    const ng = await tools[name]!({ server: "zz", prompt: "go" });
+    assert.equal(ng.isError, true);
+    assert.match(ng.content[0]!.text, /\[unreachable\] .*zz.*表に居ない.*今 登録されている server: s1（host=h）, s2（host=h）/);
+  }
+  assert.equal(a.launched().length, 2);
+  assert.deepEqual(a.remotes.list({ owner: "p1" }).map((x) => [x.remote_id, x.server, x.pluginId, x.modelId]), [["p1-cap@s1", "s1", "claude", "sonnet"]]);
+  await a.link.close();
+});
+
+test("選択を持つ session から選択の無い server への依頼は、選択の無い session の物と同じ（一覧 1 回・launch 1 通。宛先・本文・meta）", async () => {
+  const traces: unknown[] = [];
+  for (const record of [NONE, [S1]]) {
+    const a = await recorded(record, undefined, () => ["--verbose"]);
+    await a.remotes.send({ owner: "p1", server: "s2", model: "opus", prompt: "go" });
+    traces.push(a.broker.trace);
+    await a.link.close();
+  }
+  assert.equal((traces[0] as unknown[]).length, 2);
+  assert.deepEqual(traces[1], traces[0]);
+});
+
+test("登録の id で指した時も、照らせなければ 0 通（非対応・知らない model・model の引数・範囲の外）", async () => {
+  const a = await recorded([S1]);
+  a.broker.regs[0]!.caps = undefined;
+  assert.equal(await a.go("i1"), "unsupported-server");
+  a.broker.regs[0]!.caps = only("opus");
+  assert.equal(await a.go("i1"), "unknown-model");
+  await refused(a.remotes.send({ owner: "p1", server: "i1", model: "opus", prompt: "go" }), "model-conflict");
+  a.broker.regs[0]!.caps = CAPS;
+  // id 自体が範囲に書いて在っても、その名前が範囲の外なら送らない
+  await a.sessions.updateSettings("p1", { servers: ["i1", "s2"] });
+  await assert.rejects(a.remotes.send({ owner: "p1", server: "i1", prompt: "go" }), /servers に無い: s1/);
+  await a.sessions.updateSettings("p1", { servers: ["s1", "s2"] });
+  await assert.rejects(a.remotes.send({ owner: "p1", server: "i1", prompt: "go" }), /servers に無い: i1/);
+  assert.deepEqual(a.launched(), []);
+  await a.link.close();
+});
+
+test("登録の id で指し、その名前の新しい登録が在る時は、名前が今指す相手を照らして、その相手だけに送る", async () => {
+  const a = await recorded([S1], [{ id: "old", name: "s1", caps: CAPS }, { id: "new", name: "s1", caps: CAPS, at: LATER }]);
+  assert.deepEqual(await a.go("old"), [["new", "sonnet"]]);
+  a.broker.regs[1]!.caps = undefined;
+  assert.equal(await a.go("old"), "unsupported-server");
+  await a.link.close();
+});
+
+test("名前に直す間の変更: 選択を保存すればその選択を照らして送り、範囲から外せば 0 通。直せない時（broker に聞けない・別の host に同じ名前）も 0 通", async () => {
+  const a = await recorded([S1]);
+  a.broker.onList = async () => {
+    a.broker.onList = undefined;
+    await a.sessions.setRemoteAgent("p1", "s2", { pluginId: "codex", modelId: "gpt-x" });
+  };
+  assert.deepEqual(await a.go("i2"), [["i2", "gpt-x"]], "待つ間に保存した選択を見落とさない");
+  await a.sessions.setRemoteAgent("p1", "s2", null);
+  a.broker.onList = async () => {
+    a.broker.onList = undefined;
+    await a.sessions.updateSettings("p1", { servers: ["s1"] });
+  };
+  assert.equal(await a.go("s2"), "error");
+  await a.sessions.updateSettings("p1", { servers: null });
+  a.broker.onList = async () => {
+    a.broker.onList = undefined;
+    await a.sessions.updateSettings("p1", { servers: ["s1"] });
+  };
+  assert.equal(await a.go("i1"), "error", "渡された id が範囲の外になった（名前は範囲の中）");
+  await a.sessions.updateSettings("p1", { servers: null });
+  a.broker.down = "connect ECONNREFUSED 127.0.0.1:7899";
+  for (const p of ["i1", "s2", "i2"]) assert.equal(await a.go(p), "unreachable", p);
+  a.broker.down = undefined;
+  a.broker.regs.push({ id: "i3", name: "s2", host: "h2", caps: CAPS });
+  for (const p of ["s2", "i2"]) assert.equal(await a.go(p), "unreachable", p);
+  await a.link.close();
+});
+
+test("選択の無い session: 依頼の宛先・本文・meta・順・返り値・控え・error が、選択の仕組みを渡さない時と同じ（指し方・model・表の形・broker の失敗の全部の組）", async () => {
+  const run = async (record: unknown, wired: boolean): Promise<unknown[]> => {
+    const a = await recorded(record, undefined, () => ["--verbose"]);
+    recs = [];
+    const remotes = wired
+      ? a.remotes
+      : createRemoteManager({ link: a.link, store: { load: async () => recs, save: async (items: RemoteRecord[]) => void (recs = items) }, log: () => {}, tracker: createWorkerTracker({ now: () => 1, silentMs: 60_000 }), wsUrl: () => WS, workerArgs: () => ["--verbose"], serversOf: (o) => a.sessions.serversOf(o), summaryCheckMs: 0 });
+    const base = a.broker.regs;
+    const out: unknown[] = [];
+    for (const server of [...POINTS, "i3"]) {
+      for (const model of [undefined, "opus"]) {
+        for (const shape of ["普通", "同じ host に新しい登録", "別の host に同じ名前", "broker に繋がらない", "送る時だけ失敗"] as const) {
+          a.broker.regs = [...base, ...(shape === "同じ host に新しい登録" ? [{ id: "i3", name: "s1", at: LATER }] : shape === "別の host に同じ名前" ? [{ id: "i3", name: "s1", host: "h2" }] : [])];
+          a.broker.down = shape === "broker に繋がらない" ? "fetch failed" : undefined;
+          a.broker.beforeLaunch = shape === "送る時だけ失敗" ? () => void (a.broker.down = "fetch failed") : undefined;
+          a.broker.trace.length = 0;
+          const r = await remotes.send({ owner: "p1", server, prompt: "go", ...(model ? { model } : {}) }).catch((e: Error) => `${e.name}: ${e.message}`);
+          out.push({ server, model, shape, r, trace: structuredClone(a.broker.trace), recs: recs.map(({ createdAt: _at, ...x }) => x) });
+        }
+      }
+    }
+    await a.link.close();
+    return out;
+  };
+  const today = await run(NONE, false);
+  assert.equal(today.length, 60);
+  assert.deepEqual(await run(NONE, true), today);
+  assert.deepEqual(await run([], true), today);
+  // 今の形そのもの（1 件を文字で固定する）
+  assert.deepEqual(today.find((x) => (x as { server: string }).server === "i1"), {
+    server: "i1",
+    model: undefined,
+    shape: "普通",
+    r: { remote_id: "p1-cap@i1", server: "i1", sent: true },
+    trace: ["list", { to: "i1", text: JSON.stringify({ protocol: "bantou", callType: "invoke", order: "launch", "parent-id": "p1-cap", prompt: "go", ws: WS, workerArgs: ["--verbose"] }), delivery: "pull", meta: { protocol: "bantou", version: MESSENGER_PROTOCOL.version } }],
+    recs: [{ remote_id: "p1-cap@s1", session: "p1", server: "s1", serverName: "s1", model: "opus" }, { remote_id: "p1-cap@i1", session: "p1", server: "i1", serverName: "i1" }],
+  });
+});
 
 for (const [what, record, plainOther] of [
   ["object", { s1: "claude" }, [[{ s1: "claude" }], S2]],

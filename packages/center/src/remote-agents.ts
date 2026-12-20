@@ -38,6 +38,9 @@ const namelessText = (server: string): string => `この session のエージェ
 const brokenText = (server: string, why: "shape" | "duplicate"): string =>
   `server「${server}」のエージェントの選択の記録${why === "duplicate" ? "が 2 つ以上在る（どちらを使うか決められない）" : "を読めない"}。黙って Claude を起動しないように、この server には送らない。設定の画面で、この server の選択を選び直すか、消すと直る`;
 
+/** 選択か、読めない記録を 1 つでも持つか（持たない session の起動は、今までと同じ道を通る）。 */
+export const hasSelection = (rec: RemoteAgentRecord): boolean => rec.nameless || rec.items.length > 0;
+
 /** 起動の前に、server（登録の名前）の保存した選択を引く。無ければ undefined。読めない記録が在れば RemoteAgentRefusal を投げる（「無し」と見ない）。 */
 export function selectionIn(rec: RemoteAgentRecord, server: string): RemoteAgentRef | undefined {
   if (rec.nameless) throw new RemoteAgentRefusal("unreadable", namelessText(brief(server)));

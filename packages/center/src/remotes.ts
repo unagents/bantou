@@ -9,7 +9,7 @@ import type { JsonListStore } from "./store.js";
 import { capSessionName } from "./session-name.js";
 import { serverAllowed } from "./project-settings.js";
 import { brief, readRemoteAgents, type RemoteAgentRecord, type RemoteAgentRef } from "./remote-agent-record.js";
-import { judgeSelection, RemoteAgentRefusal, selectionIn, toAgentSelection, type RemoteAgentRefusalKind } from "./remote-agents.js";
+import { hasSelection, judgeSelection, RemoteAgentRefusal, selectionIn, toAgentSelection, type RemoteAgentRefusalKind } from "./remote-agents.js";
 import type { CenterMemoryEvents } from "./memory-events.js";
 import type { WorkerTracker } from "./worker-ws.js";
 
@@ -240,8 +240,8 @@ export function createRemoteManager(opts: {
    */
   workerArgs?: () => string[] | undefined;
   /**
-   * その session に保存した、リモートで動かすエージェントとモデルの記録（2.5.0）。
-   * その server の選択が在れば、server-info を新しく聞いて照らし、使える時だけ agentSelection を付けて、答えた相手だけに送る（center 共通の workerArgs と model は付けない）。
+   * その session に保存した、リモートで動かすエージェントとモデルの記録（2.5.0）。1 つでも在る時の launch は、server をまず登録の名前に直し（id で指されても、その名前の選択を使う）、直せなければ送らない。
+   * その名前の選択が在れば、server-info を新しく聞いて照らし、使える時だけ agentSelection を付けて、答えた相手だけに送る（center 共通の workerArgs と model は付けない）。
    * 記録を読めない・照らせない・相手が入れ替わった・待つ間に選択か範囲が変わった時は 1 通も送らず RemoteAgentRefusal を投げる。1 つも無い session は今までの launch。
    */
   agentSelections?: (owner: string) => RemoteAgentRecord;
@@ -489,13 +489,30 @@ export function createRemoteManager(opts: {
           throw e instanceof RemoteAgentRefusal ? stopped(e.kind, e.text) : e;
         }
       };
-      const server = input.server;
-      const picked = pick(server);
+      // launch を作る道は、全部ここで選択を引く。選択（読めない記録も）を 1 つも持たない session は、server を渡されたまま使う（今までと同じ）。
+      // 1 つでも持つ session は、選択の在る名前で指された時の他は、先に登録の名前に直す（登録の id のまま引くと、選択を見落として黙って Claude が起動する）
+      let server = input.server;
+      /** 名前に直した時に決まった相手（選択の無い server への launch も、名前から引き直さずにここへ送る）。 */
+      let named: { peerId: string } | undefined;
+      let picked: RemoteAgentRef | undefined;
+      if (hasSelection(savedNow())) {
+        picked = pick(server);
+        if (picked === undefined) {
+          const at = await link.targetOf(server);
+          if (!at.ok) throw stopped("unreachable", at.absent ? await goneMessage(brief(server), input.owner) : `server「${brief(server)}」を登録の名前に直せない: ${at.why}。この session にはエージェントの選択が在り、この server の物か分からないので送らない`);
+          // 待つ間に範囲が変わった・id の名前が範囲の外
+          checkScope(input.owner, server);
+          checkScope(input.owner, at.name);
+          server = at.name;
+          named = at;
+          picked = pick(server);
+        }
+      }
       // 保存した選択が在る時: 起動の直前に server-info を新しく聞いて照らす（控え・表示の為の答えで済ませない）。照らせなければ送らない。送る先は、答えた相手の id だけ
       /** 待つ間に、選択（消した・替えた）か使う server の範囲が変わっていないか。 */
       const assertUnchanged = (): void => {
         const cur = pick(server);
-        if (cur === undefined || cur.pluginId !== picked?.pluginId || cur.modelId !== picked.modelId || !inRange(server, opts.serversOf?.(input.owner))) {
+        if (cur === undefined || cur.pluginId !== picked?.pluginId || cur.modelId !== picked.modelId || ![server, input.server].every((s) => inRange(s, opts.serversOf?.(input.owner)))) {
           throw stopped("settings-changed", `server「${server}」を照らしている間に、この session の設定（エージェントの選択か、使う server の範囲）が変わったので止めた。もう一度送ってほしい`);
         }
       };
@@ -520,10 +537,12 @@ export function createRemoteManager(opts: {
       // 候補が 2 個以上の時、旧い server（ws 1 個）と schema の URL が使う host を log に残す（publicHost が無ければ候補の先頭。先頭は interface の並び次第）
       if (center !== undefined && center.hosts.length >= 2) log(`launch の ws・schema の host: ${hostOfUrl(ws)}（候補 ${center.hosts.length} 個: ${center.hosts.join(", ")}。旧い server と schema はこの 1 個だけを使う）`);
       const launch: LaunchInput = { parentId, ...(model !== undefined ? { model } : {}), prompt: input.prompt, ws, ...(center !== undefined ? { center } : {}), ...(schema !== undefined ? { schema } : {}), ...(workerArgs !== undefined ? { workerArgs } : {}), ...(checked !== undefined ? { agentSelection: checked.agentSelection } : {}) };
-      if (checked === undefined) await link.launch(server, launch);
+      const peerId = checked?.peerId ?? named?.peerId;
+      if (peerId === undefined) await link.launch(server, launch);
       else {
-        await link.launch(server, launch, checked.peerId).catch((e: unknown) => {
-          throw isPeerNotFound(e) ? stopped("unreachable", replacedText(server)) : e;
+        await link.launch(server, launch, peerId).catch((e: unknown) => {
+          if (isPeerNotFound(e)) throw checked !== undefined ? stopped("unreachable", replacedText(server)) : e;
+          throw e;
         });
       }
       const agent = checked === undefined ? undefined : { pluginId: checked.agentSelection.pluginId, modelId: checked.agentSelection.modelId };
