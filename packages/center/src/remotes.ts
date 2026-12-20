@@ -8,7 +8,8 @@ import type { LaunchInput, ServerLink } from "./server-link.js";
 import type { JsonListStore } from "./store.js";
 import { capSessionName } from "./session-name.js";
 import { serverAllowed } from "./project-settings.js";
-import { judgeSelection, RemoteAgentRefusal, toAgentSelection, type RemoteAgentRefusalKind } from "./remote-agents.js";
+import { brief, readRemoteAgents, type RemoteAgentRecord, type RemoteAgentRef } from "./remote-agent-record.js";
+import { judgeSelection, RemoteAgentRefusal, selectionIn, toAgentSelection, type RemoteAgentRefusalKind } from "./remote-agents.js";
 import type { CenterMemoryEvents } from "./memory-events.js";
 import type { WorkerTracker } from "./worker-ws.js";
 
@@ -239,10 +240,11 @@ export function createRemoteManager(opts: {
    */
   workerArgs?: () => string[] | undefined;
   /**
-   * その session × server に保存した、リモートで動かすエージェントとモデル（2.5.0）。在る時の launch は、server-info を新しく聞いて照らし、使える時だけ agentSelection を付けて、答えた相手だけに送る
-   * （center 共通の workerArgs と model は付けない）。照らせない・相手が入れ替わった・待つ間に選択か範囲が変わった時は 1 通も送らず RemoteAgentRefusal を投げる。無い時は今までの launch。
+   * その session に保存した、リモートで動かすエージェントとモデルの記録（2.5.0）。
+   * その server の選択が在れば、server-info を新しく聞いて照らし、使える時だけ agentSelection を付けて、答えた相手だけに送る（center 共通の workerArgs と model は付けない）。
+   * 記録を読めない・照らせない・相手が入れ替わった・待つ間に選択か範囲が変わった時は 1 通も送らず RemoteAgentRefusal を投げる。1 つも無い session は今までの launch。
    */
-  agentSelectionOf?: (owner: string, server: string) => { pluginId: string; modelId: string } | undefined;
+  agentSelections?: (owner: string) => RemoteAgentRecord;
   /** session が使ってよい server の指定（server の名前）。undefined = 全部。呼ぶたびに引くので、設定の更新はすぐ効く。 */
   serversOf?: (owner: string) => string[] | undefined;
   /** 外部記憶への書き込み（launch の送信・reply の送信）。省略時は何もしない。 */
@@ -475,31 +477,40 @@ export function createRemoteManager(opts: {
       const ws = opts.wsUrl();
       if (ws === undefined) throw new Error("launch を送れない: center の ws の宛先が決まらない（center に届く address の候補が 0 個。loopback で待ち受けていて、別の機械から届く address が無い）");
       const parentId = capSessionName(input.owner);
-      // 保存した選択が在る時: 起動の直前に server-info を新しく聞いて照らす（控え・表示の為の答えで済ませない）。照らせなければ送らない。送る先は、答えた相手の id だけ
-      const picked = opts.agentSelectionOf?.(input.owner, input.server);
       const stopped = (kind: RemoteAgentRefusalKind, message: string): RemoteAgentRefusal => {
-        log(`remote launch を止めた: parent-id=${parentId} server=${input.server} reason=${kind}`);
+        log(`remote launch を止めた: parent-id=${parentId} server=${brief(input.server)} reason=${kind}`);
         return new RemoteAgentRefusal(kind, message);
       };
+      const savedNow = (): RemoteAgentRecord => opts.agentSelections?.(input.owner) ?? readRemoteAgents(undefined);
+      const pick = (name: string): RemoteAgentRef | undefined => {
+        try {
+          return selectionIn(savedNow(), name);
+        } catch (e) {
+          throw e instanceof RemoteAgentRefusal ? stopped(e.kind, e.text) : e;
+        }
+      };
+      const server = input.server;
+      const picked = pick(server);
+      // 保存した選択が在る時: 起動の直前に server-info を新しく聞いて照らす（控え・表示の為の答えで済ませない）。照らせなければ送らない。送る先は、答えた相手の id だけ
       /** 待つ間に、選択（消した・替えた）か使う server の範囲が変わっていないか。 */
       const assertUnchanged = (): void => {
-        const cur = opts.agentSelectionOf?.(input.owner, input.server);
-        if (cur === undefined || cur.pluginId !== picked?.pluginId || cur.modelId !== picked.modelId || !inRange(input.server, opts.serversOf?.(input.owner))) {
-          throw stopped("settings-changed", `server「${input.server}」を照らしている間に、この session の設定（エージェントの選択か、使う server の範囲）が変わったので止めた。もう一度送ってほしい`);
+        const cur = pick(server);
+        if (cur === undefined || cur.pluginId !== picked?.pluginId || cur.modelId !== picked.modelId || !inRange(server, opts.serversOf?.(input.owner))) {
+          throw stopped("settings-changed", `server「${server}」を照らしている間に、この session の設定（エージェントの選択か、使う server の範囲）が変わったので止めた。もう一度送ってほしい`);
         }
       };
       let checked: { peerId: string; agentSelection: ReturnType<typeof toAgentSelection> } | undefined;
       if (picked !== undefined) {
-        if (model !== undefined) throw new RemoteAgentRefusal("model-conflict", `server「${input.server}」にはこの session のエージェントの選択（${picked.pluginId} / ${picked.modelId}）が在るので、model の引数は付けられない（どちらも無視しない）。model を外すか、選択を消す`);
-        const answer = await link.freshServerInfo(input.server);
+        if (model !== undefined) throw new RemoteAgentRefusal("model-conflict", `server「${server}」にはこの session のエージェントの選択（${picked.pluginId} / ${picked.modelId}）が在るので、model の引数は付けられない（どちらも無視しない）。model を外すか、選択を消す`);
+        const answer = await link.freshServerInfo(server);
         assertUnchanged();
-        const r = judgeSelection(answer, input.server, picked);
+        const r = judgeSelection(answer, server, picked);
         if (r.state !== "usable" || !answer.ok) throw stopped(r.state === "usable" ? "unreachable" : r.state, r.message ?? "");
         // 照らした後に、同じ名前が別の登録（起こし直した server・別の server）へ替わっていれば送らない
-        const now = await link.peerOf(input.server);
+        const now = await link.peerOf(server);
         assertUnchanged();
-        if (!now.ok) throw stopped("unreachable", `server「${input.server}」を照らした後、送る前に相手を確かめられない: ${now.why}。送らない`);
-        if (now.peerId !== answer.peerId) throw stopped("unreachable", replacedText(input.server));
+        if (!now.ok) throw stopped("unreachable", `server「${server}」を照らした後、送る前に相手を確かめられない: ${now.why}。送らない`);
+        if (now.peerId !== answer.peerId) throw stopped("unreachable", replacedText(server));
         checked = { peerId: answer.peerId, agentSelection: toAgentSelection(picked) };
         // ここから link.launch が送るまで、待ち（await）を挟まない
       }
@@ -509,19 +520,19 @@ export function createRemoteManager(opts: {
       // 候補が 2 個以上の時、旧い server（ws 1 個）と schema の URL が使う host を log に残す（publicHost が無ければ候補の先頭。先頭は interface の並び次第）
       if (center !== undefined && center.hosts.length >= 2) log(`launch の ws・schema の host: ${hostOfUrl(ws)}（候補 ${center.hosts.length} 個: ${center.hosts.join(", ")}。旧い server と schema はこの 1 個だけを使う）`);
       const launch: LaunchInput = { parentId, ...(model !== undefined ? { model } : {}), prompt: input.prompt, ws, ...(center !== undefined ? { center } : {}), ...(schema !== undefined ? { schema } : {}), ...(workerArgs !== undefined ? { workerArgs } : {}), ...(checked !== undefined ? { agentSelection: checked.agentSelection } : {}) };
-      if (checked === undefined) await link.launch(input.server, launch);
+      if (checked === undefined) await link.launch(server, launch);
       else {
-        await link.launch(input.server, launch, checked.peerId).catch((e: unknown) => {
-          throw isPeerNotFound(e) ? stopped("unreachable", replacedText(input.server)) : e;
+        await link.launch(server, launch, checked.peerId).catch((e: unknown) => {
+          throw isPeerNotFound(e) ? stopped("unreachable", replacedText(server)) : e;
         });
       }
       const agent = checked === undefined ? undefined : { pluginId: checked.agentSelection.pluginId, modelId: checked.agentSelection.modelId };
-      let rec = find(input.owner, input.server);
+      let rec = find(input.owner, server);
       if (!rec) {
-        rec = { remote_id: remoteIdOf(parentId, input.server), session: input.owner, server: input.server, serverName: input.server, ...(model !== undefined ? { model } : {}), ...agent, createdAt: new Date(nowMs()).toISOString() };
+        rec = { remote_id: remoteIdOf(parentId, server), session: input.owner, server, serverName: server, ...(model !== undefined ? { model } : {}), ...agent, createdAt: new Date(nowMs()).toISOString() };
         records.push(rec);
       } else {
-        rec.remote_id = remoteIdOf(parentId, input.server);
+        rec.remote_id = remoteIdOf(parentId, server);
         if (model !== undefined) rec.model = model;
         else delete rec.model;
         delete rec.pluginId;
@@ -531,8 +542,8 @@ export function createRemoteManager(opts: {
       await persist();
       wake();
       opts.memoryEvents?.task(input.owner, { capId: parentId, taskId: newLaunchId(), goal: input.prompt });
-      log(`remote launch: parent-id=${parentId} server=${input.server} model=${model ?? "(指定なし)"}${agent !== undefined ? ` agent=${agent.pluginId}/${agent.modelId}` : ""}`);
-      return { remote_id: remoteIdOf(parentId, input.server), server: input.server, ...(model !== undefined ? { model } : {}), sent: true };
+      log(`remote launch: parent-id=${parentId} server=${server} model=${model ?? "(指定なし)"}${agent !== undefined ? ` agent=${agent.pluginId}/${agent.modelId}` : ""}`);
+      return { remote_id: remoteIdOf(parentId, server), server, ...(model !== undefined ? { model } : {}), sent: true };
     },
 
     async stop({ owner, server }) {

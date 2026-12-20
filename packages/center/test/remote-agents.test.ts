@@ -42,6 +42,7 @@ function fakeLink() {
       return info ? { ok: true, peerId: `id-${server}`, info } : { ok: false, why: "答えが無い" };
     },
     peerOf: async (server: string) => ({ ok: true, peerId: `id-${server}` }),
+    targetOf: async (server: string) => ({ ok: true, name: server, peerId: `id-${server}` }),
     listCapabilities: async (o?: { servers?: string[] }) => ({
       brokerError: null,
       servers: (o?.servers ?? Object.keys(answers)).map((name): ServerCapabilityEntry => {
@@ -112,7 +113,7 @@ function setup(workerArgs?: () => string[] | undefined, realLink?: ServerLink) {
     tracker: createWorkerTracker({ now: () => 1, silentMs: 60_000 }),
     wsUrl: () => WS,
     ...(workerArgs ? { workerArgs } : {}),
-    agentSelectionOf: (o, s) => remoteAgents.selectionOf(o, s),
+    agentSelections: (o) => sessions.remoteAgentRecordOf(o),
     serversOf: (o) => sessions.serversOf(o),
     summaryCheckMs: 0,
   });
@@ -376,7 +377,7 @@ interface Reg {
   caps?: unknown;
   mute?: boolean;
 }
-async function scene(regs: Reg[]) {
+async function scene(regs: Reg[], workerArgs?: () => string[] | undefined) {
   const broker = {
     regs,
     sent: [] as { to: string; body: Record<string, unknown> }[],
@@ -384,6 +385,10 @@ async function scene(regs: Reg[]) {
     afterAnswer: undefined as undefined | (() => unknown),
     onList: undefined as undefined | (() => unknown),
     beforeLaunch: undefined as undefined | (() => unknown),
+    /** 立てると、一覧も送信もこの文で失敗する（broker に繋がらない）。 */
+    down: undefined as undefined | string,
+    /** client が broker にした事の順（一覧・送信の宛先と本文と meta）。 */
+    trace: [] as unknown[],
     inbound: (_m: LinkInbound): void => {},
   };
   const answerOf = (r: Reg): LinkInbound => ({ from_id: r.id, from_name: r.name, text: JSON.stringify({ ...OLD, version: "2.5.0", ...(r.caps !== undefined ? { workerCapabilities: r.caps } : {}) }) });
@@ -392,13 +397,17 @@ async function scene(regs: Reg[]) {
     connect: async () => {},
     close: async () => {},
     listPeers: async (): Promise<LinkPeer[]> => {
+      broker.trace.push("list");
       await broker.onList?.();
+      if (broker.down !== undefined) throw new Error(broker.down);
       return broker.regs.map((r) => ({ id: r.id, name: r.name, hostname: r.host ?? "h", registered_at: r.at ?? "2026-12-21T00:00:00.000Z", protocols: [{ name: "bantou", version: "2.5.0" }] }));
     },
     onMessage: (h: (m: LinkInbound) => void) => ((broker.inbound = h), () => {}),
-    send: async (to: string, text: string) => {
+    send: async (to: string, text: string, delivery?: string, meta?: unknown) => {
       const body = JSON.parse(text) as Record<string, unknown>;
+      broker.trace.push({ to, text, delivery, meta });
       if (body.order === "launch") broker.beforeLaunch?.();
+      if (broker.down !== undefined) throw new Error(broker.down);
       const r = broker.regs.find((x) => x.id === to) ?? broker.regs.find((x) => x.name === to);
       if (!r) throw new Error(`Failed to send: Peer "${to}" not found (no id or name matches)`);
       broker.sent.push({ to: r.id, body });
@@ -412,11 +421,12 @@ async function scene(regs: Reg[]) {
     },
   } as unknown as LinkClient;
   const time = fakeClock();
-  const link = createServerLink({ name: "bantou-center-test", log: () => {}, clientFactory: () => client, clock: time.clock });
+  const linkLogs: string[] = [];
+  const link = createServerLink({ name: "bantou-center-test", log: (m) => linkLogs.push(m), clientFactory: () => client, clock: time.clock });
   await link.connect();
   const asks = (id?: string): number => broker.sent.filter((s) => s.body.order === "server-info" && (id === undefined || s.to === id)).length;
   const launched = (): { to: string; sel: unknown }[] => broker.sent.filter((s) => s.body.order === "launch").map((s) => ({ to: s.to, sel: s.body.agentSelection }));
-  return { ...setup(undefined, link), link, broker, answerOf, advance: time.advance, asks, launched };
+  return { ...setup(workerArgs, link), link, linkLogs, broker, answerOf, advance: time.advance, asks, launched };
 }
 const only = (modelId: string): unknown => ({ launchSchemaVersion: 1, agents: [{ pluginId: "claude", models: [{ modelId, label: modelId }] }] });
 const LATER = "2026-12-21T00:05:00.000Z";
@@ -682,36 +692,6 @@ test("使ったエージェントとモデルの id を、起動の log と remo
   await a.link.close();
 });
 
-test("sessions.json の remoteAgents が配列でない・読めない項目: 投げずに無しと見て、log は 1 回。pluginId の形が違う項目は残して断る", async () => {
-  // 記録は手で書く（起きている session の保存と競り合わせない）
-  const rec = (name: string, remoteAgents: unknown): unknown => ({ name, path: join(dir, "ws", name), permissionMode: "auto", conversation: true, createdAt: "2026-12-21T00:00:00.000Z", remoteAgents });
-  await writeFile(
-    join(dir, "sessions.json"),
-    JSON.stringify([
-      rec("p1", { s1: "claude" }),
-      rec("p2", [null, { server: 3 }, { server: "s1", pluginId: "claude", modelId: "opus" }]),
-      rec("p3", [{ server: "s1", pluginId: 5 }]),
-    ]),
-  );
-  const b = setup();
-  b.answers.s1 = withCaps(CAPS);
-  await b.sessions.restore();
-  assert.doesNotThrow(() => b.sessions.remoteAgentsOf("p1"));
-  for (let i = 0; i < 3; i++) {
-    assert.deepEqual(b.sessions.remoteAgentsOf("p1"), []);
-    assert.deepEqual(b.sessions.remoteAgentsOf("p2"), [{ server: "s1", pluginId: "claude", modelId: "opus" }]);
-  }
-  const bad = b.managerLogs.filter((l) => l.includes("記録の形が違う"));
-  assert.deepEqual(bad.map((l) => l.split(": ").pop()), ["p1", "p2"], "session ごとに 1 回");
-  assert.deepEqual(await b.remoteAgents.statuses("p1"), []);
-  await b.remotes.send({ owner: "p1", server: "s1", prompt: "go" });
-  assert.deepEqual(b.launches.map((l) => l.arg), [{ parentId: "p1-cap", prompt: "go", ws: WS }]);
-  await refused(b.remotes.send({ owner: "p3", server: "s1", prompt: "go" }), "unknown-plugin");
-  assert.equal(b.launches.length, 1);
-  await b.remoteAgents.save("p1", "s1", "claude", "opus");
-  assert.deepEqual(b.sessions.remoteAgentsOf("p1"), [{ server: "s1", pluginId: "claude", modelId: "opus" }]);
-});
-
 test("server の一覧の message: 使えれば null。「選択に対応していない」と「この Center では読めない」（どちらも unsupported）と、分からない訳を分けて出す", async () => {
   const a = await scene([{ id: "ok", name: "ok", caps: CAPS }, { id: "none", name: "none" }, { id: "un", name: "un", caps: { ...CAPS, launchSchemaVersion: 2 } }, { id: "t1", name: "two", host: "h1" }, { id: "t2", name: "two", host: "h2" }]);
   const shown = (await queryResolvers.remoteAgentServers!({}, {}, { services: { remoteAgents: a.remoteAgents } } as never, {} as never)) as { servers: { name: string; state: string; message: string | null }[] };
@@ -725,3 +705,93 @@ test("server の一覧の message: 使えれば null。「選択に対応して�
   assert.match(String(by.two!.message), /別の host に複数在る/);
   await a.link.close();
 });
+
+// ---- server の指し方（名前・登録の id）と、読めない記録（D74・D75） ----
+
+const SEL = (modelId = "sonnet"): Record<string, unknown> => ({ version: 1, pluginId: "claude", modelId });
+const S1 = { server: "s1", pluginId: "claude", modelId: "sonnet" };
+const S2 = { server: "s2", pluginId: "codex", modelId: "gpt-x" };
+const NONE = Symbol("remoteAgents の key が無い");
+/** 記録を手で書いた session p1（眠ったまま = process を起こさない）と、2 つの server（s1 = 登録 i1、s2 = 登録 i2）。 */
+async function recorded(remoteAgents: unknown, regs: Reg[] = [{ id: "i1", name: "s1", caps: CAPS }, { id: "i2", name: "s2", caps: CAPS }], workerArgs?: () => string[] | undefined) {
+  const rec = { name: "p1", path: join(dir, "ws", "p1"), permissionMode: "auto", conversation: true, sleeping: true, createdAt: "2026-12-21T00:00:00.000Z", ...(remoteAgents === NONE ? {} : { remoteAgents }) };
+  await writeFile(join(dir, "sessions.json"), JSON.stringify([rec]));
+  const a = await scene(regs, workerArgs);
+  await a.sessions.restore();
+  const onDisk = async (): Promise<unknown> => (JSON.parse(await readFile(join(dir, "sessions.json"), "utf8")) as SavedSession[]).find((s) => s.name === "p1")?.remoteAgents;
+  /** 1 回送った結果: 断りの種類（選択の断りでない error は "error"）か、届いた launch。 */
+  const go = async (server: string): Promise<unknown> => {
+    const before = a.launched().length;
+    const why = await now(`${server} への起動の答え`, a.remotes.send({ owner: "p1", server, prompt: "go" })).then(
+      () => null,
+      (e: unknown) => (e instanceof RemoteAgentRefusal ? e.kind : "error"),
+    );
+    const got = a.launched().slice(before);
+    assert.ok(why === null || got.length === 0, `断った時は 0 通: ${server} ${String(why)} ${JSON.stringify(got)}`);
+    return why ?? got.map((l) => [l.to, (l.sel as { modelId?: string } | undefined)?.modelId ?? "選択なし"]);
+  };
+  return { ...a, onDisk, go };
+}
+
+for (const [what, record, plainOther] of [
+  ["object", { s1: "claude" }, [[{ s1: "claude" }], S2]],
+  ["null", null, [[null], S2]],
+  ["server が無い項目と、ほかの server の選択", [{ pluginId: "claude", keep: 1 }, { ...S1, future: { x: 1 } }], [{ pluginId: "claude", keep: 1 }, { ...S1, future: { x: 1 } }, S2]],
+] as const) {
+  test(`どの server の物か読めない記録（${what}）: 別の server の保存では消えず、止まったまま。画面の行（server が空）を消せば直る`, async () => {
+    const a = await recorded(record);
+    const rows = await a.remoteAgents.statuses("p1");
+    assert.deepEqual([rows[0]?.server, rows[0]?.pluginId, rows[0]?.modelId, rows[0]?.state], ["", "", "", "unreadable"]);
+    assert.match(rows[0]!.message!, /どの server の物か読めない.*この行を消すと直る/);
+    assert.equal(a.asks(), 0, "止めている間は、表示の為にも聞かない");
+    const saved = await a.remoteAgents.save("p1", "s2", "codex", "gpt-x");
+    assert.deepEqual(saved.map((r) => r.state), saved.map(() => "unreadable"), "送れない物を usable と見せない");
+    assert.match(saved.at(-1)!.message!, /読めない記録が在るので、server「s2」にも送らない/);
+    assert.deepEqual(await a.onDisk(), plainOther, "読めない項目と、ほかの項目の知らない key は、そのまま残る");
+    assert.equal(await a.go("s2"), "unreadable");
+    await assert.rejects(a.remotes.send({ owner: "p1", server: "s1", prompt: "go" }), /^RemoteAgentRefusal: \[unreadable\] .*server の物か読めない.*送らない/);
+    // ほかの server の選択を消しても、読めない項目は残る
+    await a.remoteAgents.remove("p1", "s2");
+    assert.equal(await a.go("s2"), "unreadable");
+    const left = await a.remoteAgents.remove("p1", "");
+    assert.deepEqual(left.map((r) => [r.server, r.state]), Array.isArray(record) ? [["s1", "usable"]] : []);
+    assert.deepEqual(await a.go("s1"), [["i1", Array.isArray(record) ? "sonnet" : "選択なし"]]);
+    await a.link.close();
+  });
+}
+
+for (const [what, entries] of [
+  ["pluginId の形が違う", [{ server: "s1", pluginId: 5, modelId: "opus" }]],
+  ["同じ server の項目が 2 つ", [S1, { ...S1, modelId: "opus" }]],
+] as const) {
+  test(`server の名前は読める記録（${what}）: その server だけを止める。行は 1 つ。別の server の保存では消えず、その server を保存し直すか消せば直る`, async () => {
+    const a = await recorded(entries);
+    const [row, ...rest] = await a.remoteAgents.statuses("p1");
+    assert.deepEqual([row!.server, row!.pluginId, row!.modelId, row!.state, rest.length], ["s1", "", "", "unreadable", 0]);
+    assert.match(row!.message!, /server「s1」.*(読めない|2 つ以上在る).*選び直すか、消すと直る/);
+    const saved = await a.remoteAgents.save("p1", "s2", "codex", "gpt-x");
+    assert.deepEqual(saved.map((r) => [r.server, r.state]), [["s1", "unreadable"], ["s2", "usable"]]);
+    assert.deepEqual(await a.onDisk(), [...entries, S2]);
+    assert.deepEqual([await a.go("s1"), await a.go("s2")], ["unreadable", [["i2", "gpt-x"]]]);
+    const fixed = await a.remoteAgents.save("p1", "s1", "claude", "sonnet");
+    assert.deepEqual(fixed.map((r) => [r.server, r.state]), [["s2", "usable"], ["s1", "usable"]]);
+    assert.deepEqual(await a.onDisk(), [S2, S1], "保存し直すと 1 つになる");
+    assert.deepEqual(await a.go("s1"), [["i1", "sonnet"]]);
+    await a.link.close();
+    const b = await recorded(entries);
+    assert.deepEqual(await b.remoteAgents.remove("p1", "s1"), []);
+    assert.equal(await b.onDisk(), undefined);
+    assert.deepEqual(await b.go("s1"), [["i1", "選択なし"]]);
+    await b.link.close();
+  });
+}
+
+test("読めない記録は log に session ごとに 1 回だけ出す（中身は載せない）", async () => {
+  const a = await recorded([{ server: "s1", pluginId: "SECRET x" }, null]);
+  for (let i = 0; i < 3; i++) await a.go("s1");
+  await a.remoteAgents.statuses("p1");
+  assert.equal(a.managerLogs.filter((l) => /remote の agent の記録.*読めない/.test(l)).length, 1);
+  assert.ok(!a.managerLogs.some((l) => l.includes("SECRET")));
+  await a.link.close();
+});
+

@@ -520,7 +520,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   const remoteAgents = createRemoteAgents({ link, sessions, onSettled: (name) => events.publish({ reason: "changed", name }) });
   const remotes = createRemoteManager({
     link,
-    agentSelectionOf: (owner, server) => remoteAgents.selectionOf(owner, server),
+    agentSelections: (owner) => sessions.remoteAgentRecordOf(owner),
     tracker,
     // launch の ws（http で待ち受けていれば、実際の port を使う）。宛先の host が決まらなければ undefined（remote_send が error）
     wsUrl: () => (httpPort === null || !config.token ? undefined : workerWsUrl({ bind: args.bind, port: httpPort, token: config.token, ...(config.publicHost ? { publicHost: config.publicHost } : {}) })),

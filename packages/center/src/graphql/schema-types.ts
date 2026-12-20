@@ -481,7 +481,7 @@ export const typeDefs = /* GraphQL */ `
     servers: [RemoteAgentServer!]!
   }
 
-  """ session に保存した、Server で動かすエージェントとモデル（server ごとに 1 件まで）。state = usable / unreachable / unsupported-server / unknown-plugin / unknown-model（今の能力で照らした結果）/ out-of-scope（server が session の servers の範囲の外。聞かない。送れない）/ checking（聞いている途中。済んで状態が変われば sessionsChanged の reason changed で知らせる。もう一度問えば続きの答えが出る）。message = usable 以外の分かる文。ローカルのモデル・エージェントとは別の項目。 """
+  """ session に保存した、Server で動かすエージェントとモデル（server ごとに 1 件まで）。state = usable / unreachable / unsupported-server / unknown-plugin / unknown-model（今の能力で照らした結果）/ out-of-scope（server が session の servers の範囲の外。聞かない。送れない）/ checking（聞いている途中。済んで状態が変われば sessionsChanged の reason changed で知らせる。もう一度問えば続きの答えが出る）/ unreadable（保存した記録を読めないか、同じ server の記録が 2 つ以上在るので、黙って Claude を起動しないように起動を断る。pluginId・modelId は読めなければ空文字。その server を保存し直すか消せば直る）。server が空文字の行 = どの server の物か読めない記録（在る間はその session の全部の行が unreadable で、どの server にも送らない。removeRemoteAgent に空文字を渡して消せば直る）。message = usable 以外の分かる文。ローカルのモデル・エージェントとは別の項目。 """
   type RemoteAgentSelection {
     server: String!
     pluginId: String!
