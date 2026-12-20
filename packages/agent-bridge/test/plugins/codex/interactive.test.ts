@@ -240,19 +240,43 @@ describe("codex interactive", () => {
     await until(it, seen, (x) => x.kind === "run_end");
   });
 
-  it("model の変更は次の turn/start に載る。null は載せない", async () => {
-    const e = env();
-    const { h } = begin(deps(), request({ env: e.env }));
+  // 発言の text（item/completed）は turn/completed より先に届き得る。その間の send は turn/steer（busy）。
+  // 次の turn/start を期待する test は、前の turn の turn_end を待ってから send する。FAKE_SPLIT はその順（text → 間 → turn/completed）を必ず作る。
+  for (const split of ["0", "150"]) {
+    it(`model の変更は次の turn/start に載る。null は載せない（agent message と turn/completed の間 ${split}ms）`, async () => {
+      const e = env({ FAKE_SPLIT: split });
+      const { h } = begin(deps(), request({ env: e.env }));
+      const it = h.events[Symbol.asyncIterator](); const seen: RuntimeEvent[] = [];
+      await until(it, seen, (x) => x.kind === "turn_end");
+      await h.setModel("m2");
+      await h.send({ text: "MODEL" });
+      await until(it, seen, text("model:m2"));
+      await until(it, seen, (x) => x.kind === "turn_end");
+      await h.setModel(null);
+      await h.send({ text: "MODEL" });
+      await until(it, seen, text("model:"));
+      await until(it, seen, (x) => x.kind === "turn_end");
+      await h.close();
+      const starts = lines(e.log).filter((l) => l.method === "turn/start");
+      assert.equal(starts.length, 3);
+      assert.equal(starts[1].params.model, "m2");
+      assert.ok(!("model" in starts[2].params), "null の時は model の項目ごと載せない（空文字も不可）");
+      assert.ok(!lines(e.log).some((l) => l.method === "turn/steer"));
+    });
+  }
+
+  it("turn の text が出てから turn/completed の前の send は turn/steer になる（turn/start ではない）", async () => {
+    const e = env({ FAKE_SPLIT: "300" });
+    const { h } = begin(deps(), request({ env: e.env }), "MODEL");
     const it = h.events[Symbol.asyncIterator](); const seen: RuntimeEvent[] = [];
+    await until(it, seen, text("model:m1"));
+    const r = await h.send({ text: "late" });
+    assert.ok(r.accepted);
+    assert.equal(r.queued, true);
     await until(it, seen, (x) => x.kind === "turn_end");
-    await h.setModel("m2");
-    await h.send({ text: "MODEL" });
-    await until(it, seen, text("model:m2"));
-    await until(it, seen, (x) => x.kind === "turn_end"); // turn の終わりの行は後から来る。先に送ると turn/steer になり、返事が来ない
-    await h.setModel(null);
-    await h.send({ text: "MODEL" });
-    await until(it, seen, text("model:"));
     await h.close();
+    assert.equal(lines(e.log).filter((l) => l.method === "turn/start").length, 1);
+    assert.equal(lines(e.log).filter((l) => l.method === "turn/steer").length, 1);
   });
 
   it("途中の crash: 1 回だけ thread/resume で起こし直し、divider(restart) が出て続けられる。孤児は残らない", async () => {
