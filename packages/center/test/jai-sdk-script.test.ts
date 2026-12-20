@@ -181,3 +181,20 @@ test("jai-sdk.mjs の validateCatalog は agent-runtime の validateCatalog と�
   }
   assert.deepEqual(scriptValidate(SYNTH), validateCatalog(SYNTH));
 });
+
+test("取得元: lock に repo の名前が無く、env か設定 file から読む。無ければ書き方を示して失敗し、値を出さない", async () => {
+  assert.equal("repo" in realLock, false);
+  const { readSource, sourceFile } = await import(SCRIPT);
+  assert.equal(readSource({ BANTOU_JAI_SDK_REPO: "own/name" }), "own/name");
+  const cfg = join(tmp, "cfg");
+  mkdirSync(join(cfg, "bantou"), { recursive: true });
+  const env = { XDG_CONFIG_HOME: cfg };
+  assert.throws(() => readSource(env), (e: Error) => e.message.includes("BANTOU_JAI_SDK_REPO") && e.message.includes(sourceFile(env)));
+  writeFileSync(sourceFile(env), "fileown/filename\n");
+  assert.equal(readSource(env), "fileown/filename");
+  writeFileSync(sourceFile(env), "bad value with spaces\n");
+  assert.throws(() => readSource(env), (e: Error) => !e.message.includes("spaces"));
+  // 取得元が無くても --tgz は通る
+  const s = synth("nosrc", "9.9.7");
+  assert.equal(run(["--lock", s.lock, "--dest", s.dest, "--tgz", s.tgz]).status, 0);
+});

@@ -42,7 +42,9 @@ test("起動 → ready（status idle）→ 最初の発言が流れ、run.comple
   await t.until((e) => e.kind === "status" && e.state === "idle");
   assert.ok(t.seen.some((e) => e.kind === "provider_session"));
   const r = await t.h.send({ text: "hi" });
-  assert.deepEqual(r, { accepted: true, queued: false });
+  assert.equal(r.accepted, true);
+  assert.equal((r as { queued: boolean }).queued, false);
+  assert.deepEqual(await (r as { started: Promise<unknown> }).started, { ok: true });
   await t.until((e) => e.kind === "turn_end");
   await t.until((e) => e.kind === "status" && e.state === "idle", t.seen.findIndex((e) => e.kind === "status" && e.state === "running"));
   assert.deepEqual(states(t.seen), ["idle", "running", "idle"]);
@@ -99,7 +101,9 @@ test("run 中の発言は queued。interrupt で turn_end interrupted になり 
   await t.until((e) => e.kind === "status" && e.state === "idle");
   await assert.rejects(() => t.h.interrupt(), (e) => e instanceof AgentRuntimeError && e.code === "not_running");
   assert.equal((await t.h.send({ text: "hold" })).accepted, true);
-  assert.deepEqual(await t.h.send({ text: "next" }), { accepted: true, queued: true });
+  const next = await t.h.send({ text: "next" });
+  assert.equal(next.accepted, true);
+  assert.equal((next as { queued: boolean }).queued, true);
   await t.h.interrupt();
   const te = await t.until((e) => e.kind === "turn_end");
   assert.equal((te as { result: string }).result, "interrupted");
@@ -195,13 +199,15 @@ test("形の違う event は notice を出して続け、知らない type は�
   assert.ok(!t.seen.some((e) => e.kind === "run_end" && (e as RunEnd).result.outcome === "error"));
 });
 
-test("発言を受けた合図（run.started）が来なければ 30 秒の時間切れで accepted:false、idle に戻る（短い時間で）", async () => {
+test("発言を受けた合図（run.started）が来なければ 30 秒の時間切れで started が ok:false、idle に戻る（短い時間で）", async () => {
   const t = start({}, "normal", {}, { turnStartTimeoutMs: 200 });
   await t.until((e) => e.kind === "status" && e.state === "idle");
   const r = await t.h.send({ text: "swallow" });
-  assert.equal(r.accepted, false);
-  assert.equal((r as { code: string }).code, "timed_out");
-  assert.ok(t.seen.some((e) => e.kind === "notice" && e.code === "turn_start_timeout"));
+  assert.equal(r.accepted, true); // 渡せた時点で返る
+  const s = await (r as { started: Promise<{ ok: boolean; code?: string }> }).started;
+  assert.equal(s.ok, false);
+  assert.equal(s.code, "timed_out");
+  await t.until((e) => e.kind === "notice" && e.code === "turn_start_timeout");
   assert.equal(states(t.seen).at(-1), "idle");
   assert.equal((await t.h.send({ text: "hi" })).accepted, true);
   await t.h.close();
@@ -210,7 +216,7 @@ test("発言を受けた合図（run.started）が来なければ 30 秒の時�
 test("添付は path を文に足す。子の stderr と設定の値は event に出ない", async () => {
   const t = start();
   await t.h.send({ text: "say:ok", attachments: [{ ref: { id: "a1" }, path: "/tmp/y.txt", image: false }, { ref: { id: "a2" }, path: "/tmp/x.png", image: true }] });
-  const um = t.seen.find((e) => e.kind === "user_message") as { text: string; attachments?: { id: string }[] };
+  const um = (await t.until((e) => e.kind === "user_message")) as { text: string; attachments?: { id: string }[] };
   assert.equal(um.text, "say:ok");
   assert.deepEqual(um.attachments?.map((a) => a.id), ["a1", "a2"]);
   await t.until((e) => e.kind === "turn_end");

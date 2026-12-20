@@ -36,11 +36,25 @@ export function dataRoot(env = process.env) {
 
 export function readLock(file = LOCK_FILE) {
   const v = JSON.parse(readFileSync(file, "utf8"));
-  if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(v?.version ?? "") || !/^[0-9a-f]{64}$/.test(v?.sha256 ?? "") || !/^@[\w.-]+\/[\w.-]+$/.test(v?.package ?? "") || !/^[\w.-]+\/[\w.-]+$/.test(v?.repo ?? "")) {
+  if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(v?.version ?? "") || !/^[0-9a-f]{64}$/.test(v?.sha256 ?? "") || !/^@[\w.-]+\/[\w.-]+$/.test(v?.package ?? "")) {
     throw new Error(`固定 file の形が違う: ${basename(file)}`);
   }
   if (!/^\d+\.\d+\.\d+$/.test(v?.zod?.version ?? "") || !/^sha512-[A-Za-z0-9+/]+={0,2}$/.test(v?.zod?.integrity ?? "")) throw new Error(`固定 file の zod の形が違う: ${basename(file)}`);
-  return { package: v.package, version: v.version, sha256: v.sha256, repo: v.repo, zod: { version: v.zod.version, integrity: v.zod.integrity } };
+  return { package: v.package, version: v.version, sha256: v.sha256, zod: { version: v.zod.version, integrity: v.zod.integrity } };
+}
+
+export const SOURCE_ENV = "BANTOU_JAI_SDK_REPO";
+export const sourceFile = (env = process.env) => {
+  const xdg = env.XDG_CONFIG_HOME && env.XDG_CONFIG_HOME.startsWith("/") ? env.XDG_CONFIG_HOME : join(homedir(), ".config");
+  return join(xdg, "bantou", "jai-sdk-source");
+};
+/** 取得元（owner/name）。公開 repo には書かない。env、無ければ手元の設定 file（1 行）。値は error・log に出さない。 */
+export function readSource(env = process.env) {
+  let v = (env[SOURCE_ENV] ?? "").trim();
+  if (!v) { try { v = readFileSync(sourceFile(env), "utf8").split("\n")[0].trim(); } catch { /* 無い */ } }
+  if (!v) throw new Error(`SDK の取得元が未設定: 環境変数 ${SOURCE_ENV}（owner/name）か、設定 file ${sourceFile(env)}（1 行、owner/name）に書く。--tgz なら不要`);
+  if (!/^[\w.-]+\/[\w.-]+$/.test(v)) throw new Error(`SDK の取得元の形が違う（owner/name にする）。値は表示しない`);
+  return v;
 }
 
 /** Release の tag と資産の名前（npm pack の名前の付け方）。 */
@@ -82,14 +96,16 @@ export function checkJaiSdk({ lock = readLock(), root = dataRoot(), tgz } = {}) 
     return sha256(tgz) === lock.sha256 ? { ok: true, detail: `指した tgz の SHA-256 が ${lock.version} の固定の値と合う（置き場は未）` } : { ok: false, detail: "指した tgz の SHA-256 が固定の値と違う" };
   }
   const { tag, asset } = releaseOf(lock);
+  let repo;
+  try { repo = readSource(); } catch (e) { return { ok: false, detail: e.message }; }
   try {
-    const assets = JSON.parse(gh(["release", "view", tag, "-R", lock.repo, "--json", "assets"])).assets ?? [];
+    const assets = JSON.parse(gh(["release", "view", tag, "-R", repo, "--json", "assets"])).assets ?? [];
     const found = assets.find((a) => a.name === asset);
     if (!found) return { ok: false, detail: `Release ${tag} に ${asset} が無い` };
     if (found.digest && found.digest !== `sha256:${lock.sha256}`) return { ok: false, detail: `Release ${tag} の ${asset} の SHA-256 が固定の値と違う` };
     return { ok: true, detail: `gh で Release ${tag} の ${asset} を読める（置き場は未）` };
   } catch (e) {
-    return { ok: false, detail: `gh で Release ${tag} を読めない（${e.message}）` };
+    return { ok: false, detail: `gh で Release ${tag} を読めない（${e.message.split(repo).join("***")}）` };
   }
 }
 
@@ -205,7 +221,10 @@ export async function placeJaiSdk({ lock = readLock(), root = dataRoot(), tgz, p
     const { tag, asset } = releaseOf(lock);
     const file = join(tmp, asset);
     if (tgz) copyFileSync(tgz, file);
-    else gh(["release", "download", tag, "-R", lock.repo, "-p", asset, "-D", tmp]);
+    else {
+      const repo = readSource();
+      try { gh(["release", "download", tag, "-R", repo, "-p", asset, "-D", tmp]); } catch (e) { throw new Error(String(e.message).split(repo).join("***")); }
+    }
     const got = sha256(file);
     if (got !== lock.sha256) throw new Error(`SHA-256 が固定の値と違う（取った物は消した）: ${got}`);
     const out = join(tmp, "out");

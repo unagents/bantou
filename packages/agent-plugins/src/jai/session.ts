@@ -52,6 +52,8 @@ export interface JaiSessionOptions {
   onRunning?(): void;
   onStopped?(): void;
   onTurnStart?(ok: boolean, why?: "timeout" | "dropped"): void;
+  /** 子の run.started を受けるたび（待機中の発言の物も、列に積んだ発言の物も）。 */
+  onRunStarted?(): void;
   onSessionId?(id: string, prev: string | null): void;
   onRestart?(info: { attempt: number; sessionId: string | null }): void;
   /** 実行子の終了（起こし直しの前）。run の層が `crashed` を決める為の知らせ。 */
@@ -201,6 +203,7 @@ export function createJaiSession(o: JaiSessionOptions): JaiSession {
     if (e.type === "run.started") {
       turnStarted(true);
       if (state === "ready") setState("busy");
+      o.onRunStarted?.();
     }
     const out = normalizer.push(e);
     if (out.length) o.emit(out);

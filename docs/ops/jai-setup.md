@@ -19,7 +19,7 @@ bantou は `@jai-tools/agent-sdk` を公開の依存に書かず、`scripts/jai-
 
 | 前提 | bantou の側の根拠 | 崩れた時の出方 |
 |---|---|---|
-| A. 固定した版の SDK の tgz が、jai-tui の GitHub Release に在り、置く利用者の `gh` の認証で読める（または、同じ SHA-256 の tgz が手元に在る） | `scripts/jai-sdk.lock.json`、`scripts/jai-sdk.mjs` | `jai-sdk.mjs` が置けずに止まる |
+| A. 固定した版の SDK の tgz が、取得元（公開 repo に書かない。env `BANTOU_JAI_SDK_REPO`、または `${XDG_CONFIG_HOME:-~/.config}/bantou/jai-sdk-source` の 1 行 `owner/name`）の Release に在り、置く利用者の `gh` の認証で読める（または、同じ SHA-256 の tgz が手元に在る） | `scripts/jai-sdk.lock.json`、`scripts/jai-sdk.mjs` | `jai-sdk.mjs` が置けずに止まる |
 | B. package の `native/` に、対象の OS・CPU の addon（`jai-addon.<os>-<cpu>.node`。darwin/linux × arm64/x64）が入っている | `packages/agent-plugins/src/jai/sdk.ts`（addon が無ければ「置き場が壊れている」、対象外の OS・CPU なら「使えない」と答える） | 3 節の確かめで出る |
 | C. SDK の口（`query()` と渡す options、event、道具の許可の問い）の型と意味が保たれる | `packages/center/src/agents/jai/session-child.ts`・`sdk-types.ts`（使う分だけの自前の型）、`packages/center/scripts/jai-sdk-check.ts`、center の test | `jai-sdk-check.ts` か test が落ちる（center の typecheck は SDK を見ないので落ちない）。型に出ない意味の変化は、6.1 節の確かめで出る |
 | D. 認証は `~/.config/jai-tui/credentials.enc` と `~/.local/share/jai-tui/secret.key` の組で、登録した時の形式のまま読める | この手順の 2 節の置き場所 | 6.1 節が `資格情報がない` で NG になる |

@@ -95,7 +95,7 @@ export function jaiStdioMcp(defs: McpServerDef[] | undefined, env: Record<string
   return { servers, dropped, unresolved };
 }
 
-export type SessionWiring = Pick<JaiSessionOptions, "emit" | "onProcess" | "onFail" | "onStateChange" | "onTurnStart" | "onSessionId" | "maxRestarts" | "onAsksCancelled"> & { decide: JaiSessionOptions["decide"]; instructions?: string };
+export type SessionWiring = Pick<JaiSessionOptions, "emit" | "onProcess" | "onFail" | "onStateChange" | "onTurnStart" | "onRunStarted" | "onSessionId" | "maxRestarts" | "onAsksCancelled"> & { decide: JaiSessionOptions["decide"]; instructions?: string };
 
 export function makeSession(deps: JaiRunDeps, req: RunRequest, w: SessionWiring): JaiSession {
   const env = { ...deps.launch.env, ...req.env };
@@ -138,6 +138,7 @@ export function makeSession(deps: JaiRunDeps, req: RunRequest, w: SessionWiring)
     onFail: w.onFail,
     onStateChange: w.onStateChange,
     onTurnStart: w.onTurnStart,
+    onRunStarted: w.onRunStarted,
     onSessionId: w.onSessionId,
     onAsksCancelled: w.onAsksCancelled,
     maxRestarts: w.maxRestarts,

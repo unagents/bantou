@@ -6,7 +6,7 @@ bantou の desktop（`bantou.app`・`bantou-center.app`・web の版）を出す
 
 ## 0. 先に知っておく事
 
-- **JAI は jai-tui の SDK（`@jai-tools/agent-sdk`。非公開。native addon と ts）を module として読む。SDK は公開の依存（`package.json`・`bun.lock`）に書かない。** `bun install` は認証の無い host でも通る。SDK は、固定した版（`scripts/jai-sdk.lock.json` の版と SHA-256）を `scripts/jai-sdk.mjs` が認証つきの GitHub Release から取って置く（1.4 節）。release で要る条件は 1 つ: 流す利用者がその版を置ける事。`release-preflight.sh` と `release.sh` が見る。
+- **JAI は JAI の SDK（`@jai-tools/agent-sdk`。非公開。native addon と ts）を module として読む。SDK は公開の依存（`package.json`・`bun.lock`）に書かない。** `bun install` は認証の無い host でも通る。SDK は、固定した版（`scripts/jai-sdk.lock.json` の版と SHA-256）を `scripts/jai-sdk.mjs` が認証つきの Release（取得元は 1.4 節の言い方で host ごとに設定。公開 repo に書かない）から取って置く（1.4 節）。release で要る条件は 1 つ: 流す利用者がその版を置ける事。`release-preflight.sh` と `release.sh` が見る。
 - **SDK は公開の成果物（npm の package・dmg・`bantou.app.tar.gz`・app）に入れない。** build は SDK も addon も写さない。各 host が、置き場 `${XDG_DATA_HOME:-~/.local/share}/bantou/jai-sdk/<版>/` に取得済みの SDK を、実行の時に実行子の中だけで読む（親の process には読み込まない）。置き場に無い・版が違う host では JAI だけが理由つきで選べない（ほかは普通に動く）。**release では SDK を要らない**: `release.sh` は出来た app・tar に SDK の物が入っていない事を `scripts/check-no-jai-sdk.mjs` で調べ、入っていれば止まる（1.4 節）。
 - center の test は偽の子（`packages/center/test/fixtures/fake-jai-session.mjs`）を使い、本物の JAI へは繋がない。
 - SDK の版を上げるかどうかは 1.5 節。上げなければ `scripts/jai-sdk.lock.json` の版（2026-12-20 時点は 0.1.19）のまま出る。
@@ -33,7 +33,7 @@ packages/desktop/scripts/release-preflight.sh 0.1.116
 
 ## 1.4 JAI の SDK の取り方
 
-- 固定: `scripts/jai-sdk.lock.json` の版と SHA-256。取る元は、そこに書いた repo の Release `v<版>` の資産 `jai-tools-agent-sdk-<版>.tgz`（認証が要る）。SDK の中身・型の宣言・認証は、この repo に入れない。
+- 固定: `scripts/jai-sdk.lock.json` の版と SHA-256。取る元は、host の設定（env `BANTOU_JAI_SDK_REPO`、または `${XDG_CONFIG_HOME:-~/.config}/bantou/jai-sdk-source` の 1 行 `owner/name`。どちらも無ければ何を書くかを示して失敗する。`--tgz` なら不要。名前と token は error・log に出さない）の Release `v<版>` の資産 `jai-tools-agent-sdk-<版>.tgz`（認証が要る）。SDK の中身・型の宣言・認証は、この repo に入れない。
 - **release をする session は、SDK を取らない・置かない**（release に SDK は要らない）。`release.sh` は SDK の取得をせず、出来た成果物に SDK が入っていない事の検査（下）だけを行う。SDK を置くのは、JAI を使う host（Center・Server を動かす host）の管理者。token は `gh` に任せ、script は読まない・出さない。
 - repo から center を動かす時・手で build する時は、clone の root で 1 回流す:
 
@@ -61,7 +61,7 @@ packages/server: npm run check:no-jai-sdk                # server の prepack（
 - `SHA-256 が固定の値と違う`: 取った物は消してある。固定の値を手で合わせて通さない。資産が差し替わっていないかを確かめ、報告する。
 - 取り消し: 置き場の `<版>/` を消す（JAI だけが使えなくなる）。
 
-## 1.5 JAI の SDK の版を上げる（jai-tui の新しい版へ追従する）
+## 1.5 JAI の SDK の版を上げる（新しい版へ追従する）
 
 - 版を上げる時は、`scripts/jai-sdk.lock.json` に加えて `packages/agent-plugins/src/jai/sdk.ts` の `JAI_SDK_PINNED_VERSION` も同じ値へ替える（test が一致を見る）。上げた後、各 host で SDK を置き直す（置くまで、その host の JAI だけ「版が違う」で使えない）。
 
@@ -72,7 +72,8 @@ release の前に、develop の最新を取った clone の root で 1 回流す
 (
 set -u
 L=scripts/jai-sdk.lock.json
-REPO=$(jq -r .repo "$L"); NOW=$(jq -r .version "$L")
+REPO=${BANTOU_JAI_SDK_REPO:-$(head -n1 "${XDG_CONFIG_HOME:-$HOME/.config}/bantou/jai-sdk-source" 2>/dev/null)}; NOW=$(jq -r .version "$L")
+[ -n "$REPO" ] || { echo 'jai-sdk: 取得元が未設定（1.4 節。今の版のまま release する）'; exit 0; }
 NEW=$(gh release view -R "$REPO" --json tagName --jq .tagName 2>/dev/null | sed 's/^v//')
 [ -n "$NEW" ] || { echo 'jai-sdk: Release を読めない（今の版のまま release する）'; exit 0; }
 [ "$(printf '%s\n%s\n' "$NOW" "$NEW" | sort -V | tail -1)" != "$NOW" ] || { echo 'jai-sdk: 新しい版は無い'; exit 0; }

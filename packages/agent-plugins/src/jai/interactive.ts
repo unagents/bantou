@@ -1,9 +1,11 @@
 /**
  * 対話: 1 回の query に続けて発言を送る。resume は保存済みの sessionId（project は足さない = 元の認証のまま）。
  * start は発言を受けない（input は空）。起動が済んだ事は最初の `status: idle` で知らせ、それまでの send は待たせる。
- * 発言の受け取り: 待機中の send は run.started（accepted）まで待つ（30 秒来なければ accepted:false、状態は ready に戻る）。run 中の send は列に積む（queued）。
+ * 発言の受け取り: send は子へ書けた所ですぐ accepted を返す（書けなければ accepted:false）。started は、その発言の run が始まった時 ok:true。
+ * 待機中の send は 30 秒 run.started が来なければ ok:false（状態は ready に戻り、turn_start_timeout の notice）。止めた・落ちた時も必ず ok:false。
+ * run 中の send は列に積み（queued:true）、started はその run が始まった時。
  */
-import { AgentRuntimeError, type AgentHandle, type HandleCapabilities, type RunErrorCode, type RunInput, type RunRequest, type SendReceipt } from "@agent-hand/bantou-agent-runtime";
+import { AgentRuntimeError, type AgentHandle, type HandleCapabilities, type RunErrorCode, type RunInput, type RunRequest, type SendReceipt, type SendStarted } from "@agent-hand/bantou-agent-runtime";
 import type { RunEnd, RuntimeEvent } from "@agent-hand/bantou-agent-runtime/events";
 import { classifyStartFailure, EventQueue, makeSession, toRuntime, withPathText, type JaiRunDeps } from "./common.js";
 import { JAI_AUTO_ALLOW_MODES } from "./permission.js";
@@ -24,7 +26,9 @@ export function startInteractive(deps: JaiRunDeps, request: RunRequest, signal: 
   let lastStatus: StatusState | null = null;
   let openAsks = 0;
   let announcedId: string | null = null;
-  let receiptWait: ((r: SendReceipt) => void) | null = null;
+  /** 書けた発言の started の待ち（古い順。run.started のたびに先頭から決着する）。 */
+  const startWaiters: Array<(s: SendStarted) => void> = [];
+  const settleAll = (s: SendStarted) => { for (const w of startWaiters.splice(0)) w(s); };
 
   const status = (s: StatusState) => {
     if (ended || s === lastStatus) return;
@@ -40,8 +44,7 @@ export function startInteractive(deps: JaiRunDeps, request: RunRequest, signal: 
     if (ended) return;
     ended = true;
     if (spawned) { try { request.hooks?.onExit?.(); } catch { /* host の例外は run を止めない */ } }
-    receiptWait?.({ accepted: false, code: "crashed", reason: "run ended" });
-    receiptWait = null;
+    settleAll({ ok: false, code: "crashed", reason: "run ended" });
     q.push(end);
     q.end();
   };
@@ -85,10 +88,11 @@ export function startInteractive(deps: JaiRunDeps, request: RunRequest, signal: 
       if (next === "ready") status("idle");
       else if (next === "starting") status("starting");
     },
+    onRunStarted: () => { startWaiters.shift()?.({ ok: true }); },
     onTurnStart: (ok, why) => {
-      const r = receiptWait;
-      receiptWait = null;
-      r?.(ok ? { accepted: true, queued: false } : { accepted: false, code: why === "timeout" ? "timed_out" : "crashed", reason: why === "timeout" ? "jai did not acknowledge the input in time" : "jai stopped before taking the input" });
+      if (ok) return; // 始まった方は onRunStarted が決着する
+      if (why === "timeout") startWaiters.shift()?.({ ok: false, code: "timed_out", reason: "jai did not acknowledge the input in time" });
+      else settleAll({ ok: false, code: "crashed", reason: "jai stopped before taking the input" });
     },
     onFail: (code, text) => fail(code === "process_exited" || code === "protocol_error" || code === "restart_failed" ? "crashed" : classifyStartFailure(text).code, text),
   });
@@ -118,13 +122,16 @@ export function startInteractive(deps: JaiRunDeps, request: RunRequest, signal: 
       const atts = input.attachments ?? [];
       const body = withPathText(input.text, atts.map((a) => a.path));
       const queued = session.state === "busy";
-      const wait = queued ? null : new Promise<SendReceipt>((res) => { receiptWait = res; });
+      let settle!: (s: SendStarted) => void;
+      const started = new Promise<SendStarted>((res) => { settle = res; });
+      startWaiters.push(settle);
       if (!session.send(body, { text: input.text, from: CLIENT, ...(atts.length > 0 ? { attachments: atts.map((a) => ({ ...a.ref })) } : {}) })) {
-        receiptWait = null;
+        const i = startWaiters.indexOf(settle);
+        if (i >= 0) startWaiters.splice(i, 1);
         if (ended) throw new AgentRuntimeError("run_closed", "jai session is closed");
         return { accepted: false, code: "crashed", reason: "jai session is not accepting input" };
       }
-      return wait ? wait : { accepted: true, queued: true };
+      return { accepted: true, queued, started };
     },
     async interrupt() {
       if (ended || session.state !== "busy") throw new AgentRuntimeError("not_running", "no turn to interrupt");
