@@ -49,6 +49,27 @@ test("親が待機中に子の turn が始まっても、次の発言は新し�
   await t.h.close();
 });
 
+test("親が待機中に子の問いを待つ間、利用者の発言で始まった親の turn の running は、画面の記録に入る（状態だけの扱いにしない）", async () => {
+  const t = await openRun({}, { deps: { approval: () => new Promise(() => {}) } });
+  const p = await t.working();
+  p.completed("tu-0"); await settle();
+  void p.ask(CHILD); await settle();
+  assert.deepEqual(t.states(), ["idle", "running", "idle", "waiting_ask"]);
+  void t.h.send({ text: "next" }); await settle();
+  const last = t.seen.filter((e) => e.kind === "status").at(-1);
+  assert.deepEqual([last?.kind === "status" && last.state, last?.kind === "status" && last.stateOnly], ["running", undefined]);
+  await t.h.close();
+});
+
+test("親の作業中に問いに答えて同じ turn へ戻った running は、状態だけの扱い（記録は turn の始まりの 1 つ）", async () => {
+  const t = await openRun();
+  const p = await t.working();
+  await p.ask(); await settle();
+  const runs = t.seen.flatMap((e) => (e.kind === "status" && e.state === "running" ? [e.stateOnly ?? false] : []));
+  assert.deepEqual([t.states(), runs], [["idle", "running", "waiting_ask", "running"], [false, true]]);
+  await t.h.close();
+});
+
 test("子の turn の知らせを、turn/start の答えを待つ発言に当てない", async () => {
   const t = await openRun();
   const first = watch(t.h.send({ text: "first" })); const more = watch(t.h.send({ text: "more" })); await settle();
