@@ -5,7 +5,8 @@ import type { AgentCapabilities, AgentId, InteractiveAgentAdapter } from "./type
 import type { AskBroker } from "../conversation/ask-broker.js";
 import type { BufferBudget } from "../conversation/buffer-budget.js";
 import type { ConversationHub } from "../conversation/conversation-hub.js";
-import type { ConversationSupervisor, ConversationSupervisorOptions, SupervisorState } from "../conversation/conversation-supervisor.js";
+import type { ConversationSupervisor, SupervisorState } from "../conversation/conversation-supervisor.js";
+import type { InteractiveDeps as ClaudeInteractiveDeps } from "@agent-hand/bantou-agent-bridge/plugins/claude/interactive";
 import type { CodexInteractiveDeps } from "@agent-hand/bantou-agent-bridge/plugins/codex";
 import type { ProcessGuard } from "../conversation/process-guard.js";
 import type { JaiConversationSupervisorOptions } from "./jai/supervisor.js";
@@ -14,7 +15,7 @@ import type { JaiConversationSupervisorOptions } from "./jai/supervisor.js";
 export interface ConversationOverrides {
   claudePath?: string;
   prefixArgs?: string[];
-  driverFactory?: ConversationSupervisorOptions["driverFactory"];
+  driverFactory?: ClaudeInteractiveDeps["driverFactory"];
   codexPath?: string;
   codexPrefixArgs?: string[];
   codexDriverFactory?: CodexInteractiveDeps["driverFactory"];

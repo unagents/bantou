@@ -6,16 +6,21 @@
  * - `answer(askId, reply, by)`: 最初の 1 つで確定する。control_response（allow / deny）を返し、hub に `ask_resolved`（誰が・何を）を入れる。
  *   2 つ目以降は `already_resolved`（先に確定した by・decision を付ける）。
  * - claude の取り消し（control_cancel_request → signal の abort）・process の終了・session の停止（channel.close → abort）は
- *   `cancelled` で確定する。返事は書かない（control-channel が abort 後の答えを捨てる）。
+ *   `cancelled` で確定する。返事は書かない（問いを出した plugin が abort 後の答えを捨てる）。
  * - 「今後も許可」は permission_suggestions を `updatedPermissions` にして返す（claude が cwd の .claude/settings.local.json を書く。実測 19）。
  * - AskUserQuestion は `updatedInput.answers`、ExitPlanMode の承認は allow（mode は default に戻る）、差し戻しは deny + message。
  * - 誰が答えてよいか（その session を操作できる client か）は呼び元（GraphQL の answerAsk）が確かめる。ここは確かめない。
  * 会話の本文（input・答え）は log に出さない。
  */
-import type { ControlReply, IncomingControlHandler, IncomingControlRequest } from "./control-channel.js";
 import type { ConversationHub } from "./conversation-hub.js";
 import type { NormalizedOutput } from "./normalize.js";
 import type { AskBody, AskResolvedBody, ClientRef, ConversationEventBody } from "./types.js";
+
+/** 問い（can_use_tool の control_request の形）。signal は相手が問いを取り消した時に abort する */
+export type IncomingControlRequest = { requestId: string; subtype: string; request: { subtype: string } & { [key: string]: unknown }; signal: AbortSignal };
+/** 問いへの答え */
+export type ControlReply = { ok: true; response?: unknown } | { ok: false; error: string };
+export type IncomingControlHandler = (req: IncomingControlRequest) => ControlReply | Promise<ControlReply>;
 
 /** client からの返事（answerAsk の中身）。 */
 export type AskReply =
@@ -110,7 +115,7 @@ export function createAskBroker(o: AskBrokerOptions): AskBroker {
     while (resolved.size > limit) resolved.delete(resolved.keys().next().value as string);
     o.forgetAsk?.(askId);
     push({ kind: "ask_resolved", askId, decision, by });
-    // reply が null の時は control-channel 側が既に abort 済みで、何を返しても書かれない
+    // reply が null の時は問いを出した側が既に abort 済みで、何を返しても書かれない
     w.resolve(reply ?? { ok: false, error: "cancelled" });
     return true;
   };

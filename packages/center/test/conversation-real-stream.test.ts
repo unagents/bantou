@@ -14,12 +14,12 @@ import { createBufferBudget } from "../src/conversation/buffer-budget.js";
 import { createConversationHub } from "../src/conversation/conversation-hub.js";
 import { claudeTranscriptOutputs } from "../src/conversation/history-import.js";
 import type { SupervisorState } from "../src/conversation/conversation-supervisor.js";
-import { createConversationSupervisor } from "./helpers/claude-conversation.js";
+import { createClaudeTestConversation } from "./helpers/claude-conversation.js";
 import { closeOpenTurn } from "../src/conversation/interrupted-turn.js";
 import { createNormalizer } from "../src/conversation/normalize.js";
 import { createProcessGuard, lockFileIn } from "../src/conversation/process-guard.js";
 import { classifyStreamLine, type ConversationEvent, type ConversationEventOf } from "../src/conversation/types.js";
-import type { ClaudeStreamDriverOptions } from "../src/conversation/claude-stream-driver.js";
+import type { ClaudeStreamDriverOptions } from "@agent-hand/bantou-agent-bridge/plugins/claude/stream-driver";
 import type { AgentEvent } from "../src/agents/types.js";
 import { createSessionActivityTracker } from "../src/session-activity.js";
 
@@ -59,7 +59,7 @@ async function setup() {
   });
   let feed: (v: unknown) => void = () => {};
   let exit: () => void = () => {};
-  const sup = createConversationSupervisor({
+  const sup = createClaudeTestConversation({
     session: name, guard, hub, budget, askBroker, claudePath: process.execPath, cwd: ROOT, env: {}, contextPoll: false,
     onStateChange: (st, prev, cause) => {
       states.push(st);

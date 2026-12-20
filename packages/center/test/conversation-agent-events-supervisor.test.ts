@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { createBufferBudget } from "../src/conversation/buffer-budget.js";
 import { createConversationHub } from "../src/conversation/conversation-hub.js";
 import { createProcessGuard, lockFileIn } from "../src/conversation/process-guard.js";
-import { createConversationSupervisor } from "./helpers/claude-conversation.js";
+import { createClaudeTestConversation } from "./helpers/claude-conversation.js";
 import { createConversationAgentEvents } from "../src/conversation/agent-events.js";
 import { createSessionActivityTracker, publishLastMessage } from "../src/session-activity.js";
 import type { AgentEvent } from "../src/agents/types.js";
@@ -53,7 +53,7 @@ test("偽の claude で 1 turn: 橋 → applyEvents で working → idle、publi
     if (item.kind !== "partial") bridge.onEvent(item);
   });
   stops.push(unsub);
-  const s = createConversationSupervisor({
+  const s = createClaudeTestConversation({
     session: name,
     guard,
     hub,

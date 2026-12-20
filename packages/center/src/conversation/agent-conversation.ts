@@ -14,7 +14,6 @@ import {
   type AgentHandle,
   type AgentInstance,
   type ApprovalDecision,
-  type HandleCapabilities,
   type RunRequest,
   type SendReceipt,
   type RuntimeEvent,
@@ -23,9 +22,8 @@ import {
 import { ASK_ANSWER_LISTS, type AskBroker } from "./ask-broker.js";
 import type { UserAttachment } from "./attachment-input.js";
 import type { BufferBudget } from "./buffer-budget.js";
-import type { ControlResult } from "./control-channel.js";
 import type { ConversationHub } from "./conversation-hub.js";
-import type { SupervisorStartResult, SupervisorState } from "./conversation-supervisor.js";
+import type { ControlResult, ConversationSupervisor, SupervisorStartResult, SupervisorState } from "./conversation-supervisor.js";
 import { closeOpenTurn, RESTART_INTERRUPT_TEXT, STOP_INTERRUPT_TEXT } from "./interrupted-turn.js";
 import type { NormalizedOutput } from "./normalize.js";
 import type { GuardClaim, ProcessGuard } from "./process-guard.js";
@@ -62,21 +60,8 @@ export type AgentConversationOptions = {
   firstStartedCapMs?: number;
 };
 
-export interface AgentConversation {
-  start(): Promise<SupervisorStartResult>;
-  /** 送った直後に busy にして user_message を出す。plugin が受け取った（accepted）時だけ true */
-  send(text: string, from?: ClientRef, attachments?: readonly UserAttachment[]): Promise<boolean>;
-  interrupt(): Promise<ControlResult>;
-  setModel(model: string): Promise<ControlResult>;
-  setPermissionMode(mode: string): Promise<ControlResult>;
-  stop(): Promise<void>;
-  readonly state: SupervisorState;
-  readonly sessionId: string | null;
-  readonly capabilities: HandleCapabilities | null;
-  readonly pid: number | undefined;
-  readonly restarts: number;
-  readonly inputLocked: boolean;
-}
+/** 外から見える形は ConversationSupervisor と同じ（別の型を持たない） */
+export type AgentConversation = ConversationSupervisor;
 
 const CENTER: ClientRef = { kind: "center" };
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);

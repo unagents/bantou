@@ -13,7 +13,7 @@ import type { GraphqlContext } from "../src/graphql/context.js";
 import { createBufferBudget } from "../src/conversation/buffer-budget.js";
 import { createConversationHub } from "../src/conversation/conversation-hub.js";
 import { createProcessGuard, lockFileIn } from "../src/conversation/process-guard.js";
-import { createConversationSupervisor } from "./helpers/claude-conversation.js";
+import { createClaudeTestConversation } from "./helpers/claude-conversation.js";
 import { createAskBroker } from "../src/conversation/ask-broker.js";
 import { toAskReply } from "../src/graphql/resolvers/conversation.js";
 
@@ -31,7 +31,7 @@ const budget = createBufferBudget({ epoch: "ep1" });
 const hub = createConversationHub({ budget });
 const askBroker = createAskBroker({ session: "sess", hub });
 const guard = createProcessGuard({ lockPath: (s) => lockFileIn(join(ROOT, s)) });
-const sup = createConversationSupervisor({ session: "sess", guard, hub, budget, askBroker, claudePath: process.execPath, prefixArgs: [FAKE], cwd: process.cwd(), env: { ...process.env, FAKE_CONTROL_OUT: CONTROL_OUT } });
+const sup = createClaudeTestConversation({ session: "sess", guard, hub, budget, askBroker, claudePath: process.execPath, prefixArgs: [FAKE], cwd: process.cwd(), env: { ...process.env, FAKE_CONTROL_OUT: CONTROL_OUT } });
 stops.push(() => sup.stop());
 const modelCalls: unknown[][] = [];
 const sessions = {

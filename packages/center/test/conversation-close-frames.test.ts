@@ -28,7 +28,7 @@ import { createSessionTokens } from "../src/session-auth.js";
 import { createSessionManager, type SavedSession, type SessionManager } from "../src/sessions.js";
 import { createJsonListStore, createJsonObjectStore } from "../src/store.js";
 import { createTempChats } from "../src/temp/temp-chats.js";
-import { createConversationSupervisor } from "./helpers/claude-conversation.js";
+import { createClaudeTestConversation } from "./helpers/claude-conversation.js";
 
 const ROOT = mkdtempSync(join(fileURLToPath(new URL("./", import.meta.url)), ".tmp-close-frames-"));
 const cleanups: (() => Promise<unknown>)[] = [];
@@ -184,7 +184,7 @@ async function conversation(agent: "claude" | "codex", o: { stop?: "exit" | "han
   const claude = fakeClaude(o);
   const codex = fakeCodex(o);
   const sup = agent === "claude"
-    ? createConversationSupervisor({ ...common, claudePath: process.execPath, contextPoll: false, driverFactory: claude.factory, ...(o.maxRestarts !== undefined ? { maxRestarts: o.maxRestarts } : {}) })
+    ? createClaudeTestConversation({ ...common, claudePath: process.execPath, contextPoll: false, driverFactory: claude.factory, ...(o.maxRestarts !== undefined ? { maxRestarts: o.maxRestarts } : {}) })
     : createCodexConversation({ ...common, permissionMode: "default", addDirs: () => [], overrides: { codexPath: process.execPath, codexDriverFactory: codex.factory } } as unknown as ConversationCreateInput);
   cleanups.push(() => sup.stop());
   assert.deepEqual(await sup.start(), { ok: true });

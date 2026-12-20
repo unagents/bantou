@@ -1,7 +1,6 @@
 /**
  * test 用: Claude の会話を、共通の管理（agent-conversation）+ Claude の対話の plugin（claudeInteractivePlugin）で作る。
- * 旧い createConversationSupervisor と同じ名前・同じ options で呼べる（本番と同じ道を通す為）。
- * 旧い物にあって plugin の道に無い options（onStderr・onCanUseTool・stream）は受けて捨てる。
+ * 本番と同じ道を通す。options は消した旧い管理の test の書き方のままで、plugin の道に無い物（onStderr・onCanUseTool・stream）は受けて捨てる。
  */
 import { createRegistry, type RunRequest } from "@agent-hand/bantou-agent-bridge/runtime";
 import type { InteractiveDeps } from "@agent-hand/bantou-agent-bridge/plugins/claude/interactive";
@@ -22,7 +21,7 @@ export type ClaudeTestConversationOptions = Pick<AgentConversationOptions, "sess
   [ignored: string]: unknown;
 };
 
-export function createConversationSupervisor(o: ClaudeTestConversationOptions): AgentConversation {
+export function createClaudeTestConversation(o: ClaudeTestConversationOptions): AgentConversation {
   const plugin = claudeInteractivePlugin({
     claudePath: o.claudePath,
     ...(o.prefixArgs ? { prefixArgs: o.prefixArgs } : {}),

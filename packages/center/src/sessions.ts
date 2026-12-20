@@ -9,7 +9,6 @@ import { z } from "zod";
 import { createBufferBudget, type BufferBudget } from "./conversation/buffer-budget.js";
 import { createConversationHub, type ConversationHub } from "./conversation/conversation-hub.js";
 import { closeOpenTurn } from "./conversation/interrupted-turn.js";
-import { type ConversationSupervisor, type ConversationSupervisorOptions } from "./conversation/conversation-supervisor.js";
 import { createProcessGuard, lockFileIn, type ProcessGuard } from "./conversation/process-guard.js";
 import { createConversationAgentEvents } from "./conversation/agent-events.js";
 import type { CodexInteractiveDeps } from "@agent-hand/bantou-agent-bridge/plugins/codex";
@@ -19,7 +18,7 @@ import type { TempTraceStore } from "./temp/temp-registry.js";
 import { isTempKey } from "./temp/types.js";
 import { createTrustStore, runLaunchGate, type TrustStore } from "./conversation/launch-gate.js";
 import type { AgentEvent } from "./agents/types.js";
-import type { SupervisorState } from "./conversation/conversation-supervisor.js";
+import type { ConversationSupervisor, SupervisorState } from "./conversation/conversation-supervisor.js";
 import type { NormalizedOutput } from "./conversation/normalize.js";
 import { projectSchema, PERMISSION_MODES, type Config, type ProjectConfig } from "./config.js";
 import { MODEL_MAX_LENGTH, MODEL_PATTERN } from "@agent-hand/bantou-agent-bridge/runtime";
@@ -38,6 +37,7 @@ import { jaiKeyField, type ContextUsage } from "./context-usage.js";
 import type { SessionActivityView, SessionBackground } from "./session-activity.js";
 import type { RemoteSummary } from "./remotes.js";
 import { STAND_IN_STOP_TIMEOUT_MS } from "./stand-in.js";
+import type { ConversationOverrides } from "./agents/descriptor.js";
 import { agentAvailability, agentOf, conversationFactoryFor, descriptorOf, isClaudeKind, probeAgents, defaultCapabilities } from "./agents/registry.js";
 import type { AgentCapabilities } from "./agents/types.js";
 import { INPUT_LOCKED_SLEEP_REASON, restartBlockReason } from "./restart-safety.js";
@@ -391,7 +391,8 @@ export function createSessionManager(opts: {
    * 会話の表示（config.conversationView が true の時だけ使う）。hub・budget・guard を渡せば使い、無ければ center に 1 つずつ作る。
    * claudePath は省略時 config.remoteControl.claude ?? "claude"。prefixArgs・driverFactory は test 用。
    */
-  conversation?: Partial<Pick<ConversationSupervisorOptions, "claudePath" | "prefixArgs" | "driverFactory" | "env">> & {
+  conversation?: Pick<ConversationOverrides, "claudePath" | "prefixArgs" | "driverFactory"> & {
+    env?: NodeJS.ProcessEnv;
     hub?: ConversationHub;
     budget?: BufferBudget;
     guard?: ProcessGuard;

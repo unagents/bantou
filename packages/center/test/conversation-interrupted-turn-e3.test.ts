@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { createBufferBudget } from "../src/conversation/buffer-budget.js";
 import { createConversationHub } from "../src/conversation/conversation-hub.js";
 import { createProcessGuard, lockFileIn } from "../src/conversation/process-guard.js";
-import { createConversationSupervisor } from "./helpers/claude-conversation.js";
+import { createClaudeTestConversation } from "./helpers/claude-conversation.js";
 import { closeOpenTurn } from "../src/conversation/interrupted-turn.js";
 import type { NormalizedOutput } from "../src/conversation/normalize.js";
 
@@ -71,7 +71,7 @@ test("取り込んだだけの会話: assistant の text で終わっていれ�
 test("claude の process が turn の途中で落ちて起こし直されたら、divider の前に interrupted が 1 回入る", async () => {
   const { budget, hub } = mkHub();
   const guard = createProcessGuard({ lockPath: (s) => lockFileIn(join(ROOT, "g", s)) });
-  const s = createConversationSupervisor({ session: "sess", guard, hub, budget, claudePath: process.execPath, prefixArgs: [FAKE], cwd: process.cwd(), env: { ...process.env } });
+  const s = createClaudeTestConversation({ session: "sess", guard, hub, budget, claudePath: process.execPath, prefixArgs: [FAKE], cwd: process.cwd(), env: { ...process.env } });
   await s.start();
   s.send("crash");
   await until(() => s.restarts === 1 && s.state === "ready");
