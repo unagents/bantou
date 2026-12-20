@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { createSession, createSessionWithAgentId, fetchAgents, sessionPathHints, type CenterAgent } from "../api";
 import { fetchKindModels, namedAgentList, sessionSetModel, type KindModels, type NamedAgent } from "../api/center";
+import { createRefusalText } from "../api/session-model-text";
 import { isSchemaRejection } from "../api/session-changes-util";
 import { setAgentColors, setNamedAgentCount } from "../composables/agentView";
 import { namedAgentChoices } from "../composables/namedAgents";
@@ -142,22 +143,25 @@ async function create() {
   try {
     const n = named.value ? namedPicked.value : null;
     // A named agent creates by its id (the center decides by it alone).
-    if (n) await createSessionWithAgentId(trimmed.value, n.id, toCreate(draft.value), folder.value);
+    // The chosen model goes with the create (`model`); a center without that argument creates first, then the model is set below.
+    const wanted = n && modelPick.value && modelPick.value !== (n.defaultModelId ?? null) ? modelPick.value : null;
+    let modelPassed = false;
+    if (n) modelPassed = (await createSessionWithAgentId(trimmed.value, n.id, toCreate(draft.value), folder.value, modelPick.value)).modelPassed;
     else await createSession(trimmed.value, toCreate(draft.value), folder.value, picker.value || n ? agent.value : undefined);
     // A model other than the agent's default (the center's create has no model field: it is set right after, as the session setting)
-    if (n && modelPick.value && modelPick.value !== (n.defaultModelId ?? null)) {
+    if (wanted && !modelPassed) {
       try {
         await sessionSetModel(trimmed.value, modelPick.value, false);
       } catch (e) {
         emit("done", trimmed.value);
         open.value = false;
-        throw new Error(`session は作った。モデルは設定できなかった（セッションの設定で選び直す）: ${e instanceof Error ? e.message : String(e)}`);
+        throw new Error(`セッションは作りましたが、モデルは設定できませんでした（セッションの設定で選び直してください）: ${createRefusalText(e)}`);
       }
     }
     emit("done", trimmed.value);
     open.value = false;
   } catch (e) {
-    actionError.value = String(e);
+    actionError.value = createRefusalText(e);
   } finally {
     busy.value = false;
   }

@@ -44,6 +44,14 @@ export interface Session {
   model?: string | null;
   /** W38: the model the next launch really uses (the session's own > the center's common one (claude only) > null = the agent's own default). Absent = older center. */
   effectiveModel?: string | null;
+  /** The model's id in the agent's list (the one the launch uses: the session's own, else the agent's definition default). Absent = a center older than the model rule. */
+  modelId?: string | null;
+  /** The model's display name (absent / null: not in the list now). */
+  modelLabel?: string | null;
+  /** false: the id is not in the agent's list now (it cannot be chosen). */
+  modelListed?: boolean | null;
+  /** OVERRIDE: this session's own choice; DEFAULT: the agent's definition default. */
+  modelSource?: "OVERRIDE" | "DEFAULT" | null;
   /** W37: the named agent's id (no agentId in the record = the kind's default agent = the kind). Absent = an older center. */
   agentId?: string;
   /** W37: the named agent's name to show (a removed agent shows its id). Absent = an older center. */

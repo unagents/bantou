@@ -1,0 +1,28 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { agentDeletedNotice, createRefusalText, sessionModelLine } from "../api/session-model-text";
+import { S_SESSIONS_CHANGED, S_SESSIONS_CHANGED_NO_CAUSE } from "../api/graphql-docs";
+import { createSessionWithAgentId } from "../api/sessions";
+
+test("a refusal is told in a plain sentence for each of the three codes, never the raw center text", () => {
+  for (const code of ["unknown_model", "wrong_plugin", "unknown_agent"]) {
+    const t = createRefusalText(Object.assign(new Error("raw center text"), { agentCode: code }));
+    assert.ok(!t.includes("raw") && t.includes("選び直してください"), code);
+  }
+  assert.equal(createRefusalText(new Error("boom")), "boom");
+});
+
+test("the model line says whose choice it is and when it is not selectable now", () => {
+  assert.equal(sessionModelLine({}), null);
+  assert.deepEqual(sessionModelLine({ modelId: "m", modelLabel: "Model M", modelListed: true, modelSource: "DEFAULT" }), { text: "Model M（既定）", unlisted: false });
+  assert.deepEqual(sessionModelLine({ modelId: "m", modelLabel: null, modelListed: false, modelSource: "OVERRIDE" }), { text: "m（このセッションだけの指定）。今は選べません", unlisted: true });
+});
+
+test("the automatic-move notice", () => {
+  assert.equal(agentDeletedNotice("s1", "Codex", "gpt-5"), "エージェントを外したので、s1 のエージェントを Codex（gpt-5）に替えました");
+});
+
+test("the stream document asks for cause, and has an older one without it", () => {
+  assert.ok(S_SESSIONS_CHANGED.includes("cause") && !S_SESSIONS_CHANGED_NO_CAUSE.includes("cause"));
+  assert.equal(typeof createSessionWithAgentId, "function");
+});
