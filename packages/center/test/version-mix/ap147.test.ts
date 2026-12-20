@@ -59,7 +59,7 @@ test("場面 1・2: 待ち（選択なし・claude・codex）を持ったまま 
   const t = await mk(); const r: Record<string, unknown> = {};
   try {
     const nu = await t.up("new");
-    console.log("SENDR", JSON.stringify(await t.send("pmR")));
+    console.log("SENDR", JSON.stringify(await (async () => { if (process.env.PMR_SEL) { t.setModels({ claude: ((await t.c.link.freshServerInfo(nu.name, 8000)).info?.workerCapabilities?.agents ?? []).find((a: { pluginId: string }) => a.pluginId === "claude")?.models?.[0]?.modelId ?? "", codex: "m1" }); } return t.send("pmS", process.env.PMR_SEL); })()));
     await until(() => logLines(t.fakeLog).length >= 1, 20_000, "途中の作業の claude の起動 " + "\n" + nu.log().split("\n").filter((l) => /受信|launch|起動|拒否|失敗|返信/.test(l)).join(" // ").slice(-2500));
     const caps = (await t.c.link.freshServerInfo(nu.name, 8000)).info?.workerCapabilities?.agents ?? [];
     const cm = caps.find((a: { pluginId: string }) => a.pluginId === "claude")?.models?.[0]?.modelId ?? "";
@@ -82,7 +82,7 @@ test("場面 1・2: 待ち（選択なし・claude・codex）を持ったまま 
     writeFileSync(t.gate, "");
     await sleep(6000);
     r.cliOld = logLines(t.fakeLog).slice(callsNewBefore); r.cliCountOld = cliCounts(t.fakeLog);
-    r.repliesOld = { pmR: t.placed("pmR"), pmN: t.placed("pmN"), pmC: t.placed("pmC"), pmX: t.placed("pmX") };
+    r.repliesOld = { pmS: t.placed("pmS"), pmN: t.placed("pmN"), pmC: t.placed("pmC"), pmX: t.placed("pmX") };
     r.pendAfterOldRun = pend(t.rig);
     // 選択なしの依頼を 1 件足す
     const before = sha(join(t.rig.ws, "pending-plugin-jobs.json"));
@@ -100,7 +100,7 @@ test("場面 1・2: 待ち（選択なし・claude・codex）を持ったまま 
     const nu2 = await t.up("new");
     await sleep(8000);
     s2.cliNew = logLines(t.fakeLog).slice(mark); s2.cliCountNew = cliCounts(t.fakeLog);
-    s2.replies = { pmR: t.placed("pmR"), pmN: t.placed("pmN"), pmC: t.placed("pmC"), pmX: t.placed("pmX"), pmY: t.placed("pmY") };
+    s2.replies = { pmS: t.placed("pmS"), pmN: t.placed("pmN"), pmC: t.placed("pmC"), pmX: t.placed("pmX"), pmY: t.placed("pmY") };
     s2.pend = pend(t.rig); s2.newLogTail = nu2.log().slice(-800);
     save("scene2", s2);
     assert.equal(s2.replies && (s2.replies as { pmC: number }).pmC, 1, "claude の待ちの結果は 1 回");
