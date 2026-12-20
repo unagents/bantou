@@ -311,7 +311,8 @@ function renamed(from: string, to: string) {
     </nav>
     </KeyboardCollapse>
     <KeyboardNotice :unreachable="group ? group.unreachable : !centerList.reachable" :login-needed="loginNeeded" :center-old="centerOld" @relogin="loginOpen = true" />
-    <SessionListNotice v-if="missing" :list="centerList" />
+    <!-- not for a session that is there while only others' records are unreadable: its own page is whole -->
+    <SessionListNotice v-if="missing || !centerList.reachable" :list="centerList" />
     <div v-if="tab === 'changes'" class="min-h-0 min-w-0 flex-1 overflow-y-auto" data-testid="phone-pane-changes">
       <SessionChangesPanel :session="name" :state="changes" fullscreen class="w-full" />
     </div>

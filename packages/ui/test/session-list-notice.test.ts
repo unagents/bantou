@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 import { listIsWhole, listNotice, unreachableLabel } from "../api/session-list-notice";
 
@@ -29,5 +30,11 @@ describe("the session list that is not whole", () => {
     assert.equal(unreachableLabel(null), "つながらない");
     assert.match(listNotice({ reachable: true, reason: "別の理由" })!.text, /一覧に出ていないセッション/);
     assert.equal(listNotice({ reachable: true, reason: null }), null);
+  });
+  test("the center's records are known by how its sentence starts (held to its source)", () => {
+    const src = readFileSync(new URL("../../center/src/sessions.ts", import.meta.url), "utf8");
+    const start = /reason: `([^`$]+)\$\{why\}`, all:/.exec(src)?.[1];
+    assert.ok(start, "recordsProblem's sentence is in packages/center/src/sessions.ts");
+    assert.equal(unreachableLabel(`${start}x`), "記録を読めない");
   });
 });

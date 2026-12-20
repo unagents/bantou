@@ -61,6 +61,12 @@ export function recordsUnreadableTests(sizes: readonly (readonly [string, { widt
       await expect(page.getByTestId("session-list-notice")).toContainText("セッションの記録を読めないので、一覧が欠けているかもしれません");
       await expect(rows).toHaveCount(2);
       await expect(page.getByText("つながらない")).toHaveCount(0);
+      // in an opened session too: the mark in the header alone does not say what to do (a phone has no hover for its reason)
+      await page.locator(phone ? '[data-testid="side-row"][data-name="cl"] [data-testid="side-link"]' : '[data-testid="side-row"][data-name="cl"]').click();
+      await expect(page.getByTestId("session-unreachable")).toHaveText("記録を読めない");
+      await expect(page.getByTestId("session-list-notice")).toContainText("center を起動し直してください");
+      await expect(composer(page)).toBeInViewport({ ratio: 1 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
       await list(stack, [CL, CO]);
       await expect(page.getByTestId("session-list-notice")).toHaveCount(0);
     });
