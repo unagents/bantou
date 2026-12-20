@@ -190,6 +190,7 @@ function normalizeReceipt(r: unknown, agentId?: string): SendReceipt {
  *    閉じ始める前に包みが受けた run_end は、その理由のまま。plugin の close が返らない・stream が終わらない・例外を投げる時も、上限で終端を出す。
  *  - onExit（process があった時）は終端より前に、同期で、ちょうど 1 回。
  *  - 許可の問いは event と同じ順: 印（ask_order）より前の event を読む側が読み終えて次を待っている所で、問いを host に渡す。印は読む側に配らない。
+ *    読む側がまだ居ない（最初の next が来ていない）時は、すぐ渡す。
  *  - event の順序は plugin の出した順のまま。読まれない event は捨てず、溜まりが上限を越えたら plugin からの取り出しを止める（終端・close・abort は止まっていても効く）。
  *  - events を途中でやめる（return）と run を閉じる（cancelled・理由つき）。next() の並行呼びは全部返る。
  *  - close は何度呼んでもよい（plugin の close は 1 回だけ）。返るのは終端を出した後。
@@ -212,6 +213,7 @@ export function guardHandle(inner: AgentHandle, signal: AbortSignal, opts: Guard
   let ended = false; // 終端を出した
   let closingReason: string | null = null; // 閉じ始めた理由（終端の reason）。null = 閉じていない
   let done = false; // 読む側が終端まで読んだ、またはやめた
+  let reading = false; // 読む側が events を読み始めた（最初の next）
   let closePromise: Promise<void> | null = null;
   let pluginIter: AsyncIterator<RuntimeEvent> | null = null;
   // send の返事を待つ間に来た event は、返事の後に渡す（終端・問いの取り消しは止めない）。
@@ -322,6 +324,8 @@ export function guardHandle(inner: AgentHandle, signal: AbortSignal, opts: Guard
         pulled++;
         const ev = r.value;
         if (ev.kind === "run_end") { finish(closingReason === null ? normalizeEnd(ev, opts, startedAt) : closedEnd(ev, closingReason)); return; }
+        // まだ誰も events を読んでいない host には、守る順が無い。待つと問いが止まったままになるので、すぐ渡す
+        if (ev.kind === "ask_order" && !reading) { opts.asks?.reach(ev.askId); continue; }
         // 送信中に問いが来たら、溜めた物ごと先に渡す。送信の返事が問いの答えを待っている事が在り（Codex の追加の発言）、待つと両方止まる
         if (ev.kind === "ask_order" && sending > 0) { queue.push(...held.splice(0), ev); drain(); continue; }
         // 溜めた物が残っている間は、送信中でなくても必ず後ろに積む（追い越さない）。取り消しも同じ。
@@ -343,6 +347,7 @@ export function guardHandle(inner: AgentHandle, signal: AbortSignal, opts: Guard
       consumed = true;
       return {
         next() {
+          reading = true;
           return new Promise<IteratorResult<RuntimeEvent>>((resolve) => { waiters.push(resolve); drain(); });
         },
         async return() {

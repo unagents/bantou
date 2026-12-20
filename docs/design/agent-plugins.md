@@ -84,7 +84,7 @@ RunErrorCode = auth_missing | permission_denied | unsupported_platform | executa
 - `StatusBody.cause: "output"` = 発言が無いのに相手が自分で始めた turn。付けるのは plugin。
 - `StatusBody.stateOnly: true` = 会話の状態だけを動かし、画面への記録には入れない（`record: true` の逆）。turn の始まりの `running` は画面へ 1 つだけ出す: Claude は stream の init の status（`record`）が出すので、状態の `running` に `stateOnly` を付ける。問いの答えの後に同じ turn へ戻る `running` にも付ける（Codex）。どちらの印も Center が外してから流す。
 - `interrupt()` は止める turn が無い時、`AgentRuntimeError("not_running")`。
-- **問いの順**: 問いは `deps.approval` を呼ぶので、`events` の列を通らない。そのままでは、先に出した説明の文・道具の行より問いの札が先に見える。plugin は呼ぶ直前に `{ kind: "ask_order", askId }` を `events` に流し、`inOrder: true` を付けて `approval` を呼ぶ。registry の包みは、印より前の event を host が読み終えた所（次の `next()` を待っている所）で問いを host に渡す。印は host に配らない。印が届く前に signal が abort された問い・印の届かないまま run が終わった問いは、host に渡らず deny になる（札が残らない）。`send` の返事を待つ間の問いは待たせず、溜めた event ごと先に渡す（Codex の追加の発言の返事は、問いの答えを待つ事が在る）。
+- **問いの順**: 問いは `deps.approval` を呼ぶので、`events` の列を通らない。そのままでは、先に出した説明の文・道具の行より問いの札が先に見える。plugin は呼ぶ直前に `{ kind: "ask_order", askId }` を `events` に流し、`inOrder: true` を付けて `approval` を呼ぶ。registry の包みは、印より前の event を host が読み終えた所（次の `next()` を待っている所）で問いを host に渡す。印は host に配らない。host がまだ `events` を読み始めていない（最初の `next()` が来ていない）時は、守る順が無いので、すぐ渡す。印が届く前に signal が abort された問い・印の届かないまま run が終わった問いは、host に渡らず deny になる（札が残らない）。`send` の返事を待つ間の問いは待たせず、溜めた event ごと先に渡す（Codex の追加の発言の返事は、問いの答えを待つ事が在る）。
 - `ApprovalRequest.askId` は相手の側の id を元にした一意な値で、host はそれをそのまま問いの id に使う。`description` は問いの説明（任意）。allow の `remember` は今後も許可（今の ask-broker は来た suggestions を丸ごと返すので、選んだ案を返す `updatedPermissions` は足さない）。
 - `ProbeResult` の available の `catalog?: ModelCatalog | null` は実行時に変わる一覧。在れば manifest の一覧より優先。包みが #4 の検証（`validateCatalog`）を通し、通らない物は捨てて warn。
 

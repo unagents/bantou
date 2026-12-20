@@ -55,26 +55,40 @@ describe("asks reach the host in the order of events", () => {
     await t.h.close();
   });
 
-  it("an ask waits until the host has read the earlier events", async () => {
+  it("an ask waits until a slow host has read the earlier events", async () => {
     const t = setup();
+    const reader = t.h.events[Symbol.asyncIterator]();
+    t.push(note("first"));
+    await reader.next(); // 読み始めた host が、次をまだ求めていない
     t.push(note("tool"));
     const decision = t.ask("q1");
     await turns();
-    assert.deepEqual(t.log, [], "誰も読んでいない間は見せない");
-    void t.read();
+    assert.deepEqual(t.log, [], "読み終えるまで見せない");
+    await reader.next(); // "tool" を受けた。処理が終わって次を求めるまでは見せない
+    await turns();
+    assert.deepEqual(t.log, []);
+    void reader.next();
     await decision;
-    assert.deepEqual(t.log, ["tool", "ask:q1"]);
+    assert.deepEqual(t.log, ["ask:q1"]);
+    await t.h.close();
+  });
+
+  it("an ask is shown at once when nobody has started reading the events (a host without an event reader must not hang)", async () => {
+    const t = setup();
+    t.push(note("tool"));
+    assert.deepEqual(await t.ask("q1"), { decision: "allow" });
+    assert.deepEqual(t.log, ["ask:q1"]);
     await t.h.close();
   });
 
   it("an ask cancelled before its turn is denied and never shown", async () => {
     const t = setup();
     const ac = new AbortController();
+    void t.read();
     t.push(note("tool"));
     const decision = t.ask("q1", ac.signal);
     ac.abort();
     assert.deepEqual(await decision, { decision: "deny", reason: "cancelled" });
-    void t.read();
     await turns();
     assert.deepEqual(t.log, ["tool"]);
     assert.deepEqual(await t.ask("q2", ac.signal), { decision: "deny", reason: "cancelled" }, "取り消し済みの問いも見せない");
@@ -83,10 +97,12 @@ describe("asks reach the host in the order of events", () => {
 
   it("an ask still behind the terminal when the run ends is denied, not left hanging", async () => {
     const t = setup();
+    const reader = t.h.events[Symbol.asyncIterator]();
+    t.push(note("first"));
+    await reader.next();
     t.push(note("tool"));
     const decision = t.ask("q1"); // 取り消し（signal）を忘れた plugin
-    const it_ = t.h.events[Symbol.asyncIterator]();
-    await it_.return!();
+    await reader.return!();
     assert.deepEqual(await decision, { decision: "deny", reason: "cancelled" });
     assert.deepEqual(t.log, []);
   });
