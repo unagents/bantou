@@ -1,0 +1,274 @@
+// AP9-12: 本物の Center（remotes・server-link）と本物の Server（daemon）の通し。選択は Center の remote-agents の保存の形（agentSelectionOf）。
+// 元: AP9-6 項目 2: 実際の center（server-link・remotes）と実際の server（daemon）を、test の中の loopback の broker でつなぐ。
+// cap に届く答え（message / report）まで見る。偽物は「broker（の配送）」「Claude の runner」「Codex の app-server（fixture）」だけ。
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createBuiltinRegistry } from "@agent-hand/bantou-agent-bridge/plugins";
+import { createRegistry, type AgentRegistry } from "@agent-hand/bantou-agent-bridge/runtime";
+import { ctlPlugin, type PluginStart } from "../../server/test/helpers/ctl-daemon";
+import type { InboundMessage } from "@unagents/messenger-client";
+import { startDaemon, type DaemonDeps } from "../../server/server/utils/bantou/daemon";
+import { createAgentHost } from "../../server/server/utils/bantou/agents";
+import { loadConfig } from "../../server/server/utils/bantou/config";
+import { withFakeClaude } from "../../server/test/helpers/fake-claude";
+import { createRemoteManager, type RemoteRecord } from "../src/remotes";
+import { createServerLink, type LinkClient, type LinkInbound, type LinkPeer } from "../src/server-link";
+import { createWorkerTracker } from "../src/worker-ws";
+
+const FAKE_CODEX = fileURLToPath(new URL("../../agent-bridge/test/plugins/codex/fixtures/fake-codex-worker.mjs", import.meta.url));
+const catalog = { schemaVersion: 1 as const, recommendedModelId: "m1", models: [{ id: "m1", label: "M1", value: "m1-value" }] };
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+const stubMcp: DaemonDeps["startMcp"] = async () => ({ port: 1, close: async () => {} });
+const CODEX_TEXT = JSON.stringify({ lastType: "report", status: "success", content: "codex done" });
+
+const jaiStarts: PluginStart[] = [];
+let armed = false;
+let flipped = false;
+interface Cap { to: string; body: Record<string, unknown> }
+
+let picked: { pluginId: string; modelId: string } | undefined;
+
+async function rig(opts: { allowed: string[]; legacy?: boolean }) {
+  const dir = await mkdtemp(join(tmpdir(), "bantou-center-link-"));
+  const ws = join(dir, "ws");
+  await mkdir(ws, { recursive: true });
+  const configPath = join(dir, "config.json");
+  const writeConfig = async (allowed: string[]): Promise<void> => {
+    await writeFile(configPath, JSON.stringify({
+      workspace: ws, broker: { port: 0, bind: "127.0.0.1", discovery: "off" }, mcp: { port: 0, bind: "127.0.0.1" },
+      session: { claude: "/nonexistent/claude", maxParallel: 2, env: { FAKE_MODE: "ok", FAKE_TEXT: CODEX_TEXT } },
+      agents: { allowed },
+    }));
+  };
+  await writeConfig(opts.allowed);
+
+  // loopback の broker: 名前 → 受け口。server 側と center 側の client は、ここを通してだけ話す
+  const inbox = new Map<string, (m: InboundMessage) => void>();
+  const caps: Cap[] = [];
+  let serverName = "";
+  let serverPeerId = "srv-id-1";
+  let centerHandler: (m: LinkInbound) => void | Promise<void> = () => {};
+  let legacy = opts.legacy === true;
+  const sentLaunches: Array<Record<string, unknown>> = [];
+  const toCenter = (text: string, meta: unknown): void => {
+    let t = text;
+    if (legacy) {
+      // protocol 2.4.0 の fixture: plugins の無い server-info（version 2.4.0）
+      const b = JSON.parse(text) as Record<string, unknown>;
+      if (b.order === "server-info") { delete b.plugins; delete b.workerCapabilities; b.version = "2.4.0"; t = JSON.stringify(b); }
+    }
+    setTimeout(() => void centerHandler({ from_name: serverName, from_id: serverPeerId, text: t, meta: meta as never }), 1);
+  };
+  const serverClient = (() => ({
+    peer: { id: serverPeerId },
+    onMessage: (h: (m: InboundMessage) => void) => void inbox.set("server", h),
+    connect: async () => {},
+    setProtocol: async () => ({ name: "bantou", version: "2.6.0", hash: "h" }),
+    unsetProtocol: async () => {},
+    listPeers: async () => [],
+    send: async (to: string, text: string, _d?: string, meta?: unknown) => {
+      if (to === "center" || to.startsWith("bantou-center")) toCenter(text, meta);
+      else caps.push({ to, body: JSON.parse(text) as Record<string, unknown> });
+    },
+    close: async () => {},
+  })) as unknown as NonNullable<DaemonDeps["createClient"]>;
+
+  const mkHost = async () => {
+    const config = await loadConfig(configPath);
+    const registry = createBuiltinRegistry({ codex: { codexPath: process.execPath, prefixArgs: [FAKE_CODEX], rpcTimeoutMs: 3000 }, catalogs: { codex: catalog } });
+    const runs: unknown[] = [];
+    const base = withFakeClaude(registry, { run: async (o) => { runs.push(o); return { ok: true, sessionId: (o as { sessionId: string }).sessionId, resultText: "", structuredOutput: { lastType: "report", status: "success", content: "claude done" }, durationMs: 1 } as never; } }, config);
+    const jai = createRegistry([ctlPlugin("jai", jaiStarts)]);
+    const reg: AgentRegistry = {
+      ids: () => [...base.ids(), "jai"],
+      manifests: () => [...base.manifests(), jai.manifest("jai")],
+      manifest: (id) => (id === "jai" ? jai : base).manifest(id),
+      create: (id, deps) => (id === "jai" ? jai : base).create(id, deps),
+    };
+    const real = createAgentHost({ config, log: () => {}, registry: reg });
+    // 照合の直後に能力が替わる（e）: armFlip の後の最初の能力の答えの直後から、Server は plugin を断る
+    const host: typeof real = {
+      ...real,
+      workerCapabilities: () => { const c = real.workerCapabilities(); if (armed) { armed = false; flipped = true; } return c; },
+      check: (id, m, o) => (flipped && id !== "claude" ? { ok: false, code: "not_allowed", message: `${id} は使えない: 能力が替わった（test）` } : real.check(id, m, o)),
+    };
+    return { host, runs };
+  };
+  let daemon: Awaited<ReturnType<typeof startDaemon>> | undefined;
+  let claudeRuns: unknown[] = [];
+  const startServer = async (): Promise<void> => {
+    const { host, runs } = await mkHost();
+    claudeRuns = runs;
+    daemon = await startDaemon(configPath, { machineId: () => "m", serverVersion: "2.6.0", startMcp: stubMcp, createClient: serverClient, agents: host, cpus: () => 4, loadavg1: () => 0 });
+    serverName = daemon.name;
+  };
+  await startServer();
+
+  const centerClient: LinkClient = {
+    connect: async () => {},
+    close: async () => {},
+    send: async (_to, text, _d, meta) => {
+      { const b = JSON.parse(text) as Record<string, unknown>; if (b.order === "launch") sentLaunches.push(b); }
+      inbox.get("server")!({ text, meta, from_id: "center-id", from_name: "bantou-center-t", mode: "pull" } as unknown as InboundMessage);
+      return {};
+    },
+    listPeers: async () => [{ id: serverPeerId, name: serverName } as LinkPeer],
+    onMessage: (h) => { centerHandler = h; return () => {}; },
+    peer: { id: "center-id" },
+  };
+  const link = createServerLink({ name: "bantou-center-t", log: () => {}, clientFactory: () => centerClient });
+  let saved: RemoteRecord[] = [];
+  const manager = createRemoteManager({
+    link,
+    store: { load: async () => structuredClone(saved), save: async (x: RemoteRecord[]) => void (saved = structuredClone(x)) },
+    log: () => {},
+    tracker: createWorkerTracker({ now: () => 1, silentMs: 60_000 }),
+    wsUrl: () => "ws://127.0.0.1:9/ws/worker?token=t",
+    workerArgs: () => [],
+    agentSelectionOf: () => picked,
+    summaryCheckMs: 0,
+  });
+  await link.connect();
+  await manager.restore();
+  picked = undefined; armed = false; flipped = false; jaiStarts.length = 0;
+  const waitCap = async (n: number): Promise<Cap[]> => {
+    const end = Date.now() + 15_000;
+    while (caps.length < n) { if (Date.now() > end) throw new Error(`cap に届かない: ${caps.length}/${n}`); await sleep(20); }
+    return caps;
+  };
+  return {
+    manager, link, caps, waitCap, sentLaunches, jaiStarts, arm: () => void (armed = true),
+    rawLaunch: (b: Record<string, unknown>) => inbox.get("server")!({ text: JSON.stringify({ protocol: "bantou", callType: "invoke", order: "launch", ...b }), meta: { protocol: "bantou", version: "2.4.0" }, from_id: "center-id", from_name: "bantou-center-old", mode: "pull" } as unknown as InboundMessage), claudeRuns: () => claudeRuns, setLegacy: (v: boolean) => void (legacy = v),
+    name: () => serverName,
+    restartServer: async (allowed: string[]) => {
+      await daemon?.stop();
+      await writeConfig(allowed);
+      serverPeerId = "srv-id-2";
+      await startServer();
+    },
+    done: async () => { await daemon?.stop(); await rm(dir, { recursive: true, force: true }); },
+  };
+}
+
+type R = Awaited<ReturnType<typeof rig>>;
+const send = (r: R) => r.manager.send({ owner: "pm1", server: r.name(), prompt: "do" } as never);
+const pick = (pluginId: string, modelId: string) => { picked = { pluginId, modelId }; };
+const quiet = () => sleep(200);
+
+test("a. 選択なし: 今の形の Claude が動き、report が cap に 1 回。launch に新しい項目が無い", { timeout: 60_000 }, async () => {
+  const r = await rig({ allowed: ["claude", "codex"] });
+  try {
+    await send(r);
+    const caps = await r.waitCap(1);
+    await quiet();
+    assert.equal(r.caps.length, 1);
+    assert.deepEqual([caps[0]!.body.status, caps[0]!.body.content], ["success", "claude done"]);
+    assert.equal(r.claudeRuns().length, 1);
+    assert.equal("agentSelection" in r.sentLaunches[0]!, false);
+  } finally { await r.done(); }
+});
+
+test("b. Claude を選ぶ: Claude だけが動き、report が 1 回", { timeout: 60_000 }, async () => {
+  const r = await rig({ allowed: ["claude", "codex"] });
+  try {
+    pick("claude", "m1");
+    await send(r);
+    const caps = await r.waitCap(1);
+    await quiet();
+    assert.equal(r.caps.length, 1);
+    assert.equal(caps[0]!.body.content, "claude done");
+    assert.equal(r.claudeRuns().length, 1);
+    assert.equal(r.jaiStarts.length, 0);
+    assert.deepEqual((r.sentLaunches[0]!.agentSelection as { pluginId: string }).pluginId, "claude");
+  } finally { await r.done(); }
+});
+
+test("b. Codex を選ぶ: Codex だけが動き、report が 1 回", { timeout: 60_000 }, async () => {
+  const r = await rig({ allowed: ["claude", "codex"] });
+  try {
+    pick("codex", "m1");
+    await send(r);
+    const caps = await r.waitCap(1);
+    await quiet();
+    assert.equal(r.caps.length, 1);
+    assert.equal(caps[0]!.body.content, "codex done");
+    assert.equal(r.claudeRuns().length, 0);
+    assert.equal(r.jaiStarts.length, 0);
+  } finally { await r.done(); }
+});
+
+test("b. JAI（合成）を選ぶ: JAI だけが動き、report が 1 回", { timeout: 60_000 }, async () => {
+  const r = await rig({ allowed: ["claude", "codex", "jai"] });
+  try {
+    pick("jai", "m1");
+    await send(r);
+    for (let i = 0; i < 500 && r.jaiStarts.length === 0; i++) await sleep(20);
+    assert.equal(r.jaiStarts.length, 1);
+    r.jaiStarts[0]!.finish();
+    const caps = await r.waitCap(1);
+    await quiet();
+    assert.equal(r.caps.length, 1);
+    assert.equal(caps[0]!.body.content, "jai|do");
+    assert.equal(r.claudeRuns().length, 0);
+  } finally { await r.done(); }
+});
+
+test("c. 許していないエージェント・知らないモデル: 依頼が 0 通、理由が返る", { timeout: 60_000 }, async () => {
+  const r = await rig({ allowed: ["claude"] });
+  try {
+    pick("codex", "m1");
+    await assert.rejects(() => send(r), /unknown-plugin|codex/);
+    pick("claude", "zzz");
+    await assert.rejects(() => send(r), /unknown-model|zzz/);
+    await quiet();
+    assert.equal(r.sentLaunches.length, 0, "launch は 0 通");
+    assert.equal(r.caps.length, 0);
+    assert.equal(r.claudeRuns().length, 0);
+  } finally { await r.done(); }
+});
+
+test("d. 旧い Server（2.4.0 の fixture）: 選択ありは 0 通、選択なしは今のまま届く", { timeout: 60_000 }, async () => {
+  const r = await rig({ allowed: ["claude", "codex"], legacy: true });
+  try {
+    pick("codex", "m1");
+    await assert.rejects(() => send(r), /unsupported-server|旧い/);
+    assert.equal(r.sentLaunches.length, 0);
+    picked = undefined;
+    await send(r);
+    const caps = await r.waitCap(1);
+    assert.equal(caps[0]!.body.content, "claude done");
+    assert.equal(r.sentLaunches.length, 1);
+  } finally { await r.done(); }
+});
+
+test("e. 照合の直後に Server の能力が替わる: Server の側で断り、失敗の知らせが 1 回、Claude は動かない", { timeout: 60_000 }, async () => {
+  const r = await rig({ allowed: ["claude", "codex"] });
+  try {
+    pick("codex", "m1");
+    r.arm(); // Center の照合（server-info）の答えの直後から、Server は codex を断る
+    await send(r);
+    const caps = await r.waitCap(1);
+    await quiet();
+    assert.equal(r.caps.length, 1, "失敗の知らせは 1 回");
+    assert.equal(caps[0]!.body.status, "failed");
+    assert.equal(r.claudeRuns().length, 0, "Claude に替えない");
+    assert.equal(r.sentLaunches.length, 1);
+  } finally { await r.done(); }
+});
+
+test("f. 旧い Center（2.4.0 の形の依頼）: 新しい Server で今の形の Claude が動く", { timeout: 60_000 }, async () => {
+  const r = await rig({ allowed: ["claude", "codex"] });
+  try {
+    r.rawLaunch({ "parent-id": "cap-old", prompt: "do", ws: "ws://127.0.0.1:9/ws/worker?token=t", model: "sonnet" });
+    const caps = await r.waitCap(1);
+    await quiet();
+    assert.equal(r.caps.length, 1);
+    assert.equal(caps[0]!.to, "cap-old");
+    assert.equal(caps[0]!.body.content, "claude done");
+    assert.equal(r.claudeRuns().length, 1);
+  } finally { await r.done(); }
+});
