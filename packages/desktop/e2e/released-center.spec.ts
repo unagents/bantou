@@ -58,6 +58,8 @@ test.describe("released center v0.1.121 (AP14-31)", () => {
         const at = Date.now();
         m.conversations.talk = [{ kind: "user_message", seq: 1, at, data: { text: "最初の発言", from: { kind: "desktop" }, queued: false } }, { kind: "assistant_block", seq: 2, at, data: { messageId: "m1", index: 0, block: "text", text: "最初の応答" } }];
       });
+      // the push goes through the open SessionsChanged subscription; wait for it, or a late first list answer can overwrite the session
+      await expect.poll(() => withMock(page, (m) => m.subscribed("SessionsChanged"))).toBe(true);
       await putSession(page, { name: "talk", view: "conversation" });
       await expect(sideRow(page, "talk")).toBeVisible();
       await pickSession(page, "talk");
