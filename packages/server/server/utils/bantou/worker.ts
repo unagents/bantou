@@ -11,7 +11,7 @@ import { buildExtraMcp } from "./extra-mcp";
 import { WORKER_ID_HEADER } from "./mcp";
 import { jsonlFile } from "./paths";
 import { WORKER_GUIDE } from "./prompts";
-import { WORKER_SCHEMA_JSON, interpretAgentResult, interpretResult, interpretStructured, type CapMessage, type CapReport } from "./result";
+import { WORKER_SCHEMA_JSON, interpretAgentResult, interpretClaudeResult, type CapMessage, type CapReport } from "./result";
 import { stateStore, type WorkerHit, type WorkerState } from "./state";
 import { createTracker, type Tracker, type TrackerOptions } from "./tracker";
 import type { Job } from "./queue";
@@ -321,11 +321,8 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
           return;
         }
         const sid = isClaude ? (pr.providerSessionId ?? input.sessionId) : input.sessionId;
-        // pluginId の無い launch は、今までと同じ文（plugin が持つ元の詳しい文・structured_output の無い時の文）で cap へ返す
-        await send(plug !== undefined || pr.outcome === "cancelled" ? interpretAgentResult(pr, sid)
-          : pr.outcome === "ok" ? interpretStructured(pr.structuredOutput, sid)
-          : pr.error?.message === "outputSchema was given but no structuredOutput" ? { status: "failed", content: "worker の最後の出力に structured_output が無い" } // 共有の検査の文を今の文へ
-          : { status: "failed", content: `worker が最後の出力を返さずに終わった: ${pr.error?.message ?? "不明"}` });
+        // pluginId の無い launch（Claude）の文は interpretClaudeResult の 1 か所にある
+        await send(plug !== undefined ? interpretAgentResult(pr, sid) : interpretClaudeResult(pr, sid));
         return;
       }
     } catch (e) {

@@ -122,10 +122,9 @@ const fails: Array<[string, string | RegExp]> = [
   ["errtext", "worker が最後の出力を返さずに終わった: 終了コード 1: Prompt is too long"],
   ["nostruct", "worker の最後の出力に structured_output が無い"],
   ["badshape", "worker の最後の出力の lastType / status の組が不正: lastType=report status=ask"],
-  ["nocontent", "worker の最後の出力の content が文字列でない"],
 ];
 for (const [mode, text] of fails) {
-  test(`pin: 失敗の文 ${mode}`, { todo: mode === "nocontent" ? "共有の入口の schema 検査の文（\$.content: required）に替わる差。報告に記載" : false }, async () => {
+  test(`pin: 失敗の文 ${mode}`, async () => {
     const r = await rig(mode);
     try {
       await run(r);
@@ -136,6 +135,18 @@ for (const [mode, text] of fails) {
     } finally { await r.cleanup(); }
   });
 }
+
+test("pin: 失敗の文 nocontent（content が無い）は、共有の検査の文のまま failed が 1 回だけ出て、理由（content）が分かる", async () => {
+  const r = await rig("nocontent");
+  try {
+    await run(r);
+    assert.equal(r.sent.length, 1);
+    const b = r.sent[0].body as CapReport;
+    assert.equal(b.status, "failed");
+    assert.ok(b.content.includes("content"), b.content);
+    assert.ok(!("session-id" in b));
+  } finally { await r.cleanup(); }
+});
 
 test("pin: ask は session-id つきの message", async () => {
   const r = await rig("ask");

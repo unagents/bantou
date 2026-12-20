@@ -73,6 +73,17 @@ export const AGENT_ERROR_TEXT: Record<string, string> = {
   provider_error: "provider の error で終わった。時間をおいて、もう一度 launch する",
 };
 
+/**
+ * pluginId の無い launch / reply（Claude）の結果の文。今までの文（plugin が持つ元の詳しい文・structured_output の無い時の文）をここ 1 か所に持つ。
+ * content が文字列でない時などの検査の文は、共有の interpretStructured のまま。
+ */
+export function interpretClaudeResult(r: RunResult, sessionId: string): CapMessage | CapReport {
+  if (r.outcome === "cancelled") return interpretAgentResult(r, sessionId);
+  if (r.outcome === "ok") return interpretStructured(r.structuredOutput, sessionId);
+  if (r.error?.message === "outputSchema was given but no structuredOutput") return failed("worker の最後の出力に structured_output が無い");
+  return failed(`worker が最後の出力を返さずに終わった: ${r.error?.message ?? "不明"}`);
+}
+
 /** plugin の 1 run の結果から、cap へ返す message を作る。sessionId は cap が reply に使う id（server が決めた物）。 */
 export function interpretAgentResult(r: RunResult, sessionId: string): CapMessage | CapReport {
   if (r.outcome === "cancelled") return failed("worker が止められた");
