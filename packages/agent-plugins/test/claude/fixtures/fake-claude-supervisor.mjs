@@ -90,7 +90,12 @@ rl.on("line", async (l) => {
     const text = v.message?.content;
     // "midturn": 文章を出したまま result を出さない（turn の途中。center の SIGTERM の test 用）
     if (text === "midturn") return out({ type: "assistant", session_id: sid, message: { id: `m-mid-${Date.now()}`, role: "assistant", content: [{ type: "text", text: "partway" }] } });
+    // task: 終わりの知らせの来ない task を開いたままにする（process が終わる時に plugin が閉じる）
+    if (text === "task") return out({ type: "system", subtype: "task_started", session_id: sid, task_id: "t-open", tool_use_id: "tu-t", task_type: "local_bash", is_backgrounded: true });
     if (text === "crash") return setTimeout(() => process.exit(3), 10);
+    // ask-sg: permission_suggestions 付きの問い。ask-q: AskUserQuestion の問い
+    if (text === "ask-sg") return out({ type: "control_request", request_id: "cu1", request: { subtype: "can_use_tool", tool_name: "Bash", input: { command: "ls" }, tool_use_id: "tu-sg", permission_suggestions: [{ type: "addRules", rules: [{ toolName: "Bash" }], behavior: "allow", destination: "session" }], description: "list files" } });
+    if (text === "ask-q") return out({ type: "control_request", request_id: "cu1", request: { subtype: "can_use_tool", tool_name: "AskUserQuestion", input: { questions: [{ question: "Q1" }, { question: "Q2" }] }, tool_use_id: "tu-q" } });
     if (text === "ask") return out({ type: "control_request", request_id: "cu1", request: { subtype: "can_use_tool", tool_name: "Bash", input: { command: "ls" }, tool_use_id: "tu-ask" } });
     if (text === "/clear") {
       sid = "s-clear";

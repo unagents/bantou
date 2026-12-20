@@ -109,7 +109,7 @@ test("cause: 出力だけで始まった turn にだけ cause:output。lifecycle
     return t.afterIdle().flatMap((e) => (e.kind === "status" && e.state === "running" ? [e.cause ?? null] : []));
   };
   assert.deepEqual(await causes({ FAKE_SPONT: "output" }), ["output"]);
-  for (const env of [{ FAKE_SPONT: "lifecycle" }, { FAKE_PEER: "1" }]) {
+  for (const env of [{ FAKE_SPONT: "lifecycle" }, { FAKE_PEER: "1" }] as Record<string, string>[]) {
     const c = await causes(env);
     assert.ok(c.length >= 1 && c.every((x) => x === null), JSON.stringify([env, c]));
   }
@@ -186,4 +186,45 @@ test("添付: 読めない画像・大きすぎる画像は invalid_request で�
   const lines = readFileSync(out, "utf8").trim().split("\n").map((l) => JSON.parse(l));
   assert.equal(lines.length, 1);
   assert.equal(lines[0].uuid, ok.ref!.uuid);
+});
+
+test("許可: remember は suggestions を updatedPermissions に・description が届く。answer は label を \", \" でつないだ答えに組み直す", async () => {
+  const o1 = join(TMP, "ask-sg.json");
+  const seen: ApprovalRequest[] = [];
+  const t = setup({ env: { FAKE_ASK_OUT: o1 }, deps: { approval: async (r) => { seen.push(r); return { decision: "allow", remember: true }; } } });
+  await t.h.send({ text: "ask-sg" });
+  await until(() => { try { return readFileSync(o1, "utf8") !== ""; } catch { return false; } });
+  const resp = JSON.parse(readFileSync(o1, "utf8")).response;
+  assert.equal(resp.behavior, "allow");
+  assert.deepEqual(resp.updatedPermissions, seen[0]!.suggestions);
+  assert.equal(seen[0]!.description, "list files");
+  const o2 = join(TMP, "ask-q.json");
+  const t2 = setup({ env: { FAKE_ASK_OUT: o2 }, deps: { approval: async () => ({ decision: "answer", answers: { Q1: ["a", "b"], Q2: "c" } }) } });
+  await t2.h.send({ text: "ask-q" });
+  await until(() => { try { return readFileSync(o2, "utf8") !== ""; } catch { return false; } });
+  const r2 = JSON.parse(readFileSync(o2, "utf8")).response;
+  assert.equal(r2.behavior, "allow");
+  assert.deepEqual(r2.updatedInput.answers, { Q1: "a, b", Q2: "c" });
+  assert.equal(r2.updatedInput.questions.length, 2);
+});
+
+test("context: 答えを待つ間に次の turn の問いが出たら、古い答えは捨てて新しい答えだけを出す", async () => {
+  const t = setup({ env: { FAKE_CTX_DELAY_MS: "300" } });
+  await t.h.send({ text: "a" });
+  await until(() => t.events.some((e) => e.kind === "turn_end"));
+  await t.h.send({ text: "b" });
+  await until(() => t.events.some((e) => e.kind === "context"), 3000);
+  await new Promise((r) => setTimeout(r, 700));
+  const ctx = t.events.flatMap((e) => (e.kind === "context" ? [e.totalTokens] : []));
+  assert.deepEqual(ctx, [2000]);
+});
+
+test("closeRunning: 終わりの知らせの来ない task は、終わる時に stopped の notification で閉じてから run_end", async () => {
+  const t = setup();
+  await t.h.send({ text: "task" });
+  await until(() => t.events.some((e) => e.kind === "task" && e.phase === "started"));
+  await t.h.close();
+  await until(() => t.events.some((e) => e.kind === "run_end"));
+  const i = t.events.findIndex((e) => e.kind === "task" && e.phase === "notification" && e.taskStatus === "stopped");
+  assert.ok(i >= 0 && i < t.events.findIndex((e) => e.kind === "run_end"));
 });
