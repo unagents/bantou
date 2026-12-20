@@ -27,7 +27,6 @@
     "@agent-hand/bantou-agent-plugins": "workspace:*",
     "@agent-hand/bantou-agent-runtime": "workspace:*",
     "@agent-hand/bantou-protocol": "^0.2.0",
-    "@jai-tools/agent-sdk": "^0.1.13",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@unagents/messenger-client": "0.10.0",
     "graphql": "^17.1.0",

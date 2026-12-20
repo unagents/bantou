@@ -63,17 +63,14 @@ on_exit() {
 
 [[ -f "$KEY" ]] || { echo "error: signing key not found: $KEY" >&2; exit 1; }
 gh auth status >/dev/null 2>&1 || { echo "error: gh is not logged in to github.com" >&2; exit 1; }
-# @jai-tools/agent-sdk（JAI の SDK）は GitHub Packages から入れる（bunfig.toml）。token は read:packages が要る。値は出さない
-export JAI_NPM_TOKEN="${JAI_NPM_TOKEN:-$(gh auth token 2>/dev/null || true)}"
-# registry を読めない利用者でも、bun の cache に SDK が在れば bun install は registry を読まずに通る（docs/ops/release.md の 1.4 節）
-JAI_SDK_CACHE="${BUN_INSTALL_CACHE_DIR:-$HOME/.bun/install/cache}/@jai-tools"
-if [[ -n "$JAI_NPM_TOKEN" && "$(curl -s -m 30 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $JAI_NPM_TOKEN" https://npm.pkg.github.com/@jai-tools%2fagent-sdk)" == 200 ]]; then
-  echo "jai sdk: GitHub Packages is readable"
-elif compgen -G "$JAI_SDK_CACHE/agent-sdk@*@@npm.pkg.github.com@@@1/native/*.node" >/dev/null; then
-  echo "jai sdk: GitHub Packages is not readable; using the copy in the bun cache ($JAI_SDK_CACHE)"
-else
-  echo "error: cannot read @jai-tools/agent-sdk on GitHub Packages, and the bun cache has no copy ($JAI_SDK_CACHE). See docs/ops/release.md section 1.4" >&2; exit 1
+# JAI の SDK（非公開）は公開の依存に無い。clone の中で scripts/jai-sdk.mjs が、固定した版を gh の認証で取って置く（手元の tgz は env JAI_SDK_TGZ）。
+# 置けない・入っていない時は、ここか build で止める（JAI の抜けた app を出さない。docs/ops/release.md の 1.4 節）
+if [[ -n "${JAI_SDK_TGZ:-}" ]]; then
+  [[ "$JAI_SDK_TGZ" == /* ]] || JAI_SDK_TGZ="$PWD/$JAI_SDK_TGZ"
+  export JAI_SDK_TGZ
 fi
+node "$(dirname "${BASH_SOURCE[0]}")/../../../scripts/jai-sdk.mjs" --check || { echo "error: the JAI SDK is not available. See docs/ops/release.md section 1.4" >&2; exit 1; }
+export BANTOU_REQUIRE_JAI_SDK=1
 [[ -e "$WORK" || -e "$OUT" ]] && { echo "error: $WORK or $OUT already exists (left by an earlier run?)" >&2; exit 1; }
 if gh release view "v$VERSION" -R unagents/bantou >/dev/null 2>&1; then
   echo "error: release v$VERSION already exists" >&2
@@ -87,6 +84,14 @@ commit() {
   else
     git commit -q -m "$msg" "$@"
   fi
+}
+
+# 出来た app に、固定した版の JAI の SDK の addon が入っているか
+check_jai_sdk() {
+  local dir="$1/Contents/Resources/jai-sdk" want
+  want="$(jq -r .version scripts/jai-sdk.lock.json)"
+  [[ -s "$dir/jai-addon.darwin-arm64.node" && "$(cat "$dir/jai-addon.version" 2>/dev/null)" == "$want" ]] || { echo "error: $1 does not hold the JAI SDK $want" >&2; exit 1; }
+  echo "jai sdk: $(basename "$1") holds $want"
 }
 
 trap on_exit EXIT
@@ -115,6 +120,7 @@ bun install
 (cd packages/protocol && npm run build)
 bun install
 git checkout -- bun.lock # bun install が書き換えることがある
+node scripts/jai-sdk.mjs
 if [[ "$SKIP_E2E" == 1 ]]; then
   echo "skip e2e (--skip-e2e)"
   (cd packages/desktop && bun run build:sidecar)
@@ -179,6 +185,8 @@ BUNDLE="packages/desktop/src-tauri/target/release/bundle"
 DMG="$BUNDLE/dmg/bantou_${VERSION}_aarch64.dmg"
 # bantou-center.app を build して dmg に足す（updater の tar.gz には入らない）
 packages/desktop/scripts/bundle-center-app.sh "$DMG"
+check_jai_sdk "$BUNDLE/macos/bantou.app"
+check_jai_sdk packages/center-app/src-tauri/target/release/bundle/macos/bantou-center.app
 APP_DR="$(codesign -d -r- "$BUNDLE/macos/bantou.app" 2>&1 | grep '^designated' || true)"
 echo "designated requirement: $APP_DR"
 # identity を指定した（"-" = ad-hoc 以外）のに DR が読めない、または cdhash（ad-hoc）のままなら、許可が更新で外れる署名になっている。
