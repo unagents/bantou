@@ -24,6 +24,24 @@ export function runContractSuite(name: string, make: () => AgentPlugin): void {
   describe(`contract: ${name}`, () => {
     const inst = () => { const p = make(); return { p, a: createRegistry([p]).create(p.manifest.id, testDeps()) }; };
 
+    it("send: accepted comes first; events caused by it come after the receipt; started (if any) settles", async () => {
+      const { p, a } = inst();
+      const h = a.start(baseRequest(p, { mode: "interactive" }), new AbortController().signal);
+      const order: string[] = [];
+      const reader = (async () => { for await (const e of h.events) { if (e.kind === "assistant_block" || (e.kind === "notice" && e.code === "turn_start_failed")) { order.push("event"); break; } } })();
+      const r = await h.send({ text: "one" });
+      order.push("receipt");
+      assert.equal(r.accepted, true);
+      await reader;
+      assert.deepEqual(order, ["receipt", "event"]);
+      if (r.accepted && r.started) {
+        const st = await Promise.race([r.started, new Promise<"hang">((res) => setTimeout(() => res("hang"), 2000))]);
+        assert.notEqual(st, "hang", "started always settles");
+      }
+      await h.close();
+      if (r.accepted && r.started) assert.ok(await Promise.race([r.started, new Promise((res) => setTimeout(() => res(null), 2000))]), "started settles after close");
+    });
+
     it("probe returns a result", async () => {
       const { a } = inst();
       const r = await a.probe({ platform: "linux", env: {} });
@@ -47,7 +65,9 @@ export function runContractSuite(name: string, make: () => AgentPlugin): void {
     it("interactive run: send keeps order; close ends with cancelled once; close is idempotent", async () => {
       const { p, a } = inst();
       const h = a.start(baseRequest(p, { mode: "interactive" }), new AbortController().signal);
-      assert.deepEqual(await h.send({ text: "one" }), { accepted: true, queued: false });
+      const r1 = await h.send({ text: "one" });
+      assert.equal(r1.accepted, true);
+      assert.equal(r1.accepted && r1.queued, false);
       await h.send({ text: "two" });
       const it = h.events[Symbol.asyncIterator]();
       const texts: string[] = [];

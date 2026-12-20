@@ -69,7 +69,17 @@ RunErrorCode = auth_missing | permission_denied | unsupported_platform | executa
 ### 発言・割り込み・起動（interactive）
 
 - interactive の `start` は発言を受けない（`input` は空。空でなければ `invalid_request`）。最初の発言も `send` で送る。起動が済んだ事（ready）は最初の `status: idle` で知らせる。それまでに `send` が呼ばれたら plugin が待たせる。
-- `send(input)` は `SendReceipt = { accepted: true; queued: boolean; ref?: Record<string,string> } | { accepted: false; code; reason }` を返す。plugin が相手に渡せた所（Codex は turn/start の成功、JAI は run の始まり、Claude は行を書けた所）で accepted を返す。待つ上限は plugin が持ち、越えたら `accepted:false`。`queued` = 今の turn の後ろに積まれた / 割り込みで入った。`ref` は provider の側の id（Claude の `uuid`、Codex の `thread`）で、host が sent-log に残す。形の違う返りは包みが `plugin_error` にする。
+- `send(input)` は `SendReceipt = { accepted: true; queued: boolean; ref?: Record<string,string>; started?: Promise<{ ok: true } | { ok: false; code; reason }> } | { accepted: false; code; reason }` を返す。「渡せた」(`accepted`) と「始まった」(`started`) を分ける。`accepted` は、相手に渡せた所ですぐ返す（相手の仕事の始まりを待たない）。`started` は最初の発言の結末と、始まらなかった時の扱いに使う（無い = 渡せた時に始まったと見なす）。plugin が上限を持ち（JAI は 30 秒）、止めた・落ちた時は必ず `ok:false` で決着する。始まらなかった時の notice（`turn_start_failed`・`turn_start_timeout`）と `status: idle` は plugin が出す。`queued` = 今の turn の後ろに積まれた / 割り込みで入った。`ref` は provider の側の id（Claude の `uuid`、Codex の `thread`）で、host が sent-log に残す。形の違う返りは包みが `plugin_error` にする（`started` の形違い・reject は `ok:false` で決着させる）。
+- 順の決まり: その発言が原因の event は `accepted` を返した後に出す。包みも守る: `send` の返事を待つ間に plugin から来た event は返事の後に渡す（終端・問いの取り消し `ask_resolved: cancelled` は止めない。溜めは `maxBuffered` まで）。
+- 3 者の当てはめ:
+
+| | accepted を返す時機 | started | 最初の発言の結末 |
+|---|---|---|---|
+| Claude | 行を書けた時 | 無い（= 渡せた時に始まった） | 書けた |
+| Codex | turn/start を出した時 | turn/start の成否（失敗は `turn_start_failed`） | turn/start の成否 |
+| JAI | 子へ書けた時 | 30 秒以内の run の始まり（越えたら `turn_start_timeout`） | run の始まり |
+
+  ダミー（`dummyCli`=すぐ始まる、`dummyLateStart`=後で始まる、`dummyNeverStart`=始まらない）を `runContractSuite` に通す。
 - `StatusBody.cause: "output"` = 発言が無いのに相手が自分で始めた turn。付けるのは plugin。
 - `interrupt()` は止める turn が無い時、`AgentRuntimeError("not_running")`。
 - `ApprovalRequest.askId` は相手の側の id を元にした一意な値で、host はそれをそのまま問いの id に使う。`description` は問いの説明（任意）。allow の `remember` は今後も許可（今の ask-broker は来た suggestions を丸ごと返すので、選んだ案を返す `updatedPermissions` は足さない）。
