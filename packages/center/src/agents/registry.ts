@@ -7,7 +7,7 @@ import { log as defaultLog, type Logger } from "../log.js";
 import { CODEX_WORDING } from "./codex/wording.js";
 import type { AgentWording } from "./wording.js";
 import type { AgentCapabilities, AgentId, InteractiveAgentAdapter } from "./types.js";
-import { createCodexPlugin } from "@agent-hand/bantou-agent-bridge/plugins/codex";
+import { createCodexPlugin, CODEX_VERSION_TIMEOUT_MS } from "@agent-hand/bantou-agent-bridge/plugins/codex";
 import { hostDeps } from "./claude/conversation.js";
 import { createBuiltinRegistry, type BuiltinRegistryOptions } from "@agent-hand/bantou-agent-bridge/plugins/builtin";
 import type { AgentRegistry } from "@agent-hand/bantou-agent-bridge/runtime";
@@ -109,8 +109,8 @@ export function conversationFactoryFor(id: AgentId): NonNullable<AgentDescriptor
 /** 実行 file の確かめの結果（probeAgents が更新する。確かめる前は「未確認」で選べない）。 */
 const probes = new Map<AgentId, AgentProbe>();
 const probeOf = (id: AgentId): AgentProbe => probes.get(id) ?? { ok: false, reason: `${id} の実行 file をまだ確かめていない` };
-/** 確かめがこの時間で終わらない時は前の答え（無ければ「使える」）のまま（起動の時に理由が出る）。 */
-export const PROBE_TIMEOUT_MS = 5000;
+/** 一覧の外側の上限 = plugin の確かめの上限 + 1 秒。plugin の上限で出た「使えない + 理由」を先に受け取り、外側まで過ぎた時だけ前の答え（無ければ「使える」）のまま（起動の時に理由が出る）。 */
+export const PROBE_TIMEOUT_MS = CODEX_VERSION_TIMEOUT_MS + 1000;
 let probeTimeoutMs = PROBE_TIMEOUT_MS;
 /** test 用: 上限を縮める（undefined で戻す）。前の答えも空にする。 */
 export function resetProbesForTest(timeoutMs?: number): void { probes.clear(); probeTimeoutMs = timeoutMs ?? PROBE_TIMEOUT_MS; }

@@ -62,3 +62,44 @@ test("D80: 上限を過ぎたら「使える」。後から届いた答えは控
     assert.equal(listAgents().find((a) => a.id === "codex")!.reason, "遅れて届いた理由");
   } finally { codex.probe = orig; resetProbesForTest(); }
 });
+
+test("D89: plugin の確かめの上限（CODEX_VERSION_TIMEOUT_MS）で出た「使えない」は、最初の一覧でも 2 回目でも外側の上限に負けない。外側まで過ぎた時だけ「使える」", async () => {
+  const { mock } = await import("node:test");
+  const { CODEX_VERSION_TIMEOUT_MS } = await import("@agent-hand/bantou-agent-bridge/plugins/codex");
+  const { resetProbesForTest, settleProbesForList, PROBE_TIMEOUT_MS } = await import("../src/agents/registry.js");
+  assert.equal(PROBE_TIMEOUT_MS, CODEX_VERSION_TIMEOUT_MS + 1000);
+  const codex = agentDescriptors().find((d) => d.id === "codex")!;
+  const orig = codex.probe;
+  const flush = () => new Promise<void>((r) => setImmediate(r));
+  const REASON = "codex --version が時間内に終わらない";
+  // plugin の上限に着いた時に「使えない + 理由」を返す偽の確かめ（時計は偽。実際には待たない）
+  const slowProbe = (afterMs: number) => () => new Promise<{ ok: false; reason: string }>((r) => { setTimeout(() => r({ ok: false, reason: REASON }), afterMs); });
+  try {
+    mock.timers.enable({ apis: ["setTimeout"] });
+    for (const round of ["最初の一覧", "2 回目"]) {
+      resetProbesForTest();
+      if (round === "2 回目") { setProbeForTest("codex", { ok: false, reason: "前の答え" }); }
+      codex.probe = slowProbe(CODEX_VERSION_TIMEOUT_MS + 500); // 上限の少し後（process の起動・後始末の分）に理由が届く
+      const p = round === "最初の一覧" ? settleProbesForList() : probeAgents();
+      await flush();
+      let settled = false; void p.then(() => { settled = true; });
+      mock.timers.tick(CODEX_VERSION_TIMEOUT_MS);
+      await flush(); await flush();
+      assert.equal(settled, false, `${round}: plugin の上限に着いただけで外側が「使える」にしてはいけない`);
+      mock.timers.tick(500);
+      await flush(); await flush();
+      await p;
+      const c = listAgents().find((a) => a.id === "codex")!;
+      assert.deepEqual([round, c.available, c.reason], [round, false, REASON]);
+    }
+    // 外側の上限まで過ぎた時だけ「使える」
+    resetProbesForTest();
+    codex.probe = slowProbe(CODEX_VERSION_TIMEOUT_MS + 5000);
+    const p = settleProbesForList();
+    await flush();
+    mock.timers.tick(PROBE_TIMEOUT_MS);
+    await flush(); await flush();
+    await p;
+    assert.equal(listAgents().find((a) => a.id === "codex")!.available, true);
+  } finally { mock.timers.reset(); codex.probe = orig; resetProbesForTest(); }
+});
