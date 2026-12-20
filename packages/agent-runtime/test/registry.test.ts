@@ -26,7 +26,7 @@ describe("registry", () => {
     assert.throws(() => validateManifest({ ...m, catalog: { ...m.catalog, recommendedModelId: "zz" } }), { code: "invalid_manifest" });
     const mod = (over: object) => validateManifest({ ...m, catalog: { ...m.catalog, ...over } });
     assert.throws(() => mod({ schemaVersion: 2 }), { code: "invalid_manifest" });
-    const one = m.catalog.models[0];
+    const one = m.catalog!.models[0];
     assert.throws(() => mod({ models: [one, one] }), { code: "invalid_manifest" });
     assert.throws(() => mod({ models: [{ ...one, id: " " }] }), { code: "invalid_manifest" });
     assert.throws(() => mod({ models: [{ ...one, value: "" }] }), { code: "invalid_manifest" });
@@ -42,10 +42,10 @@ describe("manifest is copied and frozen", () => {
     const r = createRegistry([p]);
     (p.manifest as { id: string }).id = "hacked";
     p.manifest.capabilities.worker = false;
-    p.manifest.catalog.models[0].value = "x";
+    p.manifest.catalog!.models[0].value = "x";
     assert.equal(r.manifest("dummy-cli").capabilities.worker, true);
-    assert.equal(r.manifest("dummy-cli").catalog.models[0].value, "m1");
-    assert.ok(Object.isFrozen(r.manifest("dummy-cli")) && Object.isFrozen(r.manifest("dummy-cli").capabilities) && Object.isFrozen(r.manifest("dummy-cli").catalog.models[0]));
+    assert.equal(r.manifest("dummy-cli").catalog!.models[0].value, "m1");
+    assert.ok(Object.isFrozen(r.manifest("dummy-cli")) && Object.isFrozen(r.manifest("dummy-cli").capabilities) && Object.isFrozen(r.manifest("dummy-cli").catalog!.models[0]));
     assert.throws(() => { (r.manifest("dummy-cli").capabilities as { worker: boolean }).worker = false; }, TypeError);
     const inst = r.create("dummy-cli", testDeps());
     assert.doesNotThrow(() => inst.start({ mode: "worker", cwd: "/", profileRef: "p", modelValue: null, env: {}, permissionPolicy: { mode: "default" }, input: { text: "a" } }, new AbortController().signal));

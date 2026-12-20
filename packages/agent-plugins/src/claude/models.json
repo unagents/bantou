@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "recommendedModelId": "sonnet",
+  "models": [
+    { "id": "sonnet", "label": "Sonnet", "value": "sonnet" },
+    { "id": "opus", "label": "Opus", "value": "opus" },
+    { "id": "haiku", "label": "Haiku", "value": "haiku" }
+  ]
+}
