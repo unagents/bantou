@@ -20,6 +20,8 @@ export const WEB_ALLOWED_MUTATIONS: readonly string[] = [
   "submitSessionLoginCode",
   "restartSession",
   "setSessionModel",
+  "setRemoteAgent",
+  "removeRemoteAgent",
   "terminalInput",
   "terminalResize",
   "attachToSession",
