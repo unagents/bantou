@@ -10,3 +10,5 @@ export * from "./named.js";
 export * from "./launch.js";
 export * from "./app-server-types.js";
 export * from "./app-server-driver.js";
+export * from "./path.js";
+export * from "./normalize.js";

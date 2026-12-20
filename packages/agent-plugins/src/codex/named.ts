@@ -1,6 +1,7 @@
 // 名前つきの agent（置き場・共通物・版・login）の、codex の分の記述。本体は registry の記述表を通して使う。
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { CODEX_MIN_VERSION, parseCodexVersion } from "./path.js";
 
 /** center の AgentDescriptor の home / shared / version / login と同じ形（center の型へそのまま代入できる）。 */
 export interface CodexHomeSpec { envName: string | null; defaultDir(env: NodeJS.ProcessEnv): string }
@@ -26,11 +27,11 @@ export const CODEX_SHARED: CodexSharedSpec = {
   former: ["config.toml"],
 };
 
-/** 版の読み方。解析と最小の版は実行 file の解決（agents/codex/path.ts。次の回で移す）の物なので deps で受ける。 */
-export const codexVersionSpec = (deps: { parseCodexVersion(out: string): string | null; minVersion: string | null }): CodexVersionSpec => ({
+/** 版の読み方。 */
+export const codexVersionSpec = (): CodexVersionSpec => ({
   marker: "codex-cli",
-  parse: (out) => (out.includes("codex-cli") ? deps.parseCodexVersion(out) : null),
-  min: deps.minVersion,
+  parse: (out) => (out.includes("codex-cli") ? parseCodexVersion(out) : null),
+  min: CODEX_MIN_VERSION,
 });
 
 const OPENAI_URL_RE = /https:\/\/(?:[a-z0-9-]+\.)*openai\.com\/[A-Za-z0-9._~\/?=&%-]*/;
