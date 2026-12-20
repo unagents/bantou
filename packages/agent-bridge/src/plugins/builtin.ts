@@ -1,7 +1,7 @@
 /**
  * 組み込みの registry。Center と Server の両方が使う（固定の一覧。外部の code は読まない）。
  * host に依る物（実行 file を決める口・JAI の起こし方・catalog の追加）は opts で受ける。
- * 形は feat/agent-server-switch の packages/agent-plugins/src/builtin.ts と同じ（合流で 1 つにする）。
+ * 形は feat/agent-server-switch 側の同名の物（builtin.ts）と同じ（合流で 1 つにする）。
  */
 import { createRegistry, type AgentPlugin, type AgentRegistry, type ModelCatalog } from "../runtime/index.ts";
 import { codexCatalog } from "./codex/catalog.js";
