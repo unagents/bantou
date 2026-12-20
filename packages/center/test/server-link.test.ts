@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { MESSENGER_PROTOCOL, isLaunchMessage, isServerMessage } from "@agent-hand/bantou-protocol";
 import { resolveBroker } from "@unagents/messenger-client";
-import { brokerOptions, createServerLink, isNameConflict, MAX_PARALLEL_REPLY_TIMEOUT_MS, stripWarning, type LinkClient, type LinkInbound, type LinkMeta, type LinkPeer } from "../src/server-link.js";
+import { brokerOptions, createServerLink, withDefaultPort, isNameConflict, MAX_PARALLEL_REPLY_TIMEOUT_MS, stripWarning, type LinkClient, type LinkInbound, type LinkMeta, type LinkPeer } from "../src/server-link.js";
 import { waitUntil } from "./helpers/wait-until.js";
 
 class FakeClient implements LinkClient {
@@ -689,17 +689,17 @@ async function resolvedUrl(brokerUrl: string, reach: ((url: string) => boolean) 
   return r.url;
 }
 
-test("brokerOptions: https は scheme を落とさない（https://b.example:8443 → その URL。port なしは 443）。決め D135", async () => {
+test("brokerOptions: https は scheme を落とさない（https://b.example:8443 → その URL）。決め D135", async () => {
   const env = { AGENT_MESSENGER_PORT: "9999" };
   assert.equal(await resolvedUrl("https://b.example:8443", (u) => u === "https://b.example:8443", env), "https://b.example:8443");
-  assert.equal(await resolvedUrl("https://b.example", (u) => u === "https://b.example", env), "https://b.example");
+  assert.equal(await resolvedUrl("https://b.example:443", (u) => u === "https://b.example", env), "https://b.example"); // 書いた :443 は client の origin では省かれる（同じ URL）
   assert.equal(brokerOptions("https://b.example", env).config?.host, "");
 });
 
-test("brokerOptions: 届かない時の fallback の先は brokerUrl の port（7901・env の port ではない）。決め D135", async () => {
+test("brokerOptions: 届かない時の fallback の先は別の broker（7901・env の port・brokerUrl の port）へ向かない 1。決め D135", async () => {
   const env = { AGENT_MESSENGER_PORT: "9999" };
-  assert.equal(await resolvedUrl("https://b.example:8443", null, env), "http://127.0.0.1:8443");
-  assert.equal(await resolvedUrl("https://b.example", null, env), "http://127.0.0.1:443");
+  assert.equal(await resolvedUrl("https://b.example:8443", null, env), "http://127.0.0.1:1");
+  assert.equal(await resolvedUrl("https://b.example", null, env), "http://127.0.0.1:1");
   // brokerUrl の port が host の常設 broker と同じ 7901 でも、fallback は 7901 へ行かない
   assert.doesNotMatch(await resolvedUrl("https://b.example:7901", null, env), /:7901$/);
 });
@@ -710,10 +710,40 @@ test("brokerOptions: path 付きは scheme・host・port を保つ（path は cl
   assert.deepEqual(brokerOptions("http://h.example:7901/base/", {}).brokers, ["http://h.example:7901/base/"]);
 });
 
-test("brokerOptions: port なしの http は 80、IPv6 は括弧つきで組む（host の形）", async () => {
+test("brokerOptions: port なしの http は env の port、IPv6 は括弧つきで組む（host の形）", async () => {
   const a = brokerOptions("http://h.example", { AGENT_MESSENGER_PORT: "9999" });
   assert.equal(a.config?.host, "h.example");
-  assert.equal(a.config?.port, 80);
+  assert.equal(a.config?.port, 9999);
   assert.equal(await resolvedUrl("http://[::1]:7910", null, {}), "http://[::1]:7910");
   assert.equal(await resolvedUrl("http://[::1]:7910/", null, {}), "http://[::1]:7910");
+});
+
+test("brokerOptions: port の無い brokerUrl は env の AGENT_MESSENGER_PORT か 7901 を補う（直す前の client と同じ。決め D137）", async () => {
+  // http（path なし）
+  assert.equal(await resolvedUrl("http://192.168.1.5", (u) => u === "http://192.168.1.5:7901", {}), "http://192.168.1.5:7901");
+  assert.equal(await resolvedUrl("http://192.168.1.5", (u) => u === "http://192.168.1.5:9999", { AGENT_MESSENGER_PORT: "9999" }), "http://192.168.1.5:9999");
+  assert.equal(await resolvedUrl("http://192.168.1.5", null, {}), "http://192.168.1.5:7901");
+  // https・path 付き
+  assert.equal(await resolvedUrl("https://b.example", (u) => u === "https://b.example:7901", {}), "https://b.example:7901");
+  assert.equal(await resolvedUrl("https://b.example", (u) => u === "https://b.example:9999", { AGENT_MESSENGER_PORT: "9999" }), "https://b.example:9999");
+  assert.equal(await resolvedUrl("http://h.example/base/", (u) => u === "http://h.example:7901", {}), "http://h.example:7901");
+  // 届かない時の fallback は別の broker（7901・env の port）へ向かない
+  assert.equal(await resolvedUrl("https://b.example", null, {}), "http://127.0.0.1:1");
+  assert.equal(await resolvedUrl("https://b.example", null, { AGENT_MESSENGER_PORT: "9999" }), "http://127.0.0.1:1");
+  // 書いてある port は触らない（:80・:443 も）
+  assert.equal(brokerOptions("http://h.example:80", {}).config?.port, 80);
+  assert.deepEqual(brokerOptions("https://b.example:443", {}).brokers, ["https://b.example:443"]);
+  assert.equal(await resolvedUrl("https://b.example:443", null, {}), "http://127.0.0.1:443"); // 書いた :443 を client が 1 に読み替えない
+});
+
+test("withDefaultPort: port なしだけ補う（IPv6・path・query・userinfo も）。client と post が同じ URL を使う", () => {
+  assert.equal(withDefaultPort("http://h", {}), "http://h:7901");
+  assert.equal(withDefaultPort("http://h/", { AGENT_MESSENGER_PORT: "9999" }), "http://h:9999/");
+  assert.equal(withDefaultPort("https://h/base?x=1", {}), "https://h:7901/base?x=1");
+  assert.equal(withDefaultPort("http://[::1]", {}), "http://[::1]:7901");
+  assert.equal(withDefaultPort("http://[::1]:7910", {}), "http://[::1]:7910");
+  assert.equal(withDefaultPort("http://u:p@h", {}), "http://u:p@h:7901");
+  assert.equal(withDefaultPort("http://h:80", {}), "http://h:80");
+  assert.equal(withDefaultPort("not a url", {}), "not a url");
+  assert.deepEqual(brokerOptions("http://h", {}).brokers, [withDefaultPort("http://h", {})]);
 });
