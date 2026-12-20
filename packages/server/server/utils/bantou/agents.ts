@@ -1,5 +1,7 @@
 import { spawn } from "node:child_process";
 import { readFile, writeFile, access } from "node:fs/promises";
+import { isAbsolute } from "node:path";
+import { defaultExecutableResolveDeps, findInPath } from "@agent-hand/bantou-agent-runtime/executable";
 import { createBuiltinRegistry, type BuiltinRegistryOptions } from "@agent-hand/bantou-agent-plugins";
 import type { AgentDeps, AgentRegistry, CliProcess, ProbeResult, RunErrorCode } from "@agent-hand/bantou-agent-runtime";
 import type { PluginInfo } from "@agent-hand/bantou-protocol";
@@ -77,12 +79,18 @@ export interface AgentHostOptions {
   intervalMs?: number;
 }
 
+/** config.session.claude（実行 file を決める口）を、実際にある file にする。無ければ null（probe は executable_missing）。 */
+async function resolveClaude(name: string, env: Record<string, string | undefined>): Promise<string | null> {
+  if (isAbsolute(name) || name.includes("/")) return access(name).then(() => name, () => null);
+  return findInPath(name, { ...defaultExecutableResolveDeps(), env: env as NodeJS.ProcessEnv });
+}
+
 const clip = (s: string, n: number): string => (s.length > n ? s.slice(0, n) : s);
 
 export function createAgentHost(o: AgentHostOptions): AgentHost {
   const { config, log } = o;
   const claudePath = config.session.claude;
-  const registry = o.registry ?? createBuiltinRegistry({ ...o.builtin, claude: { findExecutable: async () => claudePath, ...o.builtin?.claude } });
+  const registry = o.registry ?? createBuiltinRegistry({ ...o.builtin, claude: { findExecutable: (env) => resolveClaude(claudePath, env), ...o.builtin?.claude } });
   const deps = makeAgentDeps(log);
   const allowed = new Set(config.agents?.allowed ?? DEFAULT_AGENTS_ALLOWED);
   const instances = new Map<string, ReturnType<AgentRegistry["create"]>>();
