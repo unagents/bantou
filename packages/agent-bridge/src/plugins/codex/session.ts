@@ -197,6 +197,21 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
   };
   /** 今の turn か（id の分からない turn/start の答えを待つ間は、終わっていない turn を今の物と見る） */
   const isCurrent = (id: string) => id === turnId || (turnId === null && state === "busy" && !ended.has(id));
+  /**
+   * turn/start の答えで id が分かったが、まだ今の turn にしていない turn（seq = turn/start を出した順）。
+   * 同時に出した turn/start は出した順に始まるので、先に出した turn/start の id が分からない間は、後の答えの id を今の turn にしない
+   * （まだ始まっていない turn へ中断・追加の発言を向けない）。
+   */
+  let unstarted: { seq: number; id: string }[] = [];
+  /** 今の turn の id が無い作業中に、答えで分かった id のうち先に出した物を今の turn にする。skip = 答えが失敗に決まった発言（まだ sends に居る） */
+  const adopt = (skip?: Send) => {
+    unstarted = unstarted.filter((x) => !ended.has(x.id) && !begun.has(x.id)); // 始まった turn は、始まりの知らせが今の turn にする
+    if (state !== "busy" || turnId !== null || !unstarted.length) return;
+    const next = unstarted.reduce((a, b) => (b.seq < a.seq ? b : a));
+    if (sends.some((x) => x !== skip && x.how === "start" && x.turn === null && x.seq !== undefined && x.seq < next.seq)) return;
+    unstarted = unstarted.filter((x) => x !== next);
+    turnId = next.id;
+  };
 
   const onNotification = (n: JsonRpcNotification) => {
     if (isOwnOnly(n.method) && isOtherThread(n.params, sessionId)) return; // 子の turn を、親の turn と取り違えない
@@ -204,20 +219,25 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
     const named = isRec(p.turn) && typeof p.turn.id === "string" ? p.turn.id : null;
     if (n.method === "turn/started") {
       if (named && ended.has(named)) return; // 終わった turn の知らせが遅れて来た
+      let mine = false;
       if (named) {
         // 始まった今の turn だけを終わりにする。答えで id が分かっただけの turn（同時に出した turn/start の後の方）は、この後に始まる
         if (turnId && turnId !== named && begun.has(turnId)) endTurn(turnId);
         remember(begun, named);
         turnId = named;
         if (!known.has(named)) {
-          const first = sends.find((s) => s.how === "start" && s.turn === null);
-          if (first) first.turn = named; // 答えを待たずに、始まった turn の id が分かった
+          // 答えを待たずに、始まった turn の id が分かった。id のまだ分からない turn/start のうち、先に出した物の turn
+          const first = sends.reduce<Send | undefined>((a, s) => (s.how === "start" && s.turn === null && (!a || (s.seq ?? 0) < (a.seq ?? 0)) ? s : a), undefined);
+          if (first) {
+            first.turn = named;
+            mine = true;
+          }
           remember(known, named);
         }
       }
       if (state === "ready") {
-        // 答えで id が分かっていた turn が、前の turn の後に始まった = こちらの発言の turn（相手が自分で始めた物でない）
-        ownStart = named !== null && answered.has(named);
+        // 答えで id が分かっていた turn か、答えを待つ turn/start に当てた turn が、前の turn の後に始まった = こちらの発言の turn（相手が自分で始めた物でない）
+        ownStart = named !== null && (answered.has(named) || mine);
         setState("busy");
         ownStart = false;
       }
@@ -272,6 +292,7 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
     ended.clear();
     begun.clear();
     answered.clear();
+    unstarted = [];
     let spawnError: Error | null = null;
     const d = factory({
       codexPath: o.codexPath,
@@ -321,6 +342,8 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
   // ---- 成否の決まっていない発言 ----
   type Send = {
     d: CodexAppServerDriver; tid: string; input: UserInput[]; how: "steer" | "start"; turn: string | null;
+    /** turn/start を出した順の番号（出した時に付ける） */
+    seq?: number;
     /** asked = 返事を待っている、refused = 断られて送り直しを待っている、again = 送り直した */
     at: "asked" | "refused" | "again";
     /** 出した時の、中断を頼まれた回数。後で中断を頼まれた発言は送り直さない */
@@ -438,7 +461,9 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
   };
   /** turn/start を出している所か、答えで id が分かっていた turn の始まりの所（この間に busy になるのは、相手が自分で始めた turn ではない） */
   let ownStart = false;
+  let starts = 0;
   const startTurn = (s: Send): Promise<CodexSendOutcome> => {
+    s.seq = ++starts;
     ownStart = true;
     setState("busy");
     ownStart = false;
@@ -458,11 +483,14 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
             s.turn = id; // 知らせから当てた id と違えば、答えの方が正しい
             remember(known, id);
             remember(answered, id);
-            if (state === "busy" && !ended.has(id)) turnId ??= id; // 答えより先に終わった turn を、今の turn に戻さない
+            // 答えより先に終わった turn を、今の turn に戻さない。先に出した turn/start の id が分かるまで、今の turn にしない
+            if (!ended.has(id) && !begun.has(id)) unstarted.push({ seq: s.seq!, id });
+            adopt();
           }
           return { ok: true };
         }
         hooks.onNotice("error", "turn_start_failed", replyReason(r));
+        adopt(s); // 先に出した turn/start が失敗した。後の答えで分かった turn が、今の turn になる
         // 動いている turn か、答えを待つほかの turn/start が在れば、待機に戻さない
         if (state === "busy" && turnId === null && !sends.some((x) => x !== s && x.how === "start" && x.turn === null)) setState("ready");
         return { ok: false, message: r.error?.message ?? r.kind };
