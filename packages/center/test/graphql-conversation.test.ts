@@ -13,7 +13,8 @@ import type { GraphqlContext } from "../src/graphql/context.js";
 import { createBufferBudget } from "../src/conversation/buffer-budget.js";
 import { createConversationHub, type ConversationHub } from "../src/conversation/conversation-hub.js";
 import { createProcessGuard, lockFileIn } from "../src/conversation/process-guard.js";
-import { createConversationSupervisor, type ConversationSupervisor } from "../src/conversation/conversation-supervisor.js";
+import type { ConversationSupervisor } from "../src/conversation/conversation-supervisor.js";
+import { createConversationSupervisor } from "./helpers/claude-conversation.js";
 import type { BufferBudget } from "../src/conversation/buffer-budget.js";
 
 const ROOT = mkdtempSync(join(fileURLToPath(new URL("./", import.meta.url)), ".tmp-gql-conv-"));

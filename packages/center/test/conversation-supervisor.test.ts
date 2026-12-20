@@ -10,7 +10,8 @@ import { fileURLToPath } from "node:url";
 import { createBufferBudget } from "../src/conversation/buffer-budget.js";
 import { createConversationHub } from "../src/conversation/conversation-hub.js";
 import { createProcessGuard, lockFileIn } from "../src/conversation/process-guard.js";
-import { createConversationSupervisor, type ConversationSupervisorOptions, type SupervisorState } from "../src/conversation/conversation-supervisor.js";
+import type { ConversationSupervisorOptions, SupervisorState } from "../src/conversation/conversation-supervisor.js";
+import { createConversationSupervisor } from "./helpers/claude-conversation.js";
 
 const ROOT = mkdtempSync(join(fileURLToPath(new URL("./", import.meta.url)), ".tmp-supervisor-"));
 const FAKE = fileURLToPath(new URL("./fixtures/fake-claude-supervisor.mjs", import.meta.url));

@@ -14,7 +14,8 @@ import { createConversationAgentEvents } from "../src/conversation/agent-events.
 import { createBufferBudget } from "../src/conversation/buffer-budget.js";
 import { createConversationHub } from "../src/conversation/conversation-hub.js";
 import { createProcessGuard, lockFileIn } from "../src/conversation/process-guard.js";
-import { createConversationSupervisor, type ConversationSupervisor } from "../src/conversation/conversation-supervisor.js";
+import type { ConversationSupervisor } from "../src/conversation/conversation-supervisor.js";
+import { createConversationSupervisor } from "./helpers/claude-conversation.js";
 
 const ROOT = mkdtempSync(join(fileURLToPath(new URL("./", import.meta.url)), ".tmp-b18-"));
 const FAKE = fileURLToPath(new URL("./fixtures/fake-claude-supervisor.mjs", import.meta.url));

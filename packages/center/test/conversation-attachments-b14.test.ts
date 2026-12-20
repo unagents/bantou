@@ -14,7 +14,7 @@ import type { GraphqlContext } from "../src/graphql/context.js";
 import { createConversationHub } from "../src/conversation/conversation-hub.js";
 import { createBufferBudget } from "../src/conversation/buffer-budget.js";
 import { createProcessGuard, lockFileIn } from "../src/conversation/process-guard.js";
-import { createConversationSupervisor } from "../src/conversation/conversation-supervisor.js";
+import { createConversationSupervisor } from "./helpers/claude-conversation.js";
 import { createCodexConversation } from "../src/agents/codex/conversation.js";
 import { startCodexAppServer, type CodexAppServerDriverOptions } from "@agent-hand/bantou-agent-bridge/plugins/codex";
 import { createAskBroker } from "../src/conversation/ask-broker.js";
