@@ -5,14 +5,11 @@
   "license": "MIT",
   "private": true,
   "type": "module",
-  "bin": {
-    "bantou-center": "dist/cli.js"
-  },
   "files": [
     "dist"
   ],
   "scripts": {
-    "build": "node scripts/gen-instructions.mjs && tsc",
+    "build": "node scripts/gen-instructions.mjs && tsc -p tsconfig.json",
     "build:bin": "node scripts/gen-instructions.mjs && bun scripts/build-bin.ts",
     "dev": "node --import tsx src/cli.ts",
     "test": "node scripts/test.mjs",

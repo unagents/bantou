@@ -13,8 +13,17 @@ desktop が裏で起動する予定（アプリ設定で on/off）。現時点�
 
 ## 起動
 
+repo の中から（開発）:
+
 ```bash
-npx bantou-center --config ~/.config/bantou/center.json
+bun install --frozen-lockfile
+bun run --cwd packages/center dev --config ~/.config/bantou/center.json   # node --import tsx src/cli.ts
+```
+
+単体の実行 file（`bun run --cwd packages/center build:bin` が `packages/center/dist-bin/bantou-center` を作る。公開の package ではない）:
+
+```bash
+./packages/center/dist-bin/bantou-center --config ~/.config/bantou/center.json
 ```
 
 `--config` の既定は `~/.config/bantou/center.json`。
@@ -46,7 +55,7 @@ bantou-center [--config <path>] [--transport stdio|http] [--port <n>] [--bind <a
 Claude Code への登録例:
 
 ```bash
-claude mcp add center -- node /path/to/packages/center/dist/cli.js --config ~/.config/bantou/center.json
+claude mcp add center -- node --import tsx /path/to/packages/center/src/cli.ts --config ~/.config/bantou/center.json
 ```
 
 stdout は MCP の通信路。ログは全て stderr に出る。

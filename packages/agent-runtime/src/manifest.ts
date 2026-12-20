@@ -33,7 +33,7 @@ const TRANSPORTS: readonly string[] = ["cli", "sdk", "native-sdk"];
 const CAP_KEYS = ["interactive", "worker", "resume", "interrupt", "approval", "usage"] as const;
 const ID_RE = /^[a-z][a-z0-9-]*$/;
 
-/** model の値の検証（center の `MODEL_PATTERN` / `MODEL_MAX_LENGTH` と同じ。agent-runtime は center を import しない為、同じ決まりをここに持つ）。 */
+/** model の値の検証（値はここが 1 つだけ持つ。center は再 export。protocol の `MODEL_PATTERN` と同じである事は test で守る）。 */
 export const MODEL_MAX_LENGTH = 200;
 export const MODEL_PATTERN = /^[A-Za-z0-9._\[\]][A-Za-z0-9._\[\]-]*$/;
 export const MODEL_LABEL_MAX_LENGTH = 100;

@@ -11,7 +11,8 @@
     "./jai": "./src/jai/index.ts",
     "./jai/entry": "./src/jai/entry.ts",
     "./jai/session": "./src/jai/session.ts",
-    "./jai/plugin": "./src/jai/plugin.ts"
+    "./jai/plugin": "./src/jai/plugin.ts",
+    "./catalogs": "./src/catalogs.ts"
   },
   "scripts": {
     "test": "node --import tsx --test --test-timeout=60000 \"test/**/*.test.ts\"",
