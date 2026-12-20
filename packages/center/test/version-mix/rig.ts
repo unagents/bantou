@@ -94,12 +94,12 @@ async function spawnServer(rig: Rig, cmd: string, args: string[], cwd: string, e
   const child: ChildProcess = spawn(cmd, args, { cwd, env: envOf(rig, extraEnv), stdio: ["ignore", "pipe", "pipe"], detached: true });
   // Server とその子（偽の CLI）は 1 つの process group。test が途中で落ちても、止める時に group ごと SIGKILL で掃く
   const sweep = (): void => { try { process.kill(-child.pid!, "SIGKILL"); } catch { /* もう無い */ } };
-  try {
   let out = "";
   child.stdout?.on("data", (d) => (out += d)); child.stderr?.on("data", (d) => (out += d));
   const exited = new Promise<void>((r) => child.once("exit", () => r()));
   const end = Date.now() + 90_000;
-  while (!out.includes("常駐開始")) { if (child.exitCode !== null || Date.now() > end) throw new Error(`Server が起きない: ${out.slice(-600)}`); await sleep(100); }
+  try {
+    while (!out.includes("常駐開始")) { if (child.exitCode !== null || Date.now() > end) throw new Error(`Server が起きない: ${out.slice(-600)}`); await sleep(100); }
   } catch (e) { sweep(); throw e; }
   const name = /名前: (\S+)/.exec(out)?.[1] ?? "";
   const stop = async (sig: NodeJS.Signals): Promise<void> => { if (child.exitCode === null) { child.kill(sig); await Promise.race([exited, sleep(30_000)]); } sweep(); };
