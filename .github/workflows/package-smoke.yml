@@ -4,9 +4,6 @@ name: package-smoke
 
 on:
   workflow_dispatch:
-  # 一時的: 同じ job を確かめる為。最後に消す
-  pull_request:
-    branches: [develop]
 
 permissions:
   contents: read
