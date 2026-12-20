@@ -31,6 +31,11 @@ export interface ClaudeRunOptions {
   onSpawn?: (child: ChildProcess) => void;
   /** stdout の空でない 1 行ごとに呼ぶ（activity 用）。例外は握る。 */
   onLine?: (line: string) => void;
+  /**
+   * run の結果が決まった所（result の行を読んだ時）で呼ぶ。null = 決めた物を捨てた（次の turn の行が来た）。
+   * 子が終わる前に止める時、止める側がこの結果を使う。onLine より前に呼ぶ。例外は握る。
+   */
+  onDecided?: (result: ClaudeRunResult | null) => void;
   /** claude の process の終わりを知った最初の所（close、または exit 後の待ちの上限）で、同期に 1 回呼ぶ。await・microtask を挟まない。例外は握る。 */
   onExit?: (pid?: number) => void;
   /** `--mcp-config <JSON の文字列>`（`{"mcpServers":{...}}` を file にせず直接渡す）。 */
@@ -150,6 +155,23 @@ export function readResultEnvelope(
     resultText: typeof e.result === "string" ? e.result : "",
     ...(e.structured_output !== undefined ? { structuredOutput: e.structured_output } : {}),
   };
+}
+
+/**
+ * stdout の 1 行が、run の結果をどう動かすか。result = 結果の行（成功も失敗も）。next_turn = 次の turn が動いている行
+ * （system/init、assistant・user・stream_event。subagent の行も、続きが在る印なので含む）。null = 結果に関わらない行。
+ */
+export function readDecision(line: string): "result" | "next_turn" | null {
+  let d: unknown;
+  try {
+    d = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  if (typeof d !== "object" || d === null || Array.isArray(d)) return null;
+  const { type, subtype } = d as { type?: unknown; subtype?: unknown };
+  if (type === "result") return "result";
+  return type === "assistant" || type === "user" || type === "stream_event" || (type === "system" && subtype === "init") ? "next_turn" : null;
 }
 
 const finiteNum = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);

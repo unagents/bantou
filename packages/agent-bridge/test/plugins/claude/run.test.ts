@@ -294,7 +294,7 @@ process.stdout.write(${okLine});
 setInterval(() => {}, 1000);
 `;
   await withFake(script, async (exe, dir) => {
-    const r = await runClaude({ ...base, claude: exe, cwd: dir, timeoutMs: 400 });
+    const r = await runClaude({ ...base, claude: exe, cwd: dir, timeoutMs: 4000 }); // 子の起動が遅れても、result を読む前に切れない長さ
     assert.equal(r.ok, true, JSON.stringify(r));
     if (r.ok) assert.equal(r.resultText, "done");
   });
