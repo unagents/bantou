@@ -11,11 +11,12 @@ import type { GraphqlContext } from "../context.js";
 import { AGENT_GONE, checkExecutable, isKind } from "../../named-agents.js";
 import { namedAgentView } from "./query.js";
 import { DefaultAgentError, DefaultModelError } from "../../named-agents.js";
+import { SessionModelError } from "../../session-model.js";
 import { modelForCreate, modelForUpdate } from "../../agent-model-input.js";
 
 /** 失敗は OPERATION_FAILED のまま（古い画面の為）。定義の失敗は extensions.agentCode に code（model_required / unknown_model / wrong_plugin / catalog_unavailable / default_required）を付ける。 */
 const opFailed = (e: unknown): GraphQLError => {
-  const agentCode = e instanceof DefaultModelError || e instanceof DefaultAgentError ? e.code : undefined;
+  const agentCode = e instanceof DefaultModelError || e instanceof DefaultAgentError || e instanceof SessionModelError ? e.code : undefined;
   return new GraphQLError(e instanceof Error ? e.message : String(e), { extensions: { code: "OPERATION_FAILED", ...(agentCode ? { agentCode } : {}) } });
 };
 
@@ -200,11 +201,11 @@ export const mutationResolvers: Record<string, Resolver> = {
   },
   createSession: (_p, args, { services }) =>
     run(async () => {
-      const { name, path, settings, agent, agentId } = parse(
-        { name: sessionName, path: z.string().min(1).optional(), settings: projectSettingsPatchSchema.optional(), agent: z.string().min(1).optional(), agentId: z.string().min(1).max(64).optional() },
+      const { name, path, settings, agent, agentId, model } = parse(
+        { name: sessionName, path: z.string().min(1).optional(), settings: projectSettingsPatchSchema.optional(), agent: z.string().min(1).optional(), agentId: z.string().min(1).max(64).optional(), model: z.string().min(1).max(MODEL_MAX_LENGTH).optional() },
         dropNull(args),
       );
-      return services.sessions.create({ name, ...(path !== undefined ? { path } : {}), ...(settings !== undefined ? { settings } : {}), ...(agent !== undefined ? { agent } : {}), ...(agentId !== undefined ? { agentId } : {}) });
+      return services.sessions.create({ name, ...(path !== undefined ? { path } : {}), ...(settings !== undefined ? { settings } : {}), ...(agent !== undefined ? { agent } : {}), ...(agentId !== undefined ? { agentId } : {}), ...(model !== undefined ? { model } : {}) });
     }),
 
   // session の agent を入れ替える（docs/design/named-agents.md 6 章）。動いている session は resession と同じ安全確認を通す

@@ -1,0 +1,59 @@
+// session のモデルの決まり（Issue #13）。id → value の解決と、一覧に無い・別の種類・知らない物を断る所は、ここ 1 か所。
+import type { ModelSelectionErrorCode } from "@agent-hand/bantou-agent-bridge/runtime";
+import { catalogFor } from "./agent-catalogs.js";
+import { agentKinds } from "./named-agents.js";
+
+/** 断る理由の種類（code）と、分かる文。モデルを別の物に替えない。 */
+export class SessionModelError extends Error {
+  readonly code: ModelSelectionErrorCode | "unknown_agent";
+  constructor(code: SessionModelError["code"], message: string) {
+    super(message);
+    this.name = "SessionModelError";
+    this.code = code;
+  }
+}
+
+export interface ResolvedModel {
+  /** 一覧の id。一覧が無い種類・旧い記録専用の値は value と同じ。 */
+  id: string;
+  /** 起動の引数に載る値。 */
+  value: string;
+  label: string | null;
+  /** この版の一覧に在るか。一覧を取れない時は null（分からない）。 */
+  listed: boolean | null;
+}
+
+/**
+ * 明示・定義の既定の id を検査して解決する。
+ * - 一覧に在る → その id の value
+ * - 別の種類の一覧に在る → wrong_plugin / どの一覧にも無い → unknown_model（一覧が在る種類）
+ * - 一覧が無い種類 → 値のまま通す（CLI に判定させる。Issue #4）
+ */
+export function resolveExplicit(kind: string, id: string): ResolvedModel {
+  const cat = catalogFor(kind);
+  if (!cat) return { id, value: id, label: null, listed: null };
+  const m = cat.models.find((x) => x.id === id) ?? cat.models.find((x) => x.value === id);
+  if (m) return { id: m.id, value: m.value, label: m.label, listed: true };
+  for (const k of agentKinds()) {
+    if (k === kind) continue;
+    if (catalogFor(k)?.models.some((x) => x.id === id || x.value === id)) throw new SessionModelError("wrong_plugin", `モデル ${id} は ${kind} の物ではない（${k} の一覧に在る）`);
+  }
+  throw new SessionModelError("unknown_model", `モデル ${id} は ${kind} の一覧に無い`);
+}
+
+/** 保存済みの値（記録）の見え方。一覧に無くても記録は残し、listed=false を返す。 */
+export function describeStored(kind: string, id: string | null | undefined, value: string | null | undefined): ResolvedModel | null {
+  const key = id || value;
+  if (!key) return null;
+  const cat = catalogFor(kind);
+  if (!cat) return { id: key, value: value || key, label: null, listed: null };
+  const m = cat.models.find((x) => x.id === key) ?? cat.models.find((x) => x.value === (value || key));
+  return m ? { id: m.id, value: m.value, label: m.label, listed: true } : { id: key, value: value || key, label: null, listed: false };
+}
+
+/** 起動の前の検査: 明示・定義の既定のモデルが、この版の一覧に無いと分かった時だけ理由を返す。 */
+export function launchRefusal(kind: string, id: string | null | undefined, value: string | null | undefined): string | null {
+  if (!id) return null;
+  const d = describeStored(kind, id, value);
+  return d && d.listed === false ? `モデル ${id} は今の ${kind} の一覧に無いので起動しない。session の設定でモデルを選び直す` : null;
+}
