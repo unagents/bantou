@@ -17,7 +17,19 @@ import type {
   ServerMessage,
   StopMessage,
 } from "./envelope.js";
-import { isValidModel } from "./server.js";
+import {
+  isValidModel,
+  isValidModelId,
+  isValidPluginId,
+} from "./server.js";
+import {
+  PLUGINS_MAX,
+  PLUGIN_MODELS_MAX,
+  PLUGIN_MODEL_LABEL_MAX,
+  PLUGIN_REASON_CODE_MAX,
+  PLUGIN_REASON_MESSAGE_MAX,
+} from "./envelope.js";
+import type { PluginInfo, PluginModelInfo, PluginSupport, PluginUnavailableReason } from "./envelope.js";
 
 /** Version string of server-info's answer: x.y.z. */
 export const SERVER_VERSION_PATTERN = /^\d+\.\d+\.\d+$/;
@@ -66,6 +78,23 @@ export function isWorkerArgs(v: unknown): v is string[] {
 }
 
 /**
+ * Why a launch's plugin items (2.5.0) are refused, or undefined when they are fine. Refused (the launch is not a launch):
+ * `pluginId` present and not isValidPluginId; `modelId` present and not isValidModelId; `modelId` without `pluginId`;
+ * `modelId` together with `model`; `pluginId` other than "claude" together with `model` or `workerArgs` (Claude's arguments).
+ * With `pluginId: "claude"`, `model` and `workerArgs` keep their old meaning.
+ */
+export function launchPluginProblem(v: Record<string, unknown>): string | undefined {
+  if (v.pluginId !== undefined && !isValidPluginId(v.pluginId)) return "invalid pluginId";
+  if (v.modelId !== undefined && !isValidModelId(v.modelId)) return "invalid modelId";
+  if (v.modelId !== undefined && v.pluginId === undefined) return "modelId without pluginId";
+  if (v.modelId !== undefined && v.model !== undefined) return "modelId together with model";
+  if (v.pluginId !== undefined && v.pluginId !== "claude" && (v.model !== undefined || v.workerArgs !== undefined)) {
+    return "model / workerArgs with a plugin other than claude";
+  }
+  return undefined;
+}
+
+/**
  * `center` is not checked here: a launch whose `center` has another shape is still a launch (the receiver checks it with isCenterEndpoint and falls back to `ws`).
  * A launch whose `workerArgs` has another shape is not a launch (like `model` and `schema`: they end up in the worker's arguments).
  */
@@ -78,7 +107,8 @@ export function isLaunchMessage(v: unknown): v is LaunchMessage {
     nonEmpty(v.prompt) &&
     nonEmpty(v.ws) &&
     (v.schema === undefined || isSchemaDiscovery(v.schema)) &&
-    (v.workerArgs === undefined || isWorkerArgs(v.workerArgs))
+    (v.workerArgs === undefined || isWorkerArgs(v.workerArgs)) &&
+    launchPluginProblem(v) === undefined
   );
 }
 
@@ -211,4 +241,54 @@ export function parseCenterInfoRequest(text: string): CenterInfoRequest | undefi
   } catch {
     return undefined;
   }
+}
+
+const REASON_CODE = /^[a-z][a-z0-9_-]*$/;
+
+function isPluginModelInfo(v: unknown): v is PluginModelInfo {
+  return (
+    isRecord(v) && isValidModelId(v.id) && typeof v.label === "string" && v.label.length >= 1 && v.label.length <= PLUGIN_MODEL_LABEL_MAX && !v.label.includes("\0")
+  );
+}
+
+function isPluginReason(v: unknown): v is PluginUnavailableReason {
+  return (
+    isRecord(v) &&
+    typeof v.code === "string" && v.code.length <= PLUGIN_REASON_CODE_MAX && REASON_CODE.test(v.code) &&
+    typeof v.message === "string" && v.message.length <= PLUGIN_REASON_MESSAGE_MAX && !v.message.includes("\0")
+  );
+}
+
+function isPluginInfo(v: unknown): v is PluginInfo {
+  return (
+    isRecord(v) &&
+    isValidPluginId(v.id) &&
+    typeof v.available === "boolean" &&
+    (v.available ? v.reason === undefined : isPluginReason(v.reason)) &&
+    Array.isArray(v.models) &&
+    v.models.length <= PLUGIN_MODELS_MAX &&
+    v.models.every(isPluginModelInfo) &&
+    new Set(v.models.map((m: PluginModelInfo) => m.id)).size === v.models.length
+  );
+}
+
+/** The `plugins` of server-info's answer (2.5.0): an array of PluginInfo (at most 16, unique ids). Any other shape, or over a limit, is not a list. */
+export function isPluginList(v: unknown): v is PluginInfo[] {
+  return Array.isArray(v) && v.length <= PLUGINS_MAX && v.every(isPluginInfo) && new Set(v.map((p: PluginInfo) => p.id)).size === v.length;
+}
+
+/**
+ * Can the server that sent `info` run `pluginId`? Call it before sending a launch with `pluginId`.
+ * - A valid list: the entry's `available` decides (`supported` with its models, or `unavailable` with its reason); an id not in the list is `unavailable` (code "not-listed").
+ * - No list (an older server, or `info` undefined / without `plugins`) or a malformed list: "claude" is `supported` (send the old form of launch: no new items); any other id is `unknown`.
+ * - `pluginId` not isValidPluginId: `unknown`.
+ * `unknown` and `unavailable` of a plugin other than claude mean: do not send.
+ */
+export function pluginSupport(info: { plugins?: unknown } | undefined | null, pluginId: string): PluginSupport {
+  if (!isValidPluginId(pluginId)) return { status: "unknown" };
+  const list = info && isPluginList(info.plugins) ? info.plugins : undefined;
+  if (!list) return pluginId === "claude" ? { status: "supported" } : { status: "unknown" };
+  const p = list.find((x) => x.id === pluginId);
+  if (!p) return { status: "unavailable", reason: { code: "not-listed", message: "the server does not list this plugin" } };
+  return p.available ? { status: "supported", models: p.models } : { status: "unavailable", reason: p.reason as PluginUnavailableReason };
 }

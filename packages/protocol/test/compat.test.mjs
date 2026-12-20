@@ -169,8 +169,9 @@ test("版: 2.2.0 と 2.3.0 は isProtocolCompatible では別（minor が違う�
   assert.equal(now.isProtocolCompatible("2.2.0", "2.3.0"), false);
 });
 
-test("版: 今は 2.4.0（max-parallel と server-info の maxParallel）。2.3.0 とは isProtocolCompatible では別", () => {
-  assert.equal(now.MESSENGER_PROTOCOL.version, "2.4.0");
+test("版: 2.4.0 は max-parallel と server-info の maxParallel。2.3.0 とは isProtocolCompatible では別", () => {
+  assert.equal(now.isProtocolCompatible("2.4.0", "2.5.0"), false);
+  assert.equal(now.MESSENGER_PROTOCOL.version, "2.5.0");
   assert.equal(now.isProtocolCompatible("2.3.0", "2.4.0"), false);
 });
 
@@ -199,4 +200,131 @@ test("max-parallel（2.4.0）: 指示と答えの guard。server-info の答え�
   assert.ok(now.parseServerInfoReply(JSON.stringify({ ...info, maxParallel: state })));
   assert.ok(now.parseServerInfoReply(JSON.stringify(info)));
   assert.ok(now.isMaxParallelState(state) && !now.isMaxParallelState({ setting: "4", default: 6, effective: 4 }));
+});
+
+// ---- 2.4.0 → 2.5.0（launch の pluginId / modelId、server-info の plugins）。fixture は 3e58eeed（2.4.0）と f1dcd402（2.3.0）の build をそのまま置いた物。
+import * as old23 from "./fixtures/v2.3.0/guards.js";
+import { MESSENGER_PROTOCOL as OLD23_PROTOCOL } from "./fixtures/v2.3.0/server.js";
+import * as old24 from "./fixtures/v2.4.0/guards.js";
+import { MESSENGER_PROTOCOL as OLD24_PROTOCOL } from "./fixtures/v2.4.0/server.js";
+
+function fixtureHash(dirName) {
+  const dir = new URL(`./fixtures/${dirName}/`, import.meta.url);
+  const manifest = JSON.parse(readFileSync(new URL("protocol.json", dir), "utf8"));
+  const doc = readFileSync(new URL("PROTOCOL.md", dir), "utf8");
+  const canonical = (v) => (v === null || typeof v !== "object" ? JSON.stringify(v) : Array.isArray(v) ? `[${v.map(canonical).join(",")}]` : `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`).join(",")}}`);
+  return createHash("sha256").update(canonical({ manifest, doc })).digest("hex");
+}
+const versionsJson = JSON.parse(readFileSync(new URL("../messenger/versions.json", import.meta.url), "utf8"));
+
+test("fixture は 2.3.0 / 2.4.0 の定義そのもの（hash が versions.json と一致する）", () => {
+  assert.equal(OLD23_PROTOCOL.version, "2.3.0");
+  assert.equal(OLD24_PROTOCOL.version, "2.4.0");
+  assert.equal(fixtureHash("v2.3.0"), versionsJson["2.3.0"]);
+  assert.equal(fixtureHash("v2.4.0"), versionsJson["2.4.0"]);
+});
+
+const plugins = [
+  { id: "claude", available: true, models: [{ id: "sonnet", label: "Sonnet" }] },
+  { id: "codex", available: false, reason: { code: "not-installed", message: "codex is not installed" }, models: [] },
+  { id: "jai", available: true, models: [{ id: "gpt-5.4", label: "GPT 5.4" }] },
+];
+const infoNew = { protocol: "bantou", callType: "status", order: "server-info", version: "0.12.0", maxParallel: { setting: null, default: 6, effective: 6 }, plugins };
+const infoOld = { protocol: "bantou", callType: "status", order: "server-info", version: "0.11.1", maxParallel: { setting: null, default: 6, effective: 6 } };
+const claudeNow = { ...base, center, model: "sonnet", workerArgs: ["--x"] };
+
+test("旧 2.4.0 の送り手 × 新しい読み手: 今の形の launch がそのまま通り、pluginId 無し（= 今の Claude の経路）", () => {
+  const got = now.parseServerMessage(JSON.stringify(claudeNow));
+  assert.ok(got && now.isLaunchMessage(got));
+  assert.equal(got.pluginId, undefined);
+  assert.equal(got.modelId, undefined);
+  assert.equal(got.model, "sonnet");
+  assert.ok(old24.isLaunchMessage(claudeNow));
+  assert.deepEqual(Object.keys(now.parseServerMessage(JSON.stringify(newLaunch))).sort(), Object.keys(newLaunch).sort());
+});
+
+test("新しい送り手の Claude の launch（新しい項目を付けない）× 旧 2.4.0 の読み手: 旧い読み手が launch と読み、新旧の guard が同じ判定", () => {
+  assert.ok(old24.isLaunchMessage(claudeNow) && now.isLaunchMessage(claudeNow));
+  assert.equal(now.pluginSupport(undefined, "claude").status, "supported", "旧 server には claude は今の形で送る");
+  assert.equal(now.pluginSupport(infoOld, "claude").status, "supported");
+});
+
+test("新しい形の launch（pluginId / modelId 付き）× 旧 2.4.0 の読み手: 旧い読み手は断らず launch と読む（= 黙って Claude で動かす）。だから送る側が server-info で断る", () => {
+  const codex = { ...base, center, pluginId: "codex", modelId: "gpt-5.4" };
+  assert.ok(old24.isLaunchMessage(codex), "旧 server は新しい項目の在る launch を launch と見なす");
+  assert.ok(now.isLaunchMessage(codex));
+  assert.ok(old23.isLaunchMessage(codex));
+  // 旧 server の server-info には plugins が無い → claude 以外は unknown（送らない）
+  assert.equal(now.pluginSupport(infoOld, "codex").status, "unknown");
+  assert.equal(now.pluginSupport(infoOld, "jai").status, "unknown");
+});
+
+test("旧 server の server-info（2.4.0 / 2.3.0 以前の形）× 新しい読み手: 読めて、plugins 無し = claude だけ supported、ほかは unknown", () => {
+  for (const info of [infoOld, { protocol: "bantou", callType: "status", order: "server-info", version: "0.7.0" }]) {
+    const got = now.parseServerInfoReply(JSON.stringify(info));
+    assert.ok(got);
+    assert.equal(got.plugins, undefined);
+    assert.deepEqual(now.pluginSupport(got, "claude"), { status: "supported" });
+    assert.deepEqual(now.pluginSupport(got, "codex"), { status: "unknown" });
+  }
+});
+
+test("新しい server の server-info（plugins 付き）× 旧 2.4.0 の読み手: 旧い読み手が答えとして読み、version と maxParallel を使える。plugins は無視される", () => {
+  const got = old24.parseServerInfoReply(JSON.stringify(infoNew));
+  assert.ok(got);
+  assert.equal(got.version, "0.12.0");
+  assert.equal(got.maxParallel.effective, 6);
+  assert.ok(old23.parseServerInfoReply(JSON.stringify(infoNew)));
+  assert.ok(now.parseServerInfoReply(JSON.stringify(infoNew)));
+});
+
+test("pluginSupport: 新しい server の一覧（supported / unavailable / 一覧に無い / 形が崩れた一覧 / 上限超え）", () => {
+  assert.deepEqual(now.pluginSupport(infoNew, "claude"), { status: "supported", models: [{ id: "sonnet", label: "Sonnet" }] });
+  assert.equal(now.pluginSupport(infoNew, "jai").status, "supported");
+  assert.deepEqual(now.pluginSupport(infoNew, "codex"), { status: "unavailable", reason: { code: "not-installed", message: "codex is not installed" } });
+  assert.equal(now.pluginSupport(infoNew, "other").status, "unavailable");
+  assert.equal(now.pluginSupport(infoNew, "Bad Id").status, "unknown");
+  // 形が崩れた一覧は「分からない」: claude だけ supported（旧 server と同じ）、ほかは unknown
+  const bad = [
+    "x", [null], [{ id: "codex" }],
+    [{ id: "codex", available: false, models: [] }],
+    [{ id: "codex", available: true, reason: { code: "x", message: "y" }, models: [] }],
+    [{ id: "codex", available: true, models: [{ id: "-bad", label: "l" }] }],
+    [{ id: "codex", available: true, models: [{ id: "a", label: "" }] }],
+    [{ id: "codex", available: true, models: [] }, { id: "codex", available: true, models: [] }],
+    Array.from({ length: 17 }, (_, i) => ({ id: `p${i}`, available: true, models: [] })),
+    [{ id: "codex", available: true, models: Array.from({ length: 65 }, (_, i) => ({ id: `m${i}`, label: "l" })) }],
+    [{ id: "codex", available: false, reason: { code: "Bad", message: "m" }, models: [] }],
+    [{ id: "codex", available: false, reason: { code: "ok", message: "m".repeat(201) }, models: [] }],
+  ];
+  for (const plugins of bad) {
+    assert.equal(now.isPluginList(plugins), false, JSON.stringify(plugins).slice(0, 60));
+    assert.equal(now.pluginSupport({ plugins }, "codex").status, "unknown");
+    assert.equal(now.pluginSupport({ plugins }, "claude").status, "supported");
+    // server-info の答え自体は読める（version を使える）
+    assert.ok(now.parseServerInfoReply(JSON.stringify({ ...infoOld, plugins })));
+  }
+  assert.equal(now.pluginSupport(null, "codex").status, "unknown");
+  assert.ok(now.isPluginList([]));
+});
+
+test("断る launch（2.5.0）: pluginId / modelId の形・組み合わせ", () => {
+  const ok = [
+    { pluginId: "codex" }, { pluginId: "codex", modelId: "gpt-5.4" }, { pluginId: "claude" },
+    { pluginId: "claude", model: "sonnet", workerArgs: ["--x"] }, { pluginId: "claude", modelId: "opus[1m]" },
+  ];
+  for (const x of ok) assert.ok(now.isLaunchMessage({ ...base, ...x }), JSON.stringify(x));
+  const ng = [
+    { pluginId: "" }, { pluginId: "Codex" }, { pluginId: "1x" }, { pluginId: "a_b" }, { pluginId: "a".repeat(65) }, { pluginId: 1 }, { pluginId: null },
+    { pluginId: "codex", modelId: "" }, { pluginId: "codex", modelId: "-x" }, { pluginId: "codex", modelId: "a b" }, { pluginId: "codex", modelId: "a".repeat(129) }, { pluginId: "codex", modelId: 3 },
+    { modelId: "gpt-5.4" },
+    { pluginId: "codex", model: "gpt-5.4" }, { pluginId: "codex", workerArgs: [] }, { pluginId: "jai", workerArgs: ["--x"] },
+    { pluginId: "claude", model: "sonnet", modelId: "sonnet" },
+  ];
+  for (const x of ng) {
+    assert.equal(now.isLaunchMessage({ ...base, ...x }), false, JSON.stringify(x));
+    assert.equal(now.parseServerMessage(JSON.stringify({ ...base, ...x })), undefined);
+  }
+  assert.ok(now.isLaunchMessage({ ...base, pluginId: "a".repeat(64) }));
+  assert.ok(now.isLaunchMessage({ ...base, pluginId: "codex", modelId: "a".repeat(128) }));
 });
