@@ -1,5 +1,5 @@
 /** worker の 1 run: 実行子を起こす → query → 終端ちょうど 1 回 → 実行子を止める。許可の問いは自動で許可せず断る。 */
-import type { AgentHandle, RunErrorCode, RunRequest } from "@agent-hand/bantou-agent-runtime";
+import { AgentRuntimeError, type AgentHandle, type RunErrorCode, type RunRequest } from "@agent-hand/bantou-agent-runtime";
 import type { RunEnd, RuntimeEvent } from "@agent-hand/bantou-agent-runtime/events";
 import { classifyStartFailure, codeOfNotice, denyAll, EventQueue, makeSession, toRuntime, type JaiRunDeps } from "./common.js";
 
@@ -69,10 +69,12 @@ export function startWorkerRun(deps: JaiRunDeps, request: RunRequest, signal: Ab
   });
 
   return {
+    capabilities: { interrupt: true, setModel: false, setPermissionMode: false, steer: false, images: false, contextUsage: false, resume: true },
     events: q.events,
-    async send() { throw new Error("worker run takes input only at start"); },
+    async send() { throw new AgentRuntimeError("unsupported_operation", "worker run takes input only at start"); },
     async interrupt() { await session.interrupt(); },
-    async setModel() { throw new Error("setModel is not supported in a worker run"); },
+    async setModel() { throw new AgentRuntimeError("unsupported_operation", "setModel is not supported in a worker run"); },
+    async setPermissionMode() { throw new AgentRuntimeError("unsupported_operation", "setPermissionMode is not supported in a worker run"); },
     async close() { finish({ outcome: "cancelled", reason: "closed" }); await session.stop(); },
   };
 }

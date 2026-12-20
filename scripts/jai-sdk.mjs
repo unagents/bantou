@@ -135,6 +135,17 @@ export function validateCatalog(c) {
 
 const tarX = (file, out, strip) => execFileSync("tar", ["-xzf", file, "-C", out, ...(strip ? ["--strip-components", "1"] : [])], { stdio: ["ignore", "ignore", "pipe"] });
 
+/** 展開した物の中に symlink（や特殊 file）が在れば断る。展開の後に lstat で全部を見る（置き場の外を指す link を持ち込ませない）。 */
+export function assertNoSymlinks(dir) {
+  for (const name of readdirSync(dir)) {
+    const p = join(dir, name);
+    const st = lstatSync(p);
+    if (st.isSymbolicLink()) throw new Error(`tgz に symlink が在る（断る）: ${name}`);
+    if (st.isDirectory()) assertNoSymlinks(p);
+    else if (!st.isFile()) throw new Error(`tgz に通常でない file が在る（断る）: ${name}`);
+  }
+}
+
 /** peer の zod を node_modules/zod へ。repo の node_modules に固定の版が在ればそれを写し、無ければ registry から版と integrity を固定して取る。 */
 async function placeZod(lock, out, tmp) {
   const target = join(out, "node_modules", "zod");
@@ -155,6 +166,7 @@ async function placeZod(lock, out, tmp) {
   writeFileSync(f, buf);
   mkdirSync(target, { recursive: true });
   tarX(f, target, true);
+  assertNoSymlinks(target);
   return "registry";
 }
 
@@ -199,6 +211,7 @@ export async function placeJaiSdk({ lock = readLock(), root = dataRoot(), tgz, p
     const out = join(tmp, "out");
     mkdirSync(out, { mode: 0o700 });
     tarX(file, out, true);
+    assertNoSymlinks(out);
     const pkg = JSON.parse(readFileSync(join(out, "package.json"), "utf8"));
     if (pkg.name !== lock.package || pkg.version !== lock.version) throw new Error("tgz の package の名前か版が、固定 file と違う");
     if (!existsSync(join(out, "dist", "index.js"))) throw new Error("tgz に dist/index.js が無い");

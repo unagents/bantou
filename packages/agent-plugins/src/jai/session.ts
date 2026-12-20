@@ -51,7 +51,7 @@ export interface JaiSessionOptions {
   /** 開始 / 再開した（budget の running の契機）と、止まった・失敗した（budget の stopped の契機）。 */
   onRunning?(): void;
   onStopped?(): void;
-  onTurnStart?(ok: boolean): void;
+  onTurnStart?(ok: boolean, why?: "timeout" | "dropped"): void;
   onSessionId?(id: string, prev: string | null): void;
   onRestart?(info: { attempt: number; sessionId: string | null }): void;
   /** 実行子の終了（起こし直しの前）。run の層が `crashed` を決める為の知らせ。 */
@@ -128,11 +128,11 @@ export function createJaiSession(o: JaiSessionOptions): JaiSession {
     o.onProcess?.(driver?.pid ?? 0, id);
     o.onSessionId?.(id, prev);
   };
-  const turnStarted = (ok: boolean) => {
+  const turnStarted = (ok: boolean, why?: "timeout" | "dropped") => {
     if (!turnWait) return;
     clearTimeout(turnWait);
     turnWait = null;
-    o.onTurnStart?.(ok);
+    o.onTurnStart?.(ok, why);
   };
   const abortAsks = () => {
     for (const a of [...asks.values()]) a.abort();
@@ -142,7 +142,7 @@ export function createJaiSession(o: JaiSessionOptions): JaiSession {
   const dropRun = (result: "error" | "interrupted", reason?: string) => {
     abortAsks();
     o.onAsksCancelled?.();
-    turnStarted(false);
+    turnStarted(false, "dropped");
     const open = normalizer.closeOpen(true);
     if (open.length) o.emit(open);
     if (state === "busy") pushEvent({ kind: "turn_end", result, ...(reason ? { reason } : {}) });
@@ -304,7 +304,7 @@ export function createJaiSession(o: JaiSessionOptions): JaiSession {
     dropRun("error", "process_exited");
     restarts++;
     setState("starting");
-    pushEvent({ kind: "divider", reason: "restart" });
+    pushEvent({ kind: "divider", reason: "restart", attempt: restarts });
     o.onRunning?.();
     o.onRestart?.({ attempt: restarts, sessionId });
     normalizer.nextEpoch();
@@ -346,7 +346,7 @@ export function createJaiSession(o: JaiSessionOptions): JaiSession {
         setState("busy");
         turnWait = setTimeout(() => {
           if (driver !== d || !turnWait) return;
-          turnStarted(false);
+          turnStarted(false, "timeout");
           pushEvent({ kind: "notice", level: "warn", code: "turn_start_timeout", text: "JAI が発言を受けた合図を返しませんでした" });
           if (state === "busy") setState("ready");
         }, o.turnStartTimeoutMs ?? DEFAULT_JAI_TURN_START_TIMEOUT_MS);

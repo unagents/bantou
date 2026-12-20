@@ -28,6 +28,13 @@ async function all(h: AgentHandle): Promise<RuntimeEvent[]> { const o: RuntimeEv
 const end = (evs: RuntimeEvent[]) => evs.at(-1) as RunEnd;
 const nextWhere = async (it: AsyncIterator<RuntimeEvent>, f: (e: RuntimeEvent) => boolean) => { for (;;) { const r = await it.next(); if (r.done) throw new Error("ended"); if (f(r.value)) return r.value; } };
 const sig = () => new AbortController().signal;
+/** interactive の start は発言を受けない: 空で起こして、最初の発言は send で送る。 */
+const begin = (inst: { start(r: RunRequest, s: AbortSignal): AgentHandle }, r: RunRequest, s: AbortSignal): AgentHandle => {
+  if (r.mode !== "interactive" || !r.input.text) return inst.start(r, s);
+  const h = inst.start({ ...r, input: { text: "" } }, s);
+  void h.send({ text: r.input.text });
+  return h;
+};
 
 runContractSuite("jai (fake child)", () => mk("contract").plugin);
 
@@ -35,7 +42,7 @@ describe("jai plugin", () => {
   test("worker: 終端 1 回・finalText・providerSessionId・孤児なし", async () => {
     const { inst } = mk();
     let pid = 0;
-    const evs = await all(inst.start(req({ hooks: { onSpawn: (p) => { pid = p.pid; } } }), sig()));
+    const evs = await all(begin(inst, req({ hooks: { onSpawn: (p) => { pid = p.pid; } } }), sig()));
     assert.equal(end(evs).result.outcome, "ok");
     assert.equal(end(evs).result.finalText, "echo hi");
     assert.equal(end(evs).result.providerSessionId, "jc-1");
@@ -45,14 +52,14 @@ describe("jai plugin", () => {
   test("worker: 許可の問いは断る（host に届かない）", async () => {
     let reached = 0;
     const { inst } = mk("normal", { approval: async () => { reached++; return { decision: "allow" }; } });
-    const evs = await all(inst.start(req({ input: { text: "ask" } }), sig()));
+    const evs = await all(begin(inst, req({ input: { text: "ask" } }), sig()));
     assert.equal(reached, 0);
     assert.equal(end(evs).result.finalText, "denied worker run: approval is not available");
   });
   test("interactive: 続き・割り込み・許可の allow / deny", async () => {
     for (const [decision, text] of [["allow", "allowed"], ["deny", "denied no"]] as const) {
       const { inst } = mk("normal", { approval: async () => ({ decision, reason: "no" }) });
-      const h = inst.start(req({ mode: "interactive", input: { text: "ask" } }), sig());
+      const h = begin(inst, req({ mode: "interactive", input: { text: "ask" } }), sig());
       const it = h.events[Symbol.asyncIterator]();
       const b = await nextWhere(it, (e) => e.kind === "assistant_block" && e.text === text);
       assert.ok(b);
@@ -62,7 +69,7 @@ describe("jai plugin", () => {
   test("interactive: 許可の取り消し（interrupt）", async () => {
     let aborted = false;
     const { inst } = mk("normal", { approval: (r) => new Promise((res) => { r.signal.addEventListener("abort", () => { aborted = true; res({ decision: "deny" }); }); }) });
-    const h = inst.start(req({ mode: "interactive", input: { text: "ask" } }), sig());
+    const h = begin(inst, req({ mode: "interactive", input: { text: "ask" } }), sig());
     const it = h.events[Symbol.asyncIterator]();
     await nextWhere(it, (e) => e.kind === "tool_call");
     await h.interrupt();
@@ -72,7 +79,7 @@ describe("jai plugin", () => {
   });
   test("interactive: resume は保存済みの sessionId、project を足さない", async () => {
     const { inst } = mk();
-    const h = inst.start(req({ mode: "interactive", resumeRef: "saved-1", input: { text: "params" } }), sig());
+    const h = begin(inst, req({ mode: "interactive", resumeRef: "saved-1", input: { text: "params" } }), sig());
     const it = h.events[Symbol.asyncIterator]();
     const b = (await nextWhere(it, (e) => e.kind === "assistant_block")) as { text: string };
     const p = JSON.parse(b.text);
@@ -82,7 +89,7 @@ describe("jai plugin", () => {
   });
   test("interactive: setModel と interrupt、close は 1 回の cancelled", async () => {
     const { inst } = mk();
-    const h = inst.start(req({ mode: "interactive" }), sig());
+    const h = begin(inst, req({ mode: "interactive" }), sig());
     const it = h.events[Symbol.asyncIterator]();
     await nextWhere(it, (e) => e.kind === "turn_end");
     await h.setModel("m2");
@@ -93,7 +100,7 @@ describe("jai plugin", () => {
   test("断片の think tag は両 mode で 1 回だけ分けられる", async () => {
     for (const mode of ["worker", "interactive"] as const) {
       const { inst } = mk();
-      const h = inst.start(req({ mode, input: { text: "think-frag" } }), sig());
+      const h = begin(inst, req({ mode, input: { text: "think-frag" } }), sig());
       const seen: RuntimeEvent[] = [];
       for await (const e of h.events) { seen.push(e); if (e.kind === "turn_end") break; }
       await h.close();
@@ -113,29 +120,29 @@ describe("jai plugin", () => {
     ];
     for (const [mode, text, over, code] of cases) {
       const { inst } = mk(mode);
-      const r = end(await all(inst.start(req({ input: { text }, ...over }), sig()))).result;
+      const r = end(await all(begin(inst, req({ input: { text }, ...over }), sig()))).result;
       assert.equal(r.outcome, "error", `${mode}/${text}`);
       assert.equal(r.error?.code, code, `${mode}/${text}: ${r.error?.message}`);
     }
     // 403 の文はそのまま載る
     const { inst } = mk();
-    const r = end(await all(inst.start(req({ input: { text: "forbidden" } }), sig()))).result;
+    const r = end(await all(begin(inst, req({ input: { text: "forbidden" } }), sig()))).result;
     assert.match(r.error!.message, /403 Forbidden/);
-    const c = end(await all(inst.start(req({ input: { text: "credit" } }), sig()))).result;
+    const c = end(await all(begin(inst, req({ input: { text: "credit" } }), sig()))).result;
     assert.match(c.error!.message, /daily credit limit/);
     assert.notEqual(c.error!.code, "auth_missing", "credit の上限（403）は認証の欠落ではない");
   });
   test("crash の隔離: 親は生きていて次の run が動く", async () => {
     const { inst } = mk();
-    assert.equal(end(await all(inst.start(req({ input: { text: "die" } }), sig()))).result.error?.code, "crashed");
-    assert.equal(end(await all(inst.start(req(), sig()))).result.outcome, "ok");
+    assert.equal(end(await all(begin(inst, req({ input: { text: "die" } }), sig()))).result.error?.code, "crashed");
+    assert.equal(end(await all(begin(inst, req(), sig()))).result.outcome, "ok");
   });
   test("outputSchema: JSON を読む / JSON でなければ output_invalid", async () => {
     const outputSchema = { type: "object", required: ["a"], properties: { a: { type: "number" } } };
     const { inst } = mk();
-    const ok = end(await all(inst.start(req({ outputSchema, input: { text: 'say:{"a":1}' } }), sig()))).result;
+    const ok = end(await all(begin(inst, req({ outputSchema, input: { text: 'say:{"a":1}' } }), sig()))).result;
     assert.deepEqual(ok.structuredOutput, { a: 1 });
-    const ng = end(await all(inst.start(req({ outputSchema, input: { text: "say:前置き {\"a\":1}" } }), sig()))).result;
+    const ng = end(await all(begin(inst, req({ outputSchema, input: { text: "say:前置き {\"a\":1}" } }), sig()))).result;
     assert.equal(ng.error?.code, "output_invalid");
     assert.match(jaiSchemaInstruction(outputSchema), /JSON schema/);
   });

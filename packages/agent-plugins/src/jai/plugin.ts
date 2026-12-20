@@ -1,5 +1,5 @@
 /** JAI の契約の plugin。実行子の起こし方（launch）・SDK の置き場（sdk）・model の一覧（catalog）は host から受ける。 */
-import { type AgentInstance, type AgentPlugin, type ModelCatalog, type ProbeHost, type ProbeResult, type RunRequest } from "@agent-hand/bantou-agent-runtime";
+import { type AgentInstance, type AgentPlugin, type HostFs, type ModelCatalog, type ProbeHost, type ProbeResult, type RunRequest } from "@agent-hand/bantou-agent-runtime";
 import { jaiCatalogFrom } from "./catalog.js";
 import { jaiDefaultDir } from "./named.js";
 import { findJaiAddon, readJaiModels, type JaiSdkDeps } from "./sdk.js";
@@ -25,6 +25,38 @@ export async function jaiAuthPresent(env: Record<string, string | undefined>, ex
   const home = env.HOME || homedir();
   const dataDir = join(env.XDG_DATA_HOME || join(home, ".local", "share"), "jai-tui");
   return (await exists(join(jaiDefaultDir(env as NodeJS.ProcessEnv), "credentials.enc"))) && (await exists(join(dataDir, "secret.key")));
+}
+
+const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/**
+ * Studio の project の構成の有無。jai-tui の config.json の `project` が、jai-studio の設定の `profiles` に在る時だけ true。
+ * 見るのは名前の有無だけ（鍵などの値は取り出さない・log に出さない）。ファイルが無ければ false、在って形が崩れていれば null（分からない）。
+ */
+export async function jaiStudioProjectPresent(env: Record<string, string | undefined>, fs: Pick<HostFs, "exists" | "readFile">): Promise<boolean | null> {
+  const home = env.HOME || homedir();
+  const tui = join(jaiDefaultDir(env as NodeJS.ProcessEnv), "config.json");
+  const studio = join(env.XDG_CONFIG_HOME || join(home, ".config"), "jai-studio", "config.json");
+  const read = async (p: string): Promise<{ state: "none" } | { state: "bad" } | { state: "ok"; value: Record<string, unknown> }> => {
+    try {
+      if (!(await fs.exists(p))) return { state: "none" };
+      const v: unknown = JSON.parse(await fs.readFile(p));
+      return isRec(v) ? { state: "ok", value: v } : { state: "bad" };
+    } catch { return { state: "bad" }; }
+  };
+  const t = await read(tui);
+  if (t.state === "none") return false;
+  if (t.state === "bad") return null;
+  const project = t.value.project;
+  if (project === undefined || project === null || project === "") return false;
+  if (typeof project !== "string") return null;
+  const st = await read(studio);
+  if (st.state === "none") return false;
+  if (st.state === "bad") return null;
+  const profiles = st.value.profiles;
+  if (isRec(profiles)) return Object.prototype.hasOwnProperty.call(profiles, project);
+  if (Array.isArray(profiles)) return profiles.some((x) => isRec(x) && (x.name === project || x.id === project));
+  return profiles === undefined ? false : null;
 }
 
 export type CreateJaiPluginOptions = {
@@ -54,10 +86,15 @@ export function createJaiPlugin(o: CreateJaiPluginOptions): AgentPlugin {
           if (!r.ok) return { available: false, code: r.reason.includes("版") ? "unsupported_platform" : "executable_missing", reason: r.reason };
           // 認証: 環境変数の鍵の組か、個人の認証の保存場所（credentials.enc と secret.key）の有無だけを見る（中身は読まない）。
           // config.json は設定（project の名前など）で認証ではない。Studio の project の保存場所は確かめられていないので見ない。
+          // Studio の project の構成（config.json の project が jai-studio の profiles に在る）も「在る」と見る。形が崩れていて分からない時は
+          // auth_missing と決めつけず、起動の時の error に任せる。
           if (!(await jaiAuthPresent(host.env, (p) => deps.fs.exists(p)))) {
-            return { available: false, code: "auth_missing", reason: "JAI の認証情報（jai-tui の credentials.enc と secret.key、または JAI_API_KEY・JAI_USER_ID）が無い" };
+            const studio = await jaiStudioProjectPresent(host.env, deps.fs);
+            if (studio === false) return { available: false, code: "auth_missing", reason: "JAI の認証情報（jai-tui の credentials.enc と secret.key、Studio の project の構成、または JAI_API_KEY・JAI_USER_ID）が無い" };
           }
-          return { available: true, version: r.version };
+          // SDK を後から置いた時の一覧は manifest（登録の時に固まる）より新しい。probe の度に置き場から読み直して返す。
+          const catalog = jaiCatalogNow(o.sdk);
+          return { available: true, version: r.version, ...(catalog ? { catalog } : {}) };
         },
         start(request: RunRequest, signal: AbortSignal) {
           if (request.mode === "worker") return startWorkerRun(runDeps, request, signal);

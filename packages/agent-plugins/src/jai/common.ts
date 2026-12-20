@@ -67,31 +67,65 @@ export function classifyStartFailure(message: string): { code: RunErrorCode; mes
 export const codeOfNotice = (code: string): RunErrorCode | null =>
   code === "auth_required" ? "auth_missing" : code === "jai_error" || code === "jai_limit" || code === "jai_sdk_failed" ? "provider_error" : null;
 
-/** SDK の Options に載せる MCP（stdio だけ。他は付けない）。 */
-export function stdioMcp(defs: McpServerDef[] | undefined): Record<string, { command: string; args?: string[]; env?: Record<string, string> }> {
-  const out: Record<string, { command: string; args?: string[]; env?: Record<string, string> }> = {};
-  for (const d of defs ?? []) if (d.type === "stdio") out[d.name] = { command: d.command, ...(d.args ? { args: d.args } : {}), ...(d.env ? { env: d.env } : {}) };
-  return out;
+type StdioMcp = { command: string; args?: string[]; env?: Record<string, string> };
+const ENV_REF = /\$\{([A-Za-z_][A-Za-z0-9_]*)(:-([^}]*))?\}/g;
+const expandRefs = (s: string, env: Record<string, string | undefined>): string => s.replace(ENV_REF, (_m, n: string, _d, def: string | undefined) => env[n] ?? def ?? "");
+const missingRef = (v: string, env: Record<string, string | undefined>): boolean => [...v.matchAll(ENV_REF)].some((m) => m[2] === undefined && env[m[1] ?? ""] === undefined);
+
+/** 添付の path を文に足す（SDK に添付の口が無い）。image も path で渡す。 */
+export const withPathText = (text: string, paths: readonly string[]): string => text + paths.map((p) => ` ${p} `).join("");
+
+/**
+ * MCP を SDK が起こせる物（stdio）と付けられない物の名前に分ける。`${VAR}` は子の env で展開し、参照先が無い物は unresolved（付けない）。
+ * 出すのは名前だけ（args・env の値は出さない）。
+ */
+export function jaiStdioMcp(defs: McpServerDef[] | undefined, env: Record<string, string | undefined> = {}): { servers: Record<string, StdioMcp>; dropped: string[]; unresolved: string[] } {
+  const servers: Record<string, StdioMcp> = {};
+  const dropped: string[] = [];
+  const unresolved: string[] = [];
+  for (const d of defs ?? []) {
+    if (d.type !== "stdio" || !d.command) { dropped.push(d.name); continue; }
+    if ([...(d.args ?? []), ...Object.values(d.env ?? {})].some((v) => missingRef(v, env))) { unresolved.push(d.name); continue; }
+    servers[d.name] = {
+      command: d.command,
+      ...(d.args ? { args: d.args.map((a) => expandRefs(a, env)) } : {}),
+      ...(d.env ? { env: Object.fromEntries(Object.entries(d.env).map(([k, v]) => [k, expandRefs(v, env)])) } : {}),
+    };
+  }
+  return { servers, dropped, unresolved };
 }
 
-export type SessionWiring = Pick<JaiSessionOptions, "emit" | "onProcess" | "onFail" | "onStateChange" | "maxRestarts"> & { decide: JaiSessionOptions["decide"]; instructions?: string };
+export type SessionWiring = Pick<JaiSessionOptions, "emit" | "onProcess" | "onFail" | "onStateChange" | "onTurnStart" | "onSessionId" | "maxRestarts" | "onAsksCancelled"> & { decide: JaiSessionOptions["decide"]; instructions?: string };
 
 export function makeSession(deps: JaiRunDeps, req: RunRequest, w: SessionWiring): JaiSession {
   const env = { ...deps.launch.env, ...req.env };
+  let mcpWarned = false;
+  const jai = req.providerOptions?.jai;
   return createJaiSession({
     command: deps.launch.command,
     args: deps.launch.args,
     cwd: req.cwd,
     env,
-    plan: () => ({
-      options: {
-        agent: JAI_DEFAULT_AGENT_ID,
-        ...(w.instructions ? { systemPrompt: w.instructions } : {}),
-        builtinTools: true,
-        mcpServers: stdioMcp(req.mcpServers),
-        subagents: {},
-      },
-    }),
+    plan: () => {
+      const { servers, dropped, unresolved } = jaiStdioMcp(req.mcpServers, env);
+      const warn = !mcpWarned && (dropped.length > 0 || unresolved.length > 0);
+      if (warn) mcpWarned = true;
+      const notices: { level: "warn"; code: string; text: string }[] = [];
+      if (warn && unresolved.length > 0) notices.push({ level: "warn", code: "jai_mcp_env_missing", text: `JAI に付けなかった MCP（参照する環境変数が無い）: ${unresolved.join(", ").slice(0, 256)}` });
+      if (warn && dropped.length > 0) notices.push({ level: "warn", code: "jai_mcp_unsupported", text: `JAI に付けられない MCP（stdio 以外）: ${dropped.join(", ").slice(0, 256)}` });
+      return {
+        options: {
+          agent: jai?.agent || JAI_DEFAULT_AGENT_ID,
+          ...(w.instructions ? { systemPrompt: w.instructions } : {}),
+          // resume は保存済みの会話の認証のまま（project を足さない）
+          ...(jai?.project && !req.resumeRef ? { project: jai.project } : {}),
+          builtinTools: true,
+          mcpServers: servers,
+          subagents: {},
+        },
+        notices,
+      };
+    },
     ...(req.modelValue ? { model: req.modelValue } : {}),
     ...(req.resumeRef ? { resumeSessionId: req.resumeRef } : {}),
     readyTimeoutMs: deps.readyTimeoutMs,
@@ -103,6 +137,9 @@ export function makeSession(deps: JaiRunDeps, req: RunRequest, w: SessionWiring)
     onProcess: w.onProcess,
     onFail: w.onFail,
     onStateChange: w.onStateChange,
+    onTurnStart: w.onTurnStart,
+    onSessionId: w.onSessionId,
+    onAsksCancelled: w.onAsksCancelled,
     maxRestarts: w.maxRestarts,
   });
 }
