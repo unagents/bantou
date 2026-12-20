@@ -52,7 +52,7 @@ function fakeSupervisor() {
 async function boot() {
   const store = createJsonListStore<SavedSession>(join(dir, "sessions.json"), () => {});
   const centerStore = createJsonObjectStore<ProjectSettings>(join(dir, "center-settings.json"), () => {});
-  const sessions = createSessionManager({ config, supervisor: fakeSupervisor(), store, centerStore, log: () => {}, waitMs: 0, conversation: { claudePath: process.execPath, prefixArgs: [FAKE_CLAUDE] }, events: { publish: () => {} } } as unknown as Parameters<typeof createSessionManager>[0]);
+  const sessions = createSessionManager({ config, supervisor: fakeSupervisor(), store, centerStore, log: () => {}, waitMs: 0, conversation: { claudePath: process.execPath, prefixArgs: [FAKE_CLAUDE] }, events: { publish: () => {} }, agentStore: createJsonListStore<SavedSession>(join(dir, "agent-sessions.json"), () => {}), namedAgentInfo: (id: string) => (id === "a-one" || id === "a-two" ? { kind: "claude", name: id, isDefault: false } : id === "claude" ? { kind: "claude", name: "claude", isDefault: true } : null), namedLaunch: (id: string) => (id === "a-one" || id === "a-two" ? { executable: process.execPath, env: {} } : undefined) } as unknown as Parameters<typeof createSessionManager>[0]);
   mgrs.push(sessions);
   await sessions.restore();
   const launches: Array<{ server: string; arg: LaunchInput }> = [];
@@ -176,4 +176,19 @@ test("A. 範囲（settings.servers）から外す → 戻す: 外れた間は送
   await b.sessions.updateSettings("p1", { servers: ["s1", "s2"] } as never);
   assert.equal(await b.sendTo("p1", "s1"), "codex/gpt-x", "戻すと同じ選択");
   await b.sessions.updateSettings("p1", { servers: null } as never).catch(() => {});
+});
+
+test("A. ローカルのエージェントの替え（setAgent。名前つきの定義 2 つ）の後も、リモートの選択が残る", { timeout: 60_000 }, async () => {
+  let b = await boot();
+  await b.sessions.create({ name: "p1" });
+  await b.sessions.setRemoteAgent("p1", "s1", { pluginId: "codex", modelId: "gpt-x" });
+  await b.sessions.setRemoteAgent("p1", "s2", { pluginId: "claude", modelId: "sonnet" });
+  await b.sessions.sleep("p1");
+  for (const id of ["a-one", "a-two", "claude"]) {
+    const res = await b.sessions.setAgent("p1", id, { acknowledgeNewConversation: true, refusal: () => null });
+    assert.equal(res.info.agentId, id, `${id} に替わった`);
+    await settle(b, "p1", [S1, S2], `setAgent → ${id}`);
+  }
+  b = await boot();
+  await settle(b, "p1", [S1, S2], "setAgent → 再起動");
 });

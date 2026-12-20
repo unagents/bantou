@@ -32,7 +32,7 @@ let picked: { pluginId: string; modelId: string } | undefined;
 /** 在れば、picked の代わりに session の記録の remoteAgents そのもの（読めない記録の場面）。 */
 let rawRecord: { value: unknown } | undefined;
 
-async function rig(opts: { allowed: string[]; legacy?: boolean; mode?: string; dirOverride?: string; env?: Record<string, string> }) {
+async function rig(opts: { allowed: string[]; legacy?: boolean; mode?: string; dirOverride?: string; env?: Record<string, string>; maxParallel?: number }) {
   await mkdir(join(process.cwd(), ".test-tmp"), { recursive: true });
   const dir = opts.dirOverride ?? await mkdtemp(join(process.cwd(), ".test-tmp", "lifecycle-"));
   const ws = join(dir, "ws");
@@ -41,7 +41,7 @@ async function rig(opts: { allowed: string[]; legacy?: boolean; mode?: string; d
   const writeConfig = async (allowed: string[]): Promise<void> => {
     await writeFile(configPath, JSON.stringify({
       workspace: ws, broker: { port: 0, bind: "127.0.0.1", discovery: "off" }, mcp: { port: 0, bind: "127.0.0.1" },
-      session: { claude: "/nonexistent/claude", maxParallel: 2, env: { ...opts.env, FAKE_MODE: opts.mode ?? "ok", FAKE_TEXT: CODEX_TEXT } },
+      session: { claude: "/nonexistent/claude", maxParallel: opts.maxParallel ?? 2, env: { ...opts.env, FAKE_MODE: opts.mode ?? "ok", FAKE_TEXT: CODEX_TEXT } },
       agents: { allowed },
     }));
   };
@@ -133,7 +133,7 @@ async function rig(opts: { allowed: string[]; legacy?: boolean; mode?: string; d
   };
   const link = createServerLink({ name: "bantou-center-t", log: () => {}, clientFactory: () => centerClient });
   let saved: RemoteRecord[] = [];
-  const manager = createRemoteManager({
+  const mkManager = () => createRemoteManager({
     link,
     store: { load: async () => structuredClone(saved), save: async (x: RemoteRecord[]) => void (saved = structuredClone(x)) },
     log: () => {},
@@ -143,6 +143,7 @@ async function rig(opts: { allowed: string[]; legacy?: boolean; mode?: string; d
     agentSelections: () => readRemoteAgents(rawRecord ? rawRecord.value : picked && [{ server: serverName, ...picked }]),
     summaryCheckMs: 0,
   });
+  let manager = mkManager();
   await link.connect();
   await manager.restore();
   picked = undefined; rawRecord = undefined; armed = false; flipped = false; jaiStarts.length = 0;
@@ -152,7 +153,7 @@ async function rig(opts: { allowed: string[]; legacy?: boolean; mode?: string; d
     return caps;
   };
   return {
-    dir, manager, link, caps, waitCap, sentLaunches, jaiStarts, arm: () => void (armed = true),
+    dir, get manager() { return manager; }, restartCenter: async () => { manager.close(); manager = mkManager(); await manager.restore(); }, link, caps, waitCap, sentLaunches, jaiStarts, arm: () => void (armed = true),
     rawLaunch: (b: Record<string, unknown>) => inbox.get("server")!({ text: JSON.stringify({ protocol: "bantou", callType: "invoke", order: "launch", ...b }), meta: { protocol: "bantou", version: "2.4.0" }, from_id: "center-id", from_name: "bantou-center-old", mode: "pull" } as unknown as InboundMessage), claudeRuns: () => claudeRuns, setLegacy: (v: boolean) => void (legacy = v),
     name: () => serverName, peerId: () => serverPeerId, setAnswer: (m: typeof answerMode) => void (answerMode = m),
     restartServer: async (allowed: string[]) => {
@@ -258,5 +259,47 @@ test("A. Server 再起動（hang）: 途中の作業は failed が 1 回・succe
     await send(r);
     await until("2 通目の launch", () => r.sentLaunches.length === 2);
     assert.deepEqual(r.sentLaunches[1]!.agentSelection, { version: 1, pluginId: "codex", modelId: "m1" });
+  } finally { await r.done(); }
+});
+
+test("B. 作業中に Center が再起動: 控えが戻り、結果が 1 回届き、次の remote_send も選んだエージェントで動く", { timeout: 60_000 }, async () => {
+  const dir0 = await mkdtemp(join(process.cwd(), ".test-tmp", "lifecycle-env-"));
+  const gate = join(dir0, "gate");
+  const r = await rig({ allowed: ["claude", "codex"], mode: "ok", env: { FAKE_GATE: gate } });
+  try {
+    pick("codex", "m1"); await send(r);
+    await until("控えが 1 件", () => r.manager.list().length === 1);
+    const before = r.manager.list().map((x) => x.name);
+    await r.restartCenter();
+    assert.deepEqual(r.manager.list().map((x) => x.name), before, "控えが戻る");
+    await writeFile(gate, "1");
+    await r.waitCap(1); await quiet();
+    assert.equal(r.caps.length, 1, "結果は 1 回");
+    assert.equal(r.caps[0]!.body.status, "success");
+    await send(r); await r.waitCap(2); await quiet();
+    assert.equal(r.caps.length, 2);
+    assert.deepEqual(r.sentLaunches.map((l) => l.agentSelection), [{ version: 1, pluginId: "codex", modelId: "m1" }, { version: 1, pluginId: "codex", modelId: "m1" }]);
+    assert.equal(r.claudeRuns().length, 0, "Claude は動かない");
+  } finally { await r.done(); await rm(dir0, { recursive: true, force: true }); }
+});
+
+test("B. 作業中に Server が再起動（同時実行 1・途中 1 件・待ち 1 件）: 途中の作業は failed が 1 回、待ちの作業は選んだエージェントで 1 回動く", { timeout: 60_000 }, async () => {
+  const r = await rig({ allowed: ["claude", "codex"], mode: "hang", maxParallel: 1 });
+  try {
+    pick("codex", "m1"); await send(r);
+    await until("途中の作業が動いている", () => r.manager.list().length === 1);
+    await quiet();
+    picked = undefined; // 待ちは選択なし = Claude
+    await r.manager.send({ owner: "pm2", server: r.name(), prompt: "do" } as never);
+    await until("launch 2 通", () => r.sentLaunches.length === 2);
+    await quiet();
+    assert.equal(r.claudeRuns().length, 0, "待ちの間は Claude は動かない");
+    await r.restartServer(["claude", "codex"]);
+    await until("待ちの作業が Claude で動く", () => r.claudeRuns().length === 1);
+    await until("途中の作業の failed が 1 回", () => r.caps.filter((c) => c.body.status === "failed").length >= 1);
+    await quiet();
+    assert.equal(r.caps.filter((c) => c.body.status === "failed").length, 1, "failed は 1 回");
+    assert.equal(r.claudeRuns().length, 1, "待ちの作業は 1 回だけ動く");
+    assert.equal(r.caps.filter((c) => c.body.status === "success").length, 1, "待ちの作業の結果は 1 回");
   } finally { await r.done(); }
 });

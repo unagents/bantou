@@ -59,6 +59,8 @@ rl.on("line", async (line) => {
       const [method, params] = kinds[mode.replace(/-deny$/, "")];
       return out({ id: "srv-1", method, params });
     }
+    // FAKE_GATE: その file が出来るまで終わらない（途中の場面の test 用）
+    if (process.env.FAKE_GATE) { const fs = await import("node:fs"); while (!fs.existsSync(process.env.FAKE_GATE)) await new Promise((r) => setTimeout(r, 20)); }
     out({ method: "turn/started", params: {} });
     agent(text);
     return completed({ id: "tu-1", status: "completed" });
