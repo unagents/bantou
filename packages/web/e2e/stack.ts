@@ -58,6 +58,8 @@ export interface Stack {
    * `namedAgentChanged` are there, and every agent can be logged in (default false = an older center: each of them is a validation error).
    */
   setAgentsV2(on: boolean): void;
+  /** The center has `agentDeleteEstimate` / `deleteNamedAgentWithHandover` (default false = an older center: a validation error). `running`: sessions whose move is deferred. `differNext`: the next removal finds the estimate changed. */
+  setAgentDelete(o: { on?: boolean; running?: string[]; differNext?: boolean }): void;
   /**
    * 0.1.112: the center has the agents' colour and the new-session default (`color`, `isNewSessionDefault`, `setDefaultAgent`;
    * default false = a 0.1.111 center: each is a validation error). Needs `setAgentsV2(true)`.
@@ -148,6 +150,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
   let agentsV2 = false;
   let agents112 = false;
   let agentsModel = false;
+  let agentDelete = { on: false, running: [] as string[], differNext: false };
   let agentOp: { delayMs: number; failNext: string | null; agentCode: string | null } = { delayMs: 0, failNext: null, agentCode: null };
   let agentCredentialResult: { ok: boolean; reason: string | null } = { ok: true, reason: null };
   let agentCredentialHold = false;
@@ -334,7 +337,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
         if (protocolFeaturesUnsupported) return gqlError('Cannot query field "protocolFeatures" on type "CenterVersion".', "GRAPHQL_VALIDATION_FAILED");
         return json({ centerVersion: { protocolFeatures: tempSupported ? ["conversation-v1", "temp-chat-v1"] : ["conversation-v1"] } }), true;
       }
-      const isNamed = /namedAgents\s*[({]|createNamedAgent\(|updateNamedAgent\(|deleteNamedAgent\(|checkAgentExecutable\(|setDefaultAgent\(/.test(q);
+      const isNamed = /namedAgents\s*[({]|createNamedAgent\(|updateNamedAgent\(|deleteNamedAgent\(|agentDeleteEstimate\(|deleteNamedAgentWithHandover\(|checkAgentExecutable\(|setDefaultAgent\(/.test(q);
       if (isNamed && !namedAgents) return gqlError('Cannot query field "namedAgents" on type "Query".', "GRAPHQL_VALIDATION_FAILED");
       const list = namedAgents ?? [];
       if (/checkAgentExecutable\(/.test(q)) {
@@ -378,6 +381,37 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
         }
         changed.forEach((id) => agentChanged(id));
         return json({ setDefaultAgent: changed.map((id) => ({ id })) }), true;
+      }
+      if (/agentDeleteEstimate\(|deleteNamedAgentWithHandover\(/.test(q)) {
+        const est = /agentDeleteEstimate\(/.test(q);
+        if (!agentDelete.on) return gqlError(`Cannot query field "${est ? "agentDeleteEstimate" : "deleteNamedAgentWithHandover"}" on type "${est ? "Query" : "Mutation"}".`, "GRAPHQL_VALIDATION_FAILED");
+        const a = list.find((x) => x.id === v.id);
+        if (!a) return gqlError("agent が無い", "OPERATION_FAILED");
+        if (!est && agentOp.delayMs) {
+          const end = res.end.bind(res) as (...a: unknown[]) => ServerResponse;
+          res.end = ((...x: unknown[]) => (setTimeout(() => end(...x), agentOp.delayMs), res)) as typeof res.end;
+        }
+        if (!est && agentOp.failNext) {
+          const { failNext, agentCode } = agentOp;
+          agentOp = { ...agentOp, failNext: null, agentCode: null };
+          return gqlError(failNext, "OPERATION_FAILED", agentCode);
+        }
+        const compute = () => {
+          const ss = a.sessions as string[];
+          const others = list.filter((x) => x.id !== a.id);
+          const to = others.find((x) => x.isDefault) ?? others[0];
+          const deferred = ss.filter((n) => agentDelete.running.includes(n)).length;
+          return { agentId: String(a.id), movingCount: ss.length - deferred, deferredCount: deferred, willBeUnassigned: !to, newDefaultId: to ? String(to.id) : null, newDefaultModelId: to ? ((to.defaultModelId as string | null | undefined) ?? null) : null, moves: [] };
+        };
+        if (est) return json({ agentDeleteEstimate: compute() }), true;
+        const e = compute();
+        if (agentDelete.differNext) {
+          agentDelete = { ...agentDelete, differNext: false };
+          return json({ deleteNamedAgentWithHandover: { removed: false, movedCount: 0, deferredCount: 0, differences: ["実行中の数が変わった"], estimate: { ...e, deferredCount: e.deferredCount + 1, movingCount: Math.max(0, e.movingCount - 1) } } }), true;
+        }
+        list.splice(list.indexOf(a), 1);
+        agentChanged(String(a.id), true);
+        return json({ deleteNamedAgentWithHandover: { removed: true, movedCount: e.movingCount, deferredCount: e.deferredCount, differences: [], estimate: e } }), true;
       }
       if (/updateNamedAgent\(|deleteNamedAgent\(/.test(q)) {
         const a = list.find((x) => x.id === v.id);
@@ -697,6 +731,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     },
     setAgents112: (on) => { agents112 = on; },
     setAgentsModel: (on) => { agentsModel = on; },
+    setAgentDelete: (o) => { agentDelete = { ...agentDelete, ...o }; },
     setAgentOp: (o) => { agentOp = { ...agentOp, ...o }; },
     setNamedAgents: (list) => {
       namedAgents = list ? structuredClone(list) : null;
@@ -748,6 +783,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
       agents112 = false;
       agentsModel = false;
       agentOp = { delayMs: 0, failNext: null, agentCode: null };
+      agentDelete = { on: false, running: [], differNext: false };
       agentCredentialResult = { ok: true, reason: null };
       agentCredentialHold = false;
     },
