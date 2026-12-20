@@ -1392,6 +1392,19 @@ export class MockBantou {
           const { query, variables } = JSON.parse(body) as { query: string; variables?: Record<string, unknown> };
           const m = /^\s*(query|mutation|subscription)\s+(\w+)/.exec(query);
           const [kind, op] = [m?.[1], m?.[2] ?? ""];
+          // AP14-31: the strict released-center mode. The Node side (e2e/released.ts, exposed by the fixture) validates the document
+          // against the v0.1.121 SDL and counts a refusal; the answer is the center's own refusal, the whole document refused.
+          const validate = (window as unknown as { __bantouReleasedValidate?: (q: string) => Promise<string[]> }).__bantouReleasedValidate;
+          if (validate) {
+            const errs = await validate(query);
+            if (errs.length) {
+              if (!this.graphqlLive.delete(id)) return;
+              send({ kind: "head", status: 200, contentType: "application/json" });
+              send({ kind: "chunk", text: JSON.stringify({ data: null, errors: errs.map((message) => ({ message, extensions: { code: "GRAPHQL_VALIDATION_FAILED" } })) }) });
+              send({ kind: "end" });
+              return;
+            }
+          }
           if (kind === "subscription") {
             const vars = variables ?? {};
             if (op === "NamedAgentChanged" && (!this.agentsV2 || (!this.agents112 && /\bcolor\b/.test(query)) || (!this.agentsModel && /\bdefaultModelId\b/.test(query)))) {
