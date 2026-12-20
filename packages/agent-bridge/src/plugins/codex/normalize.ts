@@ -95,6 +95,18 @@ export function isAuthError(info: unknown, willRetry = false): boolean {
 
 export type CodexNotification = { method: string; params?: unknown };
 
+/**
+ * 子の thread（subagent）の知らせのうち、親の物として扱うと取り違える物（turn の始まり・終わり = 親の状態、使用量 = 親の context）。
+ * 子の知らせは親と同じ口に来る。文・道具の枠・知らせは、今までどおり会話に出す。
+ */
+const OWN_ONLY_METHODS = new Set<string>([NOTIFICATION_METHODS.turnStarted, NOTIFICATION_METHODS.turnCompleted, NOTIFICATION_METHODS.tokenUsageUpdated]);
+/** ほかの thread の知らせか。threadId の無い知らせ（古い Codex）と、自分の thread が決まる前の知らせは、自分の物と見る */
+export const isOtherThread = (params: unknown, own: string | null | undefined): boolean => {
+  const id = isRec(params) ? params.threadId : undefined;
+  return typeof id === "string" && !!own && id !== own;
+};
+export const isOwnOnly = (method: string): boolean => OWN_ONLY_METHODS.has(method);
+
 export type CodexNormalizerOptions = { now?: () => number; sessionId: string };
 
 export type CodexNormalizer = {

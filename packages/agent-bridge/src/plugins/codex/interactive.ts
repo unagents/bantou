@@ -230,7 +230,8 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
         } catch {
           return undefined; // 問いに答えられない = 取り消し
         } finally {
-          if (--pendingAsks === 0 && session.state === "busy") status("running");
+          // 待機中に問いが来るのは、子の thread（subagent）の問い。答えたら待機に戻す
+          if (--pendingAsks === 0) { if (session.state === "busy") status("running"); else if (session.state === "ready") status("idle"); }
         }
       },
       onCancelAsks: cancelAsks,

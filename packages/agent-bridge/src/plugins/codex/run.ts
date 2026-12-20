@@ -16,7 +16,7 @@ import { startCodexAppServer, type CodexAppServerDriver, type IncomingServerRequ
 import { NOTIFICATION_METHODS, SERVER_REQUEST_METHODS, type JsonRpcNotification } from "./app-server-types.js";
 import { CODEX_DEFAULT_PERMISSION, codexPermissionOf } from "./launch.js";
 import { SHELL_ENV_EXCLUDE_PATTERNS, toCodexMcp, type McpServerDef } from "./mcp.js";
-import { createCodexNormalizer, isAuthError } from "./normalize.js";
+import { createCodexNormalizer, isAuthError, isOtherThread, isOwnOnly } from "./normalize.js";
 import { createOpenItems } from "./open-items.js";
 import { tomlString, tomlTable } from "./toml.js";
 
@@ -182,14 +182,17 @@ export function startCodexWorker(req: RunRequest, signal: AbortSignal, deps: Cod
 
   function onNotification(n: JsonRpcNotification) {
     const p = isRec(n.params) ? n.params : {};
-    if (n.method === NOTIFICATION_METHODS.itemCompleted && isRec(p.item) && p.item.type === "agentMessage") lastText = str(p.item.text) ?? "";
+    // 子の thread（subagent）の知らせは、run の結果（文・使用量・失敗の理由・終わり）に使わない。文・道具の枠は event として流す
+    const other = isOtherThread(p, threadId);
+    if (other && isOwnOnly(n.method)) return;
+    if (!other && n.method === NOTIFICATION_METHODS.itemCompleted && isRec(p.item) && p.item.type === "agentMessage") lastText = str(p.item.text) ?? "";
     if (n.method === NOTIFICATION_METHODS.tokenUsageUpdated) {
       const u = isRec(p.tokenUsage) ? p.tokenUsage : {};
       const total = isRec(u.total) && typeof u.total.totalTokens === "number" ? u.total.totalTokens : undefined;
       const win = typeof u.modelContextWindow === "number" ? u.modelContextWindow : undefined;
       if (total !== undefined) usage = { contextTokens: total, contextWindow: win ?? null };
     }
-    if (n.method === NOTIFICATION_METHODS.error) {
+    if (!other && n.method === NOTIFICATION_METHODS.error) {
       const err = isRec(p.error) ? p.error : {};
       if (p.willRetry !== true) {
         lastErrorMessage = str(err.message);
