@@ -133,12 +133,17 @@ export type HandleCapabilities = {
 };
 
 /**
- * 発言の受け取り。plugin が相手に渡せた所で accepted を返す（Codex は turn/start の成功、JAI は run の始まり、Claude は行を書けた所）。
- * 待つ上限は plugin が持ち、越えたら accepted:false。queued = 今の turn の後ろに積まれた / 割り込みで入った。
+ * 発言の受け取り。「渡せた」(accepted) と「始まった」(started) を分ける。
+ * accepted は、相手に渡せた所ですぐ返す（相手の仕事の始まりを待たない）。Claude = 行を書けた、Codex = turn/start を出した、JAI = 子へ書けた。
+ * started は最初の発言の結末と、始まらなかった時の扱いに使う。無い = 渡せた時に始まったと見なす。plugin が上限を持ち（JAI は 30 秒）、
+ * 止めた・落ちた時は必ず ok:false で決着する（宙に残さない）。始まらなかった時の notice（turn_start_failed・turn_start_timeout）と status: idle は plugin が出す。
+ * 順: その発言が原因の event は accepted を返した後に出す（包みも、send の返事を待つ間の event を返事の後に渡す）。
+ * accepted:false は渡せなかった（plugin が上限を持つ）。queued = 今の turn の後ろに積まれた / 割り込みで入った。
  * ref = provider の側の id（Claude の uuid、Codex の thread など。sent-log に残す）。
  */
+export type SendStarted = { ok: true } | { ok: false; code: RunErrorCode; reason: string };
 export type SendReceipt =
-  | { accepted: true; queued: boolean; ref?: Record<string, string> }
+  | { accepted: true; queued: boolean; ref?: Record<string, string>; started?: Promise<SendStarted> }
   | { accepted: false; code: RunErrorCode; reason: string };
 
 /**
