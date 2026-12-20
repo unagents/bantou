@@ -230,3 +230,26 @@ test("名前の形: 一覧の無い種類（JAI）は 200 文字・変わった�
   assert.equal(b.agentConfig.get("j")?.model, "v1.5_[1m]-z");
   assert.ok(restoredLog(b, "j"));
 });
+
+test("再起動: 起動の値の形が壊れた記録は理由つきで断る・ほかの 2 件は復帰・記録は残り・起こし直しを繰り返さない・選び直すと起きる（D115 の例外）", async () => {
+  for (const bad of ["   ", "--dangerously-skip-permissions", "opus\nsonnet", "a\u0000b", "x".repeat(201)]) {
+    const rows = await seed(async (m) => {
+      await m.create({ name: "bad", agentId: "claude", model: "opus", start: false });
+      await m.create({ name: "g1", agentId: "claude", model: "haiku", start: false });
+      await m.create({ name: "g2", agentId: "claude", model: "sonnet", start: false });
+    }, (rs) => { for (const r of rs) if (r.name === "bad") r.agentConfig = { ...(r.agentConfig ?? {}), model: bad }; });
+    const b = await reboot(rows);
+    assert.ok(!restoredLog(b, "bad"), "起動しない");
+    assert.ok(restoredLog(b, "g1") && restoredLog(b, "g2"), "ほかの session の復帰は止めない");
+    assert.equal(b.logs.filter((l) => /復帰失敗: bad/.test(l)).length, 1, "起こし直しを繰り返さない");
+    const why = b.logs.find((l) => /復帰失敗: bad/.test(l))!;
+    assert.match(why, /記録のモデルの値が壊れている/);
+    assert.match(why, /選び直す/);
+    assert.doesNotMatch(why, /[\u0000]/);
+    assert.ok(!why.includes("x".repeat(41)), "値は 40 字まで");
+    assert.ok(b.calls.every((c) => c !== "start:bad"), "提供元に渡さない");
+    assert.ok(((await b.store.load()) as SavedSession[]).some((r) => r.name === "bad"), "記録は消さない");
+    await b.mgr.setModel("bad", "opus", { restart: true });
+    assert.notEqual(b.agentConfig.get("bad")?.model, bad, "選び直すと普通の値になる");
+  }
+});

@@ -1,5 +1,6 @@
 // session のモデルの決まり（Issue #13）。id → value の解決と、一覧に無い・別の種類・知らない物を断る所は、ここ 1 か所。
 import type { ModelSelectionErrorCode } from "@agent-hand/bantou-agent-bridge/runtime";
+import { MODEL_MAX_LENGTH } from "@agent-hand/bantou-agent-bridge/runtime";
 import { catalogFor } from "./agent-catalogs.js";
 import { agentKinds } from "./named-agents.js";
 
@@ -56,8 +57,14 @@ export function describeStored(kind: string, id: string | null | undefined, valu
  * 断るのは、起動の値がどこにも無く id だけが一覧に無い時（何を起動するか決められない）。新しく一覧に無い物を選ぶ操作は resolveExplicit が断る。
  */
 export function launchRefusal(kind: string, id: string | null | undefined, value: string | null | undefined): string | null {
+  if (typeof value === "string" && value !== "") {
+    // 値の形が壊れている物は、提供元に渡さず理由つきで断る（引数の形・制御文字・長すぎ・空白だけ）
+    const broken = value.trim() === "" || value.startsWith("-") || /[\u0000-\u001f\u007f\u2028\u2029\u0085]/.test(value) || value.length > MODEL_MAX_LENGTH;
+    if (!broken) return null;
+    const shown = value.replace(/[\u0000-\u001f\u007f\u2028\u2029\u0085]/g, "").slice(0, 40);
+    return `記録のモデルの値が壊れている（${shown}）。session の設定でモデルを選び直す`;
+  }
   if (!id) return null;
-  if (typeof value === "string" && value !== "") return null;
   const d = describeStored(kind, id, value);
   return d && d.listed === false ? `モデル ${id} は今の ${kind} の一覧に無いので起動しない。session の設定でモデルを選び直す` : null;
 }
