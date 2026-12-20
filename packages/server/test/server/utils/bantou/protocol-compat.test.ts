@@ -11,7 +11,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startBroker } from "@unagents/messenger-broker";
-import { MESSENGER_PROTOCOL } from "@agent-hand/bantou-protocol";
 import { createMessengerClient } from "@unagents/messenger-client";
 import { MESSENGER_PROTOCOL, centerWsUrl, parseCenterInfoRequest, parseServerInfoReply, parseServerMessage } from "@agent-hand/bantou-protocol";
 // 2.0.0 の時点の build（origin/develop cb09a78 の dist。型定義は無い）

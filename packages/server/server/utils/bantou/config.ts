@@ -2,6 +2,7 @@ import { chmod, open, readFile, realpath, rename, stat, unlink } from "node:fs/p
 import { availableParallelism } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
+import { isValidPluginId } from "@agent-hand/bantou-protocol";
 
 export const DEFAULT_BROKER = {
   port: 7901,
@@ -117,6 +118,20 @@ export interface Config {
   extraMcp?: Record<string, ExtraMcpServer>;
   /** openspec-mcp の URL（http）。無ければ worker の mcp-config に openspec を足さない。 */
   openspecUrl?: string;
+  /** この server が動かしてよい agent（plugin id）。既定は ["claude"]。Codex・JAI はここに書いた時だけ動く（center からは変えられない）。 */
+  agents?: { allowed: string[] };
+}
+
+export const DEFAULT_AGENTS_ALLOWED: readonly string[] = ["claude"];
+
+function parseAgents(v: unknown, path: string): Config["agents"] {
+  if (v === undefined) return { allowed: [...DEFAULT_AGENTS_ALLOWED] };
+  if (!isRecord(v)) throw new Error(`config の agents はオブジェクト: ${path}`);
+  const a = v.allowed ?? DEFAULT_AGENTS_ALLOWED;
+  if (!Array.isArray(a) || a.length > 16 || !a.every((x) => isValidPluginId(x))) {
+    throw new Error(`config の agents.allowed は plugin id（英小文字で始まる a-z0-9-）の配列: ${path}`);
+  }
+  return { allowed: [...new Set(a as string[])] };
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -352,6 +367,7 @@ export async function loadConfig(path: string): Promise<Config> {
     ...(namePrefix !== undefined ? { namePrefix } : {}),
     extraMcp: parseExtraMcp(obj.extraMcp, path),
     ...(obj.openspecUrl !== undefined ? { openspecUrl: obj.openspecUrl as string } : {}),
+    ...(obj.agents !== undefined ? { agents: parseAgents(obj.agents, path) } : {}),
   };
 }
 

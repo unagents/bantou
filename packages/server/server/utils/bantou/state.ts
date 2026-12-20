@@ -26,6 +26,12 @@ export interface WorkerState {
   model?: string;
   /** launch の workerArgs（reply の起こし直しで同じ引数を付ける）。launch に無ければ無し。 */
   worker_args?: string[];
+  /** この worker を動かす plugin（2.5.0）。無ければ Claude（旧い記録・旧い launch）。旧い版の server は無視して読める。 */
+  plugin_id?: string;
+  /** launch の catalog の model id（plugin の launch）。 */
+  model_id?: string;
+  /** provider 側の会話の id（再開に使う。無ければ session_id）。 */
+  provider_session_id?: string;
   last_started_at: string | null;
   last_finished_at: string | null;
 }
@@ -54,6 +60,9 @@ export function parseWorkerState(d: unknown): WorkerState | undefined {
     (o.model !== undefined && !isString(o.model)) ||
     (o.worker_args !== undefined && !isWorkerArgs(o.worker_args)) ||
     (o.schema !== undefined && !isSchemaDiscovery(o.schema)) ||
+    (o.plugin_id !== undefined && !isString(o.plugin_id)) ||
+    (o.model_id !== undefined && !isString(o.model_id)) ||
+    (o.provider_session_id !== undefined && !isString(o.provider_session_id)) ||
     !isNullableString(o.last_started_at) ||
     !isNullableString(o.last_finished_at)
   ) {
@@ -69,6 +78,9 @@ export function parseWorkerState(d: unknown): WorkerState | undefined {
     ...(o.schema !== undefined ? { schema: o.schema } : {}),
     ...(o.model !== undefined ? { model: o.model } : {}),
     ...(o.worker_args !== undefined ? { worker_args: o.worker_args } : {}),
+    ...(o.plugin_id !== undefined ? { plugin_id: o.plugin_id } : {}),
+    ...(o.model_id !== undefined ? { model_id: o.model_id } : {}),
+    ...(o.provider_session_id !== undefined ? { provider_session_id: o.provider_session_id } : {}),
     last_started_at: o.last_started_at,
     last_finished_at: o.last_finished_at,
   };

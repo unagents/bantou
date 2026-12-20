@@ -1,15 +1,17 @@
 import type { ChildProcess } from "node:child_process";
-import { mkdir } from "node:fs/promises";
+import { appendFile, mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import { centerWsUrls, type CenterEndpoint, type SchemaDiscovery } from "@agent-hand/bantou-protocol";
 import { killGroup, type RunMode } from "./claude";
 import { stripNpxEnv } from "./child-env";
+import type { AgentHandle, McpServerDef, RunResult } from "@agent-hand/bantou-agent-runtime";
+import type { AgentHost } from "./agents";
 import type { Config } from "./config";
 import { buildExtraMcp } from "./extra-mcp";
 import { WORKER_ID_HEADER } from "./mcp";
 import { jsonlFile } from "./paths";
 import { WORKER_GUIDE } from "./prompts";
-import { WORKER_SCHEMA_JSON, interpretResult, type CapMessage, type CapReport } from "./result";
+import { WORKER_SCHEMA_JSON, interpretAgentResult, interpretResult, type CapMessage, type CapReport } from "./result";
 import type { AgentRunner } from "./runner";
 import { stateStore, type WorkerHit, type WorkerState } from "./state";
 import { createTracker, type Tracker, type TrackerOptions } from "./tracker";
@@ -28,6 +30,8 @@ export const SERVER_DISALLOWED_TOOLS: readonly string[] = ["Bash(git clone:*)"];
 export interface WorkerDeps {
   config: Config;
   runner: AgentRunner;
+  /** plugin（claude 以外・pluginId つきの launch）の registry と許可。省略時は plugin の launch を全部断る。 */
+  agents?: AgentHost;
   /** worker の bash 道具の URL（/mcp）。未起動なら undefined。 */
   mcpUrl: () => string | undefined;
   /** cap（parent-id の名前）へ、ふつうの agent-messenger の message を送る（delivery pull、meta 無し）。 */
@@ -70,6 +74,12 @@ export interface WorkerRunInput {
   model?: string;
   /** launch の workerArgs（claude の extraArgs の後ろに付ける）。reply の起こし直しでは state の物。省略されたら付けない。 */
   workerArgs?: string[];
+  /** 2.5.0: この worker を動かす plugin。無ければ今までの Claude の経路。 */
+  pluginId?: string;
+  /** 2.5.0: catalog の model id（launch の時。reply の起こし直しでは state の物）。 */
+  modelId?: string;
+  /** 再開に使う provider の会話の id（plugin の worker。state の物）。 */
+  providerSessionId?: string;
   mode: RunMode;
   /** new はこの id で作る。resume はこの id を --resume する。 */
   sessionId: string;
@@ -84,11 +94,13 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
   const makeTracker = deps.makeTracker ?? createTracker;
   const states = stateStore(config.workspace, log);
   let aborted = false;
-  let child: ChildProcess | undefined;
+  let child: Pick<ChildProcess, "pid" | "kill"> | undefined;
+  const agentAbort = new AbortController();
   let runStartedAt = new Date().toISOString();
 
   const abort = (): void => {
     aborted = true;
+    agentAbort.abort();
     const c = child;
     if (c === undefined) return;
     try {
@@ -140,6 +152,59 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
     tracker?.close();
   };
 
+  /** plugin の worker を 1 回動かし、終端の結果を返す。例外は crashed の結果にする（呼ぶ側は結果を 1 回だけ送る）。 */
+  const runPlugin = async (plug: string, mcpServers: McpServerDef[], modelValue: string | undefined): Promise<RunResult> => {
+    const agents = deps.agents!;
+    const logFile = jsonlFile(dirname(input.dir), input.workerId);
+    let handle: AgentHandle | undefined;
+    let end: RunResult | undefined;
+    try {
+      const inst = agents.registry.create(plug, agents.deps);
+      handle = inst.start(
+        {
+          mode: "worker",
+          cwd: input.dir,
+          profileRef: "default",
+          modelValue: modelValue ?? null,
+          env: Object.fromEntries(Object.entries({ ...stripNpxEnv(process.env), ...config.session.env, [WORKER_MARK_ENV]: input.workerId }).filter((e): e is [string, string] => typeof e[1] === "string")),
+          appendInstructions: WORKER_GUIDE,
+          mcpServers,
+          outputSchema: JSON.parse(WORKER_SCHEMA_JSON) as Record<string, unknown>,
+          permissionPolicy: {
+            mode: config.session.permissionMode,
+            allowedTools: [...config.session.allowedTools, ...SERVER_ALLOWED_TOOLS],
+            disallowedTools: [...config.session.disallowedTools, ...SERVER_DISALLOWED_TOOLS],
+            sandbox: config.session.capBashSandbox,
+          },
+          ...(input.mode === "resume" ? { resumeRef: input.providerSessionId ?? input.sessionId } : {}),
+          timeoutMs: config.session.timeoutMs,
+          hooks: {
+            onSpawn: (p) => {
+              child = { pid: p.pid, kill: (sig) => { try { process.kill(p.pid, sig ?? "SIGTERM"); return true; } catch { return false; } } };
+              deps.running?.setPid(input.workerId, p.pid);
+              if (aborted) abort();
+            },
+            onRawLine: (l) => {
+              tracker?.touch();
+              void appendFile(logFile, l.endsWith("\n") ? l : `${l}\n`).catch(() => {});
+            },
+          },
+          input: { text: input.prompt },
+        },
+        agentAbort.signal,
+      );
+      for await (const ev of handle.events) {
+        tracker?.touch();
+        if (ev.kind === "run_end") { end = ev.result; break; }
+      }
+    } catch (e) {
+      end = { outcome: "error", error: { code: "crashed", message: errMsg(e) } };
+    } finally {
+      await handle?.close().catch(() => {});
+    }
+    return end ?? { outcome: aborted ? "cancelled" : "error", ...(aborted ? {} : { error: { code: "crashed" as const, message: "終端が無かった" } }) };
+  };
+
   const start = async (): Promise<void> => {
     if (aborted) {
       closeTracker();
@@ -170,6 +235,20 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
       // tracker の用意も try の中（例外でも finally で記録を消す）
       const tracker = ensureTracker();
       tracker.setWaiting(false);
+      // plugin の指定（2.5.0）: 許可・使えるか・model を、worker を起こす前に確かめる。通らなければ、起こさずに理由つきの failed を 1 回だけ返す
+      let modelValue: string | undefined = input.model;
+      const plug = input.pluginId;
+      if (plug !== undefined) {
+        const chk = deps.agents === undefined
+          ? ({ ok: false, message: "この server は plugin を動かせない設定" } as const)
+          : deps.agents.check(plug, kind === "launch" ? input.modelId : undefined, { requireModel: kind === "launch" && plug !== "claude" });
+        if (!chk.ok) {
+          log(`plugin の launch / reply を断る: worker_id=${input.workerId} plugin=${plug} kind=${kind}`);
+          if (!aborted) await send({ status: "failed", content: `worker を起こさなかった: ${chk.message}` });
+          return;
+        }
+        if (chk.modelValue !== undefined) modelValue = chk.modelValue;
+      }
       state = {
         worker_id: input.workerId,
         session_id: input.sessionId,
@@ -178,8 +257,11 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
         ...(centerName !== undefined ? { center_name: centerName } : {}),
         ...(centerNow() !== undefined ? { center: centerNow() } : {}),
         ...(input.schema !== undefined ? { schema: input.schema } : {}),
-        model: input.model,
+        model: modelValue,
         ...(input.workerArgs !== undefined ? { worker_args: input.workerArgs } : {}),
+        ...(plug !== undefined ? { plugin_id: plug } : {}),
+        ...(input.modelId !== undefined ? { model_id: input.modelId } : {}),
+        ...(input.providerSessionId !== undefined ? { provider_session_id: input.providerSessionId } : {}),
         last_started_at: startedAt,
         last_finished_at: null,
       };
@@ -200,6 +282,25 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
       // extraMcp の env に値が書いてあれば、その値も引数に出て ps で読める（利用者の決定 D9 で受け入れ済み）
       const mcpConfig = JSON.stringify({ mcpServers });
       if (aborted) return;
+      if (plug !== undefined && plug !== "claude") {
+        const mcpDefs: McpServerDef[] = [
+          { name: "bantou", type: "http", url, headers: { [WORKER_ID_HEADER]: input.workerId } },
+          ...Object.entries(extra.servers).map(([name, d]): McpServerDef => ({ name, type: "stdio", command: d.command, args: d.args, ...(d.env ? { env: d.env } : {}) })),
+          ...(openspec ? ([{ name: "openspec", type: "http", url: openspecUrl! }] as McpServerDef[]) : []),
+        ];
+        log(`${plug} 起動: kind=${kind} worker_id=${input.workerId} parent_id=${input.parentId} session=${input.sessionId} cwd=${input.dir}`);
+        const pr = await runPlugin(plug, mcpDefs, modelValue);
+        child = undefined;
+        beginSettle();
+        state = { ...state, ...(pr.providerSessionId !== undefined ? { provider_session_id: pr.providerSessionId } : {}), last_finished_at: new Date().toISOString() };
+        await states.put(state).catch((e: unknown) => log(`state を書けない: worker_id=${input.workerId} ${errMsg(e)}`));
+        if (aborted) {
+          log(`stop で止めた worker の結果は cap へ送らない: worker_id=${input.workerId} parent_id=${input.parentId}`);
+          return;
+        }
+        await send(interpretAgentResult(pr, input.sessionId));
+        return;
+      }
       log(`claude 起動: kind=${kind} worker_id=${input.workerId} parent_id=${input.parentId} mode=${input.mode} session=${input.sessionId} cwd=${input.dir}`);
       const running = deps.runner.run({
         claude: config.session.claude,
@@ -213,7 +314,7 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
         capBashSandbox: config.session.capBashSandbox,
         extraArgs: config.session.extraArgs,
         ...(input.workerArgs !== undefined ? { workerArgs: input.workerArgs } : {}),
-        model: input.model,
+        model: modelValue,
         timeoutMs: config.session.timeoutMs,
         // 起こし直しでも同じ file に追記する（cap の path の jsonl/<worker の id>.jsonl）
         logFile: jsonlFile(dirname(input.dir), input.workerId),
@@ -325,6 +426,9 @@ export function resumeInput(hit: WorkerHit, prompt: string, sender?: string): Wo
     ...(st.model !== undefined ? { model: st.model } : {}),
     // 起こし直しでも launch の時の workerArgs を付ける（launch の後に画面の値を変えても、その worker の引数は変えない）
     ...(st.worker_args !== undefined ? { workerArgs: st.worker_args } : {}),
+    ...(st.plugin_id !== undefined ? { pluginId: st.plugin_id } : {}),
+    ...(st.model_id !== undefined ? { modelId: st.model_id } : {}),
+    ...(st.provider_session_id !== undefined ? { providerSessionId: st.provider_session_id } : {}),
     mode: "resume",
     sessionId: st.session_id,
     prompt,

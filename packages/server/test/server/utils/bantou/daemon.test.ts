@@ -704,7 +704,10 @@ test("daemon 通し: launch → ask（message）→ answer → success（report�
     // 3. server-info → 送ってきた名前に版だけ返る（meta 付き）
     await send({ ...base, callType: "status", order: "server-info" });
     const info = await waitFor(() => center.got[0], "server-info");
-    assert.deepEqual(JSON.parse(info.text), { protocol: "bantou", callType: "status", order: "server-info", version: "0.7.1", maxParallel: { setting: 2, default: 6, effective: 2 } });
+    // 2.5.0: server-info に plugins が付く（それ以外は今までと同じ）
+    const { plugins: infoPlugins, ...infoRest } = JSON.parse(info.text) as Record<string, unknown> & { plugins?: Array<{ id: string; available: boolean }> };
+    assert.deepEqual(infoRest, { protocol: "bantou", callType: "status", order: "server-info", version: "0.7.1", maxParallel: { setting: 2, default: 6, effective: 2 } });
+    assert.deepEqual(infoPlugins?.map((p) => [p.id, p.available]), [["claude", true], ["codex", false]]);
     assert.equal(info.meta?.protocol, "bantou");
     assert.equal(info.from_name, name);
     assert.equal(info.mode, "pull", "center への返事は pull");
