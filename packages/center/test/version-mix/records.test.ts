@@ -73,19 +73,21 @@ test("次の版の記録（session・agents・remotes・journal）を v0.1.121 �
       { ...b, name: "s-unlisted", agentId: "claude", agentConfig: { model: pinned }, modelId: pinned, modelOverride: true },
       { ...b, name: "s-def", agentId: "claude", agentConfig: { model: "sonnet" }, modelId: "sonnet" },
       { ...b, name: "s-remote-only", agentId: "claude", remoteAgents: RA },
+      { ...b, name: "s-gone", agentId: "a-gone", agentConfig: { model: "opus" }, modelId: "opus", modelOverride: true },
     ];
     const others = [{ ...b, name: "cx", agent: "codex", agentId: "codex", agentConfig: { model: "gpt-x" }, modelId: "gpt-x", modelOverride: true, remoteAgents: RA }];
     writeFileSync(join(dir, "sessions.json"), JSON.stringify(sessions));
     writeFileSync(join(dir, "agent-sessions.json"), JSON.stringify(others));
-    const agents = { version: 2, defaultAgentId: "a-two", agents: [
+    const agents = { version: 2, defaultAgentId: "a-gone", agents: [
       { id: "claude", name: "claude", kind: "claude", createdAt: "2026-01-01T00:00:00.000Z", home: "terminal", defaultModelId: "opus" },
       { id: "codex", name: "codex", kind: "codex", createdAt: "2026-01-01T00:00:01.000Z", home: "terminal", defaultModelId: "gpt-x" },
       { id: "a-two", name: "two", kind: "claude", createdAt: "2026-01-01T00:00:02.000Z", home: "own", defaultModelId: "sonnet" },
+      { id: "a-gone", name: "gone", kind: "claude", createdAt: "2026-01-01T00:00:03.000Z", home: "terminal", defaultModelId: "opus" },
     ] };
     writeFileSync(join(dir, "agents.json"), JSON.stringify(agents));
     const remotesRows = [{ remote_id: "cap-s-pick@srvA", session: "s-pick", server: "srvA", serverName: "srvA", model: "m0", pluginId: "codex", modelId: "gpt-x", launchedAs: "id-123", createdAt: "2026-01-01T00:00:00.000Z" }];
     // remote_id は capSessionName(session)@server。形は new の remotes.ts の中で決まるので、読んだ後の行を見る
-    const journal = { version: 1, entries: { "a-gone": { op: "remove", agentId: "a-gone", state: "planned", startedAt: "2026-01-02T00:00:00.000Z", plan: { removed: { id: "a-gone", name: "gone", kind: "claude", createdAt: "2026-01-01T00:00:03.000Z", home: "terminal", homeDir: join(dir, "agent-homes/a-gone") }, defaultBefore: "a-two", defaultAfter: "claude", target: { agentId: "claude", kind: "claude" }, moves: [], deferred: [], deferredMoves: {}, dividerFor: [] } } } };
+    const journal = { version: 1, entries: { "a-gone": { op: "remove", agentId: "a-gone", state: "planned", startedAt: "2026-01-02T00:00:00.000Z", plan: { removed: { id: "a-gone", name: "gone", kind: "claude", createdAt: "2026-01-01T00:00:03.000Z", home: "terminal", homeDir: join(dir, "agent-homes/a-gone") }, defaultBefore: "a-two", defaultAfter: "claude", target: { agentId: "claude", kind: "claude" }, moves: [{ name: "s-gone", held: { agentId: "a-gone", kind: "claude", unassignedBy: null }, from: { agentId: "a-gone", kind: "claude" }, to: { agentId: "claude", kind: "claude", defaultModelId: "opus" }, at: "2026-01-02T00:00:00.000Z", model: "opus" }], deferred: [], deferredMoves: {}, dividerFor: [] } } } };
     writeFileSync(join(dir, "agent-delete-journal.json"), JSON.stringify(journal));
     const before = { sessions: structuredClone(sessions), others: structuredClone(others) };
 
@@ -101,7 +103,7 @@ test("次の版の記録（session・agents・remotes・journal）を v0.1.121 �
     r.oldRead = old;
     const mainOld = rj(join(dir, "sessions.json")), othersOld = rj(join(dir, "agent-sessions.json"));
     r.afterOld = { main: names(mainOld), others: names(othersOld), fields: Object.fromEntries([...mainOld, ...othersOld].map((x: any) => [x.name, { model: x.agentConfig?.model ?? null, modelId: x.modelId ?? null, modelOverride: x.modelOverride ?? null, remoteAgents: x.remoteAgents ?? null }])) };
-    assert.deepEqual(names(mainOld), ["made-by-old", "s-def", "s-pick", "s-remote-only", "s-unlisted"], "session の数・名前が同じ（claude）");
+    assert.deepEqual(names(mainOld), ["made-by-old", "s-def", "s-gone", "s-pick", "s-remote-only", "s-unlisted"], "session の数・名前が同じ（claude）");
     assert.deepEqual(names(othersOld), ["cx"], "session の数・名前が同じ（codex）");
     for (const [n, want] of [["s-pick", "opus"], ["s-unlisted", pinned], ["s-def", "sonnet"]] as const) {
       assert.equal(old.launch[n], want, `${n}: v0.1.121 の起動に使う model は記録の agentConfig.model`);
@@ -124,22 +126,91 @@ test("次の版の記録（session・agents・remotes・journal）を v0.1.121 �
     const oldAg = NA.createNamedAgentStore({ dir, log: () => {} });
     const listBefore = (await oldAg.list()).map((a: any) => ({ id: a.id, name: a.name, defaultModelId: a.defaultModelId ?? null }));
     const defBefore = await oldAg.defaultId();
-    await oldAg.setDefault("claude"); // 戻した間の既定の変更
+    await oldAg.setDefault("a-two"); // 戻した間の既定の変更
     await oldAg.create({ name: "added-by-old", kind: "claude" });
     const agOld = rj(join(dir, "agents.json"));
     r.agentsOld = { read: listBefore, defaultRead: defBefore, defaultAfterWrite: agOld.defaultAgentId, rows: agOld.agents.map((a: any) => ({ id: a.id, defaultModelId: a.defaultModelId ?? null })) };
     save("agents.json（v0.1.121 の読みと 1 回保存）", r.agentsOld);
-    assert.deepEqual(listBefore.map((a: any) => a.id), ["claude", "codex", "a-two"], "agents の行が同じ");
-    assert.equal(defBefore, "a-two", "既定が同じ");
-    r.agentsDefaultModelKept = agOld.agents.filter((a: any) => ["claude", "codex", "a-two"].includes(a.id)).every((a: any) => a.defaultModelId === agents.agents.find((x) => x.id === a.id)!.defaultModelId);
+    assert.deepEqual(listBefore.map((a: any) => a.id), ["claude", "codex", "a-two", "a-gone"], "agents の行が同じ");
+    assert.equal(defBefore, "a-gone", "既定が同じ");
+    r.agentsDefaultModelKept = agOld.agents.filter((a: any) => ["claude", "codex", "a-two", "a-gone"].includes(a.id)).every((a: any) => a.defaultModelId === agents.agents.find((x) => x.id === a.id)!.defaultModelId);
     save("defaultModelId が v0.1.121 の保存で残るか", r.agentsDefaultModelKept);
     assert.equal(r.agentsDefaultModelKept, true, "defaultModelId が落ちない");
 
-    // remotes.json: v0.1.121 の remotes.ts で読み・保存（旧形式の行を 1 件足して dropped>0 にし、persist を通す）
-    const RM = (await modules(OLD)).remotes, SM = (await modules(OLD));
-    const capName = (n: string): string => `cap-${n}`;
-    void capName; void RM; void SM; void remotesRows;
-    save("remotes（この版では restore の読みだけ別 test）", "see below");
+    // remotes.json: 各版の remotes.ts で restore（読み）→ 旧形式の行（remote_id が合わない）を足して persist を通す（1 回保存）
+    const remRows = (root: string) => modules(root).then(async (M) => {
+      const wk = await import(pathToFileURL(join(root, "packages/center/src/worker-ws.ts")).href), sn = await import(pathToFileURL(join(root, "packages/center/src/session-name.ts")).href);
+      const link: any = { name: "bantou-center-0123456789", connect: async () => {}, connected: () => false, onCenterInfoRequest: () => {}, requestServerInfo: async () => {}, sendCenterInfo: async () => {}, targetOf: async (n: string) => ({ ok: true, name: n, peerId: "x" }), serverVersionOf: () => undefined, close: async () => {} };
+      const mgr = M.remotes.createRemoteManager({ link, store: M.store.createJsonListStore(join(dir, "remotes.json"), () => {}), log: () => {}, tracker: wk.createWorkerTracker(), wsUrl: () => undefined, summaryCheckMs: 0 });
+      await mgr.restore();
+      return { mgr, sn };
+    });
+    const rid = (await modules(NEW_ROOT).then(async () => (await import(pathToFileURL(join(NEW_ROOT, "packages/center/src/session-name.ts")).href)).capSessionName("s-pick"))) + "@srvA";
+    const remSeed = [{ ...remotesRows[0], remote_id: rid }, { remote_id: "legacy-1x", session: "x", server: "y", createdAt: "2026-01-01T00:00:00.000Z" }];
+    writeFileSync(join(dir, "remotes.json"), JSON.stringify(remSeed));
+    const viewOf = (m: any) => m.list().map((v: any) => ({ remote_id: v.remote_id, model: v.model ?? null, pluginId: v.pluginId ?? null, modelId: v.modelId ?? null, launchedAs: (v as any).launchedAs ?? null }));
+    const newRem0 = viewOf((await remRows(NEW_ROOT)).mgr); // 次の版の読み（基準）。旧形式の行を捨てた保存が入る
+    writeFileSync(join(dir, "remotes.json"), JSON.stringify(remSeed));
+    const oldRemMgr = (await remRows(OLD)).mgr; // v0.1.121: 読み + 旧形式の行を捨てて保存
+    const oldRem = viewOf(oldRemMgr);
+    const remFile = rj(join(dir, "remotes.json"));
+    r.remotes = { newRead: newRem0, oldRead: oldRem, fileAfterOld: remFile.map((x: any) => ({ remote_id: x.remote_id, model: x.model ?? null, pluginId: x.pluginId ?? null, modelId: x.modelId ?? null, launchedAs: x.launchedAs ?? null })) };
+    save("remotes（v0.1.121 の読みと 1 回保存）", r.remotes);
+    assert.deepEqual(remFile.map((x: any) => x.remote_id), [rid], "remotes の行が残る");
+    assert.equal(remFile[0].model, "m0", "model は残る");
+    // 落ちる物（今の動き）: v0.1.121 は pluginId・modelId・launchedAs を読まず、保存で落とす
+    assert.deepEqual([remFile[0].pluginId ?? null, remFile[0].modelId ?? null, remFile[0].launchedAs ?? null], [null, null, null], "v0.1.121 の保存で pluginId・modelId・launchedAs が落ちる（今の動き）");
+
+    // journal: v0.1.121 は読まない（触らない）
+    const jsha = readFileSync(join(dir, "agent-delete-journal.json"), "utf8");
+    assert.equal(jsha, JSON.stringify(journal), "v0.1.121 は journal を書き換えない");
+
+    // 4. 次の版で読み直す
+    const reread = await runSessions(NEW_ROOT, dir);
+    const back = [...rj(join(dir, "sessions.json")), ...rj(join(dir, "agent-sessions.json"))];
+    const f = (n: string) => back.find((x: any) => x.name === n);
+    r.newReread = { listed: reread.listed, launch: reread.launch, rows: Object.fromEntries(back.map((x: any) => [x.name, { model: x.agentConfig?.model ?? null, modelId: x.modelId ?? null, modelOverride: x.modelOverride ?? null, remoteAgents: x.remoteAgents ?? null }])) };
+    save("次の版の読み直し（session）", r.newReread);
+    for (const n of ["s-pick", "s-unlisted", "s-def", "cx"]) {
+      assert.equal(f(n).modelId, [...sessions, ...others].find((x: any) => x.name === n)!.modelId, `${n}: modelId が元へ戻る`);
+      assert.equal(f(n).modelOverride, [...sessions, ...others].find((x: any) => x.name === n)!.modelOverride, `${n}: modelOverride が元へ戻る`);
+    }
+    assert.deepEqual(f("s-pick").remoteAgents, RA, "remoteAgents が元へ戻る（落ちていない）");
+    assert.deepEqual(f("cx").remoteAgents, RA, "codex の remoteAgents が元へ戻る");
+    assert.deepEqual(f("s-remote-only").remoteAgents, RA);
+    r.madeByOld = { agentConfig: f("made-by-old").agentConfig ?? null, modelId: f("made-by-old").modelId ?? null, modelOverride: f("made-by-old").modelOverride ?? null };
+    save("v0.1.121 が作った session を次の版が読んだ後（モデルの扱い）", r.madeByOld);
+
+    const NN = (await modules(NEW_ROOT));
+    const newAg = NN.named.createNamedAgentStore({ dir, log: () => {} });
+    const ag2 = (await newAg.list()).map((a: any) => ({ id: a.id, defaultModelId: a.defaultModelId ?? null }));
+    const def2 = await newAg.defaultId();
+    r.agentsNewReread = { rows: ag2, default: def2 };
+    save("次の版の読み直し（agents）", r.agentsNewReread);
+    for (const a of agents.agents) assert.equal(ag2.find((x: any) => x.id === a.id)?.defaultModelId, a.defaultModelId, `${a.id}: defaultModelId が元へ戻る`);
+    assert.equal(ag2.find((x: any) => x.id !== undefined && !agents.agents.some((o) => o.id === x.id))?.defaultModelId, null, "v0.1.121 が足した行は defaultModelId が無い（モデル未定。黙って別の値にならない）");
+    assert.equal(def2, "a-two", "戻した間に変えた既定を次の版が読む");
+
+    const remNew = viewOf((await remRows(NEW_ROOT)).mgr);
+    r.remotesNewReread = remNew;
+    save("次の版の読み直し（remotes）", remNew);
+    assert.deepEqual(remNew.map((x: any) => x.remote_id), [rid], "行は残る");
+    assert.deepEqual([remNew[0].pluginId, remNew[0].modelId], [null, null], "落ちた pluginId・modelId は戻らない（今の動き。選択なしの remote として読む）");
+
+    // journal の続き: 戻した間の変更（既定の変更・行の追加）と食い違わないか
+    const H = NN.handover.createAgentDeleteHandover({ dir, log: () => {} });
+    const res = await H.resume();
+    const agFinal = rj(join(dir, "agents.json"));
+    const sFinal = rj(join(dir, "sessions.json"));
+    r.journalResume = { res, rows: agFinal.agents.map((a: any) => a.id), default: agFinal.defaultAgentId, sGone: { agentId: sFinal.find((x: any) => x.name === "s-gone")?.agentId, modelId: sFinal.find((x: any) => x.name === "s-gone")?.modelId ?? null, model: sFinal.find((x: any) => x.name === "s-gone")?.agentConfig?.model ?? null }, journalLeft: existsSync(join(dir, "agent-delete-journal.json")) ? Object.keys(rj(join(dir, "agent-delete-journal.json")).entries) : "(file 無し)" };
+    save("journal の続き（戻した間の変更あり）", r.journalResume);
+    assert.equal(res.blocked, null, "続きは止まらない");
+    assert.ok(!agFinal.agents.some((a: any) => a.id === "a-gone"), "削除の続きで a-gone の行が消える");
+    assert.ok(agFinal.agents.some((a: any) => a.name === "added-by-old"), "戻した間に足した行は消えない");
+    assert.equal(sFinal.find((x: any) => x.name === "s-gone").agentId, "claude", "計画の移しが続きで済む");
+    assert.ok(sFinal.some((x: any) => x.name === "made-by-old"), "戻した間に作った session は消えない");
+    // 今の動き: 戻した間に利用者が変えた既定（a-two）を、journal の計画の既定（claude）が上書きする
+    assert.equal(agFinal.defaultAgentId, "claude", "今の動き: 続きは、戻した間に変えた既定（a-two）でなく、計画の時の既定（claude）にする");
     r.done = true;
   } catch (e) { r.error = String(e); save("途中の記録（失敗）", r); throw e; } finally { save("全体", r); await rm(dir, { recursive: true, force: true }); void seedUnused; }
 });

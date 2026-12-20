@@ -11,7 +11,7 @@ const dir = resolve(process.env.VMIX_DIR ?? join(repo, ".vmix"));
 // 公開版の固定。npm は版と integrity（取得した中身がこの値と違えば失敗）、tag は commit（tag が付け替えられても失敗）
 const TAG = "v0.1.121", TAG_COMMIT = "a6fdcaf7362279a00d543a2c7c25337e0f63ce35", NPM_VERSION = "0.13.0";
 const NPM_INTEGRITY = "sha512-BFjwLpDs0Nh7exY+gzs8GCJB+Duaui1gNlhCQyCRz5wxMhyjCeloUUIVWgEt3dY8qY4KNjvsF2jnH6xzMyP5wg==";
-const FILES = ["mix.test.ts", "rollback.test.ts"];
+const FILES = ["mix.test.ts", "rollback.test.ts", "records.test.ts"];
 const t0 = Date.now();
 const sh = (cmd, args, cwd = repo, env = {}) => execFileSync(cmd, args, { cwd, stdio: "inherit", env: { ...process.env, ...env } });
 const fail = (m) => { console.error(`失敗（skip にしない）: ${m}`); process.exit(1); };
