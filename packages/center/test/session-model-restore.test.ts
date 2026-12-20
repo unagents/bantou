@@ -183,3 +183,26 @@ test("前の版が記録を書き直した後（agentConfig.model だけ替え�
   assert.ok(["opus", "haiku"].includes(String(b.agentConfig.get("p1")?.model)));
   assert.equal(view(b.mgr, "p1").modelListed, true);
 });
+
+test("名前の形: 一覧の無い種類（JAI）は 200 文字・変わった文字（. _ [ ] -）の名前を値のまま通し・起こし直しても保つ。形が不正・201 文字は全ての種類で断る", async () => {
+  resetDefs();
+  const a = build();
+  await a.mgr.create({ name: "j", agentId: "jai", start: false });
+  await a.mgr.create({ name: "c", agentId: "claude", start: false });
+  const odd = "m.o_d[1m]-x" + "y".repeat(189);
+  assert.equal(odd.length, 200);
+  await a.mgr.setModel("j", odd);
+  assert.equal(a.agentConfig.get("j")?.model, odd);
+  await a.mgr.setModel("j", "v1.5_[1m]-z");
+  assert.equal(a.agentConfig.get("j")?.model, "v1.5_[1m]-z");
+  for (const n of ["j", "c"]) {
+    await assert.rejects(a.mgr.setModel(n, "m".repeat(201)), /長すぎる/);
+    for (const bad of ["-x", "a b", "a;rm", "a\nb", "日本語"]) await assert.rejects(a.mgr.setModel(n, bad), /英数字と/, `${n}: ${JSON.stringify(bad)}`);
+  }
+  assert.equal(a.agentConfig.get("j")?.model, "v1.5_[1m]-z", "断った後も値は変わらない");
+  // 再起動の後も保つ
+  const rows = ((await a.store.load()) as SavedSession[]).concat((await a.agentStore.load()) as SavedSession[]);
+  const b = await reboot(rows);
+  assert.equal(b.agentConfig.get("j")?.model, "v1.5_[1m]-z");
+  assert.ok(restoredLog(b, "j"));
+});
