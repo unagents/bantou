@@ -218,6 +218,41 @@ test("file: 置き換わった・縮んだ・消えて出来直した時は、�
   assert.deepEqual((await tail.read()).lines, ["again"]);
 });
 
+test("file: 消えて、同じ inode のまま中身が変わって戻った時は、頭から読む（inode の再利用）", async (t) => {
+  const dir = tmp(t);
+  const path = join(dir, "a.jsonl");
+  writeFileSync(path, "1\n2\n");
+  const tail = createRolloutTail(path);
+  assert.deepEqual((await tail.read()).lines, ["1", "2"]);
+  renameSync(path, join(dir, "gone"));
+  assert.equal((await tail.read()).ok, false);
+  writeFileSync(join(dir, "gone"), "again\n"); // 同じ inode のまま作り直した形（消して作ると同じ番号が再び割り当たる事が在る）
+  renameSync(join(dir, "gone"), path);
+  assert.deepEqual((await tail.read()).lines, ["again"]);
+});
+
+test("file: 消えずに同じ inode のまま、読む前に中身が書き換わっていた時も、頭から読む", async (t) => {
+  const path = join(tmp(t), "a.jsonl");
+  writeFileSync(path, "1\n2\n");
+  const tail = createRolloutTail(path);
+  assert.deepEqual((await tail.read()).lines, ["1", "2"]);
+  writeFileSync(path, "aa\nbb\ncc\n"); // 同じ inode・大きさは前より大きい
+  assert.deepEqual(await tail.read(), { ok: true, replaced: true, lines: ["aa", "bb", "cc"] });
+});
+
+test("file: 追記だけの時は、同じ行を 2 度返さない", async (t) => {
+  const path = join(tmp(t), "a.jsonl");
+  writeFileSync(path, "1\n");
+  const tail = createRolloutTail(path);
+  assert.deepEqual(await tail.read(), { ok: true, replaced: false, lines: ["1"] });
+  assert.deepEqual(await tail.read(), { ok: true, replaced: false, lines: [] });
+  appendFileSync(path, "2\n");
+  assert.deepEqual(await tail.read(), { ok: true, replaced: false, lines: ["2"] });
+  appendFileSync(path, "3\n4\n");
+  assert.deepEqual(await tail.read(), { ok: true, replaced: false, lines: ["3", "4"] });
+  assert.deepEqual((await tail.read()).lines, []);
+});
+
 test("file: 長すぎる行は持たずに飛ばし、次の行から読む", async (t) => {
   const path = join(tmp(t), "a.jsonl");
   const tail = createRolloutTail(path, { maxLineBytes: 10 });

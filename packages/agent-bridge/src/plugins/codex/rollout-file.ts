@@ -78,6 +78,8 @@ export const MAX_LINE_BYTES = 8 * 1024 * 1024;
 /** 最初に読む時、大きい file は末尾のこの分だけを読む（先頭の 1 行は別に読む）。 */
 export const FIRST_READ_BYTES = 4 * 1024 * 1024;
 const CHUNK_BYTES = 256 * 1024;
+/** 同じ file か見分けるために覚える、先頭の byte 数。 */
+const HEAD_BYTES = 64;
 
 export interface TailRead {
   /** file が在って読めた。 */
@@ -95,7 +97,9 @@ export interface RolloutTail {
 export function createRolloutTail(path: string, opts: { maxLineBytes?: number; firstReadBytes?: number } = {}): RolloutTail {
   const maxLine = opts.maxLineBytes ?? MAX_LINE_BYTES;
   const firstRead = opts.firstReadBytes ?? FIRST_READ_BYTES;
-  let file: { dev: number; ino: number } | null = null;
+  let file: { dev: number; ino: number; mtimeMs: number } | null = null;
+  /** 読んだ時の先頭の byte。inode が同じでも先頭が違えば、作り直された別の file とみなす。 */
+  let head: Buffer = Buffer.alloc(0);
   let offset = 0;
   let held: Buffer[] = [];
   let heldBytes = 0;
@@ -134,6 +138,16 @@ export function createRolloutTail(path: string, opts: { maxLineBytes?: number; f
       if (firstLineOnly && lines.length > 0) return;
     }
   };
+  const readHead = async (fh: FileHandle, size: number): Promise<Buffer> => {
+    const buf = Buffer.alloc(Math.min(HEAD_BYTES, size));
+    const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
+    return buf.subarray(0, bytesRead);
+  };
+  const forget = (): void => {
+    file = null;
+    head = Buffer.alloc(0);
+    restart();
+  };
   const restart = (): void => {
     offset = 0;
     held = [];
@@ -148,13 +162,14 @@ export function createRolloutTail(path: string, opts: { maxLineBytes?: number; f
       let fh: FileHandle | null = null;
       try {
         const before = await stat(path);
-        if (file && before.ino === file.ino && before.dev === file.dev && before.size === offset) return { ok: true, replaced, lines };
+        if (file && before.ino === file.ino && before.dev === file.dev && before.size === offset && before.mtimeMs === file.mtimeMs) return { ok: true, replaced, lines };
         fh = await open(path, "r");
         const st = await fh.stat();
-        replaced = file !== null && (st.ino !== file.ino || st.dev !== file.dev || st.size < offset);
+        // inode は、消して作り直すと同じ番号が再び割り当たる事がある。先頭の byte でも照らす。
+        replaced = file !== null && (st.ino !== file.ino || st.dev !== file.dev || st.size < offset || !(await readHead(fh, st.size)).subarray(0, head.length).equals(head));
         if (replaced) restart();
         const first = file === null || replaced;
-        file = { dev: st.dev, ino: st.ino };
+        file = { dev: st.dev, ino: st.ino, mtimeMs: st.mtimeMs };
         if (first && st.size > firstRead) {
           const head: string[] = [];
           await readTo(fh, st.size - firstRead, head, true);
@@ -164,8 +179,11 @@ export function createRolloutTail(path: string, opts: { maxLineBytes?: number; f
           skipping = true; // 途中から読むので、最初の改行までは捨てる
         }
         await readTo(fh, st.size, lines);
+        head = await readHead(fh, st.size);
         return { ok: true, replaced, lines };
-      } catch {
+      } catch (e) {
+        // file が消えた: 次に現れる物は、同じ inode でも別の file。頭から読む。
+        if ((e as NodeJS.ErrnoException)?.code === "ENOENT") forget();
         return { ok: false, replaced, lines }; // 無い・読めない: 次に再試行する（読めた分は offset が進んでいる）
       } finally {
         await fh?.close().catch(() => {});
