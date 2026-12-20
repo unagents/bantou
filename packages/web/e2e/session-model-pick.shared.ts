@@ -26,6 +26,8 @@ for (const [label, size] of sizes) {
     await expect(sel).toHaveValue("opus");
     const box = await sel.boundingBox();
     expect(box!.x + box!.width).toBeLessThanOrEqual(size.width);
+    // wide enough to read the name: at phone width the buttons go to the next line
+    expect(box!.width).toBeGreaterThanOrEqual(190);
     await dlg.getByTestId("settings-model-save").click();
     await expect(dlg.getByTestId("settings-model-current")).toContainText("Opus");
     expect(stack.mutations.filter((x) => x.name === "setSessionModel").map((x) => x.variables.model)).toEqual(["opus"]);
@@ -43,7 +45,7 @@ test("a saved model not in the list is shown as unusable and not replaced", asyn
   await page.getByTestId("session-settings-open").first().click();
   const dlg = page.getByRole("dialog").last();
   await expect(dlg.getByTestId("settings-model-input-select")).toHaveValue("retired-1");
-  await expect(dlg.getByTestId("settings-model-input-notice")).toContainText("今は使えません");
+  await expect(dlg.getByTestId("settings-model-input-notice")).toHaveText("このモデルは、いま選べるモデルの一覧にありません。選び直してください");
   await expect(dlg.getByTestId("settings-model-save")).toBeDisabled();
 });
 }

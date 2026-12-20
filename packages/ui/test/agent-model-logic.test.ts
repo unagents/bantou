@@ -8,7 +8,7 @@ describe("agent-model-logic", () => {
     assert.equal(isOrphan("gone", list), true);
     assert.equal(isOrphan("opus", list), false);
     assert.equal(isOrphan(null, list), false);
-    assert.ok((modelNotice({ viaModels: true, available: true, value: "gone", list }))!.includes("「gone」は今は使えません"));
+    assert.equal(modelNotice({ viaModels: true, available: true, value: "gone", list }), "このモデルは、いま選べるモデルの一覧にありません。選び直してください");
     assert.equal(modelNotice({ viaModels: true, available: true, value: "opus", list }), null);
   });
   test("changing the agent takes the new agent's default; the same agent keeps the choice", () => {
@@ -27,6 +27,6 @@ describe("agent-model-logic", () => {
   test("the kind's saved model: undecided / not in the list", () => {
     const kind = { catalogAvailable: true } as never;
     assert.ok((modelNotice({ viaModels: false, available: true, value: null, list: [], kind, current: { id: null, usable: null } }))!.includes("未定"));
-    assert.ok((modelNotice({ viaModels: false, available: true, value: "z", list: [], kind, current: { id: "z", usable: false } }))!.includes("一覧に無い"));
+    assert.ok((modelNotice({ viaModels: false, available: true, value: "z", list: [], kind, current: { id: "z", usable: false } }))!.includes("「z」は、いま選べるモデルの一覧にありません"));
   });
 });

@@ -51,6 +51,8 @@ export function sessionModelCreateTests(sizes: readonly (readonly [string, { wid
         await dlg.getByTestId("add-create").click();
         await expect(dlg.getByTestId("add-action-error")).toHaveText(text);
         await expect(dlg.getByTestId("add-action-error")).not.toContainText("raw");
+        // the reason is under the button at the dialog's end: it is brought into view
+        await expect(dlg.getByTestId("add-action-error")).toBeInViewport({ ratio: 0.9 });
         await expect(dlg.getByTestId("add-name")).toHaveValue("made1");
         await expect(dlg.getByTestId("add-model-select")).toHaveValue("opus");
         await expect(dlg.getByTestId("add-create")).toBeEnabled();

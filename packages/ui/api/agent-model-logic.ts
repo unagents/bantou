@@ -18,9 +18,9 @@ export function modelNotice(o: { viaModels: boolean; available: boolean; value: 
   const c = o.current;
   if (c && o.kind?.catalogAvailable) {
     if (!c.id) return "既定のモデルが未定です。選び直してください";
-    if (c.usable === false) return `今のモデル「${c.id}」は選べる一覧に無いです。選び直してください`;
+    if (c.usable === false) return `今のモデル「${c.id}」は、いま選べるモデルの一覧にありません。選び直してください`;
   }
-  if (o.viaModels && o.available && isOrphan(o.value, o.list)) return `今のモデル「${o.value}」は今は使えません（一覧に無い）。選び直してください`;
+  if (o.viaModels && o.available && isOrphan(o.value, o.list)) return "このモデルは、いま選べるモデルの一覧にありません。選び直してください";
   return null;
 }
 

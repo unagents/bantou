@@ -57,8 +57,9 @@ const noticeId = useId();
         :data-testid="`${testid}-select`"
         @change="value = ($event.target as HTMLSelectElement).value || null"
       >
-        <option value="" disabled>{{ required ? "選んでください" : "既定" }}</option>
-        <option v-if="orphan" :value="value!" disabled>{{ value }}（今は使えない）</option>
+        <!-- only while nothing is chosen: next to a chosen model it would be a "既定" that cannot be picked -->
+        <option v-if="!value" value="" disabled>{{ required ? "選んでください" : "既定" }}</option>
+        <option v-if="orphan" :value="value!" disabled>{{ value }}</option>
         <option v-for="i in items" :key="i.value" :value="i.value" :disabled="i.disabled">{{ i.label }}</option>
       </select>
       <p v-if="notice" :id="noticeId" class="text-cork-warning-text text-xs" :data-testid="`${testid}-notice`">{{ notice }}</p>

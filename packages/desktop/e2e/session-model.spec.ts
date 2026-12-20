@@ -166,7 +166,7 @@ test.describe("session model (W33)", () => {
     await page.evaluate(() => { (window as unknown as { __BANTOU_MOCK__: { agentsModel: boolean } }).__BANTOU_MOCK__.agentsModel = true; });
     await putSession(page, { name: "ask1", activity: "needs-input", model: null });
     let dlg = await openSettings(page, "ask1");
-    await expect(dlg.getByTestId("settings-model-restart-blocked")).toContainText("今は起こし直せない（許可や問いの返答待ち（needs-input））");
+    await expect(dlg.getByTestId("settings-model-restart-blocked")).toContainText("今は起こし直せない（許可や問いの返答待ち）。次の起動から反映する");
     await page.keyboard.press("Escape");
     await putSession(page, { name: "rf1", model: null });
     await withMock(page, (m) => { m.setModelRestartRefusal = "未完了の remote の指示が 1 件ある。終わってから申告する"; });
