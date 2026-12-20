@@ -387,7 +387,7 @@ export function registerSessionTools(server: McpServer, deps: { remotes: RemoteM
   }
   const sendHandler = (args: Omit<RemoteSendInput, "owner">): Promise<ToolResult> =>
     guard(async () => {
-      const r = await remotes.send({ owner, server: args.server, prompt: args.prompt, ...(args.model ? { model: args.model } : {}) });
+      const r = await remotes.send({ owner, server: args.server, prompt: args.prompt, ...(args.model ? { model: args.model } : {}), ...(args.agent !== undefined ? { agent: args.agent } : {}), ...(args.model_id !== undefined ? { model_id: args.model_id } : {}) });
       return json(r);
     });
   server.registerTool(
@@ -395,7 +395,7 @@ export function registerSessionTools(server: McpServer, deps: { remotes: RemoteM
     {
       title: "remote-cap へ指示",
       description:
-        "server に worker の起動（launch）を送る。server は agent-messenger の名前（そのまま宛先）。parent-id にはこの session の cap の名前（<session 名>-cap）が入り、本文に server・worker の指定は入らない。model を省くと launch に model を入れない（server は --model を付けない）。center の居場所（届く address の候補の全部）も一緒に送り、worker の tracker が届く 1 個を選んでそこへ書く。返り値は送った事だけ { remote_id, server, model, sent: true }。worker の結果・report・質問は server から cap の名前（この session）に直接届く（center は転送しない）。worker の動きは remote_list / remote_wait（ws がつながっている間は running / 切れて 15 秒で止まっている。旧い server は最後の書き込みから 60 秒）。この session に使う server の範囲（settings.servers）の外の server には送れない。center の ws の宛先が決まらない（center に届く address の候補が 0 個: loopback で待ち受けていて config の publicHost も無い）時は送らず error。center 共通の設定の workerArgs（worker の claude に足す引数）を引数に分けられない（閉じていない引用符・NUL）時も launch を送らず error",
+        "server に worker の起動（launch）を送る。server は agent-messenger の名前（そのまま宛先）。parent-id にはこの session の cap の名前（<session 名>-cap）が入り、本文に server・worker の指定は入らない。model を省くと launch に model を入れない（server は --model を付けない）。agent（plugin の id）と model_id（その agent の選べるモデルの id）を指すと、その agent で worker を動かす launch を送る（agent を指す時は model_id が必須で model とは一緒に使えない）。server が server-info でその agent を今動かせると答え、モデルの一覧に model_id が在る時だけ送る。動かせない・分からない（古い server など）・model_id が一覧に無い時は送らず error（Claude や別のモデルに替えない）。error には、その server で今使える agent と model_id を添える。agent を省けば今までと同じ（Claude の経路）。center の居場所（届く address の候補の全部）も一緒に送り、worker の tracker が届く 1 個を選んでそこへ書く。返り値は送った事だけ { remote_id, server, model, sent: true }。worker の結果・report・質問は server から cap の名前（この session）に直接届く（center は転送しない）。worker の動きは remote_list / remote_wait（ws がつながっている間は running / 切れて 15 秒で止まっている。旧い server は最後の書き込みから 60 秒）。この session に使う server の範囲（settings.servers）の外の server には送れない。center の ws の宛先が決まらない（center に届く address の候補が 0 個: loopback で待ち受けていて config の publicHost も無い）時は送らず error。center 共通の設定の workerArgs（worker の claude に足す引数）を引数に分けられない（閉じていない引用符・NUL）時も launch を送らず error",
       inputSchema: remoteSendSchema,
     },
     sendHandler,

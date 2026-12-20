@@ -184,8 +184,8 @@ test("2.1.0: launch に center を載せる（ws は載せたまま）。center-
   assert.deepEqual(info!.body, { protocol: "bantou", callType: "status", order: "center-info", center });
   assert.ok(isServerMessage(info!.body));
   assert.equal(info!.to, "srv");
-  assert.deepEqual(info!.meta, { protocol: "bantou", version: "2.4.0" });
-  assert.deepEqual(launch!.meta, { protocol: "bantou", version: "2.4.0" });
+  assert.deepEqual(info!.meta, { protocol: "bantou", version: "2.5.0" });
+  assert.deepEqual(launch!.meta, { protocol: "bantou", version: "2.5.0" });
   await link.close();
 });
 
@@ -477,7 +477,7 @@ test("2.4.0 変える口: 成功は答えの値を返し、server-info の控え
   assert.equal(typeof body.requestId, "string");
   assert.ok((body.requestId as string).length > 0);
   assert.deepEqual(body, { protocol: "bantou", callType: "invoke", order: "max-parallel", requestId: body.requestId, maxParallel: 10 });
-  assert.deepEqual(sent.meta, { protocol: "bantou", version: "2.4.0" });
+  assert.deepEqual(sent.meta, { protocol: "bantou", version: "2.5.0" });
   const next = { setting: 10, default: 6, effective: 10 };
   client.inbound({ from_name: "srv", text: mpReply(String(body.requestId), next) });
   assert.deepEqual(await p, { server: "srv", ok: true, maxParallel: next });
