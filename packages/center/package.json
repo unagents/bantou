@@ -12,7 +12,7 @@
     "dist"
   ],
   "scripts": {
-    "build": "node scripts/gen-instructions.mjs && tsc",
+    "build": "node scripts/gen-instructions.mjs && tsc -p tsconfig.json",
     "build:bin": "node scripts/gen-instructions.mjs && bun scripts/build-bin.ts",
     "dev": "node --import tsx src/cli.ts",
     "test": "node scripts/test.mjs",

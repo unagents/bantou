@@ -46,7 +46,7 @@ bantou-center [--config <path>] [--transport stdio|http] [--port <n>] [--bind <a
 Claude Code への登録例:
 
 ```bash
-claude mcp add center -- node /path/to/packages/center/dist/cli.js --config ~/.config/bantou/center.json
+claude mcp add center -- node --import tsx /path/to/packages/center/src/cli.ts --config ~/.config/bantou/center.json
 ```
 
 stdout は MCP の通信路。ログは全て stderr に出る。
