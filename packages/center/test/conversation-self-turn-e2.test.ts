@@ -114,7 +114,7 @@ test("result の後に遅れて来た同じ turn の断片・replay・system の
 
 test("center の send の turn は今まで通り（busy → ready）", async () => {
   const t = await setup();
-  assert.equal(t.s.send("hello"), true);
+  assert.equal(await t.s.send("hello"), true);
   t.feed(asst("m1"));
   t.feed(result);
   assert.deepEqual(t.states, ["ready", "busy", "ready"]);

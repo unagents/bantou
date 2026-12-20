@@ -93,7 +93,7 @@ describe("起動前の abort の競り合い（実 process）", () => {
     const exe = await script("mark-i", `setInterval(()=>{},1000);`);
     const ac = new AbortController();
     setTimeout(() => ac.abort(), 50);
-    const { end } = await drive(exe, { mode: "interactive", input: { text: "hi" } }, { MARK: mark }, ac.signal, 300);
+    const { end } = await drive(exe, { mode: "interactive", input: { text: "" } }, { MARK: mark }, ac.signal, 300);
     await sleep(500);
     assert.equal(end.outcome, "cancelled");
     assert.equal(await exists(mark), false, "遅れて子が起きた: " + (await readFile(mark, "utf8").catch(() => "")));

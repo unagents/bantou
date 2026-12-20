@@ -137,7 +137,7 @@ test("codex: 画像は UserInput の localImage、画像以外は path の文で
   stops.push(() => c.stop());
   assert.deepEqual(await c.start(), { ok: true });
   const att = await resolveAttachments({ workspace: WS, session: "sess", ids: ["20261214-100000-01.png", "doc.pdf"] });
-  assert.equal(c.send("見て", undefined, att), true);
+  assert.equal(await c.send("見て", undefined, att), true);
   await until(() => starts.length >= 1);
   assert.deepEqual(starts[0].input, [
     { type: "localImage", path: join(WS, "sess", "attachments", "20261214-100000-01.png") },
@@ -189,7 +189,7 @@ test("I12 codex: 文が空で画像だけなら input は localImage だけ", as
   stops.push(() => c.stop());
   assert.deepEqual(await c.start(), { ok: true });
   const att = await resolveAttachments({ workspace: WS, session: "sess", ids: ["20261214-100000-01.png"] });
-  assert.equal(c.send("", undefined, att), true);
+  assert.equal(await c.send("", undefined, att), true);
   await until(() => starts.length >= 1);
   assert.deepEqual(starts[0].input, [{ type: "localImage", path: join(WS, "sess", "attachments", "20261214-100000-01.png") }]);
 });

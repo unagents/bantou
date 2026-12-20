@@ -52,7 +52,7 @@ function codexConversation(o: CodexConversationSupervisorOptions, onFirstMessage
   });
   return {
     start: () => inner.start(),
-    send: (text, from, attachments) => inner.send(text, from, attachments),
+    send: (text, from, attachments) => Promise.resolve(inner.send(text, from, attachments)),
     interrupt: () => inner.interrupt(),
     setModel: (m) => inner.setModel(m),
     setPermissionMode: (m) => inner.setPermissionMode(m),
