@@ -1028,6 +1028,8 @@ export function createSessionManager(opts: {
 
   /** restore の途中で、まだ起こしていない sessions.json の記録。途中の保存（会話の印など）が、後ろの session の記録（settings の mcpServers・memory）を落とさないよう、一緒に書く。 */
   const restorePending = new Set<SavedSession>();
+  /** 起動の入口の検査（一覧に無いモデルを断る）。restore も同じ物を通す（後ろの guardModel で入る）。 */
+  const guardModelRef: { fn: (name: string) => void } = { fn: () => {} };
   /** agent-sessions.json に使える agent の記録を書いた事があるか（全部消えた時も書き直す）。 */
   let agentDirty = false;
   /** 待たずに投げた保存（会話の id）。center の終わりで flushPersists が待つ。 */
@@ -1852,6 +1854,7 @@ export function createSessionManager(opts: {
           } catch (e) {
             log(`app 再起動の起動の指示を作れない（指示なしで起こす）: ${s.name} ${e instanceof Error ? e.message : String(e)}`);
           }
+          guardModelRef.fn(s.name);
           await startWith(s.name, resumeOpts(s), run);
           log(`session 復帰: ${s.name} (${s.path})`);
         } catch (e) {
@@ -2867,6 +2870,7 @@ export function createSessionManager(opts: {
       const why = launchRefusal(agentOf(rec.agent), rec.modelId, typeof rec.agentConfig?.model === "string" ? rec.agentConfig.model : null);
       if (why) throw new Error(why);
     };
+    guardModelRef.fn = guardModel;
     const { wake, restartFresh, start, setModel } = manager;
     manager.start = async (name, o) => { guardModel(name); return start(name, o); };
     manager.wake = async (name) => { guardModel(name); return wake(name); };
