@@ -59,7 +59,7 @@ async function run<T>(fn: () => Promise<T> | T): Promise<T> {
     return await fn();
   } catch (e) {
     if (e instanceof GraphQLError) throw e;
-    throw new GraphQLError(e instanceof Error ? e.message : String(e), { extensions: { code: "OPERATION_FAILED" } });
+    throw opFailed(e);
   }
 }
 
