@@ -31,8 +31,8 @@ jobs:
         run: |
           echo "checkout=$(git rev-parse HEAD)"
           npm install --global --no-fund --no-audit "bun@$BUN_VERSION"
-      - name: 検査の script の確かめ（合成の良い例・悪い例）
-        run: node --test .github/smoke/smoke.test.mjs
+      - name: 検査の script の確かめ（合成の良い例・悪い例）・公開する package.json の形
+        run: node --test .github/smoke/smoke.test.mjs .github/smoke/pack-manifest.test.mjs
       - name: 導入
         run: bash .github/smoke/run.sh server prepare
       - name: npm pack

@@ -24,7 +24,8 @@
     "typecheck": "nuxt prepare && tsc --noEmit -p tsconfig.json && nuxt typecheck",
     "e2e": "VITE_BANTOU_E2E=1 nuxt build && playwright test",
     "test:pack": "node --import tsx scripts/pack-check.ts",
-    "prepack": "nuxt build"
+    "prepack": "npm run build && node ../../scripts/pack-manifest.mjs prepare",
+    "postpack": "node ../../scripts/pack-manifest.mjs restore"
   },
   "engines": {
     "node": ">=22"

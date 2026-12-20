@@ -20,7 +20,8 @@
   "scripts": {
     "build": "node scripts/copy-protocol.mjs && node scripts/gen-instructions.mjs && nuxt build",
     "dev": "node scripts/copy-protocol.mjs && node scripts/gen-instructions.mjs && nuxt build && node bin/bantou.mjs",
-    "prepack": "node scripts/copy-protocol.mjs && node scripts/gen-instructions.mjs && nuxt build",
+    "prepack": "npm run build && node ../../scripts/pack-manifest.mjs prepare",
+    "postpack": "node ../../scripts/pack-manifest.mjs restore",
     "test": "node ../../scripts/test-guard/run.mjs node --import tsx --test --test-timeout=60000 \"test/**/*.test.ts\"",
     "typecheck": "nuxt prepare && tsc --noEmit -p tsconfig.json"
   },
