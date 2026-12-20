@@ -1368,7 +1368,7 @@ export class MockBantou {
             if (!this.agents112 && this.namedAgents && (/\bisNewSessionDefault\b/.test(query) || op === "SetDefaultAgent" || (/\bcolor\b/.test(query) && /NamedAgent|CheckAgentLogin/.test(op)))) {
               throw new MockGqlError('Cannot query field "color" on type "NamedAgent".', "GRAPHQL_VALIDATION_FAILED");
             }
-            if (!this.agentsModel && (/\bdefaultModelId\b|\bdefaultModelUsable\b/.test(query) || op === "AgentModels")) {
+            if (!this.agentsModel && op !== "RemoteAgentServers" && (/\bdefaultModelId\b|\bdefaultModelUsable\b/.test(query) || op === "AgentModels")) {
               throw new MockGqlError('Cannot query field "defaultModelId" on type "NamedAgent".', "GRAPHQL_VALIDATION_FAILED");
             }
             if (!this.agentsV2 && this.namedAgents && /\bloginStatus\b/.test(query) && op !== "SubmitAgentCredential") {
