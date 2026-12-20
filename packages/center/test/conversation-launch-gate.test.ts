@@ -8,7 +8,7 @@ import { createBufferBudget } from "../src/conversation/buffer-budget.js";
 import { createConversationHub } from "../src/conversation/conversation-hub.js";
 import { createAskBroker } from "../src/conversation/ask-broker.js";
 import { createProcessGuard, lockFileIn } from "../src/conversation/process-guard.js";
-import { createConversationSupervisor } from "../src/conversation/conversation-supervisor.js";
+import { createConversationSupervisor } from "./helpers/claude-conversation.js";
 import { createTrustStore, conversationJsonlPath, runLaunchGate, GATE_OWNER_TOOL, GATE_TRUST_TOOL } from "../src/conversation/launch-gate.js";
 import type { ClaudeStreamDriverOptions } from "../src/conversation/claude-stream-driver.js";
 
@@ -60,7 +60,7 @@ function supervisor(t: ReturnType<typeof setup>, extra: { addDirs?: string[] } =
     guard: t.guard,
     hub: t.hub,
     budget: t.budget,
-    claudePath: "never-run",
+    claudePath: process.execPath,
     cwd: t.work,
     env: {},
     driverFactory: f.factory,
@@ -102,7 +102,7 @@ test("信頼するで起動し、center の記録（0600・agent ごと）に残
   assert.equal(statSync(t.trustFile).mode & 0o777, 0o600);
   assert.equal(await t.store.trusts("other-agent", t.work), false);
   const b = createConversationSupervisor({
-    session: "sess2", guard: t.guard, hub: t.hub, budget: t.budget, claudePath: "never-run", cwd: t.work, env: {},
+    session: "sess2", guard: t.guard, hub: t.hub, budget: t.budget, claudePath: process.execPath, cwd: t.work, env: {},
     driverFactory: countingFactory().factory,
     preflight: (signal) => runLaunchGate({ agent: "default", configDir: t.config, cwd: t.work, store: t.store, broker: t.broker, signal }),
   });
