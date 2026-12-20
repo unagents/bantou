@@ -38,7 +38,7 @@ export type RemoteEnv = {
   /** The settings dialog is closed and opened again (what was saved is read back). */
   reopen(name: string): Promise<Locator>;
 };
-type Expect = (v: any) => any;
+type Expect = ((v: any) => any) & { poll(fn: () => any): any };
 type Reg = (title: string, fn: (env: RemoteEnv) => Promise<void>) => void;
 
 const TID = (s: string) => `settings-remote-agent${s ? "-" + s : ""}`;
@@ -168,7 +168,7 @@ export function remoteAgentTests(reg: Reg, expect: Expect, shot: (name: string) 
     await expect(sec.getByTestId(TID("state-srv1"))).not.toContainText("[unreachable]");
   });
 
-  const checkingServers = (): RemoteServer[] => [{ ...REMOTE_SERVERS[0], state: "checking", agents: null }, REMOTE_SERVERS[1]];
+  const checkingServers = (): RemoteServer[] => [{ ...REMOTE_SERVERS[0]!, state: "checking", agents: null }, REMOTE_SERVERS[1]!];
 
   reg("checking: shown while the answer is awaited, then usable without a re-read", async (env) => {
     const dlg = await env.open("rc1", { servers: checkingServers(), selections: [{ server: "srv1", pluginId: "claude", modelId: "sonnet", state: "checking", message: null }] });
