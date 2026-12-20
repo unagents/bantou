@@ -8,6 +8,8 @@ import { log as defaultLog, type Logger } from "../log.js";
 import { CODEX_WORDING } from "./codex/wording.js";
 import type { AgentWording } from "./wording.js";
 import type { AgentCapabilities, AgentId, InteractiveAgentAdapter } from "./types.js";
+import { createBuiltinRegistry, type BuiltinRegistryOptions } from "@agent-hand/bantou-agent-bridge/plugins/builtin";
+import type { AgentRegistry } from "@agent-hand/bantou-agent-bridge/runtime";
 import { MODEL_OPTION, type AgentDescriptor, type AgentOptionSpec, type AgentProbe } from "./descriptor.js";
 import type { ResolvedClaude } from "./claude/path.js";
 import { CLAUDE_HOME, CLAUDE_LOGIN, CLAUDE_SHARED, CLAUDE_VERSION } from "./claude/named.js";
@@ -32,6 +34,24 @@ export const agentOf = (id: AgentId | undefined): AgentId => id ?? DEFAULT_AGENT
 export const isClaudeKind = (id: AgentId | undefined): boolean => agentOf(id) === "claude";
 /** 既定の部品か（agent が未指定の古い記録も既定の部品）。 */
 export const isDefaultAgent = (id: AgentId | undefined): boolean => agentOf(id) === DEFAULT_AGENT;
+
+/**
+ * 共有の組み込み registry（名前・id の取り元。manifest だけを読み、process は起こさない）。
+ * JAI の plugin ができたら、ここへ `sharedRegistry({ jai: createJaiPlugin(...) })` の 1 行で載せる（口 = setSharedRegistryOptions）。
+ */
+let sharedOpts: BuiltinRegistryOptions = {};
+let shared: AgentRegistry | undefined;
+export const sharedRegistry = (): AgentRegistry => (shared ??= createBuiltinRegistry(sharedOpts));
+/** 共有 registry の作り方を差し替える（JAI の plugin を載せる口。次の読みから効く）。 */
+export function setSharedRegistryOptions(o: BuiltinRegistryOptions): void { sharedOpts = o; shared = undefined; }
+
+/** 画面に今出ている名前が、manifest の label と違う種類（利用者に見える値は変えない。違いは報告する）。 */
+const LABEL_KEPT: Readonly<Record<string, string>> = { claude: "Claude" };
+/** 一覧に出す名前: 今の画面の値を正とし、無ければ共有の manifest の label、無ければ能力表の label。 */
+function labelOf(id: AgentId, fallback: string): string {
+  if (LABEL_KEPT[id]) return LABEL_KEPT[id];
+  try { return sharedRegistry().manifest(id).label; } catch { return fallback; }
+}
 
 /** center が使えるエージェントの一覧の 1 件（GraphQL の agents query の元）。 */
 export interface AgentAvailability {
@@ -148,7 +168,7 @@ export function listAgents(): AgentAvailability[] {
     const p: AgentProbe | null = d.probe ? probeOf(d.id) : null;
     // 確かめの無い部品（既定の部品）は、daemon が渡した確かめ元で見る（渡される前は選べる）
     const reason = p ? (p.ok ? null : p.reason) : d.id === DEFAULT_AGENT ? claudeReason() : null;
-    return { id: d.id, label: d.capabilities.label, available: reason === null, reason, capabilities: d.capabilities, options: d.options, login: d.login !== null };
+    return { id: d.id, label: labelOf(d.id, d.capabilities.label), available: reason === null, reason, capabilities: d.capabilities, options: d.options, login: d.login !== null };
   });
 }
 
