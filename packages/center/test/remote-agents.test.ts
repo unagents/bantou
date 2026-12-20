@@ -361,6 +361,8 @@ function fakeClock() {
 const flush = async (): Promise<void> => {
   for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
 };
+/** 完了を条件に待つ（回数で打ち切らない。止まれば test の上限で落ちる）。実際の I/O（保存）を挟む依頼用。 */
+const settle = async <T>(_what: string, p: Promise<T>): Promise<T> => p;
 const until = async (what: string, ok: () => boolean): Promise<void> => {
   for (let i = 0; i < 2_000 && !ok(); i++) await new Promise((r) => setImmediate(r));
   assert.ok(ok(), `待っても起きない: ${what}`);
@@ -725,17 +727,25 @@ async function recorded(remoteAgents: unknown, regs: Reg[] = [{ id: "i1", name: 
   await a.sessions.restore();
   const onDisk = async (): Promise<unknown> => (JSON.parse(await readFile(join(dir, "sessions.json"), "utf8")) as SavedSession[]).find((s) => s.name === "p1")?.remoteAgents;
   /** 1 回送った結果: 断りの種類（選択の断りでない error は "error"）か、届いた launch。 */
-  const go = async (server: string): Promise<unknown> => {
+  /** 直近の go が "error" で終わった時の文（assert の message に出す。断りの種類でない error の中身を見失わない）。 */
+  let lastError = "";
+  /** wait 既定 = now（時計を進めずに済む事を見る。回数で打ち切る）。保存などの実際の I/O を待つ依頼は、完了を条件に待つ物（settle）を渡す。 */
+  const go = async (server: string, wait: typeof now = now): Promise<unknown> => {
     const before = a.launched().length;
-    const why = await now(`${server} への起動の答え`, a.remotes.send({ owner: "p1", server, prompt: "go" })).then(
+    lastError = "";
+    const why = await wait(`${server} への起動の答え`, a.remotes.send({ owner: "p1", server, prompt: "go" })).then(
       () => null,
-      (e: unknown) => (e instanceof RemoteAgentRefusal ? e.kind : "error"),
+      (e: unknown) => {
+        if (e instanceof RemoteAgentRefusal) return e.kind;
+        lastError = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+        return "error";
+      },
     );
     const got = a.launched().slice(before);
     assert.ok(why === null || got.length === 0, `断った時は 0 通: ${server} ${String(why)} ${JSON.stringify(got)}`);
     return why ?? got.map((l) => [l.to, (l.sel as { modelId?: string } | undefined)?.modelId ?? "選択なし"]);
   };
-  return { ...a, onDisk, go };
+  return { ...a, onDisk, go, lastError: () => lastError };
 }
 
 // 行 = session の記録、列 = server の指し方（s1・s2 = 登録の名前、i1・i2 = 登録の id、s9 = 表に居ない名前）
@@ -839,19 +849,21 @@ test("名前に直す間の変更: 選択を保存すればその選択を照ら
     a.broker.onList = undefined;
     await a.sessions.setRemoteAgent("p1", "s2", { pluginId: "codex", modelId: "gpt-x" });
   };
-  assert.deepEqual(await a.go("i2"), [["i2", "gpt-x"]], "待つ間に保存した選択を見落とさない");
+  assert.deepEqual(await a.go("i2", settle), [["i2", "gpt-x"]], `待つ間に保存した選択を見落とさない（error の文: ${a.lastError()}）`);
   await a.sessions.setRemoteAgent("p1", "s2", null);
   a.broker.onList = async () => {
     a.broker.onList = undefined;
     await a.sessions.updateSettings("p1", { servers: ["s1"] });
   };
-  assert.equal(await a.go("s2"), "error");
+  assert.equal(await a.go("s2", settle), "error");
+  assert.match(a.lastError(), /servers に無い: s2/, "範囲から外した断り（待ちの打ち切りで error になった物ではない）");
   await a.sessions.updateSettings("p1", { servers: null });
   a.broker.onList = async () => {
     a.broker.onList = undefined;
     await a.sessions.updateSettings("p1", { servers: ["s1"] });
   };
-  assert.equal(await a.go("i1"), "error", "渡された id が範囲の外になった（名前は範囲の中）");
+  assert.equal(await a.go("i1", settle), "error", "渡された id が範囲の外になった（名前は範囲の中）");
+  assert.match(a.lastError(), /servers に無い: i1/);
   await a.sessions.updateSettings("p1", { servers: null });
   a.broker.down = "connect ECONNREFUSED 127.0.0.1:7899";
   for (const p of ["i1", "s2", "i2"]) assert.equal(await a.go(p), "unreachable", p);
