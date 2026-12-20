@@ -1,7 +1,8 @@
 import { hostname } from "node:os";
 import { routeHookEvents } from "./conversation/hook-routing.js";
 import { createNamedAgentStore } from "./named-agents.js";
-import { migrateAgentsV2, codexExecutableExists } from "./agents-migrate.js";
+import { migrateAgentsV2, fillDefaultModels, codexExecutableExists } from "./agents-migrate.js";
+import { catalogFor, selectionSourceOf } from "./agent-catalogs.js";
 import { settingsHasToken } from "./agent-home-switch.js";
 import { createTrustStore } from "./conversation/launch-gate.js";
 import { createAgentLoginManager } from "./agent-login.js";
@@ -233,9 +234,12 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   // 外す時は置き場を消す前に、置き場の env で logout を流す（L7。agentLogin は下で作る。呼ばれるのは作られた後）
   // agents.json を version 2 にする（前からの環境だけ。冪等。失敗しても center は起動する）
   try { migrateAgentsV2({ dir: stateDir, codexExecutableOk: () => codexExecutableExists(), log }); } catch (e) { log(`agents.json の移行に失敗: ${e instanceof Error ? e.message : String(e)}`); }
+  // 行の defaultModelId を埋める（欠けた行だけ・冪等）。落ちても center は起動する（行は「モデル未定」のまま）
+  try { fillDefaultModels({ dir: stateDir, catalogOf: catalogFor, currentModel: config.remoteControl.model ?? null, log }); } catch (e) { log(`defaultModelId の移行に失敗（モデル未定のまま）: ${e instanceof Error ? e.message : String(e)}`); }
   const trustStore = createTrustStore(join(stateDir, "conversation-trust.json"));
   const namedAgents = createNamedAgentStore({
     dir: stateDir,
+    catalogOf: selectionSourceOf,
     sessionsUsing: namedAgentSessions,
     beforeRemoveHome: async (a, home) => { await agentLogin.logoutForRemoval(a, home); },
     log,
