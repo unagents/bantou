@@ -70,6 +70,9 @@ rl.on("line", async (l) => {
     }
     out({ type: "control_response", response: { subtype: "success", request_id: v.request_id, response: v.request.subtype === "initialize" ? { capabilities: ["msg_lifecycle_v1"], commands: [] } : {} } });
     if (v.request.subtype === "initialize" && process.env.FAKE_PEER === "1") setTimeout(peerTurn, 30);
+    // FAKE_SPONT=output: 発言も lifecycle も無く、assistant の出力だけで turn を始める。lifecycle: command_lifecycle で始まり終わる
+    if (v.request.subtype === "initialize" && process.env.FAKE_SPONT === "output") setTimeout(() => { out({ type: "assistant", session_id: sid, message: { id: "m-sp", role: "assistant", content: [{ type: "text", text: "spont" }] } }); out({ type: "result", subtype: "success", session_id: sid, is_error: false, result: "spont" }); }, 60);
+    if (v.request.subtype === "initialize" && process.env.FAKE_SPONT === "lifecycle") setTimeout(() => { out({ type: "command_lifecycle", state: "started", command_id: "c-sp" }); setTimeout(() => out({ type: "command_lifecycle", state: "completed", command_id: "c-sp" }), 60); }, 60);
     if (v.request.subtype === "initialize" && ri >= 0 && process.env.FAKE_CRASH_ON_RESUME === "1") setTimeout(() => process.exit(3), 20);
     return;
   }
