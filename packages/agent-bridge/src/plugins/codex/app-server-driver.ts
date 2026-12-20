@@ -35,6 +35,8 @@ export const DEFAULT_INITIALIZE_TIMEOUT_MS = 30_000;
 /** JSON-RPC の error code（handler が無い・投げた時に返す）。 */
 export const RPC_METHOD_NOT_FOUND = -32601;
 export const RPC_INTERNAL_ERROR = -32603;
+/** JSON-RPC の Invalid Request。turn/steer の「走っている turn が無い・expectedTurnId が違う」の断りに使われる想定（実機の app-server では未確認。違う code なら送り直さない側に倒れる） */
+export const RPC_INVALID_REQUEST = -32600;
 
 export type CodexAppServerExit = { code: number | null; signal: NodeJS.Signals | null };
 

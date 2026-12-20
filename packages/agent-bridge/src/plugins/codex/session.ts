@@ -5,7 +5,7 @@
  *   持たない物（center か呼び手）: hub・ask-broker・添付の保存・process-guard・session の一覧と保存・状態の表示。呼び手は `hooks` で受ける。
  * 会話の本文は log に出さない。
  */
-import { fallbackReply, startCodexAppServer, type CodexAppServerDriver, type CodexAppServerDriverOptions, type CodexAppServerExit, type RpcResult, type ServerRequestHandler } from "./app-server-driver.js";
+import { fallbackReply, RPC_INVALID_REQUEST, startCodexAppServer, type CodexAppServerDriver, type CodexAppServerDriverOptions, type CodexAppServerExit, type RpcResult, type ServerRequestHandler } from "./app-server-driver.js";
 import type { AskForApproval, JsonRpcNotification, SandboxMode, ThreadStartParams, UserInput } from "./app-server-types.js";
 import { PERMISSION_MODE_TO_CODEX } from "./launch.js";
 import { askReplyToCodex, codexRequestToAsk, createCodexNormalizer, LEGACY_APPROVAL_METHODS, type AskReply, type CodexAskContent, type CodexNormalizer, type NormalizedOutput } from "./normalize.js";
@@ -272,14 +272,24 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
     if (!d || !tid || (state !== "ready" && state !== "busy")) return null;
     if (state === "busy" && turnId) {
       const expected = turnId;
-      const outcome = d.turnSteer({ threadId: tid, input, expectedTurnId: expected }).then((r): CodexSendOutcome => {
-        if (!r.ok && driver === d) hooks.onNotice("warn", "steer_failed", r.error?.message ?? r.kind);
-        return r.ok ? { ok: true } : { ok: false, message: r.error?.message ?? r.kind };
+      const outcome = d.turnSteer({ threadId: tid, input, expectedTurnId: expected }).then((r): CodexSendOutcome | Promise<CodexSendOutcome> => {
+        if (r.ok) return { ok: true };
+        if (driver === d) hooks.onNotice("warn", "steer_failed", r.error?.message ?? r.kind);
+        // turn が終わった直後の追加の発言: app-server が「はっきり断った」（JSON-RPC の error の応答）時だけ、1 回だけ turn/start で送り直す。
+        // 時間切れ・切断・書けなかった（届いたか分からない）時は送り直さない（二重に送らない）。断りの文は見ず、code と型だけで決める。
+        if (r.kind === "error" && r.error?.code === RPC_INVALID_REQUEST && driver === d && !stopping && (state === "ready" || state === "busy")) {
+          return startTurn(d, tid, input);
+        }
+        return { ok: false, message: r.error?.message ?? r.kind };
       });
       return { queued: true, threadId: tid, outcome };
     }
+    return { queued: false, threadId: tid, outcome: startTurn(d, tid, input) };
+  };
+
+  const startTurn = (d: CodexAppServerDriver, tid: string, input: UserInput[]): Promise<CodexSendOutcome> => {
     setState("busy");
-    const outcome = d
+    return d
       .turnStart({
         threadId: tid,
         input,
@@ -297,7 +307,6 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
         if (state === "busy") setState("ready");
         return { ok: false, message: r.error?.message ?? r.kind };
       });
-    return { queued: false, threadId: tid, outcome };
   };
 
   return {

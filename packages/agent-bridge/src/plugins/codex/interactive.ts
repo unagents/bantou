@@ -286,11 +286,10 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
     const issued = session.sendTurn(codexUserInput(input));
     selfStart = false;
     if (!issued) return { accepted: false, code: "crashed", reason: "codex に送れる状態ではありません" };
-    if (!issued.queued) {
-      const mine = issued.outcome.then(() => undefined, () => undefined);
-      startPending = mine;
-      void mine.then(() => { if (startPending === mine) startPending = null; });
-    }
+    // 次の発言は、この発言の成否（steer の断りからの turn/start の送り直しを含む）が決まってから出す（順を守る）
+    const mine = issued.outcome.then(() => undefined, () => undefined);
+    startPending = mine;
+    void mine.then(() => { if (startPending === mine) startPending = null; });
     // turn/start（turn 中は turn/steer）を出した所ですぐ返す。成否は started。止めた・落ちた時は必ず ok:false で決着する
     const started = new Promise<SendStarted>((resolve) => {
       const settle = (v: SendStarted) => {

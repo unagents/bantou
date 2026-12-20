@@ -66,6 +66,13 @@ rl.on("line", (line) => {
   }
   if (m.method === "turn/steer") {
     log({ steered: text(m.params) });
+    // REFUSE = 走っている turn が無い断り（-32600）/ REFUSE_NEW = 断る直前に新しい turn が始まっている / SILENT = 答えない / REFUSE_OTHER = 別の code の断り
+    const st = text(m.params);
+    if (st.startsWith("REFUSE") || st === "SILENT") {
+      if (st === "SILENT") return;
+      if (st === "REFUSE_NEW") out({ method: "turn/started", params: { threadId: "th-1", turn: { id: "tu-new" } } });
+      return out({ id: m.id, error: { code: st === "REFUSE_OTHER" ? -32000 : -32600, message: "refused" } });
+    }
     if (active) active.inputs.push(text(m.params));
     return out({ id: m.id, result: { turnId: active?.id } });
   }
