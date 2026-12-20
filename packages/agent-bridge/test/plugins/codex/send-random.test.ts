@@ -5,7 +5,7 @@
  *   - 届かなかった発言には、必ず理由がある（断りの返事か、知らせ）
  *   - 相手の順（受けられた最後の出し方の順）は、待つ上限を過ぎていなければ、頼んだ順
  *   - 子の turn の知らせで、親の状態・中断の向き先が変わらない。最後に親の turn が終われば待機に戻る
- * 列の数は CODEX_RANDOM_RUNS で増やせる（既定 120）。落ちた列は seed で再現する。
+ * 列の数は CODEX_RANDOM_RUNS で増やせる（既定 40）。落ちた列は seed で再現する。
  */
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";

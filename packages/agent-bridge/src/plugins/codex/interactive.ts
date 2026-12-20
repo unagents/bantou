@@ -96,11 +96,11 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
     a.abort(ASK_RUN_ENDED);
   };
 
-  // status: 同じ状態は続けて出さない
+  // status: 同じ状態は続けて出さない。fresh = 待機から新しい turn が始まった（問いを待つ間の、利用者の発言による turn も）
   let lastStatus: StatusBody["state"] | null = null;
-  const status = (state: StatusBody["state"], cause?: "output") => {
+  const status = (state: StatusBody["state"], cause?: "output", fresh = false) => {
     if (ended || state === lastStatus) return;
-    const back = lastStatus === "waiting_ask" && state === "running"; // 問いの後に同じ turn へ戻っただけ。画面への記録は turn の始まりの 1 つ
+    const back = !fresh && lastStatus === "waiting_ask" && state === "running"; // 問いの後に同じ turn へ戻っただけ。画面への記録は turn の始まりの 1 つ
     lastStatus = state;
     push({ kind: "status", state, ...(cause ? { cause } : {}), ...(back ? { stateOnly: true as const } : {}) });
   };
@@ -163,7 +163,7 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
         wakeStates();
         if (next === "busy") {
           turnOpen = true;
-          status("running", session.ownStart ? undefined : "output");
+          status("running", session.ownStart ? undefined : "output", true);
         } else if (next === "ready") status("idle");
         else if (next === "starting" && prev !== "starting") status("starting");
       },

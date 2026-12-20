@@ -192,6 +192,8 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
     remember(ended, id);
     turnOver(id);
   };
+  /** 今の turn か（id の分からない turn/start の答えを待つ間は、終わっていない turn を今の物と見る） */
+  const isCurrent = (id: string) => id === turnId || (turnId === null && state === "busy" && !ended.has(id));
 
   const onNotification = (n: JsonRpcNotification) => {
     if (isOwnOnly(n.method) && isOtherThread(n.params, sessionId)) return; // 子の turn を、親の turn と取り違えない
@@ -210,16 +212,20 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
       }
       if (state === "ready") setState("busy");
     }
+    if (n.method === "turn/completed" && named !== null && !isCurrent(named)) {
+      // 今の turn でない turn の終わり（次の turn が始まった後に遅れて来た・2 度目に来た・知らない turn）。
+      // 今の turn を終わりにせず、host にも turn_end を出さない（host は turn_end で道具の枠を閉じる）
+      endTurn(named);
+      settleSends();
+      return;
+    }
     const out = normalizer.push({ method: n.method, params: n.params });
     if (out.length) hooks.onOutputs(out);
     if (n.method === "turn/completed") {
       const over = named ?? turnId;
-      const late = named !== null && turnId !== null && turnId !== named && ended.has(named); // 次の turn がもう始まっている
       if (over) endTurn(over);
-      if (!late) {
-        turnId = null;
-        if (state === "busy") setState("ready");
-      }
+      turnId = null;
+      if (state === "busy") setState("ready");
     }
     if (n.method === "turn/started" || n.method === "turn/completed") settleSends();
   };

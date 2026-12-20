@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { openRun, settle, watch } from "./helpers/manual-app-server.ts";
 
+/** host に出た turn の終わり（center はここで道具の枠を閉じる） */
+const ends = (t: { seen: { kind: string; result?: unknown }[] }) => t.seen.flatMap((e) => (e.kind === "turn_end" ? [e.result] : []));
+
 /** 追加の発言 2 つが終わった turn への追加として断られ、同時に送り直された所（どちらも turn/start の答えを待つ） */
 async function resent() {
   const t = await openRun();
@@ -57,6 +60,54 @@ test("次の turn が始まった後に、前の turn の終わりが遅れて�
   assert.deepEqual(t.states(), ["idle", "running"]);
   const stop = t.h.interrupt(); await settle();
   p.call("interrupt:tu-1").ok(); await stop;
+  await t.h.close();
+});
+
+test("次の turn が始まった後に来た、前の turn の遅れた終わりで、host に turn の終わりを出さない", async () => {
+  const t = await openRun();
+  const p = await t.working();
+  p.started("tu-1"); p.completed("tu-0"); await settle();
+  assert.deepEqual(ends(t), []);
+  p.completed("tu-1"); await settle();
+  assert.deepEqual([ends(t), t.states()], [["success"], ["idle", "running", "idle"]]);
+  await t.h.close();
+});
+
+test("終わった turn の終わりが、次の turn の間にもう 1 度来ても、host に turn の終わりを出さず、今の turn も終わりにしない", async () => {
+  const t = await openRun();
+  const p = await t.working();
+  p.completed("tu-0"); await settle();
+  void t.h.send({ text: "next" }); await settle();
+  p.call("start:next").ok({ turn: { id: "tu-1" } }); p.started("tu-1"); await settle();
+  p.completed("tu-0"); await settle();
+  assert.deepEqual([ends(t), t.states()], [["success"], ["idle", "running", "idle", "running"]]);
+  const more = watch(t.h.send({ text: "more" })); await settle();
+  assert.deepEqual([more.r, p.call("steer:more").params.expectedTurnId], ["渡した", "tu-1"]);
+  await t.h.close();
+});
+
+test("次の発言の turn の id が分かる前に、終わった turn の終わりがもう 1 度来ても、待機に戻さず、turn の終わりも出さない", async () => {
+  const t = await openRun();
+  const p = await t.working();
+  p.completed("tu-0"); await settle();
+  void t.h.send({ text: "next" }); await settle();
+  p.completed("tu-0"); await settle();
+  assert.deepEqual([ends(t), t.states()], [["success"], ["idle", "running", "idle", "running"]]);
+  p.call("start:next").ok({ turn: { id: "tu-1" } }); await settle();
+  const more = watch(t.h.send({ text: "more" })); await settle();
+  assert.deepEqual([more.r, p.call("steer:more").params.expectedTurnId], ["渡した", "tu-1"]);
+  await t.h.close();
+});
+
+test("知らない turn の終わりで、host に turn の終わりを出さず、今の turn も終わりにしない（待機中も）", async () => {
+  const t = await openRun();
+  t.p.completed("tu-x"); await settle();
+  assert.deepEqual([ends(t), t.states()], [[], ["idle"]]);
+  const p = await t.working();
+  p.completed("tu-y"); await settle();
+  assert.deepEqual([ends(t), t.states()], [[], ["idle", "running"]]);
+  p.completed("tu-0"); await settle();
+  assert.deepEqual([ends(t), t.states()], [["success"], ["idle", "running", "idle"]]);
   await t.h.close();
 });
 
