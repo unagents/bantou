@@ -127,8 +127,8 @@ test("Codex の worker の permissionPolicy.allowedTools には、Claude の wor
     await new Promise<void>((res) => void createWorkerJob(deps, r.input({ pluginId: "claude", workerId: "w-a1", dir: join(r.ws, "cap-main", "w-a1") }), "launch", res).start());
     await new Promise<void>((res) => void createWorkerJob(deps, r.input({ pluginId: "codex", modelId: "m1", workerId: "w-a2", dir: join(r.ws, "cap-main", "w-a2") }), "launch", res).start());
     host.stop();
-    assert.ok((seen.codex ?? []).includes("mcp__bantou__bash") && (seen.codex ?? []).includes("mcp__bantou__prepare_workspace"));
-    assert.ok((seen.codex ?? []).includes("mcp__fetch"));
-    assert.deepEqual(seen.codex, seen.claude);
+    // Codex の plugin は server 単位（mcp__<server>）しか受けない。許す server は Claude と同じ
+    assert.deepEqual(seen.codex, ["mcp__bantou", "mcp__fetch"]);
+    assert.ok((seen.claude ?? []).includes("mcp__bantou__bash") && (seen.claude ?? []).includes("mcp__fetch"));
   } finally { await r.done(); }
 });

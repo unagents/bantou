@@ -26,6 +26,20 @@ export const SERVER_ALLOWED_TOOLS: readonly string[] = ["mcp__bantou__bash", "mc
 /** worker の起動で server が必ず禁止に足す道具。作業の環境は mcp__bantou__prepare_workspace で用意する（Bash の command の形での照合）。 */
 export const SERVER_DISALLOWED_TOOLS: readonly string[] = ["Bash(git clone:*)"];
 
+/**
+ * Claude 以外の plugin（Codex）は許可を server 単位（`mcp__<server>`）でしか受けない（道具ごと・`*` の指定は断られる）。
+ * Server が付ける接続の許可を、同じ server の範囲の `mcp__<server>` にする。許す server は Claude の worker と同じで、広げない。
+ */
+export function toServerLevelTools(tools: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const t of tools) {
+    const m = /^mcp__([^_](?:[^_]|_(?!_))*)(?:__.*)?$/.exec(t);
+    const v = m ? `mcp__${m[1]}` : t;
+    if (!out.includes(v)) out.push(v);
+  }
+  return out;
+}
+
 export interface WorkerDeps {
   config: Config;
   /** plugin（Claude を含む）の registry と許可。launch / reply は全部この入口の plugin の worker で動かす。 */
@@ -188,7 +202,7 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
           outputSchema: JSON.parse(WORKER_SCHEMA_JSON) as Record<string, unknown>,
           permissionPolicy: {
             mode: config.session.permissionMode,
-            allowedTools: [...config.session.allowedTools, ...SERVER_ALLOWED_TOOLS, ...extraAllowed],
+            allowedTools: [...config.session.allowedTools, ...(isClaude ? [...SERVER_ALLOWED_TOOLS, ...extraAllowed] : toServerLevelTools([...SERVER_ALLOWED_TOOLS, ...extraAllowed]))],
             disallowedTools: [...config.session.disallowedTools, ...SERVER_DISALLOWED_TOOLS],
             sandbox: config.session.capBashSandbox,
           },
