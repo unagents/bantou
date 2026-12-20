@@ -1,4 +1,6 @@
-import { expect, test } from "bun:test";
+// @ts-nocheck  center の SDL を直接読む test（desktop の型の検査の対象に入るため）
+import assert from "node:assert/strict";
+import { test } from "node:test";
 import { buildASTSchema, parse, validate } from "../../center/node_modules/graphql/index.mjs";
 import { typeDefs } from "../../center/src/graphql/schema-types";
 import { queryTypeDefs } from "../../center/src/graphql/schema-query";
@@ -21,5 +23,5 @@ test("モデルの表示・model 付きの作成・設定・削除による変�
     qSessions(f), mCreateSessionWithAgentId(f, true), mCreateSessionWithAgentId(f, false), mCreateSession(f, true),
     mWakeSession(f), M_SET_SESSION_MODEL, M_SET_SESSION_MODEL_INTERRUPT, S_SESSIONS_CHANGED,
   ];
-  for (const d of docs) expect(validate(schema, parse(d)).map((e) => e.message)).toEqual([]);
+  for (const d of docs) assert.deepEqual(validate(schema, parse(d)).map((e) => e.message), []);
 });
