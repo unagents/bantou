@@ -16,7 +16,7 @@ export const TEMP_STOP_TIMEOUT_MS = 15 * 1000;
 /** 起こした claude の process の持ち手。 */
 export interface TempProcess {
   pid: number;
-  /** stdin 閉じ → TERM → KILL の順の停止（今の会話の停止 = claude-stream-driver の stop と同じ）。 */
+  /** stdin 閉じ → TERM → KILL の順の停止（今の会話の停止 = plugin の close と同じ）。 */
   stop(): Promise<void>;
   /** 打ち切り用の即時 KILL（process group）。 */
   kill(): void;

@@ -1,0 +1,3919 @@
+{
+ "capturedFrom": "a9c18335（origin/develop。会話の管理を切り替える前）",
+ "how": "test/helpers/conversation-parity.ts の頭の手順で取った答え。手で直さない",
+ "develop": {
+  "A1 中断した次の turn の途中で落ちる": {
+   "interrupted": true,
+   "again": true,
+   "procs": 2,
+   "state": "busy",
+   "restarts": 1,
+   "inputLocked": false,
+   "locked": true,
+   "states": [
+    "starting>ready",
+    "ready>busy",
+    "busy>ready",
+    "ready>busy",
+    "busy>starting",
+    "starting>ready",
+    "ready>busy"
+   ],
+   "calls": [
+    "id:sess-1",
+    "restart:1"
+   ],
+   "events": [
+    "user_message text=one queued=false from=center",
+    "status state=running",
+    "tool_call toolUseId=t-one",
+    "turn_end result=interrupted reason=aborted_tools",
+    "user_message text=two queued=false from=center",
+    "status state=running",
+    "tool_call toolUseId=t-two",
+    "tool_result toolUseId=t-two outcome=interrupted isError=true content=再起動で中断した",
+    "turn_end result=interrupted reason=restart",
+    "divider reason=restart",
+    "user_message text=three queued=false from=center",
+    "status state=running",
+    "tool_call toolUseId=t-three"
+   ],
+   "sentLog": [
+    "text=one files= from=center uuid",
+    "text=two files= from=center uuid sid=sess-1",
+    "text=three files= from=center uuid sid=sess-1"
+   ]
+  },
+  "A2 中断した後の待機中に落ちる": {
+   "again": true,
+   "procs": 2,
+   "state": "busy",
+   "restarts": 1,
+   "inputLocked": false,
+   "locked": true,
+   "states": [
+    "starting>ready",
+    "ready>busy",
+    "busy>ready",
+    "ready>starting",
+    "starting>ready",
+    "ready>busy"
+   ],
+   "calls": [
+    "id:sess-1",
+    "restart:1"
+   ],
+   "events": [
+    "user_message text=one queued=false from=center",
+    "status state=running",
+    "tool_call toolUseId=t-one",
+    "turn_end result=interrupted reason=aborted_tools",
+    "divider reason=restart",
+    "user_message text=two queued=false from=center",
+    "status state=running",
+    "tool_call toolUseId=t-two"
+   ],
+   "sentLog": [
+    "text=one files= from=center uuid",
+    "text=two files= from=center uuid sid=sess-1"
+   ]
+  },
+  "A3 API の error の turn の次の turn の途中で落ちる": {
+   "procs": 2,
+   "state": "ready",
+   "restarts": 1,
+   "inputLocked": false,
+   "locked": true,
+   "states": [
+    "starting>ready",
+    "ready>busy",
+    "busy>ready",
+    "ready>busy",
+    "busy>starting",
+    "starting>ready"
+   ],
+   "calls": [
+    "id:sess-1",
+    "restart:1"
+   ],
+   "events": [
+    "user_message text=one queued=false from=center",
+    "status state=running",
+    "turn_end result=error reason=API Error: 529 Overloaded",
+    "user_message text=two queued=false from=center",
+    "status state=running",
+    "tool_call toolUseId=t-two",
+    "tool_result toolUseId=t-two outcome=interrupted isError=true content=再起動で中断した",
+    "turn_end result=interrupted reason=restart",
+    "divider reason=restart"
+   ],
+   "sentLog": [
+    "text=one files= from=center uuid",
+    "text=two files= from=center uuid sid=sess-1"
+   ]
+  },
+  "A4 普通の turn の途中で落ちる": {
+   "procs": 2,
+   "resume": "sess-1",
+   "state": "ready",
+   "restarts": 1,
+   "inputLocked": false,
+   "locked": true,
+   "states": [
+    "starting>ready",
+    "ready>busy",
+    "busy>ready",
+    "ready>busy",
+    "busy>starting",
+    "starting>ready"
+   ],
+   "calls": [
+    "id:sess-1",
+    "restart:1"
+   ],
+   "events": [
+    "user_message text=one queued=false from=center",
+    "status state=running",
+    "assistant_block text=x",
+    "turn_end result=success",
+    "user_message text=two queued=false from=center",
+    "status state=running",
+    "tool_call toolUseId=t-two",
+    "tool_result toolUseId=t-two outcome=interrupted isError=true content=再起動で中断した",
+    "turn_end result=interrupted reason=restart",
+    "divider reason=restart"
+   ],
+   "sentLog": [
+    "text=one files= from=center uuid",
+    "text=two files= from=center uuid sid=sess-1"
+   ]
+  },
+  "A5 stderr に認証の文が在って落ちる": {
+   "procs": 2,
+   "state": "ready",
+   "restarts": 1,
+   "inputLocked": false,
+   "locked": true,
+   "states": [
+    "starting>ready",
+    "ready>busy",
+    "busy>starting",
+    "starting>ready"
+   ],
+   "calls": [
+    "id:sess-1",
+    "restart:1"
+   ],
+   "events": [
+    "user_message text=one queued=false from=center",
+    "status state=running",
+    "tool_call toolUseId=t-one",
+    "tool_result toolUseId=t-one outcome=interrupted isError=true content=再起動で中断した",
+    "turn_end result=interrupted reason=restart",
+    "divider reason=restart"
+   ],
+   "sentLog": [
+    "text=one files= from=center uuid"
+   ]
+  },
+  "B1 2 回落ちる": {
+   "procs": 2,
+   "state": "failed",
+   "restarts": 1,
+   "inputLocked": false,
+   "locked": false,
+   "states": [
+    "starting>ready",
+    "ready>busy",
+    "busy>starting",
+    "starting>ready",
+    "ready>busy",
+    "busy>failed"
+   ],
+   "calls": [
+    "id:sess-1",
+    "restart:1"
+   ],
+   "events": [
+    "user_message text=one queued=false from=center",
+    "status state=running",
+    "tool_call toolUseId=t-one",
+    "tool_result toolUseId=t-one outcome=interrupted isError=true content=再起動で中断した",
+    "turn_end result=interrupted reason=restart",
+    "divider reason=restart",
+    "user_message text=two queued=false from=center",
+    "status state=running",
+    "tool_call toolUseId=t-two",
+    "notice level=error code=process_exited text=claude の process が止まりました"
+   ],
+   "sentLog": [
+    "text=one files= from=center uuid",
+    "text=two files= from=center uuid sid=sess-1"
+   ]
+  },
+  "B2 起こし直しの子が initialize の前に落ちる": {
+   "procs": 2,
+   "state": "failed",
+   "restarts": 1,
+   "inputLocked": false,
+   "locked": false,
+   "states": [
+    "starting>ready",
+    "ready>busy",
+    "busy>starting",
+    "starting>failed"
+   ],
+   "calls": [
+    "id:sess-1",
+    "restart:1"
+   ],
+   "events": [
+    "user_message text=one queued=false from=center",
+    "status state=running",
+    "tool_call toolUseId=t-one",
+    "tool_result toolUseId=t-one outcome=interrupted isError=true content=再起動で中断した",
+    "turn_end result=interrupted reason=restart",
+    "divider reason=restart",
+    "notice level=error code=process_exited text=claude の process が止まりました",
+    "notice level=error code=restart_failed text=claude の起こし直しに失敗しました"
+   ],
+   "sentLog": [
+    "text=one files= from=center uuid"
+   ]
+  },
+  "B3 最初の起動で落ちる": {
+   "ok": false,
+   "reason": "initialize",
+   "procs": 1,
+   "state": "failed",
+   "restarts": 0,
+   "inputLocked": false,
+   "locked": false,
+   "states": [
+    "starting>failed"
+   ],
+   "calls": [
+    "first:false"
+   ],
+   "events": [
+    "notice level=error code=process_exited text=claude の process が止まりました",
+    "notice level=error code=initialize_failed text=claude の起動に失敗しました"
+   ],
+   "sentLog": []
+  },
+  "B4 resume の起動で毎回落ちる": {
+   "ok": false,
+   "reason": "initialize",
+   "state": "failed",
+   "restarts": 1,
+   "inputLocked": false,
+   "locked": false,
+   "states": [
+    "starting>failed"
+   ],
+   "calls": [
+    "restart:1",
+    "first:false"
+   ],
+   "events": [
+    "divider reason=restart",
+    "notice level=error code=initialize_failed text=claude の起動に失敗しました",
+    "notice level=error code=restart_failed text=claude の起こし直しに失敗しました"
+   ],
+   "sentLog": []
+  },
+  "B5 resume の起動が 1 回目だけ落ちる": {
+   "ok": false,
+   "reason": "initialize",
+   "left": 0,
+   "state": "failed",
+   "restarts": 1,
+   "inputLocked": false,
+   "locked": false,
+   "states": [
+    "starting>failed"
+   ],
+   "calls": [
+    "restart:1",
+    "first:false"
+   ],
+   "events": [
+    "divider reason=restart",
+    "notice level=error code=initialize_failed text=claude の起動に失敗しました",
+    "notice level=error code=restart_failed text=claude の起こし直しに失敗しました"
+   ],
+   "sentLog": []
+  },
+  "C1 続けて 4 つ送る": {
+   "sent": [
+    true,
+    true,
+    true,
+    true
+   ],
+   "got": [
+    "a",
+    "b",
+    "c",
+    "d"
+   ],
+   "state": "ready",
+   "restarts": 0,
+   "inputLocked": false,
+   "locked": true,
+   "states": [
+    "starting>ready",
+    "ready>busy",
+    "busy>ready",
+    "ready>busy(output)",
+    "busy>ready",
+    "ready>busy(output)",
+    "busy>ready",
+    "ready>busy(output)",
+    "busy>ready"
+   ],
+   "calls": [
+    "id:sess-1"
+   ],
+   "events": [
+    "user_message text=a queued=false from=center",
+    "user_message text=b queued=true from=center",
+    "user_message text=c queued=true from=center",
+    "user_message text=d queued=true from=center",
+    "status state=running",
+    "assistant_block text=re a",
+    "turn_end result=success",
+    "status state=running",
+    "assistant_block text=re b",
+    "turn_end result=success",
+    "status state=running",
+    "assistant_block text=re c",
+    "turn_end result=success",
+    "status state=running",
+    "assistant_block text=re d",
+    "turn_end result=success"
+   ],
+   "sentLog": [
+    "text=a files= from=center uuid",
+    "text=b files= from=center uuid",
+    "text=c files= from=center uuid",
+    "text=d files= from=center uuid"
+   ]
+  },
+  "C2 同じ tick で送って中断する": {
+   "r": [
+    true,
+    true
+   ],
+   "wrote": [
+    "initialize",
+    "user",
+    "interrupt"
+   ],
+   "state": "busy"
+  },
+  "C3 画像つきで送ってすぐ中断する": {
+   "r": [
+    true,
+    true
+   ],
+   "wrote": [
+    "initialize",
+    "user",
+    "interrupt"
+   ],
+   "state": "busy"
+  },
+  "C4 画像つきで送ってすぐ止める": {
+   "sent": true,
+   "wrote": [
+    "initialize",
+    "user"
+   ],
+   "events": [
+    "user_message text=見て queued=false from=center attachments=a.png"
+   ],
+   "state": "stopped"
+  },
+  "C5 起こし直しの最中に送る": {
+   "during": false,
+   "after": true,
+   "got": [
+    [
+     "one"
+    ],
+    [
+     "three"
+    ]
+   ],
+   "state": "busy",
+   "restarts": 1,
+   "inputLocked": false,
+   "locked": true,
+   "states": [
+    "starting>ready",
+    "ready>busy",
+    "busy>starting",
+    "starting>ready",
+    "ready>busy"
+   ],
+   "calls": [
+    "id:sess-1",
+    "restart:1"
+   ],
+   "events": [
+    "user_message text=one queued=false from=center",
+    "status state=running",
+    "tool_call toolUseId=t-one",
+    "tool_result toolUseId=t-one outcome=interrupted isError=true content=再起動で中断した",
+    "turn_end result=interrupted reason=restart",
+    "divider reason=restart",
+    "user_message text=three queued=false from=center",
+    "status state=running",
+    "tool_call toolUseId=t-three"
+   ],
+   "sentLog": [
+    "text=one files= from=center uuid",
+    "text=three files= from=center uuid sid=sess-1"
+   ]
+  },
+  "C6 送った直後に落ちる": {
+   "sent": true,
+   "procs": 2,
+   "state": "ready",
+   "restarts": 1,
+   "inputLocked": false,
+   "locked": true,
+   "states": [
+    "starting>ready",
+    "ready>busy",
+    "busy>starting",
+    "starting>ready"
+   ],
+   "calls": [
+    "restart:1"
+   ],
+   "events": [
+    "user_message text=one queued=false from=center",
+    "turn_end result=interrupted reason=restart",
+    "divider reason=restart"
+   ],
+   "sentLog": [
+    "text=one files= from=center uuid sid=sess-1"
+   ]
+  },
+  "C7 入力口が壊れている": {
+   "sent": false,
+   "state": "ready",
+   "restarts": 0,
+   "inputLocked": false,
+   "locked": true,
+   "states": [
+    "starting>ready"
+   ],
+   "calls": [],
+   "events": [],
+   "sentLog": []
+  },
+  "C8 同じ tick でモデルを変えて送り、また変える": {
+   "wrote": [
+    "initialize",
+    "set_model:m1",
+    "user",
+    "set_model:m2"
+   ]
+  },
+  "D1 承認を待つ間に止める": {
+   "waiting": 1,
+   "left": 0,
+   "wrote": [
+    "initialize",
+    "user"
+   ],
+   "state": "stopped",
+   "restarts": 0,
+   "inputLocked": false,
+   "locked": false,
+   "states": [
+    "starting>ready",
+    "ready>busy",
+    "busy>stopped"
+   ],
+   "calls": [
+    "id:sess-1"
+   ],
+   "events": [
+    "user_message text=one queued=false from=center",
+    "status state=running",
+    "tool_call toolUseId=t-one",
+    "ask askId=q1 type=permission toolName=Bash input={\"command\":\"ls\"}",
+    "ask_resolved decision=cancelled askId=q1 by=claude"
+   ],
+   "sentLog": [
+    "text=one files= from=center uuid"
+   ]
+  },
+  "D2 承認を待つ間に落ちる": {
+   "left": 0,
+   "state": "ready",
+   "restarts": 1,
+   "inputLocked": false,
+   "locked": true,
+   "states": [
+    "starting>ready",
+    "ready>busy",
+    "busy>starting",
+    "starting>ready"
+   ],
+   "calls": [
+    "id:sess-1",
+    "restart:1"
+   ],
+   "events": [
+    "user_message text=one queued=false from=center",
+    "status state=running",
+    "tool_call toolUseId=t-one",
+    "ask askId=q1 type=permission toolName=Bash input={\"command\":\"ls\"}",
+    "ask_resolved decision=cancelled askId=q1 by=claude",
+    "tool_result toolUseId=t-one outcome=interrupted isError=true content=再起動で中断した",
+    "turn_end result=interrupted reason=restart",
+    "divider reason=restart"
+   ],
+   "sentLog": [
+    "text=one files= from=center uuid"
+   ]
+  },
+  "D3 承認・今後も許可・回答・計画・書き換え・拒否の返事": {
+   "r": [
+    {
+     "ok": true,
+     "decision": "allow"
+    },
+    {
+     "ok": true,
+     "decision": "answered"
+    },
+    {
+     "ok": true,
+     "decision": "allow"
+    },
+    {
+     "ok": true,
+     "decision": "allow"
+    },
+    {
+     "ok": true,
+     "decision": "deny"
+    },
+    {
+     "ok": true,
+     "decision": "answered"
+    }
+   ],
+   "replies": [
+    {
+     "subtype": "success",
+     "request_id": "q1",
+     "response": {
+      "behavior": "allow",
+      "updatedInput": {
+       "command": "ls"
+      },
+      "updatedPermissions": [
+       {
+        "type": "addRules",
+        "rules": [
+         {
+          "toolName": "Bash",
+          "ruleContent": "ls"
+         }
+        ],
+        "behavior": "allow",
+        "destination": "localSettings"
+       }
+      ]
+     }
+    },
+    {
+     "subtype": "success",
+     "request_id": "q2",
+     "response": {
+      "behavior": "allow",
+      "updatedInput": {
+       "questions": [
+        {
+         "question": "どれ"
+        }
+       ],
+       "answers": {
+        "どれ": "A, B",
+        "x": "C"
+       }
+      }
+     }
+    },
+    {
+     "subtype": "success",
+     "request_id": "q3",
+     "response": {
+      "behavior": "allow",
+      "updatedInput": {
+       "plan": "p"
+      }
+     }
+    },
+    {
+     "subtype": "success",
+     "request_id": "q4",
+     "response": {
+      "behavior": "allow",
+      "updatedInput": {
+       "f": 2
+      }
+     }
+    },
+    {
+     "subtype": "success",
+     "request_id": "q5",
+     "response": {
+      "behavior": "deny",
+      "message": "だめ"
+     }
+    },
+    {
+     "subtype": "success",
+     "request_id": "q6",
+     "response": {
+      "behavior": "allow",
+      "updatedInput": {
+       "questions": [],
+       "answers": {}
+      }
+     }
+    }
+   ],
+   "state": "busy"
+  },
+  "D4 道具の行と同じ塊で来た問い": {
+   "events": [
+    "user_message text=one queued=false from=center",
+    "status state=running",
+    "assistant_block text=実行する",
+    "tool_call toolUseId=t1",
+    "ask askId=q1 type=permission toolName=Bash input={}"
+   ]
+  },
+  "D5 道具の行と問いが同じ塊で来てすぐ落ちる": {
+   "left": 0,
+   "state": "ready",
+   "restarts": 1,
+   "inputLocked": false,
+   "locked": true,
+   "states": [
+    "starting>ready",
+    "ready>busy",
+    "busy>starting",
+    "starting>ready"
+   ],
+   "calls": [
+    "id:sess-1",
+    "restart:1"
+   ],
+   "events": [
+    "user_message text=one queued=false from=center",
+    "status state=running",
+    "tool_call toolUseId=t1",
+    "ask askId=q1 type=permission toolName=Bash input={}",
+    "ask_resolved decision=cancelled askId=q1 by=claude",
+    "tool_result toolUseId=t1 outcome=interrupted isError=true content=再起動で中断した",
+    "turn_end result=interrupted reason=restart",
+    "divider reason=restart"
+   ],
+   "sentLog": [
+    "text=one files= from=center uuid"
+   ]
+  },
+  "D6 道具の行と問いが同じ塊で来てすぐ止める": {
+   "left": 0,
+   "state": "stopped",
+   "restarts": 0,
+   "inputLocked": false,
+   "locked": false,
+   "states": [
+    "starting>ready",
+    "ready>busy",
+    "busy>stopped"
+   ],
+   "calls": [
+    "id:sess-1"
+   ],
+   "events": [
+    "user_message text=one queued=false from=center",
+    "status state=running",
+    "tool_call toolUseId=t1",
+    "ask askId=q1 type=permission toolName=Bash input={}",
+    "ask_resolved decision=cancelled askId=q1 by=claude"
+   ],
+   "sentLog": [
+    "text=one files= from=center uuid"
+   ]
+  },
+  "D7 Codex 追加の発言の答えを待つ間の問い": {
+   "waiting": 1,
+   "sent": [
+    true,
+    true
+   ],
+   "requests": [
+    [
+     "turnStart",
+     "one"
+    ],
+    [
+     "turnSteer",
+     "two"
+    ],
+    [
+     "turnSteer",
+     "three"
+    ]
+   ],
+   "left": 0,
+   "state": "busy"
+  },
+  "E1 作業中に止め、止まる前に turn が終わる": {
+   "state": "stopped",
+   "restarts": 0,
+   "inputLocked": false,
+   "locked": false,
+   "states": [
+    "starting>ready",
+    "ready>busy",
+    "busy>ready",
+    "ready>stopped"
+   ],
+   "calls": [
+    "id:sess-1"
+   ],
+   "events": [
+    "user_message text=one queued=false from=center",
+    "status state=running",
+    "tool_call toolUseId=t-one",
+    "tool_result toolUseId=t-one isError=false content=done",
+    "assistant_block text=終わった",
+    "turn_end result=success"
+   ],
+   "sentLog": [
+    "text=one files= from=center uuid"
+   ]
+  },
+  "E2 起動の途中で止める": {
+   "r": {
+    "ok": false,
+    "reason": "state"
+   },
+   "left": 0,
+   "state": "stopped",
+   "restarts": 0,
+   "inputLocked": false,
+   "locked": false,
+   "states": [
+    "starting>stopped"
+   ],
+   "calls": [
+    "first:false"
+   ],
+   "events": [],
+   "sentLog": []
+  },
+  "E3 start と同じ tick で止める": {
+   "r": {
+    "ok": false,
+    "reason": "state"
+   },
+   "left": 0,
+   "state": "stopped",
+   "restarts": 0,
+   "inputLocked": false,
+   "locked": false,
+   "states": [
+    "starting>stopped"
+   ],
+   "calls": [],
+   "events": [],
+   "sentLog": []
+  },
+  "E4 起こし直しの initialize の前に止める": {
+   "left": 0,
+   "state": "stopped",
+   "restarts": 1,
+   "inputLocked": false,
+   "locked": false,
+   "states": [
+    "starting>ready",
+    "ready>busy",
+    "busy>starting",
+    "starting>stopped"
+   ],
+   "calls": [
+    "id:sess-1",
+    "restart:1"
+   ],
+   "events": [
+    "user_message text=one queued=false from=center",
+    "status state=running",
+    "tool_call toolUseId=t-one",
+    "tool_result toolUseId=t-one outcome=interrupted isError=true content=再起動で中断した",
+    "turn_end result=interrupted reason=restart",
+    "divider reason=restart"
+   ],
+   "sentLog": [
+    "text=one files= from=center uuid"
+   ]
+  },
+  "O Codex 追加の発言 1 つの返事が来ない間の中断": {
+   "during": {
+    "returned": true,
+    "r": {
+     "ok": true
+    },
+    "requests": [
+     [
+      "turnStart",
+      "zero"
+     ],
+     [
+      "turnSteer",
+      "m1"
+     ],
+     [
+      "turnInterrupt"
+     ]
+    ]
+   },
+   "after": {
+    "returned": true,
+    "r": {
+     "ok": true
+    }
+   },
+   "sent": [
+    true
+   ],
+   "requests": [
+    [
+     "turnStart",
+     "zero"
+    ],
+    [
+     "turnSteer",
+     "m1"
+    ],
+    [
+     "turnInterrupt"
+    ]
+   ],
+   "state": "ready"
+  },
+  "O Codex 追加の発言 1 つの返事が来ない間の停止": {
+   "during": {
+    "returned": true,
+    "r": "done",
+    "requests": [
+     [
+      "turnStart",
+      "zero"
+     ],
+     [
+      "turnSteer",
+      "m1"
+     ]
+    ]
+   },
+   "after": {
+    "returned": true,
+    "r": "done"
+   },
+   "sent": [
+    true
+   ],
+   "requests": [
+    [
+     "turnStart",
+     "zero"
+    ],
+    [
+     "turnSteer",
+     "m1"
+    ]
+   ],
+   "state": "stopped"
+  },
+  "O Codex 追加の発言 1 つの返事が来ない間のモデルの変更": {
+   "during": {
+    "returned": true,
+    "r": {
+     "ok": true
+    },
+    "requests": [
+     [
+      "turnStart",
+      "zero"
+     ],
+     [
+      "turnSteer",
+      "m1"
+     ]
+    ]
+   },
+   "after": {
+    "returned": true,
+    "r": {
+     "ok": true
+    }
+   },
+   "sent": [
+    true
+   ],
+   "requests": [
+    [
+     "turnStart",
+     "zero"
+    ],
+    [
+     "turnSteer",
+     "m1"
+    ]
+   ],
+   "state": "busy"
+  },
+  "O Codex 追加の発言 2 つの返事が来ない間の中断": {
+   "during": {
+    "returned": true,
+    "r": {
+     "ok": true
+    },
+    "requests": [
+     [
+      "turnStart",
+      "zero"
+     ],
+     [
+      "turnSteer",
+      "m1"
+     ],
+     [
+      "turnSteer",
+      "m2"
+     ],
+     [
+      "turnInterrupt"
+     ]
+    ]
+   },
+   "after": {
+    "returned": true,
+    "r": {
+     "ok": true
+    }
+   },
+   "sent": [
+    true,
+    true
+   ],
+   "requests": [
+    [
+     "turnStart",
+     "zero"
+    ],
+    [
+     "turnSteer",
+     "m1"
+    ],
+    [
+     "turnSteer",
+     "m2"
+    ],
+    [
+     "turnInterrupt"
+    ]
+   ],
+   "state": "ready"
+  },
+  "O Codex 追加の発言 2 つの返事が来ない間の停止": {
+   "during": {
+    "returned": true,
+    "r": "done",
+    "requests": [
+     [
+      "turnStart",
+      "zero"
+     ],
+     [
+      "turnSteer",
+      "m1"
+     ],
+     [
+      "turnSteer",
+      "m2"
+     ]
+    ]
+   },
+   "after": {
+    "returned": true,
+    "r": "done"
+   },
+   "sent": [
+    true,
+    true
+   ],
+   "requests": [
+    [
+     "turnStart",
+     "zero"
+    ],
+    [
+     "turnSteer",
+     "m1"
+    ],
+    [
+     "turnSteer",
+     "m2"
+    ]
+   ],
+   "state": "stopped"
+  },
+  "O Codex 追加の発言 2 つの返事が来ない間のモデルの変更": {
+   "during": {
+    "returned": true,
+    "r": {
+     "ok": true
+    },
+    "requests": [
+     [
+      "turnStart",
+      "zero"
+     ],
+     [
+      "turnSteer",
+      "m1"
+     ],
+     [
+      "turnSteer",
+      "m2"
+     ]
+    ]
+   },
+   "after": {
+    "returned": true,
+    "r": {
+     "ok": true
+    }
+   },
+   "sent": [
+    true,
+    true
+   ],
+   "requests": [
+    [
+     "turnStart",
+     "zero"
+    ],
+    [
+     "turnSteer",
+     "m1"
+    ],
+    [
+     "turnSteer",
+     "m2"
+    ]
+   ],
+   "state": "busy"
+  },
+  "O Codex 追加の発言 3 つの返事が来ない間の中断": {
+   "during": {
+    "returned": true,
+    "r": {
+     "ok": true
+    },
+    "requests": [
+     [
+      "turnStart",
+      "zero"
+     ],
+     [
+      "turnSteer",
+      "m1"
+     ],
+     [
+      "turnSteer",
+      "m2"
+     ],
+     [
+      "turnSteer",
+      "m3"
+     ],
+     [
+      "turnInterrupt"
+     ]
+    ]
+   },
+   "after": {
+    "returned": true,
+    "r": {
+     "ok": true
+    }
+   },
+   "sent": [
+    true,
+    true,
+    true
+   ],
+   "requests": [
+    [
+     "turnStart",
+     "zero"
+    ],
+    [
+     "turnSteer",
+     "m1"
+    ],
+    [
+     "turnSteer",
+     "m2"
+    ],
+    [
+     "turnSteer",
+     "m3"
+    ],
+    [
+     "turnInterrupt"
+    ]
+   ],
+   "state": "ready"
+  },
+  "O Codex 追加の発言 3 つの返事が来ない間の停止": {
+   "during": {
+    "returned": true,
+    "r": "done",
+    "requests": [
+     [
+      "turnStart",
+      "zero"
+     ],
+     [
+      "turnSteer",
+      "m1"
+     ],
+     [
+      "turnSteer",
+      "m2"
+     ],
+     [
+      "turnSteer",
+      "m3"
+     ]
+    ]
+   },
+   "after": {
+    "returned": true,
+    "r": "done"
+   },
+   "sent": [
+    true,
+    true,
+    true
+   ],
+   "requests": [
+    [
+     "turnStart",
+     "zero"
+    ],
+    [
+     "turnSteer",
+     "m1"
+    ],
+    [
+     "turnSteer",
+     "m2"
+    ],
+    [
+     "turnSteer",
+     "m3"
+    ]
+   ],
+   "state": "stopped"
+  },
+  "O Codex 追加の発言 3 つの返事が来ない間のモデルの変更": {
+   "during": {
+    "returned": true,
+    "r": {
+     "ok": true
+    },
+    "requests": [
+     [
+      "turnStart",
+      "zero"
+     ],
+     [
+      "turnSteer",
+      "m1"
+     ],
+     [
+      "turnSteer",
+      "m2"
+     ],
+     [
+      "turnSteer",
+      "m3"
+     ]
+    ]
+   },
+   "after": {
+    "returned": true,
+    "r": {
+     "ok": true
+    }
+   },
+   "sent": [
+    true,
+    true,
+    true
+   ],
+   "requests": [
+    [
+     "turnStart",
+     "zero"
+    ],
+    [
+     "turnSteer",
+     "m1"
+    ],
+    [
+     "turnSteer",
+     "m2"
+    ],
+    [
+     "turnSteer",
+     "m3"
+    ]
+   ],
+   "state": "busy"
+  },
+  "O Codex 最初の発言 1 つの返事が来ない間の中断": {
+   "during": {
+    "returned": true,
+    "r": {
+     "ok": false,
+     "kind": "not_sent"
+    },
+    "requests": [
+     [
+      "turnStart",
+      "m1"
+     ]
+    ]
+   },
+   "after": {
+    "returned": true,
+    "r": {
+     "ok": false,
+     "kind": "not_sent"
+    }
+   },
+   "sent": [
+    true
+   ],
+   "requests": [
+    [
+     "turnStart",
+     "m1"
+    ]
+   ],
+   "state": "busy"
+  },
+  "O Codex 最初の発言 1 つの返事が来ない間の停止": {
+   "during": {
+    "returned": true,
+    "r": "done",
+    "requests": [
+     [
+      "turnStart",
+      "m1"
+     ]
+    ]
+   },
+   "after": {
+    "returned": true,
+    "r": "done"
+   },
+   "sent": [
+    true
+   ],
+   "requests": [
+    [
+     "turnStart",
+     "m1"
+    ]
+   ],
+   "state": "stopped"
+  },
+  "O Codex 最初の発言 1 つの返事が来ない間のモデルの変更": {
+   "during": {
+    "returned": true,
+    "r": {
+     "ok": true
+    },
+    "requests": [
+     [
+      "turnStart",
+      "m1"
+     ]
+    ]
+   },
+   "after": {
+    "returned": true,
+    "r": {
+     "ok": true
+    }
+   },
+   "sent": [
+    true
+   ],
+   "requests": [
+    [
+     "turnStart",
+     "m1"
+    ]
+   ],
+   "state": "busy"
+  },
+  "O Codex 最初の発言 2 つの返事が来ない間の中断": {
+   "during": {
+    "returned": true,
+    "r": {
+     "ok": false,
+     "kind": "not_sent"
+    },
+    "requests": [
+     [
+      "turnStart",
+      "m1"
+     ],
+     [
+      "turnStart",
+      "m2"
+     ]
+    ]
+   },
+   "after": {
+    "returned": true,
+    "r": {
+     "ok": false,
+     "kind": "not_sent"
+    }
+   },
+   "sent": [
+    true,
+    true
+   ],
+   "requests": [
+    [
+     "turnStart",
+     "m1"
+    ],
+    [
+     "turnStart",
+     "m2"
+    ]
+   ],
+   "state": "busy"
+  },
+  "O Codex 最初の発言 2 つの返事が来ない間の停止": {
+   "during": {
+    "returned": true,
+    "r": "done",
+    "requests": [
+     [
+      "turnStart",
+      "m1"
+     ],
+     [
+      "turnStart",
+      "m2"
+     ]
+    ]
+   },
+   "after": {
+    "returned": true,
+    "r": "done"
+   },
+   "sent": [
+    true,
+    true
+   ],
+   "requests": [
+    [
+     "turnStart",
+     "m1"
+    ],
+    [
+     "turnStart",
+     "m2"
+    ]
+   ],
+   "state": "stopped"
+  },
+  "O Codex 最初の発言 2 つの返事が来ない間のモデルの変更": {
+   "during": {
+    "returned": true,
+    "r": {
+     "ok": true
+    },
+    "requests": [
+     [
+      "turnStart",
+      "m1"
+     ],
+     [
+      "turnStart",
+      "m2"
+     ]
+    ]
+   },
+   "after": {
+    "returned": true,
+    "r": {
+     "ok": true
+    }
+   },
+   "sent": [
+    true,
+    true
+   ],
+   "requests": [
+    [
+     "turnStart",
+     "m1"
+    ],
+    [
+     "turnStart",
+     "m2"
+    ]
+   ],
+   "state": "busy"
+  },
+  "O Codex 最初の発言 3 つの返事が来ない間の中断": {
+   "during": {
+    "returned": true,
+    "r": {
+     "ok": false,
+     "kind": "not_sent"
+    },
+    "requests": [
+     [
+      "turnStart",
+      "m1"
+     ],
+     [
+      "turnStart",
+      "m2"
+     ],
+     [
+      "turnStart",
+      "m3"
+     ]
+    ]
+   },
+   "after": {
+    "returned": true,
+    "r": {
+     "ok": false,
+     "kind": "not_sent"
+    }
+   },
+   "sent": [
+    true,
+    true,
+    true
+   ],
+   "requests": [
+    [
+     "turnStart",
+     "m1"
+    ],
+    [
+     "turnStart",
+     "m2"
+    ],
+    [
+     "turnStart",
+     "m3"
+    ]
+   ],
+   "state": "busy"
+  },
+  "O Codex 最初の発言 3 つの返事が来ない間の停止": {
+   "during": {
+    "returned": true,
+    "r": "done",
+    "requests": [
+     [
+      "turnStart",
+      "m1"
+     ],
+     [
+      "turnStart",
+      "m2"
+     ],
+     [
+      "turnStart",
+      "m3"
+     ]
+    ]
+   },
+   "after": {
+    "returned": true,
+    "r": "done"
+   },
+   "sent": [
+    true,
+    true,
+    true
+   ],
+   "requests": [
+    [
+     "turnStart",
+     "m1"
+    ],
+    [
+     "turnStart",
+     "m2"
+    ],
+    [
+     "turnStart",
+     "m3"
+    ]
+   ],
+   "state": "stopped"
+  },
+  "O Codex 最初の発言 3 つの返事が来ない間のモデルの変更": {
+   "during": {
+    "returned": true,
+    "r": {
+     "ok": true
+    },
+    "requests": [
+     [
+      "turnStart",
+      "m1"
+     ],
+     [
+      "turnStart",
+      "m2"
+     ],
+     [
+      "turnStart",
+      "m3"
+     ]
+    ]
+   },
+   "after": {
+    "returned": true,
+    "r": {
+     "ok": true
+    }
+   },
+   "sent": [
+    true,
+    true,
+    true
+   ],
+   "requests": [
+    [
+     "turnStart",
+     "m1"
+    ],
+    [
+     "turnStart",
+     "m2"
+    ],
+    [
+     "turnStart",
+     "m3"
+    ]
+   ],
+   "state": "busy"
+  },
+  "O Claude 作業中に発言 1 つを送ってすぐの中断": {
+   "returned": true,
+   "r": {
+    "ok": true
+   },
+   "sent": [
+    true
+   ],
+   "wrote": [
+    "initialize",
+    "user",
+    "user",
+    "interrupt"
+   ],
+   "state": "busy"
+  },
+  "O Claude 作業中に発言 1 つを送ってすぐの停止": {
+   "returned": true,
+   "r": "done",
+   "sent": [
+    true
+   ],
+   "wrote": [
+    "initialize",
+    "user",
+    "user"
+   ],
+   "state": "stopped"
+  },
+  "O Claude 作業中に発言 1 つを送ってすぐのモデルの変更": {
+   "returned": true,
+   "r": {
+    "ok": true
+   },
+   "sent": [
+    true
+   ],
+   "wrote": [
+    "initialize",
+    "user",
+    "user",
+    "set_model"
+   ],
+   "state": "busy"
+  },
+  "O Claude 作業中に発言 2 つを送ってすぐの中断": {
+   "returned": true,
+   "r": {
+    "ok": true
+   },
+   "sent": [
+    true,
+    true
+   ],
+   "wrote": [
+    "initialize",
+    "user",
+    "user",
+    "user",
+    "interrupt"
+   ],
+   "state": "busy"
+  },
+  "O Claude 作業中に発言 2 つを送ってすぐの停止": {
+   "returned": true,
+   "r": "done",
+   "sent": [
+    true,
+    true
+   ],
+   "wrote": [
+    "initialize",
+    "user",
+    "user",
+    "user"
+   ],
+   "state": "stopped"
+  },
+  "O Claude 作業中に発言 2 つを送ってすぐのモデルの変更": {
+   "returned": true,
+   "r": {
+    "ok": true
+   },
+   "sent": [
+    true,
+    true
+   ],
+   "wrote": [
+    "initialize",
+    "user",
+    "user",
+    "user",
+    "set_model"
+   ],
+   "state": "busy"
+  },
+  "O Claude 作業中に発言 3 つを送ってすぐの中断": {
+   "returned": true,
+   "r": {
+    "ok": true
+   },
+   "sent": [
+    true,
+    true,
+    true
+   ],
+   "wrote": [
+    "initialize",
+    "user",
+    "user",
+    "user",
+    "user",
+    "interrupt"
+   ],
+   "state": "busy"
+  },
+  "O Claude 作業中に発言 3 つを送ってすぐの停止": {
+   "returned": true,
+   "r": "done",
+   "sent": [
+    true,
+    true,
+    true
+   ],
+   "wrote": [
+    "initialize",
+    "user",
+    "user",
+    "user",
+    "user"
+   ],
+   "state": "stopped"
+  },
+  "O Claude 作業中に発言 3 つを送ってすぐのモデルの変更": {
+   "returned": true,
+   "r": {
+    "ok": true
+   },
+   "sent": [
+    true,
+    true,
+    true
+   ],
+   "wrote": [
+    "initialize",
+    "user",
+    "user",
+    "user",
+    "user",
+    "set_model"
+   ],
+   "state": "busy"
+  },
+  "O Codex 問いを待つ間の停止": {
+   "waiting": 1,
+   "returned": true,
+   "r": "done",
+   "left": 0,
+   "requests": [
+    [
+     "turnStart",
+     "zero"
+    ]
+   ],
+   "state": "stopped",
+   "restarts": 0,
+   "inputLocked": false,
+   "locked": false,
+   "states": [
+    "starting>ready",
+    "ready>busy",
+    "busy>stopped"
+   ],
+   "calls": [
+    "id:th-1"
+   ],
+   "events": [
+    "user_message text=zero queued=false from=center",
+    "status state=running",
+    "ask askId=codex-1-a1 type=permission toolName=Bash description=見る suggestions=[{\"execpolicyAmendment\":[\"ls\"]}] input={\"command\":\"ls\",\"cwd\":\"/tmp\",\"itemId\":\"i1\"}",
+    "ask_resolved decision=cancelled askId=codex-1-a1 by=center"
+   ],
+   "sentLog": [
+    "text=zero files= from=center thread=th-1"
+   ]
+  },
+  "O Codex 問いを待つ間の落ち": {
+   "waiting": 1,
+   "left": 0,
+   "requests": [
+    [
+     "turnStart",
+     "zero"
+    ]
+   ],
+   "state": "ready",
+   "restarts": 1,
+   "inputLocked": false,
+   "locked": true,
+   "states": [
+    "starting>ready",
+    "ready>busy",
+    "busy>starting",
+    "starting>ready"
+   ],
+   "calls": [
+    "id:th-1",
+    "restart:1"
+   ],
+   "events": [
+    "user_message text=zero queued=false from=center",
+    "status state=running",
+    "ask askId=codex-1-a1 type=permission toolName=Bash description=見る suggestions=[{\"execpolicyAmendment\":[\"ls\"]}] input={\"command\":\"ls\",\"cwd\":\"/tmp\",\"itemId\":\"i1\"}",
+    "ask_resolved decision=cancelled askId=codex-1-a1 by=center",
+    "divider reason=restart"
+   ],
+   "sentLog": [
+    "text=zero files= from=center thread=th-1"
+   ]
+  },
+  "O Codex 問いを待つ間の中断": {
+   "waiting": 1,
+   "returned": true,
+   "r": {
+    "ok": true
+   },
+   "left": 1,
+   "requests": [
+    [
+     "turnStart",
+     "zero"
+    ],
+    [
+     "turnInterrupt"
+    ]
+   ],
+   "state": "ready",
+   "restarts": 0,
+   "inputLocked": false,
+   "locked": true,
+   "states": [
+    "starting>ready",
+    "ready>busy",
+    "busy>ready"
+   ],
+   "calls": [
+    "id:th-1"
+   ],
+   "events": [
+    "user_message text=zero queued=false from=center",
+    "status state=running",
+    "ask askId=codex-1-a1 type=permission toolName=Bash description=見る suggestions=[{\"execpolicyAmendment\":[\"ls\"]}] input={\"command\":\"ls\",\"cwd\":\"/tmp\",\"itemId\":\"i1\"}",
+    "turn_end result=interrupted"
+   ],
+   "sentLog": [
+    "text=zero files= from=center thread=th-1"
+   ]
+  },
+  "O Codex 問いを待つ間のモデルの変更": {
+   "waiting": 1,
+   "returned": true,
+   "r": {
+    "ok": true
+   },
+   "left": 1,
+   "requests": [
+    [
+     "turnStart",
+     "zero"
+    ]
+   ],
+   "state": "busy",
+   "restarts": 0,
+   "inputLocked": false,
+   "locked": true,
+   "states": [
+    "starting>ready",
+    "ready>busy"
+   ],
+   "calls": [
+    "id:th-1"
+   ],
+   "events": [
+    "user_message text=zero queued=false from=center",
+    "status state=running",
+    "ask askId=codex-1-a1 type=permission toolName=Bash description=見る suggestions=[{\"execpolicyAmendment\":[\"ls\"]}] input={\"command\":\"ls\",\"cwd\":\"/tmp\",\"itemId\":\"i1\"}"
+   ],
+   "sentLog": [
+    "text=zero files= from=center thread=th-1"
+   ]
+  },
+  "O Codex 問いを待つ間の発言の後の中断": {
+   "waiting": 1,
+   "returned": true,
+   "r": {
+    "ok": true
+   },
+   "left": 1,
+   "requests": [
+    [
+     "turnStart",
+     "zero"
+    ],
+    [
+     "turnSteer",
+     "m1"
+    ],
+    [
+     "turnInterrupt"
+    ]
+   ],
+   "state": "ready",
+   "restarts": 0,
+   "inputLocked": false,
+   "locked": true,
+   "states": [
+    "starting>ready",
+    "ready>busy",
+    "busy>ready"
+   ],
+   "calls": [
+    "id:th-1"
+   ],
+   "events": [
+    "user_message text=zero queued=false from=center",
+    "status state=running",
+    "ask askId=codex-1-a1 type=permission toolName=Bash description=見る suggestions=[{\"execpolicyAmendment\":[\"ls\"]}] input={\"command\":\"ls\",\"cwd\":\"/tmp\",\"itemId\":\"i1\"}",
+    "user_message text=m1 queued=true from=center",
+    "turn_end result=interrupted"
+   ],
+   "sentLog": [
+    "text=zero files= from=center thread=th-1",
+    "text=m1 files= from=center thread=th-1"
+   ]
+  },
+  "O claude 起動の準備の間の中断": {
+   "during": {
+    "returned": true,
+    "r": {
+     "ok": true
+    }
+   },
+   "started": true,
+   "wrote": [
+    "initialize",
+    "interrupt",
+    "user"
+   ],
+   "state": "busy"
+  },
+  "O claude 起動の準備の間のモデルの変更": {
+   "during": {
+    "returned": true,
+    "r": {
+     "ok": true
+    }
+   },
+   "started": true,
+   "wrote": [
+    "initialize",
+    "set_model",
+    "user"
+   ],
+   "state": "busy"
+  },
+  "O claude 起動の準備の間の権限の変更": {
+   "during": {
+    "returned": true,
+    "r": {
+     "ok": true
+    }
+   },
+   "started": true,
+   "wrote": [
+    "initialize",
+    "set_permission_mode",
+    "user"
+   ],
+   "state": "busy"
+  },
+  "O codex 起動の準備の間の中断": {
+   "during": {
+    "returned": true,
+    "r": {
+     "ok": false,
+     "kind": "not_sent"
+    }
+   },
+   "started": true,
+   "wrote": [
+    [
+     "turnStart",
+     "m1"
+    ]
+   ],
+   "settings": {},
+   "state": "busy"
+  },
+  "O codex 起動の準備の間のモデルの変更": {
+   "during": {
+    "returned": true,
+    "r": {
+     "ok": true
+    }
+   },
+   "started": true,
+   "wrote": [
+    [
+     "turnStart",
+     "m1"
+    ]
+   ],
+   "settings": {
+    "model": "other"
+   },
+   "state": "busy"
+  },
+  "O codex 起動の準備の間の権限の変更": {
+   "during": {
+    "returned": true,
+    "r": {
+     "ok": true
+    }
+   },
+   "started": true,
+   "wrote": [
+    [
+     "turnStart",
+     "m1"
+    ]
+   ],
+   "settings": {
+    "approvalPolicy": "on-request"
+   },
+   "state": "busy"
+  },
+  "O claude 待機中の中断": {
+   "returned": true,
+   "r": {
+    "ok": true
+   },
+   "wrote": [
+    "initialize",
+    "interrupt"
+   ]
+  },
+  "O codex 待機中の中断": {
+   "returned": true,
+   "r": {
+    "ok": false,
+    "kind": "not_sent"
+   },
+   "requests": []
+  },
+  "M claude 作業中のモデルの変更": {
+   "state": "connected",
+   "activity": "unknown",
+   "sleeping": false,
+   "events": [
+    "user_message text=one queued=false from=center",
+    "status state=running",
+    "tool_call toolUseId=t-one",
+    "tool_result toolUseId=t-one outcome=interrupted isError=true content=再起動で中断した",
+    "turn_end result=interrupted reason=restart"
+   ]
+  },
+  "M claude 作業中の眠りと起床": {
+   "state": "connected",
+   "activity": "unknown",
+   "sleeping": false,
+   "events": [
+    "user_message text=one queued=false from=center",
+    "status state=running",
+    "tool_call toolUseId=t-one",
+    "tool_result toolUseId=t-one outcome=interrupted isError=true content=再起動で中断した",
+    "turn_end result=interrupted reason=restart",
+    "divider reason=wake"
+   ]
+  },
+  "M claude 作業中の停止と起動": {
+   "state": "connected",
+   "activity": "unknown",
+   "sleeping": false,
+   "events": [
+    "user_message text=one queued=false from=center",
+    "status state=running",
+    "tool_call toolUseId=t-one",
+    "divider reason=resession"
+   ]
+  },
+  "M codex 作業中のモデルの変更": {
+   "state": "connected",
+   "activity": "unknown",
+   "sleeping": false,
+   "events": [
+    "user_message text=one queued=false from=center",
+    "status state=running"
+   ]
+  },
+  "M codex 作業中の眠りと起床": {
+   "state": "connected",
+   "activity": "unknown",
+   "sleeping": false,
+   "events": [
+    "user_message text=one queued=false from=center",
+    "status state=running",
+    "divider reason=wake"
+   ]
+  },
+  "M codex 作業中の停止と起動": {
+   "state": "connected",
+   "activity": "unknown",
+   "sleeping": false,
+   "events": [
+    "user_message text=one queued=false from=center",
+    "status state=running",
+    "divider reason=resession"
+   ]
+  },
+  "F1 実行 file が裸の名前": {
+   "r": {
+    "ok": true
+   },
+   "path": [
+    "claude"
+   ],
+   "state": "ready"
+  },
+  "F2 Claude の起動の引数・env・止める段": {
+   "path": true,
+   "cwd": true,
+   "env": [
+    "A",
+    "CLAUDE_CODE_OAUTH_TOKEN"
+   ],
+   "stream": {
+    "appendSystemPrompt": "指示",
+    "mcpConfig": "{\"mcpServers\":{}}",
+    "model": "opus",
+    "permissionMode": "acceptEdits",
+    "pluginDirs": [
+     "/a",
+     "/b"
+    ],
+    "resume": "old-9",
+    "settings": "{\"hooks\":{}}"
+   },
+   "prefixArgs": null,
+   "termMs": 5000,
+   "killMs": 3000
+  },
+  "G1 Codex 続けて 4 つ送る": {
+   "sent": [
+    true,
+    true,
+    true,
+    true
+   ],
+   "requests": [
+    [
+     "turnStart",
+     "a"
+    ],
+    [
+     "turnStart",
+     "b"
+    ],
+    [
+     "turnStart",
+     "c"
+    ],
+    [
+     "turnStart",
+     "d"
+    ]
+   ],
+   "state": "ready",
+   "restarts": 0,
+   "inputLocked": false,
+   "locked": true,
+   "states": [
+    "starting>ready",
+    "ready>busy",
+    "busy>ready"
+   ],
+   "calls": [
+    "id:th-1"
+   ],
+   "events": [
+    "user_message text=a queued=false from=center",
+    "user_message text=b queued=true from=center",
+    "user_message text=c queued=true from=center",
+    "user_message text=d queued=true from=center",
+    "status state=running",
+    "status state=running",
+    "status state=running",
+    "status state=running",
+    "turn_end result=success"
+   ],
+   "sentLog": [
+    "text=a files= from=center thread=th-1",
+    "text=b files= from=center thread=th-1",
+    "text=c files= from=center thread=th-1",
+    "text=d files= from=center thread=th-1"
+   ]
+  },
+  "G2 Codex 2 回落ちる": {
+   "procs": 2,
+   "state": "failed",
+   "restarts": 1,
+   "inputLocked": false,
+   "locked": false,
+   "states": [
+    "starting>ready",
+    "ready>busy",
+    "busy>starting",
+    "starting>ready",
+    "ready>busy",
+    "busy>failed"
+   ],
+   "calls": [
+    "id:th-1",
+    "restart:1"
+   ],
+   "events": [
+    "user_message text=one queued=false from=center",
+    "status state=running",
+    "divider reason=restart",
+    "user_message text=two queued=false from=center",
+    "status state=running",
+    "notice level=error code=process_exited text=codex の process が止まりました"
+   ],
+   "sentLog": [
+    "text=one files= from=center thread=th-1",
+    "text=two files= from=center thread=th-1"
+   ]
+  },
+  "G3 Codex 中断した次の turn で落ちる": {
+   "procs": 2,
+   "state": "ready",
+   "restarts": 1,
+   "inputLocked": false,
+   "locked": true,
+   "states": [
+    "starting>ready",
+    "ready>busy",
+    "busy>ready",
+    "ready>busy",
+    "busy>starting",
+    "starting>ready"
+   ],
+   "calls": [
+    "id:th-1",
+    "restart:1"
+   ],
+   "events": [
+    "user_message text=one queued=false from=center",
+    "status state=running",
+    "turn_end result=interrupted",
+    "user_message text=two queued=false from=center",
+    "status state=running",
+    "divider reason=restart"
+   ],
+   "sentLog": [
+    "text=one files= from=center thread=th-1",
+    "text=two files= from=center thread=th-1"
+   ]
+  },
+  "G4 Codex 追加の発言がはっきり断られる": {
+   "sent": true,
+   "requests": [
+    [
+     "turnStart",
+     "one"
+    ],
+    [
+     "turnSteer",
+     "two"
+    ]
+   ],
+   "state": "busy",
+   "restarts": 0,
+   "inputLocked": false,
+   "locked": true,
+   "states": [
+    "starting>ready",
+    "ready>busy"
+   ],
+   "calls": [
+    "id:th-1"
+   ],
+   "events": [
+    "user_message text=one queued=false from=center",
+    "status state=running",
+    "user_message text=two queued=true from=center",
+    "notice level=warn code=steer_failed text=no active turn"
+   ],
+   "sentLog": [
+    "text=one files= from=center thread=th-1",
+    "text=two files= from=center thread=th-1"
+   ]
+  },
+  "G5 Codex 追加の発言の答えが来ない": {
+   "sent": true,
+   "requests": [
+    [
+     "turnStart",
+     "one"
+    ],
+    [
+     "turnSteer",
+     "two"
+    ]
+   ],
+   "state": "busy",
+   "restarts": 0,
+   "inputLocked": false,
+   "locked": true,
+   "states": [
+    "starting>ready",
+    "ready>busy"
+   ],
+   "calls": [
+    "id:th-1"
+   ],
+   "events": [
+    "user_message text=one queued=false from=center",
+    "status state=running",
+    "user_message text=two queued=true from=center",
+    "notice level=warn code=steer_failed text=timeout"
+   ],
+   "sentLog": [
+    "text=one files= from=center thread=th-1",
+    "text=two files= from=center thread=th-1"
+   ]
+  },
+  "G6 Codex の起動の引数・env・止める段": {
+   "path": "codex",
+   "extraArgs": [
+    "-c",
+    "shell_environment_policy.filters={}",
+    "-c",
+    "developer_instructions=\"d\"",
+    "-c",
+    "mcp_servers.bantou={}"
+   ],
+   "prefixArgs": null,
+   "env": [
+    "A",
+    "CODEX_HOME"
+   ],
+   "method": "threadResume",
+   "params": {
+    "model": "gpt-5",
+    "approvalPolicy": "untrusted",
+    "sandbox": "workspace-write",
+    "threadId": "th-1",
+    "cwd": true,
+    "config": {
+     "sandbox_workspace_write": {
+      "writable_roots": [
+       "/ref"
+      ]
+     }
+    }
+   },
+   "termMs": 5000,
+   "killMs": 3000
+  },
+  "G7 Codex 最初の発言の答えの前の入力": {
+   "before": false,
+   "state": "busy",
+   "restarts": 0,
+   "inputLocked": false,
+   "locked": true,
+   "states": [
+    "starting>ready",
+    "ready>busy"
+   ],
+   "calls": [
+    "id:th-1",
+    "first:true"
+   ],
+   "events": [
+    "user_message text=go queued=false from=center",
+    "status state=running"
+   ],
+   "sentLog": [
+    "text=go files= from=center thread=th-1"
+   ]
+  },
+  "G8 Codex の起動の失敗": {
+   "ok": false,
+   "reason": "initialize",
+   "state": "failed",
+   "restarts": 0,
+   "inputLocked": false,
+   "locked": false,
+   "states": [
+    "starting>failed"
+   ],
+   "calls": [],
+   "events": [
+    "notice level=error code=initialize_failed text=codex の起動に失敗しました"
+   ],
+   "sentLog": []
+  },
+  "N claude 起動の失敗": {
+   "state": "failed",
+   "locked": false,
+   "notices": [
+    "notice level=error code=initialize_failed text=claude の起動に失敗しました"
+   ]
+  },
+  "N claude 起動の失敗の間に止める": {
+   "state": "failed",
+   "locked": false,
+   "notices": [
+    "notice level=error code=initialize_failed text=claude の起動に失敗しました"
+   ]
+  },
+  "N claude 起こし直しの失敗": {
+   "state": "failed",
+   "locked": false,
+   "notices": [
+    "notice level=error code=restart_failed text=claude の起こし直しに失敗しました"
+   ]
+  },
+  "N claude 起こし直しの失敗の間に止める": {
+   "state": "failed",
+   "locked": false,
+   "notices": [
+    "notice level=error code=restart_failed text=claude の起こし直しに失敗しました"
+   ]
+  },
+  "N codex 起動の失敗": {
+   "state": "failed",
+   "locked": false,
+   "notices": [
+    "notice level=error code=initialize_failed text=codex の起動に失敗しました"
+   ]
+  },
+  "N codex 起動の失敗の間に止める": {
+   "state": "failed",
+   "locked": false,
+   "notices": [
+    "notice level=error code=initialize_failed text=codex の起動に失敗しました"
+   ]
+  },
+  "N codex 起こし直しの失敗": {
+   "state": "failed",
+   "locked": false,
+   "notices": [
+    "notice level=error code=restart_failed text=codex の起こし直しに失敗しました"
+   ]
+  },
+  "N codex 起こし直しの失敗の間に止める": {
+   "state": "failed",
+   "locked": false,
+   "notices": [
+    "notice level=error code=restart_failed text=codex の起こし直しに失敗しました"
+   ]
+  },
+  "N 一時チャットの起動の失敗の間に閉じる": {
+   "r": {
+    "ok": false,
+    "reason": "一時チャットを起動できませんでした: claude が準備の途中で終わりました",
+    "startFailed": true
+   },
+   "notices": [
+    "notice level=error code=initialize_failed text=claude の起動に失敗しました"
+   ],
+   "left": 0,
+   "open": false
+  },
+  "N 一時チャットが途中で落ちる": {
+   "ok": true,
+   "state": "stopped",
+   "procs": 1,
+   "events": [
+    "user_message text=one queued=false from=center",
+    "status state=running",
+    "tool_call toolUseId=t-one",
+    "notice level=error code=process_exited text=claude の process が止まりました"
+   ]
+  },
+  "N 一時チャットの起動の失敗の文": {
+   "exit": {
+    "ok": false,
+    "reason": "一時チャットを起動できませんでした: claude が準備の途中で終わりました",
+    "startFailed": true
+   },
+   "error": {
+    "ok": false,
+    "reason": "一時チャットを起動できませんでした: claude が準備の途中で終わりました",
+    "startFailed": true
+   }
+  },
+  "T1 Claude の initialize の答えが来ない": {
+   "ok": false,
+   "reason": "initialize",
+   "sec": 33,
+   "atReturn": {
+    "left": 0,
+    "locked": false
+   },
+   "notices": [
+    "notice level=error code=initialize_failed text=claude の起動に失敗しました"
+   ]
+  },
+  "T2 Codex の initialize 2 秒 + thread/resume 29 秒": {
+   "ok": true,
+   "sec": 31,
+   "state": "ready",
+   "events": []
+  },
+  "T3 一時チャットの initialize の答えが来ない": {
+   "r": {
+    "ok": false,
+    "reason": "一時チャットを起動できませんでした: claude が 30 秒以内に準備を終えませんでした。少し待って開き直してください",
+    "startFailed": true
+   },
+   "sec": 30
+  }
+ },
+ "improved": {
+  "A1 中断した次の turn の途中で落ちる": {
+   "why": "起こし直しの区切りに、何回目かを付ける",
+   "expect": {
+    "interrupted": true,
+    "again": true,
+    "procs": 2,
+    "state": "busy",
+    "restarts": 1,
+    "inputLocked": false,
+    "locked": true,
+    "states": [
+     "starting>ready",
+     "ready>busy",
+     "busy>ready",
+     "ready>busy",
+     "busy>starting",
+     "starting>ready",
+     "ready>busy"
+    ],
+    "calls": [
+     "id:sess-1",
+     "restart:1"
+    ],
+    "events": [
+     "user_message text=one queued=false from=center",
+     "status state=running",
+     "tool_call toolUseId=t-one",
+     "turn_end result=interrupted reason=aborted_tools",
+     "user_message text=two queued=false from=center",
+     "status state=running",
+     "tool_call toolUseId=t-two",
+     "tool_result toolUseId=t-two outcome=interrupted isError=true content=再起動で中断した",
+     "turn_end result=interrupted reason=restart",
+     "divider reason=restart attempt=1",
+     "user_message text=three queued=false from=center",
+     "status state=running",
+     "tool_call toolUseId=t-three"
+    ],
+    "sentLog": [
+     "text=one files= from=center uuid",
+     "text=two files= from=center uuid sid=sess-1",
+     "text=three files= from=center uuid sid=sess-1"
+    ]
+   }
+  },
+  "A2 中断した後の待機中に落ちる": {
+   "why": "起こし直しの区切りに、何回目かを付ける",
+   "expect": {
+    "again": true,
+    "procs": 2,
+    "state": "busy",
+    "restarts": 1,
+    "inputLocked": false,
+    "locked": true,
+    "states": [
+     "starting>ready",
+     "ready>busy",
+     "busy>ready",
+     "ready>starting",
+     "starting>ready",
+     "ready>busy"
+    ],
+    "calls": [
+     "id:sess-1",
+     "restart:1"
+    ],
+    "events": [
+     "user_message text=one queued=false from=center",
+     "status state=running",
+     "tool_call toolUseId=t-one",
+     "turn_end result=interrupted reason=aborted_tools",
+     "divider reason=restart attempt=1",
+     "user_message text=two queued=false from=center",
+     "status state=running",
+     "tool_call toolUseId=t-two"
+    ],
+    "sentLog": [
+     "text=one files= from=center uuid",
+     "text=two files= from=center uuid sid=sess-1"
+    ]
+   }
+  },
+  "A3 API の error の turn の次の turn の途中で落ちる": {
+   "why": "起こし直しの区切りに、何回目かを付ける",
+   "expect": {
+    "procs": 2,
+    "state": "ready",
+    "restarts": 1,
+    "inputLocked": false,
+    "locked": true,
+    "states": [
+     "starting>ready",
+     "ready>busy",
+     "busy>ready",
+     "ready>busy",
+     "busy>starting",
+     "starting>ready"
+    ],
+    "calls": [
+     "id:sess-1",
+     "restart:1"
+    ],
+    "events": [
+     "user_message text=one queued=false from=center",
+     "status state=running",
+     "turn_end result=error reason=API Error: 529 Overloaded",
+     "user_message text=two queued=false from=center",
+     "status state=running",
+     "tool_call toolUseId=t-two",
+     "tool_result toolUseId=t-two outcome=interrupted isError=true content=再起動で中断した",
+     "turn_end result=interrupted reason=restart",
+     "divider reason=restart attempt=1"
+    ],
+    "sentLog": [
+     "text=one files= from=center uuid",
+     "text=two files= from=center uuid sid=sess-1"
+    ]
+   }
+  },
+  "A4 普通の turn の途中で落ちる": {
+   "why": "起こし直しの区切りに、何回目かを付ける",
+   "expect": {
+    "procs": 2,
+    "resume": "sess-1",
+    "state": "ready",
+    "restarts": 1,
+    "inputLocked": false,
+    "locked": true,
+    "states": [
+     "starting>ready",
+     "ready>busy",
+     "busy>ready",
+     "ready>busy",
+     "busy>starting",
+     "starting>ready"
+    ],
+    "calls": [
+     "id:sess-1",
+     "restart:1"
+    ],
+    "events": [
+     "user_message text=one queued=false from=center",
+     "status state=running",
+     "assistant_block text=x",
+     "turn_end result=success",
+     "user_message text=two queued=false from=center",
+     "status state=running",
+     "tool_call toolUseId=t-two",
+     "tool_result toolUseId=t-two outcome=interrupted isError=true content=再起動で中断した",
+     "turn_end result=interrupted reason=restart",
+     "divider reason=restart attempt=1"
+    ],
+    "sentLog": [
+     "text=one files= from=center uuid",
+     "text=two files= from=center uuid sid=sess-1"
+    ]
+   }
+  },
+  "A5 stderr に認証の文が在って落ちる": {
+   "why": "起こし直しの区切りに、何回目かを付ける",
+   "expect": {
+    "procs": 2,
+    "state": "ready",
+    "restarts": 1,
+    "inputLocked": false,
+    "locked": true,
+    "states": [
+     "starting>ready",
+     "ready>busy",
+     "busy>starting",
+     "starting>ready"
+    ],
+    "calls": [
+     "id:sess-1",
+     "restart:1"
+    ],
+    "events": [
+     "user_message text=one queued=false from=center",
+     "status state=running",
+     "tool_call toolUseId=t-one",
+     "tool_result toolUseId=t-one outcome=interrupted isError=true content=再起動で中断した",
+     "turn_end result=interrupted reason=restart",
+     "divider reason=restart attempt=1"
+    ],
+    "sentLog": [
+     "text=one files= from=center uuid"
+    ]
+   }
+  },
+  "B1 2 回落ちる": {
+   "why": "起こし直せずに終わる時も、途中の道具の枠と turn を閉じる",
+   "expect": {
+    "procs": 2,
+    "state": "failed",
+    "restarts": 1,
+    "inputLocked": false,
+    "locked": false,
+    "states": [
+     "starting>ready",
+     "ready>busy",
+     "busy>starting",
+     "starting>ready",
+     "ready>busy",
+     "busy>failed"
+    ],
+    "calls": [
+     "id:sess-1",
+     "restart:1"
+    ],
+    "events": [
+     "user_message text=one queued=false from=center",
+     "status state=running",
+     "tool_call toolUseId=t-one",
+     "tool_result toolUseId=t-one outcome=interrupted isError=true content=再起動で中断した",
+     "turn_end result=interrupted reason=restart",
+     "divider reason=restart attempt=1",
+     "user_message text=two queued=false from=center",
+     "status state=running",
+     "tool_call toolUseId=t-two",
+     "notice level=error code=process_exited text=claude の process が止まりました",
+     "tool_result toolUseId=t-two outcome=interrupted isError=true content=中断した",
+     "turn_end result=interrupted reason=restart"
+    ],
+    "sentLog": [
+     "text=one files= from=center uuid",
+     "text=two files= from=center uuid sid=sess-1"
+    ]
+   }
+  },
+  "B2 起こし直しの子が initialize の前に落ちる": {
+   "why": "1 つの失敗に知らせは 1 件。理由を添える",
+   "expect": {
+    "procs": 2,
+    "state": "failed",
+    "restarts": 1,
+    "inputLocked": false,
+    "locked": false,
+    "states": [
+     "starting>ready",
+     "ready>busy",
+     "busy>starting",
+     "starting>failed"
+    ],
+    "calls": [
+     "id:sess-1",
+     "restart:1"
+    ],
+    "events": [
+     "user_message text=one queued=false from=center",
+     "status state=running",
+     "tool_call toolUseId=t-one",
+     "tool_result toolUseId=t-one outcome=interrupted isError=true content=再起動で中断した",
+     "turn_end result=interrupted reason=restart",
+     "divider reason=restart attempt=1",
+     "notice level=error code=restart_failed text=claude の起こし直しに失敗しました（claude が終わった (code=3 signal=null)）"
+    ],
+    "sentLog": [
+     "text=one files= from=center uuid"
+    ]
+   }
+  },
+  "B3 最初の起動で落ちる": {
+   "why": "1 つの失敗に知らせは 1 件。理由を添える",
+   "expect": {
+    "ok": false,
+    "reason": "initialize",
+    "procs": 1,
+    "state": "failed",
+    "restarts": 0,
+    "inputLocked": false,
+    "locked": false,
+    "states": [
+     "starting>failed"
+    ],
+    "calls": [
+     "first:false"
+    ],
+    "events": [
+     "notice level=error code=initialize_failed text=claude の起動に失敗しました（claude が終わった (code=3 signal=null)）"
+    ],
+    "sentLog": []
+   }
+  },
+  "B4 resume の起動で毎回落ちる": {
+   "why": "起動の失敗は起こし直さない（前も必ず捨てていた）ので、再起動の区切りを出さない。知らせは 1 件で理由つき",
+   "expect": {
+    "ok": false,
+    "reason": "initialize",
+    "state": "failed",
+    "restarts": 0,
+    "inputLocked": false,
+    "locked": false,
+    "states": [
+     "starting>failed"
+    ],
+    "calls": [
+     "first:false"
+    ],
+    "events": [
+     "notice level=error code=initialize_failed text=claude の起動に失敗しました（claude が終わった (code=3 signal=null)）"
+    ],
+    "sentLog": []
+   }
+  },
+  "B5 resume の起動が 1 回目だけ落ちる": {
+   "why": "起動の失敗は起こし直さない（前も必ず捨てていた）ので、再起動の区切りを出さない。知らせは 1 件で理由つき",
+   "expect": {
+    "ok": false,
+    "reason": "initialize",
+    "left": 0,
+    "state": "failed",
+    "restarts": 0,
+    "inputLocked": false,
+    "locked": false,
+    "states": [
+     "starting>failed"
+    ],
+    "calls": [
+     "first:false"
+    ],
+    "events": [
+     "notice level=error code=initialize_failed text=claude の起動に失敗しました（claude が終わった (code=3 signal=null)）"
+    ],
+    "sentLog": []
+   }
+  },
+  "C4 画像つきで送ってすぐ止める": {
+   "why": "止める前に書けなかった発言は、送れなかったと返す（前は送った事にして記録し、答えは来なかった）",
+   "expect": {
+    "sent": false,
+    "wrote": [
+     "initialize"
+    ],
+    "events": [],
+    "state": "stopped"
+   }
+  },
+  "C5 起こし直しの最中に送る": {
+   "why": "起こし直しの区切りに、何回目かを付ける",
+   "expect": {
+    "during": false,
+    "after": true,
+    "got": [
+     [
+      "one"
+     ],
+     [
+      "three"
+     ]
+    ],
+    "state": "busy",
+    "restarts": 1,
+    "inputLocked": false,
+    "locked": true,
+    "states": [
+     "starting>ready",
+     "ready>busy",
+     "busy>starting",
+     "starting>ready",
+     "ready>busy"
+    ],
+    "calls": [
+     "id:sess-1",
+     "restart:1"
+    ],
+    "events": [
+     "user_message text=one queued=false from=center",
+     "status state=running",
+     "tool_call toolUseId=t-one",
+     "tool_result toolUseId=t-one outcome=interrupted isError=true content=再起動で中断した",
+     "turn_end result=interrupted reason=restart",
+     "divider reason=restart attempt=1",
+     "user_message text=three queued=false from=center",
+     "status state=running",
+     "tool_call toolUseId=t-three"
+    ],
+    "sentLog": [
+     "text=one files= from=center uuid",
+     "text=three files= from=center uuid sid=sess-1"
+    ]
+   }
+  },
+  "C6 送った直後に落ちる": {
+   "why": "起こし直しの区切りに、何回目かを付ける",
+   "expect": {
+    "sent": true,
+    "procs": 2,
+    "state": "ready",
+    "restarts": 1,
+    "inputLocked": false,
+    "locked": true,
+    "states": [
+     "starting>ready",
+     "ready>busy",
+     "busy>starting",
+     "starting>ready"
+    ],
+    "calls": [
+     "restart:1"
+    ],
+    "events": [
+     "user_message text=one queued=false from=center",
+     "turn_end result=interrupted reason=restart",
+     "divider reason=restart attempt=1"
+    ],
+    "sentLog": [
+     "text=one files= from=center uuid sid=sess-1"
+    ]
+   }
+  },
+  "C7 入力口が壊れている": {
+   "why": "送れなかった理由を会話に残す",
+   "expect": {
+    "sent": false,
+    "state": "ready",
+    "restarts": 0,
+    "inputLocked": false,
+    "locked": true,
+    "states": [
+     "starting>ready"
+    ],
+    "calls": [],
+    "events": [
+     "notice level=error code=send_failed text=claude へ書けなかった"
+    ],
+    "sentLog": []
+   }
+  },
+  "D1 承認を待つ間に止める": {
+   "why": "止めた時に、途中の道具の枠と turn を閉じる。問いを取り消したのは相手ではなく center と記録する",
+   "expect": {
+    "waiting": 1,
+    "left": 0,
+    "wrote": [
+     "initialize",
+     "user"
+    ],
+    "state": "stopped",
+    "restarts": 0,
+    "inputLocked": false,
+    "locked": false,
+    "states": [
+     "starting>ready",
+     "ready>busy",
+     "busy>stopped"
+    ],
+    "calls": [
+     "id:sess-1"
+    ],
+    "events": [
+     "user_message text=one queued=false from=center",
+     "status state=running",
+     "tool_call toolUseId=t-one",
+     "ask askId=q1 type=permission toolName=Bash input={\"command\":\"ls\"}",
+     "ask_resolved decision=cancelled askId=q1 by=center",
+     "tool_result toolUseId=t-one outcome=interrupted isError=true content=中断した",
+     "turn_end result=interrupted"
+    ],
+    "sentLog": [
+     "text=one files= from=center uuid"
+    ]
+   }
+  },
+  "D2 承認を待つ間に落ちる": {
+   "why": "起こし直しの区切りに、何回目かを付ける",
+   "expect": {
+    "left": 0,
+    "state": "ready",
+    "restarts": 1,
+    "inputLocked": false,
+    "locked": true,
+    "states": [
+     "starting>ready",
+     "ready>busy",
+     "busy>starting",
+     "starting>ready"
+    ],
+    "calls": [
+     "id:sess-1",
+     "restart:1"
+    ],
+    "events": [
+     "user_message text=one queued=false from=center",
+     "status state=running",
+     "tool_call toolUseId=t-one",
+     "ask askId=q1 type=permission toolName=Bash input={\"command\":\"ls\"}",
+     "ask_resolved decision=cancelled askId=q1 by=claude",
+     "tool_result toolUseId=t-one outcome=interrupted isError=true content=再起動で中断した",
+     "turn_end result=interrupted reason=restart",
+     "divider reason=restart attempt=1"
+    ],
+    "sentLog": [
+     "text=one files= from=center uuid"
+    ]
+   }
+  },
+  "D5 道具の行と問いが同じ塊で来てすぐ落ちる": {
+   "why": "見せる前に取り消された問いは、画面に出さない（札と取り消しが一瞬だけ並ばない）",
+   "expect": {
+    "left": 0,
+    "state": "ready",
+    "restarts": 1,
+    "inputLocked": false,
+    "locked": true,
+    "states": [
+     "starting>ready",
+     "ready>busy",
+     "busy>starting",
+     "starting>ready"
+    ],
+    "calls": [
+     "id:sess-1",
+     "restart:1"
+    ],
+    "events": [
+     "user_message text=one queued=false from=center",
+     "status state=running",
+     "tool_call toolUseId=t1",
+     "tool_result toolUseId=t1 outcome=interrupted isError=true content=再起動で中断した",
+     "turn_end result=interrupted reason=restart",
+     "divider reason=restart attempt=1"
+    ],
+    "sentLog": [
+     "text=one files= from=center uuid"
+    ]
+   }
+  },
+  "D6 道具の行と問いが同じ塊で来てすぐ止める": {
+   "why": "見せる前に取り消された問いは出さない。途中の道具の枠と turn を閉じる",
+   "expect": {
+    "left": 0,
+    "state": "stopped",
+    "restarts": 0,
+    "inputLocked": false,
+    "locked": false,
+    "states": [
+     "starting>ready",
+     "ready>busy",
+     "busy>stopped"
+    ],
+    "calls": [
+     "id:sess-1"
+    ],
+    "events": [
+     "user_message text=one queued=false from=center",
+     "status state=running",
+     "tool_call toolUseId=t1",
+     "tool_result toolUseId=t1 outcome=interrupted isError=true content=中断した",
+     "turn_end result=interrupted"
+    ],
+    "sentLog": [
+     "text=one files= from=center uuid"
+    ]
+   }
+  },
+  "E1 作業中に止め、止まる前に turn が終わる": {
+   "why": "止めている間は待機中に戻さない（待っていた発言を、止まる相手へ渡さない）",
+   "expect": {
+    "state": "stopped",
+    "restarts": 0,
+    "inputLocked": false,
+    "locked": false,
+    "states": [
+     "starting>ready",
+     "ready>busy",
+     "busy>stopped"
+    ],
+    "calls": [
+     "id:sess-1"
+    ],
+    "events": [
+     "user_message text=one queued=false from=center",
+     "status state=running",
+     "tool_call toolUseId=t-one",
+     "tool_result toolUseId=t-one isError=false content=done",
+     "assistant_block text=終わった",
+     "turn_end result=success"
+    ],
+    "sentLog": [
+     "text=one files= from=center uuid"
+    ]
+   }
+  },
+  "E4 起こし直しの initialize の前に止める": {
+   "why": "起こし直しの区切りに、何回目かを付ける",
+   "expect": {
+    "left": 0,
+    "state": "stopped",
+    "restarts": 1,
+    "inputLocked": false,
+    "locked": false,
+    "states": [
+     "starting>ready",
+     "ready>busy",
+     "busy>starting",
+     "starting>stopped"
+    ],
+    "calls": [
+     "id:sess-1",
+     "restart:1"
+    ],
+    "events": [
+     "user_message text=one queued=false from=center",
+     "status state=running",
+     "tool_call toolUseId=t-one",
+     "tool_result toolUseId=t-one outcome=interrupted isError=true content=再起動で中断した",
+     "turn_end result=interrupted reason=restart",
+     "divider reason=restart attempt=1"
+    ],
+    "sentLog": [
+     "text=one files= from=center uuid"
+    ]
+   }
+  },
+  "O Codex 最初の発言 2 つの返事が来ない間の中断": {
+   "why": "2 つ目は、turn の id が決まってから追加の発言として渡す（前は turn/start を重ねて出していた）。中断はすぐ返る",
+   "expect": {
+    "during": {
+     "returned": true,
+     "r": {
+      "ok": false,
+      "kind": "not_sent"
+     },
+     "requests": [
+      [
+       "turnStart",
+       "m1"
+      ]
+     ]
+    },
+    "after": {
+     "returned": true,
+     "r": {
+      "ok": false,
+      "kind": "not_sent"
+     }
+    },
+    "sent": [
+     true,
+     true
+    ],
+    "requests": [
+     [
+      "turnStart",
+      "m1"
+     ],
+     [
+      "turnSteer",
+      "m2"
+     ]
+    ],
+    "state": "busy"
+   }
+  },
+  "O Codex 最初の発言 2 つの返事が来ない間の停止": {
+   "why": "止める前に渡せなかった発言は、送れなかったと返す（前は重ねて出し、送った事にしていた）",
+   "expect": {
+    "during": {
+     "returned": true,
+     "r": "done",
+     "requests": [
+      [
+       "turnStart",
+       "m1"
+      ]
+     ]
+    },
+    "after": {
+     "returned": true,
+     "r": "done"
+    },
+    "sent": [
+     true,
+     false
+    ],
+    "requests": [
+     [
+      "turnStart",
+      "m1"
+     ]
+    ],
+    "state": "stopped"
+   }
+  },
+  "O Codex 最初の発言 2 つの返事が来ない間のモデルの変更": {
+   "why": "2 つ目は、turn の id が決まってから追加の発言として渡す（前は turn/start を重ねて出していた）。変更はすぐ返る",
+   "expect": {
+    "during": {
+     "returned": true,
+     "r": {
+      "ok": true
+     },
+     "requests": [
+      [
+       "turnStart",
+       "m1"
+      ]
+     ]
+    },
+    "after": {
+     "returned": true,
+     "r": {
+      "ok": true
+     }
+    },
+    "sent": [
+     true,
+     true
+    ],
+    "requests": [
+     [
+      "turnStart",
+      "m1"
+     ],
+     [
+      "turnSteer",
+      "m2"
+     ]
+    ],
+    "state": "busy"
+   }
+  },
+  "O Codex 最初の発言 3 つの返事が来ない間の中断": {
+   "why": "2 つ目からは、turn の id が決まってから追加の発言として渡す（前は turn/start を重ねて出していた）。中断はすぐ返る",
+   "expect": {
+    "during": {
+     "returned": true,
+     "r": {
+      "ok": false,
+      "kind": "not_sent"
+     },
+     "requests": [
+      [
+       "turnStart",
+       "m1"
+      ]
+     ]
+    },
+    "after": {
+     "returned": true,
+     "r": {
+      "ok": false,
+      "kind": "not_sent"
+     }
+    },
+    "sent": [
+     true,
+     true,
+     true
+    ],
+    "requests": [
+     [
+      "turnStart",
+      "m1"
+     ],
+     [
+      "turnSteer",
+      "m2"
+     ],
+     [
+      "turnSteer",
+      "m3"
+     ]
+    ],
+    "state": "busy"
+   }
+  },
+  "O Codex 最初の発言 3 つの返事が来ない間の停止": {
+   "why": "止める前に渡せなかった発言は、送れなかったと返す（前は重ねて出し、送った事にしていた）",
+   "expect": {
+    "during": {
+     "returned": true,
+     "r": "done",
+     "requests": [
+      [
+       "turnStart",
+       "m1"
+      ]
+     ]
+    },
+    "after": {
+     "returned": true,
+     "r": "done"
+    },
+    "sent": [
+     true,
+     false,
+     false
+    ],
+    "requests": [
+     [
+      "turnStart",
+      "m1"
+     ]
+    ],
+    "state": "stopped"
+   }
+  },
+  "O Codex 最初の発言 3 つの返事が来ない間のモデルの変更": {
+   "why": "2 つ目からは、turn の id が決まってから追加の発言として渡す（前は turn/start を重ねて出していた）。変更はすぐ返る",
+   "expect": {
+    "during": {
+     "returned": true,
+     "r": {
+      "ok": true
+     },
+     "requests": [
+      [
+       "turnStart",
+       "m1"
+      ]
+     ]
+    },
+    "after": {
+     "returned": true,
+     "r": {
+      "ok": true
+     }
+    },
+    "sent": [
+     true,
+     true,
+     true
+    ],
+    "requests": [
+     [
+      "turnStart",
+      "m1"
+     ],
+     [
+      "turnSteer",
+      "m2"
+     ],
+     [
+      "turnSteer",
+      "m3"
+     ]
+    ],
+    "state": "busy"
+   }
+  },
+  "O Claude 作業中に発言 1 つを送ってすぐの停止": {
+   "why": "止める前に書けなかった発言は、送れなかったと返す（前は止まる相手へ書き、送った事にしていた）",
+   "expect": {
+    "returned": true,
+    "r": "done",
+    "sent": [
+     false
+    ],
+    "wrote": [
+     "initialize",
+     "user"
+    ],
+    "state": "stopped"
+   }
+  },
+  "O Claude 作業中に発言 2 つを送ってすぐの停止": {
+   "why": "止める前に書けなかった発言は、送れなかったと返す（前は止まる相手へ書き、送った事にしていた）",
+   "expect": {
+    "returned": true,
+    "r": "done",
+    "sent": [
+     false,
+     false
+    ],
+    "wrote": [
+     "initialize",
+     "user"
+    ],
+    "state": "stopped"
+   }
+  },
+  "O Claude 作業中に発言 3 つを送ってすぐの停止": {
+   "why": "止める前に書けなかった発言は、送れなかったと返す（前は止まる相手へ書き、送った事にしていた）",
+   "expect": {
+    "returned": true,
+    "r": "done",
+    "sent": [
+     false,
+     false,
+     false
+    ],
+    "wrote": [
+     "initialize",
+     "user"
+    ],
+    "state": "stopped"
+   }
+  },
+  "O Codex 問いを待つ間の停止": {
+   "why": "止めた時に、途切れた turn に中断の印を付ける",
+   "expect": {
+    "waiting": 1,
+    "returned": true,
+    "r": "done",
+    "left": 0,
+    "requests": [
+     [
+      "turnStart",
+      "zero"
+     ]
+    ],
+    "state": "stopped",
+    "restarts": 0,
+    "inputLocked": false,
+    "locked": false,
+    "states": [
+     "starting>ready",
+     "ready>busy",
+     "busy>stopped"
+    ],
+    "calls": [
+     "id:th-1"
+    ],
+    "events": [
+     "user_message text=zero queued=false from=center",
+     "status state=running",
+     "ask askId=codex-1-a1 type=permission toolName=Bash description=見る suggestions=[{\"execpolicyAmendment\":[\"ls\"]}] input={\"command\":\"ls\",\"cwd\":\"/tmp\",\"itemId\":\"i1\"}",
+     "ask_resolved decision=cancelled askId=codex-1-a1 by=center",
+     "turn_end result=interrupted"
+    ],
+    "sentLog": [
+     "text=zero files= from=center thread=th-1"
+    ]
+   }
+  },
+  "O Codex 問いを待つ間の落ち": {
+   "why": "落ちた時に、途切れた turn に「再起動で中断した」の印を付ける",
+   "expect": {
+    "waiting": 1,
+    "left": 0,
+    "requests": [
+     [
+      "turnStart",
+      "zero"
+     ]
+    ],
+    "state": "ready",
+    "restarts": 1,
+    "inputLocked": false,
+    "locked": true,
+    "states": [
+     "starting>ready",
+     "ready>busy",
+     "busy>starting",
+     "starting>ready"
+    ],
+    "calls": [
+     "id:th-1",
+     "restart:1"
+    ],
+    "events": [
+     "user_message text=zero queued=false from=center",
+     "status state=running",
+     "ask askId=codex-1-a1 type=permission toolName=Bash description=見る suggestions=[{\"execpolicyAmendment\":[\"ls\"]}] input={\"command\":\"ls\",\"cwd\":\"/tmp\",\"itemId\":\"i1\"}",
+     "ask_resolved decision=cancelled askId=codex-1-a1 by=center",
+     "turn_end result=interrupted reason=restart",
+     "divider reason=restart attempt=1"
+    ],
+    "sentLog": [
+     "text=zero files= from=center thread=th-1"
+    ]
+   }
+  },
+  "O codex 待機中の中断": {
+   "why": "止める turn が無い時は、Claude と同じく成功で返す（画面に出る物は同じ）",
+   "expect": {
+    "returned": true,
+    "r": {
+     "ok": true
+    },
+    "requests": []
+   }
+  },
+  "M claude 作業中の眠りと起床": {
+   "why": "眠らせた所で印と枠を閉じる（前は起こすまで作業中のまま残り、起こした時に「再起動で中断した」を付けていた）",
+   "expect": {
+    "state": "connected",
+    "activity": "unknown",
+    "sleeping": false,
+    "events": [
+     "user_message text=one queued=false from=center",
+     "status state=running",
+     "tool_call toolUseId=t-one",
+     "tool_result toolUseId=t-one outcome=interrupted isError=true content=中断した",
+     "turn_end result=interrupted",
+     "divider reason=wake"
+    ]
+   }
+  },
+  "M claude 作業中の停止と起動": {
+   "why": "止めた所で印と枠を閉じる（前は作業中のまま残った）",
+   "expect": {
+    "state": "connected",
+    "activity": "unknown",
+    "sleeping": false,
+    "events": [
+     "user_message text=one queued=false from=center",
+     "status state=running",
+     "tool_call toolUseId=t-one",
+     "tool_result toolUseId=t-one outcome=interrupted isError=true content=中断した",
+     "turn_end result=interrupted",
+     "divider reason=resession"
+    ]
+   }
+  },
+  "M codex 作業中のモデルの変更": {
+   "why": "途切れた turn に「再起動で中断した」の印を付ける（前は Codex には付かなかった）",
+   "expect": {
+    "state": "connected",
+    "activity": "unknown",
+    "sleeping": false,
+    "events": [
+     "user_message text=one queued=false from=center",
+     "status state=running",
+     "turn_end result=interrupted reason=restart"
+    ]
+   }
+  },
+  "M codex 作業中の眠りと起床": {
+   "why": "途切れた turn に中断の印を付ける（前は Codex には付かなかった）",
+   "expect": {
+    "state": "connected",
+    "activity": "unknown",
+    "sleeping": false,
+    "events": [
+     "user_message text=one queued=false from=center",
+     "status state=running",
+     "turn_end result=interrupted",
+     "divider reason=wake"
+    ]
+   }
+  },
+  "M codex 作業中の停止と起動": {
+   "why": "途切れた turn に中断の印を付ける（前は Codex には付かなかった）",
+   "expect": {
+    "state": "connected",
+    "activity": "unknown",
+    "sleeping": false,
+    "events": [
+     "user_message text=one queued=false from=center",
+     "status state=running",
+     "turn_end result=interrupted",
+     "divider reason=resession"
+    ]
+   }
+  },
+  "G1 Codex 続けて 4 つ送る": {
+   "why": "前の発言の答えを待ってから、追加の発言として順に渡す（前は turn/start を重ねて出していた）。作業中の記録は 1 つ",
+   "expect": {
+    "sent": [
+     true,
+     true,
+     true,
+     true
+    ],
+    "requests": [
+     [
+      "turnStart",
+      "a"
+     ],
+     [
+      "turnSteer",
+      "b"
+     ],
+     [
+      "turnSteer",
+      "c"
+     ],
+     [
+      "turnSteer",
+      "d"
+     ]
+    ],
+    "state": "ready",
+    "restarts": 0,
+    "inputLocked": false,
+    "locked": true,
+    "states": [
+     "starting>ready",
+     "ready>busy",
+     "busy>ready"
+    ],
+    "calls": [
+     "id:th-1"
+    ],
+    "events": [
+     "user_message text=a queued=false from=center",
+     "user_message text=b queued=true from=center",
+     "user_message text=c queued=true from=center",
+     "user_message text=d queued=true from=center",
+     "status state=running",
+     "turn_end result=success"
+    ],
+    "sentLog": [
+     "text=a files= from=center thread=th-1",
+     "text=b files= from=center thread=th-1",
+     "text=c files= from=center thread=th-1",
+     "text=d files= from=center thread=th-1"
+    ]
+   }
+  },
+  "G2 Codex 2 回落ちる": {
+   "why": "途切れた turn に中断の印を付ける（前は作業中のまま残った）",
+   "expect": {
+    "procs": 2,
+    "state": "failed",
+    "restarts": 1,
+    "inputLocked": false,
+    "locked": false,
+    "states": [
+     "starting>ready",
+     "ready>busy",
+     "busy>starting",
+     "starting>ready",
+     "ready>busy",
+     "busy>failed"
+    ],
+    "calls": [
+     "id:th-1",
+     "restart:1"
+    ],
+    "events": [
+     "user_message text=one queued=false from=center",
+     "status state=running",
+     "turn_end result=interrupted reason=restart",
+     "divider reason=restart attempt=1",
+     "user_message text=two queued=false from=center",
+     "status state=running",
+     "notice level=error code=process_exited text=codex の process が止まりました",
+     "turn_end result=interrupted reason=restart"
+    ],
+    "sentLog": [
+     "text=one files= from=center thread=th-1",
+     "text=two files= from=center thread=th-1"
+    ]
+   }
+  },
+  "G3 Codex 中断した次の turn で落ちる": {
+   "why": "途切れた turn に中断の印を付ける（前は作業中のまま残った）",
+   "expect": {
+    "procs": 2,
+    "state": "ready",
+    "restarts": 1,
+    "inputLocked": false,
+    "locked": true,
+    "states": [
+     "starting>ready",
+     "ready>busy",
+     "busy>ready",
+     "ready>busy",
+     "busy>starting",
+     "starting>ready"
+    ],
+    "calls": [
+     "id:th-1",
+     "restart:1"
+    ],
+    "events": [
+     "user_message text=one queued=false from=center",
+     "status state=running",
+     "turn_end result=interrupted",
+     "user_message text=two queued=false from=center",
+     "status state=running",
+     "turn_end result=interrupted reason=restart",
+     "divider reason=restart attempt=1"
+    ],
+    "sentLog": [
+     "text=one files= from=center thread=th-1",
+     "text=two files= from=center thread=th-1"
+    ]
+   }
+  },
+  "G4 Codex 追加の発言がはっきり断られる": {
+   "why": "turn が終わった直後に断られた発言は、1 回だけ送り直す（前は届かないまま消えた）",
+   "expect": {
+    "sent": true,
+    "requests": [
+     [
+      "turnStart",
+      "one"
+     ],
+     [
+      "turnSteer",
+      "two"
+     ],
+     [
+      "turnStart",
+      "two"
+     ]
+    ],
+    "state": "busy",
+    "restarts": 0,
+    "inputLocked": false,
+    "locked": true,
+    "states": [
+     "starting>ready",
+     "ready>busy"
+    ],
+    "calls": [
+     "id:th-1"
+    ],
+    "events": [
+     "user_message text=one queued=false from=center",
+     "status state=running",
+     "user_message text=two queued=true from=center",
+     "notice level=warn code=steer_failed text=no active turn"
+    ],
+    "sentLog": [
+     "text=one files= from=center thread=th-1",
+     "text=two files= from=center thread=th-1"
+    ]
+   }
+  },
+  "G7 Codex 最初の発言の答えの前の入力": {
+   "why": "起動の指示が渡ったと分かるまで、入力を受けない",
+   "expect": {
+    "before": true,
+    "state": "busy",
+    "restarts": 0,
+    "inputLocked": false,
+    "locked": true,
+    "states": [
+     "starting>ready",
+     "ready>busy"
+    ],
+    "calls": [
+     "id:th-1",
+     "first:true"
+    ],
+    "events": [
+     "user_message text=go queued=false from=center",
+     "status state=running"
+    ],
+    "sentLog": [
+     "text=go files= from=center thread=th-1"
+    ]
+   }
+  },
+  "G8 Codex の起動の失敗": {
+   "why": "知らせに理由を添える",
+   "expect": {
+    "ok": false,
+    "reason": "initialize",
+    "state": "failed",
+    "restarts": 0,
+    "inputLocked": false,
+    "locked": false,
+    "states": [
+     "starting>failed"
+    ],
+    "calls": [],
+    "events": [
+     "notice level=error code=initialize_failed text=codex の起動に失敗しました（bad config）"
+    ],
+    "sentLog": []
+   }
+  },
+  "N claude 起動の失敗": {
+   "why": "知らせに理由を添える",
+   "expect": {
+    "state": "failed",
+    "locked": false,
+    "notices": [
+     "notice level=error code=initialize_failed text=claude の起動に失敗しました（claude の準備に失敗した: bad config）"
+    ]
+   }
+  },
+  "N claude 起動の失敗の間に止める": {
+   "why": "知らせに理由を添える。止めた後の状態は stopped",
+   "expect": {
+    "state": "stopped",
+    "locked": false,
+    "notices": [
+     "notice level=error code=initialize_failed text=claude の起動に失敗しました（claude の準備に失敗した: bad config）"
+    ]
+   }
+  },
+  "N claude 起こし直しの失敗": {
+   "why": "知らせに理由を添える",
+   "expect": {
+    "state": "failed",
+    "locked": false,
+    "notices": [
+     "notice level=error code=restart_failed text=claude の起こし直しに失敗しました（claude の準備に失敗した: bad config）"
+    ]
+   }
+  },
+  "N claude 起こし直しの失敗の間に止める": {
+   "why": "知らせに理由を添える。止めた後の状態は stopped",
+   "expect": {
+    "state": "stopped",
+    "locked": false,
+    "notices": [
+     "notice level=error code=restart_failed text=claude の起こし直しに失敗しました（claude の準備に失敗した: bad config）"
+    ]
+   }
+  },
+  "N codex 起動の失敗": {
+   "why": "知らせに理由を添える",
+   "expect": {
+    "state": "failed",
+    "locked": false,
+    "notices": [
+     "notice level=error code=initialize_failed text=codex の起動に失敗しました（bad config）"
+    ]
+   }
+  },
+  "N codex 起動の失敗の間に止める": {
+   "why": "知らせに理由を添える。止めた後の状態は stopped",
+   "expect": {
+    "state": "stopped",
+    "locked": false,
+    "notices": [
+     "notice level=error code=initialize_failed text=codex の起動に失敗しました（bad config）"
+    ]
+   }
+  },
+  "N codex 起こし直しの失敗": {
+   "why": "知らせに理由を添える",
+   "expect": {
+    "state": "failed",
+    "locked": false,
+    "notices": [
+     "notice level=error code=restart_failed text=codex の起こし直しに失敗しました（bad config）"
+    ]
+   }
+  },
+  "N codex 起こし直しの失敗の間に止める": {
+   "why": "知らせに理由を添える。止めた後の状態は stopped",
+   "expect": {
+    "state": "stopped",
+    "locked": false,
+    "notices": [
+     "notice level=error code=restart_failed text=codex の起こし直しに失敗しました（bad config）"
+    ]
+   }
+  },
+  "N 一時チャットの起動の失敗の間に閉じる": {
+   "why": "知らせに理由を添える",
+   "expect": {
+    "r": {
+     "ok": false,
+     "reason": "一時チャットを起動できませんでした: claude が準備の途中で終わりました",
+     "startFailed": true
+    },
+    "notices": [
+     "notice level=error code=initialize_failed text=claude の起動に失敗しました（claude の準備に失敗した: bad config）"
+    ],
+    "left": 0,
+    "open": false
+   }
+  },
+  "N 一時チャットが途中で落ちる": {
+   "why": "途中の道具の枠と turn を閉じる。状態は止まった（failed）と分かる",
+   "expect": {
+    "ok": true,
+    "state": "failed",
+    "procs": 1,
+    "events": [
+     "user_message text=one queued=false from=center",
+     "status state=running",
+     "tool_call toolUseId=t-one",
+     "notice level=error code=process_exited text=claude の process が止まりました",
+     "tool_result toolUseId=t-one outcome=interrupted isError=true content=中断した",
+     "turn_end result=interrupted reason=restart"
+    ]
+   }
+  },
+  "T1 Claude の initialize の答えが来ない": {
+   "why": "知らせに理由を添える",
+   "expect": {
+    "ok": false,
+    "reason": "initialize",
+    "sec": 33,
+    "atReturn": {
+     "left": 0,
+     "locked": false
+    },
+    "notices": [
+     "notice level=error code=initialize_failed text=claude の起動に失敗しました（claude の準備の答えが来ない: 30000ms）"
+    ]
+   }
+  }
+ }
+}

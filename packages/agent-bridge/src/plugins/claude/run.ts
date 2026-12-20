@@ -10,6 +10,7 @@ import {
   CLOSE_GRACE_MS,
   SESSION_MISSING,
   buildClaudeArgs,
+  createRunDecision,
   readResultDetails,
   readResultEnvelope,
 } from "./worker.js";
@@ -74,11 +75,33 @@ export function runClaude(o: ClaudeRunOptions): Promise<ClaudeRunResult> {
         })().catch(() => null)
       : Promise.resolve(null);
     let last = "";
+    // 決まった後の close・時間切れ・signal・exit では替えない。決まり方は createRunDecision（裏の仕事が残る間の答えは決めない）
+    const decision = createRunDecision();
+    let decided: { result: ClaudeRunResult; line: string } | null = null;
+    const follow = (): void => {
+      if (decision.line === (decided?.line ?? null)) return;
+      const r = decision.line === null ? null : resultOf(decision.line);
+      decided = r === null ? null : { result: r, line: decision.line as string };
+      try {
+        o.onDecided?.(r);
+      } catch {
+        // 通知の失敗で実行を壊さない
+      }
+    };
     let pending = "";
     let stderr = "";
+    const resultOf = (line: string): ClaudeRunResult => {
+      const env = readResultEnvelope(line);
+      const { usage, errorText } = readResultDetails(line);
+      const base = { durationMs: Date.now() - started, ...(usage ? { usage } : {}) };
+      if (env) return { ok: true, sessionId: env.sessionId ?? o.sessionId, resultText: env.resultText, ...(env.structuredOutput !== undefined ? { structuredOutput: env.structuredOutput } : {}), ...base };
+      return { ok: false, sessionMissing: `${stderr}${line}`.includes(SESSION_MISSING), timedOut: false, detail: errorText ?? "claude が失敗の result を返した", ...(errorText !== null ? { errorText } : {}), ...base };
+    };
     const take = (line: string): void => {
       if (line.trim() === "") return;
       last = line;
+      decision.take(line);
+      follow();
       void logStream.then((ws) => ws?.write(line + "\n"));
       try {
         o.onLine?.(line);
@@ -137,12 +160,19 @@ export function runClaude(o: ClaudeRunOptions): Promise<ClaudeRunResult> {
             ws.end();
           });
         }
+        const d = decided as { result: ClaudeRunResult; line: string } | null;
+        // 失敗の result の後に自分で終わった時は、下の今までの文（終了コード + result の文）にする
+        if (d !== null && (d.result.ok || timedOut || signal)) {
+          finish({ ...d.result, durationMs: Date.now() - started });
+          return;
+        }
+        const tail = d?.line ?? last;
         if (timedOut) {
           fail(`タイムアウト (${o.timeoutMs}ms)`, { timedOut: true });
           return;
         }
-        const missing = `${stderr}${last}`.includes(SESSION_MISSING);
-        const details = readResultDetails(last);
+        const missing = `${stderr}${tail}`.includes(SESSION_MISSING);
+        const details = readResultDetails(tail);
         const extra = {
           ...(details.errorText !== null ? { errorText: details.errorText } : {}),
           ...(details.usage ? { usage: details.usage } : {}),
@@ -157,7 +187,7 @@ export function runClaude(o: ClaudeRunOptions): Promise<ClaudeRunResult> {
           });
           return;
         }
-        const env = readResultEnvelope(last);
+        const env = readResultEnvelope(tail);
         if (env === null) {
           fail(withText("応答が成功として読み取れない"), { sessionMissing: missing, ...extra });
           return;

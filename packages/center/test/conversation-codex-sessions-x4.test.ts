@@ -96,7 +96,7 @@ test("X4 codex の会話の session を create すると codex の supervisor（
   await r.mgr.create({ name: "cx1", agent: "codex" });
   await until(() => r.sup("cx1")?.state === "ready");
   assert.equal(r.sup("cx1")?.sessionId, "th-1", "sessionId は codex の thread id");
-  assert.equal(r.sup("cx1")?.capabilities, null, "claude の capabilities は無い");
+  assert.ok(r.sup("cx1")?.capabilities, "契約の能力（HandleCapabilities）が在る");
   assert.equal(r.mgr.conversationInputLocked?.("cx1"), false);
   assert.equal(await r.mgr.conversationSend?.("cx1", "こんにちは"), true);
   await until(() => r.texts("cx1").includes("echo こんにちは"));
@@ -147,7 +147,7 @@ test("X4 setAgent で claude → codex（眠りの session）にした後の起�
   assert.equal(res.changed, true);
   await r.mgr.wake("sw1");
   await until(() => r.sup("sw1")?.state === "ready");
-  assert.equal(r.sup("sw1")?.capabilities, null, "codex の supervisor");
+  assert.ok(r.sup("sw1")?.capabilities, "codex の supervisor");
   assert.equal(r.sup("sw1")?.sessionId, "th-1", "種類が替わったので新しい thread（resume しない）");
   assert.equal(r.texts("sw1").includes("resumed th-1"), false);
   assert.deepEqual(r.tui.calls, []);

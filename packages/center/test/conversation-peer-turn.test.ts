@@ -13,7 +13,8 @@ import { classifyStreamLine } from "../src/conversation/types.js";
 import { createBufferBudget } from "../src/conversation/buffer-budget.js";
 import { createConversationHub } from "../src/conversation/conversation-hub.js";
 import { createProcessGuard, lockFileIn } from "../src/conversation/process-guard.js";
-import { createConversationSupervisor, type SupervisorState } from "../src/conversation/conversation-supervisor.js";
+import type { SupervisorState } from "../src/conversation/conversation-supervisor.js";
+import { createClaudeTestConversation } from "./helpers/claude-conversation.js";
 import { createConversationAgentEvents } from "../src/conversation/agent-events.js";
 import { createSessionActivityTracker } from "../src/session-activity.js";
 import type { AgentEvent } from "../src/agents/types.js";
@@ -112,7 +113,7 @@ function setup(env: Record<string, string>) {
     bridge.onEvent(item);
   });
   stops.push(unsub);
-  const s = createConversationSupervisor({
+  const s = createClaudeTestConversation({
     session: name,
     guard,
     hub,

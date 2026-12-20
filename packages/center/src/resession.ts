@@ -582,7 +582,8 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
       const userPrompt = (ev.type === "turn-started" && ev.user !== undefined) || ev.type === "user-message";
       const stop = ev.type === "turn-ended" && ev.outcome === "complete";
       // error で終わった turn（上限到達・認証切れ）。aborted は依頼の turn の失敗としてだけ扱う（利用者の中断でも眠らせる為の代替に回す）
-      const failed = ev.type === "turn-ended" && (ev.outcome === "error" || ev.outcome === "aborted");
+      // center が process を止めた為に切れた turn（停止・モデルの変更の起こし直し）は数えない。利用者が止めた session を、代わりに眠らせない
+      const failed = ev.type === "turn-ended" && (ev.outcome === "error" || (ev.outcome === "aborted" && !ev.stopped));
       if (ev.type === "turn-started" || stop) errored.delete(session);
       if (ev.type === "turn-ended" && ev.outcome === "error") errored.set(session, `直近の turn が error で終わった（${ev.errorKind ?? "unknown"}。上限到達・認証切れの恐れ）`);
       // 利用者の入力が来たら取り消し記録は役目を終える（期限切れの asking の遅れた turn は、この入力の前に外している）
