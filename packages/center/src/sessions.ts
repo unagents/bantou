@@ -271,6 +271,8 @@ export interface SessionManager {
   start(name: string, o?: { resume?: boolean }): Promise<SessionInfo>;
   /** journal が file を書き換えた後の、in-memory の読み直し。 */
   reloadFromDisk(): Promise<void>;
+  /** journal が file を書き換える操作（削除・再割り当て）を、ほかの保存と同じ直列の中で行い、移した件数が 1 以上なら続けて読み直す。呼ぶ側は読み直さない。 */
+  runHandover<T>(fn: () => Promise<T>, moved: (r: T) => boolean): Promise<T>;
   /** 未割当なら断る理由（無ければ null）。 */
   unassignedReason(name: string): string | null;
   /** 実行中だった session の保留の切り替えを、送信の前に行う（移ったら applied。新しい会話から送る）。 */
@@ -2624,6 +2626,8 @@ export function createSessionManager(opts: {
 
     unassignedReason,
     reloadFromDisk,
+    runHandover: <T>(fn: () => Promise<T>, moved: (r: T) => boolean): Promise<T> =>
+      serial(async () => { const r = await fn(); if (moved(r)) await reloadFromDisk(); return r; }),
     async beforeSend(name) {
       const un = unassignedReason(name);
       if (un) return { ok: false, reason: un };
@@ -2662,7 +2666,14 @@ export function createSessionManager(opts: {
     const applyFirst = async (name: string): Promise<void> => {
       try { await manager.applyDeferred(name); } catch (e) { log(`保留の移しに失敗（そのまま続ける）: ${name} ${e instanceof Error ? e.message : String(e)}`); }
     };
-    const { wake, restartFresh, setModel } = manager;
+    const { wake, restartFresh, setModel, start } = manager;
+    // start の入口（rc_start・autostart）: 保留を適用してから起動する。適用できない時は断る（旧い資格情報で新しい turn を走らせない）
+    manager.start = async (name, o) => {
+      let r: { applied: boolean; reason?: string };
+      try { r = await manager.applyDeferred(name); } catch (e) { throw new Error(`削除の保留を適用できないので起動しない: ${e instanceof Error ? e.message : String(e)}`); }
+      if (!r.applied && r.reason && r.reason !== "移しの保留は無い" && r.reason !== "まだ動いている" && r.reason !== "session が無い") throw new Error(`削除の保留を適用できないので起動しない: ${r.reason}`);
+      return start(name, o);
+    };
     manager.wake = async (name) => { await applyFirst(name); return wake(name); };
     manager.restartFresh = async (name, startup) => { await applyFirst(name); return restartFresh(name, startup); };
     manager.setModel = async (name, model, o) => { if (o?.restart) await applyFirst(name); return setModel(name, model, o); };

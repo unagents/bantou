@@ -2,6 +2,7 @@ import { hostname } from "node:os";
 import { routeHookEvents } from "./conversation/hook-routing.js";
 import { createNamedAgentStore } from "./named-agents.js";
 import { createAgentDeleteHandover } from "./agent-delete-handover.js";
+import { createHandoverPort } from "./handover-port.js";
 import { migrateAgentsV2, fillDefaultModels, codexExecutableExists } from "./agents-migrate.js";
 import { catalogFor, selectionSourceOf } from "./agent-catalogs.js";
 import { settingsHasToken } from "./agent-home-switch.js";
@@ -249,11 +250,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   let handoverBlocked: string | null = null;
   const namedAgents = createNamedAgentStore({
     dir: stateDir,
-    handover: {
-      assignUnassigned: async (id) => { const r = await agentHandover.assignUnassigned(id); if (r.moved.length) await sessions.reloadFromDisk(); return r; },
-      estimate: (id) => { if (handoverBlocked) throw new Error(`削除の journal で止まっているので削除できない: ${handoverBlocked}`); return agentHandover.estimate(id); },
-      remove: (id, expected) => { if (handoverBlocked) throw new Error(`削除の journal で止まっているので削除できない: ${handoverBlocked}`); return agentHandover.remove(id, expected); },
-    },
+    handover: createHandoverPort(agentHandover, () => sessions, () => handoverBlocked),
     catalogOf: selectionSourceOf,
     sessionsUsing: namedAgentSessions,
     beforeRemoveHome: async (a, home) => { await agentLogin.logoutForRemoval(a, home); },
