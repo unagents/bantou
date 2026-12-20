@@ -958,3 +958,18 @@ test("読めない記録は log に session ごとに 1 回だけ出す（中身
   await a.link.close();
 });
 
+test("照らした相手の id だけに送る: 相手を確かめた後の一覧で、同じ名前の新しい登録（能力なし）に替わっていても、照らした相手に届く", async () => {
+  const a = await scene([{ id: "old", name: "s1", caps: CAPS }]);
+  await a.sessions.create({ name: "p1" });
+  await a.remoteAgents.save("p1", "s1", "claude", "sonnet");
+  let lists = 0;
+  a.broker.onList = () => {
+    // 1 = 聞く相手を決める、2 = 送る前に相手を確かめる。3 回目が在れば、名前から引き直している
+    if (++lists === 3) a.broker.regs = [...a.broker.regs, { id: "new", name: "s1", at: LATER }];
+  };
+  await a.remotes.send({ owner: "p1", server: "s1", prompt: "go" });
+  assert.deepEqual(a.launched(), [{ to: "old", sel: SEL() }], "照らしていない相手（new）には送らない");
+  assert.equal(lists, 2);
+  await a.link.close();
+});
+
