@@ -155,18 +155,6 @@ test("claude: readResultEnvelope", () => {
   assert.equal(readResultEnvelope("[]"), null);
 });
 
-async function withFake(script: string, fn: (exe: string, dir: string) => Promise<void>): Promise<void> {
-  const dir = await mkdtemp(join(tmpdir(), "bantou-claude-test-"));
-  try {
-    const exe = join(dir, "fake-claude");
-    await writeFile(exe, `#!/usr/bin/env node\n${script}\n`);
-    await chmod(exe, 0o755);
-    await fn(exe, dir);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-}
-
 test("claude: mcp-config（JSON の文字列）/ append-system-prompt（文）/ extraAllowedTools の並び。file の path の option は使わない", () => {
   const mcpConfig = JSON.stringify({ mcpServers: { bantou: { type: "http", url: "http://127.0.0.1:1/mcp", headers: { "x-bantou-worker-id": "w-1" } } } });
   const prompt = "あなたは bantou の worker。\n- 1 行目\n-- で始まる行";
