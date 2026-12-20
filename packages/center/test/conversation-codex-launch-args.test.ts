@@ -13,7 +13,8 @@ import { parseConfig } from "../src/config.js";
 import { createCore } from "../src/core.js";
 import { createRemoteControlSupervisor } from "../src/remote-control.js";
 import { createSessionTokens } from "../src/session-auth.js";
-import { createSessionManager, type SavedSession } from "../src/sessions.js";
+import { type SavedSession } from "../src/sessions.js";
+import { createStartedManager as createSessionManager } from "./helpers/started-manager.js";
 import { createJsonListStore, createJsonObjectStore } from "../src/store.js";
 
 const ROOT = mkdtempSync(join(fileURLToPath(new URL("./", import.meta.url)), ".tmp-cx-args-"));

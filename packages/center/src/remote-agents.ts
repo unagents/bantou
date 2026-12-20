@@ -103,7 +103,7 @@ export interface RemoteAgents {
 
 export function createRemoteAgents(opts: {
   link: Pick<ServerLink, "freshServerInfo" | "listCapabilities">;
-  sessions: Pick<SessionManager, "remoteAgentRecordOf" | "remoteAgentsOf" | "setRemoteAgent" | "serversOf">;
+  sessions: Pick<SessionManager, "remoteAgentRecordOf" | "remoteAgentsOf" | "setRemoteAgent" | "serversOf"> & Partial<Pick<SessionManager, "whenLoaded">>;
   /** statuses を途中（checking など）で返した session の、残りの照合が済んで状態が変わった時に呼ぶ（画面はもう一度読む）。 */
   onSettled?: (session: string) => void;
 }): RemoteAgents {
@@ -134,6 +134,8 @@ export function createRemoteAgents(opts: {
     settled.add(session);
   };
   const statuses = async (session: string): Promise<RemoteAgentStatus[]> => {
+    // 読み終える前の「選択が無い・範囲の指定が無い」を信じない
+    await sessions.whenLoaded?.();
     const rec = sessions.remoteAgentRecordOf(session);
     const unreadable = (i: RemoteAgentItem, message: string): RemoteAgentStatus => ({ server: i.server, pluginId: i.ref?.pluginId ?? "", modelId: i.ref?.modelId ?? "", state: "unreadable", message });
     if (rec.nameless) return [{ server: "", pluginId: "", modelId: "", state: "unreadable", message: NAMELESS_ROW_TEXT }, ...rec.items.map((i) => unreadable(i, i.ref === undefined ? brokenText(i.server, i.why) : namelessText(i.server)))];
@@ -172,6 +174,7 @@ export function createRemoteAgents(opts: {
       checkName("server", server);
       if (!isValidPluginId(pluginId)) throw new Error("pluginId が不正");
       if (!isValidModelId(modelId)) throw new Error("modelId が不正");
+      await sessions.whenLoaded?.();
       assertInScope(session, server);
       const r = judgeSelection(await link.freshServerInfo(server), server, { pluginId, modelId });
       if (r.state !== "usable") throw new RemoteAgentRefusal(r.state, r.message);

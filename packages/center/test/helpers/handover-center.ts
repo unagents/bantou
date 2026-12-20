@@ -13,6 +13,7 @@ import { createNamedAgentStore, pickAgentRow, type NamedAgentRecord } from "../.
 import type { RcStatus, RemoteControlSupervisor } from "../../src/remote-control.js";
 import { createSessionManager, type SavedSession } from "../../src/sessions.js";
 import { createJsonListStore } from "../../src/store.js";
+import { restoreOnStart } from "../../src/startup-restore.js";
 import { testTmp } from "./test-tmp.js";
 
 const FAKE_CLAUDE = fileURLToPath(new URL("../fixtures/fake-claude-supervisor.mjs", import.meta.url));
@@ -77,6 +78,12 @@ export interface BootOpts {
   persistProbe?: (persist: () => Promise<void>) => void;
   /** 前の版の接続の設定（createSessionManager の legacyConnections）。 */
   legacyConnections?: unknown;
+  /** 資格情報の置き場を消す前（daemon は logout。最大 5 秒）。待たせると、止まった削除の続きの間の場面になる。 */
+  beforeRemoveHome?: (id: string) => Promise<void>;
+  /** sessions.json の読み込みを、最初の n 回だけこの理由で失敗させる（読み直しの間の場面）。onRead は失敗を返す前に待たせる。 */
+  readFails?: { n: number; code: string; onRead?: () => Promise<void> };
+  /** createSessionManager にそのまま足す物（center 共通の設定の store 等）。 */
+  manager?: Row;
 }
 
 export class HandoverCenter {
@@ -84,7 +91,7 @@ export class HandoverCenter {
   readonly logs: string[] = [];
   private open: { mgr: any }[] = [];
   /** 起動の途中の center（boot が返る前に操作する test 用）。 */
-  last: { mgr: any; port: ReturnType<typeof createHandoverPort>; launches: Row[] } | null = null;
+  last: { mgr: any; port: ReturnType<typeof createHandoverPort>; launches: Row[]; store: ReturnType<typeof createNamedAgentStore>; events: Row[] } | null = null;
   private restorePath: () => void = () => undefined;
 
   constructor(codex: "usable" | "broken" = "usable") { this.codex(codex); }
@@ -102,9 +109,10 @@ export class HandoverCenter {
     for (const r of [...(fx.main ?? []), ...(fx.others ?? [])]) mkdirSync(join(this.dir, "work", r.name), { recursive: true });
   }
   writeAgents(agents: Row[], defaultAgentId: string | null): void { writeFileSync(join(this.dir, "agents.json"), JSON.stringify({ version: 2, defaultAgentId, agents })); }
+  defaultId(): string | null { return JSON.parse(readFileSync(join(this.dir, "agents.json"), "utf8")).defaultAgentId ?? null; }
   agents(): Row[] { return JSON.parse(readFileSync(join(this.dir, "agents.json"), "utf8")).agents; }
 
-  /** center の起動 1 回（daemon と同じ順: 止まった削除の続き → session の復帰）。 */
+  /** center の起動 1 回（daemon と同じ順 = startup-restore.ts: 止まった削除の続き → session の復帰）。 */
   async boot(o: BootOpts = {}) {
     let mgr: any;
     const handover = createAgentDeleteHandover({
@@ -112,14 +120,20 @@ export class HandoverCenter {
       isRunning: o.isRunning ?? ((name) => { if (mgr?.inUse) return mgr.inUse(name); const i = mgr?.list().find((x: Row) => x.name === name); return !!i && i.sleeping !== true && i.state !== "stopped" && i.state !== "error"; }),
       ...(o.fault ? { fault: o.fault } : {}),
       ...(o.makeHandoff ? { makeHandoff: o.makeHandoff } : {}),
-    });
+      ...(o.beforeRemoveHome ? { beforeRemoveHome: (def: Row) => o.beforeRemoveHome!(def.id) } : {}),
+    } as never);
     const regs = new Map<string, Row>();
     const launches: Row[] = [];
     const dropped: string[] = [];
     const events: Row[] = [];
     const sleeps: string[] = [];
     const row = (id: string): Row | undefined => this.agents().find((a) => a.id === id);
-    const main = createJsonListStore<SavedSession>(join(this.dir, "sessions.json"), (m) => void this.logs.push(m));
+    let fails = o.readFails?.n ?? 0;
+    const readFile = async (p: string): Promise<string> => {
+      if (fails-- > 0) { await o.readFails!.onRead?.(); throw Object.assign(new Error(`${o.readFails!.code}: 読めない`), { code: o.readFails!.code }); }
+      return readFileSync(p, "utf8");
+    };
+    const main = createJsonListStore<SavedSession>(join(this.dir, "sessions.json"), (m) => void this.logs.push(m), o.readFails ? { waits: [5, 5, 5], readFile } : {});
     const held = <T,>(f: (() => Promise<T>) | undefined) => (f && o.onLoad ? async () => { const v = await f(); await o.onLoad!(); return v; } : f);
     mgr = createSessionManager({
       config: parseConfig({ conversationView: false, workspace: join(this.dir, "ws") }, join(this.dir, "c.json")),
@@ -140,15 +154,16 @@ export class HandoverCenter {
       namedLaunch: (id: string) => (o.brokenAgents?.has(id) ? { error: "実行 file が無い" } : row(id) ? { env: { HO_AGENT: id } } : { error: "行が無い" }),
       pickAgent: (rec: Row) => pickAgentRow(this.agents() as NamedAgentRecord[], rec),
       conversation: { claudePath: process.execPath, prefixArgs: [FAKE_CLAUDE], codexPath: process.execPath, codexPrefixArgs: [FAKE_CODEX] },
+      ...(o.manager ?? {}),
     } as never);
     const port = createHandoverPort(handover, () => mgr);
     this.open.push({ mgr });
-    this.last = { mgr, port, launches };
     // 画面からの削除・追加が通る口（daemon と同じく、引き継ぎの間口を渡す）
     const store = createNamedAgentStore({ dir: this.dir, handover: port, sessionsUsing: (id: string) => mgr.sessionsUsingAgent(id), log: (m: string) => void this.logs.push(m) });
-    const resumed = await handover.resume().catch((e: Error) => { this.logs.push(`削除の続きに失敗: ${e.message}`); return null; });
-    await mgr.restore();
-    return { mgr, handover, regs, launches, events, sleeps, dropped, resumed, port, store };
+    this.last = { mgr, port, launches, store, events };
+    let resumed: Awaited<ReturnType<typeof handover.resume>> | null = null;
+    await restoreOnStart({ sessions: mgr, handover: { resume: async () => (resumed = await handover.resume()) }, log: (m) => void this.logs.push(m) });
+    return { mgr, handover, regs, launches, events, sleeps, dropped, resumed: resumed as Awaited<ReturnType<typeof handover.resume>> | null, port, store };
   }
   /** center が終わる（投げ済みの保存を待つ。daemon の終わりと同じ）。 */
   async shutdown(): Promise<void> {

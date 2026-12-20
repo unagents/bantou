@@ -8,7 +8,7 @@
 import { fallbackReply, RPC_INVALID_REQUEST, startCodexAppServer, type CodexAppServerDriver, type CodexAppServerDriverOptions, type CodexAppServerExit, type RpcResult, type ServerRequestHandler } from "./app-server-driver.js";
 import type { AskForApproval, JsonRpcNotification, SandboxMode, ThreadStartParams, UserInput } from "./app-server-types.js";
 import { PERMISSION_MODE_TO_CODEX } from "./launch.js";
-import { askReplyToCodex, codexRequestToAsk, createCodexNormalizer, LEGACY_APPROVAL_METHODS, type AskReply, type CodexAskContent, type CodexNormalizer, type NormalizedOutput } from "./normalize.js";
+import { askReplyToCodex, codexRequestToAsk, createCodexNormalizer, isOtherThread, isOwnOnly, LEGACY_APPROVAL_METHODS, type AskReply, type CodexAskContent, type CodexNormalizer, type NormalizedOutput } from "./normalize.js";
 
 export type CodexSessionState = "starting" | "ready" | "busy" | "stopped" | "failed";
 export type CodexStartResult = { ok: true } | { ok: false; reason: "spawn" | "initialize" | "state"; message?: string; phase?: "initialize" | "thread"; rpcKind?: string; rpcError?: { code: number; message: string; data?: unknown } };
@@ -32,6 +32,8 @@ export type CodexSessionHooks = {
   /** 正規化した出力（hub に入れる物）。 */
   onOutputs(outs: NormalizedOutput[]): void;
   onState?(state: CodexSessionState, prev: CodexSessionState): void;
+  /** 成否の決まっていない発言の、待つ要（mustWait）が変わったかもしれない（turn の始まり・終わり、返事、待つ上限） */
+  onTurn?(): void;
   /** thread の id が決まった（pid は子の pid）。guard の attach 用 */
   onThread?(id: string, prev: string | null, pid: number | undefined): void;
   /** 子を起こした（initialize の前）。guard の attach 用 */
@@ -81,8 +83,22 @@ export type CodexSessionOptions = {
 /** 発言の行き先の結果。turn/start の成功 = accepted、turn 中の turn/steer の成功 = accepted + queued。 */
 export type CodexSendOutcome = { ok: true } | { ok: false; message: string };
 /** 発言を出した所（turn/start・turn/steer を書いた所）ですぐ返る。成否は outcome。 */
-/** steered = 追加の発言（turn/steer）の時の、相手の turn の id。turn/start なら null */
-export type CodexSendIssued = { queued: boolean; threadId: string; steered: string | null; outcome: Promise<CodexSendOutcome> };
+export type CodexSendIssued = {
+  queued: boolean;
+  threadId: string;
+  /** 今の出し方。turn/steer（追加の発言）か turn/start か（断られて送り直すと start に替わる） */
+  readonly how: "steer" | "start";
+  /** 相手の turn の id。turn/start は、答えか turn/started の知らせで分かるまで null */
+  readonly turn: string | null;
+  /** 断られたら送り直す物か（turn/steer で、後から中断を頼まれていない） */
+  readonly resendable: boolean;
+  outcome: Promise<CodexSendOutcome>;
+};
+/**
+ * 終わった turn への追加の発言の返事を、後の発言・送り直しが待つ上限（turn が終わってから）。相手が答えない時に、後の発言を止めない為。
+ * 過ぎた後に「はっきりした断り」が来た発言は、順が後になっても 1 回だけ送り直す。受けた・届いたか分からない物は送り直さない。
+ */
+export const STEER_REPLY_GRACE_MS = 2000;
 
 export interface CodexSession {
   start(): Promise<CodexStartResult>;
@@ -102,11 +118,22 @@ export interface CodexSession {
   readonly pid: number | undefined;
   readonly restarts: number;
   readonly turnId: string | null;
+  /** 今の状態の変化は、こちらの発言（送り直しを含む）が起こした物か。false で busy になれば、相手が自分で始めた turn */
+  readonly ownStart: boolean;
+  /** 後の発言が、この発言の返事を待つ要が在るか（送り直しの順を守る為）。待つ物が変わった時は hooks.onTurn で知らせる */
+  mustWait(i: CodexSendIssued): boolean;
+  /** 成否の決まっていない追加の発言を、この後で断られても送り直さない事にする（中断の後に、前に頼んだ発言を新しい turn で走らせない） */
+  dropResends(): void;
 }
 
 /** 失敗の知らせに添える理由（答えの種類だけの語を、そのまま画面へ出さない） */
 const failureReason = (r: { message?: string; rpcKind?: string }): string | undefined =>
   r.rpcKind === "timeout" ? "codex の答えが時間内に来ない" : r.rpcKind === "exited" ? "codex が途中で終わった" : r.message;
+/** 相手の返事の失敗を、知らせの文にする */
+const replyReason = (r: { kind: string; error?: { message: string } }): string => failureReason({ message: r.error?.message, rpcKind: r.kind }) || "codex へ送れなかった";
+/** 断られた追加の発言を送り直さなかった理由（利用者に出る文） */
+const RESEND_INTERRUPTED_TEXT = "中断したので、追加の発言は送りませんでした";
+const RESEND_STOPPED_TEXT = "codex が止まったので、追加の発言は送りませんでした";
 const withReason = (text: string, reason: string | undefined): string => (reason ? `${text}（${reason}）` : text);
 
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -154,19 +181,47 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
     hooks.onThread?.(id, prev, driver?.pid);
   };
 
+  /** 発言への当てはめの済んだ turn（答えか、始まりの知らせで分かった物）と、終わった turn。同じ id の知らせが後から来ても、当て直さない */
+  const known = new Set<string>();
+  const ended = new Set<string>();
+  const remember = (set: Set<string>, id: string) => {
+    set.add(id);
+    if (set.size > 200) set.delete(set.values().next().value!); // 遅れて来る知らせの分だけ覚える
+  };
+  const endTurn = (id: string) => {
+    remember(ended, id);
+    turnOver(id);
+  };
+
   const onNotification = (n: JsonRpcNotification) => {
+    if (isOwnOnly(n.method) && isOtherThread(n.params, sessionId)) return; // 子の turn を、親の turn と取り違えない
     const p = isRec(n.params) ? n.params : {};
+    const named = isRec(p.turn) && typeof p.turn.id === "string" ? p.turn.id : null;
     if (n.method === "turn/started") {
-      const t = isRec(p.turn) ? p.turn : {};
-      if (typeof t.id === "string") turnId = t.id;
+      if (named && ended.has(named)) return; // 終わった turn の知らせが遅れて来た
+      if (named) {
+        if (turnId && turnId !== named) endTurn(turnId);
+        turnId = named;
+        if (!known.has(named)) {
+          const first = sends.find((s) => s.how === "start" && s.turn === null);
+          if (first) first.turn = named; // 答えを待たずに、始まった turn の id が分かった
+          remember(known, named);
+        }
+      }
       if (state === "ready") setState("busy");
     }
     const out = normalizer.push({ method: n.method, params: n.params });
     if (out.length) hooks.onOutputs(out);
     if (n.method === "turn/completed") {
-      turnId = null;
-      if (state === "busy") setState("ready");
+      const over = named ?? turnId;
+      const late = named !== null && turnId !== null && turnId !== named && ended.has(named); // 次の turn がもう始まっている
+      if (over) endTurn(over);
+      if (!late) {
+        turnId = null;
+        if (state === "busy") setState("ready");
+      }
     }
+    if (n.method === "turn/started" || n.method === "turn/completed") settleSends();
   };
 
   const onServerRequest: ServerRequestHandler = async (req) => {
@@ -197,6 +252,8 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
   };
   const launchOnce = async (resume: string | null): Promise<CodexStartResult> => {
     turnId = null;
+    known.clear();
+    ended.clear();
     let spawnError: Error | null = null;
     const d = factory({
       codexPath: o.codexPath,
@@ -243,7 +300,54 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
     return { ok: true };
   };
 
+  // ---- 成否の決まっていない発言 ----
+  type Send = {
+    d: CodexAppServerDriver; tid: string; input: UserInput[]; how: "steer" | "start"; turn: string | null;
+    /** asked = 返事を待っている、refused = 断られて送り直しを待っている、again = 送り直した */
+    at: "asked" | "refused" | "again";
+    /** 出した時の、中断を頼まれた回数。後で中断を頼まれた発言は送り直さない */
+    cut: number;
+    /** 送り直す（null = 送り直さない。理由の文） */
+    resend?: (why: string | null) => void;
+  };
+  /** 出した順 */
+  let sends: Send[] = [];
+  let interrupts = 0;
+  /** 終わった turn → 返事を待つ上限が過ぎたか */
+  const overTurns = new Map<string, { passed: boolean; timer: ReturnType<typeof setTimeout> }>();
+  const turnOver = (turn: string) => {
+    if (overTurns.has(turn) || !sends.some((s) => s.how === "steer" && s.turn === turn)) return;
+    const o = { passed: false, timer: setTimeout(() => { o.passed = true; settleSends(); }, STEER_REPLY_GRACE_MS) };
+    overTurns.set(turn, o);
+  };
+  const resendable = (s: Send) => s.how === "steer" && s.cut === interrupts;
+  const gracePassed = (turn: string | null) => turn !== null && overTurns.get(turn)?.passed === true;
+  /** 断られた発言を、頼まれた順に送り直す。先の発言の返事は、上限まで待つ。起こし直しの間は、済むまで待つ（断られた物は届いていないので、新しい process へ送ってよい） */
+  const settleSends = () => {
+    for (const s of [...sends]) {
+      if (s.at === "asked" && resendable(s) && !gracePassed(s.turn)) break;
+      if (s.at !== "refused") continue;
+      const cut = s.cut !== interrupts;
+      if (!cut && state === "starting") continue;
+      s.at = "again";
+      s.resend!(cut ? RESEND_INTERRUPTED_TEXT : !driver || stopping || (state !== "ready" && state !== "busy") ? RESEND_STOPPED_TEXT : null);
+    }
+    // 使い終わった turn の timer を残さない
+    for (const [turn, o] of overTurns) if (!sends.some((s) => s.turn === turn && s.how === "steer")) { clearTimeout(o.timer); overTurns.delete(turn); }
+    hooks.onTurn?.();
+  };
+  const dropResends = () => {
+    interrupts++;
+    settleSends();
+  };
+  const dropSends = () => {
+    for (const o of overTurns.values()) clearTimeout(o.timer);
+    overTurns.clear();
+    for (const s of sends) if (s.at === "refused") { s.at = "again"; s.resend!(RESEND_STOPPED_TEXT); }
+  };
+
   const fail = async (code: string, text: string) => {
+    dropSends();
     hooks.onNotice("error", code, text);
     const d = driver;
     driver = null;
@@ -255,7 +359,7 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
   const onExit = async (e: CodexAppServerExit) => {
     hooks.onCancelAsks?.();
     turnId = null;
-    if (stopping || state === "stopped" || state === "failed" || spawnFailed) return;
+    if (stopping || state === "stopped" || state === "failed" || spawnFailed) return dropSends();
     log(`codex-session: process exited unexpectedly code=${e.code} signal=${e.signal}`);
     if (restarts >= maxRestarts || !sessionId) {
       driver = null;
@@ -272,54 +376,76 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
       return;
     }
     setState("ready");
+    settleSends(); // 断られて送り直しを待っていた発言を、後の発言より先に送る
   };
 
-  /** 先に出した発言の成否（送り直しを含む）。断られた発言の送り直しの順を守る為に覚える */
-  let lastOutcome: Promise<unknown> = Promise.resolve();
-  const issued = (i: CodexSendIssued): CodexSendIssued => {
-    lastOutcome = i.outcome.then(() => undefined, () => undefined);
-    return i;
+  const track = (s: Send, outcome: Promise<CodexSendOutcome>): CodexSendIssued => {
+    const done = () => { sends = sends.filter((x) => x !== s); settleSends(); };
+    return { queued: s.how === "steer", threadId: s.tid, get how() { return s.how; }, get turn() { return s.turn; }, get resendable() { return resendable(s); }, outcome: outcome.finally(done) };
   };
   const sendTurn = (input: UserInput[]): CodexSendIssued | null => {
     const d = driver;
     const tid = sessionId;
     if (!d || !tid || (state !== "ready" && state !== "busy")) return null;
-    if (state === "busy" && turnId) {
-      const expected = turnId;
-      const before = lastOutcome;
-      const outcome = d.turnSteer({ threadId: tid, input, expectedTurnId: expected }).then(async (r): Promise<CodexSendOutcome> => {
-        if (r.ok) return { ok: true };
-        if (driver === d && !stopping) hooks.onNotice("warn", "steer_failed", r.error?.message ?? r.kind);
-        // turn が終わった直後の追加の発言: app-server が「はっきり断った」（JSON-RPC の error の応答）時だけ、1 回だけ turn/start で送り直す。
-        // 時間切れ・切断・書けなかった（届いたか分からない）時は送り直さない（二重に送らない）。断りの文は見ず、code と型だけで決める。
-        if (r.kind !== "error" || r.error?.code !== RPC_INVALID_REQUEST) return { ok: false, message: r.error?.message ?? r.kind };
-        await before; // 先の発言（一緒に断られて送り直している物）の後に送り直す
-        if (driver !== d || stopping || (state !== "ready" && state !== "busy")) return { ok: false, message: "app-server が止まりました" };
-        return startTurn(d, tid, input);
-      });
-      return issued({ queued: true, threadId: tid, steered: expected, outcome });
-    }
-    return issued({ queued: false, threadId: tid, steered: null, outcome: startTurn(d, tid, input) });
+    const steer = state === "busy" && turnId !== null;
+    const s: Send = { d, tid, input, how: steer ? "steer" : "start", turn: steer ? turnId : null, at: "asked", cut: interrupts };
+    sends.push(s);
+    return track(s, steer ? steerTurn(s) : startTurn(s));
   };
-
-  const startTurn = (d: CodexAppServerDriver, tid: string, input: UserInput[]): Promise<CodexSendOutcome> => {
+  const steerTurn = async (s: Send): Promise<CodexSendOutcome> => {
+    const r = await s.d.turnSteer({ threadId: s.tid, input: s.input, expectedTurnId: s.turn! });
+    if (r.ok) return { ok: true };
+    // turn が終わった直後の追加の発言: app-server が「はっきり断った」（JSON-RPC の error の応答）時だけ、1 回だけ turn/start で送り直す。
+    // 時間切れ・切断・書けなかった（届いたか分からない）時は送り直さない（二重に送らない）。断りの文は見ず、code と型だけで決める。
+    if (r.kind !== "error" || r.error?.code !== RPC_INVALID_REQUEST) {
+      if (driver === s.d && !stopping) hooks.onNotice("warn", "steer_failed", replyReason(r));
+      return { ok: false, message: r.error?.message ?? r.kind };
+    }
+    const go = await new Promise<{ sent: Promise<CodexSendOutcome> } | { why: string }>((resolve) => {
+      s.resend = (why) => {
+        // 知らせは、送り直すかが決まった所で 1 件だけ出す（止めた時は出さない）
+        if (!stopping) hooks.onNotice("warn", "steer_failed", why ?? replyReason(r));
+        if (why !== null) return resolve({ why });
+        s.d = driver!; // 起こし直した後は、新しい process
+        s.tid = sessionId!;
+        s.how = "start";
+        s.turn = null;
+        resolve({ sent: startTurn(s) });
+      };
+      s.at = "refused";
+      turnOver(s.turn!); // 断られた = その turn はもう無い（終わりの知らせが後から来る事が在る）
+      settleSends();
+    });
+    return "why" in go ? { ok: false, message: go.why } : go.sent;
+  };
+  /** turn/start を出している所（この間に busy になるのは、相手が自分で始めた turn ではない） */
+  let ownStart = false;
+  const startTurn = (s: Send): Promise<CodexSendOutcome> => {
+    ownStart = true;
     setState("busy");
-    return d
+    ownStart = false;
+    return s.d
       .turnStart({
-        threadId: tid,
-        input,
+        threadId: s.tid,
+        input: s.input,
         ...(model ? { model } : {}),
         ...(perm ? { approvalPolicy: perm.approvalPolicy, sandboxPolicy: sandboxPolicyOf(perm.sandbox, roots, o.workspaceWriteNetworkAccess === true) } : {}),
       })
       .then((r): CodexSendOutcome => {
-        if (driver !== d || stopping) return { ok: false, message: "app-server が止まりました" }; // 止めた為に答えが来ないのは、失敗として知らせない
+        if (driver !== s.d || stopping) return { ok: false, message: "app-server が止まりました" }; // 止めた為に答えが来ないのは、失敗として知らせない
         hooks.onTurnStart?.(r.ok);
         if (r.ok) {
-          if (typeof r.result.turn?.id === "string" && state === "busy") turnId ??= r.result.turn.id;
+          const id = r.result.turn?.id;
+          if (typeof id === "string") {
+            s.turn = id; // 知らせから当てた id と違えば、答えの方が正しい
+            remember(known, id);
+            if (state === "busy" && !ended.has(id)) turnId ??= id; // 答えより先に終わった turn を、今の turn に戻さない
+          }
           return { ok: true };
         }
-        hooks.onNotice("error", "turn_start_failed", r.error?.message ?? r.kind);
-        if (state === "busy") setState("ready");
+        hooks.onNotice("error", "turn_start_failed", replyReason(r));
+        // 動いている turn か、答えを待つほかの turn/start が在れば、待機に戻さない
+        if (state === "busy" && turnId === null && !sends.some((x) => x !== s && x.how === "start" && x.turn === null)) setState("ready");
         return { ok: false, message: r.error?.message ?? r.kind };
       });
   };
@@ -345,10 +471,18 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
       return sendTurn(input) !== null;
     },
     sendTurn,
+    mustWait(i) {
+      if (i.turn === null) return true; // turn/start の答えも始まりの知らせもまだ。追加の発言の相手が決まらない
+      if (state === "busy" && i.turn === turnId) return false; // 今の turn への発言。出した順が届く順になる
+      return i.resendable && !gracePassed(i.turn); // 終わった turn への追加。断られて送り直すかもしれないので、上限まで待つ（turn/start は動いた = 届いている）
+    },
+    dropResends,
     async interrupt() {
       const d = driver;
       if (!d || !sessionId || !turnId) return { ok: false, kind: "not_sent", subtype: "interrupt" };
-      const r = await d.turnInterrupt({ threadId: sessionId, turnId });
+      const asked = d.turnInterrupt({ threadId: sessionId, turnId });
+      dropResends();
+      const r = await asked;
       return r.ok ? { ok: true, response: r.result } : { ok: false, kind: "error", subtype: "interrupt", message: r.error?.message ?? r.kind };
     },
     async setModel(m) {
@@ -364,6 +498,7 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
     async stop() {
       if (stopping) return;
       stopping = true;
+      dropSends();
       const d = driver;
       hooks.onCancelAsks?.();
       if (d && !d.exited) await d.stop();
@@ -389,6 +524,9 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
     },
     get turnId() {
       return turnId;
+    },
+    get ownStart() {
+      return ownStart;
     },
   };
 }

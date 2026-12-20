@@ -19,7 +19,8 @@ if (mode === "orphan") {
   (await import("node:fs")).writeFileSync(process.env.FAKE_GCFILE, String(g.pid));
 }
 const err = (id, code, message, data) => out({ id, error: { code, message, data } });
-const completed = (turn) => out({ method: "turn/completed", params: { threadId: "th-1", turn } });
+let threadId = "th-1";
+const completed = (turn) => out({ method: "turn/completed", params: { threadId, turn } });
 const agent = (t) => out({ method: "item/completed", params: { item: { type: "agentMessage", id: "a1", text: t } } });
 let turnReq = null;
 // fail-linger: 失敗の turn を返した後、FAKE_RELEASE の file が出来るまで終わらない（子を止める間に close を入れる test 用）
@@ -46,7 +47,8 @@ rl.on("line", async (line) => {
     if (m.method === "thread/resume" && mode === "auth-resume") return err(m.id, -32000, "unauthorized", { codexErrorInfo: "unauthorized" });
     if (m.method === "thread/resume" && mode === "no-thread") return err(m.id, -32600, "no rollout found");
     if (m.method === "thread/resume") process.stderr.write("");
-    return out({ id: m.id, result: { thread: { id: m.method === "thread/resume" ? m.params.threadId : "th-1" } } });
+    if (m.method === "thread/resume") threadId = m.params.threadId;
+    return out({ id: m.id, result: { thread: { id: threadId } } });
   }
   if (m.method === "turn/start") {
     process.env.FAKE_ECHO && (await import("node:fs")).writeFileSync(process.env.FAKE_ECHO, JSON.stringify(m.params));
@@ -55,6 +57,19 @@ rl.on("line", async (line) => {
     if (mode === "crash") process.exit(7);
     if (mode === "silent-turn") return;
     out({ id: m.id, result: { turn: { id: "tu-1" } } });
+    if (mode === "child") {
+      // 子の thread（subagent）の turn が、親の turn の途中で終わる。子の文・使用量・error は親の物ではない
+      const child = "th-child";
+      const usage = (t, totalTokens) => out({ method: "thread/tokenUsage/updated", params: { threadId: t, tokenUsage: { total: { totalTokens }, modelContextWindow: 1000 } } });
+      out({ method: "turn/started", params: { threadId: child, turn: { id: "tu-c" } } });
+      out({ method: "item/completed", params: { threadId, item: { type: "agentMessage", id: "a1", text } } });
+      usage(threadId, 500);
+      out({ method: "item/completed", params: { threadId: child, item: { type: "agentMessage", id: "c1", text: "子の文" } } });
+      usage(child, 10);
+      out({ method: "error", params: { threadId: child, willRetry: false, error: { message: "子の error", codexErrorInfo: "unauthorized" } } });
+      out({ method: "turn/completed", params: { threadId: child, turn: { id: "tu-c", status: "failed", error: { message: "子の失敗" } } } });
+      return completed(process.env.FAKE_PARENT_FAILS ? { id: "tu-1", status: "failed", error: { message: "親の失敗" } } : { id: "tu-1", status: "completed" });
+    }
     if (mode === "hang" || mode === "grandchild" || mode === "exit-race-hang") return;
     if (mode === "fail" || mode === "fail-linger") return completed({ id: "tu-1", status: "failed", error: { message: "boom" } });
     if (mode === "auth-fail") return completed({ id: "tu-1", status: "failed", error: { message: "x", codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 401 } } } });
@@ -65,6 +80,8 @@ rl.on("line", async (line) => {
       const [method, params] = kinds[mode.replace(/-deny$/, "")];
       return out({ id: "srv-1", method, params });
     }
+    // FAKE_GATE: その file が出来るまで終わらない（途中の場面の test 用）
+    if (process.env.FAKE_GATE) { const fs = await import("node:fs"); while (!fs.existsSync(process.env.FAKE_GATE)) await new Promise((r) => setTimeout(r, 20)); }
     out({ method: "turn/started", params: {} });
     agent(text);
     return completed({ id: "tu-1", status: "completed" });

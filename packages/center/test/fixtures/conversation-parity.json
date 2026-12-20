@@ -1758,6 +1758,490 @@
    ],
    "state": "busy"
   },
+  "Q 追加の発言 1 つに答えないまま turn が終わった後の、次の発言 2 つ": {
+   "wire": [
+    "0ms turn/steer:m1",
+    "0ms turn/start:next",
+    "0ms turn/start:next2"
+   ],
+   "screen": [
+    "0ms user_message:m1",
+    "0ms turn_end:success",
+    "0ms user_message:next",
+    "0ms user_message:next2"
+   ],
+   "sent": {
+    "m1": true,
+    "next": true,
+    "next2": true
+   },
+   "state": "busy"
+  },
+  "Q 追加の発言 2 つに答えないまま turn が終わった後の、次の発言 2 つ": {
+   "wire": [
+    "0ms turn/steer:m1",
+    "0ms turn/steer:m2",
+    "0ms turn/start:next",
+    "0ms turn/start:next2"
+   ],
+   "screen": [
+    "0ms user_message:m1",
+    "0ms user_message:m2",
+    "0ms turn_end:success",
+    "0ms user_message:next",
+    "0ms user_message:next2"
+   ],
+   "sent": {
+    "m1": true,
+    "m2": true,
+    "next": true,
+    "next2": true
+   },
+   "state": "busy"
+  },
+  "Q 追加の発言 3 つに答えないまま turn が終わった後の、次の発言 2 つ": {
+   "wire": [
+    "0ms turn/steer:m1",
+    "0ms turn/steer:m2",
+    "0ms turn/steer:m3",
+    "0ms turn/start:next",
+    "0ms turn/start:next2"
+   ],
+   "screen": [
+    "0ms user_message:m1",
+    "0ms user_message:m2",
+    "0ms user_message:m3",
+    "0ms turn_end:success",
+    "0ms user_message:next",
+    "0ms user_message:next2"
+   ],
+   "sent": {
+    "m1": true,
+    "m2": true,
+    "m3": true,
+    "next": true,
+    "next2": true
+   },
+   "state": "busy"
+  },
+  "Q turn が終わった 200 ms 後に「断り」の返事が来る": {
+   "wire": [
+    "0ms turn/steer:m1",
+    "0ms turn/start:next"
+   ],
+   "screen": [
+    "0ms user_message:m1",
+    "0ms turn_end:success",
+    "0ms user_message:next"
+   ],
+   "sent": {
+    "m1": true,
+    "next": true
+   },
+   "state": "busy"
+  },
+  "Q turn が終わった 1000 ms 後に「断り」の返事が来る": {
+   "wire": [
+    "0ms turn/steer:m1",
+    "0ms turn/start:next"
+   ],
+   "screen": [
+    "0ms user_message:m1",
+    "0ms turn_end:success",
+    "0ms user_message:next"
+   ],
+   "sent": {
+    "m1": true,
+    "next": true
+   },
+   "state": "busy"
+  },
+  "Q turn が終わった 3000 ms 後に「断り」の返事が来る": {
+   "wire": [
+    "0ms turn/steer:m1",
+    "0ms turn/start:next"
+   ],
+   "screen": [
+    "0ms user_message:m1",
+    "0ms turn_end:success",
+    "0ms user_message:next"
+   ],
+   "sent": {
+    "m1": true,
+    "next": true
+   },
+   "state": "busy"
+  },
+  "Q turn が終わった 200 ms 後に「受けた」の返事が来る": {
+   "wire": [
+    "0ms turn/steer:m1",
+    "0ms turn/start:next"
+   ],
+   "screen": [
+    "0ms user_message:m1",
+    "0ms turn_end:success",
+    "0ms user_message:next"
+   ],
+   "sent": {
+    "m1": true,
+    "next": true
+   },
+   "state": "busy"
+  },
+  "Q turn が終わった 1000 ms 後に「受けた」の返事が来る": {
+   "wire": [
+    "0ms turn/steer:m1",
+    "0ms turn/start:next"
+   ],
+   "screen": [
+    "0ms user_message:m1",
+    "0ms turn_end:success",
+    "0ms user_message:next"
+   ],
+   "sent": {
+    "m1": true,
+    "next": true
+   },
+   "state": "busy"
+  },
+  "Q turn が終わった 3000 ms 後に「受けた」の返事が来る": {
+   "wire": [
+    "0ms turn/steer:m1",
+    "0ms turn/start:next"
+   ],
+   "screen": [
+    "0ms user_message:m1",
+    "0ms turn_end:success",
+    "0ms user_message:next"
+   ],
+   "sent": {
+    "m1": true,
+    "next": true
+   },
+   "state": "busy"
+  },
+  "Q 断りの返事が逆の順に来る": {
+   "wire": [
+    "0ms turn/steer:m1",
+    "0ms turn/steer:m2",
+    "0ms turn/steer:m3",
+    "0ms turn/start:next"
+   ],
+   "screen": [
+    "0ms user_message:m1",
+    "0ms user_message:m2",
+    "0ms user_message:m3",
+    "0ms turn_end:success",
+    "0ms user_message:next"
+   ],
+   "sent": {
+    "m1": true,
+    "m2": true,
+    "m3": true,
+    "next": true
+   },
+   "state": "busy"
+  },
+  "Q 1 つ目に答えず、後の 2 つの断りが逆の順に来る": {
+   "wire": [
+    "0ms turn/steer:m1",
+    "0ms turn/steer:m2",
+    "0ms turn/steer:m3",
+    "0ms turn/start:next"
+   ],
+   "screen": [
+    "0ms user_message:m1",
+    "0ms user_message:m2",
+    "0ms user_message:m3",
+    "0ms turn_end:success",
+    "0ms user_message:next"
+   ],
+   "sent": {
+    "m1": true,
+    "m2": true,
+    "m3": true,
+    "next": true
+   },
+   "state": "busy"
+  },
+  "Q 作業中の追加の発言 3 つのうち m1 だけ断られる": {
+   "wire": [
+    "0ms turn/steer:m1",
+    "0ms turn/steer:m2",
+    "0ms turn/steer:m3"
+   ],
+   "screen": [
+    "0ms user_message:m1",
+    "0ms user_message:m2",
+    "0ms user_message:m3"
+   ],
+   "sent": {
+    "m1": true,
+    "m2": true,
+    "m3": true
+   },
+   "state": "busy"
+  },
+  "Q 作業中の追加の発言 3 つのうち m2 だけ断られる": {
+   "wire": [
+    "0ms turn/steer:m1",
+    "0ms turn/steer:m2",
+    "0ms turn/steer:m3"
+   ],
+   "screen": [
+    "0ms user_message:m1",
+    "0ms user_message:m2",
+    "0ms user_message:m3"
+   ],
+   "sent": {
+    "m1": true,
+    "m2": true,
+    "m3": true
+   },
+   "state": "busy"
+  },
+  "Q 作業中の追加の発言 3 つのうち m3 だけ断られる": {
+   "wire": [
+    "0ms turn/steer:m1",
+    "0ms turn/steer:m2",
+    "0ms turn/steer:m3"
+   ],
+   "screen": [
+    "0ms user_message:m1",
+    "0ms user_message:m2",
+    "0ms user_message:m3"
+   ],
+   "sent": {
+    "m1": true,
+    "m2": true,
+    "m3": true
+   },
+   "state": "busy"
+  },
+  "Q turn/start の答えが 200 ms 遅れる間の追加の発言と画面の文": {
+   "wire": [
+    "0ms turn/start:first",
+    "0ms turn/steer:more"
+   ],
+   "screen": [
+    "0ms user_message:first",
+    "0ms user_message:more",
+    "0ms assistant_block:途中の文"
+   ],
+   "sent": {
+    "first": true,
+    "more": true
+   },
+   "state": "busy"
+  },
+  "Q turn/start の答えが 1000 ms 遅れる間の追加の発言と画面の文": {
+   "wire": [
+    "0ms turn/start:first",
+    "0ms turn/steer:more"
+   ],
+   "screen": [
+    "0ms user_message:first",
+    "0ms user_message:more",
+    "0ms assistant_block:途中の文"
+   ],
+   "sent": {
+    "first": true,
+    "more": true
+   },
+   "state": "busy"
+  },
+  "Q turn/start の答えが 3000 ms 遅れる間の追加の発言と画面の文": {
+   "wire": [
+    "0ms turn/start:first",
+    "0ms turn/steer:more"
+   ],
+   "screen": [
+    "0ms user_message:first",
+    "0ms user_message:more",
+    "0ms assistant_block:途中の文"
+   ],
+   "sent": {
+    "first": true,
+    "more": true
+   },
+   "state": "busy"
+  },
+  "Q 作業中に同じ tick で発言 2 つと中断を頼む": {
+   "wire": [
+    "0ms turn/steer:m1",
+    "0ms turn/steer:m2",
+    "0ms turn/interrupt"
+   ],
+   "screen": [
+    "0ms user_message:m1",
+    "0ms user_message:m2",
+    "0ms turn_end:interrupted"
+   ],
+   "sent": {
+    "m1": true,
+    "m2": true,
+    "(中断)": true
+   },
+   "state": "ready"
+  },
+  "Q 待機中に同じ tick で発言 2 つと中断を頼む": {
+   "wire": [
+    "0ms turn/start:m1",
+    "0ms turn/start:m2"
+   ],
+   "screen": [
+    "0ms user_message:m1",
+    "0ms user_message:m2"
+   ],
+   "sent": {
+    "m1": true,
+    "m2": true,
+    "(中断)": false
+   },
+   "state": "busy"
+  },
+  "Q 作業中に同じ tick で発言 3 つと中断を頼む": {
+   "wire": [
+    "0ms turn/steer:m1",
+    "0ms turn/steer:m2",
+    "0ms turn/steer:m3",
+    "0ms turn/interrupt"
+   ],
+   "screen": [
+    "0ms user_message:m1",
+    "0ms user_message:m2",
+    "0ms user_message:m3",
+    "0ms turn_end:interrupted"
+   ],
+   "sent": {
+    "m1": true,
+    "m2": true,
+    "m3": true,
+    "(中断)": true
+   },
+   "state": "ready"
+  },
+  "Q 待機中に同じ tick で発言 3 つと中断を頼む": {
+   "wire": [
+    "0ms turn/start:m1",
+    "0ms turn/start:m2",
+    "0ms turn/start:m3"
+   ],
+   "screen": [
+    "0ms user_message:m1",
+    "0ms user_message:m2",
+    "0ms user_message:m3"
+   ],
+   "sent": {
+    "m1": true,
+    "m2": true,
+    "m3": true,
+    "(中断)": false
+   },
+   "state": "busy"
+  },
+  "Q 追加の発言のすぐ後に中断し、その後で断りが来る": {
+   "wire": [
+    "0ms turn/steer:m1",
+    "0ms turn/interrupt"
+   ],
+   "screen": [
+    "0ms user_message:m1",
+    "0ms turn_end:interrupted"
+   ],
+   "sent": {
+    "m1": true,
+    "(中断)": true
+   },
+   "state": "ready"
+  },
+  "Q 返事を待つ発言が在る間に相手が自分で turn を始め、中断する": {
+   "wire": [
+    "0ms turn/steer:m1",
+    "0ms turn/start:next",
+    "500ms turn/interrupt"
+   ],
+   "screen": [
+    "0ms user_message:m1",
+    "0ms turn_end:success",
+    "0ms user_message:next",
+    "500ms turn_end:interrupted"
+   ],
+   "sent": {
+    "m1": true,
+    "next": true,
+    "(中断)": true
+   },
+   "state": "ready"
+  },
+  "Q 次の発言が返事を待つ間に中断し、1 つ目の返事は来ない": {
+   "wire": [
+    "0ms turn/steer:m1",
+    "0ms turn/start:next",
+    "0ms turn/start:next2",
+    "500ms turn/interrupt",
+    "1000ms turn/start:after"
+   ],
+   "screen": [
+    "0ms user_message:m1",
+    "0ms turn_end:success",
+    "0ms user_message:next",
+    "0ms user_message:next2",
+    "500ms turn_end:interrupted",
+    "1000ms user_message:after"
+   ],
+   "sent": {
+    "m1": true,
+    "next": true,
+    "next2": true,
+    "(中断)": true,
+    "after": true
+   },
+   "state": "busy"
+  },
+  "Q 次の発言が返事を待つ間に中断し、1 つ目の返事は中断の後に断りで来る": {
+   "wire": [
+    "0ms turn/steer:m1",
+    "0ms turn/start:next",
+    "0ms turn/start:next2",
+    "500ms turn/interrupt",
+    "1000ms turn/start:after"
+   ],
+   "screen": [
+    "0ms user_message:m1",
+    "0ms turn_end:success",
+    "0ms user_message:next",
+    "0ms user_message:next2",
+    "500ms turn_end:interrupted",
+    "1000ms user_message:after"
+   ],
+   "sent": {
+    "m1": true,
+    "next": true,
+    "next2": true,
+    "(中断)": true,
+    "after": true
+   },
+   "state": "busy"
+  },
+  "Q 追加の発言に答えない turn を中断した後の、次の発言": {
+   "wire": [
+    "0ms turn/steer:m1",
+    "0ms turn/interrupt",
+    "0ms turn/start:next"
+   ],
+   "screen": [
+    "0ms user_message:m1",
+    "0ms turn_end:interrupted",
+    "0ms user_message:next"
+   ],
+   "sent": {
+    "m1": true,
+    "(中断)": true,
+    "next": true
+   },
+   "state": "busy"
+  },
   "O Codex 問いを待つ間の停止": {
    "waiting": 1,
    "returned": true,
@@ -2528,6 +3012,625 @@
     "startFailed": true
    },
    "sec": 30
+  },
+  "S Codex 親の作業中に子の turn が始まった後の中断": {
+   "before": "busy",
+   "returned": true,
+   "r": {
+    "ok": true
+   },
+   "requests": [
+    [
+     [
+      "turnStart",
+      "zero"
+     ],
+     [
+      "turnInterrupt"
+     ]
+    ]
+   ],
+   "state": "ready",
+   "restarts": 0,
+   "inputLocked": false,
+   "locked": true,
+   "states": [
+    "starting>ready",
+    "ready>busy",
+    "busy>ready"
+   ],
+   "calls": [
+    "id:th-1"
+   ],
+   "events": [
+    "user_message text=zero queued=false from=center",
+    "status state=running",
+    "status state=running",
+    "assistant_block text=子の文",
+    "turn_end result=interrupted"
+   ],
+   "sentLog": [
+    "text=zero files= from=center thread=th-1"
+   ]
+  },
+  "S Codex 親の作業中に子の turn が始まった後の追加の発言": {
+   "before": "busy",
+   "sent": true,
+   "requests": [
+    [
+     [
+      "turnStart",
+      "zero"
+     ],
+     [
+      "turnSteer",
+      "more"
+     ]
+    ]
+   ],
+   "state": "ready",
+   "restarts": 0,
+   "inputLocked": false,
+   "locked": true,
+   "states": [
+    "starting>ready",
+    "ready>busy",
+    "busy>ready"
+   ],
+   "calls": [
+    "id:th-1"
+   ],
+   "events": [
+    "user_message text=zero queued=false from=center",
+    "status state=running",
+    "status state=running",
+    "assistant_block text=子の文",
+    "user_message text=more queued=true from=center",
+    "turn_end result=success"
+   ],
+   "sentLog": [
+    "text=zero files= from=center thread=th-1",
+    "text=more files= from=center thread=th-1"
+   ]
+  },
+  "S Codex 親の作業中に子の turn が始まった後のモデルの変更": {
+   "before": "busy",
+   "returned": true,
+   "r": {
+    "ok": true
+   },
+   "requests": [
+    [
+     [
+      "turnStart",
+      "zero"
+     ]
+    ]
+   ],
+   "state": "ready",
+   "restarts": 0,
+   "inputLocked": false,
+   "locked": true,
+   "states": [
+    "starting>ready",
+    "ready>busy",
+    "busy>ready"
+   ],
+   "calls": [
+    "id:th-1"
+   ],
+   "events": [
+    "user_message text=zero queued=false from=center",
+    "status state=running",
+    "status state=running",
+    "assistant_block text=子の文",
+    "turn_end result=success"
+   ],
+   "sentLog": [
+    "text=zero files= from=center thread=th-1"
+   ]
+  },
+  "S Codex 親の作業中に子の turn が終わった後の中断": {
+   "before": "ready",
+   "returned": true,
+   "r": {
+    "ok": false,
+    "kind": "not_sent"
+   },
+   "requests": [
+    [
+     [
+      "turnStart",
+      "zero"
+     ]
+    ]
+   ],
+   "state": "ready",
+   "restarts": 0,
+   "inputLocked": false,
+   "locked": true,
+   "states": [
+    "starting>ready",
+    "ready>busy",
+    "busy>ready"
+   ],
+   "calls": [
+    "id:th-1"
+   ],
+   "events": [
+    "user_message text=zero queued=false from=center",
+    "status state=running",
+    "status state=running",
+    "assistant_block text=子の文",
+    "turn_end result=success",
+    "turn_end result=success"
+   ],
+   "sentLog": [
+    "text=zero files= from=center thread=th-1"
+   ]
+  },
+  "S Codex 親の作業中に子の turn が終わった後の追加の発言": {
+   "before": "ready",
+   "sent": true,
+   "requests": [
+    [
+     [
+      "turnStart",
+      "zero"
+     ],
+     [
+      "turnStart",
+      "more"
+     ]
+    ]
+   ],
+   "state": "ready",
+   "restarts": 0,
+   "inputLocked": false,
+   "locked": true,
+   "states": [
+    "starting>ready",
+    "ready>busy",
+    "busy>ready",
+    "ready>busy",
+    "busy>ready"
+   ],
+   "calls": [
+    "id:th-1"
+   ],
+   "events": [
+    "user_message text=zero queued=false from=center",
+    "status state=running",
+    "status state=running",
+    "assistant_block text=子の文",
+    "turn_end result=success",
+    "user_message text=more queued=false from=center",
+    "status state=running",
+    "turn_end result=success"
+   ],
+   "sentLog": [
+    "text=zero files= from=center thread=th-1",
+    "text=more files= from=center thread=th-1"
+   ]
+  },
+  "S Codex 親の作業中に子の turn が終わった後のモデルの変更": {
+   "before": "ready",
+   "returned": true,
+   "r": {
+    "ok": true
+   },
+   "requests": [
+    [
+     [
+      "turnStart",
+      "zero"
+     ]
+    ]
+   ],
+   "state": "ready",
+   "restarts": 0,
+   "inputLocked": false,
+   "locked": true,
+   "states": [
+    "starting>ready",
+    "ready>busy",
+    "busy>ready"
+   ],
+   "calls": [
+    "id:th-1"
+   ],
+   "events": [
+    "user_message text=zero queued=false from=center",
+    "status state=running",
+    "status state=running",
+    "assistant_block text=子の文",
+    "turn_end result=success",
+    "turn_end result=success"
+   ],
+   "sentLog": [
+    "text=zero files= from=center thread=th-1"
+   ]
+  },
+  "S Codex 親の作業中に子の turn が失敗で終わった後の中断": {
+   "before": "ready",
+   "returned": true,
+   "r": {
+    "ok": false,
+    "kind": "not_sent"
+   },
+   "requests": [
+    [
+     [
+      "turnStart",
+      "zero"
+     ]
+    ]
+   ],
+   "state": "ready",
+   "restarts": 0,
+   "inputLocked": false,
+   "locked": true,
+   "states": [
+    "starting>ready",
+    "ready>busy",
+    "busy>ready"
+   ],
+   "calls": [
+    "id:th-1"
+   ],
+   "events": [
+    "user_message text=zero queued=false from=center",
+    "status state=running",
+    "status state=running",
+    "assistant_block text=子の文",
+    "turn_end result=error",
+    "turn_end result=success"
+   ],
+   "sentLog": [
+    "text=zero files= from=center thread=th-1"
+   ]
+  },
+  "S Codex 親の作業中に子の turn が失敗で終わった後の追加の発言": {
+   "before": "ready",
+   "sent": true,
+   "requests": [
+    [
+     [
+      "turnStart",
+      "zero"
+     ],
+     [
+      "turnStart",
+      "more"
+     ]
+    ]
+   ],
+   "state": "ready",
+   "restarts": 0,
+   "inputLocked": false,
+   "locked": true,
+   "states": [
+    "starting>ready",
+    "ready>busy",
+    "busy>ready",
+    "ready>busy",
+    "busy>ready"
+   ],
+   "calls": [
+    "id:th-1"
+   ],
+   "events": [
+    "user_message text=zero queued=false from=center",
+    "status state=running",
+    "status state=running",
+    "assistant_block text=子の文",
+    "turn_end result=error",
+    "user_message text=more queued=false from=center",
+    "status state=running",
+    "turn_end result=success"
+   ],
+   "sentLog": [
+    "text=zero files= from=center thread=th-1",
+    "text=more files= from=center thread=th-1"
+   ]
+  },
+  "S Codex 親の作業中に子の turn が失敗で終わった後のモデルの変更": {
+   "before": "ready",
+   "returned": true,
+   "r": {
+    "ok": true
+   },
+   "requests": [
+    [
+     [
+      "turnStart",
+      "zero"
+     ]
+    ]
+   ],
+   "state": "ready",
+   "restarts": 0,
+   "inputLocked": false,
+   "locked": true,
+   "states": [
+    "starting>ready",
+    "ready>busy",
+    "busy>ready"
+   ],
+   "calls": [
+    "id:th-1"
+   ],
+   "events": [
+    "user_message text=zero queued=false from=center",
+    "status state=running",
+    "status state=running",
+    "assistant_block text=子の文",
+    "turn_end result=error",
+    "turn_end result=success"
+   ],
+   "sentLog": [
+    "text=zero files= from=center thread=th-1"
+   ]
+  },
+  "S Codex 親の作業中に子の turn が動く間に落ちた後の中断": {
+   "before": "ready",
+   "returned": true,
+   "r": {
+    "ok": false,
+    "kind": "not_sent"
+   },
+   "requests": [
+    [
+     [
+      "turnStart",
+      "zero"
+     ]
+    ],
+    []
+   ],
+   "state": "ready",
+   "restarts": 1,
+   "inputLocked": false,
+   "locked": true,
+   "states": [
+    "starting>ready",
+    "ready>busy",
+    "busy>starting",
+    "starting>ready"
+   ],
+   "calls": [
+    "id:th-1",
+    "restart:1"
+   ],
+   "events": [
+    "user_message text=zero queued=false from=center",
+    "status state=running",
+    "status state=running",
+    "assistant_block text=子の文",
+    "divider reason=restart"
+   ],
+   "sentLog": [
+    "text=zero files= from=center thread=th-1"
+   ]
+  },
+  "S Codex 親の作業中に子の turn が動く間に落ちた後の追加の発言": {
+   "before": "ready",
+   "sent": true,
+   "requests": [
+    [
+     [
+      "turnStart",
+      "zero"
+     ]
+    ],
+    [
+     [
+      "turnStart",
+      "more"
+     ]
+    ]
+   ],
+   "state": "ready",
+   "restarts": 1,
+   "inputLocked": false,
+   "locked": true,
+   "states": [
+    "starting>ready",
+    "ready>busy",
+    "busy>starting",
+    "starting>ready",
+    "ready>busy",
+    "busy>ready"
+   ],
+   "calls": [
+    "id:th-1",
+    "restart:1"
+   ],
+   "events": [
+    "user_message text=zero queued=false from=center",
+    "status state=running",
+    "status state=running",
+    "assistant_block text=子の文",
+    "divider reason=restart",
+    "user_message text=more queued=false from=center",
+    "status state=running",
+    "turn_end result=success"
+   ],
+   "sentLog": [
+    "text=zero files= from=center thread=th-1",
+    "text=more files= from=center thread=th-1"
+   ]
+  },
+  "S Codex 親の作業中に子の turn が動く間に落ちた後のモデルの変更": {
+   "before": "ready",
+   "returned": true,
+   "r": {
+    "ok": true
+   },
+   "requests": [
+    [
+     [
+      "turnStart",
+      "zero"
+     ]
+    ],
+    []
+   ],
+   "state": "ready",
+   "restarts": 1,
+   "inputLocked": false,
+   "locked": true,
+   "states": [
+    "starting>ready",
+    "ready>busy",
+    "busy>starting",
+    "starting>ready"
+   ],
+   "calls": [
+    "id:th-1",
+    "restart:1"
+   ],
+   "events": [
+    "user_message text=zero queued=false from=center",
+    "status state=running",
+    "status state=running",
+    "assistant_block text=子の文",
+    "divider reason=restart"
+   ],
+   "sentLog": [
+    "text=zero files= from=center thread=th-1"
+   ]
+  },
+  "S Codex 親が待機中に子の turn が始まった後の発言": {
+   "before": "busy",
+   "sent": true,
+   "requests": [
+    [
+     "turnStart",
+     "zero"
+    ],
+    [
+     "turnSteer",
+     "next"
+    ]
+   ],
+   "state": "busy",
+   "restarts": 0,
+   "inputLocked": false,
+   "locked": true,
+   "states": [
+    "starting>ready",
+    "ready>busy",
+    "busy>ready",
+    "ready>busy"
+   ],
+   "calls": [
+    "id:th-1"
+   ],
+   "events": [
+    "user_message text=zero queued=false from=center",
+    "status state=running",
+    "turn_end result=success",
+    "status state=running",
+    "user_message text=next queued=true from=center"
+   ],
+   "sentLog": [
+    "text=zero files= from=center thread=th-1",
+    "text=next files= from=center thread=th-1"
+   ]
+  },
+  "S Codex 親が待機中に子の turn が始まった後の中断": {
+   "before": "busy",
+   "returned": true,
+   "r": {
+    "ok": true
+   },
+   "requests": [
+    [
+     "turnStart",
+     "zero"
+    ],
+    [
+     "turnInterrupt"
+    ]
+   ],
+   "state": "ready",
+   "restarts": 0,
+   "inputLocked": false,
+   "locked": true,
+   "states": [
+    "starting>ready",
+    "ready>busy",
+    "busy>ready",
+    "ready>busy",
+    "busy>ready"
+   ],
+   "calls": [
+    "id:th-1"
+   ],
+   "events": [
+    "user_message text=zero queued=false from=center",
+    "status state=running",
+    "turn_end result=success",
+    "status state=running",
+    "turn_end result=interrupted"
+   ],
+   "sentLog": [
+    "text=zero files= from=center thread=th-1"
+   ]
+  },
+  "Q 次の発言が返事を待つ間に落ち、起こし直す": {
+   "wire": [
+    "0ms turn/steer:m1",
+    "0ms turn/start:next",
+    "0ms turn/start:next2"
+   ],
+   "screen": [
+    "0ms user_message:m1",
+    "0ms turn_end:success",
+    "0ms user_message:next",
+    "0ms user_message:next2"
+   ],
+   "sent": {
+    "m1": true,
+    "next": true,
+    "next2": true
+   },
+   "state": "ready"
+  },
+  "Q 次の発言が返事を待つ間に落ち、起こし直しに失敗する": {
+   "wire": [
+    "0ms turn/steer:m1",
+    "0ms turn/start:next",
+    "0ms turn/start:next2"
+   ],
+   "screen": [
+    "0ms user_message:m1",
+    "0ms turn_end:success",
+    "0ms user_message:next",
+    "0ms user_message:next2"
+   ],
+   "sent": {
+    "m1": true,
+    "next": true,
+    "next2": true
+   },
+   "state": "failed"
+  },
+  "Q turn/start の答えを待つ間に落ちる": {
+   "wire": [
+    "0ms turn/start:first",
+    "0ms turn/steer:more"
+   ],
+   "screen": [
+    "0ms user_message:first",
+    "0ms user_message:more"
+   ],
+   "sent": {
+    "first": true,
+    "more": true
+   },
+   "state": "ready"
   }
  },
  "improved": {
@@ -3420,6 +4523,426 @@
     "state": "stopped"
    }
   },
+  "Q 追加の発言 1 つに答えないまま turn が終わった後の、次の発言 2 つ": {
+   "why": "先の発言が断られていれば先に送り直す為、終わった turn への返事を、何個在っても合わせて 2 秒だけ待つ。2 つ目は今の turn への追加にする",
+   "expect": {
+    "wire": [
+     "0ms turn/steer:m1",
+     "2000ms turn/start:next",
+     "2000ms turn/steer:next2"
+    ],
+    "screen": [
+     "0ms user_message:m1",
+     "0ms turn_end:success",
+     "2000ms user_message:next",
+     "2000ms user_message:next2"
+    ],
+    "sent": {
+     "m1": true,
+     "next": true,
+     "next2": true
+    },
+    "state": "busy"
+   }
+  },
+  "Q 追加の発言 2 つに答えないまま turn が終わった後の、次の発言 2 つ": {
+   "why": "先の発言が断られていれば先に送り直す為、終わった turn への返事を、何個在っても合わせて 2 秒だけ待つ。2 つ目は今の turn への追加にする",
+   "expect": {
+    "wire": [
+     "0ms turn/steer:m1",
+     "0ms turn/steer:m2",
+     "2000ms turn/start:next",
+     "2000ms turn/steer:next2"
+    ],
+    "screen": [
+     "0ms user_message:m1",
+     "0ms user_message:m2",
+     "0ms turn_end:success",
+     "2000ms user_message:next",
+     "2000ms user_message:next2"
+    ],
+    "sent": {
+     "m1": true,
+     "m2": true,
+     "next": true,
+     "next2": true
+    },
+    "state": "busy"
+   }
+  },
+  "Q 追加の発言 3 つに答えないまま turn が終わった後の、次の発言 2 つ": {
+   "why": "先の発言が断られていれば先に送り直す為、終わった turn への返事を、何個在っても合わせて 2 秒だけ待つ。2 つ目は今の turn への追加にする",
+   "expect": {
+    "wire": [
+     "0ms turn/steer:m1",
+     "0ms turn/steer:m2",
+     "0ms turn/steer:m3",
+     "2000ms turn/start:next",
+     "2000ms turn/steer:next2"
+    ],
+    "screen": [
+     "0ms user_message:m1",
+     "0ms user_message:m2",
+     "0ms user_message:m3",
+     "0ms turn_end:success",
+     "2000ms user_message:next",
+     "2000ms user_message:next2"
+    ],
+    "sent": {
+     "m1": true,
+     "m2": true,
+     "m3": true,
+     "next": true,
+     "next2": true
+    },
+    "state": "busy"
+   }
+  },
+  "Q turn が終わった 200 ms 後に「断り」の返事が来る": {
+   "why": "断られた発言を先に送り直し、頼んだ順に届ける（前は断られた発言が消えた）",
+   "expect": {
+    "wire": [
+     "0ms turn/steer:m1",
+     "200ms turn/start:m1",
+     "200ms turn/steer:next"
+    ],
+    "screen": [
+     "0ms user_message:m1",
+     "0ms turn_end:success",
+     "200ms user_message:next"
+    ],
+    "sent": {
+     "m1": true,
+     "next": true
+    },
+    "state": "busy"
+   }
+  },
+  "Q turn が終わった 1000 ms 後に「断り」の返事が来る": {
+   "why": "断られた発言を先に送り直し、頼んだ順に届ける（前は断られた発言が消えた）",
+   "expect": {
+    "wire": [
+     "0ms turn/steer:m1",
+     "1000ms turn/start:m1",
+     "1000ms turn/steer:next"
+    ],
+    "screen": [
+     "0ms user_message:m1",
+     "0ms turn_end:success",
+     "1000ms user_message:next"
+    ],
+    "sent": {
+     "m1": true,
+     "next": true
+    },
+    "state": "busy"
+   }
+  },
+  "Q turn が終わった 3000 ms 後に「断り」の返事が来る": {
+   "why": "2 秒で次の発言を出し、後から断られた発言も 1 回だけ送り直す（前は消えた）",
+   "expect": {
+    "wire": [
+     "0ms turn/steer:m1",
+     "2000ms turn/start:next",
+     "3000ms turn/start:m1"
+    ],
+    "screen": [
+     "0ms user_message:m1",
+     "0ms turn_end:success",
+     "2000ms user_message:next"
+    ],
+    "sent": {
+     "m1": true,
+     "next": true
+    },
+    "state": "busy"
+   }
+  },
+  "Q turn が終わった 200 ms 後に「受けた」の返事が来る": {
+   "why": "断られていれば先に送り直す為、返事を 2 秒まで待つ。受けられた発言は送り直さない",
+   "expect": {
+    "wire": [
+     "0ms turn/steer:m1",
+     "200ms turn/start:next"
+    ],
+    "screen": [
+     "0ms user_message:m1",
+     "0ms turn_end:success",
+     "200ms user_message:next"
+    ],
+    "sent": {
+     "m1": true,
+     "next": true
+    },
+    "state": "busy"
+   }
+  },
+  "Q turn が終わった 1000 ms 後に「受けた」の返事が来る": {
+   "why": "断られていれば先に送り直す為、返事を 2 秒まで待つ。受けられた発言は送り直さない",
+   "expect": {
+    "wire": [
+     "0ms turn/steer:m1",
+     "1000ms turn/start:next"
+    ],
+    "screen": [
+     "0ms user_message:m1",
+     "0ms turn_end:success",
+     "1000ms user_message:next"
+    ],
+    "sent": {
+     "m1": true,
+     "next": true
+    },
+    "state": "busy"
+   }
+  },
+  "Q turn が終わった 3000 ms 後に「受けた」の返事が来る": {
+   "why": "断られていれば先に送り直す為、返事を 2 秒まで待つ。受けられた発言は送り直さない",
+   "expect": {
+    "wire": [
+     "0ms turn/steer:m1",
+     "2000ms turn/start:next"
+    ],
+    "screen": [
+     "0ms user_message:m1",
+     "0ms turn_end:success",
+     "2000ms user_message:next"
+    ],
+    "sent": {
+     "m1": true,
+     "next": true
+    },
+    "state": "busy"
+   }
+  },
+  "Q 断りの返事が逆の順に来る": {
+   "why": "断られた発言を、返事の順ではなく頼んだ順に 1 回ずつ送り直す（前は消えた）",
+   "expect": {
+    "wire": [
+     "0ms turn/steer:m1",
+     "0ms turn/steer:m2",
+     "0ms turn/steer:m3",
+     "300ms turn/start:m1",
+     "300ms turn/start:m2",
+     "300ms turn/start:m3",
+     "300ms turn/steer:next"
+    ],
+    "screen": [
+     "0ms user_message:m1",
+     "0ms user_message:m2",
+     "0ms user_message:m3",
+     "0ms turn_end:success",
+     "300ms user_message:next"
+    ],
+    "sent": {
+     "m1": true,
+     "m2": true,
+     "m3": true,
+     "next": true
+    },
+    "state": "busy"
+   }
+  },
+  "Q 1 つ目に答えず、後の 2 つの断りが逆の順に来る": {
+   "why": "答えの無い発言は 2 秒まで待ち、断られた 2 つを頼んだ順に送り直す（前は消えた）",
+   "expect": {
+    "wire": [
+     "0ms turn/steer:m1",
+     "0ms turn/steer:m2",
+     "0ms turn/steer:m3",
+     "2000ms turn/start:m2",
+     "2000ms turn/start:m3",
+     "2000ms turn/steer:next"
+    ],
+    "screen": [
+     "0ms user_message:m1",
+     "0ms user_message:m2",
+     "0ms user_message:m3",
+     "0ms turn_end:success",
+     "2000ms user_message:next"
+    ],
+    "sent": {
+     "m1": true,
+     "m2": true,
+     "m3": true,
+     "next": true
+    },
+    "state": "busy"
+   }
+  },
+  "Q 作業中の追加の発言 3 つのうち m1 だけ断られる": {
+   "why": "断られた発言だけを 1 回送り直す（前は消えた）",
+   "expect": {
+    "wire": [
+     "0ms turn/steer:m1",
+     "0ms turn/start:m1",
+     "0ms turn/steer:m2",
+     "0ms turn/steer:m3"
+    ],
+    "screen": [
+     "0ms user_message:m1",
+     "0ms user_message:m2",
+     "0ms user_message:m3"
+    ],
+    "sent": {
+     "m1": true,
+     "m2": true,
+     "m3": true
+    },
+    "state": "busy"
+   }
+  },
+  "Q 作業中の追加の発言 3 つのうち m2 だけ断られる": {
+   "why": "断られた発言だけを 1 回送り直す（前は消えた）",
+   "expect": {
+    "wire": [
+     "0ms turn/steer:m1",
+     "0ms turn/steer:m2",
+     "0ms turn/steer:m3",
+     "0ms turn/start:m2"
+    ],
+    "screen": [
+     "0ms user_message:m1",
+     "0ms user_message:m2",
+     "0ms user_message:m3"
+    ],
+    "sent": {
+     "m1": true,
+     "m2": true,
+     "m3": true
+    },
+    "state": "busy"
+   }
+  },
+  "Q 作業中の追加の発言 3 つのうち m3 だけ断られる": {
+   "why": "断られた発言だけを 1 回送り直す（前は消えた）",
+   "expect": {
+    "wire": [
+     "0ms turn/steer:m1",
+     "0ms turn/steer:m2",
+     "0ms turn/steer:m3",
+     "0ms turn/start:m3"
+    ],
+    "screen": [
+     "0ms user_message:m1",
+     "0ms user_message:m2",
+     "0ms user_message:m3"
+    ],
+    "sent": {
+     "m1": true,
+     "m2": true,
+     "m3": true
+    },
+    "state": "busy"
+   }
+  },
+  "Q 待機中に同じ tick で発言 2 つと中断を頼む": {
+   "why": "2 つ目からは、今の turn への追加として渡す（前は turn/start を重ねて出していた）",
+   "expect": {
+    "wire": [
+     "0ms turn/start:m1",
+     "0ms turn/steer:m2"
+    ],
+    "screen": [
+     "0ms user_message:m1",
+     "0ms user_message:m2"
+    ],
+    "sent": {
+     "m1": true,
+     "m2": true,
+     "(中断)": false
+    },
+    "state": "busy"
+   }
+  },
+  "Q 待機中に同じ tick で発言 3 つと中断を頼む": {
+   "why": "2 つ目からは、今の turn への追加として渡す（前は turn/start を重ねて出していた）",
+   "expect": {
+    "wire": [
+     "0ms turn/start:m1",
+     "0ms turn/steer:m2",
+     "0ms turn/steer:m3"
+    ],
+    "screen": [
+     "0ms user_message:m1",
+     "0ms user_message:m2",
+     "0ms user_message:m3"
+    ],
+    "sent": {
+     "m1": true,
+     "m2": true,
+     "m3": true,
+     "(中断)": false
+    },
+    "state": "busy"
+   }
+  },
+  "Q 返事を待つ発言が在る間に相手が自分で turn を始め、中断する": {
+   "why": "待っていた発言も今の turn に渡してから止める。中断の後に新しい turn で走らせない",
+   "expect": {
+    "wire": [
+     "0ms turn/steer:m1",
+     "500ms turn/steer:next",
+     "500ms turn/interrupt"
+    ],
+    "screen": [
+     "0ms user_message:m1",
+     "0ms turn_end:success",
+     "500ms user_message:next",
+     "500ms turn_end:interrupted"
+    ],
+    "sent": {
+     "m1": true,
+     "next": true,
+     "(中断)": true
+    },
+    "state": "ready"
+   }
+  },
+  "Q 次の発言が返事を待つ間に中断し、1 つ目の返事は来ない": {
+   "why": "まだ出していない発言は、中断で取りやめて断りとして返す（前は出していた turn を止めた）。どちらも、中断の後に走らない",
+   "expect": {
+    "wire": [
+     "0ms turn/steer:m1",
+     "1000ms turn/start:after"
+    ],
+    "screen": [
+     "0ms user_message:m1",
+     "0ms turn_end:success",
+     "1000ms user_message:after"
+    ],
+    "sent": {
+     "m1": true,
+     "next": false,
+     "next2": false,
+     "(中断)": true,
+     "after": true
+    },
+    "state": "busy"
+   }
+  },
+  "Q 次の発言が返事を待つ間に中断し、1 つ目の返事は中断の後に断りで来る": {
+   "why": "まだ出していない発言は、中断で取りやめて断りとして返す（前は出していた turn を止めた）。どちらも、中断の後に走らない",
+   "expect": {
+    "wire": [
+     "0ms turn/steer:m1",
+     "1000ms turn/start:after"
+    ],
+    "screen": [
+     "0ms user_message:m1",
+     "0ms turn_end:success",
+     "1000ms user_message:after"
+    ],
+    "sent": {
+     "m1": true,
+     "next": false,
+     "next2": false,
+     "(中断)": true,
+     "after": true
+    },
+    "state": "busy"
+   }
+  },
   "O Codex 問いを待つ間の停止": {
    "why": "止めた時に、途切れた turn に中断の印を付ける",
    "expect": {
@@ -3579,7 +5102,7 @@
    }
   },
   "G1 Codex 続けて 4 つ送る": {
-   "why": "前の発言の答えを待ってから、追加の発言として順に渡す（前は turn/start を重ねて出していた）。作業中の記録は 1 つ",
+   "why": "1 つ目の turn の id が分かってから、追加の発言として順に渡す（前は turn/start を重ねて出していた）。作業中の記録は、後の発言を待たずに 1 つ出る",
    "expect": {
     "sent": [
      true,
@@ -3619,10 +5142,10 @@
     ],
     "events": [
      "user_message text=a queued=false from=center",
+     "status state=running",
      "user_message text=b queued=true from=center",
      "user_message text=c queued=true from=center",
      "user_message text=d queued=true from=center",
-     "status state=running",
      "turn_end result=success"
     ],
     "sentLog": [
@@ -3738,6 +5261,43 @@
      "status state=running",
      "user_message text=two queued=true from=center",
      "notice level=warn code=steer_failed text=no active turn"
+    ],
+    "sentLog": [
+     "text=one files= from=center thread=th-1",
+     "text=two files= from=center thread=th-1"
+    ]
+   }
+  },
+  "G5 Codex 追加の発言の答えが来ない": {
+   "why": "知らせの理由を、日本語の文にする（前は timeout の語だけ）",
+   "expect": {
+    "sent": true,
+    "requests": [
+     [
+      "turnStart",
+      "one"
+     ],
+     [
+      "turnSteer",
+      "two"
+     ]
+    ],
+    "state": "busy",
+    "restarts": 0,
+    "inputLocked": false,
+    "locked": true,
+    "states": [
+     "starting>ready",
+     "ready>busy"
+    ],
+    "calls": [
+     "id:th-1"
+    ],
+    "events": [
+     "user_message text=one queued=false from=center",
+     "status state=running",
+     "user_message text=two queued=true from=center",
+     "notice level=warn code=steer_failed text=codex の答えが時間内に来ない"
     ],
     "sentLog": [
      "text=one files= from=center thread=th-1",
@@ -3913,6 +5473,649 @@
     "notices": [
      "notice level=error code=initialize_failed text=claude の起動に失敗しました（claude の準備の答えが来ない: 30000ms）"
     ]
+   }
+  },
+  "S Codex 親の作業中に子の turn が始まった後の中断": {
+   "why": "子の turn の始まりを、親の作業中の印として 2 重に出さない（公開版からの不具合）",
+   "expect": {
+    "before": "busy",
+    "returned": true,
+    "r": {
+     "ok": true
+    },
+    "requests": [
+     [
+      [
+       "turnStart",
+       "zero"
+      ],
+      [
+       "turnInterrupt"
+      ]
+     ]
+    ],
+    "state": "ready",
+    "restarts": 0,
+    "inputLocked": false,
+    "locked": true,
+    "states": [
+     "starting>ready",
+     "ready>busy",
+     "busy>ready"
+    ],
+    "calls": [
+     "id:th-1"
+    ],
+    "events": [
+     "user_message text=zero queued=false from=center",
+     "status state=running",
+     "assistant_block text=子の文",
+     "turn_end result=interrupted"
+    ],
+    "sentLog": [
+     "text=zero files= from=center thread=th-1"
+    ]
+   }
+  },
+  "S Codex 親の作業中に子の turn が始まった後の追加の発言": {
+   "why": "子の turn の始まりを、親の作業中の印として 2 重に出さない（公開版からの不具合）",
+   "expect": {
+    "before": "busy",
+    "sent": true,
+    "requests": [
+     [
+      [
+       "turnStart",
+       "zero"
+      ],
+      [
+       "turnSteer",
+       "more"
+      ]
+     ]
+    ],
+    "state": "ready",
+    "restarts": 0,
+    "inputLocked": false,
+    "locked": true,
+    "states": [
+     "starting>ready",
+     "ready>busy",
+     "busy>ready"
+    ],
+    "calls": [
+     "id:th-1"
+    ],
+    "events": [
+     "user_message text=zero queued=false from=center",
+     "status state=running",
+     "assistant_block text=子の文",
+     "user_message text=more queued=true from=center",
+     "turn_end result=success"
+    ],
+    "sentLog": [
+     "text=zero files= from=center thread=th-1",
+     "text=more files= from=center thread=th-1"
+    ]
+   }
+  },
+  "S Codex 親の作業中に子の turn が始まった後のモデルの変更": {
+   "why": "子の turn の始まりを、親の作業中の印として 2 重に出さない（公開版からの不具合）",
+   "expect": {
+    "before": "busy",
+    "returned": true,
+    "r": {
+     "ok": true
+    },
+    "requests": [
+     [
+      [
+       "turnStart",
+       "zero"
+      ]
+     ]
+    ],
+    "state": "ready",
+    "restarts": 0,
+    "inputLocked": false,
+    "locked": true,
+    "states": [
+     "starting>ready",
+     "ready>busy",
+     "busy>ready"
+    ],
+    "calls": [
+     "id:th-1"
+    ],
+    "events": [
+     "user_message text=zero queued=false from=center",
+     "status state=running",
+     "assistant_block text=子の文",
+     "turn_end result=success"
+    ],
+    "sentLog": [
+     "text=zero files= from=center thread=th-1"
+    ]
+   }
+  },
+  "S Codex 親の作業中に子の turn が終わった後の中断": {
+   "why": "子の turn が終わっても親は作業中のまま。中断は親の turn に届く（前は待機になり、中断が届かなかった。公開版からの不具合）",
+   "expect": {
+    "before": "busy",
+    "returned": true,
+    "r": {
+     "ok": true
+    },
+    "requests": [
+     [
+      [
+       "turnStart",
+       "zero"
+      ],
+      [
+       "turnInterrupt"
+      ]
+     ]
+    ],
+    "state": "ready",
+    "restarts": 0,
+    "inputLocked": false,
+    "locked": true,
+    "states": [
+     "starting>ready",
+     "ready>busy",
+     "busy>ready"
+    ],
+    "calls": [
+     "id:th-1"
+    ],
+    "events": [
+     "user_message text=zero queued=false from=center",
+     "status state=running",
+     "assistant_block text=子の文",
+     "turn_end result=interrupted"
+    ],
+    "sentLog": [
+     "text=zero files= from=center thread=th-1"
+    ]
+   }
+  },
+  "S Codex 親の作業中に子の turn が終わった後の追加の発言": {
+   "why": "子の turn が終わっても親は作業中のまま。追加の発言は親の turn に入る（前は待機と見て turn/start を重ねた。公開版からの不具合）",
+   "expect": {
+    "before": "busy",
+    "sent": true,
+    "requests": [
+     [
+      [
+       "turnStart",
+       "zero"
+      ],
+      [
+       "turnSteer",
+       "more"
+      ]
+     ]
+    ],
+    "state": "ready",
+    "restarts": 0,
+    "inputLocked": false,
+    "locked": true,
+    "states": [
+     "starting>ready",
+     "ready>busy",
+     "busy>ready"
+    ],
+    "calls": [
+     "id:th-1"
+    ],
+    "events": [
+     "user_message text=zero queued=false from=center",
+     "status state=running",
+     "assistant_block text=子の文",
+     "user_message text=more queued=true from=center",
+     "turn_end result=success"
+    ],
+    "sentLog": [
+     "text=zero files= from=center thread=th-1",
+     "text=more files= from=center thread=th-1"
+    ]
+   }
+  },
+  "S Codex 親の作業中に子の turn が終わった後のモデルの変更": {
+   "why": "子の turn の終わりを、親の turn の終わりとして出さない（公開版からの不具合）",
+   "expect": {
+    "before": "busy",
+    "returned": true,
+    "r": {
+     "ok": true
+    },
+    "requests": [
+     [
+      [
+       "turnStart",
+       "zero"
+      ]
+     ]
+    ],
+    "state": "ready",
+    "restarts": 0,
+    "inputLocked": false,
+    "locked": true,
+    "states": [
+     "starting>ready",
+     "ready>busy",
+     "busy>ready"
+    ],
+    "calls": [
+     "id:th-1"
+    ],
+    "events": [
+     "user_message text=zero queued=false from=center",
+     "status state=running",
+     "assistant_block text=子の文",
+     "turn_end result=success"
+    ],
+    "sentLog": [
+     "text=zero files= from=center thread=th-1"
+    ]
+   }
+  },
+  "S Codex 親の作業中に子の turn が失敗で終わった後の中断": {
+   "why": "子の turn が終わっても親は作業中のまま。中断は親の turn に届く（前は待機になり、中断が届かなかった。公開版からの不具合）",
+   "expect": {
+    "before": "busy",
+    "returned": true,
+    "r": {
+     "ok": true
+    },
+    "requests": [
+     [
+      [
+       "turnStart",
+       "zero"
+      ],
+      [
+       "turnInterrupt"
+      ]
+     ]
+    ],
+    "state": "ready",
+    "restarts": 0,
+    "inputLocked": false,
+    "locked": true,
+    "states": [
+     "starting>ready",
+     "ready>busy",
+     "busy>ready"
+    ],
+    "calls": [
+     "id:th-1"
+    ],
+    "events": [
+     "user_message text=zero queued=false from=center",
+     "status state=running",
+     "assistant_block text=子の文",
+     "turn_end result=interrupted"
+    ],
+    "sentLog": [
+     "text=zero files= from=center thread=th-1"
+    ]
+   }
+  },
+  "S Codex 親の作業中に子の turn が失敗で終わった後の追加の発言": {
+   "why": "子の turn が終わっても親は作業中のまま。追加の発言は親の turn に入る（前は待機と見て turn/start を重ねた。公開版からの不具合）",
+   "expect": {
+    "before": "busy",
+    "sent": true,
+    "requests": [
+     [
+      [
+       "turnStart",
+       "zero"
+      ],
+      [
+       "turnSteer",
+       "more"
+      ]
+     ]
+    ],
+    "state": "ready",
+    "restarts": 0,
+    "inputLocked": false,
+    "locked": true,
+    "states": [
+     "starting>ready",
+     "ready>busy",
+     "busy>ready"
+    ],
+    "calls": [
+     "id:th-1"
+    ],
+    "events": [
+     "user_message text=zero queued=false from=center",
+     "status state=running",
+     "assistant_block text=子の文",
+     "user_message text=more queued=true from=center",
+     "turn_end result=success"
+    ],
+    "sentLog": [
+     "text=zero files= from=center thread=th-1",
+     "text=more files= from=center thread=th-1"
+    ]
+   }
+  },
+  "S Codex 親の作業中に子の turn が失敗で終わった後のモデルの変更": {
+   "why": "子の turn の終わりを、親の turn の終わりとして出さない（公開版からの不具合）",
+   "expect": {
+    "before": "busy",
+    "returned": true,
+    "r": {
+     "ok": true
+    },
+    "requests": [
+     [
+      [
+       "turnStart",
+       "zero"
+      ]
+     ]
+    ],
+    "state": "ready",
+    "restarts": 0,
+    "inputLocked": false,
+    "locked": true,
+    "states": [
+     "starting>ready",
+     "ready>busy",
+     "busy>ready"
+    ],
+    "calls": [
+     "id:th-1"
+    ],
+    "events": [
+     "user_message text=zero queued=false from=center",
+     "status state=running",
+     "assistant_block text=子の文",
+     "turn_end result=success"
+    ],
+    "sentLog": [
+     "text=zero files= from=center thread=th-1"
+    ]
+   }
+  },
+  "S Codex 親の作業中に子の turn が動く間に落ちた後の中断": {
+   "why": "子の turn の始まりを親の印として出さない。途切れた親の turn に「再起動で中断した」の印を付ける。止める turn の無い中断は成功で返す（O codex 待機中の中断 と同じ）",
+   "expect": {
+    "before": "ready",
+    "returned": true,
+    "r": {
+     "ok": true
+    },
+    "requests": [
+     [
+      [
+       "turnStart",
+       "zero"
+      ]
+     ],
+     []
+    ],
+    "state": "ready",
+    "restarts": 1,
+    "inputLocked": false,
+    "locked": true,
+    "states": [
+     "starting>ready",
+     "ready>busy",
+     "busy>starting",
+     "starting>ready"
+    ],
+    "calls": [
+     "id:th-1",
+     "restart:1"
+    ],
+    "events": [
+     "user_message text=zero queued=false from=center",
+     "status state=running",
+     "assistant_block text=子の文",
+     "turn_end result=interrupted reason=restart",
+     "divider reason=restart attempt=1"
+    ],
+    "sentLog": [
+     "text=zero files= from=center thread=th-1"
+    ]
+   }
+  },
+  "S Codex 親の作業中に子の turn が動く間に落ちた後の追加の発言": {
+   "why": "子の turn の始まりを親の印として出さない。途切れた親の turn に「再起動で中断した」の印を付ける",
+   "expect": {
+    "before": "ready",
+    "sent": true,
+    "requests": [
+     [
+      [
+       "turnStart",
+       "zero"
+      ]
+     ],
+     [
+      [
+       "turnStart",
+       "more"
+      ]
+     ]
+    ],
+    "state": "ready",
+    "restarts": 1,
+    "inputLocked": false,
+    "locked": true,
+    "states": [
+     "starting>ready",
+     "ready>busy",
+     "busy>starting",
+     "starting>ready",
+     "ready>busy",
+     "busy>ready"
+    ],
+    "calls": [
+     "id:th-1",
+     "restart:1"
+    ],
+    "events": [
+     "user_message text=zero queued=false from=center",
+     "status state=running",
+     "assistant_block text=子の文",
+     "turn_end result=interrupted reason=restart",
+     "divider reason=restart attempt=1",
+     "user_message text=more queued=false from=center",
+     "status state=running",
+     "turn_end result=success"
+    ],
+    "sentLog": [
+     "text=zero files= from=center thread=th-1",
+     "text=more files= from=center thread=th-1"
+    ]
+   }
+  },
+  "S Codex 親の作業中に子の turn が動く間に落ちた後のモデルの変更": {
+   "why": "子の turn の始まりを親の印として出さない。途切れた親の turn に「再起動で中断した」の印を付ける",
+   "expect": {
+    "before": "ready",
+    "returned": true,
+    "r": {
+     "ok": true
+    },
+    "requests": [
+     [
+      [
+       "turnStart",
+       "zero"
+      ]
+     ],
+     []
+    ],
+    "state": "ready",
+    "restarts": 1,
+    "inputLocked": false,
+    "locked": true,
+    "states": [
+     "starting>ready",
+     "ready>busy",
+     "busy>starting",
+     "starting>ready"
+    ],
+    "calls": [
+     "id:th-1",
+     "restart:1"
+    ],
+    "events": [
+     "user_message text=zero queued=false from=center",
+     "status state=running",
+     "assistant_block text=子の文",
+     "turn_end result=interrupted reason=restart",
+     "divider reason=restart attempt=1"
+    ],
+    "sentLog": [
+     "text=zero files= from=center thread=th-1"
+    ]
+   }
+  },
+  "S Codex 親が待機中に子の turn が始まった後の発言": {
+   "why": "子の turn が動いていても親は待機のまま。次の発言は親の新しい turn（前は子の turn への追加になった。公開版からの不具合）",
+   "expect": {
+    "before": "ready",
+    "sent": true,
+    "requests": [
+     [
+      "turnStart",
+      "zero"
+     ],
+     [
+      "turnStart",
+      "next"
+     ]
+    ],
+    "state": "busy",
+    "restarts": 0,
+    "inputLocked": false,
+    "locked": true,
+    "states": [
+     "starting>ready",
+     "ready>busy",
+     "busy>ready",
+     "ready>busy"
+    ],
+    "calls": [
+     "id:th-1"
+    ],
+    "events": [
+     "user_message text=zero queued=false from=center",
+     "status state=running",
+     "turn_end result=success",
+     "user_message text=next queued=false from=center",
+     "status state=running"
+    ],
+    "sentLog": [
+     "text=zero files= from=center thread=th-1",
+     "text=next files= from=center thread=th-1"
+    ]
+   }
+  },
+  "S Codex 親が待機中に子の turn が始まった後の中断": {
+   "why": "親の turn が無い時の中断を、子の turn へ向けない（前は子の turn を止めに行った。公開版からの不具合）",
+   "expect": {
+    "before": "ready",
+    "returned": true,
+    "r": {
+     "ok": true
+    },
+    "requests": [
+     [
+      "turnStart",
+      "zero"
+     ]
+    ],
+    "state": "ready",
+    "restarts": 0,
+    "inputLocked": false,
+    "locked": true,
+    "states": [
+     "starting>ready",
+     "ready>busy",
+     "busy>ready"
+    ],
+    "calls": [
+     "id:th-1"
+    ],
+    "events": [
+     "user_message text=zero queued=false from=center",
+     "status state=running",
+     "turn_end result=success"
+    ],
+    "sentLog": [
+     "text=zero files= from=center thread=th-1"
+    ]
+   }
+  },
+  "Q 次の発言が返事を待つ間に落ち、起こし直す": {
+   "why": "待っていた発言は、起こし直しが済んでから頼んだ順に 1 回ずつ届く（前は落ちる process へ重ねて出した）",
+   "expect": {
+    "wire": [
+     "0ms turn/steer:m1",
+     "500ms turn/start:next",
+     "500ms turn/steer:next2"
+    ],
+    "screen": [
+     "0ms user_message:m1",
+     "0ms turn_end:success",
+     "500ms user_message:next",
+     "500ms user_message:next2",
+     "3500ms turn_end:success"
+    ],
+    "sent": {
+     "m1": true,
+     "next": true,
+     "next2": true
+    },
+    "state": "ready"
+   }
+  },
+  "Q 次の発言が返事を待つ間に落ち、起こし直しに失敗する": {
+   "why": "起こし直しに失敗したら、待っていた発言は理由つきで断る（前は落ちる process へ出し、送った事にしていた）",
+   "expect": {
+    "wire": [
+     "0ms turn/steer:m1"
+    ],
+    "screen": [
+     "0ms user_message:m1",
+     "0ms turn_end:success"
+    ],
+    "sent": {
+     "m1": true,
+     "next": false,
+     "next2": false
+    },
+    "state": "failed"
+   }
+  },
+  "Q turn/start の答えを待つ間に落ちる": {
+   "why": "2 つ目は turn の id が分かってから追加の発言として渡す。途切れた turn に中断の印を付ける",
+   "expect": {
+    "wire": [
+     "0ms turn/start:first",
+     "100ms turn/steer:more"
+    ],
+    "screen": [
+     "0ms user_message:first",
+     "100ms user_message:more",
+     "500ms turn_end:interrupted"
+    ],
+    "sent": {
+     "first": true,
+     "more": true
+    },
+    "state": "ready"
    }
   }
  }

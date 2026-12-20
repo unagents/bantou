@@ -15,3 +15,7 @@ packages/agent-bridge/src/plugins/jai/models.json
 
 # JAI の SDK（非公開。packages/agent-bridge/scripts/jai/sdk.mjs が置く）。中身を repo に入れない
 /.jai-sdk/
+
+# 旧版混在の test の置き場（取得した公開版・一時物。scripts/version-mix/run.mjs）
+/.vmix/
+/.vmix-tmp/

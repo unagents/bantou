@@ -87,6 +87,7 @@ export interface Estimate {
 }
 export interface CredentialResult { released: boolean; reason?: string }
 export interface RemoveResult {
+  /** false = 途中で止まっていた削除の続きの移し先が、見せた見積り（expected）と違うので、何もしていない（estimate が新しい見積り）。 */
   removed: boolean;
   estimate: Estimate;
   /** 見積りと実行の時の違い（見積りを渡した時だけ。空 = 同じ）。 */
@@ -346,13 +347,19 @@ export function createAgentDeleteHandover(deps: HandoverDeps) {
   const toMove = (row: SessionRow, rows: readonly NamedAgentRecord[], id: string): boolean =>
     usesRemoved(row, rows, rows.filter((r) => r.id !== id), id) && heldOf(row).unassignedBy !== id;
 
-  async function buildPlan(agentId: string, withHandoff: boolean): Promise<{ plan: JournalEntry["plan"]; est: Estimate }> {
+  /** 今の定義と既定から引いた移し先と既定（removing = これから消す定義。もう無ければ今の既定のまま）。計画も続きも、移し先はここだけで決める。 */
+  const aimNow = (removing: string | null): { before: string | null; after: string | null; target: TargetDef | null } => {
     const { raw, rows } = readAgents();
+    const before = resolveDefaultId(rows, raw.defaultAgentId);
+    const after = removing !== null && rows.some((r) => r.id === removing) ? defaultAfterRemoval(rows, removing, before) : before;
+    return { before, after, target: targetOf(rows.find((r) => r.id !== removing && r.id === after)) };
+  };
+
+  async function buildPlan(agentId: string, withHandoff: boolean): Promise<{ plan: JournalEntry["plan"]; est: Estimate }> {
+    const { rows } = readAgents();
     const removed = rows.find((r) => r.id === agentId);
     if (!removed) throw new Error(AGENT_GONE);
-    const eff = resolveDefaultId(rows, raw.defaultAgentId);
-    const defaultAfter = defaultAfterRemoval(rows, agentId, eff);
-    const target = targetOf(rows.find((r) => r.id !== agentId && r.id === defaultAfter));
+    const { before: eff, after: defaultAfter, target } = aimNow(agentId);
     const at = now().toISOString();
     const moves: Move[] = [];
     const deferred: string[] = [];
@@ -386,12 +393,30 @@ export function createAgentDeleteHandover(deps: HandoverDeps) {
       return held.unassignedBy ? [{ name: r.name, held, from: { agentId: held.unassignedBy, kind: held.kind }, to: target, at }] : [];
     });
   /**
-   * 続きの前に、計画を今の行に合わせる: 止まっている間に利用者が改名した・作った行も、消す定義を使っているなら移し、その間に動き出した行は保留にする。
+   * まだ移していない移しを、今の移し先へ向け直す（続きの前。止まっている間に利用者が替えた既定・消した定義を使い続けない）。
+   * もう移した行と、移し先の file に書いてあって移し元から消すだけの行は、その先のまま終える（別の file にもう 1 行作らない）。
+   */
+  const aim = (m: Move, target: TargetDef | null): Move => {
+    if (JSON.stringify(m.to) === JSON.stringify(target)) return m;
+    const src = readRows(sourceOf(m)).find((r) => r.name === m.name && sameHeld(heldOf(r), m.held));
+    if (!src || (destOf(m) !== sourceOf(m) && readRows(destOf(m)).some((x) => x.name === src.name && x.createdAt === src.createdAt))) return m;
+    const { handoff, ...rest } = m;
+    return { ...rest, to: target, ...(handoff && target && target.kind !== m.held.kind ? { handoff } : {}) };
+  };
+  /**
+   * 続きの前に、計画を今の定義と行に合わせる: 移し先と既定を引き直し、止まっている間に利用者が改名した・作った行も、消す定義を使っているなら移し、その間に動き出した行は保留にする。
    * まだ移していない行が在れば最初の段（書く所）からやり直す（どの段も、済んだ行には何もしない）。
    */
   function refresh(e: JournalEntry): void {
     const { plan } = e;
     const { rows } = readAgents();
+    const now = aimNow(e.op === "remove" ? e.agentId : null);
+    plan.target = now.target;
+    plan.defaultAfter = now.after;
+    if (rows.some((r) => r.id === e.agentId)) plan.defaultBefore = now.before;
+    plan.moves = plan.moves.map((m) => aim(m, now.target));
+    // 割り当て直す先の定義がもう無い: 未割当のまま残す（次に定義を足した時に割り当て直す）
+    if (e.op === "assign" && !now.target) { plan.moves = plan.moves.filter((m) => m.to); return; }
     const at = plan.moves[0]?.at ?? e.startedAt;
     const from = { agentId: e.agentId, kind: plan.removed?.kind ?? "claude" };
     const found = e.op === "assign"
@@ -445,12 +470,12 @@ export function createAgentDeleteHandover(deps: HandoverDeps) {
       if (rest.length !== rows.length) put(file, rest);
     }
   }
-  /** 4: agents.json から定義を消し、既定を付け替える。 */
+  /** 4: agents.json から定義を消し、既定を付け替える（既定は今の file から引く。計画の時の物で巻き戻さない）。 */
   function removeDefinition(e: JournalEntry): void {
     const { raw, rows } = readAgents();
     const id = e.agentId;
     if (!rows.some((r) => r.id === id)) return;
-    const next = { ...raw, agents: (raw.agents as NamedAgentRecord[]).filter((r) => r.id !== id), defaultAgentId: e.plan.defaultAfter };
+    const next = { ...raw, agents: (raw.agents as NamedAgentRecord[]).filter((r) => r.id !== id), defaultAgentId: aimNow(id).after };
     // 外した claude・codex の id は別の file に残す（今の remove と同じ）
     if ((id === "claude" || id === "codex") && !readRemovedDefaults(dir).includes(id)) put(REMOVED_DEFAULTS_FILE, { removed: [...readRemovedDefaults(dir), id] });
     put("agents.json", next);
@@ -491,7 +516,12 @@ export function createAgentDeleteHandover(deps: HandoverDeps) {
   /** 1 件の entry を、状態の次の段から終わりまで進める。deferred が残る remove は agent_removed で待つ。 */
   async function drive(j: Journal, e: JournalEntry): Promise<CredentialResult | "deferred" | null> {
     const save = (): void => saveJournal(j);
-    if (e.state !== "agent_removed") refresh(e);
+    if (e.state !== "agent_removed") {
+      // 引き直した計画は、行を書く前に journal へ残す（書いた後に落ちても、移し先の file が分かる）
+      const was = JSON.stringify(e);
+      refresh(e);
+      if (JSON.stringify(e) !== was) save();
+    }
     if (e.state === "planned") { writeDest(e.plan.moves); e.state = "sessions_written"; save(); }
     if (e.state === "sessions_written") { removeSource(e.plan.moves); e.state = "source_removed"; save(); }
     if (e.op === "assign") { delete j.entries[e.agentId]; save(); return null; }
@@ -505,7 +535,10 @@ export function createAgentDeleteHandover(deps: HandoverDeps) {
   };
   /** deferredMoves の続き → deferred が空なら資格情報 → journal の entry を消す。 */
   async function finishRemoval(j: Journal, e: JournalEntry): Promise<CredentialResult | "deferred"> {
-    for (const m of Object.values(e.plan.deferredMoves)) {
+    const { target } = aimNow(null);
+    for (const old of Object.values(e.plan.deferredMoves)) {
+      const m = aim(old, target);
+      if (m !== old) { e.plan.deferredMoves[m.name] = m; saveJournal(j); }
       writeDest([m]);
       removeSource([m]);
       delete e.plan.deferredMoves[m.name];
@@ -544,15 +577,19 @@ export function createAgentDeleteHandover(deps: HandoverDeps) {
     if (removedHere.has(agentId)) return true;
     return loadJournal().entries[agentId]?.op === "remove";
   };
-  /** 計画から作る見積り（定義がもう agents.json に無い時）。 */
+  /** 計画から作る見積り（定義がもう agents.json に無い時）。移した行は実際の移し先、保留の行はこれから移す先（今の既定）。 */
   const estimateOf = (e: JournalEntry): Estimate => {
     const { plan } = e;
     const kind = plan.removed?.kind ?? "claude";
-    const row = (name: string, deferred: boolean): MoveEstimate => ({ name, running: deferred, sleeping: false, fromAgentId: e.agentId, fromKind: kind, toAgentId: plan.target?.agentId ?? null, toKind: plan.target?.kind ?? null, toModelId: plan.target?.defaultModelId ?? null, kindChange: !!plan.target && plan.target.kind !== kind, deferred });
-    const moves = [...plan.moves.map((m) => row(m.name, false)), ...plan.deferred.map((n) => row(n, true))];
-    return { agentId: e.agentId, moves, movingCount: plan.moves.length, deferredCount: plan.deferred.length, willBeUnassigned: !plan.target && moves.length > 0, newDefaultId: plan.defaultAfter, newDefaultModelId: plan.target?.defaultModelId ?? null, defaultChanges: plan.defaultAfter !== plan.defaultBefore };
+    const now = plan.deferred.length > 0 ? aimNow(e.agentId) : { after: plan.defaultAfter, target: plan.target };
+    const row = (name: string, to: TargetDef | null, deferred: boolean): MoveEstimate => ({ name, running: deferred, sleeping: false, fromAgentId: e.agentId, fromKind: kind, toAgentId: to?.agentId ?? null, toKind: to?.kind ?? null, toModelId: to?.defaultModelId ?? null, kindChange: !!to && to.kind !== kind, deferred });
+    const moves = [...plan.moves.map((m) => row(m.name, m.to, false)), ...plan.deferred.map((n) => row(n, now.target, true))];
+    return { agentId: e.agentId, moves, movingCount: plan.moves.length, deferredCount: plan.deferred.length, willBeUnassigned: moves.some((m) => m.toAgentId === null), newDefaultId: now.after, newDefaultModelId: now.target?.defaultModelId ?? null, defaultChanges: now.after !== plan.defaultBefore };
   };
-  /** 削除を実行する。expected を渡すと、見積りとの違いを differences に返す（実行の時の状態で行う）。途中で止まっていた・もう済んでいる削除は、続きを終えて成功を返す。 */
+  /**
+   * 削除を実行する。expected を渡すと、見積りとの違いを differences に返す（実行の時の状態で行う）。途中で止まっていた・もう済んでいる削除は、続きを終えて成功を返す。
+   * 止まっていた削除の続きの移し先（既定・モデル・未割当か）が expected と違う時は、何もせずに新しい見積りを返す（removed: false）。
+   */
   async function remove(agentId: string, expected?: Estimate): Promise<RemoveResult> {
     return guard(async () => {
       const stuck = loadJournal().entries[agentId];
@@ -560,6 +597,7 @@ export function createAgentDeleteHandover(deps: HandoverDeps) {
         const listed = readAgents().rows.some((r) => r.id === agentId);
         // 定義がまだ一覧に在るなら、画面が見せた物と同じ数え方（今の行）の見積りを返す
         const est = listed ? (await buildPlan(agentId, false)).est : stuck ? estimateOf(stuck) : removedHere.get(agentId)!;
+        if (expected && listed && aimChanged(expected, est)) return { removed: false, estimate: est, differences: diffEstimate(expected, est), deferred: [], credentials: { released: false, reason: "見せた見積りと移し先が違うので、実行していない" } };
         await settleIn();
         const left = loadJournal().entries[agentId]?.plan.deferred ?? [];
         if (!readAgents().rows.some((r) => r.id === agentId)) return { removed: true, already: true, estimate: est, differences: [], deferred: [...left], credentials: left.length ? "deferred" : { released: !existsSync(homeDirOf(agentId)) } };
@@ -635,9 +673,7 @@ export function createAgentDeleteHandover(deps: HandoverDeps) {
       }
       if (isRunning(sessionName)) return { applied: false, reason: "まだ動いている" };
       if (!e.plan.deferredMoves[sessionName]) {
-        const { raw, rows } = readAgents();
-        const eff = resolveDefaultId(rows, raw.defaultAgentId);
-        const target = targetOf(rows.find((r) => r.id === eff));
+        const { target } = aimNow(null);
         const model = e.plan.deferredModels?.[sessionName];
         e.plan.deferredMoves[sessionName] = { name: sessionName, held: heldOf(row), from: { agentId: e.agentId, kind: e.plan.removed!.kind }, to: target, at: now().toISOString(), ...(model !== undefined ? { model } : {}) };
         saveJournal(j);
@@ -675,6 +711,10 @@ export function createAgentDeleteHandover(deps: HandoverDeps) {
   };
 }
 export type AgentDeleteHandover = ReturnType<typeof createAgentDeleteHandover>;
+
+/** 移し先の要点（既定・モデル・未割当になるか）が違うか。違えば、見せた見積りのままでは実行しない。 */
+export const aimChanged = (a: Pick<Estimate, "newDefaultId" | "newDefaultModelId" | "willBeUnassigned">, b: Pick<Estimate, "newDefaultId" | "newDefaultModelId" | "willBeUnassigned">): boolean =>
+  a.newDefaultId !== b.newDefaultId || a.newDefaultModelId !== b.newDefaultModelId || a.willBeUnassigned !== b.willBeUnassigned;
 
 function diffEstimate(a: Estimate, b: Estimate): string[] {
   const out: string[] = [];

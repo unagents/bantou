@@ -178,7 +178,7 @@ function normalizeReceipt(r: unknown, agentId?: string): SendReceipt {
     if (!(r.started instanceof Promise) && !(isObj(r.started) && typeof (r.started as { then?: unknown }).then === "function")) throw new AgentRuntimeError("plugin_error", "send returned an invalid receipt (started)", agentId);
     return { ...base, started: normalizeStarted(r.started as Promise<unknown>, agentId) };
   }
-  if (isObj(r) && r.accepted === false && typeof r.code === "string" && typeof r.reason === "string") return { accepted: false, code: r.code as RunErrorCode, reason: r.reason };
+  if (isObj(r) && r.accepted === false && typeof r.code === "string" && typeof r.reason === "string") return { accepted: false, code: r.code as RunErrorCode, reason: r.reason, ...(r.interrupted === true ? { interrupted: true as const } : {}) };
   throw new AgentRuntimeError("plugin_error", "send returned an invalid receipt", agentId);
 }
 
@@ -217,11 +217,15 @@ export function guardHandle(inner: AgentHandle, signal: AbortSignal, opts: Guard
   let closePromise: Promise<void> | null = null;
   let pluginIter: AsyncIterator<RuntimeEvent> | null = null;
   // send の返事を待つ間に来た event は、返事の後に渡す（終端・問いの取り消しは止めない）。
+  // ただし、plugin が「まだ相手へ書かずに待っている」と知らせた間（send_wait）の event は、その発言が原因ではないので溜めない。
   let sending = 0;
+  let sendWaits = false;
+  let recording = 0; // 返事を返した直後。受け手がその発言を記録し終える（次の macrotask）まで、後から来た event も溜める
+  const holding = () => recording > 0 || (sending > 0 && !sendWaits);
   const held: RuntimeEvent[] = [];
   const sendTimers = new Set<ReturnType<typeof setTimeout>>(); // 終端で消す（返らない send の timer が process を引き止めない）
   const flushHeld = () => {
-    if (sending > 0 || !held.length) return;
+    if (holding() || !held.length) return;
     queue.push(...held.splice(0));
     drain();
     resume();
@@ -324,13 +328,19 @@ export function guardHandle(inner: AgentHandle, signal: AbortSignal, opts: Guard
         pulled++;
         const ev = r.value;
         if (ev.kind === "run_end") { finish(closingReason === null ? normalizeEnd(ev, opts, startedAt) : closedEnd(ev, closingReason)); return; }
+        if (ev.kind === "send_wait") {
+          sendWaits = ev.waiting;
+          // 溜めた物は次の macrotask で流す（先に返事を返した発言の続き = user_message 等を、受け手が出し終えてから）
+          if (sendWaits) setImmediate(flushHeld);
+          continue;
+        }
         // まだ誰も events を読んでいない host には、守る順が無い。待つと問いが止まったままになるので、すぐ渡す
         if (ev.kind === "ask_order" && !reading) { opts.asks?.reach(ev.askId); continue; }
         // 送信中に問いが来たら、溜めた物ごと先に渡す。送信の返事が問いの答えを待っている事が在り（Codex の追加の発言）、待つと両方止まる
         if (ev.kind === "ask_order" && sending > 0) { queue.push(...held.splice(0), ev); drain(); continue; }
         // 溜めた物が残っている間は、送信中でなくても必ず後ろに積む（追い越さない）。取り消しも同じ。
         // 送信中で溜めが空の時だけ、問いの取り消しは止めずに通す（追い越す相手が無い）。
-        if (held.length > 0 || (sending > 0 && !(ev.kind === "ask_resolved" && ev.decision === "cancelled"))) { held.push(ev); continue; }
+        if (held.length > 0 || (holding() && !(ev.kind === "ask_resolved" && ev.decision === "cancelled"))) { held.push(ev); continue; }
         queue.push(ev);
         drain();
       }
@@ -386,7 +396,9 @@ export function guardHandle(inner: AgentHandle, signal: AbortSignal, opts: Guard
         sending--;
         // 流す時機: 返事を受けた側は microtask だけで続き（user_message 等）を出し終えるので、次の macrotask で流せば
         // 時間に頼らず「受け手の継続の後」になる。溜めが残る間は新しい event も後ろに積むので順は崩れない。
-        setTimeout(flushHeld, 0);
+        // setTimeout(0) は 1 ms 以上かかり、返事の後に来た event まで遅らせるので使わない。
+        recording++;
+        setImmediate(() => { recording--; flushHeld(); });
       }
     },
     async interrupt() {

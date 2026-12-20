@@ -159,7 +159,7 @@ type ConversationPage {
 }
 type Subscription { conversation(session: String!, after: Int!, epoch: String): ConversationEventGql! }   # after より後の live だけ。epoch が今の center と違えば最初に resync。payload は kind と JSON
 type Mutation {
-  sendMessage(session: String!, text: String!, attachmentIds: [String!]): SendResult!       # ok | not_running | locked
+  sendMessage(session: String!, text: String!, attachmentIds: [String!]): SendResult!       # ok | not_running | locked | interrupted | refused
   answerAsk(session: String!, askId: String!, decision: AskDecision!, updatedInput: JSON, remember: Boolean): AnswerResult!  # ok | already_resolved(by, decision) | unknown
   interrupt(session: String!): Boolean!
   setPermissionMode(session: String!, mode: String!): Boolean!

@@ -46,6 +46,12 @@ const UNTIL = { // 途中の答えの後、どこまで進むか
 const END = { hang: async () => {}, exit0: async () => process.exit(0), exit1: async () => process.exit(1), signal: async () => sig() };
 const steps = {
   "fg ok exit1": async () => { await all(init, start("k1", false), ends("k1"), ok("答え")); process.exit(1); }, // 前の仕事は turn の中で終わっている
+  // 最後の答えの後に、次の turn ではない別の行が来る
+  "late updated exit0": async () => { await all(init, start("k1", false), ends("k1"), ok("答え"), sys("task_updated", { task_id: "k1", patch: { status: "completed" } })); process.exit(0); },
+  "late progress exit0": async () => { await all(init, ok("答え"), sys("task_progress", { task_id: "k9", description: "d" })); process.exit(0); },
+  "late sub exit0": async () => { await all(init, ok("答え"), { ...text, parent_tool_use_id: "tu-k9" }); process.exit(0); },
+  "late sub exit1": async () => { await all(init, ok("答え"), { ...text, parent_tool_use_id: "tu-k9" }); process.exit(1); },
+  "late turn exit0": async () => { await all(init, ok("途中の答え"), init, text); process.exit(0); },
   "bad with task hang": async () => { hang(); await all(init, list("k1"), start("k1", true), bad); },
   "bad with task exit1": async () => { await all(init, list("k1"), start("k1", true), bad); process.exit(1); },
   "ok": async () => { await w(ok("答え")); },
@@ -141,6 +147,24 @@ const SCENES: Record<string, Scene> = {
   "K 終わりの知らせの無いまま次の turn が終わり exit 1": ["bash lost exit1"],
   "K 終わりの知らせの無いまま次の turn が終わり exit 0": ["bash lost exit0"],
   "K turn の中で終わった前の仕事の後の答えで exit 1": ["fg ok exit1"],
+  // ---- 最後の答えの後に別の行が来て、自分で普通に終わる（exit 0） ----
+  "L 答えの後に、終わった仕事の遅れた知らせが来て exit 0": ["late updated exit0"],
+  "L 答えの後に、始まりを見ていない仕事の途中の知らせが来て exit 0": ["late progress exit0"],
+  "L 答えの後に、subagent の行が来て exit 0": ["late sub exit0"],
+  "L 答えの後に、subagent の行が来て exit 1": ["late sub exit1"],
+  "L 答えの後に、次の turn が始まって結果の無いまま exit 0": ["late turn exit0"],
+  "K 終わりの知らせ（task_notification）が来ないまま exit 0": ["bash updatedOnly exit0"],
+  "K 裏の subagent が残る間に exit 0": ["agent wait exit0"],
+  // 同じ形（途中の答えの後に別の行、終わりの知らせ無し）で、普通に終わらなかった時は、途中の答えを成功にしない
+  ...Object.fromEntries((["updatedOnly", "wait"] as const).flatMap((until) => {
+    const [first, what, on] = until === "wait" ? ["agent", "裏の subagent が残る間に", '"task_progress"'] : ["bash", "終わりの知らせ（task_notification）が来ないまま", '"tasks":[]'];
+    return [
+      [`K ${what}時間切れ`, [`${first} ${until} hang`, undefined, TIMEOUT_MS]],
+      [`K ${what} signal`, [`${first} ${until} signal`]],
+      [`K ${what} close`, [`${first} ${until} hang`, { on, by: "close" }]],
+      [`K ${what} abort`, [`${first} ${until} hang`, { on, by: "abort" }]],
+    ] as [string, Scene][];
+  })),
   "K 裏の仕事が残る失敗の result の後に close": ["bad with task hang", { on: '"result"', by: "close" }],
   "K 裏の仕事が残る失敗の result の後に exit 1": ["bad with task exit1"],
 };

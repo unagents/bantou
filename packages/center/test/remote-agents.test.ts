@@ -8,11 +8,13 @@ import { afterEach, beforeEach, test } from "node:test";
 import { MESSENGER_PROTOCOL, type ServerInfoReply, type WorkerCapabilities } from "@agent-hand/bantou-protocol";
 import { parseConfig, type Config, type ProjectConfig } from "../src/config.js";
 import type { RcStatus, RemoteControlSupervisor } from "../src/remote-control.js";
-import { createSessionManager, type SavedSession } from "../src/sessions.js";
+import { type SavedSession } from "../src/sessions.js";
+import { createStartedManager as createSessionManager } from "./helpers/started-manager.js";
 import { createJsonListStore, createJsonObjectStore } from "../src/store.js";
 import type { ProjectSettings } from "../src/project-settings.js";
 import { createRemoteAgents, RemoteAgentRefusal } from "../src/remote-agents.js";
-import { createRemoteManager, type RemoteRecord } from "../src/remotes.js";
+import { type RemoteRecord } from "../src/remotes.js";
+import { createStartedRemotes as createRemoteManager } from "./helpers/started-manager.js";
 import { queryResolvers } from "../src/graphql/resolvers/query.js";
 import { createServerLink, type LaunchInput, type LinkClient, type LinkClock, type LinkInbound, type LinkPeer, type ServerCapabilityEntry, type ServerLink } from "../src/server-link.js";
 import { registerSessionTools } from "../src/tools.js";
@@ -1122,6 +1124,7 @@ const selOf = (a: { sessions: { remoteAgentsOf(n: string): { pluginId: string; m
 };
 /** broker の一覧の答え・server-info の答え・選択の保存を 1 つずつ止め、order の順に放す。送った物と断りの理由を返す。 */
 async function raceOnce(order: Step[], start: boolean, save: { pluginId: string; modelId: string } | null): Promise<{ sent: string[]; refused: string | null; atSend: string[] }> {
+  await rm(join(dir, "sessions.json"), { force: true }); // 組ごとに別の center
   const a = await scene([{ id: "i1", name: "s1", caps: CAPS }]);
   await a.sessions.create({ name: "p1" });
   if (start) await a.sessions.setRemoteAgent("p1", "s1", START);

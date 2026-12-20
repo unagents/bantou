@@ -23,7 +23,7 @@ import { ASK_ANSWER_LISTS, type AskBroker } from "./ask-broker.js";
 import type { UserAttachment } from "./attachment-input.js";
 import type { BufferBudget } from "./buffer-budget.js";
 import type { ConversationHub } from "./conversation-hub.js";
-import type { ControlResult, ConversationSupervisor, SupervisorStartResult, SupervisorState } from "./conversation-supervisor.js";
+import type { ControlResult, ConversationSupervisor, SendOutcome, SupervisorStartResult, SupervisorState } from "./conversation-supervisor.js";
 import { closeOpenTurn, RESTART_INTERRUPT_TEXT, STOP_INTERRUPT_TEXT } from "./interrupted-turn.js";
 import type { NormalizedOutput } from "./normalize.js";
 import type { GuardClaim, ProcessGuard } from "./process-guard.js";
@@ -219,6 +219,7 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
         rememberSessionId(e.id);
         return;
       case "ask_order":
+      case "send_wait":
         return; // 包みが取る印。問いそのものは ask-broker が hub に入れる
       case "run_end": {
         const err = e.result.error;
@@ -324,23 +325,25 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
   type Sending = { receipt: Promise<SendReceipt>; queued: boolean; seqAtSend: number };
   /**
    * 渡した発言の受け取りを、渡した順に記録する。user_message と sent-log は plugin が受け取った（accepted）後に出す（断られたら残さない）。
-   * 返すのは「渡せたか」。started は first の時だけ待つ。
+   * 返すのは「渡せたか」（渡せなければ outcome に種類）。started は first の時だけ待つ。
    */
-  const recordOne = async (sending: Sending | null, text: string, from: ClientRef, attachments: readonly UserAttachment[], first: boolean): Promise<{ ok: boolean; started?: Promise<{ ok: boolean }> }> => {
-    if (!sending) return { ok: false };
+  const recordOne = async (sending: Sending | null, text: string, from: ClientRef, attachments: readonly UserAttachment[], first: boolean): Promise<{ ok: boolean; outcome: SendOutcome; started?: Promise<{ ok: boolean }> }> => {
+    const notRunning = { ok: false, outcome: "not_running" as const };
+    if (!sending) return notRunning;
     const { receipt, queued, seqAtSend } = sending;
     let r: SendReceipt | "ended";
     try {
       r = await Promise.race([receipt, endedP.then(() => "ended" as const)]);
     } catch (err) {
-      if (!stopping && !isDead()) sendFailed(err instanceof Error ? err.message : String(err));
-      return { ok: false };
+      if (stopping || isDead()) return notRunning;
+      sendFailed(err instanceof Error ? err.message : String(err));
+      return { ok: false, outcome: "refused" };
     }
     // stop の後に遅れて来た返事は、何も変えない
-    if (r === "ended" || stopping || isDead()) return { ok: false };
+    if (r === "ended" || stopping || isDead()) return notRunning;
     if (!r.accepted) {
       sendFailed(r.reason);
-      return { ok: false };
+      return { ok: false, outcome: r.interrupted ? "interrupted" : "refused" };
     }
     stamp({ kind: "user_message", text, ...(attachments.length > 0 ? { attachments: attachments.map((a) => ({ ...a.ref })) } : {}), from, queued });
     appendSent(o.sentLog, {
@@ -348,8 +351,8 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
       ...(r.ref?.uuid ? { uuid: r.ref.uuid } : {}), ...(r.ref?.thread ? { thread: r.ref.thread } : sessionId ? { sid: sessionId } : {}), // thread の在る会話（Codex）は thread が会話の id
     });
     if (state === "ready" && statusSeq === seqAtSend) setState("busy");
-    if (!first || !r.started) return { ok: true };
-    return { ok: true, started: r.started };
+    if (!first || !r.started) return { ok: true, outcome: "ok" };
+    return { ok: true, outcome: "ok", started: r.started };
   };
   let delivering = 0;
   /**
@@ -370,9 +373,9 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
     return run;
   };
 
-  const sendUser = async (text: string, from: ClientRef, attachments: readonly UserAttachment[] = []): Promise<boolean> => {
-    if (!handle || (state !== "ready" && state !== "busy")) return false;
-    return (await deliver(text, from, attachments)).ok;
+  const sendUser = async (text: string, from: ClientRef, attachments: readonly UserAttachment[] = []): Promise<SendOutcome> => {
+    if (!handle || (state !== "ready" && state !== "busy")) return "not_running";
+    return (await deliver(text, from, attachments)).outcome;
   };
 
   const stopNow = async () => {
@@ -468,9 +471,10 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
       }
       return r;
     },
-    send(text, from = CENTER, attachments = []) {
-      return sendUser(text, from, attachments);
+    async send(text, from = CENTER, attachments = []) {
+      return (await sendUser(text, from, attachments)) === "ok";
     },
+    sendOutcome: (text, from = CENTER, attachments = []) => sendUser(text, from, attachments),
     // stop を始めた後は、今まで channel が閉じていて not_sent（届かない）。plugin の close より前でも同じにする
     interrupt: () => (stopping ? Promise.resolve({ ok: false, kind: "not_sent", subtype: "interrupt" } as ControlResult) : result("interrupt", () => handle!.interrupt())),
     setModel: (model) => result("set_model", () => handle!.setModel(model)),
