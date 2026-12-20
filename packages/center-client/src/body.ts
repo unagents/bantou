@@ -6,11 +6,14 @@ export const MAX_BODY_BYTES = 1024 * 1024;
 /** After the cap is passed, this many bytes (a multiple of the cap) are read and dropped so the 413 can still be answered. */
 const DRAIN_FACTOR = 4;
 
+/** The most time spent dropping an unread body so the refusal can still reach the client. */
+const DRAIN_MS = 5000;
+
 export type BodyRead = { ok: true; text: string } | { ok: false };
 export type BytesRead = { ok: true; bytes: Buffer } | { ok: false };
 
 /**
- * `Content-Length` over the cap: not read at all. Otherwise the chunks are counted while they arrive: when the cap is
+ * `Content-Length` over the cap: not kept (the body is only dropped, see drainBody). Otherwise the chunks are counted while they arrive: when the cap is
  * passed nothing is kept any more, the rest is dropped up to `cap * 4`, then reading stops (the answer carries
  * `Connection: close`). Memory use stays at the cap.
  */
@@ -19,10 +22,40 @@ export async function readBodyLimited(req: IncomingMessage, max = MAX_BODY_BYTES
   return r.ok ? { ok: true, text: r.bytes.toString("utf8") } : { ok: false };
 }
 
+/**
+ * Drop the body that was refused without keeping it: up to `max * 4` bytes and `DRAIN_MS`, whichever comes first.
+ * Closing a connection with an unread body makes the OS reset it, and the client then loses the 413/415 that was
+ * already sent. Resolves when the body ended, the connection went away, or a bound was reached (never throws).
+ */
+export function drainBody(req: IncomingMessage, max = MAX_BODY_BYTES): Promise<void> {
+  if (req.complete || req.destroyed) return Promise.resolve();
+  return new Promise((resolve) => {
+    let total = 0;
+    const timer = setTimeout(done, DRAIN_MS);
+    function done() {
+      clearTimeout(timer);
+      req.off("data", onData);
+      req.off("end", done);
+      req.off("error", done);
+      req.off("close", done);
+      req.pause();
+      resolve();
+    }
+    function onData(c: Buffer | string) {
+      total += typeof c === "string" ? Buffer.byteLength(c) : c.length;
+      if (total > max * DRAIN_FACTOR) done();
+    }
+    req.on("data", onData);
+    req.on("end", done);
+    req.on("error", done);
+    req.on("close", done);
+  });
+}
+
 /** `readBodyLimited` for a binary body (an upload): the same limits, the bytes as they are. */
 export function readBytesLimited(req: IncomingMessage, max = MAX_BODY_BYTES): Promise<BytesRead> {
   const len = Number(req.headers["content-length"]);
-  if (Number.isFinite(len) && len > max) return Promise.resolve({ ok: false });
+  if (Number.isFinite(len) && len > max) return drainBody(req, max).then(() => ({ ok: false }));
   return new Promise((resolve) => {
     const chunks: Buffer[] = [];
     let total = 0;
