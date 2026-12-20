@@ -53,28 +53,29 @@ export interface ContextUsageTracker {
   get(name: string, now?: { startedAt: string | null; freshStart: boolean; key?: string }): ContextUsage | null;
   /** hub の event を受ける。解除する関数を返す。 */
   attach(hub: AgentEventHub): () => void;
+  /** JAI: 起動・モデル変更の世代を進める（この時刻より前に始めた run の答えは捨てる。A→B→A の旧い A も）。 */
+  bump(name: string): void;
   /** 起動し直した session の値を捨てる（古い起動の値を見せない）。消えた session は黙って捨てる。 */
   sweep(): void;
 }
 
-export function createContextUsageTracker(opts: { targets: () => UsageTarget[]; onChange: (name: string) => void }): ContextUsageTracker {
+export function createContextUsageTracker(opts: { targets: () => UsageTarget[]; onChange: (name: string) => void; now?: () => number }): ContextUsageTracker {
+  const now = opts.now ?? Date.now;
   const seen = new Map<string, { startedAt: string | null; usage: ContextUsage; key?: string }>();
-  /** JAI の session ごとの、最後に受けた event の時刻（古い run の遅れた値を捨てる）。 */
-  const lastAt = new Map<string, { startedAt: string | null; key: string; at: number }>();
-  /** JAI: 今の起動より前・同じ起動の中で戻った時刻の event は旧い run / 別の起動のもの。捨てる。 */
-  const acceptJai = (name: string, t: UsageTarget, at: number): boolean => {
+  /** JAI: session ごとの、起動・モデル変更を Center が知った時刻（Center の時計）。この前に始めた run の答えは捨てる。 */
+  const since = new Map<string, number>();
+  /** JAI: 旧い run の答え（別のモデル・起動・モデル変更より前に始めた run）か。時刻は Center が受け取った時刻 e.at と、event の経過 runAgeMs だけで見る。 */
+  const stale = (name: string, t: UsageTarget, e: Extract<AgentEvent, { type: "usage" }>): boolean => {
+    if (e.runModel !== undefined && jaiUsageKey("jai", e.runModel) !== t.key) return true;
+    if (e.runAgeMs === undefined) return false;
+    const runStart = e.at - e.runAgeMs;
     const started = t.startedAt ? Date.parse(t.startedAt) : NaN;
-    if (!Number.isNaN(started) && at < started) return false;
-    const prev = lastAt.get(name);
-    const same = prev && prev.startedAt === t.startedAt && prev.key === t.key;
-    if (same && at < prev.at) return false;
-    lastAt.set(name, { startedAt: t.startedAt, key: t.key as string, at });
-    return true;
+    return runStart < Math.max(since.get(name) ?? -Infinity, Number.isNaN(started) ? -Infinity : started);
   };
   const handle = (name: string, e: AgentEvent): void => {
     if (e.type !== "usage") return;
     const tgt = opts.targets().find((t) => t.name === name);
-    if (tgt?.key !== undefined && !acceptJai(name, tgt, e.at)) return;
+    if (tgt?.key !== undefined && stale(name, tgt, e)) return;
     if (e.clear) {
       const had = seen.delete(name);
       if (e.notify ?? had) opts.onChange(name);
@@ -102,6 +103,11 @@ export function createContextUsageTracker(opts: { targets: () => UsageTarget[]; 
       if (v.key !== now?.key && (v.key !== undefined || now?.key !== undefined)) return null; // JAI: モデル・agent が変わった
       return now?.freshStart && now.startedAt !== v.startedAt ? null : v.usage;
     },
+    bump: (name) => {
+      if (opts.targets().find((t) => t.name === name)?.key === undefined) return; // JAI だけ
+      since.set(name, now());
+      seen.delete(name); // 前の世代の値は、同じモデルへ戻しても見せない（A→B→A）
+    },
     attach: (hub) => hub.subscribe((name, events) => events.forEach((e) => handle(name, e))),
     sweep() {
       const targets = opts.targets();
@@ -109,7 +115,7 @@ export function createContextUsageTracker(opts: { targets: () => UsageTarget[]; 
         const t = targets.find((x) => x.name === name);
         if (!t) {
           seen.delete(name);
-          lastAt.delete(name);
+          since.delete(name);
         } else if (t.startedAt !== v.startedAt || t.key !== v.key) {
           seen.delete(name);
           opts.onChange(name);

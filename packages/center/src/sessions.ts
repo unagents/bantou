@@ -324,6 +324,8 @@ export function createSessionManager(opts: {
   events?: EventHub;
   /** session ごとのコンテキスト使用状況の取得元。省略時は常に null。 */
   contextUsage?: (name: string, now: { startedAt: string | null; freshStart: boolean; key?: string }) => ContextUsage | null;
+  /** JAI の使用量: 起動・モデル変更の世代を進める（旧い run の答えを捨てる為）。省略時は何もしない。 */
+  onUsageEpoch?: (name: string) => void;
   /** session ごとの作業状態の取得元（startedAt = 今回の起動時刻、running = 起動中か）。省略時は常に unknown。 */
   activity?: (name: string, startedAt: string | null, running: boolean) => SessionActivityView;
   /** session ごとの remote 集計の取得元。省略時は常に 0 / 0。 */
@@ -531,6 +533,7 @@ export function createSessionManager(opts: {
     const bridge = createConversationAgentEvents({ publish: (evs) => opts.onConversationAgentEvents?.(rec.name, evs) });
     conv.unsub.get(rec.name)?.();
     conv.startedAt.set(rec.name, new Date().toISOString());
+    opts.onUsageEpoch?.(rec.name);
     conv.unsub.set(
       rec.name,
       conv.hub.subscribe(rec.name, conv.hub.page(rec.name, { latest: true }, 1).headSeq, conv.hub.epoch, (item) => {
@@ -2161,6 +2164,7 @@ export function createSessionManager(opts: {
           throw new Error(`状態ファイルに保存できない: ${(e as Error).message}`);
         }
         supervisor.setAgentConfig?.(name, agentConfig);
+        opts.onUsageEpoch?.(name);
         opts.events?.publish({ reason: "updated", name });
         log(`session の model: ${name} ${next ?? "（既定）"}`);
         const current = (): SessionInfo => {
