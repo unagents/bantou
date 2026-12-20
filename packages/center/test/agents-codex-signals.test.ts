@@ -303,8 +303,9 @@ function stage(t: TestContext, clock?: { ms: number }) {
     rmSync(dir, { recursive: true, force: true });
   });
   const seen: string[] = [];
+  const pathOf = (id: string): string => join(dir, "sessions/2026/01/02", `rollout-2026-01-02T03-04-05-${id}.jsonl`);
   const write = (id: string, payload: object): void => {
-    const path = join(dir, "sessions/2026/01/02", `rollout-2026-01-02T03-04-05-${id}.jsonl`);
+    const path = pathOf(id);
     mkdirSync(dirname(path), { recursive: true });
     appendFileSync(path, `${JSON.stringify({ timestamp: new Date(now()).toISOString(), type: "history_mode" in payload ? "session_meta" : "event_msg", payload })}\n`);
   };
@@ -315,6 +316,7 @@ function stage(t: TestContext, clock?: { ms: number }) {
     started: (id: string, turn: string) => write(id, { type: "task_started", turn_id: turn }),
     ended: (id: string, turn: string) => write(id, { type: "task_complete", turn_id: turn, last_agent_message: turn }),
     write,
+    path: pathOf,
     said: (id: string, text: string) => write(id, { type: "item_completed", item: { type: "UserMessage", content: [{ type: "text", text }] } }),
     agentCall: (id: string, tool: string, to: string) => write(id, { type: "item_completed", item: { type: "CollabAgentToolCall", tool, status: "completed", receiver_thread_ids: [to] } }),
     title: (id: string) => s.screen.feed({ raw: Buffer.from(`\x1b]0;Ready | ${id.slice(0, 29)}...\x07`), text: "" }, now()),
@@ -329,6 +331,70 @@ function stage(t: TestContext, clock?: { ms: number }) {
     },
   };
 }
+
+test("読み手: 記録が消えている間に読んでも、同じ内容を含んで戻った時に、出した event をもう一度出さない", async (t) => {
+  const clock = { ms: 0 };
+  const g = stage(t, clock);
+  g.start();
+  g.open(A);
+  g.started(A, "a");
+  g.ended(A, "a");
+  assert.match(await g.next(), /turn-ended/);
+  rmSync(g.path(A));
+  clock.ms += 100;
+  assert.equal(await g.next(), "", "消えている間は何も出さない");
+  g.open(A); // 同じ内容を書き直して、続きに新しい turn
+  g.started(A, "a");
+  g.ended(A, "a");
+  g.started(A, "b");
+  clock.ms += 100;
+  const out = await g.next();
+  assert.equal(out.split(" | ").filter((e) => e === "turn-started").length, 1, out);
+  assert.doesNotMatch(out, /turn-ended/, out);
+});
+
+test("読み手: 同じ内容を含んで戻った file に足された新しい行の event は出す", async (t) => {
+  const clock = { ms: 0 };
+  const g = stage(t, clock);
+  g.start();
+  g.open(A);
+  g.started(A, "a");
+  g.ended(A, "a");
+  assert.match(await g.next(), /turn-ended/);
+  rmSync(g.path(A));
+  clock.ms += 100;
+  await g.next();
+  g.open(A);
+  g.started(A, "a");
+  g.ended(A, "a");
+  g.started(A, "b");
+  g.ended(A, "b");
+  clock.ms += 100;
+  const out = await g.next();
+  assert.equal(out.split(" | ").filter((e) => e === "turn-started").length, 1, out);
+  assert.match(out, /turn-ended complete "b"/, out);
+  assert.doesNotMatch(out, /turn-ended complete "a"/, out);
+});
+
+test("読み手: 消えて戻った file の中身が別の会話に替わっていたら、新しい会話の event を普通に出す", async (t) => {
+  const clock = { ms: 0 };
+  const g = stage(t, clock);
+  g.start();
+  g.open(A);
+  g.started(A, "a");
+  g.ended(A, "a");
+  assert.match(await g.next(), /turn-ended/);
+  rmSync(g.path(A));
+  clock.ms += 100;
+  await g.next();
+  g.open(A);
+  g.started(A, "x");
+  g.ended(A, "x");
+  clock.ms += 100;
+  const out = await g.next();
+  assert.match(out, /turn-started/, out);
+  assert.match(out, /turn-ended complete "x"/, out);
+});
 
 test("読み手: 会話を移る時、前の会話の最後に書かれた終わりを落とさない", async (t) => {
   const clock = { ms: 0 };
