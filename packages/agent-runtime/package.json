@@ -10,6 +10,7 @@
     ".": "./src/index.ts",
     "./manifest": "./src/manifest.ts",
     "./events": "./src/events.ts",
+    "./process": "./src/process/index.ts",
     "./testing": "./src/testing/index.ts"
   },
   "scripts": {
