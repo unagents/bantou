@@ -184,8 +184,8 @@ test("2.1.0: launch に center を載せる（ws は載せたまま）。center-
   assert.deepEqual(info!.body, { protocol: "bantou", callType: "status", order: "center-info", center });
   assert.ok(isServerMessage(info!.body));
   assert.equal(info!.to, "srv");
-  assert.deepEqual(info!.meta, { protocol: "bantou", version: "2.5.0" });
-  assert.deepEqual(launch!.meta, { protocol: "bantou", version: "2.5.0" });
+  assert.deepEqual(info!.meta, { protocol: "bantou", version: "2.4.0" });
+  assert.deepEqual(launch!.meta, { protocol: "bantou", version: "2.4.0" });
   await link.close();
 });
 
@@ -401,9 +401,9 @@ test("2.4.0 読む口: 対応の server は maxParallel、古い server は supp
   const list = await p;
   assert.equal(list.brokerError, null);
   assert.deepEqual(list.servers, [
-    { name: "gone", connected: false, supported: true, version: "0.1.80", maxParallel: { setting: 3, default: 6, effective: 3 }, agents: null },
-    { name: "new", connected: true, supported: true, version: "0.1.88", maxParallel: MP, agents: null },
-    { name: "old", connected: true, supported: false, version: "0.1.87", maxParallel: null, agents: null },
+    { name: "gone", connected: false, supported: true, version: "0.1.80", maxParallel: { setting: 3, default: 6, effective: 3 } },
+    { name: "new", connected: true, supported: true, version: "0.1.88", maxParallel: MP },
+    { name: "old", connected: true, supported: false, version: "0.1.87", maxParallel: null },
   ]);
   await link.close();
 });
@@ -430,7 +430,7 @@ test("2.4.0 読む口: 毎回 server-info を取り直す（並べて）。答�
 test("2.4.0 読む口: 答えない server は時間切れで supported:false・maxParallel null", async () => {
   const { link } = setup([peer("mute")]);
   await link.connect();
-  assert.deepEqual(await link.listMaxParallel(20), { brokerError: null, servers: [{ name: "mute", connected: true, supported: false, version: null, maxParallel: null, agents: null }] });
+  assert.deepEqual(await link.listMaxParallel(20), { brokerError: null, servers: [{ name: "mute", connected: true, supported: false, version: null, maxParallel: null }] });
   await link.close();
 });
 
@@ -438,7 +438,7 @@ test("2.4.0 読む口: broker に聞けない時は投げず、控えを connect
   const { link, client } = setup(null);
   await link.connect();
   client.inbound({ from_name: "srv", text: infoReply("0.1.88", MP) });
-  assert.deepEqual(await link.listMaxParallel(20), { brokerError: "broker に聞けない: BROKER_UNSUPPORTED", servers: [{ name: "srv", connected: false, supported: true, version: "0.1.88", maxParallel: MP, agents: null }] });
+  assert.deepEqual(await link.listMaxParallel(20), { brokerError: "broker に聞けない: BROKER_UNSUPPORTED", servers: [{ name: "srv", connected: false, supported: true, version: "0.1.88", maxParallel: MP }] });
   await link.close();
 });
 
@@ -477,7 +477,7 @@ test("2.4.0 変える口: 成功は答えの値を返し、server-info の控え
   assert.equal(typeof body.requestId, "string");
   assert.ok((body.requestId as string).length > 0);
   assert.deepEqual(body, { protocol: "bantou", callType: "invoke", order: "max-parallel", requestId: body.requestId, maxParallel: 10 });
-  assert.deepEqual(sent.meta, { protocol: "bantou", version: "2.5.0" });
+  assert.deepEqual(sent.meta, { protocol: "bantou", version: "2.4.0" });
   const next = { setting: 10, default: 6, effective: 10 };
   client.inbound({ from_name: "srv", text: mpReply(String(body.requestId), next) });
   assert.deepEqual(await p, { server: "srv", ok: true, maxParallel: next });

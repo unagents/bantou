@@ -1,6 +1,4 @@
 import type { AgentPlugin } from "@agent-hand/bantou-agent-runtime";
 
-/** 旧い固定の一覧（空のまま。組み込みの一覧は `createBuiltinRegistry`）。 */
+/** 組み込みプラグインの固定の一覧。claude / codex / jai は後の Issue（#5〜#7）で足す。 */
 export const builtinPlugins: readonly AgentPlugin[] = [];
-
-export { createBuiltinRegistry, type BuiltinRegistryOptions } from "./builtin.ts";

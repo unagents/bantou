@@ -28,9 +28,6 @@ function parseJob(v: unknown): PendingJob | undefined {
     (i.mode !== "new" && i.mode !== "resume") ||
     (i.model !== undefined && !isStr(i.model)) ||
     (i.workerArgs !== undefined && !isWorkerArgs(i.workerArgs)) ||
-    (i.pluginId !== undefined && !isStr(i.pluginId)) ||
-    (i.modelId !== undefined && !isStr(i.modelId)) ||
-    (i.providerSessionId !== undefined && !isStr(i.providerSessionId)) ||
     (i.schema !== undefined && !isSchemaDiscovery(i.schema)) ||
     (i.centerName !== undefined && !isStr(i.centerName)) ||
     (i.center !== undefined && !isCenterEndpoint(i.center))

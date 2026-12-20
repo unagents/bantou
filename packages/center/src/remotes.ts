@@ -1,10 +1,9 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
-import { isValidModelId, isValidPluginId, MODEL_PATTERN, pluginSupport } from "@agent-hand/bantou-protocol";
+import { MODEL_PATTERN } from "@agent-hand/bantou-protocol";
 import type { CenterEndpoint, SchemaDiscovery } from "@agent-hand/bantou-protocol";
 import { describeEndpoint, sameEndpoint } from "./center-endpoint.js";
 import type { Logger } from "./log.js";
-import { describeAgents } from "./server-link.js";
 import type { ServerLink } from "./server-link.js";
 import type { JsonListStore } from "./store.js";
 import { capSessionName } from "./session-name.js";
@@ -82,9 +81,6 @@ export interface RemoteRecord {
   serverName: string;
   /** 最後の launch で渡したモデル。 */
   model?: string;
-  /** 最後の launch で plugin を指した時の agent（plugin の id）と model_id。無い = 今までの Claude の経路（古い控えも同じ）。 */
-  agent?: string;
-  model_id?: string;
   createdAt: string;
 }
 
@@ -106,8 +102,6 @@ const noNulMsg = { message: "NUL 文字を含められない" };
 export const remoteSendSchema = {
   server: serverArg,
   model: z.string().regex(MODEL_PATTERN, "英数字と . _ [ ] - のみ（先頭は - 不可）").optional().describe("worker のモデル。省略すると launch に model を入れない（server は --model を付けない）"),
-  agent: z.string().max(64).optional().describe("plugin の id（任意）。指すと model_id が必須で、model とは一緒に使えない。server が今その agent を動かせると分かる時だけ送る。省略すると今までと同じ（Claude の経路）"),
-  model_id: z.string().max(128).optional().describe("agent を指す時の、その agent の選べるモデルの id（server が答えた一覧にある物だけ）。agent が無い時は使えない"),
   prompt: z.string().min(1).refine(noNul, noNulMsg).describe("worker にさせる作業"),
 };
 
@@ -135,8 +129,6 @@ export interface RemoteSendInput {
   owner: string;
   server: string;
   model?: string;
-  agent?: string;
-  model_id?: string;
   prompt: string;
 }
 
@@ -145,8 +137,6 @@ export interface RemoteSendResult {
   remote_id: string;
   server: string;
   model?: string;
-  agent?: string;
-  model_id?: string;
   sent: true;
 }
 
@@ -445,7 +435,6 @@ export function createRemoteManager(opts: {
           server: r.server,
           serverName: r.server,
           ...(typeof r.model === "string" ? { model: r.model } : {}),
-          ...(typeof r.agent === "string" && typeof r.model_id === "string" ? { agent: r.agent, model_id: r.model_id } : {}),
           createdAt: typeof r.createdAt === "string" ? r.createdAt : new Date(nowMs()).toISOString(),
         });
       }
@@ -470,59 +459,29 @@ export function createRemoteManager(opts: {
       const model = input.model;
       if (model !== undefined && !MODEL_PATTERN.test(model)) throw new Error("model が不正: 英数字と . _ [ ] - のみ（先頭は - 不可）");
       checkScope(input.owner, input.server);
-      const agent = input.agent;
-      const modelId = input.model_id;
-      // plugin を指した依頼（protocol 2.5.0）。指定が無ければ今までの launch（pluginId・modelId を付けない）
-      if (agent === undefined && modelId !== undefined) throw new Error("model_id は agent と一緒に指定する（agent が無い時は使えない）");
-      if (agent !== undefined) {
-        if (!isValidPluginId(agent)) throw new Error("agent が不正（小文字・数字・- で、先頭は小文字。64 文字まで）");
-        if (modelId === undefined) throw new Error("agent を指す時は model_id が必須（server が答えた、その agent の選べるモデルの id）");
-        if (!isValidModelId(modelId)) throw new Error("model_id が不正");
-        if (model !== undefined) throw new Error("agent を指す時は model（自由入力）と一緒に使えない。model_id を使う");
-        const info = await link.pluginInfoOf(input.server);
-        if (!info) throw new Error(`server "${input.server}" から server-info の答えが無い（agent "${agent}" を動かせるか分からないので送らない。送り直すか server を確かめる）`);
-        const sup = pluginSupport(info, agent);
-        const avail = describeAgents(info);
-        const hint = avail ? `。${avail}` : "";
-        if (sup.status === "unknown") throw new Error(`この server では、agent "${agent}" を動かせるか分からない。server を更新してから${hint}`);
-        if (sup.status === "unavailable") throw new Error(`server "${input.server}" は agent "${agent}" を今動かせない: ${sup.reason.code}: ${sup.reason.message}${hint}`);
-        if (!sup.models || !sup.models.some((m) => m.id === modelId)) {
-          throw new Error(`server "${input.server}" の agent "${agent}" に model_id "${modelId}" は無い${hint}`);
-        }
-        // 聞いてから送るまでの間に server が入れ替わっていたら、前の答えで送らない
-        if (!(await link.pluginInfoCurrent(input.server, info))) throw new Error(`server "${input.server}" が入れ替わった（版・登録が変わった）ので、前の答えでは送らない。もう一度送る`);
-      }
       const ws = opts.wsUrl();
       if (ws === undefined) throw new Error("launch を送れない: center の ws の宛先が決まらない（center に届く address の候補が 0 個。loopback で待ち受けていて、別の機械から届く address が無い）");
       const parentId = capSessionName(input.owner);
       const schema = opts.schema?.();
-      // workerArgs は Claude の引数。claude 以外の plugin には載せない
-      const workerArgs = agent !== undefined && agent !== "claude" ? undefined : opts.workerArgs?.();
+      const workerArgs = opts.workerArgs?.();
       const center = opts.center?.();
       // 候補が 2 個以上の時、旧い server（ws 1 個）と schema の URL が使う host を log に残す（publicHost が無ければ候補の先頭。先頭は interface の並び次第）
       if (center !== undefined && center.hosts.length >= 2) log(`launch の ws・schema の host: ${hostOfUrl(ws)}（候補 ${center.hosts.length} 個: ${center.hosts.join(", ")}。旧い server と schema はこの 1 個だけを使う）`);
-      await link.launch(input.server, { parentId, ...(model !== undefined ? { model } : {}), prompt: input.prompt, ws, ...(center !== undefined ? { center } : {}), ...(schema !== undefined ? { schema } : {}), ...(workerArgs !== undefined ? { workerArgs } : {}), ...(agent !== undefined && modelId !== undefined ? { pluginId: agent, modelId } : {}) });
+      await link.launch(input.server, { parentId, ...(model !== undefined ? { model } : {}), prompt: input.prompt, ws, ...(center !== undefined ? { center } : {}), ...(schema !== undefined ? { schema } : {}), ...(workerArgs !== undefined ? { workerArgs } : {}) });
       let rec = find(input.owner, input.server);
       if (!rec) {
-        rec = { remote_id: remoteIdOf(parentId, input.server), session: input.owner, server: input.server, serverName: input.server, ...(model !== undefined ? { model } : {}), ...(agent !== undefined && modelId !== undefined ? { agent, model_id: modelId } : {}), createdAt: new Date(nowMs()).toISOString() };
+        rec = { remote_id: remoteIdOf(parentId, input.server), session: input.owner, server: input.server, serverName: input.server, ...(model !== undefined ? { model } : {}), createdAt: new Date(nowMs()).toISOString() };
         records.push(rec);
       } else {
         rec.remote_id = remoteIdOf(parentId, input.server);
         if (model !== undefined) rec.model = model;
         else delete rec.model;
-        if (agent !== undefined && modelId !== undefined) {
-          rec.agent = agent;
-          rec.model_id = modelId;
-        } else {
-          delete rec.agent;
-          delete rec.model_id;
-        }
       }
       await persist();
       wake();
       opts.memoryEvents?.task(input.owner, { capId: parentId, taskId: newLaunchId(), goal: input.prompt });
-      log(`remote launch: parent-id=${parentId} server=${input.server} model=${model ?? "(指定なし)"}${agent !== undefined ? ` agent=${agent} model_id=${modelId}` : ""}`);
-      return { remote_id: remoteIdOf(parentId, input.server), server: input.server, ...(model !== undefined ? { model } : {}), ...(agent !== undefined && modelId !== undefined ? { agent, model_id: modelId } : {}), sent: true };
+      log(`remote launch: parent-id=${parentId} server=${input.server} model=${model ?? "(指定なし)"}`);
+      return { remote_id: remoteIdOf(parentId, input.server), server: input.server, ...(model !== undefined ? { model } : {}), sent: true };
     },
 
     async stop({ owner, server }) {

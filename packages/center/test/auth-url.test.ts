@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { findAuthUrl, isAuthHost, isAuthUrl } from "../../src/claude/auth-url.ts";
+import { findAuthUrl, isAuthHost, isAuthUrl } from "../src/agents/claude/auth-url.js";
 
 const SHORT = `https://claude.ai/oauth/authorize?${"a".repeat(43)}`;
 const LONG = "https://claude.com/cai/oauth/authorize?code=true&client_id=abc&response_type=code&state=xyz";

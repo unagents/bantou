@@ -49,3 +49,32 @@ manifest の `catalog` は固定（recommended を含む）。実行時に増え
 - plugin へ移す: `codex-normalize`（notification → 正規化 event。#5 の `normalize.ts` が出来てから）、thread・turn の送受信（start/resume/turn/steer/interrupt）、許可の問い→`approval(req)` deps への変換、permission mode の切替、1 回の再起動（thread/resume）。
 - center に残す: hub への push・`askBroker`・UI 用の notice・attachment の本文化・`process-guard` の claim・session の保持と復元。plugin は `events` と `approval` deps だけで center と話す。
 - 移す順: (a) `codex-normalize` と `path.ts` → (b) worker の run（本書 1〜5）→ (c) supervisor の分割。center の中の import 切替は #8。
+
+## 7. review の直し（AP6-5）
+
+### 7.1 `permissionPolicy` と Codex の worker（適用できない項目の表）
+
+| 項目 | Codex の worker での扱い |
+|---|---|
+| `mode` | `codexPermissionOf` の表 → thread/start の `approvalPolicy`・`sandbox`（default = untrusted / workspace-write、acceptEdits = on-request / workspace-write、plan = on-request / read-only、bypassPermissions = never / danger-full-access、未知 = on-request / workspace-write） |
+| `allowedTools` の `mcp__<server>` | その server に `default_tools_approval_mode="approve"` を付ける**唯一の条件**（server の名前だけでは付けない）。`disallowedTools` に同じ server（`mcp__<server>` か `mcp__<server>__*`）が在れば付けない |
+| `allowedTools` の `mcp__<server>__<tool>` | 道具ごとの承認は app-server の設定で表さない → 付けず（断る側）、適用できない項目として報告 |
+| `allowedTools` のその他（Claude の道具名 `Bash` `Read` …） | 対応する物が無い → 適用しない。名前を報告 |
+| `disallowedTools` | 道具の制限としては適用しない（上の承認を外す方向にだけ働く）。項目名を報告 |
+| `sandbox` | 適用しない（`mode` の表の sandbox が常に勝つ。緩めない）。項目名を報告 |
+
+適用できない項目は、run の開始時に logger.warn へ 1 回（項目名だけ。値・道具の中身は出さない）と、`notice`（code `policy_ignored`）で知らせる。どの項目も、権限が緩む方向には働かない。
+
+### 7.2 MCP
+
+- `${VAR}` の展開は `request.env` だけを見る（Server の `process.env` は混ぜない）。展開できない（参照先が無い・名前が不正・sse 等）server は付けず、名前と固定の理由だけを logger.warn と `notice`（code `mcp_skipped`）に出す。
+- 対話（`toCodexMcp` の `approve` 省略）は従来どおり名前の一覧（`APPROVED_SERVER_NAMES`）。
+
+### 7.3 実行 file の解決
+
+`start` が `probe` より前でも、`deps.resolveExecutable("codex")` → 既定の探し方（`resolveCodex`、env は `request.env`）の順で解く。解く間は子を起こさず、その間の abort では起こさない。見つからなければ `executable_missing`。
+
+### 7.4 log に出る物（worker）
+
+- logger・`notice`・error の文・`run_end` に、秘密の値（MCP の鍵・env の値）・stderr の本文・入力（prompt）の本文を出さない。stderr は長さ（`N bytes`）だけ。
+- `hooks.onRawLine` は app-server の **stdout の 1 行（parse 前）** ごとに呼ぶ。Server はこれを run の log の file に書く。**この行には会話の本文（assistant の返答・道具の入出力）が含まれる**。秘密は argv・子の env にだけ在り、stdout の行には出ない。log の file の扱い（権限・保持）は Server の側で決める。stderr は流さない。

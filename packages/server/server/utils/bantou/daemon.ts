@@ -11,13 +11,10 @@ import {
   SERVER_VERSION_PATTERN,
   parseServerMessage,
   isCenterEndpoint,
-  launchPluginProblem,
   type CenterEndpoint,
-  type PluginInfo,
   type MaxParallelState,
   type ServerMessage,
 } from "@agent-hand/bantou-protocol";
-import { createAgentHost, type AgentHost } from "./agents";
 import { createCenterAsker, describeCenter, loadCenterBook } from "./centers";
 import { availableCpus, DEFAULT_MAX_PARALLEL, isValidMaxParallel, loadConfig, MAX_PARALLEL_LIMIT, writeConfigMaxParallel } from "./config";
 import { log, redactUrl } from "./log";
@@ -101,31 +98,13 @@ export interface DispatchDeps {
    * 同時実行数（session.maxParallel）の見方と変え方。set は config.json を書き換えて queue に効かせ、新しい状態を返す（範囲の確かめは dispatcher がする）。
    * 省略時は server-info に maxParallel を入れず、max-parallel には ok: false で答える。
    */
-  /** server-info の plugins（キャッシュから。答える度に probe しない）。省略時は載せない。 */
-  plugins?: () => PluginInfo[];
   maxParallel?: {
     state(): MaxParallelState;
     set(value: number | null): Promise<MaxParallelState>;
   };
   /** protocol の message（meta 付き）を、送ってきた名前へ返す。 */
   replyToSender: (to: string, text: string) => Promise<void>;
-  /** cap（parent-id の名前）へ failed の report を送る。崩れた launch への答えに使う。省略時は log だけ。 */
-  sendToCap?: (to: string, body: { status: "failed"; content: string }) => Promise<void>;
   log: (msg: string) => void;
-}
-
-/** launch の形（plugin の指定を除く）が整っていて、plugin の指定だけが崩れている時の理由。そうでなければ undefined。 */
-function brokenPluginLaunch(text: string): string | undefined {
-  let v: unknown;
-  try { v = JSON.parse(text); } catch { return undefined; }
-  if (typeof v !== "object" || v === null || Array.isArray(v)) return undefined;
-  const o = v as Record<string, unknown>;
-  if (o.protocol !== PROTOCOL_NAME || o.callType !== "invoke" || o.order !== "launch") return undefined;
-  const problem = launchPluginProblem(o);
-  if (problem === undefined) return undefined;
-  // plugin の指定を外した形が launch として読める時だけ（他の項目が壊れた物は今まで通り無視する）
-  const { pluginId: _p, modelId: _m, ...rest } = o;
-  return parseServerMessage(JSON.stringify(rest)) !== undefined ? problem : undefined;
 }
 
 export interface Dispatcher {
@@ -144,20 +123,6 @@ export function createDispatcher(d: DispatchDeps): Dispatcher {
     }
     const msg = parseServerMessage(m.text);
     if (!msg) {
-      // launch の形だが plugin の指定（pluginId / modelId）だけが崩れている時は、guard で落ちて答えが無いままにならないよう、送り手へ error を返す
-      const bad = brokenPluginLaunch(m.text);
-      if (bad !== undefined) {
-        d.log(`launch を断る（plugin の指定が崩れている）: from=${from} ${bad}`);
-        // 新しい形の status は作らない。parent-id が読めるなら、ほかの断りと同じ failed の report を 1 回送る。読めない時だけ log に残す
-        let parentId: unknown;
-        try { parentId = (JSON.parse(m.text) as Record<string, unknown>)["parent-id"]; } catch { parentId = undefined; }
-        if (isValidCapName(parentId) && d.sendToCap !== undefined) {
-          await d.sendToCap(parentId, { status: "failed", content: `worker を起こさなかった: launch の plugin の指定が崩れている: ${bad}` }).catch((e: unknown) => d.log(`断りの report を送れない: ${e instanceof Error ? e.message : String(e)}`));
-        } else {
-          d.log(`断りの送り先（parent-id）が読めない: from=${from}`);
-        }
-        return;
-      }
       d.log(`無視: from=${from} text=${ignoreText(m.text)}`);
       return;
     }
@@ -192,9 +157,6 @@ export function createDispatcher(d: DispatchDeps): Dispatcher {
           ...(msg.schema !== undefined ? { schema: msg.schema } : {}),
           ...(msg.model !== undefined ? { model: msg.model } : {}),
           ...(msg.workerArgs !== undefined ? { workerArgs: msg.workerArgs } : {}),
-          // 2.5.0: plugin の指定は protocol の guard を通った形。許可・使えるか・model は worker を起こす前に job が確かめる
-          ...(msg.pluginId !== undefined ? { pluginId: msg.pluginId } : {}),
-          ...(msg.modelId !== undefined ? { modelId: msg.modelId } : {}),
           mode: "new",
           sessionId: randomUUID(),
           prompt: msg.prompt,
@@ -238,7 +200,6 @@ export function createDispatcher(d: DispatchDeps): Dispatcher {
           order: "server-info",
           version: d.serverVersion,
           ...(d.maxParallel !== undefined ? { maxParallel: d.maxParallel.state() } : {}),
-          ...(d.plugins !== undefined ? { plugins: d.plugins() } : {}),
         };
         try {
           await d.replyToSender(sender, JSON.stringify(body));
@@ -308,8 +269,6 @@ export interface DaemonDeps {
   /** CPU 数と 1 分の負荷平均（テストで差し替える）。 */
   cpus?: () => number;
   loadavg1?: () => number;
-  /** plugin の registry・許可（テストで差し替える）。 */
-  agents?: AgentHost;
   /** claude の実行（テストで差し替える）。 */
   runner?: WorkerDeps["runner"];
   /** agent-messenger の client の作り方（テストで差し替える）。 */
@@ -432,12 +391,8 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
   });
   // 終わった worker の結果の書き込み（enqueue と running の記録の消し）の途中の物。stop が待つ
   const settling = new Set<Promise<void>>();
-  // plugin の registry と許可。probe は起動の時と一定の間隔で行い、失敗しても server は止めない
-  const agents: AgentHost = deps.agents ?? createAgentHost({ config, log });
-  await agents.start().catch((e: unknown) => log(`agent の probe に失敗（続ける）: ${e instanceof Error ? e.message : String(e)}`));
   const workerDeps: WorkerDeps = {
     config,
-    agents,
     centers: {
       get: (n) => centers.get(n),
       reached: (n) => asker.reached(n),
@@ -445,7 +400,6 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
       watch: (n, fn) => asker.watch(n, fn),
     },
     runner: deps.runner ?? cliRunner,
-    claudeViaRegistry: deps.runner === undefined,
     running,
     outbox,
     settling,
@@ -460,7 +414,6 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
   let updater: SelfUpdater | undefined;
   const dispatcher = createDispatcher({
     workspace: config.workspace,
-    sendToCap: workerDeps.sendToCap,
     serverVersion,
     queue: { submit: (j) => queue.submit(j), stop: (parentId) => {
       // stop: その cap 宛ての、答え待ちの質問は届けない（stop された worker の結果は届ける）
@@ -468,7 +421,6 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
       return queue.stop(parentId);
     } },
     makeJob,
-    plugins: () => agents.plugins(),
     maxParallel: { state: maxParallelState, set: setMaxParallel },
     centers: {
       set: (n, c) => {
@@ -690,7 +642,6 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
     closing = true;
     try {
       setBashWorkspace(undefined);
-      agents.stop();
       notices.close();
       // 先頭で止める: drain 中に停止が来たら「入れ替える」に進ませない（queue を先に閉じるので、drain が抜ける時の resume で worker が起きない）
       queue.close();
