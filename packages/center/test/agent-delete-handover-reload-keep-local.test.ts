@@ -51,7 +51,7 @@ async function afterFail(op: (t: Awaited<ReturnType<typeof setup>>) => Promise<u
 
 test("読み直しの失敗の後: sleep の手元の値が次の保存で残る", async () => {
   // w を先に起こしてから、読み直しを失敗させる代わりに: 起こした状態の手元（sleeping 無し）を眠らせる
-  await afterFail(async (t) => { await t.mgr.wake("w").catch(() => {}); await t.mgr.sleep("w"); }, (t) => {
+  await afterFail(async (t) => { await t.mgr.wake("w"); assert.notEqual(local(t, "w"), true, "前提: 起きた"); await t.mgr.sleep("w"); }, (t) => {
     assert.equal(row(t.dir, "w")?.sleeping, true);
     assert.equal(t.mgr.list().find((s) => s.name === "w")?.sleeping, true);
   });

@@ -274,8 +274,9 @@ test("setModel(null, restart): 定義の既定が一覧に無ければ断り、�
 test("setAgent: 動いている session を、既定が一覧に無い定義へ替える時は断り、記録は変えない", async () => {
   const { mgr } = setupM();
   defs["a-c2"]!.defaultModelId = "gone-model";
-  await mgr.create({ name: "s1", agentId: "claude", start: true }).catch(() => {});
-  if (mgr.list().find((s) => s.name === "s1")?.state === "stopped") return; // 動かない環境では確かめない
+  await mgr.create({ name: "s1", agentId: "claude", start: true });
+  // 動いていなければ test を落とす（何も確かめずに通さない）
+  assert.notEqual(mgr.list().find((s) => s.name === "s1")?.state, "stopped", "前提: session が動いている");
   await assert.rejects(mgr.setAgent("s1", "a-c2", { refusal: () => null, acknowledgeNewConversation: true } as never), /一覧に無い/);
   assert.equal(find(mgr, "s1").modelId, "sonnet");
 });
