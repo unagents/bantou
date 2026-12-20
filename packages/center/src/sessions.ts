@@ -625,13 +625,23 @@ export function createSessionManager(opts: {
       conv.startedAt.set(rec.name, new Date().toISOString());
       bridge.onRestart(info);
     };
-    const onSessionId = (id: string, prev: string | null): void => {
-      bridge.onSessionId(id, prev);
+    // この起動が使った定義（会話の id は、この定義・この起動の物だけを再開用に書く）
+    const launchAgentId = agentIdent(rec).agentId;
+    const applyConvId = (id: string): void => {
+      // 引き継ぎの間は、読み直しの後の行に当てる（今当てても読み直しで消える）
+      if (persistHolds > 0) { afterHold.push(() => applyConvId(id)); return; }
       const r = saved.get(rec.name);
-      if (r && r.conversationId !== id) {
+      const cur = conv.sessions.get(rec.name);
+      // 旧い定義・旧い起動の会話の id は、新しいエージェントの再開用に書かない（履歴だけ）
+      if (!r || (cur && cur !== s) || agentIdent(r).agentId !== launchAgentId) return;
+      if (r.conversationId !== id) {
         r.conversationId = id;
         trackPersist(persist().catch((e) => log(`会話の id を保存できない: ${rec.name} ${(e as Error).message}`)));
       }
+    };
+    const onSessionId = (id: string, prev: string | null): void => {
+      bridge.onSessionId(id, prev);
+      applyConvId(id);
     };
     const s: ConversationSupervisor = conversationFactoryFor(agentOf(rec.agent))({
       session: rec.name,
@@ -1007,12 +1017,42 @@ export function createSessionManager(opts: {
   let agentDirty = false;
   /** 待たずに投げた保存（会話の id）。center の終わりで flushPersists が待つ。 */
   const pendingPersists = new Set<Promise<void>>();
+  let persistChain: Promise<unknown> = Promise.resolve();
+  let persistQueued = 0;
+  let persistHolds = 0;
+  const persistWaiters: Array<() => void> = [];
+  const afterHold: Array<() => void> = [];
   const trackPersist = (p: Promise<void>): void => {
     pendingPersists.add(p);
     void p.finally(() => pendingPersists.delete(p));
   };
   /** 記録を保存する。adopt = 先に設定 file の mcpServers / memory を写す（更新の保存では、更新の前に写してから false で呼ぶ）。 */
   const persist = (adopt = true): Promise<void> => {
+    // 保存はすべて 1 本の列で行う（待たずに投げる物も同じ。書く時に手元の最新を読む）。serial とは別の列で、serial の中から待っても入れ子で固まらない
+    persistQueued++;
+    const run = persistChain.then(async () => {
+      while (persistHolds > 0) await new Promise<void>((r) => persistWaiters.push(r));
+      return persistNow(adopt);
+    });
+    persistChain = run.catch(() => undefined);
+    void persistChain.then(() => void persistQueued--);
+    return run;
+  };
+  /** 保存の列を止めて fn を行う（引き継ぎ）。始める前に、投げ済みの保存が済むのを待つ。止めている間に届いた会話の id は、終わりの後（読み直しの後）に当てる。fn は保存を呼ばない事。 */
+  const holdPersists = async <T,>(fn: () => Promise<T>): Promise<T> => {
+    while (persistQueued > 0) await persistChain;
+    persistHolds++;
+    try {
+      return await fn();
+    } finally {
+      persistHolds--;
+      if (persistHolds === 0) {
+        for (const w of persistWaiters.splice(0)) w();
+        for (const a of afterHold.splice(0)) a();
+      }
+    }
+  };
+  const persistNow = (adopt: boolean): Promise<void> => {
     if (adopt) adoptMcpFromDisk();
     // claude の記録は sessions.json、それ以外（使える物）は agent-sessions.json（前の版の center が claude として起こさない為）
     const isClaude = (r: SavedSession): boolean => isClaudeKind(r.agent);
@@ -2627,7 +2667,7 @@ export function createSessionManager(opts: {
     unassignedReason,
     reloadFromDisk,
     runHandover: <T>(fn: () => Promise<T>, moved: (r: T) => boolean): Promise<T> =>
-      serial(async () => { const r = await fn(); if (moved(r)) await reloadFromDisk(); return r; }),
+      serial(() => holdPersists(async () => { const r = await fn(); if (moved(r)) await reloadFromDisk(); return r; })),
     async beforeSend(name) {
       const un = unassignedReason(name);
       if (un) return { ok: false, reason: un };
@@ -2652,9 +2692,11 @@ export function createSessionManager(opts: {
     },
     async applyDeferred(name) {
       if (!opts.handover) return { applied: false };
-      const r = await opts.handover.applyDeferred(name);
-      if (r.applied) await reloadFromDisk();
-      return r;
+      return holdPersists(async () => {
+        const r = await opts.handover!.applyDeferred(name);
+        if (r.applied) await reloadFromDisk();
+        return r;
+      });
     },
     sessionsUsingAgent: (agentId: string) => [...new Set([...saved.values(), ...foreign.values()].filter((r) => usesAgent(r, agentId)).map((r) => r.name))],
     launchDirsUsingAgent: (agentId: string) => [...new Set([...saved.values(), ...foreign.values()].filter((r) => usesAgent(r, agentId)).flatMap((r) => [resolve(r.path), ...composeAddDirs(common, r.settings)]))],
