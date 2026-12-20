@@ -102,7 +102,7 @@ test("E2h-model 眠っている会話の session は起こさず理由を返す�
 test("E2h-model 作業中（busy）の会話の session は interrupt 無しでは起こし直さない。interrupt: true の時だけ起こし直す", async () => {
   const mgr = await setup();
   const pid = pidOf(mgr);
-  assert.equal(mgr.conversationSend?.("a", "SLOW work"), true);
+  assert.equal(await mgr.conversationSend?.("a", "SLOW work"), true);
   await until(() => mgr.list()[0]!.activity === "working");
   const r = await mgr.setModel("a", "claude-y", { restart: true, interrupt: false });
   assert.equal(r.modelRestarted, false);
@@ -116,7 +116,7 @@ test("E2h-model 作業中（busy）の会話の session は interrupt 無しで�
 test("E2h-model 未返答の ask がある会話の session は needs-input で、model 向けの文で断る", async () => {
   const mgr = await setup();
   const pid = pidOf(mgr);
-  assert.equal(mgr.conversationSend?.("a", "ask"), true);
+  assert.equal(await mgr.conversationSend?.("a", "ask"), true);
   await until(() => (mgr.conversationOf?.("a")?.askBroker?.pending().length ?? 0) > 0);
   assert.equal(mgr.list()[0]!.activity, "needs-input");
   const r = await mgr.setModel("a", "claude-y", { restart: true, interrupt: true });

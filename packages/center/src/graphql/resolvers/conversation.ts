@@ -132,7 +132,7 @@ export const conversationMutationResolvers: Record<string, Resolver> = {
       if (e instanceof AttachmentInputError) throw badInput(`attachmentIds: ${e.message}`);
       throw e;
     }
-    return { result: c.supervisor.send(args.text, clientOf(ctx), attachments) ? "ok" : "not_running" };
+    return { result: (await c.supervisor.send(args.text, clientOf(ctx), attachments)) ? "ok" : "not_running" };
   },
   answerAsk: async (_p, args, ctx) => {
     const session = sessionArg(args);

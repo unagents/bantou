@@ -59,7 +59,7 @@ export function toRunOptions(req: RunRequest, claude: string): ClaudeRunOptions 
     ...(req.outputSchema ? { jsonSchema: JSON.stringify(req.outputSchema) } : {}),
     onSpawn: (c: ChildProcess) => { if (c.pid !== undefined) hooks?.onSpawn?.({ pid: c.pid, pgid: c.pid }); },
     onLine: (l: string) => hooks?.onRawLine?.(l),
-    onExit: () => hooks?.onExit?.(),
+    onExit: (pid) => hooks?.onExit?.(pid),
   };
 }
 
@@ -143,6 +143,7 @@ function workerHandle(req: RunRequest, signal: AbortSignal, find: () => Promise<
   })();
 
   return {
+    capabilities: { interrupt: true, setModel: false, setPermissionMode: false, steer: false, images: false, contextUsage: false, resume: false },
     events: (async function* () {
       while (true) {
         const e = q.shift();
@@ -154,6 +155,7 @@ function workerHandle(req: RunRequest, signal: AbortSignal, find: () => Promise<
     async send(_i: RunInput) { throw new AgentRuntimeError("unsupported_mode", "worker run takes input only at start", "claude"); },
     async interrupt() { stop(); },
     async setModel() { throw new AgentRuntimeError("unsupported_operation", "setModel is not supported", "claude"); },
+    async setPermissionMode() { throw new AgentRuntimeError("unsupported_operation", "setPermissionMode is not supported", "claude"); },
     async close() { stop(); },
   };
 }

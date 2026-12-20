@@ -98,12 +98,12 @@ test("X4 codex の会話の session を create すると codex の supervisor（
   assert.equal(r.sup("cx1")?.sessionId, "th-1", "sessionId は codex の thread id");
   assert.equal(r.sup("cx1")?.capabilities, null, "claude の capabilities は無い");
   assert.equal(r.mgr.conversationInputLocked?.("cx1"), false);
-  assert.equal(r.mgr.conversationSend?.("cx1", "こんにちは"), true);
+  assert.equal(await r.mgr.conversationSend?.("cx1", "こんにちは"), true);
   await until(() => r.texts("cx1").includes("echo こんにちは"));
   assert.ok(r.events("cx1").some((e) => e.kind === "user_message"));
   // turn の途中（hold）でも状態は busy → ready へ戻る前に止められる
   await until(() => r.sup("cx1")?.state === "ready");
-  assert.equal(r.mgr.conversationSend?.("cx1", "hold"), true);
+  assert.equal(await r.mgr.conversationSend?.("cx1", "hold"), true);
   await until(() => r.texts("cx1").some((t) => t.startsWith("model=")));
   assert.deepEqual(r.tui.calls, []);
   const saved = r.saved("cx1")!;

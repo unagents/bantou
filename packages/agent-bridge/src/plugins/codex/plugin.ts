@@ -18,6 +18,11 @@ export type CodexPluginOptions = {
   codexPath?: string;
   prefixArgs?: string[];
   rpcTimeoutMs?: number;
+  /**
+   * probe で実行時のモデルの一覧（app-server の model/list）を取って `catalog` で返すか。既定は取らない（重いので、呼ぶ側が選ぶ）。
+   * 取れなくても probe は使える（catalog は固定の一覧のまま）。
+   */
+  modelList?: boolean | { limit?: number; maxPages?: number; timeoutMs?: number };
 };
 
 export function createCodexPlugin(opts: CodexPluginOptions = {}): AgentPlugin {
@@ -33,26 +38,40 @@ export function createCodexPlugin(opts: CodexPluginOptions = {}): AgentPlugin {
     create(deps: AgentDeps): AgentInstance {
       let resolvedPath: string | undefined;
       const log = (m: string) => deps.logger.debug(m);
+      const probeBase = async (host: ProbeHost): Promise<ProbeResult> => {
+        if (host.platform === "win32") return { available: false, code: "unsupported_platform", reason: "codex の worker は windows 未対応" };
+        if (opts.codexPath && !opts.resolve) return { available: true };
+        try {
+          if (deps.resolveExecutable && !opts.resolve) {
+            // host が実行 file の場所を決める（在れば使う。null は見つからない）
+            const p = await deps.resolveExecutable("codex");
+            if (!p) return { available: false, code: "executable_missing", reason: "codex が見つからない" };
+            resolvedPath = p;
+            return { available: true };
+          }
+          const r = opts.resolve
+            ? await opts.resolve(host)
+            : await resolveCodex(undefined, log, { ...defaultCodexResolveDeps(), env: host.env as NodeJS.ProcessEnv });
+          if (!r.ok) return { available: false, code: "executable_missing", reason: r.reason };
+          resolvedPath = r.path;
+          return r.version ? { available: true, version: r.version } : { available: true };
+        } catch (e) {
+          return { available: false, code: "executable_missing", reason: e instanceof Error ? e.message : "probe が失敗した" };
+        }
+      };
       return {
         async probe(host): Promise<ProbeResult> {
-          if (host.platform === "win32") return { available: false, code: "unsupported_platform", reason: "codex の worker は windows 未対応" };
-          if (opts.codexPath && !opts.resolve) return { available: true };
+          const r = await probeBase(host);
+          if (!r.available || !opts.modelList) return r;
+          const ml = opts.modelList === true ? {} : opts.modelList;
           try {
-            if (deps.resolveExecutable && !opts.resolve) {
-              // host が実行 file の場所を決める（在れば使う。null は見つからない）
-              const p = await deps.resolveExecutable("codex");
-              if (!p) return { available: false, code: "executable_missing", reason: "codex が見つからない" };
-              resolvedPath = p;
-              return { available: true };
-            }
-            const r = opts.resolve
-              ? await opts.resolve(host)
-              : await resolveCodex(undefined, log, { ...defaultCodexResolveDeps(), env: host.env as NodeJS.ProcessEnv });
-            if (!r.ok) return { available: false, code: "executable_missing", reason: r.reason };
-            resolvedPath = r.path;
-            return r.version ? { available: true, version: r.version } : { available: true };
-          } catch (e) {
-            return { available: false, code: "executable_missing", reason: e instanceof Error ? e.message : "probe が失敗した" };
+            const ext = await codexCatalogWithModelList(
+              { codexPath: opts.codexPath ?? resolvedPath ?? "codex", prefixArgs: opts.prefixArgs, cwd: (host as { cwd?: string }).cwd ?? process.cwd(), env: host.env as NodeJS.ProcessEnv, rpcTimeoutMs: ml.timeoutMs ?? opts.rpcTimeoutMs },
+              { fixed: opts.catalog ?? undefined, logger: deps.logger, limit: ml.limit, maxPages: ml.maxPages, timeoutMs: ml.timeoutMs },
+            );
+            return { ...r, catalog: ext.catalog };
+          } catch {
+            return r; // 一覧が取れなくても probe は使える
           }
         },
         start(request, signal) {

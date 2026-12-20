@@ -1,7 +1,7 @@
 import { AgentRuntimeError, wrapPluginError, type RunErrorCode } from "./errors.ts";
-import type { AgentHandle, AgentInstance, AgentLogger, RunHooks, RunInput, RunMode } from "./contract.ts";
+import type { AgentHandle, AgentInstance, AgentLogger, ProbeResult, RunHooks, RunInput, RunMode, SendReceipt } from "./contract.ts";
 import type { RunEnd, RuntimeEvent } from "./events.ts";
-import type { AgentManifest } from "./manifest.ts";
+import { validateCatalog, type AgentManifest } from "./manifest.ts";
 import { findUnsupportedKeyword, validateAgainstSchema } from "./schema.ts";
 
 export type GuardOptions = {
@@ -13,25 +13,37 @@ export type GuardOptions = {
   closeGraceMs?: number;
   /** 読まれない event の溜まりの上限。越えたら plugin からの取り出しを止める。既定 MAX_BUFFERED_EVENTS */
   maxBuffered?: number;
+  /** send の返事を待つ上限（ms）。越えたら「結末が分からない」失敗（timed_out）で返し、送り直さない。既定 DEFAULT_SEND_TIMEOUT_MS */
+  sendTimeoutMs?: number;
   agentId?: string;
 };
 export const MAX_BUFFERED_EVENTS = 1000;
+export const DEFAULT_SEND_TIMEOUT_MS = 60_000;
 export const DEFAULT_CLOSE_GRACE_MS = 5000;
 const OUTCOMES: readonly string[] = ["ok", "error", "cancelled"];
-/** terminated = 終端を出した後。以後の onSpawn・onExit は host へ届けない。 */
-export type ProcessState = { spawned: boolean; exited: boolean; terminated: boolean; fireExit(): void };
+/** terminated = 終端を出した後。以後の onSpawn・onExit は host へ届けない。live = 今生きている子の pid（無ければ null）。 */
+export type ProcessState = { spawned: boolean; exited: boolean; terminated: boolean; live: number | null; absorbExit: boolean; fireExit(byWrapper?: boolean): void };
 
 /**
- * host の hooks を包む。onExit は onSpawn の後に限り、ちょうど 1 回、同期で呼ぶ（終端の event より前は guardHandle が守る）。
+ * host の hooks を包む。
+ *  - interactive: onSpawn は plugin が子を起こすたびに届ける（起こし直しで複数回）。onExit はその子が終わるたびに 1 回で、次の onSpawn より前
+ *    （plugin が onExit を呼ばずに次の子を起こした時は、包みが先に onExit を届ける）。同じ pid の二重の onSpawn は 1 回にまとめる。
+ *  - onExit(pid) の pid が今の子と違えば捨てる（旧い子の遅れた知らせが新しい子の記録を消さない）。pid の無い onExit は、包みが旧い子の分を先に届けていれば 1 回だけ吸収する。
+ *  - worker: onSpawn・onExit は run ごとに 1 回ずつ。
+ *  - 終端の前に、最後の子の onExit を必ず 1 回（guardHandle が同期で呼ぶ）。終端の後の onSpawn・onExit は host へ届けない。
  * host の hook の例外は run を壊さない。
  */
-export function wrapHooks(hooks: RunHooks | undefined, logger?: AgentLogger): { hooks: RunHooks; state: ProcessState } {
+export function wrapHooks(hooks: RunHooks | undefined, logger?: AgentLogger, mode: RunMode = "interactive"): { hooks: RunHooks; state: ProcessState } {
   const state: ProcessState = {
     spawned: false,
     exited: false,
     terminated: false,
-    fireExit() {
-      if (!state.spawned || state.exited || state.terminated) return;
+    live: null,
+    absorbExit: false, // 包みが先に旧い子の onExit を届けた。その子の遅れた pid 無しの onExit を 1 回だけ吸収する
+    fireExit(byWrapper = false) {
+      if (state.live === null || state.terminated) return;
+      state.live = null;
+      if (byWrapper) state.absorbExit = true;
       state.exited = true;
       try { hooks?.onExit?.(); } catch { /* host の hook の例外は無視 */ }
     },
@@ -41,9 +53,19 @@ export function wrapHooks(hooks: RunHooks | undefined, logger?: AgentLogger): { 
     hooks: {
       onSpawn(p) {
         if (state.terminated) { try { logger?.warn("onSpawn after the run ended (not forwarded to host)", { pid: p?.pid }); } catch { /* 無視 */ } return; }
-        if (state.spawned) return; state.spawned = true; try { hooks?.onSpawn?.(p); } catch { /* 無視 */ }
+        if (mode === "worker" && state.spawned) return;
+        if (state.live !== null && state.live === p?.pid) return; // 同じ子の二重の知らせ
+        state.fireExit(true); // 前の子の onExit は次の onSpawn より前
+        state.spawned = true;
+        state.exited = false;
+        state.live = p?.pid ?? -1;
+        try { hooks?.onSpawn?.(p); } catch { /* 無視 */ }
       },
-      onExit: () => state.fireExit(),
+      onExit(pid) {
+        if (typeof pid === "number" && state.live !== null && state.live !== -1 && pid !== state.live) { state.absorbExit = false; return; } // 旧い子の遅れた onExit
+        if (pid === undefined && state.absorbExit) { state.absorbExit = false; return; } // 包みが届け済みの旧い子の分
+        state.fireExit();
+      },
       onRawLine(line) { try { hooks?.onRawLine?.(line); } catch { /* 無視 */ } },
     },
   };
@@ -79,6 +101,31 @@ function normalizeEnd(ev: RunEnd, opts: GuardOptions, startedAt: number): RunEnd
   return { kind: "run_end", result: r };
 }
 
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
+/** started は必ず決着する形にする: 形の違う返り・reject は ok:false（plugin_error）。 */
+function normalizeStarted(p: Promise<unknown>, agentId?: string): Promise<{ ok: true } | { ok: false; code: RunErrorCode; reason: string }> {
+  return Promise.resolve(p).then(
+    (v) => {
+      if (isObj(v) && v.ok === true) return { ok: true as const };
+      if (isObj(v) && v.ok === false && typeof v.code === "string" && typeof v.reason === "string") return { ok: false as const, code: v.code as RunErrorCode, reason: v.reason };
+      return { ok: false as const, code: "plugin_error" as RunErrorCode, reason: `invalid started result${agentId ? ` (${agentId})` : ""}` };
+    },
+    (e) => ({ ok: false as const, code: "plugin_error" as RunErrorCode, reason: codeOf(e) }),
+  );
+}
+/** 受け取りの形を確かめる。形の違う物は plugin_error（黙って accepted にしない）。 */
+function normalizeReceipt(r: unknown, agentId?: string): SendReceipt {
+  if (isObj(r) && r.accepted === true && typeof r.queued === "boolean") {
+    const ref = isObj(r.ref) && Object.values(r.ref).every((v) => typeof v === "string") ? (r.ref as Record<string, string>) : undefined;
+    const base = ref ? { accepted: true as const, queued: r.queued, ref } : { accepted: true as const, queued: r.queued };
+    if (r.started === undefined) return base;
+    if (!(r.started instanceof Promise) && !(isObj(r.started) && typeof (r.started as { then?: unknown }).then === "function")) throw new AgentRuntimeError("plugin_error", "send returned an invalid receipt (started)", agentId);
+    return { ...base, started: normalizeStarted(r.started as Promise<unknown>, agentId) };
+  }
+  if (isObj(r) && r.accepted === false && typeof r.code === "string" && typeof r.reason === "string") return { accepted: false, code: r.code as RunErrorCode, reason: r.reason };
+  throw new AgentRuntimeError("plugin_error", "send returned an invalid receipt", agentId);
+}
+
 /**
  * plugin の handle の包み。次の事は plugin に任せず、ここで守る:
  *  - 終端（run_end）は必ず 1 回。2 回目以降と、終端の後の event は捨てる。終端無しで終わった・例外を投げた時は error の終端を作る。
@@ -91,6 +138,7 @@ export function guardHandle(inner: AgentHandle, signal: AbortSignal, opts: Guard
   const mode = opts.mode ?? "interactive";
   const graceMs = opts.closeGraceMs ?? DEFAULT_CLOSE_GRACE_MS;
   const maxBuffered = opts.maxBuffered ?? MAX_BUFFERED_EVENTS;
+  const sendTimeoutMs = opts.sendTimeoutMs ?? DEFAULT_SEND_TIMEOUT_MS;
   const startedAt = Date.now();
   const queue: RuntimeEvent[] = [];
   const waiters: Array<(r: IteratorResult<RuntimeEvent>) => void> = [];
@@ -99,6 +147,16 @@ export function guardHandle(inner: AgentHandle, signal: AbortSignal, opts: Guard
   let done = false; // 読む側が終端まで読んだ、またはやめた
   let closePromise: Promise<void> | null = null;
   let pluginIter: AsyncIterator<RuntimeEvent> | null = null;
+  // send の返事を待つ間に来た event は、返事の後に渡す（終端・問いの取り消しは止めない）。
+  let sending = 0;
+  const held: RuntimeEvent[] = [];
+  const sendTimers = new Set<ReturnType<typeof setTimeout>>(); // 終端で消す（返らない send の timer が process を引き止めない）
+  const flushHeld = () => {
+    if (sending > 0 || !held.length) return;
+    queue.push(...held.splice(0));
+    drain();
+    const r = resumePump; resumePump = null; r?.();
+  };
 
   const drain = () => {
     while (waiters.length && !done && queue.length) {
@@ -124,8 +182,11 @@ export function guardHandle(inner: AgentHandle, signal: AbortSignal, opts: Guard
     if (ended) return;
     ended = true;
     signal.removeEventListener("abort", onAbort);
+    for (const t of sendTimers) clearTimeout(t);
+    sendTimers.clear();
     opts.process?.fireExit();
     if (opts.process) opts.process.terminated = true;
+    queue.push(...held.splice(0));
     queue.push(end);
     drain();
     const r = resumePump; resumePump = null; r?.();
@@ -143,13 +204,16 @@ export function guardHandle(inner: AgentHandle, signal: AbortSignal, opts: Guard
     if (!pluginIter) return;
     try {
       while (!ended) {
-        while (!ended && queue.length >= maxBuffered) await new Promise<void>((r) => (resumePump = r));
+        while (!ended && queue.length + held.length >= maxBuffered) await new Promise<void>((r) => (resumePump = r));
         if (ended) return;
         const r = await pluginIter.next();
         if (ended) return;
         if (r.done) break;
         const ev = r.value;
         if (ev.kind === "run_end") { finish(normalizeEnd(ev, opts, startedAt)); return; }
+        // 溜めた物が残っている間は、送信中でなくても必ず後ろに積む（追い越さない）。取り消しも同じ。
+        // 送信中で溜めが空の時だけ、問いの取り消しは止めずに通す（追い越す相手が無い）。
+        if (held.length > 0 || (sending > 0 && !(ev.kind === "ask_resolved" && ev.decision === "cancelled"))) { held.push(ev); continue; }
         queue.push(ev);
         drain();
       }
@@ -181,11 +245,30 @@ export function guardHandle(inner: AgentHandle, signal: AbortSignal, opts: Guard
 
   const wrap = <T>(what: string, f: () => Promise<T>): Promise<T> => Promise.resolve().then(f).catch((e) => { throw wrapPluginError(e, what, opts.agentId); });
   return {
+    get capabilities() { return inner.capabilities; },
     events,
-    async send(input: RunInput) {
+    async send(input: RunInput): Promise<SendReceipt> {
       if (ended) throw new AgentRuntimeError("run_closed", "run already ended", opts.agentId);
       if (mode === "worker") throw new AgentRuntimeError("unsupported_mode", "worker run takes input only at start", opts.agentId);
-      await wrap("send", () => inner.send(input));
+      sending++;
+      try {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const sent = wrap("send", () => inner.send(input));
+        const timedOut = new Promise<"timeout">((res) => { timer = setTimeout(() => res("timeout"), sendTimeoutMs); sendTimers.add(timer); });
+        try {
+          const r = await Promise.race([sent, timedOut]);
+          if (r === "timeout") {
+            sent.catch(() => undefined); // 遅れた結末は捨てる（二重に返さない・送り直さない）
+            return { accepted: false, code: "timed_out", reason: "send outcome unknown (timed out); not retried" };
+          }
+          return normalizeReceipt(r, opts.agentId);
+        } finally { clearTimeout(timer); if (timer) sendTimers.delete(timer); }
+      } finally {
+        sending--;
+        // 流す時機: 返事を受けた側は microtask だけで続き（user_message 等）を出し終えるので、次の macrotask で流せば
+        // 時間に頼らず「受け手の継続の後」になる。溜めが残る間は新しい event も後ろに積むので順は崩れない。
+        setTimeout(flushHeld, 0);
+      }
     },
     async interrupt() {
       if (ended) return;
@@ -195,6 +278,11 @@ export function guardHandle(inner: AgentHandle, signal: AbortSignal, opts: Guard
       if (ended) throw new AgentRuntimeError("run_closed", "run already ended", opts.agentId);
       if (typeof inner.setModel !== "function") throw new AgentRuntimeError("unsupported_operation", "setModel is not supported", opts.agentId);
       await wrap("setModel", () => inner.setModel(modelValue));
+    },
+    async setPermissionMode(mode: string) {
+      if (ended) throw new AgentRuntimeError("run_closed", "run already ended", opts.agentId);
+      if (typeof inner.setPermissionMode !== "function") throw new AgentRuntimeError("unsupported_operation", "setPermissionMode is not supported", opts.agentId);
+      await wrap("setPermissionMode", () => inner.setPermissionMode(mode));
     },
     async close() {
       finish(cancelled("closed"));
@@ -207,22 +295,28 @@ export function guardInstance(manifest: AgentManifest, inst: AgentInstance, defa
   const id = manifest.id;
   return {
     probe: async (host) => {
-      try { return await inst.probe(host); } catch (e) { throw wrapPluginError(e, "probe", id); }
+      let r: ProbeResult;
+      try { r = await inst.probe(host); } catch (e) { throw wrapPluginError(e, "probe", id); }
+      if (r && r.available === true && r.catalog) {
+        try { return { ...r, catalog: validateCatalog(r.catalog) }; } catch (e) { try { logger?.warn("probe catalog is invalid (dropped)", { agentId: id, error: codeOf(e) }); } catch { /* 無視 */ } const { catalog: _drop, ...rest } = r; return rest; }
+      }
+      return r;
     },
     start(request, signal) {
       const caps = manifest.capabilities;
       if (request.mode !== "interactive" && request.mode !== "worker") throw new AgentRuntimeError("invalid_request", `unknown mode: ${String(request.mode)}`, id);
       if (request.mode === "interactive" && !caps.interactive) throw new AgentRuntimeError("unsupported_mode", `${id} is not interactive`, id);
       if (request.mode === "worker" && !caps.worker) throw new AgentRuntimeError("unsupported_mode", `${id} has no worker mode`, id);
+      if (request.mode === "interactive" && (request.input?.text !== "" || request.input?.attachments?.length)) throw new AgentRuntimeError("invalid_request", "interactive start takes no input (send it after start)", id);
       if (request.resumeRef && !caps.resume) throw new AgentRuntimeError("invalid_request", `${id} cannot resume`, id);
       if (request.outputSchema !== undefined) {
         const bad = findUnsupportedKeyword(request.outputSchema);
         if (bad) throw new AgentRuntimeError("invalid_request", `outputSchema: ${bad}`, id);
       }
-      const { hooks, state } = wrapHooks(request.hooks, logger);
+      const { hooks, state } = wrapHooks(request.hooks, logger, request.mode);
       let inner: AgentHandle;
       try { inner = inst.start({ ...request, hooks }, signal); } catch (e) { throw wrapPluginError(e, "start", id); }
-      return guardHandle(inner, signal, { mode: request.mode, outputSchema: request.outputSchema, process: state, closeGraceMs: request.closeGraceMs ?? defaultCloseGraceMs, agentId: id });
+      return guardHandle(inner, signal, { mode: request.mode, outputSchema: request.outputSchema, process: state, closeGraceMs: request.closeGraceMs ?? defaultCloseGraceMs, sendTimeoutMs: request.sendTimeoutMs, agentId: id });
     },
   };
 }
