@@ -8,6 +8,7 @@ import type { ServerLink } from "./server-link.js";
 import type { JsonListStore } from "./store.js";
 import { capSessionName } from "./session-name.js";
 import { serverAllowed } from "./project-settings.js";
+import { RemoteAgentRefusal, refusalMessage, stateOf as agentStateOf, toAgentSelection } from "./remote-agents.js";
 import type { CenterMemoryEvents } from "./memory-events.js";
 import type { WorkerTracker } from "./worker-ws.js";
 
@@ -231,6 +232,11 @@ export function createRemoteManager(opts: {
    * 無い・空の時は undefined（launch に項目を載せない）。分けられない時は投げる（launch を送らない）。省略時は載せない。
    */
   workerArgs?: () => string[] | undefined;
+  /**
+   * その session × server に保存した、リモートで動かすエージェントとモデル（2.5.0）。在る時の launch は、server-info を新しく聞いて照らし、使える時だけ agentSelection を付けて送る
+   * （center 共通の workerArgs と model は付けない）。照らせない時は 1 通も送らず RemoteAgentRefusal を投げる。無い時は今までの launch。
+   */
+  agentSelectionOf?: (owner: string, server: string) => { pluginId: string; modelId: string } | undefined;
   /** session が使ってよい server の指定（server の名前）。undefined = 全部。呼ぶたびに引くので、設定の更新はすぐ効く。 */
   serversOf?: (owner: string) => string[] | undefined;
   /** 外部記憶への書き込み（launch の送信・reply の送信）。省略時は何もしない。 */
@@ -462,12 +468,25 @@ export function createRemoteManager(opts: {
       const ws = opts.wsUrl();
       if (ws === undefined) throw new Error("launch を送れない: center の ws の宛先が決まらない（center に届く address の候補が 0 個。loopback で待ち受けていて、別の機械から届く address が無い）");
       const parentId = capSessionName(input.owner);
+      // 保存した選択が在る時: 起動の直前に server-info を新しく聞いて照らす（控えで済ませない）。照らせなければ送らない
+      const picked = opts.agentSelectionOf?.(input.owner, input.server);
+      let agentSelection: ReturnType<typeof toAgentSelection> | undefined;
+      if (picked !== undefined) {
+        if (model !== undefined) throw new RemoteAgentRefusal("model-conflict", `server「${input.server}」にはこの session のエージェントの選択（${picked.pluginId} / ${picked.modelId}）が在るので、model の引数は付けられない（どちらも無視しない）。model を外すか、選択を消す`);
+        const info = await link.freshServerInfo(input.server);
+        const state = info === undefined ? ("unreachable" as const) : agentStateOf(info.workerCapabilities, picked);
+        if (state !== "usable") {
+          log(`remote launch を止めた: parent-id=${parentId} server=${input.server} reason=${state}`);
+          throw new RemoteAgentRefusal(state, refusalMessage(state, input.server, picked));
+        }
+        agentSelection = toAgentSelection(picked);
+      }
       const schema = opts.schema?.();
-      const workerArgs = opts.workerArgs?.();
+      const workerArgs = agentSelection === undefined ? opts.workerArgs?.() : undefined;
       const center = opts.center?.();
       // 候補が 2 個以上の時、旧い server（ws 1 個）と schema の URL が使う host を log に残す（publicHost が無ければ候補の先頭。先頭は interface の並び次第）
       if (center !== undefined && center.hosts.length >= 2) log(`launch の ws・schema の host: ${hostOfUrl(ws)}（候補 ${center.hosts.length} 個: ${center.hosts.join(", ")}。旧い server と schema はこの 1 個だけを使う）`);
-      await link.launch(input.server, { parentId, ...(model !== undefined ? { model } : {}), prompt: input.prompt, ws, ...(center !== undefined ? { center } : {}), ...(schema !== undefined ? { schema } : {}), ...(workerArgs !== undefined ? { workerArgs } : {}) });
+      await link.launch(input.server, { parentId, ...(model !== undefined ? { model } : {}), prompt: input.prompt, ws, ...(center !== undefined ? { center } : {}), ...(schema !== undefined ? { schema } : {}), ...(workerArgs !== undefined ? { workerArgs } : {}), ...(agentSelection !== undefined ? { agentSelection } : {}) });
       let rec = find(input.owner, input.server);
       if (!rec) {
         rec = { remote_id: remoteIdOf(parentId, input.server), session: input.owner, server: input.server, serverName: input.server, ...(model !== undefined ? { model } : {}), createdAt: new Date(nowMs()).toISOString() };

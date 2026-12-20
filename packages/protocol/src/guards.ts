@@ -16,8 +16,18 @@ import type {
   ServerInfoReply,
   ServerMessage,
   StopMessage,
+  AgentSelection,
+  AgentSelectionRejectReason,
+  WorkerCapabilities,
 } from "./envelope.js";
-import { isValidModel } from "./server.js";
+import {
+  CAPABILITY_LABEL_MAX_LENGTH,
+  CAPABILITY_MAX_AGENTS,
+  CAPABILITY_MAX_MODELS,
+  isValidModel,
+  isValidModelId,
+  isValidPluginId,
+} from "./server.js";
 
 /** Version string of server-info's answer: x.y.z. */
 export const SERVER_VERSION_PATTERN = /^\d+\.\d+\.\d+$/;
@@ -65,11 +75,10 @@ export function isWorkerArgs(v: unknown): v is string[] {
   return Array.isArray(v) && v.every((a) => typeof a === "string" && !a.includes("\0"));
 }
 
-/**
- * `center` is not checked here: a launch whose `center` has another shape is still a launch (the receiver checks it with isCenterEndpoint and falls back to `ws`).
- * A launch whose `workerArgs` has another shape is not a launch (like `model` and `schema`: they end up in the worker's arguments).
- */
-export function isLaunchMessage(v: unknown): v is LaunchMessage {
+const SELECTION_KEYS = new Set(["version", "pluginId", "modelId", "agentOptions"]);
+
+/** The fields of a launch other than `agentSelection` (the shape of 2.4.0). */
+function hasLaunchBase(v: unknown): v is Record<string, unknown> {
   return (
     isRecord(v) &&
     isBase(v, "invoke", "launch") &&
@@ -80,6 +89,62 @@ export function isLaunchMessage(v: unknown): v is LaunchMessage {
     (v.schema === undefined || isSchemaDiscovery(v.schema)) &&
     (v.workerArgs === undefined || isWorkerArgs(v.workerArgs))
   );
+}
+
+/**
+ * `agentSelection` of launch (2.5.0): `{ version: 1, pluginId, modelId, agentOptions?: {} }`. Returns the selection, or why it is refused.
+ * Order: not an object -> malformed; `version` is not 1 -> unsupported-version (a later version may have other keys);
+ * an unknown key (including `__proto__`), a bad id or a non-empty / non-object `agentOptions` -> malformed.
+ * The conflict with `model` / `workerArgs` is judged by classifyLaunch.
+ */
+export function parseAgentSelection(v: unknown): { ok: true; selection: AgentSelection } | { ok: false; reason: AgentSelectionRejectReason } {
+  if (!isRecord(v)) return { ok: false, reason: "malformed" };
+  if (v.version !== 1) return { ok: false, reason: Object.hasOwn(v, "version") && typeof v.version === "number" ? "unsupported-version" : "malformed" };
+  if (!Object.keys(v).every((k) => SELECTION_KEYS.has(k))) return { ok: false, reason: "malformed" };
+  if (!isValidPluginId(v.pluginId) || !isValidModelId(v.modelId)) return { ok: false, reason: "malformed" };
+  if (Object.hasOwn(v, "agentOptions") && !(isRecord(v.agentOptions) && Object.keys(v.agentOptions).length === 0)) {
+    return { ok: false, reason: "malformed" };
+  }
+  return { ok: true, selection: v as unknown as AgentSelection };
+}
+
+/** What a launch-shaped message is (2.5.0). */
+export type LaunchClassification =
+  | { kind: "launch"; message: LaunchMessage }
+  | { kind: "invalid-selection"; parentId: string; reason: AgentSelectionRejectReason }
+  | { kind: "not-launch" };
+
+/**
+ * Read a message as a launch. A launch whose other fields are fine and that has `agentSelection` in an invalid shape / version / with `model` or `workerArgs`
+ * is `invalid-selection` (the server answers the parent `parentId` with a failure and `reason`; it never runs it as an old launch).
+ * Anything that is not a launch by the 2.4.0 rules is `not-launch`, as before.
+ */
+export function classifyLaunch(v: unknown): LaunchClassification {
+  if (!hasLaunchBase(v)) return { kind: "not-launch" };
+  if (!Object.hasOwn(v, "agentSelection")) return { kind: "launch", message: v as unknown as LaunchMessage };
+  const parentId = v["parent-id"] as string;
+  const sel = parseAgentSelection(v.agentSelection);
+  if (!sel.ok) return { kind: "invalid-selection", parentId, reason: sel.reason };
+  if (v.model !== undefined || v.workerArgs !== undefined) return { kind: "invalid-selection", parentId, reason: "legacy-conflict" };
+  return { kind: "launch", message: v as unknown as LaunchMessage };
+}
+
+/**
+ * `center` is not checked here: a launch whose `center` has another shape is still a launch (the receiver checks it with isCenterEndpoint and falls back to `ws`).
+ * A launch whose `workerArgs` has another shape is not a launch (like `model` and `schema`: they end up in the worker's arguments).
+ * A launch with an invalid `agentSelection` is not a launch here either; use classifyLaunch / parseLaunch to tell it from a non-launch.
+ */
+export function isLaunchMessage(v: unknown): v is LaunchMessage {
+  return classifyLaunch(v).kind === "launch";
+}
+
+/** Parse message text as a launch (classifyLaunch); non-JSON is `not-launch`. */
+export function parseLaunch(text: string): LaunchClassification {
+  try {
+    return classifyLaunch(JSON.parse(text.trim()));
+  } catch {
+    return { kind: "not-launch" };
+  }
 }
 
 export function isStopMessage(v: unknown): v is StopMessage {
@@ -211,4 +276,45 @@ export function parseCenterInfoRequest(text: string): CenterInfoRequest | undefi
   } catch {
     return undefined;
   }
+}
+
+/** `workerCapabilities` of server-info (2.5.0). Each id is valid and unique; `defaultModelId` is in `models`; label is 1-200 characters; at most 16 agents and 64 models each. Other keys are refused. */
+export function isWorkerCapabilities(v: unknown): v is WorkerCapabilities {
+  if (!isRecord(v) || v.launchSchemaVersion !== 1 || !Array.isArray(v.agents) || v.agents.length > CAPABILITY_MAX_AGENTS) return false;
+  if (!Object.keys(v).every((k) => k === "launchSchemaVersion" || k === "agents")) return false;
+  const seen = new Set<string>();
+  for (const a of v.agents) {
+    if (!isRecord(a) || !Object.keys(a).every((k) => k === "pluginId" || k === "models" || k === "defaultModelId")) return false;
+    if (!isValidPluginId(a.pluginId) || seen.has(a.pluginId)) return false;
+    seen.add(a.pluginId);
+    if (!Array.isArray(a.models) || a.models.length > CAPABILITY_MAX_MODELS) return false;
+    const ids = new Set<string>();
+    for (const m of a.models) {
+      if (!isRecord(m) || !Object.keys(m).every((k) => k === "modelId" || k === "label")) return false;
+      if (!isValidModelId(m.modelId) || ids.has(m.modelId)) return false;
+      ids.add(m.modelId);
+      if (!nonEmpty(m.label) || m.label.length > CAPABILITY_LABEL_MAX_LENGTH) return false;
+    }
+    if (a.defaultModelId !== undefined && !(typeof a.defaultModelId === "string" && ids.has(a.defaultModelId))) return false;
+  }
+  return true;
+}
+
+/** Result of checkAgentSelection. `unsupported-server` is judged by the sender only and never goes on the wire. */
+export type AgentSelectionCheck =
+  | { ok: true }
+  | { ok: false; reason: "unsupported-server" | Extract<AgentSelectionRejectReason, "unknown-plugin" | "unknown-model"> };
+
+/**
+ * Can this selection be sent to / run by the server with these capabilities? The Center calls it before sending (with the server-info's
+ * `workerCapabilities`), the Server calls it on receipt (with its own). `capabilities` absent or malformed (a server older than 2.5.0)
+ * = `unsupported-server`: do not send. Never rewrite an explicit selection into an old launch (`model`); only a launch without selection is sent as before.
+ * `unknown-plugin`: pluginId is not in `agents` (the list has only usable agents). `unknown-model`: modelId is not in that agent's `models`.
+ */
+export function checkAgentSelection(capabilities: unknown, selection: AgentSelection): AgentSelectionCheck {
+  if (!isWorkerCapabilities(capabilities)) return { ok: false, reason: "unsupported-server" };
+  const agent = capabilities.agents.find((a) => a.pluginId === selection.pluginId);
+  if (!agent) return { ok: false, reason: "unknown-plugin" };
+  if (!agent.models.some((m) => m.modelId === selection.modelId)) return { ok: false, reason: "unknown-model" };
+  return { ok: true };
 }

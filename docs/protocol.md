@@ -12,7 +12,7 @@ This document covers the messenger protocol `bantou` and agent ↔ center
 ## Messenger protocol `bantou`
 
 The protocol definition is `packages/protocol/messenger/protocol.json`
-and `PROTOCOL.md`. It is the agent-messenger protocol version (`2.3.0`).
+and `PROTOCOL.md`. It is the agent-messenger protocol version (`2.5.0`).
 Changing the definition needs a new protocol
 `version` (same name and version with other content is `PROTOCOL_CONFLICT`).
 
@@ -127,3 +127,13 @@ Session login (`session_login` `{ name }` → `{ name, loginUrl }`, `session_log
 types `/login` into the session's pty and waits for the URL, then for the result; see `packages/center/README.md`.
 The center's `GET /events` reports `{"reason":"changed","name"}` when `auth` / `loginUrl` / `loginError` change.
 
+
+### 2.5.0: `agentSelection` of launch, `workerCapabilities` of server-info (Issue #42)
+
+Adds only optional items. Spec of record: `packages/protocol/messenger/PROTOCOL.md`; types and guards in `packages/protocol/src`. 2.4.0's definition and hash are unchanged.
+
+- server-info `workerCapabilities?: { launchSchemaVersion: 1, agents: [{ pluginId, models: [{ modelId, label }], defaultModelId? }] }`. Only what the server can use now, `agents` in pluginId order, `models` in the catalog's order. No credential, external path or process setup. `defaultModelId` is in `models`; ids are valid and unique. Absent = a server older than 2.5.0.
+- launch `agentSelection?: { version: 1, pluginId, modelId, agentOptions?: {} }`. Both ids required; `agentOptions` only empty; unknown keys, `version` other than 1, and `model` / `workerArgs` together with it are refused. No place for raw CLI arguments, env, executable path, credential or permission. A launch without `agentSelection` is the 2.4.0 launch, same meaning.
+- **A present but invalid `agentSelection` is never run as an old launch.** `classifyLaunch(v)` / `parseLaunch(text)` return `launch` / `invalid-selection { parentId, reason }` / `not-launch`. The server answers the parent `parentId` with a failure and `reason` (`AgentSelectionRejectReason`): `malformed`, `unsupported-version`, `unknown-plugin`, `unavailable-plugin`, `unknown-model`, `legacy-conflict`. The guard returns `malformed` / `unsupported-version` / `legacy-conflict`; `checkAgentSelection` returns `unknown-plugin` / `unknown-model`; `unavailable-plugin` is for the server when a listed plugin cannot start. `isLaunchMessage` / `parseServerMessage` are false / `undefined` for an invalid selection (as for any non-launch), so a server that wants to answer must use `parseLaunch`.
+- `checkAgentSelection(capabilities, selection)` → `{ ok: true }` or `{ ok: false, reason }`, used by the center before sending and by the server on receipt. `capabilities` absent or malformed (an old server) → `unsupported-server`: do not send. **An explicit selection is never rewritten into `model`**; only a launch without selection is sent in the old form.
+- Compatibility: an older server (2.3.0 / 2.4.0) does not refuse a launch with `agentSelection`: it reads it as a launch, ignores the item and runs Claude. So the center sends it only after server-info showed the pair in `workerCapabilities`. An older reader of server-info ignores `workerCapabilities`. Checked in `packages/protocol/test/compat.test.mjs` with `test/fixtures/v2.3.0` / `v2.4.0`.

@@ -86,6 +86,18 @@ export interface SavedSession {
    * 「assistant の text で終わっていれば正常」の判定を外して interrupted を足し、使ったら消す。無ければ今の判定。古い版の center は未知の項目として無視する。
    */
   turnCut?: true;
+  /**
+   * リモートの Server で動かすエージェントとモデル（server ごとに 1 件まで）。ローカルの agent / agentConfig とは別の項目で、互いに影響しない。
+   * 無ければ今までの動き。前の版は未知の項目として保持するだけ。動いている worker には効かず、次の起動から効く。
+   */
+  remoteAgents?: RemoteAgentRef[];
+}
+
+/** 保存した、server ごとの選択（server = settings.servers と同じ識別子）。 */
+export interface RemoteAgentRef {
+  server: string;
+  pluginId: string;
+  modelId: string;
 }
 
 /** スリープの引継ぎの参照。stored = memory は外部記憶（id で読む）、file は center の引継ぎの file（session ごと。id 一致を確かめて読む）。 */
@@ -233,6 +245,10 @@ export interface SessionManager {
    * model はここでは扱わない（setModel）。その session の部品に無い鍵・選択肢に無い値は断る。
    */
   setAgentOption(name: string, key: string, value: string | null): Promise<SessionInfo>;
+  /** session の remoteAgents（無ければ空）。 */
+  remoteAgentsOf(name: string): RemoteAgentRef[];
+  /** server の選択を保存（ref）・消す（ref が null で server だけ）。ローカルの設定は変えない。変更は session の updated event で知らせる。 */
+  setRemoteAgent(name: string, server: string, ref: { pluginId: string; modelId: string } | null): Promise<RemoteAgentRef[]>;
   delete(name: string): Promise<{ name: string; deleted: true }>;
   /**
    * session を止めて眠らせる primitive（claude の process を止める。設定・remote の記録は残す）。session_create で作った session のみ。眠っている session には何もしない。
@@ -2199,6 +2215,28 @@ export function createSessionManager(opts: {
           return { ...current(), modelRestarted: false, modelRestartReason: reason };
         }
         return { ...current(), modelRestarted: true, modelRestartReason: null };
+      }),
+
+    remoteAgentsOf: (name) => (saved.get(name)?.remoteAgents ?? []).map((r) => ({ ...r })),
+
+    setRemoteAgent: (name, server, ref) =>
+      serial(async () => {
+        const rec = savedOrThrow(name);
+        const prev = rec.remoteAgents;
+        const rest = (prev ?? []).filter((r) => r.server !== server);
+        const next = ref === null ? rest : [...rest, { server, pluginId: ref.pluginId, modelId: ref.modelId }];
+        if (next.length > 0) rec.remoteAgents = next;
+        else delete rec.remoteAgents;
+        try {
+          await persist();
+        } catch (e) {
+          if (prev) rec.remoteAgents = prev;
+          else delete rec.remoteAgents;
+          throw new Error(`状態ファイルに保存できない: ${(e as Error).message}`);
+        }
+        opts.events?.publish({ reason: "updated", name });
+        log(`session の remote の agent: ${name} server=${server} ${ref === null ? "を消した" : "を保存"}`);
+        return next.map((r) => ({ ...r }));
       }),
 
     setAgentOption: (name, key, value) =>
