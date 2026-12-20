@@ -1,6 +1,0 @@
-
-Running 2 tests using 1 worker
-
-TABS ?
-RESULT phone released after-saved-notice: missing 1/10 refused=[["subscription SessionsChanged { sessionsChanged { r",1],["query NamedAgents($refreshVersions: Boolean) { nam",2],["query Sessions { sessions { reachable reason sessi",2]]
-  ✘  1 [phone] › e2e/settings-agents-tab.shared.ts:13:7 › phone released after-saved-notice: the agents tab is found after saving x10 (1.0m)
