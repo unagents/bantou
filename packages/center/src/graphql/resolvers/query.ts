@@ -125,6 +125,26 @@ export const queryResolvers: Record<string, Resolver> = {
 
   serverMaxParallel: (_p, _a, { services }) => services.link.listMaxParallel(),
 
+  remoteAgentServers: async (_p, _a, { services }) => {
+    try {
+      if (!services.remoteAgents) throw new Error("remoteAgents が使えない");
+      const r = await services.remoteAgents.servers();
+      return {
+        brokerError: r.brokerError,
+        servers: r.servers.map((e) => ({
+          name: e.name,
+          connected: e.connected,
+          state: e.state,
+          version: e.version,
+          agents: e.capabilities?.agents.map((a) => ({ pluginId: a.pluginId, models: a.models, defaultModelId: a.defaultModelId ?? null })) ?? null,
+          message: e.message,
+        })),
+      };
+    } catch (e) {
+      return fail(e);
+    }
+  },
+
   rcStatus: (_p, _a, { services }) => services.supervisor.list(),
 
   // GET /sessions/<n>/output?after= の取り直し。購読は同期で続きを渡すので、集めてすぐ外す

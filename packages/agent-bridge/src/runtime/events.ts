@@ -69,5 +69,11 @@ export type RunEnd = {
  */
 export type ProviderSessionBody = { kind: "provider_session"; id: string; prev: string | null };
 
-/** plugin が流し、handle.events に出る物。 */
-export type RuntimeEvent = ConversationEventBody | ProviderSessionBody | RunEnd;
+/**
+ * 許可の問いを出した所の印。plugin は、問い（deps.approval。`inOrder: true`）を呼ぶ直前に同じ askId で流す。
+ * 包みが受け取り、印より前の event を host が読み終えた所で、問いを host に渡す（host の events には出ない）。
+ */
+export type AskOrderMark = { kind: "ask_order"; askId: string };
+
+/** plugin が流し、handle.events に出る物（ask_order は包みが取る）。 */
+export type RuntimeEvent = ConversationEventBody | ProviderSessionBody | AskOrderMark | RunEnd;

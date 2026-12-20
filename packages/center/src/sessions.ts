@@ -9,6 +9,7 @@ import { z } from "zod";
 import { createBufferBudget, type BufferBudget } from "./conversation/buffer-budget.js";
 import { createConversationHub, type ConversationHub } from "./conversation/conversation-hub.js";
 import { closeOpenTurn } from "./conversation/interrupted-turn.js";
+import { editRemoteAgents, readRemoteAgents, type RemoteAgentRecord, type RemoteAgentRef } from "./remote-agent-record.js";
 import { createProcessGuard, lockFileIn, type ProcessGuard } from "./conversation/process-guard.js";
 import { createConversationAgentEvents } from "./conversation/agent-events.js";
 import type { CodexInteractiveDeps } from "@agent-hand/bantou-agent-bridge/plugins/codex";
@@ -86,6 +87,12 @@ export interface SavedSession {
    * 「assistant の text で終わっていれば正常」の判定を外して interrupted を足し、使ったら消す。無ければ今の判定。古い版の center は未知の項目として無視する。
    */
   turnCut?: true;
+  /**
+   * リモートの Server で動かすエージェントとモデル（server ごとに 1 件まで）。ローカルの agent / agentConfig とは別の項目で、互いに影響しない。
+   * 無ければ今までの動き。前の版は未知の項目として保持するだけ。動いている worker には効かず、次の起動から効く。
+   * 手で書いた file では形が違い得るので、読む時は必ず readRemoteAgents を通す。
+   */
+  remoteAgents?: RemoteAgentRef[];
 }
 
 /** スリープの引継ぎの参照。stored = memory は外部記憶（id で読む）、file は center の引継ぎの file（session ごと。id 一致を確かめて読む）。 */
@@ -233,6 +240,15 @@ export interface SessionManager {
    * model はここでは扱わない（setModel）。その session の部品に無い鍵・選択肢に無い値は断る。
    */
   setAgentOption(name: string, key: string, value: string | null): Promise<SessionInfo>;
+  /** session の remoteAgents の読み（読めない記録も「無し」にせず、在る事を返す）。起動・表示の判断はこれを使う。 */
+  remoteAgentRecordOf(name: string): RemoteAgentRecord;
+  /** その中の、読めた選択だけ。 */
+  remoteAgentsOf(name: string): RemoteAgentRef[];
+  /**
+   * server の選択を保存（ref）・消す（ref が null。server が空文字 = どの server の物か読めない記録を消す）。ほかの server の項目と読めない項目はそのまま残す。ローカルの設定は変えない。
+   * 変更は session の updated event で知らせる（消す物が無ければ、保存も event も無い）。
+   */
+  setRemoteAgent(name: string, server: string, ref: { pluginId: string; modelId: string } | null): Promise<RemoteAgentRef[]>;
   delete(name: string): Promise<{ name: string; deleted: true }>;
   /**
    * session を止めて眠らせる primitive（claude の process を止める。設定・remote の記録は残す）。session_create で作った session のみ。眠っている session には何もしない。
@@ -469,6 +485,8 @@ export function createSessionManager(opts: {
   const convStopSeq = new Map<string, number>();
   /** E1i low: 会話の起動が失敗した理由の種類（supervisor の start の reason。resume の失敗の判定に文言でなくこれを使う）。 */
   const convFailKind = new Map<string, string>();
+  /** center が会話の process を止めている間の session（その間に切れた turn は、agent・利用者の中断と分けて知らせる） */
+  const convStopping = new Set<string>();
   /** 新しい claude の session を supervisor で起こす（会話の session だけ。resumeSessionId が在れば --resume でその会話に戻る）。 */
   /** 一時チャット（sub）。rec・一覧・保存・通知・activity には出ない（center の memory 内だけ）。 */
   const tempChats: TempChats = createTempChats({
@@ -531,7 +549,7 @@ export function createSessionManager(opts: {
     // L1: conversationLaunch が出した BANTOU_SESSION_TOKEN（止める時に revoke する）
     if (spec) conv.tokens.add(rec.name);
     // B15: supervisor の状態と hub の event から今の AgentEvent を作り、daemon の購読者へ流す
-    const bridge = createConversationAgentEvents({ publish: (evs) => opts.onConversationAgentEvents?.(rec.name, evs) });
+    const bridge = createConversationAgentEvents({ publish: (evs) => opts.onConversationAgentEvents?.(rec.name, convStopping.has(rec.name) ? evs.map((e) => (e.type === "turn-ended" && e.outcome === "aborted" ? { ...e, stopped: true as const } : e)) : evs) });
     conv.unsub.get(rec.name)?.();
     conv.startedAt.set(rec.name, new Date().toISOString());
     opts.onUsageEpoch?.(rec.name);
@@ -667,7 +685,8 @@ export function createSessionManager(opts: {
     conv.brokers.get(name)?.cancelAll();
     conv.brokers.delete(name);
     if (s) {
-      await s.stop();
+      convStopping.add(name);
+      try { await s.stop(); } finally { convStopping.delete(name); }
       // R35 L1: 止めている間に新しい supervisor が入った（直列化された start の restartFresh・wake）なら、名前の entry・token・購読・broker・原因は新しい方の物。
       // 名前だけで消すと新しい process が追跡から外れる（止められない）。ここで置いた原因だけを外して戻る
       if (conv.sessions.get(name) !== s) {
@@ -1553,6 +1572,19 @@ export function createSessionManager(opts: {
       log(`引継ぎが渡らないまま claude が終わったので、眠りに戻した（引継ぎは残す）: ${name}`);
     });
 
+  /** 読めない remoteAgents を log に出した session（1 回だけ出す）。 */
+  const badRemoteAgents = new Set<string>();
+  const remoteAgentRecord = (rec: SavedSession | undefined): RemoteAgentRecord => {
+    const r = readRemoteAgents(rec?.remoteAgents);
+    const bad = r.items.filter((i) => i.ref === undefined).length;
+    if (rec !== undefined && (r.nameless || bad > 0) && !badRemoteAgents.has(rec.name)) {
+      badRemoteAgents.add(rec.name);
+      log(`session の remote の agent の記録に読めない物が在る（${r.nameless ? "どの server の物か読めないので、この session の remote の起動は全部断る" : `${bad} 件の server への起動を断る`}）: ${rec.name}`);
+    }
+    return r;
+  };
+  const remoteAgentRefs = (rec: SavedSession | undefined): RemoteAgentRef[] => remoteAgentRecord(rec).items.flatMap((i) => (i.ref ? [i.ref] : []));
+
   const savedOrThrow = (name: string): SavedSession => {
     const rec = saved.get(name);
     if (rec) return rec;
@@ -2200,6 +2232,31 @@ export function createSessionManager(opts: {
           return { ...current(), modelRestarted: false, modelRestartReason: reason };
         }
         return { ...current(), modelRestarted: true, modelRestartReason: null };
+      }),
+
+    remoteAgentRecordOf: (name) => remoteAgentRecord(saved.get(name)),
+    remoteAgentsOf: (name) => remoteAgentRefs(saved.get(name)),
+
+    setRemoteAgent: (name, server, ref) =>
+      serial(async () => {
+        const rec = savedOrThrow(name);
+        const prev: unknown = rec.remoteAgents;
+        const next = editRemoteAgents(prev, server, ref);
+        if (next === prev) return remoteAgentRefs(rec);
+        const put = (v: unknown): void => {
+          if (v === undefined) delete rec.remoteAgents;
+          else rec.remoteAgents = v as RemoteAgentRef[];
+        };
+        put(next);
+        try {
+          await persist();
+        } catch (e) {
+          put(prev);
+          throw new Error(`状態ファイルに保存できない: ${(e as Error).message}`);
+        }
+        opts.events?.publish({ reason: "updated", name });
+        log(`session の remote の agent: ${name} server=${server === "" ? "（読めない記録）" : server} ${ref === null ? "を消した" : "を保存"}`);
+        return remoteAgentRefs(rec);
       }),
 
     setAgentOption: (name, key, value) =>

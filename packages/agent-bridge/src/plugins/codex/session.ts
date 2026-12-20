@@ -1,5 +1,5 @@
 /**
- * codex の対話の session（center の codex-conversation-supervisor から割った、plugin の側）。動きは変えない。
+ * codex の対話の session（app-server の process・thread・turn・起こし直し）。hub・保存・画面の状態は持たない。
  *   持つ物: app-server の起動・initialize・thread/start（resume）・turn/start・turn/steer・turn/interrupt・通知の正規化・
  *           許可の問い → 1 つの関数（`hooks.ask`）への変換と返事・取り消し・app-server が落ちた時の 1 回の起こし直し・状態（busy / ready）。
  *   持たない物（center か呼び手）: hub・ask-broker・添付の保存・process-guard・session の一覧と保存・状態の表示。呼び手は `hooks` で受ける。
@@ -102,6 +102,11 @@ export interface CodexSession {
   readonly restarts: number;
   readonly turnId: string | null;
 }
+
+/** 失敗の知らせに添える理由（答えの種類だけの語を、そのまま画面へ出さない） */
+const failureReason = (r: { message?: string; rpcKind?: string }): string | undefined =>
+  r.rpcKind === "timeout" ? "codex の答えが時間内に来ない" : r.rpcKind === "exited" ? "codex が途中で終わった" : r.message;
+const withReason = (text: string, reason: string | undefined): string => (reason ? `${text}（${reason}）` : text);
 
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -262,7 +267,7 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
     const r = await launch(sessionId);
     if (stopping) return;
     if (!r.ok) {
-      await fail("restart_failed", "codex の起こし直しに失敗しました");
+      await fail("restart_failed", withReason("codex の起こし直しに失敗しました", failureReason(r)));
       return;
     }
     setState("ready");
@@ -318,8 +323,9 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
       const r = await launch(o.resumeThreadId ?? null);
       if (stopping) return { ok: false, reason: "state" };
       if (!r.ok) {
-        await fail(r.reason === "spawn" ? "spawn_failed" : "initialize_failed", "codex の起動に失敗しました");
-        return r;
+        const message = failureReason(r);
+        await fail(r.reason === "spawn" ? "spawn_failed" : "initialize_failed", withReason("codex の起動に失敗しました", message));
+        return { ...r, message };
       }
       setState("ready");
       return { ok: true };

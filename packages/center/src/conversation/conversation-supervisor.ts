@@ -2,12 +2,12 @@
  * 会話 1 つの管理の、外から見える形（型だけ）。作るのは `agent-conversation.ts`（Claude・Codex・一時チャット。契約の plugin の上）と
  * `agents/jai/supervisor.ts`。使う側（sessions・GraphQL・temp・agent-events）はこの型だけを見る。
  */
-import type { HandleCapabilities } from "@agent-hand/bantou-agent-bridge/runtime";
+import type { HandleCapabilities, RunErrorCode } from "@agent-hand/bantou-agent-bridge/runtime";
 import type { UserAttachment } from "./attachment-input.js";
 import type { ClientRef } from "./types.js";
 
 export type SupervisorState = "starting" | "ready" | "busy" | "stopped" | "failed";
-export type SupervisorStartResult = { ok: true } | { ok: false; reason: "running" | "locked" | "spawn" | "initialize" | "state" | "gate"; message?: string };
+export type SupervisorStartResult = { ok: true } | { ok: false; reason: "running" | "locked" | "spawn" | "initialize" | "state" | "gate"; message?: string; /** 失敗の種類（契約の error の code。分かる時だけ） */ code?: RunErrorCode };
 
 /** 操作（interrupt・setModel・setPermissionMode）の結果。投げずに型どおりの値で返す。 */
 export type ControlResult<T = unknown> =

@@ -589,3 +589,76 @@ test("2.4.0 変える口: 答えが来なければ時間切れの error", async 
   assert.equal(client.sent.length, 1);
   await link.close();
 });
+
+// ---- protocol 2.5.0: 能力（workerCapabilities）。控えで済ませない ----
+
+const CAPS25 = { launchSchemaVersion: 1, agents: [{ pluginId: "claude", models: [{ modelId: "opus", label: "Opus" }], defaultModelId: "opus" }] };
+const infoWithCaps = (version: string, caps: unknown): string => JSON.stringify({ protocol: "bantou", callType: "status", order: "server-info", version, workerCapabilities: caps });
+
+test("2.5.0 freshServerInfo: 聞いた相手の id からの答えだけを返す。答えが無ければ訳つきの ok:false（控えを返さない。能力は控えない）", async () => {
+  const { link, client } = setup([peer("s")]);
+  await link.connect();
+  client.inbound({ from_id: "id-s", from_name: "s", text: infoWithCaps("2.5.0", CAPS25) });
+  assert.equal(link.serverInfoOf("s")?.workerCapabilities, undefined, "能力は控えない");
+  assert.equal(link.serverInfoOf("s")?.version, "2.5.0", "版は控える");
+  const silent = await link.freshServerInfo("s", 20);
+  assert.ok(!silent.ok && /答えが .* 秒の内に無い/.test(silent.why), "時間切れ = 不達");
+  const p = link.freshServerInfo("s", 1000);
+  await tick();
+  client.inbound({ from_id: "id-other", from_name: "s", text: infoWithCaps("9.9.9", CAPS25) });
+  client.inbound({ from_name: "s", text: infoWithCaps("9.9.8", CAPS25) });
+  client.inbound({ from_id: "id-s", from_name: "s", text: infoWithCaps("2.5.1", { ...CAPS25, agents: [] }) });
+  const got = await p;
+  assert.ok(got.ok);
+  assert.deepEqual([got.peerId, got.info.version, got.info.workerCapabilities], ["id-s", "2.5.1", { ...CAPS25, agents: [] }]);
+  await link.close();
+});
+
+test("2.5.0 freshServerInfo・peerOf: どの相手か決まらなければ、名前のまま送らずに本当の訳を返す（居ない・別の host に 2 つ・broker に聞けない・送れない）", async () => {
+  const { link, client } = setup([]);
+  await link.connect();
+  const why = async (): Promise<string> => {
+    const [a, b] = [await link.freshServerInfo("s", 20), await link.peerOf("s")];
+    assert.ok(!a.ok && !b.ok);
+    assert.equal(a.why, b.why);
+    return a.why;
+  };
+  assert.match(await why(), /表に居ない/);
+  client.peers = [{ ...peer("s", "a"), hostname: "h1" }, { ...peer("s", "b"), hostname: "h2" }];
+  assert.match(await why(), /別の host に複数在る.*h1, h2/);
+  client.peers = undefined;
+  assert.match(await why(), /broker に聞けない: BROKER_UNSUPPORTED/);
+  assert.equal(client.sent.length, 0);
+  client.peers = [peer("s")];
+  client.failSend = true;
+  const r = await link.freshServerInfo("s", 20);
+  assert.ok(!r.ok && /送れない: send failed/.test(r.why));
+  assert.deepEqual(await link.peerOf("s"), { ok: true, peerId: "id-s" });
+  await link.close();
+});
+
+test("launch: 相手の id を渡すと、名前から引き直さずにその id だけに送る。本文は id を渡さない時と同じ", async () => {
+  const { link, client } = setup([peer("srv", "id-new")]);
+  await link.connect();
+  const input = { parentId: "pm1-cap", prompt: "p", ws: "ws://h/ws/worker" };
+  await link.launch("srv", input, "id-checked");
+  assert.deepEqual(client.listCalls, []);
+  await link.launch("srv", input);
+  assert.deepEqual(client.sent.map((s) => s.to), ["id-checked", "id-new"]);
+  assert.equal(client.sent[0]!.text, client.sent[1]!.text);
+  assert.deepEqual(client.sent[0]!.meta, client.sent[1]!.meta);
+  await link.close();
+});
+
+test("2.5.0 listCapabilities: known / unsupported（能力なし）/ unknown（切れた・答えが無い）。切れた server の能力は出さない", async () => {
+  const { link, client } = setup([peer("new"), peer("old"), peer("mute")]);
+  await link.connect();
+  client.inbound({ from_name: "gone", text: infoWithCaps("2.5.0", CAPS25) });
+  const p = link.listCapabilities({ timeoutMs: 100 });
+  await tick();
+  client.inbound({ from_id: "id-new", from_name: "new", text: infoWithCaps("2.5.0", CAPS25) });
+  client.inbound({ from_id: "id-old", from_name: "old", text: infoReply("2.4.0", MP) });
+  const l = await p;
+  assert.deepEqual(l.servers.map((s) => [s.name, s.connected, s.state, s.capabilities !== null]), [["gone", false, "unknown", false], ["mute", true, "unknown", false], ["new", true, "known", true], ["old", true, "unsupported", false]]);
+  await link.close();
+});

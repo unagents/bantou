@@ -248,14 +248,16 @@ for (const agent of ["claude", "codex"] as const) {
     assert.deepEqual(t.view(), { activity: "idle", subagents: 0, tasks: 0 });
     assert.ok(t.events.some((e) => e.kind === "notice" && e.code === "process_exited" || e.kind === "notice" && e.code === "crashed"));
   });
+}
 
-  test(`${agent} process が止まらない: 上限で必ず返り、枠は閉じ、後から来た event は足さない`, { timeout: 15_000 }, async () => {
+test("process が止まらない（Claude・Codex を並べて見る）: 会話の上限（9 秒）で必ず返り、枠は閉じ、後から来た event は足さない", { timeout: 25_000 }, async () => {
+  await Promise.all((["claude", "codex"] as const).map(async (agent) => {
     const t = await conversation(agent, { stop: "hang" });
     await t.work();
     const t0 = Date.now();
     await t.sup.stop();
     const ms = Date.now() - t0;
-    assert.ok(ms >= 4_500 && ms < 6_500, `${ms}ms`);
+    assert.ok(ms >= 8_500 && ms < 12_000, `${agent}: ${ms}ms`);
     assert.equal(t.sup.state, "stopped");
     assert.deepEqual(framesOf(t.events), { ...CLOSED, interrupted: [undefined] });
     assert.equal(t.guard.isRunning(t.name), false);
@@ -263,8 +265,8 @@ for (const agent of ["claude", "codex"] as const) {
     t.procs[0]!.crash();
     await sleep(30);
     assert.equal(t.events.length, at);
-  });
-}
+  }));
+});
 
 test("claude 待機中に裏の subagent だけが動いている時の停止: 枠は閉じるが、本体の turn を中断にしない", async () => {
   const t = await conversation("claude", { stop: "late" });

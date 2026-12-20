@@ -10,6 +10,7 @@ import {
   CLOSE_GRACE_MS,
   SESSION_MISSING,
   buildClaudeArgs,
+  readDecision,
   readResultDetails,
   readResultEnvelope,
 } from "./worker.js";
@@ -74,15 +75,34 @@ export function runClaude(o: ClaudeRunOptions): Promise<ClaudeRunResult> {
         })().catch(() => null)
       : Promise.resolve(null);
     let last = "";
-    // 成功の result 行を読んだ時点で結果を決める。その後の close・時間切れ・signal では理由を替えない
-    let decided: { env: NonNullable<ReturnType<typeof readResultEnvelope>>; usage: ResultUsage | null } | null = null;
+    // 結果は最後の result 行で決まる。決まった後の close・時間切れ・signal・exit では替えない。
+    // 後から次の turn の行が来たら（裏の仕事の終わりで CLI が続ける）、まだ終わっていないので決めた物を捨てる
+    let decided: { result: ClaudeRunResult; line: string } | null = null;
+    const decide = (line: string | null): void => {
+      if (line === null && decided === null) return;
+      const r = line === null ? null : resultOf(line);
+      decided = r === null ? null : { result: r, line: line as string };
+      try {
+        o.onDecided?.(r);
+      } catch {
+        // 通知の失敗で実行を壊さない
+      }
+    };
     let pending = "";
     let stderr = "";
+    const resultOf = (line: string): ClaudeRunResult => {
+      const env = readResultEnvelope(line);
+      const { usage, errorText } = readResultDetails(line);
+      const base = { durationMs: Date.now() - started, ...(usage ? { usage } : {}) };
+      if (env) return { ok: true, sessionId: env.sessionId ?? o.sessionId, resultText: env.resultText, ...(env.structuredOutput !== undefined ? { structuredOutput: env.structuredOutput } : {}), ...base };
+      return { ok: false, sessionMissing: `${stderr}${line}`.includes(SESSION_MISSING), timedOut: false, detail: errorText ?? "claude が失敗の result を返した", ...(errorText !== null ? { errorText } : {}), ...base };
+    };
     const take = (line: string): void => {
       if (line.trim() === "") return;
       last = line;
-      const env = readResultEnvelope(line);
-      if (env) decided = { env, usage: readResultDetails(line).usage ?? null };
+      const said = readDecision(line);
+      if (said === "result") decide(line);
+      else if (said === "next_turn") decide(null);
       void logStream.then((ws) => ws?.write(line + "\n"));
       try {
         o.onLine?.(line);
@@ -141,24 +161,19 @@ export function runClaude(o: ClaudeRunOptions): Promise<ClaudeRunResult> {
             ws.end();
           });
         }
-        if (decided) {
-          const d: NonNullable<typeof decided> = decided;
-          finish({
-            ok: true,
-            sessionId: d.env.sessionId ?? o.sessionId,
-            resultText: d.env.resultText,
-            ...(d.env.structuredOutput !== undefined ? { structuredOutput: d.env.structuredOutput } : {}),
-            durationMs: Date.now() - started,
-            ...(d.usage ? { usage: d.usage } : {}),
-          });
+        const d = decided as { result: ClaudeRunResult; line: string } | null;
+        // 失敗の result の後に自分で終わった時は、下の今までの文（終了コード + result の文）にする
+        if (d !== null && (d.result.ok || timedOut || signal)) {
+          finish({ ...d.result, durationMs: Date.now() - started });
           return;
         }
+        const tail = d?.line ?? last;
         if (timedOut) {
           fail(`タイムアウト (${o.timeoutMs}ms)`, { timedOut: true });
           return;
         }
-        const missing = `${stderr}${last}`.includes(SESSION_MISSING);
-        const details = readResultDetails(last);
+        const missing = `${stderr}${tail}`.includes(SESSION_MISSING);
+        const details = readResultDetails(tail);
         const extra = {
           ...(details.errorText !== null ? { errorText: details.errorText } : {}),
           ...(details.usage ? { usage: details.usage } : {}),
@@ -173,7 +188,7 @@ export function runClaude(o: ClaudeRunOptions): Promise<ClaudeRunResult> {
           });
           return;
         }
-        const env = readResultEnvelope(last);
+        const env = readResultEnvelope(tail);
         if (env === null) {
           fail(withText("応答が成功として読み取れない"), { sessionMissing: missing, ...extra });
           return;

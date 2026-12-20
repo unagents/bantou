@@ -1,6 +1,6 @@
 /**
  * codex を `codex app-server`（stdio の JSON-RPC、1 行 1 JSON）で起こす driver（計画の単位 X1。設計 1.1 の 7、5 節）。
- * claude-stream-driver.ts（起動・行・停止）と control-channel.ts（対応づけ・timeout・相手の request）を 1 つにまとめた形。
+ * Claude の plugin の stream-driver.ts（起動・行・停止）と control-channel.ts（対応づけ・timeout・相手の request）を 1 つにまとめた形。
  * - client → server の request は id（連番の数）を振り、同じ id の response を待つ。投げずに `RpcResult` で返す
  *   （ok / error（server の error）/ timeout / exited / not_sent）。process の終了で待ちは全部 exited で解く。
  * - server → client の request（許可等）は onServerRequest の handler に渡し、答えを response で必ず返す。
