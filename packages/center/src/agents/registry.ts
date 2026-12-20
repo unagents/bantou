@@ -1,4 +1,3 @@
-import { accessSync, constants as fsConstants } from "node:fs";
 import { CLAUDE_CAPABILITIES, createClaudeAdapter, type ClaudeAdapterDeps } from "./claude/adapter.js";
 import { CLAUDE_WORDING } from "./claude/wording.js";
 import { CODEX_CAPABILITIES } from "./codex/adapter.js";
@@ -112,7 +111,12 @@ const probes = new Map<AgentId, AgentProbe>();
 const probeOf = (id: AgentId): AgentProbe => probes.get(id) ?? { ok: false, reason: `${id} の実行 file をまだ確かめていない` };
 /** 確かめがこの時間で終わらない時は前の答え（無ければ「使える」）のまま（起動の時に理由が出る）。 */
 export const PROBE_TIMEOUT_MS = 5000;
+let probeTimeoutMs = PROBE_TIMEOUT_MS;
+/** test 用: 上限を縮める（undefined で戻す）。前の答えも空にする。 */
+export function resetProbesForTest(timeoutMs?: number): void { probes.clear(); probeTimeoutMs = timeoutMs ?? PROBE_TIMEOUT_MS; }
 let probeFlight: Promise<void> | null = null;
+/** 部品ごとの確かめの実行中の 1 つ（上限を過ぎても終わるまで残り、届いた答えは控えに入れる）。 */
+const probeRunning = new Map<AgentId, Promise<void>>();
 
 /**
  * 確かめの要る部品の実行 file を確かめ直す（遅い host を待たせないよう、API の入口で呼ぶ）。
@@ -123,8 +127,14 @@ export function probeAgents(resolve?: typeof resolveCodex): Promise<void> {
   if (resolve) return runProbes(resolve);
   return (probeFlight ??= runProbes().finally(() => { probeFlight = null; }));
 }
-/** 一覧用: 確かめを始めるだけで待たない（前の答え・「使える」を返し、裏で更新）。 */
+/** 一覧用: 確かめを始めるだけで待たない（前の答えを返し、裏で更新）。 */
 export function refreshProbesInBackground(): void { void probeAgents().catch(() => undefined); }
+/** 前の答えが無い部品（起こした直後）が在る時だけ、最初の確かめを待つ（上限は PROBE_TIMEOUT_MS。過ぎたら「使える」）。在れば待たず裏で更新。 */
+export async function settleProbesForList(): Promise<void> {
+  const missing = agentDescriptors().some((d) => d.probe && !probes.has(d.id));
+  if (missing) await probeAgents().catch(() => undefined);
+  else refreshProbesInBackground();
+}
 
 const withTimeout = <T,>(p: Promise<T>, ms: number): Promise<T | "timeout"> => {
   let t: ReturnType<typeof setTimeout>;
@@ -136,13 +146,17 @@ async function runProbes(resolve?: typeof resolveCodex): Promise<void> {
     agentDescriptors().map(async (d) => {
       const probe = resolve && d.id === "codex" ? codexProbeWith(resolve) : d.probe;
       if (!probe) return;
-      try {
-        const r = await withTimeout(probe(defaultLog), PROBE_TIMEOUT_MS);
-        if (r !== "timeout") probes.set(d.id, r);
-        else if (!probes.has(d.id)) probes.set(d.id, { ok: true, path: d.id, source: "PATH" }); // 時間切れは「使える」
-      } catch (e) {
-        probes.set(d.id, { ok: false, reason: `${d.id} の実行 file を確かめられない: ${e instanceof Error ? e.message : String(e)}` });
+      // 差し替えの resolve の確かめはその場で（共有の実行中の 1 つに載せない）
+      let running = resolve ? undefined : probeRunning.get(d.id);
+      if (!running) {
+        running = (async () => {
+          try { probes.set(d.id, await probe(defaultLog)); }
+          catch (e) { probes.set(d.id, { ok: false, reason: `${d.id} の実行 file を確かめられない: ${e instanceof Error ? e.message : String(e)}` }); }
+        })();
+        if (!resolve) { probeRunning.set(d.id, running); void running.finally(() => { if (probeRunning.get(d.id) === running) probeRunning.delete(d.id); }); }
       }
+      const r = await withTimeout(running, probeTimeoutMs);
+      if (r === "timeout" && !probes.has(d.id)) probes.set(d.id, { ok: true, path: d.id, source: "PATH" }); // 時間切れは「使える」（後から届いた答えは上書きで控えに入る）
     }),
   );
 }
@@ -150,12 +164,8 @@ async function runProbes(resolve?: typeof resolveCodex): Promise<void> {
 /** claude の実行 file の確かめ元（daemon が起動時に渡す。無い間は確かめず available: true）。 */
 let claudeCheck: (() => string | null) | null = null;
 export function setClaudeCheck(f: (() => string | null) | null): void { claudeCheck = f; }
-/** PATH・指定 path から実行 file が見つかるか。見つからない時は理由。 */
-export function claudeExecutableProblem(path: string): string | null {
-  const cands = path.includes("/") ? [path] : (process.env.PATH ?? "").split(":").filter(Boolean).map((d) => `${d}/${path}`);
-  for (const c of cands) { try { accessSync(c, fsConstants.X_OK); return null; } catch { /* 次 */ } }
-  return `claude の実行 file が見つからない: ${path}`;
-}
+/** PATH・指定 path から実行 file が見つかるか（判定は agent-bridge の claude plugin の 1 か所。probe の light と同じ）。 */
+export { claudeExecutableProblem } from "@agent-hand/bantou-agent-bridge/plugins/claude";
 
 /** test 用: 確かめの結果を直接決める。 */
 export function setProbeForTest(id: AgentId, p: AgentProbe): void {

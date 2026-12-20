@@ -4,7 +4,7 @@ import type { ApprovalStatus } from "../../approvals.js";
 import type { GraphqlContext } from "../context.js";
 import type { NamedAgent } from "../../named-agents.js";
 import type { AgentAuthView } from "../../agent-auth.js";
-import { executableFor, listAgents, refreshProbesInBackground } from "../../agents/registry.js";
+import { executableFor, listAgents, settleProbesForList } from "../../agents/registry.js";
 import { catalogFor, refreshCodexCatalog } from "../../agent-catalogs.js";
 import { appVersion } from "../../version.js";
 import { SESSION_NAME } from "../../sessions.js";
@@ -64,7 +64,7 @@ export const queryResolvers: Record<string, Resolver> = {
   defaultAgentId: async (_p, _a, { services }) => (services.namedAgents ? await services.namedAgents.defaultId() : null),
 
   agents: async () => {
-    refreshProbesInBackground(); // 一覧の答えを確かめで待たせない
+    await settleProbesForList(); // 前の答えが在れば待たず裏で更新。無い時（起こした直後）だけ最初の確かめを上限つきで待つ
     // 一覧を開いた時: Codex の追加のモデルを裏で取り直す（待たない。間隔・失敗の決まりは refreshCodexCatalog）
     const codex = listAgents().find((a) => a.id === "codex");
     if (codex?.available) refreshCodexCatalog({ codexPath: executableFor("codex", { path: "claude", source: "PATH" }).path });

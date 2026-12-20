@@ -1,5 +1,6 @@
 import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { accessSync, constants as fsConstants } from "node:fs";
 import type {
   AgentDeps, AgentHandle, AgentInstance, AgentManifest, AgentPlugin, ProbeHost, ProbeResult, RunInput, RunRequest, RuntimeEvent, RunResult,
 } from "../../runtime/index.ts";
@@ -31,6 +32,13 @@ export const claudeManifest: AgentManifest = {
 };
 
 export { buildMcpConfig };
+
+/** PATH・指定 path から実行 file が見つかるか。見つからない時は理由（Claude の「使えるか」の判定の 1 か所。probe の light と Center が呼ぶ）。 */
+export function claudeExecutableProblem(path: string, searchPath: string | undefined = process.env.PATH): string | null {
+  const cands = path.includes("/") ? [path] : (searchPath ?? "").split(":").filter(Boolean).map((d) => `${d}/${path}`);
+  for (const c of cands) { try { accessSync(c, fsConstants.X_OK); return null; } catch { /* 次 */ } }
+  return `claude の実行 file が見つからない: ${path}`;
+}
 
 /** RunRequest → 今の ClaudeRunOptions（claude と hooks 以外）。 */
 export function toRunOptions(req: RunRequest, claude: string): ClaudeRunOptions {
@@ -170,6 +178,10 @@ export function createClaudePlugin(opts: ClaudePluginOptions = {}): AgentPlugin 
         async probe(host: ProbeHost): Promise<ProbeResult> {
           const exe = await find(host.env);
           if (!exe) return { available: false, code: "executable_missing", reason: "claude の実行 file が見つからない" };
+          if (host.light) {
+            const problem = claudeExecutableProblem(exe, host.env.PATH);
+            return problem ? { available: false, code: "executable_missing", reason: problem } : { available: true };
+          }
           try {
             const p = await deps.cli.launch(exe, ["--version"], { cwd: host.env.HOME ?? "/" });
             let out = "";
