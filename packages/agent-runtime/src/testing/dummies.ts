@@ -24,7 +24,7 @@ export function dummyManifest(id: string, transport: AgentTransport): AgentManif
 }
 
 /** 素直な handle: input を受けて text を 1 つ返し、turn_end と run_end を出す。 */
-function simpleHandle(req: RunRequest, signal: AbortSignal): AgentHandle {
+function simpleHandle(req: RunRequest, signal: AbortSignal, deps: AgentDeps): AgentHandle {
   const q: RuntimeEvent[] = [];
   let wake: (() => void) | null = null;
   let closed = false;
@@ -33,14 +33,35 @@ function simpleHandle(req: RunRequest, signal: AbortSignal): AgentHandle {
     push({ kind: "assistant_block", messageId: "m", index: 0, block: "text", text: `echo:${text}` });
     push({ kind: "turn_end", result: "success" });
   };
-  reply(req.input.text);
+  // 許可の問いは問いごとの AbortController を持ち、run の終了（close・abort）で abort する（plugin の責任）。
+  const asks = new Set<AbortController>();
+  const abortAsks = () => { for (const a of asks) a.abort(); asks.clear(); };
+  const ask = (text: string) => {
+    const ac = new AbortController();
+    asks.add(ac);
+    void deps.approval({ askId: `ask-${asks.size}`, toolName: "Bash", input: { text }, mode: req.mode, signal: ac.signal })
+      .then(() => undefined, () => undefined)
+      .finally(() => asks.delete(ac));
+  };
+  // 子の起動は遅れてよい。起きた時に run が終わっていたら、plugin が自分で止める（host へは知らせない）。
+  let child: { kill(): Promise<void> } | null = null;
+  const killChild = () => { const c = child; child = null; void c?.kill().catch(() => undefined); };
   if (req.mode === "worker") {
-    req.hooks?.onSpawn?.({ pid: 4242, pgid: 4242 });
+    void deps.cli.launch("dummy", [], { cwd: req.cwd }).then((proc) => {
+      if (closed) { void proc.kill().catch(() => undefined); return; }
+      child = proc;
+      req.hooks?.onSpawn?.({ pid: 4242, pgid: 4242 });
+    }, () => undefined);
+  }
+  reply(req.input.text);
+  if (req.input.text.startsWith("ask:")) ask(req.input.text);
+  if (req.mode === "worker") {
     req.hooks?.onRawLine?.("raw");
     req.hooks?.onExit?.();
     push({ kind: "run_end", result: { outcome: "ok", finalText: `echo:${req.input.text}`, providerSessionId: "dummy-session" } });
+    closed = true; // 終端を出した。この後に子が起きたら止める
   }
-  signal.addEventListener("abort", () => { closed = true; wake?.(); }, { once: true });
+  signal.addEventListener("abort", () => { closed = true; abortAsks(); killChild(); wake?.(); }, { once: true });
   return {
     events: (async function* () {
       while (true) {
@@ -50,18 +71,18 @@ function simpleHandle(req: RunRequest, signal: AbortSignal): AgentHandle {
         await new Promise<void>((r) => (wake = r));
       }
     })(),
-    async send(i) { reply(i.text); },
+    async send(i) { reply(i.text); if (i.text.startsWith("ask:")) ask(i.text); },
     async interrupt() { push({ kind: "turn_end", result: "interrupted" }); },
     async setModel() { throw new AgentRuntimeError("unsupported_operation", "setModel is not supported"); },
-    async close() { closed = true; wake?.(); },
+    async close() { closed = true; abortAsks(); killChild(); wake?.(); },
   };
 }
 
 function plugin(id: string, transport: AgentTransport, wrap: (h: AgentHandle) => AgentHandle = (h) => h): AgentPlugin {
   return {
     manifest: dummyManifest(id, transport),
-    create(): AgentInstance {
-      return { probe: async () => ({ available: true, version: "0" }), start: (req, signal) => wrap(simpleHandle(req, signal)) };
+    create(deps): AgentInstance {
+      return { probe: async () => ({ available: true, version: "0" }), start: (req, signal) => wrap(simpleHandle(req, signal, deps)) };
     },
   };
 }

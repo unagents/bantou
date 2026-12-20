@@ -1,10 +1,11 @@
 // エージェントごとの設定（model 以外）の保存（setAgentOption）。鍵と値の検査・保存・次の起動への反映・起こし直さない事・model と互いに消さない事。
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, test } from "node:test";
+import { descriptorOf } from "../src/agents/registry.js";
 import { parseConfig, type Config, type ProjectConfig } from "../src/config.js";
 import type { RcStatus, RemoteControlSupervisor } from "../src/remote-control.js";
 import { AGENT_OPTION_MAX_LENGTH, createSessionManager, type SavedSession } from "../src/sessions.js";
@@ -56,19 +57,16 @@ function fakeSupervisor() {
 
 let dir: string;
 let config: Config;
-const oldJaiAddon = process.env.JAI_ADDON_PATH;
+const jai = descriptorOf("jai")!;
+const realProbe = jai.probe;
 beforeEach(async () => {
   dir = await mkdtemp(join(process.env.TMPDIR ?? tmpdir(), "center-agent-option-"));
-  // probeAgents は addon の存在だけを確かめ、読み込まない。本物の SDK native には依存させない。
-  const addon = join(dir, "jai-addon.node");
-  await writeFile(addon, "test fixture; not a native module\n");
-  await writeFile(join(dir, "jai-addon.version"), "9.9.9\n");
-  process.env.JAI_ADDON_PATH = addon;
+  // JAI の SDK（非公開）は無い host が在る。ここで見るのは設定の保存なので、JAI は使える物とする。
+  jai.probe = async () => ({ ok: true, path: "/fake/jai-addon.node", source: "config" });
   config = parseConfig({ conversationView: false, workspace: join(dir, "ws"), projects: [] }, join(dir, "c.json"));
 });
 afterEach(async () => {
-  if (oldJaiAddon === undefined) delete process.env.JAI_ADDON_PATH;
-  else process.env.JAI_ADDON_PATH = oldJaiAddon;
+  jai.probe = realProbe;
   for (const m of mgrs.splice(0)) for (const x of m.list()) await m.stop(x.name).catch(() => {});
   await rm(dir, { recursive: true, force: true });
 });

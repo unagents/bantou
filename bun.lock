@@ -36,7 +36,6 @@
         "@agent-hand/bantou-agent-plugins": "workspace:*",
         "@agent-hand/bantou-agent-runtime": "workspace:*",
         "@agent-hand/bantou-protocol": "^0.2.0",
-        "@jai-tools/agent-sdk": "^0.1.13",
         "@modelcontextprotocol/sdk": "1.32.2",
         "@unagents/messenger-client": "0.10.0",
         "graphql": "^17.1.0",
@@ -133,6 +132,7 @@
         "bantou": "bin/bantou.mjs",
       },
       "devDependencies": {
+        "@agent-hand/bantou-agent-runtime": "workspace:*",
         "@agent-hand/bantou-protocol": "^0.2.0",
         "@modelcontextprotocol/sdk": "^1.32.2",
         "@types/node": "^22.0.0",
@@ -375,8 +375,6 @@
     "@isaacs/cliui": ["@isaacs/cliui@8.0.2", "", { "dependencies": { "string-width": "^5.1.2", "string-width-cjs": "npm:string-width@^4.2.0", "strip-ansi": "^7.0.1", "strip-ansi-cjs": "npm:strip-ansi@^6.0.1", "wrap-ansi": "^8.1.0", "wrap-ansi-cjs": "npm:wrap-ansi@^7.0.0" } }, "sha512-O8jcjabXaleOG9DQ0+ARXWZBTfnP4WNAqzuiJK7ll44AmxGKv/J2M4TPjxjY3znBCfvBXFzucm1twdyFybFqEA=="],
 
     "@isaacs/fs-minipass": ["@isaacs/fs-minipass@4.0.1", "", { "dependencies": { "minipass": "^7.0.4" } }, "sha512-wgm9Ehl2jpeqP3zw/7mo3kRHFp5MEDhqAdwy1fTGkHAwnkGOVsgpvQhL8B5n1qlb01jV3n/bI0ZfZp5lWA1k4w=="],
-
-    "@jai-tools/agent-sdk": ["@jai-tools/agent-sdk@0.1.13", "https://npm.pkg.github.com/download/@jai-tools/agent-sdk/0.1.13/4935e2fb644937eaa304eae6c75a5b13ecf8805c", { "peerDependencies": { "zod": "^4.0.0" }, "os": [ "linux", "darwin", ], "cpu": [ "x64", "arm64", ] }, "sha512-ApqXL327nI7nF1whRCxUs9aZk6Qszgb/Y0EhJWRpBIwcsEQA8SSll9k2Uflob5ZOBnZDgjxNawN3MGhxrUmM/Q=="],
 
     "@jridgewell/gen-mapping": ["@jridgewell/gen-mapping@0.3.13", "", { "dependencies": { "@jridgewell/sourcemap-codec": "^1.5.0", "@jridgewell/trace-mapping": "^0.3.24" } }, "sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA=="],
 

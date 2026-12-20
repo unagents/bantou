@@ -17,12 +17,16 @@ export type CliProcess = {
 export type CliLauncher = { launch(cmd: string, args: string[], opts: { cwd: string; env?: Record<string, string> }): Promise<CliProcess> };
 export type AgentLogger = { debug(m: string, f?: unknown): void; info(m: string, f?: unknown): void; warn(m: string, f?: unknown): void; error(m: string, f?: unknown): void };
 export type CredentialAdapter = { resolve(profileRef: string): Promise<{ env: Record<string, string> } | null> };
-/** 許可の問い。signal は問いの取り消し（run の終了・中断で abort される）。mode が worker の問いは runtime の包みが host に届ける前に deny する。 */
+/** 許可の問い。signal は問いの取り消し。plugin が問いごとに作り、run の終了（close・abort・終端）で abort する（plugin の責任。包みは代行できない）。mode が interactive の問いだけ host に届き、それ以外は runtime の包みが deny する。 */
 export type ApprovalRequest = { askId: string; toolName: string; input: unknown; mode: RunMode; signal: AbortSignal };
 export type ApprovalDecision = { decision: "allow" | "deny"; reason?: string };
 export type ToolApproval = (req: ApprovalRequest) => Promise<ApprovalDecision>;
 
-export type AgentDeps = { fs: HostFs; cli: CliLauncher; logger: AgentLogger; credentials: CredentialAdapter; approval: ToolApproval };
+export type AgentDeps = {
+  fs: HostFs; cli: CliLauncher; logger: AgentLogger; credentials: CredentialAdapter; approval: ToolApproval;
+  /** host が実行 file の場所を決める口。null は見つからない。無ければ plugin の今の探し方。 */
+  resolveExecutable?(name: string): Promise<string | null>;
+};
 
 export type ProbeHost = { platform: string; env: Record<string, string | undefined> };
 /** 使えない理由は結果の error と同じ code。 */
@@ -44,7 +48,7 @@ export type McpServerDef =
 /** plugin ごとの型付きの追加。今の互換の為の物だけを置く。 */
 export type ProviderOptions = { claude?: { extraArgs?: string[]; workerArgs?: string[] } };
 
-/** process の知らせ。onExit は「同期で、ちょうど 1 回、終端の event より前」（包みが守る）。onSpawn の無い run では呼ばれない。 */
+/** process の知らせ。onExit は「同期で、ちょうど 1 回、終端の event より前」（包みが守る）。onSpawn の無い run では呼ばれない。終端の後の onSpawn・onExit は host へ届けない（logger に残す）。 */
 export type RunHooks = {
   onSpawn?(proc: { pid: number; pgid: number }): void;
   onExit?(): void;
@@ -60,7 +64,8 @@ export type RunRequest = {
   modelValue: string | null;
   /** 呼ぶ側が filter 済み。plugin は足し引きしない */
   env: Record<string, string>;
-  appendInstructions?: string;
+  /** 追加の指示（system prompt の後ろ） */
+  instructions?: string;
   mcpServers?: McpServerDef[];
   /** JSON schema（worker の構造化の結果）。 */
   outputSchema?: Record<string, unknown>;

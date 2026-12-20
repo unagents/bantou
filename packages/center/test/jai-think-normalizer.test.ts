@@ -4,7 +4,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { JaiEvent } from "@jai-tools/agent-sdk";
+import type { JaiEvent } from "../src/agents/jai/sdk-types.js";
 import { createJaiNormalizer } from "../src/agents/jai/normalizer.js";
 import type { NormalizedOutput } from "../src/conversation/normalize.js";
 
