@@ -13,6 +13,7 @@ import type { RunEnd, RunErrorCode, RuntimeEvent } from "../../runtime/index.ts"
 import { AgentRuntimeError } from "../../runtime/index.ts";
 import { conversationStopStages } from "../../runtime/process/index.ts";
 import { randomUUID } from "node:crypto";
+import { isAbsolute } from "node:path";
 import { claudeContentOf } from "./attachment-input.js";
 import { AUTH_RE } from "./errors.js";
 import { buildMcpConfig } from "./mcp.js";
@@ -49,7 +50,7 @@ const withReason = (text: string, reason: string | undefined): string => (reason
 const RESTART_INTERRUPT_REASON = "restart";
 const RESTART_INTERRUPT_TEXT = "再起動で中断した";
 
-export const CLAUDE_INTERACTIVE_CAPABILITIES: HandleCapabilities = {
+const CAPABILITIES: HandleCapabilities = {
   interrupt: true, setModel: "now", setPermissionMode: "now", steer: true, images: true, contextUsage: true, resume: true,
 };
 
@@ -271,7 +272,8 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
 
   const resolveClaude = async (): Promise<string | null> => {
     const p = deps.claudePath ?? (await deps.resolveClaude?.().catch(() => null)) ?? null;
-    if (!p || (deps.claudePath !== undefined && !(await deps.fs.exists(p).catch(() => true)))) return null;
+    // 裸の名前（claude）は PATH で探すので、spawn に任せる（無ければ ENOENT で分かる）。絶対 path だけ先に確かめる
+    if (!p || (deps.claudePath !== undefined && isAbsolute(p) && !(await deps.fs.exists(p).catch(() => true)))) return null;
     return p;
   };
   let claudePath: string | null = null;
@@ -311,6 +313,7 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
     driver = d;
     const ch = createControlChannel({ send: (v) => d.send(v), onRequest, log: (m) => deps.logger.debug(m) });
     channel = ch;
+    if (d.pid === undefined && !spawnError) await new Promise<void>((r) => setImmediate(r)); // 起こせなかった理由（error）は、spawn の次の tick に来る
     if (d.pid === undefined || spawnError) return { ok: false, ...spawnFailure(spawnError ??= new Error("spawn")) };
     const pid = d.pid;
     hook(() => hooks?.onSpawn?.({ pid, pgid: pid }));
@@ -405,7 +408,7 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
     contextPoll.reset();
     stderrTail = "";
     const r = await launch(sessionId);
-    if (closing || signal.aborted) return;
+    if (closing || signal.aborted || ended) return;
     if (!r.ok) {
       state = "failed";
       const text = withReason("claude の起こし直しに失敗しました", r.message);
@@ -508,7 +511,7 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
   let sendChain: Promise<void> = Promise.resolve();
 
   return {
-    capabilities: CLAUDE_INTERACTIVE_CAPABILITIES,
+    capabilities: CAPABILITIES,
     events: {
       [Symbol.asyncIterator]() {
         return {
