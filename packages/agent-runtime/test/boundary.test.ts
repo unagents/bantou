@@ -48,7 +48,7 @@ describe("boundary", () => {
     assert.deepEqual(bad, []);
   });
   it("browser entries (./manifest, ./events) reach no node module and no process", () => {
-    for (const e of ["manifest.ts", "events.ts"]) {
+    for (const e of ["manifest.ts", "events.ts", "catalog.ts", "model-list.ts"]) {
       const { files, bad } = browserViolations(join(pkgsDir, "agent-runtime", "src", e));
       assert.deepEqual(bad, []);
       assert.ok(files.length >= 1);

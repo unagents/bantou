@@ -25,13 +25,33 @@ export type AgentManifest = {
   label: string;
   transport: AgentTransport;
   capabilities: AgentCapabilities;
-  catalog: ModelCatalog;
+  /** null = モデル一覧を用意できない（JAI の SDK が無い等）。選ぶと `catalog_unavailable`。 */
+  catalog: ModelCatalog | null;
 };
 
 const TRANSPORTS: readonly string[] = ["cli", "sdk", "native-sdk"];
 const CAP_KEYS = ["interactive", "worker", "resume", "interrupt", "approval", "usage"] as const;
 const ID_RE = /^[a-z][a-z0-9-]*$/;
 
+/** model の値の検証（center の `MODEL_PATTERN` / `MODEL_MAX_LENGTH` と同じ。agent-runtime は center を import しない為、同じ決まりをここに持つ）。 */
+export const MODEL_MAX_LENGTH = 200;
+export const MODEL_PATTERN = /^[A-Za-z0-9._\[\]][A-Za-z0-9._\[\]-]*$/;
+export const MODEL_LABEL_MAX_LENGTH = 100;
+// eslint-disable-next-line no-control-regex
+const CONTROL_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+
+/** catalog の 1 行の id・label・value が決まりに合わない理由。合えば null。 */
+export function catalogEntryProblem(id: unknown, label: unknown, value: unknown): string | null {
+  if (typeof id !== "string" || !id.trim()) return "id required";
+  if (id !== id.trim() || id.length > MODEL_MAX_LENGTH || !MODEL_PATTERN.test(id)) return "id has invalid characters, surrounding spaces or is too long";
+  if (typeof label !== "string" || !label.trim()) return "label required";
+  if (label !== label.trim() || label.length > MODEL_LABEL_MAX_LENGTH || CONTROL_RE.test(label)) return "label has control characters, surrounding spaces or is too long";
+  if (typeof value !== "string" || !value.trim()) return "value required";
+  if (value !== value.trim() || value.length > MODEL_MAX_LENGTH || !MODEL_PATTERN.test(value)) return "value has invalid characters, surrounding spaces or is too long";
+  return null;
+}
+
+const CONTROL_G = new RegExp(CONTROL_RE.source, "g");
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const bad = (m: string): never => {
   throw new AgentRuntimeError("invalid_manifest", m);
@@ -46,16 +66,19 @@ export function validateCatalog(c: unknown): ModelCatalog {
   const models = own(c, "models");
   if (!Array.isArray(models)) return bad("catalog.models must be an array");
   const ids = new Set<string>();
+  const values = new Set<string>();
   const copy: CatalogModel[] = [];
   for (const m of models) {
     if (!isObj(m)) return bad("catalog model needs id");
     const id = own(m, "id"), label = own(m, "label"), value = own(m, "value");
     if (typeof id !== "string" || !id.trim()) return bad("catalog model needs id");
-    if (typeof label !== "string" || !label.trim()) return bad(`catalog model ${id}: label required`);
-    if (typeof value !== "string" || !value.trim()) return bad(`catalog model ${id}: value required`);
+    const why = catalogEntryProblem(id, label, value);
+    if (why) return bad(`catalog model ${id.length > 40 ? id.slice(0, 40) : id}: ${why}`.replace(CONTROL_G, "?"));
     if (ids.has(id)) return bad(`catalog model id duplicated: ${id}`);
+    if (values.has(value as string)) return bad(`catalog model value duplicated: ${id}`);
     ids.add(id);
-    copy.push(Object.freeze({ id, label, value }));
+    values.add(value as string);
+    copy.push(Object.freeze({ id, label: label as string, value: value as string }));
   }
   const rec = own(c, "recommendedModelId");
   if (typeof rec !== "string" || !ids.has(rec)) return bad("catalog.recommendedModelId must be one of models");
@@ -81,6 +104,7 @@ export function validateManifest(m: unknown): AgentManifest {
     if (typeof v !== "boolean") return bad(`capabilities.${k} must be boolean`);
     capCopy[k] = v;
   }
-  const catalog = validateCatalog(own(m, "catalog"));
+  const rawCat = own(m, "catalog");
+  const catalog = rawCat === null ? null : validateCatalog(rawCat);
   return Object.freeze({ schemaVersion: MANIFEST_SCHEMA_VERSION, id, label, transport: transport as AgentTransport, capabilities: Object.freeze(capCopy), catalog });
 }
