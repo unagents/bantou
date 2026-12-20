@@ -32,7 +32,7 @@ test("公開版が移した後・保留・未割当の data を読み書きし�
       { ...b, name: "sleeper", agentId: "claude", sleeping: true, agentConfig: { model: "opus" }, previousSessions: prev("claude", "OLD-2") },
       { ...b, name: "deferred", agentId: "a-old", conversationId: "KEEP-DEFERRED" },
     ];
-    const others = [{ ...b, name: "cx", agent: "codex", agentId: "a-cdx", agentConfig: { model: "gpt-x" }, previousSessions: prev("claude", "OLD-3") }];
+    const others = [{ ...b, name: "cx", agent: "codex", agentId: "a-cdx", agentConfig: { model: "gpt-5.4" }, previousSessions: prev("claude", "OLD-3") }];
     const wr = async () => { await writeFile(join(dir, "sessions.json"), JSON.stringify(main)); await writeFile(join(dir, "agent-sessions.json"), JSON.stringify(others)); };
     await wr();
     const mkMgr = async (f: typeof createNew, started: string[]) => {

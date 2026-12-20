@@ -134,7 +134,7 @@ for (const awake of [false, true]) {
   OPS[`setModel${when}`] = {
     awake,
     async run(c, kind) {
-      const r = await c.mgr.setModel("s", "user-m", { restart: awake, interrupt: true });
+      const r = await c.mgr.setModel("s", "haiku", { restart: awake, interrupt: true });
       if (!awake || KINDS[kind].unassigned) return;
       // 起こし直しまで済む（消した定義のまま起こそうとして止まらない）
       assert.equal(r.modelRestarted, true, r.modelRestartReason);
@@ -143,7 +143,7 @@ for (const awake of [false, true]) {
     },
     check(h, kind, where) {
       const r = h.row("s");
-      assert.equal(r?.agentConfig?.model, "user-m", `${where}: 選んだモデル`);
+      assert.equal(r?.agentConfig?.model, "haiku", `${where}: 選んだモデル`);
       if (where === "起動し直した後") checkHandover(kind, r, where);
     },
   };

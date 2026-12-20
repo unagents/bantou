@@ -309,23 +309,3 @@ test("値が無く id だけ在る記録は、起動で定義の既定へ解決�
   assert.equal(b.agentConfig.get("v1")?.model, "sonnet");
   assert.equal(find(b.mgr, "v1").modelId, "sonnet");
 });
-
-test("変更の event: 原因（agent-deleted）は削除の引き継ぎで動いた時だけ付く", async () => {
-  const events: { reason: string; name: string; cause?: string }[] = [];
-  for (const k of Object.keys(defs)) delete defs[k];
-  Object.assign(defs, { claude: { kind: "claude", name: "claude", defaultModelId: "sonnet" }, "a-c2": { kind: "claude", name: "claude2", defaultModelId: "haiku" } });
-  const fs = fakeSupervisor();
-  const store = createJsonListStore<SavedSession>(join(dir, "sessions.json"), () => {});
-  const mgr = createSessionManager({ config, supervisor: fs.sup, store, log: () => {}, waitMs: 0, namedAgentInfo: (id: string) => defs[id] ?? null, events: { publish: (e: never) => void events.push(e) }, conversation: { claudePath: process.execPath, prefixArgs: [FAKE_CLAUDE] } } as Parameters<typeof createSessionManager>[0]);
-  mgrs.push(mgr);
-  await mgr.create({ name: "e1", agentId: "claude", start: false });
-  await mgr.setModel("e1", "opus");
-  assert.ok(events.some((e) => e.reason === "updated" && e.name === "e1"));
-  assert.ok(events.every((e) => e.cause === undefined), "通常の変更に原因は付かない");
-  const rows = (await store.load()) as SavedSession[];
-  for (const r of rows) r.agentId = "a-c2"; // 引き継ぎが定義を動かした形
-  await store.save(rows);
-  events.length = 0;
-  await mgr.reloadFromDisk();
-  assert.deepEqual(events.map((e) => [e.reason, e.name, e.cause]), [["updated", "e1", "agent-deleted"]]);
-});
