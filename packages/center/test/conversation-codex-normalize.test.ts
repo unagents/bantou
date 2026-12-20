@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fallbackReply } from "../src/conversation/codex-app-server-driver.js";
+import { fallbackReply } from "@agent-hand/bantou-agent-bridge/plugins/codex";
 import { askReplyToCodex, codexRequestToAsk, createCodexNormalizer, LEGACY_APPROVAL_METHODS } from "../src/conversation/codex-normalize.js";
 import { TRUNCATE_KEEP_BYTES, type NormalizedOutput } from "../src/conversation/normalize.js";
 

@@ -102,6 +102,91 @@ describe("codex interactive", () => {
     await h.close();
   });
 
+  describe("turn/steer を断られた時（turn が終わった直後の追加の発言）", () => {
+    const starts = (f: string) => lines(f).filter((l) => l.method === "turn/start").map((l) => l.params.input[0].text);
+    const steers = (f: string) => lines(f).filter((l) => l.method === "turn/steer").map((l) => l.params.input[0].text);
+    async function busy(extra: Record<string, string> = {}, d: Partial<CodexInteractiveDeps> = {}) {
+      const e = env({ FAKE_STARTED: "1", ...extra });
+      const { h, rc } = begin(deps(d), request({ env: e.env }), "SLOW");
+      const it = h.events[Symbol.asyncIterator](); const seen: RuntimeEvent[] = [];
+      const r1 = await rc;
+      assert.ok(r1.accepted);
+      await r1.started;
+      await until(it, seen, (x) => x.kind === "status" && x.state === "running");
+      return { e, h };
+    }
+
+    it("はっきり断られたら、turn/start で 1 回だけ送り直す。受け取り・started は 1 回で ok", async () => {
+      const { e, h } = await busy();
+      const r = await h.send({ text: "REFUSE" });
+      assert.ok(r.accepted && r.started);
+      assert.deepEqual(await r.started, { ok: true });
+      assert.deepEqual(steers(e.log), ["REFUSE"]);
+      assert.deepEqual(starts(e.log), ["SLOW", "REFUSE"]);
+      await h.close();
+    });
+
+    it("断りの直後に新しい turn が始まっていても、送り直しは 1 回。続く発言は送り直しの後に出る（順を守る）", async () => {
+      const { e, h } = await busy();
+      const r = await h.send({ text: "REFUSE_NEW" });
+      const r2 = await h.send({ text: "next" });
+      assert.ok(r.accepted && r2.accepted);
+      assert.deepEqual(await r.started, { ok: true });
+      assert.deepEqual(await r2.started, { ok: true });
+      assert.deepEqual(starts(e.log).filter((t) => t === "REFUSE_NEW"), ["REFUSE_NEW"]);
+      // 続く発言は前の返事を待たずに出る（同じ turn への追加なので一緒に断られる）。届く順 = 受け付けられた最後の出し方の順
+      const order = lines(e.log).filter((l) => l.method === "turn/steer" || l.method === "turn/start").map((l) => `${l.method}:${l.params.input[0].text}`);
+      assert.ok(order.indexOf("turn/start:REFUSE_NEW") < order.lastIndexOf("turn/start:next"), order.join(","));
+      assert.equal(order.filter((x) => x === "turn/start:next").length, 1, "送り直しは 1 回");
+      await h.close();
+    });
+
+    it("3 つ続けて送った追加の発言が、終わった turn への追加として全部断られたら、頼んだ順に 1 回ずつ送り直す", async () => {
+      const { e, h } = await busy();
+      const rs = await Promise.all(["REFUSE", "b", "c"].map((text) => h.send({ text })));
+      for (const r of rs) { assert.ok(r.accepted && r.started); assert.deepEqual(await r.started, { ok: true }); }
+      assert.deepEqual(starts(e.log), ["SLOW", "REFUSE", "b", "c"]);
+      await h.close();
+    });
+
+    it("別の code の断りは送り直さず、契約の失敗（started ok:false）", async () => {
+      const { e, h } = await busy();
+      const r = await h.send({ text: "REFUSE_OTHER" });
+      assert.ok(r.accepted && r.started);
+      const v = await r.started as any;
+      assert.equal(v.ok, false);
+      assert.equal(v.code, "provider_error");
+      assert.deepEqual(starts(e.log), ["SLOW"]);
+      await h.close();
+    });
+
+    it("答えない（時間切れ）時は、届いたか分からないので送り直さない", async () => {
+      const { e, h } = await busy({}, { rpcTimeoutMs: 300 });
+      const r = await h.send({ text: "SILENT" });
+      assert.ok(r.accepted && r.started);
+      const v = await r.started as any;
+      assert.equal(v.ok, false);
+      assert.deepEqual(steers(e.log), ["SILENT"]);
+      assert.deepEqual(starts(e.log), ["SLOW"]);
+      await h.close();
+    });
+  });
+
+  it("相手が追加の発言に答えない間も、続く追加の発言・中断・モデルの変更は、頼んだ順にすぐ届く（返事を待たない）", async () => {
+    const e = env({ FAKE_STARTED: "1" });
+    const { h, rc } = begin(deps({ rpcTimeoutMs: 600_000 }), request({ env: e.env }), "SLOW"); // 答えを待てば test の時間切れになる長さ
+    const first = await rc;
+    assert.ok(first.accepted);
+    await first.started; // turn の id が決まった
+    const sends = [h.send({ text: "SILENT" }), h.send({ text: "b" }), h.send({ text: "c" })];
+    await h.setModel("m2");
+    await h.interrupt();
+    for (const r of await Promise.all(sends)) assert.ok(r.accepted);
+    const order = lines(e.log).filter((l) => /^turn\//.test(l.method ?? "")).map((l) => (l.method === "turn/interrupt" ? l.method : `${l.method}:${l.params.input[0].text}`));
+    assert.deepEqual(order, ["turn/start:SLOW", "turn/steer:SILENT", "turn/steer:b", "turn/steer:c", "turn/interrupt"]);
+    await h.close();
+  });
+
   it("send は turn/start を出した所で受け取りを返し、失敗は started が ok:false・turn_start_failed と status idle は受け取りの後", async () => {
     const e = env();
     const h = startInteractive(deps(), request({ env: e.env }), new AbortController().signal);

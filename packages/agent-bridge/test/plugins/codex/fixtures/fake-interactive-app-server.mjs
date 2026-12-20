@@ -22,6 +22,7 @@ const finishSoon = () => {
   a.timer = setTimeout(() => { for (const t of a.inputs.splice(0)) msg(`echo:${t}`, a); complete("completed", a); }, 40);
 };
 let pendingAsk = null;
+let goneTurn = null;
 const rl = createInterface({ input: process.stdin });
 rl.on("line", (line) => {
   const m = JSON.parse(line);
@@ -72,6 +73,16 @@ rl.on("line", (line) => {
   }
   if (m.method === "turn/steer") {
     log({ steered: text(m.params) });
+    // REFUSE = 走っている turn が無い断り（-32600）/ REFUSE_NEW = 断る直前に新しい turn が始まっている / SILENT = 答えない / REFUSE_OTHER = 別の code の断り
+    // REFUSE・REFUSE_NEW の turn はもう終わっているので、同じ turn への後の追加も断る（本物と同じ）
+    const st = text(m.params);
+    if (m.params.expectedTurnId === goneTurn) return out({ id: m.id, error: { code: -32600, message: "refused" } });
+    if (st === "REFUSE" || st === "REFUSE_NEW") goneTurn = m.params.expectedTurnId;
+    if (st.startsWith("REFUSE") || st === "SILENT") {
+      if (st === "SILENT") return;
+      if (st === "REFUSE_NEW") out({ method: "turn/started", params: { threadId: "th-1", turn: { id: "tu-new" } } });
+      return out({ id: m.id, error: { code: st === "REFUSE_OTHER" ? -32000 : -32600, message: "refused" } });
+    }
     if (active) active.inputs.push(text(m.params));
     return out({ id: m.id, result: { turnId: active?.id } });
   }

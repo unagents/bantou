@@ -569,6 +569,19 @@ test("B9 起動の待ちに上限がある: status が来ないと failed と in
   assert.equal(existsSync(t.lockPath), false);
 });
 
+test("起動の上限を過ぎた時は、子が終わってから lock を外して返る（同じ会話の子が 2 つ動かない）。閉じる間に来た物は会話に足さない", async () => {
+  const t = setup({ holdReady: true, closeHang: true }, { startTimeoutMs: 50, request: { cwd: process.cwd(), profileRef: "p", modelValue: "m1", env: {}, permissionPolicy: { mode: "default" }, closeGraceMs: 300 } });
+  const s = t.mk();
+  const starting = s.start();
+  await until(() => t.f.log.closes === 1);
+  assert.equal(existsSync(t.lockPath), true, "子を閉じている間は lock を持つ");
+  t.f.emit({ kind: "status", state: "idle" });
+  t.f.emit({ kind: "assistant_block", messageId: "m", index: 0, block: "text", text: "late" });
+  const r = await starting;
+  assert.deepEqual([r.ok, s.state, existsSync(t.lockPath)], [false, "failed", false]);
+  assert.deepEqual(t.kinds(), ["notice"]);
+});
+
 test("B9 別の center の lock: guard が断れば起動せず stopped（plugin を起こさない）", async () => {
   const t = setup();
   const other = t.guard.claim("sess");
@@ -707,19 +720,35 @@ test("AP8-4 stop の後に遅れて来た返事は sent-log・user_message・状
   assert.deepEqual(results, [false]);
 });
 
-test("AP8-4 続けて 2 回送る: 順に 1 つずつ渡り、user_message・sent-log・相手に渡る順が同じ", async () => {
+test("AP8-4 続けて 2 回送る: 前の返事を待たずに頼んだ順で plugin へ渡り、user_message・sent-log の順も同じ（記録は返事の後）", async () => {
   const sentLog = join(ROOT, "sent-two.jsonl");
   const t = setup({ holdSend: true }, { sentLog });
   const s = t.mk();
   await s.start();
   const a = s.send("A"), b = s.send("B");
   await new Promise((r) => setTimeout(r, 20));
-  assert.deepEqual(t.f.log.sends.map((x) => x.text), ["A"], "前の返事まで次は渡さない");
+  // 前の返事をここで待つと、相手が答えない間、後の発言と中断の順を plugin が決められず、中断も届かない
+  assert.deepEqual(t.f.log.sends.map((x) => x.text), ["A", "B"]);
+  assert.deepEqual(userMsgs(t).map((x) => x.text), [], "受け取られるまでは記録しない");
   t.f.releaseSend();
   assert.deepEqual(await Promise.all([a, b]), [true, true]);
   assert.deepEqual(t.f.log.sends.map((x) => x.text), ["A", "B"]);
   assert.deepEqual(userMsgs(t).map((x) => x.text), ["A", "B"]);
   assert.deepEqual(sentLogOf(sentLog).map((x) => x.text), ["A", "B"]);
+  await s.stop();
+});
+
+test("発言の返事が来ない間も、中断・モデル・権限の mode の変更はすぐ plugin へ渡る", async () => {
+  const t = setup({ holdSend: true });
+  const s = t.mk();
+  await s.start();
+  const a = s.send("A"), b = s.send("B");
+  assert.equal((await s.interrupt()).ok, true);
+  assert.equal((await s.setModel("m2")).ok, true);
+  assert.equal((await s.setPermissionMode("plan")).ok, true);
+  assert.deepEqual([t.f.log.sends.length, t.f.log.interrupts, t.f.log.models, t.f.log.modes], [2, 1, ["m2"], ["plan"]]);
+  t.f.releaseSend();
+  assert.deepEqual(await Promise.all([a, b]), [true, true]);
   await s.stop();
 });
 
@@ -820,4 +849,54 @@ test("AP8-5 最初の発言の send 自体が返らなくても、上限で渡�
   assert.deepEqual(results, [false]);
   assert.equal(s.inputLocked, false);
   await s.stop();
+});
+
+// 1 つの失敗の notice は 1 件。本物の Claude・Codex・一時チャットの plugin での数と文は conversation-parity.test.ts の「N」の場面で見る
+test("失敗が決まった後に止めた時（印あり）: plugin が知らせていなければ、失敗の理由を notice で 1 回だけ出す", async () => {
+  const t = setup({ closeWithError: { decided: true } });
+  const s = t.mk();
+  await s.start();
+  await s.stop();
+  const notices = t.events().filter((e) => e.kind === "notice");
+  assert.equal(notices.length, 1, JSON.stringify(notices));
+  assert.equal((notices[0] as { code: string; text: string }).code, "crashed");
+  assert.match((notices[0] as { text: string }).text, /boom-decided/);
+  assert.equal(s.state, "stopped");
+});
+
+test("plugin が失敗の理由を知らせていれば、止めた時も止めない時も同じ失敗を重ねて知らせない。別の error の notice は数えない", async () => {
+  for (const stop of [true, false]) {
+    const t = setup(stop ? { closeWithError: { decided: true } } : {});
+    const s = t.mk();
+    await s.start();
+    t.f.emit({ kind: "notice", level: "error", code: "turn_start_failed", text: "発言の失敗" });
+    t.f.emit({ kind: "notice", level: "error", code: "restart_failed", text: "起こし直しの失敗（理由）" });
+    if (stop) await s.stop();
+    else { t.f.emit({ kind: "run_end", result: { outcome: "error", error: { code: "crashed", message: "again" } } }); await until(() => s.state === "failed"); }
+    assert.deepEqual(t.events().flatMap((e) => (e.kind === "notice" ? [e.text] : [])), ["発言の失敗", "起こし直しの失敗（理由）"]);
+  }
+  // 失敗を知らせていない plugin の、ほかの error の notice では黙らない
+  const t = setup();
+  const s = t.mk();
+  await s.start();
+  t.f.emit({ kind: "notice", level: "error", code: "turn_start_failed", text: "発言の失敗" });
+  t.f.emit({ kind: "run_end", result: { outcome: "error", error: { code: "crashed", message: "理由" } } });
+  await until(() => s.state === "failed");
+  assert.deepEqual(t.events().flatMap((e) => (e.kind === "notice" ? [e.text] : [])), ["発言の失敗", "agent の process が止まりました（理由）"]);
+});
+
+test("利用者が止めた普通の時（印なし）は、失敗の notice を足さない（error の終端でも、表示は今のまま）", async () => {
+  const t = setup({ closeWithError: { decided: false } });
+  const s = t.mk();
+  await s.start();
+  await s.stop();
+  assert.equal(t.events().filter((e) => e.kind === "notice").length, 0);
+});
+
+test("利用者が止めた普通の時（cancelled）は、notice を足さない", async () => {
+  const t = setup();
+  const s = t.mk();
+  await s.start();
+  await s.stop();
+  assert.equal(t.events().filter((e) => e.kind === "notice").length, 0);
 });

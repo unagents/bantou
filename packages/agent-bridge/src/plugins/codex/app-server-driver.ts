@@ -1,6 +1,6 @@
 /**
  * codex を `codex app-server`（stdio の JSON-RPC、1 行 1 JSON）で起こす driver（計画の単位 X1。設計 1.1 の 7、5 節）。
- * claude-stream-driver.ts（起動・行・停止）と control-channel.ts（対応づけ・timeout・相手の request）を 1 つにまとめた形。
+ * Claude の plugin の stream-driver.ts（起動・行・停止）と control-channel.ts（対応づけ・timeout・相手の request）を 1 つにまとめた形。
  * - client → server の request は id（連番の数）を振り、同じ id の response を待つ。投げずに `RpcResult` で返す
  *   （ok / error（server の error）/ timeout / exited / not_sent）。process の終了で待ちは全部 exited で解く。
  * - server → client の request（許可等）は onServerRequest の handler に渡し、答えを response で必ず返す。
@@ -35,6 +35,8 @@ export const DEFAULT_INITIALIZE_TIMEOUT_MS = 30_000;
 /** JSON-RPC の error code（handler が無い・投げた時に返す）。 */
 export const RPC_METHOD_NOT_FOUND = -32601;
 export const RPC_INTERNAL_ERROR = -32603;
+/** JSON-RPC の Invalid Request。turn/steer の「走っている turn が無い・expectedTurnId が違う」の断りに使われる想定（実機の app-server では未確認。違う code なら送り直さない側に倒れる） */
+export const RPC_INVALID_REQUEST = -32600;
 
 export type CodexAppServerExit = { code: number | null; signal: NodeJS.Signals | null };
 

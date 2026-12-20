@@ -10,14 +10,12 @@ import { fileURLToPath } from "node:url";
 import { createBufferBudget } from "../src/conversation/buffer-budget.js";
 import { createConversationHub } from "../src/conversation/conversation-hub.js";
 import { createProcessGuard, lockFileIn } from "../src/conversation/process-guard.js";
-import { createConversationSupervisor } from "../src/conversation/conversation-supervisor.js";
+import { createClaudeTestConversation } from "./helpers/claude-conversation.js";
 import { createConversationAgentEvents } from "../src/conversation/agent-events.js";
-import { createContextPoll, parseContextUsage } from "../src/conversation/context-poll.js";
 import { createCodexNormalizer } from "../src/conversation/codex-normalize.js";
 import { createAgentEventHub } from "../src/agents/events-hub.js";
 import { createContextUsageTracker } from "../src/context-usage.js";
 import type { AgentEvent } from "../src/agents/types.js";
-import type { ControlResult } from "../src/conversation/control-channel.js";
 
 const ROOT = mkdtempSync(join(fileURLToPath(new URL("./", import.meta.url)), ".tmp-context-poll-"));
 const FAKE = fileURLToPath(new URL("./fixtures/fake-claude-supervisor.mjs", import.meta.url));
@@ -55,7 +53,7 @@ const setup = (name: string, env: Record<string, string>) => {
     if (item.kind !== "partial") bridge.onEvent(item);
   }));
   const ctrlOut = join(ROOT, `${name}.control`);
-  const s = createConversationSupervisor({
+  const s = createClaudeTestConversation({
     session: name,
     guard,
     hub,
@@ -117,33 +115,6 @@ test("答えが遅れて次の turn が始まっても壊れない（前の turn
   assert.equal(t.s.state, "ready");
   const used = t.published.filter((e) => e.type === "usage").map((e) => (e as Extract<AgentEvent, { type: "usage" }>).usedTokens);
   assert.equal(used.at(-1), 2000, "最後は最新の答え");
-});
-
-test("context-poll 単体: 古い呼びの答えは捨て、timeout・exited で落ちず、unsupported で止まる", async () => {
-  const pending: ((r: ControlResult) => void)[] = [];
-  const got: number[] = [];
-  const p = createContextPoll({ request: () => new Promise((r) => pending.push(r)), onContext: (b) => got.push(b.totalTokens) });
-  p.afterTurn();
-  p.afterTurn();
-  pending[1]!({ ok: true, response: { totalTokens: 2, percentage: 1 } });
-  pending[0]!({ ok: true, response: { totalTokens: 1, percentage: 1 } }); // 遅れて来た古い答え
-  await new Promise((r) => setImmediate(r));
-  assert.deepEqual(got, [2]);
-  p.afterTurn();
-  pending[2]!({ ok: false, kind: "timeout", subtype: "get_context_usage" });
-  p.afterTurn();
-  pending[3]!({ ok: false, kind: "exited", subtype: "get_context_usage" });
-  await new Promise((r) => setImmediate(r));
-  assert.equal(p.disabled, false);
-  p.afterTurn();
-  pending[4]!({ ok: false, kind: "unsupported", subtype: "get_context_usage" });
-  await new Promise((r) => setImmediate(r));
-  assert.equal(p.disabled, true);
-  p.afterTurn();
-  assert.equal(pending.length, 5);
-  assert.equal(p.inflight, 0);
-  assert.equal(parseContextUsage({ percentage: 3 }), null);
-  assert.deepEqual(parseContextUsage({ totalTokens: 50, maxTokens: 100 }), { kind: "context", totalTokens: 50, percentage: 50, windowTokens: 100 });
 });
 
 test("codex の thread/tokenUsage/updated の context の event でも同じ usage の AgentEvent が出る", () => {
