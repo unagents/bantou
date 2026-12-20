@@ -56,6 +56,8 @@ export type TurnStartParams = {
   effort?: ReasoningEffort | null;
   cwd?: string | null;
   approvalPolicy?: AskForApproval | null;
+  /** 最後の assistant の文を従わせる JSON schema */
+  outputSchema?: Record<string, unknown> | null;
 } & Loose;
 export type TurnStatus = "completed" | "interrupted" | "failed" | "inProgress";
 export type Turn = { id: string; status?: TurnStatus } & Loose;
