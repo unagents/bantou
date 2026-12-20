@@ -1,6 +1,7 @@
 // AP13-1: the session's model is chosen from the agent's list (no free input): label, keyboard, unusable saved value, older center.
 import type { Page } from "@playwright/test";
 
+import { arrowsMoveSelects, chooseByKeyboard } from "../../ui/e2e/select-keyboard.shared";
 import { expect, pickSession, test } from "./fixtures";
 import { boardSeed } from "./seed";
 
@@ -22,6 +23,7 @@ test.describe("session model choice", () => {
   for (const [label, size] of [["PC", { width: 1280, height: 800 }], ["390", { width: 390, height: 800 }], ["320", { width: 320, height: 700 }]] as const) {
     test(`${label}: labelled select, keyboard choice, saved; no free input`, async ({ page }) => {
       await page.setViewportSize(size);
+      const arrows = await arrowsMoveSelects(page);
       await page.goto("/");
     await page.evaluate(() => { (window as unknown as { __BANTOU_MOCK__: { agentsModel: boolean } }).__BANTOU_MOCK__.agentsModel = true; });
       await put(page, { name: "pk", model: null });
@@ -30,10 +32,7 @@ test.describe("session model choice", () => {
       await expect(sel).toBeVisible();
       await expect(dlg.getByLabel("モデル", { exact: true })).toBeVisible();
       await expect(dlg.locator("input[data-testid=settings-model-input]")).toHaveCount(0);
-      await sel.focus();
-      await page.keyboard.press("ArrowDown");
-      await page.keyboard.press("ArrowDown");
-      await expect(sel).toHaveValue("opus");
+      await chooseByKeyboard(page, expect, sel, { arrows, downs: 2, value: "opus", label: "opus", other: { value: "sonnet", label: "sonnet" } });
       const box = await sel.boundingBox();
       expect(box!.x + box!.width).toBeLessThanOrEqual(size.width);
       await dlg.getByTestId("settings-model-save").click();

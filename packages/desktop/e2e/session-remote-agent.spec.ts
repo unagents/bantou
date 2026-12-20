@@ -55,6 +55,7 @@ const env = (page: Page): RemoteEnv => {
       return dialog(name);
     },
     setServers: (servers) => withMock(page, (m, a) => { m.remoteAgentServers = a; }, servers as never),
+    failServers: (reason) => withMock(page, (m, a) => { m.remoteServersError = a; }, reason as never),
     serverReads: () => withMock(page, (m) => m.remoteServersReads),
     failSave: (kind) => withMock(page, (m, k) => { m.remoteSetNetworkDown = k === "network"; m.remoteSetError = k === "center" ? "保存できない" : null; }, kind as never),
     requests: () => withMock(page, (m) => m.setRemoteRequests),

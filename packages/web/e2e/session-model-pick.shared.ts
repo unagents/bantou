@@ -1,5 +1,6 @@
 import { test, expect, openPhoneActions } from "./fixtures";
 import { MODEL_KINDS } from "../../ui/e2e/agent-model.shared";
+import { arrowsMoveSelects, chooseByKeyboard } from "../../ui/e2e/select-keyboard.shared";
 
 // AP13-3: the session's model is chosen from the agent's list (no free input) — the same scene as the desktop's session-model-pick.spec.ts.
 
@@ -12,6 +13,7 @@ for (const [label, size] of sizes) {
     stack.center.tools.set("agent_list", MODEL_KINDS);
     stack.setAgentsV2(true); stack.setAgents112(true); stack.setAgentsModel(true);
     stack.center.tools.set("session_list", [{ name: "pk", state: "connected" }]);
+    const arrows = await arrowsMoveSelects(page);
     await page.goto("/s/pk");
     if (size.width < 700) await openPhoneActions(page);
     await page.getByTestId("session-settings-open").first().click();
@@ -20,10 +22,7 @@ for (const [label, size] of sizes) {
     await expect(sel).toBeVisible();
     await expect(dlg.getByLabel("モデル", { exact: true })).toBeVisible();
     await expect(dlg.locator("input[data-testid=settings-model-input]")).toHaveCount(0);
-    await sel.focus();
-    await page.keyboard.press("ArrowDown");
-    await page.keyboard.press("ArrowDown");
-    await expect(sel).toHaveValue("opus");
+    await chooseByKeyboard(page, expect, sel, { arrows, downs: 2, value: "opus", label: "Opus", other: { value: "sonnet", label: "Sonnet" } });
     const box = await sel.boundingBox();
     expect(box!.x + box!.width).toBeLessThanOrEqual(size.width);
     // wide enough to read the name: at phone width the buttons go to the next line

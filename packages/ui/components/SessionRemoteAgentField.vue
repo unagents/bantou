@@ -2,7 +2,10 @@
 // #43: the agent + model a session runs on a remote server. Apart from the local agent / model above: its own heading and note.
 // Pick a server (only those the session may use) -> pick from that server's own list (no free input) -> save. Not shown on an older center.
 import { getSessionSettings } from "../api";
-import { fetchRemoteAgentServers, fetchSessionRemoteAgents, removeRemoteAgent, REMOTE_BLOCKED_NOTE, remoteStateText, setRemoteAgent, type RemoteAgentSelection, type RemoteAgentServer } from "../api/remote-agents";
+import { fetchRemoteAgentServers, fetchSessionRemoteAgents, removeRemoteAgent, setRemoteAgent, type RemoteAgentSelection, type RemoteAgentServer } from "../api/remote-agents";
+import { blockedText, BROKER_DOWN_TEXT, choiceNames, loadErrorText, noServersText, removeErrorText, rowLine, saveErrorText, serverLine, stalledText, type Tone } from "../api/remote-agent-text";
+import { fetchKindModels, type KindModels } from "../api/center";
+import { agentKindLabel } from "../composables/namedAgents";
 import type { PickerAgent } from "./AgentModelPicker.vue";
 import type { Session } from "../types";
 
@@ -15,7 +18,8 @@ const saved = ref<RemoteAgentSelection[]>([]);
 /** The session's own server range (null = all). */
 const range = ref<string[] | null>(null);
 const loadError = ref<string | null>(null);
-const brokerError = ref<string | null>(null);
+/** The center could not ask for the servers (agent-messenger does not answer): what is shown of them is not known now. */
+const brokerDown = ref(false);
 const serverId = ref<string | null>(null);
 const agentId = ref<string | null>(null);
 const modelId = ref<string | null>(null);
@@ -24,6 +28,8 @@ const error = ref<string | null>(null);
 const done = ref<string | null>(null);
 
 async function load() {
+  servers.value = null;
+  loadError.value = null;
   try {
     const [s, sel, st] = await Promise.all([fetchRemoteAgentServers(), fetchSessionRemoteAgents(props.name), getSessionSettings(props.name).catch(() => null)]);
     if (!s || !sel) {
@@ -31,16 +37,18 @@ async function load() {
       return;
     }
     servers.value = s.servers;
-    brokerError.value = s.brokerError;
+    brokerDown.value = !!s.brokerError;
     saved.value = sel;
     range.value = st?.servers ?? null;
-    loadError.value = null;
   } catch (e) {
     servers.value = [];
-    loadError.value = e instanceof Error ? e.message : String(e);
+    loadError.value = loadErrorText(e);
   }
 }
 onMounted(load);
+/** The center's own model names: for the saved choice of a server whose list is not there now. Without them the rows show the ids. */
+const ownModels = ref<KindModels[]>([]);
+onMounted(() => void fetchKindModels().then((l) => (ownModels.value = l ?? [])).catch(() => {}));
 
 // A Server list has no change event: while something is `checking` (a Server or a selection), ask again every 2 s, up to POLL_MAX times; stop when none is left or the screen goes away.
 const POLL_MS = 2000;
@@ -65,7 +73,7 @@ async function pollOnce() {
       if (!alive) return;
       if (s) {
         servers.value = s.servers;
-        brokerError.value = s.brokerError;
+        brokerDown.value = !!s.brokerError;
       }
       if (sel) saved.value = sel;
     } catch {
@@ -110,28 +118,26 @@ watch(() => props.row, async () => {
   }
 });
 
-/** The reason of the center starts with a mark like `[unreachable]`: the screen shows the sentence only. */
-const plainReason = (m: string) => m.replace(/^(\s*\[[^\]]*\])+\s*/, "");
+const toneClass = (t: Tone) => (t === "muted" ? "text-cork-muted" : "text-cork-warning-text");
 const visible = computed(() => servers.value !== "old");
-const choices = computed(() => (Array.isArray(servers.value) ? servers.value : []).filter((s) => range.value === null || range.value.includes(s.name)));
+const known = computed(() => (Array.isArray(servers.value) ? servers.value : []));
+/** What was read is shown; while reading and after a failed read nothing is said about the choices ("unset" would be a guess). */
+const loaded = computed(() => Array.isArray(servers.value) && !loadError.value);
+const choices = computed(() => known.value.filter((s) => range.value === null || range.value.includes(s.name)));
 const server = computed(() => choices.value.find((s) => s.name === serverId.value) ?? null);
 const agents = computed<PickerAgent[]>(() =>
   (server.value?.agents ?? []).map((a) => ({
     id: a.pluginId,
-    label: a.pluginId,
+    label: agentKindLabel(a.pluginId),
     models: a.models.map((m) => ({ id: m.modelId, label: m.label })),
     defaultModelId: a.defaultModelId,
   })),
 );
-const serverNote = computed(() => {
-  const s = server.value;
-  if (!s) return null;
-  if (s.state !== "known" && s.message) return plainReason(s.message);
-  if (s.state === "checking") return "確かめています";
-  if (s.state === "unsupported") return "この server は古く、エージェントを選べない（server の更新が要る）";
-  if (s.state === "unknown") return "この server の一覧を今は取れない（応答なし）";
-  return s.agents && !s.agents.length ? "この server に選べるエージェントが無い" : null;
-});
+const rowContext = computed(() => ({ stalled: stalled.value, brokerDown: brokerDown.value, nameless: saved.value.some((x) => x.server === "") }));
+const rows = computed(() => saved.value.map((s) => ({ ...s, names: s.pluginId ? choiceNames(s, known.value, ownModels.value) : null, line: rowLine(s, rowContext.value) })));
+const blocked = computed(() => blockedText(saved.value, brokerDown.value));
+const serverNote = computed(() => (server.value ? serverLine(server.value, { ...rowContext.value, rowSays: saved.value.some((x) => x.server === serverId.value && x.state === "checking") }) : null));
+const waitingFor = computed(() => [...saved.value.filter((x) => x.state === "checking").map((x) => x.server), ...choices.value.filter((s) => s.state === "checking").map((s) => s.name)]);
 const canSave = computed(() => !!server.value && server.value.state === "known" && !!agentId.value && !!modelId.value);
 const unchanged = computed(() => saved.value.some((x) => x.server === serverId.value && x.pluginId === agentId.value && x.modelId === modelId.value && x.state === "usable"));
 // another server: pick again (the saved choice of the other server stays as it is)
@@ -153,7 +159,7 @@ async function save() {
     done.value = `${serverId.value} の選択を保存した`;
     emit("updated");
   } catch (e) {
-    error.value = `保存していません: ${e instanceof Error ? e.message : String(e)}`;
+    error.value = saveErrorText(e);
   } finally {
     busy.value = false;
   }
@@ -166,10 +172,10 @@ async function remove(sv: string) {
   try {
     const rest = await removeRemoteAgent(props.name, sv);
     saved.value = Array.isArray(rest) ? rest : saved.value.filter((x) => x.server !== sv);
-    done.value = sv === "" ? "名前が読めない設定を消した" : `${sv} の選択を消した`;
+    done.value = sv === "" ? "server の名前が読めない設定を消した" : `${sv} の選択を消した`;
     emit("updated");
   } catch (e) {
-    error.value = e instanceof Error ? e.message : String(e);
+    error.value = removeErrorText(e);
   } finally {
     busy.value = false;
   }
@@ -181,30 +187,28 @@ async function remove(sv: string) {
     <UFormField label="リモート実行のエージェント・モデル" help="別の server へ仕事を渡す時に、その server で動かすエージェントとモデル。上の、この session 自身のエージェント・モデルとは別（server ごとに保存する）。">
       <div class="flex flex-col gap-3">
         <p v-if="servers === null" class="text-cork-muted text-xs" role="status">読み込み中…</p>
-        <p v-if="loadError" class="text-cork-danger-text text-xs" data-testid="settings-remote-agent-load-error">server の一覧を取れない: {{ loadError }}</p>
+        <p v-if="loadError" class="text-cork-danger-text flex flex-wrap items-center gap-2 text-xs" data-testid="settings-remote-agent-load-error">
+          {{ loadError }}
+          <UButton size="xs" color="neutral" variant="subtle" label="読み直す" data-testid="settings-remote-agent-reload" @click="load" />
+        </p>
         <p v-if="stalled" class="text-cork-warning-text flex flex-wrap items-center gap-2 text-xs" data-testid="settings-remote-agent-stalled">
-          確かめの答えが来ない。
+          <span class="min-w-0 break-words">{{ stalledText(waitingFor) }}</span>
           <UButton size="xs" color="neutral" variant="subtle" label="確かめ直す" data-testid="settings-remote-agent-recheck" @click="recheck" />
         </p>
-        <p v-if="brokerError" class="text-cork-warning-text text-xs" data-testid="settings-remote-agent-broker-error">{{ brokerError }}</p>
-        <ul v-if="saved.length" class="flex flex-col gap-1" data-testid="settings-remote-agent-list">
-          <li v-for="(s, i) in saved" :key="`${i}:${s.server}`" class="flex flex-wrap items-center gap-2 text-sm" :data-testid="`settings-remote-agent-row-${s.server}`">
-            <span v-if="s.server === ''" class="min-w-0 flex-1" :data-testid="`settings-remote-agent-nameless`">
-              <span class="font-medium">Server の名前が読めない設定</span>
-              <span class="text-cork-warning-text block text-xs break-words" data-testid="settings-remote-agent-state-">{{ remoteStateText("unreadable") }}</span>
+        <p v-if="loaded && brokerDown" class="text-cork-warning-text text-xs" data-testid="settings-remote-agent-broker-error">{{ BROKER_DOWN_TEXT }}</p>
+        <ul v-if="loaded && rows.length" class="flex flex-col gap-1" data-testid="settings-remote-agent-list">
+          <li v-for="(s, i) in rows" :key="`${i}:${s.server}`" class="flex flex-wrap items-center gap-2 text-sm" :data-testid="`settings-remote-agent-row-${s.server}`">
+            <span class="min-w-0 flex-1 break-words" :data-testid="s.server === '' ? 'settings-remote-agent-nameless' : undefined">
+              <span class="font-medium">{{ s.server === "" ? "server の名前が読めない設定" : s.server }}</span><template v-if="s.names">: {{ s.names.agent }} / {{ s.names.model }}</template>
+              <span v-if="s.state === 'usable'" class="text-cork-muted text-xs whitespace-nowrap" :data-testid="`settings-remote-agent-state-${s.server}`">（{{ s.line.text }}）</span>
+              <span v-else class="block text-xs" :class="toneClass(s.line.tone)" :data-testid="`settings-remote-agent-state-${s.server}`">{{ s.line.text }}</span>
             </span>
-            <span v-else class="min-w-0 flex-1">
-              <span class="font-medium">{{ s.server }}</span>: {{ s.pluginId }} / {{ s.modelId }}
-              <span :class="s.state === 'usable' ? 'text-cork-muted' : 'text-cork-warning-text'" class="text-xs break-words" :data-testid="`settings-remote-agent-state-${s.server}`">
-                （{{ remoteStateText(s.state) }}{{ s.state !== "usable" && s.message ? `: ${plainReason(s.message)}` : "" }}）
-              </span>
-              <span v-if="s.state !== 'usable' && s.state !== 'checking'" class="text-cork-warning-text block text-xs" :data-testid="`settings-remote-agent-blocked-${s.server}`">{{ REMOTE_BLOCKED_NOTE }}</span>
-            </span>
-            <UButton size="xs" color="neutral" variant="subtle" label="消す" :disabled="disabled || busy" :aria-label="s.server === '' ? '名前が読めない設定を消す' : `${s.server} の選択を消す`" :data-testid="`settings-remote-agent-remove-${s.server}`" @click="remove(s.server)" />
+            <UButton size="xs" color="neutral" variant="subtle" label="消す" :disabled="disabled || busy" :aria-label="s.server === '' ? 'server の名前が読めない設定を消す' : `${s.server} の選択を消す`" :data-testid="`settings-remote-agent-remove-${s.server}`" @click="remove(s.server)" />
           </li>
         </ul>
-        <p v-else-if="servers !== null" class="text-cork-muted text-xs" data-testid="settings-remote-agent-none">未設定: 今までどおり（Claude）で動く</p>
-        <div class="flex flex-col gap-1">
+        <p v-if="loaded && blocked" class="text-cork-muted text-xs" data-testid="settings-remote-agent-blocked">{{ blocked }}</p>
+        <p v-if="loaded && !rows.length" class="text-cork-muted text-xs" data-testid="settings-remote-agent-none">未設定: 今までどおり（Claude）で動く</p>
+        <div v-if="loaded" class="flex flex-col gap-1">
           <label for="settings-remote-agent-server" class="text-cork-text text-sm">対象の server</label>
           <select
             id="settings-remote-agent-server"
@@ -217,22 +221,21 @@ async function remove(sv: string) {
             <option value="" disabled>選んでください</option>
             <option v-for="s in choices" :key="s.name" :value="s.name">{{ s.name }}</option>
           </select>
-          <p v-if="!choices.length && servers !== null" class="text-cork-muted text-xs" data-testid="settings-remote-agent-no-servers">使える server が無い（上の「使う server」で選べる）</p>
-          <p v-if="serverNote" class="text-cork-warning-text text-xs" data-testid="settings-remote-agent-server-note">{{ serverNote }}</p>
+          <p v-if="!choices.length && !brokerDown" class="text-cork-muted text-xs" data-testid="settings-remote-agent-no-servers">{{ noServersText(known.length, range) }}</p>
+          <p v-if="serverNote" class="text-xs" :class="toneClass(serverNote.tone)" data-testid="settings-remote-agent-server-note">{{ serverNote.text }}</p>
         </div>
         <AgentModelPicker
-          v-if="server && server.state === 'known'"
+          v-if="loaded && server?.state === 'known' && agents.length"
           :key="serverId ?? ''"
           v-model:agent-id="agentId"
           v-model:model-id="modelId"
           :agents="agents"
           required
           :disabled="disabled || busy"
-          empty-text="この server に選べるエージェントが無い"
           testid="settings-remote-agent-picker"
         />
-        <p v-else class="text-cork-muted text-xs" data-testid="settings-remote-agent-pick-first">先に対象の server を選ぶと、その server のエージェントとモデルを選べる</p>
-        <div class="flex flex-wrap items-center gap-2">
+        <p v-if="loaded && !server && choices.length" class="text-cork-muted text-xs" data-testid="settings-remote-agent-pick-first">先に対象の server を選ぶと、その server のエージェントとモデルを選べる</p>
+        <div v-if="loaded" class="flex flex-wrap items-center gap-2">
           <UButton label="リモート実行の選択を保存" size="sm" :loading="busy" :disabled="disabled || busy || !canSave || unchanged" data-testid="settings-remote-agent-save" @click="save" />
           <span v-if="agentId && !modelId" class="text-cork-muted text-xs" data-testid="settings-remote-agent-need-model">この server に既定のモデルが無い。モデルを選ぶと保存できる</span>
         </div>

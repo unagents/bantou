@@ -4,6 +4,7 @@
 // 開閉の状態は親（ConversationView の ExpandState）が session ごとに持つ。開閉の度に親が行の高さを測り直す。
 import type { ToolCallEvent, ToolResultEvent } from "../../composables/conversationView";
 import { toolShortLineOf } from "../../composables/toolRun";
+import { remoteSendReason } from "../../api/remote-agent-text";
 import { formatInput, headLines, resultTextOf, toolRowStateOf, toolStateClassOf, TOOL_STATE_LABEL, truncationMarkOf } from "../../composables/conversationView";
 
 const props = defineProps<{ call: ToolCallEvent; result?: ToolResultEvent; ended?: boolean; outcome?: "denied" | "interrupted"; background?: boolean; waiting?: boolean; open: boolean; full?: boolean }>();
@@ -16,8 +17,8 @@ const resultMark = computed(() => (props.result ? truncationMarkOf(props.result)
 const input = computed(() => formatInput(props.call.input));
 const resultText = computed(() => (props.result ? resultTextOf(props.result.content) : ""));
 const head = computed(() => headLines(resultText.value));
-// remote_send を Center / Server が断った理由は、畳んだままでも読める（error の時だけ、先頭 3 行まで）。
-const reason = computed(() => (props.result?.isError && /remote_send$/.test(props.call.name) && !props.open ? resultText.value.split("\n").slice(0, 3).join("\n") : ""));
+// remote_send が断られた理由は、畳んだままでも読める（画面の短い文で、する事を先に。開くと結果の本文そのもの）。
+const reason = computed(() => (props.open ? null : remoteSendReason(props.call, props.result, resultText.value)));
 const stateClass = computed(() => toolStateClassOf(state.value));
 </script>
 

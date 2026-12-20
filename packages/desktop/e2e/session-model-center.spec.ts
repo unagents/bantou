@@ -4,7 +4,7 @@ import type { Page } from "@playwright/test";
 import { expect, pickSession, test } from "./fixtures";
 import { boardSeed } from "./seed";
 
-type Mock = { centerSessions: Record<string, unknown>[]; centerSessionsChanged: (r?: string | null, n?: string | null) => void; feedSubs: (op: string, data: unknown) => void };
+type Mock = { centerSessions: Record<string, unknown>[]; centerSessionsChanged: (r?: string | null, n?: string | null) => void; feedSubs: (op: string, data: unknown) => void; subscribed: (op: string) => boolean };
 const withMock = <T, A = undefined>(page: Page, fn: (m: Mock, a: A) => T, arg?: A) =>
   page.evaluate(([src, a]) => new Function("m", "a", `return (${src})(m, a)`)((window as unknown as { __BANTOU_MOCK__: Mock }).__BANTOU_MOCK__, a), [fn.toString(), arg] as [string, A | undefined]) as Promise<T>;
 const put = (page: Page, e: Record<string, unknown>) =>
@@ -35,10 +35,20 @@ test.describe("session model from the center's rule", () => {
   test("the automatic move by an agent's removal is told once; a user's change is not", async ({ page }) => {
     await page.goto("/");
     await put(page, { name: "mv", model: null, agentName: "Codex", modelId: "gpt-5", modelLabel: "gpt-5", modelListed: true, modelSource: "DEFAULT" });
-    await withMock(page, (m) => m.feedSubs("SessionsChanged", { sessionsChanged: { reason: "updated", name: "mv", detail: null, cause: null } }));
-    await page.waitForTimeout(500);
+    // an event sent before the stream is open reaches nobody (the screen reads the list when it opens)
+    await expect(page.locator('[data-testid=side-row][data-name="mv"]')).toBeVisible();
+    await expect.poll(() => withMock(page, (m) => m.subscribed("SessionsChanged"))).toBe(true);
+    // the user's own change: the row shows it (the list was read again after the event), and nothing is told
+    await withMock(page, (m) => {
+      const s = m.centerSessions.find((x) => x.name === "mv")!;
+      s.activity = "working";
+      m.feedSubs("SessionsChanged", { sessionsChanged: { reason: "updated", name: "mv", detail: null, cause: null } });
+    });
+    await expect(page.getByTestId("session-activity-summary-progress")).toHaveAttribute("data-count", "1");
     await expect(page.getByText("エージェントを外したので")).toHaveCount(0);
     await withMock(page, (m) => m.feedSubs("SessionsChanged", { sessionsChanged: { reason: "updated", name: "mv", detail: null, cause: "agent-deleted" } }));
-    await expect(page.getByText("エージェントを外したので、mv のエージェントを Codex（gpt-5）に替えました").first()).toBeVisible();
+    // exact: the toast's title alone (its copy for screen readers has more text); once, so the first event told nothing late either
+    await expect(page.getByText("エージェントを外したので、mv のエージェントを Codex（gpt-5）に替えました", { exact: true })).toHaveCount(1);
+    await expect(page.getByText("エージェントを外したので、mv のエージェントを Codex（gpt-5）に替えました", { exact: true })).toBeVisible();
   });
 });

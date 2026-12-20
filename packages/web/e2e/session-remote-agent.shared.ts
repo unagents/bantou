@@ -34,6 +34,7 @@ export function remoteAgentWebTests() {
         return dialog(name);
       },
       setServers: async (servers) => void (stack.remote.servers = servers),
+      failServers: async (reason) => void (stack.remote.serversError = reason),
       serverReads: async () => stack.remote.serversReads,
       failSave: async (kind) => {
         stack.remote.setError = kind === "center" ? "保存できない" : null;

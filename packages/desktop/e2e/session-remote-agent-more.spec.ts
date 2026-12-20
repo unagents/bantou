@@ -2,6 +2,7 @@
 // what a Server does not report, a change told by sessionsChanged, and the widths (no overflow).
 import type { Page } from "@playwright/test";
 
+import { arrowsMoveSelects, chooseByKeyboard } from "../../ui/e2e/select-keyboard.shared";
 import { expect, test } from "./fixtures";
 import { SHOT_DIR } from "./paths";
 import { boardSeed } from "./seed";
@@ -36,12 +37,11 @@ test.describe("session remote agent: more scenes (#43)", () => {
   test.use({ seed: boardSeed });
 
   test("keyboard only: pick the server, agent, model and save", async ({ page }) => {
+    const arrows = await arrowsMoveSelects(page);
     await page.goto("/");
     const dlg = await open(page, "rk1");
     const sec = dlg.getByTestId("settings-remote-agent");
-    await sec.getByTestId("settings-remote-agent-server").focus();
-    await page.keyboard.press("ArrowDown");
-    await expect(sec.getByTestId("settings-remote-agent-server")).toHaveValue("srv1");
+    await chooseByKeyboard(page, expect, sec.getByTestId("settings-remote-agent-server"), { arrows, downs: 1, value: "srv1", label: "srv1" });
     await sec.getByTestId("settings-remote-agent-picker-agent").focus();
     await page.keyboard.type("codex");
     await expect(sec.getByTestId("settings-remote-agent-picker-agent")).toHaveValue("codex");
@@ -100,26 +100,26 @@ test.describe("session remote agent: more scenes (#43)", () => {
     await withMock(page, (m) => { m.remoteSelections.rk4 = [{ server: "srv1", pluginId: "claude", modelId: "sonnet", state: "usable", message: null }]; });
     await withMock(page, (m) => m.centerSessionsChanged("changed", "rk4"));
     await expect(sec.getByTestId("settings-remote-agent-state-srv1")).toContainText("使える");
-    await withMock(page, (m) => { m.remoteSelections.rk4 = [{ server: "srv1", pluginId: "claude", modelId: "sonnet", state: "unreachable", message: "[unreachable] srv1 に届かない" }]; });
+    await withMock(page, (m) => { m.remoteSelections.rk4 = [{ server: "srv1", pluginId: "claude", modelId: "sonnet", state: "unreachable", message: "[unreachable] srv1 の server-info の答えが無い" }]; });
     await withMock(page, (m) => m.centerSessionsChanged("changed", "rk4"));
-    await expect(sec.getByTestId("settings-remote-agent-state-srv1")).toContainText("応答なし: srv1 に届かない");
-    await expect(sec.getByTestId("settings-remote-agent-state-srv1")).not.toContainText("[unreachable]");
+    await expect(sec.getByTestId("settings-remote-agent-state-srv1")).toHaveText("server の応答を確かめられません。動いているか確かめてください");
   });
 
   test("no agents on the server / a server with an unknown list", async ({ page }) => {
     await page.goto("/");
     await withMock(page, (m) => {
       m.remoteAgentServers = [
-        { name: "empty1", agents: [] },
+        { name: "empty1", agents: [], state: "known" } as never,
         { name: "mute1", agents: null, state: "unknown" } as never,
       ];
     });
     const dlg = await open(page, "rk5");
     const sec = dlg.getByTestId("settings-remote-agent");
     await sec.getByTestId("settings-remote-agent-server").selectOption("empty1");
-    await expect(sec.getByTestId("settings-remote-agent-server-note")).toContainText("選べるエージェントが無い");
+    await expect(sec.getByTestId("settings-remote-agent-server-note")).toHaveText("この server に、選べるエージェントがありません");
     await sec.getByTestId("settings-remote-agent-server").selectOption("mute1");
-    await expect(sec.getByTestId("settings-remote-agent-server-note")).toContainText("応答なし");
+    await expect(sec.getByTestId("settings-remote-agent-server-note")).toHaveText("server の応答を確かめられません。動いているか確かめてください");
+    await expect(sec.getByTestId("settings-remote-agent-pick-first")).toHaveCount(0);
   });
 
   for (const width of [1280, 390, 320]) {

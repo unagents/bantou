@@ -34,13 +34,25 @@ export const test = base.extend<{ baseURL: string; freshMutations: void }, { sta
 
 export { expect };
 
+/** The header's slide has arrived (its position, not a fixed time: under load the 200 ms transition takes longer): the actions / the name face fills the view. */
+async function headerArrived(page: import("@playwright/test").Page, face: "actions" | "name"): Promise<void> {
+  const off = () =>
+    page.evaluate((f) => {
+      const box = (id: string) => document.querySelector(`[data-testid="${id}"]`)!.getBoundingClientRect();
+      const view = box("phone-header-slide");
+      const track = box("phone-header-track");
+      return Math.abs(track.x + (f === "actions" ? track.width / 2 : 0) - view.x);
+    }, face);
+  await expect.poll(off).toBeLessThan(0.5);
+}
+
 /** Phone header: bring the actions face (settings / sleep / remote) in. A no-op where there is no toggle (PC width) or it is already open. */
 export async function openPhoneActions(page: import("@playwright/test").Page): Promise<void> {
   const t = page.getByTestId("phone-header-toggle");
   if ((await t.count()) === 0 || (await t.getAttribute("aria-expanded")) === "true") return;
   await t.click();
   await expect(t).toHaveAttribute("aria-expanded", "true");
-  await page.waitForTimeout(260);
+  await headerArrived(page, "actions");
 }
 /** The inverse: back to the name face. */
 export async function openPhoneName(page: import("@playwright/test").Page): Promise<void> {
@@ -48,5 +60,5 @@ export async function openPhoneName(page: import("@playwright/test").Page): Prom
   if ((await t.count()) === 0 || (await t.getAttribute("aria-expanded")) !== "true") return;
   await t.click();
   await expect(t).toHaveAttribute("aria-expanded", "false");
-  await page.waitForTimeout(260);
+  await headerArrived(page, "name");
 }

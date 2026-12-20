@@ -13,7 +13,7 @@ export const REMOTE_SERVERS: RemoteServer[] = [
   { name: "srv2", connected: true, state: "known", version: "2.5.0", message: null, agents: [{ pluginId: "claude", defaultModelId: "haiku", models: [{ modelId: "haiku", label: "Haiku" }] }] },
   { name: "old1", connected: true, state: "unsupported", version: "2.3.0", message: null, agents: null },
 ];
-/** The Center's own sentences (packages/center/src/remote-agents.ts). */
+/** The Center's own sentences (packages/center/src/remote-agents.ts): written for the cap's model and the log, not shown for a state the screen knows. */
 export const CENTER_MESSAGES = {
   unreachable: "[unreachable] server「srv1」から server-info の答えが無い（切れている・時間切れ）ので、選んだエージェントを照らせない。送らない（別の server・別のモデル・Claude には替えない）",
   "unsupported-server": "[unsupported-server] server「old1」は能力の通知（protocol 2.5.0 の workerCapabilities）が無い旧い版。選択を送ると黙って Claude が起動するので送らない。server を更新するか、選択を消す",
@@ -33,6 +33,8 @@ export type RemoteEnv = {
   setServers(servers: RemoteServer[]): Promise<void>;
   /** How many times the Servers' list was read. */
   serverReads(): Promise<number>;
+  /** The reading of the Servers' list fails with this reason from now on; null = it works. */
+  failServers(reason: string | null): Promise<void>;
   /** The next saves fail: "center" = the Center refuses with "保存できない" (an error of the GraphQL answer), "network" = the connection is cut, null = they work. */
   failSave(kind: "center" | "network" | null): Promise<void>;
   /** The settings dialog is closed and opened again (what was saved is read back). */
@@ -40,6 +42,11 @@ export type RemoteEnv = {
 };
 type Expect = ((v: any) => any) & { poll(fn: () => any): any };
 type Reg = (title: string, fn: (env: RemoteEnv) => Promise<void>) => void;
+
+/** The Center's refusal: not saved + its reason. A cut connection: nobody knows whether the Center took it, so that is what is said. */
+const SAVE_FAIL = { center: "保存していません。保存できない", network: "center につながらず、保存できたか分かりません。もう一度保存してください" } as const;
+/** The Center's internal words that must not reach the section. */
+const INTERNAL = ["server-info", "能力", "settings.servers", "[un", "[out", "Server", "Failed"];
 
 const TID = (s: string) => `settings-remote-agent${s ? "-" + s : ""}`;
 
@@ -64,8 +71,8 @@ export function remoteAgentTests(reg: Reg, expect: Expect, shot: (name: string) 
     await expect(sec.getByTestId(TID("row-srv2"))).toBeVisible();
     // read back
     const again = (await env.reopen("ra1")).getByTestId(TID(""));
-    await expect(again.getByTestId(TID("row-srv1"))).toContainText("claude / sonnet");
-    await expect(again.getByTestId(TID("row-srv2"))).toContainText("claude / haiku");
+    await expect(again.getByTestId(TID("row-srv1"))).toContainText("Claude / Sonnet");
+    await expect(again.getByTestId(TID("row-srv2"))).toContainText("Claude / Haiku");
     await again.getByTestId(TID("remove-srv1")).click();
     await expect(again.getByTestId(TID("row-srv1"))).toHaveCount(0);
     await expect(again.getByTestId(TID("row-srv2"))).toBeVisible();
@@ -82,11 +89,13 @@ export function remoteAgentTests(reg: Reg, expect: Expect, shot: (name: string) 
     await sec.getByTestId(TID("picker-model-select")).selectOption("gpt-5");
     await expect(sec.getByTestId(TID("save"))).toBeEnabled();
     await sec.getByTestId(TID("server")).selectOption("old1");
-    await expect(sec.getByTestId(TID("server-note"))).toContainText("古く");
+    await expect(sec.getByTestId(TID("server-note"))).toHaveText("server か center が古いので、エージェントを選べません。更新すると選べます");
     await expect(sec.getByTestId(TID("picker-agent"))).toHaveCount(0);
+    // a server is picked: not asked for again
+    await expect(sec.getByTestId(TID("pick-first"))).toHaveCount(0);
   });
 
-  reg("saved choices show the Center's reasons, the launch stops; a failed save shows the reason", async (env) => {
+  reg("saved choices say what is wrong and what to do, the launch stops (said once); a failed save shows the reason", async (env) => {
     const dlg = await env.open("ra3", {
       selections: [
         { server: "srv1", pluginId: "claude", modelId: "sonnet", state: "usable", message: null },
@@ -96,12 +105,11 @@ export function remoteAgentTests(reg: Reg, expect: Expect, shot: (name: string) 
       setError: "保存できない",
     });
     const sec = dlg.getByTestId(TID(""));
-    await expect(sec.getByTestId(TID("state-srv2"))).toContainText("モデルが無い");
-    await expect(sec.getByTestId(TID("state-srv2"))).toContainText("モデル「opus-9」が無い");
-    await expect(sec.getByTestId(TID("state-srv2"))).not.toContainText("[unknown-model]");
-    await expect(sec.getByTestId(TID("blocked-srv2"))).toContainText("この server への起動は止まります");
-    await expect(sec.getByTestId(TID("state-old1"))).toContainText("旧い版");
-    await expect(sec.getByTestId(TID("blocked-srv1"))).toHaveCount(0);
+    await expect(sec.getByTestId(TID("state-srv2"))).toHaveText("このモデルは、今この server にありません。選び直すか、消してください");
+    await expect(sec.getByTestId(TID("state-old1"))).toHaveText("server か center が古いので、この選択を使えません。更新するか、消してください");
+    await expect(sec.getByTestId(TID("blocked"))).toHaveCount(1);
+    await expect(sec.getByTestId(TID("blocked"))).toContainText("直すまで仕事を渡しません");
+    for (const w of INTERNAL) await expect(sec).not.toContainText(w);
     await sec.getByTestId(TID("server")).selectOption("srv1");
     await sec.getByTestId(TID("picker-agent")).selectOption("codex");
     await sec.getByTestId(TID("picker-model-select")).selectOption("gpt-5");
@@ -117,9 +125,9 @@ export function remoteAgentTests(reg: Reg, expect: Expect, shot: (name: string) 
       ],
     });
     const sec = dlg.getByTestId(TID(""));
-    await expect(sec.getByTestId(TID("state-srv1"))).toContainText("future-state");
-    await expect(sec.getByTestId(TID("state-srv1"))).toContainText("新しい状態になった");
-    await expect(sec.getByTestId(TID("blocked-srv1"))).toBeVisible();
+    await expect(sec.getByTestId(TID("state-srv1"))).toHaveText("server「srv1」は新しい状態になった");
+    await expect(sec).not.toContainText("future-state");
+    await expect(sec.getByTestId(TID("blocked"))).toBeVisible();
     await expect(sec.getByTestId(TID("row-srv2"))).toBeVisible();
     await expect(sec.getByTestId(TID("state-srv1"))).not.toContainText("undefined");
   });
@@ -133,23 +141,31 @@ export function remoteAgentTests(reg: Reg, expect: Expect, shot: (name: string) 
       ],
     });
     const sec = dlg.getByTestId(TID(""));
-    await expect(sec.getByTestId(TID("nameless"))).toContainText("Server の名前が読めない設定");
-    await expect(sec.getByTestId(TID("nameless"))).toContainText("保存した設定を読めません。選び直すか、消してください");
-    await expect(sec.getByTestId(TID("state-srv1"))).toContainText("保存した設定を読めません");
-    await expect(sec.getByTestId(TID("state-srv2"))).toContainText("この session の範囲の外");
-    await expect(sec.getByTestId(TID("state-srv2"))).not.toContainText("[out-of-scope]");
+    await expect(sec.getByTestId(TID("nameless"))).toContainText("server の名前が読めない設定");
+    // it can only be removed (no server to pick again for); the others wait for that
+    await expect(sec.getByTestId(TID("state-"))).toHaveText("これを消すまで、どの server にも仕事を渡せません");
+    await expect(sec.getByTestId(TID("state-srv1"))).toHaveText("上の読めない設定を消すまで、使えません");
+    await expect(sec.getByTestId(TID("state-srv2"))).toHaveText("下の「使う server」に入っていません。入れるか、この選択を消してください");
+    for (const w of INTERNAL) await expect(sec).not.toContainText(w);
     await sec.getByTestId(TID("remove-")).click();
     await expect(sec.getByTestId(TID("nameless"))).toHaveCount(0);
+    await expect(sec.getByTestId(TID("state-srv1"))).toHaveText("保存した設定を読めません。選び直すか、消してください");
     await expect(sec.getByTestId(TID("row-srv1"))).toBeVisible();
     await expect(sec.getByTestId(TID("row-srv2"))).toBeVisible();
   });
 
-  reg("the Servers cannot be read: the reason is shown, nothing is saved", async (env) => {
+  reg("the Servers cannot be read: the reason is shown, nothing is guessed about the choices, reading again works", async (env) => {
     const dlg = await env.open("ra6", { serversError: "center に届かない" });
     const sec = dlg.getByTestId(TID(""));
-    await expect(sec.getByTestId(TID("load-error"))).toContainText("center に届かない");
-    await expect(sec.getByTestId(TID("save"))).toBeDisabled();
+    await expect(sec.getByTestId(TID("load-error"))).toContainText("読めませんでした。center に届かない");
+    // what was not read is not said ("unset", "no server"), and there is nothing to save
+    for (const id of ["none", "no-servers", "pick-first", "server", "save"]) await expect(sec.getByTestId(TID(id))).toHaveCount(0);
     expect(await env.requests()).toEqual([]);
+    await env.failServers(null);
+    await sec.getByTestId(TID("reload")).click();
+    await expect(sec.getByTestId(TID("load-error"))).toHaveCount(0);
+    await expect(sec.getByTestId(TID("none"))).toBeVisible();
+    await expect(sec.getByTestId(TID("server"))).toBeVisible();
   });
 
   reg("an older center without the remote agents: no section, no error", async (env) => {
@@ -163,9 +179,8 @@ export function remoteAgentTests(reg: Reg, expect: Expect, shot: (name: string) 
     const sec = dlg.getByTestId(TID(""));
     await expect(sec.getByTestId(TID("none"))).toBeVisible();
     await env.changed("ra7", [{ server: "srv1", pluginId: "claude", modelId: "sonnet", state: "unreachable", message: CENTER_MESSAGES.unreachable }]);
-    await expect(sec.getByTestId(TID("state-srv1"))).toContainText("応答なし");
-    await expect(sec.getByTestId(TID("state-srv1"))).toContainText("server-info の答えが無い");
-    await expect(sec.getByTestId(TID("state-srv1"))).not.toContainText("[unreachable]");
+    await expect(sec.getByTestId(TID("state-srv1"))).toHaveText("server の応答を確かめられません。動いているか確かめてください");
+    for (const w of INTERNAL) await expect(sec).not.toContainText(w);
   });
 
   const checkingServers = (): RemoteServer[] => [{ ...REMOTE_SERVERS[0]!, state: "checking", agents: null }, REMOTE_SERVERS[1]!];
@@ -173,10 +188,12 @@ export function remoteAgentTests(reg: Reg, expect: Expect, shot: (name: string) 
   reg("checking: shown while the answer is awaited, then usable without a re-read", async (env) => {
     const dlg = await env.open("rc1", { servers: checkingServers(), selections: [{ server: "srv1", pluginId: "claude", modelId: "sonnet", state: "checking", message: null }] });
     const sec = dlg.getByTestId(TID(""));
-    await expect(sec.getByTestId(TID("state-srv1"))).toContainText("確かめています");
-    await expect(sec.getByTestId(TID("blocked-srv1"))).toHaveCount(0);
+    await expect(sec.getByTestId(TID("state-srv1"))).toHaveText("確かめています");
+    await expect(sec.getByTestId(TID("blocked"))).toHaveCount(0);
     await sec.getByTestId(TID("server")).selectOption("srv1");
-    await expect(sec.getByTestId(TID("server-note"))).toContainText("確かめています");
+    // the row above says it is being checked: here only what it means for the choice
+    await expect(sec.getByTestId(TID("server-note"))).toHaveText("答えが来ると、エージェントとモデルを選べます");
+    await expect(sec.getByTestId(TID("pick-first"))).toHaveCount(0);
     await expect(sec.getByTestId(TID("picker-agent"))).toHaveCount(0);
     await env.setServers(structuredClone(REMOTE_SERVERS));
     await env.changed("rc1", [{ server: "srv1", pluginId: "claude", modelId: "sonnet", state: "usable", message: null }]);
@@ -196,7 +213,9 @@ export function remoteAgentTests(reg: Reg, expect: Expect, shot: (name: string) 
       await env.page.clock.runFor(2000);
       await expect.poll(() => env.serverReads()).toBeGreaterThan(before);
     }
-    await expect(sec.getByTestId(TID("stalled"))).toContainText("確かめの答えが来ない");
+    await expect(sec.getByTestId(TID("stalled"))).toContainText("srv1 から答えが来ません");
+    // given up: nothing says it is still being checked
+    await expect(sec).not.toContainText("確かめています");
     await env.setServers(structuredClone(REMOTE_SERVERS));
     await sec.getByTestId(TID("recheck")).click();
     await expect(sec.getByTestId(TID("stalled"))).toHaveCount(0);
@@ -211,8 +230,7 @@ export function remoteAgentTests(reg: Reg, expect: Expect, shot: (name: string) 
       await sec.getByTestId(TID("server")).selectOption("srv1");
       await sec.getByTestId(TID("picker-agent")).selectOption("claude");
       await sec.getByTestId(TID("save")).click();
-      await expect(sec.getByTestId(TID("error"))).toContainText("保存していません");
-      if (kind === "center") await expect(sec.getByTestId(TID("error"))).toContainText("保存できない");
+      await expect(sec.getByTestId(TID("error"))).toHaveText(SAVE_FAIL[kind]);
       await expect(sec.getByTestId(TID("done"))).toHaveCount(0);
       await expect(sec.getByTestId(TID("row-srv1"))).toHaveCount(0);
       await expect(sec.getByTestId(TID("none"))).toBeVisible();
@@ -234,6 +252,8 @@ export function remoteAgentTests(reg: Reg, expect: Expect, shot: (name: string) 
     });
     const sec = dlg.getByTestId(TID(""));
     await expect(sec.getByTestId(TID("row-srv1"))).toHaveCount(2);
+    // a record without an agent has none to show (no "srv1: / ")
+    await expect(sec.getByTestId(TID("row-srv1")).nth(1)).not.toContainText("/");
     await sec.getByTestId(TID("server")).selectOption("srv1");
     await sec.getByTestId(TID("picker-agent")).selectOption("claude");
     await expect(sec.getByTestId(TID("picker-model-select"))).toHaveValue("sonnet");
@@ -241,7 +261,7 @@ export function remoteAgentTests(reg: Reg, expect: Expect, shot: (name: string) 
     await sec.getByTestId(TID("save")).click();
     await expect(sec.getByTestId(TID("row-srv1"))).toHaveCount(1);
     await expect(sec.getByTestId(TID("state-srv1"))).toContainText("使える");
-    await expect(sec.getByTestId(TID("state-srv1"))).not.toContainText("読めません");
+    await expect(sec.getByTestId(TID("row-srv1"))).not.toContainText("読めません");
     await expect(sec.getByTestId(TID("row-srv2"))).toBeVisible();
   });
 
@@ -303,15 +323,13 @@ export function remoteAgentTests(reg: Reg, expect: Expect, shot: (name: string) 
       await btn.click({ trial: true });
     }
   };
-  const SAVE_FAIL = { center: "保存できない", network: "保存していません" } as const;
-
   for (const width of [390, 320]) {
     reg(`${width}px, checking -> usable: the sentences and buttons fit and can be pressed`, async (env) => {
       await env.page.setViewportSize({ width, height: 900 });
       const dlg = await env.open("rn1", { servers: checkingServers(), selections: [{ server: "srv1", pluginId: "claude", modelId: "sonnet", state: "checking", message: null }] });
       const sec = dlg.getByTestId(TID(""));
       await sec.getByTestId(TID("server")).selectOption("srv1");
-      await expect(sec.getByTestId(TID("server-note"))).toContainText("確かめています");
+      await expect(sec.getByTestId(TID("server-note"))).toContainText("答えが来ると");
       await fits(env, sec, []);
       await env.setServers(structuredClone(REMOTE_SERVERS));
       await env.changed("rn1", [{ server: "srv1", pluginId: "claude", modelId: "sonnet", state: "usable", message: null }]);
@@ -331,7 +349,7 @@ export function remoteAgentTests(reg: Reg, expect: Expect, shot: (name: string) 
         await env.page.clock.runFor(2000);
         await expect.poll(() => env.serverReads()).toBeGreaterThan(before);
       }
-      await expect(sec.getByTestId(TID("stalled"))).toContainText("確かめの答えが来ない");
+      await expect(sec.getByTestId(TID("stalled"))).toContainText("srv1 から答えが来ません");
       await fits(env, sec, ["recheck"]);
       await env.setServers(structuredClone(REMOTE_SERVERS));
       await sec.getByTestId(TID("recheck")).click();
@@ -349,7 +367,7 @@ export function remoteAgentTests(reg: Reg, expect: Expect, shot: (name: string) 
         await sec.getByTestId(TID("picker-agent")).selectOption("claude");
         await sec.getByTestId(TID("save")).scrollIntoViewIfNeeded();
         await sec.getByTestId(TID("save")).click();
-        await expect(sec.getByTestId(TID("error"))).toContainText(SAVE_FAIL[kind]);
+        await expect(sec.getByTestId(TID("error"))).toHaveText(SAVE_FAIL[kind]);
         await fits(env, sec, ["save"]);
         await env.failSave(null);
         await sec.getByTestId(TID("save")).click();

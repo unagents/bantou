@@ -38,18 +38,3 @@ export const setRemoteAgent = async (session: string, server: string, pluginId: 
   (await graphql.request<{ setRemoteAgent: RemoteAgentSelection[] }>(M_SET, { session, server, pluginId, modelId })).setRemoteAgent;
 export const removeRemoteAgent = async (session: string, server: string) =>
   (await graphql.request<{ removeRemoteAgent: RemoteAgentSelection[] }>(M_REMOVE, { session, server })).removeRemoteAgent;
-
-/** What the screen says per state (the Center's own `message` is added when it has one). */
-export const REMOTE_STATE_TEXT: Record<RemoteAgentState, string> = {
-  usable: "使える",
-  unreachable: "応答なし",
-  "unsupported-server": "非対応",
-  "unknown-plugin": "エージェントが無い",
-  "unknown-model": "モデルが無い",
-  "out-of-scope": "この session の範囲の外",
-  checking: "確かめています",
-  unreadable: "保存した設定を読めません。選び直すか、消してください",
-};
-/** The label of a state; a state this screen does not know (a newer Center) shows as it is, the Center's `message` follows. */
-export const remoteStateText = (state: string): string => (REMOTE_STATE_TEXT as Record<string, string>)[state] ?? state;
-export const REMOTE_BLOCKED_NOTE = "この server への起動は止まります";

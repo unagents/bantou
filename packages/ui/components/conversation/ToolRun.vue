@@ -6,6 +6,7 @@ import { runBackgroundOf, runDeniedOf, runFailedOf, runInterruptedOf, runIsOpen,
 import { noticeGroupOpen, noticeGroupToggleKeys } from "../../composables/toolRun";
 import ToolCall from "./ToolCall.vue";
 import { resultTextOf } from "../../composables/conversationView";
+import { remoteSendReason } from "../../api/remote-agent-text";
 import SubagentGroup from "./SubagentGroup.vue";
 import NoticeGroup from "./NoticeGroup.vue";
 
@@ -20,13 +21,14 @@ const taskFailed = computed(() => runTaskFailedOf(props.row.tasks));
 const denied = computed(() => runDeniedOf(props.row.items));
 const interrupted = computed(() => runInterruptedOf(props.row.items));
 const running = computed(() => runRunningOf(props.row.items));
-// remote_send を断られた理由は、まとめが閉じていても読める（error の物だけ、1 件 3 行まで）。
+// remote_send が断られた理由は、まとめが閉じていても読める（error の物だけ、1 件 3 行まで）。
 const refusals = computed(() =>
   open.value
     ? []
-    : props.row.items.flatMap((it) =>
-        it.type !== "subagent" && it.result?.isError && /remote_send$/.test(it.call.name) ? [{ key: it.key, text: resultTextOf(it.result.content).split("\n").slice(0, 3).join("\n") }] : [],
-      ),
+    : props.row.items.flatMap((it) => {
+        const text = it.type !== "subagent" && it.result?.isError ? remoteSendReason(it.call, it.result, resultTextOf(it.result.content)) : null;
+        return text ? [{ key: it.key, text }] : [];
+      }),
 );
 const background = computed(() => runBackgroundOf(props.row.items));
 </script>
