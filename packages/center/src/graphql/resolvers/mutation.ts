@@ -81,6 +81,8 @@ const isConversation = (ctx: GraphqlContext, session: string): boolean => ctx.se
 
 const notRunning = (): GraphQLError => new GraphQLError("session が実行中でない", { extensions: { code: "OPERATION_FAILED" } });
 
+export const estimateView = (e: import("../../agent-delete-handover.js").Estimate) => ({ ...e, moves: e.moves.map((m) => ({ ...m, session: m.name })) });
+
 export const mutationResolvers: Record<string, Resolver> = {
   createNamedAgent: async (_p, args, { services }) => {
     const store = services.namedAgents;
@@ -126,6 +128,20 @@ export const mutationResolvers: Record<string, Resolver> = {
       const removed = await store.remove(String(args.id));
       if (removed) { services.agentAuth?.forget(String(args.id)); services.agentAuth?.notify(String(args.id)); }
       return removed;
+    } catch (e) { throw opFailed(e); }
+  },
+  deleteNamedAgentWithHandover: async (_p, args, { services }) => {
+    const store = services.namedAgents;
+    if (!store) throw opFailed(new Error("名前つきの agent を扱えない center"));
+    try {
+      const id = String(args.id);
+      if (services.agentLogin?.hasActiveAttempt(id)) throw new Error("ログインの途中。終えるかやめてから外す");
+      const expected = args.confirmed === true ? await services.agentHandover?.estimate(id) : undefined;
+      const removed = await store.remove(id, { confirmed: args.confirmed === true, expected });
+      if (removed) { services.agentAuth?.forget(id); services.agentAuth?.notify(id); }
+      const r = store.lastRemoveResult?.() as import("../../agent-delete-handover.js").RemoveResult | null;
+      if (!r) throw new Error("削除の結果を取れない");
+      return { removed, movedCount: r.estimate.movingCount, deferredCount: r.deferred.length, differences: r.differences, estimate: estimateView(r.estimate) };
     } catch (e) { throw opFailed(e); }
   },
   // 名前つきの agent の login。断る時は理由の文（code・URL を入れない）を OPERATION_FAILED で返す

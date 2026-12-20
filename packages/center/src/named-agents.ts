@@ -415,6 +415,8 @@ export async function checkExecutable(kind: AgentKind, p: string, deps: CheckDep
 export interface HandoverPort {
   estimate(id: string): Promise<{ movingCount: number; deferredCount: number }>;
   remove(id: string, expected?: never): Promise<unknown>;
+  /** 追加の直後: 削除で未割当になった session だけを新しい定義へ移す（起動・送信はしない）。 */
+  assignUnassigned?(id: string): Promise<unknown>;
 }
 export const OWN_HOME_MARK = ".bantou-own-login";
 const writeOwnMark = (d: string): void => { try { writeFileSync(join(d, OWN_HOME_MARK), "", { flag: "wx", mode: 0o600 }); } catch { /* 在る・書けない = 付けない（消さない側） */ } };
@@ -663,6 +665,8 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
       // 最初の 1 件は自動で既定。複数の時は今の既定を保つ（無効なら最も古い行）
       f.defaultAgentId = resolveDefaultId(f.agents, f.defaultAgentId);
       await save({ ...f, version: 2 });
+      // 追加の直後: 削除で未割当になった session だけを新しい定義へ（失敗しても追加は成功）
+      if (opts.handover?.assignUnassigned) await opts.handover.assignUnassigned(rec.id).catch((e) => log(`未割当の再割り当てに失敗: ${(e as Error).message}`));
       return view(f, rec);
       });
     },
@@ -749,8 +753,9 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
       await mkdir(root, { recursive: true, mode: 0o700 });
       const d = join(root, id);
       const fresh = isFreshDir(d);
+      const existed = existsSync(d);
       await mkdir(d, { recursive: true, mode: 0o700 });
-      if (fresh) writeOwnMark(d);
+      if (!existed) writeOwnMark(d);
       // 新しい claude の行の置き場は、端末の settings.json の写し（認証に関わる key を除く。在る物は上書きしない）で始める
       if (fresh && cur?.kind === "claude") await copyClaudeSettings(homeFor("claude"), d);
       if (cur) linkSharedEntries(cur.kind, d, homeFor(cur.kind), log);

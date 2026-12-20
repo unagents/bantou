@@ -269,6 +269,8 @@ export interface SessionManager {
   list(): SessionInfo[];
   /** 会話の道を含む起動の入口（rc_start・autostart）。会話の session は会話の supervisor を起こし、状態は SessionInfo で返す。 */
   start(name: string, o?: { resume?: boolean }): Promise<SessionInfo>;
+  /** journal が file を書き換えた後の、in-memory の読み直し。 */
+  reloadFromDisk(): Promise<void>;
   /** 未割当なら断る理由（無ければ null）。 */
   unassignedReason(name: string): string | null;
   /** 実行中だった session の保留の切り替えを、送信の前に行う（移ったら applied。新しい会話から送る）。 */
@@ -2577,6 +2579,7 @@ export function createSessionManager(opts: {
       }),
 
     unassignedReason,
+    reloadFromDisk,
     async applyDeferred(name) {
       if (!opts.handover) return { applied: false };
       const r = await opts.handover.applyDeferred(name);

@@ -124,7 +124,7 @@ test("最後の 1 件: 未割当（agentId を残し unassignedBy）→ 最初�
   const est = await h.estimate("a-cl0"); assert.equal(est.willBeUnassigned, true);
   await h.remove("a-cl0");
   const r = rows("sessions.json");
-  assert.equal(r[0].agentId, "a-cl0"); assert.deepEqual(r[0].unassignedBy, { agentId: "a-cl0", at: AT.toISOString() });
+  assert.equal(r[0].agentId, "a-cl0"); assert.deepEqual(r[0].unassignedBy, { agentId: "a-cl0", at: AT.toISOString(), wasSleeping: false });
   assert.equal(r[0].conversationId, undefined, "未割当でも旧い id は再開の項目に残さない");
   assert.equal(r[0].previousSessions[0].providerSessionId, "conv-u1");
   assert.equal(j("agents.json").defaultAgentId, null);
