@@ -18,7 +18,7 @@ import {
   type SendReceipt,
   type RuntimeEvent,
   type ToolApproval,
-} from "@agent-hand/bantou-agent-runtime";
+} from "@agent-hand/bantou-agent-bridge/runtime";
 import { ASK_ANSWER_LISTS, type AskBroker } from "./ask-broker.js";
 import type { UserAttachment } from "./attachment-input.js";
 import type { BufferBudget } from "./buffer-budget.js";

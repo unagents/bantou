@@ -1,7 +1,7 @@
 // agents.json の v1 → v2 の移行（docs/design/named-agents.md A.3）。center の起動の 1 回目に 1 回だけ。冪等。
 import { copyFileSync, existsSync, readFileSync, constants as fsc } from "node:fs";
 import { join } from "node:path";
-import { classifyStoredModel, type ModelCatalog } from "@agent-hand/bantou-agent-runtime";
+import { classifyStoredModel, type ModelCatalog } from "@agent-hand/bantou-agent-bridge/runtime";
 import { atomicWriteSync, backupOnce, sweepStaleTmp } from "./atomic-file.js";
 import { checkExecutableQuick, isKind, readRemovedDefaults, type AgentKind, type NamedAgentRecord } from "./named-agents.js";
 

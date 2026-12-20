@@ -1,6 +1,6 @@
 /**
  * JAI の SDK（非公開の package）との境目の型。center が渡す物・読む物だけを、center の側の言葉で書く。
- * SDK は公開の依存に無く、型の宣言も repo に入れない。SDK の宣言とのずれは、SDK を置いた host で `node --import tsx scripts/jai-sdk-check.ts` が見る。
+ * SDK は公開の依存に無く、型の宣言も repo に入れない。SDK の宣言とのずれは、SDK を置いた host で `node --import tsx scripts/jai-sdk-check.ts`（本体は agent-bridge の scripts/jai/check.ts） が見る。
  * event の項目は、形の確かめ（event-shape.ts）と読む側（normalizer.ts・supervisor.ts）が使う物だけ。
  */
 

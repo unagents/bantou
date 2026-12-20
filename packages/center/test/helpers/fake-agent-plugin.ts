@@ -1,5 +1,5 @@
 /** 契約の上で動く偽の plugin（3 者の busy の定め方の違いをまねる）。test 専用。 */
-import { AgentRuntimeError, type AgentHandle, type AgentInstance, type ApprovalDecision, type HandleCapabilities, type RunInput, type RunRequest, type RuntimeEvent, type SendReceipt, type ToolApproval } from "@agent-hand/bantou-agent-runtime";
+import { AgentRuntimeError, type AgentHandle, type AgentInstance, type ApprovalDecision, type HandleCapabilities, type RunInput, type RunRequest, type RuntimeEvent, type SendReceipt, type ToolApproval } from "@agent-hand/bantou-agent-bridge/runtime";
 
 /** output = 出力が来て busy（claude）、turn = turn の始まりで busy（codex）、run = run の始まりで busy（jai） */
 export type BusyStyle = "output" | "turn" | "run";

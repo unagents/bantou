@@ -15,18 +15,18 @@ bantou の JAI agent を、認証がまだ無いマシンで使えるように�
 
 ## 0.1 この手順が前提にする互換性
 
-bantou は `@jai-tools/agent-sdk` を公開の依存に書かず、`scripts/jai-sdk.lock.json` に 1 つの版と SHA-256 で固定する（2026-12-20 時点は 0.1.19）。取り方は `docs/ops/release.md` の 1.4 節、版の上げ方は 1.5 節（自動で上げるのは 0.1.x の中だけ）。bantou は橋の frame・hello・`protocolVersion` を自分では持たない（SDK の中の事）。
+bantou は `@jai-tools/agent-sdk` を公開の依存に書かず、`packages/agent-bridge/scripts/jai/sdk.lock.json` に 1 つの版と SHA-256 で固定する（2026-12-20 時点は 0.1.19）。取り方は `docs/ops/release.md` の 1.4 節、版の上げ方は 1.5 節（自動で上げるのは 0.1.x の中だけ）。bantou は橋の frame・hello・`protocolVersion` を自分では持たない（SDK の中の事）。
 
 | 前提 | bantou の側の根拠 | 崩れた時の出方 |
 |---|---|---|
-| A. 固定した版の SDK の tgz が、jai-tui の GitHub Release に在り、build する利用者の `gh` の認証で読める（または、同じ SHA-256 の tgz が手元に在る） | `scripts/jai-sdk.lock.json`、`scripts/jai-sdk.mjs` | `release-preflight.sh` が NG を出す。`release.sh` が頭で止まる |
-| B. package の `native/` に、対象の OS・CPU の addon（`jai-addon.<os>-<cpu>.node`）が入っている | `packages/center/scripts/stage-jai-addon.ts`（SDK は在るのに対象の addon が無ければ、build を失敗させる） | `build:sidecar`・`build:bin` が止まる |
-| C. SDK の口（`query()` と渡す options、event、道具の許可の問い）の型と意味が保たれる | `packages/center/src/agents/jai/session-child.ts`・`sdk-types.ts`（使う分だけの自前の型）、`packages/center/scripts/jai-sdk-check.ts`、center の test | `jai-sdk-check.ts` か test が落ちる（center の typecheck は SDK を見ないので落ちない）。型に出ない意味の変化は、6.1 節の確かめで出る |
+| A. 固定した版の SDK の tgz が、jai-tui の GitHub Release に在り、build する利用者の `gh` の認証で読める（または、同じ SHA-256 の tgz が手元に在る） | `packages/agent-bridge/scripts/jai/sdk.lock.json`、`packages/agent-bridge/scripts/jai/sdk.mjs` | `release-preflight.sh` が NG を出す。`release.sh` が頭で止まる |
+| B. package の `native/` に、対象の OS・CPU の addon（`jai-addon.<os>-<cpu>.node`）が入っている | `packages/agent-bridge/scripts/jai/stage.ts`（SDK は在るのに対象の addon が無ければ、build を失敗させる） | `build:sidecar`・`build:bin` が止まる |
+| C. SDK の口（`query()` と渡す options、event、道具の許可の問い）の型と意味が保たれる | `packages/center/src/agents/jai/session-child.ts`・`sdk-types.ts`（使う分だけの自前の型）、`packages/agent-bridge/scripts/jai/check.ts（入口は center の `scripts/jai-sdk-check.ts`）`、center の test | `jai-sdk-check.ts` か test が落ちる（center の typecheck は SDK を見ないので落ちない）。型に出ない意味の変化は、6.1 節の確かめで出る |
 | D. 認証は `~/.config/jai-tui/credentials.enc` と `~/.local/share/jai-tui/secret.key` の組で、登録した時の形式のまま読める | この手順の 2 節の置き場所 | 6.1 節が `資格情報がない` で NG になる |
 
 - A〜C は release を流す Mac の話で、JAI を動かすマシンでは D だけが要る。
 - C が崩れた版が出た時: 固定を上げずに今の版のまま出す（`docs/ops/release.md` の 1.5 節の block が、型の確かめか test が落ちた時に固定を戻す）。崩れた版と中身は `docs/jai-integration-handoff.md` に書く。
-- 0.2.0 以上へ上げる時は、中身を見てから `scripts/jai-sdk.lock.json` を手で書き換える（1.5 節の block は上げない）。
+- 0.2.0 以上へ上げる時は、中身を見てから `packages/agent-bridge/scripts/jai/sdk.lock.json` を手で書き換える（1.5 節の block は上げない）。
 
 ## 1. 道具を確かめる
 
@@ -105,7 +105,7 @@ for a in /Applications/bantou.app /Applications/bantou-center.app; do [ -d "$a" 
 
 - `jai-addon.<os>-<cpu>.node`（mac の arm64 は `jai-addon.darwin-arm64.node`）と `jai-addon.version` が出れば、入っている。`jai-addon.version` の中身は SDK の版。
 - 無い時: app の版が、SDK を読む修正より前。app を上げる（`docs/ops/release.md` の 7 節）。上げても無い時は配布物の不備で、マシンの側で直す手は無い。出力を報告する。
-- center が addon を探す順（`packages/center/src/agents/jai/sdk.ts`）: 設定の path > env の `JAI_ADDON_PATH` > repo から動かす時は `.jai-sdk/<版>/native/`（`scripts/jai-sdk.mjs` が置く）> 実行 file の隣の `jai-sdk/` > app の `Contents/Resources/jai-sdk/` > 実行 file の真横 > node_modules に在る SDK の package の `native/`。
+- center が addon を探す順（`packages/center/src/agents/jai/sdk.ts`）: 設定の path > env の `JAI_ADDON_PATH` > repo から動かす時は `.jai-sdk/<版>/native/`（`packages/agent-bridge/scripts/jai/sdk.mjs` が置く）> 実行 file の隣の `jai-sdk/` > app の `Contents/Resources/jai-sdk/` > 実行 file の真横 > node_modules に在る SDK の package の `native/`。
 
 ## 4.（欠番）
 
@@ -165,7 +165,7 @@ mac200 では、頭に `CENTER_USER=koube` を付けて流す（`export CENTER_U
 | `NG:` の理由 | 次の手 |
 |---|---|
 | `資格情報がない` | 2 節の block を center の利用者で流し直す（HOME がその利用者の物かを見る） |
-| `JAI の SDK の addon … が見つからない`・`JAI の SDK（…）の本体が無い`・`版を読めない` | 3 節の block を流す。addon が無ければ app を上げてから流し直す。repo から動かしている center なら、clone の root で `node scripts/jai-sdk.mjs` を流して起こし直す |
+| `JAI の SDK の addon … が見つからない`・`JAI の SDK（…）の本体が無い`・`版を読めない` | 3 節の block を流す。addon が無ければ app を上げてから流し直す。repo から動かしている center なら、clone の root で `node packages/agent-bridge/scripts/jai/sdk.mjs` を流して起こし直す |
 | `addonを読み込めない`（`dlopen(` … `have different Team IDs`） | center の app の署名に `disable-library-validation` の entitlement が無い（0.1.116 以前。自己署名の app は、別署名の addon を hardened runtime の library validation が断る）。マシン側で直す手は無い。0.1.117 以降へ上げてから流し直す（直しは `desktop-signing.md` の 10 節） |
 | `agent の種類に jai を持たない` | center（desktop）の版が古い。0.1.113 以降へ上げてから流す |
 | `center の config を読めない` | `CENTER_USER` が center の利用者かを見る。center が 1 回も起きていないマシンでは、この確かめは対象外 |
