@@ -78,7 +78,7 @@ export function agentDeletedNoticeTests(sizes: readonly (readonly [string, { wid
       // the center's automatic move
       stack.center.tools.set("session_list", [{ name: "alpha", state: "connected", agent: "claude", agentId: "claude", agentName: "claude", model: "sonnet", modelId: "sonnet", modelLabel: "Sonnet" }]);
       await stack.pushSessionsEvent("updated", "alpha", "agent-deleted");
-      await expect(page.getByText("エージェントを外したので、alpha のエージェントを claude（Sonnet）に替えました")).toBeVisible();
+      await expect(page.getByText("エージェントを外したので、alpha のエージェントを claude（Sonnet）に替えました", { exact: true })).toBeVisible();
       stack.center.tools.delete("agent_list");
     });
   }
