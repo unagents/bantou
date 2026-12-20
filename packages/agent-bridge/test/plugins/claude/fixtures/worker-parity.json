@@ -533,6 +533,153 @@
     "message": "終了コード 1"
    }
   },
+  "L 答えの後に、終わった仕事の遅れた知らせが来て exit 0": {
+   "ends": 1,
+   "turns": [
+    "error"
+   ],
+   "outcome": "error",
+   "error": {
+    "code": "output_invalid",
+    "message": "応答が成功として読み取れない"
+   }
+  },
+  "L 答えの後に、始まりを見ていない仕事の途中の知らせが来て exit 0": {
+   "ends": 1,
+   "turns": [
+    "error"
+   ],
+   "outcome": "error",
+   "error": {
+    "code": "output_invalid",
+    "message": "応答が成功として読み取れない"
+   }
+  },
+  "L 答えの後に、subagent の行が来て exit 0": {
+   "ends": 1,
+   "turns": [
+    "error"
+   ],
+   "outcome": "error",
+   "error": {
+    "code": "output_invalid",
+    "message": "応答が成功として読み取れない"
+   }
+  },
+  "L 答えの後に、subagent の行が来て exit 1": {
+   "ends": 1,
+   "turns": [
+    "error"
+   ],
+   "outcome": "error",
+   "error": {
+    "code": "provider_error",
+    "message": "終了コード 1"
+   }
+  },
+  "L 答えの後に、次の turn が始まって結果の無いまま exit 0": {
+   "ends": 1,
+   "turns": [
+    "error"
+   ],
+   "outcome": "error",
+   "error": {
+    "code": "output_invalid",
+    "message": "応答が成功として読み取れない"
+   }
+  },
+  "K 終わりの知らせ（task_notification）が来ないまま exit 0": {
+   "ends": 1,
+   "turns": [
+    "error"
+   ],
+   "outcome": "error",
+   "error": {
+    "code": "output_invalid",
+    "message": "応答が成功として読み取れない"
+   }
+  },
+  "K 裏の subagent が残る間に exit 0": {
+   "ends": 1,
+   "turns": [
+    "error"
+   ],
+   "outcome": "error",
+   "error": {
+    "code": "output_invalid",
+    "message": "応答が成功として読み取れない"
+   }
+  },
+  "K 終わりの知らせ（task_notification）が来ないまま時間切れ": {
+   "ends": 1,
+   "turns": [
+    "error"
+   ],
+   "outcome": "error",
+   "error": {
+    "code": "timed_out",
+    "message": "タイムアウト (4000ms)"
+   },
+   "timedOut": true
+  },
+  "K 終わりの知らせ（task_notification）が来ないまま signal": {
+   "ends": 1,
+   "turns": [
+    "error"
+   ],
+   "outcome": "error",
+   "error": {
+    "code": "crashed",
+    "message": "signal SIGTERM で終了"
+   }
+  },
+  "K 終わりの知らせ（task_notification）が来ないまま close": {
+   "ends": 1,
+   "turns": [],
+   "outcome": "cancelled",
+   "reason": "closed"
+  },
+  "K 終わりの知らせ（task_notification）が来ないまま abort": {
+   "ends": 1,
+   "turns": [],
+   "outcome": "cancelled",
+   "reason": "cap stop"
+  },
+  "K 裏の subagent が残る間に時間切れ": {
+   "ends": 1,
+   "turns": [
+    "error"
+   ],
+   "outcome": "error",
+   "error": {
+    "code": "timed_out",
+    "message": "タイムアウト (4000ms)"
+   },
+   "timedOut": true
+  },
+  "K 裏の subagent が残る間に signal": {
+   "ends": 1,
+   "turns": [
+    "error"
+   ],
+   "outcome": "error",
+   "error": {
+    "code": "crashed",
+    "message": "signal SIGTERM で終了"
+   }
+  },
+  "K 裏の subagent が残る間に close": {
+   "ends": 1,
+   "turns": [],
+   "outcome": "cancelled",
+   "reason": "closed"
+  },
+  "K 裏の subagent が残る間に abort": {
+   "ends": 1,
+   "turns": [],
+   "outcome": "cancelled",
+   "reason": "cap stop"
+  },
   "K 裏の仕事が残る失敗の result の後に close": {
    "ends": 1,
    "turns": [],
@@ -715,6 +862,66 @@
     ],
     "outcome": "ok",
     "finalText": "答え",
+    "providerSessionId": "sid"
+   }
+  },
+  "L 答えの後に、終わった仕事の遅れた知らせが来て exit 0": {
+   "why": "次の turn も、仕事の終わりの知らせも無く、自分で普通に終わった（exit 0）ので、最後の答えを使う（後ろの行で捨てない）",
+   "expect": {
+    "ends": 1,
+    "turns": [
+     "success"
+    ],
+    "outcome": "ok",
+    "finalText": "答え",
+    "providerSessionId": "sid"
+   }
+  },
+  "L 答えの後に、始まりを見ていない仕事の途中の知らせが来て exit 0": {
+   "why": "次の turn も、仕事の終わりの知らせも無く、自分で普通に終わった（exit 0）ので、最後の答えを使う（後ろの行で捨てない）",
+   "expect": {
+    "ends": 1,
+    "turns": [
+     "success"
+    ],
+    "outcome": "ok",
+    "finalText": "答え",
+    "providerSessionId": "sid"
+   }
+  },
+  "L 答えの後に、subagent の行が来て exit 0": {
+   "why": "次の turn も、仕事の終わりの知らせも無く、自分で普通に終わった（exit 0）ので、最後の答えを使う（後ろの行で捨てない）",
+   "expect": {
+    "ends": 1,
+    "turns": [
+     "success"
+    ],
+    "outcome": "ok",
+    "finalText": "答え",
+    "providerSessionId": "sid"
+   }
+  },
+  "K 終わりの知らせ（task_notification）が来ないまま exit 0": {
+   "why": "次の turn も、仕事の終わりの知らせも無く、自分で普通に終わった（exit 0）ので、最後の答えを使う（後ろの行で捨てない）",
+   "expect": {
+    "ends": 1,
+    "turns": [
+     "success"
+    ],
+    "outcome": "ok",
+    "finalText": "途中の答え",
+    "providerSessionId": "sid"
+   }
+  },
+  "K 裏の subagent が残る間に exit 0": {
+   "why": "次の turn も、仕事の終わりの知らせも無く、自分で普通に終わった（exit 0）ので、最後の答えを使う（後ろの行で捨てない）",
+   "expect": {
+    "ends": 1,
+    "turns": [
+     "success"
+    ],
+    "outcome": "ok",
+    "finalText": "途中の答え",
     "providerSessionId": "sid"
    }
   },
