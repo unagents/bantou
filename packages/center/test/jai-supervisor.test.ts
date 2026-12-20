@@ -371,7 +371,7 @@ test("使用量の知らせは onUsage だけに渡し、会話の hub には入
   assert.deepEqual(await t.s.start(), { ok: true });
   for (const text of ["usage:bad", "usage:12440", "usage:none"]) {
     await until(() => t.s.state === "ready");
-    assert.equal(t.s.send(text), true);
+    assert.equal(await t.s.send(text), true);
     await until(() => t.s.state === "ready");
   }
   await until(() => got.length === 2);

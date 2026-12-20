@@ -379,7 +379,7 @@ test("配線: JAI の会話の実行子が出した知らせが、SessionManager
     const used = () => mgr.list().find((s) => s.name === "j2")?.contextUsage ?? null;
     const say = async (text: string) => {
       await until(() => conv()?.supervisor.state === "ready");
-      assert.equal(mgr.conversationSend?.("j2", text), true);
+      assert.equal(await mgr.conversationSend?.("j2", text), true);
     };
     assert.equal(used(), null);
     await say("usage:12440");
