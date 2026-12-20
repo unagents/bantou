@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { checkTarget } from "./lib.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = mkdtempSync(join(tmpdir(), "smoke-test-"));
@@ -123,3 +124,18 @@ test("run.sh の clean: 空・/・置き場の外・.. は、何も消さずに�
   }
   assert.ok(existsSync(mine) && existsSync(other));
 });
+
+// つなぐ先の守り: 台の broker でなければ、Server を起こす前に落ちる（checkTarget は boot の最初に呼ばれる）
+const GOOD_TARGET = { AGENT_MESSENGER_HOST: "127.0.0.1", AGENT_MESSENGER_PORT: "38123", AGENT_MESSENGER_DISCOVERY: "off" };
+test("つなぐ先の守り: 台の broker なら通る", () => assert.doesNotThrow(() => checkTarget(GOOD_TARGET)));
+for (const [what, patch, re] of [
+  ["port の指定が無い", { AGENT_MESSENGER_PORT: undefined }, /指定が無い/],
+  ["port が空", { AGENT_MESSENGER_PORT: "" }, /指定が無い/],
+  ["既定の port（7901）", { AGENT_MESSENGER_PORT: "7901" }, /7901/],
+  ["loopback でない", { AGENT_MESSENGER_HOST: "10.0.0.5" }, /loopback/],
+  ["host の指定が無い", { AGENT_MESSENGER_HOST: undefined }, /loopback/],
+  ["discovery が切れていない", { AGENT_MESSENGER_DISCOVERY: "on" }, /discovery/],
+  ["discovery の指定が無い", { AGENT_MESSENGER_DISCOVERY: undefined }, /discovery/],
+]) {
+  test(`つなぐ先の守り: ${what}は、Server を起こさずに落ちる`, () => assert.throws(() => checkTarget({ ...GOOD_TARGET, ...patch }), re));
+}
