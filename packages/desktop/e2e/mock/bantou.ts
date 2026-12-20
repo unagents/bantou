@@ -1002,7 +1002,7 @@ export class MockBantou {
         return { remoteAgentServers: { brokerError: null, servers: structuredClone(this.remoteAgentServers) } };
       case "SessionRemoteAgents":
         if (!this.remoteAgentServers) throw new MockGqlError('Cannot query field "remoteAgents" on type "Session".', "GRAPHQL_VALIDATION_FAILED");
-        return { sessions: this.centerSessions.map((x) => ({ name: x.name, remoteAgents: structuredClone(this.remoteSelections[x.name as string] ?? []) })) };
+        return { sessions: { sessions: this.centerSessions.map((x) => ({ name: x.name, remoteAgents: structuredClone(this.remoteSelections[x.name as string] ?? []) })) } };
       case "SetRemoteAgent": {
         this.setRemoteRequests.push({ ...v });
         if (this.remoteSetError) throw new MockGqlError(this.remoteSetError, "OPERATION_FAILED");

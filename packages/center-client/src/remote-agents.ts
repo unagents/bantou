@@ -41,6 +41,6 @@ export interface RemoteAgentSelection {
 const SELECTION_FIELDS = "server pluginId modelId state message";
 
 export const REMOTE_AGENT_SERVERS_QUERY = `query RemoteAgentServers { remoteAgentServers { brokerError servers { name connected state version agents { pluginId defaultModelId models { modelId label } } } } }`;
-export const SESSION_REMOTE_AGENTS_QUERY = `query SessionRemoteAgents { sessions { name remoteAgents { ${SELECTION_FIELDS} } } }`;
+export const SESSION_REMOTE_AGENTS_QUERY = `query SessionRemoteAgents { sessions { sessions { name remoteAgents { ${SELECTION_FIELDS} } } } }`;
 export const SET_REMOTE_AGENT_MUTATION = `mutation SetRemoteAgent($session: String!, $server: String!, $pluginId: String!, $modelId: String!) { setRemoteAgent(session: $session, server: $server, pluginId: $pluginId, modelId: $modelId) { ${SELECTION_FIELDS} } }`;
 export const REMOVE_REMOTE_AGENT_MUTATION = `mutation RemoveRemoteAgent($session: String!, $server: String!) { removeRemoteAgent(session: $session, server: $server) { ${SELECTION_FIELDS} } }`;

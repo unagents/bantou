@@ -11,7 +11,7 @@ export interface RemoteAgentSelection { server: string; pluginId: string; modelI
 
 const FIELDS = "server pluginId modelId state message";
 const Q_SERVERS = `query RemoteAgentServers { remoteAgentServers { brokerError servers { name connected state version agents { pluginId defaultModelId models { modelId label } } } } }`;
-const Q_SESSION = `query SessionRemoteAgents { sessions { name remoteAgents { ${FIELDS} } } }`;
+const Q_SESSION = `query SessionRemoteAgents { sessions { sessions { name remoteAgents { ${FIELDS} } } } }`;
 const M_SET = `mutation SetRemoteAgent($session: String!, $server: String!, $pluginId: String!, $modelId: String!) { setRemoteAgent(session: $session, server: $server, pluginId: $pluginId, modelId: $modelId) { ${FIELDS} } }`;
 const M_REMOVE = `mutation RemoveRemoteAgent($session: String!, $server: String!) { removeRemoteAgent(session: $session, server: $server) { ${FIELDS} } }`;
 
@@ -27,8 +27,8 @@ export async function fetchRemoteAgentServers(): Promise<{ brokerError: string |
 /** The saved selections of a session. null = older center. */
 export async function fetchSessionRemoteAgents(name: string): Promise<RemoteAgentSelection[] | null> {
   try {
-    const r = await graphql.request<{ sessions: { name: string; remoteAgents: RemoteAgentSelection[] }[] }>(Q_SESSION);
-    return r.sessions.find((s) => s.name === name)?.remoteAgents ?? [];
+    const r = await graphql.request<{ sessions: { sessions: { name: string; remoteAgents: RemoteAgentSelection[] }[] } }>(Q_SESSION);
+    return r.sessions.sessions.find((s) => s.name === name)?.remoteAgents ?? [];
   } catch (e) {
     if (isSchemaRejection(e)) return null;
     throw e;

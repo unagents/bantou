@@ -519,7 +519,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
         remote.selections[String(v.session)] = (remote.selections[String(v.session)] ?? []).filter((r) => r.server !== v.server);
         return json({ removeRemoteAgent: structuredClone(remote.selections[String(v.session)]) }), true;
       }
-      return json({ sessions: ((tool("session_list") ?? []) as { name: string }[]).map((x) => ({ name: x.name, remoteAgents: structuredClone(remote.selections[x.name] ?? []) })) }), true;
+      return json({ sessions: { sessions: ((tool("session_list") ?? []) as { name: string }[]).map((x) => ({ name: x.name, remoteAgents: structuredClone(remote.selections[x.name] ?? []) })) } }), true;
     }
     if (/startSessionLogin\(/.test(q)) {
       // W61: `login_url` overrides the URL (a short claude.ai one, or null = claude waits for a code without a URL)
