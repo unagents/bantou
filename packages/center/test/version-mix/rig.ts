@@ -1,11 +1,14 @@
 // 旧版混在の test の台。公開版の実物（npm の Server 0.13.0・git の tag・branch の Center）を、環境変数の置き場から読む。無ければ失敗（skip にしない）。
 // broker は Server に内蔵の物（本物。loopback・discovery off・port は空いた物・state は作業 dir の中）。偽の claude は PATH でなく config の session.claude に置く。
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+
+// @ts-ignore 後始末の共有 module（scripts/version-mix/sweep.mjs）
+import { sweepMarked } from "../../../../scripts/version-mix/sweep.mjs";
 
 export const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 /** 条件が成るまで待つ。時間切れの時は、何を待っていたか（what）と、Server の log の末尾（logs。待った後に評価する）を文に出す。 */
@@ -61,7 +64,17 @@ export async function loadCenter(root: string, brokerUrl: string, opts: { select
   return { link, manager, createClient: sl.createClient, capSessionName: sn.capSessionName };
 }
 
-export interface Rig { dir: string; ws: string; ctl: string; count: string; port: number; configPath: string; brokerUrl: string; write(config?: Record<string, unknown>): Promise<void>; setCtl(v: string): Promise<void>; calls(): Promise<number>; done(): Promise<void> }
+/** 生きている台の置き場。落ちた時・SIGINT・SIGTERM・終了の時に、置き場の path を印にして、台が起こした物（別の process group の偽の CLI も）だけを番号で止める。 */
+const live = new Set<string>();
+const sweepAll = (): void => { for (const d of live) sweepMarked(d); };
+let hooked = false;
+function hook(): void {
+  if (hooked) return; hooked = true;
+  process.on("exit", sweepAll);
+  for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => { sweepAll(); process.exit(sig === "SIGINT" ? 130 : 143); });
+}
+
+export interface Rig { dir: string; ws: string; ctl: string; count: string; port: number; configPath: string; brokerUrl: string; write(config?: Record<string, unknown>): Promise<void>; setCtl(v: string): Promise<void>; calls(): Promise<number>; pathHits(): string[]; done(): Promise<void> }
 export async function mkRig(maxParallel = 2): Promise<Rig> {
   const base = process.env.VMIX_TMP ? resolve(process.env.VMIX_TMP) : join(NEW_ROOT, ".vmix-tmp");
   await mkdir(base, { recursive: true });
@@ -69,6 +82,11 @@ export async function mkRig(maxParallel = 2): Promise<Rig> {
   const ws = join(dir, "ws");
   await mkdir(ws, { recursive: true });
   const port = await freePort();
+  hook(); live.add(dir);
+  // PATH の先頭に、偽の claude・codex（起動されたら記録する）。Server が PATH の本物を拾わない事を、記録で確かめる
+  const bin = join(dir, "bin"); await mkdir(bin, { recursive: true });
+  const hitLog = join(dir, "pathhit.log"); writeFileSync(hitLog, "");
+  for (const n of ["claude", "codex"]) { const f = join(bin, n); writeFileSync(f, `#!/bin/sh\necho "${n} $*" >> "${hitLog}"\nif [ "$1" = "--version" ]; then echo "0.0.0 (fake-path)"; exit 0; fi\nexit 1\n`); chmodSync(f, 0o755); }
   const r: Rig = {
     dir, ws, ctl: join(dir, "ctl"), count: join(dir, "count"), port, configPath: join(dir, "config.json"), brokerUrl: `http://127.0.0.1:${port}`,
     write: async (extra = {}) => writeFile(r.configPath, JSON.stringify({
@@ -78,7 +96,13 @@ export async function mkRig(maxParallel = 2): Promise<Rig> {
     })),
     setCtl: (v) => writeFile(r.ctl, v),
     calls: async () => { try { return (await import("node:fs/promises")).readFile(r.count, "utf8").then((s) => s.length); } catch { return 0; } },
-    done: async () => { await rm(dir, { recursive: true, force: true }); },
+    pathHits: () => readFileSync(hitLog, "utf8").split("\n").filter((l) => l && !/ --version$/.test(l)),
+    done: async () => {
+      sweepMarked(dir); live.delete(dir);
+      const hits = r.pathHits(); // PATH の偽の claude・codex が（--version の確かめ以外で）起動されていれば、Server が PATH の CLI を拾った
+      await rm(dir, { recursive: true, force: true });
+      if (hits.length) throw new Error(`Server が PATH の claude・codex を起動した: ${hits.join(" | ")}`);
+    },
   };
   await r.write();
   await r.setCtl("ok");
@@ -86,7 +110,7 @@ export async function mkRig(maxParallel = 2): Promise<Rig> {
   return r;
 }
 
-const envOf = (rig: Rig, extra: Record<string, string> = {}): NodeJS.ProcessEnv => ({ ...extra, PATH: process.env.PATH, LANG: "en_US.UTF-8", HOME: rig.dir, TMPDIR: rig.dir, AGENT_MESSENGER_HOST: "127.0.0.1", AGENT_MESSENGER_PORT: String(rig.port), AGENT_MESSENGER_DISCOVERY: "off", BANTOU_SERVER_HOST_LOCK: join(rig.dir, "host.lock") });
+const envOf = (rig: Rig, extra: Record<string, string> = {}): NodeJS.ProcessEnv => ({ ...extra, PATH: `${join(rig.dir, "bin")}:${dirname(process.execPath)}:/usr/bin:/bin`, LANG: "en_US.UTF-8", HOME: rig.dir, TMPDIR: rig.dir, AGENT_MESSENGER_HOST: "127.0.0.1", AGENT_MESSENGER_PORT: String(rig.port), AGENT_MESSENGER_DISCOVERY: "off", BANTOU_SERVER_HOST_LOCK: join(rig.dir, "host.lock") });
 
 export interface Srv { name: string; pid: number; stop(): Promise<void>; kill(): Promise<void>; log(): string }
 /** Server を別の process で起こす（起きない時・止める時は group ごと掃く）。 */

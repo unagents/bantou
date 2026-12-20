@@ -110,7 +110,7 @@ test("4. 状態の file: 旧 Server の待ち・途中の作業 → 新しい Se
     await rm(gate, { force: true });
     await c.link.close?.(); await capA.close();
     let modelId = "";
-    const fc = await loadCenter(NEW_ROOT, rig.brokerUrl, { selection: () => ({ server: nu.name, pluginId: "claude", modelId }) });
+    const fc = await loadCenter(NEW_ROOT, rig.brokerUrl, { selection: (o) => (o === "pmE" ? undefined : { server: nu.name, pluginId: "claude", modelId }) });
     const caps = (await fc.link.freshServerInfo(nu.name, 8000)).info?.workerCapabilities?.agents?.find((a: { pluginId: string }) => a.pluginId === "claude");
     modelId = caps?.models?.[0]?.modelId ?? "";
     rec("新Server の claude のモデル", modelId);
@@ -124,11 +124,18 @@ test("4. 状態の file: 旧 Server の待ち・途中の作業 → 新しい Se
       await nu.stop(); cur = old;
       const old2 = await startNpmServer(rig); cur = old2; all.push(old2);
       await sleep(3000);
-      rec("旧Server へ戻した 3 秒後の claude の回数（前→後）", [before, await rig.calls()]);
+      const afterBack = await rig.calls();
+      rec("旧Server へ戻した 3 秒後の claude の回数（前→後）", [before, afterBack]);
+      assert.equal(afterBack, before, "旧 Server は選択つきの待ちを動かさない（claude の回数が増えない）");
+      const ver = (await fc.link.freshServerInfo(old2.name, 8000)).info?.version;
+      rec("戻した Server の version", ver);
+      assert.equal(ver, "0.13.0", "戻した Server は 0.13.0");
       await writeFile(gate, "");
-      await sleep(8000);
-      rec("旧Server へ戻した後の結果", { C置いた: placed("pmC"), D置いた: placed("pmD"), claudeCalls: await rig.calls() });
-      rec("旧Server へ戻した後の log（末尾）", old2.log().slice(-1500));
+      // 「選択つきの待ちが動かない」を見る固定の待ちの代わり: 後から足した選択なしの依頼が終わるのを条件にする
+      await fc.manager.send({ owner: "pmE", server: old2.name, prompt: "E" });
+      await until(() => placed("pmE") >= 1, 40_000, "選択なしの依頼 E の完了", allLogs);
+      rec("旧Server へ戻した後の結果", { C置いた: placed("pmC"), D置いた: placed("pmD"), E置いた: placed("pmE"), claudeCalls: await rig.calls() });
+      assert.equal(placed("pmD"), 0, "選択つきの待ち D の結果は 0 件");
     } finally { await fc.link.close?.(); }
   } finally { await cur.stop().catch(() => {}); await rig.done(); }
 });

@@ -58,16 +58,21 @@ test("待ち（選択なし・claude・codex）を持ったまま 0.13.0 → 新
     await sleep(3000);
     r.oldStartLog = old.log().slice(-800);
     r.cliAfterOldStart = cliCounts(t.fakeLog); r.pendAfterOldStart = pend(t.rig);
+    // 起動が増えるのは、選択なしの待ち（pmN）の claude 1 回だけ。選択つき（pmC=claude・pmX=codex）は動かない
+    assert.deepEqual(r.cliAfterOldStart, { claude: ((r.cliAfterNewStop as Record<string, number>).claude ?? 0) + 1 }, "0.13.0 に戻した後、起動が増えるのは選択なしの待ち 1 件の claude だけ（codex は 0）");
+    const oldVer = (await t.c.link.freshServerInfo(old.name, 8000)).info?.version;
+    assert.equal(oldVer, "0.13.0", "戻した process は 0.13.0");
     const plugBefore = sha(join(t.rig.ws, "pending-plugin-jobs.json"));
     writeFileSync(t.gate, "");
-    await sleep(6000);
+    // 「選択つきの待ちが動かない」を固定の待ちで見る代わり: 後から足した選択なしの依頼の完了を条件にする
+    const before = sha(join(t.rig.ws, "pending-plugin-jobs.json"));
+    await t.send("pmY");
+    await until(() => t.placed("pmY") >= 1, 40_000, "pmY の結果", t.logs);
     r.cliOld = logLines(t.fakeLog).slice(callsNewBefore); r.cliCountOld = cliCounts(t.fakeLog);
     r.repliesOld = { pmS: t.placed("pmS"), pmN: t.placed("pmN"), pmC: t.placed("pmC"), pmX: t.placed("pmX") };
     r.pendAfterOldRun = pend(t.rig);
-    // 選択なしの依頼を 1 件足す
-    const before = sha(join(t.rig.ws, "pending-plugin-jobs.json"));
-    await t.send("pmY");
-    await until(() => t.placed("pmY") >= 1, 20_000, "pmY の結果", t.logs);
+    assert.equal((r.repliesOld as { pmC: number }).pmC + (r.repliesOld as { pmX: number }).pmX, 0, "0.13.0 は選択つきの待ち（claude・codex）を動かさない（結果 0 件）");
+    assert.equal(t.fakeLog && (cliCounts(t.fakeLog).codex ?? 0), 0, "0.13.0 は codex を起動しない");
     r.pluginFileSha = { before: plugBefore, beforeAdd: before, after: sha(join(t.rig.ws, "pending-plugin-jobs.json")) };
     r.stateOld = wsFiles(t.rig);
     save("待ちを持ったまま 0.13.0 へ戻す", r);
@@ -78,7 +83,8 @@ test("待ち（選択なし・claude・codex）を持ったまま 0.13.0 → 新
     await old.stop();
     s2.filesAfterOldStop = wsFiles(t.rig); s2.pendAfterOldStop = pend(t.rig);
     const nu2 = await t.up("new");
-    await sleep(8000);
+    await until(() => t.placed("pmC") >= 1 && t.placed("pmX") >= 1, 40_000, "新しい Server で pmC・pmX の結果", t.logs);
+    await sleep(1500);
     s2.cliNew = logLines(t.fakeLog).slice(mark); s2.cliCountNew = cliCounts(t.fakeLog);
     s2.replies = { pmS: t.placed("pmS"), pmN: t.placed("pmN"), pmC: t.placed("pmC"), pmX: t.placed("pmX"), pmY: t.placed("pmY") };
     s2.pend = pend(t.rig); s2.newLogTail = nu2.log().slice(-800);
@@ -102,6 +108,8 @@ test("途中が codex を選んだ作業の時に新しい Server を止め、0.
     const old = await t.up("npm");
     await sleep(6000);
     r.cliOld = logLines(t.fakeLog).slice(mark); r.cliCountOld = cliCounts(t.fakeLog);
+    assert.equal((await t.c.link.freshServerInfo(old.name, 8000)).info?.version, "0.13.0", "戻した process は 0.13.0");
+    assert.equal(t.placed("pmX"), 0, "0.13.0 は codex の作業を動かさない（結果 0 件）");
     r.repliesOld = { pmX: t.placed("pmX") }; r.oldLogTail = old.log().slice(-1500); r.stateOld = wsFiles(t.rig);
     writeFileSync(t.gate, ""); await sleep(3000);
     r.cliOldAfterGate = cliCounts(t.fakeLog); r.repliesOldAfterGate = t.placed("pmX");

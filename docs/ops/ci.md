@@ -78,6 +78,7 @@ bash .github/ci/check.sh screens
 `npm run test:version-mix`（`scripts/version-mix/run.mjs`、test は `packages/center/test/version-mix/`）。公開版の実物（npm の `bantou@0.13.0`・git の tag v0.1.121）を取得して、今の版と混ぜる（Issue #14・#40）。
 - 流し方: 前提は node 22・npm・git・network・bun（PATH に無ければ npm の bun を入れて `VMIX_BUN` で指す）。取得（tag の fetch・npm の bantou・旧 Center の install と protocol の build・今の版の install）→ test の写し → `mix.test.ts`・`rollback.test.ts` を 1 file ずつ（`--test-concurrency=1`。process の時機を見るので並べない）。
 - 置き場: `${VMIX_DIR:-<repo>/.vmix}`（取得物・install・一時の state。`.gitignore` 済み。commit しない）。
+- 置き場を消す時は、`rm -rf` の前に `git worktree remove --force <置き場>/wt-old` を先に流す（流すと repo に tag `v0.1.121` と worktree の登録が足される。残った登録は `git worktree prune`）。`wt-old` が固定の commit でない・変更がある時は、run.mjs が失敗にする（黙って作り直さない）。落ちた時・Ctrl-C の時は、台が起こした process だけ（置き場の `tmp/rig-` を印に）を止める。
 - 固定: npm は `0.13.0` と integrity（取得した中身が違えば失敗）、tag は `v0.1.121` の commit（付け替えられたら失敗）。取得・install・固定の確認のどれかが失敗したら skip でなく失敗（rc 1）。test の側も、取得物が無ければ失敗。
 - かかる時間: 取得と install と test の秒数は、run.mjs が終わりに出す。空の置き場からの 1 回の実測は 取得と install 5 秒（npm・bun の cache が温かい host。cache が無ければ数分）・test 173 秒（10 件）・rc 0。
 - 実物: broker（Server 内蔵・loopback・discovery off・HOME と state は作業 dir の中）・npm の Server（別の process）・Center の module。偽: claude・codex（`fake-claude.mjs`・`fake-codex.mjs`。config の `session.claude` と Server の子として起動。本物は PATH から拾わない）と worker の ws。本物の Center の process は Linux で起きないので module を直に使う。

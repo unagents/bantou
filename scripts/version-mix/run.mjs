@@ -1,7 +1,8 @@
 // 旧版混在の test を手元で流す（npm run test:version-mix）。公開版の取得が要るので、公開の Actions の必須の job には入れない。
 // 取得できない時は skip でなく失敗にする（流したつもりにならない）。置き場: ${VMIX_DIR:-<repo>/.vmix}（新=develop の写し・old=tag・npm-server=npm の bantou）。
 // 前提: bun（無ければ npm の bun を VMIX_BUN で指す）・node 22・npm・git・network。
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { sweepMarked } from "./sweep.mjs";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,13 +31,26 @@ step("tag の commit", () => { const c = execFileSync("git", ["rev-parse", `${TA
 // 2. 旧 Center（tag）の checkout と protocol の build（SDK だけ入らない: 非公開の package。Center の remotes・server-link は使わない）
 const old = join(dir, "wt-old");
 if (!existsSync(old)) step("tag の checkout", () => sh("git", ["worktree", "add", "--detach", old, TAG]));
+// 毎回確かめる: 使う checkout が固定の tag の commit で、作業の変更が無い（黙って作り直さない）
+step("wt-old の確認", () => {
+  const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: old }).toString().trim();
+  if (head !== TAG_COMMIT) throw new Error(`${old} の HEAD は ${head}（固定は ${TAG_COMMIT}）。直し方: git worktree remove --force ${old} して、もう一度流す`);
+  const dirty = execFileSync("git", ["status", "--porcelain"], { cwd: old }).toString().trim();
+  if (dirty) throw new Error(`${old} に作業の変更がある:\n${dirty.slice(0, 500)}\n直し方: git worktree remove --force ${old} して、もう一度流す`);
+});
+step("npm の bantou の version", () => { const v = JSON.parse(readFileSync(join(npmDir, "node_modules/bantou/package.json"), "utf8")).version; if (v !== NPM_VERSION) throw new Error(`展開した bantou は ${v}（固定は ${NPM_VERSION}）。直し方: ${npmDir} を消して、もう一度流す`); });
 step("旧 Center の install", () => { try { sh(bun, ["install", "--frozen-lockfile", "--filter", "@agent-hand/bantou-center", "--filter", "bantou"], old); } catch { /* 非公開の SDK 1 つだけ入らない。下の build で足りなければ落ちる */ } sh("npm", ["run", "build"], join(old, "packages/protocol")); });
 // 3. 今の develop（HEAD）の置き場（.github/ci/prepare.mjs）
 step("今の版の install", () => sh("node", [".github/ci/prepare.mjs", "center", join(dir, "new")], repo, { PATH: `${dirname(resolve(bun))}:${process.env.PATH}` }));
 // 4. 流す（process の時機を見るので 1 つずつ）。今の版の置き場へ test を写して流す
 const newCenter = join(dir, "new/packages/center");
-step("test の写し", () => { rmSync(join(newCenter, "test/version-mix"), { recursive: true, force: true }); cpSync(join(repo, "packages/center/test/version-mix"), join(newCenter, "test/version-mix"), { recursive: true }); });
+step("test の写し", () => { rmSync(join(newCenter, "test/version-mix"), { recursive: true, force: true }); cpSync(join(repo, "packages/center/test/version-mix"), join(newCenter, "test/version-mix"), { recursive: true }); mkdirSync(join(dir, "new/scripts/version-mix"), { recursive: true }); cpSync(join(repo, "scripts/version-mix/sweep.mjs"), join(dir, "new/scripts/version-mix/sweep.mjs")); });
 const t1 = Date.now();
+if (process.env.VMIX_PREP_ONLY) { console.log("準備だけ（VMIX_PREP_ONLY）"); process.exit(0); }
 console.log(`取得と install: ${Math.round((t1 - t0) / 1000)} 秒`);
-try { sh("node", ["--import", "tsx", "--test", "--test-concurrency=1", ...FILES.map((f) => `test/version-mix/${f}`)], newCenter, { VMIX_OLD: old, VMIX_NPM: npmDir, VMIX_TMP: join(dir, "tmp") }); }
-finally { console.log(`test: ${Math.round((Date.now() - t1) / 1000)} 秒`); }
+// 後始末: 落ちた時・Ctrl-C・SIGTERM の時に、台が起こした物（置き場 <dir>/tmp/rig- を印に持つ Server・偽の CLI。別の process group の物も）だけを番号で止める
+const marker = join(dir, "tmp", "rig-");
+const sweep = () => { const p = sweepMarked(marker); if (p.length) console.error(`台が起こした process を止めた: ${p.join(" ")}`); };
+const child = spawn("node", ["--import", "tsx", "--test", "--test-concurrency=1", ...FILES.map((f) => `test/version-mix/${f}`)], { cwd: newCenter, stdio: "inherit", env: { ...process.env, VMIX_OLD: old, VMIX_NPM: npmDir, VMIX_TMP: join(dir, "tmp") } });
+for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => { child.kill(sig); setTimeout(() => { sweep(); process.exit(sig === "SIGINT" ? 130 : 143); }, 1500); });
+child.on("exit", (code, sig) => { sweep(); console.log(`test: ${Math.round((Date.now() - t1) / 1000)} 秒`); process.exit(code ?? (sig ? 1 : 0)); });
