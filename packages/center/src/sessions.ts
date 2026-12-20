@@ -1316,7 +1316,23 @@ export function createSessionManager(opts: {
     const val = typeof r.agentConfig?.model === "string" && r.agentConfig.model !== "" ? r.agentConfig.model : undefined;
     if (r.modelId && val === undefined) return applyModelDefault(r);
     if (r.modelId || val !== undefined) return pinStoredModel(kind, r);
-    return applyModelDefault(r);
+    return pinCenterModel(r) || applyModelDefault(r);
+  };
+  /**
+   * model の無い claude の記録（公開版は center 共通の remoteControl.model で起動していた）: 今まで起動していた値を引き継いで固定する（D112）。
+   * 定義の既定と同じならその既定として、違えば「このセッションだけの指定」として（一覧に無い値も残す）。共通の設定が無ければ何もしない（定義の既定へ）。
+   * 固定した後の共通の設定の変更は波及しない。新しく作る session は applyModelDefault（定義の既定）で作るので、ここへ来ない。
+   */
+  const pinCenterModel = (r: SavedSession): boolean => {
+    const rc = config.remoteControl.model;
+    const kind = agentOf(r.agent);
+    if (!rc || kind !== "claude") return false;
+    const f = describeStored(kind, null, rc);
+    if (f?.listed && f.id === defaultModelOf(agentIdent(r).agentId)) return applyModelDefault(r);
+    if (f?.listed) r.modelId = f.id; else delete r.modelId;
+    r.modelOverride = true;
+    r.agentConfig = { ...(r.agentConfig ?? {}), model: rc };
+    return true;
   };
   const modelView = (r: SavedSession | undefined): Pick<SessionInfo, "modelId" | "modelLabel" | "modelListed" | "modelSource"> => {
     const none = { modelId: null, modelLabel: null, modelListed: null, modelSource: null };
