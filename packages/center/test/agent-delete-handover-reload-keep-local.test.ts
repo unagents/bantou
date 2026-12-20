@@ -19,7 +19,7 @@ async function setup(failLoads: () => boolean) {
   const dir = mkdtempSync(join(fileURLToPath(new URL("./", import.meta.url)), ".tmp-rr-"));
   const logs: string[] = [];
   const base = { path: join(dir, "p"), permissionMode: "acceptEdits", createdAt: "2026-01-02T00:00:00.000Z" };
-  writeFileSync(join(dir, "sessions.json"), JSON.stringify([{ ...base, name: "w", agentId: "claude", sleeping: true, conversationId: "old-c" }, { ...base, name: "z", agentId: "claude", sleeping: true }]));
+  writeFileSync(join(dir, "sessions.json"), JSON.stringify([{ ...base, name: "w", agentId: "claude", sleeping: true, conversationId: "old-c" }, { ...base, name: "z", agentId: "claude", sleeping: true }, { ...base, name: "v", agentId: "claude" }, { ...base, name: "u", agentId: "claude", sleeping: true, unassignedBy: { agentId: "claude", at: "t0", wasSleeping: false } }]));
   const config = parseConfig({ conversationView: false, workspace: join(dir, "ws") }, join(dir, "c.json"));
   const inner = createJsonListStore<SavedSession>(join(dir, "sessions.json"), () => {});
   let loads = 0;
@@ -103,3 +103,51 @@ test("読み直しの失敗の後: 引き継ぎが動かした行（定義・モ
   } finally { for (const s of t.mgr.list()) await t.mgr.stop(s.name).catch(() => {}); t.done(); }
 });
 
+
+/** 読み直しを失敗させた引き継ぎが file の行 name を edit で書き換え、その後 op を行った次の保存の後の file と手元（list）を見る。 */
+async function movedThen(name: string, edit: (w: Record<string, any>) => void, op: (t: Awaited<ReturnType<typeof setup>>) => Promise<unknown>, check: (t: Awaited<ReturnType<typeof setup>>) => void) {
+  let fail = true;
+  const t = await setup(() => fail);
+  try {
+    await assert.rejects(t.mgr.runHandover(async () => {
+      const r = rows(t.dir);
+      edit(r.find((x) => x.name === name)!);
+      writeFileSync(join(t.dir, "sessions.json"), JSON.stringify(r));
+      return 1;
+    }, () => true), /読み直せない/);
+    fail = false;
+    await op(t);
+    await t.mgr.flushPersists?.(3000);
+    check(t);
+  } finally { for (const s of t.mgr.list()) await t.mgr.stop(s.name).catch(() => {}); t.done(); }
+}
+const moveTo = (w: Record<string, any>) => { w.agentId = "new-def"; };
+const local = (t: Awaited<ReturnType<typeof setup>>, n: string) => t.mgr.list().find((s) => s.name === n)?.sleeping;
+
+test("動いた行 × sleep: 手元の眠りが file の値（起きている）で戻らない", async () => {
+  await movedThen("v", moveTo, (t) => t.mgr.sleep("v"), (t) => {
+    assert.equal(row(t.dir, "v")?.sleeping, true);
+    assert.equal(local(t, "v"), true);
+    assert.equal(row(t.dir, "v")?.agentId, "new-def");
+  });
+});
+test("動いた行 × wake: 手元の起こした状態が file の眠りで戻らない", async () => {
+  await movedThen("w", moveTo, (t) => t.mgr.wake("w").catch(() => undefined), (t) => {
+    assert.notEqual(row(t.dir, "w")?.sleeping, true);
+    assert.notEqual(local(t, "w"), true);
+    assert.equal(row(t.dir, "w")?.agentId, "new-def");
+  });
+});
+test("未割当にされた行: 眠りと印は file の値（起きていた行も眠る）", async () => {
+  await movedThen("v", (w) => { w.unassignedBy = { agentId: "claude", at: "t1", wasSleeping: false }; w.sleeping = true; }, (t) => t.mgr.update({ name: "z", newName: "z2" }), (t) => {
+    assert.equal(row(t.dir, "v")?.sleeping, true);
+    assert.equal(row(t.dir, "v")?.unassignedBy?.agentId, "claude");
+  });
+});
+test("割り当て直された行: 未割当の印と眠りが外れる（file の値）", async () => {
+  await movedThen("u", (w) => { w.agentId = "new-def"; delete w.unassignedBy; delete w.sleeping; delete w.turnCut; }, (t) => t.mgr.update({ name: "z", newName: "z2" }), (t) => {
+    assert.equal(row(t.dir, "u")?.unassignedBy, undefined);
+    assert.notEqual(row(t.dir, "u")?.sleeping, true);
+    assert.notEqual(local(t, "u"), true);
+  });
+});
