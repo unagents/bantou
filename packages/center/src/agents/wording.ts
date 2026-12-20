@@ -1,4 +1,4 @@
-import type { AgentWording } from "@agent-hand/bantou-agent-plugins/shared";
+import type { AgentWording } from "@agent-hand/bantou-agent-bridge/plugins/shared";
 export type { AgentWording };
 
 /** 既定（claude）の語。部品を選ばない文面の既定。語そのものは agents/claude/wording.ts が持つ。 */

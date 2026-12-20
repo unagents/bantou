@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as server from "../../../../server/utils/bantou/claude";
-import * as plugin from "@agent-hand/bantou-agent-plugins/claude";
+import * as plugin from "@agent-hand/bantou-agent-bridge/plugins/claude";
 
-// runClaude の本体と test は agent-plugins（test/claude/run.test.ts）。server は同じ物を再 export しているだけ。
+// runClaude の本体と test は agent-bridge/plugins（test/claude/run.test.ts）。server は同じ物を再 export しているだけ。
 test("server claude.ts: runClaude・純関数は plugin と同一の実体", () => {
   assert.equal(server.runClaude, plugin.runClaude);
   assert.equal(server.buildClaudeArgs, plugin.buildClaudeArgs);

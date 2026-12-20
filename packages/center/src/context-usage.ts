@@ -1,7 +1,7 @@
 import type { AgentEvent } from "./agents/types.js";
 import type { AgentEventHub } from "./agents/events-hub.js";
 
-import type { ContextUsage, UsageTarget } from "@agent-hand/bantou-agent-plugins/shared";
+import type { ContextUsage, UsageTarget } from "@agent-hand/bantou-agent-bridge/plugins/shared";
 export type { ContextUsage, UsageTarget };
 
 export function makeUsage(usedTokens: number, windowTokens: number | null, updatedAt: string): ContextUsage {

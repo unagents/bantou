@@ -123,7 +123,7 @@ export interface LaunchPlan {
   refuse?: string;
 }
 
-import type { AgentEvent, ErrorClass, UsageLimit } from "@agent-hand/bantou-agent-plugins/shared";
+import type { AgentEvent, ErrorClass, UsageLimit } from "@agent-hand/bantou-agent-bridge/plugins/shared";
 export type { AgentEvent, ErrorClass, UsageLimit };
 
 /** 端末の出力と画面以外の信号の読み手の組。会話の id などを分け合うので、起動ごとに組で作る。 */

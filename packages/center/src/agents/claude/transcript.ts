@@ -1,1 +1,1 @@
-export * from "@agent-hand/bantou-agent-plugins/claude/transcript";
+export * from "@agent-hand/bantou-agent-bridge/plugins/claude/transcript";

@@ -2,7 +2,8 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, copyFileSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { jaiBuildArtifact, stageJaiAddon } from "../../center/scripts/stage-jai-addon.js";
+import { jaiBuild } from "../../agent-bridge/scripts/jai/index.ts";
+import { jaiBuildHost } from "../../center/scripts/jai-host.ts";
 
 // Compiles `packages/center` into a single binary, staging it as a Tauri sidecar.
 // Tauri requires the `-<target-triple>` suffix (see tauri.conf.json `bundle.externalBin`),
@@ -78,7 +79,8 @@ function main() {
     throw new Error(`unsupported target triple: ${triple} (supported: ${Object.keys(BUN_TARGETS).join(", ")})`);
   }
 
-  const addon = jaiBuildArtifact(bunTarget);
+  // null when this host has no JAI SDK (the app is built without JAI; release.sh sets BANTOU_REQUIRE_JAI_SDK=1 to fail here instead).
+  const jai = jaiBuild(jaiBuildHost, bunTarget);
   const protocolDir = join(packagesDir, "protocol");
   console.log("Building packages/protocol...");
   execFileSync("npm", ["run", "build"], { cwd: protocolDir, stdio: "inherit" });
@@ -99,6 +101,7 @@ function main() {
       "--target",
       bunTarget,
       "--env=BANTOU_PAIR_*",
+      ...jai.define,
       "--outfile",
       dest,
     ],
@@ -107,7 +110,7 @@ function main() {
   chmodSync(dest, 0o755);
 
   console.log(`Sidecar staged: ${dest}`);
-  stageJaiAddon(join(binariesDir, "jai-sdk"), addon);
+  jai.stage(join(binariesDir, "jai-sdk"), { mark: true });
 
   buildLegacyWrapperStub(triple, binariesDir);
 }

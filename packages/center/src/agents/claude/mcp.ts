@@ -6,9 +6,9 @@ import { capSessionName } from "../../session-name.js";
 import { BANTOU_SERVER_KEY, MEMORY_SERVER_KEY, MESSENGER_SERVER_KEY, MESSENGER_VERSION } from "../../wrapper.js";
 import type { McpServerDef, SecretAlloc } from "../../mcp-server-def.js";
 
-export { claudeEnvRef, claudeAllowRule, claudeDenyRule } from "@agent-hand/bantou-agent-plugins/claude/mcp";
-import { claudeAllowRule } from "@agent-hand/bantou-agent-plugins/claude/mcp";
-import { toClaudeEntry as toEntry } from "@agent-hand/bantou-agent-plugins/claude/mcp";
+export { claudeEnvRef, claudeAllowRule, claudeDenyRule } from "@agent-hand/bantou-agent-bridge/plugins/claude/mcp";
+import { claudeAllowRule } from "@agent-hand/bantou-agent-bridge/plugins/claude/mcp";
+import { toClaudeEntry as toEntry } from "@agent-hand/bantou-agent-bridge/plugins/claude/mcp";
 
 /** claude の `--mcp-config` に載せる形（headers・env の秘密を `${変数}` へ移す。本体は plugin の toClaudeEntry）。 */
 export const toClaudeEntry = (def: McpServerDef, alloc: SecretAlloc): McpServerDef => toEntry(def, alloc);

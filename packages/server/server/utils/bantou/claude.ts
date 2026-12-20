@@ -1,5 +1,5 @@
 import type { ChildProcess } from "node:child_process";
-import { killGroup as killGroupShared } from "@agent-hand/bantou-agent-runtime/process";
+import { killGroup as killGroupShared } from "@agent-hand/bantou-agent-bridge/runtime/process";
 
 import {
   type RunMode,
@@ -13,7 +13,7 @@ import {
   buildClaudeArgs,
   readResultEnvelope,
   readResultDetails,
-} from "@agent-hand/bantou-agent-plugins/claude";
+} from "@agent-hand/bantou-agent-bridge/plugins/claude";
 
 export {
   type RunMode,
@@ -37,4 +37,4 @@ export function killGroup(child: Pick<ChildProcess, "pid" | "kill">, signal: Nod
   killGroupShared(child, signal, { mode: "strict" });
 }
 
-export { runClaude } from "@agent-hand/bantou-agent-plugins/claude";
+export { runClaude } from "@agent-hand/bantou-agent-bridge/plugins/claude";

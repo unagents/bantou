@@ -26,14 +26,14 @@ export function userMessageDisplayText(text: string): string {
   return text.trim() === "" ? IMAGE_ONLY_TEXT : text;
 }
 
-// event の語彙（ClientRef・AttachmentRef・各 Body・ConversationEventBody・CONVERSATION_EVENT_KINDS）の正本は agent-runtime。
+// event の語彙（ClientRef・AttachmentRef・各 Body・ConversationEventBody・CONVERSATION_EVENT_KINDS）の正本は agent-bridge の runtime。
 // 解説の注釈もそこにある。center の中の import path を変えない為にここから再 export する。
-import type { AttachmentRef, ClientRef, ConversationEventBody, ConversationEventKind } from "@agent-hand/bantou-agent-runtime/events";
-export { CONVERSATION_EVENT_KINDS } from "@agent-hand/bantou-agent-runtime/events";
+import type { AttachmentRef, ClientRef, ConversationEventBody, ConversationEventKind } from "@agent-hand/bantou-agent-bridge/runtime/events";
+export { CONVERSATION_EVENT_KINDS } from "@agent-hand/bantou-agent-bridge/runtime/events";
 export type {
   AskBody, AskResolvedBody, AssistantBlockBody, AttachmentRef, ClientRef, ContextBody, ConversationEventBody, ConversationEventKind,
   DividerBody, NoticeBody, ResyncBody, StatusBody, TaskBody, ToolCallBody, ToolResultBody, TurnEndBody, UserMessageBody,
-} from "@agent-hand/bantou-agent-runtime/events";
+} from "@agent-hand/bantou-agent-bridge/runtime/events";
 
 /** center が buffer に入れ、client に配る会話の event（設計 3.1）。 */
 export type ConversationEvent = ConversationEventHead & ConversationEventBody;
@@ -43,7 +43,7 @@ export type ConversationEvent = ConversationEventHead & ConversationEventBody;
 export type ConversationEventOf<K extends ConversationEventKind> = ConversationEventHead & Extract<ConversationEventBody, { kind: K }>;
 
 // PartialEvent の正本は plugin（normalize の出力の型）。
-import type { PartialEvent } from "@agent-hand/bantou-agent-plugins/claude/stream-types";
+import type { PartialEvent } from "@agent-hand/bantou-agent-bridge/plugins/claude/stream-types";
 export type { PartialEvent };
 
 /** center の起動ごとの印（起動の時刻 + 乱数の短い文字列）。頁と resync に付ける（S5）。 */
@@ -65,4 +65,4 @@ export type ConversationPage = {
 };
 
 // claude の stream-json の行の型と見分けの正本は plugin。
-export * from "@agent-hand/bantou-agent-plugins/claude/stream-types";
+export * from "@agent-hand/bantou-agent-bridge/plugins/claude/stream-types";

@@ -1,1 +1,1 @@
-export * from "@agent-hand/bantou-agent-plugins/claude/auth-url";
+export * from "@agent-hand/bantou-agent-bridge/plugins/claude/auth-url";

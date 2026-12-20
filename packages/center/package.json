@@ -5,14 +5,11 @@
   "license": "MIT",
   "private": true,
   "type": "module",
-  "bin": {
-    "bantou-center": "dist/cli.js"
-  },
   "files": [
     "dist"
   ],
   "scripts": {
-    "build": "node scripts/gen-instructions.mjs && tsc",
+    "build": "node scripts/gen-instructions.mjs && tsc -p tsconfig.json",
     "build:bin": "node scripts/gen-instructions.mjs && bun scripts/build-bin.ts",
     "dev": "node --import tsx src/cli.ts",
     "test": "node scripts/test.mjs",
@@ -24,10 +21,8 @@
     "node": ">=22"
   },
   "dependencies": {
-    "@agent-hand/bantou-agent-plugins": "workspace:*",
-    "@agent-hand/bantou-agent-runtime": "workspace:*",
+    "@agent-hand/bantou-agent-bridge": "workspace:*",
     "@agent-hand/bantou-protocol": "^0.2.0",
-    "@jai-tools/agent-sdk": "^0.1.13",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@unagents/messenger-client": "0.10.0",
     "graphql": "^17.1.0",

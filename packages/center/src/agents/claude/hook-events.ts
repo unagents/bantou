@@ -1,1 +1,1 @@
-export * from "@agent-hand/bantou-agent-plugins/claude/hook-events";
+export * from "@agent-hand/bantou-agent-bridge/plugins/claude/hook-events";

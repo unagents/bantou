@@ -22,7 +22,7 @@ import type { AgentEvent } from "./agents/types.js";
 import type { SupervisorState } from "./conversation/conversation-supervisor.js";
 import type { NormalizedOutput } from "./conversation/normalize.js";
 import { projectSchema, PERMISSION_MODES, type Config, type ProjectConfig } from "./config.js";
-import { MODEL_PATTERN } from "@agent-hand/bantou-protocol";
+import { MODEL_MAX_LENGTH, MODEL_PATTERN } from "@agent-hand/bantou-agent-bridge/runtime";
 import { isLegacyEntry, migrateEntry, type LegacyCtx } from "./mcp-legacy.js";
 import { assertCenterOnly, CENTER_SERVERS_ERROR, composeAddDirs, composeInstructions, composeOutputStyle, composeServers, mergeSettings, projectSettingsPatchSchema, readCenterSettings, readCoordinator, readSettings, settingsIssues, type CenterSettingsPatch, type ProjectSettings, type ProjectSettingsPatch } from "./project-settings.js";
 import { connectionsFromSettings, emptyConnections, serverEntryIssues, type ConnectionsData } from "./mcp-connections.js";
@@ -273,8 +273,8 @@ export interface SessionManager {
   setAgent(name: string, agentId: string, o: { acknowledgeNewConversation?: boolean; refusal: (name: string) => string | null }): Promise<{ info: SessionInfo; restarted: boolean; changed: boolean }>;
 }
 
-/** session ごとの model の名前の上限（W38 L2）。 */
-export const MODEL_MAX_LENGTH = 200;
+/** session ごとの model の名前の上限（W38 L2）と形。値は agent-bridge の runtime が 1 つだけ持つ（再 export）。 */
+export { MODEL_MAX_LENGTH, MODEL_PATTERN };
 /** エージェントごとの設定（model 以外）の値の長さの上限。 */
 export const AGENT_OPTION_MAX_LENGTH = 200;
 

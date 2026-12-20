@@ -764,6 +764,7 @@ test("namedAgentChanged の元: 行を作る・名前を変える・外すは、
     create: async (i: { name: string; kind: string }) => { const r = { id: "a-1", name: i.name, kind: i.kind, isDefault: false, createdAt: "" }; rows.set(r.id, r); return r; },
     update: async (id: string, i: { name: string | null }) => { const r = rows.get(id)!; if (i.name) r.name = i.name; return r; },
     remove: async (id: string) => rows.delete(id),
+    get: async (id: string) => rows.get(id) ?? null,
     versionOf: async () => ({ version: null, versionReason: null }),
   };
   const calls: string[] = [];

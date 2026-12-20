@@ -1,1 +1,1 @@
-export { CLAUDE_WORDING } from "@agent-hand/bantou-agent-plugins/claude/wording";
+export { CLAUDE_WORDING } from "@agent-hand/bantou-agent-bridge/plugins/claude/wording";

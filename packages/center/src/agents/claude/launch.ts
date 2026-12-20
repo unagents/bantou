@@ -211,4 +211,4 @@ export function buildRcArgs(project: Pick<ProjectConfig, "name" | "spawn" | "cap
 }
 
 // stream の引数の組み立ては plugin へ移した（動きは同じ）。元の入り口は再 export。
-export { buildClaudeStreamArgs, claudeStreamOptsFromArgs, type ClaudeStreamLaunchOpts } from "@agent-hand/bantou-agent-plugins/claude/stream-args";
+export { buildClaudeStreamArgs, claudeStreamOptsFromArgs, type ClaudeStreamLaunchOpts } from "@agent-hand/bantou-agent-bridge/plugins/claude/stream-args";
