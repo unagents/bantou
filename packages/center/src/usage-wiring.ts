@@ -1,6 +1,6 @@
 import type { AgentEventHub } from "./agents/events-hub.js";
 import { createClaudeUsageSource, isClaudeKind } from "./agents/registry.js";
-import { createContextUsageTracker, type ContextUsageTracker, type UsageTarget } from "./context-usage.js";
+import { createContextUsageTracker, jaiKeyField, type ContextUsageTracker, type UsageTarget } from "./context-usage.js";
 import type { SessionInfo } from "./sessions.js";
 
 /**
@@ -23,7 +23,7 @@ export function wireContextUsage(opts: {
     opts
       .list()
       .filter((s) => s.source === "session")
-      .map((s) => ({ name: s.name, path: s.path, startedAt: s.startedAt, running: s.state === "starting" || s.state === "connected", freshStart: !isClaudeKind(s.agent) }));
+      .map((s) => ({ name: s.name, path: s.path, startedAt: s.startedAt, running: s.state === "starting" || s.state === "connected", freshStart: !isClaudeKind(s.agent), ...jaiKeyField(s.agent, s.model) }));
   const contextUsage = createContextUsageTracker({ targets, onChange: opts.publishContext });
   contextUsage.attach(opts.agentEvents);
   const raw = createClaudeUsageSource({

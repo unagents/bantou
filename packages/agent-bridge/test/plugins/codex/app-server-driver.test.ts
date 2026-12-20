@@ -1,12 +1,12 @@
 /**
  * codex の app-server の driver（src/conversation/codex-app-server-driver.ts、計画の単位 X1）の test。
- * 本物の codex は起こさない。偽の app-server（test/fixtures/fake-codex-app-server.mjs）を node で起こす。
+ * 本物の codex は起こさない。偽の app-server（test/codex/fixtures/fake-codex-app-server.mjs（agent-bridge/plugins））を node で起こす。
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
-import { fallbackReply, startCodexAppServer, type CodexAppServerDriverOptions } from "../src/conversation/codex-app-server-driver.js";
-import type { JsonRpcNotification } from "../src/conversation/codex-app-server-types.js";
+import { fallbackReply, startCodexAppServer, type CodexAppServerDriverOptions } from "../../../src/plugins/codex/app-server-driver.ts";
+import type { JsonRpcNotification } from "../../../src/plugins/codex/app-server-types.ts";
 
 const FAKE = fileURLToPath(new URL("./fixtures/fake-codex-app-server.mjs", import.meta.url));
 

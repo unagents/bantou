@@ -378,6 +378,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     activity: (name, startedAt, running) => activityTracker.get(name, startedAt, running),
     remote: (name) => remotes.summary(name),
     contextUsage: (name, now) => contextUsage.get(name, now),
+    onUsageEpoch: (name) => contextUsage.bump(name),
     supervisor,
     store: createJsonListStore(join(stateDir, "sessions.json"), log),
     // claude 以外の session の置き場（前の版の center は読まない file。理由は sessions.ts の SavedSession.agent）

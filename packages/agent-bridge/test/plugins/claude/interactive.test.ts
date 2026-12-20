@@ -1,0 +1,115 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+import { startInteractive, type InteractiveDeps } from "../../../src/plugins/claude/interactive.ts";
+import type { RunRequest, RuntimeEvent, RunEnd } from "@agent-hand/bantou-agent-bridge/runtime";
+import { testDeps } from "@agent-hand/bantou-agent-bridge/runtime/testing";
+
+const FAKE = fileURLToPath(new URL("./fixtures/fake-claude-interactive.mjs", import.meta.url));
+const mk = (over: Partial<InteractiveDeps> = {}): InteractiveDeps => ({ ...testDeps(), claudePath: process.execPath, prefixArgs: [FAKE], ...over, fs: { ...testDeps().fs, exists: async () => true } });
+const req = (over: Partial<RunRequest> = {}): RunRequest => ({ mode: "interactive", cwd: process.cwd(), profileRef: "p", modelValue: null, env: { PATH: process.env.PATH ?? "" }, permissionPolicy: { mode: "default" }, input: { text: "hi" }, closeGraceMs: 500, ...over });
+const texts = (e: RuntimeEvent[]) => e.flatMap((x) => (x.kind === "assistant_block" ? [x.text] : []));
+async function until(h: { events: AsyncIterable<RuntimeEvent> }, pred: (e: RuntimeEvent) => boolean): Promise<RuntimeEvent[]> {
+  const got: RuntimeEvent[] = [];
+  for await (const e of h.events) { got.push(e); if (pred(e)) break; }
+  return got;
+}
+const end = (e: RuntimeEvent[]) => (e.at(-1) as RunEnd).result;
+
+test("新規: echo して close で cancelled 1 回", async () => {
+  const h = startInteractive(mk(), req(), new AbortController().signal);
+  const got = await until(h, (e) => e.kind === "turn_end");
+  assert.deepEqual(texts(got), ["echo:hi"]);
+  await h.send({ text: "two" });
+  assert.deepEqual(texts(await until(h, (e) => e.kind === "turn_end")), ["echo:two"]);
+  await h.close();
+  const rest: RuntimeEvent[] = [];
+  for await (const e of h.events) rest.push(e);
+  assert.equal(rest.filter((e) => e.kind === "run_end").length, 1);
+  assert.equal(end(rest).outcome, "cancelled");
+  assert.equal(end(rest).providerSessionId, "sess-new");
+});
+test("resume: --resume が渡り、session id が続く", async () => {
+  const h = startInteractive(mk(), req({ resumeRef: "abc" }), new AbortController().signal);
+  await until(h, (e) => e.kind === "turn_end");
+  await h.close();
+  const rest: RuntimeEvent[] = [];
+  for await (const e of h.events) rest.push(e);
+  assert.equal(end(rest).providerSessionId, "abc");
+});
+test("断片に割れた行も 1 つの event になる", async () => {
+  const h = startInteractive(mk(), req({ input: { text: "chunk" } }), new AbortController().signal);
+  assert.deepEqual(texts(await until(h, (e) => e.kind === "turn_end")), ["chunked"]);
+  await h.close();
+});
+test("crash は crashed、session 無しは session_missing", async () => {
+  const h = startInteractive(mk(), req({ input: { text: "fail" } }), new AbortController().signal);
+  const got: RuntimeEvent[] = [];
+  for await (const e of h.events) got.push(e);
+  assert.equal(end(got).error?.code, "crashed");
+  const h2 = startInteractive(mk(), req({ resumeRef: "missing" }), new AbortController().signal);
+  const got2: RuntimeEvent[] = [];
+  for await (const e of h2.events) got2.push(e);
+  assert.equal(end(got2).error?.code, "session_missing");
+});
+test("実行 file が無い: executable_missing", async () => {
+  const h = startInteractive(mk({ claudePath: "/nonexistent/claude", prefixArgs: [], fs: { ...testDeps().fs, exists: async () => false } }), req(), new AbortController().signal);
+  const got: RuntimeEvent[] = [];
+  for await (const e of h.events) got.push(e);
+  assert.equal(end(got).error?.code, "executable_missing");
+});
+test("許可: allow / deny が claude へ返る", async () => {
+  for (const decision of ["allow", "deny"] as const) {
+    const seen: string[] = [];
+    const h = startInteractive(mk({ approval: async (r) => { seen.push(r.toolName); return { decision }; } }), req({ input: { text: "ask" } }), new AbortController().signal);
+    const got = await until(h, (e) => e.kind === "turn_end");
+    assert.ok(texts(got).includes(`got:${decision}`));
+    assert.deepEqual(seen, ["Bash"]);
+    await h.close();
+  }
+});
+test("許可の取り消し: claude が取り消すと問いの signal が abort される", async () => {
+  let aborted = false;
+  const h = startInteractive(mk({ approval: (r) => new Promise((res) => r.signal.addEventListener("abort", () => { aborted = true; res({ decision: "deny" }); })) }), req({ input: { text: "ask-cancel" } }), new AbortController().signal);
+  await new Promise((r) => setTimeout(r, 800));
+  await h.close();
+  assert.equal(aborted, true);
+});
+test("割り込み・setModel は control で通る", async () => {
+  const h = startInteractive(mk(), req(), new AbortController().signal);
+  await until(h, (e) => e.kind === "turn_end");
+  await h.interrupt();
+  await h.setModel("opus");
+  await h.close();
+});
+test("signal の abort で cancelled、子孫の process が残らない", async () => {
+  const ac = new AbortController();
+  const h = startInteractive(mk(), req({ input: { text: "grand" } }), ac.signal);
+  const got = await until(h, (e) => e.kind === "turn_end");
+  const pid = Number(texts(got)[0].split(":")[1]);
+  process.kill(pid, 0);
+  ac.abort();
+  const rest: RuntimeEvent[] = [];
+  for await (const e of h.events) rest.push(e);
+  assert.equal(end(rest).outcome, "cancelled");
+  const t0 = Date.now();
+  let alive = true;
+  while (alive && Date.now() - t0 < 6000) {
+    try { process.kill(pid, 0); await new Promise((r) => setTimeout(r, 100)); } catch { alive = false; }
+  }
+  assert.equal(alive, false, "孫が残った");
+});
+
+test("is_error / 非 success subtype の result は provider_error（文は元のまま）、認証切れは auth_missing", async () => {
+  for (const [text, code] of [["iserr:Prompt is too long", "provider_error"], ["errsub", "provider_error"], ["iserr:Please run /login", "auth_missing"], ["iserr:Claude usage limit reached", "provider_error"]] as const) {
+    const h = startInteractive(mk(), req({ input: { text } }), new AbortController().signal);
+    await new Promise((r) => setTimeout(r, 600));
+    await h.close();
+    const evs: RuntimeEvent[] = [];
+    for await (const e of h.events) evs.push(e);
+    const r = end(evs);
+    assert.equal(r.outcome, "error", text);
+    assert.equal(r.error?.code, code, text);
+    if (text.startsWith("iserr:")) assert.equal(r.error?.message, text.slice(6));
+  }
+});

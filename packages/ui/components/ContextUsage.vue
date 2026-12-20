@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import type { ContextUsage } from "../types";
+import { jaiContextView } from "../composables/jaiContext";
 
-const props = defineProps<{ usage: ContextUsage | null; percentOnly?: boolean; bar?: boolean }>();
+const props = defineProps<{ usage: ContextUsage | null; percentOnly?: boolean; bar?: boolean; agent?: string | null }>();
 
 /** At or above this percent the usage is shown in the warning colour. */
 const WARN_PERCENT = 80;
@@ -13,8 +14,12 @@ function compact(n: number): string {
   return String(n);
 }
 
+/** JAI only. Unknown-window Claude / Codex stays on the compact() path below. */
+const jai = computed(() => (props.agent === "jai" ? jaiContextView(props.usage) : null));
+
 /** "ctx 42% 84k/200k" (percentOnly: "42%"); only the tokens ("ctx 84k") when the window is unknown. */
 const label = computed(() => {
+  if (props.agent === "jai") return jai.value?.label ?? null;
   const u = props.usage;
   if (!u) return null;
   // Side row: "42%" only; nothing when the percent is unknown.
@@ -23,22 +28,32 @@ const label = computed(() => {
   return `ctx ${Math.round(u.percent)}% ${compact(u.usedTokens)}/${compact(u.windowTokens)}`;
 });
 const title = computed(() => {
+  if (props.agent === "jai") return jai.value?.name ?? "";
   const u = props.usage;
   // Header: unchanged from before. Only the side row (percent-only) adds the tokens.
   const tokens = u && props.percentOnly ? `${compact(u.usedTokens)}${u.windowTokens === null ? "" : `/${compact(u.windowTokens)}`} トークン` : "";
   const base = u?.updatedAt ? `コンテキスト使用量（${u.updatedAt} 時点）` : "コンテキスト使用量";
   return tokens ? `${base} ${tokens}` : base;
 });
-/** Bar mode: the rounded percent clamped to 0..100; null while unknown. */
-const percent = computed(() => (props.usage?.percent == null ? null : Math.min(100, Math.max(0, Math.round(props.usage.percent)))));
+/** Bar mode: the rounded percent clamped to 0..100; null while unknown. JAI has no meter. */
+const percent = computed(() => (props.agent === "jai" || props.usage?.percent == null ? null : Math.min(100, Math.max(0, Math.round(props.usage.percent)))));
 const level = computed(() => (percent.value !== null && percent.value >= 95 ? "danger" : percent.value !== null && percent.value >= WARN_PERCENT ? "warn" : "normal"));
-const warn = computed(() => props.usage?.percent != null && Math.round(props.usage.percent) >= WARN_PERCENT);
+const warn = computed(() => props.agent !== "jai" && props.usage?.percent != null && Math.round(props.usage.percent) >= WARN_PERCENT);
 </script>
 
 <template>
+  <!-- JAI: measured input only. No meter, percent, window, or warning colour. -->
+  <span
+    v-if="jai && label"
+    data-testid="context-usage"
+    data-variant="jai"
+    class="shrink-0 text-xs font-normal tabular-nums text-cork-muted"
+    :title="title"
+    :aria-label="title"
+  >{{ label }}</span>
   <!-- Phone header: a bar (used part filled) + "22%" only; nothing while the percent is unknown. -->
   <span
-    v-if="bar && percent !== null"
+    v-else-if="bar && percent !== null"
     role="meter"
     aria-valuemin="0"
     aria-valuemax="100"

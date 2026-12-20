@@ -1,0 +1,72 @@
+// 偽の `codex app-server`（対話用）。env: FAKE_LOG（受けた request を jsonl で追記）、FAKE_STATE（crash の目印の dir）、FAKE_STARTED=1（turn/started を出す）。
+// turn/start の text で振る舞いが変わる: CRASH = 1 回だけ落ちる / DIE = 毎回落ちる / SLOW = interrupt まで終わらない /
+//   ASK・ASKQ・ASKHANG = 許可・質問の request を出して答えを agent message にする（HANG は答えを待つだけ）/ MODEL = turn/start の model を返す。
+import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+const out = (v) => process.stdout.write(JSON.stringify(v) + "\n");
+const log = (v) => process.env.FAKE_LOG && appendFileSync(process.env.FAKE_LOG, JSON.stringify(v) + "\n");
+log({ spawn: process.pid, argv: process.argv.slice(2) });
+let turnSeq = 0;
+let active = null; // { id, inputs: string[], timer, slow }
+const text = (p) => (p.input ?? []).map((i) => i.text ?? "").join("");
+// turn は並んで走ってよい（turn が終わる前に 2 つ目の turn/start が来ても、それぞれ終える）。active = 一番新しい turn
+const msg = (t, a = active) => out({ method: "item/completed", params: { threadId: "th-1", turnId: a?.id, item: { type: "agentMessage", id: `m-${++turnSeq}`, text: t } } });
+const complete = (status = "completed", a = active) => {
+  if (a === active) active = null;
+  if (a?.timer) clearTimeout(a.timer);
+  out({ method: "turn/completed", params: { threadId: "th-1", turn: { id: a?.id, status } } });
+};
+const finishSoon = () => {
+  const a = active;
+  a.timer = setTimeout(() => { for (const t of a.inputs.splice(0)) msg(`echo:${t}`, a); complete("completed", a); }, 40);
+};
+let pendingAsk = null;
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const m = JSON.parse(line);
+  if (m.method) log({ method: m.method, params: m.params });
+  if (m.method === "initialize") return out({ id: m.id, result: { userAgent: "fake/0.177.4" } });
+  if (m.method === "thread/start") return out({ id: m.id, result: { thread: { id: "th-1" }, model: "gpt-x" } });
+  if (m.method === "thread/resume") return out({ id: m.id, result: { thread: { id: m.params.threadId, turns: [] } } });
+  if (m.method === "turn/start") {
+    const t = text(m.params);
+    const id = `tu-${++turnSeq}`;
+    active = { id, inputs: [] };
+    out({ id: m.id, result: { turn: { id } } });
+    if (process.env.FAKE_STARTED) out({ method: "turn/started", params: { threadId: "th-1", turn: { id } } });
+    if (t === "DIE") process.exit(7);
+    if (t === "CRASH") {
+      const mark = join(process.env.FAKE_STATE ?? ".", "crashed");
+      if (!existsSync(mark)) { writeFileSync(mark, "1"); process.exit(7); }
+    }
+    if (t === "SLOW") { active.slow = true; return; }
+    if (t === "MODEL") { msg(`model:${m.params.model ?? ""}`); return complete(); }
+    if (t === "ASK" || t === "ASKQ" || t === "ASKHANG" || t.startsWith("ask:")) {
+      pendingAsk = { hang: t === "ASKHANG" || t.startsWith("ask:") };
+      return out(t === "ASKQ"
+        ? { id: "a1", method: "item/tool/requestUserInput", params: { itemId: "i1", questions: [{ id: "q1", question: "Pick?" }] } }
+        : { id: "a1", method: "item/commandExecution/requestApproval", params: { threadId: "th-1", itemId: "i1", command: "ls", cwd: "/tmp" } });
+    }
+    active.inputs.push(t);
+    return finishSoon();
+  }
+  if (m.method === "turn/steer") {
+    log({ steered: text(m.params) });
+    if (active) active.inputs.push(text(m.params));
+    return out({ id: m.id, result: { turnId: active?.id } });
+  }
+  if (m.method === "turn/interrupt") {
+    out({ id: m.id, result: {} });
+    if (active) complete("interrupted");
+    return;
+  }
+  if (m.id === "a1" && pendingAsk) {
+    pendingAsk = null;
+    log({ askAnswer: m.result ?? m.error });
+    msg(`ask:${JSON.stringify(m.result ?? m.error)}`);
+    return complete();
+  }
+  if (m.id !== undefined && m.method) return out({ id: m.id, result: {} });
+});
+rl.on("close", () => process.exit(0));

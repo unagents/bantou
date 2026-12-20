@@ -3,10 +3,9 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { readPastNoticeTurn } from "../src/agents/codex/past-notice.js";
-import { testTmp } from "./helpers/test-tmp.js";
+import { readPastNoticeTurn } from "../../../src/plugins/codex/past-notice.ts";
 
-const work = mkdtempSync(join(testTmp(), "tmp-pastlarge-"));
+const work = mkdtempSync(join(import.meta.dirname, ".tmp-pastlarge-"));
 test.after(() => rmSync(work, { recursive: true, force: true }));
 const iso = (t: number): string => new Date(t).toISOString();
 const line = (t: number, payload: object): string => JSON.stringify({ timestamp: iso(t), type: "event_msg", payload });

@@ -26,16 +26,12 @@ contracts() {
   local p
   while IFS= read -r p; do in_pkg "$p" npm run "$1" </dev/null; done <"$DIR/.bantou-ci"
 }
-center_typecheck() {
-  if [[ -f "$DIR/packages/center/tsconfig.public.json" ]]; then in_pkg center node_modules/.bin/tsc --noEmit -p tsconfig.public.json; else in_pkg center npm run typecheck; fi
-}
 
 step() {
   case "$JOB:$1" in
     center:prepare | server:prepare | contracts:prepare) node "$REPO/.github/ci/prepare.mjs" "$JOB" "$DIR" ;;
-    center:typecheck) center_typecheck ;;
     center:test) in_pkg center node "$DIR/.github/ci/center-test.mjs" ;;
-    server:test | server:typecheck | server:build) in_pkg server npm run "$1" ;;
+    center:typecheck | server:typecheck | server:test | server:build) in_pkg "$JOB" npm run "$1" ;;
     contracts:typecheck | contracts:test) contracts "$1" ;;
     *) echo "$JOB に $1 の段は無い" >&2; exit 2 ;;
   esac
