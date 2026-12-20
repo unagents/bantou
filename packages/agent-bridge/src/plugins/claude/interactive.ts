@@ -11,7 +11,7 @@
 import type { AgentDeps, AgentHandle, HandleCapabilities, RunRequest, SendReceipt, RunInput } from "../../runtime/index.ts";
 import type { RunEnd, RunErrorCode, RuntimeEvent } from "../../runtime/index.ts";
 import { AgentRuntimeError } from "../../runtime/index.ts";
-import { stopStages } from "../../runtime/process/index.ts";
+import { conversationStopStages } from "../../runtime/process/index.ts";
 import { randomUUID } from "node:crypto";
 import { claudeContentOf } from "./attachment-input.js";
 import { AUTH_RE } from "./errors.js";
@@ -306,7 +306,7 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
       onExit: (e) => { if (driver === d) { hook(() => hooks?.onExit?.(d.pid)); void onExit(e); } else hook(() => hooks?.onExit?.(d.pid)); },
       onError: (e) => { spawnError = e; },
       onStderr: (t) => { stderrTail = (stderrTail + t).slice(-2000); },
-      ...stopStages(request.closeGraceMs),
+      ...conversationStopStages(request.closeGraceMs),
     });
     driver = d;
     const ch = createControlChannel({ send: (v) => d.send(v), onRequest, log: (m) => deps.logger.debug(m) });

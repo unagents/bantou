@@ -10,7 +10,7 @@
 import { isDeepStrictEqual } from "node:util";
 import {
   AgentRuntimeError,
-  DEFAULT_CLOSE_GRACE_MS,
+  CONVERSATION_CLOSE_GRACE_MS,
   type AgentHandle,
   type AgentInstance,
   type ApprovalDecision,
@@ -54,7 +54,7 @@ export type AgentConversationOptions = {
   log?: (msg: string) => void;
   /** 起動（最初の status: idle まで）を待つ上限。既定は今の initialize の上限と同じ 30 秒 */
   startTimeoutMs?: number;
-  /** stop で、終端を読み切るのを待つ上限。既定は包みの上限（5 秒。ここで必ず終端が来る）+ 1 秒 */
+  /** stop で、終端を読み切るのを待つ上限。既定は包みの上限（9 秒。ここで必ず終端が来る）+ 1 秒 */
   closeTimeoutMs?: number;
   /** 最初の発言の started を待つ上限（plugin が上限を持つので、取りこぼしへの保険）。既定 60 秒 */
   firstStartedCapMs?: number;
@@ -106,7 +106,7 @@ export function approvalBridge(broker: AskBroker | undefined, reasonOf?: () => s
 const FAILURE_NOTICES: ReadonlySet<string> = new Set(["spawn_failed", "initialize_failed", "process_exited", "restart_failed"]);
 const STATE_OF: Record<string, SupervisorState> = { starting: "starting", idle: "ready", running: "busy", waiting_ask: "busy", stopped: "stopped", error: "failed" };
 const DEFAULT_START_TIMEOUT_MS = 30_000;
-const DEFAULT_CLOSE_TIMEOUT_MS = DEFAULT_CLOSE_GRACE_MS + 1_000;
+const DEFAULT_CLOSE_TIMEOUT_MS = CONVERSATION_CLOSE_GRACE_MS + 1_000;
 
 export function createAgentConversation(o: AgentConversationOptions): AgentConversation {
   const log = o.log ?? (() => {});

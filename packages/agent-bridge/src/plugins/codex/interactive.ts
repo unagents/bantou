@@ -10,7 +10,7 @@
  *   close・signal の abort: 子を止めて run_end（cancelled）をちょうど 1 回。止めた時は起こし直さない。
  */
 import { AgentRuntimeError, type AgentHandle, type HandleCapabilities, type RunErrorCode, type RunInput, type RunRequest, type RuntimeEvent, type SendReceipt, type SendStarted, type StatusBody, type ToolApproval } from "@agent-hand/bantou-agent-bridge/runtime";
-import { stopStages } from "@agent-hand/bantou-agent-bridge/runtime/process";
+import { conversationStopStages } from "@agent-hand/bantou-agent-bridge/runtime/process";
 import { createOpenItems } from "./open-items.js";
 import { workerConfigArgs } from "./run.js";
 import { CODEX_DEFAULT_PERMISSION, codexPermissionOf } from "./launch.js";
@@ -144,7 +144,7 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
       resumeThreadId: req.resumeRef,
       defaultTimeoutMs: deps.rpcTimeoutMs,
       initializeTimeoutMs: deps.initializeTimeoutMs,
-      ...stopStages(req.closeGraceMs),
+      ...conversationStopStages(req.closeGraceMs),
       maxRestarts: deps.maxRestarts,
       driverFactory: deps.driverFactory,
       onRawLine: req.hooks?.onRawLine ? (l) => onRawLine(l) : undefined,

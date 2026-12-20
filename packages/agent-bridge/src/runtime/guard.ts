@@ -9,7 +9,7 @@ export type GuardOptions = {
   outputSchema?: Record<string, unknown>;
   /** 包みが plugin に渡した hooks の状態。finish が onExit を終端より前に同期で呼ぶのに使う */
   process?: ProcessState;
-  /** 閉じる時の上限（ms）。plugin の close と、その間の event をここまで待つ。越えたら終端を出して返す。既定 DEFAULT_CLOSE_GRACE_MS */
+  /** 閉じる時の上限（ms）。plugin の close と、その間の event をここまで待つ。越えたら終端を出して返す。既定 DEFAULT_CLOSE_GRACE_MS（registry を通した会話は CONVERSATION_CLOSE_GRACE_MS） */
   closeGraceMs?: number;
   /** 読まれない event の溜まりの上限。越えたら plugin からの取り出しを止める。既定 MAX_BUFFERED_EVENTS */
   maxBuffered?: number;
@@ -21,7 +21,10 @@ export type GuardOptions = {
 };
 export const MAX_BUFFERED_EVENTS = 1000;
 export const DEFAULT_SEND_TIMEOUT_MS = 60_000;
+/** 閉じる上限の既定（worker） */
 export const DEFAULT_CLOSE_GRACE_MS = 5000;
+/** 閉じる上限の既定（会話）。子の段（stdin を閉じて 5 秒で SIGTERM、さらに 3 秒で SIGKILL）が収まる長さ。作業中の turn・会話の記録を書き終える間を残す */
+export const CONVERSATION_CLOSE_GRACE_MS = 9000;
 /** 閉じている間に続けて引く件数。越えたら 1 度 macrotask へ譲る（microtask だけで出し続ける plugin に、上限の timer を止めさせない） */
 const CLOSING_BURST = 200;
 /** plugin の close が済んだ後、event の来ない macrotask がこの回数続いたら、出し終えたと見る */
@@ -426,7 +429,7 @@ export function guardInstance(manifest: AgentManifest, inst: AgentInstance, defa
       const { hooks, state } = wrapHooks(request.hooks, logger, request.mode);
       let inner: AgentHandle;
       try { inner = inst.start({ ...request, hooks }, signal); } catch (e) { throw wrapPluginError(e, "start", id); }
-      return guardHandle(inner, signal, { mode: request.mode, outputSchema: request.outputSchema, process: state, closeGraceMs: request.closeGraceMs ?? defaultCloseGraceMs, sendTimeoutMs: request.sendTimeoutMs, agentId: id, ...(asks ? { asks } : {}) });
+      return guardHandle(inner, signal, { mode: request.mode, outputSchema: request.outputSchema, process: state, closeGraceMs: request.closeGraceMs ?? defaultCloseGraceMs ?? (request.mode === "interactive" ? CONVERSATION_CLOSE_GRACE_MS : undefined), sendTimeoutMs: request.sendTimeoutMs, agentId: id, ...(asks ? { asks } : {}) });
     },
   };
 }
