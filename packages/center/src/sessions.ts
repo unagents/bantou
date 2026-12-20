@@ -2052,7 +2052,11 @@ export function createSessionManager(opts: {
         log(`session 復帰: ${name} (${rec.path})`);
       } catch (e) {
         log(`session 復帰失敗: ${name} ${e instanceof Error ? e.message : String(e)}`);
-        if (toRestore.get(name) === "waiting") toRestore.delete(name);
+        if (toRestore.get(name) === "waiting") {
+          toRestore.delete(name);
+          // 起こす前に失敗した（作業 dir を作れない等）: 読み終えた時に「起動中」を見た画面に、止まっている事を知らせる
+          if (!mainLive(name)) opts.events?.publish({ reason: "changed", name });
+        }
       } finally {
         if (toRestore.get(name) === "starting") {
           toRestore.delete(name);
