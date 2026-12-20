@@ -23,6 +23,7 @@ test.describe("session model choice", () => {
     test(`${label}: labelled select, keyboard choice, saved; no free input`, async ({ page }) => {
       await page.setViewportSize(size);
       await page.goto("/");
+    await page.evaluate(() => { (window as unknown as { __BANTOU_MOCK__: { agentsModel: boolean } }).__BANTOU_MOCK__.agentsModel = true; });
       await put(page, { name: "pk", model: null });
       const dlg = await open(page, "pk");
       const sel = dlg.getByTestId("settings-model-input-select");
@@ -32,17 +33,18 @@ test.describe("session model choice", () => {
       await sel.focus();
       await page.keyboard.press("ArrowDown");
       await page.keyboard.press("ArrowDown");
-      await expect(sel).toHaveValue("sonnet");
+      await expect(sel).toHaveValue("opus");
       const box = await sel.boundingBox();
       expect(box!.x + box!.width).toBeLessThanOrEqual(size.width);
       await dlg.getByTestId("settings-model-save").click();
-      await expect(dlg.getByTestId("settings-model-current")).toContainText("sonnet");
-      expect((await withMock(page, (m) => m.setModelRequests.map((r) => r.model)))).toEqual(["sonnet"]);
+      await expect(dlg.getByTestId("settings-model-current")).toContainText("opus");
+      expect((await withMock(page, (m) => m.setModelRequests.map((r) => r.model)))).toEqual(["opus"]);
     });
   }
 
   test("a saved model not in the list is shown as unusable and not replaced", async ({ page }) => {
     await page.goto("/");
+    await page.evaluate(() => { (window as unknown as { __BANTOU_MOCK__: { agentsModel: boolean } }).__BANTOU_MOCK__.agentsModel = true; });
     await put(page, { name: "orph", model: "retired-1" });
     const dlg = await open(page, "orph");
     await expect(dlg.getByTestId("settings-model-input-select")).toHaveValue("retired-1");
@@ -52,6 +54,7 @@ test.describe("session model choice", () => {
 
   test("an older center without lists: the list cannot be had, the model stays as it is", async ({ page }) => {
     await page.goto("/");
+    await page.evaluate(() => { (window as unknown as { __BANTOU_MOCK__: { agentsModel: boolean } }).__BANTOU_MOCK__.agentsModel = true; });
     await put(page, { name: "oldc", model: "opus" });
     await withMock(page, (m) => { m.centerWithoutAgents = true; });
     const dlg = await open(page, "oldc");

@@ -34,6 +34,7 @@ const BOTH = [
 /** Puts a session (claude, default agent unless given) on a center with named agents (null = an older center). */
 async function setup(page: Page, e: Record<string, unknown>, named: unknown = AGENTS) {
   await page.goto("/");
+    await page.evaluate(() => { (window as unknown as { __BANTOU_MOCK__: { agentsModel: boolean } }).__BANTOU_MOCK__.agentsModel = true; });
   await withMock(page, (m, a) => {
     m.centerAgents = a.both as Record<string, unknown>[];
     m.agentsV2 = a.named !== null;
