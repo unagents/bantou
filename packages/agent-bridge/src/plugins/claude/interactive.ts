@@ -199,11 +199,15 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
         const t = typeof line.line.result === "string" && line.line.result.trim() !== "" ? line.line.result.trim()
           : Array.isArray(line.line.errors) ? line.line.errors.filter((x): x is string => typeof x === "string").join("; ") : "";
         // 決め D130: モデルの断りの result は、提供元の文を載せず決まった文にする（値が無い時は値なしの決まった文）
-        const refused = t && resultReasonToken(t, request.modelValue).startsWith("model_refused:");
+        // 決め D132: 判定（auth・モデルの断り）は result の元の文の token で行う。決まった文（起動の値入り）には掛けない。
+        // モデルの断りの時は run_end の finalText にも提供元の文を残さない（error の run_end の finalText は、受け手（plugin.ts は ok の時だけ読む）が使わない）
+        const token = t ? resultReasonToken(t, request.modelValue) : "";
+        const refused = token.startsWith("model_refused:");
         const msg = refused
-          ? (modelRefusalTextFromToken(resultReasonToken(t, request.modelValue), request.modelValue) ?? "claude がモデルを使えないと答えた。session の設定でモデルを選び直す")
+          ? (modelRefusalTextFromToken(token, request.modelValue) ?? "claude がモデルを使えないと答えた。session の設定でモデルを選び直す")
           : t || "claude が error の result を返した";
-        failure = { code: AUTH_RE.test(msg) ? "auth_missing" : "provider_error", message: msg };
+        failure = { code: refused ? "provider_error" : AUTH_RE.test(msg) ? "auth_missing" : "provider_error", message: msg };
+        if (refused) finalText = undefined;
       } else failure = undefined;
     }
     const out = normalizer.push(line);

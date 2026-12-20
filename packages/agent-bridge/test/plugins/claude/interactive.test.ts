@@ -149,3 +149,35 @@ test("D130: モデルの断りの result の後に終わる時、notice・run_en
     assert.equal(notices[0]!.split(fixed).length - 1, 1);
   }
 });
+
+test("D132-1: モデルの断りの result は、run_end の finalText に提供元の文を残さない", async () => {
+  const provider = "There's an issue with the selected model (m-x). It may not exist or you may not have access to it. PROVIDERWORD";
+  for (const modelValue of ["m-x", null] as const) {
+    const h = startWith(mk({ maxRestarts: 0 }), req({ modelValue, input: { text: `iserr:${provider}` } }), new AbortController().signal);
+    const evs: RuntimeEvent[] = [];
+    for await (const e of h.events) evs.push(e);
+    await h.close();
+    const r = end(evs);
+    assert.equal(r.outcome, "error");
+    assert.equal(r.finalText, undefined);
+    assert.ok(!/PROVIDERWORD|selected model|may not exist/.test(JSON.stringify(evs.at(-1))));
+  }
+});
+
+test("D132-2: モデルの断りの時、auth の判定は決まった文でなく result の元の文で行う（起動の値に login の語があっても auth_missing にしない）", async () => {
+  const provider = "There's an issue with the selected model (m-x). It may not exist or you may not have access to it.";
+  const h = startWith(mk({ maxRestarts: 0 }), req({ modelValue: "m-x please run /login", input: { text: `iserr:${provider}` } }), new AbortController().signal);
+  const evs: RuntimeEvent[] = [];
+  for await (const e of h.events) evs.push(e);
+  await h.close();
+  const r = end(evs);
+  assert.equal(r.outcome, "error");
+  assert.equal(r.error?.code, "provider_error");
+  assert.match(r.error?.message ?? "", /を使えないと答えた/);
+  // 元の文がログインの切れなら auth_missing のまま
+  const h2 = startWith(mk({ maxRestarts: 0 }), req({ modelValue: "m-x", input: { text: "iserr:Not logged in · Please run /login" } }), new AbortController().signal);
+  const evs2: RuntimeEvent[] = [];
+  for await (const e of h2.events) evs2.push(e);
+  await h2.close();
+  assert.equal(end(evs2).error?.code, "auth_missing");
+});
