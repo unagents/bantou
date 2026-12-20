@@ -204,6 +204,10 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
       case "run_end": {
         const err = e.result.error;
         if (stopping) {
+          // 止められる前に失敗が決まっていた（decidedBeforeStop）: 失敗の理由を画面の event に 1 回だけ残す。利用者が止めた普通の時（印なし）は変えない
+          if (e.decidedBeforeStop === true && e.result.outcome === "error") {
+            stamp({ kind: "notice", level: "error", code: err?.code ?? "process_exited", text: err?.message || "agent の process が止まりました" });
+          }
           finishStopped();
           resolveReady({ ok: false, reason: "state" });
           return;
