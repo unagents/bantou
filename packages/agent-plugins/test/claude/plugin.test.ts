@@ -5,11 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { createRegistry, type RunEnd, type RunRequest, type RuntimeEvent, type AgentPlugin } from "@agent-hand/bantou-agent-runtime";
-import { dummyCli, runContractSuite, testDeps, baseRequest } from "@agent-hand/bantou-agent-runtime/testing";
+import { runContractSuite, testDeps, baseRequest } from "@agent-hand/bantou-agent-runtime/testing";
 import { createClaudePlugin, toRunResult } from "../../src/claude/index.ts";
 import { cases } from "./argv-cases.ts";
 
-const catalog = { schemaVersion: 1 as const, recommendedModelId: "opus", models: [{ id: "opus", label: "Opus", value: "opus" }] };
 const golden = JSON.parse(readFileSync(new URL("./golden/argv.json", import.meta.url), "utf8")) as Record<string, string[]>;
 
 let dir = "";
@@ -17,6 +16,7 @@ let env: Record<string, string> = {};
 const FAKE = `#!/usr/bin/env node
 const fs = require("fs");
 const a = process.argv.slice(2);
+if (a.includes("--input-format")) { import("__INTERACTIVE__").catch((e) => { console.error(e); process.exit(9); }); return; }
 if (a[0] === "--version") { console.log("9.9.9 (Claude Code)"); process.exit(0); }
 if (process.env.ARGV_OUT) fs.writeFileSync(process.env.ARGV_OUT, JSON.stringify(a));
 const mode = process.env.FAKE_MODE || "ok";
@@ -41,13 +41,13 @@ else if (mode === "empty") process.exit(0);
 before(async () => {
   dir = await mkdtemp(join(tmpdir(), "bantou-claude-plugin-"));
   const exe = join(dir, "claude");
-  await writeFile(exe, FAKE);
+  await writeFile(exe, FAKE.replace("#!/usr/bin/env node", `#!${process.execPath}`).replace("__INTERACTIVE__", new URL("./fixtures/fake-claude-interactive.mjs", import.meta.url).href));
   await chmod(exe, 0o755);
   env = { PATH: `${dir}:${process.env.PATH}` };
 });
 after(async () => { await rm(dir, { recursive: true, force: true }); });
 
-const plugin = () => createClaudePlugin({ catalog });
+const plugin = () => createClaudePlugin();
 const inst = (p: AgentPlugin = plugin()) => createRegistry([p]).create("claude", testDeps());
 async function run(over: Partial<RunRequest> = {}, e: Record<string, string> = {}, signal = new AbortController().signal) {
   const p = plugin();
@@ -133,9 +133,6 @@ describe("claude plugin: worker through the contract", () => {
     const { end } = await run({}, { PATH: "/nonexistent-dir", SHELL: "/bin/false" });
     assert.equal(end.error?.code, "executable_missing");
   });
-  it("interactive without implementation: unsupported_mode", () => {
-    assert.throws(() => inst().start({ ...baseRequest(plugin(), { mode: "interactive" }) }, new AbortController().signal), (e: { code?: string }) => e.code === "unsupported_mode");
-  });
   it("probe: version and missing", async () => {
     const real = createRegistry([plugin()]).create("claude", { ...testDeps(), cli: { launch: async (cmd, args) => ({
       stdout: (async function* () { yield `${await readFile(cmd, "utf8").then(() => "9.9.9")} (Claude Code)`; })(), write: async () => {}, kill: async () => {}, exited: Promise.resolve(0), }) } });
@@ -182,6 +179,5 @@ describe("claude plugin: argv golden through the contract", () => {
   }
 });
 
-// 対話は AP5-2a の合流までダミーの実装を注入して、契約 suite の残りを通す。
-const withDummyInteractive = () => createClaudePlugin({ catalog: dummyCli().manifest.catalog, findExecutable: async () => join(dir, "claude"), startInteractive: (deps, req, sig) => dummyCli().create(deps).start(req, sig) });
-runContractSuite("claude", () => withDummyInteractive());
+// 契約 suite は両方の mode を、同じ偽 CLI（ダミー無し）で通す。
+runContractSuite("claude", () => createClaudePlugin({ findExecutable: async () => join(dir, "claude") }));

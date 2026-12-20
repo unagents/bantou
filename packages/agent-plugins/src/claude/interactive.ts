@@ -14,8 +14,10 @@ import { createNormalizer } from "./normalize.ts";
 import { startClaudeStream, type ClaudeStreamDriver, type ClaudeStreamExit } from "./stream-driver.ts";
 
 export type InteractiveDeps = AgentDeps & {
-  /** claude の実行 file（呼ぶ側が解決する）。 */
-  claudePath: string;
+  /** claude の実行 file（解決済み）。無ければ `resolveClaude` で start の中で解く。 */
+  claudePath?: string;
+  /** 実行 file を解く（plugin が 1 つの口から渡す）。null = 見つからない。 */
+  resolveClaude?: () => Promise<string | null>;
   /** 実行 file の前に足す引数（test で偽の script を node に渡す等）。 */
   prefixArgs?: string[];
 };
@@ -85,12 +87,15 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
   };
 
   const start = async () => {
-    if (!(await deps.fs.exists(deps.claudePath).catch(() => true))) {
+    // 解決の口（resolveClaude）が返した物は存在を確かめ済み。claudePath を直接渡された時だけ fs で確かめる。
+    const claudePath = deps.claudePath ?? (await deps.resolveClaude?.().catch(() => null)) ?? null;
+    if (closing || ended) return; // 起こす前に close・abort された: 子を起こさない
+    if (!claudePath || (deps.claudePath !== undefined && !(await deps.fs.exists(claudePath).catch(() => true)))) {
       spawnError = Object.assign(new Error("not found"), { code: "ENOENT" });
       return finish(null);
     }
     driver = startClaudeStream({
-      claudePath: deps.claudePath,
+      claudePath,
       cwd: request.cwd,
       env: request.env,
       prefixArgs: deps.prefixArgs,
