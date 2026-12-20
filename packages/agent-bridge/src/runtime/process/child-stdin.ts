@@ -5,8 +5,10 @@
  * bun（1.4.2 で実測）は出さない: 16 KiB 未満の write は内側の FileSink に溜まり、後で流した時の EPIPE は捨てられる。
  * write は true、callback の err は null、error も close も出ず、writable は true のまま（子が生きている限り続く）。
  * 口が壊れた事は FileSink の flush() が投げる EPIPE でだけ分かるので、bun では 1 行ごとに flush して確かめる。
- * FileSink は公開の口に無く、stream の symbol から引く。引けない版では flush せず、stream の状態だけで答える
- * （その時は test/runtime/child-stdin.test.ts が bun で落ちて知らせる）。
+ * FileSink は公開の口に無く、stream の symbol から引く。引けない版では flush せず、stream の状態だけで答え、
+ * 「この bun では入力口の故障を見分けられない」と 1 回だけ log に出す（動きは今までどおり）。
+ * flush が Promise を返した時（読まない子への大きい塊）は、その時点では失敗と分からない: true と答えてよく、
+ * 後の失敗は .catch で onBroken と以後の false に反映する。同期で投げた・stream が errored の時は、その場で false。
  */
 import type { ChildProcess } from "node:child_process";
 import type { Writable } from "node:stream";
@@ -24,10 +26,28 @@ export interface ChildStdin {
   readonly open: boolean;
 }
 
-/** bun は大きい write の失敗を後の microtask でしか知らせない（flush も投げない）。先頭のこの大きさだけ先に流して、壊れた口を見分ける。 */
-const HEAD_BYTES = 4096;
+/**
+ * 先頭に単独で書いて flush する塊の大きさ。bun（1.4.2・Linux で実測）は、4096 byte 未満の write なら FileSink に溜め、
+ * 壊れた口への flush() が EPIPE を同期で投げる。4096 byte 以上の write は直に書きに行き、失敗は flush が投げず後の error でしか分からない。
+ * 4096 ちょうどを先頭にすると見分けられなかった（これが元の不具合）ので、4096 未満の 1024 にする。
+ * 先頭が通ってから残りを書く: 先頭が投げた時は残りを書かず、行の途中だけが届く事も起こさない。
+ */
+export const HEAD_BYTES = 1024;
 
 type Flushable = { flush: () => unknown };
+
+export interface ChildStdinOptions {
+  /** FileSink の引き方の差し替え（test 用）。 */
+  sinkOf?: (stdin: Writable) => Flushable | undefined;
+  /** 入力口の故障を見分けられない bun だと分かった時に 1 回だけ呼ぶ。既定は console.error。 */
+  warn?: (message: string) => void;
+}
+
+let warnedNoSink = false;
+/** test 用: 「見分けられない」log の 1 回きりを戻す。 */
+export function resetNoSinkWarning(): void {
+  warnedNoSink = false;
+}
 
 /** bun の child.stdin の内側の FileSink。node・引けない時は undefined。 */
 function bunSink(stdin: Writable): Flushable | undefined {
@@ -38,8 +58,10 @@ function bunSink(stdin: Writable): Flushable | undefined {
 }
 
 /** onBroken: 閉じる前に口が壊れた時に 1 回だけ（error の code）。 */
-export function createChildStdin(child: Pick<ChildProcess, "stdin" | "on">, onBroken?: (code: string) => void): ChildStdin {
+export function createChildStdin(child: Pick<ChildProcess, "stdin" | "on">, onBroken?: (code: string) => void, options: ChildStdinOptions = {}): ChildStdin {
   const stdin = child.stdin;
+  const findSink = options.sinkOf ?? bunSink;
+  const warn = options.warn ?? ((m: string) => console.error(m));
   let open = stdin !== null && stdin !== undefined;
 
   const broke = (err: unknown) => {
@@ -59,7 +81,7 @@ export function createChildStdin(child: Pick<ChildProcess, "stdin" | "on">, onBr
   const push = (s: Writable, data: Buffer): boolean => {
     try {
       s.write(data);
-      const flushed = bunSink(s)?.flush();
+      const flushed = findSink(s)?.flush();
       // 相手が読まず流し切れない時は promise。後の失敗はここで受ける
       if (flushed instanceof Promise) flushed.catch(broke);
     } catch (err) {
@@ -78,8 +100,22 @@ export function createChildStdin(child: Pick<ChildProcess, "stdin" | "on">, onBr
     write(line) {
       if (!open || !stdin || !stdin.writable) return false;
       const data = Buffer.from(line);
-      if (data.length <= HEAD_BYTES || !bunSink(stdin)) return push(stdin, data);
-      return push(stdin, data.subarray(0, HEAD_BYTES)) && push(stdin, data.subarray(HEAD_BYTES));
+      const sink = findSink(stdin);
+      if (!sink && (process.versions.bun || options.sinkOf) && !warnedNoSink) {
+        warnedNoSink = true;
+        warn("この bun では入力口の故障を見分けられない（子の stdin の FileSink を引けない）");
+      }
+      if (data.length <= HEAD_BYTES || !sink) return push(stdin, data);
+      // 先頭だけ届いて残りを送らない時は、以後の send を必ず false にする
+      if (!push(stdin, data.subarray(0, HEAD_BYTES))) {
+        open = false;
+        return false;
+      }
+      if (!push(stdin, data.subarray(HEAD_BYTES))) {
+        open = false;
+        return false;
+      }
+      return true;
     },
     end() {
       if (!open) return;

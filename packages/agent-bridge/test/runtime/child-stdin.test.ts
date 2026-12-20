@@ -66,3 +66,91 @@ test("child-stdin: 読まない子に溜めた行は、子が死ねば onBroken 
   assert.equal(c.stdin.write("z\n"), false);
   c.stdin.end();
 });
+
+// ---- 守りの test: 差し替えた口で、外すと assert で落ちる形 ----
+import { EventEmitter } from "node:events";
+import { HEAD_BYTES, resetNoSinkWarning } from "../../src/runtime/process/index.ts";
+
+/** 書いた物を記録する偽の stdin。flush の返し方は mode で決める。 */
+function fake(mode: "ok" | "throw-first" | "reject" | "write-throw-second") {
+  const written: number[] = [];
+  const stdin = Object.assign(new EventEmitter(), {
+    writable: true,
+    errored: null,
+    write(b: Buffer) {
+      if (mode === "write-throw-second" && written.length === 1) throw Object.assign(new Error("EPIPE"), { code: "EPIPE" });
+      written.push(b.length);
+      return true;
+    },
+    destroy() {
+      stdin.writable = false;
+    },
+    end() {},
+  });
+  const sink = {
+    flush: () => {
+      if (mode === "throw-first") throw Object.assign(new Error("EPIPE"), { code: "EPIPE" });
+      if (mode === "reject") return Promise.reject(Object.assign(new Error("EPIPE"), { code: "EPIPE" }));
+      return 0;
+    },
+  };
+  const child = Object.assign(new EventEmitter(), { stdin });
+  return { stdin, written, sink, child };
+}
+
+test("child-stdin(守り): 大きい行は先頭 HEAD_BYTES だけ先に書き、flush が投げたら残りを書かず false、以後も false", () => {
+  const f = fake("throw-first");
+  const broken: string[] = [];
+  const s = createChildStdin(f.child as never, (c) => broken.push(c), { sinkOf: () => f.sink });
+  assert.equal(s.write("x".repeat(100_000) + "\n"), false);
+  assert.deepEqual(f.written, [HEAD_BYTES], "先頭だけを書き、残りは書かない");
+  assert.equal(s.write("y\n"), false);
+  assert.deepEqual(broken, ["EPIPE"]);
+});
+
+test("child-stdin(守り): 先頭が通り、残りの書き込みが投げたら、その行は false で以後の send も false", () => {
+  const f = fake("write-throw-second");
+  const s = createChildStdin(f.child as never, undefined, { sinkOf: () => f.sink });
+  assert.equal(s.write("x".repeat(100_000) + "\n"), false);
+  assert.equal(s.write("y\n"), false);
+  assert.deepEqual(f.written, [HEAD_BYTES]);
+});
+
+test("child-stdin(守り): flush の Promise が後で rejected → onBroken が 1 回呼ばれ、以後は false（未処理の拒否を出さない）", async () => {
+  const f = fake("reject");
+  const broken: string[] = [];
+  const unhandled: unknown[] = [];
+  const onUnhandled = (e: unknown) => unhandled.push(e);
+  process.on("unhandledRejection", onUnhandled);
+  const s = createChildStdin(f.child as never, (c) => broken.push(c), { sinkOf: () => f.sink });
+  assert.equal(s.write("x\n"), true, "Promise の間は失敗と分からないので true");
+  await new Promise((r) => setTimeout(r, 30));
+  process.off("unhandledRejection", onUnhandled);
+  assert.deepEqual(broken, ["EPIPE"]);
+  assert.deepEqual(unhandled, []);
+  assert.equal(s.write("y\n"), false);
+});
+
+test("child-stdin(守り): 子の exit / close で閉じた事にする（stream の状態が writable のままでも false）", () => {
+  for (const ev of ["exit", "close"]) {
+    const f = fake("ok");
+    const s = createChildStdin(f.child as never, undefined, { sinkOf: () => f.sink });
+    assert.equal(s.write("x\n"), true);
+    f.child.emit(ev);
+    assert.equal(s.open, false, ev);
+    assert.equal(s.write("y\n"), false, ev);
+  }
+});
+
+test("child-stdin(守り): 口を引けない時は log を 1 回だけ出し、動きは今までどおり（書けて true）", () => {
+  resetNoSinkWarning();
+  const logs: string[] = [];
+  for (let i = 0; i < 3; i++) {
+    const f = fake("ok");
+    const s = createChildStdin(f.child as never, undefined, { sinkOf: () => undefined, warn: (m) => logs.push(m) });
+    assert.equal(s.write("x".repeat(10_000) + "\n"), true);
+    assert.deepEqual(f.written, [10_001], "分割せず 1 回で書く");
+  }
+  assert.equal(logs.length, 1);
+  assert.match(logs[0]!, /見分けられない/);
+});
