@@ -372,7 +372,7 @@ const menuOf = (a: NamedAgent) => [
               次の起動から使う session: {{ nextStart.sessions.join("、") }}
             </p>
           </div>
-          <div class="flex items-center gap-1 self-end sm:self-center" data-testid="named-agent-row-actions">
+          <div class="flex max-w-full flex-wrap items-center justify-end gap-1 self-end sm:self-center" data-testid="named-agent-row-actions">
             <UButton
               v-if="loginSupported !== false && !noLoginKinds.includes(a.kind)"
               size="xs"
