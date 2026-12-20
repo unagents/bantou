@@ -1,4 +1,5 @@
 import { mkdir, rename } from "node:fs/promises";
+import { HANDOVER_KEYS, HANDOVER_MOVE_KEYS } from "./handover-fields.js";
 import { collapseSessionRows } from "./agent-delete-handover.js";
 import { claudeTranscriptOutputsAsync, createAttachmentMatcher, findClaudeTranscript, hubIsEmpty, importHistoryIfEmpty, latestClaudeSessionId, readTranscriptTailAsync } from "./conversation/history-import.js";
 import { readSent } from "./conversation/sent-log.js";
@@ -645,6 +646,8 @@ export function createSessionManager(opts: {
     const applyConvId = (id: string): void => {
       // 引き継ぎの間は、読み直しの後の行に当てる（今当てても読み直しで消える）
       if (persistHolds > 0) { afterHold.push(() => applyConvId(id)); return; }
+      // 読み直しに失敗している間は、手元の行が旧い定義のまま。読み直しが通ってから当てる
+      if (reloadFailure) { afterReload.push(() => applyConvId(id)); return; }
       const r = saved.get(rec.name);
       const cur = conv.sessions.get(rec.name);
       // 旧い定義・旧い起動の会話の id は、新しいエージェントの再開用に書かない（履歴だけ）
@@ -1028,6 +1031,8 @@ export function createSessionManager(opts: {
 
   /** restore の途中で、まだ起こしていない sessions.json の記録。途中の保存（会話の印など）が、後ろの session の記録（settings の mcpServers・memory）を落とさないよう、一緒に書く。 */
   const restorePending = new Set<SavedSession>();
+  /** 起動の入口の検査（一覧に無いモデルを断る）。restore も同じ物を通す（後ろの guardModel で入る）。 */
+  const guardModelRef: { fn: (name: string) => void } = { fn: () => {} };
   /** agent-sessions.json に使える agent の記録を書いた事があるか（全部消えた時も書き直す）。 */
   let agentDirty = false;
   /** 待たずに投げた保存（会話の id）。center の終わりで flushPersists が待つ。 */
@@ -1039,6 +1044,15 @@ export function createSessionManager(opts: {
   const afterHold: Array<() => void> = [];
   /** 引き継ぎの後の読み直しに失敗した理由（成功すると null）。ある間は保存の列を進めない。 */
   let reloadFailure: string | null = null;
+  /** reloadFailure を log に出した理由（同じ理由を続けて出さない）。 */
+  let reloadFailureLogged: string | null = null;
+  /** 読み直しに失敗している間に届いた会話の id（読み直しが通った後、新しい行の定義・起動と照らして当てる）。 */
+  const afterReload: Array<() => void> = [];
+  const reloadOk = (): void => {
+    reloadFailure = null;
+    reloadFailureLogged = null;
+    for (const a of afterReload.splice(0)) a();
+  };
   const trackPersist = (p: Promise<void>): void => {
     pendingPersists.add(p);
     void p.finally(() => pendingPersists.delete(p));
@@ -1050,7 +1064,16 @@ export function createSessionManager(opts: {
     const run = persistChain.then(async () => {
       while (persistHolds > 0) await new Promise<void>((r) => persistWaiters.push(r));
       // 引き継ぎの後の読み直しに失敗している間は、旧い行で書かない（消えた定義を指す行を戻さない）
-      if (reloadFailure) throw new Error(`引き継ぎの後に記録を読み直せていないので保存しない: ${reloadFailure}`);
+      if (reloadFailure) {
+        // 保存の入口で読み直しを 1 回試す。通れば解いて保存する。駄目なら断り、log は同じ理由で 1 回だけ（続けて出さない）
+        try { await reloadFromDisk(true); reloadOk(); } catch (e) {
+          reloadFailure = e instanceof Error ? e.message : String(e);
+        }
+        if (reloadFailure) {
+          if (reloadFailureLogged !== reloadFailure) { reloadFailureLogged = reloadFailure; log(`引き継ぎの後に記録を読み直せていないので保存しない: ${reloadFailure}`); }
+          throw new Error(`引き継ぎの後に記録を読み直せていないので保存しない: ${reloadFailure}`);
+        }
+      }
       return persistNow(adopt);
     });
     persistChain = run.catch(() => undefined);
@@ -1238,7 +1261,8 @@ export function createSessionManager(opts: {
     const kind = agentOf(r.agent);
     const val = typeof r.agentConfig?.model === "string" && r.agentConfig.model !== "" ? r.agentConfig.model : undefined;
     if (r.modelId) {
-      if (val === undefined) return false;
+      // 値が無い（前の版が値だけ消した）: 値を正とするので、上書きは無かった物と見て、定義の既定へ解決し直す（id も直す）
+      if (val === undefined) return applyModelDefault(r);
       const d = describeStored(kind, r.modelId, null);
       if (d && d.value === val) return false;
       // 食い違い（前の版が替えた）: agentConfig.model を正として、id を引き直す。一覧に無ければ id を外す（値は残す）
@@ -1259,7 +1283,8 @@ export function createSessionManager(opts: {
     const none = { modelId: null, modelLabel: null, modelListed: null, modelSource: null };
     if (!r) return none;
     const val = typeof r.agentConfig?.model === "string" && r.agentConfig.model !== "" ? r.agentConfig.model : null;
-    const id = r.modelId ?? (val ? null : defaultModelOf(agentIdent(r).agentId)) ?? null;
+    // 値が無い時は id が残っていても値を正とする（起動の引数に載らない id を画面に出さない）。pinModel と同じく既定へ解決する
+    const id = (val ? r.modelId : defaultModelOf(agentIdent(r).agentId)) ?? null;
     const d = describeStored(agentOf(r.agent), id, val);
     if (!d) return none;
     return { modelId: r.modelId || (id ?? (d.listed ? d.id : null)), modelLabel: d.label, modelListed: d.listed, modelSource: r.modelOverride === true || (!r.modelId && val) ? "OVERRIDE" as const : "DEFAULT" as const };
@@ -1663,7 +1688,7 @@ export function createSessionManager(opts: {
     } catch (e) { log(`区切りを入れられない: ${name} ${e instanceof Error ? e.message : String(e)}`); }
   };
   /** journal が file を書き換えた後、in-memory の記録を読み直す（同じ object を直す。起動中の session の参照を保つ）。 */
-  const reloadFromDisk = async (): Promise<void> => {
+  const reloadFromDisk = async (narrow = false): Promise<void> => {
     let list = await store.load();
     let agentList = opts.agentStore ? await opts.agentStore.load() : [];
     if (opts.handover) {
@@ -1676,6 +1701,30 @@ export function createSessionManager(opts: {
       const fresh = byName.get(name);
       if (!fresh) continue;
       if (cur.agentId !== fresh.agentId || cur.agent !== fresh.agent) movedNames.push(name);
+      if (narrow) {
+        // 戻る時の読み直し: 引き継ぎが変える項目だけ file から取り込み、それ以外は手元の値を正とする。動かしていない行は手元のまま
+        const j = (v: unknown): string => JSON.stringify(v ?? null);
+        const c = cur as unknown as Record<string, unknown>;
+        const f = fresh as unknown as Record<string, unknown>;
+        if (!HANDOVER_MOVE_KEYS.some((k) => j(c[k]) !== j(f[k]))) continue;
+        // sleeping / turnCut は未割当・再割当で引き継ぎが決める
+        // sleeping は未割当の印を付けた・外した時だけ、turnCut は引き継ぎが外した時だけ file から取る（それ以外は手元が正）
+        const unassignedChanged = j(c.unassignedBy) !== j(f.unassignedBy);
+        const turnCutRemoved = "turnCut" in c && !("turnCut" in f);
+        for (const k of HANDOVER_KEYS) {
+          if (k === "sleeping" && !unassignedChanged) continue;
+          if (k === "turnCut" && !turnCutRemoved) continue;
+          if (k in f) c[k] = f[k];
+          else delete c[k];
+        }
+        const cfg = { ...((cur.agentConfig as Record<string, unknown> | undefined) ?? {}) };
+        const fm = (fresh.agentConfig as Record<string, unknown> | undefined)?.model;
+        if (fm !== undefined) cfg.model = fm;
+        else delete cfg.model;
+        if (Object.keys(cfg).length) cur.agentConfig = cfg;
+        else delete cur.agentConfig;
+        continue;
+      }
       for (const k of Object.keys(cur)) if (!(k in fresh)) delete (cur as unknown as Record<string, unknown>)[k];
       Object.assign(cur, fresh);
     }
@@ -1852,6 +1901,7 @@ export function createSessionManager(opts: {
           } catch (e) {
             log(`app 再起動の起動の指示を作れない（指示なしで起こす）: ${s.name} ${e instanceof Error ? e.message : String(e)}`);
           }
+          guardModelRef.fn(s.name);
           await startWith(s.name, resumeOpts(s), run);
           log(`session 復帰: ${s.name} (${s.path})`);
         } catch (e) {
@@ -2374,6 +2424,14 @@ export function createSessionManager(opts: {
           rec.agentConfig = cfg;
           applyModelDefault(rec);
           if (Object.keys(rec.agentConfig ?? {}).length === 0) delete rec.agentConfig;
+          // 起こし直す時は、ほかの起動の入口と同じ検査（定義の既定が一覧に無ければ断る。保存しない）
+          const why = setOpts?.restart === true ? launchRefusal(agentOf(rec.agent), rec.modelId, typeof rec.agentConfig?.model === "string" ? rec.agentConfig.model : null) : null;
+          if (why) {
+            if (prevConfig) rec.agentConfig = prevConfig; else delete rec.agentConfig;
+            if (prevModelId) rec.modelId = prevModelId; else delete rec.modelId;
+            if (prevOverride) rec.modelOverride = prevOverride; else delete rec.modelOverride;
+            throw new Error(why);
+          }
         }
         const agentConfig = rec.agentConfig;
         try {
@@ -2699,6 +2757,11 @@ export function createSessionManager(opts: {
             }
           }
         }
+        // 動いている session は、新しい定義の既定で起こし直す。ほかの起動の入口と同じ検査（一覧に無ければ断る。保存しない）
+        if (running) {
+          const why = launchRefusal(agentOf(toKind), next.modelId, typeof next.agentConfig?.model === "string" ? next.agentConfig.model : null);
+          if (why) throw new Error(why);
+        }
         if (kindChange) {
           if (isClaudeKind(toKind)) delete next.agent;
           else next.agent = toKind;
@@ -2782,7 +2845,7 @@ export function createSessionManager(opts: {
         let threw = false;
         try { r = await fn(); } catch (e) { threw = true; failed = e; }
         void moved;
-        try { await reloadFromDisk(); reloadFailure = null; } catch (e) {
+        try { await reloadFromDisk(); reloadOk(); } catch (e) {
           reloadFailure = e instanceof Error ? e.message : String(e);
           if (!threw) throw new Error(`引き継ぎは済んだが記録を読み直せない: ${reloadFailure}`);
         }
@@ -2799,7 +2862,7 @@ export function createSessionManager(opts: {
       await holdPersists(async () => {
         let err: unknown; let threw = false;
         try { await h.settle!(); } catch (e) { threw = true; err = e; }
-        try { await reloadFromDisk(); reloadFailure = null; } catch (e) { reloadFailure = e instanceof Error ? e.message : String(e); }
+        try { await reloadFromDisk(); reloadOk(); } catch (e) { reloadFailure = e instanceof Error ? e.message : String(e); }
         if (threw) throw new Error(`この session は、止まっている削除の続きを終えるまで起動しない: ${err instanceof Error ? err.message : String(err)}`);
       });
     },
@@ -2867,6 +2930,7 @@ export function createSessionManager(opts: {
       const why = launchRefusal(agentOf(rec.agent), rec.modelId, typeof rec.agentConfig?.model === "string" ? rec.agentConfig.model : null);
       if (why) throw new Error(why);
     };
+    guardModelRef.fn = guardModel;
     const { wake, restartFresh, start, setModel } = manager;
     manager.start = async (name, o) => { guardModel(name); return start(name, o); };
     manager.wake = async (name) => { guardModel(name); return wake(name); };
