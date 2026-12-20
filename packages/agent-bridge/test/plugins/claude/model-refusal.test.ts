@@ -71,6 +71,23 @@ test("種類: 提供元の 404 / 400 / 403 の JSON・selected model の文・�
   for (const [label, text, kind] of cases) assert.equal(modelRefusalText(text, M), sentence(M, kind), label);
 });
 
+test("D119: モデルと関係ない文は、種類の目印があっても決まった文を出さない", () => {
+  const unrelated = [
+    "EACCES: permission denied, open '/home/x/.claude/cache.json'",
+    "proxy error: HTTP 403 Forbidden from proxy.corp.example:8080",
+    "network error: connect ETIMEDOUT to eu-region-1.example.com (region lookup failed)",
+    "GET https://example.com/missing returned 404 Not Found",
+    "country code lookup failed; feature not supported",
+  ];
+  for (const t of unrelated) assert.equal(modelRefusalText(t, M), undefined, t);
+});
+
+test("D119: 起動の値が文に在れば文脈あり（model の語が無くても）", () => {
+  assert.equal(modelRefusalText(`403 permission_error for ${M}`, M), sentence(M, "権限が無い"));
+  assert.equal(modelRefusalText("403 permission_error for opus", "opus"), sentence("opus", "権限が無い"));
+  assert.equal(modelRefusalText("403 permission_error for something", "opus"), undefined);
+});
+
 test("種類: 別名（opus）で起動して完全な名前が出る時も、出すのは起動の値", () => {
   const out = modelRefusalText(`API Error: 404 {"error":{"type":"not_found_error","message":"model: claude-opus-4-1-20250805"}}`, "opus")!;
   assert.equal(out, sentence("opus", "見つからない"));

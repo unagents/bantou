@@ -15,13 +15,16 @@ export const MODEL_REFUSAL_UNKNOWN = "分からない";
 /**
  * 利用者に見せる「モデルの断り」の 1 文（決め D118）。提供元の文は 1 文字も出さない。出すのは決まった日本語の文と、
  * 理由の種類（目印で決める）と、こちらの記録のモデルの値（制御文字を除いて 60 字まで）だけ。
- * 目印が 1 つも無い（断りと分からない）・モデルの値が無い時は undefined（呼ぶ側は今までの文のまま、何も足さない）。
+ * モデルの文脈（D119）が無い・目印が 1 つも無い（断りと分からない）・モデルの値が無い時は undefined（呼ぶ側は今までの文のまま、何も足さない）。
  */
 export function modelRefusalText(text: string | undefined, model?: string | null): string | undefined {
   if (!text || typeof model !== "string") return undefined;
   const m = model.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, "").trim().slice(0, 60);
   if (m === "") return undefined;
   const sample = text.slice(-8000);
+  // D119: モデルの文脈（model の語・起動の値・提供元の断りの形）が無ければ、種類の目印があっても決まった文を出さない
+  const hasContext = /model/i.test(sample) || sample.includes(m) || MODEL_REFUSAL_CONTEXT.some((re) => re.test(sample));
+  if (!hasContext) return undefined;
   let kind = MODEL_REFUSAL_KINDS.find((k) => k.markers.some((re) => re.test(sample)))?.kind;
   if (kind === undefined && (MODEL_REFUSAL_CONTEXT.some((re) => re.test(sample)) || (/[^\u0000-\u007f]/.test(sample) && sample.includes(m)))) kind = MODEL_REFUSAL_UNKNOWN;
   if (kind === undefined) return undefined;
