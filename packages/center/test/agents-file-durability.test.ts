@@ -32,11 +32,16 @@ test("store: 読んだ時に在った知らない key を、書き戻しても�
   const f = join(dir, "agents.json");
   writeFileSync(f, JSON.stringify({ version: 2, agents: [row("a-1", "2026-01-01T00:00:00.000Z"), row("a-2", "2026-01-02T00:00:00.000Z")], defaultAgentId: "a-2", future: { k: 1 } }));
   const store = createNamedAgentStore({ dir } as never);
-  await (store as unknown as { setDefault?: (id: string | null) => Promise<unknown> }).setDefault?.("a-1");
+  await store.setDefault("a-1");
   const j = JSON.parse(rd(f));
   assert.deepEqual(j.future, { k: 1 });
   assert.equal(j.agents.length, 2);
-  assert.ok(j.defaultAgentId === "a-1" || j.defaultAgentId === "a-2");
+  assert.equal(j.defaultAgentId, "a-1");
+  await store.update("a-2", { name: "renamed" });
+  const k = JSON.parse(rd(f));
+  assert.deepEqual(k.future, { k: 1 });
+  assert.equal(k.defaultAgentId, "a-1");
+  assert.equal(k.agents.find((a: { id: string }) => a.id === "a-2").name, "renamed");
 });
 
 test("symlink: 指す先の実体に書き、link は残る", () => {

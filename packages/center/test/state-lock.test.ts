@@ -119,3 +119,14 @@ test("Darwin: exec した子へ lock fd を継承しない", { skip: !darwin, ti
     rmSync(work, { recursive: true, force: true });
   }
 });
+
+// この host（Linux）で動く範囲: O_EXLOCK が無い環境では、排他を外して起動せず invalid(78) にし、state の中身を変えない。
+// 別 process の busy(73)・SIGKILL 後の再取得は Darwin だけで動く（上の skip の test）。
+test("排他に未対応の環境（Darwin 以外）は invalid で拒否し、state の中身を変えない", { skip: darwin }, () => {
+  const state = temporary();
+  try {
+    writeFileSync(join(state, "agents.json"), "keep");
+    assert.throws(() => acquireStateLock(state), (e) => e instanceof StateLockError && e.kind === "invalid");
+    assert.equal(readFileSync(join(state, "agents.json"), "utf8"), "keep");
+  } finally { rmSync(state, { recursive: true, force: true }); }
+});

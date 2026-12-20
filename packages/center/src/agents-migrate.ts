@@ -1,7 +1,6 @@
 // agents.json の v1 → v2 の移行（docs/design/named-agents.md A.3）。center の起動の 1 回目に 1 回だけ。冪等。
-import { copyFileSync, existsSync, readFileSync, renameSync, writeFileSync, mkdirSync, constants as fsc } from "node:fs";
+import { copyFileSync, existsSync, readFileSync, constants as fsc } from "node:fs";
 import { join } from "node:path";
-import { randomBytes } from "node:crypto";
 import { classifyStoredModel, type ModelCatalog } from "@agent-hand/bantou-agent-runtime";
 import { atomicWriteSync, backupOnce, sweepStaleTmp } from "./atomic-file.js";
 import { checkExecutableQuick, isKind, readRemovedDefaults, type AgentKind, type NamedAgentRecord } from "./named-agents.js";
@@ -73,13 +72,10 @@ export function migrateAgentsV2(opts: MigrateOpts): MigrateResult {
   if (codexOk() || usesKind(opts.dir, sessionFiles, "codex")) add("codex");
   // 並びは claude・codex を先頭に（unshift の順で codex が前に来るので揃える）
   rows.sort((a, b) => (rank(a) - rank(b)));
-  mkdirSync(opts.dir, { recursive: true });
   // 知らない top-level の key は捨てずに引き継ぐ（defaultAgentId も）
   const carried: Record<string, unknown> = {};
   if (cur) for (const [k, v] of Object.entries(cur)) if (k !== "version" && k !== "agents" && k !== "defaultAgentId") carried[k] = v;
-  const tmp = `${file}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
-  writeFileSync(tmp, JSON.stringify({ ...carried, version: 2, agents: rows, ...(cur && "defaultAgentId" in cur ? { defaultAgentId: cur.defaultAgentId } : {}) }, null, 2) + "\n", { mode: 0o600 });
-  renameSync(tmp, file);
+  atomicWriteSync(file, JSON.stringify({ ...carried, version: 2, agents: rows, ...(cur && "defaultAgentId" in cur ? { defaultAgentId: cur.defaultAgentId } : {}) }, null, 2) + "\n");
   log(`agents.json を version 2 に移行した（行 ${rows.length}）`);
   return "migrated";
 }
