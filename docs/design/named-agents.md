@@ -46,6 +46,14 @@
 - 新しい画面 + 古い center: `color` `isNewSessionDefault` を含む document は検証で断られる。画面は 0.1.111 の field に落として（記憶する）読み直し、アイコンは今の紫、既定の選択・色の選択は出さない。`namedAgentChanged` の document も同じに落とす。更に古い center（0.1.111 より前）は今まで通り 3 段目（古い field）。
 - 古い画面 + 新しい center: 画面は新しい field を頼まないだけで、`createSession` は既定を先に使う。
 
+## agents.json の書き手と保存（#10）
+
+- **同時に書くのは 1 process だけ**。根拠: agents.json を書くのは `migrateAgentsV2`・`fillDefaultModels`・`createNamedAgentStore`（create・update・remove・setLogin・setDefault・prepareHome）だけで、呼ぶのは `daemon.ts` の 1 か所のみ。`daemon.ts` は、それらより前（`acquireStateLock(stateDir)`、state の排他）に state を取る。排他を取れない 2 つ目の Center は何にも触らず終わる（busy=73）。CLI（`cli.ts` の mcp・memory・status-line 等）・scripts・desktop・center-app・center-client・web・ui は agents.json を直接書かない（desktop の e2e は偽の center の mock で、実 file に触れない）。排他の外で書く所は見つからなかった。同じ process の中の書き手は `serial()` の列で直列。
+- **排他の test**: `state-lock.test.ts`。別 process の busy・SIGKILL 後の再取得は Darwin（`O_EXLOCK`）だけで動く。Linux には、O_EXLOCK が効かない環境は排他を外して起動せず invalid(78) にする test を足した。Linux では Center の起動自体が排他未対応で断られる事に注意。
+- **保存**: 一時 file（同じ dir）→ fsync → rename → dir の fsync。落ちた時は前の内容か新しい内容のどちらかが完全に在る（`agents-file-durability.test.ts` が open 後・書き途中・fsync の前後・rename の前後を差し替えで再現）。
+- **symlink**: agents.json が symlink なら、辿った先の実体に書き、link は残す（一時 file は実体の dir に作るので、先が別の file system でも rename は同じ file system の中）。先が無い link は先の path に作る。先の dir が無い・輪は投げて何も変えない。
+- **知らない key**: 読んだ時の知らない top-level の key は書き戻しで残す。移行（v1 → v2）も `defaultAgentId` と知らない key を引き継ぐ。
+
 ## 0.1.111 の決定（エージェントは全て同列）
 
 状態: 設計（code は未変更）。起点: develop 53c5ea59（0.1.110）。**この章が本書の他の章より優先する**。食い違う記述は本章末の「取り消す記述」に列挙した。事実の出典は 0.1.110 の code（file:line は読んだ時点。実装で動く）。

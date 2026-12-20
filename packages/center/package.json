@@ -5,9 +5,6 @@
   "license": "MIT",
   "private": true,
   "type": "module",
-  "bin": {
-    "bantou-center": "dist/cli.js"
-  },
   "files": [
     "dist"
   ],
