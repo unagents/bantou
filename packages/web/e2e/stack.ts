@@ -7,6 +7,9 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeFileSync } from "node:fs";
 import { checkExchange } from "./schema-check";
+import { buildSchema as buildReleased } from "graphql";
+import { parse as gqlParse, validate as gqlValidate, type GraphQLSchema } from "graphql";
+import { readFileSync as readSdl } from "node:fs";
 import { FakeCenter } from "../../center-client/test/helpers/fake-center";
 import { AUD, PROXY_KEY, goodClaims, makeKey, sign, startJwks, TEAM } from "../test/server/utils/guard/helpers";
 
@@ -24,7 +27,15 @@ function freePort(): Promise<number> {
   });
 }
 
+let releasedSchema: GraphQLSchema | undefined;
+/** The released center's schema (tag v0.1.121): see test/released-center/fixtures. */
+const released = (): GraphQLSchema => (releasedSchema ??= buildReleased(readSdl(fileURLToPath(new URL("../test/released-center/fixtures/center-v0.1.121.graphql", import.meta.url)), "utf8")));
+
 export interface Stack {
+  /** The strict released-center mode: every document is validated against the v0.1.121 schema and refused like the real center when it does not fit. */
+  setReleasedCenter(on: boolean): void;
+  /** How many times each refused document (whitespace folded) was sent, in the strict mode. */
+  refused: Map<string, number>;
   base: string;
   center: FakeCenter;
   /** Headers Cloudflare would add. */
@@ -209,7 +220,10 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
   };
   // Drift between this fake and the real center's schema: collected here, thrown by close() (fails the run).
   const violations: string[] = [];
+  let releasedMode = false;
+  const refused = new Map<string, number>();
   const check = (query: string, data: unknown) => {
+    if (releasedMode) return; // the strict mode checks the documents only (the answers are the current shapes, trimmed by the center's real resolvers in production)
     for (const p of checkExchange(query, data)) violations.push(`${query.replace(/\s+/g, " ").slice(0, 60)}: ${p}`);
   };
   const queryOf = new Map<ServerResponse, string>();
@@ -272,6 +286,14 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     const body = (center.log.at(-1)?.body ?? {}) as { query?: string; variables?: Record<string, unknown> };
     const q = body.query ?? "";
     const v = body.variables ?? {};
+    if (releasedMode && q) {
+      const errs = gqlValidate(released(), gqlParse(q));
+      if (errs.length) {
+        const k = q.replace(/\s+/g, " ").trim();
+        refused.set(k, (refused.get(k) ?? 0) + 1);
+        return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: null, errors: errs.map((e) => ({ message: e.message, extensions: { code: "GRAPHQL_VALIDATION_FAILED" } })) })), true;
+      }
+    }
     const json = (data: unknown) => (check(q, data), res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data })));
     if (/^\s*subscription/.test(q)) {
       if (/namedAgentChanged/.test(q) && (!agentsV2 || (!agents112 && /\bcolor\b/.test(q)) || (!agentsModel && /\bdefaultModelId\b/.test(q)))) return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: null, errors: [{ message: 'Cannot query field "namedAgentChanged" on type "Subscription".', extensions: { code: "GRAPHQL_VALIDATION_FAILED" } }] })), true;
@@ -879,5 +901,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     answerAskRequests,
     logs: () => log,
     close,
+    setReleasedCenter: (on: boolean) => { releasedMode = on; },
+    refused,
   };
 }
