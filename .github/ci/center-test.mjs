@@ -1,8 +1,8 @@
 // center の test を流す（cwd は packages/center。check.sh が呼ぶ）。外す物が無ければ `npm test` そのもの。
-// 公開の Linux の runner と、SDK の無い置き場で成り立たない test だけを、名前と理由を出して外す（一覧と流す場所は docs/ops/ci.md）。
+// 公開の Linux の runner で成り立たない test だけを、名前と理由を出して外す（一覧と流す場所は docs/ops/ci.md）。
 // 外す理由が無くなった時・外す test が見つからない時は、この script が落ちる（古い一覧のまま緑にしない）。
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -22,7 +22,6 @@ const REAL_CENTER = [
   "temp-daemon.test.ts",
 ];
 const mac = process.platform === "darwin";
-const noSdk = existsSync("tsconfig.public.json"); // prepare.mjs が SDK の境界を合成の型で埋めた印
 
 const run = (cmd, args) => spawnSync(cmd, args, { stdio: "inherit" }).status === 0;
 const fail = (why) => {
@@ -49,7 +48,6 @@ if (!mac) {
   for (const f of REAL_CENTER) dropFiles.set(f, "本物の center を起こす。state の排他（O_EXLOCK）が macOS だけ");
   dropTests.push(["temp-refs.test.ts", "selfCheck: center の起動の時に、壁と写しの結果を 1 行残す。壁が使えなければその理由", "一時チャットの壁（sandbox-exec）が macOS だけ"]);
 }
-if (noSdk) dropTests.push(["temp-gate.test.ts", "配る形: compile した binary が作れる", "Bun の binary は非公開の SDK を要る（SDK が在る環境の枠）"]);
 
 if (dropFiles.size === 0 && dropTests.length === 0) process.exit(run("npm", ["test"]) ? 0 : 1);
 
