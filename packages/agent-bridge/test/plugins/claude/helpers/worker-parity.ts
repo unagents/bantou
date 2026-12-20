@@ -21,7 +21,33 @@ const text = { type: "assistant", session_id: "sid", message: { id: "m2", role: 
 const w = (v) => new Promise((r) => process.stdout.write(JSON.stringify(v) + "\\n", r));
 const hang = () => setInterval(() => {}, 1000);
 const sig = () => { process.kill(process.pid, "SIGTERM"); hang(); };
+// 裏の仕事の行（実物の形。fixtures/conversation/real-background-bash・real-resume-moved-to-background・real-subagent-background）
+const sys = (subtype, more) => ({ type: "system", subtype, session_id: "sid", ...more });
+const list = (...ids) => sys("background_tasks_changed", { tasks: ids.map((task_id) => ({ task_id, task_type: "local_bash", description: "d" })) });
+const start = (id, bg, type = "local_bash") => sys("task_started", { task_id: id, tool_use_id: "tu-" + id, task_type: type, is_backgrounded: bg, description: "d" });
+const ends = (id, status = "completed") => [sys("task_updated", { task_id: id, patch: { status } }), sys("task_notification", { task_id: id, tool_use_id: "tu-" + id, status, summary: "s" })];
+const all = async (...lines) => { for (const l of lines.flat()) await w(l); };
+const FIRST = { // 途中の答えまで。どれも裏の仕事が 1 つ残る
+  bash: () => all(init, list("k1"), start("k1", true), ok("途中の答え")),
+  moved: () => all(init, start("k1", false), list("k1"), sys("task_updated", { task_id: "k1", patch: { is_backgrounded: true } }), ok("途中の答え")),
+  agent: () => all(init, list("k1"), start("k1", true, "local_agent"), ok("途中の答え"), sys("task_progress", { task_id: "k1", description: "d" })),
+  listOnly: () => all(init, list("k1"), ok("途中の答え")), // 始まりの知らせが無く、一覧にだけ在る
+};
+const UNTIL = { // 途中の答えの後、どこまで進むか
+  wait: async () => {},
+  ended: () => all(ends("k1"), list()),
+  failed: () => all(ends("k1", "failed"), list()),
+  updatedOnly: () => all(sys("task_updated", { task_id: "k1", patch: { status: "completed" } }), list()), // 終わりの知らせ（task_notification）が来ない
+  next: () => all(ends("k1"), list(), init),
+  final: () => all(ends("k1"), list(), init, text, ok("最後の答え")),
+  inTurn: () => all(init, text, ends("k1"), list(), ok("最後の答え")), // 次の turn の中で終わる
+  lost: () => all(init, text, ok("最後の答え")), // 終わりの知らせが来ないまま、次の turn が終わる
+};
+const END = { hang: async () => {}, exit0: async () => process.exit(0), exit1: async () => process.exit(1), signal: async () => sig() };
 const steps = {
+  "fg ok exit1": async () => { await all(init, start("k1", false), ends("k1"), ok("答え")); process.exit(1); }, // 前の仕事は turn の中で終わっている
+  "bad with task hang": async () => { hang(); await all(init, list("k1"), start("k1", true), bad); },
+  "bad with task exit1": async () => { await all(init, list("k1"), start("k1", true), bad); process.exit(1); },
   "ok": async () => { await w(ok("答え")); },
   "ok exit1": async () => { await w(ok("答え")); process.exit(1); },
   "ok hang": async () => { hang(); await w(ok("答え")); },
@@ -41,18 +67,20 @@ const steps = {
   "none hang": async () => { hang(); await w(init); },
   "none exit1": async () => { process.stderr.write("boom", () => process.exit(1)); },
 };
-steps[process.env.PARITY_STEPS]();
+const asked = process.env.PARITY_STEPS;
+if (steps[asked]) steps[asked]();
+else { const [first, until, end] = asked.split(" "); if (end === "hang") hang(); await FIRST[first](); await UNTIL[until](); await END[end](); }
 `;
 
-type Stop = { on: '"result"' | '"init"' | '"assistant"'; by: "close" | "abort" };
+/** on = この文字を含む行を読んだら止める（times 回目。既定 1） */
+type Stop = { on: string; by: "close" | "abort"; times?: number };
 async function run(exe: string, dir: string, steps: string, stop?: Stop, timeoutMs = 60_000): Promise<unknown> {
   const ctl = new AbortController();
   let handle: AgentHandle | undefined;
-  let stopped = false;
+  let left = stop?.times ?? 1;
   const hooks = {
     onRawLine: (l: string) => {
-      if (!stop || stopped || !l.includes(stop.on)) return;
-      stopped = true;
+      if (!stop || !l.includes(stop.on) || --left !== 0) return;
       setImmediate(() => { if (stop.by === "abort") ctl.abort(new Error("cap stop")); else void handle!.close(); });
     },
   };
@@ -67,7 +95,8 @@ async function run(exe: string, dir: string, steps: string, stop?: Stop, timeout
   return JSON.parse(JSON.stringify({ ends: ends.length, turns, outcome, finalText, error, timedOut: timedOut || undefined, reason, providerSessionId })) as unknown;
 }
 
-const SCENES: Record<string, [steps: string, stop?: Stop, timeoutMs?: number]> = {
+type Scene = [steps: string, stop?: Stop, timeoutMs?: number];
+const SCENES: Record<string, Scene> = {
   "W1 成功": ["ok"],
   "W2 成功の後に exit 1": ["ok exit1"],
   "W3 成功の後に終わらず時間切れ": ["ok hang", undefined, TIMEOUT_MS],
@@ -91,17 +120,40 @@ const SCENES: Record<string, [steps: string, stop?: Stop, timeoutMs?: number]> =
   "W21 会話が無い result の後に close": ["gone hang", { on: '"result"', by: "close" }],
   "W22 result の前に時間切れ": ["none hang", undefined, TIMEOUT_MS],
   "W23 result の前に落ちる": ["none exit1"],
+  // ---- 裏の仕事が残る間の途中の答え（終わりの知らせの前 / 後 / 次の turn の init の後 × 終わり方） ----
+  ...Object.fromEntries(([["wait", "終わりの知らせの前", '"result"', 1], ["ended", "終わりの知らせの後", '"tasks":[]', 1], ["next", "次の turn の init の後", '"init"', 2]] as const).flatMap(([until, when, on, times]) => [
+    [`K ${when}に時間切れ`, [`bash ${until} hang`, undefined, TIMEOUT_MS]],
+    [`K ${when}に exit 1`, [`bash ${until} exit1`]],
+    [`K ${when}に signal`, [`bash ${until} signal`]],
+    [`K ${when}に exit 0`, [`bash ${until} exit0`]],
+    [`K ${when}に close`, [`bash ${until} hang`, { on, times, by: "close" }]],
+    [`K ${when}に abort`, [`bash ${until} hang`, { on, times, by: "abort" }]],
+  ] as [string, Scene][])),
+  // ---- 始まり・終わりの知らせの別の形 ----
+  ...Object.fromEntries((["moved", "agent", "listOnly"] as const).flatMap((first) => [
+    [`K ${{ moved: "途中で裏へ移った仕事", agent: "裏の subagent", listOnly: "一覧にだけ在る仕事" }[first]}が残る間に exit 1`, [`${first} wait exit1`]],
+    [`K ${{ moved: "途中で裏へ移った仕事", agent: "裏の subagent", listOnly: "一覧にだけ在る仕事" }[first]}が終わった後に exit 1`, [`${first} ended exit1`]],
+  ] as [string, Scene][])),
+  "K 失敗で終わった裏の仕事の知らせの後に exit 1": ["bash failed exit1"],
+  "K 終わりの知らせ（task_notification）が来ないまま exit 1": ["bash updatedOnly exit1"],
+  "K 最後の答えの後に exit 1（仕事は全部終わっている）": ["bash final exit1"],
+  "K 次の turn の中で仕事が終わり、最後の答えの後に exit 1": ["bash inTurn exit1"],
+  "K 終わりの知らせの無いまま次の turn が終わり exit 1": ["bash lost exit1"],
+  "K 終わりの知らせの無いまま次の turn が終わり exit 0": ["bash lost exit0"],
+  "K turn の中で終わった前の仕事の後の答えで exit 1": ["fg ok exit1"],
+  "K 裏の仕事が残る失敗の result の後に close": ["bad with task hang", { on: '"result"', by: "close" }],
+  "K 裏の仕事が残る失敗の result の後に exit 1": ["bad with task exit1"],
 };
 
 export const sceneNames = Object.keys(SCENES);
 /** 並べて流す数（1 つの場面 = 偽の CLI 1 つ。混んだ機械で、起動の遅れを時間切れと取り違えない為） */
-const LANES = 4;
+const LANES = 6;
 /** 全部の場面を流す。上限まで待つ場面を先に始める */
 export async function capture(): Promise<Record<string, unknown>> {
   const dir = mkdtempSync(join(fileURLToPath(new URL("./", import.meta.url)), ".tmp-worker-parity-"));
   try {
     const exe = join(dir, "fake-claude");
-    writeFileSync(exe, `#!/usr/bin/env node\n${CLI}`);
+    writeFileSync(exe, `#!/usr/bin/env node\n(async () => {${CLI}})();\n`);
     chmodSync(exe, 0o755);
     const todo = Object.entries(SCENES).sort(([, a], [, b]) => (b[2] ?? 0) - (a[2] ?? 0));
     const done: Record<string, unknown> = {};

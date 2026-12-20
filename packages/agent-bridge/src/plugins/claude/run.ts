@@ -10,7 +10,7 @@ import {
   CLOSE_GRACE_MS,
   SESSION_MISSING,
   buildClaudeArgs,
-  readDecision,
+  createRunDecision,
   readResultDetails,
   readResultEnvelope,
 } from "./worker.js";
@@ -75,13 +75,13 @@ export function runClaude(o: ClaudeRunOptions): Promise<ClaudeRunResult> {
         })().catch(() => null)
       : Promise.resolve(null);
     let last = "";
-    // 結果は最後の result 行で決まる。決まった後の close・時間切れ・signal・exit では替えない。
-    // 後から次の turn の行が来たら（裏の仕事の終わりで CLI が続ける）、まだ終わっていないので決めた物を捨てる
+    // 決まった後の close・時間切れ・signal・exit では替えない。決まり方は createRunDecision（裏の仕事が残る間の答えは決めない）
+    const decision = createRunDecision();
     let decided: { result: ClaudeRunResult; line: string } | null = null;
-    const decide = (line: string | null): void => {
-      if (line === null && decided === null) return;
-      const r = line === null ? null : resultOf(line);
-      decided = r === null ? null : { result: r, line: line as string };
+    const follow = (): void => {
+      if (decision.line === (decided?.line ?? null)) return;
+      const r = decision.line === null ? null : resultOf(decision.line);
+      decided = r === null ? null : { result: r, line: decision.line as string };
       try {
         o.onDecided?.(r);
       } catch {
@@ -100,9 +100,8 @@ export function runClaude(o: ClaudeRunOptions): Promise<ClaudeRunResult> {
     const take = (line: string): void => {
       if (line.trim() === "") return;
       last = line;
-      const said = readDecision(line);
-      if (said === "result") decide(line);
-      else if (said === "next_turn") decide(null);
+      decision.take(line);
+      follow();
       void logStream.then((ws) => ws?.write(line + "\n"));
       try {
         o.onLine?.(line);

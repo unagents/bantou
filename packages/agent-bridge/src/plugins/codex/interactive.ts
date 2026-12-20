@@ -2,15 +2,16 @@
  * codex の対話の 1 run（契約の `start(request, signal)`、mode: "interactive"）。session.ts の部品を包んで契約の AgentHandle にする。
  * Center の共通の管理（conversation/agent-conversation.ts）から使う（対応表は docs/design/agent-plugins.md）。
  *   start は発言を受けない（input は空）。起動の済みは最初の `status: idle`（その前に `provider_session`）。それまでの send は待たせる。
- *   send: idle なら turn/start、turn 中なら turn/steer（expectedTurnId）。その成否で SendReceipt（accepted / queued、ref.thread）。user_message は Center が作る。
+ *   send: idle なら turn/start、turn 中なら turn/steer（expectedTurnId）。追加の発言は前の返事を待たずに出す。中断・モデルの変更は、相手の返事を待つ発言を待たない（shared/send-order.ts）。その成否で SendReceipt（accepted / queued、ref.thread）。user_message は Center が作る。
  *   status: busy → running（発言が無いのに始まった turn は cause: "output"）、turn の終わり → idle、許可の問い中 → waiting_ask、起こし直し → starting。
  *   model・権限 mode は次の turn/start から効く。thread/resume の答えは providerOptions.codex.onResumed へ渡し、その後で保留の知らせを流す。
  *   許可の問い → `deps.approval`（kind・description 付き、askId = 相手の id を元にした一意な値）。取り消し（process の終了・run の終了）は signal の abort。
  *   落ちた時: 1 回だけ thread/resume で起こし直す（divider{restart, attempt}、途切れた turn に interrupted を 1 回、終わりの来ない tool_call・task を閉じる）。2 回目は run_end（error, crashed）。
  *   close・signal の abort: 子を止めて run_end（cancelled）をちょうど 1 回。止めた時は起こし直さない。
  */
-import { AgentRuntimeError, type AgentHandle, type HandleCapabilities, type RunErrorCode, type RunInput, type RunRequest, type RuntimeEvent, type SendReceipt, type SendStarted, type StatusBody, type ToolApproval } from "@agent-hand/bantou-agent-bridge/runtime";
+import { AgentRuntimeError, ASK_RUN_ENDED, type AgentHandle, type HandleCapabilities, type RunErrorCode, type RunInput, type RunRequest, type RuntimeEvent, type SendReceipt, type SendStarted, type StatusBody, type ToolApproval } from "@agent-hand/bantou-agent-bridge/runtime";
 import { conversationStopStages } from "@agent-hand/bantou-agent-bridge/runtime/process";
+import { createSendOrder } from "../shared/send-order.js";
 import { createOpenItems } from "./open-items.js";
 import { workerConfigArgs } from "./run.js";
 import { CODEX_DEFAULT_PERMISSION, codexPermissionOf } from "./launch.js";
@@ -86,7 +87,7 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
   const cancelAsks = () => {
     const a = askAbort;
     askAbort = new AbortController();
-    a.abort();
+    a.abort(ASK_RUN_ENDED);
   };
 
   // status: 同じ状態は続けて出さない
@@ -107,12 +108,13 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
     open.track(e);
     if (e.kind === "turn_end") turnOpen = false;
   };
-  const closeOpen = () => {
+  /** 起こし直しで途切れた turn を閉じる。run の終わりに途切れた turn の turn_end は host が足す（止めた為か、起こし直す為かは host が知っている） */
+  const closeCut = () => {
     open.close();
     // 途切れた turn の終わりは最後に出す（後ろに tool_result が来ると、host が「まだ開いた turn」と見て中断の印を 2 つにする）
     if (turnOpen) {
       turnOpen = false;
-      push({ kind: "turn_end", result: "interrupted" });
+      push({ kind: "turn_end", result: "interrupted", reason: "restart" });
     }
   };
 
@@ -187,7 +189,7 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
       onResumed: opt?.onResumed ? (thread, threadId) => opt.onResumed!(thread, threadId) : undefined,
       onRestart: (info) => {
         if (ended) return;
-        closeOpen();
+        closeCut();
         push({ kind: "divider", reason: "restart", attempt: info.attempt });
       },
       onNotice: (level, code, text) => {
@@ -252,7 +254,7 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
     await session.stop();
     for (const r of stateWaiters.splice(0)) r();
     for (const settle of [...startedWaiters]) settle({ ok: false, code: "crashed", reason: "the run ended before the turn started" });
-    closeOpen();
+    open.close();
     status(result.outcome === "error" ? "error" : "stopped");
     ended = true;
     try {
@@ -285,23 +287,25 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
   const settledState = async () => {
     while (!finishing && session.state === "starting") await new Promise<void>((r) => stateWaiters.push(r));
   };
-  /** 送信の順序（呼んだ順）。 */
-  let chain: Promise<unknown> = Promise.resolve();
+  /** 発言と操作の順 */
+  const order = createSendOrder();
+  /** 成否の決まっていない発言。turn = 追加の発言（turn/steer）の相手の turn の id（turn/start なら null） */
+  const unanswered = new Map<Promise<void>, string | null>();
+  /** 前の発言の成否を待たずに出せるか: 今の turn への追加の発言だけが残っている時（同じ turn への追加なので、出した順が届く順になる） */
+  const canFollow = () => [...unanswered.values()].every((turn) => turn !== null && session.state === "busy" && session.turnId === turn);
   const sendNow = async (input: RunInput): Promise<SendReceipt> => {
-    if (!(await ready)) throw new AgentRuntimeError("run_closed", "the run is closed");
-    await settledState();
+    if (!(await order.peer(ready))) throw new AgentRuntimeError("run_closed", "the run is closed");
+    if (session.state === "starting") await order.peer(settledState());
     if (finishing || !session.canSend()) throw new AgentRuntimeError("run_closed", "the run is closed");
-    // 前の turn/start の答え（turn の id）が来るまでは steer の相手が決まらない。turn/start の分だけ待つ
-    if (startPending) await startPending;
+    // turn/start の答え（turn の id）が来るまでは、追加の発言の相手が決まらない。断られた発言の送り直しの間も、追い越さない様に待つ
+    while (!finishing && !canFollow()) await order.peer(Promise.race([...unanswered.keys()]));
     if (finishing || !session.canSend()) throw new AgentRuntimeError("run_closed", "the run is closed");
     selfStart = true;
     const issued = session.sendTurn(codexUserInput(input));
     selfStart = false;
     if (!issued) return { accepted: false, code: "crashed", reason: "codex に送れる状態ではありません" };
-    // 次の発言は、この発言の成否（steer の断りからの turn/start の送り直しを含む）が決まってから出す（順を守る）
-    const mine = issued.outcome.then(() => undefined, () => undefined);
-    startPending = mine;
-    void mine.then(() => { if (startPending === mine) startPending = null; });
+    const mine: Promise<void> = issued.outcome.then(() => undefined, () => undefined).then(() => { unanswered.delete(mine); });
+    unanswered.set(mine, issued.steered);
     // turn/start（turn 中は turn/steer）を出した所ですぐ返す。成否は started。止めた・落ちた時は必ず ok:false で決着する
     const started = new Promise<SendStarted>((resolve) => {
       const settle = (v: SendStarted) => {
@@ -317,9 +321,6 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
     return { accepted: true, queued: issued.queued, ref: { thread: issued.threadId }, started };
   };
   /** 決着していない started（終わる時に ok:false で決着させる） */
-  let startPending: Promise<void> | null = null;
-  /** send を受けて、turn/start・steer を出し終えるまでの数 */
-  let sendsInFlight = 0;
   const startedWaiters = new Set<(v: SendStarted) => void>();
 
   /** 失敗の理由が決まっていて終端がまだなら、その終端（error）を待ってから閉じる（最初の理由が残る）。 */
@@ -346,28 +347,28 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
     })(),
     send(input) {
       if (finishing) return Promise.reject(new AgentRuntimeError("run_closed", "the run is closed"));
-      sendsInFlight++;
-      const p = chain.then(() => sendNow(input));
-      chain = p.catch(() => {});
-      void p.then(() => { sendsInFlight--; }, () => { sendsInFlight--; });
-      return p;
+      return order.send(() => sendNow(input));
     },
-    async interrupt() {
+    interrupt: () => order.op(async () => {
       if (ended || finishing) throw new AgentRuntimeError("run_closed", "the run is closed");
       const r = await session.interrupt();
+      if (r.ok) return;
+      if (r.kind !== "not_sent") throw new AgentRuntimeError("plugin_error", r.message ?? "interrupt failed");
       // 発言を送った後で turn の id がまだ決まっていない（送る途中・turn/start の答え待ち）時は、止める指示が届かない。待機中の not_running と分ける
-      if (!r.ok && r.kind === "not_sent" && (sendsInFlight > 0 || startPending || session.state === "busy")) throw new AgentRuntimeError("turn_starting", "turn is starting; interrupt not delivered");
-      if (!r.ok) throw r.kind === "not_sent" ? new AgentRuntimeError("not_running", "no turn to interrupt") : new AgentRuntimeError("plugin_error", r.message ?? "interrupt failed");
-    },
-    async setModel(modelValue) {
+      if (order.sending || unanswered.size > 0 || session.state === "busy") throw new AgentRuntimeError("turn_starting", "turn is starting; interrupt not delivered");
+      const none = new AgentRuntimeError("not_running", "no turn to interrupt");
+      if (session.state === "starting") none.undelivered = true; // 起動・起こし直しの途中
+      throw none;
+    }),
+    setModel: (modelValue) => order.op(async () => {
       if (ended) throw new AgentRuntimeError("run_closed", "the run is closed");
       await session.setModel(modelValue ?? "");
-    },
-    async setPermissionMode(mode) {
+    }),
+    setPermissionMode: (mode) => order.op(async () => {
       if (ended) throw new AgentRuntimeError("run_closed", "the run is closed");
       const r = await session.setPermissionMode(mode);
       if (!r.ok) throw new AgentRuntimeError("invalid_request", r.message ?? `unsupported permission mode: ${mode}`);
-    },
+    }),
     close,
   };
 }

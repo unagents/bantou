@@ -26,6 +26,8 @@ export type AgentRuntimeErrorCode =
 export class AgentRuntimeError extends Error {
   readonly code: AgentRuntimeErrorCode;
   readonly agentId?: string;
+  /** interrupt の not_running で、止める指示を相手へ渡していない時だけ true（起動の途中で、渡す相手の turn がまだ無い）。待機中（止める turn が無い）と分ける */
+  undelivered?: true;
   constructor(code: AgentRuntimeErrorCode, message: string, agentId?: string, cause?: unknown) {
     super(message, cause === undefined ? undefined : { cause });
     this.name = "AgentRuntimeError";

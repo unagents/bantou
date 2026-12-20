@@ -21,7 +21,8 @@ export interface ConversationSupervisor {
   interrupt(): Promise<ControlResult>;
   setModel(model: string): Promise<ControlResult>;
   setPermissionMode(mode: string): Promise<ControlResult>;
-  stop(): Promise<void>;
+  /** 止める。restarting = 続きから起こし直す為に止める（途切れた turn の印を「再起動で中断した」にする） */
+  stop(how?: { restarting?: boolean }): Promise<void>;
   readonly state: SupervisorState;
   readonly sessionId: string | null;
   readonly capabilities: HandleCapabilities | null;

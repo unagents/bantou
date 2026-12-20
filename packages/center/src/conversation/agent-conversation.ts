@@ -117,6 +117,8 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
   let state: SupervisorState = "starting";
   let started = false;
   let stopping = false;
+  /** 止めるのは、続きから起こし直す為（モデルの変更など）。途切れた turn の印を「再起動で中断した」にする */
+  let restarting = false;
   let stopPromise: Promise<void> | null = null;
   let sessionId: string | null = o.request.resumeRef ?? null;
   let claim: GuardClaim | null = null;
@@ -203,8 +205,8 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
   };
   /** 止めた為の終わり。turn の途中（busy）だった時だけ中断の印を付ける（待機中に動いていた subagent だけの時は、本体の turn を中断にしない） */
   const finishStopped = () => {
-    if (state === "busy") interruptOpenTurn(true);
-    else closeLeftovers(STOP_INTERRUPT_TEXT);
+    if (state === "busy") interruptOpenTurn(!restarting);
+    else closeLeftovers(restarting ? RESTART_INTERRUPT_TEXT : STOP_INTERRUPT_TEXT);
     finishRun("stopped");
   };
 
@@ -269,7 +271,7 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
       default:
         if (e.kind === "notice" && e.level === "error" && FAILURE_NOTICES.has(e.code)) failureTold = true;
         track(e);
-        stamp(e);
+        stamp(restarting && e.kind === "tool_result" && e.outcome === "interrupted" ? { ...e, content: RESTART_INTERRUPT_TEXT } : e);
     }
   };
 
@@ -300,8 +302,8 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
       if (e instanceof AgentRuntimeError) {
         // 契約の error の code を、切り替え前の ControlResult と同じ返り値に写す（docs/design/agent-plugins.md「Center のつなぎ」の表）
         if (e.code === "unsupported_operation") return { ok: false, kind: "unsupported", subtype, message: e.message } as ControlResult;
-        // 止める turn が無い interrupt は今まで ok。setModel / setPermissionMode は「送れなかった」（記録は保存済みで次の起動から効く）
-        if (e.code === "not_running") return subtype === "interrupt" ? { ok: true, response: {} } : { ok: false, kind: "not_sent", subtype, message: e.message } as ControlResult;
+        // 止める turn が無い interrupt は今まで ok（起動の途中で、指示を渡せていない時は not_sent）。setModel / setPermissionMode は「送れなかった」（記録は保存済みで次の起動から効く）
+        if (e.code === "not_running") return subtype === "interrupt" && !e.undelivered ? { ok: true, response: {} } : { ok: false, kind: "not_sent", subtype, message: e.message } as ControlResult;
         // 発言を送った後で turn がまだ始まっていない interrupt は、今まで not_sent（届いていない。resolver は false）
         if (e.code === "turn_starting") return { ok: false, kind: "not_sent", subtype, message: e.message } as ControlResult;
         // 終わった・終わりかけの子: 今の exited
@@ -319,21 +321,17 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
   const FIRST_STARTED_CAP_MS = 60_000; // 契約の started は plugin が上限を持つ。ここは取りこぼしへの最後の保険
   let sendChain: Promise<unknown> = Promise.resolve();
 
+  type Sending = { receipt: Promise<SendReceipt>; queued: boolean; seqAtSend: number };
   /**
-   * 発言を 1 つずつ順に渡す。user_message と sent-log は plugin が受け取った（accepted）後に出す（断られたら残さない）。
+   * 渡した発言の受け取りを、渡した順に記録する。user_message と sent-log は plugin が受け取った（accepted）後に出す（断られたら残さない）。
    * 返すのは「渡せたか」。started は first の時だけ待つ。
    */
-  const deliverOne = async (text: string, from: ClientRef, attachments: readonly UserAttachment[], first: boolean): Promise<{ ok: boolean; started?: Promise<{ ok: boolean }> }> => {
-    const h = handle;
-    if (!h || stopping || isDead()) return { ok: false };
-    const wasBusy = state === "busy";
-    const seqAtSend = statusSeq;
+  const recordOne = async (sending: Sending | null, text: string, from: ClientRef, attachments: readonly UserAttachment[], first: boolean): Promise<{ ok: boolean; started?: Promise<{ ok: boolean }> }> => {
+    if (!sending) return { ok: false };
+    const { receipt, queued, seqAtSend } = sending;
     let r: SendReceipt | "ended";
     try {
-      r = await Promise.race([
-        h.send({ text, ...(attachments.length ? { attachments: attachments.map((a) => ({ ref: { ...a.ref }, path: a.path, image: !!a.image })) } : {}) }),
-        endedP.then(() => "ended" as const),
-      ]);
+      r = await Promise.race([receipt, endedP.then(() => "ended" as const)]);
     } catch (err) {
       if (!stopping && !isDead()) sendFailed(err instanceof Error ? err.message : String(err));
       return { ok: false };
@@ -344,29 +342,32 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
       sendFailed(r.reason);
       return { ok: false };
     }
-    stamp({ kind: "user_message", text, ...(attachments.length > 0 ? { attachments: attachments.map((a) => ({ ...a.ref })) } : {}), from, queued: wasBusy });
+    stamp({ kind: "user_message", text, ...(attachments.length > 0 ? { attachments: attachments.map((a) => ({ ...a.ref })) } : {}), from, queued });
     appendSent(o.sentLog, {
       at: Date.now(), text, files: attachments.filter((a) => a.image).map((a) => basename(a.path)), from,
-      ...(r.ref?.uuid ? { uuid: r.ref.uuid } : {}), ...(r.ref?.thread ? { thread: r.ref.thread } : {}), ...(sessionId ? { sid: sessionId } : {}),
+      ...(r.ref?.uuid ? { uuid: r.ref.uuid } : {}), ...(r.ref?.thread ? { thread: r.ref.thread } : sessionId ? { sid: sessionId } : {}), // thread の在る会話（Codex）は thread が会話の id
     });
     if (state === "ready" && statusSeq === seqAtSend) setState("busy");
     if (!first || !r.started) return { ok: true };
     return { ok: true, started: r.started };
   };
   let delivering = 0;
+  /**
+   * 発言はすぐ plugin へ渡す（前の発言の返事をここで待たない）。発言と操作（中断・モデル・権限の mode）の順は、頼まれた順に受けた plugin が守る
+   * （自分の側の仕事 = 添付の読み・書き込みの順だけを待ち、相手の返事は待たない）。ここで待つと、相手が答えない間、止める指示が届かない。
+   */
   const deliver = (text: string, from: ClientRef, attachments: readonly UserAttachment[], first = false) => {
+    const h = handle;
+    let sending: Sending | null = null;
+    if (h && !stopping && !isDead()) {
+      const receipt = h.send({ text, ...(attachments.length ? { attachments: attachments.map((a) => ({ ref: { ...a.ref }, path: a.path, image: !!a.image })) } : {}) });
+      receipt.catch(() => undefined); // 結末は recordOne が順に見る
+      sending = { receipt, queued: state === "busy" || delivering > 0, seqAtSend: statusSeq };
+    }
     delivering++;
-    const run = sendChain.then(() => deliverOne(text, from, attachments, first));
+    const run = sendChain.then(() => recordOne(sending, text, from, attachments, first));
     sendChain = run.then(() => undefined, () => undefined).then(() => { delivering--; });
     return run;
-  };
-  /**
-   * 先に頼まれた発言を渡し終えてから、操作（中断・モデル・権限の mode）を渡す。発言は添付を読む間などに遅れるので、
-   * 待たないと「送る → 中断」の中断が先に届き、turn が止まらない。渡している発言が無ければ、すぐ渡す。
-   */
-  const afterSends = async (f: () => Promise<ControlResult>): Promise<ControlResult> => {
-    if (delivering > 0) await Promise.race([sendChain, endedP]);
-    return f();
   };
 
   const sendUser = async (text: string, from: ClientRef, attachments: readonly UserAttachment[] = []): Promise<boolean> => {
@@ -471,11 +472,12 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
       return sendUser(text, from, attachments);
     },
     // stop を始めた後は、今まで channel が閉じていて not_sent（届かない）。plugin の close より前でも同じにする
-    interrupt: () => afterSends(async () => (stopping ? { ok: false, kind: "not_sent", subtype: "interrupt" } : result("interrupt", () => handle!.interrupt()))),
-    setModel: (model) => afterSends(() => result("set_model", () => handle!.setModel(model))),
-    setPermissionMode: (mode) => afterSends(() => result("set_permission_mode", () => handle!.setPermissionMode(mode))),
-    stop() {
+    interrupt: () => (stopping ? Promise.resolve({ ok: false, kind: "not_sent", subtype: "interrupt" } as ControlResult) : result("interrupt", () => handle!.interrupt())),
+    setModel: (model) => result("set_model", () => handle!.setModel(model)),
+    setPermissionMode: (mode) => result("set_permission_mode", () => handle!.setPermissionMode(mode)),
+    stop(how) {
       stopping = true;
+      if (how?.restarting) restarting = true;
       return (stopPromise ??= stopNow());
     },
     get state() { return state; },

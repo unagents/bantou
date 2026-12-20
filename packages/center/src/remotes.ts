@@ -11,6 +11,10 @@ import { serverAllowed } from "./project-settings.js";
 import { brief, readRemoteAgents, type RemoteAgentRecord, type RemoteAgentRef } from "./remote-agent-record.js";
 import { hasSelection, judgeSelection, RemoteAgentRefusal, selectionIn, toAgentSelection, type RemoteAgentRefusalKind } from "./remote-agents.js";
 import type { CenterMemoryEvents } from "./memory-events.js";
+
+/** 送る間に選択が替わった（始めから照らし直す）。 */
+class Reselect extends Error {}
+const MAX_RESELECT = 4;
 import type { WorkerTracker } from "./worker-ws.js";
 
 /** remote の呼び出し元（master-cap の session 名）を運ぶ HTTP header。 */
@@ -497,6 +501,10 @@ export function createRemoteManager(opts: {
         log(`remote launch を止めた: parent-id=${parentId} server=${brief(input.server)} reason=${kind}`);
         return new RemoteAgentRefusal(kind, message);
       };
+      /** 選択を持たない道: broker に要求を出すのと同じ同期の区間で、選択が付いていないかを見直す（付いていれば始めから照らし直す）。 */
+      const noNewSelection = (): void => {
+        if (hasSelection(savedNow())) throw new Reselect();
+      };
       const savedNow = (): RemoteAgentRecord => opts.agentSelections?.(input.owner) ?? readRemoteAgents(undefined);
       const pick = (name: string): RemoteAgentRef | undefined => {
         try {
@@ -508,6 +516,13 @@ export function createRemoteManager(opts: {
       // launch を作る道は、全部ここで選択を引く。選択（読めない記録も）を 1 つも持たない session は、server を渡されたまま使う（今までと同じ）。
       // 1 つでも持つ session は、選択の在る名前で指された時の他は、先に登録の名前に直す（登録の id のまま引くと、選択を見落として黙って Claude が起動する）
       let server = input.server;
+      let checked: { peerId: string; agentSelection: ReturnType<typeof toAgentSelection> } | undefined;
+      let tries = 0;
+      // 照らしている間・送る直前に選択が替わっていたら、新しい選択で始めから照らし直す（決まった回数まで。替わり続ける時は settings-changed で断る）
+      for (;;) {
+      server = input.server;
+      checked = undefined;
+      try {
       /** 名前に直した時に決まった相手（選択の無い server への launch も、名前から引き直さずにここへ送る）。 */
       let named: { peerId: string } | undefined;
       let picked: RemoteAgentRef | undefined;
@@ -532,7 +547,6 @@ export function createRemoteManager(opts: {
           throw stopped("settings-changed", `server「${server}」を照らしている間に、この session の設定（エージェントの選択か、使う server の範囲）が変わったので止めた。もう一度送ってほしい`);
         }
       };
-      let checked: { peerId: string; agentSelection: ReturnType<typeof toAgentSelection> } | undefined;
       if (picked !== undefined) {
         if (model !== undefined) throw new RemoteAgentRefusal("model-conflict", `server「${server}」にはこの session のエージェントの選択（${picked.pluginId} / ${picked.modelId}）が在るので、model の引数は付けられない（どちらも無視しない）。model を外すか、選択を消す`);
         const answer = await link.freshServerInfo(server);
@@ -554,7 +568,7 @@ export function createRemoteManager(opts: {
       if (center !== undefined && center.hosts.length >= 2) log(`launch の ws・schema の host: ${hostOfUrl(ws)}（候補 ${center.hosts.length} 個: ${center.hosts.join(", ")}。旧い server と schema はこの 1 個だけを使う）`);
       const launch: LaunchInput = { parentId, ...(model !== undefined ? { model } : {}), prompt: input.prompt, ws, ...(center !== undefined ? { center } : {}), ...(schema !== undefined ? { schema } : {}), ...(workerArgs !== undefined ? { workerArgs } : {}), ...(checked !== undefined ? { agentSelection: checked.agentSelection } : {}) };
       const peerId = checked?.peerId ?? named?.peerId;
-      if (peerId === undefined) await link.launch(server, launch);
+      if (peerId === undefined) await link.launch(server, launch, undefined, noNewSelection);
       else {
         await link.launch(server, launch, peerId).catch((e: unknown) => {
           if (isPeerNotFound(e)) throw checked !== undefined ? stopped("unreachable", replacedText(server)) : e;
@@ -563,6 +577,12 @@ export function createRemoteManager(opts: {
           log(`remote launch を送れない: parent-id=${parentId} server=${server} ${e instanceof Error ? e.message : String(e)}`);
           throw stopped("unreachable", `server「${server}」へ起動を送れたか確かめられない: ${NO_BROKER_TEXT}か、答えが返らない。broker が戻ってから、もう一度送ってほしい（途中で切れた時は、届いている事も在る）`);
         });
+      }
+      break;
+      } catch (e) {
+        if (!(e instanceof Reselect)) throw e;
+        if (++tries >= MAX_RESELECT) throw stopped("settings-changed", `server「${server}」へ送る間に、この session のエージェントの選択が替わり続けたので止めた。もう一度送ってほしい`);
+      }
       }
       const agent = checked === undefined ? undefined : { pluginId: checked.agentSelection.pluginId, modelId: checked.agentSelection.modelId };
       let rec = find(input.owner, server);
