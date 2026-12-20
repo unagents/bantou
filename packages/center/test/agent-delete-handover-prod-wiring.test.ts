@@ -12,15 +12,21 @@ import { createSessionManager, type SavedSession } from "../src/sessions.js";
 import { createJsonListStore } from "../src/store.js";
 import type { RcStatus, RemoteControlSupervisor } from "../src/remote-control.js";
 
+import { fakeCodexOnPath } from "./helpers/handover-center.js";
+
 const FAKE_CLAUDE = fileURLToPath(new URL("./fixtures/fake-claude-supervisor.mjs", import.meta.url));
+const FAKE_CODEX = fileURLToPath(new URL("./fixtures/fake-codex-conversation.mjs", import.meta.url));
 let dir: string;
+/** host の codex は使わない（版の確かめは PATH の先頭の偽物、会話の子は fixtures の偽の app-server）。 */
+let restorePath: () => void = () => undefined;
 beforeEach(async () => {
   const base = resolve(import.meta.dirname ?? ".", "..", ".test-tmp");
   await mkdir(base, { recursive: true });
   dir = await mkdtemp(join(base, "prodwire-"));
+  restorePath = fakeCodexOnPath(dir, "usable");
 });
 const mgrs: Array<{ list(): Array<{ name: string }>; stop(n: string): Promise<unknown> }> = [];
-afterEach(async () => { for (const m of mgrs.splice(0)) { for (const x of m.list()) await m.stop(x.name).catch(() => undefined); await (m as { flushPersists?(ms: number): Promise<void> }).flushPersists?.(3000); } await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
+afterEach(async () => { restorePath(); for (const m of mgrs.splice(0)) { for (const x of m.list()) await m.stop(x.name).catch(() => undefined); await (m as { flushPersists?(ms: number): Promise<void> }).flushPersists?.(3000); } await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
 
 const mkA = (id: string, kind: string, createdAt: string, extra: object = {}) => ({ id, name: id, kind, createdAt, home: "own", method: null, color: "indigo", ...extra });
 const A1 = mkA("a-1", "claude", "2026-01-01T00:00:00.000Z");
@@ -49,7 +55,7 @@ async function boot(o: { running?: Set<string>; applyFails?: boolean } = {}) {
   const config = parseConfig({ conversationView: false, workspace: join(dir, "ws") }, join(dir, "c.json"));
   const store = createJsonListStore<SavedSession>(join(dir, "sessions.json"), () => {});
   const agentStore = createJsonListStore<SavedSession>(join(dir, "agent-sessions.json"), () => {});
-  const mgr = createSessionManager({ config, supervisor: countingSupervisor(calls), store, agentStore, log: () => {}, waitMs: 0, conversation: { claudePath: process.execPath, prefixArgs: [FAKE_CLAUDE] }, handover: { ...handover, applyDeferred: (n: string) => (o.applyFails ? Promise.reject(new Error("適用できない")) : handover.applyDeferred(n)) } } as never);
+  const mgr = createSessionManager({ config, supervisor: countingSupervisor(calls), store, agentStore, log: () => {}, waitMs: 0, conversation: { claudePath: process.execPath, prefixArgs: [FAKE_CLAUDE], codexPath: process.execPath, codexPrefixArgs: [FAKE_CODEX] }, handover: { ...handover, applyDeferred: (n: string) => (o.applyFails ? Promise.reject(new Error("適用できない")) : handover.applyDeferred(n)) } } as never);
   await mgr.restore();
   mgrs.push(mgr as never);
   const port = createHandoverPort(handover, () => mgr);
