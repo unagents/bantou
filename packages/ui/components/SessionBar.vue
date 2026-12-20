@@ -70,7 +70,7 @@ const showModel = computed(() => !!props.modelMark && props.modelMark.model !== 
     </div>
     <SessionModelMark v-else-if="modelMark && showModel" class="min-w-7 shrink-[1000]" :session="modelMark" />
     <!-- Phone: the ctx bar lives in the conversation's status bar (StatusBar phone); here only back / name / model mark. -->
-    <ContextUsage v-if="!phone" :usage="contextUsage" class="ml-auto" data-scope="header" />
+    <ContextUsage v-if="!phone" :usage="contextUsage" :agent="modelMark?.agent" class="ml-auto" data-scope="header" />
     <SessionRemoteButton v-if="!phone" :class="contextUsage ? '' : 'ml-auto'" :name="name" />
   </div>
 </template>

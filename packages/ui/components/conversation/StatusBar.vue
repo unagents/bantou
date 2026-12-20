@@ -139,7 +139,7 @@ async function interrupt() {
       <span v-else-if="queued > 0" :class="phone ? 'shrink-0 whitespace-nowrap' : ''" data-testid="status-queued">待ち {{ queued }} 件</span>
       <span v-if="contextLabel && !phone" data-testid="status-context">{{ contextLabel }}</span>
       <span v-if="status.model && !(phone && level >= 5)" :class="phone ? (level >= 4 ? 'min-w-12 shrink truncate' : 'shrink-0 whitespace-nowrap') : ''" data-testid="status-model">{{ status.model }}</span>
-      <ContextUsage v-if="phone" class="shrink-0" :usage="barUsage" bar data-scope="status" />
+      <ContextUsage v-if="phone" class="shrink-0" :usage="props.info?.agent === 'jai' ? (props.info?.contextUsage ?? null) : barUsage" :agent="props.info?.agent" :bar="props.info?.agent !== 'jai'" data-scope="status" />
       <span v-if="status.permissionMode && !isTempKey(session) && !(phone && level >= 2)" :class="phone ? 'shrink-0 whitespace-nowrap' : ''" data-testid="status-permission">{{ status.permissionMode }}</span>
       <UTooltip
         v-if="loginNeeded"
