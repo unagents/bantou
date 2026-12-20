@@ -8,6 +8,14 @@ import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+/** 条件が成るまで待つ。時間切れの時は、何を待っていたか（what）と、Server の log の末尾（logs。待った後に評価する）を文に出す。 */
+export async function until(f: () => boolean, ms: number, what: string, logs?: () => string): Promise<void> {
+  const end = Date.now() + ms;
+  while (!f()) {
+    if (Date.now() > end) throw new Error(`時間切れ: ${what}${logs ? `\n--- Server の log の末尾 ---\n${logs().slice(-1500)}` : ""}`);
+    await sleep(50);
+  }
+}
 export const here = fileURLToPath(new URL(".", import.meta.url));
 export const FAKE_CLAUDE = join(here, "fake-claude.mjs");
 
@@ -78,22 +86,26 @@ export async function mkRig(maxParallel = 2): Promise<Rig> {
   return r;
 }
 
-const envOf = (rig: Rig): NodeJS.ProcessEnv => ({ PATH: process.env.PATH, LANG: "en_US.UTF-8", HOME: rig.dir, TMPDIR: rig.dir, AGENT_MESSENGER_HOST: "127.0.0.1", AGENT_MESSENGER_PORT: String(rig.port), AGENT_MESSENGER_DISCOVERY: "off", BANTOU_SERVER_HOST_LOCK: join(rig.dir, "host.lock") });
+const envOf = (rig: Rig, extra: Record<string, string> = {}): NodeJS.ProcessEnv => ({ ...extra, PATH: process.env.PATH, LANG: "en_US.UTF-8", HOME: rig.dir, TMPDIR: rig.dir, AGENT_MESSENGER_HOST: "127.0.0.1", AGENT_MESSENGER_PORT: String(rig.port), AGENT_MESSENGER_DISCOVERY: "off", BANTOU_SERVER_HOST_LOCK: join(rig.dir, "host.lock") });
 
 export interface Srv { name: string; pid: number; stop(): Promise<void>; kill(): Promise<void>; log(): string }
-/** 公開版の Server（npm の bantou 0.13.0）を別の process で起こす。 */
-async function spawnServer(rig: Rig, cmd: string, args: string[], cwd: string): Promise<Srv> {
-  const child: ChildProcess = spawn(cmd, args, { cwd, env: envOf(rig), stdio: ["ignore", "pipe", "pipe"], detached: true });
+/** Server を別の process で起こす（起きない時・止める時は group ごと掃く）。 */
+async function spawnServer(rig: Rig, cmd: string, args: string[], cwd: string, extraEnv: Record<string, string> = {}): Promise<Srv> {
+  const child: ChildProcess = spawn(cmd, args, { cwd, env: envOf(rig, extraEnv), stdio: ["ignore", "pipe", "pipe"], detached: true });
+  // Server とその子（偽の CLI）は 1 つの process group。test が途中で落ちても、止める時に group ごと SIGKILL で掃く
+  const sweep = (): void => { try { process.kill(-child.pid!, "SIGKILL"); } catch { /* もう無い */ } };
+  try {
   let out = "";
   child.stdout?.on("data", (d) => (out += d)); child.stderr?.on("data", (d) => (out += d));
   const exited = new Promise<void>((r) => child.once("exit", () => r()));
   const end = Date.now() + 90_000;
   while (!out.includes("常駐開始")) { if (child.exitCode !== null || Date.now() > end) throw new Error(`Server が起きない: ${out.slice(-600)}`); await sleep(100); }
+  } catch (e) { sweep(); throw e; }
   const name = /名前: (\S+)/.exec(out)?.[1] ?? "";
-  const stop = async (sig: NodeJS.Signals): Promise<void> => { if (child.exitCode === null) { child.kill(sig); await Promise.race([exited, sleep(30_000)]); } };
+  const stop = async (sig: NodeJS.Signals): Promise<void> => { if (child.exitCode === null) { child.kill(sig); await Promise.race([exited, sleep(30_000)]); } sweep(); };
   return { name, pid: child.pid!, stop: () => stop("SIGTERM"), kill: () => stop("SIGKILL"), log: () => out };
 }
 /** 公開版の Server（npm の bantou 0.13.0）を別の process で起こす。 */
-export const startNpmServer = (rig: Rig): Promise<Srv> => spawnServer(rig, join(need("VMIX_NPM"), "node_modules/.bin/bantou"), ["--config", rig.configPath], rig.dir);
+export const startNpmServer = (rig: Rig, extraEnv: Record<string, string> = {}): Promise<Srv> => spawnServer(rig, join(need("VMIX_NPM"), "node_modules/.bin/bantou"), ["--config", rig.configPath], rig.dir, extraEnv);
 /** 今の Server（develop の daemon）を別の process で起こす（同じ process だと、同じ pid の登録を broker が入れ替える）。 */
-export const startNewServer = (rig: Rig, root = NEW_ROOT, codexLog?: string): Promise<Srv> => spawnServer(rig, process.execPath, ["--import", "tsx", join(here, "server-main.ts"), rig.configPath, root, ...(codexLog ? [codexLog] : [])], join(root, "packages/center"));
+export const startNewServer = (rig: Rig, extraEnv: Record<string, string> = {}, root = NEW_ROOT): Promise<Srv> => spawnServer(rig, process.execPath, ["--import", "tsx", join(here, "server-main.ts"), rig.configPath, root], join(root, "packages/center"), extraEnv);

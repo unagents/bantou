@@ -3,18 +3,14 @@
 // 写し・偽 = 偽の claude（config の session.claude）と、worker の ws（つながない）だけ。本物の Center の process は Linux で起きないので、module を直に使う。
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { loadCenter, mkRig, need, NEW_ROOT, sleep, startNewServer, startNpmServer, type Rig, type Srv } from "./rig";
+import { loadCenter, mkRig, need, NEW_ROOT, sleep, startNewServer, startNpmServer, until, type Rig, type Srv } from "./rig";
 
 const OLD = (): string => need("VMIX_OLD");
 const SID = "00000000-0000-4000-8000-000000000001";
 const rec = (k: string, v: unknown): void => console.log(`RECORD ${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`);
 
-async function until(f: () => boolean, ms = 20_000, what = "待ち"): Promise<void> {
-  const end = Date.now() + ms;
-  while (!f()) { if (Date.now() > end) throw new Error(`時間切れ: ${what}`); await sleep(50); }
-}
 async function capOf(c: Awaited<ReturnType<typeof loadCenter>>, rig: Rig, owner: string) {
   const msgs: Array<Record<string, unknown>> = [];
   const cap = c.createClient(c.capSessionName(owner), () => {}, rig.brokerUrl);
@@ -32,13 +28,13 @@ async function flow(centerRoot: string, startServer: (r: Rig) => Promise<Srv>, l
   try {
     await rig.setCtl("chain");
     await c.manager.send({ owner: "pm1", server: srv.name, prompt: "do" });
-    await until(() => cap1.msgs.length >= 1, 20_000, `${label}: 質問`);
+    await until(() => cap1.msgs.length >= 1, 20_000, `${label}: 質問`, srv.log);
     assert.deepEqual([cap1.msgs[0]!.status, cap1.msgs[0]!.content], ["ask", "Q1?"]);
     await c.manager.reply({ owner: "pm1", server: srv.name, session_id: cap1.msgs[0]!["session-id"], order: "answer", content: "A1" });
-    await until(() => cap1.msgs.length >= 2, 20_000, `${label}: 承認の依頼`);
+    await until(() => cap1.msgs.length >= 2, 20_000, `${label}: 承認の依頼`, srv.log);
     assert.equal(cap1.msgs[1]!.status, "request_approve");
     await c.manager.reply({ owner: "pm1", server: srv.name, session_id: cap1.msgs[1]!["session-id"], order: "approve" });
-    await until(() => cap1.msgs.length >= 3, 20_000, `${label}: 結果`);
+    await until(() => cap1.msgs.length >= 3, 20_000, `${label}: 結果`, srv.log);
     assert.deepEqual([cap1.msgs[2]!.lastType ?? "report", cap1.msgs[2]!.status, cap1.msgs[2]!.content], ["report", "success", "claude done"]);
     await sleep(500);
     assert.equal(cap1.msgs.length, 3, "結果は 1 回だけ");
@@ -47,7 +43,7 @@ async function flow(centerRoot: string, startServer: (r: Rig) => Promise<Srv>, l
     await rig.setCtl("hang");
     cap1.msgs.length = 0;
     await c.manager.send({ owner: "pm1", server: srv.name, prompt: "long" });
-    await until(() => srv.log().includes("w-") && srv.log().includes("claude 起動") && (srv.log().match(/claude 起動/g) ?? []).length >= 4, 20_000, `${label}: 2 つ目の起動`);
+    await until(() => srv.log().includes("w-") && srv.log().includes("claude 起動") && (srv.log().match(/claude 起動/g) ?? []).length >= 4, 20_000, `${label}: 2 つ目の起動`, srv.log);
     const st = await c.manager.stop({ owner: "pm1", server: srv.name });
     assert.equal(st.sent, true);
     await sleep(1500);
@@ -86,12 +82,13 @@ test("4. 状態の file: 旧 Server の待ち・途中の作業 → 新しい Se
   const c = await loadCenter(OLD(), rig.brokerUrl);
   const capA = await capOf(c, rig, "pmA");
   const all: Srv[] = [];
+  const allLogs = (): string => all.map((s) => s.log()).join("\n=====\n");
   const placed = (o: string): number => all.reduce((n, s) => n + (s.log().match(new RegExp(`cap への返信を送信箱に置いた: to=${o}-cap`, "g")) ?? []).length, 0);
   all.push(old);
   let cur: Srv = old;
   try {
     await c.manager.send({ owner: "pmA", server: old.name, prompt: "A" });
-    await until(() => /claude 起動.*parent_id=pmA-cap/.test(old.log()), 20_000, "A の起動");
+    await until(() => /claude 起動.*parent_id=pmA-cap/.test(old.log()), 20_000, "A の起動", () => allLogs());
     await c.manager.send({ owner: "pmB", server: old.name, prompt: "B" });
     await sleep(1500);
     assert.equal(await rig.calls(), 1, "B は待ち（同時 1）");
@@ -104,13 +101,13 @@ test("4. 状態の file: 旧 Server の待ち・途中の作業 → 新しい Se
     await sleep(3000);
     rec("新Server 起動 3 秒後の claude の回数", await rig.calls());
     await writeFile(gate, "");
-    await until(() => capA.msgs.length >= 1 && placed("pmB") >= 1, 40_000, "新Server で A・B の結果");
+    await until(() => capA.msgs.length >= 1 && placed("pmB") >= 1, 40_000, "新Server で A・B の結果", allLogs);
     await sleep(2000);
     rec("新Server後の結果", { A: capA.msgs.map((m) => m.status), B置いた: placed("pmB"), claudeCalls: await rig.calls() });
     assert.equal(capA.msgs.length, 1, "A の結果は 1 回");
     assert.equal(placed("pmB"), 1, "B の結果は 1 回");
     // 新しい選択の記録が在る状態: develop の Center が選択つきで新Server へ起動 → 途中で旧 Server へ戻す
-    await rm_(gate);
+    await rm(gate, { force: true });
     await c.link.close?.(); await capA.close();
     let modelId = "";
     const fc = await loadCenter(NEW_ROOT, rig.brokerUrl, { selection: () => ({ server: nu.name, pluginId: "claude", modelId }) });
@@ -119,7 +116,7 @@ test("4. 状態の file: 旧 Server の待ち・途中の作業 → 新しい Se
     rec("新Server の claude のモデル", modelId);
     try {
       await fc.manager.send({ owner: "pmC", server: nu.name, prompt: "C" });
-      await until(() => /claude 起動.*parent_id=pmC-cap/.test(nu.log()), 20_000, "C の起動");
+      await until(() => /claude 起動.*parent_id=pmC-cap/.test(nu.log()), 20_000, "C の起動", allLogs);
       await fc.manager.send({ owner: "pmD", server: nu.name, prompt: "D" });
       await sleep(1500);
       const before = await rig.calls();
@@ -135,8 +132,6 @@ test("4. 状態の file: 旧 Server の待ち・途中の作業 → 新しい Se
     } finally { await fc.link.close?.(); }
   } finally { await cur.stop().catch(() => {}); await rig.done(); }
 });
-async function rm_(p: string): Promise<void> { await (await import("node:fs/promises")).rm(p, { force: true }); }
-void mkdir; void readFile;
 
 /** usage（利用量）: 偽の claude の result の usage・費用が、親（cap）へ届く report に今までどおり載るか。 */
 async function usageFlow(centerRoot: string, startServer: (r: Rig) => Promise<Srv>, label: string): Promise<void> {
@@ -147,7 +142,7 @@ async function usageFlow(centerRoot: string, startServer: (r: Rig) => Promise<Sr
   try {
     await rig.setCtl("ok");
     await c.manager.send({ owner: "pmU", server: srv.name, prompt: "do" });
-    await until(() => cap1.msgs.length >= 1, 20_000, `${label}: 結果`);
+    await until(() => cap1.msgs.length >= 1, 20_000, `${label}: 結果`, srv.log);
     const m = cap1.msgs[0]!;
     rec(`${label} usage の載り`, { status: m.status, keys: Object.keys(m), usage: m.usage ?? m["usage"], cost: m["cost-usd"] ?? m.cost_usd ?? m.total_cost_usd });
     assert.deepEqual(Object.keys(m).sort(), ["content", "report-id", "status", "worker-id"], "report の項目は 0.13.0 でも同じ（cap への report に usage は載らない）");
@@ -167,14 +162,14 @@ test("6. 基準: 公開版 0.13.0 同士の起こし直し。途中の作業は 
   let cur: Srv = a;
   try {
     await c.manager.send({ owner: "pmA", server: a.name, prompt: "A" });
-    await until(() => /claude 起動.*parent_id=pmA-cap/.test(a.log()), 20_000, "A の起動");
+    await until(() => /claude 起動.*parent_id=pmA-cap/.test(a.log()), 20_000, "A の起動", a.log);
     await c.manager.send({ owner: "pmB", server: a.name, prompt: "B" });
     await sleep(1500);
     await a.stop();
     const b = await startNpmServer(rig); cur = b; all.push(b);
     await sleep(3000);
     await writeFile(gate, "");
-    await until(() => n("cap への返信を送信箱に置いた: to=pmB-cap") >= 1, 30_000, "B の結果");
+    await until(() => n("cap への返信を送信箱に置いた: to=pmB-cap") >= 1, 30_000, "B の結果", () => all.map((s) => s.log()).join("\n=====\n"));
     await sleep(2000);
     const r = { A_failed: n("cap へ返信: to=pmA-cap .*status=failed"), A_置いた: n("送信箱に置いた: to=pmA-cap"), B_置いた: n("送信箱に置いた: to=pmB-cap"), claudeCalls: await rig.calls() };
     rec("0.13.0 同士の起こし直し", r);
