@@ -12,10 +12,13 @@ import { createSessionManager, type SavedSession, type SessionManager } from "..
 import { createJsonListStore, createJsonObjectStore } from "../src/store.js";
 import { createCore } from "../src/core.js";
 import { createSessionTokens } from "../src/session-auth.js";
+import { catalogFor, catalogRefreshIdle, refreshCodexCatalog, resetCatalogsForTest } from "../src/agent-catalogs.js";
+import { descriptorOf } from "../src/agents/registry.js";
 import { waitUntil } from "./helpers/wait-until.js";
 
 const ROOT = mkdtempSync(join(fileURLToPath(new URL("./", import.meta.url)), ".tmp-modellaunch-"));
 const FAKE = fileURLToPath(new URL("./fixtures/fake-claude-supervisor.mjs", import.meta.url));
+const FAKE_CODEX = fileURLToPath(new URL("../../agent-bridge/test/plugins/codex/fixtures/fake-interactive-app-server.mjs", import.meta.url));
 const cleanups: (() => Promise<unknown>)[] = [];
 after(async () => {
   for (const c of cleanups.reverse()) await c().catch(() => {});
@@ -26,11 +29,16 @@ type Def = { kind: string; name: string; defaultModelId?: string };
 type View = { modelId: string | null; modelLabel: string | null; modelListed: boolean | null; modelSource: string | null };
 type Launch = { argv: string[]; pid: number };
 
+const codexD = descriptorOf("codex")!;
+const realCodexProbe = codexD.probe;
+codexD.probe = async () => ({ ok: true, path: "/fake/codex", source: "config" });
+after(() => { codexD.probe = realCodexProbe; });
 let n = 0;
 /** 1 つの center。center を作り直す時は同じ dir・定義で newCenter を呼ぶ（記録は file に残る）。 */
-function world(defs: Record<string, Def> = { claude: { kind: "claude", name: "claude", defaultModelId: "sonnet" }, "a-c2": { kind: "claude", name: "claude2", defaultModelId: "haiku" } }) {
+function world(defs: Record<string, Def> = { claude: { kind: "claude", name: "claude", defaultModelId: "sonnet" }, "a-c2": { kind: "claude", name: "claude2", defaultModelId: "haiku" }, codex: { kind: "codex", name: "codex", defaultModelId: "gpt-5.4" } }) {
   const dir = join(ROOT, `w${++n}`);
   const argvLog = join(dir, "argv.log");
+  const codexLog = join(dir, "codex.log");
   let closeCur: () => Promise<unknown> = async () => {};
   const build = () => {
     const config = parseConfig({ workspace: join(dir, "ws"), projects: [], conversationView: true, remoteControl: { claude: "fake-claude" }, logDir: join(dir, "logs") }, join(dir, "c.json"));
@@ -49,7 +57,7 @@ function world(defs: Record<string, Def> = { claude: { kind: "claude", name: "cl
       centerStore: createJsonObjectStore<ProjectSettings>(join(dir, "center-settings.json"), log),
       log, waitMs: 0,
       namedAgentInfo: (id: string) => defs[id] ?? null,
-      conversation: { claudePath: process.execPath, prefixArgs: [FAKE], env: { FAKE_ARGV_LOG: argvLog, FAKE_SLOW_MARK: "SLOW", FAKE_SLOW_MS: "3000" } },
+      conversation: { claudePath: process.execPath, prefixArgs: [FAKE], codexPath: process.execPath, codexPrefixArgs: [FAKE_CODEX], env: { FAKE_LOG: codexLog, FAKE_ARGV_LOG: argvLog, FAKE_SLOW_MARK: "SLOW", FAKE_SLOW_MS: "3000" } },
     } as Parameters<typeof createSessionManager>[0]);
     const close = async () => { for (const s of mgr.list()) await mgr.stop(s.name).catch(() => {}); await sup.shutdown(); };
     cleanups.push(close);
@@ -75,7 +83,12 @@ function world(defs: Record<string, Def> = { claude: { kind: "claude", name: "cl
     await m.restore?.();
     return m;
   };
-  return { defs, build, rebuild, rebuildWith, launches };
+  type CodexRec = { spawn?: number; argv?: string[]; method?: string; params?: { model?: string | null } };
+  const codexRecs = (): CodexRec[] => (existsSync(codexLog) ? readFileSync(codexLog, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as CodexRec) : []);
+  /** 偽の codex の app-server が受けた thread/start（再開は thread/resume）の model（起動ごと）と turn/start の model（発言ごと） */
+  const codexThreadModels = () => codexRecs().filter((r) => (r.method === "thread/start" || r.method === "thread/resume")).map((r) => r.params?.model ?? null);
+  const codexTurnModels = () => codexRecs().filter((r) => r.method === "turn/start").map((r) => r.params?.model ?? null);
+  return { defs, build, rebuild, rebuildWith, launches, codexRecs, codexThreadModels, codexTurnModels };
 }
 const modelArg = (l: Launch | undefined): string | null => {
   if (!l) return null;
@@ -286,4 +299,129 @@ test("claude 14: 同時に 2 つの操作（替える + 既定に戻す）。最
     await lastLaunch(w, n);
     assert.equal(modelArg(w.launches()[n - 1]), v.modelId, ctx);
   }
+});
+
+// codex: 実際 = 偽の app-server が受けた thread/start の model（起動ごと）と turn/start の model（発言ごと）
+/** 取り直した一覧（固定の一覧に別のモデルを足す）を入れる */
+async function extendCodexCatalog(extra: string[]): Promise<void> {
+  const fixed = catalogFor("codex")!;
+  const extended = { ...fixed, models: [...fixed.models, ...extra.map((id) => ({ ...fixed.models[0]!, id, label: id, value: id }))] };
+  refreshCodexCatalog({ codexPath: "/x/codex", now: () => 1, connect: (async () => ({ catalog: extended })) as never });
+  await catalogRefreshIdle();
+}
+const codexIds = (): string[] => (catalogFor("codex")?.models ?? []).map((m) => m.id);
+const codexShown = (m: SessionManager, name: string) => { const v = view(m, name); return [v.modelId, v.modelSource, v.modelListed]; };
+const codexStarted = (w: ReturnType<typeof world>, count: number) => waitUntil(`codex の thread/start が ${count} 回`, () => (w.codexThreadModels().length >= count ? true : null), { state: () => w.codexRecs().map((r) => r.method ?? "spawn") });
+/** 発言を 1 回送り、偽の codex が turn/start で受けた model を返す */
+async function codexTurn(w: ReturnType<typeof world>, m: SessionManager, name: string): Promise<string | null> {
+  const before = w.codexTurnModels().length;
+  await waitUntil("codex が接続", () => connected(m, name));
+  assert.equal(await m.conversationSend?.(name, "MODEL"), true);
+  await waitUntil("turn/start を受けた", () => (w.codexTurnModels().length > before ? true : null), { state: () => w.codexRecs().map((r) => r.method ?? "spawn") });
+  return w.codexTurnModels()[before] ?? null;
+}
+
+test("codex 11（1・2・5・6）: 既定 → 替える → 既定に戻す → 眠っている間に替える → 切り替え。表示 = thread/start の model = turn/start の model = 作り直した後", async () => {
+  resetCatalogsForTest();
+  after(() => resetCatalogsForTest());
+  await extendCodexCatalog(["gpt-x1"]);
+  const other = "gpt-x1";
+  assert.ok(codexIds().includes(other));
+  const w = world();
+  let mgr = w.build();
+  await mgr.create({ name: "c", agentId: "codex" });
+  await codexStarted(w, 1);
+  // 1: 既定
+  assert.deepEqual(codexShown(mgr, "c"), ["gpt-5.4", "DEFAULT", true]);
+  assert.equal(w.codexThreadModels()[0], "gpt-5.4");
+  assert.equal(await codexTurn(w, mgr, "c"), "gpt-5.4");
+  // 1: 別のモデルへ（起こし直す）
+  await mgr.setModel("c", other, { restart: true, interrupt: true });
+  await codexStarted(w, 2);
+  assert.deepEqual(codexShown(mgr, "c"), [other, "OVERRIDE", true]);
+  assert.equal(w.codexThreadModels()[1], other);
+  assert.equal(await codexTurn(w, mgr, "c"), other);
+  // 作り直した後
+  mgr = await w.rebuild();
+  await codexStarted(w, 3);
+  assert.deepEqual(codexShown(mgr, "c"), [other, "OVERRIDE", true]);
+  assert.equal(w.codexThreadModels()[2], other);
+  assert.equal(await codexTurn(w, mgr, "c"), other);
+  // 2: 既定に戻す
+  await mgr.setModel("c", null, { restart: true, interrupt: true });
+  await codexStarted(w, 4);
+  assert.deepEqual(codexShown(mgr, "c"), ["gpt-5.4", "DEFAULT", true]);
+  assert.equal(w.codexThreadModels()[3], "gpt-5.4");
+  assert.equal(await codexTurn(w, mgr, "c"), "gpt-5.4");
+  // 5: 眠っている間に替えて起こす
+  await mgr.sleep("c");
+  await mgr.setModel("c", other, { restart: true });
+  assert.equal(w.codexThreadModels().length, 4, "眠っている間は起動しない");
+  await mgr.wake("c");
+  await codexStarted(w, 5);
+  assert.equal(w.codexThreadModels()[4], other);
+  assert.deepEqual(codexShown(mgr, "c"), [other, "OVERRIDE", true]);
+  assert.equal(await codexTurn(w, mgr, "c"), other);
+  // 6: 切り替え（同じ種類 = 移し先の既定。codex の定義をもう 1 つ）
+  w.defs["a-cx2"] = { kind: "codex", name: "codex2", defaultModelId: "gpt-5.4" };
+  await mgr.setAgent("c", "a-cx2", { refusal: () => null });
+  assert.deepEqual(codexShown(mgr, "c"), ["gpt-5.4", "DEFAULT", true]);
+  mgr = await w.rebuild();
+  const n = w.codexThreadModels().length;
+  await codexStarted(w, n);
+  assert.equal(w.codexThreadModels()[n - 1], "gpt-5.4", JSON.stringify(w.codexThreadModels()));
+  assert.equal(await codexTurn(w, mgr, "c"), "gpt-5.4");
+});
+
+test("codex 12: 一覧の取り直しで今のモデルが一覧から消える → 表示は「一覧に無い」、走っている起動は今までの値（作り直した後の起動は launch-found に控え）", async () => {
+  resetCatalogsForTest();
+  try {
+    await extendCodexCatalog(["gpt-x1"]);
+    const fixed = catalogFor("codex")!;
+    const other = fixed.models.find((m) => m.id === "gpt-x1")!;
+    const w = world();
+    const mgr = w.build();
+    await mgr.create({ name: "c", agentId: "codex", model: other.id });
+    await codexStarted(w, 1);
+    assert.deepEqual(codexShown(mgr, "c"), [other.id, "OVERRIDE", true]);
+    // 取り直した一覧から、今のモデルが消える
+    const shrunk = { ...fixed, models: fixed.models.filter((m) => m.id !== other.id) };
+    refreshCodexCatalog({ codexPath: "/x/codex", now: () => 1e12, connect: (async () => ({ catalog: shrunk })) as never });
+    await catalogRefreshIdle();
+    assert.ok(!codexIds().includes(other.id), "前提: 一覧から消えた");
+    assert.equal(view(mgr, "c").modelListed, false);
+    assert.equal(w.codexThreadModels()[0], other.id);
+
+  } finally {
+    resetCatalogsForTest();
+  }
+});
+
+test("claude → codex → claude と種類を替える（それぞれの既定になる）13", async () => {
+  const w = world();
+  let mgr = w.build();
+  await mgr.create({ name: "a", model: "opus" });
+  await settle(w, mgr, "a", 1);
+  await mgr.sleep("a");
+  await mgr.setAgent("a", "codex", { acknowledgeNewConversation: true, refusal: () => null });
+  assert.deepEqual(codexShown(mgr, "a"), ["gpt-5.4", "DEFAULT", true]);
+  await mgr.wake("a");
+  await codexStarted(w, 1);
+  assert.equal(w.codexThreadModels()[0], "gpt-5.4");
+  assert.equal(await codexTurn(w, mgr, "a"), "gpt-5.4");
+  mgr = await w.rebuild();
+  await codexStarted(w, 2);
+  assert.deepEqual(codexShown(mgr, "a"), ["gpt-5.4", "DEFAULT", true]);
+  assert.equal(w.codexThreadModels()[1], "gpt-5.4");
+  await mgr.sleep("a");
+  await mgr.setAgent("a", "claude", { acknowledgeNewConversation: true, refusal: () => null });
+  assert.deepEqual(codexShown(mgr, "a"), ["sonnet", "DEFAULT", true]);
+  const before = w.launches().length;
+  await mgr.wake("a");
+  await lastLaunch(w, before + 1);
+  assert.equal(modelArg(w.launches()[before]), "sonnet");
+  mgr = await w.rebuild();
+  assert.deepEqual(codexShown(mgr, "a"), ["sonnet", "DEFAULT", true]);
+  await lastLaunch(w, before + 2);
+  assert.equal(modelArg(w.launches()[before + 1]), "sonnet");
 });
