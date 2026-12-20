@@ -299,3 +299,18 @@ test("rate_limit_event: allowed は出さず、allowed 以外は日本語 1 行�
     if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz;
   }
 });
+
+test("D132-3: result が空で errors だけの時も、errors を結んだ文で理由の種類を決める（提供元の文は reason に載せない）", () => {
+  const refuse = "There's an issue with the selected model (m-x). It may not exist or you may not have access to it. PROVIDERWORD";
+  const turnEnd = (o: Record<string, unknown>, modelValue: string | null = "m-x") => {
+    const n = createNormalizer({ now: () => 1000, modelValue });
+    const evs = events(n.pushText(JSON.stringify({ type: "result", subtype: "success", is_error: true, session_id: "s-1", ...o })));
+    return evs.find((e) => e.kind === "turn_end") as { reason?: string } | undefined;
+  };
+  assert.equal(turnEnd({ result: refuse })?.reason, "model_refused:not_found");
+  assert.equal(turnEnd({ result: "", errors: [refuse] })?.reason, "model_refused:not_found");
+  assert.equal(turnEnd({ errors: ["x", refuse] })?.reason, "model_refused:not_found");
+  assert.equal(turnEnd({ errors: ["Not logged in · Please run /login"] })?.reason, "auth");
+  assert.equal(turnEnd({ result: "  ", errors: [refuse] })?.reason, "model_refused:not_found");
+  assert.ok(!/PROVIDERWORD/.test(JSON.stringify(turnEnd({ errors: [refuse] }))));
+});

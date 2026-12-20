@@ -100,6 +100,12 @@ export function resultReasonToken(text: string | undefined, model?: string | nul
   return refusalKindOf(text, model)?.token ?? RESULT_ERROR_TOKEN;
 }
 
+/** error の result の判定に使う元の文（決め D132）。result が空なら errors を "; " で結んだ文。interactive と normalize で同じにする。 */
+export function resultSourceText(line: { result?: unknown; errors?: unknown }): string {
+  if (typeof line.result === "string" && line.result.trim() !== "") return line.result.trim();
+  return Array.isArray(line.errors) ? line.errors.filter((x): x is string => typeof x === "string").join("; ") : "";
+}
+
 /** token から決まった文（モデルの断り）。token が断りでない・モデルの値が無い時は undefined。 */
 export function modelRefusalTextFromToken(token: string | undefined, model?: string | null): string | undefined {
   if (typeof model !== "string" || !token) return undefined;

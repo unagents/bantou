@@ -15,7 +15,7 @@ import { conversationStopStages } from "../../runtime/process/index.ts";
 import { randomUUID } from "node:crypto";
 import { isAbsolute } from "node:path";
 import { claudeContentOf } from "./attachment-input.js";
-import { AUTH_RE, modelRefusalText, modelRefusalTextFromToken, resultReasonToken } from "./errors.js";
+import { AUTH_RE, modelRefusalText, modelRefusalTextFromToken, resultReasonToken, resultSourceText } from "./errors.js";
 import { buildMcpConfig } from "./mcp.js";
 import { createContextPoll } from "./context-poll.js";
 import { createControlChannel, initializeControl, type ControlChannel, type ControlResult } from "./control-channel.js";
@@ -196,8 +196,7 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
       if (typeof line.line.result === "string") finalText = line.line.result;
       const sub = line.line.subtype;
       if (line.line.is_error === true || (typeof sub === "string" && sub !== "success")) {
-        const t = typeof line.line.result === "string" && line.line.result.trim() !== "" ? line.line.result.trim()
-          : Array.isArray(line.line.errors) ? line.line.errors.filter((x): x is string => typeof x === "string").join("; ") : "";
+        const t = resultSourceText(line.line);
         // 決め D130: モデルの断りの result は、提供元の文を載せず決まった文にする（値が無い時は値なしの決まった文）
         // 決め D132: 判定（auth・モデルの断り）は result の元の文の token で行う。決まった文（起動の値入り）には掛けない。
         // モデルの断りの時は run_end の finalText にも提供元の文を残さない（error の run_end の finalText は、受け手（plugin.ts は ok の時だけ読む）が使わない）
