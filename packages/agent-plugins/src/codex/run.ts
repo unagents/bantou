@@ -5,7 +5,7 @@
  * RunRequest → app-server:
  *   cwd → spawn の cwd・thread/start（resume）の cwd / env → 子の env（そのまま。足し引きしない）
  *   modelValue → thread・turn の model（null は渡さない。別の model にしない）/ permissionPolicy.mode → codexPermissionOf（approvalPolicy・sandbox）
- *   appendInstructions → `-c developer_instructions` / mcpServers → `-c mcp_servers.*`（+ 秘密の env）/ shell_environment_policy.filters（対話と同じ）
+ *   instructions → `-c developer_instructions` / mcpServers → `-c mcp_servers.*`（+ 秘密の env）/ shell_environment_policy.filters（対話と同じ）
  *   resumeRef → thread/resume の threadId / outputSchema → turn/start の outputSchema / input.text → turn/start の input
  *   timeoutMs → run 全体の時間切れ / closeGraceMs → 止める時の猶予
  * 許可の問い・追加の権限・利用者への質問・MCP の elicitation は断る（自動で許可しない）。turn は続ける。
@@ -70,7 +70,7 @@ export function workerConfigArgs(req: RunRequest): { args: string[]; env: Record
   const args: string[] = [];
   const conf = (k: string, v: string) => args.push("-c", `${k}=${v}`);
   conf("shell_environment_policy.filters", tomlTable(SHELL_ENV_EXCLUDE_PATTERNS.map((p): [string, string] => [p, tomlString("exclude")]), true));
-  if (req.appendInstructions) conf("developer_instructions", tomlString(req.appendInstructions));
+  if (req.instructions) conf("developer_instructions", tomlString(req.instructions));
   const extraEnv: Record<string, string> = {};
   if (req.mcpServers?.length) {
     const defs: Record<string, McpServerDef> = {};

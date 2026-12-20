@@ -167,7 +167,7 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
           profileRef: "default",
           modelValue: modelValue ?? null,
           env: Object.fromEntries(Object.entries({ ...stripNpxEnv(process.env), ...config.session.env, [WORKER_MARK_ENV]: input.workerId }).filter((e): e is [string, string] => typeof e[1] === "string")),
-          appendInstructions: WORKER_GUIDE,
+          instructions: WORKER_GUIDE,
           mcpServers,
           outputSchema: JSON.parse(WORKER_SCHEMA_JSON) as Record<string, unknown>,
           permissionPolicy: {
