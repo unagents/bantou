@@ -18,8 +18,21 @@ export type CliLauncher = { launch(cmd: string, args: string[], opts: { cwd: str
 export type AgentLogger = { debug(m: string, f?: unknown): void; info(m: string, f?: unknown): void; warn(m: string, f?: unknown): void; error(m: string, f?: unknown): void };
 export type CredentialAdapter = { resolve(profileRef: string): Promise<{ env: Record<string, string> } | null> };
 /** 許可の問い。signal は問いの取り消し。plugin が問いごとに作り、run の終了（close・abort・終端）で abort する（plugin の責任。包みは代行できない）。mode が interactive の問いだけ host に届き、それ以外は runtime の包みが deny する。 */
-export type ApprovalRequest = { askId: string; toolName: string; input: unknown; mode: RunMode; signal: AbortSignal };
-export type ApprovalDecision = { decision: "allow" | "deny"; reason?: string };
+export type ApprovalRequest = {
+  askId: string; toolName: string; input: unknown; mode: RunMode; signal: AbortSignal;
+  /** 無い = permission */
+  kind?: "permission" | "question" | "plan";
+  /** 今後も許可する案の元（claude の permission_suggestions） */
+  suggestions?: unknown;
+};
+/**
+ * allow の remember = 今後も許可、updatedInput = 入力の書き換え。answer は kind が question の時だけ（問い文 → 選んだ label）。
+ * worker の問いは包みが全部 deny する（answer も返させない）。
+ */
+export type ApprovalDecision =
+  | { decision: "allow"; reason?: string; remember?: boolean; updatedInput?: Record<string, unknown> }
+  | { decision: "deny"; reason?: string }
+  | { decision: "answer"; answers: Record<string, string | readonly string[]> };
 export type ToolApproval = (req: ApprovalRequest) => Promise<ApprovalDecision>;
 
 export type AgentDeps = {
@@ -38,15 +51,35 @@ export type RunMode = "interactive" | "worker";
  * 値の意味は plugin が決める。sandbox: undefined = plugin の既定。
  */
 export type PermissionPolicy = { mode: string; allowedTools?: string[]; disallowedTools?: string[]; sandbox?: boolean };
-export type RunInput = { text: string; attachments?: AttachmentRef[] };
+/** 添付。Center が保存した path を渡し、読むのは plugin。image は画像として渡せる物。 */
+export type RunAttachment = { ref: AttachmentRef; path: string; image: boolean };
+export type RunInput = { text: string; attachments?: RunAttachment[] };
 
 /** provider に依らない MCP server の定義。claude の JSON・codex の TOML への変換は plugin がする。 */
 export type McpServerDef =
   | { name: string; type: "stdio"; command: string; args?: string[]; env?: Record<string, string> }
   | { name: string; type: "http" | "sse"; url: string; headers?: Record<string, string> };
 
-/** plugin ごとの型付きの追加。今の互換の為の物だけを置く。 */
-export type ProviderOptions = { claude?: { extraArgs?: string[]; workerArgs?: string[] } };
+/** plugin ごとの型付きの追加。その provider の plugin だけが読む。 */
+export type ProviderOptions = {
+  claude?: {
+    extraArgs?: string[]; workerArgs?: string[];
+    /** 対話の起動で center が組んでいる物（今の ClaudeStreamLaunchOpts）。無い項目は RunRequest の値から plugin が決める */
+    pluginDirs?: string[];
+    /** --mcp-config の値（JSON 文字列または path） */
+    mcpConfig?: string | null;
+    /** --settings の値（JSON 文字列） */
+    settings?: string | null;
+    appendSystemPrompt?: string;
+  };
+  codex?: {
+    writableRoots?: readonly string[];
+    workspaceWriteNetworkAccess?: boolean;
+    /** thread/resume の答えを受けた時（前の会話の取り込み用。取り込み先 hub は Center が持つ） */
+    onResumed?(thread: unknown, threadId: string): void | Promise<void>;
+  };
+  jai?: { project?: string; agent?: string };
+};
 
 /** process の知らせ。onExit は「同期で、ちょうど 1 回、終端の event より前」（包みが守る）。onSpawn の無い run では呼ばれない。終端の後の onSpawn・onExit は host へ届けない（logger に残す）。 */
 export type RunHooks = {
@@ -81,12 +114,30 @@ export type RunRequest = {
   input: RunInput;
 };
 
+/** 能力。start の戻りで確定している（後から変えない）。 */
+export type HandleCapabilities = {
+  interrupt: boolean;
+  /** "now" = すぐ効く、"next_turn" = 次の turn から、false = 未対応（unsupported_operation） */
+  setModel: "now" | "next_turn" | false;
+  setPermissionMode: "now" | "next_turn" | false;
+  /** busy 中の send が今の turn に入るか（false = 列に積む） */
+  steer: boolean;
+  /** image の添付を画像として受けるか（false = path を文に足す） */
+  images: boolean;
+  /** context の event を出すか */
+  contextUsage: boolean;
+  resume: boolean;
+};
+
 export type AgentHandle = {
+  readonly capabilities: HandleCapabilities;
   events: AsyncIterable<RuntimeEvent>;
   send(input: RunInput): Promise<void>;
   interrupt(): Promise<void>;
   /** 使えない plugin は AgentRuntimeError("unsupported_operation") */
   setModel(modelValue: string | null): Promise<void>;
+  /** mode は PermissionPolicy.mode と同じ値。使えない plugin は AgentRuntimeError("unsupported_operation") */
+  setPermissionMode(mode: string): Promise<void>;
   close(): Promise<void>;
 };
 
