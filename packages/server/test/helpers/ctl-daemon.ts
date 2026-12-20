@@ -54,7 +54,7 @@ export function ctlPlugin(id: string, starts: PluginStart[]): AgentPlugin {
               await new Promise<void>((r) => { wake = r; });
             }
           })(),
-          send: async () => {}, interrupt: async () => {}, setModel: async () => {}, close: async () => {},
+          send: async () => ({ accepted: false as const, code: "invalid_request" as const, reason: "worker は発言を受けない" }), interrupt: async () => {}, setModel: async () => {}, close: async () => {},
         };
       },
     }),
