@@ -1,5 +1,6 @@
 /** Session-local SDK host. Only bantou messages cross this process boundary; SDK IPC stays inside the SDK. */
 import { createInterface } from "node:readline";
+import { jaiAuthOptions } from "./auth-options.js";
 import type { JaiEvent, McpStdioServerConfig, Options, PermissionResult, Query, UserInput } from "@jai-tools/agent-sdk";
 
 /** 親 → 子の start に載せる SDK の Options（関数・process 内の物は子が足す。MCP は stdio の定義だけ）。 */
@@ -105,7 +106,7 @@ export async function runJaiSessionChild(): Promise<number> {
     query = sdk.query({
       prompt: inputs,
       options: {
-        ...(options as Options),
+        ...jaiAuthOptions(options as Options),
         abortController: abort,
         stderr: (data: string) => { process.stderr.write(data); },
         canUseTool: (toolName, input, extra) => new Promise<PermissionResult>((resolve) => {

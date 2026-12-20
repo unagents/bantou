@@ -39,7 +39,7 @@ export interface JaiStartParams {
   /** JAI の agent の id（SDK の Options.agent）。無ければ JAI_DEFAULT_AGENT_ID。今の起動の組み立ては入れない（拡張の余地）。 */
   agent?: string;
   model?: string;
-  /** Studio の project。今の起動の組み立ては入れない（利用者の key で話す）。API の key の都合で要る時のために型だけ残す。 */
+  /** Studio の project。明示指定が無い新規会話では、子 process が jai-tui の保存済み project を補う。再開時は SDK の保存済み会話に従う。 */
   project?: string;
   /** SDK の Options.systemPrompt。 */
   instructions?: string;
