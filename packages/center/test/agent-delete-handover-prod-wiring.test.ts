@@ -156,8 +156,10 @@ test("前の版が書いた形（agentId の無い行・agent-sessions.json に 
   await writeFile(join(dir, "sessions.json"), JSON.stringify([{ ...base, name: "old-claude", conversationId: "c1" }]));
   await writeFile(join(dir, "agent-sessions.json"), JSON.stringify([{ ...base, name: "old-codex", agent: "codex", agentId: "a-3" }]));
   const b = await boot();
+  // noteConversation は会話の id を agent が決める種類（codex）の行だけを書き換える。claude の行は変えない（公開版 3e58eeed も同じ）。codex が使えるかは環境で変わるので、codex の行の書き換えは期待に入れない
   await b.mgr.noteConversation("old-claude", "c2");
   assert.deepEqual(rows("sessions.json").map((r) => r.name), ["old-claude"]);
   assert.deepEqual(rows("agent-sessions.json").map((r) => r.name), ["old-codex"]);
-  assert.equal(rows("sessions.json")[0].conversationId, "c2");
+  assert.equal(rows("sessions.json")[0].conversationId, "c1", "claude の行の会話 id は noteConversation で変わらない");
+  assert.equal(rows("agent-sessions.json")[0].agentId, "a-3", "codex の行は別 file のまま");
 });
