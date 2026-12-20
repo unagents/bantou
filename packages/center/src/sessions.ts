@@ -1376,6 +1376,16 @@ export function createSessionManager(opts: {
     pinModel(c);
     return launchRefusal(agentOf(c.agent), c.modelId, typeof c.agentConfig?.model === "string" ? c.agentConfig.model : null) ?? undefined;
   };
+  /** 改名で起こし直す前の門（D131）。断られたら true（log に理由を残す）。guardModel と同じ判定・固定。 */
+  const refuseOnRename = (name: string): boolean => {
+    try {
+      guardModelRef.fn(name);
+      return false;
+    } catch (e) {
+      log(`改名したが、モデルで起動を断った: ${name} ${e instanceof Error ? e.message : String(e)}`);
+      return true;
+    }
+  };
   const modelView = (r: SavedSession | undefined): Pick<SessionInfo, "modelId" | "modelLabel" | "modelListed" | "modelSource"> => {
     const none = { modelId: null, modelLabel: null, modelListed: null, modelSource: null };
     if (!r) return none;
@@ -2443,6 +2453,9 @@ export function createSessionManager(opts: {
           if (keepSleep) {
             // 眠ったまま付け替える: 古い名前の身代わりを外し、新しい名前で身代わりを置く（起動しない）
             void notifySleep(newName, true);
+            st = supervisor.status(newName);
+          } else if (refuseOnRename(newName)) {
+            // 改名は済ませ、起動だけ断る（D131）。止まったまま。理由は一覧の lastError（今の記録から出し直す・D129）と、この返事に 1 回出る
             st = supervisor.status(newName);
           } else {
             st = await supervisor.start(newName, resumeOpts(newRec));
