@@ -20,8 +20,7 @@
       "../../desktop/src-tauri/binaries/bantou-pty-wrapper"
     ],
     "resources": {
-      "../scripts/update-center.sh": "update-center.sh",
-      "../../desktop/src-tauri/binaries/jai-sdk/": "jai-sdk/"
+      "../scripts/update-center.sh": "update-center.sh"
     },
     "targets": [
       "app"

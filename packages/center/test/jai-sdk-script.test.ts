@@ -22,7 +22,7 @@ function synth(name: string, version: string, catalog: unknown = CATALOG) {
   mkdirSync(join(src, "dist"), { recursive: true });
   mkdirSync(join(src, "native"), { recursive: true });
   writeFileSync(join(src, "package.json"), JSON.stringify({ name: realLock.package, version }));
-  writeFileSync(join(src, "dist", "index.js"), "export const query = () => {};\n");
+  writeFileSync(join(src, "dist", "index.js"), "export const query = () => {};\n// synthetic-sdk-line: this line is long enough to be a fingerprint candidate\n");
   writeFileSync(join(src, "native", "jai-addon.linux-x64.node"), "synthetic");
   writeFileSync(join(src, "model-catalog.json"), JSON.stringify(catalog));
   const tgz = join(tmp, name, "sdk.tgz");
@@ -107,4 +107,50 @@ test("置く: script と lock の 2 file だけの host でも動く（zod は r
 
 test("usage の誤りは 2。token らしい物は出さない", () => {
   assert.equal(run(["--bogus"]).status, 2);
+});
+
+test("公開の依存・lock に SDK は無く、置き場は git に入らない", () => {
+  for (const f of ["bun.lock", "packages/center/package.json", "packages/server/package.json"]) assert.equal(readFileSync(join(REPO, f), "utf8").includes("@jai-tools/"), false, f);
+  assert.match(readFileSync(join(REPO, ".gitignore"), "utf8"), /^\/\.jai-sdk\/$/m);
+});
+
+const CHECK = join(REPO, "scripts", "check-no-jai-sdk.mjs");
+const check = (args: string[]) => spawnSync("node", [CHECK, ...args], { encoding: "utf8", cwd: tmp });
+
+test("成果物の検査: 清潔な物は通り、addon・module の path・SDK の目印が入っていれば落ちる", () => {
+  const s = synth("g", "9.9.8");
+  assert.equal(run(["--lock", s.lock, "--dest", s.dest, "--tgz", s.tgz]).status, 0);
+  const sdk = join(s.dest, s.version);
+  const clean = join(tmp, "g", "clean");
+  mkdirSync(join(clean, "bin"), { recursive: true });
+  writeFileSync(join(clean, "bin", "cli.js"), "console.log('hello');\n".repeat(20));
+  assert.equal(check(["--sdk", sdk, clean]).status, 0);
+  assert.equal(check(["--no-sdk", clean]).status, 0);
+  // 名前: addon
+  const withAddon = join(tmp, "g", "addon");
+  mkdirSync(join(withAddon, "x"), { recursive: true });
+  writeFileSync(join(withAddon, "x", "jai-addon.linux-x64.node"), "x");
+  const r1 = check(["--no-sdk", withAddon]);
+  assert.equal(r1.status, 1);
+  assert.match(r1.stderr, /addon/);
+  // module の path（binary の中）
+  const bin = join(tmp, "g", "bin1");
+  writeFileSync(bin, Buffer.concat([Buffer.from("xxx"), Buffer.from("node_modules/@jai-tools/agent-sdk/dist/index.js"), Buffer.from("yyy")]));
+  assert.equal(check(["--no-sdk", bin]).status, 1);
+  // 目印: 名前を変えて SDK の file をそのまま入れる（SHA-256）／モデルの値だけを入れる
+  const copy = join(tmp, "g", "renamed");
+  copyFileSync(join(sdk, "dist", "index.js"), copy);
+  const r2 = check(["--sdk", sdk, copy]);
+  assert.equal(r2.status, 1);
+  assert.match(r2.stderr, /SHA-256/);
+  assert.equal(check(["--no-sdk", copy]).status, 0, "SDK が無ければ名前だけの検査（段 2 は飛ばす）");
+  const model = join(tmp, "g", "model.txt");
+  writeFileSync(model, "prefix synthetic-a suffix padding padding");
+  assert.equal(check(["--sdk", sdk, model]).status, 0, "短い値（10 字未満）は目印にしない");
+  // tgz の中の addon
+  const tgz = join(tmp, "g", "pack.tgz");
+  execFileSync("tar", ["-czf", tgz, "-C", withAddon, "x"]);
+  assert.equal(check(["--no-sdk", tgz]).status, 1);
+  assert.equal(check(["--no-sdk", join(tmp, "g", "nope")]).status, 1);
+  assert.equal(readdirSync(tmp).filter((n) => n.startsWith(".check-no-jai-sdk-")).length, 0, "作業 dir を残さない");
 });
