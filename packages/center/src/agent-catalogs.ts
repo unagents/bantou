@@ -10,12 +10,6 @@ const builtin = createBuiltinRegistry();
 
 /** probe が返した・取り直した catalog（manifest の一覧より優先）。 */
 const live = new Map<string, ModelCatalog>();
-/** probe の catalog を覚える（test・probe の結果の取り込み用）。null で消す。 */
-export function setLiveCatalog(kind: string, cat: ModelCatalog | null): void {
-  if (cat) live.set(kind, cat);
-  else live.delete(kind);
-}
-
 /** その種類の catalog（得られない・知らない種類は null）。 */
 export function catalogFor(kind: string): ModelCatalog | null {
   const l = live.get(kind);

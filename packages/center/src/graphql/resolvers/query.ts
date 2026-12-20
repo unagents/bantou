@@ -64,7 +64,7 @@ export const queryResolvers: Record<string, Resolver> = {
   defaultAgentId: async (_p, _a, { services }) => (services.namedAgents ? await services.namedAgents.defaultId() : null),
 
   agents: async () => {
-    await settleProbesForList(); // 前の答えが在れば待たず裏で更新。無い時（起こした直後）だけ最初の確かめを上限つきで待つ
+    await settleProbesForList(); // 毎回、確かめの答えを上限つきで待つ
     // 一覧を開いた時: Codex の追加のモデルを裏で取り直す（待たない。間隔・失敗の決まりは refreshCodexCatalog）
     const codex = listAgents().find((a) => a.id === "codex");
     if (codex?.available) refreshCodexCatalog({ codexPath: executableFor("codex", { path: "claude", source: "PATH" }).path });

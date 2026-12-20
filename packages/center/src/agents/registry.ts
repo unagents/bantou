@@ -110,27 +110,33 @@ const probeOf = (id: AgentId): AgentProbe => probes.get(id) ?? { ok: false, reas
 export const PROBE_TIMEOUT_MS = CODEX_VERSION_TIMEOUT_MS + 1000;
 let probeTimeoutMs = PROBE_TIMEOUT_MS;
 /** test 用: 上限を縮める（undefined で戻す）。前の答えも空にする。 */
-export function resetProbesForTest(timeoutMs?: number): void { probes.clear(); probeTimeoutMs = timeoutMs ?? PROBE_TIMEOUT_MS; }
+export function resetProbesForTest(timeoutMs?: number): void { invalidateProbes(); probeAppliedSeq.clear(); probes.clear(); probeTimeoutMs = timeoutMs ?? PROBE_TIMEOUT_MS; }
 let probeFlight: Promise<void> | null = null;
-/** 部品ごとの確かめの実行中の 1 つ（上限を過ぎても終わるまで残り、届いた答えは控えに入れる）。 */
-const probeRunning = new Map<AgentId, Promise<void>>();
+/** 部品ごとの確かめの 1 つ。上限を過ぎた物（late）には新しい依頼が合流しない。late でも終われば答えは控えに入る（後から答えが変われば一覧も変わる）。 */
+interface Flight { p: Promise<void>; late: boolean }
+const flights = new Map<AgentId, Flight>();
+let probeGeneration = 0;
+let probeSeq = 0;
+const probeAppliedSeq = new Map<AgentId, number>();
+/** 設定（実行 file の path 等）が替わった時: 実行中の確かめを切り離す（その答えは控えに入れない。次の確かめは新しく始まる）。 */
+export function invalidateProbes(): void { probeGeneration++; flights.clear(); probeFlight = null; }
 
 /**
  * 確かめの要る部品の実行 file を確かめ直す（遅い host を待たせないよう、API の入口で呼ぶ）。
  * resolve = codex の探し方の差し替え（test 用）。
+ * 同時に聞かれたら 1 つに合流する。ただし上限を過ぎた確かめには合流しない。
  */
 export function probeAgents(resolve?: typeof resolveCodex): Promise<void> {
-  // 同時に何回聞かれても確かめは 1 つ（差し替えの resolve を渡した test は、その場で確かめる）
-  if (resolve) return runProbes(resolve);
-  return (probeFlight ??= runProbes().finally(() => { probeFlight = null; }));
+  if (resolve) return runProbes({ resolve });
+  return (probeFlight ??= runProbes({}).finally(() => { probeFlight = null; }));
 }
-/** 一覧用: 確かめを始めるだけで待たない（前の答えを返し、裏で更新）。 */
+/** 起動・復帰用: 依頼より前に始まった確かめに合流せず、新しく確かめる。 */
+export function probeAgentsFresh(): Promise<void> { return runProbes({ fresh: true }); }
+/** 一覧用: 確かめを始めるだけで待たない。 */
 export function refreshProbesInBackground(): void { void probeAgents().catch(() => undefined); }
-/** 前の答えが無い部品（起こした直後）が在る時だけ、最初の確かめを待つ（上限は PROBE_TIMEOUT_MS。過ぎたら「使える」）。在れば待たず裏で更新。 */
+/** 一覧用: 毎回、確かめの答えを待つ（上限は PROBE_TIMEOUT_MS。過ぎた時は控え、無ければ「使える」。時間切れは控えに書かない）。 */
 export async function settleProbesForList(): Promise<void> {
-  const missing = agentDescriptors().some((d) => d.probe && !probes.has(d.id));
-  if (missing) await probeAgents().catch(() => undefined);
-  else refreshProbesInBackground();
+  await probeAgents().catch(() => undefined);
 }
 
 const withTimeout = <T,>(p: Promise<T>, ms: number): Promise<T | "timeout"> => {
@@ -138,22 +144,38 @@ const withTimeout = <T,>(p: Promise<T>, ms: number): Promise<T | "timeout"> => {
   return Promise.race([p, new Promise<"timeout">((r) => { t = setTimeout(() => r("timeout"), ms); })]).finally(() => clearTimeout(t));
 };
 
-async function runProbes(resolve?: typeof resolveCodex): Promise<void> {
+function startFlight(d: AgentDescriptor, probe: NonNullable<AgentDescriptor["probe"]>, shared: boolean): Flight {
+  const gen = probeGeneration;
+  const seq = ++probeSeq;
+  const f: Flight = { late: false, p: Promise.resolve() };
+  f.p = (async () => {
+    let r: AgentProbe;
+    try { r = await probe(defaultLog); }
+    catch (e) { r = { ok: false, reason: `${d.id} の実行 file を確かめられない: ${e instanceof Error ? e.message : String(e)}` }; }
+    // 確かめの最中に設定が替わった（世代・確かめ方が違う）時は古い答えを控えに入れない。後に始まった確かめの答えを古い物で上書きしない
+    if (gen !== probeGeneration || (shared && d.probe !== probe)) return;
+    if (seq < (probeAppliedSeq.get(d.id) ?? 0)) return;
+    probeAppliedSeq.set(d.id, seq);
+    probes.set(d.id, r);
+  })();
+  if (shared) {
+    flights.set(d.id, f);
+    void f.p.finally(() => { if (flights.get(d.id) === f) flights.delete(d.id); });
+  }
+  return f;
+}
+
+async function runProbes(o: { resolve?: typeof resolveCodex; fresh?: boolean }): Promise<void> {
   await Promise.all(
     agentDescriptors().map(async (d) => {
-      const probe = resolve && d.id === "codex" ? codexProbeWith(resolve) : d.probe;
+      const probe = o.resolve && d.id === "codex" ? codexProbeWith(o.resolve) : d.probe;
       if (!probe) return;
-      // 差し替えの resolve の確かめはその場で（共有の実行中の 1 つに載せない）
-      let running = resolve ? undefined : probeRunning.get(d.id);
-      if (!running) {
-        running = (async () => {
-          try { probes.set(d.id, await probe(defaultLog)); }
-          catch (e) { probes.set(d.id, { ok: false, reason: `${d.id} の実行 file を確かめられない: ${e instanceof Error ? e.message : String(e)}` }); }
-        })();
-        if (!resolve) { probeRunning.set(d.id, running); void running.finally(() => { if (probeRunning.get(d.id) === running) probeRunning.delete(d.id); }); }
-      }
-      const r = await withTimeout(running, probeTimeoutMs);
-      if (r === "timeout" && !probes.has(d.id)) probes.set(d.id, { ok: true, path: d.id, source: "PATH" }); // 時間切れは「使える」（後から届いた答えは上書きで控えに入る）
+      // 差し替えの resolve の確かめはその場で（共有の物に載せない）
+      const shared = !o.resolve;
+      let f = shared && !o.fresh ? flights.get(d.id) : undefined;
+      if (!f || f.late) f = startFlight(d, probe, shared);
+      const r = await withTimeout(f.p, probeTimeoutMs);
+      if (r === "timeout") f.late = true; // 上限を過ぎた確かめには合流しない。控えには書かない（控えが無ければ一覧は「使える」）
     }),
   );
 }

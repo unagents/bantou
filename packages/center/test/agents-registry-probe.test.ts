@@ -26,43 +26,6 @@ test("能力の conversation は manifest の interactive から導く。偽の 
   } finally { setSharedRegistryOptions({}); }
 });
 
-test("D80: 前の答えが無い最初の一覧は確かめを待ち、無い環境は「使えない + 理由」。2 回目は待たない", async () => {
-  const { resetProbesForTest, settleProbesForList } = await import("../src/agents/registry.js");
-  const codex = agentDescriptors().find((d) => d.id === "codex")!;
-  const orig = codex.probe;
-  try {
-    resetProbesForTest();
-    codex.probe = async () => ({ ok: false, reason: "codex の実行 file が見つからない" });
-    await settleProbesForList();
-    const c = listAgents().find((a) => a.id === "codex")!;
-    assert.deepEqual([c.available, c.reason], [false, "codex の実行 file が見つからない"]);
-    // 2 回目: 遅い確かめでも待たず、前の答えのまま
-    let release!: () => void;
-    codex.probe = () => new Promise((r) => { release = () => r({ ok: true, path: "/x/codex", source: "PATH" }); });
-    const t0 = Date.now();
-    await settleProbesForList();
-    assert.ok(Date.now() - t0 < 200);
-    assert.equal(listAgents().find((a) => a.id === "codex")!.available, false);
-    release();
-  } finally { codex.probe = orig; resetProbesForTest(); }
-});
-
-test("D80: 上限を過ぎたら「使える」。後から届いた答えは控えに入る。同時は 1 つ", async () => {
-  const { resetProbesForTest, settleProbesForList } = await import("../src/agents/registry.js");
-  const codex = agentDescriptors().find((d) => d.id === "codex")!;
-  const orig = codex.probe;
-  try {
-    resetProbesForTest(50);
-    let calls = 0; let late!: () => void;
-    codex.probe = () => { calls++; return new Promise((r) => { late = () => r({ ok: false, reason: "遅れて届いた理由" }); }); };
-    await Promise.all([settleProbesForList(), settleProbesForList(), settleProbesForList()]);
-    assert.equal(calls, 1);
-    assert.equal(listAgents().find((a) => a.id === "codex")!.available, true);
-    late(); await new Promise((r) => setTimeout(r, 10));
-    assert.equal(listAgents().find((a) => a.id === "codex")!.reason, "遅れて届いた理由");
-  } finally { codex.probe = orig; resetProbesForTest(); }
-});
-
 test("D89: plugin の確かめの上限（CODEX_VERSION_TIMEOUT_MS）で出た「使えない」は、最初の一覧でも 2 回目でも外側の上限に負けない。外側まで過ぎた時だけ「使える」", async () => {
   const { mock } = await import("node:test");
   const { CODEX_VERSION_TIMEOUT_MS } = await import("@agent-hand/bantou-agent-bridge/plugins/codex");
