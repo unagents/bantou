@@ -73,7 +73,12 @@ export type CodexSessionOptions = {
   driverFactory?: (o: CodexAppServerDriverOptions) => CodexAppServerDriver;
   clientInfo?: { name: string; version: string };
   now?: () => number;
+  /** 子の stdout の 1 行ごと（host の log 用） */
+  onRawLine?: (line: string) => void;
 };
+
+/** 発言の行き先の結果。turn/start の成功 = accepted、turn 中の turn/steer の成功 = accepted + queued。 */
+export type CodexSendOutcome = { ok: true; queued: boolean; threadId: string } | { ok: false; message: string };
 
 export interface CodexSession {
   start(): Promise<CodexStartResult>;
@@ -81,6 +86,8 @@ export interface CodexSession {
   canSend(): boolean;
   /** idle なら turn/start、turn 中なら turn/steer。送れなければ false */
   send(input: UserInput[]): boolean;
+  /** send と同じ動きで、turn/start・turn/steer の成否を返す。送れる状態でなければ null（状態は呼んだ時に同期で変わる） */
+  sendTurn(input: UserInput[]): Promise<CodexSendOutcome> | null;
   interrupt(): Promise<CodexControlResult>;
   setModel(model: string): Promise<CodexControlResult>;
   setPermissionMode(mode: string): Promise<CodexControlResult>;
@@ -196,6 +203,7 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
         else onNotification(n);
       },
       onServerRequest,
+      onRawLine: o.onRawLine,
       onExit: (e) => {
         if (driver === d) void onExit(e);
       },
@@ -256,6 +264,38 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
     setState("ready");
   };
 
+  const sendTurn = (input: UserInput[]): Promise<CodexSendOutcome> | null => {
+    const d = driver;
+    const tid = sessionId;
+    if (!d || !tid || (state !== "ready" && state !== "busy")) return null;
+    if (state === "busy" && turnId) {
+      const expected = turnId;
+      return d.turnSteer({ threadId: tid, input, expectedTurnId: expected }).then((r): CodexSendOutcome => {
+        if (!r.ok && driver === d) hooks.onNotice("warn", "steer_failed", r.error?.message ?? r.kind);
+        return r.ok ? { ok: true, queued: true, threadId: tid } : { ok: false, message: r.error?.message ?? r.kind };
+      });
+    }
+    setState("busy");
+    return d
+      .turnStart({
+        threadId: tid,
+        input,
+        ...(model ? { model } : {}),
+        ...(perm ? { approvalPolicy: perm.approvalPolicy, sandboxPolicy: sandboxPolicyOf(perm.sandbox, roots, o.workspaceWriteNetworkAccess === true) } : {}),
+      })
+      .then((r): CodexSendOutcome => {
+        if (driver !== d) return { ok: false, message: "app-server が止まりました" };
+        hooks.onTurnStart?.(r.ok);
+        if (r.ok) {
+          if (typeof r.result.turn?.id === "string" && state === "busy") turnId ??= r.result.turn.id;
+          return { ok: true, queued: false, threadId: tid };
+        }
+        hooks.onNotice("error", "turn_start_failed", r.error?.message ?? r.kind);
+        if (state === "busy") setState("ready");
+        return { ok: false, message: r.error?.message ?? r.kind };
+      });
+  };
+
   return {
     async start() {
       if (started) return { ok: false, reason: "state" };
@@ -273,36 +313,9 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
       return !!driver && !!sessionId && (state === "ready" || state === "busy");
     },
     send(input) {
-      const d = driver;
-      const tid = sessionId;
-      if (!d || !tid || (state !== "ready" && state !== "busy")) return false;
-      if (state === "busy" && turnId) {
-        const expected = turnId;
-        void d.turnSteer({ threadId: tid, input, expectedTurnId: expected }).then((r) => {
-          if (!r.ok && driver === d) hooks.onNotice("warn", "steer_failed", r.error?.message ?? r.kind);
-        });
-      } else {
-        setState("busy");
-        void d
-          .turnStart({
-            threadId: tid,
-            input,
-            ...(model ? { model } : {}),
-            ...(perm ? { approvalPolicy: perm.approvalPolicy, sandboxPolicy: sandboxPolicyOf(perm.sandbox, roots, o.workspaceWriteNetworkAccess === true) } : {}),
-          })
-          .then((r) => {
-            if (driver !== d) return;
-            hooks.onTurnStart?.(r.ok);
-            if (r.ok) {
-              if (typeof r.result.turn?.id === "string" && state === "busy") turnId ??= r.result.turn.id;
-            } else {
-              hooks.onNotice("error", "turn_start_failed", r.error?.message ?? r.kind);
-              if (state === "busy") setState("ready");
-            }
-          });
-      }
-      return true;
+      return sendTurn(input) !== null;
     },
+    sendTurn,
     async interrupt() {
       const d = driver;
       if (!d || !sessionId || !turnId) return { ok: false, kind: "not_sent", subtype: "interrupt" };
