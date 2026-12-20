@@ -63,6 +63,10 @@ export interface Stack {
    * default false = a 0.1.111 center: each is a validation error). Needs `setAgentsV2(true)`.
    */
   setAgents112(on: boolean): void;
+  /** The center has the default model (`defaultModelId`, `defaultModelUsable`, `agents.models`). false (default) = a center before it: each is a validation error. Needs `setAgents112`. */
+  setAgentsModel(on: boolean): void;
+  /** The add / update / setDefault requests: how long they take (ms), and one refusal for the next of them (`agentCode` = extensions.agentCode). */
+  setAgentOp(o: { delayMs?: number; failNext?: string | null; agentCode?: string | null }): void;
   /** 0.1.111: what `submitAgentCredential` answers (ok false + reason = the center's refusal). The pasted value is never kept (its length is). */
   setAgentCredentialResult(r: { ok: boolean; reason: string | null }): void;
   /** 0.1.111: `submitAgentCredential` does not answer while true (the center is checking the value). */
@@ -143,13 +147,15 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
   let agentLoginSupported = false;
   let agentsV2 = false;
   let agents112 = false;
+  let agentsModel = false;
+  let agentOp: { delayMs: number; failNext: string | null; agentCode: string | null } = { delayMs: 0, failNext: null, agentCode: null };
   let agentCredentialResult: { ok: boolean; reason: string | null } = { ok: true, reason: null };
   let agentCredentialHold = false;
   let agentLoginBefore: Record<string, unknown> = {};
   /** 0.1.111: an agent as the 0.1.111 center lists it (a seed may leave the new fields out). */
   const v2Agent = (a: Record<string, unknown>): Record<string, unknown> => {
     const ok = a.login === "OK";
-    return { loginStatus: ok ? "SIGNED_IN" : "NEEDS_LOGIN", loginReason: ok ? null : "ログインしていない", loginExpiresAt: null, loginHome: "OWN", loginMethod: null, checkedAt: 1, ...(agents112 ? { color: "indigo", isNewSessionDefault: false } : {}), ...structuredClone(a), isDefault: false };
+    return { loginStatus: ok ? "SIGNED_IN" : "NEEDS_LOGIN", loginReason: ok ? null : "ログインしていない", loginExpiresAt: null, loginHome: "OWN", loginMethod: null, checkedAt: 1, ...(agents112 ? { color: "indigo", isNewSessionDefault: false } : {}), ...(agentsModel ? { defaultModelId: null, defaultModelUsable: null } : {}), ...structuredClone(a), isDefault: false };
   };
   const COLORS = ["indigo", "sky", "emerald", "lime", "amber", "orange", "rose", "fuchsia"];
   const nextColor = () => COLORS.reduce((best, c) => ((namedAgents ?? []).filter((a) => a.color === c).length < (namedAgents ?? []).filter((a) => a.color === best).length ? c : best), COLORS[0]!);
@@ -244,7 +250,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     const v = body.variables ?? {};
     const json = (data: unknown) => (check(q, data), res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data })));
     if (/^\s*subscription/.test(q)) {
-      if (/namedAgentChanged/.test(q) && (!agentsV2 || (!agents112 && /\bcolor\b/.test(q)) || /\bdefaultModelId\b/.test(q))) return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: null, errors: [{ message: 'Cannot query field "namedAgentChanged" on type "Subscription".', extensions: { code: "GRAPHQL_VALIDATION_FAILED" } }] })), true;
+      if (/namedAgentChanged/.test(q) && (!agentsV2 || (!agents112 && /\bcolor\b/.test(q)) || (!agentsModel && /\bdefaultModelId\b/.test(q)))) return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: null, errors: [{ message: 'Cannot query field "namedAgentChanged" on type "Subscription".', extensions: { code: "GRAPHQL_VALIDATION_FAILED" } }] })), true;
       sse(res);
       queryOf.set(res, q);
       if (/conversation\(/.test(q)) {
@@ -266,9 +272,9 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     if (m) mutations.push({ name: m[1]!, variables: v });
     // named agents (W43): the query and the 4 mutations, as the center answers them (duplicate name, path not found, in use)
     {
-      const gqlError = (message: string, code: string) => (res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: null, errors: [{ message, extensions: { code } }] })), true);
-      // this fake is a center before the default model (no `defaultModelId`, no `agents.models`): the screen asks again without them
-      if (/\bdefaultModelId\b|\bdefaultModelUsable\b|\bmodels\s*\{/.test(q)) return gqlError('Cannot query field "defaultModelId" on type "NamedAgent".', "GRAPHQL_VALIDATION_FAILED");
+      const gqlError = (message: string, code: string, agentCode?: string | null) => (res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: null, errors: [{ message, extensions: { code, ...(agentCode ? { agentCode } : {}) } }] })), true);
+      // by default this fake is a center before the default model (no `defaultModelId`, no `agents.models`): the screen asks again without them
+      if (!agentsModel && /\bdefaultModelId\b|\bdefaultModelUsable\b|\bmodels\s*\{/.test(q)) return gqlError('Cannot query field "defaultModelId" on type "NamedAgent".', "GRAPHQL_VALIDATION_FAILED");
       if (!agents112 && namedAgents && (/\bisNewSessionDefault\b/.test(q) || /setDefaultAgent\(/.test(q) || (/\bcolor\b/.test(q) && /namedAgent|NamedAgent|checkAgentLogin/.test(q)))) return gqlError('Cannot query field "color" on type "NamedAgent".', "GRAPHQL_VALIDATION_FAILED");
       if (!agentsV2 && namedAgents && /\bloginStatus\b/.test(q) && !/submitAgentCredential\(/.test(q)) return gqlError('Cannot query field "loginStatus" on type "NamedAgent".', "GRAPHQL_VALIDATION_FAILED");
       if (/submitAgentCredential\(/.test(q)) {
@@ -335,12 +341,29 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
         const ok = !String(v.path).includes("missing");
         return json({ checkAgentExecutable: { ok, kind: v.kind, resolvedPath: ok ? v.path : null, version: ok ? "9.9.9" : null, reason: ok ? null : "実行 file が見つからない", warning: ok && String(v.path).includes("groupw") ? "path の親の dir に group の書き込み権が在る" : null } }), true;
       }
+      if (/createNamedAgent\(|updateNamedAgent\(|setDefaultAgent\(/.test(q)) {
+        if (agentOp.delayMs) {
+          const end = res.end.bind(res) as (...a: unknown[]) => ServerResponse;
+          res.end = ((...a: unknown[]) => (setTimeout(() => end(...a), agentOp.delayMs), res)) as typeof res.end;
+        }
+        if (agentOp.failNext) {
+          const { failNext, agentCode } = agentOp;
+          agentOp = { ...agentOp, failNext: null, agentCode: null };
+          return gqlError(failNext, "OPERATION_FAILED", agentCode);
+        }
+      }
       if (/createNamedAgent\(/.test(q)) {
         if (v.name === "over-limit") return gqlError("名前つきの agent は 50 個までしか作れない。使わない agent を外してから作る", "OPERATION_FAILED");
         if (list.some((a) => a.name === v.name)) return gqlError(`名前が重複しています: ${v.name}`, "OPERATION_FAILED");
         if (String(v.path ?? "").includes("missing")) return gqlError("path の検査に失敗: 実行 file が見つからない", "OPERATION_FAILED");
         const a: Record<string, unknown> = { id: `a${list.length}`, name: v.name, kind: v.kind, isDefault: false, path: v.path ?? null, version: v.path ? "9.9.9" : null, versionReason: null, warning: null, login: "UNKNOWN", sessions: [], sessionCount: 0 };
         if (agents112) Object.assign(a, { color: v.color ?? nextColor(), isNewSessionDefault: list.length === 0 });
+        if (agentsModel) {
+          const ids = (((tool("agent_list") ?? []) as { id: string; models?: { id: string }[] }[]).find((k) => k.id === v.kind)?.models ?? []).map((m) => m.id);
+          if (!v.defaultModelId) return gqlError("defaultModelId が要る", "OPERATION_FAILED", "model_required");
+          if (!ids.includes(String(v.defaultModelId))) return gqlError("そのモデルは無い", "OPERATION_FAILED", "unknown_model");
+          Object.assign(a, { defaultModelId: v.defaultModelId, defaultModelUsable: true });
+        }
         list.push(a);
         agentChanged(a.id as string);
         return json({ createNamedAgent: agentRow(a) }), true;
@@ -369,6 +392,11 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
         if (v.clearPath) a.path = null;
         else if (v.path) a.path = v.path;
         if (agents112 && v.color) a.color = v.color;
+        if (agentsModel && v.defaultModelId) {
+          const ids = (((tool("agent_list") ?? []) as { id: string; models?: { id: string }[] }[]).find((k) => k.id === a.kind)?.models ?? []).map((m) => m.id);
+          if (!ids.includes(String(v.defaultModelId))) return gqlError("そのモデルは無い", "OPERATION_FAILED", "unknown_model");
+          Object.assign(a, { defaultModelId: v.defaultModelId, defaultModelUsable: true });
+        }
         if (agents112) agentChanged(String(a.id));
         return json({ updateNamedAgent: agentRow(a) }), true;
       }
@@ -668,6 +696,8 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
       centerSettings = { ...CENTER_BLANK, ...x };
     },
     setAgents112: (on) => { agents112 = on; },
+    setAgentsModel: (on) => { agentsModel = on; },
+    setAgentOp: (o) => { agentOp = { ...agentOp, ...o }; },
     setNamedAgents: (list) => {
       namedAgents = list ? structuredClone(list) : null;
     },
@@ -716,6 +746,8 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
       agentLoginRefuse = null;
       agentsV2 = false;
       agents112 = false;
+      agentsModel = false;
+      agentOp = { delayMs: 0, failNext: null, agentCode: null };
       agentCredentialResult = { ok: true, reason: null };
       agentCredentialHold = false;
     },
