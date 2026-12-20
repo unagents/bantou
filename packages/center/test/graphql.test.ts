@@ -218,9 +218,10 @@ test("graphql: remoteAgentServers は能力（pluginId・モデルの id と表�
     servers: async () => ({
       brokerError: null,
       servers: [
-        { name: "s1", connected: true, state: "known", version: "2.5.0", capabilities: { launchSchemaVersion: 1, agents: [{ pluginId: "claude", models: [{ modelId: "opus", label: "Opus" }], defaultModelId: "opus" }] } },
-        { name: "old", connected: true, state: "unsupported", version: "2.4.0", capabilities: null },
-        { name: "gone", connected: false, state: "unknown", version: null, capabilities: null },
+        { name: "s1", connected: true, state: "known", message: null, version: "2.5.0", capabilities: { launchSchemaVersion: 1, agents: [{ pluginId: "claude", models: [{ modelId: "opus", label: "Opus" }], defaultModelId: "opus" }] } },
+        { name: "old", connected: true, state: "unsupported", message: "対応していない", version: "2.4.0", capabilities: null },
+        { name: "slow", connected: true, state: "checking", message: "聞いている途中", version: null, capabilities: null },
+        { name: "gone", connected: false, state: "unknown", message: "居ない", version: null, capabilities: null },
       ],
     }),
     save: async (...a: unknown[]) => {
@@ -233,8 +234,8 @@ test("graphql: remoteAgentServers は能力（pluginId・モデルの id と表�
   };
   const { h, url } = await boot({ remoteAgents });
   try {
-    const r = (await (await gql(url, "{ remoteAgentServers { brokerError servers { name connected state version agents { pluginId defaultModelId models { modelId label } } } } }")).json()) as { data: { remoteAgentServers: { servers: { name: string; state: string; agents: unknown }[] } } };
-    assert.deepEqual(r.data.remoteAgentServers.servers.map((s) => [s.name, s.state, s.agents === null]), [["s1", "known", false], ["old", "unsupported", true], ["gone", "unknown", true]]);
+    const r = (await (await gql(url, "{ remoteAgentServers { brokerError servers { name connected state version message agents { pluginId defaultModelId models { modelId label } } } } }")).json()) as { data: { remoteAgentServers: { servers: { name: string; state: string; message: string | null; agents: unknown }[] } } };
+    assert.deepEqual(r.data.remoteAgentServers.servers.map((s) => [s.name, s.state, s.agents === null, s.message]), [["s1", "known", false, null], ["old", "unsupported", true, "対応していない"], ["slow", "checking", true, "聞いている途中"], ["gone", "unknown", true, "居ない"]]);
     assert.deepEqual((r.data.remoteAgentServers.servers[0]!.agents as { models: unknown }[])[0]!.models, [{ modelId: "opus", label: "Opus" }]);
     const ok = (await (await gql(url, 'mutation { setRemoteAgent(session: "p", server: "s1", pluginId: "claude", modelId: "opus") { server state message } }')).json()) as { data?: unknown };
     assert.deepEqual(ok.data, { setRemoteAgent: [{ server: "s1", state: "usable", message: null }] });

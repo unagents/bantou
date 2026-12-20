@@ -1,4 +1,4 @@
-// 公開の検証の置き場を作る（使い方は docs/ops/ci.md。check.sh が呼ぶ）: node .github/ci/prepare.mjs <center|server|contracts> <置き場>
+// 公開の検証の置き場を作る（使い方は docs/ops/ci.md。check.sh が呼ぶ）: node .github/ci/prepare.mjs <center|server|contracts|screens> <置き場>
 //   1. HEAD の中身を置き場へ写す（元の作業 tree・lockfile は変えない。commit していない変更は入らない）
 //   2. job に要る workspace を決める（workspace どうしの依存をたどる）
 //   3. 2 の workspace だけを `bun install --frozen-lockfile` で入れ、protocol を build する
@@ -12,6 +12,7 @@ const JOBS = {
   center: ["center", "server"], // center の test は packages/server の src も読む（remotes・worker-ws）
   server: ["server"],
   contracts: ["protocol"], // agent の契約の package は contractPackages が足す
+  screens: ["ui", "center-client", "web", "center"], // ui の test は center/src の normalize と protocol/src を読む
 };
 /** agent の契約の package（#21 で 1 つに集約した）。 */
 const BRIDGE = "agent-bridge";
@@ -22,7 +23,7 @@ const MARK = ".bantou-ci";
 
 const [job, destArg] = process.argv.slice(2);
 if (!Object.hasOwn(JOBS, job ?? "") || !destArg) {
-  console.error("usage: node .github/ci/prepare.mjs <center|server|contracts> <置き場>");
+  console.error("usage: node .github/ci/prepare.mjs <center|server|contracts|screens> <置き場>");
   process.exit(2);
 }
 const here = dirname(fileURLToPath(import.meta.url));
