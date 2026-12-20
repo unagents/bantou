@@ -16,11 +16,19 @@ export function startWorkerRun(deps: JaiRunDeps, request: RunRequest, signal: Ab
   let timer: NodeJS.Timeout | undefined;
   const instructions = [request.instructions, request.outputSchema ? jaiSchemaInstruction(request.outputSchema) : undefined].filter(Boolean).join("\n\n") || undefined;
 
+  let liveChild: number | null = null;
+  const exitChild = () => {
+    if (liveChild === null) return;
+    const pid = liveChild;
+    liveChild = null;
+    try { request.hooks?.onExit?.(pid); } catch { /* host の例外は run を止めない */ }
+  };
   const finish = (result: RunEnd["result"]) => {
     if (ended) return;
     ended = true;
     clearTimeout(timer);
     signal.removeEventListener("abort", onAbort);
+    exitChild();
     q.push({ kind: "run_end", result: { durationMs: Date.now() - startedAt, ...(session.sessionId ? { providerSessionId: session.sessionId } : {}), ...result } });
     q.end();
     void session.stop();
@@ -53,7 +61,8 @@ export function startWorkerRun(deps: JaiRunDeps, request: RunRequest, signal: Ab
       }
     },
     decide: denyAll,
-    onProcess: (pid) => { if (!ended) request.hooks?.onSpawn?.({ pid, pgid: pid }); },
+    onProcess: (pid) => { if (!ended) { liveChild = pid; request.hooks?.onSpawn?.({ pid, pgid: pid }); } },
+    onChildExit: () => exitChild(),
     onFail: (_code, text, runCode) => err(runCode, text),
   });
 

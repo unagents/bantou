@@ -23,7 +23,6 @@ export function startInteractive(deps: JaiRunDeps, request: RunRequest, signal: 
   const startedAt = Date.now();
   const autoAllow = JAI_AUTO_ALLOW_MODES.has(request.permissionPolicy.mode);
   let ended = false;
-  let spawned = false;
   let lastPid = -1;
   let lastStatus: StatusState | null = null;
   /** 開いている問い（数でなく id の集合。落ちて全部閉じた後に、前の問いの後始末が遅れて来ても狂わない）。 */
@@ -40,10 +39,18 @@ export function startInteractive(deps: JaiRunDeps, request: RunRequest, signal: 
     announcedId = id;
     q.push({ kind: "provider_session", id, prev });
   };
+  /** 今の子の終わりを pid つきで 1 回だけ知らせる（子ごとに 1 回。次の onSpawn より前） */
+  let liveChild: number | null = null;
+  const exitChild = () => {
+    if (liveChild === null) return;
+    const pid = liveChild;
+    liveChild = null;
+    try { request.hooks?.onExit?.(pid); } catch { /* host の例外は会話を止めない */ }
+  };
   const finish = (end: RunEnd) => {
     if (ended) return;
     ended = true;
-    if (spawned) { try { request.hooks?.onExit?.(); } catch { /* host の例外は run を止めない */ } }
+    exitChild();
     q.push(end);
     q.end();
   };
@@ -78,11 +85,12 @@ export function startInteractive(deps: JaiRunDeps, request: RunRequest, signal: 
     onSessionId: announceId,
     onUsage: (r) => { if (!ended) request.providerOptions?.jai?.onUsage?.(r); },
     onAsksCancelled: () => openAsks.clear(),
-    onChildExit: () => { try { request.hooks?.onExit?.(); } catch { /* host の例外は会話を止めない */ } },
+    onChildExit: () => exitChild(),
     onProcess: (pid) => {
       if (ended || pid === lastPid) return;
+      exitChild();
       lastPid = pid;
-      spawned = true;
+      liveChild = pid;
       request.hooks?.onSpawn?.({ pid, pgid: pid });
     },
     onStateChange: (next) => {
