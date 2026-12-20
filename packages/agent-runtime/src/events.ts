@@ -49,6 +49,8 @@ export type RunResult = {
   signal?: string | null;
   timedOut?: boolean;
   error?: { code: RunErrorCode; message: string };
+  /** cancelled の理由（読み手が途中でやめた・close など） */
+  reason?: string;
 };
 
 /** run の終端。1 run に必ず 1 回（runtime の包みが守る）。seq / at / sessionId は host が付ける。 */

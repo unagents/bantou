@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { createRegistry, guardHandle, validateManifest, AgentRuntimeError, type AgentHandle, type RuntimeEvent } from "../src/index.ts";
-import { dummyCli, dummyManifest, dummySdk } from "../src/testing/index.ts";
+import { dummyCli, dummyManifest, dummySdk, testDeps } from "../src/testing/index.ts";
 
 describe("registry", () => {
   it("lists fixed plugins", () => {
@@ -35,3 +35,32 @@ describe("registry", () => {
   });
 });
 
+
+describe("manifest is copied and frozen", () => {
+  it("changing the plugin's manifest after registration changes nothing the registry or guard use", () => {
+    const p = dummyCli();
+    const r = createRegistry([p]);
+    (p.manifest as { id: string }).id = "hacked";
+    p.manifest.capabilities.worker = false;
+    p.manifest.catalog.models[0].value = "x";
+    assert.equal(r.manifest("dummy-cli").capabilities.worker, true);
+    assert.equal(r.manifest("dummy-cli").catalog.models[0].value, "m1");
+    assert.ok(Object.isFrozen(r.manifest("dummy-cli")) && Object.isFrozen(r.manifest("dummy-cli").capabilities) && Object.isFrozen(r.manifest("dummy-cli").catalog.models[0]));
+    assert.throws(() => { (r.manifest("dummy-cli").capabilities as { worker: boolean }).worker = false; }, TypeError);
+    const inst = r.create("dummy-cli", testDeps());
+    assert.doesNotThrow(() => inst.start({ mode: "worker", cwd: "/", profileRef: "p", modelValue: null, env: {}, permissionPolicy: { mode: "default" }, input: { text: "a" } }, new AbortController().signal));
+  });
+  it("capabilities / catalog / fields that exist only by inheritance are rejected", () => {
+    const m = dummyManifest("a", "cli");
+    const inheritedCaps = Object.create(m.capabilities);
+    assert.throws(() => validateManifest({ ...m, capabilities: inheritedCaps }), { code: "invalid_manifest" });
+    const inheritedManifest = Object.create(m);
+    assert.throws(() => validateManifest(inheritedManifest), { code: "schema_version_mismatch" });
+    assert.throws(() => validateManifest({ ...m, catalog: Object.create(m.catalog) }), { code: "invalid_manifest" });
+  });
+  it("bad plugin entries give typed errors", () => {
+    for (const bad of [null, undefined, 1, {}, { manifest: null }, { manifest: dummyManifest("a", "cli") }]) {
+      assert.throws(() => createRegistry([bad as never]), (e) => e instanceof AgentRuntimeError && ["invalid_manifest", "schema_version_mismatch"].includes(e.code), String(bad));
+    }
+  });
+});
