@@ -13,6 +13,7 @@
 | contracts | `packages/protocol` の typecheck と test（定義の hash・版の互換）。`packages/agent-runtime`・`packages/agent-plugins` は、在れば typecheck と test を足す | 実 agent の plugin の結合 |
 
 - runner は `ubuntu-24.04`、各 job の上限は 15 分。同じ PR に push すると、旧い実行は取り消される。手動の実行は取り消されない。
+- runner の空き待ちで、job の始まりがずれる事がある（5 分ずれた例がある）。job どうしの待ち合わせではない。
 - `packages/desktop`・`ui`・`web`・`memory`・`center-client`・`center-app` は、この検証では見ない。center の test が `packages/ui/api` の GraphQL の文書を schema に照らす所だけは見る。
 - 必須の check には指定していない。変更した path による省略も入れていない。
 
