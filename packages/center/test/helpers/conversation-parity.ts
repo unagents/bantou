@@ -135,6 +135,9 @@ function fakeCodex(o: CodexFake = {}) {
     /** 発言が無いのに、相手が自分で turn を始める */
     p.begin = (id: string) => { p.turnId = id; notify("turn/started", { threadId: "th-1", turn: { id, status: "inProgress", items: [] } }); };
     p.complete = (status: string) => { const id = p.turnId; p.turnId = null; notify("turn/completed", { threadId: "th-1", turn: { id, status, items: [] } }); };
+    /** 子の thread（subagent）の turn の知らせ。親と同じ口に来る */
+    p.child = (id: string, status: "inProgress" | "completed" | "failed") => notify(status === "inProgress" ? "turn/started" : "turn/completed", { threadId: "th-child", turn: { id, status, items: [] } });
+    p.childSay = (id: string, t: string) => notify("item/completed", { threadId: "th-child", turnId: "tu-c", item: { type: "agentMessage", id, text: t } });
     procs.push(p);
     const n = procs.length;
     const reply = (result: unknown, ms?: number) => new Promise((r) => { waiting.push(r); const f = () => r(exited ? { ok: false, kind: "exited" } : { ok: true, result }); if (ms === undefined) setImmediate(f); else setTimeout(f, ms); });
@@ -711,6 +714,49 @@ export const scenarios: Record<string, () => Promise<unknown>> = {
     const r = await elapse(t.chats.open("p"));
     return { r: r.value, sec: r.sec };
   }),
+  // ---- 子の thread（subagent）の turn（Codex。子の知らせは親と同じ口に来る） ----
+  ...Object.fromEntries((["始まった", "終わった", "失敗で終わった", "動く間に落ちた"] as const).flatMap((when) => (["中断", "追加の発言", "モデルの変更"] as const).map((what) => [
+    `S Codex 親の作業中に子の turn が${when}後の${what}`,
+    async () => {
+      const t = codex();
+      await t.s.start(); await t.s.send("zero"); await settle();
+      const p = t.f.procs[0];
+      p.child("tu-c", "inProgress"); p.childSay("c1", "子の文"); await settle();
+      if (when === "終わった") p.child("tu-c", "completed");
+      else if (when === "失敗で終わった") p.child("tu-c", "failed");
+      else if (when === "動く間に落ちた") p.crash();
+      await settle();
+      const before = t.s.state;
+      const o = what === "追加の発言" ? { sent: await t.s.send("more") } : op(what === "中断" ? t.s.interrupt() : t.s.setModel("other"));
+      await settle();
+      const last = t.f.procs.at(-1);
+      if (last.turnId) { last.complete("completed"); await settle(); } // 親の turn を終える
+      return { before, ...o, requests: t.f.procs.map((x: any) => x.calls.slice(1)), ...t.view() };
+    },
+  ] as const))),
+  ...Object.fromEntries((["発言", "中断"] as const).map((what) => [
+    `S Codex 親が待機中に子の turn が始まった後の${what}`,
+    async () => {
+      const t = codex();
+      await t.s.start(); await t.s.send("zero"); await settle();
+      const p = t.f.procs[0];
+      p.complete("completed"); await settle(); p.child("tu-c", "inProgress"); await settle();
+      const before = t.s.state;
+      const o = what === "発言" ? { sent: await t.s.send("next") } : op(t.s.interrupt());
+      await settle();
+      return { before, ...o, requests: p.calls.slice(1), ...t.view() };
+    },
+  ] as const)),
+  // ---- 次の発言が前の返事を待つ間に落ちる（Codex。時刻つき） ----
+  ...Object.fromEntries((["起こし直す", "起こし直しに失敗する"] as const).map((how) => [`Q 次の発言が返事を待つ間に落ち、${how}`, () => timed({ steerReply: (x) => (x === "m1" ? { never: true } : {}), init: (n) => (n === 2 && how === "起こし直しに失敗する" ? "error" : "ok") }, async ({ t, p, wait, send }) => {
+    send("m1"); await settle(); p.complete("completed"); await settle();
+    send("next"); send("next2"); await wait(500); p.crash(); await settle(); await wait(3000);
+    const q = t.f.procs.at(-1);
+    if (q !== p && q.turnId) { q.complete("completed"); await settle(); }
+  })])),
+  "Q turn/start の答えを待つ間に落ちる": () => timed({ startReplyMs: 3000 }, async ({ p, wait, send }) => {
+    send("first"); await settle(); send("more"); await wait(500); p.crash(); await settle(); await wait(3500);
+  }, true),
 };
 
 /** 全部の台本を順に流す（1 つずつ。mock の timer を使う物が在るので並べない） */
