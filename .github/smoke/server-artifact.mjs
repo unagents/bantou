@@ -1,5 +1,5 @@
 // 配布する形の Server（npm pack の中身を別の dir に展開した物）の検査。公開しない。説明は docs/ops/ci.md。
-//   node .github/smoke/server-artifact.mjs <tgz> [--mutate drop-model|protocol-version] [--sigterm-runs N]
+//   node .github/smoke/server-artifact.mjs <tgz> [--mutate drop-model|protocol-version|double-failure] [--sigterm-runs N]
 // 全部 loopback と作業 dir の中。偽の claude・codex を PATH の先頭に置き、本物へは問い合わせない。この host の既定の broker（7901）へは、つながない（起こす前に確かめる）。
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -18,7 +18,7 @@ const opt = (n) => (argv.includes(n) ? argv[argv.indexOf(n) + 1] : undefined);
 const mutate = opt("--mutate");
 const sigtermRuns = Number(opt("--sigterm-runs") ?? 5);
 if (!argv[0] || !existsSync(tgz)) {
-  console.error("usage: node .github/smoke/server-artifact.mjs <tgz> [--mutate drop-model|protocol-version] [--sigterm-runs N]");
+  console.error("usage: node .github/smoke/server-artifact.mjs <tgz> [--mutate drop-model|protocol-version|double-failure] [--sigterm-runs N]");
   process.exit(2);
 }
 // 置き場: BANTOU_ARTIFACT_DIR（run.sh が $WORK の中に決める）。無ければ $TMPDIR の下
@@ -74,7 +74,19 @@ const srcProtocol = JSON.parse(readFileSync(join(REPO, "packages/protocol/messen
 const bundle = pkgFile(".output/server/chunks/nitro/nitro.mjs");
 
 if (mutate === "drop-model") writeFileSync(bundle, readFileSync(bundle, "utf8").replace(/\{\s*id: "opus",[^}]*\},?/, ""));
+// 起こし直した後の「失敗」の知らせを、別の id で 2 回、送信箱に置く（固定の id は送信箱が同じ物として畳むので、id を替えて 2 件にする）
+if (mutate === "double-failure") {
+  const t = readFileSync(bundle, "utf8");
+  const from = "await outbox.enqueue({ id, to, worker_id: n.worker_id, body: { ...body, \"report-id\": id, \"worker-id\": n.worker_id } });";
+  if (!t.includes(from)) fail("--mutate double-failure: 壊す場所が成果物に無い");
+  writeFileSync(bundle, t.replace(from, `await outbox.enqueue({ id: id + "-dup", to, worker_id: n.worker_id, body: { ...body, "report-id": id + "-dup", "worker-id": n.worker_id } });\n      ${from}`));
+}
 if (mutate === "protocol-version") writeFileSync(pkgFile("protocol/protocol.json"), JSON.stringify({ ...JSON.parse(readFileSync(pkgFile("protocol/protocol.json"), "utf8")), version: "0.0.1" }, null, 2));
+
+// 結果を待つ上限は製品の決まりから導く: 古い登録が残っていた時、最初の送信は「送った」と成功し、OUTBOX_VERIFY_MS の後の確かめで送り直されて届く。その送り直しの間隔の上限（OUTBOX_RETRY_MAX_MS）と余裕を足す。普段は約 6 秒で届き、待ちは条件で終わる
+const outboxSrc = readFileSync(join(REPO, "packages/server/server/utils/bantou/outbox.ts"), "utf8");
+const outboxConst = (n) => { const m = new RegExp(`export const ${n} = ([0-9_]+);`).exec(outboxSrc); if (!m) fail(`outbox.ts に ${n} が読めない`); return Number(m[1].replaceAll("_", "")); };
+const DELIVER_MS = outboxConst("OUTBOX_VERIFY_MS") + outboxConst("OUTBOX_RETRY_MAX_MS") + 30_000;
 
 const claudeModels = srcModels("claude");
 const codexModels = srcModels("codex");
@@ -91,6 +103,9 @@ await main(async () => {
     assert(new RegExp(`recommendedModelId(\\$\\d+)?=${JSON.stringify(m.recommendedModelId)}`).test(flat), `${id} の既定のモデル（${m.recommendedModelId}）が成果物に在る`);
   }
   assert(text.includes("catalog.recommendedModelId must be one of models") && /schemaVersion:CATALOG_SCHEMA_VERSION/.test(flat), "共通の schema の検査（catalog）が成果物に在る");
+  const deps = { ...JSON.parse(readFileSync(pkgFile("package.json"), "utf8")).dependencies };
+  const local = Object.entries(deps).filter(([, v]) => /^(workspace|file|link):/.test(String(v))).map(([k, v]) => `${k}@${v}`);
+  assert(local.length === 0, `package.json の dependencies に workspace:・file:・link: が無い${local.length ? `: ${local.join(", ")}` : ""}`);
   const pj = pkgFile("protocol/protocol.json");
   assert(JSON.parse(readFileSync(pj, "utf8")).version === srcProtocol.version, `protocol.json の版が packages/protocol と同じ（${srcProtocol.version}）`);
   assert(sha(pj) === sha(join(REPO, "packages/protocol/messenger/protocol.json")), "protocol.json の hash が packages/protocol と同じ");
@@ -292,7 +307,10 @@ await main(async () => {
     await waitUntil("途中の作業が running-workers.json に在る", 20_000, () => { const x = snap(s); return Object.entries(x).some(([k, v]) => k.endsWith("running-workers.json") && v.n >= 1); });
     await waitUntil("待ちの作業が pending-plugin-jobs.json に在る", 20_000, () => { const x = snap(s); return Object.entries(x).some(([k, v]) => k.endsWith("pending-plugin-jobs.json") && v.n >= 1); });
     ctx.before = snap(s);
+    // cap を先に閉じ、broker の一覧から cap-1 が消えた事を確かめてから Server を止める。理由: 利用者の実際は「Center はつないだまま、Server だけが起こし直される」が、この台の cap（test/fixtures/peer.mjs の client）は、broker が替わってもつなぎ直さない。つないだままにすると、一覧に残る古い登録（約 2 分後に broker が掃除する）を「つなぎ直した」と取り違え、結果は 120s 後の送り直しまで届かない（実測: 210s 待って 0 件）。古い登録を残さない止め方なら、起こし直した後の cap が新しい接続だと言える
     center.close(); cap.close();
+    const listIncludes = async (url, name) => { try { const r = await fetch(`${url}/list-peers`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ scope: "all" }) }); return (await r.json()).some((x) => x.name === name); } catch { return false; } };
+    await waitUntil("cap-1 の登録が消える", 20_000, async () => !(await listIncludes(s.url, "cap-1")));
     ctx.cut = s.out().length;
     const ms = await stop(s);
     ctx.after = snap(s);
@@ -301,13 +319,22 @@ await main(async () => {
     writeFileSync(gate, "");
     const s2 = await boot("stop-restart", { keep: s.fb, dir: "stop", gate });
     ctx.s2 = s2;
+    const t0 = performance.now();
     const cap2 = peer(s2, "cap-1");
     ctx.cap2 = cap2;
     await cap2.ready;
-    await waitUntil("起こし直した後の結果", 40_000, () => reports(cap2).length >= 2);
+    // cap がつなぎ直した事: 起こし直した broker の一覧に、今の接続の cap-1 が在る（直前に消えた事を確かめてあるので、古い登録ではない）
+    await waitUntil("cap のつなぎ直し（broker の一覧に cap-1）", 30_000, () => listIncludes(s2.url, "cap-1"));
+    ok(`cap がつなぎ直した（起こし直しから ${((performance.now() - t0) / 1000).toFixed(1)}s）`);
+    await waitUntil(`起こし直した後の結果（上限 ${DELIVER_MS / 1000}s = VERIFY + RETRY_MAX + 30s。普段は約 6s）`, DELIVER_MS, () => reports(cap2).length >= 2);
+    const deliveredS = (performance.now() - t0) / 1000;
+    console.log(`測定 起こし直しから結果が届くまで ${deliveredS.toFixed(1)}s`);
     await waitUntil("待ちの作業が動いた", 20_000, () => countOf(s.fb.counts, "codex") >= 1);
+    // 送信箱の物が全部「送った」になるまで待ってから数える（確かめの 120s までは待たない）。同じ時に置かれた 2 件目を取りこぼさない
+    await waitUntil("送信箱の物が全部送られる", DELIVER_MS, () => Object.entries(snap(s2)).every(([k, v]) => !/outbox\//.test(k) || v.sent_at));
     const r2 = reports(cap2);
-    assert(r2.filter((r) => r.status === "failed").length === 1 && r2.filter((r) => r.status === "success").length === 1, `起こし直した後: 途中の作業の失敗が 1 回、待ちの作業の成功が 1 回（failed=${r2.filter((r) => r.status === "failed").length} success=${r2.filter((r) => r.status === "success").length}）`);
+    assert(cap2.messages.length === 2, `起こし直した後に cap が受けた message は 2 本（${cap2.messages.length} 本）`);
+    assert(r2.filter((r) => r.status === "failed").length === 1 && r2.filter((r) => r.status === "success").length === 1, `起こし直した後: 途中の作業の失敗がちょうど 1 件、待ちの作業の成功が 1 件（failed=${r2.filter((r) => r.status === "failed").length} success=${r2.filter((r) => r.status === "success").length}）`);
     assert(countOf(s.fb.counts, "codex") === 1 && countOf(s.fb.counts, "claude") === 1, "待ちの作業は選んだエージェント（codex）で 1 回だけ動き、claude は増えない");
     cap2.close();
     await stop(s2);
