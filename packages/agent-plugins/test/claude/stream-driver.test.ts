@@ -5,9 +5,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
-import { LineSplitter, classifyRawLine, startClaudeStream, type ClaudeStreamDriverOptions } from "../src/conversation/claude-stream-driver.js";
-import { buildClaudeStreamArgs } from "../src/agents/claude/launch.js";
-import type { ClassifiedStreamLine } from "../src/conversation/types.js";
+import { LineSplitter, classifyRawLine, startClaudeStream, type ClaudeStreamDriverOptions } from "../../src/claude/stream-driver.ts";
+import { buildClaudeStreamArgs } from "../../src/claude/stream-args.ts";
+import type { ClassifiedStreamLine } from "../../src/claude/stream-types.ts";
 
 const FAKE = fileURLToPath(new URL("./fixtures/fake-claude-stream.mjs", import.meta.url));
 
@@ -65,7 +65,7 @@ test("行の往復: stdin へ書いた行に偽の claude が返し、stdin を�
   const { d, lines } = run("echo", { onExit: (e) => exits.push(e) });
   await until(() => lines.length >= 1);
   assert.equal(lines[0].kind, "system");
-  const init = lines[0].line as { argv: string[]; childMarker: string | null };
+  const init = lines[0].line as unknown as { argv: string[]; childMarker: string | null };
   assert.deepEqual(init.argv, buildClaudeStreamArgs({}));
   assert.equal(init.childMarker, null, "親の session の印は子へ渡さない");
   assert.equal(d.send({ type: "user", message: { role: "user", content: "hi" } }), true);

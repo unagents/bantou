@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { createReferencePlugins, referencePluginNames, type ReferencePlugins } from "../src/agents/claude/reference-plugins.js";
+import { createReferencePlugins, referencePluginNames, type ReferencePlugins } from "../../src/claude/reference-plugins.ts";
 
 let dir: string;
 let root: string;
@@ -184,7 +184,7 @@ test("sync: 作った後に置き場へ入れ替えられない時も同じ。�
 /** 別の process を procs 個起こし、それぞれ session s1 の置き場を ms の間、作り直し続ける。process ごとの参照フォルダは sets[i % sets.length]。 */
 async function hammer(sets: string[][], procs: number, ms: number): Promise<{ n: number; bad: string[] }[]> {
   const code = `
-    const { createReferencePlugins } = await import(${JSON.stringify(new URL("../src/agents/claude/reference-plugins.ts", import.meta.url).href)});
+    const { createReferencePlugins } = await import(${JSON.stringify(new URL("../../src/claude/reference-plugins.ts", import.meta.url).href)});
     const sets = JSON.parse(process.argv[1]);
     const mine = sets[Number(process.argv[2]) % sets.length];
     const bad = [];

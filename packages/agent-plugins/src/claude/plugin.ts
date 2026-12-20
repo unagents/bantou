@@ -1,35 +1,32 @@
 import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import type {
-  AgentDeps, AgentHandle, AgentInstance, AgentManifest, AgentPlugin, ModelCatalog, ProbeHost, ProbeResult, RunInput, RunRequest, RuntimeEvent, RunResult, McpServerDef,
+  AgentDeps, AgentHandle, AgentInstance, AgentManifest, AgentPlugin, ProbeHost, ProbeResult, RunInput, RunRequest, RuntimeEvent, RunResult, McpServerDef,
 } from "@agent-hand/bantou-agent-runtime";
 import { AgentRuntimeError } from "@agent-hand/bantou-agent-runtime";
 import { defaultExecutableResolveDeps, findInPath, findViaLoginShell } from "@agent-hand/bantou-agent-runtime/executable";
 import { killGroup } from "@agent-hand/bantou-agent-runtime/process";
 import { runClaude } from "./run.ts";
+import { claudeCatalog } from "./catalog.ts";
+import { startInteractive } from "./interactive.ts";
 import type { ClaudeRunOptions, ClaudeRunResult } from "./worker.ts";
 
 /** timeoutMs を省いた run の上限（ms）。 */
 export const DEFAULT_RUN_TIMEOUT_MS = 60 * 60 * 1000;
 
-/** 対話の実装（AP5-2a の `./interactive` の startInteractive）。合流まではここから受ける。 */
-export type StartInteractive = (deps: AgentDeps, request: RunRequest, signal: AbortSignal) => AgentHandle;
-
 export type ClaudePluginOptions = {
-  /** manifest.catalog（`claudeCatalog` が合流するまで、呼ぶ側が渡す） */
-  catalog: ModelCatalog;
-  startInteractive?: StartInteractive;
-  /** 実行 file の探し方（省けば env の PATH → login shell）。test・host の差し替え用。 */
+  /**
+   * 実行 file を探す唯一の口。優先: この option → `deps.resolveExecutable("claude")` → env の PATH → login shell。
+   * test・host の差し替え用。
+   */
   findExecutable?: (env: Record<string, string | undefined>) => Promise<string | null>;
 };
 
-export function claudeManifest(catalog: ModelCatalog, interactive: boolean): AgentManifest {
-  return {
-    schemaVersion: 1, id: "claude", label: "Claude Code", transport: "cli",
-    capabilities: { interactive, worker: true, resume: true, interrupt: true, approval: false, usage: true },
-    catalog,
-  };
-}
+export const claudeManifest: AgentManifest = {
+  schemaVersion: 1, id: "claude", label: "Claude Code", transport: "cli",
+  capabilities: { interactive: true, worker: true, resume: true, interrupt: true, approval: true, usage: true },
+  catalog: claudeCatalog,
+};
 
 /** McpServerDef[] → `--mcp-config` の値。stdio は claude の既定の型なので type を書かない。 */
 export function buildMcpConfig(defs: McpServerDef[]): string {
@@ -152,12 +149,12 @@ function workerHandle(req: RunRequest, signal: AbortSignal, find: () => Promise<
   };
 }
 
-export function createClaudePlugin(opts: ClaudePluginOptions): AgentPlugin {
-  const startInteractive = opts.startInteractive;
-  const find = opts.findExecutable ?? findClaude;
+export function createClaudePlugin(opts: ClaudePluginOptions = {}): AgentPlugin {
   return {
-    manifest: claudeManifest(opts.catalog, startInteractive !== undefined),
+    manifest: claudeManifest,
     create(deps: AgentDeps): AgentInstance {
+      const find = opts.findExecutable
+        ?? (deps.resolveExecutable ? async () => deps.resolveExecutable!("claude") : findClaude);
       return {
         async probe(host: ProbeHost): Promise<ProbeResult> {
           const exe = await find(host.env);
@@ -175,8 +172,7 @@ export function createClaudePlugin(opts: ClaudePluginOptions): AgentPlugin {
         },
         start(request: RunRequest, signal: AbortSignal): AgentHandle {
           if (request.mode === "interactive") {
-            if (!startInteractive) throw new AgentRuntimeError("unsupported_mode", "claude interactive is not available yet", "claude");
-            return startInteractive(deps, request, signal);
+            return startInteractive({ ...deps, resolveClaude: () => find(request.env) }, request, signal);
           }
           return workerHandle(request, signal, () => find(request.env));
         },

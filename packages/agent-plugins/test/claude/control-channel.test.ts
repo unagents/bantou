@@ -5,16 +5,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
-import { startClaudeStream } from "../src/conversation/claude-stream-driver.js";
+import { startClaudeStream } from "../../src/claude/stream-driver.ts";
 import {
   createControlChannel,
   initializeControl,
   isUnsupportedResponse,
   type ControlChannelOptions,
   type IncomingControlRequest,
-} from "../src/conversation/control-channel.js";
-import { parseInitializeResponse } from "../src/conversation/capabilities.js";
-import { classifyStreamLine, type ClassifiedStreamLine } from "../src/conversation/types.js";
+} from "../../src/claude/control-channel.ts";
+import { parseInitializeResponse } from "../../src/claude/capabilities.ts";
+import { classifyStreamLine, type ClassifiedStreamLine } from "../../src/claude/stream-types.ts";
 
 const FAKE = fileURLToPath(new URL("./fixtures/fake-claude-control.mjs", import.meta.url));
 

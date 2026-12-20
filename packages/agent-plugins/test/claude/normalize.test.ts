@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createNormalizer, TRUNCATE_KEEP_BYTES, type NormalizedOutput, type UnsequencedEvent } from "../src/conversation/normalize.js";
-import { classifyStreamLine } from "../src/conversation/types.js";
+import { createNormalizer, TRUNCATE_KEEP_BYTES, type NormalizedOutput, type UnsequencedEvent } from "../../src/claude/normalize.ts";
+import { classifyStreamLine } from "../../src/claude/stream-types.ts";
 
 const fixture = (name: string) => readFileSync(join(import.meta.dirname, "fixtures", "conversation", name), "utf8").split("\n");
 const events = (out: NormalizedOutput[]) => out.flatMap((o) => (o.type === "event" ? [o.event] : []));
@@ -204,7 +204,7 @@ test("assistant の知らない block の notice は type の名前だけ（生�
 });
 
 test("isExternalUserLine: origin.kind human は自分の発言（外ではない）。live の normalizer も出さない", async () => {
-  const { isExternalUserLine } = await import("../src/conversation/normalize.js");
+  const { isExternalUserLine } = await import("../../src/claude/normalize.ts");
   assert.equal(isExternalUserLine({ type: "user", origin: { kind: "human" } }), false);
   assert.equal(isExternalUserLine({ type: "user", origin: { kind: "peer" } }), true);
   assert.equal(isExternalUserLine({ type: "user", isSynthetic: true, origin: { kind: "human" } }), true);
