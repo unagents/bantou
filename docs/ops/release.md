@@ -6,10 +6,10 @@ bantou の desktop（`bantou.app`・`bantou-center.app`・web の版）を出す
 
 ## 0. 先に知っておく事
 
-- **JAI は jai-tui の SDK（`@jai-tools/agent-sdk`。native addon と ts）を module として読む。`jai-host` は build にも実行にも使わない。** release で増えた条件は 1 つ: 流す利用者が SDK を入れられる事。次のどちらかで足りる: (a) その利用者の GitHub の token が GitHub Packages の `@jai-tools/agent-sdk` を読める、(b) その利用者の bun の cache に `bun.lock` と同じ版の SDK が在る（1.4 節）。`release-preflight.sh` と `release.sh` が両方を見る。**mac200 の `koube` は (b) で、2026-12-20 に置いてある。release をする session が手で足す段は無い。**
-- build は SDK の addon を配布物へ写す（`bantou.app`・`bantou-center.app` の `Contents/Resources/jai-sdk/`）。対象の addon が package に無ければ build が止まる。
+- **JAI は jai-tui の SDK（`@jai-tools/agent-sdk`。非公開。native addon と ts）を module として読む。SDK は公開の依存（`package.json`・`bun.lock`）に書かない。** `bun install` は認証の無い host でも通る。SDK は、固定した版（`scripts/jai-sdk.lock.json` の版と SHA-256）を `scripts/jai-sdk.mjs` が認証つきの GitHub Release から取って置く（1.4 節）。release で要る条件は 1 つ: 流す利用者がその版を置ける事。`release-preflight.sh` と `release.sh` が見る。
+- build は SDK の ts を center の binary に入れ、addon を配布物へ写す（`bantou.app`・`bantou-center.app` の `Contents/Resources/jai-sdk/`）。SDK の無い host の build は、JAI の入らない app を作る（JAI だけが理由つきで選べない）。**release では許さない**: `release.sh` は `BANTOU_REQUIRE_JAI_SDK=1` を付け、SDK が無ければ build で止まり、出来た 2 つの app の addon の版も見る。
 - center の test は偽の子（`packages/center/test/fixtures/fake-jai-session.mjs`）を使い、本物の JAI へは繋がない。
-- SDK の版を上げるかどうかは 1.5 節。上げなければ `bun.lock` の版（2026-12-20 時点は 0.1.13）のまま出る。
+- SDK の版を上げるかどうかは 1.5 節。上げなければ `scripts/jai-sdk.lock.json` の版（2026-12-20 時点は 0.1.19）のまま出る。
 - **bantou の中での JAI の起動の確かめは、release をする session が自分で行う（画面なし）。** 入れ替えの後、repo の root で `export CENTER_USER=koube` をしてから `docs/ops/jai-setup.md` の 6.1 節の block（`# jai-setup: verify`）を流す。`RESULT: OK`・`exit=0` で済み。利用者に操作を頼まない・誰が行うかを質問しない。center の鍵は script が読む（許可は取り直さない）。通らない時は 6.1 節の表、それでも通らなければ出力を報告して終える（release は取り消さない）。
 - 今の状態（2026-12-20）: 0.1.115 は公開済み（JAI の設定を model だけにする修正と、auto で動かす修正まで入っている）。次に出す版は 0.1.116 以降。下の例の版は、出す版に読み替える。
 - 次の版には、JAI を SDK で動かす修正が入る（上の 4 項）。認証は置き直さない。
@@ -31,46 +31,48 @@ packages/desktop/scripts/release-preflight.sh 0.1.116
 - ssh 越しでは keychain が開かず署名が失敗する事が在る（`desktop-signing.md` の 4 節の注意。未確認）。画面の Terminal で流すのが確実。
 - 確かめた例: `MacBook-Pro2023`（koube）は鍵・道具・gh は ok で、証明書 `bantou code signing` が keychain に無く NG（2026-12-19）。0.1.112・0.1.113 をどの Mac で出したかは、repo に記録が無い。
 
-## 1.4 JAI の SDK を bun の cache へ置く（流す利用者が GitHub Packages を読めない Mac）
+## 1.4 JAI の SDK の取り方
 
-**release をする session は、この節では何もしない。** mac200 の `koube` の cache には 2026-12-20 に 0.1.13 を置いてあり、preflight は `ok   GitHub Packages は読めないが、bun の cache に @jai-tools/agent-sdk 0.1.13 が在る` を出す。
-
-- 何故要るか: mac200 の `koube` の gh の token は GitHub Packages の `@jai-tools/agent-sdk` を読めない（2026-12-20 に 401 を見た。release の session の報告では 403）。mac200 で読めるのは `claude-cli` の gh の token。この token は権限が広いので、`koube` へ渡さない・tokenbox へ入れない。
-- 仕組み: bun は、cache に `bun.lock` と同じ版の package が在れば registry を読まずに入れる。mac200（bun 1.4.2）の `koube` で、registry が 401 のまま `bun install` が rc=0・addon 入り・`bun.lock` は同じ、を確かめた（2026-12-20）。
-- 置く場所: `~/.bun/install/cache/@jai-tools/agent-sdk@<版>@@npm.pkg.github.com@@@1/`（`BUN_INSTALL_CACHE_DIR` が在ればその下）。
-- 置き直しが要る時: `bun.lock` の SDK の版が変わった時（1.5 節で上げた時）と、`koube` の bun の cache を消した時。**GitHub Packages を読める利用者**（mac200 では `claude-cli`）が、develop の最新を取った clone の root で 1 回流す:
+- 固定: `scripts/jai-sdk.lock.json` の版と SHA-256。取る元は、そこに書いた repo の Release `v<版>` の資産 `jai-tools-agent-sdk-<版>.tgz`（認証が要る）。SDK の中身・型の宣言・認証は、この repo に入れない。
+- **release をする session は、この節では何もしない。** `release.sh` が clone の中で `node scripts/jai-sdk.mjs` を流し、SHA-256 を照合してから `.jai-sdk/<版>/`（gitignore 済み、700）へ展開する。token は `gh` に任せ、script は読まない・出さない。
+- repo から center を動かす時・手で build する時は、clone の root で 1 回流す:
 
 ```bash
-packages/desktop/scripts/jai-sdk-cache.sh --for koube
+node scripts/jai-sdk.mjs                       # gh の認証で取る。置いてあれば何もしない
+node scripts/jai-sdk.mjs --tgz <手元の tgz>     # 手元の物から置く（env JAI_SDK_TGZ でも指せる）。元の file は変えない
+node scripts/jai-sdk.mjs --check               # 置かずに、置けるかだけを見る（preflight と同じ）
 ```
 
-  - 取るのは `bun.lock` の版だけ。tarball の sha512 が `bun.lock` と違えば置かない。末尾が `jai-sdk-cache: OK（...）` なら済み。
-  - `--for` の利用者へは `sudo -n` で成る（mac200 の `claude-cli` → `koube` は通る。逆は通らない）。
-- release をする session（`koube`）の preflight が `NG   GitHub Packages の @jai-tools/agent-sdk を読めず、bun の cache（...）にも無い` を出した時: `koube` では直せない。`gh auth refresh` は画面の操作が要るので流さない。NG の行を報告して終える。
-- 取り消し: 上の dir を消す（消すと、その利用者の `bun install` は registry を読みに行く）。
-
+- preflight の `== JAI の SDK` の行が NG の時: その利用者の `gh` が Release を読めない（または手元の tgz の SHA-256 が違う）。`gh auth refresh` は画面の操作が要るので流さない。認可された利用者から固定と同じ版の tgz を受け取ってあれば、`JAI_SDK_TGZ=<tgz の絶対 path>` を付けて preflight と `release.sh` の両方を流す。無ければ NG の行を報告して終える。
+- `SHA-256 が固定の値と違う`: 取った物は消してある。固定の値を手で合わせて通さない。資産が差し替わっていないかを確かめ、報告する。
+- 取り消し: `.jai-sdk/` を消す（JAI だけが使えなくなる）。
 
 ## 1.5 JAI の SDK の版を上げる（jai-tui の新しい版へ追従する）
 
-release の前に、develop の最新を取った clone の root で 1 回流す。質問はしない。結果は 3 通りで、どれでも次の節へ進む。
+release の前に、develop の最新を取った clone の root で 1 回流す（`bun install` → `(cd packages/protocol && npm run build)` → `bun install` の後）。質問はしない。結果がどれでも、次の節へ進む。
 
 ```bash
 # release: jai-sdk-update
 (
 set -u
-export JAI_NPM_TOKEN=${JAI_NPM_TOKEN:-$(gh auth token)}
-[ "$(curl -s -m 30 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $JAI_NPM_TOKEN" https://npm.pkg.github.com/@jai-tools%2fagent-sdk)" = 200 ] || { echo 'jai-sdk: registry を読めない（今の版のまま release する）'; exit 0; }
-(cd packages/center && bun update @jai-tools/agent-sdk) || { echo 'jai-sdk: NG（bun update が失敗。今の版のまま release する）'; git checkout -- bun.lock packages/center/package.json; exit 0; }
-if git diff --quiet -- bun.lock packages/center/package.json; then echo 'jai-sdk: 新しい版は無い'; exit 0; fi
-if (cd packages/center && npm run typecheck && node --import tsx --test test/jai-*.test.ts test/session-agent-option.test.ts test/agent-store.test.ts); then echo 'jai-sdk: OK（下の commit と push をする）'; else git checkout -- bun.lock packages/center/package.json; bun install; echo 'jai-sdk: NG（lock を戻した。今の版のまま release する）'; fi
+L=scripts/jai-sdk.lock.json
+REPO=$(jq -r .repo "$L"); NOW=$(jq -r .version "$L")
+NEW=$(gh release view -R "$REPO" --json tagName --jq .tagName 2>/dev/null | sed 's/^v//')
+[ -n "$NEW" ] || { echo 'jai-sdk: Release を読めない（今の版のまま release する）'; exit 0; }
+[ "$(printf '%s\n%s\n' "$NOW" "$NEW" | sort -V | tail -1)" != "$NOW" ] || { echo 'jai-sdk: 新しい版は無い'; exit 0; }
+case "$NEW" in 0.1.*) ;; *) echo "jai-sdk: $NEW は範囲（0.1.x）の外。自動では上げない（今の版のまま release する）"; exit 0;; esac
+SUM=$(gh release view "v$NEW" -R "$REPO" --json assets --jq ".assets[]|select(.name==\"jai-tools-agent-sdk-$NEW.tgz\")|.digest" | sed 's/^sha256://')
+[ "${#SUM}" = 64 ] || { echo "jai-sdk: v$NEW に SDK の資産か SHA-256 が無い（今の版のまま release する）"; exit 0; }
+cp "$L" "$L.old"
+jq --arg v "$NEW" --arg s "$SUM" '.version=$v|.sha256=$s' "$L.old" > "$L"
+if node scripts/jai-sdk.mjs && (cd packages/center && npm run typecheck && node --import tsx scripts/jai-sdk-check.ts && node --import tsx --test test/jai-*.test.ts test/session-agent-option.test.ts test/agent-store.test.ts); then rm "$L.old"; echo "jai-sdk: OK（$NOW → $NEW。下の commit と push をする）"; else mv "$L.old" "$L"; echo 'jai-sdk: NG（固定を戻した。今の版のまま release する）'; fi
 )
 ```
 
-- `registry を読めない`: 何もしない。mac200 の `koube` ではこれが出る（正常）。SDK の版を上げるのは GitHub Packages を読める利用者が行い、上げた後に 1.4 節の置き直しをする。
-- `新しい版は無い`: 何もしない。
-- `OK`: `git commit -m 'jai sdk を上げる' bun.lock packages/center/package.json` → `git push origin develop` をしてから 2 節へ。
-- `NG`: lock は戻っている。そのまま 2 節へ進み、落ちた出力を報告に書く。
-- この block は 2026-12-20 時点で流していない（書いた Mac の token が GitHub Packages を読めない）。`bun update` が範囲（`^0.1.13`）の中だけで上げる事も、流して確かめてはいない。
+- `Release を読めない`・`新しい版は無い`・`範囲の外`: 何もしない。
+- `OK`: `git commit -m 'jai sdk を上げる' scripts/jai-sdk.lock.json` → `git push origin develop` をしてから 2 節へ。
+- `NG`: 固定は戻っている。そのまま 2 節へ進み、落ちた出力を報告に書く。
+- `scripts/jai-sdk-check.ts` は、SDK の宣言と center の自前の型（`packages/center/src/agents/jai/sdk-types.ts`）のずれ、SDK の import と addon の読み込み、`model-catalog.json` の形を見る（モデルへは問い合わせない）。
 
 ## 2. 出す中身を決める
 
@@ -137,7 +139,7 @@ git ls-remote origin refs/heads/develop refs/heads/main refs/tags/v0.1.116
 
 ## 9. 確かめていない事（2026-12-20）
 
-- JAI の SDK への載せ替えの後の release の通し（preflight の GitHub Packages の行、dry-run、`tauri build` で出来た app の `Contents/Resources/jai-sdk/`）は流していない。書いた Mac（`MacBook-Pro2023`）の token が GitHub Packages を読めない為。1.5 節の block も流していない。
+- SDK の取り方を `scripts/jai-sdk.mjs` に替えた後の release の通し（`release.sh` の dry-run、`tauri build` で出来た app の `Contents/Resources/jai-sdk/`）は流していない。確かめたのは、SDK の取得（gh・手元の tgz）、`build:bin`・`build:sidecar`、出来た binary の実行子から SDK と addon を読む所まで（mac200、2026-12-20）。
 - `release.sh` の `--no-swap` の分岐と、証明書つきの署名の段は、dry-run では通らないので、この整備の中では流していない（`bash -n` と dry-run の通しまで）。
 - 0.1.112・0.1.113 を出した Mac と、その署名が証明書つきか。
 - 自己署名の証明書で、ローカルネットワークの許可が更新をまたいで保たれるか（`desktop-signing.md` の 3 節）。
@@ -145,6 +147,7 @@ git ls-remote origin refs/heads/develop refs/heads/main refs/tags/v0.1.116
 ## 関係する file
 
 - `packages/desktop/scripts/release-preflight.sh`: 流す Mac の条件を見る。
+- `scripts/jai-sdk.mjs`・`scripts/jai-sdk.lock.json`: JAI の SDK の取得と、版と SHA-256 の固定。
 - `packages/desktop/scripts/release.sh`: release の本体。
 - `packages/desktop/scripts/bundle-center-app.sh`・`make-latest-json.sh`・`publish-cask.sh`: `release.sh` が呼ぶ。
 - `docs/ops/desktop-signing.md`: 署名の証明書。
