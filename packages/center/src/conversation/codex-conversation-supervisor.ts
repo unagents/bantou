@@ -9,6 +9,7 @@
  *   permission mode → codex の approvalPolicy・sandbox（次の turn/start に載せる。`PERMISSION_MODE_TO_CODEX`）。
  *   会話の本文は log に出さない。
  */
+import { PERMISSION_MODE_TO_CODEX } from "@agent-hand/bantou-agent-plugins/codex";
 import { ASK_ANSWER_LISTS, type AskBroker, type AskReply } from "./ask-broker.js";
 import { withPathText, type UserAttachment } from "./attachment-input.js";
 import {
@@ -34,16 +35,8 @@ import type { SupervisorState, SupervisorStartResult } from "./conversation-supe
 
 export type { SupervisorState, SupervisorStartResult };
 
-/**
- * claude の permission mode → codex の approvalPolicy・sandbox。無い mode は unsupported。
- * claude の default は編集もコマンドも問うので、codex では問いの多い untrusted に寄せる。acceptEdits（編集は問わない）は on-request。
- */
-export const PERMISSION_MODE_TO_CODEX: Record<string, { approvalPolicy: AskForApproval; sandbox: SandboxMode }> = {
-  default: { approvalPolicy: "untrusted", sandbox: "workspace-write" },
-  acceptEdits: { approvalPolicy: "on-request", sandbox: "workspace-write" },
-  plan: { approvalPolicy: "on-request", sandbox: "read-only" },
-  bypassPermissions: { approvalPolicy: "never", sandbox: "danger-full-access" },
-};
+/** claude の permission mode → codex の approvalPolicy・sandbox。実体は agent-plugins/src/codex/launch.ts。 */
+export { PERMISSION_MODE_TO_CODEX };
 
 /**
  * turn/start の sandboxPolicy（generate-ts 0.177.4 の SandboxPolicy の全 field）。
