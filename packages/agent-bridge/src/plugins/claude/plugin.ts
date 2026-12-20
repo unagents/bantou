@@ -90,6 +90,9 @@ export function toRunResult(r: ClaudeRunResult): RunResult {
   };
 }
 
+/** 中止の時、SIGTERM の後に SIGKILL を送るまでの猶予（ms）。 */
+export const WORKER_STOP_GRACE_MS = 3000;
+
 function workerHandle(req: RunRequest, signal: AbortSignal, find: () => Promise<string | null>): AgentHandle {
   const q: RuntimeEvent[] = [];
   let wake: (() => void) | null = null;
@@ -104,7 +107,13 @@ function workerHandle(req: RunRequest, signal: AbortSignal, find: () => Promise<
   /** 終端 run_end は ended で 1 回に絞る（abort・close・時間切れ・自然の終わりが競り合っても 1 回）。 */
   const stop = () => {
     closed = true;
-    if (child) killGroup(child, "SIGKILL", { mode: "strict" });
+    // 中止（abort・close）は SIGTERM → 猶予 → SIGKILL（server が今まで行っていた止め方。応じる子は即終わる）
+    const c = child;
+    if (c) {
+      try { killGroup(c, "SIGTERM", { mode: "strict" }); } catch { /* 終わっている */ }
+      const t = setTimeout(() => { try { killGroup(c, "SIGKILL", { mode: "strict" }); } catch { /* 終わっている */ } }, WORKER_STOP_GRACE_MS);
+      t.unref?.();
+    }
     push({ kind: "run_end", result: { outcome: "cancelled" } });
     wake?.(); wake = null;
   };

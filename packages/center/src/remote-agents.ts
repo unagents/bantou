@@ -1,7 +1,8 @@
 import { checkAgentSelection, isValidModelId, isValidPluginId } from "@agent-hand/bantou-protocol";
 import type { AgentSelection } from "@agent-hand/bantou-protocol";
 import type { KnownServerInfo, ServerCapabilityEntry, ServerLink } from "./server-link.js";
-import type { RemoteAgentRef, SessionManager } from "./sessions.js";
+import { brief, isPlainName, NAME_MAX, type RemoteAgentItem, type RemoteAgentRecord, type RemoteAgentRef } from "./remote-agent-record.js";
+import type { SessionManager } from "./sessions.js";
 
 /**
  * リモートの Server で動かすエージェントとモデルの選択（session × server）。保存と、起動の直前の照合。
@@ -10,14 +11,15 @@ import type { RemoteAgentRef, SessionManager } from "./sessions.js";
 
 /** 今の能力で照らした結果。usable 以外は起動を送らない。 */
 export type JudgedState = "usable" | "unreachable" | "unsupported-server" | "unknown-plugin" | "unknown-model";
-/** 保存した選択の、表示の状態。照らした結果に、out-of-scope（session の servers の範囲の外。聞かない）と checking（聞いている途中）が加わる。 */
-export type RemoteAgentState = JudgedState | "out-of-scope" | "checking";
+/** 保存した選択の、表示の状態。照らした結果に、out-of-scope（session の servers の範囲の外。聞かない）・checking（聞いている途中）・unreadable（記録を読めないので起動を止めている。聞かない）が加わる。 */
+export type RemoteAgentState = JudgedState | "out-of-scope" | "checking" | "unreadable";
 /** 起動・保存を断る理由の種類。 */
-export type RemoteAgentRefusalKind = Exclude<JudgedState, "usable"> | "out-of-scope" | "model-conflict" | "settings-changed";
+export type RemoteAgentRefusalKind = Exclude<JudgedState, "usable"> | "out-of-scope" | "model-conflict" | "settings-changed" | "unreadable";
 
 export class RemoteAgentRefusal extends Error {
-  constructor(readonly kind: RemoteAgentRefusalKind, message: string) {
-    super(`[${kind}] ${message}`);
+  /** text = 種類の印の付かない文。 */
+  constructor(readonly kind: RemoteAgentRefusalKind, readonly text: string) {
+    super(`[${kind}] ${text}`);
     this.name = "RemoteAgentRefusal";
   }
 }
@@ -30,6 +32,22 @@ const checkingText = (server: string): string => `server「${server}」に今の
 /** why = server-link が返す本当の訳（時間切れ・broker に居ない・別の host に同じ名前が在る など）。 */
 const unknownText = (server: string, why: string): string => `server「${server}」の今の能力が分からない: ${why}`;
 const outOfScopeText = (server: string): string => `server「${server}」は、この session の「使う server」の範囲（settings.servers）の外に在る。この server へは送れない（範囲に戻すか、選択を消す）`;
+
+const NAMELESS_ROW_TEXT = "この session のエージェントの選択の記録に、どの server の物か読めない物が在る。黙って Claude を起動しないように、この session からはどの server にも送らない。この行を消すと直る";
+const namelessText = (server: string): string => `この session のエージェントの選択の記録に、どの server の物か読めない記録が在るので、server「${server}」にも送らない（黙って Claude を起動しない）。設定の画面で、server の名前の無い行を消すと直る`;
+const brokenText = (server: string, why: "shape" | "duplicate"): string =>
+  `server「${server}」のエージェントの選択の記録${why === "duplicate" ? "が 2 つ以上在る（どちらを使うか決められない）" : "を読めない"}。黙って Claude を起動しないように、この server には送らない。設定の画面で、この server の選択を選び直すか、消すと直る`;
+
+/** 選択か、読めない記録を 1 つでも持つか（持たない session の起動は、今までと同じ道を通る）。 */
+export const hasSelection = (rec: RemoteAgentRecord): boolean => rec.nameless || rec.items.length > 0;
+
+/** 起動の前に、server（登録の名前）の保存した選択を引く。無ければ undefined。読めない記録が在れば RemoteAgentRefusal を投げる（「無し」と見ない）。 */
+export function selectionIn(rec: RemoteAgentRecord, server: string): RemoteAgentRef | undefined {
+  if (rec.nameless) throw new RemoteAgentRefusal("unreadable", namelessText(brief(server)));
+  const item = rec.items.find((i) => i.server === server);
+  if (item !== undefined && item.ref === undefined) throw new RemoteAgentRefusal("unreadable", brokenText(server, item.why));
+  return item?.ref;
+}
 
 /**
  * server の今の答えで選択を照らす。保存・表示・起動の直前の全部がこれを使う。
@@ -72,19 +90,20 @@ export interface RemoteAgentServerView extends ServerCapabilityEntry {
 export interface RemoteAgents {
   /** 使える Server の一覧と能力と状態（表示の為の読み。答えの遅い server は checking で先に返す）。 */
   servers(): Promise<{ brokerError: string | null; servers: RemoteAgentServerView[] }>;
-  /** session の保存した選択と、今の状態（選択の在る、範囲の中の server だけに聞く。答えの遅い server は checking で先に返す）。 */
+  /**
+   * session の保存した選択と、今の状態（選択の在る、範囲の中の server だけに聞く。答えの遅い server は checking で先に返す）。
+   * 読めない記録は unreadable の行（pluginId・modelId は空）で出す。どの server の物か読めない物は先頭の server が空の行で、在る間はほかの行も全部 unreadable（送れないので usable と見せない）。
+   */
   statuses(session: string): Promise<RemoteAgentStatus[]>;
   /** 今の能力で照らして保存する。断る時は RemoteAgentRefusal（保存しない）。 */
   save(session: string, server: string, pluginId: string, modelId: string): Promise<RemoteAgentStatus[]>;
-  /** 消す（無ければ何もしない）。 */
+  /** 消す（無ければ何もしない）。server が空文字 = どの server の物か読めない記録を消す。 */
   remove(session: string, server: string): Promise<RemoteAgentStatus[]>;
-  /** 起動の直前の選択（無ければ undefined）。 */
-  selectionOf(session: string, server: string): RemoteAgentRef | undefined;
 }
 
 export function createRemoteAgents(opts: {
   link: Pick<ServerLink, "freshServerInfo" | "listCapabilities">;
-  sessions: Pick<SessionManager, "remoteAgentsOf" | "setRemoteAgent" | "serversOf">;
+  sessions: Pick<SessionManager, "remoteAgentRecordOf" | "remoteAgentsOf" | "setRemoteAgent" | "serversOf">;
   /** statuses を途中（checking など）で返した session の、残りの照合が済んで状態が変わった時に呼ぶ（画面はもう一度読む）。 */
   onSettled?: (session: string) => void;
 }): RemoteAgents {
@@ -115,11 +134,20 @@ export function createRemoteAgents(opts: {
     settled.add(session);
   };
   const statuses = async (session: string): Promise<RemoteAgentStatus[]> => {
-    const refs = sessions.remoteAgentsOf(session).map((ref) => ({ ref, asked: inScope(session, ref.server) }));
-    const ask = refs.filter((r) => r.asked).map((r) => r.ref.server);
+    const rec = sessions.remoteAgentRecordOf(session);
+    const unreadable = (i: RemoteAgentItem, message: string): RemoteAgentStatus => ({ server: i.server, pluginId: i.ref?.pluginId ?? "", modelId: i.ref?.modelId ?? "", state: "unreadable", message });
+    if (rec.nameless) return [{ server: "", pluginId: "", modelId: "", state: "unreadable", message: NAMELESS_ROW_TEXT }, ...rec.items.map((i) => unreadable(i, i.ref === undefined ? brokenText(i.server, i.why) : namelessText(i.server)))];
+    const ask = rec.items.filter((i) => i.ref !== undefined && inScope(session, i.server)).map((i) => i.server);
     const list = ask.length > 0 ? await link.listCapabilities({ servers: ask }) : undefined;
     void list?.later?.then((changed) => changed && tellSettled(session));
-    return refs.map(({ ref, asked }) => (asked ? statusOfRef(ref, list?.servers.find((e) => e.name === ref.server)) : { ...ref, state: "out-of-scope", message: outOfScopeText(ref.server) }));
+    return rec.items.map((i) => {
+      if (i.ref === undefined) return unreadable(i, brokenText(i.server, i.why));
+      return ask.includes(i.server) ? statusOfRef(i.ref, list?.servers.find((e) => e.name === i.server)) : { ...i.ref, state: "out-of-scope", message: outOfScopeText(i.server) };
+    });
+  };
+  /** 画面・GraphQL から渡された名前。渡された文字は、文にも log にも載せない。 */
+  const checkName = (what: string, v: string): void => {
+    if (!isPlainName(v)) throw new Error(`${what} が不正（1〜${NAME_MAX} 文字。制御文字は不可）`);
   };
   const serverMessage = (e: ServerCapabilityEntry): string | null => {
     switch (e.state) {
@@ -140,7 +168,8 @@ export function createRemoteAgents(opts: {
     },
     statuses,
     async save(session, server, pluginId, modelId) {
-      if (server.length === 0 || server.includes("\0")) throw new Error("server が不正（空・NUL 文字は不可）");
+      checkName("session", session);
+      checkName("server", server);
       if (!isValidPluginId(pluginId)) throw new Error("pluginId が不正");
       if (!isValidModelId(modelId)) throw new Error("modelId が不正");
       assertInScope(session, server);
@@ -152,9 +181,10 @@ export function createRemoteAgents(opts: {
       return statuses(session);
     },
     async remove(session, server) {
+      checkName("session", session);
+      if (server !== "") checkName("server", server);
       await sessions.setRemoteAgent(session, server, null);
       return statuses(session);
     },
-    selectionOf: (session, server) => sessions.remoteAgentsOf(session).find((r) => r.server === server),
   };
 }

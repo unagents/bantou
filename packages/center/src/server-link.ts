@@ -105,8 +105,8 @@ export interface KnownServerInfo extends ServerInfoReply {
   capabilitiesUnreadable?: true;
 }
 
-/** server の名前が今指す相手（broker の登録の id）。ok:false の why = 決まらない本当の訳（利用者に出す文の一部）。 */
-export type ServerPeer = { ok: true; peerId: string } | { ok: false; why: string };
+/** server の名前が今指す相手（broker の登録の id）。ok:false の why = 決まらない本当の訳（利用者に出す文の一部）。absent = broker には聞けて、表に居ない。 */
+export type ServerPeer = { ok: true; peerId: string } | { ok: false; why: string; absent?: true };
 /** server-info を今聞いた結果。peerId = 聞いた相手で、答えた相手（答えは、聞いた相手の id からの物だけを受ける）。why = 答えを得られない本当の訳。 */
 export type ServerAnswer = { ok: true; peerId: string; info: KnownServerInfo } | { ok: false; why: string };
 
@@ -162,6 +162,8 @@ export interface ServerLink {
   freshServerInfo(server: string, timeoutMs?: number): Promise<ServerAnswer>;
   /** server の名前が今指す相手（投げない）。照らした後に、同じ相手のままかを見る。 */
   peerOf(server: string): Promise<ServerPeer>;
+  /** server（登録の名前か、登録の id）を、登録の名前と、その名前が今指す相手に直す（投げない）。起動の選択は名前で持つので、選択を引く前に通す。名前が同じ登録が在れば、id より先に見る（送る時の解決と同じ順）。 */
+  targetOf(server: string): Promise<{ ok: true; name: string; peerId: string } | Extract<ServerPeer, { ok: false }>>;
   /**
    * 表示の為の能力の一覧（2.5.0）。起動・保存の照合には使わない。servers を渡すとその server だけに聞く。
    * 同じ相手への同時の問いは 1 つにまとめ、済んだ答えは DISPLAY_KEEP_MS の間は聞き直さない（相手が入れ替われば id が違うので聞く）。
@@ -303,6 +305,10 @@ function isNewerPeer(p: { id: string; registered_at?: string }, mark?: PeerMark)
   if (mark.exclude.has(p.id)) return false;
   return mark.since === undefined || p.registered_at === undefined || p.registered_at >= mark.since;
 }
+
+/** broker に繋がらない・答えが返らない error か（messenger の client が投げる node・bun の生の文）。 */
+const NO_BROKER = /\bE(CONN\w+|TIMEDOUT|HOSTUNREACH|NETUNREACH|NOTFOUND|AI_AGAIN|PIPE)\b|fetch failed|unable to connect|failed to connect|request timeout|socket (hang up|connection)|malformed HTTP/i;
+export const NO_BROKER_TEXT = "broker（agent-messenger）に繋がらない";
 
 /** broker が名前の重複で送信を断った error か（実物の文 `Name "<to>" is ambiguous`）。 */
 export function isAmbiguous(e: unknown): boolean {
@@ -513,15 +519,27 @@ export function createServerLink(opts: {
     log(`指示送信: to=${server}${to !== server ? `（${to}）` : ""} ${message.callType}/${message.order}`);
   };
 
+  /** 最後に log に出した、broker に繋がらない生の文（表示の読み直しのたびに同じ log を繰り返さない。繋がれば忘れる）。 */
+  let noBrokerLogged: string | undefined;
+  /** 利用者に出す訳。broker に繋がらない時の生の文は、分かる文に替えて log に残す。 */
+  const whyOf = (e: unknown): string => {
+    const raw = e instanceof Error ? e.message : String(e);
+    if (!NO_BROKER.test(raw)) return raw;
+    if (noBrokerLogged !== raw) log(`${NO_BROKER_TEXT}: ${raw}`);
+    noBrokerLogged = raw;
+    return NO_BROKER_TEXT;
+  };
   /** broker の表の全部の登録（自分は除く。protocol では絞らない）。聞けない時は error に訳。 */
   const peersNow = async (): Promise<{ peers: LinkPeer[]; error: null } | { peers: null; error: string }> => {
     try {
       const c = clientOrThrow();
       if (!c.listPeers) return { peers: null, error: "broker に聞けない: broker が peer の列挙に対応していない" };
       const own = c.peer?.id ?? null;
-      return { peers: (await c.listPeers("all")).filter((p) => p.id !== own), error: null };
+      const peers = (await c.listPeers("all")).filter((p) => p.id !== own);
+      noBrokerLogged = undefined;
+      return { peers, error: null };
     } catch (e) {
-      return { peers: null, error: `broker に聞けない: ${e instanceof Error ? e.message : String(e)}` };
+      return { peers: null, error: `broker に聞けない: ${whyOf(e)}` };
     }
   };
   /** server の名前が指す相手。名前のまま送る逃げ道は無い（どの相手か決まらなければ ok:false）。 */
@@ -529,7 +547,7 @@ export function createServerLink(opts: {
     if (now.error !== null) return { ok: false, why: now.error };
     try {
       const hit = pickPeer(server, now.peers.filter((p) => p.name === server), log);
-      return hit ? { ok: true, peerId: hit.id } : { ok: false, why: "broker（agent-messenger）の表に居ない（止まっている・一時的に外れている・名前が変わった、のどれか）" };
+      return hit ? { ok: true, peerId: hit.id } : { ok: false, why: "broker（agent-messenger）の表に居ない（止まっている・一時的に外れている・名前が変わった、のどれか）", absent: true };
     } catch (e) {
       return { ok: false, why: e instanceof Error ? e.message : String(e) };
     }
@@ -549,8 +567,8 @@ export function createServerLink(opts: {
       answer = info ? { ok: true, peerId, info } : { ok: false, why: `server-info の答えが ${Math.round(timeoutMs / 1000)} 秒の内に無い（切れている・時間切れ）` };
     } catch (e) {
       w.cancel();
-      answer = { ok: false, why: `server-info を送れない: ${e instanceof Error ? e.message : String(e)}` };
-      log(`server-info: 送れない to=${server} ${answer.why}`);
+      log(`server-info: 送れない to=${server} ${e instanceof Error ? e.message : String(e)}`);
+      answer = { ok: false, why: `server-info を送れない: ${whyOf(e)}` };
     }
     answered.set(peerId, { at: clock.now(), answer });
     return answer;
@@ -697,6 +715,12 @@ export function createServerLink(opts: {
       return at.ok ? askPeer(server, at.peerId, timeoutMs) : at;
     },
     peerOf: async (server) => locate(server, await peersNow()),
+    async targetOf(server) {
+      const now = await peersNow();
+      const named = now.peers?.some((p) => p.name === server) ? server : now.peers?.find((p) => p.id === server)?.name || server;
+      const at = locate(named, now);
+      return at.ok ? { ok: true, name: named, peerId: at.peerId } : at;
+    },
     async listCapabilities(o = {}) {
       const [now, live] = await Promise.all([peersNow(), o.servers === undefined ? connectedNames() : undefined]);
       const names = o.servers !== undefined ? [...new Set(o.servers)] : [...new Set([...(live?.names ?? []), ...infos.keys()])].sort();

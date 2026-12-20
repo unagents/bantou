@@ -5,8 +5,10 @@
  * The state of a saved selection, checked against the Server's capabilities now. Only `usable` is sent.
  * `out-of-scope` = the Server is outside the session's `settings.servers` (not asked, cannot be sent) / `checking` = the Server has not answered yet
  * (returned early so that one silent Server does not hold the others): `sessionsChanged` (reason `changed`) tells when it is settled, then read again.
+ * `unreadable` = the saved record cannot be read (or there are two for one Server), so launches are refused: `pluginId` / `modelId` may be empty; save that Server again or remove it.
+ * A row whose `server` is an empty string = a record whose Server cannot be read: every row of the session is `unreadable` until it is removed (removeRemoteAgent with an empty `server`).
  */
-export type RemoteAgentState = "usable" | "unreachable" | "unsupported-server" | "unknown-plugin" | "unknown-model" | "out-of-scope" | "checking";
+export type RemoteAgentState = "usable" | "unreachable" | "unsupported-server" | "unknown-plugin" | "unknown-model" | "out-of-scope" | "checking" | "unreadable";
 
 /**
  * `known` = capabilities listed / `unsupported` = a selection cannot be sent (answered without them, or with ones this Center cannot read; do not judge by `version`) /

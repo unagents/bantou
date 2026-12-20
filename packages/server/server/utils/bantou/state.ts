@@ -1,8 +1,9 @@
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { isCenterEndpoint, isSchemaDiscovery, isWorkerArgs, type CenterEndpoint, type SchemaDiscovery } from "@agent-hand/bantou-protocol";
-import { capDir, capStateFile, isValidCapName, isValidWorkerId, workerDir } from "./paths";
+import { isCenterEndpoint, isSchemaDiscovery, isWorkerArgs, parseAgentSelection, type AgentSelection, type CenterEndpoint, type SchemaDiscovery } from "@agent-hand/bantou-protocol";
+const isAgentSelection = (v: unknown): v is AgentSelection => parseAgentSelection(v).ok;
+import { capDir, capPluginStateFile, capStateFile, isValidCapName, isValidWorkerId, workerDir } from "./paths";
 
 /**
  * worker の記録。cap ごとに 1 file（<workspace>/<cap の名前>/state.json）に並べる。書くのも読むのも server。
@@ -26,6 +27,10 @@ export interface WorkerState {
   model?: string;
   /** launch の workerArgs（reply の起こし直しで同じ引数を付ける）。launch に無ければ無し。 */
   worker_args?: string[];
+  /** launch の agentSelection（2.5.0。版・pluginId・modelId・空の option）。無ければ旧い形（Claude の model / worker_args）。旧い記録は読み替えない。旧い版の server は無視して読める。 */
+  agent_selection?: AgentSelection;
+  /** provider 側の会話の id（再開に使う。無ければ session_id）。 */
+  provider_session_id?: string;
   last_started_at: string | null;
   last_finished_at: string | null;
 }
@@ -39,6 +44,8 @@ export interface WorkerHit {
 
 const isString = (v: unknown): v is string => typeof v === "string" && v.length > 0;
 const isNullableString = (v: unknown): v is string | null => v === null || typeof v === "string";
+
+const isPluginRecord = (st: WorkerState): boolean => st.agent_selection !== undefined && st.agent_selection.pluginId !== "claude";
 
 /** 記録 1 つの形を確かめる。合わなければ undefined。 */
 export function parseWorkerState(d: unknown): WorkerState | undefined {
@@ -54,6 +61,8 @@ export function parseWorkerState(d: unknown): WorkerState | undefined {
     (o.model !== undefined && !isString(o.model)) ||
     (o.worker_args !== undefined && !isWorkerArgs(o.worker_args)) ||
     (o.schema !== undefined && !isSchemaDiscovery(o.schema)) ||
+    (o.agent_selection !== undefined && !isAgentSelection(o.agent_selection)) ||
+    (o.provider_session_id !== undefined && !isString(o.provider_session_id)) ||
     !isNullableString(o.last_started_at) ||
     !isNullableString(o.last_finished_at)
   ) {
@@ -69,6 +78,8 @@ export function parseWorkerState(d: unknown): WorkerState | undefined {
     ...(o.schema !== undefined ? { schema: o.schema } : {}),
     ...(o.model !== undefined ? { model: o.model } : {}),
     ...(o.worker_args !== undefined ? { worker_args: o.worker_args } : {}),
+    ...(o.agent_selection !== undefined ? { agent_selection: o.agent_selection } : {}),
+    ...(o.provider_session_id !== undefined ? { provider_session_id: o.provider_session_id } : {}),
     last_started_at: o.last_started_at,
     last_finished_at: o.last_finished_at,
   };
@@ -101,15 +112,15 @@ export function createStateStore(workspace: string, log: (msg: string) => void =
   const books = new Map<string, Promise<CapBook>>();
 
   const loadBook = async (capName: string): Promise<CapBook> => {
-    const path = capStateFile(capDir(workspace, capName));
     const records = new Map<string, WorkerState>();
-    let raw: string | undefined;
-    try {
-      raw = await readFile(path, "utf8");
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw new Error(`state を読めない: ${path} (${(e as Error).message})`);
-    }
-    if (raw !== undefined) {
+    for (const path of [capStateFile(capDir(workspace, capName)), capPluginStateFile(capDir(workspace, capName))]) {
+      let raw: string | undefined;
+      try {
+        raw = await readFile(path, "utf8");
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw new Error(`state を読めない: ${path} (${(e as Error).message})`);
+      }
+      if (raw === undefined) continue;
       let list: unknown[] = [];
       try {
         const d = JSON.parse(raw) as { workers?: unknown } | null;
@@ -144,9 +155,9 @@ export function createStateStore(workspace: string, log: (msg: string) => void =
     return p;
   };
 
-  const write = async (capName: string, text: string): Promise<void> => {
+  const write = async (capName: string, plugin: boolean, text: string): Promise<void> => {
     const dir = capDir(workspace, capName);
-    const path = capStateFile(dir);
+    const path = plugin ? capPluginStateFile(dir) : capStateFile(dir);
     const tmp = join(dir, `.state.json.tmp-${process.pid}-${randomBytes(4).toString("hex")}`);
     try {
       await mkdir(dir, { recursive: true });
@@ -194,8 +205,10 @@ export function createStateStore(workspace: string, log: (msg: string) => void =
       const b = await book(capName);
       b.records.set(state.worker_id, { ...state });
       // 書く中身は、置き換えた時点のメモリの写し（後の put の写しが後に書かれる）
-      const text = JSON.stringify({ workers: [...b.records.values()] }, null, 2) + "\n";
-      const p = b.chain.then(() => write(capName, text));
+      // Claude の記録は今までの state.json、Claude 以外は別の plugin-state.json（前の版は後者を読まず・書き直さない）。書くのは変えた側の file だけ
+      const plugin = isPluginRecord(state);
+      const text = JSON.stringify({ workers: [...b.records.values()].filter((r) => isPluginRecord(r) === plugin) }, null, 2) + "\n";
+      const p = b.chain.then(() => write(capName, plugin, text));
       b.chain = p.catch(() => {});
       return p;
     },
