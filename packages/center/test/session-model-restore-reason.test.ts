@@ -125,6 +125,8 @@ test("D129 穴1: 断られた session を改名し、同じ名前で新しく作
   await b.mgr.update({ name: "s-broken", newName: "s-moved" } as never);
   await b.mgr.create({ name: "s-broken", path: join(dir, "ws", "s-again"), start: false } as never);
   assert.equal(get("s-broken")!.lastError, undefined, "同名の新しい session に古い理由が出ない");
+  // 改名は起動し直す（update の道は guardModel を通らない・今までの挙動）。止めた後は、改名先に今の記録の理由が出る
+  await b.mgr.stop("s-moved");
   assert.match(get("s-moved")?.lastError ?? "", BROKEN, "改名先は今の記録の理由");
 });
 
