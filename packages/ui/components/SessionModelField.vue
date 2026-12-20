@@ -32,6 +32,8 @@ watch(() => props.row?.agent, loadKinds);
 const kindModels = computed(() => (kinds.value ? kinds.value.find((k) => k.id === agentOf(props.row)) : undefined));
 const modelChoices = computed(() => (kinds.value === null ? null : (kindModels.value?.models ?? [])));
 const listReason = computed(() => listError.value ?? (kindModels.value && !kindModels.value.catalogAvailable ? (kindModels.value.catalogReason ?? "モデルの一覧を用意できません") : kinds.value && !kindModels.value ? "このエージェントの一覧がありません" : null));
+/** The listed name of a model id (the list this dialog chooses from); an id not on the list stays as it is. */
+const nameOf = (id: string | null | undefined): string | null | undefined => (id ? (kindModels.value?.models.find((m) => m.id === id)?.label ?? id) : id);
 const when = ref<"now" | "next">("next");
 const busy = ref(false);
 const error = ref<string | null>(null);
@@ -95,12 +97,12 @@ async function send(model: string | null, force = false) {
     // the center tells the launch's model (R20). An older one does not: back to the session's own or plain "default"
     effective.value = r.effectiveModel !== undefined ? r.effectiveModel : r.model;
     done.value = restart && r.modelRestarted === false
-      ? `model を ${modelLabel(r.model)} にした（保存は済み）。今は起こし直せない（${r.modelRestartReason ?? "理由不明"}）。次の起動から反映する`
+      ? `model を ${modelLabel(nameOf(r.model))} にした（保存は済み）。今は起こし直せない（${r.modelRestartReason ?? "理由不明"}）。次の起動から反映する`
       : restart
-      ? `model を ${modelLabel(r.model)} にして起こし直した`
+      ? `model を ${modelLabel(nameOf(r.model))} にして起こし直した`
       : running.value
-        ? `model を ${modelLabel(r.model)} にした（次の起動から反映）`
-        : `model を ${modelLabel(r.model)} にした（保存だけ。止まっている・眠っている session は次の起動から使う）`;
+        ? `model を ${modelLabel(nameOf(r.model))} にした（次の起動から反映）`
+        : `model を ${modelLabel(nameOf(r.model))} にした（保存だけ。止まっている・眠っている session は次の起動から使う）`;
     emit("updated");
   } catch (e) {
     // refused: the shown choice goes back to what the session has
@@ -145,7 +147,7 @@ async function send(model: string | null, force = false) {
         />
       </div>
     </UFormField>
-    <p v-if="supported && !modelLine" class="text-cork-muted text-xs" data-testid="settings-model-current">今: {{ modelLabel(current, current ? undefined : effective) }}</p>
+    <p v-if="supported && !modelLine" class="text-cork-muted text-xs" data-testid="settings-model-current">今: {{ modelLabel(nameOf(current), current ? undefined : effective) }}</p>
     <p v-if="modelLine" class="text-xs" :class="modelLine.unlisted ? 'text-cork-warning-text' : 'text-cork-muted'" data-testid="settings-model-current">今: {{ modelLine.text }}</p>
     <URadioGroup
       v-if="supported && running"

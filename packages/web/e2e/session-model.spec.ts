@@ -70,8 +70,17 @@ test.describe("phone: the session's model", () => {
     const d = page.getByRole("dialog").last();
     await d.getByTestId("settings-model-input-select").selectOption("opus");
     await d.getByTestId("settings-model-when").getByText("今すぐ起こし直して反映する").click();
+    // D92: the internal id ("opus") must never reach the dialog's text, not even for a moment
+    await page.evaluate(() => {
+      const w = window as unknown as { __seen: string[] };
+      w.__seen = [];
+      const dlg = document.querySelector('[role="dialog"]:last-of-type') ?? document.body;
+      const grab = () => { const t = (dlg as HTMLElement).innerText; if (/opus/.test(t)) w.__seen.push(t); };
+      new MutationObserver(grab).observe(document.body, { subtree: true, childList: true, characterData: true });
+    });
     await d.getByTestId("settings-model-save").click();
-    await expect(d.getByTestId("settings-model-done")).toContainText("opus");
+    await expect(d.getByTestId("settings-model-done")).toContainText("Opus");
+    expect(await page.evaluate(() => (window as unknown as { __seen: string[] }).__seen)).toEqual([]);
     expect(stack.mutations.filter((x) => x.name === "setSessionModel").map((x) => x.variables)).toEqual([{ name: "alpha", model: "opus", restart: true, interrupt: false }]);
     await expect(d.getByTestId("settings-model-current")).toContainText("Opus");
     await d.getByTestId("settings-model-default").click();
