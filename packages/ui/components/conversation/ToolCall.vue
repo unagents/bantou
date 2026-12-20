@@ -16,6 +16,8 @@ const resultMark = computed(() => (props.result ? truncationMarkOf(props.result)
 const input = computed(() => formatInput(props.call.input));
 const resultText = computed(() => (props.result ? resultTextOf(props.result.content) : ""));
 const head = computed(() => headLines(resultText.value));
+// remote_send を Center / Server が断った理由は、畳んだままでも読める（error の時だけ、先頭 3 行まで）。
+const reason = computed(() => (props.result?.isError && /remote_send$/.test(props.call.name) && !props.open ? resultText.value.split("\n").slice(0, 3).join("\n") : ""));
 const stateClass = computed(() => toolStateClassOf(state.value));
 </script>
 
@@ -27,6 +29,7 @@ const stateClass = computed(() => toolStateClassOf(state.value));
       <span v-if="callMark || resultMark" class="shrink-0 text-(--color-cork-muted)" data-testid="tool-call-truncated">{{ resultMark ?? callMark }}</span>
       <span class="shrink-0" :class="stateClass" data-testid="tool-call-state">{{ TOOL_STATE_LABEL[state] }}</span>
     </button>
+    <div v-if="reason" class="mt-0.5 line-clamp-3 whitespace-pre-wrap break-words pl-5 text-(--color-cork-danger-text)" data-testid="tool-call-reason">{{ reason }}</div>
     <div v-if="open" class="mt-1 space-y-1 border-l border-(--color-cork-elevated) pl-3">
       <div class="text-(--color-cork-muted)">入力<span v-if="callMark">（{{ callMark }}）</span></div>
       <pre class="max-h-96 overflow-auto whitespace-pre-wrap break-words font-mono" data-testid="tool-call-input">{{ input }}</pre>
