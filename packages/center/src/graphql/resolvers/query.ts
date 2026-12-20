@@ -5,6 +5,7 @@ import type { GraphqlContext } from "../context.js";
 import type { NamedAgent } from "../../named-agents.js";
 import type { AgentAuthView } from "../../agent-auth.js";
 import { listAgents, probeAgents } from "../../agents/registry.js";
+import { catalogFor } from "../../agent-catalogs.js";
 import { appVersion } from "../../version.js";
 import { SESSION_NAME } from "../../sessions.js";
 import { describeSystemInstructions } from "../../system-instructions.js";
@@ -24,7 +25,7 @@ export function namedAgentView(a: NamedAgent, sessions: string[], v: { version: 
     id: a.id, name: a.name, kind: a.kind, isDefault: a.isDefault, path: a.path ?? null, version: v.version, versionReason: v.versionReason, warning: v.warning ?? null,
     login: STATUS_TO_LOGIN[auth.status] ?? "UNKNOWN", sessions, sessionCount: sessions.length,
     loginStatus: auth.status, loginReason: auth.reason, loginExpiresAt: auth.expiresAt, loginHome: a.home === "terminal" ? "TERMINAL" : "OWN", loginMethod: method ?? (a.method ? a.method.toUpperCase() : a.home !== "terminal" && auth.pastedToken ? "TOKEN" : null), checkedAt: auth.checkedAt,
-    color: a.color, isNewSessionDefault: a.isNewSessionDefault,
+    color: a.color, isNewSessionDefault: a.isNewSessionDefault, defaultModelId: a.defaultModelId ?? null,
   };
 }
 
@@ -61,7 +62,10 @@ export const queryResolvers: Record<string, Resolver> = {
 
   agents: async () => {
     await probeAgents();
-    return listAgents();
+    return listAgents().map((a) => {
+      const cat = catalogFor(a.id);
+      return { ...a, models: (cat?.models ?? []).map((m) => ({ id: m.id, label: m.label })), recommendedModelId: cat?.recommendedModelId ?? null, catalogAvailable: cat !== null, catalogReason: cat ? null : "モデルの一覧を用意できない（選べない）" };
+    });
   },
 
   session: (_p, args, { services }) => services.sessions.list().find((s) => s.name === args.name) ?? null,

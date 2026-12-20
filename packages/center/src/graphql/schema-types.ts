@@ -156,6 +156,8 @@ export const typeDefs = /* GraphQL */ `
     color: String!
     """ 0.1.112: 「新しい session の既定」の行（全体で 1 つか無し）。 """
     isNewSessionDefault: Boolean!
+    """ この agent の既定のモデル（catalog の id）。null = モデル未定（catalog が得られていない。次の起動で埋める）。 """
+    defaultModelId: String
   }
 
   enum AgentLoginStatus { SIGNED_IN NEEDS_LOGIN CHECKING UNAVAILABLE IN_PROGRESS }
@@ -219,6 +221,19 @@ export const typeDefs = /* GraphQL */ `
     options: [AgentOption!]!
     """ 画面上の login を bantou から扱う種類か。false の種類は、画面が login の段と button を出さない。 """
     login: Boolean!
+    """ 選べるモデルの一覧（catalog。無ければ空）。 """
+    models: [AgentModel!]!
+    """ 推奨のモデルの id（catalog が無ければ null）。 """
+    recommendedModelId: String
+    """ モデルの一覧を用意できるか。false の種類は定義を作れない（catalog_unavailable）。 """
+    catalogAvailable: Boolean!
+    """ catalogAvailable が false の理由。 """
+    catalogReason: String
+  }
+
+  type AgentModel {
+    id: String!
+    label: String!
   }
 
   """ session のエージェントごとの設定の 1 項目の今の値。 """
