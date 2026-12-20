@@ -440,6 +440,13 @@ export function createAgentDeleteHandover(deps: HandoverDeps) {
         await drive(j, e);
         resumed.push(e.agentId);
       }
+      // 起動時は turn が動いていない: 保留（deferred）を今の既定へ移す（旧い定義で session を起こさない）
+      for (const e of Object.values(loadJournal().entries)) {
+        if (e.op !== "remove" || e.state !== "agent_removed") continue;
+        for (const n of [...e.plan.deferred]) {
+          try { await applyDeferredIn(n); } catch (err) { if (err instanceof HandoverBlockedError) throw err; log(`保留の移しに失敗（次の送信で再試行）: ${n} ${err instanceof Error ? err.message : String(err)}`); }
+        }
+      }
       return { resumed, blocked: null };
     }).catch((e) => {
       if (e instanceof HandoverBlockedError) return { resumed: [], blocked: e.message };
@@ -452,7 +459,10 @@ export function createAgentDeleteHandover(deps: HandoverDeps) {
    * 旧い定義の情報は journal に在るので、実行中の間も失わない。移し終えて deferred が空になれば資格情報の掃除をする。
    */
   async function applyDeferred(sessionName: string): Promise<{ applied: boolean; reason?: string }> {
-    return guard(async () => {
+    return guard(() => applyDeferredIn(sessionName));
+  }
+  async function applyDeferredIn(sessionName: string): Promise<{ applied: boolean; reason?: string }> {
+    {
       const j = loadJournal();
       const e = Object.values(j.entries).find((x) => x.op === "remove" && x.plan.deferred.includes(sessionName));
       if (!e) return { applied: false, reason: "移しの保留は無い" };
@@ -469,7 +479,7 @@ export function createAgentDeleteHandover(deps: HandoverDeps) {
       }
       await finishRemoval(j, e);
       return { applied: true };
-    });
+    }
   }
 
   /** 最初の定義の追加の時（行が 1 件だけの時）、unassignedBy の在る session だけを新しい定義へ移す（journal を通す）。 */

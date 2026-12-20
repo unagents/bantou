@@ -508,7 +508,10 @@ export function createSessionManager(opts: {
       if (rec.conversation !== true || !conv.sessions.get(name)) return `会話の表示で動いている claude の session でない: ${name}`;
       return undefined;
     },
-    mainSend: (name, text, from) => {
+    mainSend: async (name, text, from) => {
+      // 削除の引き継ぎ: 通常の送信と同じ入口を通す（保留の適用・新しい会話・断り）
+      const pre = await manager.beforeSend(name);
+      if (!pre.ok) return { ok: false, reason: pre.reason };
       const s = conv.sessions.get(name);
       if (!s || s.state === "stopped" || s.state === "failed" || s.state === "starting") return { ok: false, reason: "main が動いていない（眠り・停止・起動中）" };
       const queued = s.state === "busy";
@@ -2648,5 +2651,15 @@ export function createSessionManager(opts: {
     start: async (name, o = {}) => info(await supervisor.start(name, o.resume ? { resume: true } : {})),
     list: () => [...supervisor.list().map(info), ...[...foreign.values()].filter((r) => !supervisor.list().some((s) => s.project === r.name)).map(foreignInfo)],
   };
+  // 削除の保留が残っていれば、眠りからの起こし・手での再起動・model 変更の起こし直しの前に適用する（旧い定義で起こさない）
+  if (opts.handover) {
+    const applyFirst = async (name: string): Promise<void> => {
+      try { await manager.applyDeferred(name); } catch (e) { log(`保留の移しに失敗（そのまま続ける）: ${name} ${e instanceof Error ? e.message : String(e)}`); }
+    };
+    const { wake, restartFresh, setModel } = manager;
+    manager.wake = async (name) => { await applyFirst(name); return wake(name); };
+    manager.restartFresh = async (name, startup) => { await applyFirst(name); return restartFresh(name, startup); };
+    manager.setModel = async (name, model, o) => { if (o?.restart) await applyFirst(name); return setModel(name, model, o); };
+  }
   return manager;
 }

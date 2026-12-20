@@ -37,7 +37,7 @@ export interface TempChatsDeps {
   /** 開けない理由（claude の会話の session で、動いているか）。開けるなら undefined。 */
   canOpen(session: string): string | undefined;
   /** main の会話へ発言を入れる（main の supervisor の送信）。 */
-  mainSend(session: string, text: string, from: ClientRef): SendToMainResult;
+  mainSend(session: string, text: string, from: ClientRef): SendToMainResult | Promise<SendToMainResult>;
   /** 関門（POST /temp-gate）の URL（この center の loopback の port）。まだ待ち受けていなければ undefined（→ 起動を断る）。 */
   gateUrl?: () => string | undefined;
   /** 利用者の MCP の道具が読むだけか（readOnlyHint）。省略時は全部 ask。 */
