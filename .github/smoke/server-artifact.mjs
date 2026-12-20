@@ -9,7 +9,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
 import { makeFakeAgents } from "./fake-agents.mjs";
-import { assert, fakeBroker, freePort, main, ok } from "./lib.mjs";
+import { assert, checkTarget, fakeBroker, freePort, main, ok } from "./lib.mjs";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const argv = process.argv.slice(2);
@@ -25,12 +25,33 @@ if (!argv[0] || !existsSync(tgz)) {
 const WORK = resolve(process.env.BANTOU_ARTIFACT_DIR ?? join(process.env.TMPDIR ?? tmpdir(), "bantou-artifact"));
 mkdirSync(WORK, { recursive: true });
 const root = mkdtempSync(join(WORK, "run-"));
-const pids = new Set(); // 自分が起こした process の番号（launcher・supervise・serve）。終わりに全部終わった事を確かめる
+// 自分が起こした process の番号 → 起こした時に控えた起動時刻（/proc/<pid>/stat の starttime）。終わりに全部終わった事を確かめ、残っていれば、番号と起動時刻が合う物だけ止める。名前・path では探さない。
+const pids = new Map();
+const startOf = (p) => { try { const t = readFileSync(`/proc/${p}/stat`, "utf8"); return t.slice(t.lastIndexOf(")") + 2).split(" ")[19] ?? ""; } catch { return ""; } };
 const isAlive = (p) => { try { process.kill(p, 0); return true; } catch { return false; } };
-process.once("exit", () => {
-  for (const p of pids) if (isAlive(p)) try { process.kill(p, "SIGKILL"); } catch { /* 終わった */ }
+const PIDLOG = process.env.BANTOU_ARTIFACT_PIDLOG; // 確かめ用: 控えた番号を 1 行ずつ残す（SIGINT の後に全部終わった事を外から確かめる）
+const track = (p, start = startOf(p)) => {
+  pids.set(p, start);
+  if (PIDLOG) appendFileSync(PIDLOG, `${p} ${start}\n`);
+};
+// 偽の CLI は起きた時に <counts>/<名前>.pid へ「番号 起動時刻」を自分で書く。それも番号で止める
+const fakePids = () => {
+  const out = [];
+  try {
+    for (const d of readdirSync(root)) if (d.startsWith("counts-")) for (const f of readdirSync(join(root, d))) if (f.endsWith(".pid")) for (const l of readFileSync(join(root, d, f), "utf8").split("\n")) { const [p, st] = l.split(" "); if (p && st) out.push([Number(p), st]); }
+  } catch { /* 無い */ }
+  return out;
+};
+let cleaned = false;
+const cleanup = () => {
+  if (cleaned) return;
+  cleaned = true;
+  for (const [p, st] of [...pids, ...fakePids()]) if (st !== "" && startOf(p) === st) try { process.kill(p, "SIGKILL"); } catch { /* 終わった */ }
+  for (const p of pids.keys()) if (isAlive(p) && startOf(p) === "") try { process.kill(p, "SIGKILL"); } catch { /* 終わった */ } // /proc の無い host: 起こした番号そのもの
   rmSync(root, { recursive: true, force: true });
-});
+};
+process.once("exit", cleanup);
+for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) process.on(sig, () => { console.error(`${sig}: 起こした process を止めて終わる`); cleanup(); process.exit(code); });
 const fail = (why) => { throw new Error(why); };
 const sha = (f) => createHash("sha256").update(readFileSync(f)).digest("hex");
 const waitUntil = async (what, ms, cond) => {
@@ -121,14 +142,13 @@ await main(async () => {
       AGENT_MESSENGER_HOST: "127.0.0.1", AGENT_MESSENGER_PORT: String(messengerPort ?? brokerPort), AGENT_MESSENGER_DISCOVERY: "off",
       BANTOU_SERVER_HOST_LOCK: join(ws, "host.lock"), ...(gate ? { FAKE_GATE: gate } : {}),
     };
-    // つなぐ先の確認（台本の中）。台の broker = この Server が自分の設定で立てる loopback の port
-    if (!env.AGENT_MESSENGER_PORT || env.AGENT_MESSENGER_PORT === "7901" || env.AGENT_MESSENGER_HOST !== "127.0.0.1" || env.AGENT_MESSENGER_DISCOVERY !== "off") fail("つなぐ先が台の broker でない（指定が無い・既定の port・discovery）。起こさない");
+    checkTarget(env); // つなぐ先が台の broker でなければ、起こさない
     writeFileSync(join(ws, "config.json"), JSON.stringify({
       broker: { port: brokerPort, bind: "127.0.0.1", discovery: "off" }, mcp: { port: 0, bind: "127.0.0.1" },
       session: { claude: "claude", ...(maxParallel ? { maxParallel } : {}) }, agents: { allowed: ["claude", "codex"] }, update: { checkIntervalMs: 86_400_000 },
     }));
     const child = spawn(process.execPath, [pkgFile("bin/bantou.mjs"), "--config", join(ws, "config.json")], { cwd: ws, env, stdio: ["ignore", "pipe", "pipe"] });
-    pids.add(child.pid);
+    track(child.pid);
     let out = "";
     for (const s of [child.stdout, child.stderr]) s.setEncoding("utf8").on("data", (d) => (out += d));
     const exited = new Promise((r) => child.once("exit", (code, signal) => r({ code, signal, at: performance.now() })));
@@ -136,10 +156,10 @@ await main(async () => {
     const ready = join(ws, "server.ready");
     await waitUntil(`${name}: server.ready`, 60_000, () => existsSync(ready) && out.includes("常駐開始"));
     srv.serve = JSON.parse(readFileSync(ready, "utf8")).pid;
-    pids.add(srv.serve);
+    track(srv.serve);
     const ps = spawnSync("ps", ["-o", "ppid=", "-p", String(srv.serve)], { encoding: "utf8" });
     srv.supervise = Number(ps.stdout.trim());
-    if (srv.supervise !== child.pid) pids.add(srv.supervise); // launcher の子 = --supervise の親
+    if (srv.supervise !== child.pid) track(srv.supervise); // launcher の子 = --supervise の親
     ok(`${name}: 起動（launcher=${srv.launcher} supervise=${srv.supervise} serve=${srv.serve}）`);
     return srv;
   }
@@ -154,7 +174,7 @@ await main(async () => {
 
   function peer(srv, name) {
     const child = spawn(process.execPath, [messengerPeer, srv.url, name], { cwd: dirname(messengerPeer), env: { PATH: dirname(process.execPath), HOME: srv.ws }, stdio: ["pipe", "pipe", "inherit"] });
-    pids.add(child.pid);
+    track(child.pid);
     const p = { name, messages: [], child, send: (to, body, meta) => child.stdin.write(JSON.stringify({ to, text: typeof body === "string" ? body : JSON.stringify(body), meta: meta ?? null }) + "\n") };
     let ready = false;
     createInterface({ input: child.stdout }).on("line", (l) => { const o = JSON.parse(l); if (o.ready) ready = true; else p.messages.push(o); });
@@ -336,6 +356,6 @@ await main(async () => {
     summary(label, ms);
     assert(median(ms) < LIMIT && Math.max(...ms) < LIMIT, `SIGTERM（${label}）が ${LIMIT}ms を越えない（最大 ${Math.max(...ms).toFixed(0)}ms）`);
   }
-  const alive = [...pids].filter(isAlive);
+  const alive = [...pids.keys()].filter(isAlive);
   assert(alive.length === 0, `起こした process（${pids.size} 個の番号。launcher・supervise・serve・peer）が全部終わっている${alive.length ? `: 残り=${alive.join(",")}` : ""}`);
 });

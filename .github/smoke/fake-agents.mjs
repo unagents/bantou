@@ -12,8 +12,10 @@ export function makeFakeAgents(bin, counts) {
 const fs = require("node:fs");
 const path = require("node:path");
 const counts = ${JSON.stringify(counts)};
+const selfStart = () => { try { const t = fs.readFileSync("/proc/self/stat", "utf8"); return t.slice(t.lastIndexOf(")") + 2).split(" ")[19]; } catch { return ""; } };
 if (process.argv[2] === "--version") { console.log("2.0.0 (fake)"); process.exit(0); }
 fs.appendFileSync(counts + "/claude", "run\\n");
+fs.appendFileSync(counts + "/claude.pid", process.pid + " " + selfStart() + "\\n"); // 起きた時に自分の番号と起動時刻を書く（台が後始末で、この番号だけを止める）
 const gate = process.env.FAKE_GATE;
 const note = (m) => { try { fs.appendFileSync(counts + "/claude.log", Date.now() + " pid=" + process.pid + " ppid=" + process.ppid + " " + m + "\\n"); } catch {} };
 for (const sig of ["SIGTERM", "SIGHUP", "SIGINT"]) process.on(sig, () => { note("信号 " + sig); process.exit(1); });
@@ -40,8 +42,10 @@ if (!gate) { note("gate なし: すぐ返す"); finish(); } else {
   const codex = `#!${process.execPath}
 const fs = require("node:fs");
 const counts = ${JSON.stringify(counts)};
+const selfStart = () => { try { const t = fs.readFileSync("/proc/self/stat", "utf8"); return t.slice(t.lastIndexOf(")") + 2).split(" ")[19]; } catch { return ""; } };
 if (process.argv[2] === "--version") { console.log("codex-cli 0.200.0"); process.exit(0); }
 fs.appendFileSync(counts + "/codex", "run\\n");
+fs.appendFileSync(counts + "/codex.pid", process.pid + " " + selfStart() + "\\n");
 const send = (o) => process.stdout.write(JSON.stringify(o) + "\\n");
 let buf = "";
 process.stdin.setEncoding("utf8").on("data", (d) => {
