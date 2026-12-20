@@ -8,7 +8,6 @@ import { join } from "node:path";
 import { loadCenter, mkRig, need, NEW_ROOT, sleep, startNewServer, startNpmServer, type Rig, type Srv } from "./rig";
 
 const OLD = (): string => need("VMIX_OLD");
-const FC = (): string => need("VMIX_FC");
 const SID = "00000000-0000-4000-8000-000000000001";
 const rec = (k: string, v: unknown): void => console.log(`RECORD ${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`);
 
@@ -60,23 +59,22 @@ async function flow(centerRoot: string, startServer: (r: Rig) => Promise<Srv>, l
 test("1. 旧 Center（v0.1.121 の実物）→ 新しい Server（develop の daemon）", { timeout: 120_000 }, () => flow(OLD(), (r) => startNewServer(r), "旧Center→新Server"));
 test("1'. 旧 Center（v0.1.121）→ 公開版 Server 0.13.0（基準）", { timeout: 120_000 }, () => flow(OLD(), startNpmServer, "旧Center→0.13.0"));
 test("2. 新しい Center（develop）→ 公開版 Server 0.13.0（npm の実物）。選択なし", { timeout: 120_000 }, () => flow(NEW_ROOT, startNpmServer, "develop Center→0.13.0"));
-test("2'. 新しい Center（feat/remote-agent-center）→ 公開版 Server 0.13.0。選択なし", { timeout: 120_000 }, () => flow(FC(), startNpmServer, "fc Center→0.13.0"));
 
-test("3. 新しい Center（feat/remote-agent-center）→ 公開版 Server 0.13.0。選択の在る起動は依頼 0 通で非対応", { timeout: 120_000 }, async () => {
+test("3. 新しい Center（develop。選択つき）→ 公開版 Server 0.13.0。選択の在る起動は依頼 0 通で非対応", { timeout: 120_000 }, async () => {
   const rig = await mkRig();
   const srv = await startNpmServer(rig);
-  const c = await loadCenter(FC(), rig.brokerUrl, { selection: () => ({ server: srv.name, pluginId: "claude", modelId: "m1" }) });
+  const c = await loadCenter(NEW_ROOT, rig.brokerUrl, { selection: () => ({ server: srv.name, pluginId: "claude", modelId: "m1" }) });
   try {
     let err = "";
     try { await c.manager.send({ owner: "pm1", server: srv.name, prompt: "do" }); err = "(投げなかった)"; } catch (e) { err = e instanceof Error ? e.message : String(e); }
-    rec("fc Center→0.13.0 選択あり", err);
+    rec("develop Center→0.13.0 選択あり", err);
     await sleep(2000);
     assert.notEqual(err, "(投げなかった)", "送れない事が利用者に出る");
     assert.match(err, /対応|非対応|unsupported|能力/i, "理由が出る");
     assert.equal(await rig.calls(), 0, "claude は動かない");
     assert.doesNotMatch(srv.log(), /claude 起動/, "Server に依頼が 0 通");
     const info = await c.link.freshServerInfo?.(srv.name, 5000);
-    rec("fc の freshServerInfo(0.13.0)", info ? { ok: info.ok, why: info.why, unreadable: info.info?.capabilitiesUnreadable, version: info.info?.version } : "(関数なし)");
+    rec("develop の freshServerInfo(0.13.0)", info ? { ok: info.ok, why: info.why, unreadable: info.info?.capabilitiesUnreadable, version: info.info?.version } : "(関数なし)");
   } finally { await c.link.close?.(); await srv.stop(); await rig.done(); }
 });
 
@@ -111,11 +109,11 @@ test("4. 状態の file: 旧 Server の待ち・途中の作業 → 新しい Se
     rec("新Server後の結果", { A: capA.msgs.map((m) => m.status), B置いた: placed("pmB"), claudeCalls: await rig.calls() });
     assert.equal(capA.msgs.length, 1, "A の結果は 1 回");
     assert.equal(placed("pmB"), 1, "B の結果は 1 回");
-    // 新しい選択の記録が在る状態: fc の Center が選択つきで新Server へ起動 → 途中で旧 Server へ戻す
+    // 新しい選択の記録が在る状態: develop の Center が選択つきで新Server へ起動 → 途中で旧 Server へ戻す
     await rm_(gate);
     await c.link.close?.(); await capA.close();
     let modelId = "";
-    const fc = await loadCenter(FC(), rig.brokerUrl, { selection: () => ({ server: nu.name, pluginId: "claude", modelId }) });
+    const fc = await loadCenter(NEW_ROOT, rig.brokerUrl, { selection: () => ({ server: nu.name, pluginId: "claude", modelId }) });
     const caps = (await fc.link.freshServerInfo(nu.name, 8000)).info?.workerCapabilities?.agents?.find((a: { pluginId: string }) => a.pluginId === "claude");
     modelId = caps?.models?.[0]?.modelId ?? "";
     rec("新Server の claude のモデル", modelId);
