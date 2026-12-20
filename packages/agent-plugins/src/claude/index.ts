@@ -10,3 +10,8 @@ export * from "./capabilities.ts";
 export * from "./interactive.ts";
 export * from "./run.ts";
 export * from "./plugin.ts";
+export * from "./wording.js";
+export * from "./hook-events.js";
+export * from "./reference-plugins.js";
+export * from "./context-usage.js";
+export * from "./transcript.js";

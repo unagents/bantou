@@ -1,41 +1,14 @@
 import type { AgentEvent } from "./agents/types.js";
 import type { AgentEventHub } from "./agents/events-hub.js";
 
-/** session のコンテキスト使用状況（desktop に見せる）。 */
-export interface ContextUsage {
-  /** 最後の assistant message の usage（input + cache_creation + cache_read + output）の合計。 */
-  usedTokens: number;
-  /** コンテキスト窓の大きさ。モデルから決められない時は null。 */
-  windowTokens: number | null;
-  /** usedTokens / windowTokens の % （小数 1 桁）。windowTokens が null なら null。 */
-  percent: number | null;
-  /** 値を取った時刻（ISO）。transcript 方式は最後の assistant message の時刻（無ければ読んだ時刻）、statusLine 方式は最後に値が変わった時刻。 */
-  updatedAt: string;
-  /** 部品が報告したモデル id（usage event に在る時だけ）。 */
-  model?: string;
-}
+import type { ContextUsage, UsageTarget } from "@agent-hand/bantou-agent-plugins/shared";
+export type { ContextUsage, UsageTarget };
 
 export function makeUsage(usedTokens: number, windowTokens: number | null, updatedAt: string): ContextUsage {
   const percent = windowTokens ? Math.round((usedTokens / windowTokens) * 1000) / 10 : null;
   return { usedTokens, windowTokens, percent, updatedAt };
 }
 
-
-/** 追跡する session。 */
-export interface UsageTarget {
-  name: string;
-  /** agent の cwd。 */
-  path: string;
-  /** 今回の起動の時刻（ISO）。これより古い記録は別の起動のものとして見ない。 */
-  startedAt: string | null;
-  /** 起動中か（stopped / error は更新しない。直前の値は残す）。 */
-  running: boolean;
-  /**
-   * true = 起動し直した（startedAt が変わった）session は、新しい会話の使用量が届くまで「分からない」（null）にする。
-   * 省略 = 従来どおり（定期の sweep が消すまで前の値が残る。claude）。
-   */
-  freshStart?: boolean;
-}
 
 /** 正規化 event の usage を受けて、session ごとの最新の使用量を持ち、変わった時に知らせる。agent の名前も記録の形も知らない。 */
 export interface ContextUsageTracker {
