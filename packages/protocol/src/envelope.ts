@@ -76,6 +76,53 @@ export interface LaunchMessage extends MessageBase {
    * `--session-id` / `--resume` and `--`. Optional; absent means none (a 2.2.0 center). Each item is one argument.
    */
   workerArgs?: string[];
+  /**
+   * 2.5.0: the agent and model the worker runs. Optional. Absent = the launch of 2.4.0 and before, unchanged (`model` / `workerArgs`).
+   * A launch whose `agentSelection` is present but invalid is not read as an old launch: see classifyLaunch.
+   * An older server ignores this item and runs Claude, so send it only to a server whose `workerCapabilities` lists it (checkAgentSelection).
+   */
+  agentSelection?: AgentSelection;
+}
+
+/** 2.5.0: `agentSelection` of launch. Both ids are required. Nothing else (no CLI argument, env, executable path, credential or permission). */
+export interface AgentSelection {
+  version: 1;
+  /** isValidPluginId. */
+  pluginId: string;
+  /** isValidModelId. */
+  modelId: string;
+  /** Only an empty object for now (a non-empty one is refused). */
+  agentOptions?: Record<string, never>;
+}
+
+/** 2.5.0: why an agentSelection is refused. The first three come from the guard (classifyLaunch), the next two from checkAgentSelection / the server, `legacy-conflict` from the guard. */
+export type AgentSelectionRejectReason =
+  | "malformed"
+  | "unsupported-version"
+  | "unknown-plugin"
+  | "unavailable-plugin"
+  | "unknown-model"
+  | "legacy-conflict";
+
+/** 2.5.0: one model of an agent in `workerCapabilities`. */
+export interface WorkerCapabilityModel {
+  modelId: string;
+  label: string;
+}
+
+/** 2.5.0: one agent the server can run now. */
+export interface WorkerAgentCapability {
+  pluginId: string;
+  /** In the catalog's order. */
+  models: WorkerCapabilityModel[];
+  /** A modelId in `models`. */
+  defaultModelId?: string;
+}
+
+/** 2.5.0: what the server can run now (server-info). Only usable agents, `agents` in pluginId order. No credential, external path or process setup. */
+export interface WorkerCapabilities {
+  launchSchemaVersion: 1;
+  agents: WorkerAgentCapability[];
 }
 
 /** center -> server: stop the workers of the cap `parent-id`. */
@@ -126,6 +173,11 @@ export interface ServerInfoReply extends MessageBase {
   version: string;
   /** 2.4.0: the worker parallelism of the server. Absent = the server cannot change it (older than 2.4.0). */
   maxParallel?: MaxParallelState;
+  /**
+   * 2.5.0: what the server can run now. Absent = a server older than 2.5.0 (do not send an agentSelection).
+   * isServerInfoReply does not check its shape (the answer is still read for `version`): check it with isWorkerCapabilities (checkAgentSelection does).
+   */
+  workerCapabilities?: WorkerCapabilities;
 }
 
 /** 2.4.0: the worker parallelism of a server. */
