@@ -2,6 +2,8 @@
 // server-info の形（2.4.0 の旧い形・一覧つき・一覧が崩れた形・答えない・途中で入れ替わる）ごとに、送る / 断るを確かめる。
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { parseServerMessage as parse23 } from "../../protocol/test/fixtures/v2.3.0/guards.js";
+import { parseServerMessage as parse24 } from "../../protocol/test/fixtures/v2.4.0/guards.js";
 import { createRemoteManager, type RemoteRecord } from "../src/remotes.js";
 import { createServerLink, type LinkClient, type LinkInbound, type LinkPeer } from "../src/server-link.js";
 import { createWorkerTracker } from "../src/worker-ws.js";
@@ -103,8 +105,19 @@ test("2.4.0 の旧い形（plugins 無し）: claude も他も断る。launch �
   const s = setup(() => info({}, "2.4.0"));
   await ready(s);
   await assert.rejects(() => s.manager.send({ ...base, agent: "codex", model_id: "gpt-x" }), /動かせるか分からない。server を更新してから/);
-  await assert.rejects(() => s.manager.send({ ...base, agent: "claude", model_id: "opus" }), /model_id "opus" は無い|分からない/);
   assert.equal(s.launches().length, 0);
+  // claude は今までの形で送る: pluginId・modelId を入れず、選んだ値を model に入れる（旧い server は知らない項目を無視して既定のモデルにしてしまう）
+  await s.manager.send({ ...base, agent: "claude", model_id: "opus" });
+  const l = s.launches()[0]!;
+  assert.equal(l.model, "opus");
+  assert.equal("pluginId" in l, false);
+  assert.equal("modelId" in l, false);
+  // v2.3.0・v2.4.0 の guard が読んで、選んだモデルの値が model として届く
+  for (const parse of [parse23, parse24]) {
+    const m = parse(JSON.stringify(l)) as { order?: string; model?: string } | undefined;
+    assert.equal(m?.order, "launch");
+    assert.equal(m?.model, "opus");
+  }
 });
 
 test("一覧が崩れた形: unknown として断る（Claude に替えない）", async () => {

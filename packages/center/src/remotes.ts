@@ -467,11 +467,11 @@ export function createRemoteManager(opts: {
       checkOwner(input.owner);
       checkServer(input.server);
       if (input.prompt.length === 0 || input.prompt.includes("\0")) throw new Error("prompt が不正（空・NUL 文字は不可）");
-      const model = input.model;
+      let model = input.model;
       if (model !== undefined && !MODEL_PATTERN.test(model)) throw new Error("model が不正: 英数字と . _ [ ] - のみ（先頭は - 不可）");
       checkScope(input.owner, input.server);
-      const agent = input.agent;
-      const modelId = input.model_id;
+      let agent = input.agent;
+      let modelId = input.model_id;
       // plugin を指した依頼（protocol 2.5.0）。指定が無ければ今までの launch（pluginId・modelId を付けない）
       if (agent === undefined && modelId !== undefined) throw new Error("model_id は agent と一緒に指定する（agent が無い時は使えない）");
       if (agent !== undefined) {
@@ -486,7 +486,13 @@ export function createRemoteManager(opts: {
         const hint = avail ? `。${avail}` : "";
         if (sup.status === "unknown") throw new Error(`この server では、agent "${agent}" を動かせるか分からない。server を更新してから${hint}`);
         if (sup.status === "unavailable") throw new Error(`server "${input.server}" は agent "${agent}" を今動かせない: ${sup.reason.code}: ${sup.reason.message}${hint}`);
-        if (!sup.models || !sup.models.some((m) => m.id === modelId)) {
+        if (agent === "claude" && !sup.models) {
+          // plugins の一覧の無い server（2.4.0 以前）は pluginId・modelId を知らず、無視して既定のモデルで動かす。今までの形（model）で送る
+          if (!MODEL_PATTERN.test(modelId)) throw new Error("model_id が不正: この server には model として渡す（英数字と . _ [ ] - のみ。先頭は - 不可）");
+          model = modelId;
+          agent = undefined;
+          modelId = undefined;
+        } else if (!sup.models || !sup.models.some((m) => m.id === modelId)) {
           throw new Error(`server "${input.server}" の agent "${agent}" に model_id "${modelId}" は無い${hint}`);
         }
         // 聞いてから送るまでの間に server が入れ替わっていたら、前の答えで送らない
