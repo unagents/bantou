@@ -150,7 +150,7 @@ const _kindsComplete: [_MissingKinds] extends [never] ? true : false = true;
 void _kindsComplete;
 
 /** 進行中の block の文。live だけ配り、buffer に入れない（seq を持たない）。 */
-export type PartialEvent = { kind: "partial"; sessionId: string; messageId: string; index: number; textDelta: string };
+export type PartialEvent = { kind: "partial"; sessionId: string; messageId: string; index: number; textDelta: string; /** 思考の途中（文は空。画面は「考え中」を出す）。同じ messageId:index の assistant_block（thinking）で消える。 */ thinking?: boolean };
 
 /** center の起動ごとの印（起動の時刻 + 乱数の短い文字列）。頁と resync に付ける（S5）。 */
 export type ConversationEpoch = string;

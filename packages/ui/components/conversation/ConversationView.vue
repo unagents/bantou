@@ -330,7 +330,7 @@ onBeforeUnmount(() => {
             {{ row.mark.label }}
           </div>
           <template v-else-if="row.type === 'partial'">
-            <MessageAssistant :text="row.partial.text" streaming />
+            <MessageAssistant :text="row.partial.text" :thinking="row.partial.thinking" streaming />
           </template>
           <NoticeGroup v-else-if="row.type === 'notices'" :notices="row.notices" :open="noticeGroupOpen(isOpen, row.notices)" @toggle="noticeGroupToggleKeys(isOpen, row.notices).forEach(toggle)" />
           <ToolRun v-else-if="row.type === 'toolrun'" :row="row" :is-open="isOpen" @toggle="toggle" />

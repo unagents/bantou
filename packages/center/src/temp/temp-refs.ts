@@ -30,7 +30,8 @@ export interface PreparedRefs {
 }
 
 export interface TempRefs {
-  prepare(pluginDirs: readonly string[]): Promise<PreparedRefs>;
+  /** waitMs: この呼び出しだけの待つ上限（無ければ作る時の waitMs）。 */
+  prepare(pluginDirs: readonly string[], waitMs?: number): Promise<PreparedRefs>;
   /** center の起動の時: 消えた session の写しと作りかけを消し、今在る plugin を裏で写しておく。 */
   warm(pluginsRoot: string): Promise<PreparedRefs>;
 }
@@ -126,7 +127,7 @@ export function createTempRefs(o: { stateDir: string; log?: (m: string) => void;
     }
   };
   return {
-    prepare: (dirs) => prepare(dirs),
+    prepare: (dirs, waitMs) => prepare(dirs, waitMs),
     warm(pluginsRoot) {
       for (const n of ls(root)) if (n.startsWith(".") || !existsSync(join(pluginsRoot, n))) rmSync(join(root, n), { recursive: true, force: true });
       const dirs = ls(pluginsRoot).filter((n) => !n.startsWith(".")).flatMap((n) => ls(join(pluginsRoot, n)).map((p) => join(pluginsRoot, n, p)));

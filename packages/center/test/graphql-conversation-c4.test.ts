@@ -165,6 +165,16 @@ test("6. center を作り直した後、古い epoch と cursor で購読する�
 
 test("7. disk に会話の本文の file が出来ない", () => {
   assert.deepEqual(readdirSync(ROOT), []);
+  // 並んで流れる他の test が作る、読めない file・走査の間に消える file は飛ばす（この test の会話の本文ではない）
+  const holdsMark = (p: string): boolean => {
+    try {
+      return readFileSync(p).includes(MARK);
+    } catch (e) {
+      const c = (e as NodeJS.ErrnoException).code;
+      if (c === "ENOENT" || c === "EACCES" || c === "EPERM") return false;
+      throw e;
+    }
+  };
   const hits: string[] = [];
   const walk = (dir: string) => {
     for (const name of readdirSync(dir)) {
@@ -179,7 +189,7 @@ test("7. disk に会話の本文の file が出来ない", () => {
         throw e;
       }
       if (st.isDirectory()) walk(p);
-      else if (st.mtimeMs >= STARTED && st.size < 64 * 1024 * 1024 && readFileSync(p).includes(MARK) && !p.endsWith("graphql-conversation-c4.test.ts"))
+      else if (st.mtimeMs >= STARTED && st.size < 64 * 1024 * 1024 && holdsMark(p) && !p.endsWith("graphql-conversation-c4.test.ts"))
         hits.push(p);
     }
   };

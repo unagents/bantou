@@ -383,6 +383,11 @@ export class MockBantou {
     this.feedSubs("Conversation", { conversation: { kind: e.kind, seq: e.seq, at: e.at, sessionId: "sid-" + session, data: e.data } }, session);
   }
 
+  /** The center feeds a live partial (text of a block in progress; `thinking` = the model is thinking). Not kept in the conversation (no seq). */
+  conversationPartial(session: string, data: { messageId: string; index: number; textDelta: string; thinking?: boolean }) {
+    this.feedSubs("Conversation", { conversation: { kind: "partial", seq: null, at: null, sessionId: "sid-" + session, data } }, session);
+  }
+
   /** The center holds (or releases) the input of `name`. `notify` false: the screen is not told (the hold reached the center first). */
   centerInputLock(name: string, locked: boolean, notify = true) {
     const s = this.centerSessions.find((e) => e.name === name);

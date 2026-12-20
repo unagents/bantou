@@ -70,7 +70,7 @@ export type ConversationEvent = ConversationEventHead & ConversationEventBody;
 export type ConversationEventKind = ConversationEventBody["kind"];
 
 /** 進行中の block の文（live だけ。seq を持たない）。 */
-export type PartialEvent = { kind: "partial"; sessionId: string; messageId: string; index: number; textDelta: string };
+export type PartialEvent = { kind: "partial"; sessionId: string; messageId: string; index: number; textDelta: string; /** 思考の途中（文は空。「考え中」を出す）。古い center には無い。 */ thinking?: boolean };
 
 /** 頁の問い合わせの答え（画面の側の形）。 */
 export type ConversationPage = {

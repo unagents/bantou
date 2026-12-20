@@ -16,6 +16,8 @@ export const conversationTypeDefs = /* GraphQL */ `
     messageId: String!
     index: Int!
     textDelta: String!
+    """ 思考の途中（文は空。画面は「考え中」を出す）。無ければ null。 """
+    thinking: Boolean
   }
   type ConversationPage {
     """ 古い → 新しい の順 """
