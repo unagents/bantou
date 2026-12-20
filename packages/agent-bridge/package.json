@@ -44,8 +44,6 @@
     "./plugins/jai-usage": "./src/plugins/jai/context-usage.ts"
   },
   "scripts": {
-    "test": "node --import tsx --test --test-timeout=60000 \"test/**/*.test.ts\"",
-    "test:bun": "bun test test",
     "build:jai-session": "bun scripts/jai/build-jai-session.mjs",
     "test": "node ../../scripts/test-guard/run.mjs node --import tsx --test --test-timeout=60000 \"test/**/*.test.ts\"",
     "test:bun": "node ../../scripts/test-guard/run.mjs bun test test",
