@@ -26,6 +26,8 @@ export interface ClaudeStreamDriverOptions {
   prefixArgs?: string[];
   /** 1 行ごとに呼ぶ。 */
   onLine: (line: ClassifiedStreamLine) => void;
+  /** 生の 1 行（空行を除く）。 */
+  onRawLine?: (text: string) => void;
   /** 子の終了（1 回だけ）。 */
   onExit?: (exit: ClaudeStreamExit) => void;
   /** 起動の失敗（spawn の error）。 */
@@ -82,6 +84,7 @@ export function startClaudeStream(o: ClaudeStreamDriverOptions): ClaudeStreamDri
 
   const splitter = new LineSplitter();
   const emit = (text: string) => {
+    if (text.trim() !== "") { try { o.onRawLine?.(text); } catch { /* 受け手の失敗で stream を止めない */ } }
     const line = classifyRawLine(text);
     if (!line) return;
     try {

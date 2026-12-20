@@ -1643,7 +1643,7 @@ test("create（会話の表示 C2 結線）: 信頼していない dir では関
   assert.ok(c.supervisor.pid);
   assert.ok(existsSync(trustFile));
   // can_use_tool は broker に届き、答えが claude に返る
-  assert.ok(c.supervisor.send("ask"));
+  assert.ok(await c.supervisor.send("ask"));
   await until(() => c.askBroker.pending().length === 1);
   const ask = c.askBroker.pending()[0];
   assert.equal(ask.toolName, "Bash");

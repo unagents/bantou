@@ -67,14 +67,40 @@ RunErrorCode = auth_missing | permission_denied | unsupported_platform | executa
 
 ## 会話の操作と許可
 
+### 発言・割り込み・起動（interactive）
+
+- interactive の `start` は発言を受けない（`input` は空。空でなければ `invalid_request`）。最初の発言も `send` で送る。起動が済んだ事（ready）は最初の `status: idle` で知らせる。それまでに `send` が呼ばれたら plugin が待たせる。
+- `send(input)` は `SendReceipt = { accepted: true; queued: boolean; ref?: Record<string,string>; started?: Promise<{ ok: true } | { ok: false; code; reason }> } | { accepted: false; code; reason }` を返す。「渡せた」(`accepted`) と「始まった」(`started`) を分ける。`accepted` は、相手に渡せた所ですぐ返す（相手の仕事の始まりを待たない）。`started` は最初の発言の結末と、始まらなかった時の扱いに使う（無い = 渡せた時に始まったと見なす）。plugin が上限を持ち（JAI は 30 秒）、止めた・落ちた時は必ず `ok:false` で決着する。始まらなかった時の notice（`turn_start_failed`・`turn_start_timeout`）と `status: idle` は plugin が出す。`queued` = 今の turn の後ろに積まれた / 割り込みで入った。`ref` は provider の側の id（Claude の `uuid`、Codex の `thread`）で、host が sent-log に残す。形の違う返りは包みが `plugin_error` にする（`started` の形違い・reject は `ok:false` で決着させる）。
+- 順の決まり: その発言が原因の event は `accepted` を返した後に出す。包みも守る: `send` の返事を待つ間に plugin から来た event は返事の後に渡す。溜めた物が残っている間は、送信中でなくても新しい event を必ずその後ろに積む（追い越さない。問いの取り消し `ask_resolved: cancelled` も、溜めが在れば後ろ）。溜めが空で送信中の時だけ、取り消しは止めずに通す。終端は溜めを先に全部流してから出す（止まっている間も中止は効く）。流す時機は返事の次の macrotask: 返事を受けた側の継続（`user_message` の発行）は microtask だけで終わるので、時間ではなく順で「受け手の継続の後」になる。溜めは `maxBuffered` まで。
+- 3 者の当てはめ:
+
+| | accepted を返す時機 | started | 最初の発言の結末 |
+|---|---|---|---|
+| Claude | 行を書けた時 | 無い（= 渡せた時に始まった） | 書けた |
+| Codex | turn/start を出した時 | turn/start の成否（失敗は `turn_start_failed`） | turn/start の成否 |
+| JAI | 子へ書けた時 | 30 秒以内の run の始まり（越えたら `turn_start_timeout`） | run の始まり |
+
+  ダミー（`dummyCli`=すぐ始まる、`dummyLateStart`=後で始まる、`dummyNeverStart`=始まらない）を `runContractSuite` に通す。
+- `StatusBody.cause: "output"` = 発言が無いのに相手が自分で始めた turn。付けるのは plugin。
+- `interrupt()` は止める turn が無い時、`AgentRuntimeError("not_running")`。
+- `ApprovalRequest.askId` は相手の側の id を元にした一意な値で、host はそれをそのまま問いの id に使う。`description` は問いの説明（任意）。allow の `remember` は今後も許可（今の ask-broker は来た suggestions を丸ごと返すので、選んだ案を返す `updatedPermissions` は足さない）。
+- `ProbeResult` の available の `catalog?: ModelCatalog | null` は実行時に変わる一覧。在れば manifest の一覧より優先。包みが #4 の検証（`validateCatalog`）を通し、通らない物は捨てて warn。
+
+### plugin の責任（包みは代行しない）
+
+- 必ず `run_end` を 1 回出す。`close` の後に何も出さない。
+- 終わる時に、終わりの知らせの来ていない task（notification）・tool_call（tool_result）を閉じる。
+- 問いの signal の abort（下）。
+
 - handle: `send`・`interrupt`・`setModel(value | null)`・`close`。`setModel` が使えない plugin は `AgentRuntimeError("unsupported_operation")`。
 - 許可の問いは deps の `approval(req)`: `{ askId, toolName, input, mode, signal }` を渡し、`{ decision: "allow" | "deny", reason? }` を返す。signal は問いの取り消し。**run の終了（close・abort・終端）で、plugin が待っている問いの signal を abort する。これは plugin の責任**（問いを出すのは plugin なので包みは代行できない。abort した後は待ち続けない）。契約 test が守る。**host に届くのは `mode === "interactive"` の問いだけ**。worker・未知・無指定の問いは registry の包みが host に届けず deny する（自動許可しない）。
 
 ## process の知らせ（hooks）
 
-- `onSpawn({pid, pgid})`: process を起こした時。worker の running の登録に使う。
-- `onExit()`: **同期で、ちょうど 1 回、終端の event より前**。onSpawn の無い run では呼ばれない。plugin が呼び忘れても、包みが終端を出す直前に同期で呼ぶ。host の hook の例外は run を壊さない。test/guard.test.ts が守る。
+- `onSpawn({pid, pgid})`: plugin が子を起こすたびに呼ぶ（対話の起こし直しでは複数回。worker は 1 回）。同じ pid の二重は包みが 1 回にまとめる。worker の running の登録と、Center の guard への pid の記録し直しに使う。
+- `onExit(pid?)`: その子が終わるたびに 1 回で（pid はその子の pid。Claude・Codex の plugin は渡す。今の子と違う pid の onExit は包みが捨て、旧い子の遅れた知らせが新しい子の記録を消さない。pid の無い onExit は、包みが旧い子の分を先に届けていれば 1 回だけ吸収する）、**次の `onSpawn` より前**（呼び忘れて次の子を起こしても、包みが先に届ける）。最後の子の分は**同期で、終端の event より前**に必ず 1 回。onSpawn の無い run では呼ばれない。plugin が呼び忘れても、包みが終端を出す直前に同期で呼ぶ。host の hook の例外は run を壊さない。test/guard.test.ts が守る。
 - `onRawLine(line)`: log の生の行。
+- `send` の返事には上限の時間がある（包みの `DEFAULT_SEND_TIMEOUT_MS`、request の `sendTimeoutMs` で短くできる）。切れた send は `{accepted:false, code:"timed_out"}`（結末が分からない失敗）で返し、自動で送り直さない。溜めた event は流し、後の send は進める。遅れて届いた結末は捨てる。
 - 終端の後の `onSpawn` / `onExit` は host へ届けない（`onSpawn` は logger に warn を残す）。abort が spawn に勝って子が遅れて起きた時は、plugin が自分でその子を止める（契約 test が守る。plugin の `close` は包みが必ず呼ぶ）。
 
 ## 守る事（runtime の包み `guardHandle` が守る。plugin に任せない）
@@ -116,6 +142,39 @@ RunErrorCode = auth_missing | permission_denied | unsupported_platform | executa
 - `test/runtime/boundary.test.ts`: TypeScript の構文木で import / export from / `import()` / `require` / `import.meta.resolve` の指定子を全部取り、workspace の package.json から集めた名前（と `bantou`・`bantou-center-app`・`bantou-web`）、agent-bridge の外へ出る相対・絶対 path、文字列でない動的 import を落とす。package.json の依存も見る。
 - browser の入口（`./manifest`・`./events`）から import を辿り、全 file に node の module（`fs` など `node:` 無しも）と `process` が無い事を見る。
 - `test/guard-contract.test.ts`: 終端・send・close・順序・溜まりの上限・並行 next・error の形を、悪い plugin のダミー（`misbehavingPlugin`）で守る。
+
+## Center のつなぎ（`ConversationSupervisor.send` を `Promise<boolean>` に替える時に直す所）
+
+共通の supervisor（`packages/center/src/conversation/agent-conversation.ts`）の `send` は `Promise<boolean>`（true = plugin が受け取った）。今の `ConversationSupervisor.send` は同期の真偽なので、呼ぶ側を次の通り直す。まだ直していない（呼ぶ側の切替の作業）。決まり: 真偽を見る所は `await` して同じ真偽で分岐する。`queued` は送る前に `state === "busy"` で決めている所を変えない（送る前の値を先に控える）。知らせ直し（通知・pending の再送）は、false の時だけ今のまま残す。
+
+| 場所 | 今の動き | 直し方 |
+|---|---|---|
+| `graphql/resolvers/conversation.ts:135` | `send(...) ? "ok" : "not_running"` | `await` して同じ三項。resolver は async にする |
+| `sessions.ts:490` | `queued = s.state === "busy"` を先に控え、`s.send` の真偽で `{ok}` | `queued` を `await` の前に控えたまま、`await s.send` の真偽で返す（戻りを Promise にする） |
+| `sessions.ts:631` | `s.start()` の後、替わった supervisor には触らない | `start()` は最初の発言の `accepted` で返る（`started` の待ちは外で続き、入力の lock と `onFirstMessage` の結末はそこで決まる。`inputLocked` は結末まで true）。待つ間に替わったかの照合（`convStopSeq`）を `await` の後でも保つ |
+| `sessions.ts:652` | 止める時に `convStopSeq` を進め、`convError` を消す | `stop()` は未決の send・started を false で決着させる。順は今のまま（`closeForMain` → seq 加算 → stop） |
+| `sessions.ts:2336`（`conversationSend`） | 同期の真偽を返す | `Promise<boolean>` にし、`resession.ts`・`daemon.ts` の型も合わせる |
+| `daemon.ts:483` | `sessions.conversationSend?.(...) === true` | `(await sessions.conversationSend?.(...)) === true` |
+| `resession.ts:188・519` | `if (!deps.conversationSend?.(...)) throw` | 型を `Promise<boolean>`、呼びを `await`。`blocked`（lock・起動中の理由）の確認は `await` の前のまま |
+| `approval-notify.ts:52・93・98` | `conv.send(text)` が true の時だけ `s.sent()`、false なら知らせ直しに残す | 型を `Promise<boolean>`、`await` して同じ分岐。`await` の間に同じ pending を二重に送らない（in-flight の印を付ける） |
+| `temp/temp-chats.ts:40・166・283` | `mainSend` の `SendToMainResult`・`createSendToMain.deliver`・`sup.start()` | `mainSend`・`deliver` を Promise にし、`SendToMainResult` の組み立てを `await` の後に。`sup.start()` は `accepted` で返る（`started` は待たない。結末は `onFirstMessage`） |
+| `agents/{claude,codex,jai}/conversation.ts` の包み | 今の supervisor に同期で転送（codex は `inner.send(...)` をそのまま返す） | 共通の supervisor を返す形にそろえ、`send` を `Promise<boolean>` で通す。`queued` の決め方・`inputLocked`・`onFirstMessage` の意味は変えない |
+
+### 切り替えの file の分け方（Claude・Codex を別々の worker が並行で行う為）
+
+- 共通（この回で確定。切り替えでは触らない）: `conversation/agent-conversation.ts`（session の記録・claim・log・許可の問い・通知とのつなぎ）、`conversation/conversation-supervisor.ts` の `send: Promise<boolean>`、呼ぶ側（sessions・resolver・daemon・approval-notify・resession・temp-chats）。
+- Claude の切り替え: `agents/claude/` と対応する test だけ（`conversation/conversation-supervisor.ts` の削除・`agents/claude/conversation.ts` の差し替え）。
+- Codex の切り替え: `agents/codex/` と対応する test だけ（`conversation/codex-conversation-supervisor.ts` の削除・`agents/codex/conversation.ts` の差し替え）。
+- 共通の file に足したい物が出たら、切り替えの worker は直さず cap へ報告する（衝突の元）。
+- 呼ぶ側の test の `send` は `await` 済み。await 忘れは `test/send-await-guard.test.ts` が見つける。
+
+### 見直しで出た注意
+
+- `graphql/resolvers/conversation.ts:135` のような三項は、`await` を忘れると Promise が真として扱われ、必ず真（`"ok"`）になる。型を `Promise<boolean>` にしても三項は型エラーにならないので、1 件ずつ `await` を確かめる。
+- `resession.ts:554` の説明の文は、同期の真偽を前提に書かれている。型を替える時に文も直す。
+- `sessions.ts:2192` は端末用（plugin の会話ではない）で対象外。
+- 最初の発言の `send` 自体が返事を返さない時は、`firstStartedCapMs` の上限で「渡せなかった」と同じ結末になる（契約では plugin の責任。保険）。
+- 対話の起こし直しで子の pid が変わると、包みは `onExit`（前の子）→ `onSpawn`（新しい子）の順で届け、Center は新しい pid で guard に attach し直す（孤児の掃除・二重起動の判定が依る）。
 
 ## JAI のコンテキスト使用量（Issue #23。#7 の実行子と #8 の supervisor が守る事）
 

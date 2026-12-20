@@ -200,7 +200,7 @@ export interface SessionManager {
    */
   conversationInputLocked?(name: string): boolean;
   /** B13: 会話の session に center の発言（from は center）を入れる（スリープの依頼）。入れたら true。会話の session でない・supervisor が無ければ false。 */
-  conversationSend?(name: string, text: string): boolean;
+  conversationSend?(name: string, text: string): Promise<boolean>;
   /**
    * B13: 会話の session に center の依頼を入れられない理由（supervisor の状態で見る。画面の読み取りの代わり）。
    * 起動中（関門の答え待ちを含む）・失敗・止まっている・起動の指示の lock の間は理由、入れられるなら null。会話の session でなければ null。
@@ -519,7 +519,7 @@ export function createSessionManager(opts: {
       const s = conv.sessions.get(name);
       if (!s || s.state === "stopped" || s.state === "failed" || s.state === "starting") return { ok: false, reason: "main が動いていない（眠り・停止・起動中）" };
       const queued = s.state === "busy";
-      return s.send(text, from) ? { ok: true, queued } : { ok: false, reason: "main へ入れられなかった" };
+      return (await s.send(text, from)) ? { ok: true, queued } : { ok: false, reason: "main へ入れられなかった" };
     },
     ...(opts.conversation?.claudePath ? { claudePath: opts.conversation.claudePath } : {}),
     ...(opts.conversation?.prefixArgs ? { prefixArgs: opts.conversation.prefixArgs } : {}),
@@ -2465,10 +2465,10 @@ export function createSessionManager(opts: {
     markStopping: (name, v) => stopping(name, v),
     isConversationSession: (name) => isConversation(name),
     conversationInputLocked: (name) => (isConversation(name) ? conv.sessions.get(name)?.inputLocked === true : false),
-    conversationSend: (name, text) => {
+    conversationSend: async (name, text) => {
       if (!isConversation(name)) return false;
       const s = conv.sessions.get(name);
-      return s ? s.send(text) : false;
+      return s ? await s.send(text) : false;
     },
     conversationBlock: (name) => {
       if (!isConversation(name)) return null;

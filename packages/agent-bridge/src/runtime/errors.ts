@@ -19,6 +19,7 @@ export type AgentRuntimeErrorCode =
   | "unsupported_mode"
   | "unsupported_operation"
   | "run_closed"
+  | "not_running"
   | "plugin_error";
 
 export class AgentRuntimeError extends Error {
