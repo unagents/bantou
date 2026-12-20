@@ -5,27 +5,43 @@ import { dirname } from "node:path";
 /** 書込ごとに違う tmp 名にする（同じ pid の同時 save が互いの tmp を rename して ENOENT になるのを防ぐ）。 */
 let tmpSeq = 0;
 
+/** 少し待てば読める失敗（開ける file の数の上限・使用中など）。権限・壊れた中身は入れない（待っても変わらない）。 */
+const TRANSIENT_READ = new Set(["EMFILE", "ENFILE", "EBUSY", "EAGAIN", "EINTR", "EIO", "ENOMEM"]);
+export const isTransientRead = (e: unknown): boolean => TRANSIENT_READ.has(String((e as NodeJS.ErrnoException | null)?.code));
+/** 読み直すまでの間（ms）。 */
+export const READ_RETRY_WAITS: readonly number[] = [50, 100, 200, 400, 800];
+/** 中身の無い file の文の続き（利用者が直し方を選べるように）。 */
+export const EMPTY_FILE_HINT = "空（0 byte）。戻せる控えが無ければ、この file を消して center を起動し直すと、空の一覧から始まる";
+
 /** center の状態ファイル（JSON 配列）。壊れた・無いファイルは空として読み、書込は tmp + rename。 */
 export interface JsonListStore<T> {
   load(): Promise<T[]>;
-  /** load と同じだが、在るのに読めない・壊れている時は、空にせず投げる（空の一覧で上書きしない為。無い file は空）。 */
+  /** load と同じだが、在るのに読めない・壊れている時は、空にせず投げる（空の一覧で上書きしない為。無い file は空）。一時的な失敗は、短い間をおいて数回読み直してから投げる。 */
   loadStrict?(): Promise<T[]>;
   /** items が関数なら、書く直前（tmp を書く前）に呼んで中身を決める（呼ぶ前に外から書かれた変更を取り込み直せる）。lazy = 関数を受ける。 */
   save(items: T[] | (() => T[])): Promise<void>;
   readonly lazy?: boolean;
 }
 
-export function createJsonListStore<T>(path: string, log: (m: string) => void): JsonListStore<T> {
+export function createJsonListStore<T>(path: string, log: (m: string) => void, o: { /** 読み直すまでの間。test 用。 */ waits?: readonly number[]; /** test 用。 */ readFile?: (path: string) => Promise<string> } = {}): JsonListStore<T> {
+  const read = o.readFile ?? ((p: string) => readFile(p, "utf8"));
   return {
     lazy: true,
     async loadStrict() {
-      let raw: string;
-      try {
-        raw = await readFile(path, "utf8");
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
-        throw new Error(`状態ファイルを読めない: ${path} ${(e as Error).message}`);
+      let raw: string | undefined;
+      const waits = [...(o.waits ?? READ_RETRY_WAITS)];
+      while (raw === undefined) {
+        try {
+          raw = await read(path);
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
+          const wait = isTransientRead(e) ? waits.shift() : undefined;
+          if (wait === undefined) throw new Error(`状態ファイルを読めない: ${path} ${(e as Error).message}`);
+          log(`状態ファイルを今は読めない（${wait} ms 後に読み直す）: ${path} ${(e as Error).message}`);
+          await new Promise((r) => setTimeout(r, wait));
+        }
       }
+      if (raw.trim() === "") throw new Error(`状態ファイルが${EMPTY_FILE_HINT}: ${path}`);
       let v: unknown;
       try {
         v = JSON.parse(raw);

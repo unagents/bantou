@@ -912,6 +912,8 @@ store は書き換えない。反映の時に以下を当てる。
 - 実行中の session は turn の完了まで旧い記録・資格情報を保ち、次の送信の前・止まった後の次の起動の前に `applyDeferred` で切り替える。削除の後に利用者が選んだモデルは、同じ種類の定義へ移る間は残す。利用者が別の定義に替えた session は移さない。
 - 1 行の移しは `Move`（行の名前・計画の時に指していた定義・移し先）で持ち、同じ関数 `moveRow` を file の行と `sessions` の手元の行の両方に当てる。行が計画の時の定義のままの時だけ当たるので、何度当ててもよく、利用者が替えた行は触らない。file に書いた直後に `onWritten` で同期に手元へ当て、**file は読み直さない**（読み直しの失敗・食い違いが起きない）。使えない種類として持っている行（codex の実行 file が無い Mac など）・起動の途中の行も対象。使える種類へ移った行は、その場で普通の session になる（起こさない）。
 - 途中で止まった引き継ぎの続きは、計画を今の行に合わせ直してから行う（止まっている間に改名・作成した行も移す。消した行・別の定義に替えた行は戻さない）。
-- 起動の時に `sessions.json` / `agent-sessions.json` が在るのに読めない・壊れている時は、空と見なさず、その file への保存を理由つきで断る（直して center を起動し直す）。
+- 起動の時に `sessions.json` / `agent-sessions.json` が在るのに読めない・壊れている時は、空と見なさず、その file への保存を理由つきで断る（直して center を起動し直す）。一時的な失敗（EMFILE・EBUSY など）は、短い間をおいて数回読み直してから「読めない」とする。
+- 読めない間（`sessions.recordsProblem()`）は、**一覧に無い事を理由に session の物を捨てない**: 預かりの message（`stand-in-bridge`・`sleep-gate`）は消さず・渡しにも行かず残す。作成と改名は、読めない記録の session と同じ名前になり得る（前の session の承認・預かり・引継ぎを消してしまう）ので断る。リモートの起動は「選択が無い」でなく「読めない」として断る。一覧の答え（GraphQL `sessions`）は `reason` に理由を載せ、`sessions.json` を読めない時は `reachable: false`。
+- 起動の組み立て中（会話の id を決めてから会話の登録に入るまで）・一時チャットが開いている間も、定義を使っていると見て（`sessions.inUse`）削除を保留にする。組み立て中は一覧を「起動中」にする。
 - 資格情報は Center が作った置き場（`.bantou-own-login` の印）だけを、使用中・共用でなければ消す。
 - 古い画面（`deleteNamedAgent`）は、使う session が在れば従来どおり断る。見積り（`agentDeleteEstimate`）を確かめた上で `deleteNamedAgentWithHandover(confirmed: true)`。

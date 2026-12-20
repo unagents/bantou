@@ -434,6 +434,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     // 転送の送り手（center 自身の peer）。身代わりに戻った自分の転送だけを捨てる
     self: () => ({ name: link.name }),
     store: sleepStore,
+    keepUnknown: () => sessions.recordsProblem() !== null,
     sessionNames: () => {
       try {
         return sessions.list().map((s) => s.name);
@@ -457,6 +458,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     probe: (name) => supervisor.noticeProbe(name),
     wake: (name) => sessions.wake(name),
     store: createNoticeStore(join(stateDir, "pending-notices"), log),
+    keepUnknown: () => sessions.recordsProblem() !== null,
     sessionNames: () => {
       try {
         return sessions.list().map((s) => s.name);

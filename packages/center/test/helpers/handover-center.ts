@@ -71,6 +71,8 @@ export interface BootOpts {
   brokenAgents?: { has(id: string): boolean };
   /** sessions.json を読んだ後、手元に並べる前に待たせる（起動の途中の場面）。 */
   onLoad?: () => Promise<void>;
+  /** 前の版の接続の設定（createSessionManager の legacyConnections）。 */
+  legacyConnections?: unknown;
 }
 
 export class HandoverCenter {
@@ -109,6 +111,7 @@ export class HandoverCenter {
     });
     const regs = new Map<string, Row>();
     const launches: Row[] = [];
+    const dropped: string[] = [];
     const events: Row[] = [];
     const sleeps: string[] = [];
     const row = (id: string): Row | undefined => this.agents().find((a) => a.id === id);
@@ -124,6 +127,9 @@ export class HandoverCenter {
       conversationIdWaitMs: 300,
       handover,
       events: { publish: (e: Row) => void events.push(e) },
+      onDeleted: (name: string) => void dropped.push(`消した:${name}`),
+      onRenamed: (from: string, to: string) => void dropped.push(`改名:${from}:${to}`),
+      ...(o.legacyConnections ? { legacyConnections: o.legacyConnections } : {}),
       onSleepChange: (name: string, sleeping: boolean) => void sleeps.push(`${name}:${sleeping}`),
       namedAgentInfo: (id: string) => { const a = row(id); return a ? { kind: a.kind, name: a.name } : null; },
       namedLaunch: (id: string) => (o.brokenAgents?.has(id) ? { error: "実行 file が無い" } : row(id) ? { env: { HO_AGENT: id } } : { error: "行が無い" }),
@@ -137,7 +143,7 @@ export class HandoverCenter {
     const store = createNamedAgentStore({ dir: this.dir, handover: port, sessionsUsing: (id: string) => mgr.sessionsUsingAgent(id), log: (m: string) => void this.logs.push(m) });
     const resumed = await handover.resume().catch((e: Error) => { this.logs.push(`削除の続きに失敗: ${e.message}`); return null; });
     await mgr.restore();
-    return { mgr, handover, regs, launches, events, sleeps, resumed, port, store };
+    return { mgr, handover, regs, launches, events, sleeps, dropped, resumed, port, store };
   }
   /** center が終わる（投げ済みの保存を待つ。daemon の終わりと同じ）。 */
   async shutdown(): Promise<void> {

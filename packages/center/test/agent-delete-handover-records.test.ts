@@ -171,10 +171,11 @@ for (const [how, spoil] of Object.entries(breakIt)) {
       const spoiled = how.startsWith("壊") ? readFileSync(path, "utf8") : good;
       const c = await h.boot();
       const make = (name: string, agentId: string) => c.mgr.create({ name, path: join(h.dir, "work", name), agentId, start: false });
-      // 読めなかった file を書く操作は、理由つきで断る
-      await assert.rejects(make("n-bad", file === "sessions.json" ? "a-1" : "cx"), /読めなかったので、上書きしない/);
-      // 読めた側の session は普段どおり使える（sessions.json は保存のたびに書くので、読めない間は全部断る）
-      if (file === "agent-sessions.json") { await c.mgr.setModel("s1", "user-m"); await make("n-ok", "a-1"); }
+      // 新しい名前は、読めない記録の session と重なるか分からないので断る
+      await assert.rejects(make("n-bad", "a-1"), /記録を読めていないので/);
+      // 読めた側の session は普段どおり使える（sessions.json は保存のたびに書くので、読めない間は変更を全部断る）
+      if (file === "agent-sessions.json") await c.mgr.setModel("s1", "user-m");
+      else await assert.rejects(c.mgr.setModel("k1", "user-m"), /読めなかったので、上書きしない/);
       // 定義の削除も、何も書かずに断る
       await assert.rejects(c.port.remove("a-2"), /読めない|壊れている/);
       assert.ok(h.agents().some((a) => a.id === "a-2"));
@@ -182,7 +183,7 @@ for (const [how, spoil] of Object.entries(breakIt)) {
       assert.equal(readFileSync(path, "utf8"), spoiled, "書き換えていない");
       writeFileSync(path, good);
       const again = await restart(h);
-      assert.deepEqual(again.mgr.list().map((s: Row) => s.name).sort(), file === "sessions.json" ? ["k1", "s1"] : ["k1", "n-ok", "s1"]);
+      assert.deepEqual(again.mgr.list().map((s: Row) => s.name).sort(), ["k1", "s1"]);
       await again.port.remove("a-2");
       assert.equal(h.row("s1")!.agentId, "a-1");
     }));

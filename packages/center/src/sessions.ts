@@ -289,6 +289,8 @@ export interface SessionManager {
   start(name: string, o?: { resume?: boolean }): Promise<SessionInfo>;
   /** 引き継ぎが file を書き換える操作（削除・再割り当て）を、ほかの操作・保存と同じ直列の中で行う。手元の行は、書いた直後に handover.onWritten で替わる。 */
   runHandover<T>(fn: () => Promise<T>): Promise<T>;
+  /** 起動の時に session の記録を読めなかった理由（読めていれば null）。all = sessions.json を読めない（一覧全体が信用できない）。この間、「一覧に無い」を理由に session の物を捨てない事。 */
+  recordsProblem(): { reason: string; all: boolean } | null;
   /** その session が今、エージェントの定義（実行 file・置き場）を使っているか。動いている・起動の組み立て中・一時チャットが開いている。 */
   inUse(name: string): boolean;
   /** 起動の入口。その session が止まった削除の journal に関わる時、続きを終えてから進む（失敗したら理由つきで断る）。 */
@@ -1085,6 +1087,15 @@ export function createSessionManager(opts: {
   let rowsLoaded = (): void => undefined;
   /** 起動の時に読めなかった記録の file と理由。在る間は、その file を手元の一覧（空）で上書きしない。 */
   const unreadable: { main?: string; others?: string } = {};
+  const recordsProblem = (): { reason: string; all: boolean } | null => {
+    const why = unreadable.main ?? unreadable.others;
+    return why === undefined ? null : { reason: `session の記録を読めていない（直して center を起動し直す）: ${why}`, all: unreadable.main !== undefined };
+  };
+  /** 新しい名前を使う操作（作成・改名）の前: 読めていない記録に同じ名前の session が在るかも知れない間は断る（前の session の承認・預かり・引継ぎを消さない）。 */
+  const refuseNewName = (what: string): void => {
+    const p = recordsProblem();
+    if (p) throw new Error(`記録を読めていないので、session を${what}できない（同じ名前の session が在るか分からない）。${p.reason}`);
+  };
   const trackPersist = (p: Promise<void>): void => {
     pendingPersists.add(p);
     void p.finally(() => pendingPersists.delete(p));
@@ -1952,6 +1963,7 @@ export function createSessionManager(opts: {
       serial(async () => {
         const { name } = input;
         if (!SESSION_NAME.test(name)) throw new Error("name は英数字と _ - のみ");
+        refuseNewName("作成");
         let agentId: string | undefined;
         let kind = input.agent;
         if (input.agentId !== undefined) {
@@ -2151,6 +2163,7 @@ export function createSessionManager(opts: {
         const newName = input.newName ?? name;
         if (!SESSION_NAME.test(newName)) throw new Error("name は英数字と _ - のみ");
         const renaming = newName !== name;
+        if (renaming) refuseNewName("改名");
         if (renaming && existing.some((s) => s.project === newName)) throw new Error(`name が既に使われている: ${newName}`);
         if (renaming) {
           const rc = opts.remoteNameConflict?.(newName, "rename", name);
@@ -2485,7 +2498,8 @@ export function createSessionManager(opts: {
         return { ...current(), modelRestarted: true, modelRestartReason: null };
       }),
 
-    remoteAgentRecordOf: (name) => remoteAgentRecord(saved.get(name)),
+    // 読めていない記録の session は「選択が無い」のではなく「読めない」（黙って Claude を起動しない）
+    remoteAgentRecordOf: (name) => (!saved.has(name) && recordsProblem() ? { items: [], nameless: true } : remoteAgentRecord(saved.get(name))),
     remoteAgentsOf: (name) => remoteAgentRefs(saved.get(name)),
 
     setRemoteAgent: (name, server, ref) =>
@@ -2849,6 +2863,7 @@ export function createSessionManager(opts: {
       }),
 
     unassignedReason,
+    recordsProblem,
     inUse,
     runHandover: (fn) => serial(() => holdPersists(fn)),
     /** その session が止まった journal に関わる時、続きを終えてから進む。続きが失敗したら理由を投げる。 */

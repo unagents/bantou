@@ -6,6 +6,7 @@ import { rm } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { atomicWriteSync } from "./atomic-file.js";
 import { isClaudeKind } from "./agents/registry.js";
+import { EMPTY_FILE_HINT, isTransientRead, READ_RETRY_WAITS } from "./store.js";
 import { AGENT_GONE, AGENT_ID_RE, defaultAfterRemoval, homeOfRecord, pickAgentRow, readRemovedDefaults, REMOVED_DEFAULTS_FILE, resolveDefaultId, type NamedAgentRecord } from "./named-agents.js";
 
 export const JOURNAL_FILE = "agent-delete-journal.json";
@@ -56,6 +57,8 @@ export interface Journal { version: 1; entries: Record<string, JournalEntry> }
 
 export class HandoverBlockedError extends Error {
   readonly code = "journal_blocked" as const;
+  /** transient = 少し待てば読める失敗（isTransientRead）。 */
+  constructor(message: string, readonly transient = false) { super(message); }
 }
 
 export interface MoveEstimate {
@@ -112,6 +115,9 @@ export interface HandoverDeps {
   modelValueOf?: (kind: string, id: string) => string | undefined;
   /** 試験用: file の書き込みの直前・直後（`write:<file>` / `wrote:<file>` / `rm:home`）に呼ぶ。投げると「そこで落ちた」。 */
   fault?: (point: string) => void;
+  /** 試験用: file の読み・読み直すまでの間の差し替え。 */
+  readFile?: (path: string) => string;
+  readWaits?: readonly number[];
 }
 
 const MAIN = "sessions.json";
@@ -259,10 +265,11 @@ export function createAgentDeleteHandover(deps: HandoverDeps) {
   };
   const readJson = (name: string): { exists: boolean; value: unknown } => {
     let raw: string;
-    try { raw = readFileSync(join(dir, name), "utf8"); } catch (e) {
+    try { raw = (deps.readFile ?? ((p: string) => readFileSync(p, "utf8")))(join(dir, name)); } catch (e) {
       if ((e as NodeJS.ErrnoException).code === "ENOENT") return { exists: false, value: undefined };
-      throw new HandoverBlockedError(`${name} を読めない: ${(e as Error).message}`);
+      throw new HandoverBlockedError(`${name} を読めない: ${(e as Error).message}`, isTransientRead(e));
     }
+    if (raw.trim() === "" && name !== JOURNAL_FILE) throw new HandoverBlockedError(`${name} が${EMPTY_FILE_HINT}`);
     try { return { exists: true, value: JSON.parse(raw) }; } catch { throw new HandoverBlockedError(`${name} が壊れている（JSON として読めない）`); }
   };
   const readRows = (name: string): SessionRow[] => {
@@ -558,14 +565,23 @@ export function createAgentDeleteHandover(deps: HandoverDeps) {
     });
   }
 
-  /** 起動時の続き。journal の各 entry を次の段から進める。壊れている・知らない版なら、理由を log に残して止まる（消さない）。 */
+  /** 起動時の続き。journal の各 entry を次の段から進める。壊れている・知らない版なら、理由を log に残して止まる（消さない）。一時的な読み込みの失敗は、短い間をおいてやり直す。 */
   async function resume(): Promise<{ resumed: string[]; blocked: string | null }> {
+    const waits = [...(deps.readWaits ?? READ_RETRY_WAITS)];
+    for (;;) {
+      const { transient, ...r } = await resumeOnce();
+      const wait = transient ? waits.shift() : undefined;
+      if (wait === undefined) return r;
+      await new Promise((ok) => setTimeout(ok, wait));
+    }
+  }
+  async function resumeOnce(): Promise<{ resumed: string[]; blocked: string | null; transient?: boolean }> {
     return serial(async () => {
       let j: Journal;
       try { j = loadJournal(); } catch (e) {
         if (!(e instanceof HandoverBlockedError)) throw e;
         log(`削除の journal を読めないので進めない（消さずに残す）: ${e.message}`);
-        return { resumed: [], blocked: e.message };
+        return { resumed: [], blocked: e.message, transient: e.transient };
       }
       const resumed: string[] = [];
       for (const e of Object.values(j.entries).sort((a, b) => a.startedAt.localeCompare(b.startedAt))) {
@@ -581,7 +597,7 @@ export function createAgentDeleteHandover(deps: HandoverDeps) {
       }
       return { resumed, blocked: null };
     }).catch((e) => {
-      if (e instanceof HandoverBlockedError) return { resumed: [], blocked: e.message };
+      if (e instanceof HandoverBlockedError) return { resumed: [], blocked: e.message, transient: e.transient };
       throw e;
     });
   }
