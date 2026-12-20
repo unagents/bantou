@@ -127,8 +127,10 @@ test.describe("phone: the session's model", () => {
 
 // W39: the same as the desktop's W38 checks, on the web (phone width).
 test.describe("phone: the session's model (W39)", () => {
+  // the center that knows the model rule and answers the kinds' lists (without it the agents query is refused like an older center's: the dialog then shows "一覧を取れません", not the select)
+  test.beforeEach(({ stack }) => { stack.center.tools.set("agent_list", MODEL_KINDS); stack.setAgentsV2(true); stack.setAgents112(true); stack.setAgentsModel(true); });
   test.afterEach(({ stack }) => {
-    for (const k of ["center_without_model", "set_model_restart_refusal"]) stack.center.tools.delete(k);
+    for (const k of ["center_without_model", "set_model_restart_refusal", "agent_list"]) stack.center.tools.delete(k);
   });
 
   test("the default shows the center's common model in brackets", async ({ page, stack }) => {
@@ -152,8 +154,16 @@ test.describe("phone: the session's model (W39)", () => {
     await openPhoneActions(page);
     await page.getByTestId("session-settings-open").first().click();
     const d = page.getByRole("dialog").last();
-    await expect(d.getByTestId("settings-model-input").locator("input,select,textarea").first()).toBeDisabled();
+    // what the screen shows: no select, no free input; the reason in the field, "center の更新が要る" in the help, save / default off
+    await expect(d.getByTestId("settings-model-input-old")).toContainText("center が古い");
+    await expect(d.getByTestId("settings-model-input").locator("input,select,textarea")).toHaveCount(0);
     await expect(d.getByTestId("settings-model")).toContainText("center の更新が要る");
+    await expect(d.getByTestId("settings-model-save")).toBeDisabled();
+    await expect(d.getByTestId("settings-model-default")).toBeDisabled();
+    await expect(d.getByTestId("settings-model-current")).toHaveCount(0);
+    // the rest of the dialog (name, folder, save) still works; the page has no sideways scroll
+    await expect(d.getByRole("textbox", { name: "名前" })).toHaveValue("old1");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
   });
 
   test("not re-launched: 'now' is off on a needs-input row; the center's refusal is shown after a save", async ({ page, stack }) => {
@@ -174,7 +184,7 @@ test.describe("phone: the session's model (W39)", () => {
     await d.getByTestId("settings-model-save").click();
     await expect(d.getByTestId("settings-model-done")).toContainText("今は起こし直せない（未完了の remote の指示が 1 件ある");
     await expect(d.getByTestId("settings-model-done")).toContainText("次の起動から反映する");
-    await expect(d.getByTestId("settings-model-current")).toHaveText("今: sonnet");
+    await expect(d.getByTestId("settings-model-current")).toHaveText("今: Sonnet（このセッションだけの指定）");
   });
 });
 
