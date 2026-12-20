@@ -193,8 +193,7 @@ test("sweep: いなくなった session の since を消す（同名で作り直
   r.at(T0 + 50_000);
   r.set("j", "m1");
   r.tracker.bump("j"); // since = T0 + 50000
-  r.hub.publish("j", [r.val(T0 + 60_000, 1, { runModel: "m1", runAgeMs: 100 })]);
-  assert.equal(r.get("j")?.usedTokens, 1);
+  // 値は 1 件も届いていない（seen に名前が無い）まま居なくなる = since だけが残る形
   r.targets.delete("j");
   r.tracker.sweep();
   r.at(T0 + 1000);
