@@ -9,7 +9,7 @@ import {
 } from "h3";
 import {
   MAX_ATTACHMENT_BYTES,
-  drainBody,
+  lingerAfterAnswer,
   MAX_BODY_BYTES,
   TerminalError,
   checkSessionName,
@@ -43,9 +43,10 @@ async function sessionName(c: CenterClient, event: H3Event): Promise<string> {
 
 /** body を center-client の readBytesLimited で受ける（上限は受信中に守る。Content-Length 超過は読まずに 413）。413 の応答は接続を閉じる。 */
 async function readBytes413(event: H3Event, max: number): Promise<Buffer> {
-  const r = await readBytesLimited(event.node.req, max);
+  const r = await readBytesLimited(event.node.req, max, { lingering: true });
   if (r.ok) return r.bytes;
-  setResponseHeader(event, "connection", "close");
+  // the answer goes out first; the unread rest is dropped after it (bounded), then the connection is cut
+  lingerAfterAnswer(event.node.req, event.node.res, max);
   throw createError({ statusCode: 413, statusMessage: "too_large" });
 }
 
@@ -104,8 +105,8 @@ export function createAttachmentsHandler(getClient: () => CenterClient): EventHa
     try {
       type = imageType(event);
     } catch (e) {
-      // 型違い（415）も、読まない本文を捨ててから返す（捨てずに閉じると、断りの応答が利用者に届かない事がある）
-      await drainBody(event.node.req, MAX_ATTACHMENT_BYTES);
+      // 型違い（415）も、先に答え、答えた後に読まない本文を（上限つきで）捨てる（捨てずに閉じると、断りの応答が利用者に届かない事がある）
+      lingerAfterAnswer(event.node.req, event.node.res, MAX_ATTACHMENT_BYTES);
       throw e;
     }
     const body = await readBytes413(event, MAX_ATTACHMENT_BYTES);

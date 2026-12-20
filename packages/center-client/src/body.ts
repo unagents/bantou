@@ -1,6 +1,6 @@
 // Reading a request body with a cap, before it is all in memory. Framework independent (a Node `IncomingMessage`).
 
-import type { IncomingMessage } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 
 export const MAX_BODY_BYTES = 1024 * 1024;
 /** After the cap is passed, this many bytes (a multiple of the cap) are read and dropped so the 413 can still be answered. */
@@ -58,10 +58,44 @@ export function drainBody(req: IncomingMessage, max = MAX_BODY_BYTES): Promise<v
   });
 }
 
+/**
+ * A refusal that is answered without reading the body: once the answer is out, the unread rest is dropped for at most `LINGER_MS` / `max * 4` bytes
+ * (so the OS does not reset the connection with the answer still on its way), then the connection is cut. One connection is held for `LINGER_MS` at most.
+ */
+const LINGER_MS = 5000;
+export function lingerAfterAnswer(req: IncomingMessage, res: ServerResponse, max = MAX_BODY_BYTES): void {
+  if (req.complete || req.destroyed) return;
+  const socket = req.socket;
+  let total = 0;
+  const cut = () => {
+    clearTimeout(timer);
+    req.off("data", onData);
+    if (!socket.destroyed) socket.destroy();
+  };
+  const timer = setTimeout(cut, LINGER_MS);
+  timer.unref();
+  const onData = (c: Buffer | string) => {
+    total += typeof c === "string" ? Buffer.byteLength(c) : c.length;
+    if (total > max * DRAIN_FACTOR) cut();
+  };
+  const start = () => {
+    req.on("data", onData);
+    req.once("end", () => {
+      clearTimeout(timer);
+      req.off("data", onData);
+    });
+    req.once("close", () => clearTimeout(timer));
+    req.resume();
+  };
+  if (res.writableFinished) start();
+  else res.once("finish", start);
+}
+
 /** `readBodyLimited` for a binary body (an upload): the same limits, the bytes as they are. */
-export function readBytesLimited(req: IncomingMessage, max = MAX_BODY_BYTES): Promise<BytesRead> {
+export function readBytesLimited(req: IncomingMessage, max = MAX_BODY_BYTES, opts: { lingering?: boolean } = {}): Promise<BytesRead> {
   const len = Number(req.headers["content-length"]);
-  if (Number.isFinite(len) && len > max) return drainBody(req, max).then(() => ({ ok: false }));
+  // lingering: the caller answers at once and drops the rest after the answer is out (lingerAfterAnswer), so a slow sender sees the refusal early
+  if (Number.isFinite(len) && len > max) return opts.lingering ? Promise.resolve({ ok: false }) : drainBody(req, max).then(() => ({ ok: false }));
   return new Promise((resolve) => {
     const chunks: Buffer[] = [];
     let total = 0;
