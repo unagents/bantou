@@ -146,7 +146,7 @@ export const jaiSdkDir = (deps: JaiSdkDeps = defaultJaiSdkDeps()): string | null
 
 /** SDK が使えない理由（利用者が次に何をすればよいか分かる短い文。path・token は出さない）。 */
 export const JAI_REASONS = {
-  missing: `JAI の SDK がこの host に置かれていません。管理者が置き場へ SDK を置くと使えます（scripts/jai-sdk.mjs。置いた後の扱いは docs/ops/jai-setup.md）。ほかの agent は普通に使えます。`,
+  missing: `JAI の SDK がこの host に置かれていません。管理者が置き場へ SDK を置くと使えます（scripts/jai-sdk.mjs。手順は docs/ops/jai-setup.md）。ほかの agent は普通に使えます。`,
   wrongVersion: (need: string, found: string[]) => `置いてある JAI の SDK の版（${found.join("・")}）が、この bantou の求める版（${need}）と違います。管理者が ${need} を置き直すと使えます。`,
   unsupported: (platform: string, arch: string) => `この OS・CPU（${platform}/${arch}）では JAI を使えません（対応は macOS・Linux の arm64/x64）。`,
   broken: `置いてある JAI の SDK が壊れているか、置く途中で止まっています。管理者が SDK を置き直すと使えます。`,
@@ -159,6 +159,20 @@ export function jaiMissingReason(deps: JaiSdkDeps = defaultJaiSdkDeps()): string
   if (s.kind === "wrong-version") return JAI_REASONS.wrongVersion(JAI_SDK_PINNED_VERSION, s.found);
   if (s.kind === "broken") return JAI_REASONS.broken;
   return JAI_REASONS.missing;
+}
+
+/**
+ * 置き場の models.json（SDK を置く時に、SDK の model-catalog.json を検証して作った物）の中身。無い・読めなければ null（= JAI のモデルは選べない）。
+ * 値の検証は消費側（agent-runtime の validateCatalog）が行う。公開の成果物には入らない。
+ */
+export function readJaiModels(deps: JaiSdkDeps = defaultJaiSdkDeps()): unknown {
+  const dir = dataJaiSdkDir(deps);
+  const text = dir ? deps.readText(join(dir, "models.json")) : null;
+  try {
+    return text === null ? null : JSON.parse(text);
+  } catch {
+    return null;
+  }
 }
 
 /** SDK を、渡された dir（無ければ jaiSdkDir）から動的に読み込む（実行子だけが呼ぶ）。static import も bundle への取り込みも無い。無ければ投げる。 */
