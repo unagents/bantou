@@ -1064,6 +1064,8 @@ export function createSessionManager(opts: {
   const foreignInMain = new Set<string>();
   /** 復帰に失敗して持ち続けている記録の理由（使えないエージェントの記録は agentAvailability の理由を使う）。 */
   const foreignReason = new Map<string, string>();
+  /** 起動の順（bringUp）でモデルを断った session の理由（止まっている間の一覧の lastError。選び直す・手で起こせた時に消す）。 */
+  const restoreRefused = new Map<string, string>();
   /** center 共通の設定（restore で読む）。 */
   let common: ProjectSettings = {};
   /** 同時の create / delete を直列にする（重複判定と保存を競合させない）。 */
@@ -1274,7 +1276,7 @@ export function createSessionManager(opts: {
     sessionUrl: s.sessionUrl,
     startedAt: s.startedAt,
     source: saved.has(s.project) ? "session" : "config",
-    ...(s.lastError ? { lastError: s.lastError } : {}),
+    ...(s.lastError ? { lastError: s.lastError } : s.state === "stopped" && restoreRefused.has(s.project) ? { lastError: restoreRefused.get(s.project) } : {}),
     contextUsage: opts.contextUsage?.(s.project, { startedAt: s.startedAt, freshStart: !isClaudeKind(saved.get(s.project)?.agent), ...jaiKeyField(agentOf(saved.get(s.project)?.agent), modelOf(saved.get(s.project))) }) ?? null,
     ...(opts.activity?.(s.project, s.startedAt, s.state === "starting" || s.state === "connected") ?? { activity: "unknown" as const, activityAt: null, background: { subagents: 0, tasks: 0 }, backgroundKnown: true }),
     // 起動の途中で止まった印は、SessionStart で待機中になる所より優先する（新しい状態の値は足さない）
@@ -2047,7 +2049,11 @@ export function createSessionManager(opts: {
         } catch (e) {
           log(`app 再起動の起動の指示を作れない（指示なしで起こす）: ${name} ${e instanceof Error ? e.message : String(e)}`);
         }
-        guardModelRef.fn(name);
+        try { guardModelRef.fn(name); } catch (e) {
+          // モデルの断り: 止まっている事と理由を一覧に出す（記録は消さない。選び直すと起こせる）。changed は下の catch が 1 回出す
+          restoreRefused.set(name, e instanceof Error ? e.message : String(e));
+          throw e;
+        }
         await startWith(name, resumeOpts(rec), run);
         log(`session 復帰: ${name} (${rec.path})`);
       } catch (e) {
@@ -2189,7 +2195,7 @@ export function createSessionManager(opts: {
         try {
           await persist(false);
         } catch (e) {
-          saved.delete(name);
+          saved.delete(name); restoreRefused.delete(name);
           await supervisor.remove(name);
           throw new Error(`状態ファイルに保存できない: ${(e as Error).message}`);
         }
@@ -2526,7 +2532,7 @@ export function createSessionManager(opts: {
           throw e;
         }
         const wasSleeping = saved.get(name)?.sleeping === true;
-        saved.delete(name);
+        saved.delete(name); restoreRefused.delete(name);
         await persist();
         if (wasSleeping) void notifySleep(name, false);
         opts.events?.publish({ reason: "deleted", name });
@@ -3159,13 +3165,14 @@ export function createSessionManager(opts: {
       }
       const why = launchRefusal(agentOf(rec.agent), rec.modelId, typeof rec.agentConfig?.model === "string" ? rec.agentConfig.model : null);
       if (why) throw new Error(why);
+      restoreRefused.delete(name);
     };
     guardModelRef.fn = guardModel;
     const { wake, restartFresh, start, setModel } = manager;
     manager.start = async (name, o) => { guardModel(name); return start(name, o); };
     manager.wake = async (name) => { guardModel(name); return wake(name); };
     manager.restartFresh = async (name, startup) => { guardModel(name); return restartFresh(name, startup); };
-    manager.setModel = async (name, model, o) => { const r = await setModel(name, model, o); return r; };
+    manager.setModel = async (name, model, o) => { const r = await setModel(name, model, o); restoreRefused.delete(name); return r; };
   }
   // 記録を読み終える前に届いた操作は、読み終えるのを待ってから行う（空の一覧で「無い」と断らない・書かない）。一覧を見て書く・断る操作は、ここに並べる
   const afterLoad = <K extends "create" | "update" | "delete" | "updateSettings" | "updateCenterSettings" | "setModel" | "setAgent" | "setAgentOption" | "setRemoteAgent" | "sleep" | "wake" | "clearSleepHandoff" | "restartFresh" | "start" | "stop" | "noteConversation" | "runHandover" | "settleFor" | "applyDeferred">(...keys: K[]): void => {
