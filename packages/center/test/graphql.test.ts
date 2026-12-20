@@ -1,3 +1,4 @@
+import { RemoteAgentRefusal } from "../src/remote-agents.js";
 import assert from "node:assert/strict";
 import { request } from "node:http";
 import { test } from "node:test";
@@ -20,21 +21,21 @@ const AUTH = { authorization: `Bearer ${TOKEN}` };
 
 /** 設計書 3.1〜3.3 の表（変更後の名前）。schema がこれを漏れなく持つ事を確かめる。 */
 const QUERY_FIELDS = [
-  "sessions", "agents", "session", "sessionChanges", "sessionSettings", "centerSettings", "centerInfo", "centerVersion", "remotes", "servers", "serverMaxParallel", "rcStatus", "terminalOutputSince", "pendingApprovals", "approvals", "centerUpdate", "namedAgents", "defaultAgentId", "agentLoginAttempt",
+  "sessions", "agents", "session", "sessionChanges", "sessionSettings", "centerSettings", "centerInfo", "centerVersion", "remotes", "servers", "serverMaxParallel", "remoteAgentServers", "rcStatus", "terminalOutputSince", "pendingApprovals", "approvals", "centerUpdate", "namedAgents", "defaultAgentId", "agentLoginAttempt",
   // 会話の表示（C1）
   "conversationPage", "pendingAsks",
   "sessionRequest", "sessionRequestArtifact", "tempChat",
 ];
 const MUTATION_FIELDS = [
   "createSession", "updateSession", "sleepSession", "wakeSession", "updateSessionSettings", "updateCenterSettings", "startSessionLogin", "submitSessionLoginCode", "submitAgentCredential",
-  "restartSession", "setSessionModel", "setSessionAgentOption", "setServerMaxParallel", "replyWorker","terminalInput", "terminalResize", "attachToSession", "resolveApproval", "rejectApproval", "revokeApproval", "checkCenterUpdate", "startCenterUpdate", "createNamedAgent", "updateNamedAgent", "setDefaultAgent", "deleteNamedAgent", "checkAgentExecutable", "setSessionAgent", "startAgentLogin", "submitAgentLoginCode", "cancelAgentLogin", "checkAgentLogin",
+  "restartSession", "setSessionModel", "setSessionAgentOption", "setServerMaxParallel", "setRemoteAgent", "removeRemoteAgent", "replyWorker","terminalInput", "terminalResize", "attachToSession", "resolveApproval", "rejectApproval", "revokeApproval", "checkCenterUpdate", "startCenterUpdate", "createNamedAgent", "updateNamedAgent", "setDefaultAgent", "deleteNamedAgent", "checkAgentExecutable", "setSessionAgent", "startAgentLogin", "submitAgentLoginCode", "cancelAgentLogin", "checkAgentLogin",
   "deleteSessionRequest",
   // 会話の表示（C1）
   "sendMessage", "interrupt", "answerAsk", "setPermissionMode", "openTempChat", "closeTempChat",
 ];
 const SUBSCRIPTION_FIELDS = ["sessionsChanged", "sessionMessage", "terminalOutput", "remotesChanged", "centerStatus", "approvalsChanged", "centerUpdateChanged", "namedAgentChanged", "conversation"];
 
-async function boot(extra: { bind?: string; withGraphql?: boolean; link?: Partial<ServerLink> } = {}) {
+async function boot(extra: { bind?: string; withGraphql?: boolean; link?: Partial<ServerLink>; remoteAgents?: unknown } = {}) {
   const config = parseConfig({}, "/tmp/c.json");
   const core = createCore();
   const events = createEventHub();
@@ -44,6 +45,7 @@ async function boot(extra: { bind?: string; withGraphql?: boolean; link?: Partia
     link: (extra.link ?? {}) as unknown as ServerLink,
     sessions: {} as unknown as SessionManager,
     remotes: {} as unknown as RemoteManager,
+    ...(extra.remoteAgents !== undefined ? { remoteAgents: extra.remoteAgents } : {}),
     login: undefined,
     core,
     events,
@@ -207,4 +209,41 @@ test("graphql schema: 3.1〜3.3 の表の項目が query / mutation / subscripti
   assert.match(sleepDesc, /引継ぎ/);
   assert.doesNotMatch(sleepDesc, /眠らせ終わるまで待って/);
   for (const f of Object.values(schema.getSubscriptionType()!.getFields())) assert.equal(typeof f.subscribe, "function", `Subscription.${f.name} の subscribe`);
+});
+
+test("graphql: remoteAgentServers は能力（pluginId・モデルの id と表示名・既定）と状態を返す。setRemoteAgent の断りは OPERATION_FAILED で理由の種類つき。旧い画面は新しい項目を知らなくても壊れない", async () => {
+  const sel = { server: "s1", pluginId: "claude", modelId: "opus", state: "usable", message: null };
+  const calls: unknown[][] = [];
+  const remoteAgents = {
+    servers: async () => ({
+      brokerError: null,
+      servers: [
+        { name: "s1", connected: true, state: "known", version: "2.5.0", capabilities: { launchSchemaVersion: 1, agents: [{ pluginId: "claude", models: [{ modelId: "opus", label: "Opus" }], defaultModelId: "opus" }] } },
+        { name: "old", connected: true, state: "unsupported", version: "2.4.0", capabilities: null },
+        { name: "gone", connected: false, state: "unknown", version: null, capabilities: null },
+      ],
+    }),
+    save: async (...a: unknown[]) => {
+      calls.push(a);
+      if (a[1] === "old") throw new RemoteAgentRefusal("unsupported-server", "旧い版");
+      return [sel];
+    },
+    remove: async () => [],
+    statuses: async () => [sel],
+  };
+  const { h, url } = await boot({ remoteAgents });
+  try {
+    const r = (await (await gql(url, "{ remoteAgentServers { brokerError servers { name connected state version agents { pluginId defaultModelId models { modelId label } } } } }")).json()) as { data: { remoteAgentServers: { servers: { name: string; state: string; agents: unknown }[] } } };
+    assert.deepEqual(r.data.remoteAgentServers.servers.map((s) => [s.name, s.state, s.agents === null]), [["s1", "known", false], ["old", "unsupported", true], ["gone", "unknown", true]]);
+    assert.deepEqual((r.data.remoteAgentServers.servers[0]!.agents as { models: unknown }[])[0]!.models, [{ modelId: "opus", label: "Opus" }]);
+    const ok = (await (await gql(url, 'mutation { setRemoteAgent(session: "p", server: "s1", pluginId: "claude", modelId: "opus") { server state message } }')).json()) as { data?: unknown };
+    assert.deepEqual(ok.data, { setRemoteAgent: [{ server: "s1", state: "usable", message: null }] });
+    const ng = (await (await gql(url, 'mutation { setRemoteAgent(session: "p", server: "old", pluginId: "claude", modelId: "opus") { server } }')).json()) as { errors?: { message: string; extensions?: { code?: string } }[] };
+    assert.match(String(ng.errors?.[0]?.message), /^\[unsupported-server\]/);
+    assert.equal(ng.errors?.[0]?.extensions?.code, "OPERATION_FAILED");
+    const rm = (await (await gql(url, 'mutation { removeRemoteAgent(session: "p", server: "s1") { server } }')).json()) as { data?: unknown };
+    assert.deepEqual(rm.data, { removeRemoteAgent: [] });
+  } finally {
+    await h.close();
+  }
 });
