@@ -10,7 +10,10 @@
     ".": "./src/index.ts",
     "./claude": "./src/claude/index.ts",
     "./claude/auth-url": "./src/claude/auth-url.ts",
-    "./claude/hook-config": "./src/claude/hook-config.ts"
+    "./claude/hook-config": "./src/claude/hook-config.ts",
+    "./codex": "./src/codex/parts.ts",
+    "./shared": "./src/shared/index.ts",
+    "./codex/plugin": "./src/codex/index.ts"
   },
   "scripts": {
     "test": "node --import tsx --test --test-timeout=60000 \"test/**/*.test.ts\"",
