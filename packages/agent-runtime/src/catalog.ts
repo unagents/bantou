@@ -39,11 +39,26 @@ export function resolveSelection(source: SelectionSource | null | undefined, plu
   return m.value;
 }
 
-/** 保存済みの値の分類。今の catalog の id か value と一致 → selected、他の値 → legacy、値なし → unresolved。 */
+/**
+ * 保存済みの値の分類。記録に在る model の文字列は「実行時に provider へ渡した値」なので、value とだけ照合する（id とは照合しない）。
+ * 一致 → selected、他の値 → legacy、無い・空 → unresolved。
+ */
 export function classifyStoredModel(catalog: ModelCatalog | null | undefined, stored: string | null | undefined): StoredModelClass {
   if (typeof stored !== "string" || !stored.trim()) return { kind: "unresolved" };
-  const m = catalog?.models.find((x) => x.id === stored) ?? catalog?.models.find((x) => x.value === stored);
+  const m = catalog?.models.find((x) => x.value === stored);
   return m ? { kind: "selected", id: m.id, value: m.value } : { kind: "legacy", value: stored };
+}
+
+/**
+ * 新しい記録が別の項目に持つ id からの読み出し。catalog に無くなった id は `unknown_model`（別のモデルに替えない）。
+ * catalog が無ければ `catalog_unavailable`、id が空なら `model_required`。
+ */
+export function resolveStoredId(catalog: ModelCatalog | null | undefined, storedId: string | null | undefined): { id: string; value: string } {
+  if (typeof storedId !== "string" || !storedId.trim()) throw new ModelSelectionError("model_required", "stored model id is empty");
+  if (!catalog) throw new ModelSelectionError("catalog_unavailable", "model catalog is unavailable");
+  const m = catalog.models.find((x) => x.id === storedId);
+  if (!m) throw new ModelSelectionError("unknown_model", `stored model id is no longer in the catalog: ${storedId}`);
+  return { id: m.id, value: m.value };
 }
 
 export const isLegacyModel = (v: unknown): v is LegacyModel =>
