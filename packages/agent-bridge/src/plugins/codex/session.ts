@@ -176,16 +176,32 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
     hooks.onThread?.(id, prev, driver?.pid);
   };
 
+  /** 発言への当てはめの済んだ turn（答えか、始まりの知らせで分かった物）と、終わった turn。同じ id の知らせが後から来ても、当て直さない */
+  const known = new Set<string>();
+  const ended = new Set<string>();
+  const remember = (set: Set<string>, id: string) => {
+    set.add(id);
+    if (set.size > 200) set.delete(set.values().next().value!); // 遅れて来る知らせの分だけ覚える
+  };
+  const endTurn = (id: string) => {
+    remember(ended, id);
+    turnOver(id);
+  };
+
   const onNotification = (n: JsonRpcNotification) => {
     if (isOwnOnly(n.method) && isOtherThread(n.params, sessionId)) return; // 子の turn を、親の turn と取り違えない
     const p = isRec(n.params) ? n.params : {};
     const named = isRec(p.turn) && typeof p.turn.id === "string" ? p.turn.id : null;
     if (n.method === "turn/started") {
+      if (named && ended.has(named)) return; // 終わった turn の知らせが遅れて来た
       if (named) {
-        if (turnId && turnId !== named) turnOver(turnId);
+        if (turnId && turnId !== named) endTurn(turnId);
         turnId = named;
-        const first = sends.find((s) => s.how === "start" && s.turn === null);
-        if (first) first.turn = named; // 答えを待たずに、始まった turn の id が分かった
+        if (!known.has(named)) {
+          const first = sends.find((s) => s.how === "start" && s.turn === null);
+          if (first) first.turn = named; // 答えを待たずに、始まった turn の id が分かった
+          remember(known, named);
+        }
       }
       if (state === "ready") setState("busy");
     }
@@ -193,9 +209,12 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
     if (out.length) hooks.onOutputs(out);
     if (n.method === "turn/completed") {
       const over = named ?? turnId;
-      if (over) turnOver(over);
-      turnId = null;
-      if (state === "busy") setState("ready");
+      const late = named !== null && turnId !== null && turnId !== named && ended.has(named); // 次の turn がもう始まっている
+      if (over) endTurn(over);
+      if (!late) {
+        turnId = null;
+        if (state === "busy") setState("ready");
+      }
     }
     if (n.method === "turn/started" || n.method === "turn/completed") settleSends();
   };
@@ -228,6 +247,8 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
   };
   const launchOnce = async (resume: string | null): Promise<CodexStartResult> => {
     turnId = null;
+    known.clear();
+    ended.clear();
     let spawnError: Error | null = null;
     const d = factory({
       codexPath: o.codexPath,
@@ -406,15 +427,16 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
         hooks.onTurnStart?.(r.ok);
         if (r.ok) {
           const id = r.result.turn?.id;
-          // 知らせ（turn/started）で分かっていれば、その turn はもう終わっているかもしれないので、今の turn には戻さない
-          if (typeof id === "string" && s.turn === null) {
-            s.turn = id;
-            if (state === "busy") turnId ??= id;
+          if (typeof id === "string") {
+            s.turn = id; // 知らせから当てた id と違えば、答えの方が正しい
+            remember(known, id);
+            if (state === "busy" && !ended.has(id)) turnId ??= id; // 答えより先に終わった turn を、今の turn に戻さない
           }
           return { ok: true };
         }
         hooks.onNotice("error", "turn_start_failed", r.error?.message ?? r.kind);
-        if (state === "busy" && turnId === null) setState("ready");
+        // 動いている turn か、答えを待つほかの turn/start が在れば、待機に戻さない
+        if (state === "busy" && turnId === null && !sends.some((x) => x !== s && x.how === "start" && x.turn === null)) setState("ready");
         return { ok: false, message: r.error?.message ?? r.kind };
       });
   };
