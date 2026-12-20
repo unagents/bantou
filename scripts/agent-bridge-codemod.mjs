@@ -10,7 +10,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 
 const dry = process.argv.includes("--dry");
 const git = (...a) => execFileSync("git", a, { encoding: "utf8", maxBuffer: 1 << 28 });
@@ -29,7 +29,6 @@ const MOVES = [
   ["scripts/jai-sdk.mjs", "packages/agent-bridge/scripts/jai/sdk.mjs"],
   ["scripts/jai-sdk.lock.json", "packages/agent-bridge/scripts/jai/sdk.lock.json"],
   ["packages/center/scripts/stage-jai-addon.ts", "packages/agent-bridge/scripts/jai/stage.ts"],
-  ["packages/center/scripts/jai-sdk-check.ts", "packages/agent-bridge/scripts/jai/check.ts"],
 ];
 const moved = [];
 for (const f of git("ls-files", "-z").split("\0").filter(Boolean)) {
@@ -53,9 +52,9 @@ for (const p of [R, P]) for (const f of ["package.json", "tsconfig.json"]) {
 // 2. 文字列の書き換え
 const SUB = "manifest|catalog|model-list|events|process|testing";
 const RULES = [
-  [new RegExp(`@agent-hand/bantou-${R}/(${SUB})"`, "g"), '@agent-hand/bantou-agent-bridge/runtime/$1"'],
+  [new RegExp(`@agent-hand/bantou-${R}/([\\w./-]+)"`, "g"), '@agent-hand/bantou-agent-bridge/runtime/$1"'],
   [new RegExp(`@agent-hand/bantou-${R}"`, "g"), '@agent-hand/bantou-agent-bridge/runtime"'],
-  [new RegExp(`@agent-hand/bantou-${P}/catalogs"`, "g"), '@agent-hand/bantou-agent-bridge/plugins/catalogs"'],
+  [new RegExp(`@agent-hand/bantou-${P}/([\\w./-]+)"`, "g"), '@agent-hand/bantou-agent-bridge/plugins/$1"'],
   [new RegExp(`@agent-hand/bantou-${P}"`, "g"), '@agent-hand/bantou-agent-bridge/plugins"'],
   [new RegExp(`packages/${R}/src`, "g"), "packages/agent-bridge/src/runtime"],
   [new RegExp(`packages/${R}/test`, "g"), "packages/agent-bridge/test/runtime"],
@@ -67,16 +66,29 @@ const RULES = [
   [/(?<![\w/.-])scripts\/jai-sdk\.lock\.json/g, "packages/agent-bridge/scripts/jai/sdk.lock.json"],
   [/packages\/center\/scripts\/stage-jai-addon\.ts/g, "packages/agent-bridge/scripts/jai/stage.ts"],
 ];
-// bridge の中の相対 import（旧い test は "../src/x"、plugins の src は runtime を package 名で読んでいた）
+// bridge の中の相対 import は、旧い場所から見た相手を新しい場所へ写して、相対 path を作り直す（新しい場所から見て在る物は触らない）。
+const dirMoves = MOVES.filter(([from]) => from.endsWith("/"));
+const newPathOf = (old) => { for (const [from, to] of MOVES) { if (old === from) return to; if (from.endsWith("/") && old.startsWith(from)) return to + old.slice(from.length); } return old; };
+const oldPathOf = (nw) => { for (const [from, to] of dirMoves) if (nw.startsWith(to)) return from + nw.slice(to.length); return nw; };
+const SPEC = /((?:from|import)\s*\(?\s*)"(\.{1,2}\/[^"]+)"/g;
 const bridgeRel = (f, s) => {
-  if (f.startsWith("packages/agent-bridge/test/runtime/")) s = s.replace(/(from\s+|import\()"\.\.\/src\//g, '$1"../../src/runtime/');
-  if (f.startsWith("packages/agent-bridge/test/plugins/")) s = s.replace(/(from\s+|import\()"\.\.\/src\//g, '$1"../../src/plugins/').replace(/"\.\.\/scripts\/build-jai-models\.ts"/g, '"../../scripts/jai/models.ts"');
-  if (f.startsWith("packages/agent-bridge/src/plugins/")) {
-    const depth = f.slice("packages/agent-bridge/src/plugins/".length).split("/").length - 1;
-    const up = "../".repeat(depth + 1) + "runtime/";
-    s = s.replace(new RegExp(`"@agent-hand/bantou-agent-bridge/runtime/(${SUB})"`, "g"), (_, m) => `"${up}${m}.ts"`).replace(/"@agent-hand\/bantou-agent-bridge\/runtime"/g, `"${up}index.ts"`);
-  }
-  return s;
+  if (!f.startsWith("packages/agent-bridge/")) return s;
+  const oldDir = dirname(oldPathOf(f));
+  return s.replace(SPEC, (all, pre, spec) => {
+    if (existsSync(join(dirname(f), spec))) return all;
+    const target = newPathOf(join(oldDir, spec));
+    if (!existsSync(target)) return all;
+    let rel = relative(dirname(f), target).split(sep).join("/");
+    if (!rel.startsWith(".")) rel = "./" + rel;
+    return `${pre}"${rel}"`;
+  });
+};
+// plugins の src が runtime を package 名で読んでいた物は、相対 path にする（bridge の中は package 名で自分を読まない）
+const selfRel = (f, s) => {
+  if (!f.startsWith("packages/agent-bridge/src/plugins/")) return s;
+  const depth = f.slice("packages/agent-bridge/src/plugins/".length).split("/").length - 1;
+  const up = "../".repeat(depth + 1) + "runtime/";
+  return s.replace(/"@agent-hand\/bantou-agent-bridge\/runtime\/([\w./-]+)"/g, (_, m) => `"${up}${m}.ts"`).replace(/"@agent-hand\/bantou-agent-bridge\/runtime"/g, `"${up}index.ts"`);
 };
 const SKIP = (f) => f.startsWith("docs/") || f === "bun.lock" || f === "scripts/agent-bridge-codemod.mjs" || /\.(png|jpg|ico|icns|woff2?|gz|tgz|node)$/.test(f);
 let changed = 0;
@@ -88,9 +100,22 @@ for (const f of git("ls-files", "-z").split("\0").filter(Boolean)) {
   const before = buf.toString("utf8");
   let s = before;
   for (const [re, to] of RULES) s = s.replace(re, to);
-  s = bridgeRel(f, s);
+  s = selfRel(f, bridgeRel(f, s));
   if (f.endsWith("package.json")) s = dedupeDeps(s);
   if (s !== before) { changed++; log(`rewrite ${f}`); if (!dry) writeFileSync(path, s); }
+}
+// 2b. 旧い package.json（HEAD）が足していた exports を bridge の package.json へ写す（無い物だけ。何度流しても同じ）
+for (const [pkg, kind] of [[R, "runtime"], [P, "plugins"]]) {
+  let old; try { old = JSON.parse(git("show", `HEAD:packages/${pkg}/package.json`)).exports ?? {}; } catch { continue; }
+  const file = "packages/agent-bridge/package.json";
+  if (!existsSync(file)) continue;
+  const j = JSON.parse(readFileSync(file, "utf8"));
+  for (const [k, v] of Object.entries(old)) {
+    if (k === ".") continue;
+    const key = `./${kind}/${k.slice(2)}`;
+    if (!(key in j.exports) && typeof v === "string") { j.exports[key] = v.replace("./src/", `./src/${kind}/`); log(`exports += ${key}`); }
+  }
+  if (!dry) writeFileSync(file, JSON.stringify(j, null, 2) + "\n");
 }
 // 3. 同じ依存を 2 回書いた package.json（旧い 2 つが 1 つになった結果）を 1 つにする
 function dedupeDeps(text) {
