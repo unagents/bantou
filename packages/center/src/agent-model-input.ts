@@ -1,6 +1,6 @@
 // GraphQL の defaultModelId の補い（古い client 用）。補いはこの 1 か所だけ。保存の層（named-agents）は常に必須のまま。
 // 項目そのものが無い（key が無い）時だけ補う。項目が在って null・空文字・catalog に無い値は、補わず保存の層が断る。
-import { ModelSelectionError } from "@agent-hand/bantou-agent-runtime";
+import { ModelSelectionError } from "@agent-hand/bantou-agent-bridge/runtime";
 import { DefaultModelError } from "./named-agents.js";
 import { catalogFor } from "./agent-catalogs.js";
 

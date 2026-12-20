@@ -1,0 +1,32 @@
+{
+  "name": "@agent-hand/bantou-agent-bridge",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Shared agent runtime (plugin contract: manifest V1, run entry, events, registry) and built-in agent plugins (claude, codex, jai) for bantou center and server. See docs/design/agent-plugins.md",
+  "exports": {
+    "./runtime": "./src/runtime/index.ts",
+    "./runtime/manifest": "./src/runtime/manifest.ts",
+    "./runtime/catalog": "./src/runtime/catalog.ts",
+    "./runtime/model-list": "./src/runtime/model-list.ts",
+    "./runtime/events": "./src/runtime/events.ts",
+    "./runtime/process": "./src/runtime/process/index.ts",
+    "./runtime/testing": "./src/runtime/testing/index.ts",
+    "./plugins": "./src/plugins/index.ts",
+    "./plugins/catalogs": "./src/plugins/catalogs.ts",
+    "./plugins/jai-usage": "./src/plugins/jai/context-usage.ts"
+  },
+  "scripts": {
+    "test": "node --import tsx --test --test-timeout=60000 \"test/**/*.test.ts\"",
+    "test:bun": "bun test test",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "~5.9.0"
+  }
+}

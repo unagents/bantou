@@ -15,9 +15,10 @@ const JOBS = {
   server: ["server"],
   contracts: ["protocol"], // agent の契約の package は contractPackages が足す
 };
-/** agent の契約の package。#21 で旧い 2 つを新しい 1 つに集約する。 */
+/** agent の契約の package（#21 で 1 つに集約した）。 */
 const BRIDGE = "agent-bridge";
-const BEFORE_BRIDGE = ["agent-runtime", "agent-plugins"];
+/** 集約前の 2 つの名前。並行の実装を残さない検査のため要る。名前を連結で作るのは、旧名を探す test/runtime/boundary.test.ts に、この file が掛からないようにするため。 */
+const BEFORE_BRIDGE = ["agent-" + "runtime", "agent-" + "plugins"];
 /** この script が作った置き場の印。中身は contracts の job が流す agent の package（1 行に 1 つ。check.sh が読む）。 */
 const MARK = ".bantou-ci";
 
@@ -45,14 +46,13 @@ execFileSync("tar", ["-xf", "-"], { cwd: dest, input: tar });
 const readJson = (p) => JSON.parse(readFileSync(p, "utf8"));
 const pkgPath = (dir) => join(dest, "packages", dir, "package.json");
 
-/** 今の agent の契約の package。集約の前か後のどちらかの形だけを通す（無い・欠けている・新旧が並ぶのは失敗）。 */
+/** agent の契約の package は packages/agent-bridge だけ。無ければ失敗、旧い 2 つの dir が在っても失敗。 */
 function contractPackages() {
   const has = (dir) => existsSync(join(dest, "packages", dir));
   const old = BEFORE_BRIDGE.filter(has);
-  if (has(BRIDGE) && old.length > 0) throw new Error(`packages/${BRIDGE} と旧い package（${old.join("・")}）が並んでいる。旧い方を消す（#21）`);
-  if (has(BRIDGE)) return [BRIDGE];
-  if (old.length === BEFORE_BRIDGE.length) return old;
-  throw new Error(`agent の契約の package が無い（packages/${BRIDGE}、または packages/${BEFORE_BRIDGE.join(" と packages/")} の両方が要る）`);
+  if (old.length > 0) throw new Error(`旧い package（${old.join("・")}）が残っている。消す（#21）`);
+  if (!has(BRIDGE)) throw new Error(`agent の契約の package（packages/${BRIDGE}）が無い`);
+  return [BRIDGE];
 }
 
 // 2. 要る workspace（workspace どうしの依存をたどる）

@@ -10,7 +10,7 @@
  * - stderr の本文は log に出さない（長さだけ）。
  */
 import { spawn, type ChildProcess } from "node:child_process";
-import { isGroupAlive, killGroup as killGroupShared, LineSplitter } from "@agent-hand/bantou-agent-runtime/process";
+import { isGroupAlive, killGroup as killGroupShared, LineSplitter } from "@agent-hand/bantou-agent-bridge/runtime/process";
 import {
   SERVER_REQUEST_METHODS,
   type InitializeParams,
