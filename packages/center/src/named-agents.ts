@@ -728,7 +728,9 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
             const est = await opts.handover.estimate(id);
             if (est.movingCount + est.deferredCount > 0) throw new NamedAgentError(`この agent を使う session が在る: ${using(id).join(", ")}`);
           }
-          lastRemove = await opts.handover.remove(id, ropts?.expected as never);
+          const done = (await opts.handover.remove(id, ropts?.expected as never)) as import("./agent-delete-handover.js").RemoveResult | undefined;
+          if (done?.removed === false) { ropts?.report?.({ stale: done.estimate }); return false; }
+          lastRemove = done;
           ropts?.report?.({ result: lastRemove as never });
           return true;
         }
