@@ -22,6 +22,14 @@ export function deleteConfirmLines(est: AgentDeleteEstimate, names: DeleteNames)
 export const deleteDifferenceText = (differences: string[]): string =>
   `見積りが変わったので、まだ外していません。新しい見積りを確かめてください${differences.length ? `（${differences.join("、")}）` : ""}`;
 
+/** The result line after the removal ran (the actual counts; the differences from the shown estimate are appended). */
+export function deleteResultText(name: string, r: { movedCount: number; deferredCount: number; differences: string[] }): string {
+  const parts = [`「${name}」を外しました`];
+  if (r.movedCount > 0) parts.push(`${r.movedCount} 件のセッションを移しました`);
+  if (r.deferredCount > 0) parts.push(`${r.deferredCount} 件は実行中なので、終わってから移ります`);
+  return `${parts.join("。")}${r.differences.length ? `（${r.differences.join("、")}）` : ""}`;
+}
+
 export type DeletePhase = "loading" | "ready" | "legacy" | "error";
 /** The remove button is pressable only when the estimate is known (or the center has none) and no request is in flight. */
 export const deleteCanPress = (phase: DeletePhase, busy: boolean): boolean => !busy && (phase === "ready" || phase === "legacy");

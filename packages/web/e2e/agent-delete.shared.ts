@@ -35,7 +35,7 @@ export function agentDeleteTests() {
     await expect(c).toContainText("使っているセッションは在りません");
     await c.getByTestId("named-agent-remove-ok").click();
     await expect(sec.getByTestId("named-agent-row-codex")).toHaveCount(0);
-    expect(handovers(stack).at(-1)!.variables).toEqual({ id: "codex", confirmed: true });
+    expect(handovers(stack).at(-1)!.variables).toMatchObject({ id: "codex", confirmed: true, expected: { movingCount: 0, deferredCount: 0, willBeUnassigned: false } });
   });
 
   test("remove: one session moves to the target agent", async ({ page, stack }) => {
@@ -83,11 +83,25 @@ export function agentDeleteTests() {
     await expect(c).toContainText("移るセッション: 2 件");
     await c.getByTestId("named-agent-remove-ok").click();
     await expect(c.getByTestId("named-agent-remove-note")).toContainText("まだ外していません");
-    await expect(c).toContainText("実行中で、後から移るセッション: 1 件");
+    await expect(c).toContainText("モデル changed-model");
     await expect(sec.getByTestId("named-agent-row-work")).toBeVisible();
     await c.getByTestId("named-agent-remove-ok").click();
     await expect(sec.getByTestId("named-agent-row-work")).toHaveCount(0);
     expect(handovers(stack)).toHaveLength(2);
+    expect((handovers(stack)[1].variables as { expected: { targetModelId: string } }).expected.targetModelId).toBe("changed-model");
+  });
+
+  test("remove: only the counts changed, it is removed and the actual counts are shown", async ({ page, stack }) => {
+    const sec = await openAgents(page, stack, [CLAUDE, CODEX, { ...WORK, sessions: ["pm-a", "pm-b"], sessionCount: 2 }]);
+    stack.setAgentDelete({ countNext: true });
+    const c = await openRemove(page, sec, "work");
+    await expect(c).toContainText("移るセッション: 2 件");
+    await c.getByTestId("named-agent-remove-ok").click();
+    await expect(sec.getByTestId("named-agent-row-work")).toHaveCount(0);
+    await expect(sec.getByTestId("named-agent-remove-result")).toContainText("1 件のセッションを移しました");
+    await expect(sec.getByTestId("named-agent-remove-result")).toContainText("1 件は実行中なので、終わってから移ります");
+    await expect(sec.getByTestId("named-agent-remove-result")).toContainText("見積り 2 → 実際 1");
+    expect(handovers(stack)).toHaveLength(1);
   });
 
   test("remove: an older center keeps the old removal and its refusal", async ({ page, stack }) => {

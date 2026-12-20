@@ -211,7 +211,10 @@ export type NamedAgent = { id: string; name: string; kind: string; isDefault: bo
 /** A change of one agent (`namedAgentChanged`). `removed`: the agent is gone (`agent` is null). */
 export type AgentDeleteMove = { session: string; running: boolean; sleeping: boolean; kindChange: boolean; toAgentId: string | null; toKind: string | null; toModelId: string | null; deferred: boolean };
 export type AgentDeleteEstimate = { agentId: string; movingCount: number; deferredCount: number; willBeUnassigned: boolean; newDefaultId: string | null; newDefaultModelId: string | null; moves: AgentDeleteMove[] };
-export type AgentDeleteResult = { removed: boolean; movedCount: number; deferredCount: number; differences: string[]; estimate: AgentDeleteEstimate };
+/** What the confirmation showed (sent back so the center can tell the estimate changed). */
+export type AgentDeleteExpected = { targetAgentId: string | null; targetModelId: string | null; willBeUnassigned: boolean; movingCount: number; deferredCount: number };
+/** `executed: false` = the target / model / unassigned differs from what was shown: nothing was done, `estimate` is the new one. Absent from an older center (= executed). */
+export type AgentDeleteResult = { executed?: boolean; removed: boolean; movedCount: number; deferredCount: number; differences: string[]; estimate: AgentDeleteEstimate };
 export type NamedAgentChange = { id: string; removed: boolean; agent: NamedAgent | null };
 export type AgentExecutableCheck = { ok: boolean; kind: string | null; resolvedPath: string | null; version: string | null; reason: string | null; warning?: string | null };
 
@@ -261,9 +264,11 @@ export async function namedAgentDeleteEstimate(id: string): Promise<AgentDeleteE
     throw e;
   }
 }
-/** Remove after the estimate was shown. `differences` not empty / `removed: false`: nothing was removed, show `estimate` again. */
-export async function namedAgentDeleteConfirmed(id: string): Promise<AgentDeleteResult> {
-  return (await graphql.request<{ deleteNamedAgentWithHandover: AgentDeleteResult }>(M_DELETE_NAMED_AGENT_HANDOVER, { id, confirmed: true })).deleteNamedAgentWithHandover;
+/** The points of an estimate that the center compares with its own at removal. */
+export const expectedOf = (e: AgentDeleteEstimate): AgentDeleteExpected => ({ targetAgentId: e.newDefaultId, targetModelId: e.newDefaultModelId, willBeUnassigned: e.willBeUnassigned, movingCount: e.movingCount, deferredCount: e.deferredCount });
+/** Remove after the estimate was shown (sends what was shown). `executed: false`: nothing was removed, show `estimate` again. */
+export async function namedAgentDeleteConfirmed(id: string, shown: AgentDeleteEstimate): Promise<AgentDeleteResult> {
+  return (await graphql.request<{ deleteNamedAgentWithHandover: AgentDeleteResult }>(M_DELETE_NAMED_AGENT_HANDOVER, { id, confirmed: true, expected: expectedOf(shown) })).deleteNamedAgentWithHandover;
 }
 /** Check an executable before saving (version or the reason). */
 export async function agentExecutableCheck(kind: string, path: string): Promise<AgentExecutableCheck> {

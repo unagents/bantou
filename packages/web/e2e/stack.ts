@@ -59,7 +59,7 @@ export interface Stack {
    */
   setAgentsV2(on: boolean): void;
   /** The center has `agentDeleteEstimate` / `deleteNamedAgentWithHandover` (default false = an older center: a validation error). `running`: sessions whose move is deferred. `differNext`: the next removal finds the estimate changed. */
-  setAgentDelete(o: { on?: boolean; running?: string[]; differNext?: boolean }): void;
+  setAgentDelete(o: { on?: boolean; running?: string[]; differNext?: boolean; countNext?: boolean }): void;
   /**
    * 0.1.112: the center has the agents' colour and the new-session default (`color`, `isNewSessionDefault`, `setDefaultAgent`;
    * default false = a 0.1.111 center: each is a validation error). Needs `setAgentsV2(true)`.
@@ -150,7 +150,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
   let agentsV2 = false;
   let agents112 = false;
   let agentsModel = false;
-  let agentDelete = { on: false, running: [] as string[], differNext: false };
+  let agentDelete = { on: false, running: [] as string[], differNext: false, countNext: false };
   let agentOp: { delayMs: number; failNext: string | null; agentCode: string | null } = { delayMs: 0, failNext: null, agentCode: null };
   let agentCredentialResult: { ok: boolean; reason: string | null } = { ok: true, reason: null };
   let agentCredentialHold = false;
@@ -404,14 +404,21 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
           return { agentId: String(a.id), movingCount: ss.length - deferred, deferredCount: deferred, willBeUnassigned: !to, newDefaultId: to ? String(to.id) : null, newDefaultModelId: to ? ((to.defaultModelId as string | null | undefined) ?? null) : null, moves: [] };
         };
         if (est) return json({ agentDeleteEstimate: compute() }), true;
+        // `differNext`: the target's model changed after the estimate was shown. `countNext`: a session became running (only the counts change).
+        const to0 = list.filter((x) => x.id !== a.id).find((x) => x.isDefault) ?? list.filter((x) => x.id !== a.id)[0];
+        if (agentDelete.differNext && to0) { agentDelete = { ...agentDelete, differNext: false }; to0.defaultModelId = "changed-model"; }
+        if (agentDelete.countNext) { const s0 = (a.sessions as string[]).find((n) => !agentDelete.running.includes(n)); agentDelete = { ...agentDelete, countNext: false, running: s0 ? [...agentDelete.running, s0] : agentDelete.running }; }
         const e = compute();
-        if (agentDelete.differNext) {
-          agentDelete = { ...agentDelete, differNext: false };
-          return json({ deleteNamedAgentWithHandover: { removed: false, movedCount: 0, deferredCount: 0, differences: ["実行中の数が変わった"], estimate: { ...e, deferredCount: e.deferredCount + 1, movingCount: Math.max(0, e.movingCount - 1) } } }), true;
+        const ex = v.expected as { targetAgentId: string | null; targetModelId: string | null; willBeUnassigned: boolean; movingCount: number; deferredCount: number } | null | undefined;
+        if (ex && (ex.targetAgentId !== e.newDefaultId || ex.targetModelId !== e.newDefaultModelId || ex.willBeUnassigned !== e.willBeUnassigned)) {
+          return json({ deleteNamedAgentWithHandover: { executed: false, removed: false, movedCount: 0, deferredCount: 0, differences: [], estimate: e } }), true;
         }
+        const differences: string[] = [];
+        if (ex && ex.movingCount !== e.movingCount) differences.push(`移す数が見積りと違う（見積り ${ex.movingCount} → 実際 ${e.movingCount}）`);
+        if (ex && ex.deferredCount !== e.deferredCount) differences.push(`後から移す数が見積りと違う（見積り ${ex.deferredCount} → 実際 ${e.deferredCount}）`);
         list.splice(list.indexOf(a), 1);
         agentChanged(String(a.id), true);
-        return json({ deleteNamedAgentWithHandover: { removed: true, movedCount: e.movingCount, deferredCount: e.deferredCount, differences: [], estimate: e } }), true;
+        return json({ deleteNamedAgentWithHandover: { executed: true, removed: true, movedCount: e.movingCount, deferredCount: e.deferredCount, differences, estimate: e } }), true;
       }
       if (/updateNamedAgent\(|deleteNamedAgent\(/.test(q)) {
         const a = list.find((x) => x.id === v.id);
@@ -783,7 +790,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
       agents112 = false;
       agentsModel = false;
       agentOp = { delayMs: 0, failNext: null, agentCode: null };
-      agentDelete = { on: false, running: [], differNext: false };
+      agentDelete = { on: false, running: [], differNext: false, countNext: false };
       agentCredentialResult = { ok: true, reason: null };
       agentCredentialHold = false;
     },

@@ -11,6 +11,7 @@ type M = {
   agentDelete: boolean;
   deleteRunning: string[];
   deleteDiffer: boolean;
+  deleteCountDiffer: boolean;
   agentOpDelayMs: number;
   failNextAgentOp: string | null;
 };
@@ -77,9 +78,21 @@ test("remove: a failure shows the reason; a double press sends once; a change as
   c = await remove(page, sec, "work");
   await c.getByTestId("named-agent-remove-ok").click();
   await expect(c.getByTestId("named-agent-remove-note")).toContainText("まだ外していません");
+  await expect(c).toContainText("モデル changed-model");
   await expect(sec.getByTestId("named-agent-row-work")).toBeVisible();
   await c.getByTestId("named-agent-remove-ok").click();
   await expect(sec.getByTestId("named-agent-row-work")).toHaveCount(0);
+});
+
+test("remove: only the counts changed, it is removed and the actual counts are shown", async ({ page }) => {
+  const sec = await open(page, [CLAUDE, CODEX, { ...WORK, sessions: ["pm-a", "pm-b"], sessionCount: 2 }]);
+  await mock(page, (m) => { m.deleteCountDiffer = true; });
+  const c = await remove(page, sec, "work");
+  await expect(c).toContainText("移るセッション: 2 件");
+  await c.getByTestId("named-agent-remove-ok").click();
+  await expect(sec.getByTestId("named-agent-row-work")).toHaveCount(0);
+  await expect(sec.getByTestId("named-agent-remove-result")).toContainText("1 件のセッションを移しました");
+  await expect(sec.getByTestId("named-agent-remove-result")).toContainText("見積り 2 → 実際 1");
 });
 
 test("remove: an older center keeps the old removal and its refusal", async ({ page }) => {

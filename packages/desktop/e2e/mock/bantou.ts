@@ -264,6 +264,7 @@ export class MockBantou {
   /** Sessions that are running (their move is deferred), and: the next removal finds the estimate changed (nothing removed). */
   deleteRunning: string[] = [];
   deleteDiffer = false;
+  deleteCountDiffer = false;
   failNextAgentOp: string | null = null;
   failAgentCode: string | null = null;
   /** 0.1.111: how long the center takes to answer `namedAgents` (it asks the versions first). */
@@ -751,15 +752,22 @@ export class MockBantou {
         return { agentId: String(a.id), movingCount: ss.length - deferred, deferredCount: deferred, willBeUnassigned: !to, newDefaultId: to ? String(to.id) : null, newDefaultModelId: to ? ((to.defaultModelId as string | null | undefined) ?? null) : null, moves: [] };
       };
       if (op === "AgentDeleteEstimate") return { agentDeleteEstimate: est() };
-      if (this.deleteDiffer) {
-        this.deleteDiffer = false;
-        const e = est();
-        return { deleteNamedAgentWithHandover: { removed: false, movedCount: 0, deferredCount: 0, differences: ["実行中の数が変わった"], estimate: { ...e, deferredCount: e.deferredCount + 1, movingCount: Math.max(0, e.movingCount - 1) } } };
-      }
+      // `deleteDiffer`: the target's model changed after the estimate was shown. `deleteCountDiffer`: a session became running (only the counts change).
+      const others = list.filter((x) => x.id !== a.id);
+      const target = others.find((x) => x.isDefault) ?? others[0];
+      if (this.deleteDiffer && target) { this.deleteDiffer = false; target.defaultModelId = "changed-model"; }
+      if (this.deleteCountDiffer) { this.deleteCountDiffer = false; const s0 = (a.sessions as string[]).find((n) => !this.deleteRunning.includes(n)); if (s0) this.deleteRunning.push(s0); }
       const e = est();
+      const ex = v.expected as { targetAgentId: string | null; targetModelId: string | null; willBeUnassigned: boolean; movingCount: number; deferredCount: number } | null | undefined;
+      if (ex && (ex.targetAgentId !== e.newDefaultId || ex.targetModelId !== e.newDefaultModelId || ex.willBeUnassigned !== e.willBeUnassigned)) {
+        return { deleteNamedAgentWithHandover: { executed: false, removed: false, movedCount: 0, deferredCount: 0, differences: [], estimate: e } };
+      }
+      const differences: string[] = [];
+      if (ex && ex.movingCount !== e.movingCount) differences.push(`移す数が見積りと違う（見積り ${ex.movingCount} → 実際 ${e.movingCount}）`);
+      if (ex && ex.deferredCount !== e.deferredCount) differences.push(`後から移す数が見積りと違う（見積り ${ex.deferredCount} → 実際 ${e.deferredCount}）`);
       list.splice(list.indexOf(a), 1);
       this.centerNamedAgentChanged(String(a.id), true);
-      return { deleteNamedAgentWithHandover: { removed: true, movedCount: e.movingCount, deferredCount: e.deferredCount, differences: [], estimate: e } };
+      return { deleteNamedAgentWithHandover: { executed: true, removed: true, movedCount: e.movingCount, deferredCount: e.deferredCount, differences, estimate: e } };
     }
     if (op === "DeleteNamedAgent") {
       if ((a.sessions as string[]).length) fail(`使っている session が在る: ${(a.sessions as string[]).join(", ")}`);

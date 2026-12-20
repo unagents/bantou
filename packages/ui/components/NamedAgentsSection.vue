@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { deleteCanPress, deleteConfirmLines, deleteDifferenceText, type DeletePhase } from "../api/agent-delete-util";
+import { deleteCanPress, deleteConfirmLines, deleteDifferenceText, deleteResultText, type DeletePhase } from "../api/agent-delete-util";
 import { agentExecutableCheck, agentLoginAttemptGet, agentLoginCheck, namedAgentDelete, namedAgentDeleteConfirmed, namedAgentDeleteEstimate, namedAgentSetDefault, namedAgentUpdate, agentErrorText, fetchKindModels, type AgentDeleteEstimate, type KindModels, type NamedAgent, type NamedAgentKind } from "../api/center";
 import { isSchemaRejection } from "../api/session-changes-util";
 import { fetchNoLoginKinds } from "../api/agent-options";
@@ -229,6 +229,8 @@ async function setDefault(id: string) {
 const removeTarget = ref<NamedAgent | null>(null);
 const removeError = ref<string | null>(null);
 const removeNote = ref<string | null>(null);
+/** What the last removal did (the actual counts); stays under the list after the dialog closes. */
+const removeResult = ref<string | null>(null);
 const removing = ref(false);
 const removePhase = ref<DeletePhase>("loading");
 const removeEstimate = ref<AgentDeleteEstimate | null>(null);
@@ -252,6 +254,7 @@ async function loadEstimate(a: NamedAgent) {
 function openRemove(a: NamedAgent) {
   removeError.value = null;
   removeNote.value = null;
+  removeResult.value = null;
   removeTarget.value = a;
   void loadEstimate(a);
 }
@@ -269,12 +272,15 @@ async function remove() {
     if (removePhase.value === "legacy") {
       await namedAgentDelete(a.id);
     } else {
-      const r = await namedAgentDeleteConfirmed(a.id);
-      if (!r.removed || r.differences.length) {
+      const shown = removeEstimate.value;
+      if (!shown) return;
+      const r = await namedAgentDeleteConfirmed(a.id, shown);
+      if (r.executed === false || !r.removed) {
         removeEstimate.value = r.estimate;
         removeNote.value = deleteDifferenceText(r.differences);
         return;
       }
+      removeResult.value = deleteResultText(a.name, r);
     }
     removeSeq++;
     removeTarget.value = null;
@@ -466,6 +472,7 @@ const menuOf = (a: NamedAgent) => [
       </li>
     </ul>
 
+    <p v-if="removeResult && !removeTarget" class="text-cork-muted text-xs whitespace-pre-wrap" data-testid="named-agent-remove-result">{{ removeResult }}</p>
     <div v-if="removeTarget" class="border-cork-border flex flex-col gap-2 rounded border p-2" data-testid="named-agent-remove-confirm">
       <p class="text-sm">「{{ removeTarget.name }}」を外しますか</p>
       <p v-if="removePhase === 'loading'" class="text-cork-muted text-xs" data-testid="named-agent-remove-loading">見積りを取っています…</p>
