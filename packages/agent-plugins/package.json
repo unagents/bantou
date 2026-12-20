@@ -11,7 +11,11 @@
     "./claude": "./src/claude/index.ts",
     "./claude/auth-url": "./src/claude/auth-url.ts",
     "./claude/hook-config": "./src/claude/hook-config.ts",
-    "./claude/stream-args": "./src/claude/stream-args.ts"
+    "./claude/stream-args": "./src/claude/stream-args.ts",
+    "./claude/stream-types": "./src/claude/stream-types.ts",
+    "./claude/normalize": "./src/claude/normalize.ts",
+    "./claude/stream-driver": "./src/claude/stream-driver.ts",
+    "./claude/interactive": "./src/claude/interactive.ts"
   },
   "scripts": {
     "test": "node --import tsx --test --test-timeout=60000 \"test/**/*.test.ts\"",

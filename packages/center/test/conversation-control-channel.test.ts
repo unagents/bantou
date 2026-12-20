@@ -16,7 +16,7 @@ import {
 import { parseInitializeResponse } from "../src/conversation/capabilities.js";
 import { classifyStreamLine, type ClassifiedStreamLine } from "../src/conversation/types.js";
 
-const FAKE = fileURLToPath(new URL("./fixtures/fake-claude-control.mjs", import.meta.url));
+const FAKE = fileURLToPath(new URL("../../agent-plugins/test/claude/fixtures/fake-claude-control.mjs", import.meta.url));
 
 async function waitFor<T>(f: () => T | undefined, ms = 3000): Promise<T> {
   const end = Date.now() + ms;
