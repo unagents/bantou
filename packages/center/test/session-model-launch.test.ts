@@ -73,9 +73,9 @@ function world(defs: Record<string, Def> = { claude: { kind: "claude", name: "cl
     return m;
   };
   /** 閉じた center の記録を書き換えてから作り直す（旧い版の記録の再現） */
-  const rebuildWith = async (edit: (rows: Record<string, unknown>[]) => void) => {
+  const rebuildWith = async (edit: (rows: Record<string, unknown>[]) => void, file = "sessions.json") => {
     await closeCur();
-    const f = join(dir, "sessions.json");
+    const f = join(dir, file);
     const rows = JSON.parse(readFileSync(f, "utf8")) as Record<string, unknown>[];
     edit(rows);
     writeFileSync(f, JSON.stringify(rows));
@@ -391,7 +391,46 @@ test("codex 12: 一覧の取り直しで今のモデルが一覧から消える 
     assert.ok(!codexIds().includes(other.id), "前提: 一覧から消えた");
     assert.equal(view(mgr, "c").modelListed, false);
     assert.equal(w.codexThreadModels()[0], other.id);
+    // D115: 作り直した後（記録に起動の値が在る）は、一覧に無くても今までの値で起動する。表示は「一覧に無い」のまま
+    const mgr2 = await w.rebuild();
+    await codexStarted(w, 2);
+    assert.equal(w.codexThreadModels()[1], other.id);
+    assert.equal(view(mgr2, "c").modelListed, false);
+    assert.notEqual(mgr2.list().find((x) => x.name === "c")?.state, "stopped");
+    assert.equal(await codexTurn(w, mgr2, "c"), other.id);
+    // 眠らせて起こす（wake）も同じ
+    await mgr2.sleep("c");
+    await mgr2.wake("c");
+    await codexStarted(w, 3);
+    assert.equal(w.codexThreadModels()[2], other.id);
+  } finally {
+    resetCatalogsForTest();
+  }
+});
 
+test("codex 12b: 一覧に無いモデルで起動して provider が断ったら、その理由が利用者に出る（center は事前に断らない）。起動の値が無く id だけ一覧に無い時は center が理由つきで断る", async () => {
+  resetCatalogsForTest();
+  try {
+    await extendCodexCatalog(["gpt-x1"]);
+    const fixed = catalogFor("codex")!;
+    const w = world();
+    let mgr = w.build();
+    await mgr.create({ name: "c", agentId: "codex", model: "gpt-x1" });
+    await codexStarted(w, 1);
+    refreshCodexCatalog({ codexPath: "/x/codex", now: () => 1e12, connect: (async () => ({ catalog: { ...fixed, models: fixed.models.filter((m) => m.id !== "gpt-x1") } })) as never });
+    await catalogRefreshIdle();
+    // 起動の値が在る: center は断らず、偽の codex（provider）が断る。理由は provider の物が出る
+    process.env.FAKE_REJECT_MODEL = "gpt-x1";
+    try {
+      mgr = await w.rebuild();
+      await waitUntil("provider の断りが出る", () => (w.codexRecs().filter((r) => r.method === "thread/start" || r.method === "thread/resume").length >= 2 ? true : null), { state: () => w.codexRecs().map((r) => r.method ?? "spawn") });
+      const s = mgr.list().find((x) => x.name === "c") as unknown as Record<string, unknown>;
+      assert.ok(JSON.stringify(s).includes("gpt-x1 is not available") || mgr.list().find((x) => x.name === "c")?.state !== "connected", JSON.stringify(s));
+    } finally { delete process.env.FAKE_REJECT_MODEL; }
+    // 起動の値がどこにも無く id だけ一覧に無い（定義の既定が一覧に無い）: center が理由つきで断る
+    w.defs.codex!.defaultModelId = "gpt-x1";
+    mgr = await w.rebuildWith((rows) => { for (const r of rows) { delete (r.agentConfig as Record<string, unknown> | undefined)?.model; delete r.modelId; delete r.modelOverride; } }, "agent-sessions.json");
+    await assert.rejects(async () => mgr.start("c"), /一覧に無いので起動しない/);
   } finally {
     resetCatalogsForTest();
   }

@@ -51,9 +51,13 @@ export function describeStored(kind: string, id: string | null | undefined, valu
   return m ? { id: m.id, value: m.value, label: m.label, listed: true } : { id: key, value: value || key, label: null, listed: false };
 }
 
-/** 起動の前の検査: 明示・定義の既定のモデルが、この版の一覧に無いと分かった時だけ理由を返す。 */
+/**
+ * 起動の前の検査: 起動の値（agentConfig.model）が記録に在れば、一覧に無くても今までの値で起動する（旧記録の保全。可否は provider が判定する。Issue #4・決め D115）。
+ * 断るのは、起動の値がどこにも無く id だけが一覧に無い時（何を起動するか決められない）。新しく一覧に無い物を選ぶ操作は resolveExplicit が断る。
+ */
 export function launchRefusal(kind: string, id: string | null | undefined, value: string | null | undefined): string | null {
   if (!id) return null;
+  if (typeof value === "string" && value !== "") return null;
   const d = describeStored(kind, id, value);
   return d && d.listed === false ? `モデル ${id} は今の ${kind} の一覧に無いので起動しない。session の設定でモデルを選び直す` : null;
 }

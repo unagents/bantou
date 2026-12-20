@@ -28,6 +28,8 @@ rl.on("line", (line) => {
   const m = JSON.parse(line);
   if (m.method) log({ method: m.method, params: m.params });
   if (m.method === "initialize") return out({ id: m.id, result: { userAgent: "fake/0.177.4" } });
+  // FAKE_REJECT_MODEL=<id>: そのモデルでの thread/start・thread/resume を provider の断りで失敗させる
+  if ((m.method === "thread/start" || m.method === "thread/resume") && process.env.FAKE_REJECT_MODEL && m.params?.model === process.env.FAKE_REJECT_MODEL) return out({ id: m.id, error: { code: -32000, message: `model ${m.params.model} is not available` } });
   if (m.method === "thread/start") {
     out({ id: m.id, result: { thread: { id: "th-1" }, model: "gpt-x" } });
     // FAKE_AUTO=1: 発言が無いのに相手が自分で turn を始める（status の cause: "output"）
