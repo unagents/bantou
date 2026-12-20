@@ -27,7 +27,7 @@ for (const [label, size] of sizes) {
     const box = await sel.boundingBox();
     expect(box!.x + box!.width).toBeLessThanOrEqual(size.width);
     await dlg.getByTestId("settings-model-save").click();
-    await expect(dlg.getByTestId("settings-model-current")).toContainText(/opus/i);
+    await expect(dlg.getByTestId("settings-model-current")).toContainText("Opus");
     expect(stack.mutations.filter((x) => x.name === "setSessionModel").map((x) => x.variables.model)).toEqual(["opus"]);
   });
 }
