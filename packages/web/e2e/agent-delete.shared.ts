@@ -32,7 +32,7 @@ export function agentDeleteTests() {
   test("remove: no session uses it", async ({ page, stack }) => {
     const sec = await openAgents(page, stack, [CLAUDE, CODEX, WORK]);
     const c = await openRemove(page, sec, "codex");
-    await expect(c).toContainText("使っているセッションは在りません");
+    await expect(c).toContainText("使っているセッションはありません");
     await c.getByTestId("named-agent-remove-ok").click();
     await expect(sec.getByTestId("named-agent-row-codex")).toHaveCount(0);
     expect(handovers(stack).at(-1)!.variables).toMatchObject({ id: "codex", confirmed: true, expected: { movingCount: 0, deferredCount: 0, willBeUnassigned: false } });
@@ -100,7 +100,7 @@ export function agentDeleteTests() {
     await expect(sec.getByTestId("named-agent-row-work")).toHaveCount(0);
     await expect(sec.getByTestId("named-agent-remove-result")).toContainText("1 件のセッションを移しました");
     await expect(sec.getByTestId("named-agent-remove-result")).toContainText("1 件は実行中なので、終わってから移ります");
-    await expect(sec.getByTestId("named-agent-remove-result")).toContainText("見積り 2 → 実際 1");
+    await expect(sec.getByTestId("named-agent-remove-result")).toContainText("確かめた時より 1 件少なく移りました");
     expect(handovers(stack)).toHaveLength(1);
   });
 

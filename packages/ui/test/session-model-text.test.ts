@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { agentDeletedNotice, createRefusalText, sessionModelLine } from "../api/session-model-text";
 import { S_SESSIONS_CHANGED, S_SESSIONS_CHANGED_NO_CAUSE } from "../api/graphql-docs";
-import { createSessionWithAgentId } from "../api/sessions";
 
 test("a refusal is told in a plain sentence for each of the three codes, never the raw center text", () => {
   for (const code of ["unknown_model", "wrong_plugin", "unknown_agent"]) {
@@ -24,5 +23,4 @@ test("the automatic-move notice", () => {
 
 test("the stream document asks for cause, and has an older one without it", () => {
   assert.ok(S_SESSIONS_CHANGED.includes("cause") && !S_SESSIONS_CHANGED_NO_CAUSE.includes("cause"));
-  assert.equal(typeof createSessionWithAgentId, "function");
 });

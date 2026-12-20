@@ -7,7 +7,7 @@ export type DeleteNames = { agentName: (id: string) => string; modelLabel: (agen
 export function deleteConfirmLines(est: AgentDeleteEstimate, names: DeleteNames): string[] {
   const lines: string[] = [];
   const total = est.movingCount + est.deferredCount;
-  if (total === 0 && !est.willBeUnassigned) return ["使っているセッションは在りません"];
+  if (total === 0 && !est.willBeUnassigned) return ["使っているセッションはありません"];
   if (est.newDefaultId) {
     const to = names.agentName(est.newDefaultId);
     lines.push(`移行先: ${to}${est.newDefaultModelId ? `（モデル ${names.modelLabel(est.newDefaultId, est.newDefaultModelId)}）` : ""}`);
@@ -18,16 +18,37 @@ export function deleteConfirmLines(est: AgentDeleteEstimate, names: DeleteNames)
   return lines;
 }
 
+/**
+ * One of the center's `differences` lines as a short sentence for the user (not the center's own wording).
+ * "移す数が見積りと違う（見積り 2 → 実際 1）" -> "確かめた時より 1 件少なく移りました".
+ */
+export function differenceText(d: string): string {
+  const m = /^(後から)?移す数が見積りと違う（見積り (\d+) → 実際 (\d+)）$/.exec(d);
+  if (m) {
+    const [, later, was, now] = m;
+    const diff = Number(now) - Number(was);
+    const what = later ? "終わってから移るセッションが" : "";
+    if (diff < 0) return later ? `${what}確かめた時より ${-diff} 件少なくなりました` : `確かめた時より ${-diff} 件少なく移りました`;
+    return later ? `${what}確かめた時より ${diff} 件多くなりました` : `確かめた時より ${diff} 件多く移りました`;
+  }
+  if (/^対象の session が変わった/.test(d)) return "確かめた後に、移すセッションが変わりました";
+  if (/^実行中の数が変わった/.test(d)) return "確かめた後に、実行中のセッションの数が変わりました";
+  if (/^移し先の既定が変わった/.test(d)) return "確かめた後に、移し先のエージェントが変わりました";
+  if (/^移し先のモデルが変わった/.test(d)) return "確かめた後に、移し先のモデルが変わりました";
+  if (/^未割当になるかが変わった/.test(d)) return "確かめた後に、エージェントが 0 件になるかどうかが変わりました";
+  return "確かめた時から状況が変わっていました";
+}
+
 /** The note when the estimate changed between the estimate and the removal (nothing was removed). */
 export const deleteDifferenceText = (differences: string[]): string =>
-  `見積りが変わったので、まだ外していません。新しい見積りを確かめてください${differences.length ? `（${differences.join("、")}）` : ""}`;
+  `状況が変わったので、まだ外していません。もう一度確かめてください${differences.length ? `（${[...new Set(differences.map(differenceText))].join("、")}）` : ""}`;
 
 /** The result line after the removal ran (the actual counts; the differences from the shown estimate are appended). */
 export function deleteResultText(name: string, r: { movedCount: number; deferredCount: number; differences: string[] }): string {
   const parts = [`「${name}」を外しました`];
   if (r.movedCount > 0) parts.push(`${r.movedCount} 件のセッションを移しました`);
   if (r.deferredCount > 0) parts.push(`${r.deferredCount} 件は実行中なので、終わってから移ります`);
-  return `${parts.join("。")}${r.differences.length ? `（${r.differences.join("、")}）` : ""}`;
+  return `${parts.join("。")}${r.differences.length ? `（${[...new Set(r.differences.map(differenceText))].join("、")}）` : ""}`;
 }
 
 export type DeletePhase = "loading" | "ready" | "legacy" | "error";

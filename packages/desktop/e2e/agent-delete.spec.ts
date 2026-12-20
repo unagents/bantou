@@ -44,7 +44,7 @@ async function remove(page: Page, sec: ReturnType<Page["getByTestId"]>, name: st
 test("remove: 0 sessions, 1 session, running, last agent", async ({ page }) => {
   const sec = await open(page, [CLAUDE, CODEX, WORK]);
   let c = await remove(page, sec, "codex");
-  await expect(c).toContainText("使っているセッションは在りません");
+  await expect(c).toContainText("使っているセッションはありません");
   await c.getByTestId("named-agent-remove-cancel").click();
   c = await remove(page, sec, "work");
   await expect(c).toContainText("移行先: claude");
@@ -92,7 +92,7 @@ test("remove: only the counts changed, it is removed and the actual counts are s
   await c.getByTestId("named-agent-remove-ok").click();
   await expect(sec.getByTestId("named-agent-row-work")).toHaveCount(0);
   await expect(sec.getByTestId("named-agent-remove-result")).toContainText("1 件のセッションを移しました");
-  await expect(sec.getByTestId("named-agent-remove-result")).toContainText("見積り 2 → 実際 1");
+  await expect(sec.getByTestId("named-agent-remove-result")).toContainText("確かめた時より 1 件少なく移りました");
 });
 
 test("remove: an older center keeps the old removal and its refusal", async ({ page }) => {

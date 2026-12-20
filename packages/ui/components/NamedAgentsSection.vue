@@ -475,14 +475,14 @@ const menuOf = (a: NamedAgent) => [
     <p v-if="removeResult && !removeTarget" class="text-cork-muted text-xs whitespace-pre-wrap" data-testid="named-agent-remove-result">{{ removeResult }}</p>
     <div v-if="removeTarget" class="border-cork-border flex flex-col gap-2 rounded border p-2" data-testid="named-agent-remove-confirm">
       <p class="text-sm">「{{ removeTarget.name }}」を外しますか</p>
-      <p v-if="removePhase === 'loading'" class="text-cork-muted text-xs" data-testid="named-agent-remove-loading">見積りを取っています…</p>
+      <p v-if="removePhase === 'loading'" class="text-cork-muted text-xs" data-testid="named-agent-remove-loading">影響を確かめています…</p>
       <template v-else-if="removePhase === 'ready' && removeEstimate">
         <p v-for="(l, i) in deleteConfirmLines(removeEstimate, removeNames)" :key="i" class="text-xs whitespace-pre-wrap" :class="removeEstimate.willBeUnassigned && i === deleteConfirmLines(removeEstimate, removeNames).length - 1 ? 'text-cork-warning-text' : ''" data-testid="named-agent-remove-line">{{ l }}</p>
       </template>
       <p v-if="removeNote" class="text-cork-warning-text text-xs whitespace-pre-wrap" data-testid="named-agent-remove-note">{{ removeNote }}</p>
       <p v-if="removeError" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="named-agent-remove-error">{{ removeError }}</p>
       <div class="flex justify-end gap-2">
-        <UButton v-if="removePhase === 'error'" size="sm" variant="soft" color="neutral" label="見積りを取り直す" data-testid="named-agent-remove-retry" @click="openRemove(removeTarget)" />
+        <UButton v-if="removePhase === 'error'" size="sm" variant="soft" color="neutral" label="もう一度確かめる" data-testid="named-agent-remove-retry" @click="openRemove(removeTarget)" />
         <UButton size="sm" variant="ghost" color="neutral" label="やめる" data-testid="named-agent-remove-cancel" @click="closeRemove" />
         <UButton size="sm" color="error" label="外す" :loading="removing" :disabled="!deleteCanPress(removePhase, removing)" data-testid="named-agent-remove-ok" @click="remove" />
       </div>
