@@ -88,8 +88,8 @@ test.describe("session remote agent (#43)", () => {
     const dlg = await open(page, "ra3");
     const sec = dlg.getByTestId("settings-remote-agent");
     await expect(sec.getByTestId("settings-remote-agent-state-srv2")).toContainText("モデルが無い");
-    await expect(sec.getByTestId("settings-remote-agent-blocked-srv2")).toContainText("この Server への起動は止まります");
-    await expect(sec.getByTestId("settings-remote-agent-state-old1")).toContainText("古い Server で非対応");
+    await expect(sec.getByTestId("settings-remote-agent-blocked-srv2")).toContainText("この server への起動は止まります");
+    await expect(sec.getByTestId("settings-remote-agent-state-old1")).toContainText("古い server で非対応");
     await expect(sec.getByTestId("settings-remote-agent-blocked-srv1")).toHaveCount(0);
     await withMock(page, (m) => { m.remoteSetError = "保存できない"; });
     await sec.getByTestId("settings-remote-agent-server").selectOption("srv1");

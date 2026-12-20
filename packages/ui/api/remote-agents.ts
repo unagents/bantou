@@ -43,8 +43,8 @@ export const removeRemoteAgent = async (session: string, server: string) =>
 export const REMOTE_STATE_TEXT: Record<RemoteAgentState, string> = {
   usable: "使える",
   unreachable: "応答なし",
-  "unsupported-server": "古い Server で非対応",
+  "unsupported-server": "古い server で非対応",
   "unknown-plugin": "エージェントが無い",
   "unknown-model": "モデルが無い",
 };
-export const REMOTE_BLOCKED_NOTE = "この Server への起動は止まります";
+export const REMOTE_BLOCKED_NOTE = "この server への起動は止まります";
