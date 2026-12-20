@@ -249,4 +249,22 @@ test.describe("new center (UI8)", () => {
     await expect(page.getByRole("navigation", { name: "セッション一覧" })).toBeVisible();
     await expect(page.getByTestId("center-old-notice")).toHaveCount(0);
   });
+
+  test("a JAI conversation whose stream carries no context event shows no context text or 0% (status bar, conversation, session bar)", async ({ page }) => {
+    await page.goto("/");
+    await putConversationSession(page);
+    await withMock(page, (m) => {
+      const s = m.centerSessions.find((x) => x.name === "talk");
+      if (s) Object.assign(s, { agent: "jai", agentId: "jai", agentName: "jai", capabilities: { conversation: true } });
+      m.centerSessionsChanged("updated", "talk");
+    });
+    await pickSession(page, CONV);
+    const main = sessionMain(page, CONV);
+    await expect(main.getByTestId("status-bar")).toBeVisible();
+    await expect(main.getByTestId("message-assistant").filter({ hasText: "最初の応答" })).toBeVisible();
+    await expect(main.getByTestId("status-context")).toHaveCount(0);
+    await expect(main.getByTestId("context-usage")).toHaveCount(0);
+    await expect(main.getByTestId("status-bar")).not.toContainText(/context|0%/i);
+    await expect(main.getByTestId("conversation-session")).not.toContainText(/context|0%/i);
+  });
 });

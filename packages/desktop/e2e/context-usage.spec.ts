@@ -26,6 +26,16 @@ const setUsage = (page: Page, name: string, usage: Usage | null) =>
     },
     { name, usage },
   );
+const setAgent = (page: Page, name: string, agent: string) =>
+  withMock(
+    page,
+    (m, a) => {
+      const s = m.centerSessions.find((x) => x.name === a.name);
+      if (s) Object.assign(s, { agent: a.agent, agentId: a.agent, agentName: a.agent });
+    },
+    { name, agent },
+  );
+const JAI = (tokens: number): Usage => ({ usedTokens: tokens, windowTokens: null, percent: null, updatedAt: "2026-11-03T10:00:00.000Z" });
 /** Any click in the window re-reads the center first. */
 const act = (page: Page) => page.locator("header h1").click();
 
@@ -86,5 +96,87 @@ test.describe("context usage", () => {
     await act(page);
     await expect(side(page, "careery")).toHaveCount(0);
     await expect(header(page, "careery")).toHaveCount(0);
+  });
+
+  test.describe("JAI", () => {
+    test("shows 'ctx 12.4K' in the bar: reading name, no meter / percent / warning; the side row is unchanged; no second copy", async ({ page }) => {
+      await page.goto("/");
+      await pickSession(page, "careery");
+      await setAgent(page, "careery", "jai");
+      await setUsage(page, "careery", JAI(12_440));
+      await act(page);
+      const h = header(page, "careery");
+      await expect(h).toHaveText("ctx 12.4K");
+      await expect(h).toHaveAttribute("title", "JAIの直近の入力: 12,440トークン");
+      await expect(h).toHaveAttribute("aria-label", "JAIの直近の入力: 12,440トークン");
+      await expect(h).toHaveAttribute("data-variant", "jai");
+      await expect(h).not.toHaveAttribute("data-level", /.*/);
+      await expect(page.locator('[role="meter"], [role="progressbar"]')).toHaveCount(0);
+      await expect(h).not.toContainText("%");
+      await expect(h).not.toHaveClass(/text-warning|text-error/);
+      // the sidebar shows nothing new (no row of any session shows a usage)
+      await expect(side(page, "careery")).toHaveCount(0);
+      // the value appears once: the conversation band has no second "context" text
+      await expect(page.getByTestId("status-context")).toHaveCount(0);
+      await expect(page.getByText("12.4K")).toHaveCount(1);
+    });
+
+    test("0 is '0K'; a value with a window or percent is not shown; null removes it", async ({ page }) => {
+      await page.goto("/");
+      await pickSession(page, "careery");
+      await setAgent(page, "careery", "jai");
+      await setUsage(page, "careery", JAI(0));
+      await act(page);
+      await expect(header(page, "careery")).toHaveText("ctx 0K");
+      await setUsage(page, "careery", JAI(1_000));
+      await act(page);
+      await expect(header(page, "careery")).toHaveText("ctx 1K");
+      await setUsage(page, "careery", { usedTokens: 84_000, windowTokens: 200_000, percent: 42, updatedAt: "2026-11-03T10:00:00.000Z" });
+      await act(page);
+      await expect(header(page, "careery")).toHaveCount(0);
+      await expect(page.getByTestId("status-context")).toHaveCount(0);
+      await setUsage(page, "careery", JAI(500));
+      await act(page);
+      await expect(header(page, "careery")).toHaveText("ctx 0.5K");
+      await setUsage(page, "careery", null);
+      await act(page);
+      await expect(header(page, "careery")).toHaveCount(0);
+      await expect(page.getByTestId("session-remote-open")).toBeVisible();
+    });
+
+    test("switching sessions never shows another JAI session's value", async ({ page }) => {
+      await page.goto("/");
+      await pickSession(page, "careery");
+      await setAgent(page, "careery", "jai");
+      await setAgent(page, "stroke-board", "jai");
+      await setUsage(page, "careery", JAI(12_440));
+      await setUsage(page, "stroke-board", null);
+      await act(page);
+      await expect(header(page, "careery")).toHaveText("ctx 12.4K");
+      await pickSession(page, "stroke-board");
+      await expect(page.locator('[data-testid="session-bar"][data-session="stroke-board"]')).toBeVisible();
+      await expect(page.getByTestId("context-usage")).toHaveCount(0);
+      await setUsage(page, "stroke-board", JAI(3_050));
+      await act(page);
+      await expect(header(page, "stroke-board")).toHaveText("ctx 3.1K");
+      await pickSession(page, "careery");
+      await expect(header(page, "careery")).toHaveText("ctx 12.4K");
+    });
+
+    test("Claude and Codex keep the existing bar", async ({ page }) => {
+      await page.goto("/");
+      await pickSession(page, "careery");
+      await setUsage(page, "careery", { usedTokens: 84_000, windowTokens: 200_000, percent: 42, updatedAt: "2026-11-03T10:00:00.000Z" });
+      await act(page);
+      await expect(header(page, "careery")).toHaveText("ctx 42% 84k/200k");
+      await setAgent(page, "careery", "codex");
+      await act(page);
+      await expect(header(page, "careery")).toHaveText("ctx 42% 84k/200k");
+      await expect(header(page, "careery")).toHaveAttribute("title", "コンテキスト使用量（2026-11-03T10:00:00.000Z 時点）");
+      await setUsage(page, "careery", { usedTokens: 805_882, windowTokens: null, percent: null, updatedAt: "2026-11-03T10:00:00.000Z" });
+      await act(page);
+      await expect(header(page, "careery")).toHaveText("ctx 805.9k");
+      await expect(side(page, "careery")).toHaveCount(0);
+    });
   });
 });

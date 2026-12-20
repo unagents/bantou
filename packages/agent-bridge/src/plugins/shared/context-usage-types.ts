@@ -26,4 +26,6 @@ export interface UsageTarget {
    * 省略 = 従来どおり（定期の sweep が消すまで前の値が残る。claude）。
    */
   freshStart?: boolean;
+  /** JAI だけ（jaiUsageKey）。値を取った時と違う（モデル・agent が変わった）と、前の値は見せない。また古い run の遅れた値で戻らない。 */
+  key?: string;
 }
