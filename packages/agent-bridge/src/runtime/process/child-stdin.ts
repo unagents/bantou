@@ -34,6 +34,13 @@ export interface ChildStdin {
  */
 export const HEAD_BYTES = 1024;
 
+/**
+ * stream の列（writableLength）に溜まってよい上限。子が死んでも、EPIPE は event loop が回るまで stream に出ない事がある
+ * （列に未完了の write が在ると、node は次の write を同期で試さず列へ足すだけ）。その間 write は true を返し続け、列は伸び続ける。
+ * 上限を超えたら「もう届かない」と見て false にする（正常な子は、普通の行の量ではここまで溜めない）。
+ */
+export const MAX_PENDING_BYTES = 16 * 1024 * 1024;
+
 type Flushable = { flush: () => unknown };
 
 export interface ChildStdinOptions {
@@ -90,6 +97,7 @@ export function createChildStdin(child: Pick<ChildProcess, "stdin" | "on">, onBr
       return false;
     }
     if (s.errored) broke(s.errored);
+    else if (s.writableLength > MAX_PENDING_BYTES) broke({ code: "EBACKLOG" });
     return open && s.writable;
   };
 
