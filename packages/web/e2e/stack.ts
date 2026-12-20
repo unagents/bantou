@@ -286,7 +286,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     {
       const gqlError = (message: string, code: string, agentCode?: string | null) => (res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: null, errors: [{ message, extensions: { code, ...(agentCode ? { agentCode } : {}) } }] })), true);
       // by default this fake is a center before the default model (no `defaultModelId`, no `agents.models`): the screen asks again without them
-      if (!agentsModel && /\bdefaultModelId\b|\bdefaultModelUsable\b|\bmodels\s*\{/.test(q)) return gqlError('Cannot query field "defaultModelId" on type "NamedAgent".', "GRAPHQL_VALIDATION_FAILED");
+      if (!agentsModel && !/remoteAgentServers\s*\{/.test(q) && /\bdefaultModelId\b|\bdefaultModelUsable\b|\bmodels\s*\{/.test(q)) return gqlError('Cannot query field "defaultModelId" on type "NamedAgent".', "GRAPHQL_VALIDATION_FAILED");
       if (!agents112 && namedAgents && (/\bisNewSessionDefault\b/.test(q) || /setDefaultAgent\(/.test(q) || (/\bcolor\b/.test(q) && /namedAgent|NamedAgent|checkAgentLogin/.test(q)))) return gqlError('Cannot query field "color" on type "NamedAgent".', "GRAPHQL_VALIDATION_FAILED");
       if (!agentsV2 && namedAgents && /\bloginStatus\b/.test(q) && !/submitAgentCredential\(/.test(q)) return gqlError('Cannot query field "loginStatus" on type "NamedAgent".', "GRAPHQL_VALIDATION_FAILED");
       if (/submitAgentCredential\(/.test(q)) {

@@ -9,9 +9,9 @@ export type RemoteServer = { name: string; connected: boolean; state: string; ve
 export type RemoteSel = { server: string; pluginId: string; modelId: string; state: string; message: string | null };
 
 export const REMOTE_SERVERS: RemoteServer[] = [
-  { name: "srv1", connected: true, state: "known", version: "2.5.0", agents: [{ pluginId: "claude", defaultModelId: "sonnet", models: [{ modelId: "sonnet", label: "Sonnet" }, { modelId: "opus", label: "Opus" }] }, { pluginId: "codex", defaultModelId: null, models: [{ modelId: "gpt-5", label: "GPT-5" }] }] },
-  { name: "srv2", connected: true, state: "known", version: "2.5.0", agents: [{ pluginId: "claude", defaultModelId: "haiku", models: [{ modelId: "haiku", label: "Haiku" }] }] },
-  { name: "old1", connected: true, state: "unsupported", version: "2.3.0", agents: null },
+  { name: "srv1", connected: true, state: "known", version: "2.5.0", message: null, agents: [{ pluginId: "claude", defaultModelId: "sonnet", models: [{ modelId: "sonnet", label: "Sonnet" }, { modelId: "opus", label: "Opus" }] }, { pluginId: "codex", defaultModelId: null, models: [{ modelId: "gpt-5", label: "GPT-5" }] }] },
+  { name: "srv2", connected: true, state: "known", version: "2.5.0", message: null, agents: [{ pluginId: "claude", defaultModelId: "haiku", models: [{ modelId: "haiku", label: "Haiku" }] }] },
+  { name: "old1", connected: true, state: "unsupported", version: "2.3.0", message: null, agents: null },
 ];
 /** The Center's own sentences (packages/center/src/remote-agents.ts). */
 export const CENTER_MESSAGES = {
@@ -106,16 +106,36 @@ export function remoteAgentTests(reg: Reg, expect: Expect, shot: (name: string) 
   reg("a state this screen does not know (a newer Center) does not break it: the Center's message is shown", async (env) => {
     const dlg = await env.open("ra5", {
       selections: [
-        { server: "srv1", pluginId: "claude", modelId: "sonnet", state: "out-of-scope", message: "server「srv1」はこの session の servers の範囲に無い" },
+        { server: "srv1", pluginId: "claude", modelId: "sonnet", state: "future-state", message: "server「srv1」は新しい状態になった" },
         { server: "srv2", pluginId: "claude", modelId: "haiku", state: "usable", message: null },
       ],
     });
     const sec = dlg.getByTestId(TID(""));
-    await expect(sec.getByTestId(TID("state-srv1"))).toContainText("out-of-scope");
-    await expect(sec.getByTestId(TID("state-srv1"))).toContainText("servers の範囲に無い");
+    await expect(sec.getByTestId(TID("state-srv1"))).toContainText("future-state");
+    await expect(sec.getByTestId(TID("state-srv1"))).toContainText("新しい状態になった");
     await expect(sec.getByTestId(TID("blocked-srv1"))).toBeVisible();
     await expect(sec.getByTestId(TID("row-srv2"))).toBeVisible();
     await expect(sec.getByTestId(TID("state-srv1"))).not.toContainText("undefined");
+  });
+
+  reg("out-of-scope shows its own sentence; unreadable shows the short sentence, a nameless row only has remove", async (env) => {
+    const dlg = await env.open("ra8", {
+      selections: [
+        { server: "", pluginId: "", modelId: "", state: "unreadable", message: "[unreadable] 名前を読めない記録が在る" },
+        { server: "srv1", pluginId: "claude", modelId: "sonnet", state: "unreadable", message: null },
+        { server: "srv2", pluginId: "claude", modelId: "haiku", state: "out-of-scope", message: "[out-of-scope] server「srv2」は範囲の外" },
+      ],
+    });
+    const sec = dlg.getByTestId(TID(""));
+    await expect(sec.getByTestId(TID("nameless"))).toContainText("Server の名前が読めない設定");
+    await expect(sec.getByTestId(TID("nameless"))).toContainText("保存した設定を読めません。選び直すか、消してください");
+    await expect(sec.getByTestId(TID("state-srv1"))).toContainText("保存した設定を読めません");
+    await expect(sec.getByTestId(TID("state-srv2"))).toContainText("この session の範囲の外");
+    await expect(sec.getByTestId(TID("state-srv2"))).not.toContainText("[out-of-scope]");
+    await sec.getByTestId(TID("remove-")).click();
+    await expect(sec.getByTestId(TID("nameless"))).toHaveCount(0);
+    await expect(sec.getByTestId(TID("row-srv1"))).toBeVisible();
+    await expect(sec.getByTestId(TID("row-srv2"))).toBeVisible();
   });
 
   reg("the Servers cannot be read: the reason is shown, nothing is saved", async (env) => {
