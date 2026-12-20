@@ -80,11 +80,25 @@ function normalizeEnd(ev: RunEnd, opts: GuardOptions, startedAt: number): RunEnd
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
+/** started は必ず決着する形にする: 形の違う返り・reject は ok:false（plugin_error）。 */
+function normalizeStarted(p: Promise<unknown>, agentId?: string): Promise<{ ok: true } | { ok: false; code: RunErrorCode; reason: string }> {
+  return Promise.resolve(p).then(
+    (v) => {
+      if (isObj(v) && v.ok === true) return { ok: true as const };
+      if (isObj(v) && v.ok === false && typeof v.code === "string" && typeof v.reason === "string") return { ok: false as const, code: v.code as RunErrorCode, reason: v.reason };
+      return { ok: false as const, code: "plugin_error" as RunErrorCode, reason: `invalid started result${agentId ? ` (${agentId})` : ""}` };
+    },
+    (e) => ({ ok: false as const, code: "plugin_error" as RunErrorCode, reason: codeOf(e) }),
+  );
+}
 /** 受け取りの形を確かめる。形の違う物は plugin_error（黙って accepted にしない）。 */
 function normalizeReceipt(r: unknown, agentId?: string): SendReceipt {
   if (isObj(r) && r.accepted === true && typeof r.queued === "boolean") {
     const ref = isObj(r.ref) && Object.values(r.ref).every((v) => typeof v === "string") ? (r.ref as Record<string, string>) : undefined;
-    return ref ? { accepted: true, queued: r.queued, ref } : { accepted: true, queued: r.queued };
+    const base = ref ? { accepted: true as const, queued: r.queued, ref } : { accepted: true as const, queued: r.queued };
+    if (r.started === undefined) return base;
+    if (!(r.started instanceof Promise) && !(isObj(r.started) && typeof (r.started as { then?: unknown }).then === "function")) throw new AgentRuntimeError("plugin_error", "send returned an invalid receipt (started)", agentId);
+    return { ...base, started: normalizeStarted(r.started as Promise<unknown>, agentId) };
   }
   if (isObj(r) && r.accepted === false && typeof r.code === "string" && typeof r.reason === "string") return { accepted: false, code: r.code as RunErrorCode, reason: r.reason };
   throw new AgentRuntimeError("plugin_error", "send returned an invalid receipt", agentId);
@@ -110,6 +124,15 @@ export function guardHandle(inner: AgentHandle, signal: AbortSignal, opts: Guard
   let done = false; // 読む側が終端まで読んだ、またはやめた
   let closePromise: Promise<void> | null = null;
   let pluginIter: AsyncIterator<RuntimeEvent> | null = null;
+  // send の返事を待つ間に来た event は、返事の後に渡す（終端・問いの取り消しは止めない）。
+  let sending = 0;
+  const held: RuntimeEvent[] = [];
+  const flushHeld = () => {
+    if (sending > 0 || !held.length) return;
+    queue.push(...held.splice(0));
+    drain();
+    const r = resumePump; resumePump = null; r?.();
+  };
 
   const drain = () => {
     while (waiters.length && !done && queue.length) {
@@ -137,6 +160,7 @@ export function guardHandle(inner: AgentHandle, signal: AbortSignal, opts: Guard
     signal.removeEventListener("abort", onAbort);
     opts.process?.fireExit();
     if (opts.process) opts.process.terminated = true;
+    queue.push(...held.splice(0));
     queue.push(end);
     drain();
     const r = resumePump; resumePump = null; r?.();
@@ -154,13 +178,14 @@ export function guardHandle(inner: AgentHandle, signal: AbortSignal, opts: Guard
     if (!pluginIter) return;
     try {
       while (!ended) {
-        while (!ended && queue.length >= maxBuffered) await new Promise<void>((r) => (resumePump = r));
+        while (!ended && queue.length + held.length >= maxBuffered) await new Promise<void>((r) => (resumePump = r));
         if (ended) return;
         const r = await pluginIter.next();
         if (ended) return;
         if (r.done) break;
         const ev = r.value;
         if (ev.kind === "run_end") { finish(normalizeEnd(ev, opts, startedAt)); return; }
+        if (sending > 0 && !(ev.kind === "ask_resolved" && ev.decision === "cancelled")) { held.push(ev); continue; }
         queue.push(ev);
         drain();
       }
@@ -197,8 +222,15 @@ export function guardHandle(inner: AgentHandle, signal: AbortSignal, opts: Guard
     async send(input: RunInput): Promise<SendReceipt> {
       if (ended) throw new AgentRuntimeError("run_closed", "run already ended", opts.agentId);
       if (mode === "worker") throw new AgentRuntimeError("unsupported_mode", "worker run takes input only at start", opts.agentId);
-      const r = await wrap("send", () => inner.send(input));
-      return normalizeReceipt(r, opts.agentId);
+      sending++;
+      try {
+        const r = await wrap("send", () => inner.send(input));
+        return normalizeReceipt(r, opts.agentId);
+      } finally {
+        sending--;
+        // 返事を受けた側が続きを処理してから held を流す（返事の後に event が来る）
+        setTimeout(flushHeld, 0);
+      }
     },
     async interrupt() {
       if (ended) return;

@@ -116,6 +116,47 @@ export const dummySdk = (): AgentPlugin =>
     capabilities: { ...dummyCapabilities, setPermissionMode: false },
     setPermissionMode: async () => { throw new AgentRuntimeError("unsupported_operation", "setPermissionMode is not supported"); },
   }));
+/** 後で始まる型（JAI 型）: accepted はすぐ返し、started は少し後に ok:true で決着する。 */
+export const dummyLateStart = (): AgentPlugin =>
+  plugin("dummy-late", "cli", (h) => ({
+    ...h,
+    async send(i) {
+      const r = await h.send(i);
+      return r.accepted ? { ...r, started: new Promise<{ ok: true }>((res) => setTimeout(() => res({ ok: true }), 15)) } : r;
+    },
+  }));
+/** 始まらない型: accepted の後、started が ok:false で決着する。plugin が notice（turn_start_failed）と status: idle を出す。 */
+export const dummyNeverStart = (): AgentPlugin =>
+  plugin("dummy-never", "cli", (h) => {
+    const q: RuntimeEvent[] = [];
+    let wake: (() => void) | null = null;
+    return {
+      ...h,
+      events: (async function* () {
+        const it = h.events[Symbol.asyncIterator]();
+        let pending = it.next();
+        while (true) {
+          if (q.length) { yield q.shift()!; continue; }
+          const r = await Promise.race([pending, new Promise<"w">((res) => { wake = () => res("w"); })]);
+          if (r === "w") continue;
+          if (r.done) return;
+          pending = it.next();
+          yield r.value;
+          if (r.value.kind === "run_end") return;
+        }
+      })(),
+      async send(i) {
+        const r = await h.send(i);
+        if (!r.accepted) return r;
+        const started = new Promise<{ ok: false; code: "crashed"; reason: string }>((res) => setTimeout(() => {
+          q.push({ kind: "notice", level: "error", code: "turn_start_failed", text: "turn did not start" }, { kind: "status", state: "idle" });
+          wake?.();
+          res({ ok: false, code: "crashed", reason: "turn did not start" });
+        }, 10));
+        return { ...r, started };
+      },
+    };
+  });
 /** native SDK 型: close が非同期で遅く、plugin が終端を出し忘れ・二重に出す、悪い実装でも runtime の包みが守る事を見る。 */
 export const dummyNative = (): AgentPlugin =>
   plugin("dummy-native", "native-sdk", (h) => ({
