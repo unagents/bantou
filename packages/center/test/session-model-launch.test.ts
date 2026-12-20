@@ -1,7 +1,7 @@
 // #13: 画面に出るモデル（一覧: modelId・modelLabel・modelListed・modelSource）と、実際に起動した claude の --model（偽の claude が受けた argv）が一致する事を、
 // 本物の会話の supervisor + 偽の claude まで通して確かめる。center を作り直した後（restore）の表示と、次の起動の引数も並べる。
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, existsSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, test } from "node:test";
@@ -64,7 +64,18 @@ function world(defs: Record<string, Def> = { claude: { kind: "claude", name: "cl
     await m.restore?.();
     return m;
   };
-  return { defs, build, rebuild, launches };
+  /** 閉じた center の記録を書き換えてから作り直す（旧い版の記録の再現） */
+  const rebuildWith = async (edit: (rows: Record<string, unknown>[]) => void) => {
+    await closeCur();
+    const f = join(dir, "sessions.json");
+    const rows = JSON.parse(readFileSync(f, "utf8")) as Record<string, unknown>[];
+    edit(rows);
+    writeFileSync(f, JSON.stringify(rows));
+    const m = build();
+    await m.restore?.();
+    return m;
+  };
+  return { defs, build, rebuild, rebuildWith, launches };
 }
 const modelArg = (l: Launch | undefined): string | null => {
   if (!l) return null;
@@ -217,4 +228,62 @@ test("claude 10: 一覧に無い名前への変更は断られ、表示も起動
   mgr = await w.rebuild();
   assert.deepEqual(shown(mgr, "a"), ["opus", "OVERRIDE", true]);
   assert.equal(modelArg(await lastLaunch(w, 2)), "opus");
+});
+
+test("claude 8: 一覧に無い旧い値の記録（公開版）は、表示は「一覧に無い」、起動は旧い値のまま", async () => {
+  const w = world();
+  let mgr = w.build();
+  await mgr.create({ name: "a" });
+  await settle(w, mgr, "a", 1);
+  mgr = await w.rebuildWith((rows) => { for (const r of rows) { delete r.modelId; delete r.modelOverride; r.agentConfig = { model: "claude-legacy-x" }; } });
+  const n = w.launches().length;
+  await lastLaunch(w, n);
+  assert.equal(modelArg(w.launches()[n - 1]), "claude-legacy-x");
+  const v = view(mgr, "a");
+  // 一覧に無い値: 表示は modelListed=false・modelId は無し・ラベルも無し（値そのものは画面に出ない）
+  assert.deepEqual(v, { modelId: null, modelLabel: null, modelListed: false, modelSource: "OVERRIDE" });
+  // もう 1 回作り直しても同じ
+  mgr = await w.rebuild();
+  await lastLaunch(w, n + 1);
+  assert.equal(modelArg(w.launches()[n]), "claude-legacy-x");
+  assert.deepEqual(view(mgr, "a"), v);
+});
+
+test("claude 9: 落ちた後の起こし直し（claude が落ちる → supervisor が起こし直す）でも、表示 = 起動の --model", async () => {
+  const w = world();
+  let mgr = w.build();
+  await mgr.create({ name: "a", model: "opus" });
+  await settle(w, mgr, "a", 1);
+  assert.equal(await mgr.conversationSend?.("a", "crash"), true);
+  await waitUntil("起こし直されて 2 回目の起動", () => (w.launches().length >= 2 ? true : null), { state: () => [w.launches().length, mgr.list().map((x) => x.state)] });
+  assert.equal(modelArg(w.launches()[1]), "opus");
+  assert.deepEqual(shown(mgr, "a"), ["opus", "OVERRIDE", true]);
+  mgr = await w.rebuild();
+  assert.deepEqual(shown(mgr, "a"), ["opus", "OVERRIDE", true]);
+  const n = w.launches().length;
+  await lastLaunch(w, n);
+  assert.equal(modelArg(w.launches()[n - 1]), "opus");
+});
+
+test("claude 14: 同時に 2 つの操作（替える + 既定に戻す）。最後に返った結果 = 表示 = 起動", async () => {
+  for (const order of ["opus-first", "default-first"] as const) {
+    const w = world();
+    let mgr = w.build();
+    await mgr.create({ name: "a", model: "haiku" });
+    await settle(w, mgr, "a", 1);
+    const last: { v: string | null } = { v: null };
+    const op = (m: string | null) => mgr.setModel("a", m, { restart: true, interrupt: true }).then((r) => { last.v = r.model ?? null; return r; });
+    await Promise.all(order === "opus-first" ? [op("opus"), op(null)] : [op(null), op("opus")]);
+    await waitUntil("起動が落ち着く", async () => { const c = w.launches().length; await new Promise((r) => setTimeout(r, 300)); return c === w.launches().length && connected(mgr, "a") ? true : null; });
+    const v = view(mgr, "a");
+    const lastLaunchModel = modelArg(w.launches()[w.launches().length - 1]);
+    const ctx = `${order}: 最後に返った=${last.v} 表示=${JSON.stringify(v)} 起動=${JSON.stringify(w.launches().map(modelArg))}`;
+    assert.equal(v.modelId, last.v, ctx);
+    assert.equal(lastLaunchModel, v.modelId, ctx);
+    mgr = await w.rebuild();
+    assert.equal(view(mgr, "a").modelId, v.modelId, ctx);
+    const n = w.launches().length;
+    await lastLaunch(w, n);
+    assert.equal(modelArg(w.launches()[n - 1]), v.modelId, ctx);
+  }
 });
