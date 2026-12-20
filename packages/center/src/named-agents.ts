@@ -413,7 +413,7 @@ export async function checkExecutable(kind: AgentKind, p: string, deps: CheckDep
 
 /** agent-delete-handover との間口（循環 import を避ける為の型）。 */
 export interface HandoverPort {
-  estimate(id: string): Promise<{ movingCount: number; deferredCount: number }>;
+  estimate(id: string): Promise<import("./agent-delete-handover.js").Estimate>;
   remove(id: string, expected?: never): Promise<unknown>;
   /** 追加の直後: 削除で未割当になった session だけを新しい定義へ移す（起動・送信はしない）。 */
   assignUnassigned?(id: string): Promise<unknown>;
@@ -421,6 +421,10 @@ export interface HandoverPort {
 export const OWN_HOME_MARK = ".bantou-own-login";
 const writeOwnMark = (d: string): void => { try { writeFileSync(join(d, OWN_HOME_MARK), "", { flag: "wx", mode: 0o600 }); } catch { /* 在る・書けない = 付けない（消さない側） */ } };
 
+/** 画面が確認で見せた見積りの要点（移行先・モデル・未割当か・数）。 */
+export interface RemoveView { targetAgentId: string | null; targetModelId: string | null; willBeUnassigned: boolean; movingCount: number; deferredCount: number }
+/** 1 回の削除の結果（共有の値を使わない）。stale = 見せた見積りと違うので実行しなかった（新しい見積り）。 */
+export type RemoveReport = { stale: import("./agent-delete-handover.js").Estimate } | { result: import("./agent-delete-handover.js").RemoveResult };
 export interface NamedAgentStoreOpts {
   /** center の設定 dir（agents.json と agent-homes/ を置く）。 */
   dir: string;
@@ -526,7 +530,7 @@ export interface NamedAgentStore {
   create(input: { name: string; kind: string; path?: string | null; color?: string | null; defaultModelId?: string | null }): Promise<NamedAgent>;
   update(id: string, input: { name?: string | null; path?: string | null; clearPath?: boolean | null; color?: string | null; defaultModelId?: string | null }): Promise<NamedAgent>;
   /** confirmed = 見積り（移す・保留の数）を確かめた印。無い時は、使う session が在れば今までどおり断る。 */
-  remove(id: string, opts?: { confirmed?: boolean; expected?: unknown }): Promise<boolean>;
+  remove(id: string, opts?: { confirmed?: boolean; expected?: unknown; view?: RemoveView; report?: (r: RemoveReport) => void }): Promise<boolean>;
   /** 削除の結果の詳細（handover を通った時だけ）。 */
   lastRemoveResult?(): unknown;
   /** agent ごとの置き場（既定の agent は null = 今の home のまま）。dir を 0700 で作る。 */
@@ -701,11 +705,17 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
         const i = f.agents.findIndex((a) => a.id === id);
         if (i < 0) throw new NamedAgentError(AGENT_GONE);
         if (opts.handover) {
-          if (!ropts?.confirmed) {
+          if (ropts?.view) {
+            // 列の中で取り直した見積りと、画面が見せた要点を比べる（移行先・モデル・未割当かが違えば実行しない）
+            const cur = await opts.handover.estimate(id);
+            const v = ropts.view;
+            if (cur.newDefaultId !== v.targetAgentId || cur.newDefaultModelId !== v.targetModelId || cur.willBeUnassigned !== v.willBeUnassigned) { ropts.report?.({ stale: cur }); return false; }
+          } else if (!ropts?.confirmed) {
             const est = await opts.handover.estimate(id);
             if (est.movingCount + est.deferredCount > 0) throw new NamedAgentError(`この agent を使う session が在る: ${using(id).join(", ")}`);
           }
           lastRemove = await opts.handover.remove(id, ropts?.expected as never);
+          ropts?.report?.({ result: lastRemove as never });
           return true;
         }
         // 使う session の判定は書く直前（列の中）で行う。session の作成は launchFor・getSync で file を読み直すので、外した後に作られた session は「見つからない」で止まる

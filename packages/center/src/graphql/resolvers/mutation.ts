@@ -136,12 +136,19 @@ export const mutationResolvers: Record<string, Resolver> = {
     try {
       const id = String(args.id);
       if (services.agentLogin?.hasActiveAttempt(id)) throw new Error("ログインの途中。終えるかやめてから外す");
-      const expected = args.confirmed === true ? await services.agentHandover?.estimate(id) : undefined;
-      const removed = await store.remove(id, { confirmed: args.confirmed === true, expected });
+      const ex = args.expected as { targetAgentId?: string | null; targetModelId?: string | null; willBeUnassigned: boolean; movingCount: number; deferredCount: number } | null | undefined;
+      const view = ex ? { targetAgentId: ex.targetAgentId ?? null, targetModelId: ex.targetModelId ?? null, willBeUnassigned: ex.willBeUnassigned === true, movingCount: ex.movingCount, deferredCount: ex.deferredCount } : undefined;
+      // expected が無い（古い画面）は confirmed を使わず、使う session が在れば断る
+      let report: import("../../named-agents.js").RemoveReport | undefined;
+      const removed = await store.remove(id, { confirmed: view ? true : false, ...(view ? { view } : {}), report: (r) => { report = r; } });
+      if (report && "stale" in report) return { executed: false, removed: false, movedCount: 0, deferredCount: 0, differences: [], estimate: estimateView(report.stale) };
       if (removed) { services.agentAuth?.forget(id); services.agentAuth?.notify(id); }
-      const r = store.lastRemoveResult?.() as import("../../agent-delete-handover.js").RemoveResult | null;
-      if (!r) throw new Error("削除の結果を取れない");
-      return { removed, movedCount: r.estimate.movingCount, deferredCount: r.deferred.length, differences: r.differences, estimate: estimateView(r.estimate) };
+      if (!report || !("result" in report)) throw new Error("削除の結果を取れない");
+      const r = report.result;
+      const differences = [...r.differences];
+      if (view && r.estimate.movingCount !== view.movingCount) differences.push(`移す数が見積りと違う（見積り ${view.movingCount} → 実際 ${r.estimate.movingCount}）`);
+      if (view && r.deferred.length !== view.deferredCount) differences.push(`後から移す数が見積りと違う（見積り ${view.deferredCount} → 実際 ${r.deferred.length}）`);
+      return { executed: true, removed, movedCount: r.estimate.movingCount, deferredCount: r.deferred.length, differences, estimate: estimateView(r.estimate) };
     } catch (e) { throw opFailed(e); }
   },
   // 名前つきの agent の login。断る時は理由の文（code・URL を入れない）を OPERATION_FAILED で返す

@@ -414,6 +414,16 @@ export function createAgentDeleteHandover(deps: HandoverDeps) {
     return res;
   }
 
+  /** 止まっている journal の続きを終える（直列の中から呼ぶ）。失敗したら理由つきで投げる。続きの要らない保留（実行中の session 待ち）はそのまま残る。 */
+  async function settleIn(): Promise<void> {
+    const j = loadJournal();
+    for (const e of Object.values(j.entries).sort((a, b) => a.startedAt.localeCompare(b.startedAt))) {
+      try { await drive(j, e); } catch (err) {
+        if (err instanceof HandoverBlockedError) throw err;
+        throw new Error(`前の削除の続きを終えられない（${e.agentId}）: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+  }
   /** 見積り（何も書かない）。 */
   async function estimate(agentId: string): Promise<Estimate> {
     return guard(async () => {
@@ -425,6 +435,7 @@ export function createAgentDeleteHandover(deps: HandoverDeps) {
   /** 削除を実行する。expected を渡すと、見積りとの違いを differences に返す（実行の時の状態で行う）。 */
   async function remove(agentId: string, expected?: Estimate): Promise<RemoveResult> {
     return guard(async () => {
+      await settleIn();
       const j = loadJournal();
       if (j.entries[agentId]) throw new Error(`この削除は途中（journal に在る）。resume で続ける: ${agentId}`);
       const { plan, est } = await buildPlan(agentId, true);
@@ -496,6 +507,7 @@ export function createAgentDeleteHandover(deps: HandoverDeps) {
   /** 最初の定義の追加の時（行が 1 件だけの時）、unassignedBy の在る session だけを新しい定義へ移す（journal を通す）。 */
   async function assignUnassigned(newAgentId: string): Promise<{ moved: string[] }> {
     return guard(async () => {
+      await settleIn();
       const j = loadJournal();
       const { rows } = readAgents();
       if (rows.length !== 1 || rows[0]!.id !== newAgentId) return { moved: [] };
@@ -514,7 +526,9 @@ export function createAgentDeleteHandover(deps: HandoverDeps) {
     });
   }
 
-  return { estimate, remove, resume, applyDeferred, assignUnassigned, readJournal: loadJournal };
+  /** 止まっている journal の続きを、直列の中で終える（起動の入口から）。 */
+  const settle = (): Promise<void> => guard(settleIn);
+  return { estimate, remove, resume, applyDeferred, assignUnassigned, settle, readJournal: loadJournal };
 }
 export type AgentDeleteHandover = ReturnType<typeof createAgentDeleteHandover>;
 
