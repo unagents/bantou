@@ -81,7 +81,7 @@ const CENTER: ClientRef = { kind: "center" };
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** ask-broker（control の形）と契約の ToolApproval の橋。broker が無い・取り消しは deny。 */
-export function approvalBridge(broker: AskBroker | undefined): ToolApproval {
+export function approvalBridge(broker: AskBroker | undefined, reasonOf?: () => string | undefined): ToolApproval {
   return async (req): Promise<ApprovalDecision> => {
     if (!broker) return { decision: "deny", reason: "no ask broker" };
     const suggestions = req.suggestions === undefined ? undefined : Array.isArray(req.suggestions) ? req.suggestions : [req.suggestions];
@@ -92,7 +92,7 @@ export function approvalBridge(broker: AskBroker | undefined): ToolApproval {
         subtype: "can_use_tool",
         request: { subtype: "can_use_tool", tool_name: req.toolName, input: req.input, ...(req.description ? { description: req.description } : {}), ...(suggestions ? { permission_suggestions: suggestions } : {}) },
         signal: req.signal,
-      });
+      }, reasonOf?.() !== undefined ? { reason: reasonOf()! } : undefined);
     } catch {
       return { decision: "deny", reason: "cancelled" };
     }

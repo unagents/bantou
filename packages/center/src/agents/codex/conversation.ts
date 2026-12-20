@@ -79,19 +79,5 @@ export function createCodexConversation(i: ConversationCreateInput): Conversatio
     onSessionId: i.onSessionId,
     log,
   });
-  // capabilities は今の道と同じく無し（null）。ConversationSupervisor の型が claude の物の為、forward して null にする
-  return {
-    start: () => conv.start(),
-    send: (text, from, attachments) => conv.send(text, from, attachments),
-    interrupt: () => conv.interrupt(),
-    setModel: (m) => conv.setModel(m),
-    setPermissionMode: (m) => conv.setPermissionMode(m),
-    stop: () => conv.stop(),
-    capabilities: null,
-    get state() { return conv.state; },
-    get sessionId() { return conv.sessionId; },
-    get pid() { return conv.pid; },
-    get restarts() { return conv.restarts; },
-    get inputLocked() { return conv.inputLocked; },
-  };
+  return conv;
 }

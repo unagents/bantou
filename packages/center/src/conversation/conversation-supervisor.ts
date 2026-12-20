@@ -13,7 +13,7 @@ import { createContextPoll } from "./context-poll.js";
 import { claudeUserContent, type UserAttachment } from "./attachment-input.js";
 import { createControlChannel, initializeControl, type ControlChannel, type ControlResult, type IncomingControlHandler } from "./control-channel.js";
 import type { AskBroker } from "./ask-broker.js";
-import type { ClaudeCapabilities } from "./capabilities.js";
+import type { HandleCapabilities } from "@agent-hand/bantou-agent-bridge/runtime";
 import { startClaudeStream, type ClaudeStreamDriver, type ClaudeStreamDriverOptions, type ClaudeStreamExit } from "./claude-stream-driver.js";
 import type { ConversationHub } from "./conversation-hub.js";
 import { closeOpenTurn } from "./interrupted-turn.js";
@@ -85,7 +85,7 @@ export interface ConversationSupervisor {
   stop(): Promise<void>;
   readonly state: SupervisorState;
   readonly sessionId: string | null;
-  readonly capabilities: ClaudeCapabilities | null;
+  readonly capabilities: HandleCapabilities | null;
   readonly pid: number | undefined;
   readonly restarts: number;
   /**
@@ -397,7 +397,7 @@ export function createConversationSupervisor(o: ConversationSupervisorOptions): 
       return inputLocked;
     },
     get capabilities() {
-      return channel?.capabilities ?? null;
+      return null;
     },
     get pid() {
       return driver?.pid;

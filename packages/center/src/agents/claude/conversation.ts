@@ -7,14 +7,14 @@ import { access } from "node:fs/promises";
 import { join } from "node:path";
 import { createRegistry, type AgentDeps, type AgentInstance, type AgentPlugin } from "@agent-hand/bantou-agent-bridge/runtime";
 import { claudeManifest } from "@agent-hand/bantou-agent-bridge/plugins/claude";
-import { startInteractive } from "@agent-hand/bantou-agent-bridge/plugins/claude/interactive";
+import { startInteractive, type InteractiveDeps } from "@agent-hand/bantou-agent-bridge/plugins/claude/interactive";
 import { claudeStreamOptsFromArgs } from "@agent-hand/bantou-agent-bridge/plugins/claude/stream-args";
 import { createAgentConversation } from "../../conversation/agent-conversation.js";
 import type { ConversationSupervisor } from "../../conversation/conversation-supervisor.js";
 import type { ConversationCreateInput } from "../descriptor.js";
 
 /** 本番の deps（interactive は fs.exists と logger だけ使う。cli・credentials は使わない）。 */
-function hostDeps(log: (m: string) => void): AgentDeps {
+export function hostDeps(log: (m: string) => void): AgentDeps {
   const noop = () => undefined;
   return {
     fs: { readFile: async () => "", writeFile: async () => undefined, exists: (p: string) => access(p).then(() => true, () => false) },
@@ -25,28 +25,23 @@ function hostDeps(log: (m: string) => void): AgentDeps {
   };
 }
 
+/** Claude の対話の plugin（会話・一時チャットで共通）。test の差し替え（prefixArgs・driverFactory）と上限は plugin の deps へ。 */
+export function claudeInteractivePlugin(o: Pick<InteractiveDeps, "claudePath" | "resolveClaude" | "prefixArgs" | "driverFactory" | "initializeTimeoutMs" | "maxRestarts">): AgentPlugin {
+  return {
+    manifest: claudeManifest,
+    create: (deps): AgentInstance => ({
+      probe: async () => ({ available: true }),
+      start: (request, signal) => startInteractive({ ...deps, ...o }, request, signal),
+    }),
+  };
+}
+
 export function createClaudeConversation(i: ConversationCreateInput): ConversationSupervisor {
   const c = i.overrides;
   const claudePath = c?.claudePath ?? (i.launch ? i.launch.command : (i.configuredExecutable ?? "claude"));
   // 起動の引数（TUI と同じ中身）から stream の引数を拾い直す。組み立てが無い時は permission mode だけ
   const stream = i.launch ? claudeStreamOptsFromArgs(i.launch.args) : { permissionMode: i.permissionMode };
-  const plugin: AgentPlugin = {
-    manifest: claudeManifest,
-    create: (deps): AgentInstance => ({
-      probe: async () => ({ available: true }),
-      start: (request, signal) =>
-        startInteractive(
-          {
-            ...deps,
-            claudePath,
-            ...(c?.prefixArgs ? { prefixArgs: c.prefixArgs } : {}),
-            ...(c?.driverFactory ? { driverFactory: c.driverFactory } : {}),
-          },
-          request,
-          signal,
-        ),
-    }),
-  };
+  const plugin = claudeInteractivePlugin({ claudePath, ...(c?.prefixArgs ? { prefixArgs: c.prefixArgs } : {}), ...(c?.driverFactory ? { driverFactory: c.driverFactory } : {}) });
   const reg = createRegistry([plugin]);
   const deps = hostDeps(i.log);
   const conv = createAgentConversation({
@@ -81,6 +76,5 @@ export function createClaudeConversation(i: ConversationCreateInput): Conversati
     onSessionId: i.onSessionId,
     log: i.log,
   });
-  // capabilities は契約の能力（HandleCapabilities）。旧い ClaudeCapabilities（initialize の commands 等）は外へ使われていない（在る事だけを見る test）
-  return conv as unknown as ConversationSupervisor;
+  return conv;
 }
