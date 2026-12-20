@@ -5,3 +5,6 @@ export * from "./stream-args.ts";
 export * from "./stream-types.ts";
 export * from "./normalize.ts";
 export * from "./stream-driver.ts";
+export * from "./control-channel.ts";
+export * from "./capabilities.ts";
+export * from "./interactive.ts";

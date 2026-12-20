@@ -15,7 +15,9 @@
     "./claude/stream-types": "./src/claude/stream-types.ts",
     "./claude/normalize": "./src/claude/normalize.ts",
     "./claude/stream-driver": "./src/claude/stream-driver.ts",
-    "./claude/interactive": "./src/claude/interactive.ts"
+    "./claude/interactive": "./src/claude/interactive.ts",
+    "./claude/control-channel": "./src/claude/control-channel.ts",
+    "./claude/capabilities": "./src/claude/capabilities.ts"
   },
   "scripts": {
     "test": "node --import tsx --test --test-timeout=60000 \"test/**/*.test.ts\"",
