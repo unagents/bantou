@@ -8,6 +8,7 @@ import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { collapseSessionRows, JOURNAL_FILE } from "../src/agent-delete-handover.js";
+import { mutationResolvers } from "../src/graphql/resolvers/mutation.js";
 import { def, HandoverCenter, until, type Row } from "./helpers/handover-center.js";
 
 const A1 = def("a-1", "claude", 1, { defaultModelId: "opus" });
@@ -266,6 +267,36 @@ for (const how of ["改名", "削除"] as const) test(`種類が替わる削除�
   }
   assert.equal(h.journal(), null);
 }));
+
+// ---- 止まった削除をもう一度押す ----
+/** 画面の削除（見積りを見せてから実行）。 */
+async function press(c: Row, id: string): Promise<Row> {
+  const services = { namedAgents: c.store, agentHandover: c.handover } as never;
+  const est = await (mutationResolvers.deleteNamedAgentWithHandover as (...a: unknown[]) => Promise<Row>)({}, { id, expected: c.expected }, { services });
+  return est;
+}
+const view = (e: Row): Row => ({ targetAgentId: e.newDefaultId, targetModelId: e.newDefaultModelId, willBeUnassigned: e.willBeUnassigned, movingCount: e.movingCount, deferredCount: e.deferredCount });
+for (const point of ["write:sessions.json", "wrote:sessions.json", "write:agents.json", "wrote:agents.json", "rm:home"]) {
+  for (const running of [false, true]) test(`削除が ${point} で止まった後にもう一度押す${running ? "（動いている session が在る）" : ""}: 続きを終えて、成功として返す`, () => withCenter("usable", async (h) => {
+    h.seed({ agents: [A1, A2], defaultAgentId: "a-1", main: [{ name: "s", agentId: "a-2", conversationId: "c-old", sleeping: true }, ...(running ? [{ name: "run", agentId: "a-2", conversationId: "c-run" }] : [])] });
+    let failAt: string | null = point;
+    const c: Row = await h.boot({ fault: (p) => { if (p === failAt) throw new Error(`fault ${p}`); } });
+    if (running) await until(() => c.mgr.list().find((s: Row) => s.name === "run").state === "connected", "run が起きる");
+    c.expected = view(await c.handover.estimate("a-2"));
+    if (running && point === "rm:home") return; // 保留が在る間は置き場を消さないので、この点は通らない
+    await assert.rejects(press(c, "a-2"), /fault/);
+    failAt = null;
+    // 画面は、一覧がまだ古いままなら同じ見積りで、開き直せば新しい見積りで押す
+    if (h.agents().some((a) => a.id === "a-2")) c.expected = view(await c.handover.estimate("a-2"));
+    for (const again of ["2 回目", "済んだ後の 3 回目"]) {
+      const r = await press(c, "a-2").catch((e: Error): Row => ({ error: e.message }));
+      assert.deepEqual([r.error, r.executed, r.removed, r.deferredCount, r.differences], [undefined, true, true, running ? 1 : 0, []], again);
+    }
+    assert.deepEqual(h.agents().map((a) => a.id), ["a-1"]);
+    assert.deepEqual([h.row("s")!.agentId, prev(h.row("s"))], ["a-1", ["a-2/claude/c-old"]]);
+    await assert.rejects(press(c, "a-none"), /無い/, "元から無い定義は、今までどおり断る");
+  }));
+}
 
 // ---- 動いていて保留になった行 ----
 test("保留の session を別の定義に替えた後の送信: 選んだ定義のまま（既定へ上書きしない）。保留が片付いて置き場も消える", () => withCenter("usable", async (h) => {

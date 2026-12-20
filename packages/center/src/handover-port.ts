@@ -11,6 +11,7 @@ export function createHandoverPort(
   return {
     assignUnassigned: (id) => sessions().runHandover(() => h.assignUnassigned(id)),
     estimate: (id) => { guard(); return h.estimate(id); },
+    removing: (id) => h.removing(id),
     remove: (id, expected) => { guard(); return sessions().runHandover(() => h.remove(id, expected as never)); },
   };
 }

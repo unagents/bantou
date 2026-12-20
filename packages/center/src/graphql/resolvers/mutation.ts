@@ -146,8 +146,8 @@ export const mutationResolvers: Record<string, Resolver> = {
       if (!report || !("result" in report)) throw new Error("削除の結果を取れない");
       const r = report.result;
       const differences = [...r.differences];
-      if (view && r.estimate.movingCount !== view.movingCount) differences.push(`移す数が見積りと違う（見積り ${view.movingCount} → 実際 ${r.estimate.movingCount}）`);
-      if (view && r.deferred.length !== view.deferredCount) differences.push(`後から移す数が見積りと違う（見積り ${view.deferredCount} → 実際 ${r.deferred.length}）`);
+      if (view && !r.already && r.estimate.movingCount !== view.movingCount) differences.push(`移す数が見積りと違う（見積り ${view.movingCount} → 実際 ${r.estimate.movingCount}）`);
+      if (view && !r.already && r.deferred.length !== view.deferredCount) differences.push(`後から移す数が見積りと違う（見積り ${view.deferredCount} → 実際 ${r.deferred.length}）`);
       return { executed: true, removed, movedCount: r.estimate.movingCount, deferredCount: r.deferred.length, differences, estimate: estimateView(r.estimate) };
     } catch (e) { throw opFailed(e); }
   },

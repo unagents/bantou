@@ -89,6 +89,8 @@ export interface RemoveResult {
   differences: string[];
   deferred: string[];
   credentials: CredentialResult | "deferred";
+  /** 途中で止まっていた続きを終えた・もう済んでいた（見積りの数とは比べない）。 */
+  already?: true;
 }
 
 export interface HandoverDeps {
@@ -243,6 +245,8 @@ export function createAgentDeleteHandover(deps: HandoverDeps) {
     return r;
   });
 
+  /** この center が動いている間に外した定義と、その時の見積り（もう一度押された時に「済んでいる」と返す）。 */
+  const removedHere = new Map<string, Estimate>();
   /** 移しを file に書いた直後に、同期で呼ぶ先（sessions の手元の行）。 */
   let onWritten: (moves: readonly Move[]) => void = () => undefined;
 
@@ -473,7 +477,7 @@ export function createAgentDeleteHandover(deps: HandoverDeps) {
     if (e.state === "planned") { writeDest(e.plan.moves); e.state = "sessions_written"; save(); }
     if (e.state === "sessions_written") { removeSource(e.plan.moves); e.state = "source_removed"; save(); }
     if (e.op === "assign") { delete j.entries[e.agentId]; save(); return null; }
-    if (e.state === "source_removed") { removeDefinition(e); e.state = "agent_removed"; save(); }
+    if (e.state === "source_removed") { removeDefinition(e); removedHere.set(e.agentId, estimateOf(e)); e.state = "agent_removed"; save(); }
     return finishRemoval(j, e);
   }
   /** 消した定義を今も指している行か（保留の行。改名した物も agentId で拾う。利用者が別の定義に替えた・消した物は入らない）。 */
@@ -517,12 +521,33 @@ export function createAgentDeleteHandover(deps: HandoverDeps) {
     });
   }
 
-  /** 削除を実行する。expected を渡すと、見積りとの違いを differences に返す（実行の時の状態で行う）。 */
+  /** 途中で止まっている（保留を待っている物も）か、この center が既に外した定義か。もう一度の削除は、続きを終えて成功を返す。 */
+  const removing = (agentId: string): boolean => {
+    if (removedHere.has(agentId)) return true;
+    return loadJournal().entries[agentId]?.op === "remove";
+  };
+  /** 計画から作る見積り（定義がもう agents.json に無い時）。 */
+  const estimateOf = (e: JournalEntry): Estimate => {
+    const { plan } = e;
+    const kind = plan.removed?.kind ?? "claude";
+    const row = (name: string, deferred: boolean): MoveEstimate => ({ name, running: deferred, sleeping: false, fromAgentId: e.agentId, fromKind: kind, toAgentId: plan.target?.agentId ?? null, toKind: plan.target?.kind ?? null, toModelId: plan.target?.defaultModelId ?? null, kindChange: !!plan.target && plan.target.kind !== kind, deferred });
+    const moves = [...plan.moves.map((m) => row(m.name, false)), ...plan.deferred.map((n) => row(n, true))];
+    return { agentId: e.agentId, moves, movingCount: plan.moves.length, deferredCount: plan.deferred.length, willBeUnassigned: !plan.target && moves.length > 0, newDefaultId: plan.defaultAfter, newDefaultModelId: plan.target?.defaultModelId ?? null, defaultChanges: plan.defaultAfter !== plan.defaultBefore };
+  };
+  /** 削除を実行する。expected を渡すと、見積りとの違いを differences に返す（実行の時の状態で行う）。途中で止まっていた・もう済んでいる削除は、続きを終えて成功を返す。 */
   async function remove(agentId: string, expected?: Estimate): Promise<RemoveResult> {
     return guard(async () => {
+      const stuck = loadJournal().entries[agentId];
+      if (stuck || removedHere.has(agentId)) {
+        const listed = readAgents().rows.some((r) => r.id === agentId);
+        // 定義がまだ一覧に在るなら、画面が見せた物と同じ数え方（今の行）の見積りを返す
+        const est = listed ? (await buildPlan(agentId, false)).est : stuck ? estimateOf(stuck) : removedHere.get(agentId)!;
+        await settleIn();
+        const left = loadJournal().entries[agentId]?.plan.deferred ?? [];
+        if (!readAgents().rows.some((r) => r.id === agentId)) return { removed: true, already: true, estimate: est, differences: [], deferred: [...left], credentials: left.length ? "deferred" : { released: !existsSync(homeDirOf(agentId)) } };
+      }
       await settleIn();
       const j = loadJournal();
-      if (j.entries[agentId]) throw new Error(`この削除は途中（journal に在る）。resume で続ける: ${agentId}`);
       const { plan, est } = await buildPlan(agentId, true);
       const e: JournalEntry = { op: "remove", agentId, state: "planned", startedAt: now().toISOString(), plan };
       j.entries[agentId] = e;
@@ -617,7 +642,7 @@ export function createAgentDeleteHandover(deps: HandoverDeps) {
   /** 止まっている journal の続きを、直列の中で終える（起動の入口から）。 */
   const settle = (): Promise<void> => guard(settleIn);
   return {
-    estimate, remove, resume, applyDeferred, assignUnassigned, settle, readJournal: loadJournal,
+    estimate, remove, removing, resume, applyDeferred, assignUnassigned, settle, readJournal: loadJournal,
     /** 移しを file に書いた直後に、書いた移しを同期で渡す先を決める（sessions が手元の行に当てる）。 */
     onWritten: (fn: (moves: readonly Move[]) => void): void => { onWritten = fn; },
   };

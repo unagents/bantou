@@ -159,7 +159,7 @@ test("同時の削除・追加・見積りは 1 つずつ（記録の重なり�
   const h = make();
   const rs = await Promise.allSettled([h.remove("a-wrk"), h.remove("a-cdx"), h.estimate("a-cl0"), h.remove("a-wrk"), h.assignUnassigned("a-cl0")]);
   assert.equal(rs.filter((x) => x.status === "fulfilled").length >= 3, true);
-  assert.equal(rs[3]!.status, "rejected", "同じ定義の 2 回目は『無い』");
+  assert.equal((rs[3] as PromiseFulfilledResult<{ already?: true }>).value?.already, true, "同じ定義の 2 回目は『済んでいる』");
   assert.deepEqual(names(), ["a", "b", "c"]);
   assert.equal(rows("agent-sessions.json").length, 0);
   assert.deepEqual(j("agents.json").agents.map((a: any) => a.id), ["a-cl0"]);

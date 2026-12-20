@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { createAgentDeleteHandover, JOURNAL_FILE } from "../../src/agent-delete-handover.js";
 import { parseConfig, type ProjectConfig } from "../../src/config.js";
 import { createHandoverPort } from "../../src/handover-port.js";
-import { pickAgentRow, type NamedAgentRecord } from "../../src/named-agents.js";
+import { createNamedAgentStore, pickAgentRow, type NamedAgentRecord } from "../../src/named-agents.js";
 import type { RcStatus, RemoteControlSupervisor } from "../../src/remote-control.js";
 import { createSessionManager, type SavedSession } from "../../src/sessions.js";
 import { createJsonListStore } from "../../src/store.js";
@@ -133,9 +133,11 @@ export class HandoverCenter {
     const port = createHandoverPort(handover, () => mgr);
     this.open.push({ mgr });
     this.last = { mgr, port, launches };
+    // 画面からの削除・追加が通る口（daemon と同じく、引き継ぎの間口を渡す）
+    const store = createNamedAgentStore({ dir: this.dir, handover: port, sessionsUsing: (id: string) => mgr.sessionsUsingAgent(id), log: (m: string) => void this.logs.push(m) });
     const resumed = await handover.resume().catch((e: Error) => { this.logs.push(`削除の続きに失敗: ${e.message}`); return null; });
     await mgr.restore();
-    return { mgr, handover, regs, launches, events, sleeps, resumed, port };
+    return { mgr, handover, regs, launches, events, sleeps, resumed, port, store };
   }
   /** center が終わる（投げ済みの保存を待つ。daemon の終わりと同じ）。 */
   async shutdown(): Promise<void> {
