@@ -9,3 +9,6 @@ reports/*.png
 packages/center/tmp-*/
 /.old-src-tmp/
 *.test-tmp/
+
+# JAI のモデル一覧は非公開の SDK から build の時に作る（commit しない）
+packages/agent-plugins/src/jai/models.json

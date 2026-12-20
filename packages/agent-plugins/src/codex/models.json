@@ -1,0 +1,5 @@
+{
+  "schemaVersion": 1,
+  "recommendedModelId": "gpt-5.4",
+  "models": [{ "id": "gpt-5.4", "label": "GPT-5.4", "value": "gpt-5.4" }]
+}
