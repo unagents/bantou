@@ -32,12 +32,27 @@
 | 一覧の印 | 既定の行に小さな印「新しい session の既定」。「メイン」などの格の違いに見える言葉は使わない。選ぶのは「新しい session の既定」の select（無しも可） |
 | 互換 | agents.json の version は 2 のまま |
 
+### B.1b 定義の既定モデルと既定の行の決まり（Issue #10）
+
+- 行に任意の `defaultModelId`（catalog の id。version は 2 のまま）。無い = モデル未定。新規・編集は種類の catalog で検証する（`model_required` / `unknown_model` / `wrong_plugin` / `catalog_unavailable`）。保存の層は常に必須。
+- 起動時、v1 → v2 の移行の後に `fillDefaultModels`（欠けた行だけ・冪等・backup は 1 つ）。claude の行は center 共通の model が catalog に在ればその id、他は推奨。落ちても起動し、行は未定のまま。
+- `defaultAgentId` の決め: 0 件 → 無し。行を指す → そのまま。**key が無い → 今の版の既定を保つ（id `claude` の行が在ればその行、無ければ最古）**。null・無い id → 最古（createdAt、同じなら id の昇順）。null は 0 件の時だけ設定できる。
+- GraphQL の古い画面の補い: 入力に `defaultModelId` の項目そのものが無い時だけ、作成は plugin の推奨、編集は今の値（未定の行は推奨）。項目が在って null・空・catalog に無い値は断る。補いは `agent-model-input.ts` の 1 か所。
+
 ### B.2 0.1.111 の center との互換
 
 - 読み手（`parseRows`）は行を `{ ...a }` で写し、書き手は `agents` の行をそのまま書く。**行の `color` は 0.1.111 の center が書き戻しても残る**。
 - 0.1.111 の `load()` は `{ version, agents }` だけを持つので、**上の段の `defaultAgentId` は 0.1.111 が file を書き戻す時（agent の追加・変更・外す・ログインの成功）に消える**。0.1.112 に戻ると key が無いので、前からの環境の規則（id `claude` の行が在ればそれが既定）で既定が入り直るだけで、壊れない（`named-agents-0112.test.ts`）。利用者が選んだ既定は、0.1.111 を挟むと claude の行か無しに戻る。
 - 新しい画面 + 古い center: `color` `isNewSessionDefault` を含む document は検証で断られる。画面は 0.1.111 の field に落として（記憶する）読み直し、アイコンは今の紫、既定の選択・色の選択は出さない。`namedAgentChanged` の document も同じに落とす。更に古い center（0.1.111 より前）は今まで通り 3 段目（古い field）。
 - 古い画面 + 新しい center: 画面は新しい field を頼まないだけで、`createSession` は既定を先に使う。
+
+## agents.json の書き手と保存（#10）
+
+- **同時に書くのは 1 process だけ**。根拠: agents.json を書くのは `migrateAgentsV2`・`fillDefaultModels`・`createNamedAgentStore`（create・update・remove・setLogin・setDefault・prepareHome）だけで、呼ぶのは `daemon.ts` の 1 か所のみ。`daemon.ts` は、それらより前（`acquireStateLock(stateDir)`、state の排他）に state を取る。排他を取れない 2 つ目の Center は何にも触らず終わる（busy=73）。CLI（`cli.ts` の mcp・memory・status-line 等）・scripts・desktop・center-app・center-client・web・ui は agents.json を直接書かない（desktop の e2e は偽の center の mock で、実 file に触れない）。排他の外で書く所は見つからなかった。同じ process の中の書き手は `serial()` の列で直列。
+- **排他の test**: `state-lock.test.ts`。別 process の busy・SIGKILL 後の再取得は Darwin（`O_EXLOCK`）だけで動く。Linux には、O_EXLOCK が効かない環境は排他を外して起動せず invalid(78) にする test を足した。Linux では Center の起動自体が排他未対応で断られる事に注意。
+- **保存**: 一時 file（同じ dir）→ fsync → rename → dir の fsync。落ちた時は前の内容か新しい内容のどちらかが完全に在る（`agents-file-durability.test.ts` が open 後・書き途中・fsync の前後・rename の前後を差し替えで再現）。
+- **symlink**: agents.json が symlink なら、辿った先の実体に書き、link は残す（一時 file は実体の dir に作るので、先が別の file system でも rename は同じ file system の中）。先が無い link は先の path に作る。先の dir が無い・輪は投げて何も変えない。
+- **知らない key**: 読んだ時の知らない top-level の key は書き戻しで残す。移行（v1 → v2）も `defaultAgentId` と知らない key を引き継ぐ。
 
 ## 0.1.111 の決定（エージェントは全て同列）
 

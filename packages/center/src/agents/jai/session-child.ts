@@ -1,10 +1,11 @@
 /** Session-local SDK host. Only bantou messages cross this process boundary; SDK IPC stays inside the SDK. */
 import { createInterface } from "node:readline";
 import { jaiAuthOptions } from "./auth-options.js";
-import type { JaiEvent, McpStdioServerConfig, Options, PermissionResult, Query, UserInput } from "@jai-tools/agent-sdk";
+import { loadJaiSdk } from "./sdk.js";
+import type { JaiEvent, JaiQuery, JaiStartOptions, JaiUserInput, PermissionResult } from "./sdk-types.js";
 
-/** 親 → 子の start に載せる SDK の Options（関数・process 内の物は子が足す。MCP は stdio の定義だけ）。 */
-export type JaiChildStart = Omit<Options, "abortController" | "canUseTool" | "stderr" | "mcpServers"> & { mcpServers?: Record<string, McpStdioServerConfig> };
+/** 親 → 子の start に載せる SDK の options（関数・process 内の物は子が足す。MCP は stdio の定義だけ）。 */
+export type JaiChildStart = JaiStartOptions;
 /** 子 → 親の道具の許可の問い（id は子が振る。答えは permit で返す）。 */
 export type JaiPermissionAsk = { id: string; toolName: string; input: Record<string, unknown>; toolUseID: string; runId?: string; subrunId?: string; preview: string };
 /** 子 → 親の致命の失敗（kind は SDK の JaiHostError の kind、他は internal）。 */
@@ -26,18 +27,18 @@ export type JaiChildOut =
   | ({ t: "error" } & JaiChildFatal)
   | { t: "end" };
 
-class InputQueue implements AsyncIterable<UserInput> {
-  private values: UserInput[] = [];
+class InputQueue implements AsyncIterable<JaiUserInput> {
+  private values: JaiUserInput[] = [];
   private wake: (() => void) | undefined;
   private ended = false;
-  push(input: UserInput): boolean {
+  push(input: JaiUserInput): boolean {
     if (this.ended) return false;
     this.values.push(input);
     this.wake?.();
     return true;
   }
   close(): void { this.ended = true; this.wake?.(); }
-  async *[Symbol.asyncIterator](): AsyncGenerator<UserInput> {
+  async *[Symbol.asyncIterator](): AsyncGenerator<JaiUserInput> {
     while (true) {
       const input = this.values.shift();
       if (input) { yield input; continue; }
@@ -62,7 +63,7 @@ export async function runJaiSessionChild(): Promise<number> {
   const inputs = new InputQueue();
   const abort = new AbortController();
   const permissions = new Map<string, (result: PermissionResult) => void>();
-  let query: Query | undefined;
+  let query: JaiQuery | undefined;
   let starting = false;
   let closing = false;
   let ended = false;
@@ -101,12 +102,12 @@ export async function runJaiSessionChild(): Promise<number> {
   const start = async (options: Record<string, unknown>): Promise<void> => {
     if (starting || closing) throw new Error("Session already started or closed");
     starting = true;
-    const sdk = await import("@jai-tools/agent-sdk");
+    const sdk = await loadJaiSdk();
     if (closing) { end(); return; }
     query = sdk.query({
       prompt: inputs,
       options: {
-        ...jaiAuthOptions(options as Options),
+        ...jaiAuthOptions(options as JaiStartOptions),
         abortController: abort,
         stderr: (data: string) => { process.stderr.write(data); },
         canUseTool: (toolName, input, extra) => new Promise<PermissionResult>((resolve) => {

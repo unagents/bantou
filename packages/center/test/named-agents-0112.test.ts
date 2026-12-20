@@ -55,43 +55,43 @@ test("既定: 全く新しい環境では最初に足した行が既定になり
   await s.setDefault(b.id);
   assert.deepEqual((await s.list()).map((x) => x.isNewSessionDefault), [false, true]);
   assert.equal((await raw()).defaultAgentId, b.id);
-  // 無しにも出来る。行が無ければ断る
-  await s.setDefault(null);
-  assert.equal(await s.defaultId(), null);
+  // 行が在る間は無しに出来ない（AP10-1）。行が無ければ断る
+  await assert.rejects(s.setDefault(null));
+  assert.equal(await s.defaultId(), b.id);
   await assert.rejects(s.setDefault("a-99"));
 });
 
-test("既定の行を外したら既定は無しに戻り、別の行が勝手に既定にならない。全部外して足し直しても決めない", async () => {
+test("既定の行を外したら残りの最も古い行が既定になる。全部外せば無し、足し直せば最初の行が既定", async () => {
   const s = mk();
   const a = await s.create({ name: "one", kind: "claude" });
   await s.create({ name: "two", kind: "codex" });
   await s.remove(a.id);
-  assert.equal(await s.defaultId(), null);
-  assert.equal((await raw()).defaultAgentId, null);
+  assert.equal(await s.defaultId(), "a-2");
+  assert.equal((await raw()).defaultAgentId, "a-2");
   const list = await s.list();
   await s.remove(list[0]!.id);
+  assert.equal(await s.defaultId(), null);
   const c = await s.create({ name: "three", kind: "claude" });
-  assert.equal(c.isNewSessionDefault, false);
+  assert.equal(c.isNewSessionDefault, true);
 });
 
-test("0.1.111 から上げた環境（key 無し・行在り）: id claude の行が在ればそれが既定、無ければ無し。1 回だけで、変えた後は戻らない", async () => {
+test("0.1.111 から上げた環境（key 無し・行在り）: id claude の行が在ればそれが既定、無ければ最も古い行。変えた後は戻らない", async () => {
   await writeFile(join(dir, "agents.json"), JSON.stringify({ version: 2, agents: [rec("a-1"), rec("claude", { home: "terminal" }), rec("codex", { kind: "codex" })] }));
   const s = mk();
-  assert.equal(await s.defaultId(), "claude");
+  assert.equal(await s.defaultId(), "claude"); // key が無ければ今の版の既定（claude の行）を保つ
   assert.deepEqual((await s.list()).map((x) => x.color), ["sky", "indigo", "emerald"]);
   await s.setDefault("codex");
   assert.equal(await s.defaultId(), "codex");
-  await s.setDefault(null);
-  assert.equal(await s.defaultId(), null);
-  // claude の行が無い
-  await writeFile(join(dir, "agents.json"), JSON.stringify({ version: 2, agents: [rec("a-1"), rec("a-2")] }));
-  assert.equal(await mk().defaultId(), null);
+  await assert.rejects(s.setDefault(null));
+  // claude の行が無い: 最も古い行
+  await writeFile(join(dir, "agents.json"), JSON.stringify({ version: 2, agents: [rec("a-2"), rec("a-1")] }));
+  assert.equal(await mk().defaultId(), "a-1");
   // 行が 0 件（key 無し）の file は決まっていない: 最初に足した行が既定
   await writeFile(join(dir, "agents.json"), JSON.stringify({ version: 2, agents: [] }));
   assert.equal((await mk().create({ name: "x", kind: "claude" })).isNewSessionDefault, true);
 });
 
-test("v1 からの移行の後も、claude の行が既定（0.1.111 より前の動き）", async () => {
+test("v1 からの移行の後も、claude の行が既定（key が無いので今の版の既定を保つ）", async () => {
   await writeFile(join(dir, "agents.json"), JSON.stringify({ version: 1, agents: [{ id: "a-7k2q", name: "work", kind: "claude", createdAt: "2026-01-01T00:00:00.000Z" }] }));
   assert.equal(migrateAgentsV2({ dir }), "migrated");
   assert.equal(await mk().defaultId(), "claude");
@@ -112,7 +112,7 @@ test("0.1.111 の center の読み手・書き手: color は行に残り、defau
   assert.deepEqual(after.agents.map((r) => r.color), ["indigo", "rose"]);
   const s2 = mk();
   assert.deepEqual((await s2.list()).map((x) => x.color), ["indigo", "rose"]);
-  assert.equal(await s2.defaultId(), null); // id claude の行が無いので無し
+  assert.equal(await s2.defaultId(), "a-1"); // 書き戻しで消えた後は最も古い行（createdAt が同じなら id 昇順）
 });
 
 test("pickAgentRow: 統括の道具は agent 省略で既定、既定が無ければ今の動き。古い画面の createSession（種類も agentId も無し）も既定を先に", () => {
@@ -141,7 +141,35 @@ test("store.pickFor: 統括の道具（agent 省略）と古い画面の createS
   assert.equal((s.pickFor({ coordinator: {} } as never) as { row: { id: string } }).row.id, b.id);
   assert.equal((s.pickFor({ anyIfSingle: true }) as { row: { id: string } }).row.id, b.id);
   assert.equal((s.pickFor({ agentId: a.id, anyIfSingle: true }) as { row: { id: string } }).row.id, a.id);
-  await s.setDefault(null);
+  await s.remove(a.id);
+  await s.remove(b.id);
   assert.equal(s.pickFor({ coordinator: {} } as never).ok, false);
   assert.equal(s.pickFor({ anyIfSingle: true }).ok, false);
+});
+
+// #10 / #11・#12 が使う「既定の行」の形
+test("既定の削除の形: 既定でない行の削除は既定を変えない・既定の削除は最古（createdAt が同じなら id の昇順）・最後の 1 件で null・その後の最初の追加が自動の既定", async () => {
+  const ids = ["a-3", "a-1", "a-2", "a-4"];
+  const s = createNamedAgentStore({ dir, newId: () => ids.shift()!, now: () => new Date("2026-02-02T00:00:00.000Z"), check: async () => ({ ok: true, version: "9.9.9", resolvedPath: "" }) as never });
+  const first = await s.create({ name: "n3", kind: "claude" });
+  await s.create({ name: "n1", kind: "claude" });
+  await s.create({ name: "n2", kind: "claude" });
+  assert.equal(first.id, "a-3");
+  assert.equal(await s.defaultId(), "a-3");
+  // 既定でない行の削除: 既定は変わらない
+  await s.remove("a-1");
+  assert.equal(await s.defaultId(), "a-3");
+  // 既定の削除: createdAt が全部同じなので id の昇順で最小の行（a-2）
+  await s.remove("a-3");
+  assert.equal(await s.defaultId(), "a-2");
+  assert.equal((await raw()).defaultAgentId, "a-2");
+  // 最後の 1 件の削除で null
+  await s.remove("a-2");
+  assert.equal(await s.defaultId(), null);
+  assert.equal((await raw()).defaultAgentId, null);
+  // その後の最初の追加が自動の既定
+  const again = await s.create({ name: "n4", kind: "claude" });
+  assert.equal(again.id, "a-4");
+  assert.equal(again.isNewSessionDefault, true);
+  assert.equal(await s.defaultId(), "a-4");
 });

@@ -196,3 +196,15 @@ describe("paging", () => {
     assert.deepEqual(got, [false, true]);
   });
 });
+
+describe("validateCatalog: recommendedModelId", () => {
+  const models = [{ id: "a", label: "A", value: "a-v" }, { id: "b", label: "B", value: "b-v" }];
+  const rec = (r: unknown) => ({ schemaVersion: 1, ...(r === undefined ? {} : { recommendedModelId: r }), models });
+  it("accepts a recommendation that is one of models", () => assert.equal(validateCatalog(rec("b")).recommendedModelId, "b"));
+  it("missing recommendation", () => assert.throws(() => validateCatalog(rec(undefined)), { code: "invalid_manifest", message: /recommendedModelId/ }));
+  it("empty recommendation", () => assert.throws(() => validateCatalog(rec("")), { code: "invalid_manifest", message: /recommendedModelId/ }));
+  it("recommendation not in models (value is not an id)", () => {
+    assert.throws(() => validateCatalog(rec("zzz")), { code: "invalid_manifest", message: /recommendedModelId/ });
+    assert.throws(() => validateCatalog(rec("a-v")), { code: "invalid_manifest", message: /recommendedModelId/ });
+  });
+});
