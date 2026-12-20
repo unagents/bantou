@@ -256,7 +256,14 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
       await f();
       return { ok: true, response: {} };
     } catch (e) {
-      if (e instanceof AgentRuntimeError && e.code === "unsupported_operation") return { ok: false, kind: "unsupported", subtype, message: e.message } as ControlResult;
+      if (e instanceof AgentRuntimeError) {
+        // 契約の error の code を、切り替え前の ControlResult と同じ返り値に写す（docs/design/agent-plugins.md「Center のつなぎ」の表）
+        if (e.code === "unsupported_operation") return { ok: false, kind: "unsupported", subtype, message: e.message } as ControlResult;
+        // 止める turn が無い interrupt は今まで ok。setModel / setPermissionMode は「送れなかった」（記録は保存済みで次の起動から効く）
+        if (e.code === "not_running") return subtype === "interrupt" ? { ok: true, response: {} } : { ok: false, kind: "not_sent", subtype, message: e.message } as ControlResult;
+        // 終わった・終わりかけの子: 今の exited
+        if (e.code === "run_closed") return { ok: false, kind: "exited", subtype, message: e.message } as ControlResult;
+      }
       return { ok: false, kind: "error", subtype, message: e instanceof Error ? e.message : String(e) } as ControlResult;
     }
   };

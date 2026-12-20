@@ -160,6 +160,27 @@ RunErrorCode = auth_missing | permission_denied | unsupported_platform | executa
 | `temp/temp-chats.ts:40・166・283` | `mainSend` の `SendToMainResult`・`createSendToMain.deliver`・`sup.start()` | `mainSend`・`deliver` を Promise にし、`SendToMainResult` の組み立てを `await` の後に。`sup.start()` は `accepted` で返る（`started` は待たない。結末は `onFirstMessage`） |
 | `agents/{claude,codex,jai}/conversation.ts` の包み | 今の supervisor に同期で転送（codex は `inner.send(...)` をそのまま返す） | 共通の supervisor を返す形にそろえ、`send` を `Promise<boolean>` で通す。`queued` の決め方・`inputLocked`・`onFirstMessage` の意味は変えない |
 
+### 制御の返り値の写し方（切り替え前と同じにする）
+
+`agent-conversation.ts` の `result` が、契約の error の code を切り替え前の `ControlResult` に写す。resolver（`graphql/resolvers/conversation.ts`）はこの返り値を今のまま読む。test: `test/agent-conversation-control-map.test.ts`（resolver まで通す）。
+
+| 操作 | 契約の code | 切り替え前の返り値 | 写し方（切り替え後） |
+|---|---|---|---|
+| interrupt | 成功 | ok | ok |
+| interrupt（busy でない） | `not_running`（Claude: 止める turn が無い / Codex: `not_sent`） | ok（`false` にしない） | ok |
+| interrupt（終わった・終わりかけ） | `run_closed`（Claude の not_sent・exited・cancelled / Codex の ended） | not_sent / exited の失敗 → resolver は false | `exited` の失敗 → false |
+| setModel | `not_running` | not_sent（記録は保存済み・次の起動から効く） | `not_sent` |
+| setModel | `run_closed` | exited（同上） | `exited`（同上。resolver は not_sent・exited を同じに扱う） |
+| setPermissionMode | `not_running` | not_sent の失敗（OPERATION_FAILED, reason not_sent） | `not_sent` |
+| setPermissionMode | `run_closed` | exited の失敗 | `exited` |
+| 3 操作 | `unsupported_operation` | unsupported | `unsupported` |
+| 3 操作 | `invalid_request`（Codex の未対応 mode）・`plugin_error`・その他 | error | `error` |
+| 許可の答え・問い | （plugin の control を通らない。ask-broker と ToolApproval の橋） | 変わらない | 変わらない |
+| stop | （`close()` は error を投げず、待ちは上限で切る） | 変わらない | 変わらない |
+| 使用量の取得 | （この supervisor の control には無い。契約の `usage` は別の道） | 変わらない | 変わらない |
+
+注: Claude の `cancelled` は `run_closed` に畳まれるので、setModel / setPermissionMode では今の cancelled の失敗でなく exited（setModel は「次の起動から効く」）になる。区別が要るなら契約に code を足す（未決）。
+
 ### 切り替えの file の分け方（Claude・Codex を別々の worker が並行で行う為）
 
 - 共通（この回で確定。切り替えでは触らない）: `conversation/agent-conversation.ts`（session の記録・claim・log・許可の問い・通知とのつなぎ）、`conversation/conversation-supervisor.ts` の `send: Promise<boolean>`、呼ぶ側（sessions・resolver・daemon・approval-notify・resession・temp-chats）。
