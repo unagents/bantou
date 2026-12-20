@@ -45,7 +45,7 @@ test.describe("session model (W33)", () => {
     await putSession(page, { name: "mb", model: null });
     await pickSession(page, "mb");
     const dlg = await openSettings(page, "mb");
-    await dlg.getByTestId("settings-model-input").fill("sonnet");
+    await dlg.getByTestId("settings-model-input-select").selectOption("sonnet");
     await dlg.getByTestId("settings-model-save").click();
     await expect(dlg.getByTestId("settings-model-current")).toContainText("sonnet");
     await dlg.getByTestId("settings-model-default").click();
@@ -62,7 +62,7 @@ test.describe("session model (W33)", () => {
     await putSession(page, { name: "la", model: null });
     await pickSession(page, "la");
     const dlg = await openSettings(page, "la");
-    await dlg.getByTestId("settings-model-input").fill("opus");
+    await dlg.getByTestId("settings-model-input-select").selectOption("opus");
     await dlg.getByTestId("settings-model-when").getByText("今すぐ起こし直して反映する").click();
     await dlg.getByTestId("settings-model-save").click();
     await expect(dlg.getByTestId("settings-model-done")).toContainText("次の起動から反映する");
@@ -79,7 +79,7 @@ test.describe("session model (W33)", () => {
     await expect(mark.getByTestId("session-model-name")).toHaveText("既定");
 
     const dlg = await openSettings(page, "m1");
-    await dlg.getByTestId("settings-model-input").fill("sonnet");
+    await dlg.getByTestId("settings-model-input-select").selectOption("sonnet");
     await dlg.getByTestId("settings-model-when").getByText("今すぐ起こし直して反映する").click();
     await dlg.getByTestId("settings-model-save").click();
     await expect(dlg.getByTestId("settings-model-done")).toContainText("起こし直した");
@@ -99,7 +99,7 @@ test.describe("session model (W33)", () => {
     await putSession(page, { name: "busy", activity: "working", model: null });
     await putSession(page, { name: "off", state: "stopped", pid: null, model: "opus" });
     const dlg = await openSettings(page, "busy");
-    await dlg.getByTestId("settings-model-input").fill("opus");
+    await dlg.getByTestId("settings-model-input-select").selectOption("opus");
     await dlg.getByTestId("settings-model-when").getByText("今すぐ起こし直して反映する").click();
     await dlg.getByTestId("settings-model-save").click();
     await expect(dlg.getByTestId("settings-model-confirm")).toBeVisible();
@@ -123,7 +123,7 @@ test.describe("session model (W33)", () => {
       m.setModelError = "model の名前の形が合わない: a b";
     });
     const dlg = await openSettings(page, "bad");
-    await dlg.getByTestId("settings-model-input").fill("a b");
+    await dlg.getByTestId("settings-model-input-select").selectOption("sonnet");
     await dlg.getByTestId("settings-model-save").click();
     await expect(dlg.getByTestId("settings-model-error")).toContainText("model の名前の形が合わない");
   });
@@ -150,7 +150,7 @@ test.describe("session model (W33)", () => {
     await expect(page.getByTestId("session-main").getByTestId("session-bar-name")).toHaveText("old1");
     await page.locator('[data-testid=session-settings-open][data-name="old1"]').click();
     const dlg = page.getByTestId("settings-dialog").getByTestId("settings-model");
-    await expect(dlg.getByTestId("settings-model-input")).toBeDisabled();
+    await expect(dlg.getByTestId("settings-model-input-select")).toBeDisabled();
     await expect(dlg).toContainText("center の更新が要る");
   });
 
@@ -163,7 +163,7 @@ test.describe("session model (W33)", () => {
     await putSession(page, { name: "rf1", model: null });
     await withMock(page, (m) => { m.setModelRestartRefusal = "未完了の remote の指示が 1 件ある。終わってから申告する"; });
     dlg = await openSettings(page, "rf1");
-    await dlg.getByTestId("settings-model-input").fill("sonnet");
+    await dlg.getByTestId("settings-model-input-select").selectOption("sonnet");
     await dlg.getByTestId("settings-model-when").getByText("今すぐ起こし直して反映する").click();
     await dlg.getByTestId("settings-model-save").click();
     await expect(dlg.getByTestId("settings-model-done")).toContainText("今は起こし直せない（未完了の remote の指示が 1 件ある");

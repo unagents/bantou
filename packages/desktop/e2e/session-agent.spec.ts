@@ -136,7 +136,7 @@ test.describe("session agent (W44)", () => {
     const f = await openSettings(page, "r22");
     const dlg = page.getByTestId("settings-dialog");
     await expect(dlg.getByTestId("settings-model-current")).toContainText("opus");
-    await expect(dlg.getByTestId("settings-model-input")).toHaveValue("opus");
+    await expect(dlg.getByTestId("settings-model-input-select")).toHaveValue("opus");
     await f.getByTestId("settings-agent-pick").click();
     await f.page().getByRole("option", { name: "codex（Codex）" }).click();
     await expect(f.getByTestId("settings-agent-note")).toContainText("model の設定も既定に戻る");
@@ -145,11 +145,11 @@ test.describe("session agent (W44)", () => {
     await expect(f.getByTestId("settings-agent-done")).toContainText("model の設定は既定に戻った");
     await expect(dlg.getByTestId("settings-model-current")).toContainText("既定");
     await expect(dlg.getByTestId("settings-model-current")).not.toContainText("opus");
-    await expect(dlg.getByTestId("settings-model-input")).toHaveValue("");
-    await dlg.getByTestId("settings-model-input").fill("gpt-5");
+    await expect(dlg.getByTestId("settings-model-input-select")).toHaveValue("");
+    await dlg.getByTestId("settings-model-input-select").selectOption("gpt-5");
     await dlg.getByTestId("settings-model-save").click();
     await expect(dlg.getByTestId("settings-model-current")).toContainText("gpt-5");
-    await expect(dlg.getByTestId("settings-model-input")).toHaveValue("gpt-5");
+    await expect(dlg.getByTestId("settings-model-input-select")).toHaveValue("gpt-5");
   });
 
   test("R22: a running session does not say it only saves", async ({ page }) => {
