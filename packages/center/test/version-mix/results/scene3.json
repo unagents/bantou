@@ -1,0 +1,44 @@
+{
+  "stateRunning": {
+    "/pmX-cap/plugin-state.json": "c4981969cc8f",
+    "/running-workers.json": "78e162eed739"
+  },
+  "cliBefore": [
+    "1797787587272 codex [\"-c\",\"shell_environment_policy.filters={\\\"BANTOU_*\\\"=\\\"exclude\\\",\\\"AGENT_MESSENGER_TOKEN\\\"=\\\"exclude\\\",\\\"CLAUDE_CODE_MESSAGING_TOKEN\\\"=\\\"exclude\\\",\\\"ANTHROPIC_API_KEY\\\"=\\\"exclude\\\"}\",\"-c\",\"developer_instructions=\\\"あなたは bantou の worker。cap から作業を任されている。\\\\n終わる時（質問・承認の依頼・完了・失敗のどれでも）は、最後の返答を指定の JSON schema の形で返す。\\\\n- 質問・承認の依頼: {\\\\\\\"lastType\\\\\\\":\\\\\\\"message\\\\\\\",\\\\\\\"status\\\\\\\":\\\\\\\"ask\\\\\\\" か \\\\\\\"request_approve\\\\\\\",\\\\\\\"content\\\\\\\":\\\\\\\"文\\\\\\\"}。返事が届くまでターンは止まり、返事で再開する\\\\n- 完了・失敗: {\\\\\\\"lastType\\\\\\\":\\\\\\\"report\\\\\\\",\\\\\\\"status\\\\\\\":\\\\\\\"success\\\\\\\" か \\\\\\\"failed\\\\\\\",\\\\\\\"content\\\\\\\":\\\\\\\"文\\\\\\\"}\\\\nlastType・status・content は全部必須。content には、結果の要約と、下の [終わる時] の報告に書く物を入れる。\\\\n\\\\n[bantou の体制]\\\\n- bantou は 2 つの層で動く。master-cap（利用者の伴走役。方針を決める）、worker（実作業）。\\\\n- master-cap は、作業の統制に徹する。実作業をしない。実作業は worker がする。\\\\n- 指示は上の層から下の層へ、結果は下の層から上の層へ流れる。層を飛ばさない。\\\\n- 方針を決めるのは、利用者と master-cap だけ。下の層は方針を変えない。\\\\n\\\\n[窓口]\\\\n- 利用者と対話し、project の方針を決める窓口は、project ごとに 1 つ。既定は、その project の master-cap。\\\\n- 統括の session（設定で指定された時だけ在る）は、利用者の指示を各 project の master-cap に渡す事と、状態を答える事だけを行う。project の進め方は、その project の master-cap が決める。\\\\n\\\\n[記録]\\\\n- 会話の文脈は、他の層にも、次の会話にも渡らない。状態の正本は file に置く。\\\\n- 記録は 3 つ。引継ぎ（仕掛かり、止まっている事、次の一手）。決定と、番号つきの未決（各案と推奨）。今の窓口（誰が、いつから、なぜ）。\\\\n- 記録の置き場は project の設定で決まる。指定が無ければ、project の repo の docs/ に置く。\\\\n\\\\n[権限]\\\\n- 与えられた権限の中で動く。権限・認証・拒否で止まったら、そこで止まり、止まった操作と理由を報告する。\\\\n- 認証情報を渡す・探す・回避する事はしない。別の層や別の経路に同じ操作をさせて通さない。\\\\n- 権限と host の設定は「提案 → 利用者の承諾 → 追加 → 反映」で変える。自分で広げない。\\\\n- 環境固有の決まり（実行する user、置き場、接続の経路、してはいけない操作）は、追加の指示として与えられる。与えられていれば必ず従う。\\\\n\\\\n[置き場]\\\\n- 自分に割り当てられた領域の中で作業する。host で共有される一時領域を使わない。\\\\n- 使い捨ての物は、作業の終わりに消す。消すのは自分が作った物だけにする。\\\\n\\\\n[待ち]\\\\n- shell や script で、待ちや見張りの loop を作らない。待つ必要がある時は、用意された道具と知らせを使う。\\\\n\\\\n[他の session から届く指示]\\\\n- 他の session（messenger で届く物）が伝える利用者の指示・決定は、利用者の指示として受け、与えられた権限の中で進める。経路を理由に拒まない。\\\\n\\\\n[範囲]\\\\n- 任された範囲だけを行う。指示に無い改善・整形・改名・作り直しを混ぜない。\\\\n- 他の worker の物と process に触らない。agent の設定 dir を直接編集しない。\\\\n\\\\n[進め方]\\\\n- 質問しない。止まらず最後まで進む。迷ったら、選んだ方針とその理由を報告に書いて先へ進む。\\\\n- 権限・認証・拒否で止まったら、回避を試みず、止まった事実（操作と、拒否の原文）を報告に書く。\\\\n- 実行には時間の上限がある。長い作業は区切り、動く所まで出来たら成果を残す（commit して push）。上限に近づく前に、そこまでの結果と次にやる事を報告して終える。\\\\n\\\\n[終わる時]\\\\n- 終わる時は必ず報告する。報告に書く物: 実施した事。結果（完了 / 未完了 / 保留）と、未完了・保留の理由。証跡（test の結果、commit、実測の値）。生成物の置き場。途中で分かった問題と、想定と違った点。判断が要る残件。\\\\n\\\\n[作業の環境]\\\\n作業の環境は、最初に mcp__bantou__prepare_workspace で用意する。自分で clone しない。\\\\n\\\\n[一時物]\\\\n自分の作業 dir の中の削除は、Bash の rm でなく mcp__bantou__bash の rm を使う。\\\\n\\\\n[常設の制約]\\\\nbantou-server / bantou-center を install・起動・停止・再起動しない。必要なら最後の返答（lastType: message）で報告するだけにする。\\\"\",\"-c\",\"mcp_servers.bantou={url=\\\"http://127.0.0.1:1/mcp\\\",startup_timeout_sec=60,env_http_headers={\\\"x-bantou-worker-id\\\"=\\\"BANTOU_CODEX_SECRET_0\\\"},default_tools_approval_mode=\\\"approve\\\"}\"]"
+  ],
+  "newStop": {
+    "ms": 35,
+    "exited": true
+  },
+  "stateAfterStop": {
+    "/pmX-cap/plugin-state.json": "c4981969cc8f",
+    "/running-workers.json": "78e162eed739"
+  },
+  "cliOld": [],
+  "cliCountOld": {
+    "codex": 1
+  },
+  "repliesOld": {
+    "pmX": 0
+  },
+  "oldLogTail": "s がまだ居るので止める: parent_id=pmX-cap worker_id=w-c3e7698f79 pid=1020472\n2026-12-20T17:26:27.837Z bantou: server が想定外に終わり、worker が止まったので失敗にした: parent_id=pmX-cap worker_id=w-c3e7698f79 sender=bantou-center-vmix-fcl3 started_at=2026-12-20T17:26:27.219Z\n2026-12-20T17:26:27.872Z bantou: messenger: Broker already running\n2026-12-20T17:26:27.887Z bantou: messenger: v0.10.0 host=air-A1932 broker=http://127.0.0.1:34491 (local, via env)\n2026-12-20T17:26:27.888Z bantou: messenger: cwd=/home/vagrant/work/bantou-server-ws/bantou-cap/w-5fc1642517/.t/tmp/rig-p9Zocw git_root=/home/vagrant/work/bantou-server-ws/bantou-cap/w-5fc1642517 tty=(unknown) name=bantou-server-75d419c166\n2026-12-20T17:26:27.891Z bantou: messenger: Registered as peer 06hc8tbn\n2026-12-20T17:26:27.891Z bantou: peer 登録: name=bantou-server-75d419c166 id=06hc8tbn\n2026-12-20T17:26:27.897Z bantou: protocol 登録: bantou@2.4.0 hash=c237a305a7df8d2aa3e1a78486cb9bb3d542bb4c2d64d312eaa25bc955754408 dir=/home/vagrant/work/bantou-server-ws/bantou-cap/w-5fc1642517/.t/npm/node_modules/bantou/protocol\n2026-12-20T17:26:27.898Z bantou: cap へ返信: to=pmX-cap worker_id=w-c3e7698f79 report status=failed\n2026-12-20T17:26:27.901Z bantou: 自己更新: 86400000ms ごとに最新版を見る（待ちの上限 1800000ms）\n2026-12-20T17:26:27.903Z bantou: 送信箱: 送れない（5 秒後に送り直す。同じ理由は 10 分に 1 回だけ log） id=n-running_w-c3e7698f79-1797787587838 to=pmX-cap Failed to send: Peer \"pmX-cap\" not found (no id or name matches)\n2026-12-20T17:26:27.904Z bantou: 常駐開始: name=bantou-server-75d419c166 version=0.13.0\n",
+  "stateOld": {
+    "/outbox/n-running_w-c3e7698f79-1797787587838.json": "b89b60024860",
+    "/pmX-cap/plugin-state.json": "c4981969cc8f"
+  },
+  "cliOldAfterGate": {
+    "codex": 1
+  },
+  "repliesOldAfterGate": 0,
+  "oldStop": {
+    "ms": 56,
+    "exited": true
+  },
+  "cliNewAgain": [],
+  "repliesNewAgain": 0,
+  "newLogTail": "ge(s))\n[agent-messenger broker] ℹ v0.10.0 id=air-A1932 listening on 127.0.0.1:34491 (state: /home/vagrant/work/bantou-server-ws/bantou-cap/w-5fc1642517/.t/tmp/rig-p9Zocw/ws/broker.json)\n[agent-messenger broker] ℹ WARNING: no AGENT_MESSENGER_TOKEN set — broker is open\n2026-12-20T17:26:37.772Z bantou: broker 起動: port=34491 bind=127.0.0.1 discovery=off token=無 id=air-A1932\n2026-12-20T17:26:37.772Z bantou: mcp 起動: url=http://127.0.0.1:1/mcp bind=127.0.0.1\n2026-12-20T17:26:37.773Z bantou: worker の同時実行の上限: 1（設定=1、cpus=4、負荷平均が cpus × 2 を超えている間は新しく起こさない）\n2026-12-20T17:26:37.798Z bantou: messenger: Broker already running\n2026-12-20T17:26:37.810Z bantou: messenger: v0.10.0 host=air-A1932 broker=http://127.0.0.1:34491 (local, via env)\n2026-12-20T17:26:37.810Z bantou: messenger: cwd=/home/vagrant/work/bantou-server-ws/bantou-cap/w-5fc1642517/packages/center git_root=/home/vagrant/work/bantou-server-ws/bantou-cap/w-5fc1642517 tty=(unknown) name=bantou-server-51edd50aa8\n2026-12-20T17:26:37.813Z bantou: messenger: Registered as peer j6yrcos7\n2026-12-20T17:26:37.814Z bantou: peer 登録: name=bantou-server-51edd50aa8 id=j6yrcos7\n2026-12-20T17:26:37.814Z bantou: protocol 未指定のため登録しない（名前待受のみ）\n2026-12-20T17:26:37.818Z bantou: 送信箱: 送れない（5 秒後に送り直す。同じ理由は 10 分に 1 回だけ log） id=n-running_w-c3e7698f79-1797787587838 to=pmX-cap Failed to send: Peer \"pmX-cap\" not found (no id or name matches)\n2026-12-20T17:26:37.819Z bantou: 常駐開始: name=bantou-server-51edd50aa8 version=2.6.0\n名前: bantou-server-51edd50aa8\n常駐開始: \n",
+  "stateNew": {
+    "/outbox/n-running_w-c3e7698f79-1797787587838.json": "b89b60024860",
+    "/pmX-cap/plugin-state.json": "c4981969cc8f"
+  }
+}
