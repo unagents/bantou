@@ -180,7 +180,9 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
     let end: RunResult | undefined;
     // 中止の後も、子が終わるまで queue の枠を返さない（共有の入口は中止で events をすぐ閉じるため、子の終わりを onExit で待つ）
     let spawnedPid: number | undefined;
-    const rawLog = (l: string): void => { void appendFile(logFile, l.endsWith("\n") ? l : `${l}\n`).catch(() => {}); };
+    // 1 行ずつ前の書き込みの後に書く（並行の appendFile は順が入れ替わる）。終わる前に待つ
+    let logChain: Promise<void> = Promise.resolve();
+    const rawLog = (l: string): void => { logChain = logChain.then(() => appendFile(logFile, l.endsWith("\n") ? l : `${l}\n`)).catch(() => {}); };
     try {
       // Claude の log の先頭行（今までは runClaude が書いていた）。plugin の生の行より前に Server が書く
       if (isClaude) {
@@ -232,6 +234,7 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
       end = { outcome: "error", error: { code: "crashed", message: errMsg(e) } };
     } finally {
       await handle?.close().catch(() => {});
+      await logChain;
       if (isClaude && aborted && spawnedPid !== undefined) await groupGone(spawnedPid, STOP_GRACE_MS + 7000);
     }
     return end ?? { outcome: aborted ? "cancelled" : "error", ...(aborted ? {} : { error: { code: "crashed" as const, message: "終端が無かった" } }) };

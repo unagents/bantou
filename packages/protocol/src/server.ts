@@ -50,5 +50,5 @@ export function isValidModelId(v: unknown): v is string {
 
 /** Limits of `workerCapabilities` (2.5.0). */
 export const CAPABILITY_MAX_AGENTS = 16;
-export const CAPABILITY_MAX_MODELS = 64;
+export const CAPABILITY_MAX_MODELS = 200;
 export const CAPABILITY_LABEL_MAX_LENGTH = 200;

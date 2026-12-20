@@ -4,7 +4,7 @@ import { isAbsolute } from "node:path";
 import { defaultExecutableResolveDeps, findInPath } from "@agent-hand/bantou-agent-bridge/runtime/executable";
 import { createBuiltinRegistry, type BuiltinRegistryOptions } from "@agent-hand/bantou-agent-bridge/plugins";
 import type { AgentDeps, AgentRegistry, CliProcess, ProbeResult, RunErrorCode } from "@agent-hand/bantou-agent-bridge/runtime";
-import { isValidModelId, isValidPluginId, type WorkerCapabilities } from "@agent-hand/bantou-protocol";
+import { CAPABILITY_LABEL_MAX_LENGTH, CAPABILITY_MAX_AGENTS, CAPABILITY_MAX_MODELS, isValidModelId, isValidPluginId, type WorkerCapabilities } from "@agent-hand/bantou-protocol";
 import { DEFAULT_AGENTS_ALLOWED, type Config } from "./config";
 
 /** probe を取り直す間隔（ms）。probe は重いので、答える度には行わない。 */
@@ -102,6 +102,13 @@ export function createAgentHost(o: AgentHostOptions): AgentHost {
   let probing = false;
   let timer: ReturnType<typeof setInterval> | undefined;
   let stopped = false;
+  const noted = new Map<string, string>();
+  const noteOnce = (key: string, msg: string | undefined): void => {
+    if (msg === undefined) { noted.delete(key); return; }
+    if (noted.get(key) === msg) return;
+    noted.set(key, msg);
+    log(msg);
+  };
 
   const probeAll = async (): Promise<void> => {
     if (probing) return; // 遅い probe に次の probe を重ねない
@@ -145,12 +152,25 @@ export function createAgentHost(o: AgentHostOptions): AgentHost {
     },
     stop() { stopped = true; if (timer) clearInterval(timer); },
     workerCapabilities() {
-      const agents = [...registry.ids()].sort().filter(isValidPluginId).slice(0, 16).flatMap((id) => {
+      const all = [...registry.ids()].sort().filter(isValidPluginId);
+      const agents = all.slice(0, CAPABILITY_MAX_AGENTS).flatMap((id) => {
         if (!state(id).available) return [];
         const cat = registry.manifest(id).catalog;
-        const models = (cat?.models ?? []).filter((x) => isValidModelId(x.id) && x.label.length > 0).slice(0, 64).map((x) => ({ modelId: x.id, label: clip(x.label, 200) }));
-        return models.length === 0 ? [] : [{ pluginId: id, models }];
+        const seen = new Set<string>();
+        const valid = (cat?.models ?? []).filter((x) => {
+          if (!isValidModelId(x.id) || x.label.length === 0 || seen.has(x.id)) return false;
+          seen.add(x.id);
+          return true;
+        });
+        const total = cat?.models.length ?? 0;
+        const models = valid.slice(0, CAPABILITY_MAX_MODELS).map((x) => ({ modelId: x.id, label: clip(x.label, CAPABILITY_LABEL_MAX_LENGTH) }));
+        // 切った・載せなかった件数は、変わった時だけ 1 回残す（毎回は出さない）
+        noteOnce(`m:${id}`, models.length < total ? `能力の通知: ${id} の model ${total} 件中 ${models.length} 件を載せた（上限 ${CAPABILITY_MAX_MODELS}・id の形が契約に合わない物は除く）` : undefined);
+        if (models.length === 0) return [];
+        const rec = cat?.recommendedModelId;
+        return [{ pluginId: id, models, ...(rec !== undefined && models.some((m) => m.modelId === rec) ? { defaultModelId: rec } : {}) }];
       });
+      noteOnce("a", all.length > CAPABILITY_MAX_AGENTS ? `能力の通知: agent ${all.length} 件中 ${CAPABILITY_MAX_AGENTS} 件を載せた（上限）` : undefined);
       return { launchSchemaVersion: 1, agents };
     },
     check(pluginId, modelId, opts) {
