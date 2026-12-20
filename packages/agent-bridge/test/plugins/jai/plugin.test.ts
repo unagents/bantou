@@ -1,0 +1,259 @@
+import { after, test, describe } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createRegistry, type AgentDeps, type AgentHandle, type RunRequest } from "@agent-hand/bantou-agent-bridge/runtime";
+import type { RunEnd, RuntimeEvent } from "@agent-hand/bantou-agent-bridge/runtime/events";
+import { runContractSuite } from "@agent-hand/bantou-agent-bridge/runtime/testing";
+import { testDeps } from "@agent-hand/bantou-agent-bridge/runtime/testing";
+import { createJaiPlugin, jaiAuthPresent, jaiCatalogNow } from "../../../src/plugins/jai/plugin.ts";
+import { JAI_SDK_PINNED_VERSION, JAI_SDK_STAMP, jaiAddonName } from "../../../src/plugins/jai/sdk.ts";
+import { jaiSchemaInstruction } from "../../../src/plugins/jai/run.ts";
+
+const fixture = fileURLToPath(new URL("./fixtures/fake-jai-session.mjs", import.meta.url));
+const catalog = { schemaVersion: 1 as const, recommendedModelId: "m", models: [{ id: "m", label: "M", value: "m" }] };
+const mk = (mode = "normal", over: Partial<AgentDeps> = {}) => {
+  const plugin = createJaiPlugin({
+    sdk: { env: {}, execPath: "/x", exists: () => false, readText: () => null, packageDir: () => null },
+    launch: { command: process.execPath, args: [fixture], env: { ...process.env, FAKE_MODE: mode } },
+    catalog,
+    run: { readyTimeoutMs: 5000 },
+  });
+  const inst = createRegistry([plugin]).create("jai", { ...testDeps(), ...over });
+  return { plugin, inst };
+};
+const req = (over: Partial<RunRequest> = {}): RunRequest => ({
+  mode: "worker", cwd: process.cwd(), profileRef: "p", modelValue: "m", env: {}, permissionPolicy: { mode: "default" }, input: { text: "hi" }, closeGraceMs: 500, ...over,
+});
+async function all(h: AgentHandle): Promise<RuntimeEvent[]> { const o: RuntimeEvent[] = []; for await (const e of h.events) o.push(e); return o; }
+const end = (evs: RuntimeEvent[]) => evs.at(-1) as RunEnd;
+const nextWhere = async (it: AsyncIterator<RuntimeEvent>, f: (e: RuntimeEvent) => boolean) => { for (;;) { const r = await it.next(); if (r.done) throw new Error("ended"); if (f(r.value)) return r.value; } };
+const sig = () => new AbortController().signal;
+/** interactive の start は発言を受けない: 空で起こして、最初の発言は send で送る。 */
+const begin = (inst: { start(r: RunRequest, s: AbortSignal): AgentHandle }, r: RunRequest, s: AbortSignal): AgentHandle => {
+  if (r.mode !== "interactive" || !r.input.text) return inst.start(r, s);
+  const h = inst.start({ ...r, input: { text: "" } }, s);
+  void h.send({ text: r.input.text });
+  return h;
+};
+
+const logDir = mkdtempSync(join(tmpdir(), "jai-contract-"));
+after(() => rmSync(logDir, { recursive: true, force: true }));
+let logSeq = 0;
+runContractSuite("jai (fake child)", () => mk("contract").plugin, {
+  suggestions: false, // SDK の問いに案は無い
+  questions: false, // SDK の問いは道具の許可だけ
+  answerProbe: () => {
+    const log = join(logDir, `ask${++logSeq}.jsonl`);
+    return {
+      env: { FAKE_LOG: log },
+      async reached(events) {
+        // 答えは道具の終わりより前に子へ届く。event を読み進めて、道具の終わりまで待つ（時間で待たない）
+        for (;;) {
+          const r = await events.next();
+          if (r.done || r.value.kind === "tool_result" || r.value.kind === "run_end") break;
+        }
+        return existsSync(log) ? JSON.parse(readFileSync(log, "utf8").split("\n")[0]).askAnswer : undefined;
+      },
+    };
+  },
+  expectReached: (d) =>
+    d.decision === "allow" ? { behavior: "allow", ...(d.updatedInput ? { updatedInput: d.updatedInput } : {}) }
+    : d.decision === "deny" ? { behavior: "deny", message: d.reason ?? "denied" }
+    : { behavior: "deny", message: "denied" }, // 許可の問いへの answer は、許可と取り違えない
+});
+
+describe("jai plugin", () => {
+  test("worker: 終端 1 回・finalText・providerSessionId・孤児なし", async () => {
+    const { inst } = mk();
+    let pid = 0;
+    const evs = await all(begin(inst, req({ hooks: { onSpawn: (p) => { pid = p.pid; } } }), sig()));
+    assert.equal(end(evs).result.outcome, "ok");
+    assert.equal(end(evs).result.finalText, "echo hi");
+    assert.equal(end(evs).result.providerSessionId, "jc-1");
+    await new Promise((r) => setTimeout(r, 300));
+    assert.throws(() => process.kill(pid, 0), "実行子が残っていない");
+  });
+  test("worker: 許可の問いは断る（host に届かない）", async () => {
+    let reached = 0;
+    const { inst } = mk("normal", { approval: async () => { reached++; return { decision: "allow" }; } });
+    const evs = await all(begin(inst, req({ input: { text: "ask" } }), sig()));
+    assert.equal(reached, 0);
+    assert.equal(end(evs).result.finalText, "denied worker run: approval is not available");
+  });
+  test("interactive: 続き・割り込み・許可の allow / deny", async () => {
+    for (const [decision, text] of [["allow", "allowed"], ["deny", "denied no"]] as const) {
+      const { inst } = mk("normal", { approval: async () => ({ decision, reason: "no" }) });
+      const h = begin(inst, req({ mode: "interactive", input: { text: "ask" } }), sig());
+      const it = h.events[Symbol.asyncIterator]();
+      const b = await nextWhere(it, (e) => e.kind === "assistant_block" && e.text === text);
+      assert.ok(b);
+      await h.close();
+    }
+  });
+  test("interactive: 許可の取り消し（interrupt）", async () => {
+    let aborted = false;
+    const { inst } = mk("normal", { approval: (r) => new Promise((res) => { r.signal.addEventListener("abort", () => { aborted = true; res({ decision: "deny" }); }); }) });
+    const h = begin(inst, req({ mode: "interactive", input: { text: "ask" } }), sig());
+    const it = h.events[Symbol.asyncIterator]();
+    await nextWhere(it, (e) => e.kind === "tool_call");
+    await h.interrupt();
+    await nextWhere(it, (e) => e.kind === "turn_end");
+    assert.equal(aborted, true);
+    await h.close();
+  });
+  test("interactive: resume は保存済みの sessionId、project を足さない", async () => {
+    const { inst } = mk();
+    const h = begin(inst, req({ mode: "interactive", resumeRef: "saved-1", input: { text: "params" } }), sig());
+    const it = h.events[Symbol.asyncIterator]();
+    const b = (await nextWhere(it, (e) => e.kind === "assistant_block")) as { text: string };
+    const p = JSON.parse(b.text);
+    assert.equal(p.resume, "saved-1");
+    assert.equal(p.project, null);
+    await h.close();
+  });
+  test("interactive: setModel と interrupt、close は 1 回の cancelled", async () => {
+    const { inst } = mk();
+    const h = begin(inst, req({ mode: "interactive" }), sig());
+    const it = h.events[Symbol.asyncIterator]();
+    await nextWhere(it, (e) => e.kind === "turn_end");
+    await h.setModel("m2");
+    await h.close();
+    const e = await nextWhere(it, (x) => x.kind === "run_end");
+    assert.equal((e as RunEnd).result.outcome, "cancelled");
+  });
+  test("断片の think tag は両 mode で 1 回だけ分けられる", async () => {
+    for (const mode of ["worker", "interactive"] as const) {
+      const { inst } = mk();
+      const h = begin(inst, req({ mode, input: { text: "think-frag" } }), sig());
+      const seen: RuntimeEvent[] = [];
+      for await (const e of h.events) { seen.push(e); if (e.kind === "turn_end") break; }
+      await h.close();
+      const blocks = seen.filter((e) => e.kind === "assistant_block") as { block: string; text: string }[];
+      assert.deepEqual(blocks.map((b) => [b.block, b.text]), [["thinking", "reason"], ["text", "answer"]]);
+    }
+  });
+  test("error の対応: 認証 / session / 403 / crash / 時間切れ", async () => {
+    const cases: [string, string, Partial<RunRequest>, string][] = [
+      ["auth", "hi", {}, "auth_missing"],
+      ["resume-fail", "hi", { resumeRef: "gone" }, "session_missing"],
+      ["normal", "forbidden", {}, "provider_error"],
+      ["normal", "credit", {}, "provider_error"],
+      ["normal", "expire", {}, "auth_missing"],
+      ["normal", "die", {}, "crashed"],
+      ["normal", "hold", { timeoutMs: 300 }, "timed_out"],
+    ];
+    for (const [mode, text, over, code] of cases) {
+      const { inst } = mk(mode);
+      const r = end(await all(begin(inst, req({ input: { text }, ...over }), sig()))).result;
+      assert.equal(r.outcome, "error", `${mode}/${text}`);
+      assert.equal(r.error?.code, code, `${mode}/${text}: ${r.error?.message}`);
+    }
+    // 403 の文はそのまま載る
+    const { inst } = mk();
+    const r = end(await all(begin(inst, req({ input: { text: "forbidden" } }), sig()))).result;
+    assert.match(r.error!.message, /403 Forbidden/);
+    const c = end(await all(begin(inst, req({ input: { text: "credit" } }), sig()))).result;
+    assert.match(c.error!.message, /daily credit limit/);
+    assert.notEqual(c.error!.code, "auth_missing", "credit の上限（403）は認証の欠落ではない");
+  });
+  test("crash の隔離: 親は生きていて次の run が動く", async () => {
+    const { inst } = mk();
+    assert.equal(end(await all(begin(inst, req({ input: { text: "die" } }), sig()))).result.error?.code, "crashed");
+    assert.equal(end(await all(begin(inst, req(), sig()))).result.outcome, "ok");
+  });
+  test("outputSchema: JSON を読む / JSON でなければ output_invalid", async () => {
+    const outputSchema = { type: "object", required: ["a"], properties: { a: { type: "number" } } };
+    const { inst } = mk();
+    const ok = end(await all(begin(inst, req({ outputSchema, input: { text: 'say:{"a":1}' } }), sig()))).result;
+    assert.deepEqual(ok.structuredOutput, { a: 1 });
+    const ng = end(await all(begin(inst, req({ outputSchema, input: { text: "say:前置き {\"a\":1}" } }), sig()))).result;
+    assert.equal(ng.error?.code, "output_invalid");
+    assert.match(jaiSchemaInstruction(outputSchema), /JSON schema/);
+  });
+  test("probe: SDK が無い・版違い・対応外の OS・壊れた置き場は、使えない理由を返す（一覧の有無とは関係しない）", async () => {
+    const files = (over: Record<string, string> = {}, pinned = JAI_SDK_PINNED_VERSION) => {
+      const m = new Map<string, string>(Object.entries({
+        [`/d/${pinned}/${JAI_SDK_STAMP}`]: "a".repeat(64), [`/d/${pinned}/package.json`]: JSON.stringify({ version: pinned }),
+        [`/d/${pinned}/dist/index.js`]: "", [`/d/${pinned}/native/${jaiAddonName()}`]: "", ...over,
+      }));
+      return m;
+    };
+    const probeWith = async (m: Map<string, string>, over: { catalog?: null; platform?: string; env?: Record<string, string>; auth?: boolean } = {}) => {
+      const sdk = { env: {}, execPath: "/x", dataRoot: () => "/d", exists: (p: string) => [...m.keys()].some((k) => k === p || k.startsWith(p + "/")), readText: (p: string) => m.get(p) ?? null, listDir: (p: string) => [...new Set([...m.keys()].filter((k) => k.startsWith(p + "/")).map((k) => k.slice(p.length + 1).split("/")[0]))], packageDir: () => null };
+      const plugin = createJaiPlugin({ sdk, launch: { command: "x", args: [], env: {} }, catalog: over.catalog === null ? null : catalog });
+      const inst = createRegistry([plugin]).create("jai", { ...testDeps(), fs: { readFile: async () => "", writeFile: async () => undefined, exists: async () => over.auth !== false } });
+      return inst.probe({ platform: over.platform ?? process.platform, env: { JAI_API_KEY: "k", JAI_USER_ID: "u", ...over.env } });
+    };
+    const ok = await probeWith(files());
+    assert.deepEqual(ok, { available: true, version: JAI_SDK_PINNED_VERSION });
+    assert.equal((await probeWith(files(), { catalog: null })).available, true, "一覧が無くても probe は使える（選べないだけ）");
+    const none = await probeWith(new Map());
+    assert.equal(none.available === false && none.code, "executable_missing");
+    const wrong = await probeWith(files({}, "0.0.1"));
+    assert.equal(wrong.available === false && wrong.code, "unsupported_platform");
+    assert.match(wrong.available === false ? wrong.reason : "", /版/);
+    const win = await probeWith(files(), { platform: "win32" });
+    assert.equal(win.available === false && win.code, "unsupported_platform");
+    const broken = await probeWith(files({ [`/d/${JAI_SDK_PINNED_VERSION}/${JAI_SDK_STAMP}`]: "" }));
+    assert.equal(broken.available, false);
+    const noAddon = files(); noAddon.delete(`/d/${JAI_SDK_PINNED_VERSION}/native/${jaiAddonName()}`);
+    assert.equal((await probeWith(noAddon)).available, false);
+  });
+  test("probe: 認証は credentials.enc と secret.key の組か env の鍵の組の有無だけ（config.json は認証ではない）", async () => {
+    const env = { HOME: "/h" };
+    const present = (paths: string[]) => async (p: string) => paths.includes(p);
+    assert.equal(await jaiAuthPresent({ ...env, JAI_API_KEY: "k", JAI_USER_ID: "u" }, present([])), true);
+    assert.equal(await jaiAuthPresent({ ...env, JAI_API_KEY: "k" }, present([])), false, "片方だけでは認証にならない");
+    assert.equal(await jaiAuthPresent(env, present(["/h/.config/jai-tui/config.json"])), false, "config.json だけは認証ではない");
+    assert.equal(await jaiAuthPresent(env, present(["/h/.config/jai-tui/credentials.enc"])), false, "鍵 file が無い");
+    assert.equal(await jaiAuthPresent(env, present(["/h/.config/jai-tui/credentials.enc", "/h/.local/share/jai-tui/secret.key"])), true);
+    assert.equal(await jaiAuthPresent({ ...env, XDG_CONFIG_HOME: "/c", XDG_DATA_HOME: "/x" }, present(["/c/jai-tui/credentials.enc", "/x/jai-tui/secret.key"])), true);
+  });
+  test("catalog: 置き場の models.json を呼ぶ度に読む（SDK を後から置いても次の plugin で一覧が出る）・無い／壊れていれば null", () => {
+    let text: string | null = null;
+    const sdk = { env: {}, execPath: "/x", dataRoot: () => "/d", exists: () => true, readText: (p: string) => (p.endsWith("models.json") ? text : p.endsWith(JAI_SDK_STAMP) ? "a".repeat(64) : p.endsWith("package.json") ? JSON.stringify({ version: JAI_SDK_PINNED_VERSION }) : null), listDir: () => [], packageDir: () => null };
+    assert.equal(jaiCatalogNow(sdk), null);
+    text = "{bad"; assert.equal(jaiCatalogNow(sdk), null);
+    text = JSON.stringify({ ...catalog, recommendedModelId: "nope" }); assert.equal(jaiCatalogNow(sdk), null);
+    text = JSON.stringify(catalog); assert.equal(jaiCatalogNow(sdk)?.models[0].id, "m");
+    const p = createJaiPlugin({ sdk, launch: { command: "x", args: [], env: {} }, catalog: () => jaiCatalogNow(sdk) });
+    assert.equal(p.manifest.catalog?.recommendedModelId, "m");
+    text = null;
+    assert.equal(createJaiPlugin({ sdk, launch: { command: "x", args: [], env: {} }, catalog: () => jaiCatalogNow(sdk) }).manifest.catalog, null);
+  });
+  test("probe: catalog は置いた直後の probe で出る・壊れた時は無し。Studio の判定（設定が在る / 名前が無い / 形が崩れている）が probe から返る", async () => {
+    let models: string | null = null;
+    const sdkFiles = new Map<string, string>([
+      [`/d/${JAI_SDK_PINNED_VERSION}/${JAI_SDK_STAMP}`, "a".repeat(64)], [`/d/${JAI_SDK_PINNED_VERSION}/package.json`, JSON.stringify({ version: JAI_SDK_PINNED_VERSION })],
+      [`/d/${JAI_SDK_PINNED_VERSION}/dist/index.js`, ""], [`/d/${JAI_SDK_PINNED_VERSION}/native/${jaiAddonName()}`, ""],
+    ]);
+    const sdk = { env: {}, execPath: "/x", dataRoot: () => "/d", exists: (p: string) => p.endsWith("models.json") ? models !== null : [...sdkFiles.keys()].some((k) => k === p || k.startsWith(p + "/")), readText: (p: string) => (p.endsWith("models.json") ? models : sdkFiles.get(p) ?? null), listDir: () => [JAI_SDK_PINNED_VERSION], packageDir: () => null };
+    const probe = async (home: Record<string, string>) => {
+      const plugin = createJaiPlugin({ sdk, launch: { command: "x", args: [], env: {} }, catalog: () => jaiCatalogNow(sdk) });
+      const fs = { readFile: async (p: string) => home[p] ?? "", writeFile: async () => undefined, exists: async (p: string) => p in home };
+      return createRegistry([plugin]).create("jai", { ...testDeps(), fs }).probe({ platform: process.platform, env: { HOME: "/h" } });
+    };
+    const tui = (project: string) => ({ "/h/.config/jai-tui/config.json": JSON.stringify({ project }) });
+    const studio = (profiles: unknown) => ({ "/h/.config/jai-studio/config.json": JSON.stringify({ profiles }) });
+    const withAuth = { "/h/.config/jai-tui/credentials.enc": "x", "/h/.local/share/jai-tui/secret.key": "x" };
+    // catalog
+    const r0 = await probe(withAuth);
+    assert.equal(r0.available, true);
+    assert.equal(r0.available && r0.catalog, undefined, "models.json が無い間は一覧が出ない");
+    models = JSON.stringify(catalog);
+    const r1 = await probe(withAuth);
+    assert.equal(r1.available && r1.catalog?.models[0].id, "m", "置いた直後の probe で一覧が出る");
+    models = "{bad";
+    const r2 = await probe(withAuth);
+    assert.equal(r2.available && r2.catalog, undefined, "壊れた時は一覧が無い（probe は使える）");
+    // Studio（個人の認証が無い host）
+    assert.equal((await probe({ ...tui("proj"), ...studio({ proj: { k: 1 } }) })).available, true, "project の設定が在る");
+    const noName = await probe({ ...tui("proj"), ...studio({ other: {} }) });
+    assert.equal(noName.available === false && noName.code, "auth_missing", "名前が無い");
+    const bad = await probe({ ...tui("proj"), "/h/.config/jai-studio/config.json": "{not json" });
+    assert.equal(bad.available, true, "形が崩れていて分からない時は止めない");
+  });
+});

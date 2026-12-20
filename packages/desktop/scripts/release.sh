@@ -63,14 +63,6 @@ on_exit() {
 
 [[ -f "$KEY" ]] || { echo "error: signing key not found: $KEY" >&2; exit 1; }
 gh auth status >/dev/null 2>&1 || { echo "error: gh is not logged in to github.com" >&2; exit 1; }
-# JAI の SDK（非公開）は公開の依存に無い。clone の中で packages/agent-bridge/scripts/jai/sdk.mjs が、固定した版を gh の認証で取って置く（手元の tgz は env JAI_SDK_TGZ）。
-# 置けない・入っていない時は、ここか build で止める（JAI の抜けた app を出さない。docs/ops/release.md の 1.4 節）
-if [[ -n "${JAI_SDK_TGZ:-}" ]]; then
-  [[ "$JAI_SDK_TGZ" == /* ]] || JAI_SDK_TGZ="$PWD/$JAI_SDK_TGZ"
-  export JAI_SDK_TGZ
-fi
-node "$(dirname "${BASH_SOURCE[0]}")/../../../packages/agent-bridge/scripts/jai/sdk.mjs" --check || { echo "error: the JAI SDK is not available. See docs/ops/release.md section 1.4" >&2; exit 1; }
-export BANTOU_REQUIRE_JAI_SDK=1
 [[ -e "$WORK" || -e "$OUT" ]] && { echo "error: $WORK or $OUT already exists (left by an earlier run?)" >&2; exit 1; }
 if gh release view "v$VERSION" -R unagents/bantou >/dev/null 2>&1; then
   echo "error: release v$VERSION already exists" >&2
@@ -86,41 +78,16 @@ commit() {
   fi
 }
 
-# 出来た app に、固定した版の JAI の SDK の addon が入っているか
-check_jai_sdk() {
-  local dir="$1/Contents/Resources/jai-sdk" want
-  want="$(jq -r .version packages/agent-bridge/scripts/jai/sdk.lock.json)"
-  [[ -s "$dir/jai-addon.darwin-arm64.node" && "$(cat "$dir/jai-addon.version" 2>/dev/null)" == "$want" ]] || { echo "error: $1 does not hold the JAI SDK $want" >&2; exit 1; }
-  echo "jai sdk: $(basename "$1") holds $want"
+# 出来た成果物に JAI の SDK の物が入っていない事（公開の成果物に SDK を入れない。docs/ops/release.md の 1.4 節）。入っていれば止める
+check_no_jai_sdk() {
+  node packages/agent-bridge/scripts/jai/check-no-jai-sdk.mjs "$@" || { echo "error: a release artifact holds the JAI SDK (see above); do not publish" >&2; exit 1; }
 }
 
-trap on_exit EXIT
-step "clone develop"
-git clone -q --branch develop "$REPO_URL" "$WORK"
-mkdir -p "$OUT"
-cd "$WORK"
-git config user.name claude.cli
-git config user.email claude.cli@local.host
-OLD="$(jq -r .version packages/desktop/package.json)"
-[[ "$OLD" != "$VERSION" ]] || { echo "error: develop is already $VERSION" >&2; exit 1; }
-echo "develop $(git rev-parse --short HEAD), version $OLD -> $VERSION"
-SERVER_VERSION="$(jq -r .version packages/server/package.json)"
-if [[ "$(npm view "bantou@$SERVER_VERSION" version 2>/dev/null || true)" == "$SERVER_VERSION" ]]; then
-  PUBLISH_SERVER=0
-  echo "server $SERVER_VERSION is on npm"
-else
-  PUBLISH_SERVER=1
-  echo "server $SERVER_VERSION is not on npm; it will be published"
-  npm whoami >/dev/null 2>&1 || { echo "error: server $SERVER_VERSION needs npm publish, but npm is not logged in" >&2; exit 1; }
-fi
-
-step "install and test"
 # protocol は file: 依存で、bun install の時点の中身が写される。dist を作ってから入れ直す
 bun install
 (cd packages/protocol && npm run build)
 bun install
 git checkout -- bun.lock # bun install が書き換えることがある
-node packages/agent-bridge/scripts/jai/sdk.mjs
 if [[ "$SKIP_E2E" == 1 ]]; then
   echo "skip e2e (--skip-e2e)"
   (cd packages/desktop && bun run build:sidecar)
@@ -185,8 +152,7 @@ BUNDLE="packages/desktop/src-tauri/target/release/bundle"
 DMG="$BUNDLE/dmg/bantou_${VERSION}_aarch64.dmg"
 # bantou-center.app を build して dmg に足す（updater の tar.gz には入らない）
 packages/desktop/scripts/bundle-center-app.sh "$DMG"
-check_jai_sdk "$BUNDLE/macos/bantou.app"
-check_jai_sdk packages/center-app/src-tauri/target/release/bundle/macos/bantou-center.app
+check_no_jai_sdk "$BUNDLE/macos/bantou.app" packages/center-app/src-tauri/target/release/bundle/macos/bantou-center.app "$BUNDLE"/macos/*.tar.gz
 APP_DR="$(codesign -d -r- "$BUNDLE/macos/bantou.app" 2>&1 | grep '^designated' || true)"
 echo "designated requirement: $APP_DR"
 # identity を指定した（"-" = ad-hoc 以外）のに DR が読めない、または cdhash（ad-hoc）のままなら、許可が更新で外れる署名になっている。

@@ -4,9 +4,9 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { JaiEvent } from "../src/agents/jai/sdk-types.js";
-import { createJaiNormalizer } from "../src/agents/jai/normalizer.js";
-import type { NormalizedOutput } from "../src/conversation/normalize.js";
+import type { JaiEvent } from "../../../src/plugins/jai/sdk-types.ts";
+import { createJaiNormalizer } from "../../../src/plugins/jai/normalizer.ts";
+import type { NormalizedOutput } from "@agent-hand/bantou-agent-bridge/runtime/normalize";
 
 const O = "<" + "think>";
 const C = "<" + "/think>";

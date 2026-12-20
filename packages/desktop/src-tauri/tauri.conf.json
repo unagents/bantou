@@ -33,9 +33,6 @@
     "macOS": {
       "signingIdentity": "bantou code signing",
       "entitlements": "Entitlements.plist"
-    },
-    "resources": {
-      "binaries/jai-sdk/": "jai-sdk/"
     }
   },
   "plugins": {

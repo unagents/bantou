@@ -59,7 +59,7 @@ env（`playwright.config.ts`）:
 0. `packages/protocol/messenger/`（`protocol.json` / `PROTOCOL.md`）を変えた時: protocol の `version` を上げ、`versions.json` を足す（`packages/protocol/test/versions.test.mjs` が見る）。center は同じ protocol version の server としか話さないので、server の公開（1）が先、desktop が後。
 1. `packages/server/` を変えた時: desktop は `packages/server/package.json` の version を対の server 版として埋め込む（`build-sidecar.ts`）。develop で `packages/server/package.json` を上げ、`cd packages/server && npm publish` してから desktop を出す（npm に無い版を埋め込むと、center が server に無い版を求めて `failed` になる）。
 2. script の中身（develop の新しい clone で）:
-   - `bun install` → `(cd packages/protocol && npm run build)` → `bun install` → `git checkout -- bun.lock` → `node packages/agent-bridge/scripts/jai/sdk.mjs`（JAI の SDK を置く）
+   - `bun install` → `(cd packages/protocol && npm run build)` → `bun install` → `git checkout -- bun.lock`
    - `packages/desktop`: `bun run build:sidecar` → `bun run typecheck` → `(cd src-tauri && cargo test)`。center の test（上の期限つきの形）。**e2e は、review で通った物と同じ中身なら流さない**（中身が違う時は、remote の host で流してから）。
    - 版上げ（desktop・center-app・web を同じ版に。8 file: 3 つの `package.json`、`bun.lock` の 3 欄、desktop と center-app の `src-tauri/Cargo.toml`・`Cargo.lock`）→ commit `bantou X.Y.Z`
    - 署名 build: `TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.tauri/bantou-updater.key)" TAURI_SIGNING_PRIVATE_KEY_PASSWORD="" CI=true bun run tauri build` → `scripts/bundle-center-app.sh <dmg>`（dmg に `bantou-center.app` を足す）→ `scripts/make-latest-json.sh`

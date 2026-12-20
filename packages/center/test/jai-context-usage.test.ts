@@ -22,6 +22,7 @@ import type { RcStatus, RemoteControlSupervisor } from "../src/remote-control.js
 import { createSessionManager, type SavedSession } from "../src/sessions.js";
 import { createJsonListStore } from "../src/store.js";
 import { wireContextUsage } from "../src/usage-wiring.js";
+import { JAI_SDK_PINNED_VERSION } from "../src/agents/jai/sdk.js";
 
 type Report = Parameters<ReturnType<typeof createConversationAgentEvents>["jaiUsage"]>[0];
 
@@ -261,7 +262,7 @@ test("sessions の API: 値 → モデル変更 → 旧い run の答え / 削�
   const pkg = join(nm, "@jai-tools", "agent-sdk");
   await mkdir(join(pkg, "dist"), { recursive: true });
   await writeFile(join(pkg, "dist", "index.js"), "export {};\n");
-  await writeFile(join(pkg, "package.json"), JSON.stringify({ name: "@jai-tools/agent-sdk", version: "0.0.0-test", exports: { ".": "./dist/index.js" } }));
+  await writeFile(join(pkg, "package.json"), JSON.stringify({ name: "@jai-tools/agent-sdk", version: JAI_SDK_PINNED_VERSION, exports: { ".": "./dist/index.js" } }));
   const addon = join(dir, process.platform === "darwin" ? `jai-addon.darwin-${process.arch}.node` : `jai-addon.${process.platform}-${process.arch}.node`);
   await writeFile(addon, "x");
   process.env.JAI_ADDON_PATH = addon;

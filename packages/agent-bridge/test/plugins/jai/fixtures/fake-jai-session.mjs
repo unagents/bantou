@@ -1,5 +1,6 @@
 // 偽の JAI の会話の子 process（session-child.ts の代わり。親子の 1 行 1 JSON を話す）。FAKE_MODE と発言の文で振る舞いを変える。
 // 親 → 子: {op:start|input|interrupt|setModel|permit|close}。子 → 親: {t:event|permission|cancel|result|error|end}。event は SDK の JaiEvent の形（道具の id は toolUseID）。
+import { appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 const mode = process.env.FAKE_MODE ?? "normal";
 const write = (v) => process.stdout.write(JSON.stringify(v) + "\n");
@@ -57,7 +58,7 @@ function input(p) {
   if (text === "hold") return;
   if (text === "die") process.exit(7);
   if (text === "fatal") return fatal("exited", undefined, "host exited");
-  if (text === "ask" || text === "ask-nested") {
+  if (text === "ask" || text === "ask-nested" || text.startsWith("ask:")) {
     runEvent({ type: "approval.required", toolUseID, toolName: "shell" });
     const args = text === "ask-nested" ? { command: "rm x", options: { a: 1, b: [true, null, { x: "y", z: 2 }] } } : { command: "rm x" };
     const id = `p-${++pid}`;
@@ -98,7 +99,12 @@ function input(p) {
     say("merged");
     return complete("merged");
   }
+  if (text === "credit") return endRun({ type: "run.failed", errors: ["[エラー] 403 Forbidden: daily credit limit"] });
+  if (text === "forbidden") return endRun({ type: "run.failed", errors: ["[エラー] 403 Forbidden: usage limit"] });
+  if (text === "think-frag") { say("<th"); say("ink>reason</th"); say("ink>answer"); return complete("<think>reason</think>answer"); }
+  if (text.startsWith("say:")) { say(text.slice(4)); return complete(text.slice(4)); }
   if (text === "nodelta") return complete("only final");
+  if (mode === "contract") { say(`echo:${text}`); return complete(`echo:${text}`); }
   say("echo ");
   say(text);
   return complete(`echo ${text}`);
@@ -109,6 +115,8 @@ function permit(p) {
   if (!w) return;
   waiting.delete(p.id);
   const r = p.result ?? {};
+  // 契約 test が「答えが相手に届いたか」を見る記録
+  if (process.env.FAKE_LOG) appendFileSync(process.env.FAKE_LOG, JSON.stringify({ askAnswer: r }) + "\n");
   if (r.behavior === "allow") {
     // 調査した core と同じく、updatedInput が在れば同値でも実行せずエラーにする。
     if (mode === "core-approval" && r.updatedInput != null) {

@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync, statSync, existsSync } from "node:fs";
 import { builtinModules } from "node:module";
-import { dirname, join, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import ts from "typescript";
 
 export const pkgsDir = join(import.meta.dirname, "..", "..", "..");
@@ -54,12 +54,21 @@ export const isBuiltin = (s: string) => { const b = s.replace(/^node:/, ""); ret
 const pkgOf = (s: string) => (s.startsWith("@") ? s.split("/").slice(0, 2).join("/") : s.split("/")[0]);
 const inOwn = (abs: string) => OWN.some((o) => { const r = join(pkgsDir, o); return abs === r || abs.startsWith(r + sep); });
 
+/**
+ * 文字列でない動的 import を許す file（packages/ からの相対）と理由。ここが唯一の許可の表で、ほかの file に足すと境界の検査が落ちる。
+ * （require・import.meta.resolve の文字列でない指定子は、この表でも許さない）
+ */
+export const DYNAMIC_IMPORT_ALLOW: Readonly<Record<string, string>> = {
+  "agent-bridge/src/plugins/jai/sdk.ts": "実行子だけが、置き場の SDK を path から動的に読む唯一の口（static import も bundle への取り込みも無い）",
+};
+
 /** 境界の違反。解決先が agent-bridge・外の package 以外なら違反。 */
 export function violations(source: string, file: string, names = workspaceNames(), extraForbidden: string[] = ["bantou", "bantou-center-app", "bantou-web"]): string[] {
   const own = new Set(OWN.map((o) => [...names].find(([, d]) => d === o)?.[0]).filter(Boolean) as string[]);
   const bad: string[] = [];
   for (const { spec, kind, line } of specifiers(source, file)) {
     const where = `${file}:${line} ${kind}`;
+    if (spec === null && kind === "dynamic-import" && Object.hasOwn(DYNAMIC_IMPORT_ALLOW, relative(pkgsDir, file).split(sep).join("/"))) continue;
     if (spec === null) { if (kind === "dynamic-import" || kind === "require" || kind === "require.resolve" || kind === "import.meta.resolve") bad.push(`${where}: non-literal specifier`); continue; }
     if (spec.startsWith(".") || spec.startsWith("/")) {
       const abs = resolve(dirname(file), spec);

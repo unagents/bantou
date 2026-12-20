@@ -20,7 +20,49 @@ async function collect(it: AsyncIterable<RuntimeEvent>): Promise<RuntimeEvent[]>
   return out;
 }
 
-export function runContractSuite(name: string, make: () => AgentPlugin): void {
+/** 答えが相手（provider）に届いたかを見る口。run ごとに作る。 */
+export type AnswerProbe = {
+  /** RunRequest.env に足す物（偽の app-server の記録 file など） */
+  env: Record<string, string>;
+  /** 相手に届いた答えを返す（届くまで待つ）。events は run の event の iterator（ダミーは notice で知らせる） */
+  reached(events: AsyncIterator<RuntimeEvent>): Promise<unknown>;
+};
+
+/**
+ * plugin ごとに渡す物。無い時はダミーの書き方（発言 `ask:...`、答えは notice(approval) の JSON）。
+ * host の側（deps.approval）に届いた問いの中身は、全 plugin 共通で見る。
+ */
+export type ContractOptions = {
+  /** 問いを起こす発言。hang = 答えが来るまで待つ問い */
+  askText?(kind: "permission" | "question" | "hang"): string;
+  answerProbe?(): AnswerProbe;
+  /** 相手に届くはずの形（既定は答えそのまま） */
+  expectReached?(decision: ApprovalDecision, kind: "permission" | "question"): unknown;
+  /** 問いに suggestions が付くか（既定 true） */
+  suggestions?: boolean;
+  /**
+   * 質問（kind: "question"）の問いを出す plugin か（既定 true）。false の plugin では、許可の問いに answer が返った時を代わりに見る
+   * （許可と取り違えず、相手に拒否が届く事。expectReached の kind は "permission"）。
+   */
+  questions?: boolean;
+};
+
+const dummyAnswerProbe = (): AnswerProbe => ({
+  env: {},
+  async reached(events) {
+    for (let i = 0; i < 60; i++) {
+      const r = await events.next();
+      if (r.done) break;
+      if (r.value.kind === "notice" && r.value.code === "approval") return JSON.parse(r.value.text);
+    }
+    return undefined;
+  },
+});
+
+export function runContractSuite(name: string, make: () => AgentPlugin, opts: ContractOptions = {}): void {
+  const askText = opts.askText ?? ((k) => (k === "question" ? "ask:question:q" : k === "hang" ? "ask:rm" : "ask:perm"));
+  const answerProbe = opts.answerProbe ?? dummyAnswerProbe;
+  const expectReached = opts.expectReached ?? ((d) => d);
   describe(`contract: ${name}`, () => {
     const inst = () => { const p = make(); return { p, a: createRegistry([p]).create(p.manifest.id, testDeps()) }; };
 
@@ -67,7 +109,7 @@ export function runContractSuite(name: string, make: () => AgentPlugin): void {
       const h = a.start(baseRequest(p, { mode: "interactive" }), new AbortController().signal);
       const r1 = await h.send({ text: "one" });
       assert.equal(r1.accepted, true);
-      assert.equal(r1.accepted && r1.queued, false);
+      assert.equal(r1.accepted && r1.queued, false, "the first send is not queued");
       await h.send({ text: "two" });
       const it = h.events[Symbol.asyncIterator]();
       const texts: string[] = [];
@@ -169,31 +211,32 @@ export function runContractSuite(name: string, make: () => AgentPlugin): void {
       await h.close();
     });
 
-    const decisions: Array<[string, string, ApprovalDecision]> = [
-      ["allow with remember and updatedInput", "ask:perm", { decision: "allow", remember: true, updatedInput: { cmd: "ls" } }],
-      ["deny with reason", "ask:perm2", { decision: "deny", reason: "no" }],
-      ["answer to a question", "ask:question:q", { decision: "answer", answers: { "Which?": ["A", "B"], "Other": "C" } }],
+    const decisions: Array<[string, "permission" | "question", ApprovalDecision]> = [
+      ["allow with remember and updatedInput", "permission", { decision: "allow", remember: true, updatedInput: { cmd: "ls" } }],
+      ["deny with reason", "permission", { decision: "deny", reason: "no" }],
+      opts.questions === false
+        ? ["an answer to a permission ask", "permission", { decision: "answer", answers: { "Which?": ["A", "B"] } }]
+        : ["answer to a question", "question", { decision: "answer", answers: { "Which?": ["A", "B"], "Other": "C" } }],
     ];
-    for (const [label, text, decision] of decisions) {
-      it(`approval decision (${label}) and kind/suggestions reach the host; the plugin gets the decision as given`, async () => {
+    for (const [label, kind, decision] of decisions) {
+      it(`approval decision (${label}) and kind/suggestions reach the host; the answer reaches the other side`, async () => {
         const p = make();
         const deps = testDeps();
-        let req: { kind?: string; suggestions?: unknown } | undefined;
+        let req: { kind?: string; suggestions?: unknown; askId?: string; toolName?: string; mode?: string } | undefined;
         deps.approval = async (r) => { req = r; return decision; };
         const a = createRegistry([p]).create(p.manifest.id, deps);
-        const h = a.start(baseRequest(p, { mode: "interactive" }), new AbortController().signal);
-        await h.send({ text });
+        const probe = answerProbe();
+        const h = a.start(baseRequest(p, { mode: "interactive", env: probe.env }), new AbortController().signal);
+        await h.send({ text: askText(kind) });
         const it = h.events[Symbol.asyncIterator]();
-        let got: string | undefined;
-        for (let i = 0; i < 30 && got === undefined; i++) {
-          const r = await it.next();
-          if (r.done) break;
-          if (r.value.kind === "notice" && r.value.code === "approval") got = r.value.text;
-        }
+        const got = await probe.reached(it);
         assert.ok(req, "the question reached the host");
-        assert.equal(req.kind, text.startsWith("ask:question:") ? "question" : undefined);
-        assert.ok(req.suggestions !== undefined);
-        assert.deepEqual(JSON.parse(got ?? "null"), decision);
+        assert.equal(req.kind ?? "permission", kind);
+        assert.equal(typeof req.askId, "string");
+        assert.ok(req.askId);
+        assert.equal(req.mode, "interactive");
+        if (opts.suggestions !== false) assert.ok(req.suggestions !== undefined);
+        assert.deepEqual(got, expectReached(decision, kind));
         await h.close();
       });
     }
@@ -271,7 +314,7 @@ export function runContractSuite(name: string, make: () => AgentPlugin): void {
         const a = createRegistry([p]).create(p.manifest.id, deps);
         const ac = new AbortController();
         const h = a.start(baseRequest(p, { mode: "interactive" }), ac.signal);
-        await h.send({ text: "ask:rm" });
+        await h.send({ text: askText("hang") });
         for (let i = 0; i < 100 && !seen; i++) await new Promise((r) => setTimeout(r, 5));
         assert.ok(seen, "the question reached the host");
         assert.equal(seen.aborted, false);

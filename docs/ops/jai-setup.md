@@ -7,7 +7,7 @@ bantou の JAI agent を、認証がまだ無いマシンで使えるように�
 ## 0. 先に知っておく事
 
 - 要る物は 1 つ: **認証の file 2 件**。center が動くマシンの、center を動かす利用者の HOME に置く（2 節）。
-- **橋の実行 file `jai-host` は要らなくなった。** bantou は jai-tui の SDK（非公開の package `@jai-tools/agent-sdk`。native addon と ts）を module として読む。addon は bantou の配布物（`bantou.app`・`bantou-center.app`、center の単体 binary の隣）に入れて出す。マシンで build する物・PATH に置く物は無い。前に置いた `jai-host` は使われない（残っていても読まれない。消さなくてよい）。
+- **橋の実行 file `jai-host` は要らなくなった。** bantou は jai-tui の SDK（非公開の package `@jai-tools/agent-sdk`。native addon と ts）を module として読む。**SDK は bantou の配布物（app・npm の package・binary）に入らない。** JAI を使う host ごとに、置き場 `${XDG_DATA_HOME:-~/.local/share}/bantou/jai-sdk/<版>/` へ `packages/agent-bridge/scripts/jai/sdk.mjs` で置く（3 節）。置くまで、その host の JAI だけが理由つきで選べない（ほかは普通に動く）。前に置いた `jai-host` は使われない。
 - この形は、SDK を読む修正が入った版（0.1.115 より後の版）から。0.1.115 までの版は `jai-host` を使う（その手順は、この file の git の履歴に在る）。
 - 認証は tokenbox の store に入れてある。store の URL と key 名は vault の対応表（`99_System/tokenbox-usage.md` の「JAI の認証 1/2」「JAI の認証 2/2」の行）に在る。**この repo は公開なので、key 名と値をこの repo・log・報告に書かない。** 下の command は対応表から読み、画面に出さない。
 - 1 節の道具のうち `cargo`（rustc）は、`jai-host` の build の為の物だったので、もう要らない。1 節で `cargo` だけが無い・古いと出た時は、入れずに先へ進む。
@@ -19,9 +19,9 @@ bantou は `@jai-tools/agent-sdk` を公開の依存に書かず、`packages/age
 
 | 前提 | bantou の側の根拠 | 崩れた時の出方 |
 |---|---|---|
-| A. 固定した版の SDK の tgz が、jai-tui の GitHub Release に在り、build する利用者の `gh` の認証で読める（または、同じ SHA-256 の tgz が手元に在る） | `packages/agent-bridge/scripts/jai/sdk.lock.json`、`packages/agent-bridge/scripts/jai/sdk.mjs` | `release-preflight.sh` が NG を出す。`release.sh` が頭で止まる |
-| B. package の `native/` に、対象の OS・CPU の addon（`jai-addon.<os>-<cpu>.node`）が入っている | `packages/agent-bridge/scripts/jai/stage.ts`（SDK は在るのに対象の addon が無ければ、build を失敗させる） | `build:sidecar`・`build:bin` が止まる |
-| C. SDK の口（`query()` と渡す options、event、道具の許可の問い）の型と意味が保たれる | `packages/center/src/agents/jai/session-child.ts`・`sdk-types.ts`（使う分だけの自前の型）、`packages/agent-bridge/scripts/jai/check.ts（入口は center の `scripts/jai-sdk-check.ts`）`、center の test | `jai-sdk-check.ts` か test が落ちる（center の typecheck は SDK を見ないので落ちない）。型に出ない意味の変化は、6.1 節の確かめで出る |
+| A. 固定した版の SDK の tgz が、取得元（公開 repo に書かない。env `BANTOU_JAI_SDK_REPO`、または `${XDG_CONFIG_HOME:-~/.config}/bantou/jai-sdk-source` の 1 行 `owner/name`）の Release に在り、置く利用者の `gh` の認証で読める（または、同じ SHA-256 の tgz が手元に在る） | `packages/agent-bridge/scripts/jai/sdk.lock.json`、`packages/agent-bridge/scripts/jai/sdk.mjs` | `jai-sdk.mjs` が置けずに止まる |
+| B. package の `native/` に、対象の OS・CPU の addon（`jai-addon.<os>-<cpu>.node`。darwin/linux × arm64/x64）が入っている | `packages/agent-bridge/src/plugins/jai/sdk.ts`（addon が無ければ「置き場が壊れている」、対象外の OS・CPU なら「使えない」と答える） | 3 節の確かめで出る |
+| C. SDK の口（`query()` と渡す options、event、道具の許可の問い）の型と意味が保たれる | `packages/center/src/agents/jai/session-child.ts`・`sdk-types.ts`（使う分だけの自前の型）、`packages/center/scripts/jai-sdk-check.ts`、center の test | `jai-sdk-check.ts` か test が落ちる（center の typecheck は SDK を見ないので落ちない）。型に出ない意味の変化は、6.1 節の確かめで出る |
 | D. 認証は `~/.config/jai-tui/credentials.enc` と `~/.local/share/jai-tui/secret.key` の組で、登録した時の形式のまま読める | この手順の 2 節の置き場所 | 6.1 節が `資格情報がない` で NG になる |
 
 - A〜C は release を流す Mac の話で、JAI を動かすマシンでは D だけが要る。
@@ -96,16 +96,21 @@ echo "ok: credentials.enc $S1 byte / secret.key $S2 byte"
 - そのマシンに既に別の認証が在った時は、中身が違う物だけ `*.bak-<日時>` に控えてから置き換える。戻す時は控えを元の名前へ戻す。
 - center の環境に `JAI_API_KEY` と `JAI_USER_ID` の両方が在ると、file よりそちらが使われる（`jai-host` の時の動き。SDK では確かめていない）。
 
-## 3. 配布物に SDK の addon が入っているかを見る
+## 3. SDK を置く（JAI を使う host で、app を上げるたびに確かめる）
+
+app・server を上げた後に行う。SDK は成果物に入らないので、置くまでその host の JAI だけが使えない。
 
 ```bash
 # jai-setup: addon
-for a in /Applications/bantou.app /Applications/bantou-center.app; do [ -d "$a" ] || continue; echo "$a: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$a/Contents/Info.plist" 2>/dev/null)"; ls "$a/Contents/Resources/jai-sdk/" 2>&1; cat "$a/Contents/Resources/jai-sdk/jai-addon.version" 2>/dev/null; echo; done
+node packages/agent-bridge/scripts/jai/sdk.mjs check                      # 置いてあるか（repo の無い host は sdk.mjs と sdk.lock.json の 2 file を置いた dir で流す）
+node packages/agent-bridge/scripts/jai/sdk.mjs                            # 置く（gh の認証で取る）。手元の tgz なら --tgz <file>
+ls "${XDG_DATA_HOME:-$HOME/.local/share}/bantou/jai-sdk/"   # <版> の dir が在る事
 ```
 
-- `jai-addon.<os>-<cpu>.node`（mac の arm64 は `jai-addon.darwin-arm64.node`）と `jai-addon.version` が出れば、入っている。`jai-addon.version` の中身は SDK の版。
-- 無い時: app の版が、SDK を読む修正より前。app を上げる（`docs/ops/release.md` の 7 節）。上げても無い時は配布物の不備で、マシンの側で直す手は無い。出力を報告する。
-- center が addon を探す順（`packages/center/src/agents/jai/sdk.ts`）: 設定の path > env の `JAI_ADDON_PATH` > repo から動かす時は `.jai-sdk/<版>/native/`（`packages/agent-bridge/scripts/jai/sdk.mjs` が置く）> 実行 file の隣の `jai-sdk/` > app の `Contents/Resources/jai-sdk/` > 実行 file の真横 > node_modules に在る SDK の package の `native/`。
+- `jai-sdk: OK（… を置いた）` が出れば済み。center の起こし直しは要らない（次に agent の一覧を開いた時に使えると読む。画面を開き直す）。
+- 置いた SDK は版ごとに残る。前の版を消すのは `--prune` を付けた時だけ。
+- SDK を読む順は `packages/agent-bridge/src/plugins/jai/sdk.ts`: env `JAI_SDK_DIR` > 置き場 > 開発用の repo の `.jai-sdk/<版>/`。addon は 設定の path > env `JAI_ADDON_PATH` > その SDK の `native/`。0.1.121 までの app の `Contents/Resources/jai-sdk/` の addon は使わない（SDK の code と版が揃わない）。
+- 理由の文（画面と log）: 「SDK がこの host に置かれていません」→ 上を流す。「版が違います」→ 固定の版を置き直す。「この OS・CPU では使えません」→ 対象外（macOS・Linux の arm64/x64 のみ）。「壊れているか途中で止まっています」→ 置き直す（完了の印が無い置き場は無いのと同じ）。
 
 ## 4.（欠番）
 
@@ -126,7 +131,7 @@ ls -l "${XDG_CONFIG_HOME:-$HOME/.config}/jai-tui/credentials.enc" "${XDG_DATA_HO
 - bantou の desktop は 0.1.113 以降（JAI を agent の種類に選べる版）。
 - 0.1.114 より後の版では、JAI の設定は model だけ（ほかの agent と同じ）。会話する JAI の agent は jai-tui の既定の agent に固定で、Studio の project は渡さない（利用者の key で話す）。0.1.113・0.1.114 で保存した `agent`・`project` は読まれない（見直しと cleanup は `docs/ops/jai-agent-cleanup.md`）。
 - 道具の許可: JAI を auto で動かす修正が入った版では、session の `permissionMode` が `auto`（省略時の既定）か `bypassPermissions` の時、center が道具の許可の問いに broker へ問わずに許可で答える。ほかの mode の時は broker に問う。マシンの側で足す設定は無い。
-- agent の追加で JAI が選べないと出る時は、出た理由を読み、3 節の addon を見直し、center（desktop）を起こし直してから見る。
+- agent の追加で JAI が選べないと出る時は、出た理由を読み、3 節で SDK を置き直してから見る（起こし直しは要らない）。
 
 ### 6.1 bantou の中で JAI を 1 回起動して確かめる（画面なし。作業する session が自分で流す）
 
@@ -165,7 +170,7 @@ mac200 では、頭に `CENTER_USER=koube` を付けて流す（`export CENTER_U
 | `NG:` の理由 | 次の手 |
 |---|---|
 | `資格情報がない` | 2 節の block を center の利用者で流し直す（HOME がその利用者の物かを見る） |
-| `JAI の SDK の addon … が見つからない`・`JAI の SDK（…）の本体が無い`・`版を読めない` | 3 節の block を流す。addon が無ければ app を上げてから流し直す。repo から動かしている center なら、clone の root で `node packages/agent-bridge/scripts/jai/sdk.mjs` を流して起こし直す |
+| `JAI の SDK がこの host に置かれていません`・`版が違います`・`壊れている` | 3 節を流す（`node packages/agent-bridge/scripts/jai/sdk.mjs`）。置いた後の起こし直しは要らない |
 | `addonを読み込めない`（`dlopen(` … `have different Team IDs`） | center の app の署名に `disable-library-validation` の entitlement が無い（0.1.116 以前。自己署名の app は、別署名の addon を hardened runtime の library validation が断る）。マシン側で直す手は無い。0.1.117 以降へ上げてから流し直す（直しは `desktop-signing.md` の 10 節） |
 | `agent の種類に jai を持たない` | center（desktop）の版が古い。0.1.113 以降へ上げてから流す |
 | `center の config を読めない` | `CENTER_USER` が center の利用者かを見る。center が 1 回も起きていないマシンでは、この確かめは対象外 |
