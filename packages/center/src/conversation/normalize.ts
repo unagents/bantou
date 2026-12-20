@@ -30,6 +30,12 @@
  * parent_tool_use_id は assistant_block・tool_call・tool_result の parentToolUseId に移す（subagent の親子）。
  */
 import {
+  TRUNCATE_KEEP_BYTES,
+  TRUNCATE_OVER_BYTES,
+  truncateLarge,
+  type UnsequencedEvent,
+} from "@agent-hand/bantou-agent-runtime/normalize";
+import {
   parseStreamLine,
   type ClassifiedStreamLine,
   type ClientRef,
@@ -38,7 +44,8 @@ import {
   type StreamContentBlock,
 } from "./types.js";
 
-export type UnsequencedEvent = ConversationEventBody & { at: number; sessionId: string };
+// 共通の部分（UnsequencedEvent・truncateLarge）の本体は agent-runtime の `./normalize`。
+export { TRUNCATE_KEEP_BYTES, TRUNCATE_OVER_BYTES, truncateLarge, type UnsequencedEvent };
 
 export type NormalizedOutput = { type: "event"; event: UnsequencedEvent } | { type: "partial"; partial: PartialEvent };
 
@@ -59,10 +66,6 @@ export type Normalizer = {
   forgetAsk(askId: string): void;
 };
 
-/** これを越えたら切り詰める（設計 3.4.5） */
-export const TRUNCATE_OVER_BYTES = 64 * 1024;
-/** 切り詰めた時に残す先頭 */
-export const TRUNCATE_KEEP_BYTES = 16 * 1024;
 const NOTICE_TEXT_MAX = 512;
 /** 知らない system の通知に添える項目（これ以外は保存も表示もしない） */
 const NOTICE_FIELDS = ["content", "text", "message", "status", "error", "reason", "filename"] as const;
@@ -125,17 +128,6 @@ function userText(content: unknown): string | undefined {
 }
 
 const CLAUDE: ClientRef = { kind: "claude" };
-
-/** 大きければ先頭 16 KiB の文字列にする。文字列はそのまま、他は JSON にして測る。 */
-export function truncateLarge(value: unknown): { value: unknown; truncated?: true; originalBytes?: number } {
-  const text = typeof value === "string" ? value : JSON.stringify(value ?? null);
-  const bytes = Buffer.byteLength(text, "utf8");
-  if (bytes <= TRUNCATE_OVER_BYTES) return { value };
-  // UTF-8 の途中で切らない（切れた尾の文字は toString で U+FFFD になるので落とす）
-  let head = Buffer.from(text, "utf8").subarray(0, TRUNCATE_KEEP_BYTES).toString("utf8");
-  if (head.endsWith("�")) head = head.replace(/�+$/, "");
-  return { value: head, truncated: true, originalBytes: bytes };
-}
 
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
 const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
