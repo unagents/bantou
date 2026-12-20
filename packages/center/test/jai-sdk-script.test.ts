@@ -146,7 +146,10 @@ test("成果物の検査: 清潔な物は通り、addon・module の path・SDK 
   assert.equal(check(["--no-sdk", copy]).status, 0, "SDK が無ければ名前だけの検査（段 2 は飛ばす）");
   const model = join(tmp, "g", "model.txt");
   writeFileSync(model, "prefix synthetic-a suffix padding padding");
-  assert.equal(check(["--sdk", sdk, model]).status, 0, "短い値（10 字未満）は目印にしない");
+  assert.equal(check(["--sdk", sdk, model]).status, 1);
+  assert.match(check(["--sdk", sdk, model]).stderr, /モデルの値/);
+  assert.equal(check(["--sdk", sdk, model]).stderr.includes("synthetic-a"), false, "目印の値は出さない");
+  assert.equal(check(["--no-sdk", model]).status, 0);
   // tgz の中の addon
   const tgz = join(tmp, "g", "pack.tgz");
   execFileSync("tar", ["-czf", tgz, "-C", withAddon, "x"]);
