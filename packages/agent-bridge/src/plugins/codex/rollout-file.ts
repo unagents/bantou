@@ -105,6 +105,8 @@ export function createRolloutTail(path: string, opts: { maxLineBytes?: number; f
   let held: Buffer[] = [];
   let heldBytes = 0;
   let skipping = false;
+  /** 前に読んだ file が消えた。次に読めた file は、中身が前と同じ・大きくても、別の file として `replaced` を返す。 */
+  let vanished = false;
 
   const hold = (b: Buffer): void => {
     if (skipping || b.length === 0) return;
@@ -163,7 +165,7 @@ export function createRolloutTail(path: string, opts: { maxLineBytes?: number; f
         fh = await open(path, "r");
         const st = await fh.stat();
         // inode は、消して作り直すと同じ番号が再び割り当たる事がある。先頭の byte でも照らす。
-        replaced = file !== null && wasReplaced({ dev: file.dev, ino: file.ino, head }, st, offset, await readHead(fh, st.size));
+        replaced = vanished || (file !== null && wasReplaced({ dev: file.dev, ino: file.ino, head }, st, offset, await readHead(fh, st.size)));
         if (replaced) restart();
         const first = file === null || replaced;
         file = { dev: st.dev, ino: st.ino, mtimeMs: st.mtimeMs };
@@ -177,10 +179,14 @@ export function createRolloutTail(path: string, opts: { maxLineBytes?: number; f
         }
         await readTo(fh, st.size, lines);
         head = await readHead(fh, st.size);
+        vanished = false;
         return { ok: true, replaced, lines };
       } catch (e) {
         // file が消えた: 次に現れる物は、同じ inode でも別の file。頭から読む。
-        if ((e as NodeJS.ErrnoException)?.code === "ENOENT") forget();
+        if ((e as NodeJS.ErrnoException)?.code === "ENOENT") {
+          if (file !== null) vanished = true; // 始めから無かった file が初めて現れた時は、置き換わりではない
+          forget();
+        }
         return { ok: false, replaced, lines }; // 無い・読めない: 次に再試行する（読めた分は offset が進んでいる）
       } finally {
         await fh?.close().catch(() => {});

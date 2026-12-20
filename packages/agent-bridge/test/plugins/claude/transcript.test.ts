@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { appendFile, mkdir, mkdtemp, rm, unlink, writeFile } from "node:fs/promises";
+import { appendFile, link, mkdir, mkdtemp, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { promptWritten, snapshotTranscripts, watchPromptSent, TRANSCRIPT_HEAD_BYTES } from "../../../src/plugins/claude/transcript.js";
@@ -96,5 +96,23 @@ test("追記だけ: 前に在った行は読み直さず、増えた分だけを
   await sleep(100);
   assert.equal(seen.length, 1);
   assert.equal(promptWritten(root, "指示", before), true);
+  w.stop();
+});
+
+test("消えて戻った時（F）: 開く時に消えていたら控えを忘れ、同じ inode・同じ先頭で大きくなって戻った file を頭から読む（watch）", async () => {
+  // 先頭の 1024 byte は同じで、その後ろに指示の行が在る。控えを忘れなければ、前の位置から後ろだけを読んで見落とす。
+  // readdir には載るが open では無い、を作るため、a.jsonl は t.dat への symlink にし、t.dat は別の hardlink（keep）で inode を残す。
+  const head = "x".repeat(TRANSCRIPT_HEAD_BYTES + 100);
+  const old = `{"pad":"${head}"}\n`;
+  await writeFile(join(root, "t.dat"), old);
+  await link(join(root, "t.dat"), join(root, "keep"));
+  await symlink("t.dat", join(root, "a.jsonl"));
+  const { w, seen } = watch("指示");
+  await sleep(100); // 読んで、位置と印を控える
+  await unlink(join(root, "t.dat"));
+  await sleep(100); // a.jsonl は読めない（ENOENT）。控えを忘れる
+  await writeFile(join(root, "keep"), `{"pad":"${head}","type":"user","message":{"role":"user","content":"指示"}}\n` + otherLine(old.length + 500)); // 同じ inode のまま、同じ先頭で大きくなる
+  await rename(join(root, "keep"), join(root, "t.dat"));
+  await until(() => seen.length === 1);
   w.stop();
 });
