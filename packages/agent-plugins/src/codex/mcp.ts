@@ -37,6 +37,8 @@ export type McpServerDef = Record<string, unknown>;
 export interface CodexMcpDeps {
   expandEnvRefs(s: string, env: Record<string, string | undefined>): string;
   serverEntryName: RegExp;
+  /** server に default_tools_approval_mode="approve" を付けるか。省略 = 名前の一覧（APPROVED_SERVER_NAMES。対話の動き）。worker は permissionPolicy から作る。 */
+  approve?(name: string): boolean;
 }
 
 export interface CodexMcpResult {
@@ -56,6 +58,7 @@ export const MCP_STARTUP_TIMEOUT_SEC = 60;
 
 export function toCodexMcp(mcp: Record<string, McpServerDef>, env: Record<string, string | undefined>, deps: CodexMcpDeps): CodexMcpResult {
   const { expandEnvRefs, serverEntryName } = deps;
+  const approves = deps.approve ?? ((n: string) => APPROVED_SERVER_NAMES.includes(n));
   const out: CodexMcpResult = { servers: [], env: {}, skipped: [] };
   let n = 0;
   const newVar = (value: string): string => {
@@ -77,7 +80,7 @@ export function toCodexMcp(mcp: Record<string, McpServerDef>, env: Record<string
     }
     // 展開する時、参照先が無い変数は空にせず断る
     const missing = (v: string): boolean => [...v.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)(:-[^}]*)?\}/g)].some((m) => m[2] === undefined && env[m[1]] === undefined);
-    const approve = APPROVED_SERVER_NAMES.includes(name) ? [["default_tools_approval_mode", tomlString("approve")] as [string, string]] : [];
+    const approve = approves(name) ? [["default_tools_approval_mode", tomlString("approve")] as [string, string]] : [];
     const isStdio = def.type === undefined || def.type === "stdio";
     if (isStdio) {
       if (typeof def.command !== "string" || def.command === "") {
