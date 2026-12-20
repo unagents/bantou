@@ -1,0 +1,59 @@
+// center の test を流す（cwd は packages/center。check.sh が呼ぶ）。外す物が無ければ `npm test` そのもの。
+// 公開の Linux の runner と、SDK の無い置き場で成り立たない test だけを、名前と理由を出して外す（一覧と流す場所は docs/ops/ci.md）。
+// 外す理由が無くなった時・外す test が見つからない時は、この script が落ちる（古い一覧のまま緑にしない）。
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+/** 1 file ずつ流す組（scripts/test.mjs と同じ式。違えば下で落ちる）。全部が本物の center を起こす。 */
+const SERIAL = /^(daemon-smoke(-.+)?|rc-orphan)\.test\.ts$/;
+/** 組の外で、file の全部が本物の center を起こす物。 */
+const REAL_CENTER = ["headless-start.test.ts", "temp-daemon.test.ts"];
+const mac = process.platform === "darwin";
+const noSdk = existsSync("tsconfig.public.json"); // prepare.mjs が SDK の境界を合成の型で埋めた印
+
+const run = (cmd, args) => spawnSync(cmd, args, { stdio: "inherit" }).status === 0;
+const fail = (why) => {
+  console.error(`center-test: ${why}。.github/ci/center-test.mjs と docs/ops/ci.md の一覧を直す`);
+  process.exit(1);
+};
+
+const files = readdirSync("test").filter((f) => f.endsWith(".test.ts")).sort();
+if (!readFileSync("scripts/test.mjs", "utf8").includes(SERIAL.source)) fail("scripts/test.mjs の組の分け方が変わった");
+
+/** file ごと外す物と、名前で外す物。 */
+const dropFiles = new Map();
+const dropTests = [];
+if (!mac) {
+  // center は macOS の open(2) の O_EXLOCK で state を排他し、効かない OS では起動を断る（src/state-lock.ts）。今もそうかを先に確かめる
+  const dir = mkdtempSync(join(tmpdir(), "state-lock-"));
+  const probe = `import { acquireStateLock, StateLockError } from "./src/state-lock.ts";
+    try { acquireStateLock(${JSON.stringify(dir)}).release(); } catch (e) { process.exit(e instanceof StateLockError && e.kind === "invalid" ? 3 : 4); }`;
+  const { status } = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", probe], { stdio: "inherit" });
+  rmSync(dir, { recursive: true, force: true });
+  if (status !== 3) fail(`この OS で center を起こせない、という前提が変わった（state の排他の確かめ: ${status}）`);
+  for (const f of [...files.filter((f) => SERIAL.test(f)), ...REAL_CENTER]) dropFiles.set(f, "本物の center を起こす。state の排他（O_EXLOCK）が macOS だけ");
+  dropTests.push(["temp-refs.test.ts", "selfCheck: center の起動の時に、壁と写しの結果を 1 行残す。壁が使えなければその理由", "一時チャットの壁（sandbox-exec）が macOS だけ"]);
+}
+if (noSdk) dropTests.push(["temp-gate.test.ts", "配る形: compile した binary が作れる", "Bun の binary は非公開の SDK を要る（SDK が在る環境の枠）"]);
+
+if (dropFiles.size === 0 && dropTests.length === 0) process.exit(run("npm", ["test"]) ? 0 : 1);
+
+for (const f of dropFiles.keys()) if (!files.includes(f)) fail(`外す file が無い: ${f}`);
+for (const [f, name] of dropTests) if (!files.includes(f) || !readFileSync(join("test", f), "utf8").includes(name)) fail(`外す test が無い: ${f}「${name}」`);
+console.log(`この環境では流さない test: ${dropFiles.size} file と ${dropTests.length} 件（合格ではなく、未検証）`);
+for (const [f, why] of dropFiles) console.log(`  未検証 test/${f} … ${why}`);
+for (const [f, name, why] of dropTests) console.log(`  未検証 test/${f}「${name}」… ${why}`);
+
+const skip = dropTests.map(([, name]) => `--test-skip-pattern=^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`);
+const base = ["--import", "tsx", "--test", "--test-timeout=60000", ...skip];
+const path = (f) => `test/${f}`;
+const kept = files.filter((f) => !dropFiles.has(f));
+const serial = kept.filter((f) => SERIAL.test(f));
+const results = [
+  run(process.execPath, [...base, ...kept.filter((f) => !SERIAL.test(f)).map(path)]),
+  serial.length === 0 || run(process.execPath, [...base, "--test-concurrency=1", ...serial.map(path)]),
+  run("npm", ["run", "test:bun"]),
+];
+process.exit(results.every(Boolean) ? 0 : 1);

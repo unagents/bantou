@@ -35,7 +35,8 @@ step() {
   case "$JOB:$1" in
     center:prepare | server:prepare | contracts:prepare) node "$REPO/.github/ci/prepare.mjs" "$JOB" "$DIR" ;;
     center:typecheck) center_typecheck ;;
-    center:test | server:test | server:typecheck | server:build) in_pkg "$JOB" npm run "$1" ;;
+    center:test) in_pkg center node "$DIR/.github/ci/center-test.mjs" ;;
+    server:test | server:typecheck | server:build) in_pkg server npm run "$1" ;;
     contracts:typecheck | contracts:test) contracts "$1" ;;
     *) echo "$JOB に $1 の段は無い" >&2; exit 2 ;;
   esac

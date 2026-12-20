@@ -8,7 +8,7 @@
 
 | job | 見る物 | 見ない物 |
 | --- | --- | --- |
-| center | `packages/center` の typecheck と `npm test`（node の 2 組と bun の組） | Bun の binary、実 SDK の型・起動・結合 |
+| center | `packages/center` の typecheck と test（下の「流していない test」を除く） | 本物の center の起動、Bun の binary、実 SDK の型・起動・結合 |
 | server | `packages/server` の typecheck・test・Nitro の build | npm package の中身と起動、実際の claude・broker |
 | contracts | `packages/protocol` の typecheck と test（定義の hash・版の互換）。`packages/agent-runtime`・`packages/agent-plugins` は、在れば typecheck と test を足す | 実 agent の plugin の結合 |
 
@@ -23,6 +23,19 @@
 - SDK の型は `.github/ci/jai-agent-sdk.d.ts`（合成。center の src が読む項目だけから書いた物）で埋める。**center の job が通っても、実 SDK の型・起動に合う事の証拠にはならない。**
 - center が SDK を依存に持たなくなれば、写しを変えずに `npm run typecheck` を流す（`prepare.mjs` が見分ける）。その後は、合成の型と境界の処理を消してよい。
 - 実 SDK の typecheck・binary・会話の起動、署名、既存の版からの更新は、今までどおり認可済みの環境で行う（`docs/ops/release.md`・`docs/ops/jai-setup.md`）。
+
+## 流していない test（center）
+
+公開の Linux の runner で成り立たない物は、`.github/ci/center-test.mjs` が名前と理由を log に出して外す。**合格ではなく、未検証。** macOS で流す（`packages/center` で `npm test`。release の前の test は `docs/ops/release.md` の 3 節）。
+
+| test（`packages/center/test/`） | 理由 |
+| --- | --- |
+| `daemon-smoke*.test.ts`・`rc-orphan.test.ts`・`headless-start.test.ts`・`temp-daemon.test.ts` | 本物の center を起こす。center は state の排他に macOS の `O_EXLOCK` を使い、効かない OS では起動を断る（`src/state-lock.ts`） |
+| `temp-refs.test.ts` の「selfCheck: …」 | 一時チャットの壁（`sandbox-exec`）が macOS だけ |
+| `temp-gate.test.ts` の「配る形: compile した binary が作れる」 | Bun の binary は非公開の SDK を要る。center が SDK を依存に持たなくなれば、自動で流れる |
+
+- このほかに、test が自分で飛ばす macOS だけの物（`temp-sandbox.test.ts` の 7 件、`state-lock.test.ts` の 3 件）も Linux では流れない。
+- 前提が変わった時（Linux で排他が効く、外す test の名前や組の分け方が変わる）は job が落ちる。一覧とこの表を直す。
 
 ## 手元で流す
 
