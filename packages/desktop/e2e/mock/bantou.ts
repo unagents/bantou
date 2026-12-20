@@ -177,6 +177,8 @@ export class MockBantou {
     { name: "old1", connected: true, state: "unsupported", version: "2.3.0", agents: null },
   ];
   remoteSelections: Record<string, { server: string; pluginId: string; modelId: string; state: string; message: string | null }[]> = {};
+  /** When set, `remoteAgentServers` fails with this message. */
+  remoteServersError: string | null = null;
   /** When set, `setRemoteAgent` fails with this message. */
   remoteSetError: string | null = null;
   /** What each `setRemoteAgent` carried. */
@@ -996,6 +998,7 @@ export class MockBantou {
         return { rcStatus: (await this.centerTool("rc_list")).map((r: Record<string, unknown>) => ({ lastError: null, ...r })) };
       case "RemoteAgentServers":
         if (!this.remoteAgentServers) throw new MockGqlError('Cannot query field "remoteAgentServers" on type "Query".', "GRAPHQL_VALIDATION_FAILED");
+        if (this.remoteServersError) throw new MockGqlError(this.remoteServersError, "INTERNAL");
         return { remoteAgentServers: { brokerError: null, servers: structuredClone(this.remoteAgentServers) } };
       case "SessionRemoteAgents":
         if (!this.remoteAgentServers) throw new MockGqlError('Cannot query field "remoteAgents" on type "Session".', "GRAPHQL_VALIDATION_FAILED");

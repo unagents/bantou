@@ -43,8 +43,10 @@ export const removeRemoteAgent = async (session: string, server: string) =>
 export const REMOTE_STATE_TEXT: Record<RemoteAgentState, string> = {
   usable: "使える",
   unreachable: "応答なし",
-  "unsupported-server": "古い server で非対応",
+  "unsupported-server": "非対応",
   "unknown-plugin": "エージェントが無い",
   "unknown-model": "モデルが無い",
 };
+/** The label of a state; a state this screen does not know (a newer Center) shows as it is, the Center's `message` follows. */
+export const remoteStateText = (state: string): string => (REMOTE_STATE_TEXT as Record<string, string>)[state] ?? state;
 export const REMOTE_BLOCKED_NOTE = "この server への起動は止まります";

@@ -2,7 +2,7 @@
 // #43: the agent + model a session runs on a remote server. Apart from the local agent / model above: its own heading and note.
 // Pick a server (only those the session may use) -> pick from that server's own list (no free input) -> save. Not shown on an older center.
 import { getSessionSettings } from "../api";
-import { fetchRemoteAgentServers, fetchSessionRemoteAgents, removeRemoteAgent, REMOTE_BLOCKED_NOTE, REMOTE_STATE_TEXT, setRemoteAgent, type RemoteAgentSelection, type RemoteAgentServer } from "../api/remote-agents";
+import { fetchRemoteAgentServers, fetchSessionRemoteAgents, removeRemoteAgent, REMOTE_BLOCKED_NOTE, remoteStateText, setRemoteAgent, type RemoteAgentSelection, type RemoteAgentServer } from "../api/remote-agents";
 import type { PickerAgent } from "./AgentModelPicker.vue";
 import type { Session } from "../types";
 
@@ -127,8 +127,8 @@ async function remove(sv: string) {
           <li v-for="s in saved" :key="s.server" class="flex flex-wrap items-center gap-2 text-sm" :data-testid="`settings-remote-agent-row-${s.server}`">
             <span class="min-w-0 flex-1">
               <span class="font-medium">{{ s.server }}</span>: {{ s.pluginId }} / {{ s.modelId }}
-              <span :class="s.state === 'usable' ? 'text-cork-muted' : 'text-cork-warning-text'" class="text-xs" :data-testid="`settings-remote-agent-state-${s.server}`">
-                （{{ REMOTE_STATE_TEXT[s.state] }}{{ s.state !== "usable" && s.message ? `: ${plainReason(s.message)}` : "" }}）
+              <span :class="s.state === 'usable' ? 'text-cork-muted' : 'text-cork-warning-text'" class="text-xs break-words" :data-testid="`settings-remote-agent-state-${s.server}`">
+                （{{ remoteStateText(s.state) }}{{ s.state !== "usable" && s.message ? `: ${plainReason(s.message)}` : "" }}）
               </span>
               <span v-if="s.state !== 'usable'" class="text-cork-warning-text block text-xs" :data-testid="`settings-remote-agent-blocked-${s.server}`">{{ REMOTE_BLOCKED_NOTE }}</span>
             </span>

@@ -65,6 +65,17 @@ export interface Stack {
   setAgents112(on: boolean): void;
   /** The center has the default model (`defaultModelId`, `defaultModelUsable`, `agents.models`). false (default) = a center before it: each is a validation error. Needs `setAgents112`. */
   setAgentsModel(on: boolean): void;
+  /** #43: the remote agent servers (`remoteAgentServers`; null = an older center without it, the default) and the saved selections per session. */
+  remote: {
+    servers: Record<string, unknown>[] | null;
+    selections: Record<string, Record<string, unknown>[]>;
+    /** `setRemoteAgent` fails with this message while set. */
+    setError: string | null;
+    /** `remoteAgentServers` fails (the center cannot be reached) with this message while set. */
+    serversError: string | null;
+    /** What each `setRemoteAgent` carried. */
+    setRequests: Record<string, unknown>[];
+  };
   /** The add / update / setDefault requests: how long they take (ms), and one refusal for the next of them (`agentCode` = extensions.agentCode). */
   setAgentOp(o: { delayMs?: number; failNext?: string | null; agentCode?: string | null }): void;
   /** 0.1.111: what `submitAgentCredential` answers (ok false + reason = the center's refusal). The pasted value is never kept (its length is). */
@@ -148,6 +159,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
   let agentsV2 = false;
   let agents112 = false;
   let agentsModel = false;
+  const remote: Stack["remote"] = { servers: null, selections: {}, setError: null, serversError: null, setRequests: [] };
   let agentOp: { delayMs: number; failNext: string | null; agentCode: string | null } = { delayMs: 0, failNext: null, agentCode: null };
   let agentCredentialResult: { ok: boolean; reason: string | null } = { ok: true, reason: null };
   let agentCredentialHold = false;
@@ -490,6 +502,25 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
       const reason = asked ? ((center.tools.get("set_model_restart_refusal") as unknown as string | undefined) ?? null) : null;
       return json({ setSessionModel: { name: String(v.name), model, effectiveModel: model, modelRestarted: asked ? reason === null : null, modelRestartReason: reason } }), true;
     }
+    // #43: the remote agent of a session (before `sessions {`: its query has that too)
+    if (/remoteAgentServers\s*\{|remoteAgents\s*\{|setRemoteAgent\(|removeRemoteAgent\(/.test(q)) {
+      const err = (message: string, code = "GRAPHQL_VALIDATION_FAILED") => (res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: null, errors: [{ message, extensions: { code } }] })), true);
+      if (!remote.servers) return err(/remoteAgentServers/.test(q) ? 'Cannot query field "remoteAgentServers" on type "Query".' : 'Cannot query field "remoteAgents" on type "Session".');
+      if (/remoteAgentServers\s*\{/.test(q)) return remote.serversError ? err(remote.serversError, "INTERNAL") : (json({ remoteAgentServers: { brokerError: null, servers: structuredClone(remote.servers) } }), true);
+      if (/setRemoteAgent\(/.test(q)) {
+        remote.setRequests.push({ ...v });
+        if (remote.setError) return err(remote.setError, "OPERATION_FAILED");
+        const sel = { server: String(v.server), pluginId: String(v.pluginId), modelId: String(v.modelId), state: "usable", message: null };
+        const cur = remote.selections[String(v.session)] ?? [];
+        remote.selections[String(v.session)] = [...cur.filter((r) => r.server !== sel.server), sel];
+        return json({ setRemoteAgent: sel }), true;
+      }
+      if (/removeRemoteAgent\(/.test(q)) {
+        remote.selections[String(v.session)] = (remote.selections[String(v.session)] ?? []).filter((r) => r.server !== v.server);
+        return json({ removeRemoteAgent: structuredClone(remote.selections[String(v.session)]) }), true;
+      }
+      return json({ sessions: ((tool("session_list") ?? []) as { name: string }[]).map((x) => ({ name: x.name, remoteAgents: structuredClone(remote.selections[x.name] ?? []) })) }), true;
+    }
     if (/startSessionLogin\(/.test(q)) {
       // W61: `login_url` overrides the URL (a short claude.ai one, or null = claude waits for a code without a URL)
       const set = center.tools.has("login_url");
@@ -696,6 +727,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
       centerSettings = { ...CENTER_BLANK, ...x };
     },
     setAgents112: (on) => { agents112 = on; },
+    remote,
     setAgentsModel: (on) => { agentsModel = on; },
     setAgentOp: (o) => { agentOp = { ...agentOp, ...o }; },
     setNamedAgents: (list) => {
@@ -747,6 +779,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
       agentsV2 = false;
       agents112 = false;
       agentsModel = false;
+      Object.assign(remote, { servers: null, selections: {}, setError: null, serversError: null, setRequests: [] });
       agentOp = { delayMs: 0, failNext: null, agentCode: null };
       agentCredentialResult = { ok: true, reason: null };
       agentCredentialHold = false;
