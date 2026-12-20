@@ -153,7 +153,7 @@ async function remove(sv: string) {
   try {
     const rest = await removeRemoteAgent(props.name, sv);
     saved.value = Array.isArray(rest) ? rest : saved.value.filter((x) => x.server !== sv);
-    done.value = `${sv} の選択を消した`;
+    done.value = sv === "" ? "名前が読めない設定を消した" : `${sv} の選択を消した`;
     emit("updated");
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e);
@@ -172,14 +172,18 @@ async function remove(sv: string) {
         <p v-if="brokerError" class="text-cork-warning-text text-xs" data-testid="settings-remote-agent-broker-error">{{ brokerError }}</p>
         <ul v-if="saved.length" class="flex flex-col gap-1" data-testid="settings-remote-agent-list">
           <li v-for="s in saved" :key="s.server" class="flex flex-wrap items-center gap-2 text-sm" :data-testid="`settings-remote-agent-row-${s.server}`">
-            <span class="min-w-0 flex-1">
+            <span v-if="s.server === ''" class="min-w-0 flex-1" :data-testid="`settings-remote-agent-nameless`">
+              <span class="font-medium">Server の名前が読めない設定</span>
+              <span class="text-cork-warning-text block text-xs break-words" data-testid="settings-remote-agent-state-">{{ remoteStateText("unreadable") }}</span>
+            </span>
+            <span v-else class="min-w-0 flex-1">
               <span class="font-medium">{{ s.server }}</span>: {{ s.pluginId }} / {{ s.modelId }}
               <span :class="s.state === 'usable' ? 'text-cork-muted' : 'text-cork-warning-text'" class="text-xs break-words" :data-testid="`settings-remote-agent-state-${s.server}`">
                 （{{ remoteStateText(s.state) }}{{ s.state !== "usable" && s.message ? `: ${plainReason(s.message)}` : "" }}）
               </span>
               <span v-if="s.state !== 'usable' && s.state !== 'checking'" class="text-cork-warning-text block text-xs" :data-testid="`settings-remote-agent-blocked-${s.server}`">{{ REMOTE_BLOCKED_NOTE }}</span>
             </span>
-            <UButton size="xs" color="neutral" variant="subtle" label="消す" :disabled="disabled || busy" :aria-label="`${s.server} の選択を消す`" :data-testid="`settings-remote-agent-remove-${s.server}`" @click="remove(s.server)" />
+            <UButton size="xs" color="neutral" variant="subtle" label="消す" :disabled="disabled || busy" :aria-label="s.server === '' ? '名前が読めない設定を消す' : `${s.server} の選択を消す`" :data-testid="`settings-remote-agent-remove-${s.server}`" @click="remove(s.server)" />
           </li>
         </ul>
         <p v-else-if="servers !== null" class="text-cork-muted text-xs" data-testid="settings-remote-agent-none">未設定: 今までどおり（Claude）で動く</p>

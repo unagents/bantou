@@ -3,7 +3,7 @@
 import { graphql } from "./graphql";
 import { isSchemaRejection } from "./session-changes-util";
 
-export type RemoteAgentState = "usable" | "unreachable" | "unsupported-server" | "unknown-plugin" | "unknown-model" | "out-of-scope" | "checking";
+export type RemoteAgentState = "usable" | "unreachable" | "unsupported-server" | "unknown-plugin" | "unknown-model" | "out-of-scope" | "checking" | "unreadable";
 export interface RemoteAgentModel { modelId: string; label: string }
 export interface RemoteAgentPlugin { pluginId: string; models: RemoteAgentModel[]; defaultModelId: string | null }
 export interface RemoteAgentServer { name: string; connected: boolean; state: "known" | "unsupported" | "checking" | "unknown"; version: string | null; agents: RemoteAgentPlugin[] | null; message?: string | null }
@@ -48,6 +48,7 @@ export const REMOTE_STATE_TEXT: Record<RemoteAgentState, string> = {
   "unknown-model": "モデルが無い",
   "out-of-scope": "この session の範囲の外",
   checking: "確かめています",
+  unreadable: "保存した設定を読めません。選び直すか、消してください",
 };
 /** The label of a state; a state this screen does not know (a newer Center) shows as it is, the Center's `message` follows. */
 export const remoteStateText = (state: string): string => (REMOTE_STATE_TEXT as Record<string, string>)[state] ?? state;
