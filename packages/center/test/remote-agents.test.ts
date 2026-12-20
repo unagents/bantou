@@ -361,15 +361,22 @@ function fakeClock() {
 const flush = async (): Promise<void> => {
   for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
 };
-const until = async (what: string, ok: () => boolean): Promise<void> => {
-  for (let i = 0; i < 2_000 && !ok(); i++) await new Promise((r) => setImmediate(r));
-  assert.ok(ok(), `待っても起きない: ${what}`);
+/** 条件が満ちるまで待つ。上限は本物の時計で数秒（遅い disk・混んだ CPU でも足りる。偽の時計は使わない）。過ぎたら待った物と今の状態を出して落とす。 */
+const UNTIL_MS = 10_000;
+const until = async (what: string, ok: () => boolean, state?: () => string): Promise<void> => {
+  const start = Date.now();
+  let turns = 0;
+  while (!ok()) {
+    if (Date.now() - start > UNTIL_MS) assert.fail(`待っても起きない: ${what}（実時間 ${Date.now() - start} ms・${turns} 回待った${state ? `・今の状態: ${state()}` : ""}）`);
+    // 溜まった続きは setImmediate で流れる。本物の I/O を待つ間は CPU を占めないよう、時々 1 ms 休む。
+    await new Promise((r) => (++turns % 100 === 0 ? setTimeout(r, 1) : setImmediate(r)));
+  }
 };
 /** 時計を進めずに済む事（黙っている server を待っていない事）。 */
 const now = async <T>(what: string, p: Promise<T>): Promise<T> => {
   let done = false;
   void p.then(() => (done = true), () => (done = true));
-  await until(what, () => done);
+  await until(what, () => done, () => "答えがまだ来ていない");
   return p;
 };
 
