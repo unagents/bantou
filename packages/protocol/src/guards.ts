@@ -117,15 +117,21 @@ export type LaunchClassification =
 /**
  * Read a message as a launch. A launch whose other fields are fine and that has `agentSelection` in an invalid shape / version / with `model` or `workerArgs`
  * is `invalid-selection` (the server answers the parent `parentId` with a failure and `reason`; it never runs it as an old launch).
- * Anything that is not a launch by the 2.4.0 rules is `not-launch`, as before.
+ * With `agentSelection`, only the presence of `model` / `workerArgs` counts: a value in a bad shape is `invalid-selection` too, so the parent gets the answer.
+ * Anything else that is not a launch by the 2.4.0 rules is `not-launch`, as before.
  */
 export function classifyLaunch(v: unknown): LaunchClassification {
-  if (!hasLaunchBase(v)) return { kind: "not-launch" };
-  if (!Object.hasOwn(v, "agentSelection")) return { kind: "launch", message: v as unknown as LaunchMessage };
-  const parentId = v["parent-id"] as string;
-  const sel = parseAgentSelection(v.agentSelection);
-  if (!sel.ok) return { kind: "invalid-selection", parentId, reason: sel.reason };
-  if (v.model !== undefined || v.workerArgs !== undefined) return { kind: "invalid-selection", parentId, reason: "legacy-conflict" };
+  if (!isRecord(v) || !isBase(v, "invoke", "launch") || !nonEmpty(v["parent-id"])) return { kind: "not-launch" };
+  const parentId = v["parent-id"];
+  const selected = Object.hasOwn(v, "agentSelection");
+  const legacy = v.model !== undefined || v.workerArgs !== undefined;
+  // before hasLaunchBase: it drops a launch whose model / workerArgs has a bad shape
+  if (!(selected && legacy) && !hasLaunchBase(v)) return { kind: "not-launch" };
+  if (selected) {
+    const sel = parseAgentSelection(v.agentSelection);
+    if (!sel.ok) return { kind: "invalid-selection", parentId, reason: sel.reason };
+    if (legacy) return { kind: "invalid-selection", parentId, reason: "legacy-conflict" };
+  }
   return { kind: "launch", message: v as unknown as LaunchMessage };
 }
 
@@ -278,26 +284,40 @@ export function parseCenterInfoRequest(text: string): CenterInfoRequest | undefi
   }
 }
 
-/** `workerCapabilities` of server-info (2.5.0). Each id is valid and unique; `defaultModelId` is in `models`; label is 1-200 characters; at most 16 agents and 64 models each. Other keys are refused. */
+/**
+ * `workerCapabilities` of server-info (2.5.0). Each id is valid and unique; `defaultModelId` is in `models`; label is 1-200 characters; at most 16 agents and 200 models each.
+ * A known key in another shape makes the whole value invalid. Other keys are allowed and ignored (a later version may add some):
+ * take the value with readWorkerCapabilities, which leaves them out, before showing or storing it.
+ */
 export function isWorkerCapabilities(v: unknown): v is WorkerCapabilities {
   if (!isRecord(v) || v.launchSchemaVersion !== 1 || !Array.isArray(v.agents) || v.agents.length > CAPABILITY_MAX_AGENTS) return false;
-  if (!Object.keys(v).every((k) => k === "launchSchemaVersion" || k === "agents")) return false;
   const seen = new Set<string>();
   for (const a of v.agents) {
-    if (!isRecord(a) || !Object.keys(a).every((k) => k === "pluginId" || k === "models" || k === "defaultModelId")) return false;
-    if (!isValidPluginId(a.pluginId) || seen.has(a.pluginId)) return false;
+    if (!isRecord(a) || !isValidPluginId(a.pluginId) || seen.has(a.pluginId)) return false;
     seen.add(a.pluginId);
     if (!Array.isArray(a.models) || a.models.length > CAPABILITY_MAX_MODELS) return false;
     const ids = new Set<string>();
     for (const m of a.models) {
-      if (!isRecord(m) || !Object.keys(m).every((k) => k === "modelId" || k === "label")) return false;
-      if (!isValidModelId(m.modelId) || ids.has(m.modelId)) return false;
+      if (!isRecord(m) || !isValidModelId(m.modelId) || ids.has(m.modelId)) return false;
       ids.add(m.modelId);
       if (!nonEmpty(m.label) || m.label.length > CAPABILITY_LABEL_MAX_LENGTH) return false;
     }
     if (a.defaultModelId !== undefined && !(typeof a.defaultModelId === "string" && ids.has(a.defaultModelId))) return false;
   }
   return true;
+}
+
+/** Copy of the known keys of `workerCapabilities` (2.5.0); `undefined` when isWorkerCapabilities is false. Keys this version does not know are left out at every level. */
+export function readWorkerCapabilities(v: unknown): WorkerCapabilities | undefined {
+  if (!isWorkerCapabilities(v)) return undefined;
+  return {
+    launchSchemaVersion: 1,
+    agents: v.agents.map((a) => ({
+      pluginId: a.pluginId,
+      models: a.models.map((m) => ({ modelId: m.modelId, label: m.label })),
+      ...(a.defaultModelId !== undefined ? { defaultModelId: a.defaultModelId } : {}),
+    })),
+  };
 }
 
 /** Result of checkAgentSelection. `unsupported-server` is judged by the sender only and never goes on the wire. */
@@ -307,8 +327,8 @@ export type AgentSelectionCheck =
 
 /**
  * Can this selection be sent to / run by the server with these capabilities? The Center calls it before sending (with the server-info's
- * `workerCapabilities`), the Server calls it on receipt (with its own). `capabilities` absent or malformed (a server older than 2.5.0)
- * = `unsupported-server`: do not send. Never rewrite an explicit selection into an old launch (`model`); only a launch without selection is sent as before.
+ * `workerCapabilities`), the Server calls it on receipt (with its own). `capabilities` absent or malformed
+ * = `unsupported-server`: do not send (judge by this, not by the server's version). Never rewrite an explicit selection into an old launch (`model`); only a launch without selection is sent as before.
  * `unknown-plugin`: pluginId is not in `agents` (the list has only usable agents). `unknown-model`: modelId is not in that agent's `models`.
  */
 export function checkAgentSelection(capabilities: unknown, selection: AgentSelection): AgentSelectionCheck {
