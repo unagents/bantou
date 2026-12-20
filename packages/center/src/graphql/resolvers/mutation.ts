@@ -10,8 +10,14 @@ import { AGENT_OPTION_MAX_LENGTH, MODEL_MAX_LENGTH, SESSION_NAME } from "../../s
 import type { GraphqlContext } from "../context.js";
 import { AGENT_GONE, checkExecutable, isKind } from "../../named-agents.js";
 import { namedAgentView } from "./query.js";
+import { DefaultAgentError, DefaultModelError } from "../../named-agents.js";
+import { modelForCreate, modelForUpdate } from "../../agent-model-input.js";
 
-const opFailed = (e: unknown): GraphQLError => new GraphQLError(e instanceof Error ? e.message : String(e), { extensions: { code: "OPERATION_FAILED" } });
+/** 失敗は OPERATION_FAILED のまま（古い画面の為）。定義の失敗は extensions.agentCode に code（model_required / unknown_model / wrong_plugin / catalog_unavailable / default_required）を付ける。 */
+const opFailed = (e: unknown): GraphQLError => {
+  const agentCode = e instanceof DefaultModelError || e instanceof DefaultAgentError ? e.code : undefined;
+  return new GraphQLError(e instanceof Error ? e.message : String(e), { extensions: { code: "OPERATION_FAILED", ...(agentCode ? { agentCode } : {}) } });
+};
 
 /**
  * Mutation の resolver（schema-mutation.ts の field と 1 対 1。設計書 2.3 / 3 節）。
@@ -80,7 +86,7 @@ export const mutationResolvers: Record<string, Resolver> = {
     const store = services.namedAgents;
     if (!store) throw opFailed(new Error("名前つきの agent を扱えない center"));
     try {
-      const a = await store.create({ name: String(args.name), kind: String(args.kind), path: args.path == null ? null : String(args.path), color: args.color == null ? null : String(args.color) });
+      const a = await store.create({ name: String(args.name), kind: String(args.kind), path: args.path == null ? null : String(args.path), color: args.color == null ? null : String(args.color), defaultModelId: modelForCreate(String(args.kind), args) });
       services.agentAuth?.notify(a.id);
       void services.agentAuth?.check(a.id, false);
       return namedAgentView(a, [], await store.versionOf(a), services.agentAuth?.statusOf(a.id));
@@ -91,7 +97,9 @@ export const mutationResolvers: Record<string, Resolver> = {
     if (!store) throw opFailed(new Error("名前つきの agent を扱えない center"));
     try {
       if (services.agentLogin?.hasActiveAttempt(String(args.id))) throw new Error("ログインの途中。終えるかやめてから名前や path を替える");
-      const a = await store.update(String(args.id), { name: args.name == null ? null : String(args.name), path: args.path == null ? null : String(args.path), clearPath: args.clearPath === true, color: args.color == null ? null : String(args.color) });
+      const cur = await store.get(String(args.id));
+      const defaultModelId = cur ? modelForUpdate(cur.kind, cur.defaultModelId, args) : undefined;
+      const a = await store.update(String(args.id), { name: args.name == null ? null : String(args.name), path: args.path == null ? null : String(args.path), clearPath: args.clearPath === true, color: args.color == null ? null : String(args.color), ...(defaultModelId !== undefined ? { defaultModelId } : {}) });
       if (args.path != null || args.clearPath === true) { services.agentLogin?.forgetAgentLoginCheck?.(a.id); services.agentAuth?.invalidate(a.id); }
       services.agentAuth?.notify(a.id);
       // path を変えた時は版の覚えが別の key になり取り直す。sessions は「次の起動から新しい実行 file を使う」session（動いている物は起こし直さない）

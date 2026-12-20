@@ -23,7 +23,7 @@
  */
 import { truncateLarge, type NormalizedOutput, type UnsequencedEvent } from "../../conversation/normalize.js";
 import type { ConversationEventBody, PartialEvent } from "../../conversation/types.js";
-import type { JaiEvent } from "@jai-tools/agent-sdk";
+import type { JaiEvent } from "./sdk-types.js";
 import { createThinkSplitter, type ThinkPiece, type ThinkSplitter } from "./think-split.js";
 
 const NOTICE_TEXT_MAX = 512;

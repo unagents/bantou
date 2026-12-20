@@ -1,5 +1,5 @@
 // package.json は静的に import する（bun build --compile の binary は実行時に package.json を読めない。bundle に入れる）。
-// tsc の emit は dist/ に平らに出る（dist/../package.json = 同じ package）。
+// tsc は型検査だけ（noEmit）。center の実行は tsx か bun build --compile の binary で、dist は作らない。
 import pkg from "../package.json" with { type: "json" };
 
 /**
