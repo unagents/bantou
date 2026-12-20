@@ -55,6 +55,8 @@ export const WEB_ALLOWED_MUTATIONS: readonly string[] = [
   "answerAsk",
   // L4: the permission mode of a session (the user's decision: the web does the same as the desktop)
   "setPermissionMode",
+  // decision D127: the settings screen's per-agent items (`setSessionAgentOption`). The center accepts only a key the agent's descriptor lists (today none: `model` has its own mutation), a value within length / no control chars / the listed choices, and it takes effect at the next launch. Not stronger than setPermissionMode or updateSessionSettings
+  "setSessionAgentOption",
   // the temporary chat (design temp-chat.md): open / close the sub cap of a session (its conversation key is `<name>#temp`)
   "openTempChat",
   "closeTempChat",
