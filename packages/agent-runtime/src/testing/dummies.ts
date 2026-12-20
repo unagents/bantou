@@ -1,6 +1,6 @@
 /** 契約 test 用のダミー 3 種（CLI 型・in-process SDK 型・native SDK 型）と、test 用の deps。本番の入口からは読まない。 */
 import { AgentRuntimeError } from "../errors.ts";
-import type { AgentDeps, AgentHandle, AgentInstance, AgentPlugin, HandleCapabilities, RunInput, RunRequest } from "../contract.ts";
+import type { AgentDeps, AgentHandle, AgentInstance, AgentPlugin, HandleCapabilities, RunInput, RunRequest, SendReceipt } from "../contract.ts";
 import type { RuntimeEvent } from "../events.ts";
 import type { AgentManifest, AgentTransport } from "../manifest.ts";
 
@@ -31,10 +31,13 @@ function simpleHandle(req: RunRequest, signal: AbortSignal, deps: AgentDeps): Ag
   let wake: (() => void) | null = null;
   let closed = false;
   const push = (e: RuntimeEvent) => { q.push(e); wake?.(); wake = null; };
+  // "hold..." の発言は turn が終わらない（interrupt の test 用）
+  let inTurn = false;
   const reply = (input: RunInput) => {
     // 添付は path と image を notice で知らせる（test が見る）
     if (input.attachments?.length) push({ kind: "notice", level: "info", code: "attachments", text: input.attachments.map((a) => `${a.ref.id}|${a.path}|${a.image}`).join(",") });
     push({ kind: "assistant_block", messageId: "m", index: 0, block: "text", text: `echo:${input.text}` });
+    if (input.text.startsWith("hold")) { inTurn = true; return; }
     push({ kind: "turn_end", result: "success" });
   };
   let permissionMode = req.permissionPolicy.mode;
@@ -61,8 +64,8 @@ function simpleHandle(req: RunRequest, signal: AbortSignal, deps: AgentDeps): Ag
     }, () => undefined);
   }
   if (req.mode === "interactive") push({ kind: "provider_session", id: req.resumeRef ?? "dummy-session", prev: null });
-  reply(req.input);
-  if (req.input.text.startsWith("ask:")) ask(req.input.text);
+  if (req.mode === "interactive") push({ kind: "status", state: "idle" }); // 起動が済んだ（ready）
+  if (req.mode === "worker") { reply(req.input); if (req.input.text.startsWith("ask:")) ask(req.input.text); }
   if (req.mode === "worker") {
     req.hooks?.onRawLine?.("raw");
     req.hooks?.onExit?.();
@@ -80,8 +83,15 @@ function simpleHandle(req: RunRequest, signal: AbortSignal, deps: AgentDeps): Ag
         await new Promise<void>((r) => (wake = r));
       }
     })(),
-    async send(i) { reply(i); if (i.text.startsWith("ask:")) ask(i.text); },
-    async interrupt() { push({ kind: "turn_end", result: "interrupted" }); },
+    async send(i): Promise<SendReceipt> {
+      if (closed) return { accepted: false, code: "crashed", reason: "closed" };
+      reply(i); if (i.text.startsWith("ask:")) ask(i.text);
+      return { accepted: true, queued: false };
+    },
+    async interrupt() {
+      if (!inTurn) throw new AgentRuntimeError("not_running", "no turn to interrupt");
+      inTurn = false; push({ kind: "turn_end", result: "interrupted" });
+    },
     async setModel() { throw new AgentRuntimeError("unsupported_operation", "setModel is not supported"); },
     // 次の turn から効く（効いた値は次の応答の notice に出す）
     async setPermissionMode(mode) { permissionMode = mode; push({ kind: "status", state: "idle", permissionMode }); },
@@ -106,6 +116,47 @@ export const dummySdk = (): AgentPlugin =>
     capabilities: { ...dummyCapabilities, setPermissionMode: false },
     setPermissionMode: async () => { throw new AgentRuntimeError("unsupported_operation", "setPermissionMode is not supported"); },
   }));
+/** 後で始まる型（JAI 型）: accepted はすぐ返し、started は少し後に ok:true で決着する。 */
+export const dummyLateStart = (): AgentPlugin =>
+  plugin("dummy-late", "cli", (h) => ({
+    ...h,
+    async send(i) {
+      const r = await h.send(i);
+      return r.accepted ? { ...r, started: new Promise<{ ok: true }>((res) => setTimeout(() => res({ ok: true }), 15)) } : r;
+    },
+  }));
+/** 始まらない型: accepted の後、started が ok:false で決着する。plugin が notice（turn_start_failed）と status: idle を出す。 */
+export const dummyNeverStart = (): AgentPlugin =>
+  plugin("dummy-never", "cli", (h) => {
+    const q: RuntimeEvent[] = [];
+    let wake: (() => void) | null = null;
+    return {
+      ...h,
+      events: (async function* () {
+        const it = h.events[Symbol.asyncIterator]();
+        let pending = it.next();
+        while (true) {
+          if (q.length) { yield q.shift()!; continue; }
+          const r = await Promise.race([pending, new Promise<"w">((res) => { wake = () => res("w"); })]);
+          if (r === "w") continue;
+          if (r.done) return;
+          pending = it.next();
+          yield r.value;
+          if (r.value.kind === "run_end") return;
+        }
+      })(),
+      async send(i) {
+        const r = await h.send(i);
+        if (!r.accepted) return r;
+        const started = new Promise<{ ok: false; code: "crashed"; reason: string }>((res) => setTimeout(() => {
+          q.push({ kind: "notice", level: "error", code: "turn_start_failed", text: "turn did not start" }, { kind: "status", state: "idle" });
+          wake?.();
+          res({ ok: false, code: "crashed", reason: "turn did not start" });
+        }, 10));
+        return { ...r, started };
+      },
+    };
+  });
 /** native SDK 型: close が非同期で遅く、plugin が終端を出し忘れ・二重に出す、悪い実装でも runtime の包みが守る事を見る。 */
 export const dummyNative = (): AgentPlugin =>
   plugin("dummy-native", "native-sdk", (h) => ({
@@ -153,7 +204,7 @@ export function misbehavingPlugin(id: string, kind: Misbehavior, opts: { count?:
   const handle = (): AgentHandle => ({
     capabilities: dummyCapabilities,
     events: events(),
-    async send() { stats.sends++; if (kind === "send-throw") throw new Error("send boom"); },
+    async send() { stats.sends++; if (kind === "send-throw") throw new Error("send boom"); return { accepted: true, queued: false }; },
     async interrupt() { if (kind === "interrupt-throw") throw new Error("interrupt boom"); },
     async setModel() { throw new AgentRuntimeError("unsupported_operation", "setModel is not supported"); },
     async setPermissionMode() { throw new AgentRuntimeError("unsupported_operation", "setPermissionMode is not supported"); },
