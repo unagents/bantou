@@ -98,12 +98,25 @@ export interface LaunchInput {
 }
 
 /**
- * server-info の答えの控え。この Center が知っている項目だけを持つ（workerCapabilities は既知の key の写し）。
+ * server-info の答え。この Center が知っている項目だけを持つ（workerCapabilities は既知の key の写し）。
  * capabilitiesUnreadable = 能力の通知は在ったが、この Center では読めない（知らない launchSchemaVersion・既知の key の形が違う）。通知が無い時は付かない。
  */
 export interface KnownServerInfo extends ServerInfoReply {
   capabilitiesUnreadable?: true;
 }
+
+/** server の名前が今指す相手（broker の登録の id）。ok:false の why = 決まらない本当の訳（利用者に出す文の一部）。 */
+export type ServerPeer = { ok: true; peerId: string } | { ok: false; why: string };
+/** server-info を今聞いた結果。peerId = 聞いた相手で、答えた相手（答えは、聞いた相手の id からの物だけを受ける）。why = 答えを得られない本当の訳。 */
+export type ServerAnswer = { ok: true; peerId: string; info: KnownServerInfo } | { ok: false; why: string };
+
+/** 時計（テストで差し替える）。 */
+export interface LinkClock {
+  now(): number;
+  setTimeout(fn: () => void, ms: number): unknown;
+  clearTimeout(timer: unknown): void;
+}
+const REAL_CLOCK: LinkClock = { now: Date.now, setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (t) => clearTimeout(t as NodeJS.Timeout) };
 
 /** reply の入力。 */
 export interface ReplyInput {
@@ -126,7 +139,8 @@ export interface ServerLink {
    * （繋がるまで remote の送受信は出来ない）。close で繋ぎ直しを止める。
    */
   connectKeeping(): Promise<void>;
-  launch(server: string, input: LaunchInput): Promise<void>;
+  /** peerId を渡すと、その id の相手だけに送る（名前から引き直さない。送るまで待ちを挟まない）。居なければ broker の not found が投げられる。 */
+  launch(server: string, input: LaunchInput, peerId?: string): Promise<void>;
   stop(server: string, parentId: string): Promise<void>;
   reply(server: string, input: ReplyInput): Promise<void>;
   /** server-info を送る（答えは onMessage で受け、serverVersionOf に控える）。 */
@@ -139,17 +153,22 @@ export interface ServerLink {
   onCenterInfoRequest(fn: (from: string) => void): void;
   /** server-info の答えで控えた、server（名前）の npm bantou の版。未取得は undefined。 */
   serverVersionOf(server: string): string | undefined;
-  /** server-info の答えの控え（未取得は undefined）。 */
+  /** server-info の答えの控え（未取得は undefined）。能力（workerCapabilities）は控えない（古い能力で照らさせない）。 */
   serverInfoOf(server: string): KnownServerInfo | undefined;
   /**
-   * server-info を今送って、**その答え**を返す（控えで済ませない）。送れない・時間切れ・broker に居ない時は undefined（古い控えは返さず、控えの能力も捨てる）。
+   * server-info を**必ず今**送って、聞いた相手（broker の登録の id）からの答えだけを返す（起動の直前・保存の照合。控え・表示の為の問いの答えで済ませない）。
+   * 投げない。送れない・時間切れ・broker に居ない・どの相手か決まらない時は ok:false と訳。
    */
-  freshServerInfo(server: string, timeoutMs?: number): Promise<KnownServerInfo | undefined>;
+  freshServerInfo(server: string, timeoutMs?: number): Promise<ServerAnswer>;
+  /** server の名前が今指す相手（投げない）。照らした後に、同じ相手のままかを見る。 */
+  peerOf(server: string): Promise<ServerPeer>;
   /**
-   * 使える Server の一覧と能力（2.5.0）。つながっている server には毎回 server-info を聞く。切れた・答えが無い server の能力は捨てて state=unknown にする（古い値を使わせない）。
+   * 表示の為の能力の一覧（2.5.0）。起動・保存の照合には使わない。servers を渡すとその server だけに聞く。
+   * 同じ相手への同時の問いは 1 つにまとめ、済んだ答えは DISPLAY_KEEP_MS の間は聞き直さない（相手が入れ替われば id が違うので聞く）。
+   * 答えを waitMs（既定 DISPLAY_WAIT_MS）まで待ち、まだの server は待たずに state=checking（前の問いにも答えなかった相手は unknown）で返す。問いは timeoutMs（既定 5 秒）まで裏で続く。
    * 投げない（broker に聞けなければ brokerError に訳）。
    */
-  listCapabilities(timeoutMs?: number): Promise<ServerCapabilityList>;
+  listCapabilities(opts?: { servers?: readonly string[]; waitMs?: number; timeoutMs?: number }): Promise<ServerCapabilityList>;
   /**
    * center が知っている server（broker に居る物と、server-info の控えの在る物）ごとの同時実行数。
    * つながっている server には毎回 server-info を送り（server ごとに並べて）、答えを timeoutMs（既定 5 秒）まで待つ。答えが来なければ控えを使う。
@@ -209,19 +228,23 @@ export interface ServerMaxParallelList {
 /** max-parallel の結果（server の答え）。ok:false は server が断った（error は server の文のまま、maxParallel は変わらない状態）。 */
 export type SetMaxParallelResult = { server: string; maxParallel: MaxParallelState } & ({ ok: true } | { ok: false; error: string });
 
-/** 2.5.0: server の能力の読み。known = 能力の通知が在る / unsupported = 答えは在るが選択を送れない（能力の通知が無い、または通知は在るがこの Center では読めない = unreadable）/ unknown = 今は不明（切れた・答えが無い）。版の番号では判断しない。 */
+/** 2.5.0: server の能力の読み。known = 能力の通知が在る / unsupported = 答えは在るが選択を送れない（能力の通知が無い、または通知は在るがこの Center では読めない = unreadable）/ checking = 聞いている途中 / unknown = 今は不明（切れた・答えが無い）。版の番号では判断しない。 */
 export interface ServerCapabilityEntry {
   name: string;
   connected: boolean;
-  state: "known" | "unsupported" | "unknown";
+  state: "known" | "unsupported" | "checking" | "unknown";
   version: string | null;
   capabilities: WorkerCapabilities | null;
   /** state = unsupported の時だけ: 通知は在るが読めない。 */
   unreadable?: true;
+  /** state = unknown の時だけ: 不明の本当の訳。 */
+  why?: string;
 }
 export interface ServerCapabilityList {
   brokerError: string | null;
   servers: ServerCapabilityEntry[];
+  /** 待ち切れずに返した server が在る時だけ: その問いが全部済んだら解決する。true = 返した物から変わった（もう一度読めば、済んだ答えが出る）。 */
+  later?: Promise<boolean>;
 }
 
 /** 同時実行数の範囲（protocol 2.4.0）。 */
@@ -231,6 +254,10 @@ export const MAX_PARALLEL_MAX = 32;
 export const MAX_PARALLEL_REPLY_TIMEOUT_MS = 15_000;
 /** 読む口で server-info の答えを待つ上限。 */
 export const SERVER_INFO_TIMEOUT_MS = 5_000;
+/** 表示の為の照合で、答えを待つ上限。messenger は両側とも 1 秒ごとに受け取るので、生きている server の答えは約 2 秒の内に来る。 */
+export const DISPLAY_WAIT_MS = 2_000;
+/** 表示の為の照合で、済んだ答えを使い回す長さ。 */
+export const DISPLAY_KEEP_MS = 5_000;
 
 /** version 不一致時に messenger が text 先頭へ付ける警告行（JSON を壊すので除く）。 */
 const WARNING_LINE = /^\[agent-messenger warning\][^\n]*\n?/;
@@ -346,8 +373,11 @@ export function createServerLink(opts: {
   brokerUrl?: string;
   /** 繋ぎ直す間隔（既定 30 秒。テスト用）。 */
   retryMs?: number;
+  /** 答えを待つ時計（テスト用）。 */
+  clock?: LinkClock;
 }): ServerLink {
   const { log, name } = opts;
+  const clock = opts.clock ?? REAL_CLOCK;
   const retryMs = opts.retryMs ?? CONNECT_RETRY_MS;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   const clientFactory = opts.clientFactory ?? ((n: string): LinkClient => createClient(n, log, opts.brokerUrl));
@@ -357,23 +387,18 @@ export function createServerLink(opts: {
   const versions = new Map<string, string>();
   const infos = new Map<string, KnownServerInfo>();
   const infoWaiters = new Map<string, Set<() => void>>();
-  /** server-info の答えを受けた回数（freshServerInfo が「問い合わせの後の答えか」を見分ける）。 */
-  const infoSeq = new Map<string, number>();
-  /** 答えが無い・切れた server の控えから能力を捨てる（古い能力で起動の照合をさせない）。他の項目（版・maxParallel）は残す。 */
-  const dropCapabilities = (server: string): void => {
-    const cur = infos.get(server);
-    if (cur?.workerCapabilities !== undefined || cur?.capabilitiesUnreadable) {
-      const { workerCapabilities: _drop, capabilitiesUnreadable: _unreadable, ...rest } = cur;
-      infos.set(server, rest);
-    }
-  };
+  /** 聞いた相手の id ごとの、server-info の答えを待つ物（freshServerInfo・listCapabilities。同じ名前の別の登録の答えを受けない）。 */
+  const answerWaiters = new Map<string, Set<(v: KnownServerInfo | undefined) => void>>();
+  /** 表示の為の照合（相手の id ごと）: 済んだ答えと、今の問い。起動の直前・保存の照合はここから読まない（聞いた答えを置くだけ）。 */
+  const answered = new Map<string, { at: number; answer: ServerAnswer }>();
+  const asking = new Map<string, Promise<ServerAnswer>>();
   /** max-parallel の答えを待つ物。key は `<server>\0<requestId>`。 */
   const mpWaiters = new Map<string, Set<(r: SetMaxParallelResult) => void>>();
   const mpKey = (server: string, requestId: string): string => `${server}\0${requestId}`;
   /** waiters[key] に fn を足し、timeoutMs で外す。fn が呼ばれたら resolve。時間切れは undefined。 */
   const waitFor = <T>(map: Map<string, Set<(v: T) => void>>, key: string, timeoutMs: number): { promise: Promise<T | undefined>; cancel: () => void } => {
     let fn!: (v: T) => void;
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let timer: unknown;
     const promise = new Promise<T | undefined>((resolve) => {
       const drop = (): void => {
         const set = map.get(key);
@@ -381,11 +406,11 @@ export function createServerLink(opts: {
         if (set?.size === 0) map.delete(key);
       };
       fn = (v: T) => {
-        clearTimeout(timer);
+        clock.clearTimeout(timer);
         drop();
         resolve(v);
       };
-      timer = setTimeout(() => {
+      timer = clock.setTimeout(() => {
         drop();
         resolve(undefined);
       }, timeoutMs);
@@ -488,6 +513,66 @@ export function createServerLink(opts: {
     log(`指示送信: to=${server}${to !== server ? `（${to}）` : ""} ${message.callType}/${message.order}`);
   };
 
+  /** broker の表の全部の登録（自分は除く。protocol では絞らない）。聞けない時は error に訳。 */
+  const peersNow = async (): Promise<{ peers: LinkPeer[]; error: null } | { peers: null; error: string }> => {
+    try {
+      const c = clientOrThrow();
+      if (!c.listPeers) return { peers: null, error: "broker に聞けない: broker が peer の列挙に対応していない" };
+      const own = c.peer?.id ?? null;
+      return { peers: (await c.listPeers("all")).filter((p) => p.id !== own), error: null };
+    } catch (e) {
+      return { peers: null, error: `broker に聞けない: ${e instanceof Error ? e.message : String(e)}` };
+    }
+  };
+  /** server の名前が指す相手。名前のまま送る逃げ道は無い（どの相手か決まらなければ ok:false）。 */
+  const locate = (server: string, now: Awaited<ReturnType<typeof peersNow>>): ServerPeer => {
+    if (now.error !== null) return { ok: false, why: now.error };
+    try {
+      const hit = pickPeer(server, now.peers.filter((p) => p.name === server), log);
+      return hit ? { ok: true, peerId: hit.id } : { ok: false, why: "broker（agent-messenger）の表に居ない（止まっている・一時的に外れている・名前が変わった、のどれか）" };
+    } catch (e) {
+      return { ok: false, why: e instanceof Error ? e.message : String(e) };
+    }
+  };
+  /** 解決済みの id の相手だけに送る。名前から引き直さない（client の send の前に待ちを挟まない）。 */
+  const sendToPeer = async (server: string, peerId: string, message: Parameters<typeof body>[0]): Promise<void> => {
+    await clientOrThrow().send(peerId, body(message), "pull", { protocol: MESSENGER_PROTOCOL.protocol, version: MESSENGER_PROTOCOL.version });
+    log(`指示送信: to=${server}（${peerId}） ${message.callType}/${message.order}`);
+  };
+  /** server-info を今 peerId の相手に送り、その id からの答えを待つ。投げない。 */
+  const askPeer = async (server: string, peerId: string, timeoutMs: number): Promise<ServerAnswer> => {
+    const w = waitFor<KnownServerInfo | undefined>(answerWaiters, peerId, timeoutMs);
+    let answer: ServerAnswer;
+    try {
+      await sendToPeer(server, peerId, { protocol: "bantou", callType: "status", order: "server-info" });
+      const info = await w.promise;
+      answer = info ? { ok: true, peerId, info } : { ok: false, why: `server-info の答えが ${Math.round(timeoutMs / 1000)} 秒の内に無い（切れている・時間切れ）` };
+    } catch (e) {
+      w.cancel();
+      answer = { ok: false, why: `server-info を送れない: ${e instanceof Error ? e.message : String(e)}` };
+      log(`server-info: 送れない to=${server} ${answer.why}`);
+    }
+    answered.set(peerId, { at: clock.now(), answer });
+    return answer;
+  };
+  /** 表示の為に 1 つの相手を見る。answer = undefined はまだ（checking）。later = 待ち切れなかった問いの続き（true = 返した物から変わった）。 */
+  const look = async (server: string, peerId: string, waitMs: number, timeoutMs: number): Promise<{ answer?: ServerAnswer; later?: Promise<boolean> }> => {
+    const have = answered.get(peerId);
+    if (have && clock.now() - have.at < DISPLAY_KEEP_MS) return { answer: have.answer };
+    let ask = asking.get(peerId);
+    if (!ask) {
+      ask = askPeer(server, peerId, timeoutMs).finally(() => asking.delete(peerId));
+      asking.set(peerId, ask);
+    }
+    let timer: unknown;
+    const first = await Promise.race([ask, new Promise<undefined>((r) => (timer = clock.setTimeout(() => r(undefined), waitMs)))]);
+    clock.clearTimeout(timer);
+    if (first) return { answer: first };
+    // 前の問いにも答えなかった相手は「確かめ中」に戻さず、不明のまま見せる
+    if (have && !have.answer.ok) return { answer: have.answer, later: ask.then((a) => a.ok) };
+    return { later: ask.then(() => true) };
+  };
+
   /** 1.x の peer へ橋を送る（peers は listPeers の結果。自分は除いてある）。送る前に印を付ける（失敗しても再送しない）。 */
   const bridgeTo = async (c: LinkClient, peers: LinkPeer[]): Promise<void> => {
     const version = opts.bridgeVersion;
@@ -534,19 +619,16 @@ export function createServerLink(opts: {
           const { protocol, callType, order, version, maxParallel: rawMp, workerCapabilities: rawCaps } = parsed;
           const caps = readWorkerCapabilities(rawCaps);
           const unreadable = rawCaps !== undefined && caps === undefined;
-          const info: KnownServerInfo = {
-            protocol, callType, order, version,
-            ...(isMaxParallelState(rawMp) ? { maxParallel: rawMp } : {}),
-            ...(caps !== undefined ? { workerCapabilities: caps } : {}),
-            ...(unreadable ? { capabilitiesUnreadable: true as const } : {}),
-          };
+          const info: KnownServerInfo = { protocol, callType, order, version, ...(isMaxParallelState(rawMp) ? { maxParallel: rawMp } : {}) };
           if (unreadable) log(`server-info: ${m.from_name} の能力の通知を読めない（この Center の知らない版か、形が違う。選択は送らない）`);
           if (rawMp !== undefined && !info.maxParallel) log(`server-info: ${m.from_name} の maxParallel の形が正しくない（未対応として扱う）`);
           versions.set(m.from_name, info.version);
           infos.set(m.from_name, info);
-          infoSeq.set(m.from_name, (infoSeq.get(m.from_name) ?? 0) + 1);
           log(`server-info: ${m.from_name} version=${info.version}${info.maxParallel ? ` maxParallel=${info.maxParallel.effective}` : ""}`);
           for (const w of [...(infoWaiters.get(m.from_name) ?? [])]) w();
+          // 能力は控えず、その相手に聞いた物だけに渡す
+          const answer: KnownServerInfo = { ...info, ...(caps !== undefined ? { workerCapabilities: caps } : {}), ...(unreadable ? { capabilitiesUnreadable: true as const } : {}) };
+          for (const w of m.from_id === undefined ? [] : [...(answerWaiters.get(m.from_id) ?? [])]) w(answer);
           return;
         }
         const mp = parseMaxParallelReply(text);
@@ -593,7 +675,10 @@ export function createServerLink(opts: {
       };
       await attempt();
     },
-    launch: (server, i) => sendTo(server, { protocol: "bantou", callType: "invoke", order: "launch", "parent-id": i.parentId, ...(i.model !== undefined ? { model: i.model } : {}), prompt: i.prompt, ws: i.ws, ...(i.center !== undefined ? { center: i.center } : {}), ...(i.schema !== undefined ? { schema: i.schema } : {}), ...(i.workerArgs !== undefined ? { workerArgs: i.workerArgs } : {}), ...(i.agentSelection !== undefined ? { agentSelection: i.agentSelection } : {}) }),
+    launch(server, i, peerId) {
+      const message: LaunchMessage = { protocol: "bantou", callType: "invoke", order: "launch", "parent-id": i.parentId, ...(i.model !== undefined ? { model: i.model } : {}), prompt: i.prompt, ws: i.ws, ...(i.center !== undefined ? { center: i.center } : {}), ...(i.schema !== undefined ? { schema: i.schema } : {}), ...(i.workerArgs !== undefined ? { workerArgs: i.workerArgs } : {}), ...(i.agentSelection !== undefined ? { agentSelection: i.agentSelection } : {}) };
+      return peerId === undefined ? sendTo(server, message) : sendToPeer(server, peerId, message);
+    },
     stop: (server, parentId) => sendTo(server, { protocol: "bantou", callType: "invoke", order: "stop", "parent-id": parentId }),
     reply: (server, i) =>
       i.order === "answer"
@@ -608,40 +693,33 @@ export function createServerLink(opts: {
     serverVersionOf: (server) => versions.get(server),
     serverInfoOf: (server) => infos.get(server),
     async freshServerInfo(server, timeoutMs = SERVER_INFO_TIMEOUT_MS) {
-      const before = infoSeq.get(server) ?? 0;
-      const w = waitFor<void>(infoWaiters as Map<string, Set<(v: void) => void>>, server, timeoutMs);
-      try {
-        await sendTo(server, { protocol: "bantou", callType: "status", order: "server-info" });
-      } catch (e) {
-        log(`server-info: 送れない to=${server} ${e instanceof Error ? e.message : String(e)}`);
-        w.cancel();
-        dropCapabilities(server);
-        return undefined;
-      }
-      await w.promise;
-      // この問い合わせの後に答えが来ていなければ、控えは古い: 使わない
-      if ((infoSeq.get(server) ?? 0) === before) {
-        dropCapabilities(server);
-        return undefined;
-      }
-      return infos.get(server);
+      const at = locate(server, await peersNow());
+      return at.ok ? askPeer(server, at.peerId, timeoutMs) : at;
     },
-    async listCapabilities(timeoutMs = SERVER_INFO_TIMEOUT_MS) {
-      const live = await connectedNames();
-      const names = [...new Set([...(live.names ?? []), ...infos.keys()])].sort();
-      const brokerError = live.error === null ? null : `broker に聞けない: ${live.error}`;
+    peerOf: async (server) => locate(server, await peersNow()),
+    async listCapabilities(o = {}) {
+      const [now, live] = await Promise.all([peersNow(), o.servers === undefined ? connectedNames() : undefined]);
+      const names = o.servers !== undefined ? [...new Set(o.servers)] : [...new Set([...(live?.names ?? []), ...infos.keys()])].sort();
+      const brokerError = now.error ?? (live?.error ? `broker に聞けない: ${live.error}` : null);
+      // 居なくなった相手の答えは捨てる
+      if (now.peers) for (const id of [...answered.keys()]) if (!now.peers.some((p) => p.id === id)) answered.delete(id);
+      const laters: Promise<boolean>[] = [];
       const servers = await Promise.all(
         names.map(async (n): Promise<ServerCapabilityEntry> => {
-          const connected = live.names?.has(n) ?? false;
-          const info = connected ? await this.freshServerInfo(n, timeoutMs) : (dropCapabilities(n), undefined);
-          if (!info) return { name: n, connected, state: "unknown", version: null, capabilities: null };
-          const caps = info.workerCapabilities;
+          const connected = now.peers?.some((p) => p.name === n) ?? false;
+          const at = locate(n, now);
+          const seen = at.ok ? await look(n, at.peerId, o.waitMs ?? DISPLAY_WAIT_MS, o.timeoutMs ?? SERVER_INFO_TIMEOUT_MS) : { answer: at };
+          if (seen.later) laters.push(seen.later);
+          const none = { name: n, connected, version: null, capabilities: null };
+          if (seen.answer === undefined) return { ...none, state: "checking" };
+          if (!seen.answer.ok) return { ...none, state: "unknown", why: seen.answer.why };
+          const { version, workerCapabilities: caps, capabilitiesUnreadable } = seen.answer.info;
           return caps !== undefined
-            ? { name: n, connected, state: "known", version: info.version, capabilities: caps }
-            : { name: n, connected, state: "unsupported", version: info.version, capabilities: null, ...(info.capabilitiesUnreadable ? { unreadable: true as const } : {}) };
+            ? { name: n, connected, state: "known", version, capabilities: caps }
+            : { name: n, connected, state: "unsupported", version, capabilities: null, ...(capabilitiesUnreadable ? { unreadable: true as const } : {}) };
         }),
       );
-      return { brokerError, servers };
+      return { brokerError, servers, ...(laters.length > 0 ? { later: Promise.all(laters).then((v) => v.some(Boolean)) } : {}) };
     },
     async listMaxParallel(timeoutMs = SERVER_INFO_TIMEOUT_MS) {
       const live = await connectedNames();

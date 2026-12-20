@@ -517,7 +517,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   agentEvents.subscribe((name, evs) => approvalNotifier?.onEvents(name, evs, startupInput.pending(name) || resession.pending(name)));
   // リセッション待ちの session の turn の終わりで再起動（応答は先に返る。実行は次の tick）
   agentEvents.subscribe((name, evs) => resession.onEvents(name, evs));
-  const remoteAgents = createRemoteAgents({ link, sessions });
+  const remoteAgents = createRemoteAgents({ link, sessions, onSettled: (name) => events.publish({ reason: "changed", name }) });
   const remotes = createRemoteManager({
     link,
     agentSelectionOf: (owner, server) => remoteAgents.selectionOf(owner, server),
