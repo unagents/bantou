@@ -97,8 +97,8 @@ async function body(dir: string): Promise<void> {
   const { contextUsage, claudeUsage } = wireContextUsage({ agentEvents, list: () => mgr.list(), publishContext: (name) => events.publish({ reason: "context", name }), configDir: cdir });
   mgr = createSessionManager({
     config, supervisor, events, log: () => {}, waitMs: 0,
-    // codex の session は会話の道（app-server）。偽の app-server を実行 file にする（PATH 上の偽の codex は --version だけに応える）
-    conversation: { codexPath: process.execPath, codexPrefixArgs: [fileURLToPath(new URL("./fixtures/fake-codex-conversation.mjs", import.meta.url))] },
+    // claude・codex の session は会話の道。どちらも偽の実行 file にする（本物の claude を起こさない）。codex の app-server は偽の物（PATH 上の偽の codex は --version だけに応える）
+    conversation: { claudePath: process.execPath, prefixArgs: [fileURLToPath(new URL("./fixtures/fake-claude-supervisor.mjs", import.meta.url))], codexPath: process.execPath, codexPrefixArgs: [fileURLToPath(new URL("./fixtures/fake-codex-conversation.mjs", import.meta.url))] },
     store: createJsonListStore<SavedSession>(join(dir, "sessions.json"), () => {}),
     agentStore: createJsonListStore<SavedSession>(join(dir, "agent-sessions.json"), () => {}),
     activity: (n, startedAt, running) => activity.get(n, startedAt, running),

@@ -13,6 +13,7 @@
     "./runtime/process": "./src/runtime/process/index.ts",
     "./runtime/testing": "./src/runtime/testing/index.ts",
     "./plugins": "./src/plugins/index.ts",
+    "./plugins/builtin": "./src/plugins/builtin.ts",
     "./plugins/catalogs": "./src/plugins/catalogs.ts",
     "./runtime/executable": "./src/runtime/executable/index.ts",
     "./runtime/normalize": "./src/runtime/normalize.ts",
@@ -37,8 +38,8 @@
     "./plugins/jai-usage": "./src/plugins/jai/context-usage.ts"
   },
   "scripts": {
-    "test": "node --import tsx --test --test-timeout=60000 \"test/**/*.test.ts\"",
-    "test:bun": "bun test test",
+    "test": "node ../../scripts/test-guard/run.mjs node --import tsx --test --test-timeout=60000 \"test/**/*.test.ts\"",
+    "test:bun": "node ../../scripts/test-guard/run.mjs bun test test",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "engines": {

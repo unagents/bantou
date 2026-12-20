@@ -10,6 +10,7 @@ import { parseCodexOsc } from "../src/agents/codex/osc.js";
 import { createCodexSignals } from "../src/agents/codex/signals.js";
 import type { AgentEvent } from "../src/agents/types.js";
 import { brief, loadScene, replay, sceneNames, type CodexScene, type Replayed } from "./helpers/codex-replay.js";
+import { waitUntil } from "./helpers/wait-until.js";
 
 // --- 実物の場面（材料は test/fixtures/codex）---------------------------------------------------------------------------
 
@@ -327,7 +328,7 @@ function stage(t: TestContext, clock?: { ms: number }) {
       return seen.splice(0).join(" | ");
     },
     until: async (n: number): Promise<void> => {
-      for (let i = 0; i < 400 && seen.length < n; i++) await sleep(5);
+      await waitUntil(`知らせが ${n} 件届く`, () => seen.length >= n, { stepMs: 5, state: () => seen });
     },
   };
 }
