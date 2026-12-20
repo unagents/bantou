@@ -80,3 +80,54 @@ export const dummyNative = (): AgentPlugin =>
     })(),
     close: async () => { await new Promise((r) => setTimeout(r, 5)); await h.close(); },
   }));
+
+export type MisbehaviorStats = { closes: number; iteratorReturns: number; pulled: number; sends: number };
+export type Misbehavior = "burst" | "slow" | "throw" | "close-hang" | "send-throw" | "interrupt-throw" | "create-throw" | "probe-throw" | "probe-throw-sync";
+const note = (i: number): RuntimeEvent => ({ kind: "notice", level: "info", code: "n", text: String(i) });
+
+/**
+ * 悪い plugin のダミー。burst = 1 回の読みで大量に溜まる、slow = 遅く出す、throw = event の途中で例外、
+ * close-hang = close が返らない（events も止まる）、*-throw = 各操作が例外。stats で呼ばれた回数を見る。
+ */
+export function misbehavingPlugin(id: string, kind: Misbehavior, opts: { count?: number; withEnd?: boolean } = {}): { plugin: AgentPlugin; stats: MisbehaviorStats } {
+  const stats: MisbehaviorStats = { closes: 0, iteratorReturns: 0, pulled: 0, sends: 0 };
+  const count = opts.count ?? 5;
+  const withEnd = opts.withEnd ?? true;
+  const end: RuntimeEvent = { kind: "run_end", result: { outcome: "ok" } };
+  const events = (): AsyncIterable<RuntimeEvent> => ({
+    [Symbol.asyncIterator]() {
+      let i = 0, ended = false;
+      return {
+        async next() {
+          stats.pulled++;
+          if (ended) return { value: undefined, done: true };
+          if (kind === "close-hang") return new Promise<IteratorResult<RuntimeEvent>>(() => undefined);
+          if (kind === "slow") await new Promise((r) => setTimeout(r, 3));
+          if (i < count) return { value: note(i++), done: false };
+          if (kind === "throw") throw new Error("plugin boom");
+          ended = true;
+          return withEnd ? { value: end, done: false } : { value: undefined, done: true };
+        },
+        async return() { stats.iteratorReturns++; ended = true; return { value: undefined, done: true }; },
+      };
+    },
+  });
+  const handle = (): AgentHandle => ({
+    events: events(),
+    async send() { stats.sends++; if (kind === "send-throw") throw new Error("send boom"); },
+    async interrupt() { if (kind === "interrupt-throw") throw new Error("interrupt boom"); },
+    async setModel() { throw new AgentRuntimeError("unsupported_operation", "setModel is not supported"); },
+    close() { stats.closes++; return kind === "close-hang" ? new Promise<void>(() => undefined) : Promise.resolve(); },
+  });
+  const plugin: AgentPlugin = {
+    manifest: dummyManifest(id, "cli"),
+    create() {
+      if (kind === "create-throw") throw new Error("create boom");
+      return {
+        probe: kind === "probe-throw-sync" ? ((() => { throw new Error("probe boom"); }) as AgentInstance["probe"]) : async () => { if (kind === "probe-throw") throw new Error("probe boom"); return { available: true }; },
+        start: () => handle(),
+      };
+    },
+  };
+  return { plugin, stats };
+}
