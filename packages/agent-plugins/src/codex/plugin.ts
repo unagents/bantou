@@ -77,7 +77,23 @@ export function createCodexPlugin(opts: CodexPluginOptions = {}): AgentPlugin {
         start(request, signal) {
           const base = { codexPath: opts.codexPath ?? resolvedPath ?? "codex", prefixArgs: opts.prefixArgs, rpcTimeoutMs: opts.rpcTimeoutMs, log };
           if (request.mode === "interactive") return startInteractive({ ...base, approval: deps.approval }, request, signal);
-          return startCodexWorker(request, signal, base);
+          // probe より前の start でも、probe と同じ順（host の resolveExecutable → 既定の探し方）で解く。解く間の abort では子を起こさない
+          const resolvePath = opts.codexPath || resolvedPath ? undefined : async (): Promise<string | null> => {
+            try {
+              if (deps.resolveExecutable && !opts.resolve) {
+                resolvedPath = (await deps.resolveExecutable("codex")) ?? undefined;
+                return resolvedPath ?? null;
+              }
+              const host = { platform: process.platform, env: request.env };
+              const r = opts.resolve ? await opts.resolve(host) : await resolveCodex(undefined, log, { ...defaultCodexResolveDeps(), env: request.env as NodeJS.ProcessEnv });
+              if (!r.ok) return null;
+              resolvedPath = r.path;
+              return r.path;
+            } catch {
+              return null;
+            }
+          };
+          return startCodexWorker(request, signal, { ...base, warn: (m) => deps.logger.warn(m), resolvePath });
         },
       };
     },
@@ -93,8 +109,15 @@ export async function codexCatalogWithModelList(
   opts: { fixed?: ModelCatalog; logger?: ModelListLogger; limit?: number; maxPages?: number; timeoutMs?: number; signal?: AbortSignal } = {},
 ): Promise<ExtendedCatalog> {
   const fixed = opts.fixed ?? codexCatalog;
-  const r = await withCodexModelList(connect, (call) => extendCatalogFromModelList(fixed, (params, signal) => call(params), opts));
-  if (r.ok) return r.value;
+  let pageTimedOut = false;
+  const r = await withCodexModelList(connect, (call) =>
+    extendCatalogFromModelList(fixed, (params) => call(params).catch((e: unknown) => { if ((e as { timedOut?: boolean })?.timedOut) pageTimedOut = true; throw e; }), opts),
+  );
+  if (r.ok) {
+    // 頁の rpc の時間切れ（driver の待ち）は runtime の側では failed になる。timeout にそろえる
+    if (pageTimedOut && r.value.extraError?.code === "failed") return { ...r.value, extraError: { ...r.value.extraError, code: "timeout" } };
+    return r.value;
+  }
   opts.logger?.warn(`model/list: using fixed catalog only (${r.code}: ${r.message})`);
   return { catalog: fixed, extraError: { code: r.code === "method_not_found" ? "method_not_found" : r.code === "timeout" ? "timeout" : "failed", message: r.message } };
 }

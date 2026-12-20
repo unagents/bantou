@@ -32,6 +32,10 @@ export type CodexRunDeps = {
   /** request ごとの rpc の待ち上限 */
   rpcTimeoutMs?: number;
   log?: (msg: string) => void;
+  /** 適用できない項目・渡せなかった MCP の server の名前を出す（値は出さない）。logger.warn */
+  warn?: (msg: string) => void;
+  /** 実行 file を解く（start が probe より前の時）。null = 見つからない。省略 = codexPath をそのまま使う */
+  resolvePath?: () => Promise<string | null>;
 };
 
 type Rec = Record<string, unknown>;
@@ -62,21 +66,40 @@ export function workerServerReply(method: string): { reply: ServerRequestReply; 
   }
 }
 
-/** `app-server` の後に足す `-c` の引数と、子の env に足す物。 */
-export function workerConfigArgs(req: RunRequest): { args: string[]; env: Record<string, string> } {
+/** permissionPolicy のうち、codex の worker で適用できない項目の名前（値・道具の中身は出さない）。 */
+export function ignoredPolicyItems(p: RunRequest["permissionPolicy"]): string[] {
+  const out: string[] = [];
+  const nonMcp = (p.allowedTools ?? []).filter((t) => !/^mcp__[^_]/.test(t) || t.slice(5).includes("__"));
+  if (nonMcp.length) out.push(`allowedTools(${nonMcp.join(",")})`);
+  if (p.disallowedTools?.length) out.push("disallowedTools");
+  if (p.sandbox !== undefined) out.push("sandbox");
+  return out;
+}
+
+/** server の承認（approve）を付けるか。allowedTools に `mcp__<server>` が在る時だけ。disallowedTools に同じ server が在れば付けない。 */
+export function workerApproves(p: RunRequest["permissionPolicy"], name: string): boolean {
+  const key = `mcp__${name}`;
+  if (!(p.allowedTools ?? []).includes(key)) return false;
+  return !(p.disallowedTools ?? []).some((t) => t === key || t.startsWith(`${key}__`));
+}
+
+/** `app-server` の後に足す `-c` の引数と、子の env に足す物。skipped = 渡せなかった server の名前と理由。 */
+export function workerConfigArgs(req: RunRequest): { args: string[]; env: Record<string, string>; skipped: { name: string; reason: string }[] } {
   const args: string[] = [];
   const conf = (k: string, v: string) => args.push("-c", `${k}=${v}`);
   conf("shell_environment_policy.filters", tomlTable(SHELL_ENV_EXCLUDE_PATTERNS.map((p): [string, string] => [p, tomlString("exclude")]), true));
   if (req.instructions) conf("developer_instructions", tomlString(req.instructions));
   const extraEnv: Record<string, string> = {};
+  let skipped: { name: string; reason: string }[] = [];
   if (req.mcpServers?.length) {
     const defs: Record<string, McpServerDef> = {};
     for (const s of req.mcpServers) defs[s.name] = s as unknown as McpServerDef;
-    const mcp = toCodexMcp(defs, { ...process.env, ...req.env }, { expandEnvRefs, serverEntryName: /^[A-Za-z0-9_-]+$/ });
+    const mcp = toCodexMcp(defs, { ...req.env }, { expandEnvRefs, serverEntryName: /^[A-Za-z0-9_-]+$/, approve: (n) => workerApproves(req.permissionPolicy, n) });
+    skipped = mcp.skipped;
     for (const s of mcp.servers) conf(`mcp_servers.${s.name}`, s.value);
     Object.assign(extraEnv, mcp.env);
   }
-  return { args, env: extraEnv };
+  return { args, env: extraEnv, skipped };
 }
 
 export function startCodexWorker(req: RunRequest, signal: AbortSignal, deps: CodexRunDeps): AgentHandle {
@@ -190,8 +213,27 @@ export function startCodexWorker(req: RunRequest, signal: AbortSignal, deps: Cod
     await Promise.resolve();
     if (ended) return;
     const cfg = workerConfigArgs(req);
+    const warn = deps.warn ?? log;
+    const ignored = ignoredPolicyItems(req.permissionPolicy);
+    if (ignored.length) {
+      const text = `codex の worker で適用できない項目: ${ignored.join(", ")}`;
+      warn(text);
+      push({ kind: "notice", level: "warn", code: "policy_ignored", text });
+    }
+    if (cfg.skipped.length) {
+      const text = `MCP の server を付けなかった: ${cfg.skipped.map((k) => `${k.name}（${k.reason}）`).join(", ")}`;
+      warn(text);
+      push({ kind: "notice", level: "warn", code: "mcp_skipped", text });
+    }
+    let codexPath = deps.codexPath;
+    if (deps.resolvePath) {
+      const p = await deps.resolvePath();
+      if (ended) return;
+      if (!p) return fail("executable_missing", "codex が見つからない");
+      codexPath = p;
+    }
     const d = startCodexAppServer({
-      codexPath: deps.codexPath,
+      codexPath,
       prefixArgs: deps.prefixArgs,
       cwd: req.cwd,
       env: { ...req.env, ...cfg.env } as NodeJS.ProcessEnv,
@@ -200,6 +242,13 @@ export function startCodexWorker(req: RunRequest, signal: AbortSignal, deps: Cod
       closeGraceMs: req.closeGraceMs,
       onNotification,
       onServerRequest,
+      onRawLine: (l) => {
+        try {
+          req.hooks?.onRawLine?.(l);
+        } catch {
+          /* host の hook の例外は run を壊さない */
+        }
+      },
       onError: () => {
         spawnFailed = true;
       },
@@ -237,7 +286,11 @@ export function startCodexWorker(req: RunRequest, signal: AbortSignal, deps: Cod
     let thread: RpcResult<{ thread: { id: string } }>;
     if (req.resumeRef) {
       thread = await d.threadResume({ threadId: req.resumeRef, ...threadParams });
-      if (!thread.ok && thread.kind === "error") return fail("session_missing", "resume する thread が無い");
+      if (!thread.ok && thread.kind === "error") {
+        const data = isRec(thread.error?.data) ? thread.error.data : undefined;
+        if (isAuthError(data?.codexErrorInfo) || isAuthError(thread.error?.data)) return fail("auth_missing", "codex の認証が無い・切れている");
+        return fail("session_missing", "resume する thread が無い");
+      }
     } else thread = await d.threadStart(threadParams);
     if (!thread.ok) return rpcFailure(thread, req.resumeRef ? "thread/resume" : "thread/start");
     threadId = thread.result.thread?.id;
