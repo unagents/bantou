@@ -172,7 +172,7 @@ test("launch: 宛先は server の名前そのまま。本文は 1 つの JSON�
   await link.close();
 });
 
-test("2.1.0: launch に center を載せる（ws は載せたまま）。center-info は status / center-info で、meta の版は今の版（2.4.0）", async () => {
+test("2.1.0: launch に center を載せる（ws は載せたまま）。center-info は status / center-info で、meta の版は今の版（2.5.0）", async () => {
   const { link, client } = setup();
   await link.connect();
   const center = { hosts: ["192.168.1.200", "fd00::5"], port: 7910, token: "derived" };
@@ -184,8 +184,8 @@ test("2.1.0: launch に center を載せる（ws は載せたまま）。center-
   assert.deepEqual(info!.body, { protocol: "bantou", callType: "status", order: "center-info", center });
   assert.ok(isServerMessage(info!.body));
   assert.equal(info!.to, "srv");
-  assert.deepEqual(info!.meta, { protocol: "bantou", version: "2.4.0" });
-  assert.deepEqual(launch!.meta, { protocol: "bantou", version: "2.4.0" });
+  assert.deepEqual(info!.meta, { protocol: "bantou", version: "2.5.0" });
+  assert.deepEqual(launch!.meta, { protocol: "bantou", version: "2.5.0" });
   await link.close();
 });
 
@@ -466,7 +466,7 @@ test("2.4.0 server-info: maxParallel の形が壊れていれば supported:false
   await link.close();
 });
 
-test("2.4.0 変える口: 成功は答えの値を返し、server-info の控えが新しい値になる。requestId を付け、meta は 2.4.0", async () => {
+test("2.4.0 変える口: 成功は答えの値を返し、server-info の控えが新しい値になる。requestId を付け、meta は 2.5.0", async () => {
   const { link, client } = setup([peer("srv")]);
   await link.connect();
   client.inbound({ from_name: "srv", text: infoReply("0.1.88", MP) });
@@ -477,7 +477,7 @@ test("2.4.0 変える口: 成功は答えの値を返し、server-info の控え
   assert.equal(typeof body.requestId, "string");
   assert.ok((body.requestId as string).length > 0);
   assert.deepEqual(body, { protocol: "bantou", callType: "invoke", order: "max-parallel", requestId: body.requestId, maxParallel: 10 });
-  assert.deepEqual(sent.meta, { protocol: "bantou", version: "2.4.0" });
+  assert.deepEqual(sent.meta, { protocol: "bantou", version: "2.5.0" });
   const next = { setting: 10, default: 6, effective: 10 };
   client.inbound({ from_name: "srv", text: mpReply(String(body.requestId), next) });
   assert.deepEqual(await p, { server: "srv", ok: true, maxParallel: next });
