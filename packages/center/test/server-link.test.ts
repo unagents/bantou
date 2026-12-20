@@ -589,3 +589,36 @@ test("2.4.0 変える口: 答えが来なければ時間切れの error", async 
   assert.equal(client.sent.length, 1);
   await link.close();
 });
+
+// ---- protocol 2.5.0: 能力（workerCapabilities）。控えで済ませない ----
+
+const CAPS25 = { launchSchemaVersion: 1, agents: [{ pluginId: "claude", models: [{ modelId: "opus", label: "Opus" }], defaultModelId: "opus" }] };
+const infoWithCaps = (version: string, caps: unknown): string => JSON.stringify({ protocol: "bantou", callType: "status", order: "server-info", version, workerCapabilities: caps });
+
+test("2.5.0 freshServerInfo: 答えが無ければ古い控えを返さず（undefined）、控えの能力を捨てる。答えが在れば新しい値", async () => {
+  const { link, client } = setup([peer("s")]);
+  await link.connect();
+  client.inbound({ from_name: "s", text: infoWithCaps("2.5.0", CAPS25) });
+  assert.ok(link.serverInfoOf("s")?.workerCapabilities);
+  assert.equal(await link.freshServerInfo("s", 20), undefined, "時間切れ = 不達");
+  assert.equal(link.serverInfoOf("s")?.workerCapabilities, undefined, "古い能力は使わせない");
+  assert.equal(link.serverInfoOf("s")?.version, "2.5.0", "版は残る");
+  const p = link.freshServerInfo("s", 1000);
+  await tick();
+  client.inbound({ from_name: "s", text: infoWithCaps("2.5.1", { ...CAPS25, agents: [] }) });
+  assert.deepEqual((await p)?.workerCapabilities, { ...CAPS25, agents: [] });
+  await link.close();
+});
+
+test("2.5.0 listCapabilities: known / unsupported（能力なし）/ unknown（切れた・答えが無い）。切れた server の能力は出さない", async () => {
+  const { link, client } = setup([peer("new"), peer("old"), peer("mute")]);
+  await link.connect();
+  client.inbound({ from_name: "gone", text: infoWithCaps("2.5.0", CAPS25) });
+  const p = link.listCapabilities(100);
+  await tick();
+  client.inbound({ from_name: "new", text: infoWithCaps("2.5.0", CAPS25) });
+  client.inbound({ from_name: "old", text: infoReply("2.4.0", MP) });
+  const l = await p;
+  assert.deepEqual(l.servers.map((s) => [s.name, s.connected, s.state, s.capabilities !== null]), [["gone", false, "unknown", false], ["mute", true, "unknown", false], ["new", true, "known", true], ["old", true, "unsupported", false]]);
+  await link.close();
+});
