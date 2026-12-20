@@ -10,10 +10,10 @@ export interface RemoteAgentServer { name: string; connected: boolean; state: "k
 export interface RemoteAgentSelection { server: string; pluginId: string; modelId: string; state: RemoteAgentState; message: string | null }
 
 const FIELDS = "server pluginId modelId state message";
-const Q_SERVERS = `query RemoteAgentServers { remoteAgentServers { brokerError servers { name connected state version message agents { pluginId defaultModelId models { modelId label } } } } }`;
-const Q_SESSION = `query SessionRemoteAgents($name: String!) { session(name: $name) { name remoteAgents { ${FIELDS} } } }`;
-const M_SET = `mutation SetRemoteAgent($session: String!, $server: String!, $pluginId: String!, $modelId: String!) { setRemoteAgent(session: $session, server: $server, pluginId: $pluginId, modelId: $modelId) { ${FIELDS} } }`;
-const M_REMOVE = `mutation RemoveRemoteAgent($session: String!, $server: String!) { removeRemoteAgent(session: $session, server: $server) { ${FIELDS} } }`;
+export const Q_SERVERS = `query RemoteAgentServers { remoteAgentServers { brokerError servers { name connected state version message agents { pluginId defaultModelId models { modelId label } } } } }`;
+export const Q_SESSION = `query SessionRemoteAgents($name: String!) { session(name: $name) { name remoteAgents { ${FIELDS} } } }`;
+export const M_SET = `mutation SetRemoteAgent($session: String!, $server: String!, $pluginId: String!, $modelId: String!) { setRemoteAgent(session: $session, server: $server, pluginId: $pluginId, modelId: $modelId) { ${FIELDS} } }`;
+export const M_REMOVE = `mutation RemoveRemoteAgent($session: String!, $server: String!) { removeRemoteAgent(session: $session, server: $server) { ${FIELDS} } }`;
 
 /** The Servers' capabilities. null = this center does not have the remote agents (older). */
 export async function fetchRemoteAgentServers(): Promise<{ brokerError: string | null; servers: RemoteAgentServer[] } | null> {
