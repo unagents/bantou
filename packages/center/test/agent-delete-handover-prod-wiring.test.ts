@@ -200,12 +200,13 @@ test("前の版の全部の項目を持つ行（conversation・sleeping・sleepH
   assert.equal(r.previousSessions[0].providerSessionId, "cv");
 });
 
-test("agentId の無い claude の行: claude の定義が 2 件ある時は、どちらの削除でも移らない（行は変わらない）", async () => {
+test("agentId の無い claude の行: claude の定義が 2 件ある時（起動では決まらない）は、どちらの削除でも移す（残りの定義で旧い会話の id を再開しない。AP11-10）", async () => {
   await seed([A1, A2], "a-1", [{ name: "loose", conversationId: "c0" }]);
   const b = await boot();
-  assert.deepEqual((await b.port.estimate("a-2")).moves, []);
-  assert.deepEqual((await b.port.estimate("a-1")).moves, []);
+  assert.deepEqual((await b.port.estimate("a-2")).moves.map((m) => m.name), ["loose"]);
+  assert.deepEqual((await b.port.estimate("a-1")).moves.map((m) => m.name), ["loose"]);
   await b.port.remove("a-2");
   const r = named("loose")[0];
-  assert.equal(r.agentId, undefined); assert.equal(r.conversationId, "c0");
+  assert.equal(r.agentId, "a-1"); assert.equal(r.conversationId, undefined);
+  assert.equal(r.previousSessions[0].providerSessionId, "c0");
 });

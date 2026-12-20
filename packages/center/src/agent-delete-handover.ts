@@ -6,7 +6,7 @@ import { rm } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { atomicWriteSync } from "./atomic-file.js";
 import { isClaudeKind } from "./agents/registry.js";
-import { AGENT_GONE, AGENT_ID_RE, defaultAfterRemoval, homeOfRecord, readRemovedDefaults, REMOVED_DEFAULTS_FILE, resolveDefaultId, type NamedAgentRecord } from "./named-agents.js";
+import { AGENT_GONE, AGENT_ID_RE, defaultAfterRemoval, homeOfRecord, pickAgentRow, readRemovedDefaults, REMOVED_DEFAULTS_FILE, resolveDefaultId, type NamedAgentRecord } from "./named-agents.js";
 
 export const JOURNAL_FILE = "agent-delete-journal.json";
 export const JOURNAL_VERSION = 1;
@@ -117,6 +117,17 @@ const usesDef = (r: SessionRow, id: string, defs: readonly NamedAgentRecord[]): 
   if (defs.some((d) => d.id === kind)) return kind === id;
   const same = defs.filter((d) => d.kind === kind);
   return same.length === 1 && same[0]!.id === id;
+};
+/**
+ * 削除で動かす行か。usesDef（消す定義を使っている）に加え、agentId の無い行が、起動の時と同じ引き方（pickAgentRow）で
+ * 削除の前は決まらず（定義が複数）、削除の後は別の定義に決まってしまう時も動かす（旧い会話の id で別のアカウントが再開しない）。
+ * 削除の前に決まっている行（消さない定義）と、前後とも決まらない行は動かさない。
+ */
+const usesRemoved = (r: SessionRow, before: readonly NamedAgentRecord[], after: readonly NamedAgentRecord[], id: string): boolean => {
+  if (usesDef(r, id, before)) return true;
+  if (typeof r.agentId === "string" && r.agentId) return false;
+  const rec = { agent: r.agent as string | undefined };
+  return !pickAgentRow(before, rec).ok && pickAgentRow(after, rec).ok;
 };
 const kindOfRow = (r: SessionRow): string => (r.agent as string | undefined) ?? "claude";
 
@@ -279,7 +290,7 @@ export function createAgentDeleteHandover(deps: HandoverDeps) {
     const deferred: string[] = [];
     const estMoves: MoveEstimate[] = [];
     for (const row of allRows()) {
-      if (!usesDef(row, agentId, rows) || (row.unassignedBy as UnassignedBy | undefined)?.agentId === agentId) continue;
+      if (!usesRemoved(row, rows, rest, agentId) || (row.unassignedBy as UnassignedBy | undefined)?.agentId === agentId) continue;
       const running = row.sleeping !== true && isRunning(row.name);
       const fromKind = removed.kind;
       const kindChange = target ? target.kind !== fromKind : false;
