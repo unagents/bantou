@@ -8,7 +8,7 @@
 
 | job | 見る物 | 見ない物 |
 | --- | --- | --- |
-| center | `packages/center` の typecheck と test（下の「流していない test」を除く） | 本物の center の起動、Bun の binary、実 SDK の型・起動・結合 |
+| center | `packages/center` の typecheck と test（下の「流していない test」を除く） | 本物の center の起動、実 SDK の型・起動・結合 |
 | server | `packages/server` の typecheck・test・Nitro の build | npm package の中身と起動、実際の claude・broker |
 | contracts | `packages/protocol` の typecheck と test（定義の hash・版の互換）と、agent の契約の package の typecheck と test | 実 agent の plugin の結合 |
 
@@ -21,9 +21,8 @@
 ## 公開の検証と、実 SDK の受入の境界
 
 - Actions には、非公開の JAI の SDK・認証情報・署名の鍵・実データを渡さない。token は読むだけ（`contents: read`）、cache と artifact は使わない。
-- center が `@jai-tools/agent-sdk` を依存に持つ間、公開の runner の `bun install --frozen-lockfile` は SDK の取得で 401 になる。そこで center の job は、repo の写しの中だけで、その依存 1 件を `package.json` と `bun.lock` から外して入れる。ほかの版と sha512 は元の lock のまま。server と contracts の job は、元の lock をそのまま使う。
-- SDK の型は `.github/ci/jai-agent-sdk.d.ts`（合成。center の src が読む項目だけから書いた物）で埋める。**center の job が通っても、実 SDK の型・起動に合う事の証拠にはならない。**
-- center が SDK を依存に持たなくなれば、写しを変えずに `npm run typecheck` を流す（`prepare.mjs` が見分ける）。その後は、合成の型と境界の処理を消してよい。
+- SDK は repo の依存に無いので、3 つの job とも元の `bun.lock` のまま導入する。SDK が依存に戻ると、導入か、その後の検査（`prepare.mjs`）で落ちる。
+- **center の job が通っても、実 SDK の型・起動に合う事の証拠にはならない。**
 - 実 SDK の typecheck・binary・会話の起動、署名、既存の版からの更新は、今までどおり認可済みの環境で行う（`docs/ops/release.md`・`docs/ops/jai-setup.md`）。
 
 ## 流していない test（center）
@@ -34,7 +33,6 @@
 | --- | --- |
 | `daemon-smoke*.test.ts`・`rc-orphan.test.ts`・`headless-start.test.ts`・`temp-daemon.test.ts` | 本物の center を起こす。center は state の排他に macOS の `O_EXLOCK` を使い、効かない OS では起動を断る（`src/state-lock.ts`） |
 | `temp-refs.test.ts` の「selfCheck: …」 | 一時チャットの壁（`sandbox-exec`）が macOS だけ |
-| `temp-gate.test.ts` の「配る形: compile した binary が作れる」 | Bun の binary は非公開の SDK を要る。center が SDK を依存に持たなくなれば、自動で流れる |
 
 - このほかに、test が自分で飛ばす macOS だけの物（`temp-sandbox.test.ts` の 7 件、`state-lock.test.ts` の 3 件）も Linux では流れない。
 - 外す file は、script の中に 1 つずつ名前で挙げてある。`daemon-smoke-<何か>.test.ts` を足すと、一覧に無いので job が落ちる。Linux で流すか、理由を挙げて一覧に足すかを決める。
