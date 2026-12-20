@@ -18,7 +18,8 @@ const wsFiles = (rig: Rig): Record<string, string> => { const o: Record<string, 
 async function mk() {
   const rig = await mkRig(1);
   const gate = join(rig.dir, "gate"); const fakeLog = join(rig.dir, "fake.log"); writeFileSync(fakeLog, "");
-  await rig.write({ agents: { allowed: ["claude", "codex"] }, session: { claude: FAKE_CLAUDE, maxParallel: 1, env: { FAKE_CTL: `gate:${gate}`, FAKE_LOG: fakeLog } } });
+  await rig.write({ agents: { allowed: ["claude", "codex"] }, session: { claude: FAKE_CLAUDE, maxParallel: 1, env: { FAKE_CTL: rig.ctl, FAKE_COUNT: rig.count, FAKE_LOG: fakeLog } } });
+  await rig.setCtl(`gate:${gate}`);
   const all: Srv[] = []; let cur = { name: "" }; const sel = new Map<string, string>(); let models: Record<string, string> = {};
   let c: any;
   const mkC = async (): Promise<void> => { c = await loadCenter(NEW_ROOT, rig.brokerUrl, { selection: (o) => (sel.has(o) ? { server: cur.name, pluginId: sel.get(o)!, modelId: models[sel.get(o)!] ?? "m1" } : undefined) }); };
