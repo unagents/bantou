@@ -244,7 +244,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     const v = body.variables ?? {};
     const json = (data: unknown) => (check(q, data), res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data })));
     if (/^\s*subscription/.test(q)) {
-      if (/namedAgentChanged/.test(q) && (!agentsV2 || (!agents112 && /\bcolor\b/.test(q)))) return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: null, errors: [{ message: 'Cannot query field "namedAgentChanged" on type "Subscription".', extensions: { code: "GRAPHQL_VALIDATION_FAILED" } }] })), true;
+      if (/namedAgentChanged/.test(q) && (!agentsV2 || (!agents112 && /\bcolor\b/.test(q)) || /\bdefaultModelId\b/.test(q))) return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: null, errors: [{ message: 'Cannot query field "namedAgentChanged" on type "Subscription".', extensions: { code: "GRAPHQL_VALIDATION_FAILED" } }] })), true;
       sse(res);
       queryOf.set(res, q);
       if (/conversation\(/.test(q)) {
@@ -267,6 +267,8 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     // named agents (W43): the query and the 4 mutations, as the center answers them (duplicate name, path not found, in use)
     {
       const gqlError = (message: string, code: string) => (res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: null, errors: [{ message, extensions: { code } }] })), true);
+      // this fake is a center before the default model (no `defaultModelId`, no `agents.models`): the screen asks again without them
+      if (/\bdefaultModelId\b|\bdefaultModelUsable\b|\bmodels\s*\{/.test(q)) return gqlError('Cannot query field "defaultModelId" on type "NamedAgent".', "GRAPHQL_VALIDATION_FAILED");
       if (!agents112 && namedAgents && (/\bisNewSessionDefault\b/.test(q) || /setDefaultAgent\(/.test(q) || (/\bcolor\b/.test(q) && /namedAgent|NamedAgent|checkAgentLogin/.test(q)))) return gqlError('Cannot query field "color" on type "NamedAgent".', "GRAPHQL_VALIDATION_FAILED");
       if (!agentsV2 && namedAgents && /\bloginStatus\b/.test(q) && !/submitAgentCredential\(/.test(q)) return gqlError('Cannot query field "loginStatus" on type "NamedAgent".', "GRAPHQL_VALIDATION_FAILED");
       if (/submitAgentCredential\(/.test(q)) {
