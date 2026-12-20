@@ -2,6 +2,7 @@
 // "Pick an agent -> pick a model from its list" as one part. Everything comes in by props and goes out by events: it does not know
 // where the list is from (this center, or a remote Server's), so the remote-agent choice can use it with another list.
 import type { ModelChoice } from "./AgentModelSelect.vue";
+import { pickAgent } from "../api/agent-model-logic";
 
 export type PickerAgent = {
   id: string;
@@ -37,10 +38,10 @@ const note = computed(() => picked.value?.disabled ? (picked.value.reason ?? "ã
 const id = useId();
 function onAgent(e: Event) {
   const next = (e.target as HTMLSelectElement).value || null;
-  if (next === agentId.value) return;
-  agentId.value = next;
-  // another agent: back to the new agent's own default model (the same agent keeps the chosen one)
-  modelId.value = props.agents.find((a) => a.id === next)?.defaultModelId ?? null;
+  const r = pickAgent(props.agents, { agentId: agentId.value, modelId: modelId.value }, next);
+  if (r.agentId === agentId.value) return;
+  agentId.value = r.agentId;
+  modelId.value = r.modelId;
 }
 </script>
 

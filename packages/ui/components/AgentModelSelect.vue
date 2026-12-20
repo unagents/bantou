@@ -2,9 +2,10 @@
 // The model choice of one agent (a list only, no free input). Where the list comes from is not known here: the caller gives it
 // either as the center's `kind` (add wizard / change form) or as plain `models` (session screens, another server's list).
 import type { KindModels } from "../api/center";
+import { isOrphan, modelItems, modelNotice, type ModelChoice } from "../api/agent-model-logic";
 
 /** One choice. `disabled` + `reason`: shown but not selectable, with the reason. */
-export type ModelChoice = { id: string; label: string; disabled?: boolean; reason?: string | null };
+export type { ModelChoice };
 
 const value = defineModel<string | null>({ required: true });
 const props = defineProps<{
@@ -27,19 +28,10 @@ const props = defineProps<{
 const viaModels = computed(() => props.models !== undefined || props.kind === undefined);
 const list = computed<ModelChoice[]>(() => (viaModels.value ? (props.models ?? []) : (props.kind?.models ?? [])));
 const recommended = computed(() => (viaModels.value ? props.recommendedModelId : props.kind?.recommendedModelId));
-const items = computed(() => list.value.map((m) => ({ label: `${m.label}${m.id === recommended.value ? "（推奨）" : ""}${m.disabled ? `（選べない: ${m.reason ?? "使えない"}）` : ""}`, value: m.id, disabled: !!m.disabled })));
-/** The saved value is not in the list: shown as it is, never replaced by another. */
-const orphan = computed(() => !!value.value && !list.value.some((m) => m.id === value.value));
+const items = computed(() => modelItems(list.value, recommended.value));
+const orphan = computed(() => isOrphan(value.value, list.value));
 const available = computed(() => (viaModels.value ? props.models != null && !props.unavailableReason : !!props.kind?.catalogAvailable));
-const notice = computed(() => {
-  const c = props.current;
-  if (c && props.kind?.catalogAvailable) {
-    if (!c.id) return "既定のモデルが未定です。選び直してください";
-    if (c.usable === false) return `今のモデル「${c.id}」は選べる一覧に無いです。選び直してください`;
-  }
-  if (viaModels.value && available.value && orphan.value) return `今のモデル「${value.value}」は今は使えません（一覧に無い）。選び直してください`;
-  return null;
-});
+const notice = computed(() => modelNotice({ viaModels: viaModels.value, available: available.value, value: value.value, list: list.value, kind: props.kind, current: props.current }));
 const reason = computed(() => (viaModels.value ? (props.unavailableReason ?? "モデルの一覧を取れません") : (props.kind?.catalogReason ?? "モデルの一覧を用意できません")));
 const selectId = useId();
 const noticeId = useId();
