@@ -2,7 +2,7 @@
  * 実行子の子孫の控え。SDK は道具の command を別の process group で起こすので、実行子が落ちる（kill される）と、group への signal が届かず command が残る。
  * 実行子が死ぬと親子のつながりは消える（ppid が 1 になる）為、道具が動いている間に控えておき、落ちた時に止める。
  * 控えるのは pid・group・始まりの時刻だけ（argv・env は読まない）。止める前に始まりの時刻を照らし、pid の使い回しの別の process には送らない。
- * 控えの間隔より短い間に起きて、その間に実行子が落ちた command は追えない（道具の始まりの直後は短い間隔で見る）。
+ * 起きてから次の一覧が始まるまで（始まりの直後で 20 ms ほど）に実行子が落ちた command だけは追えない。
  */
 import { execFile } from "node:child_process";
 
@@ -21,8 +21,11 @@ export const listProcRows = (): Promise<ProcRow[] | null> =>
     execFile("ps", ["-A", "-o", "pid=,ppid=,pgid=,lstart="], { env: { PATH: process.env.PATH ?? "/usr/bin:/bin", LC_ALL: "C" }, maxBuffer: 16 * 1024 * 1024 }, (err, stdout) => resolve(err ? null : parseProcRows(stdout)));
   });
 
-/** 道具の始まりからの、見る間隔（ms）。最後の値を、道具が動いている間くり返す。 */
-export const TRACK_DELAYS_MS: readonly number[] = [0, 20, 20, 40, 80, 160, 320, 640, 1000];
+/**
+ * 道具の始まりからの、見る間隔（ms。前の一覧が済んでから数える）。最後の値を、道具が動いている間くり返す。
+ * command は始まりの合図の数十 ms 後に起きるので、初めの数回は続けて見る（一覧 1 回は 20 ms ほど）。
+ */
+export const TRACK_DELAYS_MS: readonly number[] = [0, 0, 0, 0, 0, 20, 40, 80, 160, 320, 640, 1000];
 
 export type DescendantsOptions = {
   /** 実行子の pid（= その process group）。 */
@@ -53,7 +56,7 @@ export function createDescendants(o: DescendantsOptions): Descendants {
   let known = new Map<number, ProcRow>();
   let timer: NodeJS.Timeout | null = null;
   let step = 0;
-  let looking = false;
+  let looking: Promise<void> | null = null;
   let stopped = false;
 
   /** 実行子と、控えた物の子孫を足し、居なくなった物を落とす。 */
@@ -85,9 +88,8 @@ export function createDescendants(o: DescendantsOptions): Descendants {
     step++;
     timer = setTimeout(() => {
       timer = null;
-      looking = true;
-      void look().finally(() => {
-        looking = false;
+      looking = look().finally(() => {
+        looking = null;
         schedule();
       });
     }, delay);
@@ -135,7 +137,9 @@ export function createDescendants(o: DescendantsOptions): Descendants {
       if (stopped) return 0;
       stopped = true;
       halt();
-      if (!killRest || known.size === 0) return 0;
+      if (!killRest) return 0;
+      if (looking) await looking; // 落ちる前に取り始めた一覧には、まだ親子のつながりが在る
+      if (known.size === 0) return 0;
       await look(); // 終わった物・pid の使い回しを除き、控えた物が起こした子を足す
       const n = signalAll("SIGTERM");
       if (n === 0) return 0;

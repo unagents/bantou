@@ -42,6 +42,19 @@ test("落ちた時: 始まりの時刻の違う物（pid の使い回し）と�
   assert.deepEqual(r.sent.filter(([, s]) => s === "SIGTERM"), [[-230, "SIGTERM"], [-231, "SIGTERM"]]);
 });
 
+test("落ちた時に流れている最中の一覧も使う（落ちる前に取り始めた物には、親子のつながりが在る）", async () => {
+  const sent: [number, string][] = [];
+  let first!: (r: ProcRow[]) => void;
+  let calls = 0;
+  const d = createDescendants({ root: 100, list: () => (++calls === 1 ? new Promise((r) => (first = r)) : Promise.resolve([row(200, 1)])), kill: (pid, s) => void sent.push([pid, s]) });
+  d.toolStarted("t");
+  await until(() => calls === 1);
+  const stopped = d.stop(true);
+  first([row(100, 1), row(200, 100)]);
+  assert.equal(await stopped, 1);
+  assert.deepEqual(sent, [[-200, "SIGTERM"]]);
+});
+
 test("一覧を取れない host では何もしない。止めた後は控えない", async () => {
   const sent: unknown[] = [];
   const d = createDescendants({ root: 100, list: async () => null, kill: (...a) => void sent.push(a) });
