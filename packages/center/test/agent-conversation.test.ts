@@ -71,7 +71,7 @@ test("発言 → 応答の event が hub に入り、user_message は center が
   const t = setup();
   const s = t.mk();
   await s.start();
-  assert.equal(s.send("q1", { kind: "web", id: "c1" }), true);
+  assert.equal(await s.send("q1", { kind: "web", id: "c1" }), true);
   await until(() => t.kinds().includes("turn_end"));
   const um = t.events().filter((e) => e.kind === "user_message");
   assert.equal(um.length, 1);
@@ -88,12 +88,12 @@ test("落ちたら --resume <id> で 1 回起こし直し、divider(restart) が
   const s = t.mk({ onRestart: (i) => restarts.push(i) });
   await s.start();
   const pid1 = s.pid;
-  s.send("crash");
+  await s.send("crash");
   await until(() => s.restarts === 1 && s.state === "ready");
   assert.notEqual(s.pid, pid1);
   assert.deepEqual(restarts, [{ attempt: 1, sessionId: "s1" }]);
   assert.ok(t.events().some((e) => e.kind === "divider" && (e as { reason: string }).reason === "restart"));
-  s.send("again");
+  await s.send("again");
   await until(() => t.kinds().filter((k) => k === "turn_end").length >= 1);
   assert.equal(s.sessionId, "s1");
   await s.stop();
@@ -103,7 +103,7 @@ test("起こし直しの後にも落ちたら failed と notice、lock が外れ
   const t = setup({ failAfterRestart: true });
   const s = t.mk();
   await s.start();
-  s.send("crash");
+  await s.send("crash");
   await until(() => s.state === "failed");
   assert.equal(s.restarts, 1);
   assert.ok(t.events().some((e) => e.kind === "notice" && (e as { level: string }).level === "error"));
@@ -115,7 +115,7 @@ test("/clear で session_id が替わると新しい id を覚えて知らせる
   const t = setup();
   const s = t.mk();
   await s.start();
-  s.send("/clear");
+  await s.send("/clear");
   await until(() => s.sessionId === "s-clear");
   assert.deepEqual(t.ids.slice(-1), ["s-clear"]);
   assert.equal(t.guard.readLock("sess")?.sessionId, "s-clear");
@@ -134,7 +134,7 @@ test("stop で lock が外れ stopped。2 回目の start は guard で断られ
   await s1.stop();
   assert.equal(s1.state, "stopped");
   assert.equal(existsSync(t.lockPath), false);
-  assert.equal(s1.send("x"), false);
+  assert.equal(await s1.send("x"), false);
 });
 
 test("can_use_tool は handler が無ければ deny で返す", async () => {
@@ -179,7 +179,7 @@ test("run 中の発言は queued", async () => {
   await s.start();
   t.f.emit({ kind: "status", state: "running" });
   await until(() => s.state === "busy");
-  s.send("second");
+  await s.send("second");
   const um = t.events().filter((e) => e.kind === "user_message") as { queued: boolean }[];
   assert.equal(um.at(-1)?.queued, true);
   await s.stop();
@@ -190,14 +190,14 @@ test("許可の要る道具は broker の ask になり、allow / deny が plugi
   const broker = createAskBroker({ session: "sess", hub: t.hub });
   const s = t.mk({ askBroker: broker });
   await s.start();
-  s.send("ask");
+  await s.send("ask");
   await until(() => broker.pending().length === 1);
   const a = broker.pending()[0];
   assert.equal(a.toolName, "Bash");
   assert.deepEqual(broker.answer(a.askId, { decision: "allow", remember: true, updatedInput: { command: "ls -la" } }, { kind: "web" }), { ok: true, decision: "allow" });
   await until(() => t.f.log.decisions.length === 1);
   assert.deepEqual(t.f.log.decisions[0], { decision: "allow", remember: true, updatedInput: { command: "ls -la" } });
-  s.send("ask");
+  await s.send("ask");
   await until(() => broker.pending().length === 1);
   broker.answer(broker.pending()[0].askId, { decision: "deny", message: "no" }, { kind: "web" });
   await until(() => t.f.log.decisions.length === 2);
@@ -210,7 +210,7 @@ test("core 互換: 通常承認（同値の入力）は updatedInput を付け�
   const broker = createAskBroker({ session: "sess", hub: t.hub });
   const s = t.mk({ askBroker: broker });
   await s.start();
-  s.send("ask");
+  await s.send("ask");
   await until(() => broker.pending().length === 1);
   broker.answer(broker.pending()[0].askId, { decision: "allow" }, { kind: "web" });
   await until(() => t.f.log.decisions.length === 1);
@@ -223,7 +223,7 @@ test("AskUserQuestion の答え（answers）は配列のまま plugin に返る"
   const broker = createAskBroker({ session: "sess", hub: t.hub });
   const s = t.mk({ askBroker: broker });
   await s.start();
-  s.send("ask-q");
+  await s.send("ask-q");
   await until(() => broker.pending().length === 1);
   broker.answer(broker.pending()[0].askId, { decision: "answer", answers: { "Which?": ["A", "B"] } }, { kind: "web" });
   await until(() => t.f.log.decisions.length === 1);
@@ -236,7 +236,7 @@ test("stop で未返答の問いは cancelled で解ける（deny が plugin に
   const broker = createAskBroker({ session: "sess", hub: t.hub });
   const s = t.mk({ askBroker: broker });
   await s.start();
-  s.send("ask");
+  await s.send("ask");
   await until(() => broker.pending().length === 1);
   await s.stop();
   assert.equal(broker.pending().length, 0);
@@ -269,9 +269,7 @@ test("B12 lock: 最初の発言を送るまで inputLocked、送ったら解け�
   assert.equal(s.inputLocked, true);
   t.f.emit({ kind: "status", state: "idle" });
   await p;
-  assert.equal(s.inputLocked, true, "ready だけでは解けない（最初の turn の始まりまで）");
-  t.f.emit({ kind: "status", state: "running" });
-  await until(() => !s.inputLocked);
+  assert.equal(s.inputLocked, false, "最初の発言の受け取り（accepted）で解ける。busy では決めない");
   assert.deepEqual(sent, [true]);
   await s.stop();
 });
@@ -317,7 +315,7 @@ for (const style of ["output", "turn", "run"] as BusyStyle[]) {
     assert.equal(s.state, "busy");
     t.f.emit({ kind: "status", state: "idle" });
     await until(() => s.state === "ready");
-    s.send("q");
+    await s.send("q");
     await until(() => t.kinds().includes("turn_end") && s.state === "ready");
     assert.deepEqual(t.states.filter((x, i, a) => x !== a[i - 1]).slice(0, 4), ["ready", "busy", "ready", "busy"]);
     await s.stop();
@@ -328,7 +326,7 @@ test("添付は path・image つきで plugin に渡り、user_message の event
   const t = setup();
   const s = t.mk();
   await s.start();
-  s.send("see", { kind: "web" }, [{ ref: { id: "a1", name: "x.png" }, path: "/w/x.png", image: { mediaType: "image/png", data: "AAAA" } }, { ref: { id: "a2" }, path: "/w/y.txt" }]);
+  await s.send("see", { kind: "web" }, [{ ref: { id: "a1", name: "x.png" }, path: "/w/x.png", image: { mediaType: "image/png", data: "AAAA" } }, { ref: { id: "a2" }, path: "/w/y.txt" }]);
   await until(() => t.f.log.sends.length === 1);
   assert.deepEqual(t.f.log.sends[0].attachments, [{ ref: { id: "a1", name: "x.png" }, path: "/w/x.png", image: true }, { ref: { id: "a2" }, path: "/w/y.txt", image: false }]);
   const um = t.events().find((e) => e.kind === "user_message") as { attachments?: unknown[] };
@@ -346,3 +344,270 @@ test("添付は path・image つきで plugin に渡り、user_message の event
  * - 眠る・model の起こし直し（session-model-restart）・interrupted-turn の E3（hub の stoppedBusy）…sessions・hub の層で、supervisor の差し替え後に sessions の test として通す。
  * - B12 の sessions 側（conversationInputLocked）…sessions の層。ここでは inputLocked の動きだけ移した。
  */
+
+// ---- 生き残った mutation を落とす test（AP8-3 B9）----
+import { readFileSync } from "node:fs";
+
+const sentLines = (path: string) => readFileSync(path, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>);
+
+test("B9 finishRun: plugin の終了で待っている問いが cancelAll される", async () => {
+  const t = setup();
+  const broker = createAskBroker({ session: "sess", hub: t.hub });
+  const s = t.mk({ askBroker: broker });
+  await s.start();
+  await s.send("ask");
+  await until(() => broker.pending().length === 1);
+  t.f.emit({ kind: "run_end", result: { outcome: "cancelled" } });
+  await until(() => s.state === "stopped");
+  assert.equal(broker.pending().length, 0);
+});
+
+test("B9 起こし直し: 途中の turn に interrupted が 1 回足され、起動が starting → ready と通る", async () => {
+  const t = setup();
+  const s = t.mk();
+  await s.start();
+  await s.send("crash");
+  await until(() => s.state === "ready" && s.restarts === 1);
+  const ends = t.events().filter((e) => e.kind === "turn_end");
+  assert.equal(ends.length, 1);
+  assert.equal((ends[0] as { result: string }).result, "interrupted");
+  assert.deepEqual(t.states.slice(-3), ["busy", "starting", "ready"]);
+  await s.stop();
+});
+
+test("B9 sent-log: 送信と最初の発言が ref つきで残り、送れなかった発言は残らない", async () => {
+  const dir = join(ROOT, "sent1");
+  const { mkdirSync } = await import("node:fs");
+  mkdirSync(dir, { recursive: true });
+  const sentLog = join(dir, "sent.jsonl");
+  const t = setup({ ref: { uuid: "u-1" } }, { sentLog, firstMessage: { text: "first" } });
+  const s = t.mk();
+  await s.start();
+  assert.equal(await s.send("second"), true);
+  const rows = sentLines(sentLog);
+  assert.deepEqual(rows.map((r) => r.text), ["first", "second"]);
+  assert.equal(rows[1].uuid, "u-1");
+  assert.equal(rows[0].sid, "s1");
+  await s.stop();
+  const dir2 = join(ROOT, "sent2");
+  mkdirSync(dir2, { recursive: true });
+  const bad = join(dir2, "sent.jsonl");
+  const t2 = setup({ rejectSend: true }, { sentLog: bad });
+  const s2 = t2.mk();
+  await s2.start();
+  assert.equal(await s2.send("nope"), false);
+  assert.equal(existsSync(bad), false, "送れなかった発言は sent-log に残さない");
+  await s2.stop();
+});
+
+test("B9 送信の失敗: accepted:false も例外も send_failed の notice になり、busy のまま残らない", async () => {
+  for (const o of [{ rejectSend: true }, { throwSend: true }]) {
+    const t = setup(o);
+    const s = t.mk();
+    await s.start();
+    assert.equal(await s.send("x"), false);
+    const n = t.events().filter((e) => e.kind === "notice") as unknown as { code: string }[];
+    assert.deepEqual(n.map((x) => x.code), ["send_failed"]);
+    assert.equal(s.state, "ready");
+    await s.stop();
+  }
+});
+
+test("B9 stop: plugin の signal（runAbort）と preflight の signal（gateAbort）が abort される", async () => {
+  const t = setup();
+  const s = t.mk();
+  await s.start();
+  assert.equal(t.f.log.signals[0].aborted, false);
+  await s.stop();
+  assert.equal(t.f.log.signals[0].aborted, true);
+  let gate: AbortSignal | undefined;
+  const t2 = setup({}, { preflight: (sig) => new Promise((r) => { gate = sig; sig.addEventListener("abort", () => r({ ok: true }), { once: true }); }) });
+  const s2 = t2.mk();
+  const p = s2.start();
+  await until(() => gate !== undefined);
+  await s2.stop();
+  assert.equal(gate!.aborted, true);
+  assert.deepEqual(await p, { ok: false, reason: "state" });
+  assert.equal(t2.f.log.requests.length, 0, "preflight の後に stop されていたら plugin を起こさない");
+  assert.equal(existsSync(t2.lockPath), false);
+});
+
+test("B9 start の budget: 起動で running、止めて stopped。起動失敗でも lock・budget・failed", async () => {
+  const t = setup();
+  const s = t.mk();
+  const p = s.start();
+  assert.equal(t.budget.state("sess"), "running");
+  await p;
+  assert.equal(t.budget.state("sess"), "running");
+  await s.stop();
+  assert.equal(t.budget.state("sess"), "stopped");
+  const t2 = setup({ failStart: true });
+  const s2 = t2.mk();
+  assert.equal((await s2.start()).ok, false);
+  assert.equal(s2.state, "failed");
+  assert.equal(t2.budget.state("sess"), "stopped");
+  assert.equal(existsSync(t2.lockPath), false);
+  const codes = (t2.events().filter((e) => e.kind === "notice") as unknown as { code: string }[]).map((x) => x.code);
+  assert.deepEqual(codes, ["initialize_failed"], "起動の失敗の notice は 1 件");
+});
+
+test("B9 onSpawn で pid が lock に attach される。pid が分かる前は attach しない（pid 0 を書かない）", async () => {
+  const t = setup();
+  const s = t.mk();
+  await s.start();
+  const lock = JSON.parse(readFileSync(t.lockPath, "utf8")) as { pid: number | null; sessionId?: string | null };
+  assert.equal(lock.pid, 1000);
+  assert.equal(lock.sessionId, "s1");
+  await s.stop();
+  const t2 = setup({ noSpawn: true });
+  const s2 = t2.mk();
+  await s2.start();
+  const lock2 = JSON.parse(readFileSync(t2.lockPath, "utf8")) as { pid: number | null };
+  assert.ok(lock2.pid === null || lock2.pid === undefined, "pid が無ければ書かない");
+  await s2.stop();
+});
+
+test("B9 waiting_ask は busy。plugin の自発の status running は cause: output を onStateChange へ渡す", async () => {
+  const causes: Array<string | undefined> = [];
+  const t = setup({}, { onStateChange: (_s, _p, c) => causes.push(c) });
+  const s = t.mk();
+  await s.start();
+  t.f.emit({ kind: "status", state: "running", cause: "output" });
+  await until(() => s.state === "busy");
+  assert.equal(causes.at(-1), "output");
+  t.f.emit({ kind: "status", state: "idle" });
+  await until(() => s.state === "ready");
+  t.f.emit({ kind: "status", state: "waiting_ask" });
+  await until(() => s.state === "busy");
+  await s.stop();
+});
+
+test("B9 stop: 待っている start は state で返り、最初の発言は hub にも sent-log にも出ない", async () => {
+  const dir = join(ROOT, "sent3");
+  const { mkdirSync } = await import("node:fs");
+  mkdirSync(dir, { recursive: true });
+  const sentLog = join(dir, "sent.jsonl");
+  const t = setup({ holdReady: true }, { sentLog, firstMessage: { text: "go" } });
+  const s = t.mk();
+  const p = s.start();
+  await until(() => t.f.log.requests.length === 1);
+  await s.stop();
+  assert.deepEqual(await p, { ok: false, reason: "state" });
+  assert.ok(!t.kinds().includes("user_message"));
+  assert.equal(existsSync(sentLog), false);
+  assert.deepEqual(await s.start(), { ok: false, reason: "state" }, "stop の後の start は動き出さない");
+  assert.equal(t.f.log.requests.length, 1);
+});
+
+test("B9 最初の発言: ready の後に user_message が 1 つ入り、受け取られて inputLocked が解け、plugin に 1 度だけ渡る", async () => {
+  const t = setup({}, { firstMessage: { text: "hello", from: { kind: "web", id: "w" } } });
+  const s = t.mk();
+  await s.start();
+  const um = t.events().filter((e) => e.kind === "user_message") as unknown as { text: string; from: { kind: string } }[];
+  assert.equal(um.length, 1);
+  assert.equal(um[0].from.kind, "web");
+  assert.deepEqual(t.f.log.sends.map((x) => x.text), ["hello"]);
+  assert.equal(t.f.log.requests[0].input.text, "", "start は発言を受けない");
+  assert.equal(s.inputLocked, false);
+  await s.stop();
+});
+
+test("B9 pump: plugin の stream が run_end 無しで終わったら failed と notice 1 件、開いた turn に interrupted", async () => {
+  const t = setup();
+  const s = t.mk();
+  await s.start();
+  t.f.emit({ kind: "status", state: "running" });
+  t.f.emit({ kind: "assistant_block", messageId: "m", index: 0, block: "text", text: "x" });
+  t.f.endStream();
+  await until(() => s.state === "failed");
+  assert.ok(t.kinds().includes("notice"));
+  assert.equal((t.events().filter((e) => e.kind === "turn_end").at(-1) as unknown as { result: string }).result, "interrupted");
+});
+
+test("B9 予期しない run_end（止めていない）: interrupted を足し、notice を出し、error は failed・ok は stopped", async () => {
+  for (const [outcome, want] of [["ok", "stopped"], ["error", "failed"]] as const) {
+    const t = setup();
+    const s = t.mk();
+    await s.start();
+    t.f.emit({ kind: "status", state: "running" });
+    t.f.emit({ kind: "assistant_block", messageId: "m", index: 0, block: "text", text: "x" });
+    t.f.emit({ kind: "run_end", result: outcome === "ok" ? { outcome: "ok" } : { outcome: "error", error: { code: "crashed", message: "x" } } });
+    await until(() => s.state === want);
+    assert.equal((t.events().filter((e) => e.kind === "turn_end").at(-1) as unknown as { result: string }).result, "interrupted");
+    assert.equal((t.events().filter((e) => e.kind === "notice") as unknown[]).length, 1);
+  }
+});
+
+test("B9 stop: close が返らなくても上限の後に lock・budget・問いを片付けて返る", async () => {
+  const t = setup({ closeHang: true }, { closeTimeoutMs: 50 });
+  const broker = createAskBroker({ session: "sess", hub: t.hub });
+  const s = t.mk({ askBroker: broker });
+  await s.start();
+  await s.send("ask");
+  await until(() => broker.pending().length === 1);
+  await s.stop();
+  assert.equal(s.state, "stopped");
+  assert.equal(existsSync(t.lockPath), false);
+  assert.equal(t.budget.state("sess"), "stopped");
+  assert.equal(broker.pending().length, 0);
+});
+
+test("B9 起動の待ちに上限がある: status が来ないと failed と initialize_failed 1 件", async () => {
+  const t = setup({ holdReady: true }, { startTimeoutMs: 50 });
+  const s = t.mk();
+  const r = await s.start();
+  assert.equal(r.ok, false);
+  assert.equal(s.state, "failed");
+  assert.equal((t.events().filter((e) => e.kind === "notice") as unknown[]).length, 1);
+  assert.equal(existsSync(t.lockPath), false);
+});
+
+test("B9 別の center の lock: guard が断れば起動せず stopped（plugin を起こさない）", async () => {
+  const t = setup();
+  const other = t.guard.claim("sess");
+  assert.equal(other.ok, true);
+  const s = t.mk();
+  const r = await s.start();
+  assert.equal(r.ok, false);
+  assert.equal(s.state, "stopped");
+  assert.equal(t.f.log.requests.length, 0);
+  if (other.ok) other.release();
+});
+
+test("B9 callback の例外で会話を落とさない", async () => {
+  const msgs: string[] = [];
+  const t = setup({}, {
+    log: (m) => msgs.push(m),
+    onStateChange: () => { throw new Error("cb1"); }, onSessionId: () => { throw new Error("cb2"); }, onRestart: () => { throw new Error("cb3"); },
+  });
+  const s = t.mk();
+  assert.equal((await s.start()).ok, true);
+  await s.send("crash");
+  await until(() => s.restarts === 1 && s.state === "ready");
+  assert.ok(msgs.some((m) => m.includes("onRestart")) && msgs.some((m) => m.includes("onSessionId")) && msgs.some((m) => m.includes("onStateChange")));
+  await s.stop();
+});
+
+test("B9 hub へ流す status は今と同じ（running と permissionMode つきだけ。idle・starting は流さない）。ask の id は plugin の askId のまま", async () => {
+  const t = setup();
+  const broker = createAskBroker({ session: "sess", hub: t.hub });
+  const s = t.mk({ askBroker: broker });
+  await s.start();
+  await s.send("ask");
+  await until(() => broker.pending().length === 1);
+  assert.equal(broker.pending()[0].askId, "k1");
+  const st = t.events().filter((e) => e.kind === "status") as unknown as { state: string }[];
+  assert.ok(st.every((x) => x.state === "running"));
+  await s.stop();
+});
+
+test("B9 attach の順: 会話の id が先でも pid が後でも、lock に pid と id の両方が入る", async () => {
+  const t = setup({ spawnAfterSession: true });
+  const s = t.mk();
+  await s.start();
+  await until(() => { try { return JSON.parse(readFileSync(t.lockPath, "utf8")).pid === 1000; } catch { return false; } });
+  const lock = JSON.parse(readFileSync(t.lockPath, "utf8")) as { pid: number | null; sessionId?: string | null };
+  assert.equal(lock.pid, 1000);
+  assert.equal(lock.sessionId, "s1");
+  await s.stop();
+});
