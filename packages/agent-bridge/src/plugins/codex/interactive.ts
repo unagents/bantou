@@ -137,7 +137,7 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
       prefixArgs: deps.prefixArgs,
       cwd: req.cwd,
       env: { ...req.env, ...cfg.env } as NodeJS.ProcessEnv,
-      extraArgs: cfg.args,
+      extraArgs: [...cfg.args, ...(opt?.extraArgs ?? [])],
       thread: {
         approvalPolicy: perm.approvalPolicy ?? CODEX_DEFAULT_PERMISSION.approvalPolicy,
         sandbox: perm.sandbox,

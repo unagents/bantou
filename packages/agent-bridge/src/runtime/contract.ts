@@ -78,6 +78,8 @@ export type ProviderOptions = {
   codex?: {
     writableRoots?: readonly string[];
     workspaceWriteNetworkAccess?: boolean;
+    /** 対話の app-server の起動に足す `-c` の引数（Center が TUI の起動の引数から写す物。worker は読まない） */
+    extraArgs?: readonly string[];
     /** thread/resume の答えを受けた時（前の会話の取り込み用。取り込み先 hub は Center が持つ） */
     onResumed?(thread: unknown, threadId: string): void | Promise<void>;
   };
