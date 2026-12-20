@@ -31,6 +31,10 @@ export type CodexInteractiveDeps = {
   log?: (msg: string) => void;
 };
 
+/** 発言を送らなかった理由（利用者に出る文） */
+const SEND_STOPPED_TEXT = "codex が止まったので送りませんでした";
+const SEND_INTERRUPTED_TEXT = "中断したので、待っていた発言は送りませんでした";
+
 /** approval の答え（契約の ApprovalDecision。allow に answers を添えた古い形も受ける）。 */
 type DecisionExt = { decision: "allow" | "deny" | "answer"; reason?: string; remember?: boolean; answers?: Record<string, string | readonly string[]>; updatedInput?: Record<string, unknown> };
 
@@ -283,10 +287,10 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
     },
   );
 
-  /** 起こし直しの間（starting）の発言は、終わるまで待つ。 */
+  /** 起こし直しの間（starting）の発言は、終わるまで待つ（中断で取りやめたら、そこで待ち終える）。 */
   let stateWaiters: Array<() => void> = [];
-  const settledState = async () => {
-    while (!finishing && session.state === "starting") await new Promise<void>((r) => stateWaiters.push(r));
+  const settledState = async (no: number) => {
+    while (!finishing && no > dropped && session.state === "starting") await new Promise<void>((r) => stateWaiters.push(r));
   };
   /** 発言と操作の順。相手を待つ間の印を流し、包みが画面の event を溜めない様にする */
   const order = createSendOrder((waiting) => push({ kind: "send_wait", waiting }));
@@ -304,14 +308,24 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
   /** 頼まれた発言の数と、出す前に中断で取りやめた所（この番号までの、まだ出していない発言は出さない） */
   let asked = 0;
   let dropped = 0;
+  const stopped = () => new AgentRuntimeError("run_closed", SEND_STOPPED_TEXT);
+  /** まだ出していない発言（この番号まで）と、断られて送り直しを待つ発言を、中断で取りやめる。中断の後に、新しい turn で走らせない */
+  const dropWaiting = (upto: number) => {
+    dropped = upto;
+    session.dropResends();
+    for (const r of stateWaiters.splice(0)) r();
+  };
   const sendNow = async (input: RunInput, no: number): Promise<SendReceipt> => {
-    if (!prepared && !(await order.peer(ready, true))) throw new AgentRuntimeError("run_closed", "the run is closed"); // 最初の準備の間は画面に出す物が無いので、印を流さない
-    if (session.state === "starting") await order.peer(settledState());
-    if (finishing || !session.canSend()) throw new AgentRuntimeError("run_closed", "the run is closed");
-    // turn の id が分かるまでは、追加の発言の相手が決まらない。終わった turn への追加が断られて送り直す間も、追い越さない様に待つ（上限つき）
-    if (blocked(no)) await order.peer(unblocked(no));
-    if (finishing || !session.canSend()) throw new AgentRuntimeError("run_closed", "the run is closed");
-    if (no <= dropped) return { accepted: false, code: "provider_error", reason: "中断したので、待っていた発言は送りませんでした" };
+    if (!prepared && !(await order.peer(ready, true))) throw stopped(); // 最初の準備の間は画面に出す物が無いので、印を流さない
+    for (;;) {
+      const restarting = session.state === "starting";
+      if (finishing || (!restarting && !session.canSend())) throw stopped();
+      if (no <= dropped) return { accepted: false, code: "provider_error", reason: SEND_INTERRUPTED_TEXT };
+      if (restarting) await order.peer(settledState(no));
+      // turn の id が分かるまでは、追加の発言の相手が決まらない。終わった turn への追加が断られて送り直す間も、追い越さない様に待つ（上限つき）
+      else if (blocked(no)) await order.peer(unblocked(no)); // 待つ間に落ちたら、上へ戻って起こし直しを待つ
+      else break;
+    }
     const issued = session.sendTurn(codexUserInput(input));
     if (!issued) return { accepted: false, code: "crashed", reason: "codex に送れる状態ではありません" };
     unanswered.add(issued);
@@ -343,9 +357,13 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
     hurrying = false;
     if (ended || finishing) throw new AgentRuntimeError("run_closed", "the run is closed");
     if (session.state === "ready" && ![...unanswered].some((i) => i.turn === null)) {
-      // 止める turn は無い。終わった turn への追加の返事を待つ発言が残っていれば、出さない・送り直さない事にする（中断の後に、新しい turn で走らせない）
-      dropped = upto;
-      session.dropResends();
+      // 止める turn は無い。終わった turn への追加の返事を待つ発言が残っていれば、出さない・送り直さない事にする
+      dropWaiting(upto);
+      throw new AgentRuntimeError("not_running", "no turn to interrupt");
+    }
+    if (prepared && session.state === "starting" && (order.sending || unanswered.size > 0)) {
+      // 起こし直しの間。止める turn は無く、起こし直しを待つ発言だけが在る
+      dropWaiting(upto);
       throw new AgentRuntimeError("not_running", "no turn to interrupt");
     }
     const r = await session.interrupt();

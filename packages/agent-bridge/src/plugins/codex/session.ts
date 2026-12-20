@@ -296,14 +296,15 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
   };
   const resendable = (s: Send) => s.how === "steer" && s.cut === interrupts;
   const gracePassed = (turn: string | null) => turn !== null && overTurns.get(turn)?.passed === true;
-  /** 断られた発言を、頼まれた順に送り直す。先の発言の返事は、上限まで待つ */
+  /** 断られた発言を、頼まれた順に送り直す。先の発言の返事は、上限まで待つ。起こし直しの間は、済むまで待つ（断られた物は届いていないので、新しい process へ送ってよい） */
   const settleSends = () => {
     for (const s of [...sends]) {
       if (s.at === "asked" && resendable(s) && !gracePassed(s.turn)) break;
       if (s.at !== "refused") continue;
+      const cut = s.cut !== interrupts;
+      if (!cut && state === "starting") continue;
       s.at = "again";
-      const why = driver !== s.d || stopping || (state !== "ready" && state !== "busy") ? "app-server が止まりました" : s.cut !== interrupts ? "中断したので、断られた発言は送り直さない" : null;
-      s.resend!(why);
+      s.resend!(cut ? "中断したので、断られた発言は送り直さない" : !driver || stopping || (state !== "ready" && state !== "busy") ? "app-server が止まりました" : null);
     }
     // 使い終わった turn の timer を残さない
     for (const [turn, o] of overTurns) if (!sends.some((s) => s.turn === turn && s.how === "steer")) { clearTimeout(o.timer); overTurns.delete(turn); }
@@ -332,8 +333,7 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
   const onExit = async (e: CodexAppServerExit) => {
     hooks.onCancelAsks?.();
     turnId = null;
-    dropSends();
-    if (stopping || state === "stopped" || state === "failed" || spawnFailed) return;
+    if (stopping || state === "stopped" || state === "failed" || spawnFailed) return dropSends();
     log(`codex-session: process exited unexpectedly code=${e.code} signal=${e.signal}`);
     if (restarts >= maxRestarts || !sessionId) {
       driver = null;
@@ -350,6 +350,7 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
       return;
     }
     setState("ready");
+    settleSends(); // 断られて送り直しを待っていた発言を、後の発言より先に送る
   };
 
   const track = (s: Send, outcome: Promise<CodexSendOutcome>): CodexSendIssued => {
@@ -375,6 +376,8 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
     const go = await new Promise<{ sent: Promise<CodexSendOutcome> } | { why: string }>((resolve) => {
       s.resend = (why) => {
         if (why !== null) return resolve({ why });
+        s.d = driver!; // 起こし直した後は、新しい process
+        s.tid = sessionId!;
         s.how = "start";
         s.turn = null;
         resolve({ sent: startTurn(s) });
