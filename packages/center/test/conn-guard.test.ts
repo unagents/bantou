@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import net from "node:net";
 import { test } from "node:test";
 import { startHttpServer } from "../src/http.js";
+import { waitUntil } from "./helpers/wait-until.js";
 import type { ConnGuardOptions } from "../src/conn-guard.js";
 import type { RemoteManager } from "../src/remotes.js";
 import { createCenterServer, createSessionMcpServer } from "../src/server.js";
@@ -94,7 +95,7 @@ test("進まない書き込み（drain が来ない）は stallMs で破棄さ�
     }
     await sleep(500);
     slow.sock.resume();
-    for (let i = 0; i < 40 && !slow.closed(); i++) await sleep(50);
+    await waitUntil("読まない接続が閉じる", () => slow.closed());
     assert.equal(slow.closed(), true);
   } finally {
     await h.close();
@@ -240,12 +241,13 @@ test("[plain] 読まれない SSE は stallMs で破棄される", async () => {
   });
   try {
     const c = rawGet(h.port, "/", "none");
-    for (let i = 0; i < 100 && !c.closed(); i++) {
-      await sleep(30);
-      if (i === 40) c.sock.resume(); // 一時停止の socket は close を出さない
+    const t = setTimeout(() => c.sock.resume(), 1200); // 一時停止の socket は close を出さない
+    try {
+      await waitUntil("止まった接続が閉じる", () => c.closed());
+    } finally {
+      clearTimeout(t);
     }
     c.sock.resume();
-    await sleep(300);
     assert.equal(c.closed(), true);
   } finally {
     await h.close();

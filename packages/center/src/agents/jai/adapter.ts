@@ -4,12 +4,12 @@
  * 能力の値は仮説を含む（橋の作りで決まる物: conversationId・instructions）。
  */
 import { log as defaultLog } from "../../log.js";
-import type { AgentCapabilities, InteractiveAgentAdapter } from "../types.js";
+import type { AgentCapabilityTable, InteractiveAgentAdapter } from "../types.js";
 import { buildJaiLaunch } from "./launch.js";
 import { jaiDefaultDir } from "./named.js";
 import { resolveJai } from "./sdk.js";
 
-export const JAI_CAPABILITIES: AgentCapabilities = {
+export const JAI_CAPABILITIES: AgentCapabilityTable = {
   label: "JAI",
   remoteUrl: false,
   backgroundCount: false,

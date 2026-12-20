@@ -1,0 +1,687 @@
+{
+  "all-ok": {
+    "rows": [
+      {
+        "id": "claude",
+        "label": "Claude",
+        "available": true,
+        "reason": null,
+        "capabilities": {
+          "label": "Claude",
+          "remoteUrl": true,
+          "backgroundCount": true,
+          "outputStyle": true,
+          "instructions": "every-launch",
+          "conversationId": "caller-assigned",
+          "messenger": "in-session",
+          "conversation": true,
+          "tempChat": true,
+          "modelExample": "opus、sonnet、claude-sonnet-4-5",
+          "launchContext": "self",
+          "history": "center-transcript"
+        },
+        "options": [
+          {
+            "key": "model",
+            "label": "model",
+            "kind": "text",
+            "choices": null,
+            "help": null,
+            "applies": "next-launch"
+          }
+        ],
+        "login": true,
+        "models": [
+          {
+            "id": "sonnet",
+            "label": "Sonnet"
+          },
+          {
+            "id": "opus",
+            "label": "Opus"
+          },
+          {
+            "id": "haiku",
+            "label": "Haiku"
+          }
+        ],
+        "recommendedModelId": "sonnet",
+        "catalogAvailable": true,
+        "catalogReason": null
+      },
+      {
+        "id": "codex",
+        "label": "Codex",
+        "available": true,
+        "reason": null,
+        "capabilities": {
+          "label": "Codex",
+          "remoteUrl": false,
+          "backgroundCount": true,
+          "outputStyle": false,
+          "instructions": "frozen-at-conversation-start",
+          "conversationId": "agent-assigned",
+          "messenger": "stand-in",
+          "centerModel": false,
+          "conversation": true,
+          "tempChat": false,
+          "modelExample": "gpt-5-codex、gpt-5",
+          "launchContext": "center",
+          "history": "self"
+        },
+        "options": [
+          {
+            "key": "model",
+            "label": "model",
+            "kind": "text",
+            "choices": null,
+            "help": null,
+            "applies": "next-launch"
+          }
+        ],
+        "login": true,
+        "models": [
+          {
+            "id": "gpt-5.4",
+            "label": "GPT-5.4"
+          }
+        ],
+        "recommendedModelId": "gpt-5.4",
+        "catalogAvailable": true,
+        "catalogReason": null
+      },
+      {
+        "id": "jai",
+        "label": "JAI",
+        "available": true,
+        "reason": null,
+        "capabilities": {
+          "label": "JAI",
+          "remoteUrl": false,
+          "backgroundCount": false,
+          "outputStyle": false,
+          "instructions": "frozen-at-conversation-start",
+          "conversationId": "agent-assigned",
+          "messenger": "stand-in",
+          "centerModel": false,
+          "conversation": true,
+          "tempChat": false,
+          "launchContext": "center",
+          "history": "self"
+        },
+        "options": [
+          {
+            "key": "model",
+            "label": "model",
+            "kind": "text",
+            "choices": null,
+            "help": null,
+            "applies": "next-launch"
+          }
+        ],
+        "login": false,
+        "models": [],
+        "recommendedModelId": null,
+        "catalogAvailable": false,
+        "catalogReason": "モデルの一覧を用意できない（選べない）"
+      }
+    ],
+    "unknown": {
+      "id": "nope",
+      "label": "nope",
+      "available": false,
+      "reason": "この版の center では使えないエージェント: nope",
+      "capabilities": null,
+      "options": [],
+      "login": false
+    }
+  },
+  "claude-missing": {
+    "rows": [
+      {
+        "id": "claude",
+        "label": "Claude",
+        "available": false,
+        "reason": "claude の実行 file が見つからない: claude",
+        "capabilities": {
+          "label": "Claude",
+          "remoteUrl": true,
+          "backgroundCount": true,
+          "outputStyle": true,
+          "instructions": "every-launch",
+          "conversationId": "caller-assigned",
+          "messenger": "in-session",
+          "conversation": true,
+          "tempChat": true,
+          "modelExample": "opus、sonnet、claude-sonnet-4-5",
+          "launchContext": "self",
+          "history": "center-transcript"
+        },
+        "options": [
+          {
+            "key": "model",
+            "label": "model",
+            "kind": "text",
+            "choices": null,
+            "help": null,
+            "applies": "next-launch"
+          }
+        ],
+        "login": true,
+        "models": [
+          {
+            "id": "sonnet",
+            "label": "Sonnet"
+          },
+          {
+            "id": "opus",
+            "label": "Opus"
+          },
+          {
+            "id": "haiku",
+            "label": "Haiku"
+          }
+        ],
+        "recommendedModelId": "sonnet",
+        "catalogAvailable": true,
+        "catalogReason": null
+      },
+      {
+        "id": "codex",
+        "label": "Codex",
+        "available": true,
+        "reason": null,
+        "capabilities": {
+          "label": "Codex",
+          "remoteUrl": false,
+          "backgroundCount": true,
+          "outputStyle": false,
+          "instructions": "frozen-at-conversation-start",
+          "conversationId": "agent-assigned",
+          "messenger": "stand-in",
+          "centerModel": false,
+          "conversation": true,
+          "tempChat": false,
+          "modelExample": "gpt-5-codex、gpt-5",
+          "launchContext": "center",
+          "history": "self"
+        },
+        "options": [
+          {
+            "key": "model",
+            "label": "model",
+            "kind": "text",
+            "choices": null,
+            "help": null,
+            "applies": "next-launch"
+          }
+        ],
+        "login": true,
+        "models": [
+          {
+            "id": "gpt-5.4",
+            "label": "GPT-5.4"
+          }
+        ],
+        "recommendedModelId": "gpt-5.4",
+        "catalogAvailable": true,
+        "catalogReason": null
+      },
+      {
+        "id": "jai",
+        "label": "JAI",
+        "available": true,
+        "reason": null,
+        "capabilities": {
+          "label": "JAI",
+          "remoteUrl": false,
+          "backgroundCount": false,
+          "outputStyle": false,
+          "instructions": "frozen-at-conversation-start",
+          "conversationId": "agent-assigned",
+          "messenger": "stand-in",
+          "centerModel": false,
+          "conversation": true,
+          "tempChat": false,
+          "launchContext": "center",
+          "history": "self"
+        },
+        "options": [
+          {
+            "key": "model",
+            "label": "model",
+            "kind": "text",
+            "choices": null,
+            "help": null,
+            "applies": "next-launch"
+          }
+        ],
+        "login": false,
+        "models": [],
+        "recommendedModelId": null,
+        "catalogAvailable": false,
+        "catalogReason": "モデルの一覧を用意できない（選べない）"
+      }
+    ],
+    "unknown": {
+      "id": "nope",
+      "label": "nope",
+      "available": false,
+      "reason": "この版の center では使えないエージェント: nope",
+      "capabilities": null,
+      "options": [],
+      "login": false
+    }
+  },
+  "codex-missing": {
+    "rows": [
+      {
+        "id": "claude",
+        "label": "Claude",
+        "available": false,
+        "reason": "claude の実行 file が見つからない: claude",
+        "capabilities": {
+          "label": "Claude",
+          "remoteUrl": true,
+          "backgroundCount": true,
+          "outputStyle": true,
+          "instructions": "every-launch",
+          "conversationId": "caller-assigned",
+          "messenger": "in-session",
+          "conversation": true,
+          "tempChat": true,
+          "modelExample": "opus、sonnet、claude-sonnet-4-5",
+          "launchContext": "self",
+          "history": "center-transcript"
+        },
+        "options": [
+          {
+            "key": "model",
+            "label": "model",
+            "kind": "text",
+            "choices": null,
+            "help": null,
+            "applies": "next-launch"
+          }
+        ],
+        "login": true,
+        "models": [
+          {
+            "id": "sonnet",
+            "label": "Sonnet"
+          },
+          {
+            "id": "opus",
+            "label": "Opus"
+          },
+          {
+            "id": "haiku",
+            "label": "Haiku"
+          }
+        ],
+        "recommendedModelId": "sonnet",
+        "catalogAvailable": true,
+        "catalogReason": null
+      },
+      {
+        "id": "codex",
+        "label": "Codex",
+        "available": false,
+        "reason": "codex の実行 file が見つからない",
+        "capabilities": {
+          "label": "Codex",
+          "remoteUrl": false,
+          "backgroundCount": true,
+          "outputStyle": false,
+          "instructions": "frozen-at-conversation-start",
+          "conversationId": "agent-assigned",
+          "messenger": "stand-in",
+          "centerModel": false,
+          "conversation": true,
+          "tempChat": false,
+          "modelExample": "gpt-5-codex、gpt-5",
+          "launchContext": "center",
+          "history": "self"
+        },
+        "options": [
+          {
+            "key": "model",
+            "label": "model",
+            "kind": "text",
+            "choices": null,
+            "help": null,
+            "applies": "next-launch"
+          }
+        ],
+        "login": true,
+        "models": [
+          {
+            "id": "gpt-5.4",
+            "label": "GPT-5.4"
+          }
+        ],
+        "recommendedModelId": "gpt-5.4",
+        "catalogAvailable": true,
+        "catalogReason": null
+      },
+      {
+        "id": "jai",
+        "label": "JAI",
+        "available": true,
+        "reason": null,
+        "capabilities": {
+          "label": "JAI",
+          "remoteUrl": false,
+          "backgroundCount": false,
+          "outputStyle": false,
+          "instructions": "frozen-at-conversation-start",
+          "conversationId": "agent-assigned",
+          "messenger": "stand-in",
+          "centerModel": false,
+          "conversation": true,
+          "tempChat": false,
+          "launchContext": "center",
+          "history": "self"
+        },
+        "options": [
+          {
+            "key": "model",
+            "label": "model",
+            "kind": "text",
+            "choices": null,
+            "help": null,
+            "applies": "next-launch"
+          }
+        ],
+        "login": false,
+        "models": [],
+        "recommendedModelId": null,
+        "catalogAvailable": false,
+        "catalogReason": "モデルの一覧を用意できない（選べない）"
+      }
+    ],
+    "unknown": {
+      "id": "nope",
+      "label": "nope",
+      "available": false,
+      "reason": "この版の center では使えないエージェント: nope",
+      "capabilities": null,
+      "options": [],
+      "login": false
+    }
+  },
+  "codex-too-old": {
+    "rows": [
+      {
+        "id": "claude",
+        "label": "Claude",
+        "available": false,
+        "reason": "claude の実行 file が見つからない: claude",
+        "capabilities": {
+          "label": "Claude",
+          "remoteUrl": true,
+          "backgroundCount": true,
+          "outputStyle": true,
+          "instructions": "every-launch",
+          "conversationId": "caller-assigned",
+          "messenger": "in-session",
+          "conversation": true,
+          "tempChat": true,
+          "modelExample": "opus、sonnet、claude-sonnet-4-5",
+          "launchContext": "self",
+          "history": "center-transcript"
+        },
+        "options": [
+          {
+            "key": "model",
+            "label": "model",
+            "kind": "text",
+            "choices": null,
+            "help": null,
+            "applies": "next-launch"
+          }
+        ],
+        "login": true,
+        "models": [
+          {
+            "id": "sonnet",
+            "label": "Sonnet"
+          },
+          {
+            "id": "opus",
+            "label": "Opus"
+          },
+          {
+            "id": "haiku",
+            "label": "Haiku"
+          }
+        ],
+        "recommendedModelId": "sonnet",
+        "catalogAvailable": true,
+        "catalogReason": null
+      },
+      {
+        "id": "codex",
+        "label": "Codex",
+        "available": false,
+        "reason": "codex の版が古い（0.1.0 < 0.100.0）",
+        "capabilities": {
+          "label": "Codex",
+          "remoteUrl": false,
+          "backgroundCount": true,
+          "outputStyle": false,
+          "instructions": "frozen-at-conversation-start",
+          "conversationId": "agent-assigned",
+          "messenger": "stand-in",
+          "centerModel": false,
+          "conversation": true,
+          "tempChat": false,
+          "modelExample": "gpt-5-codex、gpt-5",
+          "launchContext": "center",
+          "history": "self"
+        },
+        "options": [
+          {
+            "key": "model",
+            "label": "model",
+            "kind": "text",
+            "choices": null,
+            "help": null,
+            "applies": "next-launch"
+          }
+        ],
+        "login": true,
+        "models": [
+          {
+            "id": "gpt-5.4",
+            "label": "GPT-5.4"
+          }
+        ],
+        "recommendedModelId": "gpt-5.4",
+        "catalogAvailable": true,
+        "catalogReason": null
+      },
+      {
+        "id": "jai",
+        "label": "JAI",
+        "available": true,
+        "reason": null,
+        "capabilities": {
+          "label": "JAI",
+          "remoteUrl": false,
+          "backgroundCount": false,
+          "outputStyle": false,
+          "instructions": "frozen-at-conversation-start",
+          "conversationId": "agent-assigned",
+          "messenger": "stand-in",
+          "centerModel": false,
+          "conversation": true,
+          "tempChat": false,
+          "launchContext": "center",
+          "history": "self"
+        },
+        "options": [
+          {
+            "key": "model",
+            "label": "model",
+            "kind": "text",
+            "choices": null,
+            "help": null,
+            "applies": "next-launch"
+          }
+        ],
+        "login": false,
+        "models": [],
+        "recommendedModelId": null,
+        "catalogAvailable": false,
+        "catalogReason": "モデルの一覧を用意できない（選べない）"
+      }
+    ],
+    "unknown": {
+      "id": "nope",
+      "label": "nope",
+      "available": false,
+      "reason": "この版の center では使えないエージェント: nope",
+      "capabilities": null,
+      "options": [],
+      "login": false
+    }
+  },
+  "jai-no-sdk": {
+    "rows": [
+      {
+        "id": "claude",
+        "label": "Claude",
+        "available": false,
+        "reason": "claude の実行 file が見つからない: claude",
+        "capabilities": {
+          "label": "Claude",
+          "remoteUrl": true,
+          "backgroundCount": true,
+          "outputStyle": true,
+          "instructions": "every-launch",
+          "conversationId": "caller-assigned",
+          "messenger": "in-session",
+          "conversation": true,
+          "tempChat": true,
+          "modelExample": "opus、sonnet、claude-sonnet-4-5",
+          "launchContext": "self",
+          "history": "center-transcript"
+        },
+        "options": [
+          {
+            "key": "model",
+            "label": "model",
+            "kind": "text",
+            "choices": null,
+            "help": null,
+            "applies": "next-launch"
+          }
+        ],
+        "login": true,
+        "models": [
+          {
+            "id": "sonnet",
+            "label": "Sonnet"
+          },
+          {
+            "id": "opus",
+            "label": "Opus"
+          },
+          {
+            "id": "haiku",
+            "label": "Haiku"
+          }
+        ],
+        "recommendedModelId": "sonnet",
+        "catalogAvailable": true,
+        "catalogReason": null
+      },
+      {
+        "id": "codex",
+        "label": "Codex",
+        "available": true,
+        "reason": null,
+        "capabilities": {
+          "label": "Codex",
+          "remoteUrl": false,
+          "backgroundCount": true,
+          "outputStyle": false,
+          "instructions": "frozen-at-conversation-start",
+          "conversationId": "agent-assigned",
+          "messenger": "stand-in",
+          "centerModel": false,
+          "conversation": true,
+          "tempChat": false,
+          "modelExample": "gpt-5-codex、gpt-5",
+          "launchContext": "center",
+          "history": "self"
+        },
+        "options": [
+          {
+            "key": "model",
+            "label": "model",
+            "kind": "text",
+            "choices": null,
+            "help": null,
+            "applies": "next-launch"
+          }
+        ],
+        "login": true,
+        "models": [
+          {
+            "id": "gpt-5.4",
+            "label": "GPT-5.4"
+          }
+        ],
+        "recommendedModelId": "gpt-5.4",
+        "catalogAvailable": true,
+        "catalogReason": null
+      },
+      {
+        "id": "jai",
+        "label": "JAI",
+        "available": false,
+        "reason": "JAI の SDK が見つからない",
+        "capabilities": {
+          "label": "JAI",
+          "remoteUrl": false,
+          "backgroundCount": false,
+          "outputStyle": false,
+          "instructions": "frozen-at-conversation-start",
+          "conversationId": "agent-assigned",
+          "messenger": "stand-in",
+          "centerModel": false,
+          "conversation": true,
+          "tempChat": false,
+          "launchContext": "center",
+          "history": "self"
+        },
+        "options": [
+          {
+            "key": "model",
+            "label": "model",
+            "kind": "text",
+            "choices": null,
+            "help": null,
+            "applies": "next-launch"
+          }
+        ],
+        "login": false,
+        "models": [],
+        "recommendedModelId": null,
+        "catalogAvailable": false,
+        "catalogReason": "モデルの一覧を用意できない（選べない）"
+      }
+    ],
+    "unknown": {
+      "id": "nope",
+      "label": "nope",
+      "available": false,
+      "reason": "この版の center では使えないエージェント: nope",
+      "capabilities": null,
+      "options": [],
+      "login": false
+    }
+  }
+}

@@ -5,6 +5,10 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { guardRealClis, runChild } from "../../scripts/test-guard/cli-guard.mjs";
+
+// 本物の claude・codex を test から起こさせない（cwd は packages/center。子の process が環境を引き継ぐ）
+guardRealClis();
 
 /** 1 file ずつ流す組（scripts/test.mjs と同じ式。違えば下で落ちる）。 */
 const SERIAL = /^(daemon-smoke(-.+)?|rc-orphan)\.test\.ts$/;
@@ -23,7 +27,7 @@ const REAL_CENTER = [
 ];
 const mac = process.platform === "darwin";
 
-const run = (cmd, args) => spawnSync(cmd, args, { stdio: "inherit" }).status === 0;
+const run = runChild; // 非同期。Ctrl-C・SIGTERM で番人の一時 dir を消してから終わる
 const fail = (why) => {
   console.error(`center-test: ${why}。.github/ci/center-test.mjs と docs/ops/ci.md の一覧を直す`);
   process.exit(1);
@@ -49,7 +53,7 @@ if (!mac) {
   dropTests.push(["temp-refs.test.ts", "selfCheck: center の起動の時に、壁と写しの結果を 1 行残す。壁が使えなければその理由", "一時チャットの壁（sandbox-exec）が macOS だけ"]);
 }
 
-if (dropFiles.size === 0 && dropTests.length === 0) process.exit(run("npm", ["test"]) ? 0 : 1);
+if (dropFiles.size === 0 && dropTests.length === 0) process.exit((await run("npm", ["test"])) ? 0 : 1);
 
 for (const f of dropFiles.keys()) if (!files.includes(f)) fail(`外す file が無い: ${f}`);
 for (const [f, name] of dropTests) if (!files.includes(f) || !readFileSync(join("test", f), "utf8").includes(name)) fail(`外す test が無い: ${f}「${name}」`);
@@ -63,8 +67,10 @@ const path = (f) => `test/${f}`;
 const kept = files.filter((f) => !dropFiles.has(f));
 const serial = kept.filter((f) => SERIAL.test(f));
 const results = [
-  run(process.execPath, [...base, ...kept.filter((f) => !SERIAL.test(f)).map(path)]),
-  serial.length === 0 || run(process.execPath, [...base, "--test-concurrency=1", ...serial.map(path)]),
-  run("npm", ["run", "test:bun"]),
+  await run(process.execPath, [...base, ...kept.filter((f) => !SERIAL.test(f)).map(path)]),
+  serial.length === 0 || (await run(process.execPath, [...base, "--test-concurrency=1", ...serial.map(path)])),
+  await run("npm", ["run", "test:bun"]),
+  // 番人そのものの test（packages/center/scripts/test.mjs と同じ。公開の job でも流す。件数は check.sh の「# tests N」に数えられる）
+  await run(process.execPath, ["--test", join("..", "..", "scripts", "test-guard", "cli-guard.test.mjs")]),
 ];
 process.exit(results.every(Boolean) ? 0 : 1);

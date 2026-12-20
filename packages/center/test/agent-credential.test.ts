@@ -6,6 +6,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { createAgentLoginManager, type AgentLoginManager } from "../src/agent-login.js";
 import { CODEX_VERIFY_MODEL, classifyCodexExec, classifyClaudeResult, createAgentCredential, type AgentCredential } from "../src/agent-credential.js";
 import { createNamedAgentStore, type NamedAgentStore } from "../src/named-agents.js";
+import { waitUntil } from "./helpers/wait-until.js";
 
 // 偽の値（形だけ合う物）。本物の token・実行 file は使わない。
 const TOKEN = "sk-ant-oat01-FAKEFAKEFAKEFAKEFAKEFAKE0123456789";
@@ -258,7 +259,7 @@ test("同じ行の貼り付け中・ブラウザの試みの間は断る。貼�
   const c = await setup({ timeoutMs: 5000 });
   await setMode(c, "hang");
   const p = c.cred.submit(c.claude, TOKEN);
-  for (let i = 0; i < 100 && !c.m.hasActiveAttempt(c.claude); i++) await new Promise((r) => setTimeout(r, 20));
+  await waitUntil("login の試みが動き出す（hasActiveAttempt）", () => c.m.hasActiveAttempt(c.claude), { state: () => ({ cached: c.m.cachedAgentLogin(c.claude) }) });
   assert.equal(c.m.hasActiveAttempt(c.claude), true);
   assert.equal(c.m.cachedAgentLogin(c.claude), "IN_PROGRESS");
   const r2 = await c.cred.submit(c.claude, TOKEN);

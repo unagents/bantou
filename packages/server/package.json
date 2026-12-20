@@ -23,6 +23,7 @@
     "prepack": "node scripts/copy-protocol.mjs && node scripts/gen-instructions.mjs && nuxt build",
     "check:no-jai-sdk": "node ../agent-bridge/scripts/jai/check-no-jai-sdk.mjs bin .output protocol",
     "test": "node --import tsx --test --test-timeout=60000 \"test/**/*.test.ts\"",
+    "test": "node ../../scripts/test-guard/run.mjs node --import tsx --test --test-timeout=60000 \"test/**/*.test.ts\"",
     "typecheck": "nuxt prepare && tsc --noEmit -p tsconfig.json"
   },
   "engines": {

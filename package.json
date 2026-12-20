@@ -1,1 +1,1 @@
-{"name":"bantou-monorepo","private":true,"workspaces":["packages/*"]}
+{"name":"bantou-monorepo","private":true,"workspaces":["packages/*"],"scripts":{"test:version-mix":"node scripts/version-mix/run.mjs"}}
