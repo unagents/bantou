@@ -12,3 +12,5 @@ packages/center/tmp-*/
 
 # JAI のモデル一覧は非公開の SDK から build の時に作る（commit しない）
 packages/agent-plugins/src/jai/models.json
+# JAI の SDK（非公開。scripts/jai-sdk.mjs が置く）。中身を repo に入れない
+/.jai-sdk/
