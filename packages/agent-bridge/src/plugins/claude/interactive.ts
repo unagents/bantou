@@ -31,6 +31,8 @@ export type InteractiveDeps = AgentDeps & {
   initializeTimeoutMs?: number;
   /** 起こし直しの上限（既定 1） */
   maxRestarts?: number;
+  /** false = result の後の get_context_usage を送らない（test 用。既定 true）。 */
+  contextPoll?: boolean;
   /** stream の driver の作り方（test の差し替え。既定 startClaudeStream）。 */
   driverFactory?: typeof startClaudeStream;
   /** 画像を content に入れる上限（byte）。test 用。 */
@@ -198,7 +200,7 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
     const turnStart = initSeen && line.kind === "system" && line.line.subtype === "status" && line.line.status === "requesting";
     if (line.kind === "result") { initSeen = false; selfTurn = false; }
     if (line.kind === "result" && state === "busy") setState("ready");
-    if (line.kind === "result") contextPoll.afterTurn();
+    if (line.kind === "result" && deps.contextPoll !== false) contextPoll.afterTurn();
     const lifecycle = line.kind === "unknown" && line.line.type === "command_lifecycle" ? (line.line as { state?: unknown }).state : undefined;
     if (state === "ready" && (fresh || turnStart || lifecycle === "started" || external)) {
       selfTurn = true;
@@ -478,9 +480,10 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
       await ready;
       // 終わった・終わりかけは run_closed（今は channel が閉じて not_sent / exited の失敗）。待機中だけが not_running
       if (ended || finished || closing || state === "stopped" || state === "failed") throw new AgentRuntimeError("run_closed", "interrupt: run is closed", "claude");
-      if (state !== "busy") throw new AgentRuntimeError("not_running", "interrupt: 止める turn が無い", "claude");
+      // 待機中も claude へは送る（待機中に動いている background の subagent・task を止める。旧い管理も送っていた）。止める turn は無いので、届いても not_running
       const r = await control("interrupt");
       if (!r.ok) throw controlError(r);
+      if (state !== "busy") throw new AgentRuntimeError("not_running", "interrupt: 止める turn が無い", "claude");
     },
     async setModel(modelValue) {
       await ready;

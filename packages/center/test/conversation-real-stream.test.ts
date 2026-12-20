@@ -29,6 +29,8 @@ type Line = Record<string, any>;
 type Row = { dir: "in" | "out"; line: Line };
 const fixture = (name: string): Row[] => readFileSync(join(import.meta.dirname, "..", "..", "agent-bridge", "test", "plugins", "claude", "fixtures", "conversation", `real-${name}.jsonl`), "utf8").trim().split("\n").map((l) => JSON.parse(l));
 const tick = () => new Promise<void>((r) => setImmediate(r));
+/** plugin の event は非同期の口を通って管理へ届く。流した行が届き切るまで macrotask を数回回す */
+const settle = async () => { for (let i = 0; i < 5; i++) await tick(); };
 
 async function setup() {
   const name = `s-${Math.random().toString(36).slice(2, 8)}`;
@@ -76,7 +78,8 @@ async function setup() {
           }
           return true;
         },
-        stop: async () => ({ code: 0, signal: null }),
+        // 本物の driver は stop の後に onExit を呼ぶ。plugin はそこで動いていた subagent・子の道具を閉じる
+        stop: async () => { o.onExit?.({ code: 0, signal: null }); return { code: 0, signal: null }; },
       };
     },
   });
@@ -92,9 +95,9 @@ async function setup() {
     else if (line.type === "control_response") askBroker.answer(line.response.request_id, { decision: line.response.response.behavior }, { kind: "test" });
     else if (line.request.subtype === "interrupt") assert.equal((await sup.interrupt()).ok, true);
     else if (line.request.subtype === "set_permission_mode") assert.equal((await sup.setPermissionMode("acceptEdits")).ok, true);
-    await tick();
+    await settle();
   };
-  return { name, sup, hub, events, published, states, controls, view, step, feed: (v: unknown) => feed(v), exit: () => exit() };
+  return { name, sup, hub, events, published, states, controls, view, step, feed: async (v: unknown) => { feed(v); await settle(); }, exit: () => exit() };
 }
 
 type Seen = { row: Row } & ReturnType<Awaited<ReturnType<typeof setup>>["view"]>;
@@ -306,8 +309,8 @@ test("待機中に permission mode を替えた時の status は idle（作業�
   const t = await play("failed-background-and-commands", (r) => r.line.message?.content === "/compact");
   const last = t.of("status").at(-1)!;
   assert.deepEqual([last.state, last.permissionMode], ["idle", "acceptEdits"]);
-  t.feed({ type: "system", subtype: "init", session_id: "sess-1", permissionMode: "plan" });
-  t.feed({ type: "system", subtype: "status", status: null, permissionMode: "default", session_id: "sess-1" });
+  await t.feed({ type: "system", subtype: "init", session_id: "sess-1", permissionMode: "plan" });
+  await t.feed({ type: "system", subtype: "status", status: null, permissionMode: "default", session_id: "sess-1" });
   assert.equal(t.of("status").at(-1)!.state, "running");
 });
 
@@ -348,6 +351,7 @@ test("#8 process が止まったら、動いていた subagent と子の道具�
   const t = await play("subagent-background", runningSubagent);
   assert.deepEqual(t.open(), ["toolu_2"]);
   await t.sup.stop();
+  await settle();
   assert.deepEqual(t.open(), []);
   assert.deepEqual(t.of("task").filter((e) => e.phase === "notification").map((e) => [e.toolUseId, e.taskStatus]), [["toolu_1", "stopped"], ["toolu_2", "stopped"]]);
 });
@@ -356,6 +360,7 @@ test("待機中に subagent だけが動いている時に process が落ちて�
   const t = await play("subagent-background", runningSubagent);
   t.exit();
   for (let i = 0; i < 20 && t.sup.state !== "ready"; i++) await tick();
+  await settle();
   assert.equal(t.sup.restarts, 1);
   assert.deepEqual(t.of("turn_end").map((e) => e.result), ["success"]);
   assert.deepEqual(t.open(), []);

@@ -235,6 +235,8 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
     }
   };
 
+  /** events を読み切った印（stop が、close の中で出た終わりの event を取りこぼさない為） */
+  let pumped: Promise<void> = Promise.resolve();
   const pump = async (h: AgentHandle) => {
     try {
       for await (const e of h.events) onEvent(e);
@@ -331,7 +333,8 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
     if (h) {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const limit = new Promise<void>((r) => { timer = setTimeout(r, o.closeTimeoutMs ?? DEFAULT_CLOSE_TIMEOUT_MS); });
-      try { await Promise.race([h.close().catch(() => undefined), limit]); } finally { clearTimeout(timer); }
+      // close の中で plugin が出す終わりの event（動いていた subagent・子の道具を閉じる物）を読み切ってから片付ける
+      try { await Promise.race([h.close().catch(() => undefined).then(() => pumped), limit]); } finally { clearTimeout(timer); }
     }
     runAbort.abort();
     ended();
@@ -375,7 +378,7 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
         return { ok: false, reason: "spawn", message: err instanceof Error ? err.message : String(err) };
       }
       const h = handle;
-      void pump(h);
+      pumped = pump(h);
       let timer: ReturnType<typeof setTimeout> | undefined;
       const timeout = new Promise<SupervisorStartResult>((r) => { timer = setTimeout(() => r({ ok: false, reason: "initialize", message: "start timed out" }), o.startTimeoutMs ?? DEFAULT_START_TIMEOUT_MS); });
       const r = await Promise.race([ready, timeout]);

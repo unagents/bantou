@@ -26,7 +26,7 @@ export function hostDeps(log: (m: string) => void): AgentDeps {
 }
 
 /** Claude の対話の plugin（会話・一時チャットで共通）。test の差し替え（prefixArgs・driverFactory）と上限は plugin の deps へ。 */
-export function claudeInteractivePlugin(o: Pick<InteractiveDeps, "claudePath" | "resolveClaude" | "prefixArgs" | "driverFactory" | "initializeTimeoutMs" | "maxRestarts">): AgentPlugin {
+export function claudeInteractivePlugin(o: Pick<InteractiveDeps, "claudePath" | "resolveClaude" | "prefixArgs" | "driverFactory" | "initializeTimeoutMs" | "maxRestarts" | "contextPoll">): AgentPlugin {
   return {
     manifest: claudeManifest,
     create: (deps): AgentInstance => ({
