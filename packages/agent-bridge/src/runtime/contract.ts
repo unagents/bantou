@@ -34,6 +34,11 @@ export type ApprovalRequest = {
   inOrder?: true;
 };
 /**
+ * 問いの signal の reason。run・process が終わった為に取り消した（相手が問いを取り下げたのではない）時に plugin が入れる。
+ * host は、取り消した人を「相手」ではなく自分（center）と記録する。無い時は相手の取り下げと見る。
+ */
+export const ASK_RUN_ENDED = "run_ended";
+/**
  * allow の remember = 今後も許可（今の ask-broker は来た suggestions を丸ごと返す。利用者が案を選ぶ形ではないので updatedPermissions は足さない）、updatedInput = 入力の書き換え。answer は kind が question の時だけ（問い文 → 選んだ label）。
  * worker の問いは包みが全部 deny する（answer も返させない）。
  */

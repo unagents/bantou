@@ -12,6 +12,7 @@
  * - 誰が答えてよいか（その session を操作できる client か）は呼び元（GraphQL の answerAsk）が確かめる。ここは確かめない。
  * 会話の本文（input・答え）は log に出さない。
  */
+import { ASK_RUN_ENDED } from "@agent-hand/bantou-agent-bridge/runtime";
 import type { ConversationHub } from "./conversation-hub.js";
 import type { NormalizedOutput } from "./normalize.js";
 import type { AskBody, AskResolvedBody, ClientRef, ConversationEventBody } from "./types.js";
@@ -140,7 +141,8 @@ export function createAskBroker(o: AskBrokerOptions): AskBroker {
       at: now(),
     };
     return new Promise<ControlReply>((resolve) => {
-      const onAbort = () => settle(askId, "cancelled", CLAUDE, null);
+      // process が終わった為の取り消し（plugin が理由を付ける）は center、それ以外は相手の取り下げ
+      const onAbort = () => settle(askId, "cancelled", req.signal.reason === ASK_RUN_ENDED ? CENTER : CLAUDE, null);
       req.signal.addEventListener("abort", onAbort, { once: true });
       waiting.set(askId, { ask, suggestions: r.permission_suggestions, resolve, cleanup: () => req.signal.removeEventListener("abort", onAbort) });
       const { at: _at, ...body } = ask;

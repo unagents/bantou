@@ -117,6 +117,8 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
   let state: SupervisorState = "starting";
   let started = false;
   let stopping = false;
+  /** 止めるのは、続きから起こし直す為（モデルの変更など）。途切れた turn の印を「再起動で中断した」にする */
+  let restarting = false;
   let stopPromise: Promise<void> | null = null;
   let sessionId: string | null = o.request.resumeRef ?? null;
   let claim: GuardClaim | null = null;
@@ -203,8 +205,8 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
   };
   /** 止めた為の終わり。turn の途中（busy）だった時だけ中断の印を付ける（待機中に動いていた subagent だけの時は、本体の turn を中断にしない） */
   const finishStopped = () => {
-    if (state === "busy") interruptOpenTurn(true);
-    else closeLeftovers(STOP_INTERRUPT_TEXT);
+    if (state === "busy") interruptOpenTurn(!restarting);
+    else closeLeftovers(restarting ? RESTART_INTERRUPT_TEXT : STOP_INTERRUPT_TEXT);
     finishRun("stopped");
   };
 
@@ -269,7 +271,7 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
       default:
         if (e.kind === "notice" && e.level === "error" && FAILURE_NOTICES.has(e.code)) failureTold = true;
         track(e);
-        stamp(e);
+        stamp(restarting && e.kind === "tool_result" && e.outcome === "interrupted" ? { ...e, content: RESTART_INTERRUPT_TEXT } : e);
     }
   };
 
@@ -319,9 +321,9 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
   const FIRST_STARTED_CAP_MS = 60_000; // 契約の started は plugin が上限を持つ。ここは取りこぼしへの最後の保険
   let sendChain: Promise<unknown> = Promise.resolve();
 
+  type Sending = { receipt: Promise<SendReceipt>; queued: boolean; seqAtSend: number };
   /**
    * 渡した発言の受け取りを、渡した順に記録する。user_message と sent-log は plugin が受け取った（accepted）後に出す（断られたら残さない）。
-  type Sending = { receipt: Promise<SendReceipt>; queued: boolean; seqAtSend: number };
    * 返すのは「渡せたか」。started は first の時だけ待つ。
    */
   const recordOne = async (sending: Sending | null, text: string, from: ClientRef, attachments: readonly UserAttachment[], first: boolean): Promise<{ ok: boolean; started?: Promise<{ ok: boolean }> }> => {
@@ -343,20 +345,18 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
     stamp({ kind: "user_message", text, ...(attachments.length > 0 ? { attachments: attachments.map((a) => ({ ...a.ref })) } : {}), from, queued });
     appendSent(o.sentLog, {
       at: Date.now(), text, files: attachments.filter((a) => a.image).map((a) => basename(a.path)), from,
-      ...(r.ref?.uuid ? { uuid: r.ref.uuid } : {}), ...(r.ref?.thread ? { thread: r.ref.thread } : {}), ...(sessionId ? { sid: sessionId } : {}),
+      ...(r.ref?.uuid ? { uuid: r.ref.uuid } : {}), ...(r.ref?.thread ? { thread: r.ref.thread } : sessionId ? { sid: sessionId } : {}), // thread の在る会話（Codex）は thread が会話の id
     });
     if (state === "ready" && statusSeq === seqAtSend) setState("busy");
     if (!first || !r.started) return { ok: true };
     return { ok: true, started: r.started };
   };
   let delivering = 0;
-  const deliver = (text: string, from: ClientRef, attachments: readonly UserAttachment[], first = false) => {
-    delivering++;
   /**
    * 発言はすぐ plugin へ渡す（前の発言の返事をここで待たない）。発言と操作（中断・モデル・権限の mode）の順は、頼まれた順に受けた plugin が守る
    * （自分の側の仕事 = 添付の読み・書き込みの順だけを待ち、相手の返事は待たない）。ここで待つと、相手が答えない間、止める指示が届かない。
    */
-    const run = sendChain.then(() => recordOne(sending, text, from, attachments, first));
+  const deliver = (text: string, from: ClientRef, attachments: readonly UserAttachment[], first = false) => {
     const h = handle;
     let sending: Sending | null = null;
     if (h && !stopping && !isDead()) {
@@ -364,6 +364,8 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
       receipt.catch(() => undefined); // 結末は recordOne が順に見る
       sending = { receipt, queued: state === "busy" || delivering > 0, seqAtSend: statusSeq };
     }
+    delivering++;
+    const run = sendChain.then(() => recordOne(sending, text, from, attachments, first));
     sendChain = run.then(() => undefined, () => undefined).then(() => { delivering--; });
     return run;
   };
@@ -475,6 +477,7 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
     setPermissionMode: (mode) => result("set_permission_mode", () => handle!.setPermissionMode(mode)),
     stop(how) {
       stopping = true;
+      if (how?.restarting) restarting = true;
       return (stopPromise ??= stopNow());
     },
     get state() { return state; },

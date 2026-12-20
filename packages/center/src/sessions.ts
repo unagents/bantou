@@ -487,6 +487,8 @@ export function createSessionManager(opts: {
   const convFailKind = new Map<string, string>();
   /** center が会話の process を止めている間の session（その間に切れた turn は、agent・利用者の中断と分けて知らせる） */
   const convStopping = new Set<string>();
+  /** 続きから起こし直す為に止めている session（モデルの変更・動いている session の起動し直し） */
+  const convRestarting = new Set<string>();
   /** 新しい claude の session を supervisor で起こす（会話の session だけ。resumeSessionId が在れば --resume でその会話に戻る）。 */
   /** 一時チャット（sub）。rec・一覧・保存・通知・activity には出ない（center の memory 内だけ）。 */
   const tempChats: TempChats = createTempChats({
@@ -686,7 +688,7 @@ export function createSessionManager(opts: {
     conv.brokers.delete(name);
     if (s) {
       convStopping.add(name);
-      try { await s.stop(); } finally { convStopping.delete(name); }
+      try { await s.stop(convRestarting.has(name) ? { restarting: true } : undefined); } finally { convStopping.delete(name); }
       // R35 L1: 止めている間に新しい supervisor が入った（直列化された start の restartFresh・wake）なら、名前の entry・token・購読・broker・原因は新しい方の物。
       // 名前だけで消すと新しい process が追跡から外れる（止められない）。ここで置いた原因だけを外して戻る
       if (conv.sessions.get(name) !== s) {
@@ -783,7 +785,8 @@ export function createSessionManager(opts: {
           // B12: 起動の指示は最初の発言で渡す（本文は log に出さない）。前の起動の指示は startWith の begin が片付け済み（古い supervisor の結末で新しい指示を落とさない）
           if (o.prompt !== undefined) firstPending.delete(name);
           if (cancelled()) return abortStart("引き継ぎの準備");
-          await stopConversation(name, "stop");
+          if (o.resume === true) convRestarting.add(name);
+          try { await stopConversation(name, "stop"); } finally { convRestarting.delete(name); }
           // 自分の stop で進んだ世代を取り直す（以降の await の間に来た外からの stop だけを見張る）
           gen = convStopSeq.get(name) ?? 0;
           let resumeId = o.resume === true ? (o.conversationId ?? rec.conversationId) : undefined;
@@ -2224,7 +2227,8 @@ export function createSessionManager(opts: {
           if (saved1.activity === "working" && setOpts?.interrupt !== true) return skip("作業中。中断して反映するには確認が要る");
         }
         try {
-          await supervisor.stop(name);
+          convRestarting.add(name);
+          try { await supervisor.stop(name); } finally { convRestarting.delete(name); }
           await supervisor.start(name, { resume: true });
         } catch (e) {
           const reason = `保存は済み、起こし直しに失敗: ${(e as Error).message}`;

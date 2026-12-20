@@ -9,7 +9,7 @@
  *   落ちた時: 1 回だけ thread/resume で起こし直す（divider{restart, attempt}、途切れた turn に interrupted を 1 回、終わりの来ない tool_call・task を閉じる）。2 回目は run_end（error, crashed）。
  *   close・signal の abort: 子を止めて run_end（cancelled）をちょうど 1 回。止めた時は起こし直さない。
  */
-import { AgentRuntimeError, type AgentHandle, type HandleCapabilities, type RunErrorCode, type RunInput, type RunRequest, type RuntimeEvent, type SendReceipt, type SendStarted, type StatusBody, type ToolApproval } from "@agent-hand/bantou-agent-bridge/runtime";
+import { AgentRuntimeError, ASK_RUN_ENDED, type AgentHandle, type HandleCapabilities, type RunErrorCode, type RunInput, type RunRequest, type RuntimeEvent, type SendReceipt, type SendStarted, type StatusBody, type ToolApproval } from "@agent-hand/bantou-agent-bridge/runtime";
 import { conversationStopStages } from "@agent-hand/bantou-agent-bridge/runtime/process";
 import { createSendOrder } from "../shared/send-order.js";
 import { createOpenItems } from "./open-items.js";
@@ -87,7 +87,7 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
   const cancelAsks = () => {
     const a = askAbort;
     askAbort = new AbortController();
-    a.abort();
+    a.abort(ASK_RUN_ENDED);
   };
 
   // status: 同じ状態は続けて出さない
@@ -108,12 +108,13 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
     open.track(e);
     if (e.kind === "turn_end") turnOpen = false;
   };
-  const closeOpen = () => {
+  /** 起こし直しで途切れた turn を閉じる。run の終わりに途切れた turn の turn_end は host が足す（止めた為か、起こし直す為かは host が知っている） */
+  const closeCut = () => {
     open.close();
     // 途切れた turn の終わりは最後に出す（後ろに tool_result が来ると、host が「まだ開いた turn」と見て中断の印を 2 つにする）
     if (turnOpen) {
       turnOpen = false;
-      push({ kind: "turn_end", result: "interrupted" });
+      push({ kind: "turn_end", result: "interrupted", reason: "restart" });
     }
   };
 
@@ -188,7 +189,7 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
       onResumed: opt?.onResumed ? (thread, threadId) => opt.onResumed!(thread, threadId) : undefined,
       onRestart: (info) => {
         if (ended) return;
-        closeOpen();
+        closeCut();
         push({ kind: "divider", reason: "restart", attempt: info.attempt });
       },
       onNotice: (level, code, text) => {
@@ -253,7 +254,7 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
     await session.stop();
     for (const r of stateWaiters.splice(0)) r();
     for (const settle of [...startedWaiters]) settle({ ok: false, code: "crashed", reason: "the run ended before the turn started" });
-    closeOpen();
+    open.close();
     status(result.outcome === "error" ? "error" : "stopped");
     ended = true;
     try {
@@ -351,9 +352,9 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
     interrupt: () => order.op(async () => {
       if (ended || finishing) throw new AgentRuntimeError("run_closed", "the run is closed");
       const r = await session.interrupt();
-      // 発言を送った後で turn の id がまだ決まっていない（送る途中・turn/start の答え待ち）時は、止める指示が届かない。待機中の not_running と分ける
       if (r.ok) return;
       if (r.kind !== "not_sent") throw new AgentRuntimeError("plugin_error", r.message ?? "interrupt failed");
+      // 発言を送った後で turn の id がまだ決まっていない（送る途中・turn/start の答え待ち）時は、止める指示が届かない。待機中の not_running と分ける
       if (order.sending || unanswered.size > 0 || session.state === "busy") throw new AgentRuntimeError("turn_starting", "turn is starting; interrupt not delivered");
       const none = new AgentRuntimeError("not_running", "no turn to interrupt");
       if (session.state === "starting") none.undelivered = true; // 起動・起こし直しの途中
