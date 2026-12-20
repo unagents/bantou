@@ -1027,7 +1027,7 @@ export class MockBantou {
       case "DeleteNamedAgent":
       case "AgentDeleteEstimate":
       case "DeleteNamedAgentWithHandover":
-        if (op !== "DeleteNamedAgent" && !this.agentDelete) throw new MockGqlError(`Cannot query field "${op === "AgentDeleteEstimate" ? "agentDeleteEstimate" : "deleteNamedAgentWithHandover"}" on type "${op === "AgentDeleteEstimate" ? "Query" : "Mutation"}".`, "GRAPHQL_VALIDATION_FAILED");
+        if ((op === "AgentDeleteEstimate" || op === "DeleteNamedAgentWithHandover") && !this.agentDelete) throw new MockGqlError(`Cannot query field "${op === "AgentDeleteEstimate" ? "agentDeleteEstimate" : "deleteNamedAgentWithHandover"}" on type "${op === "AgentDeleteEstimate" ? "Query" : "Mutation"}".`, "GRAPHQL_VALIDATION_FAILED");
         return await this.namedAgentOp(op, v);
       case "CheckAgentExecutable":
         return await this.namedAgentOp(op, v);
