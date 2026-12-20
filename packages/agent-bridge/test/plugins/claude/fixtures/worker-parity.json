@@ -222,6 +222,333 @@
     "code": "provider_error",
     "message": "boom"
    }
+  },
+  "K 終わりの知らせの前に時間切れ": {
+   "ends": 1,
+   "turns": [
+    "error"
+   ],
+   "outcome": "error",
+   "error": {
+    "code": "timed_out",
+    "message": "タイムアウト (4000ms)"
+   },
+   "timedOut": true
+  },
+  "K 終わりの知らせの前に exit 1": {
+   "ends": 1,
+   "turns": [
+    "error"
+   ],
+   "outcome": "error",
+   "error": {
+    "code": "provider_error",
+    "message": "終了コード 1"
+   }
+  },
+  "K 終わりの知らせの前に signal": {
+   "ends": 1,
+   "turns": [
+    "error"
+   ],
+   "outcome": "error",
+   "error": {
+    "code": "crashed",
+    "message": "signal SIGTERM で終了"
+   }
+  },
+  "K 終わりの知らせの前に exit 0": {
+   "ends": 1,
+   "turns": [
+    "success"
+   ],
+   "outcome": "ok",
+   "finalText": "途中の答え",
+   "providerSessionId": "sid"
+  },
+  "K 終わりの知らせの前に close": {
+   "ends": 1,
+   "turns": [],
+   "outcome": "cancelled",
+   "reason": "closed"
+  },
+  "K 終わりの知らせの前に abort": {
+   "ends": 1,
+   "turns": [],
+   "outcome": "cancelled",
+   "reason": "cap stop"
+  },
+  "K 終わりの知らせの後に時間切れ": {
+   "ends": 1,
+   "turns": [
+    "error"
+   ],
+   "outcome": "error",
+   "error": {
+    "code": "timed_out",
+    "message": "タイムアウト (4000ms)"
+   },
+   "timedOut": true
+  },
+  "K 終わりの知らせの後に exit 1": {
+   "ends": 1,
+   "turns": [
+    "error"
+   ],
+   "outcome": "error",
+   "error": {
+    "code": "provider_error",
+    "message": "終了コード 1"
+   }
+  },
+  "K 終わりの知らせの後に signal": {
+   "ends": 1,
+   "turns": [
+    "error"
+   ],
+   "outcome": "error",
+   "error": {
+    "code": "crashed",
+    "message": "signal SIGTERM で終了"
+   }
+  },
+  "K 終わりの知らせの後に exit 0": {
+   "ends": 1,
+   "turns": [
+    "error"
+   ],
+   "outcome": "error",
+   "error": {
+    "code": "output_invalid",
+    "message": "応答が成功として読み取れない"
+   }
+  },
+  "K 終わりの知らせの後に close": {
+   "ends": 1,
+   "turns": [],
+   "outcome": "cancelled",
+   "reason": "closed"
+  },
+  "K 終わりの知らせの後に abort": {
+   "ends": 1,
+   "turns": [],
+   "outcome": "cancelled",
+   "reason": "cap stop"
+  },
+  "K 次の turn の init の後に時間切れ": {
+   "ends": 1,
+   "turns": [
+    "error"
+   ],
+   "outcome": "error",
+   "error": {
+    "code": "timed_out",
+    "message": "タイムアウト (4000ms)"
+   },
+   "timedOut": true
+  },
+  "K 次の turn の init の後に exit 1": {
+   "ends": 1,
+   "turns": [
+    "error"
+   ],
+   "outcome": "error",
+   "error": {
+    "code": "provider_error",
+    "message": "終了コード 1"
+   }
+  },
+  "K 次の turn の init の後に signal": {
+   "ends": 1,
+   "turns": [
+    "error"
+   ],
+   "outcome": "error",
+   "error": {
+    "code": "crashed",
+    "message": "signal SIGTERM で終了"
+   }
+  },
+  "K 次の turn の init の後に exit 0": {
+   "ends": 1,
+   "turns": [
+    "error"
+   ],
+   "outcome": "error",
+   "error": {
+    "code": "output_invalid",
+    "message": "応答が成功として読み取れない"
+   }
+  },
+  "K 次の turn の init の後に close": {
+   "ends": 1,
+   "turns": [],
+   "outcome": "cancelled",
+   "reason": "closed"
+  },
+  "K 次の turn の init の後に abort": {
+   "ends": 1,
+   "turns": [],
+   "outcome": "cancelled",
+   "reason": "cap stop"
+  },
+  "K 途中で裏へ移った仕事が残る間に exit 1": {
+   "ends": 1,
+   "turns": [
+    "error"
+   ],
+   "outcome": "error",
+   "error": {
+    "code": "provider_error",
+    "message": "終了コード 1"
+   }
+  },
+  "K 途中で裏へ移った仕事が終わった後に exit 1": {
+   "ends": 1,
+   "turns": [
+    "error"
+   ],
+   "outcome": "error",
+   "error": {
+    "code": "provider_error",
+    "message": "終了コード 1"
+   }
+  },
+  "K 裏の subagentが残る間に exit 1": {
+   "ends": 1,
+   "turns": [
+    "error"
+   ],
+   "outcome": "error",
+   "error": {
+    "code": "provider_error",
+    "message": "終了コード 1"
+   }
+  },
+  "K 裏の subagentが終わった後に exit 1": {
+   "ends": 1,
+   "turns": [
+    "error"
+   ],
+   "outcome": "error",
+   "error": {
+    "code": "provider_error",
+    "message": "終了コード 1"
+   }
+  },
+  "K 一覧にだけ在る仕事が残る間に exit 1": {
+   "ends": 1,
+   "turns": [
+    "error"
+   ],
+   "outcome": "error",
+   "error": {
+    "code": "provider_error",
+    "message": "終了コード 1"
+   }
+  },
+  "K 一覧にだけ在る仕事が終わった後に exit 1": {
+   "ends": 1,
+   "turns": [
+    "error"
+   ],
+   "outcome": "error",
+   "error": {
+    "code": "provider_error",
+    "message": "終了コード 1"
+   }
+  },
+  "K 失敗で終わった裏の仕事の知らせの後に exit 1": {
+   "ends": 1,
+   "turns": [
+    "error"
+   ],
+   "outcome": "error",
+   "error": {
+    "code": "provider_error",
+    "message": "終了コード 1"
+   }
+  },
+  "K 終わりの知らせ（task_notification）が来ないまま exit 1": {
+   "ends": 1,
+   "turns": [
+    "error"
+   ],
+   "outcome": "error",
+   "error": {
+    "code": "provider_error",
+    "message": "終了コード 1"
+   }
+  },
+  "K 最後の答えの後に exit 1（仕事は全部終わっている）": {
+   "ends": 1,
+   "turns": [
+    "error"
+   ],
+   "outcome": "error",
+   "error": {
+    "code": "provider_error",
+    "message": "終了コード 1"
+   }
+  },
+  "K 次の turn の中で仕事が終わり、最後の答えの後に exit 1": {
+   "ends": 1,
+   "turns": [
+    "error"
+   ],
+   "outcome": "error",
+   "error": {
+    "code": "provider_error",
+    "message": "終了コード 1"
+   }
+  },
+  "K 終わりの知らせの無いまま次の turn が終わり exit 1": {
+   "ends": 1,
+   "turns": [
+    "error"
+   ],
+   "outcome": "error",
+   "error": {
+    "code": "provider_error",
+    "message": "終了コード 1"
+   }
+  },
+  "K 終わりの知らせの無いまま次の turn が終わり exit 0": {
+   "ends": 1,
+   "turns": [
+    "success"
+   ],
+   "outcome": "ok",
+   "finalText": "最後の答え",
+   "providerSessionId": "sid"
+  },
+  "K turn の中で終わった前の仕事の後の答えで exit 1": {
+   "ends": 1,
+   "turns": [
+    "error"
+   ],
+   "outcome": "error",
+   "error": {
+    "code": "provider_error",
+    "message": "終了コード 1"
+   }
+  },
+  "K 裏の仕事が残る失敗の result の後に close": {
+   "ends": 1,
+   "turns": [],
+   "outcome": "cancelled",
+   "reason": "closed"
+  },
+  "K 裏の仕事が残る失敗の result の後に exit 1": {
+   "ends": 1,
+   "turns": [
+    "error"
+   ],
+   "outcome": "error",
+   "error": {
+    "code": "provider_error",
+    "message": "終了コード 1: API Error: 529 Overloaded"
+   }
   }
  },
  "improved": {
@@ -352,6 +679,56 @@
     "error": {
      "code": "session_missing",
      "message": "No conversation found with session ID: x"
+    }
+   }
+  },
+  "K 最後の答えの後に exit 1（仕事は全部終わっている）": {
+   "why": "裏の仕事は全部終わり、答えは決まっている。後始末の落ちで捨てない",
+   "expect": {
+    "ends": 1,
+    "turns": [
+     "success"
+    ],
+    "outcome": "ok",
+    "finalText": "最後の答え",
+    "providerSessionId": "sid"
+   }
+  },
+  "K 次の turn の中で仕事が終わり、最後の答えの後に exit 1": {
+   "why": "裏の仕事は全部終わり、答えは決まっている。後始末の落ちで捨てない",
+   "expect": {
+    "ends": 1,
+    "turns": [
+     "success"
+    ],
+    "outcome": "ok",
+    "finalText": "最後の答え",
+    "providerSessionId": "sid"
+   }
+  },
+  "K turn の中で終わった前の仕事の後の答えで exit 1": {
+   "why": "仕事は turn の中で終わっていて、答えは決まっている。後始末の落ちで捨てない",
+   "expect": {
+    "ends": 1,
+    "turns": [
+     "success"
+    ],
+    "outcome": "ok",
+    "finalText": "答え",
+    "providerSessionId": "sid"
+   }
+  },
+  "K 裏の仕事が残る失敗の result の後に close": {
+   "why": "失敗の理由が先に決まっている。止めた事・時間切れで隠さない",
+   "expect": {
+    "ends": 1,
+    "turns": [
+     "error"
+    ],
+    "outcome": "error",
+    "error": {
+     "code": "provider_error",
+     "message": "API Error: 529 Overloaded"
     }
    }
   }
