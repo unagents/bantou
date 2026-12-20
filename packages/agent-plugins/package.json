@@ -9,8 +9,9 @@
   "exports": {
     ".": "./src/index.ts",
     "./codex": "./src/codex/parts.ts",
-    "./shared": "./src/shared/index.ts",
-    "./codex/plugin": "./src/codex/index.ts"
+    "./codex/plugin": "./src/codex/index.ts",
+    "./codex/tui": "./src/codex/tui/index.ts",
+    "./shared": "./src/shared/index.ts"
   },
   "scripts": {
     "test": "node --import tsx --test --test-timeout=60000 \"test/**/*.test.ts\"",
