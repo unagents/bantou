@@ -1,11 +1,19 @@
 // 偽の `codex app-server`（JSON-RPC を 1 行 1 JSON で話す）。FAKE_MODE で振る舞いを変える。
 // argv: [node, this, "app-server", ...]
 import { createInterface } from "node:readline";
+import { closeSync } from "node:fs";
 const mode = process.env.FAKE_MODE ?? "normal";
 const out = (v) => process.stdout.write(JSON.stringify(v) + "\n");
 if (process.argv[2] !== "app-server") { process.stderr.write("no app-server\n"); process.exit(2); }
 if (mode === "ignore-term") process.on("SIGTERM", () => {});
 if (mode === "exit-soon") setTimeout(() => process.exit(3), 100);
+if (mode === "stdin-closed") {
+  // stdin（fd 0）だけを閉じて生き続ける（SIGTERM で終わる）
+  closeSync(0);
+  out({ method: "fake/stdinClosed" });
+  setInterval(() => {}, 1000);
+  await new Promise(() => {});
+}
 let initialized = false;
 const rl = createInterface({ input: process.stdin });
 rl.on("line", (line) => {
