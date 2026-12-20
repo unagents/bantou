@@ -1568,6 +1568,21 @@ export function createSessionManager(opts: {
       log(`引継ぎが渡らないまま claude が終わったので、眠りに戻した（引継ぎは残す）: ${name}`);
     });
 
+  /** 形の違う remoteAgents を log に出した session（1 回だけ出す）。 */
+  const badRemoteAgents = new Set<string>();
+  /** 保存した選択（写し）。記録の remoteAgents が配列でない・server を読めない項目は、無しと見る（投げない）。記録は書き換えない。pluginId・modelId の形が違う項目は残す（照らした時に断られる。黙って選択なしの起動にしない）。 */
+  const remoteAgentRefs = (rec: SavedSession | undefined): RemoteAgentRef[] => {
+    const raw: unknown = rec?.remoteAgents;
+    if (rec === undefined || raw === undefined) return [];
+    const list: unknown[] = Array.isArray(raw) ? raw : [];
+    const ok = list.filter((r): r is Record<string, unknown> => typeof r === "object" && r !== null && typeof (r as { server?: unknown }).server === "string");
+    if ((!Array.isArray(raw) || ok.length < list.length) && !badRemoteAgents.has(rec.name)) {
+      badRemoteAgents.add(rec.name);
+      log(`session の remote の agent の記録の形が違う（${Array.isArray(raw) ? "読めない項目" : "全部"}を無しと見る）: ${rec.name}`);
+    }
+    return ok.map((r) => ({ server: String(r.server), pluginId: String(r.pluginId), modelId: String(r.modelId) }));
+  };
+
   const savedOrThrow = (name: string): SavedSession => {
     const rec = saved.get(name);
     if (rec) return rec;
@@ -2217,13 +2232,13 @@ export function createSessionManager(opts: {
         return { ...current(), modelRestarted: true, modelRestartReason: null };
       }),
 
-    remoteAgentsOf: (name) => (saved.get(name)?.remoteAgents ?? []).map((r) => ({ ...r })),
+    remoteAgentsOf: (name) => remoteAgentRefs(saved.get(name)),
 
     setRemoteAgent: (name, server, ref) =>
       serial(async () => {
         const rec = savedOrThrow(name);
         const prev = rec.remoteAgents;
-        const rest = (prev ?? []).filter((r) => r.server !== server);
+        const rest = remoteAgentRefs(rec).filter((r) => r.server !== server);
         const next = ref === null ? rest : [...rest, { server, pluginId: ref.pluginId, modelId: ref.modelId }];
         if (next.length > 0) rec.remoteAgents = next;
         else delete rec.remoteAgents;

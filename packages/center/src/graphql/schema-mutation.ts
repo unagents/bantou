@@ -42,7 +42,7 @@ export const mutationTypeDefs = /* GraphQL */ `
     setSessionAgentOption(name: String!, key: String!, value: String): Session!
     """ server の同時実行数を変える（protocol 2.4.0 max-parallel）。maxParallel は 1〜32 の整数か null（既定に戻す）。省くと OPERATION_FAILED（既定に戻すなら null を明示する）。broker に一覧を聞けない時も OPERATION_FAILED（「broker に聞けない: <訳>」）。範囲外・つながっていない・対応していない server には送らず OPERATION_FAILED。答えを 15 秒まで待ち、越えたら OPERATION_FAILED（時間切れ）。server が断った時は ok: false と server の error（maxParallel は変わらない状態）。 """
     setServerMaxParallel(server: String!, maxParallel: Int): SetServerMaxParallelResult!
-    """ session の remoteAgents に、server の選択を保存する（server ごとに 1 件。同じ server は置き換え）。保存の時に server の今の能力で照らし、不達・非対応（旧い版）・知らない plugin / model・session の servers の範囲外は OPERATION_FAILED（先頭に [unreachable] / [unsupported-server] / [unknown-plugin] / [unknown-model] / [out-of-scope] と理由）で断って保存しない。ローカルのモデル・エージェントは変えない。動いている worker には効かず次の remote_send から効く。返り値は保存後の remoteAgents（状態つき）。 """
+    """ session の remoteAgents に、server の選択を保存する（server ごとに 1 件。同じ server は置き換え）。保存の時に server の今の能力で照らし、不達・非対応（能力の通知が無い・この Center では読めない）・知らない plugin / model・session の servers の範囲外は OPERATION_FAILED（先頭に [unreachable] / [unsupported-server] / [unknown-plugin] / [unknown-model] / [out-of-scope] と理由）で断って保存しない。ローカルのモデル・エージェントは変えない。動いている worker には効かず次の remote_send から効く。返り値は保存後の remoteAgents（状態つき）。 """
     setRemoteAgent(session: String!, server: String!, pluginId: String!, modelId: String!): [RemoteAgentSelection!]!
     """ session の remoteAgents から server の選択を消す（無ければ何もしない）。返り値は消した後の remoteAgents。 """
     removeRemoteAgent(session: String!, server: String!): [RemoteAgentSelection!]!

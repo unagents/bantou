@@ -134,6 +134,7 @@ export const queryResolvers: Record<string, Resolver> = {
           state: e.state,
           version: e.version,
           agents: e.capabilities?.agents.map((a) => ({ pluginId: a.pluginId, models: a.models, defaultModelId: a.defaultModelId ?? null })) ?? null,
+          message: e.message,
         })),
       };
     } catch (e) {
