@@ -200,7 +200,7 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
           ? { kind: "notice", level: "error", code: err?.code ?? "process_exited", text: "agent の process が止まりました" }
           : { kind: "notice", level: "warn", code: "process_exited", text: "agent が終了しました" });
         finishRun(failed ? "failed" : "stopped");
-        resolveReady(failed ? { ok: false, reason: "initialize", message: err?.message } : { ok: false, reason: "state" });
+        resolveReady(failed ? { ok: false, reason: err?.code === "executable_missing" ? "spawn" : "initialize", message: err?.message } : { ok: false, reason: "state" });
         return;
       }
       case "divider":
@@ -217,7 +217,9 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
       case "status": {
         statusSeq++;
         const next = STATE_OF[e.state];
-        if (next && next !== "stopped" && next !== "failed") {
+        // 起動・起こし直しの最中（starting）に来る running は、stream の init の表示用の記録（Claude の normalizer）。状態は ready の status で動かす
+        const recordOnly = state === "starting" && (e.state === "running" || e.state === "waiting_ask");
+        if (next && next !== "stopped" && next !== "failed" && !recordOnly) {
           setState(next, e.cause);
           if ((next === "ready" || next === "busy") && readyWaiter) resolveReady({ ok: true });
         }
