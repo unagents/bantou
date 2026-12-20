@@ -91,6 +91,11 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
       driverFactory: deps.driverFactory,
     },
     {
+      onState: () => {
+        const w = stateWaiters;
+        stateWaiters = [];
+        for (const r of w) r();
+      },
       onOutputs: (outs) => {
         if (ended) return;
         for (const o of outs) if (o.type === "event") push(o.event as RuntimeEvent);
@@ -106,13 +111,16 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
         if (!ended) push({ kind: "divider", reason: "restart" });
       },
       onNotice: (level, code, text) => {
-        if (code === "process_exited" || code === "restart_failed") failCode = "crashed";
-        if (code === "process_exited" || code === "restart_failed" || code === "spawn_failed" || code === "initialize_failed") failMessage = text;
+        if (code === "process_exited" || code === "restart_failed") {
+          failCode = "crashed";
+          failMessage = text;
+        }
         if (!ended) push({ kind: "notice", level, code, text });
       },
       onClosed: (why) => {
         // 失敗（落ちた・起こし直しに失敗）は終端にする。stop は close / abort が終端を出す
-        if (why === "failed") void finish({ outcome: "error", error: { code: failCode ?? "crashed", message: failMessage ?? "codex の process が止まりました" } });
+        // （起動の失敗は start の結果が code を決めて終端にする）
+        if (why === "failed" && failCode) void finish({ outcome: "error", error: { code: failCode ?? "crashed", message: failMessage ?? "codex の process が止まりました" } });
       },
       ask: async (r) => {
         const sig = AbortSignal.any([r.signal, askAbort.signal]);
@@ -136,6 +144,7 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
     if (ended) return;
     ended = true;
     await session.stop();
+    for (const r of stateWaiters.splice(0)) r();
     try {
       req.hooks?.onExit?.();
     } catch {
@@ -159,10 +168,17 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
     },
   );
 
+  /** 起こし直しの間（starting）の発言は、終わるまで待つ。 */
+  let stateWaiters: Array<() => void> = [];
+  const settledState = async () => {
+    while (!ended && session.state === "starting") await new Promise<void>((r) => stateWaiters.push(r));
+  };
   /** 送信の順序。最初の発言は request.input。 */
   let chain: Promise<void> = Promise.resolve();
   const sendNow = async (text: string): Promise<void> => {
-    if (!(await ready) || ended || !session.canSend()) throw new AgentRuntimeError("run_closed", "the run is closed");
+    if (!(await ready)) throw new AgentRuntimeError("run_closed", "the run is closed");
+    await settledState();
+    if (ended || !session.canSend()) throw new AgentRuntimeError("run_closed", "the run is closed");
     push({ kind: "user_message", text, from: { kind: "user" }, queued: session.state === "busy" });
     session.send([{ type: "text", text, text_elements: [] }]);
   };

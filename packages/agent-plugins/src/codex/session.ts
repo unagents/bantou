@@ -111,6 +111,8 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
   let model: string | undefined = typeof o.thread?.model === "string" ? o.thread.model : undefined;
   let perm: { approvalPolicy: AskForApproval; sandbox: SandboxMode } | undefined;
   let askSeq = 0;
+  /** spawn の error（bun は起こせなくても pid を返し、error を後から知らせる）。起動の失敗は start の結果が伝える */
+  let spawnFailed = false;
   const roots = [...(o.writableRoots ?? [])];
   /** thread/start（resume）: sandbox が workspace-write（未指定は codex の既定に任せ足さない）なら config の sandbox_workspace_write.writable_roots に足す。 */
   const withWritableRoots = <P extends ThreadStartParams>(p: P): P => {
@@ -199,6 +201,7 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
       },
       onError: (e) => {
         spawnError = e;
+        spawnFailed = true;
       },
       log,
     });
@@ -206,6 +209,7 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
     if (d.pid === undefined || spawnError) return { ok: false, reason: "spawn", message: (spawnError as Error | null)?.message };
     hooks.onSpawn?.(d.pid, sessionId);
     const init = await d.initialize({ clientInfo: o.clientInfo ?? { name: "bantou", version: "0" } }, o.initializeTimeoutMs ? { timeoutMs: o.initializeTimeoutMs } : undefined);
+    if (!init.ok && spawnError) return { ok: false, reason: "spawn", message: (spawnError as Error).message };
     if (!init.ok) return { ok: false, reason: "initialize", message: init.error?.message ?? init.kind, phase: "initialize", rpcKind: init.kind, rpcError: init.error };
     const params = withWritableRoots({ ...(o.thread ?? {}), cwd: o.cwd });
     const t: RpcResult<{ thread?: { id?: string; turns?: unknown } }> = resume ? await d.threadResume({ ...params, threadId: resume }) : await d.threadStart(params);
@@ -233,7 +237,7 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
   const onExit = async (e: CodexAppServerExit) => {
     hooks.onCancelAsks?.();
     turnId = null;
-    if (stopping || state === "stopped" || state === "failed") return;
+    if (stopping || state === "stopped" || state === "failed" || spawnFailed) return;
     log(`codex-session: process exited unexpectedly code=${e.code} signal=${e.signal}`);
     if (restarts >= maxRestarts || !sessionId) {
       driver = null;
