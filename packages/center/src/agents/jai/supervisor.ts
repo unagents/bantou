@@ -14,7 +14,7 @@
  *   過去の会話の取り込みは無い（SDK に履歴を返す口が無い）。会話の本文・子の stderr は log に出さない。
  */
 import { isDeepStrictEqual } from "node:util";
-import type { JaiEvent, PermissionResult } from "@jai-tools/agent-sdk";
+import type { JaiEvent, PermissionResult } from "./sdk-types.js";
 import type { AskBroker } from "../../conversation/ask-broker.js";
 import { withPathText, type UserAttachment } from "../../conversation/attachment-input.js";
 import type { BufferBudget } from "../../conversation/buffer-budget.js";
