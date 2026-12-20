@@ -10,7 +10,7 @@ import { testDeps } from "./dummies.ts";
 export function baseRequest(plugin: AgentPlugin, over: Partial<RunRequest> = {}): RunRequest {
   return {
     mode: "worker", cwd: "/tmp", profileRef: "p", modelValue: plugin.manifest.catalog.models[0].value, env: {},
-    permissionPolicy: { mode: "default" }, input: { text: "hi" }, ...over,
+    permissionPolicy: { mode: "default" }, input: { text: over.mode === "interactive" ? "" : "hi" }, ...over,
   };
 }
 
@@ -47,6 +47,7 @@ export function runContractSuite(name: string, make: () => AgentPlugin): void {
     it("interactive run: send keeps order; close ends with cancelled once; close is idempotent", async () => {
       const { p, a } = inst();
       const h = a.start(baseRequest(p, { mode: "interactive" }), new AbortController().signal);
+      assert.deepEqual(await h.send({ text: "one" }), { accepted: true, queued: false });
       await h.send({ text: "two" });
       const it = h.events[Symbol.asyncIterator]();
       const texts: string[] = [];
@@ -54,7 +55,7 @@ export function runContractSuite(name: string, make: () => AgentPlugin): void {
         const r = await it.next();
         if (r.value.kind === "assistant_block") texts.push(r.value.text);
       }
-      assert.deepEqual(texts, ["echo:hi", "echo:two"]);
+      assert.deepEqual(texts, ["echo:one", "echo:two"]);
       await Promise.all([h.close(), h.close()]);
       await h.close();
       const rest: RuntimeEvent[] = [];
@@ -62,6 +63,24 @@ export function runContractSuite(name: string, make: () => AgentPlugin): void {
       assert.equal(rest.filter((e) => e.kind === "run_end").length, 1);
       assert.equal(rest.at(-1)?.kind, "run_end");
       assert.equal((rest.at(-1) as RunEnd).result.outcome, "cancelled");
+    });
+
+    it("interactive start takes no input (non-empty is invalid_request), and announces ready with a first status idle", async () => {
+      const { p, a } = inst();
+      assert.throws(() => a.start(baseRequest(p, { mode: "interactive", input: { text: "hi" } }), new AbortController().signal), (e) => e instanceof AgentRuntimeError && e.code === "invalid_request");
+      const h = a.start(baseRequest(p, { mode: "interactive" }), new AbortController().signal);
+      const it = h.events[Symbol.asyncIterator]();
+      let first: RuntimeEvent | undefined;
+      for (let i = 0; i < 10 && !first; i++) { const r = await it.next(); if (r.done) break; if (r.value.kind === "status") first = r.value; }
+      assert.deepEqual(first, { kind: "status", state: "idle" });
+      await h.close();
+    });
+
+    it("interrupt with no running turn is a typed not_running error", async () => {
+      const { p, a } = inst();
+      const h = a.start(baseRequest(p, { mode: "interactive" }), new AbortController().signal);
+      await assert.rejects(() => h.interrupt(), (e) => e instanceof AgentRuntimeError && e.code === "not_running");
+      await h.close();
     });
 
     it("abort signal ends the run as cancelled", async () => {
@@ -121,7 +140,8 @@ export function runContractSuite(name: string, make: () => AgentPlugin): void {
     it("attachments reach the plugin with path and image flag", async () => {
       const { p, a } = inst();
       const att = [{ ref: { id: "a1", name: "x.png", mimeType: "image/png" }, path: "/tmp/x.png", image: true }, { ref: { id: "a2" }, path: "/tmp/y.txt", image: false }];
-      const h = a.start(baseRequest(p, { mode: "interactive", input: { text: "see", attachments: att } }), new AbortController().signal);
+      const h = a.start(baseRequest(p, { mode: "interactive" }), new AbortController().signal);
+      assert.equal((await h.send({ text: "see", attachments: att })).accepted, true);
       const it = h.events[Symbol.asyncIterator]();
       let seen = false;
       for (let i = 0; i < 10 && !seen; i++) { const r = await it.next(); if (r.done) break; if (r.value.kind === "assistant_block") seen = true; }
@@ -141,7 +161,8 @@ export function runContractSuite(name: string, make: () => AgentPlugin): void {
         let req: { kind?: string; suggestions?: unknown } | undefined;
         deps.approval = async (r) => { req = r; return decision; };
         const a = createRegistry([p]).create(p.manifest.id, deps);
-        const h = a.start(baseRequest(p, { mode: "interactive", input: { text } }), new AbortController().signal);
+        const h = a.start(baseRequest(p, { mode: "interactive" }), new AbortController().signal);
+        await h.send({ text });
         const it = h.events[Symbol.asyncIterator]();
         let got: string | undefined;
         for (let i = 0; i < 30 && got === undefined; i++) {
@@ -229,7 +250,8 @@ export function runContractSuite(name: string, make: () => AgentPlugin): void {
         });
         const a = createRegistry([p]).create(p.manifest.id, deps);
         const ac = new AbortController();
-        const h = a.start(baseRequest(p, { mode: "interactive", input: { text: "ask:rm" } }), ac.signal);
+        const h = a.start(baseRequest(p, { mode: "interactive" }), ac.signal);
+        await h.send({ text: "ask:rm" });
         for (let i = 0; i < 100 && !seen; i++) await new Promise((r) => setTimeout(r, 5));
         assert.ok(seen, "the question reached the host");
         assert.equal(seen.aborted, false);

@@ -1,6 +1,6 @@
 import type { AttachmentRef, RuntimeEvent } from "./events.ts";
 import type { RunErrorCode } from "./errors.ts";
-import type { AgentManifest } from "./manifest.ts";
+import type { AgentManifest, ModelCatalog } from "./manifest.ts";
 
 /** host に依る物は全部ここから注入する（plugin は fs・child_process・console を直接使わない）。 */
 export type HostFs = {
@@ -19,14 +19,17 @@ export type AgentLogger = { debug(m: string, f?: unknown): void; info(m: string,
 export type CredentialAdapter = { resolve(profileRef: string): Promise<{ env: Record<string, string> } | null> };
 /** 許可の問い。signal は問いの取り消し。plugin が問いごとに作り、run の終了（close・abort・終端）で abort する（plugin の責任。包みは代行できない）。mode が interactive の問いだけ host に届き、それ以外は runtime の包みが deny する。 */
 export type ApprovalRequest = {
+  /** 相手（provider）の側の id を元にした、一意な値。Center はそのまま問いの id に使う（`#n` を足さない）。 */
   askId: string; toolName: string; input: unknown; mode: RunMode; signal: AbortSignal;
   /** 無い = permission */
   kind?: "permission" | "question" | "plan";
   /** 今後も許可する案の元（claude の permission_suggestions） */
   suggestions?: unknown;
+  /** 問いの説明（Codex の問いの説明など） */
+  description?: string;
 };
 /**
- * allow の remember = 今後も許可、updatedInput = 入力の書き換え。answer は kind が question の時だけ（問い文 → 選んだ label）。
+ * allow の remember = 今後も許可（今の ask-broker は来た suggestions を丸ごと返す。利用者が案を選ぶ形ではないので updatedPermissions は足さない）、updatedInput = 入力の書き換え。answer は kind が question の時だけ（問い文 → 選んだ label）。
  * worker の問いは包みが全部 deny する（answer も返させない）。
  */
 export type ApprovalDecision =
@@ -43,7 +46,7 @@ export type AgentDeps = {
 
 export type ProbeHost = { platform: string; env: Record<string, string | undefined> };
 /** 使えない理由は結果の error と同じ code。 */
-export type ProbeResult = { available: true; version?: string } | { available: false; code: RunErrorCode; reason: string };
+export type ProbeResult = { available: true; version?: string; /** 実行時に変わるモデルの一覧。在れば manifest の一覧より優先。形は validateCatalog（#4）を通す */ catalog?: ModelCatalog | null } | { available: false; code: RunErrorCode; reason: string };
 
 export type RunMode = "interactive" | "worker";
 /**
@@ -129,10 +132,27 @@ export type HandleCapabilities = {
   resume: boolean;
 };
 
+/**
+ * 発言の受け取り。plugin が相手に渡せた所で accepted を返す（Codex は turn/start の成功、JAI は run の始まり、Claude は行を書けた所）。
+ * 待つ上限は plugin が持ち、越えたら accepted:false。queued = 今の turn の後ろに積まれた / 割り込みで入った。
+ * ref = provider の側の id（Claude の uuid、Codex の thread など。sent-log に残す）。
+ */
+export type SendReceipt =
+  | { accepted: true; queued: boolean; ref?: Record<string, string> }
+  | { accepted: false; code: RunErrorCode; reason: string };
+
+/**
+ * plugin の責任（包みは代行しない物を含む）:
+ *  - 必ず run_end を 1 回出す。close の後には何も出さない。
+ *  - 終わる時に、終わりの知らせの来ていない task・tool_call を閉じる（task は notification、tool_call は tool_result）。
+ *  - interactive の start は発言を受けない（input は空。空でなければ invalid_request）。起動が済んだ事は最初の `status: idle` で知らせ、それまでの send は plugin が待たせる。
+ *  - 発言が無いのに相手が自分で始めた turn の status には cause: "output" を付ける。
+ *  - interrupt は止める turn が無い時、AgentRuntimeError("not_running")。
+ */
 export type AgentHandle = {
   readonly capabilities: HandleCapabilities;
   events: AsyncIterable<RuntimeEvent>;
-  send(input: RunInput): Promise<void>;
+  send(input: RunInput): Promise<SendReceipt>;
   interrupt(): Promise<void>;
   /** 使えない plugin は AgentRuntimeError("unsupported_operation") */
   setModel(modelValue: string | null): Promise<void>;
