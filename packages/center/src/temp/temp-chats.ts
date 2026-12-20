@@ -7,7 +7,12 @@ import { removeTempClaudeFiles } from "./temp-files.js";
 import { createAskBroker } from "../conversation/ask-broker.js";
 import type { BufferBudget } from "../conversation/buffer-budget.js";
 import type { ConversationHub } from "../conversation/conversation-hub.js";
-import { createConversationSupervisor, type ConversationSupervisor, type ConversationSupervisorOptions } from "../conversation/conversation-supervisor.js";
+import type { ConversationSupervisor } from "../conversation/conversation-supervisor.js";
+import { approvalBridge, createAgentConversation } from "../conversation/agent-conversation.js";
+import { claudeInteractivePlugin, hostDeps } from "../agents/claude/conversation.js";
+import { startClaudeStream } from "@agent-hand/bantou-agent-bridge/plugins/claude/stream-driver";
+import { createRegistry } from "@agent-hand/bantou-agent-bridge/runtime";
+import type { InteractiveDeps } from "@agent-hand/bantou-agent-bridge/plugins/claude/interactive";
 import type { ProcessGuard } from "../conversation/process-guard.js";
 import type { ClientRef } from "../conversation/types.js";
 import type { NormalizedOutput } from "../conversation/normalize.js";
@@ -56,7 +61,7 @@ export interface TempChatsDeps {
   /** claude の initialize の答えを待つ上限（省略時は会話と同じ 30 秒）。 */
   initializeTimeoutMs?: number;
   prefixArgs?: string[];
-  driverFactory?: ConversationSupervisorOptions["driverFactory"];
+  driverFactory?: InteractiveDeps["driverFactory"];
   env?: NodeJS.ProcessEnv;
   clock?: TempClock;
   trace?: TempTraceStore;
@@ -240,36 +245,62 @@ export function createTempChats(d: TempChatsDeps): TempChats {
     }
     const askBroker = createAskBroker({ session: key, hub: d.hub, log });
     let exitCb: (() => void) | undefined;
-    let stderrTail = "";
     let ended = false;
-    const sup = createConversationSupervisor({
+    let stderrTail = "";
+    let spawnedPid: number | undefined;
+    const stream = claudeStreamOptsFromArgs(launch.args);
+    const reg = createRegistry([
+      claudeInteractivePlugin({
+        // 実行 file の存在は見ない（起動の失敗は spawn として返る。今までの一時チャットと同じ）
+        resolveClaude: async () => launch.command,
+        prefixArgs: [...launch.prefixArgs, ...extraArgsOf(launch.args)],
+        // 起動の失敗の log に残す stderr の尻尾を driver から横取りする
+        driverFactory: (o) => {
+          const drv = (d.driverFactory ?? startClaudeStream)({ ...o, onStderr: (t) => { stderrTail = (stderrTail + t).slice(-4000); o.onStderr?.(t); } });
+          spawnedPid = drv.pid;
+          return drv;
+        },
+        maxRestarts: 0, // 会話の記録を書かないので --resume で戻せない
+        ...(d.initializeTimeoutMs ? { initializeTimeoutMs: d.initializeTimeoutMs } : {}),
+      }),
+    ]);
+    const sup = createAgentConversation({
       session: key,
       askBroker,
-      // 道具の判定: allow / deny は画面に出さず答え、ask だけ AskBroker（画面）へ
-      onCanUseTool: (req) => {
-        const name = typeof req.request.tool_name === "string" ? req.request.tool_name : "";
-        let p;
-        try {
-          p = judgeTool(name, req.request.input, { ...(d.mcpReadOnly ? { mcpReadOnly: d.mcpReadOnly } : {}), ...(d.stateDir ? { stateDir: d.stateDir } : {}), ...(l.cwd ? { cwd: l.cwd } : {}) });
-        } catch (e) {
-          return { ok: true, response: { behavior: "deny", message: `判定に失敗したので断る: ${(e as Error).message}` } };
-        }
-        if (p.decision === "allow") return { ok: true, response: { behavior: "allow", updatedInput: req.request.input ?? {} } };
-        if (p.decision === "deny") return { ok: true, response: { behavior: "deny", message: p.reason } };
-        return askBroker.onCanUseTool(req, { reason: p.reason });
-      },
       guard: noGuard,
       hub: d.hub,
       budget: d.budget,
-      claudePath: launch.command,
-      cwd: l.cwd,
-      env,
-      stream: claudeStreamOptsFromArgs(launch.args),
-      prefixArgs: [...launch.prefixArgs, ...extraArgsOf(launch.args)],
-      ...(d.driverFactory ? { driverFactory: d.driverFactory } : {}),
-      maxRestarts: 0, // 会話の記録を書かないので --resume で戻せない
-      ...(d.initializeTimeoutMs ? { initializeTimeoutMs: d.initializeTimeoutMs } : {}),
-      onStderr: (t) => void (stderrTail = (stderrTail + t).slice(-4000)),
+      // 道具の判定: allow / deny は画面に出さず答え、ask だけ AskBroker（画面）へ
+      agent: () =>
+        reg.create("claude", {
+          ...hostDeps(log),
+          approval: async (req) => {
+            let p;
+            try {
+              p = judgeTool(req.toolName, req.input, { ...(d.mcpReadOnly ? { mcpReadOnly: d.mcpReadOnly } : {}), ...(d.stateDir ? { stateDir: d.stateDir } : {}), ...(l.cwd ? { cwd: l.cwd } : {}) });
+            } catch (e) {
+              return { decision: "deny", reason: `判定に失敗したので断る: ${(e as Error).message}` };
+            }
+            if (p.decision === "allow") return { decision: "allow" };
+            if (p.decision === "deny") return { decision: "deny", reason: p.reason };
+            return approvalBridge(askBroker, () => p.reason)(req);
+          },
+        }),
+      request: {
+        cwd: l.cwd,
+        profileRef: "",
+        modelValue: stream.model ?? null,
+        env: Object.fromEntries(Object.entries(env).filter((e): e is [string, string] => typeof e[1] === "string")),
+        permissionPolicy: { mode: stream.permissionMode ?? "default" },
+        providerOptions: {
+          claude: {
+            ...(stream.appendSystemPrompt ? { appendSystemPrompt: stream.appendSystemPrompt } : {}),
+            ...(stream.pluginDirs ? { pluginDirs: stream.pluginDirs } : {}),
+            mcpConfig: stream.mcpConfig ?? null,
+            settings: stream.settings ?? null,
+          },
+        },
+      },
       onStateChange: (state) => {
         if ((state === "stopped" || state === "failed") && !ended) {
           ended = true;
@@ -281,16 +312,16 @@ export function createTempChats(d: TempChatsDeps): TempChats {
     convs.set(key, { supervisor: sup, hub: d.hub, budget: d.budget, askBroker });
     const t0 = Date.now();
     const starting = sup.start();
-    const pid = sup.pid;
     const r = await starting;
     if (!r.ok) {
       convs.delete(key);
       d.revoke(key);
       const tail = redactTail(stderrTail, 2).slice(0, 300);
-      log(`一時チャットの claude が準備を終えない: session=${session} 段=${r.reason} ${r.message ?? ""} pid=${pid ?? "-"} ${((Date.now() - t0) / 1000).toFixed(1)}s stderr=${tail || "（無し）"}`);
-      if (pid && launch.command === SANDBOX_EXEC) void recentDenials(pid).then((x) => log(`一時チャットの壁の拒否（原因とは限らない）: session=${session} pid=${pid} ${x.length} 種${x.length > 0 ? ` 最後: ${x.slice(-2).join(" | ")}` : ""}`));
-      const timedOut = r.reason === "initialize" && /^\d+ms$/.test(r.message ?? "");
-      const what = r.reason === "spawn" ? "claude を起動できません" : timedOut ? `claude が ${Math.round(parseInt(r.message!, 10) / 1000)} 秒以内に準備を終えませんでした。少し待って開き直してください` : "claude が準備の途中で終わりました";
+      const timeoutMs = d.initializeTimeoutMs ?? 30_000;
+      const timedOut = r.code === "timed_out" || /の答えが来ない: \d+ms$/.test(r.message ?? ""); // plugin の準備の上限（前者は管理の最後の保険）
+      log(`一時チャットの claude が準備を終えない: session=${session} 段=${r.reason} ${timedOut ? `${timeoutMs}ms` : (r.message ?? "")} pid=${spawnedPid ?? "-"} ${((Date.now() - t0) / 1000).toFixed(1)}s stderr=${tail || "（無し）"}`);
+      if (spawnedPid && launch.command === SANDBOX_EXEC) void recentDenials(spawnedPid).then((x) => log(`一時チャットの壁の拒否（原因とは限らない）: session=${session} pid=${spawnedPid} ${x.length} 種${x.length > 0 ? ` 最後: ${x.slice(-2).join(" | ")}` : ""}`));
+      const what = r.reason === "spawn" ? "claude を起動できません" : timedOut ? `claude が ${Math.round(timeoutMs / 1000)} 秒以内に準備を終えませんでした。少し待って開き直してください` : "claude が準備の途中で終わりました";
       throw new Error(`${what}${tail ? `（${tail}）` : ""}`);
     }
     const proc: TempProcess = {

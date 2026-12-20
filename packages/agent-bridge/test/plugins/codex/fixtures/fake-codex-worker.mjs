@@ -22,6 +22,12 @@ const err = (id, code, message, data) => out({ id, error: { code, message, data 
 const completed = (turn) => out({ method: "turn/completed", params: { threadId: "th-1", turn } });
 const agent = (t) => out({ method: "item/completed", params: { item: { type: "agentMessage", id: "a1", text: t } } });
 let turnReq = null;
+// fail-linger: 失敗の turn を返した後、FAKE_RELEASE の file が出来るまで終わらない（子を止める間に close を入れる test 用）
+if (mode === "fail-linger") {
+  process.on("SIGTERM", () => {});
+  const { existsSync } = await import("node:fs");
+  setInterval(() => { if (existsSync(process.env.FAKE_RELEASE)) process.exit(0); }, 10);
+}
 const rl = createInterface({ input: process.stdin });
 rl.on("line", async (line) => {
   const m = JSON.parse(line);
@@ -50,7 +56,7 @@ rl.on("line", async (line) => {
     if (mode === "silent-turn") return;
     out({ id: m.id, result: { turn: { id: "tu-1" } } });
     if (mode === "hang" || mode === "grandchild" || mode === "exit-race-hang") return;
-    if (mode === "fail") return completed({ id: "tu-1", status: "failed", error: { message: "boom" } });
+    if (mode === "fail" || mode === "fail-linger") return completed({ id: "tu-1", status: "failed", error: { message: "boom" } });
     if (mode === "auth-fail") return completed({ id: "tu-1", status: "failed", error: { message: "x", codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 401 } } } });
     if (mode === "exit-race") { agent(text); completed({ id: "tu-1", status: "completed" }); return process.exit(0); }
     if (mode.startsWith("ask-")) {

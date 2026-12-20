@@ -304,6 +304,8 @@ describe("turn_end の文（中断の意味）", () => {
 import { test as t8 } from "node:test";
 t8("I8: 残る英語", () => {
   assert.equal(oneLineOf(ev({ kind: "divider", reason: "resession" })), "— リセッション —");
+  // center が起き直しの区切りに足す attempt を知らなくても、同じ行になる
+  assert.equal(oneLineOf(ev({ kind: "divider", reason: "restart", attempt: 1 } as never)), "— 再起動 —");
   assert.equal(oneLineOf(ev({ kind: "notice", level: "warn", code: "x", text: "遅い" })), "遅い");
   assert.equal(oneLineOf(ev({ kind: "notice", level: "error", code: "x", text: "壊れた" })), "壊れた");
   assert.equal(oneLineOf(ev({ kind: "notice", level: "info", code: "system:compact", text: "compact" })), "— 会話を圧縮した —");

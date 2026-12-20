@@ -1,6 +1,6 @@
 import type { AgentDeps, AgentInstance, AgentPlugin } from "./contract.ts";
 import { AgentRuntimeError, wrapPluginError } from "./errors.ts";
-import { guardInstance } from "./guard.ts";
+import { createAskGate, guardInstance } from "./guard.ts";
 import { validateManifest, type AgentManifest } from "./manifest.ts";
 
 export type AgentRegistry = {
@@ -36,12 +36,15 @@ export function createRegistry(plugins: readonly AgentPlugin[]): AgentRegistry {
     create(id, deps) {
       const p = get(id);
       // host に届けるのは interactive の問いだけ。worker・未知・無指定は host に届けず deny（自動許可しない）。
-      const approval: AgentDeps["approval"] = async (req) =>
-        req.mode === "interactive" ? deps.approval(req) : { decision: "deny", reason: "only interactive permission requests reach the host" };
+      const asks = createAskGate();
+      const approval: AgentDeps["approval"] = async (req) => {
+        if (req.mode !== "interactive") return { decision: "deny", reason: "only interactive permission requests reach the host" };
+        return req.inOrder ? asks.hold(req, () => deps.approval(req)) : deps.approval(req);
+      };
       let inst: AgentInstance;
       try { inst = p.create({ ...deps, approval }); } catch (e) { throw wrapPluginError(e, "create", id); }
       if (typeof inst !== "object" || inst === null || typeof inst.start !== "function" || typeof inst.probe !== "function") throw new AgentRuntimeError("plugin_error", "create returned an invalid instance", id);
-      return guardInstance(p.manifest, inst, undefined, deps.logger);
+      return guardInstance(p.manifest, inst, undefined, deps.logger, asks);
     },
   };
 }

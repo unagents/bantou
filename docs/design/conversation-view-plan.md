@@ -18,6 +18,8 @@
 
 ### 段 B: center（順の鎖 B1→B2→B3→B6、他は並列）
 
+> 下の表は作った時の計画。B2・B3・B9・B10 の file は、Issue #8 で `packages/agent-bridge/src/plugins/claude/` と `conversation/agent-conversation.ts` へ移った（今の置き場は `conversation-view.md` 2.1）。
+
 | # | 内容 | 触る file | 完了の条件 | test | 前提 |
 |---|---|---|---|---|---|
 | B1 | 型: `ConversationEvent`・stream の行の型（緩く） | `conversation/types.ts` | 型が build に通る | 型の test | — |
@@ -303,7 +305,7 @@ W141 の概算（3000〜4000 行・80〜100 file）は src だけなら合う。
 **残す file と理由**
 - `wrapper.ts` の定数（`BANTOU_SERVER_KEY`・`MEMORY_SERVER_KEY`）と、`agents/claude/parent-env.ts`・`agent-login.ts`・`agents/claude/hook-config.ts`・`hook-events.ts`・`conversation/hook-routing.ts`: hooks の `--settings`・橋・login は決めで残す。wrapper.ts の残りを別 file（例 `server-keys.ts`）へ移して `wrapper.ts` を消す案を推奨。
 - `agents/claude/context-usage.ts`（301）・`src/context-usage.ts`（94）: 会話の道が使う（`usage-wiring`・`daemon`・`sessions`）。`agents/claude/reap.ts`（157）: `conversation/process-guard.ts:20` が `isPidAlive`・`listProcesses` を使うので残す（`matchesRc`・`reapOrphans` の pty の分が未使用になれば後で削る。今回は触らない）。
-- `agents/codex/rollout.ts`・`rollout-file.ts`・`resume.ts`: `agents/codex/past-notice.ts` と `codex/resume.ts` が使う。会話の道（`conversation/codex-launch.ts`・`codex-conversation-supervisor.ts`）が `resume.ts` を使うかを E2 で確認し、使わなければ rollout・past-notice も消す（推奨: 消す。決まっていない点 3）。`agents/codex/{notice,merge,mcp,toml,path,launch,wording,adapter}.ts`: launch・merge・mcp は codex の stream の起動が使う。`adapter.ts` の signals の配線だけ消す。
+- `agents/codex/rollout.ts`・`rollout-file.ts`・`resume.ts`: `agents/codex/past-notice.ts` と `codex/resume.ts` が使う。会話の道（`conversation/codex-launch.ts`・Codex の対話の plugin `agent-bridge/src/plugins/codex/`）が `resume.ts` を使うかを E2 で確認し、使わなければ rollout・past-notice も消す（推奨: 消す。決まっていない点 3）。`agents/codex/{notice,merge,mcp,toml,path,launch,wording,adapter}.ts`: launch・merge・mcp は codex の stream の起動が使う。`adapter.ts` の signals の配線だけ消す。
 - `input-lock.ts`: 会話の道の入力の排他は `conversation/` 側に別に在る。pty 用だけなら消す。
 
 **完了の条件**: `bun run build` と center の test が通る。claude・codex の session を起こしても pty・wrapper の process が出ない（`pgrep -f pty-wrapper` が空）。conversationView=false で起動しても落ちず、log に警告 1 行。印の無い既存 session が次の起床で会話の道になる。terminal 系の GraphQL・REST に古い client が繋いでも案内 1 行が返る。
