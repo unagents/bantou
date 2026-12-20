@@ -55,7 +55,7 @@ function world(defs: Record<string, Def> = { claude: { kind: "claude", name: "cl
       store: createJsonListStore<SavedSession>(join(dir, "sessions.json"), log),
       agentStore: createJsonListStore<SavedSession>(join(dir, "agent-sessions.json"), log),
       centerStore: createJsonObjectStore<ProjectSettings>(join(dir, "center-settings.json"), log),
-      log, waitMs: 0,
+      log, waitMs: 0, tempGateUrl: () => "http://127.0.0.1:9/gate",
       namedAgentInfo: (id: string) => defs[id] ?? null,
       conversation: { claudePath: process.execPath, prefixArgs: [FAKE], codexPath: process.execPath, codexPrefixArgs: [FAKE_CODEX], env: { FAKE_LOG: codexLog, FAKE_ARGV_LOG: argvLog, FAKE_SLOW_MARK: "SLOW", FAKE_SLOW_MS: "3000" } },
     } as Parameters<typeof createSessionManager>[0]);
@@ -240,4 +240,57 @@ test("claude 起動そのものが失敗: notice 1 件・state は error・起�
     assert.equal(await mgr.conversationSend?.("a", "again"), true);
     await waitUntil("返事", () => (eventsOf(mgr, "a").some((e) => e.kind === "turn_end" && e.result === "success") ? true : null), { state: () => dump(mgr, "a") });
   } finally { delete process.env.FAKE_REJECT_MODEL; delete process.env.FAKE_REJECT_MODE; }
+});
+
+// ---- 2: 一時チャットのモデル = 親と同じ（session の manager の temp.open で、本物の起動の組み立て → temp-launch → 偽の claude が受けた --model）----
+const openTemp = async (w: ReturnType<typeof world>, m: SessionManager, name: string) => {
+  const before = w.launches().length;
+  const r = await m.temp!.open(name);
+  assert.equal((r as { ok?: boolean }).ok, true, JSON.stringify(r));
+  const l = await lastLaunch(w, before + 1);
+  assert.ok(l.argv.includes("--session-id") || l.argv.includes("--model"), JSON.stringify(l.argv));
+  await m.temp!.close(name);
+  return modelArg(l);
+};
+const parentLaunch = (w: ReturnType<typeof world>, n: number) => modelArg(w.launches()[n - 1]);
+
+test("一時チャットのモデル: setModel・既定に戻す・エージェントの切り替え・一覧に無い旧い値の後に開くと、親の表示・親の次の起動と同じ", async () => {
+  const w = world();
+  let mgr = w.build();
+  await mgr.create({ name: "a" });
+  await settle(w, mgr, "a", 1);
+  assert.equal(await openTemp(w, mgr, "a"), "sonnet");
+  await mgr.setModel("a", "opus", { restart: true, interrupt: true });
+  await settle(w, mgr, "a", 3);
+  assert.equal(view(mgr, "a").modelId, "opus");
+  assert.equal(await openTemp(w, mgr, "a"), "opus");
+  await mgr.setModel("a", null, { restart: true, interrupt: true });
+  await settle(w, mgr, "a", 5);
+  assert.equal(view(mgr, "a").modelId, "sonnet");
+  assert.equal(await openTemp(w, mgr, "a"), "sonnet");
+  await mgr.setAgent("a", "a-c2", { refusal: () => null });
+  await waitUntil("起動し直して接続", () => (connected(mgr, "a") && w.launches().length >= 7 ? true : null), { state: () => [w.launches().length, m2(mgr)] });
+  assert.equal(view(mgr, "a").modelId, "haiku");
+  assert.equal(await openTemp(w, mgr, "a"), "haiku");
+  // 一覧に無い旧い値
+  mgr = await w.rebuildWith((rows) => { for (const r of rows) { delete r.modelId; delete r.modelOverride; r.agentConfig = { model: "claude-legacy-x" }; } });
+  await waitUntil("接続", () => (connected(mgr, "a") ? true : null));
+  const n = w.launches().length;
+  assert.equal(parentLaunch(w, n), "claude-legacy-x");
+  assert.equal(await openTemp(w, mgr, "a"), "claude-legacy-x");
+});
+
+const m2 = (m: SessionManager) => m.list().map((x) => [x.name, x.state]);
+
+test("一時チャットのモデル: 親が作業中でも、親と同じ値で開ける。眠っている間は開けない（断りの文が出る）", async () => {
+  const w = world();
+  const mgr = w.build();
+  await mgr.create({ name: "a", model: "opus" });
+  await settle(w, mgr, "a", 1);
+  assert.equal(await mgr.conversationSend?.("a", "SLOW work"), true);
+  await waitUntil("working", () => mgr.list()[0]!.activity === "working");
+  assert.equal(await openTemp(w, mgr, "a"), "opus");
+  await mgr.sleep("a");
+  const r = await mgr.temp!.open("a");
+  assert.equal((r as { ok?: boolean }).ok, false, JSON.stringify(r));
 });
