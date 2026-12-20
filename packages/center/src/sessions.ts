@@ -5,6 +5,7 @@ import { readSent } from "./conversation/sent-log.js";
 import { AGENT_GONE, type PickResult } from "./named-agents.js";
 import { turnErrorText, type NamedLaunch, type NamedResolve } from "./remote-control.js";
 import { errorClassOf } from "./agents/codex/rollout.js";
+import { safeDetail } from "@agent-hand/bantou-agent-bridge/plugins/claude";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { createBufferBudget, type BufferBudget } from "./conversation/buffer-budget.js";
@@ -626,9 +627,10 @@ export function createSessionManager(opts: {
           // 次の turn が user_message 無しで成功した時（turn_end の success）も前の error を消す
           if (convTurnError.delete(rec.name)) opts.events?.publish({ reason: "changed", name: rec.name });
         } else if (item.kind === "turn_end" && item.result === "error" && item.reason) {
-          // 種類の名前だけ（本文・URL を含みうる文は出さない）
+          // 種類の名前（token の形の時）。文の時は、伏せ字を通した先頭 200 字を添える（専用の文が在る class は今のまま）
           const kind = /^[A-Za-z0-9_.-]{1,60}(:\d{3})?$/.test(item.reason) ? item.reason : undefined;
-          convTurnError.set(rec.name, turnErrorText(errorClassOf(item.reason), kind));
+          const cls = errorClassOf(item.reason);
+          convTurnError.set(rec.name, turnErrorText(cls, kind, kind === undefined && cls === "other" ? safeDetail(item.reason) : undefined));
           opts.events?.publish({ reason: "changed", name: rec.name });
         }
         if (item.kind !== "partial") bridge.onEvent(item);

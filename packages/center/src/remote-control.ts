@@ -349,10 +349,10 @@ export function modelFor(caps: { centerModel?: false }, agentConfig: Record<stri
   return centerModel || undefined;
 }
 
-/** turn が error で終わった時の lastError の文。種類の名前だけ（本文・URL・鍵を含みうる文は使わない）。 */
-export function turnErrorText(errorClass: string, errorKind: string | undefined): string {
+/** turn が error で終わった時の lastError の文。種類の名前と、あれば短い理由（detail。呼ぶ側が safeDetail を通した物）。 */
+export function turnErrorText(errorClass: string, errorKind: string | undefined, detail?: string): string {
   const kind = (errorKind ?? "").replace(/[^A-Za-z0-9_:.-]/g, "").slice(0, 60);
-  return `turn が error で終わった: ${errorClass}${kind ? `（${kind}）` : ""}`;
+  return `turn が error で終わった: ${errorClass}${kind ? `（${kind}）` : ""}${detail ? `: ${detail}` : ""}`;
 }
 
 export function createRemoteControlSupervisor(opts: {

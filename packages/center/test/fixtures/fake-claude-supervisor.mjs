@@ -35,7 +35,7 @@ if (process.env.FAKE_ARGV_LOG) {
 }
 // FAKE_REJECT_MODEL=<id>: --model がその値なら、FAKE_REJECT_MODE が exit の時は起動してすぐ stderr に理由を書いて終わる。他（既定）は、最初の発言の turn を「モデルが無い」の error の result で返す
 const rejectModel = process.env.FAKE_REJECT_MODEL && argv.indexOf("--model") >= 0 && argv[argv.indexOf("--model") + 1] === process.env.FAKE_REJECT_MODEL ? process.env.FAKE_REJECT_MODEL : null;
-const rejectText = rejectModel ? `There's an issue with the selected model (${rejectModel}). It may not exist or you may not have access to it.` : "";
+const rejectText = rejectModel ? `There's an issue with the selected model (${rejectModel}). It may not exist or you may not have access to it.${process.env.FAKE_REJECT_EXTRA ?? ""}` : "";
 if (rejectModel && process.env.FAKE_REJECT_MODE === "exit") { process.stderr.write(rejectText + "\n"); process.exit(1); }
 out({ type: "system", subtype: "init", session_id: sid, argv });
 const echo = process.env.FAKE_ECHO === "1";
