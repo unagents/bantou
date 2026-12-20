@@ -117,6 +117,7 @@ host 再起動後は OS が自動で起動し、server が peer 登録して cen
 - いつ替わるか: server は `update.checkIntervalMs`（既定 10 分）ごとに npm の最新版を見る。新しい版を見つけると新しい launch を取り出さなくなり、動いている worker が全部終わった所で終了し、supervisor が新しい版で起こし直す。新しい版が起動できなければ前の版に戻し、その版は再び試さない。
 - 待つ時間: 動いている worker を最大 `update.maxWaitMs`（既定 30 分）待つ。worker が無ければ見つけてすぐ替わる。
 - 動いている worker: 上限までに終わった worker の結果は普段どおり cap に返る。上限を越えた worker は止められ、その結果は cap に送られない。待ちの間に届いた launch・返事は `pending-jobs.json` に残り、新しい版の server が続きを流す。
+- 起こした直後・待ちから外す書き込みの前に server が落ちると、起動し直した時にその job が 1 回余分に走り得る（Claude も plugin の job も同じ条件。余分に走るのは最大 1 回で、結果の知らせは走った run ごとに 1 回＝最大 2 つ届く）。待ちの順（queue）は変えない。
 - 止めたい時: 自己更新を切る設定は無い（`update.spec` は `{version}` を含む必要があり、固定版は書けない）。`--version` で固定しても自己更新は動き、restart / host 再起動のたびに固定版で起動し直してから、また最新版へ上がる。公開を避けられない時は、cap が空の時間に公開するか、`update.maxWaitMs` を長くして worker が止められないようにする。
 
 - 既定の `latest` なら、自己更新で上がった版が restart / host 再起動後も保たれる（`npx -y bantou@latest`）。

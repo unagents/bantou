@@ -109,6 +109,7 @@ export async function ctlDaemon(o: { dir: string; allowed: string[]; maxParallel
   return {
     ws, starts, caps, launch, reply, inbound, until,
     stop: async () => { await daemon?.stop(); },
-    restart: async () => { await daemon?.stop(); await start(); },
+    /** 止めてから起動し直す。between は止めた後・起動する前に呼ぶ（file を差し替えて「落ちた」形を作る）。 */
+    restart: async (between?: () => Promise<void>) => { await daemon?.stop(); await between?.(); await start(); },
   };
 }

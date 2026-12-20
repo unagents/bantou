@@ -1,7 +1,8 @@
 // AP9-6 項目 3・4: 並行・待ちの列・同じ cap の複数 launch・plugin の混在、再起動をまたぐ reply と結果の 1 回。実際の daemon + 制御できる plugin。
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm, readFile } from "node:fs/promises";
+import { mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ctlDaemon, sleep } from "../../../helpers/ctl-daemon";
@@ -23,12 +24,16 @@ test("並行の上限（2）まで起こし、残りは待ちの列。空くた�
       await d.until(() => d.starts.length === 2, "上限まで");
       await sleep(200);
       assert.equal(d.starts.length, 2, "上限を越えて起こさない");
-      assert.deepEqual(d.starts.map((s) => s.req.input.text), ["one", "two"], "起こす順は届いた順");
-      d.starts[1]!.finish();
+      // 2 つの起動の完了の順は決まっていない（plugin の start が呼ばれる順は入れ替わり得る）。取り出しの順は下の「取り出しの順」の test で確かめる
+      const text = (s: { req: { input: { text: string } } }): string => s.req.input.text;
+      assert.deepEqual(d.starts.map(text).sort(), ["one", "two"], "走るのは先に届いた 2 つ。3 つ目は待つ");
+      const two = d.starts.find((s) => text(s) === "two")!;
+      const one = d.starts.find((s) => text(s) === "one")!;
+      two.finish();
       await d.until(() => d.starts.length === 3, "1 つ空いて 3 つ目");
       assert.equal(d.starts[2]!.id, "claude", "指定なしは Claude");
       assert.deepEqual(d.caps.map((c) => [c.to, c.body.content]), [["cap-b", "jai|two"]]);
-      d.starts[0]!.finish();
+      one.finish();
       await d.until(() => d.starts.length === 4, "4 つ目");
       d.starts[3]!.finish();
       d.starts[2]!.finish();
@@ -37,6 +42,22 @@ test("並行の上限（2）まで起こし、残りは待ちの列。空くた�
       assert.equal(d.caps.length, 4, "結果は 1 つずつ");
       const by = Object.fromEntries(d.caps.map((c) => [c.to, c.body.content]));
       assert.deepEqual(by, { "cap-a": "codex|one", "cap-b": "jai|two", "cap-c": "claude|three", "cap-d": "codex|four" });
+    } finally { await d.stop(); }
+  });
+});
+
+test("取り出しの順: 待ちからは届いた順に 1 つずつ取り出す（上限 1 なら起動の順も決まる）", { timeout: 60_000 }, async () => {
+  await withDir(async (dir) => {
+    const d = await ctlDaemon({ dir, allowed: ["claude", "codex"], maxParallel: 1 });
+    try {
+      for (const t of ["one", "two", "three", "four"]) d.launch(`cap-${t}`, t);
+      for (let i = 0; i < 4; i++) {
+        await d.until(() => d.starts.length === i + 1, `${i + 1} 番目`);
+        await sleep(100);
+        assert.equal(d.starts.length, i + 1, "上限 1 の間は次を起こさない");
+        d.starts[i]!.finish();
+      }
+      assert.deepEqual(d.starts.map((s) => s.req.input.text), ["one", "two", "three", "four"]);
     } finally { await d.stop(); }
   });
 });
@@ -128,6 +149,38 @@ test("途中で落ちた run（server の停止で中断）: 再起動の後に�
       assert.equal(d.starts.length, 1, "起こし直さない");
       assert.ok(d.caps.length <= 1);
       assert.ok(d.caps.every((c) => c.body.status === "failed" || c.body.status === undefined), JSON.stringify(d.caps));
+    } finally { await d.stop(); }
+  });
+});
+
+// AP9-10 項目 4: 起こした直後・待ちから外す書き込みの前に落ちると、起動し直した時に job が 1 回余分に走り得る（Claude の分で前から在る条件）。
+// plugin の job も同じ条件: 余分に走るのは最大 1 回で、結果の知らせは worker ごとに 1 回。
+// 結果の知らせは「走った run ごとに 1 回」（report-id は run ごと）。同じ report-id が 2 回届く事は無い。余分に走った run の知らせが 1 つ増えるのが、この窓の全て。
+for (const pid of ["claude", "codex"]) test(`起こした直後・待ちから外す書き込みの前に落ちた ${pid} の job: 起動し直しで余分に走るのは最大 1 回、結果の知らせは run ごとに 1 回`, { timeout: 60_000 }, async () => {
+  await withDir(async (dir) => {
+    const d = await ctlDaemon({ dir, allowed: ["claude", "codex"], maxParallel: 1 });
+    try {
+      d.launch("cap-a", "blocker", pid === "claude" ? undefined : P(pid));
+      await d.until(() => d.starts.length === 1, "blocker");
+      d.launch("cap-b", "p", pid === "claude" ? undefined : P(pid));
+      const file = join(d.ws, pid === "claude" ? "pending-jobs.json" : "pending-plugin-jobs.json");
+      let snap = "";
+      await d.until(() => { try { snap = readFileSync(file, "utf8"); return (JSON.parse(snap).pluginJobs ?? JSON.parse(snap).jobs)?.length === 1; } catch { return false; } }, "待ちの file に p");
+      d.starts[0]!.finish();
+      await d.until(() => d.starts.length === 2, "p が起きる");
+      assert.equal(d.starts[1]!.req.input.text, "p");
+      d.starts[1]!.finish();
+      await d.until(() => d.caps.some((c) => c.to === "cap-b"), "1 回目の結果");
+      // 待ちから外す書き込みの前に落ちた形: 走り終えた後の file を、起こす前の物へ戻す
+      await d.restart(async () => { await writeFile(file, snap); });
+      await d.until(() => d.starts.length >= 3, "起動し直しで p がもう 1 回");
+      await sleep(500);
+      assert.equal(d.starts.filter((s) => s.req.input.text === "p").length, 2, "余分に走るのは最大 1 回");
+      for (const s of d.starts.slice(2)) s.finish();
+      await sleep(800);
+      const rep = d.caps.filter((c) => c.to === "cap-b").map((c) => c.body["report-id"]);
+      assert.equal(rep.length, 2, "知らせは走った 2 回の run に 1 つずつ");
+      assert.equal(new Set(rep).size, 2, "同じ report-id は 2 回届かない");
     } finally { await d.stop(); }
   });
 });
