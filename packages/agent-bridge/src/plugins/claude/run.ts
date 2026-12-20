@@ -74,11 +74,15 @@ export function runClaude(o: ClaudeRunOptions): Promise<ClaudeRunResult> {
         })().catch(() => null)
       : Promise.resolve(null);
     let last = "";
+    // 成功の result 行を読んだ時点で結果を決める。その後の close・時間切れ・signal では理由を替えない
+    let decided: { env: NonNullable<ReturnType<typeof readResultEnvelope>>; usage: ResultUsage | null } | null = null;
     let pending = "";
     let stderr = "";
     const take = (line: string): void => {
       if (line.trim() === "") return;
       last = line;
+      const env = readResultEnvelope(line);
+      if (env) decided = { env, usage: readResultDetails(line).usage ?? null };
       void logStream.then((ws) => ws?.write(line + "\n"));
       try {
         o.onLine?.(line);
@@ -136,6 +140,18 @@ export function runClaude(o: ClaudeRunOptions): Promise<ClaudeRunResult> {
             ws.once("error", () => r());
             ws.end();
           });
+        }
+        if (decided) {
+          const d: NonNullable<typeof decided> = decided;
+          finish({
+            ok: true,
+            sessionId: d.env.sessionId ?? o.sessionId,
+            resultText: d.env.resultText,
+            ...(d.env.structuredOutput !== undefined ? { structuredOutput: d.env.structuredOutput } : {}),
+            durationMs: Date.now() - started,
+            ...(d.usage ? { usage: d.usage } : {}),
+          });
+          return;
         }
         if (timedOut) {
           fail(`タイムアウト (${o.timeoutMs}ms)`, { timedOut: true });
