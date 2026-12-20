@@ -249,6 +249,24 @@ for (const point of ["wrote:sessions.json", "write:agent-sessions.json"]) test(`
   assert.deepEqual([h.row("s2")!.agentId, h.row("t")!.agentId, prev(h.row("s2"))], ["a-1", "a-3", ["cx/codex/t-s"]]);
 }));
 
+for (const how of ["改名", "削除"] as const) test(`種類が替わる削除が移し元の書き込みで止まった後、${how}して同じ名前で作った session が、もう一度の削除で消えない`, () => withCenter("usable", async (h) => {
+  h.seed({ agents: [A1, A2, CX], defaultAgentId: "cx", main: [{ name: "s", agentId: "a-2", sleeping: true }, { name: "z", agentId: "a-1", sleeping: true }] });
+  let failAt: string | null = "write:sessions.json";
+  const c = await h.boot({ fault: (p) => { if (p === failAt) throw new Error(`fault ${p}`); } });
+  await assert.rejects(c.port.remove("a-2"), /fault/);
+  failAt = null;
+  if (how === "改名") await c.mgr.update({ name: "s", newName: "s2" });
+  else await c.mgr.delete("s");
+  await c.mgr.create({ name: "s", path: join(h.dir, "work", "s-new"), agentId: "a-2", start: false });
+  await c.port.remove("a-1"); // 止まっていた続きも、ここで終わる
+  for (const where of ["もう一度の削除の後", "起動し直した後"]) {
+    assert.deepEqual(names(h), how === "改名" ? ["s", "s2", "z"] : ["s", "z"], where);
+    assert.deepEqual([h.row("s")!.agentId, h.row("s")!.agent, h.row("s")!.path], ["cx", "codex", join(h.dir, "work", "s-new")], where);
+    if (where === "もう一度の削除の後") await restart(h);
+  }
+  assert.equal(h.journal(), null);
+}));
+
 // ---- 動いていて保留になった行 ----
 test("保留の session を別の定義に替えた後の送信: 選んだ定義のまま（既定へ上書きしない）。保留が片付いて置き場も消える", () => withCenter("usable", async (h) => {
   h.seed({ agents: [A1, A2, A3], defaultAgentId: "a-1", main: [{ name: "s", agentId: "a-2" }] });

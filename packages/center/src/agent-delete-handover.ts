@@ -361,7 +361,7 @@ export function createAgentDeleteHandover(deps: HandoverDeps) {
     });
   /**
    * 続きの前に、計画を今の行に合わせる: 止まっている間に利用者が改名した・作った行も、消す定義を使っているなら移し、その間に動き出した行は保留にする。
-   * 増えた行が在れば最初の段（書く所）からやり直す（どの段も、済んだ行には何もしない）。
+   * まだ移していない行が在れば最初の段（書く所）からやり直す（どの段も、済んだ行には何もしない）。
    */
   function refresh(e: JournalEntry): void {
     const { plan } = e;
@@ -373,16 +373,16 @@ export function createAgentDeleteHandover(deps: HandoverDeps) {
       : allRows().filter((r) => rows.some((x) => x.id === e.agentId) && toMove(r, rows, e.agentId)).map((r): Move => ({ name: r.name, held: heldOf(r), from, to: plan.target, at }));
     for (const m of found) {
       if (plan.deferred.includes(m.name)) continue;
-      const known = plan.moves.some((x) => x.name === m.name && sameHeld(x.held, m.held));
       if (e.op === "remove" && isRunning(m.name)) {
         const was = plan.moves.find((x) => x.name === m.name)?.model;
         if (was !== undefined) plan.deferredModels = { ...plan.deferredModels, [m.name]: was };
         plan.deferred.push(m.name);
         plan.moves = plan.moves.filter((x) => x.name !== m.name);
-      } else if (!known) {
-        plan.moves = [...plan.moves.filter((x) => x.name !== m.name), m];
-        e.state = "planned";
+        continue;
       }
+      // まだ移していない行が在る: 計画に在った名前でも、書く所からやり直す（同じ名前で作り直した行を、移さないまま移し元から消さない）
+      if (!plan.moves.some((x) => x.name === m.name && sameHeld(x.held, m.held))) plan.moves = [...plan.moves.filter((x) => x.name !== m.name), m];
+      e.state = "planned";
     }
   }
 
@@ -408,13 +408,14 @@ export function createAgentDeleteHandover(deps: HandoverDeps) {
       if (written.length) put(file, rows, written);
     }
   }
-  /** 3: 移し元の file から、移した行を消す（移し先と同じ file の物・利用者が別の定義に替えた行は残す）。 */
+  /** 3: 移し元の file から、移した行を消す（移し先に同じ session の行が在る時だけ。利用者が別の定義に替えた行・まだ移していない行は残す）。 */
   function removeSource(moves: Move[]): void {
     for (const file of [MAIN, OTHERS]) {
       const gone = moves.filter((m) => sourceOf(m) === file && destOf(m) !== file);
       if (!gone.length) continue;
       const rows = readRows(file);
-      const rest = rows.filter((r) => !gone.some((m) => m.name === r.name && sameHeld(heldOf(r), m.held)));
+      const there = readRows(file === MAIN ? OTHERS : MAIN);
+      const rest = rows.filter((r) => !(gone.some((m) => m.name === r.name && sameHeld(heldOf(r), m.held)) && there.some((x) => x.name === r.name && x.createdAt === r.createdAt)));
       if (rest.length !== rows.length) put(file, rest);
     }
   }
