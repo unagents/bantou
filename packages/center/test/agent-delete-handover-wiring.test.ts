@@ -62,3 +62,11 @@ test("置き場の印: Center が作った置き場だけに付く", async () =>
   await store.ensureHome("a-2");
   assert.equal(existsSync(join(dir, "agent-homes", "a-2", ".bantou-own-login")), false);
 });
+
+test("再開の引数を作る所（resumeOpts）は previousSessions を読まない", () => {
+  const src = readFileSync(resolve(import.meta.dirname ?? ".", "..", "src", "sessions.ts"), "utf8");
+  const line = src.split("\n").find((l) => l.includes("const resumeOpts"))!;
+  assert.ok(line && !line.includes("previousSessions"));
+  const uses = src.split("\n").filter((l) => l.includes("previousSessions") && !l.trim().startsWith("*") && !l.trim().startsWith("//"));
+  assert.equal(uses.length, 1); // 型の宣言だけ
+});
