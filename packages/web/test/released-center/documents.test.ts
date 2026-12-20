@@ -33,13 +33,19 @@ const expected = (): Record<string, Landing> => {
     "remote.M_REMOVE": { handled: "the section is not shown, so it is never sent" },
   };
   // the Session fields of the model rule (modelId modelLabel modelListed modelSource): rejectedSessionFields → "modelView" is left out (session-fields-util.ts)
-  for (const name of Object.keys(allDocuments())) {
-    const m = /^(qSessions|mCreateSession|mCreateSessionWithAgentId|mUpdateSession|mWakeSession)\[([^\],]+)(,(agent|model))?\]$/.exec(name);
+  const all = allDocuments();
+  for (const name of Object.keys(all)) {
+    const m = /^(qSessions|mCreateSession|mCreateSessionWithAgentId|mUpdateSession|mWakeSession)\[([^\],~]+)(,(agent|model))?\]$/.exec(name);
     if (!m) continue;
     const [, fn, set, , extra] = m;
     const opts = extra ? `,${extra}` : "";
-    if (extra === "model") out[name] = { doc: `${fn}[${set === "all" ? "no-modelView" : set}]` }; // the `model` argument of createSession: created without it, the model is set after (sessions.ts createSessionWithAgentId)
-    else if (set === "all") out[name] = { doc: `${fn}[no-modelView${opts}]` };
+    // every set that asks for modelView falls to the same set without it; the `model` argument of createSession is not sent: created without it, the model is set after (sessions.ts createSessionWithAgentId)
+    if (/\[no-model(View)?\b|\[legacy/.test(name) && extra !== "model") continue;
+    if (set === "no-model" || set === "no-modelView" || set === "legacy") {
+      if (extra === "model") out[name] = { doc: `${fn}[${set === "no-modelView" ? "no-modelView" : set}]` };
+      continue;
+    }
+    out[name] = { doc: `${fn}[${set}~released${extra === "model" ? "" : opts}]` };
   }
   return out;
 };

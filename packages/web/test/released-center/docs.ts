@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as docs from "../../../ui/api/graphql-docs";
+import { ALL_SESSION_FIELDS } from "../../../ui/api/session-fields-util";
 import * as approvalDocs from "../../../ui/api/approval-docs";
 import * as conversation from "../../../ui/api/conversation";
 import * as features from "../../../ui/api/center-features";
@@ -23,9 +24,19 @@ export function allDocuments(): Record<string, string> {
   for (const [mod, m] of Object.entries({ docs, approvalDocs, conversation, features, remote, temp }) as [string, Record<string, unknown>][]) {
     for (const [k, v] of Object.entries(m)) if (isDoc(v)) out[`${mod}.${k}`] = v;
   }
-  const full: SessionFieldSet = docs.ALL_SESSION_FIELDS;
+  const full: SessionFieldSet = ALL_SESSION_FIELDS;
   const sets: Record<string, SessionFieldSet> = { all: full, "no-view": { ...full, view: false }, "no-modelView": { ...full, modelView: false }, "no-agentExtras": { ...full, agentExtras: false }, "no-effective": { ...full, effectiveModel: false }, "no-model": { ...full, model: false, effectiveModel: false, modelView: false }, "no-agentId": { ...full, agentId: false }, "no-agent": { ...full, agent: false, agentExtras: false }, "no-inputLocked": { ...full, inputLocked: false }, legacy: { inputLocked: false, agent: false, model: false } };
   for (const [n, f] of Object.entries(sets)) {
+    // what the screens send to the released center after rejectedSessionFields drops "modelView": the same set without it
+    if (f.modelView) {
+      const r = { ...f, modelView: false };
+      out[`qSessions[${n}~released]`] = docs.qSessions(r);
+      out[`mCreateSession[${n}~released]`] = docs.mCreateSession(r);
+      out[`mCreateSession[${n}~released,agent]`] = docs.mCreateSession(r, true);
+      out[`mCreateSessionWithAgentId[${n}~released]`] = docs.mCreateSessionWithAgentId(r);
+      out[`mUpdateSession[${n}~released]`] = docs.mUpdateSession(r);
+      out[`mWakeSession[${n}~released]`] = docs.mWakeSession(r);
+    }
     out[`qSessions[${n}]`] = docs.qSessions(f);
     out[`mCreateSession[${n}]`] = docs.mCreateSession(f);
     out[`mCreateSession[${n},agent]`] = docs.mCreateSession(f, true);
