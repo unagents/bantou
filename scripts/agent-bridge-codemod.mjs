@@ -6,6 +6,8 @@
  *   1. 旧い dir に残った file を git mv で新しい dir へ（merge が追えなかった物）
  *   2. 旧い package 名・path・JAI script の path を書き換え（docs/ の経緯の記録と、この script 自身は除く）
  *   3. package.json の依存の重なりを 1 つにする
+ * 流す所: 「develop を merge して conflict を解いている途中」（旧い package.json が HEAD に在る間。exports を写す為）。
+ * 手で先に解く物: package.json の依存行（bridge を 1 行）・bun.lock（ours を取って bun install）。
  * 流した後に必要な事: bun install（bun.lock を作り直す）→ 各 package の typecheck と test。
  */
 import { execFileSync } from "node:child_process";
@@ -65,6 +67,9 @@ const RULES = [
   [/(?<![\w/.-])scripts\/jai-sdk\.mjs/g, "packages/agent-bridge/scripts/jai/sdk.mjs"],
   [/(?<![\w/.-])scripts\/jai-sdk\.lock\.json/g, "packages/agent-bridge/scripts/jai/sdk.lock.json"],
   [/packages\/center\/scripts\/stage-jai-addon\.ts/g, "packages/agent-bridge/scripts/jai/stage.ts"],
+  // コメント・文の中の名前（上の規則の後。docs/ の経緯は対象外）
+  [new RegExp(`(?<![\\w/@.-])${R}(?![\\w-]|\\.md)`, "g"), "agent-bridge/runtime"],
+  [new RegExp(`(?<![\\w/@.-])${P}(?![\\w-]|\\.md)`, "g"), "agent-bridge/plugins"],
 ];
 // bridge の中の相対 import は、旧い場所から見た相手を新しい場所へ写して、相対 path を作り直す（新しい場所から見て在る物は触らない）。
 const dirMoves = MOVES.filter(([from]) => from.endsWith("/"));
@@ -73,6 +78,8 @@ const oldPathOf = (nw) => { for (const [from, to] of dirMoves) if (nw.startsWith
 const SPEC = /((?:from|import)\s*\(?\s*)"(\.{1,2}\/[^"]+)"/g;
 const bridgeRel = (f, s) => {
   if (!f.startsWith("packages/agent-bridge/")) return s;
+  // new URL("../../src/claude/x.ts", import.meta.url) のような文字列で組む path（test/plugins の下）
+  if (f.startsWith("packages/agent-bridge/test/plugins/")) s = s.replace(/new URL\("\.\.\/\.\.\/src\//g, 'new URL("../../../src/plugins/');
   const oldDir = dirname(oldPathOf(f));
   return s.replace(SPEC, (all, pre, spec) => {
     if (existsSync(join(dirname(f), spec))) return all;
@@ -88,8 +95,11 @@ const selfRel = (f, s) => {
   if (!f.startsWith("packages/agent-bridge/src/plugins/")) return s;
   const depth = f.slice("packages/agent-bridge/src/plugins/".length).split("/").length - 1;
   const up = "../".repeat(depth + 1) + "runtime/";
-  return s.replace(/"@agent-hand\/bantou-agent-bridge\/runtime\/([\w./-]+)"/g, (_, m) => `"${up}${m}.ts"`).replace(/"@agent-hand\/bantou-agent-bridge\/runtime"/g, `"${up}index.ts"`);
+  return s.replace(/"@agent-hand\/bantou-agent-bridge\/runtime\/([\w./-]+)"/g, (_, m) => `"${up}${m}${existsSync(join(dirname(f), up + m + ".ts")) || !existsSync(join(dirname(f), up + m)) ? ".ts" : "/index.ts"}"`).replace(/"@agent-hand\/bantou-agent-bridge\/runtime"/g, `"${up}index.ts"`);
 };
+// "x.ts" が無くて "x/index.ts" が在る物は、index へ向ける（旧い package の exports は dir の index を指していた）
+const dirIndex = (f, s) => !f.startsWith("packages/agent-bridge/") ? s : s.replace(/((?:from|import)\s*\(?\s*)"(\.{1,2}\/[^"]+)\.ts"/g, (all, pre, spec) =>
+  !existsSync(join(dirname(f), spec + ".ts")) && existsSync(join(dirname(f), spec, "index.ts")) ? `${pre}"${spec}/index.ts"` : all);
 const SKIP = (f) => f.startsWith("docs/") || f === "bun.lock" || f === "scripts/agent-bridge-codemod.mjs" || /\.(png|jpg|ico|icns|woff2?|gz|tgz|node)$/.test(f);
 let changed = 0;
 for (const f of git("ls-files", "-z").split("\0").filter(Boolean)) {
@@ -100,7 +110,7 @@ for (const f of git("ls-files", "-z").split("\0").filter(Boolean)) {
   const before = buf.toString("utf8");
   let s = before;
   for (const [re, to] of RULES) s = s.replace(re, to);
-  s = selfRel(f, bridgeRel(f, s));
+  s = dirIndex(f, selfRel(f, bridgeRel(f, s)));
   if (f.endsWith("package.json")) s = dedupeDeps(s);
   if (s !== before) { changed++; log(`rewrite ${f}`); if (!dry) writeFileSync(path, s); }
 }
