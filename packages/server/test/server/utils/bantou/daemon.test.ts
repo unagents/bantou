@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { hostWithRunner, type FakeRunner } from "../../../helpers/fake-claude";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
@@ -704,7 +705,10 @@ test("daemon 通し: launch → ask（message）→ answer → success（report�
     // 3. server-info → 送ってきた名前に版だけ返る（meta 付き）
     await send({ ...base, callType: "status", order: "server-info" });
     const info = await waitFor(() => center.got[0], "server-info");
-    assert.deepEqual(JSON.parse(info.text), { protocol: "bantou", callType: "status", order: "server-info", version: "0.7.1", maxParallel: { setting: 2, default: 6, effective: 2 } });
+    // 2.5.0: server-info に plugins が付く（それ以外は今までと同じ）
+    const { workerCapabilities: infoCaps, ...infoRest } = JSON.parse(info.text) as Record<string, unknown> & { workerCapabilities?: { agents: Array<{ pluginId: string }> } };
+    assert.deepEqual(infoRest, { protocol: "bantou", callType: "status", order: "server-info", version: "0.7.1", maxParallel: { setting: 2, default: 6, effective: 2 } });
+    assert.deepEqual(infoCaps?.agents.map((a) => a.pluginId), ["claude"]);
     assert.equal(info.meta?.protocol, "bantou");
     assert.equal(info.from_name, name);
     assert.equal(info.mode, "pull", "center への返事は pull");
@@ -908,7 +912,7 @@ test("daemon 自己更新: 新しい版を見て新しい launch を取り出さ
       startMcp: stubMcp,
       createClient: clientFor,
       serverVersion: "0.7.0",
-      runner: runner1 as unknown as DaemonDeps["runner"],
+      agents: hostWithRunner(runner1),
       loadavg1: () => 0,
       fetchLatest: async () => "0.8.0",
       requestExit: (r) => exits.push(r),
@@ -951,7 +955,7 @@ test("daemon 自己更新: 新しい版を見て新しい launch を取り出さ
         return fail;
       },
     };
-    const d2 = await startDaemon(configPath, { machineId: () => "m", startMcp: stubMcp, createClient: clientFor, serverVersion: "0.8.0", runner: runner2 as unknown as DaemonDeps["runner"], loadavg1: () => 0 });
+    const d2 = await startDaemon(configPath, { machineId: () => "m", startMcp: stubMcp, createClient: clientFor, serverVersion: "0.8.0", agents: hostWithRunner(runner2), loadavg1: () => 0 });
     while (prompts2.length < 2) await sleep(50);
     assert.deepEqual(prompts2, ["B", "C"]);
     await assert.rejects(stat(join(dir, "ws", "pending-jobs.json")));
@@ -992,7 +996,7 @@ test("daemon 自己更新: 待ちの途中で更新以外の停止が来たら�
       startMcp: stubMcp,
       createClient: create,
       serverVersion: "0.7.0",
-      runner: runner as unknown as DaemonDeps["runner"],
+      agents: hostWithRunner(runner),
       loadavg1: () => 0,
       fetchLatest: async () => "0.8.0",
       requestExit: (r) => exits.push(r),
@@ -1065,7 +1069,7 @@ test("daemon 2.1.0: 起動時に覚えている center へ聞き直す。launch 
         return new Promise((resolve) => finish.push(() => resolve({ ok: true, sessionId: o.sessionId, resultText: "", structuredOutput: { lastType: "report", status: "success", content: "x" } } as unknown as ClaudeRunResult)));
       },
     };
-    daemon = await startDaemon(configPath, { machineId: () => "m", startMcp: stubMcp, createClient: create, runner, cpus: () => 4, loadavg1: () => 0 });
+    daemon = await startDaemon(configPath, { machineId: () => "m", startMcp: stubMcp, createClient: create, agents: hostWithRunner(runner), cpus: () => 4, loadavg1: () => 0 });
     const asks = () => sent.filter((x) => x.to === "center-1" && JSON.parse(x.text).order === "center-info");
     const waitFor = async (f: () => boolean, what: string): Promise<void> => {
       const end = Date.now() + 15_000;
@@ -1207,8 +1211,8 @@ test("daemon: SIGKILL で終わった後の起こし直しで、待っていた 
         prompts.push(o.prompt);
         return { ok: false as const, sessionMissing: false, timedOut: false, detail: "x", durationMs: 1 };
       },
-    } as unknown as DaemonDeps["runner"];
-    const deps = { machineId: () => "m", startMcp: stubMcp, createClient, runner, loadavg1: () => 0 };
+    } as unknown as FakeRunner;
+    const deps = { machineId: () => "m", startMcp: stubMcp, createClient, agents: hostWithRunner(runner), loadavg1: () => 0 };
     const d2 = await startDaemon(configPath, deps);
     for (let i = 0; i < 200 && prompts.length === 0; i++) await sleep(25);
     assert.deepEqual(prompts, ["B"], "待っていた launch が起きる（動いていた A は起こし直さない）");
@@ -1293,8 +1297,8 @@ test("daemon 起動: 前の記録の生きている worker を止めて訳の文
         prompts.push(o.prompt);
         return { ok: false as const, sessionMissing: false, timedOut: false, detail: "x", durationMs: 1 };
       },
-    } as unknown as DaemonDeps["runner"];
-    const d = await startDaemon(configPath, { machineId: () => "m", startMcp: stubMcp, createClient, runner, loadavg1: () => 0, outboxTickMs: 50, noticeRetryMs: 50 });
+    } as unknown as FakeRunner;
+    const d = await startDaemon(configPath, { machineId: () => "m", startMcp: stubMcp, createClient, agents: hostWithRunner(runner), loadavg1: () => 0, outboxTickMs: 50, noticeRetryMs: 50 });
     stopD = () => d.stop();
     await exited;
     assert.ok(logs.some((l) => l.includes("前の実行の worker の process がまだ居るので止める: parent_id=cap-1 worker_id=w-live")));
@@ -1383,10 +1387,10 @@ test("daemon 起動: 前の worker の頭が居なくても group の残りが�
       send: async (to: string, text: string) => void sent.push({ to, text }),
       close: async () => {},
     })) as unknown as NonNullable<DaemonDeps["createClient"]>;
-    const runner = { run: async () => ({ ok: false as const, sessionMissing: false, timedOut: false, detail: "x", durationMs: 1 }) } as unknown as DaemonDeps["runner"];
+    const runner = { run: async () => ({ ok: false as const, sessionMissing: false, timedOut: false, detail: "x", durationMs: 1 }) } as unknown as FakeRunner;
     const killLeftover: NonNullable<DaemonDeps["killLeftover"]> = async (pid, started, workerId) =>
       pid === stuckOne.pid ? "stuck" : pid === maybeOne.pid ? "orphan_unverified" : killWorkerGroup(pid, started, 300, () => {}, undefined, undefined, { workerId });
-    const d = await startDaemon(configPath, { machineId: () => "m", startMcp: stubMcp, createClient, runner, loadavg1: () => 0, noticeRetryMs: 50, killLeftover });
+    const d = await startDaemon(configPath, { machineId: () => "m", startMcp: stubMcp, createClient, agents: hostWithRunner(runner), loadavg1: () => 0, noticeRetryMs: 50, killLeftover });
     stopD = () => d.stop();
     for (let i = 0; i < 200 && sent.length < 3; i++) await sleep(25);
     const by = (to: string): string => (JSON.parse(sent.find((s) => s.to === to)!.text) as { content: string }).content;
@@ -1446,8 +1450,8 @@ test("daemon 起動: 前の記録の片付けは接続の前に済む（接続�
     let release = (): void => {};
     const runner = {
       run: () => new Promise((r) => (release = () => r({ ok: false, sessionMissing: false, timedOut: false, detail: "x", durationMs: 1 }))),
-    } as unknown as DaemonDeps["runner"];
-    const d = await startDaemon(configPath, { machineId: () => "m", startMcp: stubMcp, createClient, runner, loadavg1: () => 0 });
+    } as unknown as FakeRunner;
+    const d = await startDaemon(configPath, { machineId: () => "m", startMcp: stubMcp, createClient, agents: hostWithRunner(runner), loadavg1: () => 0 });
     finish = async () => {
       release();
       await sleep(100);
@@ -1491,7 +1495,7 @@ function outboxClient(state: { down: boolean; sent: Array<{ to: string; text: st
   })) as unknown as NonNullable<DaemonDeps["createClient"]>;
 }
 
-const okRunner = { run: async () => ({ ok: true as const, sessionId: "33333333-3333-4333-8333-333333333333", resultText: "", structuredOutput: { lastType: "report", status: "success", content: "できた" }, durationMs: 1 }) } as unknown as DaemonDeps["runner"];
+const okRunner = { run: async () => ({ ok: true as const, sessionId: "33333333-3333-4333-8333-333333333333", resultText: "", structuredOutput: { lastType: "report", status: "success", content: "できた" }, durationMs: 1 }) } as unknown as FakeRunner;
 
 test("daemon 送信箱 (a): cap が居ない間に終わった結果は、running の記録が消える前に file になり、名前が戻った後に report-id 付きで 1 通届き、file が消える", { timeout: 60_000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), "bantou-daemon-outbox-a-"));
@@ -1502,7 +1506,7 @@ test("daemon 送信箱 (a): cap が居ない間に終わった結果は、runnin
   try {
     const configPath = await daemonConfig(dir, { session: { maxParallel: 1 } });
     const ws = join(dir, "ws");
-    const d = await startDaemon(configPath, { machineId: () => "m", startMcp: stubMcp, createClient: outboxClient(state), runner: okRunner, loadavg1: () => 0, outboxTickMs: 50, noticeRetryMs: 50 });
+    const d = await startDaemon(configPath, { machineId: () => "m", startMcp: stubMcp, createClient: outboxClient(state), agents: hostWithRunner(okRunner), loadavg1: () => 0, outboxTickMs: 50, noticeRetryMs: 50 });
     stopD = () => d.stop();
     state.handlers[0]!(msg(launchBody) as never);
     for (let i = 0; i < 200 && state.attempts < 2; i++) await sleep(25);
@@ -1537,7 +1541,7 @@ test("daemon 送信箱 (b): 送れないまま daemon を起こし直しても�
   try {
     const configPath = await daemonConfig(dir, { session: { maxParallel: 1 } });
     const ws = join(dir, "ws");
-    const deps = { machineId: () => "m", startMcp: stubMcp, createClient: outboxClient(state), runner: okRunner, loadavg1: () => 0, outboxTickMs: 50, noticeRetryMs: 50 };
+    const deps = { machineId: () => "m", startMcp: stubMcp, createClient: outboxClient(state), agents: hostWithRunner(okRunner), loadavg1: () => 0, outboxTickMs: 50, noticeRetryMs: 50 };
     const d1 = await startDaemon(configPath, deps);
     state.handlers[0]!(msg(launchBody) as never);
     for (let i = 0; i < 200 && state.attempts < 1; i++) await sleep(25);
@@ -1559,7 +1563,7 @@ test("daemon 送信箱 (b): 送れないまま daemon を起こし直しても�
   }
 });
 
-const askRunner = { run: async () => ({ ok: true as const, sessionId: "44444444-4444-4444-8444-444444444444", resultText: "", structuredOutput: { lastType: "message", status: "ask", content: "どちら？" }, durationMs: 1 }) } as unknown as DaemonDeps["runner"];
+const askRunner = { run: async () => ({ ok: true as const, sessionId: "44444444-4444-4444-8444-444444444444", resultText: "", structuredOutput: { lastType: "message", status: "ask", content: "どちら？" }, durationMs: 1 }) } as unknown as FakeRunner;
 
 test("daemon 送信箱 (c): stop で、送信箱に残る質問は消えて届かない（cap が戻っても 1 通も来ない）", { timeout: 60_000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), "bantou-daemon-outbox-c-"));
@@ -1570,7 +1574,7 @@ test("daemon 送信箱 (c): stop で、送信箱に残る質問は消えて届�
   try {
     const configPath = await daemonConfig(dir, { session: { maxParallel: 1 } });
     const ws = join(dir, "ws");
-    const d = await startDaemon(configPath, { machineId: () => "m", startMcp: stubMcp, createClient: outboxClient(state), runner: askRunner, loadavg1: () => 0, outboxTickMs: 50, noticeRetryMs: 50 });
+    const d = await startDaemon(configPath, { machineId: () => "m", startMcp: stubMcp, createClient: outboxClient(state), agents: hostWithRunner(askRunner), loadavg1: () => 0, outboxTickMs: 50, noticeRetryMs: 50 });
     stopD = () => d.stop();
     state.handlers[0]!(msg(launchBody) as never);
     for (let i = 0; i < 200 && state.attempts < 2; i++) await sleep(25);
@@ -1601,9 +1605,9 @@ test("daemon 送信箱 (f): 終わった worker の結果の書き込みが遅�
     const ws = join(dir, "ws");
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
-    const slowRunner = { run: async () => (await gate, { ok: true as const, sessionId: "33333333-3333-4333-8333-333333333333", resultText: "", structuredOutput: { lastType: "report", status: "success", content: "できた" }, durationMs: 1 }) } as unknown as DaemonDeps["runner"];
+    const slowRunner = { run: async () => (await gate, { ok: true as const, sessionId: "33333333-3333-4333-8333-333333333333", resultText: "", structuredOutput: { lastType: "report", status: "success", content: "できた" }, durationMs: 1 }) } as unknown as FakeRunner;
     const deps = { machineId: () => "m", startMcp: stubMcp, createClient: outboxClient(state), loadavg1: () => 0, outboxTickMs: 50, noticeRetryMs: 50 };
-    const d1 = await startDaemon(configPath, { ...deps, runner: slowRunner, outboxWriteDelayMs: 200 });
+    const d1 = await startDaemon(configPath, { ...deps, agents: hostWithRunner(slowRunner), outboxWriteDelayMs: 200 });
     state.handlers[0]!(msg(launchBody) as never);
     while (!(await readFile(join(ws, "running-workers.json"), "utf8").then((t) => (JSON.parse(t) as { workers: unknown[] }).workers.length > 0, () => false))) await sleep(10);
     release();
@@ -1616,7 +1620,7 @@ test("daemon 送信箱 (f): 終わった worker の結果の書き込みが遅�
     assert.equal(running.length, 0, "running の記録は無い");
     await sleep(400);
     state.down = false;
-    const d2 = await startDaemon(configPath, { ...deps, runner: okRunner });
+    const d2 = await startDaemon(configPath, { ...deps, agents: hostWithRunner(okRunner) });
     stopD = () => d2.stop();
     for (let i = 0; i < 200 && state.sent.length < 1; i++) await sleep(25);
     await sleep(300);
@@ -1644,8 +1648,8 @@ for (const timing of SETTLE_TIMINGS) {
         const ws = join(dir, "ws");
         let resolveRun!: () => void;
         const gate = new Promise<void>((r) => (resolveRun = r));
-        const runner = { run: () => gate.then(() => ({ ok: true as const, sessionId: "33333333-3333-4333-8333-333333333333", resultText: "", structuredOutput: { lastType: "report", status: "success", content: "できた" }, durationMs: 1 })) } as unknown as DaemonDeps["runner"];
-        const d = await startDaemon(configPath, { machineId: () => "m", startMcp: stubMcp, createClient: outboxClient(state), loadavg1: () => 0, outboxTickMs: 50, noticeRetryMs: 50, runner, outboxWriteDelayMs: delay });
+        const runner = { run: () => gate.then(() => ({ ok: true as const, sessionId: "33333333-3333-4333-8333-333333333333", resultText: "", structuredOutput: { lastType: "report", status: "success", content: "できた" }, durationMs: 1 })) } as unknown as FakeRunner;
+        const d = await startDaemon(configPath, { machineId: () => "m", startMcp: stubMcp, createClient: outboxClient(state), loadavg1: () => 0, outboxTickMs: 50, noticeRetryMs: 50, agents: hostWithRunner(runner), outboxWriteDelayMs: delay });
         state.handlers[0]!(msg(launchBody) as never);
         while (!(await readFile(join(ws, "running-workers.json"), "utf8").then((t) => (JSON.parse(t) as { workers: unknown[] }).workers.length > 0, () => false))) await sleep(10);
         let stopping: Promise<void>;
@@ -1677,3 +1681,101 @@ for (const timing of SETTLE_TIMINGS) {
     });
   }
 }
+
+test("dispatcher: agentSelection が不正な launch は、待ちに入れず、parent-id へ failed の report を 1 回送る（読めない時は log だけ）", async () => {
+  const r = await drig();
+  try {
+    const sent: Array<{ to: string; body: unknown }> = [];
+    const logs: string[] = [];
+    r.d.sendToCap = async (to, body) => void sent.push({ to, body });
+    r.d.log = (m) => void logs.push(m);
+    const disp = createDispatcher(r.d);
+    await disp.handle(msg({ ...launchBody, agentSelection: { version: 1, pluginId: 5, modelId: "m" } }));
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0]!.to, "cap-1");
+    assert.equal((sent[0]!.body as { status: string }).status, "failed");
+    assert.deepEqual(r.replies, []);
+    assert.equal(r.jobs.length, 0);
+    // parent-id が cap の名前でない: 送らず log
+    await disp.handle(msg({ ...launchBody, "parent-id": "../x", agentSelection: { version: 1, pluginId: 5, modelId: "m" } }));
+    assert.equal(sent.length, 1);
+    assert.ok(logs.some((l) => l.includes("parent-id")));
+  } finally {
+    await r.cleanup();
+  }
+});
+
+// ---- 2.5.0 agentSelection: 不正な選択・知らない id は、待ちに入れず、worker が 0 個で、親へ失敗の知らせが 1 回 ----
+const CAPS = { launchSchemaVersion: 1 as const, agents: [{ pluginId: "claude", models: [{ modelId: "sonnet", label: "Sonnet" }] }, { pluginId: "codex", models: [{ modelId: "m1", label: "M1" }] }] };
+const selBody = (sel: unknown, extra: Record<string, unknown> = {}) => {
+  const { model: _m, ...rest } = launchBody;
+  return { ...rest, agentSelection: sel, ...extra };
+};
+const okSel = { version: 1, pluginId: "codex", modelId: "m1" };
+
+test("dispatcher: agentSelection が不正・知らない・版違い・併用の launch は、待ちに入れず worker 0 個、failed を 1 回だけ（Claude に替えない）", async () => {
+  const r = await drig();
+  try {
+    const sent: Array<{ to: string; body: { status: string; content: string } }> = [];
+    r.d.sendToCap = async (to, body) => void sent.push({ to, body });
+    r.d.capabilities = () => CAPS;
+    let submitted = 0;
+    r.d.queue = { submit: () => void submitted++, stop: r.d.queue.stop };
+    const disp = createDispatcher(r.d);
+    const table: Array<[string, Record<string, unknown>, string]> = [
+      ["形が崩れた（文字列）", selBody("codex"), "malformed"],
+      ["pluginId が数", selBody({ version: 1, pluginId: 5, modelId: "m1" }), "malformed"],
+      ["余計な key", selBody({ ...okSel, argv: ["x"] }), "malformed"],
+      ["agentOptions が空でない", selBody({ ...okSel, agentOptions: { a: 1 } }), "malformed"],
+      ["版違い", selBody({ ...okSel, version: 2 }), "unsupported-version"],
+      ["model との併用", { ...selBody(okSel), model: "opus" }, "legacy-conflict"],
+      ["workerArgs との併用", { ...selBody(okSel), workerArgs: ["--x"] }, "legacy-conflict"],
+      ["崩れた model（数）との併用", { ...selBody(okSel), model: 5 }, "legacy-conflict"],
+      ["崩れた model（先頭が -）との併用", { ...selBody(okSel), model: "-x" }, "legacy-conflict"],
+      ["崩れた workerArgs との併用", { ...selBody(okSel), workerArgs: "x" }, "legacy-conflict"],
+      ["null の model との併用", { ...selBody(okSel), model: null }, "legacy-conflict"],
+      ["崩れた選択と崩れた model", { ...selBody("codex"), model: 5 }, "malformed"],
+      ["版違いと model", { ...selBody({ ...okSel, version: 2 }), model: "opus" }, "unsupported-version"],
+      ["知らない plugin", selBody({ ...okSel, pluginId: "nope" }), "unknown-plugin"],
+      ["知らない model", selBody({ ...okSel, modelId: "zzz" }), "unknown-model"],
+    ];
+    for (const [name, body, reason] of table) {
+      const before = sent.length;
+      await disp.handle(msg(body));
+      assert.equal(sent.length, before + 1, `${name}: 失敗の知らせは 1 回`);
+      assert.equal(sent.at(-1)!.to, "cap-1");
+      assert.equal(sent.at(-1)!.body.status, "failed");
+      assert.match(sent.at(-1)!.body.content, new RegExp(reason), name);
+    }
+    assert.equal(submitted, 0, "待ちに入れない");
+    assert.equal(r.jobs.length, 0, "worker を作らない");
+    assert.deepEqual(r.replies, []);
+    // 正しい選択は待ちに入り、入力に agentSelection（版・pluginId・modelId・空の option）が載る。model は載らない
+    await disp.handle(msg(selBody(okSel)));
+    assert.equal(submitted, 1);
+    assert.equal(sent.length, table.length);
+    assert.deepEqual(r.jobs[0]!.input.agentSelection, { version: 1, pluginId: "codex", modelId: "m1", agentOptions: {} });
+    assert.equal(r.jobs[0]!.input.model, undefined);
+    // 能力を持たない server: 選択つきは断る。選択なしは今まで通り
+    r.d.capabilities = undefined;
+    await disp.handle(msg(selBody(okSel)));
+    assert.equal(sent.length, table.length + 1);
+    await disp.handle(msg(launchBody));
+    assert.equal(submitted, 2);
+    assert.equal(r.jobs[1]!.input.agentSelection, undefined);
+    assert.equal(r.jobs[1]!.input.model, "opus[1m]");
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test("dispatcher: server-info の workerCapabilities はそのまま載る（能力が無い時は載せない）", async () => {
+  const r = await drig("0.7.1");
+  try {
+    r.d.capabilities = () => CAPS;
+    await createDispatcher(r.d).handle(msg({ protocol: "bantou", callType: "status", order: "server-info" }));
+    assert.deepEqual((JSON.parse(r.replies[0]!.text) as { workerCapabilities: unknown }).workerCapabilities, CAPS);
+  } finally {
+    await r.cleanup();
+  }
+});

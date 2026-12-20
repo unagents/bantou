@@ -7,7 +7,7 @@ import type { ClaudeRunOptions, ClaudeRunResult } from "../../../../server/utils
 import { DEFAULT_SESSION, DEFAULT_UPDATE, type Config } from "../../../../server/utils/bantou/config";
 import { WORKER_GUIDE } from "../../../../server/utils/bantou/prompts";
 import { WORKER_SCHEMA_JSON, type CapMessage, type CapReport } from "../../../../server/utils/bantou/result";
-import type { AgentRunner } from "../../../../server/utils/bantou/runner";
+import { hostWithRunner, type FakeRunner } from "../../../helpers/fake-claude";
 import { dropStateStore, stateStore, type WorkerState } from "../../../../server/utils/bantou/state";
 import type { Tracker, TrackerOptions } from "../../../../server/utils/bantou/tracker";
 import type { InboundMessage } from "@unagents/messenger-client";
@@ -48,17 +48,19 @@ async function rig(run: (o: ClaudeRunOptions) => Promise<ClaudeRunResult>, over:
     extraMcp: {},
   };
   const runs: ClaudeRunOptions[] = [];
-  const runner: AgentRunner = {
+  const runner: FakeRunner = {
     run: (o) => {
       runs.push(o);
       return run(o);
     },
   };
+  const host = hostWithRunner(runner, config);
+  await host.start();
   const sent: Rig["sent"] = [];
   const trackers: Rig["trackers"] = [];
   const deps: WorkerDeps = {
     config,
-    runner,
+    agents: host,
     mcpUrl: () => "http://127.0.0.1:7902/mcp",
     sendToCap: async (to, body) => {
       sent.push({ to, body });
@@ -81,6 +83,7 @@ async function rig(run: (o: ClaudeRunOptions) => Promise<ClaudeRunResult>, over:
     prompt: "やること",
   };
   return { ws, runs, sent, trackers, deps, input, cleanup: async () => {
+    host.stop();
     dropStateStore(ws);
     await rm(ws, { recursive: true, force: true });
   } };

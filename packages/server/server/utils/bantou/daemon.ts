@@ -11,10 +11,14 @@ import {
   SERVER_VERSION_PATTERN,
   parseServerMessage,
   isCenterEndpoint,
+  parseLaunch,
+  checkAgentSelection,
   type CenterEndpoint,
+  type WorkerCapabilities,
   type MaxParallelState,
   type ServerMessage,
 } from "@agent-hand/bantou-protocol";
+import { createAgentHost, type AgentHost } from "./agents";
 import { createCenterAsker, describeCenter, loadCenterBook } from "./centers";
 import { availableCpus, DEFAULT_MAX_PARALLEL, isValidMaxParallel, loadConfig, MAX_PARALLEL_LIMIT, writeConfigMaxParallel } from "./config";
 import { log, redactUrl } from "./log";
@@ -30,7 +34,6 @@ import { createOutbox, peerHeardAfter } from "./outbox";
 import { createWorkQueue, LOAD_FACTOR, type Job, type WorkQueue } from "./queue";
 import { createSelfUpdater, type SelfUpdater, type SelfUpdaterDeps } from "./update";
 import { removeReadyFile, writeReadyFile } from "./ready";
-import { cliRunner } from "./runner";
 import { stateStore } from "./state";
 import { createWorkerJob, resumeInput, STOP_GRACE_MS, type WorkerDeps, type WorkerRunInput } from "./worker";
 import { createBrokerVersion } from "./broker-version";
@@ -98,12 +101,16 @@ export interface DispatchDeps {
    * 同時実行数（session.maxParallel）の見方と変え方。set は config.json を書き換えて queue に効かせ、新しい状態を返す（範囲の確かめは dispatcher がする）。
    * 省略時は server-info に maxParallel を入れず、max-parallel には ok: false で答える。
    */
+  /** server-info の workerCapabilities（キャッシュから。答える度に probe しない）。省略時は載せず、選択つきの launch は断る。 */
+  capabilities?: () => WorkerCapabilities;
   maxParallel?: {
     state(): MaxParallelState;
     set(value: number | null): Promise<MaxParallelState>;
   };
   /** protocol の message（meta 付き）を、送ってきた名前へ返す。 */
   replyToSender: (to: string, text: string) => Promise<void>;
+  /** cap（parent-id の名前）へ failed の report を送る。崩れた launch への答えに使う。省略時は log だけ。 */
+  sendToCap?: (to: string, body: { status: "failed"; content: string }) => Promise<void>;
   log: (msg: string) => void;
 }
 
@@ -114,11 +121,23 @@ export interface Dispatcher {
 
 /** center → server の message を処理する。server は断らない（空きが無ければ queue で待たせる）。 */
 export function createDispatcher(d: DispatchDeps): Dispatcher {
+  const rejectLaunch = async (parentId: string, reason: string, detail: string): Promise<void> => {
+    // parent-id が cap の名前として読める時だけ送る。読めなければ log だけ
+    if (!isValidCapName(parentId) || d.sendToCap === undefined) { d.log(`断りの送り先（parent-id）が読めない: reason=${reason}`); return; }
+    await d.sendToCap(parentId, { status: "failed", content: `worker を起こさなかった: ${detail}` }).catch((e: unknown) => d.log(`断りの report を送れない: ${e instanceof Error ? e.message : String(e)}`));
+  };
   const handle: Dispatcher["handle"] = async (m) => {
     if (m.mode === "ping") return;
     const from = `${m.from_name}(${m.from_id})`;
     if (classifyMeta(m.meta) === "other") {
       d.log(`無視(他 protocol): from=${from} protocol=${String(m.meta?.protocol)}`);
+      return;
+    }
+    // agentSelection が不正な launch は、待ちに入れる前に、親へ理由つきの失敗を 1 回だけ返す（worker は起こさない）
+    const cl = parseLaunch(m.text);
+    if (cl.kind === "invalid-selection") {
+      d.log(`launch を断る（agentSelection が不正）: from=${from} reason=${cl.reason}`);
+      await rejectLaunch(cl.parentId, cl.reason, `agentSelection が不正（${cl.reason}）`);
       return;
     }
     const msg = parseServerMessage(m.text);
@@ -136,6 +155,17 @@ export function createDispatcher(d: DispatchDeps): Dispatcher {
         if (!isValidCapName(msg["parent-id"])) {
           d.log(`無視(parent-id が cap の名前の形でない): from=${from} parent-id=${ignoreText(msg["parent-id"])}`);
           return;
+        }
+        // 2.5.0: agentSelection は自分の今の能力で確かめ、知らない plugin / model は待ちに入れる前に断る（別のモデルには替えない）。能力に載せた後で使えなくなった物は起動の時点で断る
+        const sel = msg.agentSelection;
+        if (sel !== undefined) {
+          const chk = d.capabilities === undefined ? ({ ok: false, reason: "unsupported-server" } as const) : checkAgentSelection(d.capabilities(), sel);
+          if (!chk.ok) {
+            const reason = chk.reason === "unsupported-server" ? "unavailable-plugin" : chk.reason;
+            d.log(`launch を断る（agentSelection が今の能力に無い）: from=${from} reason=${reason} plugin=${sel.pluginId}`);
+            await rejectLaunch(msg["parent-id"], reason, `agentSelection を受けられない（${reason}）: plugin=${sel.pluginId} model=${sel.modelId}`);
+            return;
+          }
         }
         const workerId = newWorkerId();
         // center の居場所: launch に `center` が在れば覚えを置き換える。無ければ旧い center（2.0.0）なので覚えを消し、ws 1 個で動く。
@@ -157,6 +187,7 @@ export function createDispatcher(d: DispatchDeps): Dispatcher {
           ...(msg.schema !== undefined ? { schema: msg.schema } : {}),
           ...(msg.model !== undefined ? { model: msg.model } : {}),
           ...(msg.workerArgs !== undefined ? { workerArgs: msg.workerArgs } : {}),
+          ...(sel !== undefined ? { agentSelection: { version: 1 as const, pluginId: sel.pluginId, modelId: sel.modelId, agentOptions: {} } } : {}),
           mode: "new",
           sessionId: randomUUID(),
           prompt: msg.prompt,
@@ -200,6 +231,7 @@ export function createDispatcher(d: DispatchDeps): Dispatcher {
           order: "server-info",
           version: d.serverVersion,
           ...(d.maxParallel !== undefined ? { maxParallel: d.maxParallel.state() } : {}),
+          ...(d.capabilities !== undefined ? { workerCapabilities: d.capabilities() } : {}),
         };
         try {
           await d.replyToSender(sender, JSON.stringify(body));
@@ -269,8 +301,8 @@ export interface DaemonDeps {
   /** CPU 数と 1 分の負荷平均（テストで差し替える）。 */
   cpus?: () => number;
   loadavg1?: () => number;
-  /** claude の実行（テストで差し替える）。 */
-  runner?: WorkerDeps["runner"];
+  /** plugin の registry・許可（テストで差し替える）。 */
+  agents?: AgentHost;
   /** agent-messenger の client の作り方（テストで差し替える）。 */
   createClient?: typeof createMessengerClient;
   /** 自己更新の入れ替えのための終了を頼む（plugin の shutdown）。未指定なら自己更新は動かさない。 */
@@ -391,15 +423,18 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
   });
   // 終わった worker の結果の書き込み（enqueue と running の記録の消し）の途中の物。stop が待つ
   const settling = new Set<Promise<void>>();
+  // plugin の registry と許可。probe は起動の時と一定の間隔で行い、失敗しても server は止めない
+  const agents: AgentHost = deps.agents ?? createAgentHost({ config, log });
+  await agents.start().catch((e: unknown) => log(`agent の probe に失敗（続ける）: ${e instanceof Error ? e.message : String(e)}`));
   const workerDeps: WorkerDeps = {
     config,
+    agents,
     centers: {
       get: (n) => centers.get(n),
       reached: (n) => asker.reached(n),
       unreachable: (n) => asker.ask(n, "候補の全部に繋げない"),
       watch: (n, fn) => asker.watch(n, fn),
     },
-    runner: deps.runner ?? cliRunner,
     running,
     outbox,
     settling,
@@ -414,6 +449,7 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
   let updater: SelfUpdater | undefined;
   const dispatcher = createDispatcher({
     workspace: config.workspace,
+    sendToCap: workerDeps.sendToCap,
     serverVersion,
     queue: { submit: (j) => queue.submit(j), stop: (parentId) => {
       // stop: その cap 宛ての、答え待ちの質問は届けない（stop された worker の結果は届ける）
@@ -421,6 +457,7 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
       return queue.stop(parentId);
     } },
     makeJob,
+    capabilities: () => agents.workerCapabilities(),
     maxParallel: { state: maxParallelState, set: setMaxParallel },
     centers: {
       set: (n, c) => {
@@ -642,6 +679,7 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
     closing = true;
     try {
       setBashWorkspace(undefined);
+      agents.stop();
       notices.close();
       // 先頭で止める: drain 中に停止が来たら「入れ替える」に進ませない（queue を先に閉じるので、drain が抜ける時の resume で worker が起きない）
       queue.close();
