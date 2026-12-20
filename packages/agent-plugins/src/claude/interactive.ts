@@ -103,7 +103,7 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
         ...(request.resumeRef ? { resume: request.resumeRef } : {}),
         permissionMode: request.permissionPolicy.mode,
         ...(request.modelValue ? { model: request.modelValue } : {}),
-        ...(request.appendInstructions ? { appendSystemPrompt: request.appendInstructions } : {}),
+        ...(request.instructions ? { appendSystemPrompt: request.instructions } : {}),
         mcpConfig: mcpConfigOf(request.mcpServers),
       },
       onLine: (line) => {

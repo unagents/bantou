@@ -62,7 +62,7 @@ export function toRunOptions(req: RunRequest, claude: string): ClaudeRunOptions 
     ...(req.closeGraceMs !== undefined ? { closeGraceMs: req.closeGraceMs } : {}),
     env: req.env,
     ...(req.mcpServers && req.mcpServers.length > 0 ? { mcpConfig: buildMcpConfig(req.mcpServers) } : {}),
-    ...(req.appendInstructions ? { appendSystemPrompt: req.appendInstructions } : {}),
+    ...(req.instructions ? { appendSystemPrompt: req.instructions } : {}),
     ...(req.outputSchema ? { jsonSchema: JSON.stringify(req.outputSchema) } : {}),
     onSpawn: (c: ChildProcess) => { if (c.pid !== undefined) hooks?.onSpawn?.({ pid: c.pid, pgid: c.pid }); },
     onLine: (l: string) => hooks?.onRawLine?.(l),

@@ -167,7 +167,7 @@ describe("claude plugin: argv golden through the contract", () => {
         },
         providerOptions: { claude: { extraArgs: c.extraArgs, ...(c.workerArgs ? { workerArgs: c.workerArgs } : {}) } },
         ...(mcpServers ? { mcpServers } : {}),
-        ...(c.appendSystemPrompt ? { appendInstructions: c.appendSystemPrompt } : {}),
+        ...(c.appendSystemPrompt ? { instructions: c.appendSystemPrompt } : {}),
         ...(c.jsonSchema ? { outputSchema: JSON.parse(c.jsonSchema) } : {}),
       };
       await run(req, { ARGV_OUT: out });
