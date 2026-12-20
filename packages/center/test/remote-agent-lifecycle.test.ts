@@ -19,6 +19,8 @@ import { createWorkerTracker } from "../src/worker-ws";
 
 const FAKE_CODEX = fileURLToPath(new URL("../../agent-bridge/test/plugins/codex/fixtures/fake-codex-worker.mjs", import.meta.url));
 const catalog = { schemaVersion: 1 as const, recommendedModelId: "m1", models: [{ id: "m1", label: "M1", value: "m1-value" }] };
+/** .test-tmp が無い（clean な checkout の最初）時も作ってから mkdtemp する。 */
+const tmpDir = async (prefix: string): Promise<string> => { const root = join(process.cwd(), ".test-tmp"); await mkdir(root, { recursive: true }); return mkdtemp(join(root, prefix)); };
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const stubMcp: DaemonDeps["startMcp"] = async () => ({ port: 1, close: async () => {} });
 const CODEX_TEXT = JSON.stringify({ lastType: "report", status: "success", content: "codex done" });
@@ -181,7 +183,7 @@ const readJson = async (f: string): Promise<{ method: string; params: Record<str
 // codex の worker は質問・承認を自分で断る（workerServerReply）ので、結果は 1 回。cap の返信（answer / approve / reject）は、終わった worker を同じ codex・同じ thread で続ける
 for (const mode of ["ask-q", "ask-cmd", "ask-cmd-deny", "ask-perm"]) {
   test(`B. ${mode}: 結果が 1 回。続きの返信 answer・approve・reject は同じ codex の thread を続け、Claude は動かない。選択を Claude に替えても同じ`, { timeout: 60_000 }, async () => {
-    const dir0 = await mkdtemp(join(process.cwd(), ".test-tmp", "lifecycle-env-"));
+    const dir0 = await tmpDir("lifecycle-env-");
     const echo = join(dir0, "thread.json");
     const r = await rig({ allowed: ["claude", "codex"], mode, env: { FAKE_THREADECHO: echo } });
     try {
@@ -228,7 +230,7 @@ test("B. 作業中に remote_stop: worker が終わり「成功」は届かな�
 });
 
 test("B. 同じ cap への続きの remote_send: 選んだエージェント・モデルで届く。選択を消した後は Claude", { timeout: 60_000 }, async () => {
-  const dir0 = await mkdtemp(join(process.cwd(), ".test-tmp", "lifecycle-env-"));
+  const dir0 = await tmpDir("lifecycle-env-");
   const echo = join(dir0, "thread.json");
   const r = await rig({ allowed: ["claude", "codex"], mode: "ok", env: { FAKE_THREADECHO: echo } });
   try {
@@ -263,7 +265,7 @@ test("A. Server 再起動（hang）: 途中の作業は failed が 1 回・succe
 });
 
 test("B. 作業中に Center が再起動: 控えが戻り、結果が 1 回届き、次の remote_send も選んだエージェントで動く", { timeout: 60_000 }, async () => {
-  const dir0 = await mkdtemp(join(process.cwd(), ".test-tmp", "lifecycle-env-"));
+  const dir0 = await tmpDir("lifecycle-env-");
   const gate = join(dir0, "gate");
   const r = await rig({ allowed: ["claude", "codex"], mode: "ok", env: { FAKE_GATE: gate } });
   try {
