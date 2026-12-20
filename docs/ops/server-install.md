@@ -126,6 +126,18 @@ host 再起動後は OS が自動で起動し、server が peer 登録して cen
 
 1 host に bantou-server は 1 つだけ。launcher は起動時に host 共通の lock `/tmp/bantou-server.lock`（user をまたぐ固定パス。0666、中身は pid / user / workspace / 起動時刻）を取り、既に別の bantou-server が生きていれば、既存の pid・user・止め方を stderr（`server.log`）に出して **専用の exit code 75** で終了する。symlink・hardlink・通常 file でない・読めない/書けない lock（他 user が置いた不正な file を含む）も、辿らず/触らず同じく 75 で止まり、message に消し方（root が `rm /tmp/bantou-server.lock`）が出る。systemd unit には `RestartPreventExitStatus=75` が入っており、無効にし忘れた 2 つ目の unit は 75 で再起動が止まる（`Restart=always` でも 10 秒ごとに `npx` が走り続けない）。launchd の plist は exit code ごとの再起動除外ができないため同等の設定は無く、2 つ目を無効にし忘れると `ThrottleInterval` の 10 秒ごとに再試行して `server.log` に message が追記され続ける（`sudo launchctl bootout system/com.unagents.bantou` で止める）。test・開発で意図して複数動かす時だけ env `BANTOU_SERVER_ALLOW_MULTI=1` で外せる（取得も解放もしない）。lock は正常終了で消え、SIGKILL・OOM・host 再起動で残った lock は、pid の生存と起動時刻（pid 再利用の判別）で stale と判断して次の起動が取り直すため、手で消す必要はない。`<workspace>/server.lock` は別物で、supervisor の交代・引き継ぎを workspace 内で守るもの（host lock は launcher の寿命の間だけ保持され、自己更新で supervisor が替わっても自分の lock と衝突しない）。既に配置済みの unit には `RestartPreventExitStatus=75` が無いので、`install-service.sh` を再実行して unit を更新する。
 
+## 4.5 使う agent の許可（`agents.allowed`）
+
+worker を動かせる agent は `$HOME/config.json` の `agents.allowed`（plugin id の配列）で許可する。**省略時の既定は `["claude"]` だけ**で、codex など他の agent は許可しない限り launch が断られる（断りは cap へ `failed` の report で返る）。
+
+```json
+{ "agents": { "allowed": ["claude", "codex"] } }
+```
+
+- 許可しても、その host に実行 file と認証が無ければ server-info の `plugins` で使えない物（理由つき）として載り、launch は断られる。
+- `pluginId` を省いた launch は従来どおり Claude で動く。許可を外した後の reply は、その worker を起こさず `failed` を返す。
+- 設定を変えたら server を再起動する。
+
 ## 4.5 server の見分け方（server_id）
 
 - 各 server は workspace ごとに安定した `server_id`（`srv-` + hex 10 桁）を持ち、`hello_result` / `status_result` が `server_id`・`host`・`user`・`workspace`・`server_version` を返す（protocol 1.7.0 以降の server。旧い server は返さず、messenger の peer id で扱う）。
