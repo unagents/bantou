@@ -1,6 +1,7 @@
 /** codex の会話の記録 file を探し、増えた分だけを読む。書かない。 */
 import { open, readdir, stat, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
+import { DEFAULT_HEAD_BYTES, readHead as readHeadOf, wasReplaced } from "../shared/file-identity.js";
 
 const ID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 /** `rollout-<時刻>-<会話の id>.jsonl`。前の発言に戻ってやり直した会話は、同じ id の後に `_<記録の id>` の付いた新しい file に続く。 */
@@ -79,7 +80,7 @@ export const MAX_LINE_BYTES = 8 * 1024 * 1024;
 export const FIRST_READ_BYTES = 4 * 1024 * 1024;
 const CHUNK_BYTES = 256 * 1024;
 /** 同じ file か見分けるために覚える、先頭の byte 数。 */
-const HEAD_BYTES = 64;
+const HEAD_BYTES = DEFAULT_HEAD_BYTES;
 
 export interface TailRead {
   /** file が在って読めた。 */
@@ -138,11 +139,7 @@ export function createRolloutTail(path: string, opts: { maxLineBytes?: number; f
       if (firstLineOnly && lines.length > 0) return;
     }
   };
-  const readHead = async (fh: FileHandle, size: number): Promise<Buffer> => {
-    const buf = Buffer.alloc(Math.min(HEAD_BYTES, size));
-    const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
-    return buf.subarray(0, bytesRead);
-  };
+  const readHead = (fh: FileHandle, size: number): Promise<Buffer> => readHeadOf(fh, size, HEAD_BYTES);
   const forget = (): void => {
     file = null;
     head = Buffer.alloc(0);
@@ -166,7 +163,7 @@ export function createRolloutTail(path: string, opts: { maxLineBytes?: number; f
         fh = await open(path, "r");
         const st = await fh.stat();
         // inode は、消して作り直すと同じ番号が再び割り当たる事がある。先頭の byte でも照らす。
-        replaced = file !== null && (st.ino !== file.ino || st.dev !== file.dev || st.size < offset || !(await readHead(fh, st.size)).subarray(0, head.length).equals(head));
+        replaced = file !== null && wasReplaced({ dev: file.dev, ino: file.ino, head }, st, offset, await readHead(fh, st.size));
         if (replaced) restart();
         const first = file === null || replaced;
         file = { dev: st.dev, ino: st.ino, mtimeMs: st.mtimeMs };
