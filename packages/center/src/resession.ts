@@ -171,6 +171,8 @@ export interface ResessionDeps {
   onStopping?: (session: string, stopping: boolean) => void;
   /** 起動の指示がまだ渡っていないか（`startupInput.pending`）。入力の停止が解けていても、確認の画面で止まっている事が在る。省略時は見ない。 */
   startupPending?: (session: string) => boolean;
+  /** session の記録を読み終えるまで待つ（SessionManager.whenLoaded。読み終える前の「一覧に無い」で断らない）。 */
+  ready?: () => Promise<void>;
   /** 引継ぎの記録を置く dir（center の状態 dir の下）。 */
   dir: string;
   log: Logger;
@@ -653,6 +655,7 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
     },
 
     async requestSleep(session, sleepOpts) {
+      if (deps.ready) await deps.ready();
       cancelled.delete(session);
       late.delete(session);
       const s = deps.info(session);

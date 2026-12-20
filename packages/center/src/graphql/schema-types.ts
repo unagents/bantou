@@ -125,6 +125,46 @@ export const typeDefs = /* GraphQL */ `
   }
 
   """ 名前つきの agent（docs/design/named-agents.md 5.1）。既定の claude・codex を含む。 """
+  type AgentDeleteMove {
+    session: String!
+    running: Boolean!
+    sleeping: Boolean!
+    kindChange: Boolean!
+    toAgentId: String
+    toKind: String
+    toModelId: String
+    "実行中なので turn の後、次の送信の前に移す"
+    deferred: Boolean!
+  }
+  type AgentDeleteEstimate {
+    agentId: String!
+    movingCount: Int!
+    deferredCount: Int!
+    willBeUnassigned: Boolean!
+    newDefaultId: String
+    newDefaultModelId: String
+    moves: [AgentDeleteMove!]!
+  }
+  """ 画面が確認で見せた見積りの要点。Center は削除の直列の中で取り直した見積りと比べる。 """
+  input AgentDeleteExpectedInput {
+    "移行先（新しい既定）の agent の id。未割当になる時は null"
+    targetAgentId: String
+    "移行先のモデルの id"
+    targetModelId: String
+    willBeUnassigned: Boolean!
+    movingCount: Int!
+    deferredCount: Int!
+  }
+  type AgentDeleteResult {
+    """ false = 見せた見積りと移行先・モデル・未割当かが違うので実行していない（estimate が新しい見積り。画面がもう一度確かめる）。省略時の画面向けに既定は true の意味。 """
+    executed: Boolean!
+    removed: Boolean!
+    movedCount: Int!
+    deferredCount: Int!
+    "見積りとの違い（空 = 同じ）"
+    differences: [String!]!
+    estimate: AgentDeleteEstimate!
+  }
   type NamedAgent {
     id: String!
     name: String!
@@ -266,7 +306,7 @@ export const typeDefs = /* GraphQL */ `
 
   type SessionList {
     sessions: [Session!]!
-    """ false: center に聞けなかった（sessions は古い一覧）。 """
+    """ false: 一覧を信用できない（center に聞けなかった、または center が session の記録を読めていない）。sessions は古いか、欠けている。理由は reason。 """
     reachable: Boolean!
     reason: String
   }

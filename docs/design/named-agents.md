@@ -903,3 +903,17 @@ store は書き換えない。反映の時に以下を当てる。
 - codex の access token: `eyJ…`（agent identity の JWT）に加え `at-` で始まる値（personal access token）も通す。どちらも codex の login 自身が確かめ、偽の物はその場で断る（at- は server が 403）。断られた時の理由は「無効」、つながらない時は「つながらない」。
 - 引継ぎを agent が書けない時（center の代替。`center/src/handoff-fallback.ts`、`resession.ts`）: 会話の文章が引き継げない切替は許容し、その代わり「引継ぎの用意 → 起こした時に引継ぎを確かめて再開」をどの経路でも同じに働かせる。agent が session_resession で書けない時は、center が会話の履歴（hub の直近の頁。無ければ session の名前・作業 dir・agent・最後の状態）から代替の本文を作り、通常の引継ぎと同じ置き場・同じ形（sleepHandoff。参照に `fallback: true`）で保存する。本文の先頭に「agent が書いたものではなく、center が履歴から作った代替」と書き、起こした時の最初の発言（形は変えない）にも同じ趣旨の 1 文が入る。代替を使う場面は 4 つ。(a) jai のスリープ（jai には center の http MCP が付かず session_resession を呼べない。system 指示からも呼べという記述を外した。`AgentWording.noResession`。依頼を貼らず直ちに代替で眠らせる）。(b) 上限到達・認証切れ・応答無しでスリープの依頼が 5 分で期限切れになる時、または依頼の turn が引継ぎを渡さずに終わった時（取り消す代わりに代替で眠らせる。眠らせられなければ従来どおり画面へ失敗を知らせる）。(c) 引継ぎも会話の id も無いスリープを起こす時（wake。直近の会話へ繋ぐ・jai は resume できない、を避ける）。(d) 止まっている・引継ぎの無い眠りの session の種類替え（代替を作って眠りの形にしてから替える。次に起こした時に渡る）。動いている session の種類替えを断る挙動は変えない（上限で止まった session は (b) で眠った後に替える）。直近の turn が error で終わった session（上限・認証切れとみなす）は、スリープの依頼・入れ替えの安全確認（working / needs-input / remote 未完了）を適用せず、依頼を貼らず代替で直ちに眠らせる。依頼の turn が error / aborted で終わった時、または 5 分経っても引継ぎが来ない時（turn が始まっていても）も代替に回す（遅れて届いた通常の引継ぎが先に受かれば通常が勝つ）。画面の注意は、眠っている session は「眠る時に書いた引継ぎ（無ければ代替）」、止まっている session は「center が作る代替（agent が書いた物ではない）」と出し分ける。
 - 直していない物: (1) 端末の codex のログインが切れていて codex の session が動いている時、スリープの依頼は 5 分待った後に代替の引継ぎで眠らせる（待たずに眠らせる判定は無い。上限・認証切れを session の状態として持たないため）。代替は会話の履歴が無い時（center の再起動の後など）、名前・作業 dir・状態だけになる。
+
+## 定義の削除の引き継ぎ（#11）
+
+- 削除は `agent-delete-handover`（journal を通る回復できる手順）。使う session は新しい既定の定義へ移る（既定なら残り最古、既定でなければ既定を保持）。自動で送信・停止はしない。
+- 旧い会話の id は `previousSessions` へ（履歴専用。再開の引数に入れない）。移し先の既定のモデルは `modelId`（一覧の id）と `agentConfig.model`（実行の値）の両方へ明示して書く。読む時は `modelId` を正とし、`agentConfig.model` が食い違えば後者を正として `classifyStoredModel` で読み直す。
+- 0 件になる削除は session を未割当にする。`agentId` を残し `unassignedBy` を付け、公開版が Claude として起動しないよう `sleeping` を立てる（元の値は `unassignedBy.wasSleeping`）。起動・送信は「エージェントが割り当てられていない」と断る。最初の追加で、削除由来の未割当だけ自動で再割当（起動・送信はしない）。
+- 実行中の session は turn の完了まで旧い記録・資格情報を保ち、次の送信の前・止まった後の次の起動の前に `applyDeferred` で切り替える。削除の後に利用者が選んだモデルは、同じ種類の定義へ移る間は残す。利用者が別の定義に替えた session は移さない。
+- 1 行の移しは `Move`（行の名前・計画の時に指していた定義・移し先）で持ち、同じ関数 `moveRow` を file の行と `sessions` の手元の行の両方に当てる。行が計画の時の定義のままの時だけ当たるので、何度当ててもよく、利用者が替えた行は触らない。file に書いた直後に `onWritten` で同期に手元へ当て、**file は読み直さない**（読み直しの失敗・食い違いが起きない）。使えない種類として持っている行（codex の実行 file が無い Mac など）・起動の途中の行も対象。使える種類へ移った行は、その場で普通の session になる（起こさない）。
+- 途中で止まった引き継ぎの続きは、計画を今の行に合わせ直してから行う（止まっている間に改名・作成した行も移す。消した行・別の定義に替えた行は戻さない）。
+- 起動の時に `sessions.json` / `agent-sessions.json` が在るのに読めない・壊れている時は、空と見なさず、その file への保存を理由つきで断る（直して center を起動し直す）。一時的な失敗（EMFILE・EBUSY など）は、短い間をおいて数回読み直してから「読めない」とする。
+- 読めない間（`sessions.recordsProblem()`）は、**一覧に無い事を理由に session の物を捨てない**: 預かりの message（`stand-in-bridge`・`sleep-gate`）は消さず・渡しにも行かず残す。作成と改名は、読めない記録の session と同じ名前になり得る（前の session の承認・預かり・引継ぎを消してしまう）ので断る。リモートの起動は「選択が無い」でなく「読めない」として断る。一覧の答え（GraphQL `sessions`）は `reason` に理由を載せ、`sessions.json` を読めない時は `reachable: false`。
+- 起動の組み立て中（会話の id を決めてから会話の登録に入るまで）・一時チャットが開いている間も、定義を使っていると見て（`sessions.inUse`）削除を保留にする。組み立て中は一覧を「起動中」にする。
+- 資格情報は Center が作った置き場（`.bantou-own-login` の印）だけを、使用中・共用でなければ消す。
+- 古い画面（`deleteNamedAgent`）は、使う session が在れば従来どおり断る。見積り（`agentDeleteEstimate`）を確かめた上で `deleteNamedAgentWithHandover(confirmed: true)`。

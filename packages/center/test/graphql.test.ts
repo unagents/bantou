@@ -21,14 +21,14 @@ const AUTH = { authorization: `Bearer ${TOKEN}` };
 
 /** 設計書 3.1〜3.3 の表（変更後の名前）。schema がこれを漏れなく持つ事を確かめる。 */
 const QUERY_FIELDS = [
-  "sessions", "agents", "session", "sessionChanges", "sessionSettings", "centerSettings", "centerInfo", "centerVersion", "remotes", "servers", "serverMaxParallel", "remoteAgentServers", "rcStatus", "terminalOutputSince", "pendingApprovals", "approvals", "centerUpdate", "namedAgents", "defaultAgentId", "agentLoginAttempt",
+  "sessions", "agents", "session", "sessionChanges", "sessionSettings", "centerSettings", "centerInfo", "centerVersion", "remotes", "servers", "serverMaxParallel", "remoteAgentServers", "rcStatus", "terminalOutputSince", "pendingApprovals", "approvals", "centerUpdate", "namedAgents", "agentDeleteEstimate", "defaultAgentId", "agentLoginAttempt",
   // 会話の表示（C1）
   "conversationPage", "pendingAsks",
   "sessionRequest", "sessionRequestArtifact", "tempChat",
 ];
 const MUTATION_FIELDS = [
   "createSession", "updateSession", "sleepSession", "wakeSession", "updateSessionSettings", "updateCenterSettings", "startSessionLogin", "submitSessionLoginCode", "submitAgentCredential",
-  "restartSession", "setSessionModel", "setSessionAgentOption", "setServerMaxParallel", "setRemoteAgent", "removeRemoteAgent", "replyWorker","terminalInput", "terminalResize", "attachToSession", "resolveApproval", "rejectApproval", "revokeApproval", "checkCenterUpdate", "startCenterUpdate", "createNamedAgent", "updateNamedAgent", "setDefaultAgent", "deleteNamedAgent", "checkAgentExecutable", "setSessionAgent", "startAgentLogin", "submitAgentLoginCode", "cancelAgentLogin", "checkAgentLogin",
+  "restartSession", "setSessionModel", "setSessionAgentOption", "setServerMaxParallel", "setRemoteAgent", "removeRemoteAgent", "replyWorker","terminalInput", "terminalResize", "attachToSession", "resolveApproval", "rejectApproval", "revokeApproval", "checkCenterUpdate", "startCenterUpdate", "createNamedAgent", "updateNamedAgent", "setDefaultAgent", "deleteNamedAgent", "deleteNamedAgentWithHandover", "checkAgentExecutable", "setSessionAgent", "startAgentLogin", "submitAgentLoginCode", "cancelAgentLogin", "checkAgentLogin",
   "deleteSessionRequest",
   // 会話の表示（C1）
   "sendMessage", "interrupt", "answerAsk", "setPermissionMode", "openTempChat", "closeTempChat",

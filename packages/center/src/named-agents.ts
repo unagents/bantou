@@ -3,7 +3,7 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, realpath, rename, rm, stat, writeFile, access, constants as fsc } from "node:fs/promises";
-import { accessSync, constants as fscSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync, readlinkSync, realpathSync, statSync, symlinkSync, unlinkSync } from "node:fs";
+import { writeFileSync, accessSync, constants as fscSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync, readlinkSync, realpathSync, statSync, symlinkSync, unlinkSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { ModelSelectionError, resolveNewSelection, type SelectionSource } from "@agent-hand/bantou-agent-bridge/runtime";
 import { atomicWriteSync } from "./atomic-file.js";
@@ -411,6 +411,24 @@ export async function checkExecutable(kind: AgentKind, p: string, deps: CheckDep
   return { ok: true, kind, resolvedPath: resolved, version: v, ...(warning ? { warning } : {}) };
 }
 
+/** agent-delete-handover との間口（循環 import を避ける為の型）。 */
+export interface HandoverPort {
+  /** 止まった削除の続きと session の記録の読み込みが済むまで待つ（その間は agents.json を書き換えない。続きの書き込みと重ねない・続きの移し先を途中で替えない）。 */
+  ready?(): Promise<void>;
+  estimate(id: string): Promise<import("./agent-delete-handover.js").Estimate>;
+  remove(id: string, expected?: never): Promise<unknown>;
+  /** 途中で止まっている・もう外した定義か（もう一度押された削除は、一覧に無くても続きを終えて成功を返す）。 */
+  removing?(id: string): boolean;
+  /** 追加の直後: 削除で未割当になった session だけを新しい定義へ移す（起動・送信はしない）。 */
+  assignUnassigned?(id: string): Promise<unknown>;
+}
+export const OWN_HOME_MARK = ".bantou-own-login";
+const writeOwnMark = (d: string): void => { try { writeFileSync(join(d, OWN_HOME_MARK), "", { flag: "wx", mode: 0o600 }); } catch { /* 在る・書けない = 付けない（消さない側） */ } };
+
+/** 画面が確認で見せた見積りの要点（移行先・モデル・未割当か・数）。 */
+export interface RemoveView { targetAgentId: string | null; targetModelId: string | null; willBeUnassigned: boolean; movingCount: number; deferredCount: number }
+/** 1 回の削除の結果（共有の値を使わない）。stale = 見せた見積りと違うので実行しなかった（新しい見積り）。 */
+export type RemoveReport = { stale: import("./agent-delete-handover.js").Estimate } | { result: import("./agent-delete-handover.js").RemoveResult };
 export interface NamedAgentStoreOpts {
   /** center の設定 dir（agents.json と agent-homes/ を置く）。 */
   dir: string;
@@ -424,6 +442,8 @@ export interface NamedAgentStoreOpts {
   /** 置き場を消す前に呼ぶ（L7: 置き場の env で logout）。失敗しても外す処理は続ける。 */
   beforeRemoveHome?: (agent: NamedAgentRecord, home: string) => Promise<void>;
   log?: (msg: string) => void;
+  /** 削除の引き継ぎ（agent-delete-handover）。在れば remove は「使う session が在れば断る」でなくこの手順を通る。 */
+  handover?: HandoverPort;
   /** 種類（plugin id）の model catalog。渡された時だけ defaultModelId を必須にして検証する（resolveNewSelection）。 */
   catalogOf?: (kind: AgentKind) => SelectionSource | null | undefined;
 }
@@ -513,7 +533,10 @@ export interface NamedAgentStore {
   get(id: string): Promise<NamedAgent | null>;
   create(input: { name: string; kind: string; path?: string | null; color?: string | null; defaultModelId?: string | null }): Promise<NamedAgent>;
   update(id: string, input: { name?: string | null; path?: string | null; clearPath?: boolean | null; color?: string | null; defaultModelId?: string | null }): Promise<NamedAgent>;
-  remove(id: string): Promise<boolean>;
+  /** confirmed = 見積り（移す・保留の数）を確かめた印。無い時は、使う session が在れば今までどおり断る。 */
+  remove(id: string, opts?: { confirmed?: boolean; expected?: unknown; view?: RemoveView; report?: (r: RemoveReport) => void }): Promise<boolean>;
+  /** 削除の結果の詳細（handover を通った時だけ）。 */
+  lastRemoveResult?(): unknown;
   /** agent ごとの置き場（既定の agent は null = 今の home のまま）。dir を 0700 で作る。 */
   ensureHome(id: string): Promise<string | null>;
   /** 起動の時: 行の無い空の置き場（ログインの途中で落ちて残った物）だけを消す。中に何か在る物・行の在る物は消さない。 */
@@ -590,12 +613,15 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
     try { return parseFile(raw); } catch { return { version: 1, agents: [] }; }
   }
   // 読む → 検査 → 書くを 1 つずつ行う直列の列（同時の create・update・remove で記録が消えないように）
+  let lastRemove: unknown = null;
   let chain: Promise<unknown> = Promise.resolve();
   function serial<T>(fn: () => Promise<T>): Promise<T> {
     const r = chain.then(fn, fn);
     chain = r.catch(() => undefined);
     return r;
   }
+  /** 書き換える操作の前（center の起動の途中なら、続きと読み込みが済むのを待つ。上限を過ぎたら、何も変えずに理由つきで断る）。 */
+  const ready = async (): Promise<void> => { await opts.handover?.ready?.(); };
   async function save(f: AgentsFile): Promise<void> {
     const { extra, ...known } = f;
     atomicWriteSync(file, JSON.stringify({ ...(extra ?? {}), ...known }, null, 2) + "\n");
@@ -627,6 +653,7 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
     async create(input) {
       if (!isKind(input.kind)) throw new NamedAgentError(`種類が不明（${String(input.kind)}）`);
       const kind = input.kind;
+      await ready();
       const bad = validateName(input.name);
       if (bad) throw new NamedAgentError(bad);
       const pre = await load();
@@ -649,10 +676,13 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
       // 最初の 1 件は自動で既定。複数の時は今の既定を保つ（無効なら最も古い行）
       f.defaultAgentId = resolveDefaultId(f.agents, f.defaultAgentId);
       await save({ ...f, version: 2 });
+      // 追加の直後: 削除で未割当になった session だけを新しい定義へ（失敗しても追加は成功）
+      if (opts.handover?.assignUnassigned) await opts.handover.assignUnassigned(rec.id).catch((e) => log(`未割当の再割り当てに失敗: ${(e as Error).message}`));
       return view(f, rec);
       });
     },
     async update(id, input) {
+      await ready();
       const first = all(await load()).find((a) => a.id === id);
       if (!first) throw new NamedAgentError(AGENT_GONE);
       if (input.color != null && !isAgentColor(input.color)) throw new NamedAgentError(`色が不明（${String(input.color)}）`);
@@ -677,11 +707,33 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
         return view(f, rec);
       });
     },
-    async remove(id) {
+    async remove(id, ropts) {
+      await ready();
       return serial(async () => {
         const f = await load();
         const i = f.agents.findIndex((a) => a.id === id);
-        if (i < 0) throw new NamedAgentError(AGENT_GONE);
+        if (i < 0) {
+          if (!opts.handover?.removing?.(id)) throw new NamedAgentError(AGENT_GONE);
+          lastRemove = await opts.handover.remove(id);
+          ropts?.report?.({ result: lastRemove as never });
+          return true;
+        }
+        if (opts.handover) {
+          if (ropts?.view) {
+            // 列の中で取り直した見積りと、画面が見せた要点を比べる（移行先・モデル・未割当かが違えば実行しない）
+            const cur = await opts.handover.estimate(id);
+            const v = ropts.view;
+            if (cur.newDefaultId !== v.targetAgentId || cur.newDefaultModelId !== v.targetModelId || cur.willBeUnassigned !== v.willBeUnassigned) { ropts.report?.({ stale: cur }); return false; }
+          } else if (!ropts?.confirmed) {
+            const est = await opts.handover.estimate(id);
+            if (est.movingCount + est.deferredCount > 0) throw new NamedAgentError(`この agent を使う session が在る: ${using(id).join(", ")}`);
+          }
+          const done = (await opts.handover.remove(id, ropts?.expected as never)) as import("./agent-delete-handover.js").RemoveResult | undefined;
+          if (done?.removed === false) { ropts?.report?.({ stale: done.estimate }); return false; }
+          lastRemove = done;
+          ropts?.report?.({ result: lastRemove as never });
+          return true;
+        }
         // 使う session の判定は書く直前（列の中）で行う。session の作成は launchFor・getSync で file を読み直すので、外した後に作られた session は「見つからない」で止まる
         const s = using(id);
         if (s.length > 0) throw new NamedAgentError(`この agent を使う session が在る: ${s.join(", ")}`);
@@ -706,6 +758,7 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
         return true;
       });
     },
+    lastRemoveResult() { return lastRemove; },
     sweepEmptyHomes() {
       try {
         const root = join(opts.dir, "agent-homes");
@@ -726,7 +779,9 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
       await mkdir(root, { recursive: true, mode: 0o700 });
       const d = join(root, id);
       const fresh = isFreshDir(d);
+      const existed = existsSync(d);
       await mkdir(d, { recursive: true, mode: 0o700 });
+      if (!existed) writeOwnMark(d);
       // 新しい claude の行の置き場は、端末の settings.json の写し（認証に関わる key を除く。在る物は上書きしない）で始める
       if (fresh && cur?.kind === "claude") await copyClaudeSettings(homeFor("claude"), d);
       if (cur) linkSharedEntries(cur.kind, d, homeFor(cur.kind), log);
@@ -742,10 +797,12 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
       let created = false;
       try { lstatSync(d); } catch { created = true; }
       await mkdir(d, { recursive: true, mode: 0o700 });
+      if (created) writeOwnMark(d);
       linkSharedEntries(cur.kind, d, homeFor(cur.kind), log);
       return { dir: d, created };
     },
-    setLogin(id, patch) {
+    async setLogin(id, patch) {
+      await ready();
       return serial(async () => {
         const f = await load();
         const i = f.agents.findIndex((a) => a.id === id);
@@ -757,7 +814,8 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
       });
     },
     async defaultId() { return (await load()).defaultAgentId ?? null; },
-    setDefault(id) {
+    async setDefault(id) {
+      await ready();
       return serial(async () => {
         const f = await load();
         if (id === null && f.agents.length > 0) throw new DefaultAgentError("既定の agent は外せない（行が在る間は 1 つ要る）");

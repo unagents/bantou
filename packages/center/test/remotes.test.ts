@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CenterEndpoint, SchemaDiscovery } from "@agent-hand/bantou-protocol";
-import { createRemoteManager, type RemoteManager, type RemoteRecord } from "../src/remotes.js";
+import { type RemoteManager, type RemoteRecord } from "../src/remotes.js";
+import { createStartedRemotes as createRemoteManager } from "./helpers/started-manager.js";
 import { launchWorkerArgsOf } from "../src/worker-args.js";
 import type { LaunchInput, ReplyInput, ServerLink } from "../src/server-link.js";
 import { createWorkerTracker } from "../src/worker-ws.js";

@@ -9,7 +9,8 @@ import { parseConfig, type Config, type ProjectConfig } from "../src/config.js";
 import { createApprovals } from "../src/approvals.js";
 import { createEventHub, type SessionsEvent } from "../src/events.js";
 import type { RcStatus, RemoteControlSupervisor } from "../src/remote-control.js";
-import { createSessionManager, type SavedSession } from "../src/sessions.js";
+import { type SavedSession } from "../src/sessions.js";
+import { createStartedManager as createSessionManager } from "./helpers/started-manager.js";
 import { createSleepGate } from "../src/sleep-gate.js";
 import type { LinkClient, LinkInbound, PeerMark } from "../src/server-link.js";
 import { createJsonListStore } from "../src/store.js";
@@ -428,10 +429,12 @@ test("sleep: 登録を調べられない（peerPresent が null・投げる）�
   await a.mgr.create({ name: "pm1" });
   await a.mgr.sleep("pm1");
   assert.ok(a.ev.includes("pm1:true"));
+  await rm(join(dir, "sessions.json")); // 別の center（同じ名前を使う）
   const b = setupGated({ peerPresent: async () => { throw new Error("down"); } });
   await b.mgr.create({ name: "pm1" });
   await b.mgr.sleep("pm1");
   assert.ok(b.ev.includes("pm1:true"));
+  await rm(join(dir, "sessions.json"));
   const c = setupGated({ peerPresent: () => new Promise<boolean>(() => {}), peerGoneTimeoutMs: 40 });
   await c.mgr.create({ name: "pm1" });
   await c.mgr.sleep("pm1");

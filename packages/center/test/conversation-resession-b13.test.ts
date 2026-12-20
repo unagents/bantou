@@ -16,7 +16,8 @@ import { createInputLock } from "../src/input-lock.js";
 import type { RcStatus, RemoteControlSupervisor } from "../src/remote-control.js";
 import { createResessioner, SLEEP_ASK_TEXT } from "../src/resession.js";
 import { createSessionActivityTracker } from "../src/session-activity.js";
-import { createSessionManager, type SavedSession, type SessionManager } from "../src/sessions.js";
+import { type SavedSession, type SessionManager } from "../src/sessions.js";
+import { createStartedManager as createSessionManager } from "./helpers/started-manager.js";
 import { createStartupInput } from "../src/startup-input.js";
 import { createJsonListStore, createJsonObjectStore } from "../src/store.js";
 
@@ -204,9 +205,9 @@ test("B13 リセッション: turn の中の申告 → turn_end → 新しい pr
   await until(() => r.info("cr1").activity === "working");
   await until(() => r.users().length > sent); // 子がこの発言を書き終えてから、次の発言を数え始める
   const acc = await r.resession.request("cr1", HANDOFF);
-  const before = r.users().length;
-  await until(() => r.users().length > before);
-  const first = r.users().at(-1)!;
+  // 遅い作業の発言が後から届く事があるので、件数でなく「リセッションの引継ぎの発言」が届くまで待つ
+  await until(() => r.users().some((u) => u.startsWith("[bantou] リセッションで再起動した")));
+  const first = r.users().find((u) => u.startsWith("[bantou] リセッションで再起動した"))!;
   assert.ok(first.startsWith("[bantou] リセッションで再起動した"));
   assert.ok(first.includes(HANDOFF));
   assert.ok(first.includes(`id=${acc.handoff_id}`));
@@ -300,9 +301,8 @@ test("W137 リセッション（会話の道）: 同じ名前の登録が center
   await until(() => r.users().length > sent);
   const acc = await r.resession.request("cr9", HANDOFF);
   assert.equal(acc.accepted, true);
-  const before = r.users().length;
-  await until(() => r.users().length > before);
-  assert.ok(r.users().at(-1)!.includes(HANDOFF));
+  // 遅い作業の発言は working になった後で fake の file へ届く事がある。件数でなく「引継ぎを含む発言が届く」まで待つ（件数の比べだと、遅れて届いた遅い作業の発言を引継ぎと取り違える）
+  await until(() => r.users().some((u) => u.includes(HANDOFF)));
   await until(() => r.resession.pending("cr9") === false);
   assert.equal(r.mgr.list().filter((s) => s.name === "cr9").length, 1, "一覧に 1 つ");
   assert.equal(r.tui.sup.list().filter((s) => s.project === "cr9").length, 1, "supervisor の登録は 1 つ");
