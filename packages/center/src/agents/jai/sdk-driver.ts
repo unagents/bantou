@@ -9,7 +9,7 @@
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
-import type { JaiEvent, PermissionResult } from "@jai-tools/agent-sdk";
+import type { JaiEvent, PermissionResult } from "./sdk-types.js";
 import type { JaiChildFatal, JaiChildIn, JaiChildOut, JaiChildStart, JaiPermissionAsk } from "./session-child.js";
 
 export const DEFAULT_JAI_START_TIMEOUT_MS = 60_000;
