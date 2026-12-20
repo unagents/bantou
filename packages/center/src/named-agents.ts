@@ -649,7 +649,8 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
       if (!first) throw new NamedAgentError(AGENT_GONE);
       if (input.color != null && !isAgentColor(input.color)) throw new NamedAgentError(`色が不明（${String(input.color)}）`);
       const p = input.path ? await checkPath(first.kind, input.path) : undefined;
-      const modelId = checkModel(first.kind, input.defaultModelId ?? first.defaultModelId);
+      // 項目が無い（未指定）時は検証せず今の id を残す（catalog に無くても名前・path・色は変えられる）。項目が在る時だけ検証する
+      const modelId = input.defaultModelId != null ? checkModel(first.kind, input.defaultModelId) : undefined;
       return serial(async () => {
         const f = await load();
         const i = f.agents.findIndex((a) => a.id === id);

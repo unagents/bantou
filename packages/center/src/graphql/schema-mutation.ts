@@ -3,7 +3,7 @@ export const mutationTypeDefs = /* GraphQL */ `
   type Mutation {
     """ 名前つきの agent を作る（path は省けば既定。center が検査する）。defaultModelId は項目ごと省くと plugin の推奨（古い画面の補い）。項目が在って null・空・catalog に無い値は断る（extensions.agentCode: model_required / unknown_model / wrong_plugin / catalog_unavailable）。 """
     createNamedAgent(name: String!, kind: String!, path: String, color: String, defaultModelId: String): NamedAgent!
-    """ 名前・path を変える（既定の agent は path だけ）。clearPath で既定の探し方に戻す。defaultModelId は項目ごと省くと今の値を保つ（未定の行は推奨）。 """
+    """ 名前・path を変える（既定の agent は path だけ）。clearPath で既定の探し方に戻す。defaultModelId は項目ごと省くと今の値を保つ（検証しない。今の id が catalog に無くても名前・path・色は変えられる。未定の行は、catalog が在れば推奨、無ければ未定のまま）。 """
     updateNamedAgent(id: String!, name: String, path: String, clearPath: Boolean, color: String, defaultModelId: String): NamedAgent!
     """ 0.1.112: 新しい session の既定の行を決める。null（無し）は行が 0 件の時だけ（行が在る間は default_required で断る）。変わった行（前と後）を返す。 """
     setDefaultAgent(agentId: String): [NamedAgent!]!

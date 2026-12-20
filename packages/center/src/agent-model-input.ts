@@ -12,15 +12,16 @@ export function modelForCreate(kind: string, args: Record<string, unknown>): str
   return cat.recommendedModelId;
 }
 
-/** 編集: 項目が無ければ今の値を保つ（未定の行は推奨）。在れば渡された値のまま。null・空は model_required で断る（保存の層の「今の値を保つ」へ落とさない）。 */
-export function modelForUpdate(kind: string, current: string | undefined, args: Record<string, unknown>): string {
+/**
+ * 編集: 項目が在れば渡された値のまま（null・空は model_required で断る）。
+ * 項目が無ければ、モデルを触らない編集: 今の id が在ればそのまま（検証しない。undefined を返す）。未定の行は、catalog が在れば推奨で埋め、無ければ未定のまま。
+ */
+export function modelForUpdate(kind: string, current: string | undefined, args: Record<string, unknown>): string | undefined {
   if (Object.prototype.hasOwnProperty.call(args, "defaultModelId")) {
     const v = args.defaultModelId;
     if (typeof v !== "string" || !v.trim()) throw new DefaultModelError(new ModelSelectionError("model_required", "model id is required", kind));
     return v;
   }
-  if (current) return current;
-  const cat = catalogFor(kind);
-  if (!cat) throw new DefaultModelError(new ModelSelectionError("catalog_unavailable", `model catalog of ${kind} is unavailable`, kind));
-  return cat.recommendedModelId;
+  if (current) return undefined;
+  return catalogFor(kind)?.recommendedModelId;
 }

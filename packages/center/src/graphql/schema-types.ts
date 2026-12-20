@@ -158,6 +158,8 @@ export const typeDefs = /* GraphQL */ `
     isNewSessionDefault: Boolean!
     """ この agent の既定のモデル（catalog の id）。null = モデル未定（catalog が得られていない。次の起動で埋める）。 """
     defaultModelId: String
+    """ defaultModelId が今の catalog で使えるか。false = 今は使えない（catalog に無い・catalog が得られない。id は替えない。モデルを触らない編集は通る）。null = モデル未定。 """
+    defaultModelUsable: Boolean
   }
 
   enum AgentLoginStatus { SIGNED_IN NEEDS_LOGIN CHECKING UNAVAILABLE IN_PROGRESS }

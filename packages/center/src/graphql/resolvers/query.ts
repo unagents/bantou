@@ -17,6 +17,9 @@ import { describeSystemInstructions } from "../../system-instructions.js";
  */
 /** loginStatus → 古い login の値（A.5 の対応表）。 */
 const STATUS_TO_LOGIN: Record<string, string> = { SIGNED_IN: "OK", NEEDS_LOGIN: "NONE", IN_PROGRESS: "IN_PROGRESS", CHECKING: "UNKNOWN", UNAVAILABLE: "UNKNOWN" };
+/** 定義の defaultModelId が今の catalog に在るか。未定は null。catalog が得られない・id が無いは false（id は替えない）。 */
+const modelUsable = (kind: string, id: string | undefined): boolean | null => (id ? (catalogFor(kind)?.models.some((m) => m.id === id) ?? false) : null);
+
 const NO_AUTH: AgentAuthView = { status: "UNAVAILABLE", reason: "確かめられなかった", expiresAt: null, checkedAt: null };
 
 /** NamedAgent の GraphQL の形（login 系は agentAuth の導出。版は検査の時だけ）。 */
@@ -25,7 +28,7 @@ export function namedAgentView(a: NamedAgent, sessions: string[], v: { version: 
     id: a.id, name: a.name, kind: a.kind, isDefault: a.isDefault, path: a.path ?? null, version: v.version, versionReason: v.versionReason, warning: v.warning ?? null,
     login: STATUS_TO_LOGIN[auth.status] ?? "UNKNOWN", sessions, sessionCount: sessions.length,
     loginStatus: auth.status, loginReason: auth.reason, loginExpiresAt: auth.expiresAt, loginHome: a.home === "terminal" ? "TERMINAL" : "OWN", loginMethod: method ?? (a.method ? a.method.toUpperCase() : a.home !== "terminal" && auth.pastedToken ? "TOKEN" : null), checkedAt: auth.checkedAt,
-    color: a.color, isNewSessionDefault: a.isNewSessionDefault, defaultModelId: a.defaultModelId ?? null,
+    color: a.color, isNewSessionDefault: a.isNewSessionDefault, defaultModelId: a.defaultModelId ?? null, defaultModelUsable: modelUsable(a.kind, a.defaultModelId),
   };
 }
 
