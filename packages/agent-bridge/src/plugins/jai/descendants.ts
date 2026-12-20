@@ -16,9 +16,9 @@ export const parseProcRows = (out: string): ProcRow[] =>
   });
 
 /** process の一覧（取れなければ null = 何もしない）。 */
-export const listProcRows = (): Promise<ProcRow[] | null> =>
+export const listProcRows = (ps = "ps"): Promise<ProcRow[] | null> =>
   new Promise((resolve) => {
-    execFile("ps", ["-A", "-o", "pid=,ppid=,pgid=,lstart="], { env: { PATH: process.env.PATH ?? "/usr/bin:/bin", LC_ALL: "C" }, maxBuffer: 16 * 1024 * 1024 }, (err, stdout) => resolve(err ? null : parseProcRows(stdout)));
+    execFile(ps, ["-A", "-o", "pid=,ppid=,pgid=,lstart="], { env: { PATH: process.env.PATH ?? "/usr/bin:/bin", LC_ALL: "C" }, maxBuffer: 16 * 1024 * 1024 }, (err, stdout) => resolve(err ? null : parseProcRows(stdout)));
   });
 
 /**

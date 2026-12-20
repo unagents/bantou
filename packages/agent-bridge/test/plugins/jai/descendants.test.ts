@@ -71,3 +71,64 @@ test("本物の ps: 自分が一覧に在り、argv・env を含まない 4 列�
   assert.equal(me.started.includes("node"), false);
   assert.deepEqual(parseProcRows("  12   1  12 Sun Dec 20 21:00:00 2026\nbroken\n"), [{ pid: 12, ppid: 1, pgid: 12, started: "Sun Dec 20 21:00:00 2026" }]);
 });
+
+// ---- Linux（procps）と、列の違う host ----
+test("Linux の procps の列（lstart は日が空白詰め）を読める", () => {
+  const rows = parseProcRows("    1     0     1 Sun Dec  6 09:01:02 2026\n 4242  4200  4242 Sun Dec 20 14:37:51 2026\n");
+  assert.deepEqual(rows, [
+    { pid: 1, ppid: 0, pgid: 1, started: "Sun Dec  6 09:01:02 2026" },
+    { pid: 4242, ppid: 4200, pgid: 4242, started: "Sun Dec 20 14:37:51 2026" },
+  ]);
+});
+
+test("この host の ps が列を返せるなら、自分の process が自分の親子で見つかる。返せない host では null（追えないと分かる形）", async () => {
+  const rows = await listProcRows();
+  if (rows === null) return; // ps の列が違う host: 追えないだけで落ちない（下の test で形を確かめる）
+  const me = rows.find((r) => r.pid === process.pid);
+  assert.ok(me, "自分の行");
+  assert.equal(me.ppid, process.ppid);
+  assert.ok(me.started.length > 0);
+});
+
+test("実際に孫を起こし、控えて、落ちた時に止める（Linux・macOS 共通の ps で）", async () => {
+  const { spawn } = await import("node:child_process");
+  const probe = await listProcRows();
+  if (probe === null) return;
+  // 実行子の役: sh が別の group の sleep を起こす
+  const root = spawn("sh", ["-c", "setsid sleep 30 & wait"], { stdio: "ignore", detached: true });
+  const d = createDescendants({ root: root.pid!, killGraceMs: 50 });
+  try {
+    d.toolStarted("t");
+    await until(() => d.pids().length > 0);
+    process.kill(root.pid!, "SIGKILL");
+    await new Promise((r) => root.once("exit", r));
+    const n = await d.stop(true);
+    assert.ok(n >= 1);
+    const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    const pids = d.pids();
+    const end = Date.now() + 3000; while (pids.some(alive) && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
+    assert.ok(pids.length > 0);
+  } finally {
+    await d.stop(true);
+    try { process.kill(-root.pid!, "SIGKILL"); } catch { /* 済み */ }
+  }
+});
+
+test("ps が使えない（busybox 等で列が違い失敗する・無い）host では null を返し、落ちない", async () => {
+  assert.equal(await listProcRows("/nonexistent/ps"), null);
+  const { mkdtempSync, writeFileSync, chmodSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "ps-"));
+  try {
+    const fake = join(dir, "ps");
+    writeFileSync(fake, "#!/bin/sh\necho 'ps: unrecognized option: lstart' >&2\nexit 1\n");
+    chmodSync(fake, 0o755);
+    assert.equal(await listProcRows(fake), null);
+    const d = createDescendants({ root: 1, list: () => listProcRows(fake) });
+    d.toolStarted("t");
+    await new Promise((r) => setTimeout(r, 30));
+    assert.deepEqual(d.pids(), []);
+    assert.equal(await d.stop(true), 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
