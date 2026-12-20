@@ -32,6 +32,7 @@ function setup(o: { registered: ServerListEntry[]; initial?: RemoteRecord[]; ser
     // protocol 2.1.0（center-info）の link でも同じ偽物で動くように置く（この test では使わない）
     sendCenterInfo: async () => {},
     onCenterInfoRequest: () => {},
+    targetOf: async (server: string) => (o.registered.some((s) => s.name === server) ? { ok: true, name: server, peerId: `id-${server}` } : { ok: false, why: "表に居ない", absent: true }),
     listServers: async () => {
       if (o.listFails) throw new Error("messenger に接続していない");
       return o.registered;

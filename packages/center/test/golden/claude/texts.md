@@ -4,7 +4,7 @@ title: リセッション（引継ぎを残して新しい会話で起動し直�
 
 ## remote_send
 title: remote-cap へ指示
-server に worker の起動（launch）を送る。server は agent-messenger の名前（そのまま宛先）。parent-id にはこの session の cap の名前（<session 名>-cap）が入り、本文に server・worker の指定は入らない。model を省くと launch に model を入れない（server は --model を付けない）。center の居場所（届く address の候補の全部）も一緒に送り、worker の tracker が届く 1 個を選んでそこへ書く。返り値は送った事だけ { remote_id, server, model, sent: true }。worker の結果・report・質問は server から cap の名前（この session）に直接届く（center は転送しない）。worker の動きは remote_list / remote_wait（ws がつながっている間は running / 切れて 15 秒で止まっている。旧い server は最後の書き込みから 60 秒）。この session に使う server の範囲（settings.servers）の外の server には送れない。center の ws の宛先が決まらない（center に届く address の候補が 0 個: loopback で待ち受けていて config の publicHost も無い）時は送らず error。center 共通の設定の workerArgs（worker の claude に足す引数）を引数に分けられない（閉じていない引用符・NUL）時も launch を送らず error
+server に worker の起動（launch）を送る。server は agent-messenger の名前（そのまま宛先）。parent-id にはこの session の cap の名前（<session 名>-cap）が入り、本文に server・worker の指定は入らない。model を省くと launch に model を入れない（server は --model を付けない）。その server に、この session のエージェントとモデルの選択が保存されている時は model を付けられない（付けると送らず error。選択の物で起動する）。center の居場所（届く address の候補の全部）も一緒に送り、worker の tracker が届く 1 個を選んでそこへ書く。返り値は送った事だけ { remote_id, server, model, sent: true }。worker の結果・report・質問は server から cap の名前（この session）に直接届く（center は転送しない）。worker の動きは remote_list / remote_wait（ws がつながっている間は running / 切れて 15 秒で止まっている。旧い server は最後の書き込みから 60 秒）。この session に使う server の範囲（settings.servers）の外の server には送れない。center の ws の宛先が決まらない（center に届く address の候補が 0 個: loopback で待ち受けていて config の publicHost も無い）時は送らず error。center 共通の設定の workerArgs（worker の claude に足す引数）を引数に分けられない（閉じていない引用符・NUL）時も launch を送らず error
 
 ## worker_reply
 title: worker へ返答
@@ -20,7 +20,7 @@ server に stop（この session の cap の名前 = parent-id の worker を止
 
 ## remote_list
 title: remote 一覧
-この session の remote-cap の控え。使う server の範囲（session の設定 settings.servers）が決まっている時は、先頭の要素 { scope: { servers, out_of_scope_caps, note } } に範囲を出し、範囲外の server の cap は既定では出さない（include_out_of_scope: true で出す。範囲の指定が無ければ scope は付かない）。cap は server ごとに 1 つ: remote_id（`<parent-id>@<server>`。parent-id = cap の名前）, session, server（server の agent-messenger の名前）, serverName, server_label, state（running = worker の ws がつながっている間（切れても 15 秒の猶予）/ 旧い server は最後の書き込みから 60 秒以内 / stopped = 止まっている（ws が切れて 15 秒、または終わった））, finishedAt（止まっている時だけ。ws の最後の書き込みの時刻）, model, createdAt, owners。結果・report・質問は server から cap の名前（この session）に直接届くので、この一覧には載らない
+この session の remote-cap の控え。使う server の範囲（session の設定 settings.servers）が決まっている時は、先頭の要素 { scope: { servers, out_of_scope_caps, note } } に範囲を出し、範囲外の server の cap は既定では出さない（include_out_of_scope: true で出す。範囲の指定が無ければ scope は付かない）。cap は server ごとに 1 つ: remote_id（`<parent-id>@<server>`。parent-id = cap の名前）, session, server（server の agent-messenger の名前）, serverName, server_label, state（running = worker の ws がつながっている間（切れても 15 秒の猶予）/ 旧い server は最後の書き込みから 60 秒以内 / stopped = 止まっている（ws が切れて 15 秒、または終わった））, finishedAt（止まっている時だけ。ws の最後の書き込みの時刻）, model, pluginId・modelId（保存した選択を付けて起動した時だけ。使ったエージェントとモデルの id）, createdAt, owners。結果・report・質問は server から cap の名前（この session）に直接届くので、この一覧には載らない
 
 ## task_status
 title: cap の状態確認
