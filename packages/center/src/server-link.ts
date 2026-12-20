@@ -272,17 +272,28 @@ export function stripWarning(text: string): string {
   return t;
 }
 
+/** host の常設の broker の既定 port。fallback の先をここにしない。 */
+const STANDING_BROKER_PORT = 7901;
+
 /**
- * brokerUrl（config）を指した時の client の option。discovery を切り、client の config の host・port を brokerUrl から作る（決め D133）。
- * host を持つ config は、client が最初から最後まで http://<host>:<port> だけへ繋ぐ（届かない間も同じ URL へ繋ぎ直す）。env の port・ローカル fallback（127.0.0.1:7901）へは付け替わらない。
+ * brokerUrl（config）を指した時の client の option。discovery を切り、別の broker へ付け替えない（決め D133・D135）。
+ * - path なしの http（IPv6 を含む）: client の config の host・port を brokerUrl から作る（port なしは 80）。client は最初から最後まで http://<host>:<port> だけへ繋ぐ（届かない間も同じ URL へ繋ぎ直す）。
+ * - https・path 付き: client の host の道は scheme と path を落とすので使わず（host は空）、brokers の道に任せる。client は URL の origin（scheme・host・port）だけを使い、path は落とす（既知の限界）。
+ *   届かない時の local fallback（http://127.0.0.1:<config の port>）が別の broker にならないよう、config の port を brokerUrl の port（無ければ https は 443・http は 80）にする。7901 だけは host の常設の broker なので避ける（1）。
  * brokerUrl が無ければ空（普通の解決: env → config → UDP 発見 → ローカル fallback）。
  */
 export function brokerOptions(brokerUrl: string | undefined, env: NodeJS.ProcessEnv = process.env): { brokers?: string[]; config?: ClientConfig } {
   if (brokerUrl === undefined) return {};
   const base = loadMessengerConfig(env);
-  let host = "", port = base.port;
-  try { const u = new URL(brokerUrl); host = u.hostname; if (u.port !== "") port = Number(u.port); } catch { /* URL でない: host を空にして従来の解決（brokers の 1 つ） */ }
-  return { brokers: [brokerUrl], config: { ...base, host, port, discoveryEnabled: false } };
+  let u: URL;
+  try { u = new URL(brokerUrl); } catch { /* URL でない: host を空にして従来の解決（brokers の 1 つ） */
+    return { brokers: [brokerUrl], config: { ...base, host: "", discoveryEnabled: false } };
+  }
+  const defaultPort = u.protocol === "https:" ? 443 : 80;
+  const port = u.port !== "" ? Number(u.port) : defaultPort;
+  const plainHttp = u.protocol === "http:" && u.pathname === "/" && u.search === "" && u.hash === "";
+  if (plainHttp) return { brokers: [brokerUrl], config: { ...base, host: u.hostname, port, discoveryEnabled: false } };
+  return { brokers: [brokerUrl], config: { ...base, host: "", port: port === STANDING_BROKER_PORT ? 1 : port, discoveryEnabled: false } };
 }
 
 /** 実 client を作る。名前は center の名前（bantou-center-<key>）。brokerUrl があればそれに繋ぐ。無ければ普通の解決で broker につなぐ。 */
