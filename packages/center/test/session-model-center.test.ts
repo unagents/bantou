@@ -8,7 +8,8 @@ import { afterEach, beforeEach, test } from "node:test";
 import { descriptorOf } from "../src/agents/registry.js";
 import { parseConfig, type Config, type ProjectConfig } from "../src/config.js";
 import type { RcStatus, RemoteControlSupervisor } from "../src/remote-control.js";
-import { AGENT_OPTION_MAX_LENGTH, createSessionManager, type SavedSession } from "../src/sessions.js";
+import { AGENT_OPTION_MAX_LENGTH, type SavedSession } from "../src/sessions.js";
+import { createStartedManager as createSessionManager } from "./helpers/started-manager.js";
 import { createJsonListStore, createJsonObjectStore } from "../src/store.js";
 import type { ProjectSettings } from "../src/project-settings.js";
 
@@ -111,6 +112,7 @@ export const MODEL_CASES: { kind: string; id: string; outcome: "ok" | "unknown_m
 
 test("表: 作る時の明示のモデルは、一覧の結果どおりに通す・断る（断った時は何も作らない）", async () => {
   for (const c of MODEL_CASES) {
+    await Promise.all(["sessions.json", "agent-sessions.json"].map((f) => rm(join(dir, f), { force: true }))); // 前の組の記録を引かない（最初の操作で restore が読む）
     const { mgr } = setupM();
     const p = mgr.create({ name: "t", agentId: c.kind, model: c.id, start: false });
     if (c.outcome === "ok") {
