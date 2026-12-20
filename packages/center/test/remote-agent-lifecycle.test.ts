@@ -161,7 +161,8 @@ async function rig(opts: { allowed: string[]; legacy?: boolean; mode?: string; d
       serverPeerId = "srv-id-2";
       await startServer();
     },
-    done: async () => { await daemon?.stop(); await rm(dir, { recursive: true, force: true }); },
+    // 台の片付け: 動いたままの worker は daemon.stop では止まらない（次の起動で続ける設計）ので、先に remote_stop で止め、manager・link を閉じてから daemon を止める（残すと node の process が終わらない）
+    done: async () => { await manager.stop({ owner: "pm1", server: serverName }).catch(() => {}); manager.close(); await link.close().catch(() => {}); await sleep(300); await daemon?.stop(); await rm(dir, { recursive: true, force: true }); },
   };
 }
 
@@ -242,4 +243,20 @@ test("B. 同じ cap への続きの remote_send: 選んだエージェント・�
     assert.equal(r.claudeRuns().length, 1, "選択を消した後は今までどおり Claude");
     assert.equal("agentSelection" in r.sentLaunches[2]!, false);
   } finally { await r.done(); await rm(dir0, { recursive: true, force: true }); }
+});
+
+test("A. Server 再起動（hang）: 途中の作業は failed が 1 回・success は 0 回、2 通目も codex で launch される。後片付けの後に process が終わる", { timeout: 60_000 }, async () => {
+  const r = await rig({ allowed: ["claude", "codex"], mode: "hang" });
+  try {
+    pick("codex", "m1"); await send(r);
+    await until("控えが 1 件", () => r.manager.list().length === 1);
+    await r.restartServer(["claude", "codex"]);
+    await until("途中の作業の failed が 1 回", () => r.caps.some((c) => c.body.status === "failed"));
+    await quiet();
+    assert.equal(r.caps.filter((c) => c.body.status === "failed").length, 1);
+    assert.equal(r.caps.filter((c) => c.body.status === "success").length, 0);
+    await send(r);
+    await until("2 通目の launch", () => r.sentLaunches.length === 2);
+    assert.deepEqual(r.sentLaunches[1]!.agentSelection, { version: 1, pluginId: "codex", modelId: "m1" });
+  } finally { await r.done(); }
 });
