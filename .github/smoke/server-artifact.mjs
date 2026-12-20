@@ -4,24 +4,25 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { userInfo } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
 import { makeFakeAgents } from "./fake-agents.mjs";
-import { assert, freePort, main, ok } from "./lib.mjs";
+import { assert, fakeBroker, freePort, main, ok } from "./lib.mjs";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const argv = process.argv.slice(2);
 const tgz = resolve(argv[0] ?? "");
 const opt = (n) => (argv.includes(n) ? argv[argv.indexOf(n) + 1] : undefined);
 const mutate = opt("--mutate");
-const sigtermRuns = Number(opt("--sigterm-runs") ?? 0);
+const sigtermRuns = Number(opt("--sigterm-runs") ?? 5);
 if (!argv[0] || !existsSync(tgz)) {
   console.error("usage: node .github/smoke/server-artifact.mjs <tgz> [--mutate drop-model|protocol-version] [--sigterm-runs N]");
   process.exit(2);
 }
-const WORK = process.env.BANTOU_ARTIFACT_DIR ? resolve(process.env.BANTOU_ARTIFACT_DIR) : join(REPO, ".bantou-artifact-tmp");
+// 置き場: BANTOU_ARTIFACT_DIR（run.sh が $WORK の中に決める）。無ければ $TMPDIR の下
+const WORK = resolve(process.env.BANTOU_ARTIFACT_DIR ?? join(process.env.TMPDIR ?? tmpdir(), "bantou-artifact"));
 mkdirSync(WORK, { recursive: true });
 const root = mkdtempSync(join(WORK, "run-"));
 const pids = new Set(); // 自分が起こした process の番号（launcher・supervise・serve）。終わりに全部終わった事を確かめる
@@ -94,7 +95,8 @@ await main(async () => {
   assert(leaks.length === 0, `絶対 path（作った人の home・作業 dir）が入っていない${leaks.length ? `: ${leaks.slice(0, 3).join(" / ")}` : ""}`);
 
   // ---- 起動 -----------------------------------------------------------
-  const messengerPeer = join(REPO, "packages/server/test/fixtures/peer.mjs");
+  // test 用の peer（messenger の client が要る）。導入済みの置き場の物を BANTOU_ARTIFACT_PEER で渡せる（公開の runner は repo の checkout に node_modules が無い）
+  const messengerPeer = resolve(process.env.BANTOU_ARTIFACT_PEER ?? join(REPO, "packages/server/test/fixtures/peer.mjs"));
   const version = JSON.parse(readFileSync(pkgFile("package.json"), "utf8")).version;
   const fakebin = (name, which) => {
     const d = join(root, `bin-${name}`);
@@ -111,14 +113,14 @@ await main(async () => {
   assert(v.status === 0 && v.stdout.trim() === version, `--version が ${version}`);
 
   /** 台の broker で起こす。つなぐ先は、起こす前に確かめる（指定が無い・既定の port・loopback でない時は起こさない）。 */
-  async function boot(name, { which, gate, maxParallel, keep, dir } = {}) {
+  async function boot(name, { which, gate, maxParallel, keep, dir, messengerPort } = {}) {
     const ws = join(root, `ws-${dir ?? name}`);
     mkdirSync(ws, { recursive: true });
     const fb = which ? fakebin(name, which) : keep;
     const brokerPort = keep?.brokerPort ?? (await freePort());
     const env = {
       PATH: `${fb.d}:${dirname(process.execPath)}`, LANG: "en_US.UTF-8", HOME: ws, TMPDIR: ws,
-      AGENT_MESSENGER_HOST: "127.0.0.1", AGENT_MESSENGER_PORT: String(brokerPort), AGENT_MESSENGER_DISCOVERY: "off",
+      AGENT_MESSENGER_HOST: "127.0.0.1", AGENT_MESSENGER_PORT: String(messengerPort ?? brokerPort), AGENT_MESSENGER_DISCOVERY: "off",
       BANTOU_SERVER_HOST_LOCK: join(ws, "host.lock"), ...(gate ? { FAKE_GATE: gate } : {}),
     };
     // つなぐ先の確認（台本の中）。台の broker = この Server が自分の設定で立てる loopback の port
@@ -153,7 +155,7 @@ await main(async () => {
   }
 
   function peer(srv, name) {
-    const child = spawn(process.execPath, [messengerPeer, srv.url, name], { cwd: join(REPO, "packages/server"), env: { PATH: dirname(process.execPath), HOME: srv.ws }, stdio: ["pipe", "pipe", "inherit"] });
+    const child = spawn(process.execPath, [messengerPeer, srv.url, name], { cwd: dirname(messengerPeer), env: { PATH: dirname(process.execPath), HOME: srv.ws }, stdio: ["pipe", "pipe", "inherit"] });
     pids.add(child.pid);
     const p = { name, messages: [], child, send: (to, body, meta) => child.stdin.write(JSON.stringify({ to, text: typeof body === "string" ? body : JSON.stringify(body), meta: meta ?? null }) + "\n") };
     let ready = false;
@@ -246,4 +248,45 @@ await main(async () => {
     cap2.close();
     await stop(s2);
   }
+
+  // ---- SIGTERM の所要時間（5 回の中央値。測る間はほかの物を流さない: 上の確かめは全部終わっている）----
+  const median = (a) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
+  const summary = (label, a) => console.log(`測定 SIGTERM ${label}: 中央値 ${median(a).toFixed(0)}ms 幅 ${Math.min(...a).toFixed(0)}〜${Math.max(...a).toFixed(0)}ms（${a.length} 回: ${a.map((x) => x.toFixed(0)).join(" ")}）`);
+  const LIMIT = 5000;
+  const scenes = {
+    "終わらない作業を持つ": async (i) => {
+      const gate = join(root, `gate-m${i}`);
+      const s = await boot(`m-run-${i}`, { which: ["claude"], gate });
+      const center = peer(s, "center-m");
+      await center.ready;
+      center.send(serverName(s), launchBody({ model: claudeModels.recommendedModelId }), meta);
+      await waitUntil("作業が始まる", 30_000, () => countOf(s.fb.counts, "claude") === 1);
+      center.close();
+      return stop(s);
+    },
+    "結果を送った直後": async (i) => {
+      const s = await boot(`m-sent-${i}`, { which: ["claude"] });
+      const cap = peer(s, "cap-1");
+      const center = peer(s, "center-m");
+      await Promise.all([cap.ready, center.ready]);
+      center.send(serverName(s), launchBody({ model: claudeModels.recommendedModelId }), meta);
+      await waitUntil("結果が届く", 30_000, () => reports(cap).length === 1);
+      center.close(); cap.close();
+      return stop(s);
+    },
+    "broker に届かない（外の broker が消えた後）": async (i) => {
+      const fb = await fakeBroker();
+      const s = await boot(`m-nobroker-${i}`, { which: ["claude"], messengerPort: fb.port });
+      await fb.close();
+      return stop(s);
+    },
+  };
+  for (const [label, run] of Object.entries(scenes)) {
+    const ms = [];
+    for (let i = 0; i < sigtermRuns; i++) ms.push(await run(i));
+    summary(label, ms);
+    assert(median(ms) < LIMIT && Math.max(...ms) < LIMIT, `SIGTERM（${label}）が ${LIMIT}ms を越えない（最大 ${Math.max(...ms).toFixed(0)}ms）`);
+  }
+  const alive = [...pids].filter(isAlive);
+  assert(alive.length === 0, `起こした process（${pids.size} 個の番号。launcher・supervise・serve・peer）が全部終わっている${alive.length ? `: 残り=${alive.join(",")}` : ""}`);
 });

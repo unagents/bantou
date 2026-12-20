@@ -44,7 +44,7 @@ export async function fakeBroker() {
     });
   });
   await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
-  return { port: server.address().port, find: (path) => calls.find((c) => c.path === path)?.body };
+  return { port: server.address().port, close: () => new Promise((r) => (server.closeAllConnections?.(), server.close(r))), find: (path) => calls.find((c) => c.path === path)?.body };
 }
 
 export const SESSIONS = "{ sessions { reachable sessions { name } } }";
