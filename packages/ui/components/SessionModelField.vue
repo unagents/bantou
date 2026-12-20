@@ -1,9 +1,10 @@
 <script setup lang="ts">
-// W33: the session's own model in its settings dialog. Free input (the center has no list of candidates) + "back to the default".
+// W33: the session's own model in its settings dialog. A choice from the agent's list (no free input) + "back to the default".
 // Saved on its own (`setSessionModel`), apart from the other settings: a running session may be re-launched now (the conversation
 // continues) or take it at its next launch; a stopped / sleeping one only saves. The agent's own pick is a later step.
 import { sessionSetModel } from "../api";
-import { agentName, agentOf, modelDefaultNote, modelExample, modelLabel } from "../composables/agentView";
+import { fetchKindModels, type KindModels } from "../api/center";
+import { agentName, agentOf, modelDefaultNote, modelLabel } from "../composables/agentView";
 import type { Session } from "../types";
 
 const props = defineProps<{ name: string; row?: Session; disabled?: boolean }>();
@@ -11,7 +12,25 @@ const emit = defineEmits<{ updated: [] }>();
 
 /** The model the session has now (as far as this dialog knows; updated after a save). undefined: the center does not tell it (older). */
 const current = ref<string | null | undefined>(props.row?.model);
-const input = ref(props.row?.model ?? "");
+const input = ref<string | null>(props.row?.model ?? null);
+/** The kinds' lists. undefined: reading; null: the center has none (older); [] / rows otherwise. */
+const kinds = ref<KindModels[] | null | undefined>(undefined);
+const listError = ref<string | null>(null);
+async function loadKinds() {
+  try {
+    kinds.value = await fetchKindModels();
+    listError.value = null;
+  } catch (e) {
+    kinds.value = [];
+    listError.value = e instanceof Error ? e.message : String(e);
+  }
+}
+onMounted(loadKinds);
+// another kind: its list
+watch(() => props.row?.agent, loadKinds);
+const kindModels = computed(() => (kinds.value ? kinds.value.find((k) => k.id === agentOf(props.row)) : undefined));
+const modelChoices = computed(() => (kinds.value === null ? null : (kindModels.value?.models ?? [])));
+const listReason = computed(() => listError.value ?? (kindModels.value && !kindModels.value.catalogAvailable ? (kindModels.value.catalogReason ?? "モデルの一覧を用意できません") : kinds.value && !kindModels.value ? "このエージェントの一覧がありません" : null));
 const when = ref<"now" | "next">("next");
 const busy = ref(false);
 const error = ref<string | null>(null);
@@ -22,9 +41,9 @@ const confirming = ref<null | { model: string | null }>(null);
 const supported = computed(() => current.value !== undefined);
 const running = computed(() => !!props.row && !props.row.sleeping && (props.row.state === "connected" || props.row.state === "starting"));
 const working = computed(() => props.row?.activity === "working");
-const next = computed<string | null>(() => input.value.trim() || null);
+const next = computed<string | null>(() => input.value || null);
 const changed = computed(() => next.value !== (current.value ?? null));
-const help = computed(() => `${agentName(props.row)} の model の名前。空 = 既定（${modelDefaultNote(agentOf(props.row))}）。${modelExample(agentOf(props.row), props.row?.capabilities?.modelExample)}`);
+const help = computed(() => `${agentName(props.row)} のモデルを一覧から選ぶ。「既定に戻す」= 既定（${modelDefaultNote(agentOf(props.row))}）`);
 /** The model the launch really uses now (W38; absent on an older center). */
 const effective = ref<string | null | undefined>(props.row?.effectiveModel);
 // follow the row (the list is read again after a save or by another client)
@@ -35,9 +54,9 @@ watch(() => props.row?.effectiveModel, (v) => {
 // What the user is typing (input differs from the shown "current") is kept.
 watch(() => props.row?.model, (v) => {
   if (v === current.value) return;
-  const typing = input.value.trim() !== (current.value ?? "");
+  const typing = (input.value ?? null) !== (current.value ?? null);
   current.value = v;
-  if (!typing) input.value = v ?? "";
+  if (!typing) input.value = v ?? null;
 });
 /**
  * W38: why "now" cannot re-launch, as far as the row tells (the center checks the same before re-launching, like a resession:
@@ -70,7 +89,7 @@ async function send(model: string | null, force = false) {
   try {
     const r = await sessionSetModel(props.name, model, restart, restart && working.value && force);
     current.value = r.model;
-    input.value = r.model ?? "";
+    input.value = r.model ?? null;
     // the center tells the launch's model (R20). An older one does not: back to the session's own or plain "default"
     effective.value = r.effectiveModel !== undefined ? r.effectiveModel : r.model;
     done.value = restart && r.modelRestarted === false
@@ -91,9 +110,18 @@ async function send(model: string | null, force = false) {
 
 <template>
   <div class="border-cork-border flex flex-col gap-2 rounded border p-2" data-testid="settings-model">
-    <UFormField label="model" :help="supported ? help : 'この center は session ごとの model に対応していない（center の更新が要る）'">
+    <UFormField label="モデル" :help="supported ? help : 'この center は session ごとの model に対応していない（center の更新が要る）'">
       <div class="flex flex-wrap items-center gap-2">
-        <UInput v-model="input" class="min-w-0 flex-1" placeholder="既定" :disabled="!supported || disabled || busy" data-testid="settings-model-input" />
+        <div class="min-w-0 flex-1">
+          <AgentModelSelect
+            v-model="input"
+            :models="modelChoices"
+            :unavailable-reason="listReason"
+            :loading="kinds === undefined"
+            :disabled="!supported || disabled || busy"
+            testid="settings-model-input"
+          />
+        </div>
         <UButton
           label="model を保存"
           size="sm"
