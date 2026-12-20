@@ -68,6 +68,21 @@ RunErrorCode = auth_missing | permission_denied | unsupported_platform | executa
 
 ## 会話の操作と許可
 
+### 発言・割り込み・起動（interactive）
+
+- interactive の `start` は発言を受けない（`input` は空。空でなければ `invalid_request`）。最初の発言も `send` で送る。起動が済んだ事（ready）は最初の `status: idle` で知らせる。それまでに `send` が呼ばれたら plugin が待たせる。
+- `send(input)` は `SendReceipt = { accepted: true; queued: boolean; ref?: Record<string,string> } | { accepted: false; code; reason }` を返す。plugin が相手に渡せた所（Codex は turn/start の成功、JAI は run の始まり、Claude は行を書けた所）で accepted を返す。待つ上限は plugin が持ち、越えたら `accepted:false`。`queued` = 今の turn の後ろに積まれた / 割り込みで入った。`ref` は provider の側の id（Claude の `uuid`、Codex の `thread`）で、host が sent-log に残す。形の違う返りは包みが `plugin_error` にする。
+- `StatusBody.cause: "output"` = 発言が無いのに相手が自分で始めた turn。付けるのは plugin。
+- `interrupt()` は止める turn が無い時、`AgentRuntimeError("not_running")`。
+- `ApprovalRequest.askId` は相手の側の id を元にした一意な値で、host はそれをそのまま問いの id に使う。`description` は問いの説明（任意）。allow の `remember` は今後も許可（今の ask-broker は来た suggestions を丸ごと返すので、選んだ案を返す `updatedPermissions` は足さない）。
+- `ProbeResult` の available の `catalog?: ModelCatalog | null` は実行時に変わる一覧。在れば manifest の一覧より優先。包みが #4 の検証（`validateCatalog`）を通し、通らない物は捨てて warn。
+
+### plugin の責任（包みは代行しない）
+
+- 必ず `run_end` を 1 回出す。`close` の後に何も出さない。
+- 終わる時に、終わりの知らせの来ていない task（notification）・tool_call（tool_result）を閉じる。
+- 問いの signal の abort（下）。
+
 - handle: `send`・`interrupt`・`setModel(value | null)`・`close`。`setModel` が使えない plugin は `AgentRuntimeError("unsupported_operation")`。
 - 許可の問いは deps の `approval(req)`: `{ askId, toolName, input, mode, signal }` を渡し、`{ decision: "allow" | "deny", reason? }` を返す。signal は問いの取り消し。**run の終了（close・abort・終端）で、plugin が待っている問いの signal を abort する。これは plugin の責任**（問いを出すのは plugin なので包みは代行できない。abort した後は待ち続けない）。契約 test が守る。**host に届くのは `mode === "interactive"` の問いだけ**。worker・未知・無指定の問いは registry の包みが host に届けず deny する（自動許可しない）。
 

@@ -1,7 +1,7 @@
 import { AgentRuntimeError, wrapPluginError, type RunErrorCode } from "./errors.ts";
-import type { AgentHandle, AgentInstance, AgentLogger, RunHooks, RunInput, RunMode } from "./contract.ts";
+import type { AgentHandle, AgentInstance, AgentLogger, ProbeResult, RunHooks, RunInput, RunMode, SendReceipt } from "./contract.ts";
 import type { RunEnd, RuntimeEvent } from "./events.ts";
-import type { AgentManifest } from "./manifest.ts";
+import { validateCatalog, type AgentManifest } from "./manifest.ts";
 import { findUnsupportedKeyword, validateAgainstSchema } from "./schema.ts";
 
 export type GuardOptions = {
@@ -77,6 +77,17 @@ function normalizeEnd(ev: RunEnd, opts: GuardOptions, startedAt: number): RunEnd
   if (r.outcome === "error" && !r.error) r.error = { code: "provider_error", message: "error without detail" };
   if (r.outcome !== "error") delete r.error;
   return { kind: "run_end", result: r };
+}
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
+/** 受け取りの形を確かめる。形の違う物は plugin_error（黙って accepted にしない）。 */
+function normalizeReceipt(r: unknown, agentId?: string): SendReceipt {
+  if (isObj(r) && r.accepted === true && typeof r.queued === "boolean") {
+    const ref = isObj(r.ref) && Object.values(r.ref).every((v) => typeof v === "string") ? (r.ref as Record<string, string>) : undefined;
+    return ref ? { accepted: true, queued: r.queued, ref } : { accepted: true, queued: r.queued };
+  }
+  if (isObj(r) && r.accepted === false && typeof r.code === "string" && typeof r.reason === "string") return { accepted: false, code: r.code as RunErrorCode, reason: r.reason };
+  throw new AgentRuntimeError("plugin_error", "send returned an invalid receipt", agentId);
 }
 
 /**
@@ -181,11 +192,13 @@ export function guardHandle(inner: AgentHandle, signal: AbortSignal, opts: Guard
 
   const wrap = <T>(what: string, f: () => Promise<T>): Promise<T> => Promise.resolve().then(f).catch((e) => { throw wrapPluginError(e, what, opts.agentId); });
   return {
+    get capabilities() { return inner.capabilities; },
     events,
-    async send(input: RunInput) {
+    async send(input: RunInput): Promise<SendReceipt> {
       if (ended) throw new AgentRuntimeError("run_closed", "run already ended", opts.agentId);
       if (mode === "worker") throw new AgentRuntimeError("unsupported_mode", "worker run takes input only at start", opts.agentId);
-      await wrap("send", () => inner.send(input));
+      const r = await wrap("send", () => inner.send(input));
+      return normalizeReceipt(r, opts.agentId);
     },
     async interrupt() {
       if (ended) return;
@@ -195,6 +208,11 @@ export function guardHandle(inner: AgentHandle, signal: AbortSignal, opts: Guard
       if (ended) throw new AgentRuntimeError("run_closed", "run already ended", opts.agentId);
       if (typeof inner.setModel !== "function") throw new AgentRuntimeError("unsupported_operation", "setModel is not supported", opts.agentId);
       await wrap("setModel", () => inner.setModel(modelValue));
+    },
+    async setPermissionMode(mode: string) {
+      if (ended) throw new AgentRuntimeError("run_closed", "run already ended", opts.agentId);
+      if (typeof inner.setPermissionMode !== "function") throw new AgentRuntimeError("unsupported_operation", "setPermissionMode is not supported", opts.agentId);
+      await wrap("setPermissionMode", () => inner.setPermissionMode(mode));
     },
     async close() {
       finish(cancelled("closed"));
@@ -207,13 +225,19 @@ export function guardInstance(manifest: AgentManifest, inst: AgentInstance, defa
   const id = manifest.id;
   return {
     probe: async (host) => {
-      try { return await inst.probe(host); } catch (e) { throw wrapPluginError(e, "probe", id); }
+      let r: ProbeResult;
+      try { r = await inst.probe(host); } catch (e) { throw wrapPluginError(e, "probe", id); }
+      if (r && r.available === true && r.catalog) {
+        try { return { ...r, catalog: validateCatalog(r.catalog) }; } catch (e) { try { logger?.warn("probe catalog is invalid (dropped)", { agentId: id, error: codeOf(e) }); } catch { /* 無視 */ } const { catalog: _drop, ...rest } = r; return rest; }
+      }
+      return r;
     },
     start(request, signal) {
       const caps = manifest.capabilities;
       if (request.mode !== "interactive" && request.mode !== "worker") throw new AgentRuntimeError("invalid_request", `unknown mode: ${String(request.mode)}`, id);
       if (request.mode === "interactive" && !caps.interactive) throw new AgentRuntimeError("unsupported_mode", `${id} is not interactive`, id);
       if (request.mode === "worker" && !caps.worker) throw new AgentRuntimeError("unsupported_mode", `${id} has no worker mode`, id);
+      if (request.mode === "interactive" && (request.input?.text !== "" || request.input?.attachments?.length)) throw new AgentRuntimeError("invalid_request", "interactive start takes no input (send it after start)", id);
       if (request.resumeRef && !caps.resume) throw new AgentRuntimeError("invalid_request", `${id} cannot resume`, id);
       if (request.outputSchema !== undefined) {
         const bad = findUnsupportedKeyword(request.outputSchema);
