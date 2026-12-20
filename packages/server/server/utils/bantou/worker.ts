@@ -276,6 +276,8 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
         const chk = deps.agents.check(plug, kind === "launch" ? input.modelId : undefined, { requireModel: kind === "launch" && plug !== "claude" });
         if (!chk.ok) {
           log(`plugin の launch / reply を断る: worker_id=${input.workerId} plugin=${plug} kind=${kind}`);
+          // 失敗の知らせも他の経路と同じく、server の停止の待ち（settling）に入れる
+          beginSettle();
           if (!aborted) await send({ status: "failed", content: `worker を起こさなかった: ${chk.message}` });
           return;
         }

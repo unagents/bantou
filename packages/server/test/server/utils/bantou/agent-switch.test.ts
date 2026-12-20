@@ -32,13 +32,16 @@ async function rig(allowed: string[], env: Record<string, string> = {}) {
   const host = createAgentHost({ config, log: () => {}, registry: withFakeClaude(registry, { run: async (o) => { claudeRuns.push(o); return { ok: false, detail: "fake", timedOut: false, signal: null, sessionMissing: false, durationMs: 1 } as never; } }, config) });
   await host.start();
   const sent: Array<CapMessage | CapReport> = [];
+  const settling = new Set<Promise<void>>();
+  const settlingAtSend: number[] = [];
   const deps: WorkerDeps = {
     config,
     agents: host,
     mcpUrl: () => "http://127.0.0.1:1/mcp",
-    sendToCap: async (_to, b) => { sent.push(b); },
+    sendToCap: async (_to, b) => { settlingAtSend.push(settling.size); sent.push(b); },
     makeTracker: () => ({ touch() {}, refresh() {}, setWaiting() {}, close() {} }),
     log: () => {},
+    settling,
   };
   const input = (over: Partial<WorkerRunInput> = {}): WorkerRunInput => ({
     workerId: "w-sw1", dir: join(ws, "cap-main", "w-sw1"), parentId: "cap-main", ws: "ws://127.0.0.1:1/c",
@@ -47,7 +50,7 @@ async function rig(allowed: string[], env: Record<string, string> = {}) {
   const run = async (i: WorkerRunInput, kind: "launch" | "reply" = "launch") => {
     await new Promise<void>((r) => void createWorkerJob(deps, i, kind, r).start());
   };
-  return { ws, host, sent, claudeRuns, input, run, done: async () => { host.stop(); dropStateStore(ws); await rm(ws, { recursive: true, force: true }); } };
+  return { ws, host, sent, settlingAtSend, claudeRuns, input, run, done: async () => { host.stop(); dropStateStore(ws); await rm(ws, { recursive: true, force: true }); } };
 }
 
 test("許可した codex の launch: 結果は 1 回、state に plugin・model・provider の会話の id、reply は同じ thread を再開する", async () => {
@@ -141,4 +144,16 @@ test("結果の理由: 短い日本語で、token・path を含まない", () =>
   }
   assert.deepEqual(interpretAgentResult({ outcome: "ok", structuredOutput: { lastType: "report", status: "success", content: "x" } }, "s"), { status: "success", content: "x" });
   assert.equal((interpretAgentResult({ outcome: "ok", finalText: "x" }, "s") as CapReport).status, "failed");
+});
+
+test("plugin の依頼を断る失敗の知らせは、server の停止の待ち（settling）に入った状態で送る。終われば外れる", async () => {
+  const r = await rig(["claude"]); // codex は許可しない = 断る
+  try {
+    await r.run(r.input({ pluginId: "codex", modelId: "m1" }));
+    assert.equal(r.sent.length, 1);
+    assert.equal((r.sent[0] as CapReport).status, "failed");
+    assert.deepEqual(r.settlingAtSend, [1]);
+  } finally {
+    await r.done();
+  }
 });
