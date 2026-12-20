@@ -4,36 +4,14 @@
  */
 import { capSessionName } from "../../session-name.js";
 import { BANTOU_SERVER_KEY, MEMORY_SERVER_KEY, MESSENGER_SERVER_KEY, MESSENGER_VERSION } from "../../wrapper.js";
-import { CLAUDE_WORDING } from "./wording.js";
 import type { McpServerDef, SecretAlloc } from "../../mcp-server-def.js";
 
-const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+export { claudeEnvRef, claudeAllowRule, claudeDenyRule } from "@agent-hand/bantou-agent-bridge/plugins/claude/mcp";
+import { claudeAllowRule } from "@agent-hand/bantou-agent-bridge/plugins/claude/mcp";
+import { toClaudeEntry as toEntry } from "@agent-hand/bantou-agent-bridge/plugins/claude/mcp";
 
-/** 環境変数の参照の書き方（claude が起動時に展開する）。 */
-export const claudeEnvRef = (name: string): string => "${" + name + "}";
-
-/** server の全 tool の許可の規則（permissions.allow）。 */
-export const claudeAllowRule = (server: string): string => CLAUDE_WORDING.tool(server, "*");
-
-/** server の tool 1 つ（末尾が * の名前は前方一致）の拒否の規則（permissions.deny）。 */
-export const claudeDenyRule = (server: string, tool: string): string => CLAUDE_WORDING.tool(server, tool.endsWith("*") ? tool.slice(0, -1) + "*" : tool);
-
-/**
- * claude の `--mcp-config` に載せる形。書いた項目はそのまま。ただし headers と env の値は、`${…}` を含まない物だけ
- * session の claude の env の変数（alloc）へ移し、`${変数}` の参照を書く（claude が起動時に展開するので、server へ届く値は書いた値と同じ。
- * argv（ps）・status・log に値を出さないため）。`${…}` を含む値は利用者が環境変数を指したものなので、そのまま渡す。
- */
-export function toClaudeEntry(def: McpServerDef, alloc: SecretAlloc): McpServerDef {
-  const out: McpServerDef = structuredClone(def);
-  for (const key of ["headers", "env"] as const) {
-    const m = out[key];
-    if (!isRec(m)) continue;
-    const next: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(m)) next[k] = typeof v === "string" && v !== "" && !v.includes("${") ? claudeEnvRef(alloc.put(v)) : v;
-    out[key] = next;
-  }
-  return out;
-}
+/** claude の `--mcp-config` に載せる形（headers・env の秘密を `${変数}` へ移す。本体は plugin の toClaudeEntry）。 */
+export const toClaudeEntry = (def: McpServerDef, alloc: SecretAlloc): McpServerDef => toEntry(def, alloc);
 
 /**
  * --mcp-config に渡す JSON 文字列。

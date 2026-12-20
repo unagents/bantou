@@ -78,7 +78,7 @@ export interface ConversationSupervisorOptions {
 export interface ConversationSupervisor {
   start(): Promise<SupervisorStartResult>;
   /** 発言を送る（user の JSON 行）。center が user_message の event を hub に入れる。 */
-  send(text: string, from?: ClientRef, attachments?: readonly UserAttachment[]): boolean;
+  send(text: string, from?: ClientRef, attachments?: readonly UserAttachment[]): Promise<boolean>;
   interrupt(): Promise<ControlResult>;
   setModel(model: string): Promise<ControlResult>;
   setPermissionMode(mode: string): Promise<ControlResult>;
@@ -365,7 +365,7 @@ export function createConversationSupervisor(o: ConversationSupervisorOptions): 
       return { ok: true };
     },
     send(text, from = CENTER, attachments = []) {
-      return sendUser(text, from, attachments);
+      return Promise.resolve(sendUser(text, from, attachments)); // 同期で書くので、続けて 2 回送っても順は入れ替わらない
     },
     interrupt: () => control("interrupt"),
     setModel: (model) => control("set_model", { model }),

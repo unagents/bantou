@@ -154,7 +154,7 @@ test("偽の claude: peer の turn で user_message（from peer）・busy → re
 test("偽の claude: center の発言の echo は二重にならず、command_lifecycle は notice にならない", async () => {
   const t = setup({ FAKE_ECHO: "1" });
   assert.deepEqual(await t.s.start(), { ok: true });
-  assert.equal(t.s.send("hello"), true);
+  assert.equal(await t.s.send("hello"), true);
   await until(() => t.published.some((e) => e.type === "turn-ended"));
   await new Promise((r) => setTimeout(r, 50));
   const um = t.events.filter((e) => e.kind === "user_message");
