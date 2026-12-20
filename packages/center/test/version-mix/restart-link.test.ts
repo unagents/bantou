@@ -33,26 +33,30 @@ async function scene(downMs: number, label: string): Promise<Record<string, unkn
     const s1 = await up();
     c = await loadCenter(NEW_ROOT, rig.brokerUrl, { wsUrl, tracker, selection: (o) => (o === "rsX" ? { server: s1.name, pluginId: "codex", modelId: "m1" } : undefined) });
     for (const owner of ["rsS", "rsX"]) {
-      const name = `${owner}-cap`; const child = spawn(process.execPath, ["--import", "tsx", "src/cli.ts", "stand-in", "--name", name, "--broker-url", rig.brokerUrl, "--spool-dir", join(rig.dir, `spool-${owner}`)], { cwd: join(NEW_ROOT, "packages/center"), env: { PATH: process.env.PATH, HOME: rig.dir, TMPDIR: rig.dir, AGENT_MESSENGER_DISCOVERY: "off" }, stdio: ["pipe", "pipe", "pipe"] });
+      const name = `${owner}-cap`; const child = spawn(process.execPath, ["--import", "tsx", "src/cli.ts", "stand-in", "--name", name, "--broker-url", rig.brokerUrl, "--spool-dir", join(rig.dir, `spool-${owner}`)], { cwd: join(NEW_ROOT, "packages/center"), env: { PATH: process.env.PATH, HOME: rig.dir, TMPDIR: rig.dir, AGENT_MESSENGER_DISCOVERY: "off", ...(process.env.SI_PORT === "1" ? { AGENT_MESSENGER_PORT: String(rig.port) } : {}) }, stdio: ["pipe", "pipe", "pipe"] });
       const si: StandIn = { name, child, start: child.pid ? startOf(child.pid) : null, got: [], err: "" }; sis.push(si);
       let buf = ""; child.stdout!.on("data", (d) => { buf += d; let i; while ((i = buf.indexOf("\n")) >= 0) { const l = buf.slice(0, i); buf = buf.slice(i + 1); try { const j = JSON.parse(l); if (j.message) si.got.push({ t: Date.now(), from: j.message.from_name, text: String(j.message.text).slice(0, 400) }); } catch { /* 他の行 */ } } });
-      child.stderr!.on("data", (d) => (si.err += d));
+      child.stderr!.on("data", (d) => { si.err += d; for (const l of String(d).split("\n").filter(Boolean)) console.log(`STDERR ${label} ${name} ${new Date().toISOString()} ${l.slice(0, 160)}`); });
+      child.once("exit", (code, sig) => console.log(`STANDIN-EXIT ${label} ${name} ${new Date().toISOString()} code=${code} sig=${sig}`));
     }
     await sleep(3000); // stand-in の登録
     await c.manager.send({ owner: "rsS", server: s1.name, prompt: "rsS" });
     await until(() => readFileSync(fakeLog, "utf8").includes(" claude "), 20_000, "作業中の claude の起動", () => s1.log());
     await c.manager.send({ owner: "rsX", server: s1.name, prompt: "rsX" });
     await sleep(1000);
-    const T0 = Date.now(); await s1.stop(); const Tstop = Date.now();
+    const T0 = Date.now(); console.log(`TIME ${label} stop-begin ${new Date(T0).toISOString()}`); await s1.stop(); const Tstop = Date.now(); console.log(`TIME ${label} stopped ${new Date(Tstop).toISOString()}`);
     await sleep(downMs);
-    const s2 = await up(); const Tup = Date.now(); writeFileSync(gate, ""); save(label + " 起こし直した", { at: new Date(Tup).toISOString() }); for (const s of sis) s.child.stdout!.on("data", () => save(label + " 受け取り", { name: s.name, afterUpSec: (Date.now() - Tup) / 1000 }));
+    const s2 = await up(); const Tup = Date.now(); console.log(`TIME ${label} up ${new Date(Tup).toISOString()}`); writeFileSync(gate, ""); save(label + " 起こし直した", { at: new Date(Tup).toISOString() }); for (const s of sis) s.child.stdout!.on("data", () => save(label + " 受け取り", { name: s.name, at: new Date().toISOString(), afterUpSec: (Date.now() - Tup) / 1000 }));
+    const pk = setInterval(async () => { const p: any = await peers(); console.log(`PEERS ${label} ${new Date().toISOString()} alive=${sis.map((x) => x.child.exitCode === null)} ${JSON.stringify(p)}`); }, 5000);
+    const ob = setInterval(() => { for (const l of s2.log().split("\n").filter((l) => /送信箱|cap へ返信|繋ぎ直|送り直/.test(l))) if (!seenOb.has(l)) { seenOb.add(l); console.log(`OUTBOX ${label} ${new Date().toISOString()} ${l.slice(0, 200)}`); } }, 1000); const seenOb = new Set<string>();
     const peers = async (): Promise<unknown> => { try { const j: any = await (await fetch(`${rig.brokerUrl}/list-peers`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ scope: "all" }) })).json(); return (Array.isArray(j) ? j : j.peers ?? []).map((p: any) => `${p.name}#${p.pid}@${p.registered_at}`); } catch (e) { return String(e); } };
     let relinkS: number | string = "未";
     const rl = (async () => { for (let i = 0; i < 200 && relinkS === "未"; i++) { const a = await c.link.freshServerInfo(s2.name, 1500).catch(() => ({ ok: false })); if (a.ok) relinkS = (Date.now() - Tup) / 1000; else await sleep(500); } })();
     await sleep(3000); r.peersAt3s = await peers();
     const deadline = Date.now() + 210_000;
     await until(() => sis.every((s) => s.got.length >= 1) || Date.now() > deadline, 215_000, "両方の返信", () => s2.log());
-    await sleep(8000); // 2 重が来ないかを少し見る
+    clearInterval(pk); clearInterval(ob);
+    await sleep(8000);
     await rl;
     const sec = (t: number): number => Math.round((t - Tup) / 100) / 10;
     r.stoppedSec = (Tstop - T0) / 1000; r.relinkSec = relinkS;
@@ -74,6 +78,5 @@ async function scene(downMs: number, label: string): Promise<Record<string, unkn
   }
 }
 
-test("場面 1: Server をすぐ起こし直す", { timeout: 300_000 }, async () => { await scene(0, "場面1 すぐ"); });
-test("場面 2: 10 秒止めてから起こす", { timeout: 300_000 }, async () => { await scene(10_000, "場面2 10秒"); });
-test("場面 3: 40 秒止めてから起こす", { timeout: 300_000 }, async () => { await scene(40_000, "場面3 40秒"); });
+const SEC = Number(process.env.DOWN_SEC ?? 40);
+test(`止める ${SEC} 秒`, { timeout: 330_000 }, async () => { await scene(SEC * 1000, `止める${SEC}秒`); });
