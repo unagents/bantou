@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it } from "node:test";
 import { createRegistry, type RunEnd, type RunRequest, type RuntimeEvent } from "@agent-hand/bantou-agent-runtime";
-import { baseRequest, runContractSuite } from "@agent-hand/bantou-agent-runtime/testing";
-import { dummyCli, testDeps } from "@agent-hand/bantou-agent-runtime/testing";
+import { baseRequest } from "@agent-hand/bantou-agent-runtime/testing";
+import { testDeps } from "@agent-hand/bantou-agent-runtime/testing";
 import { createCodexPlugin, withCodexModelList } from "../../src/codex/index.js";
 
 const FAKE = fileURLToPath(new URL("./fixtures/fake-codex-worker.mjs", import.meta.url));
@@ -147,11 +147,6 @@ describe("codex worker run", () => {
     for await (const e of h.events) evs.push(e);
     assert.equal((evs.at(-1) as RunEnd).result.error?.code, "executable_missing");
   });
-  it("interactive is unsupported_mode for now", () => {
-    const p = plugin();
-    const a = createRegistry([p]).create("codex", testDeps());
-    assert.throws(() => a.start(baseRequest(p, { mode: "interactive" }), new AbortController().signal), { code: "unsupported_mode" });
-  });
   it("probe: ok with fixed path, executable_missing from resolver, unsupported_platform", async () => {
     const a = createRegistry([plugin()]).create("codex", testDeps());
     assert.equal((await a.probe({ platform: "linux", env: {} })).available, true);
@@ -202,19 +197,6 @@ describe("codex model/list", () => {
     await new Promise((x) => setTimeout(x, 100));
     assert.equal(alive(Number(readFileSync(pid, "utf8"))), false);
   });
-});
-
-// interactive は次の回（./interactive）。それまで契約 test の対話の項目は、ダミーの instance に回して通す（worker の項目は codex 自身）。
-runContractSuite("codex (fake app-server; interactive delegated to a dummy until ./interactive exists)", () => {
-  const real = plugin();
-  const dummy = dummyCli();
-  return {
-    manifest: real.manifest,
-    create: (deps) => {
-      const r = real.create(deps), d = dummy.create(deps);
-      return { probe: (h) => r.probe(h), start: (req, sig) => (req.mode === "interactive" ? d.start(req, sig) : r.start(req, sig)) };
-    },
-  };
 });
 
 process.on("exit", () => { if (existsSync(tmp)) rmSync(tmp, { recursive: true, force: true }); });

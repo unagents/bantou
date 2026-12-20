@@ -1,10 +1,17 @@
-/** codex の契約の plugin。manifest の catalog は呼ぶ側が渡す（固定の物。値をここに写さない）。 */
-import { AgentRuntimeError, type AgentDeps, type AgentInstance, type AgentPlugin, type ModelCatalog, type ProbeHost, type ProbeResult } from "@agent-hand/bantou-agent-runtime";
+/**
+ * codex の契約の plugin（worker は ./run、interactive は ./interactive）。
+ * catalog の既定は固定の `codexCatalog`。model/list を足した物は `codexCatalogWithModelList` で作って `catalog` に渡す（呼ぶのは Center / Server の側）。
+ */
+import { extendCatalogFromModelList, type AgentDeps, type AgentInstance, type AgentPlugin, type ExtendedCatalog, type ModelCatalog, type ModelListLogger, type ProbeHost, type ProbeResult } from "@agent-hand/bantou-agent-runtime";
+import { codexCatalog } from "./catalog.js";
+import { startInteractive } from "./interactive.js";
+import { withCodexModelList, type ModelListConnect } from "./model-list.js";
 import { defaultCodexResolveDeps, resolveCodex, type CodexResolve } from "./path.js";
 import { startCodexWorker } from "./run.js";
 
 export type CodexPluginOptions = {
-  catalog: ModelCatalog;
+  /** manifest の catalog（既定: 固定の codexCatalog。null = 一覧なし） */
+  catalog?: ModelCatalog | null;
   /** 実行 file の探し方（既定: resolveCodex）。test が差し替える */
   resolve?: (host: ProbeHost) => Promise<CodexResolve>;
   /** 実行 file を固定する（test では node と偽の script） */
@@ -13,15 +20,15 @@ export type CodexPluginOptions = {
   rpcTimeoutMs?: number;
 };
 
-export function createCodexPlugin(opts: CodexPluginOptions): AgentPlugin {
+export function createCodexPlugin(opts: CodexPluginOptions = {}): AgentPlugin {
   return {
     manifest: {
       schemaVersion: 1,
       id: "codex",
       label: "Codex",
       transport: "cli",
-      capabilities: { interactive: true, worker: true, resume: true, interrupt: true, approval: false, usage: true },
-      catalog: opts.catalog,
+      capabilities: { interactive: true, worker: true, resume: true, interrupt: true, approval: true, usage: true },
+      catalog: opts.catalog === undefined ? codexCatalog : opts.catalog,
     },
     create(deps: AgentDeps): AgentInstance {
       let resolvedPath: string | undefined;
@@ -30,31 +37,45 @@ export function createCodexPlugin(opts: CodexPluginOptions): AgentPlugin {
         async probe(host): Promise<ProbeResult> {
           if (host.platform === "win32") return { available: false, code: "unsupported_platform", reason: "codex の worker は windows 未対応" };
           if (opts.codexPath && !opts.resolve) return { available: true };
-          let r: CodexResolve;
           try {
-            r = opts.resolve
+            if (deps.resolveExecutable && !opts.resolve) {
+              // host が実行 file の場所を決める（在れば使う。null は見つからない）
+              const p = await deps.resolveExecutable("codex");
+              if (!p) return { available: false, code: "executable_missing", reason: "codex が見つからない" };
+              resolvedPath = p;
+              return { available: true };
+            }
+            const r = opts.resolve
               ? await opts.resolve(host)
               : await resolveCodex(undefined, log, { ...defaultCodexResolveDeps(), env: host.env as NodeJS.ProcessEnv });
+            if (!r.ok) return { available: false, code: "executable_missing", reason: r.reason };
+            resolvedPath = r.path;
+            return r.version ? { available: true, version: r.version } : { available: true };
           } catch (e) {
             return { available: false, code: "executable_missing", reason: e instanceof Error ? e.message : "probe が失敗した" };
           }
-          if (!r.ok) return { available: false, code: "executable_missing", reason: r.reason };
-          resolvedPath = r.path;
-          return { available: true, version: r.version };
         },
         start(request, signal) {
-          if (request.mode === "interactive") {
-            // 対話は次の回（./interactive の startInteractive）。まだ無い
-            throw new AgentRuntimeError("unsupported_mode", "codex interactive is not implemented yet", "codex");
-          }
-          return startCodexWorker(request, signal, {
-            codexPath: opts.codexPath ?? resolvedPath ?? "codex",
-            prefixArgs: opts.prefixArgs,
-            rpcTimeoutMs: opts.rpcTimeoutMs,
-            log,
-          });
+          const base = { codexPath: opts.codexPath ?? resolvedPath ?? "codex", prefixArgs: opts.prefixArgs, rpcTimeoutMs: opts.rpcTimeoutMs, log };
+          if (request.mode === "interactive") return startInteractive({ ...base, approval: deps.approval }, request, signal);
+          return startCodexWorker(request, signal, base);
         },
       };
     },
   };
+}
+
+/**
+ * 固定の catalog に app-server の model/list の結果を足す（1 回の接続。終わったら app-server を止める）。
+ * どの失敗でも固定の一覧は残る（`extraError` に理由）。例外は出さない。呼ぶのは Center / Server の側。
+ */
+export async function codexCatalogWithModelList(
+  connect: ModelListConnect,
+  opts: { fixed?: ModelCatalog; logger?: ModelListLogger; limit?: number; maxPages?: number; timeoutMs?: number; signal?: AbortSignal } = {},
+): Promise<ExtendedCatalog> {
+  const fixed = opts.fixed ?? codexCatalog;
+  const r = await withCodexModelList(connect, (call) => extendCatalogFromModelList(fixed, (params, signal) => call(params), opts));
+  if (r.ok) return r.value;
+  opts.logger?.warn(`model/list: using fixed catalog only (${r.code}: ${r.message})`);
+  return { catalog: fixed, extraError: { code: r.code === "method_not_found" ? "method_not_found" : r.code === "timeout" ? "timeout" : "failed", message: r.message } };
 }
