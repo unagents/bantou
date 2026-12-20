@@ -13,6 +13,8 @@
     "./model-list": "./src/model-list.ts",
     "./events": "./src/events.ts",
     "./process": "./src/process/index.ts",
+    "./executable": "./src/executable/index.ts",
+    "./normalize": "./src/normalize.ts",
     "./testing": "./src/testing/index.ts"
   },
   "scripts": {
