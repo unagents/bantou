@@ -6,7 +6,8 @@ import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { validateCatalog } from "@agent-hand/bantou-agent-runtime/manifest";
 
 const REPO = join(fileURLToPath(import.meta.url), "..", "..", "..", "..");
 const SCRIPT = join(REPO, "scripts", "jai-sdk.mjs");
@@ -156,4 +157,27 @@ test("成果物の検査: 清潔な物は通り、addon・module の path・SDK 
   assert.equal(check(["--no-sdk", tgz]).status, 1);
   assert.equal(check(["--no-sdk", join(tmp, "g", "nope")]).status, 1);
   assert.equal(readdirSync(tmp).filter((n) => n.startsWith(".check-no-jai-sdk-")).length, 0, "作業 dir を残さない");
+});
+
+const SYNTH = { schemaVersion: 1, recommendedModelId: "synthetic-fixture-a", models: [{ id: "synthetic-fixture-a", label: "Synthetic A", value: "synthetic-fixture-value-a" }] };
+test("jai-sdk.mjs の validateCatalog は agent-runtime の validateCatalog と同じ入力で同じ判定（一覧を作る検証は 1 つ）", async () => {
+  // @ts-expect-error 単独で動く .mjs（型なし）
+  const { validateCatalog: scriptValidate } = await import(pathToFileURL(SCRIPT).href);
+  const m = SYNTH.models[0];
+  const table: unknown[] = [
+    SYNTH, null, [], "x", {}, { ...SYNTH, schemaVersion: 2 }, { ...SYNTH, models: {} }, { ...SYNTH, models: [] },
+    { ...SYNTH, models: [null] }, { ...SYNTH, recommendedModelId: "nope" }, { ...SYNTH, recommendedModelId: 1 },
+    { ...SYNTH, models: [{ ...m, id: " a" }] }, { ...SYNTH, models: [{ ...m, id: "a b" }] }, { ...SYNTH, models: [{ ...m, id: "" }] },
+    { ...SYNTH, models: [{ ...m, label: "A\nB" }] }, { ...SYNTH, models: [{ ...m, label: " A" }] }, { ...SYNTH, models: [{ ...m, label: "x".repeat(101) }] },
+    { ...SYNTH, models: [{ ...m, value: "v".repeat(201) }] }, { ...SYNTH, models: [{ ...m, value: "-v" }] }, { ...SYNTH, models: [{ ...m, value: 1 }] },
+    { ...SYNTH, models: [m, { ...m, value: "other" }] }, { ...SYNTH, models: [m, { ...m, id: "other" }] },
+    { ...SYNTH, models: [m, { id: "b", label: "B", value: "vb" }] },
+  ];
+  for (const c of table) {
+    let a = "ok", b = "ok";
+    try { validateCatalog(c); } catch { a = "bad"; }
+    try { scriptValidate(c); } catch { b = "bad"; }
+    assert.equal(b, a, JSON.stringify(c).slice(0, 80));
+  }
+  assert.deepEqual(scriptValidate(SYNTH), validateCatalog(SYNTH));
 });

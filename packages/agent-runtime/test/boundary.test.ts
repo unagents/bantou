@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { OWN, browserViolations, depViolations, pkgsDir, specifiers, violations, walk, workspaceNames } from "./boundary-lib.ts";
+import { DYNAMIC_IMPORT_ALLOW, OWN, browserViolations, depViolations, pkgsDir, specifiers, violations, walk, workspaceNames } from "./boundary-lib.ts";
 import { readFileSync } from "node:fs";
 
 const here = join(pkgsDir, "agent-runtime", "test", "x.ts");
@@ -31,6 +31,12 @@ describe("boundary checker catches every way to reach outside", () => {
   for (const [name, src] of cases) it(`rejects: ${name}`, () => assert.ok(violations(src, here, names).length > 0, src));
   it("accepts agent-runtime, agent-plugins, node and external packages", () => {
     assert.deepEqual(violations(`import a from "../src/index.ts"; import b from "../../agent-runtime/src/x.ts"; import c from "node:fs"; import d from "typescript"; import e from "@agent-hand/bantou-agent-runtime"; await import("./y.ts");`, here, names), []);
+  });
+  it("文字列でない動的 import は、許可の表の file だけが持てる", () => {
+    const src = "export const f = (p: string) => import(p);";
+    for (const rel of Object.keys(DYNAMIC_IMPORT_ALLOW)) assert.deepEqual(violations(src, join(pkgsDir, rel), names), [], rel);
+    for (const rel of ["agent-plugins/src/jai/other.ts", "agent-plugins/src/claude/sdk.ts", "agent-runtime/src/sdk.ts", "agent-plugins/test/jai/sdk.ts"]) assert.ok(violations(src, join(pkgsDir, rel), names).length > 0, rel);
+    assert.ok(violations("export const f = (p: string) => require(p);", join(pkgsDir, "agent-plugins/src/jai/sdk.ts"), names).length > 0, "require は許さない");
   });
   it("sees .cts / .tsx / .mjs files as source", () => {
     assert.ok(/\.(cts|tsx)$/.test("a.cts") && /\.(cts|tsx)$/.test("a.tsx"));
