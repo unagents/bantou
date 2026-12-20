@@ -475,6 +475,8 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
     },
     async interrupt() {
       await ready;
+      // 終わった・終わりかけは run_closed（今は channel が閉じて not_sent / exited の失敗）。待機中だけが not_running
+      if (ended || finished || closing || state === "stopped" || state === "failed") throw new AgentRuntimeError("run_closed", "interrupt: run is closed", "claude");
       if (state !== "busy") throw new AgentRuntimeError("not_running", "interrupt: 止める turn が無い", "claude");
       const r = await control("interrupt");
       if (!r.ok) throw controlError(r);

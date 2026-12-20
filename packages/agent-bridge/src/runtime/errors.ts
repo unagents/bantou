@@ -20,6 +20,7 @@ export type AgentRuntimeErrorCode =
   | "unsupported_operation"
   | "run_closed"
   | "not_running"
+  | "turn_starting"
   | "plugin_error";
 
 export class AgentRuntimeError extends Error {

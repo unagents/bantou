@@ -306,6 +306,8 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
   };
   /** 決着していない started（終わる時に ok:false で決着させる） */
   let startPending: Promise<void> | null = null;
+  /** send を受けて、turn/start・steer を出し終えるまでの数 */
+  let sendsInFlight = 0;
   const startedWaiters = new Set<(v: SendStarted) => void>();
 
   const close = (): Promise<void> => (closing ??= finish({ outcome: "cancelled" }));
@@ -327,13 +329,17 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
     })(),
     send(input) {
       if (finishing) return Promise.reject(new AgentRuntimeError("run_closed", "the run is closed"));
+      sendsInFlight++;
       const p = chain.then(() => sendNow(input));
       chain = p.catch(() => {});
+      void p.then(() => { sendsInFlight--; }, () => { sendsInFlight--; });
       return p;
     },
     async interrupt() {
-      if (ended) throw new AgentRuntimeError("run_closed", "the run is closed");
+      if (ended || finishing) throw new AgentRuntimeError("run_closed", "the run is closed");
       const r = await session.interrupt();
+      // 発言を送った後で turn の id がまだ決まっていない（送る途中・turn/start の答え待ち）時は、止める指示が届かない。待機中の not_running と分ける
+      if (!r.ok && r.kind === "not_sent" && (sendsInFlight > 0 || startPending || session.state === "busy")) throw new AgentRuntimeError("turn_starting", "turn is starting; interrupt not delivered");
       if (!r.ok) throw r.kind === "not_sent" ? new AgentRuntimeError("not_running", "no turn to interrupt") : new AgentRuntimeError("plugin_error", r.message ?? "interrupt failed");
     },
     async setModel(modelValue) {

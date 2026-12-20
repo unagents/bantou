@@ -261,6 +261,8 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
         if (e.code === "unsupported_operation") return { ok: false, kind: "unsupported", subtype, message: e.message } as ControlResult;
         // 止める turn が無い interrupt は今まで ok。setModel / setPermissionMode は「送れなかった」（記録は保存済みで次の起動から効く）
         if (e.code === "not_running") return subtype === "interrupt" ? { ok: true, response: {} } : { ok: false, kind: "not_sent", subtype, message: e.message } as ControlResult;
+        // 発言を送った後で turn がまだ始まっていない interrupt は、今まで not_sent（届いていない。resolver は false）
+        if (e.code === "turn_starting") return { ok: false, kind: "not_sent", subtype, message: e.message } as ControlResult;
         // 終わった・終わりかけの子: 今の exited
         if (e.code === "run_closed") return { ok: false, kind: "exited", subtype, message: e.message } as ControlResult;
       }
@@ -409,7 +411,8 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
     send(text, from = CENTER, attachments = []) {
       return sendUser(text, from, attachments);
     },
-    interrupt: () => result("interrupt", () => handle!.interrupt()),
+    // stop を始めた後は、今まで channel が閉じていて not_sent（届かない）。plugin の close より前でも同じにする
+    interrupt: () => (stopping ? Promise.resolve({ ok: false, kind: "not_sent", subtype: "interrupt" } as ControlResult) : result("interrupt", () => handle!.interrupt())),
     setModel: (model) => result("set_model", () => handle!.setModel(model)),
     setPermissionMode: (mode) => result("set_permission_mode", () => handle!.setPermissionMode(mode)),
     stop() {

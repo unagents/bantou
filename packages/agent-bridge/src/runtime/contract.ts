@@ -157,7 +157,7 @@ export type SendReceipt =
  *  - 終わる時に、終わりの知らせの来ていない task・tool_call を閉じる（task は notification、tool_call は tool_result）。
  *  - interactive の start は発言を受けない（input は空。空でなければ invalid_request）。起動が済んだ事は最初の `status: idle` で知らせ、それまでの send は plugin が待たせる。
  *  - 発言が無いのに相手が自分で始めた turn の status には cause: "output" を付ける。
- *  - interrupt は止める turn が無い時、AgentRuntimeError("not_running")。
+ *  - interrupt は止める turn が無い（待機中）時、AgentRuntimeError("not_running")。発言を送った後で turn がまだ始まっていない（turn の id が決まる前）時は "turn_starting"（止める指示は届かない。呼び手は失敗として扱う）。
  */
 export type AgentHandle = {
   readonly capabilities: HandleCapabilities;

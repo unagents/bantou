@@ -167,8 +167,10 @@ RunErrorCode = auth_missing | permission_denied | unsupported_platform | executa
 | 操作 | 契約の code | 切り替え前の返り値 | 写し方（切り替え後） |
 |---|---|---|---|
 | interrupt | 成功 | ok | ok |
-| interrupt（busy でない） | `not_running`（Claude: 止める turn が無い / Codex: `not_sent`） | ok（`false` にしない） | ok |
-| interrupt（終わった・終わりかけ） | `run_closed`（Claude の not_sent・exited・cancelled / Codex の ended） | not_sent / exited の失敗 → resolver は false | `exited` の失敗 → false |
+| interrupt（待機中: 送った発言も走っている turn も無い） | `not_running` | Claude: ok（相手へ送って ok）/ Codex: not_sent → false | ok（決め: 待機中だけ ok） |
+| interrupt（発言を送った後で turn がまだ始まっていない） | `turn_starting`（Codex: 送る途中・turn/start の答え待ち。turn の id が無い。Claude は発言を書いた時点で busy なので無い） | Codex: not_sent → false（届いていない） | `not_sent` → false |
+| interrupt（走っている最中） | 成功 | ok | ok |
+| interrupt（stop を始めた後・終わった） | `run_closed`（center は stop 開始後 plugin を呼ばず not_sent） | not_sent → false | false |
 | setModel | `not_running` | not_sent（記録は保存済み・次の起動から効く） | `not_sent` |
 | setModel | `run_closed` | exited（同上） | `exited`（同上。resolver は not_sent・exited を同じに扱う） |
 | setPermissionMode | `not_running` | not_sent の失敗（OPERATION_FAILED, reason not_sent） | `not_sent` |
