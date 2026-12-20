@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { createChildStdin } from "../../src/runtime/process/index.ts";
-import { stdinPipeOf, waitDeadSync } from "../support/wait-dead.ts";
+import { sendUntilFalse, waitDeadSync } from "../support/wait-dead.ts";
 
 /** 子を起こし、最初の出力（ready）まで待つ。 */
 async function start(code: string) {
@@ -13,8 +13,9 @@ async function start(code: string) {
   const stdin = createChildStdin(child, (c) => broken.push(c));
   const closed = once(child, "close");
   const eof = once(child.stdout!, "end");
-  await once(child.stdout!, "data");
-  const pipe = stdinPipeOf(child.pid!);
+  let out = "";
+  child.stdout!.on("data", (b) => (out += b));
+  while (!out.includes("ready")) await once(child.stdout!, "data");
   const kill = async () => {
     try {
       process.kill(-child.pid!, "SIGKILL");
@@ -23,12 +24,23 @@ async function start(code: string) {
     }
     await closed;
   };
-  /** 子が終わり、口が閉じた事を OS の側で確かめる（子の stdout の EOF + 全 thread の終了 + stdin の読み側を持つ process が無い事）。固定の時間は待たない。 */
+  /** 子が死んだ（stdout の EOF）まで待つ。ここから先は event loop を回さない。 */
   const dead = async () => {
     await eof;
-    waitDeadSync(child.pid!, 5000, pipe);
+    waitDeadSync(child.pid!);
   };
-  return { child, stdin, broken, closed, kill, dead };
+  /**
+   * 子が死んだ後、event loop を回さずに送信を繰り返し、2 秒までに false に替わる事。替わった後は続けて 5 回送っても false のまま。
+   * 始めの何回かが true でもよい（OS が子の入力口を閉じるまでの間。製品の限界）。その間に exit の知らせは届いていない。
+   */
+  const sendAfterDeath = (send: () => boolean = () => stdin.write("x\n")) => {
+    const r = sendUntilFalse(send);
+    for (let i = 0; i < 5; i++) assert.equal(send(), false, `false に替わった後の ${i + 1} 回目`);
+    assert.equal(child.exitCode, null, "exit の知らせはまだ");
+    assert.equal(child.signalCode, null, "exit の知らせはまだ");
+    return r;
+  };
+  return { child, stdin, broken, closed, kill, dead, sendAfterDeath, out: () => out };
 }
 
 const ALIVE = "setInterval(() => {}, 1000)";
@@ -49,9 +61,8 @@ test("child-stdin: 子が stdin だけを閉じた → 最初の write から fa
 test("child-stdin: 子が自分で終わった → exit の知らせの前でも false", async () => {
   const c = await start("setTimeout(() => process.exit(0), 20)");
   await c.dead();
-  const wrote = c.stdin.write("x\n");
+  c.sendAfterDeath();
   await c.closed;
-  assert.equal(wrote, false);
   assert.equal(c.stdin.write("x\n"), false);
 });
 
@@ -59,10 +70,31 @@ test("child-stdin: 子が group ごと殺された → exit の知らせの前�
   const c = await start(ALIVE);
   process.kill(-c.child.pid!, "SIGKILL");
   await c.dead();
-  const wrote = c.stdin.write("x\n");
+  c.sendAfterDeath();
   await c.closed;
-  assert.equal(wrote, false);
   assert.equal(c.stdin.write("x\n"), false);
+});
+
+test("child-stdin: 子の stdin を受け継いだ孫が残る間は true のまま、孫が終われば（口が閉じた後に）false に替わる", async () => {
+  const c = await start(
+    `const g = require("node:child_process").spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: ["inherit", "ignore", "ignore"] }); g.unref(); process.stdout.write("g" + g.pid + "\\n"); setTimeout(() => process.exit(0), 20)`,
+  );
+  const gpid = Number(/g(\d+)/.exec(c.out())![1]);
+  try {
+    await c.dead();
+    // 孫が読み側を持つ間は、子が死んでいても送れる（口はまだ閉じていない）
+    for (let i = 0; i < 5; i++) assert.equal(c.stdin.write("x\n"), true, `孫が残る間の ${i + 1} 回目`);
+    process.kill(gpid, "SIGKILL"); // 孫を合図で終わらせる（固定の時間は待たない）
+    waitDeadSync(gpid); // 孫が生きている間に書き続けると列に溜まるだけなので、死ぬまで書かずに待つ
+    c.sendAfterDeath();
+  } finally {
+    try {
+      process.kill(gpid, "SIGKILL");
+    } catch {
+      /* 終わっている */
+    }
+    await c.closed;
+  }
 });
 
 test("child-stdin: 読まない子に溜めた行は、子が死ねば onBroken で分かり、以後は false（未処理の拒否を残さない）", async () => {

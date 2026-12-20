@@ -1,93 +1,50 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
-
-/** /proc/<pid>/stat の状態の 1 文字。無ければ ""。 */
-function procState(path: string): string {
-  try {
-    return readFileSync(path, "utf8").split(") ")[1]?.[0] ?? "";
-  } catch {
-    return "";
-  }
-}
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 
 /**
- * Linux: leader が Z でも、ほかの thread が残っている間は fd（子の stdin の読み側）は閉じていない
- * （thread を持つ子で、Z を見てすぐ書くと EPIPE にならず書けてしまう）。全 thread が終わるまで「生きている」と見る。
+ * 自分の子が死ぬ（Z・回収済み）まで、event loop を回さずに待つ。待つだけで書かない
+ * （子が生きている間に書き続けると、Node は書き込みを列に溜め、死んだ後も列の後ろで true を返し続けるため）。
+ * 口が閉じたかどうかは見ない: それは sendUntilFalse が製品の答え（false）で確かめる。上限を過ぎたら投げる。
  */
-function aliveOnProc(pid: number): boolean {
-  let tids: string[];
-  try {
-    tids = readdirSync(`/proc/${pid}/task`);
-  } catch {
-    return false; // 回収済み、または thread 一覧がもう無い
-  }
-  return tids.some((tid) => {
-    const s = procState(`/proc/${pid}/task/${tid}/stat`);
-    return s !== "" && s !== "Z" && s !== "X";
-  });
-}
-
-/**
- * 子の stdin（fd 0）の pipe の印（"pipe:[inode]"）。子が生きている間に取る（死んだ後は読めない）。
- * /proc が無い所（macOS）・読めない時は null。
- */
-export function stdinPipeOf(pid: number): string | null {
-  try {
-    const l = readlinkSync(`/proc/${pid}/fd/0`);
-    return l.startsWith("pipe:") ? l : null;
-  } catch {
-    return null;
-  }
-}
-
-/** その pipe の「読み側」を開いている process の pid（親の書き側は O_WRONLY なので数えない）。 */
-function pipeReaders(pipe: string): string[] {
-  const found: string[] = [];
-  let pids: string[];
-  try {
-    pids = readdirSync("/proc").filter((n) => /^\d+$/.test(n));
-  } catch {
-    return found;
-  }
-  for (const p of pids) {
-    let fds: string[];
-    try {
-      fds = readdirSync(`/proc/${p}/fd`);
-    } catch {
-      continue; // 終わった・見えない
-    }
-    for (const fd of fds) {
-      try {
-        if (readlinkSync(`/proc/${p}/fd/${fd}`) !== pipe) continue;
-        const flags = /^flags:\s*(\d+)/m.exec(readFileSync(`/proc/${p}/fdinfo/${fd}`, "utf8"))?.[1];
-        if (flags !== undefined && (parseInt(flags, 8) & 3) === 0) found.push(`${p}`);
-      } catch {
-        /* 閉じた */
-      }
-    }
-  }
-  return found;
-}
-
-/**
- * 自分の子が終わり、その stdin の読み側を持つ process が 1 つも無くなる（= 書けば必ず EPIPE）まで、
- * event loop を回さずに待つ。固定の時間は待たず、上限（ms）を過ぎたら残りを文に出して投げる。
- * stdinPipe: 子が生きている間に stdinPipeOf で取った印。/proc が無い所では子の終わりだけを見る。
- * 「子は死んだが、exit の知らせはまだ受けていない」境目を決まった形で作る為の物。
- */
-export function waitDeadSync(pid: number, ms = 5000, stdinPipe: string | null = null): void {
+export function waitDeadSync(pid: number, ms = 5000): void {
   const end = Date.now() + ms;
   const useProc = existsSync(`/proc/${process.pid}/task`);
+  const nap = new Int32Array(new SharedArrayBuffer(4));
   for (;;) {
     if (useProc) {
-      const threads = aliveOnProc(pid);
-      const readers = threads || !stdinPipe ? [] : pipeReaders(stdinPipe);
-      if (!threads && readers.length === 0) return;
-      if (Date.now() > end) throw new Error(threads ? "子が終わらない（thread が残る）" : `子は終わったが、stdin の読み側を持つ process が残る: pid ${readers.join(",")}（${stdinPipe}）`);
-      continue;
+      let alive = false;
+      try {
+        // leader が Z でも他の thread が残る間は生きている
+        alive = readdirSync(`/proc/${pid}/task`).some((tid) => {
+          try {
+            const s = readFileSync(`/proc/${pid}/task/${tid}/stat`, "utf8").split(") ")[1]?.[0] ?? "";
+            return s !== "" && s !== "Z" && s !== "X";
+          } catch {
+            return false;
+          }
+        });
+      } catch {
+        /* 回収済み */
+      }
+      if (!alive) return;
+    } else {
+      const stat = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim();
+      if (stat === "" || stat.startsWith("Z")) return;
     }
-    const stat = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim();
-    if (stat === "" || stat.startsWith("Z")) return;
-    if (Date.now() > end) throw new Error(`子が終わらない: ${stat}`);
+    if (Date.now() > end) throw new Error(`子が終わらない（${ms} ms）`);
+    Atomics.wait(nap, 0, 0, 2);
+  }
+}
+
+/**
+ * 子が死んだ後、event loop を回さずに（= exit の知らせが届かないまま）送信を繰り返し、上限（ms）までに false に替わる事を見る。
+ * 始めの何回かが true でもよい: 子が死んでから OS が子の入力口を閉じるまでの短い間は、書き込みが成功する
+ * （Node も bun も。製品の限界）。製品の約束は「いずれ必ず false に替わり、替わった後は false のまま」。
+ */
+export function sendUntilFalse(send: () => boolean, ms = 2000): { tries: number; elapsedMs: number } {
+  const start = Date.now();
+  for (let tries = 1; ; tries++) {
+    if (!send()) return { tries, elapsedMs: Date.now() - start };
+    if (Date.now() - start > ms) throw new Error(`${ms} ms 待っても送信が true のまま（${tries} 回、${Date.now() - start} ms）`);
   }
 }

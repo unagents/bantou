@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
-import { stdinPipeOf, waitDeadSync } from "../../support/wait-dead.ts";
+import { sendUntilFalse, waitDeadSync } from "../../support/wait-dead.ts";
 import { LineSplitter, classifyRawLine, startClaudeStream, type ClaudeStreamDriverOptions } from "../../../src/plugins/claude/stream-driver.ts";
 import { buildClaudeStreamArgs } from "../../../src/plugins/claude/stream-args.ts";
 import type { ClassifiedStreamLine } from "../../../src/plugins/claude/stream-types.ts";
@@ -129,27 +129,29 @@ test("送信: 子が stdin だけを閉じて生きている時、最初の send
 test("送信: 子が自分で終わった後は、exit の知らせが届く前でも false", async () => {
   const { d, lines, exit } = run("crash");
   await until(() => lines.length >= 1);
-  const pipe = stdinPipeOf(d.pid!);
-  waitDeadSync(d.pid!, 5000, pipe);
-  const sent = d.send({ type: "user", message: { content: "hi" } });
+  waitDeadSync(d.pid!);
+  // 子が死んだ後、event loop を回さずに送信を繰り返し、2 秒までに false に替わる事。
+  // 始めの何回かが true でもよい（OS が子の入力口を閉じるまでの間。製品の限界）。
+  const r = sendUntilFalse(() => d.send({ type: "user", message: { content: "hi" } }));
   const before = d.exited;
+  for (let i = 0; i < 5; i++) assert.equal(d.send({ type: "user" }), false, `false に替わった後の ${i + 1} 回目（初回 false まで ${r.tries} 回）`);
   assert.deepEqual(await exit, { code: 3, signal: null });
   assert.equal(before, null, "exit の知らせはまだ");
-  assert.equal(sent, false);
   assert.equal(d.send({ type: "user" }), false);
 });
 
 test("送信: 子が group ごと殺された後は、exit の知らせが届く前でも false", async () => {
   const { d, lines, exit } = run("hang");
   await until(() => lines.length >= 1);
-  const pipe = stdinPipeOf(d.pid!);
   process.kill(-d.pid!, "SIGKILL");
-  waitDeadSync(d.pid!, 5000, pipe);
-  const sent = d.send({ type: "user", message: { content: "hi" } });
+  waitDeadSync(d.pid!);
+  // 子が死んだ後、event loop を回さずに送信を繰り返し、2 秒までに false に替わる事。
+  // 始めの何回かが true でもよい（OS が子の入力口を閉じるまでの間。製品の限界）。
+  const r = sendUntilFalse(() => d.send({ type: "user", message: { content: "hi" } }));
   const before = d.exited;
+  for (let i = 0; i < 5; i++) assert.equal(d.send({ type: "user" }), false, `false に替わった後の ${i + 1} 回目（初回 false まで ${r.tries} 回）`);
   assert.deepEqual(await exit, { code: null, signal: "SIGKILL" });
   assert.equal(before, null, "exit の知らせはまだ");
-  assert.equal(sent, false);
   assert.equal(d.send({ type: "user" }), false);
 });
 
