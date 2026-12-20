@@ -9,6 +9,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./manifest": "./src/manifest.ts",
+    "./catalog": "./src/catalog.ts",
+    "./model-list": "./src/model-list.ts",
     "./events": "./src/events.ts",
     "./process": "./src/process/index.ts",
     "./executable": "./src/executable/index.ts",
