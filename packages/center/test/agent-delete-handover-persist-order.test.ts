@@ -21,7 +21,7 @@ beforeEach(async () => {
   dir = await mkdtemp(join(base, "persist-order-"));
 });
 const mgrs: Array<{ list(): Array<{ name: string }>; stop(n: string): Promise<unknown> }> = [];
-afterEach(async () => { for (const m of mgrs.splice(0)) for (const x of m.list()) await m.stop(x.name).catch(() => undefined); await rm(dir, { recursive: true, force: true }); });
+afterEach(async () => { for (const m of mgrs.splice(0)) { for (const x of m.list()) await m.stop(x.name).catch(() => undefined); await (m as { flushPersists?(ms: number): Promise<void> }).flushPersists?.(3000); } await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
 
 const mkA = (id: string, createdAt: string) => ({ id, name: id, kind: "claude", createdAt, home: "own", method: null, color: "indigo" });
 function fakeSupervisor() {
@@ -58,7 +58,7 @@ test("会話の id の保存が書く途中で待たされても、引き継ぎ�
     },
   };
   const agentStore = createJsonListStore<SavedSession>(join(dir, "agent-sessions.json"), () => {});
-  const mgr = createSessionManager({ config, supervisor: fakeSupervisor(), store, agentStore, log: () => {}, waitMs: 0, conversation: { claudePath: process.execPath, prefixArgs: [FAKE_CLAUDE] }, handover: { readJournal: () => handover.readJournal(), applyDeferred: (n: string) => handover.applyDeferred(n) } } as never);
+  const mgr = createSessionManager({ config, supervisor: fakeSupervisor(), store, agentStore, log: () => {}, waitMs: 0, conversation: { claudePath: process.execPath, prefixArgs: [FAKE_CLAUDE] }, handover } as never);
   await mgr.restore();
   mgrs.push(mgr as never);
   const port = createHandoverPort(handover, () => mgr);

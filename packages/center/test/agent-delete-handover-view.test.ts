@@ -21,7 +21,7 @@ beforeEach(async () => {
   dir = await mkdtemp(join(base, "view-"));
 });
 const mgrs: Array<{ list(): Array<{ name: string }>; stop(n: string): Promise<unknown> }> = [];
-afterEach(async () => { for (const m of mgrs.splice(0)) for (const x of m.list()) await m.stop(x.name).catch(() => undefined); await rm(dir, { recursive: true, force: true }); });
+afterEach(async () => { for (const m of mgrs.splice(0)) { for (const x of m.list()) await m.stop(x.name).catch(() => undefined); await (m as { flushPersists?(ms: number): Promise<void> }).flushPersists?.(3000); } await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
 
 const mkA = (id: string, kind: string, createdAt: string, extra: object = {}) => ({ id, name: id, kind, createdAt, home: "own", method: null, color: "indigo", ...extra });
 const A1 = mkA("a-1", "claude", "2026-01-01T00:00:00.000Z");
@@ -48,7 +48,7 @@ async function boot(running = new Set<string>()) {
   const agentStore = createJsonListStore<SavedSession>(join(dir, "agent-sessions.json"), () => {});
   const events: Array<{ reason: string; name?: string }> = [];
   const agents = JSON.parse(readFileSync(join(dir, "agents.json"), "utf8")).agents as Array<{ id: string; kind: string; defaultModelId?: string }>;
-  const mgr = createSessionManager({ config, supervisor: fakeSupervisor(), store, agentStore, log: () => {}, waitMs: 0, conversation: { claudePath: process.execPath, prefixArgs: [FAKE_CLAUDE] }, namedAgentInfo: (id: string) => agents.find((a) => a.id === id) ?? null, handover: { readJournal: () => handover.readJournal(), applyDeferred: (n: string) => handover.applyDeferred(n) }, events: { publish: (e: { reason: string; name?: string }) => void events.push(e) } } as never);
+  const mgr = createSessionManager({ config, supervisor: fakeSupervisor(), store, agentStore, log: () => {}, waitMs: 0, conversation: { claudePath: process.execPath, prefixArgs: [FAKE_CLAUDE] }, namedAgentInfo: (id: string) => agents.find((a) => a.id === id) ?? null, handover, events: { publish: (e: { reason: string; name?: string }) => void events.push(e) } } as never);
   await mgr.restore();
   mgrs.push(mgr as never);
   const port = createHandoverPort(handover, () => mgr);

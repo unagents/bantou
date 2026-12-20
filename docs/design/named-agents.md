@@ -909,6 +909,8 @@ store は書き換えない。反映の時に以下を当てる。
 - 削除は `agent-delete-handover`（journal を通る回復できる手順）。使う session は新しい既定の定義へ移る（既定なら残り最古、既定でなければ既定を保持）。自動で送信・停止はしない。
 - 旧い会話の id は `previousSessions` へ（履歴専用。再開の引数に入れない）。移し先の既定のモデルは `modelId`（一覧の id）と `agentConfig.model`（実行の値）の両方へ明示して書く。読む時は `modelId` を正とし、`agentConfig.model` が食い違えば後者を正として `classifyStoredModel` で読み直す。
 - 0 件になる削除は session を未割当にする。`agentId` を残し `unassignedBy` を付け、公開版が Claude として起動しないよう `sleeping` を立てる（元の値は `unassignedBy.wasSleeping`）。起動・送信は「エージェントが割り当てられていない」と断る。最初の追加で、削除由来の未割当だけ自動で再割当（起動・送信はしない）。
-- 実行中の session は turn の完了まで旧い記録・資格情報を保ち、次の送信の前に `applyDeferred` で切り替える。
+- 実行中の session は turn の完了まで旧い記録・資格情報を保ち、次の送信の前・止まった後の次の起動の前に `applyDeferred` で切り替える。削除の後に利用者が選んだモデルは、同じ種類の定義へ移る間は残す。利用者が別の定義に替えた session は移さない。
+- 1 行の移しは `Move`（行の名前・計画の時に指していた定義・移し先）で持ち、同じ関数 `moveRow` を file の行と `sessions` の手元の行の両方に当てる。行が計画の時の定義のままの時だけ当たるので、何度当ててもよく、利用者が替えた行は触らない。file に書いた直後に `onWritten` で同期に手元へ当て、**file は読み直さない**（読み直しの失敗・食い違いが起きない）。使えない種類として持っている行（codex の実行 file が無い Mac など）・起動の途中の行も対象。使える種類へ移った行は、その場で普通の session になる（起こさない）。
+- 途中で止まった引き継ぎの続きは、計画を今の行に合わせ直してから行う（止まっている間に改名・作成した行も移す。消した行・別の定義に替えた行は戻さない）。
 - 資格情報は Center が作った置き場（`.bantou-own-login` の印）だけを、使用中・共用でなければ消す。
 - 古い画面（`deleteNamedAgent`）は、使う session が在れば従来どおり断る。見積り（`agentDeleteEstimate`）を確かめた上で `deleteNamedAgentWithHandover(confirmed: true)`。

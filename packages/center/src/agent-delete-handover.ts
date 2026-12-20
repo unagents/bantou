@@ -20,7 +20,13 @@ export interface UnassignedBy { agentId: string; at: string; /** 未割当にす
 export type EntryState = "planned" | "sessions_written" | "source_removed" | "agent_removed";
 const STATES: readonly EntryState[] = ["planned", "sessions_written", "source_removed", "agent_removed"];
 
-export interface Move { name: string; before: SessionRow; after: SessionRow }
+/** 行が今どの定義を指しているか。引き継ぎは、これが計画の時のままの行だけを移す（もう移した行・利用者が別の定義に替えた行は触らない）。 */
+export interface Held { agentId: string | null; kind: string; unassignedBy: string | null }
+/**
+ * 1 行の移し。行の写しは持たない: 書く時の行に moveRow を当てるので、計画の後に利用者が替えた項目はそのまま残る。
+ * 同じ移しを、file の行と、sessions の手元の行の両方に当てる（file を読み直さない）。
+ */
+export interface Move { name: string; held: Held; from: { agentId: string; kind: string }; to: TargetDef | null; at: string; /** 計画の時のモデル（modelKey）。違っていれば、その後に利用者が選んだモデルなので残す。 */ model?: string; /** 種類が替わる時に渡す引継ぎの参照。 */ handoff?: unknown }
 export interface TargetDef { agentId: string; kind: string; defaultModelId?: string; /** 実行に渡すモデルの値（一覧の id から引いた物。無ければ id をそのまま書く）。 */ defaultModelValue?: string }
 /** journal に残す旧い定義の写し（実行に要る情報。資格情報・token は含まない）。 */
 export interface DefinitionSnapshot { id: string; name: string; kind: string; path?: string; createdAt: string; home: "terminal" | "own"; method?: string | null; homeDir: string; defaultModelId?: string }
@@ -38,6 +44,8 @@ export interface JournalEntry {
     moves: Move[];
     /** 実行中で移せなかった session の名前（記録・資格情報は旧いまま）。 */
     deferred: string[];
+    /** deferred の行の、削除の時のモデル（modelKey。Move.model へ渡す）。 */
+    deferredModels?: Record<string, string>;
     /** deferred を移し始めた物（書き終えるまでの印。落ちても続きで完了する）。 */
     deferredMoves: Record<string, Move>;
     /** 移した session に「migrated」の区切りを 1 回入れる要の一覧（会話 log へ書くのは次の回）。 */
@@ -106,7 +114,6 @@ export interface HandoverDeps {
 
 const MAIN = "sessions.json";
 const OTHERS = "agent-sessions.json";
-const fileFor = (row: SessionRow): string => (isClaudeKind(row.agent as never) ? MAIN : OTHERS);
 /**
  * 記録が定義 id を使うか。agentId が在ればそれだけ。無い古い記録は、種類と同じ id の行、無ければその種類の行が 1 件だけの時にその行
  * （sessions.ts の usesAgent / pickAgentRow の考え方。defaultId・pickAgent は読まない）。
@@ -148,6 +155,8 @@ export function migrateRow(before: SessionRow, from: { agentId: string; kind: st
   if (conv && !prev.some((p) => p.providerSessionId === conv && p.agentId === from.agentId)) prev.push({ agentId: from.agentId, kind: from.kind, providerSessionId: conv, at });
   if (prev.length) after.previousSessions = prev;
   delete after.conversationId;
+  // 切れた turn の印は、再開しない会話の物なので一緒に外す
+  delete after.turnCut;
   if (!target) {
     const prevBy = before.unassignedBy as UnassignedBy | undefined;
     // 公開版は定義の無い session を claude として起こすので、未割当の間は眠らせる（元の値を控え、再割当で戻す）
@@ -161,7 +170,6 @@ export function migrateRow(before: SessionRow, from: { agentId: string; kind: st
   const by = before.unassignedBy as UnassignedBy | undefined;
   if (by) { if (by.wasSleeping) after.sleeping = true; else delete after.sleeping; }
   delete after.unassignedBy;
-  delete after.turnCut;
   // モデルの個別指定は消し、新しい定義の既定モデルを明示して書く（modelId = 一覧の id、agentConfig.model = 実行に渡す値）
   const cfg = { ...((before.agentConfig as Record<string, unknown> | undefined) ?? {}) };
   delete cfg.model;
@@ -172,23 +180,50 @@ export function migrateRow(before: SessionRow, from: { agentId: string; kind: st
   return after;
 }
 
+export const heldOf = (r: SessionRow): Held => ({
+  agentId: typeof r.agentId === "string" && r.agentId ? r.agentId : null,
+  kind: kindOfRow(r),
+  unassignedBy: (r.unassignedBy as UnassignedBy | undefined)?.agentId ?? null,
+});
+const sameHeld = (a: Held, b: Held): boolean => a.agentId === b.agentId && a.kind === b.kind && a.unassignedBy === b.unassignedBy;
+
+/** 行が計画の時の定義のままなら、移した形を返す（純関数）。違えば null（触らない）。移した後の行にもう一度当てても null なので、何度当ててもよい。 */
+export function moveRow(row: SessionRow, m: Move): SessionRow | null {
+  if (!sameHeld(heldOf(row), m.held)) return null;
+  const next = migrateRow(m.handoff && !row.sleepHandoff ? { ...row, sleepHandoff: m.handoff, sleeping: true } : row, m.from, m.to, m.at);
+  // 計画の後に利用者が選んだモデルは、同じ種類の定義へ移る間は残す（種類が替わると使えない値なので、移し先の既定にする）
+  if (m.to && m.model !== undefined && m.to.kind === m.held.kind && modelKey(row) !== m.model) {
+    for (const k of ["modelId", "agentConfig"] as const) {
+      if (row[k] === undefined) delete next[k];
+      else next[k] = row[k];
+    }
+  }
+  return next;
+}
+const modelKey = (r: SessionRow): string => JSON.stringify([r.modelId ?? null, (r.agentConfig as Record<string, unknown> | undefined)?.model ?? null]);
+
+/** 引き継ぎの後に届いた、旧い定義の会話の id を履歴にだけ足す（再開には使わない）。足したら true。 */
+export function noteOldConversation(row: SessionRow, p: PreviousSession): boolean {
+  const prev = (row.previousSessions as PreviousSession[] | undefined) ?? [];
+  if (row.conversationId === p.providerSessionId || prev.some((x) => x.providerSessionId === p.providerSessionId && x.agentId === p.agentId)) return false;
+  row.previousSessions = [...prev, p];
+  return true;
+}
+
+const fileOfKind = (kind: string): string => (isClaudeKind(kind as never) ? MAIN : OTHERS);
+const sourceOf = (m: Move): string => fileOfKind(m.held.kind);
+const destOf = (m: Move): string => fileOfKind(m.to ? m.to.kind : m.held.kind);
+
 /**
- * 2 つの file の記録を 1 つに畳む（読む側。journal に移しの途中の名前が在れば、移し先の file の行を優先して 1 件にする）。
- * journal が無い・知らない名前の重なりは、そのまま両方返す（勝手に消さない）。
+ * 2 つの file の記録を 1 つに畳む（種類が替わる移しで、移し先に書いた後・移し元から消す前に止まった形だけ）。
+ * journal に移しが在り、移し先の file に同じ session の行が在る時、移し元の旧い行を落とす。名前が同じだけの別の session（createdAt が違う）・journal に無い重なりは、両方返す（勝手に消さない）。
  */
 export function collapseSessionRows(main: SessionRow[], others: SessionRow[], journal: Journal | null): { main: SessionRow[]; others: SessionRow[] } {
   if (!journal) return { main, others };
-  const dest = new Map<string, string>();
-  for (const e of Object.values(journal.entries)) {
-    for (const m of e.plan.moves) dest.set(m.name, fileFor(m.after));
-    for (const m of Object.values(e.plan.deferredMoves)) dest.set(m.name, fileFor(m.after));
-  }
-  const inOthers = new Set(others.map((r) => r.name));
-  const inMain = new Set(main.map((r) => r.name));
-  return {
-    main: main.filter((r) => !(inOthers.has(r.name) && dest.get(r.name) === OTHERS)),
-    others: others.filter((r) => !(inMain.has(r.name) && dest.get(r.name) === MAIN)),
-  };
+  const moves = Object.values(journal.entries).flatMap((e) => [...e.plan.moves, ...Object.values(e.plan.deferredMoves)]);
+  const done = (r: SessionRow, dest: string, there: SessionRow[]): boolean =>
+    moves.some((m) => m.name === r.name && destOf(m) === dest && sameHeld(heldOf(r), m.held)) && there.some((x) => x.name === r.name && x.createdAt === r.createdAt);
+  return { main: main.filter((r) => !done(r, OTHERS, others)), others: others.filter((r) => !done(r, MAIN, main)) };
 }
 
 export function createAgentDeleteHandover(deps: HandoverDeps) {
@@ -204,10 +239,14 @@ export function createAgentDeleteHandover(deps: HandoverDeps) {
     return r;
   });
 
+  /** 移しを file に書いた直後に、同期で呼ぶ先（sessions の手元の行）。 */
+  let onWritten: (moves: readonly Move[]) => void = () => undefined;
+
   // ---- file ----
-  const put = (name: string, value: unknown): void => {
+  const put = (name: string, value: unknown, written: readonly Move[] = []): void => {
     fault(`write:${name}`);
     atomicWriteSync(join(dir, name), JSON.stringify(value, null, 2) + "\n");
+    if (written.length) onWritten(written);
     fault(`wrote:${name}`);
   };
   const readJson = (name: string): { exists: boolean; value: unknown } => {
@@ -239,7 +278,7 @@ export function createAgentDeleteHandover(deps: HandoverDeps) {
     if (!v || typeof v !== "object" || v.version !== JOURNAL_VERSION) throw new HandoverBlockedError(`${JOURNAL_FILE} の版が知らない物（${String((v as { version?: unknown } | null)?.version)}）`);
     if (!v.entries || typeof v.entries !== "object" || Array.isArray(v.entries)) throw new HandoverBlockedError(`${JOURNAL_FILE} の entries が不正`);
     for (const [k, e] of Object.entries(v.entries)) {
-      const ok = e && (e.op === "remove" || e.op === "assign") && e.agentId === k && STATES.includes(e.state) && e.plan && Array.isArray(e.plan.moves) && Array.isArray(e.plan.deferred) && e.plan.deferredMoves && typeof e.plan.deferredMoves === "object";
+      const ok = e && (e.op === "remove" || e.op === "assign") && e.agentId === k && STATES.includes(e.state) && e.plan && Array.isArray(e.plan.moves) && e.plan.moves.every((m) => m && typeof m.name === "string" && m.held && m.from) && Array.isArray(e.plan.deferred) && e.plan.deferredMoves && typeof e.plan.deferredMoves === "object";
       if (!ok) throw new HandoverBlockedError(`${JOURNAL_FILE} の項目が不正: ${k}`);
     }
     return v as Journal;
@@ -277,73 +316,106 @@ export function createAgentDeleteHandover(deps: HandoverDeps) {
     return [...c.main, ...c.others];
   };
 
+  /** その定義を今も使っていて、まだ移していない行か（その定義の削除で未割当にした行は済み）。 */
+  const toMove = (row: SessionRow, rows: readonly NamedAgentRecord[], id: string): boolean =>
+    usesRemoved(row, rows, rows.filter((r) => r.id !== id), id) && heldOf(row).unassignedBy !== id;
+
   async function buildPlan(agentId: string, withHandoff: boolean): Promise<{ plan: JournalEntry["plan"]; est: Estimate }> {
     const { raw, rows } = readAgents();
     const removed = rows.find((r) => r.id === agentId);
     if (!removed) throw new Error(AGENT_GONE);
     const eff = resolveDefaultId(rows, raw.defaultAgentId);
     const defaultAfter = defaultAfterRemoval(rows, agentId, eff);
-    const rest = rows.filter((r) => r.id !== agentId);
-    const target = targetOf(rest.find((r) => r.id === defaultAfter));
+    const target = targetOf(rows.find((r) => r.id !== agentId && r.id === defaultAfter));
     const at = now().toISOString();
     const moves: Move[] = [];
     const deferred: string[] = [];
+    const deferredModels: Record<string, string> = {};
+    const dividerFor: string[] = [];
     const estMoves: MoveEstimate[] = [];
+    const fromKind = removed.kind;
+    const kindChange = target ? target.kind !== fromKind : false;
     for (const row of allRows()) {
-      if (!usesRemoved(row, rows, rest, agentId) || (row.unassignedBy as UnassignedBy | undefined)?.agentId === agentId) continue;
+      if (!toMove(row, rows, agentId)) continue;
       const running = row.sleeping !== true && isRunning(row.name);
-      const fromKind = removed.kind;
-      const kindChange = target ? target.kind !== fromKind : false;
       estMoves.push({ name: row.name, running, sleeping: row.sleeping === true, fromAgentId: agentId, fromKind, toAgentId: target?.agentId ?? null, toKind: target?.kind ?? null, toModelId: target?.defaultModelId ?? null, kindChange, deferred: running });
-      if (running) { deferred.push(row.name); continue; }
-      let before = row;
+      if (running) { deferred.push(row.name); deferredModels[row.name] = modelKey(row); continue; }
+      let handoff: unknown;
       if (withHandoff && target && kindChange && !row.sleepHandoff && deps.makeHandoff) {
-        try {
-          const h = await deps.makeHandoff(row.name, row);
-          if (h) before = { ...row, sleepHandoff: h, sleeping: true };
-        } catch (e) { log(`引継ぎを作れないので無しで移す: ${row.name} ${(e as Error).message}`); }
+        try { handoff = await deps.makeHandoff(row.name, row); } catch (e) { log(`引継ぎを作れないので無しで移す: ${row.name} ${(e as Error).message}`); }
       }
-      moves.push({ name: row.name, before: row, after: migrateRow(before, { agentId, kind: fromKind }, target, at) });
+      moves.push({ name: row.name, held: heldOf(row), from: { agentId, kind: fromKind }, to: target, at, model: modelKey(row), ...(handoff ? { handoff } : {}) });
+      if (target && row.conversationId !== undefined) dividerFor.push(row.name);
     }
     const est: Estimate = {
       agentId, moves: estMoves, movingCount: moves.length, deferredCount: deferred.length,
       willBeUnassigned: !target && estMoves.length > 0, newDefaultId: defaultAfter, newDefaultModelId: target?.defaultModelId ?? null, defaultChanges: defaultAfter !== eff,
     };
-    return { plan: { removed: snapshot(removed), defaultBefore: eff, defaultAfter, target, moves, deferred, deferredMoves: {}, dividerFor: moves.filter((m) => !!target && m.before.conversationId !== undefined).map((m) => m.name) }, est };
+    return { plan: { removed: snapshot(removed), defaultBefore: eff, defaultAfter, target, moves, deferred, deferredModels, deferredMoves: {}, dividerFor }, est };
+  }
+  /** 最初の定義の追加で割り当て直す行（未割当の印の在る行）の移し。 */
+  const assignMoves = (target: TargetDef, at: string): Move[] =>
+    allRows().flatMap((r) => {
+      const held = heldOf(r);
+      return held.unassignedBy ? [{ name: r.name, held, from: { agentId: held.unassignedBy, kind: held.kind }, to: target, at }] : [];
+    });
+  /**
+   * 続きの前に、計画を今の行に合わせる: 止まっている間に利用者が改名した・作った行も、消す定義を使っているなら移し、その間に動き出した行は保留にする。
+   * 増えた行が在れば最初の段（書く所）からやり直す（どの段も、済んだ行には何もしない）。
+   */
+  function refresh(e: JournalEntry): void {
+    const { plan } = e;
+    const { rows } = readAgents();
+    const at = plan.moves[0]?.at ?? e.startedAt;
+    const from = { agentId: e.agentId, kind: plan.removed?.kind ?? "claude" };
+    const found = e.op === "assign"
+      ? assignMoves(plan.target!, at)
+      : allRows().filter((r) => rows.some((x) => x.id === e.agentId) && toMove(r, rows, e.agentId)).map((r): Move => ({ name: r.name, held: heldOf(r), from, to: plan.target, at }));
+    for (const m of found) {
+      if (plan.deferred.includes(m.name)) continue;
+      const known = plan.moves.some((x) => x.name === m.name && sameHeld(x.held, m.held));
+      if (e.op === "remove" && isRunning(m.name)) {
+        const was = plan.moves.find((x) => x.name === m.name)?.model;
+        if (was !== undefined) plan.deferredModels = { ...plan.deferredModels, [m.name]: was };
+        plan.deferred.push(m.name);
+        plan.moves = plan.moves.filter((x) => x.name !== m.name);
+      } else if (!known) {
+        plan.moves = [...plan.moves.filter((x) => x.name !== m.name), m];
+        e.state = "planned";
+      }
+    }
   }
 
   // ---- 各段（どれも何度実行しても同じ結果） ----
-  const upsert = (rows: SessionRow[], row: SessionRow): SessionRow[] => {
-    const i = rows.findIndex((r) => r.name === row.name);
-    if (i < 0) return [...rows, row];
-    const out = [...rows];
-    out[i] = row;
-    return out;
-  };
-  /** 2: 移し先の file に新しい形を書く（同じ名前の行は置き換える）。 */
+  /** 2: 移し先の file に、今の行を移した形で書く（計画の時の定義のままの行だけ。移し終えた行・利用者が替えた行・消した行には何もしない）。 */
   function writeDest(moves: Move[]): void {
     for (const file of [MAIN, OTHERS]) {
-      const mine = moves.filter((m) => fileFor(m.after) === file);
+      const mine = moves.filter((m) => destOf(m) === file);
       if (!mine.length) continue;
-      let rows = readRows(file);
-      let changed = false;
+      const rows = [...readRows(file)];
+      const written: Move[] = [];
       for (const m of mine) {
-        const cur = rows.find((r) => r.name === m.name);
-        if (cur && JSON.stringify(cur) === JSON.stringify(m.after)) continue;
-        rows = upsert(rows, m.after);
-        changed = true;
+        const src = sourceOf(m) === file ? rows : readRows(sourceOf(m));
+        const i = src.findIndex((r) => r.name === m.name && sameHeld(heldOf(r), m.held));
+        const next = i < 0 ? null : moveRow(src[i]!, m);
+        if (!next) continue;
+        if (src === rows) rows[i] = next;
+        // 移し先に、もう移した行が在る（書いた後・移し元から消す前に止まった）。同じ名前でも別の session（createdAt が違う）なら、上書きせず並べる
+        else if (rows.some((r) => r.name === next.name && r.createdAt === next.createdAt)) continue;
+        else rows.push(next);
+        written.push(m);
       }
-      if (changed) put(file, rows);
+      if (written.length) put(file, rows, written);
     }
   }
-  /** 3: 移し元の file から行を消す（移し先と同じ file の物は残す）。 */
+  /** 3: 移し元の file から、移した行を消す（移し先と同じ file の物・利用者が別の定義に替えた行は残す）。 */
   function removeSource(moves: Move[]): void {
     for (const file of [MAIN, OTHERS]) {
-      const gone = new Set(moves.filter((m) => fileFor(m.before) === file && fileFor(m.after) !== file).map((m) => m.name));
-      if (!gone.size) continue;
+      const gone = moves.filter((m) => sourceOf(m) === file && destOf(m) !== file);
+      if (!gone.length) continue;
       const rows = readRows(file);
-      if (!rows.some((r) => gone.has(r.name))) continue;
-      put(file, rows.filter((r) => !gone.has(r.name)));
+      const rest = rows.filter((r) => !gone.some((m) => m.name === r.name && sameHeld(heldOf(r), m.held)));
+      if (rest.length !== rows.length) put(file, rest);
     }
   }
   /** 4: agents.json から定義を消し、既定を付け替える。 */
@@ -392,12 +464,18 @@ export function createAgentDeleteHandover(deps: HandoverDeps) {
   /** 1 件の entry を、状態の次の段から終わりまで進める。deferred が残る remove は agent_removed で待つ。 */
   async function drive(j: Journal, e: JournalEntry): Promise<CredentialResult | "deferred" | null> {
     const save = (): void => saveJournal(j);
+    if (e.state !== "agent_removed") refresh(e);
     if (e.state === "planned") { writeDest(e.plan.moves); e.state = "sessions_written"; save(); }
     if (e.state === "sessions_written") { removeSource(e.plan.moves); e.state = "source_removed"; save(); }
     if (e.op === "assign") { delete j.entries[e.agentId]; save(); return null; }
     if (e.state === "source_removed") { removeDefinition(e); e.state = "agent_removed"; save(); }
     return finishRemoval(j, e);
   }
+  /** 消した定義を今も指している行か（保留の行。改名した物も agentId で拾う。利用者が別の定義に替えた・消した物は入らない）。 */
+  const stillHolds = (r: SessionRow, e: JournalEntry): boolean => {
+    const h = heldOf(r);
+    return h.unassignedBy !== e.agentId && (h.agentId ? h.agentId === e.agentId : e.plan.deferred.includes(r.name));
+  };
   /** deferredMoves の続き → deferred が空なら資格情報 → journal の entry を消す。 */
   async function finishRemoval(j: Journal, e: JournalEntry): Promise<CredentialResult | "deferred"> {
     for (const m of Object.values(e.plan.deferredMoves)) {
@@ -407,6 +485,8 @@ export function createAgentDeleteHandover(deps: HandoverDeps) {
       e.plan.deferred = e.plan.deferred.filter((n) => n !== m.name);
       saveJournal(j);
     }
+    const left = allRows().filter((r) => stillHolds(r, e)).map((r) => r.name);
+    if (left.join("\n") !== e.plan.deferred.join("\n")) { e.plan.deferred = left; if (left.length) saveJournal(j); }
     if (e.plan.deferred.length > 0) return "deferred";
     const res = await releaseCredentials(e.plan.removed!);
     delete j.entries[e.agentId];
@@ -486,17 +566,23 @@ export function createAgentDeleteHandover(deps: HandoverDeps) {
   async function applyDeferredIn(sessionName: string): Promise<{ applied: boolean; reason?: string }> {
     {
       const j = loadJournal();
-      const e = Object.values(j.entries).find((x) => x.op === "remove" && x.plan.deferred.includes(sessionName));
+      const waiting = Object.values(j.entries).filter((x) => x.op === "remove" && x.state === "agent_removed");
+      const row = waiting.length ? allRows().find((r) => r.name === sessionName) : undefined;
+      const e = Object.values(j.entries).find((x) => x.op === "remove" && x.plan.deferred.includes(sessionName)) ?? waiting.find((x) => row && stillHolds(row, x));
       if (!e) return { applied: false, reason: "移しの保留は無い" };
       if (e.state !== "agent_removed") return { applied: false, reason: "削除の途中（resume が先）" };
+      if (!row || !stillHolds(row, e)) {
+        // 消した・利用者が別の定義に替えた: 保留から外す（残りが無ければ、資格情報の掃除まで進める）
+        await finishRemoval(j, e);
+        return { applied: false, reason: row ? "移しの保留は無い" : "session が無い" };
+      }
       if (isRunning(sessionName)) return { applied: false, reason: "まだ動いている" };
       if (!e.plan.deferredMoves[sessionName]) {
         const { raw, rows } = readAgents();
         const eff = resolveDefaultId(rows, raw.defaultAgentId);
         const target = targetOf(rows.find((r) => r.id === eff));
-        const row = allRows().find((r) => r.name === sessionName);
-        if (!row) { e.plan.deferred = e.plan.deferred.filter((n) => n !== sessionName); saveJournal(j); return { applied: false, reason: "session が無い" }; }
-        e.plan.deferredMoves[sessionName] = { name: sessionName, before: row, after: migrateRow(row, { agentId: e.agentId, kind: e.plan.removed!.kind }, target, now().toISOString()) };
+        const model = e.plan.deferredModels?.[sessionName];
+        e.plan.deferredMoves[sessionName] = { name: sessionName, held: heldOf(row), from: { agentId: e.agentId, kind: e.plan.removed!.kind }, to: target, at: now().toISOString(), ...(model !== undefined ? { model } : {}) };
         saveJournal(j);
       }
       await finishRemoval(j, e);
@@ -513,10 +599,7 @@ export function createAgentDeleteHandover(deps: HandoverDeps) {
       if (rows.length !== 1 || rows[0]!.id !== newAgentId) return { moved: [] };
       const target = targetOf(rows[0])!;
       const at = now().toISOString();
-      const moves: Move[] = allRows().filter((r) => (r.unassignedBy as UnassignedBy | undefined)?.agentId).map((r) => {
-        const by = r.unassignedBy as UnassignedBy;
-        return { name: r.name, before: r, after: migrateRow(r, { agentId: by.agentId, kind: kindOfRow(r) }, target, at) };
-      });
+      const moves = assignMoves(target, at);
       if (!moves.length) return { moved: [] };
       const e: JournalEntry = { op: "assign", agentId: `assign:${newAgentId}`, state: "planned", startedAt: at, plan: { defaultBefore: null, defaultAfter: newAgentId, target, moves, deferred: [], deferredMoves: {}, dividerFor: moves.map((m) => m.name) } };
       j.entries[`assign:${newAgentId}`] = e;
@@ -528,7 +611,11 @@ export function createAgentDeleteHandover(deps: HandoverDeps) {
 
   /** 止まっている journal の続きを、直列の中で終える（起動の入口から）。 */
   const settle = (): Promise<void> => guard(settleIn);
-  return { estimate, remove, resume, applyDeferred, assignUnassigned, settle, readJournal: loadJournal };
+  return {
+    estimate, remove, resume, applyDeferred, assignUnassigned, settle, readJournal: loadJournal,
+    /** 移しを file に書いた直後に、書いた移しを同期で渡す先を決める（sessions が手元の行に当てる）。 */
+    onWritten: (fn: (moves: readonly Move[]) => void): void => { onWritten = fn; },
+  };
 }
 export type AgentDeleteHandover = ReturnType<typeof createAgentDeleteHandover>;
 

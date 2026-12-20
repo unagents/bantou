@@ -21,7 +21,7 @@ beforeEach(async () => {
   dir = await mkdtemp(join(base, "guard-"));
 });
 const mgrs: Array<{ list(): Array<{ name: string }>; stop(n: string): Promise<unknown> }> = [];
-afterEach(async () => { for (const m of mgrs.splice(0)) for (const x of m.list()) await m.stop(x.name).catch(() => undefined); await rm(dir, { recursive: true, force: true }); });
+afterEach(async () => { for (const m of mgrs.splice(0)) { for (const x of m.list()) await m.stop(x.name).catch(() => undefined); await (m as { flushPersists?(ms: number): Promise<void> }).flushPersists?.(3000); } await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
 
 const mkA = (id: string, createdAt: string, kind = "claude") => ({ id, name: id, kind, createdAt, home: "own", method: null, color: "indigo" });
 function fakeSupervisor() {
@@ -39,7 +39,7 @@ function mkMgr(handover: ReturnType<typeof createAgentDeleteHandover>, journalRe
   const mgr = createSessionManager({
     config, supervisor: fakeSupervisor(), store, agentStore, log: () => {}, waitMs: 0, testPersistProbe: probe,
     conversation: { claudePath: process.execPath, prefixArgs: [FAKE_CLAUDE] },
-    handover: { readJournal: () => { if (!journalReadable()) throw new Error("journal 不可"); return handover.readJournal(); }, applyDeferred: (n: string) => handover.applyDeferred(n), settle: () => handover.settle() },
+    handover: { ...handover, readJournal: () => { if (!journalReadable()) throw new Error("journal 不可"); return handover.readJournal(); } },
   } as never);
   mgrs.push(mgr as never);
   return mgr;

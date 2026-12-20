@@ -1,6 +1,5 @@
 import { mkdir, rename } from "node:fs/promises";
-import { HANDOVER_KEYS, HANDOVER_MOVE_KEYS } from "./handover-fields.js";
-import { collapseSessionRows } from "./agent-delete-handover.js";
+import { collapseSessionRows, moveRow, noteOldConversation, type AgentDeleteHandover, type Move, type SessionRow } from "./agent-delete-handover.js";
 import { claudeTranscriptOutputsAsync, createAttachmentMatcher, findClaudeTranscript, hubIsEmpty, importHistoryIfEmpty, latestClaudeSessionId, readTranscriptTailAsync } from "./conversation/history-import.js";
 import { readSent } from "./conversation/sent-log.js";
 import { AGENT_GONE, type PickResult } from "./named-agents.js";
@@ -270,10 +269,8 @@ export interface SessionManager {
   list(): SessionInfo[];
   /** 会話の道を含む起動の入口（rc_start・autostart）。会話の session は会話の supervisor を起こし、状態は SessionInfo で返す。 */
   start(name: string, o?: { resume?: boolean }): Promise<SessionInfo>;
-  /** journal が file を書き換えた後の、in-memory の読み直し。 */
-  reloadFromDisk(): Promise<void>;
-  /** journal が file を書き換える操作（削除・再割り当て）を、ほかの保存と同じ直列の中で行い、移した件数が 1 以上なら続けて読み直す。呼ぶ側は読み直さない。 */
-  runHandover<T>(fn: () => Promise<T>, moved: (r: T) => boolean): Promise<T>;
+  /** 引き継ぎが file を書き換える操作（削除・再割り当て）を、ほかの操作・保存と同じ直列の中で行う。手元の行は、書いた直後に handover.onWritten で替わる。 */
+  runHandover<T>(fn: () => Promise<T>): Promise<T>;
   /** 起動の入口。その session が止まった削除の journal に関わる時、続きを終えてから進む（失敗したら理由つきで断る）。 */
   settleFor(name: string): Promise<void>;
   /** 未割当なら断る理由（無ければ null）。 */
@@ -317,12 +314,7 @@ export function createSessionManager(opts: {
   /** 名前つきの agent の起動の差分（agentId から）。無い・既定の agent は undefined = 今と同じ起動。 */
   namedLaunch?: (agentId: string) => NamedLaunch | { error: string } | undefined;
   /** 削除の引き継ぎ（agent-delete-handover）。restore / persist で 2 つの file の重なりを畳み、送信の前に保留の切り替えを行う。 */
-  handover?: {
-    readJournal(): import("./agent-delete-handover.js").Journal;
-    applyDeferred(name: string): Promise<{ applied: boolean; reason?: string }>;
-    /** 止まっている journal の続きを終える（失敗したら投げる）。 */
-    settle?(): Promise<void>;
-  };
+  handover?: Pick<AgentDeleteHandover, "readJournal" | "applyDeferred" | "settle" | "onWritten">;
   /** 名前つきの agent を引く（無い id は null）。createSession の agentId の検査と、Session の agentName に使う。 */
   namedAgentInfo?: (agentId: string) => { kind: string; name: string } | null;
   /** session の記録（agentId・agent）→ 使う行（named-agents.ts の pickAgentRow。唯一の引き方）。無い時は旧来（agentId の無い記録は暗黙の既定）。 */
@@ -634,19 +626,17 @@ export function createSessionManager(opts: {
     };
     // この起動が使った定義（会話の id は、この定義・この起動の物だけを再開用に書く）
     const launchAgentId = agentIdent(rec).agentId;
+    const launchKind = agentOf(rec.agent);
     const applyConvId = (id: string): void => {
-      // 引き継ぎの間は、読み直しの後の行に当てる（今当てても読み直しで消える）
-      if (persistHolds > 0) { afterHold.push(() => applyConvId(id)); return; }
-      // 読み直しに失敗している間は、手元の行が旧い定義のまま。読み直しが通ってから当てる
-      if (reloadFailure) { afterReload.push(() => applyConvId(id)); return; }
       const r = saved.get(rec.name);
       const cur = conv.sessions.get(rec.name);
-      // 旧い定義・旧い起動の会話の id は、新しいエージェントの再開用に書かない（履歴だけ）
-      if (!r || (cur && cur !== s) || agentIdent(r).agentId !== launchAgentId) return;
-      if (r.conversationId !== id) {
-        r.conversationId = id;
-        trackPersist(persist().catch((e) => log(`会話の id を保存できない: ${rec.name} ${(e as Error).message}`)));
-      }
+      if (!r || (cur && cur !== s)) return;
+      // 定義が替わった・未割当になった後に届いた、旧い起動の会話の id は、再開用に書かず履歴にだけ残す
+      if (r.unassignedBy || agentIdent(r).agentId !== launchAgentId) {
+        if (!noteOldConversation(r as never, { agentId: launchAgentId, kind: launchKind, providerSessionId: id, at: new Date().toISOString() })) return;
+      } else if (r.conversationId !== id) r.conversationId = id;
+      else return;
+      trackPersist(persist().catch((e) => log(`会話の id を保存できない: ${rec.name} ${(e as Error).message}`)));
     };
     const onSessionId = (id: string, prev: string | null): void => {
       bridge.onSessionId(id, prev);
@@ -784,6 +774,14 @@ export function createSessionManager(opts: {
           };
           // MED-3: 起動の spec は 1 回だけ組んで、最新の id の探しと transcript の取り込みで使い回す（token を発行し直さない）
           let specCache: Awaited<ReturnType<NonNullable<typeof t.conversationLaunch>>> | undefined;
+          // 消した定義を指したままの session（動いていたので保留した物）は、起こす前に移す。移したら旧い会話は再開しない
+          if (await moveHeld(name)) o = o.prompt !== undefined ? { prompt: o.prompt } : {};
+          if (cancelled()) return abortStart("削除の引き継ぎ");
+          const unassigned = unassignedReason(name);
+          if (unassigned) {
+            if (o.prompt !== undefined) opts.startup?.abort(name);
+            return { ...t.status(name), state: "error", lastError: unassigned };
+          }
           if (!isConversation(name)) {
             // E1: 印の無い claude・codex の端末の session は、次に起こす時に会話の道へ引き継ぐ。動いている端末の session は止めず、今のまま渡す
             const r0 = saved.get(name);
@@ -1030,18 +1028,9 @@ export function createSessionManager(opts: {
   let persistQueued = 0;
   let persistHolds = 0;
   const persistWaiters: Array<() => void> = [];
-  const afterHold: Array<() => void> = [];
-  /** 引き継ぎの後の読み直しに失敗した理由（成功すると null）。ある間は保存の列を進めない。 */
-  let reloadFailure: string | null = null;
-  /** reloadFailure を log に出した理由（同じ理由を続けて出さない）。 */
-  let reloadFailureLogged: string | null = null;
-  /** 読み直しに失敗している間に届いた会話の id（読み直しが通った後、新しい行の定義・起動と照らして当てる）。 */
-  const afterReload: Array<() => void> = [];
-  const reloadOk = (): void => {
-    reloadFailure = null;
-    reloadFailureLogged = null;
-    for (const a of afterReload.splice(0)) a();
-  };
+  /** restore の読み込み（file を読んでから手元に並べるまで）。引き継ぎは、これが済んでから始める（読んだ後の file を書き換えない）。 */
+  let loading: Promise<void> | null = null;
+  let rowsLoaded = (): void => undefined;
   const trackPersist = (p: Promise<void>): void => {
     pendingPersists.add(p);
     void p.finally(() => pendingPersists.delete(p));
@@ -1052,25 +1041,15 @@ export function createSessionManager(opts: {
     persistQueued++;
     const run = persistChain.then(async () => {
       while (persistHolds > 0) await new Promise<void>((r) => persistWaiters.push(r));
-      // 引き継ぎの後の読み直しに失敗している間は、旧い行で書かない（消えた定義を指す行を戻さない）
-      if (reloadFailure) {
-        // 保存の入口で読み直しを 1 回試す。通れば解いて保存する。駄目なら断り、log は同じ理由で 1 回だけ（続けて出さない）
-        try { await reloadFromDisk(true); reloadOk(); } catch (e) {
-          reloadFailure = e instanceof Error ? e.message : String(e);
-        }
-        if (reloadFailure) {
-          if (reloadFailureLogged !== reloadFailure) { reloadFailureLogged = reloadFailure; log(`引き継ぎの後に記録を読み直せていないので保存しない: ${reloadFailure}`); }
-          throw new Error(`引き継ぎの後に記録を読み直せていないので保存しない: ${reloadFailure}`);
-        }
-      }
       return persistNow(adopt);
     });
     persistChain = run.catch(() => undefined);
     void persistChain.then(() => void persistQueued--);
     return run;
   };
-  /** 保存の列を止めて fn を行う（引き継ぎ）。始める前に、投げ済みの保存が済むのを待つ。止めている間に届いた会話の id は、終わりの後（読み直しの後）に当てる。fn は保存を呼ばない事。 */
+  /** 保存の列を止めて fn を行う（引き継ぎ。file を直に書く）。始める前に、投げ済みの保存が済むのを待つ。fn は保存を待たない事（固まる）。 */
   const holdPersists = async <T,>(fn: () => Promise<T>): Promise<T> => {
+    if (loading) await loading;
     while (persistQueued > 0) await persistChain;
     persistHolds++;
     try {
@@ -1079,7 +1058,6 @@ export function createSessionManager(opts: {
       persistHolds--;
       if (persistHolds === 0) {
         for (const w of persistWaiters.splice(0)) w();
-        for (const a of afterHold.splice(0)) a();
       }
     }
   };
@@ -1118,8 +1096,9 @@ export function createSessionManager(opts: {
           }
         : build();
     const others = [...saved.values()].filter((r) => !isClaude(r));
+    const writeOthers = opts.agentStore !== undefined && (others.length > 0 || agentDirty || [...restorePending].some((r) => !isClaude(r)));
     const main = store.save(lazy(store, mainItems) as never);
-    if (opts.agentStore && (others.length > 0 || agentDirty || [...restorePending].some((r) => !isClaude(r)))) {
+    if (writeOthers) {
       agentDirty = others.length > 0 || [...restorePending].some((r) => !isClaude(r));
       return main.then(() => opts.agentStore?.save(lazy(opts.agentStore, othersItems) as never));
     }
@@ -1625,57 +1604,76 @@ export function createSessionManager(opts: {
       conv.hub.push(name, { type: "event", event: { kind: "divider", reason: "migrated", at: Date.now(), sessionId: marker } } as NormalizedOutput);
     } catch (e) { log(`区切りを入れられない: ${name} ${e instanceof Error ? e.message : String(e)}`); }
   };
-  /** journal が file を書き換えた後、in-memory の記録を読み直す（同じ object を直す。起動中の session の参照を保つ）。 */
-  const reloadFromDisk = async (narrow = false): Promise<void> => {
-    let list = await store.load();
-    let agentList = opts.agentStore ? await opts.agentStore.load() : [];
-    if (opts.handover) {
-      try { const c = collapseSessionRows(list as never, agentList as never, opts.handover.readJournal()); list = c.main as never; agentList = c.others as never; } catch { /* 畳まない */ }
-    }
-    const byName = new Map<string, SavedSession>();
-    for (const r of [...list, ...agentList]) if (typeof r.name === "string") byName.set(r.name, r);
-    const movedNames: string[] = [];
-    for (const [name, cur] of saved) {
-      const fresh = byName.get(name);
-      if (!fresh) continue;
-      if (cur.agentId !== fresh.agentId || cur.agent !== fresh.agent) movedNames.push(name);
-      if (narrow) {
-        // 戻る時の読み直し: 引き継ぎが変える項目だけ file から取り込み、それ以外は手元の値を正とする。動かしていない行は手元のまま
-        const j = (v: unknown): string => JSON.stringify(v ?? null);
-        const c = cur as unknown as Record<string, unknown>;
-        const f = fresh as unknown as Record<string, unknown>;
-        if (!HANDOVER_MOVE_KEYS.some((k) => j(c[k]) !== j(f[k]))) continue;
-        // sleeping / turnCut は未割当・再割当で引き継ぎが決める
-        // sleeping は未割当の印を付けた・外した時だけ、turnCut は引き継ぎが外した時だけ file から取る（それ以外は手元が正）
-        const unassignedChanged = j(c.unassignedBy) !== j(f.unassignedBy);
-        const turnCutRemoved = "turnCut" in c && !("turnCut" in f);
-        for (const k of HANDOVER_KEYS) {
-          if (k === "sleeping" && !unassignedChanged) continue;
-          if (k === "turnCut" && !turnCutRemoved) continue;
-          if (k in f) c[k] = f[k];
-          else delete c[k];
-        }
-        const cfg = { ...((cur.agentConfig as Record<string, unknown> | undefined) ?? {}) };
-        const fm = (fresh.agentConfig as Record<string, unknown> | undefined)?.model;
-        if (fm !== undefined) cfg.model = fm;
-        else delete cfg.model;
-        if (Object.keys(cfg).length) cur.agentConfig = cfg;
-        else delete cur.agentConfig;
-        continue;
+  /**
+   * 引き継ぎが file に書いた移しを、手元の行に当てる（file は読み直さない。書いた直後に同期で呼ばれるので、間に保存も操作も挟まらない）。
+   * 当てる規則は file の側と同じ moveRow。対象は手元の全部の行（saved・使えない種類の foreign・復帰を待つ行）。同じ object を直す（動いている起動・操作の参照を保つ）。
+   */
+  const applyMoves = (moves: readonly Move[]): void => {
+    for (const m of moves) {
+      // 改名の保存を待っている間は、file はまだ旧い名前
+      const alias = [...diskAlias].find(([, disk]) => disk === m.name)?.[0];
+      const recs = [...saved.values(), ...foreign.values(), ...restorePending].filter((r) => r.name === m.name || (alias !== undefined && r.name === alias));
+      for (const rec of new Set(recs)) {
+        const next = moveRow(rec as unknown as SessionRow, m);
+        if (!next) continue;
+        const { agent, sleeping } = rec;
+        for (const k of Object.keys(rec)) if (!(k in next)) delete (rec as unknown as Record<string, unknown>)[k];
+        Object.assign(rec, next);
+        if (agentOf(agent) !== agentOf(rec.agent)) agentDirty = true;
+        if (restorePending.has(rec)) continue; // 登録は復帰の時（今の行から組む）
+        try {
+          if (foreign.get(rec.name) === rec) rehome(rec);
+          else {
+            // 登録は起動のたびに引くので、種類・設定・指示（定義ごとの部分を含む）を今の行に合わせる
+            supervisor.setAgent?.(rec.name, agentOf(rec.agent), rec.agentConfig);
+            supervisor.setInstructions(rec.name, composeInstructions(common, rec.settings, agentIdent(rec).agentId));
+            if ((sleeping === true) !== (rec.sleeping === true)) void notifySleep(rec.name, rec.sleeping === true);
+          }
+          opts.onUsageEpoch?.(rec.name);
+        } catch (e) { log(`移した session の登録を替えられない（記録は移した）: ${rec.name} ${e instanceof Error ? e.message : String(e)}`); }
+        opts.events?.publish({ reason: "updated", name: rec.name });
       }
-      for (const k of Object.keys(cur)) if (!(k in fresh)) delete (cur as unknown as Record<string, unknown>)[k];
-      Object.assign(cur, fresh);
     }
-    // 移った session ごとに、今ある session の変更の知らせを 1 回出す（journal の続きで起動時に移った物も）
-    for (const name of movedNames) opts.events?.publish({ reason: "updated", name });
   };
+  /** 使えない種類として持っていた行が移った: 保存する file を新しい種類に合わせ、使える種類になったら普通の session にする（起こさない）。 */
+  const rehome = (rec: SavedSession): void => {
+    const claude = isClaudeKind(rec.agent);
+    if (claude) foreignInMain.add(rec.name);
+    else foreignInMain.delete(rec.name);
+    const taken = saved.has(rec.name) || supervisor.list().some((s) => s.project === rec.name);
+    if (taken || !(claude || agentAvailability(agentOf(rec.agent)).available)) return;
+    supervisor.add(toProject(rec), addOpts(rec));
+    foreign.delete(rec.name);
+    foreignInMain.delete(rec.name);
+    foreignReason.delete(rec.name);
+    saved.set(rec.name, rec);
+    // 渡していない引継ぎは、復帰の時と同じく眠りの形で持つ（次に起こす時に渡る）
+    if (rec.waking === true) {
+      delete rec.waking;
+      if (rec.sleepHandoff) rec.sleeping = true;
+    }
+    if (rec.sleeping === true) void notifySleep(rec.name, true);
+    void mkdir(rec.path, { recursive: true }).catch((e) => log(`作業フォルダを作れない: ${rec.name} ${(e as Error).message}`));
+  };
+  opts.handover?.onWritten(applyMoves);
   /** 未割当（削除で定義が無くなった）session は Claude として起動せず断る。 */
   const unassignedReason = (name: string): string | null => {
     const r = saved.get(name) ?? foreign.get(name);
     return r?.unassignedBy ? UNASSIGNED_REASON : null;
   };
+  /** 保留の移しを今行う（直列の中から呼ぶ）。 */
+  const applyDeferredNow = (name: string): Promise<{ applied: boolean; reason?: string }> => holdPersists(() => opts.handover!.applyDeferred(name));
+  /** 消した定義を指したまま（保留）なら、今移す。移したら true。journal を読めない時は何もしない（送信・start の入口は applyDeferred が断る）。 */
+  const moveHeld = async (name: string): Promise<boolean> => {
+    const r = saved.get(name);
+    if (!opts.handover || !r) return false;
+    let held = false;
+    try { held = Object.values(opts.handover.readJournal().entries).some((e) => e.op === "remove" && e.state === "agent_removed" && r.unassignedBy?.agentId !== e.agentId && (r.agentId ? r.agentId === e.agentId : e.plan.deferred.includes(name))); } catch { return false; }
+    return held && (await applyDeferredNow(name)).applied;
+  };
   const startWith = async (name: string, startOpts: { resume?: boolean; conversationId?: string }, run?: StartupRun): Promise<RcStatus> => {
     await manager.settleFor(name);
+    await moveHeld(name); // 下で会話の id を捨てる前に（旧い id を履歴に残す）
     const unassigned = unassignedReason(name);
     if (unassigned) throw new Error(unassigned);
     // 新しい会話の起動では、前の会話の id を記録から捨てる（center が再起動しても前の会話を指さない）
@@ -1811,6 +1809,7 @@ export function createSessionManager(opts: {
       // claude の記録（sessions.json）を先に起こす（0.1.81 と同じ順。codex の起動が遅くても claude を待たせない）
       const order = [...list.filter((s) => !holdForeign(s, true)), ...usable];
       for (const s of order) restorePending.add(s);
+      rowsLoaded();
       for (const s of order) {
         restorePending.delete(s);
         try {
@@ -2087,19 +2086,24 @@ export function createSessionManager(opts: {
         // 名前・path の変更は止めて起動し直す操作なので、眠っていた session も起きる
         const wasSleeping = rec.sleeping === true;
         // 眠ったまま付け替えるのは claude 以外（0.1.81 の claude は、改名で起きて元の会話で起動し直す。その動きは変えない）
-        const keepSleep = wasSleeping && !isClaudeKind(rec.agent);
+        // 未割当の session は起こせない（起動を断る）ので、種類に依らず眠ったまま
+        let keepSleep = wasSleeping && (!isClaudeKind(rec.agent) || rec.unassignedBy !== undefined);
         // 起きている session は前の会話の続き（codex は会話の id を渡す）。眠っている session は眠ったまま、引継ぎの参照も持ち越す（起こすと渡る）
-        const liveConversationId = wasSleeping ? undefined : await awaitConversationId(name, rec.agent);
-        const newRec: SavedSession = { ...rec, name: newName, path: newPath };
-        if (liveConversationId) newRec.conversationId = liveConversationId;
-        // 引継ぎの置き場の鍵は、書いた時の名前（改名しても起こす時に取り出せるよう、元の名前を控える）
-        if (keepSleep && rec.sleepHandoff) newRec.sleepHandoff = { ...rec.sleepHandoff, session: rec.sleepHandoff.session ?? name };
-        if (!keepSleep) {
-          delete newRec.sleeping;
-          // 起きる時は元の会話（resume）で起動する。渡さない引継ぎの参照は持ち越さない
-          delete newRec.sleepHandoff;
-        }
-        delete newRec.waking;
+        let liveConversationId = wasSleeping ? undefined : await awaitConversationId(name, rec.agent);
+        const renamed = (): SavedSession => {
+          const newRec: SavedSession = { ...rec, name: newName, path: newPath };
+          if (liveConversationId) newRec.conversationId = liveConversationId;
+          // 引継ぎの置き場の鍵は、書いた時の名前（改名しても起こす時に取り出せるよう、元の名前を控える）
+          if (keepSleep && rec.sleepHandoff) newRec.sleepHandoff = { ...rec.sleepHandoff, session: rec.sleepHandoff.session ?? name };
+          if (!keepSleep) {
+            delete newRec.sleeping;
+            // 起きる時は元の会話（resume）で起動する。渡さない引継ぎの参照は持ち越さない
+            delete newRec.sleepHandoff;
+          }
+          delete newRec.waking;
+          return newRec;
+        };
+        let newRec = renamed();
         const doMove = moving && input.move === true;
         let renamedRemotes = false;
         let moved = false;
@@ -2123,6 +2127,12 @@ export function createSessionManager(opts: {
           })().catch(() => {});
         }
         try {
+          // 動いていた為に保留していた削除の引き継ぎは、止めた今、旧い名前のうちに適用する（改名の後は、消した定義を指したまま起こす事になる）
+          if (await moveHeld(name)) {
+            liveConversationId = undefined;
+            if (rec.unassignedBy) keepSleep = true;
+            newRec = renamed();
+          }
           if (moving) {
             if (doMove) {
               await mkdir(dirname(newPath), { recursive: true });
@@ -2554,6 +2564,7 @@ export function createSessionManager(opts: {
         if (rec.sleeping === true) throw new Error(`眠っている session は再起動しない: ${name}`);
         // 新しい会話に切り替える前の会話の id（起動に失敗して元の会話へ戻る時に指す）
         const prevConversationId = supervisor.status(name).conversationId ?? rec.conversationId;
+        const prevAgentId = rec.agentId;
         stopping(name, true);
         const taken = await takeUnreadOf(name, name);
         try {
@@ -2580,7 +2591,8 @@ export function createSessionManager(opts: {
           log(`session リセッション再起動失敗（元の会話で起動し直す）: ${name} ${(e as Error).message}`);
           stopping(name, false);
           try {
-            await supervisor.start(name, resumeOpts(rec, prevConversationId));
+            // 起こす前に別の定義へ移っていたら、旧い定義の会話は再開しない
+            await supervisor.start(name, resumeOpts(rec, rec.agentId === prevAgentId ? prevConversationId : undefined));
             log(`session 元の会話で再起動した: ${name}`);
           } catch (re) {
             log(`session 元の会話での再起動も失敗（停止のまま。次の起動は --continue で元の会話に戻る）: ${name} ${(re as Error).message}`);
@@ -2722,34 +2734,16 @@ export function createSessionManager(opts: {
       }),
 
     unassignedReason,
-    reloadFromDisk,
-    runHandover: <T>(fn: () => Promise<T>, moved: (r: T) => boolean): Promise<T> =>
-      serial(() => holdPersists(async () => {
-        // 成功でも失敗でも、file を触った可能性があれば必ず読み直す（途中で落ちた時も旧い行で上書きしない）
-        let r: T | undefined;
-        let failed: unknown;
-        let threw = false;
-        try { r = await fn(); } catch (e) { threw = true; failed = e; }
-        void moved;
-        try { await reloadFromDisk(); reloadOk(); } catch (e) {
-          reloadFailure = e instanceof Error ? e.message : String(e);
-          if (!threw) throw new Error(`引き継ぎは済んだが記録を読み直せない: ${reloadFailure}`);
-        }
-        if (threw) throw failed;
-        return r as T;
-      })),
+    runHandover: (fn) => serial(() => holdPersists(fn)),
     /** その session が止まった journal に関わる時、続きを終えてから進む。続きが失敗したら理由を投げる。 */
     settleFor: async (name: string): Promise<void> => {
       const h = opts.handover;
-      if (!h?.settle) return;
+      if (!h) return;
       let involved = false;
       try { involved = Object.values(h.readJournal().entries).some((e) => e.plan.moves.some((m) => m.name === name) || e.plan.deferred.includes(name) || e.plan.dividerFor.includes(name)); } catch { return; }
       if (!involved) return;
-      await holdPersists(async () => {
-        let err: unknown; let threw = false;
-        try { await h.settle!(); } catch (e) { threw = true; err = e; }
-        try { await reloadFromDisk(); reloadOk(); } catch (e) { reloadFailure = e instanceof Error ? e.message : String(e); }
-        if (threw) throw new Error(`この session は、止まっている削除の続きを終えるまで起動しない: ${err instanceof Error ? err.message : String(err)}`);
+      await holdPersists(() => h.settle()).catch((e: unknown) => {
+        throw new Error(`この session は、止まっている削除の続きを終えるまで起動しない: ${e instanceof Error ? e.message : String(e)}`);
       });
     },
     async beforeSend(name) {
@@ -2775,17 +2769,27 @@ export function createSessionManager(opts: {
       return { ok: true, switched: true };
     },
     async applyDeferred(name) {
-      if (!opts.handover) return { applied: false };
-      return holdPersists(async () => {
-        const r = await opts.handover!.applyDeferred(name);
-        if (r.applied) await reloadFromDisk();
-        return r;
-      });
+      const none = { applied: false, reason: "移しの保留は無い" };
+      if (!opts.handover) return none;
+      // この session に関わる引き継ぎが無い時（普段）は、ほかの操作の終わりを待たせない。journal を読めない時は、下の applyDeferred が理由つきで投げる
+      try {
+        const held = saved.get(name)?.agentId;
+        if (!Object.values(opts.handover.readJournal().entries).some((e) => e.plan.deferred.includes(name) || e.agentId === held)) return none;
+      } catch { /* 下で投げる */ }
+      return serial(() => applyDeferredNow(name));
     },
     sessionsUsingAgent: (agentId: string) => [...new Set([...saved.values(), ...foreign.values()].filter((r) => usesAgent(r, agentId)).map((r) => r.name))],
     launchDirsUsingAgent: (agentId: string) => [...new Set([...saved.values(), ...foreign.values()].filter((r) => usesAgent(r, agentId)).flatMap((r) => [resolve(r.path), ...composeAddDirs(common, r.settings)]))],
     start: async (name, o = {}) => info(await supervisor.start(name, o.resume ? { resume: true } : {})),
     list: () => [...supervisor.list().map(info), ...[...foreign.values()].filter((r) => !supervisor.list().some((s) => s.project === r.name)).map(foreignInfo)],
+  };
+  const { restore } = manager;
+  manager.restore = async () => {
+    loading = new Promise<void>((r) => (rowsLoaded = () => { loading = null; r(); }));
+    try {
+      while (persistHolds > 0) await new Promise<void>((r) => persistWaiters.push(r)); // 先に始まった引き継ぎが書き終えてから読む
+      await restore();
+    } finally { rowsLoaded(); } // 途中で投げても、引き継ぎを待たせたままにしない
   };
   // 削除の保留が残っていれば、眠りからの起こし・手での再起動・model 変更の起こし直しの前に適用する（旧い定義で起こさない）
   if (opts.handover) {
