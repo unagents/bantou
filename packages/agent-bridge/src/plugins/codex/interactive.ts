@@ -188,6 +188,8 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
         push({ kind: "divider", reason: "restart", attempt: info.attempt });
       },
       onNotice: (level, code, text) => {
+        // 失敗の理由が決まった（子を止める前）。終端を出し終えるまで、close は理由を替えない
+        if (!finishing && (code === "process_exited" || code === "restart_failed" || code === "spawn_failed" || code === "initialize_failed")) failureDecided ??= deferred();
         if (code === "process_exited" || code === "restart_failed") {
           failCode = "crashed";
           failMessage = text;
@@ -230,9 +232,12 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
     },
   );
 
+  let failureDecided: { p: Promise<void>; go: () => void } | null = null;
+  const deferred = () => { let go!: () => void; const p = new Promise<void>((r) => { go = r; }); return { p, go }; };
   type EndResult = { outcome: "error" | "cancelled"; error?: { code: RunErrorCode; message: string } };
   /** 終わらせる。理由は最初の 1 回で決まり、2 度目以降（close が後から来る）も、終端を出し終えるまで待てる様に同じ Promise を返す。 */
   function finish(result: EndResult): Promise<void> {
+    if (result.outcome === "error") failureDecided?.go();
     return (finished ??= finishNow(result));
   }
   async function finishNow(result: EndResult): Promise<void> {
@@ -312,7 +317,11 @@ export function startInteractive(deps: CodexInteractiveDeps, req: RunRequest, si
   let sendsInFlight = 0;
   const startedWaiters = new Set<(v: SendStarted) => void>();
 
-  const close = (): Promise<void> => finish({ outcome: "cancelled" });
+  /** 失敗の理由が決まっていて終端がまだなら、その終端（error）を待ってから閉じる（最初の理由が残る）。 */
+  const close = async (): Promise<void> => {
+    if (failureDecided && !finishing) await failureDecided.p;
+    return finish({ outcome: "cancelled" });
+  };
   function onAbort() { void close(); }
   if (signal.aborted) onAbort();
   else signal.addEventListener("abort", onAbort, { once: true });
