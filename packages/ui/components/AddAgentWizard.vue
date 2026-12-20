@@ -55,17 +55,23 @@ const trimmed = computed(() => name.value.trim());
 const nameError = computed(() => (trimmed.value && !created.value && props.existing.includes(trimmed.value) ? "既に使われている名前" : null));
 const canNext = computed(() => !missing(kind.value) || !!checkResult.value?.ok);
 
+/** A name no row has: the kind's own, else `kind-2`, `kind-3`... (so the red 「既に使われている名前」 is not there at the start). */
+const freeName = (k: string) => {
+  if (!props.existing.includes(k)) return k;
+  for (let i = 2; ; i++) if (!props.existing.includes(`${k}-${i}`)) return `${k}-${i}`;
+};
+
 onMounted(() => {
   fetchAgents().then((l) => (kinds.value = l)).catch(() => (kinds.value = []));
   fetchKindModels().then((l) => (kindModels.value = l)).catch(() => (kindModels.value = []));
   // a failed read: every kind keeps its login step (as before)
   noLoginRead = fetchNoLoginKinds().catch(() => []);
   void noLoginRead.then((l) => (noLogin.value = l));
-  name.value = kind.value;
+  name.value = freeName(kind.value);
 });
 watch(kind, (k) => {
   modelId.value = null;
-  name.value = k;
+  name.value = freeName(k);
   checkResult.value = null;
   path.value = "";
 });
