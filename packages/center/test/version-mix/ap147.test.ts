@@ -42,7 +42,7 @@ async function mk() {
   const all: S[] = []; let cur = { name: "" }; const sel = new Map<string, string>(); let models: Record<string, string> = {};
   let c: any;
   const mkC = async (): Promise<void> => { c = await loadCenter(NEW_ROOT, rig.brokerUrl, { selection: (o) => (sel.has(o) ? { server: cur.name, pluginId: sel.get(o)!, modelId: models[sel.get(o)!] ?? "m1" } : undefined) }); };
-  const placed = (o: string): number => all.reduce((n, s) => n + (s.log().match(new RegExp(`cap への返信を送信箱に置いた: to=${o}-cap`, "g")) ?? []).length, 0);
+  const placed = (o: string): number => all.reduce((n, s) => n + (s.log().match(new RegExp(`cap (?:への返信を送信箱に置いた|へ返信): to=${o}-cap`, "g")) ?? []).length, 0);
   const up = async (kind: "new" | "npm"): Promise<S> => { const s = await start(rig, kind, fakeLog, gate); all.push(s); cur = s; if (!c) await mkC(); return s; };
   const send = (owner: string, selection?: string): Promise<unknown> => { if (selection) sel.set(owner, selection); return c.manager.send({ owner, server: cur.name, prompt: owner }); };
   const finish = async (): Promise<void> => { await c?.link.close?.(); for (const s of all) s.kill(); await rig.done(); };
