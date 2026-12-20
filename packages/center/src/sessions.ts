@@ -2738,7 +2738,8 @@ export function createSessionManager(opts: {
           const st = supervisor.list().find((p) => p.project === name);
           return st ? info(st) : foreignInfo(rec);
         };
-        if (curId === agentId) return { info: cur(), restarted: false, changed: false };
+        // 今と同じ定義でも、未割当の印が残っていれば選び直しとして外す（前の版で別の定義を選ぶと、印だけが残って断られ続ける）
+        if (curId === agentId && !rec.unassignedBy) return { info: cur(), restarted: false, changed: false };
         const fromKind = agentOf(rec.agent);
         const toKind = na.kind;
         const avail = agentAvailability(agentOf(toKind));

@@ -298,6 +298,23 @@ for (const point of ["write:sessions.json", "wrote:sessions.json", "write:agents
   }));
 }
 
+// ---- 公開版で選び直した行 ----
+test("公開版で別の定義を選んで未割当の印だけが残った session は、同じ定義を選び直すと印が外れて使える", () => withCenter("usable", async (h) => {
+  const mark = (wasSleeping: boolean): Row => ({ agentId: "a-1", unassignedBy: { agentId: "a-2", at: "t", wasSleeping } });
+  h.seed({ agents: [A1], defaultAgentId: "a-1", main: [{ name: "s", sleeping: true, ...mark(false) }, { name: "t", sleeping: true, ...mark(true) }, { name: "plain", agentId: "a-1", sleeping: true }] });
+  const c = await h.boot();
+  assert.equal((await c.mgr.beforeSend("s")).ok, false, "前提: 断られている");
+  const r = await c.mgr.setAgent("s", "a-1", { refusal: () => null });
+  assert.deepEqual([r.changed, r.info.agentId], [true, "a-1"]);
+  await c.mgr.setAgent("t", "a-1", { refusal: () => null });
+  assert.equal((await c.mgr.setAgent("plain", "a-1", { refusal: () => null })).changed, false, "印の無い session は、今までどおり何もしない");
+  for (const where of ["選び直した後", "起動し直した後"]) {
+    assert.deepEqual(["s", "t"].map((n) => [h.row(n)!.agentId, h.row(n)!.unassignedBy, h.row(n)!.sleeping]), [["a-1", undefined, undefined], ["a-1", undefined, true]], where);
+    assert.equal((await (where === "選び直した後" ? c : h.last!).mgr.beforeSend("s")).ok, true, where);
+    if (where === "選び直した後") await restart(h);
+  }
+}));
+
 // ---- 動いていて保留になった行 ----
 test("保留の session を別の定義に替えた後の送信: 選んだ定義のまま（既定へ上書きしない）。保留が片付いて置き場も消える", () => withCenter("usable", async (h) => {
   h.seed({ agents: [A1, A2, A3], defaultAgentId: "a-1", main: [{ name: "s", agentId: "a-2" }] });
