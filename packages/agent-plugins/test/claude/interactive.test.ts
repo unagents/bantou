@@ -42,11 +42,14 @@ test("断片に割れた行も 1 つの event になる", async () => {
   assert.deepEqual(texts(await until(h, (e) => e.kind === "turn_end")), ["chunked"]);
   await h.close();
 });
-test("crash は crashed、session 無しは session_missing", async () => {
+test("crash は 1 回起こし直し、2 回目は crashed、session 無しは session_missing", async () => {
+  // 起こし直した process は発言を知らない。もう 1 度 fail を送ると 2 回目の終了で終端の error
   const h = startInteractive(mk(), req({ input: { text: "fail" } }), new AbortController().signal);
   const got: RuntimeEvent[] = [];
-  for await (const e of h.events) got.push(e);
+  const it = h.events[Symbol.asyncIterator]();
+  for (;;) { const r = await it.next(); if (r.done) break; got.push(r.value); if (r.value.kind === "divider") { setTimeout(() => void h.send({ text: "fail" }).catch(() => {}), 300); } }
   assert.equal(end(got).error?.code, "crashed");
+  assert.equal(got.filter((e) => e.kind === "divider").length, 1);
   const h2 = startInteractive(mk(), req({ resumeRef: "missing" }), new AbortController().signal);
   const got2: RuntimeEvent[] = [];
   for await (const e of h2.events) got2.push(e);

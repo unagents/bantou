@@ -82,7 +82,6 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
   let driver: ClaudeStreamDriver | undefined;
   let state: SState = "starting";
   let restarts = 0;
-  let restarting = false;
   // 状態（status event の元）。busy の時だけ running / waiting_ask、ready は idle
   let askPending = 0;
   let lastStatus: string | null = null;
@@ -286,8 +285,8 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
   };
 
   /** 途中で切れた turn に interrupted を 1 回足す（動作中の tool_call は error の tool_result で閉じる）。 */
-  const closeOpenTurn = () => {
-    if (!turnOpen && state !== "busy" && openCalls.size === 0) return;
+  const closeOpenTurn = (wasBusy: boolean) => {
+    if (!turnOpen && !wasBusy && openCalls.size === 0) return;
     for (const [id, parent] of [...openCalls]) {
       emit({ kind: "tool_result", toolUseId: id, content: RESTART_INTERRUPT_TEXT, isError: true, outcome: "interrupted", ...(parent ? { parentToolUseId: parent } : {}) });
     }
@@ -333,14 +332,13 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
       return finish(e);
     }
     restarts++;
-    restarting = true;
+    const wasBusy = state === "busy";
     setState("starting");
-    closeOpenTurn();
+    closeOpenTurn(wasBusy);
     emit({ kind: "divider", reason: "restart", attempt: restarts });
     contextPoll.reset();
     stderrTail = "";
     const r = await launch(sessionId);
-    restarting = false;
     if (closing || signal.aborted) return;
     if (!r.ok) {
       state = "failed";

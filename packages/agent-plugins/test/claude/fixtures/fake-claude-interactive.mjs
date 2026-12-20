@@ -15,7 +15,8 @@ rl.on("line", (l) => {
   if (v.type === "control_request") return out({ type: "control_response", response: { subtype: "success", request_id: v.request_id, response: { argv: a.slice(2) } } });
   if (v.type === "control_response") { asst("got:" + v.response.response.behavior); return done("got"); }
   if (v.type !== "user") return;
-  const t = v.message.content;
+  const c = v.message.content;
+  const t = typeof c === "string" ? c : c.filter((b) => b.type === "text").map((b) => b.text).join("");
   if (t === "ask" || t.startsWith("ask:")) return out({ type: "control_request", request_id: "r-1", request: { subtype: "can_use_tool", tool_name: "Bash", input: { command: "ls" } } });
   if (t === "ask-cancel") return out({ type: "control_request", request_id: "r-2", request: { subtype: "can_use_tool", tool_name: "Bash", input: {} } });
   if (t === "chunk") { const s = JSON.stringify({ type: "assistant", session_id: sid, message: { id: "mc", role: "assistant", content: [{ type: "text", text: "chunked" }] } }) + "\n"; process.stdout.write(s.slice(0, 20)); return setTimeout(() => { process.stdout.write(s.slice(20)); done("chunked"); }, 30); }
