@@ -13,7 +13,7 @@ bantou の work session ↔ bantou メッセージの共通 TypeScript 型。
 - `paths.ts`: 保存先規約（`~/.local/share/bantou/<workspace-key>/...`）。`workspaceKey` は `/` を `-` に置換。
 - `guards.ts`: 9 種のガード（`isLaunchMessage` ほか、`isCenterEndpoint`（launch の `center` は `isLaunchMessage` では見ない。受ける側がこれで見て、通らなければ `center` 無しとして扱う）/ `isServerMessage` / `isBantouMessage`）と `parseServerMessage` / `parseServerInfoReply` / `parseCenterInfoRequest`。通らない物（旧 1.x の message、`callType: "exec"` を含む）は無視する。
 - `server.ts`: `MESSENGER_PROTOCOL`、`MODEL_PATTERN` / `isValidModel`、`isValidPluginId` / `isValidModelId`（2.5.0）、`isProtocolCompatible`。
-- 2.5.0: launch の任意 `agentSelection` と server-info の任意 `workerCapabilities`。`classifyLaunch` / `parseLaunch`（不正な選択は旧い形の launch にしない）、`checkAgentSelection`（送る前と受けた時の照合。能力が無い相手は `unsupported-server`）、`isWorkerCapabilities`。旧 server は選択入りの launch を断らず Claude で動かす。詳細は docs/protocol.md。
+- 2.5.0: launch の任意 `agentSelection` と server-info の任意 `workerCapabilities`。`classifyLaunch` / `parseLaunch`（不正な選択は旧い形の launch にしない）、`checkAgentSelection`（送る前と受けた時の照合。能力が無い相手は `unsupported-server`）、`isWorkerCapabilities`（知らない key は許す）、`readWorkerCapabilities`（既知の key だけの写し。画面・保存・照合へ渡す前に使う）。能力の通知が無い server は、版の番号に依らず選択を送れない相手。旧 server は選択入りの launch を断らず Claude で動かす。詳細は docs/protocol.md。
 
 - `messenger/`: agent-messenger の protocol 定義（`protocol.json` と `PROTOCOL.md`、name `bantou`）。`server.ts` の型と一致させる（`MESSENGER_PROTOCOL` と test で確認）。server が `setProtocol` で登録し、npm package `bantou` に同梱される（`packages/server/scripts/copy-protocol.mjs`）。
 

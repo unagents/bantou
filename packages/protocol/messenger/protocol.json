@@ -43,7 +43,7 @@
         },
         "agentSelection": {
           "type": "object",
-          "description": "2.5.0. Optional. The agent and model of the worker. Absent = the launch of 2.4.0, unchanged. Present but invalid, or together with `model` / `workerArgs`, it is refused (never run as an old launch). A server older than 2.5.0 ignores it and runs Claude: send it only to a server whose server-info has workerCapabilities listing the pluginId and modelId.",
+          "description": "2.5.0. Optional. The agent and model of the worker. Absent = the launch of 2.4.0, unchanged. Present but invalid, or together with `model` / `workerArgs`, it is refused (never run as an old launch). A server without workerCapabilities may ignore it and run Claude: send it only to a server whose server-info has workerCapabilities listing the pluginId and modelId.",
           "required": ["version", "pluginId", "modelId"],
           "properties": {
             "version": { "const": 1 },
@@ -178,7 +178,7 @@
         "version": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$", "description": "npm `bantou` version of the running server." },
         "workerCapabilities": {
           "type": "object",
-          "description": "2.5.0. What the server can run now: only usable agents, agents in pluginId order, models in the catalog's order. No credential, external path or process setup. Absent = a server older than 2.5.0.",
+          "description": "2.5.0. What the server can run now: only usable agents, agents in pluginId order, models in the catalog's order. No credential, external path or process setup. The receiver ignores other keys. Absent = a server that cannot be sent an agentSelection, whatever version it declares.",
           "required": ["launchSchemaVersion", "agents"],
           "properties": {
             "launchSchemaVersion": { "const": 1 },
@@ -192,7 +192,7 @@
                   "pluginId": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$", "maxLength": 64 },
                   "models": {
                     "type": "array",
-                    "maxItems": 64,
+                    "maxItems": 200,
                     "items": {
                       "type": "object",
                       "required": ["modelId", "label"],
@@ -200,16 +200,16 @@
                         "modelId": { "type": "string", "pattern": "^[A-Za-z0-9._\\[\\]][A-Za-z0-9._\\[\\]-]*$", "maxLength": 200 },
                         "label": { "type": "string", "minLength": 1, "maxLength": 200 }
                       },
-                      "additionalProperties": false
+                      "additionalProperties": true
                     }
                   },
                   "defaultModelId": { "type": "string", "description": "A modelId in models." }
                 },
-                "additionalProperties": false
+                "additionalProperties": true
               }
             }
           },
-          "additionalProperties": false
+          "additionalProperties": true
         },
         "maxParallel": {
           "type": "object",

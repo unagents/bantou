@@ -79,7 +79,7 @@ export interface LaunchMessage extends MessageBase {
   /**
    * 2.5.0: the agent and model the worker runs. Optional. Absent = the launch of 2.4.0 and before, unchanged (`model` / `workerArgs`).
    * A launch whose `agentSelection` is present but invalid is not read as an old launch: see classifyLaunch.
-   * An older server ignores this item and runs Claude, so send it only to a server whose `workerCapabilities` lists it (checkAgentSelection).
+   * A server without `workerCapabilities` may ignore this item and run Claude, so send it only to a server whose `workerCapabilities` lists it (checkAgentSelection).
    */
   agentSelection?: AgentSelection;
 }
@@ -174,8 +174,8 @@ export interface ServerInfoReply extends MessageBase {
   /** 2.4.0: the worker parallelism of the server. Absent = the server cannot change it (older than 2.4.0). */
   maxParallel?: MaxParallelState;
   /**
-   * 2.5.0: what the server can run now. Absent = a server older than 2.5.0 (do not send an agentSelection).
-   * isServerInfoReply does not check its shape (the answer is still read for `version`): check it with isWorkerCapabilities (checkAgentSelection does).
+   * 2.5.0: what the server can run now. Absent = a server that cannot be sent an agentSelection, whatever version it declares.
+   * isServerInfoReply does not check its shape (the answer is still read for `version`): take it with readWorkerCapabilities (checkAgentSelection checks it too).
    */
   workerCapabilities?: WorkerCapabilities;
 }
