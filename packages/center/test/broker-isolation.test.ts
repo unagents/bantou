@@ -4,28 +4,48 @@
  * test の center には brokerEnv（既定 port を偽の broker の port にし、discovery を切る）を渡す。
  */
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { test } from "node:test";
-import { createMessengerClient, loadConfig } from "@unagents/messenger-client";
+import { createMessengerClient } from "@unagents/messenger-client";
 import { brokerOptions } from "../src/server-link.js";
-import { assertNoHostBroker, brokerEnv, cleanEnv, startFakeBroker } from "./helpers/center-env.js";
+import { assertNoHostBroker, cleanEnv, startFakeBroker } from "./helpers/center-env.js";
 
-test("偽の broker を閉じても、client の fallback の先は偽の broker の port（7901 に切り替わらない）", async () => {
-  const broker = await startFakeBroker();
-  const env = cleanEnv({ ...brokerEnv(broker), HOME: "/nonexistent-home" });
-  const port = new URL(broker.url).port;
-  // 7901 に繋ぐ前に、client の既定の port が偽の物になっている事を確かめる
-  assert.equal(String(loadConfig(env).port), port);
-  assert.notEqual(port, "7901");
-  await broker.close(); // 偽の broker を閉じる → config の broker に届かず fallback へ
-  const logs: string[] = [];
-  const client = createMessengerClient({ env, name: "isolation-test", log: (m) => logs.push(m), ...brokerOptions(broker.url, env) });
-  await client.connect().catch(() => {}); // 繋がらなくてよい
-  await client.close?.();
-  const text = logs.join("\n");
-  // 決め D133: brokerUrl（偽の broker）だけへ繋ぐ。届かなくても local fallback へ付け替えない
-  assert.doesNotMatch(text, /local fallback/);
-  assert.doesNotMatch(text, /:7901\b/);
-});
+/** 付け替え先（client の local fallback）になりうる別の空き port の「おとり」。来た接続を数える。 */
+async function startDecoy(): Promise<{ port: number; hits: string[]; close(): Promise<void> }> {
+  const hits: string[] = [];
+  const server = createServer((req, res) => { hits.push(`${req.method} ${req.url}`); res.statusCode = 503; res.end("decoy"); });
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+  return { port: (server.address() as AddressInfo).port, hits, close: () => new Promise<void>((ok) => server.close(() => ok())) };
+}
+
+/** 閉じた port（brokerUrl の先）。 */
+async function closedPort(): Promise<number> {
+  const b = await startFakeBroker();
+  const port = Number(new URL(b.url).port);
+  await b.close();
+  return port;
+}
+
+// 決め D133・D135: brokerUrl の broker に届かなくても、client の env の port（おとり）の broker へ付け替えない。brokerOptions を外す・host を空に戻すと、おとりに接続が来て落ちる。
+for (const scheme of ["http", "https"]) {
+  test(`${scheme} の brokerUrl に届かなくても、client は env の port（おとり）の broker へ付け替わらない`, async () => {
+    const decoy = await startDecoy();
+    try {
+      const port = await closedPort();
+      const url = `${scheme}://127.0.0.1:${port}`;
+      const env = cleanEnv({ AGENT_MESSENGER_PORT: String(decoy.port), AGENT_MESSENGER_DISCOVERY: "off", HOME: "/nonexistent-home" });
+      assert.notEqual(decoy.port, 7901);
+      const logs: string[] = [];
+      const client = createMessengerClient({ env, name: "isolation-test", log: (m) => logs.push(m), autoStartBroker: false, ...brokerOptions(url, env) });
+      await client.connect().catch(() => {}); // 繋がらなくてよい
+      await new Promise((r) => setTimeout(r, 500));
+      await client.close?.();
+      assert.deepEqual(decoy.hits, [], `おとりへ接続が来た: ${logs.join(" | ")}`);
+      assert.doesNotMatch(logs.join("\n"), /:7901\b/);
+    } finally { await decoy.close(); }
+  });
+}
 
 test("assertNoHostBroker: local fallback と :7901 の log を落とす", () => {
   assert.throws(() => assertNoHostBroker("broker=http://127.0.0.1:7901 (local, via local fallback)"), /host の broker/);
