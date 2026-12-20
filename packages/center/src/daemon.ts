@@ -36,6 +36,7 @@ import { watchParent } from "./parent-watch.js";
 import { assertServiceInvocation, sessionPathFor, shouldWatchParent } from "./service-mode.js";
 import { acquireStateLock, type StateLock } from "./state-lock.js";
 import { createRemoteManager } from "./remotes.js";
+import { createRemoteAgents } from "./remote-agents.js";
 import { createWorkerTracker, workerTokenOf, workerWsUrl } from "./worker-ws.js";
 import { centerEndpointOf } from "./center-endpoint.js";
 import { createReferencePlugins, REFERENCE_PLUGINS_DIR } from "./agents/registry.js";
@@ -243,7 +244,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   const agentHandover = createAgentDeleteHandover({
     dir: stateDir,
     log,
-    isRunning: (name) => { const i = sessions.list().find((x) => x.name === name); return !!i && i.sleeping !== true && i.state !== "stopped" && i.state !== "error"; },
+    isRunning: (name) => sessions.inUse(name),
     beforeRemoveHome: async (a, home) => { await agentLogin.logoutForRemoval(a as never, home); },
     modelValueOf: (kind, id) => { try { return selectionSourceOf(kind)?.catalog?.models?.find((m: { id: string; value?: string }) => m.id === id)?.value; } catch { return undefined; } },
   });
@@ -433,6 +434,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     // 転送の送り手（center 自身の peer）。身代わりに戻った自分の転送だけを捨てる
     self: () => ({ name: link.name }),
     store: sleepStore,
+    keepUnknown: () => sessions.recordsProblem() !== null,
     sessionNames: () => {
       try {
         return sessions.list().map((s) => s.name);
@@ -456,6 +458,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     probe: (name) => supervisor.noticeProbe(name),
     wake: (name) => sessions.wake(name),
     store: createNoticeStore(join(stateDir, "pending-notices"), log),
+    keepUnknown: () => sessions.recordsProblem() !== null,
     sessionNames: () => {
       try {
         return sessions.list().map((s) => s.name);
@@ -533,8 +536,10 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   agentEvents.subscribe((name, evs) => approvalNotifier?.onEvents(name, evs, startupInput.pending(name) || resession.pending(name)));
   // リセッション待ちの session の turn の終わりで再起動（応答は先に返る。実行は次の tick）
   agentEvents.subscribe((name, evs) => resession.onEvents(name, evs));
+  const remoteAgents = createRemoteAgents({ link, sessions, onSettled: (name) => events.publish({ reason: "changed", name }) });
   const remotes = createRemoteManager({
     link,
+    agentSelections: (owner) => sessions.remoteAgentRecordOf(owner),
     tracker,
     // launch の ws（http で待ち受けていれば、実際の port を使う）。宛先の host が決まらなければ undefined（remote_send が error）
     wsUrl: () => (httpPort === null || !config.token ? undefined : workerWsUrl({ bind: args.bind, port: httpPort, token: config.token, ...(config.publicHost ? { publicHost: config.publicHost } : {}) })),
@@ -659,7 +664,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
       events,
       graphql: createGraphqlHandler(
         {
-          config, supervisor, link, sessions, resession, remotes, login, core, events, approvals,
+          config, supervisor, link, sessions, resession, remotes, remoteAgents, login, core, events, approvals,
           namedAgents, namedAgentSessions, agentHandover, agentLogin, agentAuth, agentCredential,
           centerUpdate: createCenterUpdate({ currentVersion: appVersion() ?? UNKNOWN_VERSION, working: () => workingSessionsOf(sessions.list()) }),
           ...(config.workspace ? { workspace: config.workspace } : {}), log,

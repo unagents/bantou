@@ -133,3 +133,25 @@ test("conversationLaunch: env.PATH は center の補完済みの PATH（追加 d
     else process.env.PATH = saved;
   }
 });
+
+// #11: 定義の削除の引き継ぎで種類・設定が替わった登録は、次の起動から新しい種類で組む
+test("setAgent: 登録の種類と設定を替えると、次の conversationLaunch が新しい部品・モデルで組む", async () => {
+  const cfg = parseConfig({ remoteControl: { claude: "fake-claude" }, logDir: "/nonexistent/logs" }, "/nonexistent/c.json");
+  const sup = createRemoteControlSupervisor({
+    config: cfg,
+    log: () => {},
+    spawnImpl: () => { throw new Error("起こさない"); },
+    executables: { codex: { path: "/opt/fake/codex", source: "config" } } as never,
+    wrapper: { core: createCore(), tokens: createSessionTokens(), path: "/fake/bantou-pty-wrapper", mcpUrl: () => "http://127.0.0.1:4567/mcp/session", statusLineSelf: ["/fake/bantou-center"] },
+  });
+  sup.add({ name: "sw", path: "/nonexistent/ws/sw", spawn: "same-dir", permissionMode: "auto", autostart: false }, { wrapper: true, agentConfig: { model: "opus" } });
+  const before = await sup.conversationLaunch!("sw");
+  assert.ok(before.ok && before.command === "fake-claude" && before.args.includes("opus"), JSON.stringify(before.ok ? before.command : before));
+  sup.setAgent!("sw", "codex", { model: "gpt-user" });
+  const after = await sup.conversationLaunch!("sw");
+  assert.ok(after.ok, after.ok ? "" : after.error);
+  assert.equal(after.command, "/opt/fake/codex");
+  assert.ok(after.args.some((a) => a.includes("gpt-user")) && !after.args.includes("opus"), "モデル");
+  assert.equal(sup.effectiveModel!("sw"), "gpt-user");
+  assert.throws(() => sup.setAgent!("none", "codex", undefined));
+});

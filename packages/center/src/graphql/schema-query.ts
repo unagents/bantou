@@ -31,6 +31,8 @@ export const queryTypeDefs = /* GraphQL */ `
     servers: [ServerInfo!]!
     """ center が知っている server（broker に居る物と server-info の控えの在る物）ごとの同時実行数（protocol 2.4.0）。つながっている server には毎回 server-info を聞く（server ごとに並べて、答えを 5 秒まで待ち、来なければ控え）。broker に聞けない時は brokerError に訳（servers は控えだけ）。値の正本は server の config.json。 """
     serverMaxParallel: ServerMaxParallelList!
+    """ 使える Server の一覧と、それぞれの能力（pluginId・モデルの id と表示名・既定）と状態（protocol 2.5.0）。つながっている server に server-info を聞く（同時の問いは 1 つにまとめ、済んだ答えは 5 秒だけ使い回す）。約 2 秒の内に答えない server は state = checking で先に返す。起動・保存の照合はこの答えを使わず、その時に聞く。 """
+    remoteAgentServers: RemoteAgentServerList!
     """ rc の状態（rc_list）。 """
     rcStatus: [RcStatus!]!
     """ 端末の出力の取り直し（GET /sessions/<n>/output?after=）。通常は subscription terminalOutput を使う。 """

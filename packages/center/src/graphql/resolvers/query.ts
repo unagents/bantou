@@ -48,8 +48,12 @@ function checkSessionName(name: string): string {
 }
 
 export const queryResolvers: Record<string, Resolver> = {
-  // session_list。reachable / reason は「desktop が center に聞けたか」の印で、GraphQL に届いた時点で聞けている
-  sessions: (_p, _a, { services }) => ({ sessions: services.sessions.list(), reachable: true, reason: null }),
+  // session_list。reachable / reason は「一覧を信用できるか」の印。GraphQL に届いた時点で center には聞けているが、center が sessions.json を読めていない間は一覧が欠けているので、
+  // 聞けなかった時と同じに返す（画面は今までの一覧・下書きを捨てず、理由を出す）。agent-sessions.json だけ読めない時は、claude の session は普段どおり使えるので理由だけを載せる
+  sessions: (_p, _a, { services }) => {
+    const p = services.sessions.recordsProblem?.() ?? null;
+    return { sessions: services.sessions.list(), reachable: p?.all !== true, reason: p?.reason ?? null };
+  },
 
   agentLoginAttempt: (_p, args, { services }) => services.agentLogin?.agentLoginAttempt(String(args.attemptId)) ?? null,
   agentDeleteEstimate: async (_p, args, { services }) => {
@@ -126,6 +130,26 @@ export const queryResolvers: Record<string, Resolver> = {
   },
 
   serverMaxParallel: (_p, _a, { services }) => services.link.listMaxParallel(),
+
+  remoteAgentServers: async (_p, _a, { services }) => {
+    try {
+      if (!services.remoteAgents) throw new Error("remoteAgents が使えない");
+      const r = await services.remoteAgents.servers();
+      return {
+        brokerError: r.brokerError,
+        servers: r.servers.map((e) => ({
+          name: e.name,
+          connected: e.connected,
+          state: e.state,
+          version: e.version,
+          agents: e.capabilities?.agents.map((a) => ({ pluginId: a.pluginId, models: a.models, defaultModelId: a.defaultModelId ?? null })) ?? null,
+          message: e.message,
+        })),
+      };
+    } catch (e) {
+      return fail(e);
+    }
+  },
 
   rcStatus: (_p, _a, { services }) => services.supervisor.list(),
 

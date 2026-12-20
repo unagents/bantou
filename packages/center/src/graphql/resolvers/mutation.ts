@@ -147,8 +147,8 @@ export const mutationResolvers: Record<string, Resolver> = {
       if (!report || !("result" in report)) throw new Error("削除の結果を取れない");
       const r = report.result;
       const differences = [...r.differences];
-      if (view && r.estimate.movingCount !== view.movingCount) differences.push(`移す数が見積りと違う（見積り ${view.movingCount} → 実際 ${r.estimate.movingCount}）`);
-      if (view && r.deferred.length !== view.deferredCount) differences.push(`後から移す数が見積りと違う（見積り ${view.deferredCount} → 実際 ${r.deferred.length}）`);
+      if (view && !r.already && r.estimate.movingCount !== view.movingCount) differences.push(`移す数が見積りと違う（見積り ${view.movingCount} → 実際 ${r.estimate.movingCount}）`);
+      if (view && !r.already && r.deferred.length !== view.deferredCount) differences.push(`後から移す数が見積りと違う（見積り ${view.deferredCount} → 実際 ${r.deferred.length}）`);
       return { executed: true, removed, movedCount: r.estimate.movingCount, deferredCount: r.deferred.length, differences, estimate: estimateView(r.estimate) };
     } catch (e) { throw opFailed(e); }
   },
@@ -303,6 +303,18 @@ export const mutationResolvers: Record<string, Resolver> = {
       const value = args.maxParallel === null ? null : Number(args.maxParallel);
       const r = await services.link.setMaxParallel(String(args.server), value);
       return r.ok ? { server: r.server, ok: true, error: null, maxParallel: r.maxParallel } : { server: r.server, ok: false, error: r.error, maxParallel: r.maxParallel };
+    }),
+
+  setRemoteAgent: (_p, args, { services }) =>
+    run(async () => {
+      if (!services.remoteAgents) throw new Error("remoteAgents が使えない");
+      return services.remoteAgents.save(String(args.session), String(args.server), String(args.pluginId), String(args.modelId));
+    }),
+
+  removeRemoteAgent: (_p, args, { services }) =>
+    run(async () => {
+      if (!services.remoteAgents) throw new Error("remoteAgents が使えない");
+      return services.remoteAgents.remove(String(args.session), String(args.server));
     }),
 
   replyWorker: (_p, args, { services }) =>

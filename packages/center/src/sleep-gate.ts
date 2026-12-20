@@ -122,6 +122,8 @@ export function createSleepGate(opts: {
   store?: NoticeStore;
   /** 今ある session の名前。読めなかった時は undefined（file を消さない）。 */
   sessionNames?: () => string[] | undefined;
+  /** 一覧に無い session の分も消さずに残すか（center が session の記録を読めていない間。一覧が欠けているので、無いのか読めていないのか分からない）。渡しにも行かない。 */
+  keepUnknown?: () => boolean;
   /**
    * center の起動: restoreStored が終わるまで「復元の前」の状態で始める（daemon が渡す）。
    * 復元の前の onReady は名前だけ覚えて復元の後に 1 回処理し、復元の前の書き込みは file の今の中身を先に合わせる。省略時は復元の後として動く。
@@ -459,6 +461,10 @@ export function createSleepGate(opts: {
     }
     for (const r of opts.store.loadAll()) {
       if (known && !known.has(r.session)) {
+        if (opts.keepUnknown?.()) {
+          log(`眠っている間に届いた message の file の session が一覧に無いが、記録を読めていないので残す: session=${r.session}`);
+          continue;
+        }
         opts.store.save(r.session, []);
         fileSeen.set(r.session, new Set());
         unsent.delete(r.session);

@@ -20,13 +20,13 @@
 | 事柄 | 場所 |
 |---|---|
 | claude 起動の引数 | `center/src/agents/claude/launch.ts:219` buildClaudeStreamArgs（`-p --input-format stream-json … --permission-prompt-tool stdio`、`--resume --model --append-system-prompt --plugin-dir --mcp-config --settings`） |
-| spawn | `conversation/claude-stream-driver.ts:81` startClaudeStream |
-| supervisor（起こし・resume・落ちたら 1 回再起動） | `conversation/conversation-supervisor.ts:98`（start は :319） |
+| spawn | `agent-bridge/src/plugins/claude/stream-driver.ts` startClaudeStream |
+| 会話の管理（起こし・止める・状態） | `conversation/agent-conversation.ts` createAgentConversation + Claude の対話の plugin（`agent-bridge/src/plugins/claude/interactive.ts`。resume・落ちたら 1 回再起動。一時チャットは起こし直さない） |
 | 起動 spec の組み立て（model・agent・env・MCP・指示） | `remote-control.ts:702` conversationLaunch。MCP: bantou 窓口は `:736`（`Authorization: Bearer ${BANTOU_SESSION_TOKEN}` + `X-Bantou-Session: <name>`）、token は `:765` `wd.tokens.issue(name)`、保存先 `session-auth.ts:24`（session 名 → token の Map。revoke は `remote-control.ts:178`） |
 | 会話の開始・取り込み | `sessions.ts:431` startConversation、`:768` findClaudeTranscript → `history-import.ts:35`（cwd の project dir から id で探す。`latestClaudeSessionId` `:61` は cwd の最新 mtime = **sub の transcript を掴む危険**） |
 | hub（頁・購読・buffer） | `conversation/conversation-hub.ts`（`push/page/subscribe` が session 名を鍵に持つ） |
 | graphql | `graphql/schema-conversation.ts:50-75`（`pendingAsks` `conversationPage` `conversation` 購読、`sendMessage` `interrupt` `answerAsk` `setPermissionMode`、すべて `session: String!`） |
-| 許可の問い | `conversation/ask-broker.ts`、`control-channel.ts`（can_use_tool を受ける） |
+| 許可の問い | `conversation/ask-broker.ts`。can_use_tool を受けるのは plugin の `control-channel.ts` |
 | 画面 | `ui/composables/useConversationStore.ts`（`store.get(session)`）、`ui/components/conversation/{ConversationView,Composer,StatusBar}.vue`（props `session: string`）、`web/app/pages/s/[name].vue`、`web/app/components/PhoneSessionPage.vue`、`ui/components/MainBoard.vue` |
 | 発言者の印 | `types.ts:15` ClientRef `{kind,id?,label?}`（kind は緩い文字列） |
 | 添付 | `attachments.ts:62,75`（`<workspace>/<session>/attachments/`）。session 名で置き場が決まる |
@@ -53,7 +53,7 @@
 4. sub agent（Task/Agent）: 子は親の `--disallowedTools` と permission-prompt を引き継ぐ（同じ process の control 経由なので can_use_tool は center に来る）。判定側で `parentToolUseId` が在っても同じ表を適用。さらに `Task` で起こす agent に Bash 無しを強いる指示は信用せず、**判定表だけを頼る**。
 
 ### 2.4 Bash の判定（置き場: `--permission-prompt-tool stdio` の答え）
-- 理由: center が control channel（`control-channel.ts`）で can_use_tool を受ける所なので、1 箇所で allow/deny/ask を返せる。hook は env・設定で外せるので**補助**（deny の二重掛けのみ）。
+- 理由: plugin が control channel（`agent-bridge/src/plugins/claude/control-channel.ts`）で受けた can_use_tool を、center が `approval` で答える所なので、1 箇所で allow/deny/ask を返せる。hook は env・設定で外せるので**補助**（deny の二重掛けのみ）。
 - 手順: ① command を shell の構文で分解（`;` `&&` `||` `|` `&` 改行、`$( )` `` ` ` `` `<( )`、`( )` `{ }`、heredoc、ここまで再帰）。② **各単位**の先頭語＋引数を表で引く。③ **全単位が「通す」で、書き込み系のリダイレクト（`>` `>>` `>|` `&>` `<>`、`/dev/null` と fd 複製 `2>&1` は除く）が無い**時だけ通す。1 つでも「断る」→ 断る。1 つでも「分からない」（構文解析の失敗・変数展開で先頭語が決まらない・`eval`/`source`/`bash -c` の中身が静的でない）→ 聞く。④ ssh/docker exec/kubectl exec 等は**先の command を再帰**して同じ表。先が静的に取れなければ聞く。
 - 引数の癖: 「通す」でも引数で書く物（`sed -i`、`find -exec/-delete`、`awk system()`、`git -c core.pager=…`、`curl -o/-X POST/-d`、`tar x`、`sort -o`）は個別の規則で断る。環境変数の前置き（`FOO=1 cmd`、`GIT_EXTERNAL_DIFF=`、`PAGER=`）は断る（聞く）。
 - 結果: 通す = allow、断る = deny + 理由（モデルに返る）、聞く = 既存の許可の依頼（`ask-broker.ts`）を画面に出す。「いつも許可」は temp では**出さない**（この sub の間だけの許可）。

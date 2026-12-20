@@ -167,6 +167,8 @@ export interface RemoteControlSupervisor {
   setMemory(name: string, memory: MemorySetting | undefined): void;
   /** エージェントごとの設定（agentConfig。model など）を差し替える（次の起動から効く。動いている session は起動し直さない）。 */
   setAgentConfig?(name: string, agentConfig: Record<string, unknown> | undefined): void;
+  /** 動いていない登録のエージェントの種類と設定を替える（定義の削除の引き継ぎ。次の起動から効く）。 */
+  setAgent?(name: string, agent: AgentId, agentConfig: Record<string, unknown> | undefined): void;
   /**
    * 会話の表示（B11b）: claude の session を stream で起こす時の、今の TUI の起動と同じ中身（実行 file・claude の引数・env・作業 dir）。
    * 名前つきの agent（実行 file・CLAUDE_CONFIG_DIR 等）、model、MCP、--settings、指示、参照の plugin、env の除外を TUI の launch と同じに組む。
@@ -815,6 +817,13 @@ export function createRemoteControlSupervisor(opts: {
     get(name).agentConfig = agentConfig;
   };
 
+  const setAgent = (name: string, agent: AgentId, agentConfig: Record<string, unknown> | undefined): void => {
+    const e = get(name);
+    if (agentOf(e.agent) !== agentOf(agent)) e.status.claude = exeOf(agent) as ResolvedClaude;
+    e.agent = agent;
+    e.agentConfig = agentConfig;
+  };
+
   const setInstructions = (name: string, instructions: string): void => {
     get(name).instructions = instructions;
   };
@@ -852,6 +861,7 @@ export function createRemoteControlSupervisor(opts: {
     setOutputStyle,
     setMemory,
     setAgentConfig,
+    setAgent,
     conversationLaunch,
     reapOrphans: (name) => reap(name),
     conversationRevoke: (name) => {

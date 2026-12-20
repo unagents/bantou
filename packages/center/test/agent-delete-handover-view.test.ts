@@ -21,7 +21,7 @@ beforeEach(async () => {
   dir = await mkdtemp(join(base, "view-"));
 });
 const mgrs: Array<{ list(): Array<{ name: string }>; stop(n: string): Promise<unknown> }> = [];
-afterEach(async () => { for (const m of mgrs.splice(0)) for (const x of m.list()) await m.stop(x.name).catch(() => undefined); await rm(dir, { recursive: true, force: true }); });
+afterEach(async () => { for (const m of mgrs.splice(0)) { for (const x of m.list()) await m.stop(x.name).catch(() => undefined); await (m as { flushPersists?(ms: number): Promise<void> }).flushPersists?.(3000); } await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
 
 const mkA = (id: string, kind: string, createdAt: string, extra: object = {}) => ({ id, name: id, kind, createdAt, home: "own", method: null, color: "indigo", ...extra });
 const A1 = mkA("a-1", "claude", "2026-01-01T00:00:00.000Z");
@@ -48,7 +48,7 @@ async function boot(running = new Set<string>()) {
   const agentStore = createJsonListStore<SavedSession>(join(dir, "agent-sessions.json"), () => {});
   const events: Array<{ reason: string; name?: string }> = [];
   const agents = JSON.parse(readFileSync(join(dir, "agents.json"), "utf8")).agents as Array<{ id: string; kind: string; defaultModelId?: string }>;
-  const mgr = createSessionManager({ config, supervisor: fakeSupervisor(), store, agentStore, log: () => {}, waitMs: 0, conversation: { claudePath: process.execPath, prefixArgs: [FAKE_CLAUDE] }, namedAgentInfo: (id: string) => agents.find((a) => a.id === id) ?? null, handover: { readJournal: () => handover.readJournal(), applyDeferred: (n: string) => handover.applyDeferred(n) }, events: { publish: (e: { reason: string; name?: string }) => void events.push(e) } } as never);
+  const mgr = createSessionManager({ config, supervisor: fakeSupervisor(), store, agentStore, log: () => {}, waitMs: 0, conversation: { claudePath: process.execPath, prefixArgs: [FAKE_CLAUDE] }, namedAgentInfo: (id: string) => agents.find((a) => a.id === id) ?? null, handover, events: { publish: (e: { reason: string; name?: string }) => void events.push(e) } } as never);
   await mgr.restore();
   mgrs.push(mgr as never);
   const port = createHandoverPort(handover, () => mgr);
@@ -59,6 +59,13 @@ const migratedDividers = (mgr: any, name: string): number => {
   const c = mgr.conversationOf?.(name);
   if (!c) return -1;
   return (c.hub.page(name, { latest: true }, 500).events as any[]).filter((x) => (x.event ?? x).kind === "divider" && (x.event ?? x).reason === "migrated").length;
+};
+const until = async (f: () => boolean, what: string, ms = 10_000): Promise<void> => {
+  const end = Date.now() + ms;
+  while (!f()) {
+    if (Date.now() > end) assert.fail(`待っても来ない: ${what}`);
+    await new Promise((r) => setTimeout(r, 20));
+  }
 };
 const tick = () => new Promise((r) => setTimeout(r, 50));
 
@@ -76,8 +83,13 @@ test("(a) 一時チャット → main の送信は、保留の適用と未割当
   await p1.catch(() => undefined);
   assert.equal(rows("sessions.json")[0].agentId, "a-1", "送信の入口で保留が適用され、新しい既定へ移った");
   assert.equal(handover.readJournal().entries["a-2"], undefined);
-  // 未割当（最後の 1 件）→ 断り（前の manager は止めてから、同じ dir を作り直す）
-  for (const m of mgrs.splice(0)) for (const x of m.list()) await m.stop(x.name).catch(() => undefined);
+  // 未割当（最後の 1 件）→ 断り（前の manager は止めてから、同じ dir を作り直す）。移った後に起こし直した会話の id の保存が済んでから止める
+  // （遅れた保存が、作り直した sessions.json を前の一覧で上書きすると、下の s1 が居なくなる）
+  await until(() => rows("sessions.json")[0].conversationId === "s1", "新しい会話の id の保存");
+  for (const m of mgrs.splice(0)) {
+    for (const x of m.list()) await m.stop(x.name).catch(() => undefined);
+    await (m as unknown as { flushPersists(ms: number): Promise<void> }).flushPersists(5000);
+  }
   await seed({ agents: [A1], defaultAgentId: "a-1", main: [{ name: "s1", agentId: "a-1", conversationId: "c1", conversation: true }] });
   await rm(join(dir, JOURNAL_FILE), { force: true });
   const b = await boot();

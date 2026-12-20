@@ -1,4 +1,4 @@
-// #11 AP11-6: 本番と同じ配線（createHandoverPort）で、削除 → sessions の保存。test から reloadFromDisk を呼ばない。
+// #11 AP11-6: 本番と同じ配線（createHandoverPort）で、削除 → sessions の保存。
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -12,15 +12,21 @@ import { createSessionManager, type SavedSession } from "../src/sessions.js";
 import { createJsonListStore } from "../src/store.js";
 import type { RcStatus, RemoteControlSupervisor } from "../src/remote-control.js";
 
+import { fakeCodexOnPath } from "./helpers/handover-center.js";
+
 const FAKE_CLAUDE = fileURLToPath(new URL("./fixtures/fake-claude-supervisor.mjs", import.meta.url));
+const FAKE_CODEX = fileURLToPath(new URL("./fixtures/fake-codex-conversation.mjs", import.meta.url));
 let dir: string;
+/** host の codex は使わない（版の確かめは PATH の先頭の偽物、会話の子は fixtures の偽の app-server）。 */
+let restorePath: () => void = () => undefined;
 beforeEach(async () => {
   const base = resolve(import.meta.dirname ?? ".", "..", ".test-tmp");
   await mkdir(base, { recursive: true });
   dir = await mkdtemp(join(base, "prodwire-"));
+  restorePath = fakeCodexOnPath(dir, "usable");
 });
 const mgrs: Array<{ list(): Array<{ name: string }>; stop(n: string): Promise<unknown> }> = [];
-afterEach(async () => { for (const m of mgrs.splice(0)) for (const x of m.list()) await m.stop(x.name).catch(() => undefined); await rm(dir, { recursive: true, force: true }); });
+afterEach(async () => { restorePath(); for (const m of mgrs.splice(0)) { for (const x of m.list()) await m.stop(x.name).catch(() => undefined); await (m as { flushPersists?(ms: number): Promise<void> }).flushPersists?.(3000); } await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
 
 const mkA = (id: string, kind: string, createdAt: string, extra: object = {}) => ({ id, name: id, kind, createdAt, home: "own", method: null, color: "indigo", ...extra });
 const A1 = mkA("a-1", "claude", "2026-01-01T00:00:00.000Z");
@@ -49,7 +55,7 @@ async function boot(o: { running?: Set<string>; applyFails?: boolean } = {}) {
   const config = parseConfig({ conversationView: false, workspace: join(dir, "ws") }, join(dir, "c.json"));
   const store = createJsonListStore<SavedSession>(join(dir, "sessions.json"), () => {});
   const agentStore = createJsonListStore<SavedSession>(join(dir, "agent-sessions.json"), () => {});
-  const mgr = createSessionManager({ config, supervisor: countingSupervisor(calls), store, agentStore, log: () => {}, waitMs: 0, conversation: { claudePath: process.execPath, prefixArgs: [FAKE_CLAUDE] }, handover: { readJournal: () => handover.readJournal(), applyDeferred: (n: string) => (o.applyFails ? Promise.reject(new Error("適用できない")) : handover.applyDeferred(n)) } } as never);
+  const mgr = createSessionManager({ config, supervisor: countingSupervisor(calls), store, agentStore, log: () => {}, waitMs: 0, conversation: { claudePath: process.execPath, prefixArgs: [FAKE_CLAUDE], codexPath: process.execPath, codexPrefixArgs: [FAKE_CODEX] }, handover: { ...handover, applyDeferred: (n: string) => (o.applyFails ? Promise.reject(new Error("適用できない")) : handover.applyDeferred(n)) } } as never);
   await mgr.restore();
   mgrs.push(mgr as never);
   const port = createHandoverPort(handover, () => mgr);
@@ -58,7 +64,7 @@ async function boot(o: { running?: Set<string>; applyFails?: boolean } = {}) {
 const rows = (f: string): any[] => JSON.parse(readFileSync(join(dir, f), "utf8"));
 const named = (n: string): any[] => [...rows("sessions.json"), ...rows("agent-sessions.json")].filter((r) => r.name === n);
 
-test("削除（種類が替わる claude → codex）の後の保存: 旧い行が戻らず、名前は 1 つだけ（reloadFromDisk を呼ばない）", async () => {
+test("削除（種類が替わる claude → codex）の後の保存: 旧い行が戻らず、名前は 1 つだけ", async () => {
   await seed([A1, A3], "a-3", [{ name: "s", agentId: "a-1", conversationId: "c" }]);
   const b = await boot();
   await b.port.remove("a-1");
@@ -106,7 +112,10 @@ test("start の入口: 保留が在れば適用してから起動する（旧い
 
 test("start の入口: 保留を適用できない時は起動を断り、起動は 0 回", async () => {
   await seed([A1, A2], "a-1", [{ name: "run", agentId: "a-2", conversationId: "c-run" }]);
-  const b = await boot({ applyFails: true });
+  const running = new Set(["run"]);
+  const b = await boot({ applyFails: true, running });
+  await b.port.remove("a-2"); // 実行中なので保留
+  running.clear();
   await assert.rejects(b.mgr.start("run"), /保留を適用できないので起動しない/);
   assert.deepEqual(b.calls.start, []);
 });
@@ -140,15 +149,19 @@ async function credentialCase(sessionStillUses: boolean) {
   await writeFile(join(home, "auth.json"), "{}");
   const entry = { op: "remove", agentId: "a-2", state: "agent_removed", startedAt: "2026-12-20T00:00:00.000Z", plan: { removed: { id: "a-2", name: "a-2", kind: "claude", createdAt: "2026-02-01T00:00:00.000Z", home: "own", method: null, homeDir: home }, defaultBefore: "a-1", defaultAfter: "a-1", target: null, moves: [], deferred: [], deferredMoves: {}, dividerFor: [] } };
   await writeFile(join(dir, JOURNAL_FILE), JSON.stringify({ version: 1, entries: { "a-2": entry } }));
-  await createAgentDeleteHandover({ dir, isRunning: () => false }).resume();
+  await createAgentDeleteHandover({ dir, isRunning: () => sessionStillUses }).resume();
   return home;
 }
-test("資格情報の検査: session が使っていれば置き場を消さない（対照: 使っていなければ消える）", async () => {
+test("資格情報の検査: 動いている session が使っていれば置き場を消さない（対照: 使っていなければ消える）", async () => {
   assert.equal(existsSync(await credentialCase(false)), false, "対照: 誰も使わなければ消える");
   await rm(dir, { recursive: true, force: true });
   await mkdir(dir, { recursive: true });
   const kept = await credentialCase(true);
   assert.equal(existsSync(join(kept, "auth.json")), true, "session が使っている間は消さない");
+  // 止まった後の続きで、計画に無かったその session も残りの定義へ移り、誰も使わなくなった置き場が消える
+  await createAgentDeleteHandover({ dir, isRunning: () => false }).resume();
+  assert.equal(named("late")[0].agentId, "a-1");
+  assert.equal(existsSync(kept), false);
 });
 
 // ---- 前の版が書き直した sessions.json を新しい版で読む（固定の fixture。環境変数に依らない） ----

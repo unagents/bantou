@@ -17,6 +17,8 @@ export type FakeOptions = {
   rejectSend?: boolean;
   /** send が例外を投げる */
   throwSend?: boolean;
+  /** close の時の終端を、失敗（error）にする。decided が真なら「止められる前に決めた」印（decidedBeforeStop）を付ける */
+  closeWithError?: { decided: boolean };
   /** close が返らない */
   closeHang?: boolean;
   /** send の返りの ref */
@@ -94,7 +96,7 @@ export function fakePlugin(opts: FakeOptions = {}) {
     async interrupt() { log.interrupts++; emit({ kind: "turn_end", result: "interrupted" }); emit({ kind: "status", state: "idle" }); },
     async setModel(m) { if (!caps.setModel) throw new AgentRuntimeError("unsupported_operation", "setModel"); log.models.push(m); },
     async setPermissionMode(m) { if (!caps.setPermissionMode) throw new AgentRuntimeError("unsupported_operation", "setPermissionMode"); log.modes.push(m); },
-    async close() { log.closes++; if (opts.closeHang) return new Promise<void>(() => undefined); emit({ kind: "run_end", result: { outcome: "cancelled", reason: "closed" } }); },
+    async close() { log.closes++; if (opts.closeHang) return new Promise<void>(() => undefined); if (opts.closeWithError) { emit({ kind: "run_end", result: { outcome: "error", error: { code: "crashed", message: "boom-decided" } }, ...(opts.closeWithError.decided ? { decidedBeforeStop: true as const } : {}) }); return; } emit({ kind: "run_end", result: { outcome: "cancelled", reason: "closed" } }); },
   });
   /** run_end を出さずに events を終える（plugin の stream が落ちた形） */
   const endStream = () => { ended = true; wake?.(); wake = null; };

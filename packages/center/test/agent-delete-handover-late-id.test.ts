@@ -21,7 +21,7 @@ beforeEach(async () => {
   dir = await mkdtemp(join(base, "persist-order-"));
 });
 const mgrs: Array<{ list(): Array<{ name: string }>; stop(n: string): Promise<unknown> }> = [];
-afterEach(async () => { for (const m of mgrs.splice(0)) for (const x of m.list()) await m.stop(x.name).catch(() => undefined); await rm(dir, { recursive: true, force: true }); });
+afterEach(async () => { for (const m of mgrs.splice(0)) { for (const x of m.list()) await m.stop(x.name).catch(() => undefined); await (m as { flushPersists?(ms: number): Promise<void> }).flushPersists?.(3000); } await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
 
 const mkA = (id: string, createdAt: string) => ({ id, name: id, kind: "claude", createdAt, home: "own", method: null, color: "indigo" });
 function fakeSupervisor() {
@@ -45,7 +45,7 @@ async function boot() {
   const config = parseConfig({ conversationView: false, workspace: join(dir, "ws") }, join(dir, "c.json"));
   const store = createJsonListStore<SavedSession>(join(dir, "sessions.json"), () => {});
   const agentStore = createJsonListStore<SavedSession>(join(dir, "agent-sessions.json"), () => {});
-  const mgr = createSessionManager({ config, supervisor: fakeSupervisor(), store, agentStore, log: () => {}, waitMs: 0, conversation: { claudePath: process.execPath, prefixArgs: [FAKE_CLAUDE] }, handover: { readJournal: () => handover.readJournal(), applyDeferred: (n: string) => handover.applyDeferred(n) } } as never);
+  const mgr = createSessionManager({ config, supervisor: fakeSupervisor(), store, agentStore, log: () => {}, waitMs: 0, conversation: { claudePath: process.execPath, prefixArgs: [FAKE_CLAUDE] }, handover } as never);
   await mgr.restore();
   mgrs.push(mgr as never);
   return { handover, mgr: mgr as any, hooks, port: createHandoverPort(handover, () => mgr) };
@@ -68,7 +68,7 @@ test("旧いエージェントの会話の id が、引き継ぎの後に遅れ�
   const after = one("x");
   assert.equal(after.conversationId, undefined, "旧い起動の遅れた id を新しい定義の再開用に書いていない");
   assert.equal(after.agentId, "a-1");
-  assert.equal(after.previousSessions.some((p: any) => p.providerSessionId === "s1"), true);
+  assert.deepEqual(after.previousSessions.map((p: any) => [p.agentId, p.kind, p.providerSessionId]), [["a-2", "claude", "s1"], ["a-2", "claude", "s-clear"]], "遅れた id も履歴には残る");
 });
 
 test("引き継ぎの中から保存を待っても固まらない（上限の時間で戻る）", async () => {

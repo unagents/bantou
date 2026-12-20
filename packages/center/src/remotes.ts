@@ -1,14 +1,20 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
-import { MODEL_PATTERN } from "@agent-hand/bantou-protocol";
+import { isValidModelId, isValidPluginId, MODEL_PATTERN } from "@agent-hand/bantou-protocol";
 import type { CenterEndpoint, SchemaDiscovery } from "@agent-hand/bantou-protocol";
 import { describeEndpoint, sameEndpoint } from "./center-endpoint.js";
 import type { Logger } from "./log.js";
-import type { ServerLink } from "./server-link.js";
+import { NO_BROKER_TEXT, type LaunchInput, type ServerLink } from "./server-link.js";
 import type { JsonListStore } from "./store.js";
 import { capSessionName } from "./session-name.js";
 import { serverAllowed } from "./project-settings.js";
+import { brief, readRemoteAgents, type RemoteAgentRecord, type RemoteAgentRef } from "./remote-agent-record.js";
+import { hasSelection, judgeSelection, RemoteAgentRefusal, selectionIn, toAgentSelection, type RemoteAgentRefusalKind } from "./remote-agents.js";
 import type { CenterMemoryEvents } from "./memory-events.js";
+
+/** 送る間に選択が替わった（始めから照らし直す）。 */
+class Reselect extends Error {}
+const MAX_RESELECT = 4;
 import type { WorkerTracker } from "./worker-ws.js";
 
 /** remote の呼び出し元（master-cap の session 名）を運ぶ HTTP header。 */
@@ -81,11 +87,16 @@ export interface RemoteRecord {
   serverName: string;
   /** 最後の launch で渡したモデル。 */
   model?: string;
+  /** 最後の launch に付けた選択（2.5.0 の agentSelection）のエージェントとモデルの id。選択を付けない launch では無い。 */
+  pluginId?: string;
+  modelId?: string;
+  /** 登録の id で指されて名前に直した launch の、その id（最後の 1 つ）。server が起動し直して id が替わった後も、その id で指されればこの控えを引く。一覧には出さない。 */
+  launchedAs?: string;
   createdAt: string;
 }
 
 /** remote_list が返す 1 件。desktop の画面に出す項目名は旧 1.x のまま。 */
-export type RemoteView = RemoteRecord & {
+export type RemoteView = Omit<RemoteRecord, "launchedAs"> & {
   state: RemoteState;
   /** 止まっている（state=stopped）時だけ。ws の最後の書き込みの時刻（ISO）。 */
   finishedAt?: string;
@@ -160,6 +171,9 @@ export function isPeerNotFound(e: unknown): boolean {
   return /Peer ".*" not found \(no id or name matches\)/.test(e instanceof Error ? e.message : String(e));
 }
 
+/** 選択を照らした相手が、送る前に居なくなった・同じ名前の別の登録に替わった時の文。 */
+const replacedText = (server: string): string => `server「${server}」は、照らした後に相手が居なくなった（同じ名前の別の登録に替わったか、外れた）。照らしていない相手には送らない。もう一度送ってほしい`;
+
 /**
  * broker が答えた上での送信の失敗か（宛先が居ない・名前の重複など）。messenger の client は、broker の答えの error を `Failed to send: <broker の文>` で投げる。
  * これに当たらない失敗（messenger に繋がっていない・接続の error）は、broker に届かなかった失敗。
@@ -231,6 +245,12 @@ export function createRemoteManager(opts: {
    * 無い・空の時は undefined（launch に項目を載せない）。分けられない時は投げる（launch を送らない）。省略時は載せない。
    */
   workerArgs?: () => string[] | undefined;
+  /**
+   * その session に保存した、リモートで動かすエージェントとモデルの記録（2.5.0）。1 つでも在る時の launch は、server をまず登録の名前に直し（id で指されても、その名前の選択を使う）、直せなければ送らない。
+   * その名前の選択が在れば、server-info を新しく聞いて照らし、使える時だけ agentSelection を付けて、答えた相手だけに送る（center 共通の workerArgs と model は付けない）。
+   * 記録を読めない・照らせない・相手が入れ替わった・待つ間に選択か範囲が変わった時は 1 通も送らず RemoteAgentRefusal を投げる。1 つも無い session は今までの launch。
+   */
+  agentSelections?: (owner: string) => RemoteAgentRecord;
   /** session が使ってよい server の指定（server の名前）。undefined = 全部。呼ぶたびに引くので、設定の更新はすぐ効く。 */
   serversOf?: (owner: string) => string[] | undefined;
   /** 外部記憶への書き込み（launch の送信・reply の送信）。省略時は何もしない。 */
@@ -260,8 +280,9 @@ export function createRemoteManager(opts: {
   const viewOf = (r: RemoteRecord): RemoteView => {
     const state = stateOf(r);
     const last = tracker.lastAt(parentOf(r));
+    const { launchedAs: _hidden, ...shown } = r;
     return {
-      ...r,
+      ...shown,
       state,
       ...(state === "stopped" && last !== undefined ? { finishedAt: new Date(last).toISOString() } : {}),
       owners: [r.session],
@@ -384,6 +405,18 @@ export function createRemoteManager(opts: {
   });
 
   const find = (session: string, server: string): RemoteRecord | undefined => records.find((r) => r.session === session && r.server === server);
+  /**
+   * 控えを引く道具（remote_stop・worker_reply・remote_wait）の、渡された server を控えの server に直す。渡された文字のままの控えが在ればそれ（名前で指した時は今までと同じ）。
+   * 無ければ、その id で指して起動した控え、次に broker の表（send と同じ link.targetOf）で登録の名前に直す。直せなければ渡された文字のまま。owner 省略 = 全部の session の控え。
+   */
+  const serverOfRecord = async (server: string, owner?: string): Promise<string> => {
+    const own = records.filter((r) => owner === undefined || r.session === owner);
+    if (own.some((r) => r.server === server)) return server;
+    const launched = own.find((r) => r.launchedAs === server);
+    if (launched) return launched.server;
+    const at = await link.targetOf(server);
+    return at.ok ? at.name : server;
+  };
 
   /** launch ごとの控え用の id（外部記憶の task event の識別。protocol には出ない）。 */
   const newLaunchId = (): string => `l-${nowMs().toString(36)}-${randomBytes(3).toString("hex")}`;
@@ -407,9 +440,9 @@ export function createRemoteManager(opts: {
   const goneMessage = async (server: string, owner?: string): Promise<string> =>
     `server「${server}」が、center が今つないでいる broker（agent-messenger）の表に居ない（server が止まっている、broker から一時的に外れている、名前が変わった、のどれか）。${await registeredNow(owner)}。` +
     "名前が変わっていた時は、新しい名前を server に指す。古い名前の控えは、古い名前を指した remote_stop で消せる。settings.servers に古い名前が在る時は、設定の「使う server」で選び直す";
-  /** 宛先が居ない失敗だけ、案内つきの error に替えて投げ直す。他の失敗はそのまま。 */
+  /** 宛先が居ない失敗だけ、案内つきの error に替えて投げ直す。他の失敗と、選択の照合の断り（理由の種類つき）はそのまま。 */
   const explainGone = async (server: string, e: unknown, owner?: string): Promise<never> => {
-    if (!isPeerNotFound(e)) throw e;
+    if (e instanceof RemoteAgentRefusal || !isPeerNotFound(e)) throw e;
     throw new Error(await goneMessage(server, owner), { cause: e });
   };
 
@@ -435,6 +468,8 @@ export function createRemoteManager(opts: {
           server: r.server,
           serverName: r.server,
           ...(typeof r.model === "string" ? { model: r.model } : {}),
+          ...(isValidPluginId(r.pluginId) && isValidModelId(r.modelId) ? { pluginId: r.pluginId, modelId: r.modelId } : {}),
+          ...(typeof r.launchedAs === "string" ? { launchedAs: r.launchedAs } : {}),
           createdAt: typeof r.createdAt === "string" ? r.createdAt : new Date(nowMs()).toISOString(),
         });
       }
@@ -462,31 +497,123 @@ export function createRemoteManager(opts: {
       const ws = opts.wsUrl();
       if (ws === undefined) throw new Error("launch を送れない: center の ws の宛先が決まらない（center に届く address の候補が 0 個。loopback で待ち受けていて、別の機械から届く address が無い）");
       const parentId = capSessionName(input.owner);
+      const stopped = (kind: RemoteAgentRefusalKind, message: string): RemoteAgentRefusal => {
+        log(`remote launch を止めた: parent-id=${parentId} server=${brief(input.server)} reason=${kind}`);
+        return new RemoteAgentRefusal(kind, message);
+      };
+      /** 選択を持たない道: broker に要求を出すのと同じ同期の区間で、選択が付いていないかを見直す（付いていれば始めから照らし直す）。 */
+      const noNewSelection = (): void => {
+        if (hasSelection(savedNow())) throw new Reselect();
+      };
+      const savedNow = (): RemoteAgentRecord => opts.agentSelections?.(input.owner) ?? readRemoteAgents(undefined);
+      const pick = (name: string): RemoteAgentRef | undefined => {
+        try {
+          return selectionIn(savedNow(), name);
+        } catch (e) {
+          throw e instanceof RemoteAgentRefusal ? stopped(e.kind, e.text) : e;
+        }
+      };
+      // launch を作る道は、全部ここで選択を引く。選択（読めない記録も）を 1 つも持たない session は、server を渡されたまま使う（今までと同じ）。
+      // 1 つでも持つ session は、選択の在る名前で指された時の他は、先に登録の名前に直す（登録の id のまま引くと、選択を見落として黙って Claude が起動する）
+      let server = input.server;
+      let checked: { peerId: string; agentSelection: ReturnType<typeof toAgentSelection> } | undefined;
+      let tries = 0;
+      // 照らしている間・送る直前に選択が替わっていたら、新しい選択で始めから照らし直す（決まった回数まで。替わり続ける時は settings-changed で断る）
+      for (;;) {
+      server = input.server;
+      checked = undefined;
+      try {
+      /** 名前に直した時に決まった相手（選択の無い server への launch も、名前から引き直さずにここへ送る）。 */
+      let named: { peerId: string } | undefined;
+      let picked: RemoteAgentRef | undefined;
+      if (hasSelection(savedNow())) {
+        picked = pick(server);
+        if (picked === undefined) {
+          const at = await link.targetOf(server);
+          if (!at.ok) throw stopped("unreachable", at.absent ? await goneMessage(brief(server), input.owner) : `server「${brief(server)}」を登録の名前に直せない: ${at.why}。この session にはエージェントの選択が在り、この server の物か分からないので送らない`);
+          // 待つ間に範囲が変わった・id の名前が範囲の外
+          checkScope(input.owner, server);
+          checkScope(input.owner, at.name);
+          server = at.name;
+          named = at;
+          picked = pick(server);
+        }
+      }
+      // 保存した選択が在る時: 起動の直前に server-info を新しく聞いて照らす（控え・表示の為の答えで済ませない）。照らせなければ送らない。送る先は、答えた相手の id だけ
+      /** 待つ間に、選択（消した・替えた）か使う server の範囲が変わっていないか。 */
+      const assertUnchanged = (): void => {
+        const cur = pick(server);
+        if (cur === undefined || cur.pluginId !== picked?.pluginId || cur.modelId !== picked.modelId || ![server, input.server].every((s) => inRange(s, opts.serversOf?.(input.owner)))) {
+          throw stopped("settings-changed", `server「${server}」を照らしている間に、この session の設定（エージェントの選択か、使う server の範囲）が変わったので止めた。もう一度送ってほしい`);
+        }
+      };
+      if (picked !== undefined) {
+        if (model !== undefined) throw new RemoteAgentRefusal("model-conflict", `server「${server}」にはこの session のエージェントの選択（${picked.pluginId} / ${picked.modelId}）が在るので、model の引数は付けられない（どちらも無視しない）。model を外すか、選択を消す`);
+        const answer = await link.freshServerInfo(server);
+        assertUnchanged();
+        const r = judgeSelection(answer, server, picked);
+        if (r.state !== "usable" || !answer.ok) throw stopped(r.state === "usable" ? "unreachable" : r.state, r.message ?? "");
+        // 照らした後に、同じ名前が別の登録（起こし直した server・別の server）へ替わっていれば送らない
+        const now = await link.peerOf(server);
+        assertUnchanged();
+        if (!now.ok) throw stopped("unreachable", `server「${server}」を照らした後、送る前に相手を確かめられない: ${now.why}。送らない`);
+        if (now.peerId !== answer.peerId) throw stopped("unreachable", replacedText(server));
+        checked = { peerId: answer.peerId, agentSelection: toAgentSelection(picked) };
+        // ここから link.launch が送るまで、待ち（await）を挟まない
+      }
       const schema = opts.schema?.();
-      const workerArgs = opts.workerArgs?.();
+      const workerArgs = checked === undefined ? opts.workerArgs?.() : undefined;
       const center = opts.center?.();
       // 候補が 2 個以上の時、旧い server（ws 1 個）と schema の URL が使う host を log に残す（publicHost が無ければ候補の先頭。先頭は interface の並び次第）
       if (center !== undefined && center.hosts.length >= 2) log(`launch の ws・schema の host: ${hostOfUrl(ws)}（候補 ${center.hosts.length} 個: ${center.hosts.join(", ")}。旧い server と schema はこの 1 個だけを使う）`);
-      await link.launch(input.server, { parentId, ...(model !== undefined ? { model } : {}), prompt: input.prompt, ws, ...(center !== undefined ? { center } : {}), ...(schema !== undefined ? { schema } : {}), ...(workerArgs !== undefined ? { workerArgs } : {}) });
-      let rec = find(input.owner, input.server);
+      const launch: LaunchInput = { parentId, ...(model !== undefined ? { model } : {}), prompt: input.prompt, ws, ...(center !== undefined ? { center } : {}), ...(schema !== undefined ? { schema } : {}), ...(workerArgs !== undefined ? { workerArgs } : {}), ...(checked !== undefined ? { agentSelection: checked.agentSelection } : {}) };
+      const peerId = checked?.peerId ?? named?.peerId;
+      if (peerId === undefined) await link.launch(server, launch, undefined, noNewSelection);
+      else {
+        await link.launch(server, launch, peerId).catch((e: unknown) => {
+          if (isPeerNotFound(e)) throw checked !== undefined ? stopped("unreachable", replacedText(server)) : e;
+          if (isBrokerAnswer(e)) throw e;
+          // broker に届かない・答えが返らない: 生の文（fetch failed など）は log にだけ出す
+          log(`remote launch を送れない: parent-id=${parentId} server=${server} ${e instanceof Error ? e.message : String(e)}`);
+          throw stopped("unreachable", `server「${server}」へ起動を送れたか確かめられない: ${NO_BROKER_TEXT}か、答えが返らない。broker が戻ってから、もう一度送ってほしい（途中で切れた時は、届いている事も在る）`);
+        });
+      }
+      break;
+      } catch (e) {
+        if (!(e instanceof Reselect)) throw e;
+        if (++tries >= MAX_RESELECT) throw stopped("settings-changed", `server「${server}」へ送る間に、この session のエージェントの選択が替わり続けたので止めた。もう一度送ってほしい`);
+      }
+      }
+      const agent = checked === undefined ? undefined : { pluginId: checked.agentSelection.pluginId, modelId: checked.agentSelection.modelId };
+      let rec = find(input.owner, server);
       if (!rec) {
-        rec = { remote_id: remoteIdOf(parentId, input.server), session: input.owner, server: input.server, serverName: input.server, ...(model !== undefined ? { model } : {}), createdAt: new Date(nowMs()).toISOString() };
+        rec = { remote_id: remoteIdOf(parentId, server), session: input.owner, server, serverName: server, ...(model !== undefined ? { model } : {}), ...agent, createdAt: new Date(nowMs()).toISOString() };
         records.push(rec);
       } else {
-        rec.remote_id = remoteIdOf(parentId, input.server);
+        rec.remote_id = remoteIdOf(parentId, server);
         if (model !== undefined) rec.model = model;
         else delete rec.model;
+        delete rec.pluginId;
+        delete rec.modelId;
+        Object.assign(rec, agent);
+      }
+      if (server !== input.server) {
+        rec.launchedAs = input.server;
+        // 選択を持つ前に、id のまま作った控えが在れば、名前の控え 1 つにまとめる
+        const byId = find(input.owner, input.server);
+        if (byId) records.splice(records.indexOf(byId), 1);
       }
       await persist();
       wake();
       opts.memoryEvents?.task(input.owner, { capId: parentId, taskId: newLaunchId(), goal: input.prompt });
-      log(`remote launch: parent-id=${parentId} server=${input.server} model=${model ?? "(指定なし)"}`);
-      return { remote_id: remoteIdOf(parentId, input.server), server: input.server, ...(model !== undefined ? { model } : {}), sent: true };
+      log(`remote launch: parent-id=${parentId} server=${server} model=${model ?? "(指定なし)"}${agent !== undefined ? ` agent=${agent.pluginId}/${agent.modelId}` : ""}`);
+      return { remote_id: remoteIdOf(parentId, server), server, ...(model !== undefined ? { model } : {}), sent: true };
     },
 
-    async stop({ owner, server }) {
+    async stop({ owner, server: given }) {
       checkOwner(owner);
-      checkServer(server);
+      checkServer(given);
+      const server = await serverOfRecord(given, owner);
       const rec = find(owner, server);
       const parentId = capSessionName(owner);
       // server の名前が broker の表に居ない（止まっている・broker から一時的に外れている・名前が変わった）時は stop を送れない。控えが在れば、控えだけ消す（消せないと、古い名前の控えが残り続ける）
@@ -518,12 +645,14 @@ export function createRemoteManager(opts: {
       return { remote_id: remoteIdOf(parentId, server), server, sent: note === undefined, forgotten, ...(note !== undefined ? { note } : {}) };
     },
 
-    async reply({ owner, server, session_id, order, content }) {
+    async reply({ owner, server: given, session_id, order, content }) {
       if (owner !== undefined) checkOwner(owner);
-      checkServer(server);
+      checkServer(given);
       if (session_id.length === 0 || session_id.includes("\0")) throw new Error("session_id が不正（空・NUL 文字は不可）");
       if (content !== undefined && content.includes("\0")) throw new Error("content が不正（NUL 文字は不可）");
-      if (owner !== undefined) checkScope(owner, server);
+      if (owner !== undefined) checkScope(owner, given);
+      // owner の無い desktop の口は控えを引かないので、渡された server のまま送る
+      const server = owner === undefined ? given : await serverOfRecord(given, owner);
       await link.reply(server, { sessionId: session_id, order, ...(content !== undefined ? { content } : {}) });
       if (owner !== undefined) {
         const rec = find(owner, server);
@@ -573,8 +702,9 @@ export function createRemoteManager(opts: {
       return { servers, out_of_scope: servers === undefined ? 0 : records.filter((r) => r.session === owner && !inRange(r.server, servers)).length };
     },
 
-    async wait({ remote_id, server, owner, timeoutSec }) {
+    async wait({ remote_id, server: given, owner, timeoutSec }) {
       const sec = Math.min(Math.max(timeoutSec ?? WAIT_DEFAULT_SEC, 1), WAIT_MAX_SEC);
+      const server = given === undefined ? undefined : await serverOfRecord(given, owner);
       let targets = records.filter((r) => (owner === undefined || r.session === owner) && (remote_id === undefined || r.remote_id === remote_id) && (server === undefined || r.server === server));
       if (remote_id === undefined && server === undefined && owner === undefined) throw new Error("remote_id を省略するには owner（session）が必要");
       if (targets.length === 0) throw new Error(`待つ remote が無い${remote_id !== undefined ? `: ${remote_id}` : ""}`);

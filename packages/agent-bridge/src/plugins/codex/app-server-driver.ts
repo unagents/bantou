@@ -1,6 +1,6 @@
 /**
  * codex を `codex app-server`（stdio の JSON-RPC、1 行 1 JSON）で起こす driver（計画の単位 X1。設計 1.1 の 7、5 節）。
- * claude-stream-driver.ts（起動・行・停止）と control-channel.ts（対応づけ・timeout・相手の request）を 1 つにまとめた形。
+ * Claude の plugin の stream-driver.ts（起動・行・停止）と control-channel.ts（対応づけ・timeout・相手の request）を 1 つにまとめた形。
  * - client → server の request は id（連番の数）を振り、同じ id の response を待つ。投げずに `RpcResult` で返す
  *   （ok / error（server の error）/ timeout / exited / not_sent）。process の終了で待ちは全部 exited で解く。
  * - server → client の request（許可等）は onServerRequest の handler に渡し、答えを response で必ず返す。
@@ -10,7 +10,7 @@
  * - stderr の本文は log に出さない（長さだけ）。
  */
 import { spawn, type ChildProcess } from "node:child_process";
-import { isGroupAlive, killGroup as killGroupShared, LineSplitter } from "../../runtime/process/index.ts";
+import { createChildStdin, isGroupAlive, killGroup as killGroupShared, LineSplitter } from "../../runtime/process/index.ts";
 import {
   SERVER_REQUEST_METHODS,
   type InitializeParams,
@@ -35,6 +35,8 @@ export const DEFAULT_INITIALIZE_TIMEOUT_MS = 30_000;
 /** JSON-RPC の error code（handler が無い・投げた時に返す）。 */
 export const RPC_METHOD_NOT_FOUND = -32601;
 export const RPC_INTERNAL_ERROR = -32603;
+/** JSON-RPC の Invalid Request。turn/steer の「走っている turn が無い・expectedTurnId が違う」の断りに使われる想定（実機の app-server では未確認。違う code なら送り直さない側に倒れる） */
+export const RPC_INVALID_REQUEST = -32600;
 
 export type CodexAppServerExit = { code: number | null; signal: NodeJS.Signals | null };
 
@@ -116,7 +118,7 @@ export function startCodexAppServer(o: CodexAppServerDriverOptions): CodexAppSer
   });
   let exited: CodexAppServerExit | null = null;
   let leaderExit: CodexAppServerExit | null = null;
-  let stdinOpen = true;
+  const stdin = createChildStdin(child, (code) => log(`codex の stdin が壊れた: ${code}`));
   let stopArmed = false;
   let nextId = 1;
   const pending = new Map<RequestId, Pending>();
@@ -125,9 +127,7 @@ export function startCodexAppServer(o: CodexAppServerDriverOptions): CodexAppSer
   const timers: NodeJS.Timeout[] = [];
 
   function write(value: unknown): boolean {
-    if (exited || !stdinOpen || !child.stdin || child.stdin.destroyed) return false;
-    child.stdin.write(JSON.stringify(value) + "\n");
-    return true;
+    return !exited && stdin.write(JSON.stringify(value) + "\n");
   }
 
   function safe(fn: () => void, what: string) {
@@ -213,20 +213,15 @@ export function startCodexAppServer(o: CodexAppServerDriverOptions): CodexAppSer
     for (const l of splitter.flush()) handleLine(l);
   });
   child.stderr?.on("data", (chunk: Buffer) => log(`codex の stderr: ${chunk.length} bytes`));
-  child.stdin?.on("error", () => {
-    stdinOpen = false;
-  });
   child.on("error", (err) => {
     log(`codex を起こせない: ${err.name}`);
     o.onError?.(err);
     finish({ code: null, signal: null });
   });
   child.on("exit", (code, signal) => {
-    stdinOpen = false;
     leaderExit = { code, signal };
   });
   child.on("close", (code, signal) => {
-    stdinOpen = false;
     finish(leaderExit ?? { code, signal });
   });
 
@@ -296,10 +291,7 @@ export function startCodexAppServer(o: CodexAppServerDriverOptions): CodexAppSer
         return Promise.resolve(exited);
       }
       const p = new Promise<CodexAppServerExit>((r) => waiters.push(r));
-      if (stdinOpen) {
-        stdinOpen = false;
-        child.stdin?.end();
-      }
+      stdin.end();
       if (!stopArmed) {
         stopArmed = true;
         timers.push(

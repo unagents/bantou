@@ -199,8 +199,10 @@ test("B13 リセッション: turn の中の申告 → turn_end → 新しい pr
   await ready(r, "cr1");
   const pidBefore = r.mgr.conversationOf?.("cr1")?.supervisor?.pid;
   // turn の最中（遅い発言）に agent が session_resession を呼ぶ
+  const sent = r.users().length;
   assert.equal(await r.mgr.conversationSend?.("cr1", "スリープの依頼ではない遅い作業"), true);
   await until(() => r.info("cr1").activity === "working");
+  await until(() => r.users().length > sent); // 子がこの発言を書き終えてから、次の発言を数え始める
   const acc = await r.resession.request("cr1", HANDOFF);
   // 遅い作業の発言が後から届く事があるので、件数でなく「リセッションの引継ぎの発言」が届くまで待つ
   await until(() => r.users().some((u) => u.startsWith("[bantou] リセッションで再起動した")));
@@ -239,6 +241,43 @@ test("B13 起こしの起動が失敗したら眠りに戻す（引継ぎの参�
   await r.mgr.delete("cf1");
 });
 
+test("起こしの起動が 1 回目だけ落ちた時も、起動の失敗として眠りに戻す（起こせた事にしない。引継ぎは残り、次の起こしで渡る）", async () => {
+  const r = rig();
+  await r.mgr.create({ name: "co1" });
+  await ready(r, "co1");
+  await sleepWithHandoff(r, "co1");
+  writeFileSync(r.failFile, "once");
+  await assert.rejects(r.mgr.wake("co1"), /起動失敗/);
+  assert.equal(existsSync(r.failFile), false, "1 回目の起動が落ちた");
+  assert.equal(r.info("co1").sleeping, true, "眠りに戻る");
+  const before = r.users().length;
+  await r.mgr.wake("co1");
+  await until(() => r.users().length > before);
+  assert.ok(r.users().at(-1)!.includes(HANDOFF));
+  assert.equal(r.info("co1").sleeping, false);
+  await r.mgr.delete("co1");
+});
+
+for (const how of ["停止", "モデルの変更（中断して起こし直す）"] as const) {
+  test(`スリープの依頼の turn の途中の${how}: center が止めた為の中断を「依頼が流れた」と見ず、代わりに眠らせない`, async () => {
+    const r = rig();
+    const name = how === "停止" ? "cz1" : "cz2";
+    await r.mgr.create({ name });
+    await ready(r, name);
+    await r.resession.requestSleep(name);
+    await until(() => r.info(name).activity === "working");
+    if (how === "停止") await r.mgr.stop(name);
+    else assert.equal((await r.mgr.setModel(name, "opus", { restart: true, interrupt: true })).modelRestarted, true);
+    assert.equal(r.events(name).filter((e) => e.kind === "turn_end").at(-1)?.result, "interrupted");
+    // 依頼が流れた時は、turn の終わりの知らせの中で（同期に）log へ出して眠らせに掛かる。止め終えた時に出ていなければ、掛かっていない
+    assert.equal(r.logs.some((l) => l.includes("依頼が流れた")), false, r.logs.join("\n"));
+    assert.equal(r.info(name).sleeping, false);
+    assert.equal(r.info(name).state, how === "停止" ? "stopped" : "connected");
+    assert.equal(r.resession.pending(name), true, "依頼の印は、切り替える前と同じく残る");
+    await r.mgr.delete(name);
+  });
+}
+
 test("B13 会話の session の依頼は supervisor の状態で断る（起動中・止まっている）。pty に書かない", async () => {
   const r = rig();
   await r.mgr.create({ name: "cb1" });
@@ -255,8 +294,10 @@ test("W137 リセッション（会話の道）: 同じ名前の登録が center
   const r = rig();
   await r.mgr.create({ name: "cr9" });
   await ready(r, "cr9");
+  const sent = r.users().length;
   assert.equal(await r.mgr.conversationSend?.("cr9", "スリープの依頼ではない遅い作業"), true);
   await until(() => r.info("cr9").activity === "working");
+  await until(() => r.users().length > sent);
   const acc = await r.resession.request("cr9", HANDOFF);
   assert.equal(acc.accepted, true);
   // 遅い作業の発言は working になった後で fake の file へ届く事がある。件数でなく「引継ぎを含む発言が届く」まで待つ（件数の比べだと、遅れて届いた遅い作業の発言を引継ぎと取り違える）
