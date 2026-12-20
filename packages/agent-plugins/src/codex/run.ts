@@ -172,7 +172,8 @@ export function startCodexWorker(req: RunRequest, signal: AbortSignal, deps: Cod
       }
     }
     if (!ended) {
-      for (const o of normalizer.push(n)) if (o.type === "event") push(o.event as RuntimeEvent);
+      // worker は 1 run で終わる。帯の状態（status）は流さない
+      for (const o of normalizer.push(n)) if (o.type === "event" && o.event.kind !== "status") push(o.event as RuntimeEvent);
     }
     if (n.method === NOTIFICATION_METHODS.turnCompleted) {
       const r = resolveTurn;
@@ -222,7 +223,7 @@ export function startCodexWorker(req: RunRequest, signal: AbortSignal, deps: Cod
     }
     if (ended) return stopAll();
 
-    const init = await d.initialize({ clientInfo: { name: "bantou-worker", version: "0" } });
+    const init = await d.initialize({ clientInfo: { name: "bantou-worker", version: "0" } }, deps.rpcTimeoutMs ? { timeoutMs: deps.rpcTimeoutMs } : undefined);
     if (!init.ok) return rpcFailure(init, "initialize");
     if (ended) return;
 
