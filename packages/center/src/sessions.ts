@@ -311,6 +311,8 @@ export type SessionModelResult = SessionInfo & { modelRestarted: boolean | null;
  */
 export function createSessionManager(opts: {
   config: Config;
+  /** test 用の差し替え: 保存の列（persist）を受け取る（直列の外からの保存を起こす test の為。本番は渡さない）。 */
+  testPersistProbe?: (persist: () => Promise<void>) => void;
   /** 名前つきの agent の起動の差分（agentId から）。無い・既定の agent は undefined = 今と同じ起動。 */
   namedLaunch?: (agentId: string) => NamedLaunch | { error: string } | undefined;
   /** 削除の引き継ぎ（agent-delete-handover）。restore / persist で 2 つの file の重なりを畳み、送信の前に保留の切り替えを行う。 */
@@ -1060,6 +1062,7 @@ export function createSessionManager(opts: {
       }
     }
   };
+  opts.testPersistProbe?.(() => persist());
   const persistNow = (adopt: boolean): Promise<void> => {
     if (adopt) adoptMcpFromDisk();
     // claude の記録は sessions.json、それ以外（使える物）は agent-sessions.json（前の版の center が claude として起こさない為）
