@@ -1,0 +1,249 @@
+// 配布する形の Server（npm pack の中身を別の dir に展開した物）の検査。公開しない。説明は docs/ops/ci.md。
+//   node .github/smoke/server-artifact.mjs <tgz> [--mutate drop-model|protocol-version] [--sigterm-runs N]
+// 全部 loopback と作業 dir の中。偽の claude・codex を PATH の先頭に置き、本物へは問い合わせない。この host の既定の broker（7901）へは、つながない（起こす前に確かめる）。
+import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { userInfo } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createInterface } from "node:readline";
+import { makeFakeAgents } from "./fake-agents.mjs";
+import { assert, freePort, main, ok } from "./lib.mjs";
+
+const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+const argv = process.argv.slice(2);
+const tgz = resolve(argv[0] ?? "");
+const opt = (n) => (argv.includes(n) ? argv[argv.indexOf(n) + 1] : undefined);
+const mutate = opt("--mutate");
+const sigtermRuns = Number(opt("--sigterm-runs") ?? 0);
+if (!argv[0] || !existsSync(tgz)) {
+  console.error("usage: node .github/smoke/server-artifact.mjs <tgz> [--mutate drop-model|protocol-version] [--sigterm-runs N]");
+  process.exit(2);
+}
+const WORK = process.env.BANTOU_ARTIFACT_DIR ? resolve(process.env.BANTOU_ARTIFACT_DIR) : join(REPO, ".bantou-artifact-tmp");
+mkdirSync(WORK, { recursive: true });
+const root = mkdtempSync(join(WORK, "run-"));
+const pids = new Set(); // 自分が起こした process の番号（launcher・supervise・serve）。終わりに全部終わった事を確かめる
+const isAlive = (p) => { try { process.kill(p, 0); return true; } catch { return false; } };
+process.once("exit", () => {
+  for (const p of pids) if (isAlive(p)) try { process.kill(p, "SIGKILL"); } catch { /* 終わった */ }
+  rmSync(root, { recursive: true, force: true });
+});
+const fail = (why) => { throw new Error(why); };
+const sha = (f) => createHash("sha256").update(readFileSync(f)).digest("hex");
+const waitUntil = async (what, ms, cond) => {
+  const limit = Date.now() + ms;
+  while (!(await cond())) {
+    if (Date.now() > limit) fail(`${what} を ${ms}ms 待ったが来ない`);
+    await new Promise((r) => setTimeout(r, 25));
+  }
+};
+
+// ---- 展開 -------------------------------------------------------------
+const ext = join(root, "ext");
+mkdirSync(ext);
+const tar = spawnSync("tar", ["-xzf", tgz, "-C", ext, "--strip-components=1"], { encoding: "utf8" });
+if (tar.status !== 0) fail(`tgz を展開できない: ${tar.stderr}`);
+const pkgFile = (...p) => join(ext, ...p);
+const walk = (d) => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)]));
+const srcModels = (id) => JSON.parse(readFileSync(join(REPO, `packages/agent-bridge/src/plugins/${id}/models.json`), "utf8"));
+const srcProtocol = JSON.parse(readFileSync(join(REPO, "packages/protocol/messenger/protocol.json"), "utf8"));
+const bundle = pkgFile(".output/server/chunks/nitro/nitro.mjs");
+
+if (mutate === "drop-model") writeFileSync(bundle, readFileSync(bundle, "utf8").replace(/\{\s*id: "opus",[^}]*\},?/, ""));
+if (mutate === "protocol-version") writeFileSync(pkgFile("protocol/protocol.json"), JSON.stringify({ ...JSON.parse(readFileSync(pkgFile("protocol/protocol.json"), "utf8")), version: "0.0.1" }, null, 2));
+
+const claudeModels = srcModels("claude");
+const codexModels = srcModels("codex");
+
+await main(async () => {
+  // ---- 中身 -----------------------------------------------------------
+  const top = readdirSync(ext).sort();
+  assert(["bin", ".output", "protocol", "package.json"].every((n) => top.includes(n)), `中身の最上位に bin・.output・protocol・package.json（${top.join(" ")}）`);
+  const text = readFileSync(bundle, "utf8");
+  const flat = text.replace(/\s+/g, "");
+  for (const [id, m] of [["claude", claudeModels], ["codex", codexModels]]) {
+    const missing = m.models.filter((x) => !flat.includes(`id:${JSON.stringify(x.id)},label:${JSON.stringify(x.label)},value:${JSON.stringify(x.value)}`)).map((x) => x.id);
+    assert(missing.length === 0, `モデルの定義（${id} ${m.models.length} 件、source の models.json と同じ）が成果物に在る${missing.length ? `: 無い=${missing.join(",")}` : ""}`);
+    assert(new RegExp(`recommendedModelId(\\$\\d+)?=${JSON.stringify(m.recommendedModelId)}`).test(flat), `${id} の既定のモデル（${m.recommendedModelId}）が成果物に在る`);
+  }
+  assert(text.includes("catalog.recommendedModelId must be one of models") && /schemaVersion:CATALOG_SCHEMA_VERSION/.test(flat), "共通の schema の検査（catalog）が成果物に在る");
+  const pj = pkgFile("protocol/protocol.json");
+  assert(JSON.parse(readFileSync(pj, "utf8")).version === srcProtocol.version, `protocol.json の版が packages/protocol と同じ（${srcProtocol.version}）`);
+  assert(sha(pj) === sha(join(REPO, "packages/protocol/messenger/protocol.json")), "protocol.json の hash が packages/protocol と同じ");
+  const check = spawnSync(process.execPath, [join(REPO, ".github/smoke/check-artifact.mjs"), ext], { encoding: "utf8" });
+  assert(check.status === 0, `秘密・非公開の SDK が無い${check.status === 0 ? "" : `: ${check.stderr.trim().split("\n")[0]}`}`);
+  const files = walk(ext);
+  const bad = files.filter((f) => /(^|\/)(test|tests|__tests__)\/|\.(test|spec)\.[cm]?[jt]sx?$/.test(f.slice(ext.length)));
+  assert(bad.length === 0, `test の file が無い${bad.length ? `: ${bad[0].slice(ext.length)}` : ""}`);
+  // 絶対 path（作った人の home・作業 dir）。自分の home と repo の path、home の dir の形（作った人の user 名）を探す。展開した所の path は含めない
+  const home = process.env.HOME ?? "";
+  const needles = [REPO, home.length > 5 ? home : null, `/home/${userInfo().username}/`, `/Users/${userInfo().username}/`].filter(Boolean);
+  // 既知の例外: README.md の設定例（CLAUDE_CONFIG_DIR）が /home/vagrant/ を書いている。直すのは製品側（報告済みの事）なので、名指しで通して注意を出す
+  const KNOWN = new Set(["/README.md"]);
+  const leaks = [];
+  const known = [];
+  for (const f of files) {
+    if (/\.map$/.test(f)) continue;
+    const t = readFileSync(f, "latin1");
+    const hit = needles.find((n) => t.includes(n));
+    if (hit) (KNOWN.has(f.slice(ext.length)) ? known : leaks).push(f.slice(ext.length));
+  }
+  if (known.length) console.log(`注意 既知の例外（絶対 path を含む）: ${known.join(" ")}`);
+  assert(leaks.length === 0, `絶対 path（作った人の home・作業 dir）が入っていない${leaks.length ? `: ${leaks.slice(0, 3).join(" / ")}` : ""}`);
+
+  // ---- 起動 -----------------------------------------------------------
+  const messengerPeer = join(REPO, "packages/server/test/fixtures/peer.mjs");
+  const version = JSON.parse(readFileSync(pkgFile("package.json"), "utf8")).version;
+  const fakebin = (name, which) => {
+    const d = join(root, `bin-${name}`);
+    const counts = join(root, `counts-${name}`);
+    mkdirSync(d, { recursive: true });
+    mkdirSync(counts, { recursive: true });
+    makeFakeAgents(d, counts);
+    for (const n of ["claude", "codex"]) if (!which.includes(n)) rmSync(join(d, n));
+    return { d, counts };
+  };
+  const countOf = (counts, n) => (existsSync(join(counts, n)) ? readFileSync(join(counts, n), "utf8").split("\n").filter(Boolean).length : 0);
+
+  const v = spawnSync(process.execPath, [pkgFile("bin/bantou.mjs"), "--version"], { encoding: "utf8", env: { PATH: dirname(process.execPath), HOME: root } });
+  assert(v.status === 0 && v.stdout.trim() === version, `--version が ${version}`);
+
+  /** 台の broker で起こす。つなぐ先は、起こす前に確かめる（指定が無い・既定の port・loopback でない時は起こさない）。 */
+  async function boot(name, { which, gate, maxParallel, keep, dir } = {}) {
+    const ws = join(root, `ws-${dir ?? name}`);
+    mkdirSync(ws, { recursive: true });
+    const fb = which ? fakebin(name, which) : keep;
+    const brokerPort = keep?.brokerPort ?? (await freePort());
+    const env = {
+      PATH: `${fb.d}:${dirname(process.execPath)}`, LANG: "en_US.UTF-8", HOME: ws, TMPDIR: ws,
+      AGENT_MESSENGER_HOST: "127.0.0.1", AGENT_MESSENGER_PORT: String(brokerPort), AGENT_MESSENGER_DISCOVERY: "off",
+      BANTOU_SERVER_HOST_LOCK: join(ws, "host.lock"), ...(gate ? { FAKE_GATE: gate } : {}),
+    };
+    // つなぐ先の確認（台本の中）。台の broker = この Server が自分の設定で立てる loopback の port
+    if (!env.AGENT_MESSENGER_PORT || env.AGENT_MESSENGER_PORT === "7901" || env.AGENT_MESSENGER_HOST !== "127.0.0.1" || env.AGENT_MESSENGER_DISCOVERY !== "off") fail("つなぐ先が台の broker でない（指定が無い・既定の port・discovery）。起こさない");
+    writeFileSync(join(ws, "config.json"), JSON.stringify({
+      broker: { port: brokerPort, bind: "127.0.0.1", discovery: "off" }, mcp: { port: 0, bind: "127.0.0.1" },
+      session: { claude: "claude", ...(maxParallel ? { maxParallel } : {}) }, agents: { allowed: ["claude", "codex"] }, update: { checkIntervalMs: 86_400_000 },
+    }));
+    const child = spawn(process.execPath, [pkgFile("bin/bantou.mjs"), "--config", join(ws, "config.json")], { cwd: ws, env, stdio: ["ignore", "pipe", "pipe"] });
+    pids.add(child.pid);
+    let out = "";
+    for (const s of [child.stdout, child.stderr]) s.setEncoding("utf8").on("data", (d) => (out += d));
+    const exited = new Promise((r) => child.once("exit", (code, signal) => r({ code, signal, at: performance.now() })));
+    const srv = { name, ws, fb, brokerPort, child, out: () => out, exited, launcher: child.pid, supervise: 0, serve: 0, url: `http://127.0.0.1:${brokerPort}` };
+    const ready = join(ws, "server.ready");
+    await waitUntil(`${name}: server.ready`, 60_000, () => existsSync(ready) && out.includes("常駐開始"));
+    srv.serve = JSON.parse(readFileSync(ready, "utf8")).pid;
+    pids.add(srv.serve);
+    const ps = spawnSync("ps", ["-o", "ppid=", "-p", String(srv.serve)], { encoding: "utf8" });
+    srv.supervise = Number(ps.stdout.trim());
+    if (srv.supervise !== child.pid) pids.add(srv.supervise); // launcher の子 = --supervise の親
+    ok(`${name}: 起動（launcher=${srv.launcher} supervise=${srv.supervise} serve=${srv.serve}）`);
+    return srv;
+  }
+  const allGone = (s) => ![s.launcher, s.supervise, s.serve].some(isAlive);
+  async function stop(s) {
+    const t0 = performance.now();
+    s.child.kill("SIGTERM");
+    await Promise.race([s.exited, new Promise((_, rej) => setTimeout(() => rej(new Error(`${s.name}: SIGTERM から 10s 終わらない`)), 10_000))]);
+    await waitUntil(`${s.name}: 3 つの process が終わる`, 10_000, () => allGone(s));
+    return performance.now() - t0;
+  }
+
+  function peer(srv, name) {
+    const child = spawn(process.execPath, [messengerPeer, srv.url, name], { cwd: join(REPO, "packages/server"), env: { PATH: dirname(process.execPath), HOME: srv.ws }, stdio: ["pipe", "pipe", "inherit"] });
+    pids.add(child.pid);
+    const p = { name, messages: [], child, send: (to, body, meta) => child.stdin.write(JSON.stringify({ to, text: typeof body === "string" ? body : JSON.stringify(body), meta: meta ?? null }) + "\n") };
+    let ready = false;
+    createInterface({ input: child.stdout }).on("line", (l) => { const o = JSON.parse(l); if (o.ready) ready = true; else p.messages.push(o); });
+    p.ready = waitUntil(`${name}: peer の接続`, 30_000, () => ready);
+    p.close = () => { child.stdin.end(); };
+    return p;
+  }
+  const serverName = (s) => /name=(bantou-server-\S+)/.exec(s.out())[1];
+  const bodies = (p) => p.messages.map((m) => { try { return JSON.parse(m.text); } catch { return { raw: m.text }; } });
+  const meta = { protocol: "bantou", version: srcProtocol.version };
+  const launchBody = (extra) => ({ protocol: "bantou", callType: "invoke", order: "launch", "parent-id": "cap-1", prompt: "やる", ws: "ws://127.0.0.1:1/ws", ...extra });
+  const reports = (cap) => bodies(cap).filter((b) => b.status !== undefined);
+
+  const expectedAgents = (which) => {
+    const m = { claude: claudeModels, codex: codexModels };
+    return which.map((id) => ({ pluginId: id, models: m[id].models.map((x) => ({ modelId: x.id, label: x.label })), defaultModelId: m[id].recommendedModelId }));
+  };
+  const caps = async (srv, label) => {
+    const c = peer(srv, `center-${label}`);
+    await c.ready;
+    c.send(serverName(srv), { protocol: "bantou", callType: "status", order: "server-info" }, meta);
+    await waitUntil(`${label}: server-info の返信`, 20_000, () => bodies(c).some((b) => b.order === "server-info"));
+    const info = bodies(c).find((b) => b.order === "server-info");
+    c.close();
+    return info;
+  };
+
+  // ---- 能力の通知（claude・codex の有無ごと）---------------------------
+  for (const which of [["claude", "codex"], ["codex"], ["claude"], []]) {
+    const label = `caps-${which.join("+") || "none"}`;
+    const s = await boot(label, { which });
+    const info = await caps(s, label);
+    assert(info.version === version, `${label}: server-info の版が ${version}`);
+    const got = info.workerCapabilities?.agents ?? [];
+    const want = expectedAgents(which);
+    assert(JSON.stringify(got) === JSON.stringify(want), `${label}: workerCapabilities が定義と同じ（plugin ${want.map((a) => a.pluginId).join(",") || "なし"}、モデル ${want.reduce((n, a) => n + a.models.length, 0)} 件、既定を含む）${JSON.stringify(got) === JSON.stringify(want) ? "" : ` 実際=${JSON.stringify(got)}`}`);
+    await stop(s);
+  }
+
+  // ---- 起動の依頼 -------------------------------------------------------
+  {
+    const s = await boot("launch", { which: ["claude", "codex"] });
+    const cap = peer(s, "cap-1");
+    const center = peer(s, "center-l");
+    await Promise.all([cap.ready, center.ready]);
+    const to = serverName(s);
+    const step = async (what, extra, want) => {
+      center.send(to, launchBody(extra), meta);
+      await waitUntil(`${what}: 結果`, 30_000, () => reports(cap).length === want.reports);
+    };
+    const model = claudeModels.recommendedModelId;
+    await step("選択なし", { model }, { reports: 1 });
+    assert(countOf(s.fb.counts, "claude") === 1 && countOf(s.fb.counts, "codex") === 0, "選択なし: 偽の claude が 1 回、偽の codex は 0 回");
+    await step("codex を選ぶ", { agentSelection: { version: 1, pluginId: "codex", modelId: codexModels.models[0].id } }, { reports: 2 });
+    assert(countOf(s.fb.counts, "claude") === 1 && countOf(s.fb.counts, "codex") === 1, "codex を選んだ: 偽の codex が 1 回、偽の claude は増えない");
+    await step("知らないモデル", { agentSelection: { version: 1, pluginId: "claude", modelId: "no-such-model" } }, { reports: 3 });
+    const last = reports(cap)[2];
+    assert(last.status === "failed" && /model|モデル|agentSelection/.test(last.content) && countOf(s.fb.counts, "claude") === 1, `知らないモデル: 起こさず、理由つきの失敗が 1 回（${String(last.content).slice(0, 60)}）`);
+    assert(reports(cap).filter((r) => r.status === "success").length === 2, "結果は 1 回ずつ届く（success 2・failed 1）");
+    center.close(); cap.close();
+    await stop(s);
+  }
+
+  // ---- 止める（終わらない作業を持って SIGTERM → 起こし直す）------------
+  {
+    const gate = join(root, "gate-stop");
+    const s = await boot("stop", { which: ["claude", "codex"], gate, maxParallel: 1 });
+    const cap = peer(s, "cap-1");
+    const center = peer(s, "center-s");
+    await Promise.all([cap.ready, center.ready]);
+    const to = serverName(s);
+    center.send(to, launchBody({ model: claudeModels.recommendedModelId }), meta); // 終わらない作業（claude）
+    await waitUntil("終わらない作業が始まる", 30_000, () => countOf(s.fb.counts, "claude") === 1);
+    center.send(to, launchBody({ agentSelection: { version: 1, pluginId: "codex", modelId: codexModels.models[0].id } }), meta); // 待ちの作業（codex）
+    await waitUntil("待ちの作業が受かる", 20_000, () => (s.out().match(/指示受信: invoke\/launch/g) ?? []).length >= 2);
+    center.close(); cap.close();
+    const ms = await stop(s);
+    assert(ms < 2000, `終わらない作業を持って SIGTERM: ${ms.toFixed(0)}ms で 3 つとも終わる（< 2000ms）`);
+    // 起こし直す（同じ state・同じ port）。gate を開けて、待ちの作業が動けるようにする
+    writeFileSync(gate, "");
+    const s2 = await boot("stop-restart", { keep: s.fb, dir: "stop", gate });
+    const cap2 = peer(s2, "cap-1");
+    await cap2.ready;
+    await waitUntil("起こし直した後の結果", 40_000, () => reports(cap2).length >= 2);
+    await waitUntil("待ちの作業が動いた", 20_000, () => countOf(s.fb.counts, "codex") >= 1);
+    const r2 = reports(cap2);
+    assert(r2.filter((r) => r.status === "failed").length === 1 && r2.filter((r) => r.status === "success").length === 1, `起こし直した後: 途中の作業の失敗が 1 回、待ちの作業の成功が 1 回（failed=${r2.filter((r) => r.status === "failed").length} success=${r2.filter((r) => r.status === "success").length}）`);
+    assert(countOf(s.fb.counts, "codex") === 1 && countOf(s.fb.counts, "claude") === 1, "待ちの作業は選んだエージェント（codex）で 1 回だけ動き、claude は増えない");
+    cap2.close();
+    await stop(s2);
+  }
+});
