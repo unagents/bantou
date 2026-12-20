@@ -6,7 +6,7 @@ import { resolveSelection } from "@agent-hand/bantou-agent-bridge/runtime/catalo
 import { claudeCatalog } from "../../src/plugins/claude/catalog.ts";
 import { codexCatalog } from "../../src/plugins/codex/catalog.ts";
 import { jaiCatalogFrom } from "../../src/plugins/jai/catalog.ts";
-import { buildJaiModels, JAI_GITIGNORE_LINE } from "../../scripts/build-jai-models.ts";
+import { buildJaiModels, JAI_GITIGNORE_LINE } from "../../scripts/jai/models.ts";
 
 const SYNTH = { schemaVersion: 1, recommendedModelId: "synthetic-fixture-a", models: [{ id: "synthetic-fixture-a", label: "Synthetic A", value: "synthetic-fixture-value-a" }] };
 

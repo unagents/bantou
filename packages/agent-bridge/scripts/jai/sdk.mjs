@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
  * JAI の SDK（非公開）を、認証つきの GitHub Release から repo root の `.jai-sdk/<版>/`（gitignore 済み、700）へ置く。
- * SDK は公開の依存（package.json・bun.lock）に書かない。版と SHA-256 は jai-sdk.lock.json に固定し、照合に通った物だけを展開する。
- * 使い方: node scripts/jai-sdk.mjs [--tgz <file>] [--check]
+ * SDK は公開の依存（package.json・bun.lock）に書かない。版と SHA-256 は sdk.lock.json に固定し、照合に通った物だけを展開する。
+ * 使い方: node packages/agent-bridge/scripts/jai/sdk.mjs [--tgz <file>] [--check]
  *   （無し）       : 置いてあれば何もしない。無ければ `gh release download` で取って置く（gh の認証がその Release を読める事）
  *   --tgz <file>   : 手元の tgz から置く（env JAI_SDK_TGZ でも指せる。引数が勝つ）。元の file は変えない
  *   --check        : 置かずに、置ける状態かだけを見る（release-preflight.sh が使う）
@@ -15,8 +15,10 @@ import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync,
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-export const LOCK_FILE = join(ROOT, "scripts", "jai-sdk.lock.json");
+const HERE = dirname(fileURLToPath(import.meta.url));
+/** repo root（`.jai-sdk/` の置き場）。 */
+export const ROOT = join(HERE, "..", "..", "..", "..");
+export const LOCK_FILE = join(HERE, "sdk.lock.json");
 /** 置いた物が、どの tgz から来たかの印（SHA-256）。展開が終わってから書く。 */
 export const STAMP = ".jai-sdk.sha256";
 
@@ -117,7 +119,7 @@ function main(argv) {
     if (argv[i] === "--check") check = true;
     else if (argv[i] === "--tgz" && argv[i + 1]) tgz = argv[++i];
     else {
-      console.error("usage: node scripts/jai-sdk.mjs [--tgz <file>] [--check]");
+      console.error("usage: node packages/agent-bridge/scripts/jai/sdk.mjs [--tgz <file>] [--check]");
       return 2;
     }
   }

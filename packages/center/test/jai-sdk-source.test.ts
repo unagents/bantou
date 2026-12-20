@@ -1,5 +1,5 @@
 /**
- * 非公開の JAI の SDK の取り方: 取得の script（scripts/jai-sdk.mjs）、center が SDK を読む場所（sdk.ts）、build の部品（stage-jai-addon.ts）。
+ * 非公開の JAI の SDK の取り方: 取得の script（packages/agent-bridge/scripts/jai/sdk.mjs）、center が SDK を読む場所（sdk.ts）、build の部品（packages/agent-bridge/scripts/jai/stage.ts）。
  * 本物の SDK は使わない（偽の tgz を作る）。network にも出ない。
  */
 import { test, type TestContext } from "node:test";
@@ -10,9 +10,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { checkJaiSdk, isPlaced, placeJaiSdk, readLock, releaseOf } from "../../../scripts/jai-sdk.mjs";
+import { checkJaiSdk, isPlaced, placeJaiSdk, readLock, releaseOf } from "../../agent-bridge/scripts/jai/sdk.mjs";
 import { findJaiAddon, jaiAddonName, jaiRepoRoot, jaiSdkDir, jaiSdkVersion, loadJaiSdk, placedJaiSdkDir, JAI_SDK_VERSION_FILE, type JaiSdkDeps } from "../src/agents/jai/sdk.js";
-import { JAI_ABSENT_FILE, jaiBuildArtifact, jaiBuildDefine, stageJaiAddon } from "../scripts/stage-jai-addon.js";
+import { JAI_ABSENT_FILE, jaiBuildArtifact as buildArtifact, jaiBuildDefine as buildDefine, stageJaiAddon as stageAddon } from "../../agent-bridge/scripts/jai/index.ts";
+import { jaiBuildHost as host } from "../scripts/jai-host.ts";
 
 const REPO = fileURLToPath(new URL("../../../", import.meta.url));
 const name = jaiAddonName();
@@ -36,8 +37,8 @@ function fakeSdk(dir: string, version = "9.9.9", pkgVersion = version) {
   execFileSync("tar", ["-czf", tgz, "-C", join(dir, "src"), "package"]);
   const lock = { package: "@jai-tools/agent-sdk", version, sha256: createHash("sha256").update(readFileSync(tgz)).digest("hex"), repo: "example/none" };
   const root = join(dir, "root");
-  mkdirSync(join(root, "scripts"), { recursive: true });
-  writeFileSync(join(root, "scripts", "jai-sdk.lock.json"), JSON.stringify(lock));
+  mkdirSync(join(root, "packages", "agent-bridge", "scripts", "jai"), { recursive: true });
+  writeFileSync(join(root, "packages", "agent-bridge", "scripts", "jai", "sdk.lock.json"), JSON.stringify(lock));
   return { tgz, lock, root };
 }
 
@@ -94,7 +95,7 @@ test("取得: 固定 file の形が違えば読まない", (t) => {
 });
 
 test("取得: 使い方の誤りは 2、gh の失敗は理由だけを出す（token を出さない）", (t) => {
-  const script = join(REPO, "scripts", "jai-sdk.mjs");
+  const script = join(REPO, "packages", "agent-bridge", "scripts", "jai", "sdk.mjs");
   assert.equal(spawnSync(process.execPath, [script, "--what"], { encoding: "utf8" }).status, 2);
   const { lock, root } = fakeSdk(dirOf(t));
   const bin = join(root, "bin");
@@ -119,7 +120,7 @@ test("取得: 使い方の誤りは 2、gh の失敗は理由だけを出す（t
 test("SDK: repo root は固定 file の在る dir（sdk.ts を移したら、深さも直す）", () => {
   const root = jaiRepoRoot();
   assert.ok(root);
-  assert.equal(existsSync(join(root, "scripts", "jai-sdk.lock.json")), true);
+  assert.equal(existsSync(join(root, "packages", "agent-bridge", "scripts", "jai", "sdk.lock.json")), true);
 });
 
 test("SDK: 設定 > env > repo の置き場 > 配布物 > package の順で選ぶ", (t) => {
@@ -155,25 +156,25 @@ test("build: SDK が在れば addon と版を写し、入口を相対の path �
   const { tgz, lock, root } = fakeSdk(dirOf(t));
   const dir = placeJaiSdk({ lock, root, tgz, log: silent });
   const out = join(root, "out");
-  const artifact = jaiBuildArtifact(undefined, dir, {});
+  const artifact = buildArtifact(host, undefined, dir, {});
   assert.ok(artifact);
   assert.equal(artifact.version, "9.9.9");
-  const [flag, value] = jaiBuildDefine(artifact);
+  const [flag, value] = buildDefine(host, artifact);
   assert.equal(flag, "--define");
   assert.match(value ?? "", /^BANTOU_JAI_SDK_ENTRY="(\.\.\/)+.*dist\/index\.js"$/);
-  stageJaiAddon(out, artifact, { mark: true });
+  stageAddon(host, out, artifact, { mark: true });
   assert.deepEqual(readdirSync(out).sort(), [JAI_SDK_VERSION_FILE, name].sort());
 
-  assert.equal(jaiBuildArtifact(undefined, null, {}), null);
-  assert.deepEqual(jaiBuildDefine(null), []);
+  assert.equal(buildArtifact(host, undefined, null, {}), null);
+  assert.deepEqual(buildDefine(host, null), []);
   // 前の build の addon を残さない
-  stageJaiAddon(out, null, { mark: true });
+  stageAddon(host, out, null, { mark: true });
   assert.deepEqual(readdirSync(out), [JAI_ABSENT_FILE]);
-  stageJaiAddon(out, artifact, { mark: true });
+  stageAddon(host, out, artifact, { mark: true });
   assert.equal(existsSync(join(out, JAI_ABSENT_FILE)), false);
 
-  assert.throws(() => jaiBuildArtifact(undefined, null, { BANTOU_REQUIRE_JAI_SDK: "1" }), /JAI SDK is missing/);
-  assert.throws(() => jaiBuildArtifact("bun-plan9-x64", null, {}), /Unsupported/);
+  assert.throws(() => buildArtifact(host, undefined, null, { BANTOU_REQUIRE_JAI_SDK: "1" }), /JAI SDK is missing/);
+  assert.throws(() => buildArtifact(host, "bun-plan9-x64", null, {}), /Unsupported/);
   // SDK は在るが、対象の addon が無い
-  assert.throws(() => jaiBuildArtifact(process.platform === "linux" ? "bun-darwin-x64" : "bun-linux-x64", dir, {}), /addon for build target is missing/);
+  assert.throws(() => buildArtifact(host, process.platform === "linux" ? "bun-darwin-x64" : "bun-linux-x64", dir, {}), /addon for build target is missing/);
 });

@@ -1,12 +1,12 @@
 /**
  * 非公開の SDK の `model-catalog.json` を検証して `src/plugins/jai/models.json` を作る。
- * 使い方: node --import tsx scripts/build-jai-models.ts <sdk の dir>
+ * 使い方: node --import tsx scripts/jai/models.ts <sdk の dir>
  * SDK の指定・dir が無い時は何も作らず 0 で終わる（catalog = null で build が通る）。dir が在って file が無い・壊れていれば 1 で終わる。
  * `src/plugins/jai/models.json` は .gitignore 済み（値を公開 repo に commit しない）。
  */
 import { existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { validateCatalog } from "../src/runtime/manifest.ts";
+import { validateCatalog } from "../../src/runtime/manifest.ts";
 
 export const JAI_GITIGNORE_LINE = "packages/agent-bridge/src/plugins/jai/models.json";
 
@@ -34,9 +34,9 @@ export function buildJaiModels(sdkDir: string | undefined, outFile: string): "bu
   }
 }
 
-if (import.meta.main ?? process.argv[1]?.endsWith("build-jai-models.ts")) {
+if (import.meta.main ?? process.argv[1]?.endsWith("jai/models.ts")) {
   try {
-    const r = buildJaiModels(process.argv[2], join(import.meta.dirname, "..", "src", "plugins", "jai", "models.json"));
+    const r = buildJaiModels(process.argv[2], join(import.meta.dirname, "..", "..", "src", "plugins", "jai", "models.json"));
     console.log(`jai models: ${r}`);
   } catch (e) {
     console.error(`jai models: failed: ${(e as Error).message}`);
