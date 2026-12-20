@@ -7,7 +7,8 @@ import { createCodexEnqueueNotice, DRAFT_IDLE_QUEUE_MS } from "../src/agents/cod
 import { applyDraftInput, createCore, type DraftEstimate } from "../src/core.js";
 import { parseConfig, type Config, type ProjectConfig } from "../src/config.js";
 import { fileURLToPath } from "node:url";
-import { createSessionManager, type SavedSession } from "../src/sessions.js";
+import { type SavedSession } from "../src/sessions.js";
+import { createStartedManager as createSessionManager } from "./helpers/started-manager.js";
 import type { RcStatus, RemoteControlSupervisor } from "../src/remote-control.js";
 import { createJsonListStore } from "../src/store.js";
 import type { AgentHome, NoticeSession, SendPlan } from "../src/agents/types.js";

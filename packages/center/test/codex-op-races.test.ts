@@ -98,7 +98,8 @@ import { parseConfig, type Config, type ProjectConfig } from "../src/config.js";
 import type { RcStatus, RemoteControlSupervisor } from "../src/remote-control.js";
 import { fileURLToPath } from "node:url";
 import { startCodexAppServer } from "@agent-hand/bantou-agent-bridge/plugins/codex";
-import { createSessionManager, type SavedSession } from "../src/sessions.js";
+import { type SavedSession } from "../src/sessions.js";
+import { createStartedManager as createSessionManager } from "./helpers/started-manager.js";
 import { createJsonListStore } from "../src/store.js";
 
 // codex の session は常に会話の道（app-server）。偽の app-server（initialize → thread/start 等に応える）を実行 file にする

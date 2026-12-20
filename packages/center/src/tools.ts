@@ -83,6 +83,8 @@ export function registerTools(
   },
 ): void {
   const { supervisor, sessions, remotes, workspace, login } = deps;
+  /** center の起動の途中なら、session の記録を読み終えるまで待つ（空の一覧を返さない）。 */
+  const loaded = async (): Promise<void> => { await sessions.whenLoaded?.(); };
   const launcher = deps.launcher === true;
   /** 読みの応答の settings（起動元以外には memory・mcpServers を出さない）。 */
   const shown = <T extends { settings: object }>(r: T): T => (launcher ? r : { ...r, settings: withoutLauncherKeys(r.settings) });
@@ -167,7 +169,7 @@ export function registerTools(
         "session のプロジェクト設定 { name, settings } を返す。settings は { instructions?: string（--append-system-prompt に渡す追加指示）, addDirs?: string[]（読み書きしてよい参照フォルダ。絶対パス。中の .claude の skill・command・agent も使える）, outputStyle?: string（claude の output style の markdown 本文。session のフォルダの .claude/output-styles/bantou.md に書いて --settings {\"outputStyle\":\"bantou\"} で選ぶ）, servers?: string[]（この session が remote_send / worker_reply で使える server＝server の名前。置き場は center の状態 dir の sessions.json の settings.servers（session ごと）。center 共通の設定 center-settings.json には無く、config の servers[]（server の接続・model の設定）とは別物。未設定は全部、空配列は使わない。master-cap には起動時の指示文・remote_list の先頭・変更時の messenger の知らせで知らされる）, …将来の項目 }。未設定は {}。config 由来の project も {}",
       inputSchema: { name: z.string().regex(SESSION_NAME, "英数字と _ - のみ") },
     },
-    ({ name }) => guard(async () => json(shown(sessions.getSettings(name)))),
+    ({ name }) => guard(async () => { await loaded(); return json(shown(sessions.getSettings(name))); }),
   );
   server.registerTool(
     "session_settings_update",
@@ -190,7 +192,7 @@ export function registerTools(
       description:
         "center 共通の設定 { settings } を返す。settings は { instructions?: string（全 session の --append-system-prompt の先頭に付く共通の追加指示。session の追加指示は空行を挟んでその後ろ）, addDirs?: string[]（全 session が読み書きしてよい参照フォルダ。絶対パス。中の .claude の skill・command・agent も使える。session の addDirs はその後ろ）, outputStyle?: string（全 session の claude の output style の markdown 本文。session に outputStyle があればそちらを使う）, guardrailSchemas?: Record<名前, { schema: string（schema.yaml の文字列）, templates: Record<templates/ からの相対 path, 中身の文字列> }>（guardrail の設定: openspec 向けの schema 定義）, …将来の項目 }。servers（使う server）は共通の設定には無い。session の設定（session_settings_get / session_settings_update）で指定する。未設定は {}。保存済みの共通設定に servers が残っていても読み捨てる。mcpServers・memory は center を起動した所（応答の launcher が true）にだけ返す",
     },
-    () => guard(async () => json({ ...shown(sessions.getCenterSettings()), launcher })),
+    () => guard(async () => { await loaded(); return json({ ...shown(sessions.getCenterSettings()), launcher }); }),
   );
   server.registerTool(
     "center_settings_update",
@@ -212,7 +214,7 @@ export function registerTools(
       title: "session 一覧",
       description: "center が監視する全 session（config の project と session_create で作ったもの）の状態を返す。source で区別できる。activity（working = cap 本体が実行中で入力に反応できない / needs-input = 返答待ち / idle = 待機 / unknown = 不明・停止中）と activityAt は cap（claude 本体）の状態、background { subagents, tasks } は session の中で続く subagent・background の実行の数（idle でも 0 でなければ作業は進行中）",
     },
-    () => guard(() => json(sessions.list())),
+    () => guard(async () => { await loaded(); return json(sessions.list()); }),
   );
   const sessionName = z.string().regex(SESSION_NAME, "英数字と _ - のみ");
   server.registerTool(
@@ -280,7 +282,8 @@ export function registerTools(
       inputSchema: { owner: ownerArg },
     },
     ({ owner }, extra) =>
-      guard(() => {
+      guard(async () => {
+        await remotes.whenLoaded?.();
         const who = resolveOwner(extra as OwnerRequestInfo, owner);
         return json(remotes.list(who ? { owner: who, includeOutOfScope: true } : {}));
       }),
@@ -316,7 +319,7 @@ export function registerTools(
   server.registerTool(
     "rc_list",
     { title: "remote-control 一覧", description: "全 project の claude remote-control の状態を返す" },
-    () => guard(() => json(sessions.list())),
+    () => guard(async () => { await loaded(); return json(sessions.list()); }),
   );
   server.registerTool(
     "rc_start",
@@ -328,6 +331,7 @@ export function registerTools(
     ({ project, resume }) =>
       guard(async () => {
         // スリープ中の session は、起動の前にスリープを解く（身代わり peer を外し、元の会話で起こす）
+        await loaded();
         if (sessions.list().some((s) => s.name === project && s.sleeping)) return json(await sessions.wake(project));
         sessions.markStopping(project, false);
         return json(await sessions.start(project, resume ? { resume: true } : {}));
@@ -349,7 +353,7 @@ export function registerTools(
       description: "project の claude remote-control の状態（state / URL / 再起動回数など）を返す",
       inputSchema: { project: projectName },
     },
-    ({ project }) => guard(() => json(sessions.list().find((s) => s.name === project) ?? supervisor.status(project))),
+    ({ project }) => guard(async () => { await loaded(); return json(sessions.list().find((s) => s.name === project) ?? supervisor.status(project)); }),
   );
 }
 
@@ -439,7 +443,8 @@ export function registerSessionTools(server: McpServer, deps: { remotes: RemoteM
       },
     },
     ({ include_out_of_scope }) =>
-      guard(() => {
+      guard(async () => {
+        await remotes.whenLoaded?.();
         const items = remotes.list({ owner, ...(include_out_of_scope ? { includeOutOfScope: true } : {}) });
         const sc = remotes.scopeOf(owner);
         // 範囲の指定がある時だけ、配列の先頭に範囲を 1 件足す（指定が無ければ従来どおり cap だけ）
@@ -457,7 +462,7 @@ export function registerSessionTools(server: McpServer, deps: { remotes: RemoteM
         "この session の cap ごとに 1 行の状態確認（本文は入らない）。返り値 { at, caps: [{ remote_id, server, line }], servers（この session の cap のある server ごとの版。server-info の答えを控えた物。未取得は不明）, truncated, omitted }。line は `<remote_id> | <実行中 / 止まっている> [| 最後の書き込み <分> 分前]`（状態は ws の接続から。切れて 15 秒で止まっている。旧い server は最後の書き込みから 60 秒）。1 回 40 行まで。他の session の cap は見えない。remote_id で 1 つの cap に絞れる",
       inputSchema: { remote_id: z.string().min(1).optional() },
     },
-    ({ remote_id }) => guard(() => json(buildTaskStatus(remotes.list({ owner, includeOutOfScope: true }), owner, Date.now(), remote_id ? { remote_id } : undefined, link ? (s) => link.serverVersionOf(s) : undefined))),
+    ({ remote_id }) => guard(async () => { await remotes.whenLoaded?.(); return json(buildTaskStatus(remotes.list({ owner, includeOutOfScope: true }), owner, Date.now(), remote_id ? { remote_id } : undefined, link ? (s) => link.serverVersionOf(s) : undefined)); }),
   );
   server.registerTool(
     "remote_wait",

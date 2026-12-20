@@ -16,7 +16,8 @@ import { createInputLock } from "../src/input-lock.js";
 import type { RcStatus, RemoteControlSupervisor } from "../src/remote-control.js";
 import { createResessioner, SLEEP_ASK_TEXT } from "../src/resession.js";
 import { createSessionActivityTracker } from "../src/session-activity.js";
-import { createSessionManager, type SavedSession, type SessionManager } from "../src/sessions.js";
+import { type SavedSession, type SessionManager } from "../src/sessions.js";
+import { createStartedManager as createSessionManager } from "./helpers/started-manager.js";
 import { createStartupInput } from "../src/startup-input.js";
 import { createJsonListStore, createJsonObjectStore } from "../src/store.js";
 

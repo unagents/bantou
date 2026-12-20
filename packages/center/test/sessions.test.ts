@@ -8,7 +8,8 @@ import { afterEach, beforeEach, test } from "node:test";
 import { parseConfig, type Config, type ProjectConfig } from "../src/config.js";
 import type { RcStatus, RemoteControlSupervisor } from "../src/remote-control.js";
 import { fileURLToPath } from "node:url";
-import { createSessionManager as createSessionManagerReal, type SavedSession } from "../src/sessions.js";
+import { type SavedSession } from "../src/sessions.js";
+import { createStartedManager as createSessionManagerReal } from "./helpers/started-manager.js";
 
 const FAKE_CLAUDE = fileURLToPath(new URL("./fixtures/fake-claude-supervisor.mjs", import.meta.url));
 const mgrs: { list(): { name: string }[]; stop(n: string): Promise<unknown> }[] = [];
