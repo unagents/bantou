@@ -6,7 +6,7 @@ import type { AskBroker } from "../conversation/ask-broker.js";
 import type { BufferBudget } from "../conversation/buffer-budget.js";
 import type { ConversationHub } from "../conversation/conversation-hub.js";
 import type { ConversationSupervisor, ConversationSupervisorOptions, SupervisorState } from "../conversation/conversation-supervisor.js";
-import type { CodexConversationSupervisorOptions } from "../conversation/codex-conversation-supervisor.js";
+import type { CodexInteractiveDeps } from "@agent-hand/bantou-agent-bridge/plugins/codex";
 import type { ProcessGuard } from "../conversation/process-guard.js";
 import type { JaiConversationSupervisorOptions } from "./jai/supervisor.js";
 
@@ -17,7 +17,7 @@ export interface ConversationOverrides {
   driverFactory?: ConversationSupervisorOptions["driverFactory"];
   codexPath?: string;
   codexPrefixArgs?: string[];
-  codexDriverFactory?: CodexConversationSupervisorOptions["driverFactory"];
+  codexDriverFactory?: CodexInteractiveDeps["driverFactory"];
   jaiPath?: string;
   jaiPrefixArgs?: string[];
   jaiDriverFactory?: JaiConversationSupervisorOptions["driverFactory"];

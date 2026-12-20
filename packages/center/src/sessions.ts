@@ -12,7 +12,7 @@ import { closeOpenTurn } from "./conversation/interrupted-turn.js";
 import { type ConversationSupervisor, type ConversationSupervisorOptions } from "./conversation/conversation-supervisor.js";
 import { createProcessGuard, lockFileIn, type ProcessGuard } from "./conversation/process-guard.js";
 import { createConversationAgentEvents } from "./conversation/agent-events.js";
-import { type CodexConversationSupervisorOptions } from "./conversation/codex-conversation-supervisor.js";
+import type { CodexInteractiveDeps } from "@agent-hand/bantou-agent-bridge/plugins/codex";
 import { createAskBroker, type AskBroker } from "./conversation/ask-broker.js";
 import { createTempChats, type TempChats } from "./temp/temp-chats.js";
 import type { TempTraceStore } from "./temp/temp-registry.js";
@@ -401,7 +401,7 @@ export function createSessionManager(opts: {
     /** X4: codex の会話の session の実行 file（省略時は conversationLaunch の実行 file か "codex"）。prefixArgs・driverFactory は test 用。 */
     codexPath?: string;
     codexPrefixArgs?: string[];
-    codexDriverFactory?: CodexConversationSupervisorOptions["driverFactory"];
+    codexDriverFactory?: CodexInteractiveDeps["driverFactory"];
   };
   /** 一時チャットの関門（POST /temp-gate）の URL（この center の loopback の port。待ち受ける前は undefined）。無ければ一時チャットは開けない。 */
   tempGateUrl?: () => string | undefined;
