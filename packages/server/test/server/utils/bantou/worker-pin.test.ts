@@ -8,6 +8,8 @@ import { DEFAULT_SESSION, DEFAULT_UPDATE, type Config } from "../../../../server
 import { cliRunner } from "../../../../server/utils/bantou/runner";
 import { dropStateStore, stateStore } from "../../../../server/utils/bantou/state";
 import { createWorkerJob, resumeInput, type WorkerDeps, type WorkerRunInput } from "../../../../server/utils/bantou/worker";
+import { WORKER_GUIDE } from "../../../../server/utils/bantou/prompts";
+import { WORKER_SCHEMA_JSON } from "../../../../server/utils/bantou/result";
 import type { CapMessage, CapReport } from "../../../../server/utils/bantou/result";
 import type { Tracker } from "../../../../server/utils/bantou/tracker";
 
@@ -200,5 +202,17 @@ test("pin: 中止で SIGTERM を無視する子は 3 秒後に SIGKILL", async (
     const dt = Date.now() - t0;
     assert.ok(dt >= 2800 && dt < 5500, `dt=${dt}`);
     assert.equal(r.sent.length, 0);
+  } finally { await r.cleanup(); }
+});
+
+test("pin: argv の全体（extraArgs・workerArgs・model・tools・mcp・指示・schema）と子の env の key", async () => {
+  const r = await rig("ok", { extraArgs: ["--x", "1"], allowedTools: ["Read"], disallowedTools: ["Write"], permissionMode: "acceptEdits" });
+  try {
+    await run(r, "launch", { ...r.input, workerArgs: ["--effort", "low"] });
+    const [c] = await recs(r);
+    const settings = JSON.stringify({ sandbox: { enabled: false }, enabledPlugins: { "remember@claude-plugins-official": false } });
+    const mcp = JSON.stringify({ mcpServers: { bantou: { type: "http", url: "http://127.0.0.1:7902/mcp", headers: { "x-bantou-worker-id": "w-pin1" } } } });
+    assert.deepEqual(c.argv, ["-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits", "--allowedTools", "Read", "mcp__bantou__bash", "mcp__bantou__prepare_workspace", "--disallowedTools", "Write", "Bash(git clone:*)", "--settings", settings, "--setting-sources", "project,local", "--mcp-config", mcp, "--append-system-prompt", WORKER_GUIDE, "--json-schema", WORKER_SCHEMA_JSON, "--x", "1", "--effort", "low", "--model", "sonnet", "--session-id", "11111111-1111-4111-8111-111111111111", "--", "P"]);
+    assert.deepEqual(Object.keys(c.env).sort(), ["BANTOU_WORKER_ID", "FAKE_MODE", "FAKE_REC", "PINVAR"]);
   } finally { await r.cleanup(); }
 });
