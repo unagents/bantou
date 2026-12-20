@@ -123,6 +123,34 @@ export const typeDefs = /* GraphQL */ `
   }
 
   """ 名前つきの agent（docs/design/named-agents.md 5.1）。既定の claude・codex を含む。 """
+  type AgentDeleteMove {
+    session: String!
+    running: Boolean!
+    sleeping: Boolean!
+    kindChange: Boolean!
+    toAgentId: String
+    toKind: String
+    toModelId: String
+    "実行中なので turn の後、次の送信の前に移す"
+    deferred: Boolean!
+  }
+  type AgentDeleteEstimate {
+    agentId: String!
+    movingCount: Int!
+    deferredCount: Int!
+    willBeUnassigned: Boolean!
+    newDefaultId: String
+    newDefaultModelId: String
+    moves: [AgentDeleteMove!]!
+  }
+  type AgentDeleteResult {
+    removed: Boolean!
+    movedCount: Int!
+    deferredCount: Int!
+    "見積りとの違い（空 = 同じ）"
+    differences: [String!]!
+    estimate: AgentDeleteEstimate!
+  }
   type NamedAgent {
     id: String!
     name: String!

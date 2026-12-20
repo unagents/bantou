@@ -1,6 +1,8 @@
 import { hostname } from "node:os";
 import { routeHookEvents } from "./conversation/hook-routing.js";
 import { createNamedAgentStore } from "./named-agents.js";
+import { createAgentDeleteHandover } from "./agent-delete-handover.js";
+import { createHandoverPort } from "./handover-port.js";
 import { migrateAgentsV2, fillDefaultModels, codexExecutableExists } from "./agents-migrate.js";
 import { catalogFor, selectionSourceOf } from "./agent-catalogs.js";
 import { settingsHasToken } from "./agent-home-switch.js";
@@ -237,8 +239,18 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   // 行の defaultModelId を埋める（欠けた行だけ・冪等）。落ちても center は起動する（行は「モデル未定」のまま）
   try { fillDefaultModels({ dir: stateDir, catalogOf: catalogFor, currentModel: config.remoteControl.model ?? null, log }); } catch (e) { log(`defaultModelId の移行に失敗（モデル未定のまま）: ${e instanceof Error ? e.message : String(e)}`); }
   const trustStore = createTrustStore(join(stateDir, "conversation-trust.json"));
+  // 削除の引き継ぎ（定義の削除と session の記録の更新を、journal を通る 1 つの手順で行う。sessions・agentLogin は下で作る）
+  const agentHandover = createAgentDeleteHandover({
+    dir: stateDir,
+    log,
+    isRunning: (name) => { const i = sessions.list().find((x) => x.name === name); return !!i && i.sleeping !== true && i.state !== "stopped" && i.state !== "error"; },
+    beforeRemoveHome: async (a, home) => { await agentLogin.logoutForRemoval(a as never, home); },
+    modelValueOf: (kind, id) => { try { return selectionSourceOf(kind)?.catalog?.models?.find((m: { id: string; value?: string }) => m.id === id)?.value; } catch { return undefined; } },
+  });
+  let handoverBlocked: string | null = null;
   const namedAgents = createNamedAgentStore({
     dir: stateDir,
+    handover: createHandoverPort(agentHandover, () => sessions, () => handoverBlocked),
     catalogOf: selectionSourceOf,
     sessionsUsing: namedAgentSessions,
     beforeRemoveHome: async (a, home) => { await agentLogin.logoutForRemoval(a, home); },
@@ -328,6 +340,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   }).then((r) => { if (r.killed > 0 || r.skipped > 0) log(`一時チャットの孤児を掃除: 止めた ${r.killed} / 触らない ${r.skipped}`); }).catch((e) => log(`一時チャットの孤児掃除に失敗: ${(e as Error).message}`));
   sweepTempTmpDirs(stateDir); // 前の center が残した一時チャットの TMPDIR
   const sessions = createSessionManager({
+    handover: agentHandover,
     tempTrace,
     tempStateDir: stateDir,
     tempGateUrl: () => (httpPort === null ? undefined : `http://${centerHostOf(args.bind)}:${httpPort}/temp-gate`),
@@ -435,7 +448,11 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     isStandIn: (name) => infoOf(name)?.capabilities?.messenger === "stand-in",
     isSleeping: (name) => infoOf(name)?.sleeping === true,
     stateOf: (name) => infoOf(name)?.activity ?? "unknown",
-    enqueue: (name, text, state, o) => supervisor.enqueueNotice(name, text, state, o),
+    enqueue: async (name, text, state, o) => {
+      const pre = await sessions.beforeSend(name);
+      if (!pre.ok) return { queued: false, reason: pre.reason };
+      return supervisor.enqueueNotice(name, text, state, o);
+    },
     probe: (name) => supervisor.noticeProbe(name),
     wake: (name) => sessions.wake(name),
     store: createNoticeStore(join(stateDir, "pending-notices"), log),
@@ -643,7 +660,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
       graphql: createGraphqlHandler(
         {
           config, supervisor, link, sessions, resession, remotes, login, core, events, approvals,
-          namedAgents, namedAgentSessions, agentLogin, agentAuth, agentCredential,
+          namedAgents, namedAgentSessions, agentHandover, agentLogin, agentAuth, agentCredential,
           centerUpdate: createCenterUpdate({ currentVersion: appVersion() ?? UNKNOWN_VERSION, working: () => workingSessionsOf(sessions.list()) }),
           ...(config.workspace ? { workspace: config.workspace } : {}), log,
           listSessionChanges: coalesceBySession((session) => listSessionChangesWithStatus(session, { url: sessions.getCenterSettings().settings.openspecUrl, schema: schemaOf() })),
@@ -694,7 +711,11 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   // 一時チャットが開ける状態かを早く知る為に、壁の確かめと参照フォルダの写しを 1 回（log に 1 行）
   void sessions.temp?.selfCheck(join(dirname(resolve(configPath)), REFERENCE_PLUGINS_DIR));
   // 預かりの file は、session の復帰が済んでから戻す（復帰の前は一覧が空で、全部消えてしまう）
-  void sessions.restore().catch((e: unknown) => log(`session の復帰失敗: ${e instanceof Error ? e.message : String(e)}`)).then(() => standIn.restoreStored())
+  // session を起こす前に、止まった削除の続きを行う。journal が壊れている・知らない版なら、理由を log に残し、起動は続けて定義の削除だけ断る
+  void agentHandover.resume().then((r) => {
+    if (r.blocked) { handoverBlocked = r.blocked; log(`削除の journal を読めない（定義の削除だけ断る）: ${r.blocked}`); }
+  }).catch((e: unknown) => log(`削除の続きに失敗: ${e instanceof Error ? e.message : String(e)}`))
+    .then(() => sessions.restore()).catch((e: unknown) => log(`session の復帰失敗: ${e instanceof Error ? e.message : String(e)}`)).then(() => standIn.restoreStored())
     .then(async () => {
       // 起きている claude の session に前の center の子の登録が残っていれば、その未読を控えへ引き取る（下で預かりへ移す）
       for (const s of sessions.list())

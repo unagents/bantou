@@ -50,6 +50,8 @@ export interface GraphqlServices {
   namedAgents?: NamedAgentStore;
   /** その agent を使う session の名前（削除の判定と一覧の数）。 */
   namedAgentSessions?: (id: string) => string[];
+  /** 削除の引き継ぎ（見積り・結果）。 */
+  agentHandover?: import("../agent-delete-handover.js").AgentDeleteHandover;
   /** 名前つきの agent の login（無ければ login 系は断る、一覧の login は UNKNOWN）。 */
   agentLogin?: AgentLoginManager;
   /** agent の login の状態の導出と通知（namedAgentChanged の元）。無ければ何も流れない。 */
