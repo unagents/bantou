@@ -315,4 +315,17 @@ describe("codex interactive", () => {
     assert.equal(lines(e.log).filter((l) => l.spawn).length, n, "close の後に起こし直さない");
     rmSync(join(dir, "crashed-tool"), { force: true });
   });
+
+  it("start の直後の abort: app-server を起こさず、onSpawn も届かない（cancelled が 1 回）", async () => {
+    const e = env();
+    const ac = new AbortController(); const spawns: number[] = [];
+    const h = startInteractive(deps(), request({ env: e.env, hooks: { onSpawn: (p) => spawns.push(p.pid) } }), ac.signal);
+    ac.abort();
+    const evs: RuntimeEvent[] = [];
+    for await (const x of h.events) evs.push(x);
+    assert.equal((evs.at(-1) as any).result.outcome, "cancelled");
+    await new Promise((r) => setTimeout(r, 100));
+    assert.deepEqual(spawns, []);
+    assert.equal(lines(e.log).filter((l) => l.spawn).length, 0);
+  });
 });
