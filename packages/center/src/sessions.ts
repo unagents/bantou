@@ -1261,7 +1261,8 @@ export function createSessionManager(opts: {
     const kind = agentOf(r.agent);
     const val = typeof r.agentConfig?.model === "string" && r.agentConfig.model !== "" ? r.agentConfig.model : undefined;
     if (r.modelId) {
-      if (val === undefined) return false;
+      // 値が無い（前の版が値だけ消した）: 値を正とするので、上書きは無かった物と見て、定義の既定へ解決し直す（id も直す）
+      if (val === undefined) return applyModelDefault(r);
       const d = describeStored(kind, r.modelId, null);
       if (d && d.value === val) return false;
       // 食い違い（前の版が替えた）: agentConfig.model を正として、id を引き直す。一覧に無ければ id を外す（値は残す）
@@ -1282,7 +1283,8 @@ export function createSessionManager(opts: {
     const none = { modelId: null, modelLabel: null, modelListed: null, modelSource: null };
     if (!r) return none;
     const val = typeof r.agentConfig?.model === "string" && r.agentConfig.model !== "" ? r.agentConfig.model : null;
-    const id = r.modelId ?? (val ? null : defaultModelOf(agentIdent(r).agentId)) ?? null;
+    // 値が無い時は id が残っていても値を正とする（起動の引数に載らない id を画面に出さない）。pinModel と同じく既定へ解決する
+    const id = (val ? r.modelId : defaultModelOf(agentIdent(r).agentId)) ?? null;
     const d = describeStored(agentOf(r.agent), id, val);
     if (!d) return none;
     return { modelId: r.modelId || (id ?? (d.listed ? d.id : null)), modelLabel: d.label, modelListed: d.listed, modelSource: r.modelOverride === true || (!r.modelId && val) ? "OVERRIDE" as const : "DEFAULT" as const };
@@ -2417,6 +2419,14 @@ export function createSessionManager(opts: {
           rec.agentConfig = cfg;
           applyModelDefault(rec);
           if (Object.keys(rec.agentConfig ?? {}).length === 0) delete rec.agentConfig;
+          // 起こし直す時は、ほかの起動の入口と同じ検査（定義の既定が一覧に無ければ断る。保存しない）
+          const why = setOpts?.restart === true ? launchRefusal(agentOf(rec.agent), rec.modelId, typeof rec.agentConfig?.model === "string" ? rec.agentConfig.model : null) : null;
+          if (why) {
+            if (prevConfig) rec.agentConfig = prevConfig; else delete rec.agentConfig;
+            if (prevModelId) rec.modelId = prevModelId; else delete rec.modelId;
+            if (prevOverride) rec.modelOverride = prevOverride; else delete rec.modelOverride;
+            throw new Error(why);
+          }
         }
         const agentConfig = rec.agentConfig;
         try {
@@ -2741,6 +2751,11 @@ export function createSessionManager(opts: {
               next.agentConfig = { ...(next.agentConfig ?? {}), ...(d.listed !== false ? { model: d.value } : {}) };
             }
           }
+        }
+        // 動いている session は、新しい定義の既定で起こし直す。ほかの起動の入口と同じ検査（一覧に無ければ断る。保存しない）
+        if (running) {
+          const why = launchRefusal(agentOf(toKind), next.modelId, typeof next.agentConfig?.model === "string" ? next.agentConfig.model : null);
+          if (why) throw new Error(why);
         }
         if (kindChange) {
           if (isClaudeKind(toKind)) delete next.agent;

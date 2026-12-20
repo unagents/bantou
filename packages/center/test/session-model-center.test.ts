@@ -246,3 +246,85 @@ test("GraphQL: createSession / setSessionModel の断りは extensions.agentCode
   const r = await call("setSessionModel", { name: "gx", model: "opus" });
   assert.deepEqual([r.modelId, r.modelLabel, r.modelListed, r.modelSource], ["opus", "Opus", true, "OVERRIDE"]);
 });
+
+test("wake も起動の検査を通る: 眠っている session の定義の既定が一覧に無ければ起こさず断る", async () => {
+  const { mgr } = setupM();
+  await mgr.create({ name: "w1", agentId: "claude", start: false });
+  await mgr.sleep("w1");
+  defs.claude!.defaultModelId = "gone-model";
+  const rows = [] as unknown[]; void rows;
+  // 記録のモデルを一覧に無い物にする（一覧から消えた状態）
+  await mgr.setModel("w1", null);
+  assert.equal(find(mgr, "w1").modelListed, false);
+  await assert.rejects(mgr.wake("w1"), /一覧に無い/);
+  assert.equal(mgr.list().find((s) => s.name === "w1")?.sleeping, true, "眠ったまま");
+});
+
+test("setModel(null, restart): 定義の既定が一覧に無ければ断り、記録は変えない", async () => {
+  const { mgr } = setupM();
+  await mgr.create({ name: "d1", agentId: "claude", model: "opus", start: false });
+  defs.claude!.defaultModelId = "gone-model";
+  await assert.rejects(mgr.setModel("d1", null, { restart: true }), /一覧に無い/);
+  assert.deepEqual([find(mgr, "d1").modelId, find(mgr, "d1").model], ["opus", "opus"]);
+  // restart 無しは今までどおり保存できる（起動の時に断る）
+  await mgr.setModel("d1", null);
+  assert.equal(find(mgr, "d1").modelListed, false);
+});
+
+test("setAgent: 動いている session を、既定が一覧に無い定義へ替える時は断り、記録は変えない", async () => {
+  const { mgr } = setupM();
+  defs["a-c2"]!.defaultModelId = "gone-model";
+  await mgr.create({ name: "s1", agentId: "claude", start: true }).catch(() => {});
+  if (mgr.list().find((s) => s.name === "s1")?.state === "stopped") return; // 動かない環境では確かめない
+  await assert.rejects(mgr.setAgent("s1", "a-c2", { refusal: () => null, acknowledgeNewConversation: true } as never), /一覧に無い/);
+  assert.equal(find(mgr, "s1").modelId, "sonnet");
+});
+
+test("id と値の食い違い（前の版が値だけ替えた）は、起動で値を正として id を直す", async () => {
+  const a = setupM();
+  await a.mgr.create({ name: "m1", agentId: "claude", model: "opus", start: false });
+  const rows = (await a.store.load()) as SavedSession[];
+  for (const r of rows) r.agentConfig = { ...(r.agentConfig ?? {}), model: "haiku" };
+  await a.store.save(rows);
+  const b = setupM();
+  await b.store.save(rows);
+  await b.mgr.restore?.();
+  await b.mgr.start("m1");
+  assert.equal(b.agentConfig.get("m1")?.model, "haiku");
+  assert.equal(find(b.mgr, "m1").modelId, "haiku");
+});
+
+test("値が無く id だけ在る記録は、起動で定義の既定へ解決し直す（画面も起動の引数も一致）", async () => {
+  const a = setupM();
+  await a.mgr.create({ name: "v1", agentId: "claude", model: "opus", start: false });
+  const rows = (await a.store.load()) as SavedSession[];
+  for (const r of rows) delete r.agentConfig;
+  await a.store.save(rows);
+  const b = setupM();
+  await b.store.save(rows);
+  await b.mgr.restore?.();
+  assert.equal(find(b.mgr, "v1").modelId, "sonnet", "起動前の画面も値を正とする");
+  await b.mgr.start("v1");
+  assert.equal(b.agentConfig.get("v1")?.model, "sonnet");
+  assert.equal(find(b.mgr, "v1").modelId, "sonnet");
+});
+
+test("変更の event: 原因（agent-deleted）は削除の引き継ぎで動いた時だけ付く", async () => {
+  const events: { reason: string; name: string; cause?: string }[] = [];
+  for (const k of Object.keys(defs)) delete defs[k];
+  Object.assign(defs, { claude: { kind: "claude", name: "claude", defaultModelId: "sonnet" }, "a-c2": { kind: "claude", name: "claude2", defaultModelId: "haiku" } });
+  const fs = fakeSupervisor();
+  const store = createJsonListStore<SavedSession>(join(dir, "sessions.json"), () => {});
+  const mgr = createSessionManager({ config, supervisor: fs.sup, store, log: () => {}, waitMs: 0, namedAgentInfo: (id: string) => defs[id] ?? null, events: { publish: (e: never) => void events.push(e) }, conversation: { claudePath: process.execPath, prefixArgs: [FAKE_CLAUDE] } } as Parameters<typeof createSessionManager>[0]);
+  mgrs.push(mgr);
+  await mgr.create({ name: "e1", agentId: "claude", start: false });
+  await mgr.setModel("e1", "opus");
+  assert.ok(events.some((e) => e.reason === "updated" && e.name === "e1"));
+  assert.ok(events.every((e) => e.cause === undefined), "通常の変更に原因は付かない");
+  const rows = (await store.load()) as SavedSession[];
+  for (const r of rows) r.agentId = "a-c2"; // 引き継ぎが定義を動かした形
+  await store.save(rows);
+  events.length = 0;
+  await mgr.reloadFromDisk();
+  assert.deepEqual(events.map((e) => [e.reason, e.name, e.cause]), [["updated", "e1", "agent-deleted"]]);
+});

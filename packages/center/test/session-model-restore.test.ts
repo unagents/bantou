@@ -133,7 +133,8 @@ test("再起動（restore）: 明示・既定・旧い記録・定義の既定�
   assert.equal(f("df"), "sonnet", "作った時の既定のまま");
   assert.deepEqual([view(b.mgr, "df").modelId, view(b.mgr, "df").modelSource, view(b.mgr, "df").modelListed], ["sonnet", "DEFAULT", true]);
   // 旧い記録は今の定義の既定で解決（起動の時に固定）
-  assert.ok(["haiku", undefined].includes(f("ol")) || f("ol") === "sonnet");
+  assert.equal(f("ol"), "haiku", "旧い記録は今の定義の既定が起動の引数に載る");
+  assert.deepEqual([view(b.mgr, "ol").modelId, view(b.mgr, "ol").modelSource], ["haiku", "DEFAULT"]);
   assert.ok(restoredLog(b, "ex") && restoredLog(b, "df"));
 });
 
@@ -180,8 +181,24 @@ test("前の版が記録を書き直した後（agentConfig.model だけ替え�
   assert.ok(restoredLog(b, "p1") && restoredLog(b, "p2"));
   assert.equal(b.agentConfig.get("p2")?.model, "haiku", "modelId の無い記録は agentConfig の値");
   assert.equal(view(b.mgr, "p2").modelId, "haiku");
-  assert.ok(["opus", "haiku"].includes(String(b.agentConfig.get("p1")?.model)));
+  assert.equal(b.agentConfig.get("p1")?.model, "haiku", "値が正（modelId は opus のまま食い違っても）");
+  assert.equal(view(b.mgr, "p1").modelId, "haiku", "id も値に合わせて直る");
   assert.equal(view(b.mgr, "p1").modelListed, true);
+});
+
+test("modelId が在り agentConfig.model が無い記録（前の版が値だけ消した）は、定義の既定へ解決し直し、画面と起動の引数が一致する", async () => {
+  const rows = await seed(async (m) => {
+    await m.create({ name: "nv", agentId: "claude", model: "opus", start: false });
+  }, (rs) => { for (const r of rs) if (r.name === "nv") { r.agentConfig = {}; delete r.agentConfig; } });
+  assert.equal(rows.find((r) => r.name === "nv")?.modelId, "opus");
+  const b = await reboot(rows);
+  assert.ok(restoredLog(b, "nv"));
+  const arg = b.agentConfig.get("nv")?.model;
+  assert.equal(arg, "sonnet", "上書きは無かった物として既定（sonnet）");
+  const v = view(b.mgr, "nv");
+  assert.deepEqual([v.modelId, v.modelSource], ["sonnet", "DEFAULT"]);
+  const rec = ((await b.store.load()) as SavedSession[]).find((r) => r.name === "nv");
+  assert.equal(rec?.modelId, "sonnet");
 });
 
 test("名前の形: 一覧の無い種類（JAI）は 200 文字・変わった文字（. _ [ ] -）の名前を値のまま通し・起こし直しても保つ。形が不正・201 文字は全ての種類で断る", async () => {
