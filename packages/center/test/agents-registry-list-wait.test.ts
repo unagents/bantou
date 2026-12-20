@@ -1,7 +1,7 @@
 // AP8-S4f（D90）: 一覧は毎回、確かめの答えを待つ。時間切れは控えに書かない。上限を過ぎた確かめには合流しない。時計は偽。
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
-import { agentDescriptors, listAgents, probeAgents, probeAgentsFresh, invalidateProbes, resetProbesForTest, settleProbesForList, setProbeForTest, PROBE_TIMEOUT_MS } from "../src/agents/registry.js";
+import { agentDescriptors, listAgents, probeAgents, probeAgentsFresh, resetProbesForTest, settleProbesForList, setProbeForTest, PROBE_TIMEOUT_MS } from "../src/agents/registry.js";
 
 const codex = () => agentDescriptors().find((d) => d.id === "codex")!;
 const state = () => { const c = listAgents().find((a) => a.id === "codex")!; return [c.available, c.reason] as const; };
@@ -88,11 +88,10 @@ test("起動・復帰は、前に始まった確かめに合流せず新しく�
   void probeAgents;
 }));
 
-test("確かめの最中に設定が替わった時、古い設定の答えを控えに入れない", () => withProbe(async (set) => {
+test("確かめの最中に確かめ方が差し替わった時、古い確かめ方の答えを控えに入れない", () => withProbe(async (set) => {
   let rel!: (r: { ok: true; path: string; source: string }) => void;
   set(() => new Promise((r) => { rel = r as never; }));
   const p = settleProbesForList(); await flush();
-  invalidateProbes(); // 設定の替わり
   set(async () => ({ ok: true, path: "/new/codex", source: "config" }));
   rel({ ok: true, path: "/old/codex", source: "config" });
   await p; await flush();

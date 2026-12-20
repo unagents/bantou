@@ -1,9 +1,12 @@
 /**
  * listAgents / agentAvailability と、GraphQL の agents の行の形（models・recommendedModelId・catalog*）の固定（AP8-S4 の 1）。
  * 実行 file の有無・版が古い・SDK が無い・使える の組で、registry の作り方を変えても返りが変わらない事を見る。
+ *
+ * golden は develop（d89a2074）の code で取った物（capturedFrom = golden/agents/availability.captured.json）。
+ * 取り直し: develop の checkout にこの test を写し、BANTOU_UPDATE_GOLDEN=1 で `bun test test/agents-availability-snapshot.test.ts` を流して、この版の golden と diff する。
  */
-import { test, afterEach } from "node:test";
-import { agentAvailability, listAgents, setClaudeCheck, setProbeForTest } from "../src/agents/registry.js";
+import { test, beforeEach, afterEach } from "node:test";
+import { agentAvailability, listAgents, resetProbesForTest, setClaudeCheck, setProbeForTest } from "../src/agents/registry.js";
 import { catalogFor } from "../src/agent-catalogs.js";
 import { expectGolden } from "./helpers/golden.js";
 
@@ -13,7 +16,9 @@ const rows = () =>
     return { ...a, models: (cat?.models ?? []).map((m) => ({ id: m.id, label: m.label })), recommendedModelId: cat?.recommendedModelId ?? null, catalogAvailable: cat !== null, catalogReason: cat ? null : "モデルの一覧を用意できない（選べない）" };
   });
 
-afterEach(() => setClaudeCheck(null));
+// 他の file と同じ process で流しても落ちない様、状態（確かめの控え・claude の確かめ元）を test の頭で戻す
+beforeEach(() => { resetProbesForTest(); setClaudeCheck(null); });
+afterEach(() => { setClaudeCheck(null); resetProbesForTest(); });
 
 const SCENARIOS: Record<string, () => void> = {
   "all-ok": () => {
