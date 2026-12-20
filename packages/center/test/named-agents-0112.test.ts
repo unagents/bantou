@@ -75,15 +75,15 @@ test("既定の行を外したら残りの最も古い行が既定になる。�
   assert.equal(c.isNewSessionDefault, true);
 });
 
-test("0.1.111 から上げた環境（key 無し・行在り）: 最も古い行が既定（AP10-1）。変えた後は戻らない", async () => {
+test("0.1.111 から上げた環境（key 無し・行在り）: id claude の行が在ればそれが既定、無ければ最も古い行。変えた後は戻らない", async () => {
   await writeFile(join(dir, "agents.json"), JSON.stringify({ version: 2, agents: [rec("a-1"), rec("claude", { home: "terminal" }), rec("codex", { kind: "codex" })] }));
   const s = mk();
-  assert.equal(await s.defaultId(), "a-1"); // createdAt が同じなら id の昇順で最古
+  assert.equal(await s.defaultId(), "claude"); // key が無ければ今の版の既定（claude の行）を保つ
   assert.deepEqual((await s.list()).map((x) => x.color), ["sky", "indigo", "emerald"]);
   await s.setDefault("codex");
   assert.equal(await s.defaultId(), "codex");
   await assert.rejects(s.setDefault(null));
-  // claude の行が無い
+  // claude の行が無い: 最も古い行
   await writeFile(join(dir, "agents.json"), JSON.stringify({ version: 2, agents: [rec("a-2"), rec("a-1")] }));
   assert.equal(await mk().defaultId(), "a-1");
   // 行が 0 件（key 無し）の file は決まっていない: 最初に足した行が既定
@@ -91,10 +91,10 @@ test("0.1.111 から上げた環境（key 無し・行在り）: 最も古い行
   assert.equal((await mk().create({ name: "x", kind: "claude" })).isNewSessionDefault, true);
 });
 
-test("v1 からの移行の後は、最も古い行が既定（AP10-1）", async () => {
+test("v1 からの移行の後も、claude の行が既定（key が無いので今の版の既定を保つ）", async () => {
   await writeFile(join(dir, "agents.json"), JSON.stringify({ version: 1, agents: [{ id: "a-7k2q", name: "work", kind: "claude", createdAt: "2026-01-01T00:00:00.000Z" }] }));
   assert.equal(migrateAgentsV2({ dir }), "migrated");
-  assert.equal(await mk().defaultId(), "a-7k2q"); // 2026-01-01 の行が、移行で足した claude より古い
+  assert.equal(await mk().defaultId(), "claude");
 });
 
 test("0.1.111 の center の読み手・書き手: color は行に残り、defaultAgentId は書き戻しで消える。0.1.112 に戻ると初めの既定が入り直すだけで壊れない", async () => {

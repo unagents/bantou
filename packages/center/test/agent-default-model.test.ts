@@ -116,6 +116,15 @@ test("4: 既定の決まり（0 件 null・最初の追加で自動・複数は�
   assert.equal(await mk().defaultId(), "y");
   await put([rec("z"), rec("y")], { defaultAgentId: "gone" });
   assert.equal(await mk().defaultId(), "y"); // 同じ createdAt は id の昇順
+  // key が無い: claude の行が在ればその行（今の版の既定を保つ）。無ければ最古
+  await put([rec("y", { createdAt: "2026-01-01T00:00:00Z" }), rec("claude", { createdAt: "2026-05-01T00:00:00Z" })]);
+  assert.equal(await mk().defaultId(), "claude");
+  await put([rec("z", { createdAt: "2026-03-01T00:00:00Z" }), rec("y", { createdAt: "2026-02-01T00:00:00Z" })]);
+  assert.equal(await mk().defaultId(), "y");
+  // null は claude の行が在っても最古
+  await put([rec("y", { createdAt: "2026-01-01T00:00:00Z" }), rec("claude", { createdAt: "2026-05-01T00:00:00Z" })], { defaultAgentId: null });
+  assert.equal(await mk().defaultId(), "y");
+  assert.equal(resolveDefaultId([rec("claude"), rec("a")], undefined), "claude");
 });
 
 test("4: createdAt が無い・壊れた行の順と、行を消した後の既定（純関数）", () => {

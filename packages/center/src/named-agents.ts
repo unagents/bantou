@@ -109,9 +109,14 @@ export function oldestAgentId(rows: readonly NamedAgentRecord[]): string | null 
   }
   return best?.id ?? null;
 }
-/** 既定の行の決め: 0 件 → null。key が在る行を指す → そのまま。null・無い id・他 → 最も古い行。 */
+/**
+ * 既定の行の決め: 0 件 → null。key が在る行を指す → そのまま。
+ * key が無い（undefined。今の版が使っていた既定を保つ）→ id "claude" の行が在ればその行、無ければ最も古い行。
+ * null・無い id・他 → 最も古い行。
+ */
 export function resolveDefaultId(rows: readonly NamedAgentRecord[], key: unknown): string | null {
   if (typeof key === "string" && rows.some((r) => r.id === key)) return key;
+  if (key === undefined && rows.some((r) => r.id === "claude")) return "claude";
   return oldestAgentId(rows);
 }
 /** 行を消した後の既定（純関数）。消した行が既定でなければ今のまま。 */
