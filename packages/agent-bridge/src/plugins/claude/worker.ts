@@ -166,9 +166,14 @@ export function readResultEnvelope(
  *  - 次の turn の行（system/init、assistant・user・stream_event。subagent の行も含む）が来たら捨てる。
  * 仕事は `task_started`・`task_updated`・`task_progress`・`background_tasks_changed` の一覧のどれかに出たら「在る」、`task_notification` が来たら「終わった」と見る。
  * 終わりの知らせの来ない仕事は残ったままと見る（分からない時は決めない。決まっていない run は、終わり方で結果が決まる）。
+ *
+ * answerAtExit = CLI が自分で普通に終わった（exit 0）時だけ使う最後の答え。決まっていなくても、成功の `result` の後に次の turn も
+ * 仕事の終わりの知らせも来なければ、続きは無かったと分かるので、その答えを使う（後ろに来た別の行で、答えを捨てない。終わりの知らせの
+ * 来ない仕事が残っていても同じ）。時間切れ・落ち・signal・close では使わない（途中の答えかもしれない）。
  */
-export function createRunDecision(): { take(line: string): void; /** 結果を決めた行。決まっていなければ null */ readonly line: string | null } {
+export function createRunDecision(): { take(line: string): void; /** 結果を決めた行。決まっていなければ null */ readonly line: string | null; readonly answerAtExit: string | null } {
   const open = new Set<string>();
+  let answer: string | null = null;
   let decided: string | null = null;
   let failed = false;
   const id = (v: unknown): string => (typeof v === "string" ? v : "");
@@ -181,14 +186,16 @@ export function createRunDecision(): { take(line: string): void; /** 結果を�
         return;
       }
       if (typeof d !== "object" || d === null || Array.isArray(d)) return;
-      const e = d as { type?: unknown; subtype?: unknown; is_error?: unknown; task_id?: unknown; tasks?: unknown };
+      const e = d as { type?: unknown; subtype?: unknown; is_error?: unknown; task_id?: unknown; tasks?: unknown; parent_tool_use_id?: unknown };
       if (e.type === "result") {
         failed = e.subtype !== "success" || e.is_error === true;
+        answer = failed ? null : line;
         decided = failed || open.size === 0 ? line : null;
         return;
       }
       if (e.type === "assistant" || e.type === "user" || e.type === "stream_event" || (e.type === "system" && e.subtype === "init")) {
         decided = null;
+        if (typeof e.parent_tool_use_id !== "string") answer = null; // 本体の次の turn。subagent の行は、続きの turn とは限らない
         return;
       }
       if (e.type !== "system") return;
@@ -197,12 +204,17 @@ export function createRunDecision(): { take(line: string): void; /** 結果を�
         for (const t of listed) open.add(id((t as { task_id?: unknown } | null)?.task_id));
         if (listed.length === 0) return; // 一覧から消えただけでは、終わったと見ない（終わりの知らせが先に来る）
       } else if (e.subtype === "task_started" || e.subtype === "task_updated" || e.subtype === "task_progress") open.add(id(e.task_id));
-      else if (e.subtype === "task_notification") open.delete(id(e.task_id));
-      else return;
+      else if (e.subtype === "task_notification") {
+        open.delete(id(e.task_id));
+        answer = null; // この知らせを受けた次の turn が来る筈
+      } else return;
       if (!failed) decided = null;
     },
     get line() {
       return decided;
+    },
+    get answerAtExit() {
+      return answer;
     },
   };
 }

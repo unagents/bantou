@@ -41,6 +41,8 @@ jobs:
         run: bash .github/smoke/run.sh server install
       - name: 成果物に秘密・非公開の物が無い
         run: bash .github/smoke/run.sh server check
+      - name: 配る形の検査（中身・能力・起動の依頼・止める・SIGTERM）
+        run: bash .github/smoke/run.sh server artifact
       - name: 起動
         run: bash .github/smoke/run.sh server start
 
