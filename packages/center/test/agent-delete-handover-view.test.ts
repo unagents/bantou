@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
+import { createHandoverPort } from "../src/handover-port.js";
 import { createAgentDeleteHandover, JOURNAL_FILE } from "../src/agent-delete-handover.js";
 import { parseConfig, type ProjectConfig } from "../src/config.js";
 import { createSessionManager, UNASSIGNED_REASON, type SavedSession } from "../src/sessions.js";
@@ -50,7 +51,8 @@ async function boot(running = new Set<string>()) {
   const mgr = createSessionManager({ config, supervisor: fakeSupervisor(), store, agentStore, log: () => {}, waitMs: 0, conversation: { claudePath: process.execPath, prefixArgs: [FAKE_CLAUDE] }, namedAgentInfo: (id: string) => agents.find((a) => a.id === id) ?? null, handover: { readJournal: () => handover.readJournal(), applyDeferred: (n: string) => handover.applyDeferred(n) }, events: { publish: (e: { reason: string; name?: string }) => void events.push(e) } } as never);
   await mgr.restore();
   mgrs.push(mgr as never);
-  return { mgr, handover, events, running };
+  const port = createHandoverPort(handover, () => mgr);
+  return { mgr, handover, port, events, running };
 }
 const rows = (f: string): any[] => JSON.parse(readFileSync(join(dir, f), "utf8"));
 const migratedDividers = (mgr: any, name: string): number => {
@@ -63,9 +65,8 @@ const tick = () => new Promise((r) => setTimeout(r, 50));
 test("(a) 一時チャット → main の送信は、保留の適用と未割当の断りを通る。断られた時は一時チャットの側に失敗が出る", async () => {
   await seed({ agents: [A1, A2], defaultAgentId: "a-1", main: [{ name: "run", agentId: "a-2", conversationId: "c-run", conversation: true }] });
   const running = new Set(["run"]);
-  const { mgr, handover } = await boot(running);
-  await handover.remove("a-2");
-  await mgr.reloadFromDisk();
+  const { mgr, handover, port } = await boot(running);
+  await port.remove("a-2");
   running.clear();
   assert.ok(mgr.temp, "一時チャットの入口がある");
   const key = "run#temp";
@@ -80,8 +81,7 @@ test("(a) 一時チャット → main の送信は、保留の適用と未割当
   await seed({ agents: [A1], defaultAgentId: "a-1", main: [{ name: "s1", agentId: "a-1", conversationId: "c1", conversation: true }] });
   await rm(join(dir, JOURNAL_FILE), { force: true });
   const b = await boot();
-  await b.handover.remove("a-1");
-  await b.mgr.reloadFromDisk();
+  await b.port.remove("a-1");
   assert.deepEqual(await b.mgr.beforeSend("s1"), { ok: false, reason: UNASSIGNED_REASON });
   const k2 = "s1#temp";
   const p2 = b.mgr.temp!.sendToMain.request({ session: "s1", key: k2, text: "hi" });
@@ -97,14 +97,13 @@ test("(b) divider{migrated} は再起動をまたいでも 1 回（conversationV
   await seed({ agents: [A1, A2], defaultAgentId: "a-1", main: [{ name: "s2", agentId: "a-2", conversationId: "c2", conversation: true }] });
   const running = new Set(["s2"]);
   const a = await boot(running);
-  await a.handover.remove("a-2");
-  await a.mgr.reloadFromDisk();
+  await a.port.remove("a-2");
   running.clear();
   const r1 = await a.mgr.beforeSend("s2");
   assert.equal(r1.ok, true, JSON.stringify(r1));
   assert.equal(migratedDividers(a.mgr, "s2"), 1, "移した直後に 1 回");
   await a.mgr.beforeSend("s2");
-  await a.mgr.reloadFromDisk();
+  await a.mgr.noteConversation("s2", "c2-next");
   assert.equal(migratedDividers(a.mgr, "s2"), 1, "送信・読み直しを重ねても 1 回");
   for (const x of a.mgr.list()) await a.mgr.stop(x.name).catch(() => undefined);
   const b = await boot();
@@ -127,11 +126,10 @@ test("(c) 止まった（壊れた）journal の時の setAgent は、断るか�
 
 test("(d) 変更の知らせは、移った session ごとに 1 回", async () => {
   await seed({ agents: [A1, A2], defaultAgentId: "a-1", main: [{ name: "x1", agentId: "a-2", conversationId: "c1", conversation: true }, { name: "x2", agentId: "a-2", conversationId: "c2", conversation: true }, { name: "y", agentId: "a-1", conversationId: "c3", conversation: true }] });
-  const { mgr, handover, events } = await boot();
-  await handover.remove("a-2");
+  const { mgr, port, events } = await boot();
   events.length = 0;
-  await mgr.reloadFromDisk();
-  await mgr.reloadFromDisk();
+  await port.remove("a-2");
+  await mgr.noteConversation("y", "c3-next");
   await tick();
   const n = (name: string) => events.filter((e) => e.reason === "updated" && e.name === name).length;
   assert.equal(n("x1"), 1);
