@@ -61,6 +61,7 @@ bash .github/ci/check.sh screens
 - **見るのは commit 済みの中身（HEAD）。** `$TMPDIR/bantou-ci/<job>` に写して、そこで導入と検証をし、終わると消す。作業 tree は変えない。
 - 置き場は `BANTOU_CI_DIR` で替えられる（その下に `<job>` の dir を作る）。この script が作った物でない、空でない dir は断り、消さない。
 - 段を 1 つだけ流す時は、末尾に `prepare`・`typecheck`・`test`・`build`（server だけ）を付ける。この時、置き場は残る。
+- 各 package が流した test の件数（`# tests N`・bun は `Ran N tests`）が 1 以上でなければ、成功にせず落とす（test の file が見つからなくても `# tests 0` で成功になるのを防ぐ。center・server・contracts・screens の全部）。
 - center の test は重い。稼働中の center が在る Mac では全件を流さず、Actions の結果を見る。
 
 ## 落ちた時

@@ -19,12 +19,26 @@ unset JAI_NPM_TOKEN GH_TOKEN GITHUB_TOKEN NODE_AUTH_TOKEN ANTHROPIC_API_KEY OPEN
 export NUXT_TELEMETRY_DISABLED=1
 
 in_pkg() { echo "== packages/$1: ${*:2}"; (cd "$DIR/packages/$1" && "${@:2}"); }
+# test が 1 件も流れていない（file が見つからない等）のに成功にしない。log の「# tests N」（node）・「Ran N tests」（bun）の合計が 1 以上である事を確かめる
+count_tests() {
+  local n
+  n=$(grep -hE '^# tests [0-9]+|^Ran [0-9]+ tests?' "$1" | grep -oE '[0-9]+' | awk '{s+=$1} END {print s+0}')
+  if [[ "$n" -lt 1 ]]; then echo "$2: 流れた test が 0 件（test の file が見つからない等）。落とす" >&2; return 1; fi
+}
+# in_pkg の test 版: 流して、件数が 1 以上である事も確かめる（$1 = package、$2 以降 = 命令）
+in_pkg_test() {
+  local log; log="$(mktemp "$DIR/.test-log.XXXXXX")"
+  in_pkg "$@" 2>&1 | tee "$log" || { rm -f "$log"; return 1; }
+  count_tests "$log" "packages/$1" || { rm -f "$log"; return 1; }
+  rm -f "$log"
+}
 # protocol と、prepare.mjs が決めた agent の契約の package（印の file に 1 行ずつ）を流す
 contracts() {
-  in_pkg protocol npm run "$1"
+  local run=in_pkg; [[ "$1" != test ]] || run=in_pkg_test
+  $run protocol npm run "$1"
   [[ -s "$DIR/.bantou-ci" ]] || { echo "agent の契約の package が決まっていない。先に prepare を流す" >&2; exit 1; }
   local p
-  while IFS= read -r p; do in_pkg "$p" npm run "$1" </dev/null; done <"$DIR/.bantou-ci"
+  while IFS= read -r p; do $run "$p" npm run "$1" </dev/null; done <"$DIR/.bantou-ci"
 }
 
 # screens の test: ui・center-client・web は互いに独立なので並行に流し、どれが落ちても最後まで流して、全部の結果で判定する
@@ -36,8 +50,8 @@ screens_test() {
     pids+=("$!")
   done
   for i in "${!names[@]}"; do
-    if wait "${pids[$i]}"; then echo "== packages/${names[$i]}: 成功"; else echo "== packages/${names[$i]}: 失敗"; fail=1; fi
-    cat "$logs/${names[$i]}.log"
+    if wait "${pids[$i]}" && count_tests "$logs/${names[$i]}.log" "packages/${names[$i]}" 2>"$logs/${names[$i]}.cnt"; then echo "== packages/${names[$i]}: 成功"; else echo "== packages/${names[$i]}: 失敗"; fail=1; fi
+    cat "$logs/${names[$i]}.log" "$logs/${names[$i]}.cnt" 2>/dev/null
   done
   [[ $fail -eq 0 ]] || { echo "screens: 落ちた物がある" >&2; exit 1; }
 }
@@ -45,8 +59,9 @@ screens_test() {
 step() {
   case "$JOB:$1" in
     center:prepare | server:prepare | contracts:prepare | screens:prepare) node "$REPO/.github/ci/prepare.mjs" "$JOB" "$DIR" ;;
-    center:test) in_pkg center node "$DIR/.github/ci/center-test.mjs" ;;
-    center:typecheck | server:typecheck | server:test | server:build) in_pkg "$JOB" npm run "$1" ;;
+    center:test) in_pkg_test center node "$DIR/.github/ci/center-test.mjs" ;;
+    server:test) in_pkg_test server npm run test ;;
+    center:typecheck | server:typecheck | server:build) in_pkg "$JOB" npm run "$1" ;;
     contracts:typecheck | contracts:test) contracts "$1" ;;
     screens:typecheck) in_pkg center-client npm run typecheck ;;
     screens:test) screens_test ;;
