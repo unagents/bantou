@@ -23,6 +23,7 @@ export const test = base.extend<{ baseURL: string; freshMutations: void }, { sta
       // 0.1.111: with 2 or more agents a new session needs one chosen: a list left by another test is not seen by the next
       stack.setNamedAgents(null);
       stack.center.tools.delete("sessions_unreachable");
+      stack.center.tools.delete("sessions_reason"); // the center answers, but could not read some of its records
       stack.center.tools.delete("restart_refusal");
       await use();
     },

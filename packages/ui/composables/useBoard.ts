@@ -1,6 +1,7 @@
 import type { UnlistenFn } from "~/tauri";
 import { useIntervalFn } from "@vueuse/core";
 import { listSessions, onSessionListChanged } from "../api";
+import { listIsWhole } from "../api/session-list-notice";
 import { pruneComposerDrafts } from "./composerDrafts";
 import { rowSleepBlock } from "./sleepButton";
 import { DEFAULT_AGENT, agentMarkText, agentMissing, agentOf, agentTip, agentUnusable } from "./agentView";
@@ -81,7 +82,8 @@ export function useBoard() {
   function setCenterList(next: SessionList) {
     if (next.rev < centerList.value.rev) return;
     centerList.value = next;
-    if (next.reachable && next.rev >= 0) pruneComposerDrafts(next.sessions.map((s) => s.name));
+    // only a whole list says that a session is gone (with a `reason` it may only be missing from it: its draft stays)
+    if (listIsWhole(next) && next.rev >= 0) pruneComposerDrafts(next.sessions.map((s) => s.name));
     // When each session was first seen connected (an `unknown` activity is shown only after `UNKNOWN_ACTIVITY_GRACE_MS`).
     const t = Date.now();
     const seen: Record<string, number> = {};

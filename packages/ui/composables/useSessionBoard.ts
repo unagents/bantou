@@ -1,5 +1,6 @@
 import { centerGetSettings, onSessionsChanged, sleepSession, wakeSession } from "#bantou-ui/api";
 import { agentName, namedAgentCount } from "./agentView";
+import { listIsWhole } from "../api/session-list-notice";
 import { agentDeletedNotice } from "../api/session-model-text";
 import { addSessionDisabledReasonOf } from "./addSessionTarget";
 import { sleepFailedToast } from "./sleepNotice";
@@ -73,7 +74,11 @@ export function useSessionBoard(board: Pick<Board, "sessions" | "centerList" | "
       else if (key.startsWith("only:")) {
         const n = key.slice("only:".length);
         if (!list.some((g) => g.name === selectedName.value)) selectedName.value = list.some((g) => g.name === n) ? n : null;
-      } else if (!list.some((g) => g.name === selectedName.value)) selectedName.value = list[0]?.name ?? null;
+      } else if (!list.some((g) => g.name === selectedName.value)) {
+        // the list is not whole: the open session may only be missing from it. It stays open (no other one is opened, and woken, in its place)
+        if (selectedName.value !== null && !listIsWhole(centerList.value)) return;
+        selectedName.value = list[0]?.name ?? null;
+      }
     },
     { immediate: true },
   );

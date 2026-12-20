@@ -165,9 +165,9 @@ export type CenterCommonSettings = Omit<ProjectSettings, "servers"> & {
 /** The center's list as last fetched (built in `api/sessions.ts` from the GraphQL `sessions`). Memory only. */
 export interface SessionList {
   sessions: Session[];
-  /** false: the center could not be asked at the latest read; `sessions` is the older list. */
+  /** false: the list cannot be trusted at the latest read (the center could not be asked, or it cannot read its records); `sessions` has the older rows. */
   reachable: boolean;
-  /** Why the center could not be asked (`reachable` false). */
+  /** Why the list is not whole: the center could not be asked (`reachable` false), or it could not read some records (also with `reachable` true: those sessions are only missing from the list). See `listIsWhole`. */
   reason: string | null;
   /** Counts the changes of the Rust-side cache; the highest one wins (see `useBoard`). */
   rev: number;

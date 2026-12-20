@@ -99,6 +99,8 @@ export class MockBantou {
   centerReachable = true;
   /** When set, the center cannot be asked and this is the error (e.g. macOS denying LAN access). */
   centerUnreachableError: string | null = null;
+  /** The center answers, but could not read some of its session records: the `reason` of `sessions` (with `reachable` true). */
+  sessionsReason: string | null = null;
   /** Ids of the GraphQL requests (`center_graphql_fetch`) not answered yet; `center_graphql_cancel` removes one. */
   graphqlLive = new Set<number>();
   centerWithoutChangeTitle = false;
@@ -570,7 +572,7 @@ export class MockBantou {
   private readList(): SessionList {
     let next: SessionList;
     try {
-      next = { sessions: this.fetchCenterList().map((e) => this.toSession(e)), reachable: true, reason: null, rev: this.sessionCache.rev };
+      next = { sessions: this.fetchCenterList().map((e) => this.toSession(e)), reachable: true, reason: this.sessionsReason, rev: this.sessionCache.rev };
     } catch (e) {
       next = { sessions: this.sessionCache.sessions, reachable: false, reason: e instanceof Error ? e.message : String(e), rev: this.sessionCache.rev };
     }

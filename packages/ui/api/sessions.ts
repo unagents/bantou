@@ -77,7 +77,10 @@ export const onSessionListChanged = (handler: () => void): (() => void) => listC
 export async function refreshSessions(): Promise<SessionList> {
   try {
     const r = await askSession((f) => graphql.request<{ sessions: { reachable: boolean; reason: string | null; sessions: GqlSession[] } }>(qSessions(f)));
-    return keep({ sessions: r.sessions.sessions.map(toSession), reachable: r.sessions.reachable, reason: r.sessions.reason });
+    const rows = r.sessions.sessions.map(toSession);
+    // the center answered that its list cannot be trusted: what it does not have now is kept from the last list, as when it cannot be asked
+    const sessions = r.sessions.reachable ? rows : [...rows, ...lastList.sessions.filter((old) => !rows.some((s) => s.name === old.name))];
+    return keep({ sessions, reachable: r.sessions.reachable, reason: r.sessions.reason });
   } catch (e) {
     return keep({ sessions: lastList.sessions, reachable: false, reason: e instanceof Error ? e.message : String(e) });
   }

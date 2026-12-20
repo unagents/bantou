@@ -51,3 +51,29 @@ describe("useSessionBoard sleepFailed wiring", () => {
     assert.equal(unsubscribed, true);
   });
 });
+
+describe("useSessionBoard selection while the list is not whole", () => {
+  test("an open session missing from a list with a reason stays open; from a whole list the first one is opened", async () => {
+    const { useSessionBoard } = await import("../composables/useSessionBoard");
+    const row = (name: string) => ({ name, sleeping: false, activity: null, progress: null });
+    const sessions = vue.ref([row("cl"), row("co")]);
+    const centerList = vue.ref<{ sessions: unknown[]; reachable: boolean; reason: string | null }>({ sessions: [], reachable: true, reason: null });
+    const b = useSessionBoard({ sessions, centerList, activityCounts: vue.ref({}) } as never);
+    const open = (): string | undefined => b.selectedGroup.value?.name;
+    b.openSession("co");
+    centerList.value = { sessions: [], reachable: true, reason: "session の記録を読めていない（…）: agent-sessions.json" };
+    sessions.value = [row("cl")];
+    await vue.nextTick();
+    assert.equal(b.selectedName.value, "co");
+    assert.equal(open(), undefined);
+    // back on the list: the same session goes on
+    centerList.value = { sessions: [], reachable: true, reason: null };
+    sessions.value = [row("cl"), row("co")];
+    await vue.nextTick();
+    assert.equal(open(), "co");
+    // really gone
+    sessions.value = [row("cl")];
+    await vue.nextTick();
+    assert.equal(b.selectedName.value, "cl");
+  });
+});

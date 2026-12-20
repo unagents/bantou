@@ -20,6 +20,7 @@ import { useConversationDrop } from "../../../ui/composables/useConversationDrop
 import { useAgentColors } from "../../../ui/composables/useAgentColors";
 
 import { TERMINAL_VIEW_NOTICE } from "../../../ui/composables/useCenterOld";
+import { listNotice } from "../../../ui/api/session-list-notice";
 
 import type { Ref } from "vue";
 
@@ -43,6 +44,8 @@ watch(
 // The session is not on the center's list: only said once the list was read from a reachable center (not while
 // loading, nor while the center cannot be asked). The terminal is then not attached.
 const missing = computed(() => centerList.value.reachable && centerList.value.rev >= 0 && !centerList.value.sessions.some((s) => s.name === name.value));
+/** The center could not read some of its session records: this one may only be missing from the list. */
+const notWhole = computed(() => listNotice(centerList.value) !== null);
 const row = computed(() => centerList.value.sessions.find((x) => x.name === name.value));
 const group = computed(() => (selectedGroup.value?.name === name.value ? selectedGroup.value : null));
 const inputLocked = computed(() => row.value?.inputLocked === true);
@@ -308,13 +311,20 @@ function renamed(from: string, to: string) {
     </nav>
     </KeyboardCollapse>
     <KeyboardNotice :unreachable="group ? group.unreachable : !centerList.reachable" :login-needed="loginNeeded" :center-old="centerOld" @relogin="loginOpen = true" />
+    <SessionListNotice v-if="missing" :list="centerList" />
     <div v-if="tab === 'changes'" class="min-h-0 min-w-0 flex-1 overflow-y-auto" data-testid="phone-pane-changes">
       <SessionChangesPanel :session="name" :state="changes" fullscreen class="w-full" />
     </div>
     <main v-show="tab === 'chat'" class="min-h-0 flex-1" data-testid="terminal-page">
       <div v-if="missing" class="text-cork-muted flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-sm" role="alert" data-testid="session-missing">
-        <p class="text-default font-semibold">その session は無い</p>
-        <p class="break-all">「{{ name }}」は center のセッション一覧に無い。</p>
+        <template v-if="notWhole">
+          <p class="text-default font-semibold">今は開けません</p>
+          <p class="break-all">「{{ name }}」は今、一覧に出ていません。記録が直ると、続きから使えます</p>
+        </template>
+        <template v-else>
+          <p class="text-default font-semibold">その session は無い</p>
+          <p class="break-all">「{{ name }}」は center のセッション一覧に無い。</p>
+        </template>
         <UButton to="/" icon="i-lucide-arrow-left" label="一覧へ戻る" data-testid="session-missing-back" />
       </div>
       <div v-else-if="unusable" class="text-cork-muted flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-sm" role="status" data-testid="session-unusable">
