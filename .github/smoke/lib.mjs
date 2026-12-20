@@ -9,6 +9,17 @@ export function assert(cond, what) {
   ok(what);
 }
 
+/** つなぐ先の守り: 台の broker（この Server が自分の設定で立てる loopback の port）でなければ投げる。呼ぶ側は、Server を起こす前に呼ぶ。 */
+export function checkTarget(env) {
+  const bad = [];
+  const port = env.AGENT_MESSENGER_PORT;
+  if (!port) bad.push("port の指定が無い");
+  else if (port === "7901") bad.push("既定の port（7901）");
+  if (env.AGENT_MESSENGER_HOST !== "127.0.0.1") bad.push("loopback でない");
+  if (env.AGENT_MESSENGER_DISCOVERY !== "off") bad.push("discovery が切れていない");
+  if (bad.length) throw new Error(`つなぐ先が台の broker でない（${bad.join("・")}）。起こさない`);
+}
+
 export async function freePort() {
   const s = createServer();
   await new Promise((resolve, reject) => s.once("error", reject).listen(0, "127.0.0.1", resolve));
@@ -44,7 +55,7 @@ export async function fakeBroker() {
     });
   });
   await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
-  return { port: server.address().port, find: (path) => calls.find((c) => c.path === path)?.body };
+  return { port: server.address().port, close: () => new Promise((r) => (server.closeAllConnections?.(), server.close(r))), find: (path) => calls.find((c) => c.path === path)?.body };
 }
 
 export const SESSIONS = "{ sessions { reachable sessions { name } } }";

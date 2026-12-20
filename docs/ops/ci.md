@@ -80,6 +80,18 @@ bash .github/ci/check.sh screens
 
 `.github/workflows/pr-checks.yml` を消す PR を `develop` に入れる。すぐ止めるだけなら `gh workflow disable pr-checks.yml`（戻すのは `enable`）。製品の code・依存・lockfile は変えていないので、ほかに戻す物は無い。
 
+## 配る形の Server の検査（公開の前に 1 つの command）
+
+`npm pack` の中身を別の dir に展開した Server が、source の無い所で動く事を確かめる。**公開はしない。** 台本は `.github/smoke/server-artifact.mjs`（偽の claude・codex は `fake-agents.mjs`）。公開 Actions では `package-smoke.yml` の `linux-server`（手動）の「配る形の検査」の段で流れる。
+
+- 流し方: `bash .github/smoke/run.sh server`（prepare → pack → install → check → **artifact** → start）。この検査だけなら、prepare と pack の後に `bash .github/smoke/run.sh server artifact`。要る物は node 22 と bun 1.4.2。置き場は `$TMPDIR/bantou-smoke` の中で、終わると消す。
+- 時間: 検査だけで約 45 秒（prepare + pack は別に約 30 秒）。
+- 確かめる事: 中身（モデルの定義は source の `models.json` と突き合わせ・catalog の schema の検査・`protocol.json` の版と hash・秘密・非公開の SDK・test の file・作った人の絶対 path が無い）／`--version`／broker への登録／`server-info` の `workerCapabilities`（claude・codex の有無 4 通り）／起動の依頼（選択なし・codex を選ぶ・知らないモデル）の結果が 1 回ずつ／終わらない作業を持って SIGTERM が 2 秒以内／起こし直した後、途中の作業の失敗が 1 回・待ちの作業が選んだエージェントで 1 回／SIGTERM の所要時間（3 場面 × 5 回の中央値。5 秒を越えれば落ちる）／起こした process が全部終わった事。
+- 本物の claude・codex・この host の既定の broker（7901）へは触らない。つなぐ先が台の broker（loopback・既定でない port・discovery 無し）である事を、起こす前に台本の中で確かめ、違えば起こさずに落ちる。
+- 落ちた時は `NG  <何が違うか 1 行>` が出る。確かめ方: `node .github/smoke/server-artifact.mjs <tgz> --mutate drop-model`（モデルを 1 件消す）・`--mutate protocol-version`（protocol の版を替える）・`--mutate double-failure` は、それぞれ落ちる。
+- 偽の claude・codex には、PATH に node しか無い（台が渡す PATH は、偽の物の dir と node の dir だけ。dirname・date・sleep も無い runner を想定し、偽の CLI は node 製）。偽の CLI は起きた時に自分の番号と起動時刻を書き、台は Ctrl-C・SIGTERM・落ちた時も、控えた番号（Server の親・子・launcher、偽の CLI）だけを、起動時刻が合えば止める。名前・path では探さない。
+- 起こし直しの段は、cap を先に閉じて broker の一覧から消えた事を確かめてから Server を止め、起こし直した後に cap がつなぎ直した（一覧に在る）事を条件に進む。台の cap の client は broker が替わってもつなぎ直さず、つないだままだと一覧に残る古い登録（約 2 分後に broker が掃除）を取り違えるため。結果を待つ上限は `outbox.ts` の `OUTBOX_VERIFY_MS` + `OUTBOX_RETRY_MAX_MS` + 30 秒（source から読む）で、普段は約 6 秒で届き条件で終わる。その後、送信箱の物が全部送られてから cap が受けた message をちょうど 2 本（失敗 1・成功 1）と数える。`--mutate double-failure`（失敗の知らせを 2 件置く）は落ちる。
+
 ## 旧版混在の test（手元。公開の必須の job には入れない）
 
 `npm run test:version-mix`（`scripts/version-mix/run.mjs`、test は `packages/center/test/version-mix/`）。公開版の実物（npm の `bantou@0.13.0`・git の tag v0.1.121）を取得して、今の版と混ぜる（Issue #14・#40）。

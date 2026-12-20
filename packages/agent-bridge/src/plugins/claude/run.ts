@@ -166,7 +166,7 @@ export function runClaude(o: ClaudeRunOptions): Promise<ClaudeRunResult> {
           finish({ ...d.result, durationMs: Date.now() - started });
           return;
         }
-        const tail = d?.line ?? last;
+        const tail = d?.line ?? (code === 0 && !timedOut ? decision.answerAtExit : null) ?? last;
         if (timedOut) {
           fail(`タイムアウト (${o.timeoutMs}ms)`, { timedOut: true });
           return;

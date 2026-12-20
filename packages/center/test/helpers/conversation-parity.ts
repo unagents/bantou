@@ -113,6 +113,12 @@ type CodexFake = {
   turnGate?: Promise<void>;
   steerGate?: Promise<void>;
   steer?: object;
+  /** 追加の発言（turn/steer）ごとの返事。ms = 何 ms 後か（無ければすぐ）、never = 答えない、refused = はっきり断る（走っている turn が無い） */
+  steerReply?: (text: string) => { ms?: number; never?: true; refused?: true };
+  /** turn/start の答えを何 ms 遅らせるか（turn/started の知らせは、すぐ来る） */
+  startReplyMs?: number;
+  /** 相手に届いた request を、届いた順に知らせる */
+  onCall?: (call: string) => void;
 };
 function fakeCodex(o: CodexFake = {}) {
   const procs: any[] = [];
@@ -125,6 +131,9 @@ function fakeCodex(o: CodexFake = {}) {
     const exit = (code: number) => { if (exited) return; exited = { code, signal: null }; for (const w of waiting.splice(0)) w({ ok: false, kind: "exited", method: "x" }); d.onExit?.(exited); };
     const p: any = { opts: d, calls: [] as unknown[][], crash: () => exit(1), stops: 0, turnId: null };
     p.ask = () => void d.onServerRequest?.({ id: "a1", method: "item/commandExecution/requestApproval", params: { threadId: "th-1", itemId: "i1", command: "ls", cwd: "/tmp", reason: "見る", proposedExecpolicyAmendment: ["ls"] }, signal: new AbortController().signal });
+    p.say = (id: string, t: string) => notify("item/completed", { threadId: "th-1", turnId: p.turnId, item: { type: "agentMessage", id, text: t } });
+    /** 発言が無いのに、相手が自分で turn を始める */
+    p.begin = (id: string) => { p.turnId = id; notify("turn/started", { threadId: "th-1", turn: { id, status: "inProgress", items: [] } }); };
     p.complete = (status: string) => { const id = p.turnId; p.turnId = null; notify("turn/completed", { threadId: "th-1", turn: { id, status, items: [] } }); };
     procs.push(p);
     const n = procs.length;
@@ -142,15 +151,23 @@ function fakeCodex(o: CodexFake = {}) {
       threadResume: (a: any) => { p.calls.push(["threadResume", a]); return reply({ thread: { id: "th-1", turns: [] } }, o.resumeMs); },
       turnStart: async (a: any) => {
         p.calls.push(["turnStart", text(a)]);
+        o.onCall?.(`turn/start:${text(a)}`);
         p.turnSettings = { model: a.model, approvalPolicy: a.approvalPolicy };
         const id = `tu-${++turn}`;
         await o.turnGate;
         p.turnId = id;
         setImmediate(() => notify("turn/started", { threadId: "th-1", turn: { id, status: "inProgress", items: [] } }));
-        return reply({ turn: { id } });
+        return reply({ turn: { id } }, o.startReplyMs);
       },
-      turnSteer: async (a: any) => { p.calls.push(["turnSteer", text(a)]); await o.steerGate; return o.steer ? Promise.resolve(o.steer) : reply({}); },
-      turnInterrupt: () => { p.calls.push(["turnInterrupt"]); setImmediate(() => p.complete("interrupted")); return reply({}); },
+      turnSteer: async (a: any) => {
+        p.calls.push(["turnSteer", text(a)]);
+        o.onCall?.(`turn/steer:${text(a)}`);
+        const how = o.steerReply?.(text(a));
+        if (how?.never) return new Promise((r) => { waiting.push(r); });
+        if (how?.ms !== undefined) await new Promise<void>((r) => setTimeout(r, how.ms));
+        if (how?.refused) return { ok: false, kind: "error", error: { code: -32600, message: "no active turn" } };
+        await o.steerGate; return o.steer ? Promise.resolve(o.steer) : reply({}); },
+      turnInterrupt: () => { p.calls.push(["turnInterrupt"]); o.onCall?.("turn/interrupt"); setImmediate(() => p.complete("interrupted")); return reply({}); },
       stop: async () => { p.stops++; await (o.stopGate?.(n) ?? new Promise<void>((r) => setImmediate(r))); exit(0); return exited; },
     };
   };
@@ -233,6 +250,32 @@ const temp = (o: ClaudeFake, extra: object = {}) => {
   const watch = () => hub.subscribe("p#temp", hub.page("p#temp", { latest: true }, 1).headSeq, hub.epoch, (e) => { if (e.kind !== "partial" && e.kind !== "resync") events.push(line(e)); });
   return { f, hub, chats, events, watch };
 };
+/**
+ * Codex の会話を、mock の時計で時間を刻んで動かす。相手に届いた request（wire）と、画面に出た文（screen）を、出た時刻つきで返す。
+ * 作業中の turn（発言 "zero"）が 1 つ在る所から始め、その時を 0 ms とする。sent = 発言が渡ったか・中断（stop）が届いたか（null = 返っていない）。
+ */
+const timed = (o: CodexFake, script: (x: { t: ReturnType<typeof codex>; p: any; wait: (ms: number) => Promise<void>; send: (text: string) => void; stop: () => void }) => Promise<void>, idle = false) => withMockTimers(async () => {
+  let now = 0;
+  let on = false;
+  const wire: string[] = [];
+  const t = codex({ ...o, onCall: (c) => { if (on) wire.push(`${now}ms ${c}`); } });
+  const screen: string[] = [];
+  t.hub.subscribe("s", 0, t.hub.epoch, (e) => { if (on && (e.kind === "assistant_block" || e.kind === "user_message" || (e.kind === "turn_end"))) screen.push(`${now}ms ${e.kind}${"text" in e ? `:${e.text}` : e.kind === "turn_end" ? `:${e.result}` : ""}`); });
+  // 準備と最初の turn の間だけ、時計を進めて答えを受ける
+  const wait = async (ms: number) => { for (let i = 0; i < ms; i += 100) { now += 100; mock.timers.tick(100); await settle(2); } };
+  const started = t.s.start(); await settle(); await started;
+  if (!idle) { void t.s.send("zero"); await settle(); await wait(o.startReplyMs ?? 0); now = 0; }
+  on = true;
+  const sent: Record<string, boolean | null> = {};
+  const send = (text: string) => { sent[text] = null; void t.s.send(text).then((ok) => { sent[text] = ok; }); };
+  const stop = () => { sent["(中断)"] = null; void t.s.interrupt().then((r) => { sent["(中断)"] = r.ok; }); };
+  await script({ t, p: t.f.procs[0], wait, send, stop });
+  await settle();
+  const r = { wire, screen, sent: { ...sent }, state: t.s.state };
+  on = false;
+  await Promise.all([t.s.stop(), (async () => { await wait(200); })()]);
+  return r;
+});
 /** 操作の結果: 落ち着くまでに返ったか（相手の返事を待たずに返るか）と、その中身 */
 const op = (p: Promise<any>) => { const o: { returned: boolean; r?: unknown } = { returned: false }; void p.then((r) => { o.returned = true; o.r = r === undefined ? "done" : { ok: r.ok, kind: r.kind }; }); return o; };
 /** 会話の session を、center の session の管理を通して動かす（モデルの変更・眠りなど） */
@@ -466,6 +509,53 @@ export const scenarios: Record<string, () => Promise<unknown>> = {
       return { ...o, sent: await Promise.all(sending), wrote: wrote(t.f.procs[0]!), state: t.s.state };
     },
   ] as const))),
+  // ---- 追加の発言の返事が来ないまま turn が終わった後の、次の発言（Codex。時刻つき） ----
+  ...Object.fromEntries([1, 2, 3].map((n) => [`Q 追加の発言 ${n} つに答えないまま turn が終わった後の、次の発言 2 つ`, () => timed({ steerReply: () => ({ never: true }) }, async ({ p, wait, send }) => {
+    for (let i = 1; i <= n; i++) send(`m${i}`);
+    await settle(); p.complete("completed"); await settle();
+    send("next"); send("next2"); await wait(4000);
+  })])),
+  ...Object.fromEntries((["断り", "受けた"] as const).flatMap((what) => [200, 1000, 3000].map((ms) => [`Q turn が終わった ${ms} ms 後に「${what}」の返事が来る`, () => timed({ steerReply: (x) => (x === "m1" ? { ms, ...(what === "断り" ? { refused: true as const } : {}) } : {}) }, async ({ p, wait, send }) => {
+    send("m1"); await settle(); p.complete("completed"); await settle();
+    send("next"); await wait(4000);
+  })]))),
+  "Q 断りの返事が逆の順に来る": () => timed({ steerReply: (x) => (x === "next" ? {} : { ms: { m1: 300, m2: 200, m3: 100 }[x]!, refused: true }) }, async ({ p, wait, send }) => {
+    send("m1"); send("m2"); send("m3"); await settle(); p.complete("completed"); await settle();
+    send("next"); await wait(4000);
+  }),
+  "Q 1 つ目に答えず、後の 2 つの断りが逆の順に来る": () => timed({ steerReply: (x) => (x === "next" ? {} : x === "m1" ? { never: true } : { ms: { m2: 400, m3: 100 }[x]!, refused: true }) }, async ({ p, wait, send }) => {
+    send("m1"); send("m2"); send("m3"); await settle(); p.complete("completed"); await settle();
+    send("next"); await wait(4000);
+  }),
+  ...Object.fromEntries(["m1", "m2", "m3"].map((one) => [`Q 作業中の追加の発言 3 つのうち ${one} だけ断られる`, () => timed({ steerReply: (x) => (x === one ? { refused: true } : {}) }, async ({ wait, send }) => {
+    send("m1"); send("m2"); send("m3"); await settle(); await wait(3000);
+  })])),
+  // ---- turn/start の答えが遅い間（turn/started の知らせは来ている） ----
+  ...Object.fromEntries([200, 1000, 3000].map((ms) => [`Q turn/start の答えが ${ms} ms 遅れる間の追加の発言と画面の文`, () => timed({ startReplyMs: ms }, async ({ p, wait, send }) => {
+    send("first"); await settle(); send("more"); await settle();
+    p.say("a1", "途中の文"); await settle(); await wait(3500);
+  }, true)])),
+  // ---- 同じ tick の発言と中断 ----
+  ...Object.fromEntries([2, 3].flatMap((n) => [false, true].map((idle) => [`Q ${idle ? "待機中" : "作業中"}に同じ tick で発言 ${n} つと中断を頼む`, () => timed({}, async ({ wait, send, stop }) => {
+    for (let i = 1; i <= n; i++) send(`m${i}`);
+    stop(); await settle(); await wait(500);
+  }, idle)]))),
+  // ---- 中断の後に、前に頼んだ発言が新しい turn で走らない ----
+  "Q 追加の発言のすぐ後に中断し、その後で断りが来る": () => timed({ steerReply: () => ({ ms: 300, refused: true }) }, async ({ wait, send, stop }) => {
+    send("m1"); stop(); await settle(); await wait(3000);
+  }),
+  "Q 返事を待つ発言が在る間に相手が自分で turn を始め、中断する": () => timed({ steerReply: (x) => (x === "m1" ? { never: true } : {}) }, async ({ p, wait, send, stop }) => {
+    send("m1"); await settle(); p.complete("completed"); await settle();
+    send("next"); await wait(500); p.begin("tu-self"); await settle(); stop(); await settle(); await wait(3000);
+  }),
+  // 走る turn が無く、次の発言が前の返事を待っている所で中断する（1 つ目の返事: 来ない / 中断の後に断り）
+  ...Object.fromEntries((["来ない", "断り"] as const).map((what) => [`Q 次の発言が返事を待つ間に中断し、1 つ目の返事は${what === "断り" ? "中断の後に断りで来る" : "来ない"}`, () => timed({ steerReply: (x) => (x === "m1" ? (what === "断り" ? { ms: 1000, refused: true } : { never: true }) : {}) }, async ({ p, wait, send, stop }) => {
+    send("m1"); await settle(); p.complete("completed"); await settle();
+    send("next"); send("next2"); await wait(500); stop(); await settle(); await wait(500); send("after"); await settle(); await wait(3000);
+  })])),
+  "Q 追加の発言に答えない turn を中断した後の、次の発言": () => timed({ steerReply: (x) => (x === "m1" ? { never: true } : {}) }, async ({ wait, send, stop }) => {
+    send("m1"); await settle(); stop(); await settle(); send("next"); await settle(); await wait(3000);
+  }),
   // ---- 許可の問いを待つ間の操作（Codex） ----
   ...Object.fromEntries((["停止", "落ち", "中断", "モデルの変更", "発言の後の中断"] as const).map((what) => [
     `O Codex 問いを待つ間の${what}`,
