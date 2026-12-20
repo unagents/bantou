@@ -35,13 +35,13 @@ export function createRegistry(plugins: readonly AgentPlugin[]): AgentRegistry {
     manifest: (id) => get(id).manifest,
     create(id, deps) {
       const p = get(id);
-      // worker で来た許可の問いは host に届けず deny（自動許可しない）。
+      // host に届けるのは interactive の問いだけ。worker・未知・無指定は host に届けず deny（自動許可しない）。
       const approval: AgentDeps["approval"] = async (req) =>
-        req.mode === "worker" ? { decision: "deny", reason: "worker run: permission requests are denied" } : deps.approval(req);
+        req.mode === "interactive" ? deps.approval(req) : { decision: "deny", reason: "only interactive permission requests reach the host" };
       let inst: AgentInstance;
       try { inst = p.create({ ...deps, approval }); } catch (e) { throw wrapPluginError(e, "create", id); }
       if (typeof inst !== "object" || inst === null || typeof inst.start !== "function" || typeof inst.probe !== "function") throw new AgentRuntimeError("plugin_error", "create returned an invalid instance", id);
-      return guardInstance(p.manifest, inst);
+      return guardInstance(p.manifest, inst, undefined, deps.logger);
     },
   };
 }
