@@ -973,3 +973,28 @@ test("照らした相手の id だけに送る: 相手を確かめた後の一�
   await a.link.close();
 });
 
+test("保存・消すの server の検査: 長すぎる・制御文字・空は断り、文と log に渡した文字をそのまま載せない。消す物が無ければ event も保存も無い", async () => {
+  const a = await recorded([S1]);
+  a.events.length = 0;
+  const long = "x".repeat(100_000);
+  const short = (e: unknown): boolean => e instanceof Error && e.message.length < 300 && !/[\x00-\x1f\x7f]/.test(e.message);
+  for (const bad of [long, "s1\nfake log", "a\0b", "a\u0085b", "a\x7fb"]) {
+    await assert.rejects(a.remoteAgents.remove("p1", bad), short, JSON.stringify(bad.slice(0, 20)));
+    await assert.rejects(a.remoteAgents.save("p1", bad, "claude", "opus"), short, JSON.stringify(bad.slice(0, 20)));
+    await assert.rejects(a.remoteAgents.remove(bad, "s1"), short, "session の名前も同じ");
+    await assert.rejects(a.remoteAgents.save(bad, "s1", "claude", "opus"), short, "session の名前も同じ");
+  }
+  await assert.rejects(a.remoteAgents.save("p1", "", "claude", "opus"), /server が不正/);
+  assert.equal(a.broker.sent.length, 0, "不正な server には聞かない");
+  // 選択を持つ session の起動の断りも、長い文字をそのまま載せない
+  await assert.rejects(a.remotes.send({ owner: "p1", server: long, prompt: "go" }), (e: unknown) => e instanceof RemoteAgentRefusal && e.message.length < 1_000);
+  const before = await readFile(join(dir, "sessions.json"), "utf8");
+  for (const nothing of ["s2", ""]) assert.deepEqual((await a.remoteAgents.remove("p1", nothing)).map((r) => r.server), ["s1"]);
+  assert.deepEqual(a.events, [], "消す物が無い時は updated を出さない");
+  assert.equal(await readFile(join(dir, "sessions.json"), "utf8"), before);
+  for (const l of [...a.managerLogs, ...a.linkLogs]) assert.ok(l.length < 1_000 && !l.includes("\n"), l.slice(0, 80));
+  await a.remoteAgents.remove("p1", "s1");
+  assert.deepEqual(a.events, ["updated:p1"]);
+  await a.link.close();
+});
+

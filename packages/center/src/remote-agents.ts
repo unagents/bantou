@@ -1,7 +1,7 @@
 import { checkAgentSelection, isValidModelId, isValidPluginId } from "@agent-hand/bantou-protocol";
 import type { AgentSelection } from "@agent-hand/bantou-protocol";
 import type { KnownServerInfo, ServerCapabilityEntry, ServerLink } from "./server-link.js";
-import { brief, type RemoteAgentItem, type RemoteAgentRecord, type RemoteAgentRef } from "./remote-agent-record.js";
+import { brief, isPlainName, NAME_MAX, type RemoteAgentItem, type RemoteAgentRecord, type RemoteAgentRef } from "./remote-agent-record.js";
 import type { SessionManager } from "./sessions.js";
 
 /**
@@ -145,6 +145,10 @@ export function createRemoteAgents(opts: {
       return ask.includes(i.server) ? statusOfRef(i.ref, list?.servers.find((e) => e.name === i.server)) : { ...i.ref, state: "out-of-scope", message: outOfScopeText(i.server) };
     });
   };
+  /** 画面・GraphQL から渡された名前。渡された文字は、文にも log にも載せない。 */
+  const checkName = (what: string, v: string): void => {
+    if (!isPlainName(v)) throw new Error(`${what} が不正（1〜${NAME_MAX} 文字。制御文字は不可）`);
+  };
   const serverMessage = (e: ServerCapabilityEntry): string | null => {
     switch (e.state) {
       case "known":
@@ -164,7 +168,8 @@ export function createRemoteAgents(opts: {
     },
     statuses,
     async save(session, server, pluginId, modelId) {
-      if (server.length === 0 || server.includes("\0")) throw new Error("server が不正（空・NUL 文字は不可）");
+      checkName("session", session);
+      checkName("server", server);
       if (!isValidPluginId(pluginId)) throw new Error("pluginId が不正");
       if (!isValidModelId(modelId)) throw new Error("modelId が不正");
       assertInScope(session, server);
@@ -176,6 +181,8 @@ export function createRemoteAgents(opts: {
       return statuses(session);
     },
     async remove(session, server) {
+      checkName("session", session);
+      if (server !== "") checkName("server", server);
       await sessions.setRemoteAgent(session, server, null);
       return statuses(session);
     },
