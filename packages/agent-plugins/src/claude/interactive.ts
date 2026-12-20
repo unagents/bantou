@@ -10,6 +10,7 @@ import type { AgentDeps, AgentHandle, McpServerDef, RunRequest, RunInput } from 
 import type { RunEnd, RunErrorCode, RuntimeEvent } from "@agent-hand/bantou-agent-runtime";
 import { randomUUID } from "node:crypto";
 import { createControlChannel, type ControlChannel } from "./control-channel.ts";
+import { AUTH_RE } from "./errors.ts";
 import { createNormalizer } from "./normalize.ts";
 import { startClaudeStream, type ClaudeStreamDriver, type ClaudeStreamExit } from "./stream-driver.ts";
 
@@ -22,7 +23,6 @@ export type InteractiveDeps = AgentDeps & {
   prefixArgs?: string[];
 };
 
-const AUTH_RE = /authentication_failed|not logged in|please run \/login|invalid api key/i;
 const SESSION_RE = /no conversation found/i;
 
 function mcpConfigOf(defs: McpServerDef[] | undefined): string | null {
@@ -112,6 +112,13 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
         if (line.kind === "result") {
           if (typeof line.line.session_id === "string") sessionId = line.line.session_id;
           if (typeof line.line.result === "string") finalText = line.line.result;
+          const sub = line.line.subtype;
+          if (line.line.is_error === true || (typeof sub === "string" && sub !== "success")) {
+            const t = typeof line.line.result === "string" && line.line.result.trim() !== "" ? line.line.result.trim()
+              : Array.isArray(line.line.errors) ? line.line.errors.filter((x): x is string => typeof x === "string").join("; ") : "";
+            const msg = t || "claude が error の result を返した";
+            failure = { code: AUTH_RE.test(msg) ? "auth_missing" : "provider_error", message: msg };
+          }
         }
         for (const o of normalizer.push(line)) {
           if (o.type !== "event") continue;

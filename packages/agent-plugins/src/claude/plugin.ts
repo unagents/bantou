@@ -9,6 +9,7 @@ import { killGroup } from "@agent-hand/bantou-agent-runtime/process";
 import { runClaude } from "./run.ts";
 import { claudeCatalog } from "./catalog.ts";
 import { startInteractive } from "./interactive.ts";
+import { AUTH_RE } from "./errors.ts";
 import type { ClaudeRunOptions, ClaudeRunResult } from "./worker.ts";
 
 /** timeoutMs を省いた run の上限（ms）。 */
@@ -85,6 +86,8 @@ export function toRunResult(r: ClaudeRunResult): RunResult {
     : r.sessionMissing ? "session_missing"
     : r.detail.startsWith("claude を起動できない") ? "executable_missing"
     : r.signal ? "crashed"
+    : AUTH_RE.test(r.detail) || (r.errorText !== undefined && AUTH_RE.test(r.errorText)) ? "auth_missing"
+    : r.errorText !== undefined ? "provider_error"
     : r.detail.startsWith("応答が成功として読み取れない") ? "output_invalid"
     : "provider_error";
   return {
@@ -105,8 +108,19 @@ function workerHandle(req: RunRequest, signal: AbortSignal, find: () => Promise<
   let wake: (() => void) | null = null;
   let closed = false;
   let child: ChildProcess | undefined;
-  const push = (e: RuntimeEvent) => { q.push(e); wake?.(); wake = null; };
-  const stop = () => { closed = true; if (child) killGroup(child, "SIGKILL", { mode: "strict" }); wake?.(); wake = null; };
+  let ended = false;
+  const push = (e: RuntimeEvent) => {
+    if (ended) return;
+    if (e.kind === "run_end") ended = true;
+    q.push(e); wake?.(); wake = null;
+  };
+  /** 終端 run_end は ended で 1 回に絞る（abort・close・時間切れ・自然の終わりが競り合っても 1 回）。 */
+  const stop = () => {
+    closed = true;
+    if (child) killGroup(child, "SIGKILL", { mode: "strict" });
+    push({ kind: "run_end", result: { outcome: "cancelled" } });
+    wake?.(); wake = null;
+  };
   signal.addEventListener("abort", stop, { once: true });
 
   void (async () => {

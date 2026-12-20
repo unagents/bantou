@@ -27,6 +27,9 @@ else if (mode === "structured") process.stdout.write(res({ structured_output: { 
 else if (mode === "badstructured") process.stdout.write(res({ structured_output: { n: "x" } }) + "\\n");
 else if (mode === "fail") { process.stderr.write("boom"); process.exit(3); }
 else if (mode === "missing") { process.stderr.write("No conversation found with session ID: x"); process.exit(1); }
+else if (mode === "iserr") process.stdout.write(res({ is_error: true, result: process.env.ERR_TEXT || "x" }) + "\\n");
+else if (mode === "errsub") process.stdout.write(res({ subtype: "error_during_execution", errors: ["bad"] }) + "\\n");
+else if (mode === "authexit") { process.stderr.write("Invalid API key"); process.exit(1); }
 else if (mode === "hang") setInterval(() => {}, 1000);
 else if (mode === "grandchild") {
   const { spawn } = require("child_process");
@@ -86,6 +89,34 @@ describe("claude plugin: worker through the contract", () => {
   });
   it("no result line: output_invalid", async () => {
     assert.equal((await run({}, { FAKE_MODE: "empty" })).end.error?.code, "output_invalid");
+  });
+  it("is_error / non-success subtype result: provider_error with original text (worker)", async () => {
+    const a = await run({}, { FAKE_MODE: "iserr", ERR_TEXT: "Prompt is too long" });
+    assert.equal(a.end.error?.code, "provider_error");
+    assert.match(a.end.error?.message ?? "", /Prompt is too long/);
+    const b = await run({}, { FAKE_MODE: "errsub" });
+    assert.equal(b.end.error?.code, "provider_error");
+  });
+  it("auth expiry -> auth_missing; usage limit / model refusal stay provider_error with text", async () => {
+    assert.equal((await run({}, { FAKE_MODE: "iserr", ERR_TEXT: "Invalid API key · Please run /login" })).end.error?.code, "auth_missing");
+    assert.equal((await run({}, { FAKE_MODE: "authexit" })).end.error?.code, "auth_missing");
+    for (const t of ["Claude AI usage limit reached|1700000000", "API Error: 429 rate_limit_error: limit", "model: claude-x does not exist or you do not have access"]) {
+      const r = await run({}, { FAKE_MODE: "iserr", ERR_TEXT: t });
+      assert.equal(r.end.error?.code, "provider_error", t);
+      assert.match(r.end.error?.message ?? "", new RegExp(t.slice(0, 12).replace(/[|]/g, "\\|")));
+    }
+  });
+  it("close() mid-run emits exactly one cancelled run_end, even racing with abort", async () => {
+    const ac = new AbortController();
+    const p = plugin();
+    const h = inst(p).start({ ...baseRequest(p), cwd: dir, env: { ...env, FAKE_MODE: "hang" } }, ac.signal);
+    const evs: RuntimeEvent[] = [];
+    const done = (async () => { for await (const ev of h.events) evs.push(ev); })();
+    await new Promise((r) => setTimeout(r, 300));
+    ac.abort(); await h.close(); await h.close();
+    await done;
+    assert.equal(evs.filter((e) => e.kind === "run_end").length, 1);
+    assert.equal((evs.at(-1) as RunEnd).result.outcome, "cancelled");
   });
   it("timeout kills and reports timed_out", async () => {
     const { end } = await run({ timeoutMs: 300 }, { FAKE_MODE: "hang" });
