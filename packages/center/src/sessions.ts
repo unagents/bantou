@@ -1,5 +1,5 @@
 import { mkdir, rename } from "node:fs/promises";
-import { collapseSessionRows, moveRow, noteOldConversation, type AgentDeleteHandover, type Move, type SessionRow } from "./agent-delete-handover.js";
+import { collapseSessionRows, isOldConversation, moveRow, noteOldConversation, type AgentDeleteHandover, type Move, type SessionRow } from "./agent-delete-handover.js";
 import { claudeTranscriptOutputsAsync, createAttachmentMatcher, findClaudeTranscript, hubIsEmpty, importHistoryIfEmpty, latestClaudeSessionId, readTranscriptTailAsync } from "./conversation/history-import.js";
 import { readSent } from "./conversation/sent-log.js";
 import { AGENT_GONE, type PickResult } from "./named-agents.js";
@@ -50,6 +50,8 @@ export const SESSION_NAME = /^[A-Za-z0-9_-]+$/;
 const agentCaps = (agent: string | undefined): AgentCapabilities | null => agentAvailability(agentOf(agent)).capabilities;
 
 /** center が自前で保存する session（config の projects には書かない）。 */
+/** 起動の組み立て中に、使う定義が削除で無くなった（保留。止まった今から移せる）。 */
+export const GONE_WHILE_STARTING_REASON = "起動の途中で、この session のエージェントが削除された。もう一度起こすか発言すると、新しいエージェントへ移る";
 export const UNASSIGNED_REASON = "エージェントが割り当てられていない（設定 → エージェントで追加すると割り当て直される）";
 export interface SavedSession {
   name: string;
@@ -287,6 +289,8 @@ export interface SessionManager {
   start(name: string, o?: { resume?: boolean }): Promise<SessionInfo>;
   /** 引き継ぎが file を書き換える操作（削除・再割り当て）を、ほかの操作・保存と同じ直列の中で行う。手元の行は、書いた直後に handover.onWritten で替わる。 */
   runHandover<T>(fn: () => Promise<T>): Promise<T>;
+  /** その session が今、エージェントの定義（実行 file・置き場）を使っているか。動いている・起動の組み立て中・一時チャットが開いている。 */
+  inUse(name: string): boolean;
   /** 起動の入口。その session が止まった削除の journal に関わる時、続きを終えてから進む（失敗したら理由つきで断る）。 */
   settleFor(name: string): Promise<void>;
   /** 未割当なら断る理由（無ければ null）。 */
@@ -546,7 +550,27 @@ export function createSessionManager(opts: {
     ...(opts.tempMcpReadOnly ? { mcpReadOnly: opts.tempMcpReadOnly } : {}),
     log: (m) => log(m),
   });
-  const startConversation = async (rec: SavedSession, resumeSessionId?: string, firstText?: string, migratedLaunch = false, preSpec?: Awaited<ReturnType<NonNullable<typeof opts.supervisor.conversationLaunch>>>, gen?: number): Promise<void> => {
+  /**
+   * 起動の組み立て中の session（名前 → 重なりの数）。会話の登録（conv.sessions）に入る前は一覧で「止まっている」に見えるが、もう定義と会話の id を読んでいる。
+   * この間の定義の削除を保留に回す為の印。付け外しは whileStarting だけで行う（途中で投げても外れる）。
+   */
+  const starting = new Map<string, number>();
+  const whileStarting = async <T,>(name: string, fn: () => Promise<T>): Promise<T> => {
+    starting.set(name, (starting.get(name) ?? 0) + 1);
+    try {
+      return await fn();
+    } finally {
+      const n = (starting.get(name) ?? 1) - 1;
+      if (n > 0) starting.set(name, n);
+      else {
+        starting.delete(name);
+        // 起きずに終わった: 一覧の「起動中」を見た画面に、元の状態を知らせる
+        if (!conv.sessions.has(name)) opts.events?.publish({ reason: "changed", name });
+      }
+    }
+  };
+  const startConversation = (...a: Parameters<typeof startConversationNow>): Promise<void> => whileStarting(a[0].name, () => startConversationNow(...a));
+  const startConversationNow = async (rec: SavedSession, resumeSessionId?: string, firstText?: string, migratedLaunch = false, preSpec?: Awaited<ReturnType<NonNullable<typeof opts.supervisor.conversationLaunch>>>, gen?: number): Promise<void> => {
     if (!conv) throw new Error("conversationView が無効");
     const c = opts.conversation;
     // E1i M2: 呼び元（プロキシの start）が入口で取った世代が在ればそれ。無ければ今の世代
@@ -777,10 +801,9 @@ export function createSessionManager(opts: {
   const supervisor: typeof tui = new Proxy(tui, {
     get(t, k) {
       if (k === "start") {
-        return async (name: string, o: { resume?: boolean; conversationId?: string; prompt?: string } = {}): Promise<RcStatus> => {
+        type StartOpts = { resume?: boolean; conversationId?: string; prompt?: string };
+        const begin = async (name: string, o: StartOpts, gen: number): Promise<RcStatus> => {
           let migrated = false;
-          // E1i M2: 入口で stop の世代を取る。reap・取り込み・id の探し・組み立ての各 await の後で、替わっていたら（stop・remove・sleep が来た）起こさない
-          let gen = convStopSeq.get(name) ?? 0;
           const cancelled = (): boolean => (convStopSeq.get(name) ?? 0) !== gen;
           const abortStart = (where: string): RcStatus => {
             log(`会話の起動中止（${where}の間に停止要求あり）: ${name}`);
@@ -790,14 +813,14 @@ export function createSessionManager(opts: {
           };
           // MED-3: 起動の spec は 1 回だけ組んで、最新の id の探しと transcript の取り込みで使い回す（token を発行し直さない）
           let specCache: Awaited<ReturnType<NonNullable<typeof t.conversationLaunch>>> | undefined;
-          // 消した定義を指したままの session（動いていたので保留した物）は、起こす前に移す。移したら旧い会話は再開しない
-          if (await moveHeld(name)) o = o.prompt !== undefined ? { prompt: o.prompt } : {};
           if (cancelled()) return abortStart("削除の引き継ぎ");
           const unassigned = unassignedReason(name);
           if (unassigned) {
             if (o.prompt !== undefined) opts.startup?.abort(name);
             return { ...t.status(name), state: "error", lastError: unassigned };
           }
+          // 呼ぶ側が id を読んだ後に移っていた: 旧い定義の会話は再開しない
+          if (o.conversationId !== undefined && saved.has(name) && isOldConversation(saved.get(name) as never, o.conversationId)) o = freshOf(o);
           if (!isConversation(name)) {
             // E1: 印の無い claude・codex の端末の session は、次に起こす時に会話の道へ引き継ぐ。動いている端末の session は止めず、今のまま渡す
             const r0 = saved.get(name);
@@ -810,7 +833,7 @@ export function createSessionManager(opts: {
               if (!sp.ok) {
                 // E2-2: 端末の道へ渡さない。印も付けず、error の状態と理由を返す
                 log(`会話の起動を組めないので error にする（端末の道へは渡さない）: ${name} ${sp.error}`);
-                return { ...t.status(name), state: "error", lastError: `会話の起動を組めない: ${sp.error}` };
+                return { ...t.status(name), state: "error", lastError: holdsRemoved(name) ? GONE_WHILE_STARTING_REASON : `会話の起動を組めない: ${sp.error}` };
               }
               specCache = sp;
               if (cancelled()) return abortStart("起動の組み立て");
@@ -922,8 +945,21 @@ export function createSessionManager(opts: {
             migStats.err++;
             log(`会話の道への引き継ぎで起動に失敗（会話の id は残す）: ${name} ${failed}`);
           }
+          // 定義を引く前に、その定義が削除で無くなっていた。理由を出し、次の送信・起動で移す
+          if (failed !== undefined && holdsRemoved(name)) {
+            failed = GONE_WHILE_STARTING_REASON;
+            convError.set(name, failed);
+          }
           // B13: 会話の起動の失敗（組めない・supervisor の start が ok:false・failed）は state=error で返す（wake が TUI と同じく眠りに戻す）
           return failed !== undefined ? { ...t.status(name), state: "error", lastError: failed } : t.status(name);
+        };
+        const freshOf = (o: StartOpts): StartOpts => (o.prompt !== undefined ? { prompt: o.prompt } : {});
+        return async (name: string, o: StartOpts = {}): Promise<RcStatus> => {
+          // E1i M2: 入口で stop の世代を取る。reap・取り込み・id の探し・組み立ての各 await の後で、替わっていたら（stop・remove・sleep が来た）起こさない
+          const gen = convStopSeq.get(name) ?? 0;
+          // 消した定義を指したままの session（動いていたので保留した物）は、起こす前に移す。移したら旧い会話は再開しない。ここから先の削除は保留になる
+          const moved = await moveHeld(name);
+          return whileStarting(name, () => begin(name, moved ? freshOf(o) : o, gen));
         };
       }
       if (k === "stop" || k === "remove") {
@@ -1156,7 +1192,8 @@ export function createSessionManager(opts: {
   const info = (raw: RcStatus): SessionInfo => {
     const sup = conv?.sessions.get(raw.project);
     const ce = convError.get(raw.project);
-    const s: RcStatus = sup ? { ...raw, state: convState(sup.state), pid: sup.pid ?? raw.pid, startedAt: conv?.startedAt.get(raw.project) ?? raw.startedAt, ...(sup.state === "failed" ? { lastError: ce ?? convFailure(raw.project) ?? raw.lastError } : convTurnError.has(raw.project) ? { lastError: convTurnError.get(raw.project) } : {}) } : ce && raw.state === "stopped" ? { ...raw, state: "error", lastError: ce } : raw;
+    const s0: RcStatus = sup ? { ...raw, state: convState(sup.state), pid: sup.pid ?? raw.pid, startedAt: conv?.startedAt.get(raw.project) ?? raw.startedAt, ...(sup.state === "failed" ? { lastError: ce ?? convFailure(raw.project) ?? raw.lastError } : convTurnError.has(raw.project) ? { lastError: convTurnError.get(raw.project) } : {}) } : ce && raw.state === "stopped" ? { ...raw, state: "error", lastError: ce } : raw;
+    const s: RcStatus = s0.state === "stopped" && starting.has(raw.project) ? { ...s0, state: "starting" } : s0;
     const base = infoOfStatus(s);
     if (!sup) return base;
     // 会話の session の「作業中・入力待ち・入力ロック」は会話の道の状態で見る（端末の旗は会話の session では動かない）
@@ -1681,16 +1718,27 @@ export function createSessionManager(opts: {
     const r = saved.get(name) ?? foreign.get(name);
     return r?.unassignedBy ? UNASSIGNED_REASON : null;
   };
+  /** 本体の process が在るか（一時チャットは数えない）。 */
+  const mainLive = (name: string): boolean => {
+    const i = supervisor.list().find((x) => x.project === name);
+    const st = i ? info(i).state : "stopped";
+    return st !== "stopped" && st !== "error";
+  };
+  const inUse = (name: string): boolean => starting.has(name) || mainLive(name) || tempChats.get(name) !== undefined;
   /** 保留の移しを今行う（直列の中から呼ぶ）。 */
-  const applyDeferredNow = (name: string): Promise<{ applied: boolean; reason?: string }> => holdPersists(() => opts.handover!.applyDeferred(name));
-  /** 消した定義を指したまま（保留）なら、今移す。移したら true。journal を読めない時は何もしない（送信・start の入口は applyDeferred が断る）。 */
-  const moveHeld = async (name: string): Promise<boolean> => {
+  const applyDeferredNow = async (name: string): Promise<{ applied: boolean; reason?: string }> => {
+    // 本体が止まっていれば、残った一時チャットは閉じてから移す（本体を起こし直すので、どのみち閉じる）
+    if (!starting.has(name) && !mainLive(name)) await tempChats.closeForMain(name, "main-stop").catch((e) => log(`一時チャットを閉じられない: ${name} ${(e as Error).message}`));
+    return holdPersists(() => opts.handover!.applyDeferred(name));
+  };
+  /** 消した定義を指したまま（保留）の session か。journal を読めない時は false（送信・start の入口は applyDeferred が断る）。 */
+  const holdsRemoved = (name: string): boolean => {
     const r = saved.get(name);
     if (!opts.handover || !r) return false;
-    let held = false;
-    try { held = Object.values(opts.handover.readJournal().entries).some((e) => e.op === "remove" && e.state === "agent_removed" && r.unassignedBy?.agentId !== e.agentId && (r.agentId ? r.agentId === e.agentId : e.plan.deferred.includes(name))); } catch { return false; }
-    return held && (await applyDeferredNow(name)).applied;
+    try { return Object.values(opts.handover.readJournal().entries).some((e) => e.op === "remove" && e.state === "agent_removed" && r.unassignedBy?.agentId !== e.agentId && (r.agentId ? r.agentId === e.agentId : e.plan.deferred.includes(name))); } catch { return false; }
   };
+  /** 保留なら今移す。移したら true。 */
+  const moveHeld = async (name: string): Promise<boolean> => holdsRemoved(name) && (await applyDeferredNow(name)).applied;
   const startWith = async (name: string, startOpts: { resume?: boolean; conversationId?: string }, run?: StartupRun): Promise<RcStatus> => {
     await manager.settleFor(name);
     await moveHeld(name); // 下で会話の id を捨てる前に（旧い id を履歴に残す）
@@ -2800,6 +2848,7 @@ export function createSessionManager(opts: {
       }),
 
     unassignedReason,
+    inUse,
     runHandover: (fn) => serial(() => holdPersists(fn)),
     /** その session が止まった journal に関わる時、続きを終えてから進む。続きが失敗したら理由を投げる。 */
     settleFor: async (name: string): Promise<void> => {

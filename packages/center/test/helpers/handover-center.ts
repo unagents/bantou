@@ -32,7 +32,7 @@ export function fakeCodexOnPath(dir: string, how: "usable" | "broken"): () => vo
 }
 
 /** 端末の supervisor の代わり。登録の中身（種類・設定・指示）を控え、起動の直前に本物と同じく使う行を引き直す。 */
-function fakeSupervisor(regs: Map<string, Row>) {
+function fakeSupervisor(regs: Map<string, Row>, launches: Row[], onLaunch?: BootOpts["onLaunch"]) {
   const map = new Map<string, RcStatus>();
   const mk = (p: ProjectConfig): RcStatus => ({ project: p.name, path: p.path, state: "stopped", pid: null, sessionUrl: null, environmentUrl: null, restarts: 0, lastExit: null, startedAt: null, args: null, instructions: false, claude: { path: "claude", source: "PATH" }, auth: "ok", loginUrl: null, loginError: null }) as RcStatus;
   const get = (n: string): RcStatus => { const s = map.get(n); if (!s) throw new Error(`未定義の project: ${n}`); return s; };
@@ -48,8 +48,11 @@ function fakeSupervisor(regs: Map<string, Row>) {
     status: (n: string) => ({ ...get(n) }),
     list: () => [...map.values()].map((s) => ({ ...s })),
     conversationLaunch: async (n: string) => {
+      await onLaunch?.(n, "定義を引く前");
       const r = regs.get(n)?.namedResolve?.();
       if (r && "error" in r) return { ok: false, error: r.error };
+      launches.push({ name: n, agentId: r?.env?.HO_AGENT });
+      await onLaunch?.(n, "定義を引いた後");
       return { ok: true, command: process.execPath, args: [], env: { ...process.env }, cwd: get(n).path };
     },
   } as unknown as RemoteControlSupervisor;
@@ -59,6 +62,8 @@ export interface Fx { agents: Row[]; defaultAgentId: string | null; main?: Row[]
 export interface BootOpts {
   /** 引き継ぎの書き込みの点（write: / wrote: / rm:）。投げると「そこで落ちた」。 */
   fault?: (point: string) => void;
+  /** 起動の組み立ての途中で待たせる・投げる（起動を組む時に 2 回呼ぶ）。 */
+  onLaunch?: (name: string, when: "定義を引く前" | "定義を引いた後") => Promise<void> | void;
   /** 実行中の判定を差し替える（省略 = daemon と同じ）。 */
   isRunning?: (name: string) => boolean;
   makeHandoff?: (name: string) => Promise<unknown>;
@@ -73,7 +78,7 @@ export class HandoverCenter {
   readonly logs: string[] = [];
   private open: { mgr: any }[] = [];
   /** 起動の途中の center（boot が返る前に操作する test 用）。 */
-  last: { mgr: any; port: ReturnType<typeof createHandoverPort> } | null = null;
+  last: { mgr: any; port: ReturnType<typeof createHandoverPort>; launches: Row[] } | null = null;
   private restorePath: () => void = () => undefined;
 
   constructor(codex: "usable" | "broken" = "usable") { this.codex(codex); }
@@ -98,11 +103,12 @@ export class HandoverCenter {
     let mgr: any;
     const handover = createAgentDeleteHandover({
       dir: this.dir,
-      isRunning: o.isRunning ?? ((name) => { const i = mgr?.list().find((x: Row) => x.name === name); return !!i && i.sleeping !== true && i.state !== "stopped" && i.state !== "error"; }),
+      isRunning: o.isRunning ?? ((name) => { if (mgr?.inUse) return mgr.inUse(name); const i = mgr?.list().find((x: Row) => x.name === name); return !!i && i.sleeping !== true && i.state !== "stopped" && i.state !== "error"; }),
       ...(o.fault ? { fault: o.fault } : {}),
       ...(o.makeHandoff ? { makeHandoff: o.makeHandoff } : {}),
     });
     const regs = new Map<string, Row>();
+    const launches: Row[] = [];
     const events: Row[] = [];
     const sleeps: string[] = [];
     const row = (id: string): Row | undefined => this.agents().find((a) => a.id === id);
@@ -110,7 +116,7 @@ export class HandoverCenter {
     const held = <T,>(f: (() => Promise<T>) | undefined) => (f && o.onLoad ? async () => { const v = await f(); await o.onLoad!(); return v; } : f);
     mgr = createSessionManager({
       config: parseConfig({ conversationView: false, workspace: join(this.dir, "ws") }, join(this.dir, "c.json")),
-      supervisor: fakeSupervisor(regs),
+      supervisor: fakeSupervisor(regs, launches, o.onLaunch),
       store: { ...main, load: held(main.load)!, loadStrict: held(main.loadStrict) },
       agentStore: createJsonListStore<SavedSession>(join(this.dir, "agent-sessions.json"), (m) => void this.logs.push(m)),
       log: (m: string) => void this.logs.push(m),
@@ -120,16 +126,16 @@ export class HandoverCenter {
       events: { publish: (e: Row) => void events.push(e) },
       onSleepChange: (name: string, sleeping: boolean) => void sleeps.push(`${name}:${sleeping}`),
       namedAgentInfo: (id: string) => { const a = row(id); return a ? { kind: a.kind, name: a.name } : null; },
-      namedLaunch: (id: string) => (o.brokenAgents?.has(id) ? { error: "実行 file が無い" } : row(id) ? { env: {} } : { error: "行が無い" }),
+      namedLaunch: (id: string) => (o.brokenAgents?.has(id) ? { error: "実行 file が無い" } : row(id) ? { env: { HO_AGENT: id } } : { error: "行が無い" }),
       pickAgent: (rec: Row) => pickAgentRow(this.agents() as NamedAgentRecord[], rec),
       conversation: { claudePath: process.execPath, prefixArgs: [FAKE_CLAUDE], codexPath: process.execPath, codexPrefixArgs: [FAKE_CODEX] },
     } as never);
     const port = createHandoverPort(handover, () => mgr);
-    this.last = { mgr, port };
     this.open.push({ mgr });
-    const resumed = await handover.resume();
+    this.last = { mgr, port, launches };
+    const resumed = await handover.resume().catch((e: Error) => { this.logs.push(`削除の続きに失敗: ${e.message}`); return null; });
     await mgr.restore();
-    return { mgr, handover, regs, events, sleeps, resumed, port };
+    return { mgr, handover, regs, launches, events, sleeps, resumed, port };
   }
   /** center が終わる（投げ済みの保存を待つ。daemon の終わりと同じ）。 */
   async shutdown(): Promise<void> {
@@ -146,6 +152,7 @@ export class HandoverCenter {
     rmSync(this.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
   private read(f: string): Row[] { return JSON.parse(readFileSync(join(this.dir, f), "utf8")); }
+  writeMain(rows: Row[]): void { writeFileSync(join(this.dir, "sessions.json"), JSON.stringify(rows)); }
   main(): Row[] { return this.read("sessions.json"); }
   others(): Row[] { return this.read("agent-sessions.json"); }
   /** 2 つの file を通して、その名前の行（1 行だけの時。0 行は undefined、2 行以上は投げる）。 */

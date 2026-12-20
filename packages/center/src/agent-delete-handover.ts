@@ -96,7 +96,7 @@ export interface HandoverDeps {
   dir: string;
   now?: () => Date;
   log?: (m: string) => void;
-  /** その session が今動いている（turn の途中・process が在る）か。眠っている・止まっている物は false。 */
+  /** その session が今、定義を使っているか（process が在る・起動の組み立て中・一時チャットが開いている。sessions.inUse）。眠っている・止まっている物は false。 */
   isRunning?: (name: string) => boolean;
   /** 種類が変わる止まっている session の引継ぎ（setAgent と同じ。失敗・省略なら引継ぎ無しで移す）。 */
   makeHandoff?: (name: string, before: SessionRow) => Promise<unknown>;
@@ -209,6 +209,10 @@ export function noteOldConversation(row: SessionRow, p: PreviousSession): boolea
   row.previousSessions = [...prev, p];
   return true;
 }
+
+/** その会話の id は、引き継ぎで履歴へ移した物か（今の定義の会話ではないので、再開しない）。 */
+export const isOldConversation = (row: SessionRow, id: string): boolean =>
+  row.conversationId !== id && ((row.previousSessions as PreviousSession[] | undefined) ?? []).some((p) => p.providerSessionId === id);
 
 const fileOfKind = (kind: string): string => (isClaudeKind(kind as never) ? MAIN : OTHERS);
 const sourceOf = (m: Move): string => fileOfKind(m.held.kind);
@@ -337,7 +341,7 @@ export function createAgentDeleteHandover(deps: HandoverDeps) {
     const kindChange = target ? target.kind !== fromKind : false;
     for (const row of allRows()) {
       if (!toMove(row, rows, agentId)) continue;
-      const running = row.sleeping !== true && isRunning(row.name);
+      const running = isRunning(row.name);
       estMoves.push({ name: row.name, running, sleeping: row.sleeping === true, fromAgentId: agentId, fromKind, toAgentId: target?.agentId ?? null, toKind: target?.kind ?? null, toModelId: target?.defaultModelId ?? null, kindChange, deferred: running });
       if (running) { deferred.push(row.name); deferredModels[row.name] = modelKey(row); continue; }
       let handoff: unknown;

@@ -244,7 +244,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   const agentHandover = createAgentDeleteHandover({
     dir: stateDir,
     log,
-    isRunning: (name) => { const i = sessions.list().find((x) => x.name === name); return !!i && i.sleeping !== true && i.state !== "stopped" && i.state !== "error"; },
+    isRunning: (name) => sessions.inUse(name),
     beforeRemoveHome: async (a, home) => { await agentLogin.logoutForRemoval(a as never, home); },
     modelValueOf: (kind, id) => { try { return selectionSourceOf(kind)?.catalog?.models?.find((m: { id: string; value?: string }) => m.id === id)?.value; } catch { return undefined; } },
   });
