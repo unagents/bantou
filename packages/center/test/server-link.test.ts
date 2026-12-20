@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { MESSENGER_PROTOCOL, isLaunchMessage, isServerMessage } from "@agent-hand/bantou-protocol";
 import { brokerOptions, createServerLink, isNameConflict, MAX_PARALLEL_REPLY_TIMEOUT_MS, stripWarning, type LinkClient, type LinkInbound, type LinkMeta, type LinkPeer } from "../src/server-link.js";
+import { waitUntil } from "./helpers/wait-until.js";
 
 class FakeClient implements LinkClient {
   sent: Array<{ to: string; text: string; delivery?: string; meta?: LinkMeta }> = [];
@@ -89,7 +90,7 @@ test("connectKeeping: broker に届かない時は投げず、間隔を置いて
   // 繋がるまで送れない
   await assert.rejects(() => link.stop("srv", "pm1-cap"), /接続していない/);
   // 繋ぎ直しが 3 回目（成功）に届くまで待つ。固定の 100ms だと、並べて流して重い時に 2 回で止まって見える
-  for (let i = 0; i < 500 && calls < 3; i++) await new Promise((r) => setTimeout(r, 10));
+  await waitUntil("繋ぎ直しが 3 回目に届く", () => calls >= 3, { state: () => ({ calls }) });
   assert.equal(calls, 3);
   assert.ok(logs.some((l) => l.includes("繋ぎ直す")));
   await link.stop("srv", "pm1-cap");

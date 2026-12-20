@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import { WebSocket } from "ws";
 import { attachWorkerWs, createWorkerTracker, parseWorkerLines, tokenMatches, workerHostOf, workerTokenOf, workerWsUrl, WORKER_WS_PATH, SILENT_MS } from "../src/worker-ws.js";
+import { waitUntil } from "./helpers/wait-until.js";
 
 const TOKEN = "test-token-123456";
 
@@ -29,13 +30,7 @@ const open = (url: string): Promise<WebSocket> =>
     s.once("unexpected-response", (_req, res) => reject(new Error(`HTTP ${res.statusCode}`)));
   });
 
-const until = async (cond: () => boolean, ms = 2000): Promise<void> => {
-  const t0 = Date.now();
-  while (!cond()) {
-    if (Date.now() - t0 > ms) throw new Error("timeout");
-    await new Promise((r) => setTimeout(r, 10));
-  }
-};
+const until = async (cond: () => boolean): Promise<void> => { await waitUntil(`条件 ${cond.toString().slice(0, 120)}`, cond); };
 
 test("tracker: 書き込みから 60 秒以内は running、無音なら stopped。forget で消える。変化は onChange に届く", () => {
   let t = 5_000;
