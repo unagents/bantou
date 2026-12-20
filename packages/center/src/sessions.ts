@@ -1030,6 +1030,8 @@ export function createSessionManager(opts: {
   const afterHold: Array<() => void> = [];
   /** 引き継ぎの後の読み直しに失敗した理由（成功すると null）。ある間は保存の列を進めない。 */
   let reloadFailure: string | null = null;
+  /** reloadFailure を log に出した理由（同じ理由を続けて出さない）。 */
+  let reloadFailureLogged: string | null = null;
   const trackPersist = (p: Promise<void>): void => {
     pendingPersists.add(p);
     void p.finally(() => pendingPersists.delete(p));
@@ -1041,7 +1043,16 @@ export function createSessionManager(opts: {
     const run = persistChain.then(async () => {
       while (persistHolds > 0) await new Promise<void>((r) => persistWaiters.push(r));
       // 引き継ぎの後の読み直しに失敗している間は、旧い行で書かない（消えた定義を指す行を戻さない）
-      if (reloadFailure) throw new Error(`引き継ぎの後に記録を読み直せていないので保存しない: ${reloadFailure}`);
+      if (reloadFailure) {
+        // 保存の入口で読み直しを 1 回試す。通れば解いて保存する。駄目なら断り、log は同じ理由で 1 回だけ（続けて出さない）
+        try { await reloadFromDisk(); reloadFailure = null; reloadFailureLogged = null; } catch (e) {
+          reloadFailure = e instanceof Error ? e.message : String(e);
+        }
+        if (reloadFailure) {
+          if (reloadFailureLogged !== reloadFailure) { reloadFailureLogged = reloadFailure; log(`引き継ぎの後に記録を読み直せていないので保存しない: ${reloadFailure}`); }
+          throw new Error(`引き継ぎの後に記録を読み直せていないので保存しない: ${reloadFailure}`);
+        }
+      }
       return persistNow(adopt);
     });
     persistChain = run.catch(() => undefined);
