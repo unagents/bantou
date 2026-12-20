@@ -998,3 +998,21 @@ test("保存・消すの server の検査: 長すぎる・制御文字・空は�
   await a.link.close();
 });
 
+test("選択を持つ session の起動の時に broker が切れた: 生の文でなく、分かる短い文で断る。元の理由は log に", async () => {
+  for (const raw of ["fetch failed", "connect ECONNREFUSED 127.0.0.1:7899", "request timeout after 5000ms"]) {
+    for (const [server, at] of [["s1", "送る時"], ["s2", "送る時"], ["s1", "一覧"], ["s2", "一覧"]] as const) {
+      const a = await recorded([S1]);
+      if (at === "一覧") a.broker.down = raw;
+      else a.broker.beforeLaunch = () => void (a.broker.down = raw);
+      await assert.rejects(a.remotes.send({ owner: "p1", server, prompt: "go" }), (e: unknown) => {
+        assert.ok(e instanceof RemoteAgentRefusal && e.kind === "unreachable", `${raw} ${server} ${at}: ${String(e)}`);
+        assert.match(e.message, /broker（agent-messenger）に繋がらない/);
+        assert.ok(!e.message.includes(raw), e.message);
+        return true;
+      });
+      assert.ok([...a.managerLogs, ...a.linkLogs].some((l) => l.includes(raw)), `元の理由が log に無い: ${raw} ${server} ${at}`);
+      assert.deepEqual(a.remotes.list({ owner: "p1" }), []);
+      await a.link.close();
+    }
+  }
+});

@@ -4,7 +4,7 @@ import { isValidModelId, isValidPluginId, MODEL_PATTERN } from "@agent-hand/bant
 import type { CenterEndpoint, SchemaDiscovery } from "@agent-hand/bantou-protocol";
 import { describeEndpoint, sameEndpoint } from "./center-endpoint.js";
 import type { Logger } from "./log.js";
-import type { LaunchInput, ServerLink } from "./server-link.js";
+import { NO_BROKER_TEXT, type LaunchInput, type ServerLink } from "./server-link.js";
 import type { JsonListStore } from "./store.js";
 import { capSessionName } from "./session-name.js";
 import { serverAllowed } from "./project-settings.js";
@@ -542,7 +542,10 @@ export function createRemoteManager(opts: {
       else {
         await link.launch(server, launch, peerId).catch((e: unknown) => {
           if (isPeerNotFound(e)) throw checked !== undefined ? stopped("unreachable", replacedText(server)) : e;
-          throw e;
+          if (isBrokerAnswer(e)) throw e;
+          // broker に届かない・答えが返らない: 生の文（fetch failed など）は log にだけ出す
+          log(`remote launch を送れない: parent-id=${parentId} server=${server} ${e instanceof Error ? e.message : String(e)}`);
+          throw stopped("unreachable", `server「${server}」へ起動を送れたか確かめられない: ${NO_BROKER_TEXT}か、答えが返らない。broker が戻ってから、もう一度送ってほしい（途中で切れた時は、届いている事も在る）`);
         });
       }
       const agent = checked === undefined ? undefined : { pluginId: checked.agentSelection.pluginId, modelId: checked.agentSelection.modelId };
