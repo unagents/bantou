@@ -1,0 +1,98 @@
+# 公開の PR 検証（#16）。説明・手元での流し方・実 SDK の受入との境界は docs/ops/ci.md。
+# 秘密・署名の鍵・実アカウント・外部の AI の API は渡さない。cache と artifact は使わない。
+name: pr-checks
+
+on:
+  pull_request:
+    branches: [develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 同じ PR の旧い実行は、新しい push で取り消す。手動の実行は 1 回ごとに別の組なので取り消さない
+concurrency:
+  group: pr-checks-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  # package.json の engines は node >=22。22 系の版を固定する
+  NODE_VERSION: 22.23.5
+  # repo に版の指定は無い。release をする Mac と同じ版（docs/ops/release.md の 3 節: 1.4.2 で通り、1.3 系では center の bun の組が落ちる）
+  BUN_VERSION: 1.4.2
+  HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+
+jobs:
+  # center の型と単体 test。Bun の binary と実 SDK の結合は対象外
+  center:
+    name: center
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+      - name: 対象の commit と bun
+        run: |
+          echo "head=$HEAD_SHA checkout=$(git rev-parse HEAD)"
+          npm install --global --no-fund --no-audit "bun@$BUN_VERSION"
+      - name: prepare
+        run: bash .github/ci/check.sh center prepare
+      - name: typecheck
+        run: bash .github/ci/check.sh center typecheck
+      - name: test
+        run: bash .github/ci/check.sh center test
+
+  # server の型・単体 test・Nitro の build。入力は test の中の模擬だけ
+  server:
+    name: server
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+      - name: 対象の commit と bun
+        run: |
+          echo "head=$HEAD_SHA checkout=$(git rev-parse HEAD)"
+          npm install --global --no-fund --no-audit "bun@$BUN_VERSION"
+      - name: prepare
+        run: bash .github/ci/check.sh server prepare
+      - name: typecheck
+        run: bash .github/ci/check.sh server typecheck
+      - name: test
+        run: bash .github/ci/check.sh server test
+      - name: build
+        run: bash .github/ci/check.sh server build
+
+  # 共通契約: protocol の型・定義の hash・互換の test。agent-runtime と agent-plugins（#3・#4）は、在れば足して流す
+  contracts:
+    name: contracts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+      - name: 対象の commit と bun
+        run: |
+          echo "head=$HEAD_SHA checkout=$(git rev-parse HEAD)"
+          npm install --global --no-fund --no-audit "bun@$BUN_VERSION"
+      - name: prepare
+        run: bash .github/ci/check.sh contracts prepare
+      - name: typecheck
+        run: bash .github/ci/check.sh contracts typecheck
+      - name: test
+        run: bash .github/ci/check.sh contracts test
