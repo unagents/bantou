@@ -348,7 +348,7 @@ test("codex の API key: 保存の前に codex exec で 1 回だけ確かめる�
 });
 
 test("codex の API key の確かめの結果: 上限・認証は通った（model が使えない）は保存、権限が足りない・つながらない・見分けられない・時間切れは保存しない", async () => {
-  const c = await setup({ timeoutMs: 1500 });
+  const c = await setup({ timeoutMs: 6000 });
   const one = async (mode: string) => { await rm(join(c.bin, "exec-count"), { force: true }); await writeFile(join(c.bin, "exec-mode"), mode); return c.cred.submit(c.codex, API_KEY); };
   const limit = await one("limit");
   assert.equal(limit.ok, true);

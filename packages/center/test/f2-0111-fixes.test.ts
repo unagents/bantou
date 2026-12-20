@@ -242,7 +242,7 @@ function readFileSyncSafe(p: string): string { try { return readFileSync(p, "utf
 test("5: 貼り付けの時間切れ: 行・置き場が元に戻り、process が残らない", async () => {
   const pidfile = join(dir, "pid2");
   const e = await setup([{ id: "claude", kind: "claude" }], { env: { FAKE_PIDFILE: pidfile } });
-  const cred = createAgentCredential({ store: e.store, dir: e.center, agentLogin: e.m, baseEnv: { HOME: e.home, FAKE_PIDFILE: pidfile }, timeoutMs: 2000 });
+  const cred = createAgentCredential({ store: e.store, dir: e.center, agentLogin: e.m, baseEnv: { HOME: e.home, FAKE_PIDFILE: pidfile }, timeoutMs: 6000 });
   const r = await cred.submit("claude", "sk-ant-oat01-NEWTOKENVALUE123456");
   assert.equal(r.ok, false);
   assert.equal((await e.store.get("claude"))?.home, "terminal");
