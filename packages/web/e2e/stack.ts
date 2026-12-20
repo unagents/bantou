@@ -203,6 +203,13 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
   const sessionOf = (s: { name: string; state: string; inputLocked?: boolean }) => {
     const x: Record<string, unknown> = sessionOfAll(s);
     if (center.tools.get("center_without_model")) (delete x.model, delete x.effectiveModel);
+    // a center that knows the model rule (agentsModel) answers the model's id / label / listed / source; the row's own values win
+    if (agentsModel && !center.tools.get("center_without_model")) {
+      const own = (x.model as string | null) ?? null;
+      const ids = (((tool("agent_list") ?? []) as { id: string; models?: { id: string; label?: string }[] }[]).find((k) => k.id === (x.agent as string))?.models ?? []);
+      const hit = own ? ids.find((m) => m.id === own) : undefined;
+      Object.assign(x, { modelId: own, modelLabel: hit ? (hit.label ?? hit.id) : null, modelListed: own ? !!hit : null, modelSource: own ? "OVERRIDE" : null, ...x });
+    }
     return x;
   };
   const sessionOfAll = (s: { name: string; state: string; inputLocked?: boolean }) => ({
@@ -651,6 +658,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
       const field = /\bmodel\b/.test(q) ? "model" : "effectiveModel";
       return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: null, errors: [{ message: `Cannot query field "${field}" on type "Session".`, extensions: { code: "GRAPHQL_VALIDATION_FAILED" } }] })), true;
     }
+    else if (/sessions\s*\{/.test(q) && !agentsModel && /\bmodelListed\b/.test(q)) return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: null, errors: [{ message: 'Cannot query field "modelListed" on type "Session".', extensions: { code: "GRAPHQL_VALIDATION_FAILED" } }] })), true;
     else if (/sessions\s*\{/.test(q)) return json({ sessions: { reachable: !tool("sessions_unreachable"), reason: (tool("sessions_unreachable") as unknown as string | undefined) ?? null, sessions: ((tool("session_list") ?? []) as { name: string; state: string; inputLocked?: boolean }[]).map(sessionOf) } }), true;
     else if (/remotes\s*\{/.test(q)) return json({ remotes: (tool("remote_list") ?? []).map((r) => ({ finishedAt: null, model: null, session: null, ...r })) }), true;
     // before `servers {`: the serverMaxParallel query also has a `servers { ... }` field
