@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { createRegistry, guardHandle, validateManifest, AgentRuntimeError, type AgentHandle, type RuntimeEvent } from "../src/index.ts";
-import { dummyCli, dummyManifest, dummySdk, testDeps } from "../src/testing/index.ts";
+import { createRegistry, guardHandle, validateManifest, AgentRuntimeError, type AgentHandle, type RuntimeEvent } from "../../src/runtime/index.ts";
+import { dummyCli, dummyManifest, dummySdk, testDeps } from "../../src/runtime/testing/index.ts";
 
 describe("registry", () => {
   it("lists fixed plugins", () => {

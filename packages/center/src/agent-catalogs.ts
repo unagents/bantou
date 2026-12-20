@@ -1,6 +1,6 @@
 // 種類（plugin id）ごとの model catalog を引く 1 か所。JAI は #7 でここへつなぐ（今は null = catalog_unavailable）。
-import type { ModelCatalog, SelectionSource } from "@agent-hand/bantou-agent-runtime";
-import { claudeCatalog, codexCatalog } from "@agent-hand/bantou-agent-plugins/catalogs";
+import type { ModelCatalog, SelectionSource } from "@agent-hand/bantou-agent-bridge/runtime";
+import { claudeCatalog, codexCatalog } from "@agent-hand/bantou-agent-bridge/plugins/catalogs";
 
 const CATALOGS: Readonly<Record<string, ModelCatalog | null>> = {
   claude: claudeCatalog,

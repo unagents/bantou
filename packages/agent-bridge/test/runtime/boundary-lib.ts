@@ -3,8 +3,8 @@ import { builtinModules } from "node:module";
 import { dirname, join, resolve, sep } from "node:path";
 import ts from "typescript";
 
-export const pkgsDir = join(import.meta.dirname, "..", "..");
-export const OWN = ["agent-runtime", "agent-plugins"];
+export const pkgsDir = join(import.meta.dirname, "..", "..", "..");
+export const OWN = ["agent-bridge"];
 const readJson = (p: string) => JSON.parse(readFileSync(p, "utf8")) as { name?: string; dependencies?: Record<string, string>; devDependencies?: Record<string, string>; peerDependencies?: Record<string, string>; optionalDependencies?: Record<string, string> };
 
 /** workspace の package.json（packages/* と root）から名前を集める。 */
@@ -54,7 +54,7 @@ export const isBuiltin = (s: string) => { const b = s.replace(/^node:/, ""); ret
 const pkgOf = (s: string) => (s.startsWith("@") ? s.split("/").slice(0, 2).join("/") : s.split("/")[0]);
 const inOwn = (abs: string) => OWN.some((o) => { const r = join(pkgsDir, o); return abs === r || abs.startsWith(r + sep); });
 
-/** 境界の違反。解決先が agent-runtime・agent-plugins・外の package 以外なら違反。 */
+/** 境界の違反。解決先が agent-bridge・外の package 以外なら違反。 */
 export function violations(source: string, file: string, names = workspaceNames(), extraForbidden: string[] = ["bantou", "bantou-center-app", "bantou-web"]): string[] {
   const own = new Set(OWN.map((o) => [...names].find(([, d]) => d === o)?.[0]).filter(Boolean) as string[]);
   const bad: string[] = [];
@@ -63,7 +63,7 @@ export function violations(source: string, file: string, names = workspaceNames(
     if (spec === null) { if (kind === "dynamic-import" || kind === "require" || kind === "require.resolve" || kind === "import.meta.resolve") bad.push(`${where}: non-literal specifier`); continue; }
     if (spec.startsWith(".") || spec.startsWith("/")) {
       const abs = resolve(dirname(file), spec);
-      if (!inOwn(abs)) bad.push(`${where}: ${spec} resolves outside agent-runtime / agent-plugins`);
+      if (!inOwn(abs)) bad.push(`${where}: ${spec} resolves outside agent-bridge`);
     } else if (/^[a-zA-Z]:[\\/]/.test(spec)) bad.push(`${where}: absolute path ${spec}`);
     else if (!isBuiltin(spec)) {
       const p = pkgOf(spec);

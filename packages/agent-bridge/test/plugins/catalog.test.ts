@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, readdirSync, existsSync, rmSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { resolveSelection } from "@agent-hand/bantou-agent-runtime/catalog";
-import { claudeCatalog } from "../src/claude/catalog.ts";
-import { codexCatalog } from "../src/codex/catalog.ts";
-import { jaiCatalogFrom } from "../src/jai/catalog.ts";
-import { buildJaiModels, JAI_GITIGNORE_LINE } from "../scripts/build-jai-models.ts";
+import { resolveSelection } from "@agent-hand/bantou-agent-bridge/runtime/catalog";
+import { claudeCatalog } from "../../src/plugins/claude/catalog.ts";
+import { codexCatalog } from "../../src/plugins/codex/catalog.ts";
+import { jaiCatalogFrom } from "../../src/plugins/jai/catalog.ts";
+import { buildJaiModels, JAI_GITIGNORE_LINE } from "../../scripts/build-jai-models.ts";
 
 const SYNTH = { schemaVersion: 1, recommendedModelId: "synthetic-fixture-a", models: [{ id: "synthetic-fixture-a", label: "Synthetic A", value: "synthetic-fixture-value-a" }] };
 
@@ -70,6 +70,6 @@ describe("jai", () => {
     } finally { rmSync(d, { recursive: true, force: true }); }
   });
   it("generated file is gitignored", () => {
-    assert.ok(readFileSync(join(import.meta.dirname, "..", "..", "..", ".gitignore"), "utf8").split("\n").includes(JAI_GITIGNORE_LINE));
+    assert.ok(readFileSync(join(import.meta.dirname, "..", "..", "..", "..", ".gitignore"), "utf8").split("\n").includes(JAI_GITIGNORE_LINE));
   });
 });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { validateCatalog } from "../src/manifest.ts";
+import { validateCatalog } from "../../src/runtime/manifest.ts";
 
 describe("validateCatalog recommendedModelId", () => {
   const models = [{ id: "a", label: "A", value: "va" }];

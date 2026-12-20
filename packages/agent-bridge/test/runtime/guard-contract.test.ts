@@ -1,10 +1,10 @@
 /** guard の肝を 1 か所ずつ守る test。壊れた時は hang・timeout でなく assert で fail する（within が assert で打ち切る）。 */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { AgentRuntimeError, MAX_BUFFERED_EVENTS, createRegistry, type AgentHandle, type RunEnd, type RuntimeEvent } from "../src/index.ts";
-import { baseRequest } from "../src/testing/contract.ts";
-import { dummyManifest, misbehavingPlugin, testDeps, type Misbehavior } from "../src/testing/dummies.ts";
-import type { AgentPlugin } from "../src/index.ts";
+import { AgentRuntimeError, MAX_BUFFERED_EVENTS, createRegistry, type AgentHandle, type RunEnd, type RuntimeEvent } from "../../src/runtime/index.ts";
+import { baseRequest } from "../../src/runtime/testing/contract.ts";
+import { dummyManifest, misbehavingPlugin, testDeps, type Misbehavior } from "../../src/runtime/testing/dummies.ts";
+import type { AgentPlugin } from "../../src/runtime/index.ts";
 
 async function within<T>(ms: number, p: Promise<T>, what: string): Promise<T> {
   let t: ReturnType<typeof setTimeout> | undefined;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { guardHandle, wrapHooks, type AgentHandle, type RunEnd, type RuntimeEvent } from "../src/index.ts";
+import { guardHandle, wrapHooks, type AgentHandle, type RunEnd, type RuntimeEvent } from "../../src/runtime/index.ts";
 
 const ok: RunEnd = { kind: "run_end", result: { outcome: "ok" } };
 const turn: RuntimeEvent = { kind: "turn_end", result: "success" };

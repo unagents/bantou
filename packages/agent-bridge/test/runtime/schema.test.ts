@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { createRegistry, AgentRuntimeError } from "../src/index.ts";
-import { findUnsupportedKeyword, validateAgainstSchema } from "../src/schema.ts";
-import { dummyCli, testDeps } from "../src/testing/index.ts";
+import { createRegistry, AgentRuntimeError } from "../../src/runtime/index.ts";
+import { findUnsupportedKeyword, validateAgainstSchema } from "../../src/runtime/schema.ts";
+import { dummyCli, testDeps } from "../../src/runtime/testing/index.ts";
 
 describe("outputSchema keywords", () => {
   it("unsupported keywords are found, at any depth", () => {

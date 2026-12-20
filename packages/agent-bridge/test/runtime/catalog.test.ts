@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { classifyStoredModel, resolveStoredId, resolveNewSelection, resolveSelection, ModelSelectionError } from "../src/catalog.ts";
-import { extendCatalogFromModelList, fetchAllModelPages, mergeCatalog, modelsFromPages } from "../src/model-list.ts";
-import { validateCatalog, type ModelCatalog } from "../src/manifest.ts";
+import { classifyStoredModel, resolveStoredId, resolveNewSelection, resolveSelection, ModelSelectionError } from "../../src/runtime/catalog.ts";
+import { extendCatalogFromModelList, fetchAllModelPages, mergeCatalog, modelsFromPages } from "../../src/runtime/model-list.ts";
+import { validateCatalog, type ModelCatalog } from "../../src/runtime/manifest.ts";
 
 const cat: ModelCatalog = { schemaVersion: 1, recommendedModelId: "a", models: [{ id: "a", label: "A", value: "a-v" }, { id: "b", label: "B", value: "b-v" }] };
 const src = { id: "p1", catalog: cat };

@@ -1,4 +1,4 @@
-import { validateCatalog, type ModelCatalog } from "@agent-hand/bantou-agent-runtime/manifest";
+import { validateCatalog, type ModelCatalog } from "../../runtime/manifest.ts";
 
 /**
  * JAI の catalog は非公開の SDK から build の時に作る（`scripts/build-jai-models.ts`）。値は repo に commit しない。

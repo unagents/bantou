@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { describe, it } from "node:test";
-import { isGroupAlive, killGroup, LineSplitter, parsePs, withoutClaudeParentMarkers, CLAUDE_PARENT_SESSION_ENV_NAMES } from "../src/process/index.ts";
+import { isGroupAlive, killGroup, LineSplitter, parsePs, withoutClaudeParentMarkers, CLAUDE_PARENT_SESSION_ENV_NAMES } from "../../src/runtime/process/index.ts";
 
 describe("process utils", () => {
   it("LineSplitter joins chunks and flushes the tail", () => {
