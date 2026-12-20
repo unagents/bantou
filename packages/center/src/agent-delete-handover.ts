@@ -1,4 +1,4 @@
-// エージェント定義の削除の引き継ぎ（#11 前半。docs/design/agent-plugins-center.md 5 章）。
+// エージェント定義の削除の引き継ぎ（#11 前半。docs/design の agent の center 側の設計書 5 章）。
 // 定義（agents.json）の削除と、その定義を使う session の記録の更新を、journal を通る「回復できる 1 つの手順」にする。
 // 保存の手順だけ（会話の supervisor・GraphQL・画面へのつなぎは次の回）。sessions.ts・remote-control.ts・conversation/ は読むだけ。
 import { existsSync, lstatSync, readFileSync, realpathSync, unlinkSync } from "node:fs";

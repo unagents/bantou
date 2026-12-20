@@ -75,12 +75,14 @@ test("(a) 一時チャット → main の送信は、保留の適用と未割当
   await p1.catch(() => undefined);
   assert.equal(rows("sessions.json")[0].agentId, "a-1", "送信の入口で保留が適用され、新しい既定へ移った");
   assert.equal(handover.readJournal().entries["a-2"], undefined);
-  // 未割当（最後の 1 件）→ 断り
+  // 未割当（最後の 1 件）→ 断り（前の manager は止めてから、同じ dir を作り直す）
+  for (const m of mgrs.splice(0)) for (const x of m.list()) await m.stop(x.name).catch(() => undefined);
   await seed({ agents: [A1], defaultAgentId: "a-1", main: [{ name: "s1", agentId: "a-1", conversationId: "c1", conversation: true }] });
   await rm(join(dir, JOURNAL_FILE), { force: true });
   const b = await boot();
   await b.handover.remove("a-1");
   await b.mgr.reloadFromDisk();
+  assert.deepEqual(await b.mgr.beforeSend("s1"), { ok: false, reason: UNASSIGNED_REASON });
   const k2 = "s1#temp";
   const p2 = b.mgr.temp!.sendToMain.request({ session: "s1", key: k2, text: "hi" });
   const ask2 = b.mgr.temp!.sendToMain.pending(k2)[0]!;
