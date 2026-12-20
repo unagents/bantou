@@ -27,6 +27,8 @@ export function tempOpenFailureTests(test: typeof import("./fixtures").test, go:
     const conv = page.getByTestId("conversation-session");
     await conv.getByTestId("composer-input").filter({ visible: true }).fill("main の下書き");
     await openTempChat(page);
+    // wait for the temp frame first: the main composer's textarea is hidden when it mounts, and a locator resolved before that fills / presses the hidden one
+    await expect(page.getByTestId("temp-band")).toBeVisible();
     const input = conv.getByTestId("composer-input").filter({ visible: true });
     await input.fill("今どうなってる？");
     await sendNow(page);
