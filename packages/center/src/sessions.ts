@@ -1367,7 +1367,8 @@ export function createSessionManager(opts: {
   };
   /**
    * 止まっている session を今の記録で起動した時に、モデルで断られる理由（無ければ undefined）。一覧の lastError に使う（D129）。
-   * guardModel と同じ判定を、記録の写しに pinModel をかけて行う（記録は変えない・I/O はしない。記録とカタログを見るだけ）。
+   * guardModel と同じ判定を、記録の写しに pinModel をかけて行う（記録は変えない・保存も setAgentConfig もしない）。
+   * 同期の I/O はする: 値の無い記録は定義の既定を namedAgentInfo で引き、agentId の無い記録は pickAgent で行を引く（daemon ではどちらも agents.json を同期で読む）。
    */
   const modelRefusalNow = (name: string): string | undefined => {
     const rec = saved.get(name);
@@ -1376,13 +1377,17 @@ export function createSessionManager(opts: {
     pinModel(c);
     return launchRefusal(agentOf(c.agent), c.modelId, typeof c.agentConfig?.model === "string" ? c.agentConfig.model : null) ?? undefined;
   };
-  /** 改名で起こし直す前の門（D131）。断られたら true（log に理由を残す）。guardModel と同じ判定・固定。 */
-  const refuseOnRename = (name: string): boolean => {
+  /**
+   * 改名の道で起こす前の門（D131）。断られたら true（log に理由を残す）。guardModel と同じ判定・固定。
+   * rollback: 改名に失敗して、元の名前で起こし直す時（巻き戻し。D117 と同じく、断られる記録は起動せず止まったまま）。
+   */
+  const refuseOnRename = (name: string, rollback = false): boolean => {
     try {
       guardModelRef.fn(name);
       return false;
     } catch (e) {
-      log(`改名したが、モデルで起動を断った: ${name} ${e instanceof Error ? e.message : String(e)}`);
+      const why = e instanceof Error ? e.message : String(e);
+      log(rollback ? `session 更新の巻き戻し: 元の名前の起動をモデルで断った（止まったまま）: ${name} ${why}` : `改名したが、モデルで起動を断った: ${name} ${why}`);
       return true;
     }
   };
@@ -2509,7 +2514,8 @@ export function createSessionManager(opts: {
           await undo("元の名前で起動", async () => {
             supervisor.add(toProject(oldRec), addOpts(oldRec));
             if (oldRec.sleeping === true) void notifySleep(name, true);
-            else await supervisor.start(name, resumeOpts(oldRec, liveConversationId ?? oldRec.conversationId));
+            // 元の名前で起こし直す時も、起動の前のモデルの門を通す（D117・D131）。断られたら止まったまま。理由は一覧の lastError（D129）
+            else if (!refuseOnRename(name, true)) await supervisor.start(name, resumeOpts(oldRec, liveConversationId ?? oldRec.conversationId));
           });
           throw new Error(`session を更新できない（元に戻した）: ${why}`);
         }
