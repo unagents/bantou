@@ -54,6 +54,8 @@ test("公開版が移した後・保留・未割当の data を読み書きし�
     await pm.setModel("moved", "sonnet").catch(() => {});
     const m1 = rd("sessions.json");
     const moved1 = m1.find((r) => r.name === "moved");
+    // (c) 公開版の code が実際に model を変えさせた（setSessionModel 相当）: 書かれた値が変わっている
+    assert.notEqual(moved1.agentConfig?.model ?? moved1.modelId, "opus", "(c) 公開版が model を変えた");
     // (b) 旧い会話の id を別の認証・別の種類で再開しない
     assert.notEqual(moved1.conversationId, "OLD-CONV", "(b)");
     assert.notEqual(m1.find((r) => r.name === "unassigned")?.conversationId, "OLD-CONV");
@@ -71,6 +73,16 @@ test("公開版が移した後・保留・未割当の data を読み書きし�
     assert.deepEqual(get("moved")?.unknownField, { keep: 1 });
     assert.equal(get("deferred")?.conversationId, "KEEP-DEFERRED");
     assert.equal(get("moved")?.agentConfig?.model, moved1.agentConfig?.model, "(c) agentConfig.model が正（公開版が変えた値のまま）");
+    // (c) 新しい版は agentConfig.model の値を正として読み直す。modelId と食い違っても agentConfig.model に従う
+    assert.equal(nm.list().find((x) => x.name === "moved")?.model ?? get("moved")?.agentConfig?.model, get("moved")?.agentConfig?.model, "(c) 一覧の model が agentConfig.model");
+    // (c) 一覧に無い値は古い値として保ち、別のモデルに替えない（書き戻しをまたいでも）
+    const cur = rd("sessions.json");
+    cur.find((r) => r.name === "moved").agentConfig = { model: "zz-not-in-catalog" };
+    await writeFile(join(dir, "sessions.json"), JSON.stringify(cur));
+    const nm2 = await mkMgr(createNew, []);
+    await nm2.create({ name: "zz2", path: join(dir, "zz2"), start: false }).catch(() => {});
+    assert.equal([...rd("sessions.json"), ...rd("agent-sessions.json")].find((r) => r.name === "moved")?.agentConfig?.model, "zz-not-in-catalog", "(c) 一覧に無い値を別のモデルに替えない");
+    for (const x of nm2.list()) await nm2.stop(x.name).catch(() => {});
     assert.equal(nm.unassignedReason("unassigned") !== null, true, "(a) 新しい版でも未割当は断る");
     assert.equal(newStarted.includes("unassigned"), false);
     assert.equal(get("cx")?.agent, "codex");

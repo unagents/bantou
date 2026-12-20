@@ -18,7 +18,8 @@ beforeEach(async () => {
   await mkdir(base, { recursive: true });
   dir = await mkdtemp(join(base, "send-"));
 });
-afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+const mgrs: Array<{ list(): Array<{ name: string }>; stop(n: string): Promise<unknown> }> = [];
+afterEach(async () => { for (const m of mgrs.splice(0)) for (const x of m.list()) await m.stop(x.name).catch(() => undefined); await rm(dir, { recursive: true, force: true }); });
 
 const mkA = (id: string, kind: string, createdAt: string, extra: object = {}) => ({ id, name: id, kind, createdAt, home: "own", method: null, color: "indigo", ...extra });
 const A1 = mkA("a-1", "claude", "2026-01-01T00:00:00.000Z");
@@ -44,6 +45,7 @@ async function build(opts: { agents: object[]; defaultAgentId: string; main?: ob
   const events: Array<{ reason: string; name?: string }> = [];
   const mgr = createSessionManager({ config, supervisor: fakeSupervisor(), store, agentStore, log: () => {}, waitMs: 0, conversation: { claudePath: process.execPath, prefixArgs: [FAKE_CLAUDE] }, handover: { readJournal: () => handover.readJournal(), applyDeferred: (n: string) => handover.applyDeferred(n) }, events: { publish: (e: { reason: string; name?: string }) => void events.push(e) } } as never);
   await mgr.restore();
+  mgrs.push(mgr as never);
   return { mgr, handover, events, running };
 }
 const rows = (f: string): any[] => JSON.parse(readFileSync(join(dir, f), "utf8"));
