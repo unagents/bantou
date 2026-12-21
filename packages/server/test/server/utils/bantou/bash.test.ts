@@ -1,6 +1,6 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { link, lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { toNodeListener, createApp, defineEventHandler, toWebRequest } from "h3";
 import { runBash, setBashWorkspace, type BashCaller, type BashResult } from "../../../../server/utils/bantou/bash";
@@ -17,6 +17,17 @@ const put = async (p: string, body = "x"): Promise<void> => {
   await mkdir(join(p, ".."), { recursive: true });
   await writeFile(p, body);
 };
+
+/** dir の file system が名前の大文字小文字を区別するか（Linux の ext4 などは区別する。macOS の既定の APFS は区別しない）。 */
+async function caseSensitive(dir: string): Promise<boolean> {
+  const name = `.case-probe-${Math.random().toString(36).slice(2)}`;
+  await writeFile(join(dir, name), "x");
+  try {
+    return !(await exists(join(dir, name.toUpperCase())));
+  } finally {
+    await rm(join(dir, name), { force: true });
+  }
+}
 
 const w1: BashCaller = { workerId: "w1" };
 const w2: BashCaller = { workerId: "w2" };
@@ -312,12 +323,77 @@ test("rm: .GIT / .Git/x は大文字小文字違いでも保護の文言で拒�
   assert.deepEqual(reasons(r), Array(2).fill(".git は worktree の記録（cap の origin を指す）なので消せない"));
 });
 
+test("rm: .git は名前でなく実体で守る。file system が同じ物とみなす別の名前（大文字小文字・HFS+ が無視する文字・hard link・自分の dir への symlink 経由）でも消えない", async () => {
+  await fresh();
+  const PROTECTED = ".git は worktree の記録（cap の origin を指す）なので消せない";
+  const git = join(w1dir(), ".git");
+  const orig = await lstat(git);
+  const body = await readFile(git, "utf8");
+  // hard link はどの file system でも同じ実体を別の名前で指す（名前の比べでは .git と分からない）
+  await link(git, join(w1dir(), "hard"));
+  await symlink(w1dir(), join(w1dir(), "self"));
+  // HFS+ は U+200C・U+200D・U+200E・U+FEFF などを名前の比べで無視する（.g\u200cit が .git と同じ file）。APFS・ext4 では存在しない名前
+  const paths = [".GIT", ".Git", "self/.GIT", "SELF/.git", ".g\u200cit", "\ufeff.git", ".git\u200e", "self/.g\u200dit", "hard", "self/hard", "HARD"];
+  // この file system で .git と同じ実体を指す名前（hard・self/hard は常に。大文字小文字を区別しなければ .GIT・SELF/.git・HARD も）
+  const same = await Promise.all(paths.map((p) => lstat(join(w1dir(), p)).then((s) => s.dev === orig.dev && s.ino === orig.ino, () => false)));
+  assert.ok(same[paths.indexOf("hard")] && same[paths.indexOf("self/hard")]);
+  const r = await rmPaths(w1, paths, true);
+  assert.deepEqual(r.removed, []);
+  assert.deepEqual(r.skipped.map((s) => s.path), paths);
+  paths.forEach((p, i) => {
+    const reason = r.skipped[i]!.reason;
+    if (same[i]) assert.equal(reason, PROTECTED, p);
+    else assert.ok(reason === PROTECTED || reason === "存在しない", `${p}: ${reason}`);
+  });
+  const now = await lstat(git);
+  assert.equal(now.ino, orig.ino);
+  assert.equal(await readFile(git, "utf8"), body);
+  assert.ok(await exists(join(w1dir(), "hard")));
+  // .git と別の実体（.git を指す symlink）は今まで通り消せる
+  await symlink(git, join(w1dir(), "alias"));
+  assert.deepEqual((await rmPaths(w1, ["alias"])).removed, ["alias"]);
+});
+
+test("rm: worker の dir の外の server の記録（cap の state.json・plugin-state.json・jsonl/、workspace の直下）は、名前や symlink の先の大文字小文字を替えても届かない", async () => {
+  await fresh();
+  const cap = join(ws, "cap-a");
+  await put(join(cap, "jsonl", "w1.jsonl"), "{}");
+  await put(join(cap, "plugin-state.json"), "{}");
+  await put(join(ws, "centers.json"), "{}");
+  await symlink(cap, join(w1dir(), "up"));
+  await symlink(ws, join(w1dir(), "top"));
+  // 先の大文字小文字を替えた symlink（区別しない file system では cap-a・w1 と同じ dir、区別すれば存在しない）
+  await symlink(join(ws, "CAP-A"), join(w1dir(), "upc"));
+  await symlink(join(ws, "CAP-A", "W1"), join(w1dir(), "selfc"));
+  const paths = [
+    "../STATE.JSON", "../State.Json", "UP/STATE.JSON", "up/State.Json", "up/STATE.JSON/", "Up/./state.json", "up/\u017Ftate.json",
+    "up/PLUGIN-STATE.JSON", "UP/JSONL", "up/jsonl/W1.JSONL", "upc/state.json", "upc/STATE.JSON", "upc/jsonl",
+    "top/CENTERS.JSON", "TOP/CAP-A/STATE.JSON", "selfc/.git", "selfc/.GIT", "SELFC/../state.json",
+  ];
+  const r = await rmPaths(w1, paths, true);
+  assert.deepEqual(r.removed, []);
+  assert.equal(r.skipped.length, paths.length);
+  for (const p of [join(cap, "state.json"), join(cap, "plugin-state.json"), join(cap, "jsonl", "w1.jsonl"), join(ws, "centers.json"), join(w1dir(), ".git")]) {
+    assert.ok(await exists(p), p);
+  }
+});
+
 test("rm: 範囲は <workspace>/<cap の名前>/<worker の id>/。worker の dir の state.json は server の記録ではない（作られていれば消せる）", async () => {
   await fresh();
   await put(join(w1dir(), "state.json"), "{}");
   await put(join(w1dir(), "STATE.JSON"), "{}");
+  // 大文字小文字を区別しない file system（macOS の既定の APFS など）では 2 つの名前が同じ 1 つの file を指す: 1 つ目で消え、2 つ目は存在しない
+  const sensitive = await caseSensitive(w1dir());
+  assert.equal((await readdir(w1dir())).filter((n) => n.toLowerCase() === "state.json").length, sensitive ? 2 : 1);
   const r = await rmPaths(w1, ["state.json", "STATE.JSON"]);
-  assert.deepEqual(r, { removed: ["state.json", "STATE.JSON"], skipped: [] });
+  assert.deepEqual(
+    r,
+    sensitive
+      ? { removed: ["state.json", "STATE.JSON"], skipped: [] }
+      : { removed: ["state.json"], skipped: [{ path: "STATE.JSON", reason: "存在しない" }] },
+  );
+  assert.ok(!(await exists(join(w1dir(), "state.json"))));
+  assert.ok(!(await exists(join(w1dir(), "STATE.JSON"))));
   // cap の state.json・jsonl/ は worker の dir の外（.. も symlink 経由も不可）
   await put(join(ws, "cap-a", "jsonl", "w1.jsonl"), "{}");
   await symlink(join(ws, "cap-a"), join(w1dir(), "up"));
