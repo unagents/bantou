@@ -11,7 +11,7 @@ import type { GraphqlContext } from "../src/graphql/context.js";
 import { graphqlRefusal } from "../../center-client/src/graphql-guard.ts";
 
 const tmp = (): string => mkdtempSync(join(process.cwd(), ".tmp-pca-"));
-const src = { type: "release", provider: "github", repo: "Acme/Zeta" };
+const src = { type: "https", url: "https://example.test/zeta/versions.json" };
 const exec = (settings: Record<string, unknown> = {}) => ({ modes: ["worker"], startupTimeoutMs: 30000, settingsSchemaVersion: 1, settings });
 const plugin = (id: string, source: unknown = src, settings: Record<string, unknown> = {}) => ({
   pluginId: id, enabled: true, source, pluginVersion: "1.0.0",
@@ -62,15 +62,18 @@ describe("plugin catalog admin", () => {
     const t = setup();
     try {
       await t.admin.add({ pluginId: "zeta", source: src });
-      await assert.rejects(t.admin.add({ pluginId: "zeta", source: { type: "npm", registry: "npmjs", package: "@acme/zeta" } }), /別の配布元/);
+      await assert.rejects(t.admin.add({ pluginId: "zeta", source: { type: "https", url: "https://example.test/other/versions.json" } }), /別の配布元/);
       await t.store.mutate([{ op: "upsert", plugin: plugin("zeta") }]);
-      await assert.rejects(t.admin.add({ pluginId: "zeta", source: { type: "release", provider: "github", repo: "Evil/Zeta" } }), /別の配布元/);
+      await assert.rejects(t.admin.add({ pluginId: "zeta", source: { type: "https", url: "https://evil.test/zeta/versions.json" } }), /別の配布元/);
     } finally { t.done(); }
   });
   it("任意 URL・branch・秘密値・不正な pluginId を断る", async () => {
     const t = setup();
     try {
-      await assert.rejects(t.admin.add({ pluginId: "zeta", source: { ...src, url: "https://x.example/a.tgz" } }), /URL/);
+      await assert.rejects(t.admin.add({ pluginId: "zeta", source: { type: "https", url: "http://x.example/v.json" } }), /https/);
+      await assert.rejects(t.admin.add({ pluginId: "zeta", source: { type: "https", url: "https://u:p@x.example/v.json" } }), /credentials/);
+      await assert.rejects(t.admin.add({ pluginId: "zeta", source: { type: "https", url: "https://x.example/v.json?token=abc" } }), /query/);
+      await assert.rejects(t.admin.add({ pluginId: "zeta", source: { type: "npm", package: "@a/b" } }), /https/);
       await assert.rejects(t.admin.add({ pluginId: "zeta", source: { ...src, branch: "main" } }), /branch/);
       await assert.rejects(t.admin.add({ pluginId: "Bad Id", source: src }), /pluginId/);
       await t.store.mutate([{ op: "upsert", plugin: plugin("zeta") }]);
@@ -196,7 +199,7 @@ describe("採用待ちの保存", () => {
     try {
       const a = mk(d);
       await a.add({ pluginId: "zeta", source: src });
-      await assert.rejects(() => mk(d).add({ pluginId: "zeta", source: { ...src, repo: "Acme/Other" } }), /別の配布元/);
+      await assert.rejects(() => mk(d).add({ pluginId: "zeta", source: { type: "https", url: "https://example.test/other/versions.json" } }), /別の配布元/);
       await a.remove("zeta");
       assert.equal(mk(d).list().plugins.length, 0);
     } finally { rmSync(d, { recursive: true }); }
@@ -228,7 +231,7 @@ describe("管理者の操作は現行に対して変える部分だけを当て�
   it("検知の採用の後に setExecution が古い版を書き戻さず、execution だけ変える", async () => {
     const d = tmp();
     const store = openPluginCatalogStore({ file: join(d, "c.json") });
-    const admin = createPluginCatalogAdmin({ store, distribution: { ensure() {}, status: () => undefined as never, manifestOf: () => ({ capabilities: { worker: true, interactive: true }, settings: { fields: [{ key: "level", type: "string" }] } }) as never } });
+    const admin = createPluginCatalogAdmin({ store, distribution: { ensure() {}, status: () => undefined as never, infoOf: () => ({ capabilities: { worker: true, interactive: true }, settings: { fields: [{ key: "level", type: "string" }] } }) as never } });
     const t = { store, admin, done: () => rmSync(d, { recursive: true }) };
     try {
       await t.store.mutate([{ op: "upsert", plugin: plugin("zeta") }]);
@@ -242,8 +245,8 @@ describe("管理者の操作は現行に対して変える部分だけを当て�
   it("版が変わっていて新しい版の設定スキーマに合わなければ理由つきで断る", async () => {
     const d = tmp();
     const store = openPluginCatalogStore({ file: join(d, "c.json") });
-    const manifestOf = (p: { pluginVersion: string }) => ({ capabilities: { worker: true, interactive: true }, settings: { fields: p.pluginVersion === "2.0.0" ? [] : [{ key: "level", type: "string" }] } }) as never;
-    const admin = createPluginCatalogAdmin({ store, distribution: { ensure() {}, status: () => undefined as never, manifestOf } });
+    const infoOf = (p: { pluginVersion: string }) => ({ capabilities: { worker: true, interactive: true }, settings: { fields: p.pluginVersion === "2.0.0" ? [] : [{ key: "level", type: "string" }] } }) as never;
+    const admin = createPluginCatalogAdmin({ store, distribution: { ensure() {}, status: () => undefined as never, infoOf } });
     try {
       await store.mutate([{ op: "upsert", plugin: plugin("zeta") }]);
       void store.mutate([{ op: "upsert", plugin: v2() }]);
@@ -254,7 +257,7 @@ describe("管理者の操作は現行に対して変える部分だけを当て�
   it("版が変わっていて新しい版の manifest が読めなければ検証を飛ばさず理由つきで断る", async () => {
     const d = tmp();
     const store = openPluginCatalogStore({ file: join(d, "c.json") });
-    const admin = createPluginCatalogAdmin({ store, distribution: { ensure() {}, status: () => undefined as never, manifestOf: () => null } });
+    const admin = createPluginCatalogAdmin({ store, distribution: { ensure() {}, status: () => undefined as never, infoOf: () => null } });
     try {
       await store.mutate([{ op: "upsert", plugin: plugin("zeta") }]);
       void store.mutate([{ op: "upsert", plugin: v2() }]);

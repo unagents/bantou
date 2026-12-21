@@ -58,7 +58,7 @@ export function validateExecution(input: unknown, path = "execution"): Validated
 const sortKeys = <T>(r: Record<string, T>): Record<string, T> => Object.fromEntries(Object.entries(r).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 
 /** execution の確定値が配布物 manifest の設定スキーマに従うか（未宣言のキー・型違い・modes が能力外は不可）。 */
-export function executionSettingsProblems(exec: Execution, manifest: PluginManifestV1): string[] {
+export function executionSettingsProblems(exec: Execution, manifest: Pick<PluginManifestV1, "settings" | "capabilities">): string[] {
   const p: string[] = [];
   const fields = new Map(manifest.settings.fields.map((f) => [f.key, f]));
   for (const [k, v] of Object.entries(exec.settings)) {

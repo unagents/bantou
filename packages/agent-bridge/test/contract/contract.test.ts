@@ -34,7 +34,7 @@ describe("catalog v1", () => {
     const r = validateCatalogV1(load("catalog.valid.json"));
     assert.ok(r.ok, JSON.stringify(!r.ok && r.problems));
     assert.deepEqual(r.value.plugins.map((p) => p.pluginId), ["example-agent", "zeta"]);
-    assert.equal(r.value.plugins[0]!.source.type === "npm" && r.value.plugins[0]!.source.package, "@acme/example-agent");
+    assert.equal(r.value.plugins[0]!.source.url, "https://example.test/example-agent/versions.json");
     assert.equal(r.value.plugins[1]!.artifacts[0]!.sha256, "a".repeat(64));
     const again = validateCatalogV1(r.value);
     assert.ok(again.ok);
@@ -69,23 +69,21 @@ describe("catalog v1", () => {
 });
 
 describe("source", () => {
-  test("normalization is idempotent; gitea needs host", () => {
-    for (const s of [
-      { type: "npm", registry: "github-packages", package: "@Acme/X" },
-      { type: "npm", registry: "gitea-packages", host: "Git.Example.com", package: "@a/b" },
-      { type: "release", provider: "gitea", host: "git.example.com", repo: "Acme/X", tagPrefix: "" },
-      { type: "release", provider: "github", repo: "Acme/X" },
-    ]) {
-      const r = normalizeSource(s);
-      assert.ok(r.ok, JSON.stringify(!r.ok && r.problems));
-      const r2 = normalizeSource(r.value);
-      assert.ok(r2.ok);
-      assert.deepEqual(r2.value, r.value);
-    }
-    assert.ok(!normalizeSource({ type: "npm", registry: "gitea-packages", package: "@a/b" }).ok);
-    assert.ok(!normalizeSource({ type: "npm", registry: "npmjs", host: "x.com", package: "@a/b" }).ok);
-    assert.ok(!normalizeSource({ type: "release", provider: "github", repo: "a/b", host: "https://evil" }).ok);
-    assert.ok(!normalizeSource({ type: "git", url: "https://x" }).ok);
+  test("one HTTPS version-list URL only: idempotent; no http, credentials, query, fragment, npm or release forms", () => {
+    const r = normalizeSource({ type: "https", url: "HTTPS://Example.COM/a/versions.json" });
+    assert.ok(r.ok);
+    assert.deepEqual(r.value, { type: "https", url: "https://example.com/a/versions.json" });
+    assert.deepEqual(normalizeSource(r.value), r);
+    for (const bad of [
+      { type: "https", url: "http://x.example/v.json" },
+      { type: "https", url: "https://u:p@x.example/v.json" },
+      { type: "https", url: "https://x.example/v.json?token=a" },
+      { type: "https", url: "https://x.example/v.json#f" },
+      { type: "https", url: "nope" },
+      { type: "https", url: "https://x.example/v.json", branch: "main" },
+      { type: "npm", registry: "npmjs", package: "@a/b" },
+      { type: "release", provider: "github", repo: "a/b" },
+    ]) assert.ok(!normalizeSource(bad).ok, JSON.stringify(bad));
   });
 });
 
@@ -136,7 +134,7 @@ describe("secret detection (word-based)", () => {
   test("prototype keys are not treated as forbidden entries", () => {
     const r = validateExecution({ modes: ["worker"], startupTimeoutMs: 5000, settingsSchemaVersion: 1, constructor: 1, toString: 1 } as never);
     assert.ok(!text(r).includes("function"), text(r));
-    const s = JSON.stringify(normalizeSource({ type: "npm", registry: "https://r.example", package: "p", toString: 1 } as never));
+    const s = JSON.stringify(normalizeSource({ type: "https", url: "https://r.example/v.json", toString: 1 } as never));
     assert.ok(!s.includes("function"), s);
   });
 });

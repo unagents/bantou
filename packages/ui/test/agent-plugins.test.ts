@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import * as docs from "../api/agent-plugin-docs";
 import * as client from "../../center-client/src/agent-plugins";
-import { buildSource, emptySourceForm, FORBIDDEN_TEXT, lastCheckLabel, modelsLabel, parseSettingField, settingDraft, settingFields, sourceFields, sourceLabel, stateLabel, versionLabel, type AgentPluginCatalog, type AgentPluginEntry, type AgentPluginSettingField } from "../api/agent-plugin-util";
+import { buildSource, emptySourceForm, FORBIDDEN_TEXT, lastCheckLabel, modelsLabel, parseSettingField, settingDraft, settingFields, sourceLabel, stateLabel, versionLabel, type AgentPluginCatalog, type AgentPluginEntry, type AgentPluginSettingField } from "../api/agent-plugin-util";
 import type { AgentPluginApi } from "../api/agent-plugins";
 import { createAgentPlugins } from "../composables/agentPlugins";
 
 const entry = (o: Partial<AgentPluginEntry> = {}): AgentPluginEntry => ({
-  pluginId: "p1", enabled: true, source: { type: "npm", registry: "npmjs", package: "@a/b" }, pluginVersion: "1.0.0", contractVersion: "1",
+  pluginId: "p1", enabled: true, source: { type: "https", url: "https://example.test/a/versions.json" }, pluginVersion: "1.0.0", contractVersion: "1",
   execution: { modes: ["worker"], startupTimeoutMs: 1000, settingsSchemaVersion: 1, settings: { n: 3, s: "x", b: false } }, state: "ready", lastError: null,
   models: { models: [{ id: "m1", label: "M1" }, { id: "m2", label: "M2" }], defaultModelId: "m2" },
   settingsSchema: { schemaVersion: 1, fields: [{ key: "n", type: "number", default: 1 }, { key: "s", type: "string", default: "" }, { key: "b", type: "boolean", default: false }, { key: "e", type: "enum", default: "a", values: ["a", "b"] }] },
@@ -39,7 +39,7 @@ describe("list", () => {
     const m = createAgentPlugins(fake().api);
     await m.load();
     assert.deepEqual(m.plugins.value.map((p) => p.pluginId), ["p1", "p2"]);
-    assert.equal(sourceLabel(m.plugins.value[0]!.source), "npmjs: @a/b");
+    assert.equal(sourceLabel(m.plugins.value[0]!.source), "https://example.test/a/versions.json");
     assert.equal(versionLabel(m.plugins.value[0]!), "1.0.0");
     assert.equal(versionLabel(m.plugins.value[1]!), "未採用");
     assert.equal(versionLabel({ pluginVersion: null, state: "preparing" }), "準備中");
@@ -57,7 +57,7 @@ describe("operations", () => {
   test("each calls the api and takes the answer", async () => {
     const { api, calls } = fake();
     const m = createAgentPlugins(api);
-    const src = { type: "npm", registry: "npmjs", package: "@a/b" } as const;
+    const src = { type: "https", url: "https://example.test/a/versions.json" } as const;
     assert.ok(await m.add("p1", src));
     assert.ok(await m.setEnabled("p1", false));
     assert.equal(m.plugins.value[0]!.enabled, false);
@@ -69,7 +69,7 @@ describe("operations", () => {
   });
   test("an API refusal is shown as its reason, and the screen stays writable", async () => {
     const m = createAgentPlugins(fake({ add: async () => { throw new Error("OPERATION_FAILED: package not found"); } }).api);
-    assert.equal(await m.add("p", { type: "npm", registry: "npmjs", package: "@a/b" }), false);
+    assert.equal(await m.add("p", { type: "https", url: "https://example.test/a/versions.json" }), false);
     assert.equal(m.opError.value, "package not found");
     assert.equal(m.readOnly.value, false);
   });
@@ -100,23 +100,11 @@ describe("permission, judged in advance", () => {
 });
 
 describe("add form", () => {
-  test("each kind shows only its fields", () => {
-    assert.deepEqual(sourceFields("npmjs"), { host: false, package: true, repo: false, tagPrefix: false });
-    assert.equal(sourceFields("gitea-packages").host, true);
-    assert.deepEqual(sourceFields("github-release"), { host: false, package: false, repo: true, tagPrefix: true });
-    assert.equal(sourceFields("gitea-release").host, true);
+  test("one HTTPS version-list URL, public and private alike", () => {
+    assert.deepEqual(buildSource({ url: " https://example.test/a/versions.json " }), { source: { type: "https", url: "https://example.test/a/versions.json" } });
   });
-  test("builds the contract's source; hidden fields are dropped", () => {
-    const f = { ...emptySourceForm(), host: "ignored", package: " @a/b ", repo: "x/y" };
-    assert.deepEqual(buildSource(f), { source: { type: "npm", registry: "npmjs", package: "@a/b" } });
-    assert.deepEqual(buildSource({ ...f, kind: "gitea-packages", host: "g.example" }), { source: { type: "npm", registry: "gitea-packages", host: "g.example", package: "@a/b" } });
-    assert.deepEqual(buildSource({ ...f, kind: "github-release", tagPrefix: "" }), { source: { type: "release", provider: "github", repo: "x/y", tagPrefix: "" } });
-    assert.deepEqual(buildSource({ ...f, kind: "gitea-release", host: "g.example" }), { source: { type: "release", provider: "gitea", host: "g.example", repo: "x/y", tagPrefix: "v" } });
-  });
-  test("malformed input is refused before sending", () => {
-    assert.ok("error" in buildSource({ ...emptySourceForm(), package: "plain" }));
-    assert.ok("error" in buildSource({ ...emptySourceForm(), kind: "gitea-release", repo: "x/y" }));
-    assert.ok("error" in buildSource({ ...emptySourceForm(), kind: "github-release", repo: "https://x/y" }));
+  test("malformed input and anything that could carry a secret is refused before sending", () => {
+    for (const url of ["", "plain", "http://x.example/v.json", "https://u:p@x.example/v.json", "https://x.example/v.json?token=a", "https://x.example/v.json#f"]) assert.ok("error" in buildSource({ url }), url);
   });
 });
 

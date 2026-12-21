@@ -8,7 +8,7 @@ import { openPluginCatalogStore } from "../src/plugin-catalog-store.ts";
 import { OFFICIAL_PLUGIN_DECLARATIONS } from "../src/official-plugin-declarations.ts";
 
 const decl = (id: string, version = "1.0.0") => ({
-  pluginId: id, enabled: true, source: { type: "release", provider: "github", repo: "Acme/Zeta" }, pluginVersion: version,
+  pluginId: id, enabled: true, source: { type: "https", url: "https://example.test/zeta/versions.json" }, pluginVersion: version,
   artifacts: [{ target: "linux-x64-gnu", artifactId: "a.tgz", sha256: "a".repeat(64) }], contractVersion: "1.0.0",
   execution: { modes: ["worker"], startupTimeoutMs: 30000, settingsSchemaVersion: 1, settings: {} },
 }) as any;

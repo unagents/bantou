@@ -44,7 +44,7 @@ export interface PluginCatalogAdmin {
 export function createPluginCatalogAdmin(o: {
   store: PluginCatalogStore; statuses?: () => PluginInstallStatus[]; adopt?: PluginAdopter;
   /** Center 自身の版別キャッシュの準備（採用後に非同期で始める）と、manifest の読み出し。 */
-  distribution?: Pick<CenterPluginDistribution, "ensure" | "status" | "manifestOf">;
+  distribution?: Pick<CenterPluginDistribution, "ensure" | "status" | "infoOf">;
   /** 採用待ちを保存する file（カタログとは別。revision に入れず、Server へ送らない）。無ければメモリだけ。 */
   pendingFile?: string;
   /** 失敗した採用の再試行の最初の待ち（ms。倍々で retryMaxMs まで）。pendingFile がある時だけ再試行する。 */
@@ -109,7 +109,7 @@ export function createPluginCatalogAdmin(o: {
       const u = us.get(p.pluginId);
       const s = st.get(p.pluginId);
       const d = o.distribution?.status(p);
-      const m = o.distribution?.manifestOf(p) ?? null;
+      const m = o.distribution?.infoOf(p) ?? null;
       const base = { pluginId: p.pluginId, enabled: p.enabled, source: p.source, pluginVersion: p.pluginVersion, contractVersion: p.contractVersion, execution: p.execution, models: m?.models ?? null, settingsSchema: m?.settings ?? null, lastCheckAt: u?.lastCheckAt ?? null, updateError: u?.lastError ?? null };
       if (s) return { ...base, state: s.state, lastError: s.lastError };
       if (d) return { ...base, state: d.state, lastError: d.error };
@@ -206,7 +206,7 @@ export function createPluginCatalogAdmin(o: {
         const c = cur.plugins.find((x) => x.pluginId === pid);
         if (!c) throw new PluginCatalogError(`未登録の pluginId: ${pid}`);
         if (c.pluginVersion !== read.pluginVersion) { // 読んでいる間に新しい版が採用された: 新しい版の設定スキーマで検証し直す
-          const m = o.distribution?.manifestOf(c);
+          const m = o.distribution?.infoOf(c);
           if (!m) throw new PluginCatalogError(`版が ${read.pluginVersion} から ${c.pluginVersion} に変わったが、新しい版の manifest が読めず設定を検証できない`);
           const probs = executionSettingsProblems(v.value, m);
           if (probs.length) throw new PluginCatalogError(`版が ${read.pluginVersion} から ${c.pluginVersion} に変わり、新しい版の設定に合わない: ${probs.join("; ")}`);

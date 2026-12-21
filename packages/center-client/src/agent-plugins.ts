@@ -2,10 +2,8 @@
 // the screens own how they are shown. Writes need a desktop-kind key at the Center (otherwise FORBIDDEN); reads are open like the settings.
 
 export type AgentPluginState = "ready" | "preparing" | "not-installed" | "failed";
-/** The source as the contract normalizes it: an npm form (npmjs / github-packages / gitea-packages) or a repo Release (github / gitea). No URL, no branch. */
-export type AgentPluginSource =
-  | { type: "npm"; registry: "npmjs" | "github-packages" | "gitea-packages"; host?: string; package: string }
-  | { type: "release"; provider: "github" | "gitea"; host?: string; repo: string; tagPrefix?: "v" | "" };
+/** The source: one HTTPS version-list URL (public and private alike; no secrets). */
+export type AgentPluginSource = { type: "https"; url: string };
 export interface AgentPluginExecution {
   modes: ("interactive" | "worker")[];
   startupTimeoutMs: number;

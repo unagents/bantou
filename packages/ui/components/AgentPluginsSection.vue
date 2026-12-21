@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { agentPluginApi } from "../api/agent-plugins";
-import { buildSource, emptySourceForm, FORBIDDEN_TEXT, lastCheckLabel, modelsLabel, parseSettingField, settingDraft, settingFields, SOURCE_KINDS, sourceFields, sourceLabel, stateLabel, versionLabel, type AgentPluginEntry } from "../api/agent-plugin-util";
+import { buildSource, emptySourceForm, FORBIDDEN_TEXT, lastCheckLabel, modelsLabel, parseSettingField, settingDraft, settingFields, sourceLabel, stateLabel, versionLabel, type AgentPluginEntry } from "../api/agent-plugin-util";
 import { createAgentPlugins } from "../composables/agentPlugins";
 
 /** エージェントプラグイン管理 (external-plugin-catalog §3): list, add, enable / disable, remove, run settings. Apart from the agents section. */
@@ -13,7 +13,6 @@ watch(() => props.active, (a) => a && void m.load(), { immediate: true });
 const newId = ref("");
 const form = reactive(emptySourceForm());
 const formError = ref<string | null>(null);
-const shown = computed(() => sourceFields(form.kind));
 async function add() {
   const r = buildSource(form);
   if ("error" in r) return void (formError.value = r.error);
@@ -110,17 +109,8 @@ async function saveSettings(e: AgentPluginEntry) {
     <form v-if="!readOnly" class="border-cork-border flex flex-col gap-2 border-t pt-3 text-xs" data-testid="agent-plugin-add" @submit.prevent="add">
       <span class="font-medium">追加</span>
       <UInput v-model="newId" size="xs" placeholder="pluginId" data-testid="agent-plugin-add-id" />
-      <select v-model="form.kind" class="border-cork-border rounded border px-2 py-1" data-testid="agent-plugin-add-kind">
-        <option v-for="k in SOURCE_KINDS" :key="k.value" :value="k.value">{{ k.label }}</option>
-      </select>
-      <UInput v-if="shown.host" v-model="form.host" size="xs" placeholder="host（例: gitea.example.com）" data-testid="agent-plugin-add-host" />
-      <UInput v-if="shown.package" v-model="form.package" size="xs" placeholder="@scope/package" data-testid="agent-plugin-add-package" />
-      <UInput v-if="shown.repo" v-model="form.repo" size="xs" placeholder="owner/repo" data-testid="agent-plugin-add-repo" />
-      <select v-if="shown.tagPrefix" v-model="form.tagPrefix" class="border-cork-border rounded border px-2 py-1" data-testid="agent-plugin-add-tagprefix">
-        <option value="v">tag は v 付き（v1.2.3）</option>
-        <option value="">tag は版のまま（1.2.3）</option>
-      </select>
-      <p class="text-cork-muted">認証は各 host の読み取り設定で行います（ここには token を入れません）。</p>
+      <UInput v-model="form.url" size="xs" placeholder="https://…/versions.json（版一覧の URL）" data-testid="agent-plugin-add-url" />
+      <p class="text-cork-muted">公開・非公開とも同じ HTTPS の版一覧 URL を入れます。認証はホスト側の読み取り設定で行い、ここには token を入れません。</p>
       <p v-if="formError" class="text-cork-danger-text" data-testid="agent-plugin-add-error">{{ formError }}</p>
       <UButton type="submit" size="xs" :disabled="busy" class="self-start" data-testid="agent-plugin-add-submit">追加</UButton>
     </form>

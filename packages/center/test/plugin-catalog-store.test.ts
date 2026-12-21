@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { openPluginCatalogStore, PluginCatalogError, type CatalogChangedEvent } from "../src/plugin-catalog-store.ts";
 
 const plugin = (id: string, over: Record<string, unknown> = {}, settings: Record<string, unknown> = {}) => ({
-  pluginId: id, enabled: true, source: { type: "release", provider: "github", repo: "Acme/Zeta" }, pluginVersion: "1.0.0",
+  pluginId: id, enabled: true, source: { type: "https", url: "https://example.test/zeta/versions.json" }, pluginVersion: "1.0.0",
   artifacts: [{ target: "linux-x64-gnu", artifactId: "a.tgz", sha256: "a".repeat(64) }], contractVersion: "1.0.0",
   execution: { modes: ["worker"], startupTimeoutMs: 30000, settingsSchemaVersion: 1, settings }, ...over,
 });

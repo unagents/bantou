@@ -9,6 +9,7 @@ import { bootstrapPluginCatalog, type PluginCatalogHandle } from "./plugin-catal
 import { createPluginCatalogAdmin } from "./plugin-catalog-admin.js";
 import { startPluginUpdater, type PluginUpdater } from "./plugin-catalog-update.js";
 import { createCenterPluginDistribution, type CenterPluginDistribution } from "./plugin-catalog-distribution.js";
+import { kurocoNotAccepted } from "./kuroco-port.js";
 import { OFFICIAL_PLUGIN_DECLARATIONS } from "./official-plugin-declarations.js";
 import { catalogFor, selectionSourceOf } from "./agent-catalogs.js";
 import { settingsHasToken } from "./agent-home-switch.js";
@@ -251,7 +252,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   let pluginDistribution: CenterPluginDistribution | null = null;
   let pluginUpdater: PluginUpdater | null = null;
   try {
-    pluginDistribution = createCenterPluginDistribution({ cacheRoot: join(stateDir, "agent-plugin-cache"), tmpRoot: join(stateDir, "agent-plugin-tmp"), log });
+    pluginDistribution = createCenterPluginDistribution({ kuroco: kurocoNotAccepted, log });
     pluginCatalog = bootstrapPluginCatalog({ file: join(stateDir, "agent-plugin-catalog.json"), declarations: OFFICIAL_PLUGIN_DECLARATIONS, prepare: (p) => pluginDistribution!.prepare(p), log });
     for (const p of pluginCatalog.store?.snapshot().plugins ?? []) if (p.enabled && !OFFICIAL_PLUGIN_DECLARATIONS.some((d) => d.pluginId === p.pluginId)) pluginDistribution.ensure(p);
     // 新しい安定版の定期の検知と採用（起動は待たない。公式も追加も enabled の全項目）
