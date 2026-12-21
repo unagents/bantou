@@ -1,6 +1,6 @@
 import { getPlatform, getTransport } from "~/tauri";
 import { graphql, targetKey } from "./graphql";
-import { dropNulls, M_RESTART_SESSION, M_SET_SESSION_MODEL, M_SET_SESSION_MODEL_OLD, M_START_SESSION_LOGIN, M_SUBMIT_SESSION_LOGIN_CODE, M_SUBMIT_SESSION_LOGIN_CODE_KIND, M_UPDATE_CENTER_SETTINGS, M_CHECK_CENTER_UPDATE, M_START_CENTER_UPDATE, Q_CENTER_SETTINGS, Q_CENTER_UPDATE, Q_RC_STATUS, Q_REMOTES, Q_REMOTES_SERVERS, Q_SERVER_MAX_PARALLEL, M_SET_SERVER_MAX_PARALLEL, Q_NAMED_AGENTS, M_CREATE_NAMED_AGENT, M_UPDATE_NAMED_AGENT, M_DELETE_NAMED_AGENT, Q_AGENT_DELETE_ESTIMATE, M_DELETE_NAMED_AGENT_HANDOVER, M_CHECK_AGENT_EXECUTABLE, M_SUBMIT_AGENT_CREDENTIAL, S_NAMED_AGENT_CHANGED, S_NAMED_AGENT_CHANGED_112, S_NAMED_AGENT_CHANGED_111, NAMED_AGENT_FIELDS_112, Q_AGENT_MODELS, M_SET_DEFAULT_AGENT, namedAgentDocs, NAMED_AGENT_FIELDS_LEGACY, NAMED_AGENT_FIELDS_111, NAMED_AGENT_FIELDS, Q_AGENT_LOGIN_ATTEMPT, M_START_AGENT_LOGIN, M_SUBMIT_AGENT_LOGIN_CODE, M_CANCEL_AGENT_LOGIN, M_CHECK_AGENT_LOGIN, toRc, toServer } from "./graphql-docs";
+import { dropNulls, M_RESTART_SESSION, M_SET_SESSION_MODEL, M_SET_SESSION_MODEL_OLD, M_START_SESSION_LOGIN, M_SUBMIT_SESSION_LOGIN_CODE, M_SUBMIT_SESSION_LOGIN_CODE_KIND, M_UPDATE_CENTER_SETTINGS, M_CHECK_CENTER_UPDATE, M_REPORT_DESKTOP_UPDATED, M_START_CENTER_UPDATE, Q_CENTER_SETTINGS, Q_CENTER_UPDATE, Q_RC_STATUS, Q_REMOTES, Q_REMOTES_SERVERS, Q_SERVER_MAX_PARALLEL, M_SET_SERVER_MAX_PARALLEL, Q_NAMED_AGENTS, M_CREATE_NAMED_AGENT, M_UPDATE_NAMED_AGENT, M_DELETE_NAMED_AGENT, Q_AGENT_DELETE_ESTIMATE, M_DELETE_NAMED_AGENT_HANDOVER, M_CHECK_AGENT_EXECUTABLE, M_SUBMIT_AGENT_CREDENTIAL, S_NAMED_AGENT_CHANGED, S_NAMED_AGENT_CHANGED_112, S_NAMED_AGENT_CHANGED_111, NAMED_AGENT_FIELDS_112, Q_AGENT_MODELS, M_SET_DEFAULT_AGENT, namedAgentDocs, NAMED_AGENT_FIELDS_LEGACY, NAMED_AGENT_FIELDS_111, NAMED_AGENT_FIELDS, Q_AGENT_LOGIN_ATTEMPT, M_START_AGENT_LOGIN, M_SUBMIT_AGENT_LOGIN_CODE, M_CANCEL_AGENT_LOGIN, M_CHECK_AGENT_LOGIN, toRc, toServer } from "./graphql-docs";
 import { M_SET_SESSION_MODEL_INTERRUPT } from "./graphql-docs";
 import { M_SET_SESSION_AGENT } from "./graphql-docs";
 import { compatFor, resetNamedAgentCompat, withCompat, withLoginFields, CREDENTIAL_UNSUPPORTED, type CompatState, type NamedAgentLogin, type NamedAgentLoginFields, type AgentCredentialResult } from "./named-agents-compat";
@@ -163,6 +163,11 @@ export async function remoteList(): Promise<CenterRemoteRecord[]> {
 /** The center's update state (`centerUpdate`). Throws a validation error from a center without the update feature (see `isCenterUpdateUnsupported`). */
 export async function centerUpdateGet(): Promise<CenterUpdate> {
   return (await graphql.request<{ centerUpdate: CenterUpdate }>(Q_CENTER_UPDATE)).centerUpdate;
+}
+
+/** Tell the center this app was updated and restarted (`reportDesktopUpdated`). A center without it rejects (the caller ignores it). */
+export async function centerReportDesktopUpdated(appVersion: string, previousVersion: string | null): Promise<void> {
+  await graphql.request(M_REPORT_DESKTOP_UPDATED, { appVersion, previousVersion });
 }
 
 /** Ask the center to look for a newer version (`checkCenterUpdate`). Only when the user pressed the button. */
