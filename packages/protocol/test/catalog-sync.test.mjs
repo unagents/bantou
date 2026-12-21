@@ -186,3 +186,12 @@ test("catalog-response: snapshot / delta は schemaVersion が必須。対応外
   assert.deepEqual(now.checkCatalogResponse({ registeredCenter: C }, C, "q1", snap), { ok: true, action: "replace" });
   assert.deepEqual(now.checkCatalogResponse(ctx, "other", "q2", { ...delta, schemaVersion: 2 }), { ok: false, reason: "other-peer" }, "送り手の検査が先");
 });
+
+test("entry: target の libc は os が linux の時だけ（darwin・win32 は断り、linux の glibc・musl・省略は受ける）", () => {
+  const e = fx("entry");
+  const art = (target) => ({ ...e, artifacts: [{ target, artifactId: "a.tar.gz", sha256: "a".repeat(64) }] });
+  for (const os of ["darwin", "win32"]) for (const libc of ["glibc", "musl"]) assert.equal(now.isCatalogEntry(art({ os, cpu: "x64", libc })), false, `${os}+${libc}`);
+  assert.equal(now.isCatalogEntry(art({ os: "darwin", cpu: "arm64" })), true, "darwin で libc 省略は受ける");
+  assert.equal(now.isCatalogEntry(art({ os: "win32", cpu: "x64" })), true, "win32 で libc 省略は受ける");
+  for (const libc of ["glibc", "musl", undefined]) assert.equal(now.isCatalogEntry(art({ os: "linux", cpu: "x64", libc })), true, `linux+${libc}`);
+});
