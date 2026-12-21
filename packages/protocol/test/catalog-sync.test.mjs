@@ -67,8 +67,8 @@ test("entry: artifactId（版一覧の archive 文字列）: 欠け・空・長�
 test("entry: artifactId の絶対は https:// で始まり、解析でき、host があり、userinfo が無い物だけ（// 始まりは断る）", () => {
   const e = fx("entry");
   const withId = (artifactId) => ({ ...e, artifacts: [{ ...e.artifacts[0], artifactId }, e.artifacts[1]] });
-  for (const id of ["//example.com/a.tar.gz", "//example.com", "https://", "https://[bad", "https://h:99999/a", "https://u@example.com/a", "https://u:p@example.com/a", "HTTPS://example.com/a", "ftp://example.com/a"]) assert.equal(now.isCatalogEntry(withId(id)), false, id);
-  for (const id of ["https://example.com/a.tar.gz", "https://example.com:8443/a.tar.gz", "a@b/c.tar.gz", "dl/@scope/a.tar.gz"]) assert.equal(now.isCatalogEntry(withId(id)), true, id);
+  for (const id of ["//example.com/a.tar.gz", "//example.com", "https://", "https://[bad", "https://h:99999/a", "https://u@example.com/a", "https://u:p@example.com/a", "https://@h/a", "https://h\\@x/a", "HTTPS://example.com/a", "ftp://example.com/a"]) assert.equal(now.isCatalogEntry(withId(id)), false, id);
+  for (const id of ["https://example.com/a.tar.gz", "https://example.com:8443/a.tar.gz", "https://h/a@b", "a@b/c.tar.gz", "dl/@scope/a.tar.gz"]) assert.equal(now.isCatalogEntry(withId(id)), true, id);
 });
 
 test("entry: settings の値が秘密らしい（sk-… など Center の SECRET_VALUE_RE）なら断る", () => {

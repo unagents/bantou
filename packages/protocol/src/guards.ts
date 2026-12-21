@@ -486,6 +486,7 @@ const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 function isArtifactId(v: unknown): v is string {
   if (typeof v !== "string" || v.length < 1 || v.length > 2048 || /[\s\u0000-\u001f\u007f-\u009f?#]/u.test(v)) return false;
   if (v.startsWith("//")) return false;
+  if (/^https:\/\/[^/]*@/.test(v)) return false; // userinfo in the original string (new URL reads an empty userinfo and "\\" differently)
   if (!/^[a-z][a-z0-9+.-]*:/i.test(v)) return true; // relative (an @ inside is fine)
   if (!v.startsWith("https://")) return false;
   try {
