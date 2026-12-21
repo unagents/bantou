@@ -131,6 +131,12 @@ export interface Stack {
   conversationPush(session: string, body: Record<string, unknown>): void;
   /** session -> page size; set to make conversationPage serve older pages (before / hasOlder) */
   conversationPaged: Record<string, number>;
+  /** #92: what the latest page (`conversationPage` without `before`) does for a session: "hold" = no answer until `conversationPageRelease`, "fail" = HTTP 502. Unset = answered at once. */
+  conversationPageMode: Record<string, "hold" | "fail">;
+  /** #92: answer the held latest-page requests of a session with the conversation as it is now (returns how many were held). */
+  conversationPageRelease(session: string): number;
+  /** #92: how many latest-page requests came for a session. */
+  conversationPageCalls(session: string): number;
   /** UI7: `conversation` subscriptions the backend holds open for `session`. */
   conversationStreams(session: string): number;
   /** The center goes away: every open subscription is cut hard and `/graphql` is cut at once, until `centerUp`. */
@@ -263,6 +269,9 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
   const conversations: Stack["conversations"] = {};
   const conversationPendingAsks: Stack["conversationPendingAsks"] = {};
   const conversationPaged: Record<string, number> = {};
+  const conversationPageMode: Stack["conversationPageMode"] = {};
+  const conversationPageCount = new Map<string, number>();
+  const conversationPageHeld: { session: string; answer: () => unknown }[] = [];
   const conversationSubs = new Map<string, ServerResponse[]>();
   const sendMessageRequests: Stack["sendMessageRequests"] = [];
   const interruptRequests: string[] = [];
@@ -488,6 +497,12 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     }
     if (/conversationPage\(/.test(q)) {
       const session = String(v.session);
+      // #92: the latest page (no `before`) can be failed or held by the test
+      const latest = v.before === undefined || v.before === null;
+      if (latest) conversationPageCount.set(session, (conversationPageCount.get(session) ?? 0) + 1);
+      if (latest && conversationPageMode[session] === "fail") return res.writeHead(502, { "content-type": "text/plain" }).end("bad gateway"), true;
+      const answer = () => {
+      if (res.destroyed || res.writableEnded) return true;
       const list = conversations[session] ?? [];
       // paged (older reads) only when the test sets conversationPaged[session] = page size; otherwise the whole list as before
       const size = conversationPaged[session];
@@ -496,6 +511,9 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
       const page = size ? upto.slice(-size) : upto;
       const hasOlder = size ? upto.length > page.length : false;
       return json({ conversationPage: { events: page.map((e) => eventOf(session, e)), oldestSeq: page[0]?.seq ?? 0, headSeq: list.at(-1)?.seq ?? 0, epoch, hasOlder, truncatedBefore: false, partial: [] } }), true;
+      };
+      if (latest && conversationPageMode[session] === "hold") return conversationPageHeld.push({ session, answer }), true;
+      return answer();
     }
     if (/pendingAsks\(/.test(q)) return json({ pendingAsks: (conversationPendingAsks[String(v.session)] ?? []).map((a) => { const { askId, ...data } = a; return { askId, data }; }) }), true;
     if (/interrupt\(/.test(q) && /mutation/.test(q)) {
@@ -878,6 +896,14 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     conversationPendingAsks,
     conversationPush,
     conversationPaged,
+    conversationPageMode,
+    conversationPageCalls: (session) => conversationPageCount.get(session) ?? 0,
+    conversationPageRelease: (session) => {
+      const mine = conversationPageHeld.filter((h) => h.session === session);
+      for (const h of mine) conversationPageHeld.splice(conversationPageHeld.indexOf(h), 1);
+      for (const h of mine) h.answer();
+      return mine.length;
+    },
     conversationStreams: (session) => (conversationSubs.get(session) ?? []).length,
     centerDown: () => {
       centerIsDown = true;
