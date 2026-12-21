@@ -1762,15 +1762,15 @@ export function createSessionManager(opts: {
    * 止めた claude の古い登録が broker から消えるのを待つ（上限つき。消えなくても先へ進む）。
    * supervisor.stop は wrapper の exit だけを待ち、孫の messenger MCP が登録を外すのは待たない。
    */
-  const standInOf = (n: string): boolean => (opts.isStandIn ?? ((x: string) => agentAvailability(agentOf(saved.get(x)?.agent)).capabilities?.messenger === "stand-in"))(n);
+  const standInOf = (n: string, as?: SavedSession): boolean => (opts.isStandIn ?? ((x: string) => agentAvailability(agentOf((as ?? saved.get(x))?.agent)).capabilities?.messenger === "stand-in"))(n);
   /** 止める直前の未読の引き取り。身代わりが常に受ける session（codex 等）は引き取らない（身代わりが受けた物は身代わりの側で預かる。2 度渡さない）。投げない。 */
-  const takeUnreadOf = async (name: string, to: string, ctx?: unknown): Promise<unknown[]> => (standInOf(name) ? [] : ((await opts.takeUnread?.(name, to, ctx).catch(() => [])) ?? []));
+  const takeUnreadOf = async (name: string, to: string, ctx?: unknown, as?: SavedSession): Promise<unknown[]> => (standInOf(name, as) ? [] : ((await opts.takeUnread?.(name, to, ctx).catch(() => [])) ?? []));
   /** taken を渡すと、古い登録が残っている間も見る度に未読を引き取って（to 宛てに）足す（古い登録が受けた物を登録と一緒に消さない）。 */
-  const waitPeerGone = async (name: string, take?: { to: string; taken: unknown[]; ctx?: unknown }): Promise<void> => {
+  const waitPeerGone = async (name: string, take?: { to: string; taken: unknown[]; ctx?: unknown; as?: SavedSession }): Promise<void> => {
     const present = opts.peerPresent;
     if (!present) return;
     // 身代わりが常に登録されている session（messenger = stand-in）は、古い登録が消えても身代わりの登録が在り続ける。待っても必ず時間切れになるので待たない
-    if (standInOf(name)) return;
+    if (standInOf(name, take?.as)) return;
     const deadline = Date.now() + peerGoneTimeoutMs;
     for (;;) {
       const left = deadline - Date.now();
@@ -1781,7 +1781,7 @@ export function createSessionManager(opts: {
         clearTimeout(t);
       }
       if (r === false) return;
-      if (r === true && take) take.taken.push(...(await takeUnreadOf(name, take.to, take.ctx)));
+      if (r === true && take) take.taken.push(...(await takeUnreadOf(name, take.to, take.ctx, take.as)));
       if (r === null) return; // 調べられない（broker に繋がらない等）。待っても分からないので先へ進む
       if (r === "timeout" || Date.now() >= deadline) {
         log(`止めた claude の古い登録が broker から消えない（${peerGoneTimeoutMs} ms 待った）。そのまま進む: ${name}`);
@@ -3003,12 +3003,27 @@ export function createSessionManager(opts: {
         const running = convSup ? rec.sleeping !== true && (convSup.state === "starting" || convSup.state === "ready" || convSup.state === "busy") : rec.sleeping !== true && supervisor.status(name).state !== "stopped" && supervisor.status(name).state !== "error";
         if (kindChange && o.acknowledgeNewConversation !== true) throw new Error(`${fromKind} から ${toKind} に替えると会話は新しく始まる。確認が要る（acknowledgeNewConversation）`);
         if (running) {
-          if (kindChange) throw new Error("動いている session の種類は替えられない。先にスリープさせてから替える");
+          // D141: 種類替えは眠りを経ず、代替の引継ぎを起動の指示で渡して新しいエージェントで起こし直す（引継ぎを作れなければ替えない）
+          if (kindChange && !opts.fallbackHandoff) throw new Error("動いている session の種類は替えられない。先にスリープさせてから替える");
           const why = o.refusal(name);
           if (why) throw new Error(why);
         }
         const prev: SavedSession = { ...rec };
         const next: SavedSession = { ...rec };
+        let swapRun: StartupRun | undefined;
+        // 巻き戻しで元の会話を指すための、その時点で分かっている会話の id（種類替えでは live の id を next に入れないので、ここで控える）
+        let knownConversationId: string | undefined;
+        if (running && kindChange && opts.fallbackHandoff) {
+          try {
+            // 会話の id が未着だと代替の本文が空になるので、先に待つ
+            knownConversationId = await awaitConversationId(name, rec.agent);
+            next.sleepHandoff = await opts.fallbackHandoff(name, "動いている session の種類替え");
+          } catch (e) {
+            throw new Error(`代替の引継ぎを作れないので替えない: ${e instanceof Error ? e.message : String(e)}`);
+          }
+          // 引継ぎの指示（起動の最初の発言）を作れなければ替えない（指示なしで起こすと waking が残り、以後替えも眠りも跳ねる）
+          if (!opts.wakeStartup) throw new Error("引継ぎの指示を作れないので替えない（この center は起動の指示を渡せない）");
+        }
         next.agentId = agentId;
         if (next.unassignedBy) { if (next.unassignedBy.wasSleeping !== true) delete next.sleeping; delete next.unassignedBy; }
         // 種類を替える止まっている・眠っている session: 会話の文章は渡らないので、引継ぎ（agent が書いた物が在ればそれ、無ければ center の代替）を用意してから替える。
@@ -3052,8 +3067,11 @@ export function createSessionManager(opts: {
           delete next.conversationId;
         }
         // 動いている session は今の会話の id を控えて resume する（会話は続く）
-        const liveConversationId = running ? await awaitConversationId(name, rec.agent) : undefined;
+        const liveConversationId = running && !(kindChange && next.sleepHandoff) ? await awaitConversationId(name, rec.agent) : undefined;
         if (liveConversationId) next.conversationId = liveConversationId;
+        // 動いている session の種類替え: waking を最初の保存に載せる（引継ぎの取り出しの前に center が落ちても、restore が「渡る前に終わった」と見て同じ引継ぎで起こし直す）
+        const wakingSwap = running && kindChange && !!opts.fallbackHandoff && !!next.sleepHandoff;
+        if (wakingSwap) next.waking = true;
         replaceSaved(name, next);
         try {
           await persist();
@@ -3083,9 +3101,30 @@ export function createSessionManager(opts: {
           log(`session の agent を入れ替えた（起こさない）: ${name} ${label}`);
           return { info: cur(), restarted: false, changed: true };
         }
+        // 動いている session の種類替え: 引継ぎの指示は、断る筋（モデルの門・保存の失敗）を全部通った後に作る（断った時に端末へ区切りを積まない・引継ぎを取り出さない）
+        if (wakingSwap && next.sleepHandoff) {
+          const handoffRef = next.sleepHandoff;
+          try {
+            const made = await opts.wakeStartup!(name, handoffRef);
+            const wakeNo = (wakeNos.get(name) ?? 0) + 1;
+            wakeNos.set(name, wakeNo);
+            swapRun = {
+              prompt: made.prompt,
+              settle: async (outcome) => {
+                await made.settle(outcome);
+                if (outcome === "failed") await undelivered(name, wakeNo);
+              },
+            };
+          } catch (e) {
+            replaceSaved(name, prev);
+            await persist().catch((pe) => log(`入れ替えの取り消しを保存できない: ${name} ${(pe as Error).message}`));
+            throw new Error(`引継ぎの指示を作れないので替えない: ${e instanceof Error ? e.message : String(e)}`);
+          }
+        }
         // 動いている session: 止めて、新しい実行 file・置き場で元の会話を resume する
         stopping(name, true);
-        const taken = await takeUnreadOf(name, name);
+        // 止める claude の登録が持つ未読は、替える前の種類で引き取る（新しい種類が身代わりでも、止める側の未読は身代わりに無い）
+        const taken = await takeUnreadOf(name, name, undefined, prev);
         try {
           await supervisor.remove(name);
         } catch (e) {
@@ -3098,12 +3137,12 @@ export function createSessionManager(opts: {
         void opts.deliverKept?.(name, taken);
         // 止めた claude の登録が broker から消えてから起こす（上限つき。restartFresh と同じ）。待つ間に古い登録が受けた物も引き取る
         const late: unknown[] = [];
-        await waitPeerGone(name, { to: name, taken: late });
+        await waitPeerGone(name, { to: name, taken: late, as: prev });
         if (late.length > 0) void opts.deliverKept?.(name, late);
         supervisor.add(toProject(next), addOpts(next));
         let st: RcStatus;
         try {
-          st = await startGuarded(name, resumeOpts(next));
+          st = kindChange && next.sleepHandoff ? await startWith(name, {}, swapRun) : await startGuarded(name, resumeOpts(next));
           // 入れ替えた agent が引けない・実行 file を使えない時は start が error の状態で返る（起こさない）。元に戻す
           if (st.state === "error" && st.lastError) throw new Error(st.lastError);
         } catch (e) {
@@ -3112,7 +3151,7 @@ export function createSessionManager(opts: {
           await persist().catch((pe) => log(`入れ替えの取り消しを保存できない: ${name} ${(pe as Error).message}`));
           await supervisor.remove(name).catch(() => {});
           supervisor.add(toProject(prev), addOpts(prev));
-          await startGuarded(name, resumeOpts(prev, liveConversationId ?? prev.conversationId)).catch((re) => log(`元の agent での起動も失敗: ${name} ${(re as Error).message}`));
+          await startGuarded(name, resumeOpts(prev, liveConversationId ?? knownConversationId ?? prev.conversationId)).catch((re) => log(`元の agent での起動も失敗: ${name} ${(re as Error).message}`));
           stopping(name, false);
           throw new Error(`入れ替えた agent で起動できない（元に戻した）: ${(e as Error).message}`);
         }

@@ -27,3 +27,13 @@ test("the confirmation says the text is not carried over and a handoff is handed
   assert.ok(KIND_CHANGE_CONFIRM.includes("会話の文章は引き継がれず"));
   assert.ok(KIND_CHANGE_CONFIRM.includes("引継ぎは渡る"));
 });
+
+test("D141: a running session's kind change confirms with the re-launch and the stop of work", async () => {
+  const { RUNNING_KIND_CHANGE_CONFIRM, isRunningKindChangeRefusal, runningKindChangeRefusalText } = await import("../composables/namedAgents");
+  assert.ok(RUNNING_KIND_CHANGE_CONFIRM.includes("今の会話を引き継いで、新しいエージェントで起動し直す"));
+  assert.ok(RUNNING_KIND_CHANGE_CONFIRM.includes("作業中ならその作業は止まる"));
+  // an older center's refusal is recognised, and shown as the former text
+  assert.equal(isRunningKindChangeRefusal("動いている session の種類は替えられない。先にスリープさせてから替える"), true);
+  assert.equal(isRunningKindChangeRefusal("作業中は入れ替えられない"), false);
+  assert.ok(runningKindChangeRefusalText("Claude", "Codex").includes("先に session をスリープさせてから替えられる"));
+});

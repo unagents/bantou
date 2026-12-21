@@ -105,13 +105,13 @@ test.describe("session agent (W44)", () => {
     expect(await withMock(page, (m) => m.setAgentRequests)).toEqual([{ name: "s2", agentId: "codex", acknowledgeNewConversation: true }]);
   });
 
-  test("(d) a running session cannot change kind: the reason, and save stays off", async ({ page }) => {
+  test("(d) a running session may change kind: the note, and save is on (D141)", async ({ page }) => {
     await setup(page, { name: "s3" });
     const f = await openSettings(page, "s3");
     await f.getByTestId("settings-agent-pick").click();
     await f.page().getByRole("option", { name: "codex（Codex）" }).click();
-    await expect(f.getByTestId("settings-agent-blocked")).toContainText("先に session をスリープさせてから替えられる");
-    await expect(f.getByTestId("settings-agent-save")).toBeDisabled();
+    await expect(f.getByTestId("settings-agent-note")).toContainText("新しいエージェントで起動し直す");
+    await expect(f.getByTestId("settings-agent-save")).toBeEnabled();
   });
 
   test("(e) the center's refusal is shown at the field", async ({ page }) => {

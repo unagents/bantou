@@ -45,12 +45,13 @@ export function sessionAgentTests(phone: boolean) {
     expect(ops(stack)).toEqual([{ name: "alpha", agentId: "a2", acknowledgeNewConversation: null }]);
   });
 
-  test("session agent: a kind change asks first (acknowledgeNewConversation only then); a running session cannot", async ({ page, stack }) => {
+  test("session agent: a kind change asks first (acknowledgeNewConversation only then); a running session too", async ({ page, stack }) => {
     let f = await open(page, stack, phone);
     await f.getByTestId("settings-agent-pick").click();
     await f.page().getByRole("option", { name: "codex（Codex）" }).click();
-    await expect(f.getByTestId("settings-agent-blocked")).toContainText("先に session をスリープさせてから替えられる");
-    await expect(f.getByTestId("settings-agent-save")).toBeDisabled();
+    // D141: a running session may change kind too (asked first; the work in progress stops)
+    await expect(f.getByTestId("settings-agent-note")).toContainText("新しいエージェントで起動し直す");
+    await expect(f.getByTestId("settings-agent-save")).toBeEnabled();
     // stopped, not asleep: opening (selecting) a sleeping session wakes it (useSessionBoard), which makes it running again.
     f = await open(page, stack, phone, { state: "stopped" });
     await f.getByTestId("settings-agent-pick").click();

@@ -121,3 +121,16 @@ export function handoffNoteOf(row: { sleeping?: boolean | null; state?: string |
 
 /** 確認の帯の文（種類替え）。会話は新しく始まるが、引継ぎは渡る。 */
 export const KIND_CHANGE_CONFIRM = "会話の文章は引き継がれず、新しい会話で始まる（引継ぎは渡る）。替える？";
+
+/** 確認の帯の文（動いている session の種類替え、D141）。今の会話を引き継いで新しいエージェントで起動し直す。作業中ならその作業は止まる。 */
+export const RUNNING_KIND_CHANGE_CONFIRM = "今の会話を引き継いで、新しいエージェントで起動し直す（作業中ならその作業は止まる）。替える？";
+
+/** 旧い Center が動いている session の種類替えを断る文か（その時は画面が今までの断りの文を出す）。 */
+export function isRunningKindChangeRefusal(message: string): boolean {
+  return message.includes("動いている session の種類は替えられない");
+}
+
+/** 動いている session の種類替えを旧い Center が断った時の画面の文。 */
+export function runningKindChangeRefusalText(from: string, to: string): string {
+  return `種類が替わる（${from} → ${to}）入れ替えは、先に session をスリープさせてから替えられる（この center は動いている session の種類替えに対応していない）`;
+}
