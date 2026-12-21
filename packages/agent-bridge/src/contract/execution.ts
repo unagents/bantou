@@ -1,5 +1,5 @@
 /** 型付き execution。秘密値・任意のシェル・env・任意の実行パスは載せない。browser でも読める。 */
-import { type Problems, type Validated, SECRET_KEY_RE, SECRET_VALUE_RE, done, obj, rejectUnknown } from "./common.ts";
+import { type Problems, type Validated, isSecretKey, SECRET_VALUE_RE, done, obj, rejectUnknown } from "./common.ts";
 import { type PluginManifestV1, type SettingValue, SETTINGS_SCHEMA_VERSION, settingValueProblem } from "./manifest-v1.ts";
 
 export const EXECUTION_MODES = ["interactive", "worker"] as const;
@@ -26,8 +26,8 @@ export function validateExecution(input: unknown, path = "execution"): Validated
   const p: Problems = [];
   const o = obj(input, path, p);
   if (!o) return done(null as never, p);
-  for (const k of Object.keys(o)) if (DANGEROUS[k]) p.push(`${path}.${k}: ${DANGEROUS[k]}`);
-  rejectUnknown(Object.fromEntries(Object.entries(o).filter(([k]) => !DANGEROUS[k])), ["modes", "startupTimeoutMs", "settingsSchemaVersion", "settings"], path, p);
+  for (const k of Object.keys(o)) if (Object.hasOwn(DANGEROUS, k)) p.push(`${path}.${k}: ${DANGEROUS[k]}`);
+  rejectUnknown(Object.fromEntries(Object.entries(o).filter(([k]) => !Object.hasOwn(DANGEROUS, k))), ["modes", "startupTimeoutMs", "settingsSchemaVersion", "settings"], path, p);
 
   const modes: ExecutionMode[] = [];
   if (!Array.isArray(o.modes) || o.modes.length === 0) p.push(`${path}.modes: must be a non-empty array`);
@@ -46,7 +46,7 @@ export function validateExecution(input: unknown, path = "execution"): Validated
   if (o.settings !== undefined) {
     const so = obj(o.settings, `${path}.settings`, p);
     if (so) for (const [k, v] of Object.entries(so)) {
-      if (SECRET_KEY_RE.test(k)) p.push(`${path}.settings.${k}: secret-like names are not allowed`);
+      if (isSecretKey(k)) p.push(`${path}.settings.${k}: secret-like names are not allowed`);
       else if (typeof v === "string" && SECRET_VALUE_RE.test(v)) p.push(`${path}.settings.${k}: value looks like a secret`);
       else if (typeof v !== "string" && typeof v !== "number" && typeof v !== "boolean") p.push(`${path}.settings.${k}: must be string, number or boolean`);
       else settings[k] = v;

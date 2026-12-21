@@ -40,10 +40,10 @@ export function normalizeSource(input: unknown): Validated<PluginSource> {
   const p: Problems = [];
   const o = obj(input, "source", p);
   if (!o) return done(null as never, p);
-  for (const k of Object.keys(o)) if (FORBIDDEN[k]) p.push(`source.${k}: ${FORBIDDEN[k]}`);
+  for (const k of Object.keys(o)) if (Object.hasOwn(FORBIDDEN, k)) p.push(`source.${k}: ${FORBIDDEN[k]}`);
   let out: PluginSource | null = null;
   if (o.type === "npm") {
-    rejectUnknown(Object.fromEntries(Object.entries(o).filter(([k]) => !FORBIDDEN[k])), ["type", "registry", "host", "package"], "source", p);
+    rejectUnknown(Object.fromEntries(Object.entries(o).filter(([k]) => !Object.hasOwn(FORBIDDEN, k))), ["type", "registry", "host", "package"], "source", p);
     const registry = (NPM_REGISTRIES as readonly string[]).includes(o.registry as string) ? (o.registry as NpmRegistry) : (p.push("source.registry: must be npmjs, github-packages or gitea-packages"), null);
     const pkg = typeof o.package === "string" ? o.package.trim().toLowerCase() : "";
     if (!SCOPED_PKG_RE.test(pkg)) p.push("source.package: must be an explicit scoped package (@scope/name)");
@@ -52,7 +52,7 @@ export function normalizeSource(input: unknown): Validated<PluginSource> {
       out = { type: "npm", registry, ...(h ? { host: h } : {}), package: pkg };
     }
   } else if (o.type === "release") {
-    rejectUnknown(Object.fromEntries(Object.entries(o).filter(([k]) => !FORBIDDEN[k])), ["type", "provider", "host", "repo", "tagPrefix"], "source", p);
+    rejectUnknown(Object.fromEntries(Object.entries(o).filter(([k]) => !Object.hasOwn(FORBIDDEN, k))), ["type", "provider", "host", "repo", "tagPrefix"], "source", p);
     const provider = (RELEASE_PROVIDERS as readonly string[]).includes(o.provider as string) ? (o.provider as ReleaseProvider) : (p.push("source.provider: must be github or gitea"), null);
     const repo = typeof o.repo === "string" ? o.repo.trim() : "";
     if (!REPO_RE.test(repo)) p.push("source.repo: must be owner/name");

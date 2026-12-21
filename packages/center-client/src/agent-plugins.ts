@@ -22,14 +22,25 @@ export interface AgentPluginEntry {
   execution: AgentPluginExecution | null;
   state: AgentPluginState;
   lastError: string | null;
+  /** The adopted version's manifest models (the manifest is the source of truth). null before adoption. */
+  models: AgentPluginModels | null;
+  /** The adopted version's manifest settings schema. null before adoption. */
+  settingsSchema: AgentPluginSettingsSchema | null;
+  /** Last time a newer version was looked for (epoch ms). null if never / not adopted. */
+  lastCheckAt: number | null;
+  /** Why a newer version was not adopted (the current one is kept). null if none. */
+  updateError: string | null;
 }
+export interface AgentPluginModels { models: { id: string; label: string }[]; defaultModelId: string }
+export interface AgentPluginSettingField { key: string; type: "string" | "number" | "boolean" | "enum"; default: string | number | boolean; values?: string[] }
+export interface AgentPluginSettingsSchema { schemaVersion: number; fields: AgentPluginSettingField[] }
 export interface AgentPluginCatalog {
   catalogId: string;
   revision: number;
   plugins: AgentPluginEntry[];
 }
 
-const FIELDS = "catalogId revision plugins { pluginId enabled source pluginVersion contractVersion execution state lastError }";
+const FIELDS = "catalogId revision plugins { pluginId enabled source pluginVersion contractVersion execution state lastError models settingsSchema lastCheckAt updateError }";
 
 export const AGENT_PLUGIN_CATALOG_QUERY = `query AgentPluginCatalog { agentPluginCatalog { ${FIELDS} } }`;
 export const ADD_AGENT_PLUGIN_MUTATION = `mutation AddAgentPlugin($pluginId: String!, $source: JSON!) { addAgentPlugin(pluginId: $pluginId, source: $source) { ${FIELDS} } }`;

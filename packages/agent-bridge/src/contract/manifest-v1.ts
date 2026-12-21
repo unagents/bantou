@@ -1,5 +1,5 @@
 /** 配布物 manifest V1（`manifestVersion: 1`）。browser でも読める。runtime/manifest.ts とは独立。 */
-import { type Problems, type Validated, bool, canonicalJson, done, isObj, obj, pluginId, rejectUnknown, semver, SECRET_KEY_RE, str, targetIdField } from "./common.ts";
+import { type Problems, type Validated, bool, canonicalJson, done, isObj, obj, pluginId, rejectUnknown, semver, isSecretKey, str, targetIdField } from "./common.ts";
 
 export const PLUGIN_MANIFEST_VERSION = 1 as const;
 export const ENTRYPOINT_KINDS = ["node-module", "native-addon", "cli-adapter"] as const;
@@ -70,7 +70,7 @@ export function validateSettingsSchema(v: unknown, path: string, p: Problems): P
     if (!f) return;
     rejectUnknown(f, ["key", "type", "default", "values"], fp, p);
     const key = typeof f.key === "string" && SETTING_KEY_RE.test(f.key) ? f.key : (p.push(`${fp}.key: invalid key`), "");
-    if (key && SECRET_KEY_RE.test(key)) p.push(`${fp}.key: secret-like setting names are not allowed`);
+    if (key && isSecretKey(key)) p.push(`${fp}.key: secret-like setting names are not allowed`);
     if (key && seen.has(key)) p.push(`${fp}.key: duplicate key ${key}`);
     seen.add(key);
     const type = (SETTING_TYPES as readonly string[]).includes(f.type as string) ? (f.type as SettingType) : (p.push(`${fp}.type: unknown setting type`), null);
