@@ -115,12 +115,12 @@ describe("secret detection (word-based)", () => {
   const exec = (settings: Record<string, unknown>) => validateExecution({ modes: ["worker"], startupTimeoutMs: 5000, settingsSchemaVersion: 1, settings });
   const text = (r: ReturnType<typeof validateExecution>) => JSON.stringify(!r.ok && r.problems);
   test("secret-like keys are rejected", () => {
-    for (const k of ["apiKey", "api_key", "api-key", "accessToken", "authToken", "password", "passwd", "clientSecret", "secret", "credentials", "privateKey", "accessTokens", "apiTokens", "apiKeys", "passwords", "secrets", "privateKeys", "api_keys"]) {
+    for (const k of ["apiKey", "api_key", "api-key", "accessToken", "authToken", "password", "passwd", "clientSecret", "secret", "credentials", "privateKey", "accessTokens", "apiTokens", "apiKeys", "passwords", "secrets", "privateKeys", "api_keys", "accessKey", "access_key", "access-key", "accessKeys", "access_keys", "privatekey", "private_key", "awsAccessKey"]) {
       assert.ok(text(exec({ [k]: "x" })).includes("secret-like names"), k);
     }
   });
   test("ordinary keys are not rejected as secrets", () => {
-    for (const k of ["maxTokens", "maxOutputTokens", "contextTokens", "tokenCount", "tokenLimit", "author", "authorName", "tokenizer", "authority", "keyboardLayout"]) {
+    for (const k of ["maxTokens", "maxOutputTokens", "contextTokens", "tokenCount", "tokenLimit", "author", "authorName", "tokenizer", "authority", "keyboardLayout", "accessLevel", "accessible", "keyName"]) {
       assert.ok(!text(exec({ [k]: "x" })).includes("secret-like"), k);
     }
   });

@@ -1,0 +1,66 @@
+#!/usr/bin/env node
+(async () => {
+const ok = (t) => ({ type: "result", subtype: "success", is_error: false, session_id: "sid", result: t });
+const bad = { type: "result", subtype: "success", is_error: true, session_id: "sid", result: "API Error: 529 Overloaded" };
+const gone = { type: "result", subtype: "error_during_execution", is_error: true, session_id: "sid", errors: ["No conversation found with session ID: x"] };
+const init = { type: "system", subtype: "init", session_id: "sid" };
+const text = { type: "assistant", session_id: "sid", message: { id: "m2", role: "assistant", content: [{ type: "text", text: "続き" }] } };
+const w = (v) => new Promise((r) => process.stdout.write(JSON.stringify(v) + "\n", r));
+const hang = () => setInterval(() => {}, 1000);
+const sig = () => { process.kill(process.pid, "SIGTERM"); hang(); };
+// 裏の仕事の行（実物の形。fixtures/conversation/real-background-bash・real-resume-moved-to-background・real-subagent-background）
+const sys = (subtype, more) => ({ type: "system", subtype, session_id: "sid", ...more });
+const list = (...ids) => sys("background_tasks_changed", { tasks: ids.map((task_id) => ({ task_id, task_type: "local_bash", description: "d" })) });
+const start = (id, bg, type = "local_bash") => sys("task_started", { task_id: id, tool_use_id: "tu-" + id, task_type: type, is_backgrounded: bg, description: "d" });
+const ends = (id, status = "completed") => [sys("task_updated", { task_id: id, patch: { status } }), sys("task_notification", { task_id: id, tool_use_id: "tu-" + id, status, summary: "s" })];
+const all = async (...lines) => { for (const l of lines.flat()) await w(l); };
+const FIRST = { // 途中の答えまで。どれも裏の仕事が 1 つ残る
+  bash: () => all(init, list("k1"), start("k1", true), ok("途中の答え")),
+  moved: () => all(init, start("k1", false), list("k1"), sys("task_updated", { task_id: "k1", patch: { is_backgrounded: true } }), ok("途中の答え")),
+  agent: () => all(init, list("k1"), start("k1", true, "local_agent"), ok("途中の答え"), sys("task_progress", { task_id: "k1", description: "d" })),
+  listOnly: () => all(init, list("k1"), ok("途中の答え")), // 始まりの知らせが無く、一覧にだけ在る
+};
+const UNTIL = { // 途中の答えの後、どこまで進むか
+  wait: async () => {},
+  ended: () => all(ends("k1"), list()),
+  failed: () => all(ends("k1", "failed"), list()),
+  updatedOnly: () => all(sys("task_updated", { task_id: "k1", patch: { status: "completed" } }), list()), // 終わりの知らせ（task_notification）が来ない
+  next: () => all(ends("k1"), list(), init),
+  final: () => all(ends("k1"), list(), init, text, ok("最後の答え")),
+  inTurn: () => all(init, text, ends("k1"), list(), ok("最後の答え")), // 次の turn の中で終わる
+  lost: () => all(init, text, ok("最後の答え")), // 終わりの知らせが来ないまま、次の turn が終わる
+};
+const END = { hang: async () => {}, exit0: async () => process.exit(0), exit1: async () => process.exit(1), signal: async () => sig() };
+const steps = {
+  "fg ok exit1": async () => { await all(init, start("k1", false), ends("k1"), ok("答え")); process.exit(1); }, // 前の仕事は turn の中で終わっている
+  // 最後の答えの後に、次の turn ではない別の行が来る
+  "late updated exit0": async () => { await all(init, start("k1", false), ends("k1"), ok("答え"), sys("task_updated", { task_id: "k1", patch: { status: "completed" } })); process.exit(0); },
+  "late progress exit0": async () => { await all(init, ok("答え"), sys("task_progress", { task_id: "k9", description: "d" })); process.exit(0); },
+  "late sub exit0": async () => { await all(init, ok("答え"), { ...text, parent_tool_use_id: "tu-k9" }); process.exit(0); },
+  "late sub exit1": async () => { await all(init, ok("答え"), { ...text, parent_tool_use_id: "tu-k9" }); process.exit(1); },
+  "late turn exit0": async () => { await all(init, ok("途中の答え"), init, text); process.exit(0); },
+  "bad with task hang": async () => { hang(); await all(init, list("k1"), start("k1", true), bad); },
+  "bad with task exit1": async () => { await all(init, list("k1"), start("k1", true), bad); process.exit(1); },
+  "ok": async () => { await w(ok("答え")); },
+  "ok exit1": async () => { await w(ok("答え")); process.exit(1); },
+  "ok hang": async () => { hang(); await w(ok("答え")); },
+  "ok signal": async () => { await w(ok("答え")); sig(); },
+  "ok bad": async () => { await w(ok("途中の答え")); await w(bad); },
+  "ok bad exit1": async () => { await w(ok("途中の答え")); await w(bad); process.exit(1); },
+  "ok ok": async () => { await w(ok("途中の答え")); await w(init); await w(text); await w(ok("最後の答え")); },
+  "ok turn hang": async () => { hang(); await w(ok("途中の答え")); await w(init); await w(text); },
+  "ok turn crash": async () => { await w(ok("途中の答え")); await w(init); process.stderr.write("boom", () => process.exit(1)); },
+  "ok other": async () => { await w(ok("答え")); await w({ type: "system", subtype: "x" }); },
+  "bad ok": async () => { await w(bad); await w(init); await w(ok("最後の答え")); },
+  "bad exit1": async () => { await w(bad); process.exit(1); },
+  "bad hang": async () => { hang(); await w(bad); },
+  "bad signal": async () => { await w(bad); sig(); },
+  "gone exit1": async () => { await w(gone); process.exit(1); },
+  "gone hang": async () => { hang(); await w(gone); },
+  "none hang": async () => { hang(); await w(init); },
+  "none exit1": async () => { process.stderr.write("boom", () => process.exit(1)); },
+};
+const asked = process.env.PARITY_STEPS;
+if (steps[asked]) steps[asked]();
+else { const [first, until, end] = asked.split(" "); if (end === "hang") hang(); await FIRST[first](); await UNTIL[until](); await END[end](); }
+})();

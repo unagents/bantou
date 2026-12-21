@@ -102,7 +102,7 @@ export function str(v: unknown, path: string, p: Problems, max = 200): string {
   return v;
 }
 
-const SECRET_WORDS = new Set(["secret", "secrets", "password", "passwords", "passwd", "passphrase", "passphrases", "credential", "credentials", "auth", "authorization", "apikey", "apikeys", "privatekey", "privatekeys"]);
+const SECRET_WORDS = new Set(["secret", "secrets", "password", "passwords", "passwd", "passphrase", "passphrases", "credential", "credentials", "auth", "authorization", "apikey", "apikeys", "privatekey", "privatekeys", "accesskey", "accesskeys"]);
 /** token が数・上限の意味になる直前の語。 */
 const COUNT_WORDS = new Set(["max", "min", "num", "count", "limit", "budget", "input", "output", "context", "reserved"]);
 /** 秘密らしい名前か。camelCase・snake_case・kebab-case の語に分けて語単位で見る（部分一致にしない）。 */
@@ -111,7 +111,7 @@ export function isSecretKey(key: string): boolean {
   for (let i = 0; i < words.length; i++) {
     const w = words[i];
     if (SECRET_WORDS.has(w)) return true;
-    if ((w === "api" || w === "private") && (words[i + 1] === "key" || words[i + 1] === "keys")) return true;
+    if ((w === "api" || w === "private" || w === "access") && (words[i + 1] === "key" || words[i + 1] === "keys")) return true;
     if ((w === "token" || w === "tokens") && i === words.length - 1 && !COUNT_WORDS.has(words[i - 1] ?? "")) return true;
   }
   return false;
