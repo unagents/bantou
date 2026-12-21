@@ -4,7 +4,7 @@ import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { gzipSync } from "node:zlib";
-import { type Http, evaluateCandidate, listVersions, noCredentials, selectNewerStable } from "../../src/distribution/index.ts";
+import { type Http, evaluateCandidate, releaseAssetPlan, listVersions, noCredentials, selectNewerStable } from "../../src/distribution/index.ts";
 
 const ROOT = join(import.meta.dirname, ".tmp-release-test");
 rmSync(ROOT, { recursive: true, force: true });
@@ -119,9 +119,9 @@ for (const [name, kind, src, tagOf] of [["GitHub", "github", GH, (v: string) => 
       const lin = pack("1.1.0", { targets: ["linux-x64-gnu"] }), mac = pack("1.1.0", { targets: ["darwin-arm64"] });
       const r = R("1.1.0", { assets: { "demo-1.1.0.tgz": pack("1.1.0"), "demo-1.1.0-linux-x64-gnu.tgz": lin, "demo-1.1.0-darwin-arm64.tgz": mac } });
       const d = await evaluateCandidate(src, "1.1.0", opts(api(kind, [r])));
-      assert.deepEqual(d.artifacts, [
-        { target: "linux-x64-gnu", artifactId: "demo-1.1.0-linux-x64-gnu.tgz", sha256: sha(lin) },
+      assert.deepEqual(d.artifacts, [ // target 名の順（asset の順に依らない）
         { target: "darwin-arm64", artifactId: "demo-1.1.0-darwin-arm64.tgz", sha256: sha(mac) },
+        { target: "linux-x64-gnu", artifactId: "demo-1.1.0-linux-x64-gnu.tgz", sha256: sha(lin) },
       ]);
       await assert.rejects(evaluateCandidate(src, "1.1.0", { ...opts(api(kind, [r])), requireTarget: "win32-x64" }), /no pack for target/);
       assert.deepEqual(leftovers(), []);
@@ -141,6 +141,26 @@ for (const [name, kind, src, tagOf] of [["GitHub", "github", GH, (v: string) => 
       await assert.rejects(evaluateCandidate(src, "1.3.0", opts(api(kind, rels, log))), (e: { code?: string }) => e.code === "no-artifact");
       await assert.rejects(evaluateCandidate(src, "1.3.0", { ...opts(api(kind, rels, log)), pluginId: undefined }), /pluginId is required/);
       assert.ok(!log.some((l) => /zipball|tarball/.test(l)));
+    });
+    test("per-target packs must agree on every target-independent manifest part", async () => {
+      const lin = pack("1.1.0", { targets: ["linux-x64-gnu"] });
+      for (const over of [{ models: { models: [{ id: "m2", label: "M2" }], defaultModelId: "m2" } }, { capabilities: { interactive: false, worker: true, resume: false, interrupt: false, approval: false, usage: false } }]) {
+        const r = R("1.1.0", { assets: { "demo-1.1.0-linux-x64-gnu.tgz": lin, "demo-1.1.0-darwin-arm64.tgz": pack("1.1.0", { targets: ["darwin-arm64"], ...over }) } });
+        await assert.rejects(evaluateCandidate(src, "1.1.0", opts(api(kind, [r]))), /differs from the other packs/);
+      }
+    });
+    test("per-target draft does not depend on the asset order", async () => {
+      const lin = pack("1.1.0", { targets: ["linux-x64-gnu"] }), mac = pack("1.1.0", { targets: ["darwin-arm64"] });
+      const a = R("1.1.0", { assets: { "demo-1.1.0-linux-x64-gnu.tgz": lin, "demo-1.1.0-darwin-arm64.tgz": mac } });
+      const b = R("1.1.0", { assets: { "demo-1.1.0-darwin-arm64.tgz": mac, "demo-1.1.0-linux-x64-gnu.tgz": lin } });
+      assert.deepEqual(await evaluateCandidate(src, "1.1.0", opts(api(kind, [a]))), await evaluateCandidate(src, "1.1.0", opts(api(kind, [b]))));
+    });
+    test("page limit cut-off is recorded in skipped", async () => {
+      const rels = ["1.0.0", "1.1.0", "1.2.0"].map((v) => R(v));
+      const lim = await listVersions(src, { ...opts(api(kind, rels, [], 1)), maxPages: 2 });
+      assert.ok(lim.skipped.some((x) => x.version === "*" && /打ち切った/.test(x.reason)));
+      const all = await listVersions(src, { ...opts(api(kind, rels, [], 1)), maxPages: 10 });
+      assert.ok(!all.skipped.some((x) => /打ち切った/.test(x.reason)));
     });
     test("selectNewerStable: picks the newest valid one, skipping failing versions", async () => {
       const rels = [
@@ -164,3 +184,9 @@ for (const [name, kind, src, tagOf] of [["GitHub", "github", GH, (v: string) => 
     });
   });
 }
+
+test("releaseAssetPlan: only a valid target id counts as a per-target asset", () => {
+  assert.deepEqual(releaseAssetPlan("demo", "1.1.0", ["demo-1.1.0-rc1.tgz", "demo-1.1.0.tgz"]), { kind: "single", name: "demo-1.1.0.tgz" });
+  assert.equal(releaseAssetPlan("demo", "1.1.0", ["demo-1.1.0-rc1.tgz"]), null);
+  assert.deepEqual(releaseAssetPlan("demo", "1.1.0", ["demo-1.1.0-linux-x64-gnu.tgz", "demo-1.1.0-linux-x64.tgz"]), { kind: "per-target", assets: [{ name: "demo-1.1.0-linux-x64-gnu.tgz", target: "linux-x64-gnu" }] });
+});

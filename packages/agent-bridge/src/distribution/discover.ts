@@ -6,9 +6,8 @@
 import { createHash } from "node:crypto";
 import { readdirSync } from "node:fs";
 import { lstat, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SUPPORTED_CONTRACT_VERSION, isCompatibleContract, isObj, isStableVersion, parseSemVer, targetId } from "../contract/common.ts";
+import { SUPPORTED_CONTRACT_VERSION, isCompatibleContract, isObj, isStableVersion, isTargetId, parseSemVer, targetId } from "../contract/common.ts";
 import { type PluginManifestV1, validateManifestV1 } from "../contract/manifest-v1.ts";
 import { type CatalogArtifact } from "../contract/catalog-v1.ts";
 import { type NpmSource, type PluginSource, type ReleaseSource, normalizeSource } from "../contract/source.ts";
@@ -34,7 +33,11 @@ const defaultList = (dir: string): string[] => { try { return readdirSync(dir); 
 export function hostTarget(env: HostEnv = {}): string {
   const platform = env.platform ?? process.platform;
   const arch = env.arch ?? process.arch;
-  if (platform !== "linux") return targetId(platform, arch);
+  if (platform !== "linux") {
+    const id = targetId(platform, arch);
+    if (!isTargetId(id)) throw new DistributionError("source-invalid", `unsupported host target ${id}`);
+    return id;
+  }
   const report = "report" in env ? env.report : (process as unknown as { report?: HostEnv["report"] }).report;
   let glibc = false;
   if (report && typeof report.getReport === "function") {
@@ -57,9 +60,11 @@ export function hostTarget(env: HostEnv = {}): string {
 export type SkippedVersion = { version: string; reason: string };
 export type VersionListing = { /** 安定版のみ、新しい順。 */ versions: string[]; skipped: SkippedVersion[] };
 
+/** 数字の文字列（先頭 0 なし）の比較。桁数 → 辞書順（Number の精度に依らない）。 */
+const cmpNum = (a: string, b: string): number => (a.length !== b.length ? a.length - b.length : a < b ? -1 : a > b ? 1 : 0);
 const cmp = (a: string, b: string): number => {
-  const x = parseSemVer(a)!, y = parseSemVer(b)!;
-  return x.major - y.major || x.minor - y.minor || x.patch - y.patch;
+  const x = a.split(/[-+]/)[0]!.split("."), y = b.split(/[-+]/)[0]!.split(".");
+  return cmpNum(x[0]!, y[0]!) || cmpNum(x[1]!, y[1]!) || cmpNum(x[2]!, y[2]!);
 };
 /** 安定版どうしの比較（a が新しければ正）。 */
 export const compareStable = cmp;
@@ -125,7 +130,7 @@ export function releaseAssetPlan(pluginId: string, version: string, names: strin
   const per = [...new Set(names)].flatMap((n) => {
     if (!n.startsWith(pre) || !n.endsWith(".tgz")) return [];
     const target = n.slice(pre.length, -4);
-    return /^[a-z0-9]+(-[a-z0-9]+)*$/.test(target) ? [{ name: n, target }] : [];
+    return isTargetId(target) ? [{ name: n, target }] : [];
   });
   if (per.length > 0) return { kind: "per-target", assets: per };
   return names.includes(single) ? { kind: "single", name: single } : null;
@@ -135,6 +140,7 @@ async function listRelease(s: ReleaseSource, o: AcquireOptions & { pluginId?: st
   const { g, base } = releaseGetter(s, o);
   const maxPages = o.maxPages ?? MAX_RELEASE_PAGES;
   const ok = new Set<string>(), skipped: SkippedVersion[] = [];
+  let exhausted = false;
   for (let page = 1; page <= maxPages; page++) {
     const q = s.provider === "github" ? `per_page=${RELEASE_PAGE_SIZE}&page=${page}` : `limit=${RELEASE_PAGE_SIZE}&page=${page}`;
     const items = await jsonArray(g, new URL(`repos/${s.repo}/releases?${q}`, base).href);
@@ -149,8 +155,9 @@ async function listRelease(s: ReleaseSource, o: AcquireOptions & { pluginId?: st
       if (o.pluginId !== undefined && releaseAssetPlan(o.pluginId, ver, assetNames(rel)) === null) { skipped.push({ version: ver, reason: "no versioned pack asset for the plugin" }); continue; }
       ok.add(ver);
     }
-    if (items.length === 0) break; // 実際の page size は server の上限で小さくなり得るので、空の page まで辿る
+    if (items.length === 0) { exhausted = true; break; } // 実際の page size は server の上限で小さくなり得るので、空の page まで辿る
   }
+  if (!exhausted) skipped.push({ version: "*", reason: `上限（${maxPages} ページ）で打ち切った。これより先の releases は見ていない` });
   return { versions: [...ok].sort((a, b) => cmp(b, a)), skipped };
 }
 
@@ -158,8 +165,8 @@ async function listRelease(s: ReleaseSource, o: AcquireOptions & { pluginId?: st
 
 export type DiscoverOptions = AcquireOptions & {
   tarLimits?: TarLimits;
-  /** 一時 dir を作る親（既定は os.tmpdir()）。 */
-  tmpRoot?: string;
+  /** 一時 dir を作る親。必須（呼び手が自分の置き場の中を渡す。os.tmpdir() は使わない）。 */
+  tmpRoot: string;
   /** 期待する pluginId。指定があれば manifest と一致を要求する。 */
   pluginId?: string;
   /** 互換の基準（既定 SUPPORTED_CONTRACT_VERSION）。 */
@@ -184,7 +191,7 @@ const bad = (m: string) => new DistributionError("manifest-invalid", m);
 /** pack の bytes を一時 dir に展開し、manifest・契約・entrypoint を検証して manifest を返す。一時 dir は必ず消す。 */
 async function verifyPack(bytes: Uint8Array, version: string, o: DiscoverOptions, where: string): Promise<PluginManifestV1> {
   const files = parseTgz(bytes, o.tarLimits ?? DEFAULT_TAR_LIMITS);
-  const tmp = await mkdtemp(join(o.tmpRoot ?? tmpdir(), "bantou-discover-"));
+  const tmp = await mkdtemp(join(o.tmpRoot, "bantou-discover-"));
   try {
     const dir = join(tmp, "pack");
     try { await writeFiles(dir, files); }
@@ -207,6 +214,15 @@ async function verifyPack(bytes: Uint8Array, version: string, o: DiscoverOptions
   }
 }
 
+const canon = (v: unknown): string =>
+  Array.isArray(v) ? `[${v.map(canon).join(",")}]`
+  : isObj(v) ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canon(v[k])}`).join(",")}}`
+  : JSON.stringify(v) ?? "null";
+/** 対象に依存しない manifest の部分（対象ごとの pack どうしで一致を要求する）。 */
+const sharedPart = (m: PluginManifestV1) => ({
+  pluginId: m.pluginId, version: m.version, contractVersion: m.contractVersion, entrypoint: m.entrypoint, capabilities: m.capabilities, models: m.models, settings: m.settings,
+});
+
 const draftOf = (m: PluginManifestV1, artifacts: CatalogArtifact[]): CatalogDraft => ({
   pluginId: m.pluginId, pluginVersion: m.version, contractVersion: m.contractVersion, artifacts, models: m.models, settings: m.settings, manifest: m,
 });
@@ -220,6 +236,7 @@ export async function evaluateCandidate(source: PluginSource, version: string, o
   const s = normalizeSource(source);
   if (!s.ok) throw new DistributionError("source-invalid", s.problems.join("; "));
   if (parseSemVer(version) === null) throw new DistributionError("version-mismatch", `${version} is not a valid SemVer`);
+  if (typeof o.tmpRoot !== "string" || o.tmpRoot === "") throw new DistributionError("source-invalid", "tmpRoot is required (pass a directory inside your own area)");
   if (s.value.type === "release") return evaluateRelease(s.value, version, o);
   const src = s.value;
   const doc = await npmDoc(src, o);
@@ -253,13 +270,14 @@ async function evaluateRelease(s: ReleaseSource, version: string, o: DiscoverOpt
     return draftOf(m, m.targets.map((target) => ({ target, artifactId: plan.name, sha256: sha(got.bytes) })));
   }
   const artifacts: CatalogArtifact[] = [];
-  let first: PluginManifestV1 | undefined;
-  for (const a of plan.assets) {
+  let first: PluginManifestV1 | undefined, firstKey = "";
+  for (const a of [...plan.assets].sort((x, y) => (x.target < y.target ? -1 : x.target > y.target ? 1 : 0))) {
     const got = await acquireRelease(s, version, a.name, o);
     const m = await verifyPack(got.bytes, version, o, "release");
     if (!m.targets.includes(a.target)) throw bad(`${a.name}: manifest does not list its target ${a.target}`);
-    if (first && (m.pluginId !== first.pluginId || m.version !== first.version || m.contractVersion !== first.contractVersion)) throw bad(`${a.name}: pluginId, version or contractVersion differs from the other packs`);
-    first ??= m;
+    const key = canon(sharedPart(m));
+    if (first && key !== firstKey) throw bad(`${a.name}: a target-independent part of the manifest (pluginId, version, contractVersion, entrypoint, capabilities, models, settings) differs from the other packs`);
+    if (!first) { first = m; firstKey = key; }
     artifacts.push({ target: a.target, artifactId: a.name, sha256: sha(got.bytes) });
   }
   if (o.requireTarget !== undefined && !artifacts.some((x) => x.target === o.requireTarget)) throw bad(`release has no pack for target ${o.requireTarget}`);
