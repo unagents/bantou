@@ -35,6 +35,8 @@ worker は同じ `start` の `mode: "worker"`。input は start で渡し、1 ru
 
 runtime は `modelValue` を catalog と突き合わせない。catalog での検証は「新しく選ぶ時」（#4 の関数。id で選び value へ変換）の仕事で、runtime は解決済みの value をそのまま provider に渡す。古い記録の catalog 外のモデルは保全し、実行できるかは provider が判定する（Codex は実行時に増えるモデルが在る）。`modelValue: string | null`（null = 古い記録でモデルの指定が無い。provider の既定に任せる）。
 
+例外: JAI の plugin は、起動の前に自分の入口で `modelValue` を manifest の catalog と突き合わせる（#7 / #40 の起動入力の再検証。`packages/agent-bridge/src/plugins/jai/launch-input.ts`）。catalog の value か id に無い値、またはこの host に catalog が無い時の値の指定は、実行子を起こす前に同期の `invalid_request` で断る。null（指定なし）は通す。したがって JAI では、古い記録の catalog 外のモデルは記録には残るが、その値のままでは起動できない。共通の契約の suite（`packages/agent-bridge/src/runtime/testing/contract.ts`）は、この plugin を `validatesModel: true` で呼び、素通しの代わりに「catalog に無い値は起動前に `invalid_request`、null は通る」を見る。claude・codex は `validatesModel` を付けず（既定 false）、上の素通しのまま。
+
 ### request
 
 | 項目 | 内容 |
