@@ -1875,7 +1875,13 @@ export function createSessionManager(opts: {
             // 登録は起動のたびに引くので、種類・設定・指示（定義ごとの部分を含む）を今の行に合わせる
             supervisor.setAgent?.(rec.name, agentOf(rec.agent), rec.agentConfig);
             supervisor.setInstructions(rec.name, composeInstructions(common, rec.settings, agentIdent(rec).agentId));
-            if ((sleeping === true) !== (rec.sleeping === true)) void notifySleep(rec.name, rec.sleeping === true);
+            // 使えない種類の行（この manager が持つ）が使える種類へ移った: 復帰（rehome）と同じく、渡していない引継ぎは眠りの形で持ち、眠りは身代わりを置く
+            const wasUnusable = !isClaudeKind(agent) && !agentAvailability(agentOf(agent)).available && agentOf(agent) !== agentOf(rec.agent);
+            if (wasUnusable && rec.waking === true) {
+              delete rec.waking;
+              if (rec.sleepHandoff) rec.sleeping = true;
+            }
+            if ((sleeping === true) !== (rec.sleeping === true) || (wasUnusable && rec.sleeping === true)) void notifySleep(rec.name, rec.sleeping === true);
           }
           opts.onUsageEpoch?.(rec.name);
         } catch (e) { log(`移した session の登録を替えられない（記録は移した）: ${rec.name} ${e instanceof Error ? e.message : String(e)}`); }
@@ -2086,7 +2092,10 @@ export function createSessionManager(opts: {
         names.push(s.name);
         if (s.waking === true) {
           delete s.waking;
-          if (s.userStopped !== true && s.sleeping !== true && s.sleepHandoff && opts.wakeStartup) {
+          // 使えない種類は起こせない: 渡していない引継ぎは眠りの形で持つ（使える種類へ替えた後、次に起こす時に渡る）
+          if (!isClaudeKind(s.agent) && !agentAvailability(agentOf(s.agent)).available) {
+            if (s.sleepHandoff) s.sleeping = true;
+          } else if (s.userStopped !== true && s.sleeping !== true && s.sleepHandoff && opts.wakeStartup) {
             s.sleeping = true;
             rewake.push(s.name);
             log(`引継ぎが渡る前に center が終わっていた。同じ引継ぎで起こし直す: ${s.name}`);
