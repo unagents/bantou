@@ -30,7 +30,7 @@ export function releaseApiBase(s: ReleaseSource): URL {
   return s.provider === "github" ? new URL("https://api.github.com/") : new URL(`https://${s.host}/api/v1/`);
 }
 
-class Getter {
+export class Getter {
   private secrets: string[] = [];
   constructor(private o: AcquireOptions, private rootHost: string, private extraHost: (h: string) => boolean = () => false) {}
   scrub(t: string): string { return scrub(t, this.secrets); }
@@ -71,7 +71,7 @@ class Getter {
 
 const sha256Hex = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
 
-async function acquireNpm(s: NpmSource, version: string, artifactId: string, o: AcquireOptions): Promise<Acquired> {
+export async function acquireNpm(s: NpmSource, version: string, artifactId: string, o: AcquireOptions): Promise<Acquired> {
   const base = npmBase(s);
   const g = new Getter(o, base.host, s.registry === "github-packages" ? GITHUB_PACKAGES_DOWNLOAD_HOSTS : () => false);
   const doc = await g.json(new URL(s.package.replace("/", "%2f"), base).href);
@@ -95,7 +95,7 @@ async function acquireNpm(s: NpmSource, version: string, artifactId: string, o: 
   return { bytes, sha256: sha256Hex(bytes), url: `${turl.host}${turl.pathname}`, origin: base.host };
 }
 
-async function acquireRelease(s: ReleaseSource, version: string, artifactId: string, o: AcquireOptions): Promise<Acquired> {
+export async function acquireRelease(s: ReleaseSource, version: string, artifactId: string, o: AcquireOptions): Promise<Acquired> {
   const base = releaseApiBase(s);
   const g = new Getter(o, base.host, s.provider === "github" ? GITHUB_DOWNLOAD_HOSTS : () => false);
   const tag = `${s.tagPrefix}${version}`;

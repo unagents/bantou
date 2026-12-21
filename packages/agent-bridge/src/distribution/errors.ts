@@ -1,7 +1,7 @@
 /** 取得・展開の失敗。message に資格を含めない（scrub 済み）。 */
 export type DistributionErrorCode =
   | "source-invalid" | "disabled" | "no-artifact" | "version-mismatch" | "metadata-invalid" | "url-not-allowed"
-  | "http-error" | "too-large" | "integrity-mismatch" | "sha256-mismatch" | "archive-invalid" | "manifest-invalid" | "credentials-invalid" | "lock-timeout" | "lock-error";
+  | "not-implemented" | "http-error" | "too-large" | "integrity-mismatch" | "sha256-mismatch" | "archive-invalid" | "manifest-invalid" | "credentials-invalid" | "lock-timeout" | "lock-error";
 
 export class DistributionError extends Error {
   readonly code: DistributionErrorCode;
