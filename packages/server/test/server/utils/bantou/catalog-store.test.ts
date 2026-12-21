@@ -168,3 +168,23 @@ test("catalog: 再起動で読み直す（コピーと Center の識別が残る
     assert.deepEqual(await s2.apply("center-2", snap(8), ctx()), { kind: "discarded", reason: "other-center" });
   });
 });
+
+test("clear: コピーと file を捨てる（無くても失敗しない）", async () => {
+  const { mkdtemp, rm, readdir } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const ws = await mkdtemp(join(tmpdir(), "bantou-catstore-clear-"));
+  try {
+    const store = await loadCatalogStore(ws);
+    await store.clear();
+    await store.apply("c", { protocol: "bantou", callType: "reply", order: "catalog-response", requestId: "r", kind: "snapshot", catalogId: "x", revision: 1, plugins: [{ pluginId: "p" }] } as never, { pendingRequestId: "r", center: "c" });
+    assert.ok(store.get());
+    assert.ok((await readdir(ws)).includes(CATALOG_FILE));
+    await store.clear();
+    assert.equal(store.get(), undefined);
+    assert.ok(!(await readdir(ws)).includes(CATALOG_FILE));
+    assert.equal((await loadCatalogStore(ws)).get(), undefined);
+  } finally {
+    await rm(ws, { recursive: true, force: true });
+  }
+});

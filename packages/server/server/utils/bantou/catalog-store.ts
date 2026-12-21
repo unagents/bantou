@@ -114,6 +114,8 @@ export interface CatalogStore {
   readonly unreadable: boolean;
   /** 読み直す。読めない一時の失敗が続くなら unreadable のまま。中身が壊れていたら 1 回だけ退避して「コピー無し」にする。 */
   reload(): Promise<void>;
+  /** コピーを捨てる（file を消す。直列。配置済みの成果物には触らない）。file を消せなくてもメモリ上のコピーは捨てる（残った file は次の起動の reconcile で捨てる）。 */
+  clear(): Promise<void>;
   /** 応答を適用して、applied なら保存する。保存に失敗したら invalid（コピーは変えない）。直列に処理する。 */
   apply(from: string, res: CatalogResponse, ctx: CatalogApplyContext): Promise<CatalogDecision>;
 }
@@ -193,6 +195,19 @@ export async function loadCatalogStore(workspace: string, log: (msg: string) => 
     },
     reload() {
       const p = chain.then(reload, reload);
+      chain = p.catch(() => {});
+      return p;
+    },
+    clear() {
+      const run = async (): Promise<void> => {
+        copy = undefined;
+        try {
+          await unlink(path);
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code !== "ENOENT") log(`カタログのコピーの file を消せない: ${path} ${e instanceof Error ? e.message : String(e)}`);
+        }
+      };
+      const p = chain.then(run, run);
       chain = p.catch(() => {});
       return p;
     },

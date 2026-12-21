@@ -233,3 +233,105 @@ test("読めない一時の失敗: 照会の前に読み直す", async (t) => {
     await r.done();
   }
 });
+
+test("refetch が続く（完全版にも差分・unchanged が返る）と、上限でバックオフに回る", async () => {
+  const r = await rig();
+  try {
+    r.sync.start();
+    await r.sync.queryCenter(C, "起動時"); // req-1 はコピー無し
+    // 完全版の照会に unchanged を返し続ける Center
+    for (let i = 1; i <= 3; i++) {
+      await r.sync.onResponse(C, res(`req-${i}`, { kind: "unchanged", catalogId: "cat-1", revision: 3 }));
+      assert.equal(r.queries().length, i + 1, `取り直し ${i}`);
+    }
+    await r.sync.onResponse(C, res("req-4", { kind: "unchanged", catalogId: "cat-1", revision: 3 }));
+    assert.equal(r.queries().length, 4, "上限の後は出さない");
+    assert.equal(r.sync.failures(C), 1);
+    await r.fire(10); // バックオフで取り直す
+    assert.equal(r.queries().length, 5);
+    r.sync.stop();
+  } finally {
+    await r.done();
+  }
+});
+
+test("Center の替え: コピーの Center が外れたらコピーを捨て、登録されている Center から完全版を取る", async () => {
+  const r = await rig({ registered: [C, "center-2"] });
+  try {
+    await r.sync.queryCenter(C, "起動時");
+    await r.sync.onResponse(C, snap("req-1", 3));
+    assert.equal(r.sync.status(), "synced");
+    assert.equal(await r.sync.dropOrphanCopy(), false, "登録されている間は捨てない");
+    r.registered.delete(C);
+    await r.sync.reconcile("Center の替え");
+    assert.equal(r.sync.status(), "unsynced");
+    const q = r.queries().at(-1)!;
+    assert.equal(q.to, "center-2");
+    assert.equal("revision" in q.msg, false, "完全版");
+    await r.sync.onResponse("center-2", snap(q.msg.requestId as string, 9));
+    assert.equal(r.store.get()?.center, "center-2");
+    assert.equal(r.store.get()?.revision, 9);
+    const files = await readdir(r.ws);
+    assert.ok(files.includes(CATALOG_FILE));
+  } finally {
+    await r.done();
+  }
+});
+
+test("日次のバックオフは Center ごとに数える（足し合わせない）", async () => {
+  let downTo: string | undefined;
+  const ws = await mkdtemp(join(tmpdir(), "bantou-catsync-test-"));
+  const store = await loadCatalogStore(ws);
+  const timers: { fn: () => void; ms: number; live: boolean }[] = [];
+  const sync = createCatalogSync({
+    store,
+    centers: { get: () => ({}), names: () => ["a", "b"] },
+    send: async (to) => {
+      if (to === downTo) throw new Error("down");
+    },
+    schedule: (fn, ms) => {
+      const t = { fn, ms, live: true };
+      timers.push(t);
+      return () => void (t.live = false);
+    },
+    intervalMs: 1000,
+    backoffBaseMs: 10,
+    backoffMaxMs: 1000,
+    responseTimeoutMs: 100000,
+    log: () => {},
+  });
+  try {
+    sync.start();
+    downTo = "a";
+    await sync.queryCenter("a", "x");
+    await sync.queryCenter("b", "x");
+    await sync.queryCenter("a", "x");
+    assert.equal(sync.failures("a"), 2);
+    assert.equal(sync.failures("b"), 0);
+    // b の失敗 1 回目の待ちは base（a の失敗数を足さない）
+    downTo = "b";
+    await sync.queryCenter("b", "x");
+    assert.equal(sync.failures("b"), 1);
+    const bTimer = timers.filter((t) => t.live).at(-1)!;
+    assert.equal(bTimer.ms, 10);
+  } finally {
+    sync.stop();
+    await rm(ws, { recursive: true, force: true });
+  }
+});
+
+test("再接続の検出: 最初の streaming は起動、backoff から streaming に戻った時だけ再接続", async () => {
+  const { createReconnectWatch } = await import("../../../../server/utils/bantou/catalog-sync");
+  let n = 0;
+  const w = createReconnectWatch(() => void n++);
+  for (const s of ["resolving", "connecting", "streaming"]) w(s);
+  assert.equal(n, 0);
+  w("streaming");
+  assert.equal(n, 0);
+  for (const s of ["backoff", "resolving", "connecting", "streaming"]) w(s);
+  assert.equal(n, 1);
+  w("backoff");
+  w("backoff");
+  w("streaming");
+  assert.equal(n, 2);
+});

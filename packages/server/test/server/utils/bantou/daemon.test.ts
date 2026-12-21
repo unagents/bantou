@@ -1782,3 +1782,42 @@ test("dispatcher: server-info の workerCapabilities はそのまま載る（能
     await r.cleanup();
   }
 });
+
+test("daemon: 自分の messenger の接続が切れて戻ったら（streamHandlers.onStreamState）、登録済みの Center へカタログを照会する", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "bantou-daemon-reconn-"));
+  try {
+    const ws = join(dir, "ws");
+    await mkdir(ws, { recursive: true });
+    await writeFile(join(ws, CENTERS_FILE), JSON.stringify({ centers: { "center-1": { hosts: ["127.0.0.1"], port: 1, token: "t" } } }));
+    const sent: Array<{ to: string; text: string }> = [];
+    let handlers: { onStreamState?: (s: string) => void } | undefined;
+    const create = ((o: { streamHandlers?: { onStreamState?: (s: string) => void } }) => {
+      handlers = o.streamHandlers;
+      return {
+        peer: { id: "fake-id" },
+        onMessage: () => {},
+        connect: async () => {},
+        setProtocol: async () => ({ name: "bantou", version: "2.0.0", hash: "h" }),
+        unsetProtocol: async () => {},
+        send: async (to: string, text: string) => void sent.push({ to, text }),
+        close: async () => {},
+      };
+    }) as unknown as NonNullable<DaemonDeps["createClient"]>;
+    const d = await startDaemon(await daemonConfig(dir), { machineId: () => "m", startMcp: stubMcp, createClient: create });
+    try {
+      const queries = () => sent.filter((s) => s.to === "center-1" && s.text.includes("catalog-query")).length;
+      const base = queries();
+      assert.equal(base, 1, "起動時の照会");
+      assert.ok(handlers?.onStreamState);
+      for (const s of ["streaming"]) handlers!.onStreamState!(s);
+      assert.equal(queries(), base, "最初の streaming は照会しない");
+      for (const s of ["backoff", "connecting", "streaming"]) handlers!.onStreamState!(s);
+      await new Promise((r) => setImmediate(r));
+      assert.equal(queries(), base + 1, "戻った時に照会");
+    } finally {
+      await d.stop();
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

@@ -20,7 +20,7 @@ import {
 } from "@agent-hand/bantou-protocol";
 import { createAgentHost, type AgentHost } from "./agents";
 import { createCenterAsker, describeCenter, loadCenterBook } from "./centers";
-import { createCatalogSync, type CatalogSync, type PrepareStates } from "./catalog-sync";
+import { createCatalogSync, createReconnectWatch, type CatalogSync, type PrepareStates } from "./catalog-sync";
 import { loadCatalogStore } from "./catalog-store";
 import { availableCpus, DEFAULT_MAX_PARALLEL, isValidMaxParallel, loadConfig, MAX_PARALLEL_LIMIT, writeConfigMaxParallel } from "./config";
 import { log, redactUrl } from "./log";
@@ -509,6 +509,8 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
         if (centers.forget(n)) {
           log(`center の居場所の覚えを消した（center の無い launch）: center=${n}`);
           asker.changed(n);
+          // コピーの Center が外れたら、コピーを捨てて、登録されている Center から完全版を取る
+          void catalogSync.reconcile("Center の替え").catch((e: unknown) => log(`カタログの照会でエラー: ${e instanceof Error ? e.message : String(e)}`));
         }
       },
     },
@@ -631,6 +633,13 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
       name,
       summary: `${hostname()} ${config.workspace}`,
       autoStartBroker: false,
+      // 接続の合図: 受信の状態（backoff 等 → streaming）が戻ったら Center へカタログを照会する
+      streamHandlers: {
+        onStreamState: createReconnectWatch(() => {
+          if (closing) return;
+          for (const n of centers.names()) void catalogSync.queryCenter(n, "Server の再接続").catch((e: unknown) => log(`カタログの照会でエラー: ${e instanceof Error ? e.message : String(e)}`));
+        }),
+      },
       log: (m) => {
         brokerVer.noteLog(m);
         log(`messenger: ${m}`);
@@ -665,6 +674,7 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
   // 起動時の聞き直し: 止まっている間に center の address が変わっていても、覚えている center から最新の居場所を受け直す（queue の待ちを続ける前に送る）
   for (const n of centers.names()) asker.ask(n, "起動時");
   // 起動時のカタログの照会（登録済みの Center へ。届かなければバックオフで日次の確認が続ける）
+  await catalogSync.dropOrphanCopy().catch((e: unknown) => log(`カタログのコピーを捨てられない: ${e instanceof Error ? e.message : String(e)}`));
   for (const n of centers.names()) void catalogSync.queryCenter(n, "起動時").catch((e: unknown) => log(`カタログの照会でエラー: ${e instanceof Error ? e.message : String(e)}`));
   catalogSync.start();
 
