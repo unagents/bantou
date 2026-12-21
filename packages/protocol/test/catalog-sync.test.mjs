@@ -187,6 +187,17 @@ test("catalog-response: snapshot / delta は schemaVersion が必須。対応外
   assert.deepEqual(now.checkCatalogResponse(ctx, "other", "q2", { ...delta, schemaVersion: 2 }), { ok: false, reason: "other-peer" }, "送り手の検査が先");
 });
 
+test("entry: target の os・cpu は Kuroco の contract と同じ語（全語を受け、外の語を断る）", () => {
+  const e = fx("entry");
+  const art = (target) => ({ ...e, artifacts: [{ target, artifactId: "a.tar.gz", sha256: "a".repeat(64) }] });
+  const OS = ["aix", "android", "darwin", "freebsd", "linux", "openbsd", "sunos", "win32"];
+  const CPU = ["arm", "arm64", "ia32", "loong64", "mips", "mipsel", "ppc64", "riscv64", "s390x", "x64"];
+  for (const os of OS) assert.equal(now.isCatalogEntry(art({ os, cpu: "x64" })), true, `os ${os}`);
+  for (const cpu of CPU) assert.equal(now.isCatalogEntry(art({ os: "linux", cpu })), true, `cpu ${cpu}`);
+  for (const os of ["cygwin", "haiku", "netbsd", "plan9", "Linux", ""]) assert.equal(now.isCatalogEntry(art({ os, cpu: "x64" })), false, `os ${os}`);
+  for (const cpu of ["ppc", "s390", "z80", "X64", ""]) assert.equal(now.isCatalogEntry(art({ os: "linux", cpu })), false, `cpu ${cpu}`);
+});
+
 test("entry: target の libc は os が linux の時だけ（darwin・win32 は断り、linux の glibc・musl・省略は受ける）", () => {
   const e = fx("entry");
   const art = (target) => ({ ...e, artifacts: [{ target, artifactId: "a.tar.gz", sha256: "a".repeat(64) }] });

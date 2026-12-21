@@ -546,8 +546,8 @@ export function isCatalogSource(v: unknown): v is CatalogSource {
 const PLUGIN_ID_RE = /^[a-z][a-z0-9-]{0,63}$/;
 const PLATFORMS = ["aix", "darwin", "freebsd", "linux", "openbsd", "sunos", "win32"];
 const ARCHS = ["arm", "arm64", "ia32", "loong64", "mips", "mipsel", "ppc", "ppc64", "riscv64", "s390", "s390x", "x64"];
-const TARGET_OS = ["aix", "android", "darwin", "freebsd", "haiku", "linux", "openbsd", "sunos", "win32", "cygwin", "netbsd"];
-const TARGET_CPU = ["arm", "arm64", "ia32", "loong64", "mips", "mipsel", "ppc", "ppc64", "riscv64", "s390", "s390x", "x64"];
+const TARGET_OS = ["aix", "android", "darwin", "freebsd", "linux", "openbsd", "sunos", "win32"];
+const TARGET_CPU = ["arm", "arm64", "ia32", "loong64", "mips", "mipsel", "ppc64", "riscv64", "s390x", "x64"];
 /** A target: { os (process.platform), cpu (process.arch), libc? "glibc" | "musl", runtime? "node" | "bun" } (absent libc / runtime = any; libc only when os is linux). Unknown keys are refused. */
 function isCatalogTarget(v: unknown): v is CatalogTarget {
   return isRecord(v) && onlyKeys(v, ["os", "cpu", "libc", "runtime"]) && typeof v.os === "string" && TARGET_OS.includes(v.os) && typeof v.cpu === "string" && TARGET_CPU.includes(v.cpu) && (v.libc === undefined || (v.os === "linux" && (v.libc === "glibc" || v.libc === "musl"))) && (v.runtime === undefined || v.runtime === "node" || v.runtime === "bun");
