@@ -14,6 +14,7 @@
 #   server の publish が要る時は npm にもログイン済み（desktop は packages/server/package.json の版を対の版として埋め込むため、先に公開する）。
 # 署名 identity は ~/.config/bantou/signing-identity（1 行）があれば APPLE_SIGNING_IDENTITY として渡す。
 #   無ければ環境の APPLE_SIGNING_IDENTITY、それも無ければ tauri.conf.json の signingIdentity で署名する（docs/ops/desktop-signing.md の 5 節）。
+# BANTOU_RELEASE_DIR: clone（bantou-rel-<版>）と成果物（-out）を置く親 dir。絶対 path。既定 /tmp。
 # commit の末尾に足す行があれば ~/.config/bantou/release-trailer に置く（無ければ足さない）。
 set -euo pipefail
 
@@ -45,8 +46,10 @@ TRAILER_FILE="$HOME/.config/bantou/release-trailer"
 # 署名 identity（codesign の証明書名。docs/ops/desktop-signing.md）。無ければ tauri.conf.json の ad-hoc（"-"）のまま
 IDENTITY_FILE="$HOME/.config/bantou/signing-identity"
 REPO_URL="https://github.com/unagents/bantou.git"
-WORK="/tmp/bantou-rel-$VERSION"
-OUT="/tmp/bantou-rel-$VERSION-out"
+# clone と成果物の置き場の親 dir は BANTOU_RELEASE_DIR（絶対 path。既定 /tmp）。host で /tmp を共有しない時に替える
+# shellcheck source=release-dirs.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/release-dirs.sh"
+resolve_release_dirs "$VERSION" || exit 1
 
 step() { echo "== $(date '+%H:%M:%S') $*"; }
 
@@ -55,7 +58,7 @@ PUSHED=0
 on_exit() {
   local rc=$?
   if [[ $rc -ne 0 && "$PUSHED" == 0 ]]; then
-    cd /tmp
+    cd "$REL_DIR"
     rm -rf "$WORK" "$OUT"
   elif [[ $rc -ne 0 ]]; then
     echo "error: failed after push; the clone is kept at $WORK (artifacts in $OUT)" >&2
@@ -64,6 +67,7 @@ on_exit() {
 
 [[ -f "$KEY" ]] || { echo "error: signing key not found: $KEY" >&2; exit 1; }
 gh auth status >/dev/null 2>&1 || { echo "error: gh is not logged in to github.com" >&2; exit 1; }
+mkdir -p "$REL_DIR"
 [[ -e "$WORK" || -e "$OUT" ]] && { echo "error: $WORK or $OUT already exists (left by an earlier run?)" >&2; exit 1; }
 if gh release view "v$VERSION" -R unagents/bantou >/dev/null 2>&1; then
   echo "error: release v$VERSION already exists" >&2
@@ -236,7 +240,7 @@ if [[ "$DRY_RUN" == 1 ]]; then
     (cd packages/server && npm publish --dry-run "$SERVER_TGZ")
   fi
   ls -l "$OUT"
-  cd /tmp
+  cd "$REL_DIR"
   rm -rf "$WORK" "$OUT"
   echo "dry-run ok: $VERSION (sha $SHA, dmg sha256 $DMG_SHA); nothing was pushed or published"
   exit 0
@@ -263,7 +267,7 @@ commit "bantou $VERSION cask" packages/desktop/Casks/bantou.rb
 git push origin develop
 
 step "clean up"
-cd /tmp
+cd "$REL_DIR"
 rm -rf "$WORK" "$OUT"
 
 if [[ "$PUBLISH_SERVER" == 1 ]]; then

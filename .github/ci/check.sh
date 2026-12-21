@@ -60,7 +60,7 @@ step() {
   case "$JOB:$1" in
     center:prepare | server:prepare | contracts:prepare | screens:prepare) node "$REPO/.github/ci/prepare.mjs" "$JOB" "$DIR" ;;
     center:test) in_pkg_test center node "$DIR/.github/ci/center-test.mjs" ;;
-    server:test) in_pkg_test server npm run test ;;
+    server:test) in_pkg_test server npm run test && bash "$REPO/packages/desktop/scripts/test-release-dirs.sh" ;;
     center:typecheck | server:typecheck | server:build) in_pkg "$JOB" npm run "$1" ;;
     contracts:typecheck | contracts:test) contracts "$1" ;;
     screens:typecheck) in_pkg center-client npm run typecheck ;;

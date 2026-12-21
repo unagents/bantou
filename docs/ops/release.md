@@ -123,11 +123,12 @@ packages/desktop/scripts/release.sh --dry-run --skip-e2e 0.1.116
 - 証明書の無い Mac で流れだけ見る時は、先頭に `APPLE_SIGNING_IDENTITY=-` を付ける（ad-hoc。公開には使わない）。この形は `MacBook-Pro2023` で 0.1.113 に対して通った（約 4 分、cargo test 170 passed）。
 - clone は `https://github.com/unagents/bantou.git` から取る。git の認証が gh に任せてあれば（`gh auth setup-git`）そのまま通る。
 - `/tmp/bantou-rel-<版>` か `-out` が残っていると止まる（前の実行の残り）。中を見てから消す。
+- clone と成果物の置き場の親 dir は環境変数 `BANTOU_RELEASE_DIR`（絶対 path。既定 `/tmp`）で替える（例 `BANTOU_RELEASE_DIR=$HOME/rel release.sh ...`）。以下の `/tmp/bantou-rel-<版>` はその dir の下を指す。
 
 ## 5. 公開
 
 ```
-packages/desktop/scripts/release.sh --skip-e2e --no-swap 0.1.116 2>&1 | tee /tmp/bantou-release-0.1.116.log
+packages/desktop/scripts/release.sh --skip-e2e --no-swap 0.1.116 2>&1 | tee "${BANTOU_RELEASE_DIR:-/tmp}/bantou-release-0.1.116.log"
 ```
 
 - 時間が掛かるので background で流し、log を見る。e2e を clone の中で流すなら `--skip-e2e` を外す。
