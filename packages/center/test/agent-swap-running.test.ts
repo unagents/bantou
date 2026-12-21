@@ -38,7 +38,7 @@ async function until(fn: () => boolean, ms = 8000): Promise<void> {
 const ack = { acknowledgeNewConversation: true, refusal: () => null };
 
 let n = 0;
-type Rig = { onWake?: (dir: string) => Promise<void>; onTake?: (dir: string) => Promise<void>; seed?: Record<string, string>; wake?: "none" | "throw"; codexStart?: boolean; peer?: { calls: number }; cxDefault?: string; divider?: boolean; codexBroken?: boolean; midSwap?: () => void };
+type Rig = { onWake?: (dir: string) => Promise<void>; onTake?: (dir: string) => Promise<void>; seed?: Record<string, string>; wake?: "none" | "throw"; codexStart?: boolean; peer?: { calls: number }; cxDefault?: string; divider?: boolean; codexBroken?: boolean; midSwap?: () => void; fbHold?: Promise<void> };
 const wakeCalls: string[] = [];
 const retracted = { n: 0 };
 async function rig(o: Rig = {}) {
@@ -80,6 +80,7 @@ async function rig(o: Rig = {}) {
     deliverKept: async (to: string, taken: unknown[]) => void kept.push({ to, taken }),
     fallbackHandoff: async (name: string, reason: string) => {
       fbCalls.push(`${name}:${reason}`);
+      if (o.fbHold) await o.fbHold;
       return { id: "fb-1", stored: "file", fallback: true } as SleepHandoffRef;
     },
     peerPresent: o.peer ? async () => { o.peer!.calls++; return true; } : undefined,
@@ -312,4 +313,77 @@ test("AP-STOP6 ② 区切りを積んだ後に起動が失敗して巻き戻る�
     assert.equal(retracted.n, 1, "積んだ区切りを 1 回取り除く");
     assert.equal(dividers(r.core), 0, "区切りが残らない");
   });
+});
+
+// AP-STOP7: 利用者の stop は進行中の操作を待たずに走り、後から終わった操作は止めた印を消さず起こさない
+const stoppedState = (st: string | undefined): boolean => st === "stopped" || st === "disconnected" || st === "idle";
+function gate(): { p: Promise<void>; open: () => void } {
+  let open!: () => void;
+  const p = new Promise<void>((res) => { open = res; });
+  return { p, open };
+}
+const soon = async <T>(p: Promise<T>, what: string): Promise<T> => {
+  let t: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([p, new Promise<never>((_, rej) => { t = setTimeout(() => rej(new Error(`${what}: 進行中の操作を待っている`)), 3000); })]);
+  } finally { clearTimeout(t); }
+};
+
+test("AP-STOP7 (a) 起床の途中（起動の指示を作っている最中）の stop はすぐ止まり、詰まりが解けた後も止まったまま。止めた後の起こしは起きる", async () => {
+  const hold = gate();
+  const reached = gate();
+  const sleeping = JSON.stringify([{ name: "pm1", path: "", permissionMode: "auto", conversation: true, createdAt: "2026-01-01T00:00:00Z", sleeping: true, sleepHandoff: { id: "h1", stored: "file" } }]);
+  const r = await rig({ onWake: async () => { reached.open(); await hold.p; } });
+  const recPath = join(r.dir, "ws", "pm1");
+  await writeFile(join(r.dir, "sessions.json"), sleeping.replace('"path":""', `"path":${JSON.stringify(recPath)}`));
+  await r.mgr.restore();
+  const wakeP = r.mgr.wake("pm1").catch(() => undefined);
+  await soon(reached.p, "wake");
+  await soon(r.mgr.stop("pm1"), "stop");
+  hold.open();
+  await wakeP;
+  await new Promise((res) => setTimeout(res, 500));
+  assert.ok(stoppedState(r.mgr.list().find((x) => x.name === "pm1")!.state), "止めた session は起動し切らない");
+  const rec = (await r.saved("sessions.json")).find((x) => x.name === "pm1")!;
+  assert.equal(rec.waking, undefined, "waking を残さない");
+  // 止めた後の restartSession（stop → wake / start）は起きる
+  await r.mgr.stop("pm1");
+  await r.mgr.wake("pm1");
+  await until(() => r.mgr.list().find((x) => x.name === "pm1")?.state === "connected");
+});
+
+test("AP-STOP7 (b) 種類替えの代替の引継ぎが詰まっている最中の stop はすぐ止まり、詰まりが解けた後も起動し切らない", async () => {
+  const hold = gate();
+  const r = await rig({ fbHold: hold.p });
+  await withCodexPath(r.dir, async () => {
+    await r.mgr.restore();
+    await until(() => r.mgr.list().find((x) => x.name === "pm1")?.state === "connected");
+    const swapP = r.mgr.setAgent("pm1", "a-cx", ack).catch(() => undefined);
+    await until(() => r.fbCalls.length > 0);
+    await soon(r.mgr.stop("pm1"), "stop");
+    hold.open();
+    await swapP;
+    await new Promise((res) => setTimeout(res, 500));
+    assert.ok(stoppedState(r.mgr.list().find((x) => x.name === "pm1")!.state), "止めた session は起動し切らない");
+    const recs = Object.values(await readBoth(r.dir)).flatMap((t) => JSON.parse(t) as SavedSession[]);
+    assert.equal(recs.find((x) => x.name === "pm1")!.waking, undefined);
+  });
+});
+
+test("AP-STOP7 (c) restartFresh の途中の stop はすぐ止まり、詰まりが解けた後も起動し切らない", async () => {
+  const hold = gate();
+  const taking = gate();
+  const r = await rig({ onTake: async () => { taking.open(); await hold.p; } });
+  await r.mgr.restore();
+  await until(() => r.mgr.list().find((x) => x.name === "pm1")?.state === "connected");
+  const fresh = r.mgr.restartFresh("pm1").catch(() => undefined);
+  await soon(taking.p, "restartFresh");
+  await soon(r.mgr.stop("pm1"), "stop");
+  hold.open();
+  await fresh;
+  await new Promise((res) => setTimeout(res, 500));
+  assert.ok(stoppedState(r.mgr.list().find((x) => x.name === "pm1")!.state), "止めた session は起動し切らない");
+  // (d) 止めた後の起こし（start）は起きる
+  await r.mgr.start("pm1", { resume: true });
+  await until(() => r.mgr.list().find((x) => x.name === "pm1")?.state === "connected");
 });
