@@ -4,7 +4,7 @@
  * agent-messenger protocol registration (messenger/protocol.json) used in `meta` of send / listPeers.
  * Keep in sync with messenger/protocol.json.
  */
-export const MESSENGER_PROTOCOL = { protocol: "bantou", version: "2.5.0" } as const;
+export const MESSENGER_PROTOCOL = { protocol: "bantou", version: "2.6.0" } as const;
 
 /**
  * Are two messenger protocol versions compatible? Same major and same minor = compatible (a patch difference is passed:
@@ -52,3 +52,22 @@ export function isValidModelId(v: unknown): v is string {
 export const CAPABILITY_MAX_AGENTS = 16;
 export const CAPABILITY_MAX_MODELS = 200;
 export const CAPABILITY_LABEL_MAX_LENGTH = 200;
+
+/** 2.6.0: exact SemVer 2.0.0 (the semver.org pattern; no range, no "v" prefix), at most SEMVER_MAX_LENGTH characters. */
+export const SEMVER_PATTERN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$/;
+export const SEMVER_MAX_LENGTH = 128;
+
+/** A plugin version: an exact SemVer string. */
+export function isValidSemver(v: unknown): v is string {
+  return typeof v === "string" && v.length <= SEMVER_MAX_LENGTH && SEMVER_PATTERN.test(v);
+}
+
+/** 2.6.0: limits of the catalog shells. */
+export const CATALOG_ID_MAX_LENGTH = 200;
+export const CATALOG_REASON_MAX_LENGTH = 500;
+export const CATALOG_MAX_PLUGINS = 256;
+/** 2.6.0: the schema version of the catalog (Center's CatalogV1 `schemaVersion`) this server can apply. */
+export const CATALOG_SCHEMA_VERSION = 1;
+
+/** 2.6.0: the reasons of a launch refusal (LaunchRefusalReason). */
+export const LAUNCH_REFUSAL_REASONS = ["preparing", "revision-unmatched", "model-retired", "unsupported", "fetch-failed", "disabled", "auth-missing"] as const;

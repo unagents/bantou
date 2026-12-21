@@ -1,0 +1,14 @@
+{
+  "launchSchemaVersion": 1,
+  "agents": [
+    {
+      "pluginId": "codex",
+      "models": [
+        {
+          "modelId": "gpt-5.4",
+          "label": "GPT 5.4"
+        }
+      ]
+    }
+  ]
+}

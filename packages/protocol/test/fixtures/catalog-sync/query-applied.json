@@ -1,0 +1,8 @@
+{
+  "protocol": "bantou",
+  "callType": "status",
+  "order": "catalog-query",
+  "requestId": "q2",
+  "catalogId": "cat-1",
+  "revision": 4
+}

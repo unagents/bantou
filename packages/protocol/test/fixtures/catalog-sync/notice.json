@@ -1,0 +1,7 @@
+{
+  "protocol": "bantou",
+  "callType": "invoke",
+  "order": "catalog-sync",
+  "catalogId": "cat-1",
+  "revision": 5
+}

@@ -1730,7 +1730,7 @@ test("dispatcher: agentSelection が不正・知らない・版違い・併用�
       ["pluginId が数", selBody({ version: 1, pluginId: 5, modelId: "m1" }), "malformed"],
       ["余計な key", selBody({ ...okSel, argv: ["x"] }), "malformed"],
       ["agentOptions が空でない", selBody({ ...okSel, agentOptions: { a: 1 } }), "malformed"],
-      ["版違い", selBody({ ...okSel, version: 2 }), "unsupported-version"],
+      ["版違い", selBody({ ...okSel, version: 3 }), "unsupported-version"],
       ["model との併用", { ...selBody(okSel), model: "opus" }, "legacy-conflict"],
       ["workerArgs との併用", { ...selBody(okSel), workerArgs: ["--x"] }, "legacy-conflict"],
       ["崩れた model（数）との併用", { ...selBody(okSel), model: 5 }, "legacy-conflict"],
@@ -1738,7 +1738,7 @@ test("dispatcher: agentSelection が不正・知らない・版違い・併用�
       ["崩れた workerArgs との併用", { ...selBody(okSel), workerArgs: "x" }, "legacy-conflict"],
       ["null の model との併用", { ...selBody(okSel), model: null }, "legacy-conflict"],
       ["崩れた選択と崩れた model", { ...selBody("codex"), model: 5 }, "malformed"],
-      ["版違いと model", { ...selBody({ ...okSel, version: 2 }), model: "opus" }, "unsupported-version"],
+      ["版違いと model", { ...selBody({ ...okSel, version: 3 }), model: "opus" }, "unsupported-version"],
       ["知らない plugin", selBody({ ...okSel, pluginId: "nope" }), "unknown-plugin"],
       ["知らない model", selBody({ ...okSel, modelId: "zzz" }), "unknown-model"],
     ];

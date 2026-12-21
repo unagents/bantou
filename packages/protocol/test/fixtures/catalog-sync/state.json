@@ -1,0 +1,25 @@
+{
+  "protocol": "bantou",
+  "callType": "status",
+  "order": "catalog-state",
+  "catalogId": "cat-1",
+  "revision": 5,
+  "plugins": [
+    {
+      "pluginId": "claude",
+      "pluginVersion": "1.2.3",
+      "state": "ready"
+    },
+    {
+      "pluginId": "codex",
+      "pluginVersion": "1.2.3",
+      "state": "preparing"
+    },
+    {
+      "pluginId": "jai",
+      "pluginVersion": "0.1.0",
+      "state": "failed",
+      "reason": "ダイジェスト不一致"
+    }
+  ]
+}

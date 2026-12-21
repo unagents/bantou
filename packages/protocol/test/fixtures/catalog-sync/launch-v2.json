@@ -1,0 +1,16 @@
+{
+  "protocol": "bantou",
+  "callType": "invoke",
+  "order": "launch",
+  "parent-id": "cap",
+  "prompt": "p",
+  "ws": "ws://127.0.0.1:1/ws",
+  "requestId": "req-1",
+  "agentSelection": {
+    "version": 2,
+    "pluginId": "codex",
+    "modelId": "gpt-5.4",
+    "pluginVersion": "1.2.3",
+    "catalogRevision": 5
+  }
+}

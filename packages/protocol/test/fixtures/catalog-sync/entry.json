@@ -1,0 +1,40 @@
+{
+  "pluginId": "codex",
+  "enabled": true,
+  "source": {
+    "type": "https",
+    "url": "https://github.com/unagents/codex/releases/latest/download/versions.json"
+  },
+  "pluginVersion": "1.2.3",
+  "artifacts": [
+    {
+      "target": {
+        "os": "linux",
+        "cpu": "x64",
+        "libc": "glibc"
+      },
+      "artifactId": "codex-1.2.3-linux-x64-glibc.tar.gz",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "target": {
+        "os": "darwin",
+        "cpu": "arm64"
+      },
+      "artifactId": "https://github.com/unagents/codex/releases/download/v1.2.3/codex-1.2.3-darwin-arm64.tar.gz",
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+  ],
+  "contractVersion": "1.0.0",
+  "execution": {
+    "modes": [
+      "interactive",
+      "worker"
+    ],
+    "startupTimeoutMs": 30000,
+    "settingsSchemaVersion": 1,
+    "settings": {
+      "reasoning": "high"
+    }
+  }
+}

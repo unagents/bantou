@@ -1,7 +1,11 @@
 {
   "name": "bantou",
-  "version": "2.5.0",
-  "description": "bantou protocol v2. center to server: launch, stop, max-parallel (callType invoke), answer, approve, reject (callType reply), server-info, center-info (callType status). server to center: server-info with the version, the worker parallelism and (2.5.0) workerCapabilities (to the sender of server-info), max-parallel answer (to the sender of max-parallel), center-info without center (the question). Message body is one JSON object in the text; `protocol: \"bantou\"` marks it. callType `exec` is accepted as a callType but has no defined order (ignored).",
+  "version": "2.6.0",
+  "description": "bantou protocol v2. center to server: launch, stop, max-parallel (callType invoke), answer, approve, reject (callType reply), server-info, center-info (callType status). server to center: server-info with the version, the worker parallelism and (2.5.0) workerCapabilities (2.6.0: launchSchemaVersions, catalogSync) (to the sender of server-info), max-parallel answer (to the sender of max-parallel), center-info without center (the question). 2.6.0 adds the external plugin catalog sync: catalog-sync (center to server, invoke), catalog-query (server to center, status), catalog-response (center to server, reply), catalog-state (server to center, status) and a version 2 agentSelection with `requestId` on launch. Message body is one JSON object in the text; `protocol: \"bantou\"` marks it. callType `exec` is accepted as a callType but has no defined order (ignored).",
+  "launchRefusalReasons": {
+    "description": "server to the sender of launch (2.6.0), for a launch with a version 2 agentSelection that is not run. The message that carries the refusal (with `requestId` and `reason`) is not defined here: this only fixes the set of reasons (the server wiring is a separate task). Reasons: preparing (the artifact is being prepared), revision-unmatched (the request's catalogRevision cannot be matched; the center re-checks with the same requestId), model-retired, unsupported, fetch-failed, disabled, auth-missing.",
+    "enum": ["preparing", "revision-unmatched", "model-retired", "unsupported", "fetch-failed", "disabled", "auth-missing"]
+  },
   "messages": {
     "launch": {
       "type": "object",
@@ -41,15 +45,18 @@
           },
           "additionalProperties": true
         },
+        "requestId": { "type": "string", "minLength": 1, "description": "2.6.0. The id of this launch request: the existing request identifier of the center. Required when agentSelection.version is 2 (the server prevents a double start with it and returns it in a refusal). Not read otherwise." },
         "agentSelection": {
           "type": "object",
-          "description": "2.5.0. Optional. The agent and model of the worker. Absent = the launch of 2.4.0, unchanged. Present but invalid, or together with `model` / `workerArgs`, it is refused (never run as an old launch). A server without workerCapabilities may ignore it and run Claude: send it only to a server whose server-info has workerCapabilities listing the pluginId and modelId.",
+          "description": "2.5.0 version 1 / 2.6.0 version 2. Optional. The agent and model of the worker. Absent = the launch of 2.4.0, unchanged. Present but invalid, or together with `model` / `workerArgs`, or version 2 without `requestId` or without `pluginVersion` / `catalogRevision`, it is refused (never run as an old launch). Version 1 allows only version, pluginId, modelId, agentOptions. Version 2 requires pluginVersion and catalogRevision too. A server without workerCapabilities may ignore it and run Claude: send it only to a server whose server-info has workerCapabilities listing the pluginId and modelId (version 2: and launchSchemaVersions containing 2). Never carries the catalog body, a source, an authentication or a start command.",
           "required": ["version", "pluginId", "modelId"],
           "properties": {
-            "version": { "const": 1 },
+            "version": { "enum": [1, 2] },
             "pluginId": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$", "maxLength": 64 },
             "modelId": { "type": "string", "pattern": "^[A-Za-z0-9._\\[\\]][A-Za-z0-9._\\[\\]-]*$", "maxLength": 200 },
-            "agentOptions": { "type": "object", "maxProperties": 0, "description": "Empty for now." }
+            "pluginVersion": { "type": "string", "maxLength": 128, "description": "Version 2 only, required there. Exact SemVer (no range)." },
+            "catalogRevision": { "type": "integer", "minimum": 0, "description": "Version 2 only, required there. The revision of the catalog the request was made from." },
+            "agentOptions": { "type": "object", "maxProperties": 0, "description": "Empty for now (versioned by agentSelection.version)." }
           },
           "additionalProperties": false
         },
@@ -182,6 +189,8 @@
           "required": ["launchSchemaVersion", "agents"],
           "properties": {
             "launchSchemaVersion": { "const": 1 },
+            "launchSchemaVersions": { "type": "array", "minItems": 1, "maxItems": 16, "items": { "type": "integer", "minimum": 1 }, "description": "2.6.0. The agentSelection versions the server accepts; contains 1, and 2 when it accepts a version 2 selection. Absent = [1]." },
+            "catalogSync": { "type": "object", "required": ["version"], "properties": { "version": { "const": 1 } }, "description": "2.6.0. The server supports the catalog sync messages. Absent = do not send them." },
             "agents": {
               "type": "array",
               "maxItems": 16,
@@ -221,6 +230,99 @@
             "effective": { "type": "integer", "minimum": 1, "description": "The value in effect: setting, or default when setting is null." }
           },
           "additionalProperties": true
+        }
+      },
+      "additionalProperties": true
+    },
+    "catalog-sync": {
+      "type": "object",
+      "description": "center to server (2.6.0). The catalog was saved / is confirmed (after a save, after a center update, after a Desktop update's reconnection). The server asks back with catalog-query; the notice is not an applied state. No answer.",
+      "required": ["protocol", "callType", "order", "catalogId", "revision"],
+      "properties": {
+        "protocol": { "const": "bantou" },
+        "callType": { "const": "invoke" },
+        "order": { "const": "catalog-sync" },
+        "catalogId": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "revision": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": true
+    },
+    "catalog-query": {
+      "type": "object",
+      "description": "server to center (2.6.0). Ask for the catalog. First time: no catalogId / revision. After that: the applied catalogId and revision (both). The center answers with catalog-response with the same requestId.",
+      "required": ["protocol", "callType", "order", "requestId"],
+      "properties": {
+        "protocol": { "const": "bantou" },
+        "callType": { "const": "status" },
+        "order": { "const": "catalog-query" },
+        "requestId": { "type": "string", "minLength": 1 },
+        "catalogId": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "revision": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": true
+    },
+    "catalog-response": {
+      "type": "object",
+      "description": "center to server (2.6.0). The answer to catalog-query. kind unchanged = no change; delta = the consecutive change from fromRevision to revision (including disable and remove); snapshot = the whole catalog (first time, a gap, or a changed catalogId). The body of an entry is checked by agent-bridge's contract: here only the shell and pluginId.",
+      "required": ["protocol", "callType", "order", "requestId", "kind", "catalogId", "revision"],
+      "properties": {
+        "protocol": { "const": "bantou" },
+        "callType": { "const": "reply" },
+        "order": { "const": "catalog-response" },
+        "requestId": { "type": "string", "minLength": 1 },
+        "kind": { "enum": ["unchanged", "delta", "snapshot"] },
+        "catalogId": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "revision": { "type": "integer", "minimum": 0 },
+        "schemaVersion": { "type": "integer", "minimum": 1, "description": "delta and snapshot only, required there (unchanged has none). The schema version of the catalog body (the same value as Center's CatalogV1 schemaVersion, now 1). A server that does not support it does not apply the answer." },
+        "fromRevision": { "type": "integer", "minimum": 0, "description": "delta only. revision is greater than it." },
+        "changes": {
+          "type": "array",
+          "maxItems": 256,
+          "description": "delta only.",
+          "items": {
+            "type": "object",
+            "required": ["op", "pluginId"],
+            "properties": {
+              "op": { "enum": ["upsert", "disable", "remove"] },
+              "pluginId": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$", "maxLength": 64 },
+              "entry": { "type": "object", "required": ["pluginId"], "description": "upsert only; its pluginId equals the change's." }
+            },
+            "additionalProperties": true
+          }
+        },
+        "plugins": {
+          "type": "array",
+          "maxItems": 256,
+          "description": "snapshot only. pluginId unique.",
+          "items": { "type": "object", "required": ["pluginId"], "properties": { "pluginId": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$", "maxLength": 64 } }, "additionalProperties": true }
+        }
+      },
+      "additionalProperties": true
+    },
+    "catalog-state": {
+      "type": "object",
+      "description": "server to center (2.6.0). What the server applied (catalogId / revision) and the preparation state of each plugin, apart. A notice received is not an applied state.",
+      "required": ["protocol", "callType", "order", "catalogId", "revision", "plugins"],
+      "properties": {
+        "protocol": { "const": "bantou" },
+        "callType": { "const": "status" },
+        "order": { "const": "catalog-state" },
+        "catalogId": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "revision": { "type": "integer", "minimum": 0 },
+        "plugins": {
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "type": "object",
+            "required": ["pluginId", "state"],
+            "properties": {
+              "pluginId": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$", "maxLength": 64 },
+              "pluginVersion": { "type": "string", "maxLength": 128 },
+              "state": { "enum": ["ready", "preparing", "failed"] },
+              "reason": { "type": "string", "minLength": 1, "maxLength": 500, "description": "Required when state is failed; absent otherwise." }
+            },
+            "additionalProperties": true
+          }
         }
       },
       "additionalProperties": true
