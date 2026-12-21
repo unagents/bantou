@@ -7,7 +7,7 @@
 #   version   : 例 0.1.30（先頭の v は付けない）。develop の今の版と違うこと
 #   --dry-run : 検査・版上げ・署名ビルド・push 可否の確認まで。push・release・cask・入れ替えはしない
 # 流れ: develop を新規 clone → e2e・cargo test → 版上げ commit → 署名ビルド → 成果物に JAI の SDK が無い事の検査 → latest.json
-#       → server が npm に無い版なら server の test、build と check:no-jai-sdk、npm publish
+#       → server が npm に無い版なら server の test、npm pack・その tgz の check:no-jai-sdk の検査・同じ tgz を npm publish
 #       → develop を push・main を早送り → gh release → cask → cask の commit を push → 後始末 → npm に tarball が出るのを待つ → mac200 の入れ替え
 # 前提（mac200 claude-cli）: gh が GitHub に認証済み、~/.tauri/bantou-updater.key、bun・cargo・jq・/opt/homebrew/bin/brew。
 #   server の publish が要る時は npm にもログイン済み（desktop は packages/server/package.json の版を対の版として埋め込むため、先に公開する）。
@@ -196,11 +196,23 @@ git checkout -- bun.lock
 # 追跡外（bun build の .bun-build など）は commit に入らないので見ない
 [[ -z "$(git status --porcelain --untracked-files=no)" ]] || { echo "error: the build left changes in the clone:" >&2; git status --short --untracked-files=no >&2; exit 1; }
 
-# server を公開する時は、publish の前に server の package の中身（prepack と同じ nuxt build の後の bin・.output・protocol）に
-# JAI の SDK の物が入っていない事を見る（docs/ops/release.md の 1.4 節・5 節）。入っていれば止める。dry-run でも同じ検査をする
+# server を公開する時は、publish する tarball そのものを npm pack で作り（prepack の nuxt build が走る）、その tgz に JAI の SDK の物が
+# 入っていない事を check-no-jai-sdk.mjs（check:no-jai-sdk と同じ検査。tgz は開いて見る）で見てから、同じ tgz を npm publish する
+# （検査した物と出す物を同じにする。docs/ops/release.md の 1.4 節・5 節）。入っていれば止める。dry-run も同じ形（npm publish --dry-run <tgz>）
+SERVER_TGZ=""
 if [[ "$PUBLISH_SERVER" == 1 ]]; then
-  step "check the server package for the JAI SDK"
-  (cd packages/server && npm run build && npm run check:no-jai-sdk) || { echo "error: the server package holds the JAI SDK or could not be checked (see above); do not publish" >&2; exit 1; }
+  step "pack the server and check the tarball for the JAI SDK"
+  PACK_DIR="$OUT/npm"
+  mkdir "$PACK_DIR"
+  (cd packages/server && npm pack --pack-destination "$PACK_DIR") || { echo "error: npm pack of the server failed (see above); do not publish" >&2; exit 1; }
+  shopt -s nullglob
+  TGZS=("$PACK_DIR"/*.tgz)
+  shopt -u nullglob
+  [[ "${#TGZS[@]}" == 1 ]] || { echo "error: expected one tarball in $PACK_DIR, found ${#TGZS[@]}" >&2; ls -l "$PACK_DIR" >&2; exit 1; }
+  SERVER_TGZ="${TGZS[0]}"
+  PACKED="$(tar -xOzf "$SERVER_TGZ" package/package.json | jq -r '.name + "@" + .version' || true)"
+  [[ "$PACKED" == "bantou@$SERVER_VERSION" ]] || { echo "error: the tarball is $PACKED, expected bantou@$SERVER_VERSION" >&2; exit 1; }
+  check_no_jai_sdk "$SERVER_TGZ"
 fi
 
 if [[ "$DRY_RUN" == 1 ]]; then
@@ -210,7 +222,7 @@ if [[ "$DRY_RUN" == 1 ]]; then
   packages/desktop/scripts/publish-cask.sh --dry-run "$VERSION" "$DMG_SHA"
   git checkout -- packages/desktop/Casks/bantou.rb
   if [[ "$PUBLISH_SERVER" == 1 ]]; then
-    (cd packages/server && npm publish --dry-run)
+    (cd packages/server && npm publish --dry-run "$SERVER_TGZ")
   fi
   ls -l "$OUT"
   cd /tmp
@@ -222,7 +234,8 @@ fi
 PUSHED=1
 if [[ "$PUBLISH_SERVER" == 1 ]]; then
   step "npm publish server $SERVER_VERSION"
-  (cd packages/server && npm publish)
+  # 上で検査した tgz をそのまま出す（tarball を渡すと npm は build し直さない）
+  (cd packages/server && npm publish "$SERVER_TGZ")
 fi
 
 step "push develop and fast-forward main"
