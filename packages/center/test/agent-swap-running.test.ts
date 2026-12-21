@@ -38,7 +38,7 @@ async function until(fn: () => boolean, ms = 8000): Promise<void> {
 const ack = { acknowledgeNewConversation: true, refusal: () => null };
 
 let n = 0;
-type Rig = { wake?: "none" | "throw"; codexStart?: boolean; peer?: { calls: number } };
+type Rig = { wake?: "none" | "throw"; codexStart?: boolean; peer?: { calls: number }; cxDefault?: string };
 async function rig(o: Rig = {}) {
   const dir = join(ROOT, `r${++n}`);
   const config = parseConfig({ workspace: join(dir, "ws"), projects: [], conversationView: true, remoteControl: { claude: "fake-claude" }, logDir: join(dir, "logs") }, join(dir, "c.json"));
@@ -70,7 +70,7 @@ async function rig(o: Rig = {}) {
     startup,
     inputLocked: inputLock.isLocked,
     conversation: { claudePath: process.execPath, prefixArgs: [FAKE_CLAUDE], codexPath: process.execPath, codexPrefixArgs: [FAKE_CODEX], env: { FAKE_CODEX_TURNS: turns, FAKE_ARGV_OUT: join(dir, "argv.json") } },
-    namedAgentInfo: (id: string) => (id === "a-cx" ? { kind: "codex", name: "work-codex", isDefault: false } : id === "claude" || id === "codex" ? { kind: id, name: id, isDefault: true } : null),
+    namedAgentInfo: (id: string) => (id === "a-cx" ? { kind: "codex", name: "work-codex", isDefault: false, ...(o.cxDefault ? { defaultModelId: o.cxDefault } : {}) } : id === "claude" || id === "codex" ? { kind: id, name: id, isDefault: true } : null),
     namedLaunch: () => undefined,
     // 替える前に預かった未読（takeUnread）が、替えた後に 1 回だけ渡る
     takeUnread: async () => [heldBefore],
@@ -167,5 +167,31 @@ test("AP-SWAP4 claude -> codex: 止める側が claude なので broker の古�
     await until(() => r.mgr.list().find((x) => x.name === "pm1")?.state === "connected");
     await r.mgr.setAgent("pm1", "a-cx", ack);
     assert.ok(peer.calls >= 1, `古い登録を見に行った（${peer.calls}）`);
+  });
+});
+
+test("AP-SWAP4 codex -> claude: 止める側が codex（身代わり）なので古い登録を待たない（as: prev。外すと新しい種類 claude と見て待ってしまう）", async () => {
+  const peer = { calls: 0 };
+  const r = await rig({ peer, codexStart: true });
+  await withCodexPath(r.dir, async () => {
+    await r.mgr.restore();
+    await until(() => r.mgr.list().find((x) => x.name === "pm1")?.state === "connected");
+    // 偽の claude は PATH に無いので、claudePath の rig で起動する。種類替えは claude の既定の定義へ
+    await r.mgr.setAgent("pm1", "claude", ack);
+    assert.equal(peer.calls, 0, `止める側が身代わりなので待たない（${peer.calls}）`);
+  });
+});
+
+test("AP-SWAP5 替え先の定義の既定モデルが一覧に無い時は、理由つきで断り、元の agent のまま動き続ける（launchRefusal）", async () => {
+  const r = await rig({ cxDefault: "no-such-model-xyz" });
+  await withCodexPath(r.dir, async () => {
+    await r.mgr.restore();
+    await until(() => r.mgr.list().find((x) => x.name === "pm1")?.state === "connected");
+    await assert.rejects(r.mgr.setAgent("pm1", "a-cx", ack), (e: Error) => /一覧に無いので起動しない/.test(e.message) && !/元に戻した/.test(e.message), "止める前に断る（止めて巻き戻す道に入らない）");
+    assert.equal(r.kept.length, 0, "止めていないので預かりも引き取らない");
+    const rec = await recOf(r);
+    assert.equal(rec.agent, undefined, "元の claude のまま");
+    assert.equal(rec.modelId, undefined);
+    assert.equal(r.mgr.list().find((x) => x.name === "pm1")!.state, "connected", "動き続ける");
   });
 });
