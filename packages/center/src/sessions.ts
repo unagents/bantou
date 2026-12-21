@@ -1293,7 +1293,10 @@ export function createSessionManager(opts: {
     const s0 = statusOf(raw);
     const booting = s0.state === "stopped" && saved.get(raw.project)?.userStopped !== true && !sleptWhileStarting.has(raw.project) && (starting.has(raw.project) || toRestore.has(raw.project));
     const s: RcStatus = booting ? { ...s0, state: "starting" } : s0;
-    const base = infoOfStatus(s);
+    const base0 = infoOfStatus(s);
+    const rec0 = saved.get(raw.project);
+    const unavail = rec0 && !isClaudeKind(rec0.agent) && s.state === "stopped" ? agentAvailability(agentOf(rec0.agent)) : null;
+    const base = unavail && !unavail.available && !base0.lastError ? { ...base0, lastError: unavail.reason ?? `使えないエージェント: ${unavail.id}` } : base0;
     if (!sup) return base;
     // 会話の session の「作業中・入力待ち・入力ロック」は会話の道の状態で見る（端末の旗は会話の session では動かない）
     const asking = (conv.brokers.get(raw.project)?.pending().length ?? 0) > 0;
@@ -2059,7 +2062,8 @@ export function createSessionManager(opts: {
       const agent = agentOf(s.agent);
       if (inMain && isClaudeKind(agent)) return false;
       // 使える agent の記録は起こす（agent-sessions.json にあっても、sessions.json にあっても）
-      if (!isClaudeKind(agent) && agentAvailability(agent).available) {
+      // 知っている種類（SDK・実行 file が今は無いだけ）は、普通の session として持つ。設定は変えられ、起動だけが理由つきで断られる（起こさない）
+      if (!isClaudeKind(agent) && agentAvailability(agent).capabilities !== null) {
         agentDirty = true;
         return false;
       }
@@ -2088,7 +2092,7 @@ export function createSessionManager(opts: {
             log(`引継ぎが渡る前に center が終わっていた。同じ引継ぎで起こし直す: ${s.name}`);
           }
         }
-        if (s.sleeping !== true && s.userStopped !== true) toRestore.set(s.name, "waiting");
+        if (s.sleeping !== true && s.userStopped !== true && (isClaudeKind(s.agent) || agentAvailability(agentOf(s.agent)).available)) toRestore.set(s.name, "waiting");
       } catch (e) {
         const why = e instanceof Error ? e.message : String(e);
         log(`session 復帰失敗: ${s.name} ${why}`);
@@ -3422,6 +3426,11 @@ export function createSessionManager(opts: {
       if (pinModel(rec)) {
         supervisor.setAgentConfig?.(name, rec.agentConfig);
         void persist().catch((e) => log(`モデルの固定を保存できない: ${name} ${(e as Error).message}`));
+      }
+      // 使えない種類（SDK・実行 file が無い）の起動は、理由つきで断る（設定の保存・他のエージェントへの切り替えは通す）
+      if (!isClaudeKind(rec.agent)) {
+        const av = agentAvailability(agentOf(rec.agent));
+        if (!av.available) throw new Error(`エージェント ${av.id} は使えない: ${av.reason ?? "理由不明"}`);
       }
       const why = launchRefusal(agentOf(rec.agent), rec.modelId, typeof rec.agentConfig?.model === "string" ? rec.agentConfig.model : null);
       if (why) throw new Error(why);

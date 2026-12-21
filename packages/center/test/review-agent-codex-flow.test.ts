@@ -110,8 +110,13 @@ test("B4/再現: codex の実行 file が無くなった host で、記録だけ
   try {
     await t.mgr.restore();
     assert.ok(t.mgr.list().find((s) => s.name === "cx")?.lastError, "一覧には理由つきで出る");
-    await assert.rejects(t.mgr.update({ name: "cx", newName: "cy" }), /使えないエージェント/);
-    await t.mgr.delete("cx");
+    // 使えない種類でも、設定は変えられる（名前・model・設定の項目）。断るのは起動だけ（理由つき）
+    assert.ok(t.mgr.list().find((s) => s.name === "cx")?.capabilities, "能力は出る（画面が全部を塞がない）");
+    await t.mgr.update({ name: "cx", newName: "cy" });
+    await t.mgr.setModel("cy", null);
+    await assert.rejects(t.mgr.start("cy"), /エージェント codex は使えない/);
+    await assert.rejects(t.mgr.wake("cy"), /エージェント codex は使えない/);
+    await t.mgr.delete("cy");
     assert.equal(t.mgr.list().length, 0);
     assert.deepEqual(JSON.parse(await t.raw("agent-sessions.json")), [], "記録からも消える");
   } finally {
