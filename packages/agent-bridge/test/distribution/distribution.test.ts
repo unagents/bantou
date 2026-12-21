@@ -321,10 +321,10 @@ describe("review fixes (EP-A2b)", () => {
   });
   test("4. many entries conflict check stays fast", () => {
     const es: E[] = [];
-    for (let i = 0; i < 5000; i++) es.push({ name: `package/d/f${i}.js`, data: "x" });
+    for (let i = 0; i < 20000; i++) es.push({ name: `package/d/f${i}.js`, data: "x" });
     const t0 = Date.now();
     parseTgz(tgz(es));
-    assert.ok(Date.now() - t0 < 2000);
+    assert.ok(Date.now() - t0 < 3000);
   });
   test("5. a mix of package/ and non-package/ entries is rejected", () => {
     badT([{ name: "package/a", data: "1" }, { name: "b", data: "2" }], /package\//);
