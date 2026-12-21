@@ -6,7 +6,7 @@
  * 2 段の検査:
  *   (1) 名前（常に）: jai-addon*.node・model-catalog.json・jai-sdk/ の dir・node_modules/@jai-tools/ の module・SDK の package 名の module の path。
  *   (2) 中身（手元に SDK が在る時だけ）: SDK の中から取った目印（file の SHA-256・addon の断片・dist の行・モデルの値）が成果物の中に在るか。
- *       SDK は --sdk <dir>、無ければ置き場（${XDG_DATA_HOME:-~/.local/share}/bantou/jai-sdk/<固定の版>/）。--no-sdk で段 2 を飛ばす。目印は公開 repo に書けないので、毎回 SDK から取る。
+ *       SDK は --sdk <dir>、無ければ置き場（sdk.mjs の dataRoot: ${JAI_SDK_HOME（絶対 path の時）:-${XDG_DATA_HOME:-~/.local/share}/bantou/jai-sdk}/<固定の版>/）。--no-sdk で段 2 を飛ばす。目印は公開 repo に書けないので、毎回 SDK から取る。
  * 加えて（tgz の package/package.json）: dependencies・optionalDependencies・peerDependencies に workspace: が在れば NG（devDependencies は許し、1 行出す）。名前の検査に認証情報（.npmrc・.env・.env.*・bantou-updater.key・credentials.enc・secret.key・*.pem・id_rsa*）を含む。
  * 出す物: 見つけた成果物の中の path と、どの目印の種類か（SHA-256 の一致・addon の断片・dist の行・モデルの値）。目印の値・SDK の中身は出さない。
  * 終了コード: 0 = 入っていない、1 = 入っている・検査できない、2 = 使い方の誤り。.dmg は開けないので、中の .app を渡す事（開けない物は失敗にする）。
@@ -14,9 +14,9 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
-import { homedir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { dataRoot } from "./sdk.mjs";
 
 const NAME_RULES = [
   [/(^|\/)jai-addon[^/]*\.node$/, "SDK の addon の file"],
@@ -77,8 +77,7 @@ function findSdk(explicit) {
   if (explicit) return existsSync(join(explicit, "package.json")) ? explicit : null;
   try {
     const lock = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "sdk.lock.json"), "utf8"));
-    const xdg = process.env.XDG_DATA_HOME?.startsWith("/") ? process.env.XDG_DATA_HOME : join(homedir(), ".local", "share");
-    const d = join(xdg, "bantou", "jai-sdk", lock.version);
+    const d = join(dataRoot(), lock.version);
     return existsSync(join(d, ".jai-sdk.sha256")) ? d : null;
   } catch {
     return null;

@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { jaiDataRoot } from "../../../src/plugins/jai/sdk.ts";
 
@@ -70,4 +70,27 @@ test("jaiDataRoot は JAI_SDK_HOME（絶対 path）を XDG_DATA_HOME より先�
   assert.equal(jaiDataRoot({ JAI_SDK_HOME: "rel/path", XDG_DATA_HOME: "/y" }, "/h"), "/y/bantou/jai-sdk");
   assert.equal(jaiDataRoot({ JAI_SDK_HOME: "", XDG_DATA_HOME: "/y" }, "/h"), "/y/bantou/jai-sdk");
   assert.equal(jaiDataRoot({}, "/h"), "/h/.local/share/bantou/jai-sdk");
+});
+
+test("findSdk は JAI_SDK_HOME（絶対 path）の置き場を見つけ、中身の検査が走る（XDG_DATA_HOME・HOME より先）", () => {
+  const lock = JSON.parse(readFileSync(join(dirname(CHECK), "sdk.lock.json"), "utf8"));
+  const sdk = join(tmp, "sdkhome", lock.version);
+  mkdirSync(sdk, { recursive: true });
+  writeFileSync(join(sdk, "package.json"), "{}");
+  writeFileSync(join(sdk, ".jai-sdk.sha256"), "0".repeat(64) + "\n");
+  const body = "fake-sdk-file-body-".repeat(10);
+  writeFileSync(join(sdk, "lib.bin"), body);
+  const art = join(tmp, "art-sdkhome");
+  mkdirSync(art, { recursive: true });
+  writeFileSync(join(art, "renamed.dat"), body);
+  const env = { ...process.env, JAI_SDK_HOME: join(tmp, "sdkhome"), XDG_DATA_HOME: join(tmp, "xdg-empty"), HOME: join(tmp, "home-empty") };
+  const r = spawnSync("node", [CHECK, art], { encoding: "utf8", cwd: tmp, env });
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stderr, /中身: SHA-256 の一致/);
+  // JAI_SDK_HOME が無ければ（相対 path でも）見つからず、名前の検査だけで通る
+  for (const v of ["", "rel/path"]) {
+    const n = spawnSync("node", [CHECK, art], { encoding: "utf8", cwd: tmp, env: { ...env, JAI_SDK_HOME: v } });
+    assert.equal(n.status, 0, n.stdout + n.stderr);
+    assert.match(n.stdout, /中身は SDK が手元に無い/);
+  }
 });
