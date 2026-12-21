@@ -1,7 +1,7 @@
 // エージェントプラグイン管理（external-plugin-catalog §2.2・§3）。カタログの store の前に立ち、入力を共通契約で検証する。
 // 追加は「準備中」として受け、版を決めて採用する関数（別の作業）を注入できる。採用できるまでカタログ（revision）には入れない。
 import { canonicalJson, normalizeSource, pluginId as checkPluginId, validateExecution, type CatalogPlugin, type PluginSource } from "@agent-hand/bantou-agent-bridge/contract";
-import { executionProblems, type PluginInfo } from "./kuroco-port.ts";
+import { executionProblems, missingRequired, type PluginInfo } from "./kuroco-port.ts";
 import { PluginCatalogError, type PluginCatalogStore } from "./plugin-catalog-store.ts";
 import { readFileSync } from "node:fs";
 import { atomicWriteSync } from "./atomic-file.ts";
@@ -113,7 +113,10 @@ export function createPluginCatalogAdmin(o: {
       const m = o.distribution?.infoOf(p) ?? null;
       const base = { pluginId: p.pluginId, enabled: p.enabled, source: p.source, pluginVersion: p.pluginVersion, contractVersion: p.contractVersion, execution: p.execution, models: m?.models ?? null, settingsSchema: m?.settings ?? null, lastCheckAt: u?.lastCheckAt ?? null, updateError: u?.lastError ?? null };
       if (s) return { ...base, state: s.state, lastError: s.lastError };
-      if (d) return { ...base, state: d.state, lastError: d.error };
+      if (d) {
+        const need = d.state === "ready" && m ? missingRequired(m.settings, p.execution.settings) : [];
+        return { ...base, state: d.state, lastError: need.length ? `設定が要る: ${need.join(", ")}` : d.error };
+      }
       return { ...base, state: o.distribution ? (p.enabled ? "preparing" : "not-installed") : "ready", lastError: null };
     });
     for (const [pid, q] of pending) plugins.push({ pluginId: pid, enabled: false, source: q.source, pluginVersion: null, contractVersion: null, execution: null, state: q.error ? "failed" : "preparing", lastError: q.error, models: null, settingsSchema: null, lastCheckAt: null, updateError: null });

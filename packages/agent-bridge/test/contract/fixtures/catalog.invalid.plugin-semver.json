@@ -16,8 +16,7 @@
         "pluginVersion": "v2",
         "artifacts": [
           {
-            "target": "linux-x64-gnu",
-            "artifactId": "zeta-linux-x64-gnu.tgz",
+            "target": { "os": "linux", "cpu": "x64", "libc": "glibc" },
             "sha256": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
           }
         ],
@@ -43,13 +42,11 @@
         "pluginVersion": "1.2.3",
         "artifacts": [
           {
-            "target": "linux-x64-gnu",
-            "artifactId": "a.tgz",
+            "target": { "os": "linux", "cpu": "x64", "libc": "glibc" },
             "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           },
           {
-            "target": "darwin-arm64",
-            "artifactId": "b.tgz",
+            "target": { "os": "darwin", "cpu": "arm64" },
             "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           }
         ],

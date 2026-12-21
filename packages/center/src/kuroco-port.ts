@@ -2,13 +2,14 @@
 // 型は unagents/kuroco ce47465 の packages/contract/src/host.ts（暫定・独立 review 前）と同じ名前・形。
 // 【Kuroco の確定版を受け入れたら、この file の型を @unagents/kuroco-contract 等の import に置き換える】（Bantou は型を複製して持たない前提）。
 // Bantou は取得・展開・manifest の解析・import を持たない。manifest は読まず、preparePlugin が返す info だけを受ける。
-import { ARCHS, PLATFORMS, type PluginSource } from "@agent-hand/bantou-agent-bridge/contract";
+import { hostTarget, type PluginSource } from "@agent-hand/bantou-agent-bridge/contract";
 
 // ---- Kuroco 側の型（host.ts・manifest.ts・target.ts と同形）----
 export interface KurocoPluginSource { versionListUrl: string }
-export interface KurocoTarget { os: "linux" | "darwin" | "win32"; cpu: "x64" | "arm64"; libc?: "glibc" | "musl"; runtime?: "node" | "bun" }
+export interface KurocoTarget { os: NodeJS.Platform; cpu: NodeJS.Architecture; libc?: "glibc" | "musl"; runtime?: "node" | "bun" }
 export type SettingValue = string | number | boolean;
-export interface SettingDef { type: "string" | "number" | "boolean"; default?: SettingValue; required?: boolean }
+/** values: 選べる値（type と同じ型の配列）。default は values 内。 */
+export interface SettingDef { type: "string" | "number" | "boolean"; default?: SettingValue; required?: boolean; values?: SettingValue[] }
 export interface ModeCapability { id: string; send: boolean }
 export interface Capabilities { modes: ModeCapability[]; resume: boolean }
 export interface ModelInfo { id: string; displayName: string; default?: boolean }
@@ -59,33 +60,52 @@ export const kurocoNotAccepted: KurocoPort = {
 /** Bantou の source（{ type: "https", url }）→ Kuroco の { versionListUrl }。 */
 export const toKurocoSource = (s: PluginSource): KurocoPluginSource => ({ versionListUrl: s.url });
 
-const LIBC_TO_KUROCO: Record<string, "glibc" | "musl"> = { gnu: "glibc", musl: "musl" };
-const LIBC_FROM_KUROCO = { glibc: "gnu", musl: "musl" } as const;
-/** Bantou の対象 ID（"<platform>-<arch>[-gnu|-musl]"）→ Kuroco の Target。Kuroco が扱えない platform・arch は throw。 */
-export function toKurocoTarget(id: string): KurocoTarget {
-  const [os, cpu, libc] = id.split("-");
-  if (!(PLATFORMS as readonly string[]).includes(os ?? "") || !(ARCHS as readonly string[]).includes(cpu ?? "")) throw new Error(`不正な対象 ID: ${id}`);
-  if (!["linux", "darwin", "win32"].includes(os!) || !["x64", "arm64"].includes(cpu!)) throw new Error(`Kuroco が扱えない対象: ${id}`);
-  if (os === "linux" && libc === undefined) throw new Error(`不正な対象 ID: ${id}`);
-  const t: KurocoTarget = { os: os as KurocoTarget["os"], cpu: cpu as KurocoTarget["cpu"] };
-  if (libc !== undefined) { const l = LIBC_TO_KUROCO[libc]; if (!l) throw new Error(`不正な対象 ID: ${id}`); t.libc = l; }
+/** この host の Kuroco Target（os = process.platform、cpu = process.arch、libc = glibc | musl、runtime = 'bun'）。linux の libc は hostTarget の判定に従う。 */
+export function kurocoHostTarget(): KurocoTarget {
+  const [, , libc] = hostTarget().split("-");
+  const t: KurocoTarget = { os: process.platform, cpu: process.arch, runtime: "bun" };
+  if (libc === "gnu") t.libc = "glibc"; else if (libc === "musl") t.libc = "musl";
   return t;
 }
 
-/** Kuroco の target が、host の Bantou 対象 ID の Target と同じか（runtime は見ない）。 */
-export const sameTarget = (a: KurocoTarget, b: KurocoTarget): boolean => a.os === b.os && a.cpu === b.cpu && (a.libc ?? null) === (b.libc ?? null);
+/** カタログ・版一覧の行の対象 row が、host の対象に合うか（row の libc・runtime の省略は不問）。 */
+export const targetMatches = (host: KurocoTarget, row: KurocoTarget): boolean =>
+  host.os === row.os && host.cpu === row.cpu && (row.libc === undefined || host.libc === undefined || row.libc === host.libc) && (row.runtime === undefined || host.runtime === undefined || row.runtime === host.runtime);
+
+/** 対象の完全一致（省略も含めて）。 */
+export const sameTarget = (a: KurocoTarget, b: KurocoTarget): boolean => a.os === b.os && a.cpu === b.cpu && (a.libc ?? null) === (b.libc ?? null) && (a.runtime ?? null) === (b.runtime ?? null);
 
 /** Kuroco の contractVersion（整数）→ Bantou のカタログの semver 文字列（"<n>.0.0"）。 */
 export const contractVersionString = (n: number): string => `${n}.0.0`;
 
-/** Kuroco の設定値の型検査（enum は Kuroco に無い）。 */
+/** Kuroco の設定値の型検査（values があれば、その中の値だけ）。 */
 export function settingValueProblem(d: SettingDef, v: unknown): string | null {
+  const t = typeOfValue(d, v);
+  if (t) return t;
+  if (d.values && !d.values.includes(v as SettingValue)) return `must be one of ${d.values.map((x) => JSON.stringify(x)).join(", ")}`;
+  return null;
+}
+function typeOfValue(d: SettingDef, v: unknown): string | null {
   switch (d.type) {
     case "string": return typeof v === "string" && v.length <= 1000 ? null : "must be a string";
     case "number": return typeof v === "number" && Number.isFinite(v) ? null : "must be a finite number";
     case "boolean": return typeof v === "boolean" ? null : "must be a boolean";
   }
 }
+
+/** info の SettingDef の自己整合（values は type の型・default は values 内）。通れば null。 */
+export function settingDefProblem(k: string, d: SettingDef): string | null {
+  if (d.values !== undefined) {
+    if (!Array.isArray(d.values) || d.values.length === 0) return `settings.${k}: values は 1 件以上の配列`;
+    for (const v of d.values) if (typeOfValue(d, v)) return `settings.${k}: values に型違いの値`;
+  }
+  if (d.default !== undefined) { const pr = settingValueProblem(d, d.default); if (pr) return `settings.${k}: default ${pr}`; }
+  return null;
+}
+
+/** required で default が無く、まだ値が入っていないキー（起動の可否は別。状態に「設定が要る」を出すだけ）。 */
+export const missingRequired = (schema: PluginInfo["settings"], settings: Record<string, SettingValue>): string[] =>
+  Object.entries(schema).filter(([k, d]) => d.required && d.default === undefined && !Object.hasOwn(settings, k)).map(([k]) => k);
 
 const BANTOU_MODES = ["interactive", "worker"] as const;
 /** capabilities.modes[].id のうち Bantou の execution.modes に対応する物（interactive・worker 以外の id は無視）。 */

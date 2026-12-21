@@ -9,7 +9,7 @@ import { OFFICIAL_PLUGIN_DECLARATIONS } from "../src/official-plugin-declaration
 
 const decl = (id: string, version = "1.0.0") => ({
   pluginId: id, enabled: true, source: { type: "https", url: "https://example.test/zeta/versions.json" }, pluginVersion: version,
-  artifacts: [{ target: "linux-x64-gnu", artifactId: "a.tgz", sha256: "a".repeat(64) }], contractVersion: "1.0.0",
+  artifacts: [{ target: { os: "linux", cpu: "x64", libc: "glibc" }, sha256: "a".repeat(64) }], contractVersion: "1.0.0",
   execution: { modes: ["worker"], startupTimeoutMs: 30000, settingsSchemaVersion: 1, settings: {} },
 }) as any;
 const D = [decl("claude"), decl("codex")];

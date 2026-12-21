@@ -1,10 +1,13 @@
 /** Center 実行カタログ V1（`schemaVersion: 1`）。browser でも読める。 */
-import { type Problems, type Validated, canonicalJson, done, obj, pluginId, rejectUnknown, semver, targetIdField, bool, str } from "./common.ts";
+import { type Problems, type Validated, canonicalJson, done, obj, pluginId, rejectUnknown, semver, bool, str, PLATFORMS, ARCHS } from "./common.ts";
 import { type Execution, validateExecution } from "./execution.ts";
 import { type PluginSource, normalizeSource } from "./source.ts";
 
 export const CATALOG_V1_SCHEMA_VERSION = 1 as const;
-export type CatalogArtifact = { target: string; artifactId: string; sha256: string };
+/** Kuroco の Target（os = process.platform、cpu = process.arch、libc = glibc | musl、runtime = node | bun。libc・runtime の省略 = 不問）。 */
+export type CatalogTarget = { os: NodeJS.Platform; cpu: NodeJS.Architecture; libc?: "glibc" | "musl"; runtime?: "node" | "bun" };
+export type CatalogArtifact = { target: CatalogTarget; sha256: string };
+export const targetKey = (t: CatalogTarget): string => `${t.os}/${t.cpu}/${t.libc ?? "*"}/${t.runtime ?? "*"}`;
 export type CatalogPlugin = {
   pluginId: string;
   enabled: boolean;
@@ -18,6 +21,22 @@ export type CatalogV1 = { schemaVersion: typeof CATALOG_V1_SCHEMA_VERSION; catal
 
 const SHA256_RE = /^[0-9a-fA-F]{64}$/;
 const CATALOG_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+function validateTarget(raw: unknown, path: string, p: Problems): CatalogTarget | null {
+  const o = obj(raw, path, p);
+  if (!o) return null;
+  rejectUnknown(o, ["os", "cpu", "libc", "runtime"], path, p);
+  const n = p.length;
+  if (typeof o.os !== "string" || !(PLATFORMS as readonly string[]).includes(o.os)) p.push(`${path}.os: must be a process.platform value`);
+  if (typeof o.cpu !== "string" || !(ARCHS as readonly string[]).includes(o.cpu)) p.push(`${path}.cpu: must be a process.arch value`);
+  if (o.libc !== undefined && o.libc !== "glibc" && o.libc !== "musl") p.push(`${path}.libc: must be glibc or musl`);
+  if (o.runtime !== undefined && o.runtime !== "node" && o.runtime !== "bun") p.push(`${path}.runtime: must be node or bun`);
+  if (p.length > n) return null;
+  const t: CatalogTarget = { os: o.os as NodeJS.Platform, cpu: o.cpu as NodeJS.Architecture };
+  if (o.libc !== undefined) t.libc = o.libc as "glibc" | "musl";
+  if (o.runtime !== undefined) t.runtime = o.runtime as "node" | "bun";
+  return t;
+}
 
 function validatePlugin(raw: unknown, path: string, p: Problems): CatalogPlugin | null {
   const o = obj(raw, path, p);
@@ -37,18 +56,20 @@ function validatePlugin(raw: unknown, path: string, p: Problems): CatalogPlugin 
       const ap = `${path}.artifacts[${i}]`;
       const ao = obj(a, ap, p);
       if (!ao) return;
-      rejectUnknown(ao, ["target", "artifactId", "sha256"], ap, p);
-      const target = targetIdField(ao.target, `${ap}.target`, p) ?? "";
-      if (target && seen.has(target)) p.push(`${ap}.target: duplicate target ${target}`);
-      seen.add(target);
-      const artifactId = str(ao.artifactId, `${ap}.artifactId`, p, 300);
+      rejectUnknown(ao, ["target", "sha256"], ap, p);
+      const target = validateTarget(ao.target, `${ap}.target`, p);
+      if (target) {
+        const k = targetKey(target);
+        if (seen.has(k)) p.push(`${ap}.target: duplicate target ${k}`);
+        seen.add(k);
+      }
       if (typeof ao.sha256 !== "string" || !SHA256_RE.test(ao.sha256)) p.push(`${ap}.sha256: must be 64 hex characters`);
-      artifacts.push({ target, artifactId, sha256: String(ao.sha256).toLowerCase() });
+      artifacts.push({ target: target ?? { os: "linux", cpu: "x64" }, sha256: String(ao.sha256).toLowerCase() });
     });
   }
   const ex = validateExecution(o.execution, `${path}.execution`);
   if (!ex.ok) p.push(...ex.problems);
-  artifacts.sort((a, b) => (a.target < b.target ? -1 : a.target > b.target ? 1 : 0));
+  artifacts.sort((a, b) => { const x = targetKey(a.target), y = targetKey(b.target); return x < y ? -1 : x > y ? 1 : 0; });
   return { pluginId: id, enabled, source: src.ok ? src.value : (null as never), pluginVersion, artifacts, contractVersion, execution: ex.ok ? ex.value : (null as never) };
 }
 

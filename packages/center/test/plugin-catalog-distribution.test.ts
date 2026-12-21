@@ -2,7 +2,7 @@ import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { toKurocoSource, toKurocoTarget } from "../src/kuroco-port.ts";
+import { toKurocoSource, targetMatches, settingValueProblem } from "../src/kuroco-port.ts";
 import { fakeKuroco, pack, sha, SRC, TARGET, type Reg } from "./fake-kuroco.ts";
 import { openPluginCatalogStore } from "../src/plugin-catalog-store.ts";
 import { createPluginCatalogAdmin } from "../src/plugin-catalog-admin.ts";
@@ -36,7 +36,7 @@ describe("Center の版の採用と準備", () => {
     assert.equal(c.revision, 1);
     const p = c.plugins[0]!;
     assert.equal(p.pluginVersion, "1.2.0");
-    assert.deepEqual(p.artifacts, [{ target: TARGET, artifactId: "demo-1.2.0", sha256: sha(b2) }]);
+    assert.deepEqual(p.artifacts, [{ target: TARGET, sha256: sha(b2) }]);
     assert.deepEqual(p.execution, { modes: ["interactive", "worker"], startupTimeoutMs: 30000, settingsSchemaVersion: 1, settings: { effort: "mid", verbose: false } });
     const e = t.admin.list().plugins[0]!;
     assert.equal(e.state, "ready");
@@ -78,17 +78,71 @@ describe("Center の版の採用と準備", () => {
     assert.equal(k.log.prepare.at(-1)!.expectedDigest, sha(reg["1.0.0"]!.bytes));
     assert.ok(d);
     assert.deepEqual(k.log.prepare[0]!.source, { versionListUrl: SRC.url });
-    assert.deepEqual(k.log.prepare[0]!.target, { os: "linux", cpu: "x64", libc: "glibc" });
+    assert.deepEqual(k.log.prepare[0]!.target, TARGET);
   });
 
   it("口の変換: source・対象 ID を Kuroco の形へ（Bantou 側の表現は変えない）", () => {
     assert.deepEqual(toKurocoSource({ type: "https", url: "https://a.test/v.json" }), { versionListUrl: "https://a.test/v.json" });
-    assert.deepEqual(toKurocoTarget("linux-arm64-musl"), { os: "linux", cpu: "arm64", libc: "musl" });
-    assert.deepEqual(toKurocoTarget("linux-x64-gnu"), { os: "linux", cpu: "x64", libc: "glibc" });
-    assert.deepEqual(toKurocoTarget("darwin-arm64"), { os: "darwin", cpu: "arm64" });
-    assert.throws(() => toKurocoTarget("linux-ia32-gnu"), /扱えない/);
-    assert.throws(() => toKurocoTarget("plan9-x64"), /不正/);
-    assert.throws(() => toKurocoTarget("linux-x64"), /不正/);
+  });
+
+  it("対象の照合: libc・runtime の省略は不問、違えば合わない", () => {
+    assert.ok(targetMatches(TARGET, { os: "linux", cpu: "x64" }));
+    assert.ok(targetMatches(TARGET, { os: "linux", cpu: "x64", libc: "glibc", runtime: "bun" }));
+    assert.ok(!targetMatches(TARGET, { os: "linux", cpu: "x64", libc: "musl" }));
+    assert.ok(!targetMatches(TARGET, { os: "linux", cpu: "x64", runtime: "node" }));
+    assert.ok(!targetMatches(TARGET, { os: "darwin", cpu: "arm64" }));
+  });
+
+  it("Center の対象が無い版も採用でき、最初の行の対象で info を取る。行は全対象が artifacts に入る", async () => {
+    const D = { os: "darwin", cpu: "arm64" } as const;
+    const k = fakeKuroco({ "1.0.0": { bytes: pack("1.0.0", { targets: [D, { os: "linux", cpu: "arm64", libc: "musl" }] }) } });
+    const dist = createCenterPluginDistribution({ kuroco: k, target: TARGET });
+    const p = await dist.adopt({ pluginId: "demo", source: SRC as never });
+    assert.equal(p.artifacts.length, 2);
+    assert.deepEqual(k.log.prepare[0]!.target, D);
+    await dist.prepare(p);
+    assert.deepEqual(k.log.prepare.at(-1)!.target, D);
+  });
+
+  it("同じ対象の行が重複する版は断る", async () => {
+    const k = fakeKuroco({ "1.0.0": { bytes: pack("1.0.0", { targets: [TARGET, TARGET] }) } });
+    const dist = createCenterPluginDistribution({ kuroco: k, target: TARGET });
+    await assert.rejects(dist.adopt({ pluginId: "demo", source: SRC as never }), /重複/);
+  });
+
+  it("採用できない info: modes が interactive も worker も無い・models 0 件・default 0 件または複数（暗黙の代替なし）", async () => {
+    const m = (id: string, d?: boolean) => ({ id, displayName: id, ...(d ? { default: true } : {}) });
+    const cases: [Parameters<typeof pack>[1], RegExp][] = [
+      [{ modes: ["other"] }, /interactive も worker も無い/],
+      [{ models: [] }, /models が 0 件/],
+      [{ models: [m("a"), m("b")] }, /default が無い/],
+      [{ models: [m("a", true), m("b", true)] }, /default が 2 件/],
+      [{ settings: { e: { type: "string", default: "x", values: ["a", "b"] } } }, /default/],
+    ];
+    for (const [po, re] of cases) {
+      const dist = createCenterPluginDistribution({ kuroco: fakeKuroco({ "1.0.0": { bytes: pack("1.0.0", po) } }), target: TARGET });
+      await assert.rejects(dist.adopt({ pluginId: "demo", source: SRC as never }), re);
+    }
+  });
+
+  it("modes は capabilities のとおり（worker だけなら worker だけ）", async () => {
+    const dist = createCenterPluginDistribution({ kuroco: fakeKuroco({ "1.0.0": { bytes: pack("1.0.0", { modes: ["worker", "x"] }) } }), target: TARGET });
+    assert.deepEqual((await dist.adopt({ pluginId: "demo", source: SRC as never })).execution.modes, ["worker"]);
+  });
+
+  it("settings の values: values 外の値は断る", () => {
+    const d = { type: "string", values: ["a", "b"] } as const;
+    assert.equal(settingValueProblem(d, "a"), null);
+    assert.match(settingValueProblem(d, "c")!, /one of/);
+  });
+
+  it("required で default 無しのキーが空なら、状態に「設定が要る」が出る", async () => {
+    const t = mk({ "1.0.0": { bytes: pack("1.0.0", { settings: { key: { type: "string", required: true } } }) } });
+    await t.admin.add({ pluginId: "demo", source: SRC });
+    await settle(t.admin);
+    const e = t.admin.list().plugins[0]!;
+    assert.equal(e.state, "ready");
+    assert.match(e.lastError!, /設定が要る: key/);
   });
 
   it("1 つのアーカイブの plugins[] から Bantou 側で pluginId を選ぶ", async () => {
@@ -99,18 +153,11 @@ describe("Center の版の採用と準備", () => {
     assert.equal(t.dist.infoOf({ pluginId: "other", pluginVersion: "1.0.0" })!.pluginId, "other");
   });
 
-  it("既定モデルが無い・モデルが 0 件でも info は通る（Kuroco の型では省略可）", async () => {
-    const t = mk({ "1.0.0": { bytes: pack("1.0.0", { models: [] }) } });
-    await t.admin.add({ pluginId: "demo", source: SRC });
-    await settle(t.admin);
-    assert.deepEqual(t.admin.list().plugins[0]!.models, []);
-  });
-
   it("公式の宣言の初回登録の後に準備が走る（bootstrap の prepare に配線）", async () => {
     const b = pack("1.0.0");
     const t = mk({ "1.0.0": { bytes: b } });
     const decl = { pluginId: "demo", enabled: true, source: SRC, pluginVersion: "1.0.0", contractVersion: "1.0.0",
-      artifacts: [{ target: TARGET, artifactId: "bantou-demo-1.0.0.tgz", sha256: sha(b) }],
+      artifacts: [{ target: TARGET, sha256: sha(b) }],
       execution: { modes: ["worker"], startupTimeoutMs: 30000, settingsSchemaVersion: 1, settings: {} } } as never;
     const h = bootstrapPluginCatalog({ file: join(t.d, "official.json"), declarations: [decl], prepare: (p) => t.dist.prepare(p), backoffBaseMs: 10_000 });
     assert.equal(h.statuses()[0]!.state, "not-installed");

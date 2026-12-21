@@ -1,10 +1,10 @@
 // Kuroco の口（KurocoPort）の偽の実装。Kuroco の暫定の型（kuroco-port.ts）に合わせる。Kuroco の受入前の test 用。
 // 配布物は「版 → { bytes, bad }」。bytes は pack() が作る JSON の Buffer（info の元）。bad は検証に落ちる版。
 import { createHash } from "node:crypto";
-import { KurocoError, toKurocoTarget, type KurocoPort, type PluginInfo, type SettingDef } from "../src/kuroco-port.ts";
+import { KurocoError, type KurocoPort, type KurocoTarget, type PluginInfo, type SettingDef } from "../src/kuroco-port.ts";
 
-export const TARGET = "linux-x64-gnu";
-export type PackOpt = { targets?: string[]; settings?: Record<string, SettingDef>; contractVersion?: number; pluginId?: string; plugins?: string[]; models?: PluginInfo["models"]; modes?: string[] };
+export const TARGET: KurocoTarget = { os: "linux", cpu: "x64", libc: "glibc", runtime: "bun" };
+export type PackOpt = { targets?: KurocoTarget[]; settings?: Record<string, SettingDef>; contractVersion?: number; pluginId?: string; plugins?: string[]; models?: PluginInfo["models"]; modes?: string[] };
 export const pack = (version: string, po: PackOpt = {}): Buffer => Buffer.from(JSON.stringify({ version, ...po }));
 export const sha = (b: Buffer): string => createHash("sha256").update(b).digest("hex");
 export type Reg = Record<string, { bytes: Buffer; bad?: boolean }>;
@@ -17,7 +17,7 @@ export function fakeKuroco(vs: Reg, down = { v: false }, log: { inspect: number;
   const infoOf = (version: string, id: string, o: PackOpt): PluginInfo => ({
     pluginId: id, version, contractVersion: o.contractVersion ?? 1,
     capabilities: { modes: (o.modes ?? ["interactive", "worker"]).map((m) => ({ id: m, send: true })), resume: false },
-    targets: (o.targets ?? [TARGET]).map(toKurocoTarget),
+    targets: o.targets ?? [TARGET],
     models: o.models ?? [{ id: "m1", displayName: "Model One" }, { id: "m2", displayName: "Model Two", default: true }],
     settings: o.settings ?? DEFAULT_SETTINGS,
   });
@@ -29,7 +29,7 @@ export function fakeKuroco(vs: Reg, down = { v: false }, log: { inspect: number;
       if (!source.versionListUrl) throw new KurocoError("bad-source", "versionListUrl が無い");
       return Object.keys(vs).flatMap((version) => {
         const o = po(version);
-        return (o.targets ?? [TARGET]).map((t) => ({ version, target: toKurocoTarget(t), sha256: sha(vs[version]!.bytes), pluginIds: o.plugins ?? [o.pluginId ?? "demo"] }));
+        return (o.targets ?? [TARGET]).map((t) => ({ version, target: t, sha256: sha(vs[version]!.bytes), pluginIds: o.plugins ?? [o.pluginId ?? "demo"] }));
       });
     },
     async preparePlugin(req) {

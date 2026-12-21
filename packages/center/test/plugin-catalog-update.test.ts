@@ -117,9 +117,9 @@ describe("新しい安定版の定期の検知と採用", () => {
     t.up.close();
   });
 
-  it("最初から Center の対象が無い配布は採用できない", async () => {
-    const dist = createCenterPluginDistribution({ kuroco: fakeKuroco({ "1.0.0": { bytes: pack("1.0.0", { targets: ["darwin-arm64"] }) } }), target: TARGET });
-    await assert.rejects(dist.adopt({ pluginId: "demo", source: SRC as never }), /採用できる安定版が無い/);
+  it("最初から Center の対象が無い配布も採用できる（Server 用）", async () => {
+    const dist = createCenterPluginDistribution({ kuroco: fakeKuroco({ "1.0.0": { bytes: pack("1.0.0", { targets: [{ os: "darwin", cpu: "arm64" }] }) } }), target: TARGET });
+    assert.equal((await dist.adopt({ pluginId: "demo", source: SRC as never })).pluginVersion, "1.0.0");
   });
 
   it("起動は待たせない: 開始の呼び出しは検知を同期で走らせない", async () => {
