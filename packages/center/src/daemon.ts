@@ -7,6 +7,7 @@ import { restoreOnStart } from "./startup-restore.js";
 import { migrateAgentsV2, fillDefaultModels, codexExecutableExists } from "./agents-migrate.js";
 import { bootstrapPluginCatalog, type PluginCatalogHandle } from "./plugin-catalog-bootstrap.js";
 import { createPluginCatalogAdmin } from "./plugin-catalog-admin.js";
+import { createCenterPluginDistribution, type CenterPluginDistribution } from "./plugin-catalog-distribution.js";
 import { OFFICIAL_PLUGIN_DECLARATIONS } from "./official-plugin-declarations.js";
 import { catalogFor, selectionSourceOf } from "./agent-catalogs.js";
 import { settingsHasToken } from "./agent-home-switch.js";
@@ -246,7 +247,12 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   try { fillDefaultModels({ dir: stateDir, catalogOf: catalogFor, currentModel: config.remoteControl.model ?? null, log }); } catch (e) { log(`defaultModelId の移行に失敗（モデル未定のまま）: ${e instanceof Error ? e.message : String(e)}`); }
   // 実行カタログ（初回だけ公式を登録。取得・配置は待たずに非同期。失敗は「未導入」と再試行。落ちても center は起動する）
   let pluginCatalog: PluginCatalogHandle | null = null;
-  try { pluginCatalog = bootstrapPluginCatalog({ file: join(stateDir, "agent-plugin-catalog.json"), declarations: OFFICIAL_PLUGIN_DECLARATIONS, log }); } catch (e) { log(`実行カタログを開けない: ${e instanceof Error ? e.message : String(e)}`); }
+  let pluginDistribution: CenterPluginDistribution | null = null;
+  try {
+    pluginDistribution = createCenterPluginDistribution({ cacheRoot: join(stateDir, "agent-plugin-cache"), tmpRoot: join(stateDir, "agent-plugin-tmp"), log });
+    pluginCatalog = bootstrapPluginCatalog({ file: join(stateDir, "agent-plugin-catalog.json"), declarations: OFFICIAL_PLUGIN_DECLARATIONS, prepare: (p) => pluginDistribution!.prepare(p), log });
+    for (const p of pluginCatalog.store?.snapshot().plugins ?? []) if (p.enabled && !OFFICIAL_PLUGIN_DECLARATIONS.some((d) => d.pluginId === p.pluginId)) pluginDistribution.ensure(p);
+  } catch (e) { log(`実行カタログを開けない: ${e instanceof Error ? e.message : String(e)}`); }
   const trustStore = createTrustStore(join(stateDir, "conversation-trust.json"));
   // 削除の引き継ぎ（定義の削除と session の記録の更新を、journal を通る 1 つの手順で行う。sessions・agentLogin は下で作る）
   const agentHandover = createAgentDeleteHandover({
@@ -689,7 +695,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
       graphql: createGraphqlHandler(
         {
           config, supervisor, link, sessions, resession, remotes, remoteAgents, login, core, events, approvals,
-          ...(pluginCatalog?.store ? { pluginCatalog: createPluginCatalogAdmin({ store: pluginCatalog.store, pendingFile: join(stateDir, "agent-plugin-pending.json"), retryBaseMs: 30_000, log, statuses: () => pluginCatalog!.statuses() }) } : {}),
+          ...(pluginCatalog?.store ? { pluginCatalog: createPluginCatalogAdmin({ store: pluginCatalog.store, ...(pluginDistribution ? { adopt: (r) => pluginDistribution!.adopt(r), distribution: pluginDistribution } : {}), pendingFile: join(stateDir, "agent-plugin-pending.json"), retryBaseMs: 30_000, log, statuses: () => pluginCatalog!.statuses() }) } : {}),
           namedAgents, namedAgentSessions, agentHandover, agentLogin, agentAuth, agentCredential,
           centerUpdate: createCenterUpdate({ currentVersion: appVersion() ?? UNKNOWN_VERSION, working: () => workingSessionsOf(sessions.list()) }),
           ...(config.workspace ? { workspace: config.workspace } : {}), log,

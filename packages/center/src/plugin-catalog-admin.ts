@@ -1,9 +1,10 @@
 // エージェントプラグイン管理（external-plugin-catalog §2.2・§3）。カタログの store の前に立ち、入力を共通契約で検証する。
 // 追加は「準備中」として受け、版を決めて採用する関数（別の作業）を注入できる。採用できるまでカタログ（revision）には入れない。
-import { canonicalJson, normalizeSource, pluginId as checkPluginId, validateExecution, type CatalogPlugin, type PluginSource } from "@agent-hand/bantou-agent-bridge/contract";
+import { canonicalJson, normalizeSource, pluginId as checkPluginId, validateExecution, type CatalogPlugin, type PluginManifestV1, type PluginSource } from "@agent-hand/bantou-agent-bridge/contract";
 import { PluginCatalogError, type PluginCatalogStore } from "./plugin-catalog-store.ts";
 import { readFileSync } from "node:fs";
 import { atomicWriteSync } from "./atomic-file.ts";
+import type { CenterPluginDistribution } from "./plugin-catalog-distribution.ts";
 import type { PluginInstallStatus } from "./plugin-catalog-bootstrap.ts";
 
 /** 採用の関数（版・成果物・execution を決めて 1 項目を返す）。 */
@@ -18,6 +19,10 @@ export interface PluginEntryView {
   execution: CatalogPlugin["execution"] | null;
   state: "ready" | "preparing" | "not-installed" | "failed";
   lastError: string | null;
+  /** 採用した版の manifest のモデル（正本は配布版の manifest）。採用前・manifest が読めない間は null。 */
+  models: PluginManifestV1["models"] | null;
+  /** 採用した版の manifest の設定スキーマ。 */
+  settingsSchema: PluginManifestV1["settings"] | null;
 }
 export interface PluginCatalogView { catalogId: string; revision: number; plugins: PluginEntryView[] }
 
@@ -33,6 +38,8 @@ export interface PluginCatalogAdmin {
 
 export function createPluginCatalogAdmin(o: {
   store: PluginCatalogStore; statuses?: () => PluginInstallStatus[]; adopt?: PluginAdopter;
+  /** Center 自身の版別キャッシュの準備（採用後に非同期で始める）と、manifest の読み出し。 */
+  distribution?: Pick<CenterPluginDistribution, "ensure" | "status" | "manifestOf">;
   /** 採用待ちを保存する file（カタログとは別。revision に入れず、Server へ送らない）。無ければメモリだけ。 */
   pendingFile?: string;
   /** 失敗した採用の再試行の最初の待ち（ms。倍々で retryMaxMs まで）。pendingFile がある時だけ再試行する。 */
@@ -92,9 +99,14 @@ export function createPluginCatalogAdmin(o: {
     const st = new Map((o.statuses?.() ?? []).map((s) => [s.pluginId, s]));
     const plugins: PluginEntryView[] = c.plugins.map((p) => {
       const s = st.get(p.pluginId);
-      return { pluginId: p.pluginId, enabled: p.enabled, source: p.source, pluginVersion: p.pluginVersion, contractVersion: p.contractVersion, execution: p.execution, state: s ? s.state : "ready", lastError: s?.lastError ?? null };
+      const d = o.distribution?.status(p);
+      const m = o.distribution?.manifestOf(p) ?? null;
+      const base = { pluginId: p.pluginId, enabled: p.enabled, source: p.source, pluginVersion: p.pluginVersion, contractVersion: p.contractVersion, execution: p.execution, models: m?.models ?? null, settingsSchema: m?.settings ?? null };
+      if (s) return { ...base, state: s.state, lastError: s.lastError };
+      if (d) return { ...base, state: d.state, lastError: d.error };
+      return { ...base, state: o.distribution ? "preparing" : "ready", lastError: null };
     });
-    for (const [pid, q] of pending) plugins.push({ pluginId: pid, enabled: false, source: q.source, pluginVersion: null, contractVersion: null, execution: null, state: q.error ? "failed" : "preparing", lastError: q.error });
+    for (const [pid, q] of pending) plugins.push({ pluginId: pid, enabled: false, source: q.source, pluginVersion: null, contractVersion: null, execution: null, state: q.error ? "failed" : "preparing", lastError: q.error, models: null, settingsSchema: null });
     plugins.sort((a, b) => (a.pluginId < b.pluginId ? -1 : a.pluginId > b.pluginId ? 1 : 0));
     return { catalogId: c.catalogId, revision: c.revision, plugins };
   }
@@ -118,6 +130,7 @@ export function createPluginCatalogAdmin(o: {
         await store.mutate([{ op: "upsert", plugin }]);
         pending.delete(pid);
         save();
+        o.distribution?.ensure(plugin);
       } catch (e) {
         if (pending.get(pid) === q) {
           q.error = e instanceof Error ? e.message : String(e);

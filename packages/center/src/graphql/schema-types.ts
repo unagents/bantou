@@ -727,6 +727,10 @@ export const typeDefs = /* GraphQL */ `
     """ ready / preparing / not-installed / failed """
     state: String!
     lastError: String
+    """ 採用した版の manifest のモデル { models: [{id,label}], defaultModelId }。manifest が正本。採用前は null。 """
+    models: JSON
+    """ 採用した版の manifest の設定スキーマ { schemaVersion, fields: [{key,type,default,values?}] }。採用前は null。 """
+    settingsSchema: JSON
   }
   type AgentPluginCatalog {
     catalogId: String!
