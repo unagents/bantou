@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { pickDirectory, serverList } from "../api";
-import { FROZEN, FROZEN_NOTE, supportsOutputStyle } from "../composables/agentView";
+import { FROZEN, FROZEN_NOTE, instructionsRestartNote, supportsOutputStyle } from "../composables/agentView";
 import { INSTRUCTIONS_NOTE, type SettingsDraft } from "../composables/sessionInstructions";
 
 // One section per project-settings item. A future item (skills, output style) is another section here.
@@ -21,6 +21,8 @@ const props = defineProps<{
 }>();
 const noOutputStyle = computed(() => !!props.agent && !supportsOutputStyle(props.agent.outputStyle));
 const frozen = computed(() => props.agent?.instructions === FROZEN);
+/** #94: an agent (not claude) that reads the instructions again on every start: a restart applies them to the running conversation. */
+const restartNote = computed(() => instructionsRestartNote(props.agent));
 const emit = defineEmits<{ error: [message: string] }>();
 
 function addDir(path = "") {
@@ -98,7 +100,7 @@ async function pickAdd() {
   <div class="flex flex-col gap-4">
     <section class="flex flex-col gap-1" :data-testid="`${idPrefix}-section-instructions`">
       <h3 class="text-sm font-semibold">追加指示</h3>
-      <p v-if="frozen" class="text-cork-muted text-xs" :data-testid="`${idPrefix}-instructions-help`">この session への追加の指示。空なら付けない</p>
+      <p v-if="frozen || restartNote" class="text-cork-muted text-xs" :data-testid="`${idPrefix}-instructions-help`">この session への追加の指示。空なら付けない</p>
       <p v-else class="text-cork-muted text-xs" :data-testid="`${idPrefix}-instructions-help`">master-cap の system prompt に追記する文（--append-system-prompt）。空なら付けない</p>
       <UTextarea
         v-model="draft.instructions"
@@ -108,7 +110,7 @@ async function pickAdd() {
         class="w-full"
         :data-testid="`${idPrefix}-instructions`"
       />
-      <p v-if="!frozen" class="text-cork-muted text-xs" :data-testid="`${idPrefix}-instructions-note`">{{ INSTRUCTIONS_NOTE }}</p>
+      <p v-if="!frozen" class="text-cork-muted text-xs" :data-testid="`${idPrefix}-instructions-note`">{{ restartNote ?? INSTRUCTIONS_NOTE }}</p>
       <p v-if="frozen" class="text-warning text-xs" data-testid="settings-frozen-note">{{ FROZEN_NOTE }}</p>
       <p v-if="commonNotes?.instructions" class="text-cork-muted text-xs" data-testid="common-instructions-agent-note">{{ commonNotes.instructions }}</p>
     </section>
