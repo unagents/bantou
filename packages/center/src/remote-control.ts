@@ -167,6 +167,8 @@ export interface RemoteControlSupervisor {
   setMemory(name: string, memory: MemorySetting | undefined): void;
   /** エージェントごとの設定（agentConfig。model など）を差し替える（次の起動から効く。動いている session は起動し直さない）。 */
   setAgentConfig?(name: string, agentConfig: Record<string, unknown> | undefined): void;
+  /** 動いていない登録のエージェントの種類と設定を替える（定義の削除の引き継ぎ。次の起動から効く）。 */
+  setAgent?(name: string, agent: AgentId, agentConfig: Record<string, unknown> | undefined): void;
   /**
    * 会話の表示（B11b）: claude の session を stream で起こす時の、今の TUI の起動と同じ中身（実行 file・claude の引数・env・作業 dir）。
    * 名前つきの agent（実行 file・CLAUDE_CONFIG_DIR 等）、model、MCP、--settings、指示、参照の plugin、env の除外を TUI の launch と同じに組む。
@@ -200,6 +202,8 @@ export interface RemoteControlSupervisor {
   noteEvents(project: string, events: readonly AgentEvent[]): void;
   /** 部品が screen-block を出した事を控える（準備完了が来ない時の印に、その種類を入れる）。 */
   noteScreenBlock(project: string, kind: string): void;
+  /** 端末の道で知らせを会話へ入れる道が在るか（部品が enqueueNotice を持つか）。 */
+  hasNoticePath?(project: string): boolean;
   /**
    * 知らせを会話へ入れる（部品の enqueueNotice。持たない部品・wrapper でない起動は queued: false）。state = 本体の作業状態（部品が読み手を最新にした後に読み直す）。
    * 端末へ書く時は pty wrapper の入力口を使う。投げない。
@@ -347,10 +351,10 @@ export function modelFor(caps: { centerModel?: false }, agentConfig: Record<stri
   return centerModel || undefined;
 }
 
-/** turn が error で終わった時の lastError の文。種類の名前だけ（本文・URL・鍵を含みうる文は使わない）。 */
-export function turnErrorText(errorClass: string, errorKind: string | undefined): string {
+/** turn が error で終わった時の lastError の文。種類の名前と、あれば短い理由（detail。呼ぶ側が決めた文）。 */
+export function turnErrorText(errorClass: string, errorKind: string | undefined, detail?: string): string {
   const kind = (errorKind ?? "").replace(/[^A-Za-z0-9_:.-]/g, "").slice(0, 60);
-  return `turn が error で終わった: ${errorClass}${kind ? `（${kind}）` : ""}`;
+  return `turn が error で終わった: ${errorClass}${kind ? `（${kind}）` : ""}${detail ? `: ${detail}` : ""}`;
 }
 
 export function createRemoteControlSupervisor(opts: {
@@ -815,6 +819,13 @@ export function createRemoteControlSupervisor(opts: {
     get(name).agentConfig = agentConfig;
   };
 
+  const setAgent = (name: string, agent: AgentId, agentConfig: Record<string, unknown> | undefined): void => {
+    const e = get(name);
+    if (agentOf(e.agent) !== agentOf(agent)) e.status.claude = exeOf(agent) as ResolvedClaude;
+    e.agent = agent;
+    e.agentConfig = agentConfig;
+  };
+
   const setInstructions = (name: string, instructions: string): void => {
     get(name).instructions = instructions;
   };
@@ -852,6 +863,7 @@ export function createRemoteControlSupervisor(opts: {
     setOutputStyle,
     setMemory,
     setAgentConfig,
+    setAgent,
     conversationLaunch,
     reapOrphans: (name) => reap(name),
     conversationRevoke: (name) => {
@@ -918,6 +930,10 @@ export function createRemoteControlSupervisor(opts: {
       } catch {
         return undefined;
       }
+    },
+    hasNoticePath: (name) => {
+      const e = entries.get(name);
+      return !!(e && adapterOf(e.agent)?.enqueueNotice);
     },
     enqueueNotice: async (name, text, state, o) => {
       try {

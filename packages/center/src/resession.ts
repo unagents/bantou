@@ -162,7 +162,7 @@ export interface ResessionDeps {
   readFromMemory: (session: string, id: string) => Promise<"none" | "missing" | { body: string }>;
   /** 取り出せなかった理由の文から除く値（外部記憶の url・token・header の値）。無ければ空。 */
   secretsOf?: (session: string) => string[];
-  core: { push: (name: string, data: Buffer) => unknown; input: (name: string, data: Buffer) => boolean };
+  core: { push: (name: string, data: Buffer) => unknown; drop?: (name: string, id: number) => void; input: (name: string, data: Buffer) => boolean };
   /** 部品が messenger を身代わりで受ける session に、center の知らせを会話へ入れる（stand-in-bridge.notify）。入れたら true。端末へは書かない。 */
   notify?: (session: string, text: string, o?: { ttlMs?: number; onDropped?: (reason: string) => void }) => boolean;
   /** 渡せずに預かっている依頼の文を、渡さずに捨てる（stand-in-bridge.dropTransient）。捨てた（まだ held だった）なら true。false = すでに渡した。省略時は渡した物と見ない。 */
@@ -171,6 +171,8 @@ export interface ResessionDeps {
   onStopping?: (session: string, stopping: boolean) => void;
   /** 起動の指示がまだ渡っていないか（`startupInput.pending`）。入力の停止が解けていても、確認の画面で止まっている事が在る。省略時は見ない。 */
   startupPending?: (session: string) => boolean;
+  /** session の記録を読み終えるまで待つ（SessionManager.whenLoaded。読み終える前の「一覧に無い」で断らない）。 */
+  ready?: () => Promise<void>;
   /** 引継ぎの記録を置く dir（center の状態 dir の下）。 */
   dir: string;
   log: Logger;
@@ -653,6 +655,7 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
     },
 
     async requestSleep(session, sleepOpts) {
+      if (deps.ready) await deps.ready();
       cancelled.delete(session);
       late.delete(session);
       const s = deps.info(session);
@@ -713,15 +716,19 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
 
     async prepareWake(session, handoff) {
       // 会話の session の区切り（divider reason=wake）は、起こす起動（sessions の Proxy の start）が hub に 1 つ入れる
+      log(`スリープの起床の引継ぎを取り出す: session=${session} id=${handoff.id} stored=${handoff.stored}`);
+      const run = await buildStartup(session, handoff, "wake");
+      // 区切りは、起動の指示が出来て起こすと決まってから積む（断る筋で元の session の端末に残さない）
+      let retract: (() => void) | undefined;
       if (!isConv(session)) {
         try {
-          deps.core.push(session, Buffer.from(WAKE_DIVIDER));
+          const id = deps.core.push(session, Buffer.from(WAKE_DIVIDER));
+          if (typeof id === "number") retract = () => deps.core.drop?.(session, id);
         } catch (e) {
           log(`起床の区切りを積めない（続行）: session=${session} ${(e as Error).message}`);
         }
       }
-      log(`スリープの起床の引継ぎを取り出す: session=${session} id=${handoff.id} stored=${handoff.stored}`);
-      return buildStartup(session, handoff, "wake");
+      return retract ? { ...run, retract } : run;
     },
 
     async request(session, handoff) {

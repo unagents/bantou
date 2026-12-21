@@ -34,6 +34,8 @@ export interface Core {
   has(name: string): boolean;
   /** 出力を 1 チャンクとして積む。付けたチャンク ID を返す。 */
   push(name: string, data: Buffer): number;
+  /** push したチャンクを積み置きから取り除く（既に渡した購読者の表示は戻らない。後から繋ぐ者・再生には出ない）。 */
+  drop(name: string, id: number): void;
   /** 実行中の wrapper を繋ぐ / 外す。 */
   attach(name: string, sink: CoreSink): void;
   detach(name: string): void;
@@ -286,6 +288,12 @@ export function createCore(opts: { maxBytes?: number; /** 利用者の入力を�
       while (q.bytes > maxBytes && q.chunks.length > 0) q.bytes -= q.chunks.shift()!.data.length;
       for (const l of [...q.listeners]) l({ type: "chunk", id, data });
       return id;
+    },
+    drop(name, id) {
+      const q = queues.get(name);
+      if (!q) return;
+      const i = q.chunks.findIndex((c) => c.id === id);
+      if (i >= 0) q.bytes -= q.chunks.splice(i, 1)[0]!.data.length;
     },
     attach(name, sink) {
       const q = queues.get(name);

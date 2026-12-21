@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createRemoteManager, isPeerNotFound, type RemoteRecord } from "../src/remotes.js";
+import { isPeerNotFound, type RemoteRecord } from "../src/remotes.js";
+import { createStartedRemotes as createRemoteManager } from "./helpers/started-manager.js";
 import type { ServerLink, ServerListEntry } from "../src/server-link.js";
 import { createWorkerTracker } from "../src/worker-ws.js";
 

@@ -32,7 +32,7 @@ async function answer(reply: AskReply) {
   try {
     const r = await store.answerAsk(props.session, props.ask.askId, reply);
     awaiting.value = awaitsResolvedAfter(r.result);
-    if (r.result === "unknown") error.value = "この問いはもう在りません";
+    if (r.result === "unknown") error.value = "この問いはもうありません";
     else if (r.result === "invalid") error.value = r.message ?? "答えの形が合いません";
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e);

@@ -36,6 +36,11 @@ export interface StandInBridge {
   delivery: NoticeDelivery;
 }
 
+/** 眠り終えた時、預かりを理由に起こしてよいか。渡す道（会話の発言・端末の enqueueNotice）が無ければ起こさない（起こしても渡せず、眠れなくなる。眠ったまま預かり、起きた時に渡す）。 */
+export function wakeOnHeldPolicy(o: { conversation: boolean; terminalPath: boolean }): boolean {
+  return !o.conversation && o.terminalPath;
+}
+
 export function createStandInBridge(deps: {
   gate: Pick<SleepGate, "sync">  & { drop: (name: string, movedTo?: string) => Promise<void> };
   isStandIn: (name: string) => boolean;
@@ -48,9 +53,13 @@ export function createStandInBridge(deps: {
   startupPending?: (name: string) => boolean;
   /** 眠り終えた時に預かりが在れば起こす（SessionManager.wake）。省略時は起こさない。 */
   wake?: (name: string) => Promise<unknown>;
+  /** 眠り終えた時、預かりを理由に起こしてよいか（省略 = よい）。会話の道の session は、眠った後に渡す道が無い。起こし直すと眠れないので、眠ったまま預かり、起きた時に渡す。 */
+  wakeOnHeld?: (name: string) => boolean;
   store?: NoticeStore;
   /** 今ある session の名前。読めなかった時は undefined（その時は預かりの file を消さない）。 */
   sessionNames?: () => string[] | undefined;
+  /** 一覧に無い session の分も消さずに残すか（center が session の記録を読めていない間。一覧が欠けているので、無いのか読めていないのか分からない）。渡しにも行かない。 */
+  keepUnknown?: () => boolean;
   /** その会話（id 省略 = 今の会話）の記録に本文が在るか。 */
   alreadyDelivered?: (name: string, text: string, conversationId?: string, since?: number, sentAt?: number) => Promise<boolean | undefined>;
   /** 別の会話で起きた時、前の会話の記録での照合（省略 = 従来どおり held に戻す）。 */
@@ -100,6 +109,10 @@ export function createStandInBridge(deps: {
     }
     for (const r of deps.store?.loadAll() ?? []) {
       if (known && !known.has(r.session)) {
+        if (deps.keepUnknown?.()) {
+          log(`預かりの file の session が一覧に無いが、記録を読めていないので残す: session=${r.session}`);
+          continue;
+        }
         deps.store?.save(r.session, []);
         log(`預かりの file の session が無い（渡さずに消す）`);
         continue;
@@ -130,7 +143,7 @@ export function createStandInBridge(deps: {
       if (sleeping) {
         // 眠り終えた。記録で確かめ直し、confirmed でない物が在れば起こす（眠る途中に届いた物も held / handed に居る）
         await delivery.settle(name);
-        if (deps.wake && delivery.pendingCount(name) > 0) {
+        if (deps.wake && delivery.pendingCount(name) > 0 && deps.wakeOnHeld?.(name) !== false) {
           log(`眠った後も知らせが預かりのまま。起こす: session=${name}`);
           void deps.wake(name).catch((e: unknown) => log(`預かりの message のために起こせなかった: session=${name} ${e instanceof Error ? e.message : String(e)}`));
         }

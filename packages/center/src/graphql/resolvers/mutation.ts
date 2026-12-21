@@ -11,11 +11,12 @@ import type { GraphqlContext } from "../context.js";
 import { AGENT_GONE, checkExecutable, isKind } from "../../named-agents.js";
 import { namedAgentView } from "./query.js";
 import { DefaultAgentError, DefaultModelError } from "../../named-agents.js";
+import { SessionModelError } from "../../session-model.js";
 import { modelForCreate, modelForUpdate } from "../../agent-model-input.js";
 
 /** 失敗は OPERATION_FAILED のまま（古い画面の為）。定義の失敗は extensions.agentCode に code（model_required / unknown_model / wrong_plugin / catalog_unavailable / default_required）を付ける。 */
 const opFailed = (e: unknown): GraphQLError => {
-  const agentCode = e instanceof DefaultModelError || e instanceof DefaultAgentError ? e.code : undefined;
+  const agentCode = e instanceof DefaultModelError || e instanceof DefaultAgentError || e instanceof SessionModelError ? e.code : undefined;
   return new GraphQLError(e instanceof Error ? e.message : String(e), { extensions: { code: "OPERATION_FAILED", ...(agentCode ? { agentCode } : {}) } });
 };
 
@@ -58,7 +59,7 @@ async function run<T>(fn: () => Promise<T> | T): Promise<T> {
     return await fn();
   } catch (e) {
     if (e instanceof GraphQLError) throw e;
-    throw new GraphQLError(e instanceof Error ? e.message : String(e), { extensions: { code: "OPERATION_FAILED" } });
+    throw opFailed(e);
   }
 }
 
@@ -80,6 +81,8 @@ function requireSession(ctx: GraphqlContext, session: string): void {
 const isConversation = (ctx: GraphqlContext, session: string): boolean => ctx.services.sessions.conversationOf?.(session) !== undefined;
 
 const notRunning = (): GraphQLError => new GraphQLError("session が実行中でない", { extensions: { code: "OPERATION_FAILED" } });
+
+export const estimateView = (e: import("../../agent-delete-handover.js").Estimate) => ({ ...e, moves: e.moves.map((m) => ({ ...m, session: m.name })) });
 
 export const mutationResolvers: Record<string, Resolver> = {
   createNamedAgent: async (_p, args, { services }) => {
@@ -128,11 +131,33 @@ export const mutationResolvers: Record<string, Resolver> = {
       return removed;
     } catch (e) { throw opFailed(e); }
   },
+  deleteNamedAgentWithHandover: async (_p, args, { services }) => {
+    const store = services.namedAgents;
+    if (!store) throw opFailed(new Error("名前つきの agent を扱えない center"));
+    try {
+      const id = String(args.id);
+      if (services.agentLogin?.hasActiveAttempt(id)) throw new Error("ログインの途中。終えるかやめてから外す");
+      const ex = args.expected as { targetAgentId?: string | null; targetModelId?: string | null; willBeUnassigned: boolean; movingCount: number; deferredCount: number } | null | undefined;
+      const view = ex ? { targetAgentId: ex.targetAgentId ?? null, targetModelId: ex.targetModelId ?? null, willBeUnassigned: ex.willBeUnassigned === true, movingCount: ex.movingCount, deferredCount: ex.deferredCount } : undefined;
+      // expected が無い（古い画面）は confirmed を使わず、使う session が在れば断る
+      let report: import("../../named-agents.js").RemoveReport | undefined;
+      const removed = await store.remove(id, { confirmed: view ? true : false, ...(view ? { view } : {}), report: (r) => { report = r; } });
+      if (report && "stale" in report) return { executed: false, removed: false, movedCount: 0, deferredCount: 0, differences: [], estimate: estimateView(report.stale) };
+      if (removed) { services.agentAuth?.forget(id); services.agentAuth?.notify(id); }
+      if (!report || !("result" in report)) throw new Error("削除の結果を取れない");
+      const r = report.result;
+      const differences = [...r.differences];
+      if (view && !r.already && r.estimate.movingCount !== view.movingCount) differences.push(`移す数が見積りと違う（見積り ${view.movingCount} → 実際 ${r.estimate.movingCount}）`);
+      if (view && !r.already && r.deferred.length !== view.deferredCount) differences.push(`後から移す数が見積りと違う（見積り ${view.deferredCount} → 実際 ${r.deferred.length}）`);
+      return { executed: true, removed, movedCount: r.estimate.movingCount, deferredCount: r.deferred.length, differences, estimate: estimateView(r.estimate) };
+    } catch (e) { throw opFailed(e); }
+  },
   // 名前つきの agent の login。断る時は理由の文（code・URL を入れない）を OPERATION_FAILED で返す
   startAgentLogin: async (_p, args, { services }) => {
     const m = services.agentLogin;
     if (!m) throw opFailed(new Error("名前つきの agent の login を扱えない center"));
-    try { const r = await m.startAgentLogin(String(args.agentId)); services.agentAuth?.notify(String(args.agentId)); return r; } catch (e) { throw opFailed(e); }
+    // 使っている session・信頼した dir の引き継ぎは session の記録から引く
+    try { await services.sessions?.whenLoaded?.(); const r = await m.startAgentLogin(String(args.agentId)); services.agentAuth?.notify(String(args.agentId)); return r; } catch (e) { throw opFailed(e); }
   },
   submitAgentLoginCode: async (_p, args, { services }) => {
     const m = services.agentLogin;
@@ -164,6 +189,7 @@ export const mutationResolvers: Record<string, Resolver> = {
     const store = services.namedAgents;
     if (!m || !store) return { ok: false, reason: "貼り付けを扱えない center", agent: null };
     const id = String(args.agentId);
+    try { await services.sessions?.whenLoaded?.(); } catch (e) { return { ok: false, reason: (e as Error).message, agent: null }; }
     const r = await m.submit(id, typeof args.credential === "string" ? args.credential : "");
     let agent = null;
     if (r.agent) agent = namedAgentView({ ...r.agent, isDefault: false }, services.namedAgentSessions?.(r.agent.id) ?? [], await store.versionOf(r.agent).catch(() => ({ version: null, versionReason: null })), services.agentAuth?.statusOf(r.agent.id), r.agent.method ? r.agent.method.toUpperCase() : null);
@@ -177,11 +203,11 @@ export const mutationResolvers: Record<string, Resolver> = {
   },
   createSession: (_p, args, { services }) =>
     run(async () => {
-      const { name, path, settings, agent, agentId } = parse(
-        { name: sessionName, path: z.string().min(1).optional(), settings: projectSettingsPatchSchema.optional(), agent: z.string().min(1).optional(), agentId: z.string().min(1).max(64).optional() },
+      const { name, path, settings, agent, agentId, model } = parse(
+        { name: sessionName, path: z.string().min(1).optional(), settings: projectSettingsPatchSchema.optional(), agent: z.string().min(1).optional(), agentId: z.string().min(1).max(64).optional(), model: z.string().min(1).max(MODEL_MAX_LENGTH).optional() },
         dropNull(args),
       );
-      return services.sessions.create({ name, ...(path !== undefined ? { path } : {}), ...(settings !== undefined ? { settings } : {}), ...(agent !== undefined ? { agent } : {}), ...(agentId !== undefined ? { agentId } : {}) });
+      return services.sessions.create({ name, ...(path !== undefined ? { path } : {}), ...(settings !== undefined ? { settings } : {}), ...(agent !== undefined ? { agent } : {}), ...(agentId !== undefined ? { agentId } : {}), ...(model !== undefined ? { model } : {}) });
     }),
 
   // session の agent を入れ替える（docs/design/named-agents.md 6 章）。動いている session は resession と同じ安全確認を通す
@@ -232,6 +258,14 @@ export const mutationResolvers: Record<string, Resolver> = {
       return services.sessions.wake(name);
     }),
 
+  // MCP の rc_stop と同じ入口（sessions.stop）。引継ぎは作らず、記録は残す
+  stopSession: (_p, args, { services }) =>
+    run(async () => {
+      const { name } = parse({ name: sessionName }, args);
+      await services.sessions.stop(name);
+      return true;
+    }),
+
   updateSessionSettings: (_p, args, { services }) =>
     run(async () => {
       const { name, settings } = parse({ name: sessionName, settings: projectSettingsPatchSchema }, args);
@@ -267,8 +301,7 @@ export const mutationResolvers: Record<string, Resolver> = {
       const { name } = parse({ name: sessionName }, args);
       // 会話の session は sessions の入口を通す（生の supervisor は会話の supervisor と一時チャットを止めず、端末の道の起動を拒否する）
       await services.sessions.stop(name);
-      if (services.sessions.list().some((s) => s.name === name && s.sleeping)) await services.sessions.wake(name);
-      else await services.sessions.start(name, { resume: true });
+      await services.sessions.restartSession(name);
       return true;
     }),
 

@@ -13,7 +13,8 @@ import { parseConfig } from "../src/config.js";
 import { createCore } from "../src/core.js";
 import { createRemoteControlSupervisor } from "../src/remote-control.js";
 import { createSessionTokens } from "../src/session-auth.js";
-import { createSessionManager, type SavedSession } from "../src/sessions.js";
+import { type SavedSession } from "../src/sessions.js";
+import { createStartedManager as createSessionManager } from "./helpers/started-manager.js";
 import { createJsonListStore, createJsonObjectStore } from "../src/store.js";
 
 const ROOT = mkdtempSync(join(fileURLToPath(new URL("./", import.meta.url)), ".tmp-cx-args-"));
@@ -122,7 +123,7 @@ test("会話の道の codex: 会話の id が分からない続き（center の 
   // center が落ちて、記録に会話の id が無い（id が分からない）まま再び起きる
   await r.mgr.stop("cb1");
   const noId = read();
-  for (const s of noId) delete s.conversationId;
+  for (const s of noId) { delete s.conversationId; delete s.userStopped; } // center が落ちた形（stop は止めた印を残すので外す。落ちただけなら印は無い）
   writeFileSync(file, JSON.stringify(noId));
   const before = r.recs().length;
   const r2 = rig(r.dir);
@@ -134,7 +135,7 @@ test("会話の道の codex: 会話の id が分からない続き（center の 
   // id が在れば thread/resume
   await r2.mgr.stop("cb1");
   const withId = read();
-  for (const s of withId) s.conversationId = "th-9";
+  for (const s of withId) { s.conversationId = "th-9"; delete s.userStopped; }
   writeFileSync(file, JSON.stringify(withId));
   const mid = r2.recs().length;
   const r3 = rig(r.dir);

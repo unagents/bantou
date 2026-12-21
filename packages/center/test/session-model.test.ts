@@ -7,7 +7,8 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, test } from "node:test";
 import { parseConfig, type Config, type ProjectConfig } from "../src/config.js";
 import { modelFor, type RcStatus, type RemoteControlSupervisor } from "../src/remote-control.js";
-import { createSessionManager, type SavedSession } from "../src/sessions.js";
+import { type SavedSession } from "../src/sessions.js";
+import { createStartedManager as createSessionManager } from "./helpers/started-manager.js";
 import { createJsonListStore, createJsonObjectStore } from "../src/store.js";
 import type { ProjectSettings } from "../src/project-settings.js";
 import { CLAUDE_CAPABILITIES } from "../src/agents/registry.js";
@@ -79,14 +80,14 @@ test("setModel: 保存され、次の起動の --model に効く。他の sessio
   const { mgr, agentConfig } = setup();
   await mgr.create({ name: "a" });
   await mgr.create({ name: "b" });
-  const r = await mgr.setModel("a", "claude-y");
-  assert.equal(r.model, "claude-y");
-  assert.deepEqual(agentConfig.get("a"), { model: "claude-y" });
+  const r = await mgr.setModel("a", "opus");
+  assert.equal(r.model, "opus");
+  assert.deepEqual(agentConfig.get("a"), { model: "opus" });
   assert.equal(agentConfig.get("b"), undefined);
-  assert.equal(modelFor(CLAUDE_CAPABILITIES, agentConfig.get("a"), "center-x"), "claude-y");
+  assert.equal(modelFor(CLAUDE_CAPABILITIES, agentConfig.get("a"), "center-x"), "opus");
   assert.equal(modelFor(CLAUDE_CAPABILITIES, agentConfig.get("b"), "center-x"), "center-x");
   const saved = JSON.parse(await readFile(join(dir, "sessions.json"), "utf8")) as SavedSession[];
-  assert.deepEqual(saved.find((s) => s.name === "a")?.agentConfig, { model: "claude-y" });
+  assert.deepEqual(saved.find((s) => s.name === "a")?.agentConfig, { model: "opus" });
   assert.equal(saved.find((s) => s.name === "b")?.agentConfig, undefined);
   assert.equal(mgr.list().find((s) => s.name === "b")?.model, null);
   const back = await mgr.setModel("a", null);
@@ -99,18 +100,18 @@ test("setModel: 保存され、次の起動の --model に効く。他の sessio
 test("setModel: center を起こし直しても残り、起動の設定（agentConfig）に載る", async () => {
   const first = setup();
   await first.mgr.create({ name: "a" });
-  await first.mgr.setModel("a", "claude-z");
+  await first.mgr.setModel("a", "haiku");
   const second = setup();
   await second.mgr.restore();
-  assert.deepEqual(second.agentConfig.get("a"), { model: "claude-z" });
-  assert.equal(second.mgr.list().find((s) => s.name === "a")?.model, "claude-z");
+  assert.deepEqual(second.agentConfig.get("a"), { model: "haiku" });
+  assert.equal(second.mgr.list().find((s) => s.name === "a")?.model, "haiku");
 });
 
 test("setModel: 止まっている session は起こさない（保存だけ）", async () => {
   const { mgr, calls } = setup();
   await mgr.create({ name: "a", start: false });
   calls.length = 0;
-  const r = await mgr.setModel("a", "claude-y");
-  assert.equal(r.model, "claude-y");
+  const r = await mgr.setModel("a", "opus");
+  assert.equal(r.model, "opus");
   assert.deepEqual(calls, ["setAgentConfig:a"], "start も stop も呼ばない");
 });

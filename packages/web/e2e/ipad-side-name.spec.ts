@@ -16,7 +16,7 @@ const list = (stack: import("./stack").Stack) =>
   ]);
 async function widths(page: Page) {
   return page.evaluate(() => {
-    const names = [...document.querySelectorAll<HTMLElement>('[data-testid="side-row"]')].map((r) => { const e = r.querySelector<HTMLElement>("span.truncate")!; return Math.min(e.getBoundingClientRect().width, 80) < Math.min(e.scrollWidth, 80) ? e.getBoundingClientRect().width : 999; });
+    const names = [...document.querySelectorAll<HTMLElement>('[data-testid="side-row"]')].map((r) => { const e = r.querySelector<HTMLElement>("span.truncate")!; const w = e.getBoundingClientRect().width; /* scrollWidth is rounded to an integer: a fully shown short name (35.97px wide, scrollWidth 36) is not cut, so allow 1px */ return e.scrollWidth - w > 1 ? w : 999; });
     const nav = document.querySelector<HTMLElement>('nav[aria-label="セッション一覧"]')!.getBoundingClientRect().width;
     const conv = document.querySelector<HTMLElement>('[data-testid="conversation-session"]')!.getBoundingClientRect().width;
     return { names, nav, conv };

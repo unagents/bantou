@@ -103,6 +103,18 @@ test("停止: SIGTERM も無視すれば SIGKILL", async () => {
   assert.deepEqual(await d.stop(), { code: null, signal: "SIGKILL" });
 });
 
+test("送信: 読まない子に書きが溜まったまま group ごと殺されても、列が伸び続ける前に false（EPIPE が event loop まで出ない）", async () => {
+  const { d, lines, exit } = run("deaf");
+  await until(() => lines.length >= 1);
+  const big = { type: "user", message: { content: "x".repeat(100_000) } };
+  for (let i = 0; i < 40; i++) d.send(big);
+  process.kill(-d.pid!, "SIGKILL");
+  waitDeadSync(d.pid!);
+  sendUntilFalse(() => d.send({ type: "user", message: { content: "hi" } }));
+  assert.equal(d.send({ type: "user" }), false);
+  assert.deepEqual(await exit, { code: null, signal: "SIGKILL" });
+});
+
 test("停止: stdin が先に壊れても（EPIPE）SIGTERM の timer は仕掛けられ、stop が解ける", async () => {
   const { d, lines } = run("epipe", { closeGraceMs: 100, killGraceMs: 2000 });
   await until(() => lines.length >= 1);

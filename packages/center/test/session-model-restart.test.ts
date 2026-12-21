@@ -7,7 +7,8 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, test } from "node:test";
 import { parseConfig, type Config, type ProjectConfig } from "../src/config.js";
 import { modelFor, type RcStatus, type RemoteControlSupervisor } from "../src/remote-control.js";
-import { createSessionManager, type SavedSession } from "../src/sessions.js";
+import { type SavedSession } from "../src/sessions.js";
+import { createStartedManager as createSessionManager } from "./helpers/started-manager.js";
 import { createJsonListStore, createJsonObjectStore } from "../src/store.js";
 import type { ProjectSettings } from "../src/project-settings.js";
 import { CLAUDE_CAPABILITIES } from "../src/agents/registry.js";
@@ -108,14 +109,14 @@ for (const [label, flags, reason] of cases) {
     const s2 = setup(flags);
     await s2.mgr.restore();
     calls.length = 0;
-    const r = await s2.mgr.setModel("a", "claude-y", { restart: true });
-    assert.equal(r.model, "claude-y");
+    const r = await s2.mgr.setModel("a", "opus", { restart: true });
+    assert.equal(r.model, "opus");
     assert.equal(r.modelRestarted, false);
     assert.match(r.modelRestartReason ?? "", reason);
-    assert.deepEqual(s2.agentConfig.get("a"), { model: "claude-y" });
+    assert.deepEqual(s2.agentConfig.get("a"), { model: "opus" });
     assert.ok(!s2.calls.includes("stop:a"), s2.calls.join(","));
     const saved = JSON.parse(await readFile(join(dir, "sessions.json"), "utf8")) as SavedSession[];
-    assert.deepEqual(saved.find((x) => x.name === "a")?.agentConfig, { model: "claude-y" });
+    assert.deepEqual(saved.find((x) => x.name === "a")?.agentConfig, { model: "opus" });
   });
 }
 
@@ -123,7 +124,7 @@ test("setModel(restart): 安全な状態の session は起こし直す（stop �
   const { mgr, calls } = setup();
   await mgr.create({ name: "a" });
   calls.length = 0;
-  const r = await mgr.setModel("a", "claude-y", { restart: true });
+  const r = await mgr.setModel("a", "opus", { restart: true });
   assert.equal(r.modelRestarted, true);
   assert.equal(r.modelRestartReason, null);
   assert.deepEqual(calls.filter((c) => c.startsWith("stop") || c.startsWith("start")), ["stop:a", "start:a"]);
@@ -137,14 +138,14 @@ test("setModel(restart): 起こしている途中（waking。引継ぎが渡っ�
   const saved0 = JSON.parse(await readFile(join(dir, "sessions.json"), "utf8")) as SavedSession[];
   assert.equal(saved0.find((x) => x.name === "a")?.waking, true, "前提: waking が保存されている");
   calls.length = 0;
-  const r = await mgr.setModel("a", "claude-y", { restart: true });
-  assert.equal(r.model, "claude-y");
+  const r = await mgr.setModel("a", "opus", { restart: true });
+  assert.equal(r.model, "opus");
   assert.equal(r.modelRestarted, false);
   assert.match(r.modelRestartReason ?? "", /起こしている途中/);
-  assert.deepEqual(agentConfig.get("a"), { model: "claude-y" });
+  assert.deepEqual(agentConfig.get("a"), { model: "opus" });
   assert.ok(!calls.includes("stop:a"), calls.join(","));
   const saved = JSON.parse(await readFile(join(dir, "sessions.json"), "utf8")) as SavedSession[];
-  assert.deepEqual(saved.find((x) => x.name === "a")?.agentConfig, { model: "claude-y" });
+  assert.deepEqual(saved.find((x) => x.name === "a")?.agentConfig, { model: "opus" });
 });
 
 test("setModel(restart): 起動の途中で止まった session（startupStalled）は起こし直さない", async () => {
@@ -156,7 +157,7 @@ test("setModel(restart): 起動の途中で止まった session（startupStalled
   const orig = sup.list.bind(sup);
   (sup as unknown as { list: () => unknown[] }).list = () => orig().map((p) => (p.project === "a" ? { ...p, startupStall: { at: new Date().toISOString() } } : p));
   calls.length = 0;
-  const r = await mgr.setModel("a", "claude-y", { restart: true });
+  const r = await mgr.setModel("a", "opus", { restart: true });
   assert.equal(r.modelRestarted, false);
   assert.ok((r.modelRestartReason ?? "").length > 0);
   assert.ok(!calls.includes("stop:a"));
@@ -167,11 +168,11 @@ test("setModel(restart): 止まっている・眠っている session は起こ�
   await mgr.create({ name: "a" });
   await mgr.sleep("a");
   calls.length = 0;
-  const r = await mgr.setModel("a", "claude-y", { restart: true });
+  const r = await mgr.setModel("a", "opus", { restart: true });
   assert.equal(r.modelRestarted, false);
   assert.match(r.modelRestartReason ?? "", /眠っている/);
   assert.ok(!calls.some((c) => c.startsWith("start")));
-  const r2 = await mgr.setModel("a", "claude-z");
+  const r2 = await mgr.setModel("a", "haiku");
   assert.equal(r2.modelRestarted, null);
   assert.equal(r2.modelRestartReason, null);
 });
@@ -182,8 +183,8 @@ test("setModel(restart): 起こし直しに失敗したら、保存は済みで�
   (sup as unknown as { start: () => Promise<never> }).start = async () => {
     throw new Error("boom");
   };
-  const r = await mgr.setModel("a", "claude-y", { restart: true });
-  assert.equal(r.model, "claude-y");
+  const r = await mgr.setModel("a", "opus", { restart: true });
+  assert.equal(r.model, "opus");
   assert.equal(r.modelRestarted, false);
   assert.match(r.modelRestartReason ?? "", /保存は済み、起こし直しに失敗: boom/);
 });
@@ -192,8 +193,8 @@ test("setModel: 200 文字を超える名前は断る（L2）", async () => {
   const { mgr } = setup();
   await mgr.create({ name: "a" });
   await assert.rejects(mgr.setModel("a", "m".repeat(201)), /長すぎる/);
-  const r = await mgr.setModel("a", "m".repeat(200));
-  assert.equal(r.model, "m".repeat(200));
+  // 長さの上限の内でも、一覧に無ければ Center が断る（#13）
+  await assert.rejects(mgr.setModel("a", "m".repeat(200)), /一覧に無い/);
 });
 
 test("effectiveModel: supervisor の答え（modelFor）を返す。口が無ければ session の model", async () => {
@@ -210,7 +211,7 @@ test("setModel(restart): 作業中の session は interrupt: false でも起こ�
   const s2 = setup({ working: true });
   await s2.mgr.restore();
   s2.calls.length = 0;
-  const r = await s2.mgr.setModel("a", "claude-y", { restart: true, interrupt: false });
+  const r = await s2.mgr.setModel("a", "opus", { restart: true, interrupt: false });
   assert.equal(r.modelRestarted, false);
   assert.match(r.modelRestartReason ?? "", /作業中/);
   assert.ok(!s2.calls.includes("stop:a"), s2.calls.join(","));
@@ -222,7 +223,7 @@ test("setModel(restart): 作業中の session は interrupt: true の時だけ�
   const s2 = setup({ working: true });
   await s2.mgr.restore();
   s2.calls.length = 0;
-  const r = await s2.mgr.setModel("a", "claude-y", { restart: true, interrupt: true });
+  const r = await s2.mgr.setModel("a", "opus", { restart: true, interrupt: true });
   assert.equal(r.modelRestarted, true);
   assert.deepEqual(s2.calls.filter((c) => c.startsWith("stop") || c.startsWith("start")), ["stop:a", "start:a"]);
 });
@@ -233,7 +234,7 @@ test("setModel(restart): 断る文は model 向け（リセッション・申告
     await mgr.create({ name: "a" });
     const s2 = setup(flags);
     await s2.mgr.restore();
-    const r = await s2.mgr.setModel("a", "claude-y", { restart: true });
+    const r = await s2.mgr.setModel("a", "opus", { restart: true });
     const reason = r.modelRestartReason ?? "";
     assert.match(reason, /の間は起こし直さない。次の起動から反映する$/, reason);
     assert.doesNotMatch(reason, /リセッション|申告/, reason);

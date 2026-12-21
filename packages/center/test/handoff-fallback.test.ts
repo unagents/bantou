@@ -320,7 +320,7 @@ const withCodex = async <T>(dir: string, fn: () => Promise<T>): Promise<T> => {
 };
 const ack = { acknowledgeNewConversation: true, refusal: () => null };
 
-test("止まっている session の種類替え: 代替の引継ぎを作ってから替える。眠りの形（sleeping + sleepHandoff）になり、会話の id は消える", async () => {
+test("止まっている session の種類替え: 代替の引継ぎを作ってから替える。止めた印と引継ぎ（sleepHandoff）が残り、会話の id は消える", async () => {
   const r = rig();
   await r.seed([r.rec("pm1")]);
   await withCodex(r.dir, async () => {
@@ -331,13 +331,15 @@ test("止まっている session の種類替え: 代替の引継ぎを作って
     const res = await r.mgr.setAgent("pm1", "a-cx", ack);
     assert.equal(res.changed, true);
     assert.equal(res.info.agent, "codex");
-    assert.equal(res.info.sleeping, true);
+    // D149: 利用者が止めた session は止まったまま（眠りにしない）。引継ぎは残り、起こす釦（restartSession）が引継ぎで起こす
+    assert.notEqual(res.info.sleeping, true);
   });
   assert.deepEqual(r.fbCalls, ["pm1:止まっている session の種類替え"]);
   const moved = (await r.saved("agent-sessions.json")).find((x) => x.name === "pm1")!;
   assert.equal(moved.agent, "codex");
   assert.equal(moved.conversationId, undefined);
-  assert.equal(moved.sleeping, true);
+  assert.equal(moved.sleeping, undefined);
+  assert.equal(moved.userStopped, true);
   assert.deepEqual(moved.sleepHandoff, { id: "fb-1", stored: "file", fallback: true });
 });
 
@@ -373,15 +375,34 @@ test("代替が作れない時は種類替えをしない（記録・agent は�
   });
 });
 
-test("動いている session の種類替えは今までどおり断る。代替は作らない", async () => {
+test("D141: 動いている session の種類替えは眠りを経ず、代替の引継ぎを起動の指示で渡して新しいエージェントで起こし直す", async () => {
   const r = rig();
   await r.seed([r.rec("pm1")]);
   await withCodex(r.dir, async () => {
     await r.mgr.restore();
     await until(() => r.mgr.list().find((x) => x.name === "pm1")?.state === "connected");
-    await assert.rejects(r.mgr.setAgent("pm1", "a-cx", ack), /先にスリープさせてから/);
+    // この rig の偽 codex は版を答えるだけで起動できない。起動に失敗すれば元の agent に戻る（引継ぎの指示は新しい agent の起動へ渡している）
+    await assert.rejects(r.mgr.setAgent("pm1", "a-cx", ack), /入れ替えた agent で起動できない（元に戻した）/);
+    assert.deepEqual(r.fbCalls, ["pm1:動いている session の種類替え"], "眠りを経ず、断られず、代替の引継ぎを作った");
+    assert.deepEqual(r.wakeCalls, [{ id: "fb-1", stored: "file", fallback: true }], "引継ぎは起動の指示で渡る");
+    const rec = (await r.saved("agent-sessions.json").catch(() => [])).concat(await r.saved("sessions.json")).find((x) => x.name === "pm1")!;
+    assert.equal(rec.agent, undefined);
+    assert.equal(rec.sleeping, undefined);
+    // 巻き戻しの起動は、live の会話の id（偽の claude の init が答える s1）で元の会話を resume する（新しい会話にしない）
+    const argv = (JSON.parse(await readFile(join(r.dir, "argv.json"), "utf8")) as { argv: string[] }).argv;
+    assert.equal(argv[argv.indexOf("--resume") + 1], "s1", `元の会話の id で resume（${argv.join(" ")}）`);
   });
-  assert.deepEqual(r.fbCalls, []);
+});
+
+test("D141: 動いている session の種類替えで代替の引継ぎを作れなければ、替えない（記録は変わらない）", async () => {
+  const r = rig({ fail: true });
+  await r.seed([r.rec("pm1")]);
+  await withCodex(r.dir, async () => {
+    await r.mgr.restore();
+    await until(() => r.mgr.list().find((x) => x.name === "pm1")?.state === "connected");
+    await assert.rejects(r.mgr.setAgent("pm1", "a-cx", ack), /代替の引継ぎを作れないので替えない/);
+    assert.equal(r.mgr.list().find((x) => x.name === "pm1")!.agent, "claude");
+  });
 });
 
 test("引継ぎ無し・会話の id 無しで起こす時は、何も渡さず起こさず、代替の引継ぎを渡す。会話の id が在る眠り・通常の引継ぎが在る眠りは今までどおり", async () => {

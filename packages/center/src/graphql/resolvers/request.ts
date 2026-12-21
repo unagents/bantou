@@ -53,6 +53,7 @@ export const requestMutationResolvers: Record<string, Resolver> = {
     try {
       // 削除は取り返しがつかないので、center に実在する session の名前の時だけ通す（名前の形が合うだけの store には届かせない）
       const session = checkSessionName(String(args.session));
+      await services.sessions.whenLoaded?.();
       if (!services.sessions.list().some((s) => s.name === session)) {
         throw new GraphQLError("未定義の session", { extensions: { code: "NOT_FOUND" } });
       }

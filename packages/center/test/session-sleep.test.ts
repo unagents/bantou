@@ -9,7 +9,8 @@ import { parseConfig, type Config, type ProjectConfig } from "../src/config.js";
 import { createApprovals } from "../src/approvals.js";
 import { createEventHub, type SessionsEvent } from "../src/events.js";
 import type { RcStatus, RemoteControlSupervisor } from "../src/remote-control.js";
-import { createSessionManager, type SavedSession } from "../src/sessions.js";
+import { type SavedSession } from "../src/sessions.js";
+import { createStartedManager as createSessionManager } from "./helpers/started-manager.js";
 import { createSleepGate } from "../src/sleep-gate.js";
 import type { LinkClient, LinkInbound, PeerMark } from "../src/server-link.js";
 import { createJsonListStore } from "../src/store.js";
@@ -72,8 +73,12 @@ beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "center-sleep-"));
   config = parseConfig({ conversationView: false, workspace: join(dir, "ws"), projects: [{ name: "cfg", path: join(dir, "cfgproj") }] }, join(dir, "c.json"));
 });
+// 後始末の stop（利用者の stop は身代わりを外し終えるまで待つ）で、手動で放す身代わりの gate を待たない
+let cleaning = false;
 afterEach(async () => {
+  cleaning = true;
   for (const m of mgrs.splice(0)) for (const x of m.list()) await m.stop(x.name).catch(() => {});
+  cleaning = false;
   await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
 
@@ -293,7 +298,7 @@ const setupGated = (extra: Partial<Parameters<typeof createSessionManager>[0]> =
     onSleepChange: (n, sl) => {
       flush();
       ev.push(`${n}:${sl}`);
-      if (sl) return;
+      if (sl || cleaning) return;
       return new Promise<void>((r) => {
         releases.push(() => {
           flush();
@@ -428,10 +433,12 @@ test("sleep: 登録を調べられない（peerPresent が null・投げる）�
   await a.mgr.create({ name: "pm1" });
   await a.mgr.sleep("pm1");
   assert.ok(a.ev.includes("pm1:true"));
+  await rm(join(dir, "sessions.json")); // 別の center（同じ名前を使う）
   const b = setupGated({ peerPresent: async () => { throw new Error("down"); } });
   await b.mgr.create({ name: "pm1" });
   await b.mgr.sleep("pm1");
   assert.ok(b.ev.includes("pm1:true"));
+  await rm(join(dir, "sessions.json"));
   const c = setupGated({ peerPresent: () => new Promise<boolean>(() => {}), peerGoneTimeoutMs: 40 });
   await c.mgr.create({ name: "pm1" });
   await c.mgr.sleep("pm1");

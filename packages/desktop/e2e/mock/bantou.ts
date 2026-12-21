@@ -69,7 +69,7 @@ class MockGqlError extends Error {
   constructor(
     message: string,
     readonly code: string,
-    readonly extra: { reason?: string; missing?: string[] } = {},
+    readonly extra: { reason?: string; missing?: string[]; agentCode?: string } = {},
   ) {
     super(message);
   }
@@ -99,6 +99,8 @@ export class MockBantou {
   centerReachable = true;
   /** When set, the center cannot be asked and this is the error (e.g. macOS denying LAN access). */
   centerUnreachableError: string | null = null;
+  /** The center answers, but could not read some of its session records: the `reason` of `sessions` (with `reachable` true). */
+  sessionsReason: string | null = null;
   /** Ids of the GraphQL requests (`center_graphql_fetch`) not answered yet; `center_graphql_cancel` removes one. */
   graphqlLive = new Set<number>();
   centerWithoutChangeTitle = false;
@@ -170,6 +172,23 @@ export class MockBantou {
   centerServers: Record<string, unknown>[] = [{ name: "srv1", host: "mac200", protocol: "2.0.0", last_seen: "2026-10-31T00:00:00.000Z" }];
   /** When set, `server_list` fails with this message. */
   centerServersError: string | null = null;
+  /** #43: `remoteAgentServers` (null = an older center without it). `remoteSelections`: saved selections per session. */
+  remoteAgentServers: { name: string; connected: boolean; state: string; version: string | null; message?: string | null; agents: { pluginId: string; defaultModelId: string | null; models: { modelId: string; label: string }[] }[] | null }[] | null = [
+    { name: "srv1", connected: true, state: "known", version: "2.5.0", agents: [{ pluginId: "claude", defaultModelId: "sonnet", models: [{ modelId: "sonnet", label: "Sonnet" }, { modelId: "opus", label: "Opus" }] }, { pluginId: "codex", defaultModelId: null, models: [{ modelId: "gpt-5", label: "GPT-5" }] }] },
+    { name: "srv2", connected: true, state: "known", version: "2.5.0", agents: [{ pluginId: "claude", defaultModelId: "haiku", models: [{ modelId: "haiku", label: "Haiku" }] }] },
+    { name: "old1", connected: true, state: "unsupported", version: "2.3.0", agents: null },
+  ];
+  remoteSelections: Record<string, { server: string; pluginId: string; modelId: string; state: string; message: string | null }[]> = {};
+  /** When set, `remoteAgentServers` fails with this message. */
+  remoteServersError: string | null = null;
+  /** When set, `setRemoteAgent` fails with this message. */
+  remoteSetError: string | null = null;
+  /** When true, `setRemoteAgent` fails like a cut connection. */
+  remoteSetNetworkDown = false;
+  /** How many times `remoteAgentServers` was read. */
+  remoteServersReads = 0;
+  /** What each `setRemoteAgent` carried. */
+  setRemoteRequests: Record<string, unknown>[] = [];
   /** `remote_list` result (center `RemoteView[]`): one remote-cap per server (`remote_id` = cap_id, `owners`, `pending`, latest `result`; no history). */
   centerRemotes: unknown[] = [];
   /** While true, `remotes` reads wait (pending ones are counted in `centerRemotesPending`) until it turns false. */
@@ -255,6 +274,18 @@ export class MockBantou {
   agentsV2 = false;
   /** 0.1.112: the center has the agents' colour and the new-session default (`color`, `isNewSessionDefault`, `setDefaultAgent`). false = a 0.1.111 center: each is a validation error. Needs `agentsV2`. */
   agents112 = false;
+  /** The center has the default model (`defaultModelId`, `defaultModelUsable`, `agents.models`). false = a 0.1.112 center: each is a validation error. Needs `agents112`. */
+  agentsModel = false;
+  /** How long the agent mutations take (ms), and a message the next one refuses with (once; `failAgentCode` as its agentCode). */
+  agentOpDelayMs = 0;
+  /** The center has `agentDeleteEstimate` / `deleteNamedAgentWithHandover` (false = an older center: a validation error). */
+  agentDelete = false;
+  /** Sessions that are running (their move is deferred), and: the next removal finds the estimate changed (nothing removed). */
+  deleteRunning: string[] = [];
+  deleteDiffer = false;
+  deleteCountDiffer = false;
+  failNextAgentOp: string | null = null;
+  failAgentCode: string | null = null;
   /** 0.1.111: how long the center takes to answer `namedAgents` (it asks the versions first). */
   namedAgentsDelayMs = 0;
   /** 0.1.111: what `submitAgentCredential` answers (ok false + reason = the center's refusal). The pasted value is never kept (its length is). */
@@ -363,6 +394,8 @@ export class MockBantou {
       agentName: (e.agentName as string | undefined) ?? ((e.agent as string | undefined) ?? "claude"),
       // how the screens show the session: always the conversation (E3a-4)
       view: ((e.view as "conversation" | "terminal" | undefined) ?? "conversation"),
+      // AP13-5: the center's model rule (absent = a center before it)
+      ...(e.modelSource !== undefined ? { modelId: e.modelId as string | null, modelLabel: (e.modelLabel as string | null | undefined) ?? null, modelListed: (e.modelListed as boolean | null | undefined) ?? null, modelSource: e.modelSource as Session["modelSource"] } : {}),
     };
   }
 
@@ -486,7 +519,7 @@ export class MockBantou {
   /** 0.1.111: an agent as the 0.1.111 center lists it (a seed may leave the new fields out). */
   private v2Agent(a: Record<string, unknown>): Record<string, unknown> {
     const ok = a.login === "OK";
-    return { loginStatus: ok ? "SIGNED_IN" : "NEEDS_LOGIN", loginReason: ok ? null : "ログインしていない", loginExpiresAt: null, loginHome: "OWN", loginMethod: null, checkedAt: 1, ...(this.agents112 ? { color: "indigo", isNewSessionDefault: false } : {}), ...structuredClone(a), isDefault: false };
+    return { loginStatus: ok ? "SIGNED_IN" : "NEEDS_LOGIN", loginReason: ok ? null : "ログインしていない", loginExpiresAt: null, loginHome: "OWN", loginMethod: null, checkedAt: 1, ...(this.agents112 ? { color: "indigo", isNewSessionDefault: false } : {}), ...(this.agentsModel ? { defaultModelId: null, defaultModelUsable: null } : {}), ...structuredClone(a), isDefault: false };
   }
   private static readonly COLORS = ["indigo", "sky", "emerald", "lime", "amber", "orange", "rose", "fuchsia"];
   private nextAgentColor(): string {
@@ -539,7 +572,7 @@ export class MockBantou {
   private readList(): SessionList {
     let next: SessionList;
     try {
-      next = { sessions: this.fetchCenterList().map((e) => this.toSession(e)), reachable: true, reason: null, rev: this.sessionCache.rev };
+      next = { sessions: this.fetchCenterList().map((e) => this.toSession(e)), reachable: true, reason: this.sessionsReason, rev: this.sessionCache.rev };
     } catch (e) {
       next = { sessions: this.sessionCache.sessions, reachable: false, reason: e instanceof Error ? e.message : String(e), rev: this.sessionCache.rev };
     }
@@ -645,7 +678,7 @@ export class MockBantou {
 
   /** A `Session` as the GraphQL schema answers it: the enum value cannot hold a `-` (`needs-input` → `needs_input`). */
   /** W41: the named-agent mutations, as the center answers them (a duplicate name, a path not found, an agent in use). */
-  private namedAgentOp(op: string, v: Record<string, unknown>): unknown {
+  private async namedAgentOp(op: string, v: Record<string, unknown>): Promise<unknown> {
     // the pasted value is not kept (as the center does not log it)
     this.namedAgentOps.push({ op, vars: structuredClone(op === "SubmitAgentCredential" ? { agentId: v.agentId, credentialLength: String(v.credential).length } : v) });
     const list = this.namedAgents ?? [];
@@ -653,6 +686,12 @@ export class MockBantou {
     const fail = (m: string) => {
       throw new MockGqlError(m, "OPERATION_FAILED");
     };
+    if (this.agentOpDelayMs && /^(CreateNamedAgent|UpdateNamedAgent|SetDefaultAgent|DeleteNamedAgentWithHandover)$/.test(op)) await new Promise((r) => setTimeout(r, this.agentOpDelayMs));
+    if (this.failNextAgentOp && /^(CreateNamedAgent|UpdateNamedAgent|SetDefaultAgent|DeleteNamedAgentWithHandover)$/.test(op)) {
+      const m = this.failNextAgentOp;
+      this.failNextAgentOp = null;
+      throw new MockGqlError(m, "OPERATION_FAILED", this.failAgentCode ? { agentCode: this.failAgentCode } : {});
+    }
     if (op === "CheckAgentExecutable") {
       const ok = !String(v.path).includes("missing");
       return { checkAgentExecutable: { ok, kind: v.kind, resolvedPath: ok ? v.path : null, version: ok ? "9.9.9" : null, reason: ok ? null : "実行 file が見つからない", warning: ok && String(v.path).includes("groupw") ? "path の親の dir に group の書き込み権が在る" : null } };
@@ -701,6 +740,13 @@ export class MockBantou {
       if (v.name === "over-limit") fail("名前つきの agent は 50 個までしか作れない。使わない agent を外してから作る");
       const a: Record<string, unknown> = { id: `a${list.length}`, name: v.name, kind: v.kind, isDefault: false, path: v.path ?? null, version: v.path ? "9.9.9" : null, versionReason: null, warning: null, login: "UNKNOWN", sessions: [], sessionCount: 0 };
       if (this.agents112) Object.assign(a, { color: v.color ?? this.nextAgentColor(), isNewSessionDefault: list.length === 0 });
+      if (this.agentsModel) {
+        const k = this.centerAgents.find((x) => x.id === v.kind);
+        const ids = ((k?.models as { id: string }[] | undefined) ?? []).map((m) => m.id);
+        if (!v.defaultModelId) throw new MockGqlError("defaultModelId が要る", "OPERATION_FAILED", { agentCode: "model_required" });
+        if (!ids.includes(String(v.defaultModelId))) throw new MockGqlError("そのモデルは無い", "OPERATION_FAILED", { agentCode: "unknown_model" });
+        Object.assign(a, { defaultModelId: v.defaultModelId, defaultModelUsable: true });
+      }
       list.push(a);
       this.centerNamedAgentChanged(String(a.id));
       return { createNamedAgent: rowOf(a) };
@@ -718,6 +764,32 @@ export class MockBantou {
     }
     const a = list.find((x) => x.id === v.id);
     if (!a) return fail("agent が無い");
+    if (op === "AgentDeleteEstimate" || op === "DeleteNamedAgentWithHandover") {
+      const est = () => {
+        const ss = a.sessions as string[];
+        const others = list.filter((x) => x.id !== a.id);
+        const to = others.find((x) => x.isDefault) ?? others[0];
+        const deferred = ss.filter((n) => this.deleteRunning.includes(n)).length;
+        return { agentId: String(a.id), movingCount: ss.length - deferred, deferredCount: deferred, willBeUnassigned: !to, newDefaultId: to ? String(to.id) : null, newDefaultModelId: to ? ((to.defaultModelId as string | null | undefined) ?? null) : null, moves: [] };
+      };
+      if (op === "AgentDeleteEstimate") return { agentDeleteEstimate: est() };
+      // `deleteDiffer`: the target's model changed after the estimate was shown. `deleteCountDiffer`: a session became running (only the counts change).
+      const others = list.filter((x) => x.id !== a.id);
+      const target = others.find((x) => x.isDefault) ?? others[0];
+      if (this.deleteDiffer && target) { this.deleteDiffer = false; target.defaultModelId = "changed-model"; }
+      if (this.deleteCountDiffer) { this.deleteCountDiffer = false; const s0 = (a.sessions as string[]).find((n) => !this.deleteRunning.includes(n)); if (s0) this.deleteRunning.push(s0); }
+      const e = est();
+      const ex = v.expected as { targetAgentId: string | null; targetModelId: string | null; willBeUnassigned: boolean; movingCount: number; deferredCount: number } | null | undefined;
+      if (ex && (ex.targetAgentId !== e.newDefaultId || ex.targetModelId !== e.newDefaultModelId || ex.willBeUnassigned !== e.willBeUnassigned)) {
+        return { deleteNamedAgentWithHandover: { executed: false, removed: false, movedCount: 0, deferredCount: 0, differences: [], estimate: e } };
+      }
+      const differences: string[] = [];
+      if (ex && ex.movingCount !== e.movingCount) differences.push(`移す数が見積りと違う（見積り ${ex.movingCount} → 実際 ${e.movingCount}）`);
+      if (ex && ex.deferredCount !== e.deferredCount) differences.push(`後から移す数が見積りと違う（見積り ${ex.deferredCount} → 実際 ${e.deferredCount}）`);
+      list.splice(list.indexOf(a), 1);
+      this.centerNamedAgentChanged(String(a.id), true);
+      return { deleteNamedAgentWithHandover: { executed: true, removed: true, movedCount: e.movingCount, deferredCount: e.deferredCount, differences, estimate: e } };
+    }
     if (op === "DeleteNamedAgent") {
       if ((a.sessions as string[]).length) fail(`使っている session が在る: ${(a.sessions as string[]).join(", ")}`);
       list.splice(list.indexOf(a), 1);
@@ -730,6 +802,11 @@ export class MockBantou {
     if (!("versionReason" in a)) a.versionReason = null;
     if (!("warning" in a)) a.warning = null;
     if (this.agents112 && v.color) a.color = v.color;
+    if (this.agentsModel && v.defaultModelId) {
+      const k = this.centerAgents.find((x) => x.id === a.kind);
+      if (!((k?.models as { id: string }[] | undefined) ?? []).some((m) => m.id === v.defaultModelId)) throw new MockGqlError("そのモデルは無い", "OPERATION_FAILED", { agentCode: "unknown_model" });
+      Object.assign(a, { defaultModelId: v.defaultModelId, defaultModelUsable: true });
+    }
     if (this.agents112) this.centerNamedAgentChanged(String(a.id));
     return { updateNamedAgent: rowOf(a) };
   }
@@ -959,9 +1036,34 @@ export class MockBantou {
         };
       case "RcStatus":
         return { rcStatus: (await this.centerTool("rc_list")).map((r: Record<string, unknown>) => ({ lastError: null, ...r })) };
+      case "RemoteAgentServers":
+        this.remoteServersReads++;
+        if (!this.remoteAgentServers) throw new MockGqlError('Cannot query field "remoteAgentServers" on type "Query".', "GRAPHQL_VALIDATION_FAILED");
+        if (this.remoteServersError) throw new MockGqlError(this.remoteServersError, "INTERNAL");
+        return { remoteAgentServers: { brokerError: null, servers: structuredClone(this.remoteAgentServers) } };
+      case "SessionRemoteAgents":
+        if (!this.remoteAgentServers) throw new MockGqlError('Cannot query field "remoteAgents" on type "Session".', "GRAPHQL_VALIDATION_FAILED");
+        return { session: { name: v.name as string, remoteAgents: structuredClone(this.remoteSelections[v.name as string] ?? []) } };
+      case "SetRemoteAgent": {
+        this.setRemoteRequests.push({ ...v });
+        if (this.remoteSetNetworkDown) throw new Error("Failed to fetch");
+        if (this.remoteSetError) throw new MockGqlError(this.remoteSetError, "OPERATION_FAILED");
+        const sess = v.session as string;
+        const sel = { server: v.server as string, pluginId: v.pluginId as string, modelId: v.modelId as string, state: "usable", message: null };
+        this.remoteSelections[sess] = [...(this.remoteSelections[sess] ?? []).filter((r) => r.server !== sel.server), sel];
+        return { setRemoteAgent: structuredClone(this.remoteSelections[sess]) };
+      }
+      case "RemoveRemoteAgent": {
+        const sess = v.session as string;
+        this.remoteSelections[sess] = (this.remoteSelections[sess] ?? []).filter((r) => r.server !== v.server);
+        return { removeRemoteAgent: structuredClone(this.remoteSelections[sess]) };
+      }
       case "Agents":
         if (this.centerWithoutAgents) throw new MockGqlError('Cannot query field "agents" on type "Query".', "GRAPHQL_VALIDATION_FAILED");
         return { agents: structuredClone(this.centerAgents) };
+      case "AgentModels":
+        if (this.centerWithoutAgents) throw new MockGqlError('Cannot query field "agents" on type "Query".', "GRAPHQL_VALIDATION_FAILED");
+        return { agents: this.centerAgents.map((a) => ({ id: a.id, label: a.label, models: ["sonnet", "opus", "gpt-5"].map((id) => ({ id, label: id })), recommendedModelId: null, catalogAvailable: true, catalogReason: null, ...structuredClone(a) })) };
       case "AgentLoginKinds":
         // a row without `login` is a kind with a login (the older specs keep their screen)
         if (this.centerWithoutAgents) throw new MockGqlError('Cannot query field "agents" on type "Query".', "GRAPHQL_VALIDATION_FAILED");
@@ -974,19 +1076,23 @@ export class MockBantou {
       case "SetDefaultAgent":
       case "UpdateNamedAgent":
       case "DeleteNamedAgent":
+      case "AgentDeleteEstimate":
+      case "DeleteNamedAgentWithHandover":
+        if ((op === "AgentDeleteEstimate" || op === "DeleteNamedAgentWithHandover") && !this.agentDelete) throw new MockGqlError(`Cannot query field "${op === "AgentDeleteEstimate" ? "agentDeleteEstimate" : "deleteNamedAgentWithHandover"}" on type "${op === "AgentDeleteEstimate" ? "Query" : "Mutation"}".`, "GRAPHQL_VALIDATION_FAILED");
+        return await this.namedAgentOp(op, v);
       case "CheckAgentExecutable":
-        return this.namedAgentOp(op, v);
+        return await this.namedAgentOp(op, v);
       case "SubmitAgentCredential":
         if (!this.agentsV2) throw new MockGqlError('Cannot query field "submitAgentCredential" on type "Mutation".', "GRAPHQL_VALIDATION_FAILED");
         while (this.agentCredentialHold) await new Promise((r) => setTimeout(r, 20));
-        return this.namedAgentOp(op, v);
+        return await this.namedAgentOp(op, v);
       case "StartAgentLogin":
       case "AgentLoginAttempt":
       case "SubmitAgentLoginCode":
       case "CancelAgentLogin":
       case "CheckAgentLogin":
         if (!this.agentLoginSupported) throw new MockGqlError(`Cannot query field "${op[0].toLowerCase() + op.slice(1)}" on type "Mutation".`, "GRAPHQL_VALIDATION_FAILED");
-        return this.namedAgentOp(op, v);
+        return await this.namedAgentOp(op, v);
       case "CreateSession":
         this.createRequests.push({ agent: v.agent, documentHasAgent: "agent" in v });
         this.createAgentIds.push(v.agentId);
@@ -1286,9 +1392,22 @@ export class MockBantou {
           const { query, variables } = JSON.parse(body) as { query: string; variables?: Record<string, unknown> };
           const m = /^\s*(query|mutation|subscription)\s+(\w+)/.exec(query);
           const [kind, op] = [m?.[1], m?.[2] ?? ""];
+          // AP14-31: the strict released-center mode. The Node side (e2e/released.ts, exposed by the fixture) validates the document
+          // against the v0.1.121 SDL and counts a refusal; the answer is the center's own refusal, the whole document refused.
+          const validate = (window as unknown as { __bantouReleasedValidate?: (q: string) => Promise<string[]> }).__bantouReleasedValidate;
+          if (validate) {
+            const errs = await validate(query);
+            if (errs.length) {
+              if (!this.graphqlLive.delete(id)) return;
+              send({ kind: "head", status: 200, contentType: "application/json" });
+              send({ kind: "chunk", text: JSON.stringify({ data: null, errors: errs.map((message) => ({ message, extensions: { code: "GRAPHQL_VALIDATION_FAILED" } })) }) });
+              send({ kind: "end" });
+              return;
+            }
+          }
           if (kind === "subscription") {
             const vars = variables ?? {};
-            if (op === "NamedAgentChanged" && (!this.agentsV2 || (!this.agents112 && /\bcolor\b/.test(query)))) {
+            if (op === "NamedAgentChanged" && (!this.agentsV2 || (!this.agents112 && /\bcolor\b/.test(query)) || (!this.agentsModel && /\bdefaultModelId\b/.test(query)))) {
               send({ kind: "head", status: 400, contentType: "application/json" });
               send({ kind: "chunk", text: JSON.stringify({ errors: [{ message: 'Cannot query field "namedAgentChanged" on type "Subscription".', extensions: { code: "GRAPHQL_VALIDATION_FAILED" } }] }) });
               send({ kind: "end" });
@@ -1310,6 +1429,9 @@ export class MockBantou {
           try {
             if (!this.agents112 && this.namedAgents && (/\bisNewSessionDefault\b/.test(query) || op === "SetDefaultAgent" || (/\bcolor\b/.test(query) && /NamedAgent|CheckAgentLogin/.test(op)))) {
               throw new MockGqlError('Cannot query field "color" on type "NamedAgent".', "GRAPHQL_VALIDATION_FAILED");
+            }
+            if (!this.agentsModel && op !== "RemoteAgentServers" && (/\bdefaultModelId\b|\bdefaultModelUsable\b/.test(query) || op === "AgentModels")) {
+              throw new MockGqlError('Cannot query field "defaultModelId" on type "NamedAgent".', "GRAPHQL_VALIDATION_FAILED");
             }
             if (!this.agentsV2 && this.namedAgents && /\bloginStatus\b/.test(query) && op !== "SubmitAgentCredential") {
               throw new MockGqlError('Cannot query field "loginStatus" on type "NamedAgent".', "GRAPHQL_VALIDATION_FAILED");

@@ -32,6 +32,15 @@ export function agentMissing(s: Pick<Session, "state" | "lastError" | "agent" | 
   return s.lastError.replace(/^起動失敗:\s*/, "");
 }
 
+/**
+ * The center refused to start the session for its model (a stored value that is broken, or an id that is not in the list now): the session is in
+ * `error` and its `lastError` says how to fix it ("…session の設定でモデルを選び直す"). The reason without "起動失敗: "; null = not that case.
+ */
+export function modelRefused(s: Pick<Session, "state" | "lastError"> | undefined): string | null {
+  if (!s || s.state !== "error" || !s.lastError || !/session の設定でモデルを選び直す/.test(s.lastError)) return null;
+  return s.lastError.replace(/^起動失敗:\s*/, "");
+}
+
 const capitalize = (id: string): string => id.charAt(0).toUpperCase() + id.slice(1);
 
 /** The name to show for an agent: the center's label, else the id. */

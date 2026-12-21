@@ -21,7 +21,8 @@ import { canPassPromptAsArg } from "../src/startup-prompt.js";
 import type { SessionInfo, SleepHandoffRef } from "../src/sessions.js";
 import { createSessionActivityTracker } from "../src/session-activity.js";
 import { createSessionTokens } from "../src/session-auth.js";
-import { createSessionManager, type SessionManager } from "../src/sessions.js";
+import { type SessionManager } from "../src/sessions.js";
+import { createStartedManager as createSessionManager } from "./helpers/started-manager.js";
 import { createJsonListStore } from "../src/store.js";
 import { createInputLock, type InputLock } from "../src/input-lock.js";
 import { createStartupInput, startupStallReason, STARTUP_STALL_REASON, STARTUP_STALL_TIMEOUT_REASON, type StartupRun } from "../src/startup-input.js";
@@ -290,6 +291,7 @@ function unit(over: Partial<ResessionDeps> & { info?: Partial<SessionInfo> | nul
   const state = { info: over.info === null ? undefined : ({ ...base, ...(over.info ?? {}) } as SessionInfo), clock: 1_000_000 };
   const logs: string[] = [];
   const inputs: string[] = [];
+  const pushed: string[] = [];
   const saves: string[] = [];
   const failures: string[] = [];
   /** sleepNow に渡った引継ぎの参照（引継ぎ無しの眠りは undefined）。 */
@@ -302,7 +304,7 @@ function unit(over: Partial<ResessionDeps> & { info?: Partial<SessionInfo> | nul
     saveToMemory: over.saveToMemory ?? (async (_s, h) => (saves.push(h.id), "memory")),
     readFromMemory: over.readFromMemory ?? (async () => ({ body: HANDOFF })),
     ...(over.secretsOf ? { secretsOf: over.secretsOf } : {}),
-    core: { push: () => undefined, input: (_n, d) => (inputs.push(d.toString()), true) },
+    core: { push: (_n, d) => void pushed.push(d.toString()), input: (_n, d) => (inputs.push(d.toString()), true) },
     dir: over.dir ?? join(dir, "unit-handoffs"),
     log: (m) => void logs.push(m),
     now: () => state.clock,
@@ -315,7 +317,7 @@ function unit(over: Partial<ResessionDeps> & { info?: Partial<SessionInfo> | nul
     ...(over.dropNotice ? { dropNotice: over.dropNotice } : {}),
     ...(over.conversation ? { conversation: over.conversation } : {}),
   });
-  return { res, state, logs, inputs, saves, failures, slept, startups, restarts: () => restarts };
+  return { res, state, logs, inputs, pushed, saves, failures, slept, startups, restarts: () => restarts };
 }
 
 test("安全確認: session_create で作った session（source=session）以外・存在しない session は断る。保存しない", async () => {
@@ -645,6 +647,15 @@ test("firstInputSuffix: リセッションの起動の指示の後ろに足さ�
   await u.startups[0]!.settle("released");
   assert.equal(sent, 1);
   assert.deepEqual(u.inputs, [], "知らせのための別の入力は送らない");
+});
+
+test("prepareWake: 起動の指示を作れず投げた時は、端末に起こした区切りを積まない（作れた時だけ積む）", async () => {
+  const bad = unit({ firstInputSuffix: () => { throw new Error("指示を作れない"); } });
+  await assert.rejects(bad.res.prepareWake("pm1", { id: "c1:x", stored: "memory" }), /指示を作れない/);
+  assert.deepEqual(bad.pushed, [], "断った時は区切りを残さない");
+  const ok = unit();
+  await ok.res.prepareWake("pm1", { id: "c1:x", stored: "memory" });
+  assert.deepEqual(ok.pushed, [WAKE_DIVIDER]);
 });
 
 // ---- スリープに至らなかった時の知らせ（events の sleepFailed）と、asking の期限 ----

@@ -1,5 +1,7 @@
-import { centerGetSettings, onSessionsChanged, sleepSession, wakeSession } from "#bantou-ui/api";
-import { namedAgentCount } from "./agentView";
+import { centerGetSettings, onSessionsChanged, sessionRestart, sleepSession, stopSession, wakeSession } from "#bantou-ui/api";
+import { agentName, namedAgentCount } from "./agentView";
+import { listIsWhole } from "../api/session-list-notice";
+import { agentDeletedNotice } from "../api/session-model-text";
 import { addSessionDisabledReasonOf } from "./addSessionTarget";
 import { sleepFailedToast } from "./sleepNotice";
 import type { SessionGroup, useBoard } from "./useBoard";
@@ -30,12 +32,16 @@ export const ACTIVITY_CHIPS: { key: ChipKey; label: string; icon: string; hideZe
  * session alone, once the list has it (the web's `/s/<name>`; nothing else is picked first, so nothing else is woken).
  */
 import { createWakeMarks } from "./wakeMarks";
+import { createStopMarks } from "./stopButton";
+import { reactive } from "vue";
 
 export type SessionPick = "first" | "none" | { only: string };
 
 // Shared by every board (the web remounts the board when the URL moves to another session): a session being woken, until
 // the list read after the wake says it is awake, is not woken again (nor longer than WAKE_MARK_TIMEOUT_MS if it hangs).
 const waking = createWakeMarks();
+// A session whose stopSession is being sent: its stop button is not pressable and a second stop is not sent (reactive: the button sees it).
+const stopMarks = createStopMarks(reactive(new Map<string, symbol>()));
 
 export function useSessionBoard(board: Pick<Board, "sessions" | "centerList" | "activityCounts">, opts: { pick?: () => SessionPick } = {}) {
   const { sessions, centerList, activityCounts } = board;
@@ -72,7 +78,11 @@ export function useSessionBoard(board: Pick<Board, "sessions" | "centerList" | "
       else if (key.startsWith("only:")) {
         const n = key.slice("only:".length);
         if (!list.some((g) => g.name === selectedName.value)) selectedName.value = list.some((g) => g.name === n) ? n : null;
-      } else if (!list.some((g) => g.name === selectedName.value)) selectedName.value = list[0]?.name ?? null;
+      } else if (!list.some((g) => g.name === selectedName.value)) {
+        // the list is not whole: the open session may only be missing from it. It stays open (no other one is opened, and woken, in its place)
+        if (selectedName.value !== null && !listIsWhole(centerList.value)) return;
+        selectedName.value = list[0]?.name ?? null;
+      }
     },
     { immediate: true },
   );
@@ -89,11 +99,46 @@ export function useSessionBoard(board: Pick<Board, "sessions" | "centerList" | "
     }
     void refreshSessions();
   }
+  /** Stop a session's claude without a handoff (the conversation stays; "起こす" brings it back). Not sent again while it is being sent. */
+  async function stop(name: string) {
+    await stopMarks.run(name, async () => {
+      try {
+        await stopSession(name);
+        toast.add({ title: `${name} を止めた`, color: "success" });
+      } catch (e) {
+        toast.add({ title: `${name} を止められない`, description: e instanceof Error ? e.message : String(e), color: "error" });
+      }
+    });
+    void refreshSessions();
+  }
+  /** Whether the session's stopSession is being sent (its stop button is not pressable then). */
+  const stopping = (name: string): boolean => stopMarks.has(name);
+  /** Wake a stopped (not asleep) session: `wakeSession` does nothing for it, so it is restarted (`restartSession`, the previous conversation continues). */
+  async function wakeStopped(name: string) {
+    if (waking.has(name)) return;
+    await waking.run(name, async () => {
+      try {
+        await sessionRestart(name);
+      } catch (e) {
+        toast.add({ title: `${name} を起こせない`, description: e instanceof Error ? e.message : String(e), color: "error" });
+      } finally {
+        await refreshSessions();
+      }
+    });
+  }
   // The center says a sleep request ended without sleep (the request was lost / skipped at Stop / the stop failed / it expired): show why.
   const offSleepFailed = onSessionsChanged((ev) => {
     const t = sleepFailedToast(ev);
     if (t) toast.add(t);
+    // Only the center's automatic move by an agent's removal is told (a change the user made says nothing).
+    if (ev.cause === "agent-deleted" && ev.name) void tellAgentDeleted(ev.name);
   });
+  async function tellAgentDeleted(name: string) {
+    await refreshSessions();
+    const s = centerList.value.sessions.find((x) => x.name === name);
+    if (!s) return;
+    toast.add({ title: agentDeletedNotice(name, s.agentName ?? agentName(s), s.modelLabel ?? s.modelId ?? null), color: "info" });
+  }
   onScopeDispose(offSleepFailed);
   /** Opening (selecting) a sleeping session wakes it: its claude starts again with the same conversation. */
   async function wakeIfSleeping(name: string | null) {
@@ -201,6 +246,9 @@ export function useSessionBoard(board: Pick<Board, "sessions" | "centerList" | "
     loginOpen,
     onLoggedIn,
     sleep,
+    stop,
+    stopping,
+    wakeStopped,
     openSession,
   };
 }

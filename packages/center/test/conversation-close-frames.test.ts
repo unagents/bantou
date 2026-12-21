@@ -25,7 +25,8 @@ import type { ProjectSettings } from "../src/project-settings.js";
 import { createRemoteControlSupervisor } from "../src/remote-control.js";
 import { createSessionActivityTracker } from "../src/session-activity.js";
 import { createSessionTokens } from "../src/session-auth.js";
-import { createSessionManager, type SavedSession, type SessionManager } from "../src/sessions.js";
+import { type SavedSession, type SessionManager } from "../src/sessions.js";
+import { createStartedManager as createSessionManager } from "./helpers/started-manager.js";
 import { createJsonListStore, createJsonObjectStore } from "../src/store.js";
 import { createTempChats } from "../src/temp/temp-chats.js";
 import { createClaudeTestConversation } from "./helpers/claude-conversation.js";
@@ -369,7 +370,7 @@ test("sleep → wake: 眠った時点で枠が閉じ、中断の印は起きた�
 
 test("作業中の model の変更（中断して起こし直す）: 枠が閉じ、中断の印は 1 回、起きた後は待機中", async () => {
   const t = await manager();
-  const r = await t.mgr.setModel("a", "claude-y", { restart: true, interrupt: true });
+  const r = await t.mgr.setModel("a", "opus", { restart: true, interrupt: true });
   assert.equal(r.modelRestarted, true);
   await until(() => t.claude.procs.length === 2 && t.mgr.list()[0]!.state === "connected", "起こし直し");
   const f = framesOf(t.events());

@@ -71,6 +71,7 @@ async function boot() {
     tracker: createWorkerTracker({ now: () => 1, silentMs: 60_000 }), wsUrl: () => "ws://10.0.0.5:7910/ws/worker?token=t",
     agentSelections: (o) => sessions.remoteAgentRecordOf(o), serversOf: (o) => sessions.serversOf(o), summaryCheckMs: 0,
   });
+  await remotes.restore();
   /** remote_send を 1 回: 送られた選択（無ければ "選択なし"）。断られたら断りの文。 */
   const sendTo = async (owner: string, server: string): Promise<unknown> => {
     const before = launches.length;

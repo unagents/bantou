@@ -165,7 +165,7 @@ export type HandleCapabilities = {
 export type SendStarted = { ok: true } | { ok: false; code: RunErrorCode; reason: string };
 export type SendReceipt =
   | { accepted: true; queued: boolean; ref?: Record<string, string>; started?: Promise<SendStarted> }
-  | { accepted: false; code: RunErrorCode; reason: string };
+  | { accepted: false; code: RunErrorCode; reason: string; /** 渡す前に中断を頼まれたので、渡さずに取りやめた */ interrupted?: true };
 
 /**
  * plugin の責任（包みは代行しない物を含む）:

@@ -1,5 +1,6 @@
 import { CONVERSATION_VIEW_NOTICE, PROTOCOL_FEATURES } from "../../conversation-compat.js";
 import { GraphQLError } from "graphql";
+import { estimateView } from "./mutation.js";
 import type { ApprovalStatus } from "../../approvals.js";
 import type { GraphqlContext } from "../context.js";
 import type { NamedAgent } from "../../named-agents.js";
@@ -46,11 +47,24 @@ function checkSessionName(name: string): string {
   return name;
 }
 
+/** center の起動の途中なら、session の記録を読み終えるまで待つ（空の一覧から「無い」と答えない）。上限を過ぎたら理由つきの error。 */
+const loaded = async (services: GraphqlContext["services"]): Promise<void> => {
+  try { await services.sessions.whenLoaded?.(); } catch (e) { fail(e); }
+};
+
 export const queryResolvers: Record<string, Resolver> = {
-  // session_list。reachable / reason は「desktop が center に聞けたか」の印で、GraphQL に届いた時点で聞けている
-  sessions: (_p, _a, { services }) => ({ sessions: services.sessions.list(), reachable: true, reason: null }),
+  // session_list。reachable / reason は「一覧を信用できるか」の印。GraphQL に届いた時点で center には聞けているが、center が sessions.json を読めていない間は一覧が欠けているので、
+  // 聞けなかった時と同じに返す（画面は今までの一覧・下書きを捨てず、理由を出す）。起動の途中で記録を読んでいる間も同じ（読み終えると sessionsChanged が出て、画面が取り直す）。agent-sessions.json だけ読めない時は、claude の session は普段どおり使えるので理由だけを載せる
+  sessions: (_p, _a, { services }) => {
+    const p = services.sessions.recordsProblem?.() ?? null;
+    return { sessions: services.sessions.list(), reachable: p?.all !== true, reason: p?.reason ?? null };
+  },
 
   agentLoginAttempt: (_p, args, { services }) => services.agentLogin?.agentLoginAttempt(String(args.attemptId)) ?? null,
+  agentDeleteEstimate: async (_p, args, { services }) => {
+    if (!services.agentHandover) throw new GraphQLError("削除の見積りを扱えない center", { extensions: { code: "OPERATION_FAILED" } });
+    try { await services.sessions?.whenLoaded?.(); return estimateView(await services.agentHandover.estimate(String(args.id))); } catch (e) { throw new GraphQLError(e instanceof Error ? e.message : String(e), { extensions: { code: "OPERATION_FAILED" } }); }
+  },
   namedAgents: async (_p, args, { services }) => {
     const store = services.namedAgents;
     if (!store) return fail(new Error("名前つきの agent を扱えない center"));
@@ -74,7 +88,10 @@ export const queryResolvers: Record<string, Resolver> = {
     });
   },
 
-  session: (_p, args, { services }) => services.sessions.list().find((s) => s.name === args.name) ?? null,
+  session: async (_p, args, { services }) => {
+    await loaded(services);
+    return services.sessions.list().find((s) => s.name === args.name) ?? null;
+  },
 
   sessionChanges: async (_p, args, { services }) => {
     try {
@@ -84,7 +101,8 @@ export const queryResolvers: Record<string, Resolver> = {
     }
   },
 
-  sessionSettings: (_p, args, { services }) => {
+  sessionSettings: async (_p, args, { services }) => {
+    await loaded(services);
     try {
       return services.sessions.getSettings(checkSessionName(String(args.name))).settings;
     } catch (e) {
@@ -92,7 +110,10 @@ export const queryResolvers: Record<string, Resolver> = {
     }
   },
 
-  centerSettings: (_p, _a, { services }) => services.sessions.getCenterSettings().settings,
+  centerSettings: async (_p, _a, { services }) => {
+    await loaded(services);
+    return services.sessions.getCenterSettings().settings;
+  },
 
   // center_info。launcher は画面の出し分けの印（権限ではない。決定 6）。centerSettings の中には入れない
   centerInfo: (_p, _a, { services, launcher, client }) => ({
@@ -106,7 +127,10 @@ export const queryResolvers: Record<string, Resolver> = {
   centerVersion: () => ({ version: appVersion() ?? null, protocolFeatures: [...PROTOCOL_FEATURES] }),
 
   // remote_list（owner を付けない呼び出し = 全件）
-  remotes: (_p, _a, { services }) => services.remotes.list({}),
+  remotes: async (_p, _a, { services }) => {
+    try { await services.remotes.whenLoaded?.(); } catch (e) { fail(e); }
+    return services.remotes.list({});
+  },
 
   // broker に protocol「bantou」で登録されている peer（ServerLink.listServers = listPeers(protocol: "bantou")）。version は server-info の答えの控え
   servers: async (_p, _a, { services }) => {

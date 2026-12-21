@@ -9,6 +9,8 @@ export const mutationTypeDefs = /* GraphQL */ `
     setDefaultAgent(agentId: String): [NamedAgent!]!
     """ 外す。既定の agent と、使う session が在る agent は断る（OPERATION_FAILED）。 """
     deleteNamedAgent(id: String!): Boolean!
+    """ 見積りを確かめた上で外す（使う session を既定の agent へ移す）。confirmed: false は deleteNamedAgent と同じく、使う session が在れば断る。expected（確認で見せた見積りの要点）が無い時も、使う session が在れば断る。移行先・モデル・未割当かが違えば実行せず新しい見積りを返す（executed: false）。数だけが違えば実行し、実際の数を返す。 """
+    deleteNamedAgentWithHandover(id: String!, confirmed: Boolean!, expected: AgentDeleteExpectedInput): AgentDeleteResult!
     """ 名前つきの agent の login を始める（docs/design/named-agents.md の credential の取得）。既定の agent・無い agent・10 秒の間隔・同時の上限は OPERATION_FAILED。動いている login が在ればそれを返す。 """
     startAgentLogin(agentId: String!): AgentLoginAttempt!
     """ claude の login に code を入れる。形の違う code・codex・code を受けられない状態は OPERATION_FAILED。 """
@@ -21,7 +23,8 @@ export const mutationTypeDefs = /* GraphQL */ `
     submitAgentCredential(agentId: String!, credential: String!): AgentCredentialResult!
     """ 保存前の実行 file の検査（版・理由）。 """
     checkAgentExecutable(kind: String!, path: String!): ExecutableCheck!
-    createSession(name: String!, path: String, settings: ProjectSettingsInput, agent: String, agentId: String): Session!
+    """ model は一覧の id（省く = そのエージェントの定義の既定モデル。引数の無い旧い画面は既定のエージェントと既定モデルで作る）。一覧に無い・別の種類・知らないエージェントは断る（extensions.agentCode: unknown_model / wrong_plugin / unknown_agent）。 """
+    createSession(name: String!, path: String, settings: ProjectSettingsInput, agent: String, agentId: String, model: String): Session!
     """ session の agent を入れ替える（名前つきの agent の id。同じ種類は動いていれば resume で起こし直す。種類が替わる時は acknowledgeNewConversation: true が要り、眠っている・止まっている session だけ） """
     setSessionAgent(name: String!, agentId: String!, acknowledgeNewConversation: Boolean): Session!
     updateSession(name: String!, newName: String, path: String, move: Boolean): Session!
@@ -29,6 +32,8 @@ export const mutationTypeDefs = /* GraphQL */ `
     sleepSession(name: String!, acknowledgeUnknownBackground: Boolean): SleepSessionResult!
     """ スリープ中の session を起こす（MCP の session_wake と同じ）。引継ぎが在れば新しい会話で起動し、最初の入力で引継ぎが渡る。引継ぎの無い眠り（この仕組みの前）は --continue で元の会話。眠っていなければ何もしない。 """
     wakeSession(name: String!): Session!
+    """ session を止める（MCP の rc_stop と同じ sessions.stop）。process を止め、記録は残す。眠り（sleepSession）と違い引継ぎは作らない。作業中なら作業が止まる。眠りの起こし直しも起きない。止めた session は restartSession で起こせる。 """
+    stopSession(name: String!): Boolean!
     """ settings の null = 項目を消す。 """
     updateSessionSettings(name: String!, settings: ProjectSettingsInput!): ProjectSettings!
     updateCenterSettings(settings: CenterSettingsInput!): CenterSettings!

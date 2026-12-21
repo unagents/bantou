@@ -47,6 +47,7 @@ test("refusal: a mutation not on the web's list is 403 (session deletion, replyW
 
 test("refusal: an allowed mutation and queries / subscriptions pass", () => {
   assert.equal(graphqlRefusal(body('mutation { sleepSession(name: "a") { name } }')), undefined);
+  assert.equal(graphqlRefusal(body('mutation { stopSession(name: "a") }')), undefined);
   assert.equal(graphqlRefusal(body('mutation M($n: String!) { restartSession(name: $n) }', { n: "a" })), undefined);
   assert.equal(graphqlRefusal(body("{ sessions { reachable } }")), undefined);
   assert.equal(graphqlRefusal(body("subscription { sessionsChanged { name } }")), undefined);
@@ -225,4 +226,19 @@ test("refusal: the conversation view's setPermissionMode passes from the web (L4
 test("refusal: the temporary chat's openTempChat / closeTempChat pass from the web", () => {
   assert.equal(graphqlRefusal(body('mutation { openTempChat(session: "s") { key } }')), undefined);
   assert.equal(graphqlRefusal(body('mutation { closeTempChat(session: "s") }')), undefined);
+});
+
+test("remote agent: setRemoteAgent and removeRemoteAgent pass the web's list", () => {
+  assert.equal(graphqlRefusal(body('mutation { setRemoteAgent(session: "s", server: "v", pluginId: "claude", modelId: "m") { server } }')), undefined);
+  assert.equal(graphqlRefusal(body('mutation { removeRemoteAgent(session: "s", server: "v") { server } }')), undefined);
+});
+
+test("D127: setSessionAgentOption passes from the web (inline and by variable); a mutation not on the list stays 403", () => {
+  assert.equal(graphqlRefusal(body('mutation { setSessionAgentOption(name: "a", key: "k", value: "v") { name } }')), undefined);
+  assert.equal(graphqlRefusal(body("mutation M($n: String!, $k: String!) { setSessionAgentOption(name: $n, key: $k, value: null) { name } }", { n: "a", k: "k" })), undefined);
+  for (const f of ['deleteSession(name: "a") { name }', 'setSessionAgentOptions(name: "a", key: "k") { name }', 'checkCenterUpdate { ok }']) {
+    assert.equal(graphqlRefusal(body(`mutation { ${f} }`))?.status, 403, f);
+  }
+  // beside a refused one in the same document it is still refused
+  assert.equal(graphqlRefusal(body('mutation { setSessionAgentOption(name: "a", key: "k") { name } deleteSession(name: "a") }'))?.status, 403);
 });

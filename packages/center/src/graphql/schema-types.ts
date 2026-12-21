@@ -62,6 +62,11 @@ export const typeDefs = /* GraphQL */ `
     terminal
   }
 
+  enum SessionModelSource {
+    OVERRIDE
+    DEFAULT
+  }
+
   type Session {
     name: String!
     """ 会話の表示の session は conversation、端末（TUI）の session は terminal（C3）。 """
@@ -99,6 +104,14 @@ export const typeDefs = /* GraphQL */ `
     effectiveModel: String
     """ model 以外の、エージェントごとの設定の今の値（agents の options の key で、値の在る物だけ）。 """
     agentOptions: [AgentOptionValue!]
+    """ 使っているモデルの一覧の id（一覧の無い種類・旧い記録専用の値は値のまま）。決まっていない時は null。 """
+    modelId: String
+    """ 使っているモデルの表示名（一覧に在る時だけ）。 """
+    modelLabel: String
+    """ 使っているモデルが、この版の一覧に在るか。false = 今は一覧に無い（記録は残す。起動は理由つきで断る）。null = 一覧を取れない・一覧の無い種類で分からない。 """
+    modelListed: Boolean
+    """ モデルが session の上書きか、エージェントの定義の既定か。 """
+    modelSource: SessionModelSource
     """ setSessionModel の答えだけ: restart を頼んで起こし直したか（true / false）。頼まない時・他の問い合わせでは null。 """
     modelRestarted: Boolean
     """ setSessionModel の答えだけ: 起こし直さなかった・失敗した理由（保存は済み。次の起動から反映）。 """
@@ -125,6 +138,46 @@ export const typeDefs = /* GraphQL */ `
   }
 
   """ 名前つきの agent（docs/design/named-agents.md 5.1）。既定の claude・codex を含む。 """
+  type AgentDeleteMove {
+    session: String!
+    running: Boolean!
+    sleeping: Boolean!
+    kindChange: Boolean!
+    toAgentId: String
+    toKind: String
+    toModelId: String
+    "実行中なので turn の後、次の送信の前に移す"
+    deferred: Boolean!
+  }
+  type AgentDeleteEstimate {
+    agentId: String!
+    movingCount: Int!
+    deferredCount: Int!
+    willBeUnassigned: Boolean!
+    newDefaultId: String
+    newDefaultModelId: String
+    moves: [AgentDeleteMove!]!
+  }
+  """ 画面が確認で見せた見積りの要点。Center は削除の直列の中で取り直した見積りと比べる。 """
+  input AgentDeleteExpectedInput {
+    "移行先（新しい既定）の agent の id。未割当になる時は null"
+    targetAgentId: String
+    "移行先のモデルの id"
+    targetModelId: String
+    willBeUnassigned: Boolean!
+    movingCount: Int!
+    deferredCount: Int!
+  }
+  type AgentDeleteResult {
+    """ false = 見せた見積りと移行先・モデル・未割当かが違うので実行していない（estimate が新しい見積り。画面がもう一度確かめる）。省略時の画面向けに既定は true の意味。 """
+    executed: Boolean!
+    removed: Boolean!
+    movedCount: Int!
+    deferredCount: Int!
+    "見積りとの違い（空 = 同じ）"
+    differences: [String!]!
+    estimate: AgentDeleteEstimate!
+  }
   type NamedAgent {
     id: String!
     name: String!
@@ -266,7 +319,7 @@ export const typeDefs = /* GraphQL */ `
 
   type SessionList {
     sessions: [Session!]!
-    """ false: center に聞けなかった（sessions は古い一覧）。 """
+    """ false: 一覧を信用できない（center に聞けなかった、または center が session の記録を読めていない）。sessions は古いか、欠けている。理由は reason。 """
     reachable: Boolean!
     reason: String
   }
@@ -532,6 +585,8 @@ export const typeDefs = /* GraphQL */ `
     name: String!
     """ reason = sleepFailed の時だけ: スリープに至らなかった理由（短い日本語）。 """
     detail: String
+    """ 利用者の操作でなく、エージェントの削除の引き継ぎによる自動の変更の時だけ "agent-deleted"。利用者が替えた時は null。旧い画面は無視してよい。 """
+    cause: String
   }
 
   type SessionMessage {

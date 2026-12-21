@@ -23,6 +23,7 @@ rl.on("line", (l) => {
   if (t.startsWith("iserr:")) { out({ type: "result", subtype: "success", is_error: true, session_id: sid, result: t.slice(6) }); return setTimeout(() => process.exit(0), 50); }
   if (t === "errsub") { out({ type: "result", subtype: "error_during_execution", is_error: false, session_id: sid, errors: ["bad"] }); return setTimeout(() => process.exit(0), 50); }
   if (t === "hold") return; // result を返さない（turn が開いたまま）
+  if (t.startsWith("failmsg:")) { process.stderr.write(t.slice(8) + "\n"); return process.exit(1); }
   if (t === "fail") { process.stderr.write("boom\n"); return process.exit(1); }
   if (t === "grand") { const c = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], { stdio: "ignore" }); asst("grand:" + c.pid); return done("grand"); }
   asst("echo:" + t); done("echo:" + t);

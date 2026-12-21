@@ -8,7 +8,8 @@ import { afterEach, beforeEach, test } from "node:test";
 import { parseConfig, type Config, type ProjectConfig } from "../src/config.js";
 import type { RcStatus, RemoteControlSupervisor } from "../src/remote-control.js";
 import { fileURLToPath } from "node:url";
-import { createSessionManager as createSessionManagerReal, type SavedSession } from "../src/sessions.js";
+import { type SavedSession } from "../src/sessions.js";
+import { createStartedManager as createSessionManagerReal } from "./helpers/started-manager.js";
 
 const FAKE_CLAUDE = fileURLToPath(new URL("./fixtures/fake-claude-supervisor.mjs", import.meta.url));
 const mgrs: { list(): { name: string }[]; stop(n: string): Promise<unknown> }[] = [];
@@ -1735,7 +1736,7 @@ test("会話の session（R34 H1）: restartFresh は resume 無しで stream �
   assert.equal(await resumeOf(), undefined);
   assert.ok(c?.hub.page("cf1", { latest: true }, 50).events.some((e) => e.kind === "divider" && e.reason === "resession"));
   const second = c?.supervisor;
-  const r = await mgr.setModel("cf1", "opus-x", { restart: true });
+  const r = await mgr.setModel("cf1", "haiku", { restart: true });
   assert.deepEqual(tuiStarts(), []);
   assert.equal(r.modelRestarted, true, r.modelRestartReason ?? "");
   assert.equal(second?.state, "stopped");
@@ -1754,7 +1755,8 @@ test("会話の session（R34 M2）: stop の後も conversationPage 用に hub�
   assert.equal(stopped.supervisor, undefined);
   assert.equal(stopped.budget.state("cs1"), "stopped");
   assert.ok(stopped.hub.page("cs1", { latest: true }, 50).events.length > 0);
-  await mgr.wake("cs1").catch(() => {});
+  // D149: 止めた session は wake（眠りの門）では起きない。起こすのは restartSession・明示の start だけ
+  await mgr.restartSession("cs1").catch(() => {});
   await mgr.sleep("cs1");
   assert.equal(mgr.conversationOf?.("cs1")?.budget.state("cs1"), "sleeping");
   await mgr.wake("cs1");
@@ -1845,7 +1847,8 @@ test("会話の session（L1）: 会話の起動で出した token を stop・sl
   // 止まった物を重ねて止めても revoke は 1 回
   await mgr.stop("tk1");
   assert.deepEqual(revoked, ["tk1"]);
-  await mgr.restartFresh("tk1");
+  // D149・D151: 止めた session は restartFresh では起きない。起こすのは restartSession・明示の start だけ
+  await mgr.restartSession("tk1");
   assert.deepEqual(issued, ["tk1", "tk1"]);
   await mgr.sleep("tk1");
   assert.deepEqual(revoked, ["tk1", "tk1"]);

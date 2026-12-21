@@ -27,6 +27,8 @@ export type StartupOutcome = "released" | "failed" | "unknown";
 export interface StartupRun {
   /** claude に引数で渡す指示文。 */
   prompt: string;
+  /** 起動の指示の準備で端末に積んだ区切りを取り除く（動いている session の種類替えが、積んだ後の失敗で巻き戻る時に呼ぶ。無ければ何もしない）。 */
+  retract?: () => void;
   /** 結果の受け手（1 回だけ呼ぶ。投げても握る）。 */
   settle: (outcome: StartupOutcome) => void | Promise<void>;
 }

@@ -27,6 +27,9 @@ export function tempOpenFailureTests(test: typeof import("./fixtures").test, go:
     const conv = page.getByTestId("conversation-session");
     await conv.getByTestId("composer-input").filter({ visible: true }).fill("main の下書き");
     await openTempChat(page);
+    // Type only once the temp chat is "opening": the composer switches from main to the temp draft then, and text typed
+    // before the switch lands in main's draft (the temp field is empty, so the send button stays aria-disabled / Enter does nothing).
+    await expect(conv.getByTestId("temp-opening")).toBeVisible();
     const input = conv.getByTestId("composer-input").filter({ visible: true });
     await input.fill("今どうなってる？");
     await sendNow(page);

@@ -29,7 +29,7 @@ export const conversationTypeDefs = /* GraphQL */ `
     truncatedBefore: Boolean!
     partial: [PartialGql!]!
   }
-  """ ok | not_running | locked（起動の指示を渡している間。最初の turn の前） """
+  """ ok | not_running | locked（起動の指示を渡している間。最初の turn の前） | interrupted（渡す前に中断で取りやめた） | refused（動いているが渡せなかった。理由は会話の知らせに出る） """
   type SendResult {
     result: String!
   }
