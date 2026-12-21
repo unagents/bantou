@@ -6,8 +6,9 @@
 #   --no-swap  : 公開（release・cask）と後始末までで終わる。末尾の app の入れ替え（sudo -n と koube を使う）をしない
 #   version   : 例 0.1.30（先頭の v は付けない）。develop の今の版と違うこと
 #   --dry-run : 検査・版上げ・署名ビルド・push 可否の確認まで。push・release・cask・入れ替えはしない
-# 流れ: develop を新規 clone → e2e・cargo test → 版上げ commit → 署名ビルド → 成果物に JAI の SDK が無い事の検査 → latest.json
-#       → server が npm に無い版なら server の test、npm pack・その tgz の check:no-jai-sdk の検査・同じ tgz を npm publish
+# 流れ: develop を新規 clone → e2e・cargo test（server が npm に無い版なら server の test、build と check:no-jai-sdk）→ 版上げ commit
+#       → 署名ビルド → 成果物に JAI の SDK が無い事の検査 → latest.json
+#       → server が npm に無い版なら npm pack・その tgz の check:no-jai-sdk の検査・同じ tgz を npm publish
 #       → develop を push・main を早送り → gh release → cask → cask の commit を push → 後始末 → npm に tarball が出るのを待つ → mac200 の入れ替え
 # 前提（mac200 claude-cli）: gh が GitHub に認証済み、~/.tauri/bantou-updater.key、bun・cargo・jq・/opt/homebrew/bin/brew。
 #   server の publish が要る時は npm にもログイン済み（desktop は packages/server/package.json の版を対の版として埋め込むため、先に公開する）。
@@ -118,6 +119,16 @@ fi
 (cd packages/desktop/src-tauri && cargo test)
 if [[ "$PUBLISH_SERVER" == 1 ]]; then
   (cd packages/server && npm test)
+fi
+
+# server を公開する時は、署名 build より前に server の package の中身（prepack と同じ nuxt build の後の bin・.output・protocol）に
+# JAI の SDK の物が入っていない事を見て、入っていれば早く止める（docs/ops/release.md の 1.4 節・5 節）。dry-run でも同じ。
+# publish する tgz そのものは、publish の前にもう一度 npm pack して調べる（下）
+if [[ "$PUBLISH_SERVER" == 1 ]]; then
+  step "check the server package for the JAI SDK"
+  (cd packages/server && npm run build && npm run check:no-jai-sdk) || { echo "error: the server package holds the JAI SDK or could not be checked (see above); do not publish" >&2; exit 1; }
+  # この build は版上げの commit（-a）より前なので、追跡している file を変えていない事を見る（変えていれば版上げに混ざる）
+  [[ -z "$(git status --porcelain --untracked-files=no -- packages/server)" ]] || { echo "error: the server build changed tracked files:" >&2; git status --short --untracked-files=no -- packages/server >&2; exit 1; }
 fi
 
 step "bump $OLD -> $VERSION"
