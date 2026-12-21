@@ -45,7 +45,9 @@ export function createCatalogSync(o: {
     try {
       const j = JSON.parse(readFileSync(o.stateFile, "utf8")) as { version?: unknown; states?: unknown };
       if (j.version !== 1 || typeof j.states !== "object" || j.states === null || Array.isArray(j.states)) throw new Error("形式が違う");
+      const registered = new Set(o.registered());
       for (const [server, st] of Object.entries(j.states as Record<string, CatalogState>)) {
+        if (!registered.has(server)) { log(`catalog-state の保存 file の未登録の server を捨てる: ${server}`); continue; }
         if (typeof st?.catalogId === "string" && Number.isInteger(st.revision) && Array.isArray(st.plugins)) states.set(server, st);
       }
     } catch (e) {
@@ -77,7 +79,7 @@ export function createCatalogSync(o: {
     }
   }
 
-  o.link.onCatalogMessage((from, m) => {
+  o.link.onCatalogMessage((from, m, peerId) => {
     if (m.kind === "state") {
       if (!o.registered().includes(from)) return log(`catalog-state を受けない（未登録の server）: from=${from}`);
       states.set(from, m.state);
@@ -87,7 +89,7 @@ export function createCatalogSync(o: {
     if (!o.registered().includes(from)) return log(`catalog-query に答えない（未登録の server）: from=${from}`);
     const q: CatalogQuery = m.query;
     const r = o.store.read(q.catalogId !== undefined && q.revision !== undefined ? { catalogId: q.catalogId, revision: q.revision } : {});
-    void o.link.sendCatalog(from, { protocol: "bantou", callType: "reply", order: "catalog-response", requestId: q.requestId, ...r } as never)
+    void o.link.sendCatalog(from, { protocol: "bantou", callType: "reply", order: "catalog-response", requestId: q.requestId, ...r } as never, peerId)
       .catch((e: unknown) => log(`catalog-response を送れない: to=${from} ${msg(e)}`));
   });
 

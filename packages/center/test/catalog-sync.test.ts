@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createCatalogSync } from "../src/catalog-sync.ts";
@@ -170,5 +170,34 @@ test("壊れた保存 file は上書きしない", () => {
     assert.ok(logs.some((l) => l.includes("上書きしない")));
     assert.equal(a.svc.statuses()[0].applied?.revision, 1); // 手元には持つ
     a.svc.close();
+  } finally { f.cleanup(); }
+});
+
+test("照会の答えは問い合わせた peer（peerId）に返す", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "csync-pid-"));
+  try {
+    const store = openPluginCatalogStore({ file: join(dir, "c.json"), newCatalogId: () => "c-1" });
+    const calls: any[] = [];
+    let handler: any;
+    const link = { sendCatalog: async (...a: unknown[]) => { calls.push(a); }, onCatalogMessage: (fn: unknown) => { handler = fn; }, listCapabilities: async () => ({ brokerError: null, servers: [] }) } as any;
+    const svc = createCatalogSync({ store, link, registered: () => ["s1"] });
+    handler("s1", { kind: "query", query: { protocol: "bantou", callType: "status", order: "catalog-query", requestId: "r1" } }, "peer-7");
+    await tick();
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0][2], "peer-7");
+    svc.close();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("読み直した file の登録外の server の state は捨てる", async () => {
+  const f = withFile();
+  try {
+    writeFileSync(f.stateFile, JSON.stringify({ version: 1, states: { s1: { ...st1(1) }, stranger: { ...st1(1) } } }));
+    const logs: string[] = [];
+    const svc = createCatalogSync({ store: f.store, link: { sendCatalog: async () => {}, onCatalogMessage: () => {}, listCapabilities: async () => ({ brokerError: null, servers: [] }) } as any, registered: () => ["s1"], stateFile: f.stateFile, log: (m) => logs.push(m) });
+    assert.deepEqual(svc.statuses().map((s) => s.server), ["s1"]);
+    assert.notEqual(svc.statuses()[0].applied, null);
+    assert.ok(logs.some((l) => l.includes("stranger")));
+    svc.close();
   } finally { f.cleanup(); }
 });
