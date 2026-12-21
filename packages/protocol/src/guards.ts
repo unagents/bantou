@@ -481,9 +481,19 @@ export function parseCatalogState(text: string): CatalogState | undefined {
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 /**
  * Keys that must not be anywhere in an entry (secret, shell, env, command, executable path, credential, the local `ref`). Compared after
- * normalizing the key: lower case, without "_" and "-" (so `Env`, `api_key`, `API-KEY` are caught).
+ * normalizing the key: lower case, without "_" "-" "." and whitespace. Secret words are matched by containment, the rest by exact match.
  */
-const FORBIDDEN_ENTRY_KEYS = new Set(["env", "shell", "command", "executablepath", "path", "secret", "secrets", "token", "password", "credential", "credentials", "auth", "apikey", "accesskey", "privatekey", "ref"]);
+const FORBIDDEN_ENTRY_KEYS = new Set(["env", "shell", "command", "executablepath", "path", "auth", "ref"]);
+/** Secret words: a key is forbidden when its normalized name CONTAINS one (apiToken, clientSecret, secretKey, api.key ...). The names above are exact matches (pathPrefix, authMode pass). */
+const FORBIDDEN_KEY_WORDS = ["token", "secret", "password", "passwd", "credential", "apikey", "privatekey", "accesskey"];
+function isForbiddenKeyName(k: string): boolean {
+  const n = k.toLowerCase().replace(/[_.\s-]/g, "");
+  return FORBIDDEN_ENTRY_KEYS.has(n) || FORBIDDEN_KEY_WORDS.some((w) => n.includes(w));
+}
+/** True when every own key of o is in allowed (unknown keys are refused). */
+function onlyKeys(o: Record<string, unknown>, allowed: readonly string[]): boolean {
+  return Object.keys(o).every((k) => allowed.includes(k));
+}
 const FORBIDDEN_KEY_MAX_DEPTH = 32;
 
 /** True when a forbidden key (normalized) with a defined value is anywhere in v, nested objects and arrays included. Too deep counts as forbidden. */
@@ -491,7 +501,7 @@ function hasForbiddenKey(v: unknown, depth = 0): boolean {
   if (depth > FORBIDDEN_KEY_MAX_DEPTH) return true;
   if (Array.isArray(v)) return v.some((x) => hasForbiddenKey(x, depth + 1));
   if (!isRecord(v)) return false;
-  return Object.keys(v).some((k) => v[k] !== undefined && (FORBIDDEN_ENTRY_KEYS.has(k.toLowerCase().replace(/[_-]/g, "")) || hasForbiddenKey(v[k], depth + 1)));
+  return Object.keys(v).some((k) => v[k] !== undefined && (isForbiddenKeyName(k) || hasForbiddenKey(v[k], depth + 1)));
 }
 
 /**
@@ -501,7 +511,7 @@ function hasForbiddenKey(v: unknown, depth = 0): boolean {
 function hasForbiddenKeyOutsideConfigSchema(v: Record<string, unknown>, isInfo: boolean): boolean {
   if (isInfo) {
     const { configSchema, ...rest } = v;
-    return hasForbiddenKey(rest) || (isRecord(configSchema) && Object.keys(configSchema).some((k) => configSchema[k] !== undefined && FORBIDDEN_ENTRY_KEYS.has(k.toLowerCase().replace(/[_-]/g, ""))));
+    return hasForbiddenKey(rest) || (isRecord(configSchema) && Object.keys(configSchema).some((k) => configSchema[k] !== undefined && isForbiddenKeyName(k)));
   }
   const { info, ...rest } = v;
   return hasForbiddenKey(rest) || (isRecord(info) && hasForbiddenKeyOutsideConfigSchema(info, true));
@@ -525,9 +535,9 @@ export function isCatalogSource(v: unknown): v is CatalogSource {
 
 /** The snapshot of the plugin's info (provisional shape, to be aligned with the info type of Kuroco's contract once fixed): models (unique ids), capabilities, optional config schema. */
 export function isPluginInfoSnapshot(v: unknown): v is PluginInfoSnapshot {
-  if (!isRecord(v) || hasForbiddenKeyOutsideConfigSchema(v, true) || !Array.isArray(v.models) || v.models.length > CAPABILITY_MAX_MODELS || !Array.isArray(v.capabilities) || !v.capabilities.every(nonEmpty)) return false;
+  if (!isRecord(v) || !onlyKeys(v, ["models", "capabilities", "configSchema"]) || hasForbiddenKeyOutsideConfigSchema(v, true) || !Array.isArray(v.models) || v.models.length > CAPABILITY_MAX_MODELS || !Array.isArray(v.capabilities) || !v.capabilities.every(nonEmpty)) return false;
   if (v.configSchema !== undefined && !isRecord(v.configSchema)) return false;
-  const ok = v.models.every((m) => isRecord(m) && isValidModelId(m.modelId) && nonEmpty(m.label) && m.label.length <= CAPABILITY_LABEL_MAX_LENGTH && (m.default === undefined || typeof m.default === "boolean"));
+  const ok = v.models.every((m) => isRecord(m) && onlyKeys(m, ["modelId", "label", "default"]) && isValidModelId(m.modelId) && nonEmpty(m.label) && m.label.length <= CAPABILITY_LABEL_MAX_LENGTH && (m.default === undefined || typeof m.default === "boolean"));
   return ok && new Set(v.models.map((m) => (m as { modelId: string }).modelId)).size === v.models.length;
 }
 
@@ -539,17 +549,17 @@ export function isPluginInfoSnapshot(v: unknown): v is PluginInfoSnapshot {
  * The server calls it before applying; a failure keeps the applied catalog.
  */
 export function isCatalogEntry(v: unknown): v is CatalogEntry {
-  if (!isEntryShell(v) || v.schemaVersion !== CATALOG_ENTRY_SCHEMA_VERSION || typeof v.enabled !== "boolean" || hasForbiddenKeyOutsideConfigSchema(v, false)) return false;
+  if (!isEntryShell(v) || !onlyKeys(v, ["pluginId", "schemaVersion", "enabled", "source", "pluginVersion", "artifacts", "contractVersion", "execution", "info"]) || v.schemaVersion !== CATALOG_ENTRY_SCHEMA_VERSION || typeof v.enabled !== "boolean" || hasForbiddenKeyOutsideConfigSchema(v, false)) return false;
   if (!isCatalogSource(v.source)) return false;
   if (!isValidSemver(v.pluginVersion) || !nonEmpty(v.contractVersion)) return false;
   if (!Array.isArray(v.artifacts) || v.artifacts.length === 0 || v.artifacts.length > 64) return false;
-  const artifactsOk = v.artifacts.every((a) => isRecord(a) && nonEmpty(a.os) && nonEmpty(a.cpu) && (a.libc === undefined || nonEmpty(a.libc)) && nonEmpty(a.artifactId) && typeof a.sha256 === "string" && SHA256_PATTERN.test(a.sha256));
+  const artifactsOk = v.artifacts.every((a) => isRecord(a) && onlyKeys(a, ["os", "cpu", "libc", "artifactId", "sha256"]) && nonEmpty(a.os) && nonEmpty(a.cpu) && (a.libc === undefined || nonEmpty(a.libc)) && nonEmpty(a.artifactId) && typeof a.sha256 === "string" && SHA256_PATTERN.test(a.sha256));
   if (!artifactsOk) return false;
   const targets = v.artifacts.map((a) => { const t = a as { os: string; cpu: string; libc?: string }; return JSON.stringify([t.os, t.cpu, t.libc ?? null]); });
   if (new Set(targets).size !== targets.length) return false;
   const x = v.execution;
-  if (!isRecord(x) || hasForbiddenKey(x) || !Array.isArray(x.modes) || x.modes.length === 0 || !x.modes.every(nonEmpty)) return false;
-  if (typeof x.startupTimeoutMs !== "number" || !Number.isSafeInteger(x.startupTimeoutMs) || x.startupTimeoutMs <= 0) return false;
+  if (!isRecord(x) || !onlyKeys(x, ["modes", "startupTimeoutMs", "settings"]) || hasForbiddenKey(x) || !Array.isArray(x.modes) || x.modes.length === 0 || !x.modes.every(nonEmpty) || new Set(x.modes).size !== x.modes.length) return false;
+  if (typeof x.startupTimeoutMs !== "number" || !Number.isSafeInteger(x.startupTimeoutMs) || x.startupTimeoutMs <= 0 || x.startupTimeoutMs > 2147483647) return false;
   if (x.settings !== undefined && (!isRecord(x.settings) || hasForbiddenKey(x.settings))) return false;
   return v.info === undefined || isPluginInfoSnapshot(v.info);
 }

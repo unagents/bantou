@@ -49,7 +49,6 @@ test("entry 本文: HTTPS 版一覧の配布元・版・成果物 hash・実行�
   ];
   bad.forEach((b, i) => assert.equal(now.isCatalogEntry({ ...e, ...b }), false, `bad ${i}`));
   assert.equal(now.isCatalogEntry({ ...e, info: undefined }), true, "info は任意");
-  assert.equal(now.isCatalogEntry({ ...e, future: 1 }), true, "未知の追加キーは保つ");
   assert.equal(now.isCatalogEntry({ ...e, enabled: false }), true, "enabled:false でも artifacts がある");
   assert.equal(now.isCatalogEntry({ ...e, enabled: false, artifacts: [] }), false, "enabled:false でも artifacts は必須");
   assert.equal(now.isCatalogEntry({ ...e, artifacts: [e.artifacts[0], { ...e.artifacts[0], libc: "musl", artifactId: "m" }] }), true, "libc が違えば別の対象");
@@ -117,4 +116,37 @@ test("info.configSchema は禁止キーの検査の外（型の記述）。setti
   assert.equal(now.isCatalogEntry({ ...e, info: { ...e.info, auth: "x" } }), false, "info の他の項目");
   assert.equal(now.isCatalogEntry(withSchema({ ref: "x" })), false, "configSchema 直下の ref");
   assert.equal(now.isCatalogEntry(withSchema("x")), false, "configSchema は object");
+});
+
+test("entry: 未知の field を断る（entry 直下 / artifacts / execution / info / models）", () => {
+  const e = fx("entry");
+  const no = (x, m) => assert.equal(now.isCatalogEntry(x), false, m);
+  no({ ...e, future: 1 }, "entry 直下");
+  no({ ...e, artifacts: [{ ...e.artifacts[0], url: "https://evil.example.com/a.tgz" }, e.artifacts[1]] }, "artifacts[].url");
+  no({ ...e, artifacts: [{ ...e.artifacts[0], extra: 1 }, e.artifacts[1]] }, "artifacts[] の未知 key");
+  no({ ...e, execution: { ...e.execution, extra: 1 } }, "execution");
+  no({ ...e, info: { ...e.info, extra: 1 } }, "info");
+  no({ ...e, info: { ...e.info, models: [{ modelId: "a", label: "A", extra: 1 }] } }, "info.models[]");
+  assert.equal(now.isPluginInfoSnapshot({ ...e.info, extra: 1 }), false);
+  assert.equal(now.isCatalogEntry(e), true, "既知の key だけなら通る");
+});
+
+test("entry: 秘密の語は正規化名に含まれるかで見る。env / path / ref / shell / command / auth は完全一致", () => {
+  const e = fx("entry");
+  const withSettings = (k) => ({ ...e, execution: { ...e.execution, settings: { [k]: "x" } } });
+  for (const k of ["apiToken", "clientSecret", "secretKey", "api.key", "api key", "dbPassword", "passwd", "myCredentials", "privateKey", "accessKey", "access.key", "API_KEY"]) assert.equal(now.isCatalogEntry(withSettings(k)), false, k);
+  for (const k of ["pathPrefix", "authMode", "environment", "reasoning", "reference"]) assert.equal(now.isCatalogEntry(withSettings(k)), true, k);
+  for (const k of ["env", "path", "ref", "shell", "command", "auth", "Auth", "ref"]) assert.equal(now.isCatalogEntry(withSettings(k)), false, k);
+  assert.equal(now.isCatalogEntry({ ...e, info: { ...e.info, clientSecret: "x" } }), false, "info 直下");
+});
+
+test("entry: execution.modes の重複と startupTimeoutMs の範囲", () => {
+  const e = fx("entry");
+  const ex = (o) => now.isCatalogEntry({ ...e, execution: { ...e.execution, ...o } });
+  assert.equal(ex({ modes: ["interactive", "interactive"] }), false, "modes 重複");
+  assert.equal(ex({ modes: ["interactive", "worker"] }), true);
+  assert.equal(ex({ startupTimeoutMs: 2147483647 }), true, "上限ちょうど");
+  assert.equal(ex({ startupTimeoutMs: 2147483648 }), false, "setTimeout の上限超え");
+  assert.equal(ex({ startupTimeoutMs: 1.5 }), false);
+  assert.equal(ex({ startupTimeoutMs: 0 }), false);
 });
