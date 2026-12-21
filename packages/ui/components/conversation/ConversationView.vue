@@ -3,8 +3,9 @@
 // - 下寄せ: 中身が短い時は上に余白を置いて下に付ける。
 // - 一番下に居る時だけ新しい event に付いて行く。上を読んでいる時は見ている行の位置を保ち、「新しい発言 n 件」を出す。
 // 芯（行の並び・高さ・付いて行き）は composables/conversationView.ts。
-import { nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useConversationStore } from "../../composables/useConversationStore";
+import type { ConversationLink, HistoryLoad } from "../../composables/conversationStore";
 import { waitingSeqsOf } from "../../composables/conversationInput";
 import { createRowResize } from "../../composables/conversationRowResize";
 import { ScreenHold } from "../../composables/conversationScreenHold";
@@ -35,6 +36,16 @@ const rows = shallowRef<ConversationRow[]>([]);
 const waiting = shallowRef<Set<number>>(new Set());
 const range = shallowRef<VirtualRange>({ start: 0, end: 0, padTop: 0, padBottom: 0, total: 0 });
 const unseen = ref(0);
+// #92: 履歴が手元に無い間の表示（読み込み中・失敗・0 件）と、購読が切れている間の印。値は store から pull で読む。
+const load = shallowRef<HistoryLoad | null>(null);
+const link = ref<ConversationLink | null>(null);
+/** latest の頁を取り終えて手元が在る */
+const loaded = ref(false);
+/** 本文の所に出す物。empty は、取得が成功して描く発言が 0 件の時だけ。 */
+const placeholder = computed<"loading" | "error" | "empty" | null>(() => {
+  if (load.value) return load.value.phase;
+  return loaded.value && rows.value.every((r) => r.type === "edge") ? "empty" : null;
+});
 /** 窓の高さから、一番下の余白（最後の発言と窓の下の端の間）を引いた物。付いて行く・下寄せの計算はこの高さで行う。 */
 const viewport = ref(0);
 /** 一番下の余白: PC 幅（lg 1024px 以上）24px、スマホ幅 16px */
@@ -140,6 +151,9 @@ function pull() {
   const s = store.get(props.session);
   const next = s ? groupToolRuns(rowsOf(s.events, s.partials, edgeMarkOf(s), s.pendingAsks)) : [];
   waiting.value = s ? waitingSeqsOf(s.events) : new Set();
+  load.value = store.loadOf(props.session);
+  link.value = store.linkOf(props.session);
+  loaded.value = !!s;
   void relayout(() => {
     seqOfKey = new Map(next.flatMap((r) => {
       const seq = rowSeqOf(r);
@@ -244,8 +258,8 @@ async function onScroll() {
 }
 
 /** 最初の表示: 描いた高さが窓 × 1.5 に足りなければ、最大 5 頁まで取り足す。 */
-async function openAndFill(session: string) {
-  await store.open(session);
+async function openAndFill(session: string, retry = false) {
+  await (retry ? store.retry(session) : store.open(session));
   pull();
   await older.fillInitial(
     viewport.value,
@@ -258,6 +272,11 @@ async function openAndFill(session: string) {
       return n;
     },
   );
+}
+
+/** 「再試行」: 今見ている session の latest の頁だけを取り直す。 */
+function retryLoad() {
+  void openAndFill(props.session, true);
 }
 
 async function toBottom() {
@@ -354,6 +373,22 @@ onBeforeUnmount(() => {
           <div v-else class="text-xs" :class="oneLineDanger(row.event) ? 'text-(--color-cork-danger-text) [overflow-wrap:anywhere]' : 'truncate text-(--color-cork-muted)'" data-testid="conversation-oneline">{{ oneLineOf(row.event) }}</div>
         </div>
       </div>
+    </div>
+    <div
+      v-if="placeholder"
+      class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 px-6 text-center text-sm text-(--color-cork-muted)"
+      data-testid="conversation-placeholder"
+      :data-state="placeholder"
+    >
+      <span v-if="placeholder === 'loading'" role="status" data-testid="conversation-loading">履歴を読み込み中…</span>
+      <template v-else-if="placeholder === 'error'">
+        <span role="alert" class="[overflow-wrap:anywhere]" data-testid="conversation-load-error">履歴を読み込めませんでした: {{ load?.phase === "error" ? load.message : "" }}</span>
+        <UButton class="pointer-events-auto" size="sm" color="primary" data-testid="conversation-retry" @click="retryLoad">再試行</UButton>
+      </template>
+      <span v-else data-testid="conversation-empty">まだメッセージはありません</span>
+    </div>
+    <div v-if="link && !load" class="pointer-events-none absolute inset-x-0 top-2 flex justify-center">
+      <span role="status" class="rounded-full bg-black/60 px-3 py-1 text-xs text-white" data-testid="conversation-connection" :data-state="link">{{ link === "retrying" ? "接続を再試行中…" : "接続できません" }}</span>
     </div>
     <UButton
       v-if="unseen > 0"

@@ -54,6 +54,35 @@ export interface ConversationStoreOptions {
   maxBytes?: number;
   /** 初めの頁・上に足す頁の件数（既定は center の 40） */
   pageLimit?: number;
+  /** latest の頁の取得を失敗に切り替えるまでの時間（既定 15 秒。購読・送信には使わない） */
+  historyTimeoutMs?: number;
+}
+
+/** latest の頁の取得を、問い合わせの始めからこの時間で失敗に切り替える（#92）。 */
+export const HISTORY_TIMEOUT_MS = 15_000;
+
+/** latest の頁の取得の状態（手元に履歴が無い間だけ在る）。message は伏せ字済みの短い文。 */
+export type HistoryLoad = { phase: "loading" } | { phase: "error"; message: string };
+/** 購読の状態（切れてつなぎ直している / 断られた）。つながっている間は無い。 */
+export type ConversationLink = "retrying" | "rejected";
+
+export class HistoryTimeoutError extends Error {
+  constructor() {
+    super("history timeout");
+    this.name = "HistoryTimeoutError";
+  }
+}
+
+/**
+ * 取得の失敗を画面に出す短い文にする。server・transport の文（URL・token を含み得る）はそのまま出さず、
+ * 種類（時間切れ・HTTP の番号・error の code）だけを出す。
+ */
+export function historyErrorText(e: unknown, timeoutMs = HISTORY_TIMEOUT_MS): string {
+  if (e instanceof HistoryTimeoutError) return `${Math.round(timeoutMs / 1000)}秒待っても応答がありません`;
+  const x = (typeof e === "object" && e !== null ? e : {}) as { status?: unknown; code?: unknown };
+  if (typeof x.status === "number" && x.status >= 100 && x.status < 600) return `サーバーの応答 HTTP ${x.status}`;
+  if (typeof x.code === "string" && /^[A-Z][A-Z0-9_]{0,39}$/.test(x.code)) return `サーバーの応答 ${x.code}`;
+  return "通信に失敗しました";
 }
 
 const encoder = new TextEncoder();
@@ -100,10 +129,56 @@ export function createConversationStore(api: ConversationApi, opts: Conversation
     return s;
   }
 
-  /** 手元を捨てて latest の頁から取り直す。 */
-  async function loadLatest(session: string): Promise<ConversationSessionState> {
+  const timeoutMs = opts.historyTimeoutMs ?? HISTORY_TIMEOUT_MS;
+  /** latest の頁を取っている / 取れなかった session */
+  const loads = new Map<string, HistoryLoad>();
+  /** 購読が切れている session */
+  const links = new Map<string, ConversationLink>();
+  /** 進行中の latest の頁の問い合わせ（session ごとに 1 本。重ねて出さない） */
+  const fetching = new Map<string, Promise<ConversationPage>>();
+  /** session ごとの、一番新しい取得の世代（古い取得の結果は使わない） */
+  const loader = new Map<string, number>();
+  /** reset の度に進める（reset をまたいだ結果は使わない） */
+  let era = 0;
+
+  /** latest の頁を 1 本だけ問い合わせる。始めから timeoutMs で失敗にし、後から届いた答えは使わない。 */
+  function fetchLatest(session: string): Promise<ConversationPage> {
+    const cur = fetching.get(session);
+    if (cur) return cur;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const p: Promise<ConversationPage> = new Promise<ConversationPage>((resolve, reject) => {
+      timer = setTimeout(() => reject(new HistoryTimeoutError()), timeoutMs);
+      api.page(session, null, opts.pageLimit).then(resolve, reject);
+    }).finally(() => {
+      clearTimeout(timer);
+      if (fetching.get(session) === p) fetching.delete(session);
+    });
+    fetching.set(session, p);
+    return p;
+  }
+
+  /**
+   * 手元を捨てて latest の頁から取り直す。取る間は loads が loading、失敗は error（投げない）。
+   * 失敗した時・より新しい取得や reset に追い越された時は null。
+   */
+  async function loadLatest(session: string, gen: number): Promise<ConversationSessionState | null> {
+    const at = era;
+    loader.set(session, gen);
     sessions.delete(session);
-    const page = await api.page(session, null, opts.pageLimit);
+    loads.set(session, { phase: "loading" });
+    links.delete(session);
+    changed(session);
+    let page: ConversationPage;
+    try {
+      page = await fetchLatest(session);
+    } catch (e) {
+      if (era !== at || loader.get(session) !== gen) return null;
+      loads.set(session, { phase: "error", message: historyErrorText(e, timeoutMs) });
+      changed(session);
+      return null;
+    }
+    if (era !== at || loader.get(session) !== gen) return null;
+    loads.delete(session);
     const s = applyLatestPage(session, page);
     enforceLimits();
     changed(session);
@@ -112,10 +187,23 @@ export function createConversationStore(api: ConversationApi, opts: Conversation
 
   function startLive(session: string) {
     shown.get(session)?.();
-    const stop = api.subscribe(session, () => {
+    links.delete(session);
+    let stop: (() => void) | null = null;
+    stop = api.subscribe(session, () => {
       const s = sessions.get(session);
       return { after: s?.headSeq ?? 0, epoch: s?.epoch ?? null };
-    }, { onItem: (item) => onItem(session, item) });
+    }, {
+      onItem: (item) => onItem(session, item),
+      // 切れた・つながったは印だけ変える（手元の履歴は消さない）。止めた購読からの知らせは使わない
+      onOpen: () => {
+        if (shown.get(session) === stop && links.delete(session)) changed(session);
+      },
+      onStatus: (state) => {
+        if (shown.get(session) !== stop || links.get(session) === state) return;
+        links.set(session, state);
+        changed(session);
+      },
+    });
     shown.set(session, stop);
   }
 
@@ -147,9 +235,9 @@ export function createConversationStore(api: ConversationApi, opts: Conversation
       changed(session);
       let asks: Promise<void> | null = null;
       try {
-        await loadLatest(session);
-        // 取得の間に close / open / reset が走ったら、購読を始めない
-        if (wasShown && openGen.get(session) === gen && sessions.has(session)) {
+        const loaded = await loadLatest(session, gen);
+        // 取得の間に close / open / reset が走ったら、購読を始めない（失敗した時は error の表示から再試行で開き直す）
+        if (loaded && wasShown && openGen.get(session) === gen && sessions.has(session)) {
           startLive(session);
           // 頁を取り終えた。印を外し、待つ間に届く event を捨てない（購読の after は頁の最後の番号）
           if (resyncing.get(session) === job) resyncing.delete(session);
@@ -254,7 +342,8 @@ export function createConversationStore(api: ConversationApi, opts: Conversation
         await loadPendingAsks(session);
         return;
       }
-      const s = await loadLatest(session);
+      const s = await loadLatest(session, gen);
+      if (!s) return;
       s.lastUsed = ++clock;
       if (openGen.get(session) !== gen) return;
       startLive(session);
@@ -265,8 +354,17 @@ export function createConversationStore(api: ConversationApi, opts: Conversation
       bumpGen(session);
       shown.get(session)?.();
       shown.delete(session);
+      links.delete(session);
       enforceLimits();
     },
+    /** 取れなかった latest の頁をもう一度取る（error の時だけ。取っている最中は何もしないので、連打で重ねて取らない）。 */
+    retry(session: string): Promise<void> {
+      return loads.get(session)?.phase === "error" ? this.open(session) : Promise.resolve();
+    },
+    /** latest の頁の取得の状態（取り終えた・手元が在る時は null）。 */
+    loadOf: (session: string): HistoryLoad | null => loads.get(session) ?? null,
+    /** 購読の状態（つながっている時は null）。 */
+    linkOf: (session: string): ConversationLink | null => links.get(session) ?? null,
     /** 上に頁を足す（before = 手元の oldestSeq）。足せた件数を返す。 */
     async loadOlder(session: string): Promise<number> {
       const s = sessions.get(session);
@@ -313,6 +411,11 @@ export function createConversationStore(api: ConversationApi, opts: Conversation
       for (const stop of shown.values()) stop();
       shown.clear();
       sessions.clear();
+      loads.clear();
+      links.clear();
+      fetching.clear();
+      loader.clear();
+      era++;
       centerEpoch = null;
     },
   };
