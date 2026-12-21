@@ -30,6 +30,8 @@ export interface RemoteAgentServer {
   connected: boolean;
   state: RemoteAgentServerState;
   version: string | null;
+  /** Supports the new launch (selection version 2). null: capabilities not known. */
+  launchV2?: boolean | null;
   /** Only when state = known. */
   agents: RemoteAgentPlugin[] | null;
   /** A sentence for the user when state is not `known` (tells "does not support a selection" from "this Center cannot read it", both `unsupported`). */
@@ -51,7 +53,7 @@ export interface RemoteAgentSelection {
 
 const SELECTION_FIELDS = "server pluginId modelId state message";
 
-export const REMOTE_AGENT_SERVERS_QUERY = `query RemoteAgentServers { remoteAgentServers { brokerError servers { name connected state version message agents { pluginId defaultModelId models { modelId label } } } } }`;
+export const REMOTE_AGENT_SERVERS_QUERY = `query RemoteAgentServers { remoteAgentServers { brokerError servers { name connected state version launchV2 message agents { pluginId defaultModelId models { modelId label } } } } }`;
 /** One session only: the Center asks the Servers of its selections, not those of every session. */
 export const SESSION_REMOTE_AGENTS_QUERY = `query SessionRemoteAgents($name: String!) { session(name: $name) { name remoteAgents { ${SELECTION_FIELDS} } } }`;
 export const SET_REMOTE_AGENT_MUTATION = `mutation SetRemoteAgent($session: String!, $server: String!, $pluginId: String!, $modelId: String!) { setRemoteAgent(session: $session, server: $server, pluginId: $pluginId, modelId: $modelId) { ${SELECTION_FIELDS} } }`;

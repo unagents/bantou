@@ -135,3 +135,22 @@ describe("the conversation: the folded reason of a refused remote_send", () => {
     assert.equal(plainText("[a-b] [c] 文"), "文");
   });
 });
+
+import { launchReadinessLine } from "../api/remote-agent-text";
+test("launchReadinessLine: 準備済み・準備中・失敗（理由）・同期前・未対応・何も言わない", () => {
+  const sync = [{ server: "s1", applied: { revision: 1 }, plugins: [
+    { pluginId: "a", pluginVersion: "1", state: "ready" as const, reason: null },
+    { pluginId: "b", pluginVersion: "1", state: "preparing" as const, reason: null },
+    { pluginId: "c", pluginVersion: null, state: "failed" as const, reason: "取得できない" },
+  ] }];
+  const t = (pluginId: string | null, o: Partial<Parameters<typeof launchReadinessLine>[0]> = {}) => launchReadinessLine({ sync, server: "s1", pluginId, launchV2: true, ...o });
+  assert.match(t("a")!.text, /準備済み/);
+  assert.match(t("b")!.text, /準備中.*初回の取得.*server が準備してから始める/);
+  assert.match(t("c")!.text, /失敗.*取得できない/);
+  assert.equal(t("c")!.tone, "warning");
+  assert.match(t("zz")!.text, /同期されていません/);
+  assert.match(t("a", { server: "s2" })!.text, /同期されていません/);
+  assert.match(t("a", { launchV2: false })!.text, /新しい起動に未対応/);
+  assert.equal(t("a", { sync: null }), null);
+  assert.equal(t(null), null);
+});

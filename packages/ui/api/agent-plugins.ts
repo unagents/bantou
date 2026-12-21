@@ -4,10 +4,12 @@ import { graphql } from "./graphql";
 import {
   ADD_AGENT_PLUGIN_MUTATION,
   AGENT_PLUGIN_CATALOG_QUERY,
+  AGENT_PLUGIN_CATALOG_SYNC_QUERY,
   REMOVE_AGENT_PLUGIN_MUTATION,
   SET_AGENT_PLUGIN_ENABLED_MUTATION,
   SET_AGENT_PLUGIN_EXECUTION_MUTATION,
 } from "./agent-plugin-docs";
+import type { ServerPluginSync } from "./remote-agent-text";
 import type { AgentPluginCatalog, AgentPluginExecution, AgentPluginSource } from "./agent-plugin-util";
 
 export interface AgentPluginApi {
@@ -28,3 +30,12 @@ export const agentPluginApi: AgentPluginApi = {
   remove: async (pluginId) => (await graphql.request<{ removeAgentPlugin: AgentPluginCatalog }>(REMOVE_AGENT_PLUGIN_MUTATION, { pluginId })).removeAgentPlugin,
   setExecution: async (pluginId, execution) => (await graphql.request<{ setAgentPluginExecution: AgentPluginCatalog }>(SET_AGENT_PLUGIN_EXECUTION_MUTATION, { pluginId, execution })).setAgentPluginExecution,
 };
+
+/** The Servers' preparation of the plugins. null: this Center does not have it (older) or it could not be read: the screen says nothing then. */
+export async function fetchAgentPluginSync(): Promise<ServerPluginSync[] | null> {
+  try {
+    return (await graphql.request<{ agentPluginCatalogSync: ServerPluginSync[] }>(AGENT_PLUGIN_CATALOG_SYNC_QUERY)).agentPluginCatalogSync;
+  } catch {
+    return null;
+  }
+}

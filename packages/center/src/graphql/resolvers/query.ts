@@ -1,5 +1,6 @@
 import { CONVERSATION_VIEW_NOTICE, PROTOCOL_FEATURES } from "../../conversation-compat.js";
 import { GraphQLError } from "graphql";
+import { supportsLaunchSchema } from "@agent-hand/bantou-protocol";
 import { estimateView } from "./mutation.js";
 import type { ApprovalStatus } from "../../approvals.js";
 import type { GraphqlContext } from "../context.js";
@@ -166,6 +167,7 @@ export const queryResolvers: Record<string, Resolver> = {
           state: e.state,
           version: e.version,
           agents: e.capabilities?.agents.map((a) => ({ pluginId: a.pluginId, models: a.models, defaultModelId: a.defaultModelId ?? null })) ?? null,
+          launchV2: e.capabilities ? supportsLaunchSchema(e.capabilities, 2) : null,
           message: e.message,
         })),
       };

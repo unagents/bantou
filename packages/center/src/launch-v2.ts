@@ -33,13 +33,13 @@ export function buildSelectionV2(view: LaunchCatalogView, sel: { pluginId: strin
  */
 export function launchCatalogOf(
   store: { snapshot(): ReturnType<LaunchCatalogView["snapshot"]> },
-  distribution?: { manifestOf(p: { pluginId: string; pluginVersion: string }): { models: ReadonlyArray<{ id: string }> } | null },
+  distribution?: { manifestOf(p: { pluginId: string; pluginVersion: string }): { models: { models: ReadonlyArray<{ id: string }> } } | null },
 ): LaunchCatalogView {
   return {
     snapshot: () => store.snapshot(),
     modelIds: (pluginId, pluginVersion) => {
       const m = distribution?.manifestOf({ pluginId, pluginVersion });
-      return m ? m.models.map((x) => x.id) : undefined;
+      return m ? m.models.models.map((x) => x.id) : undefined;
     },
   };
 }

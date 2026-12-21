@@ -147,3 +147,23 @@ export function remoteSendReason(call: { name: string; input?: unknown }, result
   if (kind && SEND_REFUSED[kind]) return `${SEND_REFUSED[kind]}${at}`;
   return plainText(body).split("\n").slice(0, 3).join("\n");
 }
+
+/** One Server's row of the Center's agentPluginCatalogSync (only what the line needs). */
+export interface ServerPluginSync { server: string; applied?: { revision: number } | null; plugins: ReadonlyArray<{ pluginId: string; pluginVersion: string | null; state: "ready" | "preparing" | "failed"; reason: string | null }> }
+
+/**
+ * Under the agent choice: can the picked agent be started on this Server (external-plugin-catalog §5, §6)? Information only: it never stops a launch
+ * (the Server prepares the plugin itself when asked). `launchV2` false = this Server does not know the new launch (the former one is used).
+ * null = nothing to say (no Server picked, the Center does not tell).
+ */
+export function launchReadinessLine(o: { launchV2?: boolean | null; sync: readonly ServerPluginSync[] | null; server: string; pluginId: string | null }): Line | null {
+  if (o.launchV2 === false) return { text: "この server は新しい起動に未対応（従来の起動で動く）", tone: "muted" };
+  if (o.sync === null || !o.pluginId) return null;
+  const row = o.sync.find((x) => x.server === o.server);
+  if (!row || (row.applied == null && row.plugins.length === 0)) return { text: "この server の準備はまだ同期されていません（起動を送ると server が準備してから始める）", tone: "muted" };
+  const p = row.plugins.find((x) => x.pluginId === o.pluginId);
+  if (!p) return { text: "この server の準備はまだ同期されていません（起動を送ると server が準備してから始める）", tone: "muted" };
+  if (p.state === "ready") return { text: "この server は準備済み", tone: "muted" };
+  if (p.state === "preparing") return { text: "この server は準備中（初回の取得を含む。起動を送ると server が準備してから始める）", tone: "muted" };
+  return { text: `この server の準備に失敗${p.reason ? `（${plainText(p.reason)}）` : ""}。起動は止めない（server が改めて準備を試みる）`, tone: "warning" };
+}

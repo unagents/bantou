@@ -525,6 +525,8 @@ export const typeDefs = /* GraphQL */ `
     state: String!
     version: String
     agents: [RemoteAgentPlugin!]
+    """ 新しい起動（選択 version 2）に対応しているか。能力が分からない時は null """
+    launchV2: Boolean
     message: String
   }
 

@@ -6,7 +6,7 @@ import { isSchemaRejection } from "./session-changes-util";
 export type RemoteAgentState = "usable" | "unreachable" | "unsupported-server" | "unknown-plugin" | "unknown-model" | "out-of-scope" | "checking" | "unreadable";
 export interface RemoteAgentModel { modelId: string; label: string }
 export interface RemoteAgentPlugin { pluginId: string; models: RemoteAgentModel[]; defaultModelId: string | null }
-export interface RemoteAgentServer { name: string; connected: boolean; state: "known" | "unsupported" | "checking" | "unknown"; version: string | null; agents: RemoteAgentPlugin[] | null; message?: string | null }
+export interface RemoteAgentServer { name: string; connected: boolean; state: "known" | "unsupported" | "checking" | "unknown"; version: string | null; launchV2?: boolean | null; agents: RemoteAgentPlugin[] | null; message?: string | null }
 export interface RemoteAgentSelection { server: string; pluginId: string; modelId: string; state: RemoteAgentState; message: string | null }
 
 export { Q_SERVERS, Q_SESSION, M_SET, M_REMOVE } from "./remote-agent-docs";

@@ -2,8 +2,9 @@
 // #43: the agent + model a session runs on a remote server. Apart from the local agent / model above: its own heading and note.
 // Pick a server (only those the session may use) -> pick from that server's own list (no free input) -> save. Not shown on an older center.
 import { getSessionSettings } from "../api";
+import { fetchAgentPluginSync } from "../api/agent-plugins";
 import { fetchRemoteAgentServers, fetchSessionRemoteAgents, removeRemoteAgent, setRemoteAgent, type RemoteAgentSelection, type RemoteAgentServer } from "../api/remote-agents";
-import { blockedText, BROKER_DOWN_TEXT, choiceNames, loadErrorText, noServersText, removeErrorText, rowLine, saveErrorText, serverLine, stalledText, type Tone } from "../api/remote-agent-text";
+import { blockedText, BROKER_DOWN_TEXT, choiceNames, launchReadinessLine, loadErrorText, noServersText, removeErrorText, rowLine, saveErrorText, serverLine, stalledText, type ServerPluginSync, type Tone } from "../api/remote-agent-text";
 import { fetchKindModels, type KindModels } from "../api/center";
 import { agentKindLabel } from "../composables/namedAgents";
 import type { PickerAgent } from "./AgentModelPicker.vue";
@@ -56,6 +57,9 @@ async function load() {
   }
 }
 onMounted(load);
+/** The Center's per-Server plugin preparation (information only: it never stops a launch). null = not told. */
+const sync = ref<ServerPluginSync[] | null>(null);
+onMounted(() => void fetchAgentPluginSync().then((l) => (sync.value = l)).catch(() => {}));
 /** The center's own model names: for the saved choice of a server whose list is not there now. Without them the rows show the ids. */
 const ownModels = ref<KindModels[]>([]);
 onMounted(() => void fetchKindModels().then((l) => (ownModels.value = l ?? [])).catch(() => {}));
@@ -156,6 +160,7 @@ const rows = computed(() => saved.value.map((s) => ({ ...s, names: s.pluginId ? 
 const blocked = computed(() => blockedText(saved.value, brokerDown.value));
 const serverNote = computed(() => (server.value ? serverLine(server.value, { ...rowContext.value, rowSays: saved.value.some((x) => x.server === serverId.value && x.state === "checking") }) : null));
 const waitingFor = computed(() => [...saved.value.filter((x) => x.state === "checking").map((x) => x.server), ...choices.value.filter((s) => s.state === "checking").map((s) => s.name)]);
+const readiness = computed(() => (server.value?.state === "known" ? launchReadinessLine({ launchV2: server.value.launchV2, sync: sync.value, server: server.value.name, pluginId: agentId.value }) : null));
 const canSave = computed(() => !!server.value && server.value.state === "known" && !!agentId.value && !!modelId.value);
 const unchanged = computed(() => saved.value.some((x) => x.server === serverId.value && x.pluginId === agentId.value && x.modelId === modelId.value && x.state === "usable"));
 // another server: pick again (the saved choice of the other server stays as it is)
@@ -251,6 +256,7 @@ async function remove(sv: string) {
           testid="settings-remote-agent-picker"
         />
         <p v-if="loaded && !server && choices.length" class="text-cork-muted text-xs" data-testid="settings-remote-agent-pick-first">先に対象の server を選ぶと、その server のエージェントとモデルを選べる</p>
+        <p v-if="loaded && readiness" class="text-xs" :class="toneClass(readiness.tone)" data-testid="settings-remote-agent-readiness">{{ readiness.text }}</p>
         <div v-if="loaded" class="flex flex-wrap items-center gap-2">
           <UButton label="リモート実行の選択を保存" size="sm" :loading="busy" :disabled="disabled || busy || !canSave || unchanged" data-testid="settings-remote-agent-save" @click="save" />
           <span v-if="agentId && !modelId && agents.some((a) => a.id === agentId && a.models?.length)" class="text-cork-muted text-xs" data-testid="settings-remote-agent-need-model">この server に既定のモデルが無い。モデルを選ぶと保存できる</span>

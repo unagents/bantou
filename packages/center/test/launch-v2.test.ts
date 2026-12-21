@@ -103,7 +103,7 @@ test("カタログの読み口が無い Center は今までの version 1", async
 import { launchCatalogOf } from "../src/launch-v2.js";
 test("launchCatalogOf: manifest のモデルで照合し、無いモデルは断る。manifest が読めない時は断らない", () => {
   const store = { snapshot: () => ({ revision: 3, plugins: [{ pluginId: "claude", enabled: true, pluginVersion: "1.4.0" }] }) };
-  const withM = launchCatalogOf(store, { manifestOf: () => ({ models: [{ id: "opus" }, { id: "sonnet" }] }) });
+  const withM = launchCatalogOf(store, { manifestOf: () => ({ models: { models: [{ id: "opus" }, { id: "sonnet" }] } }) });
   assert.equal(buildSelectionV2(withM, { pluginId: "claude", modelId: "opus" }).ok, true);
   const bad = buildSelectionV2(withM, { pluginId: "claude", modelId: "nope" });
   assert.equal(bad.ok, false);
