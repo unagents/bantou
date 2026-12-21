@@ -5,3 +5,4 @@ export * from "./credentials.ts";
 export * from "./tar.ts";
 export * from "./acquire.ts";
 export * from "./install.ts";
+export * from "./cache.ts";
