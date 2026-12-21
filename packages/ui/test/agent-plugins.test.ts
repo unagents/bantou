@@ -9,8 +9,8 @@ import { createAgentPlugins } from "../composables/agentPlugins";
 const entry = (o: Partial<AgentPluginEntry> = {}): AgentPluginEntry => ({
   pluginId: "p1", enabled: true, source: { type: "https", url: "https://example.test/a/versions.json" }, pluginVersion: "1.0.0", contractVersion: "1",
   execution: { modes: ["worker"], startupTimeoutMs: 1000, settingsSchemaVersion: 1, settings: { n: 3, s: "x", b: false } }, state: "ready", lastError: null,
-  models: { models: [{ id: "m1", label: "M1" }, { id: "m2", label: "M2" }], defaultModelId: "m2" },
-  settingsSchema: { schemaVersion: 1, fields: [{ key: "n", type: "number", default: 1 }, { key: "s", type: "string", default: "" }, { key: "b", type: "boolean", default: false }, { key: "e", type: "enum", default: "a", values: ["a", "b"] }] },
+  models: [{ id: "m1", displayName: "M1" }, { id: "m2", displayName: "M2", default: true }],
+  settingsSchema: { n: { type: "number", default: 1 }, s: { type: "string", default: "" }, b: { type: "boolean", default: false }, e: { type: "string" } },
   lastCheckAt: null, updateError: null, ...o,
 });
 const cat = (...plugins: AgentPluginEntry[]): AgentPluginCatalog => ({ catalogId: "c", revision: 1, plugins });
@@ -133,12 +133,11 @@ describe("settings values", () => {
     const n: AgentPluginSettingField = { key: "n", type: "number", default: 1 };
     assert.deepEqual(parseSettingField(n, "5"), { value: 5 });
     assert.ok("error" in parseSettingField(n, "x"));
-    assert.ok("error" in parseSettingField(n, ""));
+    assert.deepEqual(parseSettingField(n, ""), { skip: true }); // required でなければ空は未設定
+    assert.ok("error" in parseSettingField({ ...n, required: true }, ""));
     assert.deepEqual(parseSettingField({ key: "b", type: "boolean", default: false }, true), { value: true });
     assert.deepEqual(parseSettingField({ key: "s", type: "string", default: "" }, "b"), { value: "b" });
-    const e = { key: "e", type: "enum", default: "a", values: ["a", "b"] } satisfies AgentPluginSettingField;
-    assert.deepEqual(parseSettingField(e, "b"), { value: "b" });
-    assert.ok("error" in parseSettingField(e, "c"));
+    assert.deepEqual(parseSettingField({ key: "e", type: "string" }, ""), { skip: true });
   });
   test("a field absent from the current settings starts at its default", () => {
     assert.equal(settingDraft({ key: "n", type: "number", default: 7 }, {}), "7");

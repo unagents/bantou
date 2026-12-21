@@ -2,6 +2,7 @@ import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { toKurocoSource, toKurocoTarget } from "../src/kuroco-port.ts";
 import { fakeKuroco, pack, sha, SRC, TARGET, type Reg } from "./fake-kuroco.ts";
 import { openPluginCatalogStore } from "../src/plugin-catalog-store.ts";
 import { createPluginCatalogAdmin } from "../src/plugin-catalog-admin.ts";
@@ -35,17 +36,17 @@ describe("Center の版の採用と準備", () => {
     assert.equal(c.revision, 1);
     const p = c.plugins[0]!;
     assert.equal(p.pluginVersion, "1.2.0");
-    assert.deepEqual(p.artifacts, [{ target: TARGET, artifactId: "bantou-demo-1.2.0.tgz", sha256: sha(b2) }]);
+    assert.deepEqual(p.artifacts, [{ target: TARGET, artifactId: "demo-1.2.0", sha256: sha(b2) }]);
     assert.deepEqual(p.execution, { modes: ["interactive", "worker"], startupTimeoutMs: 30000, settingsSchemaVersion: 1, settings: { effort: "mid", verbose: false } });
     const e = t.admin.list().plugins[0]!;
     assert.equal(e.state, "ready");
     assert.equal(e.lastError, null);
-    assert.deepEqual(e.models, { models: [{ id: "m1", label: "Model One" }, { id: "m2", label: "Model Two" }], defaultModelId: "m2" });
-    assert.equal(e.settingsSchema!.fields[0]!.key, "effort");
+    assert.deepEqual(e.models, [{ id: "m1", displayName: "Model One" }, { id: "m2", displayName: "Model Two", default: true }]);
+    assert.deepEqual(e.settingsSchema, { effort: { type: "string", default: "mid" }, verbose: { type: "boolean", default: false } });
     assert.ok(t.dist.status({ pluginId: "demo", pluginVersion: "1.2.0" })?.state === "ready");
     // GraphQL の一覧にも出る
     const g = (queryResolvers as any).agentPluginCatalog(null, {}, { services: { pluginCatalog: t.admin } } as unknown as GraphqlContext);
-    assert.equal(g.plugins[0].models.defaultModelId, "m2");
+    assert.equal(g.plugins[0].models.find((m: any) => m.default).id, "m2");
   });
 
   it("検証に落ちる版しか無い時は失敗（理由つき）で、カタログは変わらない（採用待ちのまま）", async () => {
@@ -66,16 +67,43 @@ describe("Center の版の採用と準備", () => {
     assert.equal(t.store.snapshot().plugins[0]!.pluginVersion, "1.0.0");
   });
 
-  it("Center は manifest を読まず、Kuroco には source・版・対象・期待ダイジェスト・pluginId だけを渡す（秘密値・資格は渡さない）", async () => {
+  it("Center は manifest を読まず、Kuroco には source（{ versionListUrl }）・版・対象（{ os, cpu, libc? }）・期待ダイジェストだけを渡す（秘密値・資格は渡さない）", async () => {
     const reg: Reg = { "1.0.0": { bytes: pack("1.0.0") } };
     const k = fakeKuroco(reg);
     const d = dir();
     const dist = createCenterPluginDistribution({ kuroco: k, target: TARGET });
     const p = await dist.adopt({ pluginId: "demo", source: SRC as never });
     await dist.prepare(p);
-    for (const c of k.log.prepare) assert.deepEqual(c.keys.filter((x) => x !== "expectedDigest"), ["pluginId", "source", "target", "version"]);
+    for (const c of k.log.prepare) assert.deepEqual(c.keys.filter((x) => x !== "expectedDigest"), ["source", "target", "version"]);
     assert.equal(k.log.prepare.at(-1)!.expectedDigest, sha(reg["1.0.0"]!.bytes));
     assert.ok(d);
+    assert.deepEqual(k.log.prepare[0]!.source, { versionListUrl: SRC.url });
+    assert.deepEqual(k.log.prepare[0]!.target, { os: "linux", cpu: "x64", libc: "glibc" });
+  });
+
+  it("口の変換: source・対象 ID を Kuroco の形へ（Bantou 側の表現は変えない）", () => {
+    assert.deepEqual(toKurocoSource({ type: "https", url: "https://a.test/v.json" }), { versionListUrl: "https://a.test/v.json" });
+    assert.deepEqual(toKurocoTarget("linux-arm64-musl"), { os: "linux", cpu: "arm64", libc: "musl" });
+    assert.deepEqual(toKurocoTarget("linux-x64-gnu"), { os: "linux", cpu: "x64", libc: "glibc" });
+    assert.deepEqual(toKurocoTarget("darwin-arm64"), { os: "darwin", cpu: "arm64" });
+    assert.throws(() => toKurocoTarget("linux-ia32-gnu"), /扱えない/);
+    assert.throws(() => toKurocoTarget("plan9-x64"), /不正/);
+    assert.throws(() => toKurocoTarget("linux-x64"), /不正/);
+  });
+
+  it("1 つのアーカイブの plugins[] から Bantou 側で pluginId を選ぶ", async () => {
+    const t = mk({ "1.0.0": { bytes: pack("1.0.0", { plugins: ["demo", "other"] }) } });
+    await t.admin.add({ pluginId: "other", source: SRC });
+    await settle(t.admin);
+    assert.equal(t.store.snapshot().plugins[0]!.pluginId, "other");
+    assert.equal(t.dist.infoOf({ pluginId: "other", pluginVersion: "1.0.0" })!.pluginId, "other");
+  });
+
+  it("既定モデルが無い・モデルが 0 件でも info は通る（Kuroco の型では省略可）", async () => {
+    const t = mk({ "1.0.0": { bytes: pack("1.0.0", { models: [] }) } });
+    await t.admin.add({ pluginId: "demo", source: SRC });
+    await settle(t.admin);
+    assert.deepEqual(t.admin.list().plugins[0]!.models, []);
   });
 
   it("公式の宣言の初回登録の後に準備が走る（bootstrap の prepare に配線）", async () => {

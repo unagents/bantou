@@ -1,41 +1,48 @@
-// 【仮定】pluginId つきの PrepareRequest・InspectedSource・PluginInfo の形は Kuroco 仕様 §2 に無い／仮定（kuroco-port.ts 参照）。確定時に直す。
-// Kuroco の口（KurocoPort）の偽の実装。Kuroco の受入前の test 用。
+// Kuroco の口（KurocoPort）の偽の実装。Kuroco の暫定の型（kuroco-port.ts）に合わせる。Kuroco の受入前の test 用。
 // 配布物は「版 → { bytes, bad }」。bytes は pack() が作る JSON の Buffer（info の元）。bad は検証に落ちる版。
 import { createHash } from "node:crypto";
-import { KurocoError, type KurocoPort, type PluginInfo } from "../src/kuroco-port.ts";
+import { KurocoError, toKurocoTarget, type KurocoPort, type PluginInfo, type SettingDef } from "../src/kuroco-port.ts";
 
 export const TARGET = "linux-x64-gnu";
-export type PackOpt = { targets?: string[]; fields?: unknown[]; schemaVersion?: number; pluginId?: string };
+export type PackOpt = { targets?: string[]; settings?: Record<string, SettingDef>; contractVersion?: number; pluginId?: string; plugins?: string[]; models?: PluginInfo["models"]; modes?: string[] };
 export const pack = (version: string, po: PackOpt = {}): Buffer => Buffer.from(JSON.stringify({ version, ...po }));
 export const sha = (b: Buffer): string => createHash("sha256").update(b).digest("hex");
 export type Reg = Record<string, { bytes: Buffer; bad?: boolean }>;
 export const SRC = { type: "https", url: "https://example.test/demo/versions.json" } as const;
 
-export function fakeKuroco(vs: Reg, down = { v: false }, log: { inspect: number; prepare: Array<{ version: string; expectedDigest?: string; keys: string[] }> } = { inspect: 0, prepare: [] }): KurocoPort & { log: typeof log } {
+export const DEFAULT_SETTINGS: Record<string, SettingDef> = { effort: { type: "string", default: "mid" }, verbose: { type: "boolean", default: false } };
+
+export function fakeKuroco(vs: Reg, down = { v: false }, log: { inspect: number; prepare: Array<{ version: string; expectedDigest?: string; keys: string[]; source: unknown; target: unknown }> } = { inspect: 0, prepare: [] }): KurocoPort & { log: typeof log } {
+  const po = (v: string): PackOpt => JSON.parse(vs[v]!.bytes.toString()) as PackOpt;
+  const infoOf = (version: string, id: string, o: PackOpt): PluginInfo => ({
+    pluginId: id, version, contractVersion: o.contractVersion ?? 1,
+    capabilities: { modes: (o.modes ?? ["interactive", "worker"]).map((m) => ({ id: m, send: true })), resume: false },
+    targets: (o.targets ?? [TARGET]).map(toKurocoTarget),
+    models: o.models ?? [{ id: "m1", displayName: "Model One" }, { id: "m2", displayName: "Model Two", default: true }],
+    settings: o.settings ?? DEFAULT_SETTINGS,
+  });
   return {
     log,
-    async inspectSource() {
+    async inspectSource(source) {
       if (down.v) throw new KurocoError("network", "offline");
       log.inspect++;
-      return { versions: Object.keys(vs).map((version) => ({ pluginId: "demo", version })) };
+      if (!source.versionListUrl) throw new KurocoError("bad-source", "versionListUrl が無い");
+      return Object.keys(vs).flatMap((version) => {
+        const o = po(version);
+        return (o.targets ?? [TARGET]).map((t) => ({ version, target: toKurocoTarget(t), sha256: sha(vs[version]!.bytes), pluginIds: o.plugins ?? [o.pluginId ?? "demo"] }));
+      });
     },
     async preparePlugin(req) {
-      log.prepare.push({ version: req.version, ...(req.expectedDigest ? { expectedDigest: req.expectedDigest } : {}), keys: Object.keys(req).sort() });
+      log.prepare.push({ version: req.version, ...(req.expectedDigest ? { expectedDigest: req.expectedDigest } : {}), keys: Object.keys(req).sort(), source: req.source, target: req.target });
       if (down.v) throw new KurocoError("network", "offline");
       const x = vs[req.version];
       if (!x) throw new KurocoError("not-found", `版 ${req.version} が無い`);
       if (x.bad) throw new KurocoError("integrity", "ダイジェストが合わない");
-      const po = JSON.parse(x.bytes.toString()) as PackOpt;
+      const o = po(req.version);
       if (req.expectedDigest && req.expectedDigest !== sha(x.bytes)) throw new KurocoError("integrity", "期待のダイジェストと違う");
-      const info: PluginInfo = {
-        pluginId: po.pluginId ?? "demo", version: req.version, contractVersion: "1.0.0",
-        artifacts: (po.targets ?? [TARGET]).map((target) => ({ target, artifactId: `bantou-demo-${req.version}.tgz`, sha256: sha(x.bytes) })),
-        capabilities: { interactive: true, worker: true, resume: false, interrupt: false, approval: false, usage: false },
-        models: { models: [{ id: "m1", label: "Model One" }, { id: "m2", label: "Model Two" }], defaultModelId: "m2" },
-        settings: { schemaVersion: (po.schemaVersion ?? 1) as 1, fields: (po.fields ?? [{ key: "effort", type: "enum", default: "mid", values: ["low", "mid", "high"] }, { key: "verbose", type: "boolean", default: false }]) as never },
-      };
-      return { info, ref: { ref: `${info.pluginId}@${req.version}` } };
+      const ids = o.plugins ?? [o.pluginId ?? "demo"];
+      return { info: { source: req.source, version: req.version, target: req.target, sha256: sha(x.bytes), plugins: ids.map((id) => infoOf(req.version, id, o)) }, ref: { ref: `${req.version}` } };
     },
-    listModels() { return { models: [], defaultModelId: "" }; },
+    listModels(_ref, pluginId) { return infoOf("0.0.0", pluginId, {}).models; },
   };
 }

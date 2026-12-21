@@ -29,9 +29,11 @@ export interface AgentPluginEntry {
   /** Why a newer version was not adopted (the current one is kept). null if none. */
   updateError: string | null;
 }
-export interface AgentPluginModels { models: { id: string; label: string }[]; defaultModelId: string }
-export interface AgentPluginSettingField { key: string; type: "string" | "number" | "boolean" | "enum"; default: string | number | boolean; values?: string[] }
-export interface AgentPluginSettingsSchema { schemaVersion: number; fields: AgentPluginSettingField[] }
+/** Kuroco's ModelInfo (provisional contract): `default` may be absent on every model, and the list may be empty. */
+export type AgentPluginModels = { id: string; displayName: string; default?: boolean }[];
+/** Kuroco's settings: key -> definition (no enum, `default` optional, `required` optional). */
+export type AgentPluginSettingsSchema = Record<string, { type: "string" | "number" | "boolean"; default?: string | number | boolean; required?: boolean }>;
+export type AgentPluginSettingField = { key: string } & AgentPluginSettingsSchema[string];
 export interface AgentPluginCatalog {
   catalogId: string;
   revision: number;

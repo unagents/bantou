@@ -233,7 +233,7 @@ describe("管理者の操作は現行に対して変える部分だけを当て�
   it("検知の採用の後に setExecution が古い版を書き戻さず、execution だけ変える", async () => {
     const d = tmp();
     const store = openPluginCatalogStore({ file: join(d, "c.json") });
-    const admin = createPluginCatalogAdmin({ store, distribution: { ensure() {}, status: () => undefined as never, infoOf: () => ({ capabilities: { worker: true, interactive: true }, settings: { fields: [{ key: "level", type: "string" }] } }) as never } });
+    const admin = createPluginCatalogAdmin({ store, distribution: { ensure() {}, status: () => undefined as never, infoOf: () => ({ capabilities: { modes: [{ id: "worker", send: true }, { id: "interactive", send: true }], resume: false }, settings: { level: { type: "string" } } }) as never } });
     const t = { store, admin, done: () => rmSync(d, { recursive: true }) };
     try {
       await t.store.mutate([{ op: "upsert", plugin: plugin("zeta") }]);
@@ -247,7 +247,7 @@ describe("管理者の操作は現行に対して変える部分だけを当て�
   it("版が変わっていて新しい版の設定スキーマに合わなければ理由つきで断る", async () => {
     const d = tmp();
     const store = openPluginCatalogStore({ file: join(d, "c.json") });
-    const infoOf = (p: { pluginVersion: string }) => ({ capabilities: { worker: true, interactive: true }, settings: { fields: p.pluginVersion === "2.0.0" ? [] : [{ key: "level", type: "string" }] } }) as never;
+    const infoOf = (p: { pluginVersion: string }) => ({ capabilities: { modes: [{ id: "worker", send: true }, { id: "interactive", send: true }], resume: false }, settings: p.pluginVersion === "2.0.0" ? {} : { level: { type: "string" } } }) as never;
     const admin = createPluginCatalogAdmin({ store, distribution: { ensure() {}, status: () => undefined as never, infoOf } });
     try {
       await store.mutate([{ op: "upsert", plugin: plugin("zeta") }]);

@@ -25,9 +25,11 @@ export interface AgentPluginEntry {
   /** Why a newer version was not adopted (the current one is kept). */
   updateError: string | null;
 }
-export interface AgentPluginModels { models: { id: string; label: string }[]; defaultModelId: string }
-export interface AgentPluginSettingField { key: string; type: "string" | "number" | "boolean" | "enum"; default: string | number | boolean; values?: string[] }
-export interface AgentPluginSettingsSchema { schemaVersion: number; fields: AgentPluginSettingField[] }
+/** Kuroco's ModelInfo (provisional contract): `default` may be absent on every model, and the list may be empty. */
+export type AgentPluginModels = { id: string; displayName: string; default?: boolean }[];
+/** Kuroco's settings: key -> definition (no enum, `default` optional, `required` optional). */
+export type AgentPluginSettingsSchema = Record<string, { type: "string" | "number" | "boolean"; default?: string | number | boolean; required?: boolean }>;
+export type AgentPluginSettingField = { key: string } & AgentPluginSettingsSchema[string];
 export interface AgentPluginCatalog { catalogId: string; revision: number; plugins: AgentPluginEntry[] }
 
 export interface SourceForm { url: string }
@@ -61,30 +63,33 @@ export const errorText = (e: unknown): string => (e instanceof Error ? e.message
 export function settingFields(e: Pick<AgentPluginEntry, "settingsSchema" | "execution">): { fields: AgentPluginSettingField[] } | { reason: string } {
   if (!e.settingsSchema) return { reason: "manifest を読めないため、実行設定は編集できません" };
   if (!e.execution) return { reason: "実行設定が未採用のため編集できません" };
-  return { fields: e.settingsSchema.fields };
+  return { fields: Object.entries(e.settingsSchema).map(([key, d]) => ({ key, ...d })) };
 }
 
 /** The starting draft of a field: the current value, else the schema default (numbers as text for the input). */
 export function settingDraft(f: AgentPluginSettingField, current: Record<string, string | number | boolean> | undefined): string | boolean {
-  const v = current && Object.hasOwn(current, f.key) ? current[f.key]! : f.default;
+  const v = current && Object.hasOwn(current, f.key) ? current[f.key] : f.default;
+  if (v === undefined) return f.type === "boolean" ? false : "";
   return typeof v === "number" ? String(v) : typeof v === "boolean" ? v : String(v);
 }
 
 /** A settings value typed by the manifest's field (not by the current value). */
-export function parseSettingField(f: AgentPluginSettingField, input: string | boolean): { value: string | number | boolean } | { error: string } {
+export function parseSettingField(f: AgentPluginSettingField, input: string | boolean): { value: string | number | boolean } | { skip: true } | { error: string } {
   if (f.type === "boolean") return { value: input === true || input === "true" };
+  const blank = String(input).trim() === "";
   if (f.type === "number") {
+    if (blank) return f.required ? { error: "数値を入れてください" } : { skip: true };
     const n = Number(String(input).trim());
-    return String(input).trim() === "" || !Number.isFinite(n) ? { error: "数値を入れてください" } : { value: n };
+    return !Number.isFinite(n) ? { error: "数値を入れてください" } : { value: n };
   }
-  if (f.type === "enum") return f.values?.includes(String(input)) ? { value: String(input) } : { error: `次のどれかを選んでください: ${(f.values ?? []).join(", ")}` };
+  if (blank && f.default === undefined && !f.required) return { skip: true };
   return { value: String(input) };
 }
 
 /** The models line of a row: the manifest's models with the default marked; null before adoption. */
 export function modelsLabel(m: AgentPluginModels | null): string | null {
-  if (!m) return null;
-  return m.models.map((x) => (x.id === m.defaultModelId ? `${x.label}（既定）` : x.label)).join(", ");
+  if (!m || !m.length) return null;
+  return m.map((x) => (x.default ? `${x.displayName}（既定）` : x.displayName)).join(", ");
 }
 
 /** When a newer version was last looked for (local time, minute precision); null: never. */

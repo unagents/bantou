@@ -1,6 +1,7 @@
 // エージェントプラグイン管理（external-plugin-catalog §2.2・§3）。カタログの store の前に立ち、入力を共通契約で検証する。
 // 追加は「準備中」として受け、版を決めて採用する関数（別の作業）を注入できる。採用できるまでカタログ（revision）には入れない。
-import { canonicalJson, normalizeSource, pluginId as checkPluginId, validateExecution, executionSettingsProblems, type CatalogPlugin, type PluginManifestV1, type PluginSource } from "@agent-hand/bantou-agent-bridge/contract";
+import { canonicalJson, normalizeSource, pluginId as checkPluginId, validateExecution, type CatalogPlugin, type PluginSource } from "@agent-hand/bantou-agent-bridge/contract";
+import { executionProblems, type PluginInfo } from "./kuroco-port.ts";
 import { PluginCatalogError, type PluginCatalogStore } from "./plugin-catalog-store.ts";
 import { readFileSync } from "node:fs";
 import { atomicWriteSync } from "./atomic-file.ts";
@@ -20,10 +21,10 @@ export interface PluginEntryView {
   execution: CatalogPlugin["execution"] | null;
   state: "ready" | "preparing" | "not-installed" | "failed";
   lastError: string | null;
-  /** 採用した版の manifest のモデル（正本は配布版の manifest）。採用前・manifest が読めない間は null。 */
-  models: PluginManifestV1["models"] | null;
-  /** 採用した版の manifest の設定スキーマ。 */
-  settingsSchema: PluginManifestV1["settings"] | null;
+  /** 採用した版のモデル（Kuroco の PluginInfo.models: id・displayName・default?）。採用前・info が無い間は null。 */
+  models: PluginInfo["models"] | null;
+  /** 採用した版の設定（Kuroco の PluginInfo.settings: key → { type, default?, required? }）。 */
+  settingsSchema: PluginInfo["settings"] | null;
   /** 新しい版の検知の最後の時刻（epoch ms）。検知していない・採用前は null。 */
   lastCheckAt: number | null;
   /** 新しい版を採用できず現行を維持している理由（検知の失敗）。成功・未検知は null。 */
@@ -208,7 +209,7 @@ export function createPluginCatalogAdmin(o: {
         if (c.pluginVersion !== read.pluginVersion) { // 読んでいる間に新しい版が採用された: 新しい版の設定スキーマで検証し直す
           const m = o.distribution?.infoOf(c);
           if (!m) throw new PluginCatalogError(`版が ${read.pluginVersion} から ${c.pluginVersion} に変わったが、新しい版の manifest が読めず設定を検証できない`);
-          const probs = executionSettingsProblems(v.value, m);
+          const probs = executionProblems(v.value, m);
           if (probs.length) throw new PluginCatalogError(`版が ${read.pluginVersion} から ${c.pluginVersion} に変わり、新しい版の設定に合わない: ${probs.join("; ")}`);
         }
         return [{ op: "upsert", plugin: { ...c, execution: v.value } }];

@@ -84,22 +84,23 @@ describe("新しい安定版の定期の検知と採用", () => {
     const t = await setup(reg);
     const p = t.store.snapshot().plugins[0]!;
     await t.store.mutate([{ op: "upsert", plugin: { ...p, execution: { ...p.execution, startupTimeoutMs: 45000, settings: { effort: "high", verbose: true } } } }]);
-    reg["1.1.0"] = { bytes: pack("1.1.0", { fields: [
-      { key: "effort", type: "enum", default: "low", values: ["low", "high"] },
-      { key: "verbose", type: "number", default: 3 },
-      { key: "fresh", type: "string", default: "x" },
-    ] }) };
+    reg["1.1.0"] = { bytes: pack("1.1.0", { settings: {
+      effort: { type: "number", default: 7 },
+      verbose: { type: "number", default: 3 },
+      fresh: { type: "string", default: "x" },
+      bare: { type: "string" },
+    } }) };
     t.fire(); await t.up.idle();
     const e = t.store.snapshot().plugins[0]!.execution;
-    assert.deepEqual(e.settings, { effort: "high", verbose: 3, fresh: "x" });
+    assert.deepEqual(e.settings, { effort: 7, verbose: 3, fresh: "x" }); // 既定の無いキー（bare）は欠けたまま
     assert.equal(e.startupTimeoutMs, 45000);
     t.up.close();
   });
 
-  it("未対応の設定スキーマの版は採用しない（現行維持と理由）", async () => {
+  it("未対応の契約の版は採用しない（現行維持と理由）", async () => {
     const reg: Reg = { "1.0.0": { bytes: pack("1.0.0") } };
     const t = await setup(reg);
-    reg["1.1.0"] = { bytes: pack("1.1.0", { schemaVersion: 2 }) };
+    reg["1.1.0"] = { bytes: pack("1.1.0", { contractVersion: 2 }) };
     t.fire(); await t.up.idle();
     assert.equal(t.store.snapshot().revision, 1);
     assert.equal(t.store.snapshot().plugins[0]!.pluginVersion, "1.0.0");
@@ -107,27 +108,18 @@ describe("新しい安定版の定期の検知と採用", () => {
     t.up.close();
   });
 
-  it("Center の対象が無い版も採用でき、状態に理由が出る（requireTarget を要求しない）", async () => {
+  it("Center の対象が無い版は採用しない（Kuroco は対象ごとに準備する。現行維持と理由）", async () => {
     const reg: Reg = { "1.0.0": { bytes: pack("1.0.0") } };
     const t = await setup(reg);
     reg["1.1.0"] = { bytes: pack("1.1.0", { targets: ["darwin-arm64"] }) };
     t.fire(); await t.up.idle();
-    await new Promise((r) => setTimeout(r, 100));
-    const p = t.store.snapshot().plugins[0]!;
-    assert.equal(p.pluginVersion, "1.1.0");
-    assert.deepEqual(p.artifacts.map((a) => a.target), ["darwin-arm64"]);
-    const e = t.admin.list().plugins[0]!;
-    assert.equal(e.state, "failed");
-    assert.match(e.lastError!, /この host の対象/);
+    assert.equal(t.store.snapshot().plugins[0]!.pluginVersion, "1.0.0");
     t.up.close();
   });
 
-  it("最初から Center の対象が無い版も追加で採用できる", async () => {
-    const d = dir();
+  it("最初から Center の対象が無い配布は採用できない", async () => {
     const dist = createCenterPluginDistribution({ kuroco: fakeKuroco({ "1.0.0": { bytes: pack("1.0.0", { targets: ["darwin-arm64"] }) } }), target: TARGET });
-    const p = await dist.adopt({ pluginId: "demo", source: SRC as never });
-    assert.equal(p.pluginVersion, "1.0.0");
-    await assert.rejects(dist.prepare(p), /この host の対象/);
+    await assert.rejects(dist.adopt({ pluginId: "demo", source: SRC as never }), /採用できる安定版が無い/);
   });
 
   it("起動は待たせない: 開始の呼び出しは検知を同期で走らせない", async () => {
