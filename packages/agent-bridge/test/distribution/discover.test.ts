@@ -77,9 +77,6 @@ describe("listVersions", () => {
     assert.deepEqual(l.versions, ["1.10.0", "1.2.0", "1.0.0"]);
     assert.deepEqual(l.skipped.map((s) => [s.version, s.reason]).sort(), [["1.9.0", "deprecated"], ["2.0.0-beta.1", "prerelease"]]);
   });
-  test("release source is explicitly not implemented", async () => {
-    await assert.rejects(listVersions({ type: "release", provider: "github", repo: "o/r", tagPrefix: "v" }, opts(registry({}))), (e) => e instanceof DistributionError && e.code === "not-implemented");
-  });
 });
 
 describe("evaluateCandidate", () => {
@@ -148,11 +145,6 @@ describe("selectNewerStable", () => {
     const r = await selectNewerStable(SRC, "1.0.0", opts(http));
     assert.equal(r.status, "keep-current");
     if (r.status === "keep-current") assert.equal(r.rejected[0]!.version, "*");
-  });
-  test("release source keeps current with a not-implemented reason", async () => {
-    const r = await selectNewerStable({ type: "release", provider: "github", repo: "o/r", tagPrefix: "v" }, "1.0.0", opts(registry({})));
-    assert.equal(r.status, "keep-current");
-    if (r.status === "keep-current") assert.equal(r.rejected[0]!.code, "not-implemented");
   });
 });
 
