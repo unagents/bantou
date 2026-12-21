@@ -100,6 +100,25 @@ describe("evaluateCandidate", () => {
   });
 });
 
+describe("SemVer comparison beyond 2^53", () => {
+  test("listVersions orders and selectNewerStable separates versions Number cannot tell apart", async () => {
+    const a = "1.0.9007199254740992", b = "1.0.9007199254740993";
+    const http = registry({ [a]: { bytes: pack(a) }, [b]: { bytes: pack(b) } });
+    assert.deepEqual((await listVersions(SRC, opts(http))).versions, [b, a]);
+    const r = await selectNewerStable(SRC, a, opts(http));
+    assert.equal(r.status, "found");
+    if (r.status === "found") assert.equal(r.version, b);
+    assert.equal((await selectNewerStable(SRC, b, opts(http))).status, "up-to-date");
+  });
+});
+
+describe("tmpRoot is required", () => {
+  test("evaluateCandidate without tmpRoot is a source-invalid error", async () => {
+    const http = registry({ "1.1.0": { bytes: pack("1.1.0") } });
+    await assert.rejects(evaluateCandidate(SRC, "1.1.0", { http, credentials: noCredentials } as never), (e: { code?: string }) => e.code === "source-invalid");
+  });
+});
+
 describe("selectNewerStable", () => {
   test("picks the newest stable version above current, skipping prerelease", async () => {
     const http = registry({ "1.0.0": { bytes: pack("1.0.0") }, "1.1.0": { bytes: pack("1.1.0") }, "1.2.0": { bytes: pack("1.2.0") }, "1.3.0-rc.1": { bytes: pack("1.3.0-rc.1") } });
@@ -168,6 +187,10 @@ describe("hostTarget", () => {
   });
   test("cannot decide: error, not a musl guess", () => {
     assert.throws(() => hostTarget({ platform: "linux", arch: "x64", report: undefined, listDir: none }), /cannot determine the libc/);
+  });
+  test("non-linux with an unknown arch is an error", () => {
+    assert.throws(() => hostTarget({ platform: "darwin", arch: "x64-rc1" }), (e: { code?: string }) => e.code === "source-invalid");
+    assert.throws(() => hostTarget({ platform: "win32", arch: "x64-rc1" }), (e: { code?: string }) => e.code === "source-invalid");
   });
   test("real host returns a valid id", () => { assert.match(hostTarget(), /^[a-z0-9]+-[a-z0-9]+(-(gnu|musl))?$/); });
 });
