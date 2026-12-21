@@ -460,7 +460,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
       if (isConversationSession(name)) {
         if (!conversationRunning(name)) return { queued: false, reason: "not-running" };
         const ok = await sessions.conversationSend?.(name, text).catch(() => false);
-        return ok === true ? { queued: true } : { queued: false, reason: "conversation-send-failed" };
+        return ok === true ? { queued: true, delivered: Promise.resolve(true), recheck: async () => true } : { queued: false, reason: "conversation-send-failed" };
       }
       const pre = await sessions.beforeSend(name);
       if (!pre.ok) return { queued: false, reason: pre.reason };
