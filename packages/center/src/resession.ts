@@ -716,6 +716,9 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
 
     async prepareWake(session, handoff) {
       // 会話の session の区切り（divider reason=wake）は、起こす起動（sessions の Proxy の start）が hub に 1 つ入れる
+      log(`スリープの起床の引継ぎを取り出す: session=${session} id=${handoff.id} stored=${handoff.stored}`);
+      const run = await buildStartup(session, handoff, "wake");
+      // 区切りは、起動の指示が出来て起こすと決まってから積む（断る筋で元の session の端末に残さない）
       if (!isConv(session)) {
         try {
           deps.core.push(session, Buffer.from(WAKE_DIVIDER));
@@ -723,8 +726,7 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
           log(`起床の区切りを積めない（続行）: session=${session} ${(e as Error).message}`);
         }
       }
-      log(`スリープの起床の引継ぎを取り出す: session=${session} id=${handoff.id} stored=${handoff.stored}`);
-      return buildStartup(session, handoff, "wake");
+      return run;
     },
 
     async request(session, handoff) {

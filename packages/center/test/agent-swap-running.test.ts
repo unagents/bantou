@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, readFileSync, existsSync } from "node:fs";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -238,21 +238,40 @@ test("AP-SWAP7 成功の筋: 止める前（未読を引き取る時）の file 
   });
 });
 
-test("AP-SWAP7 2 回目の persist が失敗したら断り、記録が元に戻る", async () => {
-  const r = await rig({
-    onWake: async (d) => {
-      // 保存先を file でなくす（rename できない）
-      await rm(join(d, "sessions.json"), { force: true });
-      await mkdir(join(d, "sessions.json"));
-    },
-  });
+test("AP-SWAP8 引継ぎを取り出す前（wakeStartup の時）の file に waking:true が在り、その file から restore すると同じ引継ぎで起こし直す", async () => {
+  let atWake: Record<string, string> = {};
+  const r = await rig({ onWake: async (d) => { atWake = await readBoth(d); } });
   await withCodexPath(r.dir, async () => {
     await r.mgr.restore();
     await until(() => r.mgr.list().find((x) => x.name === "pm1")?.state === "connected");
-    await assert.rejects(r.mgr.setAgent("pm1", "a-cx", ack), /状態ファイルに保存できない/);
-    const li = r.mgr.list().find((x) => x.name === "pm1")!;
-    assert.notEqual(li.agent, "codex", "元の claude のまま");
-    assert.equal(r.kept.length, 0, "止めていないので預かりを引き取らない");
-    assert.equal(li.state, "connected", "動き続ける");
+    await r.mgr.setAgent("pm1", "a-cx", ack);
+  });
+  const rec = Object.values(atWake).flatMap((t) => JSON.parse(t) as SavedSession[]).find((x) => x.name === "pm1")!;
+  assert.equal(rec.agentId, "a-cx");
+  assert.equal(rec.waking, true, "引継ぎを取り出す前の最初の保存に waking が在る");
+  assert.ok(rec.sleepHandoff);
+  assert.equal(rec.sleeping, undefined);
+  wakeCalls.length = 0;
+  const r2 = await rig({ seed: atWake, codexStart: false });
+  await withCodexPath(r2.dir, async () => {
+    await r2.mgr.restore();
+    await until(() => r2.logs.some((l) => l.includes("同じ引継ぎで起こし直す: pm1")));
+    await until(() => wakeCalls.includes("fb-1"));
+  });
+});
+
+test("AP-SWAP8 wakeStartup が投げて断った時は、記録が元に戻り（waking・新しい agent・引継ぎが file に残らない）、元のまま動き続ける", async () => {
+  const r = await rig({ wake: "throw" });
+  await withCodexPath(r.dir, async () => {
+    await r.mgr.restore();
+    await until(() => r.mgr.list().find((x) => x.name === "pm1")?.state === "connected");
+    await assert.rejects(r.mgr.setAgent("pm1", "a-cx", ack), /引継ぎの指示を作れないので替えない/);
+    const recs = Object.values(await readBoth(r.dir)).flatMap((t) => JSON.parse(t) as SavedSession[]);
+    const rec = recs.find((x) => x.name === "pm1")!;
+    assert.equal(rec.waking, undefined);
+    assert.equal(rec.agentId, undefined);
+    assert.equal(rec.sleepHandoff, undefined);
+    assert.equal(r.kept.length, 0);
+    assert.equal(r.mgr.list().find((x) => x.name === "pm1")!.state, "connected");
   });
 });

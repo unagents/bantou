@@ -3069,6 +3069,9 @@ export function createSessionManager(opts: {
         // 動いている session は今の会話の id を控えて resume する（会話は続く）
         const liveConversationId = running && !(kindChange && next.sleepHandoff) ? await awaitConversationId(name, rec.agent) : undefined;
         if (liveConversationId) next.conversationId = liveConversationId;
+        // 動いている session の種類替え: waking を最初の保存に載せる（引継ぎの取り出しの前に center が落ちても、restore が「渡る前に終わった」と見て同じ引継ぎで起こし直す）
+        const wakingSwap = running && kindChange && !!opts.fallbackHandoff && !!next.sleepHandoff;
+        if (wakingSwap) next.waking = true;
         replaceSaved(name, next);
         try {
           await persist();
@@ -3099,7 +3102,7 @@ export function createSessionManager(opts: {
           return { info: cur(), restarted: false, changed: true };
         }
         // 動いている session の種類替え: 引継ぎの指示は、断る筋（モデルの門・保存の失敗）を全部通った後に作る（断った時に端末へ区切りを積まない・引継ぎを取り出さない）
-        if (running && kindChange && opts.fallbackHandoff && next.sleepHandoff) {
+        if (wakingSwap && next.sleepHandoff) {
           const handoffRef = next.sleepHandoff;
           try {
             const made = await opts.wakeStartup!(name, handoffRef);
@@ -3116,15 +3119,6 @@ export function createSessionManager(opts: {
             replaceSaved(name, prev);
             await persist().catch((pe) => log(`入れ替えの取り消しを保存できない: ${name} ${(pe as Error).message}`));
             throw new Error(`引継ぎの指示を作れないので替えない: ${e instanceof Error ? e.message : String(e)}`);
-          }
-          next.waking = true;
-          // waking を file に載せる（この後 center が落ちても、restore が「引継ぎが渡る前に終わった」と見て同じ引継ぎで起こし直す）。保存できなければ戻して断る
-          try {
-            await persist();
-          } catch (e) {
-            replaceSaved(name, prev);
-            await persist().catch((pe) => log(`入れ替えの取り消しを保存できない: ${name} ${(pe as Error).message}`));
-            throw new Error(`状態ファイルに保存できない: ${(e as Error).message}`);
           }
         }
         // 動いている session: 止めて、新しい実行 file・置き場で元の会話を resume する
