@@ -226,7 +226,10 @@ describe("管理者の操作は現行に対して変える部分だけを当て�
     } finally { t.done(); }
   });
   it("検知の採用の後に setExecution が古い版を書き戻さず、execution だけ変える", async () => {
-    const t = setup();
+    const d = tmp();
+    const store = openPluginCatalogStore({ file: join(d, "c.json") });
+    const admin = createPluginCatalogAdmin({ store, distribution: { ensure() {}, status: () => undefined as never, manifestOf: () => ({ capabilities: { worker: true, interactive: true }, settings: { fields: [{ key: "level", type: "string" }] } }) as never } });
+    const t = { store, admin, done: () => rmSync(d, { recursive: true }) };
     try {
       await t.store.mutate([{ op: "upsert", plugin: plugin("zeta") }]);
       void t.store.mutate([{ op: "upsert", plugin: v2() }]);
@@ -245,6 +248,17 @@ describe("管理者の操作は現行に対して変える部分だけを当て�
       await store.mutate([{ op: "upsert", plugin: plugin("zeta") }]);
       void store.mutate([{ op: "upsert", plugin: v2() }]);
       await assert.rejects(admin.setExecution("zeta", exec({ level: "high" })), /新しい版の設定に合わない/);
+      assert.deepEqual(store.snapshot().plugins[0]!.execution.settings, {});
+    } finally { rmSync(d, { recursive: true }); }
+  });
+  it("版が変わっていて新しい版の manifest が読めなければ検証を飛ばさず理由つきで断る", async () => {
+    const d = tmp();
+    const store = openPluginCatalogStore({ file: join(d, "c.json") });
+    const admin = createPluginCatalogAdmin({ store, distribution: { ensure() {}, status: () => undefined as never, manifestOf: () => null } });
+    try {
+      await store.mutate([{ op: "upsert", plugin: plugin("zeta") }]);
+      void store.mutate([{ op: "upsert", plugin: v2() }]);
+      await assert.rejects(admin.setExecution("zeta", exec({ level: "high" })), /manifest.*読め/);
       assert.deepEqual(store.snapshot().plugins[0]!.execution.settings, {});
     } finally { rmSync(d, { recursive: true }); }
   });

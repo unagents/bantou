@@ -207,10 +207,9 @@ export function createPluginCatalogAdmin(o: {
         if (!c) throw new PluginCatalogError(`未登録の pluginId: ${pid}`);
         if (c.pluginVersion !== read.pluginVersion) { // 読んでいる間に新しい版が採用された: 新しい版の設定スキーマで検証し直す
           const m = o.distribution?.manifestOf(c);
-          if (m) {
-            const probs = executionSettingsProblems(v.value, m);
-            if (probs.length) throw new PluginCatalogError(`版が ${read.pluginVersion} から ${c.pluginVersion} に変わり、新しい版の設定に合わない: ${probs.join("; ")}`);
-          }
+          if (!m) throw new PluginCatalogError(`版が ${read.pluginVersion} から ${c.pluginVersion} に変わったが、新しい版の manifest が読めず設定を検証できない`);
+          const probs = executionSettingsProblems(v.value, m);
+          if (probs.length) throw new PluginCatalogError(`版が ${read.pluginVersion} から ${c.pluginVersion} に変わり、新しい版の設定に合わない: ${probs.join("; ")}`);
         }
         return [{ op: "upsert", plugin: { ...c, execution: v.value } }];
       });
