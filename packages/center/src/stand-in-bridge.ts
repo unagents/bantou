@@ -36,6 +36,11 @@ export interface StandInBridge {
   delivery: NoticeDelivery;
 }
 
+/** 眠り終えた時、預かりを理由に起こしてよいか。渡す道（会話の発言・端末の enqueueNotice）が無ければ起こさない（起こしても渡せず、眠れなくなる。眠ったまま預かり、起きた時に渡す）。 */
+export function wakeOnHeldPolicy(o: { conversation: boolean; terminalPath: boolean }): boolean {
+  return !o.conversation && o.terminalPath;
+}
+
 export function createStandInBridge(deps: {
   gate: Pick<SleepGate, "sync">  & { drop: (name: string, movedTo?: string) => Promise<void> };
   isStandIn: (name: string) => boolean;

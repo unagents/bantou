@@ -206,6 +206,8 @@ export interface RemoteControlSupervisor {
    * 知らせを会話へ入れる（部品の enqueueNotice。持たない部品・wrapper でない起動は queued: false）。state = 本体の作業状態（部品が読み手を最新にした後に読み直す）。
    * 端末へ書く時は pty wrapper の入力口を使う。投げない。
    */
+  /** 端末の道で知らせを会話へ入れる道が在るか（部品が enqueueNotice を持つか）。 */
+  hasNoticePath?(project: string): boolean;
   enqueueNotice(project: string, text: string, state: () => SessionActivity, o?: { route?: "queue" | "terminal"; nudge?: boolean; enterOnly?: boolean }): Promise<NoticeResult>;
   /** 知らせの配送が見る session の今の様子。 */
   noticeProbe(project: string): { running: boolean; conversationId?: string; afterAbort: boolean; firstTurnStarted: boolean; turnBegun?: boolean; busyStartup: boolean; ready: boolean; /** 利用者が Enter を送った時刻で、その後まだ turn が始まっていない物（無ければ 0 / 省略）。 */ enterPendingAt?: number; leftover?: boolean; /** 今の process の起動の時刻。 */ launchedAt?: number } | undefined;
@@ -928,6 +930,10 @@ export function createRemoteControlSupervisor(opts: {
       } catch {
         return undefined;
       }
+    },
+    hasNoticePath: (name) => {
+      const e = entries.get(name);
+      return !!(e && adapterOf(e.agent)?.enqueueNotice);
     },
     enqueueNotice: async (name, text, state, o) => {
       try {

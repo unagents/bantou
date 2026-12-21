@@ -72,7 +72,7 @@ import { createServerLink } from "./server-link.js";
 import { createUnreadHandoff, wireReadyHandoff } from "./unread-handoff.js";
 import { adoptAwakeSpools, adoptOrphanChild, createProcessStandInClient, spoolDrop, spoolMove, standInSpoolDir } from "./stand-in.js";
 import { createSleepGate, sleepMessageText } from "./sleep-gate.js";
-import { createStandInBridge } from "./stand-in-bridge.js";
+import { createStandInBridge, wakeOnHeldPolicy } from "./stand-in-bridge.js";
 import { createNoticeStore } from "./notice-store.js";
 import { createResessioner } from "./resession.js";
 import { createRestartChecker } from "./restart-check.js";
@@ -473,7 +473,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     },
     // 発言で渡した物は、会話の記録に載った物として扱う（端末の記録は無い）
     wake: (name) => sessions.wake(name),
-    wakeOnHeld: (name) => !isConversationSession(name),
+    wakeOnHeld: (name) => wakeOnHeldPolicy({ conversation: isConversationSession(name), terminalPath: supervisor.hasNoticePath?.(name) !== false }),
     store: createNoticeStore(join(stateDir, "pending-notices"), log),
     keepUnknown: () => sessions.recordsProblem() !== null,
     sessionNames: () => {
