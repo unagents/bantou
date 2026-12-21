@@ -196,12 +196,14 @@ export type CatalogResponse = MessageBase & {
     | {
         kind: "delta";
         catalogId: string;
+        /** The schema version of the catalog body (Center's CatalogV1 `schemaVersion`, now 1). Required. */
+        schemaVersion: number;
         /** The revision the delta applies on (the server's applied one). `revision` is the one after it, greater than fromRevision. */
         fromRevision: number;
         revision: number;
         changes: CatalogChange[];
       }
-    | { kind: "snapshot"; catalogId: string; revision: number; plugins: CatalogEntryShell[] }
+    | { kind: "snapshot"; catalogId: string; schemaVersion: number; revision: number; plugins: CatalogEntryShell[] }
   );
 
 /** 2.6.0: where the plugin is distributed from: `{ type: "https", url }`, the HTTPS URL of a version list (the one acquisition contract; the same one form as Center's source, provisional until Kuroco's contract is fixed). No other kind, no credential in the URL. The server hands it to the runtime of the host (Kuroco) and does not fetch it itself. */

@@ -3,6 +3,7 @@
   "callType": "reply",
   "order": "catalog-response",
   "catalogId": "cat-1",
+  "schemaVersion": 1,
   "requestId": "q2",
   "kind": "delta",
   "fromRevision": 4,

@@ -516,8 +516,8 @@ test("2.6.0: 応答 catalog-response（変更なし / 連続した差分 / 完�
   const r = { ...P, callType: "reply", order: "catalog-response", requestId: "q1", catalogId: "cat-1" };
   const unchanged = { ...r, kind: "unchanged", revision: 3 };
   const entry = { pluginId: "codex", enabled: true, anything: { x: 1 } };
-  const delta = { ...r, kind: "delta", fromRevision: 3, revision: 4, changes: [{ op: "upsert", pluginId: "codex", entry }, { op: "disable", pluginId: "claude" }, { op: "remove", pluginId: "old" }] };
-  const snap = { ...r, kind: "snapshot", revision: 4, plugins: [entry, { pluginId: "claude" }] };
+  const delta = { ...r, kind: "delta", schemaVersion: 1, fromRevision: 3, revision: 4, changes: [{ op: "upsert", pluginId: "codex", entry }, { op: "disable", pluginId: "claude" }, { op: "remove", pluginId: "old" }] };
+  const snap = { ...r, kind: "snapshot", schemaVersion: 1, revision: 4, plugins: [entry, { pluginId: "claude" }] };
   for (const m of [unchanged, delta, snap]) {
     assert.equal(now.isCatalogResponse(m), true, m.kind);
     assert.equal(now.isServerMessage(m), true, m.kind);
@@ -529,7 +529,7 @@ test("2.6.0: 応答 catalog-response（変更なし / 連続した差分 / 完�
     { ...delta, fromRevision: 4 }, { ...delta, fromRevision: 5 }, { ...delta, fromRevision: undefined }, { ...delta, changes: undefined },
     { ...delta, changes: [{ op: "upsert", pluginId: "codex" }] }, { ...delta, changes: [{ op: "upsert", pluginId: "codex", entry: { pluginId: "other" } }] },
     { ...delta, changes: [{ op: "disable", pluginId: "claude", entry }] }, { ...delta, changes: [{ op: "x", pluginId: "claude" }] }, { ...delta, changes: [{ op: "remove", pluginId: "Bad" }] },
-    { ...snap, plugins: undefined }, { ...snap, plugins: [{ pluginId: "codex" }, { pluginId: "codex" }] }, { ...snap, plugins: [{ enabled: true }] }, { ...snap, plugins: [{ pluginId: "A" }] },
+    { ...snap, plugins: undefined }, { ...snap, schemaVersion: undefined }, { ...delta, schemaVersion: 0 }, { ...snap, plugins: [{ pluginId: "codex" }, { pluginId: "codex" }] }, { ...snap, plugins: [{ enabled: true }] }, { ...snap, plugins: [{ pluginId: "A" }] },
   ];
   bad.forEach((m, i) => assert.equal(now.isCatalogResponse(m), false, `bad ${i}`));
 });

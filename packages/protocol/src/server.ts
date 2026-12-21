@@ -66,6 +66,8 @@ export function isValidSemver(v: unknown): v is string {
 export const CATALOG_ID_MAX_LENGTH = 200;
 export const CATALOG_REASON_MAX_LENGTH = 500;
 export const CATALOG_MAX_PLUGINS = 256;
+/** 2.6.0: the schema version of the catalog (Center's CatalogV1 `schemaVersion`) this server can apply. */
+export const CATALOG_SCHEMA_VERSION = 1;
 
 /** 2.6.0: the reasons of a launch refusal (LaunchRefusalReason). */
 export const LAUNCH_REFUSAL_REASONS = ["preparing", "revision-unmatched", "model-retired", "unsupported", "fetch-failed", "disabled", "auth-missing"] as const;

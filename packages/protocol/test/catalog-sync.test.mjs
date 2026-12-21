@@ -137,8 +137,8 @@ test("entry: 秘密の語は正規化名に含まれるかで見る。env / path
   const e = fx("entry");
   const withSettings = (k) => ({ ...e, execution: { ...e.execution, settings: { [k]: "x" } } });
   // Center の isSecretKey（agent-bridge/src/contract/common.ts）と同じ規則: 語単位。token は末尾で、直前が数・上限の語でない時だけ秘密
-  for (const k of ["apiToken", "clientSecret", "secretKey", "api.key", "api key", "dbPassword", "passwd", "myCredentials", "privateKey", "API_KEY", "token", "passphrase", "authorization", "authMode"]) assert.equal(now.isCatalogEntry(withSettings(k)), false, k);
-  for (const k of ["maxTokens", "tokenLimit", "maxOutputTokens", "max_tokens", "contextTokens", "pathPrefix", "environment", "reasoning", "reference", "accessKey", "access.key"]) assert.equal(now.isCatalogEntry(withSettings(k)), true, k);
+  for (const k of ["apiToken", "clientSecret", "secretKey", "api.key", "api key", "dbPassword", "passwd", "myCredentials", "privateKey", "API_KEY", "token", "passphrase", "authorization", "authMode", "accessKey", "access.key", "access_key", "ACCESS_KEY", "accesskey", "awsAccessKeyId", "privatekey", "private_key", "myprivatekey", "accessKeys"]) assert.equal(now.isCatalogEntry(withSettings(k)), false, k);
+  for (const k of ["maxTokens", "tokenLimit", "maxOutputTokens", "max_tokens", "contextTokens", "pathPrefix", "environment", "reasoning", "reference"]) assert.equal(now.isCatalogEntry(withSettings(k)), true, k);
   for (const k of ["env", "path", "ref", "shell", "command", "auth", "Auth", "ref"]) assert.equal(now.isCatalogEntry(withSettings(k)), false, k);
   assert.equal(now.isCatalogEntry({ ...e, info: { ...e.info, clientSecret: "x" } }), false, "info 直下");
 });
@@ -165,4 +165,22 @@ test("entry: execution.modes の重複と startupTimeoutMs の範囲", () => {
   assert.equal(ex({ startupTimeoutMs: 1000 }), true, "下限ちょうど");
   assert.equal(ex({ startupTimeoutMs: 999 }), false, "下限未満");
   assert.equal(ex({ startupTimeoutMs: 1.5 }), false);
+});
+
+test("catalog-response: snapshot / delta は schemaVersion が必須。対応外の版は適用しない（unchanged は本体が無いので版を持たない）", () => {
+  const snap = fx("response-snapshot");
+  const delta = fx("response-delta");
+  assert.equal(snap.schemaVersion, 1);
+  assert.equal(delta.schemaVersion, 1);
+  assert.equal(now.CATALOG_SCHEMA_VERSION, 1);
+  for (const r of [snap, delta]) {
+    const { schemaVersion, ...without } = r;
+    assert.equal(now.isCatalogResponse(without), false, "版が無い");
+    for (const bad of [0, -1, 1.5, "1", null]) assert.equal(now.isCatalogResponse({ ...r, schemaVersion: bad }), false, String(bad));
+  }
+  assert.equal(now.isCatalogResponse(fx("response-unchanged")), true, "unchanged は版が要らない");
+  assert.deepEqual(now.checkCatalogResponse({ registeredCenter: C }, C, "q1", { ...snap, schemaVersion: 2 }), { ok: false, reason: "unsupported-schema" });
+  assert.deepEqual(now.checkCatalogResponse(ctx, C, "q2", { ...fx("response-delta"), schemaVersion: 2 }), { ok: false, reason: "unsupported-schema" });
+  assert.deepEqual(now.checkCatalogResponse({ registeredCenter: C }, C, "q1", snap), { ok: true, action: "replace" });
+  assert.deepEqual(now.checkCatalogResponse(ctx, "other", "q2", { ...delta, schemaVersion: 2 }), { ok: false, reason: "other-peer" }, "送り手の検査が先");
 });

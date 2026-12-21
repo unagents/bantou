@@ -273,6 +273,7 @@
         "kind": { "enum": ["unchanged", "delta", "snapshot"] },
         "catalogId": { "type": "string", "minLength": 1, "maxLength": 200 },
         "revision": { "type": "integer", "minimum": 0 },
+        "schemaVersion": { "type": "integer", "minimum": 1, "description": "delta and snapshot only, required there (unchanged has none). The schema version of the catalog body (the same value as Center's CatalogV1 schemaVersion, now 1). A server that does not support it does not apply the answer." },
         "fromRevision": { "type": "integer", "minimum": 0, "description": "delta only. revision is greater than it." },
         "changes": {
           "type": "array",

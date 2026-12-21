@@ -38,6 +38,7 @@ import {
   CATALOG_ID_MAX_LENGTH,
   CATALOG_MAX_PLUGINS,
   CATALOG_REASON_MAX_LENGTH,
+  CATALOG_SCHEMA_VERSION,
   LAUNCH_REFUSAL_REASONS,
   isValidSemver,
   isValidModel,
@@ -421,6 +422,8 @@ export function isCatalogQuery(v: unknown): v is CatalogQuery {
 export function isCatalogResponse(v: unknown): v is CatalogResponse {
   if (!isRecord(v) || !isBase(v, "reply", "catalog-response") || !nonEmpty(v.requestId) || !isCatalogId(v.catalogId) || !isRevision(v.revision)) return false;
   if (v.kind === "unchanged") return true;
+  // snapshot / delta carry the catalog body, so they carry its schema version (a positive integer; whether it is supported is checkCatalogResponse's call)
+  if ((v.kind === "snapshot" || v.kind === "delta") && !(Number.isSafeInteger(v.schemaVersion) && (v.schemaVersion as number) >= 1)) return false;
   if (v.kind === "snapshot") {
     if (!Array.isArray(v.plugins) || v.plugins.length > CATALOG_MAX_PLUGINS || !v.plugins.every(isEntryShell)) return false;
     return new Set(v.plugins.map((p) => (p as CatalogEntryShell).pluginId)).size === v.plugins.length;
@@ -485,7 +488,7 @@ const SHA256_PATTERN = /^[0-9a-f]{64}$/;
  */
 const FORBIDDEN_ENTRY_KEYS = new Set(["env", "shell", "command", "executablepath", "path", "auth", "ref"]);
 // Copied from Center's isSecretKey (agent-bridge/src/contract/common.ts); protocol does not depend on agent-bridge. Keep the two in step.
-const SECRET_WORDS = new Set(["secret", "secrets", "password", "passwords", "passwd", "passphrase", "passphrases", "credential", "credentials", "auth", "authorization", "apikey", "apikeys", "privatekey", "privatekeys"]);
+const SECRET_WORDS = new Set(["secret", "secrets", "password", "passwords", "passwd", "passphrase", "passphrases", "credential", "credentials", "auth", "authorization", "apikey", "apikeys", "privatekey", "privatekeys", "accesskey", "accesskeys"]);
 /** The word before a trailing "token" that makes it a count / limit (maxTokens, tokenLimit is not trailing). */
 const COUNT_WORDS = new Set(["max", "min", "num", "count", "limit", "budget", "input", "output", "context", "reserved"]);
 /** Is this a secret-like name? Split camelCase / snake_case / kebab-case into words and judge by word (not by containment). Same rule as Center's isSecretKey. */
@@ -493,8 +496,8 @@ function isSecretKey(key: string): boolean {
   const words = key.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2").split(/[^A-Za-z0-9]+/).filter(Boolean).map((w) => w.toLowerCase());
   for (let i = 0; i < words.length; i++) {
     const w = words[i]!;
-    if (SECRET_WORDS.has(w)) return true;
-    if ((w === "api" || w === "private") && (words[i + 1] === "key" || words[i + 1] === "keys")) return true;
+    if (SECRET_WORDS.has(w) || w.includes("accesskey") || w.includes("privatekey")) return true;
+    if ((w === "api" || w === "private" || w === "access") && (words[i + 1] === "key" || words[i + 1] === "keys")) return true;
     if ((w === "token" || w === "tokens") && i === words.length - 1 && !COUNT_WORDS.has(words[i - 1] ?? "")) return true;
   }
   return false;
@@ -601,6 +604,7 @@ export type CatalogResponseCheck =
         | "unregistered-center" // no center is registered
         | "other-peer" // not from the registered center
         | "request-mismatch" // not the answer of the query in flight (out of order / old / unrequested)
+        | "unsupported-schema" // a snapshot / delta whose catalog schema version this server does not support (nothing applied)
         | "stale-revision" // older than the applied revision
         | "revision-mismatch" // unchanged that does not match what was applied
         | "needs-snapshot"; // a delta that cannot be applied (nothing applied, another catalogId, a gap): ask again for the whole catalog
@@ -616,6 +620,8 @@ export function checkCatalogResponse(ctx: CatalogCheckContext, from: string, pen
   if (ctx.registeredCenter === undefined) return { ok: false, reason: "unregistered-center" };
   if (from !== ctx.registeredCenter) return { ok: false, reason: "other-peer" };
   if (pendingRequestId === undefined || res.requestId !== pendingRequestId) return { ok: false, reason: "request-mismatch" };
+  // #80 §2: an unsupported schema version is not applied. unchanged carries no body (it keeps what was applied), so it has no version to check.
+  if (res.kind !== "unchanged" && res.schemaVersion !== CATALOG_SCHEMA_VERSION) return { ok: false, reason: "unsupported-schema" };
   const a = ctx.applied;
   const sameCatalog = a !== undefined && a.catalogId === res.catalogId;
   if (sameCatalog && res.revision < a.revision) return { ok: false, reason: "stale-revision" };
