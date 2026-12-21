@@ -247,6 +247,32 @@ test("wakeSession: sessions.wake を通し（MCP の session_wake と同じ。�
   }
 });
 
+test("stopSession: sessions.stop を通すだけ（引継ぎ・眠りは作らない。MCP の rc_stop と同じ）", async () => {
+  const t = await boot();
+  try {
+    const r = await t.call(`mutation{ stopSession(name:"a") }`);
+    assert.equal(r.errors, undefined);
+    assert.equal(r.data!.stopSession, true);
+    assert.deepEqual(only(t.calls, "stop"), [["stop", "a"]]);
+    assert.equal(only(t.calls, "requestSleep").length, 0);
+    assert.equal(only(t.calls, "sleep").length, 0);
+  } finally {
+    await t.close();
+  }
+});
+
+test("stopSession: 止めた後は restartSession で起こせる（stop の後に start(resume)）", async () => {
+  const t = await boot();
+  try {
+    await t.call(`mutation{ stopSession(name:"a") }`);
+    const r = await t.call(`mutation{ restartSession(name:"a") }`);
+    assert.equal(r.data!.restartSession, true);
+    assert.deepEqual(t.calls.map((c) => c[0]), ["stop", "stop", "list", "start"]);
+  } finally {
+    await t.close();
+  }
+});
+
 test("updateSessionSettings: null は項目の削除として渡り、memory / mcpServers も拒否しない（決定 6）", async () => {
   const t = await boot();
   try {

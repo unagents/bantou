@@ -14,6 +14,7 @@ export const WEB_ALLOWED_MUTATIONS: readonly string[] = [
   "updateSession",
   "sleepSession",
   "wakeSession",
+  "stopSession",
   "updateSessionSettings",
   "updateCenterSettings",
   "startSessionLogin",

@@ -32,6 +32,8 @@ export const mutationTypeDefs = /* GraphQL */ `
     sleepSession(name: String!, acknowledgeUnknownBackground: Boolean): SleepSessionResult!
     """ スリープ中の session を起こす（MCP の session_wake と同じ）。引継ぎが在れば新しい会話で起動し、最初の入力で引継ぎが渡る。引継ぎの無い眠り（この仕組みの前）は --continue で元の会話。眠っていなければ何もしない。 """
     wakeSession(name: String!): Session!
+    """ session を止める（MCP の rc_stop と同じ sessions.stop）。process を止め、記録は残す。眠り（sleepSession）と違い引継ぎは作らない。作業中なら作業が止まる。眠りの起こし直しも起きない。止めた session は restartSession で起こせる。 """
+    stopSession(name: String!): Boolean!
     """ settings の null = 項目を消す。 """
     updateSessionSettings(name: String!, settings: ProjectSettingsInput!): ProjectSettings!
     updateCenterSettings(settings: CenterSettingsInput!): CenterSettings!

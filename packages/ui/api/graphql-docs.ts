@@ -65,6 +65,7 @@ export const mUpdateSession = (f?: SessionFieldSet) => `mutation UpdateSession($
 /** Only used with the user's acknowledgement: a center before this argument rejects the document, so the plain one above stays for the normal sleep. */
 export const M_SLEEP_SESSION_ACK = "mutation SleepSessionAck($name: String!, $ack: Boolean) { sleepSession(name: $name, acknowledgeUnknownBackground: $ack) { name state accepted sleeping pending } }";
 export const M_SLEEP_SESSION = "mutation SleepSession($name: String!) { sleepSession(name: $name) { name state accepted sleeping pending } }";
+export const M_STOP_SESSION = "mutation StopSession($name: String!) { stopSession(name: $name) }";
 export const mWakeSession = (f?: SessionFieldSet) => `mutation WakeSession($name: String!) { wakeSession(name: $name) { ${sessionFields(f)} } }`;
 export const M_UPDATE_SESSION_SETTINGS = `mutation UpdateSessionSettings($name: String!, $settings: ProjectSettingsInput!) { updateSessionSettings(name: $name, settings: $settings) { ${SETTINGS_FIELDS} } }`;
 export const M_START_SESSION_LOGIN = "mutation StartSessionLogin($name: String!) { startSessionLogin(name: $name) { name loginUrl } }";

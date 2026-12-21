@@ -39,6 +39,8 @@ export interface SessionGroup {
   remoteIssues: { unreachable: RemoteIssue[]; lost: RemoteIssue[]; stopped: RemoteIssue[] };
   /** The session is asleep (the center's `sleeping`): its claude is stopped; opening it wakes it. */
   sleeping: boolean;
+  /** The center's session state (null: unknown / not listed). A stopped (not asleep) session has its claude down; "起こす" restarts it. */
+  state?: Session["state"];
   /** Why the sleep button cannot be pressed (null: it can). Same conditions as the center's refusal (`sleepBlock`). */
   sleepBlock: string | null;
   /** The agent of the session (`claude`, `codex`, …). */
@@ -160,6 +162,7 @@ export function useBoard() {
     for (const r of centerList.value.sessions) {
       const g = group(r.name);
       g.sleeping = r.sleeping === true;
+      g.state = r.state;
       g.agent = agentOf(r);
       g.agentText = agentMarkText(r);
       g.agentTip = agentTip(r);

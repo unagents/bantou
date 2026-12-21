@@ -47,6 +47,7 @@ test("refusal: a mutation not on the web's list is 403 (session deletion, replyW
 
 test("refusal: an allowed mutation and queries / subscriptions pass", () => {
   assert.equal(graphqlRefusal(body('mutation { sleepSession(name: "a") { name } }')), undefined);
+  assert.equal(graphqlRefusal(body('mutation { stopSession(name: "a") }')), undefined);
   assert.equal(graphqlRefusal(body('mutation M($n: String!) { restartSession(name: $n) }', { n: "a" })), undefined);
   assert.equal(graphqlRefusal(body("{ sessions { reachable } }")), undefined);
   assert.equal(graphqlRefusal(body("subscription { sessionsChanged { name } }")), undefined);
