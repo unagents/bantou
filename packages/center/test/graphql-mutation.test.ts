@@ -64,7 +64,8 @@ async function boot(over: Partial<Record<string, unknown>> = {}, workspace?: str
     updateSettings: rec("updateSettings", async (n: unknown, p: unknown) => ({ name: n, settings: p })),
     updateCenterSettings: rec("updateCenterSettings", async (p: unknown) => ({ settings: p })),
     list: rec("list", () => [] as unknown[]),
-    // restartSession は sessions の入口（stop → start / wake）を通る
+    // restartSession は sessions の入口（stop → restartSession。印を消して wake / start(resume) を選ぶのは sessions 側。agent-swap-running の AP-STOP9 (e)）を通る
+    restartSession: rec("restartSession", async (n: unknown) => info(n as string)),
     stop: rec("stop", async () => ({})),
     start: rec("start", async () => ({})),
     ...((over.sessions as object | undefined) ?? {}),
@@ -267,7 +268,7 @@ test("stopSession: 止めた後は restartSession で起こせる（stop の後�
     await t.call(`mutation{ stopSession(name:"a") }`);
     const r = await t.call(`mutation{ restartSession(name:"a") }`);
     assert.equal(r.data!.restartSession, true);
-    assert.deepEqual(t.calls.map((c) => c[0]), ["stop", "stop", "list", "start"]);
+    assert.deepEqual(t.calls.map((c) => c[0]), ["stop", "stop", "restartSession"]);
   } finally {
     await t.close();
   }
@@ -380,26 +381,28 @@ test("startSessionLogin: login が無い center は理由つきの error", async
   }
 });
 
-test("restartSession: stop → start(resume) の順（rc_stop → rc_start と同じ）", async () => {
+test("restartSession: stop → restartSession の順（止めた印を消して起こすのは sessions の restartSession）", async () => {
   const t = await boot();
   try {
     const r = await t.call(`mutation{ restartSession(name:"a") }`);
     assert.equal(r.data!.restartSession, true);
-    assert.deepEqual(t.calls.map((c) => c[0]), ["stop", "list", "start"]);
+    assert.deepEqual(t.calls.map((c) => c[0]), ["stop", "restartSession"]);
     assert.deepEqual(only(t.calls, "stop")[0], ["stop", "a"]);
-    assert.deepEqual(only(t.calls, "start")[0], ["start", "a", { resume: true }]);
+    assert.deepEqual(only(t.calls, "restartSession")[0], ["restartSession", "a"]);
   } finally {
     await t.close();
   }
 });
 
-test("restartSession: スリープ中の session は start でなく wake で起こす", async () => {
+test("restartSession: スリープ中でも mutation は start・wake を直に呼ばず restartSession に任せる（wake か start かは sessions 側）", async () => {
   const t = await boot({ sessions: { list: () => [{ name: "a", sleeping: true }], wake: async () => info("a") } });
   try {
     const r = await t.call(`mutation{ restartSession(name:"a") }`);
     assert.equal(r.data!.restartSession, true);
     assert.equal(only(t.calls, "start").length, 0);
+    assert.equal(only(t.calls, "wake").length, 0);
     assert.equal(only(t.calls, "stop").length, 1);
+    assert.equal(only(t.calls, "restartSession").length, 1);
   } finally {
     await t.close();
   }

@@ -320,7 +320,7 @@ const withCodex = async <T>(dir: string, fn: () => Promise<T>): Promise<T> => {
 };
 const ack = { acknowledgeNewConversation: true, refusal: () => null };
 
-test("止まっている session の種類替え: 代替の引継ぎを作ってから替える。眠りの形（sleeping + sleepHandoff）になり、会話の id は消える", async () => {
+test("止まっている session の種類替え: 代替の引継ぎを作ってから替える。止めた印と引継ぎ（sleepHandoff）が残り、会話の id は消える", async () => {
   const r = rig();
   await r.seed([r.rec("pm1")]);
   await withCodex(r.dir, async () => {
@@ -331,13 +331,15 @@ test("止まっている session の種類替え: 代替の引継ぎを作って
     const res = await r.mgr.setAgent("pm1", "a-cx", ack);
     assert.equal(res.changed, true);
     assert.equal(res.info.agent, "codex");
-    assert.equal(res.info.sleeping, true);
+    // D149: 利用者が止めた session は止まったまま（眠りにしない）。引継ぎは残り、起こす釦（restartSession）が引継ぎで起こす
+    assert.notEqual(res.info.sleeping, true);
   });
   assert.deepEqual(r.fbCalls, ["pm1:止まっている session の種類替え"]);
   const moved = (await r.saved("agent-sessions.json")).find((x) => x.name === "pm1")!;
   assert.equal(moved.agent, "codex");
   assert.equal(moved.conversationId, undefined);
-  assert.equal(moved.sleeping, true);
+  assert.equal(moved.sleeping, undefined);
+  assert.equal(moved.userStopped, true);
   assert.deepEqual(moved.sleepHandoff, { id: "fb-1", stored: "file", fallback: true });
 });
 

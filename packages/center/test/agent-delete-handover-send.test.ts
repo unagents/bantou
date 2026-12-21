@@ -27,13 +27,13 @@ const A1 = mkA("a-1", "claude", "2026-01-01T00:00:00.000Z");
 const A2 = mkA("a-2", "claude", "2026-02-01T00:00:00.000Z", { defaultModelId: "sonnet" });
 const A3 = mkA("a-3", "codex", "2026-03-01T00:00:00.000Z");
 
-function fakeSupervisor() {
+function fakeSupervisor(starts: string[] = []) {
   const map = new Map<string, RcStatus>();
   const mk = (p: ProjectConfig): RcStatus => ({ project: p.name, path: p.path, state: "stopped", pid: null, sessionUrl: null, environmentUrl: null, restarts: 0, lastExit: null, startedAt: null, args: null, instructions: false, claude: { path: "claude", source: "PATH" }, auth: "ok", loginUrl: null, loginError: null });
-  return { add: (p: ProjectConfig) => void map.set(p.name, mk(p)), remove: async (n: string) => void map.delete(n), start: async (n: string) => ({ ...map.get(n)! }), stop: async (n: string) => ({ ...map.get(n)! }), setInstructions() {}, setAddDirs() {}, setOutputStyle() {}, setMemory() {}, status: (n: string) => ({ ...map.get(n)! }), list: () => [...map.values()].map((s) => ({ ...s })) } as unknown as RemoteControlSupervisor;
+  return { add: (p: ProjectConfig) => void map.set(p.name, mk(p)), remove: async (n: string) => void map.delete(n), start: async (n: string) => { starts.push(n); return { ...map.get(n)! }; }, stop: async (n: string) => ({ ...map.get(n)! }), setInstructions() {}, setAddDirs() {}, setOutputStyle() {}, setMemory() {}, status: (n: string) => ({ ...map.get(n)! }), list: () => [...map.values()].map((s) => ({ ...s })) } as unknown as RemoteControlSupervisor;
 }
 
-async function build(opts: { agents: object[]; defaultAgentId: string; main?: object[]; others?: object[]; running?: Set<string> }) {
+async function build(opts: { agents: object[]; defaultAgentId: string; main?: object[]; others?: object[]; running?: Set<string>; starts?: string[] }) {
   const base = { path: join(dir, "p"), permissionMode: "acceptEdits", createdAt: "2026-01-02T00:00:00.000Z" };
   await writeFile(join(dir, "agents.json"), JSON.stringify({ version: 2, defaultAgentId: opts.defaultAgentId, agents: opts.agents }));
   await writeFile(join(dir, "sessions.json"), JSON.stringify((opts.main ?? []).map((r) => ({ ...base, ...r }))));
@@ -44,7 +44,7 @@ async function build(opts: { agents: object[]; defaultAgentId: string; main?: ob
   const store = createJsonListStore<SavedSession>(join(dir, "sessions.json"), () => {});
   const agentStore = createJsonListStore<SavedSession>(join(dir, "agent-sessions.json"), () => {});
   const events: Array<{ reason: string; name?: string }> = [];
-  const mgr = createSessionManager({ config, supervisor: fakeSupervisor(), store, agentStore, log: () => {}, waitMs: 0, conversation: { claudePath: process.execPath, prefixArgs: [FAKE_CLAUDE] }, handover, events: { publish: (e: { reason: string; name?: string }) => void events.push(e) } } as never);
+  const mgr = createSessionManager({ config, supervisor: fakeSupervisor(opts.starts), store, agentStore, log: () => {}, waitMs: 0, conversation: { claudePath: process.execPath, prefixArgs: [FAKE_CLAUDE] }, handover, events: { publish: (e: { reason: string; name?: string }) => void events.push(e) } } as never);
   await mgr.restore();
   mgrs.push(mgr as never);
   return { mgr, handover, events, running, port: createHandoverPort(handover, () => mgr) };
@@ -108,4 +108,22 @@ test("別種へ（claude → codex）・同種別 account・最後の 1 件 → 
   const after = [...rows("sessions.json"), ...rows("agent-sessions.json")];
   assert.equal(after.filter((r) => r.name === "s1").length, 1);
   assert.equal(after.filter((r) => r.name === "s2").length, 1);
+});
+
+test("AP-STOP12 B 削除の保留が在る止めた session に送信が来ても、beforeSend は起こさず（restartFresh しない）、止めた印を残す", async () => {
+  const running = new Set(["run"]);
+  const starts: string[] = [];
+  const { mgr, port } = await build({ agents: [A1, A2], defaultAgentId: "a-1", running, starts, main: [{ name: "run", agentId: "a-2", conversationId: "c-run", sleeping: false }] });
+  await port.remove("a-2");
+  await mgr.stop("run");
+  running.clear();
+  starts.length = 0;
+  const r = await mgr.beforeSend("run");
+  assert.equal(r.ok, true);
+  assert.deepEqual(starts, [], "止めた session を起こさない");
+  assert.equal(rows("sessions.json")[0].userStopped, true, "止めた印が残る");
+  assert.equal(mgr.list().find((x) => x.name === "run")?.state, "stopped");
+  // restartFresh を直接呼んでも起こさない（入口で印を見る）
+  await mgr.restartFresh("run").catch(() => undefined);
+  assert.deepEqual(starts, [], "restartFresh も止めた session を起こさない");
 });

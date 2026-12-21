@@ -75,7 +75,7 @@ test("collapse: 2 つの file に同じ名前の行が在り、記録の読み�
   failAt = "write:sessions.json"; // agent-sessions.json に移した後、sessions.json から外す前で落ちる（種類が替わる移しの途中）
   await createHandoverPort(handover, () => m1).remove("a-2").catch(() => undefined);
   failAt = null;
-  for (const x of m1.list()) await m1.stop(x.name).catch(() => undefined);
+  // center が落ちた形のまま次の起動へ進む（ここで mgr.stop すると利用者の stop として保存が走り、畳みが先に効いて前提が崩れる）
   const dup = [...rows("sessions.json"), ...rows("agent-sessions.json")].filter((r) => r.name === "x");
   assert.equal(dup.length, 2, "前提: 2 つの file に同じ名前の行が在る");
   assert.ok(handover.readJournal().entries["a-2"], "前提: journal が残っている");
