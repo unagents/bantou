@@ -1,14 +1,15 @@
 <script setup lang="ts">
 // W44: the session's own agent in its settings dialog (setSessionAgent; docs/design/named-agents.md 6).
 // Pick a named agent (defaults included). Same kind: a running session is re-launched and resumes (the conversation goes on).
-// Another kind: the conversation starts anew (asked first; only then acknowledgeNewConversation: true), and only for a sleeping /
-// stopped session (a running one has to be put to sleep first; the center refuses it too).
+// Another kind: the conversation starts anew (asked first; only then acknowledgeNewConversation: true). A running session too (D141):
+// the center makes a substitute handoff and re-launches it with the new agent (asked first; work in progress stops). An older center
+// refuses that; its refusal is shown as the former text.
 import { fetchAgents, type CenterAgent } from "../api";
 import { isSchemaRejection } from "../api/session-changes-util";
 import { fetchSessionAgentInstructions, sessionSetAgentInstructions } from "../api/agent-instructions";
 import { agentInstructionsError } from "../api/agent-instructions-util";
 import { namedAgentList, sessionAgentSet, type NamedAgent } from "../api/center";
-import { agentKindLabel, handoffNoteOf, KIND_CHANGE_CONFIRM, namedAgentChoices } from "../composables/namedAgents";
+import { agentKindLabel, handoffNoteOf, isRunningKindChangeRefusal, KIND_CHANGE_CONFIRM, namedAgentChoices, RUNNING_KIND_CHANGE_CONFIRM, runningKindChangeRefusalText } from "../composables/namedAgents";
 import { agentMissing, agentOf, namedAgentOf } from "../composables/agentView";
 import type { Session } from "../types";
 
@@ -97,12 +98,12 @@ const kindChange = computed(() => !!picked.value && picked.value.kind !== curren
 /** Why the save is not possible here (before asking the center). */
 const blocked = computed(() => {
   if (!changed.value) return null;
-  if (kindChange.value && running.value) return `種類が替わる（${kindLabel(currentKind.value)} → ${kindLabel(picked.value!.kind)}）入れ替えは、先に session をスリープさせてから替えられる`;
   if (busyReason.value) return `今は入れ替えられない（${busyReason.value}）。終わってから、またはスリープさせてから替える`;
   return null;
 });
 const note = computed(() => {
   if (!changed.value || blocked.value) return null;
+  if (kindChange.value && running.value) return `${kindLabel(currentKind.value)} から ${kindLabel(picked.value!.kind)} に替えると、center が今の会話から引継ぎを作り、新しいエージェントで起動し直す（眠りを経ない。作業中ならその作業は止まる）。model の設定も既定に戻る`;
   if (kindChange.value) return `${kindLabel(currentKind.value)} から ${kindLabel(picked.value!.kind)} に替えると、会話は引き継がれない（新しい会話で始まる）。model の設定も既定に戻る。${handoffNoteOf(props.row) ?? "引継ぎは次に起こした時に渡る"}`;
   return running.value ? "session を起こし直して切り替える（会話は続く）" : "保存だけする（止まっている・眠っている session は起こさない。次の起動から使う）";
 });
@@ -157,7 +158,8 @@ async function save(acknowledged = false) {
     done.value = (wasRunning ? `agent を ${shown} にして起こし直した` : `agent を ${shown} にした（起こしていない）`) + (wasKindChange ? "。model の設定は既定に戻った" : "");
     emit("updated");
   } catch (e) {
-    error.value = isSchemaRejection(e) ? oldReason : plainRefusal(e instanceof Error ? e.message : String(e));
+    const m = e instanceof Error ? e.message : String(e);
+    error.value = isSchemaRejection(e) ? oldReason : isRunningKindChangeRefusal(m) ? runningKindChangeRefusalText(kindLabel(currentKind.value), kindLabel(picked.value.kind)) : plainRefusal(m);
   } finally {
     busy.value = false;
   }
@@ -200,7 +202,7 @@ async function saveInstr() {
         <UButton label="エージェントを保存" size="sm" :loading="busy" :disabled="disabled || busy || !changed || !!blocked" data-testid="settings-agent-save" @click="save()" />
       </div>
       <div v-if="confirming" class="border-warning flex flex-wrap items-center gap-2 rounded border p-2 text-xs" role="alert" data-testid="settings-agent-confirm">
-        <span class="flex-1">{{ KIND_CHANGE_CONFIRM }}</span>
+        <span class="flex-1">{{ running ? RUNNING_KIND_CHANGE_CONFIRM : KIND_CHANGE_CONFIRM }}</span>
         <UButton size="xs" color="warning" label="新しい会話で替える" data-testid="settings-agent-confirm-ok" @click="save(true)" />
         <UButton size="xs" color="neutral" variant="subtle" label="やめる" data-testid="settings-agent-confirm-cancel" @click="confirming = false" />
       </div>
