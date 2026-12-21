@@ -71,7 +71,14 @@ export function create(deps) {
             const ac = new AbortController();
             deps.approval({ askId: "a1", toolName: "Bash", input: { c: 1 }, mode: req.mode, signal: ac.signal, suggestions: [1] }).then((d) => push(ev("answer", JSON.stringify(d))));
           } else if (input.text === "creds") {
-            deps.credentials.resolve("prof").then((c) => push(ev("creds", JSON.stringify(c))));
+            deps.credentials.resolve(req.profileRef).then((c) => push(ev("creds", JSON.stringify(c))));
+          } else if (input.text.startsWith("api:")) {
+            const { m, a } = JSON.parse(input.text.slice(4));
+            const f = m === "launch" ? deps.cli.launch : m === "cred" ? deps.credentials.resolve : m === "resolveExecutable" ? deps.resolveExecutable : deps.fs[m];
+            Promise.resolve().then(() => f(...a)).then((r) => push(ev("api", "ok:" + JSON.stringify(r))), (e) => push(ev("api", "err:" + e.code + ":" + e.message)));
+          } else if (input.text.startsWith("hook:")) {
+            process.stdout.write(JSON.stringify({ t: "hook", name: input.text.slice(5), args: [] }) + "\\n");
+            setTimeout(() => push(ev("hookdone", "1")), 200);
           } else if (input.text === "finish") push({ kind: "run_end", result: { outcome: "ok" } });
           else push(ev("echo", input.text));
           return { accepted: true, queued: false };
@@ -99,7 +106,7 @@ describe(`through a child: request, hooks, setModel, approval (${RUNTIME})`, () 
     const calls: string[] = [];
     const deps = testDeps();
     deps.logger = { ...deps.logger, info: (m) => { calls.push("log:" + m); } };
-    const plugin = createManagedPlugin(plan, manifest, { parentEnv: { PATH: process.env.PATH, HOME: "/home/x", CLAUDECODE: "1" }, deps });
+    const plugin = createManagedPlugin(plan, manifest, { parentEnv: { PATH: process.env.PATH, HOME: "/home/x", CLAUDECODE: "1" }, deps, capabilities: { ...dummyCapabilities, setModel: "now", setPermissionMode: "now" } });
     const req = REQ({
       env: { REQ_VAR: "v1" }, instructions: "be brief", outputSchema: { type: "object", properties: { a: { type: "string" } } },
       mcpServers: [{ name: "s1", type: "stdio", command: "x", args: ["a"], env: { K: "V" } }, { name: "s2", type: "http", url: "http://h/x", headers: { A: "b" } }],
@@ -211,5 +218,109 @@ describe(`through a child: env policy (${RUNTIME})`, () => {
     const env = JSON.parse(text(evs, "env")!);
     assert.deepEqual(Object.keys(env).sort(), ["HOME", "REQ_VAR"]);
     await h.close();
+  });
+});
+
+describe(`through a child: the host's authority stays narrow (${RUNTIME})`, () => {
+  const api = (m: string, ...a: unknown[]) => `api:${JSON.stringify({ m, a })}`;
+  const apiOf = async (h: { send(i: { text: string }): Promise<unknown>; events: AsyncIterable<RuntimeEvent> }, it: AsyncIterator<RuntimeEvent>, line: string) => {
+    await h.send({ text: line });
+    return text(await until(it, (e) => e.kind === "notice" && e.code === "api"), "api")!;
+  };
+  const fakeProc = () => ({ stdout: (async function* () {})(), write: async () => {}, kill: async () => {}, exited: Promise.resolve(0) });
+
+  test("A: a hook name is run only if the host marked that function; prototype entries are refused", async () => {
+    const plan = await prepare(ECHO);
+    const calls: string[] = [];
+    const hooks = Object.assign(Object.create({ onExit: () => calls.push("proto-onExit") }), { onSpawn: () => calls.push("own-onSpawn") });
+    const h = createManagedInstance(plan, {}).start(REQ({ hooks }), new AbortController().signal);
+    const it = h.events[Symbol.asyncIterator]();
+    await until(it, (e) => e.kind === "notice" && e.code === "env");
+    calls.length = 0; // the child itself calls onSpawn once while starting
+    for (const name of ["hooks.onExit", "hooks.hasOwnProperty", "hooks.__proto__.onExit", "hooks.onSpawn.call", "constructor", "hooks.onRawLine"]) {
+      await h.send({ text: `hook:${name}` });
+      await until(it, (e) => e.kind === "notice" && e.code === "hookdone");
+    }
+    assert.deepEqual(calls, [], "none of them may run");
+    await h.send({ text: "hook:hooks.onSpawn" });
+    await until(it, (e) => e.kind === "notice" && e.code === "hookdone");
+    assert.deepEqual(calls, ["own-onSpawn"]);
+    await h.close();
+  });
+
+  test("B credentials: only the profileRef of the run", async () => {
+    const plan = await prepare(ECHO);
+    const asked: string[] = [];
+    const deps: AgentDeps = { ...testDeps(), credentials: { resolve: async (r) => { asked.push(r); return { env: { K: "v" } }; } } };
+    const h = createManagedInstance(plan, { deps }).start(REQ({ profileRef: "mine" }), new AbortController().signal);
+    const it = h.events[Symbol.asyncIterator]();
+    await until(it, (e) => e.kind === "notice" && e.code === "env");
+    assert.match(await apiOf(h, it, api("cred", "other")), /^err:permission_denied/);
+    assert.match(await apiOf(h, it, api("cred", "mine")), /^ok:/);
+    assert.deepEqual(asked, ["mine"]);
+    await h.close();
+  });
+
+  test("B fs: plan.dir and request.cwd only; exists of a host-resolved executable; nothing else", async () => {
+    const plan = await prepare(ECHO);
+    const seen: string[] = [];
+    const deps: AgentDeps = { ...testDeps(), resolveExecutable: async () => "/opt/x/claude", fs: { readFile: async (p) => { seen.push("r:" + p); return ""; }, writeFile: async (p) => { seen.push("w:" + p); }, exists: async (p) => { seen.push("e:" + p); return true; } } };
+    const cwd = join(ROOT, "work"); mkdirSync(cwd, { recursive: true });
+    const h = createManagedInstance(plan, { deps }).start(REQ({ cwd }), new AbortController().signal);
+    const it = h.events[Symbol.asyncIterator]();
+    await until(it, (e) => e.kind === "notice" && e.code === "env");
+    for (const [m, p] of [["readFile", "/etc/passwd"], ["writeFile", join(process.env.HOME ?? "/root", ".ssh/x")], ["exists", "/opt/x/claude"], ["readFile", join(cwd, "..", "..", "x")], ["readFile", "relative"]] as const)
+      assert.match(await apiOf(h, it, api(m, p, "d")), /^err:permission_denied/, `${m} ${p}`);
+    await apiOf(h, it, api("resolveExecutable", "claude"));
+    assert.match(await apiOf(h, it, api("exists", "/opt/x/claude")), /^ok:/);
+    assert.match(await apiOf(h, it, api("readFile", "/opt/x/claude")), /^err:permission_denied/, "an executable is only checked for existence");
+    assert.match(await apiOf(h, it, api("readFile", join(cwd, "a.txt"))), /^ok:/);
+    assert.match(await apiOf(h, it, api("writeFile", join(plan.dir, "b.txt"), "x")), /^ok:/);
+    assert.deepEqual(seen, ["e:/opt/x/claude", "r:" + join(cwd, "a.txt"), "w:" + join(plan.dir, "b.txt")]);
+    await h.close();
+  });
+
+  test("B cli.launch: only a host-resolved command, under the run's cwd, with env within request.env", async () => {
+    const plan = await prepare(ECHO);
+    const launched: string[] = [];
+    const deps: AgentDeps = { ...testDeps(), resolveExecutable: async () => "/opt/x/claude", cli: { launch: async (c, a, o) => { launched.push(`${c} ${a.join(" ")} ${o.cwd}`); return fakeProc(); } } };
+    const cwd = join(ROOT, "work2"); mkdirSync(cwd, { recursive: true });
+    const h = createManagedInstance(plan, { deps }).start(REQ({ cwd, env: { A: "1" } }), new AbortController().signal);
+    const it = h.events[Symbol.asyncIterator]();
+    await until(it, (e) => e.kind === "notice" && e.code === "env");
+    assert.match(await apiOf(h, it, api("launch", "/opt/x/claude", [], { cwd })), /^err:permission_denied/, "not yet resolved");
+    assert.match(await apiOf(h, it, api("launch", "/bin/sh", ["-c", "id"], { cwd })), /^err:permission_denied/);
+    await apiOf(h, it, api("resolveExecutable", "claude"));
+    assert.match(await apiOf(h, it, api("launch", "/opt/x/claude", ["--version"], { cwd: "/" })), /^err:permission_denied/, "cwd outside");
+    assert.match(await apiOf(h, it, api("launch", "/opt/x/claude", [], { cwd, env: { B: "2" } })), /^err:permission_denied/, "env beyond request.env");
+    assert.match(await apiOf(h, it, api("launch", "/opt/x/claude", [], { cwd, env: { A: "9" } })), /^err:permission_denied/, "env value changed");
+    assert.match(await apiOf(h, it, api("launch", "/opt/x/claude", ["--version"], { cwd: join(cwd, "sub"), env: { A: "1" } })), /^ok:/);
+    assert.deepEqual(launched, [`/opt/x/claude --version ${join(cwd, "sub")}`]);
+    await h.close();
+  });
+
+  test("C: the child's capabilities do not replace the host's; a difference is a warning log", async () => {
+    const plan = await prepare(ECHO);
+    const warns: string[] = [];
+    const deps = testDeps();
+    deps.logger = { ...deps.logger, warn: (m) => { warns.push(m); } };
+    const h = createManagedInstance(plan, { deps }).start(REQ(), new AbortController().signal);
+    await until(h.events[Symbol.asyncIterator](), (e) => e.kind === "notice" && e.code === "env");
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(h.capabilities.setModel, false);
+    assert.equal(h.capabilities.setPermissionMode, false);
+    assert.equal(warns.length, 1);
+    await h.close();
+  });
+
+  test("D: env values with embedded auth and BUN_CONFIG token/auth are not passed", () => {
+    const plan = { pluginId: "demo", version: "1.0.0", execution: { modes: ["worker"], startupTimeoutMs: 1000, settingsSchemaVersion: 1, settings: {} } } as unknown as LaunchPlan;
+    const parent = {
+      PATH: "/bin", NPM_CONFIG_REGISTRY: "https://user:pw@registry.example/", npm_config_registry: "https://tok@registry.example/", BUN_CONFIG_REGISTRY: "https://u:p@r.example/", BUN_CONFIG_TOKEN: "x", BUN_CONFIG_AUTH: "y",
+      OK_REGISTRY: "https://registry.example/path", OK_MAIL: "mailto:a@b.example", HTTPS_PROXY: "http://proxy.example:8080", BUN_CONFIG_VERBOSE_FETCH: "curl",
+    };
+    const env = buildChildEnv(plan, parent, { REQ_URL: "git+ssh://deploy:k@h.example/r.git" }, {}, join(ROOT, "none.json"));
+    for (const k of ["NPM_CONFIG_REGISTRY", "npm_config_registry", "BUN_CONFIG_REGISTRY", "BUN_CONFIG_TOKEN", "BUN_CONFIG_AUTH", "REQ_URL"]) assert.ok(!(k in env), k);
+    for (const k of ["PATH", "OK_REGISTRY", "OK_MAIL", "HTTPS_PROXY", "BUN_CONFIG_VERBOSE_FETCH"]) assert.ok(k in env, k);
   });
 });

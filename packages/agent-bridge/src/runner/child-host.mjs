@@ -108,7 +108,7 @@ let instance;
 try { instance = await mod.create(deps); } catch (e) { fail("load_failed", String(e?.message ?? e)); }
 let handle;
 const ac = new AbortController();
-out({ t: "ready", protocol: PROTOCOL });
+out({ t: "ready", protocol: PROTOCOL, ...(kind === "cli-adapter" ? { cliName: mod.cliName } : {}) });
 
 const ops = {
   async probe(m) {

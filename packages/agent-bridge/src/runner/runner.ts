@@ -3,7 +3,8 @@
  * 子の異常終了・応答なし・互換性の不一致は、理由つきの error と run_end にして本体を落とさない。
  */
 import { spawn, type ChildProcess } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { accessSync, constants, readFileSync, realpathSync, statSync } from "node:fs";
+import { delimiter, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { ASK_RUN_ENDED, type AgentDeps, type AgentHandle, type AgentInstance, type AgentPlugin, type HandleCapabilities, type ProbeHost, type ProbeResult, type RunInput, type RunRequest, type SendReceipt, type SendStarted } from "../runtime/contract.ts";
@@ -24,7 +25,9 @@ const HOST_SCRIPT = fileURLToPath(new URL("./child-host.mjs", import.meta.url));
  */
 export const CHILD_ENV_DENY_NAMES = ["NPM_TOKEN", "NODE_AUTH_TOKEN", "NPM_CONFIG_USERCONFIG", "NPM_CONFIG_GLOBALCONFIG", "BUN_AUTH_TOKEN", "YARN_NPM_AUTH_TOKEN", "BANTOU_PACKAGE_READ"] as const;
 /** 名前の形で除く資格: npm_config_*（authToken・_auth・password）、`//registry/:_authToken` 形、BANTOU_PACKAGE_READ*。 */
-export const CHILD_ENV_DENY_PATTERNS: readonly RegExp[] = [/^npm_config_.*(authtoken|_auth|password)$/i, /:_?(authtoken|auth|password)$/i, /^BANTOU_PACKAGE_READ/i];
+export const CHILD_ENV_DENY_PATTERNS: readonly RegExp[] = [/^npm_config_.*(authtoken|_auth|password)$/i, /:_?(authtoken|auth|password)$/i, /^BANTOU_PACKAGE_READ/i, /^BUN_CONFIG_.*(token|auth|password)/i];
+/** 値の形で除く資格: `scheme://user[:pass]@host`（NPM_CONFIG_REGISTRY など、registry の URL に認証を埋めた物）。 */
+const EMBEDDED_AUTH = /[a-z][a-z0-9+.-]*:\/\/[^\s/?#@]+(?::[^\s/?#@]*)?@/i;
 
 /** ~/.config/bantou/package-read.json の中の文字列（token など）を集める。読めなければ空。 */
 function readConfigSecrets(path: string): string[] {
@@ -41,7 +44,7 @@ function dropCredentials(env: Record<string, string | undefined>, configPath: st
   for (const [k, v] of Object.entries(env)) {
     if (v === undefined) continue;
     if ((CHILD_ENV_DENY_NAMES as readonly string[]).includes(k.toUpperCase()) || CHILD_ENV_DENY_PATTERNS.some((r) => r.test(k))) continue;
-    if (secrets.some((x) => v.includes(x))) continue;
+    if (secrets.some((x) => v.includes(x)) || EMBEDDED_AUTH.test(v)) continue;
     out[k] = v;
   }
   return out;
@@ -86,19 +89,57 @@ const toRuntimeError = (e: unknown): AgentRuntimeError => {
 };
 
 /** 関数を { $fn: path } に置き換える（hooks・providerOptions の callback）。子が同じ path で呼び返す。 */
-function stripFunctions(v: unknown, path: string): unknown {
-  if (typeof v === "function") return { $fn: path };
-  if (Array.isArray(v)) return v.map((x, i) => stripFunctions(x, `${path}.${i}`));
-  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).filter(([, x]) => x !== undefined).map(([k, x]) => [k, stripFunctions(x, `${path}.${k}`)]));
+function stripFunctions(v: unknown, path: string, fns: Set<string>): unknown {
+  if (typeof v === "function") { fns.add(path); return { $fn: path }; }
+  if (Array.isArray(v)) return v.map((x, i) => stripFunctions(x, `${path}.${i}`, fns));
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).filter(([, x]) => x !== undefined).map(([k, x]) => [k, stripFunctions(x, `${path}.${k}`, fns)]));
   return v;
 }
+/** own property だけを辿る（prototype 連鎖・constructor などは辿らない）。 */
 function lookup(root: unknown, path: string): { fn?: (...a: unknown[]) => unknown; self?: unknown } {
   let self: unknown = undefined, cur: unknown = root;
-  for (const k of path.split(".")) { self = cur; cur = (cur as Record<string, unknown> | undefined)?.[k]; }
+  for (const k of path.split(".")) {
+    if (cur === null || (typeof cur !== "object" && typeof cur !== "function") || !Object.hasOwn(cur as object, k)) return {};
+    self = cur; cur = (cur as Record<string, unknown>)[k];
+  }
   return typeof cur === "function" ? { fn: cur as (...a: unknown[]) => unknown, self } : {};
 }
 
-type Ctx = { deps?: AgentDeps; request?: RunRequest; requestEnv?: Record<string, string> };
+/** 子の問いを絞る範囲。子は本体と同じ OS user で動くので fs は多重の守り。本体だけが持つ権限（deps）を子に広げない事が目的。 */
+type Scope = {
+  /** 読み書きできる根（plan.dir・request.cwd。probe では plan.dir と cwd 用の HOME） */
+  roots: string[];
+  /** cli.launch の cwd の根 */
+  cwdRoots: string[];
+  /** probe の cwd が根の無い "/" の時のため、完全一致で許す cwd */
+  cwdExact?: string[];
+  /** cli.launch の env の上限（request.env。probe では host.env） */
+  envCap: Record<string, string | undefined>;
+  /** credentials.resolve が受ける参照（request.profileRef） */
+  profileRefs: string[];
+};
+type Ctx = { deps?: AgentDeps; request?: RunRequest; requestEnv?: Record<string, string>; hookPaths?: Set<string>; scope?: Scope };
+
+const real = (p: string): string => {
+  const abs = resolve(p);
+  const tail: string[] = [];
+  let cur = abs;
+  for (;;) {
+    try { return join(realpathSync(cur), ...tail.reverse()); } catch { const up = dirname(cur); if (up === cur) return abs; tail.push(cur.slice(up.length).replace(/^[\\/]+/, "")); cur = up; }
+  }
+};
+const under = (p: string, root: string): boolean => { const a = real(p), b = real(root); return a === b || a.startsWith(b.endsWith(sep) ? b : b + sep); };
+const underAny = (p: unknown, roots: string[]): boolean => typeof p === "string" && isAbsolute(p) && roots.some((r) => under(p, r));
+/** cli-adapter の cliName を、子の env の PATH で解く（child-host.mjs の resolveCli と同じ）。 */
+function resolveCliName(name: unknown, pathEnv: string | undefined): string | null {
+  if (typeof name !== "string" || !/^[A-Za-z0-9._-]+$/.test(name)) return null;
+  for (const d of (pathEnv ?? "").split(delimiter)) {
+    if (!d) continue;
+    const p = join(d, name);
+    try { if (statSync(p).isFile()) { accessSync(p, constants.X_OK); return p; } } catch { /* 次 */ }
+  }
+  return null;
+}
 
 /** 子 1 本。state が alive の間だけ request を受ける。 */
 class Child {
@@ -117,11 +158,17 @@ class Child {
   private readonly procs = new Map<number, { p: import("../runtime/contract.ts").CliProcess; killed: boolean }>();
   private cliSeq = 0;
   private stopping = false;
+  /** cli.launch の cmd に許す物: deps.resolveExecutable が返した path と、cli-adapter の cliName の解決結果 */
+  private readonly execs = new Set<string>();
+  private readonly childPath: string | undefined;
+  private cliName: unknown;
   private readonly started = new Map<number, { p: Promise<SendStarted>; res(v: SendStarted): void; done: boolean }>();
 
   constructor(private readonly plan: LaunchPlan, private readonly o: ManagedOptions, private readonly ctx: Ctx = {}) {
+    const childEnv = buildChildEnv(plan, o.parentEnv, ctx.requestEnv, { resolveExecutable: typeof ctx.deps?.resolveExecutable === "function" }, o.readConfigPath);
+    this.childPath = childEnv.PATH;
     this.proc = spawn(o.execPath ?? process.execPath, [HOST_SCRIPT, plan.kind, plan.entry], {
-      cwd: plan.dir, env: buildChildEnv(plan, o.parentEnv, ctx.requestEnv, { resolveExecutable: typeof ctx.deps?.resolveExecutable === "function" }, o.readConfigPath), stdio: ["pipe", "pipe", "pipe"], detached: true,
+      cwd: plan.dir, env: childEnv, stdio: ["pipe", "pipe", "pipe"], detached: true,
     });
     if (this.proc.pid !== undefined) o.onSpawn?.(this.proc.pid);
     this.proc.stdin!.on("error", () => {});
@@ -135,6 +182,7 @@ class Child {
       try { m = JSON.parse(line); } catch { return; }
       if (m.t === "ready") {
         clearTimeout(startup);
+        this.cliName = m.cliName;
         if (m.protocol !== CHILD_PROTOCOL) markFail(err("output_invalid", `child protocol mismatch (got ${String(m.protocol)}, want ${CHILD_PROTOCOL})`));
         else markReady();
       } else if (m.t === "fatal") { this.fatal = { code: m.code, message: m.message }; markFail(err(m.code === "load_failed" ? "crashed" : "output_invalid", `the plugin failed to load: ${m.message}`)); }
@@ -192,14 +240,38 @@ class Child {
   }
 
   private callHook(name: string, args: unknown[]): void {
+    // 子が言う name は、本体が印を付けた関数の path だけ。own property だけを辿る。
+    if (typeof name !== "string" || !this.ctx.hookPaths?.has(name) || !Array.isArray(args)) return;
     const { fn, self } = lookup(this.ctx.request, name);
     if (!fn) return;
     try { const r = fn.apply(self, args); if (r && typeof (r as Promise<unknown>).catch === "function") (r as Promise<unknown>).catch(() => undefined); } catch { /* hook の失敗は run を止めない */ }
   }
 
+  /** fs: plan.dir・request.cwd の下。加えて、解決済みの実行 file の存在確認（exists だけ。Claude の claudePath の確認）。 */
+  private fsCheck(p: unknown, content: boolean): void {
+    const sc = this.ctx.scope;
+    if (typeof p === "string" && sc && underAny(p, sc.roots)) return;
+    if (!content && typeof p === "string" && this.execs.has(p)) return;
+    throw err("permission_denied", "fs: the path is outside what this run may use");
+  }
+  /** cli.launch: cmd は host が解決した実行 file か cliName の解決結果、cwd は request.cwd の下、env は request.env を超えない。 */
+  private launchCheck(cmd: unknown, args: unknown, opts: unknown): void {
+    const sc = this.ctx.scope;
+    const o = (opts ?? {}) as { cwd?: unknown; env?: unknown };
+    const cli = this.plan.kind === "cli-adapter" ? resolveCliName(this.cliName, this.childPath) : null;
+    if (typeof cmd !== "string" || !(this.execs.has(cmd) || (cli !== null && cmd === cli))) throw err("permission_denied", "cli.launch: the command was not resolved by the host or the plugin's cliName");
+    if (!Array.isArray(args) || args.some((a) => typeof a !== "string")) throw err("permission_denied", "cli.launch: bad args");
+    if (!sc || !(underAny(o.cwd, sc.cwdRoots) || (typeof o.cwd === "string" && sc.cwdExact?.includes(o.cwd)))) throw err("permission_denied", "cli.launch: cwd is outside the run's cwd");
+    if (o.env !== undefined) {
+      if (typeof o.env !== "object" || o.env === null) throw err("permission_denied", "cli.launch: bad env");
+      for (const [k, v] of Object.entries(o.env)) if (sc.envCap[k] !== v) throw err("permission_denied", `cli.launch: env ${k} is beyond the run's env`);
+    }
+  }
+
   /** 子からの問い（approval・credentials・fs・cli・resolveExecutable）を本体の deps へ渡し、答えを返す。 */
   private async handleCall(m: { cid: number; method: string; args: any[] }): Promise<void> {
     const d = this.ctx.deps;
+    const sc = this.ctx.scope ?? { roots: [], cwdRoots: [], envCap: {}, profileRefs: [] };
     try {
       let result: unknown = null;
       switch (m.method) {
@@ -211,12 +283,19 @@ class Child {
           try { result = await d.approval({ ...m.args[0], signal: ac.signal }); } finally { this.asks.delete(m.cid); }
           break;
         }
-        case "credentials.resolve": result = d ? await d.credentials.resolve(m.args[0]) : null; break;
-        case "fs.readFile": result = await d!.fs.readFile(m.args[0]); break;
-        case "fs.writeFile": await d!.fs.writeFile(m.args[0], m.args[1]); break;
-        case "fs.exists": result = await d!.fs.exists(m.args[0]); break;
-        case "resolveExecutable": result = (await d!.resolveExecutable?.(m.args[0])) ?? null; break;
+        case "credentials.resolve":
+          if (typeof m.args[0] !== "string" || !sc.profileRefs.includes(m.args[0])) throw err("permission_denied", "credentials: only the profileRef of this run may be resolved");
+          result = d ? await d.credentials.resolve(m.args[0]) : null; break;
+        case "fs.readFile": this.fsCheck(m.args[0], true); result = await d!.fs.readFile(m.args[0]); break;
+        case "fs.writeFile": this.fsCheck(m.args[0], true); await d!.fs.writeFile(m.args[0], m.args[1]); break;
+        case "fs.exists": this.fsCheck(m.args[0], false); result = await d!.fs.exists(m.args[0]); break;
+        case "resolveExecutable": {
+          result = (await d!.resolveExecutable?.(m.args[0])) ?? null;
+          if (typeof result === "string") this.execs.add(result);
+          break;
+        }
         case "cli.launch": {
+          this.launchCheck(m.args[0], m.args[1], m.args[2]);
           const proc = await d!.cli.launch(m.args[0], m.args[1], m.args[2]);
           const id = ++this.cliSeq;
           const x = { p: proc, killed: false };
@@ -296,10 +375,11 @@ const capsFromManifest = (plan: LaunchPlan): HandleCapabilities => ({ ...NO_CAPS
 export function createManagedInstance(plan: LaunchPlan, o: ManagedOptions = {}): AgentInstance {
   return {
     async probe(host: ProbeHost): Promise<ProbeResult> {
-      const c = new Child(plan, o, { deps: o.deps });
+      const hostEnv = Object.fromEntries(Object.entries(host.env ?? {}).filter(([, v]) => v !== undefined)) as Record<string, string>;
+      const c = new Child(plan, o, { deps: o.deps, scope: { roots: [plan.dir], cwdRoots: [plan.dir, ...(hostEnv.HOME ? [hostEnv.HOME] : [])], cwdExact: ["/"], envCap: hostEnv, profileRefs: [] } });
       try {
         await c.ready;
-        const env = Object.fromEntries(Object.entries(host.env ?? {}).filter(([, v]) => v !== undefined));
+        const env = hostEnv;
         return (await c.request("probe", { host: { platform: host.platform, env } })) as ProbeResult;
       } catch (e) {
         const x = e as Error & { code?: RunErrorCode };
@@ -308,21 +388,27 @@ export function createManagedInstance(plan: LaunchPlan, o: ManagedOptions = {}):
     },
     start(request: RunRequest, signal: AbortSignal): AgentHandle {
       const queue = new EventQueue();
-      const c = new Child(plan, o, { deps: o.deps, request, requestEnv: request.env });
+      const hookPaths = new Set<string>();
+      const scope: Scope = { roots: [plan.dir, request.cwd], cwdRoots: [request.cwd], envCap: request.env ?? {}, profileRefs: [request.profileRef] };
+      const c = new Child(plan, o, { deps: o.deps, request, requestEnv: request.env, hookPaths, scope });
       let closed = false;
       c.onEvent = (e) => queue.push(e);
       c.onExit = () => { if (!queue.ended) queue.push(closed ? endEvent("crashed", "closed", "cancelled") : endEvent("crashed", c.describeExit())); };
       // request の全項目を渡す。callback（hooks・providerOptions の関数）は印にして、子から呼び返す。env は子の env に足し、request にも残す。
       const body: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(request)) if (v !== undefined) body[k] = k === "hooks" || k === "providerOptions" ? stripFunctions(v, k) : v;
-      const started = c.ready.then(() => c.request("start", { request: body })).then((r) => (r?.capabilities as HandleCapabilities) ?? NO_CAPS);
+      for (const [k, v] of Object.entries(request)) if (v !== undefined) body[k] = k === "hooks" || k === "providerOptions" ? stripFunctions(v, k, hookPaths) : v;
+      const started = c.ready.then(() => c.request("start", { request: body })).then((r) => r?.capabilities as HandleCapabilities | undefined);
       started.catch((e: Error & { code?: RunErrorCode }) => { if (!queue.ended) queue.push(endEvent((e.code as RunErrorCode) ?? "crashed", e.message)); void c.stop(); });
       let closing: Promise<void> | undefined;
       const close = () => closing ??= (async () => { closed = true; await started.catch(() => undefined); await c.closeGracefully(); queue.push(endEvent("crashed", "closed", "cancelled")); })();
       if (signal.aborted) void close(); else signal.addEventListener("abort", () => void close(), { once: true });
       const call = async (op: string, extra: Record<string, unknown> = {}) => { await started; return c.request(op, extra); };
       const caps: HandleCapabilities = { ...(o.capabilities ?? capsFromManifest(plan)) };
-      void started.then((x) => Object.assign(caps, x)).catch(() => {});
+      // 能力は host（manifest と o.capabilities）が決める。子の返事と食い違う時は警告の log だけ（置き換えない）。
+      void started.then((x) => {
+        const bad = Object.keys(caps).filter((k) => x && JSON.stringify((x as Record<string, unknown>)[k]) !== JSON.stringify((caps as Record<string, unknown>)[k]));
+        if (bad.length) { try { o.deps?.logger?.warn("plugin child reported capabilities that differ from the host's; the host's values are used", { plugin: plan.pluginId, fields: bad }); } catch { /* log の失敗は無視 */ } }
+      }).catch(() => {});
       return {
         capabilities: caps,
         events: queue.iterate(),
