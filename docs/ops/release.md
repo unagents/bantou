@@ -155,7 +155,12 @@ git ls-remote origin refs/heads/develop refs/heads/main refs/tags/v0.1.116
 ## 8. 途中で止まった時
 
 - **push の前に止まった**: script が clone と成果物を消す。原因を直して、同じ版で流し直せる。remote は変わっていない。
-- **push の後に止まった**: clone は `/tmp/bantou-rel-<版>`、成果物は `-out` に残る。同じ版で流し直さない（develop は既にその版）。log の最後の `== ` の段から、残りを手で行う（`gh release create`、`publish-cask.sh <版> <dmg の sha256>`、`Casks/bantou.rb` の commit と push）。
+- **`npm publish` で止まった**（log の最後の `== ` の段が `npm publish server <server の版>`）: `npm publish` は取り消せないので、script はその前から push の後と同じ扱いにし、`failed after push` と出して clone（`/tmp/bantou-rel-<版>`）と成果物（`-out`。検査済みの tgz は `/tmp/bantou-rel-<版>-out/npm/bantou-<server の版>.tgz`）を残す。remote（develop・main）はまだ変わっていない。同じ版で流し直さず、clone の root で続きを手で行う:
+  1. 落ちた理由（npm の login・network 等）を直し、`npm view bantou@<server の版> version` で既に出ていないかを見る（版が返れば出ている。2 を飛ばす）。
+  2. `(cd packages/server && npm publish /tmp/bantou-rel-<版>-out/npm/bantou-<server の版>.tgz)`。release.sh が検査した tgz をそのまま出す。`npm pack` し直さない・`packages/server` の dir から `npm publish` しない（dir から出すと、検査していない物を build し直して出す）。
+  3. `git log -1 --format=%s` が `bantou <版>`（版上げの commit）である事を見てから、`git push origin develop` → `git push origin "$(git rev-parse HEAD):refs/heads/main"`。
+  4. 後は下の「push の後に止まった」と同じ（`gh release create` から）。
+- **push の後に止まった**（`push develop` の段から後）: clone は `/tmp/bantou-rel-<版>`、成果物は `-out` に残る。同じ版で流し直さない（develop は既にその版）。log の最後の `== ` の段から、残りを手で行う（`gh release create`、`publish-cask.sh <版> <dmg の sha256>`、`Casks/bantou.rb` の commit と push）。
 - `publish-cask.sh` は、tap の file が版と sha256 以外で違うと止まる。`Casks/bantou.rb` の行を足し引きした時だけ `--force` で手で流し、出た差分を見る。
 - 公開した版は取り消さない。直しは次の版で出す。
 
