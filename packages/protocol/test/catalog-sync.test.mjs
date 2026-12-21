@@ -105,3 +105,16 @@ test("旧スキーマに新しい要求を送らない判定", () => {
   const lowered = { ...sel, version: 1 };
   assert.equal(now.parseAgentSelection(lowered).ok, false);
 });
+
+test("info.configSchema は禁止キーの検査の外（型の記述）。settings（値）と他の項目は今のまま", () => {
+  const e = fx("entry");
+  const props = { path: { type: "string" }, auth: { type: "string" }, token: { type: "string" } };
+  const withSchema = (configSchema) => ({ ...e, info: { ...e.info, configSchema } });
+  assert.equal(now.isCatalogEntry(withSchema({ type: "object", properties: props })), true, "configSchema の properties に path / auth / token");
+  assert.equal(now.isPluginInfoSnapshot({ ...e.info, configSchema: { type: "object", properties: props } }), true);
+  assert.equal(now.isCatalogEntry({ ...e, execution: { ...e.execution, settings: { path: "x" } } }), false, "settings の path");
+  assert.equal(now.isCatalogEntry({ ...e, execution: { ...e.execution, settings: { nested: { token: "x" } } } }), false, "settings の token");
+  assert.equal(now.isCatalogEntry({ ...e, info: { ...e.info, auth: "x" } }), false, "info の他の項目");
+  assert.equal(now.isCatalogEntry(withSchema({ ref: "x" })), false, "configSchema 直下の ref");
+  assert.equal(now.isCatalogEntry(withSchema("x")), false, "configSchema は object");
+});

@@ -493,6 +493,19 @@ function hasForbiddenKey(v: unknown, depth = 0): boolean {
   return Object.keys(v).some((k) => v[k] !== undefined && (FORBIDDEN_ENTRY_KEYS.has(k.toLowerCase().replace(/[_-]/g, "")) || hasForbiddenKey(v[k], depth + 1)));
 }
 
+/**
+ * Forbidden-key check of an entry or info, except the value of `info.configSchema` (a type description from the manifest, not a value: names like
+ * `path` / `auth` are right there). Only its direct keys are checked, so a `ref` cannot sit right under it.
+ */
+function hasForbiddenKeyOutsideConfigSchema(v: Record<string, unknown>, isInfo: boolean): boolean {
+  if (isInfo) {
+    const { configSchema, ...rest } = v;
+    return hasForbiddenKey(rest) || (isRecord(configSchema) && Object.keys(configSchema).some((k) => configSchema[k] !== undefined && FORBIDDEN_ENTRY_KEYS.has(k.toLowerCase().replace(/[_-]/g, ""))));
+  }
+  const { info, ...rest } = v;
+  return hasForbiddenKey(rest) || (isRecord(info) && hasForbiddenKeyOutsideConfigSchema(info, true));
+}
+
 /** An HTTPS URL without userinfo, query or fragment (no credential in the URL). */
 export function isHttpsUrlWithoutCredential(v: unknown): v is string {
   if (!nonEmpty(v)) return false;
@@ -506,7 +519,7 @@ export function isHttpsUrlWithoutCredential(v: unknown): v is string {
 
 /** The snapshot of the plugin's info (provisional shape, to be aligned with the info type of Kuroco's contract once fixed): models (unique ids), capabilities, optional config schema. */
 export function isPluginInfoSnapshot(v: unknown): v is PluginInfoSnapshot {
-  if (!isRecord(v) || hasForbiddenKey(v) || !Array.isArray(v.models) || v.models.length > CAPABILITY_MAX_MODELS || !Array.isArray(v.capabilities) || !v.capabilities.every(nonEmpty)) return false;
+  if (!isRecord(v) || hasForbiddenKeyOutsideConfigSchema(v, true) || !Array.isArray(v.models) || v.models.length > CAPABILITY_MAX_MODELS || !Array.isArray(v.capabilities) || !v.capabilities.every(nonEmpty)) return false;
   if (v.configSchema !== undefined && !isRecord(v.configSchema)) return false;
   const ok = v.models.every((m) => isRecord(m) && isValidModelId(m.modelId) && nonEmpty(m.label) && m.label.length <= CAPABILITY_LABEL_MAX_LENGTH && (m.default === undefined || typeof m.default === "boolean"));
   return ok && new Set(v.models.map((m) => (m as { modelId: string }).modelId)).size === v.models.length;
@@ -520,7 +533,7 @@ export function isPluginInfoSnapshot(v: unknown): v is PluginInfoSnapshot {
  * The server calls it before applying; a failure keeps the applied catalog.
  */
 export function isCatalogEntry(v: unknown): v is CatalogEntry {
-  if (!isEntryShell(v) || v.schemaVersion !== CATALOG_ENTRY_SCHEMA_VERSION || typeof v.enabled !== "boolean" || hasForbiddenKey(v)) return false;
+  if (!isEntryShell(v) || v.schemaVersion !== CATALOG_ENTRY_SCHEMA_VERSION || typeof v.enabled !== "boolean" || hasForbiddenKeyOutsideConfigSchema(v, false)) return false;
   if (!isRecord(v.source) || !isHttpsUrlWithoutCredential(v.source.versionListUrl)) return false;
   if (!isValidSemver(v.pluginVersion) || !nonEmpty(v.contractVersion)) return false;
   if (!Array.isArray(v.artifacts) || v.artifacts.length === 0 || v.artifacts.length > 64) return false;
