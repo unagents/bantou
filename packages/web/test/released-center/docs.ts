@@ -9,7 +9,7 @@ import { ALL_SESSION_FIELDS } from "../../../ui/api/session-fields-util";
 import * as approvalDocs from "../../../ui/api/approval-docs";
 import * as conversation from "../../../ui/api/conversation";
 import * as features from "../../../ui/api/center-features";
-import * as remote from "../../../ui/api/remote-agents";
+import * as remote from "../../../ui/api/remote-agent-docs";
 import * as temp from "../../../ui/composables/tempChat";
 import type { SessionFieldSet } from "../../../ui/api/session-fields-util";
 
