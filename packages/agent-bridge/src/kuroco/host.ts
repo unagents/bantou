@@ -6,7 +6,8 @@ import type { KurocoOptions, SourceAccess, StoreLimits } from "@kuroco/runtime";
 
 /**
  * store.limits の Bantou の既定値（4 項目とも Kuroco では必須）。ホストは上書きできる。
- * 根拠: プラグインのパックは JS の入口と manifest・同梱の小さな資源で、実行ファイルや大きなモデルは含まない前提。
+ * 根拠: 公式 Claude/Codex の配布物は CLI を同梱しない（#80「CLIの同梱・自動ログインを前提としない」）ので小さい。
+ *  JAI のパックは SDK と native addon（1 つ 11〜16MB、4 対象）を含む。既定の上限で足りない場合はホストが limits で上書きする。
  *  - 版一覧 1 MiB: 版×対象の行（1 行 約 300 B）で数千行まで入る。それ以上は取り違えか悪意とみなす。
  *  - 圧縮アーカイブ 64 MiB: 依存を束ねた JS パックでも十分余る大きさで、ホスト 1 台の回線・disk に過大でない。
  *  - 展開後 256 MiB: 圧縮の 4 倍。gzip 爆弾（小さな圧縮が巨大に展開）を止める上限として別に持つ。
@@ -59,6 +60,11 @@ export function buildKurocoOptions(policy: KurocoHostPolicy): KurocoOptions {
     if (u.protocol !== "https:" || u.username !== "" || u.password !== "") throw new Error(`kuroco host: 許す配布元は userinfo なしの https の origin: ${o}`);
     return u.origin;
   });
+  // 指定された項目は正の安全な整数だけ許す（既定値で黙って上書きしない。設定の誤りは起動時に知らせる）
+  for (const [k, v] of Object.entries(policy.limits ?? {})) {
+    if (!(k in KUROCO_DEFAULT_LIMITS)) throw new Error(`kuroco host: limits.${k} は未知の項目`);
+    if (typeof v !== "number" || !Number.isSafeInteger(v) || v <= 0) throw new Error(`kuroco host: limits.${k} は正の安全な整数で渡す（受け取った値: ${String(v)}）`);
+  }
   const limits: StoreLimits = { ...KUROCO_DEFAULT_LIMITS, ...policy.limits };
   const logger = policy.logger;
   return {
@@ -66,7 +72,16 @@ export function buildKurocoOptions(policy: KurocoHostPolicy): KurocoOptions {
     async resolveSourceAccess(url: string): Promise<SourceAccess> {
       // リダイレクトの各段でも呼ばれる。許した一覧の外へ出る段はここで断る
       if (!isAllowedSourceUrl(url, origins)) return { allowed: false };
-      const cred = await policy.credentials?.(url);
+      let cred: Awaited<ReturnType<KurocoCredentialResolver>>;
+      try {
+        cred = await policy.credentials?.(url);
+      } catch {
+        // 窓口の失敗は取得を断る側に倒す。例外は Kuroco に流さず、log に URL の資格の部分（userinfo・query・fragment）を出さない
+        let where = "(url 不明)";
+        try { const u = new URL(url); where = `${u.origin}${u.pathname}`; } catch { /* 出さない */ }
+        logger?.warn?.(`kuroco host: 資格の解決窓口が失敗したため取得を断った: ${where}`);
+        return { allowed: false };
+      }
       return { allowed: true, ...(cred?.headers ? { headers: cred.headers } : {}), ...(cred?.ca ? { ca: cred.ca } : {}) };
     },
     log(entry: LogEntry): void { logger?.[entry.level]?.(entry.message); },

@@ -140,6 +140,25 @@ describe("Kuroco のホスト接続（準備側）", () => {
     assert.equal(await errCode(list.inspectSource(source())), "fetch/version_list_too_large");
   });
 
+  it("資格の窓口が throw したら { allowed: false } と warn（資格を log に出さない）", async () => {
+    const warns: string[] = [];
+    const opts = buildKurocoOptions({ storeDir: store("x"), allowedOrigins: [origin], logger: { warn: (m) => warns.push(m) },
+      credentials: () => { throw new Error("boom secret-token"); } });
+    assert.deepEqual(await opts.resolveSourceAccess(`${origin}/x?token=SECRET#frag`), { allowed: false });
+    const async_ = buildKurocoOptions({ storeDir: store("x"), allowedOrigins: [origin], credentials: async () => { throw new Error("rej"); } });
+    assert.deepEqual(await async_.resolveSourceAccess(`${origin}/y`), { allowed: false });
+    assert.equal(warns.length, 1);
+    assert.ok(!warns[0]!.includes("SECRET") && !warns[0]!.includes("secret-token") && !warns[0]!.includes("frag"), warns[0]);
+  });
+
+  it("limits の不正な値は既定値で上書きせず投げる", () => {
+    for (const bad of [undefined, 0, -1, 1.5, Number.NaN, Infinity, 2 ** 60, "10" as unknown as number]) {
+      assert.throws(() => buildKurocoOptions({ storeDir: store("x"), allowedOrigins: [], limits: { maxEntries: bad as number } }), /limits\.maxEntries/, String(bad));
+    }
+    assert.throws(() => buildKurocoOptions({ storeDir: store("x"), allowedOrigins: [], limits: { bogus: 1 } as never }), /bogus/);
+    assert.equal(buildKurocoOptions({ storeDir: store("x"), allowedOrigins: [], limits: { maxEntries: 7 } }).store.limits.maxEntries, 7);
+  });
+
   it("log は Bantou の logger へ渡る", () => {
     const got: string[] = [];
     const opts = buildKurocoOptions({ storeDir: store("x"), allowedOrigins: [], logger: { warn: (m) => got.push(`w:${m}`), info: (m) => got.push(`i:${m}`) } });
