@@ -151,7 +151,8 @@ test.describe("PC width main screen", () => {
   test("sleep asks first (background unknown), then sleeps; opening the sleeping session wakes it", async ({ page, stack }) => {
     stack.center.tools.set("session_list", [{ name: "alpha", state: "connected" }, { name: "beta", state: "connected", backgroundKnown: false }]);
     await page.goto("/s/alpha");
-    await page.locator('[data-testid="session-sleep"][data-name="beta"]').click();
+    await page.locator('[data-testid="session-row-menu"][data-name="beta"]').click();
+    await page.getByRole("menuitem", { name: /スリープさせる/ }).click();
     await expect(page.getByTestId("sleep-confirm-continue")).toBeVisible();
     await page.getByTestId("sleep-confirm-continue").click();
     await expect.poll(() => stack.mutations.filter((m) => m.name === "sleepSession")).toEqual([{ name: "sleepSession", variables: { name: "beta", ack: true } }]);
