@@ -27,6 +27,8 @@ const expected = (): Record<string, Landing> => {
     // ③ the sentence 「center を更新すると選べます」 (fetchKindModels → null)
     "docs.Q_AGENT_MODELS": { handled: "fetchKindModels returns null; AgentModelSelect says 「center を更新すると選べます」" },
     // ② the section is not shown (remote-agents.ts: null)
+    // the stop: stopSession is rejected by the released schema; stop-session.ts turns it into 「center を更新すると使えます」
+    "docs.M_STOP_SESSION": { handled: "stopSession throws STOP_NEEDS_UPDATE; the toast says 「center を更新すると使えます」" },
     "remote.Q_SERVERS": { handled: "fetchRemoteAgentServers returns null: the 「リモート実行」 section is not shown" },
     "remote.Q_SESSION": { handled: "fetchSessionRemoteAgents returns null: the section is not shown" },
     "remote.M_SET": { handled: "the section is not shown, so it is never sent" },
