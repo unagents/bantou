@@ -1826,3 +1826,38 @@ test("daemon: 送信が失敗した後に成功したら（messenger-client 0.10
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("daemon 起動: コピーが無ければ、完全版の照会は登録の先頭の Center だけに出す", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "bantou-daemon-startq-"));
+  try {
+    const ws = join(dir, "ws");
+    await mkdir(ws, { recursive: true });
+    await writeFile(
+      join(ws, CENTERS_FILE),
+      JSON.stringify({ centers: { "center-1": { hosts: ["127.0.0.1"], port: 1, token: "t" }, "center-2": { hosts: ["127.0.0.1"], port: 2, token: "t" } } }),
+    );
+    const sent: Array<{ to: string; text: string }> = [];
+    const create = (() => ({
+      peer: { id: "fake-id" },
+      onMessage: () => {},
+      connect: async () => {},
+      setProtocol: async () => ({ name: "bantou", version: "2.0.0", hash: "h" }),
+      unsetProtocol: async () => {},
+      send: async (to: string, text: string) => {
+        sent.push({ to, text });
+      },
+      close: async () => {},
+    })) as unknown as NonNullable<DaemonDeps["createClient"]>;
+    const d = await startDaemon(await daemonConfig(dir), { machineId: () => "m", startMcp: stubMcp, createClient: create });
+    try {
+      await new Promise((r) => setTimeout(r, 50));
+      const q = (to: string) => sent.filter((s) => s.to === to && s.text.includes("catalog-query")).length;
+      assert.equal(q("center-1"), 1, "先頭の Center へ照会");
+      assert.equal(q("center-2"), 0, "2 番目の Center へは出さない");
+    } finally {
+      await d.stop();
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

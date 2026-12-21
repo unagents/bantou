@@ -52,7 +52,7 @@ async function rig(opts: { registered?: string[]; prepare?: PrepareStates; sendF
 
 const res = (requestId: string, r: Record<string, unknown>): CatalogResponse =>
   ({ protocol: PROTOCOL_NAME, callType: "reply", order: "catalog-response", requestId, ...r }) as unknown as CatalogResponse;
-const snap = (id: string, revision: number) => ({ kind: "snapshot", catalogId: "cat-1", revision, plugins: [{ pluginId: "claude", enabled: true }] }) && res(id, { kind: "snapshot", catalogId: "cat-1", revision, plugins: [{ pluginId: "claude", enabled: true }] });
+const snap = (id: string, revision: number) => res(id, { kind: "snapshot", catalogId: "cat-1", revision, plugins: [{ pluginId: "claude", enabled: true }] });
 const notice = (revision: number): CatalogSyncNotice =>
   ({ protocol: PROTOCOL_NAME, callType: "invoke", order: "catalog-sync", catalogId: "cat-1", revision }) as CatalogSyncNotice;
 
