@@ -273,12 +273,36 @@ export function stripWarning(text: string): string {
 }
 
 /**
- * brokerUrl（config）を指した時の client の option。env の host を外し・discovery を切り、その URL だけを broker にする。
+ * brokerUrl（config）を指した時の client の option。discovery を切り、別の broker へ付け替えない（決め D133・D135）。
+ * - path なしの http（IPv6 を含む）: client の config の host・port を brokerUrl から作る（port なしは補った port）。client は最初から最後まで http://<host>:<port> だけへ繋ぐ（届かない間も同じ URL へ繋ぎ直す）。
+ * - https・path 付き: client の host の道は scheme と path を落とすので使わず（host は空）、brokers の道に任せる。client は URL の origin（scheme・host・port）だけを使い、path は落とす（既知の限界）。
+ *   届かない時の local fallback（http://127.0.0.1:<config の port>）が別の broker にならないよう、config の port は 1 にする（brokerUrl の port は URL に補ってある。書いた :443・:80 だけはその port）。
+ * port の無い brokerUrl は、env の AGENT_MESSENGER_PORT か 7901 を補ってから使う（withDefaultPort。決め D137）。
  * brokerUrl が無ければ空（普通の解決: env → config → UDP 発見 → ローカル fallback）。
  */
 export function brokerOptions(brokerUrl: string | undefined, env: NodeJS.ProcessEnv = process.env): { brokers?: string[]; config?: ClientConfig } {
   if (brokerUrl === undefined) return {};
-  return { brokers: [brokerUrl], config: { ...loadMessengerConfig(env), host: "", discoveryEnabled: false } };
+  const base = loadMessengerConfig(env);
+  const full = withDefaultPort(brokerUrl, env);
+  let u: URL;
+  try { u = new URL(full); } catch { /* URL でない: host を空にして従来の解決（brokers の 1 つ） */
+    return { brokers: [brokerUrl], config: { ...base, host: "", discoveryEnabled: false } };
+  }
+  const port = u.port !== "" ? Number(u.port) : u.protocol === "https:" ? 443 : 80;
+  const plainHttp = u.protocol === "http:" && u.pathname === "/" && u.search === "" && u.hash === "";
+  if (plainHttp) return { brokers: [full], config: { ...base, host: u.hostname, port, discoveryEnabled: false } };
+  // port は full に補ってあるので config の port は使わない。fallback（http://127.0.0.1:<port>）が別の broker へ向かない 1 にする（決め D137）。ただし書いてある :443（https）・:80（http）は URL の port が空になり client が config の port で補い直すので、その port（443・80）を config に置く
+  return { brokers: [full], config: { ...base, host: "", port: u.port === "" ? port : 1, discoveryEnabled: false } };
+}
+
+/**
+ * port の無い brokerUrl に、env の AGENT_MESSENGER_PORT か既定 7901 を補った URL（決め D137。直す前の client の normalizeUrl と同じ）。
+ * 書いてある port（http の :80・https の :443 を含む）は触らない。scheme の無い物・URL でない物はそのまま返す。client（brokerOptions）と post が同じ URL を使う。
+ */
+export function withDefaultPort(brokerUrl: string, env: NodeJS.ProcessEnv = process.env): string {
+  const m = /^(https?:\/\/(?:[^/?#@]*@)?(?:\[[^\]]*\]|[^/?#:]*))(:\d*)?(?=[/?#]|$)/i.exec(brokerUrl.trim());
+  if (!m || (m[2] !== undefined && m[2].length > 1)) return brokerUrl;
+  return `${m[1]}:${loadMessengerConfig(env).port}${brokerUrl.trim().slice(m[0].length)}`;
 }
 
 /** 実 client を作る。名前は center の名前（bantou-center-<key>）。brokerUrl があればそれに繋ぐ。無ければ普通の解決で broker につなぐ。 */
@@ -462,7 +486,7 @@ export function createServerLink(opts: {
     (async (path, body, ms) => {
       const cfg = opts.brokerUrl !== undefined ? { ...loadMessengerConfig(process.env), host: "", discoveryEnabled: false } : loadMessengerConfig(process.env);
       const bc = createBrokerClient(cfg.token);
-      if (!brokerUrlCache) brokerUrlCache = opts.brokerUrl ?? (await resolveBroker(cfg, bc, () => {}, undefined)).url;
+      if (!brokerUrlCache) brokerUrlCache = opts.brokerUrl !== undefined ? withDefaultPort(opts.brokerUrl) : (await resolveBroker(cfg, bc, () => {}, undefined)).url;
       bc.setUrl(brokerUrlCache);
       return bc.post(path as "/poll-messages", body as { id: string }, { timeoutMs: ms });
     });
