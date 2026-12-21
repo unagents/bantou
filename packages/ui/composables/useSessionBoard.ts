@@ -30,12 +30,16 @@ export const ACTIVITY_CHIPS: { key: ChipKey; label: string; icon: string; hideZe
  * session alone, once the list has it (the web's `/s/<name>`; nothing else is picked first, so nothing else is woken).
  */
 import { createWakeMarks } from "./wakeMarks";
+import { createStopMarks } from "./stopButton";
+import { reactive } from "vue";
 
 export type SessionPick = "first" | "none" | { only: string };
 
 // Shared by every board (the web remounts the board when the URL moves to another session): a session being woken, until
 // the list read after the wake says it is awake, is not woken again (nor longer than WAKE_MARK_TIMEOUT_MS if it hangs).
 const waking = createWakeMarks();
+// A session whose stopSession is being sent: its stop button is not pressable and a second stop is not sent (reactive: the button sees it).
+const stopMarks = createStopMarks(reactive(new Map<string, symbol>()));
 
 export function useSessionBoard(board: Pick<Board, "sessions" | "centerList" | "activityCounts">, opts: { pick?: () => SessionPick } = {}) {
   const { sessions, centerList, activityCounts } = board;
@@ -89,16 +93,20 @@ export function useSessionBoard(board: Pick<Board, "sessions" | "centerList" | "
     }
     void refreshSessions();
   }
-  /** Stop a session's claude without a handoff (the conversation stays; "起こす" brings it back). */
+  /** Stop a session's claude without a handoff (the conversation stays; "起こす" brings it back). Not sent again while it is being sent. */
   async function stop(name: string) {
-    try {
-      await stopSession(name);
-      toast.add({ title: `${name} を止めた`, color: "success" });
-    } catch (e) {
-      toast.add({ title: `${name} を止められない`, description: e instanceof Error ? e.message : String(e), color: "error" });
-    }
+    await stopMarks.run(name, async () => {
+      try {
+        await stopSession(name);
+        toast.add({ title: `${name} を止めた`, color: "success" });
+      } catch (e) {
+        toast.add({ title: `${name} を止められない`, description: e instanceof Error ? e.message : String(e), color: "error" });
+      }
+    });
     void refreshSessions();
   }
+  /** Whether the session's stopSession is being sent (its stop button is not pressable then). */
+  const stopping = (name: string): boolean => stopMarks.has(name);
   /** Wake a stopped (not asleep) session: `wakeSession` does nothing for it, so it is restarted (`restartSession`, the previous conversation continues). */
   async function wakeStopped(name: string) {
     if (waking.has(name)) return;
@@ -225,6 +233,7 @@ export function useSessionBoard(board: Pick<Board, "sessions" | "centerList" | "
     onLoggedIn,
     sleep,
     stop,
+    stopping,
     wakeStopped,
     openSession,
   };

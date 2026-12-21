@@ -20,6 +20,7 @@ import { useConversationDrop } from "../../../ui/composables/useConversationDrop
 import { useAgentColors } from "../../../ui/composables/useAgentColors";
 
 import { TERMINAL_VIEW_NOTICE } from "../../../ui/composables/useCenterOld";
+import { STOP_ICON } from "../../../ui/composables/stopButton";
 
 import type { Ref } from "vue";
 
@@ -30,7 +31,7 @@ const board = useBoard();
 const { centerList } = board;
 useAgentColors();
 const { centerOld } = useCenterOld(() => centerList.value.reachable);
-const { selectedGroup, openSession, settingsFor, settingsDialogOpen, openSettings, fromConfig, onSessionRenamed, onSessionUpdated, loginOpen, onLoggedIn, sleep, stop, wakeStopped } =
+const { selectedGroup, openSession, settingsFor, settingsDialogOpen, openSettings, fromConfig, onSessionRenamed, onSessionUpdated, loginOpen, onLoggedIn, sleep, stop, stopping, wakeStopped } =
   useSessionBoard(board, { pick: () => ({ only: name.value }) });
 // Opening the page picks the session (a sleeping one is woken, as on the PC width).
 watch(
@@ -181,9 +182,9 @@ function clickSleepHere() {
 }
 const stopAsk = ref<{ name: string; message: string; proceed: () => void } | null>(null);
 const stopAskOpen = computed({ get: () => stopAsk.value !== null, set: (v) => { if (!v) stopAsk.value = null; } });
-const stopState = computed(() => (group.value ? stopButtonState(group.value) : { disabled: true, title: undefined }));
+const stopState = computed(() => (group.value ? stopButtonState(group.value, stopping(group.value.name)) : { disabled: true, title: undefined }));
 function clickStopHere() {
-  if (group.value) clickStop(group.value, stop, (n, message, proceed) => (stopAsk.value = { name: n, message, proceed }));
+  if (group.value) clickStop(group.value, stop, (n, message, proceed) => (stopAsk.value = { name: n, message, proceed }), stopping(group.value.name));
 }
 function confirmStop() {
   const a = stopAsk.value;
@@ -279,7 +280,7 @@ function renamed(from: string, to: string) {
               v-if="!fromConfig(name)"
               variant="ghost"
               color="neutral"
-              icon="i-lucide-square"
+              :icon="STOP_ICON"
               label="止める"
               :aria-label="`${name} を止める`"
               class="min-h-11 min-w-0 flex-1 justify-center gap-1 rounded-none px-1 text-xs max-[359px]:flex-col max-[359px]:!gap-0.5 max-[359px]:!text-[10px] max-[359px]:leading-tight" :class="stacked ? 'flex-col !gap-0.5 !text-[10px] leading-tight' : ''"

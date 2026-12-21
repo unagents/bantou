@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 import { GraphqlError } from "../api/graphql-client";
 import { M_STOP_SESSION } from "../api/graphql-docs";
 import { STOP_NEEDS_UPDATE, stopSessionWith } from "../api/stop-session";
-import { clickStop, STOP_CONFIRM_MESSAGE, stopButtonState, wakeButtonShown } from "../composables/stopButton";
+import { clickStop, createStopMarks, STOP_CONFIRM_MESSAGE, STOP_ICON, stopButtonState, wakeButtonShown } from "../composables/stopButton";
 
 const row = (o: Record<string, unknown> = {}) => ({ name: "pm1", sleeping: false, state: "connected" as const, ...o });
 
@@ -56,3 +57,89 @@ describe("stopSession API", () => {
   });
 });
 
+
+/** The button (`<UButton` / `<button`) holding `data-testid="<id>"`: from its start to its end. */
+const buttonOf = (file: string, id: string): string => {
+  const src = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+  const at = src.indexOf(`data-testid="${id}"`);
+  assert.ok(at >= 0, `${file} に ${id} が無い`);
+  const start = Math.max(src.lastIndexOf("<UButton", at), src.lastIndexOf("<button", at));
+  const ends = [src.indexOf("/>", at), src.indexOf("</UButton>", at), src.indexOf("</button>", at)].filter((i) => i >= 0);
+  return src.slice(start, Math.min(...ends));
+};
+const iconsOf = (b: string): string[] => b.match(/i-lucide-[a-z0-9-]+/g) ?? [];
+
+describe("止める釦の icon は割り込みと見分けられる", () => {
+  const interrupts = [["components/conversation/Composer.vue", "composer-interrupt"], ["components/conversation/StatusBar.vue", "status-interrupt"]] as const;
+  const stops = [["components/MainBoard.vue", "session-stop"], ["components/MainBoard.vue", "terminal-view-stop"], ["../web/app/components/PhoneSessionPage.vue", "session-stop"]] as const;
+  test("止めるは i-lucide-power。割り込みの釦（入力欄・状態の帯）の icon とは違う", () => {
+    assert.equal(STOP_ICON, "i-lucide-power");
+    for (const [f, id] of interrupts) {
+      const icons = iconsOf(buttonOf(f, id));
+      assert.ok(icons.includes("i-lucide-square"), `${f} ${id} の割り込みは四角: ${icons.join(",")}`);
+      assert.ok(!icons.includes(STOP_ICON), `${f} ${id} の割り込みに止めるの icon が無い`);
+    }
+  });
+  test("desktop の一覧・端末の帯・phone の止める釦は STOP_ICON を使い、割り込みの四角を使わない", () => {
+    for (const [f, id] of stops) {
+      const b = buttonOf(f, id);
+      assert.match(b, /:icon="STOP_ICON"/, `${f} ${id}`);
+      assert.deepEqual(iconsOf(b), [], `${f} ${id} に別の icon の文字が無い`);
+    }
+  });
+});
+
+describe("止める間の 2 回押しの守り", () => {
+  test("stopSession を送っている間は釦を押せない（題は「止めている」）。終われば戻る", () => {
+    assert.deepEqual(stopButtonState(row(), true), { disabled: true, title: "止めている" });
+    assert.equal(stopButtonState(row(), false).disabled, false);
+  });
+  test("送っている間に押しても確かめを出さない", () => {
+    let asked = false;
+    clickStop(row(), () => {}, () => (asked = true), true);
+    assert.equal(asked, false);
+  });
+  test("送っている間の 2 回目の stop は送らず、終われば（成功・失敗とも）また送れる", async () => {
+    const m = createStopMarks(new Map(), 1000);
+    const sent: string[] = [];
+    let release!: () => void;
+    const send = (n: string) => m.run(n, () => (sent.push(n), new Promise<void>((r) => (release = r))));
+    const first = send("pm1");
+    assert.equal(m.has("pm1"), true);
+    assert.equal(stopButtonState(row(), m.has("pm1")).disabled, true);
+    assert.equal(await send("pm1"), false);
+    assert.equal(await m.run("pm2", async () => void sent.push("pm2")), true, "ほかの session は止められる");
+    assert.deepEqual(sent, ["pm1", "pm2"]);
+    release();
+    assert.equal(await first, true);
+    assert.equal(m.has("pm1"), false);
+    assert.equal(stopButtonState(row(), m.has("pm1")).disabled, false);
+    await assert.rejects(m.run("pm1", async () => Promise.reject(new Error("x"))));
+    assert.equal(m.has("pm1"), false);
+  });
+  test("押して確かめた後、送っている間は 2 回目を押しても送られない（画面の流れ）", async () => {
+    const m = createStopMarks(new Map(), 1000);
+    const sent: string[] = [];
+    let release!: () => void;
+    const stop = (n: string) => m.run(n, () => (sent.push(n), new Promise<void>((r) => (release = r))));
+    let go: (() => void) | undefined;
+    const ask = (_n: string, _m: string, p: () => void) => (go = p);
+    clickStop(row(), stop, ask, m.has("pm1"));
+    go!();
+    go = undefined;
+    clickStop(row(), stop, ask, m.has("pm1"));
+    assert.equal(go, undefined, "2 回目は確かめも出ない");
+    release();
+    await new Promise((r) => setTimeout(r, 0));
+    clickStop(row(), stop, ask, m.has("pm1"));
+    assert.ok(go, "終われば押せる");
+    assert.deepEqual(sent, ["pm1"]);
+  });
+  test("送りが戻らなくても、上限の後はまた押せる", async () => {
+    const m = createStopMarks(new Map(), 30);
+    void m.run("pm1", () => new Promise<void>(() => {}));
+    assert.equal(m.has("pm1"), true);
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(m.has("pm1"), false);
+  });
+});

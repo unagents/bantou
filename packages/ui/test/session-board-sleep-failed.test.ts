@@ -75,6 +75,27 @@ describe("useSessionBoard stop / wakeStopped", () => {
     assert.equal(toasts[1]!.description, "center を更新すると使えます");
     stopImpl = async () => {};
   });
+  test("stopSession を送っている間は押せない（stopping）。2 回目の stop は送らず、終われば戻る", async () => {
+    const b = await mk();
+    calls.length = 0;
+    let release!: () => void;
+    stopImpl = () => new Promise<void>((r) => (release = r));
+    const seen = vue.computed(() => b.stopping("pm1"));
+    assert.equal(seen.value, false);
+    const first = b.stop("pm1");
+    assert.equal(b.stopping("pm1"), true);
+    assert.equal(seen.value, true, "画面（computed）にも見える");
+    await b.stop("pm1");
+    assert.deepEqual(calls, ["stop:pm1"], "2 回目は送らない");
+    assert.equal(b.stopping("pm2"), false, "ほかの session は押せる");
+    release();
+    await first;
+    assert.equal(b.stopping("pm1"), false);
+    assert.equal(seen.value, false);
+    stopImpl = async () => {};
+    await b.stop("pm1");
+    assert.deepEqual(calls, ["stop:pm1", "stop:pm1"], "終わればまた送れる");
+  });
   test("止めた後の起こすは wakeSession でなく restartSession", async () => {
     const b = await mk();
     calls.length = 0;

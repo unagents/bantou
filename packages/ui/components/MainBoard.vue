@@ -17,6 +17,7 @@ import { useAgentColors } from "../composables/useAgentColors";
 import { sessionIconColor, sessionIconLabel } from "../composables/agentView";
 import { useConversationDrop } from "../composables/useConversationDrop";
 import { useCenterOld, CENTER_OLD_NOTICE, TERMINAL_VIEW_NOTICE } from "../composables/useCenterOld";
+import { STOP_ICON } from "../composables/stopButton";
 
 const props = defineProps<{
   /** A session to show picked (web: the URL `/s/<name>` opened at PC width). Unset: the board picks as usual. */
@@ -55,6 +56,7 @@ const {
   onLoggedIn,
   sleep,
   stop,
+  stopping,
   wakeStopped,
   openSession,
 } = useSessionBoard(board, { pick: () => (props.select ? { only: props.select } : "first") });
@@ -307,13 +309,13 @@ defineExpose({ openCenter, openCenterUpdate });
                 variant="ghost"
                 color="neutral"
                 size="xs"
-                icon="i-lucide-square"
+                :icon="STOP_ICON"
                 :aria-label="`${g.name} を止める`"
-                :disabled="stopButtonState(g).disabled"
-                :title="stopButtonState(g).title"
+                :disabled="stopButtonState(g, stopping(g.name)).disabled"
+                :title="stopButtonState(g, stopping(g.name)).title"
                 data-testid="session-stop"
                 :data-name="g.name"
-                @click="clickStop(g, stop, askStop)"
+                @click="clickStop(g, stop, askStop, stopping(g.name))"
               />
               <UButton
                 v-if="!fromConfig(g.name) && wakeButtonShown(g)"
@@ -430,12 +432,12 @@ defineExpose({ openCenter, openCenterUpdate });
                   size="sm"
                   variant="soft"
                   color="neutral"
-                  icon="i-lucide-square"
+                  :icon="STOP_ICON"
                   label="止める"
-                  :disabled="stopButtonState(selectedGroup).disabled"
-                  :title="stopButtonState(selectedGroup).title"
+                  :disabled="stopButtonState(selectedGroup, stopping(selectedGroup.name)).disabled"
+                  :title="stopButtonState(selectedGroup, stopping(selectedGroup.name)).title"
                   data-testid="terminal-view-stop"
-                  @click="clickStop(selectedGroup, stop, askStop)"
+                  @click="clickStop(selectedGroup, stop, askStop, stopping(selectedGroup.name))"
                 />
                 <UButton
                   v-if="!fromConfig(selectedGroup.name) && wakeButtonShown(selectedGroup)"
