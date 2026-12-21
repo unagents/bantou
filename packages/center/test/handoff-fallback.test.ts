@@ -386,6 +386,9 @@ test("D141: 動いている session の種類替えは眠りを経ず、代替�
     const rec = (await r.saved("agent-sessions.json").catch(() => [])).concat(await r.saved("sessions.json")).find((x) => x.name === "pm1")!;
     assert.equal(rec.agent, undefined);
     assert.equal(rec.sleeping, undefined);
+    // 巻き戻しの起動は、live の会話の id（偽の claude の init が答える s1）で元の会話を resume する（新しい会話にしない）
+    const argv = (JSON.parse(await readFile(join(r.dir, "argv.json"), "utf8")) as { argv: string[] }).argv;
+    assert.equal(argv[argv.indexOf("--resume") + 1], "s1", `元の会話の id で resume（${argv.join(" ")}）`);
   });
 });
 
