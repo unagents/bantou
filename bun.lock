@@ -14,6 +14,15 @@
         "typescript": "~5.9.0",
       },
     },
+    "packages/agent-plugin-contract": {
+      "name": "@agent-hand/bantou-agent-plugin-contract",
+      "version": "1.0.0",
+      "devDependencies": {
+        "@types/node": "^22.0.0",
+        "tsx": "^4.19.0",
+        "typescript": "~5.9.0",
+      },
+    },
     "packages/center": {
       "name": "@agent-hand/bantou-center",
       "version": "0.2.0",
@@ -169,6 +178,8 @@
   },
   "packages": {
     "@agent-hand/bantou-agent-bridge": ["@agent-hand/bantou-agent-bridge@workspace:packages/agent-bridge"],
+
+    "@agent-hand/bantou-agent-plugin-contract": ["@agent-hand/bantou-agent-plugin-contract@workspace:packages/agent-plugin-contract"],
 
     "@agent-hand/bantou-center": ["@agent-hand/bantou-center@workspace:packages/center"],
 

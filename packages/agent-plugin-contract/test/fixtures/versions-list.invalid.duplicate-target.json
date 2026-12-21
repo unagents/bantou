@@ -1,0 +1,27 @@
+{
+ "why": "duplicate target",
+ "input": {
+  "schemaVersion": 1,
+  "versions": [
+   {
+    "version": "1.2.3",
+    "pluginIds": [
+     "zeta",
+     "example-agent"
+    ],
+    "archives": [
+     {
+      "target": "linux-x64-gnu",
+      "ref": "1.2.3/bundle-linux-x64-gnu.tgz",
+      "sha256": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+     },
+     {
+      "target": "linux-x64-gnu",
+      "ref": "https://downloads.example.com/bundle-darwin-arm64.tgz",
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+     }
+    ]
+   }
+  ]
+ }
+}

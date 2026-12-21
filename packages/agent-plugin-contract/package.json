@@ -1,0 +1,29 @@
+{
+  "name": "@agent-hand/bantou-agent-plugin-contract",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Agent plugin contract (v1): types, runtime validators, minimal fixtures. Independent of Bantou host/SDK/plugin implementations; browser-safe. The package version equals the contractVersion.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./fixtures/*": "./test/fixtures/*"
+  },
+  "files": [
+    "src",
+    "test/fixtures"
+  ],
+  "scripts": {
+    "test": "node --import tsx --test --test-timeout=60000 \"test/**/*.test.ts\"",
+    "test:bun": "bun test test",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "pack": "node scripts/pack.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "~5.9.0"
+  }
+}
