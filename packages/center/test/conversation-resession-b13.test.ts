@@ -261,8 +261,8 @@ test("起こしの起動が 1 回目だけ落ちた時も、起動の失敗と�
 
 for (const how of ["停止", "モデルの変更（中断して起こし直す）"] as const) {
   test(`スリープの依頼の turn の途中の${how}: center が止めた為の中断を「依頼が流れた」と見ず、代わりに眠らせない`, async () => {
-    // 偽の子が自分で result を出す前に center が止める（負荷で依頼から停止までが延びても、偽の子の success が先に出ない長さ）。止めれば即終わるので test の時間は増えない
-    const r = rig(how === "停止" ? { slowMs: 5000 } : {});
+    // 偽の子が自分で result を出す前に center が止める・中断する（負荷で依頼から操作までが延びても、偽の子の success が先に出ない長さ）。操作すれば即終わるので test の時間は増えない
+    const r = rig({ slowMs: 5000 });
     const name = how === "停止" ? "cz1" : "cz2";
     await r.mgr.create({ name });
     await ready(r, name);

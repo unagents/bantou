@@ -89,7 +89,7 @@ for (const kind of ["claude", "codex"] as const) {
 }
 
 test("interrupt claude: 発言の直後（busy になった直後）は true（今も、書いた時点で busy で control が出る）", async () => {
-  const t = setup("claude", { FAKE_SLOW_MARK: "slow", FAKE_SLOW_MS: "400" });
+  const t = setup("claude", { FAKE_SLOW_MARK: "slow", FAKE_SLOW_MS: "5000" });
   await t.sup.start();
   await t.sup.send("slow");
   assert.equal(t.sup.state, "busy");
