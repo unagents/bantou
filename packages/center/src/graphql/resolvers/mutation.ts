@@ -384,6 +384,16 @@ export const mutationResolvers: Record<string, Resolver> = {
   rejectApproval: (_p, args, ctx) => approvalCall(ctx, (client) => ctx.services.approvals.reject(String(args.id), client)),
   revokeApproval: (_p, args, ctx) => approvalCall(ctx, (client) => ctx.services.approvals.revoke(String(args.id), client)),
 
+  // Desktop の更新の後の再接続の知らせ。desktop の種類の鍵だけ（mcp の種類・session の鍵・鍵なしは断る）
+  reportDesktopUpdated: (_p, args, ctx) => {
+    if (!ctx.client || ctx.client.kind !== "desktop") {
+      throw new GraphQLError("Desktop の更新の知らせは desktop の種類の鍵だけが呼べる", { extensions: { code: "FORBIDDEN" } });
+    }
+    const { appVersion, previousVersion } = parse({ appVersion: z.string().min(1).max(64), previousVersion: z.string().max(64).nullish() }, args);
+    ctx.services.catalogSync?.emit({ reason: "desktop-updated", appVersion, ...(previousVersion ? { previousVersion } : {}) });
+    return true;
+  },
+
   // center の更新。全 session を落とす操作なので、承認と同じく desktop の種類の鍵だけ（session の agent の鍵・鍵なしは断る）
   checkCenterUpdate: (_p, _a, ctx) => updateCall(ctx, () => ctx.services.centerUpdate.check()),
   startCenterUpdate: (_p, args, ctx) =>
