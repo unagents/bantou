@@ -1,6 +1,6 @@
 {
   "name": "bantou-web",
-  "version": "0.1.121",
+  "version": "0.1.122",
   "description": "bantou web backend (Nitro node server behind Cloudflare Access) and the web UI",
   "license": "MIT",
   "repository": {
