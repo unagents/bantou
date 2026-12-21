@@ -348,6 +348,17 @@ defineExpose({ openCenter, openCenterUpdate });
               <UButton size="sm" variant="soft" label="session の設定を開く" data-testid="session-agent-missing-settings" @click="openSettings(selectedGroup.name)" />
             </div>
             <div
+              v-else-if="selectedGroup.modelRefused"
+              class="text-cork-muted flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-sm"
+              role="alert"
+              data-testid="session-model-refused"
+            >
+              <UIcon name="i-lucide-triangle-alert" class="text-warning size-6" aria-hidden="true" />
+              <p class="font-semibold">このセッションのモデルが使えない</p>
+              <p class="whitespace-pre-wrap" data-testid="session-model-refused-reason">{{ selectedGroup.modelRefused }}</p>
+              <UButton size="sm" variant="soft" label="session の設定を開く" data-testid="session-model-refused-settings" @click="openSettings(selectedGroup.name)" />
+            </div>
+            <div
               v-else-if="selectedGroup.view === 'conversation'"
               :key="selectedGroup.name"
               class="chat-surface dark flex h-full min-h-0 flex-col"

@@ -53,6 +53,7 @@ const startupWait = computed(() => startupWaiting(row.value));
 const unusable = computed(() => agentUnusable(row.value));
 // W54: the session's named agent cannot be found (the center keeps it in error with the reason)
 const agentGone = computed(() => agentMissing(row.value));
+const modelGone = computed(() => modelRefused(row.value));
 const agentText = computed(() => agentMarkText(row.value));
 const tip = computed(() => (row.value ? agentTip(row.value) : ""));
 const auth = computed(() => row.value?.auth ?? null);
@@ -338,6 +339,12 @@ function renamed(from: string, to: string) {
         <p class="font-semibold">このセッションの agent が見つからない</p>
         <p class="whitespace-pre-wrap" data-testid="session-agent-missing-reason">{{ agentGone }}</p>
         <UButton size="sm" variant="soft" label="session の設定を開く" data-testid="session-agent-missing-settings" @click="openSettings(name)" />
+      </div>
+      <div v-else-if="modelGone" class="text-cork-muted flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-sm" role="alert" data-testid="session-model-refused">
+        <UIcon name="i-lucide-triangle-alert" class="text-warning size-6" aria-hidden="true" />
+        <p class="font-semibold">このセッションのモデルが使えない</p>
+        <p class="whitespace-pre-wrap" data-testid="session-model-refused-reason">{{ modelGone }}</p>
+        <UButton size="sm" variant="soft" label="session の設定を開く" data-testid="session-model-refused-settings" @click="openSettings(name)" />
       </div>
       <!-- The terminal is attached only to a session on the center's list (or while the list cannot be asked). -->
       <p v-else-if="!row && centerList.reachable" class="text-cork-muted p-4 text-sm" data-testid="session-loading">読み込み中…</p>

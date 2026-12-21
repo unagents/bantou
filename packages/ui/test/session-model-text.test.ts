@@ -35,3 +35,9 @@ test("a lost connection is told as not known, in Japanese; the center's refusal 
   assert.equal(createErrorText(refused), createRefusalText(refused));
   assert.equal(modelSaveErrorText(refused), createRefusalText(refused));
 });
+
+test("a create refused for an unlisted default model shows the center's sentence (agent settings / choose at create)", () => {
+  const msg = "モデル m は今の claude の一覧に無いので起動しない。エージェントの設定で既定のモデルを選び直すか、作る時にモデルを選ぶ";
+  const e = Object.assign(new Error(msg), { agentCode: "unknown_model", code: "OPERATION_FAILED" });
+  assert.equal(createErrorText(e), msg);
+});

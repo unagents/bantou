@@ -1,6 +1,7 @@
 // What the user reads when the center refuses a session's model (`extensions.agentCode` of createSession / setSessionModel).
 import { isCut } from "./remote-agent-text";
 
+const CREATE_FIX = "エージェントの設定で既定のモデルを選び直すか、作る時にモデルを選ぶ";
 const REFUSAL: Record<string, string> = {
   unknown_model: "そのモデルは、いま選べるモデルの一覧にありません。選び直してください",
   wrong_plugin: "そのモデルは、このエージェントでは使えません。選び直してください",
@@ -10,8 +11,10 @@ const REFUSAL: Record<string, string> = {
 /** The short Japanese text for a refused create / model change. Not the center's own raw message. */
 export function createRefusalText(e: unknown): string {
   const c = (e as { agentCode?: string } | null)?.agentCode;
-  if (c && REFUSAL[c]) return REFUSAL[c]!;
   const m = e instanceof Error ? e.message : String(e);
+  // A create refused for a default model that is not listed: the center names the way out (no session exists yet), so its own sentence is shown.
+  if (c === "unknown_model" && m.includes(CREATE_FIX)) return m.replace(/^Error:\s*/, "").replace(/^.*?OPERATION_FAILED:?\s*/, "");
+  if (c && REFUSAL[c]) return REFUSAL[c]!;
   return m.replace(/^Error:\s*/, "").replace(/^.*?OPERATION_FAILED:?\s*/, "");
 }
 
