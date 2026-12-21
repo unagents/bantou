@@ -89,7 +89,7 @@ test.describe("session agent (W44)", () => {
   });
 
   test("(STOP-UI1d) a terminal-view session whose agent is missing still has 止める in the session bar; stopped, 起こす", async ({ page }) => {
-    await setup(page, { name: "t1", view: "terminal", state: "error", pid: 1, lastError: "x", agentId: "a-gone", agentName: "a-gone" });
+    await setup(page, { name: "t1", view: "terminal", state: "error", pid: 1, lastError: "起動失敗: agent「a-gone」が見つからない。session の設定で agent を選び直す", agentId: "a-gone", agentName: "a-gone" });
     await pickSession(page, "t1");
     await expect(page.getByTestId("session-agent-missing")).toBeVisible();
     const bar = page.getByTestId("session-main").getByTestId("session-bar");
@@ -97,6 +97,20 @@ test.describe("session agent (W44)", () => {
     await withMock(page, (m) => {
       Object.assign(m.centerSessions.find((x) => x.name === "t1")!, { agentId: "claude", agentName: "claude", state: "stopped", pid: null });
       m.centerSessionsChanged("updated", "t1");
+    });
+    await expect(bar.getByTestId("session-bar-wake")).toBeVisible();
+    await expect(bar.getByTestId("session-bar-stop")).toHaveCount(0);
+  });
+
+  test("(STOP-UI1e) a terminal-view session whose model is refused still has 止める in the session bar; stopped, 起こす", async ({ page }) => {
+    await setup(page, { name: "t2", view: "terminal", state: "error", pid: 1, lastError: "起動失敗: モデルが使えない。session の設定でモデルを選び直す" });
+    await pickSession(page, "t2");
+    await expect(page.getByTestId("session-model-refused")).toBeVisible();
+    const bar = page.getByTestId("session-main").getByTestId("session-bar");
+    await expect(bar.getByTestId("session-bar-stop")).toBeEnabled();
+    await withMock(page, (m) => {
+      Object.assign(m.centerSessions.find((x) => x.name === "t2")!, { state: "stopped", pid: null, lastError: null });
+      m.centerSessionsChanged("updated", "t2");
     });
     await expect(bar.getByTestId("session-bar-wake")).toBeVisible();
     await expect(bar.getByTestId("session-bar-stop")).toHaveCount(0);
