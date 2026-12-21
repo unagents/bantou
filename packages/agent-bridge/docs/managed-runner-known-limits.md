@@ -21,3 +21,12 @@ The child asks the host for `deps` over a pipe. The host only answers within the
 ## Known limit: check-then-use (TOCTOU)
 
 The fs check and the use are two steps. Between the check and `deps.fs`, the child (same OS user) can replace a path component in `plan.dir` / `request.cwd` with a symlink that leaves the roots. The runner passes the resolved path, which narrows the window to the components of that resolved path, but it does not hold a file descriptor or use `O_NOFOLLOW`/`openat` for the check and the use together. The same applies to a resolved executable that is replaced after resolution. This is not isolated by OS permissions either; the child can read what the same OS user can read.
+
+## Host requirement: `allowedExecutables` per plugin
+
+When Center / Server pass `deps.resolveExecutable`, they must also pass `allowedExecutables` for each plugin. Without it the probe fails with `permission_denied`.
+
+| plugin | `allowedExecutables` |
+|--------|----------------------|
+| claude | `["claude"]` |
+| codex  | `["codex"]` |
