@@ -83,6 +83,27 @@ check_no_jai_sdk() {
   node packages/agent-bridge/scripts/jai/check-no-jai-sdk.mjs "$@" || { echo "error: a release artifact holds the JAI SDK (see above); do not publish" >&2; exit 1; }
 }
 
+trap on_exit EXIT
+step "clone develop"
+git clone -q --branch develop "$REPO_URL" "$WORK"
+mkdir -p "$OUT"
+cd "$WORK"
+git config user.name claude.cli
+git config user.email claude.cli@local.host
+OLD="$(jq -r .version packages/desktop/package.json)"
+[[ "$OLD" != "$VERSION" ]] || { echo "error: develop is already $VERSION" >&2; exit 1; }
+echo "develop $(git rev-parse --short HEAD), version $OLD -> $VERSION"
+SERVER_VERSION="$(jq -r .version packages/server/package.json)"
+if [[ "$(npm view "bantou@$SERVER_VERSION" version 2>/dev/null || true)" == "$SERVER_VERSION" ]]; then
+  PUBLISH_SERVER=0
+  echo "server $SERVER_VERSION is on npm"
+else
+  PUBLISH_SERVER=1
+  echo "server $SERVER_VERSION is not on npm; it will be published"
+  npm whoami >/dev/null 2>&1 || { echo "error: server $SERVER_VERSION needs npm publish, but npm is not logged in" >&2; exit 1; }
+fi
+
+step "install and test"
 # protocol は file: 依存で、bun install の時点の中身が写される。dist を作ってから入れ直す
 bun install
 (cd packages/protocol && npm run build)
