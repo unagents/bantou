@@ -32,7 +32,7 @@ export interface AgentPluginEntry {
 /** Kuroco's ModelInfo (provisional contract): `default` may be absent on every model, and the list may be empty. */
 export type AgentPluginModels = { id: string; displayName: string; default?: boolean }[];
 /** Kuroco's settings: key -> definition (no enum, `default` optional, `required` optional). */
-export type AgentPluginSettingsSchema = Record<string, { type: "string" | "number" | "boolean"; default?: string | number | boolean; required?: boolean }>;
+export type AgentPluginSettingsSchema = Record<string, { type: "string" | "number" | "boolean"; default?: string | number | boolean; required?: boolean; values?: (string | number | boolean)[] }>;
 export type AgentPluginSettingField = { key: string } & AgentPluginSettingsSchema[string];
 export interface AgentPluginCatalog {
   catalogId: string;

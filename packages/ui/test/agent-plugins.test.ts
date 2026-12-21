@@ -138,6 +138,9 @@ describe("settings values", () => {
     assert.deepEqual(parseSettingField({ key: "b", type: "boolean", default: false }, true), { value: true });
     assert.deepEqual(parseSettingField({ key: "s", type: "string", default: "" }, "b"), { value: "b" });
     assert.deepEqual(parseSettingField({ key: "e", type: "string" }, ""), { skip: true });
+    const sel: AgentPluginSettingField = { key: "m", type: "number", default: 1, values: [1, 2] };
+    assert.deepEqual(parseSettingField(sel, "2"), { value: 2 });
+    assert.ok("error" in parseSettingField(sel, "3"));
   });
   test("a field absent from the current settings starts at its default", () => {
     assert.equal(settingDraft({ key: "n", type: "number", default: 7 }, {}), "7");

@@ -28,7 +28,7 @@ export interface AgentPluginEntry {
 /** Kuroco's ModelInfo (provisional contract): `default` may be absent on every model, and the list may be empty. */
 export type AgentPluginModels = { id: string; displayName: string; default?: boolean }[];
 /** Kuroco's settings: key -> definition (no enum, `default` optional, `required` optional). */
-export type AgentPluginSettingsSchema = Record<string, { type: "string" | "number" | "boolean"; default?: string | number | boolean; required?: boolean }>;
+export type AgentPluginSettingsSchema = Record<string, { type: "string" | "number" | "boolean"; default?: string | number | boolean; required?: boolean; values?: (string | number | boolean)[] }>;
 export type AgentPluginSettingField = { key: string } & AgentPluginSettingsSchema[string];
 export interface AgentPluginCatalog { catalogId: string; revision: number; plugins: AgentPluginEntry[] }
 
@@ -76,6 +76,10 @@ export function settingDraft(f: AgentPluginSettingField, current: Record<string,
 /** A settings value typed by the manifest's field (not by the current value). */
 export function parseSettingField(f: AgentPluginSettingField, input: string | boolean): { value: string | number | boolean } | { skip: true } | { error: string } {
   if (f.type === "boolean") return { value: input === true || input === "true" };
+  if (f.values) { // values があれば、その中の値だけ（select の値は文字列で来る）
+    const hit = f.values.find((v) => String(v) === String(input));
+    return hit === undefined ? { error: "選べる値の中から選んでください" } : { value: hit };
+  }
   const blank = String(input).trim() === "";
   if (f.type === "number") {
     if (blank) return f.required ? { error: "数値を入れてください" } : { skip: true };

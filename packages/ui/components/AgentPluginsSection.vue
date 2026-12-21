@@ -90,6 +90,7 @@ async function saveSettings(e: AgentPluginEntry) {
             <label v-for="f in (settingFields(e) as { fields: AgentPluginSettingField[] }).fields" :key="f.key" class="flex items-center gap-2">
               <span class="min-w-24">{{ f.key }}</span>
               <USwitch v-if="f.type === 'boolean'" v-model="draft[f.key] as boolean" :data-testid="`agent-plugin-setting-${f.key}`" />
+              <USelect v-else-if="f.values" v-model="draft[f.key] as string" :items="f.values.map((v) => ({ label: String(v), value: String(v) }))" value-key="value" size="xs" :data-testid="`agent-plugin-setting-${f.key}`" />
               <UInput v-else v-model="draft[f.key] as string" :type="f.type === 'number' ? 'number' : 'text'" size="xs" :data-testid="`agent-plugin-setting-${f.key}`" />
             </label>
           </template>
