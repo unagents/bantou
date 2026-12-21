@@ -29,6 +29,8 @@ const expected = (): Record<string, Landing> => {
     // ② the section is not shown (remote-agents.ts: null)
     // the stop: stopSession is rejected by the released schema; stop-session.ts turns it into 「center を更新すると使えます」
     "docs.M_STOP_SESSION": { handled: "stopSession throws STOP_NEEDS_UPDATE; the toast says 「center を更新すると使えます」" },
+    // the report after a Desktop update (#83): the released center rejects it; nothing is shown, the version is not saved, so the next connection asks again
+    "docs.M_REPORT_DESKTOP_UPDATED": { handled: "centerReportDesktopUpdated rejects; reportDesktopUpdatedOrThrow does not save the version (desktop-updated-util.ts), so the next connection tries again" },
     "remote.Q_SERVERS": { handled: "fetchRemoteAgentServers returns null: the 「リモート実行」 section is not shown" },
     "remote.Q_SESSION": { handled: "fetchSessionRemoteAgents returns null: the section is not shown" },
     "remote.M_SET": { handled: "the section is not shown, so it is never sent" },
