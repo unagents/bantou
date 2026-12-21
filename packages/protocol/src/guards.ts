@@ -1,4 +1,4 @@
-import { CATALOG_ENTRY_SCHEMA_VERSION, PROTOCOL_NAME } from "./envelope.js";
+import { PROTOCOL_NAME } from "./envelope.js";
 import type {
   CatalogSource,
   AnswerMessage,
@@ -480,15 +480,27 @@ export function parseCatalogState(text: string): CatalogState | undefined {
 
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 /**
- * Keys that must not be anywhere in an entry (secret, shell, env, command, executable path, credential, the local `ref`). Compared after
- * normalizing the key: lower case, without "_" "-" "." and whitespace. Secret words are matched by containment, the rest by exact match.
+ * Keys that must not be anywhere in an entry (shell, env, command, executable path, auth, the local `ref`). Compared after normalizing the key:
+ * lower case, without "_" "-" "." and whitespace, by exact match. Secret-like names are judged by isSecretKey (the same rule as Center's).
  */
 const FORBIDDEN_ENTRY_KEYS = new Set(["env", "shell", "command", "executablepath", "path", "auth", "ref"]);
-/** Secret words: a key is forbidden when its normalized name CONTAINS one (apiToken, clientSecret, secretKey, api.key ...). The names above are exact matches (pathPrefix, authMode pass). */
-const FORBIDDEN_KEY_WORDS = ["token", "secret", "password", "passwd", "credential", "apikey", "privatekey", "accesskey"];
+// Copied from Center's isSecretKey (agent-bridge/src/contract/common.ts); protocol does not depend on agent-bridge. Keep the two in step.
+const SECRET_WORDS = new Set(["secret", "secrets", "password", "passwords", "passwd", "passphrase", "passphrases", "credential", "credentials", "auth", "authorization", "apikey", "apikeys", "privatekey", "privatekeys"]);
+/** The word before a trailing "token" that makes it a count / limit (maxTokens, tokenLimit is not trailing). */
+const COUNT_WORDS = new Set(["max", "min", "num", "count", "limit", "budget", "input", "output", "context", "reserved"]);
+/** Is this a secret-like name? Split camelCase / snake_case / kebab-case into words and judge by word (not by containment). Same rule as Center's isSecretKey. */
+function isSecretKey(key: string): boolean {
+  const words = key.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2").split(/[^A-Za-z0-9]+/).filter(Boolean).map((w) => w.toLowerCase());
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i]!;
+    if (SECRET_WORDS.has(w)) return true;
+    if ((w === "api" || w === "private") && (words[i + 1] === "key" || words[i + 1] === "keys")) return true;
+    if ((w === "token" || w === "tokens") && i === words.length - 1 && !COUNT_WORDS.has(words[i - 1] ?? "")) return true;
+  }
+  return false;
+}
 function isForbiddenKeyName(k: string): boolean {
-  const n = k.toLowerCase().replace(/[_.\s-]/g, "");
-  return FORBIDDEN_ENTRY_KEYS.has(n) || FORBIDDEN_KEY_WORDS.some((w) => n.includes(w));
+  return FORBIDDEN_ENTRY_KEYS.has(k.toLowerCase().replace(/[_.\s-]/g, "")) || isSecretKey(k);
 }
 /** True when every own key of o is in allowed (unknown keys are refused). */
 function onlyKeys(o: Record<string, unknown>, allowed: readonly string[]): boolean {
@@ -541,26 +553,42 @@ export function isPluginInfoSnapshot(v: unknown): v is PluginInfoSnapshot {
   return ok && new Set(v.models.map((m) => (m as { modelId: string }).modelId)).size === v.models.length;
 }
 
+const PLUGIN_ID_RE = /^[a-z][a-z0-9-]{0,63}$/;
+const PLATFORMS = ["aix", "darwin", "freebsd", "linux", "openbsd", "sunos", "win32"];
+const ARCHS = ["arm", "arm64", "ia32", "loong64", "mips", "mipsel", "ppc", "ppc64", "riscv64", "s390", "s390x", "x64"];
+/** Center's target id: `<platform>-<arch>`, linux adds `-gnu` or `-musl`. */
+function isTargetId(v: unknown): v is string {
+  if (typeof v !== "string") return false;
+  const [platform, arch, libc] = v.split("-");
+  const n = v.split("-").length;
+  if (!PLATFORMS.includes(platform ?? "") || !ARCHS.includes(arch ?? "")) return false;
+  return platform === "linux" ? n === 3 && (libc === "gnu" || libc === "musl") : n === 2;
+}
+const EXECUTION_MODES = ["interactive", "worker"];
+
 /**
- * The body of a catalog entry (schemaVersion 1): enabled, an HTTPS version-list source, the exact adopted version, artifacts with SHA-256,
- * contractVersion, typed execution (no env / shell / command / path / credential) and an optional info snapshot. The unknown `schemaVersion`
- * is not applied. schemaVersion 1 and the info shape are provisional: to be aligned with Kuroco's contract when its info type is fixed.
- * Forbidden keys (incl. the local `ref`) are refused at any depth. artifacts stay required even when enabled is false; a (os, cpu, libc) target is unique.
+ * The body of a catalog entry: the same shape as Center's `CatalogPlugin` (agent-bridge contract/catalog-v1.ts): enabled, an HTTPS version-list source,
+ * the exact adopted version, artifacts `{ target, artifactId, sha256 }` (each target once), SemVer contractVersion, typed execution
+ * `{ modes, startupTimeoutMs, settingsSchemaVersion, settings }` (no env / shell / command / path / credential) and an optional info snapshot
+ * (the Server prepares the same source / version / hash itself, so info is not required). There is no per-entry schemaVersion (Center has none).
+ * The info shape is provisional: to be aligned with Kuroco's contract when its info type is fixed.
+ * Forbidden keys (incl. the local `ref`) are refused at any depth. artifacts stay required even when enabled is false.
  * The server calls it before applying; a failure keeps the applied catalog.
  */
 export function isCatalogEntry(v: unknown): v is CatalogEntry {
-  if (!isEntryShell(v) || !onlyKeys(v, ["pluginId", "schemaVersion", "enabled", "source", "pluginVersion", "artifacts", "contractVersion", "execution", "info"]) || v.schemaVersion !== CATALOG_ENTRY_SCHEMA_VERSION || typeof v.enabled !== "boolean" || hasForbiddenKeyOutsideConfigSchema(v, false)) return false;
+  if (!isEntryShell(v) || !onlyKeys(v, ["pluginId", "enabled", "source", "pluginVersion", "artifacts", "contractVersion", "execution", "info"]) || !PLUGIN_ID_RE.test(v.pluginId) || typeof v.enabled !== "boolean" || hasForbiddenKeyOutsideConfigSchema(v, false)) return false;
   if (!isCatalogSource(v.source)) return false;
-  if (!isValidSemver(v.pluginVersion) || !nonEmpty(v.contractVersion)) return false;
+  if (!isValidSemver(v.pluginVersion) || !isValidSemver(v.contractVersion)) return false;
   if (!Array.isArray(v.artifacts) || v.artifacts.length === 0 || v.artifacts.length > 64) return false;
-  const artifactsOk = v.artifacts.every((a) => isRecord(a) && onlyKeys(a, ["os", "cpu", "libc", "artifactId", "sha256"]) && nonEmpty(a.os) && nonEmpty(a.cpu) && (a.libc === undefined || nonEmpty(a.libc)) && nonEmpty(a.artifactId) && typeof a.sha256 === "string" && SHA256_PATTERN.test(a.sha256));
+  const artifactsOk = v.artifacts.every((a) => isRecord(a) && onlyKeys(a, ["target", "artifactId", "sha256"]) && isTargetId(a.target) && nonEmpty(a.artifactId) && a.artifactId.length <= 300 && typeof a.sha256 === "string" && SHA256_PATTERN.test(a.sha256));
   if (!artifactsOk) return false;
-  const targets = v.artifacts.map((a) => { const t = a as { os: string; cpu: string; libc?: string }; return JSON.stringify([t.os, t.cpu, t.libc ?? null]); });
+  const targets = v.artifacts.map((a) => (a as { target: string }).target);
   if (new Set(targets).size !== targets.length) return false;
   const x = v.execution;
-  if (!isRecord(x) || !onlyKeys(x, ["modes", "startupTimeoutMs", "settings"]) || hasForbiddenKey(x) || !Array.isArray(x.modes) || x.modes.length === 0 || !x.modes.every(nonEmpty) || new Set(x.modes).size !== x.modes.length) return false;
-  if (typeof x.startupTimeoutMs !== "number" || !Number.isSafeInteger(x.startupTimeoutMs) || x.startupTimeoutMs <= 0 || x.startupTimeoutMs > 2147483647) return false;
-  if (x.settings !== undefined && (!isRecord(x.settings) || hasForbiddenKey(x.settings))) return false;
+  if (!isRecord(x) || !onlyKeys(x, ["modes", "startupTimeoutMs", "settingsSchemaVersion", "settings"]) || hasForbiddenKey(x) || !Array.isArray(x.modes) || x.modes.length === 0 || !x.modes.every((m) => EXECUTION_MODES.includes(m as string)) || new Set(x.modes).size !== x.modes.length) return false;
+  if (typeof x.startupTimeoutMs !== "number" || !Number.isInteger(x.startupTimeoutMs) || x.startupTimeoutMs < 1000 || x.startupTimeoutMs > 600000) return false;
+  if (x.settingsSchemaVersion !== 1) return false;
+  if (x.settings !== undefined && (!isRecord(x.settings) || hasForbiddenKey(x.settings) || !Object.values(x.settings).every((s) => typeof s === "string" || typeof s === "number" || typeof s === "boolean"))) return false;
   return v.info === undefined || isPluginInfoSnapshot(v.info);
 }
 

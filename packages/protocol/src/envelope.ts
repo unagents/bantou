@@ -204,9 +204,6 @@ export type CatalogResponse = MessageBase & {
     | { kind: "snapshot"; catalogId: string; revision: number; plugins: CatalogEntryShell[] }
   );
 
-/** 2.6.0: the schema version of a catalog entry body. An entry with another `schemaVersion` is not applied. */
-export const CATALOG_ENTRY_SCHEMA_VERSION = 1; // provisional (see PluginInfoSnapshot)
-
 /** 2.6.0: where the plugin is distributed from: `{ type: "https", url }`, the HTTPS URL of a version list (the one acquisition contract; the same one form as Center's source, provisional until Kuroco's contract is fixed). No other kind, no credential in the URL. The server hands it to the runtime of the host (Kuroco) and does not fetch it itself. */
 export interface CatalogSource {
   type: "https";
@@ -214,22 +211,22 @@ export interface CatalogSource {
   url: string;
 }
 
-/** 2.6.0: one artifact of the adopted version for one target: the id and the SHA-256 (64 lowercase hex) of its archive. */
+/** 2.6.0: one artifact of the adopted version for one target (the same as Center's CatalogArtifact): the id and the SHA-256 (64 lowercase hex) of its archive. */
 export interface CatalogArtifact {
-  os: string;
-  cpu: string;
-  /** Required libc, when the target needs one. */
-  libc?: string;
+  /** `<platform>-<arch>`; linux adds `-gnu` or `-musl` (e.g. linux-x64-gnu, darwin-arm64). */
+  target: string;
   artifactId: string;
   sha256: string;
 }
 
 /** 2.6.0: typed execution settings. Non-secret fixed values only; no env, shell, command, path or credential. */
 export interface CatalogExecution {
-  modes: string[];
+  modes: ("interactive" | "worker")[];
+  /** Integer, 1000..600000. */
   startupTimeoutMs: number;
-  /** Non-secret values following the plugin's config schema. */
-  settings?: Record<string, unknown>;
+  settingsSchemaVersion: 1;
+  /** Non-secret string / number / boolean values following the plugin's config schema. */
+  settings?: Record<string, string | number | boolean>;
 }
 
 /** 2.6.0: the snapshot of what the plugin instance reports (modeled on Kuroco's `info` of preparePlugin). Provisional shape: to be aligned with Kuroco's contract once its info type is fixed. Tied to the adopted version. Never the local `ref`. */
@@ -240,9 +237,8 @@ export interface PluginInfoSnapshot {
   configSchema?: Record<string, unknown>;
 }
 
-/** 2.6.0: a catalog entry body (schemaVersion 1) as it goes on the wire in a snapshot / delta. */
+/** 2.6.0: a catalog entry body (the same shape as Center's CatalogPlugin) as it goes on the wire in a snapshot / delta. */
 export interface CatalogEntry extends CatalogEntryShell {
-  schemaVersion: 1;
   enabled: boolean;
   source: CatalogSource;
   /** Exact SemVer of the adopted version. */

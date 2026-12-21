@@ -35,11 +35,12 @@ test("entry 本文: HTTPS 版一覧の配布元・版・成果物 hash・実行�
   assert.equal(now.isCatalogEntry(fx("entry-disabled")), true, "enabled:false の entry も artifacts を持つ");
   for (const r of [fx("response-delta").changes[0].entry, ...fx("response-snapshot").plugins]) assert.equal(now.isCatalogEntry(r), true);
   const bad = [
-    { schemaVersion: 2 }, { schemaVersion: undefined }, { enabled: "yes" },
+    { schemaVersion: 1 }, { enabled: "yes" }, { pluginId: "Bad Id" },
     { source: { type: "https", url: "http://example.com/v.json" } }, { source: { type: "https", url: "https://u:p@example.com/v.json" } }, { source: { type: "https", url: "file:///x" } }, { source: {} }, { source: { url: "https://example.com/v.json" } }, { source: { type: "http", url: "https://example.com/v.json" } }, { source: { versionListUrl: "https://example.com/v.json" } }, { source: { type: "https", url: "https://example.com/v.json", token: "t" } },
-    { pluginVersion: "^1.2.3" }, { pluginVersion: undefined }, { contractVersion: "" },
-    { artifacts: [] }, { artifacts: [{ os: "linux", cpu: "x64", artifactId: "a", sha256: "xyz" }] }, { artifacts: [{ os: "linux", cpu: "x64", artifactId: "a", sha256: "A".repeat(64) }] },
-    { execution: { ...e.execution, env: { A: "1" } } }, { execution: { ...e.execution, command: "sh" } }, { execution: { ...e.execution, startupTimeoutMs: 0 } }, { execution: { ...e.execution, modes: [] } },
+    { pluginVersion: "^1.2.3" }, { pluginVersion: undefined }, { contractVersion: "" }, { contractVersion: "1" },
+    { artifacts: [] }, { artifacts: [{ target: "linux-x64-gnu", artifactId: "a", sha256: "xyz" }] }, { artifacts: [{ target: "linux-x64-gnu", artifactId: "a", sha256: "A".repeat(64) }] },
+    { artifacts: [{ target: "linux-x64", artifactId: "a", sha256: "a".repeat(64) }] }, { artifacts: [{ target: "linux-x64-glibc", artifactId: "a", sha256: "a".repeat(64) }] }, { artifacts: [{ target: "darwin-arm64-gnu", artifactId: "a", sha256: "a".repeat(64) }] }, { artifacts: [{ os: "linux", cpu: "x64", artifactId: "a", sha256: "a".repeat(64) }] },
+    { execution: { ...e.execution, env: { A: "1" } } }, { execution: { ...e.execution, command: "sh" } }, { execution: { ...e.execution, startupTimeoutMs: 0 } }, { execution: { ...e.execution, modes: [] } }, { execution: { ...e.execution, modes: ["other"] } }, { execution: { ...e.execution, settingsSchemaVersion: undefined } }, { execution: { ...e.execution, settingsSchemaVersion: 2 } }, { execution: { ...e.execution, settings: { a: null } } }, { execution: { ...e.execution, settings: { a: { b: 1 } } } },
     { execution: { ...e.execution, settings: { token: "t" } } }, { env: {} }, { secret: "s" },
     { info: { models: [{ modelId: "a", label: "A" }, { modelId: "a", label: "B" }], capabilities: [] } }, { info: { models: [], capabilities: [1] } }, { info: { models: [{ modelId: "bad id", label: "x" }], capabilities: [] } },
     { a: { env: {} } }, { Env: {} }, { apiKey: "k" }, { api_key: "k" }, { ref: "local" }, { info: { ...e.info, ref: "local" } }, { info: { ...e.info, apiKey: "k" } },
@@ -51,7 +52,7 @@ test("entry 本文: HTTPS 版一覧の配布元・版・成果物 hash・実行�
   assert.equal(now.isCatalogEntry({ ...e, info: undefined }), true, "info は任意");
   assert.equal(now.isCatalogEntry({ ...e, enabled: false }), true, "enabled:false でも artifacts がある");
   assert.equal(now.isCatalogEntry({ ...e, enabled: false, artifacts: [] }), false, "enabled:false でも artifacts は必須");
-  assert.equal(now.isCatalogEntry({ ...e, artifacts: [e.artifacts[0], { ...e.artifacts[0], libc: "musl", artifactId: "m" }] }), true, "libc が違えば別の対象");
+  assert.equal(now.isCatalogEntry({ ...e, artifacts: [e.artifacts[0], { ...e.artifacts[0], target: "linux-x64-musl", artifactId: "m" }] }), true, "libc が違えば別の target");
 });
 
 test("応答の判定: 登録 Center だけ・要求中の requestId だけ", () => {
@@ -122,6 +123,7 @@ test("entry: 未知の field を断る（entry 直下 / artifacts / execution / 
   const e = fx("entry");
   const no = (x, m) => assert.equal(now.isCatalogEntry(x), false, m);
   no({ ...e, future: 1 }, "entry 直下");
+  no({ ...e, schemaVersion: 1 }, "entry 直下に schemaVersion は無い（Center の CatalogPlugin に無い）");
   no({ ...e, artifacts: [{ ...e.artifacts[0], url: "https://evil.example.com/a.tgz" }, e.artifacts[1]] }, "artifacts[].url");
   no({ ...e, artifacts: [{ ...e.artifacts[0], extra: 1 }, e.artifacts[1]] }, "artifacts[] の未知 key");
   no({ ...e, execution: { ...e.execution, extra: 1 } }, "execution");
@@ -134,10 +136,23 @@ test("entry: 未知の field を断る（entry 直下 / artifacts / execution / 
 test("entry: 秘密の語は正規化名に含まれるかで見る。env / path / ref / shell / command / auth は完全一致", () => {
   const e = fx("entry");
   const withSettings = (k) => ({ ...e, execution: { ...e.execution, settings: { [k]: "x" } } });
-  for (const k of ["apiToken", "clientSecret", "secretKey", "api.key", "api key", "dbPassword", "passwd", "myCredentials", "privateKey", "accessKey", "access.key", "API_KEY"]) assert.equal(now.isCatalogEntry(withSettings(k)), false, k);
-  for (const k of ["pathPrefix", "authMode", "environment", "reasoning", "reference"]) assert.equal(now.isCatalogEntry(withSettings(k)), true, k);
+  // Center の isSecretKey（agent-bridge/src/contract/common.ts）と同じ規則: 語単位。token は末尾で、直前が数・上限の語でない時だけ秘密
+  for (const k of ["apiToken", "clientSecret", "secretKey", "api.key", "api key", "dbPassword", "passwd", "myCredentials", "privateKey", "API_KEY", "token", "passphrase", "authorization", "authMode"]) assert.equal(now.isCatalogEntry(withSettings(k)), false, k);
+  for (const k of ["maxTokens", "tokenLimit", "maxOutputTokens", "max_tokens", "contextTokens", "pathPrefix", "environment", "reasoning", "reference", "accessKey", "access.key"]) assert.equal(now.isCatalogEntry(withSettings(k)), true, k);
   for (const k of ["env", "path", "ref", "shell", "command", "auth", "Auth", "ref"]) assert.equal(now.isCatalogEntry(withSettings(k)), false, k);
   assert.equal(now.isCatalogEntry({ ...e, info: { ...e.info, clientSecret: "x" } }), false, "info 直下");
+});
+
+test("Center の 86fd669a が作る entry（plugin-catalog-distribution.test.ts の採用結果）を通す", () => {
+  // CatalogPlugin（catalog-v1.ts）: artifacts は { target, artifactId, sha256 }、execution は settingsSchemaVersion を持ち、entry に schemaVersion も info も無い
+  const centerEntry = {
+    pluginId: "demo", enabled: true, source: { type: "https", url: "https://example.com/demo/versions.json" }, pluginVersion: "1.2.0", contractVersion: "1.0.0",
+    artifacts: [{ target: "linux-x64-gnu", artifactId: "bantou-demo-1.2.0.tgz", sha256: "0123456789abcdef".repeat(4) }],
+    execution: { modes: ["interactive", "worker"], startupTimeoutMs: 30000, settingsSchemaVersion: 1, settings: { effort: "mid", verbose: false } },
+  };
+  assert.equal(now.isCatalogEntry(centerEntry), true);
+  assert.equal(now.isCatalogEntry({ ...centerEntry, execution: { ...centerEntry.execution, settings: {} } }), true, "settings が空");
+  assert.equal(now.isCatalogEntry({ ...centerEntry, execution: { ...centerEntry.execution, settings: { maxTokens: 4096 } } }), true, "maxTokens");
 });
 
 test("entry: execution.modes の重複と startupTimeoutMs の範囲", () => {
@@ -145,8 +160,9 @@ test("entry: execution.modes の重複と startupTimeoutMs の範囲", () => {
   const ex = (o) => now.isCatalogEntry({ ...e, execution: { ...e.execution, ...o } });
   assert.equal(ex({ modes: ["interactive", "interactive"] }), false, "modes 重複");
   assert.equal(ex({ modes: ["interactive", "worker"] }), true);
-  assert.equal(ex({ startupTimeoutMs: 2147483647 }), true, "上限ちょうど");
-  assert.equal(ex({ startupTimeoutMs: 2147483648 }), false, "setTimeout の上限超え");
+  assert.equal(ex({ startupTimeoutMs: 600000 }), true, "上限ちょうど（Center の STARTUP_TIMEOUT_MAX_MS）");
+  assert.equal(ex({ startupTimeoutMs: 600001 }), false, "上限超え");
+  assert.equal(ex({ startupTimeoutMs: 1000 }), true, "下限ちょうど");
+  assert.equal(ex({ startupTimeoutMs: 999 }), false, "下限未満");
   assert.equal(ex({ startupTimeoutMs: 1.5 }), false);
-  assert.equal(ex({ startupTimeoutMs: 0 }), false);
 });
