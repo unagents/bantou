@@ -70,6 +70,7 @@ async function rig(o: Rig = {}) {
   const turns = join(dir, "turns.jsonl");
   const fbCalls: string[] = [];
   const kept: { to: string; taken: unknown[] }[] = [];
+  const sleepCalls: [string, boolean][] = [];
   const heldBefore = { id: "held-1" };
   const mgr = createSessionManager({
     config,
@@ -87,6 +88,7 @@ async function rig(o: Rig = {}) {
     namedLaunch: () => undefined,
     // 替える前に預かった未読（takeUnread）が、替えた後に 1 回だけ渡る
     takeUnread: async () => { await o.onTake?.(dir); return [heldBefore]; },
+    onSleepChange: (name: string, sl: boolean) => void sleepCalls.push([name, sl]),
     deliverKept: async (to: string, taken: unknown[]) => void kept.push({ to, taken }),
     fallbackHandoff: async (name: string, reason: string) => {
       fbCalls.push(`${name}:${reason}`);
@@ -109,7 +111,7 @@ async function rig(o: Rig = {}) {
   await mkdir(join(dir, "bin"), { recursive: true });
   await writeFile(join(dir, "bin", "codex"), '#!/bin/sh\necho "codex-cli 0.200.0"\n', { mode: 0o755 });
   const saved = async (f: string): Promise<SavedSession[]> => JSON.parse(await readFile(join(dir, f), "utf8")) as SavedSession[];
-  return { core, dir, mgr, saved, fbCalls, kept, heldBefore, turns, logs };
+  return { core, dir, mgr, saved, sleepCalls, fbCalls, kept, heldBefore, turns, logs };
 }
 
 test("D141 成功: 動いている session を claude -> codex に替えると、眠りを経ず新しい agent で起き、引継ぎが起動の指示に入り、預かりは 1 回だけ渡る", async () => {
@@ -357,8 +359,7 @@ test("AP-STOP7 (a) 起床の途中（起動の指示を作っている最中）�
   const rec = (await r.saved("sessions.json")).find((x) => x.name === "pm1")!;
   assert.equal(rec.waking, undefined, "waking を残さない");
   // 止めた後の restartSession（stop → wake / start）は起きる
-  await r.mgr.stop("pm1");
-  await r.mgr.wake("pm1");
+  await r.mgr.restartSession("pm1");
   await until(() => r.mgr.list().find((x) => x.name === "pm1")?.state === "connected");
 });
 
@@ -409,4 +410,148 @@ test("AP-STOP8 supervisor.start 自体が詰まっている最中の stop はす
   await restoreP;
   await new Promise((res) => setTimeout(res, 800));
   assert.ok(stoppedState(r.mgr.list().find((x) => x.name === "pm1")!.state), "止めた session は connected にならない");
+});
+
+// AP-STOP9: 利用者の stop は記録に印を残し、起こすのは restartSession だけ
+const pm1 = (r: { mgr: { list: () => { name: string; state: string; sleeping: boolean }[] } }) => r.mgr.list().find((x) => x.name === "pm1")!;
+const sleepingSeed = (dir: string, extra: Record<string, unknown> = {}): Record<string, string> => ({
+  "sessions.json": JSON.stringify([{ name: "pm1", path: join(dir, "ws", "pm1"), permissionMode: "auto", conversation: true, createdAt: "2026-01-01T00:00:00Z", sleeping: true, sleepHandoff: { id: "h1", stored: "file" }, ...extra }]),
+});
+async function readRecs(dir: string): Promise<SavedSession[]> {
+  return Object.values(await readBoth(dir)).flatMap((t) => JSON.parse(t) as SavedSession[]);
+}
+/** Center の再起動: 同じ記録を読み直した新しい manager。 */
+async function reborn(r: { dir: string }, o: Rig = {}) {
+  const seed: Record<string, string> = {};
+  for (const f of ["sessions.json", "agent-sessions.json"]) if (existsSync(join(r.dir, f))) seed[f] = readFileSync(join(r.dir, f), "utf8");
+  // 記録の path は元の dir の物（そのまま使う）
+  return rig({ ...o, seed });
+}
+const lastSleep = (r: { sleepCalls: [string, boolean][] }): boolean | undefined => r.sleepCalls.filter((c) => c[0] === "pm1").at(-1)?.[1];
+
+test("AP-STOP9 (a) 種類替えの supervisor.add の前後で止めると stoppedAfterSwap を通り、waking が残らず setAgent が断られず、Center の再起動の後も止まったまま", async () => {
+  let r!: Awaited<ReturnType<typeof rig>>;
+  let once = false;
+  r = await rig({ onTake: async () => { if (once) return; once = true; await r.mgr.stop("pm1"); } });
+  await withCodexPath(r.dir, async () => {
+    await r.mgr.restore();
+    await until(() => pm1(r).state === "connected");
+    const stopSeen = r.mgr.setAgent("pm1", "a-cx", ack).catch(() => undefined);
+    await stopSeen;
+    await new Promise((res) => setTimeout(res, 500));
+    assert.ok(stoppedState(pm1(r).state), "止めたまま");
+    const rec = (await readRecs(r.dir)).find((x) => x.name === "pm1")!;
+    assert.equal(rec.waking, undefined, "waking を残さない");
+    assert.equal(rec.sleeping, undefined, "眠りにしない");
+    assert.equal(rec.userStopped, true, "止めた印を残す");
+    assert.ok(rec.sleepHandoff, "引継ぎは残す");
+    assert.notEqual(lastSleep(r), true, "身代わりを立てない");
+    // setAgent が「起こしている途中」で断られない
+    await r.mgr.setAgent("pm1", "claude", ack).catch((e: Error) => assert.ok(!/起こしている途中/.test(e.message), e.message));
+    // Center の再起動の後も止まったまま
+    const r2 = await reborn(r);
+    await r2.mgr.restore();
+    await new Promise((res) => setTimeout(res, 800));
+    assert.ok(stoppedState(pm1(r2).state), "再起動の後も止まったまま");
+    assert.equal(wakeCalls.filter((x) => x === "fb-1").length <= 1, true);
+  });
+});
+
+test("AP-STOP9 (b) 起床の途中で止めると止まったまま・身代わり無し・message で起きない", async () => {
+  const hold = gate();
+  const reached = gate();
+  const r = await rig({ seed: undefined, onWake: async () => { reached.open(); await hold.p; } });
+  for (const [f, b] of Object.entries(sleepingSeed(r.dir))) await writeFile(join(r.dir, f), b);
+  await r.mgr.restore();
+  const wakeP = r.mgr.wake("pm1").catch(() => undefined);
+  await soon(reached.p, "wake");
+  await soon(r.mgr.stop("pm1"), "stop");
+  hold.open();
+  await wakeP;
+  await new Promise((res) => setTimeout(res, 500));
+  const rec = (await readRecs(r.dir)).find((x) => x.name === "pm1")!;
+  assert.equal(rec.waking, undefined);
+  assert.equal(rec.sleeping, undefined, "sleeping を立てない");
+  assert.equal(rec.userStopped, true);
+  assert.equal(rec.sleepHandoff?.id, "h1", "引継ぎは残す");
+  assert.notEqual(lastSleep(r), true, "身代わりを立てない");
+  // message の到着（身代わり・眠りの門）が wake を呼んでも起きない
+  await r.mgr.wake("pm1");
+  await new Promise((res) => setTimeout(res, 300));
+  assert.ok(stoppedState(pm1(r).state));
+});
+
+test("AP-STOP9 (c) 眠っている session を止めると身代わりが外れ、message で起きず、state は stopped", async () => {
+  const r = await rig();
+  for (const [f, b] of Object.entries(sleepingSeed(r.dir))) await writeFile(join(r.dir, f), b);
+  await r.mgr.restore();
+  assert.equal(pm1(r).sleeping, true);
+  await r.mgr.stop("pm1");
+  assert.equal(lastSleep(r), false, "身代わりを外す");
+  assert.equal(pm1(r).state, "stopped");
+  assert.equal(pm1(r).sleeping, false, "眠りでなく stopped として返る");
+  await r.mgr.wake("pm1");
+  await new Promise((res) => setTimeout(res, 300));
+  assert.ok(stoppedState(pm1(r).state));
+  assert.equal(pm1(r).sleeping, false);
+});
+
+test("AP-STOP9 (d) 止めた session は Center の再起動の後も止まったまま（toRestore・rewake で起きない）", async () => {
+  const r = await rig();
+  await r.mgr.restore();
+  await until(() => pm1(r).state === "connected");
+  await r.mgr.stop("pm1");
+  assert.equal((await readRecs(r.dir)).find((x) => x.name === "pm1")!.userStopped, true);
+  const r2 = await reborn(r);
+  await r2.mgr.restore();
+  await new Promise((res) => setTimeout(res, 800));
+  assert.ok(stoppedState(pm1(r2).state), "再起動の後も止まったまま");
+  // 眠りの形で引継ぎが残り waking だった記録も、止めた印が在れば rewake しない
+  const r3 = await rig();
+  for (const [f, b] of Object.entries(sleepingSeed(r3.dir, { sleeping: undefined, waking: true, userStopped: true }))) await writeFile(join(r3.dir, f), b);
+  const before = wakeCalls.length;
+  await r3.mgr.restore();
+  await new Promise((res) => setTimeout(res, 800));
+  assert.ok(stoppedState(pm1(r3).state));
+  assert.equal(wakeCalls.length, before, "rewake しない");
+});
+
+test("AP-STOP9 (e) restartSession は引継ぎが在れば引継ぎで、無ければ resume で起き、印が消える", async () => {
+  // 引継ぎ在り
+  const r = await rig();
+  for (const [f, b] of Object.entries(sleepingSeed(r.dir, { userStopped: true }))) await writeFile(join(r.dir, f), b);
+  await r.mgr.restore();
+  assert.ok(stoppedState(pm1(r).state));
+  const before = wakeCalls.length;
+  await r.mgr.restartSession("pm1");
+  await until(() => pm1(r).state === "connected");
+  assert.equal(wakeCalls.length, before + 1, "引継ぎで起こした");
+  assert.equal((await readRecs(r.dir)).find((x) => x.name === "pm1")!.userStopped, undefined, "印が消える");
+  // 引継ぎ無し
+  const r2 = await rig();
+  await r2.mgr.restore();
+  await until(() => pm1(r2).state === "connected");
+  await r2.mgr.stop("pm1");
+  const b2 = wakeCalls.length;
+  await r2.mgr.restartSession("pm1");
+  await until(() => pm1(r2).state === "connected");
+  assert.equal(wakeCalls.length, b2, "引継ぎは使わない（resume）");
+  assert.equal((await readRecs(r2.dir)).find((x) => x.name === "pm1")!.userStopped, undefined);
+});
+
+test("AP-STOP9 (f) 詰まっている起動の最中に stop → start で起こすと、古い起動が返っても新しい起動を止めない", async () => {
+  const hold = gate();
+  const reached = gate();
+  const r = await rig({ startHold: { p: hold.p, reached: reached.open } });
+  for (const [f, b] of Object.entries(sleepingSeed(r.dir))) await writeFile(join(r.dir, f), b);
+  await r.mgr.restore();
+  const wakeP = r.mgr.wake("pm1").catch(() => undefined);
+  await soon(reached.p, "launch");
+  await soon(r.mgr.stop("pm1"), "stop");
+  await r.mgr.start("pm1", { resume: true });
+  await until(() => pm1(r).state === "connected");
+  hold.open();
+  await wakeP;
+  await new Promise((res) => setTimeout(res, 800));
+  assert.equal(pm1(r).state, "connected", "新しい起動が止まらない");
 });

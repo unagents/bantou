@@ -98,6 +98,11 @@ export interface SavedSession {
    */
   waking?: boolean;
   /**
+   * 利用者が止めた印（AP-STOP9）。立てるのは stop、見るのは wake・toRestore・rewake・身代わり（notifySleep）・一覧の state、消すのは restartSession（と明示の start）だけ。
+   * center の再起動をまたぐ。印が在る間は message・身代わり・眠りの門・復帰のどれでも起こさない。
+   */
+  userStopped?: true;
+  /**
    * E6: center が正しく止まった時（終わり・更新）に、会話が turn の途中（busy）だった印。次の起き直しで読み、在れば transcript 由来でも
    * 「assistant の text で終わっていれば正常」の判定を外して interrupted を足し、使ったら消す。無ければ今の判定。古い版の center は未知の項目として無視する。
    */
@@ -305,6 +310,8 @@ export interface SessionManager {
   list(): SessionInfo[];
   /** 会話の道を含む起動の入口（rc_start・autostart）。会話の session は会話の supervisor を起こし、状態は SessionInfo で返す。 */
   start(name: string, o?: { resume?: boolean }): Promise<SessionInfo>;
+  /** 起こす釦（AP-STOP9）: 止めた印を消して起こす。引継ぎ（sleepHandoff）が残っていれば wake の道（引継ぎで新しい会話）、無ければ start(resume)。 */
+  restartSession(name: string): Promise<SessionInfo>;
   /** 引き継ぎが file を書き換える操作（削除・再割り当て）を、ほかの操作・保存と同じ直列の中で行う。手元の行は、書いた直後に handover.onWritten で替わる。 */
   runHandover<T>(fn: () => Promise<T>): Promise<T>;
   /** session の記録をまだ読み終えていない・起動の時に読めなかった理由（読めていれば null）。all = 一覧全体が信用できない（読み込み中か、sessions.json を読めない）。この間、「一覧に無い」を理由に session の物を捨てない事。 */
@@ -1045,6 +1052,16 @@ export function createSessionManager(opts: {
   const clearStopping = (name: string, seq: number): void => {
     if (!userStoppedSince(name, seq)) stopping(name, false);
   };
+  /** 起動の世代（session ごと）。stop の後に start・restartSession で起こした新しい起動を、古い操作が取り消さないための番号。 */
+  const startGens = new Map<string, number>();
+  const genOf = (name: string): number => startGens.get(name) ?? 0;
+  const bumpGen = (name: string): void => void startGens.set(name, genOf(name) + 1);
+  /** 操作が始めた起動を取り消す（世代が変わっていたら、新しい起動なので触らない）。 */
+  const cancelOwnStart = async (name: string, gen: number, why: string): Promise<void> => {
+    if (genOf(name) !== gen) return;
+    await supervisor.stop(name).catch((se) => log(`${why}で停止できない: ${name} ${(se as Error).message}`));
+    if (genOf(name) === gen) opts.startup?.abort(name);
+  };
   const saved = new Map<string, SavedSession>();
   const idWaitMs = opts.conversationIdWaitMs ?? 3_000;
   /** 改名の直後に、前の名前で届いた会話の id を新しい名前へ回す（serial の列で改名の後ろに並んだ物）。 */
@@ -1273,7 +1290,7 @@ export function createSessionManager(opts: {
   const info = (raw: RcStatus): SessionInfo => {
     const sup = conv?.sessions.get(raw.project);
     const s0 = statusOf(raw);
-    const booting = s0.state === "stopped" && !sleptWhileStarting.has(raw.project) && (starting.has(raw.project) || toRestore.has(raw.project));
+    const booting = s0.state === "stopped" && saved.get(raw.project)?.userStopped !== true && !sleptWhileStarting.has(raw.project) && (starting.has(raw.project) || toRestore.has(raw.project));
     const s: RcStatus = booting ? { ...s0, state: "starting" } : s0;
     const base = infoOfStatus(s);
     if (!sup) return base;
@@ -1290,7 +1307,7 @@ export function createSessionManager(opts: {
     name: s.project,
     path: s.path,
     state: s.state,
-    sleeping: s.state === "stopped" && saved.get(s.project)?.sleeping === true,
+    sleeping: s.state === "stopped" && saved.get(s.project)?.sleeping === true && saved.get(s.project)?.userStopped !== true,
     pid: s.pid,
     sessionUrl: s.sessionUrl,
     startedAt: s.startedAt,
@@ -1752,6 +1769,8 @@ export function createSessionManager(opts: {
   const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
   const notifySleep = (name: string, sleeping: boolean): Promise<void> => {
+    // 利用者が止めた session には身代わりを立てない（外す側に倒す）
+    if (sleeping && saved.get(name)?.userStopped === true) sleeping = false;
     const fail = (e: unknown): void => log(`スリープ状態の通知に失敗: ${name} ${e instanceof Error ? e.message : String(e)}`);
     try {
       return Promise.resolve(opts.onSleepChange?.(name, sleeping)).then(() => {}, fail);
@@ -2062,13 +2081,13 @@ export function createSessionManager(opts: {
         names.push(s.name);
         if (s.waking === true) {
           delete s.waking;
-          if (s.sleeping !== true && s.sleepHandoff && opts.wakeStartup) {
+          if (s.userStopped !== true && s.sleeping !== true && s.sleepHandoff && opts.wakeStartup) {
             s.sleeping = true;
             rewake.push(s.name);
             log(`引継ぎが渡る前に center が終わっていた。同じ引継ぎで起こし直す: ${s.name}`);
           }
         }
-        if (s.sleeping !== true) toRestore.set(s.name, "waiting");
+        if (s.sleeping !== true && s.userStopped !== true) toRestore.set(s.name, "waiting");
       } catch (e) {
         const why = e instanceof Error ? e.message : String(e);
         log(`session 復帰失敗: ${s.name} ${why}`);
@@ -2097,7 +2116,7 @@ export function createSessionManager(opts: {
         if (s.sleeping === true) log(`session スリープのまま復帰: ${name} (${s.path})`);
         if (halted || toRestore.get(name) !== "waiting") continue;
         const rec = saved.get(name);
-        if (!rec || rec.sleeping === true) { toRestore.delete(name); continue; }
+        if (!rec || rec.sleeping === true || rec.userStopped === true) { toRestore.delete(name); continue; }
         toRestore.set(name, "starting");
         let run: StartupRun | undefined;
         try {
@@ -2829,8 +2848,10 @@ export function createSessionManager(opts: {
     wake: (name) =>
       serial(async () => {
         const rec = savedOrThrow(name);
+        if (rec.userStopped === true) return info(supervisor.status(name)); // 利用者が止めた session は起こさない（起こすのは restartSession だけ）
         if (rec.sleeping !== true) return info(supervisor.status(name));
         const stops = stopsOf(name);
+        const gen = genOf(name);
         let handoff = rec.sleepHandoff;
         // 引継ぎが無く、続きの会話の id も無い（種類を替えた・id が未着のまま眠った）時は、何も渡さず（直近の会話へ繋ぐ恐れ・jai は resume 不可）に起こさず、代替の引継ぎを渡す
         if (!handoff && !rec.conversationId && opts.fallbackHandoff) {
@@ -2863,6 +2884,8 @@ export function createSessionManager(opts: {
         // 利用者に止められた（引継ぎの用意の間に stop が来た）。起こさず眠ったまま抜ける
         if (userStoppedSince(name, stops)) {
           retractRun(run);
+          delete rec.sleeping; // 止めた session は眠りにも身代わりにもしない（引継ぎは残す）
+          await persist().catch((pe) => log(`起床の取り消しを保存できない: ${name} ${(pe as Error).message}`));
           log(`session 起床をやめた（利用者が止めた）: ${name}`);
           return info(supervisor.status(name));
         }
@@ -2875,17 +2898,16 @@ export function createSessionManager(opts: {
           delete rec.waking;
           throw new Error(`状態ファイルに保存できない: ${(e as Error).message}`);
         }
-        /** 利用者に止められた後の戻し: 眠ったまま（waking を残さない）。起こしの前後どちらでも使う。 */
+        /** 利用者に止められた後の戻し: waking を消し、眠りにも身代わりにも戻さない（止めた印は stop が立てた。引継ぎは残す）。 */
         const backToSleepStopped = async (): Promise<void> => {
           retractRun(run);
-          rec.sleeping = true;
-          delete rec.waking;
+          const cur = saved.get(name) ?? rec;
+          delete cur.waking;
           plainWakes.delete(name);
           convBackToSleep(name);
           await persist().catch((pe) => log(`起床の取り消しを保存できない: ${name} ${(pe as Error).message}`));
-          void notifySleep(name, true);
-          opts.events?.publish({ reason: "sleep", name });
-          log(`session 起床をやめた（利用者が止めた。眠ったまま）: ${name}`);
+          opts.events?.publish({ reason: "updated", name });
+          log(`session 起床をやめた（利用者が止めた。止めたまま）: ${name}`);
         };
         // 身代わりを先に外し、外し終えてから起動する（外さないと、起きた claude の peer と broker に同じ名前を重ねて登録する）
         await releaseStandIn(name);
@@ -2902,8 +2924,7 @@ export function createSessionManager(opts: {
           plainWakes.delete(name);
           // 起動の途中で止められた: 起動し切った物を止めて、眠ったまま抜ける
           if (userStoppedSince(name, stops)) {
-            await supervisor.stop(name).catch((se) => log(`起床の取り消しで停止できない: ${name} ${(se as Error).message}`));
-            opts.startup?.abort(name);
+            await cancelOwnStart(name, gen, "起床の取り消し");
             await backToSleepStopped();
             return info(supervisor.status(name));
           }
@@ -2911,8 +2932,8 @@ export function createSessionManager(opts: {
           if (st.state === "error") throw new Error(st.lastError ?? "起動に失敗");
         } catch (e) {
           plainWakes.delete(name);
-          // 起こせなかった。眠ったままに戻す（フラグと身代わりを元に戻す。引継ぎの参照は記録に残る。身代わりが預かった message を引き継げるように）
-          rec.sleeping = true;
+          // 起こせなかった。眠ったままに戻す（フラグと身代わりを元に戻す。引継ぎの参照は記録に残る。身代わりが預かった message を引き継げるように）。止められていれば眠りに戻さない
+          if (rec.userStopped !== true) rec.sleeping = true;
           delete rec.waking;
           // state=error で返った時は、眠りの判定（state=stopped）に合わせて止めた状態に戻す
           if (supervisor.status(name).state === "error") await supervisor.stop(name).catch((se) => log(`起床の失敗の後始末で停止できない: ${name} ${(se as Error).message}`));
@@ -2942,6 +2963,14 @@ export function createSessionManager(opts: {
       userStops.set(name, stopsOf(name) + 1);
       stopping(name, true);
       try {
+        // 止めた印を記録に残す（center の再起動・message・身代わりでも起こさない）。起こしの途中の waking は消し、身代わりは外す
+        const rec = saved.get(name);
+        if (rec) {
+          rec.userStopped = true;
+          delete rec.waking;
+          await persist().catch((pe) => log(`止めた印を保存できない: ${name} ${(pe as Error).message}`));
+          await releaseStandIn(name);
+        }
         await stopConversation(name, "stop");
         const st = await supervisor.stop(name);
         // 起動の途中（start の await 中）でも効かせる。起動の指示が残っていれば取り消す
@@ -2989,6 +3018,7 @@ export function createSessionManager(opts: {
         const prevConversationId = supervisor.status(name).conversationId ?? rec.conversationId;
         const prevAgentId = rec.agentId;
         const stops = stopsOf(name);
+        const gen = genOf(name);
         stopping(name, true);
         const taken = await takeUnreadOf(name, name);
         try {
@@ -3032,8 +3062,7 @@ export function createSessionManager(opts: {
         }
         if (userStoppedSince(name, stops)) {
           // 起動の途中で止められた。起動し切った物を止めて抜ける（止めた印は消さない）
-          await supervisor.stop(name).catch((se) => log(`再起動の取り消しで停止できない: ${name} ${(se as Error).message}`));
-          opts.startup?.abort(name);
+          await cancelOwnStart(name, gen, "再起動の取り消し");
           return info(supervisor.status(name));
         }
         stopping(name, false);
@@ -3055,6 +3084,7 @@ export function createSessionManager(opts: {
       serial(async () => {
         const rec = savedOrThrow(name);
         const stops = stopsOf(name);
+        const gen = genOf(name);
         const na = opts.namedAgentInfo?.(agentId) ?? null;
         if (!na) throw new SessionModelError("unknown_agent", AGENT_GONE);
         const curId = rec.agentId ?? agentOf(rec.agent);
@@ -3226,12 +3256,13 @@ export function createSessionManager(opts: {
         /** 利用者に止められた後の始末: 替えた記録は残し、起こさず止めたままにする。waking を残さず、引継ぎは眠りの形で次の起こしに渡す。 */
         const stoppedAfterSwap = async (): Promise<{ info: SessionInfo; restarted: boolean; changed: boolean }> => {
           retractRun(swapRun);
-          if (rec.waking) {
-            delete rec.waking;
-            if (rec.sleepHandoff) rec.sleeping = true;
-          }
+          // 書くのは saved の今の記録（next）。waking を消し、眠りにも身代わりにもせず、止めた印を立てる（引継ぎは restartSession のために残す）
+          const now = saved.get(name) ?? next;
+          delete now.waking;
+          delete now.sleeping;
+          now.userStopped = true;
           await persist().catch((pe) => log(`入れ替えの取り消しを保存できない: ${name} ${(pe as Error).message}`));
-          if (rec.sleeping === true) void notifySleep(name, true);
+          void notifySleep(name, false);
           opts.events?.publish({ reason: "updated", name });
           log(`session の agent を入れ替えたが、利用者が止めたので起こさない: ${name} ${label}`);
           return { info: cur(), restarted: false, changed: true };
@@ -3244,8 +3275,7 @@ export function createSessionManager(opts: {
           if (st.state === "error" && st.lastError) throw new Error(st.lastError);
           if (userStoppedSince(name, stops)) {
             // 起動の途中で止められた。起動し切った物を止めて抜ける
-            await supervisor.stop(name).catch((se) => log(`入れ替えの取り消しで停止できない: ${name} ${(se as Error).message}`));
-            opts.startup?.abort(name);
+            await cancelOwnStart(name, gen, "入れ替えの取り消し");
             return stoppedAfterSwap();
           }
         } catch (e) {
@@ -3321,7 +3351,28 @@ export function createSessionManager(opts: {
     },
     sessionsUsingAgent: (agentId: string) => [...new Set([...saved.values(), ...foreign.values()].filter((r) => usesAgent(r, agentId)).map((r) => r.name))],
     launchDirsUsingAgent: (agentId: string) => [...new Set([...saved.values(), ...foreign.values()].filter((r) => usesAgent(r, agentId)).flatMap((r) => [resolve(r.path), ...composeAddDirs(common, r.settings)]))],
-    start: async (name, o = {}) => info(await startGuarded(name, o.resume ? { resume: true } : {})),
+    start: async (name, o = {}) => {
+      // 明示の start（rc_start・起こす釦）は止めた印を消す。新しい起動の世代を進め、止める前から続く古い操作が新しい起動を取り消さないようにする
+      bumpGen(name);
+      const rec = saved.get(name);
+      if (rec?.userStopped === true) {
+        delete rec.userStopped;
+        await persist().catch((pe) => log(`止めた印を消せない: ${name} ${(pe as Error).message}`));
+      }
+      return info(await startGuarded(name, o.resume ? { resume: true } : {}));
+    },
+    restartSession: async (name) => {
+      bumpGen(name);
+      const rec = savedOrThrow(name);
+      if (rec.userStopped === true) {
+        delete rec.userStopped;
+        // 引継ぎが残っていれば wake の道（引継ぎで新しい会話）。眠りの形に戻して起こす
+        if (rec.sleepHandoff) rec.sleeping = true;
+        await persist().catch((pe) => log(`止めた印を消せない: ${name} ${(pe as Error).message}`));
+      }
+      if (rec.sleeping === true) return manager.wake(name);
+      return manager.start(name, { resume: true });
+    },
     list: () => [...supervisor.list().map(info), ...[...foreign.values()].filter((r) => !supervisor.list().some((s) => s.project === r.name)).map(foreignInfo)],
   };
   // 削除の保留が残っていれば、眠りからの起こし・手での再起動・model 変更の起こし直しの前に適用する（旧い定義で起こさない）
@@ -3360,13 +3411,13 @@ export function createSessionManager(opts: {
     manager.restartFresh = async (name, startup) => { guardModel(name); return restartFresh(name, startup); };
   }
   // 記録を読み終える前に届いた操作は、読み終えるのを待ってから行う（空の一覧で「無い」と断らない・書かない）。一覧を見て書く・断る操作は、ここに並べる
-  const afterLoad = <K extends "create" | "update" | "delete" | "updateSettings" | "updateCenterSettings" | "setModel" | "setAgent" | "setAgentOption" | "setRemoteAgent" | "sleep" | "wake" | "clearSleepHandoff" | "restartFresh" | "start" | "stop" | "noteConversation" | "runHandover" | "settleFor" | "applyDeferred">(...keys: K[]): void => {
+  const afterLoad = <K extends "restartSession" | "create" | "update" | "delete" | "updateSettings" | "updateCenterSettings" | "setModel" | "setAgent" | "setAgentOption" | "setRemoteAgent" | "sleep" | "wake" | "clearSleepHandoff" | "restartFresh" | "start" | "stop" | "noteConversation" | "runHandover" | "settleFor" | "applyDeferred">(...keys: K[]): void => {
     for (const k of keys) {
       const f = manager[k] as (...a: unknown[]) => Promise<unknown>;
       (manager as unknown as Record<string, unknown>)[k] = (...a: unknown[]): Promise<unknown> => (gate.loading ? gate.wait().then(() => f(...a)) : f(...a));
     }
   };
-  afterLoad("create", "update", "delete", "updateSettings", "updateCenterSettings", "setModel", "setAgent", "setAgentOption", "setRemoteAgent", "sleep", "wake", "clearSleepHandoff", "restartFresh", "start", "stop", "noteConversation", "runHandover", "settleFor", "applyDeferred");
+  afterLoad("restartSession", "create", "update", "delete", "updateSettings", "updateCenterSettings", "setModel", "setAgent", "setAgentOption", "setRemoteAgent", "sleep", "wake", "clearSleepHandoff", "restartFresh", "start", "stop", "noteConversation", "runHandover", "settleFor", "applyDeferred");
   const { beforeSend } = manager;
   manager.beforeSend = async (name) => {
     try { if (gate.loading) await gate.wait(); } catch (e) { return { ok: false, reason: (e as Error).message }; }
