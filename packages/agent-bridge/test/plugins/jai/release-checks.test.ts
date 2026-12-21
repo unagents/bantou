@@ -65,6 +65,52 @@ test("認証情報の名前（.npmrc・.env・.env.*・bantou-updater.key・cred
   assert.equal(check(clean).status, 0);
 });
 
+test("漏れ得る名前（.netrc・.git-credentials・.pypirc・*.p12・*.pfx・*.p8・id_ed25519*・id_ecdsa*・*.keystore・*.key）も NG", () => {
+  const names = [".netrc", ".git-credentials", ".pypirc", "a.p12", "a.pfx", "AuthKey.p8", "id_ed25519", "id_ed25519.pub", "id_ecdsa", "id_ecdsa.pub", "release.keystore", "server.key", ".env.production"];
+  for (const n of names) {
+    const d = join(tmp, `cred2-dir-${n}`);
+    mkdirSync(join(d, "Contents"), { recursive: true });
+    writeFileSync(join(d, "Contents", n), "fake");
+    const r = check(d);
+    assert.equal(r.status, 1, `dir ${n}`);
+    assert.ok(r.stderr.includes(n), `dir ${n}`);
+    const t = check(tgzOf(`cred2-${n.replace(/\W/g, "_")}`, { name: "x", version: "1.0.0" }, { [`lib/${n}`]: "fake" }));
+    assert.equal(t.status, 1, `tgz ${n}`);
+  }
+});
+
+test("node_modules の下の *.pem・*.key は NG にしない（node_modules の外の *.key は NG）", () => {
+  for (const n of ["ca.pem", "test.key"]) {
+    const d = join(tmp, `nm-dir-${n}`);
+    mkdirSync(join(d, "node_modules", "dep", "test"), { recursive: true });
+    writeFileSync(join(d, "node_modules", "dep", "test", n), "fake");
+    assert.equal(check(d).status, 0, `dir ${n}`);
+    const t = check(tgzOf(`nm-${n.replace(/\W/g, "_")}`, { name: "x", version: "1.0.0" }, { [`node_modules/dep/test/${n}`]: "fake" }));
+    assert.equal(t.status, 0, `tgz ${n}: ${t.stderr}`);
+  }
+  const out = join(tmp, "nm-outside");
+  mkdirSync(join(out, "lib"), { recursive: true });
+  writeFileSync(join(out, "lib", "x.key"), "fake");
+  assert.equal(check(out).status, 1);
+  const pem = join(tmp, "nm-outside-pem");
+  mkdirSync(join(pem, "lib"), { recursive: true });
+  writeFileSync(join(pem, "lib", "x.pem"), "fake");
+  assert.equal(check(pem).status, 1);
+});
+
+test(".env.example・.env.sample・.env.template は NG にしない（.env.local は NG）", () => {
+  for (const n of [".env.example", ".env.sample", ".env.template"]) {
+    const d = join(tmp, `envok-${n}`);
+    mkdirSync(d, { recursive: true });
+    writeFileSync(join(d, n), "A=");
+    assert.equal(check(d).status, 0, n);
+  }
+  const d = join(tmp, "envng");
+  mkdirSync(d, { recursive: true });
+  writeFileSync(join(d, ".env.local"), "A=1");
+  assert.equal(check(d).status, 1);
+});
+
 test("jaiDataRoot は JAI_SDK_HOME（絶対 path）を XDG_DATA_HOME より先に見る（sdk.mjs の dataRoot と同じ）", () => {
   assert.equal(jaiDataRoot({ JAI_SDK_HOME: "/x/home", XDG_DATA_HOME: "/y" }, "/h"), "/x/home");
   assert.equal(jaiDataRoot({ JAI_SDK_HOME: "rel/path", XDG_DATA_HOME: "/y" }, "/h"), "/y/bantou/jai-sdk");
