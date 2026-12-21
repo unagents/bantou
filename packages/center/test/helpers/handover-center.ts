@@ -175,8 +175,10 @@ export class HandoverCenter {
     // center の終了の再現: 実際の終了は止めた印を残さない（mgr.stop は利用者の stop で印を残す）ので、終了しただけの記録にする
     for (const f of ["sessions.json", "agent-sessions.json"]) {
       if (!existsSync(join(this.dir, f))) continue;
-      const rows = this.read(f);
-      if (!rows.some((r) => "userStopped" in r)) continue;
+      // test がわざと壊した・読めなくした file は、そのまま残す（Center が上書き・移動しない事を test が見る）
+      let rows: Row[];
+      try { rows = this.read(f); } catch { continue; }
+      if (!Array.isArray(rows) || !rows.some((r) => "userStopped" in r)) continue;
       for (const r of rows) delete (r as { userStopped?: unknown }).userStopped;
       writeFileSync(join(this.dir, f), JSON.stringify(rows));
     }
