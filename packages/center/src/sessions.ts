@@ -2851,12 +2851,40 @@ export function createSessionManager(opts: {
         const running = convSup ? rec.sleeping !== true && (convSup.state === "starting" || convSup.state === "ready" || convSup.state === "busy") : rec.sleeping !== true && supervisor.status(name).state !== "stopped" && supervisor.status(name).state !== "error";
         if (kindChange && o.acknowledgeNewConversation !== true) throw new Error(`${fromKind} から ${toKind} に替えると会話は新しく始まる。確認が要る（acknowledgeNewConversation）`);
         if (running) {
-          if (kindChange) throw new Error("動いている session の種類は替えられない。先にスリープさせてから替える");
+          // D141: 種類替えは眠りを経ず、代替の引継ぎを起動の指示で渡して新しいエージェントで起こし直す（引継ぎを作れなければ替えない）
+          if (kindChange && !opts.fallbackHandoff) throw new Error("動いている session の種類は替えられない。先にスリープさせてから替える");
           const why = o.refusal(name);
           if (why) throw new Error(why);
         }
         const prev: SavedSession = { ...rec };
         const next: SavedSession = { ...rec };
+        let swapRun: StartupRun | undefined;
+        if (running && kindChange && opts.fallbackHandoff) {
+          try {
+            // 会話の id が未着だと代替の本文が空になるので、先に待つ
+            await awaitConversationId(name, rec.agent);
+            next.sleepHandoff = await opts.fallbackHandoff(name, "動いている session の種類替え");
+          } catch (e) {
+            throw new Error(`代替の引継ぎを作れないので替えない: ${e instanceof Error ? e.message : String(e)}`);
+          }
+          if (opts.wakeStartup) {
+            try {
+              const made = await opts.wakeStartup(name, next.sleepHandoff);
+              const wakeNo = (wakeNos.get(name) ?? 0) + 1;
+              wakeNos.set(name, wakeNo);
+              swapRun = {
+                prompt: made.prompt,
+                settle: async (outcome) => {
+                  await made.settle(outcome);
+                  if (outcome === "failed") await undelivered(name, wakeNo);
+                },
+              };
+            } catch (e) {
+              log(`種類替えの引継ぎの指示を作れない（指示なしで起こす）: ${name} ${e instanceof Error ? e.message : String(e)}`);
+            }
+          }
+          next.waking = true;
+        }
         next.agentId = agentId;
         if (next.unassignedBy) { if (next.unassignedBy.wasSleeping !== true) delete next.sleeping; delete next.unassignedBy; }
         // 種類を替える止まっている・眠っている session: 会話の文章は渡らないので、引継ぎ（agent が書いた物が在ればそれ、無ければ center の代替）を用意してから替える。
@@ -2881,7 +2909,7 @@ export function createSessionManager(opts: {
           }
         }
         // 動いている session は今の会話の id を控えて resume する（会話は続く）
-        const liveConversationId = running ? await awaitConversationId(name, rec.agent) : undefined;
+        const liveConversationId = running && !(kindChange && next.sleepHandoff) ? await awaitConversationId(name, rec.agent) : undefined;
         if (liveConversationId) next.conversationId = liveConversationId;
         replaceSaved(name, next);
         try {
@@ -2932,7 +2960,7 @@ export function createSessionManager(opts: {
         supervisor.add(toProject(next), addOpts(next));
         let st: RcStatus;
         try {
-          st = await supervisor.start(name, resumeOpts(next));
+          st = kindChange && next.sleepHandoff ? await startWith(name, {}, swapRun) : await supervisor.start(name, resumeOpts(next));
           // 入れ替えた agent が引けない・実行 file を使えない時は start が error の状態で返る（起こさない）。元に戻す
           if (st.state === "error" && st.lastError) throw new Error(st.lastError);
         } catch (e) {
