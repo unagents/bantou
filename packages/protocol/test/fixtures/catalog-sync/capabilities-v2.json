@@ -1,0 +1,21 @@
+{
+  "launchSchemaVersion": 1,
+  "launchSchemaVersions": [
+    1,
+    2
+  ],
+  "catalogSync": {
+    "version": 1
+  },
+  "agents": [
+    {
+      "pluginId": "codex",
+      "models": [
+        {
+          "modelId": "gpt-5.4",
+          "label": "GPT 5.4"
+        }
+      ]
+    }
+  ]
+}

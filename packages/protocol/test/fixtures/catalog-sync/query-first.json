@@ -1,0 +1,6 @@
+{
+  "protocol": "bantou",
+  "callType": "status",
+  "order": "catalog-query",
+  "requestId": "q1"
+}

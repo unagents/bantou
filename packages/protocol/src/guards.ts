@@ -1,4 +1,4 @@
-import { PROTOCOL_NAME } from "./envelope.js";
+import { CATALOG_ENTRY_SCHEMA_VERSION, PROTOCOL_NAME } from "./envelope.js";
 import type {
   AnswerMessage,
   ApproveMessage,
@@ -18,7 +18,10 @@ import type {
   StopMessage,
   AgentSelection,
   AgentSelectionRejectReason,
+  CatalogCheckContext,
+  CatalogEntry,
   CatalogEntryShell,
+  PluginInfoSnapshot,
   CatalogQuery,
   CatalogResponse,
   CatalogState,
@@ -375,7 +378,7 @@ export function checkAgentSelection(capabilities: unknown, selection: AgentSelec
   return { ok: true };
 }
 
-// -- 2.6.0: launch refusal and catalog sync (shells only; the catalog body is checked by agent-bridge's contract) ----------------------
+// -- 2.6.0: launch refusal and catalog sync (the wire checks shells only; the typed body is isCatalogEntry, below) ----------------------
 
 /** A reason of a launch refusal (2.6.0). */
 export function isLaunchRefusalReason(v: unknown): v is LaunchRefusalReason {
@@ -470,4 +473,95 @@ export function parseCatalogState(text: string): CatalogState | undefined {
   } catch {
     return undefined;
   }
+}
+
+// -- 2.6.0: catalog entry body, and the checks of who / which revision a catalog message may apply ----------------------------------------
+
+const SHA256_PATTERN = /^[0-9a-f]{64}$/;
+/** Keys that must not be on an entry or its execution (secret, shell, env, command, executable path, credential). */
+const FORBIDDEN_ENTRY_KEYS = ["env", "shell", "command", "executablePath", "path", "secret", "secrets", "token", "password", "credential", "credentials", "auth"];
+
+function hasForbiddenKey(v: Record<string, unknown>): boolean {
+  return FORBIDDEN_ENTRY_KEYS.some((k) => v[k] !== undefined);
+}
+
+/** An HTTPS URL without userinfo (no credential in the URL). */
+export function isHttpsUrlWithoutCredential(v: unknown): v is string {
+  if (!nonEmpty(v)) return false;
+  try {
+    const u = new URL(v);
+    return u.protocol === "https:" && u.username === "" && u.password === "" && u.hostname !== "";
+  } catch {
+    return false;
+  }
+}
+
+/** The snapshot of the plugin's info: models (unique ids), capabilities, optional config schema. */
+export function isPluginInfoSnapshot(v: unknown): v is PluginInfoSnapshot {
+  if (!isRecord(v) || !Array.isArray(v.models) || v.models.length > CAPABILITY_MAX_MODELS || !Array.isArray(v.capabilities) || !v.capabilities.every(nonEmpty)) return false;
+  if (v.configSchema !== undefined && !isRecord(v.configSchema)) return false;
+  const ok = v.models.every((m) => isRecord(m) && isValidModelId(m.modelId) && nonEmpty(m.label) && m.label.length <= CAPABILITY_LABEL_MAX_LENGTH && (m.default === undefined || typeof m.default === "boolean"));
+  return ok && new Set(v.models.map((m) => (m as { modelId: string }).modelId)).size === v.models.length;
+}
+
+/**
+ * The body of a catalog entry (schemaVersion 1): enabled, an HTTPS version-list source, the exact adopted version, artifacts with SHA-256,
+ * contractVersion, typed execution (no env / shell / command / path / credential) and an optional info snapshot. The unknown `schemaVersion`
+ * is not applied. The server calls it before applying; a failure keeps the applied catalog.
+ */
+export function isCatalogEntry(v: unknown): v is CatalogEntry {
+  if (!isEntryShell(v) || v.schemaVersion !== CATALOG_ENTRY_SCHEMA_VERSION || typeof v.enabled !== "boolean" || hasForbiddenKey(v)) return false;
+  if (!isRecord(v.source) || !isHttpsUrlWithoutCredential(v.source.versionListUrl) || hasForbiddenKey(v.source)) return false;
+  if (!isValidSemver(v.pluginVersion) || !nonEmpty(v.contractVersion)) return false;
+  if (!Array.isArray(v.artifacts) || v.artifacts.length === 0 || v.artifacts.length > 64) return false;
+  const artifactsOk = v.artifacts.every((a) => isRecord(a) && nonEmpty(a.os) && nonEmpty(a.cpu) && (a.libc === undefined || nonEmpty(a.libc)) && nonEmpty(a.artifactId) && typeof a.sha256 === "string" && SHA256_PATTERN.test(a.sha256));
+  if (!artifactsOk) return false;
+  const x = v.execution;
+  if (!isRecord(x) || hasForbiddenKey(x) || !Array.isArray(x.modes) || x.modes.length === 0 || !x.modes.every(nonEmpty)) return false;
+  if (typeof x.startupTimeoutMs !== "number" || !Number.isSafeInteger(x.startupTimeoutMs) || x.startupTimeoutMs <= 0) return false;
+  if (x.settings !== undefined && (!isRecord(x.settings) || hasForbiddenKey(x.settings))) return false;
+  return v.info === undefined || isPluginInfoSnapshot(v.info);
+}
+
+/** Result of checkCatalogResponse. */
+export type CatalogResponseCheck =
+  | { ok: true; action: "keep" | "apply-delta" | "replace" }
+  | {
+      ok: false;
+      reason:
+        | "unregistered-center" // no center is registered
+        | "other-peer" // not from the registered center
+        | "request-mismatch" // not the answer of the query in flight (out of order / old / unrequested)
+        | "stale-revision" // older than the applied revision
+        | "revision-mismatch" // unchanged that does not match what was applied
+        | "needs-snapshot"; // a delta that cannot be applied (nothing applied, another catalogId, a gap): ask again for the whole catalog
+    };
+
+/**
+ * May this catalog-response be applied? Only the registered center is the master (`from` is the sender's peer id, judged by the transport). The answer must carry the
+ * requestId of the query in flight (`pendingRequestId`): an answer out of order, old or not asked for is not applied. Never applies a revision older than the applied one.
+ * `unchanged` keeps the applied catalog; `delta` applies only on the exact applied catalogId and fromRevision (else `needs-snapshot`: ask again, the server does not guess);
+ * `snapshot` replaces. A malformed answer is judged by isCatalogResponse first.
+ */
+export function checkCatalogResponse(ctx: CatalogCheckContext, from: string, pendingRequestId: string | undefined, res: CatalogResponse): CatalogResponseCheck {
+  if (ctx.registeredCenter === undefined) return { ok: false, reason: "unregistered-center" };
+  if (from !== ctx.registeredCenter) return { ok: false, reason: "other-peer" };
+  if (pendingRequestId === undefined || res.requestId !== pendingRequestId) return { ok: false, reason: "request-mismatch" };
+  const a = ctx.applied;
+  const sameCatalog = a !== undefined && a.catalogId === res.catalogId;
+  if (sameCatalog && res.revision < a.revision) return { ok: false, reason: "stale-revision" };
+  if (res.kind === "snapshot") return { ok: true, action: "replace" };
+  if (res.kind === "unchanged") return sameCatalog && res.revision === a.revision ? { ok: true, action: "keep" } : { ok: false, reason: "revision-mismatch" };
+  return sameCatalog && res.fromRevision === a.revision ? { ok: true, action: "apply-delta" } : { ok: false, reason: "needs-snapshot" };
+}
+
+/** Result of checkCatalogSyncNotice: `ask` = send catalog-query; `up-to-date` = already applied (do not fetch the body again). */
+export type CatalogNoticeCheck = { ok: true; action: "ask" | "up-to-date" } | { ok: false; reason: "unregistered-center" | "other-peer" };
+
+/** What to do with a catalog-sync notice: only the registered center's is read. The same catalogId with a revision not newer than the applied one is `up-to-date`. A notice is not an applied state. */
+export function checkCatalogSyncNotice(ctx: CatalogCheckContext, from: string, notice: CatalogSyncNotice): CatalogNoticeCheck {
+  if (ctx.registeredCenter === undefined) return { ok: false, reason: "unregistered-center" };
+  if (from !== ctx.registeredCenter) return { ok: false, reason: "other-peer" };
+  const a = ctx.applied;
+  return { ok: true, action: a !== undefined && a.catalogId === notice.catalogId && notice.revision <= a.revision ? "up-to-date" : "ask" };
 }

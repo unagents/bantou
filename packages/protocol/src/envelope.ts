@@ -162,7 +162,7 @@ export type LaunchRefusalReason =
   | "disabled"
   | "auth-missing";
 
-/** 2.6.0: shell of one catalog entry in a snapshot / delta. The body is checked by agent-bridge's contract, not here. Needs `pluginId`; other keys are kept as they are. */
+/** 2.6.0: shell of one catalog entry in a snapshot / delta. The wire only needs `pluginId`; other keys are kept as they are. The typed body is `CatalogEntry` (isCatalogEntry). */
 export interface CatalogEntryShell {
   pluginId: string;
   [key: string]: unknown;
@@ -203,6 +203,62 @@ export type CatalogResponse = MessageBase & {
       }
     | { kind: "snapshot"; catalogId: string; revision: number; plugins: CatalogEntryShell[] }
   );
+
+/** 2.6.0: the schema version of a catalog entry body. An entry with another `schemaVersion` is not applied. */
+export const CATALOG_ENTRY_SCHEMA_VERSION = 1;
+
+/** 2.6.0: where the plugin is distributed from: the HTTPS URL of a version list (the one acquisition contract). No other kind, no credential in the URL. The server hands it to the runtime of the host (Kuroco) and does not fetch it itself. */
+export interface CatalogSource {
+  /** https only. No userinfo. */
+  versionListUrl: string;
+}
+
+/** 2.6.0: one artifact of the adopted version for one target: the id and the SHA-256 (64 lowercase hex) of its archive. */
+export interface CatalogArtifact {
+  os: string;
+  cpu: string;
+  /** Required libc, when the target needs one. */
+  libc?: string;
+  artifactId: string;
+  sha256: string;
+}
+
+/** 2.6.0: typed execution settings. Non-secret fixed values only; no env, shell, command, path or credential. */
+export interface CatalogExecution {
+  modes: string[];
+  startupTimeoutMs: number;
+  /** Non-secret values following the plugin's config schema. */
+  settings?: Record<string, unknown>;
+}
+
+/** 2.6.0: the snapshot of what the plugin instance reports (Kuroco's `info` of preparePlugin), normalized. Tied to the adopted version. Never the local `ref`. */
+export interface PluginInfoSnapshot {
+  models: { modelId: string; label: string; default?: boolean }[];
+  capabilities: string[];
+  /** The plugin's config schema (a versioned JSON object, opaque here). */
+  configSchema?: Record<string, unknown>;
+}
+
+/** 2.6.0: a catalog entry body (schemaVersion 1) as it goes on the wire in a snapshot / delta. */
+export interface CatalogEntry extends CatalogEntryShell {
+  schemaVersion: 1;
+  enabled: boolean;
+  source: CatalogSource;
+  /** Exact SemVer of the adopted version. */
+  pluginVersion: string;
+  artifacts: CatalogArtifact[];
+  contractVersion: string;
+  execution: CatalogExecution;
+  info?: PluginInfoSnapshot;
+}
+
+/** 2.6.0: the peers and the state a catalog message is checked against (checkCatalogResponse / checkCatalogSyncNotice). */
+export interface CatalogCheckContext {
+  /** The peer id of the registered center: the only master. Absent = no center is registered. */
+  registeredCenter?: string;
+  /** What the server applied. Absent = nothing applied (first sync). */
+  applied?: { catalogId: string; revision: number };
+}
 
 /** 2.6.0: one change of a delta. `upsert` has `entry`; `disable` and `remove` have none. */
 export type CatalogChange =
