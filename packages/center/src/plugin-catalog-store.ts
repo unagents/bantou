@@ -19,7 +19,7 @@ export interface HistoryItem { revision: number; changes: CatalogChange[] }
 interface FileShape { version: 1; catalog: StoredCatalog; history: HistoryItem[] }
 
 export type CatalogMutation =
-  | { op: "upsert"; plugin: unknown }
+  | { op: "upsert"; plugin: unknown; /** 指定すると、現行がこの版・execution・enabled と同じ時だけ採用する（違えば何も変えず skipped） */ ifCurrent?: { pluginVersion: string; execution: unknown; enabled: boolean } }
   | { op: "disable" | "remove"; pluginId: string };
 export interface CatalogChangedEvent { catalogId: string; revision: number; previousRevision: number; changes: CatalogChange[] }
 export class PluginCatalogError extends Error {}
@@ -37,7 +37,9 @@ export interface PluginCatalogStore {
   snapshot(): StoredCatalog;
   /** fromRevision / catalogId を持つ相手への答え。連続した差分が無ければ完全版。 */
   read(query?: { catalogId?: string; revision?: number }): CatalogReadResult;
-  mutate(ops: CatalogMutation[]): Promise<{ changed: boolean; revision: number }>;
+  mutate(ops: CatalogMutation[]): Promise<{ changed: boolean; revision: number; skipped?: boolean }>;
+  /** 直列の中で、その時の現行を見て変更を決める（読んでから書くまでの間に変わった物を巻き戻さない）。fn が投げたらそのまま投げ直す。 */
+  mutateWith(fn: (current: StoredCatalog) => CatalogMutation[]): Promise<{ changed: boolean; revision: number; skipped?: boolean }>;
   onChange(fn: (e: CatalogChangedEvent) => void): () => void;
 }
 
@@ -90,13 +92,17 @@ export function openPluginCatalogStore(opts: PluginCatalogStoreOptions): PluginC
   let chain: Promise<unknown> = Promise.resolve();
   const serial = <T,>(fn: () => Promise<T>): Promise<T> => { const r = chain.then(fn, fn); chain = r.catch(() => undefined); return r; };
 
-  function apply(ops: CatalogMutation[]): { changed: boolean; revision: number } {
+  function apply(ops: CatalogMutation[]): { changed: boolean; revision: number; skipped?: boolean } {
     const cur = state.catalog;
     const map = new Map(cur.plugins.map((p) => [p.pluginId, p as unknown]));
     for (const m of ops) {
       if (m.op === "upsert") {
         const id = (m.plugin as { pluginId?: unknown } | null)?.pluginId;
         if (typeof id !== "string") throw new PluginCatalogError("pluginId が無い");
+        if (m.ifCurrent) {
+          const c = map.get(id) as CatalogPlugin | undefined;
+          if (!c || !c.enabled !== !m.ifCurrent.enabled || c.pluginVersion !== m.ifCurrent.pluginVersion || canonicalJson(c.execution) !== canonicalJson(m.ifCurrent.execution)) return { changed: false, revision: cur.revision, skipped: true };
+        }
         map.set(id, m.plugin); // 同じ pluginId は置き換え（契約は pluginId の重複を 1 つの catalog に許さない）
       } else {
         const p = map.get(m.pluginId) as CatalogPlugin | undefined;
@@ -132,6 +138,7 @@ export function openPluginCatalogStore(opts: PluginCatalogStoreOptions): PluginC
       return { kind: "delta", catalogId: c.catalogId, fromRevision: q.revision, revision: c.revision, changes: structuredClone(items.flatMap((h) => h.changes)) };
     },
     mutate: (ops) => serial(async () => apply(ops)),
+    mutateWith: (fn) => serial(async () => apply(fn(structuredClone(state.catalog)))),
     onChange(fn) { listeners.add(fn); return () => { listeners.delete(fn); }; },
   };
 }

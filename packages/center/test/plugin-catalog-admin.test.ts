@@ -211,3 +211,67 @@ describe("採用待ちの保存", () => {
     } finally { rmSync(d, { recursive: true }); }
   });
 });
+
+describe("管理者の操作は現行に対して変える部分だけを当てる（EP-B5d）", () => {
+  const v2 = (over: Record<string, unknown> = {}) => ({ ...plugin("zeta"), pluginVersion: "2.0.0", ...over });
+  it("検知の採用の後に setEnabled が古い版を書き戻さない", async () => {
+    const t = setup();
+    try {
+      await t.store.mutate([{ op: "upsert", plugin: { ...plugin("zeta"), enabled: false } }]);
+      void t.store.mutate([{ op: "upsert", plugin: v2({ enabled: false }) }]); // 待ちの間に新しい版が入る
+      await t.admin.setEnabled("zeta", true);
+      const p = t.store.snapshot().plugins[0]!;
+      assert.equal(p.pluginVersion, "2.0.0");
+      assert.equal(p.enabled, true);
+    } finally { t.done(); }
+  });
+  it("検知の採用の後に setExecution が古い版を書き戻さず、execution だけ変える", async () => {
+    const d = tmp();
+    const store = openPluginCatalogStore({ file: join(d, "c.json") });
+    const admin = createPluginCatalogAdmin({ store, distribution: { ensure() {}, status: () => undefined as never, manifestOf: () => ({ capabilities: { worker: true, interactive: true }, settings: { fields: [{ key: "level", type: "string" }] } }) as never } });
+    const t = { store, admin, done: () => rmSync(d, { recursive: true }) };
+    try {
+      await t.store.mutate([{ op: "upsert", plugin: plugin("zeta") }]);
+      void t.store.mutate([{ op: "upsert", plugin: v2() }]);
+      await t.admin.setExecution("zeta", exec({ level: "high" }));
+      const p = t.store.snapshot().plugins[0]!;
+      assert.equal(p.pluginVersion, "2.0.0");
+      assert.deepEqual(p.execution.settings, { level: "high" });
+    } finally { t.done(); }
+  });
+  it("版が変わっていて新しい版の設定スキーマに合わなければ理由つきで断る", async () => {
+    const d = tmp();
+    const store = openPluginCatalogStore({ file: join(d, "c.json") });
+    const manifestOf = (p: { pluginVersion: string }) => ({ capabilities: { worker: true, interactive: true }, settings: { fields: p.pluginVersion === "2.0.0" ? [] : [{ key: "level", type: "string" }] } }) as never;
+    const admin = createPluginCatalogAdmin({ store, distribution: { ensure() {}, status: () => undefined as never, manifestOf } });
+    try {
+      await store.mutate([{ op: "upsert", plugin: plugin("zeta") }]);
+      void store.mutate([{ op: "upsert", plugin: v2() }]);
+      await assert.rejects(admin.setExecution("zeta", exec({ level: "high" })), /新しい版の設定に合わない/);
+      assert.deepEqual(store.snapshot().plugins[0]!.execution.settings, {});
+    } finally { rmSync(d, { recursive: true }); }
+  });
+  it("版が変わっていて新しい版の manifest が読めなければ検証を飛ばさず理由つきで断る", async () => {
+    const d = tmp();
+    const store = openPluginCatalogStore({ file: join(d, "c.json") });
+    const admin = createPluginCatalogAdmin({ store, distribution: { ensure() {}, status: () => undefined as never, manifestOf: () => null } });
+    try {
+      await store.mutate([{ op: "upsert", plugin: plugin("zeta") }]);
+      void store.mutate([{ op: "upsert", plugin: v2() }]);
+      await assert.rejects(admin.setExecution("zeta", exec({ level: "high" })), /manifest.*読め/);
+      assert.deepEqual(store.snapshot().plugins[0]!.execution.settings, {});
+    } finally { rmSync(d, { recursive: true }); }
+  });
+  it("adopt は同じ pluginId が既に在れば上書きしない", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const t = setup(async (r) => { await gate; return plugin(r.pluginId, r.source) as never; });
+    try {
+      await t.admin.add({ pluginId: "zeta", source: src });
+      await t.store.mutate([{ op: "upsert", plugin: v2() }]); // 採用の完了前に先に入る
+      release(); await t.admin.idle();
+      assert.equal(t.store.snapshot().plugins[0]!.pluginVersion, "2.0.0");
+      assert.equal(t.admin.list().plugins.length, 1);
+    } finally { t.done(); }
+  });
+});

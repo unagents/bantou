@@ -44,7 +44,7 @@ async function openSettings(page: Page, sessions: Record<string, Record<string, 
     m.centerSessionsChanged("changed", "");
   }, { agents: AGENTS, sessions });
   await page.getByTestId("open-center").click();
-  await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント" }).click();
+  await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント", exact: true }).click();
   const sec = page.getByTestId("named-agents");
   await expect(sec.getByTestId("named-agent-list")).toBeVisible();
   return sec;

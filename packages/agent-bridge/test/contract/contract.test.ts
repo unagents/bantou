@@ -110,3 +110,33 @@ describe("helpers", () => {
     assert.ok(isCompatibleContract("1.4.2") && !isCompatibleContract("2.0.0"));
   });
 });
+
+describe("secret detection (word-based)", () => {
+  const exec = (settings: Record<string, unknown>) => validateExecution({ modes: ["worker"], startupTimeoutMs: 5000, settingsSchemaVersion: 1, settings });
+  const text = (r: ReturnType<typeof validateExecution>) => JSON.stringify(!r.ok && r.problems);
+  test("secret-like keys are rejected", () => {
+    for (const k of ["apiKey", "api_key", "api-key", "accessToken", "authToken", "password", "passwd", "clientSecret", "secret", "credentials", "privateKey", "accessTokens", "apiTokens", "apiKeys", "passwords", "secrets", "privateKeys", "api_keys"]) {
+      assert.ok(text(exec({ [k]: "x" })).includes("secret-like names"), k);
+    }
+  });
+  test("ordinary keys are not rejected as secrets", () => {
+    for (const k of ["maxTokens", "maxOutputTokens", "contextTokens", "tokenCount", "tokenLimit", "author", "authorName", "tokenizer", "authority", "keyboardLayout"]) {
+      assert.ok(!text(exec({ [k]: "x" })).includes("secret-like"), k);
+    }
+  });
+  test("secret-like values are rejected, hyphenated words are not", () => {
+    assert.ok(text(exec({ a: "sk-" + "a".repeat(20) })).includes("looks like a secret"));
+    assert.ok(text(exec({ a: "ghp_" + "a".repeat(36) })).includes("looks like a secret"));
+    assert.ok(text(exec({ a: "AKIA" + "A".repeat(16) })).includes("looks like a secret"));
+    assert.ok(text(exec({ a: "npm_" + "a".repeat(36) })).includes("looks like a secret"));
+    for (const v of ["task-runner-config-default", "risk-assessment-level-high", "ask-" + "b".repeat(20)]) {
+      assert.ok(!text(exec({ a: v })).includes("looks like a secret"), v);
+    }
+  });
+  test("prototype keys are not treated as forbidden entries", () => {
+    const r = validateExecution({ modes: ["worker"], startupTimeoutMs: 5000, settingsSchemaVersion: 1, constructor: 1, toString: 1 } as never);
+    assert.ok(!text(r).includes("function"), text(r));
+    const s = JSON.stringify(normalizeSource({ type: "npm", registry: "https://r.example", package: "p", toString: 1 } as never));
+    assert.ok(!s.includes("function"), s);
+  });
+});

@@ -26,7 +26,7 @@ async function openSettings(page: Page, stack: Stack, named: Record<string, unkn
   await page.clock.install(); // W73 L5: 「やり直す」 waits 10 s from the start; the tests move the clock
   await page.goto("/");
   await page.getByTestId("open-center").click();
-  await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント" }).click();
+  await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント", exact: true }).click();
   const sec = page.getByTestId("named-agents");
   await expect(sec.getByTestId("named-agent-list")).toBeVisible();
   return sec;
@@ -201,7 +201,7 @@ export function namedAgentsLoginCloseTests() {
     await leave(page);
     await page.waitForTimeout(500);
     expect(cancels()).toBe(0);
-    await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント" }).click();
+    await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント", exact: true }).click();
     await menu(page, sec, "work", "続きを開く");
     const back = sec.getByTestId("agent-login");
     await expect(back.getByTestId("agent-login-url")).toHaveText(URL_);
@@ -291,7 +291,7 @@ export function namedAgentsLoginCloseTests() {
     await expect(panel.getByTestId("agent-login-code")).toBeVisible();
     const first = stack.agentLogin()!.attemptId;
     await leave(page);
-    await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント" }).click();
+    await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント", exact: true }).click();
     const resume = sec.getByTestId("named-agent-row-work").getByTestId("named-agent-row-login-button");
     await expect(resume).toHaveText("続きを開く");
     await resume.click();
