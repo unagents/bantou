@@ -91,26 +91,43 @@ test("この host の ps が列を返せるなら、自分の process が自分�
 });
 
 test("実際に孫を起こし、控えて、落ちた時に止める（Linux・macOS 共通の ps で）", async () => {
-  const { spawn } = await import("node:child_process");
+  const { spawn, execFileSync } = await import("node:child_process");
   const probe = await listProcRows();
   if (probe === null) return;
-  // 実行子の役: sh が別の group の sleep を起こす
-  const root = spawn("sh", ["-c", "setsid sleep 30 & wait"], { stdio: "ignore", detached: true });
+  // 実行子の役: 別の session・group の sleep を起こし、その pid を書いて待つ（SDK が道具の command を別の group で起こすのと同じ形）。
+  // 別の group は node の detached（setsid(2)）で作る。setsid の command は macOS に無いので使わない。
+  const code = `const c = require("node:child_process").spawn("sleep", ["30"], { detached: true, stdio: "ignore" }); process.stdout.write(c.pid + "\\n"); setInterval(() => {}, 1000);`;
+  const root = spawn(process.execPath, ["-e", code], { stdio: ["ignore", "pipe", "ignore"], detached: true });
+  let grandchild = 0;
+  /** 居るか。親の無くなった孫が刈り取られる前の zombie（ps の stat が Z）は居ない物とする。 */
+  const alive = (pid: number) => {
+    try { process.kill(pid, 0); } catch { return false; }
+    try { return !execFileSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8", env: { PATH: process.env.PATH ?? "/usr/bin:/bin", LC_ALL: "C" } }).trim().startsWith("Z"); } catch { return false; }
+  };
   const d = createDescendants({ root: root.pid!, killGraceMs: 50 });
   try {
+    grandchild = await new Promise<number>((res, rej) => {
+      let out = "";
+      root.stdout!.on("data", (b: Buffer) => { out += b.toString(); const m = /^(\d+)\n/.exec(out); if (m) res(Number(m[1])); });
+      root.once("exit", () => rej(new Error("実行子の役が孫を起こす前に終わった")));
+    });
+    // 前提: 孫は実行子と別の group の先頭（group への signal が実行子の group に届かない形）
+    const g = (await listProcRows())?.find((r) => r.pid === grandchild);
+    assert.ok(g, "孫が ps に出ない");
+    assert.equal(g.pgid, grandchild);
+    assert.notEqual(g.pgid, root.pid);
     d.toolStarted("t");
-    await until(() => d.pids().length > 0);
+    await until(() => d.pids().includes(grandchild));
     process.kill(root.pid!, "SIGKILL");
     await new Promise((r) => root.once("exit", r));
     const n = await d.stop(true);
     assert.ok(n >= 1);
-    const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
-    const pids = d.pids();
-    const end = Date.now() + 3000; while (pids.some(alive) && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
-    assert.ok(pids.length > 0);
+    const end = Date.now() + 3000; while (alive(grandchild) && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
+    assert.equal(alive(grandchild), false, "落ちた時に孫を止めていない");
   } finally {
     await d.stop(true);
     try { process.kill(-root.pid!, "SIGKILL"); } catch { /* 済み */ }
+    if (grandchild > 1) try { process.kill(-grandchild, "SIGKILL"); } catch { /* 済み */ }
   }
 });
 
