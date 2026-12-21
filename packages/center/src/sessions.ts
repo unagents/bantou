@@ -1018,6 +1018,14 @@ export function createSessionManager(opts: {
       return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(t) : v;
     },
   });
+  /** 起動の指示の準備で積んだ区切りを取り除く（巻き戻す筋。投げても握る）。 */
+  const retractRun = (run: StartupRun | undefined): void => {
+    try {
+      run?.retract?.();
+    } catch (e) {
+      log(`積んだ区切りを取り除けない: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
   const stopping = (name: string, v: boolean): void => {
     try {
       opts.onStopping?.(name, v);
@@ -2885,16 +2893,19 @@ export function createSessionManager(opts: {
         await persist().catch((e) => log(`スリープの引継ぎの参照を外せない: ${name} ${(e as Error).message}`));
       }),
 
-    stop: async (name) => {
-      stopping(name, true);
-      try {
-        await stopConversation(name, "stop");
-        return await supervisor.stop(name);
-      } catch (e) {
-        stopping(name, false);
-        throw e;
-      }
-    },
+    // 利用者の止める操作は serial の列に並ぶ（進行中の起こし・種類替え・restartFresh が終わった後に止める。
+    // 外に置くと、その道の最後の stopping(name,false) が止めた印を消し、止めたはずの session が起動し切る）
+    stop: (name) =>
+      serial(async () => {
+        stopping(name, true);
+        try {
+          await stopConversation(name, "stop");
+          return await supervisor.stop(name);
+        } catch (e) {
+          stopping(name, false);
+          throw e;
+        }
+      }),
     markStopping: (name, v) => stopping(name, v),
     isConversationSession: (name) => isConversation(name),
     conversationInputLocked: (name) => (isConversation(name) ? conv.sessions.get(name)?.inputLocked === true : false),
@@ -3110,6 +3121,7 @@ export function createSessionManager(opts: {
             wakeNos.set(name, wakeNo);
             swapRun = {
               prompt: made.prompt,
+              retract: made.retract,
               settle: async (outcome) => {
                 await made.settle(outcome);
                 if (outcome === "failed") await undelivered(name, wakeNo);
@@ -3130,6 +3142,7 @@ export function createSessionManager(opts: {
         } catch (e) {
           opts.undoTaken?.(name, taken);
           stopping(name, false);
+          retractRun(swapRun);
           replaceSaved(name, prev);
           await persist().catch((pe) => log(`入れ替えの取り消しを保存できない: ${name} ${(pe as Error).message}`));
           throw new Error(`session を止められない（入れ替えない）: ${(e as Error).message}`);
@@ -3147,6 +3160,7 @@ export function createSessionManager(opts: {
           if (st.state === "error" && st.lastError) throw new Error(st.lastError);
         } catch (e) {
           log(`入れ替えた agent で起動できない。元の agent で起こし直す: ${name} ${(e as Error).message}`);
+          retractRun(swapRun);
           replaceSaved(name, prev);
           await persist().catch((pe) => log(`入れ替えの取り消しを保存できない: ${name} ${(pe as Error).message}`));
           await supervisor.remove(name).catch(() => {});

@@ -38,20 +38,22 @@ async function until(fn: () => boolean, ms = 8000): Promise<void> {
 const ack = { acknowledgeNewConversation: true, refusal: () => null };
 
 let n = 0;
-type Rig = { onWake?: (dir: string) => Promise<void>; onTake?: (dir: string) => Promise<void>; seed?: Record<string, string>; wake?: "none" | "throw"; codexStart?: boolean; peer?: { calls: number }; cxDefault?: string };
+type Rig = { onWake?: (dir: string) => Promise<void>; onTake?: (dir: string) => Promise<void>; seed?: Record<string, string>; wake?: "none" | "throw"; codexStart?: boolean; peer?: { calls: number }; cxDefault?: string; divider?: boolean; codexBroken?: boolean; midSwap?: () => void };
 const wakeCalls: string[] = [];
+const retracted = { n: 0 };
 async function rig(o: Rig = {}) {
   const dir = join(ROOT, `r${++n}`);
   const config = parseConfig({ workspace: join(dir, "ws"), projects: [], conversationView: true, remoteControl: { claude: "fake-claude" }, logDir: join(dir, "logs") }, join(dir, "c.json"));
   const logs: string[] = [];
   const log = (m: string) => void logs.push(m);
+  const core = createCore();
   const sup = createRemoteControlSupervisor({
     config,
     log,
     spawnImpl: () => {
       throw new Error("端末の道の起動はしない");
     },
-    wrapper: { core: createCore(), tokens: createSessionTokens(), path: "/fake/bantou-pty-wrapper", mcpUrl: () => "http://127.0.0.1:4567/mcp/session", statusLineSelf: ["/fake/bantou-center"] },
+    wrapper: { core, tokens: createSessionTokens(), path: "/fake/bantou-pty-wrapper", mcpUrl: () => "http://127.0.0.1:4567/mcp/session", statusLineSelf: ["/fake/bantou-center"] },
   });
   const inputLock = createInputLock({ log, onUnlocked: (name, reason) => startup.onUnlocked(name, reason) });
   const startup = createStartupInput({ lock: inputLock, log });
@@ -70,7 +72,7 @@ async function rig(o: Rig = {}) {
     waitMs: 0,
     startup,
     inputLocked: inputLock.isLocked,
-    conversation: { claudePath: process.execPath, prefixArgs: [FAKE_CLAUDE], codexPath: process.execPath, codexPrefixArgs: [FAKE_CODEX], env: { FAKE_CODEX_TURNS: turns, FAKE_ARGV_OUT: join(dir, "argv.json") } },
+    conversation: { claudePath: process.execPath, prefixArgs: [FAKE_CLAUDE], codexPath: process.execPath, codexPrefixArgs: [o.codexBroken ? join(dir, "nope.mjs") : FAKE_CODEX], env: { FAKE_CODEX_TURNS: turns, FAKE_ARGV_OUT: join(dir, "argv.json") } },
     namedAgentInfo: (id: string) => (id === "a-cx" ? { kind: "codex", name: "work-codex", isDefault: false, ...(o.cxDefault ? { defaultModelId: o.cxDefault } : {}) } : id === "claude" || id === "codex" ? { kind: id, name: id, isDefault: true } : null),
     namedLaunch: () => undefined,
     // 替える前に預かった未読（takeUnread）が、替えた後に 1 回だけ渡る
@@ -83,7 +85,7 @@ async function rig(o: Rig = {}) {
     peerPresent: o.peer ? async () => { o.peer!.calls++; return true; } : undefined,
     peerGoneTimeoutMs: 150,
     peerGonePollMs: 20,
-    ...(o.wake === "none" ? {} : { wakeStartup: async (_n: string, h: SleepHandoffRef) => { wakeCalls.push(h.id); await o.onWake?.(dir); if (o.wake === "throw") throw new Error("指示を作れない"); return { prompt: `[bantou] 引継ぎ ${h.id} SWAP-HANDOFF-BODY`, settle: async () => undefined }; } }),
+    ...(o.wake === "none" ? {} : { wakeStartup: async (_n: string, h: SleepHandoffRef) => { wakeCalls.push(h.id); await o.onWake?.(dir); o.midSwap?.(); if (o.wake === "throw") throw new Error("指示を作れない"); const did = o.divider ? core.push("pm1", Buffer.from("WAKE-DIVIDER")) : undefined; return { prompt: `[bantou] 引継ぎ ${h.id} SWAP-HANDOFF-BODY`, settle: async () => undefined, ...(did !== undefined ? { retract: () => { retracted.n++; core.drop("pm1", did); } } : {}) }; } }),
   } as unknown as Parameters<typeof createSessionManager>[0]);
   cleanups.push(async () => {
     for (const x of mgr.list()) await mgr.stop(x.name).catch(() => {});
@@ -96,7 +98,7 @@ async function rig(o: Rig = {}) {
   await mkdir(join(dir, "bin"), { recursive: true });
   await writeFile(join(dir, "bin", "codex"), '#!/bin/sh\necho "codex-cli 0.200.0"\n', { mode: 0o755 });
   const saved = async (f: string): Promise<SavedSession[]> => JSON.parse(await readFile(join(dir, f), "utf8")) as SavedSession[];
-  return { dir, mgr, saved, fbCalls, kept, heldBefore, turns, logs };
+  return { core, dir, mgr, saved, fbCalls, kept, heldBefore, turns, logs };
 }
 
 test("D141 成功: 動いている session を claude -> codex に替えると、眠りを経ず新しい agent で起き、引継ぎが起動の指示に入り、預かりは 1 回だけ渡る", async () => {
@@ -273,5 +275,41 @@ test("AP-SWAP8 wakeStartup が投げて断った時は、記録が元に戻り�
     assert.equal(rec.sleepHandoff, undefined);
     assert.equal(r.kept.length, 0);
     assert.equal(r.mgr.list().find((x) => x.name === "pm1")!.state, "connected");
+  });
+});
+
+const dividers = (core: ReturnType<typeof createCore>): number => {
+  let n = 0;
+  core.subscribe("pm1", undefined, (ev) => { if (ev.type === "chunk" && ev.data.toString() === "WAKE-DIVIDER") n++; });
+  return n;
+};
+
+test("AP-STOP6 ① 種類替えの途中で stopSession が来ても、替え終えた後も止まったまま（起動し切らない）", async () => {
+  let stopP: Promise<unknown> | undefined;
+  let mgrRef: Awaited<ReturnType<typeof rig>>["mgr"] | undefined;
+  const r = await rig({ midSwap: () => { stopP = mgrRef!.stop("pm1"); } });
+  mgrRef = r.mgr;
+  await withCodexPath(r.dir, async () => {
+    await r.mgr.restore();
+    await until(() => r.mgr.list().find((x) => x.name === "pm1")?.state === "connected");
+    await r.mgr.setAgent("pm1", "a-cx", ack);
+    await stopP;
+    await new Promise((res) => setTimeout(res, 500));
+    const st = r.mgr.list().find((x) => x.name === "pm1")!.state;
+    assert.notEqual(st, "connected", `止めた session は起動し切らない（${st}）`);
+    assert.ok(st === "stopped" || st === "disconnected" || st === "idle" || st !== "starting", st);
+  });
+});
+
+test("AP-STOP6 ② 区切りを積んだ後に起動が失敗して巻き戻る時は、積んだ区切りを元の端末から取り除く", async () => {
+  retracted.n = 0;
+  const r = await rig({ divider: true, codexBroken: true });
+  await withCodexPath(r.dir, async () => {
+    r.core.register("pm1");
+    await r.mgr.restore();
+    await until(() => r.mgr.list().find((x) => x.name === "pm1")?.state === "connected");
+    await assert.rejects(r.mgr.setAgent("pm1", "a-cx", ack), /元に戻した/);
+    assert.equal(retracted.n, 1, "積んだ区切りを 1 回取り除く");
+    assert.equal(dividers(r.core), 0, "区切りが残らない");
   });
 });
