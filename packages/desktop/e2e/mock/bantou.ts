@@ -1151,6 +1151,14 @@ export class MockBantou {
         e.agentName = a.name as string;
         return { setSessionAgent: { name, agent: e.agent, agentId: e.agentId, agentName: e.agentName, model: e.model ?? null, state: e.state, sleeping: e.sleeping ?? false } };
       }
+      case "StopSession": {
+        const e = this.centerSessions.find((x) => x.name === name) as (Session & Record<string, unknown>) | undefined;
+        if (!e) throw new MockGqlError(`no such session: ${name}`, "OPERATION_FAILED");
+        await this.centerTool("rc_stop", { project: name });
+        Object.assign(e, { state: "stopped", pid: null });
+        this.centerSessionsChanged("changed", name);
+        return { stopSession: true };
+      }
       case "RestartSession": {
         if (this.restartFail.includes(name)) throw new MockGqlError(`起こし直せない: ${name}`, "OPERATION_FAILED");
         await this.centerTool("rc_stop", { project: name });
