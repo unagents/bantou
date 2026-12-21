@@ -8,6 +8,10 @@
     "packages/agent-bridge": {
       "name": "@agent-hand/bantou-agent-bridge",
       "version": "0.0.0",
+      "dependencies": {
+        "@kuroco/contract": "https://raw.githubusercontent.com/unagents/kuroco/b3fe0a1c4e7fabd3cc3a581afb43c3010c3ea88d/candidates/ddcb200db8a118d916793d26b368b2bcd81dd828/kuroco-contract-0.0.0.tgz",
+        "@kuroco/runtime": "https://raw.githubusercontent.com/unagents/kuroco/b3fe0a1c4e7fabd3cc3a581afb43c3010c3ea88d/candidates/ddcb200db8a118d916793d26b368b2bcd81dd828/kuroco-runtime-0.0.0.tgz",
+      },
       "devDependencies": {
         "@types/node": "^22.0.0",
         "tsx": "^4.19.0",
@@ -166,6 +170,9 @@
         "vue-tsc": "3.2.5",
       },
     },
+  },
+  "overrides": {
+    "@kuroco/contract": "https://raw.githubusercontent.com/unagents/kuroco/b3fe0a1c4e7fabd3cc3a581afb43c3010c3ea88d/candidates/ddcb200db8a118d916793d26b368b2bcd81dd828/kuroco-contract-0.0.0.tgz",
   },
   "packages": {
     "@agent-hand/bantou-agent-bridge": ["@agent-hand/bantou-agent-bridge@workspace:packages/agent-bridge"],
@@ -369,6 +376,10 @@
     "@jridgewell/sourcemap-codec": ["@jridgewell/sourcemap-codec@1.6.0", "", {}, "sha512-T7jf+5zgsZHwNJ4lvQ7/aezbyk0nNX+zJVWpmHA7VYsEx7a7qr5Rg5IbtJFqkgze5Y2sruq1RUY8Q837Od7iFw=="],
 
     "@jridgewell/trace-mapping": ["@jridgewell/trace-mapping@0.3.31", "", { "dependencies": { "@jridgewell/resolve-uri": "^3.1.0", "@jridgewell/sourcemap-codec": "^1.4.14" } }, "sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw=="],
+
+    "@kuroco/contract": ["@kuroco/contract@https://raw.githubusercontent.com/unagents/kuroco/b3fe0a1c4e7fabd3cc3a581afb43c3010c3ea88d/candidates/ddcb200db8a118d916793d26b368b2bcd81dd828/kuroco-contract-0.0.0.tgz", {}, "sha512-iiCV8kpENq92MwNiQBxZfssXB4gf1uSFS7k/q+TfhbEenimwyptOGzb3Jkawd5xHC/KyCZRP1t7LGh4Z5fvYMg=="],
+
+    "@kuroco/runtime": ["@kuroco/runtime@https://raw.githubusercontent.com/unagents/kuroco/b3fe0a1c4e7fabd3cc3a581afb43c3010c3ea88d/candidates/ddcb200db8a118d916793d26b368b2bcd81dd828/kuroco-runtime-0.0.0.tgz", { "dependencies": { "@kuroco/contract": "0.0.0" } }, "sha512-29TTMRkHH8qHsEw/TfdgdeFAfATSX71DoTVcU7qmsFJaHPpM4ntKl5st0bKiwIlKJyJpoTmgAhrsiKdHLRgXiw=="],
 
     "@mapbox/node-pre-gyp": ["@mapbox/node-pre-gyp@2.0.3", "", { "dependencies": { "consola": "^3.2.3", "detect-libc": "^2.0.0", "https-proxy-agent": "^7.0.5", "node-fetch": "^2.6.7", "nopt": "^8.0.0", "semver": "^7.5.3", "tar": "^7.4.0" }, "bin": { "node-pre-gyp": "bin/node-pre-gyp" } }, "sha512-uwPAhccfFJlsfCxMYTwOdVfOz3xqyj8xYL3zJj8f0pb30tLohnnFPhLuqp4/qoEz8sNxe4SESZedcBojRefIzg=="],
 
