@@ -28,6 +28,7 @@ import type { SessionManager } from "../sessions.js";
  */
 export interface GraphqlServices {
   /** カタログの同期の確かめのきっかけ（reportDesktopUpdated が使う。無ければ受けるだけで何も出さない）。 */
+  catalogSyncStatus?: () => import("../catalog-sync.js").ServerCatalogStatus[];
   catalogSync?: import("../catalog-sync-check.js").CatalogSyncTrigger;
   config: Config;
   supervisor: RemoteControlSupervisor;

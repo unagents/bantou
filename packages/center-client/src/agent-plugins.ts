@@ -36,3 +36,15 @@ export const ADD_AGENT_PLUGIN_MUTATION = `mutation AddAgentPlugin($pluginId: Str
 export const SET_AGENT_PLUGIN_ENABLED_MUTATION = `mutation SetAgentPluginEnabled($pluginId: String!, $enabled: Boolean!) { setAgentPluginEnabled(pluginId: $pluginId, enabled: $enabled) { ${FIELDS} } }`;
 export const REMOVE_AGENT_PLUGIN_MUTATION = `mutation RemoveAgentPlugin($pluginId: String!) { removeAgentPlugin(pluginId: $pluginId) { ${FIELDS} } }`;
 export const SET_AGENT_PLUGIN_EXECUTION_MUTATION = `mutation SetAgentPluginExecution($pluginId: String!, $execution: JSON!) { setAgentPluginExecution(pluginId: $pluginId, execution: $execution) { ${FIELDS} } }`;
+
+export interface CatalogRef { catalogId: string; revision: number }
+export interface PluginPrepareStatus { pluginId: string; pluginVersion: string | null; state: "ready" | "preparing" | "failed"; reason: string | null }
+/** One server: the applied master revision (applied / matchesMaster) and the per-plugin preparation (plugins) are separate. A notice sent (notified) is not applied. */
+export interface AgentPluginCatalogSync {
+  server: string;
+  applied: CatalogRef | null;
+  matchesMaster: boolean;
+  notified: CatalogRef | null;
+  plugins: PluginPrepareStatus[];
+}
+export const AGENT_PLUGIN_CATALOG_SYNC_QUERY = `query AgentPluginCatalogSync { agentPluginCatalogSync { server applied { catalogId revision } matchesMaster notified { catalogId revision } plugins { pluginId pluginVersion state reason } } }`;

@@ -728,6 +728,23 @@ export const typeDefs = /* GraphQL */ `
     state: String!
     lastError: String
   }
+  type CatalogRef { catalogId: String! revision: Int! }
+  type PluginPrepareStatus {
+    pluginId: String!
+    pluginVersion: String
+    """ ready / preparing / failed """
+    state: String!
+    reason: String
+  }
+  type AgentPluginCatalogSync {
+    server: String!
+    """ Server が適用したと返した rev。未返答は null。通知を送っただけでは入らない """
+    applied: CatalogRef
+    matchesMaster: Boolean!
+    """ 最後に通知を送った rev（適用ではない） """
+    notified: CatalogRef
+    plugins: [PluginPrepareStatus!]!
+  }
   type AgentPluginCatalog {
     catalogId: String!
     revision: Int!
