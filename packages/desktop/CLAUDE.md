@@ -54,7 +54,7 @@ env（`playwright.config.ts`）:
 
 ## Release / deploy
 
-公開は master-cap が、この Mac（koube。bun / cargo / gh / npm / updater の鍵が揃っている）で、手順を 1 本の script にして background で流す。ssh・sudo は使わない。**手順の入口は `docs/ops/release.md`**（先に `scripts/release-preflight.sh <版>` で流す Mac の条件を見て、`scripts/release.sh --skip-e2e --no-swap <版>` で流す）。下の 2 と食い違う時は `docs/ops/release.md` と `release.sh` の中身が正。JAI は jai-tui の SDK（非公開。公開の依存に書かない）を module として読むので、流す Mac の `gh` が固定した版の Release を読める事（または手元の tgz）が要る（`packages/agent-bridge/scripts/jai/sdk.mjs`。preflight が見る）。
+公開は master-cap が、この Mac（koube。bun / cargo / gh / npm / updater の鍵が揃っている）で、手順を 1 本の script にして background で流す。ssh・sudo は使わない。**手順の入口は `docs/ops/release.md`**（先に `scripts/release-preflight.sh <版>` で流す Mac の条件を見て、`scripts/release.sh --skip-e2e --no-swap <版>` で流す）。下の 2 と食い違う時は `docs/ops/release.md` と `release.sh` の中身が正。JAI は jai-tui の SDK（非公開。公開の依存に書かない）を module として読むが、SDK は成果物に入れず、release にも要らない。release をする session は SDK を取らない・置かない（例外は `docs/ops/release.md` の 1.5 節の版上げの確かめだけ）。`release.sh` は成果物に SDK が入っていない事を `packages/agent-bridge/scripts/jai/check-no-jai-sdk.mjs` で検査する（preflight はその script が在る事を見る）。
 
 0. `packages/protocol/messenger/`（`protocol.json` / `PROTOCOL.md`）を変えた時: protocol の `version` を上げ、`versions.json` を足す（`packages/protocol/test/versions.test.mjs` が見る）。center は同じ protocol version の server としか話さないので、server の公開（1）が先、desktop が後。
 1. `packages/server/` を変えた時: desktop は `packages/server/package.json` の version を対の server 版として埋め込む（`build-sidecar.ts`）。develop で `packages/server/package.json` を上げ、`cd packages/server && npm publish` してから desktop を出す（npm に無い版を埋め込むと、center が server に無い版を求めて `failed` になる）。

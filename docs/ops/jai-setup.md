@@ -24,7 +24,7 @@ bantou は `@jai-tools/agent-sdk` を公開の依存に書かず、`packages/age
 | C. SDK の口（`query()` と渡す options、event、道具の許可の問い）の型と意味が保たれる | `packages/center/src/agents/jai/session-child.ts`・`sdk-types.ts`（使う分だけの自前の型）、`packages/center/scripts/jai-sdk-check.ts`、center の test | `jai-sdk-check.ts` か test が落ちる（center の typecheck は SDK を見ないので落ちない）。型に出ない意味の変化は、6.1 節の確かめで出る |
 | D. 認証は `~/.config/jai-tui/credentials.enc` と `~/.local/share/jai-tui/secret.key` の組で、登録した時の形式のまま読める | この手順の 2 節の置き場所 | 6.1 節が `資格情報がない` で NG になる |
 
-- A〜C は release を流す Mac の話で、JAI を動かすマシンでは D だけが要る。
+- A は SDK を置く host（JAI を使う host。3 節）、B・D は JAI を動かす host、C は 1.5 節で版を上げる時の話。release を流す Mac は、1.5 節の版上げの確かめの外では SDK を取らない・置かない（`docs/ops/release.md` の 0・1.4 節）。
 - C が崩れた版が出た時: 固定を上げずに今の版のまま出す（`docs/ops/release.md` の 1.5 節の block が、型の確かめか test が落ちた時に固定を戻す）。崩れた版と中身は `docs/jai-integration-handoff.md` に書く。
 - 0.2.0 以上へ上げる時は、中身を見てから `packages/agent-bridge/scripts/jai/sdk.lock.json` を手で書き換える（1.5 節の block は上げない）。
 
@@ -177,7 +177,7 @@ mac200 では、頭に `CENTER_USER=koube` を付けて流す（`export CENTER_U
 | `NG:` の理由 | 次の手 |
 |---|---|
 | `資格情報がない` | 2 節の block を center の利用者で流し直す（HOME がその利用者の物かを見る） |
-| `JAI の SDK がこの host に置かれていません`・`版が違います`・`壊れている` | 3 節を流す（`node packages/agent-bridge/scripts/jai/sdk.mjs`）。置いた後の起こし直しは要らない |
+| `JAI の SDK がこの host に置かれていません`・`版が違います`・`壊れている` | 3 節を流す（`node packages/agent-bridge/scripts/jai/sdk.mjs`）。置いた後の起こし直しは要らない。**release をする session は 3 節を流さない**（SDK を取らない・置かない。出力を報告して終える。`docs/ops/release.md` の 0・1.4 節） |
 | `addonを読み込めない`（`dlopen(` … `have different Team IDs`） | center の app の署名に `disable-library-validation` の entitlement が無い（0.1.116 以前。自己署名の app は、別署名の addon を hardened runtime の library validation が断る）。マシン側で直す手は無い。0.1.117 以降へ上げてから流し直す（直しは `desktop-signing.md` の 10 節） |
 | `agent の種類に jai を持たない` | center（desktop）の版が古い。0.1.113 以降へ上げてから流す |
 | `center の config を読めない` | `CENTER_USER` が center の利用者かを見る。center が 1 回も起きていないマシンでは、この確かめは対象外 |
