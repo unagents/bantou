@@ -106,7 +106,7 @@ function hasLaunchBase(v: unknown): v is Record<string, unknown> {
 
 /**
  * `agentSelection` of launch (2.5.0): `{ version: 1 | 2, pluginId, modelId, agentOptions?: {} }` (version 2 adds `pluginVersion`, `catalogRevision`). Returns the selection, or why it is refused.
- * Order: not an object -> malformed; `version` is not 1 -> unsupported-version (a later version may have other keys);
+ * Order: not an object -> malformed; `version` is not 1 or 2 -> unsupported-version (a later version may have other keys);
  * an unknown key (including `__proto__`), a bad id or a non-empty / non-object `agentOptions` -> malformed.
  * The conflict with `model` / `workerArgs` is judged by classifyLaunch.
  */
