@@ -67,7 +67,7 @@ async function startPeer(url: string, name: string, protocolDir?: string) {
   };
 }
 
-test("互換: 旧い server（2.0.0）と新しい server（今の版 2.5.0）を同じ broker に並べ、新旧の center から送る。本文に警告行は付かず、どの組も launch として読める", { timeout: 60_000 }, async () => {
+test("互換: 旧い server（2.0.0）と新しい server（今の版）を同じ broker に並べ、新旧の center から送る。本文に警告行は付かず、どの組も launch として読める", { timeout: 60_000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), "bantou-compat-test-"));
   const broker = await startBroker({ port: 0, bind: "127.0.0.1", token: "", discovery: false, stateFile: join(dir, "broker.json") });
   const url = `http://127.0.0.1:${broker.port}`;
@@ -89,7 +89,7 @@ test("互換: 旧い server（2.0.0）と新しい server（今の版 2.5.0）�
     // (4) center の一覧（protocol 絞り）は版を見ない: 両方出る
     await lister.connect();
     const listed = await lister.listPeers("all", { protocol: "bantou" });
-    assert.deepEqual(listed.map((p) => `${p.name}@${p.protocols?.[0]?.version}`).sort(), ["bantou-server-new@2.5.0", "bantou-server-old@2.0.0"]);
+    assert.deepEqual(listed.map((p) => `${p.name}@${p.protocols?.[0]?.version}`).sort(), [`bantou-server-new@${MESSENGER_PROTOCOL.version}`, "bantou-server-old@2.0.0"]);
 
     const META_NEW = { protocol: "bantou", version: MESSENGER_PROTOCOL.version };
     const META_OLD = { protocol: "bantou", version: "2.0.0" };

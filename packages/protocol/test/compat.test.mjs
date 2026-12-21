@@ -169,9 +169,9 @@ test("版: 2.2.0 と 2.3.0 は isProtocolCompatible では別（minor が違う�
   assert.equal(now.isProtocolCompatible("2.2.0", "2.3.0"), false);
 });
 
-test("版: 今は 2.5.0。2.4.0（max-parallel と server-info の maxParallel）・2.3.0 とは isProtocolCompatible では別", () => {
-  assert.equal(now.MESSENGER_PROTOCOL.version, "2.5.0");
-  assert.equal(now.isProtocolCompatible("2.4.0", "2.5.0"), false);
+test("版: 今は 2.6.0。2.5.0（agentSelection・workerCapabilities）・2.4.0・2.3.0 とは isProtocolCompatible では別", () => {
+  assert.equal(now.MESSENGER_PROTOCOL.version, "2.6.0");
+  assert.equal(now.isProtocolCompatible("2.5.0", "2.6.0"), false);
   assert.equal(now.isProtocolCompatible("2.3.0", "2.4.0"), false);
 });
 
@@ -338,9 +338,9 @@ test("agentSelection の形（表）: 在るのに不正な選択は『選択が
     ["agentOptions が null", { ...sel, agentOptions: null }, "malformed"],
     ["version 無し", { pluginId: "codex", modelId: "m" }, "malformed"],
     ["version が文字列", { ...sel, version: "1" }, "malformed"],
-    ["version 2", { ...sel, version: 2 }, "unsupported-version"],
+    ["version 3", { ...sel, version: 3 }, "unsupported-version"],
     ["version 0", { ...sel, version: 0 }, "unsupported-version"],
-    ["version 2 と未知の key", { ...sel, version: 2, future: true }, "unsupported-version"],
+    ["version 3 と未知の key", { ...sel, version: 3, future: true }, "unsupported-version"],
     ["選択が null", null, "malformed"],
     ["選択が文字列", "codex", "malformed"],
     ["選択が配列", [], "malformed"],
@@ -372,7 +372,7 @@ test("agentSelection の形（表）: 在るのに不正な選択は『選択が
 
 test("理由の種類は型付きで 6 つ。知らない plugin / model は checkAgentSelection の理由と同じ語", () => {
   const reasons = new Set();
-  for (const s of [{}, { ...sel, version: 2 }]) reasons.add(now.classifyLaunch({ ...base, agentSelection: s }).reason);
+  for (const s of [{}, { ...sel, version: 3 }]) reasons.add(now.classifyLaunch({ ...base, agentSelection: s }).reason);
   reasons.add(now.classifyLaunch({ ...base, model: "m", agentSelection: sel }).reason);
   reasons.add(now.checkAgentSelection(caps, { ...sel, pluginId: "zz" }).reason);
   reasons.add(now.checkAgentSelection(caps, { ...sel, modelId: "zz" }).reason);
@@ -418,7 +418,7 @@ test("選択が在れば、旧い項目は在るか無いかだけを見る: 値
     assert.equal(now.isLaunchMessage(m), false, name);
     assert.equal(now.parseServerMessage(JSON.stringify(m)), undefined, name);
     // 選択も崩れていれば、選択の理由を返す
-    assert.deepEqual(now.classifyLaunch({ ...m, agentSelection: { ...sel, version: 2 } }), { kind: "invalid-selection", parentId: "pm1-cap", reason: "unsupported-version" }, name);
+    assert.deepEqual(now.classifyLaunch({ ...m, agentSelection: { ...sel, version: 3 } }), { kind: "invalid-selection", parentId: "pm1-cap", reason: "unsupported-version" }, name);
     assert.equal(now.classifyLaunch({ ...m, agentSelection: null }).reason, "malformed", name);
     // 選択が無ければ 2.4.0 と同じ（launch ではない）。parent-id が読めなければ、返す先が無いので launch ではない
     assert.equal(now.classifyLaunch({ ...base, ...x }).kind, "not-launch", name);
@@ -426,4 +426,127 @@ test("選択が在れば、旧い項目は在るか無いかだけを見る: 値
     for (const id of ["", null, 1, "a\0"]) assert.equal(now.classifyLaunch({ ...m, "parent-id": id }).kind, "not-launch", name);
     for (const y of [{ protocol: "x" }, { callType: "reply" }, { order: "stop" }]) assert.equal(now.classifyLaunch({ ...m, ...y }).kind, "not-launch", name);
   }
+});
+
+// ---- 2.5.0 → 2.6.0（agentSelection version 2、requestId、同期の殻）。fixture は 2.5.0 の build をそのまま置いた物。
+import * as old25 from "./fixtures/v2.5.0/guards.js";
+import { MESSENGER_PROTOCOL as OLD25_PROTOCOL } from "./fixtures/v2.5.0/server.js";
+
+test("fixture は 2.5.0 の定義そのもの（hash が versions.json の 2.5.0 と一致する）。2.5.0 の hash は変えていない", () => {
+  assert.equal(OLD25_PROTOCOL.version, "2.5.0");
+  assert.equal(fixtureHash("v2.5.0"), versionsJson["2.5.0"]);
+  assert.equal(versionsJson["2.5.0"], "2cfc0be0073bc6c33d6f237136395d3ab8b35e096b93e9645ed4d609be0596d2");
+});
+
+const sel2 = { version: 2, pluginId: "codex", modelId: "gpt-5.4", pluginVersion: "1.2.3", catalogRevision: 7 };
+const launch2 = { ...base, requestId: "r-1", agentSelection: sel2 };
+const caps2 = { launchSchemaVersion: 1, launchSchemaVersions: [1, 2], catalogSync: { version: 1 }, agents: [{ pluginId: "codex", models: [{ modelId: "gpt-5.4", label: "GPT 5.4" }] }] };
+
+test("2.6.0: version 2 の選択は requestId が必須。pluginVersion は完全一致の SemVer、catalogRevision は整数", () => {
+  assert.equal(now.classifyLaunch(launch2).kind, "launch");
+  assert.equal(now.isLaunchMessage({ ...launch2, agentSelection: { ...sel2, agentOptions: {} } }), true);
+  for (const { requestId: _r, ...noId } of [launch2]) assert.deepEqual(now.classifyLaunch(noId), { kind: "invalid-selection", parentId: "pm1-cap", reason: "malformed" });
+  assert.equal(now.classifyLaunch({ ...launch2, requestId: "" }).reason, "malformed");
+  const bad = [
+    { pluginVersion: undefined }, { catalogRevision: undefined }, { pluginVersion: "^1.2.3" }, { pluginVersion: "1.2" }, { pluginVersion: "v1.2.3" }, { pluginVersion: ">=1.0.0" }, { pluginVersion: "1.2.3 " },
+    { catalogRevision: -1 }, { catalogRevision: 1.5 }, { catalogRevision: "7" }, { catalogRevision: null }, { agentOptions: { x: 1 } }, { agentOptions: null }, { future: true },
+    { pluginId: "Bad" }, { modelId: "-x" }, { config: {} }, { source: "x" },
+  ];
+  for (const b of bad) assert.equal(now.classifyLaunch({ ...launch2, agentSelection: { ...sel2, ...b } }).reason, "malformed", JSON.stringify(b));
+  for (const v of ["1.0.0", "1.2.3-rc.1", "0.0.1+build.5"]) assert.equal(now.classifyLaunch({ ...launch2, agentSelection: { ...sel2, pluginVersion: v } }).kind, "launch", v);
+  // model / workerArgs との併用は version 2 でも断る。version 1 の選択は requestId 無しで今まで通り
+  assert.equal(now.classifyLaunch({ ...launch2, model: "sonnet" }).reason, "legacy-conflict");
+  assert.equal(now.classifyLaunch({ ...base, agentSelection: { version: 1, pluginId: "codex", modelId: "m" } }).kind, "launch");
+});
+
+test("2.6.0: 旧い server（2.5.0）は version 2 の選択を unsupported-version で断る（launch と読まない）", () => {
+  assert.deepEqual(old25.classifyLaunch(launch2), { kind: "invalid-selection", parentId: "pm1-cap", reason: "unsupported-version" });
+  assert.equal(old25.isLaunchMessage(launch2), false);
+});
+
+test("2.6.0: workerCapabilities の launchSchemaVersions / catalogSync。version 2 は 2 を含む能力にだけ送れる。2.5.0 の読み手は新しい key を無視する", () => {
+  assert.equal(now.isWorkerCapabilities(caps2), true);
+  assert.deepEqual(now.readWorkerCapabilities(caps2), caps2);
+  assert.equal(now.supportsLaunchSchema(caps2, 2), true);
+  assert.equal(now.supportsCatalogSync(caps2), true);
+  const v1only = { launchSchemaVersion: 1, agents: caps2.agents };
+  assert.equal(now.isWorkerCapabilities(v1only), true);
+  assert.equal(now.supportsLaunchSchema(v1only, 2), false);
+  assert.equal(now.supportsLaunchSchema(v1only, 1), true);
+  assert.equal(now.supportsCatalogSync(v1only), false);
+  assert.equal(now.supportsLaunchSchema(undefined, 1), false);
+  assert.deepEqual(now.checkAgentSelection(caps2, sel2), { ok: true });
+  assert.deepEqual(now.checkAgentSelection(v1only, sel2), { ok: false, reason: "unsupported-server" });
+  assert.deepEqual(now.checkAgentSelection(caps2, { ...sel2, pluginId: "nope" }), { ok: false, reason: "unknown-plugin" });
+  assert.deepEqual(now.checkAgentSelection(caps2, { ...sel2, modelId: "nope" }), { ok: false, reason: "unknown-model" });
+  assert.deepEqual(now.checkAgentSelection(v1only, { version: 1, pluginId: "codex", modelId: "gpt-5.4" }), { ok: true }, "version 1 は今まで通り");
+  for (const bad of [[], [2], [1, 1], [1, 0], [1, "2"], [1.5], "x"]) assert.equal(now.isWorkerCapabilities({ ...caps2, launchSchemaVersions: bad }), false, JSON.stringify(bad));
+  for (const bad of [{}, { version: 2 }, null, 1]) assert.equal(now.isWorkerCapabilities({ ...caps2, catalogSync: bad }), false, JSON.stringify(bad));
+  // 2.5.0 の guard は新しい key を持つ能力を読める（知らない key は無視）
+  assert.equal(old25.isWorkerCapabilities(caps2), true);
+});
+
+test("2.6.0: 起動の断りの理由", () => {
+  for (const r of ["preparing", "revision-unmatched", "model-retired", "unsupported", "fetch-failed", "disabled", "auth-missing"]) assert.equal(now.isLaunchRefusalReason(r), true, r);
+  for (const r of ["", "malformed", "unknown-plugin", "PREPARING", null, 1]) assert.equal(now.isLaunchRefusalReason(r), false, String(r));
+  const manifest = JSON.parse(readFileSync(new URL("../messenger/protocol.json", import.meta.url), "utf8"));
+  assert.deepEqual(manifest.launchRefusalReasons.enum, now.LAUNCH_REFUSAL_REASONS);
+});
+
+const P = { protocol: "bantou" };
+test("2.6.0: 同期 catalog-sync / catalog-query", () => {
+  const notice = { ...P, callType: "invoke", order: "catalog-sync", catalogId: "cat-1", revision: 3 };
+  assert.equal(now.isCatalogSyncNotice(notice), true);
+  assert.equal(now.isServerMessage(notice), true);
+  assert.ok(now.parseServerMessage(JSON.stringify(notice)));
+  assert.equal(old25.isServerMessage(notice), false, "旧い server は知らない形として捨てる");
+  for (const b of [{ catalogId: "" }, { catalogId: 1 }, { revision: -1 }, { revision: 1.5 }, { revision: "3" }, { callType: "status" }]) assert.equal(now.isCatalogSyncNotice({ ...notice, ...b }), false, JSON.stringify(b));
+  const first = { ...P, callType: "status", order: "catalog-query", requestId: "q1" };
+  assert.equal(now.isCatalogQuery(first), true, "初回 = catalogId・revision 無し");
+  assert.equal(now.isCatalogQuery({ ...first, catalogId: "cat-1", revision: 3 }), true);
+  assert.equal(now.isCatalogQuery({ ...first, revision: 0, catalogId: "c" }), true);
+  for (const b of [{ catalogId: "cat-1" }, { revision: 3 }, { requestId: "" }, { catalogId: "c", revision: -1 }]) assert.equal(now.isCatalogQuery({ ...first, ...b }), false, JSON.stringify(b));
+  assert.equal(now.isBantouMessage(first), true);
+  assert.equal(now.isServerMessage(first), false, "server が受ける message ではない（center が受ける）");
+  assert.ok(now.parseCatalogQuery(JSON.stringify(first)));
+  assert.equal(now.parseCatalogQuery("x"), undefined);
+});
+
+test("2.6.0: 応答 catalog-response（変更なし / 連続した差分 / 完全スナップショット）", () => {
+  const r = { ...P, callType: "reply", order: "catalog-response", requestId: "q1", catalogId: "cat-1" };
+  const unchanged = { ...r, kind: "unchanged", revision: 3 };
+  const entry = { pluginId: "codex", enabled: true, anything: { x: 1 } };
+  const delta = { ...r, kind: "delta", fromRevision: 3, revision: 4, changes: [{ op: "upsert", pluginId: "codex", entry }, { op: "disable", pluginId: "claude" }, { op: "remove", pluginId: "old" }] };
+  const snap = { ...r, kind: "snapshot", revision: 4, plugins: [entry, { pluginId: "claude" }] };
+  for (const m of [unchanged, delta, snap]) {
+    assert.equal(now.isCatalogResponse(m), true, m.kind);
+    assert.equal(now.isServerMessage(m), true, m.kind);
+    assert.equal(old25.isServerMessage(m), false);
+  }
+  assert.equal(now.isCatalogResponse({ ...snap, plugins: [] }), true);
+  const bad = [
+    { ...unchanged, kind: "x" }, { ...unchanged, requestId: "" }, { ...unchanged, catalogId: "" }, { ...unchanged, revision: -1 }, { ...unchanged, kind: undefined },
+    { ...delta, fromRevision: 4 }, { ...delta, fromRevision: 5 }, { ...delta, fromRevision: undefined }, { ...delta, changes: undefined },
+    { ...delta, changes: [{ op: "upsert", pluginId: "codex" }] }, { ...delta, changes: [{ op: "upsert", pluginId: "codex", entry: { pluginId: "other" } }] },
+    { ...delta, changes: [{ op: "disable", pluginId: "claude", entry }] }, { ...delta, changes: [{ op: "x", pluginId: "claude" }] }, { ...delta, changes: [{ op: "remove", pluginId: "Bad" }] },
+    { ...snap, plugins: undefined }, { ...snap, plugins: [{ pluginId: "codex" }, { pluginId: "codex" }] }, { ...snap, plugins: [{ enabled: true }] }, { ...snap, plugins: [{ pluginId: "A" }] },
+  ];
+  bad.forEach((m, i) => assert.equal(now.isCatalogResponse(m), false, `bad ${i}`));
+});
+
+test("2.6.0: 状態 catalog-state: 適用した catalogId・revision と、プラグインごとの ready / preparing / failed + 理由", () => {
+  const s = { ...P, callType: "status", order: "catalog-state", catalogId: "cat-1", revision: 4, plugins: [{ pluginId: "claude", pluginVersion: "1.0.0", state: "ready" }, { pluginId: "codex", state: "preparing" }, { pluginId: "jai", pluginVersion: "0.1.0", state: "failed", reason: "検証に失敗" }] };
+  assert.equal(now.isCatalogState(s), true);
+  assert.equal(now.isBantouMessage(s), true);
+  assert.equal(now.isServerMessage(s), false);
+  assert.ok(now.parseCatalogState(JSON.stringify(s)));
+  assert.equal(now.isCatalogState({ ...s, plugins: [] }), true);
+  const bad = [
+    { catalogId: "" }, { revision: -1 }, { revision: undefined }, { plugins: undefined },
+    { plugins: [{ pluginId: "jai", state: "failed" }] }, { plugins: [{ pluginId: "jai", state: "failed", reason: "" }] }, { plugins: [{ pluginId: "jai", state: "ready", reason: "x" }] },
+    { plugins: [{ pluginId: "jai", state: "done" }] }, { plugins: [{ pluginId: "jai", state: "ready", pluginVersion: "^1" }] }, { plugins: [{ state: "ready" }] },
+    { plugins: [{ pluginId: "a", state: "ready" }, { pluginId: "a", state: "preparing" }] },
+  ];
+  bad.forEach((b, i) => assert.equal(now.isCatalogState({ ...s, ...b }), false, `bad ${i}`));
+  assert.equal(now.parseCatalogState("x"), undefined);
 });
