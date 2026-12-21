@@ -16,33 +16,43 @@ export type DesktopUpdatedDeps = {
  */
 export async function reportDesktopUpdatedOnce(d: DesktopUpdatedDeps): Promise<boolean> {
   try {
-    if (!d.current) return false;
-    if (d.previous === null || d.previous === "") {
-      d.save(d.current);
-      return false;
-    }
-    if (d.previous === d.current) return false;
-    await d.report(d.current, d.previous);
-    d.save(d.current);
-    return true;
+    return await reportDesktopUpdatedOrThrow(d);
   } catch {
     return false;
   }
 }
 
+/** Same as reportDesktopUpdatedOnce, but a failure (report or save) is thrown, so a caller can retry on the next connection. */
+export async function reportDesktopUpdatedOrThrow(d: DesktopUpdatedDeps): Promise<boolean> {
+  if (!d.current) return false;
+  if (d.previous === null || d.previous === "") {
+    d.save(d.current);
+    return false;
+  }
+  if (d.previous === d.current) return false;
+  await d.report(d.current, d.previous);
+  d.save(d.current);
+  return true;
+}
+
 /**
- * A trigger that runs `run` at most once per app run, however many times it is called (the CENTER_RUNNING_EVENT and the
- * check at mount can both come). Never throws.
+ * A trigger that runs `run` until it succeeds (it resolved, or had nothing to do); after that it never runs again in this app run.
+ * While a run is going, other calls are dropped (two at once run once). A run that throws is forgotten, so the next call
+ * (the next CENTER_RUNNING_EVENT) tries again. Never throws.
  */
 export function createOncePerRun(run: () => Promise<unknown>): () => Promise<void> {
-  let started = false;
+  let done = false;
+  let running = false;
   return async () => {
-    if (started) return;
-    started = true;
+    if (done || running) return;
+    running = true;
     try {
       await run();
+      done = true;
     } catch {
-      // never stops the screen or the connection
+      // never stops the screen or the connection; the next call retries
+    } finally {
+      running = false;
     }
   };
 }

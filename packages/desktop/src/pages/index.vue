@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { CENTER_RUNNING_EVENT, centerConnection, centerReportDesktopUpdated, centerUpdateGet, OS_NETWORK_EVENT } from "#bantou-ui/api";
-import { createOncePerRun, reportDesktopUpdatedOnce } from "#bantou-ui/api/desktop-updated-util";
+import { createOncePerRun, reportDesktopUpdatedOrThrow } from "#bantou-ui/api/desktop-updated-util";
 import { getVersion } from "@tauri-apps/api/app";
 import { OPEN_CENTER_UPDATE_EVENT } from "#bantou-ui/api/updater";
 import { getPlatform, getTransport } from "~/tauri";
@@ -92,7 +92,7 @@ onMounted(async () => {
 // After an app update (the saved version differs): tell the center once it is connected (CENTER_RUNNING_EVENT). Failures are ignored.
 const LAST_VERSION_KEY = "bantou.desktop.lastVersion";
 const triggerUpdateReport = createOncePerRun(async () =>
-  reportDesktopUpdatedOnce({
+  reportDesktopUpdatedOrThrow({
     current: await getVersion(),
     previous: localStorage.getItem(LAST_VERSION_KEY),
     report: centerReportDesktopUpdated,

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { createOncePerRun, reportDesktopUpdatedOnce } from "../api/desktop-updated-util";
+import { createOncePerRun, reportDesktopUpdatedOnce, reportDesktopUpdatedOrThrow } from "../api/desktop-updated-util";
 
 const setup = (current: string, previous: string | null, fail = false) => {
   const calls: Array<[string, string]> = [];
@@ -73,5 +73,38 @@ describe("createOncePerRun", () => {
   test("a failing run does not throw", async () => {
     const t = createOncePerRun(async () => { throw new Error("x"); });
     await t();
+  });
+  test("after a failure the next call runs again", async () => {
+    let n = 0;
+    const t = createOncePerRun(async () => { n++; if (n === 1) throw new Error("down"); });
+    await t();
+    await t();
+    assert.equal(n, 2);
+  });
+  test("after a success it does not run again", async () => {
+    let n = 0;
+    const t = createOncePerRun(async () => void n++);
+    await t();
+    await t();
+    assert.equal(n, 1);
+  });
+  test("a failed report is called again on the second connection, not after success", async () => {
+    let calls = 0;
+    const saved: string[] = [];
+    const t = createOncePerRun(() =>
+      reportDesktopUpdatedOrThrow({
+        current: "2", previous: "1",
+        report: async () => { calls++; if (calls === 1) throw new Error("down"); },
+        save: (v) => void saved.push(v),
+      }),
+    );
+    await t();
+    assert.equal(calls, 1);
+    assert.deepEqual(saved, []);
+    await t();
+    assert.equal(calls, 2);
+    await t();
+    assert.equal(calls, 2);
+    assert.deepEqual(saved, ["2"]);
   });
 });
