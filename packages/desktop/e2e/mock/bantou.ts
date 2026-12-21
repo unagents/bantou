@@ -237,6 +237,12 @@ export class MockBantou {
   approvals: Record<string, unknown>[] = [];
   /** The kind of the key this desktop calls the center with: an `mcp` key cannot resolve (the center answers FORBIDDEN). */
   approvalKeyKind: "desktop" | "mcp" = "desktop";
+  /** The agent plugin catalog (`agentPluginCatalog` and its 4 mutations; writes need a desktop key). */
+  agentPlugins: Record<string, unknown>[] = [
+    { pluginId: "codex", enabled: true, source: { type: "npm", registry: "npmjs", package: "@a/codex" }, pluginVersion: "1.2.0", contractVersion: "1", execution: { modes: ["worker"], startupTimeoutMs: 1000, settingsSchemaVersion: 1, settings: { retries: 3 } }, state: "ready", lastError: null },
+    { pluginId: "fresh", enabled: true, source: { type: "release", provider: "github", repo: "x/fresh", tagPrefix: "v" }, pluginVersion: null, contractVersion: null, execution: null, state: "preparing", lastError: null },
+    { pluginId: "broken", enabled: false, source: { type: "npm", registry: "npmjs", package: "@a/broken" }, pluginVersion: null, contractVersion: null, execution: null, state: "failed", lastError: "no release found" },
+  ];
   /** `resolveApproval` / `rejectApproval` / `revokeApproval` calls, in order. */
   approvalCalls: { op: string; id: string; option?: string }[] = [];
   /** Entry ids for which the next press loses to another desktop (it resolved first): the press answers ALREADY_RESOLVED. */
@@ -851,6 +857,9 @@ export class MockBantou {
     release();
   }
 
+  private pluginCatalog() {
+    return { catalogId: "c", revision: 1, plugins: structuredClone(this.agentPlugins) };
+  }
   /** The answer's `data` of one GraphQL query / mutation (`ui/api/graphql-docs.ts`), by operation name. A refusal throws (it becomes `errors`). */
   private async graphqlOperation(op: string, v: Record<string, unknown>): Promise<unknown> {
     const name = v.name as string;
@@ -1178,6 +1187,24 @@ export class MockBantou {
       case "CenterFeatures": {
         if (this.protocolFeaturesUnsupported) throw new MockGqlError('Cannot query field "protocolFeatures" on type "CenterVersion".', "GRAPHQL_VALIDATION_FAILED");
         return { centerVersion: { protocolFeatures: ["conversation-v1"] } };
+      }
+      case "AgentPluginCatalog":
+        return { agentPluginCatalog: this.pluginCatalog() };
+      case "AddAgentPlugin":
+      case "SetAgentPluginEnabled":
+      case "RemoveAgentPlugin":
+      case "SetAgentPluginExecution": {
+        if (this.approvalKeyKind !== "desktop") throw new MockGqlError("書き込みは desktop の種類の鍵だけ", "FORBIDDEN");
+        const id = v.pluginId as string;
+        if (op === "AddAgentPlugin") this.agentPlugins.push({ pluginId: id, enabled: true, source: v.source, pluginVersion: null, contractVersion: null, execution: null, state: "preparing", lastError: null });
+        else if (op === "RemoveAgentPlugin") this.agentPlugins = this.agentPlugins.filter((p) => p.pluginId !== id);
+        else {
+          const p = this.agentPlugins.find((x) => x.pluginId === id);
+          if (op === "SetAgentPluginEnabled") p!.enabled = v.enabled;
+          else p!.execution = v.execution;
+        }
+        const key = { AddAgentPlugin: "addAgentPlugin", SetAgentPluginEnabled: "setAgentPluginEnabled", RemoveAgentPlugin: "removeAgentPlugin", SetAgentPluginExecution: "setAgentPluginExecution" }[op];
+        return { [key as string]: this.pluginCatalog() };
       }
       case "ApprovalClientKind": {
         if (this.clientKindUnsupported) throw new MockGqlError('Cannot query field "clientKind" on type "CenterInfo".', "GRAPHQL_VALIDATION_FAILED");

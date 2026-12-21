@@ -78,6 +78,24 @@ describe("operations", () => {
   });
 });
 
+describe("permission, judged in advance", () => {
+  test("a non-desktop key is read-only from the start, with no write call", async () => {
+    const { api, calls } = fake({ clientKind: async () => "mcp" });
+    const m = createAgentPlugins(api);
+    await m.load();
+    assert.equal(m.readOnly.value, true);
+    assert.equal(m.plugins.value.length, 2);
+    assert.deepEqual(calls, []);
+  });
+  test("desktop, unknown, or an unreadable kind stays writable", async () => {
+    for (const clientKind of [async () => "desktop", async () => null, async () => { throw new Error("old center"); }]) {
+      const m = createAgentPlugins(fake({ clientKind }).api);
+      await m.load();
+      assert.equal(m.readOnly.value, false);
+    }
+  });
+});
+
 describe("add form", () => {
   test("each kind shows only its fields", () => {
     assert.deepEqual(sourceFields("npmjs"), { host: false, package: true, repo: false, tagPrefix: false });

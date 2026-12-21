@@ -18,6 +18,12 @@ export function createAgentPlugins(api: AgentPluginApi) {
     try {
       take(await api.list());
       loadError.value = null;
+      // Judge the permission before offering writes: a key that is not the desktop kind cannot write. Unknown (older center) is left to FORBIDDEN.
+      const kind = await api.clientKind?.().catch(() => null);
+      if (kind && kind !== "desktop") {
+        readOnly.value = true;
+        opError.value = null;
+      }
     } catch (e) {
       loadError.value = errorText(e);
     } finally {
