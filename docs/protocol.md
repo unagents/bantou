@@ -12,7 +12,7 @@ This document covers the messenger protocol `bantou` and agent ↔ center
 ## Messenger protocol `bantou`
 
 The protocol definition is `packages/protocol/messenger/protocol.json`
-and `PROTOCOL.md`. It is the agent-messenger protocol version (`2.5.0`).
+and `PROTOCOL.md`. It is the agent-messenger protocol version (`2.6.0`).
 Changing the definition needs a new protocol
 `version` (same name and version with other content is `PROTOCOL_CONFLICT`).
 
@@ -139,3 +139,15 @@ Adds only optional items. Spec of record: `packages/protocol/messenger/PROTOCOL.
 - **A present but invalid `agentSelection` is never run as an old launch.** `classifyLaunch(v)` / `parseLaunch(text)` return `launch` / `invalid-selection { parentId, reason }` / `not-launch`. The server answers the parent `parentId` with a failure and `reason` (`AgentSelectionRejectReason`): `malformed`, `unsupported-version`, `unknown-plugin`, `unavailable-plugin`, `unknown-model`, `legacy-conflict`. The guard returns `malformed` / `unsupported-version` / `legacy-conflict`; `checkAgentSelection` returns `unknown-plugin` / `unknown-model`; `unavailable-plugin` is for the server when a listed plugin cannot start. `isLaunchMessage` / `parseServerMessage` are false / `undefined` for an invalid selection (as for any non-launch), so a server that wants to answer must use `parseLaunch`.
 - `checkAgentSelection(capabilities, selection)` → `{ ok: true }` or `{ ok: false, reason }`, used by the center before sending and by the server on receipt. `capabilities` absent or malformed → `unsupported-server`: do not send. **An explicit selection is never rewritten into `model`**; only a launch without selection is sent in the old form.
 - Compatibility: an older server (2.3.0 / 2.4.0) does not refuse a launch with `agentSelection`: it reads it as a launch, ignores the item and runs Claude. So the center sends it only after server-info showed the pair in `workerCapabilities`. An older reader of server-info ignores `workerCapabilities`. Checked in `packages/protocol/test/compat.test.mjs` with `test/fixtures/v2.3.0` / `v2.4.0`.
+
+
+### 2.6.0: launch schema version 2 and catalog sync shells (external plugin catalog, Issue #80)
+
+Adds only optional items and new orders. Spec of record: `packages/protocol/messenger/PROTOCOL.md`; types and guards in `packages/protocol/src`; the catalog spec is `packages/agent-bridge/docs/external-plugin-catalog.md` §2.3 / §4 / §5. 2.5.0's definition and hash are unchanged (fixed in `packages/protocol/test/fixtures/v2.5.0`); `agentSelection` version 1 and `workerCapabilities.launchSchemaVersion` 1 stay as they are. The protocol only types the JSON shell and the required keys; the catalog body is checked by agent-bridge's contract (protocol does not import agent-bridge).
+
+- launch `agentSelection` version 2: `{ version: 2, pluginId, modelId, pluginVersion (exact SemVer, required), catalogRevision (integer, required), agentOptions?: {} (allowed set empty) }`. No config body, source, credential or start command. Unknown keys are refused.
+- launch `requestId` (required with a version 2 selection): the request id the server uses to prevent a double start. Without it the launch is `invalid-selection` / `malformed`.
+- server-info `workerCapabilities.launchSchemaVersions?: number[]` (contains 1; 2 = accepts the version 2 selection) and `catalogSync?: { version: 1 }`. `checkAgentSelection` returns `unsupported-server` for a version 2 selection unless `launchSchemaVersions` has 2; `supportsLaunchSchema` / `supportsCatalogSync` judge by capabilities, not by a version number. An older server does not refuse a version 2 launch by itself: never send it without the capability.
+- sync: `catalog-sync` (center → server notice `{ catalogId, revision }`), `catalog-query` (server → center; first time no catalogId/revision, after that the applied pair), `catalog-response` (center → server, same `requestId`: `unchanged` / `delta` (`fromRevision` < `revision`, `changes` with `upsert` / `disable` / `remove`) / `snapshot`), `catalog-state` (server → center: applied `catalogId` / `revision` and per plugin `ready` / `preparing` / `failed` + `reason`, apart). A notice received is not an applied state.
+- launch refusal reasons (`LaunchRefusalReason`, `isLaunchRefusalReason`): `preparing`, `revision-unmatched` (re-check with the same `requestId`), `model-retired`, `unsupported`, `fetch-failed`, `disabled`, `auth-missing`. The message that carries them is not defined in this version.
+- Compatibility: checked in `packages/protocol/test/compat.test.mjs` with `test/fixtures/v2.5.0`.

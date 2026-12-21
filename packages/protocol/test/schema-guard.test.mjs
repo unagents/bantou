@@ -15,6 +15,7 @@ const KEYWORDS = {
   description: () => true,
   type: (s, v) => (Array.isArray(s) ? s : [s]).some((t) => { if (!TYPES[t]) throw new Error(`知らない type: ${t}`); return TYPES[t](v); }),
   const: (s, v) => v === s,
+  enum: (s, v) => s.includes(v),
   required: (s, v) => !isObj(v) || s.every((k) => Object.hasOwn(v, k)),
   properties: (s, v) => !isObj(v) || Object.entries(s).every(([k, sub]) => !Object.hasOwn(v, k) || valid(sub, v[k])),
   additionalProperties: (s, v, all) => { if (typeof s !== "boolean") throw new Error("additionalProperties は真偽値だけ"); return s || !isObj(v) || Object.keys(v).every((k) => Object.hasOwn(all.properties ?? {}, k)); },
@@ -44,7 +45,7 @@ test("agentSelection: protocol.json と guard の判定が同じ（上限は、�
     ["modelId の記号", { ...sel, modelId: "opus[1m]._-" }, true], ["modelId が - 始まり", { ...sel, modelId: "-x" }, false], ["modelId に :", { ...sel, modelId: "a:b" }, false], ["modelId の末尾が改行", { ...sel, modelId: "a\n" }, false],
     ["pluginId が大文字", { ...sel, pluginId: "Codex" }, false], ["pluginId が数字始まり", { ...sel, pluginId: "1a" }, false], ["pluginId の末尾が改行", { ...sel, pluginId: "a\n" }, false], ["pluginId が全角", { ...sel, pluginId: "ａ" }, false],
     ["知らない key", { ...sel, env: {} }, false], ["agentOptions に中身", { ...sel, agentOptions: { a: 1 } }, false], ["agentOptions が配列", { ...sel, agentOptions: [] }, false], ["agentOptions が null", { ...sel, agentOptions: null }, false],
-    ["version 2", { ...sel, version: 2 }, false], ["version が文字列", { ...sel, version: "1" }, false], ["version 無し", { pluginId: "a", modelId: "a" }, false],
+    ["version 3", { ...sel, version: 3 }, false], ["version が文字列", { ...sel, version: "1" }, false], ["version 無し", { pluginId: "a", modelId: "a" }, false],
     ["pluginId 無し", { version: 1, modelId: "a" }, false], ["modelId 無し", { version: 1, pluginId: "a" }, false], ["id が数値", { ...sel, modelId: 1 }, false],
     ["null", null, false], ["配列", [], false], ["文字列", "codex", false], ["空", {}, false],
   ];

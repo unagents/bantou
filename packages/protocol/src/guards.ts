@@ -18,12 +18,24 @@ import type {
   StopMessage,
   AgentSelection,
   AgentSelectionRejectReason,
+  CatalogEntryShell,
+  CatalogQuery,
+  CatalogResponse,
+  CatalogState,
+  CatalogSyncNotice,
+  LaunchRefusalReason,
+  PluginPrepareState,
   WorkerCapabilities,
 } from "./envelope.js";
 import {
   CAPABILITY_LABEL_MAX_LENGTH,
   CAPABILITY_MAX_AGENTS,
   CAPABILITY_MAX_MODELS,
+  CATALOG_ID_MAX_LENGTH,
+  CATALOG_MAX_PLUGINS,
+  CATALOG_REASON_MAX_LENGTH,
+  LAUNCH_REFUSAL_REASONS,
+  isValidSemver,
   isValidModel,
   isValidModelId,
   isValidPluginId,
@@ -76,6 +88,7 @@ export function isWorkerArgs(v: unknown): v is string[] {
 }
 
 const SELECTION_KEYS = new Set(["version", "pluginId", "modelId", "agentOptions"]);
+const SELECTION_V2_KEYS = new Set([...SELECTION_KEYS, "pluginVersion", "catalogRevision"]);
 
 /** The fields of a launch other than `agentSelection` (the shape of 2.4.0). */
 function hasLaunchBase(v: unknown): v is Record<string, unknown> {
@@ -92,20 +105,27 @@ function hasLaunchBase(v: unknown): v is Record<string, unknown> {
 }
 
 /**
- * `agentSelection` of launch (2.5.0): `{ version: 1, pluginId, modelId, agentOptions?: {} }`. Returns the selection, or why it is refused.
+ * `agentSelection` of launch (2.5.0): `{ version: 1 | 2, pluginId, modelId, agentOptions?: {} }` (version 2 adds `pluginVersion`, `catalogRevision`). Returns the selection, or why it is refused.
  * Order: not an object -> malformed; `version` is not 1 -> unsupported-version (a later version may have other keys);
  * an unknown key (including `__proto__`), a bad id or a non-empty / non-object `agentOptions` -> malformed.
  * The conflict with `model` / `workerArgs` is judged by classifyLaunch.
  */
 export function parseAgentSelection(v: unknown): { ok: true; selection: AgentSelection } | { ok: false; reason: AgentSelectionRejectReason } {
   if (!isRecord(v)) return { ok: false, reason: "malformed" };
-  if (v.version !== 1) return { ok: false, reason: Object.hasOwn(v, "version") && typeof v.version === "number" ? "unsupported-version" : "malformed" };
-  if (!Object.keys(v).every((k) => SELECTION_KEYS.has(k))) return { ok: false, reason: "malformed" };
+  if (v.version !== 1 && v.version !== 2) return { ok: false, reason: Object.hasOwn(v, "version") && typeof v.version === "number" ? "unsupported-version" : "malformed" };
+  if (!Object.keys(v).every((k) => (v.version === 2 ? SELECTION_V2_KEYS : SELECTION_KEYS).has(k))) return { ok: false, reason: "malformed" };
+  // 2.6.0 (version 2): the exact plugin version and the catalog revision are required
+  if (v.version === 2 && !(isValidSemver(v.pluginVersion) && isRevision(v.catalogRevision))) return { ok: false, reason: "malformed" };
   if (!isValidPluginId(v.pluginId) || !isValidModelId(v.modelId)) return { ok: false, reason: "malformed" };
   if (Object.hasOwn(v, "agentOptions") && !(isRecord(v.agentOptions) && Object.keys(v.agentOptions).length === 0)) {
     return { ok: false, reason: "malformed" };
   }
   return { ok: true, selection: v as unknown as AgentSelection };
+}
+
+/** A catalog revision (2.6.0): a non-negative safe integer. */
+function isRevision(v: unknown): v is number {
+  return typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
 }
 
 /** What a launch-shaped message is (2.5.0). */
@@ -130,6 +150,8 @@ export function classifyLaunch(v: unknown): LaunchClassification {
   if (selected) {
     const sel = parseAgentSelection(v.agentSelection);
     if (!sel.ok) return { kind: "invalid-selection", parentId, reason: sel.reason };
+    // 2.6.0: a version 2 selection needs the request id (the server's guard against a double start)
+    if (sel.selection.version === 2 && !nonEmpty(v.requestId)) return { kind: "invalid-selection", parentId, reason: "malformed" };
     if (legacy) return { kind: "invalid-selection", parentId, reason: "legacy-conflict" };
   }
   return { kind: "launch", message: v as unknown as LaunchMessage };
@@ -245,16 +267,18 @@ export function isServerMessage(v: unknown): v is ServerMessage {
     isRejectMessage(v) ||
     isServerInfoMessage(v) ||
     isCenterInfoMessage(v) ||
-    isMaxParallelMessage(v)
+    isMaxParallelMessage(v) ||
+    isCatalogSyncNotice(v) ||
+    isCatalogResponse(v)
   );
 }
 
-/** Any of the 11 messages. */
+/** Any of the 15 messages. */
 export function isBantouMessage(v: unknown): v is BantouMessage {
-  return isServerMessage(v) || isServerInfoReply(v) || isCenterInfoRequest(v) || isMaxParallelReply(v);
+  return isServerMessage(v) || isServerInfoReply(v) || isCenterInfoRequest(v) || isMaxParallelReply(v) || isCatalogQuery(v) || isCatalogState(v);
 }
 
-/** Parse message text as a server message; `undefined` for non-JSON or anything that is not one of the 8. */
+/** Parse message text as a server message; `undefined` for non-JSON or anything that is not one of the 10. */
 export function parseServerMessage(text: string): ServerMessage | undefined {
   try {
     const v: unknown = JSON.parse(text.trim());
@@ -291,6 +315,9 @@ export function parseCenterInfoRequest(text: string): CenterInfoRequest | undefi
  */
 export function isWorkerCapabilities(v: unknown): v is WorkerCapabilities {
   if (!isRecord(v) || v.launchSchemaVersion !== 1 || !Array.isArray(v.agents) || v.agents.length > CAPABILITY_MAX_AGENTS) return false;
+  // 2.6.0: a known key in another shape invalidates the whole value
+  if (v.launchSchemaVersions !== undefined && !isLaunchSchemaVersions(v.launchSchemaVersions)) return false;
+  if (v.catalogSync !== undefined && !(isRecord(v.catalogSync) && v.catalogSync.version === 1)) return false;
   const seen = new Set<string>();
   for (const a of v.agents) {
     if (!isRecord(a) || !isValidPluginId(a.pluginId) || seen.has(a.pluginId)) return false;
@@ -307,11 +334,18 @@ export function isWorkerCapabilities(v: unknown): v is WorkerCapabilities {
   return true;
 }
 
+/** 2.6.0: `launchSchemaVersions`: a non-empty array of distinct positive integers (at most 16) containing 1. */
+function isLaunchSchemaVersions(v: unknown): v is number[] {
+  return Array.isArray(v) && v.length > 0 && v.length <= 16 && v.every((n) => Number.isSafeInteger(n) && n >= 1) && new Set(v).size === v.length && v.includes(1);
+}
+
 /** Copy of the known keys of `workerCapabilities` (2.5.0); `undefined` when isWorkerCapabilities is false. Keys this version does not know are left out at every level. */
 export function readWorkerCapabilities(v: unknown): WorkerCapabilities | undefined {
   if (!isWorkerCapabilities(v)) return undefined;
   return {
     launchSchemaVersion: 1,
+    ...(v.launchSchemaVersions !== undefined ? { launchSchemaVersions: [...v.launchSchemaVersions] } : {}),
+    ...(v.catalogSync !== undefined ? { catalogSync: { version: 1 as const } } : {}),
     agents: v.agents.map((a) => ({
       pluginId: a.pluginId,
       models: a.models.map((m) => ({ modelId: m.modelId, label: m.label })),
@@ -333,8 +367,107 @@ export type AgentSelectionCheck =
  */
 export function checkAgentSelection(capabilities: unknown, selection: AgentSelection): AgentSelectionCheck {
   if (!isWorkerCapabilities(capabilities)) return { ok: false, reason: "unsupported-server" };
+  // 2.6.0: a version 2 selection goes only to a server whose launchSchemaVersions has 2
+  if (selection.version === 2 && !capabilities.launchSchemaVersions?.includes(2)) return { ok: false, reason: "unsupported-server" };
   const agent = capabilities.agents.find((a) => a.pluginId === selection.pluginId);
   if (!agent) return { ok: false, reason: "unknown-plugin" };
   if (!agent.models.some((m) => m.modelId === selection.modelId)) return { ok: false, reason: "unknown-model" };
   return { ok: true };
+}
+
+// -- 2.6.0: launch refusal and catalog sync (shells only; the catalog body is checked by agent-bridge's contract) ----------------------
+
+/** A reason of a launch refusal (2.6.0). */
+export function isLaunchRefusalReason(v: unknown): v is LaunchRefusalReason {
+  return typeof v === "string" && (LAUNCH_REFUSAL_REASONS as readonly string[]).includes(v);
+}
+
+/** Does the server accept this launch schema version (`agentSelection.version`)? Version 1 is always accepted by a server with valid capabilities; 2 needs `launchSchemaVersions`. */
+export function supportsLaunchSchema(capabilities: unknown, version: number): boolean {
+  if (!isWorkerCapabilities(capabilities)) return false;
+  return version === 1 || (capabilities.launchSchemaVersions?.includes(version) ?? false);
+}
+
+/** Does the server support the catalog sync messages? Judge by this, not by a version number. */
+export function supportsCatalogSync(capabilities: unknown): boolean {
+  return isWorkerCapabilities(capabilities) && capabilities.catalogSync !== undefined;
+}
+
+function isCatalogId(v: unknown): v is string {
+  return nonEmpty(v) && v.length <= CATALOG_ID_MAX_LENGTH;
+}
+
+function isEntryShell(v: unknown): v is CatalogEntryShell {
+  return isRecord(v) && isValidPluginId(v.pluginId);
+}
+
+/** center -> server (2.6.0): the catalog notice `{ catalogId, revision }`. */
+export function isCatalogSyncNotice(v: unknown): v is CatalogSyncNotice {
+  return isRecord(v) && isBase(v, "invoke", "catalog-sync") && isCatalogId(v.catalogId) && isRevision(v.revision);
+}
+
+/** server -> center (2.6.0): the query. `catalogId` and `revision` are both absent (first time) or both present (the applied ones). */
+export function isCatalogQuery(v: unknown): v is CatalogQuery {
+  if (!isRecord(v) || !isBase(v, "status", "catalog-query") || !nonEmpty(v.requestId)) return false;
+  const has = v.catalogId !== undefined || v.revision !== undefined;
+  return !has || (isCatalogId(v.catalogId) && isRevision(v.revision));
+}
+
+/** center -> server (2.6.0): the answer: unchanged / delta (consecutive: revision > fromRevision, changes include disable / remove) / snapshot. */
+export function isCatalogResponse(v: unknown): v is CatalogResponse {
+  if (!isRecord(v) || !isBase(v, "reply", "catalog-response") || !nonEmpty(v.requestId) || !isCatalogId(v.catalogId) || !isRevision(v.revision)) return false;
+  if (v.kind === "unchanged") return true;
+  if (v.kind === "snapshot") {
+    if (!Array.isArray(v.plugins) || v.plugins.length > CATALOG_MAX_PLUGINS || !v.plugins.every(isEntryShell)) return false;
+    return new Set(v.plugins.map((p) => (p as CatalogEntryShell).pluginId)).size === v.plugins.length;
+  }
+  if (v.kind === "delta") {
+    if (!isRevision(v.fromRevision) || v.revision <= v.fromRevision || !Array.isArray(v.changes) || v.changes.length > CATALOG_MAX_PLUGINS) return false;
+    return v.changes.every((c) => {
+      if (!isRecord(c) || !isValidPluginId(c.pluginId)) return false;
+      if (c.op === "upsert") return isEntryShell(c.entry) && c.entry.pluginId === c.pluginId;
+      return (c.op === "disable" || c.op === "remove") && c.entry === undefined;
+    });
+  }
+  return false;
+}
+
+/** One plugin of catalog-state: `state` is ready / preparing / failed; `reason` (1-500 characters) is required for failed and absent otherwise. */
+export function isPluginPrepareState(v: unknown): v is PluginPrepareState {
+  if (!isRecord(v) || !isValidPluginId(v.pluginId)) return false;
+  if (v.pluginVersion !== undefined && !isValidSemver(v.pluginVersion)) return false;
+  if (v.state === "failed") return nonEmpty(v.reason) && v.reason.length <= CATALOG_REASON_MAX_LENGTH;
+  return (v.state === "ready" || v.state === "preparing") && v.reason === undefined;
+}
+
+/** server -> center (2.6.0): the applied `catalogId` / `revision` and the preparation state of each plugin (unique pluginId). */
+export function isCatalogState(v: unknown): v is CatalogState {
+  return (
+    isRecord(v) &&
+    isBase(v, "status", "catalog-state") &&
+    isCatalogId(v.catalogId) &&
+    isRevision(v.revision) &&
+    Array.isArray(v.plugins) &&
+    v.plugins.length <= CATALOG_MAX_PLUGINS &&
+    v.plugins.every(isPluginPrepareState) &&
+    new Set(v.plugins.map((p) => (p as PluginPrepareState).pluginId)).size === v.plugins.length
+  );
+}
+
+/** Parse message text as a catalog-query / catalog-state; `undefined` for non-JSON or anything else. */
+export function parseCatalogQuery(text: string): CatalogQuery | undefined {
+  try {
+    const v: unknown = JSON.parse(text.trim());
+    return isCatalogQuery(v) ? v : undefined;
+  } catch {
+    return undefined;
+  }
+}
+export function parseCatalogState(text: string): CatalogState | undefined {
+  try {
+    const v: unknown = JSON.parse(text.trim());
+    return isCatalogState(v) ? v : undefined;
+  } catch {
+    return undefined;
+  }
 }

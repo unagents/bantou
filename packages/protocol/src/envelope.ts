@@ -82,10 +82,33 @@ export interface LaunchMessage extends MessageBase {
    * A server without `workerCapabilities` may ignore this item and run Claude, so send it only to a server whose `workerCapabilities` lists it (checkAgentSelection).
    */
   agentSelection?: AgentSelection;
+  /**
+   * 2.6.0: the id of this launch request. Required when `agentSelection.version` is 2 (the server prevents a double start with it, and answers a refusal with it).
+   * Not read for a launch without a version 2 selection. Non-empty, without NUL.
+   */
+  requestId?: string;
 }
 
-/** 2.5.0: `agentSelection` of launch. Both ids are required. Nothing else (no CLI argument, env, executable path, credential or permission). */
-export interface AgentSelection {
+/** 2.5.0 / 2.6.0: `agentSelection` of launch (version 1 or 2). */
+export type AgentSelection = AgentSelectionV1 | AgentSelectionV2;
+
+/** 2.6.0: `agentSelection` version 2. Adds the exact plugin version and the catalog revision the request was made from. Nothing else (no config body, source, credential or command). */
+export interface AgentSelectionV2 {
+  version: 2;
+  /** isValidPluginId. */
+  pluginId: string;
+  /** isValidModelId. */
+  modelId: string;
+  /** Exact SemVer (no range, no "v" prefix). Required. */
+  pluginVersion: string;
+  /** The revision of the catalog the center looked at (a non-negative integer). Required. */
+  catalogRevision: number;
+  /** Versioned options of this request. The allowed set is empty for now (only an empty object). */
+  agentOptions?: Record<string, never>;
+}
+
+/** 2.5.0: `agentSelection` version 1. Both ids are required. Nothing else (no CLI argument, env, executable path, credential or permission). */
+export interface AgentSelectionV1 {
   version: 1;
   /** isValidPluginId. */
   pluginId: string;
@@ -122,7 +145,86 @@ export interface WorkerAgentCapability {
 /** 2.5.0: what the server can run now (server-info). Only usable agents, `agents` in pluginId order. No credential, external path or process setup. */
 export interface WorkerCapabilities {
   launchSchemaVersion: 1;
+  /** 2.6.0: the launch schema versions (`agentSelection.version`) the server accepts. Must contain 1 and may contain 2. Absent = [1]. */
+  launchSchemaVersions?: number[];
+  /** 2.6.0: catalog sync support. Absent = the server does not sync (do not send catalog messages). */
+  catalogSync?: { version: 1 };
   agents: WorkerAgentCapability[];
+}
+
+/** 2.6.0: why a launch with a version 2 selection is refused (the server answers the parent with it, with the same `requestId`). */
+export type LaunchRefusalReason =
+  | "preparing"
+  | "revision-unmatched"
+  | "model-retired"
+  | "unsupported"
+  | "fetch-failed"
+  | "disabled"
+  | "auth-missing";
+
+/** 2.6.0: shell of one catalog entry in a snapshot / delta. The body is checked by agent-bridge's contract, not here. Needs `pluginId`; other keys are kept as they are. */
+export interface CatalogEntryShell {
+  pluginId: string;
+  [key: string]: unknown;
+}
+
+/** center -> server (2.6.0): the catalog was saved / is confirmed. The server asks back with CatalogQuery; the notice itself is not an applied state. No answer. */
+export interface CatalogSyncNotice extends MessageBase {
+  callType: "invoke";
+  order: "catalog-sync";
+  catalogId: string;
+  revision: number;
+}
+
+/** server -> center (2.6.0): ask for the catalog. First time (nothing applied) both are absent; after that both are the applied ones. The center answers with CatalogResponse with the same requestId. */
+export interface CatalogQuery extends MessageBase {
+  callType: "status";
+  order: "catalog-query";
+  /** Unique id made by the server. The answer carries the same one. */
+  requestId: string;
+  catalogId?: string;
+  revision?: number;
+}
+
+/** center -> server (2.6.0): the answer to CatalogQuery. */
+export type CatalogResponse = MessageBase & {
+  callType: "reply";
+  order: "catalog-response";
+  requestId: string;
+} & (
+    | { kind: "unchanged"; catalogId: string; revision: number }
+    | {
+        kind: "delta";
+        catalogId: string;
+        /** The revision the delta applies on (the server's applied one). `revision` is the one after it, greater than fromRevision. */
+        fromRevision: number;
+        revision: number;
+        changes: CatalogChange[];
+      }
+    | { kind: "snapshot"; catalogId: string; revision: number; plugins: CatalogEntryShell[] }
+  );
+
+/** 2.6.0: one change of a delta. `upsert` has `entry`; `disable` and `remove` have none. */
+export type CatalogChange =
+  | { op: "upsert"; pluginId: string; entry: CatalogEntryShell }
+  | { op: "disable" | "remove"; pluginId: string };
+
+/** 2.6.0: preparation state of one plugin. `reason` is required for `failed`. */
+export interface PluginPrepareState {
+  pluginId: string;
+  /** The pluginVersion being prepared / ready. */
+  pluginVersion?: string;
+  state: "ready" | "preparing" | "failed";
+  reason?: string;
+}
+
+/** server -> center (2.6.0): what the server applied (catalogId / revision) and the preparation state of each plugin, apart. Receiving a notice is not applying. */
+export interface CatalogState extends MessageBase {
+  callType: "status";
+  order: "catalog-state";
+  catalogId: string;
+  revision: number;
+  plugins: PluginPrepareState[];
 }
 
 /** center -> server: stop the workers of the cap `parent-id`. */
@@ -231,10 +333,12 @@ export type ServerMessage =
   | RejectMessage
   | ServerInfoMessage
   | CenterInfoMessage
-  | MaxParallelMessage;
+  | MaxParallelMessage
+  | CatalogSyncNotice
+  | CatalogResponse;
 
-/** All 11 messages of the protocol. */
-export type BantouMessage = ServerMessage | ServerInfoReply | CenterInfoRequest | MaxParallelReply;
+/** All 15 messages of the protocol (2.6.0 adds catalog-sync, catalog-query, catalog-response, catalog-state). */
+export type BantouMessage = ServerMessage | ServerInfoReply | CenterInfoRequest | MaxParallelReply | CatalogQuery | CatalogState;
 
 // -- reply text ---------------------------------------------------------------
 
