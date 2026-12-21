@@ -99,7 +99,10 @@ export function settingDefProblem(k: string, d: SettingDef): string | null {
   if (isForbiddenEntryKey(k)) return `settings.${k}: この名前の設定は使えない（env・shell・path・auth などの任意の実行）`;
   if (d.values !== undefined) {
     if (!Array.isArray(d.values) || d.values.length === 0) return `settings.${k}: values は 1 件以上の配列`;
-    for (const v of d.values) if (typeOfValue(d, v)) return `settings.${k}: values に型違いの値`;
+    for (const [i, v] of d.values.entries()) {
+      if (typeOfValue(d, v)) return `settings.${k}: values に型違いの値`;
+      if (d.values.indexOf(v) !== i) return `settings.${k}: values に重複`;
+    }
   }
   if (d.default !== undefined) { const pr = settingValueProblem(d, d.default); if (pr) return `settings.${k}: default ${pr}`; }
   return null;

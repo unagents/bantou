@@ -15,7 +15,7 @@ const src = { type: "https", url: "https://example.test/zeta/versions.json" };
 const exec = (settings: Record<string, unknown> = {}) => ({ modes: ["worker"], startupTimeoutMs: 30000, settingsSchemaVersion: 1, settings });
 const plugin = (id: string, source: unknown = src, settings: Record<string, unknown> = {}) => ({
   pluginId: id, enabled: true, source, pluginVersion: "1.0.0",
-  artifacts: [{ target: { os: "linux", cpu: "x64", libc: "glibc" }, artifactId: "a.tgz", sha256: "a".repeat(64) }], contractVersion: "1.0.0", execution: exec(settings),
+  artifacts: [{ target: { os: "linux", cpu: "x64", libc: "glibc" }, artifactId: "plugin-1.2.3-linux-x64.tar.gz", sha256: "a".repeat(64) }], contractVersion: "1.0.0", execution: exec(settings),
 });
 const adopter: PluginAdopter = async (r) => plugin(r.pluginId, r.source) as never;
 

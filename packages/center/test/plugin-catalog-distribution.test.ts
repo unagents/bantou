@@ -37,7 +37,7 @@ describe("Center の版の採用と準備", () => {
     assert.equal(c.revision, 1);
     const p = c.plugins[0]!;
     assert.equal(p.pluginVersion, "1.2.0");
-    assert.deepEqual(p.artifacts, [{ target: TARGET, artifactId: "1.2.0/linux-x64-glibc-bun.tgz", sha256: sha(b2) }]);
+    assert.deepEqual(p.artifacts, [{ target: TARGET, artifactId: "1.2.0/linux-x64-glibc-bun.tar.gz", sha256: sha(b2) }]);
     assert.deepEqual(p.execution, { modes: ["interactive", "worker"], startupTimeoutMs: 30000, settingsSchemaVersion: 1, settings: { effort: "mid", verbose: false } });
     const e = t.admin.list().plugins[0]!;
     assert.equal(e.state, "ready");
@@ -172,20 +172,21 @@ describe("Center の版の採用と準備", () => {
   it("artifactId は版一覧の archive のまま。不正な archive の版は採用しない", async () => {
     const k = fakeKuroco({ "1.0.0": { bytes: pack("1.0.0") } });
     const good = await createCenterPluginDistribution({ kuroco: k, target: TARGET }).adopt({ pluginId: "demo", source: SRC as never });
-    assert.equal(good.artifacts[0]!.artifactId, "1.0.0/linux-x64-glibc-bun.tgz");
-    for (const archive of ["http://x.test/a.tgz", "https://u:p@x.test/a.tgz", "a b.tgz", "a.tgz?x=1", "a.tgz#f", "", "x".repeat(2049)]) {
+    assert.equal(good.artifacts[0]!.artifactId, "1.0.0/linux-x64-glibc-bun.tar.gz");
+    for (const archive of ["http://x.test/a.tar.gz", "https://u:p@x.test/a.tar.gz", "a b.tgz", "a.tar.gz?x=1", "a.tar.gz#f", "", "x".repeat(2049)]) {
       const bad = { ...k, inspectSource: async (s: never) => (await k.inspectSource(s)).map((v) => ({ ...v, archive })) };
       await assert.rejects(createCenterPluginDistribution({ kuroco: bad, target: TARGET }).adopt({ pluginId: "demo", source: SRC as never }), /artifactId/, archive);
     }
   });
 
-  it("os の語彙は process.platform の全値。libc は linux だけ。成果物は 64 件まで", async () => {
+  it("os は Kuroco の 8 語。libc は linux だけ。成果物は 64 件まで", async () => {
     const mkT = (os: string, libc?: "glibc") => ({ os, cpu: "x64", ...(libc ? { libc } : {}) }) as never;
     const adoptWith = (targets: unknown[]) => createCenterPluginDistribution({ kuroco: fakeKuroco({ "1.0.0": { bytes: pack("1.0.0", { targets: targets as never }) } }), target: TARGET }).adopt({ pluginId: "demo", source: SRC as never });
-    const p = await adoptWith([TARGET, mkT("android"), mkT("haiku"), mkT("netbsd"), mkT("cygwin")]);
+    const p = await adoptWith([TARGET, mkT("android"), mkT("aix"), mkT("sunos"), mkT("openbsd")]);
     assert.equal(p.artifacts.length, 5);
     await assert.rejects(adoptWith([TARGET, mkT("darwin", "glibc")]), /libc は os が linux/);
     await assert.rejects(adoptWith([TARGET, mkT("plan9")]), /os plan9 は未知/);
+    for (const os of ["cygwin", "haiku", "netbsd"]) await assert.rejects(adoptWith([TARGET, mkT(os)]), new RegExp(`os ${os} は未知`));
     const many = Array.from({ length: 65 }, (_, i) => ({ os: "linux", cpu: "x64", libc: "glibc", runtime: i % 2 ? "node" : "bun" }));
     await assert.rejects(adoptWith([...many, ...Array.from({ length: 5 }, (_, i) => ({ os: "linux", cpu: ["arm", "arm64", "ia32", "loong64", "mips"][i] }))]), /重複|64 件まで/);
   });
@@ -213,7 +214,7 @@ describe("Center の版の採用と準備", () => {
     const b = pack("1.0.0");
     const t = mk({ "1.0.0": { bytes: b } });
     const decl = { pluginId: "demo", enabled: true, source: SRC, pluginVersion: "1.0.0", contractVersion: "1.0.0",
-      artifacts: [{ target: TARGET, artifactId: "1.0.0/a.tgz", sha256: sha(b) }],
+      artifacts: [{ target: TARGET, artifactId: "1.0.0/a.tar.gz", sha256: sha(b) }],
       execution: { modes: ["worker"], startupTimeoutMs: 30000, settingsSchemaVersion: 1, settings: {} } } as never;
     const h = bootstrapPluginCatalog({ file: join(t.d, "official.json"), declarations: [decl], prepare: (p) => t.dist.prepare(p), backoffBaseMs: 10_000 });
     assert.equal(h.statuses()[0]!.state, "not-installed");

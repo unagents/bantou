@@ -29,7 +29,7 @@ export function fakeKuroco(vs: Reg, down = { v: false }, log: { inspect: number;
       if (!source.versionListUrl) throw new KurocoError("bad-source", "versionListUrl が無い");
       return Object.keys(vs).flatMap((version) => {
         const o = po(version);
-        return (o.targets ?? [TARGET]).map((t) => ({ version, target: t, sha256: sha(vs[version]!.bytes), pluginIds: o.plugins ?? [o.pluginId ?? "demo"], archive: `${version}/${t.os}-${t.cpu}${t.libc ? "-" + t.libc : ""}${t.runtime ? "-" + t.runtime : ""}.tgz` }));
+        return (o.targets ?? [TARGET]).map((t) => ({ version, target: t, sha256: sha(vs[version]!.bytes), pluginIds: o.plugins ?? [o.pluginId ?? "demo"], archive: `${version}/${t.os}-${t.cpu}${t.libc ? "-" + t.libc : ""}${t.runtime ? "-" + t.runtime : ""}.tar.gz` }));
       });
     },
     async preparePlugin(req) {
