@@ -3,6 +3,8 @@
 // 旧 Server（catalogSync の能力が無い）には新形式を送らない。
 import { supportsCatalogSync } from "@agent-hand/bantou-protocol";
 import type { CatalogQuery, CatalogState, PluginPrepareState } from "@agent-hand/bantou-protocol";
+import { existsSync, readFileSync } from "node:fs";
+import { atomicWriteSync } from "./atomic-file.js";
 import type { ServerLink as Link } from "./server-link.ts";
 import type { PluginCatalogStore } from "./plugin-catalog-store.ts";
 import type { CatalogSyncTrigger } from "./catalog-sync-check.ts";
@@ -30,11 +32,33 @@ export function createCatalogSync(o: {
   trigger?: CatalogSyncTrigger;
   /** この Center が使う登録済みの server の名前。 */
   registered: () => string[];
+  /** Server ごとの catalog-state（適用した rev・準備状態）の保存先。再起動の後に読み直す。無ければ保存しない。 */
+  stateFile?: string;
   log?: (msg: string) => void;
 }): CatalogSyncService {
   const log = o.log ?? (() => {});
   const states = new Map<string, CatalogState>();
   const notified = new Map<string, { catalogId: string; revision: number }>();
+  /** 保存 file を読めなかった理由。在る間は上書きしない（壊れた file を消さない）。 */
+  let loadError: string | null = null;
+  if (o.stateFile && existsSync(o.stateFile)) {
+    try {
+      const j = JSON.parse(readFileSync(o.stateFile, "utf8")) as { version?: unknown; states?: unknown };
+      if (j.version !== 1 || typeof j.states !== "object" || j.states === null || Array.isArray(j.states)) throw new Error("形式が違う");
+      for (const [server, st] of Object.entries(j.states as Record<string, CatalogState>)) {
+        if (typeof st?.catalogId === "string" && Number.isInteger(st.revision) && Array.isArray(st.plugins)) states.set(server, st);
+      }
+    } catch (e) {
+      loadError = e instanceof Error ? e.message : String(e);
+      log(`catalog-state の保存 file を読めない（上書きしない）: ${o.stateFile} ${loadError}`);
+    }
+  }
+  const saveStates = (): void => {
+    if (!o.stateFile) return;
+    if (loadError !== null) return;
+    try { atomicWriteSync(o.stateFile, JSON.stringify({ version: 1, states: Object.fromEntries(states) }, null, 2) + "\n"); }
+    catch (e) { log(`catalog-state を保存できない: ${msg(e)}`); }
+  };
   const msg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
   async function notify(why: string): Promise<void> {
@@ -57,6 +81,7 @@ export function createCatalogSync(o: {
     if (m.kind === "state") {
       if (!o.registered().includes(from)) return log(`catalog-state を受けない（未登録の server）: from=${from}`);
       states.set(from, m.state);
+      saveStates();
       return;
     }
     if (!o.registered().includes(from)) return log(`catalog-query に答えない（未登録の server）: from=${from}`);
@@ -86,4 +111,15 @@ export function createCatalogSync(o: {
     },
     close() { offChange(); offTrigger?.(); },
   };
+}
+
+/**
+ * Center が使う登録済みの server の集合（重複なし）: remotes の控え + config の servers（name と peer）+ 各 session の settings.servers の範囲。
+ * center-info の宛先は控え（remotes.ts announce）、launch の宛先は session の settings.servers の範囲（remotes.ts inRange）で決まるので、その和集合。
+ */
+export function registeredServers(o: { remotes: string[]; config: Array<{ name: string; peer?: string }>; sessions: Array<string[] | undefined> }): string[] {
+  const out = new Set<string>(o.remotes);
+  for (const c of o.config) { out.add(c.name); if (c.peer) out.add(c.peer); }
+  for (const r of o.sessions) for (const n of r ?? []) out.add(n);
+  return [...out];
 }

@@ -100,3 +100,75 @@ test("catalog-state を Server ごとに保存し、適用と準備を分けて�
     assert.equal(s2.plugins[0].state, "preparing");
   } finally { t.cleanup(); }
 });
+
+import { readFileSync, writeFileSync } from "node:fs";
+import { registeredServers } from "../src/catalog-sync.ts";
+
+test("registeredServers: 控え・config の servers・session の settings.servers の和集合", () => {
+  assert.deepEqual(
+    registeredServers({ remotes: ["a"], config: [{ name: "c1", peer: "p1" }, { name: "a" }], sessions: [["s1", "a"], undefined, []] }).sort(),
+    ["a", "c1", "p1", "s1"],
+  );
+});
+
+test("設定にだけ載る Server にも通知し照会に答える。登録外には答えない", async () => {
+  const reg = registeredServers({ remotes: [], config: [], sessions: [["only-in-settings"]] });
+  const t = setup({ "only-in-settings": newCaps, stranger: newCaps }, reg);
+  try {
+    await t.store.mutate([{ op: "upsert", plugin: plugin("a") }]);
+    await tick();
+    assert.deepEqual(t.sent.map((x) => x.to), ["only-in-settings"]);
+    t.sent.length = 0;
+    t.ask("only-in-settings", { requestId: "r1" });
+    t.ask("stranger", { requestId: "r2" });
+    await tick();
+    assert.deepEqual(t.sent.map((x) => x.to), ["only-in-settings"]);
+  } finally { t.cleanup(); }
+});
+
+function withFile() {
+  const dir = mkdtempSync(join(tmpdir(), "csync-st-"));
+  const store = openPluginCatalogStore({ file: join(dir, "c.json"), newCatalogId: () => "c-1" });
+  const stateFile = join(dir, "catalog-state.json");
+  const mk = (logs: string[] = []) => {
+    let handler: any;
+    const link = { sendCatalog: async () => {}, onCatalogMessage: (fn: unknown) => { handler = fn; }, listCapabilities: async () => ({ brokerError: null, servers: [] }) } as any;
+    const svc = createCatalogSync({ store, link, registered: () => ["s1"], stateFile, log: (m) => logs.push(m) });
+    return { svc, state: (s: object) => handler("s1", { kind: "state", state: s }) };
+  };
+  return { dir, store, stateFile, mk, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+}
+const st1 = (revision: number) => ({ protocol: "bantou", callType: "status", order: "catalog-state", catalogId: "c-1", revision, plugins: [{ pluginId: "a", state: "failed", reason: "x" }] });
+
+test("catalog-state を保存し、再起動の後に読み直す。マスタと違う rev は一致しない", async () => {
+  const f = withFile();
+  try {
+    await f.store.mutate([{ op: "upsert", plugin: plugin("a") }]);
+    const a = f.mk();
+    a.state(st1(1));
+    a.svc.close();
+    const b = f.mk();
+    let s = b.svc.statuses()[0];
+    assert.deepEqual([s.applied, s.matchesMaster, s.plugins[0].state], [{ catalogId: "c-1", revision: 1 }, true, "failed"]);
+    b.svc.close();
+    await f.store.mutate([{ op: "upsert", plugin: plugin("b") }]); // マスタが rev 2 へ
+    const c = f.mk();
+    s = c.svc.statuses()[0];
+    assert.deepEqual([s.applied?.revision, s.matchesMaster], [1, false]);
+    c.svc.close();
+  } finally { f.cleanup(); }
+});
+
+test("壊れた保存 file は上書きしない", () => {
+  const f = withFile();
+  try {
+    writeFileSync(f.stateFile, "{broken");
+    const logs: string[] = [];
+    const a = f.mk(logs);
+    a.state(st1(1));
+    assert.equal(readFileSync(f.stateFile, "utf8"), "{broken");
+    assert.ok(logs.some((l) => l.includes("上書きしない")));
+    assert.equal(a.svc.statuses()[0].applied?.revision, 1); // 手元には持つ
+    a.svc.close();
+  } finally { f.cleanup(); }
+});
