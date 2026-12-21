@@ -3017,7 +3017,11 @@ export function createSessionManager(opts: {
       serial(async () => {
         const rec = savedOrThrow(name);
         if (rec.sleeping === true) throw new Error(`眠っている session は再起動しない: ${name}`);
-        if (rec.userStopped === true) return info(supervisor.status(name)); // 利用者が止めた session は起こさない（起こすのは restartSession・明示の start）
+        if (rec.userStopped === true) {
+          // 利用者が止めた session は起こさない（起こすのは restartSession・明示の start）。起動の準備で積んだ区切りは取り除く
+          retractRun(startup);
+          return info(supervisor.status(name));
+        }
         // 新しい会話に切り替える前の会話の id（起動に失敗して元の会話へ戻る時に指す）
         const prevConversationId = supervisor.status(name).conversationId ?? rec.conversationId;
         const prevAgentId = rec.agentId;

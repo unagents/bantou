@@ -55,7 +55,11 @@ for (const [route, r] of Object.entries(ROUTES)) {
       assert.deepEqual([c.launches.at(-1).agentId, c.mgr.conversationOf("s").supervisor.sessionId, home(h)], ["a-2", "c-old", true], "旧い定義で旧い会話を続ける。使っている間は置き場を消さない");
       await c.mgr.stop("s");
       assert.equal(state(c).state, "stopped", "起動中の印が残らない");
+      // 利用者が止めた session は、送信で起こさない（D150）: 移しだけ済み、新しい会話は明示の start で始まる
+      const launched = c.launches.length;
       assert.deepEqual(await c.mgr.beforeSend("s"), { ok: true, switched: true });
+      assert.deepEqual([h.row("s")!.agentId, prev(h.row("s")), c.launches.length, state(c).state, home(h)], ["a-1", ["c-old"], launched, "stopped", false], "移しだけ済み、起こさない");
+      await c.mgr.start("s");
       await until(() => h.row("s")?.conversationId === "s1", "新しい会話の id");
       assert.deepEqual([h.row("s")!.agentId, prev(h.row("s")), c.launches.at(-1).agentId, home(h)], ["a-1", ["c-old"], "a-1", false]);
     });
@@ -160,4 +164,19 @@ test("復帰で前の session を起こしている間の削除: まだ起こし
     for (const n of ["s", "z"]) assert.equal(h.row(n)!.agentId, "a-1", `${n}: 次の保存で戻らない`);
     assert.deepEqual([prev(h.row("s")), c.mgr.list().find((x: Row) => x.name === "z").agentId], [["c-old"], "a-1"]);
   } finally { gate.open(); await h.close(); }
+});
+test("resession の最中に利用者の stop が来て、restartFresh の入口で印が見つかった時も、積んだ起動の区切りを取り除く", async () => {
+  const h = new HandoverCenter("usable");
+  try {
+    h.seed({ agents: [A1, A2], defaultAgentId: "a-1", main: [OLD] });
+    const c = await h.boot();
+    await until(() => state(c).state === "connected", "起きる");
+    await c.mgr.stop("s");
+    c.launches.length = 0;
+    let retracted = 0;
+    let outcome: unknown;
+    await c.mgr.restartFresh("s", { prompt: "引継ぎ", retract: () => { retracted++; }, settle: (o: unknown) => { outcome = o; } });
+    assert.deepEqual([retracted, c.launches.length, state(c).state], [1, 0, "stopped"], "区切りを 1 回取り除き、起こさない");
+    void outcome;
+  } finally { await h.close(); }
 });
