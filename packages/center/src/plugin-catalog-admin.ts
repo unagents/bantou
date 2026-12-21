@@ -2,6 +2,8 @@
 // 追加は「準備中」として受け、版を決めて採用する関数（別の作業）を注入できる。採用できるまでカタログ（revision）には入れない。
 import { canonicalJson, normalizeSource, pluginId as checkPluginId, validateExecution, type CatalogPlugin, type PluginSource } from "@agent-hand/bantou-agent-bridge/contract";
 import { PluginCatalogError, type PluginCatalogStore } from "./plugin-catalog-store.ts";
+import { readFileSync } from "node:fs";
+import { atomicWriteSync } from "./atomic-file.ts";
 import type { PluginInstallStatus } from "./plugin-catalog-bootstrap.ts";
 
 /** 採用の関数（版・成果物・execution を決めて 1 項目を返す）。 */
@@ -29,9 +31,46 @@ export interface PluginCatalogAdmin {
   idle(): Promise<void>;
 }
 
-export function createPluginCatalogAdmin(o: { store: PluginCatalogStore; statuses?: () => PluginInstallStatus[]; adopt?: PluginAdopter }): PluginCatalogAdmin {
+export function createPluginCatalogAdmin(o: {
+  store: PluginCatalogStore; statuses?: () => PluginInstallStatus[]; adopt?: PluginAdopter;
+  /** 採用待ちを保存する file（カタログとは別。revision に入れず、Server へ送らない）。無ければメモリだけ。 */
+  pendingFile?: string;
+  /** 失敗した採用の再試行の最初の待ち（ms。倍々で retryMaxMs まで）。pendingFile がある時だけ再試行する。 */
+  retryBaseMs?: number; retryMaxMs?: number;
+  log?: (m: string) => void;
+}): PluginCatalogAdmin {
   const { store } = o;
-  const pending = new Map<string, { source: PluginSource; error: string | null }>();
+  const pending = new Map<string, { source: PluginSource; error: string | null; fails?: number; timer?: ReturnType<typeof setTimeout> }>();
+  let persist = true; // 待ちの file が壊れていたら、上書きしない
+  const save = (): void => {
+    if (!o.pendingFile || !persist) return;
+    const items = [...pending].map(([pluginId, q]) => ({ pluginId, source: q.source, state: q.error ? "failed" : "preparing", error: q.error }));
+    try { atomicWriteSync(o.pendingFile, JSON.stringify({ version: 1, pending: items }, null, 2) + "\n"); } catch (e) { o.log?.(`採用待ちを保存できない: ${e instanceof Error ? e.message : String(e)}`); }
+  };
+  const loaded: Array<[string, PluginSource]> = [];
+  if (o.pendingFile) {
+    let raw: string | null = null;
+    try { raw = readFileSync(o.pendingFile, "utf8"); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") { persist = false; o.log?.(`採用待ちの file を読めない（上書きしない）: ${String(e)}`); } }
+    if (raw !== null) {
+      try {
+        const j = JSON.parse(raw) as { version?: unknown; pending?: unknown };
+        if (j.version !== 1 || !Array.isArray(j.pending)) throw new Error("形式が違う");
+        const items: Array<[string, PluginSource, string | null]> = [];
+        for (const it of j.pending as Array<Record<string, unknown>>) {
+          const p: string[] = [];
+          const pid = checkPluginId(it?.pluginId, "pluginId", p);
+          const ns = normalizeSource(it?.source);
+          if (pid === null || p.length || !ns.ok) throw new Error("項目が不正");
+          items.push([pid, ns.value, typeof it.error === "string" ? it.error : null]);
+        }
+        for (const [pid, source, error] of items) {
+          if (store.snapshot().plugins.some((x) => x.pluginId === pid)) continue; // 採用済み
+          pending.set(pid, { source, error });
+          loaded.push([pid, source]);
+        }
+      } catch (e) { persist = false; o.log?.(`採用待ちの file が壊れている（上書きしない）: ${e instanceof Error ? e.message : String(e)}`); }
+    }
+  }
   const running = new Set<Promise<void>>();
   const same = (a: unknown, b: unknown): boolean => canonicalJson(a) === canonicalJson(b);
 
@@ -60,10 +99,17 @@ export function createPluginCatalogAdmin(o: { store: PluginCatalogStore; statuse
     return { catalogId: c.catalogId, revision: c.revision, plugins };
   }
 
+  function clearPending(pid: string): void {
+    const q = pending.get(pid);
+    if (q?.timer) clearTimeout(q.timer);
+    pending.delete(pid);
+  }
+
   function startAdopt(pid: string, source: PluginSource): void {
     if (!o.adopt) return;
     const q = pending.get(pid)!;
     q.error = null;
+    if (q.timer) { clearTimeout(q.timer); delete q.timer; }
     const job = (async () => {
       try {
         const plugin = await o.adopt!({ pluginId: pid, source });
@@ -71,13 +117,25 @@ export function createPluginCatalogAdmin(o: { store: PluginCatalogStore; statuse
         if (pending.get(pid) !== q) return; // 取り消された
         await store.mutate([{ op: "upsert", plugin }]);
         pending.delete(pid);
+        save();
       } catch (e) {
-        if (pending.get(pid) === q) q.error = e instanceof Error ? e.message : String(e);
+        if (pending.get(pid) === q) {
+          q.error = e instanceof Error ? e.message : String(e);
+          save();
+          if (o.pendingFile && o.retryBaseMs) {
+            q.fails = (q.fails ?? 0) + 1;
+            const wait = Math.min(o.retryMaxMs ?? 600_000, o.retryBaseMs * 2 ** (q.fails - 1));
+            q.timer = setTimeout(() => { delete q.timer; if (pending.get(pid) === q) startAdopt(pid, source); }, wait);
+            q.timer.unref?.();
+          }
+        }
       }
     })();
     running.add(job);
     void job.finally(() => running.delete(job));
   }
+
+  for (const [pid, source] of loaded) startAdopt(pid, source);
 
   return {
     list: view,
@@ -92,6 +150,7 @@ export function createPluginCatalogAdmin(o: { store: PluginCatalogStore; statuse
       if (cur) return view();
       if (q) { if (q.error) startAdopt(pid, src.value); return view(); }
       pending.set(pid, { source: src.value, error: null });
+      save();
       startAdopt(pid, src.value);
       return view();
     },
@@ -103,10 +162,10 @@ export function createPluginCatalogAdmin(o: { store: PluginCatalogStore; statuse
     },
     async remove(pluginId) {
       const pid = id(pluginId);
-      if (pending.has(pid) && !find(pid)) { pending.delete(pid); return view(); }
+      if (pending.has(pid) && !find(pid)) { clearPending(pid); save(); return view(); }
       need(pid);
       await store.mutate([{ op: "remove", pluginId: pid }]);
-      pending.delete(pid);
+      clearPending(pid); save();
       return view();
     },
     async setExecution(pluginId, execution) {

@@ -154,3 +154,60 @@ describe("前の見直しの直し", () => {
     } finally { rmSync(d, { recursive: true }); }
   });
 });
+
+describe("採用待ちの保存", () => {
+  const mk = (d: string, adopt?: PluginAdopter, extra: Record<string, unknown> = {}) =>
+    createPluginCatalogAdmin({ store: openPluginCatalogStore({ file: join(d, "c.json") }), pendingFile: join(d, "p.json"), ...(adopt ? { adopt } : {}), ...extra });
+  it("追加 → 再起動 → 待ちとして残り、再起動の後に採用の再試行で外れてカタログに入る", async () => {
+    const d = tmp();
+    try {
+      const a1 = mk(d);
+      await a1.add({ pluginId: "zeta", source: src });
+      assert.equal(readFileSync(join(d, "c.json"), "utf8").includes("zeta"), false);
+      const a2 = mk(d);
+      const l = a2.list();
+      assert.equal(l.revision, 0);
+      assert.equal(l.plugins[0]!.pluginId, "zeta");
+      assert.equal(l.plugins[0]!.state, "preparing");
+      const a3 = mk(d, adopter);
+      await a3.idle();
+      assert.equal(a3.list().revision, 1);
+      assert.equal(a3.list().plugins[0]!.state, "ready");
+      assert.equal(JSON.parse(readFileSync(join(d, "p.json"), "utf8")).pending.length, 0);
+      assert.equal(mk(d).list().plugins.length, 1);
+    } finally { rmSync(d, { recursive: true }); }
+  });
+  it("失敗はバックオフで再試行され、失敗理由も保存される", async () => {
+    const d = tmp();
+    let n = 0;
+    try {
+      const a = mk(d, async (r) => { if (++n < 3) throw new Error("boom"); return plugin(r.pluginId, r.source) as never; }, { retryBaseMs: 5, retryMaxMs: 20 });
+      await a.add({ pluginId: "zeta", source: src });
+      await a.idle();
+      assert.equal(a.list().plugins[0]!.state, "failed");
+      assert.equal(JSON.parse(readFileSync(join(d, "p.json"), "utf8")).pending[0].error, "boom");
+      for (let i = 0; i < 100 && a.list().revision === 0; i++) { await new Promise((r) => setTimeout(r, 10)); await a.idle(); }
+      assert.equal(a.list().revision, 1);
+      assert.equal(n, 3);
+    } finally { rmSync(d, { recursive: true }); }
+  });
+  it("削除で待ちも消え、別の配布元は断る", async () => {
+    const d = tmp();
+    try {
+      const a = mk(d);
+      await a.add({ pluginId: "zeta", source: src });
+      await assert.rejects(() => mk(d).add({ pluginId: "zeta", source: { ...src, repo: "Acme/Other" } }), /別の配布元/);
+      await a.remove("zeta");
+      assert.equal(mk(d).list().plugins.length, 0);
+    } finally { rmSync(d, { recursive: true }); }
+  });
+  it("壊れた待ちの file は上書きしない", async () => {
+    const d = tmp();
+    try {
+      writeFileSync(join(d, "p.json"), "{broken");
+      const a = mk(d);
+      await a.add({ pluginId: "zeta", source: src });
+      assert.equal(readFileSync(join(d, "p.json"), "utf8"), "{broken");
+    } finally { rmSync(d, { recursive: true }); }
+  });
+});
