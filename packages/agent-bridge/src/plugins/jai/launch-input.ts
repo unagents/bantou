@@ -16,9 +16,10 @@ const JAI_OPTION_KEYS = new Set(["project", "agent", "onUsage"]);
 
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
-const reject = (message: string): never => {
+/** 関数宣言にする（never を返す矢印関数の const では、呼んだ後の型の絞り込みが効かない）。 */
+function reject(message: string): never {
   throw new AgentRuntimeError("invalid_request", message, "jai");
-};
+}
 
 /**
  * catalog = この host が manifest に出した一覧。null は一覧が無い。
