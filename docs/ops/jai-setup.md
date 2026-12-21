@@ -177,7 +177,7 @@ mac200 では、頭に `CENTER_USER=koube` を付けて流す（`export CENTER_U
 | `NG:` の理由 | 次の手 |
 |---|---|
 | `資格情報がない` | 2 節の block を center の利用者で流し直す（HOME がその利用者の物かを見る） |
-| `JAI の SDK がこの host に置かれていません`・`版が違います`・`壊れている` | 3 節を流す（`node packages/agent-bridge/scripts/jai/sdk.mjs`）。置いた後の起こし直しは要らない。**release をする session は 3 節を流さない**（SDK を取らない・置かない。出力を報告して終える。`docs/ops/release.md` の 0・1.4 節） |
+| `JAI の SDK がこの host に置かれていません`・`JAI の SDK の版`・`壊れている` | 3 節を流す（`node packages/agent-bridge/scripts/jai/sdk.mjs`）。置いた後の起こし直しは要らない。**release をする session は 3 節を流さない**（SDK を取らない・置かない。出力を報告して終える。`docs/ops/release.md` の 0・1.4 節） |
 | `addonを読み込めない`（`dlopen(` … `have different Team IDs`） | center の app の署名に `disable-library-validation` の entitlement が無い（0.1.116 以前。自己署名の app は、別署名の addon を hardened runtime の library validation が断る）。マシン側で直す手は無い。0.1.117 以降へ上げてから流し直す（直しは `desktop-signing.md` の 10 節） |
 | `agent の種類に jai を持たない` | center（desktop）の版が古い。0.1.113 以降へ上げてから流す |
 | `center の config を読めない` | `CENTER_USER` が center の利用者かを見る。center が 1 回も起きていないマシンでは、この確かめは対象外 |
