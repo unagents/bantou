@@ -6,16 +6,18 @@
  * 2 段の検査:
  *   (1) 名前（常に）: jai-addon*.node・model-catalog.json・jai-sdk/ の dir・node_modules/@jai-tools/ の module・SDK の package 名の module の path。
  *   (2) 中身（手元に SDK が在る時だけ）: SDK の中から取った目印（file の SHA-256・addon の断片・dist の行・モデルの値）が成果物の中に在るか。
- *       SDK は --sdk <dir>、無ければ置き場（${XDG_DATA_HOME:-~/.local/share}/bantou/jai-sdk/<固定の版>/）。--no-sdk で段 2 を飛ばす。目印は公開 repo に書けないので、毎回 SDK から取る。
+ *       SDK は --sdk <dir>、無ければ置き場（sdk.mjs の dataRoot: ${JAI_SDK_HOME（絶対 path の時）:-${XDG_DATA_HOME:-~/.local/share}/bantou/jai-sdk}/<固定の版>/）。--no-sdk で段 2 を飛ばす。目印は公開 repo に書けないので、毎回 SDK から取る。
+ * 加えて（tgz の package/package.json）: dependencies・optionalDependencies・peerDependencies に workspace: が在れば NG（devDependencies は許し、1 行出す）。名前の検査に認証情報（.npmrc・.env・.env.*・bantou-updater.key・credentials.enc・secret.key・*.pem・id_rsa*）を含む。
+ * 注: packages/server の npm script `check:no-jai-sdk` は dir（bin・.output・protocol）だけを見て、tgz の package.json の `workspace:` は見ない。`workspace:` の門は release.sh の npm pack の後の tgz の検査が担う。
  * 出す物: 見つけた成果物の中の path と、どの目印の種類か（SHA-256 の一致・addon の断片・dist の行・モデルの値）。目印の値・SDK の中身は出さない。
  * 終了コード: 0 = 入っていない、1 = 入っている・検査できない、2 = 使い方の誤り。.dmg は開けないので、中の .app を渡す事（開けない物は失敗にする）。
  */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
-import { homedir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { dataRoot } from "./sdk.mjs";
 
 const NAME_RULES = [
   [/(^|\/)jai-addon[^/]*\.node$/, "SDK の addon の file"],
@@ -25,7 +27,25 @@ const NAME_RULES = [
   [/(^|\/)node_modules\/@jai-tools(\/|$)/, "SDK の package の module"],
   [/(^|\/)\.jai-sdk(\/|$)/, "SDK の置き場"],
   [/(^|\/)\.jai-sdk\.sha256$/, "SDK の置き場の印"],
+  // 認証情報の名前（成果物に入れない）
+  [/(^|\/)\.npmrc$/, "認証情報: .npmrc"],
+  [/(^|\/)\.env(\.(?!(example|sample|template)$)[^/]*)?$/, "認証情報: .env（.env.example・.env.sample・.env.template は除く）"],
+  [/(^|\/)bantou-updater\.key$/, "認証情報: 更新の署名鍵"],
+  [/(^|\/)credentials\.enc$/, "認証情報: credentials.enc"],
+  [/(^|\/)secret\.key$/, "認証情報: secret.key"],
+  [/(^|\/)id_rsa[^/]*$/, "認証情報: id_rsa*"],
+  [/(^|\/)\.netrc$/, "認証情報: .netrc"],
+  [/(^|\/)\.git-credentials$/, "認証情報: .git-credentials"],
+  [/(^|\/)\.pypirc$/, "認証情報: .pypirc"],
+  [/\.(p12|pfx|p8|keystore)$/, "認証情報: *.p12・*.pfx・*.p8・*.keystore"],
+  [/(^|\/)id_ed25519[^/]*$/, "認証情報: id_ed25519*"],
+  [/(^|\/)id_ecdsa[^/]*$/, "認証情報: id_ecdsa*"],
+  // 依存の test 用の証明書・鍵は node_modules の下では見逃す（外の *.pem・*.key は NG）
+  [/^(?!.*(^|\/)node_modules\/).*\.pem$/, "認証情報: *.pem（node_modules の下を除く）"],
+  [/^(?!.*(^|\/)node_modules\/).*\.key$/, "認証情報: *.key（node_modules の下を除く）"],
 ];
+/** tgz の package.json でこの欄に workspace: が在れば NG（devDependencies は許す）。 */
+const WS_FIELDS = ["dependencies", "optionalDependencies", "peerDependencies"];
 /** binary の中の module の path（bun --compile は module の path を残す）。 */
 const PATH_NEEDLES = ["node_modules/@jai-tools/agent-sdk/", "@jai-tools/agent-sdk/dist/"].map((s) => Buffer.from(s));
 
@@ -66,8 +86,7 @@ function findSdk(explicit) {
   if (explicit) return existsSync(join(explicit, "package.json")) ? explicit : null;
   try {
     const lock = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "sdk.lock.json"), "utf8"));
-    const xdg = process.env.XDG_DATA_HOME?.startsWith("/") ? process.env.XDG_DATA_HOME : join(homedir(), ".local", "share");
-    const d = join(xdg, "bantou", "jai-sdk", lock.version);
+    const d = join(dataRoot(), lock.version);
     return existsSync(join(d, ".jai-sdk.sha256")) ? d : null;
   } catch {
     return null;
@@ -78,7 +97,7 @@ const ARCHIVE = /\.(tgz|tar\.gz|tar)$/;
 
 /** 成果物 1 つを調べる。見つけた物の一覧（{where, why}）と、開けなかった物。 */
 function scan(root, fp, work) {
-  const found = [], unopened = [];
+  const found = [], unopened = [], notes = [];
   const visit = (path, shown) => {
     const st = lstatSync(path);
     if (st.isDirectory()) {
@@ -101,6 +120,14 @@ function scan(root, fp, work) {
     }
     if (st.size === 0) return;
     const b = readFileSync(path);
+    if (/\.tgz!\/package\/package\.json$/.test(shown)) {
+      try {
+        const pj = JSON.parse(b.toString("utf8"));
+        for (const f of WS_FIELDS) for (const [k, v] of Object.entries(pj[f] ?? {})) if (typeof v === "string" && v.startsWith("workspace:")) found.push({ where: shown, why: `workspace: が残っている: ${f} の ${k}` });
+        const dev = Object.entries(pj.devDependencies ?? {}).filter(([, v]) => typeof v === "string" && v.startsWith("workspace:")).map(([k]) => k);
+        if (dev.length) notes.push(`${shown}: devDependencies に workspace: が在る（許す。利用者の install には効かない）: ${dev.join(", ")}`);
+      } catch { found.push({ where: shown, why: "package.json を読めない" }); }
+    }
     for (const n of PATH_NEEDLES) if (b.includes(n)) { found.push({ where: shown, why: "中身: SDK の package の module の path" }); break; }
     if (fp) {
       if (b.length >= 64 && fp.hashes.has(sha(b))) found.push({ where: shown, why: `中身: ${fp.hashes.get(sha(b))}` });
@@ -109,18 +136,19 @@ function scan(root, fp, work) {
     }
   };
   visit(root, basename(root));
-  return { found, unopened };
+  return { found, unopened, notes };
 }
 
 export function checkArtifacts(paths, { sdkDir = null } = {}) {
   const fp = sdkDir ? fingerprints(sdkDir) : null;
   const work = mkdtempSync(join(process.cwd(), ".check-no-jai-sdk-"));
-  const all = { found: [], unopened: [] };
+  const all = { found: [], unopened: [], notes: [] };
   try {
     for (const p of paths) {
       const r = scan(p, fp, work);
       all.found.push(...r.found);
       all.unopened.push(...r.unopened);
+      all.notes.push(...r.notes);
     }
   } finally {
     rmSync(work, { recursive: true, force: true });
@@ -145,6 +173,7 @@ function main(argv) {
   for (const f of r.found) console.error(`check-no-jai-sdk: NG ${f.where}（${f.why}）`);
   for (const u of r.unopened) console.error(`check-no-jai-sdk: NG ${u}（開けないので調べられない。dmg は中の .app を渡す）`);
   if (r.found.length || r.unopened.length) return 1;
+  for (const n of r.notes) console.log(`check-no-jai-sdk: 注 ${n}`);
   console.log(`check-no-jai-sdk: OK（${paths.length} 件。名前の検査 + ${r.contentChecked ? "中身の検査（手元の SDK の目印）" : "中身は SDK が手元に無いので名前・module の path だけ"}）`);
   return 0;
 }

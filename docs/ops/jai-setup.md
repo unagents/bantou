@@ -7,7 +7,7 @@ bantou の JAI agent を、認証がまだ無いマシンで使えるように�
 ## 0. 先に知っておく事
 
 - 要る物は 1 つ: **認証の file 2 件**。center が動くマシンの、center を動かす利用者の HOME に置く（2 節）。
-- **橋の実行 file `jai-host` は要らなくなった。** bantou は jai-tui の SDK（非公開の package `@jai-tools/agent-sdk`。native addon と ts）を module として読む。**SDK は bantou の配布物（app・npm の package・binary）に入らない。** JAI を使う host ごとに、置き場 `${XDG_DATA_HOME:-~/.local/share}/bantou/jai-sdk/<版>/` へ `packages/agent-bridge/scripts/jai/sdk.mjs` で置く（3 節）。置くまで、その host の JAI だけが理由つきで選べない（ほかは普通に動く）。前に置いた `jai-host` は使われない。
+- **橋の実行 file `jai-host` は要らなくなった。** bantou は jai-tui の SDK（非公開の package `@jai-tools/agent-sdk`。native addon と ts）を module として読む。**SDK は bantou の配布物（app・npm の package・binary）に入らない。** JAI を使う host ごとに、置き場 `${JAI_SDK_HOME:-${XDG_DATA_HOME:-~/.local/share}/bantou/jai-sdk}/<版>/`（env `JAI_SDK_HOME` は絶対 path の時だけ効く。実行時も `sdk.mjs` も同じ順で見る。`sdk.mjs --dest` は置く時だけの指定で、実行時には伝わらない）へ `packages/agent-bridge/scripts/jai/sdk.mjs` で置く（3 節）。置くまで、その host の JAI だけが理由つきで選べない（ほかは普通に動く）。前に置いた `jai-host` は使われない。
 - この形は、SDK を読む修正が入った版（0.1.115 より後の版）から。0.1.115 までの版は `jai-host` を使う（その手順は、この file の git の履歴に在る）。
 - 認証は tokenbox の store に入れてある。store の URL と key 名は vault の対応表（`99_System/tokenbox-usage.md` の「JAI の認証 1/2」「JAI の認証 2/2」の行）に在る。**この repo は公開なので、key 名と値をこの repo・log・報告に書かない。** 下の command は対応表から読み、画面に出さない。
 - 1 節の道具のうち `cargo`（rustc）は、`jai-host` の build の為の物だったので、もう要らない。1 節で `cargo` だけが無い・古いと出た時は、入れずに先へ進む。
@@ -111,9 +111,10 @@ app・server を上げた後に行う。SDK は成果物に入らないので、
 # jai-setup: addon
 node packages/agent-bridge/scripts/jai/sdk.mjs check                      # 置いてあるか（repo の無い host は sdk.mjs と sdk.lock.json の 2 file を置いた dir で流す）
 node packages/agent-bridge/scripts/jai/sdk.mjs                            # 置く（gh の認証で取る）。手元の tgz なら --tgz <file>
-ls "${XDG_DATA_HOME:-$HOME/.local/share}/bantou/jai-sdk/"   # <版> の dir が在る事
+ls "${JAI_SDK_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/bantou/jai-sdk}/"   # <版> の dir が在る事
 ```
 
+- `JAI_SDK_HOME` で SDK を置いた時は、center・server を動かす service（launchd など）の env にも同じ `JAI_SDK_HOME` を入れる（入れないと実行時は既定の置き場を見る）。
 - `jai-sdk: OK（… を置いた）` が出れば済み。center の起こし直しは要らない（次に agent の一覧を開いた時に使えると読む。画面を開き直す）。
 - 置いた SDK は版ごとに残る。前の版を消すのは `--prune` を付けた時だけ。
 - SDK を読む順は `packages/agent-bridge/src/plugins/jai/sdk.ts`: env `JAI_SDK_DIR` > 置き場 > 開発用の repo の `.jai-sdk/<版>/`。addon は 設定の path > env `JAI_ADDON_PATH` > その SDK の `native/`。0.1.121 までの app の `Contents/Resources/jai-sdk/` の addon は使わない（SDK の code と版が揃わない）。
