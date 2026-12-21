@@ -482,13 +482,18 @@ export function parseCatalogState(text: string): CatalogState | undefined {
 // -- 2.6.0: catalog entry body, and the checks of who / which revision a catalog message may apply ----------------------------------------
 
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
-/** artifactId: the version list's archive string as written. 1..2048 chars, no whitespace / control chars, no query (`?`) or fragment (`#`); relative, or an absolute https URL without userinfo. */
+/** artifactId: the version list's archive string as written. 1..2048 chars, no whitespace / control chars, no query (`?`) or fragment (`#`); relative (not starting with "//"), or an absolute URL starting with "https://" that parses, has a host and no userinfo. */
 function isArtifactId(v: unknown): v is string {
   if (typeof v !== "string" || v.length < 1 || v.length > 2048 || /[\s\u0000-\u001f\u007f-\u009f?#]/u.test(v)) return false;
-  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(v);
-  if (scheme && !(scheme[1].toLowerCase() === "https" && v.slice(scheme[0].length).startsWith("//"))) return false;
-  const authority = /^(?:[a-z][a-z0-9+.-]*:)?\/\/([^/]*)/i.exec(v);
-  return !(authority && authority[1].includes("@"));
+  if (v.startsWith("//")) return false;
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(v)) return true; // relative (an @ inside is fine)
+  if (!v.startsWith("https://")) return false;
+  try {
+    const u = new URL(v);
+    return u.hostname !== "" && u.username === "" && u.password === "";
+  } catch {
+    return false;
+  }
 }
 /**
  * Keys that must not be anywhere in an entry (shell, env, command, executable path, auth, the local `ref`). Compared after normalizing the key:
@@ -497,6 +502,8 @@ function isArtifactId(v: unknown): v is string {
 const FORBIDDEN_ENTRY_KEYS = new Set(["env", "shell", "command", "executablepath", "path", "auth", "ref"]);
 // Copied from Center's isSecretKey (agent-bridge/src/contract/common.ts); protocol does not depend on agent-bridge. Keep the two in step.
 const SECRET_WORDS = new Set(["secret", "secrets", "password", "passwords", "passwd", "passphrase", "passphrases", "credential", "credentials", "auth", "authorization", "apikey", "apikeys", "privatekey", "privatekeys", "accesskey", "accesskeys"]);
+// Copied from Center's SECRET_VALUE_RE (agent-bridge/src/contract/common.ts): a secret-looking value (typical token shapes).
+const SECRET_VALUE_RE = /(?<![A-Za-z0-9])(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}|npm_[A-Za-z0-9]{36}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.)(?![A-Za-z0-9])|-----BEGIN [A-Z ]*PRIVATE KEY-----/;
 /** The word before a trailing "token" that makes it a count / limit (maxTokens, tokenLimit is not trailing). */
 const COUNT_WORDS = new Set(["max", "min", "num", "count", "limit", "budget", "input", "output", "context", "reserved"]);
 /** Is this a secret-like name? Split camelCase / snake_case / kebab-case into words and judge by word (not by containment). Same rule as Center's isSecretKey. */
@@ -504,7 +511,7 @@ function isSecretKey(key: string): boolean {
   const words = key.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2").split(/[^A-Za-z0-9]+/).filter(Boolean).map((w) => w.toLowerCase());
   for (let i = 0; i < words.length; i++) {
     const w = words[i]!;
-    if (SECRET_WORDS.has(w) || w.includes("accesskey") || w.includes("privatekey")) return true;
+    if (SECRET_WORDS.has(w)) return true;
     if ((w === "api" || w === "private" || w === "access") && (words[i + 1] === "key" || words[i + 1] === "keys")) return true;
     if ((w === "token" || w === "tokens") && i === words.length - 1 && !COUNT_WORDS.has(words[i - 1] ?? "")) return true;
   }
@@ -575,7 +582,7 @@ export function isCatalogEntry(v: unknown): v is CatalogEntry {
   if (!isRecord(x) || !onlyKeys(x, ["modes", "startupTimeoutMs", "settingsSchemaVersion", "settings"]) || hasForbiddenKey(x) || !Array.isArray(x.modes) || x.modes.length === 0 || !x.modes.every((m) => EXECUTION_MODES.includes(m as string)) || new Set(x.modes).size !== x.modes.length) return false;
   if (typeof x.startupTimeoutMs !== "number" || !Number.isInteger(x.startupTimeoutMs) || x.startupTimeoutMs < 1000 || x.startupTimeoutMs > 600000) return false;
   if (x.settingsSchemaVersion !== 1) return false;
-  if (x.settings !== undefined && (!isRecord(x.settings) || hasForbiddenKey(x.settings) || !Object.values(x.settings).every((s) => typeof s === "string" || typeof s === "number" || typeof s === "boolean"))) return false;
+  if (x.settings !== undefined && (!isRecord(x.settings) || hasForbiddenKey(x.settings) || !Object.values(x.settings).every((s) => (typeof s === "string" && !SECRET_VALUE_RE.test(s)) || typeof s === "number" || typeof s === "boolean"))) return false;
   return true;
 }
 

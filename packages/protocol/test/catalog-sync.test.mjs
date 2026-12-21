@@ -64,6 +64,20 @@ test("entry: artifactId（版一覧の archive 文字列）: 欠け・空・長�
   for (const [id, m] of [["a.tar.gz", "相対"], ["./dist/a.tar.gz", "相対 ./"], ["/dl/a.tar.gz", "絶対 path"], ["https://example.com/dl/a.tar.gz", "https 絶対"], ["a".repeat(2048 - ".tar.gz".length) + ".tar.gz", "2048 文字"], ["@scope/a.tar.gz", "相対の @"]]) assert.equal(now.isCatalogEntry(withId(id)), true, m);
 });
 
+test("entry: artifactId の絶対は https:// で始まり、解析でき、host があり、userinfo が無い物だけ（// 始まりは断る）", () => {
+  const e = fx("entry");
+  const withId = (artifactId) => ({ ...e, artifacts: [{ ...e.artifacts[0], artifactId }, e.artifacts[1]] });
+  for (const id of ["//example.com/a.tar.gz", "//example.com", "https://", "https://[bad", "https://h:99999/a", "https://u@example.com/a", "https://u:p@example.com/a", "HTTPS://example.com/a", "ftp://example.com/a"]) assert.equal(now.isCatalogEntry(withId(id)), false, id);
+  for (const id of ["https://example.com/a.tar.gz", "https://example.com:8443/a.tar.gz", "a@b/c.tar.gz", "dl/@scope/a.tar.gz"]) assert.equal(now.isCatalogEntry(withId(id)), true, id);
+});
+
+test("entry: settings の値が秘密らしい（sk-… など Center の SECRET_VALUE_RE）なら断る", () => {
+  const e = fx("entry");
+  const withVal = (v) => ({ ...e, execution: { ...e.execution, settings: { label: v } } });
+  for (const v of ["sk-abcdefghijklmnopqrstuvwxyz", "ghp_" + "a".repeat(36), "github_pat_" + "a".repeat(22), "npm_" + "a".repeat(36), "xoxb-1234567890-abc", "AKIA" + "A".repeat(16), "eyJhbGciOiJIUzI1.eyJzdWIiOiIxMjM0.", "-----BEGIN RSA PRIVATE KEY-----", "use sk-abcdefghijklmnopqrstuvwxyz here"]) assert.equal(now.isCatalogEntry(withVal(v)), false, v);
+  for (const v of ["hello", "sk-short", "task-abcdefghijklmnopqrstuvwxyz", "gpt-5", 123, true]) assert.equal(now.isCatalogEntry(withVal(v)), true, String(v));
+});
+
 test("応答の判定: 登録 Center だけ・要求中の requestId だけ", () => {
   const unchanged = fx("response-unchanged");
   assert.deepEqual(now.checkCatalogResponse(ctx, C, "q2", unchanged), { ok: true, action: "keep" });
@@ -140,8 +154,8 @@ test("entry: 秘密の語は正規化名に含まれるかで見る。env / path
   const e = fx("entry");
   const withSettings = (k) => ({ ...e, execution: { ...e.execution, settings: { [k]: "x" } } });
   // Center の isSecretKey（agent-bridge/src/contract/common.ts）と同じ規則: 語単位。token は末尾で、直前が数・上限の語でない時だけ秘密
-  for (const k of ["apiToken", "clientSecret", "secretKey", "api.key", "api key", "dbPassword", "passwd", "myCredentials", "privateKey", "API_KEY", "token", "passphrase", "authorization", "authMode", "accessKey", "access.key", "access_key", "ACCESS_KEY", "accesskey", "awsAccessKeyId", "privatekey", "private_key", "myprivatekey", "accessKeys"]) assert.equal(now.isCatalogEntry(withSettings(k)), false, k);
-  for (const k of ["maxTokens", "tokenLimit", "maxOutputTokens", "max_tokens", "contextTokens", "pathPrefix", "environment", "reasoning", "reference"]) assert.equal(now.isCatalogEntry(withSettings(k)), true, k);
+  for (const k of ["apiToken", "clientSecret", "secretKey", "api.key", "api key", "dbPassword", "passwd", "myCredentials", "privateKey", "API_KEY", "token", "passphrase", "authorization", "authMode", "accessKey", "access.key", "access_key", "ACCESS_KEY", "accesskey", "awsAccessKeyId", "privatekey", "private_key", "accessKeys"]) assert.equal(now.isCatalogEntry(withSettings(k)), false, k);
+  for (const k of ["maxTokens", "tokenLimit", "maxOutputTokens", "max_tokens", "contextTokens", "pathPrefix", "environment", "reasoning", "reference", "myaccesskeyid", "privatekeyfile"]) assert.equal(now.isCatalogEntry(withSettings(k)), true, k);
   for (const k of ["env", "path", "ref", "shell", "command", "auth", "Auth", "ref"]) assert.equal(now.isCatalogEntry(withSettings(k)), false, k);
 });
 
