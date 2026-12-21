@@ -14,7 +14,7 @@ function collect() {
   return { trigger, got, logs };
 }
 const ctxOf = (kind: string | undefined, trigger: unknown) => ({ services: { catalogSync: trigger }, launcher: false, ...(kind ? { client: { kind, id: "x" } } : {}) }) as never;
-const call = (ctx: never, args: Record<string, unknown>) => Promise.resolve(mutationResolvers.reportDesktopUpdated({}, args, ctx));
+const call = async (ctx: never, args: Record<string, unknown>) => mutationResolvers.reportDesktopUpdated({}, args, ctx);
 const code = (e: unknown) => (e as { extensions?: { code?: string } }).extensions?.code;
 
 test("reportDesktopUpdated: desktop 種は通り、reason=desktop-updated の event が 1 回出る", async () => {

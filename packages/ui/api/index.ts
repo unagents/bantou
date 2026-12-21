@@ -4,6 +4,7 @@
 export {
   centerCommonSettingsGet,
   centerUpdateGet,
+  centerReportDesktopUpdated,
   centerUpdateCheck,
   centerUpdateStart,
   centerCommonSettingsUpdate,
