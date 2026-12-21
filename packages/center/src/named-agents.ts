@@ -413,6 +413,8 @@ export async function checkExecutable(kind: AgentKind, p: string, deps: CheckDep
 
 /** agent-delete-handover との間口（循環 import を避ける為の型）。 */
 export interface HandoverPort {
+  /** 止まった削除の続きと session の記録の読み込みが済むまで待つ（その間は agents.json を書き換えない。続きの書き込みと重ねない・続きの移し先を途中で替えない）。 */
+  ready?(): Promise<void>;
   estimate(id: string): Promise<import("./agent-delete-handover.js").Estimate>;
   remove(id: string, expected?: never): Promise<unknown>;
   /** 途中で止まっている・もう外した定義か（もう一度押された削除は、一覧に無くても続きを終えて成功を返す）。 */
@@ -618,6 +620,8 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
     chain = r.catch(() => undefined);
     return r;
   }
+  /** 書き換える操作の前（center の起動の途中なら、続きと読み込みが済むのを待つ。上限を過ぎたら、何も変えずに理由つきで断る）。 */
+  const ready = async (): Promise<void> => { await opts.handover?.ready?.(); };
   async function save(f: AgentsFile): Promise<void> {
     const { extra, ...known } = f;
     atomicWriteSync(file, JSON.stringify({ ...(extra ?? {}), ...known }, null, 2) + "\n");
@@ -649,6 +653,7 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
     async create(input) {
       if (!isKind(input.kind)) throw new NamedAgentError(`種類が不明（${String(input.kind)}）`);
       const kind = input.kind;
+      await ready();
       const bad = validateName(input.name);
       if (bad) throw new NamedAgentError(bad);
       const pre = await load();
@@ -677,6 +682,7 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
       });
     },
     async update(id, input) {
+      await ready();
       const first = all(await load()).find((a) => a.id === id);
       if (!first) throw new NamedAgentError(AGENT_GONE);
       if (input.color != null && !isAgentColor(input.color)) throw new NamedAgentError(`色が不明（${String(input.color)}）`);
@@ -702,6 +708,7 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
       });
     },
     async remove(id, ropts) {
+      await ready();
       return serial(async () => {
         const f = await load();
         const i = f.agents.findIndex((a) => a.id === id);
@@ -721,7 +728,9 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
             const est = await opts.handover.estimate(id);
             if (est.movingCount + est.deferredCount > 0) throw new NamedAgentError(`この agent を使う session が在る: ${using(id).join(", ")}`);
           }
-          lastRemove = await opts.handover.remove(id, ropts?.expected as never);
+          const done = (await opts.handover.remove(id, ropts?.expected as never)) as import("./agent-delete-handover.js").RemoveResult | undefined;
+          if (done?.removed === false) { ropts?.report?.({ stale: done.estimate }); return false; }
+          lastRemove = done;
           ropts?.report?.({ result: lastRemove as never });
           return true;
         }
@@ -792,7 +801,8 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
       linkSharedEntries(cur.kind, d, homeFor(cur.kind), log);
       return { dir: d, created };
     },
-    setLogin(id, patch) {
+    async setLogin(id, patch) {
+      await ready();
       return serial(async () => {
         const f = await load();
         const i = f.agents.findIndex((a) => a.id === id);
@@ -804,7 +814,8 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
       });
     },
     async defaultId() { return (await load()).defaultAgentId ?? null; },
-    setDefault(id) {
+    async setDefault(id) {
+      await ready();
       return serial(async () => {
         const f = await load();
         if (id === null && f.agents.length > 0) throw new DefaultAgentError("既定の agent は外せない（行が在る間は 1 つ要る）");

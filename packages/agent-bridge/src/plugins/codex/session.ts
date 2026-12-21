@@ -8,7 +8,7 @@
 import { fallbackReply, RPC_INVALID_REQUEST, startCodexAppServer, type CodexAppServerDriver, type CodexAppServerDriverOptions, type CodexAppServerExit, type RpcResult, type ServerRequestHandler } from "./app-server-driver.js";
 import type { AskForApproval, JsonRpcNotification, SandboxMode, ThreadStartParams, UserInput } from "./app-server-types.js";
 import { PERMISSION_MODE_TO_CODEX } from "./launch.js";
-import { askReplyToCodex, codexRequestToAsk, createCodexNormalizer, LEGACY_APPROVAL_METHODS, type AskReply, type CodexAskContent, type CodexNormalizer, type NormalizedOutput } from "./normalize.js";
+import { askReplyToCodex, codexRequestToAsk, createCodexNormalizer, isOtherThread, isOwnOnly, LEGACY_APPROVAL_METHODS, type AskReply, type CodexAskContent, type CodexNormalizer, type NormalizedOutput } from "./normalize.js";
 
 export type CodexSessionState = "starting" | "ready" | "busy" | "stopped" | "failed";
 export type CodexStartResult = { ok: true } | { ok: false; reason: "spawn" | "initialize" | "state"; message?: string; phase?: "initialize" | "thread"; rpcKind?: string; rpcError?: { code: number; message: string; data?: unknown } };
@@ -129,6 +129,11 @@ export interface CodexSession {
 /** 失敗の知らせに添える理由（答えの種類だけの語を、そのまま画面へ出さない） */
 const failureReason = (r: { message?: string; rpcKind?: string }): string | undefined =>
   r.rpcKind === "timeout" ? "codex の答えが時間内に来ない" : r.rpcKind === "exited" ? "codex が途中で終わった" : r.message;
+/** 相手の返事の失敗を、知らせの文にする */
+const replyReason = (r: { kind: string; error?: { message: string } }): string => failureReason({ message: r.error?.message, rpcKind: r.kind }) || "codex へ送れなかった";
+/** 断られた追加の発言を送り直さなかった理由（利用者に出る文） */
+const RESEND_INTERRUPTED_TEXT = "中断したので、追加の発言は送りませんでした";
+const RESEND_STOPPED_TEXT = "codex が止まったので、追加の発言は送りませんでした";
 const withReason = (text: string, reason: string | undefined): string => (reason ? `${text}（${reason}）` : text);
 
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -176,23 +181,81 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
     hooks.onThread?.(id, prev, driver?.pid);
   };
 
+  /** 発言への当てはめの済んだ turn（答えか、始まりの知らせで分かった物）と、終わった turn。同じ id の知らせが後から来ても、当て直さない */
+  const known = new Set<string>();
+  const ended = new Set<string>();
+  /** 始まりの知らせが来た turn と、こちらの turn/start の答えで id が分かった turn（答えだけの turn は、まだ始まっていないかもしれない） */
+  const begun = new Set<string>();
+  const answered = new Set<string>();
+  const remember = (set: Set<string>, id: string) => {
+    set.add(id);
+    if (set.size > 200) set.delete(set.values().next().value!); // 遅れて来る知らせの分だけ覚える
+  };
+  const endTurn = (id: string) => {
+    remember(ended, id);
+    turnOver(id);
+  };
+  /** 今の turn か（id の分からない turn/start の答えを待つ間は、終わっていない turn を今の物と見る） */
+  const isCurrent = (id: string) => id === turnId || (turnId === null && state === "busy" && !ended.has(id));
+  /**
+   * turn/start の答えで id が分かったが、まだ今の turn にしていない turn（seq = turn/start を出した順）。
+   * 同時に出した turn/start は出した順に始まるので、先に出した turn/start の id が分からない間は、後の答えの id を今の turn にしない
+   * （まだ始まっていない turn へ中断・追加の発言を向けない）。
+   */
+  let unstarted: { seq: number; id: string }[] = [];
+  /** 答えを待つ turn/start（id がまだ分からない）。失敗に決まった物は seq を外すので、一覧から外れる前（finally の前）でも入れない */
+  const awaiting = (x: Send) => x.how === "start" && x.turn === null && x.seq !== undefined;
+  /** 今の turn の id が無い作業中に、答えで分かった id のうち先に出した物を今の turn にする */
+  const adopt = () => {
+    unstarted = unstarted.filter((x) => !ended.has(x.id) && !begun.has(x.id)); // 始まった turn は、始まりの知らせが今の turn にする
+    if (state !== "busy" || turnId !== null || !unstarted.length) return;
+    const next = unstarted.reduce((a, b) => (b.seq < a.seq ? b : a));
+    if (sends.some((x) => awaiting(x) && x.seq! < next.seq)) return;
+    unstarted = unstarted.filter((x) => x !== next);
+    turnId = next.id;
+  };
+
   const onNotification = (n: JsonRpcNotification) => {
+    if (isOwnOnly(n.method) && isOtherThread(n.params, sessionId)) return; // 子の turn を、親の turn と取り違えない
     const p = isRec(n.params) ? n.params : {};
     const named = isRec(p.turn) && typeof p.turn.id === "string" ? p.turn.id : null;
     if (n.method === "turn/started") {
+      if (named && ended.has(named)) return; // 終わった turn の知らせが遅れて来た
+      let mine = false;
       if (named) {
-        if (turnId && turnId !== named) turnOver(turnId);
+        // 始まった今の turn だけを終わりにする。答えで id が分かっただけの turn（同時に出した turn/start の後の方）は、この後に始まる
+        if (turnId && turnId !== named && begun.has(turnId)) endTurn(turnId);
+        remember(begun, named);
         turnId = named;
-        const first = sends.find((s) => s.how === "start" && s.turn === null);
-        if (first) first.turn = named; // 答えを待たずに、始まった turn の id が分かった
+        if (!known.has(named)) {
+          // 答えを待たずに、始まった turn の id が分かった。id のまだ分からない turn/start のうち、先に出した物の turn
+          const first = sends.reduce<Send | undefined>((a, s) => (awaiting(s) && (!a || s.seq! < a.seq!) ? s : a), undefined);
+          if (first) {
+            first.turn = named;
+            mine = true;
+          }
+          remember(known, named);
+        }
       }
-      if (state === "ready") setState("busy");
+      if (state === "ready") {
+        // 答えで id が分かっていた turn か、答えを待つ turn/start に当てた turn が、前の turn の後に始まった = こちらの発言の turn（相手が自分で始めた物でない）
+        ownStart = named !== null && (answered.has(named) || mine);
+        setState("busy");
+        ownStart = false;
+      }
+    }
+    if (n.method === "turn/completed" && named !== null && !isCurrent(named)) {
+      // 今の turn でない turn の終わり（次の turn が始まった後に遅れて来た・2 度目に来た・知らない turn）。
+      // 今の turn を終わりにせず、host にも turn_end を出さない（host は turn_end で道具の枠を閉じる）
+      endTurn(named);
+      settleSends();
+      return;
     }
     const out = normalizer.push({ method: n.method, params: n.params });
     if (out.length) hooks.onOutputs(out);
     if (n.method === "turn/completed") {
       const over = named ?? turnId;
-      if (over) turnOver(over);
+      if (over) endTurn(over);
       turnId = null;
       if (state === "busy") setState("ready");
     }
@@ -227,6 +290,11 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
   };
   const launchOnce = async (resume: string | null): Promise<CodexStartResult> => {
     turnId = null;
+    known.clear();
+    ended.clear();
+    begun.clear();
+    answered.clear();
+    unstarted = [];
     let spawnError: Error | null = null;
     const d = factory({
       codexPath: o.codexPath,
@@ -276,6 +344,8 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
   // ---- 成否の決まっていない発言 ----
   type Send = {
     d: CodexAppServerDriver; tid: string; input: UserInput[]; how: "steer" | "start"; turn: string | null;
+    /** turn/start を出した順の番号（出した時に付ける） */
+    seq?: number;
     /** asked = 返事を待っている、refused = 断られて送り直しを待っている、again = 送り直した */
     at: "asked" | "refused" | "again";
     /** 出した時の、中断を頼まれた回数。後で中断を頼まれた発言は送り直さない */
@@ -295,14 +365,15 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
   };
   const resendable = (s: Send) => s.how === "steer" && s.cut === interrupts;
   const gracePassed = (turn: string | null) => turn !== null && overTurns.get(turn)?.passed === true;
-  /** 断られた発言を、頼まれた順に送り直す。先の発言の返事は、上限まで待つ */
+  /** 断られた発言を、頼まれた順に送り直す。先の発言の返事は、上限まで待つ。起こし直しの間は、済むまで待つ（断られた物は届いていないので、新しい process へ送ってよい） */
   const settleSends = () => {
     for (const s of [...sends]) {
       if (s.at === "asked" && resendable(s) && !gracePassed(s.turn)) break;
       if (s.at !== "refused") continue;
+      const cut = s.cut !== interrupts;
+      if (!cut && state === "starting") continue;
       s.at = "again";
-      const why = driver !== s.d || stopping || (state !== "ready" && state !== "busy") ? "app-server が止まりました" : s.cut !== interrupts ? "中断したので、断られた発言は送り直さない" : null;
-      s.resend!(why);
+      s.resend!(cut ? RESEND_INTERRUPTED_TEXT : !driver || stopping || (state !== "ready" && state !== "busy") ? RESEND_STOPPED_TEXT : null);
     }
     // 使い終わった turn の timer を残さない
     for (const [turn, o] of overTurns) if (!sends.some((s) => s.turn === turn && s.how === "steer")) { clearTimeout(o.timer); overTurns.delete(turn); }
@@ -315,7 +386,7 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
   const dropSends = () => {
     for (const o of overTurns.values()) clearTimeout(o.timer);
     overTurns.clear();
-    for (const s of sends) if (s.at === "refused") { s.at = "again"; s.resend!("app-server が止まりました"); }
+    for (const s of sends) if (s.at === "refused") { s.at = "again"; s.resend!(RESEND_STOPPED_TEXT); }
   };
 
   const fail = async (code: string, text: string) => {
@@ -331,8 +402,7 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
   const onExit = async (e: CodexAppServerExit) => {
     hooks.onCancelAsks?.();
     turnId = null;
-    dropSends();
-    if (stopping || state === "stopped" || state === "failed" || spawnFailed) return;
+    if (stopping || state === "stopped" || state === "failed" || spawnFailed) return dropSends();
     log(`codex-session: process exited unexpectedly code=${e.code} signal=${e.signal}`);
     if (restarts >= maxRestarts || !sessionId) {
       driver = null;
@@ -349,6 +419,7 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
       return;
     }
     setState("ready");
+    settleSends(); // 断られて送り直しを待っていた発言を、後の発言より先に送る
   };
 
   const track = (s: Send, outcome: Promise<CodexSendOutcome>): CodexSendIssued => {
@@ -367,13 +438,19 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
   const steerTurn = async (s: Send): Promise<CodexSendOutcome> => {
     const r = await s.d.turnSteer({ threadId: s.tid, input: s.input, expectedTurnId: s.turn! });
     if (r.ok) return { ok: true };
-    if (driver === s.d && !stopping) hooks.onNotice("warn", "steer_failed", r.error?.message ?? r.kind);
     // turn が終わった直後の追加の発言: app-server が「はっきり断った」（JSON-RPC の error の応答）時だけ、1 回だけ turn/start で送り直す。
     // 時間切れ・切断・書けなかった（届いたか分からない）時は送り直さない（二重に送らない）。断りの文は見ず、code と型だけで決める。
-    if (r.kind !== "error" || r.error?.code !== RPC_INVALID_REQUEST) return { ok: false, message: r.error?.message ?? r.kind };
+    if (r.kind !== "error" || r.error?.code !== RPC_INVALID_REQUEST) {
+      if (driver === s.d && !stopping) hooks.onNotice("warn", "steer_failed", replyReason(r));
+      return { ok: false, message: r.error?.message ?? r.kind };
+    }
     const go = await new Promise<{ sent: Promise<CodexSendOutcome> } | { why: string }>((resolve) => {
       s.resend = (why) => {
+        // 知らせは、送り直すかが決まった所で 1 件だけ出す（止めた時は出さない）
+        if (!stopping) hooks.onNotice("warn", "steer_failed", why ?? replyReason(r));
         if (why !== null) return resolve({ why });
+        s.d = driver!; // 起こし直した後は、新しい process
+        s.tid = sessionId!;
         s.how = "start";
         s.turn = null;
         resolve({ sent: startTurn(s) });
@@ -384,9 +461,13 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
     });
     return "why" in go ? { ok: false, message: go.why } : go.sent;
   };
-  /** turn/start を出している所（この間に busy になるのは、相手が自分で始めた turn ではない） */
+  /** turn/start を出している所か、答えで id が分かっていた turn の始まりの所（この間に busy になるのは、相手が自分で始めた turn ではない） */
   let ownStart = false;
+  let starts = 0;
   const startTurn = (s: Send): Promise<CodexSendOutcome> => {
+    // 待機から出す turn/start: 答えで id が分かったが始まらなかった turn（codex が前の turn に混ぜた・中断で捨てた等）を、この turn と取り違えない
+    if (state === "ready") unstarted = [];
+    s.seq = ++starts;
     ownStart = true;
     setState("busy");
     ownStart = false;
@@ -402,15 +483,23 @@ export function createCodexSession(o: CodexSessionOptions, hooks: CodexSessionHo
         hooks.onTurnStart?.(r.ok);
         if (r.ok) {
           const id = r.result.turn?.id;
-          // 知らせ（turn/started）で分かっていれば、その turn はもう終わっているかもしれないので、今の turn には戻さない
-          if (typeof id === "string" && s.turn === null) {
-            s.turn = id;
-            if (state === "busy") turnId ??= id;
+          if (typeof id === "string") {
+            s.turn = id; // 知らせから当てた id と違えば、答えの方が正しい
+            remember(known, id);
+            remember(answered, id);
+            // 答えより先に終わった turn を、今の turn に戻さない。先に出した turn/start の id が分かるまで、今の turn にしない
+            if (!ended.has(id) && !begun.has(id)) unstarted.push({ seq: s.seq!, id });
+            adopt();
           }
           return { ok: true };
         }
-        hooks.onNotice("error", "turn_start_failed", r.error?.message ?? r.kind);
-        if (state === "busy" && turnId === null) setState("ready");
+        hooks.onNotice("error", "turn_start_failed", replyReason(r));
+        // 先に出した turn/start が失敗した。後の答えで分かった turn が、今の turn になる。
+        // 後の答えが同じ流れで続けて来る（この発言が一覧から外れる前に、後の答えの adopt が走る）時にも塞がない様に、答えを待つ物から外す
+        s.seq = undefined;
+        adopt();
+        // 動いている turn か、答えを待つほかの turn/start が在れば、待機に戻さない
+        if (state === "busy" && turnId === null && !sends.some(awaiting)) setState("ready");
         return { ok: false, message: r.error?.message ?? r.kind };
       });
   };

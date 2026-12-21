@@ -3,6 +3,7 @@ import { routeHookEvents } from "./conversation/hook-routing.js";
 import { createNamedAgentStore } from "./named-agents.js";
 import { createAgentDeleteHandover } from "./agent-delete-handover.js";
 import { createHandoverPort } from "./handover-port.js";
+import { restoreOnStart } from "./startup-restore.js";
 import { migrateAgentsV2, fillDefaultModels, codexExecutableExists } from "./agents-migrate.js";
 import { catalogFor, selectionSourceOf } from "./agent-catalogs.js";
 import { settingsHasToken } from "./agent-home-switch.js";
@@ -493,6 +494,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     },
     core,
     startupPending: (name) => startupInput.pending(name),
+    ready: () => sessions.whenLoaded(),
     onStopping: (name, stopping) => standIn.delivery.setStopping(name, stopping),
     notify: (name, text, o) => standIn.notify(name, text, { transient: true, ...o }),
     dropNotice: (name) => standIn.dropTransient(name),
@@ -555,6 +557,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     // session ごとの servers（無ければ center 共通）。sessions は先に作ってあるので直接引く
     serversOf: (owner) => sessions.serversOf(owner),
     memoryEvents,
+    ready: () => sessions.whenLoaded(),
   });
 
   // 承認の台帳の動きを cap へ知らせる（完了の通知と同じ messenger の message。pull）。知らせ直しは session の起動し直しの最初の入力（起動直後の一斉の知らせは、その時 session の peer が居ないので持たない）
@@ -576,6 +579,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
       process.exit(1);
     }, config.remoteControl.stopGraceMs + HARD_EXIT_MARGIN_MS);
     hard.unref();
+    // 起動の途中で止まる: 記録を読み終えるのを待っている操作を断り、まだ起こしていない session を起こさない
+    sessions.stopRestore(`center が終わる（${reason}）`);
     try {
       // まだ終わっていない保存（会話の id 等）を待ってから止める（上限あり。SIGKILL は対象外）
       await sessions.flushPersists?.(PERSIST_FLUSH_MS);
@@ -709,18 +714,15 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   }
 
   // transport を先に繋いでから、控えの復元と autostart をバックグラウンドで進める
-  void remotes.restore().catch((e: unknown) => log(`remote 記録の復元失敗: ${e instanceof Error ? e.message : String(e)}`));
   claudeUsage.start();
   // 全行の login の確かめ（起動を待たせない。同時 3 行まで）
   agentAuth.checkAll("startup");
   // 一時チャットが開ける状態かを早く知る為に、壁の確かめと参照フォルダの写しを 1 回（log に 1 行）
   void sessions.temp?.selfCheck(join(dirname(resolve(configPath)), REFERENCE_PLUGINS_DIR));
   // 預かりの file は、session の復帰が済んでから戻す（復帰の前は一覧が空で、全部消えてしまう）
-  // session を起こす前に、止まった削除の続きを行う。journal が壊れている・知らない版なら、理由を log に残し、起動は続けて定義の削除だけ断る
-  void agentHandover.resume().then((r) => {
-    if (r.blocked) { handoverBlocked = r.blocked; log(`削除の journal を読めない（定義の削除だけ断る）: ${r.blocked}`); }
-  }).catch((e: unknown) => log(`削除の続きに失敗: ${e instanceof Error ? e.message : String(e)}`))
-    .then(() => sessions.restore()).catch((e: unknown) => log(`session の復帰失敗: ${e instanceof Error ? e.message : String(e)}`)).then(() => standIn.restoreStored())
+  // 記録を読む順（止まった削除の続き・リモートの控え → session）は startup-restore.ts。読み終えるまでに届いた操作は待つ
+  void restoreOnStart({ sessions, handover: agentHandover, remotes, onBlocked: (reason) => { handoverBlocked = reason; }, log })
+    .catch((e: unknown) => log(`session の復帰失敗: ${e instanceof Error ? e.message : String(e)}`)).then(() => standIn.restoreStored())
     .then(async () => {
       // 起きている claude の session に前の center の子の登録が残っていれば、その未読を控えへ引き取る（下で預かりへ移す）
       for (const s of sessions.list())
@@ -736,9 +738,12 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     // 前の段が失敗しても復元を呼ぶ（呼ばないと gate が「復元の前」のまま、後の知らせを渡さない）
     .catch((e: unknown) => log(`身代わりの控えの復元失敗: ${e instanceof Error ? e.message : String(e)}`))
     .then(() => sleepGate.restoreStored());
+  // エージェントの一覧の「使っている session」は、記録を読み終えてから数え直す（読み込み中に開いた画面へ知らせる）
+  void sessions.whenLoaded(Infinity).then(async () => { for (const a of await namedAgents.list()) agentAuth.notify(a.id); }).catch(() => undefined);
   for (const p of config.projects) {
     if (!p.autostart) continue;
-    sessions.start(p.name).catch((e: unknown) => {
+    // 共通の設定（追加指示など）も記録と一緒に読むので、読み終えてから起こす（上限なし）
+    sessions.whenLoaded(Infinity).then(() => sessions.start(p.name)).catch((e: unknown) => {
       log(`autostart 失敗: project=${p.name} ${e instanceof Error ? e.message : String(e)}`);
     });
   }

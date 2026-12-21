@@ -8,7 +8,8 @@ import { afterEach, beforeEach, test } from "node:test";
 import { descriptorOf } from "../src/agents/registry.js";
 import { parseConfig, type Config, type ProjectConfig } from "../src/config.js";
 import type { RcStatus, RemoteControlSupervisor } from "../src/remote-control.js";
-import { AGENT_OPTION_MAX_LENGTH, createSessionManager, type SavedSession } from "../src/sessions.js";
+import { AGENT_OPTION_MAX_LENGTH, type SavedSession } from "../src/sessions.js";
+import { createStartedManager as createSessionManager } from "./helpers/started-manager.js";
 import { createJsonListStore, createJsonObjectStore } from "../src/store.js";
 import type { ProjectSettings } from "../src/project-settings.js";
 
@@ -233,6 +234,7 @@ test("名前の形: 一覧の無い種類（JAI）は 200 文字・変わった�
 
 test("再起動: 起動の値の形が壊れた記録は理由つきで断る・ほかの 2 件は復帰・記録は残り・起こし直しを繰り返さない・選び直すと起きる（D115 の例外）", async () => {
   for (const bad of ["   ", "--dangerously-skip-permissions", "opus\nsonnet", "a\u0000b", "x".repeat(201)]) {
+    await Promise.all(["sessions.json", "agent-sessions.json"].map((f) => rm(join(dir, f), { force: true }))); // 前の組の記録を引かない
     const rows = await seed(async (m) => {
       await m.create({ name: "bad", agentId: "claude", model: "opus", start: false });
       await m.create({ name: "g1", agentId: "claude", model: "haiku", start: false });

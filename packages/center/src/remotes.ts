@@ -5,6 +5,7 @@ import type { CenterEndpoint, SchemaDiscovery } from "@agent-hand/bantou-protoco
 import { describeEndpoint, sameEndpoint } from "./center-endpoint.js";
 import type { Logger } from "./log.js";
 import { NO_BROKER_TEXT, type LaunchInput, type ServerLink } from "./server-link.js";
+import { createLoadGate } from "./load-gate.js";
 import type { JsonListStore } from "./store.js";
 import { capSessionName } from "./session-name.js";
 import { serverAllowed } from "./project-settings.js";
@@ -194,6 +195,8 @@ export interface RemoteReplyInput {
 export interface RemoteManager {
   /** 保存済みの控えを読み込む。remote_id が今の規約（`<parent-id>@<server>`）に合わない旧 1.x の控えは捨てる。 */
   restore(): Promise<void>;
+  /** 控えと session の記録を読み終えるまで待つ（読み終えていれば待たない）。一覧を返す前に呼ぶ（空を「無い」と見せない）。 */
+  whenLoaded(): Promise<void>;
   /** owner（session）の cap の名前を parent-id にして launch を送る。返り値は送った事だけ。 */
   send(input: RemoteSendInput): Promise<RemoteSendResult>;
   /** stop を送り、その cap の控えを消す。server の名前が broker の表に居なくて送れない時は、控えだけ消す（sent: false。worker は止めていない。控えも無ければ投げる）。 */
@@ -259,6 +262,8 @@ export function createRemoteManager(opts: {
   onSummaryChange?: (session: string) => void;
   /** 現在時刻（ms）。テスト用。 */
   now?: () => number;
+  /** session の記録を読み終えるまで待つ（SessionManager.whenLoaded。読み終える前は、選択・使う server の範囲が引けない）。 */
+  ready?: () => Promise<void>;
   /** 集計の見直しの間隔（ms）。0 = 周期なし。既定 SUMMARY_CHECK_MS。 */
   summaryCheckMs?: number;
 }): RemoteManager {
@@ -268,8 +273,21 @@ export function createRemoteManager(opts: {
   const waiters = new Set<() => void>();
   let timer: ReturnType<typeof setInterval> | undefined;
 
+  /** 控えの file を読み終えるまでの門。読み終える前に届いた依頼で、空の一覧から file を書かない。 */
+  const gate = createLoadGate("リモートの控え");
+  /** 控えの file を読めなかった理由。在る間は、上書きしない。 */
+  let unreadable: string | undefined;
+  const loaded = async (): Promise<void> => {
+    if (gate.loading) await gate.wait();
+    await opts.ready?.();
+  };
+
   const persist = (): Promise<void> => {
     emitSummaryChanges();
+    if (unreadable !== undefined) {
+      log(`remotes を保存しない（起動の時に読めなかった。file を直して center を起動し直す）: ${unreadable}`);
+      return Promise.resolve();
+    }
     return store.save(records).catch((e: unknown) => log(`remotes 保存失敗: ${e instanceof Error ? e.message : String(e)}`));
   };
 
@@ -447,10 +465,19 @@ export function createRemoteManager(opts: {
   };
 
   const manager: RemoteManager = {
+    whenLoaded: loaded,
+
     async restore() {
-      records.length = 0;
       let dropped = 0;
-      for (const r of await store.load()) {
+      let rows: RemoteRecord[] = [];
+      try {
+        rows = await (store.loadStrict ? store.loadStrict() : store.load());
+      } catch (e) {
+        unreadable = e instanceof Error ? e.message : String(e);
+        log(`remote の控えを読めない（この file には保存しない）: ${unreadable}`);
+      }
+      records.length = 0;
+      for (const r of rows) {
         const ok =
           typeof r?.remote_id === "string" &&
           typeof r.session === "string" &&
@@ -473,6 +500,7 @@ export function createRemoteManager(opts: {
           createdAt: typeof r.createdAt === "string" ? r.createdAt : new Date(nowMs()).toISOString(),
         });
       }
+      gate.open();
       log(`remote の控えを読込: ${records.length} 件${dropped > 0 ? `（旧 1.x の形式の ${dropped} 件は捨てた）` : ""}`);
       if (dropped > 0) await persist();
       const every = opts.summaryCheckMs ?? SUMMARY_CHECK_MS;
@@ -490,6 +518,9 @@ export function createRemoteManager(opts: {
     async send(input) {
       checkOwner(input.owner);
       checkServer(input.server);
+      if (gate.loading || opts.ready) await loaded();
+      // 控えを残せない起動は送らない（center の起動し直しの後に、止める・結果を待つ相手が分からなくなる）
+      if (unreadable !== undefined) throw new Error(`リモートの控えを読めていないので送らない（file を直して center を起動し直す）: ${unreadable}`);
       if (input.prompt.length === 0 || input.prompt.includes("\0")) throw new Error("prompt が不正（空・NUL 文字は不可）");
       const model = input.model;
       if (model !== undefined && !MODEL_PATTERN.test(model)) throw new Error("model が不正: 英数字と . _ [ ] - のみ（先頭は - 不可）");
@@ -613,6 +644,7 @@ export function createRemoteManager(opts: {
     async stop({ owner, server: given }) {
       checkOwner(owner);
       checkServer(given);
+      if (gate.loading || opts.ready) await loaded();
       const server = await serverOfRecord(given, owner);
       const rec = find(owner, server);
       const parentId = capSessionName(owner);
@@ -650,6 +682,7 @@ export function createRemoteManager(opts: {
       checkServer(given);
       if (session_id.length === 0 || session_id.includes("\0")) throw new Error("session_id が不正（空・NUL 文字は不可）");
       if (content !== undefined && content.includes("\0")) throw new Error("content が不正（NUL 文字は不可）");
+      if (gate.loading || opts.ready) await loaded();
       if (owner !== undefined) checkScope(owner, given);
       // owner の無い desktop の口は控えを引かないので、渡された server のまま送る
       const server = owner === undefined ? given : await serverOfRecord(given, owner);
@@ -675,6 +708,7 @@ export function createRemoteManager(opts: {
     },
 
     async renameSession(oldName, newName) {
+      if (gate.loading) await gate.wait();
       let n = 0;
       for (const r of records) {
         if (r.session !== oldName) continue;
@@ -704,6 +738,7 @@ export function createRemoteManager(opts: {
 
     async wait({ remote_id, server: given, owner, timeoutSec }) {
       const sec = Math.min(Math.max(timeoutSec ?? WAIT_DEFAULT_SEC, 1), WAIT_MAX_SEC);
+      if (gate.loading || opts.ready) await loaded();
       const server = given === undefined ? undefined : await serverOfRecord(given, owner);
       let targets = records.filter((r) => (owner === undefined || r.session === owner) && (remote_id === undefined || r.remote_id === remote_id) && (server === undefined || r.server === server));
       if (remote_id === undefined && server === undefined && owner === undefined) throw new Error("remote_id を省略するには owner（session）が必要");
@@ -740,6 +775,7 @@ export function createRemoteManager(opts: {
     },
 
     close() {
+      gate.stop("center が終わる");
       if (timer !== undefined) clearInterval(timer);
       timer = undefined;
     },

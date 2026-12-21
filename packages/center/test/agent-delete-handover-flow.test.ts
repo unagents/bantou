@@ -9,7 +9,8 @@ import { afterEach, beforeEach, test } from "node:test";
 import { createHandoverPort } from "../src/handover-port.js";
 import { createAgentDeleteHandover, JOURNAL_FILE } from "../src/agent-delete-handover.js";
 import { parseConfig, type ProjectConfig } from "../src/config.js";
-import { createSessionManager, type SavedSession } from "../src/sessions.js";
+import { type SavedSession } from "../src/sessions.js";
+import { createStartedManager as createSessionManager } from "./helpers/started-manager.js";
 import { createJsonListStore } from "../src/store.js";
 import type { RcStatus, RemoteControlSupervisor } from "../src/remote-control.js";
 

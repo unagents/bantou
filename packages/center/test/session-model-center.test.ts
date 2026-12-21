@@ -8,7 +8,8 @@ import { afterEach, beforeEach, test } from "node:test";
 import { descriptorOf } from "../src/agents/registry.js";
 import { parseConfig, type Config, type ProjectConfig } from "../src/config.js";
 import type { RcStatus, RemoteControlSupervisor } from "../src/remote-control.js";
-import { AGENT_OPTION_MAX_LENGTH, createSessionManager, type SavedSession } from "../src/sessions.js";
+import { AGENT_OPTION_MAX_LENGTH, type SavedSession } from "../src/sessions.js";
+import { createStartedManager as createSessionManager } from "./helpers/started-manager.js";
 import { createJsonListStore, createJsonObjectStore } from "../src/store.js";
 import type { ProjectSettings } from "../src/project-settings.js";
 
@@ -111,6 +112,7 @@ export const MODEL_CASES: { kind: string; id: string; outcome: "ok" | "unknown_m
 
 test("表: 作る時の明示のモデルは、一覧の結果どおりに通す・断る（断った時は何も作らない）", async () => {
   for (const c of MODEL_CASES) {
+    await Promise.all(["sessions.json", "agent-sessions.json"].map((f) => rm(join(dir, f), { force: true }))); // 前の組の記録を引かない（最初の操作で restore が読む）
     const { mgr } = setupM();
     const p = mgr.create({ name: "t", agentId: c.kind, model: c.id, start: false });
     if (c.outcome === "ok") {
@@ -201,13 +203,21 @@ test("旧い記録（モデルの記録なし）は、次の起動で解決し�
   void agentConfig; void mgr;
 });
 
-test("定義の既定が一覧に無いと分かった時だけ、起動を理由つきで断る（記録は残す）", async () => {
+test("定義の既定が一覧に無いと分かった時だけ、起動を理由つきで断る（作る時は何も作らずに断る。D136。前から在る記録は残す）", async () => {
   const { mgr } = setupM();
   defs["a-c2"]!.defaultModelId = "gone-model";
+  // 作る時: 起動の値が決まらない物は start: false でも作らない（明示の一覧に無い物と同じ unknown_model）
+  await assert.rejects(mgr.create({ name: "g", agentId: "a-c2", start: false }), (e: Error & { code?: string }) => e.code === "unknown_model" && /一覧に無い/.test(e.message));
+  assert.equal(mgr.list().some((s) => s.name === "g"), false);
+  // 前から在る記録: 既定に戻した後で既定が一覧に無いと分かれば、記録は残して起動を断る
+  defs["a-c2"]!.defaultModelId = "haiku";
   await mgr.create({ name: "g", agentId: "a-c2", start: false });
+  defs["a-c2"]!.defaultModelId = "gone-model";
+  await mgr.setModel("g", null);
   assert.equal(find(mgr, "g").modelId, "gone-model");
   assert.equal(find(mgr, "g").modelListed, false);
   await assert.rejects(mgr.start("g"), /一覧に無い/);
+  assert.equal(find(mgr, "g").modelId, "gone-model", "記録は残す");
 });
 
 test("JAI（一覧が無い）: 値のまま通し、起動も断らない", async () => {

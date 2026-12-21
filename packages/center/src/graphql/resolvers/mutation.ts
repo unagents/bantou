@@ -156,7 +156,8 @@ export const mutationResolvers: Record<string, Resolver> = {
   startAgentLogin: async (_p, args, { services }) => {
     const m = services.agentLogin;
     if (!m) throw opFailed(new Error("名前つきの agent の login を扱えない center"));
-    try { const r = await m.startAgentLogin(String(args.agentId)); services.agentAuth?.notify(String(args.agentId)); return r; } catch (e) { throw opFailed(e); }
+    // 使っている session・信頼した dir の引き継ぎは session の記録から引く
+    try { await services.sessions?.whenLoaded?.(); const r = await m.startAgentLogin(String(args.agentId)); services.agentAuth?.notify(String(args.agentId)); return r; } catch (e) { throw opFailed(e); }
   },
   submitAgentLoginCode: async (_p, args, { services }) => {
     const m = services.agentLogin;
@@ -188,6 +189,7 @@ export const mutationResolvers: Record<string, Resolver> = {
     const store = services.namedAgents;
     if (!m || !store) return { ok: false, reason: "貼り付けを扱えない center", agent: null };
     const id = String(args.agentId);
+    try { await services.sessions?.whenLoaded?.(); } catch (e) { return { ok: false, reason: (e as Error).message, agent: null }; }
     const r = await m.submit(id, typeof args.credential === "string" ? args.credential : "");
     let agent = null;
     if (r.agent) agent = namedAgentView({ ...r.agent, isDefault: false }, services.namedAgentSessions?.(r.agent.id) ?? [], await store.versionOf(r.agent).catch(() => ({ version: null, versionReason: null })), services.agentAuth?.statusOf(r.agent.id), r.agent.method ? r.agent.method.toUpperCase() : null);

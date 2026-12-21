@@ -8,7 +8,8 @@ import { after, test } from "node:test";
 import { parseConfig } from "../src/config.js";
 import type { ProjectSettings } from "../src/project-settings.js";
 import { createRemoteControlSupervisor } from "../src/remote-control.js";
-import { createSessionManager, type SavedSession, type SessionManager } from "../src/sessions.js";
+import { type SavedSession, type SessionManager } from "../src/sessions.js";
+import { createStartedManager as createSessionManager } from "./helpers/started-manager.js";
 import { createJsonListStore, createJsonObjectStore } from "../src/store.js";
 import { createCore } from "../src/core.js";
 import { createSessionTokens } from "../src/session-auth.js";
@@ -248,17 +249,17 @@ test("claude 8: 一覧に無い旧い値の記録（公開版）は、表示は�
   let mgr = w.build();
   await mgr.create({ name: "a" });
   await settle(w, mgr, "a", 1);
+  const n0 = w.launches().length; // 作り直しの前の起動の数（restore は起動の完了を待たない = 新しい起動の記録は少し後に出る）
   mgr = await w.rebuildWith((rows) => { for (const r of rows) { delete r.modelId; delete r.modelOverride; r.agentConfig = { model: "claude-legacy-x" }; } });
-  const n = w.launches().length;
-  await lastLaunch(w, n);
-  assert.equal(modelArg(w.launches()[n - 1]), "claude-legacy-x");
+  await lastLaunch(w, n0 + 1);
+  assert.equal(modelArg(w.launches()[n0]), "claude-legacy-x");
   const v = view(mgr, "a");
   // 一覧に無い値: 表示は modelListed=false・modelId は無し・ラベルも無し（値そのものは画面に出ない）
   assert.deepEqual(v, { modelId: null, modelLabel: null, modelListed: false, modelSource: "OVERRIDE" });
   // もう 1 回作り直しても同じ
   mgr = await w.rebuild();
-  await lastLaunch(w, n + 1);
-  assert.equal(modelArg(w.launches()[n]), "claude-legacy-x");
+  await lastLaunch(w, n0 + 2);
+  assert.equal(modelArg(w.launches()[n0 + 1]), "claude-legacy-x");
   assert.deepEqual(view(mgr, "a"), v);
 });
 

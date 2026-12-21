@@ -21,6 +21,11 @@ const badInput = (message: string): GraphQLError => new GraphQLError(message, { 
 
 const conv = (ctx: GraphqlContext, session: string) => ctx.services.sessions.conversationOf?.(session);
 
+/** center の起動の途中なら、session の記録を読み終えるまで待つ（「会話の session でない・空の会話」と答えない）。上限を過ぎたら理由つきの error。 */
+const loaded = async (ctx: GraphqlContext): Promise<void> => {
+  try { await ctx.services.sessions.whenLoaded?.(); } catch (e) { throw new GraphQLError((e as Error).message, { extensions: { code: "OPERATION_FAILED", reason: "loading" } }); }
+};
+
 /** hub の event を GraphQL の形に（中身は data に JSON のまま） */
 export function toGql(item: HubDelivery): { kind: string; seq: number | null; at: number | null; sessionId: string; data: unknown } {
   if (item.kind === "partial") return { kind: item.kind, seq: null, at: null, sessionId: item.sessionId, data: item };
@@ -76,8 +81,9 @@ export const conversationQueryResolvers: Record<string, Resolver> = {
     const extra = isTempKey(session) ? (tempOf(ctx)?.pendingSendAsks(session) ?? []).map((a) => ({ askId: a.askId, data: { ...a, kind: undefined, reason: null } })) : [];
     return [...c.askBroker.pending().map((a) => ({ askId: a.askId, data: a })), ...extra];
   },
-  conversationPage: (_p, args, ctx) => {
+  conversationPage: async (_p, args, ctx) => {
     const session = sessionArg(args);
+    await loaded(ctx);
     const raw = typeof args.limit === "number" ? args.limit : CONVERSATION_PAGE_DEFAULT_LIMIT;
     const limit = Math.min(CONVERSATION_PAGE_MAX_LIMIT, Math.max(0, Math.floor(raw)));
     const c = conv(ctx, session);
@@ -95,6 +101,7 @@ export const conversationMutationResolvers: Record<string, Resolver> = {
     const session = sessionArg(args);
     const t = tempOf(ctx);
     if (!t) throw new GraphQLError("一時チャットが使えない center", { extensions: { code: "OPERATION_FAILED", reason: "temp_chat_unavailable" } });
+    await loaded(ctx);
     const r = await t.open(session);
     // 画面は reason で「もう一度開く」を出すかを決める（packages/ui/composables/tempChat.ts の openRetryable）
     if (!r.ok) throw new GraphQLError(r.reason, { extensions: { code: "OPERATION_FAILED", reason: r.startFailed ? "temp_chat_start_failed" : "temp_chat_refused" } });
@@ -137,6 +144,7 @@ export const conversationMutationResolvers: Record<string, Resolver> = {
       if (e instanceof AttachmentInputError) throw badInput(`attachmentIds: ${e.message}`);
       throw e;
     }
+    if (c.supervisor.sendOutcome) return { result: await c.supervisor.sendOutcome(args.text, clientOf(ctx), attachments) };
     return { result: (await c.supervisor.send(args.text, clientOf(ctx), attachments)) ? "ok" : "not_running" };
   },
   answerAsk: async (_p, args, ctx) => {
@@ -207,8 +215,9 @@ export const conversationMutationResolvers: Record<string, Resolver> = {
  */
 export const conversationSubscriptionResolvers = {
   conversation: {
-    subscribe: (_p: unknown, args: Record<string, unknown>, ctx: GraphqlContext) => {
+    subscribe: async (_p: unknown, args: Record<string, unknown>, ctx: GraphqlContext) => {
       const session = sessionArg(args);
+      await loaded(ctx);
       const c = conv(ctx, session);
       if (!c) throw notConversation(session);
       const after = typeof args.after === "number" ? args.after : 0;

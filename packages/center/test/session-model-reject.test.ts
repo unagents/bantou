@@ -8,7 +8,8 @@ import { after, test } from "node:test";
 import { parseConfig } from "../src/config.js";
 import type { ProjectSettings } from "../src/project-settings.js";
 import { createRemoteControlSupervisor } from "../src/remote-control.js";
-import { createSessionManager, type SavedSession, type SessionManager } from "../src/sessions.js";
+import { type SavedSession, type SessionManager } from "../src/sessions.js";
+import { createStartedManager as createSessionManager } from "./helpers/started-manager.js";
 import { createJsonListStore, createJsonObjectStore } from "../src/store.js";
 import { createCore } from "../src/core.js";
 import { createSessionTokens } from "../src/session-auth.js";
@@ -210,7 +211,7 @@ test("claude 起動後の最初の turn が「モデルが無い」の error の
     await waitUntil("turn_end", () => (te().length >= 1 ? true : null), { state: () => dump(mgr, "a") });
     assert.equal(te().length, 1);
     assert.equal(te()[0]!.result, "error");
-    assert.match(String(te()[0]!.reason), /issue with the selected model \(sonnet\)/);
+    assert.equal(te()[0]!.reason, "model_refused:not_found", "D122: 提供元の文は reason に載せない（種類の token だけ）");
     assert.deepEqual(userMsgs(mgr, "a"), ["hello"]);
     assert.equal(w.launches().length, 1, "起こし直さない");
     delete process.env.FAKE_REJECT_MODEL;
@@ -319,7 +320,8 @@ test("claude 最初の turn が error の result: lastError は決まった文�
     await mgr.create({ name: "a" });
     await settle(w, mgr, "a", 1);
     assert.equal(await mgr.conversationSend?.("a", "hello"), true);
-    await waitUntil("lastError に理由", () => (lastErrorOf(mgr, "a").includes("claude がモデル") ? true : null), { state: () => dump(mgr, "a") });
+    await waitUntil("turn_end の error", () => (eventsOf(mgr, "a").some((e) => e.kind === "turn_end" && e.result === "error") ? true : null), { state: () => dump(mgr, "a") });
+    // D122: result 行の文は種類の token（model_refused:*）になり、center が決まった文にする。提供元の文・秘密は出ない
     const le = lastErrorOf(mgr, "a");
     assert.equal(le, FIXED);
     assert.doesNotMatch(le, /issue with|selected model|may not exist|access/);

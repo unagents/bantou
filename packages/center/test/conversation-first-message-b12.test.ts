@@ -20,7 +20,8 @@ import { createProcessGuard, lockFileIn } from "../src/conversation/process-guar
 import { createInputLock } from "../src/input-lock.js";
 import type { RcStatus, RemoteControlSupervisor } from "../src/remote-control.js";
 import { createRestartChecker, RESTART_CHECK_TEXT } from "../src/restart-check.js";
-import { createSessionManager, type SavedSession } from "../src/sessions.js";
+import { type SavedSession } from "../src/sessions.js";
+import { createStartedManager as createSessionManager } from "./helpers/started-manager.js";
 import { createStartupInput, type StartupOutcome, type StartupRun } from "../src/startup-input.js";
 import { MAX_ARG_BYTES_LINUX } from "../src/startup-prompt.js";
 import { createJsonListStore, createJsonObjectStore } from "../src/store.js";

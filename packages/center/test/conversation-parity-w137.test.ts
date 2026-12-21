@@ -18,7 +18,8 @@ import { buildSessionMcp } from "../src/mcp-session.js";
 import type { ProjectSettings } from "../src/project-settings.js";
 import { createRemoteControlSupervisor } from "../src/remote-control.js";
 import { createSessionTokens } from "../src/session-auth.js";
-import { createSessionManager, type SavedSession, type SessionManager } from "../src/sessions.js";
+import { type SavedSession, type SessionManager } from "../src/sessions.js";
+import { createStartedManager as createSessionManager } from "./helpers/started-manager.js";
 import { createJsonListStore, createJsonObjectStore } from "../src/store.js";
 import { claudeStreamOptsFromArgs } from "../src/agents/claude/launch.js";
 
