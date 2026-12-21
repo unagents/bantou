@@ -59,6 +59,8 @@ const inOwn = (abs: string) => OWN.some((o) => { const r = join(pkgsDir, o); ret
  * （require・import.meta.resolve の文字列でない指定子は、この表でも許さない）
  */
 export const DYNAMIC_IMPORT_ALLOW: Readonly<Record<string, string>> = {
+  "agent-bridge/src/loader/index.ts": "共通ローダーだけが、検証済みパックの入口を file: URL にして起動時に import() する口（先取り・配置は import しない）",
+  "agent-bridge/test/loader/loader.test.ts": "ローダーの test が、fixture の pack（作業 dir の中）を実 file の URL で読む",
   "agent-bridge/src/plugins/jai/sdk.ts": "実行子だけが、置き場の SDK を path から動的に読む唯一の口（static import も bundle への取り込みも無い）",
 };
 

@@ -16,6 +16,7 @@
     "./runtime/testing": "./src/runtime/testing/index.ts",
     "./contract": "./src/contract/index.ts",
     "./distribution": "./src/distribution/index.ts",
+    "./loader": "./src/loader/index.ts",
     "./plugins": "./src/plugins/index.ts",
     "./plugins/builtin": "./src/plugins/builtin.ts",
     "./plugins/catalogs": "./src/plugins/catalogs.ts",
