@@ -110,8 +110,10 @@ export function decideCatalogResponse(copy: CatalogCopy | undefined, from: strin
 export interface CatalogStore {
   /** 今のコピー（無ければ undefined）。 */
   get(): CatalogCopy | undefined;
-  /** file が読めない・壊れていた（この間は何も書かない。file はそのまま残す）。 */
+  /** 読めない一時の失敗（権限・I/O）の間 true。この間は何も書かない（file はそのまま）。reload() で読み直す。 */
   readonly unreadable: boolean;
+  /** 読み直す。読めない一時の失敗が続くなら unreadable のまま。中身が壊れていたら 1 回だけ退避して「コピー無し」にする。 */
+  reload(): Promise<void>;
   /** 応答を適用して、applied なら保存する。保存に失敗したら invalid（コピーは変えない）。直列に処理する。 */
   apply(from: string, res: CatalogResponse, ctx: CatalogApplyContext): Promise<CatalogDecision>;
 }
@@ -125,21 +127,63 @@ const isCopy = (v: unknown): v is CatalogCopy => {
   );
 };
 
-/** file を読んでコピーを作る。無ければ空（未同期）。壊れている時は空で上書きしない（unreadable にして、書かない）。 */
+/** 壊れた file の退避名。上書きで前の退避を消さないよう、時刻と乱数で一意にする。 */
+export const corruptName = (): string => `${CATALOG_FILE}.corrupt-${Date.now()}-${randomBytes(3).toString("hex")}`;
+
+type ReadResult = { kind: "ok"; copy: CatalogCopy } | { kind: "none" } | { kind: "corrupt"; reason: string } | { kind: "unreadable"; reason: string };
+
+async function readCopy(path: string): Promise<ReadResult> {
+  let text: string;
+  try {
+    text = await readFile(path, "utf8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return { kind: "none" };
+    return { kind: "unreadable", reason: e instanceof Error ? e.message : String(e) };
+  }
+  try {
+    const d: unknown = JSON.parse(text);
+    return isCopy(d) ? { kind: "ok", copy: d } : { kind: "corrupt", reason: "殻が違う" };
+  } catch (e) {
+    return { kind: "corrupt", reason: `JSON として読めない: ${e instanceof Error ? e.message : String(e)}` };
+  }
+}
+
+/**
+ * file を読んでコピーを作る。無ければ空（未同期）。
+ * 読めない一時の失敗（権限・I/O）: 上書きしない。unreadable にして、reload() で後で読み直す。
+ * 中身が壊れている（JSON として読めない・殻が違う）: 元の file を 1 回だけ退避（rename。一意の名前）して「コピー無し」にする。Center から完全版を取り直す。
+ */
 export async function loadCatalogStore(workspace: string, log: (msg: string) => void = () => {}): Promise<CatalogStore> {
   const path = join(workspace, CATALOG_FILE);
   let copy: CatalogCopy | undefined;
   let unreadable = false;
-  try {
-    const d: unknown = JSON.parse(await readFile(path, "utf8"));
-    if (isCopy(d)) copy = d;
-    else throw new Error("形が不正");
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== "ENOENT") {
+
+  const reload = async (): Promise<void> => {
+    const r = await readCopy(path);
+    if (r.kind === "ok") {
+      copy = r.copy;
+      unreadable = false;
+    } else if (r.kind === "none") {
+      copy = undefined;
+      unreadable = false;
+    } else if (r.kind === "unreadable") {
       unreadable = true;
-      log(`カタログの永続コピーを読めない（上書きしない。file はそのまま）: ${path} ${e instanceof Error ? e.message : String(e)}`);
+      log(`カタログの永続コピーを読めない（上書きしない。後で読み直す）: ${path} ${r.reason}`);
+    } else {
+      const dest = join(workspace, corruptName());
+      try {
+        await rename(path, dest);
+        log(`カタログの永続コピーが壊れていた（${r.reason}）。退避して、コピー無しとして Center から取り直す: ${dest}`);
+        copy = undefined;
+        unreadable = false;
+      } catch (e) {
+        // 退避できない間は消えない（上書きもしない）。後で読み直す
+        unreadable = true;
+        log(`壊れたカタログを退避できない（上書きしない。後で読み直す）: ${path} ${e instanceof Error ? e.message : String(e)}`);
+      }
     }
-  }
+  };
+  await reload();
 
   let chain: Promise<unknown> = Promise.resolve();
   return {
@@ -147,8 +191,14 @@ export async function loadCatalogStore(workspace: string, log: (msg: string) => 
     get unreadable() {
       return unreadable;
     },
+    reload() {
+      const p = chain.then(reload, reload);
+      chain = p.catch(() => {});
+      return p;
+    },
     apply(from, res, ctx) {
       const run = async (): Promise<CatalogDecision> => {
+        if (unreadable) await reload();
         if (unreadable) return { kind: "invalid", reason: "永続コピーが読めない（上書きしない）" };
         const d = decideCatalogResponse(copy, from, res, ctx);
         if (d.kind !== "applied") return d;

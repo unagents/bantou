@@ -20,6 +20,8 @@ import {
 } from "@agent-hand/bantou-protocol";
 import { createAgentHost, type AgentHost } from "./agents";
 import { createCenterAsker, describeCenter, loadCenterBook } from "./centers";
+import { createCatalogSync, type CatalogSync, type PrepareStates } from "./catalog-sync";
+import { loadCatalogStore } from "./catalog-store";
 import { availableCpus, DEFAULT_MAX_PARALLEL, isValidMaxParallel, loadConfig, MAX_PARALLEL_LIMIT, writeConfigMaxParallel } from "./config";
 import { log, redactUrl } from "./log";
 import { setBashWorkspace } from "./bash";
@@ -97,6 +99,8 @@ export interface DispatchDeps {
     set(name: string, center: CenterEndpoint): void;
     forget(name: string): void;
   };
+  /** カタログ同期（2.6.0）。省略時は catalog-sync・catalog-response を無視する。center-info を受けたら照会する（Center の起動・再接続）。 */
+  catalog?: Pick<CatalogSync, "onNotice" | "onResponse" | "queryCenter">;
   /**
    * 同時実行数（session.maxParallel）の見方と変え方。set は config.json を書き換えて queue に効かせ、新しい状態を返す（範囲の確かめは dispatcher がする）。
    * 省略時は server-info に maxParallel を入れず、max-parallel には ok: false で答える。
@@ -216,8 +220,26 @@ export function createDispatcher(d: DispatchDeps): Dispatcher {
       }
       case "center-info": {
         // center の居場所の知らせ（center の起動時・address の変化・聞き直しの答え）。動いている worker の tracker は次の繋ぎ直しから新しい候補を使う。答えない
-        if (centerName !== undefined) d.centers?.set(centerName, msg.center);
-        else d.log(`center-info を覚えない（送り主の名前が無い）: from=${from}`);
+        if (centerName !== undefined) {
+          d.centers?.set(centerName, msg.center);
+          void d.catalog?.queryCenter(centerName, "center-info（Center の再接続）").catch((e: unknown) => d.log(`カタログの照会でエラー: ${e instanceof Error ? e.message : String(e)}`));
+        } else d.log(`center-info を覚えない（送り主の名前が無い）: from=${from}`);
+        return;
+      }
+      case "catalog-sync": {
+        if (centerName === undefined || d.catalog === undefined) {
+          d.log(`catalog-sync を受けない: from=${from}`);
+          return;
+        }
+        await d.catalog.onNotice(centerName, msg);
+        return;
+      }
+      case "catalog-response": {
+        if (centerName === undefined || d.catalog === undefined) {
+          d.log(`catalog-response を受けない: from=${from}`);
+          return;
+        }
+        await d.catalog.onResponse(centerName, msg);
         return;
       }
       case "server-info": {
@@ -303,6 +325,8 @@ export interface DaemonDeps {
   loadavg1?: () => number;
   /** plugin の registry・許可（テストで差し替える）。 */
   agents?: AgentHost;
+  /** プラグインの準備状態の取り方（#82。省略時は「準備の仕組みが無い」）。 */
+  prepareStates?: PrepareStates;
   /** agent-messenger の client の作り方（テストで差し替える）。 */
   createClient?: typeof createMessengerClient;
   /** 自己更新の入れ替えのための終了を頼む（plugin の shutdown）。未指定なら自己更新は動かさない。 */
@@ -406,6 +430,19 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
     log,
   });
 
+  // カタログの永続コピーと同期（登録済みの Center へ照会する）
+  const catalogStore = await loadCatalogStore(config.workspace, log);
+  const catalogSync = createCatalogSync({
+    store: catalogStore,
+    centers,
+    send: async (to, text) => {
+      if (closing) throw new Error("停止中");
+      await client.send(to, text, "pull", REPLY_META);
+    },
+    ...(deps.prepareStates !== undefined ? { prepareStates: deps.prepareStates } : {}),
+    log,
+  });
+
   // server → cap の送信箱（結果・質問・失敗の知らせは file に書いてから送る）。client は接続の後に使う
   const outbox = await createOutbox({
     workspace: config.workspace,
@@ -457,6 +494,7 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
       return queue.stop(parentId);
     } },
     makeJob,
+    catalog: catalogSync,
     capabilities: () => agents.workerCapabilities(),
     maxParallel: { state: maxParallelState, set: setMaxParallel },
     centers: {
@@ -626,6 +664,9 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
 
   // 起動時の聞き直し: 止まっている間に center の address が変わっていても、覚えている center から最新の居場所を受け直す（queue の待ちを続ける前に送る）
   for (const n of centers.names()) asker.ask(n, "起動時");
+  // 起動時のカタログの照会（登録済みの Center へ。届かなければバックオフで日次の確認が続ける）
+  for (const n of centers.names()) void catalogSync.queryCenter(n, "起動時").catch((e: unknown) => log(`カタログの照会でエラー: ${e instanceof Error ? e.message : String(e)}`));
+  catalogSync.start();
 
   // 前の実行の記録・待ちを、接続の前に読み終えて file を片付けた物を続ける（知らせは送れてから消す。送れなかった物は file に残して送り直す）
   await notices.sendAll();
@@ -712,6 +753,7 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
       await waitSettling();
       if (reason !== undefined) running.setStopReason(reason);
       await running.flush();
+      catalogSync.stop();
       await centers.flush();
       await states.flush();
       await client.close();

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PROTOCOL_NAME, type CatalogResponse } from "@agent-hand/bantou-protocol";
@@ -113,16 +113,45 @@ test("catalog: 検証に落ちたら最後のコピーを保つ（file も変え
   });
 });
 
-test("catalog: 壊れた file は空で上書きしない", async () => {
+test("catalog: 壊れた file は 1 回だけ退避して、コピー無しとして扱う（退避は上書きで消えない）", async () => {
   await withWs(async (ws) => {
     await writeFile(join(ws, CATALOG_FILE), "{ broken");
     const logs: string[] = [];
     const s = await loadCatalogStore(ws, (m) => logs.push(m));
-    assert.equal(s.unreadable, true);
+    assert.equal(s.unreadable, false);
     assert.equal(s.get(), undefined);
     assert.equal(logs.length, 1);
-    assert.equal((await s.apply(C, snap(1), ctx())).kind, "invalid");
-    assert.equal(await readFile(join(ws, CATALOG_FILE), "utf8"), "{ broken");
+    const kept = (await readdir(ws)).filter((n) => n.startsWith(`${CATALOG_FILE}.corrupt-`));
+    assert.equal(kept.length, 1);
+    assert.equal(await readFile(join(ws, kept[0]!), "utf8"), "{ broken");
+    assert.equal((await s.apply(C, snap(1), ctx())).kind, "applied");
+    // 殻が違う file も退避する。前の退避は残る
+    await writeFile(join(ws, CATALOG_FILE), JSON.stringify({ catalogId: 1 }));
+    const s2 = await loadCatalogStore(ws);
+    assert.equal(s2.get(), undefined);
+    assert.equal((await readdir(ws)).filter((n) => n.startsWith(`${CATALOG_FILE}.corrupt-`)).length, 2);
+    assert.equal(await readFile(join(ws, kept[0]!), "utf8"), "{ broken");
+  });
+});
+
+test("catalog: 読めない一時の失敗（権限）は上書きも退避もせず、後で読み直す", async (t) => {
+  if (process.getuid?.() === 0) return t.skip("root は権限で読めなくならない");
+  await withWs(async (ws) => {
+    const s0 = await loadCatalogStore(ws);
+    await s0.apply(C, snap(4), ctx());
+    await chmod(join(ws, CATALOG_FILE), 0o000);
+    try {
+      const s = await loadCatalogStore(ws);
+      assert.equal(s.unreadable, true);
+      assert.equal((await s.apply(C, snap(5), ctx())).kind, "invalid");
+      assert.deepEqual((await readdir(ws)).filter((n) => n.includes("corrupt")), []);
+      await chmod(join(ws, CATALOG_FILE), 0o600);
+      await s.reload();
+      assert.equal(s.unreadable, false);
+      assert.equal(s.get()?.revision, 4);
+    } finally {
+      await chmod(join(ws, CATALOG_FILE), 0o600);
+    }
   });
 });
 
