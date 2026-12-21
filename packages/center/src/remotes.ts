@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
-import { isValidModelId, isValidPluginId, MODEL_PATTERN } from "@agent-hand/bantou-protocol";
+import { isValidModelId, isValidPluginId, MODEL_PATTERN, supportsLaunchSchema } from "@agent-hand/bantou-protocol";
+import { buildSelectionV2, type LaunchCatalogView } from "./launch-v2.js";
 import type { CenterEndpoint, SchemaDiscovery } from "@agent-hand/bantou-protocol";
 import { describeEndpoint, sameEndpoint } from "./center-endpoint.js";
 import type { Logger } from "./log.js";
@@ -256,6 +257,11 @@ export function createRemoteManager(opts: {
    * 記録を読めない・照らせない・相手が入れ替わった・待つ間に選択か範囲が変わった時は 1 通も送らず RemoteAgentRefusal を投げる。1 つも無い session は今までの launch。
    */
   agentSelections?: (owner: string) => RemoteAgentRecord;
+  /**
+   * 2.6.0: Center のカタログの読み口。在り、かつ server が launchSchemaVersions に 2 を持つ時は、選択を version 2（採用版・revision・依頼 ID 付き）で送る。
+   * 省略時、または 2 を持たない旧 server へは、今までの version 1 の道（version 2 は送らない）。
+   */
+  launchCatalog?: LaunchCatalogView;
   /** session が使ってよい server の指定（server の名前）。undefined = 全部。呼ぶたびに引くので、設定の更新はすぐ効く。 */
   serversOf?: (owner: string) => string[] | undefined;
   /** 外部記憶への書き込み（launch の送信・reply の送信）。省略時は何もしない。 */
@@ -549,8 +555,10 @@ export function createRemoteManager(opts: {
       // launch を作る道は、全部ここで選択を引く。選択（読めない記録も）を 1 つも持たない session は、server を渡されたまま使う（今までと同じ）。
       // 1 つでも持つ session は、選択の在る名前で指された時の他は、先に登録の名前に直す（登録の id のまま引くと、選択を見落として黙って Claude が起動する）
       let server = input.server;
-      let checked: { peerId: string; agentSelection: ReturnType<typeof toAgentSelection> } | undefined;
+      let checked: { peerId: string; agentSelection: ReturnType<typeof toAgentSelection>; requestId?: string } | undefined;
       let tries = 0;
+      // 依頼 ID: 記録（taskId）と launch の requestId の両方に使う。照らし直しの再送でも同じ値
+      const launchId = newLaunchId();
       // 照らしている間・送る直前に選択が替わっていたら、新しい選択で始めから照らし直す（決まった回数まで。替わり続ける時は settings-changed で断る）
       for (;;) {
       server = input.server;
@@ -584,14 +592,22 @@ export function createRemoteManager(opts: {
         if (model !== undefined) throw new RemoteAgentRefusal("model-conflict", `server「${server}」にはこの session のエージェントの選択（${picked.pluginId} / ${picked.modelId}）が在るので、model の引数は付けられない（どちらも無視しない）。model を外すか、選択を消す`);
         const answer = await link.freshServerInfo(server);
         assertUnchanged();
-        const r = judgeSelection(answer, server, picked);
-        if (r.state !== "usable" || !answer.ok) throw stopped(r.state === "usable" ? "unreachable" : r.state, r.message ?? "");
+        // 対応する server（launchSchemaVersions に 2）にだけ version 2。ローカルの配置は見ない（server が取得して照合する）。モデルの照合はカタログ側
+        const v2 = opts.launchCatalog !== undefined && answer.ok && supportsLaunchSchema(answer.info.workerCapabilities, 2);
+        let sel2: ReturnType<typeof buildSelectionV2> | undefined;
+        if (v2) {
+          sel2 = buildSelectionV2(opts.launchCatalog!, picked);
+          if (!sel2.ok) throw stopped(sel2.reason === "unknown-model" ? "unknown-model" : "unknown-plugin", `server「${server}」: ${sel2.message}`);
+        } else {
+          const r = judgeSelection(answer, server, picked);
+          if (r.state !== "usable" || !answer.ok) throw stopped(r.state === "usable" ? "unreachable" : r.state, r.message ?? "");
+        }
         // 照らした後に、同じ名前が別の登録（起こし直した server・別の server）へ替わっていれば送らない
         const now = await link.peerOf(server);
         assertUnchanged();
         if (!now.ok) throw stopped("unreachable", `server「${server}」を照らした後、送る前に相手を確かめられない: ${now.why}。送らない`);
         if (now.peerId !== answer.peerId) throw stopped("unreachable", replacedText(server));
-        checked = { peerId: answer.peerId, agentSelection: toAgentSelection(picked) };
+        checked = { peerId: answer.peerId, agentSelection: sel2?.ok ? sel2.selection : toAgentSelection(picked), ...(sel2?.ok ? { requestId: launchId } : {}) };
         // ここから link.launch が送るまで、待ち（await）を挟まない
       }
       const schema = opts.schema?.();
@@ -599,7 +615,7 @@ export function createRemoteManager(opts: {
       const center = opts.center?.();
       // 候補が 2 個以上の時、旧い server（ws 1 個）と schema の URL が使う host を log に残す（publicHost が無ければ候補の先頭。先頭は interface の並び次第）
       if (center !== undefined && center.hosts.length >= 2) log(`launch の ws・schema の host: ${hostOfUrl(ws)}（候補 ${center.hosts.length} 個: ${center.hosts.join(", ")}。旧い server と schema はこの 1 個だけを使う）`);
-      const launch: LaunchInput = { parentId, ...(model !== undefined ? { model } : {}), prompt: input.prompt, ws, ...(center !== undefined ? { center } : {}), ...(schema !== undefined ? { schema } : {}), ...(workerArgs !== undefined ? { workerArgs } : {}), ...(checked !== undefined ? { agentSelection: checked.agentSelection } : {}) };
+      const launch: LaunchInput = { parentId, ...(model !== undefined ? { model } : {}), prompt: input.prompt, ws, ...(center !== undefined ? { center } : {}), ...(schema !== undefined ? { schema } : {}), ...(workerArgs !== undefined ? { workerArgs } : {}), ...(checked !== undefined ? { agentSelection: checked.agentSelection } : {}), ...(checked?.requestId !== undefined ? { requestId: checked.requestId } : {}) };
       const peerId = checked?.peerId ?? named?.peerId;
       if (peerId === undefined) await link.launch(server, launch, undefined, noNewSelection);
       else {
@@ -638,7 +654,7 @@ export function createRemoteManager(opts: {
       }
       await persist();
       wake();
-      opts.memoryEvents?.task(input.owner, { capId: parentId, taskId: newLaunchId(), goal: input.prompt });
+      opts.memoryEvents?.task(input.owner, { capId: parentId, taskId: launchId, goal: input.prompt });
       log(`remote launch: parent-id=${parentId} server=${server} model=${model ?? "(指定なし)"}${agent !== undefined ? ` agent=${agent.pluginId}/${agent.modelId}` : ""}`);
       return { remote_id: remoteIdOf(parentId, server), server, ...(model !== undefined ? { model } : {}), sent: true };
     },

@@ -562,6 +562,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   const remotes = createRemoteManager({
     link,
     agentSelections: (owner) => sessions.remoteAgentRecordOf(owner),
+    ...(pluginCatalog?.store ? { launchCatalog: { snapshot: () => pluginCatalog!.store!.snapshot() } } : {}),
     tracker,
     // launch の ws（http で待ち受けていれば、実際の port を使う）。宛先の host が決まらなければ undefined（remote_send が error）
     wsUrl: () => (httpPort === null || !config.token ? undefined : workerWsUrl({ bind: args.bind, port: httpPort, token: config.token, ...(config.publicHost ? { publicHost: config.publicHost } : {}) })),

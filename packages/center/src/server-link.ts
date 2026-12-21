@@ -95,6 +95,8 @@ export interface LaunchInput {
   workerArgs?: string[];
   /** 2.5.0: 動かすエージェントとモデル。在る時は呼び出し側が model・workerArgs を渡さない。省略すると launch に入れない（今までと同じ）。 */
   agentSelection?: AgentSelection;
+  /** 2.6.0: 依頼 ID（version 2 の選択の時に付ける。記録の taskId と同じ値）。 */
+  requestId?: string;
 }
 
 /**
@@ -739,7 +741,7 @@ export function createServerLink(opts: {
       await attempt();
     },
     launch(server, i, peerId, beforeSend) {
-      const message: LaunchMessage = { protocol: "bantou", callType: "invoke", order: "launch", "parent-id": i.parentId, ...(i.model !== undefined ? { model: i.model } : {}), prompt: i.prompt, ws: i.ws, ...(i.center !== undefined ? { center: i.center } : {}), ...(i.schema !== undefined ? { schema: i.schema } : {}), ...(i.workerArgs !== undefined ? { workerArgs: i.workerArgs } : {}), ...(i.agentSelection !== undefined ? { agentSelection: i.agentSelection } : {}) };
+      const message: LaunchMessage = { protocol: "bantou", callType: "invoke", order: "launch", "parent-id": i.parentId, ...(i.model !== undefined ? { model: i.model } : {}), prompt: i.prompt, ws: i.ws, ...(i.center !== undefined ? { center: i.center } : {}), ...(i.schema !== undefined ? { schema: i.schema } : {}), ...(i.workerArgs !== undefined ? { workerArgs: i.workerArgs } : {}), ...(i.agentSelection !== undefined ? { agentSelection: i.agentSelection } : {}), ...(i.requestId !== undefined ? { requestId: i.requestId } : {}) };
       return peerId === undefined ? sendTo(server, message, beforeSend) : sendToPeer(server, peerId, message);
     },
     stop: (server, parentId) => sendTo(server, { protocol: "bantou", callType: "invoke", order: "stop", "parent-id": parentId }),
