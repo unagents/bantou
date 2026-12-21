@@ -32,8 +32,8 @@ export const JAI_SDK_STAMP = ".jai-sdk.sha256";
 export const JAI_SUPPORTED = ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"] as const;
 export const jaiPlatformSupported = (platform: string = process.platform, arch: string = process.arch): boolean => (JAI_SUPPORTED as readonly string[]).includes(`${platform}-${arch}`);
 
-/** 置き場の親 dir: ${XDG_DATA_HOME:-~/.local/share}/bantou/jai-sdk。 */
-export const jaiDataRoot = (env: NodeJS.ProcessEnv = process.env, home: string = homedir()): string => join(env.XDG_DATA_HOME && env.XDG_DATA_HOME.startsWith("/") ? env.XDG_DATA_HOME : join(home, ".local", "share"), "bantou", "jai-sdk");
+/** 置き場の親 dir: ${JAI_SDK_HOME（絶対 path の時）:-${XDG_DATA_HOME:-~/.local/share}/bantou/jai-sdk}。scripts/jai/sdk.mjs の dataRoot と同じ意味・同じ優先順。 */
+export const jaiDataRoot = (env: NodeJS.ProcessEnv = process.env, home: string = homedir()): string => env.JAI_SDK_HOME && env.JAI_SDK_HOME.startsWith("/") ? env.JAI_SDK_HOME : join(env.XDG_DATA_HOME && env.XDG_DATA_HOME.startsWith("/") ? env.XDG_DATA_HOME : join(home, ".local", "share"), "bantou", "jai-sdk");
 
 /** SDK の dir を渡す env（実行子が動的に読む場所。親が決めて子へ渡す）。SDK は bundle にも binary にも入れない。 */
 export const JAI_SDK_DIR_ENV = "JAI_SDK_DIR";
