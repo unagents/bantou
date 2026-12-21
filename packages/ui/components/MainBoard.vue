@@ -348,7 +348,7 @@ defineExpose({ openCenter, openCenterUpdate });
               :instructions="selectedGroup.instructions"
               :model-mark="selectedGroup.modelMark"
             >
-              <template v-if="selectedGroup.view === 'conversation' && !fromConfig(selectedGroup.name)" #actions>
+              <template v-if="!fromConfig(selectedGroup.name)" #actions>
                 <UButton
                   v-if="!wakeButtonShown(selectedGroup)"
                   size="sm"
@@ -359,7 +359,7 @@ defineExpose({ openCenter, openCenterUpdate });
                   label="止める"
                   :disabled="stopButtonState(selectedGroup, stopping(selectedGroup.name)).disabled"
                   :title="stopButtonState(selectedGroup, stopping(selectedGroup.name)).title"
-                  data-testid="conversation-stop"
+                  data-testid="session-bar-stop"
                   @click="clickStop(selectedGroup, stop, askStop, stopping(selectedGroup.name))"
                 />
                 <UButton
@@ -370,7 +370,7 @@ defineExpose({ openCenter, openCenterUpdate });
                   class="shrink-0 whitespace-nowrap"
                   icon="i-lucide-sun"
                   label="起こす"
-                  data-testid="conversation-wake"
+                  data-testid="session-bar-wake"
                   @click="wakeStopped(selectedGroup.name)"
                 />
               </template>
@@ -441,7 +441,7 @@ defineExpose({ openCenter, openCenterUpdate });
             </div>
             <div v-else class="text-cork-muted flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-sm">
               <p role="status" data-testid="terminal-view-notice">{{ TERMINAL_VIEW_NOTICE }}</p>
-              <!-- 案内だけで止めない: 設定（削除はその中）とスリープの入口を残す -->
+              <!-- 案内だけで止めない: 設定（削除はその中）とスリープの入口を残す（止める・起こすは上の bar） -->
               <div class="flex gap-2">
                 <UButton size="sm" variant="soft" color="neutral" icon="i-lucide-settings" label="設定" :disabled="fromConfig(selectedGroup.name)" data-testid="terminal-view-settings" @click="openSettings(selectedGroup.name)" />
                 <UButton
@@ -455,28 +455,6 @@ defineExpose({ openCenter, openCenterUpdate });
                   :title="sleepButtonState(selectedGroup).title"
                   data-testid="terminal-view-sleep"
                   @click="clickSleep(selectedGroup, sleep, askSleep)"
-                />
-                <UButton
-                  v-if="!fromConfig(selectedGroup.name)"
-                  size="sm"
-                  variant="soft"
-                  color="neutral"
-                  :icon="STOP_ICON"
-                  label="止める"
-                  :disabled="stopButtonState(selectedGroup, stopping(selectedGroup.name)).disabled"
-                  :title="stopButtonState(selectedGroup, stopping(selectedGroup.name)).title"
-                  data-testid="terminal-view-stop"
-                  @click="clickStop(selectedGroup, stop, askStop, stopping(selectedGroup.name))"
-                />
-                <UButton
-                  v-if="!fromConfig(selectedGroup.name) && wakeButtonShown(selectedGroup)"
-                  size="sm"
-                  variant="soft"
-                  color="neutral"
-                  icon="i-lucide-sun"
-                  label="起こす"
-                  data-testid="terminal-view-wake"
-                  @click="wakeStopped(selectedGroup.name)"
                 />
               </div>
             </div>

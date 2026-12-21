@@ -88,6 +88,20 @@ test.describe("session agent (W44)", () => {
     expect(await withMock(page, (m) => m.setAgentRequests)).toEqual([{ name: "s9", agentId: "a2", acknowledgeNewConversation: null }]);
   });
 
+  test("(STOP-UI1d) a terminal-view session whose agent is missing still has 止める in the session bar; stopped, 起こす", async ({ page }) => {
+    await setup(page, { name: "t1", view: "terminal", state: "error", pid: 1, lastError: "x", agentId: "a-gone", agentName: "a-gone" });
+    await pickSession(page, "t1");
+    await expect(page.getByTestId("session-agent-missing")).toBeVisible();
+    const bar = page.getByTestId("session-main").getByTestId("session-bar");
+    await expect(bar.getByTestId("session-bar-stop")).toBeEnabled();
+    await withMock(page, (m) => {
+      Object.assign(m.centerSessions.find((x) => x.name === "t1")!, { agentId: "claude", agentName: "claude", state: "stopped", pid: null });
+      m.centerSessionsChanged("updated", "t1");
+    });
+    await expect(bar.getByTestId("session-bar-wake")).toBeVisible();
+    await expect(bar.getByTestId("session-bar-stop")).toHaveCount(0);
+  });
+
   test("(c) a kind change asks first; acknowledgeNewConversation is true only after the confirmation", async ({ page }) => {
     await setup(page, { name: "s2", state: "stopped", sleeping: true, pid: null });
     const f = await openSettings(page, "s2");
