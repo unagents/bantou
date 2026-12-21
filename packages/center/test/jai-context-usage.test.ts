@@ -22,6 +22,7 @@ import { createEventHub } from "../src/events.js";
 import type { RcStatus, RemoteControlSupervisor } from "../src/remote-control.js";
 import { createSessionManager, type SavedSession } from "../src/sessions.js";
 import { createJsonListStore } from "../src/store.js";
+import { createStartedManager } from "./helpers/started-manager.js";
 import { wireContextUsage } from "../src/usage-wiring.js";
 import { JAI_SDK_PINNED_VERSION } from "../src/agents/jai/sdk.js";
 
@@ -355,7 +356,8 @@ test("配線: JAI の会話の実行子が出した知らせが、SessionManager
   const agentEvents = createAgentEventHub();
   let mgr: ReturnType<typeof createSessionManager>;
   const { contextUsage } = wireContextUsage({ agentEvents, list: () => mgr.list(), publishContext: () => {} });
-  mgr = createSessionManager({
+  // 記録を読み終えるまでの門（#11）: restore を書かない test なので、最初の操作の前に 1 回 restore する manager にする
+  mgr = createStartedManager({
     config: parseConfig({ workspace: join(dir, "ws"), projects: [], conversationView: true }, join(dir, "c.json")),
     supervisor, log: () => {}, waitMs: 0,
     store: createJsonListStore<SavedSession>(join(dir, "sessions.json"), () => {}),
