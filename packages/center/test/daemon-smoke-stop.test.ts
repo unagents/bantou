@@ -1,6 +1,7 @@
 /**
  * 画面の「止める」（GraphQL stopSession）と、止めた後の「起こす」（restartSession）を本物の center の process と偽の claude で通す。
- * 止めても引継ぎ・眠りは起きず、知らせの預かりによる起こし直しも起きない。restartSession で `--continue` の続きで起きる。
+ * 止めても引継ぎ・眠りは起きず、知らせの預かりによる起こし直しも起きない。restartSession で前の会話の続きで起きる
+ * （会話の道の claude は端末の道の `--continue` でなく `--resume <前の会話の id>`。偽の claude の最初の会話の id は s1）。
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -30,7 +31,12 @@ test("止める → 起こし直しは起きない（眠りでない）→ resta
     await gql(c, "mutation($n:String!){restartSession(name:$n)}", { n: name });
     await until("続きで起きて待機", 30_000, async () => idle(await rowOf(c, name)));
     assert.equal(claudeLaunches().length, before + 1);
-    assert.ok(claudeLaunches().at(-1)!.argv.includes("--continue"), "前の会話の続きで起きる");
+    const first = claudeLaunches()[before - 1]!.argv;
+    assert.ok(!first.includes("--resume"), "止める前は新しい会話（偽の claude の会話の id は s1）");
+    const argv = claudeLaunches().at(-1)!.argv;
+    // 会話の道の claude は --continue でなく --resume <id>（daemon-smoke-rename と同じ見方）
+    assert.equal(argv[argv.indexOf("--resume") + 1], "s1", `前の会話の続きで起きる（--resume s1）: ${JSON.stringify(argv)}`);
+    assert.ok(!argv.includes("--continue"), "会話の道に端末の道の --continue は付かない");
     healthy(c, "stop → restart");
   } finally {
     c.child.kill("SIGTERM");
