@@ -112,6 +112,8 @@
       [data-testid="open-settings"],
       [data-testid="open-center"],
       [data-testid="session-remote-open"],
+      [data-testid="session-bar-stop"],
+      [data-testid="session-bar-wake"],
       [data-testid="tab-server"],
       [data-testid="terminal-view-settings"],
       [data-testid="terminal-view-sleep"],
