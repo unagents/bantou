@@ -6,8 +6,8 @@
 #   --no-swap  : 公開（release・cask）と後始末までで終わる。末尾の app の入れ替え（sudo -n と koube を使う）をしない
 #   version   : 例 0.1.30（先頭の v は付けない）。develop の今の版と違うこと
 #   --dry-run : 検査・版上げ・署名ビルド・push 可否の確認まで。push・release・cask・入れ替えはしない
-# 流れ: develop を新規 clone → e2e・cargo test → 版上げ commit → 署名ビルド → latest.json
-#       → server が npm に無い版なら server の test と npm publish
+# 流れ: develop を新規 clone → e2e・cargo test → 版上げ commit → 署名ビルド → 成果物に JAI の SDK が無い事の検査 → latest.json
+#       → server が npm に無い版なら server の test、build と check:no-jai-sdk、npm publish
 #       → develop を push・main を早送り → gh release → cask → cask の commit を push → 後始末 → npm に tarball が出るのを待つ → mac200 の入れ替え
 # 前提（mac200 claude-cli）: gh が GitHub に認証済み、~/.tauri/bantou-updater.key、bun・cargo・jq・/opt/homebrew/bin/brew。
 #   server の publish が要る時は npm にもログイン済み（desktop は packages/server/package.json の版を対の版として埋め込むため、先に公開する）。
@@ -195,6 +195,13 @@ DMG_SHA="$(shasum -a 256 "$OUT/$(basename "$DMG")" | cut -d' ' -f1)"
 git checkout -- bun.lock
 # 追跡外（bun build の .bun-build など）は commit に入らないので見ない
 [[ -z "$(git status --porcelain --untracked-files=no)" ]] || { echo "error: the build left changes in the clone:" >&2; git status --short --untracked-files=no >&2; exit 1; }
+
+# server を公開する時は、publish の前に server の package の中身（prepack と同じ nuxt build の後の bin・.output・protocol）に
+# JAI の SDK の物が入っていない事を見る（docs/ops/release.md の 1.4 節・5 節）。入っていれば止める。dry-run でも同じ検査をする
+if [[ "$PUBLISH_SERVER" == 1 ]]; then
+  step "check the server package for the JAI SDK"
+  (cd packages/server && npm run build && npm run check:no-jai-sdk) || { echo "error: the server package holds the JAI SDK or could not be checked (see above); do not publish" >&2; exit 1; }
+fi
 
 if [[ "$DRY_RUN" == 1 ]]; then
   step "dry-run: check push and tap access"
