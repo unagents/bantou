@@ -260,7 +260,7 @@ function renamed(from: string, to: string) {
               color="neutral"
               icon="i-lucide-settings"
               label="設定"
-              class="min-h-11 min-w-0 flex-1 justify-center gap-1 rounded-none px-1 text-xs max-[359px]:flex-col max-[359px]:!gap-0.5 max-[359px]:!text-[10px] max-[359px]:leading-tight" :class="stacked ? 'flex-col !gap-0.5 !text-[10px] leading-tight' : ''"
+              class="min-h-11 min-w-0 flex-1 justify-center gap-1 rounded-none px-1 text-xs max-[389px]:flex-col max-[389px]:!gap-0.5 max-[389px]:!text-[10px] max-[389px]:leading-tight" :class="stacked ? 'flex-col !gap-0.5 !text-[10px] leading-tight' : ''"
               :disabled="fromConfig(name)"
               data-testid="session-settings-open"
               :data-name="name"
@@ -273,40 +273,40 @@ function renamed(from: string, to: string) {
               icon="i-lucide-moon"
               label="スリープ"
               :aria-label="`${name} をスリープさせる`"
-              class="min-h-11 min-w-0 flex-1 justify-center gap-1 rounded-none px-1 text-xs max-[359px]:flex-col max-[359px]:!gap-0.5 max-[359px]:!text-[10px] max-[359px]:leading-tight" :class="stacked ? 'flex-col !gap-0.5 !text-[10px] leading-tight' : ''"
+              class="min-h-11 min-w-0 flex-1 justify-center gap-1 rounded-none px-1 text-xs max-[389px]:flex-col max-[389px]:!gap-0.5 max-[389px]:!text-[10px] max-[389px]:leading-tight" :class="stacked ? 'flex-col !gap-0.5 !text-[10px] leading-tight' : ''"
               :disabled="sleepState.disabled"
               :title="sleepState.title"
               data-testid="session-sleep"
               :data-name="name"
               @click="clickSleepHere"
             />
-            <UButton
-              v-if="!fromConfig(name)"
-              variant="ghost"
-              color="neutral"
-              :icon="STOP_ICON"
-              label="止める"
-              :aria-label="`${name} を止める`"
-              class="min-h-11 min-w-0 flex-1 justify-center gap-1 rounded-none px-1 text-xs max-[359px]:flex-col max-[359px]:!gap-0.5 max-[359px]:!text-[10px] max-[359px]:leading-tight" :class="stacked ? 'flex-col !gap-0.5 !text-[10px] leading-tight' : ''"
-              :disabled="stopState.disabled"
-              :title="stopState.title"
-              data-testid="session-stop"
-              :data-name="name"
-              @click="clickStopHere"
-            />
+            <!-- one icon-only slot for the power action (止める for a running session, 起こす for a stopped one), so the labelled buttons stay as many as before it -->
             <UButton
               v-if="!fromConfig(name) && group && wakeButtonShown(group)"
               variant="ghost"
               color="neutral"
               icon="i-lucide-sun"
-              label="起こす"
               :aria-label="`${name} を起こす`"
-              class="min-h-11 min-w-0 flex-1 justify-center gap-1 rounded-none px-1 text-xs max-[359px]:flex-col max-[359px]:!gap-0.5 max-[359px]:!text-[10px] max-[359px]:leading-tight" :class="stacked ? 'flex-col !gap-0.5 !text-[10px] leading-tight' : ''"
+              title="起こす"
+              class="min-h-11 w-10 shrink-0 justify-center rounded-none p-0"
               data-testid="session-wake"
               :data-name="name"
               @click="wakeStopped(name)"
             />
-            <SessionRemoteButton :name="name" size="sm" class="min-h-11 min-w-0 flex-1 justify-center gap-1 rounded-none px-1 text-xs max-[359px]:flex-col max-[359px]:!gap-0.5 max-[359px]:!text-[10px] max-[359px]:leading-tight" :class="stacked ? 'flex-col !gap-0.5 !text-[10px] leading-tight' : ''" />
+            <UButton
+              v-else-if="!fromConfig(name)"
+              variant="ghost"
+              color="neutral"
+              :icon="STOP_ICON"
+              :aria-label="`${name} を止める`"
+              :title="stopState.title"
+              class="min-h-11 w-10 shrink-0 justify-center rounded-none p-0"
+              :disabled="stopState.disabled"
+              data-testid="session-stop"
+              :data-name="name"
+              @click="clickStopHere"
+            />
+            <SessionRemoteButton :name="name" size="sm" class="min-h-11 min-w-0 flex-1 justify-center gap-1 rounded-none px-1 text-xs max-[389px]:flex-col max-[389px]:!gap-0.5 max-[389px]:!text-[10px] max-[389px]:leading-tight" :class="stacked ? 'flex-col !gap-0.5 !text-[10px] leading-tight' : ''" />
             <UButton
               v-if="loginNeeded"
               variant="ghost"
