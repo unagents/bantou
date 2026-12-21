@@ -60,6 +60,7 @@ const inOwn = (abs: string) => OWN.some((o) => { const r = join(pkgsDir, o); ret
  */
 export const DYNAMIC_IMPORT_ALLOW: Readonly<Record<string, string>> = {
   "agent-bridge/src/plugins/jai/sdk.ts": "実行子だけが、置き場の SDK を path から動的に読む唯一の口（static import も bundle への取り込みも無い）",
+  "agent-bridge/src/runner/child-host.mjs": "管理下の実行子だけが、検証済みのパック内 entrypoint を path から動的に読む唯一の口（本体の process では読まない）",
 };
 
 /** 境界の違反。解決先が agent-bridge・外の package 以外なら違反。 */

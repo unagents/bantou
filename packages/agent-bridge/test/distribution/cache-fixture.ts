@@ -20,7 +20,7 @@ function header(name: string, size: number): Buffer {
   h.write(sum.toString(8).padStart(6, "0") + "\0 ", 148);
   return h;
 }
-function tgz(entries: { name: string; data: string }[]): Buffer {
+export function tgz(entries: { name: string; data: string }[]): Buffer {
   const parts: Buffer[] = [];
   for (const e of entries) {
     const d = Buffer.from(e.data);
