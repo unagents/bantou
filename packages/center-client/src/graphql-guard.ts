@@ -61,6 +61,11 @@ export const WEB_ALLOWED_MUTATIONS: readonly string[] = [
   // the temporary chat (design temp-chat.md): open / close the sub cap of a session (its conversation key is `<name>#temp`)
   "openTempChat",
   "closeTempChat",
+  // agent plugin management (external-plugin-catalog §2.2): the web does the same as the desktop; the center allows only a desktop-kind key (FORBIDDEN otherwise) and checks the input by the shared contract
+  "addAgentPlugin",
+  "setAgentPluginEnabled",
+  "removeAgentPlugin",
+  "setAgentPluginExecution",
 ];
 const allowed = new Set(WEB_ALLOWED_MUTATIONS);
 

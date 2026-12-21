@@ -3,7 +3,7 @@
 // - 宣言が空なら file を作らない（後で宣言が入った時に初回登録が働くように）。
 // - 取得・配置は注入された prepare に非同期で渡す。起動は待たない。失敗は「未導入」とバックオフの再試行。
 import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { validateCatalogV1, type CatalogPlugin } from "@agent-hand/bantou-agent-bridge/contract";
 import { atomicWriteSync } from "./atomic-file.ts";
 import { openPluginCatalogStore, type CatalogChange, type CatalogEntryShell, type PluginCatalogStore } from "./plugin-catalog-store.ts";
@@ -50,15 +50,25 @@ export function bootstrapPluginCatalog(o: BootstrapOptions): PluginCatalogHandle
   const base = o.backoffBaseMs ?? 5_000;
   const max = o.backoffMaxMs ?? 10 * 60_000;
 
-  if (!existsSync(o.file)) {
-    if (o.declarations.length === 0) return { store: null, statuses: () => [], close() {} };
+  // file が在っても revision 0（空）なら、まだ何も採用していないので初回登録の対象（catalogId は引き継ぐ）。
+  let emptyId: string | null = null;
+  if (existsSync(o.file)) {
+    try {
+      const c = JSON.parse(readFileSync(o.file, "utf8"))?.catalog;
+      if (c?.revision === 0 && typeof c.catalogId === "string" && Array.isArray(c.plugins) && c.plugins.length === 0) emptyId = c.catalogId;
+    } catch { /* 壊れた file は open が断る */ }
+  }
+  if (!existsSync(o.file) || emptyId !== null) {
+    if (o.declarations.length === 0 && emptyId === null) return { store: null, statuses: () => [], close() {} };
+    if (o.declarations.length === 0) { /* 空の file のまま開く */ } else {
     // 初回登録: 検証済みの revision 1 を 1 回の書き込みで置く（途中状態を作らない）。
-    const catalogId = (o.newCatalogId ?? (() => `c-${randomBytes(12).toString("hex")}`))();
+    const catalogId = emptyId ?? (o.newCatalogId ?? (() => `c-${randomBytes(12).toString("hex")}`))();
     const v = validateCatalogV1({ schemaVersion: 1, catalogId, revision: 1, plugins: [...o.declarations] });
     if (!v.ok) throw new Error(`公式の宣言が契約に合わない: ${v.problems.join("; ")}`);
     const changes: CatalogChange[] = v.value.plugins.map((p) => ({ op: "upsert", pluginId: p.pluginId, entry: p as unknown as CatalogEntryShell }));
     atomicWriteSync(o.file, JSON.stringify({ version: 1, catalog: v.value, history: [{ revision: 1, changes }] }, null, 2) + "\n");
     log(`公式のプラグインを初回登録した（${v.value.plugins.map((p) => p.pluginId).join(", ")}）`);
+    }
   }
   const store = openPluginCatalogStore({ file: o.file, newCatalogId: o.newCatalogId });
 

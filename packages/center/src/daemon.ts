@@ -5,8 +5,9 @@ import { createAgentDeleteHandover } from "./agent-delete-handover.js";
 import { createHandoverPort } from "./handover-port.js";
 import { restoreOnStart } from "./startup-restore.js";
 import { migrateAgentsV2, fillDefaultModels, codexExecutableExists } from "./agents-migrate.js";
-import { bootstrapPluginCatalog, type PluginCatalogHandle } from "./plugin-catalog-bootstrap.ts";
-import { OFFICIAL_PLUGIN_DECLARATIONS } from "./official-plugin-declarations.ts";
+import { bootstrapPluginCatalog, type PluginCatalogHandle } from "./plugin-catalog-bootstrap.js";
+import { createPluginCatalogAdmin } from "./plugin-catalog-admin.js";
+import { OFFICIAL_PLUGIN_DECLARATIONS } from "./official-plugin-declarations.js";
 import { catalogFor, selectionSourceOf } from "./agent-catalogs.js";
 import { settingsHasToken } from "./agent-home-switch.js";
 import { createTrustStore } from "./conversation/launch-gate.js";
@@ -688,6 +689,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
       graphql: createGraphqlHandler(
         {
           config, supervisor, link, sessions, resession, remotes, remoteAgents, login, core, events, approvals,
+          ...(pluginCatalog?.store ? { pluginCatalog: createPluginCatalogAdmin({ store: pluginCatalog.store, statuses: () => pluginCatalog!.statuses() }) } : {}),
           namedAgents, namedAgentSessions, agentHandover, agentLogin, agentAuth, agentCredential,
           centerUpdate: createCenterUpdate({ currentVersion: appVersion() ?? UNKNOWN_VERSION, working: () => workingSessionsOf(sessions.list()) }),
           ...(config.workspace ? { workspace: config.workspace } : {}), log,

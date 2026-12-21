@@ -1,0 +1,38 @@
+// Agent plugin management (external-plugin-catalog §2.2 / §3): GraphQL documents and types only. Desktop and Web use the same documents;
+// the screens own how they are shown. Writes need a desktop-kind key at the Center (otherwise FORBIDDEN); reads are open like the settings.
+
+export type AgentPluginState = "ready" | "preparing" | "not-installed" | "failed";
+/** The source as the contract normalizes it: an npm form (npmjs / github-packages / gitea-packages) or a repo Release (github / gitea). No URL, no branch. */
+export type AgentPluginSource =
+  | { type: "npm"; registry: "npmjs" | "github-packages" | "gitea-packages"; host?: string; package: string }
+  | { type: "release"; provider: "github" | "gitea"; host?: string; repo: string; tagPrefix?: "v" | "" };
+export interface AgentPluginExecution {
+  modes: ("interactive" | "worker")[];
+  startupTimeoutMs: number;
+  settingsSchemaVersion: number;
+  settings: Record<string, string | number | boolean>;
+}
+export interface AgentPluginEntry {
+  pluginId: string;
+  enabled: boolean;
+  source: AgentPluginSource;
+  /** null while the plugin is being prepared (not adopted yet). */
+  pluginVersion: string | null;
+  contractVersion: string | null;
+  execution: AgentPluginExecution | null;
+  state: AgentPluginState;
+  lastError: string | null;
+}
+export interface AgentPluginCatalog {
+  catalogId: string;
+  revision: number;
+  plugins: AgentPluginEntry[];
+}
+
+const FIELDS = "catalogId revision plugins { pluginId enabled source pluginVersion contractVersion execution state lastError }";
+
+export const AGENT_PLUGIN_CATALOG_QUERY = `query AgentPluginCatalog { agentPluginCatalog { ${FIELDS} } }`;
+export const ADD_AGENT_PLUGIN_MUTATION = `mutation AddAgentPlugin($pluginId: String!, $source: JSON!) { addAgentPlugin(pluginId: $pluginId, source: $source) { ${FIELDS} } }`;
+export const SET_AGENT_PLUGIN_ENABLED_MUTATION = `mutation SetAgentPluginEnabled($pluginId: String!, $enabled: Boolean!) { setAgentPluginEnabled(pluginId: $pluginId, enabled: $enabled) { ${FIELDS} } }`;
+export const REMOVE_AGENT_PLUGIN_MUTATION = `mutation RemoveAgentPlugin($pluginId: String!) { removeAgentPlugin(pluginId: $pluginId) { ${FIELDS} } }`;
+export const SET_AGENT_PLUGIN_EXECUTION_MUTATION = `mutation SetAgentPluginExecution($pluginId: String!, $execution: JSON!) { setAgentPluginExecution(pluginId: $pluginId, execution: $execution) { ${FIELDS} } }`;

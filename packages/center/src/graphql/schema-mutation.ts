@@ -21,6 +21,14 @@ export const mutationTypeDefs = /* GraphQL */ `
     checkAgentLogin(agentId: String!): NamedAgent!
     """ クレデンシャルの貼り付け。値は戻さず・log に出さない。成功した時だけ保存される。 """
     submitAgentCredential(agentId: String!, credential: String!): AgentCredentialResult!
+    """ エージェントプラグインを追加する（desktop の種類の鍵だけ。FORBIDDEN）。source は contract の配布元（npm 3 種か repo Release。任意 URL・branch は BAD_USER_INPUT）。採用の前は state = preparing。同じ pluginId の別の配布元は断る。 """
+    addAgentPlugin(pluginId: String!, source: JSON!): AgentPluginCatalog!
+    """ 有効・無効（desktop の種類の鍵だけ）。値が変わらなければ revision を進めない。 """
+    setAgentPluginEnabled(pluginId: String!, enabled: Boolean!): AgentPluginCatalog!
+    """ 削除（desktop の種類の鍵だけ）。 """
+    removeAgentPlugin(pluginId: String!): AgentPluginCatalog!
+    """ 実行設定の変更（desktop の種類の鍵だけ。同じ版でも revision が進む。秘密値・shell・env・path は断る）。 """
+    setAgentPluginExecution(pluginId: String!, execution: JSON!): AgentPluginCatalog!
     """ 保存前の実行 file の検査（版・理由）。 """
     checkAgentExecutable(kind: String!, path: String!): ExecutableCheck!
     """ model は一覧の id（省く = そのエージェントの定義の既定モデル。引数の無い旧い画面は既定のエージェントと既定モデルで作る）。一覧に無い・別の種類・知らないエージェントは断る（extensions.agentCode: unknown_model / wrong_plugin / unknown_agent）。 """

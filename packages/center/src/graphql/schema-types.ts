@@ -715,4 +715,22 @@ export const typeDefs = /* GraphQL */ `
     reason: ApprovalStatus!
     approval: Approval!
   }
+
+  type AgentPluginEntry {
+    pluginId: String!
+    enabled: Boolean!
+    source: JSON!
+    """ 採用前（preparing / failed）は null。 """
+    pluginVersion: String
+    contractVersion: String
+    execution: JSON
+    """ ready / preparing / not-installed / failed """
+    state: String!
+    lastError: String
+  }
+  type AgentPluginCatalog {
+    catalogId: String!
+    revision: Int!
+    plugins: [AgentPluginEntry!]!
+  }
 `;
