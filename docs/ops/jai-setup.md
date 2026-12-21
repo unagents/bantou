@@ -114,6 +114,7 @@ node packages/agent-bridge/scripts/jai/sdk.mjs                            # 置�
 ls "${JAI_SDK_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/bantou/jai-sdk}/"   # <版> の dir が在る事
 ```
 
+- `JAI_SDK_HOME` で SDK を置いた時は、center・server を動かす service（launchd など）の env にも同じ `JAI_SDK_HOME` を入れる（入れないと実行時は既定の置き場を見る）。
 - `jai-sdk: OK（… を置いた）` が出れば済み。center の起こし直しは要らない（次に agent の一覧を開いた時に使えると読む。画面を開き直す）。
 - 置いた SDK は版ごとに残る。前の版を消すのは `--prune` を付けた時だけ。
 - SDK を読む順は `packages/agent-bridge/src/plugins/jai/sdk.ts`: env `JAI_SDK_DIR` > 置き場 > 開発用の repo の `.jai-sdk/<版>/`。addon は 設定の path > env `JAI_ADDON_PATH` > その SDK の `native/`。0.1.121 までの app の `Contents/Resources/jai-sdk/` の addon は使わない（SDK の code と版が揃わない）。

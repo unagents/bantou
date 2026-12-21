@@ -8,6 +8,7 @@
  *   (2) 中身（手元に SDK が在る時だけ）: SDK の中から取った目印（file の SHA-256・addon の断片・dist の行・モデルの値）が成果物の中に在るか。
  *       SDK は --sdk <dir>、無ければ置き場（sdk.mjs の dataRoot: ${JAI_SDK_HOME（絶対 path の時）:-${XDG_DATA_HOME:-~/.local/share}/bantou/jai-sdk}/<固定の版>/）。--no-sdk で段 2 を飛ばす。目印は公開 repo に書けないので、毎回 SDK から取る。
  * 加えて（tgz の package/package.json）: dependencies・optionalDependencies・peerDependencies に workspace: が在れば NG（devDependencies は許し、1 行出す）。名前の検査に認証情報（.npmrc・.env・.env.*・bantou-updater.key・credentials.enc・secret.key・*.pem・id_rsa*）を含む。
+ * 注: packages/server の npm script `check:no-jai-sdk` は dir（bin・.output・protocol）だけを見て、tgz の package.json の `workspace:` は見ない。`workspace:` の門は release.sh の npm pack の後の tgz の検査が担う。
  * 出す物: 見つけた成果物の中の path と、どの目印の種類か（SHA-256 の一致・addon の断片・dist の行・モデルの値）。目印の値・SDK の中身は出さない。
  * 終了コード: 0 = 入っていない、1 = 入っている・検査できない、2 = 使い方の誤り。.dmg は開けないので、中の .app を渡す事（開けない物は失敗にする）。
  */
@@ -28,12 +29,20 @@ const NAME_RULES = [
   [/(^|\/)\.jai-sdk\.sha256$/, "SDK の置き場の印"],
   // 認証情報の名前（成果物に入れない）
   [/(^|\/)\.npmrc$/, "認証情報: .npmrc"],
-  [/(^|\/)\.env(\.[^/]*)?$/, "認証情報: .env"],
+  [/(^|\/)\.env(\.(?!(example|sample|template)$)[^/]*)?$/, "認証情報: .env（.env.example・.env.sample・.env.template は除く）"],
   [/(^|\/)bantou-updater\.key$/, "認証情報: 更新の署名鍵"],
   [/(^|\/)credentials\.enc$/, "認証情報: credentials.enc"],
   [/(^|\/)secret\.key$/, "認証情報: secret.key"],
-  [/\.pem$/, "認証情報: *.pem"],
   [/(^|\/)id_rsa[^/]*$/, "認証情報: id_rsa*"],
+  [/(^|\/)\.netrc$/, "認証情報: .netrc"],
+  [/(^|\/)\.git-credentials$/, "認証情報: .git-credentials"],
+  [/(^|\/)\.pypirc$/, "認証情報: .pypirc"],
+  [/\.(p12|pfx|p8|keystore)$/, "認証情報: *.p12・*.pfx・*.p8・*.keystore"],
+  [/(^|\/)id_ed25519[^/]*$/, "認証情報: id_ed25519*"],
+  [/(^|\/)id_ecdsa[^/]*$/, "認証情報: id_ecdsa*"],
+  // 依存の test 用の証明書・鍵は node_modules の下では見逃す（外の *.pem・*.key は NG）
+  [/^(?!.*(^|\/)node_modules\/).*\.pem$/, "認証情報: *.pem（node_modules の下を除く）"],
+  [/^(?!.*(^|\/)node_modules\/).*\.key$/, "認証情報: *.key（node_modules の下を除く）"],
 ];
 /** tgz の package.json でこの欄に workspace: が在れば NG（devDependencies は許す）。 */
 const WS_FIELDS = ["dependencies", "optionalDependencies", "peerDependencies"];
