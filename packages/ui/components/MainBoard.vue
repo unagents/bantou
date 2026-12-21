@@ -347,7 +347,34 @@ defineExpose({ openCenter, openCenterUpdate });
               :reason="selectedGroup.reason"
               :instructions="selectedGroup.instructions"
               :model-mark="selectedGroup.modelMark"
-            />
+            >
+              <template v-if="selectedGroup.view === 'conversation' && !fromConfig(selectedGroup.name)" #actions>
+                <UButton
+                  v-if="!wakeButtonShown(selectedGroup)"
+                  size="sm"
+                  variant="soft"
+                  color="neutral"
+                  class="shrink-0 whitespace-nowrap"
+                  :icon="STOP_ICON"
+                  label="止める"
+                  :disabled="stopButtonState(selectedGroup, stopping(selectedGroup.name)).disabled"
+                  :title="stopButtonState(selectedGroup, stopping(selectedGroup.name)).title"
+                  data-testid="conversation-stop"
+                  @click="clickStop(selectedGroup, stop, askStop, stopping(selectedGroup.name))"
+                />
+                <UButton
+                  v-else
+                  size="sm"
+                  variant="soft"
+                  color="neutral"
+                  class="shrink-0 whitespace-nowrap"
+                  icon="i-lucide-sun"
+                  label="起こす"
+                  data-testid="conversation-wake"
+                  @click="wakeStopped(selectedGroup.name)"
+                />
+              </template>
+            </SessionBar>
           </KeyboardCollapse>
           <!-- the session's conversation (a terminal-view session only gets a notice) -->
           <div

@@ -154,3 +154,21 @@ describe("止める間の 2 回押しの守り", () => {
     assert.equal(m.has("pm1"), false);
   });
 });
+
+describe("PC の会話の bar の止める・起こす", () => {
+  const board = readFileSync(new URL("../components/MainBoard.vue", import.meta.url), "utf8");
+  test("会話の session の bar に止める釦（確かめの後に stopSession）が在り、STOP_ICON を使う", () => {
+    const b = buttonOf("components/MainBoard.vue", "conversation-stop");
+    assert.match(b, /:icon="STOP_ICON"/);
+    assert.match(b, /clickStop\(selectedGroup, stop, askStop, stopping\(selectedGroup\.name\)\)/);
+    assert.match(b, /stopButtonState\(selectedGroup, stopping\(selectedGroup\.name\)\)\.disabled/);
+    assert.ok(board.includes("<SessionBar") && board.indexOf("conversation-stop") > board.indexOf("<SessionBar"), "SessionBar の中");
+  });
+  test("止まった session では同じ位置に起こす（restartSession の wakeStopped）が出て、止めるは出ない", () => {
+    const b = buttonOf("components/MainBoard.vue", "conversation-wake");
+    assert.match(b, /wakeStopped\(selectedGroup\.name\)/);
+    assert.ok(board.includes('v-if="!wakeButtonShown(selectedGroup)"'), "止める側は止まった時に隠れる");
+    const bar = readFileSync(new URL("../components/SessionBar.vue", import.meta.url), "utf8");
+    assert.match(bar, /<slot v-if="!phone" name="actions" \/>/);
+  });
+});

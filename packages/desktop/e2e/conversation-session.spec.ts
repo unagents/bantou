@@ -15,6 +15,7 @@ type Mock = {
   conversationPartial: (session: string, data: { messageId: string; index: number; textDelta: string; thinking?: boolean }) => void;
   subscribed: (op: string) => boolean;
   sendMessageRequests: { session: unknown; text: unknown; attachmentIds?: unknown }[];
+  loginCalls: { tool: string; name: string }[];
   pickFiles: string[];
   fileDrop: (paths: string[], x: number, y: number) => void;
   inputs: { session: string; data: string }[];
@@ -266,5 +267,30 @@ test.describe("new center (UI8)", () => {
     await expect(main.getByTestId("context-usage")).toHaveCount(0);
     await expect(main.getByTestId("status-bar")).not.toContainText(/context|0%/i);
     await expect(main.getByTestId("conversation-session")).not.toContainText(/context|0%/i);
+  });
+
+  test("the session bar has 止める (asks first, then stopSession); once stopped, 起こす takes its place and restarts", async ({ page }) => {
+    await page.goto("/");
+    await putConversationSession(page);
+    await pickSession(page, CONV);
+    const main = sessionMain(page, CONV);
+    const bar = main.getByTestId("session-bar");
+    const stop = bar.getByTestId("conversation-stop");
+    await expect(stop).toBeEnabled();
+    await expect(bar.getByTestId("conversation-wake")).toHaveCount(0);
+    // the bar does not overflow with the button in it
+    const fits = await bar.evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
+    expect(fits).toBe(true);
+    await stop.click();
+    await page.getByTestId("stop-confirm-cancel").click();
+    expect(await withMock(page, (m) => m.loginCalls.filter((c: { tool: string }) => c.tool === "rc_stop").length)).toBe(0);
+    await stop.click();
+    await page.getByTestId("stop-confirm-continue").click();
+    const wake = bar.getByTestId("conversation-wake");
+    await expect(wake).toBeVisible();
+    await expect(bar.getByTestId("conversation-stop")).toHaveCount(0);
+    expect(await withMock(page, (m) => m.loginCalls.filter((c: { tool: string }) => c.tool === "rc_stop").length)).toBe(1);
+    await wake.click();
+    await expect.poll(() => withMock(page, (m) => m.loginCalls.filter((c: { tool: string }) => c.tool === "rc_start").length)).toBe(1);
   });
 });

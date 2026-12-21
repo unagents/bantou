@@ -77,5 +77,7 @@ const showModel = computed(() => !!props.modelMark && props.modelMark.model !== 
     <!-- Phone: the ctx bar lives in the conversation's status bar (StatusBar phone); here only back / name / model mark. -->
     <ContextUsage v-if="!phone" :usage="contextUsage" :agent="jaiBar ? 'jai' : undefined" class="ml-auto" data-scope="header" />
     <SessionRemoteButton v-if="!phone" :class="hasUsage ? '' : 'ml-auto'" :name="name" />
+    <!-- PC: the session's stop / wake buttons (the page passes them; the phone has its own in its header) -->
+    <slot v-if="!phone" name="actions" />
   </div>
 </template>
