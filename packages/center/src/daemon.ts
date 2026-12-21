@@ -12,6 +12,7 @@ import { createAgentLoginManager } from "./agent-login.js";
 import { createAgentCredential } from "./agent-credential.js";
 import { createAgentAuthState } from "./agent-auth.js";
 import { createBufferBudget } from "./conversation/buffer-budget.js";
+import { createConversationNotice } from "./conversation-notice.js";
 import { createConversationHub } from "./conversation/conversation-hub.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { DEFAULT_PORT, type CliArgs } from "./args.js";
@@ -72,7 +73,7 @@ import { createServerLink } from "./server-link.js";
 import { createUnreadHandoff, wireReadyHandoff } from "./unread-handoff.js";
 import { adoptAwakeSpools, adoptOrphanChild, createProcessStandInClient, spoolDrop, spoolMove, standInSpoolDir } from "./stand-in.js";
 import { createSleepGate, sleepMessageText } from "./sleep-gate.js";
-import { createStandInBridge } from "./stand-in-bridge.js";
+import { createStandInBridge, wakeOnHeldPolicy } from "./stand-in-bridge.js";
 import { createNoticeStore } from "./notice-store.js";
 import { createResessioner } from "./resession.js";
 import { createRestartChecker } from "./restart-check.js";
@@ -445,19 +446,30 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     },
     log,
   });
+  const convNotice = createConversationNotice({
+    isConversation: isConversationSession,
+    supervisorOf: (name) => sessions.conversationOf?.(name)?.supervisor,
+    send: (name, text) => sessions.conversationSend?.(name, text),
+    eventsOf: (name) => sessions.conversationOf?.(name)?.hub.page(name, { latest: true }, 200).events,
+    hasNoticePath: (name) => supervisor.hasNoticePath?.(name),
+  });
   const infoOf = (name: string) => sessions.list().find((s) => s.name === name);
   const standIn = createStandInBridge({
     gate: { sync: (n, sl, o) => sleepGate.sync(n, sl, o), drop: (n, to) => sleepGate.drop(n, to) },
     isStandIn: (name) => infoOf(name)?.capabilities?.messenger === "stand-in",
     isSleeping: (name) => infoOf(name)?.sleeping === true,
-    stateOf: (name) => infoOf(name)?.activity ?? "unknown",
+    stateOf: (name) => convNotice.stateOf(name, infoOf(name)?.activity),
     enqueue: async (name, text, state, o) => {
+      // 会話の道の session は端末の受け口が無い。発言（supervisor の send）として渡す
+      if (isConversationSession(name)) return convNotice.enqueue(name, text);
       const pre = await sessions.beforeSend(name);
       if (!pre.ok) return { queued: false, reason: pre.reason };
       return supervisor.enqueueNotice(name, text, state, o);
     },
-    probe: (name) => supervisor.noticeProbe(name),
+    probe: (name) => (isConversationSession(name) ? convNotice.probe(name) : supervisor.noticeProbe(name)),
+    // 発言で渡した物は、会話の記録に載った物として扱う（端末の記録は無い）
     wake: (name) => sessions.wake(name),
+    wakeOnHeld: (name) => convNotice.wakeOnHeld(name),
     store: createNoticeStore(join(stateDir, "pending-notices"), log),
     keepUnknown: () => sessions.recordsProblem() !== null,
     sessionNames: () => {
@@ -468,7 +480,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
       }
     },
     startupPending: (name) => startupInput.pending(name),
-    alreadyDelivered: (name, text, conv, since, sentAt) => supervisor.hasNotice(name, text, conv, since, sentAt),
+    alreadyDelivered: (name, text, conv, since, sentAt) => isConversationSession(name) ? convNotice.alreadyDelivered(name, text, conv, since, sentAt) : supervisor.hasNotice(name, text, conv, since, sentAt),
     countDelivered: (name, text, conv) => supervisor.beginNotice(name, text, conv),
     pastDelivered: (name, text, conv, sentAt, stoppedAt) => supervisor.pastNotice(name, text, conv, sentAt, stoppedAt),
     log,
