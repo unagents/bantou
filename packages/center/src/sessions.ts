@@ -1293,7 +1293,10 @@ export function createSessionManager(opts: {
     const s0 = statusOf(raw);
     const booting = s0.state === "stopped" && saved.get(raw.project)?.userStopped !== true && !sleptWhileStarting.has(raw.project) && (starting.has(raw.project) || toRestore.has(raw.project));
     const s: RcStatus = booting ? { ...s0, state: "starting" } : s0;
-    const base = infoOfStatus(s);
+    const base0 = infoOfStatus(s);
+    const rec0 = saved.get(raw.project);
+    const unavail = rec0 && !isClaudeKind(rec0.agent) && s.state === "stopped" ? agentAvailability(agentOf(rec0.agent)) : null;
+    const base = unavail && !unavail.available && !base0.lastError ? { ...base0, lastError: unavail.reason ?? `使えないエージェント: ${unavail.id}` } : base0;
     if (!sup) return base;
     // 会話の session の「作業中・入力待ち・入力ロック」は会話の道の状態で見る（端末の旗は会話の session では動かない）
     const asking = (conv.brokers.get(raw.project)?.pending().length ?? 0) > 0;
@@ -1872,7 +1875,13 @@ export function createSessionManager(opts: {
             // 登録は起動のたびに引くので、種類・設定・指示（定義ごとの部分を含む）を今の行に合わせる
             supervisor.setAgent?.(rec.name, agentOf(rec.agent), rec.agentConfig);
             supervisor.setInstructions(rec.name, composeInstructions(common, rec.settings, agentIdent(rec).agentId));
-            if ((sleeping === true) !== (rec.sleeping === true)) void notifySleep(rec.name, rec.sleeping === true);
+            // 使えない種類の行（この manager が持つ）が使える種類へ移った: 復帰（rehome）と同じく、渡していない引継ぎは眠りの形で持ち、眠りは身代わりを置く
+            const wasUnusable = !isClaudeKind(agent) && !agentAvailability(agentOf(agent)).available && agentOf(agent) !== agentOf(rec.agent);
+            if (wasUnusable && rec.waking === true) {
+              delete rec.waking;
+              if (rec.sleepHandoff) rec.sleeping = true;
+            }
+            if ((sleeping === true) !== (rec.sleeping === true) || (wasUnusable && rec.sleeping === true)) void notifySleep(rec.name, rec.sleeping === true);
           }
           opts.onUsageEpoch?.(rec.name);
         } catch (e) { log(`移した session の登録を替えられない（記録は移した）: ${rec.name} ${e instanceof Error ? e.message : String(e)}`); }
@@ -2059,7 +2068,8 @@ export function createSessionManager(opts: {
       const agent = agentOf(s.agent);
       if (inMain && isClaudeKind(agent)) return false;
       // 使える agent の記録は起こす（agent-sessions.json にあっても、sessions.json にあっても）
-      if (!isClaudeKind(agent) && agentAvailability(agent).available) {
+      // 知っている種類（SDK・実行 file が今は無いだけ）は、普通の session として持つ。設定は変えられ、起動だけが理由つきで断られる（起こさない）
+      if (!isClaudeKind(agent) && agentAvailability(agent).capabilities !== null) {
         agentDirty = true;
         return false;
       }
@@ -2082,13 +2092,16 @@ export function createSessionManager(opts: {
         names.push(s.name);
         if (s.waking === true) {
           delete s.waking;
-          if (s.userStopped !== true && s.sleeping !== true && s.sleepHandoff && opts.wakeStartup) {
+          // 使えない種類は起こせない: 渡していない引継ぎは眠りの形で持つ（使える種類へ替えた後、次に起こす時に渡る）
+          if (!isClaudeKind(s.agent) && !agentAvailability(agentOf(s.agent)).available) {
+            if (s.sleepHandoff) s.sleeping = true;
+          } else if (s.userStopped !== true && s.sleeping !== true && s.sleepHandoff && opts.wakeStartup) {
             s.sleeping = true;
             rewake.push(s.name);
             log(`引継ぎが渡る前に center が終わっていた。同じ引継ぎで起こし直す: ${s.name}`);
           }
         }
-        if (s.sleeping !== true && s.userStopped !== true) toRestore.set(s.name, "waiting");
+        if (s.sleeping !== true && s.userStopped !== true && (isClaudeKind(s.agent) || agentAvailability(agentOf(s.agent)).available)) toRestore.set(s.name, "waiting");
       } catch (e) {
         const why = e instanceof Error ? e.message : String(e);
         log(`session 復帰失敗: ${s.name} ${why}`);
@@ -3423,14 +3436,24 @@ export function createSessionManager(opts: {
         supervisor.setAgentConfig?.(name, rec.agentConfig);
         void persist().catch((e) => log(`モデルの固定を保存できない: ${name} ${(e as Error).message}`));
       }
+      // 使えない種類（SDK・実行 file が無い）の起動は、理由つきで断る（設定の保存・他のエージェントへの切り替えは通す）
+      if (!isClaudeKind(rec.agent)) {
+        const av = agentAvailability(agentOf(rec.agent));
+        if (!av.available) throw new Error(`エージェント ${av.id} は使えない: ${av.reason ?? "理由不明"}`);
+      }
       const why = launchRefusal(agentOf(rec.agent), rec.modelId, typeof rec.agentConfig?.model === "string" ? rec.agentConfig.model : null);
       if (why) throw new Error(why);
     };
     guardModelRef.fn = guardModel;
     const { wake, restartFresh, start } = manager;
-    manager.start = async (name, o) => { guardModel(name); return start(name, o); };
-    manager.wake = async (name) => { guardModel(name); return wake(name); };
-    manager.restartFresh = async (name, startup) => { guardModel(name); return restartFresh(name, startup); };
+    // 使えない種類は、断る前に実行 file を確かめ直す（SDK・実行 file を後から置いた host で、center を再起動せず起動できる）
+    const recheck = async (name: string): Promise<void> => {
+      const rec = saved.get(name);
+      if (rec && !isClaudeKind(rec.agent) && !agentAvailability(agentOf(rec.agent)).available) await probeAgentsFresh().catch(() => undefined);
+    };
+    manager.start = async (name, o) => { await recheck(name); guardModel(name); return start(name, o); };
+    manager.wake = async (name) => { await recheck(name); guardModel(name); return wake(name); };
+    manager.restartFresh = async (name, startup) => { await recheck(name); guardModel(name); return restartFresh(name, startup); };
   }
   // 記録を読み終える前に届いた操作は、読み終えるのを待ってから行う（空の一覧で「無い」と断らない・書かない）。一覧を見て書く・断る操作は、ここに並べる
   const afterLoad = <K extends "restartSession" | "create" | "update" | "delete" | "updateSettings" | "updateCenterSettings" | "setModel" | "setAgent" | "setAgentOption" | "setRemoteAgent" | "sleep" | "wake" | "clearSleepHandoff" | "restartFresh" | "start" | "stop" | "noteConversation" | "runHandover" | "settleFor" | "applyDeferred">(...keys: K[]): void => {
