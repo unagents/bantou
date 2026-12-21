@@ -150,7 +150,7 @@ git ls-remote origin refs/heads/develop refs/heads/main refs/tags/v0.1.116
 
 - `--no-swap` で出した時は、利用者が app の「アップデートを確認」、または `/opt/homebrew/bin/brew update` → `/opt/homebrew/bin/brew upgrade --cask bantou`（tap `unagents/tap`。`/usr/local/bin/brew` は使わない）。
 - 入った版は `/Applications/bantou.app/Contents/Info.plist` の `CFBundleShortVersionString`。
-- **app を上げた後に、JAI を使う host で SDK を置く**（`node packages/agent-bridge/scripts/jai/sdk.mjs`。手順は 1.4 節、jai-setup.md の 3 節）。app には SDK が入らないので、置くまで JAI だけが使えない（ほかは普通に動く）。置いた後、center は次の確かめ（agents の一覧の入口）で JAI を使えると読む。center の起こし直しは要らない（動かして確かめた。画面の更新は要る）。0.1.121 までの app から上げる利用者は、app を上げただけでは JAI が使えなくなる（旧い app の addon は新しい版では使わない）ので、この 1 手が要る。
+- **app を上げた後に、JAI を使う host で、その host の管理者が SDK を置く**（release をする session は置かない。0・1.4 節。置き方は `node packages/agent-bridge/scripts/jai/sdk.mjs`、手順は 1.4 節と jai-setup.md の 3 節）。app には SDK が入らないので、置くまで JAI だけが使えない（ほかは普通に動く）。置いた後、center は次の確かめ（agents の一覧の入口）で JAI を使えると読む。center の起こし直しは要らない（動かして確かめた。画面の更新は要る）。0.1.121 までの app から上げる利用者は、app を上げただけでは JAI が使えなくなる（旧い app の addon は新しい版では使わない）ので、この 1 手が要る。
 
 ## 8. 途中で止まった時
 
