@@ -1,5 +1,7 @@
 import { centerGetSettings, onSessionsChanged, sessionRestart, sleepSession, stopSession, wakeSession } from "#bantou-ui/api";
-import { namedAgentCount } from "./agentView";
+import { agentName, namedAgentCount } from "./agentView";
+import { listIsWhole } from "../api/session-list-notice";
+import { agentDeletedNotice } from "../api/session-model-text";
 import { addSessionDisabledReasonOf } from "./addSessionTarget";
 import { sleepFailedToast } from "./sleepNotice";
 import type { SessionGroup, useBoard } from "./useBoard";
@@ -76,7 +78,11 @@ export function useSessionBoard(board: Pick<Board, "sessions" | "centerList" | "
       else if (key.startsWith("only:")) {
         const n = key.slice("only:".length);
         if (!list.some((g) => g.name === selectedName.value)) selectedName.value = list.some((g) => g.name === n) ? n : null;
-      } else if (!list.some((g) => g.name === selectedName.value)) selectedName.value = list[0]?.name ?? null;
+      } else if (!list.some((g) => g.name === selectedName.value)) {
+        // the list is not whole: the open session may only be missing from it. It stays open (no other one is opened, and woken, in its place)
+        if (selectedName.value !== null && !listIsWhole(centerList.value)) return;
+        selectedName.value = list[0]?.name ?? null;
+      }
     },
     { immediate: true },
   );
@@ -124,7 +130,15 @@ export function useSessionBoard(board: Pick<Board, "sessions" | "centerList" | "
   const offSleepFailed = onSessionsChanged((ev) => {
     const t = sleepFailedToast(ev);
     if (t) toast.add(t);
+    // Only the center's automatic move by an agent's removal is told (a change the user made says nothing).
+    if (ev.cause === "agent-deleted" && ev.name) void tellAgentDeleted(ev.name);
   });
+  async function tellAgentDeleted(name: string) {
+    await refreshSessions();
+    const s = centerList.value.sessions.find((x) => x.name === name);
+    if (!s) return;
+    toast.add({ title: agentDeletedNotice(name, s.agentName ?? agentName(s), s.modelLabel ?? s.modelId ?? null), color: "info" });
+  }
   onScopeDispose(offSleepFailed);
   /** Opening (selecting) a sleeping session wakes it: its claude starts again with the same conversation. */
   async function wakeIfSleeping(name: string | null) {

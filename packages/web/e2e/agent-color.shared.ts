@@ -105,7 +105,7 @@ export function agentColorTests(phone: boolean) {
     const sec = await openAgentsTab(page);
     await expect(sec.getByTestId("named-agent-row-claude").getByTestId("named-agent-row-default")).toHaveText("新しい session の既定");
     await expect(sec).not.toContainText("メイン");
-    await sec.getByTestId("named-agents-default-select").selectOption("a2");
+    await sec.getByTestId("named-agent-row-work").getByTestId("named-agent-row-set-default").click();
     await expect(sec.getByTestId("named-agent-row-work").getByTestId("named-agent-row-default")).toBeVisible();
     await expect(sec.getByTestId("named-agent-row-default")).toHaveCount(1);
     expect(ops(stack, "setDefaultAgent").at(-1)!.variables).toEqual({ agentId: "a2" });
@@ -118,14 +118,6 @@ export function agentColorTests(phone: boolean) {
     await dlg.getByTestId("add-create").click();
     await expect(dlg).toBeHidden();
     expect(ops(stack, "createSession").at(-1)!.variables.agentId).toBe("a2");
-    // none
-    const sec2 = await openAgentsTab(page);
-    await sec2.getByTestId("named-agents-default-select").selectOption("");
-    await expect(sec2.getByTestId("named-agent-row-default")).toHaveCount(0);
-    expect(ops(stack, "setDefaultAgent").at(-1)!.variables).toEqual({ agentId: null });
-    await page.keyboard.press("Escape");
-    await page.getByTestId("open-add-session").click();
-    await expect(dlg.getByTestId("add-agent-block")).toHaveText("エージェントを選ぶと作成できる");
   });
 
   test("agent colour: a 0.1.111 center (no colour, no default): icons stay purple, no colour or default choice", async ({ page, stack }) => {
@@ -134,7 +126,7 @@ export function agentColorTests(phone: boolean) {
     await expect(iconOf(page, "sc")).toHaveAttribute("data-agent-color", HEX.indigo);
     await expect(iconOf(page, "sb")).toHaveAttribute("data-agent-color", HEX.indigo);
     const sec = await openAgentsTab(page);
-    await expect(sec.getByTestId("named-agents-default-select")).toHaveCount(0);
+    await expect(sec.getByTestId("named-agent-row-set-default")).toHaveCount(0);
     await expect(sec.getByTestId("named-agent-row-color")).toHaveCount(0);
     await sec.getByTestId("named-agent-row-work").getByTestId("named-agent-row-menu").click();
     await page.getByRole("menuitem", { name: "変更" }).click();

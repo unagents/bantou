@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { createSession, createSessionWithAgentId, fetchAgents, sessionPathHints, type CenterAgent } from "../api";
-import { namedAgentList, type NamedAgent } from "../api/center";
+import { fetchKindModels, namedAgentList, sessionSetModel, type KindModels, type NamedAgent } from "../api/center";
+import { createErrorText, createRefusalText } from "../api/session-model-text";
+import { kindModelsOf, modelForCreate } from "../api/agent-model-logic";
 import { isSchemaRejection } from "../api/session-changes-util";
 import { setAgentColors, setNamedAgentCount } from "../composables/agentView";
 import { namedAgentChoices } from "../composables/namedAgents";
@@ -47,8 +49,15 @@ const namedItems = computed(() =>
   }, agents.value),
 );
 const namedPicked = computed(() => named.value?.find((a) => a.id === namedPick.value) ?? null);
+// The model of the picked agent: starts at its default model; another agent -> that agent's default again.
+const kinds = ref<KindModels[] | null | undefined>(undefined);
+const modelPick = ref<string | null>(null);
+const kindOfPicked = computed(() => kindModelsOf(kinds.value, namedPicked.value?.kind));
+const modelChoices = computed(() => (kinds.value === null ? null : (kindOfPicked.value?.models ?? [])));
+const modelReason = computed(() => (kindOfPicked.value && !kindOfPicked.value.catalogAvailable ? (kindOfPicked.value.catalogReason ?? "モデルの一覧を用意できません") : null));
 watch(namedPicked, (a) => {
   if (a) agent.value = a.kind;
+  modelPick.value = a?.defaultModelId ?? null;
 });
 const agentsReady = ref(false);
 /** The new-session default is chosen from the start unless it cannot be chosen here (its kind is not usable on this center): then the user chooses. */
@@ -63,8 +72,12 @@ function preselect() {
 }
 watch(agentsReady, preselect);
 const picked = computed(() => agents.value.find((a) => a.id === agent.value));
+const toast = useToast();
 const busy = ref(false);
 const actionError = ref<string | null>(null);
+/** The reason is under the create button, the dialog's end: without this a refused create looks like nothing happened. */
+const errorEl = ref<HTMLElement | null>(null);
+watch(actionError, (v) => v && void nextTick(() => errorEl.value?.scrollIntoView({ block: "nearest" })));
 
 const trimmed = computed(() => name.value.trim());
 const nameError = computed(() => {
@@ -115,6 +128,7 @@ async function readAgents() {
   }
 }
 onMounted(async () => {
+  fetchKindModels().then((k) => (kinds.value = k)).catch(() => (kinds.value = []));
   fetchAgents().then((l) => (agents.value = l)).catch(() => (agents.value = [])).finally(() => (agentsReady.value = true));
   void readAgents();
   try {
@@ -134,12 +148,24 @@ async function create() {
   try {
     const n = named.value ? namedPicked.value : null;
     // A named agent creates by its id (the center decides by it alone).
-    if (n) await createSessionWithAgentId(trimmed.value, n.id, toCreate(draft.value), folder.value);
+    // The chosen model goes with the create (`model`); a center without that argument creates first, then the model is set below.
+    const wanted = n ? modelForCreate(modelPick.value, n) : null;
+    let modelPassed = false;
+    if (n) modelPassed = (await createSessionWithAgentId(trimmed.value, n.id, toCreate(draft.value), folder.value, wanted)).modelPassed;
     else await createSession(trimmed.value, toCreate(draft.value), folder.value, picker.value || n ? agent.value : undefined);
+    // A model other than the agent's default (the center's create has no model field: it is set right after, as the session setting)
+    if (wanted && !modelPassed) {
+      try {
+        await sessionSetModel(trimmed.value, wanted, false);
+      } catch (e) {
+        // the session is there and this dialog closes: said outside of it
+        toast.add({ title: `${trimmed.value} は作りましたが、モデルは設定できませんでした`, description: `セッションの設定で選び直してください（${createRefusalText(e)}）`, color: "warning", duration: 15_000 });
+      }
+    }
     emit("done", trimmed.value);
     open.value = false;
   } catch (e) {
-    actionError.value = String(e);
+    actionError.value = createErrorText(e);
   } finally {
     busy.value = false;
   }
@@ -175,6 +201,15 @@ async function create() {
         <UFormField v-else-if="picker && list === 'old'" label="エージェント">
           <URadioGroup v-model="agent" :items="agentItems" value-key="value" data-testid="add-agent" />
         </UFormField>
+        <AgentModelSelect
+          v-if="namedPicked && named && named.length"
+          v-model="modelPick"
+          :models="modelChoices"
+          :unavailable-reason="modelReason"
+          :loading="kinds === undefined"
+          label="モデル"
+          testid="add-model"
+        />
         <ProjectSettingsFields v-model="draft" id-prefix="add" :agent="(picker || named) && picked ? { id: picked.id, label: picked.label, instructions: picked.capabilities?.instructions, outputStyle: picked.capabilities?.outputStyle } : null" :rows="4" :can-pick="canPick" @error="actionError = $event" />
         <p v-if="problem" class="text-cork-danger-text text-xs" data-testid="add-problem">{{ problem }}</p>
         <UButton
@@ -186,7 +221,7 @@ async function create() {
           @click="create"
         />
         <p v-if="agentBlock" class="self-end text-xs break-words" :class="list === 'error' ? 'text-cork-danger-text' : 'text-cork-muted'" data-testid="add-agent-block">{{ agentBlock }}</p>
-        <p v-if="actionError" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="add-action-error">
+        <p v-if="actionError" ref="errorEl" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="add-action-error">
           {{ actionError }}
         </p>
       </div>

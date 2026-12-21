@@ -227,3 +227,18 @@ test("refusal: the temporary chat's openTempChat / closeTempChat pass from the w
   assert.equal(graphqlRefusal(body('mutation { openTempChat(session: "s") { key } }')), undefined);
   assert.equal(graphqlRefusal(body('mutation { closeTempChat(session: "s") }')), undefined);
 });
+
+test("remote agent: setRemoteAgent and removeRemoteAgent pass the web's list", () => {
+  assert.equal(graphqlRefusal(body('mutation { setRemoteAgent(session: "s", server: "v", pluginId: "claude", modelId: "m") { server } }')), undefined);
+  assert.equal(graphqlRefusal(body('mutation { removeRemoteAgent(session: "s", server: "v") { server } }')), undefined);
+});
+
+test("D127: setSessionAgentOption passes from the web (inline and by variable); a mutation not on the list stays 403", () => {
+  assert.equal(graphqlRefusal(body('mutation { setSessionAgentOption(name: "a", key: "k", value: "v") { name } }')), undefined);
+  assert.equal(graphqlRefusal(body("mutation M($n: String!, $k: String!) { setSessionAgentOption(name: $n, key: $k, value: null) { name } }", { n: "a", k: "k" })), undefined);
+  for (const f of ['deleteSession(name: "a") { name }', 'setSessionAgentOptions(name: "a", key: "k") { name }', 'checkCenterUpdate { ok }']) {
+    assert.equal(graphqlRefusal(body(`mutation { ${f} }`))?.status, 403, f);
+  }
+  // beside a refused one in the same document it is still refused
+  assert.equal(graphqlRefusal(body('mutation { setSessionAgentOption(name: "a", key: "k") { name } deleteSession(name: "a") }'))?.status, 403);
+});

@@ -12,6 +12,7 @@ import TempChatKeyMarker from "./conversation/TempChatKeyMarker.vue";
 import TempChatBand from "./conversation/TempChatBand.vue";
 import TempChatClosed from "./conversation/TempChatClosed.vue";
 import TempChatOpening from "./conversation/TempChatOpening.vue";
+import { listNotice } from "../api/session-list-notice";
 import { useTempChat } from "../composables/useTempChat";
 import { useAgentColors } from "../composables/useAgentColors";
 import { sessionIconColor, sessionIconLabel } from "../composables/agentView";
@@ -75,6 +76,9 @@ const selectedSessionInfo = computed(() => centerList.value.sessions.find((s) =>
 // 一時チャット: 中の ctx は一時チャットの値（main の値は出さない）。
 const tempChat = useTempChat(() => selectedName.value ?? "", () => selectedSessionInfo.value?.agent, () => selectedSessionInfo.value?.capabilities?.tempChat);
 const tempInfo = computed(() => (selectedSessionInfo.value ? { ...selectedSessionInfo.value, contextUsage: null, activity: null, activityAt: null, background: null } : null));
+/** The center answered, but could not read some of its session records: a session may only be missing from the list. */
+const notWhole = computed(() => listNotice(centerList.value) !== null);
+const hiddenName = computed(() => props.select ?? selectedName.value);
 const selectMissing = computed(
   () => !!props.select && centerList.value.reachable && centerList.value.rev >= 0 && !centerList.value.sessions.some((s) => s.name === props.select),
 );
@@ -173,12 +177,13 @@ defineExpose({ openCenter, openCenterUpdate });
     <KeyboardCollapse>
       <slot name="header" v-bind="header" />
       <p v-if="centerOld" class="border-cork-border text-cork-muted border-b px-3 py-1 text-xs" data-testid="center-old-notice">{{ CENTER_OLD_NOTICE }}</p>
+      <SessionListNotice :list="centerList" />
       <AgentsFirstRun v-if="!centerOld" :active="!centerOpen && !settingsOpen" />
     </KeyboardCollapse>
       <div ref="paneRow" class="flex min-h-0 min-w-0 flex-1 overflow-x-auto" data-testid="pane-row">
       <div class="flex min-h-0 flex-1" :style="{ minWidth: `calc(${pane.rowMin.value + changesWidth}px + var(--side-extra, 0px))` }">
         <nav aria-label="セッション一覧" class="shrink-0 overflow-y-auto" :style="{ width: `calc(${pane.side.value}px + var(--side-extra, 0px))` }">
-          <UTooltip v-if="!centerList.reachable" :text="centerList.reason ?? 'center に問い合わせられなかった'">
+          <UTooltip v-if="!centerList.reachable && !notWhole" :text="centerList.reason ?? 'center に問い合わせられなかった'">
             <UBadge
               class="m-2"
               color="warning"
@@ -385,6 +390,17 @@ defineExpose({ openCenter, openCenterUpdate });
               <UButton size="sm" variant="soft" label="session の設定を開く" data-testid="session-agent-missing-settings" @click="openSettings(selectedGroup.name)" />
             </div>
             <div
+              v-else-if="selectedGroup.modelRefused"
+              class="text-cork-muted flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-sm"
+              role="alert"
+              data-testid="session-model-refused"
+            >
+              <UIcon name="i-lucide-triangle-alert" class="text-warning size-6" aria-hidden="true" />
+              <p class="font-semibold">このセッションのモデルが使えない</p>
+              <p class="whitespace-pre-wrap" data-testid="session-model-refused-reason">{{ selectedGroup.modelRefused }}</p>
+              <UButton size="sm" variant="soft" label="session の設定を開く" data-testid="session-model-refused-settings" @click="openSettings(selectedGroup.name)" />
+            </div>
+            <div
               v-else-if="selectedGroup.view === 'conversation'"
               :key="selectedGroup.name"
               class="chat-surface dark flex h-full min-h-0 flex-col"
@@ -455,8 +471,21 @@ defineExpose({ openCenter, openCenterUpdate });
         </main>
         <main v-else-if="selectMissing" class="min-h-0 min-w-0 flex-1 overflow-y-auto p-6" role="alert" data-testid="session-missing">
           <div class="border-cork-border text-cork-muted flex flex-col items-center gap-2 border border-dashed py-10 text-sm">
-            <p class="text-default font-semibold">その session は無い</p>
-            <p class="break-all">「{{ select }}」は center のセッション一覧に無い。一覧から選び直してほしい。</p>
+            <template v-if="notWhole">
+              <p class="text-default font-semibold">今は開けません</p>
+              <p class="break-all">「{{ select }}」は今、一覧に出ていません。記録が直ると、続きから使えます</p>
+            </template>
+            <template v-else>
+              <p class="text-default font-semibold">その session は無い</p>
+              <p class="break-all">「{{ select }}」は center のセッション一覧に無い。一覧から選び直してほしい。</p>
+            </template>
+          </div>
+        </main>
+        <!-- the list is not whole (the line under the header says why): the open session is only missing from it, and "no session" is not known -->
+        <main v-else-if="notWhole" class="min-h-0 min-w-0 flex-1 overflow-y-auto p-6" role="status" data-testid="session-hidden">
+          <div class="border-cork-border text-cork-muted flex flex-col items-center gap-2 border border-dashed py-10 text-sm">
+            <p class="text-default font-semibold">{{ hiddenName ? "今は開けません" : "開けるセッションがありません" }}</p>
+            <p v-if="hiddenName" class="break-all">「{{ hiddenName }}」は今、一覧に出ていません。記録が直ると、続きから使えます</p>
           </div>
         </main>
         <main v-else class="min-h-0 min-w-0 flex-1 overflow-y-auto p-6">

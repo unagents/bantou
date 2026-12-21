@@ -56,6 +56,14 @@ test("crash は 1 回起こし直し、2 回目は crashed、session 無しは s
   for await (const e of h2.events) got2.push(e);
   assert.equal(end(got2).error?.code, "session_missing");
 });
+test("D120: 前の起動の古い stderr（model foo not found）を、後の無関係な crash に付けない", async () => {
+  const h = startWith(mk(), req({ modelValue: "foo", input: { text: "failmsg:model foo not found" } }), new AbortController().signal);
+  const got: RuntimeEvent[] = [];
+  const it = h.events[Symbol.asyncIterator]();
+  for (;;) { const r = await it.next(); if (r.done) break; got.push(r.value); if (r.value.kind === "divider") { setTimeout(() => void h.send({ text: "failmsg:Segmentation fault" }).catch(() => {}), 300); } }
+  assert.equal(end(got).error?.code, "crashed");
+  assert.ok(!/foo/.test(end(got).error?.message ?? ""), end(got).error?.message);
+});
 test("実行 file が無い: executable_missing", async () => {
   const h = startWith(mk({ claudePath: "/nonexistent/claude", prefixArgs: [], fs: { ...testDeps().fs, exists: async () => false } }), req(), new AbortController().signal);
   const got: RuntimeEvent[] = [];
@@ -120,4 +128,56 @@ test("is_error / 非 success subtype の result は provider_error（文は元�
     assert.equal(r.error?.code, code, text);
     if (text.startsWith("iserr:")) assert.equal(r.error?.message, text.slice(6));
   }
+});
+
+test("D130: モデルの断りの result の後に終わる時、notice・run_end に提供元の文を出さず、決まった文を 1 回だけ出す", async () => {
+  const provider = "There's an issue with the selected model (m-x). It may not exist or you may not have access to it. PROVIDERWORD";
+  for (const modelValue of ["m-x", null] as const) {
+    const h = startWith(mk({ maxRestarts: 0 }), req({ modelValue, input: { text: `iserr:${provider}` } }), new AbortController().signal);
+    const evs: RuntimeEvent[] = [];
+    for await (const e of h.events) evs.push(e);
+    await h.close();
+    const r = end(evs);
+    assert.equal(r.outcome, "error");
+    const notices = evs.flatMap((e) => (e.kind === "notice" && e.code === "process_exited" ? [e.text] : []));
+    assert.equal(notices.length, 1);
+    const all = JSON.stringify([notices, r.error]);
+    assert.ok(!/PROVIDERWORD|selected model|may not exist/.test(all), all);
+    const fixed = modelValue ? "claude がモデル「m-x」を使えないと答えた（見つからない）。session の設定でモデルを選び直す" : "claude がモデルを使えないと答えた。session の設定でモデルを選び直す";
+    assert.equal(r.error?.message, fixed);
+    assert.equal(notices[0], `claude の process が止まりました（${fixed}）`);
+    assert.equal(notices[0]!.split(fixed).length - 1, 1);
+  }
+});
+
+test("D132-1: モデルの断りの result は、run_end の finalText に提供元の文を残さない", async () => {
+  const provider = "There's an issue with the selected model (m-x). It may not exist or you may not have access to it. PROVIDERWORD";
+  for (const modelValue of ["m-x", null] as const) {
+    const h = startWith(mk({ maxRestarts: 0 }), req({ modelValue, input: { text: `iserr:${provider}` } }), new AbortController().signal);
+    const evs: RuntimeEvent[] = [];
+    for await (const e of h.events) evs.push(e);
+    await h.close();
+    const r = end(evs);
+    assert.equal(r.outcome, "error");
+    assert.equal(r.finalText, undefined);
+    assert.ok(!/PROVIDERWORD|selected model|may not exist/.test(JSON.stringify(evs.at(-1))));
+  }
+});
+
+test("D132-2: モデルの断りの時、auth の判定は決まった文でなく result の元の文で行う（起動の値に login の語があっても auth_missing にしない）", async () => {
+  const provider = "There's an issue with the selected model (m-x). It may not exist or you may not have access to it.";
+  const h = startWith(mk({ maxRestarts: 0 }), req({ modelValue: "m-x please run /login", input: { text: `iserr:${provider}` } }), new AbortController().signal);
+  const evs: RuntimeEvent[] = [];
+  for await (const e of h.events) evs.push(e);
+  await h.close();
+  const r = end(evs);
+  assert.equal(r.outcome, "error");
+  assert.equal(r.error?.code, "provider_error");
+  assert.match(r.error?.message ?? "", /を使えないと答えた/);
+  // 元の文がログインの切れなら auth_missing のまま
+  const h2 = startWith(mk({ maxRestarts: 0 }), req({ modelValue: "m-x", input: { text: "iserr:Not logged in · Please run /login" } }), new AbortController().signal);
+  const evs2: RuntimeEvent[] = [];
+  for await (const e of h2.events) evs2.push(e);
+  await h2.close();
+  assert.equal(end(evs2).error?.code, "auth_missing");
 });

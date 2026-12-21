@@ -1,9 +1,10 @@
 import type { UnlistenFn } from "~/tauri";
 import { useIntervalFn } from "@vueuse/core";
 import { listSessions, onSessionListChanged } from "../api";
+import { listIsWhole } from "../api/session-list-notice";
 import { pruneComposerDrafts } from "./composerDrafts";
 import { rowSleepBlock } from "./sleepButton";
-import { DEFAULT_AGENT, agentMarkText, agentMissing, agentOf, agentTip, agentUnusable } from "./agentView";
+import { DEFAULT_AGENT, agentMarkText, agentMissing, modelRefused, agentOf, agentTip, agentUnusable } from "./agentView";
 import { namedAgentShown } from "./namedAgents";
 import type { ChipKey } from "./useSessionBoard";
 import { capActivity, sessionProgress, UNKNOWN_ACTIVITY_GRACE_MS, startupWaiting, type SessionProgress } from "./sessionStatus";
@@ -56,6 +57,8 @@ export interface SessionGroup {
   unusable: string | null;
   /** W54: the session's named agent cannot be found (the reason; null = found). */
   agentMissing: string | null;
+  /** The center refused to start the session for its model (the reason; null = not that case). */
+  modelRefused: string | null;
   /** The agent can report the number of background runs (false: not known, so none is counted). */
   backgroundKnown: boolean;
   /** The claude's auth state as the center reports it (null: not reported). */
@@ -83,7 +86,8 @@ export function useBoard() {
   function setCenterList(next: SessionList) {
     if (next.rev < centerList.value.rev) return;
     centerList.value = next;
-    if (next.reachable && next.rev >= 0) pruneComposerDrafts(next.sessions.map((s) => s.name));
+    // only a whole list says that a session is gone (with a `reason` it may only be missing from it: its draft stays)
+    if (listIsWhole(next) && next.rev >= 0) pruneComposerDrafts(next.sessions.map((s) => s.name));
     // When each session was first seen connected (an `unknown` activity is shown only after `UNKNOWN_ACTIVITY_GRACE_MS`).
     const t = Date.now();
     const seen: Record<string, number> = {};
@@ -141,6 +145,7 @@ export function useBoard() {
           modelMark: {},
           unusable: null,
           agentMissing: null,
+          modelRefused: null,
           backgroundKnown: true,
           sleeping: false,
           sleepBlock: null,
@@ -170,6 +175,7 @@ export function useBoard() {
       }
       g.unusable = agentUnusable(r);
       g.agentMissing = agentMissing(r);
+      g.modelRefused = modelRefused(r);
       g.backgroundKnown = r.backgroundKnown !== false && r.capabilities?.backgroundCount !== false;
       g.auth = r.auth ?? null;
       g.loginError = r.loginError ?? null;

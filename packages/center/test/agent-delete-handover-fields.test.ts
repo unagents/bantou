@@ -8,8 +8,8 @@ import { def, HandoverCenter, type Row } from "./helpers/handover-center.js";
 
 const A1 = def("a-1", "claude", 1, { defaultModelId: "opus" });
 const A2 = def("a-2", "claude", 2, { defaultModelId: "sonnet" });
-const CX = def("cx", "codex", 3, { defaultModelId: "gpt-x" });
-const FULL = { modelId: "sonnet", agentConfig: { model: "sonnet-value", other: "keep" }, conversationId: "c-old", turnCut: true, sleeping: true };
+const CX = def("cx", "codex", 3, { defaultModelId: "gpt-5.4" });
+const FULL = { modelId: "sonnet", agentConfig: { model: "sonnet", other: "keep" }, conversationId: "c-old", turnCut: true, sleeping: true };
 
 /** 引き継ぎの直後の file と、無関係の保存（手元の行を全部書く）の後の file の両方で check を行う。 */
 async function both(fx: { agents: Row[]; defaultAgentId: string; row: Row; makeHandoff?: () => Promise<unknown> }, act: (c: Row) => Promise<unknown>, check: (r: Row, where: string) => void): Promise<void> {
@@ -19,7 +19,7 @@ async function both(fx: { agents: Row[]; defaultAgentId: string; row: Row; makeH
     const c = await h.boot(fx.makeHandoff ? { makeHandoff: fx.makeHandoff } : {});
     await act(c);
     check(h.row("s")!, "引き継ぎの直後の file");
-    await c.mgr.setModel("un", "user-m");
+    await c.mgr.setModel("un", "haiku");
     check(h.row("s")!, "手元の行を保存した後");
   } finally { await h.close(); }
 }

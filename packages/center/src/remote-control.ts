@@ -202,6 +202,8 @@ export interface RemoteControlSupervisor {
   noteEvents(project: string, events: readonly AgentEvent[]): void;
   /** 部品が screen-block を出した事を控える（準備完了が来ない時の印に、その種類を入れる）。 */
   noteScreenBlock(project: string, kind: string): void;
+  /** 端末の道で知らせを会話へ入れる道が在るか（部品が enqueueNotice を持つか）。 */
+  hasNoticePath?(project: string): boolean;
   /**
    * 知らせを会話へ入れる（部品の enqueueNotice。持たない部品・wrapper でない起動は queued: false）。state = 本体の作業状態（部品が読み手を最新にした後に読み直す）。
    * 端末へ書く時は pty wrapper の入力口を使う。投げない。
@@ -349,10 +351,10 @@ export function modelFor(caps: { centerModel?: false }, agentConfig: Record<stri
   return centerModel || undefined;
 }
 
-/** turn が error で終わった時の lastError の文。種類の名前だけ（本文・URL・鍵を含みうる文は使わない）。 */
-export function turnErrorText(errorClass: string, errorKind: string | undefined): string {
+/** turn が error で終わった時の lastError の文。種類の名前と、あれば短い理由（detail。呼ぶ側が決めた文）。 */
+export function turnErrorText(errorClass: string, errorKind: string | undefined, detail?: string): string {
   const kind = (errorKind ?? "").replace(/[^A-Za-z0-9_:.-]/g, "").slice(0, 60);
-  return `turn が error で終わった: ${errorClass}${kind ? `（${kind}）` : ""}`;
+  return `turn が error で終わった: ${errorClass}${kind ? `（${kind}）` : ""}${detail ? `: ${detail}` : ""}`;
 }
 
 export function createRemoteControlSupervisor(opts: {
@@ -928,6 +930,10 @@ export function createRemoteControlSupervisor(opts: {
       } catch {
         return undefined;
       }
+    },
+    hasNoticePath: (name) => {
+      const e = entries.get(name);
+      return !!(e && adapterOf(e.agent)?.enqueueNotice);
     },
     enqueueNotice: async (name, text, state, o) => {
       try {

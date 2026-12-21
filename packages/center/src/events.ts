@@ -5,6 +5,8 @@ export interface SessionsEvent {
   name: string;
   /** sleepFailed の時だけ: スリープに至らなかった理由（短い日本語）。 */
   detail?: string;
+  /** 利用者の操作でなく、エージェントの削除の引き継ぎによる自動の変更の時だけ付く（agent-deleted）。旧い受け手は無視する。利用者が替えた時には付けない。 */
+  cause?: "agent-deleted";
 }
 
 /** session の turn の終わりの最後の応答（GET /events の SSE event `session-message`）。 */

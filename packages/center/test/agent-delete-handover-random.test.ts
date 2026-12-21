@@ -193,7 +193,7 @@ async function sequence(seed: number, more = false): Promise<void> {
   const aroundStuck = ops.filter(([, what]) => ["作成", "削除", "改名", "定義の削除"].includes(what)).map(([, , f]) => f);
   try {
     // 会話の id・使えない種類・旧い行（agentId 無し）を最初から持つ
-    h.seed({ agents: [def("a-1", "claude", 1, { defaultModelId: "opus" }), def("a-2", "claude", 2), def("cx", "codex", 3, { defaultModelId: "gpt-x" })], defaultAgentId: r.pick(["a-1", "a-2", "cx"]), main: [{ name: "p", agentId: r.pick(["a-1", "a-2"]), conversationId: "c-p", sleeping: true }], others: [{ name: "q", agent: "codex", agentId: "cx", conversationId: "t-q", sleeping: true }] });
+    h.seed({ agents: [def("a-1", "claude", 1, { defaultModelId: "opus" }), def("a-2", "claude", 2), def("cx", "codex", 3, { defaultModelId: "gpt-5.4" })], defaultAgentId: r.pick(["a-1", "a-2", "cx"]), main: [{ name: "p", agentId: r.pick(["a-1", "a-2"]), conversationId: "c-p", sleeping: true }], others: [{ name: "q", agent: "codex", agentId: "cx", conversationId: "t-q", sleeping: true }] });
     c = await boot();
     for (const n of ["p", "q"]) { remember(n); const row = h.row(n)!; owner.set(row.conversationId, row.agentId); }
     await check();

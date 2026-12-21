@@ -72,8 +72,8 @@ for (const [label, flags, reason] of cases) {
   test(`E2h-model ${label} の会話の session は起こし直さず、保存して理由を返す`, async () => {
     const mgr = await setup(flags);
     const pid = pidOf(mgr);
-    const r = await mgr.setModel("a", "claude-y", { restart: true });
-    assert.equal(r.model, "claude-y");
+    const r = await mgr.setModel("a", "opus", { restart: true });
+    assert.equal(r.model, "opus");
     assert.equal(r.modelRestarted, false);
     assert.match(r.modelRestartReason ?? "", reason);
     assert.equal(pidOf(mgr), pid, "起こし直していない");
@@ -83,7 +83,7 @@ for (const [label, flags, reason] of cases) {
 test("E2h-model 安全な状態の会話の session は起こし直す（pid が替わる）", async () => {
   const mgr = await setup();
   const pid = pidOf(mgr);
-  const r = await mgr.setModel("a", "claude-y", { restart: true });
+  const r = await mgr.setModel("a", "opus", { restart: true });
   assert.equal(r.modelRestarted, true);
   assert.equal(r.modelRestartReason, null);
   await until(() => mgr.list()[0]!.state === "connected" && pidOf(mgr) !== pid);
@@ -92,10 +92,10 @@ test("E2h-model 安全な状態の会話の session は起こし直す（pid が
 test("E2h-model 眠っている会話の session は起こさず理由を返す。restart 無しは null", async () => {
   const mgr = await setup();
   await mgr.sleep("a");
-  const r = await mgr.setModel("a", "claude-y", { restart: true });
+  const r = await mgr.setModel("a", "opus", { restart: true });
   assert.equal(r.modelRestarted, false);
   assert.match(r.modelRestartReason ?? "", /眠っている/);
-  const r2 = await mgr.setModel("a", "claude-z");
+  const r2 = await mgr.setModel("a", "haiku");
   assert.equal(r2.modelRestarted, null);
   assert.equal(r2.modelRestartReason, null);
 });
@@ -105,11 +105,11 @@ test("E2h-model 作業中（busy）の会話の session は interrupt 無しで�
   const pid = pidOf(mgr);
   assert.equal(await mgr.conversationSend?.("a", "SLOW work"), true);
   await until(() => mgr.list()[0]!.activity === "working");
-  const r = await mgr.setModel("a", "claude-y", { restart: true, interrupt: false });
+  const r = await mgr.setModel("a", "opus", { restart: true, interrupt: false });
   assert.equal(r.modelRestarted, false);
   assert.match(r.modelRestartReason ?? "", /^作業中。中断して反映するには確認が要る$/);
   assert.equal(pidOf(mgr), pid);
-  const r2 = await mgr.setModel("a", "claude-z", { restart: true, interrupt: true });
+  const r2 = await mgr.setModel("a", "haiku", { restart: true, interrupt: true });
   assert.equal(r2.modelRestarted, true);
   await until(() => mgr.list()[0]!.state === "connected" && pidOf(mgr) !== pid);
 });
@@ -120,7 +120,7 @@ test("E2h-model 未返答の ask がある会話の session は needs-input で�
   assert.equal(await mgr.conversationSend?.("a", "ask"), true);
   await until(() => (mgr.conversationOf?.("a")?.askBroker?.pending().length ?? 0) > 0);
   assert.equal(mgr.list()[0]!.activity, "needs-input");
-  const r = await mgr.setModel("a", "claude-y", { restart: true, interrupt: true });
+  const r = await mgr.setModel("a", "opus", { restart: true, interrupt: true });
   assert.equal(r.modelRestarted, false);
   const reason = r.modelRestartReason ?? "";
   assert.match(reason, /needs-input.*の間は起こし直さない。次の起動から反映する$/);
