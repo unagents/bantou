@@ -34,6 +34,16 @@ export interface ChildStdin {
  */
 export const HEAD_BYTES = 1024;
 
+/**
+ * 子が死んでも、EPIPE は event loop が回るまで stream に出ない事がある（列に未完了の write が在ると、node は次の write を
+ * 同期で試さず列へ足すだけ）。その間 write は true を返し続け、列は伸び続ける。列が次を超えたら「もう届かない」と見て false にする。
+ * - 未完了の write の件数: 死んだ子へ小さい行を送り続けると何百万件にもなる。正常な子は、読むのが遅くても数件。これが主。
+ * - 列の byte 数: 製品の最大の 1 行（画面の添付 20 MB を base64 にした約 27 MB）が 1 件で入っても壊れた扱いにしない。
+ *   大きい 1 行を足しただけで超える値にしてはいけない（16 MiB だと、27 MB の 1 行で会話が止まった）。保険の値。
+ */
+export const MAX_PENDING_WRITES = 100_000;
+export const MAX_PENDING_BYTES = 256 * 1024 * 1024;
+
 type Flushable = { flush: () => unknown };
 
 export interface ChildStdinOptions {
@@ -63,6 +73,7 @@ export function createChildStdin(child: Pick<ChildProcess, "stdin" | "on">, onBr
   const findSink = options.sinkOf ?? bunSink;
   const warn = options.warn ?? ((m: string) => console.error(m));
   let open = stdin !== null && stdin !== undefined;
+  let pendingWrites = 0;
 
   const broke = (err: unknown) => {
     if (!open) return;
@@ -80,7 +91,10 @@ export function createChildStdin(child: Pick<ChildProcess, "stdin" | "on">, onBr
   /** 渡して、壊れていないかをその場で見る。 */
   const push = (s: Writable, data: Buffer): boolean => {
     try {
-      s.write(data);
+      pendingWrites++;
+      s.write(data, () => {
+        pendingWrites--;
+      });
       const flushed = findSink(s)?.flush();
       // 相手が読まず流し切れない時は promise。後の失敗はここで受ける
       if (flushed instanceof Promise) flushed.catch(broke);
@@ -90,6 +104,7 @@ export function createChildStdin(child: Pick<ChildProcess, "stdin" | "on">, onBr
       return false;
     }
     if (s.errored) broke(s.errored);
+    else if (pendingWrites > MAX_PENDING_WRITES || s.writableLength > MAX_PENDING_BYTES) broke({ code: "EBACKLOG" });
     return open && s.writable;
   };
 

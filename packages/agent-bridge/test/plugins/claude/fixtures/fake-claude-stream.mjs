@@ -3,6 +3,7 @@
 //   split: 1 行を 3 つの chunk に分けて書き、壊れた行を 1 つ書き、改行の無い最後の行を書いて終わる
 //   hang: stdin が閉じても終わらない（SIGTERM で終わる）
 //   stubborn: SIGTERM も無視する（SIGKILL で終わる）
+//   deaf: stdin を読まず、終わらない（書き込みが列に溜まる）
 //   crash: 1 行書いて code 3 で終わる
 //   epipe: stdin（fd 0）を自分で閉じ、終わらない（driver の書き込みが EPIPE になる。SIGTERM で終わる）
 //   epipe-stubborn: epipe と同じで、SIGTERM も無視する（SIGKILL で終わる）
@@ -28,6 +29,9 @@ if (mode === "split") {
 } else if (mode === "epipe" || mode === "epipe-stubborn") {
   if (mode === "epipe-stubborn") process.on("SIGTERM", () => {});
   closeSync(0);
+  out({ type: "system", subtype: "init", session_id: "s1" });
+  keep();
+} else if (mode === "deaf") {
   out({ type: "system", subtype: "init", session_id: "s1" });
   keep();
 } else if (mode === "late") {
