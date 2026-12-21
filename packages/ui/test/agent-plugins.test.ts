@@ -53,6 +53,26 @@ describe("list", () => {
   });
 });
 
+describe("one distribution, two IDs", () => {
+  const url = "https://example.test/shared/versions.json";
+  const two = () => cat(entry({ pluginId: "alpha", source: { type: "https", url } }), entry({ pluginId: "beta", source: { type: "https", url }, pluginVersion: "2.0.0" }));
+  test("both IDs are listed with the same source and each keeps its own row", async () => {
+    const m = createAgentPlugins(fake({ list: async () => two() }).api);
+    await m.load();
+    assert.deepEqual(m.plugins.value.map((p) => p.pluginId), ["alpha", "beta"]);
+    assert.deepEqual(m.plugins.value.map((p) => sourceLabel(p.source)), [url, url]);
+    assert.deepEqual(m.plugins.value.map((p) => versionLabel(p)), ["1.0.0", "2.0.0"]);
+  });
+  test("each ID can be picked on its own: the calls carry that ID only", async () => {
+    const { api, calls } = fake({ list: async () => two() });
+    const m = createAgentPlugins(api);
+    await m.load();
+    await m.setEnabled("beta", false);
+    await m.remove("alpha");
+    assert.deepEqual(calls, [["setEnabled", "beta", false], ["remove", "alpha"]]);
+  });
+});
+
 describe("operations", () => {
   test("each calls the api and takes the answer", async () => {
     const { api, calls } = fake();

@@ -38,24 +38,15 @@ export function agentPluginsTests(prefix: string, size: { width: number; height:
       await expect(page.getByTestId("agent-plugins-readonly")).toHaveCount(0);
     });
 
-    test("adds an npm and a Release plugin", async ({ page, stack }) => {
+    test("adds a plugin by its versions URL", async ({ page, stack }) => {
       await page.goto("/");
       await open(page);
-      await page.getByTestId("agent-plugin-add-id").fill("npmone");
-      await page.getByTestId("agent-plugin-add-kind").selectOption({ index: 0 });
-      await page.getByTestId("agent-plugin-add-package").fill("@a/npmone");
+      await page.getByTestId("agent-plugin-add-id").fill("urlone");
+      await page.getByTestId("agent-plugin-add-url").fill("https://example.test/urlone/versions.json");
       await page.getByTestId("agent-plugin-add-submit").click();
-      await expect(row(page, "npmone")).toBeVisible();
-      await page.getByTestId("agent-plugin-add-id").fill("relone");
-      await page.getByTestId("agent-plugin-add-kind").selectOption("github-release");
-      await page.getByTestId("agent-plugin-add-repo").fill("x/relone");
-      await page.getByTestId("agent-plugin-add-submit").click();
-      await expect(row(page, "relone")).toBeVisible();
-      const added = stack.agentPlugins.filter((p) => ["npmone", "relone"].includes(String(p.pluginId))).map((p) => p.source);
-      expect(added).toEqual([
-        { type: "npm", registry: "npmjs", package: "@a/npmone" },
-        { type: "release", provider: "github", repo: "x/relone", tagPrefix: "v" },
-      ]);
+      await expect(row(page, "urlone")).toBeVisible();
+      const added = stack.agentPlugins.filter((p) => String(p.pluginId) === "urlone").map((p) => p.source);
+      expect(added).toEqual([{ type: "https", url: "https://example.test/urlone/versions.json" }]);
     });
 
     test("enable / disable and remove with a confirmation", async ({ page, stack }) => {
