@@ -71,7 +71,7 @@ const iconsOf = (b: string): string[] => b.match(/i-lucide-[a-z0-9-]+/g) ?? [];
 
 describe("止める釦の icon は割り込みと見分けられる", () => {
   const interrupts = [["components/conversation/Composer.vue", "composer-interrupt"], ["components/conversation/StatusBar.vue", "status-interrupt"]] as const;
-  const stops = [["components/MainBoard.vue", "session-stop"], ["components/MainBoard.vue", "terminal-view-stop"], ["../web/app/components/PhoneSessionPage.vue", "session-stop"]] as const;
+  const stops = [["components/MainBoard.vue", "terminal-view-stop"], ["../web/app/components/PhoneSessionPage.vue", "session-stop"]] as const;
   test("止めるは i-lucide-power。割り込みの釦（入力欄・状態の帯）の icon とは違う", () => {
     assert.equal(STOP_ICON, "i-lucide-power");
     for (const [f, id] of interrupts) {
@@ -86,6 +86,17 @@ describe("止める釦の icon は割り込みと見分けられる", () => {
       assert.match(b, /:icon="STOP_ICON"/, `${f} ${id}`);
       assert.deepEqual(iconsOf(b), [], `${f} ${id} に別の icon の文字が無い`);
     }
+  });
+});
+
+describe("一覧の行の釦は設定 + 1 つ", () => {
+  test("行に止める釦を出さない（止めるは session の画面の釦）。止まった session は、スリープの位置に起こすを出す", () => {
+    const src = readFileSync(new URL("../components/MainBoard.vue", import.meta.url), "utf8");
+    assert.ok(!src.includes('data-testid="session-stop"'), "一覧の行に session-stop が無い");
+    const sleep = buttonOf("components/MainBoard.vue", "session-sleep");
+    assert.ok(src.includes('v-if="!fromConfig(g.name) && !wakeButtonShown(g)"'), "スリープは止まった session の行で隠れる");
+    assert.ok(src.includes('v-else-if="!fromConfig(g.name) && wakeButtonShown(g)"'), "起こすはスリープの代わりに出る");
+    assert.ok(sleep.includes("i-lucide-moon"));
   });
 });
 

@@ -293,9 +293,9 @@ defineExpose({ openCenter, openCenterUpdate });
                 :data-name="g.name"
                 @click="openSettings(g.name)"
               />
-              <!-- center の config 由来の project は眠らせられない: 操作を出さない -->
+              <!-- center の config 由来の project は眠らせられない: 操作を出さない。止まった session は、スリープの位置に「起こす」を出す（行の釦は設定 + 1 つのまま。「止める」は session の画面の釦） -->
               <UButton
-                v-if="!fromConfig(g.name)"
+                v-if="!fromConfig(g.name) && !wakeButtonShown(g)"
                 class="rounded-none"
                 variant="ghost"
                 color="neutral"
@@ -309,21 +309,7 @@ defineExpose({ openCenter, openCenterUpdate });
                 @click="clickSleep(g, sleep, askSleep)"
               />
               <UButton
-                v-if="!fromConfig(g.name)"
-                class="rounded-none"
-                variant="ghost"
-                color="neutral"
-                size="xs"
-                :icon="STOP_ICON"
-                :aria-label="`${g.name} を止める`"
-                :disabled="stopButtonState(g, stopping(g.name)).disabled"
-                :title="stopButtonState(g, stopping(g.name)).title"
-                data-testid="session-stop"
-                :data-name="g.name"
-                @click="clickStop(g, stop, askStop, stopping(g.name))"
-              />
-              <UButton
-                v-if="!fromConfig(g.name) && wakeButtonShown(g)"
+                v-else-if="!fromConfig(g.name) && wakeButtonShown(g)"
                 class="rounded-none"
                 variant="ghost"
                 color="neutral"
