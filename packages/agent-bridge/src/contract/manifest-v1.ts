@@ -22,7 +22,8 @@ export type PluginManifestV1 = {
   /** 対応する対象 ID（OS／CPU／libc を含む）。 */
   targets: string[];
   runtimes: { name: RuntimeName; range: string }[];
-  entrypoint: { path: string; kind: EntrypointKind };
+  /** cliName: kind が cli-adapter の時だけ必須。host が解決する既存 CLI の名前（path を含まない）。 */
+  entrypoint: { path: string; kind: EntrypointKind; cliName?: string };
   capabilities: PluginCapabilities;
   models: { models: PluginModel[]; defaultModelId: string };
   settings: { schemaVersion: typeof SETTINGS_SCHEMA_VERSION; fields: SettingField[] };
@@ -30,6 +31,7 @@ export type PluginManifestV1 = {
 
 const CAP_KEYS = ["interactive", "worker", "resume", "interrupt", "approval", "usage"] as const;
 const MODEL_ID_RE = /^[A-Za-z0-9._\[\]][A-Za-z0-9._\[\]-]{0,199}$/;
+const CLI_NAME_RE = /^[A-Za-z0-9._][A-Za-z0-9._-]{0,63}$/;
 const SETTING_KEY_RE = /^[a-z][A-Za-z0-9]{0,63}$/;
 // eslint-disable-next-line no-control-regex
 const CONTROL_RE = /[\u0000-\u001f\u007f-\u009f]/;
@@ -119,11 +121,16 @@ export function validateManifestV1(input: unknown): Validated<PluginManifestV1> 
   let entrypoint = { path: "", kind: "node-module" as EntrypointKind };
   const eo = obj(o.entrypoint, "entrypoint", p);
   if (eo) {
-    rejectUnknown(eo, ["path", "kind"], "entrypoint", p);
+    rejectUnknown(eo, ["path", "kind", "cliName"], "entrypoint", p);
     const pp = relativePathProblem(eo.path);
     if (pp) p.push(`entrypoint.path: ${pp}`);
     if (!(ENTRYPOINT_KINDS as readonly string[]).includes(eo.kind as string)) p.push(`entrypoint.kind: unknown execution kind (${String(eo.kind)})`);
-    entrypoint = { path: eo.path as string, kind: eo.kind as EntrypointKind };
+    const cli = eo.cliName;
+    if (eo.kind === "cli-adapter") {
+      if (cli === undefined) p.push("entrypoint.cliName is required for cli-adapter");
+      else if (typeof cli !== "string" || !CLI_NAME_RE.test(cli) || cli === "." || cli === "..") p.push("entrypoint.cliName: invalid CLI name (only [A-Za-z0-9._-], no path)");
+    } else if (cli !== undefined) p.push("entrypoint.cliName is only allowed for cli-adapter");
+    entrypoint = { path: eo.path as string, kind: eo.kind as EntrypointKind, ...(typeof cli === "string" && eo.kind === "cli-adapter" ? { cliName: cli } : {}) };
   }
 
   const capabilities = {} as PluginCapabilities;
