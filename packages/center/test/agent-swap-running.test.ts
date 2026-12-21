@@ -38,7 +38,7 @@ async function until(fn: () => boolean, ms = 8000): Promise<void> {
 const ack = { acknowledgeNewConversation: true, refusal: () => null };
 
 let n = 0;
-type Rig = { onWake?: (dir: string) => Promise<void>; onTake?: (dir: string) => Promise<void>; seed?: Record<string, string>; wake?: "none" | "throw"; codexStart?: boolean; peer?: { calls: number }; cxDefault?: string; divider?: boolean; codexBroken?: boolean; midSwap?: () => void; fbHold?: Promise<void>; startHold?: { p: Promise<void>; reached: () => void; after?: boolean } };
+type Rig = { onWake?: (dir: string) => Promise<void>; onTake?: (dir: string) => Promise<void>; seed?: Record<string, string>; wake?: "none" | "throw"; codexStart?: boolean; peer?: { calls: number }; cxDefault?: string; divider?: boolean; codexBroken?: boolean; midSwap?: () => void; fbHold?: Promise<void>; startHold?: { p: Promise<void>; reached: () => void; after?: boolean; skip?: number } };
 const wakeCalls: string[] = [];
 const retracted = { n: 0 };
 async function rig(o: Rig = {}) {
@@ -60,8 +60,10 @@ async function rig(o: Rig = {}) {
     const hold = o.startHold;
     const orig = sup.conversationLaunch!.bind(sup);
     let first = true;
+    let skip = hold.skip ?? 0; // 最初の skip 回は詰まらせず通す（restore の起動を通してから、その後の起動を詰まらせる）
     (sup as { conversationLaunch: typeof sup.conversationLaunch }).conversationLaunch = (async (...a: Parameters<NonNullable<typeof sup.conversationLaunch>>) => {
-      if (first) { first = false; hold.reached(); await hold.p; }
+      if (skip > 0) skip--;
+      else if (first) { first = false; hold.reached(); await hold.p; }
       return orig(...a);
     }) as typeof sup.conversationLaunch;
   }
@@ -449,11 +451,12 @@ test("AP-STOP9 (a) 種類替えの supervisor.add の前後で止めると stopp
     // setAgent が「起こしている途中」で断られない
     await r.mgr.setAgent("pm1", "claude", ack).catch((e: Error) => assert.ok(!/起こしている途中/.test(e.message), e.message));
     // Center の再起動の後も止まったまま
+    const wakesBefore = wakeCalls.length;
     const r2 = await reborn(r);
     await r2.mgr.restore();
     await new Promise((res) => setTimeout(res, 800));
     assert.ok(stoppedState(pm1(r2).state), "再起動の後も止まったまま");
-    assert.equal(wakeCalls.filter((x) => x === "fb-1").length <= 1, true);
+    assert.equal(wakeCalls.length, wakesBefore, "再起動で引継ぎの起床をしない");
   });
 });
 
@@ -554,4 +557,70 @@ test("AP-STOP9 (f) 詰まっている起動の最中に stop → start で起こ
   await wakeP;
   await new Promise((res) => setTimeout(res, 800));
   assert.equal(pm1(r).state, "connected", "新しい起動が止まらない");
+});
+
+test("AP-STOP10 autostart（start の auto）は止めた session を起こさず、印も消さない。明示の start は印を消して起こす", async () => {
+  const r = await rig();
+  await r.mgr.restore();
+  await until(() => pm1(r).state === "connected");
+  await r.mgr.stop("pm1");
+  assert.ok(stoppedState(pm1(r).state));
+  // 同じ process の autostart
+  await r.mgr.start("pm1", { auto: true });
+  await new Promise((res) => setTimeout(res, 500));
+  assert.ok(stoppedState(pm1(r).state), "autostart で起きない");
+  assert.equal((await readRecs(r.dir)).find((x) => x.name === "pm1")!.userStopped, true, "印が残る");
+  // Center の再起動の後の autostart（restore の後に走る）
+  const r2 = await reborn(r);
+  await r2.mgr.restore();
+  await r2.mgr.start("pm1", { auto: true });
+  await new Promise((res) => setTimeout(res, 500));
+  assert.ok(stoppedState(pm1(r2).state), "再起動の後の autostart でも起きない");
+  assert.equal((await readRecs(r2.dir)).find((x) => x.name === "pm1")!.userStopped, true, "再起動の後も印が残る");
+  // 明示の start は起こす
+  await r2.mgr.start("pm1", { resume: true });
+  await until(() => pm1(r2).state === "connected");
+  assert.equal((await readRecs(r2.dir)).find((x) => x.name === "pm1")!.userStopped, undefined, "明示の start は印を消す");
+  // 止めていない session の autostart は今まで通り起こす
+  const r3 = await rig();
+  await r3.mgr.restore();
+  await r3.mgr.start("pm1", { auto: true });
+  await until(() => pm1(r3).state === "connected");
+});
+
+test("AP-STOP10 (f の残り) restartFresh の起動を詰まらせた最中に stop → start で起こすと、古い restartFresh が返っても新しい起動を止めない", async () => {
+  const hold = gate();
+  const reached = gate();
+  const r = await rig({ startHold: { p: hold.p, reached: reached.open, skip: 1 } });
+  await r.mgr.restore();
+  await until(() => pm1(r).state === "connected");
+  const fresh = r.mgr.restartFresh("pm1").catch(() => undefined);
+  await soon(reached.p, "restartFresh の起動");
+  await soon(r.mgr.stop("pm1"), "stop");
+  await r.mgr.start("pm1", { resume: true });
+  await until(() => pm1(r).state === "connected");
+  hold.open();
+  await fresh;
+  await new Promise((res) => setTimeout(res, 800));
+  assert.equal(pm1(r).state, "connected", "新しい起動が止まらない");
+  assert.equal((await readRecs(r.dir)).find((x) => x.name === "pm1")!.userStopped, undefined);
+});
+
+test("AP-STOP10 (f の残り) setAgent の起動を詰まらせた最中に stop → start で起こすと、古い setAgent が返っても新しい起動を止めない", async () => {
+  const hold = gate();
+  const reached = gate();
+  const r = await rig({ startHold: { p: hold.p, reached: reached.open, skip: 1 } });
+  await withCodexPath(r.dir, async () => {
+    await r.mgr.restore();
+    await until(() => pm1(r).state === "connected");
+    const sw = r.mgr.setAgent("pm1", "a-cx", ack).catch(() => undefined);
+    await soon(reached.p, "setAgent の起動");
+    await soon(r.mgr.stop("pm1"), "stop");
+    await r.mgr.start("pm1", { resume: true });
+    await until(() => pm1(r).state === "connected");
+    hold.open();
+    await sw;
+    await new Promise((res) => setTimeout(res, 800));
+    assert.equal(pm1(r).state, "connected", "新しい起動が止まらない");
+  });
 });

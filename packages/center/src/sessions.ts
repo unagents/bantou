@@ -308,8 +308,8 @@ export interface SessionManager {
   /** 部品が会話の id を知らせた（conversation event）。記録に残し、center の再起動で同じ会話の続きを指せるようにする。新しい会話の起動で古い id は捨てる。 */
   noteConversation(name: string, conversationId: string): Promise<void>;
   list(): SessionInfo[];
-  /** 会話の道を含む起動の入口（rc_start・autostart）。会話の session は会話の supervisor を起こし、状態は SessionInfo で返す。 */
-  start(name: string, o?: { resume?: boolean }): Promise<SessionInfo>;
+  /** 会話の道を含む起動の入口（rc_start・autostart）。auto: true は自動の道（autostart）。利用者が止めた session は起こさず、印も消さない（D149）。省略は明示の start（印を消して起こす）。会話の session は会話の supervisor を起こし、状態は SessionInfo で返す。 */
+  start(name: string, o?: { resume?: boolean; auto?: boolean }): Promise<SessionInfo>;
   /** 起こす釦（AP-STOP9）: 止めた印を消して起こす。引継ぎ（sleepHandoff）が残っていれば wake の道（引継ぎで新しい会話）、無ければ start(resume)。 */
   restartSession(name: string): Promise<SessionInfo>;
   /** 引き継ぎが file を書き換える操作（削除・再割り当て）を、ほかの操作・保存と同じ直列の中で行う。手元の行は、書いた直後に handover.onWritten で替わる。 */
@@ -3136,7 +3136,8 @@ export function createSessionManager(opts: {
           } catch (e) {
             throw new Error(`代替の引継ぎを作れないので替えない: ${e instanceof Error ? e.message : String(e)}`);
           }
-          next.sleeping = true;
+          // 利用者が止めた session は止まったまま（引継ぎだけ残す。起こす時の restartSession が眠りの形にして引継ぎで起こす）
+          if (next.userStopped !== true) next.sleeping = true;
         }
         // 別の定義へ替えたら（同じ種類でも）モデルの上書きを消し、新しい定義の既定に戻す
         {
@@ -3352,6 +3353,8 @@ export function createSessionManager(opts: {
     sessionsUsingAgent: (agentId: string) => [...new Set([...saved.values(), ...foreign.values()].filter((r) => usesAgent(r, agentId)).map((r) => r.name))],
     launchDirsUsingAgent: (agentId: string) => [...new Set([...saved.values(), ...foreign.values()].filter((r) => usesAgent(r, agentId)).flatMap((r) => [resolve(r.path), ...composeAddDirs(common, r.settings)]))],
     start: async (name, o = {}) => {
+      // 自動の道（autostart）は、利用者が止めた session を起こさず、印も消さない（D149。起こすのは明示の start か restartSession だけ）
+      if (o.auto === true && saved.get(name)?.userStopped === true) return info(supervisor.status(name));
       // 明示の start（rc_start・起こす釦）は止めた印を消す。新しい起動の世代を進め、止める前から続く古い操作が新しい起動を取り消さないようにする
       bumpGen(name);
       const rec = saved.get(name);

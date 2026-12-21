@@ -73,8 +73,12 @@ beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "center-sleep-"));
   config = parseConfig({ conversationView: false, workspace: join(dir, "ws"), projects: [{ name: "cfg", path: join(dir, "cfgproj") }] }, join(dir, "c.json"));
 });
+// 後始末の stop（利用者の stop は身代わりを外し終えるまで待つ）で、手動で放す身代わりの gate を待たない
+let cleaning = false;
 afterEach(async () => {
+  cleaning = true;
   for (const m of mgrs.splice(0)) for (const x of m.list()) await m.stop(x.name).catch(() => {});
+  cleaning = false;
   await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
 
@@ -294,7 +298,7 @@ const setupGated = (extra: Partial<Parameters<typeof createSessionManager>[0]> =
     onSleepChange: (n, sl) => {
       flush();
       ev.push(`${n}:${sl}`);
-      if (sl) return;
+      if (sl || cleaning) return;
       return new Promise<void>((r) => {
         releases.push(() => {
           flush();

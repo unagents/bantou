@@ -755,7 +755,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   for (const p of config.projects) {
     if (!p.autostart) continue;
     // 共通の設定（追加指示など）も記録と一緒に読むので、読み終えてから起こす（上限なし）
-    sessions.whenLoaded(Infinity).then(() => sessions.start(p.name)).catch((e: unknown) => {
+    sessions.whenLoaded(Infinity).then(() => sessions.start(p.name, { auto: true })).catch((e: unknown) => {
       log(`autostart 失敗: project=${p.name} ${e instanceof Error ? e.message : String(e)}`);
     });
   }

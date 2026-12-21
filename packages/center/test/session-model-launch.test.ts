@@ -60,7 +60,18 @@ function world(defs: Record<string, Def> = { claude: { kind: "claude", name: "cl
       namedAgentInfo: (id: string) => defs[id] ?? null,
       conversation: { claudePath: process.execPath, prefixArgs: [FAKE], codexPath: process.execPath, codexPrefixArgs: [FAKE_CODEX], env: { FAKE_LOG: codexLog, FAKE_ARGV_LOG: argvLog, FAKE_SLOW_MARK: "SLOW", FAKE_SLOW_MS: "3000" } },
     } as Parameters<typeof createSessionManager>[0]);
-    const close = async () => { for (const s of mgr.list()) await mgr.stop(s.name).catch(() => {}); await sup.shutdown(); };
+    // center の終了の再現: 実際の終了（supervisor.shutdown）は止めた印を残さない。mgr.stop は利用者の stop（D149 で印を残す）なので、止めた後に印を外して「終了しただけ」の記録にする
+    const close = async () => {
+      for (const s of mgr.list()) await mgr.stop(s.name).catch(() => {});
+      await sup.shutdown();
+      for (const f of ["sessions.json", "agent-sessions.json"]) {
+        const p = join(dir, f);
+        if (!existsSync(p)) continue;
+        const rows = JSON.parse(readFileSync(p, "utf8")) as Record<string, unknown>[];
+        for (const r of rows) delete r.userStopped;
+        writeFileSync(p, JSON.stringify(rows));
+      }
+    };
     cleanups.push(close);
     closeCur = close;
     return mgr;
