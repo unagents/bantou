@@ -52,6 +52,26 @@ const isInside = (root: string, p: string): boolean => p === root || p.startsWit
 const isProtected = (name: string | undefined): boolean => name !== undefined && KEEP_ENTRIES.includes(name.toLowerCase());
 
 type Rejected = { reason: string };
+type Identity = { dev: number; ino: number; reason: string };
+
+/**
+ * 守る物の実体（dev と ino）: 範囲の dir そのものと、その直下の KEEP_ENTRIES（在る物だけ）。
+ * 名前の比べ（toLowerCase）は file system の名前の同一視と一致しない（HFS+ は U+200C などの文字を無視し、
+ * APFS は ſ を s と同じに扱う）ので、最後は実体で比べる。
+ */
+async function protectedIdentities(realRoot: string): Promise<Identity[]> {
+  const root = await lstat(realRoot);
+  const out: Identity[] = [{ dev: root.dev, ino: root.ino, reason: "path の dir そのものは消せない" }];
+  for (const name of KEEP_ENTRIES) {
+    try {
+      const s = await lstat(join(realRoot, name));
+      out.push({ dev: s.dev, ino: s.ino, reason: PROTECTED_MSG });
+    } catch (e) {
+      if (!isMissing(e)) throw e;
+    }
+  }
+  return out;
+}
 
 /**
  * path 1 つを消す。判定の順序:
@@ -60,7 +80,9 @@ type Rejected = { reason: string };
  *  3. 字面の正規化（`.` と空を落とし、`..` は拒否）。何も残らない = path そのもの → 拒否
  *  4. 先頭要素が KEEP_ENTRIES（.git。大文字小文字を区別しない）なら拒否
  *  5. 親を realpath で解決し、範囲の realpath の中か確認（symlink 経由の脱出を拒否）。解決後の先頭要素も 4 と同じ検査
- *  6. 対象を lstat（symlink は辿らない）。dir は recursive: true の時だけ
+ *  6. 対象を lstat（symlink は辿らない）。守る物（範囲の dir そのもの・KEEP_ENTRIES）と同じ実体（dev と ino）なら拒否
+ *     （大文字小文字を区別しない・文字を無視する file system で、4・5 の名前の検査をすり抜ける別名を止める。hard link も同じ実体）。
+ *     dir は recursive: true の時だけ
  *  7. 削除の直前に lstat と親の realpath を取り直し、5・6 の結果と同じか確認（TOCTOU の窓を狭める）
  *  8. 非 dir は unlink（symlink は link 自体）、dir は rm recursive（node の rm は symlink を辿らない）
  */
@@ -89,11 +111,15 @@ async function rmOne(rootDir: string, raw: string, recursive: boolean): Promise<
   if (isProtected(relative(realRoot, full).split(sep)[0])) return { reason: PROTECTED_MSG };
 
   let st;
+  let keep: Identity[];
   try {
     st = await lstat(full);
+    keep = await protectedIdentities(realRoot);
   } catch (e) {
     return { reason: isMissing(e) ? "存在しない" : errMsg(e) };
   }
+  const same = keep.find((k) => k.dev === st.dev && k.ino === st.ino);
+  if (same) return { reason: same.reason };
   const isDir = st.isDirectory();
   if (isDir && !recursive) return { reason: "dir は recursive: true が必要" };
 
