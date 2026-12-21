@@ -80,6 +80,7 @@ fi
 echo "== JAI の SDK（成果物に入れない）"
 # SDK は release に要らない（各 host の置き場から実行の時に読む）。成果物の検査 script が在る事だけを見る
 if node --check "$SCRIPT_DIR/../../../packages/agent-bridge/scripts/jai/check-no-jai-sdk.mjs" 2>/dev/null; then ok "packages/agent-bridge/scripts/jai/check-no-jai-sdk.mjs がある"; else ng "packages/agent-bridge/scripts/jai/check-no-jai-sdk.mjs が無い・壊れている（release.sh が成果物の検査に使う）"; fi
+if node --check "$SCRIPT_DIR/../../../packages/agent-bridge/scripts/jai/check-no-agent-plugin.mjs" 2>/dev/null; then ok "packages/agent-bridge/scripts/jai/check-no-agent-plugin.mjs がある"; else ng "packages/agent-bridge/scripts/jai/check-no-agent-plugin.mjs が無い・壊れている（release.sh がアダプタの実体の検査に使う）"; fi
 
 echo "== GitHub（gh）"
 if gh auth status >/dev/null 2>&1; then

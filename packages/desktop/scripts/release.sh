@@ -88,6 +88,11 @@ check_no_jai_sdk() {
   node packages/agent-bridge/scripts/jai/check-no-jai-sdk.mjs "$@" || { echo "error: a release artifact holds the JAI SDK (see above); do not publish" >&2; exit 1; }
 }
 
+# 出来た成果物に公式・私有のアダプタの実体が入っていない事（#82）。切り替えは env AGENT_PLUGIN_CHECK_MODE（既定 warn = 見つけた物を出して続ける。#82 の移動の PR で strict にする）
+check_no_agent_plugin() {
+  node packages/agent-bridge/scripts/jai/check-no-agent-plugin.mjs "--${AGENT_PLUGIN_CHECK_MODE:-warn}" "$@" || { echo "error: a release artifact holds an agent plugin (see above); do not publish" >&2; exit 1; }
+}
+
 trap on_exit EXIT
 step "clone develop"
 git clone -q --branch develop "$REPO_URL" "$WORK"
@@ -189,6 +194,7 @@ DMG="$BUNDLE/dmg/bantou_${VERSION}_aarch64.dmg"
 # bantou-center.app を build して dmg に足す（updater の tar.gz には入らない）
 packages/desktop/scripts/bundle-center-app.sh "$DMG"
 check_no_jai_sdk "$BUNDLE/macos/bantou.app" packages/center-app/src-tauri/target/release/bundle/macos/bantou-center.app "$BUNDLE"/macos/*.tar.gz
+check_no_agent_plugin "$BUNDLE/macos/bantou.app" packages/center-app/src-tauri/target/release/bundle/macos/bantou-center.app "$BUNDLE"/macos/*.tar.gz
 APP_DR="$(codesign -d -r- "$BUNDLE/macos/bantou.app" 2>&1 | grep '^designated' || true)"
 echo "designated requirement: $APP_DR"
 # identity を指定した（"-" = ad-hoc 以外）のに DR が読めない、または cdhash（ad-hoc）のままなら、許可が更新で外れる署名になっている。
@@ -228,6 +234,7 @@ if [[ "$PUBLISH_SERVER" == 1 ]]; then
   PACKED="$(tar -xOzf "$SERVER_TGZ" package/package.json | jq -r '.name + "@" + .version' || true)"
   [[ "$PACKED" == "bantou@$SERVER_VERSION" ]] || { echo "error: the tarball is $PACKED, expected bantou@$SERVER_VERSION" >&2; exit 1; }
   check_no_jai_sdk "$SERVER_TGZ"
+  check_no_agent_plugin "$SERVER_TGZ"
 fi
 
 if [[ "$DRY_RUN" == 1 ]]; then
