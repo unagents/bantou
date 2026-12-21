@@ -9,6 +9,7 @@ import { migrateAgentsV2, fillDefaultModels, codexExecutableExists } from "./age
 import { bootstrapPluginCatalog, type PluginCatalogHandle } from "./plugin-catalog-bootstrap.js";
 import { createPluginCatalogAdmin } from "./plugin-catalog-admin.js";
 import { startPluginUpdater, type PluginUpdater } from "./plugin-catalog-update.js";
+import { launchCatalogOf } from "./launch-v2.js";
 import { createCenterPluginDistribution, type CenterPluginDistribution } from "./plugin-catalog-distribution.js";
 import { OFFICIAL_PLUGIN_DECLARATIONS } from "./official-plugin-declarations.js";
 import { catalogFor, selectionSourceOf } from "./agent-catalogs.js";
@@ -572,7 +573,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   const remotes = createRemoteManager({
     link,
     agentSelections: (owner) => sessions.remoteAgentRecordOf(owner),
-    ...(pluginCatalog?.store ? { launchCatalog: { snapshot: () => pluginCatalog!.store!.snapshot() } } : {}),
+    ...(pluginCatalog?.store ? { launchCatalog: launchCatalogOf(pluginCatalog.store, pluginDistribution) } } : {}),
     tracker,
     // launch の ws（http で待ち受けていれば、実際の port を使う）。宛先の host が決まらなければ undefined（remote_send が error）
     wsUrl: () => (httpPort === null || !config.token ? undefined : workerWsUrl({ bind: args.bind, port: httpPort, token: config.token, ...(config.publicHost ? { publicHost: config.publicHost } : {}) })),

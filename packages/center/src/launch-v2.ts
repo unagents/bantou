@@ -26,3 +26,20 @@ export function buildSelectionV2(view: LaunchCatalogView, sel: { pluginId: strin
   if (models !== undefined && !models.includes(sel.modelId)) return { ok: false, reason: "unknown-model", message: `採用版 ${p.pluginVersion} の「${sel.pluginId}」にモデル「${sel.modelId}」が無い。送らない（別のモデルには替えない。選び直すか、選択を消す）` };
   return { ok: true, selection: { version: 2, pluginId: sel.pluginId, modelId: sel.modelId, pluginVersion: p.pluginVersion, catalogRevision: cat.revision } };
 }
+
+/**
+ * カタログの store と配布版の manifest から LaunchCatalogView を作る。モデルの正本は採用版の manifest（§2.1）。
+ * manifest が読めない（未取得・壊れ・配布が無い）時は modelIds が undefined を返し、断らずに送って Server に照合を任せる。
+ */
+export function launchCatalogOf(
+  store: { snapshot(): ReturnType<LaunchCatalogView["snapshot"]> },
+  distribution?: { manifestOf(p: { pluginId: string; pluginVersion: string }): { models: ReadonlyArray<{ id: string }> } | null },
+): LaunchCatalogView {
+  return {
+    snapshot: () => store.snapshot(),
+    modelIds: (pluginId, pluginVersion) => {
+      const m = distribution?.manifestOf({ pluginId, pluginVersion });
+      return m ? m.models.map((x) => x.id) : undefined;
+    },
+  };
+}

@@ -6,7 +6,7 @@ import { type RemoteManager, type RemoteRecord } from "../src/remotes.js";
 import { createStartedRemotes as createRemoteManager } from "./helpers/started-manager.js";
 import type { LaunchInput, ServerLink } from "../src/server-link.js";
 import { createWorkerTracker } from "../src/worker-ws.js";
-import type { LaunchCatalogView } from "../src/launch-v2.js";
+import { buildSelectionV2, type LaunchCatalogView } from "../src/launch-v2.js";
 
 const WS = "ws://10.0.0.5:7910/ws/worker?token=tok";
 const SERVER = "bantou-server-aaaaaaaaaa";
@@ -98,4 +98,15 @@ test("カタログの読み口が無い Center は今までの version 1", async
   const s = setup({ versions: [1, 2], noCatalog: true });
   await send(s.manager);
   assert.equal(s.launches[0]!.agentSelection!.version, 1);
+});
+
+import { launchCatalogOf } from "../src/launch-v2.js";
+test("launchCatalogOf: manifest のモデルで照合し、無いモデルは断る。manifest が読めない時は断らない", () => {
+  const store = { snapshot: () => ({ revision: 3, plugins: [{ pluginId: "claude", enabled: true, pluginVersion: "1.4.0" }] }) };
+  const withM = launchCatalogOf(store, { manifestOf: () => ({ models: [{ id: "opus" }, { id: "sonnet" }] }) });
+  assert.equal(buildSelectionV2(withM, { pluginId: "claude", modelId: "opus" }).ok, true);
+  const bad = buildSelectionV2(withM, { pluginId: "claude", modelId: "nope" });
+  assert.equal(bad.ok, false);
+  if (!bad.ok) assert.equal(bad.reason, "unknown-model");
+  for (const d of [undefined, { manifestOf: () => null }]) assert.equal(buildSelectionV2(launchCatalogOf(store, d), { pluginId: "claude", modelId: "nope" }).ok, true);
 });
