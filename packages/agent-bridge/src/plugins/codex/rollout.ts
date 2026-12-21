@@ -61,7 +61,7 @@ function errorKindOf(error: Obj): string {
 export function errorClassOf(kind: string): ErrorClass {
   const [name, code] = kind.split(":");
   if (name === "usage_limit_exceeded") return "usage-limit";
-  if (name === "unauthorized" || code === "401" || code === "403") return "auth";
+  if (name === "unauthorized" || name === "auth" || code === "401" || code === "403") return "auth";
   return "other";
 }
 

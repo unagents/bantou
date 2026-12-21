@@ -5,7 +5,8 @@ import { existsSync, lstatSync, readFileSync, realpathSync, unlinkSync } from "n
 import { rm } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { atomicWriteSync } from "./atomic-file.js";
-import { isClaudeKind } from "./agents/registry.js";
+import { agentOf, isClaudeKind } from "./agents/registry.js";
+import { pinStoredModel } from "./session-model.js";
 import { EMPTY_FILE_HINT, isTransientRead, READ_RETRY_WAITS } from "./store.js";
 import { AGENT_GONE, AGENT_ID_RE, defaultAfterRemoval, homeOfRecord, pickAgentRow, readRemovedDefaults, REMOVED_DEFAULTS_FILE, resolveDefaultId, type NamedAgentRecord } from "./named-agents.js";
 
@@ -183,6 +184,7 @@ export function migrateRow(before: SessionRow, from: { agentId: string; kind: st
   const cfg = { ...((before.agentConfig as Record<string, unknown> | undefined) ?? {}) };
   delete cfg.model;
   delete after.modelId;
+  delete after.modelOverride;
   if (target.defaultModelId) { after.modelId = target.defaultModelId; cfg.model = target.defaultModelValue ?? target.defaultModelId; }
   if (Object.keys(cfg).length) after.agentConfig = cfg;
   else delete after.agentConfig;
@@ -200,16 +202,25 @@ const sameHeld = (a: Held, b: Held): boolean => a.agentId === b.agentId && a.kin
 export function moveRow(row: SessionRow, m: Move): SessionRow | null {
   if (!sameHeld(heldOf(row), m.held)) return null;
   const next = migrateRow(m.handoff && !row.sleepHandoff ? { ...row, sleepHandoff: m.handoff, sleeping: true } : row, m.from, m.to, m.at);
-  // 計画の後に利用者が選んだモデルは、同じ種類の定義へ移る間は残す（種類が替わると使えない値なので、移し先の既定にする）
-  if (m.to && m.model !== undefined && m.to.kind === m.held.kind && modelKey(row) !== m.model) {
-    for (const k of ["modelId", "agentConfig"] as const) {
+  // 計画の後に利用者が選んだモデルは、同じ種類の定義へ移る間は残す（種類が替わると使えない値なので、移し先の既定にする）。
+  // 「このセッションだけの指定」の印が無い行（既定へ戻した行）は残さず、移し先の既定へ解決する
+  if (m.to && m.model !== undefined && m.to.kind === m.held.kind && modelKey(row) !== "default" && modelKey(row) !== m.model) {
+    for (const k of ["modelId", "modelOverride", "agentConfig"] as const) {
       if (row[k] === undefined) delete next[k];
       else next[k] = row[k];
     }
   }
   return next;
 }
-const modelKey = (r: SessionRow): string => JSON.stringify([r.modelId ?? null, (r.agentConfig as Record<string, unknown> | undefined)?.model ?? null]);
+/**
+ * 計画の時と手元の行のモデルの比べ: 起動の固定（pinStoredModel。sessions と同じ関数）に通した写しで見る。起動の固定は利用者の変更ではない。
+ * 「このセッションだけの指定」の印が無い行は、id・値が何であれ「定義の既定」（既定への解決は定義に依るので比べない）。
+ */
+export const modelKey = (r: SessionRow): string => {
+  const p = { modelId: r.modelId as string | undefined, modelOverride: r.modelOverride as true | undefined, agentConfig: r.agentConfig as Record<string, unknown> | undefined };
+  pinStoredModel(agentOf(r.agent as string | undefined), p);
+  return p.modelOverride === true ? JSON.stringify([p.modelId ?? null, p.agentConfig?.model ?? null]) : "default";
+};
 
 /** 引き継ぎの後に届いた、旧い定義の会話の id を履歴にだけ足す（再開には使わない）。足したら true。 */
 export function noteOldConversation(row: SessionRow, p: PreviousSession): boolean {

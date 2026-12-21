@@ -1736,7 +1736,7 @@ test("会話の session（R34 H1）: restartFresh は resume 無しで stream �
   assert.equal(await resumeOf(), undefined);
   assert.ok(c?.hub.page("cf1", { latest: true }, 50).events.some((e) => e.kind === "divider" && e.reason === "resession"));
   const second = c?.supervisor;
-  const r = await mgr.setModel("cf1", "opus-x", { restart: true });
+  const r = await mgr.setModel("cf1", "haiku", { restart: true });
   assert.deepEqual(tuiStarts(), []);
   assert.equal(r.modelRestarted, true, r.modelRestartReason ?? "");
   assert.equal(second?.state, "stopped");

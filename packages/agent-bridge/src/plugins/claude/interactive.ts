@@ -15,7 +15,7 @@ import { conversationStopStages } from "../../runtime/process/index.ts";
 import { randomUUID } from "node:crypto";
 import { isAbsolute } from "node:path";
 import { claudeContentOf } from "./attachment-input.js";
-import { AUTH_RE } from "./errors.js";
+import { AUTH_RE, modelRefusalText, modelRefusalTextFromToken, resultReasonToken, resultSourceText } from "./errors.js";
 import { buildMcpConfig } from "./mcp.js";
 import { createContextPoll } from "./context-poll.js";
 import { createControlChannel, initializeControl, type ControlChannel, type ControlResult } from "./control-channel.js";
@@ -96,7 +96,7 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
   let launched = false;
   let spawnError: Error | undefined;
   let stderrTail = "";
-  let normalizer: Normalizer = createNormalizer({ sessionId: sessionId ?? "" });
+  let normalizer: Normalizer = createNormalizer({ sessionId: sessionId ?? "", modelValue: request.modelValue });
   const abort = new AbortController();
   let channel: ControlChannel | undefined;
   let driver: ClaudeStreamDriver | undefined;
@@ -196,10 +196,17 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
       if (typeof line.line.result === "string") finalText = line.line.result;
       const sub = line.line.subtype;
       if (line.line.is_error === true || (typeof sub === "string" && sub !== "success")) {
-        const t = typeof line.line.result === "string" && line.line.result.trim() !== "" ? line.line.result.trim()
-          : Array.isArray(line.line.errors) ? line.line.errors.filter((x): x is string => typeof x === "string").join("; ") : "";
-        const msg = t || "claude が error の result を返した";
-        failure = { code: AUTH_RE.test(msg) ? "auth_missing" : "provider_error", message: msg };
+        const t = resultSourceText(line.line);
+        // 決め D130: モデルの断りの result は、提供元の文を載せず決まった文にする（値が無い時は値なしの決まった文）
+        // 決め D132: 判定（auth・モデルの断り）は result の元の文の token で行う。決まった文（起動の値入り）には掛けない。
+        // モデルの断りの時は run_end の finalText にも提供元の文を残さない（error の run_end の finalText は、受け手（plugin.ts は ok の時だけ読む）が使わない）
+        const token = t ? resultReasonToken(t, request.modelValue) : "";
+        const refused = token.startsWith("model_refused:");
+        const msg = refused
+          ? (modelRefusalTextFromToken(token, request.modelValue) ?? "claude がモデルを使えないと答えた。session の設定でモデルを選び直す")
+          : t || "claude が error の result を返した";
+        failure = { code: refused ? "provider_error" : AUTH_RE.test(msg) ? "auth_missing" : "provider_error", message: msg };
+        if (refused) finalText = undefined;
       } else failure = undefined;
     }
     const out = normalizer.push(line);
@@ -302,7 +309,8 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
   /** 1 つの process を起こして initialize まで。 */
   const launch = async (resume: string | undefined): Promise<{ ok: true } | { ok: false; code: RunErrorCode; message: string }> => {
     launches++;
-    normalizer = createNormalizer({ sessionId: sessionId ?? "" });
+    stderrTail = ""; // 今回の起動の stderr だけを見る（前の起動の古い警告を、後の crash に付けない）
+    normalizer = createNormalizer({ sessionId: sessionId ?? "", modelValue: request.modelValue });
     streamingId = null;
     initSeen = false;
     const d = (deps.driverFactory ?? startClaudeStream)({
@@ -315,7 +323,7 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
       onRawLine: (t) => hook(() => hooks?.onRawLine?.(t)),
       onExit: (e) => { if (driver === d) { hook(() => hooks?.onExit?.(d.pid)); void onExit(e); } else hook(() => hooks?.onExit?.(d.pid)); },
       onError: (e) => { spawnError = e; },
-      onStderr: (t) => { stderrTail = (stderrTail + t).slice(-2000); },
+      onStderr: (t) => { if (driver === d) stderrTail = (stderrTail + t).slice(-2000); },
       ...conversationStopStages(request.closeGraceMs),
     });
     driver = d;
@@ -338,7 +346,8 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
   const exitError = (e: ClaudeStreamExit): { code: RunErrorCode; message: string } => {
     if (e.code !== 0 && AUTH_RE.test(stderrTail)) return { code: "auth_missing", message: `claude にログインしていない (code=${e.code} signal=${e.signal})` };
     if (e.code !== 0 && SESSION_RE.test(stderrTail)) return { code: "session_missing", message: `続きにする会話が無い (code=${e.code} signal=${e.signal})` };
-    return { code: "crashed", message: `claude が終わった (code=${e.code} signal=${e.signal})` };
+    const why = modelRefusalText(stderrTail, request.modelValue);
+    return { code: "crashed", message: `claude が終わった (code=${e.code} signal=${e.signal})${why ? `: ${why}` : ""}` };
   };
   const spawnFailure = (e: Error): { code: RunErrorCode; message: string } => {
     const code = (e as NodeJS.ErrnoException).code;
