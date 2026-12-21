@@ -166,3 +166,105 @@ test("リセッションの起動が失敗して元の会話で起こし直す�
   assert.equal(last.resume, true);
   assert.equal(last.conversationId, "OLD");
 });
+
+// ---- 使えない種類（実行 file・SDK が無い）の session を普通の session として持つ（AP-JAI-SET3） ----
+const CLAUDE_ONLY = { namedAgentInfo: (id: string) => (id === "claude" ? { kind: "claude", name: "claude" } : null) };
+async function withNoCodex<T>(f: () => Promise<T>): Promise<T> {
+  setCodexProbeForTest(DOWN);
+  disableLoginShellDiscovery();
+  const saved = process.env.PATH;
+  process.env.PATH = "/nonexistent";
+  try { return await f(); } finally { process.env.PATH = saved; }
+}
+
+test("AP-JAI-SET3 (a): fallbackHandoff つきの setAgent（使えない→使える）で引継ぎが用意され、眠りの形になり、起こさない", async () => {
+  const t = setup("s3a", {}, { ...CLAUDE_ONLY, fallbackHandoff: async (name: string) => ({ id: `fb-${name}`, stored: "file" as const, session: name, fallback: true as const }) });
+  await writeFile(join(t.dir, "agent-sessions.json"), `${JSON.stringify([t.rec("cx", { agent: "codex" })])}\n`);
+  await withNoCodex(async () => {
+    await t.mgr.restore();
+    const res = await t.mgr.setAgent("cx", "claude", { acknowledgeNewConversation: true, refusal: () => null } as never);
+    assert.equal(res.changed, true);
+    const cur = (JSON.parse(await t.raw("sessions.json")) as SavedSession[]).find((r) => r.name === "cx");
+    assert.ok(cur, "claude の記録に移る");
+    assert.equal(cur.sleepHandoff?.id, "fb-cx", "引継ぎが用意される");
+    assert.equal(cur.sleeping, true, "眠りの形");
+    assert.equal(t.calls.filter((c) => c.startsWith("start:")).length, 0, "起こさない");
+  });
+});
+
+test("AP-JAI-SET3 (b): 使えない種類の session で updateSettings・update・setModel・setAgentOption が通る", async () => {
+  const t = setup("s3b", {}, CLAUDE_ONLY);
+  await writeFile(join(t.dir, "agent-sessions.json"), `${JSON.stringify([t.rec("cx", { agent: "codex" })])}\n`);
+  await withNoCodex(async () => {
+    await t.mgr.restore();
+    const r = await t.mgr.updateSettings("cx", { instructions: "メモ" } as never);
+    assert.equal(r.name, "cx");
+    assert.equal(r.settings.instructions, "メモ", "設定が保存された");
+    await t.mgr.update({ name: "cx", newName: "cy" });
+    assert.ok(t.mgr.list().some((s) => s.name === "cy"), "改名が通る");
+    const folder = join(t.dir, "moved");
+    mkdirSync(folder, { recursive: true });
+    await t.mgr.update({ name: "cy", path: folder } as never);
+    assert.equal(t.mgr.list().find((s) => s.name === "cy")?.path, folder, "フォルダが通る");
+    await t.mgr.setModel("cy", null);
+    // この種類の設定の項目は model だけ（model は setModel で保存する）。使えない種類でも「使えない」で断らず、項目の検査で断る
+    await assert.rejects(t.mgr.setAgentOption("cy", "reasoningEffort", null), (e: Error) => /このエージェントに無い設定/.test(e.message) && !/使えない/.test(e.message));
+    const rec = (JSON.parse(await t.raw("agent-sessions.json")) as SavedSession[]).find((x) => x.name === "cy");
+    assert.ok(rec, "記録が残る");
+    assert.equal(rec.agent, "codex");
+  });
+});
+
+test("AP-JAI-SET3 (c): 実行 file を後から置くと、再起動なしで start が通る（recheck）", async () => {
+  const t = setup("s3c");
+  await writeFile(join(t.dir, "agent-sessions.json"), `${JSON.stringify([t.rec("cx", { agent: "codex" })])}\n`);
+  const saved = process.env.PATH;
+  setCodexProbeForTest(DOWN);
+  disableLoginShellDiscovery();
+  process.env.PATH = "/nonexistent";
+  try {
+    await t.mgr.restore();
+    await assert.rejects(t.mgr.start("cx"), /エージェント codex は使えない/);
+    assert.equal(t.calls.filter((c) => c.startsWith("start:")).length, 0);
+    process.env.PATH = saved; // 偽の codex（--version だけ答える）を後から置いた
+    const after = await t.mgr.start("cx");
+    assert.doesNotMatch(String(after.lastError ?? ""), /使えない/, "門を通り起動の道へ進む（偽の codex は会話を始められないので error でもよい）");
+    assert.notEqual(after.state, "stopped");
+  } finally {
+    process.env.PATH = saved;
+  }
+});
+
+test("AP-JAI-SET3 (d): 使えない種類の start・wake は「使えない: 理由」で断られ、記録（設定・引継ぎ）は壊れない", async () => {
+  const t = setup("s3d");
+  const handoff = { id: "h1", stored: "file" as const, session: "cx" };
+  await writeFile(join(t.dir, "agent-sessions.json"), `${JSON.stringify([t.rec("cx", { agent: "codex", sleeping: true, sleepHandoff: handoff, settings: { instructions: "メモ" } as never })])}\n`);
+  await withNoCodex(async () => {
+    await t.mgr.restore();
+    await assert.rejects(t.mgr.start("cx"), /エージェント codex は使えない: \S/);
+    await assert.rejects(t.mgr.wake("cx"), /エージェント codex は使えない: \S/);
+    const rec = (JSON.parse(await t.raw("agent-sessions.json")) as SavedSession[]).find((x) => x.name === "cx");
+    assert.deepEqual(rec?.sleepHandoff, handoff, "引継ぎが残る");
+    assert.equal(rec?.sleeping, true);
+    assert.deepEqual((rec?.settings as { instructions?: string } | undefined)?.instructions, "メモ", "設定が残る");
+    assert.equal(t.calls.filter((c) => c.startsWith("start:")).length, 0);
+  });
+});
+
+test("AP-JAI-SET3 (e): 復元の後も使えない種類は一覧に残り設定が変えられる。知らない種類（foreign）は従来どおり消すだけ", async () => {
+  const t = setup("s3e", {}, CLAUDE_ONLY);
+  await writeFile(join(t.dir, "agent-sessions.json"), `${JSON.stringify([t.rec("cx", { agent: "codex" }), t.rec("fx", { agent: "nosuchkind" as never })])}\n`);
+  await withNoCodex(async () => {
+    await t.mgr.restore();
+    const names = t.mgr.list().map((s) => s.name);
+    assert.ok(names.includes("cx"), "使えない種類は一覧に残る");
+    await t.mgr.updateSettings("cx", { instructions: "メモ" } as never);
+    assert.equal(t.calls.filter((c) => c.startsWith("start:")).length, 0, "自動起動しない");
+    // foreign は普通の session として持たず、消すだけ（改名・設定は通らない）
+    if (names.includes("fx")) {
+      await assert.rejects(t.mgr.updateSettings("fx", { instructions: "メモ" } as never));
+      await t.mgr.delete("fx");
+    }
+    assert.ok(!t.mgr.list().some((s) => s.name === "fx"));
+  });
+});
