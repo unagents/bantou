@@ -81,13 +81,14 @@ describe(`managed runner contract (${RUNTIME})`, () => {
     if (!pr.available) assert.equal(pr.code, "executable_missing");
   });
 
-  test("child env has no credentials; only allowed names", async () => {
+  test("child env has no package credentials; HOME and the usual env pass like for the CLIs", async () => {
     const p = await prepared("node-module");
-    const parentEnv = { PATH: process.env.PATH, HOME: "/home/x", NPM_TOKEN: "npm_x", NODE_AUTH_TOKEN: "t", BANTOU_PACKAGE_READ: "x", AWS_SECRET_ACCESS_KEY: "s" };
+    const parentEnv = { PATH: process.env.PATH, HOME: "/home/x", NPM_TOKEN: "npm_x", NODE_AUTH_TOKEN: "t", BANTOU_PACKAGE_READ: "x", BANTOU_PACKAGE_READ_TOKEN: "y", AWS_SECRET_ACCESS_KEY: "s" };
     const h = createManagedInstance(plan(p), { parentEnv }).start(REQ, new AbortController().signal);
     const evs = await collect(h.events, (e) => e.kind === "notice" && e.code === "env");
     const keys = JSON.parse(notice(evs, "env")!) as string[];
-    for (const bad of ["NPM_TOKEN", "NODE_AUTH_TOKEN", "BANTOU_PACKAGE_READ", "AWS_SECRET_ACCESS_KEY", "HOME"]) assert.ok(!keys.includes(bad), bad);
+    for (const bad of ["NPM_TOKEN", "NODE_AUTH_TOKEN", "BANTOU_PACKAGE_READ", "BANTOU_PACKAGE_READ_TOKEN"]) assert.ok(!keys.includes(bad), bad);
+    assert.ok(keys.includes("HOME") && keys.includes("AWS_SECRET_ACCESS_KEY"));
     assert.ok(keys.includes("BANTOU_PLUGIN_VERSION"));
     await h.close();
   });

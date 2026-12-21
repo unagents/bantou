@@ -70,3 +70,12 @@ export function fakeCliDir(root: string): string {
   chmodSync(join(d, "fakecli"), 0o755);
   return d;
 }
+
+/** 任意の entrypoint の本文（ESM）を持つ pack。node-module。 */
+export function packBody(version: string, body: string, over: Record<string, unknown> = {}): Buffer {
+  const path = "dist/index.mjs";
+  return tgz([
+    { name: "package/bantou-plugin.json", data: JSON.stringify(manifest(version, "node-module", path, over)) },
+    { name: `package/${path}`, data: body },
+  ]);
+}

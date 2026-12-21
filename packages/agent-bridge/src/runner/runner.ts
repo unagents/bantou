@@ -3,26 +3,56 @@
  * 子の異常終了・応答なし・互換性の不一致は、理由つきの error と run_end にして本体を落とさない。
  */
 import { spawn, type ChildProcess } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import type { AgentHandle, AgentInstance, HandleCapabilities, ProbeHost, ProbeResult, RunInput, RunRequest, SendReceipt } from "../runtime/contract.ts";
+import { ASK_RUN_ENDED, type AgentDeps, type AgentHandle, type AgentInstance, type AgentPlugin, type HandleCapabilities, type ProbeHost, type ProbeResult, type RunInput, type RunRequest, type SendReceipt, type SendStarted } from "../runtime/contract.ts";
+import type { AgentManifest } from "../runtime/manifest.ts";
 import type { RunEnd, RuntimeEvent } from "../runtime/events.ts";
 import type { RunErrorCode } from "../runtime/errors.ts";
 import { AgentRuntimeError } from "../runtime/errors.ts";
-import { isGroupAlive, killGroup } from "../runtime/process/index.ts";
+import { defaultReadConfigPath } from "../distribution/credentials.ts";
+import { isGroupAlive, killGroup, withoutClaudeParentMarkers } from "../runtime/process/index.ts";
 import type { LaunchPlan } from "./loader.ts";
 
-export const CHILD_PROTOCOL = 1;
+export const CHILD_PROTOCOL = 2;
 const HOST_SCRIPT = fileURLToPath(new URL("./child-host.mjs", import.meta.url));
-/** 子へ渡してよい env（名前の許可リスト）。取得の資格・npm token・~/.config は渡さない（HOME も渡さない）。 */
-export const CHILD_ENV_ALLOW = ["PATH", "LANG", "LC_ALL", "TZ", "TMPDIR"] as const;
+/**
+ * 子の env の方針: 今の Claude / Codex の CLI に渡している env と同じ（親の env。CLI が自分のログインを読めるよう HOME・XDG_*・PATH 等も渡す）。
+ * 違いは 2 つだけ: (1) Claude の「親の session の印」は外す（withoutClaudeParentMarkers と同じ）、(2) パッケージ取得の資格は必ず除く。
+ * 許可 = 上の除外以外の全部（名前の一覧ではなく、除く物の一覧で守る）。request.env は既存と同じく足す（ただし資格は除く）。
+ */
+export const CHILD_ENV_DENY_NAMES = ["NPM_TOKEN", "NODE_AUTH_TOKEN", "NPM_CONFIG_USERCONFIG", "NPM_CONFIG_GLOBALCONFIG", "BUN_AUTH_TOKEN", "YARN_NPM_AUTH_TOKEN", "BANTOU_PACKAGE_READ"] as const;
+/** 名前の形で除く資格: npm_config_*（authToken・_auth・password）、`//registry/:_authToken` 形、BANTOU_PACKAGE_READ*。 */
+export const CHILD_ENV_DENY_PATTERNS: readonly RegExp[] = [/^npm_config_.*(authtoken|_auth|password)$/i, /:_?(authtoken|auth|password)$/i, /^BANTOU_PACKAGE_READ/i];
 
-export function buildChildEnv(plan: Pick<LaunchPlan, "pluginId" | "version" | "execution">, parent: NodeJS.ProcessEnv = process.env): Record<string, string> {
-  const env: Record<string, string> = {};
-  for (const k of CHILD_ENV_ALLOW) if (parent[k] !== undefined) env[k] = parent[k]!;
+/** ~/.config/bantou/package-read.json の中の文字列（token など）を集める。読めなければ空。 */
+function readConfigSecrets(path: string): string[] {
+  try {
+    const out: string[] = [];
+    const walk = (v: unknown): void => { if (typeof v === "string") { if (v.length >= 8) out.push(v); } else if (v && typeof v === "object") for (const x of Object.values(v)) walk(x); };
+    walk(JSON.parse(readFileSync(path, "utf8")));
+    return out;
+  } catch { return []; }
+}
+function dropCredentials(env: Record<string, string | undefined>, configPath: string): Record<string, string> {
+  const secrets = readConfigSecrets(configPath);
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(env)) {
+    if (v === undefined) continue;
+    if ((CHILD_ENV_DENY_NAMES as readonly string[]).includes(k.toUpperCase()) || CHILD_ENV_DENY_PATTERNS.some((r) => r.test(k))) continue;
+    if (secrets.some((x) => v.includes(x))) continue;
+    out[k] = v;
+  }
+  return out;
+}
+
+export function buildChildEnv(plan: Pick<LaunchPlan, "pluginId" | "version" | "execution">, parent: NodeJS.ProcessEnv = process.env, requestEnv: Record<string, string> = {}, hostDeps: { resolveExecutable?: boolean } = {}, configPath: string = defaultReadConfigPath()): Record<string, string> {
+  const env = dropCredentials({ ...withoutClaudeParentMarkers(parent), ...requestEnv }, configPath);
   env.BANTOU_PLUGIN_ID = plan.pluginId;
   env.BANTOU_PLUGIN_VERSION = plan.version;
   env.BANTOU_EXEC_SETTINGS = JSON.stringify(plan.execution.settings);
+  env.BANTOU_HOST_DEPS = JSON.stringify(hostDeps);
   return env;
 }
 
@@ -38,11 +68,37 @@ export type ManagedOptions = {
   parentEnv?: NodeJS.ProcessEnv;
   /** 子の pid を知らせる（test・終了確認用）。 */
   onSpawn?(pid: number): void;
+  /** 本体の deps（approval・credentials・fs・cli・logger・resolveExecutable）。子からの問いはここへ往復する。無い時は承認は deny、他は使えない。 */
+  deps?: AgentDeps;
+  /** start の戻りで使う能力の初期値（start は同期なので、子の返事の前に要る）。子の返事が来たら本物に置き換わる。既定は manifest から導く。 */
+  capabilities?: HandleCapabilities;
+  /** 資格の file（既定 ~/.config/bantou/package-read.json）。この file の中身を持つ env は子へ渡さない。 */
+  readConfigPath?: string;
 };
 
 type Pending = { resolve(v: unknown): void; reject(e: Error & { code?: string }): void; timer: ReturnType<typeof setTimeout> };
 const err = (code: string, message: string) => Object.assign(new Error(message), { code });
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+const toRuntimeError = (e: unknown): AgentRuntimeError => {
+  if (e instanceof AgentRuntimeError) return e;
+  const x = e as Error & { code?: string };
+  return new AgentRuntimeError((x.code as AgentRuntimeError["code"]) ?? "plugin_error", x.message);
+};
+
+/** 関数を { $fn: path } に置き換える（hooks・providerOptions の callback）。子が同じ path で呼び返す。 */
+function stripFunctions(v: unknown, path: string): unknown {
+  if (typeof v === "function") return { $fn: path };
+  if (Array.isArray(v)) return v.map((x, i) => stripFunctions(x, `${path}.${i}`));
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).filter(([, x]) => x !== undefined).map(([k, x]) => [k, stripFunctions(x, `${path}.${k}`)]));
+  return v;
+}
+function lookup(root: unknown, path: string): { fn?: (...a: unknown[]) => unknown; self?: unknown } {
+  let self: unknown = undefined, cur: unknown = root;
+  for (const k of path.split(".")) { self = cur; cur = (cur as Record<string, unknown> | undefined)?.[k]; }
+  return typeof cur === "function" ? { fn: cur as (...a: unknown[]) => unknown, self } : {};
+}
+
+type Ctx = { deps?: AgentDeps; request?: RunRequest; requestEnv?: Record<string, string> };
 
 /** 子 1 本。state が alive の間だけ request を受ける。 */
 class Child {
@@ -56,10 +112,16 @@ class Child {
   readonly ready: Promise<void>;
   onEvent: (e: RuntimeEvent) => void = () => {};
   onExit: () => void = () => {};
+  /** 本体の側で子の代わりに持っている物 */
+  private readonly asks = new Map<number, AbortController>();
+  private readonly procs = new Map<number, { p: import("../runtime/contract.ts").CliProcess; killed: boolean }>();
+  private cliSeq = 0;
+  private stopping = false;
+  private readonly started = new Map<number, { p: Promise<SendStarted>; res(v: SendStarted): void; done: boolean }>();
 
-  constructor(private readonly plan: LaunchPlan, private readonly o: ManagedOptions) {
+  constructor(private readonly plan: LaunchPlan, private readonly o: ManagedOptions, private readonly ctx: Ctx = {}) {
     this.proc = spawn(o.execPath ?? process.execPath, [HOST_SCRIPT, plan.kind, plan.entry], {
-      cwd: plan.dir, env: buildChildEnv(plan, o.parentEnv), stdio: ["pipe", "pipe", "pipe"], detached: true,
+      cwd: plan.dir, env: buildChildEnv(plan, o.parentEnv, ctx.requestEnv, { resolveExecutable: typeof ctx.deps?.resolveExecutable === "function" }, o.readConfigPath), stdio: ["pipe", "pipe", "pipe"], detached: true,
     });
     if (this.proc.pid !== undefined) o.onSpawn?.(this.proc.pid);
     this.proc.stdin!.on("error", () => {});
@@ -78,6 +140,11 @@ class Child {
       } else if (m.t === "fatal") { this.fatal = { code: m.code, message: m.message }; markFail(err(m.code === "load_failed" ? "crashed" : "output_invalid", `the plugin failed to load: ${m.message}`)); }
       else if (m.t === "res") { const p = this.pending.get(m.id); if (p) { this.pending.delete(m.id); clearTimeout(p.timer); m.ok ? p.resolve(m.result) : p.reject(err(m.error?.code ?? "plugin_error", m.error?.message ?? "error")); } }
       else if (m.t === "ev") this.onEvent(m.event);
+      else if (m.t === "hook") this.callHook(m.name, m.args);
+      else if (m.t === "log") { const l = this.ctx.deps?.logger as Record<string, ((a: string, b?: unknown) => void) | undefined> | undefined; try { l?.[m.level]?.(String(m.m), m.f); } catch { /* host logger の失敗は子に返さない */ } }
+      else if (m.t === "started") this.startedOf(m.sid).res(m.value);
+      else if (m.t === "call") void this.handleCall(m);
+      else if (m.t === "call_abort") this.asks.get(m.cid)?.abort(m.reason);
     });
     this.proc.on("error", (e) => { this.exited = true; markFail(err("executable_missing", `cannot start the child: ${e.message}`)); this.settle(); });
     this.proc.on("close", (code, signal) => {
@@ -95,10 +162,80 @@ class Child {
   private settle(): void {
     for (const [, p] of this.pending) { clearTimeout(p.timer); p.reject(err("crashed", this.describeExit())); }
     this.pending.clear();
+    // 子が終わった: 取り消されていない問いは「run が終わった」で取り消し、子が起こした CLI も止める（plugin の代理を本体が引き取る）
+    for (const [, a] of this.asks) a.abort(ASK_RUN_ENDED);
+    this.asks.clear();
+    this.killProcs();
+    for (const [, s] of this.started) if (!s.done) s.res({ ok: false, code: "crashed", reason: this.describeExit() });
     this.onExit();
+  }
+  private killProcs(): void {
+    for (const [, x] of this.procs) if (!x.killed) { x.killed = true; void x.p.kill().catch(() => undefined); }
   }
   get alive(): boolean { return !this.exited; }
   get pid(): number | undefined { return this.proc.pid; }
+
+  private send(m: Record<string, unknown>): void {
+    if (this.exited) return;
+    try { this.proc.stdin!.write(JSON.stringify(m) + "\n"); } catch { /* 閉じ済み */ }
+  }
+  /** 子の SendReceipt.started の本体側の待ち。子が終われば crashed で決着する。 */
+  startedOf(sid: number) {
+    let s = this.started.get(sid);
+    if (!s) {
+      let res!: (v: SendStarted) => void;
+      const p = new Promise<SendStarted>((r) => { res = r; });
+      s = { p, res: (v) => { if (!s!.done) { s!.done = true; res(v); } }, done: false };
+      this.started.set(sid, s);
+    }
+    return s;
+  }
+
+  private callHook(name: string, args: unknown[]): void {
+    const { fn, self } = lookup(this.ctx.request, name);
+    if (!fn) return;
+    try { const r = fn.apply(self, args); if (r && typeof (r as Promise<unknown>).catch === "function") (r as Promise<unknown>).catch(() => undefined); } catch { /* hook の失敗は run を止めない */ }
+  }
+
+  /** 子からの問い（approval・credentials・fs・cli・resolveExecutable）を本体の deps へ渡し、答えを返す。 */
+  private async handleCall(m: { cid: number; method: string; args: any[] }): Promise<void> {
+    const d = this.ctx.deps;
+    try {
+      let result: unknown = null;
+      switch (m.method) {
+        case "approval": {
+          if (!d) { result = { decision: "deny", reason: "no approval handler" }; break; }
+          const ac = new AbortController();
+          this.asks.set(m.cid, ac);
+          if (this.exited) ac.abort(ASK_RUN_ENDED);
+          try { result = await d.approval({ ...m.args[0], signal: ac.signal }); } finally { this.asks.delete(m.cid); }
+          break;
+        }
+        case "credentials.resolve": result = d ? await d.credentials.resolve(m.args[0]) : null; break;
+        case "fs.readFile": result = await d!.fs.readFile(m.args[0]); break;
+        case "fs.writeFile": await d!.fs.writeFile(m.args[0], m.args[1]); break;
+        case "fs.exists": result = await d!.fs.exists(m.args[0]); break;
+        case "resolveExecutable": result = (await d!.resolveExecutable?.(m.args[0])) ?? null; break;
+        case "cli.launch": {
+          const proc = await d!.cli.launch(m.args[0], m.args[1], m.args[2]);
+          const id = ++this.cliSeq;
+          const x = { p: proc, killed: false };
+          this.procs.set(id, x);
+          if (this.exited || this.stopping) { x.killed = true; void proc.kill().catch(() => undefined); throw err("run_closed", "the plugin child is gone"); }
+          void (async () => { try { for await (const data of proc.stdout) this.send({ op: "cliout", id, data }); } catch { /* 終わり */ } this.send({ op: "cliend", id }); })();
+          proc.exited.then((code) => this.send({ op: "cliexit", id, code }), () => this.send({ op: "cliexit", id, code: -1 }));
+          result = { id };
+          break;
+        }
+        case "cli.write": await this.procs.get(m.args[0])?.p.write(m.args[1]); break;
+        case "cli.kill": { const x = this.procs.get(m.args[0]); if (x && !x.killed) { x.killed = true; await x.p.kill(); } break; }
+        default: throw err("plugin_error", `unknown call ${m.method}`);
+      }
+      this.send({ op: "callres", cid: m.cid, ok: true, result: result ?? null });
+    } catch (e) {
+      this.send({ op: "callres", cid: m.cid, ok: false, error: { code: (e as { code?: string }).code ?? "plugin_error", message: String((e as Error).message ?? e) } });
+    }
+  }
 
   request(op: string, body: Record<string, unknown> = {}): Promise<any> {
     if (this.exited) return Promise.reject(err("crashed", this.describeExit()));
@@ -112,12 +249,23 @@ class Child {
 
   /** 子を確実に止める。close を頼み、待ち、SIGTERM、SIGKILL の順。process group ごと。 */
   async stop(): Promise<void> {
+    this.stopping = true;
     const grace = this.o.closeGraceMs ?? 2000;
     if (!this.exited) { try { this.proc.stdin!.end(); } catch { /* 閉じ済み */ } }
     const waitExit = async (ms: number) => { const t = Date.now() + ms; while (!this.exited && Date.now() < t) await sleep(10); };
     await waitExit(grace);
     if (!this.exited) { killGroup(this.proc, "SIGTERM"); await waitExit(grace); }
     if (!this.exited || isGroupAlive(this.proc.pid)) { killGroup(this.proc, "SIGKILL"); await waitExit(grace); }
+    this.killProcs();
+  }
+  /** plugin に close を頼み、返事（または上限）の後に子を止める。 */
+  async closeGracefully(): Promise<void> {
+    this.stopping = true;
+    if (!this.exited) {
+      const grace = this.o.closeGraceMs ?? 2000;
+      await Promise.race([this.request("close").catch(() => undefined), sleep(grace)]);
+    }
+    await this.stop();
   }
 }
 
@@ -141,17 +289,18 @@ class EventQueue {
   }
 }
 
-const SAFE_REQUEST_KEYS = ["mode", "cwd", "modelValue", "instructions", "permissionPolicy", "resumeRef", "newSessionId", "timeoutMs", "input"] as const;
 const NO_CAPS: HandleCapabilities = { interrupt: false, setModel: false, setPermissionMode: false, steer: false, images: false, contextUsage: false, resume: false };
+const capsFromManifest = (plan: LaunchPlan): HandleCapabilities => ({ ...NO_CAPS, interrupt: plan.manifest.capabilities.interrupt, resume: plan.manifest.capabilities.resume });
 
-/** 起動計画から AgentInstance を作る。probe・start ごとに子を 1 本起こし、終われば止める。 */
+/** 起動計画から AgentInstance を作る。probe・start ごとに子を 1 本起こし、終われば止める。契約の全項目（deps・hooks・providerOptions の callback を含む）を子越しに写す。 */
 export function createManagedInstance(plan: LaunchPlan, o: ManagedOptions = {}): AgentInstance {
   return {
     async probe(host: ProbeHost): Promise<ProbeResult> {
-      const c = new Child(plan, o);
+      const c = new Child(plan, o, { deps: o.deps });
       try {
         await c.ready;
-        return (await c.request("probe", { host: { platform: host.platform } })) as ProbeResult;
+        const env = Object.fromEntries(Object.entries(host.env ?? {}).filter(([, v]) => v !== undefined));
+        return (await c.request("probe", { host: { platform: host.platform, env } })) as ProbeResult;
       } catch (e) {
         const x = e as Error & { code?: RunErrorCode };
         return { available: false, code: (x.code as RunErrorCode) ?? "crashed", reason: x.message };
@@ -159,31 +308,42 @@ export function createManagedInstance(plan: LaunchPlan, o: ManagedOptions = {}):
     },
     start(request: RunRequest, signal: AbortSignal): AgentHandle {
       const queue = new EventQueue();
-      const c = new Child(plan, o);
+      const c = new Child(plan, o, { deps: o.deps, request, requestEnv: request.env });
       let closed = false;
       c.onEvent = (e) => queue.push(e);
       c.onExit = () => { if (!queue.ended) queue.push(closed ? endEvent("crashed", "closed", "cancelled") : endEvent("crashed", c.describeExit())); };
+      // request の全項目を渡す。callback（hooks・providerOptions の関数）は印にして、子から呼び返す。env は子の env に足し、request にも残す。
       const body: Record<string, unknown> = {};
-      for (const k of SAFE_REQUEST_KEYS) if (request[k] !== undefined) body[k] = request[k];
+      for (const [k, v] of Object.entries(request)) if (v !== undefined) body[k] = k === "hooks" || k === "providerOptions" ? stripFunctions(v, k) : v;
       const started = c.ready.then(() => c.request("start", { request: body })).then((r) => (r?.capabilities as HandleCapabilities) ?? NO_CAPS);
       started.catch((e: Error & { code?: RunErrorCode }) => { if (!queue.ended) queue.push(endEvent((e.code as RunErrorCode) ?? "crashed", e.message)); void c.stop(); });
-      const close = async () => { closed = true; await c.stop(); queue.push(endEvent("crashed", "closed", "cancelled")); };
-      signal.addEventListener("abort", () => void close(), { once: true });
+      let closing: Promise<void> | undefined;
+      const close = () => closing ??= (async () => { closed = true; await started.catch(() => undefined); await c.closeGracefully(); queue.push(endEvent("crashed", "closed", "cancelled")); })();
+      if (signal.aborted) void close(); else signal.addEventListener("abort", () => void close(), { once: true });
       const call = async (op: string, extra: Record<string, unknown> = {}) => { await started; return c.request(op, extra); };
-      const caps: HandleCapabilities = { ...NO_CAPS };
+      const caps: HandleCapabilities = { ...(o.capabilities ?? capsFromManifest(plan)) };
       void started.then((x) => Object.assign(caps, x)).catch(() => {});
       return {
         capabilities: caps,
         events: queue.iterate(),
         async send(input: RunInput): Promise<SendReceipt> {
-          try { return (await call("send", { input })) as SendReceipt; }
+          try {
+            const r = (await call("send", { input })) as SendReceipt & { started?: unknown };
+            if (r.accepted && typeof r.started === "number") return { ...r, started: c.startedOf(r.started).p };
+            return r as SendReceipt;
+          }
           catch (e) { const x = e as Error & { code?: RunErrorCode }; return { accepted: false, code: (x.code as RunErrorCode) ?? "crashed", reason: x.message }; }
         },
-        async interrupt() { try { await call("interrupt"); } catch (e) { const x = e as Error & { code?: string }; throw new AgentRuntimeError(x.code === "not_running" ? "not_running" : "plugin_error", x.message); } },
-        async setModel() { throw new AgentRuntimeError("unsupported_operation", "setModel is not supported by the managed runner"); },
-        async setPermissionMode() { throw new AgentRuntimeError("unsupported_operation", "setPermissionMode is not supported by the managed runner"); },
+        async interrupt() { try { await call("interrupt"); } catch (e) { throw toRuntimeError(e); } },
+        async setModel(modelValue: string | null) { try { await call("setModel", { modelValue }); } catch (e) { throw toRuntimeError(e); } },
+        async setPermissionMode(mode: string) { try { await call("setPermissionMode", { mode }); } catch (e) { throw toRuntimeError(e); } },
         close,
       };
     },
   };
+}
+
+/** AgentPlugin の形（registry・包みにそのまま載る）。create(deps) の deps が子からの問いの行き先になる。 */
+export function createManagedPlugin(plan: LaunchPlan, manifest: AgentManifest, o: ManagedOptions = {}): AgentPlugin {
+  return { manifest, create: (deps) => createManagedInstance(plan, { ...o, deps }) };
 }
