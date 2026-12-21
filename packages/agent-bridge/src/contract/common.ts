@@ -102,10 +102,19 @@ export function str(v: unknown, path: string, p: Problems, max = 200): string {
   return v;
 }
 
-/** 秘密らしい名前。 */
-export const SECRET_KEY_RE = /(secret|token|passw(or)?d|passwd|api[-_]?key|credential|private[-_]?key|auth)/i;
-/** 秘密らしい値（代表的な token の形）。 */
-export const SECRET_VALUE_RE = /(sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|npm_[A-Za-z0-9]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.)/;
+const SECRET_WORDS = new Set(["secret", "token", "password", "passwd", "passphrase", "credential", "credentials", "auth", "authorization", "apikey", "privatekey"]);
+/** 秘密らしい名前か。camelCase・snake_case・kebab-case の語に分けて語単位で見る（部分一致にしない）。 */
+export function isSecretKey(key: string): boolean {
+  const words = key.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2").split(/[^A-Za-z0-9]+/).filter(Boolean).map((w) => w.toLowerCase());
+  for (let i = 0; i < words.length; i++) {
+    if (SECRET_WORDS.has(words[i])) return true;
+    if (words[i] === "api" && words[i + 1] === "key") return true;
+    if (words[i] === "private" && words[i + 1] === "key") return true;
+  }
+  return false;
+}
+/** 秘密らしい値（代表的な token の形）。前後は英数字でない境界。 */
+export const SECRET_VALUE_RE = /(?<![A-Za-z0-9])(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}|npm_[A-Za-z0-9]{36}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.)(?![A-Za-z0-9])|-----BEGIN [A-Z ]*PRIVATE KEY-----/;
 
 /** 決定的な JSON（キー順を固定）。内容の同一判定に使う。 */
 export function canonicalJson(v: unknown): string {
