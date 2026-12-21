@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import {
-  checkRevision, catalogContentEquals, executionSettingsProblems, isCompatibleContract, isStableVersion, isTargetId, nextCatalogRevision,
+  artifactIdProblem, checkRevision, catalogContentEquals, executionSettingsProblems, isCompatibleContract, isStableVersion, isTargetId, nextCatalogRevision,
   normalizeManifestV1, normalizeSource, validateCatalogV1, validateExecution, validateManifestV1,
 } from "../../src/contract/index.ts";
 
@@ -138,5 +138,14 @@ describe("secret detection (word-based)", () => {
     assert.ok(!text(r).includes("function"), text(r));
     const s = JSON.stringify(normalizeSource({ type: "https", url: "https://r.example/v.json", toString: 1 } as never));
     assert.ok(!s.includes("function"), s);
+  });
+});
+
+describe("artifactId", () => {
+  test("absolute must start with https:// and have a host, no userinfo", () => {
+    for (const v of ["https:foo", "https:/foo", "https:\\\\h/a", "HTTPS://h/a.tar.gz", "https://", "https://[bad", "https://h:99999/a", "https://u:p@h/a", "//h/a", "http://h/a"]) {
+      assert.notEqual(artifactIdProblem(v), null, v);
+    }
+    for (const v of ["https://h/a.tar.gz", "a.tar.gz", "../x/a.tgz", "dir/a.tgz"]) assert.equal(artifactIdProblem(v), null, v);
   });
 });

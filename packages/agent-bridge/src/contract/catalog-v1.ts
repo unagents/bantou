@@ -14,10 +14,11 @@ export function artifactIdProblem(v: unknown): string | null {
   if (typeof v !== "string" || v.length < 1 || v.length > 2048) return "must be 1..2048 characters";
   if (/[\s\u0000-\u001f\u007f-\u009f?#]/.test(v)) return "must not contain whitespace, control characters, ? or #";
   if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(v)) {
+    if (!v.startsWith("https://")) return "absolute artifactId must start with https://";
     let u: URL;
     try { u = new URL(v); } catch { return "invalid URL"; }
-    if (u.protocol !== "https:") return "absolute artifactId must be https";
-    if (u.username || u.password || /^https:\/\/[^/]*@/i.test(v)) return "must not contain userinfo";
+    if (u.protocol !== "https:" || !u.hostname) return "absolute artifactId must have a host";
+    if (u.username || u.password || /^https:\/\/[^/]*@/.test(v)) return "must not contain userinfo";
   } else if (v.startsWith("//")) return "scheme-relative URL is not allowed";
   return null;
 }

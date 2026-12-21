@@ -65,7 +65,7 @@ export function pluginId(v: unknown, path: string, p: Problems): string | null {
 }
 
 export const PLATFORMS = ["aix", "android", "darwin", "freebsd", "linux", "openbsd", "sunos", "win32"] as const;
-/** 実行設定・設定名に使えない名前（小文字にし _ - . 空白を除いた完全一致。protocol の FORBIDDEN_ENTRY_KEYS と同じ）。 */
+/** 実行設定・設定名に使えない名前（小文字にし _ - . 空白を除いた完全一致。protocol の FORBIDDEN_ENTRY_KEYS と同じ。protocol 側は branch feat/protocol-2.6 の packages/protocol/src/guards.ts）。 */
 export const FORBIDDEN_ENTRY_KEYS: readonly string[] = ["env", "shell", "command", "executablepath", "path", "auth", "ref"];
 export const isForbiddenEntryKey = (k: string): boolean => FORBIDDEN_ENTRY_KEYS.includes(k.toLowerCase().replace(/[_\-.\s]/g, ""));
 export const ARCHS = ["arm", "arm64", "ia32", "loong64", "mips", "mipsel", "ppc64", "riscv64", "s390x", "x64"] as const;
