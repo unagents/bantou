@@ -77,7 +77,7 @@ afterEach(async () => {
 
 const defs = { claude: { kind: "claude", name: "claude", defaultModelId: "sonnet" }, gone: { kind: "claude", name: "gone", defaultModelId: "removed-model" } };
 /** 読み込みを止められる store。release() で読み終える。 */
-function build() {
+function build(events?: { publish(e: { reason: string; name: string }): void }) {
   const fs = fakeSupervisor();
   const logs: string[] = [];
   const inner = createJsonListStore<SavedSession>(join(dir, "sessions.json"), () => {});
@@ -86,7 +86,7 @@ function build() {
   const store = { ...inner, load: async () => { await hold; return inner.load(); }, loadStrict: async () => { await hold; return inner.loadStrict!(); } } as typeof inner;
   const agentStore = createJsonListStore<SavedSession>(join(dir, "agent-sessions.json"), () => {});
   const centerStore = createJsonObjectStore<ProjectSettings>(join(dir, "center-settings.json"), () => {});
-  const mgr = createSessionManager({ config, supervisor: fs.sup, store, agentStore, centerStore, log: (m: string) => void logs.push(m), waitMs: 0, namedAgentInfo: (id: string) => (defs as Record<string, never>)[id] ?? null, conversation: { claudePath: process.execPath, prefixArgs: [FAKE_CLAUDE] } } as Parameters<typeof createSessionManager>[0]);
+  const mgr = createSessionManager({ config, supervisor: fs.sup, store, agentStore, centerStore, log: (m: string) => void logs.push(m), waitMs: 0, ...(events ? { events } : {}), namedAgentInfo: (id: string) => (defs as Record<string, never>)[id] ?? null, conversation: { claudePath: process.execPath, prefixArgs: [FAKE_CLAUDE] } } as Parameters<typeof createSessionManager>[0]);
   mgrs.push(mgr);
   return { ...fs, mgr, logs, inner, release };
 }
@@ -147,4 +147,37 @@ test("起動の順（restore）で起こす session も guardModel を通る: �
   assert.ok(b.logs.some((l) => /session 復帰失敗: s-broken .*記録のモデルの値が壊れている/.test(l)), b.logs.join("\n"));
   assert.ok(b.logs.some((l) => /session 復帰失敗: s-unlisted_id_only .*一覧に無いので起動しない/.test(l)));
   assert.equal(b.agentConfig.get("s-removed_with_value")?.model, "removed-model");
+});
+
+test("起動の順（restore）でモデルを断った session は、一覧で「止まっている」・lastError に理由・changed 1 回・記録は残り・選び直すと起きる（D117）。ほかの session は起きる", async () => {
+  const events: { reason: string; name: string }[] = [];
+  const b = build({ publish: (e) => void events.push(e) });
+  await b.inner.save(Object.entries(CASES).map(([k, edit]) => row(`s-${k}`, false, edit)));
+  b.release();
+  await b.mgr.restore();
+  const get = (n: string) => b.mgr.list().find((x: { name: string }) => x.name === n) as { state: string; sleeping: boolean; lastError?: string };
+  // 手で起こした時の断りと同じ文
+  const manual: Record<string, string | null> = {};
+  for (const k of ["broken", "unlisted_id_only"]) manual[k] = await settle(b.mgr.start(`s-${k}`));
+  for (const k of ["broken", "unlisted_id_only"]) {
+    const v = get(`s-${k}`);
+    assert.equal(v.state, "stopped", k);
+    assert.equal(v.sleeping, false, k);
+    assert.equal(v.lastError, manual[k], k);
+    assert.equal(events.filter((e) => e.reason === "changed" && e.name === `s-${k}`).length, 1, JSON.stringify(events));
+  }
+  assert.match(get("s-broken").lastError!, /記録のモデルの値が壊れている/);
+  assert.match(get("s-unlisted_id_only").lastError!, /一覧に無いので起動しない/);
+  assert.equal(get("s-listed").lastError, undefined);
+  assert.notEqual(get("s-listed").state, "stopped");
+  assert.notEqual(get("s-removed_with_value").state, "stopped");
+  assert.equal(starts(b.logs, "s-broken"), 0);
+  const kept = ((await b.inner.load()) as SavedSession[]).map((r) => r.name);
+  assert.ok(kept.includes("s-broken") && kept.includes("s-unlisted_id_only"), "記録は消さない");
+  // 選び直すと起きる・理由は消える
+  await b.mgr.setModel("s-broken", "opus", { restart: true });
+  assert.equal(get("s-broken").lastError, undefined, "選び直すと理由は消える");
+  assert.equal(await settle(b.mgr.start("s-broken")), null);
+  assert.equal(starts(b.logs, "s-broken"), 1, b.logs.join("\n"));
+  assert.notEqual(get("s-broken").state, "stopped");
 });
