@@ -3118,6 +3118,14 @@ export function createSessionManager(opts: {
             throw new Error(`引継ぎの指示を作れないので替えない: ${e instanceof Error ? e.message : String(e)}`);
           }
           next.waking = true;
+          // waking を file に載せる（この後 center が落ちても、restore が「引継ぎが渡る前に終わった」と見て同じ引継ぎで起こし直す）。保存できなければ戻して断る
+          try {
+            await persist();
+          } catch (e) {
+            replaceSaved(name, prev);
+            await persist().catch((pe) => log(`入れ替えの取り消しを保存できない: ${name} ${(pe as Error).message}`));
+            throw new Error(`状態ファイルに保存できない: ${(e as Error).message}`);
+          }
         }
         // 動いている session: 止めて、新しい実行 file・置き場で元の会話を resume する
         stopping(name, true);

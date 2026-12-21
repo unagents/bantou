@@ -38,7 +38,7 @@ async function until(fn: () => boolean, ms = 8000): Promise<void> {
 const ack = { acknowledgeNewConversation: true, refusal: () => null };
 
 let n = 0;
-type Rig = { wake?: "none" | "throw"; codexStart?: boolean; peer?: { calls: number }; cxDefault?: string };
+type Rig = { onWake?: (dir: string) => Promise<void>; onTake?: (dir: string) => Promise<void>; seed?: Record<string, string>; wake?: "none" | "throw"; codexStart?: boolean; peer?: { calls: number }; cxDefault?: string };
 const wakeCalls: string[] = [];
 async function rig(o: Rig = {}) {
   const dir = join(ROOT, `r${++n}`);
@@ -74,7 +74,7 @@ async function rig(o: Rig = {}) {
     namedAgentInfo: (id: string) => (id === "a-cx" ? { kind: "codex", name: "work-codex", isDefault: false, ...(o.cxDefault ? { defaultModelId: o.cxDefault } : {}) } : id === "claude" || id === "codex" ? { kind: id, name: id, isDefault: true } : null),
     namedLaunch: () => undefined,
     // 替える前に預かった未読（takeUnread）が、替えた後に 1 回だけ渡る
-    takeUnread: async () => [heldBefore],
+    takeUnread: async () => { await o.onTake?.(dir); return [heldBefore]; },
     deliverKept: async (to: string, taken: unknown[]) => void kept.push({ to, taken }),
     fallbackHandoff: async (name: string, reason: string) => {
       fbCalls.push(`${name}:${reason}`);
@@ -83,7 +83,7 @@ async function rig(o: Rig = {}) {
     peerPresent: o.peer ? async () => { o.peer!.calls++; return true; } : undefined,
     peerGoneTimeoutMs: 150,
     peerGonePollMs: 20,
-    ...(o.wake === "none" ? {} : { wakeStartup: async (_n: string, h: SleepHandoffRef) => { wakeCalls.push(h.id); if (o.wake === "throw") throw new Error("指示を作れない"); return { prompt: `[bantou] 引継ぎ ${h.id} SWAP-HANDOFF-BODY`, settle: async () => undefined }; } }),
+    ...(o.wake === "none" ? {} : { wakeStartup: async (_n: string, h: SleepHandoffRef) => { wakeCalls.push(h.id); await o.onWake?.(dir); if (o.wake === "throw") throw new Error("指示を作れない"); return { prompt: `[bantou] 引継ぎ ${h.id} SWAP-HANDOFF-BODY`, settle: async () => undefined }; } }),
   } as unknown as Parameters<typeof createSessionManager>[0]);
   cleanups.push(async () => {
     for (const x of mgr.list()) await mgr.stop(x.name).catch(() => {});
@@ -92,6 +92,7 @@ async function rig(o: Rig = {}) {
   const rec = { name: "pm1", path: join(dir, "ws", "pm1"), permissionMode: "auto", conversation: true, createdAt: "2026-01-01T00:00:00Z", ...(o.codexStart ? { agent: "codex" } : { agentConfig: { model: "old-claude-model" } }) };
   mkdirSync(rec.path, { recursive: true });
   await writeFile(join(dir, o.codexStart ? "agent-sessions.json" : "sessions.json"), JSON.stringify([rec]));
+  for (const [f, body] of Object.entries(o.seed ?? {})) await writeFile(join(dir, f), body);
   await mkdir(join(dir, "bin"), { recursive: true });
   await writeFile(join(dir, "bin", "codex"), '#!/bin/sh\necho "codex-cli 0.200.0"\n', { mode: 0o755 });
   const saved = async (f: string): Promise<SavedSession[]> => JSON.parse(await readFile(join(dir, f), "utf8")) as SavedSession[];
@@ -206,5 +207,52 @@ test("AP-SWAP6 断る筋（替え先の既定が一覧に無い）では、引�
     await assert.rejects(r.mgr.setAgent("pm1", "a-cx", ack), /一覧に無いので起動しない/);
     assert.deepEqual(wakeCalls, [], "断った後に wakeStartup（prepareWake = WAKE_DIVIDER の push・引継ぎの取り出し）が走っていない");
     assert.equal((await recOf(r)).waking, undefined);
+  });
+});
+
+const readBoth = async (dir: string): Promise<Record<string, string>> => {
+  const out: Record<string, string> = {};
+  for (const f of ["sessions.json", "agent-sessions.json"]) if (existsSync(join(dir, f))) out[f] = await readFile(join(dir, f), "utf8");
+  return out;
+};
+
+test("AP-SWAP7 成功の筋: 止める前（未読を引き取る時）の file に waking:true が書かれ、その file から restore すると同じ引継ぎで起こし直す", async () => {
+  let atStop: Record<string, string> = {};
+  const r = await rig({ onTake: async (d) => { atStop = await readBoth(d); } });
+  await withCodexPath(r.dir, async () => {
+    await r.mgr.restore();
+    await until(() => r.mgr.list().find((x) => x.name === "pm1")?.state === "connected");
+    await r.mgr.setAgent("pm1", "a-cx", ack);
+  });
+  const recs = Object.values(atStop).flatMap((t) => JSON.parse(t) as SavedSession[]);
+  const rec = recs.find((x) => x.name === "pm1")!;
+  assert.equal(rec.agentId, "a-cx");
+  assert.equal(rec.waking, true, "stopping の前の file に waking が在る");
+  assert.ok(rec.sleepHandoff);
+  assert.equal(rec.sleeping, undefined);
+  // その file から restore する
+  const r2 = await rig({ seed: atStop, codexStart: false });
+  await withCodexPath(r2.dir, async () => {
+    await r2.mgr.restore();
+    await until(() => r2.logs.some((l) => l.includes("同じ引継ぎで起こし直す: pm1")));
+  });
+});
+
+test("AP-SWAP7 2 回目の persist が失敗したら断り、記録が元に戻る", async () => {
+  const r = await rig({
+    onWake: async (d) => {
+      // 保存先を file でなくす（rename できない）
+      await rm(join(d, "sessions.json"), { force: true });
+      await mkdir(join(d, "sessions.json"));
+    },
+  });
+  await withCodexPath(r.dir, async () => {
+    await r.mgr.restore();
+    await until(() => r.mgr.list().find((x) => x.name === "pm1")?.state === "connected");
+    await assert.rejects(r.mgr.setAgent("pm1", "a-cx", ack), /状態ファイルに保存できない/);
+    const li = r.mgr.list().find((x) => x.name === "pm1")!;
+    assert.notEqual(li.agent, "codex", "元の claude のまま");
+    assert.equal(r.kept.length, 0, "止めていないので預かりを引き取らない");
+    assert.equal(li.state, "connected", "動き続ける");
   });
 });
