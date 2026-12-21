@@ -374,7 +374,7 @@ const sidecarVisible = computed(() => !remoteOnly.value || !!settings.value?.ena
 const anyDirty = computed(() => dirty.value || commonDirty.value);
 
 // The center view's tabs. Each settings tab is marked while it has a change not saved yet.
-type CenterTab = "status" | "local" | "common" | "openspec" | "agents";
+type CenterTab = "status" | "local" | "common" | "openspec" | "agents" | "plugins";
 const tab = ref<CenterTab>("status");
 const commonTabDirty = computed(
   () =>
@@ -390,6 +390,7 @@ const tabDirty = computed<Record<CenterTab, boolean>>(() => ({
   common: commonTabDirty.value,
   openspec: openspecTabDirty.value,
   agents: false,
+  plugins: false,
 }));
 // "この PC の center" only while this PC's center is used (settings.enabled); without it the tab goes (and, if it was
 // open, the view goes back to 状態).
@@ -402,6 +403,7 @@ const tabItems = computed(() =>
       { value: "common", label: "共通の設定" },
       { value: "openspec", label: "OpenSpec" },
       { value: "agents", label: "エージェント" },
+      { value: "plugins", label: "エージェントプラグイン管理" },
     ] as const
   )
     .filter((t) => t.value !== "local" || localTabVisible.value)
@@ -595,6 +597,9 @@ const stateBadgeColor = computed(() => (status.value ? (attached.value && status
         <p v-else class="text-cork-muted text-xs" data-testid="connect-local-note">
           この PC の center を使う。port・token・workspace などは header の「center」の「この PC の center」で変える
         </p>
+        <section v-if="tab === 'plugins'" class="flex flex-col gap-2" data-testid="center-plugins-section">
+          <AgentPluginsSection :active="open && tab === 'plugins'" />
+        </section>
         <p v-if="error" class="text-cork-danger-text text-xs" data-testid="settings-error">{{ error }}</p>
         <UButton
           class="self-end"
