@@ -257,6 +257,14 @@ export const mutationResolvers: Record<string, Resolver> = {
       return services.sessions.wake(name);
     }),
 
+  // MCP の rc_stop と同じ入口（sessions.stop）。引継ぎは作らず、記録は残す
+  stopSession: (_p, args, { services }) =>
+    run(async () => {
+      const { name } = parse({ name: sessionName }, args);
+      await services.sessions.stop(name);
+      return true;
+    }),
+
   updateSessionSettings: (_p, args, { services }) =>
     run(async () => {
       const { name, settings } = parse({ name: sessionName, settings: projectSettingsPatchSchema }, args);
