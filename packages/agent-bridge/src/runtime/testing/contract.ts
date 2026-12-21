@@ -45,6 +45,11 @@ export type ContractOptions = {
    * （許可と取り違えず、相手に拒否が届く事。expectReached の kind は "permission"）。
    */
   questions?: boolean;
+  /**
+   * 起動の前に、manifest の catalog で modelValue を確かめ直す plugin か（既定 false = 確かめずにそのまま渡す）。
+   * true の plugin（JAI。#7 / #40 の起動入力の再検証）では、catalog に無い値を実行子を起こす前に型付きの invalid_request で断り、null（指定なし）は通す事を見る。
+   */
+  validatesModel?: boolean;
 };
 
 const dummyAnswerProbe = (): AnswerProbe => ({
@@ -155,9 +160,10 @@ export function runContractSuite(name: string, make: () => AgentPlugin, opts: Co
       assert.equal((evs.at(-1) as RunEnd).result.outcome, "cancelled");
     });
 
-    it("passes modelValue through without checking the catalog (unknown value and null)", async () => {
+    it(opts.validatesModel ? "rejects a modelValue not in the catalog with invalid_request before starting; null passes" : "passes modelValue through without checking the catalog (unknown value and null)", async () => {
       const { p, a } = inst();
-      for (const modelValue of ["not-in-catalog", null]) {
+      if (opts.validatesModel) assert.throws(() => a.start(baseRequest(p, { modelValue: "not-in-catalog" }), new AbortController().signal), (e) => e instanceof AgentRuntimeError && e.code === "invalid_request");
+      for (const modelValue of opts.validatesModel ? [null] : ["not-in-catalog", null]) {
         const h = a.start(baseRequest(p, { modelValue }), new AbortController().signal);
         const evs = await collect(h.events);
         assert.equal((evs.at(-1) as RunEnd).result.outcome, "ok");

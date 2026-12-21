@@ -44,6 +44,7 @@ after(() => rmSync(logDir, { recursive: true, force: true }));
 let logSeq = 0;
 runContractSuite("jai (fake child)", () => mk("contract").plugin, {
   suggestions: false, // SDK の問いに案は無い
+  validatesModel: true, // 起動入力の再検証（#7 / #40）: catalog に無い model は実行子を起こす前に invalid_request（launch-input.ts）
   answerProbe: () => {
     const log = join(logDir, `ask${++logSeq}.jsonl`);
     return {
