@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { CENTER_RUNNING_EVENT, centerConnection, centerUpdateGet, OS_NETWORK_EVENT } from "#bantou-ui/api";
+import { CENTER_RUNNING_EVENT, centerConnection, centerReportDesktopUpdated, centerUpdateGet, OS_NETWORK_EVENT } from "#bantou-ui/api";
+import { createOncePerRun, reportDesktopUpdatedOrThrow } from "#bantou-ui/api/desktop-updated-util";
+import { getVersion } from "@tauri-apps/api/app";
 import { OPEN_CENTER_UPDATE_EVENT } from "#bantou-ui/api/updater";
 import { getPlatform, getTransport } from "~/tauri";
 import { isLocalNetworkDenied, LOCAL_NETWORK_HINT, RELAUNCH_BLOCKED_HINT } from "~/utils/localNetwork";
@@ -85,6 +87,31 @@ onMounted(async () => {
     } catch {
       // no event (a test transport): the other triggers still read it
     }
+  }
+});
+// After an app update (the saved version differs): tell the center once it is connected (CENTER_RUNNING_EVENT). Failures are ignored.
+const LAST_VERSION_KEY = "bantou.desktop.lastVersion";
+const triggerUpdateReport = createOncePerRun(async () =>
+  reportDesktopUpdatedOrThrow({
+    current: await getVersion(),
+    previous: localStorage.getItem(LAST_VERSION_KEY),
+    report: centerReportDesktopUpdated,
+    save: (v) => localStorage.setItem(LAST_VERSION_KEY, v),
+  }),
+);
+onMounted(async () => {
+  try {
+    const off = await getTransport().listen(CENTER_RUNNING_EVENT, () => void triggerUpdateReport());
+    if (hostEventsGone) off();
+    else offHostEvents.push(off);
+  } catch {
+    // no event (a test transport)
+  }
+  // The event may have come before the listener: when the center is already connected at mount, report now.
+  try {
+    if ((await centerConnection()).connected) void triggerUpdateReport();
+  } catch {
+    // not connected yet: the event will come
   }
 });
 onBeforeUnmount(() => {

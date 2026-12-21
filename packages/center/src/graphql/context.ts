@@ -27,6 +27,8 @@ import type { SessionManager } from "../sessions.js";
  * resolver は `tools.ts` の関数でなく、ここの service（SessionManager など）を呼ぶ（設計書 5.2）。
  */
 export interface GraphqlServices {
+  /** カタログの同期の確かめのきっかけ（reportDesktopUpdated が使う。無ければ受けるだけで何も出さない）。 */
+  catalogSync?: import("../catalog-sync-check.js").CatalogSyncTrigger;
   config: Config;
   supervisor: RemoteControlSupervisor;
   link: ServerLink;
