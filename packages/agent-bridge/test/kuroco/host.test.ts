@@ -156,6 +156,11 @@ describe("Kuroco のホスト接続（準備側）", () => {
       assert.throws(() => buildKurocoOptions({ storeDir: store("x"), allowedOrigins: [], limits: { maxEntries: bad as number } }), /limits\.maxEntries/, String(bad));
     }
     assert.throws(() => buildKurocoOptions({ storeDir: store("x"), allowedOrigins: [], limits: { bogus: 1 } as never }), /bogus/);
+    // prototype 上の名前（in では通ってしまう）も未知として弾く。__proto__ は own key にするため JSON.parse で作る
+    for (const name of ["toString", "constructor", "hasOwnProperty"]) {
+      assert.throws(() => buildKurocoOptions({ storeDir: store("x"), allowedOrigins: [], limits: { [name]: 5 } as never }), new RegExp(`limits\\.${name} は未知`), name);
+    }
+    assert.throws(() => buildKurocoOptions({ storeDir: store("x"), allowedOrigins: [], limits: JSON.parse('{"__proto__":5}') }), /limits\.__proto__ は未知/);
     assert.equal(buildKurocoOptions({ storeDir: store("x"), allowedOrigins: [], limits: { maxEntries: 7 } }).store.limits.maxEntries, 7);
   });
 

@@ -62,7 +62,7 @@ export function buildKurocoOptions(policy: KurocoHostPolicy): KurocoOptions {
   });
   // 指定された項目は正の安全な整数だけ許す（既定値で黙って上書きしない。設定の誤りは起動時に知らせる）
   for (const [k, v] of Object.entries(policy.limits ?? {})) {
-    if (!(k in KUROCO_DEFAULT_LIMITS)) throw new Error(`kuroco host: limits.${k} は未知の項目`);
+    if (!Object.hasOwn(KUROCO_DEFAULT_LIMITS, k)) throw new Error(`kuroco host: limits.${k} は未知の項目`);
     if (typeof v !== "number" || !Number.isSafeInteger(v) || v <= 0) throw new Error(`kuroco host: limits.${k} は正の安全な整数で渡す（受け取った値: ${String(v)}）`);
   }
   const limits: StoreLimits = { ...KUROCO_DEFAULT_LIMITS, ...policy.limits };
