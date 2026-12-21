@@ -16,6 +16,10 @@ export interface KurocoPort {
 /** 不透明参照。この host・この runtime でだけ使える。保存しない・共有しない。 */
 export type PluginRef = object;
 
+// 【仮定・確定時に直す】Kuroco の受入前に Bantou 側で置いた仮定を、次に明記する。
+// - PrepareRequest.pluginId は Kuroco 仕様 §2 に無い拡張（1 配布物に複数 ID のため足した）。確定時に外す・変える。
+// - InspectedSource の形（versions: { pluginId, version }[]）は仮定。仕様の戻り値に合わせて確定時に直す。
+// - PluginInfo は Bantou の contract（PluginManifestV1・CatalogArtifact）に寄せた仮定。確定時は Kuroco の戻り値から変換する層を置く。
 export interface InspectedSource {
   /** 配布元の版の一覧（pluginId ごと）。安定版かの判断・採用は Bantou が決める。 */
   versions: { pluginId: string; version: string }[];
@@ -29,7 +33,7 @@ export interface PrepareRequest {
   target: string;
   /** 指定すれば必ず照合する（カタログの成果物の SHA-256）。省略時は版一覧のダイジェストを照合する。 */
   expectedDigest?: string;
-  /** どの plugin の info を欲しいか（1 配布物に複数 ID）。 */
+  /** 【仕様 §2 に無い拡張・確定時に外す／変える】どの plugin の info を欲しいか（1 配布物に複数 ID）。 */
   pluginId: string;
   signal?: AbortSignal;
 }

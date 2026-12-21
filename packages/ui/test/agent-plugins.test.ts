@@ -124,7 +124,7 @@ describe("add form", () => {
     assert.deepEqual(buildSource({ url: " https://example.test/a/versions.json " }), { source: { type: "https", url: "https://example.test/a/versions.json" } });
   });
   test("malformed input and anything that could carry a secret is refused before sending", () => {
-    for (const url of ["", "plain", "http://x.example/v.json", "https://u:p@x.example/v.json", "https://x.example/v.json?token=a", "https://x.example/v.json#f"]) assert.ok("error" in buildSource({ url }), url);
+    for (const url of ["", "plain", "http://x.example/v.json", "https://u:p@x.example/v.json", "https://x.example/v.json?token=a", "https://x.example/v.json#f", "https://x.example/v.json?", "https://x.example/v.json#"]) assert.ok("error" in buildSource({ url }), url);
   });
 });
 

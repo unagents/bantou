@@ -1,3 +1,4 @@
+// 【仮定】pluginId つきの PrepareRequest・InspectedSource・PluginInfo の形は Kuroco 仕様 §2 に無い／仮定（kuroco-port.ts 参照）。確定時に直す。
 // Kuroco の口（KurocoPort）の偽の実装。Kuroco の受入前の test 用。
 // 配布物は「版 → { bytes, bad }」。bytes は pack() が作る JSON の Buffer（info の元）。bad は検証に落ちる版。
 import { createHash } from "node:crypto";

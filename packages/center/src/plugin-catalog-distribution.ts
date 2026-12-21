@@ -3,7 +3,7 @@
 // - 準備: 採用した項目の、この host の対象の版を KurocoPort.preparePlugin で非同期に用意し、状態を出す。
 // - 取得・展開・manifest の解析は Kuroco（KurocoPort）が行う。ここは info を受けて版を選び、カタログ項目にするだけ。
 import { settingValueProblem, SETTINGS_SCHEMA_VERSION, SUPPORTED_CONTRACT_VERSION, isCompatibleContract, hostTarget, type CatalogPlugin, type PluginSource } from "@agent-hand/bantou-agent-bridge/contract";
-import type { KurocoPort, PluginInfo, PluginRef } from "./kuroco-port.ts";
+import type { KurocoPort, PluginInfo } from "./kuroco-port.ts";
 
 export type PluginPrepState = { state: "preparing" | "ready" | "failed"; version: string; error: string | null };
 
@@ -62,7 +62,6 @@ export function createCenterPluginDistribution(o: CenterDistributionOptions): Ce
   const target = o.target ?? hostTarget();
   const states = new Map<string, PluginPrepState>();
   const infos = new Map<string, PluginInfo>();
-  const refs = new Map<string, PluginRef>();
   const key = (p: { pluginId: string; pluginVersion: string }): string => `${p.pluginId}@${p.pluginVersion}`;
   const msg = (e: unknown): string => { const c = (e as { code?: unknown })?.code; return `${typeof c === "string" ? c + ": " : ""}${e instanceof Error ? e.message : String(e)}`; };
 
@@ -78,8 +77,9 @@ export function createCenterPluginDistribution(o: CenterDistributionOptions): Ce
     states.set(plugin.pluginId, { state: "preparing", version, error: null });
     try {
       const r = await kuroco.preparePlugin({ source: plugin.source, version, target, expectedDigest: art.sha256, pluginId: plugin.pluginId });
+      const why = infoProblem(r.info, plugin.pluginId, version);
+      if (why) throw new Error(`info を採用できない（${why}）`);
       infos.set(key(plugin), r.info);
-      refs.set(key(plugin), r.ref);
       states.set(plugin.pluginId, { state: "ready", version, error: null });
     } catch (e) {
       const error = msg(e);
@@ -88,6 +88,15 @@ export function createCenterPluginDistribution(o: CenterDistributionOptions): Ce
       throw new Error(error);
     }
   };
+
+  /** info の検証（pick と prepare で共通）。通れば null、落ちれば理由。 */
+  const infoProblem = (i: PluginInfo, pluginId: string, version: string): string | null =>
+    i.pluginId !== pluginId ? "pluginId が違う"
+    : i.version !== version ? "版が違う"
+    : !isCompatibleContract(i.contractVersion, SUPPORTED_CONTRACT_VERSION) ? `契約の版 ${i.contractVersion} は未対応`
+    : i.settings.schemaVersion !== SETTINGS_SCHEMA_VERSION ? `設定スキーマの版 ${String(i.settings.schemaVersion)} は未対応`
+    : !i.artifacts.length ? "成果物が無い"
+    : null;
 
   /** 版の候補（新しい安定版から）を準備して info を検証し、最初に通った物を返す。通らなければ理由。 */
   async function pick(source: PluginSource, pluginId: string, above: string | null): Promise<{ ok: true; info: PluginInfo } | { ok: false; upToDate: boolean; reason: string }> {
@@ -104,15 +113,9 @@ export function createCenterPluginDistribution(o: CenterDistributionOptions): Ce
       try {
         const r = await kuroco.preparePlugin({ source, version, target, pluginId });
         const i = r.info;
-        const why = i.pluginId !== pluginId ? "pluginId が違う"
-          : i.version !== version ? "版が違う"
-          : !isCompatibleContract(i.contractVersion, SUPPORTED_CONTRACT_VERSION) ? `契約の版 ${i.contractVersion} は未対応`
-          : i.settings.schemaVersion !== SETTINGS_SCHEMA_VERSION ? `設定スキーマの版 ${String(i.settings.schemaVersion)} は未対応`
-          : !i.artifacts.length ? "成果物が無い"
-          : null;
+        const why = infoProblem(i, pluginId, version);
         if (why) { rejected.push(`${version}: ${why}`); continue; }
         infos.set(key({ pluginId, pluginVersion: version }), i);
-        refs.set(key({ pluginId, pluginVersion: version }), r.ref);
         return { ok: true, info: i };
       } catch (e) { rejected.push(`${version}: ${msg(e)}`); }
     }

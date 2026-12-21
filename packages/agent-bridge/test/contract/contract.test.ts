@@ -79,6 +79,8 @@ describe("source", () => {
       { type: "https", url: "https://u:p@x.example/v.json" },
       { type: "https", url: "https://x.example/v.json?token=a" },
       { type: "https", url: "https://x.example/v.json#f" },
+      { type: "https", url: "https://x.example/v.json?" },
+      { type: "https", url: "https://x.example/v.json#" },
       { type: "https", url: "nope" },
       { type: "https", url: "https://x.example/v.json", branch: "main" },
       { type: "npm", registry: "npmjs", package: "@a/b" },

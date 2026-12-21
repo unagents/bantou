@@ -39,7 +39,7 @@ export function buildSource(f: SourceForm): { source: AgentPluginSource } | { er
   let u: URL;
   try { u = new URL(raw); } catch { return { error: "版一覧の URL（https://…）を入れてください" }; }
   if (u.protocol !== "https:") return { error: "URL は https である必要があります" };
-  if (u.username || u.password || u.search || u.hash) return { error: "URL に認証情報・query・fragment を含めないでください（秘密値は入れません）" };
+  if (u.username || u.password || u.search || u.hash || raw.includes("?") || raw.includes("#")) return { error: "URL に認証情報・query・fragment を含めないでください（秘密値は入れません）" };
   return { source: { type: "https", url: u.toString() } };
 }
 

@@ -21,8 +21,8 @@ export function normalizeSource(input: unknown): Validated<PluginSource> {
     if (u) {
       if (u.protocol !== "https:") p.push("source.url: must be https");
       if (u.username || u.password) p.push("source.url: must not contain credentials");
-      if (u.search) p.push("source.url: must not contain a query (no secrets in the URL)");
-      if (u.hash) p.push("source.url: must not contain a fragment");
+      if (u.search || o.url.includes("?")) p.push("source.url: must not contain a query (no secrets in the URL)");
+      if (u.hash || o.url.includes("#")) p.push("source.url: must not contain a fragment");
       if (!u.hostname) p.push("source.url: host is required");
       if (!p.length) out = { type: "https", url: u.toString() };
     }

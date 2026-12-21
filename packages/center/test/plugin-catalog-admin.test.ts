@@ -73,6 +73,8 @@ describe("plugin catalog admin", () => {
       await assert.rejects(t.admin.add({ pluginId: "zeta", source: { type: "https", url: "http://x.example/v.json" } }), /https/);
       await assert.rejects(t.admin.add({ pluginId: "zeta", source: { type: "https", url: "https://u:p@x.example/v.json" } }), /credentials/);
       await assert.rejects(t.admin.add({ pluginId: "zeta", source: { type: "https", url: "https://x.example/v.json?token=abc" } }), /query/);
+      await assert.rejects(t.admin.add({ pluginId: "zeta", source: { type: "https", url: "https://x.example/v.json?" } }), /query/);
+      await assert.rejects(t.admin.add({ pluginId: "zeta", source: { type: "https", url: "https://x.example/v.json#" } }), /fragment/);
       await assert.rejects(t.admin.add({ pluginId: "zeta", source: { type: "npm", package: "@a/b" } }), /https/);
       await assert.rejects(t.admin.add({ pluginId: "zeta", source: { ...src, branch: "main" } }), /branch/);
       await assert.rejects(t.admin.add({ pluginId: "Bad Id", source: src }), /pluginId/);
