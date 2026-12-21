@@ -66,8 +66,8 @@ packages/server: npm publish <dir>/bantou-<server の版>.tgz   # 検査した t
 
 ## 1.5 JAI の SDK の版を上げる（新しい版へ追従する）
 
-- **この節は、0 節・1.4 節の「release をする session は SDK を取らない・置かない」の例外。** 下の block は、新しい版が在る時だけ `sdk.mjs` でその版の SDK を取って、release をする host の置き場（`${XDG_DATA_HOME:-~/.local/share}/bantou/jai-sdk/<版>/`）へ置き、center の型・test で確かめる（取得元が未設定・Release を読めない・新しい版が無い・範囲（0.1.x）の外・資産か SHA-256 が無い時は何も取らない）。release.sh と成果物には SDK を入れない事は変わらない（release.sh は SDK を取らず、置き場は clone の外。build は SDK を写さない）。ただし置き場に固定の版の SDK が在ると、成果物の検査（1.4 節）は名前に加えて SDK の中身の目印でも見る（段 2）。
-- 版を上げる時は、`packages/agent-bridge/scripts/jai/sdk.lock.json` に加えて `packages/agent-bridge/src/plugins/jai/sdk.ts` の `JAI_SDK_PINNED_VERSION` も同じ値へ替える（test が一致を見る）。上げた後、各 host で SDK を置き直す（置くまで、その host の JAI だけ「版が違う」で使えない）。
+- **この節は、0 節・1.4 節の「release をする session は SDK を取らない・置かない」の例外。** 下の block は、新しい版が在る時だけ、固定（`sdk.lock.json` と `sdk.ts` の `JAI_SDK_PINNED_VERSION`）をその版へ替え、`sdk.mjs` でその版の SDK を取って、release をする host の置き場（`${XDG_DATA_HOME:-~/.local/share}/bantou/jai-sdk/<版>/`）へ置き、agent-bridge の `test/plugins/jai/sdk.test.ts`（固定の版と lock の一致）と center の型・test で確かめる（center の確かめは固定の版の置き場だけを見るので、前の版の置き場では通らない。取得元が未設定・Release を読めない・新しい版が無い・範囲（0.1.x）の外・資産か SHA-256 が無い時は何も取らない）。release.sh と成果物には SDK を入れない事は変わらない（release.sh は SDK を取らず、置き場は clone の外。build は SDK を写さない）。ただし置き場に固定の版の SDK が在ると、成果物の検査（1.4 節）は名前に加えて SDK の中身の目印でも見る（段 2）。
+- 版を上げる時は、`packages/agent-bridge/scripts/jai/sdk.lock.json` に加えて `packages/agent-bridge/src/plugins/jai/sdk.ts` の `JAI_SDK_PINNED_VERSION` も同じ値へ替える（test が一致を見る。下の block はこの 2 つを替え、OK の時は 2 つを同じ commit に入れ、NG の時は 2 つとも戻す）。上げた後、各 host で SDK を置き直す（置くまで、その host の JAI だけ「版が違う」で使えない）。
 
 release の前に、develop の最新を取った clone の root で 1 回流す（`bun install` → `(cd packages/protocol && npm run build)` → `bun install` の後）。質問はしない。結果がどれでも、次の節へ進む。
 
@@ -75,7 +75,7 @@ release の前に、develop の最新を取った clone の root で 1 回流す
 # release: jai-sdk-update
 (
 set -u
-L=packages/agent-bridge/scripts/jai/sdk.lock.json
+L=packages/agent-bridge/scripts/jai/sdk.lock.json; T=packages/agent-bridge/src/plugins/jai/sdk.ts
 REPO=${BANTOU_JAI_SDK_REPO:-$(head -n1 "${XDG_CONFIG_HOME:-$HOME/.config}/bantou/jai-sdk-source" 2>/dev/null)}; NOW=$(jq -r .version "$L")
 [ -n "$REPO" ] || { echo 'jai-sdk: 取得元が未設定（1.4 節。今の版のまま release する）'; exit 0; }
 NEW=$(gh release view -R "$REPO" --json tagName --jq .tagName 2>/dev/null | sed 's/^v//')
@@ -84,15 +84,16 @@ NEW=$(gh release view -R "$REPO" --json tagName --jq .tagName 2>/dev/null | sed 
 case "$NEW" in 0.1.*) ;; *) echo "jai-sdk: $NEW は範囲（0.1.x）の外。自動では上げない（今の版のまま release する）"; exit 0;; esac
 SUM=$(gh release view "v$NEW" -R "$REPO" --json assets --jq ".assets[]|select(.name==\"jai-tools-agent-sdk-$NEW.tgz\")|.digest" | sed 's/^sha256://')
 [ "${#SUM}" = 64 ] || { echo "jai-sdk: v$NEW に SDK の資産か SHA-256 が無い（今の版のまま release する）"; exit 0; }
-cp "$L" "$L.old"
+cp "$L" "$L.old"; cp "$T" "$T.old"
 jq --arg v "$NEW" --arg s "$SUM" '.version=$v|.sha256=$s' "$L.old" > "$L"
-if node packages/agent-bridge/scripts/jai/sdk.mjs && (cd packages/center && npm run typecheck && node --import tsx scripts/jai-sdk-check.ts && node --import tsx --test test/jai-*.test.ts test/session-agent-option.test.ts test/agent-store.test.ts); then rm "$L.old"; echo "jai-sdk: OK（$NOW → $NEW。下の commit と push をする）"; else mv "$L.old" "$L"; echo 'jai-sdk: NG（固定を戻した。今の版のまま release する）'; fi
+sed "s/^export const JAI_SDK_PINNED_VERSION = \"$NOW\";/export const JAI_SDK_PINNED_VERSION = \"$NEW\";/" "$T.old" > "$T"
+if (cd packages/agent-bridge && node ../../scripts/test-guard/run.mjs node --import tsx --test test/plugins/jai/sdk.test.ts) && node packages/agent-bridge/scripts/jai/sdk.mjs && (cd packages/center && npm run typecheck && node --import tsx scripts/jai-sdk-check.ts && node --import tsx --test test/jai-*.test.ts test/session-agent-option.test.ts test/agent-store.test.ts); then rm "$L.old" "$T.old"; echo "jai-sdk: OK（$NOW → $NEW。下の commit と push をする）"; else mv "$L.old" "$L"; mv "$T.old" "$T"; echo 'jai-sdk: NG（固定を戻した。今の版のまま release する）'; fi
 )
 ```
 
 - `Release を読めない`・`新しい版は無い`・`範囲の外`: 何もしない。
-- `OK`: `git commit -m 'jai sdk を上げる' packages/agent-bridge/scripts/jai/sdk.lock.json` → `git push origin develop` をしてから 2 節へ。
-- `NG`: 固定は戻っている。そのまま 2 節へ進み、落ちた出力を報告に書く。
+- `OK`: `git commit -m 'jai sdk を上げる' packages/agent-bridge/scripts/jai/sdk.lock.json packages/agent-bridge/src/plugins/jai/sdk.ts` → `git push origin develop` をしてから 2 節へ。
+- `NG`: 固定（`sdk.lock.json` と `sdk.ts`）は戻っている。そのまま 2 節へ進み、落ちた出力を報告に書く。
 - `scripts/jai-sdk-check.ts` は、SDK の宣言と center の自前の型（`packages/center/src/agents/jai/sdk-types.ts`）のずれ、SDK の import と addon の読み込み、`model-catalog.json` の形を見る（モデルへは問い合わせない）。
 
 ## 2. 出す中身を決める
