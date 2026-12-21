@@ -88,9 +88,9 @@ check_no_jai_sdk() {
   node packages/agent-bridge/scripts/jai/check-no-jai-sdk.mjs "$@" || { echo "error: a release artifact holds the JAI SDK (see above); do not publish" >&2; exit 1; }
 }
 
-# 出来た成果物に公式・私有のアダプタの実体が入っていない事（#82）。切り替えは env AGENT_PLUGIN_CHECK_MODE（既定 warn = 見つけた物を出して続ける。#82 の移動の PR で strict にする）
+# 出来た成果物に公式・私有のアダプタの実体が入っていない事（#82）。切り替えは env BANTOU_AGENT_PLUGIN_CHECK（既定 warn = 見つけた物を出して続ける。#82 の移動の PR で strict にする）
 check_no_agent_plugin() {
-  node packages/agent-bridge/scripts/jai/check-no-agent-plugin.mjs "--${AGENT_PLUGIN_CHECK_MODE:-warn}" "$@" || { echo "error: a release artifact holds an agent plugin (see above); do not publish" >&2; exit 1; }
+  node packages/agent-bridge/scripts/jai/check-no-agent-plugin.mjs "--${BANTOU_AGENT_PLUGIN_CHECK:-warn}" "$@" || { echo "error: a release artifact holds an agent plugin (see above); do not publish" >&2; exit 1; }
 }
 
 trap on_exit EXIT
