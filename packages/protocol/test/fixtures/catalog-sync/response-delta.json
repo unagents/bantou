@@ -22,13 +22,18 @@
         "pluginVersion": "1.2.3",
         "artifacts": [
           {
-            "target": "linux-x64-gnu",
-            "artifactId": "codex-1.2.3-linux-x64",
+            "target": {
+              "os": "linux",
+              "cpu": "x64",
+              "libc": "glibc"
+            },
             "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           },
           {
-            "target": "darwin-arm64",
-            "artifactId": "codex-1.2.3-darwin-arm64",
+            "target": {
+              "os": "darwin",
+              "cpu": "arm64"
+            },
             "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
           }
         ],
@@ -42,23 +47,6 @@
           "settingsSchemaVersion": 1,
           "settings": {
             "reasoning": "high"
-          }
-        },
-        "info": {
-          "models": [
-            {
-              "modelId": "gpt-5.4",
-              "label": "GPT 5.4",
-              "default": true
-            }
-          ],
-          "capabilities": [
-            "interactive",
-            "worker"
-          ],
-          "configSchema": {
-            "version": 1,
-            "type": "object"
           }
         }
       }

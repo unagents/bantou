@@ -213,11 +213,17 @@ export interface CatalogSource {
   url: string;
 }
 
-/** 2.6.0: one artifact of the adopted version for one target (the same as Center's CatalogArtifact): the id and the SHA-256 (64 lowercase hex) of its archive. */
+/** 2.6.0: the target an artifact is for. os = Node's process.platform, cpu = process.arch, libc / runtime optional (absent = any). */
+export interface CatalogTarget {
+  os: string;
+  cpu: string;
+  libc?: "glibc" | "musl";
+  runtime?: "node" | "bun";
+}
+
+/** 2.6.0: one artifact of the adopted version for one target: the SHA-256 (64 lowercase hex) of its archive. */
 export interface CatalogArtifact {
-  /** `<platform>-<arch>`; linux adds `-gnu` or `-musl` (e.g. linux-x64-gnu, darwin-arm64). */
-  target: string;
-  artifactId: string;
+  target: CatalogTarget;
   sha256: string;
 }
 
@@ -231,14 +237,6 @@ export interface CatalogExecution {
   settings?: Record<string, string | number | boolean>;
 }
 
-/** 2.6.0: the snapshot of what the plugin instance reports (modeled on Kuroco's `info` of preparePlugin). Provisional shape: to be aligned with Kuroco's contract once its info type is fixed. Tied to the adopted version. Never the local `ref`. */
-export interface PluginInfoSnapshot {
-  models: { modelId: string; label: string; default?: boolean }[];
-  capabilities: string[];
-  /** The plugin's config schema (a versioned JSON object, opaque here). */
-  configSchema?: Record<string, unknown>;
-}
-
 /** 2.6.0: a catalog entry body (the same shape as Center's CatalogPlugin) as it goes on the wire in a snapshot / delta. */
 export interface CatalogEntry extends CatalogEntryShell {
   enabled: boolean;
@@ -248,7 +246,6 @@ export interface CatalogEntry extends CatalogEntryShell {
   artifacts: CatalogArtifact[];
   contractVersion: string;
   execution: CatalogExecution;
-  info?: PluginInfoSnapshot;
 }
 
 /** 2.6.0: the peers and the state a catalog message is checked against (checkCatalogResponse / checkCatalogSyncNotice). */

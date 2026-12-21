@@ -1,6 +1,7 @@
 import { PROTOCOL_NAME } from "./envelope.js";
 import type {
   CatalogSource,
+  CatalogTarget,
   AnswerMessage,
   ApproveMessage,
   BantouMessage,
@@ -22,7 +23,6 @@ import type {
   CatalogCheckContext,
   CatalogEntry,
   CatalogEntryShell,
-  PluginInfoSnapshot,
   CatalogQuery,
   CatalogResponse,
   CatalogState,
@@ -519,19 +519,6 @@ function hasForbiddenKey(v: unknown, depth = 0): boolean {
   return Object.keys(v).some((k) => v[k] !== undefined && (isForbiddenKeyName(k) || hasForbiddenKey(v[k], depth + 1)));
 }
 
-/**
- * Forbidden-key check of an entry or info, except the value of `info.configSchema` (a type description from the manifest, not a value: names like
- * `path` / `auth` are right there). Only its direct keys are checked, so a `ref` cannot sit right under it.
- */
-function hasForbiddenKeyOutsideConfigSchema(v: Record<string, unknown>, isInfo: boolean): boolean {
-  if (isInfo) {
-    const { configSchema, ...rest } = v;
-    return hasForbiddenKey(rest) || (isRecord(configSchema) && Object.keys(configSchema).some((k) => configSchema[k] !== undefined && isForbiddenKeyName(k)));
-  }
-  const { info, ...rest } = v;
-  return hasForbiddenKey(rest) || (isRecord(info) && hasForbiddenKeyOutsideConfigSchema(info, true));
-}
-
 /** An HTTPS URL without userinfo, query or fragment (no credential in the URL). */
 export function isHttpsUrlWithoutCredential(v: unknown): v is string {
   if (!nonEmpty(v)) return false;
@@ -548,51 +535,40 @@ export function isCatalogSource(v: unknown): v is CatalogSource {
   return isRecord(v) && Object.keys(v).every((k) => k === "type" || k === "url") && v.type === "https" && isHttpsUrlWithoutCredential(v.url);
 }
 
-/** The snapshot of the plugin's info (provisional shape, to be aligned with the info type of Kuroco's contract once fixed): models (unique ids), capabilities, optional config schema. */
-export function isPluginInfoSnapshot(v: unknown): v is PluginInfoSnapshot {
-  if (!isRecord(v) || !onlyKeys(v, ["models", "capabilities", "configSchema"]) || hasForbiddenKeyOutsideConfigSchema(v, true) || !Array.isArray(v.models) || v.models.length > CAPABILITY_MAX_MODELS || !Array.isArray(v.capabilities) || !v.capabilities.every(nonEmpty)) return false;
-  if (v.configSchema !== undefined && !isRecord(v.configSchema)) return false;
-  const ok = v.models.every((m) => isRecord(m) && onlyKeys(m, ["modelId", "label", "default"]) && isValidModelId(m.modelId) && nonEmpty(m.label) && m.label.length <= CAPABILITY_LABEL_MAX_LENGTH && (m.default === undefined || typeof m.default === "boolean"));
-  return ok && new Set(v.models.map((m) => (m as { modelId: string }).modelId)).size === v.models.length;
-}
-
 const PLUGIN_ID_RE = /^[a-z][a-z0-9-]{0,63}$/;
 const PLATFORMS = ["aix", "darwin", "freebsd", "linux", "openbsd", "sunos", "win32"];
 const ARCHS = ["arm", "arm64", "ia32", "loong64", "mips", "mipsel", "ppc", "ppc64", "riscv64", "s390", "s390x", "x64"];
-/** Center's target id: `<platform>-<arch>`, linux adds `-gnu` or `-musl`. */
-function isTargetId(v: unknown): v is string {
-  if (typeof v !== "string") return false;
-  const [platform, arch, libc] = v.split("-");
-  const n = v.split("-").length;
-  if (!PLATFORMS.includes(platform ?? "") || !ARCHS.includes(arch ?? "")) return false;
-  return platform === "linux" ? n === 3 && (libc === "gnu" || libc === "musl") : n === 2;
+const TARGET_OS = ["aix", "android", "darwin", "freebsd", "haiku", "linux", "openbsd", "sunos", "win32", "cygwin", "netbsd"];
+const TARGET_CPU = ["arm", "arm64", "ia32", "loong64", "mips", "mipsel", "ppc", "ppc64", "riscv64", "s390", "s390x", "x64"];
+/** A target: { os (process.platform), cpu (process.arch), libc? "glibc" | "musl", runtime? "node" | "bun" } (absent libc / runtime = any). Unknown keys are refused. */
+function isCatalogTarget(v: unknown): v is CatalogTarget {
+  return isRecord(v) && onlyKeys(v, ["os", "cpu", "libc", "runtime"]) && typeof v.os === "string" && TARGET_OS.includes(v.os) && typeof v.cpu === "string" && TARGET_CPU.includes(v.cpu) && (v.libc === undefined || v.libc === "glibc" || v.libc === "musl") && (v.runtime === undefined || v.runtime === "node" || v.runtime === "bun");
 }
 const EXECUTION_MODES = ["interactive", "worker"];
 
 /**
  * The body of a catalog entry: the same shape as Center's `CatalogPlugin` (agent-bridge contract/catalog-v1.ts): enabled, an HTTPS version-list source,
- * the exact adopted version, artifacts `{ target, artifactId, sha256 }` (each target once), SemVer contractVersion, typed execution
- * `{ modes, startupTimeoutMs, settingsSchemaVersion, settings }` (no env / shell / command / path / credential) and an optional info snapshot
- * (the Server prepares the same source / version / hash itself, so info is not required). There is no per-entry schemaVersion (Center has none).
- * The info shape is provisional: to be aligned with Kuroco's contract when its info type is fixed.
+ * the exact adopted version, artifacts `{ target: { os, cpu, libc?, runtime? }, sha256 }` (each target once), SemVer contractVersion, typed execution
+ * `{ modes, startupTimeoutMs, settingsSchemaVersion, settings }` (no env / shell / command / path / credential).
+ * The Server prepares the same source / version / hash itself, so there is no info on the wire.
  * Forbidden keys (incl. the local `ref`) are refused at any depth. artifacts stay required even when enabled is false.
  * The server calls it before applying; a failure keeps the applied catalog.
  */
 export function isCatalogEntry(v: unknown): v is CatalogEntry {
-  if (!isEntryShell(v) || !onlyKeys(v, ["pluginId", "enabled", "source", "pluginVersion", "artifacts", "contractVersion", "execution", "info"]) || !PLUGIN_ID_RE.test(v.pluginId) || typeof v.enabled !== "boolean" || hasForbiddenKeyOutsideConfigSchema(v, false)) return false;
+  if (!isEntryShell(v) || !onlyKeys(v, ["pluginId", "enabled", "source", "pluginVersion", "artifacts", "contractVersion", "execution"]) || !PLUGIN_ID_RE.test(v.pluginId) || typeof v.enabled !== "boolean" || hasForbiddenKey(v)) return false;
   if (!isCatalogSource(v.source)) return false;
   if (!isValidSemver(v.pluginVersion) || !isValidSemver(v.contractVersion)) return false;
   if (!Array.isArray(v.artifacts) || v.artifacts.length === 0 || v.artifacts.length > 64) return false;
-  const artifactsOk = v.artifacts.every((a) => isRecord(a) && onlyKeys(a, ["target", "artifactId", "sha256"]) && isTargetId(a.target) && nonEmpty(a.artifactId) && a.artifactId.length <= 300 && typeof a.sha256 === "string" && SHA256_PATTERN.test(a.sha256));
+  const artifactsOk = v.artifacts.every((a) => isRecord(a) && onlyKeys(a, ["target", "sha256"]) && isCatalogTarget(a.target) && typeof a.sha256 === "string" && SHA256_PATTERN.test(a.sha256));
   if (!artifactsOk) return false;
-  const targets = v.artifacts.map((a) => (a as { target: string }).target);
+  const targets = v.artifacts.map((a) => { const t = (a as { target: CatalogTarget }).target; return [t.os, t.cpu, t.libc ?? "", t.runtime ?? ""].join("\0"); });
   if (new Set(targets).size !== targets.length) return false;
   const x = v.execution;
   if (!isRecord(x) || !onlyKeys(x, ["modes", "startupTimeoutMs", "settingsSchemaVersion", "settings"]) || hasForbiddenKey(x) || !Array.isArray(x.modes) || x.modes.length === 0 || !x.modes.every((m) => EXECUTION_MODES.includes(m as string)) || new Set(x.modes).size !== x.modes.length) return false;
   if (typeof x.startupTimeoutMs !== "number" || !Number.isInteger(x.startupTimeoutMs) || x.startupTimeoutMs < 1000 || x.startupTimeoutMs > 600000) return false;
   if (x.settingsSchemaVersion !== 1) return false;
   if (x.settings !== undefined && (!isRecord(x.settings) || hasForbiddenKey(x.settings) || !Object.values(x.settings).every((s) => typeof s === "string" || typeof s === "number" || typeof s === "boolean"))) return false;
-  return v.info === undefined || isPluginInfoSnapshot(v.info);
+  return true;
 }
 
 /** Result of checkCatalogResponse. */
