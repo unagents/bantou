@@ -1,0 +1,124 @@
+/**
+ * D141 成功側: 動いている session の種類替え（claude -> codex）は眠りを経ず、新しいエージェントで起こし直す。
+ * 偽の claude（fake-claude-supervisor）→ 偽の codex app-server（fake-codex-conversation）で、起動まで通す。
+ */
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, readFileSync, existsSync } from "node:fs";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { after, test } from "node:test";
+import { parseConfig } from "../src/config.js";
+import { createEventHub } from "../src/events.js";
+import { createCore } from "../src/core.js";
+import { createInputLock } from "../src/input-lock.js";
+import { createRemoteControlSupervisor } from "../src/remote-control.js";
+import { createSessionTokens } from "../src/session-auth.js";
+import { createSessionManager, type SavedSession, type SleepHandoffRef } from "../src/sessions.js";
+import { createStartupInput } from "../src/startup-input.js";
+import { createJsonListStore, createJsonObjectStore } from "../src/store.js";
+import type { ProjectSettings } from "../src/project-settings.js";
+
+const ROOT = mkdtempSync(join(tmpdir(), "center-agent-swap-running-"));
+const FAKE_CLAUDE = fileURLToPath(new URL("./fixtures/fake-claude-supervisor.mjs", import.meta.url));
+const FAKE_CODEX = fileURLToPath(new URL("./fixtures/fake-codex-conversation.mjs", import.meta.url));
+const cleanups: (() => Promise<unknown>)[] = [];
+after(async () => {
+  for (const c of cleanups) await c().catch(() => {});
+  rmSync(ROOT, { recursive: true, force: true });
+});
+async function until(fn: () => boolean, ms = 8000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!fn()) {
+    if (Date.now() > end) throw new Error("待ち切れない");
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+const ack = { acknowledgeNewConversation: true, refusal: () => null };
+
+let n = 0;
+async function rig() {
+  const dir = join(ROOT, `r${++n}`);
+  const config = parseConfig({ workspace: join(dir, "ws"), projects: [], conversationView: true, remoteControl: { claude: "fake-claude" }, logDir: join(dir, "logs") }, join(dir, "c.json"));
+  const logs: string[] = [];
+  const log = (m: string) => void logs.push(m);
+  const sup = createRemoteControlSupervisor({
+    config,
+    log,
+    spawnImpl: () => {
+      throw new Error("端末の道の起動はしない");
+    },
+    wrapper: { core: createCore(), tokens: createSessionTokens(), path: "/fake/bantou-pty-wrapper", mcpUrl: () => "http://127.0.0.1:4567/mcp/session", statusLineSelf: ["/fake/bantou-center"] },
+  });
+  const inputLock = createInputLock({ log, onUnlocked: (name, reason) => startup.onUnlocked(name, reason) });
+  const startup = createStartupInput({ lock: inputLock, log });
+  const turns = join(dir, "turns.jsonl");
+  const fbCalls: string[] = [];
+  const kept: { to: string; taken: unknown[] }[] = [];
+  const heldBefore = { id: "held-1" };
+  const mgr = createSessionManager({
+    config,
+    supervisor: sup,
+    events: createEventHub(),
+    store: createJsonListStore<SavedSession>(join(dir, "sessions.json"), log),
+    agentStore: createJsonListStore<SavedSession>(join(dir, "agent-sessions.json"), log),
+    centerStore: createJsonObjectStore<ProjectSettings>(join(dir, "center-settings.json"), log),
+    log,
+    waitMs: 0,
+    startup,
+    inputLocked: inputLock.isLocked,
+    conversation: { claudePath: process.execPath, prefixArgs: [FAKE_CLAUDE], codexPath: process.execPath, codexPrefixArgs: [FAKE_CODEX], env: { FAKE_CODEX_TURNS: turns, FAKE_ARGV_OUT: join(dir, "argv.json") } },
+    namedAgentInfo: (id: string) => (id === "a-cx" ? { kind: "codex", name: "work-codex", isDefault: false } : id === "claude" || id === "codex" ? { kind: id, name: id, isDefault: true } : null),
+    namedLaunch: () => undefined,
+    // 替える前に預かった未読（takeUnread）が、替えた後に 1 回だけ渡る
+    takeUnread: async () => [heldBefore],
+    deliverKept: async (to: string, taken: unknown[]) => void kept.push({ to, taken }),
+    fallbackHandoff: async (name: string, reason: string) => {
+      fbCalls.push(`${name}:${reason}`);
+      return { id: "fb-1", stored: "file", fallback: true } as SleepHandoffRef;
+    },
+    wakeStartup: async (_n: string, h: SleepHandoffRef) => ({ prompt: `[bantou] 引継ぎ ${h.id} SWAP-HANDOFF-BODY`, settle: async () => undefined }),
+  } as unknown as Parameters<typeof createSessionManager>[0]);
+  cleanups.push(async () => {
+    for (const x of mgr.list()) await mgr.stop(x.name).catch(() => {});
+    await sup.shutdown();
+  });
+  const rec = { name: "pm1", path: join(dir, "ws", "pm1"), permissionMode: "auto", conversation: true, createdAt: "2026-01-01T00:00:00Z", agentConfig: { model: "old-claude-model" } };
+  mkdirSync(rec.path, { recursive: true });
+  await writeFile(join(dir, "sessions.json"), JSON.stringify([rec]));
+  await mkdir(join(dir, "bin"), { recursive: true });
+  await writeFile(join(dir, "bin", "codex"), '#!/bin/sh\necho "codex-cli 0.200.0"\n', { mode: 0o755 });
+  const saved = async (f: string): Promise<SavedSession[]> => JSON.parse(await readFile(join(dir, f), "utf8")) as SavedSession[];
+  return { dir, mgr, saved, fbCalls, kept, heldBefore, turns, logs };
+}
+
+test("D141 成功: 動いている session を claude -> codex に替えると、眠りを経ず新しい agent で起き、引継ぎが起動の指示に入り、預かりは 1 回だけ渡る", async () => {
+  const r = await rig();
+  const old = process.env.PATH;
+  process.env.PATH = `${join(r.dir, "bin")}:${old}`;
+  try {
+    await r.mgr.restore();
+    await until(() => r.mgr.list().find((x) => x.name === "pm1")?.state === "connected");
+    const res = await r.mgr.setAgent("pm1", "a-cx", ack);
+    assert.equal(res.changed, true);
+    assert.equal(res.restarted, true);
+    assert.equal(res.info.agent, "codex");
+    assert.notEqual(res.info.sleeping, true, "眠りを経ない");
+    assert.deepEqual(r.fbCalls, ["pm1:動いている session の種類替え"]);
+    // 起動の最初の発言に引継ぎが入る（新しい codex が受けた）
+    await until(() => existsSync(r.turns) && readFileSync(r.turns, "utf8").includes("SWAP-HANDOFF-BODY"), 10000);
+  } finally {
+    process.env.PATH = old;
+  }
+  // 記録: 新しい agent。model は旧定義の物を引き継がない（新しい定義の既定）
+  const all = (await r.saved("agent-sessions.json").catch(() => [] as SavedSession[])).concat(await r.saved("sessions.json").catch(() => []));
+  const rec = all.find((x) => x.name === "pm1")!;
+  assert.equal(rec.agentId, "a-cx");
+  assert.equal(rec.agent, "codex");
+  assert.equal(rec.agentConfig?.model, undefined);
+  assert.notEqual(rec.sleeping, true);
+  // 預かりは替える前の物が 1 回だけ渡る
+  assert.equal(r.kept.filter((k) => k.taken.includes(r.heldBefore)).length, 1);
+  assert.equal(r.kept.length, 1);
+});

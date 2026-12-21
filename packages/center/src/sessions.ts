@@ -1659,15 +1659,15 @@ export function createSessionManager(opts: {
    * 止めた claude の古い登録が broker から消えるのを待つ（上限つき。消えなくても先へ進む）。
    * supervisor.stop は wrapper の exit だけを待ち、孫の messenger MCP が登録を外すのは待たない。
    */
-  const standInOf = (n: string): boolean => (opts.isStandIn ?? ((x: string) => agentAvailability(agentOf(saved.get(x)?.agent)).capabilities?.messenger === "stand-in"))(n);
+  const standInOf = (n: string, as?: SavedSession): boolean => (opts.isStandIn ?? ((x: string) => agentAvailability(agentOf((as ?? saved.get(x))?.agent)).capabilities?.messenger === "stand-in"))(n);
   /** 止める直前の未読の引き取り。身代わりが常に受ける session（codex 等）は引き取らない（身代わりが受けた物は身代わりの側で預かる。2 度渡さない）。投げない。 */
-  const takeUnreadOf = async (name: string, to: string, ctx?: unknown): Promise<unknown[]> => (standInOf(name) ? [] : ((await opts.takeUnread?.(name, to, ctx).catch(() => [])) ?? []));
+  const takeUnreadOf = async (name: string, to: string, ctx?: unknown, as?: SavedSession): Promise<unknown[]> => (standInOf(name, as) ? [] : ((await opts.takeUnread?.(name, to, ctx).catch(() => [])) ?? []));
   /** taken を渡すと、古い登録が残っている間も見る度に未読を引き取って（to 宛てに）足す（古い登録が受けた物を登録と一緒に消さない）。 */
-  const waitPeerGone = async (name: string, take?: { to: string; taken: unknown[]; ctx?: unknown }): Promise<void> => {
+  const waitPeerGone = async (name: string, take?: { to: string; taken: unknown[]; ctx?: unknown; as?: SavedSession }): Promise<void> => {
     const present = opts.peerPresent;
     if (!present) return;
     // 身代わりが常に登録されている session（messenger = stand-in）は、古い登録が消えても身代わりの登録が在り続ける。待っても必ず時間切れになるので待たない
-    if (standInOf(name)) return;
+    if (standInOf(name, take?.as)) return;
     const deadline = Date.now() + peerGoneTimeoutMs;
     for (;;) {
       const left = deadline - Date.now();
@@ -1678,7 +1678,7 @@ export function createSessionManager(opts: {
         clearTimeout(t);
       }
       if (r === false) return;
-      if (r === true && take) take.taken.push(...(await takeUnreadOf(name, take.to, take.ctx)));
+      if (r === true && take) take.taken.push(...(await takeUnreadOf(name, take.to, take.ctx, take.as)));
       if (r === null) return; // 調べられない（broker に繋がらない等）。待っても分からないので先へ進む
       if (r === "timeout" || Date.now() >= deadline) {
         log(`止めた claude の古い登録が broker から消えない（${peerGoneTimeoutMs} ms 待った）。そのまま進む: ${name}`);
@@ -2942,7 +2942,8 @@ export function createSessionManager(opts: {
         }
         // 動いている session: 止めて、新しい実行 file・置き場で元の会話を resume する
         stopping(name, true);
-        const taken = await takeUnreadOf(name, name);
+        // 止める claude の登録が持つ未読は、替える前の種類で引き取る（新しい種類が身代わりでも、止める側の未読は身代わりに無い）
+        const taken = await takeUnreadOf(name, name, undefined, prev);
         try {
           await supervisor.remove(name);
         } catch (e) {
@@ -2955,7 +2956,7 @@ export function createSessionManager(opts: {
         void opts.deliverKept?.(name, taken);
         // 止めた claude の登録が broker から消えてから起こす（上限つき。restartFresh と同じ）。待つ間に古い登録が受けた物も引き取る
         const late: unknown[] = [];
-        await waitPeerGone(name, { to: name, taken: late });
+        await waitPeerGone(name, { to: name, taken: late, as: prev });
         if (late.length > 0) void opts.deliverKept?.(name, late);
         supervisor.add(toProject(next), addOpts(next));
         let st: RcStatus;
