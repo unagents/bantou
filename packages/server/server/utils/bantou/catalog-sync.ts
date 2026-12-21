@@ -59,19 +59,46 @@ export interface CatalogSync {
 export const MAX_REFETCH = 3;
 
 /**
- * Server 自身の messenger の再接続の検出。@unagents/messenger-client 0.10.0 には接続状態の合図（callback・event）が無いので、
- * Server からの送信の結果で見る: 失敗の後の最初の成功 = 再接続とみなして onReconnect を呼ぶ。最初からの成功（失敗が先に無い）は呼ばない。
- * 返す関数に、送信の成否（true = 成功）を渡す。
+ * 宛先を問わない接続の失敗か（messenger-client 0.10.0）。
+ * 宛先ごとの失敗（broker が ok:false を返す `Failed to send: …`。宛先が居ない等）と引数の誤り（`Invalid delivery`）は数えない。
+ * 数える: `Not registered with broker yet`（messenger-client.CoDKzubj.mjs:902）、`broker not resolved`（:407）、`Broker error (…)`（:413）、broker に届かない通信の例外。
  */
-export function createReconnectWatch(onReconnect: () => void): (ok: boolean) => void {
+export function isConnectionFailure(e: unknown): boolean {
+  const m = e instanceof Error ? e.message : String(e);
+  return !/^(Failed to send:|Invalid delivery)/.test(m);
+}
+
+export const RECONNECT_MIN_INTERVAL_MS = 60 * 1000;
+
+/**
+ * 再接続の検出（messenger-client 0.10.0 に接続状態の合図が無い）。
+ * Server からの送信の結果で見る: 接続の失敗の後の最初の成功 = 再接続とみなして onReconnect を呼ぶ。
+ * - 最初の成功の前の失敗（起動直後の未登録）は数えない
+ * - 宛先ごとの失敗（isConnectionFailure でない物）は数えない
+ * - 出した後は minIntervalMs の間は再び出さない
+ * Center 宛のカタログの照会の送信は呼び出し側がこの関数に渡さない。
+ * 返す関数に、送信の成否（true = 成功）と、失敗なら例外を渡す。
+ */
+export function createReconnectWatch(
+  onReconnect: () => void,
+  opts: { now?: () => number; minIntervalMs?: number } = {},
+): (ok: boolean, err?: unknown) => void {
+  const now = opts.now ?? Date.now;
+  const minInterval = opts.minIntervalMs ?? RECONNECT_MIN_INTERVAL_MS;
+  let started = false;
   let lost = false;
-  return (ok) => {
+  let lastAt: number | undefined;
+  return (ok, err) => {
     if (!ok) {
-      lost = true;
+      if (started && isConnectionFailure(err)) lost = true;
       return;
     }
+    started = true;
     if (!lost) return;
     lost = false;
+    const t = now();
+    if (lastAt !== undefined && t - lastAt < minInterval) return;
+    lastAt = t;
     onReconnect();
   };
 }

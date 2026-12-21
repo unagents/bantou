@@ -432,12 +432,14 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
 
   // カタログの永続コピーと同期（登録済みの Center へ照会する）
   const catalogStore = await loadCatalogStore(config.workspace, log);
+  let catalogRawSend: ((...a: Parameters<typeof client.send>) => ReturnType<typeof client.send>) | undefined;
   const catalogSync = createCatalogSync({
     store: catalogStore,
     centers,
     send: async (to, text) => {
       if (closing) throw new Error("停止中");
-      await client.send(to, text, "pull", REPLY_META);
+      // 再接続の検出に入れないため、watch を掛ける前の send で出す
+      await (catalogRawSend ?? client.send.bind(client))(to, text, "pull", REPLY_META);
     },
     ...(deps.prepareStates !== undefined ? { prepareStates: deps.prepareStates } : {}),
     log,
@@ -644,13 +646,14 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
       for (const n of centers.names()) void catalogSync.queryCenter(n, "Server の再接続").catch((e: unknown) => log(`カタログの照会でエラー: ${e instanceof Error ? e.message : String(e)}`));
     });
     const rawSend = client.send.bind(client);
+    catalogRawSend = rawSend;
     client.send = async (...args: Parameters<typeof rawSend>) => {
       try {
         const r = await rawSend(...args);
         watchSend(true);
         return r;
       } catch (e) {
-        watchSend(false);
+        watchSend(false, e);
         throw e;
       }
     };

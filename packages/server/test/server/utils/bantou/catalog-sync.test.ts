@@ -320,23 +320,55 @@ test("日次のバックオフは Center ごとに数える（足し合わせな
   }
 });
 
-test("再接続の検出（0.10.0 に合図が無い）: 送信の失敗の後の最初の成功だけ再接続。最初からの成功は再接続でない", async () => {
+test("再接続の検出: 接続の失敗の後の最初の成功だけ。最初からの成功・起動直後の失敗の後の成功は出ない", async () => {
   const { createReconnectWatch } = await import("../../../../server/utils/bantou/catalog-sync");
   let n = 0;
-  const w = createReconnectWatch(() => void n++);
+  let t = 0;
+  const w = createReconnectWatch(() => void n++, { now: () => t, minIntervalMs: 60_000 });
+  w(false, new Error("Not registered with broker yet"));
   w(true);
+  assert.equal(n, 0, "起動直後の未登録の後の成功は出ない");
   w(true);
-  assert.equal(n, 0, "最初の接続（失敗が先に無い）");
-  w(false);
-  w(false);
+  assert.equal(n, 0);
+  t = 100_000;
+  w(false, new Error("Broker error (/send-message): 503 x"));
+  w(false, new Error("connect ECONNREFUSED"));
   assert.equal(n, 0);
   w(true);
+  assert.equal(n, 1, "接続の失敗の後の成功では出る");
+  w(true);
+  assert.equal(n, 1, "続く成功は出ない");
+});
+
+test("再接続の検出: 宛先ごとの失敗（宛先が居ない）は数えない。Center 2 つで片方が不達でも出ない", async () => {
+  const { createReconnectWatch } = await import("../../../../server/utils/bantou/catalog-sync");
+  let n = 0;
+  const w = createReconnectWatch(() => void n++, { now: () => 0 });
+  w(true);
+  for (let i = 0; i < 5; i++) {
+    w(false, new Error("Failed to send: peer not found"));
+    w(true);
+  }
+  assert.equal(n, 0);
+});
+
+test("再接続の検出: 出した後は最低の間隔の間は再び出さない", async () => {
+  const { createReconnectWatch } = await import("../../../../server/utils/bantou/catalog-sync");
+  let n = 0;
+  let t = 1000;
+  const w = createReconnectWatch(() => void n++, { now: () => t, minIntervalMs: 60_000 });
+  w(true);
+  w(false, new Error("broker not resolved"));
+  w(true);
   assert.equal(n, 1);
+  t += 30_000;
+  w(false, new Error("broker not resolved"));
   w(true);
-  assert.equal(n, 1, "続く成功は再接続でない");
-  w(false);
+  assert.equal(n, 1, "間隔の内");
+  t += 31_000;
+  w(false, new Error("broker not resolved"));
   w(true);
-  assert.equal(n, 2);
+  assert.equal(n, 2, "間隔の後");
 });
 
 test("dropOrphanCopy は捨てたコピーの Center の失敗数・timer だけ消し、他の Center のバックオフを残す", async () => {

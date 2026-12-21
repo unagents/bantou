@@ -1783,7 +1783,7 @@ test("dispatcher: server-info の workerCapabilities はそのまま載る（能
   }
 });
 
-test("daemon: 送信が失敗した後に成功したら（messenger-client 0.10.0 に合図が無いので再接続とみなす）、登録済みの Center へカタログを照会する。最初の接続では出ない", async () => {
+test("daemon: Center 宛のカタログの照会の送信の失敗と成功は、再接続の検出に入れない（再接続の照会は出ない）", async () => {
   const dir = await mkdtemp(join(tmpdir(), "bantou-daemon-reconn-"));
   try {
     const ws = join(dir, "ws");
@@ -1818,7 +1818,7 @@ test("daemon: 送信が失敗した後に成功したら（messenger-client 0.10
       fail = false;
       handler!(notice(6) as unknown as InboundMessage);
       await new Promise((r) => setTimeout(r, 50));
-      assert.equal(queries(), base + 2, "成功した照会 + 再接続の照会");
+      assert.equal(queries(), base + 1, "成功した照会だけ（カタログの送信の失敗の後の成功は再接続でない）");
     } finally {
       await d.stop();
     }
