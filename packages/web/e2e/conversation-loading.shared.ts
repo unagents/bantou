@@ -15,7 +15,11 @@ function clearPageMode(stack: Stack) {
 }
 
 export function conversationLoadingTests(open: (page: Page, name: string) => Promise<void>) {
-  test.afterEach(({ stack }) => clearPageMode(stack));
+  test.afterEach(({ stack }) => {
+    clearPageMode(stack);
+    // the stack lives for the worker: the center is up again with the epoch it started with
+    stack.centerUp("e2e-epoch");
+  });
 
   test("#92 the latest page is awaited: loading is shown, then the history", async ({ page, stack }) => {
     putConversationSession(stack);

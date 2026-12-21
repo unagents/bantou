@@ -164,6 +164,38 @@ test("#92 A を取る間に B へ: 遅れた A の答えで B を書き換えず
   assert.equal(c.live("b").length, 1);
   assert.deepEqual(st.get("b")!.events.map((e) => (e as { text?: string }).text), ["b-1", "b-2"]);
   assert.equal(st.loadOf("b"), null);
+  // 閉じた A に遅れて届いた頁は、手元にも取得の状態にも残さない
+  assert.equal(st.get("a"), undefined);
+  assert.equal(st.loadOf("a"), null);
+});
+
+test("#92 閉じた後に届いた頁は centerEpoch を巻き戻さない（古い epoch の session を今の center と同じと見なさず、取り直す）", async () => {
+  const c = fakeCenter();
+  const st = createConversationStore(c.api);
+  const oc = st.open("c");
+  c.pages[0]!.resolve(pageOf("c", 2, "e1"));
+  await oc;
+  st.close("c");
+  // A を取る間に閉じ、B が新しい epoch を持って来る
+  const oa = st.open("a");
+  st.close("a");
+  assert.equal(st.loadOf("a"), null);
+  const ob = st.open("b");
+  c.pages[2]!.resolve(pageOf("b", 1, "e2"));
+  await ob;
+  // 遅れた A の答え（古い epoch）
+  c.pages[1]!.resolve(pageOf("a", 3, "e1"));
+  await oa;
+  await settle();
+  assert.equal(st.get("a"), undefined);
+  assert.equal(st.loadOf("a"), null);
+  assert.equal(c.live("a").length, 0);
+  // 古い epoch の C は「今の center と同じ」ではない: 手元を使わず取り直す
+  st.close("b");
+  void st.open("c");
+  assert.equal(c.latestCalls("c"), 2);
+  assert.deepEqual(st.loadOf("c"), { phase: "loading" });
+  assert.equal(st.get("c"), undefined);
 });
 
 test("#92 手元に在る session へ戻ると、頁も pendingAsks も待たずに履歴が在る", async () => {

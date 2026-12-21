@@ -172,12 +172,13 @@ export function createConversationStore(api: ConversationApi, opts: Conversation
     try {
       page = await fetchLatest(session);
     } catch (e) {
-      if (era !== at || loader.get(session) !== gen) return null;
+      if (era !== at || loader.get(session) !== gen || openGen.get(session) !== gen) return null;
       loads.set(session, { phase: "error", message: historyErrorText(e, timeoutMs) });
       changed(session);
       return null;
     }
-    if (era !== at || loader.get(session) !== gen) return null;
+    // close / open をまたいだ答えは手元にも centerEpoch にも書かない（閉じた session の遅い頁が、別の session で進んだ epoch を巻き戻さない）
+    if (era !== at || loader.get(session) !== gen || openGen.get(session) !== gen) return null;
     loads.delete(session);
     const s = applyLatestPage(session, page);
     enforceLimits();
@@ -355,6 +356,8 @@ export function createConversationStore(api: ConversationApi, opts: Conversation
       shown.get(session)?.();
       shown.delete(session);
       links.delete(session);
+      // 取っている最中・取れなかったの印も消す（遅れた答えは loadLatest が捨てる。開き直す時は取り直す）
+      if (loads.delete(session)) changed(session);
       enforceLimits();
     },
     /** 取れなかった latest の頁をもう一度取る（error の時だけ。取っている最中は何もしないので、連打で重ねて取らない）。 */
