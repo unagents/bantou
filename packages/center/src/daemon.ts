@@ -445,6 +445,10 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     },
     log,
   });
+  const conversationRunning = (name: string): boolean => {
+    const sup = sessions.conversationOf?.(name)?.supervisor;
+    return !!sup && (sup.state === "ready" || sup.state === "busy") && !sup.inputLocked;
+  };
   const infoOf = (name: string) => sessions.list().find((s) => s.name === name);
   const standIn = createStandInBridge({
     gate: { sync: (n, sl, o) => sleepGate.sync(n, sl, o), drop: (n, to) => sleepGate.drop(n, to) },
@@ -452,12 +456,24 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     isSleeping: (name) => infoOf(name)?.sleeping === true,
     stateOf: (name) => infoOf(name)?.activity ?? "unknown",
     enqueue: async (name, text, state, o) => {
+      // 会話の道の session は端末の受け口が無い。発言（supervisor の send）として渡す
+      if (isConversationSession(name)) {
+        if (!conversationRunning(name)) return { queued: false, reason: "not-running" };
+        const ok = await sessions.conversationSend?.(name, text).catch(() => false);
+        return ok === true ? { queued: true } : { queued: false, reason: "conversation-send-failed" };
+      }
       const pre = await sessions.beforeSend(name);
       if (!pre.ok) return { queued: false, reason: pre.reason };
       return supervisor.enqueueNotice(name, text, state, o);
     },
-    probe: (name) => supervisor.noticeProbe(name),
+    probe: (name) => {
+      if (!isConversationSession(name)) return supervisor.noticeProbe(name);
+      const sup = sessions.conversationOf?.(name)?.supervisor;
+      return { running: conversationRunning(name), ...(sup?.sessionId ? { conversationId: sup.sessionId } : {}), afterAbort: false, firstTurnStarted: true, ready: sup?.state === "ready" || sup?.state === "busy", busyStartup: sup?.state === "starting" };
+    },
+    // 発言で渡した物は、会話の記録に載った物として扱う（端末の記録は無い）
     wake: (name) => sessions.wake(name),
+    wakeOnHeld: (name) => !isConversationSession(name),
     store: createNoticeStore(join(stateDir, "pending-notices"), log),
     keepUnknown: () => sessions.recordsProblem() !== null,
     sessionNames: () => {
@@ -468,7 +484,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
       }
     },
     startupPending: (name) => startupInput.pending(name),
-    alreadyDelivered: (name, text, conv, since, sentAt) => supervisor.hasNotice(name, text, conv, since, sentAt),
+    alreadyDelivered: (name, text, conv, since, sentAt) => isConversationSession(name) ? Promise.resolve(true) : supervisor.hasNotice(name, text, conv, since, sentAt),
     countDelivered: (name, text, conv) => supervisor.beginNotice(name, text, conv),
     pastDelivered: (name, text, conv, sentAt, stoppedAt) => supervisor.pastNotice(name, text, conv, sentAt, stoppedAt),
     log,

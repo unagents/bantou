@@ -48,6 +48,8 @@ export function createStandInBridge(deps: {
   startupPending?: (name: string) => boolean;
   /** 眠り終えた時に預かりが在れば起こす（SessionManager.wake）。省略時は起こさない。 */
   wake?: (name: string) => Promise<unknown>;
+  /** 眠り終えた時、預かりを理由に起こしてよいか（省略 = よい）。会話の道の session は、眠った後に渡す道が無い。起こし直すと眠れないので、眠ったまま預かり、起きた時に渡す。 */
+  wakeOnHeld?: (name: string) => boolean;
   store?: NoticeStore;
   /** 今ある session の名前。読めなかった時は undefined（その時は預かりの file を消さない）。 */
   sessionNames?: () => string[] | undefined;
@@ -136,7 +138,7 @@ export function createStandInBridge(deps: {
       if (sleeping) {
         // 眠り終えた。記録で確かめ直し、confirmed でない物が在れば起こす（眠る途中に届いた物も held / handed に居る）
         await delivery.settle(name);
-        if (deps.wake && delivery.pendingCount(name) > 0) {
+        if (deps.wake && delivery.pendingCount(name) > 0 && deps.wakeOnHeld?.(name) !== false) {
           log(`眠った後も知らせが預かりのまま。起こす: session=${name}`);
           void deps.wake(name).catch((e: unknown) => log(`預かりの message のために起こせなかった: session=${name} ${e instanceof Error ? e.message : String(e)}`));
         }
