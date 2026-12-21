@@ -54,8 +54,8 @@ const showModel = computed(() => !!props.modelMark && props.modelMark.model !== 
 
 <template>
   <div
-    class="border-cork-border flex shrink-0 items-center gap-2 px-3 py-1.5"
-    :class="phone ? 'min-w-0 overflow-hidden bg-transparent !border-b-0' : 'bg-cork-elevated border-b'"
+    class="border-cork-border flex shrink-0 items-center py-1.5"
+    :class="phone ? 'min-w-0 gap-2 overflow-hidden bg-transparent px-3 !border-b-0' : 'bg-cork-elevated gap-1.5 border-b px-2 lg:gap-2 lg:px-3'"
     data-testid="session-bar"
     :data-session="name"
   >
