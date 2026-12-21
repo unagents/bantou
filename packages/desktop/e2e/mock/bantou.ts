@@ -239,9 +239,9 @@ export class MockBantou {
   approvalKeyKind: "desktop" | "mcp" = "desktop";
   /** The agent plugin catalog (`agentPluginCatalog` and its 4 mutations; writes need a desktop key). */
   agentPlugins: Record<string, unknown>[] = [
-    { pluginId: "codex", enabled: true, source: { type: "npm", registry: "npmjs", package: "@a/codex" }, pluginVersion: "1.2.0", contractVersion: "1", execution: { modes: ["worker"], startupTimeoutMs: 1000, settingsSchemaVersion: 1, settings: { retries: 3 } }, state: "ready", lastError: null },
-    { pluginId: "fresh", enabled: true, source: { type: "release", provider: "github", repo: "x/fresh", tagPrefix: "v" }, pluginVersion: null, contractVersion: null, execution: null, state: "preparing", lastError: null },
-    { pluginId: "broken", enabled: false, source: { type: "npm", registry: "npmjs", package: "@a/broken" }, pluginVersion: null, contractVersion: null, execution: null, state: "failed", lastError: "no release found" },
+    { pluginId: "codex", enabled: true, source: { type: "npm", registry: "npmjs", package: "@a/codex" }, pluginVersion: "1.2.0", contractVersion: "1", execution: { modes: ["worker"], startupTimeoutMs: 1000, settingsSchemaVersion: 1, settings: { retries: 3 } }, state: "ready", lastError: null, models: { models: [{ id: "gpt-5", label: "GPT-5" }, { id: "gpt-5-mini", label: "GPT-5 mini" }], defaultModelId: "gpt-5" }, settingsSchema: { schemaVersion: 1, fields: [{ key: "retries", type: "number", default: 1 }] }, lastCheckAt: Date.UTC(2026, 0, 2, 3, 4), updateError: "2.0.0: manifest が読めない" },
+    { pluginId: "fresh", enabled: true, source: { type: "release", provider: "github", repo: "x/fresh", tagPrefix: "v" }, pluginVersion: null, contractVersion: null, execution: null, state: "preparing", lastError: null, models: null, settingsSchema: null, lastCheckAt: null, updateError: null },
+    { pluginId: "broken", enabled: false, source: { type: "npm", registry: "npmjs", package: "@a/broken" }, pluginVersion: null, contractVersion: null, execution: null, state: "failed", lastError: "no release found", models: null, settingsSchema: null, lastCheckAt: null, updateError: null },
   ];
   /** `resolveApproval` / `rejectApproval` / `revokeApproval` calls, in order. */
   approvalCalls: { op: string; id: string; option?: string }[] = [];
@@ -1196,7 +1196,7 @@ export class MockBantou {
       case "SetAgentPluginExecution": {
         if (this.approvalKeyKind !== "desktop") throw new MockGqlError("書き込みは desktop の種類の鍵だけ", "FORBIDDEN");
         const id = v.pluginId as string;
-        if (op === "AddAgentPlugin") this.agentPlugins.push({ pluginId: id, enabled: true, source: v.source, pluginVersion: null, contractVersion: null, execution: null, state: "preparing", lastError: null });
+        if (op === "AddAgentPlugin") this.agentPlugins.push({ pluginId: id, enabled: true, source: v.source, pluginVersion: null, contractVersion: null, execution: null, state: "preparing", lastError: null, models: null, settingsSchema: null, lastCheckAt: null, updateError: null });
         else if (op === "RemoveAgentPlugin") this.agentPlugins = this.agentPlugins.filter((p) => p.pluginId !== id);
         else {
           const p = this.agentPlugins.find((x) => x.pluginId === id);

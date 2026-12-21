@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { agentPluginApi } from "../api/agent-plugins";
-import { buildSource, emptySourceForm, FORBIDDEN_TEXT, parseSettingValue, SOURCE_KINDS, sourceFields, sourceLabel, stateLabel, versionLabel, type AgentPluginEntry } from "../api/agent-plugin-util";
+import { buildSource, emptySourceForm, FORBIDDEN_TEXT, lastCheckLabel, modelsLabel, parseSettingField, settingDraft, settingFields, SOURCE_KINDS, sourceFields, sourceLabel, stateLabel, versionLabel, type AgentPluginEntry } from "../api/agent-plugin-util";
 import { createAgentPlugins } from "../composables/agentPlugins";
 
 /** エージェントプラグイン管理 (external-plugin-catalog §3): list, add, enable / disable, remove, run settings. Apart from the agents section. */
@@ -38,15 +38,17 @@ function edit(e: AgentPluginEntry) {
   editing.value = e.pluginId;
   draftError.value = null;
   for (const k of Object.keys(draft)) delete draft[k];
-  for (const [k, v] of Object.entries(e.execution?.settings ?? {})) draft[k] = typeof v === "number" ? String(v) : v;
+  const sf = settingFields(e);
+  if ("fields" in sf) for (const f of sf.fields) draft[f.key] = settingDraft(f, e.execution?.settings);
 }
 async function saveSettings(e: AgentPluginEntry) {
-  if (!e.execution) return;
+  const sf = settingFields(e);
+  if (!e.execution || !("fields" in sf)) return;
   const settings: Record<string, string | number | boolean> = {};
-  for (const [k, prev] of Object.entries(e.execution.settings)) {
-    const r = parseSettingValue(prev, draft[k] ?? "");
-    if ("error" in r) return void (draftError.value = `${k}: ${r.error}`);
-    settings[k] = r.value;
+  for (const f of sf.fields) {
+    const r = parseSettingField(f, draft[f.key] ?? "");
+    if ("error" in r) return void (draftError.value = `${f.key}: ${r.error}`);
+    settings[f.key] = r.value;
   }
   draftError.value = null;
   if (await m.setExecution(e.pluginId, { ...e.execution, settings })) editing.value = null;
@@ -69,10 +71,13 @@ async function saveSettings(e: AgentPluginEntry) {
           <span class="text-cork-muted" data-testid="agent-plugin-version">採用版: {{ versionLabel(e) }}</span>
         </div>
         <span class="text-cork-muted break-all" data-testid="agent-plugin-source">{{ sourceLabel(e.source) }}</span>
+        <span v-if="modelsLabel(e.models)" class="text-cork-muted" data-testid="agent-plugin-models">モデル: {{ modelsLabel(e.models) }}</span>
+        <span v-if="lastCheckLabel(e.lastCheckAt)" class="text-cork-muted" data-testid="agent-plugin-lastcheck">新版の確認: {{ lastCheckLabel(e.lastCheckAt) }}</span>
+        <p v-if="e.updateError" class="text-cork-danger-text whitespace-pre-wrap" data-testid="agent-plugin-update-error">新版は採用せず現行を維持: {{ e.updateError }}</p>
         <p v-if="e.lastError" class="text-cork-danger-text whitespace-pre-wrap" data-testid="agent-plugin-error">{{ e.lastError }}</p>
         <div v-if="!readOnly" class="flex flex-wrap items-center gap-2" data-testid="agent-plugin-actions">
           <UButton size="xs" color="neutral" variant="outline" :disabled="busy" data-testid="agent-plugin-toggle" @click="m.setEnabled(e.pluginId, !e.enabled)">{{ e.enabled ? "無効にする" : "有効にする" }}</UButton>
-          <UButton v-if="e.execution && Object.keys(e.execution.settings).length" size="xs" color="neutral" variant="outline" :disabled="busy" data-testid="agent-plugin-edit" @click="edit(e)">実行設定</UButton>
+          <UButton v-if="e.execution && (!e.settingsSchema || e.settingsSchema.fields.length)" size="xs" color="neutral" variant="outline" :disabled="busy" data-testid="agent-plugin-edit" @click="edit(e)">実行設定</UButton>
           <template v-if="confirmRemove === e.pluginId">
             <span>「{{ e.pluginId }}」を削除しますか？</span>
             <UButton size="xs" color="error" :disabled="busy" data-testid="agent-plugin-remove-yes" @click="remove(e.pluginId)">削除する</UButton>
@@ -81,14 +86,20 @@ async function saveSettings(e: AgentPluginEntry) {
           <UButton v-else size="xs" color="error" variant="outline" :disabled="busy" data-testid="agent-plugin-remove" @click="confirmRemove = e.pluginId">削除</UButton>
         </div>
         <div v-if="editing === e.pluginId && e.execution && !readOnly" class="flex flex-col gap-1" data-testid="agent-plugin-settings">
-          <label v-for="(prev, k) in e.execution.settings" :key="k" class="flex items-center gap-2">
-            <span class="min-w-24">{{ k }}</span>
-            <USwitch v-if="typeof prev === 'boolean'" v-model="draft[k] as boolean" :data-testid="`agent-plugin-setting-${k}`" />
-            <UInput v-else v-model="draft[k] as string" :type="typeof prev === 'number' ? 'number' : 'text'" size="xs" :data-testid="`agent-plugin-setting-${k}`" />
-          </label>
+          <p v-if="'reason' in settingFields(e)" class="text-cork-muted" data-testid="agent-plugin-settings-reason">{{ (settingFields(e) as { reason: string }).reason }}</p>
+          <template v-else>
+            <label v-for="f in e.settingsSchema!.fields" :key="f.key" class="flex items-center gap-2">
+              <span class="min-w-24">{{ f.key }}</span>
+              <USwitch v-if="f.type === 'boolean'" v-model="draft[f.key] as boolean" :data-testid="`agent-plugin-setting-${f.key}`" />
+              <select v-else-if="f.type === 'enum'" v-model="draft[f.key] as string" class="border-cork-border rounded border px-2 py-1" :data-testid="`agent-plugin-setting-${f.key}`">
+                <option v-for="v in f.values ?? []" :key="v" :value="v">{{ v }}</option>
+              </select>
+              <UInput v-else v-model="draft[f.key] as string" :type="f.type === 'number' ? 'number' : 'text'" size="xs" :data-testid="`agent-plugin-setting-${f.key}`" />
+            </label>
+          </template>
           <p v-if="draftError" class="text-cork-danger-text">{{ draftError }}</p>
           <div class="flex gap-2">
-            <UButton size="xs" :disabled="busy" data-testid="agent-plugin-settings-save" @click="saveSettings(e)">保存</UButton>
+            <UButton v-if="'fields' in settingFields(e)" size="xs" :disabled="busy" data-testid="agent-plugin-settings-save" @click="saveSettings(e)">保存</UButton>
             <UButton size="xs" color="neutral" variant="ghost" @click="editing = null">やめる</UButton>
           </div>
         </div>

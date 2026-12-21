@@ -18,7 +18,18 @@ export interface AgentPluginEntry {
   execution: AgentPluginExecution | null;
   state: AgentPluginState;
   lastError: string | null;
+  /** The adopted version's manifest models. null before adoption. */
+  models: AgentPluginModels | null;
+  /** The adopted version's manifest settings schema. null while the manifest cannot be read. */
+  settingsSchema: AgentPluginSettingsSchema | null;
+  /** Last time a newer version was looked for (epoch ms). */
+  lastCheckAt: number | null;
+  /** Why a newer version was not adopted (the current one is kept). */
+  updateError: string | null;
 }
+export interface AgentPluginModels { models: { id: string; label: string }[]; defaultModelId: string }
+export interface AgentPluginSettingField { key: string; type: "string" | "number" | "boolean" | "enum"; default: string | number | boolean; values?: string[] }
+export interface AgentPluginSettingsSchema { schemaVersion: number; fields: AgentPluginSettingField[] }
 export interface AgentPluginCatalog { catalogId: string; revision: number; plugins: AgentPluginEntry[] }
 
 /** The five kinds of source the screen offers (nothing else: no URL, no branch). */
@@ -74,12 +85,40 @@ export function isForbidden(e: unknown): boolean {
 export const FORBIDDEN_TEXT = "この接続には書き込みの権限がありません（管理者の接続だけが追加・変更できます）";
 export const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e)).replace(/^.*?OPERATION_FAILED:?\s*/, "");
 
-/** A settings value typed by the plugin's current value (the manifest's schema is not in the catalog): a number stays a number, a boolean a boolean. */
-export function parseSettingValue(prev: string | number | boolean, input: string | boolean): { value: string | number | boolean } | { error: string } {
-  if (typeof prev === "boolean") return { value: input === true || input === "true" };
-  if (typeof prev === "number") {
+/** The fields the settings editor shows: the manifest's schema (no secret fields in it), or why it cannot be edited. */
+export function settingFields(e: Pick<AgentPluginEntry, "settingsSchema" | "execution">): { fields: AgentPluginSettingField[] } | { reason: string } {
+  if (!e.settingsSchema) return { reason: "manifest を読めないため、実行設定は編集できません" };
+  if (!e.execution) return { reason: "実行設定が未採用のため編集できません" };
+  return { fields: e.settingsSchema.fields };
+}
+
+/** The starting draft of a field: the current value, else the schema default (numbers as text for the input). */
+export function settingDraft(f: AgentPluginSettingField, current: Record<string, string | number | boolean> | undefined): string | boolean {
+  const v = current && Object.hasOwn(current, f.key) ? current[f.key]! : f.default;
+  return typeof v === "number" ? String(v) : typeof v === "boolean" ? v : String(v);
+}
+
+/** A settings value typed by the manifest's field (not by the current value). */
+export function parseSettingField(f: AgentPluginSettingField, input: string | boolean): { value: string | number | boolean } | { error: string } {
+  if (f.type === "boolean") return { value: input === true || input === "true" };
+  if (f.type === "number") {
     const n = Number(String(input).trim());
     return String(input).trim() === "" || !Number.isFinite(n) ? { error: "数値を入れてください" } : { value: n };
   }
+  if (f.type === "enum") return f.values?.includes(String(input)) ? { value: String(input) } : { error: `次のどれかを選んでください: ${(f.values ?? []).join(", ")}` };
   return { value: String(input) };
+}
+
+/** The models line of a row: the manifest's models with the default marked; null before adoption. */
+export function modelsLabel(m: AgentPluginModels | null): string | null {
+  if (!m) return null;
+  return m.models.map((x) => (x.id === m.defaultModelId ? `${x.label}（既定）` : x.label)).join(", ");
+}
+
+/** When a newer version was last looked for (local time, minute precision); null: never. */
+export function lastCheckLabel(at: number | null): string | null {
+  if (at == null) return null;
+  const d = new Date(at);
+  const z = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`;
 }

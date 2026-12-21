@@ -27,6 +27,12 @@ test.describe("エージェントプラグイン管理 (desktop)", () => {
     await expect(page.getByTestId("agent-plugin-row")).toHaveCount(3);
     await expect(row(page, "codex").getByTestId("agent-plugin-version")).toContainText("1.2.0");
     await expect(row(page, "fresh").getByTestId("agent-plugin-version")).toContainText("準備中");
+    await expect(row(page, "codex").getByTestId("agent-plugin-models")).toContainText("GPT-5（既定）");
+    await expect(row(page, "codex").getByTestId("agent-plugin-lastcheck")).toBeVisible();
+    await expect(row(page, "codex").getByTestId("agent-plugin-update-error")).toContainText("manifest が読めない");
+    await expect(row(page, "fresh").getByTestId("agent-plugin-models")).toHaveCount(0);
+    await row(page, "codex").getByTestId("agent-plugin-edit").click();
+    await expect(row(page, "codex").getByTestId("agent-plugin-setting-retries")).toHaveValue("3");
     await expect(row(page, "broken").getByTestId("agent-plugin-state")).toHaveAttribute("data-state", "failed");
     await expect(row(page, "broken").getByTestId("agent-plugin-error")).toContainText("no release found");
     await expect(page.getByTestId("agent-plugins-readonly")).toHaveCount(0);

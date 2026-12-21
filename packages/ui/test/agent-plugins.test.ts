@@ -2,13 +2,16 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import * as docs from "../api/agent-plugin-docs";
 import * as client from "../../center-client/src/agent-plugins";
-import { buildSource, emptySourceForm, FORBIDDEN_TEXT, parseSettingValue, sourceFields, sourceLabel, stateLabel, versionLabel, type AgentPluginCatalog, type AgentPluginEntry } from "../api/agent-plugin-util";
+import { buildSource, emptySourceForm, FORBIDDEN_TEXT, lastCheckLabel, modelsLabel, parseSettingField, settingDraft, settingFields, sourceFields, sourceLabel, stateLabel, versionLabel, type AgentPluginCatalog, type AgentPluginEntry, type AgentPluginSettingField } from "../api/agent-plugin-util";
 import type { AgentPluginApi } from "../api/agent-plugins";
 import { createAgentPlugins } from "../composables/agentPlugins";
 
 const entry = (o: Partial<AgentPluginEntry> = {}): AgentPluginEntry => ({
   pluginId: "p1", enabled: true, source: { type: "npm", registry: "npmjs", package: "@a/b" }, pluginVersion: "1.0.0", contractVersion: "1",
-  execution: { modes: ["worker"], startupTimeoutMs: 1000, settingsSchemaVersion: 1, settings: { n: 3, s: "x", b: false } }, state: "ready", lastError: null, ...o,
+  execution: { modes: ["worker"], startupTimeoutMs: 1000, settingsSchemaVersion: 1, settings: { n: 3, s: "x", b: false } }, state: "ready", lastError: null,
+  models: { models: [{ id: "m1", label: "M1" }, { id: "m2", label: "M2" }], defaultModelId: "m2" },
+  settingsSchema: { schemaVersion: 1, fields: [{ key: "n", type: "number", default: 1 }, { key: "s", type: "string", default: "" }, { key: "b", type: "boolean", default: false }, { key: "e", type: "enum", default: "a", values: ["a", "b"] }] },
+  lastCheckAt: null, updateError: null, ...o,
 });
 const cat = (...plugins: AgentPluginEntry[]): AgentPluginCatalog => ({ catalogId: "c", revision: 1, plugins });
 function fake(over: Partial<AgentPluginApi> = {}) {
@@ -118,11 +121,38 @@ describe("add form", () => {
 });
 
 describe("settings values", () => {
-  test("typed by the current value", () => {
-    assert.deepEqual(parseSettingValue(3, "5"), { value: 5 });
-    assert.ok("error" in parseSettingValue(3, "x"));
-    assert.ok("error" in parseSettingValue(3, ""));
-    assert.deepEqual(parseSettingValue(false, true), { value: true });
-    assert.deepEqual(parseSettingValue("a", "b"), { value: "b" });
+  test("typed by the manifest's field, not the current value", () => {
+    const n: AgentPluginSettingField = { key: "n", type: "number", default: 1 };
+    assert.deepEqual(parseSettingField(n, "5"), { value: 5 });
+    assert.ok("error" in parseSettingField(n, "x"));
+    assert.ok("error" in parseSettingField(n, ""));
+    assert.deepEqual(parseSettingField({ key: "b", type: "boolean", default: false }, true), { value: true });
+    assert.deepEqual(parseSettingField({ key: "s", type: "string", default: "" }, "b"), { value: "b" });
+    const e = { key: "e", type: "enum", default: "a", values: ["a", "b"] } satisfies AgentPluginSettingField;
+    assert.deepEqual(parseSettingField(e, "b"), { value: "b" });
+    assert.ok("error" in parseSettingField(e, "c"));
+  });
+  test("a field absent from the current settings starts at its default", () => {
+    assert.equal(settingDraft({ key: "n", type: "number", default: 7 }, {}), "7");
+    assert.equal(settingDraft({ key: "n", type: "number", default: 7 }, { n: 2 }), "2");
+  });
+  test("fields come from the schema; without it the reason is shown", () => {
+    const r = settingFields(entry());
+    assert.ok("fields" in r && r.fields.length === 4);
+    const x = settingFields(entry({ settingsSchema: null }));
+    assert.ok("reason" in x && /manifest/.test(x.reason));
   });
 });
+
+describe("row details", () => {
+  test("models mark the default; null before adoption", () => {
+    assert.equal(modelsLabel(entry().models), "M1, M2（既定）");
+    assert.equal(modelsLabel(null), null);
+  });
+  test("last check time and update error", () => {
+    assert.equal(lastCheckLabel(null), null);
+    const d = new Date(2026, 0, 2, 3, 4).getTime();
+    assert.equal(lastCheckLabel(d), "2026-01-02 03:04");
+  });
+});
+
