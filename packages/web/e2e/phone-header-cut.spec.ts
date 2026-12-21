@@ -98,7 +98,16 @@ for (const w of [320, 360, 390, 430]) {
           // the mark gives way before the name: a cut name means no mark
           if (nm.text > nm.box + 0.5) expect(markShown, "name cut while the mark is shown").toBe(false);
           // a name that fits is not cut, not even by 0.02px (the ellipsis shows for any overflow)
-          if (name.length <= 21 && w >= 360) expect(nm.text, "name cut by a sub-pixel").toBeLessThanOrEqual(nm.box + 0.01);
+          if (name.length <= 21 && w >= 360 && !unreachable) expect(nm.text, "name cut by a sub-pixel").toBeLessThanOrEqual(nm.box + 0.01);
+          // beside 「つながらない」 how much fits depends on the font (it is wider on macOS than on Linux): a cut name means the row is full, and it is cut by more than a sub-pixel
+          if (unreachable && nm.text > nm.box + 0.01) {
+            const free = await page.getByTestId("session-bar").evaluate((bar) => {
+              const right = Math.max(...[...bar.children].map((c) => c.getBoundingClientRect().right));
+              return bar.getBoundingClientRect().right - parseFloat(getComputedStyle(bar).paddingRight) - right;
+            });
+            expect(free, "name cut although the row has room").toBeLessThanOrEqual(0.5);
+            expect(nm.text - nm.box, "name cut by a sub-pixel").toBeGreaterThan(1);
+          }
           if (name.length <= 10) expect(nm.text, "short name cut").toBeLessThanOrEqual(nm.box + 0.01);
           expect(await noX(page)).toBeLessThanOrEqual(0);
         });

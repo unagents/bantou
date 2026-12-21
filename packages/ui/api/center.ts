@@ -1,6 +1,6 @@
 import { getPlatform, getTransport } from "~/tauri";
 import { graphql, targetKey } from "./graphql";
-import { dropNulls, M_RESTART_SESSION, M_SET_SESSION_MODEL, M_SET_SESSION_MODEL_OLD, M_START_SESSION_LOGIN, M_SUBMIT_SESSION_LOGIN_CODE, M_SUBMIT_SESSION_LOGIN_CODE_KIND, M_UPDATE_CENTER_SETTINGS, M_CHECK_CENTER_UPDATE, M_START_CENTER_UPDATE, Q_CENTER_SETTINGS, Q_CENTER_UPDATE, Q_RC_STATUS, Q_REMOTES, Q_REMOTES_SERVERS, Q_SERVER_MAX_PARALLEL, M_SET_SERVER_MAX_PARALLEL, Q_NAMED_AGENTS, M_CREATE_NAMED_AGENT, M_UPDATE_NAMED_AGENT, M_DELETE_NAMED_AGENT, M_CHECK_AGENT_EXECUTABLE, M_SUBMIT_AGENT_CREDENTIAL, S_NAMED_AGENT_CHANGED, S_NAMED_AGENT_CHANGED_111, M_SET_DEFAULT_AGENT, namedAgentDocs, NAMED_AGENT_FIELDS_LEGACY, NAMED_AGENT_FIELDS_111, NAMED_AGENT_FIELDS, Q_AGENT_LOGIN_ATTEMPT, M_START_AGENT_LOGIN, M_SUBMIT_AGENT_LOGIN_CODE, M_CANCEL_AGENT_LOGIN, M_CHECK_AGENT_LOGIN, toRc, toServer } from "./graphql-docs";
+import { dropNulls, M_RESTART_SESSION, M_SET_SESSION_MODEL, M_SET_SESSION_MODEL_OLD, M_START_SESSION_LOGIN, M_SUBMIT_SESSION_LOGIN_CODE, M_SUBMIT_SESSION_LOGIN_CODE_KIND, M_UPDATE_CENTER_SETTINGS, M_CHECK_CENTER_UPDATE, M_START_CENTER_UPDATE, Q_CENTER_SETTINGS, Q_CENTER_UPDATE, Q_RC_STATUS, Q_REMOTES, Q_REMOTES_SERVERS, Q_SERVER_MAX_PARALLEL, M_SET_SERVER_MAX_PARALLEL, Q_NAMED_AGENTS, M_CREATE_NAMED_AGENT, M_UPDATE_NAMED_AGENT, M_DELETE_NAMED_AGENT, Q_AGENT_DELETE_ESTIMATE, M_DELETE_NAMED_AGENT_HANDOVER, M_CHECK_AGENT_EXECUTABLE, M_SUBMIT_AGENT_CREDENTIAL, S_NAMED_AGENT_CHANGED, S_NAMED_AGENT_CHANGED_112, S_NAMED_AGENT_CHANGED_111, NAMED_AGENT_FIELDS_112, Q_AGENT_MODELS, M_SET_DEFAULT_AGENT, namedAgentDocs, NAMED_AGENT_FIELDS_LEGACY, NAMED_AGENT_FIELDS_111, NAMED_AGENT_FIELDS, Q_AGENT_LOGIN_ATTEMPT, M_START_AGENT_LOGIN, M_SUBMIT_AGENT_LOGIN_CODE, M_CANCEL_AGENT_LOGIN, M_CHECK_AGENT_LOGIN, toRc, toServer } from "./graphql-docs";
 import { M_SET_SESSION_MODEL_INTERRUPT } from "./graphql-docs";
 import { M_SET_SESSION_AGENT } from "./graphql-docs";
 import { compatFor, resetNamedAgentCompat, withCompat, withLoginFields, CREDENTIAL_UNSUPPORTED, type CompatState, type NamedAgentLogin, type NamedAgentLoginFields, type AgentCredentialResult } from "./named-agents-compat";
@@ -207,8 +207,14 @@ export async function serverMaxParallelSet(server: string, maxParallel: number |
 /** The kind's id as the center lists it (`agents`); not a fixed set. */
 export type NamedAgentKind = string;
 export type { NamedAgentLogin, AgentLoginStatus, AgentLoginHome, AgentLoginMethod, AgentCredentialResult } from "./named-agents-compat";
-export type NamedAgent = { id: string; name: string; kind: string; isDefault: boolean; /** 0.1.112: absent from a 0.1.111 center (the icon stays purple). */ color?: string; /** 0.1.112: the new-session default row (absent from a 0.1.111 center). */ isNewSessionDefault?: boolean; path: string | null; version: string | null; versionReason?: string | null; warning?: string | null; login: NamedAgentLogin; sessions: string[]; sessionCount: number } & NamedAgentLoginFields;
+export type NamedAgent = { id: string; name: string; kind: string; isDefault: boolean; /** 0.1.112: absent from a 0.1.111 center (the icon stays purple). */ color?: string; /** The default model's id (null: not decided). Absent from a center older than the model choice. */ defaultModelId?: string | null; /** false: the id is not in the kind's list now; null: not decided; absent: an older center. */ defaultModelUsable?: boolean | null; /** 0.1.112: the new-session default row (absent from a 0.1.111 center). */ isNewSessionDefault?: boolean; path: string | null; version: string | null; versionReason?: string | null; warning?: string | null; login: NamedAgentLogin; sessions: string[]; sessionCount: number } & NamedAgentLoginFields;
 /** A change of one agent (`namedAgentChanged`). `removed`: the agent is gone (`agent` is null). */
+export type AgentDeleteMove = { session: string; running: boolean; sleeping: boolean; kindChange: boolean; toAgentId: string | null; toKind: string | null; toModelId: string | null; deferred: boolean };
+export type AgentDeleteEstimate = { agentId: string; movingCount: number; deferredCount: number; willBeUnassigned: boolean; newDefaultId: string | null; newDefaultModelId: string | null; moves: AgentDeleteMove[] };
+/** What the confirmation showed (sent back so the center can tell the estimate changed). */
+export type AgentDeleteExpected = { targetAgentId: string | null; targetModelId: string | null; willBeUnassigned: boolean; movingCount: number; deferredCount: number };
+/** `executed: false` = the target / model / unassigned differs from what was shown: nothing was done, `estimate` is the new one. Absent from an older center (= executed). */
+export type AgentDeleteResult = { executed?: boolean; removed: boolean; movedCount: number; deferredCount: number; differences: string[]; estimate: AgentDeleteEstimate };
 export type NamedAgentChange = { id: string; removed: boolean; agent: NamedAgent | null };
 export type AgentExecutableCheck = { ok: boolean; kind: string | null; resolvedPath: string | null; version: string | null; reason: string | null; warning?: string | null };
 
@@ -218,26 +224,28 @@ const compatNow = async (): Promise<CompatState> => compatFor(await targetKey())
 export const namedAgentsLegacy = async (): Promise<boolean> => (await compatNow()).legacy;
 /** The center in use is older than 0.1.112 (no colour, no new-session default). Known after a read of the list. */
 export const namedAgentsNoColor = async (): Promise<boolean> => { const s = await compatNow(); return s.legacy || s.noColor; };
-const docsFor = (legacy: boolean, noColor = false) => namedAgentDocs(legacy ? NAMED_AGENT_FIELDS_LEGACY : noColor ? NAMED_AGENT_FIELDS_111 : NAMED_AGENT_FIELDS);
+/** The center in use has the default model fields. Known after a read of the list. */
+export const namedAgentsHaveModel = async (): Promise<boolean> => { const s = await compatNow(); return !s.legacy && !s.noColor && !s.noModel; };
+const docsFor = (legacy: boolean, noColor = false, noModel = false) => namedAgentDocs(legacy ? NAMED_AGENT_FIELDS_LEGACY : noColor ? NAMED_AGENT_FIELDS_111 : noModel ? NAMED_AGENT_FIELDS_112 : NAMED_AGENT_FIELDS);
 
 /** Named agents (`namedAgents`; no row at all on a fresh environment). Throws a validation error from a center without it (see `isSchemaRejection`). */
 export async function namedAgentList(refreshVersions?: boolean): Promise<NamedAgent[]> {
   const st = await compatNow();
   const rows = await withCompat(st, async (legacy) =>
-    (await graphql.request<{ namedAgents: NamedAgent[] }>(docsFor(legacy, st.noColor).Q_NAMED_AGENTS, { refreshVersions: refreshVersions ?? null })).namedAgents);
+    (await graphql.request<{ namedAgents: NamedAgent[] }>(docsFor(legacy, st.noColor, st.noModel).Q_NAMED_AGENTS, { refreshVersions: refreshVersions ?? null })).namedAgents);
   return rows.map(withLoginFields);
 }
 /** Create a named agent; the center checks the path (rejects with the reason). */
-export async function namedAgentCreate(name: string, kind: NamedAgentKind, path?: string | null, color?: string | null): Promise<NamedAgent> {
+export async function namedAgentCreate(name: string, kind: NamedAgentKind, path?: string | null, color?: string | null, defaultModelId?: string | null): Promise<NamedAgent> {
   const st = await compatNow();
   return withLoginFields(await withCompat(st, async (legacy) =>
-    (await graphql.request<{ createNamedAgent: NamedAgent }>(docsFor(legacy, st.noColor).M_CREATE_NAMED_AGENT, { name, kind, path: path ?? null, ...(!legacy && !st.noColor ? { color: color ?? null } : {}) })).createNamedAgent));
+    (await graphql.request<{ createNamedAgent: NamedAgent }>(docsFor(legacy, st.noColor, st.noModel).M_CREATE_NAMED_AGENT, { name, kind, path: path ?? null, ...(!legacy && !st.noColor ? { color: color ?? null } : {}), ...(!legacy && !st.noColor && !st.noModel && defaultModelId ? { defaultModelId } : {}) })).createNamedAgent));
 }
 /** Rename / change the path (`clearPath` returns to the default lookup). */
-export async function namedAgentUpdate(id: string, patch: { name?: string; path?: string; clearPath?: boolean; color?: string }): Promise<NamedAgent> {
+export async function namedAgentUpdate(id: string, patch: { name?: string; path?: string; clearPath?: boolean; color?: string; /** Only when the model is touched: absent keeps the saved one. */ defaultModelId?: string }): Promise<NamedAgent> {
   const st = await compatNow();
   return withLoginFields(await withCompat(st, async (legacy) =>
-    (await graphql.request<{ updateNamedAgent: NamedAgent }>(docsFor(legacy, st.noColor).M_UPDATE_NAMED_AGENT, { id, name: patch.name ?? null, path: patch.path ?? null, clearPath: patch.clearPath ?? null, ...(!legacy && !st.noColor ? { color: patch.color ?? null } : {}) })).updateNamedAgent));
+    (await graphql.request<{ updateNamedAgent: NamedAgent }>(docsFor(legacy, st.noColor, st.noModel).M_UPDATE_NAMED_AGENT, { id, name: patch.name ?? null, path: patch.path ?? null, clearPath: patch.clearPath ?? null, ...(!legacy && !st.noColor ? { color: patch.color ?? null } : {}), ...(!legacy && !st.noColor && !st.noModel && patch.defaultModelId ? { defaultModelId: patch.defaultModelId } : {}) })).updateNamedAgent));
 }
 /** Choose the new-session default (null: none). A center older than 0.1.112 rejects it (see `isSchemaRejection`). */
 export async function namedAgentSetDefault(agentId: string | null): Promise<void> {
@@ -246,6 +254,21 @@ export async function namedAgentSetDefault(agentId: string | null): Promise<void
 /** Remove a named agent (the center refuses one in use). */
 export async function namedAgentDelete(id: string): Promise<boolean> {
   return (await graphql.request<{ deleteNamedAgent: boolean }>(M_DELETE_NAMED_AGENT, { id })).deleteNamedAgent;
+}
+/** The delete estimate of an agent; `null` = this center has no estimate (use `namedAgentDelete`). Other failures throw. */
+export async function namedAgentDeleteEstimate(id: string): Promise<AgentDeleteEstimate | null> {
+  try {
+    return (await graphql.request<{ agentDeleteEstimate: AgentDeleteEstimate }>(Q_AGENT_DELETE_ESTIMATE, { id })).agentDeleteEstimate;
+  } catch (e) {
+    if (isSchemaRejection(e)) return null;
+    throw e;
+  }
+}
+/** The points of an estimate that the center compares with its own at removal. */
+export const expectedOf = (e: AgentDeleteEstimate): AgentDeleteExpected => ({ targetAgentId: e.newDefaultId, targetModelId: e.newDefaultModelId, willBeUnassigned: e.willBeUnassigned, movingCount: e.movingCount, deferredCount: e.deferredCount });
+/** Remove after the estimate was shown (sends what was shown). `executed: false`: nothing was removed, show `estimate` again. */
+export async function namedAgentDeleteConfirmed(id: string, shown: AgentDeleteEstimate): Promise<AgentDeleteResult> {
+  return (await graphql.request<{ deleteNamedAgentWithHandover: AgentDeleteResult }>(M_DELETE_NAMED_AGENT_HANDOVER, { id, confirmed: true, expected: expectedOf(shown) })).deleteNamedAgentWithHandover;
 }
 /** Check an executable before saving (version or the reason). */
 export async function agentExecutableCheck(kind: string, path: string): Promise<AgentExecutableCheck> {
@@ -278,7 +301,7 @@ export async function agentLoginCancel(attemptId: string): Promise<AgentLoginAtt
 export async function agentLoginCheck(agentId: string): Promise<NamedAgent> {
   const st = await compatNow();
   return withLoginFields(await withCompat(st, async (legacy) =>
-    (await graphql.request<{ checkAgentLogin: NamedAgent }>(docsFor(legacy, st.noColor).M_CHECK_AGENT_LOGIN, { agentId })).checkAgentLogin));
+    (await graphql.request<{ checkAgentLogin: NamedAgent }>(docsFor(legacy, st.noColor, st.noModel).M_CHECK_AGENT_LOGIN, { agentId })).checkAgentLogin));
 }
 
 /**
@@ -305,7 +328,7 @@ const agentStateListeners = new Set<AgentStateListener>();
 let agentStream: (() => void) | undefined;
 let agentStreamState: AgentStreamState = "retrying";
 
-function openAgentStream(noColor = false): () => void {
+function openAgentStream(level: 0 | 1 | 2 = 0): () => void {
   const tell = (s: AgentStreamState) => {
     agentStreamState = s;
     [...agentStateListeners].forEach((l) => l(s));
@@ -315,12 +338,12 @@ function openAgentStream(noColor = false): () => void {
   let fell = false;
   // A 0.1.111 center rejects `color` in the document: ask again with the document it knows (once), before telling "rejected".
   const fallback = (state: string, message: unknown): boolean => {
-    if (noColor || fell || !(state === "rejected" || isSchemaRejection(message))) return false;
+    if (level === 2 || fell || !(state === "rejected" || isSchemaRejection(message))) return false;
     fell = true;
-    queueMicrotask(() => { stop(); stop = openAgentStream(true); });
+    queueMicrotask(() => { stop(); stop = openAgentStream((level + 1) as 1 | 2); });
     return true;
   };
-  stop = graphql.subscribe<{ namedAgentChanged: NamedAgentChange }>(noColor ? S_NAMED_AGENT_CHANGED_111 : S_NAMED_AGENT_CHANGED, () => ({}), {
+  stop = graphql.subscribe<{ namedAgentChanged: NamedAgentChange }>(level === 2 ? S_NAMED_AGENT_CHANGED_111 : level === 1 ? S_NAMED_AGENT_CHANGED_112 : S_NAMED_AGENT_CHANGED, () => ({}), {
     onNext: (d) => {
       const c = d.namedAgentChanged;
       const change = { ...c, agent: c.agent ? withLoginFields(c.agent) : null };
@@ -385,3 +408,29 @@ export interface SessionAgentSwitch {
 export async function sessionAgentSet(name: string, agentId: string, acknowledgeNewConversation = false): Promise<SessionAgentSwitch> {
   return (await graphql.request<{ setSessionAgent: SessionAgentSwitch }>(M_SET_SESSION_AGENT, { name, agentId, acknowledgeNewConversation: acknowledgeNewConversation ? true : null })).setSessionAgent;
 }
+
+/** A kind's model list for the default-model choice. */
+export type KindModels = { id: string; label: string; models: { id: string; label: string }[]; recommendedModelId: string | null; catalogAvailable: boolean; catalogReason: string | null };
+/** The kinds' model lists. null = the center does not have them (an older center): the screen says to update it. */
+export async function fetchKindModels(): Promise<KindModels[] | null> {
+  try {
+    return (await graphql.request<{ agents: KindModels[] }>(Q_AGENT_MODELS)).agents;
+  } catch (e) {
+    if (isSchemaRejection(e)) return null;
+    throw e;
+  }
+}
+/** The Japanese short text for a failed save (`extensions.agentCode`), or the center's own message. */
+export function agentErrorText(e: unknown): string {
+  const code = (e as { agentCode?: string; extensions?: { agentCode?: string } } | null);
+  const c = code?.agentCode ?? code?.extensions?.agentCode;
+  const t = c ? AGENT_CODE_TEXT[c] : undefined;
+  return t ?? (e instanceof Error ? e.message : String(e)).replace(/^.*?OPERATION_FAILED:?\s*/, "");
+}
+const AGENT_CODE_TEXT: Record<string, string> = {
+  model_required: "モデルを選んでください",
+  unknown_model: "そのモデルは選べません。選び直してください",
+  wrong_plugin: "このエージェントでは使えないモデルです。選び直してください",
+  catalog_unavailable: "モデルの一覧を用意できないので、保存できません",
+  default_required: "既定のエージェントは外せません。ほかを既定にしてから外してください",
+};

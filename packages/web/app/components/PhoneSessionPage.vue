@@ -20,6 +20,8 @@ import { useConversationDrop } from "../../../ui/composables/useConversationDrop
 import { useAgentColors } from "../../../ui/composables/useAgentColors";
 
 import { TERMINAL_VIEW_NOTICE } from "../../../ui/composables/useCenterOld";
+import { STOP_ICON } from "../../../ui/composables/stopButton";
+import { listNotice } from "../../../ui/api/session-list-notice";
 
 import type { Ref } from "vue";
 
@@ -30,7 +32,7 @@ const board = useBoard();
 const { centerList } = board;
 useAgentColors();
 const { centerOld } = useCenterOld(() => centerList.value.reachable);
-const { selectedGroup, openSession, settingsFor, settingsDialogOpen, openSettings, fromConfig, onSessionRenamed, onSessionUpdated, loginOpen, onLoggedIn, sleep } =
+const { selectedGroup, openSession, settingsFor, settingsDialogOpen, openSettings, fromConfig, onSessionRenamed, onSessionUpdated, loginOpen, onLoggedIn, sleep, stop, stopping, wakeStopped } =
   useSessionBoard(board, { pick: () => ({ only: name.value }) });
 // Opening the page picks the session (a sleeping one is woken, as on the PC width).
 watch(
@@ -43,6 +45,8 @@ watch(
 // The session is not on the center's list: only said once the list was read from a reachable center (not while
 // loading, nor while the center cannot be asked). The terminal is then not attached.
 const missing = computed(() => centerList.value.reachable && centerList.value.rev >= 0 && !centerList.value.sessions.some((s) => s.name === name.value));
+/** The center could not read some of its session records: this one may only be missing from the list. */
+const notWhole = computed(() => listNotice(centerList.value) !== null);
 const row = computed(() => centerList.value.sessions.find((x) => x.name === name.value));
 const group = computed(() => (selectedGroup.value?.name === name.value ? selectedGroup.value : null));
 const inputLocked = computed(() => row.value?.inputLocked === true);
@@ -50,6 +54,7 @@ const startupWait = computed(() => startupWaiting(row.value));
 const unusable = computed(() => agentUnusable(row.value));
 // W54: the session's named agent cannot be found (the center keeps it in error with the reason)
 const agentGone = computed(() => agentMissing(row.value));
+const modelGone = computed(() => modelRefused(row.value));
 const agentText = computed(() => agentMarkText(row.value));
 const tip = computed(() => (row.value ? agentTip(row.value) : ""));
 const auth = computed(() => row.value?.auth ?? null);
@@ -179,6 +184,17 @@ const sleepState = computed(() => (group.value ? sleepButtonState(group.value) :
 function clickSleepHere() {
   if (group.value) clickSleep(group.value, sleep, (_n, message, proceed) => (sleepAsk.value = { message, proceed }));
 }
+const stopAsk = ref<{ name: string; message: string; proceed: () => void } | null>(null);
+const stopAskOpen = computed({ get: () => stopAsk.value !== null, set: (v) => { if (!v) stopAsk.value = null; } });
+const stopState = computed(() => (group.value ? stopButtonState(group.value, stopping(group.value.name)) : { disabled: true, title: undefined }));
+function clickStopHere() {
+  if (group.value) clickStop(group.value, stop, (n, message, proceed) => (stopAsk.value = { name: n, message, proceed }), stopping(group.value.name));
+}
+function confirmStop() {
+  const a = stopAsk.value;
+  stopAsk.value = null;
+  a?.proceed();
+}
 function confirmSleep() {
   const a = sleepAsk.value;
   sleepAsk.value = null;
@@ -264,6 +280,32 @@ function renamed(from: string, to: string) {
               :data-name="name"
               @click="clickSleepHere"
             />
+            <UButton
+              v-if="!fromConfig(name)"
+              variant="ghost"
+              color="neutral"
+              :icon="STOP_ICON"
+              label="止める"
+              :aria-label="`${name} を止める`"
+              class="min-h-11 min-w-0 flex-1 justify-center gap-1 rounded-none px-1 text-xs max-[359px]:flex-col max-[359px]:!gap-0.5 max-[359px]:!text-[10px] max-[359px]:leading-tight" :class="stacked ? 'flex-col !gap-0.5 !text-[10px] leading-tight' : ''"
+              :disabled="stopState.disabled"
+              :title="stopState.title"
+              data-testid="session-stop"
+              :data-name="name"
+              @click="clickStopHere"
+            />
+            <UButton
+              v-if="!fromConfig(name) && group && wakeButtonShown(group)"
+              variant="ghost"
+              color="neutral"
+              icon="i-lucide-sun"
+              label="起こす"
+              :aria-label="`${name} を起こす`"
+              class="min-h-11 min-w-0 flex-1 justify-center gap-1 rounded-none px-1 text-xs max-[359px]:flex-col max-[359px]:!gap-0.5 max-[359px]:!text-[10px] max-[359px]:leading-tight" :class="stacked ? 'flex-col !gap-0.5 !text-[10px] leading-tight' : ''"
+              data-testid="session-wake"
+              :data-name="name"
+              @click="wakeStopped(name)"
+            />
             <SessionRemoteButton :name="name" size="sm" class="min-h-11 min-w-0 flex-1 justify-center gap-1 rounded-none px-1 text-xs max-[359px]:flex-col max-[359px]:!gap-0.5 max-[359px]:!text-[10px] max-[359px]:leading-tight" :class="stacked ? 'flex-col !gap-0.5 !text-[10px] leading-tight' : ''" />
             <UButton
               v-if="loginNeeded"
@@ -308,13 +350,21 @@ function renamed(from: string, to: string) {
     </nav>
     </KeyboardCollapse>
     <KeyboardNotice :unreachable="group ? group.unreachable : !centerList.reachable" :login-needed="loginNeeded" :center-old="centerOld" @relogin="loginOpen = true" />
+    <!-- not for a session that is there while only others' records are unreadable: its own page is whole -->
+    <SessionListNotice v-if="missing || !centerList.reachable" :list="centerList" />
     <div v-if="tab === 'changes'" class="min-h-0 min-w-0 flex-1 overflow-y-auto" data-testid="phone-pane-changes">
       <SessionChangesPanel :session="name" :state="changes" fullscreen class="w-full" />
     </div>
     <main v-show="tab === 'chat'" class="min-h-0 flex-1" data-testid="terminal-page">
       <div v-if="missing" class="text-cork-muted flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-sm" role="alert" data-testid="session-missing">
-        <p class="text-default font-semibold">その session は無い</p>
-        <p class="break-all">「{{ name }}」は center のセッション一覧に無い。</p>
+        <template v-if="notWhole">
+          <p class="text-default font-semibold">今は開けません</p>
+          <p class="break-all">「{{ name }}」は今、一覧に出ていません。記録が直ると、続きから使えます</p>
+        </template>
+        <template v-else>
+          <p class="text-default font-semibold">その session は無い</p>
+          <p class="break-all">「{{ name }}」は center のセッション一覧に無い。</p>
+        </template>
         <UButton to="/" icon="i-lucide-arrow-left" label="一覧へ戻る" data-testid="session-missing-back" />
       </div>
       <div v-else-if="unusable" class="text-cork-muted flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-sm" role="status" data-testid="session-unusable">
@@ -327,6 +377,12 @@ function renamed(from: string, to: string) {
         <p class="font-semibold">このセッションの agent が見つからない</p>
         <p class="whitespace-pre-wrap" data-testid="session-agent-missing-reason">{{ agentGone }}</p>
         <UButton size="sm" variant="soft" label="session の設定を開く" data-testid="session-agent-missing-settings" @click="openSettings(name)" />
+      </div>
+      <div v-else-if="modelGone" class="text-cork-muted flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-sm" role="alert" data-testid="session-model-refused">
+        <UIcon name="i-lucide-triangle-alert" class="text-warning size-6" aria-hidden="true" />
+        <p class="font-semibold">このセッションのモデルが使えない</p>
+        <p class="whitespace-pre-wrap" data-testid="session-model-refused-reason">{{ modelGone }}</p>
+        <UButton size="sm" variant="soft" label="session の設定を開く" data-testid="session-model-refused-settings" @click="openSettings(name)" />
       </div>
       <!-- The terminal is attached only to a session on the center's list (or while the list cannot be asked). -->
       <p v-else-if="!row && centerList.reachable" class="text-cork-muted p-4 text-sm" data-testid="session-loading">読み込み中…</p>
@@ -364,6 +420,14 @@ function renamed(from: string, to: string) {
       </div>
     </main>
 
+    <UModal v-model:open="stopAskOpen" :title="`${name} を止める`" :description="stopAsk?.message">
+      <template #footer>
+        <div class="flex w-full justify-end gap-2">
+          <UButton variant="ghost" color="neutral" data-testid="stop-confirm-cancel" @click="stopAsk = null">やめる</UButton>
+          <UButton color="warning" data-testid="stop-confirm-continue" @click="confirmStop">止める</UButton>
+        </div>
+      </template>
+    </UModal>
     <UModal v-model:open="sleepAskOpen" :title="`${name} をスリープさせる`" :description="sleepAsk?.message">
       <template #footer>
         <div class="flex w-full justify-end gap-2">

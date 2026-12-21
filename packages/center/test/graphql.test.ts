@@ -27,7 +27,7 @@ const QUERY_FIELDS = [
   "sessionRequest", "sessionRequestArtifact", "tempChat",
 ];
 const MUTATION_FIELDS = [
-  "createSession", "updateSession", "sleepSession", "wakeSession", "updateSessionSettings", "updateCenterSettings", "startSessionLogin", "submitSessionLoginCode", "submitAgentCredential",
+  "createSession", "updateSession", "sleepSession", "wakeSession", "stopSession", "updateSessionSettings", "updateCenterSettings", "startSessionLogin", "submitSessionLoginCode", "submitAgentCredential",
   "restartSession", "setSessionModel", "setSessionAgentOption", "setServerMaxParallel", "setRemoteAgent", "removeRemoteAgent", "replyWorker","terminalInput", "terminalResize", "attachToSession", "resolveApproval", "rejectApproval", "revokeApproval", "checkCenterUpdate", "startCenterUpdate", "createNamedAgent", "updateNamedAgent", "setDefaultAgent", "deleteNamedAgent", "deleteNamedAgentWithHandover", "checkAgentExecutable", "setSessionAgent", "startAgentLogin", "submitAgentLoginCode", "cancelAgentLogin", "checkAgentLogin",
   "deleteSessionRequest",
   // 会話の表示（C1）

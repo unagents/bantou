@@ -20,6 +20,7 @@ const REAL_CENTER = [
   "daemon-smoke-rename.test.ts",
   "daemon-smoke-service.test.ts",
   "daemon-smoke-sleep.test.ts",
+  "daemon-smoke-stop.test.ts",
   "daemon-smoke.test.ts",
   "headless-start.test.ts",
   "rc-orphan.test.ts",

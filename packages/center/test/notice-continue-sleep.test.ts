@@ -83,3 +83,19 @@ test("知らせの turn の途中で許可待ちになり、そこで改名 → 
   assert.equal(r.sent.filter((t) => t === CONTINUE_TEXT).length, 1, r.logs.join("\n"));
   assert.equal(r.sent.filter((t) => t.includes("SLEEP-IN-TURN")).length, 1);
 });
+
+test("利用者が止めた session（眠りではない）に知らせが届いても、眠りの起こし直し（wake）は起きない", async () => {
+  const r = scene();
+  r.bridge.delivery.submit("s", { from: "o-cap", text: TEXT });
+  for (let i = 0; i < 3; i++) await r.bridge.delivery.poke("s");
+  assert.equal(r.sent.length, 1);
+  // 画面の「止める」= sessions.stop: markStopping(true) と process の停止。sleep の通知（onSleepChange(true)）は来ない
+  r.bridge.delivery.setStopping("s", true);
+  r.probe.running = false;
+  r.probe.state = "idle";
+  r.bridge.deliverAwake("s", { id: 1, from_name: "o-cap", text: "[messenger message from o-cap]\nAFTER-STOP" } as never);
+  for (let i = 0; i < 4; i++) await r.bridge.delivery.poke("s");
+  await new Promise((res) => setTimeout(res, 10));
+  assert.deepEqual(r.wakes, [], r.logs.join("\n"));
+  assert.equal(r.sent.filter((t) => t.includes("AFTER-STOP")).length, 0);
+});

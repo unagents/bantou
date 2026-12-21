@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { test, expect, openPhoneActions } from "./fixtures";
 import type { Stack } from "./stack";
+import { MODEL_KINDS } from "../../ui/e2e/agent-model.shared";
 
 // W44: the session's agent in its settings dialog (setSessionAgent), the same checks as the desktop's e2e/session-agent.spec.ts.
 const base = { path: null, version: null, versionReason: null, warning: null, login: "OK", sessions: [], sessionCount: 0 };
@@ -13,12 +14,14 @@ const BOTH = [
   { id: "claude", label: "Claude", available: true, reason: null, capabilities: { label: "Claude", remoteUrl: true, backgroundCount: true, outputStyle: true, instructions: "every-launch" } },
   { id: "codex", label: "Codex", available: true, reason: null, capabilities: { label: "Codex", remoteUrl: false, backgroundCount: false, outputStyle: false, instructions: "frozen-at-conversation-start" } },
 ];
+/** The kinds the fake center lists; R22 swaps in the ones with model lists (codex has none) on a center that knows the model rule. */
+let kinds: unknown[] = BOTH;
 const ops = (stack: Stack) => stack.mutations.filter((m) => m.name === "setSessionAgent").map((m) => m.variables);
 
 /** Lists one session (claude, the default agent unless given) on a center with named agents (null = an older center) and opens its settings. */
 async function open(page: Page, stack: Stack, phone: boolean, e: Record<string, unknown> = {}, named: unknown = AGENTS) {
   stack.center.tools.set("session_list", [{ name: "alpha", state: "connected", agent: "claude", agentId: "claude", agentName: "claude", activity: "idle", ...e }]);
-  stack.center.tools.set("agent_list", BOTH);
+  stack.center.tools.set("agent_list", kinds);
   stack.setNamedAgents(named as Record<string, unknown>[] | null);
   stack.setAgentsV2(named !== null);
   await page.goto(phone ? "/s/alpha" : "/");
@@ -93,13 +96,17 @@ export function sessionAgentTests(phone: boolean) {
     await expect(f).toContainText("center の更新が要る");
     await expect(f.getByTestId("settings-agent-save")).toHaveCount(0);
   });
+  test.afterEach(() => { kinds = BOTH; });
   test("session agent (R22): a kind change brings the model field back to the default; agent then model; running: no 'only saves'", async ({ page, stack }) => {
+    kinds = MODEL_KINDS;
+    stack.setAgentsModel(true);
+    stack.setAgents112(true);
     let f = await open(page, stack, phone);
     const model = page.getByTestId("settings-model");
     await expect(model.getByTestId("settings-model-when")).toBeVisible();
     await expect(model.getByTestId("settings-model-stopped-note")).toHaveCount(0);
     f = await open(page, stack, phone, { state: "stopped", model: "opus", effectiveModel: "opus" });
-    await expect(model.getByTestId("settings-model-current")).toContainText("opus");
+    await expect(model.getByTestId("settings-model-current")).toContainText("Opus");
     await f.getByTestId("settings-agent-pick").click();
     await f.page().getByRole("option", { name: "codex（Codex）" }).click();
     await f.getByTestId("settings-agent-save").scrollIntoViewIfNeeded();
@@ -107,11 +114,15 @@ export function sessionAgentTests(phone: boolean) {
     await f.getByTestId("settings-agent-confirm-ok").click();
     await expect(f.getByTestId("settings-agent-current")).toHaveText("今: codex（Codex）");
     await expect(model.getByTestId("settings-model-current")).toContainText("既定");
-    await expect(model.getByTestId("settings-model-current")).not.toContainText("opus");
-    await expect(model.getByTestId("settings-model-input")).toHaveValue("");
-    await model.getByTestId("settings-model-input").fill("gpt-5");
-    await model.getByTestId("settings-model-save").click();
-    await expect(model.getByTestId("settings-model-current")).toContainText("gpt-5");
+    await expect(model.getByTestId("settings-model-current")).not.toContainText("Opus");
+    // the help names the new agent only (not the old one's name)
+    await expect(model).toContainText("Codex のモデルを");
+    await expect(model).not.toContainText("Claude のモデルを");
+    // codex has no model list (the catalog is unavailable): nothing is chosen, so the field stays on the default
+    await expect(model.getByTestId("settings-model-input-unavailable")).toContainText("選べません");
+    await expect(model.getByTestId("settings-model-input-select")).toHaveCount(0);
+    await expect(model.getByTestId("settings-model-save")).toBeDisabled();
+    await expect(model.getByTestId("settings-model-default")).toBeDisabled();
   });
 
   test("session agent: the picked agent's extra instructions are saved per agent (the other agent's text stays)", async ({ page, stack }) => {

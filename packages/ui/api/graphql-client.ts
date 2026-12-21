@@ -27,13 +27,16 @@ export class GraphqlError extends Error {
   readonly reason?: string;
   /** `extensions.missing` of the first error: the OpenSpec MCP tools that are lacking. */
   readonly missing?: string[];
-  constructor(message: string, code?: string, status?: number, extra?: { reason?: string; missing?: string[] }) {
+  /** `extensions.agentCode` of the first error (a refused agent: model_required, unknown_model …). */
+  readonly agentCode?: string;
+  constructor(message: string, code?: string, status?: number, extra?: { reason?: string; missing?: string[]; agentCode?: string }) {
     super(message);
     this.name = "GraphqlError";
     this.code = code;
     this.status = status;
     if (extra?.reason !== undefined) this.reason = extra.reason;
     if (extra?.missing !== undefined) this.missing = extra.missing;
+    if (extra?.agentCode !== undefined) this.agentCode = extra.agentCode;
   }
   override toString(): string {
     return this.message;
@@ -42,7 +45,7 @@ export class GraphqlError extends Error {
 
 interface GraphqlResult<T> {
   data?: T | null;
-  errors?: { message?: string; extensions?: { code?: string; reason?: unknown; missing?: unknown } }[];
+  errors?: { message?: string; extensions?: { code?: string; reason?: unknown; missing?: unknown; agentCode?: unknown } }[];
 }
 
 /** An answer that is a redirect: `opaqueredirect` from a real `fetch`, or a 3xx status from a host app's `fetch` (it cannot make an opaque one). */
@@ -52,8 +55,10 @@ function errorOf(r: GraphqlResult<unknown>, status?: number): GraphqlError {
   const first = r.errors?.[0];
   const reason = first?.extensions?.reason;
   const missing = first?.extensions?.missing;
+  const agentCode = first?.extensions?.agentCode;
   return new GraphqlError(first?.message ?? (status ? `HTTP ${status}` : "GraphQL error"), first?.extensions?.code, status, {
     ...(typeof reason === "string" ? { reason } : {}),
+    ...(typeof agentCode === "string" ? { agentCode } : {}),
     ...(Array.isArray(missing) ? { missing: missing.filter((m): m is string => typeof m === "string") } : {}),
   });
 }

@@ -56,7 +56,7 @@ const busyReason = computed<string | null>(() => {
   if (!r || !running.value) return null;
   if (r.activity === "working") return "作業中";
   if (r.inputLocked) return "起動の途中（入力の停止中）";
-  if (r.activity === "needs-input") return "許可や問いの返答待ち（needs-input）";
+  if (r.activity === "needs-input") return "許可や問いの返答待ち";
   if (r.remote && r.remote.running > 0) return `remote の指示が ${r.remote.running} 件動いている`;
   if (r.remote && r.remote.waitingReply > 0) return `返答待ちの ask / approve が ${r.remote.waitingReply} 件ある`;
   return null;
@@ -202,7 +202,7 @@ async function saveInstr() {
         <UButton label="エージェントを保存" size="sm" :loading="busy" :disabled="disabled || busy || !changed || !!blocked" data-testid="settings-agent-save" @click="save()" />
       </div>
       <div v-if="confirming" class="border-warning flex flex-wrap items-center gap-2 rounded border p-2 text-xs" role="alert" data-testid="settings-agent-confirm">
-        <span class="flex-1">{{ running ? RUNNING_KIND_CHANGE_CONFIRM : KIND_CHANGE_CONFIRM }}</span>
+        <span class="min-w-48 flex-1">{{ running ? RUNNING_KIND_CHANGE_CONFIRM : KIND_CHANGE_CONFIRM }}</span>
         <UButton size="xs" color="warning" label="新しい会話で替える" data-testid="settings-agent-confirm-ok" @click="save(true)" />
         <UButton size="xs" color="neutral" variant="subtle" label="やめる" data-testid="settings-agent-confirm-cancel" @click="confirming = false" />
       </div>
