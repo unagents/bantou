@@ -21,6 +21,7 @@ import {
 import { createAgentHost, type AgentHost } from "./agents";
 import { createCenterAsker, describeCenter, loadCenterBook } from "./centers";
 import { createCatalogSync, createReconnectWatch, type CatalogSync, type PrepareStates } from "./catalog-sync";
+import { createCatalogPreparer, hostTargetId, pluginCacheRoot, type CatalogPreparer } from "./catalog-prepare";
 import { loadCatalogStore } from "./catalog-store";
 import { availableCpus, DEFAULT_MAX_PARALLEL, isValidMaxParallel, loadConfig, MAX_PARALLEL_LIMIT, writeConfigMaxParallel } from "./config";
 import { log, redactUrl } from "./log";
@@ -327,6 +328,8 @@ export interface DaemonDeps {
   agents?: AgentHost;
   /** プラグインの準備状態の取り方（#82。省略時は「準備の仕組みが無い」）。 */
   prepareStates?: PrepareStates;
+  /** 採用版の準備（#84 EP-U4a。テストで差し替える。省略時は workspace の plugin-cache に host の読み取り設定で用意する）。 */
+  preparer?: CatalogPreparer;
   /** agent-messenger の client の作り方（テストで差し替える）。 */
   createClient?: typeof createMessengerClient;
   /** 自己更新の入れ替えのための終了を頼む（plugin の shutdown）。未指定なら自己更新は動かさない。 */
@@ -433,8 +436,10 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
   // カタログの永続コピーと同期（登録済みの Center へ照会する）
   const catalogStore = await loadCatalogStore(config.workspace, log);
   let catalogRawSend: ((...a: Parameters<typeof client.send>) => ReturnType<typeof client.send>) | undefined;
+  const catalogPreparer = deps.preparer ?? createCatalogPreparer({ root: pluginCacheRoot(config.workspace), target: hostTargetId(), log });
   const catalogSync = createCatalogSync({
     store: catalogStore,
+    preparer: catalogPreparer,
     centers,
     send: async (to, text) => {
       if (closing) throw new Error("停止中");
@@ -691,6 +696,7 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
   const startupTargets = catalogStore.get() === undefined ? centers.names().slice(0, 1) : centers.names();
   for (const n of startupTargets) void catalogSync.queryCenter(n, "起動時").catch((e: unknown) => log(`カタログの照会でエラー: ${e instanceof Error ? e.message : String(e)}`));
   catalogSync.start();
+  catalogSync.prepareStored();
 
   // 前の実行の記録・待ちを、接続の前に読み終えて file を片付けた物を続ける（知らせは送れてから消す。送れなかった物は file に残して送り直す）
   await notices.sendAll();

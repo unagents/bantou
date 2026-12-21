@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { PROTOCOL_NAME, type CatalogResponse, type CatalogState, type CatalogSyncNotice, type PluginPrepareState } from "@agent-hand/bantou-protocol";
+import type { CatalogPreparer } from "./catalog-prepare";
 import { buildCatalogQuery, type CatalogCopy, type CatalogStore, type CatalogValidator } from "./catalog-store";
 
 /**
@@ -21,6 +22,8 @@ export interface CatalogSyncDeps {
   /** protocol の message（meta 付き）を Center へ送る。 */
   send: (to: string, text: string) => Promise<void>;
   prepareStates?: PrepareStates;
+  /** 採用版の準備（catalog-prepare.ts）。在れば prepareStates の既定になり、適用・起動で準備を回し、状態が変わる度に catalog-state を送り直す。 */
+  preparer?: CatalogPreparer;
   validate?: CatalogValidator;
   /** 一回きりの timer（時計の注入）。戻り値で取り消す。 */
   schedule?: (fn: () => void, ms: number) => () => void;
@@ -45,6 +48,8 @@ export interface CatalogSync {
   /** 日次の確認を始める（初回の照会は呼び出し側が queryCenter で出す）。 */
   start(): void;
   stop(): void;
+  /** 起動の時に手元のコピーが在れば、その enabled の項目の準備を回す（待たない）。 */
+  prepareStored(): void;
   /** 手元が無ければ未同期。 */
   status(): "unsynced" | "synced";
   /** 連続の失敗数（テスト・log 用）。Center ごとに数える。名前を省くと全 Center の合計。 */
@@ -114,7 +119,10 @@ export function createCatalogSync(d: CatalogSyncDeps): CatalogSync {
   const base = d.backoffBaseMs ?? 5 * 60 * 1000;
   const max = d.backoffMaxMs ?? interval;
   const timeoutMs = d.responseTimeoutMs ?? 60 * 1000;
-  const prepare = d.prepareStates ?? noPrepareMechanism;
+  const preparer = d.preparer;
+  const prepare: PrepareStates = d.prepareStates ?? (preparer !== undefined ? (copy) => preparer.states(copy) : noPrepareMechanism);
+  /** Center ごとに最後に送った catalog-state（同じ状態なら送らない）。 */
+  const lastState = new Map<string, string>();
 
   /** Center ごとに、出した照会の requestId を 1 個だけ持つ（応答 1 通で閉じる）。 */
   const pending = new Map<string, { id: string; cancel: () => void }>();
@@ -186,12 +194,21 @@ export function createCatalogSync(d: CatalogSyncDeps): CatalogSync {
         revision: copy.revision,
         plugins: await prepare(copy),
       };
-      await d.send(to, JSON.stringify(msg));
+      const text = JSON.stringify(msg);
+      if (lastState.get(to) === text) return;
+      await d.send(to, text);
+      lastState.set(to, text);
       d.log(`catalog-state を返した: to=${to} catalogId=${copy.catalogId} revision=${copy.revision}`);
     } catch (e) {
       d.log(`catalog-state を返せない: to=${to} ${errText(e)}`);
     }
   };
+
+  preparer?.onChange(() => {
+    const c = d.store.get();
+    if (c === undefined || d.centers.get(c.center) === undefined) return;
+    void sendState(c.center, c);
+  });
 
   const dropOrphanCopy = async (): Promise<boolean> => {
     const c = d.store.get();
@@ -248,6 +265,7 @@ export function createCatalogSync(d: CatalogSyncDeps): CatalogSync {
         case "applied":
           d.log(`カタログを適用した: from=${from} catalogId=${r.copy.catalogId} revision=${r.copy.revision}`);
           noteSuccess(from);
+          preparer?.reconcile(r.copy);
           await sendState(from, r.copy);
           return;
         case "noop":
@@ -289,6 +307,11 @@ export function createCatalogSync(d: CatalogSyncDeps): CatalogSync {
       retryTimers.clear();
       for (const p of pending.values()) p.cancel();
       pending.clear();
+      preparer?.stop();
+    },
+    prepareStored() {
+      const c = d.store.get();
+      if (c !== undefined) preparer?.reconcile(c);
     },
     status: () => (d.store.get() === undefined ? "unsynced" : "synced"),
     failures: (name) => (name !== undefined ? (failureCounts.get(name) ?? 0) : [...failureCounts.values()].reduce((a, b) => a + b, 0)),
