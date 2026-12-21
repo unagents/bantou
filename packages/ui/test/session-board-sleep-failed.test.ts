@@ -4,6 +4,8 @@ import * as vue from "vue";
 
 // useSessionBoard uses Nuxt's auto-imports: give it the Vue ones and a recording toast.
 const toasts: Record<string, unknown>[] = [];
+const calls: string[] = [];
+let stopImpl: (n: string) => Promise<void> = async () => {};
 let handler: ((ev: unknown) => void) | undefined;
 let unsubscribed = false;
 Object.assign(globalThis, {
@@ -21,7 +23,9 @@ Object.assign(globalThis, {
 const api = {
   centerGetSettings: async () => ({ enabled: true, remote: null }),
   sleepSession: async () => ({}),
-  wakeSession: async () => ({}),
+  wakeSession: async (n: string) => void calls.push(`wake:${n}`),
+  stopSession: (n: string) => (calls.push(`stop:${n}`), stopImpl(n)),
+  sessionRestart: async (n: string) => void calls.push(`restart:${n}`),
   onSessionsChanged: (h: (ev: unknown) => void) => {
     handler = h;
     return () => void (unsubscribed = true);
@@ -49,5 +53,32 @@ describe("useSessionBoard sleepFailed wiring", () => {
     ]);
     ((globalThis as Record<string, unknown>).__dispose as () => void)();
     assert.equal(unsubscribed, true);
+  });
+});
+
+import { STOP_NEEDS_UPDATE } from "../api/stop-session";
+
+describe("useSessionBoard stop / wakeStopped", () => {
+  const mk = async () => {
+    const { useSessionBoard } = await import("../composables/useSessionBoard");
+    return useSessionBoard({ sessions: vue.ref([]), centerList: vue.ref({ sessions: [] }), activityCounts: vue.ref({}) } as never, { pick: () => "none" });
+  };
+  test("stop は stopSession を呼び、旧い Center の文を toast に出す", async () => {
+    const b = await mk();
+    toasts.length = 0;
+    calls.length = 0;
+    await b.stop("pm1");
+    assert.deepEqual(calls.splice(0), ["stop:pm1"]);
+    assert.equal(toasts[0]!.color, "success");
+    stopImpl = async () => { throw new Error(STOP_NEEDS_UPDATE); };
+    await b.stop("pm1");
+    assert.equal(toasts[1]!.description, "center を更新すると使えます");
+    stopImpl = async () => {};
+  });
+  test("止めた後の起こすは wakeSession でなく restartSession", async () => {
+    const b = await mk();
+    calls.length = 0;
+    await b.wakeStopped("pm1");
+    assert.deepEqual(calls, ["restart:pm1"]);
   });
 });

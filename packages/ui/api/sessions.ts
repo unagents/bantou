@@ -1,6 +1,7 @@
 import { fetchSessionChanges, type ChangeStatus } from "./session-changes-util";
 import { getPlatform } from "~/tauri";
 import { isSchemaRejection } from "./session-changes-util";
+import { stopSessionWith } from "./stop-session";
 import type { ProjectSettings, Session, SessionCapabilities, SessionList, SessionPathHints } from "../types";
 import { centerConnection } from "./center";
 import { DEFAULT_AGENT } from "../composables/agentView";
@@ -11,7 +12,6 @@ import { subscribeSessionsChanged } from "./sessions-stream";
 import {
   M_SLEEP_SESSION,
   M_SLEEP_SESSION_ACK,
-  M_STOP_SESSION,
   M_UPDATE_SESSION_SETTINGS,
   mCreateSession,
   mCreateSessionWithAgentId,
@@ -226,18 +226,8 @@ export interface SleepSessionResult {
 export const sleepSession = async (name: string, acknowledgeUnknownBackground = false): Promise<SleepSessionResult> =>
   (await (acknowledgeUnknownBackground ? graphql.request<{ sleepSession: SleepSessionResult }>(M_SLEEP_SESSION_ACK, { name, ack: true }) : graphql.request<{ sleepSession: SleepSessionResult }>(M_SLEEP_SESSION, { name }))).sleepSession;
 
-/** Shown when the center has no `stopSession` yet (an older center rejects the document). */
-export const STOP_NEEDS_UPDATE = "center を更新すると使えます";
-
 /** Stop a session's claude without a handoff (`stopSession`). An older center (no such mutation) gets `STOP_NEEDS_UPDATE`. */
-export const stopSession = async (name: string): Promise<void> => {
-  try {
-    await graphql.request<{ stopSession: boolean }>(M_STOP_SESSION, { name });
-  } catch (e) {
-    if (isSchemaRejection(e)) throw new Error(STOP_NEEDS_UPDATE);
-    throw e;
-  }
-};
+export const stopSession = (name: string): Promise<void> => stopSessionWith((doc, vars) => graphql.request(doc, vars), name);
 
 /** Wake a sleeping session (`wakeSession`): its claude starts as a new conversation and the center hands it the sleep handoff. Called when the session is opened. */
 export const wakeSession = async (name: string): Promise<Session> =>

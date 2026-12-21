@@ -48,7 +48,6 @@ export {
   updateSession,
   sleepSession,
   stopSession,
-  STOP_NEEDS_UPDATE,
   wakeSession,
   updateSessionSettings,
   type SessionMessage,
@@ -56,6 +55,7 @@ export {
   type SessionsChange,
   type SleepSessionResult,
 } from "./sessions";
+export { STOP_NEEDS_UPDATE } from "./stop-session";
 export {
   CHECK_FOR_UPDATES_EVENT,
   checkForUpdate,
