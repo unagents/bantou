@@ -13,7 +13,7 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { JaiSdkModule } from "./sdk-types.js";
-import { JaiStartError } from "./start-failure.ts";
+import { JAI_SETUP_DOC, JaiStartError } from "./start-failure.ts";
 
 /** ログの口（center の Logger と同じ形）。 */
 export type Logger = (msg: string) => void;
@@ -150,12 +150,15 @@ export const jaiSdkDir = (deps: JaiSdkDeps = defaultJaiSdkDeps()): string | null
   return dataJaiSdkDir(deps) ?? deps.placedDir?.() ?? deps.packageDir();
 };
 
-/** SDK が使えない理由（利用者が次に何をすればよいか分かる短い文。path・token は出さない）。 */
+/**
+ * SDK が使えない理由（利用者が次に何をすればよいか分かる短い文。path・token は出さない）。
+ * 置けば直る物（無い・版違い・壊れ）は、SDK を置く手順（JAI_SETUP_DOC）へ辿れるようにする。無いの文は 0.1.121 までの app から上げた利用者向けに、app の中の SDK を使わない事も書く。
+ */
 export const JAI_REASONS = {
-  missing: `JAI の SDK がこの host に置かれていません。管理者が置き場へ SDK を置くと使えます（packages/agent-bridge/scripts/jai/sdk.mjs。手順は docs/ops/jai-setup.md）。ほかの agent は普通に使えます。`,
-  wrongVersion: (need: string, found: string[]) => `置いてある JAI の SDK の版（${found.join("・")}）が、この bantou の求める版（${need}）と違います。管理者が ${need} を置き直すと使えます。`,
+  missing: `JAI の SDK がこの host に置かれていません。管理者が置き場へ SDK を置くと使えます（packages/agent-bridge/scripts/jai/sdk.mjs。手順は ${JAI_SETUP_DOC}）。0.1.121 までの app に入っていた SDK は使わないので、app を上げた後も置く必要があります。ほかの agent は普通に使えます。`,
+  wrongVersion: (need: string, found: string[]) => `置いてある JAI の SDK の版（${found.join("・")}）が、この bantou の求める版（${need}）と違います。管理者が ${need} を置き直すと使えます（手順は ${JAI_SETUP_DOC}）。`,
   unsupported: (platform: string, arch: string) => `この OS・CPU（${platform}/${arch}）では JAI を使えません（対応は macOS・Linux の arm64/x64）。`,
-  broken: `置いてある JAI の SDK が壊れているか、置く途中で止まっています。管理者が SDK を置き直すと使えます。`,
+  broken: `置いてある JAI の SDK が壊れているか、置く途中で止まっています。管理者が SDK を置き直すと使えます（手順は ${JAI_SETUP_DOC}）。`,
 } as const;
 
 const missing = (reason: string): JaiUnavailable => ({ ok: false, code: "executable_missing", reason });

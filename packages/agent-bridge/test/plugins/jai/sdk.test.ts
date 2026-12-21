@@ -4,8 +4,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   findJaiAddon, jaiAddonName, jaiAddonVersion, jaiChildEnv, jaiDataRoot, jaiPlaceState, jaiSdkDir, jaiSdkVersion, readJaiModels, resolveJai,
-  JAI_ADDON_PATH_ENV, JAI_SDK_PINNED_VERSION, JAI_SDK_STAMP, type JaiSdkDeps,
+  JAI_ADDON_PATH_ENV, JAI_REASONS, JAI_SDK_PINNED_VERSION, JAI_SDK_STAMP, type JaiSdkDeps,
 } from "../../../src/plugins/jai/sdk.ts";
+import { JAI_SETUP_DOC } from "../../../src/plugins/jai/start-failure.ts";
 
 const ROOT = "/data/bantou/jai-sdk";
 const V = JAI_SDK_PINNED_VERSION;
@@ -86,6 +87,36 @@ test("SDK: 使えない理由（無い・版違い・壊れ）は別の文で、
   run(noAddon);
   const wrong = [...reasons].find((x) => x.includes("版"));
   assert.ok(wrong);
+});
+
+test("SDK: 置けば直る理由（無い・版違い・壊れ・addon 無し）は SDK を置く手順（docs/ops/jai-setup.md の 3 節）を指す。無いの文は 0.1.121 までの app の SDK を使わない事も書く", () => {
+  const reason = (files: Record<string, string>) => { const r = findJaiAddon(undefined, setup({ files })); assert.equal(r.ok, false); return r.ok ? "" : r.reason; };
+  const broken = placedFiles(); delete broken[join(ROOT, V, JAI_SDK_STAMP)];
+  const noAddon = placedFiles(); delete noAddon[join(ROOT, V, "native", name)];
+  assert.equal(JAI_SETUP_DOC, "docs/ops/jai-setup.md の 3 節");
+  for (const r of [reason({}), reason(placedFiles("0.0.1")), reason(broken), reason(noAddon)]) {
+    assert.ok(r.includes("手順は docs/ops/jai-setup.md の 3 節"), r);
+    assert.equal(r.includes("/data"), false, r);
+  }
+  assert.match(reason({}), /0\.1\.121 までの app に入っていた SDK は使わない/);
+  // 置いても直らない物（対象外の OS・CPU）は手順を指さない
+  assert.equal(JAI_REASONS.unsupported("plan9", "mips").includes("jai-setup"), false);
+});
+
+test("SDK: 理由の文が指す doc の節は在り、SDK を置く手順と取得元の設定（BANTOU_JAI_SDK_REPO・jai-sdk-source）を書いている", () => {
+  const doc = readFileSync(new URL("../../../../../docs/ops/jai-setup.md", import.meta.url), "utf8");
+  const sec = doc.split(/^## /m).find((x) => x.startsWith("3. "));
+  assert.ok(sec, "docs/ops/jai-setup.md に 3 節が無い");
+  assert.match(sec, /^3\. SDK を置く/);
+  assert.match(sec, /scripts\/jai\/sdk\.mjs/);
+  assert.match(sec, /0\.1\.121 までの app/);
+  // 取得元の名前は script（sdk.mjs）の読む物と同じ
+  const script = readFileSync(new URL("../../../scripts/jai/sdk.mjs", import.meta.url), "utf8");
+  for (const word of ["BANTOU_JAI_SDK_REPO", "jai-sdk-source"]) {
+    assert.ok(script.includes(word), `sdk.mjs が ${word} を読まなくなった`);
+    assert.ok(sec.includes(word), `3 節に ${word} が無い`);
+  }
+  assert.match(sec, /XDG_CONFIG_HOME:-~\/\.config\}\/bantou\/jai-sdk-source/);
 });
 
 test("SDK: 版は package.json だけ。違う版は使わない", () => {

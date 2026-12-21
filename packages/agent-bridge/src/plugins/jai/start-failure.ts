@@ -36,17 +36,24 @@ const CODE: Record<JaiStartCause, RunErrorCode> = {
   lost: "crashed",
 };
 
+/**
+ * SDK を置く手順の在りか（repo の中の doc）。置けば直る理由の文（SDK が無い・版違い・壊れ）の末尾に付け、利用者・管理者が手順へ辿れるようにする。
+ * 0.1.121 までの app は SDK を app の中に持っていたので、上げた後は置くまで JAI だけが使えない（docs/ops/release.md の 7 節）。
+ */
+export const JAI_SETUP_DOC = "docs/ops/jai-setup.md の 3 節";
+const SETUP = `（手順は ${JAI_SETUP_DOC}）`;
+
 /** 決まった文。在る物は SDK の文の代わりに出す（SDK の文は設定の値・path を写し得る）。無い物は元の文のまま。 */
 const TEXT: Partial<Record<JaiStartCause, string>> = {
-  sdk_broken: "置いてある JAI の SDK を読み込めません。管理者が SDK を置き直すと使えます",
+  sdk_broken: `置いてある JAI の SDK を読み込めません。管理者が SDK を置き直すと使えます${SETUP}`,
   addon_arch: "JAI の SDK の addon が、この OS・CPU 用の物ではありません",
   auth_config: "jai-tui の config.json を読めないか、形が崩れています。jai-tui で設定し直してください",
   auth_project:
     "Studio の project の認証を使えません（project に当たる profile が無いか、項目が欠けている）。jai-tui で project を設定し直すか、project の指定を外してください。JAI_API_KEY を使う時は project を指定できません",
-  sdk_missing: "JAI の SDK が置かれていません。管理者が SDK を置くと使えます",
-  sdk_version: "JAI の SDK の版が、この bantou の対応の版と違います。対応の版の SDK を置き直してください",
+  sdk_missing: `JAI の SDK が置かれていません。管理者が SDK を置くと使えます${SETUP}`,
+  sdk_version: `JAI の SDK の版が、この bantou の対応の版と違います。対応の版の SDK を置き直してください${SETUP}`,
   platform: "JAI は、この OS・CPU では使えません",
-  addon: "JAI の SDK の addon を読み込めず、実行子を起こせません。SDK を置き直してください",
+  addon: `JAI の SDK の addon を読み込めず、実行子を起こせません。SDK を置き直してください${SETUP}`,
   auth: "JAI の認証の資格情報が足りません。jai-tui で認証し直すか、JAI_API_KEY と JAI_USER_ID を確かめてください",
   session: "前の会話を JAI の SDK から再開できません。新しい会話で始めてください",
   lost: "JAI の実行子が、起動の途中で終わりました。もう一度試してください",

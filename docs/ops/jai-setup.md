@@ -2,7 +2,7 @@
 
 bantou の JAI agent を、認証がまだ無いマシンで使えるようにする。上から順に行う。session（agent）が自分で行える。人への依頼は要らない。
 
-最終更新: 2026-12-20。
+最終更新: 2026-12-21。
 
 ## 0. 先に知っておく事
 
@@ -98,7 +98,14 @@ echo "ok: credentials.enc $S1 byte / secret.key $S2 byte"
 
 ## 3. SDK を置く（JAI を使う host で、app を上げるたびに確かめる）
 
-app・server を上げた後に行う。SDK は成果物に入らないので、置くまでその host の JAI だけが使えない。
+app・server を上げた後に行う。SDK は成果物に入らないので、置くまでその host の JAI だけが使えない。**0.1.121 までの app から上げた host は、app の中に在った SDK を新しい版では使わないので、上げた後に必ずこの節を行う。** JAI が使えない時の理由の文（画面と log）は、置けば直る物（無い・版違い・壊れ）なら「手順は docs/ops/jai-setup.md の 3 節」とこの節を指す。
+
+取得元の設定（`sdk.mjs` が gh の認証で Release から取る時だけ要る。`--tgz` で手元の tgz から置く時は要らない）。次のどちらか 1 つ。両方在れば環境変数が先に効く。値（`owner/name`）は管理者から受け取り、この repo・log・報告に書かない。
+
+- 環境変数 `BANTOU_JAI_SDK_REPO` に `owner/name`（例: center・server を起こす shell の env）。
+- 設定 file `${XDG_CONFIG_HOME:-~/.config}/bantou/jai-sdk-source` の 1 行目に `owner/name`（`XDG_CONFIG_HOME` は絶対 path の時だけ効く。無ければ `~/.config`）。
+
+どちらも無いと `sdk.mjs` は「SDK の取得元が未設定」と、書く場所（環境変数の名前と設定 file の path）を示して止まる。形が `owner/name` でなければ、値を出さずに止まる。置く利用者の `gh` がその Release を読める事も要る（0.1 節の A）。
 
 ```bash
 # jai-setup: addon
@@ -110,7 +117,7 @@ ls "${XDG_DATA_HOME:-$HOME/.local/share}/bantou/jai-sdk/"   # <版> の dir が�
 - `jai-sdk: OK（… を置いた）` が出れば済み。center の起こし直しは要らない（次に agent の一覧を開いた時に使えると読む。画面を開き直す）。
 - 置いた SDK は版ごとに残る。前の版を消すのは `--prune` を付けた時だけ。
 - SDK を読む順は `packages/agent-bridge/src/plugins/jai/sdk.ts`: env `JAI_SDK_DIR` > 置き場 > 開発用の repo の `.jai-sdk/<版>/`。addon は 設定の path > env `JAI_ADDON_PATH` > その SDK の `native/`。0.1.121 までの app の `Contents/Resources/jai-sdk/` の addon は使わない（SDK の code と版が揃わない）。
-- 理由の文（画面と log）: 「SDK がこの host に置かれていません」→ 上を流す。「版が違います」→ 固定の版を置き直す。「この OS・CPU では使えません」→ 対象外（macOS・Linux の arm64/x64 のみ）。「壊れているか途中で止まっています」→ 置き直す（完了の印が無い置き場は無いのと同じ）。
+- 理由の文（画面と log）: 「SDK がこの host に置かれていません」→ 上を流す（取得元が未設定ならその設定から）。「版が違います」→ 固定の版を置き直す。「この OS・CPU では使えません」→ 対象外（macOS・Linux の arm64/x64 のみ）。「壊れているか途中で止まっています」→ 置き直す（完了の印が無い置き場は無いのと同じ）。
 
 ## 4.（欠番）
 

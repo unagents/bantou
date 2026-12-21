@@ -49,11 +49,13 @@ test("SDK が無い host（probe を通さない起動）は executable_missing�
   const r = await failure({ sdk: null });
   assert.equal(r.code, "executable_missing", r.message);
   assert.match(r.message, /置かれていません/);
+  assert.ok(r.message.includes("手順は docs/ops/jai-setup.md の 3 節"), r.message);
 });
 test("置いてある SDK を import できない時は executable_missing（path を出さない）", async () => {
   const r = await failure({ sdk: brokenSdk });
   assert.equal(r.code, "executable_missing", r.message);
   assert.equal(r.message.includes(root), false);
+  assert.ok(r.message.includes("手順は docs/ops/jai-setup.md の 3 節"), r.message);
 });
 test("実行子の実行 file が無い時は executable_missing で、文が空でない", async () => {
   const r = await failure({ launch: { command: "/nonexistent/jai-session", args: [] } });
