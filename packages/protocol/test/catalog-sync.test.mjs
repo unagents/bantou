@@ -32,6 +32,7 @@ test("catalog-state: 適用 rev とプラグイン準備状態は別の項目。
 test("entry 本文: HTTPS 版一覧の配布元・版・成果物 hash・実行設定・info のスナップショット", () => {
   const e = fx("entry");
   assert.equal(now.isCatalogEntry(e), true);
+  assert.equal(now.isCatalogEntry(fx("entry-disabled")), true, "enabled:false の entry も artifacts を持つ");
   for (const r of [fx("response-delta").changes[0].entry, ...fx("response-snapshot").plugins]) assert.equal(now.isCatalogEntry(r), true);
   const bad = [
     { schemaVersion: 2 }, { schemaVersion: undefined }, { enabled: "yes" },
@@ -41,10 +42,17 @@ test("entry 本文: HTTPS 版一覧の配布元・版・成果物 hash・実行�
     { execution: { ...e.execution, env: { A: "1" } } }, { execution: { ...e.execution, command: "sh" } }, { execution: { ...e.execution, startupTimeoutMs: 0 } }, { execution: { ...e.execution, modes: [] } },
     { execution: { ...e.execution, settings: { token: "t" } } }, { env: {} }, { secret: "s" },
     { info: { models: [{ modelId: "a", label: "A" }, { modelId: "a", label: "B" }], capabilities: [] } }, { info: { models: [], capabilities: [1] } }, { info: { models: [{ modelId: "bad id", label: "x" }], capabilities: [] } },
+    { a: { env: {} } }, { Env: {} }, { apiKey: "k" }, { api_key: "k" }, { ref: "local" }, { info: { ...e.info, ref: "local" } }, { info: { ...e.info, apiKey: "k" } },
+    { execution: { ...e.execution, settings: { x: { y: [{ Token: "t" }] } } } }, { source: { versionListUrl: "https://example.com/v.json", Auth: "x" } },
+    { source: { versionListUrl: "https://example.com/v.json?token=t" } }, { source: { versionListUrl: "https://example.com/v.json#f" } }, { source: { versionListUrl: "https://example.com/v.json?" } },
+    { artifacts: [e.artifacts[0], { ...e.artifacts[0], artifactId: "dup" }] },
   ];
   bad.forEach((b, i) => assert.equal(now.isCatalogEntry({ ...e, ...b }), false, `bad ${i}`));
   assert.equal(now.isCatalogEntry({ ...e, info: undefined }), true, "info は任意");
   assert.equal(now.isCatalogEntry({ ...e, future: 1 }), true, "未知の追加キーは保つ");
+  assert.equal(now.isCatalogEntry({ ...e, enabled: false }), true, "enabled:false でも artifacts がある");
+  assert.equal(now.isCatalogEntry({ ...e, enabled: false, artifacts: [] }), false, "enabled:false でも artifacts は必須");
+  assert.equal(now.isCatalogEntry({ ...e, artifacts: [e.artifacts[0], { ...e.artifacts[0], libc: "musl", artifactId: "m" }] }), true, "libc が違えば別の対象");
 });
 
 test("応答の判定: 登録 Center だけ・要求中の requestId だけ", () => {

@@ -205,7 +205,7 @@ export type CatalogResponse = MessageBase & {
   );
 
 /** 2.6.0: the schema version of a catalog entry body. An entry with another `schemaVersion` is not applied. */
-export const CATALOG_ENTRY_SCHEMA_VERSION = 1;
+export const CATALOG_ENTRY_SCHEMA_VERSION = 1; // provisional (see PluginInfoSnapshot)
 
 /** 2.6.0: where the plugin is distributed from: the HTTPS URL of a version list (the one acquisition contract). No other kind, no credential in the URL. The server hands it to the runtime of the host (Kuroco) and does not fetch it itself. */
 export interface CatalogSource {
@@ -231,7 +231,7 @@ export interface CatalogExecution {
   settings?: Record<string, unknown>;
 }
 
-/** 2.6.0: the snapshot of what the plugin instance reports (Kuroco's `info` of preparePlugin), normalized. Tied to the adopted version. Never the local `ref`. */
+/** 2.6.0: the snapshot of what the plugin instance reports (modeled on Kuroco's `info` of preparePlugin). Provisional shape: to be aligned with Kuroco's contract once its info type is fixed. Tied to the adopted version. Never the local `ref`. */
 export interface PluginInfoSnapshot {
   models: { modelId: string; label: string; default?: boolean }[];
   capabilities: string[];

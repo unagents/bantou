@@ -1,0 +1,52 @@
+{
+  "pluginId": "codex-off",
+  "schemaVersion": 1,
+  "enabled": false,
+  "source": {
+    "versionListUrl": "https://github.com/unagents/codex/releases/latest/download/versions.json"
+  },
+  "pluginVersion": "1.2.3",
+  "artifacts": [
+    {
+      "os": "linux",
+      "cpu": "x64",
+      "libc": "glibc",
+      "artifactId": "codex-1.2.3-linux-x64",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "os": "darwin",
+      "cpu": "arm64",
+      "artifactId": "codex-1.2.3-darwin-arm64",
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+  ],
+  "contractVersion": "1",
+  "execution": {
+    "modes": [
+      "interactive",
+      "worker"
+    ],
+    "startupTimeoutMs": 30000,
+    "settings": {
+      "reasoning": "high"
+    }
+  },
+  "info": {
+    "models": [
+      {
+        "modelId": "gpt-5.4",
+        "label": "GPT 5.4",
+        "default": true
+      }
+    ],
+    "capabilities": [
+      "interactive",
+      "worker"
+    ],
+    "configSchema": {
+      "version": 1,
+      "type": "object"
+    }
+  }
+}

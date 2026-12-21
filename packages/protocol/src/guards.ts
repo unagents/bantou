@@ -478,27 +478,35 @@ export function parseCatalogState(text: string): CatalogState | undefined {
 // -- 2.6.0: catalog entry body, and the checks of who / which revision a catalog message may apply ----------------------------------------
 
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
-/** Keys that must not be on an entry or its execution (secret, shell, env, command, executable path, credential). */
-const FORBIDDEN_ENTRY_KEYS = ["env", "shell", "command", "executablePath", "path", "secret", "secrets", "token", "password", "credential", "credentials", "auth"];
+/**
+ * Keys that must not be anywhere in an entry (secret, shell, env, command, executable path, credential, the local `ref`). Compared after
+ * normalizing the key: lower case, without "_" and "-" (so `Env`, `api_key`, `API-KEY` are caught).
+ */
+const FORBIDDEN_ENTRY_KEYS = new Set(["env", "shell", "command", "executablepath", "path", "secret", "secrets", "token", "password", "credential", "credentials", "auth", "apikey", "accesskey", "privatekey", "ref"]);
+const FORBIDDEN_KEY_MAX_DEPTH = 32;
 
-function hasForbiddenKey(v: Record<string, unknown>): boolean {
-  return FORBIDDEN_ENTRY_KEYS.some((k) => v[k] !== undefined);
+/** True when a forbidden key (normalized) with a defined value is anywhere in v, nested objects and arrays included. Too deep counts as forbidden. */
+function hasForbiddenKey(v: unknown, depth = 0): boolean {
+  if (depth > FORBIDDEN_KEY_MAX_DEPTH) return true;
+  if (Array.isArray(v)) return v.some((x) => hasForbiddenKey(x, depth + 1));
+  if (!isRecord(v)) return false;
+  return Object.keys(v).some((k) => v[k] !== undefined && (FORBIDDEN_ENTRY_KEYS.has(k.toLowerCase().replace(/[_-]/g, "")) || hasForbiddenKey(v[k], depth + 1)));
 }
 
-/** An HTTPS URL without userinfo (no credential in the URL). */
+/** An HTTPS URL without userinfo, query or fragment (no credential in the URL). */
 export function isHttpsUrlWithoutCredential(v: unknown): v is string {
   if (!nonEmpty(v)) return false;
   try {
     const u = new URL(v);
-    return u.protocol === "https:" && u.username === "" && u.password === "" && u.hostname !== "";
+    return u.protocol === "https:" && u.username === "" && u.password === "" && u.search === "" && u.hash === "" && !v.includes("?") && !v.includes("#") && u.hostname !== "";
   } catch {
     return false;
   }
 }
 
-/** The snapshot of the plugin's info: models (unique ids), capabilities, optional config schema. */
+/** The snapshot of the plugin's info (provisional shape, to be aligned with the info type of Kuroco's contract once fixed): models (unique ids), capabilities, optional config schema. */
 export function isPluginInfoSnapshot(v: unknown): v is PluginInfoSnapshot {
-  if (!isRecord(v) || !Array.isArray(v.models) || v.models.length > CAPABILITY_MAX_MODELS || !Array.isArray(v.capabilities) || !v.capabilities.every(nonEmpty)) return false;
+  if (!isRecord(v) || hasForbiddenKey(v) || !Array.isArray(v.models) || v.models.length > CAPABILITY_MAX_MODELS || !Array.isArray(v.capabilities) || !v.capabilities.every(nonEmpty)) return false;
   if (v.configSchema !== undefined && !isRecord(v.configSchema)) return false;
   const ok = v.models.every((m) => isRecord(m) && isValidModelId(m.modelId) && nonEmpty(m.label) && m.label.length <= CAPABILITY_LABEL_MAX_LENGTH && (m.default === undefined || typeof m.default === "boolean"));
   return ok && new Set(v.models.map((m) => (m as { modelId: string }).modelId)).size === v.models.length;
@@ -507,15 +515,19 @@ export function isPluginInfoSnapshot(v: unknown): v is PluginInfoSnapshot {
 /**
  * The body of a catalog entry (schemaVersion 1): enabled, an HTTPS version-list source, the exact adopted version, artifacts with SHA-256,
  * contractVersion, typed execution (no env / shell / command / path / credential) and an optional info snapshot. The unknown `schemaVersion`
- * is not applied. The server calls it before applying; a failure keeps the applied catalog.
+ * is not applied. schemaVersion 1 and the info shape are provisional: to be aligned with Kuroco's contract when its info type is fixed.
+ * Forbidden keys (incl. the local `ref`) are refused at any depth. artifacts stay required even when enabled is false; a (os, cpu, libc) target is unique.
+ * The server calls it before applying; a failure keeps the applied catalog.
  */
 export function isCatalogEntry(v: unknown): v is CatalogEntry {
   if (!isEntryShell(v) || v.schemaVersion !== CATALOG_ENTRY_SCHEMA_VERSION || typeof v.enabled !== "boolean" || hasForbiddenKey(v)) return false;
-  if (!isRecord(v.source) || !isHttpsUrlWithoutCredential(v.source.versionListUrl) || hasForbiddenKey(v.source)) return false;
+  if (!isRecord(v.source) || !isHttpsUrlWithoutCredential(v.source.versionListUrl)) return false;
   if (!isValidSemver(v.pluginVersion) || !nonEmpty(v.contractVersion)) return false;
   if (!Array.isArray(v.artifacts) || v.artifacts.length === 0 || v.artifacts.length > 64) return false;
   const artifactsOk = v.artifacts.every((a) => isRecord(a) && nonEmpty(a.os) && nonEmpty(a.cpu) && (a.libc === undefined || nonEmpty(a.libc)) && nonEmpty(a.artifactId) && typeof a.sha256 === "string" && SHA256_PATTERN.test(a.sha256));
   if (!artifactsOk) return false;
+  const targets = v.artifacts.map((a) => { const t = a as { os: string; cpu: string; libc?: string }; return JSON.stringify([t.os, t.cpu, t.libc ?? null]); });
+  if (new Set(targets).size !== targets.length) return false;
   const x = v.execution;
   if (!isRecord(x) || hasForbiddenKey(x) || !Array.isArray(x.modes) || x.modes.length === 0 || !x.modes.every(nonEmpty)) return false;
   if (typeof x.startupTimeoutMs !== "number" || !Number.isSafeInteger(x.startupTimeoutMs) || x.startupTimeoutMs <= 0) return false;
