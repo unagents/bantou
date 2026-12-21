@@ -221,9 +221,10 @@ export interface CatalogTarget {
   runtime?: "node" | "bun";
 }
 
-/** 2.6.0: one artifact of the adopted version for one target: the SHA-256 (64 lowercase hex) of its archive. */
+/** 2.6.0: one artifact of the adopted version for one target: the artifact id (the version list's `archive` string as written: relative or absolute https; 1..2048 chars, no whitespace / control chars, no userinfo / query / fragment) and the SHA-256 (64 lowercase hex) of its archive. */
 export interface CatalogArtifact {
   target: CatalogTarget;
+  artifactId: string;
   sha256: string;
 }
 

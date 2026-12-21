@@ -38,21 +38,30 @@ test("entry 本文: HTTPS 版一覧の配布元・版・成果物 hash・実行�
     { schemaVersion: 1 }, { enabled: "yes" }, { pluginId: "Bad Id" },
     { source: { type: "https", url: "http://example.com/v.json" } }, { source: { type: "https", url: "https://u:p@example.com/v.json" } }, { source: { type: "https", url: "file:///x" } }, { source: {} }, { source: { url: "https://example.com/v.json" } }, { source: { type: "http", url: "https://example.com/v.json" } }, { source: { versionListUrl: "https://example.com/v.json" } }, { source: { type: "https", url: "https://example.com/v.json", token: "t" } },
     { pluginVersion: "^1.2.3" }, { pluginVersion: undefined }, { contractVersion: "" }, { contractVersion: "1" },
-    { artifacts: [] }, { artifacts: [{ target: { os: "linux", cpu: "x64" }, sha256: "xyz" }] }, { artifacts: [{ target: { os: "linux", cpu: "x64" }, sha256: "A".repeat(64) }] },
-    { artifacts: [{ target: "linux-x64-gnu", sha256: "a".repeat(64) }] }, { artifacts: [{ target: { os: "linux", cpu: "x64", libc: "gnu" }, sha256: "a".repeat(64) }] }, { artifacts: [{ target: { os: "linux", cpu: "x64", runtime: "deno" }, sha256: "a".repeat(64) }] }, { artifacts: [{ target: { os: "plan9", cpu: "x64" }, sha256: "a".repeat(64) }] }, { artifacts: [{ target: { os: "linux", cpu: "z80" }, sha256: "a".repeat(64) }] }, { artifacts: [{ target: { os: "linux" }, sha256: "a".repeat(64) }] }, { artifacts: [{ target: { os: "linux", cpu: "x64", extra: 1 }, sha256: "a".repeat(64) }] }, { artifacts: [{ target: { os: "linux", cpu: "x64" }, artifactId: "a", sha256: "a".repeat(64) }] },
+    { artifacts: [] }, { artifacts: [{ target: { os: "linux", cpu: "x64" }, artifactId: "a.tar.gz", sha256: "xyz" }] }, { artifacts: [{ target: { os: "linux", cpu: "x64" }, artifactId: "a.tar.gz", sha256: "A".repeat(64) }] },
+    { artifacts: [{ target: "linux-x64-gnu", artifactId: "a.tar.gz", sha256: "a".repeat(64) }] }, { artifacts: [{ target: { os: "linux", cpu: "x64", libc: "gnu" }, artifactId: "a.tar.gz", sha256: "a".repeat(64) }] }, { artifacts: [{ target: { os: "linux", cpu: "x64", runtime: "deno" }, artifactId: "a.tar.gz", sha256: "a".repeat(64) }] }, { artifacts: [{ target: { os: "plan9", cpu: "x64" }, artifactId: "a.tar.gz", sha256: "a".repeat(64) }] }, { artifacts: [{ target: { os: "linux", cpu: "z80" }, artifactId: "a.tar.gz", sha256: "a".repeat(64) }] }, { artifacts: [{ target: { os: "linux" }, artifactId: "a.tar.gz", sha256: "a".repeat(64) }] }, { artifacts: [{ target: { os: "linux", cpu: "x64", extra: 1 }, artifactId: "a.tar.gz", sha256: "a".repeat(64) }] }, { artifacts: [{ target: { os: "linux", cpu: "x64" }, sha256: "a".repeat(64) }] },
     { execution: { ...e.execution, env: { A: "1" } } }, { execution: { ...e.execution, command: "sh" } }, { execution: { ...e.execution, startupTimeoutMs: 0 } }, { execution: { ...e.execution, modes: [] } }, { execution: { ...e.execution, modes: ["other"] } }, { execution: { ...e.execution, settingsSchemaVersion: undefined } }, { execution: { ...e.execution, settingsSchemaVersion: 2 } }, { execution: { ...e.execution, settings: { a: null } } }, { execution: { ...e.execution, settings: { a: { b: 1 } } } },
     { execution: { ...e.execution, settings: { token: "t" } } }, { env: {} }, { secret: "s" },
     { info: { models: [], capabilities: [] } },
     { a: { env: {} } }, { Env: {} }, { apiKey: "k" }, { api_key: "k" }, { ref: "local" },
     { execution: { ...e.execution, settings: { x: { y: [{ Token: "t" }] } } } }, { source: { type: "https", url: "https://example.com/v.json", Auth: "x" } },
     { source: { type: "https", url: "https://example.com/v.json?token=t" } }, { source: { type: "https", url: "https://example.com/v.json#f" } }, { source: { type: "https", url: "https://example.com/v.json?" } },
-    { artifacts: [e.artifacts[0], { ...e.artifacts[0] }] }, { artifacts: [{ target: { os: "linux", cpu: "x64", libc: "glibc", runtime: "node" }, sha256: "a".repeat(64) }, { target: { runtime: "node", libc: "glibc", cpu: "x64", os: "linux" }, sha256: "b".repeat(64) }] },
+    { artifacts: [e.artifacts[0], { ...e.artifacts[0] }] }, { artifacts: [{ target: { os: "linux", cpu: "x64", libc: "glibc", runtime: "node" }, artifactId: "a.tar.gz", sha256: "a".repeat(64) }, { target: { runtime: "node", libc: "glibc", cpu: "x64", os: "linux" }, artifactId: "b.tar.gz", sha256: "b".repeat(64) }] },
   ];
   bad.forEach((b, i) => assert.equal(now.isCatalogEntry({ ...e, ...b }), false, `bad ${i}`));
   assert.equal(now.isCatalogEntry({ ...e, enabled: false }), true, "enabled:false でも artifacts がある");
   assert.equal(now.isCatalogEntry({ ...e, enabled: false, artifacts: [] }), false, "enabled:false でも artifacts は必須");
   assert.equal(now.isCatalogEntry({ ...e, artifacts: [e.artifacts[0], { ...e.artifacts[0], target: { ...e.artifacts[0].target, libc: "musl" } }] }), true, "libc が違えば別の target");
-  assert.equal(now.isCatalogEntry({ ...e, artifacts: [{ target: { os: "linux", cpu: "x64" }, sha256: "a".repeat(64) }, { target: { os: "linux", cpu: "x64", runtime: "bun" }, sha256: "b".repeat(64) }] }), true, "libc / runtime 省略（不問）と指定は別の target");
+  assert.equal(now.isCatalogEntry({ ...e, artifacts: [{ target: { os: "linux", cpu: "x64" }, artifactId: "a.tar.gz", sha256: "a".repeat(64) }, { target: { os: "linux", cpu: "x64", runtime: "bun" }, artifactId: "b.tar.gz", sha256: "b".repeat(64) }] }), true, "libc / runtime 省略（不問）と指定は別の target");
+});
+
+test("entry: artifactId（版一覧の archive 文字列）: 欠け・空・長すぎ・? # userinfo を断り、相対と https 絶対を受ける", () => {
+  const e = fx("entry");
+  const withId = (artifactId) => ({ ...e, artifacts: [{ ...e.artifacts[0], artifactId }, e.artifacts[1]] });
+  const { artifactId: _omit, ...noId } = e.artifacts[0];
+  assert.equal(now.isCatalogEntry({ ...e, artifacts: [noId, e.artifacts[1]] }), false, "欠け");
+  for (const [id, m] of [[undefined, "undefined"], [1, "数値"], ["", "空"], ["a".repeat(2049 - ".tar.gz".length) + ".tar.gz", "2049 文字"], ["a b.tar.gz", "空白"], ["a\tb.tar.gz", "tab"], ["a\u0000b.tar.gz", "制御文字"], ["a\u0085b.tar.gz", "C1 制御文字"], ["a.tar.gz?x=1", "query"], ["a.tar.gz#f", "fragment"], ["https://u:p@example.com/a.tar.gz", "userinfo"], ["https://u@example.com/a.tar.gz", "user のみ"], ["//u:p@example.com/a.tar.gz", "scheme 相対 userinfo"], ["https://example.com/a.tar.gz?t=1", "絶対 query"], ["http://example.com/a.tar.gz", "http"], ["file:///a.tar.gz", "file"]]) assert.equal(now.isCatalogEntry(withId(id)), false, m);
+  for (const [id, m] of [["a.tar.gz", "相対"], ["./dist/a.tar.gz", "相対 ./"], ["/dl/a.tar.gz", "絶対 path"], ["https://example.com/dl/a.tar.gz", "https 絶対"], ["a".repeat(2048 - ".tar.gz".length) + ".tar.gz", "2048 文字"], ["@scope/a.tar.gz", "相対の @"]]) assert.equal(now.isCatalogEntry(withId(id)), true, m);
 });
 
 test("応答の判定: 登録 Center だけ・要求中の requestId だけ", () => {
@@ -123,7 +132,6 @@ test("entry: 未知の field を断る（entry 直下 / artifacts / target / exe
   no({ ...e, artifacts: [{ ...e.artifacts[0], url: "https://evil.example.com/a.tgz" }, e.artifacts[1]] }, "artifacts[].url");
   no({ ...e, artifacts: [{ ...e.artifacts[0], extra: 1 }, e.artifacts[1]] }, "artifacts[] の未知 key");
   no({ ...e, execution: { ...e.execution, extra: 1 } }, "execution");
-  no({ ...e, artifacts: [{ ...e.artifacts[0], artifactId: "x" }, e.artifacts[1]] }, "artifacts[].artifactId は無い");
   no({ ...e, artifacts: [{ ...e.artifacts[0], target: { ...e.artifacts[0].target, extra: 1 } }, e.artifacts[1]] }, "target の未知 key");
   assert.equal(now.isCatalogEntry(e), true, "既知の key だけなら通る");
 });
@@ -141,7 +149,7 @@ test("Center の 86fd669a が作る entry（plugin-catalog-distribution.test.ts 
   // CatalogPlugin（catalog-v1.ts）: artifacts は { target: { os, cpu, libc?, runtime? }, sha256 }、execution は settingsSchemaVersion を持ち、entry に schemaVersion も info も無い
   const centerEntry = {
     pluginId: "demo", enabled: true, source: { type: "https", url: "https://example.com/demo/versions.json" }, pluginVersion: "1.2.0", contractVersion: "1.0.0",
-    artifacts: [{ target: { os: "linux", cpu: "x64", libc: "glibc", runtime: "node" }, sha256: "0123456789abcdef".repeat(4) }],
+    artifacts: [{ target: { os: "linux", cpu: "x64", libc: "glibc", runtime: "node" }, artifactId: "demo-1.2.0.tar.gz", sha256: "0123456789abcdef".repeat(4) }],
     execution: { modes: ["interactive", "worker"], startupTimeoutMs: 30000, settingsSchemaVersion: 1, settings: { effort: "mid", verbose: false } },
   };
   assert.equal(now.isCatalogEntry(centerEntry), true);

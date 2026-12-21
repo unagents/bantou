@@ -482,6 +482,14 @@ export function parseCatalogState(text: string): CatalogState | undefined {
 // -- 2.6.0: catalog entry body, and the checks of who / which revision a catalog message may apply ----------------------------------------
 
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
+/** artifactId: the version list's archive string as written. 1..2048 chars, no whitespace / control chars, no query (`?`) or fragment (`#`); relative, or an absolute https URL without userinfo. */
+function isArtifactId(v: unknown): v is string {
+  if (typeof v !== "string" || v.length < 1 || v.length > 2048 || /[\s\u0000-\u001f\u007f-\u009f?#]/u.test(v)) return false;
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(v);
+  if (scheme && !(scheme[1].toLowerCase() === "https" && v.slice(scheme[0].length).startsWith("//"))) return false;
+  const authority = /^(?:[a-z][a-z0-9+.-]*:)?\/\/([^/]*)/i.exec(v);
+  return !(authority && authority[1].includes("@"));
+}
 /**
  * Keys that must not be anywhere in an entry (shell, env, command, executable path, auth, the local `ref`). Compared after normalizing the key:
  * lower case, without "_" "-" "." and whitespace, by exact match. Secret-like names are judged by isSecretKey (the same rule as Center's).
@@ -548,7 +556,7 @@ const EXECUTION_MODES = ["interactive", "worker"];
 
 /**
  * The body of a catalog entry: the same shape as Center's `CatalogPlugin` (agent-bridge contract/catalog-v1.ts): enabled, an HTTPS version-list source,
- * the exact adopted version, artifacts `{ target: { os, cpu, libc?, runtime? }, sha256 }` (each target once), SemVer contractVersion, typed execution
+ * the exact adopted version, artifacts `{ target: { os, cpu, libc?, runtime? }, artifactId, sha256 }` (each target once), SemVer contractVersion, typed execution
  * `{ modes, startupTimeoutMs, settingsSchemaVersion, settings }` (no env / shell / command / path / credential).
  * The Server prepares the same source / version / hash itself, so there is no info on the wire.
  * Forbidden keys (incl. the local `ref`) are refused at any depth. artifacts stay required even when enabled is false.
@@ -559,7 +567,7 @@ export function isCatalogEntry(v: unknown): v is CatalogEntry {
   if (!isCatalogSource(v.source)) return false;
   if (!isValidSemver(v.pluginVersion) || !isValidSemver(v.contractVersion)) return false;
   if (!Array.isArray(v.artifacts) || v.artifacts.length === 0 || v.artifacts.length > 64) return false;
-  const artifactsOk = v.artifacts.every((a) => isRecord(a) && onlyKeys(a, ["target", "sha256"]) && isCatalogTarget(a.target) && typeof a.sha256 === "string" && SHA256_PATTERN.test(a.sha256));
+  const artifactsOk = v.artifacts.every((a) => isRecord(a) && onlyKeys(a, ["target", "artifactId", "sha256"]) && isCatalogTarget(a.target) && isArtifactId(a.artifactId) && typeof a.sha256 === "string" && SHA256_PATTERN.test(a.sha256));
   if (!artifactsOk) return false;
   const targets = v.artifacts.map((a) => { const t = (a as { target: CatalogTarget }).target; return [t.os, t.cpu, t.libc ?? "", t.runtime ?? ""].join("\0"); });
   if (new Set(targets).size !== targets.length) return false;
