@@ -8,6 +8,9 @@
     "packages/agent-bridge": {
       "name": "@agent-hand/bantou-agent-bridge",
       "version": "0.0.0",
+      "dependencies": {
+        "@agent-hand/bantou-agent-plugin-contract": "workspace:*",
+      },
       "devDependencies": {
         "@types/node": "^22.0.0",
         "tsx": "^4.19.0",

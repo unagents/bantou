@@ -52,6 +52,9 @@
   "engines": {
     "node": ">=22"
   },
+  "dependencies": {
+    "@agent-hand/bantou-agent-plugin-contract": "workspace:*"
+  },
   "devDependencies": {
     "@types/node": "^22.0.0",
     "tsx": "^4.19.0",
