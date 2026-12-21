@@ -1,5 +1,7 @@
 // 偽の JAI の会話の子 process（session-child.ts の代わり。親子の 1 行 1 JSON を話す）。FAKE_MODE と発言の文で振る舞いを変える。
 // 親 → 子: {op:start|input|interrupt|setModel|permit|close}。子 → 親: {t:event|permission|cancel|result|error|end}。event は SDK の JaiEvent の形（道具の id は toolUseID）。
+import { spawn } from "node:child_process";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 const mode = process.env.FAKE_MODE ?? "normal";
 const write = (v) => process.stdout.write(JSON.stringify(v) + "\n");
@@ -20,6 +22,11 @@ const seen = new Set();
 /** この process が実行した道具の数（再開で過去の道具を再実行しない事の確かめ） */
 let toolRuns = 0;
 
+/** FAKE_RECORDS = 会話の記録の一覧の file。在れば本物と同じに振る舞う: 記録は run の始まりに出来、記録の無い会話は続けられない。会話の id は process ごとに別。 */
+const records = process.env.FAKE_RECORDS;
+let sid = "jc-1";
+const hasRecord = (id) => existsSync(records) && readFileSync(records, "utf8").split("\n").includes(id);
+
 const runEvent = (p) => { if (run) event({ ...p, runId: run.id, seq: run.seq++ }); };
 const endRun = (p) => { runEvent({ ...p, inputIds: run?.inputIds ?? [] }); run = null; };
 const say = (text) => runEvent({ type: "text.delta", turnId: `t-${turn}`, text });
@@ -32,10 +39,12 @@ function start(o) {
   if (mode === "auth") return fatal("protocol", "internal", "資格情報がない");
   if (mode === "silent-start") return;
   if (typeof o?.agent !== "string" || !o.agent || typeof o?.cwd !== "string" || typeof o?.builtinTools !== "boolean") return fatal("internal", "invalidConfig", "bad config");
+  if (records && o.resume && !hasRecord(o.resume)) return fatal("internal", "resumeFailed", "resumeFailed: no record");
   if (mode === "resume-fail" && o.resume) return fatal("protocol", "resumeFailed", "no such session");
   started = o;
   model = o.model;
-  event({ type: "query.ready", sessionId: o.resume ?? o.sessionId ?? "jc-1" });
+  sid = o.resume ?? o.sessionId ?? (records ? `jc-${process.pid}` : "jc-1");
+  event({ type: "query.ready", sessionId: sid });
 }
 
 function input(p) {
@@ -48,16 +57,31 @@ function input(p) {
     return say(`queued ${p.text}`);
   }
   if (p.text === "swallow") return;
+  if (p.text === "die-early") process.exit(8); // run の始まりの前に落ちる
   const n = ++turn;
   run = { id: `r-${n}`, seq: 0, inputIds: [p.id] };
+  if (records) appendFileSync(records, `${sid}\n`);
   runEvent({ type: "run.started", inputIds: [p.id] });
   runEvent({ type: "turn.started", turnId: `t-${n}` });
   const text = p.text;
   const toolUseID = `c-${n}`;
   if (text === "hold") return;
+  if (text === "command") {
+    // 道具の command（本物と同じく、別の process group で動く）。pid を文で知らせ、終わらない
+    runEvent({ type: "tool.started", toolUseID, toolName: "shell" });
+    const c = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], { detached: true, stdio: "ignore" });
+    c.unref();
+    return say(String(c.pid));
+  }
   if (text === "die") process.exit(7);
   if (text === "fatal") return fatal("exited", undefined, "host exited");
-  if (text === "ask" || text === "ask-nested") {
+  if (text === "askq" || text.startsWith("ask:question")) {
+    runEvent({ type: "approval.required", toolUseID, toolName: "AskUserQuestion" });
+    const id = `p-${++pid}`;
+    waiting.set(id, { toolUseID });
+    return write({ t: "permission", id, toolName: "AskUserQuestion", input: { questions: [{ question: "Which?" }] }, toolUseID, runId: run.id, preview: "Which?" });
+  }
+  if (text === "ask" || text === "ask-nested" || text.startsWith("ask:")) {
     runEvent({ type: "approval.required", toolUseID, toolName: "shell" });
     const args = text === "ask-nested" ? { command: "rm x", options: { a: 1, b: [true, null, { x: "y", z: 2 }] } } : { command: "rm x" };
     const id = `p-${++pid}`;
@@ -70,7 +94,7 @@ function input(p) {
   if (text === "limit") return endRun({ type: "run.limitReached", limit: "turns" });
   if (text === "params") {
     const c = started ?? {};
-    const body = JSON.stringify({ agent: c.agent ?? null, model: model ?? null, project: c.project ?? null, resume: c.resume ?? null, systemPrompt: c.systemPrompt ?? null, cwd: c.cwd ?? null, mcp: Object.keys(c.mcpServers ?? {}), mcpServers: c.mcpServers ?? {}, builtinTools: c.builtinTools ?? null, addon: process.env.JAI_ADDON_PATH ?? null, toolRuns });
+    const body = JSON.stringify({ agent: c.agent ?? null, model: model ?? null, project: c.project ?? null, resume: c.resume ?? null, systemPrompt: c.systemPrompt ?? null, instructions: c.instructions ?? null, cwd: c.cwd ?? null, mcp: Object.keys(c.mcpServers ?? {}), mcpServers: c.mcpServers ?? {}, builtinTools: c.builtinTools ?? null, addon: process.env.JAI_ADDON_PATH ?? null, toolRuns });
     say(body);
     return complete(body);
   }
@@ -98,17 +122,30 @@ function input(p) {
     say("merged");
     return complete("merged");
   }
+  if (text === "credit") return endRun({ type: "run.failed", errors: ["[エラー] 403 Forbidden: daily credit limit"] });
+  if (text === "forbidden") return endRun({ type: "run.failed", errors: ["[エラー] 403 Forbidden: usage limit"] });
+  if (text === "think-frag") { say("<th"); say("ink>reason</th"); say("ink>answer"); return complete("<think>reason</think>answer"); }
+  if (text.startsWith("usage:")) {
+    // 使用量の行は、run の終わりの後に来る
+    complete("used");
+    const v = text.slice(6);
+    return write({ t: "usage", report: v === "none" ? { measured: false, runModel: model ?? null, runAgeMs: 1 } : v === "bad" ? { measured: true, usedTokens: "x", runModel: null, runAgeMs: 1 } : { measured: true, usedTokens: Number(v), runModel: model ?? null, runAgeMs: 1 } });
+  }
+  if (text.startsWith("say:")) { say(text.slice(4)); return complete(text.slice(4)); }
   if (text === "nodelta") return complete("only final");
+  if (mode === "contract") { say(`echo:${text}`); return complete(`echo:${text}`); }
   say("echo ");
   say(text);
   return complete(`echo ${text}`);
 }
 
 function permit(p) {
+  const r = p.result ?? {};
+  // 待ちを消したあと（interrupt の cancel）に届く deny も記録する
+  if (process.env.FAKE_LOG) appendFileSync(process.env.FAKE_LOG, JSON.stringify({ askAnswer: r, id: p.id }) + "\n");
   const w = waiting.get(p.id);
   if (!w) return;
   waiting.delete(p.id);
-  const r = p.result ?? {};
   if (r.behavior === "allow") {
     // 調査した core と同じく、updatedInput が在れば同値でも実行せずエラーにする。
     if (mode === "core-approval" && r.updatedInput != null) {

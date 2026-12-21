@@ -6,8 +6,9 @@
 #   --no-swap  : 公開（release・cask）と後始末までで終わる。末尾の app の入れ替え（sudo -n と koube を使う）をしない
 #   version   : 例 0.1.30（先頭の v は付けない）。develop の今の版と違うこと
 #   --dry-run : 検査・版上げ・署名ビルド・push 可否の確認まで。push・release・cask・入れ替えはしない
-# 流れ: develop を新規 clone → e2e・cargo test → 版上げ commit → 署名ビルド → latest.json
-#       → server が npm に無い版なら server の test と npm publish
+# 流れ: develop を新規 clone → e2e・cargo test（server が npm に無い版なら server の test、build と check:no-jai-sdk）→ 版上げ commit
+#       → 署名ビルド → 成果物に JAI の SDK が無い事の検査 → latest.json
+#       → server が npm に無い版なら npm pack・その tgz の check:no-jai-sdk の検査・同じ tgz を npm publish
 #       → develop を push・main を早送り → gh release → cask → cask の commit を push → 後始末 → npm に tarball が出るのを待つ → mac200 の入れ替え
 # 前提（mac200 claude-cli）: gh が GitHub に認証済み、~/.tauri/bantou-updater.key、bun・cargo・jq・/opt/homebrew/bin/brew。
 #   server の publish が要る時は npm にもログイン済み（desktop は packages/server/package.json の版を対の版として埋め込むため、先に公開する）。
@@ -63,14 +64,6 @@ on_exit() {
 
 [[ -f "$KEY" ]] || { echo "error: signing key not found: $KEY" >&2; exit 1; }
 gh auth status >/dev/null 2>&1 || { echo "error: gh is not logged in to github.com" >&2; exit 1; }
-# JAI の SDK（非公開）は公開の依存に無い。clone の中で packages/agent-bridge/scripts/jai/sdk.mjs が、固定した版を gh の認証で取って置く（手元の tgz は env JAI_SDK_TGZ）。
-# 置けない・入っていない時は、ここか build で止める（JAI の抜けた app を出さない。docs/ops/release.md の 1.4 節）
-if [[ -n "${JAI_SDK_TGZ:-}" ]]; then
-  [[ "$JAI_SDK_TGZ" == /* ]] || JAI_SDK_TGZ="$PWD/$JAI_SDK_TGZ"
-  export JAI_SDK_TGZ
-fi
-node "$(dirname "${BASH_SOURCE[0]}")/../../../packages/agent-bridge/scripts/jai/sdk.mjs" --check || { echo "error: the JAI SDK is not available. See docs/ops/release.md section 1.4" >&2; exit 1; }
-export BANTOU_REQUIRE_JAI_SDK=1
 [[ -e "$WORK" || -e "$OUT" ]] && { echo "error: $WORK or $OUT already exists (left by an earlier run?)" >&2; exit 1; }
 if gh release view "v$VERSION" -R unagents/bantou >/dev/null 2>&1; then
   echo "error: release v$VERSION already exists" >&2
@@ -86,12 +79,9 @@ commit() {
   fi
 }
 
-# 出来た app に、固定した版の JAI の SDK の addon が入っているか
-check_jai_sdk() {
-  local dir="$1/Contents/Resources/jai-sdk" want
-  want="$(jq -r .version packages/agent-bridge/scripts/jai/sdk.lock.json)"
-  [[ -s "$dir/jai-addon.darwin-arm64.node" && "$(cat "$dir/jai-addon.version" 2>/dev/null)" == "$want" ]] || { echo "error: $1 does not hold the JAI SDK $want" >&2; exit 1; }
-  echo "jai sdk: $(basename "$1") holds $want"
+# 出来た成果物に JAI の SDK の物が入っていない事（公開の成果物に SDK を入れない。docs/ops/release.md の 1.4 節）。入っていれば止める
+check_no_jai_sdk() {
+  node packages/agent-bridge/scripts/jai/check-no-jai-sdk.mjs "$@" || { echo "error: a release artifact holds the JAI SDK (see above); do not publish" >&2; exit 1; }
 }
 
 trap on_exit EXIT
@@ -120,7 +110,6 @@ bun install
 (cd packages/protocol && npm run build)
 bun install
 git checkout -- bun.lock # bun install が書き換えることがある
-node packages/agent-bridge/scripts/jai/sdk.mjs
 if [[ "$SKIP_E2E" == 1 ]]; then
   echo "skip e2e (--skip-e2e)"
   (cd packages/desktop && bun run build:sidecar)
@@ -130,6 +119,16 @@ fi
 (cd packages/desktop/src-tauri && cargo test)
 if [[ "$PUBLISH_SERVER" == 1 ]]; then
   (cd packages/server && npm test)
+fi
+
+# server を公開する時は、署名 build より前に server の package の中身（prepack と同じ nuxt build の後の bin・.output・protocol）に
+# JAI の SDK の物が入っていない事を見て、入っていれば早く止める（docs/ops/release.md の 1.4 節・5 節）。dry-run でも同じ。
+# publish する tgz そのものは、publish の前にもう一度 npm pack して調べる（下）
+if [[ "$PUBLISH_SERVER" == 1 ]]; then
+  step "check the server package for the JAI SDK"
+  (cd packages/server && npm run build && npm run check:no-jai-sdk) || { echo "error: the server package holds the JAI SDK or could not be checked (see above); do not publish" >&2; exit 1; }
+  # server の test（上）・e2e・この build は版上げの commit（-a）より前なので、packages/server の追跡している file を変えていない事を見る（変えていれば版上げに混ざる）
+  [[ -z "$(git status --porcelain --untracked-files=no -- packages/server)" ]] || { echo "error: tracked files under packages/server changed before the version bump (e.g. by the server test, e2e or build); they would go into the bump commit:" >&2; git status --short --untracked-files=no -- packages/server >&2; exit 1; }
 fi
 
 step "bump $OLD -> $VERSION"
@@ -185,8 +184,7 @@ BUNDLE="packages/desktop/src-tauri/target/release/bundle"
 DMG="$BUNDLE/dmg/bantou_${VERSION}_aarch64.dmg"
 # bantou-center.app を build して dmg に足す（updater の tar.gz には入らない）
 packages/desktop/scripts/bundle-center-app.sh "$DMG"
-check_jai_sdk "$BUNDLE/macos/bantou.app"
-check_jai_sdk packages/center-app/src-tauri/target/release/bundle/macos/bantou-center.app
+check_no_jai_sdk "$BUNDLE/macos/bantou.app" packages/center-app/src-tauri/target/release/bundle/macos/bantou-center.app "$BUNDLE"/macos/*.tar.gz
 APP_DR="$(codesign -d -r- "$BUNDLE/macos/bantou.app" 2>&1 | grep '^designated' || true)"
 echo "designated requirement: $APP_DR"
 # identity を指定した（"-" = ad-hoc 以外）のに DR が読めない、または cdhash（ad-hoc）のままなら、許可が更新で外れる署名になっている。
@@ -209,6 +207,25 @@ git checkout -- bun.lock
 # 追跡外（bun build の .bun-build など）は commit に入らないので見ない
 [[ -z "$(git status --porcelain --untracked-files=no)" ]] || { echo "error: the build left changes in the clone:" >&2; git status --short --untracked-files=no >&2; exit 1; }
 
+# server を公開する時は、publish する tarball そのものを npm pack で作り（prepack の nuxt build が走る）、その tgz に JAI の SDK の物が
+# 入っていない事を check-no-jai-sdk.mjs（check:no-jai-sdk と同じ検査。tgz は開いて見る）で見てから、同じ tgz を npm publish する
+# （検査した物と出す物を同じにする。docs/ops/release.md の 1.4 節・5 節）。入っていれば止める。dry-run も同じ形（npm publish --dry-run <tgz>）
+SERVER_TGZ=""
+if [[ "$PUBLISH_SERVER" == 1 ]]; then
+  step "pack the server and check the tarball for the JAI SDK"
+  PACK_DIR="$OUT/npm"
+  mkdir "$PACK_DIR"
+  (cd packages/server && npm pack --pack-destination "$PACK_DIR") || { echo "error: npm pack of the server failed (see above); do not publish" >&2; exit 1; }
+  shopt -s nullglob
+  TGZS=("$PACK_DIR"/*.tgz)
+  shopt -u nullglob
+  [[ "${#TGZS[@]}" == 1 ]] || { echo "error: expected one tarball in $PACK_DIR, found ${#TGZS[@]}" >&2; ls -l "$PACK_DIR" >&2; exit 1; }
+  SERVER_TGZ="${TGZS[0]}"
+  PACKED="$(tar -xOzf "$SERVER_TGZ" package/package.json | jq -r '.name + "@" + .version' || true)"
+  [[ "$PACKED" == "bantou@$SERVER_VERSION" ]] || { echo "error: the tarball is $PACKED, expected bantou@$SERVER_VERSION" >&2; exit 1; }
+  check_no_jai_sdk "$SERVER_TGZ"
+fi
+
 if [[ "$DRY_RUN" == 1 ]]; then
   step "dry-run: check push and tap access"
   git push --dry-run origin develop
@@ -216,7 +233,7 @@ if [[ "$DRY_RUN" == 1 ]]; then
   packages/desktop/scripts/publish-cask.sh --dry-run "$VERSION" "$DMG_SHA"
   git checkout -- packages/desktop/Casks/bantou.rb
   if [[ "$PUBLISH_SERVER" == 1 ]]; then
-    (cd packages/server && npm publish --dry-run)
+    (cd packages/server && npm publish --dry-run "$SERVER_TGZ")
   fi
   ls -l "$OUT"
   cd /tmp
@@ -228,7 +245,8 @@ fi
 PUSHED=1
 if [[ "$PUBLISH_SERVER" == 1 ]]; then
   step "npm publish server $SERVER_VERSION"
-  (cd packages/server && npm publish)
+  # 上で検査した tgz をそのまま出す（tarball を渡すと npm は build し直さない）
+  (cd packages/server && npm publish "$SERVER_TGZ")
 fi
 
 step "push develop and fast-forward main"

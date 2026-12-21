@@ -31,7 +31,11 @@ worker は同じ `start` の `mode: "worker"`。input は start で渡し、1 ru
 
 ### モデルの扱い
 
+- JAI の `models.json` は、build 時でなく **SDK を置く時**（`packages/agent-bridge/scripts/jai/sdk.mjs`）に、置き場の `<版>/` へ作る。build 時に作ると、SDK のモデルの値が公開の成果物に入る為（Issue #4 の「build 時に生成」をこの決定で替える）。
+
 runtime は `modelValue` を catalog と突き合わせない。catalog での検証は「新しく選ぶ時」（#4 の関数。id で選び value へ変換）の仕事で、runtime は解決済みの value をそのまま provider に渡す。古い記録の catalog 外のモデルは保全し、実行できるかは provider が判定する（Codex は実行時に増えるモデルが在る）。`modelValue: string | null`（null = 古い記録でモデルの指定が無い。provider の既定に任せる）。
+
+例外: JAI の plugin は、起動の前に自分の入口で `modelValue` を manifest の catalog と突き合わせる（#7 / #40 の起動入力の再検証。`packages/agent-bridge/src/plugins/jai/launch-input.ts`）。catalog の value か id に無い値、またはこの host に catalog が無い時の値の指定は、実行子を起こす前に同期の `invalid_request` で断る。null（指定なし）は通す。したがって JAI では、古い記録の catalog 外のモデルは記録には残るが、その値のままでは起動できない。共通の契約の suite（`packages/agent-bridge/src/runtime/testing/contract.ts`）は、この plugin を `validatesModel: true` で呼び、素通しの代わりに「catalog に無い値は起動前に `invalid_request`、null は通る」を見る。claude・codex は `validatesModel` を付けず（既定 false）、上の素通しのまま。
 
 ### request
 
@@ -175,7 +179,7 @@ RunErrorCode = auth_missing | permission_denied | unsupported_platform | executa
 
 - `AgentManifest.catalog: ModelCatalog | null`。null = 使えない（JAI の SDK 無し）。選ぶと `catalog_unavailable`。
 - 固定の catalog: `agent-bridge/src/plugins/{claude,codex}/models.json`（`<id>/catalog.ts` が `validateCatalog` を通して export）。Claude = sonnet/opus/haiku（推奨 sonnet）、Codex = gpt-5.4。JSON は `import … with { type: "json" }` で読む（Node 22・bun・tsc は確認済み）。
-- JAI: 値は非公開の SDK から作る。`scripts/jai/models.ts <sdk dir>` が `model-catalog.json` を検証して `src/plugins/jai/models.json`（.gitignore 済み）を作る。SDK・file が無ければ何も作らず成功。壊れていれば失敗。JAI は静的 import しない（file が無い build を通す為）。`jaiCatalogFrom(raw)` が raw=無し → null。結び付けは #7。
+- JAI: 値は非公開の SDK から作る。SDK を置く時に `packages/agent-bridge/scripts/jai/sdk.mjs` が置き場の `models.json` を作る（検証はそこの 1 つ。`validateCatalog` と同じ判定になる事は `packages/center/test/jai-sdk-script.test.ts` が同じ入力の表で照らす）。plugin は `jaiCatalogNow(sdk)`（= `readJaiModels` → `jaiCatalogFrom`）で呼ぶ度に読み、無い・壊れていれば `catalog: null`（選べない。probe の可否には関わらない）。
 - 選択: `resolveSelection(manifest|{id,catalog}, pluginId, modelId)` → value。`ModelSelectionError.code` = `unknown_model` / `wrong_plugin` / `catalog_unavailable` / `model_required`。value を id として受けない。`resolveNewSelection` は `{kind:"legacy"}` も実行時に断る。入口は `./catalog`（browser-safe）。
 - 古い記録: `LegacyModel = {kind:"legacy", value}`（読取専用）。`classifyStoredModel(catalog, stored)` は **value とだけ**照合（記録の文字列は実行時に渡した値）→ `selected(id,value)` / `legacy(value)` / `unresolved`。新しい記録の id は `resolveStoredId(catalog, id)`（無くなった id は `unknown_model`、別のモデルに替えない）。catalog の id・value は `MODEL_PATTERN`・200 字、label は 100 字・制御文字なし・前後の空白なし、value の重複も不可。legacy は新しい定義・編集で選べない（`resolveSelection` は id しか受けず、型は string）。
 - Codex の追加: `./model-list`。`extendCatalogFromModelList(fixed, call, opts)`。`hidden` を除き、壊れた行・重複は logger.warn で捨てる。固定と id/value が同じ物は固定優先、追加分は id 昇順で後ろ。失敗・時間切れ・-32601・同じ cursor・頁数の上限（既定 20）では固定だけを `extraError` 付きで返す。実際の接続は #6。
@@ -242,12 +246,23 @@ RunErrorCode = auth_missing | permission_denied | unsupported_platform | executa
 - 最初の発言の `send` 自体が返事を返さない時は、`firstStartedCapMs` の上限で「渡せなかった」と同じ結末になる（契約では plugin の責任。保険）。
 - 対話の起こし直しで子の pid が変わると、包みは `onExit`（前の子）→ `onSpawn`（新しい子）の順で届け、Center は新しい pid で guard に attach し直す（孤児の掃除・二重起動の判定が依る）。
 
+## JAI の plugin の決まり（Issue #7）
+
+- 起動の失敗の code は文から決めない。実行子が原因（`src/plugins/jai/start-failure.ts` の `JaiStartCause`）を決めて親へ渡し、親が契約の code と、設定の値・path を写さない決まった文にする。probe の code も、SDK を探した結果の種類（`JaiUnavailable.code`）から決める。
+- 認証: 環境変数の鍵の組か、個人の認証の保存場所の組が要る。Studio の project の構成だけでは使えない（SDK は project の鍵で話す時も個人の認証を要る）。環境変数の鍵の組が在る時は、保存済みの project を補わない。
+- 追加の指示は SDK の `instructions` で渡す（system prompt の後ろに付き、サブエージェントにも届く）。
+- run の途中の発言は、道具の区切りで今の run に合流する（`steer: true`、`queued: true`。発言 2 つに `turn_end` は 1 回）。区切りが来ないまま run が終われば、続けて次の run になる。`started` は発言の id で照らし、合流した時か、その run が始まった時に決着する。
+- 実行子が落ちた時: 話した会話は続きから 1 回だけ起こし直す。1 回も run の始まっていない会話は記録が無いので、新しい会話で起こし直す（`provider_session` で id の替わりを知らせる）。
+- 道具の command は SDK が別の process group で起こす。道具が動いている間だけ子孫の pid・group・始まりの時刻を控え（argv・env は読まない）、実行子が落ちた時・signal で終わった時に止める（`descendants.ts`）。
+
 ## JAI のコンテキスト使用量（Issue #23。#7 の実行子と #8 の supervisor が守る事）
 
 型の正本は `./plugins/jai-usage`（`src/plugins/jai/context-usage.ts`）。center は type だけを import する（写しを書かない）。JAI の使用量は会話の stream・履歴・保存に流さない（使用量の経路 = `AgentEvent` の usage だけ）。
 
 - 実行子（#7）: session ごとに `createJaiUsageProbe` を 1 つ作り、run の終わりに `onRunEnd(runId, query, { model, startedAtMs })` を 1 回だけ呼ぶ（待たない・投げない）。`model` と `startedAtMs` は必須。`startedAtMs` はその run を始めた時の `now()`（同じ process の時計）。不正なら部品が「測れない」にする。
 - 渡す `model` の意味: その run を始めた時に、その session に設定されていたモデルの値。既定のままなら `null`。実行子が解決した実モデル名ではない（center の session の設定と比べる為）。
+- 出口: 実行子は検証済みの知らせ（`JaiUsageReport`）を会話の event と別の行で親へ渡す。plugin の対話は `providerOptions.jai.onUsage`、#8 までの Center の対話の道は `ConversationCreateInput.onJaiUsage` で受け、どちらも `bridge.jaiUsage(report)` へ渡す。取得は実行子の 1 か所だけ。
+- `runAgeMs` は、知らせを作る時の経過（取得を待った分を含む）。run の情報が不正な時の「測れない」には、その欄を載せない。
 - 再開・停止では `advance()` を呼ぶ。モデルが前の run と違えば `onRunEnd` が自分で世代を進める。
 - supervisor（#8）/ Center: モデル変更・起こし直し（起動・再開・リセッション・眠りからの起床）・agent の切り替え（眠っている session の種類替えを含む）で `onUsageEpoch` を呼び、使用量の世代を進める。値（`measured: true`）は `runModel`（string か null）と `runAgeMs`（有限で 0 以上）が揃い、世代が合う時だけ受ける。「測れない」は、旧い run の物と分かれば捨て、情報が欠けていれば前の値を消す。
 

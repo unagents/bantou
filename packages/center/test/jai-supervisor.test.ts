@@ -16,7 +16,7 @@ import { createJaiConversationSupervisor, jaiStdioMcp, type JaiConversationSuper
 import { JAI_DEFAULT_AGENT_ID } from "../src/agents/jai/options.js";
 
 const ROOT = mkdtempSync(join(fileURLToPath(new URL("./", import.meta.url)), ".tmp-jai-supervisor-"));
-const FAKE = fileURLToPath(new URL("./fixtures/fake-jai-session.mjs", import.meta.url));
+const FAKE = fileURLToPath(new URL("../../agent-bridge/test/plugins/jai/fixtures/fake-jai-session.mjs", import.meta.url));
 const sups: { stop(): Promise<void> }[] = [];
 after(async () => {
   for (const s of sups) await s.stop();
@@ -96,7 +96,7 @@ test("start の項目が橋に渡る（MCP は stdio だけ）。setModel は待
   // addon（JAI_ADDON_PATH）は test の環境で変わるので比べない
   const firstParams = { ...t.params()[0]! };
   delete firstParams.addon;
-  assert.deepEqual(firstParams, { agent: "ag-1", model: "jai-a", project: "p1", resume: null, systemPrompt: "inst", cwd: process.cwd(), mcp: ["local"], mcpServers: { local: { command: "node", args: ["x"] } }, builtinTools: true, toolRuns: 0 });
+  assert.deepEqual(firstParams, { agent: "ag-1", model: "jai-a", project: "p1", resume: null, systemPrompt: "inst", instructions: null, cwd: process.cwd(), mcp: ["local"], mcpServers: { local: { command: "node", args: ["x"] } }, builtinTools: true, toolRuns: 0 });
   await until(() => t.s.state === "ready");
   assert.deepEqual(await t.s.setModel("jai-b"), { ok: true, response: { model: "jai-b" } });
   const mode = await t.s.setPermissionMode("default");
@@ -306,7 +306,7 @@ test("橋が落ちたら同じ会話で 1 回だけ起こし直す（過去の�
 
 test("起動の失敗: start のエラー・start の答えが来ない・続けられない会話", async () => {
   const auth = setup({ firstMessage: { text: "hello" } }, "auth");
-  assert.deepEqual(await auth.s.start(), { ok: false, reason: "initialize", message: "start: internal 資格情報がない" });
+  assert.deepEqual(await auth.s.start(), { ok: false, reason: "initialize", message: "start: internal JAI の認証の資格情報が足りません。jai-tui で認証し直すか、JAI_API_KEY と JAI_USER_ID を確かめてください" });
   assert.equal(auth.s.state, "failed");
   assert.ok(auth.notices().includes("initialize_failed"));
   assert.deepEqual(auth.firsts, [false]);
@@ -316,7 +316,7 @@ test("起動の失敗: start のエラー・start の答えが来ない・続け
   assert.deepEqual(await silent.s.start(), { ok: false, reason: "initialize", message: "start: timeout" });
   assert.equal(silent.s.state, "failed");
   const gone = setup({ resumeSessionId: "jc-9" }, "resume-fail");
-  assert.deepEqual(await gone.s.start(), { ok: false, reason: "initialize", message: "start: resumeFailed no such session" });
+  assert.deepEqual(await gone.s.start(), { ok: false, reason: "initialize", message: "start: resumeFailed 前の会話を JAI の SDK から再開できません。新しい会話で始めてください" });
 });
 
 test("run の失敗・上限は notice と turn_end error。子は生きたまま ready に戻る", async () => {
@@ -363,4 +363,18 @@ test("発言を受けた合図（run.started）が来なければ時間切れで
   await until(() => t.s.state === "ready");
   assert.deepEqual(t.firsts, [false]);
   assert.ok(t.notices().includes("turn_start_timeout"));
+});
+
+test("使用量の知らせは onUsage だけに渡し、会話の hub には入れない。形の違う知らせは渡さない", async () => {
+  const got: unknown[] = [];
+  const t = setup({ onUsage: (r) => got.push(r) });
+  assert.deepEqual(await t.s.start(), { ok: true });
+  for (const text of ["usage:bad", "usage:12440", "usage:none"]) {
+    await until(() => t.s.state === "ready");
+    assert.equal(await t.s.send(text), true);
+    await until(() => t.s.state === "ready");
+  }
+  await until(() => got.length === 2);
+  assert.deepEqual(got, [{ measured: true, usedTokens: 12440, runModel: null, runAgeMs: 1 }, { measured: false, runModel: null, runAgeMs: 1 }]);
+  assert.ok(!t.events().some((e) => e.kind === "context"));
 });

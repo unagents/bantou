@@ -1,3 +1,4 @@
+import type { JaiUsageReport } from "@agent-hand/bantou-agent-bridge/plugins/jai-usage";
 import type { ClaudeAdapterDeps } from "./claude/adapter.js";
 import type { Logger } from "../log.js";
 import type { AgentWording } from "./wording.js";
@@ -51,6 +52,8 @@ export interface ConversationCreateInput {
   onStateChange: (state: SupervisorState, prev: SupervisorState, cause?: "output") => void;
   onRestart: (info: { attempt: number; sessionId: string | null }) => void;
   onSessionId: (id: string, prev: string | null) => void;
+  /** JAI だけ: 使用量の知らせ（agent-bridge の実行子が取る。使用量の経路だけへ渡し、会話の hub には入れない）。 */
+  onJaiUsage?: (r: JaiUsageReport) => void;
   log: (msg: string) => void;
   overrides?: ConversationOverrides;
 }

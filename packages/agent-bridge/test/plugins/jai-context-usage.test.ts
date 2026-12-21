@@ -149,6 +149,60 @@ describe("JAI usage probe", () => {
   });
 });
 
+describe("遅れて届く前の run の答え（同じモデル・世代のまま）", () => {
+  const probeAt = (timeoutMs = 500) => {
+    const out: JaiUsageReport[] = [];
+    const probe = createJaiUsageProbe({ emit: (e) => out.push(e), timeoutMs, now: () => 1000 });
+    return { out, probe };
+  };
+  const later = () => { let release!: (v: unknown) => void; const q = { getUsage: () => new Promise((r) => (release = r)) }; return { q, release: (v: unknown) => release(v) }; };
+
+  it("後の run が先に答えた後に届いた前の run の値は捨てる（後の run の値を上書きしない）", async () => {
+    const { out, probe } = probeAt();
+    const r1 = later();
+    probe.onRunEnd("r1", r1.q, { model: "m1", startedAtMs: 900 });
+    probe.onRunEnd("r2", { getUsage: async () => single(20) }, { model: "m1", startedAtMs: 1000 });
+    await tick();
+    assert.deepEqual(out, [{ measured: true, usedTokens: 20, runModel: "m1", runAgeMs: 0 }]);
+    r1.release(single(77)); // 前の run の遅い答え
+    await tick();
+    assert.deepEqual(out, [{ measured: true, usedTokens: 20, runModel: "m1", runAgeMs: 0 }]);
+  });
+  it("後の run が終わった後なら、前の run の答えが後の run の答えより先に届いても捨てる", async () => {
+    const { out, probe } = probeAt();
+    const r1 = later(), r2 = later();
+    probe.onRunEnd("r1", r1.q, { model: null, startedAtMs: 900 });
+    probe.onRunEnd("r2", r2.q, { model: null, startedAtMs: 950 });
+    r1.release(single(10));
+    await tick();
+    assert.deepEqual(out, []);
+    r2.release(single(30));
+    await tick();
+    assert.deepEqual(out, [{ measured: true, usedTokens: 30, runModel: null, runAgeMs: 50 }]);
+  });
+  it("後の run が測れない（時間切れ）でも、前の run の遅い値・前の run の時間切れで戻さない", async () => {
+    const { out, probe } = probeAt(20);
+    const r1 = later();
+    probe.onRunEnd("r1", r1.q, { model: "m1", startedAtMs: 900 });
+    probe.onRunEnd("r2", { getUsage: () => new Promise(() => {}) }, { model: "m1", startedAtMs: 1000 });
+    await new Promise((r) => setTimeout(r, 60)); // 両方の時間切れ
+    assert.deepEqual(out, [{ measured: false, runModel: "m1", runAgeMs: 0 }]);
+    r1.release(single(77));
+    await tick();
+    assert.deepEqual(out, [{ measured: false, runModel: "m1", runAgeMs: 0 }]);
+  });
+  it("後の run が始まる前（前の run の答えが先）なら、前の run の値も後の run の値も順に出る", async () => {
+    const { out, probe } = probeAt();
+    const r1 = later();
+    probe.onRunEnd("r1", r1.q, { model: "m1", startedAtMs: 900 });
+    r1.release(single(10));
+    await tick();
+    probe.onRunEnd("r2", { getUsage: async () => single(20) }, { model: "m1", startedAtMs: 1000 });
+    await tick();
+    assert.deepEqual(out.map((r) => (r as { usedTokens: number }).usedTokens), [10, 20]);
+  });
+});
+
 describe("run の情報は必須（欠け・不正は「測れない」）と runModel の意味", () => {
   it("既定のままの session（model: null）の run は runModel: null で値が出る（実行子の実モデル名ではない）", async () => {
     const { out, probe } = rig();
@@ -164,7 +218,31 @@ describe("run の情報は必須（欠け・不正は「測れない」）と ru
       await tick();
       assert.equal(out.length, 1, JSON.stringify(run));
       assert.equal(out[0]?.measured, false, JSON.stringify(run));
-      assert.ok(Number.isFinite(out[0]?.runAgeMs) && (out[0]?.runAgeMs as number) >= 0);
+      // 不正な欄は載せない（置き物の値は、host が「別の run の物」と見て捨て、前の値が残る）。正しい欄は載せる
+      const okModel = typeof run?.model === "string", okStart = run?.startedAtMs === 1000;
+      assert.deepEqual(out[0], { measured: false, ...(okModel ? { runModel: run?.model } : {}), ...(okStart ? { runAgeMs: 0 } : {}) }, JSON.stringify(run));
     }
+  });
+  it("不正な run の情報では、覚えているモデルも世代も動かない（前の正しい run の答えを捨てない）", async () => {
+    const out: JaiUsageReport[] = [];
+    const probe = createJaiUsageProbe({ emit: (e) => out.push(e), timeoutMs: 500, now: () => 1000 });
+    let release!: (v: unknown) => void;
+    probe.onRunEnd("r1", { getUsage: () => new Promise((r) => (release = r)) }, { model: "m1", startedAtMs: 900 });
+    probe.onRunEnd("r2", { getUsage: async () => single(9) }, { model: "m2", startedAtMs: NaN });
+    probe.onRunEnd("r3", { getUsage: async () => single(9) }, undefined as never);
+    release(single(10));
+    await tick();
+    assert.deepEqual(out.filter((r) => r.measured), [{ measured: true, usedTokens: 10, runModel: "m1", runAgeMs: 100 }]);
+  });
+  it("経過は、取得を待った分を含む（モデルを A→B→A と戻す間に来た旧い A の答えを、host が見分けられる）", async () => {
+    let t = 1000;
+    const out: JaiUsageReport[] = [];
+    const probe = createJaiUsageProbe({ emit: (e) => out.push(e), timeoutMs: 500, now: () => t });
+    let release!: (v: unknown) => void;
+    probe.onRunEnd("r1", { getUsage: () => new Promise((r) => (release = r)) }, { model: "A", startedAtMs: 900 });
+    t = 3000;
+    release(single(10));
+    await tick();
+    assert.deepEqual(out, [{ measured: true, usedTokens: 10, runModel: "A", runAgeMs: 2100 }]);
   });
 });

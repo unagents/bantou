@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
-import { startJaiSdkChild, type JaiSdkDriverOptions } from "../src/agents/jai/sdk-driver.js";
+import { startJaiSdkChild, type JaiSdkDriverOptions } from "../../../src/plugins/jai/sdk-driver.ts";
 
 const fixture = fileURLToPath(new URL("./fixtures/fake-jai-session.mjs", import.meta.url));
 const options = { agent: "test-agent", cwd: process.cwd(), builtinTools: true };
@@ -142,4 +142,30 @@ test("SDK driver: close と SIGTERM を無視する子は SIGKILL で止める",
   const result = await d.stop();
   assert.equal(result.signal, "SIGKILL");
   assert.deepEqual(await d.stop(), result);
+});
+
+const aliveGroup = (pid: number): boolean => { try { process.kill(-pid, 0); return true; } catch { return false; } };
+async function runCommand(t: { after(f: () => void): void }) {
+  let text = "";
+  const d = create({ onEvent: (e) => { if (e.type === "text.delta") text += e.text; } });
+  t.after(() => d.stop());
+  await d.start(options);
+  d.input("i", "command");
+  await until(() => text !== "");
+  const tool = Number(text);
+  t.after(() => { try { process.kill(-tool, "SIGKILL"); } catch { /* 済み */ } });
+  await until(() => d.descendants().includes(tool)); // 控えが済むまで
+  return { d, tool };
+}
+test("SDK driver: 実行子が kill されたら、別の process group で動いていた道具の command も止める", async (t) => {
+  const { d, tool } = await runCommand(t);
+  process.kill(d.pid!, "SIGKILL");
+  await until(() => d.exited !== null);
+  await until(() => !aliveGroup(tool));
+});
+test("SDK driver: close で自分から終わった時は、道具が残した process に手を出さない（片付けは SDK の側）", async (t) => {
+  const { d, tool } = await runCommand(t);
+  assert.deepEqual(await d.stop(), { code: 0, signal: null });
+  await delay(100); // 止めに行く誤りが在れば、ここまでに消える
+  assert.equal(aliveGroup(tool), true);
 });

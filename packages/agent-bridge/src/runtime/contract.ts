@@ -1,3 +1,4 @@
+import type { JaiUsageReport } from "../plugins/jai/context-usage.ts";
 import type { AttachmentRef, RuntimeEvent } from "./events.ts";
 import type { RunErrorCode } from "./errors.ts";
 import type { AgentManifest, ModelCatalog } from "./manifest.ts";
@@ -93,7 +94,12 @@ export type ProviderOptions = {
     /** thread/resume の答えを受けた時（前の会話の取り込み用。取り込み先 hub は Center が持つ） */
     onResumed?(thread: unknown, threadId: string): void | Promise<void>;
   };
-  jai?: { project?: string; agent?: string };
+  jai?: {
+    project?: string;
+    agent?: string;
+    /** 直近の実測の入力の知らせ（Issue #23。対話だけ）。event の列（会話の stream・履歴）には流さず、host の使用量の経路だけへ渡す */
+    onUsage?(report: JaiUsageReport): void;
+  };
 };
 
 /** process の知らせ。onSpawn は plugin が子を起こすたびに呼ぶ（対話の起こし直しでは複数回。worker は 1 回。同じ pid の二重は 1 回にまとめる）。onExit はその子が終わるたびに 1 回で次の onSpawn より前、最後の子の分は終端の event より前に同期で（包みが守る）。onSpawn の無い run では呼ばれない。終端の後の onSpawn・onExit は host へ届けない（logger に残す）。 */

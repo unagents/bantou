@@ -281,3 +281,7 @@ center の discovery（`server_peers` / `remote_list`）に現れることを確
 - 204 は systemd 無し・手動 `npx`・claudeAgent が vagrant の HOME を共有。launcher は凍結（更新されない）、supervisor と常駐本体は自己更新。
 - messenger は先頭から `/health` に応答する broker を使う（`~/.agent-messenger/config.json`）。202（mini10）・210（air-7）は mesh 有効。token の有無は未確認。
 - config の全キーと既定値は `packages/server/README.md`。
+
+## JAI の SDK（server を上げた後）
+
+- server の npm package に JAI の SDK は入らない。**server を上げた後に、JAI を使う host で SDK を置く**（`node packages/agent-bridge/scripts/jai/sdk.mjs`。`jai-setup.md` の 3 節）。置くまで JAI だけが理由つきで使えない（ほかは普通に動く）。起こし直しは要らない。

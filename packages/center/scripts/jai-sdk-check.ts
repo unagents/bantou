@@ -9,6 +9,6 @@ process.exit(
     sdkDir: () => jaiSdkDir(),
     loadSdk: () => loadJaiSdk(),
     findAddon: () => findJaiAddon(undefined),
-    ownTypesFile: join(fileURLToPath(import.meta.url), "..", "..", "src", "agents", "jai", "sdk-types.ts"),
+    ownTypesFile: join(fileURLToPath(import.meta.url), "..", "..", "..", "agent-bridge", "src", "plugins", "jai", "sdk-types.ts"),
   }),
 );

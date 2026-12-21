@@ -1,6 +1,6 @@
 /**
  * 置いてある JAI の SDK（scripts/jai/sdk.mjs）が、この center で使えるかを見る。SDK の版を上げる時と、SDK を置いた後に流す。モデルへは問い合わせない。
- * 見る物: (1) 型 = SDK の宣言と、center の自前の型（src/agents/jai/sdk-types.ts）のずれ、(2) SDK の import と addon の読み込み（この node で）、(3) model-catalog.json の形。
+ * 見る物: (1) 型 = SDK の宣言と、bridge の自前の型（src/plugins/jai/sdk-types.ts）のずれ、(2) SDK の import と addon の読み込み（この node で）、(3) model-catalog.json の形。
  * SDK の中身（宣言・catalog の値）は出さない。出すのは件数と、ずれの出た所の診断の番号だけ。
  * 流し方: packages/center で `node --import tsx scripts/jai-sdk-check.ts`（center の薄い入口が host を渡して runJaiSdkCheck を呼ぶ）。終了コード: 0 = 全部 OK、1 = どれかが NG、2 = SDK が無い。
  */
@@ -15,7 +15,7 @@ export type JaiCheckHost = {
   sdkDir: () => string | null;
   loadSdk: () => Promise<{ query?: unknown }>;
   findAddon: () => { ok: true; path: string; version: string; source: string } | { ok: false; reason: string };
-  /** center の自前の型（sdk-types.ts）の絶対 path */
+  /** 自前の型（src/plugins/jai/sdk-types.ts）の絶対 path */
   ownTypesFile: string;
 };
 

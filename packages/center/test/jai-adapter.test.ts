@@ -18,7 +18,7 @@ import { agentDescriptors, conversationFactoryFor, descriptorOf } from "../src/a
 import type { LaunchInput } from "../src/agents/types.js";
 
 const ROOT = mkdtempSync(join(fileURLToPath(new URL("./", import.meta.url)), ".tmp-jai-adapter-"));
-const FAKE = fileURLToPath(new URL("./fixtures/fake-jai-session.mjs", import.meta.url));
+const FAKE = fileURLToPath(new URL("../../agent-bridge/test/plugins/jai/fixtures/fake-jai-session.mjs", import.meta.url));
 const sups: { stop(): Promise<void> }[] = [];
 after(async () => {
   for (const s of sups) await s.stop();

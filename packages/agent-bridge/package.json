@@ -11,10 +11,16 @@
     "./runtime/model-list": "./src/runtime/model-list.ts",
     "./runtime/events": "./src/runtime/events.ts",
     "./runtime/process": "./src/runtime/process/index.ts",
+    "./runtime/executable": "./src/runtime/executable/index.ts",
+    "./runtime/normalize": "./src/runtime/normalize.ts",
     "./runtime/testing": "./src/runtime/testing/index.ts",
     "./plugins": "./src/plugins/index.ts",
     "./plugins/builtin": "./src/plugins/builtin.ts",
     "./plugins/catalogs": "./src/plugins/catalogs.ts",
+    "./plugins/jai": "./src/plugins/jai/index.ts",
+    "./plugins/jai/entry": "./src/plugins/jai/entry.ts",
+    "./plugins/jai/session": "./src/plugins/jai/session.ts",
+    "./plugins/jai/plugin": "./src/plugins/jai/plugin.ts",
     "./runtime/executable": "./src/runtime/executable/index.ts",
     "./runtime/normalize": "./src/runtime/normalize.ts",
     "./plugins/claude": "./src/plugins/claude/index.ts",
@@ -38,6 +44,7 @@
     "./plugins/jai-usage": "./src/plugins/jai/context-usage.ts"
   },
   "scripts": {
+    "build:jai-session": "bun scripts/jai/build-jai-session.mjs",
     "test": "node ../../scripts/test-guard/run.mjs node --import tsx --test --test-timeout=60000 \"test/**/*.test.ts\"",
     "test:bun": "node ../../scripts/test-guard/run.mjs bun test test",
     "typecheck": "tsc --noEmit -p tsconfig.json"

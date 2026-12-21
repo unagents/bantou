@@ -1,27 +1,10 @@
 /**
- * JAI の SDK（非公開）まわりの入口。取得・照合・catalog の生成・対象別の staging・build への組み込みは、全部ここから呼ぶ。
- *   取得と照合 : sdk.mjs（版と SHA-256 は sdk.lock.json に固定。実物は repo に入れない）
- *   catalog    : models.ts（offline で src/plugins/jai/models.json を作る。値は commit しない）
- *   staging    : stage.ts（対象の OS / CPU の addon だけを選んで写す）
- *   build      : jaiBuild()（center の build-bin・desktop の build-sidecar は、これを呼ぶだけ）
+ * JAI の SDK（非公開）まわりの script の入口。script はこの dir の 1 か所だけ（Center・Server は呼ぶだけ）。
+ *   取得・照合・置き場・モデルの一覧 : sdk.mjs（版・SHA-256・zod は sdk.lock.json に固定。この 2 file だけでも動く）
+ *   置いた SDK の確かめ             : check.ts（center の scripts/jai-sdk-check.ts が host を渡して呼ぶ）
+ *   成果物に SDK が無い事の検査     : check-no-jai-sdk.mjs（release.sh・server の prepack の後）
+ *   実行子の entry の build         : build-jai-session.mjs（Node の Server が起こす jai-session.mjs）
+ * SDK は build の成果物に入れない（各 host の置き場から、実行の時に実行子だけが読む）。
  */
-import { jaiBuildArtifact, jaiBuildDefine, stageJaiAddon, type JaiArtifact, type JaiBuildHost } from "./stage.ts";
-
-export { checkJaiSdk, isPlaced, placeJaiSdk, readLock, releaseOf, ROOT, LOCK_FILE, STAMP } from "./sdk.mjs";
-export { buildJaiModels, JAI_GITIGNORE_LINE } from "./models.ts";
+export { checkJaiSdk, dataRoot, LOCK_FILE, placeJaiSdk, placeState, readLock, releaseOf, STAMP } from "./sdk.mjs";
 export { runJaiSdkCheck, type JaiCheckHost } from "./check.ts";
-export { jaiBuildArtifact, jaiBuildDefine, jaiTargetAddonName, stageJaiAddon, JAI_ABSENT_FILE, JAI_REQUIRE_ENV, type JaiArtifact, type JaiBuildHost } from "./stage.ts";
-
-export type JaiBuild = {
-  artifact: JaiArtifact | null;
-  /** `bun build` に足す引数（SDK が無ければ空） */
-  define: string[];
-  /** compile の後に、addon と版を outDir へ写す（SDK が無ければ前の addon を消す） */
-  stage: (outDir: string, options?: { mark?: boolean }) => void;
-};
-
-/** build に組み込む 1 つの関数。compile の前に対象の addon が揃っている事を確かめる。 */
-export function jaiBuild(host: JaiBuildHost, target?: string): JaiBuild {
-  const artifact = jaiBuildArtifact(host, target);
-  return { artifact, define: jaiBuildDefine(host, artifact), stage: (outDir, options = {}) => stageJaiAddon(host, outDir, artifact, { target, ...options }) };
-}
