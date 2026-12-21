@@ -15,6 +15,7 @@ type Mock = {
   conversationPartial: (session: string, data: { messageId: string; index: number; textDelta: string; thinking?: boolean }) => void;
   subscribed: (op: string) => boolean;
   sendMessageRequests: { session: unknown; text: unknown; attachmentIds?: unknown }[];
+  loginCalls: { tool: string; name: string }[];
   pickFiles: string[];
   fileDrop: (paths: string[], x: number, y: number) => void;
   inputs: { session: string; data: string }[];
@@ -267,4 +268,48 @@ test.describe("new center (UI8)", () => {
     await expect(main.getByTestId("status-bar")).not.toContainText(/context|0%/i);
     await expect(main.getByTestId("conversation-session")).not.toContainText(/context|0%/i);
   });
+
+  test("the session bar has 止める (asks first, then stopSession); once stopped, 起こす takes its place and restarts", async ({ page }) => {
+    await page.goto("/");
+    await putConversationSession(page);
+    await pickSession(page, CONV);
+    const main = sessionMain(page, CONV);
+    const bar = main.getByTestId("session-bar");
+    const stop = bar.getByTestId("session-bar-stop");
+    await expect(stop).toBeEnabled();
+    await expect(bar.getByTestId("session-bar-wake")).toHaveCount(0);
+    // the bar does not overflow with the button in it
+    const fits = await bar.evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
+    expect(fits).toBe(true);
+    await stop.click();
+    await page.getByTestId("stop-confirm-cancel").click();
+    expect(await withMock(page, (m) => m.loginCalls.filter((c: { tool: string }) => c.tool === "rc_stop").length)).toBe(0);
+    await stop.click();
+    await page.getByTestId("stop-confirm-continue").click();
+    const wake = bar.getByTestId("session-bar-wake");
+    await expect(wake).toBeVisible();
+    await expect(bar.getByTestId("session-bar-stop")).toHaveCount(0);
+    expect(await withMock(page, (m) => m.loginCalls.filter((c: { tool: string }) => c.tool === "rc_stop").length)).toBe(1);
+    await wake.click();
+    await expect.poll(() => withMock(page, (m) => m.loginCalls.filter((c: { tool: string }) => c.tool === "rc_start").length)).toBe(1);
+  });
+  for (const width of [900, 760, 640]) {
+    test(`the session bar does not overflow or overlap at a narrow window (${width}px)`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 });
+      await page.goto("/");
+      await putConversationSession(page);
+      await pickSession(page, CONV);
+      const bar = sessionMain(page, CONV).getByTestId("session-bar");
+      await expect(bar.getByTestId("session-bar-stop")).toBeVisible();
+      const r = await bar.evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        const kids = Array.from(el.children).map((c) => c.getBoundingClientRect()).filter((b) => b.width > 0);
+        const overlaps = kids.some((a, i) => kids.some((b, j) => j > i && a.left < b.right - 0.5 && b.left < a.right - 0.5));
+        const out = kids.some((b) => b.left < box.left - 0.5 || b.right > box.right + 0.5);
+        return { overflow: el.scrollWidth > el.clientWidth + 1, overlaps, out };
+      });
+      expect(r).toEqual({ overflow: false, overlaps: false, out: false });
+      await expect(bar.getByTestId("session-remote-open")).toBeVisible();
+    });
+  }
 });

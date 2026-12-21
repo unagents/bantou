@@ -54,8 +54,8 @@ const showModel = computed(() => !!props.modelMark && props.modelMark.model !== 
 
 <template>
   <div
-    class="border-cork-border flex shrink-0 items-center gap-2 px-3 py-1.5"
-    :class="phone ? 'min-w-0 overflow-hidden bg-transparent !border-b-0' : 'bg-cork-elevated border-b'"
+    class="border-cork-border flex shrink-0 items-center py-1.5"
+    :class="phone ? 'min-w-0 gap-2 overflow-hidden bg-transparent px-3 !border-b-0' : 'bg-cork-elevated gap-1.5 border-b px-2 lg:gap-2 lg:px-3'"
     data-testid="session-bar"
     :data-session="name"
   >
@@ -77,5 +77,7 @@ const showModel = computed(() => !!props.modelMark && props.modelMark.model !== 
     <!-- Phone: the ctx bar lives in the conversation's status bar (StatusBar phone); here only back / name / model mark. -->
     <ContextUsage v-if="!phone" :usage="contextUsage" :agent="jaiBar ? 'jai' : undefined" class="ml-auto" data-scope="header" />
     <SessionRemoteButton v-if="!phone" :class="hasUsage ? '' : 'ml-auto'" :name="name" />
+    <!-- PC: the session's stop / wake buttons (the page passes them; the phone has its own in its header) -->
+    <slot v-if="!phone" name="actions" />
   </div>
 </template>
