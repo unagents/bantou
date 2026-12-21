@@ -53,18 +53,26 @@ export type JaiUsageProbeOptions = {
 export type JaiRunInfo = { model: string | null; startedAtMs: number };
 
 export interface JaiUsageProbe {
-  /** run の終わりに 1 行で呼ぶ（待たない・投げない）。同じ runId は 2 回目以降は何もしない。前の run とモデルが違えば自分で世代を進める。 */
+  /**
+   * run の終わりに 1 行で呼ぶ（待たない・投げない）。同じ runId は 2 回目以降は何もしない。前の run とモデルが違えば自分で世代を進める。
+   * 正しい run の情報で呼ばれると、それより前の run の取得でまだ答えの来ていない物は捨てる（遅れて届いた前の run の値で、後の run の値を上書きしない）。
+   */
   onRunEnd(runId: string, query: JaiQueryUsageLike | null | undefined, run: JaiRunInfo): void;
   /** 世代を進める（再開・停止。モデル変更は onRunEnd が見る）。進む前に始めた取得の答えは捨てる。 */
   advance(): void;
 }
 
-/** session（実行子）ごとに 1 つ作る。1 回の取得で知らせは必ず 1 回だけ（値か測れない）。 */
+/**
+ * session（実行子）ごとに 1 つ作る。1 回の取得の知らせは多くても 1 回（値か測れない）。
+ * 世代が進んだ後と、後の run（正しい run の情報の物）が終わった後に届いた答えは知らせない。
+ */
 export function createJaiUsageProbe(o: JaiUsageProbeOptions): JaiUsageProbe {
   const timeoutMs = o.timeoutMs ?? 3000;
   const now = o.now ?? Date.now;
   let generation = 0;
   let lastModel: string | null | undefined;
+  /** 正しい run の情報で終わった run の通し番号。答えが来た時にこれが進んでいれば、後の run が在るので捨てる。 */
+  let lastRun = 0;
   const done = new Set<string>();
   return {
     advance: () => void generation++,
@@ -75,19 +83,22 @@ export function createJaiUsageProbe(o: JaiUsageProbeOptions): JaiUsageProbe {
       const model = run?.model === null || typeof run?.model === "string" ? run.model : undefined;
       const startedAtMs = run?.startedAtMs;
       const startValid = typeof startedAtMs === "number" && Number.isFinite(startedAtMs) && now() >= startedAtMs;
-      // 不正な run の情報では、覚えているモデルも世代も動かさない
+      // 不正な run の情報では、覚えているモデルも世代も run の通し番号も動かさない（前の正しい run の答えを捨てない。不正な run の知らせは host が値として受けない）
       if (model !== undefined && startValid) {
         if (lastModel !== undefined && model !== lastModel) generation++;
         lastModel = model;
+        lastRun++;
       }
       const gen = generation;
+      const seq = lastRun;
       let settled = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
       const settle = (u: VerifiedJaiContextUsage | null): void => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        if (gen !== generation) return;
+        // 世代が進んだ・後の run が終わった後の答え（時間切れを含む）は捨てる。後の run の知らせ（値・測れない）を前の run の物で上書きしない
+        if (gen !== generation || seq !== lastRun) return;
         // 経過は、知らせを作る今までの物（getUsage を待った分も入れる。host は受け取った時刻から引いて run の始めを見積もる）
         const runAgeMs = startValid ? Math.max(0, now() - startedAtMs) : undefined;
         try {
