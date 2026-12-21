@@ -89,6 +89,8 @@ try {
 } catch (e) { fail("load_failed", String(e?.message ?? e)); }
 mod = mod?.default && typeof mod.create !== "function" ? mod.default : mod;
 if (typeof mod?.create !== "function") fail("output_invalid", "entrypoint does not export create()");
+// CLI の名前は manifest の値（本体が env で渡す）。module の申告は使わない。
+const CLI_NAME = process.env.BANTOU_CLI_NAME;
 const hostDeps = JSON.parse(process.env.BANTOU_HOST_DEPS ?? "{}");
 const log = (level) => (m, f) => out({ t: "log", level, m, f });
 const deps = {
@@ -101,18 +103,18 @@ const deps = {
 };
 if (hostDeps.resolveExecutable) deps.resolveExecutable = (name) => call("resolveExecutable", [name]);
 if (kind === "cli-adapter") {
-  deps.cliPath = resolveCli(mod.cliName);
+  deps.cliPath = resolveCli(CLI_NAME);
   deps.cliMissing = deps.cliPath === null;
 }
 let instance;
 try { instance = await mod.create(deps); } catch (e) { fail("load_failed", String(e?.message ?? e)); }
 let handle;
 const ac = new AbortController();
-out({ t: "ready", protocol: PROTOCOL, ...(kind === "cli-adapter" ? { cliName: mod.cliName } : {}) });
+out({ t: "ready", protocol: PROTOCOL });
 
 const ops = {
   async probe(m) {
-    if (kind === "cli-adapter" && deps.cliMissing) return { available: false, code: "executable_missing", reason: `CLI "${mod.cliName}" was not found on PATH` };
+    if (kind === "cli-adapter" && deps.cliMissing) return { available: false, code: "executable_missing", reason: `CLI "${CLI_NAME}" was not found on PATH` };
     return instance.probe(m.host);
   },
   async start(m) {
@@ -144,7 +146,8 @@ const notices = {
 };
 createInterface({ input: process.stdin }).on("line", async (line) => {
   let m; try { m = JSON.parse(line); } catch { return; }
-  if (m.id === undefined) { notices[m.op]?.(m); return; }
+  // cliout / cliend / cliexit は id に cli の番号を持つ。request の id と混ざらないよう、知らせは op で先に分ける。
+  if (Object.hasOwn(notices, m.op) || m.id === undefined) { notices[m.op]?.(m); return; }
   try { out({ t: "res", id: m.id, ok: true, result: (await ops[m.op]?.(m)) ?? null }); }
   catch (e) { out({ t: "res", id: m.id, ok: false, error: { code: e?.code ?? "plugin_error", message: String(e?.message ?? e) } }); }
 }).on("close", () => process.exit(0));

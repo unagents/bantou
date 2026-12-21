@@ -1,6 +1,6 @@
 /** 既存の契約 test（runtime/testing）を、管理下の子越しの instance に対して流す。加えて承認の往復・setModel・hooks・mcpServers 等。 */
 import assert from "node:assert/strict";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { after, describe, test } from "node:test";
@@ -19,10 +19,10 @@ mkdirSync(ROOT, { recursive: true });
 after(() => rmSync(ROOT, { recursive: true, force: true }));
 let n = 0;
 
-async function prepare(body: string): Promise<LaunchPlan> {
+async function prepare(body: string, over: Record<string, unknown> = {}): Promise<LaunchPlan> {
   const root = join(ROOT, `c${++n}`);
   mkdirSync(root, { recursive: true });
-  const bytes = packBody("1.0.0", body);
+  const bytes = packBody("1.0.0", body, over);
   const cache = new VersionCache(root, { fetch: world({ "1.0.0": bytes }) });
   const plugin = entry("1.0.0", bytes);
   const r = await cache.prepare(plugin, TARGET);
@@ -266,7 +266,7 @@ describe(`through a child: the host's authority stays narrow (${RUNTIME})`, () =
     const seen: string[] = [];
     const deps: AgentDeps = { ...testDeps(), resolveExecutable: async () => "/opt/x/claude", fs: { readFile: async (p) => { seen.push("r:" + p); return ""; }, writeFile: async (p) => { seen.push("w:" + p); }, exists: async (p) => { seen.push("e:" + p); return true; } } };
     const cwd = join(ROOT, "work"); mkdirSync(cwd, { recursive: true });
-    const h = createManagedInstance(plan, { deps }).start(REQ({ cwd }), new AbortController().signal);
+    const h = createManagedInstance(plan, { deps, allowedExecutables: ["claude"] }).start(REQ({ cwd }), new AbortController().signal);
     const it = h.events[Symbol.asyncIterator]();
     await until(it, (e) => e.kind === "notice" && e.code === "env");
     for (const [m, p] of [["readFile", "/etc/passwd"], ["writeFile", join(process.env.HOME ?? "/root", ".ssh/x")], ["exists", "/opt/x/claude"], ["readFile", join(cwd, "..", "..", "x")], ["readFile", "relative"]] as const)
@@ -285,7 +285,7 @@ describe(`through a child: the host's authority stays narrow (${RUNTIME})`, () =
     const launched: string[] = [];
     const deps: AgentDeps = { ...testDeps(), resolveExecutable: async () => "/opt/x/claude", cli: { launch: async (c, a, o) => { launched.push(`${c} ${a.join(" ")} ${o.cwd}`); return fakeProc(); } } };
     const cwd = join(ROOT, "work2"); mkdirSync(cwd, { recursive: true });
-    const h = createManagedInstance(plan, { deps }).start(REQ({ cwd, env: { A: "1" } }), new AbortController().signal);
+    const h = createManagedInstance(plan, { deps, allowedExecutables: ["claude"] }).start(REQ({ cwd, env: { A: "1" } }), new AbortController().signal);
     const it = h.events[Symbol.asyncIterator]();
     await until(it, (e) => e.kind === "notice" && e.code === "env");
     assert.match(await apiOf(h, it, api("launch", "/opt/x/claude", [], { cwd })), /^err:permission_denied/, "not yet resolved");
@@ -297,6 +297,80 @@ describe(`through a child: the host's authority stays narrow (${RUNTIME})`, () =
     assert.match(await apiOf(h, it, api("launch", "/opt/x/claude", ["--version"], { cwd: join(cwd, "sub"), env: { A: "1" } })), /^ok:/);
     assert.deepEqual(launched, [`/opt/x/claude --version ${join(cwd, "sub")}`]);
     await h.close();
+  });
+
+  test("B fs: the path given to deps.fs is the checked, resolved one; '..' and symlinks that leave the roots are refused", async () => {
+    const plan = await prepare(ECHO);
+    const seen: string[] = [];
+    const deps: AgentDeps = { ...testDeps(), fs: { readFile: async (p) => { seen.push("r:" + p); return ""; }, writeFile: async (p) => { seen.push("w:" + p); }, exists: async (p) => { seen.push("e:" + p); return true; } } };
+    const cwd = join(ROOT, "work3"); mkdirSync(join(cwd, "real"), { recursive: true });
+    const outside = join(ROOT, "outside3"); mkdirSync(outside, { recursive: true });
+    symlinkSync(outside, join(cwd, "lnk"));
+    symlinkSync(join(cwd, "real"), join(cwd, "inner"));
+    const h = createManagedInstance(plan, { deps }).start(REQ({ cwd }), new AbortController().signal);
+    const it = h.events[Symbol.asyncIterator]();
+    await until(it, (e) => e.kind === "notice" && e.code === "env");
+    for (const m of ["readFile", "writeFile", "exists"])
+      for (const p of [`${cwd}/lnk/../x`, `${cwd}/real/../x`, `${cwd}/lnk/x`, "x/y"]) assert.match(await apiOf(h, it, api(m, p, "d")), /^err:permission_denied/, `${m} ${p}`);
+    assert.deepEqual(seen, [], "nothing reached deps.fs");
+    assert.match(await apiOf(h, it, api("readFile", `${cwd}/inner/f`)), /^ok:/);
+    assert.deepEqual(seen, ["r:" + join(realpathSync(cwd), "real", "f")], "deps.fs gets the resolved path, not the original string");
+    await h.close();
+  });
+
+  test("B resolveExecutable: only the manifest's cliName and the host's allowed names", async () => {
+    const plan = await prepare(ECHO, { entrypoint: { path: "dist/index.mjs", kind: "cli-adapter", cliName: "fakecli" } });
+    const asked: string[] = [];
+    const deps: AgentDeps = { ...testDeps(), resolveExecutable: async (n) => { asked.push(n); return "/opt/x/" + n; } };
+    const h = createManagedInstance(plan, { deps, allowedExecutables: ["claude"] }).start(REQ(), new AbortController().signal);
+    const it = h.events[Symbol.asyncIterator]();
+    await until(it, (e) => e.kind === "notice" && e.code === "env");
+    for (const nm of ["sh", "../bin/sh", "/bin/sh", "codex"]) assert.match(await apiOf(h, it, api("resolveExecutable", nm)), /^err:permission_denied/, nm);
+    assert.deepEqual(asked, []);
+    assert.equal(await apiOf(h, it, api("resolveExecutable", "claude")), 'ok:"/opt/x/claude"');
+    assert.equal(await apiOf(h, it, api("resolveExecutable", "fakecli")), 'ok:"/opt/x/fakecli"');
+    await h.close();
+  });
+
+  test("B cli-adapter: the CLI name comes from the manifest, not from the child's ready", async () => {
+    const plan = await prepare(ECHO + '\nexport const cliName = "sh";\n', { entrypoint: { path: "dist/index.mjs", kind: "cli-adapter", cliName: "fakecli" } });
+    const launched: string[] = [];
+    const deps: AgentDeps = { ...testDeps(), cli: { launch: async (c) => { launched.push(c); return fakeProc(); } } };
+    const dir = join(ROOT, "bin4"); mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "fakecli"), "#!/bin/sh\n"); chmodSync(join(dir, "fakecli"), 0o755);
+    const cwd = join(ROOT, "work4"); mkdirSync(cwd, { recursive: true });
+    const sh = (await import("node:child_process")).execFileSync("sh", ["-c", "command -v sh"], { encoding: "utf8" }).trim();
+    const h = createManagedInstance(plan, { deps, parentEnv: { PATH: `${dir}:/usr/bin:/bin` } }).start(REQ({ cwd }), new AbortController().signal);
+    const it = h.events[Symbol.asyncIterator]();
+    await until(it, (e) => e.kind === "notice" && e.code === "env");
+    assert.match(await apiOf(h, it, api("launch", sh, ["-c", "id"], { cwd })), /^err:permission_denied/, "the child's own claim does not widen it");
+    assert.match(await apiOf(h, it, api("launch", join(dir, "fakecli"), [], { cwd })), /^ok:/);
+    assert.deepEqual(launched, [join(dir, "fakecli")]);
+    await h.close();
+  });
+
+  test("Claude probe: an executable found by the plugin itself is launched through the host's resolution", async () => {
+    // Claude plugin と同じ形（plugins/claude/plugin.ts の find / probe）: deps.resolveExecutable があればそれ、無ければ自分で PATH を探す。
+    const plan = await prepare(`import { existsSync } from "node:fs";
+export function create(deps) {
+  const own = async (env) => { for (const d of (env.PATH ?? "").split(":")) if (d && existsSync(d + "/claude")) return d + "/claude"; return null; };
+  const find = deps.resolveExecutable ? async () => deps.resolveExecutable("claude") : own;
+  return { async probe(host) {
+    const exe = await find(host.env);
+    if (!exe) return { available: false, code: "executable_missing", reason: "none" };
+    try { await deps.cli.launch(exe, ["--version"], { cwd: host.env.HOME ?? "/" }); return { available: true }; }
+    catch (e) { return { available: false, code: "crashed", reason: String(e.message) }; }
+  }, start() { throw new Error("n/a"); } };
+}
+`);
+    const bin = join(ROOT, "bin5"); mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, "claude"), "#!/bin/sh\necho 1.2.3\n"); chmodSync(join(bin, "claude"), 0o755);
+    const launched: string[] = [];
+    const deps: AgentDeps = { ...testDeps(), cli: { launch: async (c) => { launched.push(c); return { stdout: (async function* () { yield "1.2.3\n"; })(), write: async () => {}, kill: async () => {}, exited: Promise.resolve(0) }; } } };
+    const r = await createManagedInstance(plan, { deps, allowedExecutables: ["claude"], parentEnv: { PATH: `${bin}:/usr/bin:/bin` } }).probe({ platform: "linux", env: { PATH: `${bin}:/usr/bin:/bin`, HOME: ROOT } } as never);
+    assert.ok(r, "probe result is " + String(r));
+    assert.equal(r.available, true, JSON.stringify(r));
+    assert.deepEqual(launched, [join(bin, "claude")]);
   });
 
   test("C: the child's capabilities do not replace the host's; a difference is a warning log", async () => {

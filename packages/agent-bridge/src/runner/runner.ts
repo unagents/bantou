@@ -15,6 +15,7 @@ import { AgentRuntimeError } from "../runtime/errors.ts";
 import { defaultReadConfigPath } from "../distribution/credentials.ts";
 import { isGroupAlive, killGroup, withoutClaudeParentMarkers } from "../runtime/process/index.ts";
 import type { LaunchPlan } from "./loader.ts";
+import { findClaude } from "../plugins/claude/path.ts";
 
 export const CHILD_PROTOCOL = 2;
 const HOST_SCRIPT = fileURLToPath(new URL("./child-host.mjs", import.meta.url));
@@ -77,6 +78,8 @@ export type ManagedOptions = {
   capabilities?: HandleCapabilities;
   /** 資格の file（既定 ~/.config/bantou/package-read.json）。この file の中身を持つ env は子へ渡さない。 */
   readConfigPath?: string;
+  /** 子が resolveExecutable で解かせてよい名前（plugin が既存で使う CLI 名。例 Claude の "claude"・Codex の "codex"）。manifest の cliName は常に許す。それ以外は拒む。 */
+  allowedExecutables?: readonly string[];
 };
 
 type Pending = { resolve(v: unknown): void; reject(e: Error & { code?: string }): void; timer: ReturnType<typeof setTimeout> };
@@ -128,6 +131,11 @@ const real = (p: string): string => {
     try { return join(realpathSync(cur), ...tail.reverse()); } catch { const up = dirname(cur); if (up === cur) return abs; tail.push(cur.slice(up.length).replace(/^[\\/]+/, "")); cur = up; }
   }
 };
+/** fs の検査: 絶対・`..` 無し・NUL 無し。通った時だけ、解決後（symlink を辿った）path を返す。 */
+const checkedPath = (p: unknown): string | null => {
+  if (typeof p !== "string" || !p || p.includes("\0") || !isAbsolute(p) || p.split(/[\\/]/).includes("..")) return null;
+  return real(p);
+};
 const under = (p: string, root: string): boolean => { const a = real(p), b = real(root); return a === b || a.startsWith(b.endsWith(sep) ? b : b + sep); };
 const underAny = (p: unknown, roots: string[]): boolean => typeof p === "string" && isAbsolute(p) && roots.some((r) => under(p, r));
 /** cli-adapter の cliName を、子の env の PATH で解く（child-host.mjs の resolveCli と同じ）。 */
@@ -161,11 +169,11 @@ class Child {
   /** cli.launch の cmd に許す物: deps.resolveExecutable が返した path と、cli-adapter の cliName の解決結果 */
   private readonly execs = new Set<string>();
   private readonly childPath: string | undefined;
-  private cliName: unknown;
   private readonly started = new Map<number, { p: Promise<SendStarted>; res(v: SendStarted): void; done: boolean }>();
 
   constructor(private readonly plan: LaunchPlan, private readonly o: ManagedOptions, private readonly ctx: Ctx = {}) {
-    const childEnv = buildChildEnv(plan, o.parentEnv, ctx.requestEnv, { resolveExecutable: typeof ctx.deps?.resolveExecutable === "function" }, o.readConfigPath);
+    const childEnv = buildChildEnv(plan, o.parentEnv, ctx.requestEnv, { resolveExecutable: typeof ctx.deps?.resolveExecutable === "function" || (o.allowedExecutables?.length ?? 0) > 0 }, o.readConfigPath);
+    if (plan.kind === "cli-adapter" && plan.manifest.entrypoint.cliName) childEnv.BANTOU_CLI_NAME = plan.manifest.entrypoint.cliName;
     this.childPath = childEnv.PATH;
     this.proc = spawn(o.execPath ?? process.execPath, [HOST_SCRIPT, plan.kind, plan.entry], {
       cwd: plan.dir, env: childEnv, stdio: ["pipe", "pipe", "pipe"], detached: true,
@@ -182,7 +190,6 @@ class Child {
       try { m = JSON.parse(line); } catch { return; }
       if (m.t === "ready") {
         clearTimeout(startup);
-        this.cliName = m.cliName;
         if (m.protocol !== CHILD_PROTOCOL) markFail(err("output_invalid", `child protocol mismatch (got ${String(m.protocol)}, want ${CHILD_PROTOCOL})`));
         else markReady();
       } else if (m.t === "fatal") { this.fatal = { code: m.code, message: m.message }; markFail(err(m.code === "load_failed" ? "crashed" : "output_invalid", `the plugin failed to load: ${m.message}`)); }
@@ -248,17 +255,29 @@ class Child {
   }
 
   /** fs: plan.dir・request.cwd の下。加えて、解決済みの実行 file の存在確認（exists だけ。Claude の claudePath の確認）。 */
-  private fsCheck(p: unknown, content: boolean): void {
+  private fsCheck(p: unknown, content: boolean): string {
     const sc = this.ctx.scope;
-    if (typeof p === "string" && sc && underAny(p, sc.roots)) return;
-    if (!content && typeof p === "string" && this.execs.has(p)) return;
+    const r = checkedPath(p);
+    // 検査した path（解決後）をそのまま使わせる。元の文字列は渡さない。
+    if (r !== null && sc && sc.roots.some((root) => under(r, root))) return r;
+    if (!content && r !== null && typeof p === "string" && this.execs.has(p)) return p;
     throw err("permission_denied", "fs: the path is outside what this run may use");
+  }
+  /** cli-adapter の CLI 名（manifest の値。子の申告ではない）を host の PATH で解く。 */
+  private manifestCli(): string | null {
+    const name = this.plan.manifest.entrypoint.cliName;
+    return this.plan.kind === "cli-adapter" ? resolveCliName(name, this.childPath) : null;
+  }
+  private resolveAllowed(name: unknown): string {
+    const cli = this.plan.manifest.entrypoint.cliName;
+    if (typeof name !== "string" || !(name === cli || (this.o.allowedExecutables ?? []).includes(name))) throw err("permission_denied", "resolveExecutable: the name is not the manifest's cliName or an executable the host allows");
+    return name;
   }
   /** cli.launch: cmd は host が解決した実行 file か cliName の解決結果、cwd は request.cwd の下、env は request.env を超えない。 */
   private launchCheck(cmd: unknown, args: unknown, opts: unknown): void {
     const sc = this.ctx.scope;
     const o = (opts ?? {}) as { cwd?: unknown; env?: unknown };
-    const cli = this.plan.kind === "cli-adapter" ? resolveCliName(this.cliName, this.childPath) : null;
+    const cli = this.manifestCli();
     if (typeof cmd !== "string" || !(this.execs.has(cmd) || (cli !== null && cmd === cli))) throw err("permission_denied", "cli.launch: the command was not resolved by the host or the plugin's cliName");
     if (!Array.isArray(args) || args.some((a) => typeof a !== "string")) throw err("permission_denied", "cli.launch: bad args");
     if (!sc || !(underAny(o.cwd, sc.cwdRoots) || (typeof o.cwd === "string" && sc.cwdExact?.includes(o.cwd)))) throw err("permission_denied", "cli.launch: cwd is outside the run's cwd");
@@ -266,6 +285,12 @@ class Child {
       if (typeof o.env !== "object" || o.env === null) throw err("permission_denied", "cli.launch: bad env");
       for (const [k, v] of Object.entries(o.env)) if (sc.envCap[k] !== v) throw err("permission_denied", `cli.launch: env ${k} is beyond the run's env`);
     }
+  }
+
+  /** deps.resolveExecutable が無い時の host 側の解決。Claude は既存の探し方（PATH → login shell）、他は PATH。 */
+  private async hostResolve(name: string): Promise<string | null> {
+    const env = { ...(this.o.parentEnv ?? process.env), ...(this.ctx.scope?.envCap ?? {}) };
+    return name === "claude" ? findClaude(env) : resolveCliName(name, env.PATH);
   }
 
   /** 子からの問い（approval・credentials・fs・cli・resolveExecutable）を本体の deps へ渡し、答えを返す。 */
@@ -286,11 +311,12 @@ class Child {
         case "credentials.resolve":
           if (typeof m.args[0] !== "string" || !sc.profileRefs.includes(m.args[0])) throw err("permission_denied", "credentials: only the profileRef of this run may be resolved");
           result = d ? await d.credentials.resolve(m.args[0]) : null; break;
-        case "fs.readFile": this.fsCheck(m.args[0], true); result = await d!.fs.readFile(m.args[0]); break;
-        case "fs.writeFile": this.fsCheck(m.args[0], true); await d!.fs.writeFile(m.args[0], m.args[1]); break;
-        case "fs.exists": this.fsCheck(m.args[0], false); result = await d!.fs.exists(m.args[0]); break;
+        case "fs.readFile": result = await d!.fs.readFile(this.fsCheck(m.args[0], true)); break;
+        case "fs.writeFile": await d!.fs.writeFile(this.fsCheck(m.args[0], true), m.args[1]); break;
+        case "fs.exists": result = await d!.fs.exists(this.fsCheck(m.args[0], false)); break;
         case "resolveExecutable": {
-          result = (await d!.resolveExecutable?.(m.args[0])) ?? null;
+          const name = this.resolveAllowed(m.args[0]);
+          result = (d?.resolveExecutable ? await d.resolveExecutable(name) : await this.hostResolve(name)) ?? null;
           if (typeof result === "string") this.execs.add(result);
           break;
         }

@@ -38,7 +38,7 @@ const CJS = BODY("process.pid") + `\nmodule.exports = { create: (deps) => make(d
 export function manifest(version: string, kind: Kind, path: string, over: Record<string, unknown> = {}) {
   return {
     manifestVersion: 1, pluginId: "demo", version, contractVersion: "1.0.0", targets: [TARGET],
-    runtimes: [{ name: "node", range: ">=22" }, { name: "bun", range: ">=1.0" }], entrypoint: { path, kind },
+    runtimes: [{ name: "node", range: ">=22" }, { name: "bun", range: ">=1.0" }], entrypoint: kind === "cli-adapter" ? { path, kind, cliName: "fakecli" } : { path, kind },
     capabilities: { interactive: true, worker: true, resume: false, interrupt: false, approval: false, usage: false },
     models: { models: [{ id: "m1", label: "M1" }], defaultModelId: "m1" },
     settings: { schemaVersion: 1, fields: [] }, ...over,
