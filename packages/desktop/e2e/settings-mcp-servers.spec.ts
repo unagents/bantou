@@ -70,7 +70,7 @@ test.describe("settings: extra MCP servers and external memory (the desktop that
     await saveAndClose(page);
     expect(await mock(page, (m) => m.centerSettings.careery?.mcpServers)).toEqual({ tools: STDIO, web: HTTP, "bantou-coordinator": COORD });
     await openSession(page, "careery");
-    expect(JSON.parse(await page.getByTestId("settings-mcp-servers").inputValue())).toEqual({ mcpServers: { tools: STDIO, web: HTTP, "bantou-coordinator": COORD } });
+    await expect.poll(async () => { try { return JSON.parse(await page.getByTestId("settings-mcp-servers").inputValue()); } catch { return undefined; } }).toEqual({ mcpServers: { tools: STDIO, web: HTTP, "bantou-coordinator": COORD } });
   });
 
   test("external memory with a Bearer header: center-wide and per session, saved and shown again; its own field, not in the server list", async ({ page }) => {
@@ -81,7 +81,7 @@ test.describe("settings: extra MCP servers and external memory (the desktop that
     expect(await mock(page, (m) => m.centerCommonSettings.memory)).toEqual(MEMORY);
     expect(await mock(page, (m) => m.centerCommonSettings.mcpServers)).toBeUndefined();
     await openCommon(page);
-    expect(JSON.parse(await page.getByTestId("center-common-memory").inputValue())).toEqual(MEMORY);
+    await expect.poll(async () => { try { return JSON.parse(await page.getByTestId("center-common-memory").inputValue()); } catch { return undefined; } }).toEqual(MEMORY);
     await expect(page.getByTestId("center-common-mcp-servers")).toHaveValue("");
     await page.keyboard.press("Escape");
 
@@ -92,7 +92,7 @@ test.describe("settings: extra MCP servers and external memory (the desktop that
     await saveAndClose(page);
     expect(await mock(page, (m) => m.centerSettings.careery?.memory)).toEqual(own);
     await openSession(page, "careery");
-    expect(JSON.parse(await page.getByTestId("settings-memory").inputValue())).toEqual(own);
+    await expect.poll(async () => { try { return JSON.parse(await page.getByTestId("settings-memory").inputValue()); } catch { return undefined; } }).toEqual(own);
   });
 
   test("editing the saved JSON (a value and a new server) is saved with a single click; untouched items are not sent", async ({ page }) => {
@@ -116,7 +116,7 @@ test.describe("settings: extra MCP servers and external memory (the desktop that
 
     await openSession(page, "careery");
     // the session's null (drops the center-wide server here) is shown and kept
-    expect(JSON.parse(await page.getByTestId("settings-mcp-servers").inputValue())).toEqual({ mcpServers: { web: null } });
+    await expect.poll(async () => { try { return JSON.parse(await page.getByTestId("settings-mcp-servers").inputValue()); } catch { return undefined; } }).toEqual({ mcpServers: { web: null } });
     const mem = page.getByTestId("settings-memory");
     await mem.fill((await mem.inputValue()).replace('"url": "https://memory.example/mcp"', '"url": "https://memory.example/mcp",\n  "headers": { "Authorization": "Bearer added" }'));
     await saveAndClose(page);
@@ -136,7 +136,7 @@ test.describe("settings: extra MCP servers and external memory (the desktop that
     });
     await openCommon(page);
     const migrated = { type: "http", url: "http://mem.local:3000/mcp", headers: { Authorization: "Bearer OLD-TOKEN", "X-Agent-Id": "pm_1" } };
-    expect(JSON.parse(await page.getByTestId("center-common-memory").inputValue())).toEqual(migrated);
+    await expect.poll(async () => { try { return JSON.parse(await page.getByTestId("center-common-memory").inputValue()); } catch { return undefined; } }).toEqual(migrated);
     await page.getByTestId("center-common-instructions").fill("共通");
     await saveAndClose(page);
     expect(await mock(page, (m) => m.centerCommonSettings)).toEqual({ memory: migrated, instructions: "共通" });
@@ -175,7 +175,7 @@ test.describe("settings: a desktop connected to another host's center", () => {
     });
     await openCommon(page);
     for (const id of ["center-common-section-mcp-servers", "center-common-section-memory", "center-common-mcp-servers", "center-common-memory"]) await expect(page.getByTestId(id)).toBeVisible();
-    expect(JSON.parse(await page.getByTestId("center-common-mcp-servers").inputValue())).toEqual({ mcpServers: { web: { type: "http", url: "https://x/mcp", headers: { Authorization: "Bearer SHOWN-1" } } } });
+    await expect.poll(async () => { try { return JSON.parse(await page.getByTestId("center-common-mcp-servers").inputValue()); } catch { return undefined; } }).toEqual({ mcpServers: { web: { type: "http", url: "https://x/mcp", headers: { Authorization: "Bearer SHOWN-1" } } } });
     await page.getByTestId("center-common-mcp-servers").fill(asText({ mcpServers: { tools: STDIO } }));
     await page.getByTestId("center-common-memory").fill(asText(MEMORY));
     await saveAndClose(page);

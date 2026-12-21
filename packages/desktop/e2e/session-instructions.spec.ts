@@ -643,12 +643,12 @@ test.describe("external memory and extra MCP servers on a screen connected to an
     const dlg = await openCommon(page);
     await expect(page.getByTestId("center-common-section-instructions")).toBeVisible();
     for (const id of ["center-common-section-memory", "center-common-memory", "center-common-section-mcp-servers", "center-common-mcp-servers"]) await expect(dlg.getByTestId(id)).toBeVisible();
-    expect(JSON.parse(await dlg.getByTestId("center-common-memory").inputValue())).toEqual(MEM);
+    await expect.poll(async () => { try { return JSON.parse(await dlg.getByTestId("center-common-memory").inputValue()); } catch { return undefined; } }).toEqual(MEM);
     await page.keyboard.press("Escape");
     await page.locator("[data-testid=session-settings-open][data-name=careery]").click();
     const sdlg = page.getByTestId("settings-dialog");
     for (const id of ["settings-section-memory", "settings-memory", "settings-section-mcp-servers", "settings-mcp-servers"]) await expect(sdlg.getByTestId(id)).toBeVisible();
-    expect(JSON.parse(await sdlg.getByTestId("settings-memory").inputValue())).toEqual({ type: "http", url: URL_, headers: { Authorization: "Bearer SESSION-SECRET" } });
+    await expect.poll(async () => { try { return JSON.parse(await sdlg.getByTestId("settings-memory").inputValue()); } catch { return undefined; } }).toEqual({ type: "http", url: URL_, headers: { Authorization: "Bearer SESSION-SECRET" } });
   });
 
   test("saving an unchanged memory leaves it as it is; editing it saves the new one (common and per session)", async ({ page }) => {
