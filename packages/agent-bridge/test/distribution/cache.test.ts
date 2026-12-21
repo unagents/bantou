@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, symlinkSync, utimesSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { READY_MARKER_FILE, VersionCache } from "../../src/distribution/index.ts";
@@ -136,5 +136,50 @@ describe("version cache (#82)", () => {
     const e = { ...entry("1.4.0", P140), pluginId: "../x" };
     assert.equal((await cache.prepare(e, TARGET)).status, "failed");
     assert.equal(cache.resolve("../x", "1.4.0", TARGET), undefined);
+  });
+
+  test("heartbeat keeps a live owner's lock from being taken", async () => {
+    const root = fresh(), counter = join(root, "count");
+    const opt = { lockStaleMs: 150, lockPollMs: 10 };
+    const a = new VersionCache(root, { fetch: world({ "1.4.0": P140 }, { counterFile: counter, delayMs: 600 }), ...opt });
+    const b = new VersionCache(root, { fetch: world({ "1.4.0": P140 }, { counterFile: counter }), ...opt });
+    const pa = a.prepare(entry("1.4.0", P140), TARGET);
+    await new Promise((r) => setTimeout(r, 50));
+    const pb = b.prepare(entry("1.4.0", P140), TARGET);
+    const rs = await Promise.all([pa, pb]);
+    assert.ok(rs.every((r) => r.status === "ready"));
+    assert.equal(lines(counter).length, 1);
+  });
+
+  test("a symlink (dangling) lock is removed and retaken", async () => {
+    const root = fresh();
+    mkdirSync(join(root, ".locks"), { recursive: true });
+    symlinkSync(join(root, "nowhere"), join(root, ".locks", "demo__1.4.0__linux-x64-gnu.lock"));
+    const cache = new VersionCache(root, { fetch: world({ "1.4.0": P140 }), lockPollMs: 10 });
+    assert.equal((await cache.prepare(entry("1.4.0", P140), TARGET)).status, "ready");
+  });
+
+  test("lock wait timeout has a lock code", async () => {
+    const root = fresh();
+    mkdirSync(join(root, ".locks"), { recursive: true });
+    writeFileSync(join(root, ".locks", "demo__1.4.0__linux-x64-gnu.lock"), `${process.pid}:${Date.now()}:x`);
+    const cache = new VersionCache(root, { fetch: world({ "1.4.0": P140 }), lockPollMs: 10, lockWaitMs: 100 });
+    const r = await cache.prepare(entry("1.4.0", P140), TARGET);
+    assert.equal(r.status, "failed");
+    if (r.status === "failed") assert.equal(r.code, "lock-timeout");
+  });
+
+  test("startup sweeps orphaned .tmp but never final dirs", async () => {
+    const root = fresh();
+    const ok = new VersionCache(root, { fetch: world({ "1.4.0": P140 }) });
+    assert.equal((await ok.prepare(entry("1.4.0", P140), TARGET)).status, "ready");
+    mkdirSync(join(root, ".tmp", "p2147483646.aa-demo-1.5.0-x"), { recursive: true });
+    mkdirSync(join(root, ".tmp", `p${process.pid}.bb-live`), { recursive: true });
+    mkdirSync(join(root, ".tmp", "legacy-old"), { recursive: true });
+    const old = new Date(Date.now() - 3_600_000);
+    utimesSync(join(root, ".tmp", "legacy-old"), old, old);
+    new VersionCache(root, { fetch: world({}) });
+    assert.deepEqual(readdirSync(join(root, ".tmp")), [`p${process.pid}.bb-live`]);
+    assert.ok(existsSync(join(root, "demo", "1.4.0", TARGET, "dist", "index.js")));
   });
 });

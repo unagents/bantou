@@ -5,8 +5,8 @@
  * - 同じ（pluginId, version, target）の準備は process 内は 1 つにまとめ、同一 host の別 process とは file lock でまとめる。
  */
 import { randomBytes } from "node:crypto";
-import { lstatSync, readFileSync } from "node:fs";
-import { mkdir, open, readFile, rename, rm, writeFile, lstat, unlink } from "node:fs/promises";
+import { lstatSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdir, open, utimes, readFile, rename, rm, writeFile, lstat, unlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { type CatalogPlugin } from "../contract/catalog-v1.ts";
 import { DistributionError } from "./errors.ts";
@@ -51,6 +51,23 @@ export class VersionCache {
   private readonly inflight = new Map<string, Promise<PrepareResult>>();
   constructor(root: string, private readonly o: VersionCacheOptions) {
     this.root = resolve(root);
+    this.sweepTmp();
+  }
+
+  /** 起動時: 持ち主 process の居ない .tmp の残骸を消す（最終 dir には触らない）。名前は `p<pid>.<rand>-...`。 */
+  private sweepTmp(): void {
+    const dir = join(this.root, TMP_DIR);
+    let names: string[];
+    try { names = readdirSync(dir); } catch { return; }
+    for (const n of names) {
+      const m = /^p(\d+)\./.exec(n);
+      const p = join(dir, n);
+      try {
+        if (m) { if (pidAlive(Number(m[1]))) continue; }
+        else if (Date.now() - lstatSync(p).mtimeMs <= (this.o.lockStaleMs ?? 600_000)) continue;
+        rmSync(p, { recursive: true, force: true });
+      } catch { /* 次の機会 */ }
+    }
   }
 
   private finalDir(pluginId: string, version: string, target: string): string {
@@ -107,7 +124,7 @@ export class VersionCache {
         throw new DistributionError("archive-invalid", "the cache directory exists but is not a verified pack for this catalog entry; it is left untouched");
       }
       await mkdir(join(this.root, TMP_DIR), { recursive: true });
-      tmp = join(this.root, TMP_DIR, `${pluginId}-${version}-${target}-${randomBytes(6).toString("hex")}`);
+      tmp = join(this.root, TMP_DIR, `p${process.pid}.${randomBytes(6).toString("hex")}-${pluginId}-${version}-${target}`);
       const r = await fetchAndExpand(plugin, target, tmp, this.o.fetch);
       if (r.files.includes(READY_MARKER_FILE)) throw new DistributionError("archive-invalid", `the pack contains the reserved file ${READY_MARKER_FILE}`);
       const marker: ReadyMarker = { schemaVersion: 1, pluginId, version, target, sha256: r.sha256, files: r.files };
@@ -135,21 +152,29 @@ export class VersionCache {
       try {
         const h = await open(path, "wx", 0o600);
         try { await h.writeFile(token); } finally { await h.close(); }
+        // 取得の間は mtime を更新し続け、生きている持ち主の lock を古いとみなされないようにする。
+        const beat = setInterval(() => { const t = new Date(); utimes(path, t, t).catch(() => {}); }, Math.max(5, Math.floor(staleMs / 3)));
+        beat.unref?.();
         return async () => {
+          clearInterval(beat);
           // 自分の lock の時だけ消す（回復で他者の lock に替わっていたら触らない）。
           try { if ((await readFile(path, "utf8")) === token) await unlink(path); } catch { /* 既に無い */ }
         };
       } catch (e) {
-        if (code(e) !== "EEXIST") throw new DistributionError("archive-invalid", `cannot take the cache lock: ${code(e) ?? "error"}`);
+        if (code(e) !== "EEXIST") throw new DistributionError("lock-error", `cannot take the cache lock: ${code(e) ?? "error"}`);
       }
       await this.recoverStale(path, staleMs);
-      if (Date.now() > deadline) throw new DistributionError("http-error", "timed out waiting for another preparation of the same version");
+      if (Date.now() > deadline) throw new DistributionError("lock-timeout", "timed out waiting for another preparation of the same version");
       await sleep(poll);
     }
   }
 
   private async recoverStale(path: string, staleMs: number): Promise<void> {
     let body: string, mtime: number;
+    try {
+      // symlink（dangling 含む）は lock ではない。link 自体を消して取り直す。
+      if ((await lstat(path)).isSymbolicLink()) { await unlink(path); return; }
+    } catch { return; }
     try { body = await readFile(path, "utf8"); mtime = (await lstat(path)).mtimeMs; } catch { return; }
     const pid = Number(body.split(":")[0]);
     const dead = Number.isInteger(pid) && pid > 0 && !pidAlive(pid);
