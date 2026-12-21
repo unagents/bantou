@@ -1,5 +1,6 @@
 import { CATALOG_ENTRY_SCHEMA_VERSION, PROTOCOL_NAME } from "./envelope.js";
 import type {
+  CatalogSource,
   AnswerMessage,
   ApproveMessage,
   BantouMessage,
@@ -517,6 +518,11 @@ export function isHttpsUrlWithoutCredential(v: unknown): v is string {
   }
 }
 
+/** The source of a catalog entry: exactly `{ type: "https", url }` (same rule as Center's source; unknown fields are refused). */
+export function isCatalogSource(v: unknown): v is CatalogSource {
+  return isRecord(v) && Object.keys(v).every((k) => k === "type" || k === "url") && v.type === "https" && isHttpsUrlWithoutCredential(v.url);
+}
+
 /** The snapshot of the plugin's info (provisional shape, to be aligned with the info type of Kuroco's contract once fixed): models (unique ids), capabilities, optional config schema. */
 export function isPluginInfoSnapshot(v: unknown): v is PluginInfoSnapshot {
   if (!isRecord(v) || hasForbiddenKeyOutsideConfigSchema(v, true) || !Array.isArray(v.models) || v.models.length > CAPABILITY_MAX_MODELS || !Array.isArray(v.capabilities) || !v.capabilities.every(nonEmpty)) return false;
@@ -534,7 +540,7 @@ export function isPluginInfoSnapshot(v: unknown): v is PluginInfoSnapshot {
  */
 export function isCatalogEntry(v: unknown): v is CatalogEntry {
   if (!isEntryShell(v) || v.schemaVersion !== CATALOG_ENTRY_SCHEMA_VERSION || typeof v.enabled !== "boolean" || hasForbiddenKeyOutsideConfigSchema(v, false)) return false;
-  if (!isRecord(v.source) || !isHttpsUrlWithoutCredential(v.source.versionListUrl)) return false;
+  if (!isCatalogSource(v.source)) return false;
   if (!isValidSemver(v.pluginVersion) || !nonEmpty(v.contractVersion)) return false;
   if (!Array.isArray(v.artifacts) || v.artifacts.length === 0 || v.artifacts.length > 64) return false;
   const artifactsOk = v.artifacts.every((a) => isRecord(a) && nonEmpty(a.os) && nonEmpty(a.cpu) && (a.libc === undefined || nonEmpty(a.libc)) && nonEmpty(a.artifactId) && typeof a.sha256 === "string" && SHA256_PATTERN.test(a.sha256));

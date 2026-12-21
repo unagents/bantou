@@ -12,7 +12,8 @@
       "schemaVersion": 1,
       "enabled": true,
       "source": {
-        "versionListUrl": "https://github.com/unagents/codex/releases/latest/download/versions.json"
+        "type": "https",
+        "url": "https://github.com/unagents/codex/releases/latest/download/versions.json"
       },
       "pluginVersion": "1.2.3",
       "artifacts": [
@@ -64,7 +65,8 @@
       "schemaVersion": 1,
       "enabled": false,
       "source": {
-        "versionListUrl": "https://github.com/unagents/claude/releases/latest/download/versions.json"
+        "type": "https",
+        "url": "https://github.com/unagents/claude/releases/latest/download/versions.json"
       },
       "pluginVersion": "1.2.3",
       "artifacts": [

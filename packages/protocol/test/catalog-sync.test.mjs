@@ -36,15 +36,15 @@ test("entry 本文: HTTPS 版一覧の配布元・版・成果物 hash・実行�
   for (const r of [fx("response-delta").changes[0].entry, ...fx("response-snapshot").plugins]) assert.equal(now.isCatalogEntry(r), true);
   const bad = [
     { schemaVersion: 2 }, { schemaVersion: undefined }, { enabled: "yes" },
-    { source: { versionListUrl: "http://example.com/v.json" } }, { source: { versionListUrl: "https://u:p@example.com/v.json" } }, { source: { versionListUrl: "file:///x" } }, { source: {} }, { source: { versionListUrl: "https://example.com/v.json", token: "t" } },
+    { source: { type: "https", url: "http://example.com/v.json" } }, { source: { type: "https", url: "https://u:p@example.com/v.json" } }, { source: { type: "https", url: "file:///x" } }, { source: {} }, { source: { url: "https://example.com/v.json" } }, { source: { type: "http", url: "https://example.com/v.json" } }, { source: { versionListUrl: "https://example.com/v.json" } }, { source: { type: "https", url: "https://example.com/v.json", token: "t" } },
     { pluginVersion: "^1.2.3" }, { pluginVersion: undefined }, { contractVersion: "" },
     { artifacts: [] }, { artifacts: [{ os: "linux", cpu: "x64", artifactId: "a", sha256: "xyz" }] }, { artifacts: [{ os: "linux", cpu: "x64", artifactId: "a", sha256: "A".repeat(64) }] },
     { execution: { ...e.execution, env: { A: "1" } } }, { execution: { ...e.execution, command: "sh" } }, { execution: { ...e.execution, startupTimeoutMs: 0 } }, { execution: { ...e.execution, modes: [] } },
     { execution: { ...e.execution, settings: { token: "t" } } }, { env: {} }, { secret: "s" },
     { info: { models: [{ modelId: "a", label: "A" }, { modelId: "a", label: "B" }], capabilities: [] } }, { info: { models: [], capabilities: [1] } }, { info: { models: [{ modelId: "bad id", label: "x" }], capabilities: [] } },
     { a: { env: {} } }, { Env: {} }, { apiKey: "k" }, { api_key: "k" }, { ref: "local" }, { info: { ...e.info, ref: "local" } }, { info: { ...e.info, apiKey: "k" } },
-    { execution: { ...e.execution, settings: { x: { y: [{ Token: "t" }] } } } }, { source: { versionListUrl: "https://example.com/v.json", Auth: "x" } },
-    { source: { versionListUrl: "https://example.com/v.json?token=t" } }, { source: { versionListUrl: "https://example.com/v.json#f" } }, { source: { versionListUrl: "https://example.com/v.json?" } },
+    { execution: { ...e.execution, settings: { x: { y: [{ Token: "t" }] } } } }, { source: { type: "https", url: "https://example.com/v.json", Auth: "x" } },
+    { source: { type: "https", url: "https://example.com/v.json?token=t" } }, { source: { type: "https", url: "https://example.com/v.json#f" } }, { source: { type: "https", url: "https://example.com/v.json?" } },
     { artifacts: [e.artifacts[0], { ...e.artifacts[0], artifactId: "dup" }] },
   ];
   bad.forEach((b, i) => assert.equal(now.isCatalogEntry({ ...e, ...b }), false, `bad ${i}`));

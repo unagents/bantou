@@ -207,10 +207,11 @@ export type CatalogResponse = MessageBase & {
 /** 2.6.0: the schema version of a catalog entry body. An entry with another `schemaVersion` is not applied. */
 export const CATALOG_ENTRY_SCHEMA_VERSION = 1; // provisional (see PluginInfoSnapshot)
 
-/** 2.6.0: where the plugin is distributed from: the HTTPS URL of a version list (the one acquisition contract). No other kind, no credential in the URL. The server hands it to the runtime of the host (Kuroco) and does not fetch it itself. */
+/** 2.6.0: where the plugin is distributed from: `{ type: "https", url }`, the HTTPS URL of a version list (the one acquisition contract; the same one form as Center's source, provisional until Kuroco's contract is fixed). No other kind, no credential in the URL. The server hands it to the runtime of the host (Kuroco) and does not fetch it itself. */
 export interface CatalogSource {
-  /** https only. No userinfo. */
-  versionListUrl: string;
+  type: "https";
+  /** https only. No userinfo, query or fragment. */
+  url: string;
 }
 
 /** 2.6.0: one artifact of the adopted version for one target: the id and the SHA-256 (64 lowercase hex) of its archive. */
