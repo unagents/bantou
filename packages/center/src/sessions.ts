@@ -3437,9 +3437,14 @@ export function createSessionManager(opts: {
     };
     guardModelRef.fn = guardModel;
     const { wake, restartFresh, start } = manager;
-    manager.start = async (name, o) => { guardModel(name); return start(name, o); };
-    manager.wake = async (name) => { guardModel(name); return wake(name); };
-    manager.restartFresh = async (name, startup) => { guardModel(name); return restartFresh(name, startup); };
+    // 使えない種類は、断る前に実行 file を確かめ直す（SDK・実行 file を後から置いた host で、center を再起動せず起動できる）
+    const recheck = async (name: string): Promise<void> => {
+      const rec = saved.get(name);
+      if (rec && !isClaudeKind(rec.agent) && !agentAvailability(agentOf(rec.agent)).available) await probeAgentsFresh().catch(() => undefined);
+    };
+    manager.start = async (name, o) => { await recheck(name); guardModel(name); return start(name, o); };
+    manager.wake = async (name) => { await recheck(name); guardModel(name); return wake(name); };
+    manager.restartFresh = async (name, startup) => { await recheck(name); guardModel(name); return restartFresh(name, startup); };
   }
   // 記録を読み終える前に届いた操作は、読み終えるのを待ってから行う（空の一覧で「無い」と断らない・書かない）。一覧を見て書く・断る操作は、ここに並べる
   const afterLoad = <K extends "restartSession" | "create" | "update" | "delete" | "updateSettings" | "updateCenterSettings" | "setModel" | "setAgent" | "setAgentOption" | "setRemoteAgent" | "sleep" | "wake" | "clearSleepHandoff" | "restartFresh" | "start" | "stop" | "noteConversation" | "runHandover" | "settleFor" | "applyDeferred">(...keys: K[]): void => {

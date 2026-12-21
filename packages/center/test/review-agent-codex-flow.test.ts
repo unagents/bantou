@@ -50,14 +50,14 @@ function fakeSupervisor(startMs: Record<string, number> = {}) {
   return { sup, calls, opts };
 }
 
-function setup(sub: string, startMs: Record<string, number> = {}) {
+function setup(sub: string, startMs: Record<string, number> = {}, extra: Record<string, unknown> = {}) {
   const dir = join(work, sub);
   mkdirSync(dir, { recursive: true });
   const config = parseConfig({ conversationView: false, workspace: join(dir, "ws") }, join(dir, "c.json"));
   const fs = fakeSupervisor(startMs);
   const store = createJsonListStore<SavedSession>(join(dir, "sessions.json"), () => {});
   const agentStore = createJsonListStore<SavedSession>(join(dir, "agent-sessions.json"), () => {});
-  const mgr = createSessionManager({ config, supervisor: fs.sup, store, agentStore, log: () => {}, waitMs: 0 });
+  const mgr = createSessionManager({ config, supervisor: fs.sup, store, agentStore, log: () => {}, waitMs: 0, ...extra } as Parameters<typeof createSessionManager>[0]);
   const rec = (name: string, extra: Partial<SavedSession> = {}): SavedSession => ({ name, path: join(dir, name), permissionMode: "auto", createdAt: "2026-01-01T00:00:00.000Z", ...extra });
   return { dir, mgr, rec, ...fs, raw: (f: string) => readFile(join(dir, f), "utf8") };
 }
@@ -119,6 +119,33 @@ test("B4/再現: codex の実行 file が無くなった host で、記録だけ
     await t.mgr.delete("cy");
     assert.equal(t.mgr.list().length, 0);
     assert.deepEqual(JSON.parse(await t.raw("agent-sessions.json")), [], "記録からも消える");
+  } finally {
+    process.env.PATH = saved;
+  }
+});
+
+test("使えない種類の session: 設定項目の更新・setAgent で使える種類へ切り替えが通り、再起動（復元）では自動起動されず記録が残る", async () => {
+  setCodexProbeForTest(DOWN);
+  disableLoginShellDiscovery();
+  const t = setup("r5b", {}, { namedAgentInfo: (id: string) => (id === "claude" ? { kind: "claude", name: "claude" } : null) });
+  await writeFile(join(t.dir, "agent-sessions.json"), `${JSON.stringify([t.rec("cx", { agent: "codex" }), t.rec("cz", { agent: "codex", sleeping: true })])}\n`);
+  const saved = process.env.PATH;
+  process.env.PATH = "/nonexistent";
+  try {
+    await t.mgr.restore();
+    assert.deepEqual(t.calls.filter((c) => c.startsWith("start:")), [], "使えない種類は自動起動しない");
+    await t.mgr.updateSettings("cx", { memory: false } as never).catch((e: Error) => assert.doesNotMatch(e.message, /使えないエージェントの session のため変更できない/));
+    assert.match(String(t.mgr.list().find((s) => s.name === "cx")?.lastError), /./, "止まっている使えない種類の理由が出る");
+    await assert.rejects(t.mgr.restartFresh("cx"), /エージェント codex は使えない/);
+    // 使える種類へ切り替える（会話は新しく始まる確認つき）。起こさない・記録が切り替わる
+    const res = await t.mgr.setAgent("cx", "claude", { acknowledgeNewConversation: true, refusal: () => null } as never);
+    assert.equal(res.changed, true);
+    const cur = JSON.parse(await t.raw("sessions.json")) as SavedSession[];
+    assert.ok(cur.some((r) => r.name === "cx" && r.agent === undefined), "claude の記録に移る");
+    assert.ok(!(JSON.parse(await t.raw("agent-sessions.json")) as SavedSession[]).some((r) => r.name === "cx"), "元の記録は残らない");
+    assert.ok((JSON.parse(await t.raw("agent-sessions.json")) as SavedSession[]).some((r) => r.name === "cz"), "眠りの使えない種類の記録は残る");
+    await t.mgr.start("cx");
+    assert.ok(!/使えない/.test(String(t.mgr.list().find((s) => s.name === "cx")?.lastError ?? "")), `切り替えた後は使えない理由が残らない ${t.calls.join(",")}`);
   } finally {
     process.env.PATH = saved;
   }
