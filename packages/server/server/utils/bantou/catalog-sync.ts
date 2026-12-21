@@ -59,21 +59,20 @@ export interface CatalogSync {
 export const MAX_REFETCH = 3;
 
 /**
- * Server 自身の messenger の接続が切れて戻った時の検出（messenger-client の streamHandlers.onStreamState に渡す）。
- * 最初の streaming は起動（起動時の照会は別に出す）。backoff / old_broker を経てからの streaming = 再接続。
+ * Server 自身の messenger の再接続の検出。@unagents/messenger-client 0.10.0 には接続状態の合図（callback・event）が無いので、
+ * Server からの送信の結果で見る: 失敗の後の最初の成功 = 再接続とみなして onReconnect を呼ぶ。最初からの成功（失敗が先に無い）は呼ばない。
+ * 返す関数に、送信の成否（true = 成功）を渡す。
  */
-export function createReconnectWatch(onReconnect: () => void): (state: string) => void {
-  let seenStreaming = false;
+export function createReconnectWatch(onReconnect: () => void): (ok: boolean) => void {
   let lost = false;
-  return (state) => {
-    if (state === "streaming") {
-      const re = seenStreaming && lost;
-      seenStreaming = true;
-      lost = false;
-      if (re) onReconnect();
-    } else if (state === "backoff" || state === "old_broker") {
+  return (ok) => {
+    if (!ok) {
       lost = true;
+      return;
     }
+    if (!lost) return;
+    lost = false;
+    onReconnect();
   };
 }
 
@@ -172,7 +171,8 @@ export function createCatalogSync(d: CatalogSyncDeps): CatalogSync {
     if (c === undefined || d.centers.get(c.center) !== undefined) return false;
     d.log(`カタログのコピーを捨てる（コピーの Center が登録から外れた。配置済みの成果物には触らない）: center=${c.center} catalogId=${c.catalogId} revision=${c.revision}`);
     await d.store.clear();
-    for (const n of [...failureCounts.keys(), ...refetchCounts.keys()]) noteSuccess(n);
+    // 捨てたコピーの Center の失敗数・timer だけ消す（他の Center のバックオフは残す）
+    noteSuccess(c.center);
     return true;
   };
 

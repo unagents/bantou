@@ -1783,37 +1783,42 @@ test("dispatcher: server-info の workerCapabilities はそのまま載る（能
   }
 });
 
-test("daemon: 自分の messenger の接続が切れて戻ったら（streamHandlers.onStreamState）、登録済みの Center へカタログを照会する", async () => {
+test("daemon: 送信が失敗した後に成功したら（messenger-client 0.10.0 に合図が無いので再接続とみなす）、登録済みの Center へカタログを照会する。最初の接続では出ない", async () => {
   const dir = await mkdtemp(join(tmpdir(), "bantou-daemon-reconn-"));
   try {
     const ws = join(dir, "ws");
     await mkdir(ws, { recursive: true });
     await writeFile(join(ws, CENTERS_FILE), JSON.stringify({ centers: { "center-1": { hosts: ["127.0.0.1"], port: 1, token: "t" } } }));
     const sent: Array<{ to: string; text: string }> = [];
-    let handlers: { onStreamState?: (s: string) => void } | undefined;
-    const create = ((o: { streamHandlers?: { onStreamState?: (s: string) => void } }) => {
-      handlers = o.streamHandlers;
-      return {
-        peer: { id: "fake-id" },
-        onMessage: () => {},
-        connect: async () => {},
-        setProtocol: async () => ({ name: "bantou", version: "2.0.0", hash: "h" }),
-        unsetProtocol: async () => {},
-        send: async (to: string, text: string) => void sent.push({ to, text }),
-        close: async () => {},
-      };
-    }) as unknown as NonNullable<DaemonDeps["createClient"]>;
+    let fail = false;
+    let handler: ((m: InboundMessage) => void) | undefined;
+    const create = (() => ({
+      peer: { id: "fake-id" },
+      onMessage: (h: (m: InboundMessage) => void) => void (handler = h),
+      connect: async () => {},
+      setProtocol: async () => ({ name: "bantou", version: "2.0.0", hash: "h" }),
+      unsetProtocol: async () => {},
+      send: async (to: string, text: string) => {
+        if (fail) throw new Error("down");
+        sent.push({ to, text });
+      },
+      close: async () => {},
+    })) as unknown as NonNullable<DaemonDeps["createClient"]>;
     const d = await startDaemon(await daemonConfig(dir), { machineId: () => "m", startMcp: stubMcp, createClient: create });
     try {
       const queries = () => sent.filter((s) => s.to === "center-1" && s.text.includes("catalog-query")).length;
-      const base = queries();
-      assert.equal(base, 1, "起動時の照会");
-      assert.ok(handlers?.onStreamState);
-      for (const s of ["streaming"]) handlers!.onStreamState!(s);
-      assert.equal(queries(), base, "最初の streaming は照会しない");
-      for (const s of ["backoff", "connecting", "streaming"]) handlers!.onStreamState!(s);
       await new Promise((r) => setImmediate(r));
-      assert.equal(queries(), base + 1, "戻った時に照会");
+      const base = queries();
+      assert.equal(base, 1, "起動時の照会だけ（最初の接続では再接続の照会を出さない）");
+      const notice = (revision: number) => msg({ protocol: "bantou", callType: "invoke", order: "catalog-sync", catalogId: "cat-1", revision }, { from_name: "center-1" });
+      fail = true;
+      handler!(notice(5) as unknown as InboundMessage);
+      await new Promise((r) => setTimeout(r, 50));
+      assert.equal(queries(), base, "送信の失敗（照会は出ていない）");
+      fail = false;
+      handler!(notice(6) as unknown as InboundMessage);
+      await new Promise((r) => setTimeout(r, 50));
+      assert.equal(queries(), base + 2, "成功した照会 + 再接続の照会");
     } finally {
       await d.stop();
     }

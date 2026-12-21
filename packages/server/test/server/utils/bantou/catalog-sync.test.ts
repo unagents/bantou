@@ -320,18 +320,65 @@ test("日次のバックオフは Center ごとに数える（足し合わせな
   }
 });
 
-test("再接続の検出: 最初の streaming は起動、backoff から streaming に戻った時だけ再接続", async () => {
+test("再接続の検出（0.10.0 に合図が無い）: 送信の失敗の後の最初の成功だけ再接続。最初からの成功は再接続でない", async () => {
   const { createReconnectWatch } = await import("../../../../server/utils/bantou/catalog-sync");
   let n = 0;
   const w = createReconnectWatch(() => void n++);
-  for (const s of ["resolving", "connecting", "streaming"]) w(s);
+  w(true);
+  w(true);
+  assert.equal(n, 0, "最初の接続（失敗が先に無い）");
+  w(false);
+  w(false);
   assert.equal(n, 0);
-  w("streaming");
-  assert.equal(n, 0);
-  for (const s of ["backoff", "resolving", "connecting", "streaming"]) w(s);
+  w(true);
   assert.equal(n, 1);
-  w("backoff");
-  w("backoff");
-  w("streaming");
+  w(true);
+  assert.equal(n, 1, "続く成功は再接続でない");
+  w(false);
+  w(true);
   assert.equal(n, 2);
+});
+
+test("dropOrphanCopy は捨てたコピーの Center の失敗数・timer だけ消し、他の Center のバックオフを残す", async () => {
+  let down = new Set<string>();
+  const registered = new Set(["a", "b"]);
+  const ws = await mkdtemp(join(tmpdir(), "bantou-catsync-test-"));
+  const store = await loadCatalogStore(ws);
+  const timers: { fn: () => void; ms: number; live: boolean }[] = [];
+  const ids: string[] = [];
+  const sync = createCatalogSync({
+    store,
+    centers: { get: (n) => (registered.has(n) ? {} : undefined), names: () => [...registered] },
+    send: async (to, text) => {
+      if (down.has(to)) throw new Error("down");
+      if (to === "a") ids.push((JSON.parse(text) as { requestId: string }).requestId);
+    },
+    schedule: (fn, ms) => {
+      const t = { fn, ms, live: true };
+      timers.push(t);
+      return () => void (t.live = false);
+    },
+    intervalMs: 1000,
+    backoffBaseMs: 10,
+    backoffMaxMs: 1000,
+    responseTimeoutMs: 100000,
+    log: () => {},
+  });
+  try {
+    sync.start();
+    await sync.queryCenter("a", "x");
+    await sync.onResponse("a", snap(ids[0]!, 1));
+    assert.equal(store.get()?.center, "a");
+    down = new Set(["a", "b"]);
+    await sync.queryCenter("b", "x");
+    assert.equal(sync.failures("b"), 1);
+    const bTimers = timers.filter((t) => t.live).length;
+    registered.delete("a");
+    assert.equal(await sync.dropOrphanCopy(), true);
+    assert.equal(sync.failures("b"), 1, "b の失敗数は残る");
+    assert.equal(timers.filter((t) => t.live).length, bTimers, "b の timer は残る");
+  } finally {
+    sync.stop();
+    await rm(ws, { recursive: true, force: true });
+  }
 });

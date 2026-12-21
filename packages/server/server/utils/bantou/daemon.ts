@@ -633,18 +633,27 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
       name,
       summary: `${hostname()} ${config.workspace}`,
       autoStartBroker: false,
-      // 接続の合図: 受信の状態（backoff 等 → streaming）が戻ったら Center へカタログを照会する
-      streamHandlers: {
-        onStreamState: createReconnectWatch(() => {
-          if (closing) return;
-          for (const n of centers.names()) void catalogSync.queryCenter(n, "Server の再接続").catch((e: unknown) => log(`カタログの照会でエラー: ${e instanceof Error ? e.message : String(e)}`));
-        }),
-      },
       log: (m) => {
         brokerVer.noteLog(m);
         log(`messenger: ${m}`);
       },
     });
+    // 再接続の合図: messenger-client 0.10.0 に接続状態の合図が無いので、送信の失敗の後の最初の成功を再接続とみなして Center へカタログを照会する
+    const watchSend = createReconnectWatch(() => {
+      if (closing) return;
+      for (const n of centers.names()) void catalogSync.queryCenter(n, "Server の再接続").catch((e: unknown) => log(`カタログの照会でエラー: ${e instanceof Error ? e.message : String(e)}`));
+    });
+    const rawSend = client.send.bind(client);
+    client.send = async (...args: Parameters<typeof rawSend>) => {
+      try {
+        const r = await rawSend(...args);
+        watchSend(true);
+        return r;
+      } catch (e) {
+        watchSend(false);
+        throw e;
+      }
+    };
     client.onMessage((m) => {
       // 入れ替えのための終了中（updater が restarting）は、届いた指示を捨てずに queue へ入れる（stop が file に持ち直す）。それ以外の停止中は受けない
       if (closing && !updater?.restarting()) return;
@@ -675,7 +684,9 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
   for (const n of centers.names()) asker.ask(n, "起動時");
   // 起動時のカタログの照会（登録済みの Center へ。届かなければバックオフで日次の確認が続ける）
   await catalogSync.dropOrphanCopy().catch((e: unknown) => log(`カタログのコピーを捨てられない: ${e instanceof Error ? e.message : String(e)}`));
-  for (const n of centers.names()) void catalogSync.queryCenter(n, "起動時").catch((e: unknown) => log(`カタログの照会でエラー: ${e instanceof Error ? e.message : String(e)}`));
+  // コピーが無ければ完全版の照会は先頭の Center だけ（reconcile と同じ相手。複数へ投げて最初の応答が正本になる筋を作らない）。コピーが在れば差分の照会を全 Center へ
+  const startupTargets = catalogStore.get() === undefined ? centers.names().slice(0, 1) : centers.names();
+  for (const n of startupTargets) void catalogSync.queryCenter(n, "起動時").catch((e: unknown) => log(`カタログの照会でエラー: ${e instanceof Error ? e.message : String(e)}`));
   catalogSync.start();
 
   // 前の実行の記録・待ちを、接続の前に読み終えて file を片付けた物を続ける（知らせは送れてから消す。送れなかった物は file に残して送り直す）
