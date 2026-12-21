@@ -47,6 +47,8 @@ export {
   refreshSessions,
   updateSession,
   sleepSession,
+  stopSession,
+  STOP_NEEDS_UPDATE,
   wakeSession,
   updateSessionSettings,
   type SessionMessage,

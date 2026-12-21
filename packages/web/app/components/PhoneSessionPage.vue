@@ -30,7 +30,7 @@ const board = useBoard();
 const { centerList } = board;
 useAgentColors();
 const { centerOld } = useCenterOld(() => centerList.value.reachable);
-const { selectedGroup, openSession, settingsFor, settingsDialogOpen, openSettings, fromConfig, onSessionRenamed, onSessionUpdated, loginOpen, onLoggedIn, sleep } =
+const { selectedGroup, openSession, settingsFor, settingsDialogOpen, openSettings, fromConfig, onSessionRenamed, onSessionUpdated, loginOpen, onLoggedIn, sleep, stop, wakeStopped } =
   useSessionBoard(board, { pick: () => ({ only: name.value }) });
 // Opening the page picks the session (a sleeping one is woken, as on the PC width).
 watch(
@@ -179,6 +179,17 @@ const sleepState = computed(() => (group.value ? sleepButtonState(group.value) :
 function clickSleepHere() {
   if (group.value) clickSleep(group.value, sleep, (_n, message, proceed) => (sleepAsk.value = { message, proceed }));
 }
+const stopAsk = ref<{ name: string; message: string; proceed: () => void } | null>(null);
+const stopAskOpen = computed({ get: () => stopAsk.value !== null, set: (v) => { if (!v) stopAsk.value = null; } });
+const stopState = computed(() => (group.value ? stopButtonState(group.value) : { disabled: true, title: undefined }));
+function clickStopHere() {
+  if (group.value) clickStop(group.value, stop, (n, message, proceed) => (stopAsk.value = { name: n, message, proceed }));
+}
+function confirmStop() {
+  const a = stopAsk.value;
+  stopAsk.value = null;
+  a?.proceed();
+}
 function confirmSleep() {
   const a = sleepAsk.value;
   sleepAsk.value = null;
@@ -263,6 +274,32 @@ function renamed(from: string, to: string) {
               data-testid="session-sleep"
               :data-name="name"
               @click="clickSleepHere"
+            />
+            <UButton
+              v-if="!fromConfig(name)"
+              variant="ghost"
+              color="neutral"
+              icon="i-lucide-square"
+              label="止める"
+              :aria-label="`${name} を止める`"
+              class="min-h-11 min-w-0 flex-1 justify-center gap-1 rounded-none px-1 text-xs max-[359px]:flex-col max-[359px]:!gap-0.5 max-[359px]:!text-[10px] max-[359px]:leading-tight" :class="stacked ? 'flex-col !gap-0.5 !text-[10px] leading-tight' : ''"
+              :disabled="stopState.disabled"
+              :title="stopState.title"
+              data-testid="session-stop"
+              :data-name="name"
+              @click="clickStopHere"
+            />
+            <UButton
+              v-if="!fromConfig(name) && group && wakeButtonShown(group)"
+              variant="ghost"
+              color="neutral"
+              icon="i-lucide-sun"
+              label="起こす"
+              :aria-label="`${name} を起こす`"
+              class="min-h-11 min-w-0 flex-1 justify-center gap-1 rounded-none px-1 text-xs max-[359px]:flex-col max-[359px]:!gap-0.5 max-[359px]:!text-[10px] max-[359px]:leading-tight" :class="stacked ? 'flex-col !gap-0.5 !text-[10px] leading-tight' : ''"
+              data-testid="session-wake"
+              :data-name="name"
+              @click="wakeStopped(name)"
             />
             <SessionRemoteButton :name="name" size="sm" class="min-h-11 min-w-0 flex-1 justify-center gap-1 rounded-none px-1 text-xs max-[359px]:flex-col max-[359px]:!gap-0.5 max-[359px]:!text-[10px] max-[359px]:leading-tight" :class="stacked ? 'flex-col !gap-0.5 !text-[10px] leading-tight' : ''" />
             <UButton
@@ -364,6 +401,14 @@ function renamed(from: string, to: string) {
       </div>
     </main>
 
+    <UModal v-model:open="stopAskOpen" :title="`${name} を止める`" :description="stopAsk?.message">
+      <template #footer>
+        <div class="flex w-full justify-end gap-2">
+          <UButton variant="ghost" color="neutral" data-testid="stop-confirm-cancel" @click="stopAsk = null">やめる</UButton>
+          <UButton color="warning" data-testid="stop-confirm-continue" @click="confirmStop">止める</UButton>
+        </div>
+      </template>
+    </UModal>
     <UModal v-model:open="sleepAskOpen" :title="`${name} をスリープさせる`" :description="sleepAsk?.message">
       <template #footer>
         <div class="flex w-full justify-end gap-2">

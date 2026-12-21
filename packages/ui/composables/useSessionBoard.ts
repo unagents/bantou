@@ -1,4 +1,4 @@
-import { centerGetSettings, onSessionsChanged, sleepSession, wakeSession } from "#bantou-ui/api";
+import { centerGetSettings, onSessionsChanged, sessionRestart, sleepSession, stopSession, wakeSession } from "#bantou-ui/api";
 import { namedAgentCount } from "./agentView";
 import { addSessionDisabledReasonOf } from "./addSessionTarget";
 import { sleepFailedToast } from "./sleepNotice";
@@ -88,6 +88,29 @@ export function useSessionBoard(board: Pick<Board, "sessions" | "centerList" | "
       toast.add({ title: `${name} をスリープさせられない`, description: String(e), color: "error" });
     }
     void refreshSessions();
+  }
+  /** Stop a session's claude without a handoff (the conversation stays; "起こす" brings it back). */
+  async function stop(name: string) {
+    try {
+      await stopSession(name);
+      toast.add({ title: `${name} を止めた`, color: "success" });
+    } catch (e) {
+      toast.add({ title: `${name} を止められない`, description: e instanceof Error ? e.message : String(e), color: "error" });
+    }
+    void refreshSessions();
+  }
+  /** Wake a stopped (not asleep) session: `wakeSession` does nothing for it, so it is restarted (`restartSession`, the previous conversation continues). */
+  async function wakeStopped(name: string) {
+    if (waking.has(name)) return;
+    await waking.run(name, async () => {
+      try {
+        await sessionRestart(name);
+      } catch (e) {
+        toast.add({ title: `${name} を起こせない`, description: e instanceof Error ? e.message : String(e), color: "error" });
+      } finally {
+        await refreshSessions();
+      }
+    });
   }
   // The center says a sleep request ended without sleep (the request was lost / skipped at Stop / the stop failed / it expired): show why.
   const offSleepFailed = onSessionsChanged((ev) => {
@@ -201,6 +224,8 @@ export function useSessionBoard(board: Pick<Board, "sessions" | "centerList" | "
     loginOpen,
     onLoggedIn,
     sleep,
+    stop,
+    wakeStopped,
     openSession,
   };
 }

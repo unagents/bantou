@@ -54,6 +54,8 @@ const {
   loginOpen,
   onLoggedIn,
   sleep,
+  stop,
+  wakeStopped,
   openSession,
 } = useSessionBoard(board, { pick: () => (props.select ? { only: props.select } : "first") });
 // Pick the asked-for session once the list has it (the URL may be opened before the first refresh).
@@ -79,6 +81,17 @@ const sleepAsk = ref<{ name: string; message: string; proceed: () => void } | nu
 const sleepAskOpen = computed({ get: () => sleepAsk.value !== null, set: (v) => { if (!v) sleepAsk.value = null; } });
 const askSleep = (name: string, message: string, proceed: () => void): void => {
   sleepAsk.value = { name, message, proceed };
+};
+// Stopping asks first: no handoff is made and the work in progress stops.
+const stopAsk = ref<{ name: string; message: string; proceed: () => void } | null>(null);
+const stopAskOpen = computed({ get: () => stopAsk.value !== null, set: (v) => { if (!v) stopAsk.value = null; } });
+const askStop = (name: string, message: string, proceed: () => void): void => {
+  stopAsk.value = { name, message, proceed };
+};
+const confirmStop = (): void => {
+  const a = stopAsk.value;
+  stopAsk.value = null;
+  a?.proceed();
 };
 const confirmSleep = (): void => {
   const a = sleepAsk.value;
@@ -288,6 +301,33 @@ defineExpose({ openCenter, openCenterUpdate });
                 :data-name="g.name"
                 @click="clickSleep(g, sleep, askSleep)"
               />
+              <UButton
+                v-if="!fromConfig(g.name)"
+                class="rounded-none"
+                variant="ghost"
+                color="neutral"
+                size="xs"
+                icon="i-lucide-square"
+                :aria-label="`${g.name} を止める`"
+                :disabled="stopButtonState(g).disabled"
+                :title="stopButtonState(g).title"
+                data-testid="session-stop"
+                :data-name="g.name"
+                @click="clickStop(g, stop, askStop)"
+              />
+              <UButton
+                v-if="!fromConfig(g.name) && wakeButtonShown(g)"
+                class="rounded-none"
+                variant="ghost"
+                color="neutral"
+                size="xs"
+                icon="i-lucide-sun"
+                :aria-label="`${g.name} を起こす`"
+                title="起こす（前の会話の続きで起きる）"
+                data-testid="session-wake"
+                :data-name="g.name"
+                @click="wakeStopped(g.name)"
+              />
             </li>
           </ul>
         </nav>
@@ -385,6 +425,28 @@ defineExpose({ openCenter, openCenterUpdate });
                   data-testid="terminal-view-sleep"
                   @click="clickSleep(selectedGroup, sleep, askSleep)"
                 />
+                <UButton
+                  v-if="!fromConfig(selectedGroup.name)"
+                  size="sm"
+                  variant="soft"
+                  color="neutral"
+                  icon="i-lucide-square"
+                  label="止める"
+                  :disabled="stopButtonState(selectedGroup).disabled"
+                  :title="stopButtonState(selectedGroup).title"
+                  data-testid="terminal-view-stop"
+                  @click="clickStop(selectedGroup, stop, askStop)"
+                />
+                <UButton
+                  v-if="!fromConfig(selectedGroup.name) && wakeButtonShown(selectedGroup)"
+                  size="sm"
+                  variant="soft"
+                  color="neutral"
+                  icon="i-lucide-sun"
+                  label="起こす"
+                  data-testid="terminal-view-wake"
+                  @click="wakeStopped(selectedGroup.name)"
+                />
               </div>
             </div>
           </div>
@@ -417,6 +479,14 @@ defineExpose({ openCenter, openCenterUpdate });
         <div class="flex w-full justify-end gap-2">
           <UButton variant="ghost" color="neutral" data-testid="sleep-confirm-cancel" @click="sleepAsk = null">やめる</UButton>
           <UButton color="warning" data-testid="sleep-confirm-continue" @click="confirmSleep">続けて眠らせる</UButton>
+        </div>
+      </template>
+    </UModal>
+    <UModal v-model:open="stopAskOpen" :title="`${stopAsk?.name ?? ''} を止める`" :description="stopAsk?.message">
+      <template #footer>
+        <div class="flex w-full justify-end gap-2">
+          <UButton variant="ghost" color="neutral" data-testid="stop-confirm-cancel" @click="stopAsk = null">やめる</UButton>
+          <UButton color="warning" data-testid="stop-confirm-continue" @click="confirmStop">止める</UButton>
         </div>
       </template>
     </UModal>
