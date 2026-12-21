@@ -63,7 +63,7 @@ function fakeTui() {
 }
 
 let n = 0;
-function rig(o: { standIn?: boolean } = {}) {
+function rig(o: { standIn?: boolean; slowMs?: number } = {}) {
   const dir = join(ROOT, `r${++n}`);
   const userOut = join(dir, "user.jsonl");
   const failFile = join(dir, "fail");
@@ -121,7 +121,7 @@ function rig(o: { standIn?: boolean } = {}) {
     activity: (name, startedAt, running) => activity.get(name, startedAt, running),
     wakeStartup: (name, h) => resession.prepareWake(name, h),
     onConversationAgentEvents: (name, evs) => agentEvents.publish(name, evs),
-    conversation: { claudePath: process.execPath, prefixArgs: [FAKE], env: { FAKE_USER_OUT: userOut, FAKE_FAIL_FILE: failFile, FAKE_SLOW_MARK: "スリープの依頼", FAKE_SLOW_MS: "400" } },
+    conversation: { claudePath: process.execPath, prefixArgs: [FAKE], env: { FAKE_USER_OUT: userOut, FAKE_FAIL_FILE: failFile, FAKE_SLOW_MARK: "スリープの依頼", FAKE_SLOW_MS: String(o.slowMs ?? 400) } },
   } as Parameters<typeof createSessionManager>[0]);
   // daemon.ts と同じ順: 作業状態 → リセッション
   agentEvents.subscribe((name, evs) => {
@@ -261,7 +261,8 @@ test("起こしの起動が 1 回目だけ落ちた時も、起動の失敗と�
 
 for (const how of ["停止", "モデルの変更（中断して起こし直す）"] as const) {
   test(`スリープの依頼の turn の途中の${how}: center が止めた為の中断を「依頼が流れた」と見ず、代わりに眠らせない`, async () => {
-    const r = rig();
+    // 偽の子が自分で result を出す前に center が止める（負荷で依頼から停止までが延びても、偽の子の success が先に出ない長さ）。止めれば即終わるので test の時間は増えない
+    const r = rig(how === "停止" ? { slowMs: 5000 } : {});
     const name = how === "停止" ? "cz1" : "cz2";
     await r.mgr.create({ name });
     await ready(r, name);
