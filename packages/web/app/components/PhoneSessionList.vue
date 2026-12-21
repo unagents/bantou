@@ -24,6 +24,7 @@ onBeforeUnmount(() => stopApprovals?.());
 
 import { useAgentColors } from "../../../ui/composables/useAgentColors";
 import { sessionIconColor, sessionIconLabel } from "../../../ui/composables/agentView";
+import { listNotice } from "../../../ui/api/session-list-notice";
 
 const board = useBoard();
 const { centerList, activityCounts } = board;
@@ -47,11 +48,13 @@ watch(
 );
 const noTarget = computed(() => health.value?.status === "no-target");
 const reason = computed(() => health.value?.reason ?? centerList.value.reason);
+/** The center answered, but could not read some of its session records (the line under the header says it): not "cannot connect", and "no session" is not known. */
+const notWhole = computed(() => listNotice(centerList.value) !== null);
 </script>
 
 <template>
   <div class="bg-default text-default flex h-dvh flex-col overflow-hidden">
-    <WebHeader title="bantou" :unreachable="loaded && !centerList.reachable && !noTarget">
+    <WebHeader title="bantou" :unreachable="loaded && !centerList.reachable && !noTarget && !notWhole">
       <UButton
         size="lg"
         variant="ghost"
@@ -83,6 +86,7 @@ const reason = computed(() => health.value?.reason ?? centerList.value.reason);
     <ApprovalDialog v-if="approvalOpen" v-model:open="approvalOpen" />
     <AddSessionDialog v-if="addOpen" v-model:open="addOpen" :existing="centerList.sessions.map((s) => s.name)" @done="onSessionCreated" />
     <p v-if="centerOld" class="border-cork-border text-cork-muted shrink-0 border-b px-3 py-1 text-xs" data-testid="center-old-notice">{{ CENTER_OLD_NOTICE }}</p>
+    <SessionListNotice :list="centerList" />
     <nav class="border-cork-border flex shrink-0 border-b text-sm" role="tablist" data-testid="web-tabs">
       <button
         v-for="t in ([['session', 'session'], ['server', 'server・cap']] as const)"
@@ -112,7 +116,7 @@ const reason = computed(() => health.value?.reason ?? centerList.value.reason);
         <p class="font-semibold">接続先が無い</p>
         <p class="text-cork-muted mt-1">この web が指す center が設定されていない。</p>
       </div>
-      <div v-else-if="!centerList.reachable" class="p-4 text-sm" data-testid="center-unreachable">
+      <div v-else-if="!centerList.reachable && !notWhole" class="p-4 text-sm" data-testid="center-unreachable">
         <p class="font-semibold">center に問い合わせられなかった</p>
         <p v-if="reason" class="text-cork-muted mt-1 break-words">{{ reason }}</p>
       </div>
@@ -191,7 +195,7 @@ const reason = computed(() => health.value?.reason ?? centerList.value.reason);
             </NuxtLink>
           </li>
         </ul>
-        <p v-if="centerList.reachable && !sessionCount" class="text-cork-muted p-4 text-sm" data-testid="no-sessions">session が無い</p>
+        <p v-if="centerList.reachable && !notWhole && !sessionCount" class="text-cork-muted p-4 text-sm" data-testid="no-sessions">session が無い</p>
       </template>
     </main>
   </div>

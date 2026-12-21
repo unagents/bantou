@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
 import { mCreateSession } from "../api/graphql-docs";
-import { agentMarkText, agentMissing, agentTip, agentUnusable, commonNotes, showAgentPicker, supportsOutputStyle } from "../composables/agentView";
+import { agentMarkText, agentMissing, agentTip, modelRefused, agentUnusable, commonNotes, showAgentPicker, supportsOutputStyle } from "../composables/agentView";
 import type { CenterAgent } from "../api/sessions";
 
 const caps = { label: "Codex", remoteUrl: false, backgroundCount: false, outputStyle: false, instructions: "frozen-at-conversation-start" };
@@ -71,5 +71,18 @@ describe("W54: the session's agent cannot be found", () => {
     // 0.1.111: the record has no agent left (the center's AGENT_UNDECIDED_REASON)
     const undecided = "この session のエージェントが無い。session の設定で選び直す";
     assert.equal(agentMissing({ state: "error", lastError: `起動失敗: ${undecided}`, agent: "claude", agentId: "claude" }), undecided);
+  });
+});
+
+describe("the session the center refused to start for its model", () => {
+  const reason = "モデル m は今の claude の一覧に無いので起動しない。session の設定でモデルを選び直す";
+  test("shows the center's reason without 起動失敗:", () => {
+    assert.equal(modelRefused({ state: "error", lastError: `起動失敗: ${reason}` }), reason);
+    assert.equal(modelRefused({ state: "error", lastError: reason }), reason);
+  });
+  test("other cases are not that", () => {
+    assert.equal(modelRefused(undefined), null);
+    assert.equal(modelRefused({ state: "connected", lastError: reason }), null);
+    assert.equal(modelRefused({ state: "error", lastError: "起動失敗: 別の理由" }), null);
   });
 });

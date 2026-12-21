@@ -1,0 +1,37 @@
+// The agent and model a session runs on a remote Server (#43). The documents are the same as center-client's remote-agents.ts
+// (the ui package does not import center-client). An older center without them: `null` (the section is not shown, no error).
+import { graphql } from "./graphql";
+import { isSchemaRejection } from "./session-changes-util";
+
+export type RemoteAgentState = "usable" | "unreachable" | "unsupported-server" | "unknown-plugin" | "unknown-model" | "out-of-scope" | "checking" | "unreadable";
+export interface RemoteAgentModel { modelId: string; label: string }
+export interface RemoteAgentPlugin { pluginId: string; models: RemoteAgentModel[]; defaultModelId: string | null }
+export interface RemoteAgentServer { name: string; connected: boolean; state: "known" | "unsupported" | "checking" | "unknown"; version: string | null; agents: RemoteAgentPlugin[] | null; message?: string | null }
+export interface RemoteAgentSelection { server: string; pluginId: string; modelId: string; state: RemoteAgentState; message: string | null }
+
+export { Q_SERVERS, Q_SESSION, M_SET, M_REMOVE } from "./remote-agent-docs";
+import { Q_SERVERS, Q_SESSION, M_SET, M_REMOVE } from "./remote-agent-docs";
+
+/** The Servers' capabilities. null = this center does not have the remote agents (older). */
+export async function fetchRemoteAgentServers(): Promise<{ brokerError: string | null; servers: RemoteAgentServer[] } | null> {
+  try {
+    return (await graphql.request<{ remoteAgentServers: { brokerError: string | null; servers: RemoteAgentServer[] } }>(Q_SERVERS)).remoteAgentServers;
+  } catch (e) {
+    if (isSchemaRejection(e)) return null;
+    throw e;
+  }
+}
+/** The saved selections of a session. null = older center. */
+export async function fetchSessionRemoteAgents(name: string): Promise<RemoteAgentSelection[] | null> {
+  try {
+    const r = await graphql.request<{ session: { name: string; remoteAgents: RemoteAgentSelection[] } | null }>(Q_SESSION, { name });
+    return r.session?.remoteAgents ?? [];
+  } catch (e) {
+    if (isSchemaRejection(e)) return null;
+    throw e;
+  }
+}
+export const setRemoteAgent = async (session: string, server: string, pluginId: string, modelId: string) =>
+  (await graphql.request<{ setRemoteAgent: RemoteAgentSelection[] }>(M_SET, { session, server, pluginId, modelId })).setRemoteAgent;
+export const removeRemoteAgent = async (session: string, server: string) =>
+  (await graphql.request<{ removeRemoteAgent: RemoteAgentSelection[] }>(M_REMOVE, { session, server })).removeRemoteAgent;

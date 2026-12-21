@@ -77,7 +77,10 @@ export const onSessionListChanged = (handler: () => void): (() => void) => listC
 export async function refreshSessions(): Promise<SessionList> {
   try {
     const r = await askSession((f) => graphql.request<{ sessions: { reachable: boolean; reason: string | null; sessions: GqlSession[] } }>(qSessions(f)));
-    return keep({ sessions: r.sessions.sessions.map(toSession), reachable: r.sessions.reachable, reason: r.sessions.reason });
+    const rows = r.sessions.sessions.map(toSession);
+    // the center answered that its list cannot be trusted: what it does not have now is kept from the last list, as when it cannot be asked
+    const sessions = r.sessions.reachable ? rows : [...rows, ...lastList.sessions.filter((old) => !rows.some((s) => s.name === old.name))];
+    return keep({ sessions, reachable: r.sessions.reachable, reason: r.sessions.reason });
   } catch (e) {
     return keep({ sessions: lastList.sessions, reachable: false, reason: e instanceof Error ? e.message : String(e) });
   }
@@ -91,6 +94,8 @@ export interface SessionsChange {
   name: string;
   /** `sleepFailed` only: why the sleep request did not end in sleep (short Japanese text from the center). */
   detail?: string | null;
+  /** "agent-deleted": the center moved the session to another agent because an agent was removed (not the user's own change). Absent / null otherwise. */
+  cause?: string | null;
 }
 
 export interface SessionMessage {
@@ -189,9 +194,18 @@ export const createSession = async (name: string, settings?: ProjectSettings, pa
 };
 
 /** Create a session with a named agent (`agentId`, its kind decides the agent). For a non-default named agent only. */
-export const createSessionWithAgentId = async (name: string, agentId: string, settings?: ProjectSettings, path?: string): Promise<Session> => {
+export const createSessionWithAgentId = async (name: string, agentId: string, settings?: ProjectSettings, path?: string, model?: string | null): Promise<Session & { modelPassed: boolean }> => {
   const vars = { name, path: path?.trim() || null, settings: settings ?? null, agentId };
-  return toSession((await askSession((f) => graphql.request<{ createSession: GqlSession }>(mCreateSessionWithAgentId(f), vars))).createSession);
+  if (model) {
+    try {
+      const r = await askSession((f) => graphql.request<{ createSession: GqlSession }>(mCreateSessionWithAgentId(f, true), { ...vars, model }));
+      return { ...toSession(r.createSession), modelPassed: true };
+    } catch (e) {
+      // a center without the `model` argument rejects the document (it did not run): create as before, the caller sets the model afterwards
+      if (!(isSchemaRejection(e) && /argument "model"|"model" on type "Mutation"|Unknown argument/i.test(e instanceof Error ? e.message : String(e)))) throw e;
+    }
+  }
+  return { ...toSession((await askSession((f) => graphql.request<{ createSession: GqlSession }>(mCreateSessionWithAgentId(f), vars))).createSession), modelPassed: false };
 };
 
 /**

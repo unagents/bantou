@@ -7,6 +7,9 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeFileSync } from "node:fs";
 import { checkExchange } from "./schema-check";
+import { buildSchema as buildReleased } from "graphql";
+import { parse as gqlParse, validate as gqlValidate, type GraphQLSchema } from "graphql";
+import { readFileSync as readSdl } from "node:fs";
 import { FakeCenter } from "../../center-client/test/helpers/fake-center";
 import { AUD, PROXY_KEY, goodClaims, makeKey, sign, startJwks, TEAM } from "../test/server/utils/guard/helpers";
 
@@ -24,7 +27,15 @@ function freePort(): Promise<number> {
   });
 }
 
+let releasedSchema: GraphQLSchema | undefined;
+/** The released center's schema (tag v0.1.121): see test/released-center/fixtures. */
+const released = (): GraphQLSchema => (releasedSchema ??= buildReleased(readSdl(fileURLToPath(new URL("../test/released-center/fixtures/center-v0.1.121.graphql", import.meta.url)), "utf8")));
+
 export interface Stack {
+  /** The strict released-center mode: every document is validated against the v0.1.121 schema and refused like the real center when it does not fit. */
+  setReleasedCenter(on: boolean): void;
+  /** How many times each refused document (whitespace folded) was sent, in the strict mode. */
+  refused: Map<string, number>;
   base: string;
   center: FakeCenter;
   /** Headers Cloudflare would add. */
@@ -42,7 +53,7 @@ export interface Stack {
   /** Put a waiting question (`asked`) in the approval ledger. */
   approvalAsk(a: { id: string; session: string; question: string; options: string[] }): void;
   /** Push a `sessions` event from the center to the web backend. */
-  pushSessionsEvent(reason: string, name: string): Promise<void>;
+  pushSessionsEvent(reason: string, name: string, cause?: string): Promise<void>;
   /** Push a `session-message` event (a session's last response of a turn) from the center to the web backend. */
   pushSessionMessage(session: string, text: string, at: string): Promise<void>;
   /** Set the center-wide settings (`centerSettings`; the fields left out are null). */
@@ -58,11 +69,30 @@ export interface Stack {
    * `namedAgentChanged` are there, and every agent can be logged in (default false = an older center: each of them is a validation error).
    */
   setAgentsV2(on: boolean): void;
+  /** The center has `agentDeleteEstimate` / `deleteNamedAgentWithHandover` (default false = an older center: a validation error). `running`: sessions whose move is deferred. `differNext`: the next removal finds the estimate changed. */
+  setAgentDelete(o: { on?: boolean; running?: string[]; differNext?: boolean; countNext?: boolean }): void;
   /**
    * 0.1.112: the center has the agents' colour and the new-session default (`color`, `isNewSessionDefault`, `setDefaultAgent`;
    * default false = a 0.1.111 center: each is a validation error). Needs `setAgentsV2(true)`.
    */
   setAgents112(on: boolean): void;
+  /** The center has the default model (`defaultModelId`, `defaultModelUsable`, `agents.models`). false (default) = a center before it: each is a validation error. Needs `setAgents112`. */
+  setAgentsModel(on: boolean): void;
+  /** #43: the remote agent servers (`remoteAgentServers`; null = an older center without it, the default) and the saved selections per session. */
+  remote: {
+    servers: Record<string, unknown>[] | null;
+    selections: Record<string, Record<string, unknown>[]>;
+    /** `setRemoteAgent` fails with this message while set. */
+    setError: string | null;
+    /** `remoteAgentServers` fails (the center cannot be reached) with this message while set. */
+    serversError: string | null;
+    /** What each `setRemoteAgent` carried. */
+    setRequests: Record<string, unknown>[];
+    /** How many times `remoteAgentServers` was read. */
+    serversReads: number;
+  };
+  /** The add / update / setDefault requests: how long they take (ms), and one refusal for the next of them (`agentCode` = extensions.agentCode). */
+  setAgentOp(o: { delayMs?: number; failNext?: string | null; agentCode?: string | null }): void;
   /** 0.1.111: what `submitAgentCredential` answers (ok false + reason = the center's refusal). The pasted value is never kept (its length is). */
   setAgentCredentialResult(r: { ok: boolean; reason: string | null }): void;
   /** 0.1.111: `submitAgentCredential` does not answer while true (the center is checking the value). */
@@ -143,13 +173,17 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
   let agentLoginSupported = false;
   let agentsV2 = false;
   let agents112 = false;
+  let agentsModel = false;
+  const remote: Stack["remote"] = { servers: null, selections: {}, setError: null, serversError: null, setRequests: [], serversReads: 0 };
+  let agentDelete = { on: false, running: [] as string[], differNext: false, countNext: false };
+  let agentOp: { delayMs: number; failNext: string | null; agentCode: string | null } = { delayMs: 0, failNext: null, agentCode: null };
   let agentCredentialResult: { ok: boolean; reason: string | null } = { ok: true, reason: null };
   let agentCredentialHold = false;
   let agentLoginBefore: Record<string, unknown> = {};
   /** 0.1.111: an agent as the 0.1.111 center lists it (a seed may leave the new fields out). */
   const v2Agent = (a: Record<string, unknown>): Record<string, unknown> => {
     const ok = a.login === "OK";
-    return { loginStatus: ok ? "SIGNED_IN" : "NEEDS_LOGIN", loginReason: ok ? null : "ログインしていない", loginExpiresAt: null, loginHome: "OWN", loginMethod: null, checkedAt: 1, ...(agents112 ? { color: "indigo", isNewSessionDefault: false } : {}), ...structuredClone(a), isDefault: false };
+    return { loginStatus: ok ? "SIGNED_IN" : "NEEDS_LOGIN", loginReason: ok ? null : "ログインしていない", loginExpiresAt: null, loginHome: "OWN", loginMethod: null, checkedAt: 1, ...(agents112 ? { color: "indigo", isNewSessionDefault: false } : {}), ...(agentsModel ? { defaultModelId: null, defaultModelUsable: null } : {}), ...structuredClone(a), isDefault: false };
   };
   const COLORS = ["indigo", "sky", "emerald", "lime", "amber", "orange", "rose", "fuchsia"];
   const nextColor = () => COLORS.reduce((best, c) => ((namedAgents ?? []).filter((a) => a.color === c).length < (namedAgents ?? []).filter((a) => a.color === best).length ? c : best), COLORS[0]!);
@@ -186,7 +220,10 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
   };
   // Drift between this fake and the real center's schema: collected here, thrown by close() (fails the run).
   const violations: string[] = [];
+  let releasedMode = false;
+  const refused = new Map<string, number>();
   const check = (query: string, data: unknown) => {
+    if (releasedMode) return; // the strict mode checks the documents only (the answers are the current shapes, trimmed by the center's real resolvers in production)
     for (const p of checkExchange(query, data)) violations.push(`${query.replace(/\s+/g, " ").slice(0, 60)}: ${p}`);
   };
   const queryOf = new Map<ServerResponse, string>();
@@ -194,6 +231,13 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
   const sessionOf = (s: { name: string; state: string; inputLocked?: boolean }) => {
     const x: Record<string, unknown> = sessionOfAll(s);
     if (center.tools.get("center_without_model")) (delete x.model, delete x.effectiveModel);
+    // a center that knows the model rule (agentsModel) answers the model's id / label / listed / source; the row's own values win
+    if (agentsModel && !center.tools.get("center_without_model")) {
+      const own = (x.model as string | null) ?? null;
+      const ids = (((tool("agent_list") ?? []) as { id: string; models?: { id: string; label?: string }[] }[]).find((k) => k.id === (x.agent as string))?.models ?? []);
+      const hit = own ? ids.find((m) => m.id === own) : undefined;
+      Object.assign(x, { modelId: own, modelLabel: hit ? (hit.label ?? hit.id) : null, modelListed: own ? !!hit : null, modelSource: own ? "OVERRIDE" : null, ...x });
+    }
     return x;
   };
   const sessionOfAll = (s: { name: string; state: string; inputLocked?: boolean }) => ({
@@ -242,9 +286,17 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     const body = (center.log.at(-1)?.body ?? {}) as { query?: string; variables?: Record<string, unknown> };
     const q = body.query ?? "";
     const v = body.variables ?? {};
+    if (releasedMode && q) {
+      const errs = gqlValidate(released(), gqlParse(q));
+      if (errs.length) {
+        const k = q.replace(/\s+/g, " ").trim();
+        refused.set(k, (refused.get(k) ?? 0) + 1);
+        return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: null, errors: errs.map((e) => ({ message: e.message, extensions: { code: "GRAPHQL_VALIDATION_FAILED" } })) })), true;
+      }
+    }
     const json = (data: unknown) => (check(q, data), res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data })));
     if (/^\s*subscription/.test(q)) {
-      if (/namedAgentChanged/.test(q) && (!agentsV2 || (!agents112 && /\bcolor\b/.test(q)))) return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: null, errors: [{ message: 'Cannot query field "namedAgentChanged" on type "Subscription".', extensions: { code: "GRAPHQL_VALIDATION_FAILED" } }] })), true;
+      if (/namedAgentChanged/.test(q) && (!agentsV2 || (!agents112 && /\bcolor\b/.test(q)) || (!agentsModel && /\bdefaultModelId\b/.test(q)))) return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: null, errors: [{ message: 'Cannot query field "namedAgentChanged" on type "Subscription".', extensions: { code: "GRAPHQL_VALIDATION_FAILED" } }] })), true;
       sse(res);
       queryOf.set(res, q);
       if (/conversation\(/.test(q)) {
@@ -266,7 +318,9 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     if (m) mutations.push({ name: m[1]!, variables: v });
     // named agents (W43): the query and the 4 mutations, as the center answers them (duplicate name, path not found, in use)
     {
-      const gqlError = (message: string, code: string) => (res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: null, errors: [{ message, extensions: { code } }] })), true);
+      const gqlError = (message: string, code: string, agentCode?: string | null) => (res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: null, errors: [{ message, extensions: { code, ...(agentCode ? { agentCode } : {}) } }] })), true);
+      // by default this fake is a center before the default model (no `defaultModelId`, no `agents.models`): the screen asks again without them
+      if (!agentsModel && !/remoteAgentServers\s*\{/.test(q) && /\bdefaultModelId\b|\bdefaultModelUsable\b|\bmodels\s*\{/.test(q)) return gqlError('Cannot query field "defaultModelId" on type "NamedAgent".', "GRAPHQL_VALIDATION_FAILED");
       if (!agents112 && namedAgents && (/\bisNewSessionDefault\b/.test(q) || /setDefaultAgent\(/.test(q) || (/\bcolor\b/.test(q) && /namedAgent|NamedAgent|checkAgentLogin/.test(q)))) return gqlError('Cannot query field "color" on type "NamedAgent".', "GRAPHQL_VALIDATION_FAILED");
       if (!agentsV2 && namedAgents && /\bloginStatus\b/.test(q) && !/submitAgentCredential\(/.test(q)) return gqlError('Cannot query field "loginStatus" on type "NamedAgent".', "GRAPHQL_VALIDATION_FAILED");
       if (/submitAgentCredential\(/.test(q)) {
@@ -326,12 +380,23 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
         if (protocolFeaturesUnsupported) return gqlError('Cannot query field "protocolFeatures" on type "CenterVersion".', "GRAPHQL_VALIDATION_FAILED");
         return json({ centerVersion: { protocolFeatures: tempSupported ? ["conversation-v1", "temp-chat-v1"] : ["conversation-v1"] } }), true;
       }
-      const isNamed = /namedAgents\s*[({]|createNamedAgent\(|updateNamedAgent\(|deleteNamedAgent\(|checkAgentExecutable\(|setDefaultAgent\(/.test(q);
+      const isNamed = /namedAgents\s*[({]|createNamedAgent\(|updateNamedAgent\(|deleteNamedAgent\(|agentDeleteEstimate\(|deleteNamedAgentWithHandover\(|checkAgentExecutable\(|setDefaultAgent\(/.test(q);
       if (isNamed && !namedAgents) return gqlError('Cannot query field "namedAgents" on type "Query".', "GRAPHQL_VALIDATION_FAILED");
       const list = namedAgents ?? [];
       if (/checkAgentExecutable\(/.test(q)) {
         const ok = !String(v.path).includes("missing");
         return json({ checkAgentExecutable: { ok, kind: v.kind, resolvedPath: ok ? v.path : null, version: ok ? "9.9.9" : null, reason: ok ? null : "実行 file が見つからない", warning: ok && String(v.path).includes("groupw") ? "path の親の dir に group の書き込み権が在る" : null } }), true;
+      }
+      if (/createNamedAgent\(|updateNamedAgent\(|setDefaultAgent\(/.test(q)) {
+        if (agentOp.delayMs) {
+          const end = res.end.bind(res) as (...a: unknown[]) => ServerResponse;
+          res.end = ((...a: unknown[]) => (setTimeout(() => end(...a), agentOp.delayMs), res)) as typeof res.end;
+        }
+        if (agentOp.failNext) {
+          const { failNext, agentCode } = agentOp;
+          agentOp = { ...agentOp, failNext: null, agentCode: null };
+          return gqlError(failNext, "OPERATION_FAILED", agentCode);
+        }
       }
       if (/createNamedAgent\(/.test(q)) {
         if (v.name === "over-limit") return gqlError("名前つきの agent は 50 個までしか作れない。使わない agent を外してから作る", "OPERATION_FAILED");
@@ -339,6 +404,12 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
         if (String(v.path ?? "").includes("missing")) return gqlError("path の検査に失敗: 実行 file が見つからない", "OPERATION_FAILED");
         const a: Record<string, unknown> = { id: `a${list.length}`, name: v.name, kind: v.kind, isDefault: false, path: v.path ?? null, version: v.path ? "9.9.9" : null, versionReason: null, warning: null, login: "UNKNOWN", sessions: [], sessionCount: 0 };
         if (agents112) Object.assign(a, { color: v.color ?? nextColor(), isNewSessionDefault: list.length === 0 });
+        if (agentsModel) {
+          const ids = (((tool("agent_list") ?? []) as { id: string; models?: { id: string }[] }[]).find((k) => k.id === v.kind)?.models ?? []).map((m) => m.id);
+          if (!v.defaultModelId) return gqlError("defaultModelId が要る", "OPERATION_FAILED", "model_required");
+          if (!ids.includes(String(v.defaultModelId))) return gqlError("そのモデルは無い", "OPERATION_FAILED", "unknown_model");
+          Object.assign(a, { defaultModelId: v.defaultModelId, defaultModelUsable: true });
+        }
         list.push(a);
         agentChanged(a.id as string);
         return json({ createNamedAgent: agentRow(a) }), true;
@@ -354,6 +425,44 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
         changed.forEach((id) => agentChanged(id));
         return json({ setDefaultAgent: changed.map((id) => ({ id })) }), true;
       }
+      if (/agentDeleteEstimate\(|deleteNamedAgentWithHandover\(/.test(q)) {
+        const est = /agentDeleteEstimate\(/.test(q);
+        if (!agentDelete.on) return gqlError(`Cannot query field "${est ? "agentDeleteEstimate" : "deleteNamedAgentWithHandover"}" on type "${est ? "Query" : "Mutation"}".`, "GRAPHQL_VALIDATION_FAILED");
+        const a = list.find((x) => x.id === v.id);
+        if (!a) return gqlError("agent が無い", "OPERATION_FAILED");
+        if (!est && agentOp.delayMs) {
+          const end = res.end.bind(res) as (...a: unknown[]) => ServerResponse;
+          res.end = ((...x: unknown[]) => (setTimeout(() => end(...x), agentOp.delayMs), res)) as typeof res.end;
+        }
+        if (!est && agentOp.failNext) {
+          const { failNext, agentCode } = agentOp;
+          agentOp = { ...agentOp, failNext: null, agentCode: null };
+          return gqlError(failNext, "OPERATION_FAILED", agentCode);
+        }
+        const compute = () => {
+          const ss = a.sessions as string[];
+          const others = list.filter((x) => x.id !== a.id);
+          const to = others.find((x) => x.isDefault) ?? others[0];
+          const deferred = ss.filter((n) => agentDelete.running.includes(n)).length;
+          return { agentId: String(a.id), movingCount: ss.length - deferred, deferredCount: deferred, willBeUnassigned: !to, newDefaultId: to ? String(to.id) : null, newDefaultModelId: to ? ((to.defaultModelId as string | null | undefined) ?? null) : null, moves: [] };
+        };
+        if (est) return json({ agentDeleteEstimate: compute() }), true;
+        // `differNext`: the target's model changed after the estimate was shown. `countNext`: a session became running (only the counts change).
+        const to0 = list.filter((x) => x.id !== a.id).find((x) => x.isDefault) ?? list.filter((x) => x.id !== a.id)[0];
+        if (agentDelete.differNext && to0) { agentDelete = { ...agentDelete, differNext: false }; to0.defaultModelId = "changed-model"; }
+        if (agentDelete.countNext) { const s0 = (a.sessions as string[]).find((n) => !agentDelete.running.includes(n)); agentDelete = { ...agentDelete, countNext: false, running: s0 ? [...agentDelete.running, s0] : agentDelete.running }; }
+        const e = compute();
+        const ex = v.expected as { targetAgentId: string | null; targetModelId: string | null; willBeUnassigned: boolean; movingCount: number; deferredCount: number } | null | undefined;
+        if (ex && (ex.targetAgentId !== e.newDefaultId || ex.targetModelId !== e.newDefaultModelId || ex.willBeUnassigned !== e.willBeUnassigned)) {
+          return json({ deleteNamedAgentWithHandover: { executed: false, removed: false, movedCount: 0, deferredCount: 0, differences: [], estimate: e } }), true;
+        }
+        const differences: string[] = [];
+        if (ex && ex.movingCount !== e.movingCount) differences.push(`移す数が見積りと違う（見積り ${ex.movingCount} → 実際 ${e.movingCount}）`);
+        if (ex && ex.deferredCount !== e.deferredCount) differences.push(`後から移す数が見積りと違う（見積り ${ex.deferredCount} → 実際 ${e.deferredCount}）`);
+        list.splice(list.indexOf(a), 1);
+        agentChanged(String(a.id), true);
+        return json({ deleteNamedAgentWithHandover: { executed: true, removed: true, movedCount: e.movingCount, deferredCount: e.deferredCount, differences, estimate: e } }), true;
+      }
       if (/updateNamedAgent\(|deleteNamedAgent\(/.test(q)) {
         const a = list.find((x) => x.id === v.id);
         if (!a) return gqlError("agent が無い", "OPERATION_FAILED");
@@ -367,6 +476,11 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
         if (v.clearPath) a.path = null;
         else if (v.path) a.path = v.path;
         if (agents112 && v.color) a.color = v.color;
+        if (agentsModel && v.defaultModelId) {
+          const ids = (((tool("agent_list") ?? []) as { id: string; models?: { id: string }[] }[]).find((k) => k.id === a.kind)?.models ?? []).map((m) => m.id);
+          if (!ids.includes(String(v.defaultModelId))) return gqlError("そのモデルは無い", "OPERATION_FAILED", "unknown_model");
+          Object.assign(a, { defaultModelId: v.defaultModelId, defaultModelUsable: true });
+        }
         if (agents112) agentChanged(String(a.id));
         return json({ updateNamedAgent: agentRow(a) }), true;
       }
@@ -460,6 +574,26 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
       const reason = asked ? ((center.tools.get("set_model_restart_refusal") as unknown as string | undefined) ?? null) : null;
       return json({ setSessionModel: { name: String(v.name), model, effectiveModel: model, modelRestarted: asked ? reason === null : null, modelRestartReason: reason } }), true;
     }
+    // #43: the remote agent of a session (before `sessions {`: its query has that too)
+    if (/remoteAgentServers\s*\{|remoteAgents\s*\{|setRemoteAgent\(|removeRemoteAgent\(/.test(q)) {
+      const err = (message: string, code = "GRAPHQL_VALIDATION_FAILED") => (res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: null, errors: [{ message, extensions: { code } }] })), true);
+      if (!remote.servers) return err(/remoteAgentServers/.test(q) ? 'Cannot query field "remoteAgentServers" on type "Query".' : 'Cannot query field "remoteAgents" on type "Session".');
+      if (/remoteAgentServers\s*\{/.test(q)) remote.serversReads++;
+      if (/remoteAgentServers\s*\{/.test(q)) return remote.serversError ? err(remote.serversError, "INTERNAL") : (json({ remoteAgentServers: { brokerError: null, servers: structuredClone(remote.servers) } }), true);
+      if (/setRemoteAgent\(/.test(q)) {
+        remote.setRequests.push({ ...v });
+        if (remote.setError) return err(remote.setError, "OPERATION_FAILED");
+        const sel = { server: String(v.server), pluginId: String(v.pluginId), modelId: String(v.modelId), state: "usable", message: null };
+        const cur = remote.selections[String(v.session)] ?? [];
+        remote.selections[String(v.session)] = [...cur.filter((r) => r.server !== sel.server), sel];
+        return json({ setRemoteAgent: structuredClone(remote.selections[String(v.session)]) }), true;
+      }
+      if (/removeRemoteAgent\(/.test(q)) {
+        remote.selections[String(v.session)] = (remote.selections[String(v.session)] ?? []).filter((r) => r.server !== v.server);
+        return json({ removeRemoteAgent: structuredClone(remote.selections[String(v.session)]) }), true;
+      }
+      return json({ session: { name: String(v.name), remoteAgents: structuredClone(remote.selections[String(v.name)] ?? []) } }), true;
+    }
     if (/startSessionLogin\(/.test(q)) {
       // W61: `login_url` overrides the URL (a short claude.ai one, or null = claude waits for a code without a URL)
       const set = center.tools.has("login_url");
@@ -521,7 +655,12 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
       if (!row || !a) return fail("no such session / agent", "OPERATION_FAILED");
       if (a.kind !== (row.agent ?? "claude") && v.acknowledgeNewConversation !== true) return fail("会話は新しく始まる。確認が要る", "OPERATION_FAILED");
       // another kind: the center drops the session's own model (R22)
-      if (a.kind !== (row.agent ?? "claude")) Object.assign(row, { model: null, effectiveModel: null });
+      // the center's row answers the new kind's capabilities (sessions.ts: capabilities follow the saved agent), so the label follows
+      if (a.kind !== (row.agent ?? "claude")) {
+        Object.assign(row, { model: null, effectiveModel: null });
+        const caps = ((tool("agent_list") ?? []) as { id: string; capabilities?: Record<string, unknown> }[]).find((k) => k.id === a.kind)?.capabilities;
+        if (caps) Object.assign(row, { capabilities: caps });
+      }
       Object.assign(row, { agent: String(a.kind), agentId: String(a.id), agentName: String(a.name) });
       const s2 = sessionOf(row as { name: string; state: string });
       return json({ setSessionAgent: { name: s2.name, agent: s2.agent, agentId: s2.agentId, agentName: s2.agentName, model: s2.model, state: s2.state, sleeping: s2.sleeping } }), true;
@@ -570,6 +709,8 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     }
     // add session: the new session is listed from now on (its path is what the screen sent)
     if (/createSession\(/.test(q)) {
+      const refuse = tool("create_session_error") as unknown as { message: string; agentCode: string } | undefined;
+      if (refuse) return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: null, errors: [{ message: refuse.message, extensions: { code: "OPERATION_FAILED", agentCode: refuse.agentCode } }] })), true;
       const named = v.agentId ? (namedAgents ?? []).find((a) => a.id === v.agentId) : undefined;
       const made = { name: String(v.name), state: "connected", ...(named ? { agent: String(named.kind), agentId: String(named.id), agentName: String(named.name) } : {}) };
       center.tools.set("session_list", [...((tool("session_list") ?? []) as { name: string; state: string }[]), made]);
@@ -580,7 +721,8 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
       const field = /\bmodel\b/.test(q) ? "model" : "effectiveModel";
       return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: null, errors: [{ message: `Cannot query field "${field}" on type "Session".`, extensions: { code: "GRAPHQL_VALIDATION_FAILED" } }] })), true;
     }
-    else if (/sessions\s*\{/.test(q)) return json({ sessions: { reachable: !tool("sessions_unreachable"), reason: (tool("sessions_unreachable") as unknown as string | undefined) ?? null, sessions: ((tool("session_list") ?? []) as { name: string; state: string; inputLocked?: boolean }[]).map(sessionOf) } }), true;
+    else if (/sessions\s*\{/.test(q) && !agentsModel && /\bmodelListed\b/.test(q)) return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: null, errors: [{ message: 'Cannot query field "modelListed" on type "Session".', extensions: { code: "GRAPHQL_VALIDATION_FAILED" } }] })), true;
+    else if (/sessions\s*\{/.test(q)) return json({ sessions: { reachable: !tool("sessions_unreachable"), reason: ((tool("sessions_unreachable") ?? tool("sessions_reason")) as unknown as string | undefined) ?? null, sessions: ((tool("session_list") ?? []) as { name: string; state: string; inputLocked?: boolean }[]).map(sessionOf) } }), true;
     else if (/remotes\s*\{/.test(q)) return json({ remotes: (tool("remote_list") ?? []).map((r) => ({ finishedAt: null, model: null, session: null, ...r })) }), true;
     // before `servers {`: the serverMaxParallel query also has a `servers { ... }` field
     else if (/serverMaxParallel/.test(q)) return json({ serverMaxParallel: { brokerError: null, servers: tool("server_max_parallel") ?? [] } }), true;
@@ -654,9 +796,9 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     approvalAsk: (a) => {
       approvals.push({ operation: "merge", target: {}, digest: `sha256-${a.id}`, status: "asked", askedAt: new Date().toISOString(), option: null, resolvedBy: null, resolvedAt: null, revokedBy: null, revokedAt: null, withdrawnAt: null, ackedAt: null, declineReason: null, sessionGoneAt: null, ...a });
     },
-    pushSessionsEvent: async (reason, name) => {
+    pushSessionsEvent: async (reason, name, cause) => {
       for (let i = 0; i < 100 && conns.length === 0; i++) await new Promise((r) => setTimeout(r, 50));
-      for (const c of conns.filter((x) => kindOf.get(x) === "sessionsChanged")) next(c, { sessionsChanged: { reason, name, detail: null } });
+      for (const c of conns.filter((x) => kindOf.get(x) === "sessionsChanged")) next(c, { sessionsChanged: { reason, name, detail: null, cause: cause ?? null } });
     },
     pushSessionMessage: async (session, text, at) => {
       for (let i = 0; i < 100 && conns.length === 0; i++) await new Promise((r) => setTimeout(r, 50));
@@ -666,6 +808,10 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
       centerSettings = { ...CENTER_BLANK, ...x };
     },
     setAgents112: (on) => { agents112 = on; },
+    remote,
+    setAgentsModel: (on) => { agentsModel = on; },
+    setAgentDelete: (o) => { agentDelete = { ...agentDelete, ...o }; },
+    setAgentOp: (o) => { agentOp = { ...agentOp, ...o }; },
     setNamedAgents: (list) => {
       namedAgents = list ? structuredClone(list) : null;
     },
@@ -714,6 +860,10 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
       agentLoginRefuse = null;
       agentsV2 = false;
       agents112 = false;
+      agentsModel = false;
+      Object.assign(remote, { servers: null, selections: {}, setError: null, serversError: null, setRequests: [], serversReads: 0 });
+      agentOp = { delayMs: 0, failNext: null, agentCode: null };
+      agentDelete = { on: false, running: [], differNext: false, countNext: false };
       agentCredentialResult = { ok: true, reason: null };
       agentCredentialHold = false;
     },
@@ -751,5 +901,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     answerAskRequests,
     logs: () => log,
     close,
+    setReleasedCenter: (on: boolean) => { releasedMode = on; },
+    refused,
   };
 }

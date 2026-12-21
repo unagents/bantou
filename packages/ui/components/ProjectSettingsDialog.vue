@@ -123,7 +123,7 @@ async function saveAndRestart() {
 </script>
 
 <template>
-  <UModal v-model:open="open" :title="`${name} の設定`" description="このプロジェクト（session）の設定。center に保存される" :ui="{ content: 'max-w-2xl' }">
+  <UModal v-model:open="open" :title="`${name} の設定`" description="このプロジェクト（session）の設定。center に保存される" :ui="{ content: 'max-w-2xl', header: 'shrink-0 pe-12 sm:pe-14' }">
     <template #body>
       <div class="flex flex-col gap-3" data-testid="settings-dialog">
         <UFormField label="名前" :error="nameError ?? undefined" help="英数字と _ - のみ。center の一覧にある他の名前とは重複できない">
@@ -152,6 +152,7 @@ async function saveAndRestart() {
         <SessionAgentField v-if="row" :key="`agent-${name}`" :name="name" :row="row" :disabled="!!unusable" @updated="emit('updated')" />
         <SessionModelField v-if="row" :key="name" :name="name" :row="row" :disabled="!!unusable" @updated="emit('updated')" />
         <SessionAgentOptionsField v-if="row" :key="`agent-options-${name}`" :name="name" :row="row" :disabled="!!unusable" @updated="emit('updated')" />
+        <SessionRemoteAgentField v-if="row" :key="`remote-agent-${name}`" :name="name" :row="row" :disabled="!!unusable" @updated="emit('updated')" />
         <ProjectSettingsFields v-model="draft" id-prefix="settings" :can-pick="canPick" session-scope :agent="agentScope" @error="actionError = $event" />
         <p v-if="problem" class="text-cork-danger-text text-xs" data-testid="settings-problem">{{ problem }}</p>
         <div class="flex items-center justify-end gap-2">

@@ -18,7 +18,7 @@ export const sessionFields = (f: SessionFieldSet = ALL_SESSION_FIELDS) => `name 
   contextUsage { usedTokens windowTokens percent updatedAt }
   instructions activity activityAt background { subagents tasks }
   remote { running waitingReply unreachable { ${ISSUE} } lost { ${ISSUE} } stopped { ${ISSUE} } }
-  auth loginUrl loginError sleeping${f.inputLocked ? " inputLocked" : ""}${f.agent ? ` agent backgroundKnown capabilities { ${CAPABILITIES_FIELDS}${f.agentExtras ? ` ${CAPABILITIES_EXTRA_FIELDS}` : ""} }` : ""}${f.model ? " model" : ""}${f.effectiveModel ? " effectiveModel" : ""}${f.agentId ? " agentId agentName" : ""}${f.view ? " view" : ""}`;
+  auth loginUrl loginError sleeping${f.inputLocked ? " inputLocked" : ""}${f.agent ? ` agent backgroundKnown capabilities { ${CAPABILITIES_FIELDS}${f.agentExtras ? ` ${CAPABILITIES_EXTRA_FIELDS}` : ""} }` : ""}${f.model ? " model" : ""}${f.effectiveModel ? " effectiveModel" : ""}${f.agentId ? " agentId agentName" : ""}${f.view ? " view" : ""}${f.modelView ? " modelId modelLabel modelListed modelSource" : ""}`;
 
 export const SESSION_FIELDS = sessionFields();
 const SETTINGS_FIELDS = "instructions addDirs outputStyle servers mcpServers memory projectMemory mcp mcpConnections mcpSecrets coordinator";
@@ -31,6 +31,8 @@ export const Q_AGENTS = `query Agents { agents { id label available reason capab
 /** The per-agent setting items (`agents.options`). A request of its own: a center without it rejects only this one (see `api/agent-options.ts`). */
 export const Q_AGENT_OPTIONS = "query AgentOptions { agents { id options { key label kind choices { value label } help applies } } }";
 /** Whether bantou handles the login of each kind (`agents.login`). A request of its own: a center without it rejects only this one. */
+/** The kinds' model lists (the default-model choice). A center without `models` rejects it: the screen shows 「center を更新すると選べます」. */
+export const Q_AGENT_MODELS = "query AgentModels { agents { id label models { id label } recommendedModelId catalogAvailable catalogReason } }";
 export const Q_AGENT_LOGIN_KINDS = "query AgentLoginKinds { agents { id login } }";
 /** The session's saved values of those items (`Session.agentOptions`). A request of its own for the same reason. */
 export const Q_SESSION_AGENT_OPTIONS = "query SessionAgentOptions($name: String!) { session(name: $name) { name agentOptions { key value } } }";
@@ -57,8 +59,8 @@ export const Q_RC_STATUS = "query RcStatus { rcStatus { project path state pid s
 export const mCreateSession = (f?: SessionFieldSet, withAgent = false) =>
   `mutation CreateSession($name: String!, $path: String, $settings: ProjectSettingsInput${withAgent ? ", $agent: String" : ""}) { createSession(name: $name, path: $path, settings: $settings${withAgent ? ", agent: $agent" : ""}) { ${sessionFields(f)} } }`;
 /** createSession with a named agent (`agentId`; a center with `namedAgents` only). */
-export const mCreateSessionWithAgentId = (f?: SessionFieldSet) =>
-  `mutation CreateSession($name: String!, $path: String, $settings: ProjectSettingsInput, $agentId: String) { createSession(name: $name, path: $path, settings: $settings, agentId: $agentId) { ${sessionFields(f)} } }`;
+export const mCreateSessionWithAgentId = (f?: SessionFieldSet, withModel = false) =>
+  `mutation CreateSession($name: String!, $path: String, $settings: ProjectSettingsInput, $agentId: String${withModel ? ", $model: String" : ""}) { createSession(name: $name, path: $path, settings: $settings, agentId: $agentId${withModel ? ", model: $model" : ""}) { ${sessionFields(f)} } }`;
 export const mUpdateSession = (f?: SessionFieldSet) => `mutation UpdateSession($name: String!, $newName: String, $path: String, $move: Boolean) { updateSession(name: $name, newName: $newName, path: $path, move: $move) { ${sessionFields(f)} } }`;
 /** Only used with the user's acknowledgement: a center before this argument rejects the document, so the plain one above stays for the normal sleep. */
 export const M_SLEEP_SESSION_ACK = "mutation SleepSessionAck($name: String!, $ack: Boolean) { sleepSession(name: $name, acknowledgeUnknownBackground: $ack) { name state accepted sleeping pending } }";
@@ -80,7 +82,9 @@ export const M_ATTACH_TO_SESSION = "mutation AttachToSession($session: String!, 
 
 // -- subscription documents ---------------------------------------------------------------------------------
 
-export const S_SESSIONS_CHANGED = "subscription SessionsChanged { sessionsChanged { reason name detail } }";
+export const S_SESSIONS_CHANGED = "subscription SessionsChanged { sessionsChanged { reason name detail cause } }";
+/** For a center whose schema has `detail` but no `cause` (before the model rule). */
+export const S_SESSIONS_CHANGED_NO_CAUSE = "subscription SessionsChanged { sessionsChanged { reason name detail } }";
 /** For a center whose schema has no `detail` yet (an older host): the same stream without it. */
 export const S_SESSIONS_CHANGED_NO_DETAIL = "subscription SessionsChanged { sessionsChanged { reason name } }";
 export const S_SESSION_MESSAGE = "subscription SessionMessage { sessionMessage { session text at } }";
@@ -158,15 +162,17 @@ export const NAMED_AGENT_FIELDS_LEGACY = "id name kind isDefault path version ve
 /** + the equal-footing fields (named-agents.md A.5). An older center rejects them: the screen asks again with `NAMED_AGENT_FIELDS_LEGACY` (A.12). */
 export const NAMED_AGENT_FIELDS_111 = `${NAMED_AGENT_FIELDS_LEGACY} loginStatus loginReason loginExpiresAt loginHome loginMethod checkedAt`;
 /** + the colour and the new-session default (0.1.112). A 0.1.111 center rejects them: the screen asks again with `NAMED_AGENT_FIELDS_111` (the icon stays purple, no default choice). */
-export const NAMED_AGENT_FIELDS = `${NAMED_AGENT_FIELDS_111} color isNewSessionDefault`;
+export const NAMED_AGENT_FIELDS_112 = `${NAMED_AGENT_FIELDS_111} color isNewSessionDefault`;
+/** + the default model (`defaultModelId` / `defaultModelUsable`). A 0.1.112 center rejects them: the screen asks again with `NAMED_AGENT_FIELDS_112` (no model choice). */
+export const NAMED_AGENT_FIELDS = `${NAMED_AGENT_FIELDS_112} defaultModelId defaultModelUsable`;
 /** The documents that return a NamedAgent, for the given field list; `color`: the create / update documents take a `color` argument (0.1.112). */
-export const namedAgentDocs = (fields: string, color = fields === NAMED_AGENT_FIELDS) => ({
+export const namedAgentDocs = (fields: string, color = fields === NAMED_AGENT_FIELDS || fields === NAMED_AGENT_FIELDS_112, model = fields === NAMED_AGENT_FIELDS) => ({
   Q_NAMED_AGENTS: `query NamedAgents($refreshVersions: Boolean) { namedAgents(refreshVersions: $refreshVersions) { ${fields} } }`,
   M_CREATE_NAMED_AGENT: color
-    ? `mutation CreateNamedAgent($name: String!, $kind: String!, $path: String, $color: String) { createNamedAgent(name: $name, kind: $kind, path: $path, color: $color) { ${fields} } }`
+    ? `mutation CreateNamedAgent($name: String!, $kind: String!, $path: String, $color: String${model ? ", $defaultModelId: String" : ""}) { createNamedAgent(name: $name, kind: $kind, path: $path, color: $color${model ? ", defaultModelId: $defaultModelId" : ""}) { ${fields} } }`
     : `mutation CreateNamedAgent($name: String!, $kind: String!, $path: String) { createNamedAgent(name: $name, kind: $kind, path: $path) { ${fields} } }`,
   M_UPDATE_NAMED_AGENT: color
-    ? `mutation UpdateNamedAgent($id: String!, $name: String, $path: String, $clearPath: Boolean, $color: String) { updateNamedAgent(id: $id, name: $name, path: $path, clearPath: $clearPath, color: $color) { ${fields} } }`
+    ? `mutation UpdateNamedAgent($id: String!, $name: String, $path: String, $clearPath: Boolean, $color: String${model ? ", $defaultModelId: String" : ""}) { updateNamedAgent(id: $id, name: $name, path: $path, clearPath: $clearPath, color: $color${model ? ", defaultModelId: $defaultModelId" : ""}) { ${fields} } }`
     : `mutation UpdateNamedAgent($id: String!, $name: String, $path: String, $clearPath: Boolean) { updateNamedAgent(id: $id, name: $name, path: $path, clearPath: $clearPath) { ${fields} } }`,
   M_CHECK_AGENT_LOGIN: `mutation CheckAgentLogin($agentId: String!) { checkAgentLogin(agentId: $agentId) { ${fields} } }`,
 });
@@ -180,8 +186,12 @@ export const M_SUBMIT_AGENT_CREDENTIAL = "mutation SubmitAgentCredential($agentI
 /** One agent's change (named-agents.md A.5). An older center rejects it: the screen polls `namedAgents` every 3 s. */
 export const S_NAMED_AGENT_CHANGED = `subscription NamedAgentChanged { namedAgentChanged { id removed agent { ${NAMED_AGENT_FIELDS} } } }`;
 /** The same for a 0.1.111 center (no colour, no new-session default). */
+export const S_NAMED_AGENT_CHANGED_112 = `subscription NamedAgentChanged { namedAgentChanged { id removed agent { ${NAMED_AGENT_FIELDS_112} } } }`;
 export const S_NAMED_AGENT_CHANGED_111 = `subscription NamedAgentChanged { namedAgentChanged { id removed agent { ${NAMED_AGENT_FIELDS_111} } } }`;
 export const M_DELETE_NAMED_AGENT = `mutation DeleteNamedAgent($id: String!) { deleteNamedAgent(id: $id) }`;
+/** Delete estimate (centers with agentDeleteEstimate; an older one rejects the schema). */
+export const Q_AGENT_DELETE_ESTIMATE = `query AgentDeleteEstimate($id: String!) { agentDeleteEstimate(id: $id) { agentId movingCount deferredCount willBeUnassigned newDefaultId newDefaultModelId moves { session running sleeping kindChange toAgentId toKind toModelId deferred } } }`;
+export const M_DELETE_NAMED_AGENT_HANDOVER = `mutation DeleteNamedAgentWithHandover($id: String!, $confirmed: Boolean!, $expected: AgentDeleteExpectedInput) { deleteNamedAgentWithHandover(id: $id, confirmed: $confirmed, expected: $expected) { executed removed movedCount deferredCount differences estimate { agentId movingCount deferredCount willBeUnassigned newDefaultId newDefaultModelId moves { session running sleeping kindChange toAgentId toKind toModelId deferred } } } }`;
 /** Switch a session's agent (setSessionAgent). Refused with the reason (busy, kind change without acknowledgement, ...). */
 export const M_SET_SESSION_AGENT = `mutation SetSessionAgent($name: String!, $agentId: String!, $acknowledgeNewConversation: Boolean) { setSessionAgent(name: $name, agentId: $agentId, acknowledgeNewConversation: $acknowledgeNewConversation) { name agent agentId agentName model state sleeping } }`;
 export const M_CHECK_AGENT_EXECUTABLE = `mutation CheckAgentExecutable($kind: String!, $path: String!) { checkAgentExecutable(kind: $kind, path: $path) { ok kind resolvedPath version reason warning } }`;

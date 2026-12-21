@@ -39,13 +39,14 @@ test.describe("session model (W33)", () => {
 
   test("R20 M-b: back to the default right after a model, the old model's name does not stay", async ({ page }) => {
     await page.goto("/");
+    await page.evaluate(() => { (window as unknown as { __BANTOU_MOCK__: { agentsModel: boolean } }).__BANTOU_MOCK__.agentsModel = true; });
     await withMock(page, (m) => {
       m.centerCommonModel = "center-common";
     });
     await putSession(page, { name: "mb", model: null });
     await pickSession(page, "mb");
     const dlg = await openSettings(page, "mb");
-    await dlg.getByTestId("settings-model-input").fill("sonnet");
+    await dlg.getByTestId("settings-model-input-select").selectOption("sonnet");
     await dlg.getByTestId("settings-model-save").click();
     await expect(dlg.getByTestId("settings-model-current")).toContainText("sonnet");
     await dlg.getByTestId("settings-model-default").click();
@@ -56,13 +57,14 @@ test.describe("session model (W33)", () => {
 
   test("R20 L-a: the center's refusal for a model is about the next launch, not a resession", async ({ page }) => {
     await page.goto("/");
+    await page.evaluate(() => { (window as unknown as { __BANTOU_MOCK__: { agentsModel: boolean } }).__BANTOU_MOCK__.agentsModel = true; });
     await withMock(page, (m) => {
       m.setModelRestartRefusal = "未完了の remote の指示が 1 件あるの間は起こし直さない。次の起動から反映する";
     });
     await putSession(page, { name: "la", model: null });
     await pickSession(page, "la");
     const dlg = await openSettings(page, "la");
-    await dlg.getByTestId("settings-model-input").fill("opus");
+    await dlg.getByTestId("settings-model-input-select").selectOption("opus");
     await dlg.getByTestId("settings-model-when").getByText("今すぐ起こし直して反映する").click();
     await dlg.getByTestId("settings-model-save").click();
     await expect(dlg.getByTestId("settings-model-done")).toContainText("次の起動から反映する");
@@ -71,6 +73,7 @@ test.describe("session model (W33)", () => {
 
   test("the header shows the model (the default too) and no agent name; saving a model sends name/model/restart and the header follows", async ({ page }) => {
     await page.goto("/");
+    await page.evaluate(() => { (window as unknown as { __BANTOU_MOCK__: { agentsModel: boolean } }).__BANTOU_MOCK__.agentsModel = true; });
     await putSession(page, { name: "m1", model: null });
     await pickSession(page, "m1");
     const mark = page.getByTestId("session-main").getByTestId("session-model-mark");
@@ -79,7 +82,7 @@ test.describe("session model (W33)", () => {
     await expect(mark.getByTestId("session-model-name")).toHaveText("既定");
 
     const dlg = await openSettings(page, "m1");
-    await dlg.getByTestId("settings-model-input").fill("sonnet");
+    await dlg.getByTestId("settings-model-input-select").selectOption("sonnet");
     await dlg.getByTestId("settings-model-when").getByText("今すぐ起こし直して反映する").click();
     await dlg.getByTestId("settings-model-save").click();
     await expect(dlg.getByTestId("settings-model-done")).toContainText("起こし直した");
@@ -96,10 +99,11 @@ test.describe("session model (W33)", () => {
 
   test("a working session: 'now' asks once before interrupting; a stopped one only saves", async ({ page }) => {
     await page.goto("/");
+    await page.evaluate(() => { (window as unknown as { __BANTOU_MOCK__: { agentsModel: boolean } }).__BANTOU_MOCK__.agentsModel = true; });
     await putSession(page, { name: "busy", activity: "working", model: null });
     await putSession(page, { name: "off", state: "stopped", pid: null, model: "opus" });
     const dlg = await openSettings(page, "busy");
-    await dlg.getByTestId("settings-model-input").fill("opus");
+    await dlg.getByTestId("settings-model-input-select").selectOption("opus");
     await dlg.getByTestId("settings-model-when").getByText("今すぐ起こし直して反映する").click();
     await dlg.getByTestId("settings-model-save").click();
     await expect(dlg.getByTestId("settings-model-confirm")).toBeVisible();
@@ -118,18 +122,20 @@ test.describe("session model (W33)", () => {
 
   test("the center's refusal is shown in the dialog", async ({ page }) => {
     await page.goto("/");
+    await page.evaluate(() => { (window as unknown as { __BANTOU_MOCK__: { agentsModel: boolean } }).__BANTOU_MOCK__.agentsModel = true; });
     await putSession(page, { name: "bad", model: null });
     await withMock(page, (m) => {
       m.setModelError = "model の名前の形が合わない: a b";
     });
     const dlg = await openSettings(page, "bad");
-    await dlg.getByTestId("settings-model-input").fill("a b");
+    await dlg.getByTestId("settings-model-input-select").selectOption("sonnet");
     await dlg.getByTestId("settings-model-save").click();
     await expect(dlg.getByTestId("settings-model-error")).toContainText("model の名前の形が合わない");
   });
 
   test("W38: the default shows the center's common model in brackets; the tooltip says where it comes from", async ({ page }) => {
     await page.goto("/");
+    await page.evaluate(() => { (window as unknown as { __BANTOU_MOCK__: { agentsModel: boolean } }).__BANTOU_MOCK__.agentsModel = true; });
     await withMock(page, (m) => { m.centerCommonModel = "opus"; });
     await putSession(page, { name: "d1", model: null });
     await pickSession(page, "d1");
@@ -142,6 +148,7 @@ test.describe("session model (W33)", () => {
 
   test("W38: an older center (no Session.model): there is no mark (no agent name any more), the dialog's field is off with the reason", async ({ page }) => {
     await page.goto("/");
+    await page.evaluate(() => { (window as unknown as { __BANTOU_MOCK__: { agentsModel: boolean } }).__BANTOU_MOCK__.agentsModel = true; });
     await withMock(page, (m) => { m.centerWithoutModel = true; });
     await putSession(page, { name: "old1" });
     await pickSession(page, "old1");
@@ -150,20 +157,21 @@ test.describe("session model (W33)", () => {
     await expect(page.getByTestId("session-main").getByTestId("session-bar-name")).toHaveText("old1");
     await page.locator('[data-testid=session-settings-open][data-name="old1"]').click();
     const dlg = page.getByTestId("settings-dialog").getByTestId("settings-model");
-    await expect(dlg.getByTestId("settings-model-input")).toBeDisabled();
+    await expect(dlg.getByTestId("settings-model-input-select")).toBeDisabled();
     await expect(dlg).toContainText("center の更新が要る");
   });
 
   test("W38: a session the center cannot re-launch now: 'now' is off with the reason; the center's refusal is shown after a save", async ({ page }) => {
     await page.goto("/");
+    await page.evaluate(() => { (window as unknown as { __BANTOU_MOCK__: { agentsModel: boolean } }).__BANTOU_MOCK__.agentsModel = true; });
     await putSession(page, { name: "ask1", activity: "needs-input", model: null });
     let dlg = await openSettings(page, "ask1");
-    await expect(dlg.getByTestId("settings-model-restart-blocked")).toContainText("今は起こし直せない（許可や問いの返答待ち（needs-input））");
+    await expect(dlg.getByTestId("settings-model-restart-blocked")).toContainText("今は起こし直せない（許可や問いの返答待ち）。次の起動から反映する");
     await page.keyboard.press("Escape");
     await putSession(page, { name: "rf1", model: null });
     await withMock(page, (m) => { m.setModelRestartRefusal = "未完了の remote の指示が 1 件ある。終わってから申告する"; });
     dlg = await openSettings(page, "rf1");
-    await dlg.getByTestId("settings-model-input").fill("sonnet");
+    await dlg.getByTestId("settings-model-input-select").selectOption("sonnet");
     await dlg.getByTestId("settings-model-when").getByText("今すぐ起こし直して反映する").click();
     await dlg.getByTestId("settings-model-save").click();
     await expect(dlg.getByTestId("settings-model-done")).toContainText("今は起こし直せない（未完了の remote の指示が 1 件ある");
@@ -185,6 +193,7 @@ test.describe("session model header at 800px (W39)", () => {
   ] as const) {
     test(label, async ({ page }) => {
       await page.goto("/");
+    await page.evaluate(() => { (window as unknown as { __BANTOU_MOCK__: { agentsModel: boolean } }).__BANTOU_MOCK__.agentsModel = true; });
       await withMock(page, (m, c) => { m.centerCommonModel = c; }, common);
       await putSession(page, { ...row });
       await pickSession(page, row.name);
@@ -216,6 +225,7 @@ for (const width of [320, 800]) {
     const LONG_AGENT = "named-agent-with-a-long-name-forty-chars";
     test("the mark's title has the agent's full name", async ({ page }) => {
       await page.goto("/");
+    await page.evaluate(() => { (window as unknown as { __BANTOU_MOCK__: { agentsModel: boolean } }).__BANTOU_MOCK__.agentsModel = true; });
       await putSession(page, { name: "la1", model: null, agent: "claude", agentId: "a9", agentName: LONG_AGENT });
       await pickSession(page, "la1");
       const bar = page.getByTestId("session-main").getByTestId("session-bar");

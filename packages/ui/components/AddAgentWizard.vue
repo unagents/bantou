@@ -3,12 +3,13 @@
 // Steps: kind → name (the kind's name filled in) → login → done. The row is made at 「保存」 of the name step.
 import { fetchAgents, type CenterAgent } from "../api";
 import { fetchNoLoginKinds } from "../api/agent-options";
+import { kindModelsOf } from "../api/agent-model-logic";
 import { nextAgentColor } from "../composables/agentView";
-import { agentExecutableCheck, namedAgentCreate, type NamedAgent, type NamedAgentKind } from "../api/center";
+import { agentErrorText, agentExecutableCheck, fetchKindModels, namedAgentCreate, type KindModels, type NamedAgent, type NamedAgentKind } from "../api/center";
 
 const open = defineModel<boolean>("open", { required: true });
 /** `paste`: the center takes a pasted credential (false: an older one). `canLogin`: it can log an agent in at all (a still older one cannot: saved, and closed). */
-const props = withDefaults(defineProps<{ existing: string[]; paste?: boolean; canLogin?: boolean; /** The colours the rows use now (null: a center older than 0.1.112, no colour to choose). */ existingColors?: string[] | null }>(), { paste: true, canLogin: true, existingColors: null });
+const props = withDefaults(defineProps<{ existing: string[]; /** false: the center has no default-model choice (an older one): no model field, and the save goes without it. */ models?: boolean; paste?: boolean; canLogin?: boolean; /** The colours the rows use now (null: a center older than 0.1.112, no colour to choose). */ existingColors?: string[] | null }>(), { paste: true, canLogin: true, existingColors: null, models: true });
 /** `changed`: an agent was made, or logged in (the list reads again). */
 const emit = defineEmits<{ changed: [agent: NamedAgent] }>();
 
@@ -18,6 +19,14 @@ const kind = ref<NamedAgentKind>("claude");
 const name = ref("");
 const path = ref("");
 const kinds = ref<CenterAgent[]>([]);
+/** null: the center has no lists (older). undefined: not read yet. */
+const kindModels = ref<KindModels[] | null | undefined>(undefined);
+const modelId = ref<string | null>(null);
+const kindModel = computed(() => kindModelsOf(kindModels.value, kind.value));
+/** The model choice is there and needed: a list that is ready. */
+const modelNeeded = computed(() => props.models && kindModels.value !== null);
+const modelMissing = computed(() => modelNeeded.value && !modelId.value);
+const modelBlocked = computed(() => modelNeeded.value && (kindModels.value === undefined || !kindModel.value?.catalogAvailable));
 /** The kinds whose login bantou does not handle (JAI): no login step; the wizard ends at the save. */
 const noLogin = ref<string[]>([]);
 let noLoginRead: Promise<string[]> = Promise.resolve([]);
@@ -47,15 +56,23 @@ const trimmed = computed(() => name.value.trim());
 const nameError = computed(() => (trimmed.value && !created.value && props.existing.includes(trimmed.value) ? "既に使われている名前" : null));
 const canNext = computed(() => !missing(kind.value) || !!checkResult.value?.ok);
 
+/** A name no row has: the kind's own, else `kind-2`, `kind-3`... (so the red 「既に使われている名前」 is not there at the start). */
+const freeName = (k: string) => {
+  if (!props.existing.includes(k)) return k;
+  for (let i = 2; ; i++) if (!props.existing.includes(`${k}-${i}`)) return `${k}-${i}`;
+};
+
 onMounted(() => {
   fetchAgents().then((l) => (kinds.value = l)).catch(() => (kinds.value = []));
+  fetchKindModels().then((l) => (kindModels.value = l)).catch(() => (kindModels.value = []));
   // a failed read: every kind keeps its login step (as before)
   noLoginRead = fetchNoLoginKinds().catch(() => []);
   void noLoginRead.then((l) => (noLogin.value = l));
-  name.value = kind.value;
+  name.value = freeName(kind.value);
 });
 watch(kind, (k) => {
-  name.value = k;
+  modelId.value = null;
+  name.value = freeName(k);
   checkResult.value = null;
   path.value = "";
 });
@@ -75,17 +92,17 @@ async function check() {
 }
 
 async function save() {
-  if (!trimmed.value || nameError.value || saving.value) return;
+  if (!trimmed.value || nameError.value || saving.value || modelMissing.value || modelBlocked.value) return;
   saving.value = true;
   error.value = null;
   try {
-    created.value = await namedAgentCreate(trimmed.value, kind.value, path.value.trim() || null, props.existingColors ? color.value : null);
+    created.value = await namedAgentCreate(trimmed.value, kind.value, path.value.trim() || null, props.existingColors ? color.value : null, modelNeeded.value ? modelId.value : null);
     emit("changed", created.value);
     if ((await noLoginRead).includes(kind.value)) step.value = "done";
     else if (props.canLogin) step.value = "login";
     else close();
   } catch (e) {
-    error.value = messageOf(e);
+    error.value = agentErrorText(e);
   } finally {
     saving.value = false;
   }
@@ -153,10 +170,14 @@ const STEP_TEXT = computed<Record<Step, string | undefined>>(() => ({ kind: `1/$
           <UFormField v-if="existingColors" label="色" description="session 一覧と見出しのアイコンの色">
             <AgentColorPicker v-model="color" testid="wizard-color" />
           </UFormField>
+          <UFormField label="既定のモデル" :description="kindModels === null || !models ? undefined : '選んだモデルで session が始まる（session ごとに替えられる）'">
+            <AgentModelSelect v-model="modelId" :kind="models ? kindModel : null" :loading="models && kindModels === undefined" testid="wizard-model" />
+          </UFormField>
+          <p v-if="modelMissing && !modelBlocked" class="text-cork-muted text-xs" data-testid="wizard-model-needed">既定のモデルを選ぶと追加できます</p>
           <p v-if="error" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="wizard-error">{{ error }}</p>
           <div class="flex justify-end gap-2">
-            <UButton variant="ghost" color="neutral" label="戻る" @click="step = 'kind'" />
-            <UButton label="保存" :loading="saving" :disabled="!trimmed || !!nameError" data-testid="wizard-save" @click="save" />
+            <UButton variant="ghost" color="neutral" label="戻る" :disabled="saving" @click="step = 'kind'" />
+            <UButton label="追加" :loading="saving" :disabled="!trimmed || !!nameError || modelMissing || modelBlocked || saving" data-testid="wizard-save" @click="save" />
           </div>
         </template>
 
