@@ -7,6 +7,7 @@ import { restoreOnStart } from "./startup-restore.js";
 import { migrateAgentsV2, fillDefaultModels, codexExecutableExists } from "./agents-migrate.js";
 import { bootstrapPluginCatalog, type PluginCatalogHandle } from "./plugin-catalog-bootstrap.js";
 import { createPluginCatalogAdmin } from "./plugin-catalog-admin.js";
+import { startPluginUpdater, type PluginUpdater } from "./plugin-catalog-update.js";
 import { createCenterPluginDistribution, type CenterPluginDistribution } from "./plugin-catalog-distribution.js";
 import { OFFICIAL_PLUGIN_DECLARATIONS } from "./official-plugin-declarations.js";
 import { catalogFor, selectionSourceOf } from "./agent-catalogs.js";
@@ -248,10 +249,13 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   // 実行カタログ（初回だけ公式を登録。取得・配置は待たずに非同期。失敗は「未導入」と再試行。落ちても center は起動する）
   let pluginCatalog: PluginCatalogHandle | null = null;
   let pluginDistribution: CenterPluginDistribution | null = null;
+  let pluginUpdater: PluginUpdater | null = null;
   try {
     pluginDistribution = createCenterPluginDistribution({ cacheRoot: join(stateDir, "agent-plugin-cache"), tmpRoot: join(stateDir, "agent-plugin-tmp"), log });
     pluginCatalog = bootstrapPluginCatalog({ file: join(stateDir, "agent-plugin-catalog.json"), declarations: OFFICIAL_PLUGIN_DECLARATIONS, prepare: (p) => pluginDistribution!.prepare(p), log });
     for (const p of pluginCatalog.store?.snapshot().plugins ?? []) if (p.enabled && !OFFICIAL_PLUGIN_DECLARATIONS.some((d) => d.pluginId === p.pluginId)) pluginDistribution.ensure(p);
+    // 新しい安定版の定期の検知と採用（起動は待たない。公式も追加も enabled の全項目）
+    if (pluginCatalog.store) pluginUpdater = startPluginUpdater({ store: pluginCatalog.store, distribution: pluginDistribution, log });
   } catch (e) { log(`実行カタログを開けない: ${e instanceof Error ? e.message : String(e)}`); }
   const trustStore = createTrustStore(join(stateDir, "conversation-trust.json"));
   // 削除の引き継ぎ（定義の削除と session の記録の更新を、journal を通る 1 つの手順で行う。sessions・agentLogin は下で作る）
@@ -596,6 +600,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     if (closing) return;
     closing = true;
     log(`終了開始: ${reason}`);
+    pluginUpdater?.close();
     pluginCatalog?.close();
     const hard = setTimeout(() => {
       log("終了処理が間に合わず強制終了");
