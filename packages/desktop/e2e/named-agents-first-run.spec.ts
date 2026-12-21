@@ -49,7 +49,7 @@ test("U1 first run: 0 agents opens the wizard; left at the login, the agent is i
   await expect(page.getByTestId("first-run-note")).toHaveCount(0);
   await expect(page.getByTestId("open-add-session")).toBeEnabled();
   await page.getByTestId("open-center").click();
-  await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント" }).click();
+  await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント", exact: true }).click();
   const row = page.getByTestId("named-agent-row-claude");
   await expect(row.getByTestId("named-agent-row-login")).toHaveText("ログインが必要: ログインしていない");
   await row.getByTestId("named-agent-row-login-button").click();

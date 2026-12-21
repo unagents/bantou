@@ -37,7 +37,7 @@ const iconOf = (page: Page, name: string) => page.locator(`[data-testid="side-ro
 
 async function openAgentsTab(page: Page) {
   await page.getByTestId("open-center").click();
-  await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント" }).click();
+  await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント", exact: true }).click();
   const sec = page.getByTestId("named-agents");
   await expect(sec.getByTestId("named-agent-list")).toBeVisible();
   return sec;

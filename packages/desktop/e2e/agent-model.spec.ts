@@ -18,7 +18,7 @@ const env = (page: Page): ModelEnv => ({
       await page.goto("/");
       await mock(page, (m, a) => { m.center.enabled = true; m.agentsV2 = true; m.agents112 = true; m.agentsModel = a.model; m.centerAgents = a.kinds; m.namedAgents = structuredClone(a.rows); }, { model, kinds: MODEL_KINDS, rows: MODEL_AGENTS } as never);
       await page.getByTestId("open-center").click();
-      await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント" }).click();
+      await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント", exact: true }).click();
       const sec = page.getByTestId("named-agents");
       await expect(sec.getByTestId("named-agent-list")).toBeVisible();
       return sec;

@@ -116,7 +116,7 @@ test.describe("released center v0.1.121 (AP14-31)", () => {
       await page.goto("/");
       await releasedCenter(page);
       await page.getByTestId("open-center").click();
-      await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント" }).click();
+      await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント", exact: true }).click();
       const sec = page.getByTestId("named-agents");
       await expect(sec.getByTestId("named-agent-row-work")).toBeVisible();
       await sec.getByTestId("named-agent-row-work").getByTestId("named-agent-row-menu").click();
