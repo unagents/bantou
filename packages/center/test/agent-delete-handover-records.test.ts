@@ -14,7 +14,7 @@ import { def, HandoverCenter, until, type Row } from "./helpers/handover-center.
 const A1 = def("a-1", "claude", 1, { defaultModelId: "opus" });
 const A2 = def("a-2", "claude", 2, { defaultModelId: "sonnet" });
 const A3 = def("a-3", "claude", 3);
-const CX = def("cx", "codex", 4, { defaultModelId: "gpt-x" });
+const CX = def("cx", "codex", 4, { defaultModelId: "gpt-5.4" });
 const codexRow = (name: string, extra: object = {}): Row => ({ name, agent: "codex", agentId: "cx", conversationId: `t-${name}`, ...extra });
 const prev = (r: Row | undefined): string[] => (r?.previousSessions ?? []).map((p: Row) => `${p.agentId}/${p.kind}/${p.providerSessionId}`);
 const names = (h: HandoverCenter): string[] => [...h.main(), ...h.others()].map((r) => r.name).sort();
@@ -51,13 +51,13 @@ test("codex が使えない Mac で codex の定義を削除 → 無関係の se
   }
   assert.ok(c.sleeps.includes("cx2:true"), "眠っている行は、起動の時と同じく身代わりの対象になる");
   assert.equal(c.mgr.list().find((s: Row) => s.name === "cx3").sleeping, true, "引継ぎを渡す前だった行は、眠りの形で持つ（次に起こす時に渡る）");
-  await c.mgr.setModel("un", "user-m");
+  await c.mgr.setModel("un", "haiku");
   check("無関係の変更の後");
   await c.mgr.updateSettings("cx1", { instructions: "hi" });
   const again = await restart(h);
   check("起動し直した後");
   assert.equal(h.row("cx1")!.settings.instructions, "hi");
-  assert.equal(h.row("un")!.agentConfig.model, "user-m");
+  assert.equal(h.row("un")!.agentConfig.model, "haiku");
   assert.equal(again.mgr.list().find((s: Row) => s.name === "cx1").agent, "claude");
 }));
 
@@ -79,10 +79,10 @@ test("codex が使えない Mac で最後の定義（codex）を削除: 未割�
   check("起動し直した後");
   h.writeAgents([A1], "a-1");
   await again.port.assignUnassigned("a-1");
-  await again.mgr.setModel("cx1", "user-m");
+  await again.mgr.setModel("cx1", "haiku");
   await restart(h);
   assert.deepEqual(names(h), ["cx1", "cx2"]);
-  assert.deepEqual([h.row("cx1")!.agentId, h.row("cx1")!.unassignedBy, h.row("cx2")!.sleeping, h.row("cx1")!.agentConfig.model], ["a-1", undefined, true, "user-m"]);
+  assert.deepEqual([h.row("cx1")!.agentId, h.row("cx1")!.unassignedBy, h.row("cx2")!.sleeping, h.row("cx1")!.agentConfig.model], ["a-1", undefined, true, "haiku"]);
 }));
 
 test("codex が使えない Mac で、ほかの codex の定義へ移る・claude から codex へ移る行も消えない（使えないまま持つ）", () => withCenter("broken", async (h) => {
@@ -90,12 +90,12 @@ test("codex が使えない Mac で、ほかの codex の定義へ移る・claud
   const c = await h.boot();
   await c.port.remove("cx-b"); // codex → codex
   await c.port.remove("a-2"); // claude → codex
-  await c.mgr.setModel("cl", "user-m");
+  await c.mgr.setModel("cl", "gpt-5.4");
   for (const where of ["変更の後", "起動し直した後"]) {
     assert.deepEqual(h.main(), [], where);
     assert.deepEqual(names(h), ["b1", "cl"], where);
     assert.deepEqual([h.row("b1")!.agentId, prev(h.row("b1"))], ["cx", ["cx-b/codex/t-b1"]], where);
-    assert.deepEqual([h.row("cl")!.agentId, h.row("cl")!.agent, h.row("cl")!.agentConfig.model, prev(h.row("cl"))], ["cx", "codex", "user-m", ["a-2/claude/c-cl"]], where);
+    assert.deepEqual([h.row("cl")!.agentId, h.row("cl")!.agent, h.row("cl")!.agentConfig.model, prev(h.row("cl"))], ["cx", "codex", "gpt-5.4", ["a-2/claude/c-cl"]], where);
     if (where === "変更の後") await restart(h);
   }
 }));
@@ -107,7 +107,7 @@ test("同じ名前の行が 2 つの file に在る（別の session）: 使え�
   await c.port.remove("cx");
   const want = ["t1:a-1:c-dup", "t2:a-1:cx/codex/t-dup"];
   assert.deepEqual(both(), want, "引き継ぎの直後");
-  await c.mgr.setModel("un", "user-m");
+  await c.mgr.setModel("un", "haiku");
   assert.deepEqual(both(), want, "保存の後");
   assert.deepEqual(h.others(), [], "claude へ移った行は sessions.json へ（前の版の center が codex の file で見失わない）");
 }));
@@ -119,7 +119,7 @@ test("移った session は、次の起動から新しい種類・モデル・�
   assert.deepEqual([c.regs.get("s")!.agent, c.regs.get("s")!.instructions], ["claude", "旧い定義の指示"]);
   await c.port.remove("a-2");
   assert.equal(c.regs.get("s")!.agent, "codex");
-  assert.equal(c.regs.get("s")!.agentConfig.model, "gpt-x");
+  assert.equal(c.regs.get("s")!.agentConfig.model, "gpt-5.4");
   assert.equal(c.regs.get("s")!.instructions, "新しい定義の指示");
   await c.mgr.wake("s");
   await until(() => h.row("s")?.conversationId === "th-1", "codex で起きた会話の id");
@@ -150,12 +150,12 @@ for (const [how, spoil] of Object.entries(breakIt)) {
     assert.equal(armed, false, "前提: 壊した");
     await c.mgr.updateSettings("s1", { instructions: "after" });
     await c.mgr.setAgentOption?.("un", "effort", null).catch(() => undefined);
-    await c.mgr.setModel("un", "user-m");
-    await c.mgr.setModel("k1", "gpt-user");
+    await c.mgr.setModel("un", "haiku");
+    await c.mgr.setModel("k1", "gpt-5.4");
     const check = (where: string): void => {
       assert.deepEqual(names(h), ["k1", "s1", "un"], where);
       assert.deepEqual([h.row("s1")!.agentId, h.row("s1")!.conversationId, h.row("s1")!.settings.instructions, prev(h.row("s1"))], ["a-1", undefined, "after", ["a-2/claude/c1"]], where);
-      assert.deepEqual([h.row("un")!.agentConfig.model, h.row("un")!.conversationId, h.row("k1")!.agentConfig.model], ["user-m", "c-un", "gpt-user"], where);
+      assert.deepEqual([h.row("un")!.agentConfig.model, h.row("un")!.conversationId, h.row("k1")!.agentConfig.model], ["haiku", "c-un", "gpt-5.4"], where);
     };
     check("変更の後");
     await restart(h);
@@ -174,8 +174,8 @@ for (const [how, spoil] of Object.entries(breakIt)) {
       // 新しい名前は、読めない記録の session と重なるか分からないので断る
       await assert.rejects(make("n-bad", "a-1"), /記録を読めていないので/);
       // 読めた側の session は普段どおり使える（sessions.json は保存のたびに書くので、読めない間は変更を全部断る）
-      if (file === "agent-sessions.json") await c.mgr.setModel("s1", "user-m");
-      else await assert.rejects(c.mgr.setModel("k1", "user-m"), /読めなかったので、上書きしない/);
+      if (file === "agent-sessions.json") await c.mgr.setModel("s1", "haiku");
+      else await assert.rejects(c.mgr.setModel("k1", "gpt-5.4"), /読めなかったので、上書きしない/);
       // 定義の削除も、何も書かずに断る
       await assert.rejects(c.port.remove("a-2"), /読めない|壊れている/);
       assert.ok(h.agents().some((a) => a.id === "a-2"));
@@ -327,12 +327,12 @@ test("保留の session を別の定義に替えた後の送信: 選んだ定義
   assert.deepEqual([h.row("s")!.agentId, h.journal(), existsSync(join(h.dir, "agent-homes", "a-2"))], ["a-3", null, false]);
 }));
 test("保留の session のモデルを削除の後に選んだら、同じ種類へ移る時は残し、種類が替わる時は移し先の既定にする", async () => {
-  for (const [target, want] of [[A1, "user-m"], [CX, "gpt-x"]] as const) await withCenter("usable", async (h) => {
+  for (const [target, want] of [[A1, "haiku"], [CX, "gpt-5.4"]] as const) await withCenter("usable", async (h) => {
     h.seed({ agents: [target, A2], defaultAgentId: target.id, main: [{ name: "s", agentId: "a-2", agentConfig: { model: "sonnet" }, modelId: "sonnet" }, { name: "t", agentId: "a-2", agentConfig: { model: "sonnet" } }] });
     const c = await h.boot();
     await until(() => ["s", "t"].every((n) => h.row(n)?.conversationId === "s1"), "起きた");
     await c.port.remove("a-2");
-    await c.mgr.setModel("s", "user-m");
+    await c.mgr.setModel("s", "haiku");
     await restart(h);
     assert.deepEqual([h.row("s")!.agentId, h.row("s")!.agentConfig.model], [target.id, want]);
     assert.equal(h.row("t")!.agentConfig.model, target.defaultModelId, "選んでいない行は既定");
@@ -448,7 +448,7 @@ test("起動の記録を読んでいる間の削除は、並べ終えてから�
   const c = await booting;
   await removing;
   assert.equal(c.mgr.list().find((s: Row) => s.name === "s").agentId, "a-1");
-  await c.mgr.setModel("s", "user-m");
+  await c.mgr.setModel("s", "haiku");
   assert.deepEqual([h.row("s")!.agentId, names(h)], ["a-1", ["k", "s"]]);
 }));
 
@@ -464,3 +464,14 @@ test("2 つの file の畳み: 移し元の旧い行だけを落とす。名前�
   assert.deepEqual(shape(collapseSessionRows([{ ...old, agentId: "a-9" }], [moved], journal)), [1, 1], "利用者が替えた行");
   assert.deepEqual(shape(collapseSessionRows([old], [moved], null)), [1, 1], "journal が無い");
 });
+
+test("変更の event: 原因（agent-deleted）は引き継ぎで動いた session に 1 回だけ付き、通常の変更には付かない", () => withCenter("usable", async (h) => {
+  h.seed({ agents: [A1, A2], defaultAgentId: "a-1", main: [{ name: "s", agentId: "a-2", sleeping: true }] });
+  const c = await h.boot();
+  await c.mgr.setModel("s", "haiku");
+  assert.ok(c.events.some((e) => e.reason === "updated" && e.name === "s"));
+  assert.ok(c.events.every((e) => e.cause === undefined), "通常の変更に原因は付かない");
+  c.events.length = 0;
+  await c.port.remove("a-2");
+  assert.deepEqual(c.events.filter((e) => e.name === "s").map((e) => [e.reason, e.cause]), [["updated", "agent-deleted"]]);
+}));

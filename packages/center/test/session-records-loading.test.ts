@@ -64,7 +64,7 @@ const OPS: Record<string, Op> = {
   改名: { run: (l) => l.mgr.update({ name: "t", newName: "t2" }), names: ["held", "k", "s", "t2"], check: (h, w) => assert.equal(h.row("t2")?.agentId, "a-3", w) },
   削除: { run: (l) => l.mgr.delete("t"), names: ["held", "k", "s"], check: (h, w) => assert.equal(h.row("t"), undefined, w) },
   眠り: { run: (l) => l.mgr.sleep("s"), check: (h, w) => assert.equal(h.row("s")?.sleeping, true, w) },
-  モデルの変更: { run: (l) => l.mgr.setModel("s", "user-m"), check: (h, w) => assert.equal(h.row("s")?.agentConfig?.model, "user-m", w) },
+  モデルの変更: { run: (l) => l.mgr.setModel("s", "haiku"), check: (h, w) => assert.equal(h.row("s")?.agentConfig?.model, "haiku", w) },
   session_の設定の変更: { run: (l) => l.mgr.updateSettings("s", { instructions: "自分の指示" }), check: (h, w) => assert.equal(h.row("s")?.settings?.instructions, "自分の指示", w) },
   共通の設定の変更: { run: (l) => l.mgr.updateCenterSettings({ outputStyle: "短く" }), check: (h, w) => assert.deepEqual(settingsFile(h), { instructions: "共通の指示", openspecUrl: "http://127.0.0.1:1/mcp", outputStyle: "短く" }, w) },
   リモートのエージェントの選択: { run: (l) => l.mgr.setRemoteAgent("s", "srv", { pluginId: "codex", modelId: "m" }), check: (h, w) => assert.deepEqual(h.row("s")?.remoteAgents, [{ server: "srv", pluginId: "codex", modelId: "m" }], w) },
@@ -97,7 +97,7 @@ for (const [win, what] of [["a", "止まった削除の続きの間"], ["b", "�
         assert.equal(h.journal(), null);
         await h.shutdown();
         const c2 = await h.boot({ manager: { centerStore: centerStore(h) } });
-        await c2.mgr.setModel("k", "m2"); // 次の保存でも消えない
+        await c2.mgr.setModel("k", "gpt-5.4"); // 次の保存でも消えない（codex の一覧に在る id。一覧に無い物は断る = D115）
         assert.deepEqual([fileNames(h), listNames(c2.mgr)], [want, want], "起動し直した後");
         op.check(h, "起動し直した後");
       } finally { await h.close(); }

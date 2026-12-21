@@ -595,7 +595,7 @@ export const scenarios: Record<string, () => Promise<unknown>> = {
     async () => {
       const t = await managed(agent);
       await t.mgr.conversationSend!("a", "one"); await settle();
-      if (what === "モデルの変更") await t.mgr.setModel("a", "other", { restart: true, interrupt: true });
+      if (what === "モデルの変更") await t.mgr.setModel("a", agent === "claude" ? "haiku" : "gpt-5.4", { restart: true, interrupt: true });
       else if (what === "眠りと起床") { await t.mgr.sleep("a"); await settle(); await t.mgr.wake("a"); }
       else { await t.mgr.stop("a"); await settle(); await t.mgr.start("a"); }
       await settle();

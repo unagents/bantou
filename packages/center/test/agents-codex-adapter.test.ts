@@ -59,6 +59,8 @@ test("error の種類: 本体が使う種類（利用の上限・認証・その
   assert.equal(errorClassOf("usage_limit_exceeded"), "usage-limit");
   assert.equal(errorClassOf("http_connection_failed:401"), "auth");
   assert.equal(errorClassOf("unauthorized"), "auth");
+  assert.equal(errorClassOf("auth"), "auth"); // D122: result 行の「ログインの切れ」の token
+  assert.equal(errorClassOf("model_refused:not_found"), "other");
   assert.equal(errorClassOf("response_too_many_failed_attempts:429"), "other");
   assert.equal(errorClassOf("unknown"), "other");
 });

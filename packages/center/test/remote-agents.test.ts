@@ -256,12 +256,12 @@ test("ローカルの設定と互いに影響しない（model・agentConfig を
   a.answers.s1 = withCaps(CAPS);
   await a.sessions.create({ name: "p1" });
   await a.remoteAgents.save("p1", "s1", "claude", "sonnet");
-  await a.sessions.setModel("p1", "claude-local");
+  await a.sessions.setModel("p1", "opus");
   assert.deepEqual(a.sessions.remoteAgentsOf("p1"), [{ server: "s1", pluginId: "claude", modelId: "sonnet" }]);
-  assert.deepEqual(a.agentConfig.get("p1"), { model: "claude-local" });
+  assert.deepEqual(a.agentConfig.get("p1"), { model: "opus" });
   await a.remoteAgents.remove("p1", "s1");
-  assert.deepEqual(a.agentConfig.get("p1"), { model: "claude-local" }, "リモートの選択を消してもローカルの model は変わらない");
-  assert.equal(a.sessions.list().find((s) => s.name === "p1")?.model, "claude-local");
+  assert.deepEqual(a.agentConfig.get("p1"), { model: "opus" }, "リモートの選択を消してもローカルの model は変わらない");
+  assert.equal(a.sessions.list().find((s) => s.name === "p1")?.model, "opus");
 });
 
 // ---- 本物の server-link を通す（server-info の本文 → 控え → 照合 → 送る本文） ----
