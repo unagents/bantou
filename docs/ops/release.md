@@ -6,7 +6,7 @@ bantou の desktop（`bantou.app`・`bantou-center.app`・web の版）を出す
 
 ## 0. 先に知っておく事
 
-- **JAI は JAI の SDK（`@jai-tools/agent-sdk`。非公開。native addon と ts）を module として読む。SDK は公開の依存（`package.json`・`bun.lock`）に書かない。** `bun install` は認証の無い host でも通る。SDK は、固定した版（`packages/agent-bridge/scripts/jai/sdk.lock.json` の版と SHA-256）を `packages/agent-bridge/scripts/jai/sdk.mjs` が認証つきの Release（取得元は 1.4 節の言い方で host ごとに設定。公開 repo に書かない）から取って置く（1.4 節）。SDK を置くのは JAI を使う host で、release をする session は SDK を取らない・置かない（下の項と 1.4 節）。
+- **JAI は JAI の SDK（`@jai-tools/agent-sdk`。非公開。native addon と ts）を module として読む。SDK は公開の依存（`package.json`・`bun.lock`）に書かない。** `bun install` は認証の無い host でも通る。SDK は、固定した版（`packages/agent-bridge/scripts/jai/sdk.lock.json` の版と SHA-256）を `packages/agent-bridge/scripts/jai/sdk.mjs` が認証つきの Release（取得元は 1.4 節の言い方で host ごとに設定。公開 repo に書かない）から取って置く（1.4 節）。SDK を置くのは JAI を使う host で、release をする session は SDK を取らない・置かない（下の項と 1.4 節。例外は 1.5 節の SDK の版上げの確かめだけ）。
 - **SDK は公開の成果物（npm の package・dmg・`bantou.app.tar.gz`・app）に入れない。** build は SDK も addon も写さない。各 host が、置き場 `${XDG_DATA_HOME:-~/.local/share}/bantou/jai-sdk/<版>/` に取得済みの SDK を、実行の時に実行子の中だけで読む（親の process には読み込まない）。置き場に無い・版が違う host では JAI だけが理由つきで選べない（ほかは普通に動く）。**release では SDK を要らない**: `release.sh` は出来た app・tar に SDK の物が入っていない事を `packages/agent-bridge/scripts/jai/check-no-jai-sdk.mjs` で調べ、server を公開する時は、署名 build の前に server の package を `npm run build` → `npm run check:no-jai-sdk` で調べ、publish の前に publish する tarball（`npm pack` で作る tgz）そのものを同じ検査で調べてから、その tgz を `npm publish` する。入っていれば止まる（1.4 節）。
 - center の test は偽の子（`packages/center/test/fixtures/fake-jai-session.mjs`）を使い、本物の JAI へは繋がない。
 - SDK の版を上げるかどうかは 1.5 節。上げなければ `packages/agent-bridge/scripts/jai/sdk.lock.json` の版（2026-12-20 時点は 0.1.19）のまま出る。
@@ -34,7 +34,7 @@ packages/desktop/scripts/release-preflight.sh 0.1.116
 ## 1.4 JAI の SDK の取り方
 
 - 固定: `packages/agent-bridge/scripts/jai/sdk.lock.json` の版と SHA-256。取る元は、host の設定（env `BANTOU_JAI_SDK_REPO`、または `${XDG_CONFIG_HOME:-~/.config}/bantou/jai-sdk-source` の 1 行 `owner/name`。どちらも無ければ何を書くかを示して失敗する。`--tgz` なら不要。名前と token は error・log に出さない）の Release `v<版>` の資産 `jai-tools-agent-sdk-<版>.tgz`（認証が要る）。SDK の中身・型の宣言・認証は、この repo に入れない。
-- **release をする session は、SDK を取らない・置かない**（release に SDK は要らない）。`release.sh` は SDK の取得をせず、出来た成果物に SDK が入っていない事の検査（下）だけを行う。SDK を置くのは、JAI を使う host（Center・Server を動かす host）の管理者。token は `gh` に任せ、script は読まない・出さない。
+- **release をする session は、SDK を取らない・置かない**（release に SDK は要らない。例外は 1.5 節だけ）。`release.sh` は SDK の取得をせず、出来た成果物に SDK が入っていない事の検査（下）だけを行う。SDK を置くのは、JAI を使う host（Center・Server を動かす host）の管理者。token は `gh` に任せ、script は読まない・出さない。
 - repo から center を動かす時・手で build する時は、clone の root で 1 回流す:
 
 ```bash
@@ -66,6 +66,7 @@ packages/server: npm publish <dir>/bantou-<server の版>.tgz   # 検査した t
 
 ## 1.5 JAI の SDK の版を上げる（新しい版へ追従する）
 
+- **この節は、0 節・1.4 節の「release をする session は SDK を取らない・置かない」の例外。** 下の block は、新しい版が在る時だけ `sdk.mjs` でその版の SDK を取って、release をする host の置き場（`${XDG_DATA_HOME:-~/.local/share}/bantou/jai-sdk/<版>/`）へ置き、center の型・test で確かめる（取得元が未設定・Release を読めない・新しい版が無い・範囲（0.1.x）の外・資産か SHA-256 が無い時は何も取らない）。release.sh と成果物には SDK を入れない事は変わらない（release.sh は SDK を取らず、置き場は clone の外。build は SDK を写さない）。ただし置き場に固定の版の SDK が在ると、成果物の検査（1.4 節）は名前に加えて SDK の中身の目印でも見る（段 2）。
 - 版を上げる時は、`packages/agent-bridge/scripts/jai/sdk.lock.json` に加えて `packages/agent-bridge/src/plugins/jai/sdk.ts` の `JAI_SDK_PINNED_VERSION` も同じ値へ替える（test が一致を見る）。上げた後、各 host で SDK を置き直す（置くまで、その host の JAI だけ「版が違う」で使えない）。
 
 release の前に、develop の最新を取った clone の root で 1 回流す（`bun install` → `(cd packages/protocol && npm run build)` → `bun install` の後）。質問はしない。結果がどれでも、次の節へ進む。
