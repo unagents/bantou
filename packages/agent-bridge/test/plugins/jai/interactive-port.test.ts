@@ -339,7 +339,7 @@ test("問いの途中で実行子が落ちた後も、次の問いの後に runn
   await t.h.close();
 });
 
-test("問いの途中で interrupt すると、未回答の質問を子へ deny cancelled で返す", async (tc) => {
+test("問いの途中で interrupt すると、run は interrupted で終わり、未回答の質問を子へ deny cancelled で返す", async (tc) => {
   const dir = mkdtempSync(join(tmpdir(), "jai-ask-deny-"));
   const log = join(dir, "permits.log");
   tc.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -348,9 +348,14 @@ test("問いの途中で interrupt すると、未回答の質問を子へ deny 
   await t.h.send({ text: "askq" });
   await t.until((e) => e.kind === "status" && e.state === "waiting_ask");
   await t.h.interrupt();
-  await t.until((e) => e.kind === "turn_end");
-  const lines = readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((s) => JSON.parse(s) as { askAnswer?: { behavior?: string; message?: string } });
-  assert.ok(lines.some((x) => x.askAnswer?.behavior === "deny" && x.askAnswer?.message === "cancelled"), JSON.stringify(lines));
+  const end = (await t.until((e) => e.kind === "turn_end")) as Extract<RuntimeEvent, { kind: "turn_end" }>;
+  // interrupt を先に子へ送る（deny を先に返すと、子は問いを denied で閉じて run を普通に終える。center の jai-supervisor.test.ts と同じ決め）
+  assert.equal(end.result, "interrupted");
+  // deny は interrupt の後に子へ届く（子が待ちを消していれば子は捨てる）。届いた事は FAKE_LOG で見る。子が書くまで待つ
+  const lines = () => { try { return readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((s) => JSON.parse(s) as { askAnswer?: { behavior?: string; message?: string } }); } catch { return []; } };
+  const denied = () => lines().some((x) => x.askAnswer?.behavior === "deny" && x.askAnswer?.message === "cancelled");
+  for (const deadline = Date.now() + 5000; !denied() && Date.now() < deadline; ) await new Promise((r) => setTimeout(r, 20));
+  assert.ok(denied(), JSON.stringify(lines()));
   await t.h.close();
 });
 

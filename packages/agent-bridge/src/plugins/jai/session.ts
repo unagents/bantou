@@ -408,12 +408,16 @@ export function createJaiSession(o: JaiSessionOptions): JaiSession {
     async interrupt() {
       const d = driver;
       if (!d || state !== "busy") return false;
-      // 子が待ちを消す前に、未回答の質問へ明示の deny を返す
-      for (const id of [...asks.keys()]) {
-        asks.get(id)?.abort();
-        denyAsk(d, id, "cancelled");
+      // 先に子へ interrupt を送る（子が待ちを消し、道具は interrupted で閉じる。先に deny を返すと、子は問いを denied で閉じて run を普通に終える）。
+      // その後、まだ開いている問いを取り消し、未回答の質問へ明示の deny を返す（子が待ちを消していなければ、これで閉じる。済みの答えは上書きしない）
+      try {
+        return (await d.interrupt()).ok;
+      } finally {
+        for (const id of [...asks.keys()]) {
+          asks.get(id)?.abort();
+          denyAsk(d, id, "cancelled");
+        }
       }
-      return (await d.interrupt()).ok;
     },
     async setModel(m) {
       model = m;
