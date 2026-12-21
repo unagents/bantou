@@ -2766,7 +2766,10 @@ export function createSessionManager(opts: {
         }
         try {
           convRestarting.add(name);
+          const stopsBefore = stopsOf(name);
           try { await supervisor.stop(name); } finally { convRestarting.delete(name); }
+          // 止める間に利用者に止められた。起こさない（止めた印を尊重する）
+          if (userStoppedSince(name, stopsBefore)) return { ...current(), modelRestarted: false, modelRestartReason: "利用者が止めた" };
           await startGuarded(name, { resume: true });
         } catch (e) {
           const reason = `保存は済み、起こし直しに失敗: ${(e as Error).message}`;
@@ -3014,6 +3017,7 @@ export function createSessionManager(opts: {
       serial(async () => {
         const rec = savedOrThrow(name);
         if (rec.sleeping === true) throw new Error(`眠っている session は再起動しない: ${name}`);
+        if (rec.userStopped === true) return info(supervisor.status(name)); // 利用者が止めた session は起こさない（起こすのは restartSession・明示の start）
         // 新しい会話に切り替える前の会話の id（起動に失敗して元の会話へ戻る時に指す）
         const prevConversationId = supervisor.status(name).conversationId ?? rec.conversationId;
         const prevAgentId = rec.agentId;
@@ -3112,6 +3116,14 @@ export function createSessionManager(opts: {
         }
         const prev: SavedSession = { ...rec };
         const next: SavedSession = { ...rec };
+        /** 巻き戻しで記録を prev に戻す。利用者に止められた後は、止めた印を立て waking・sleeping を消した記録で戻す（prev は stop の前の写しで印を持たない。印が消えると次の Center の再起動で起きる）。 */
+        const rollback = (): void => {
+          if (!userStoppedSince(name, stops)) { replaceSaved(name, prev); return; }
+          const back: SavedSession = { ...prev, userStopped: true };
+          delete back.waking;
+          delete back.sleeping;
+          replaceSaved(name, back);
+        };
         let swapRun: StartupRun | undefined;
         // 巻き戻しで元の会話を指すための、その時点で分かっている会話の id（種類替えでは live の id を next に入れないので、ここで控える）
         let knownConversationId: string | undefined;
@@ -3181,7 +3193,7 @@ export function createSessionManager(opts: {
         try {
           await persist();
         } catch (e) {
-          replaceSaved(name, prev);
+          rollback();
           throw new Error(`状態ファイルに保存できない: ${(e as Error).message}`);
         }
         opts.onUsageEpoch?.(name);
@@ -3194,7 +3206,7 @@ export function createSessionManager(opts: {
             await supervisor.remove(name);
           } catch (e) {
             // 登録を外せなければ記録を巻き戻す（記録と supervisor の登録を食い違わせない）
-            replaceSaved(name, prev);
+            rollback();
             await persist().catch((pe) => log(`入れ替えの取り消しを保存できない: ${name} ${(pe as Error).message}`));
             throw new Error(`session の登録を外せない（入れ替えない）: ${(e as Error).message}`);
           }
@@ -3222,7 +3234,7 @@ export function createSessionManager(opts: {
               },
             };
           } catch (e) {
-            replaceSaved(name, prev);
+            rollback();
             await persist().catch((pe) => log(`入れ替えの取り消しを保存できない: ${name} ${(pe as Error).message}`));
             throw new Error(`引継ぎの指示を作れないので替えない: ${e instanceof Error ? e.message : String(e)}`);
           }
@@ -3230,7 +3242,7 @@ export function createSessionManager(opts: {
         // 動いている session: 止めて、新しい実行 file・置き場で元の会話を resume する
         if (userStoppedSince(name, stops)) {
           retractRun(swapRun);
-          replaceSaved(name, prev);
+          rollback();
           await persist().catch((pe) => log(`入れ替えの取り消しを保存できない: ${name} ${(pe as Error).message}`));
           log(`session の agent の入れ替えをやめた（利用者が止めた）: ${name}`);
           return { info: cur(), restarted: false, changed: false };
@@ -3244,7 +3256,7 @@ export function createSessionManager(opts: {
           opts.undoTaken?.(name, taken);
           clearStopping(name, stops);
           retractRun(swapRun);
-          replaceSaved(name, prev);
+          rollback();
           await persist().catch((pe) => log(`入れ替えの取り消しを保存できない: ${name} ${(pe as Error).message}`));
           throw new Error(`session を止められない（入れ替えない）: ${(e as Error).message}`);
         }
@@ -3282,7 +3294,7 @@ export function createSessionManager(opts: {
         } catch (e) {
           log(`入れ替えた agent で起動できない。元の agent で起こし直す: ${name} ${(e as Error).message}`);
           retractRun(swapRun);
-          replaceSaved(name, prev);
+          rollback();
           await persist().catch((pe) => log(`入れ替えの取り消しを保存できない: ${name} ${(pe as Error).message}`));
           await supervisor.remove(name).catch(() => {});
           supervisor.add(toProject(prev), addOpts(prev));
@@ -3332,6 +3344,8 @@ export function createSessionManager(opts: {
       if (unassignedReason(name)) return { ok: false, reason: UNASSIGNED_REASON };
       // 新しい会話を始める（旧い providerSessionId は再開に使わない）。眠っている session は起こさない
       if (saved.get(name)?.sleeping) return { ok: true, switched: true };
+      // 利用者が止めた session は起こさない（移しは済んだ。起こすのは restartSession・明示の start）
+      if (saved.get(name)?.userStopped === true) return { ok: true, switched: true };
       try {
         await manager.restartFresh(name);
       } catch (e) {

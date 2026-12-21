@@ -38,7 +38,7 @@ async function until(fn: () => boolean, ms = 8000): Promise<void> {
 const ack = { acknowledgeNewConversation: true, refusal: () => null };
 
 let n = 0;
-type Rig = { onWake?: (dir: string) => Promise<void>; onTake?: (dir: string) => Promise<void>; seed?: Record<string, string>; wake?: "none" | "throw"; codexStart?: boolean; peer?: { calls: number }; cxDefault?: string; divider?: boolean; codexBroken?: boolean; midSwap?: () => void; fbHold?: Promise<void>; startHold?: { p: Promise<void>; reached: () => void; after?: boolean; skip?: number } };
+type Rig = { onWake?: (dir: string) => Promise<void>; onTake?: (dir: string) => Promise<void>; seed?: Record<string, string>; wake?: "none" | "throw"; codexStart?: boolean; peer?: { calls: number }; cxDefault?: string; divider?: boolean; codexBroken?: boolean; midSwap?: () => void; fbHold?: Promise<void>; startHold?: { p: Promise<void>; reached: () => void; after?: boolean; skip?: number }; stopHold?: { p: Promise<void>; reached: () => void } };
 const wakeCalls: string[] = [];
 const retracted = { n: 0 };
 async function rig(o: Rig = {}) {
@@ -66,6 +66,16 @@ async function rig(o: Rig = {}) {
       else if (first) { first = false; hold.reached(); await hold.p; }
       return orig(...a);
     }) as typeof sup.conversationLaunch;
+  }
+  if (o.stopHold) {
+    // supervisor.stop の最初の 1 回（操作の途中の止め）を詰まらせる。利用者の stop（mgr.stop）はその後の呼びなので通る
+    const hold = o.stopHold;
+    const origStop = sup.stop.bind(sup);
+    let first = true;
+    (sup as { stop: typeof sup.stop }).stop = (async (...a: Parameters<typeof sup.stop>) => {
+      if (first) { first = false; hold.reached(); await hold.p; }
+      return origStop(...a);
+    }) as typeof sup.stop;
   }
   const inputLock = createInputLock({ log, onUnlocked: (name, reason) => startup.onUnlocked(name, reason) });
   const startup = createStartupInput({ lock: inputLock, log });
@@ -623,4 +633,46 @@ test("AP-STOP10 (f の残り) setAgent の起動を詰まらせた最中に stop
     await new Promise((res) => setTimeout(res, 800));
     assert.equal(pm1(r).state, "connected", "新しい起動が止まらない");
   });
+});
+
+// AP-STOP12 A: 種類替えの巻き戻しで、止めた印・waking の消しが戻らない（記録を stop の前の写しで戻すと印が消え、次の Center の再起動で起きる）
+test("AP-STOP12 A 種類替えの引継ぎの指示を作っている最中の stop → 巻き戻しの後も止めた印が残り、Center の再起動で起きない", async () => {
+  const hold = gate();
+  const reached = gate();
+  const r = await rig({ onWake: async () => { reached.open(); await hold.p; } });
+  await withCodexPath(r.dir, async () => {
+    await r.mgr.restore();
+    await until(() => pm1(r).state === "connected");
+    const sw = r.mgr.setAgent("pm1", "a-cx", ack).catch(() => undefined);
+    await soon(reached.p, "wakeStartup");
+    await soon(r.mgr.stop("pm1"), "stop");
+    hold.open();
+    await sw;
+    await new Promise((res) => setTimeout(res, 300));
+    const rec = (await readRecs(r.dir)).find((x) => x.name === "pm1")!;
+    assert.equal(rec.userStopped, true, "止めた印が巻き戻しで消えない");
+    assert.equal(rec.waking, undefined);
+    assert.notEqual(rec.sleeping, true);
+    const r2 = await reborn(r);
+    await r2.mgr.restore();
+    await new Promise((res) => setTimeout(res, 600));
+    assert.ok(stoppedState(pm1(r2).state), "再起動の後も止まったまま");
+  });
+});
+
+// AP-STOP12 C: setModel の restart の、止めた後の起動
+test("AP-STOP12 C setModel(restart) の supervisor.stop の最中の stop → 起動に進まず止まったまま", async () => {
+  const hold = gate();
+  const reached = gate();
+  const r = await rig({ stopHold: { p: hold.p, reached: reached.open } });
+  await r.mgr.restore();
+  await until(() => pm1(r).state === "connected");
+  const sm = r.mgr.setModel("pm1", "sonnet", { restart: true }).catch(() => undefined);
+  await soon(reached.p, "supervisor.stop");
+  await soon(r.mgr.stop("pm1"), "stop");
+  hold.open();
+  await sm;
+  await new Promise((res) => setTimeout(res, 600));
+  assert.ok(stoppedState(pm1(r).state), "止めた session を setModel が起こさない");
+  assert.equal((await readRecs(r.dir)).find((x) => x.name === "pm1")!.userStopped, true);
 });

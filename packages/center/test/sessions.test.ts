@@ -1755,7 +1755,8 @@ test("会話の session（R34 M2）: stop の後も conversationPage 用に hub�
   assert.equal(stopped.supervisor, undefined);
   assert.equal(stopped.budget.state("cs1"), "stopped");
   assert.ok(stopped.hub.page("cs1", { latest: true }, 50).events.length > 0);
-  await mgr.wake("cs1").catch(() => {});
+  // D149: 止めた session は wake（眠りの門）では起きない。起こすのは restartSession・明示の start だけ
+  await mgr.restartSession("cs1").catch(() => {});
   await mgr.sleep("cs1");
   assert.equal(mgr.conversationOf?.("cs1")?.budget.state("cs1"), "sleeping");
   await mgr.wake("cs1");
@@ -1846,7 +1847,8 @@ test("会話の session（L1）: 会話の起動で出した token を stop・sl
   // 止まった物を重ねて止めても revoke は 1 回
   await mgr.stop("tk1");
   assert.deepEqual(revoked, ["tk1"]);
-  await mgr.restartFresh("tk1");
+  // D149・D151: 止めた session は restartFresh では起きない。起こすのは restartSession・明示の start だけ
+  await mgr.restartSession("tk1");
   assert.deepEqual(issued, ["tk1", "tk1"]);
   await mgr.sleep("tk1");
   assert.deepEqual(revoked, ["tk1", "tk1"]);
