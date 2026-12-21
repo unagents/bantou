@@ -311,6 +311,9 @@ export function createJaiSession(o: JaiSessionOptions): JaiSession {
       },
       log,
     });
+    // 子は問いの id を子ごとに p-1 から振り直す。前の子に答えた印を持ち越すと、起こし直した子の同じ id の問いに答えを返せない
+    // （前の子への遅れた答えは driver !== d で捨てる）
+    denied.clear();
     driver = d;
     if (d.pid === undefined || spawnError) return { ok: false, reason: "spawn", code: jaiStartCode("spawn"), message: `start: spawn ${jaiStartText("spawn") ?? ""}` };
     o.onProcess?.(d.pid, sessionId);
