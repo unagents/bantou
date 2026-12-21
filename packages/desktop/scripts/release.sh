@@ -127,8 +127,8 @@ fi
 if [[ "$PUBLISH_SERVER" == 1 ]]; then
   step "check the server package for the JAI SDK"
   (cd packages/server && npm run build && npm run check:no-jai-sdk) || { echo "error: the server package holds the JAI SDK or could not be checked (see above); do not publish" >&2; exit 1; }
-  # この build は版上げの commit（-a）より前なので、追跡している file を変えていない事を見る（変えていれば版上げに混ざる）
-  [[ -z "$(git status --porcelain --untracked-files=no -- packages/server)" ]] || { echo "error: the server build changed tracked files:" >&2; git status --short --untracked-files=no -- packages/server >&2; exit 1; }
+  # server の test（上）・e2e・この build は版上げの commit（-a）より前なので、packages/server の追跡している file を変えていない事を見る（変えていれば版上げに混ざる）
+  [[ -z "$(git status --porcelain --untracked-files=no -- packages/server)" ]] || { echo "error: tracked files under packages/server changed before the version bump (e.g. by the server test, e2e or build); they would go into the bump commit:" >&2; git status --short --untracked-files=no -- packages/server >&2; exit 1; }
 fi
 
 step "bump $OLD -> $VERSION"
