@@ -15,6 +15,8 @@ export type AcquireOptions = {
 export type Acquired = { bytes: Uint8Array; sha256: string; url: string; origin: string };
 
 const MAX_REDIRECTS = 3;
+const HTTP_TIMEOUT_MS = 60_000;
+const GITHUB_PACKAGES_DOWNLOAD_HOSTS = (h: string) => h.endsWith(".githubusercontent.com");
 const GITHUB_DOWNLOAD_HOSTS = (h: string) => h === "github.com" || h.endsWith(".githubusercontent.com");
 
 /** 取得の根（API / registry）の origin と path。 */
@@ -46,10 +48,13 @@ class Getter {
         if (cred) { this.secrets.push(cred.reveal()); headers.authorization = cred.authorizationHeader(); }
       }
       let res;
-      try { res = await http({ url: cur.href, headers }); }
-      catch (e) { throw new DistributionError("http-error", this.scrub(`request to ${cur.host} failed: ${e instanceof Error ? e.message : String(e)}`)); }
+      try { res = await http({ url: cur.href, headers, maxBytes: max, signal: AbortSignal.timeout(HTTP_TIMEOUT_MS) }); }
+      catch (e) {
+        if (e instanceof DistributionError) throw e; throw new DistributionError("http-error", this.scrub(`request to ${cur.host} failed: ${e instanceof Error ? e.message : String(e)}`)); }
       if (res.status >= 300 && res.status < 400 && res.headers.location) { cur = new URL(res.headers.location, cur); continue; }
       if (res.status !== 200) throw new DistributionError("http-error", `${cur.host}${cur.pathname} returned ${res.status}`);
+      const cl = Number(res.headers["content-length"]);
+      if (Number.isFinite(cl) && cl > max) throw new DistributionError("too-large", "download exceeds the size limit");
       if (res.body.length > max) throw new DistributionError("too-large", "download exceeds the size limit");
       return res.body;
     }
@@ -68,7 +73,7 @@ const sha256Hex = (b: Uint8Array) => createHash("sha256").update(b).digest("hex"
 
 async function acquireNpm(s: NpmSource, version: string, artifactId: string, o: AcquireOptions): Promise<Acquired> {
   const base = npmBase(s);
-  const g = new Getter(o, base.host);
+  const g = new Getter(o, base.host, s.registry === "github-packages" ? GITHUB_PACKAGES_DOWNLOAD_HOSTS : () => false);
   const doc = await g.json(new URL(s.package.replace("/", "%2f"), base).href);
   const versions = doc.versions;
   const v = isObj(versions) && Object.hasOwn(versions, version) ? versions[version] : undefined;

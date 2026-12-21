@@ -1,6 +1,6 @@
 /** 取得 → SHA-256 照合 → 安全に展開 → manifest 検証。install（依存取得）・script 実行はしない。 */
 import { createHash, timingSafeEqual } from "node:crypto";
-import { rm } from "node:fs/promises";
+import { lstat, mkdir, rm } from "node:fs/promises";
 import { type CatalogPlugin } from "../contract/catalog-v1.ts";
 import { isCompatibleContract } from "../contract/common.ts";
 import { type PluginManifestV1, validateManifestV1 } from "../contract/manifest-v1.ts";
@@ -50,8 +50,16 @@ export async function fetchAndExpand(plugin: CatalogPlugin, target: string, dest
   const sha256 = verifySha256(got.bytes, art.sha256);
   const files = parseTgz(got.bytes, o.tarLimits ?? DEFAULT_TAR_LIMITS);
   const manifest = checkPack(files, plugin, target);
+  // destDir が既に在れば失敗（消さない）。消すのは自分の mkdir が成功した時だけ。
+  try { await lstat(destDir); throw new DistributionError("archive-invalid", "destination already exists"); }
+  catch (e) {
+    if (e instanceof DistributionError) throw e;
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw new DistributionError("archive-invalid", `cannot inspect the destination: ${(e as NodeJS.ErrnoException).code ?? "error"}`);
+  }
+  try { await mkdir(destDir, { recursive: false }); }
+  catch (e) { throw new DistributionError("archive-invalid", `cannot create the destination: ${(e as NodeJS.ErrnoException).code ?? "error"}`); }
   try {
-    await writeFiles(destDir, files);
+    await writeFiles(destDir, files, { createDest: false });
   } catch (e) {
     await rm(destDir, { recursive: true, force: true });
     throw new DistributionError("archive-invalid", `cannot write the pack: ${(e as NodeJS.ErrnoException).code ?? "error"}`);

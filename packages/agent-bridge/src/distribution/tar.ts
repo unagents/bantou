@@ -12,6 +12,9 @@ export const DEFAULT_TAR_LIMITS: TarLimits = { maxUnpackedBytes: 256 * 1024 * 10
 const bad = (m: string) => new DistributionError("archive-invalid", m);
 const FORBIDDEN_NAMES = new Set([".npmrc", ".env", ".netrc"]);
 
+/** 重複判定の key: Unicode 正規化（NFC）+ 小文字（case-insensitive な FS で衝突する名前を同一視）。 */
+const pathKey = (p: string): string => p.normalize("NFC").toLowerCase();
+
 function octal(b: Uint8Array, off: number, len: number, what: string): number {
   const s = Buffer.from(b.subarray(off, off + len)).toString("latin1").replace(/[\0 ]+$/g, "").replace(/^ +/, "");
   if (!/^[0-7]+$/.test(s)) throw bad(`malformed header field (${what})`);
@@ -22,6 +25,7 @@ function octal(b: Uint8Array, off: number, len: number, what: string): number {
 function cstr(b: Uint8Array, off: number, len: number): string {
   const sub = b.subarray(off, off + len);
   const z = sub.indexOf(0);
+  if (z >= 0 && sub.subarray(z).some((x) => x !== 0)) throw bad("NUL byte inside a name");
   return Buffer.from(z < 0 ? sub : sub.subarray(0, z)).toString("utf8");
 }
 
@@ -62,31 +66,36 @@ export function parseTgz(tgz: Uint8Array, limits: TarLimits = DEFAULT_TAR_LIMITS
   }
   if (!ended) throw bad("archive is truncated or has no end marker");
   if (raw.length === 0) throw bad("archive is empty");
+  const isPkg = (e: { path: string; dir: boolean }) => e.path.startsWith("package/") || (e.dir && e.path === "package");
+  if (!raw.every(isPkg) && raw.some(isPkg)) throw bad("entries mix package/ and non-package/ prefixes");
   const strip = raw.every((e) => e.path.startsWith("package/") || (e.dir && e.path === "package"));
   const seen = new Set<string>();
   const files: TarFile[] = [];
+  const fileKeys = new Set<string>();
   for (const e of raw) {
     const p = strip ? (e.path === "package" ? "" : e.path.slice("package/".length)) : e.path;
     if (!p) continue;
     const prob = relativePathProblem(p);
     if (prob) throw bad(`unsafe path ${JSON.stringify(p).slice(0, 120)}: ${prob}`);
-    if (seen.has(p)) throw bad(`duplicate entry ${JSON.stringify(p)}`);
-    seen.add(p);
+    const key = pathKey(p);
+    if (seen.has(key)) throw bad(`duplicate entry ${JSON.stringify(p)}`);
+    seen.add(key);
     if (e.dir) continue;
     if (FORBIDDEN_NAMES.has(p.split("/").at(-1)!)) throw bad(`file not allowed in a pack: ${p}`);
+    fileKeys.add(key);
     files.push({ path: p, data: e.data, executable: (e.mode & 0o111) !== 0 });
   }
   // ファイルと同名の dir 親（a と a/b）を拒否
   for (const f of files) {
     const segs = f.path.split("/");
-    for (let i = 1; i < segs.length; i++) if (files.some((g) => g.path === segs.slice(0, i).join("/"))) throw bad(`path conflict at ${f.path}`);
+    for (let i = 1; i < segs.length; i++) if (fileKeys.has(pathKey(segs.slice(0, i).join("/")))) throw bad(`path conflict at ${f.path}`);
   }
   return files;
 }
 
 /** dest（存在しない dir）へ書く。symlink を作らず、既存を上書きしない。 */
-export async function writeFiles(dest: string, files: TarFile[]): Promise<void> {
-  await mkdir(dest, { recursive: false });
+export async function writeFiles(dest: string, files: TarFile[], o: { createDest?: boolean } = {}): Promise<void> {
+  if (o.createDest !== false) await mkdir(dest, { recursive: false });
   for (const f of files) {
     const target = join(dest, ...f.path.split("/"));
     await mkdir(dirname(target), { recursive: true });

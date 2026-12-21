@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { gzipSync } from "node:zlib";
 import type { CatalogPlugin } from "../../src/contract/index.ts";
 import {
-  DistributionError, type Http, type HttpRequest, PACK_MANIFEST_FILE, ReadCredential, fetchAndExpand, fileReadConfig, noCredentials, parseTgz,
+  DistributionError, type Http, defaultHttp, scrub, type HttpRequest, PACK_MANIFEST_FILE, ReadCredential, fetchAndExpand, fileReadConfig, noCredentials, parseTgz,
 } from "../../src/distribution/index.ts";
 
 const ROOT = join(import.meta.dirname, ".tmp-distribution-test");
@@ -300,5 +300,90 @@ describe("read config", () => {
     assert.equal(await fileReadConfig(join(ROOT, "nope.json"))("x"), undefined);
     chmodSync(f, 0o644);
     await assert.rejects(p("registry.npmjs.org"), (e: unknown) => e instanceof DistributionError && !e.message.includes(TOKEN));
+  });
+});
+
+describe("review fixes (EP-A2b)", () => {
+  const badT = (entries: E[], re: RegExp) => assert.throws(() => parseTgz(tgz(entries)), (e: unknown) => e instanceof DistributionError && e.code === "archive-invalid" && re.test(e.message));
+  const run = (b: Buffer, dest: string) => fetchAndExpand(plugin(NPM_SRC, "bantou-demo-1.2.3.tgz", b), TARGET, dest, { http: npmWorld(b).http, credentials: noCredentials });
+
+  test("1. an existing destDir is never removed, even when it is non-empty", async () => {
+    const dest = fresh();
+    mkdirSync(dest);
+    writeFileSync(join(dest, "keep.txt"), "precious");
+    await assert.rejects(run(tgz(goodEntries()), dest), (e: unknown) => e instanceof DistributionError && e.code === "archive-invalid");
+    assert.equal(readFileSync(join(dest, "keep.txt"), "utf8"), "precious");
+  });
+  test("2. case-only and Unicode-normalization duplicates are rejected", () => {
+    badT([{ name: "package/A.js", data: "1" }, { name: "package/a.js", data: "2" }], /duplicate/);
+    badT([{ name: "package/\u00e9.js", data: "1" }, { name: "package/e\u0301.js", data: "2" }], /duplicate/);
+    badT([{ name: "package/A", data: "1" }, { name: "package/a/b", data: "2" }], /conflict/);
+  });
+  test("4. many entries conflict check stays fast", () => {
+    const es: E[] = [];
+    for (let i = 0; i < 5000; i++) es.push({ name: `package/d/f${i}.js`, data: "x" });
+    const t0 = Date.now();
+    parseTgz(tgz(es));
+    assert.ok(Date.now() - t0 < 2000);
+  });
+  test("5. a mix of package/ and non-package/ entries is rejected", () => {
+    badT([{ name: "package/a", data: "1" }, { name: "b", data: "2" }], /package\//);
+    badT([{ name: "b", data: "2" }, { name: "package/a", data: "1" }], /package\//);
+  });
+  test("6. NUL inside a name is rejected", () => {
+    badT([{ name: "package/a\0b.js", data: "1" }], /NUL/);
+  });
+  test("7. read config: symlink is refused", async () => {
+    const real = join(ROOT, "real-read.json");
+    writeFileSync(real, JSON.stringify({ version: 1, hosts: { h: { token: TOKEN } } }), { mode: 0o600 });
+    const link = join(ROOT, "link-read.json");
+    symlinkSync(real, link);
+    await assert.rejects(fileReadConfig(link)("h"), (e: unknown) => e instanceof DistributionError && e.code === "credentials-invalid" && !e.message.includes(TOKEN));
+  });
+  test("8. short secrets and their base64 form are scrubbed", () => {
+    assert.equal(scrub("tok abc end", ["abc"]), "tok [redacted] end");
+    const b64 = Buffer.from("user:pw").toString("base64");
+    assert.ok(!scrub(`x ${b64} y`, ["user:pw"]).includes(b64));
+  });
+  test("3. an oversized content-length is refused before the body is used", async () => {
+    const http: Http = async () => ({ status: 200, headers: { "content-length": "999999" }, body: new Uint8Array(10) });
+    const b = tgz(goodEntries());
+    await rejects(fetchAndExpand(plugin(NPM_SRC, "bantou-demo-1.2.3.tgz", b), TARGET, fresh(), { http, credentials: noCredentials, maxDownloadBytes: 1000 }), "too-large");
+  });
+  test("3. defaultHttp aborts a streamed body at the limit", async () => {
+    const { createServer } = await import("node:http");
+    let sent = 0;
+    const srv = createServer((_q, res) => {
+      res.writeHead(200, { "transfer-encoding": "chunked" });
+      const t = setInterval(() => { sent += 1000; if (!res.write(Buffer.alloc(1000))) return; }, 1);
+      res.on("close", () => clearInterval(t));
+    });
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    const port = (srv.address() as { port: number }).port;
+    try {
+      await assert.rejects(defaultHttp({ url: `http://127.0.0.1:${port}/`, headers: {}, maxBytes: 5000 }), (e: unknown) => e instanceof DistributionError && e.code === "too-large");
+    } finally { srv.closeAllConnections(); await new Promise((r) => srv.close(r)); }
+  });
+  test("9. github-packages tarball may redirect to githubusercontent without the credential", async () => {
+    const b = tgz(goodEntries());
+    const file = "bantou-demo-1.2.3.tgz";
+    const turl = `https://npm.pkg.github.com/download/@bantou/demo/1.2.3/${file}`;
+    const cdn = `https://pkg-containers.githubusercontent.com/x/${file}`;
+    const w = fake({
+      "https://npm.pkg.github.com/@bantou%2fdemo": { json: { versions: { "1.2.3": { name: "@bantou/demo", version: "1.2.3", dist: { tarball: turl, integrity: sri(b) } } } } },
+      [turl]: { status: 302, location: cdn },
+      [cdn]: { body: b },
+    });
+    const src = { type: "npm", registry: "github-packages", package: "@bantou/demo" } as const;
+    await fetchAndExpand(plugin(src, file, b), TARGET, fresh(), { http: w.http, credentials: credsFor("npm.pkg.github.com") });
+    const last = w.calls.at(-1)!;
+    assert.equal(last.url, cdn);
+    assert.equal(last.headers.authorization, undefined);
+    // other hosts stay refused
+    const w2 = fake({
+      "https://npm.pkg.github.com/@bantou%2fdemo": { json: { versions: { "1.2.3": { name: "@bantou/demo", version: "1.2.3", dist: { tarball: turl, integrity: sri(b) } } } } },
+      [turl]: { status: 302, location: "https://evil.example.com/x.tgz" },
+    });
+    await rejects(fetchAndExpand(plugin(src, file, b), TARGET, fresh(), { http: w2.http, credentials: noCredentials }), "url-not-allowed");
   });
 });

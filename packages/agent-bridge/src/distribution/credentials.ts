@@ -1,5 +1,6 @@
 /** 許可済みの読み取り設定から、host ごとの読み取り資格を取る。資格は取得の request にだけ使う。 */
-import { readFile, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, open } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { isObj } from "../contract/common.ts";
@@ -36,8 +37,21 @@ export function fileReadConfig(path: string = defaultReadConfigPath()): ReadConf
   return async (host) => {
     let text: string;
     try {
-      if (process.platform !== "win32" && ((await stat(path)).mode & 0o077) !== 0) throw new DistributionError("credentials-invalid", "read config file must not be accessible by group/others (chmod 600)");
-      text = await readFile(path, "utf8");
+      if (process.platform === "win32") {
+        const fh = await open(path, "r");
+        try { text = await fh.readFile("utf8"); } finally { await fh.close(); }
+      } else {
+        const l = await lstat(path);
+        if (l.isSymbolicLink()) throw new DistributionError("credentials-invalid", "read config file must not be a symlink");
+        const fh = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+        try {
+          const st = await fh.stat();
+          if (!st.isFile() || st.ino !== l.ino || st.dev !== l.dev) throw new DistributionError("credentials-invalid", "read config file changed while opening");
+          if (typeof process.getuid === "function" && st.uid !== process.getuid()) throw new DistributionError("credentials-invalid", "read config file must be owned by the current user");
+          if ((st.mode & 0o077) !== 0) throw new DistributionError("credentials-invalid", "read config file must not be accessible by group/others (chmod 600)");
+          text = await fh.readFile("utf8");
+        } finally { await fh.close(); }
+      }
     } catch (e) {
       if (e instanceof DistributionError) throw e;
       if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;

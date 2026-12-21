@@ -15,6 +15,10 @@ export class DistributionError extends Error {
 /** 資格の値（と Authorization 風の語）を文字列から消す。 */
 export function scrub(text: string, secrets: readonly string[]): string {
   let out = text;
-  for (const s of secrets) if (s.length >= 4) out = out.split(s).join("[redacted]");
+  for (const s of secrets) {
+    if (!s) continue;
+    const b64 = Buffer.from(s).toString("base64");
+    for (const f of new Set([s, b64, b64.replace(/=+$/, "")])) if (f) out = out.split(f).join("[redacted]");
+  }
   return out.replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, "$1 [redacted]");
 }
