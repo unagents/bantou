@@ -91,16 +91,6 @@ const askSleep = (name: string, message: string, proceed: () => void): void => {
 // Stopping asks first: no handoff is made and the work in progress stops.
 const stopAsk = ref<{ name: string; message: string; proceed: () => void } | null>(null);
 const stopAskOpen = computed({ get: () => stopAsk.value !== null, set: (v) => { if (!v) stopAsk.value = null; } });
-/** The row's "スリープ / 止める" menu: disabled entries carry their reason in the label (a menu item has no title). */
-const rowMenuItems = (g: SessionGroup) => {
-  const sleepState = sleepButtonState(g);
-  const stopState = stopButtonState(g, stopping(g.name));
-  return [
-    { label: sleepState.disabled ? `スリープさせる（${sleepState.title}）` : sleepState.title, icon: "i-lucide-moon", disabled: sleepState.disabled, onSelect: () => clickSleep(g, sleep, askSleep) },
-    { label: stopState.disabled ? `止める（${stopState.title}）` : "止める（引継ぎを作らない）", icon: STOP_ICON, disabled: stopState.disabled, onSelect: () => clickStop(g, stop, askStop, stopping(g.name)) },
-  ];
-};
-
 const askStop = (name: string, message: string, proceed: () => void): void => {
   stopAsk.value = { name, message, proceed };
 };
@@ -303,8 +293,35 @@ defineExpose({ openCenter, openCenterUpdate });
                 :data-name="g.name"
                 @click="openSettings(g.name)"
               />
-              <!-- center の config 由来の project は眠らせられない: 操作を出さない。
-                   行の右に並べる釦は設定 + 1 つだけ（幅を食わない）: 止まった session は「起こす」、それ以外は「スリープ / 止める」の menu。 -->
+              <!-- center の config 由来の project は眠らせられない: 操作を出さない -->
+              <UButton
+                v-if="!fromConfig(g.name)"
+                class="rounded-none"
+                variant="ghost"
+                color="neutral"
+                size="xs"
+                icon="i-lucide-moon"
+                :aria-label="`${g.name} をスリープさせる`"
+                :disabled="sleepButtonState(g).disabled"
+                :title="sleepButtonState(g).title"
+                data-testid="session-sleep"
+                :data-name="g.name"
+                @click="clickSleep(g, sleep, askSleep)"
+              />
+              <UButton
+                v-if="!fromConfig(g.name)"
+                class="rounded-none"
+                variant="ghost"
+                color="neutral"
+                size="xs"
+                :icon="STOP_ICON"
+                :aria-label="`${g.name} を止める`"
+                :disabled="stopButtonState(g, stopping(g.name)).disabled"
+                :title="stopButtonState(g, stopping(g.name)).title"
+                data-testid="session-stop"
+                :data-name="g.name"
+                @click="clickStop(g, stop, askStop, stopping(g.name))"
+              />
               <UButton
                 v-if="!fromConfig(g.name) && wakeButtonShown(g)"
                 class="rounded-none"
@@ -318,19 +335,6 @@ defineExpose({ openCenter, openCenterUpdate });
                 :data-name="g.name"
                 @click="wakeStopped(g.name)"
               />
-              <UDropdownMenu v-else-if="!fromConfig(g.name)" :items="rowMenuItems(g)" :ui="{ item: 'pointer-coarse:min-h-11 pointer-coarse:items-center' }">
-                <UButton
-                  class="rounded-none"
-                  variant="ghost"
-                  color="neutral"
-                  size="xs"
-                  :icon="STOP_ICON"
-                  :aria-label="`${g.name} をスリープさせる・止める`"
-                  title="スリープさせる・止める"
-                  data-testid="session-row-menu"
-                  :data-name="g.name"
-                />
-              </UDropdownMenu>
             </li>
           </ul>
         </nav>

@@ -11,10 +11,10 @@ const TEMP = `${CONV}#temp`;
 const IDS = [
   "status-interrupt", "ask-allow", "ask-deny", "ask-always", "ask-deny-send", "ask-option", "ask-answer", "ask-plan-approve", "ask-plan-reject",
   "temp-back", "temp-reopen", "conversation-unseen", "composer-attachment-remove", "open-add-session", "open-center-update", "open-approvals",
-  "open-settings", "open-center", "session-remote-open", "tab-server", "session-settings-open", "session-sleep", "session-row-menu", "side-row", "session-activity-summary-working",
+  "open-settings", "open-center", "session-remote-open", "tab-server", "session-settings-open", "session-sleep", "side-row", "session-activity-summary-working",
   "session-activity-summary-needs-input", "session-activity-summary-idle", "composer-attach", "composer-temp", "composer-send", "composer-interrupt",
 ];
-const ROWS = new Set(["side-row", "session-settings-open", "session-sleep", "session-row-menu"]);
+const ROWS = new Set(["side-row", "session-settings-open", "session-sleep"]);
 
 type R = { id: string; x: number; y: number; w: number; h: number };
 async function rects(page: Page): Promise<R[]> {

@@ -131,9 +131,7 @@
     min-height: 40px;
   }
   [data-testid="session-settings-open"],
-  [data-testid="session-sleep"],
-  [data-testid="session-row-menu"],
-  [data-testid="session-wake"] {
+  [data-testid="session-sleep"] {
     min-width: 44px;
     min-height: 40px;
     justify-content: center;

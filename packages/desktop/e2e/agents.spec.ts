@@ -182,11 +182,9 @@ test.describe("agents: a session this center cannot run (5.2 / 3)", () => {
     await expect(page.getByTestId("conversation-session")).toHaveCount(0);
     // not woken, and the sleep button cannot be pressed (its title is the reason)
     expect(await wakes()).toBe(0);
-    await page.locator('[data-testid="session-row-menu"][data-name="cx-x"]').click();
-    const sleep = page.getByRole("menuitem", { name: /スリープさせる/ });
+    const sleep = page.getByTestId("session-sleep").and(page.locator('[data-name="cx-x"]'));
     await expect(sleep).toBeDisabled();
-    await expect(sleep).toContainText(new RegExp(NOT_INSTALLED));
-    await page.keyboard.press("Escape");
+    await expect(sleep).toHaveAttribute("title", new RegExp(NOT_INSTALLED));
     // a claude session still opens a conversation
     await pickSession(page, "careery");
     await expect(page.getByTestId("conversation-session")).toBeVisible();
