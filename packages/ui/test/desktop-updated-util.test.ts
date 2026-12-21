@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { reportDesktopUpdatedOnce } from "../api/desktop-updated-util";
+import { createOncePerRun, reportDesktopUpdatedOnce } from "../api/desktop-updated-util";
 
 const setup = (current: string, previous: string | null, fail = false) => {
   const calls: Array<[string, string]> = [];
@@ -47,5 +47,31 @@ describe("reportDesktopUpdatedOnce", () => {
   });
   test("save throwing does not throw", async () => {
     assert.equal(await reportDesktopUpdatedOnce({ current: "1", previous: null, report: async () => {}, save: () => { throw new Error("x"); } }), false);
+  });
+});
+
+describe("createOncePerRun", () => {
+  test("only the mount check came: runs once", async () => {
+    let n = 0;
+    const t = createOncePerRun(async () => void n++);
+    await t();
+    assert.equal(n, 1);
+  });
+  test("the event came before the listener (only the mount check fires): runs once", async () => {
+    let n = 0;
+    const t = createOncePerRun(async () => void n++);
+    await t(); // mount check
+    assert.equal(n, 1);
+  });
+  test("event and mount both come (even at the same time): runs once", async () => {
+    let n = 0;
+    const t = createOncePerRun(async () => { await Promise.resolve(); n++; });
+    await Promise.all([t(), t()]);
+    await t();
+    assert.equal(n, 1);
+  });
+  test("a failing run does not throw", async () => {
+    const t = createOncePerRun(async () => { throw new Error("x"); });
+    await t();
   });
 });

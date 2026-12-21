@@ -29,3 +29,20 @@ export async function reportDesktopUpdatedOnce(d: DesktopUpdatedDeps): Promise<b
     return false;
   }
 }
+
+/**
+ * A trigger that runs `run` at most once per app run, however many times it is called (the CENTER_RUNNING_EVENT and the
+ * check at mount can both come). Never throws.
+ */
+export function createOncePerRun(run: () => Promise<unknown>): () => Promise<void> {
+  let started = false;
+  return async () => {
+    if (started) return;
+    started = true;
+    try {
+      await run();
+    } catch {
+      // never stops the screen or the connection
+    }
+  };
+}
