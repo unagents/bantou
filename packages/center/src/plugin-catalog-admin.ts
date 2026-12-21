@@ -1,6 +1,6 @@
 // エージェントプラグイン管理（external-plugin-catalog §2.2・§3）。カタログの store の前に立ち、入力を共通契約で検証する。
 // 追加は「準備中」として受け、版を決めて採用する関数（別の作業）を注入できる。採用できるまでカタログ（revision）には入れない。
-import { canonicalJson, normalizeSource, pluginId as checkPluginId, validateExecution, type CatalogPlugin, type PluginManifestV1, type PluginSource } from "@agent-hand/bantou-agent-bridge/contract";
+import { canonicalJson, normalizeSource, pluginId as checkPluginId, validateExecution, executionSettingsProblems, type CatalogPlugin, type PluginManifestV1, type PluginSource } from "@agent-hand/bantou-agent-bridge/contract";
 import { PluginCatalogError, type PluginCatalogStore } from "./plugin-catalog-store.ts";
 import { readFileSync } from "node:fs";
 import { atomicWriteSync } from "./atomic-file.ts";
@@ -136,7 +136,7 @@ export function createPluginCatalogAdmin(o: {
         const plugin = await o.adopt!({ pluginId: pid, source });
         if (plugin.pluginId !== pid || !same(plugin.source, source)) throw new Error("採用の結果が要求（pluginId・配布元）と違う");
         if (pending.get(pid) !== q) return; // 取り消された
-        await store.mutate([{ op: "upsert", plugin }]);
+        await store.mutateWith((cur) => (cur.plugins.some((x) => x.pluginId === pid) ? [] : [{ op: "upsert", plugin }])); // 既に在れば上書きしない
         pending.delete(pid);
         save();
         o.distribution?.ensure(plugin);
@@ -178,9 +178,15 @@ export function createPluginCatalogAdmin(o: {
     },
     async setEnabled(pluginId, enabled) {
       if (typeof enabled !== "boolean") throw new PluginCatalogError("enabled は真偽値");
-      const p = need(id(pluginId));
-      await store.mutate([enabled ? { op: "upsert", plugin: { ...p, enabled: true } } : { op: "disable", pluginId: p.pluginId }]);
-      if (enabled) o.distribution?.ensure({ ...p, enabled: true });
+      const pid = id(pluginId);
+      need(pid);
+      await store.mutateWith((cur) => {
+        const c = cur.plugins.find((x) => x.pluginId === pid);
+        if (!c) throw new PluginCatalogError(`未登録の pluginId: ${pid}`);
+        return [enabled ? { op: "upsert", plugin: { ...c, enabled: true } } : { op: "disable", pluginId: pid }];
+      });
+      const now = find(pid);
+      if (enabled && now) o.distribution?.ensure(now);
       return view();
     },
     async remove(pluginId) {
@@ -192,10 +198,22 @@ export function createPluginCatalogAdmin(o: {
       return view();
     },
     async setExecution(pluginId, execution) {
-      const p = need(id(pluginId));
+      const pid = id(pluginId);
+      const read = need(pid);
       const v = validateExecution(execution);
       if (!v.ok) throw new PluginCatalogError(`execution が不正: ${v.problems.join("; ")}`);
-      await store.mutate([{ op: "upsert", plugin: { ...p, execution: v.value } }]);
+      await store.mutateWith((cur) => {
+        const c = cur.plugins.find((x) => x.pluginId === pid);
+        if (!c) throw new PluginCatalogError(`未登録の pluginId: ${pid}`);
+        if (c.pluginVersion !== read.pluginVersion) { // 読んでいる間に新しい版が採用された: 新しい版の設定スキーマで検証し直す
+          const m = o.distribution?.manifestOf(c);
+          if (m) {
+            const probs = executionSettingsProblems(v.value, m);
+            if (probs.length) throw new PluginCatalogError(`版が ${read.pluginVersion} から ${c.pluginVersion} に変わり、新しい版の設定に合わない: ${probs.join("; ")}`);
+          }
+        }
+        return [{ op: "upsert", plugin: { ...c, execution: v.value } }];
+      });
       return view();
     },
     async idle() { while (running.size) await Promise.all([...running]); },

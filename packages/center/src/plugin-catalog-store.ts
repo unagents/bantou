@@ -38,6 +38,8 @@ export interface PluginCatalogStore {
   /** fromRevision / catalogId を持つ相手への答え。連続した差分が無ければ完全版。 */
   read(query?: { catalogId?: string; revision?: number }): CatalogReadResult;
   mutate(ops: CatalogMutation[]): Promise<{ changed: boolean; revision: number; skipped?: boolean }>;
+  /** 直列の中で、その時の現行を見て変更を決める（読んでから書くまでの間に変わった物を巻き戻さない）。fn が投げたらそのまま投げ直す。 */
+  mutateWith(fn: (current: StoredCatalog) => CatalogMutation[]): Promise<{ changed: boolean; revision: number; skipped?: boolean }>;
   onChange(fn: (e: CatalogChangedEvent) => void): () => void;
 }
 
@@ -136,6 +138,7 @@ export function openPluginCatalogStore(opts: PluginCatalogStoreOptions): PluginC
       return { kind: "delta", catalogId: c.catalogId, fromRevision: q.revision, revision: c.revision, changes: structuredClone(items.flatMap((h) => h.changes)) };
     },
     mutate: (ops) => serial(async () => apply(ops)),
+    mutateWith: (fn) => serial(async () => apply(fn(structuredClone(state.catalog)))),
     onChange(fn) { listeners.add(fn); return () => { listeners.delete(fn); }; },
   };
 }
