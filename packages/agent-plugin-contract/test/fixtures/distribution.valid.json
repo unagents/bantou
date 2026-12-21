@@ -1,0 +1,13 @@
+{
+ "schemaVersion": 1,
+ "plugins": [
+  {
+   "pluginId": "zeta",
+   "manifest": "zeta/manifest.json"
+  },
+  {
+   "pluginId": "example-agent",
+   "manifest": "example-agent/manifest.json"
+  }
+ ]
+}

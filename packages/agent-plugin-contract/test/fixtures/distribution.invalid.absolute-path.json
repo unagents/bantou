@@ -1,0 +1,16 @@
+{
+ "why": "relative path",
+ "input": {
+  "schemaVersion": 1,
+  "plugins": [
+   {
+    "pluginId": "zeta",
+    "manifest": "/etc/manifest.json"
+   },
+   {
+    "pluginId": "example-agent",
+    "manifest": "example-agent/manifest.json"
+   }
+  ]
+ }
+}

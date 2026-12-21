@@ -1,0 +1,69 @@
+{
+ "why": "must be https",
+ "input": {
+  "schemaVersion": 1,
+  "catalogId": "cat-1",
+  "revision": 3,
+  "plugins": [
+   {
+    "pluginId": "zeta",
+    "enabled": false,
+    "source": {
+     "type": "versions-list",
+     "url": "http://plugins.example.com/v.json"
+    },
+    "pluginVersion": "2.0.0",
+    "artifacts": [
+     {
+      "target": "linux-x64-gnu",
+      "sha256": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "archive": "zeta-linux-x64-gnu.tgz"
+     }
+    ],
+    "contractVersion": "1.0.0",
+    "execution": {
+     "modes": [
+      "worker",
+      "interactive"
+     ],
+     "startupTimeoutMs": 30000,
+     "settingsSchemaVersion": 1,
+     "settings": {}
+    }
+   },
+   {
+    "pluginId": "example-agent",
+    "enabled": true,
+    "source": {
+     "type": "versions-list",
+     "url": "https://plugins.example.com/example-agent/versions.json"
+    },
+    "pluginVersion": "1.2.3",
+    "artifacts": [
+     {
+      "target": "linux-x64-gnu",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "archive": "a.tgz"
+     },
+     {
+      "target": "darwin-arm64",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "archive": "b.tgz"
+     }
+    ],
+    "contractVersion": "1.0.0",
+    "execution": {
+     "modes": [
+      "interactive"
+     ],
+     "startupTimeoutMs": 30000,
+     "settingsSchemaVersion": 1,
+     "settings": {
+      "maxTurns": 10,
+      "effort": "high"
+     }
+    }
+   }
+  ]
+ }
+}

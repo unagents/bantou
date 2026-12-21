@@ -1,0 +1,64 @@
+{
+ "why": "manifestVersion",
+ "input": {
+  "manifestVersion": 2,
+  "pluginId": "example-agent",
+  "version": "1.2.3",
+  "contractVersion": "1.0.0",
+  "targets": [
+   "linux-x64-gnu",
+   "darwin-arm64"
+  ],
+  "runtimes": [
+   {
+    "name": "node",
+    "range": ">=22"
+   }
+  ],
+  "entrypoint": {
+   "path": "dist/index.js",
+   "kind": "esm"
+  },
+  "capabilities": {
+   "interactive": true,
+   "worker": true,
+   "resume": false,
+   "interrupt": true,
+   "approval": false,
+   "usage": true
+  },
+  "models": {
+   "models": [
+    {
+     "id": "m-1",
+     "label": "Model 1"
+    },
+    {
+     "id": "m-2",
+     "label": "Model 2"
+    }
+   ],
+   "defaultModelId": "m-1"
+  },
+  "settings": {
+   "schemaVersion": 1,
+   "fields": [
+    {
+     "key": "effort",
+     "type": "enum",
+     "default": "medium",
+     "values": [
+      "low",
+      "medium",
+      "high"
+     ]
+    },
+    {
+     "key": "maxTurns",
+     "type": "number",
+     "default": 20
+    }
+   ]
+  }
+ }
+}

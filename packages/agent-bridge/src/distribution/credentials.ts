@@ -3,7 +3,7 @@ import { constants } from "node:fs";
 import { lstat, open } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { isObj } from "../contract/common.ts";
+import { isObj } from "@agent-hand/bantou-agent-plugin-contract";
 import { DistributionError } from "./errors.ts";
 
 /** 値を持つが、文字列化・JSON・inspect では出さない。 */

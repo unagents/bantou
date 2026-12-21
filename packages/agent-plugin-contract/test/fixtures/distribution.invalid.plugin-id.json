@@ -1,0 +1,16 @@
+{
+ "why": "pluginId must match",
+ "input": {
+  "schemaVersion": 1,
+  "plugins": [
+   {
+    "pluginId": "zeta",
+    "manifest": "zeta/manifest.json"
+   },
+   {
+    "pluginId": "Bad_ID",
+    "manifest": "example-agent/manifest.json"
+   }
+  ]
+ }
+}

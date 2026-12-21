@@ -2,7 +2,7 @@
 import { gunzipSync } from "node:zlib";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { relativePathProblem } from "../contract/manifest-v1.ts";
+import { relativePathProblem } from "@agent-hand/bantou-agent-plugin-contract";
 import { DistributionError } from "./errors.ts";
 
 export type TarFile = { path: string; data: Uint8Array; executable: boolean };

@@ -14,7 +14,6 @@
     "./runtime/executable": "./src/runtime/executable/index.ts",
     "./runtime/normalize": "./src/runtime/normalize.ts",
     "./runtime/testing": "./src/runtime/testing/index.ts",
-    "./contract": "./src/contract/index.ts",
     "./distribution": "./src/distribution/index.ts",
     "./plugins": "./src/plugins/index.ts",
     "./plugins/builtin": "./src/plugins/builtin.ts",
@@ -53,6 +52,9 @@
   },
   "engines": {
     "node": ">=22"
+  },
+  "dependencies": {
+    "@agent-hand/bantou-agent-plugin-contract": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
