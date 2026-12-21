@@ -2215,9 +2215,9 @@ export function createSessionManager(opts: {
           rec.agentConfig = { ...(rec.agentConfig ?? {}), model: explicitModel.value };
         } else applyModelDefault(rec);
         // 起動の前のモデルの門（D136）: 起動の道と同じ launchRefusal を、何かを作る前（承認の台帳・作業 dir・記録・event の前）に見る。
-        // 定義の既定が一覧に無く起動の値が決まらない物は、start: false でも作らずに理由つきで断る（画面の明示の一覧に無い物と同じ unknown_model）
+        // 定義の既定が一覧に無く起動の値が決まらない物は、start: false でも作らずに理由つきで断る（画面の明示の一覧に無い物と同じ unknown_model。作る時は session がまだ無いので、直し方の文は「エージェントの設定」「作る時に選ぶ」にする）
         const refused = launchRefusal(agent, rec.modelId, typeof rec.agentConfig?.model === "string" ? rec.agentConfig.model : null);
-        if (refused) throw typeof rec.agentConfig?.model === "string" && rec.agentConfig.model !== "" ? new Error(refused) : new SessionModelError("unknown_model", refused);
+        if (refused) throw typeof rec.agentConfig?.model === "string" && rec.agentConfig.model !== "" ? new Error(refused) : new SessionModelError("unknown_model", refused.replace(/session の設定でモデルを選び直す$/, "エージェントの設定で既定のモデルを選び直すか、作る時にモデルを選ぶ"));
         // この名前の残りの承認の件（印を書けずに残った件・config から外して消えた session の件）を、新しい session に届かせない（冪等。dir を作る前に呼ぶ: 失敗しても空の dir が残らない）
         if (opts.onDeleted) {
           try {

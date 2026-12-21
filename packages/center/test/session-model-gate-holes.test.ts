@@ -68,6 +68,8 @@ for (const start of [undefined, false] as const) {
     assert.ok(err instanceof SessionModelError, `理由つきで断る: ${String(err)}`);
     assert.equal(err.code, "unknown_model");
     assert.match(err.message, UNLISTED);
+    assert.match(err.message, /エージェントの設定で既定のモデルを選び直すか、作る時にモデルを選ぶ/);
+    assert.doesNotMatch(err.message, /session の設定/);
     // 起動しない（遅れて起きる物も無い）
     await wait(300);
     assert.equal(w.launches().length, 0, `起動した: ${JSON.stringify(w.launches())}`);
