@@ -11,8 +11,8 @@ import { join } from "node:path";
 import { SUPPORTED_CONTRACT_VERSION, isCompatibleContract, isObj, isStableVersion, parseSemVer, targetId } from "../contract/common.ts";
 import { type PluginManifestV1, validateManifestV1 } from "../contract/manifest-v1.ts";
 import { type CatalogArtifact } from "../contract/catalog-v1.ts";
-import { type NpmSource, type PluginSource, normalizeSource } from "../contract/source.ts";
-import { type AcquireOptions, Getter, acquireNpm, npmBase } from "./acquire.ts";
+import { type NpmSource, type PluginSource, type ReleaseSource, normalizeSource } from "../contract/source.ts";
+import { type AcquireOptions, Getter, acquireNpm, acquireRelease, npmBase, releaseApiBase } from "./acquire.ts";
 import { DistributionError } from "./errors.ts";
 import { PACK_MANIFEST_FILE } from "./install.ts";
 import { DEFAULT_TAR_LIMITS, type TarLimits, parseTgz, writeFiles } from "./tar.ts";
@@ -64,11 +64,11 @@ const cmp = (a: string, b: string): number => {
 /** 安定版どうしの比較（a が新しければ正）。 */
 export const compareStable = cmp;
 
-/** 正規化済みの source の版の一覧。Release は A6b で実装するまで「未実装」の error。 */
-export async function listVersions(source: PluginSource, o: AcquireOptions): Promise<VersionListing> {
+/** 正規化済みの source の版の一覧。Release で pluginId があれば、成果物の名前に合う asset が無い版も除く。 */
+export async function listVersions(source: PluginSource, o: AcquireOptions & { pluginId?: string; maxPages?: number }): Promise<VersionListing> {
   const s = normalizeSource(source);
   if (!s.ok) throw new DistributionError("source-invalid", s.problems.join("; "));
-  if (s.value.type === "release") throw new DistributionError("not-implemented", "release source version discovery is not implemented yet (A6b)");
+  if (s.value.type === "release") return listRelease(s.value, o);
   return listNpm(s.value, o);
 }
 
@@ -95,6 +95,63 @@ async function listNpm(s: NpmSource, o: AcquireOptions): Promise<VersionListing>
   }
   ok.sort((a, b) => cmp(b, a));
   return { versions: ok, skipped };
+}
+
+// ---------- Release ----------
+
+/** releases の一覧を取るページ数の上限。 */
+export const MAX_RELEASE_PAGES = 10;
+const RELEASE_PAGE_SIZE = 100;
+
+function releaseGetter(s: ReleaseSource, o: AcquireOptions): { g: Getter; base: URL } {
+  const base = releaseApiBase(s);
+  return { g: new Getter(o, base.host, s.provider === "github" ? (h) => h === "github.com" || h.endsWith(".githubusercontent.com") : () => false), base };
+}
+
+async function jsonArray(g: Getter, url: string): Promise<unknown[]> {
+  const body = await g.get(url, "application/json");
+  let j: unknown;
+  try { j = JSON.parse(Buffer.from(body).toString("utf8")); } catch { throw new DistributionError("metadata-invalid", "metadata is not JSON"); }
+  if (!Array.isArray(j)) throw new DistributionError("metadata-invalid", "releases response is not an array");
+  return j;
+}
+
+const assetNames = (rel: Record<string, unknown>): string[] =>
+  (Array.isArray(rel.assets) ? rel.assets : []).flatMap((a) => (isObj(a) && typeof a.name === "string" ? [a.name] : []));
+
+/** 版付きの asset 名の判定。全対象 1 つ `<id>-<ver>.tgz`、対象ごと `<id>-<ver>-<target>.tgz`。 */
+export function releaseAssetPlan(pluginId: string, version: string, names: string[]): { kind: "per-target"; assets: { name: string; target: string }[] } | { kind: "single"; name: string } | null {
+  const pre = `${pluginId}-${version}-`, single = `${pluginId}-${version}.tgz`;
+  const per = [...new Set(names)].flatMap((n) => {
+    if (!n.startsWith(pre) || !n.endsWith(".tgz")) return [];
+    const target = n.slice(pre.length, -4);
+    return /^[a-z0-9]+(-[a-z0-9]+)*$/.test(target) ? [{ name: n, target }] : [];
+  });
+  if (per.length > 0) return { kind: "per-target", assets: per };
+  return names.includes(single) ? { kind: "single", name: single } : null;
+}
+
+async function listRelease(s: ReleaseSource, o: AcquireOptions & { pluginId?: string; maxPages?: number }): Promise<VersionListing> {
+  const { g, base } = releaseGetter(s, o);
+  const maxPages = o.maxPages ?? MAX_RELEASE_PAGES;
+  const ok = new Set<string>(), skipped: SkippedVersion[] = [];
+  for (let page = 1; page <= maxPages; page++) {
+    const q = s.provider === "github" ? `per_page=${RELEASE_PAGE_SIZE}&page=${page}` : `limit=${RELEASE_PAGE_SIZE}&page=${page}`;
+    const items = await jsonArray(g, new URL(`repos/${s.repo}/releases?${q}`, base).href);
+    for (const rel of items) {
+      if (!isObj(rel) || typeof rel.tag_name !== "string") { skipped.push({ version: "?", reason: "malformed release" }); continue; }
+      const tag = rel.tag_name;
+      if (!tag.startsWith(s.tagPrefix)) { skipped.push({ version: tag, reason: "tag does not have the source tagPrefix" }); continue; }
+      const ver = tag.slice(s.tagPrefix.length);
+      if (parseSemVer(ver) === null) { skipped.push({ version: tag, reason: "not a valid SemVer" }); continue; }
+      if (rel.draft === true) { skipped.push({ version: ver, reason: "draft" }); continue; }
+      if (rel.prerelease === true || !isStableVersion(ver)) { skipped.push({ version: ver, reason: "prerelease" }); continue; }
+      if (o.pluginId !== undefined && releaseAssetPlan(o.pluginId, ver, assetNames(rel)) === null) { skipped.push({ version: ver, reason: "no versioned pack asset for the plugin" }); continue; }
+      ok.add(ver);
+    }
+    if (items.length === 0) break; // 実際の page size は server の上限で小さくなり得るので、空の page まで辿る
+  }
+  return { versions: [...ok].sort((a, b) => cmp(b, a)), skipped };
 }
 
 // ---------- 候補の検証 ----------
@@ -124,26 +181,9 @@ export type CatalogDraft = {
 
 const bad = (m: string) => new DistributionError("manifest-invalid", m);
 
-/**
- * 版 `version` の成果物を取り、一時 dir に展開して manifest・契約・targets・entrypoint を検証する。
- * npm は 1 つの tarball が manifest の targets 全部を持つので、全 target に同じ artifactId・SHA-256 を返す。一時 dir は必ず消す。
- */
-export async function evaluateCandidate(source: PluginSource, version: string, o: DiscoverOptions): Promise<CatalogDraft> {
-  const s = normalizeSource(source);
-  if (!s.ok) throw new DistributionError("source-invalid", s.problems.join("; "));
-  if (s.value.type === "release") throw new DistributionError("not-implemented", "release source candidate evaluation is not implemented yet (A6b)");
-  if (parseSemVer(version) === null) throw new DistributionError("version-mismatch", `${version} is not a valid SemVer`);
-  const src = s.value;
-  const doc = await npmDoc(src, o);
-  const v = isObj(doc.versions) && Object.hasOwn(doc.versions, version) ? doc.versions[version] : undefined;
-  const tarball = isObj(v) && isObj(v.dist) && typeof v.dist.tarball === "string" ? v.dist.tarball : "";
-  let artifactId: string;
-  try { artifactId = decodeURIComponent(new URL(tarball).pathname.split("/").at(-1) ?? ""); } catch { throw new DistributionError("metadata-invalid", "dist.tarball is not a URL"); }
-  if (!artifactId) throw new DistributionError("metadata-invalid", "dist.tarball has no file name");
-  const got = await acquireNpm(src, version, artifactId, o); // sha512 integrity は acquire が照合する
-  const sha256 = createHash("sha256").update(got.bytes).digest("hex");
-  const files = parseTgz(got.bytes, o.tarLimits ?? DEFAULT_TAR_LIMITS);
-
+/** pack の bytes を一時 dir に展開し、manifest・契約・entrypoint を検証して manifest を返す。一時 dir は必ず消す。 */
+async function verifyPack(bytes: Uint8Array, version: string, o: DiscoverOptions, where: string): Promise<PluginManifestV1> {
+  const files = parseTgz(bytes, o.tarLimits ?? DEFAULT_TAR_LIMITS);
   const tmp = await mkdtemp(join(o.tmpRoot ?? tmpdir(), "bantou-discover-"));
   try {
     const dir = join(tmp, "pack");
@@ -157,19 +197,73 @@ export async function evaluateCandidate(source: PluginSource, version: string, o
     if (!mv.ok) throw bad(mv.problems.slice(0, 5).join("; "));
     const m = mv.value;
     if (o.pluginId !== undefined && m.pluginId !== o.pluginId) throw bad(`pluginId ${m.pluginId} differs from the expected ${o.pluginId}`);
-    if (m.version !== version) throw bad(`manifest version ${m.version} differs from the registry version ${version}`);
+    if (m.version !== version) throw bad(`manifest version ${m.version} differs from the ${where} version ${version}`);
     if (!isCompatibleContract(m.contractVersion, o.supportedContractVersion ?? SUPPORTED_CONTRACT_VERSION)) throw bad(`contractVersion ${m.contractVersion} is incompatible`);
-    if (o.requireTarget !== undefined && !m.targets.includes(o.requireTarget)) throw bad(`manifest does not support target ${o.requireTarget}`);
     try { if (!(await lstat(join(dir, ...m.entrypoint.path.split("/")))).isFile()) throw 0; }
     catch { throw bad(`entrypoint ${m.entrypoint.path} is not in the pack`); }
-    return {
-      pluginId: m.pluginId, pluginVersion: m.version, contractVersion: m.contractVersion,
-      artifacts: m.targets.map((target) => ({ target, artifactId, sha256 })),
-      models: m.models, settings: m.settings, manifest: m,
-    };
+    return m;
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }
+}
+
+const draftOf = (m: PluginManifestV1, artifacts: CatalogArtifact[]): CatalogDraft => ({
+  pluginId: m.pluginId, pluginVersion: m.version, contractVersion: m.contractVersion, artifacts, models: m.models, settings: m.settings, manifest: m,
+});
+
+/**
+ * 版 `version` の成果物を取り、一時 dir に展開して manifest・契約・targets・entrypoint を検証する。
+ * npm は 1 つの tarball が manifest の targets 全部を持つので、全 target に同じ artifactId・SHA-256 を返す。
+ * Release は `<pluginId>-<version>.tgz`（全対象）か `<pluginId>-<version>-<target>.tgz`（対象ごと。あればこちらを優先）。
+ */
+export async function evaluateCandidate(source: PluginSource, version: string, o: DiscoverOptions): Promise<CatalogDraft> {
+  const s = normalizeSource(source);
+  if (!s.ok) throw new DistributionError("source-invalid", s.problems.join("; "));
+  if (parseSemVer(version) === null) throw new DistributionError("version-mismatch", `${version} is not a valid SemVer`);
+  if (s.value.type === "release") return evaluateRelease(s.value, version, o);
+  const src = s.value;
+  const doc = await npmDoc(src, o);
+  const v = isObj(doc.versions) && Object.hasOwn(doc.versions, version) ? doc.versions[version] : undefined;
+  const tarball = isObj(v) && isObj(v.dist) && typeof v.dist.tarball === "string" ? v.dist.tarball : "";
+  let artifactId: string;
+  try { artifactId = decodeURIComponent(new URL(tarball).pathname.split("/").at(-1) ?? ""); } catch { throw new DistributionError("metadata-invalid", "dist.tarball is not a URL"); }
+  if (!artifactId) throw new DistributionError("metadata-invalid", "dist.tarball has no file name");
+  const got = await acquireNpm(src, version, artifactId, o); // sha512 integrity は acquire が照合する
+  const m = await verifyPack(got.bytes, version, o, "registry");
+  if (o.requireTarget !== undefined && !m.targets.includes(o.requireTarget)) throw bad(`manifest does not support target ${o.requireTarget}`);
+  const sha256 = createHash("sha256").update(got.bytes).digest("hex");
+  return draftOf(m, m.targets.map((target) => ({ target, artifactId, sha256 })));
+}
+
+async function evaluateRelease(s: ReleaseSource, version: string, o: DiscoverOptions): Promise<CatalogDraft> {
+  if (o.pluginId === undefined) throw new DistributionError("source-invalid", "pluginId is required to find the release asset names");
+  const { g, base } = releaseGetter(s, o);
+  const tag = `${s.tagPrefix}${version}`;
+  const rel = await g.json(new URL(`repos/${s.repo}/releases/tags/${encodeURIComponent(tag)}`, base).href);
+  if (rel.tag_name !== tag) throw new DistributionError("version-mismatch", `release ${tag} not found`);
+  if (rel.draft === true) throw new DistributionError("version-mismatch", `release ${tag} is a draft`);
+  if (rel.prerelease === true) throw new DistributionError("version-mismatch", `release ${tag} is a prerelease`);
+  const plan = releaseAssetPlan(o.pluginId, version, assetNames(rel));
+  if (!plan) throw new DistributionError("no-artifact", `release ${tag} has no asset ${o.pluginId}-${version}.tgz or ${o.pluginId}-${version}-<target>.tgz`);
+  const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
+  if (plan.kind === "single") {
+    const got = await acquireRelease(s, version, plan.name, o);
+    const m = await verifyPack(got.bytes, version, o, "release");
+    if (o.requireTarget !== undefined && !m.targets.includes(o.requireTarget)) throw bad(`manifest does not support target ${o.requireTarget}`);
+    return draftOf(m, m.targets.map((target) => ({ target, artifactId: plan.name, sha256: sha(got.bytes) })));
+  }
+  const artifacts: CatalogArtifact[] = [];
+  let first: PluginManifestV1 | undefined;
+  for (const a of plan.assets) {
+    const got = await acquireRelease(s, version, a.name, o);
+    const m = await verifyPack(got.bytes, version, o, "release");
+    if (!m.targets.includes(a.target)) throw bad(`${a.name}: manifest does not list its target ${a.target}`);
+    if (first && (m.pluginId !== first.pluginId || m.version !== first.version || m.contractVersion !== first.contractVersion)) throw bad(`${a.name}: pluginId, version or contractVersion differs from the other packs`);
+    first ??= m;
+    artifacts.push({ target: a.target, artifactId: a.name, sha256: sha(got.bytes) });
+  }
+  if (o.requireTarget !== undefined && !artifacts.some((x) => x.target === o.requireTarget)) throw bad(`release has no pack for target ${o.requireTarget}`);
+  return draftOf(first!, artifacts);
 }
 
 // ---------- 選び ----------

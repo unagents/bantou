@@ -95,7 +95,7 @@ export async function acquireNpm(s: NpmSource, version: string, artifactId: stri
   return { bytes, sha256: sha256Hex(bytes), url: `${turl.host}${turl.pathname}`, origin: base.host };
 }
 
-async function acquireRelease(s: ReleaseSource, version: string, artifactId: string, o: AcquireOptions): Promise<Acquired> {
+export async function acquireRelease(s: ReleaseSource, version: string, artifactId: string, o: AcquireOptions): Promise<Acquired> {
   const base = releaseApiBase(s);
   const g = new Getter(o, base.host, s.provider === "github" ? GITHUB_DOWNLOAD_HOSTS : () => false);
   const tag = `${s.tagPrefix}${version}`;
