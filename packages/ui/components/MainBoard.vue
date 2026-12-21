@@ -351,7 +351,7 @@ defineExpose({ openCenter, openCenterUpdate });
               <template v-if="!fromConfig(selectedGroup.name)" #actions>
                 <UButton
                   v-if="!wakeButtonShown(selectedGroup)"
-                  size="sm"
+                  size="xs"
                   variant="soft"
                   color="neutral"
                   class="shrink-0 whitespace-nowrap"
@@ -364,7 +364,7 @@ defineExpose({ openCenter, openCenterUpdate });
                 />
                 <UButton
                   v-else
-                  size="sm"
+                  size="xs"
                   variant="soft"
                   color="neutral"
                   class="shrink-0 whitespace-nowrap"
