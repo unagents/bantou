@@ -38,7 +38,7 @@ async function until(fn: () => boolean, ms = 8000): Promise<void> {
 const ack = { acknowledgeNewConversation: true, refusal: () => null };
 
 let n = 0;
-type Rig = { onWake?: (dir: string) => Promise<void>; onTake?: (dir: string) => Promise<void>; seed?: Record<string, string>; wake?: "none" | "throw"; codexStart?: boolean; peer?: { calls: number }; cxDefault?: string; divider?: boolean; codexBroken?: boolean; midSwap?: () => void; fbHold?: Promise<void> };
+type Rig = { onWake?: (dir: string) => Promise<void>; onTake?: (dir: string) => Promise<void>; seed?: Record<string, string>; wake?: "none" | "throw"; codexStart?: boolean; peer?: { calls: number }; cxDefault?: string; divider?: boolean; codexBroken?: boolean; midSwap?: () => void; fbHold?: Promise<void>; startHold?: { p: Promise<void>; reached: () => void; after?: boolean } };
 const wakeCalls: string[] = [];
 const retracted = { n: 0 };
 async function rig(o: Rig = {}) {
@@ -55,6 +55,16 @@ async function rig(o: Rig = {}) {
     },
     wrapper: { core, tokens: createSessionTokens(), path: "/fake/bantou-pty-wrapper", mcpUrl: () => "http://127.0.0.1:4567/mcp/session", statusLineSelf: ["/fake/bantou-center"] },
   });
+  if (o.startHold) {
+    // 会話の session の起動は supervisor.start の代わりに conversationLaunch（起動の組み立て）を通る。最初の 1 回をここで詰まらせる
+    const hold = o.startHold;
+    const orig = sup.conversationLaunch!.bind(sup);
+    let first = true;
+    (sup as { conversationLaunch: typeof sup.conversationLaunch }).conversationLaunch = (async (...a: Parameters<NonNullable<typeof sup.conversationLaunch>>) => {
+      if (first) { first = false; hold.reached(); await hold.p; }
+      return orig(...a);
+    }) as typeof sup.conversationLaunch;
+  }
   const inputLock = createInputLock({ log, onUnlocked: (name, reason) => startup.onUnlocked(name, reason) });
   const startup = createStartupInput({ lock: inputLock, log });
   const turns = join(dir, "turns.jsonl");
@@ -386,4 +396,17 @@ test("AP-STOP7 (c) restartFresh の途中の stop はすぐ止まり、詰まり
   // (d) 止めた後の起こし（start）は起きる
   await r.mgr.start("pm1", { resume: true });
   await until(() => r.mgr.list().find((x) => x.name === "pm1")?.state === "connected");
+});
+
+test("AP-STOP8 supervisor.start 自体が詰まっている最中の stop はすぐ止まり、start が後から返っても connected にならない", async () => {
+  const hold = gate();
+  const reached = gate();
+  const r = await rig({ startHold: { p: hold.p, reached: reached.open } });
+  const restoreP = r.mgr.restore().catch(() => undefined);
+  await soon(reached.p, "supervisor.start");
+  await soon(r.mgr.stop("pm1"), "stop");
+  hold.open();
+  await restoreP;
+  await new Promise((res) => setTimeout(res, 800));
+  assert.ok(stoppedState(r.mgr.list().find((x) => x.name === "pm1")!.state), "止めた session は connected にならない");
 });
