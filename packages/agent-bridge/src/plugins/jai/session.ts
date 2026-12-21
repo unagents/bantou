@@ -80,6 +80,10 @@ export interface JaiSession {
    * 合図が来ない・止まった / 落ちた。発言の id で照らすので、合流した発言と次の発言を取り違えない。
    */
   send(body: string, user: { text: string; from: ClientRef; attachments?: AttachmentRef[] }, onOutcome?: (o: JaiInputOutcome) => void): boolean;
+  /**
+   * 今の run を中断する（子へ interrupt を送り、その答えの ok を返す）。その時に開いている許可の問いは、画面の側（decide の signal）を
+   * すぐ取り消し、子への deny cancelled は interrupt の答え（か時間切れ・子の終了）の後に返す。答えを待つ間に来た問いは閉じない。
+   */
   interrupt(): Promise<boolean>;
   setModel(model: string | undefined): Promise<boolean>;
   stop(): Promise<void>;
@@ -160,6 +164,8 @@ export function createJaiSession(o: JaiSessionOptions): JaiSession {
     for (const id of [...inputs.keys()]) settleInput(id, { ok: false, why: "dropped" });
   };
   const denied = new Set<string>();
+  /** interrupt の答えを待つ間、子への deny を止めている問い（問いの id → その子）。画面の問いは先に閉じ、deny は interrupt の後に返す。 */
+  const held = new Map<string, JaiSdkDriver>();
   /** 未回答の問いを子へ明示の deny で返す。済みの答えは上書きしない。 */
   const denyAsk = (d: JaiSdkDriver | null, id: string, message: string) => {
     if (!d || d.exited || denied.has(id)) return;
@@ -204,8 +210,12 @@ export function createJaiSession(o: JaiSessionOptions): JaiSession {
     } finally {
       if (asks.get(p.id) === ac) asks.delete(p.id);
     }
-    // 取り消された問いにも答えは 1 回返す（子は済んだ問いの答えを捨てる）
-    if (ac.signal.aborted) return answer({ behavior: "deny", message: "cancelled" });
+    // 取り消された問いにも答えは 1 回返す（子は済んだ問いの答えを捨てる）。
+    // interrupt が閉じた問いは、ここでは返さない（interrupt の答えの後に interrupt の側が deny を返す。先に返すと、子は問いを denied で閉じて run を普通に終える）
+    if (ac.signal.aborted) {
+      if (held.get(p.id) === d) return;
+      return answer({ behavior: "deny", message: "cancelled" });
+    }
     if (r.decision === "allow") {
       // core は updatedInput が在るだけで引数変更として拒むため、同値なら省略する。実際の変更は省略せず渡す。
       const changed = r.updatedInput !== undefined && !isDeepStrictEqual(r.updatedInput, input);
@@ -408,13 +418,22 @@ export function createJaiSession(o: JaiSessionOptions): JaiSession {
     async interrupt() {
       const d = driver;
       if (!d || state !== "busy") return false;
-      // 先に子へ interrupt を送る（子が待ちを消し、道具は interrupted で閉じる。先に deny を返すと、子は問いを denied で閉じて run を普通に終える）。
-      // その後、まだ開いている問いを取り消し、未回答の質問へ明示の deny を返す（子が待ちを消していなければ、これで閉じる。済みの答えは上書きしない）
+      // 閉じるのは、今の時点で開いている問いだけ（答えを待つ間に始まった次の run の問いは閉じない）
+      const open = [...asks.keys()];
+      // 先に子へ interrupt を送る（書くのはこの呼び出しの中。子が待ちを消し、道具は interrupted で閉じる。
+      // 先に deny を返すと、子は問いを denied で閉じて run を普通に終える）
+      const answered = d.interrupt();
+      // 画面の問いは、interrupt の答えを待たずに閉じる（子が答えない時も、最大 30 秒開いたままにしない）。子への deny は止めておく
+      for (const id of open) {
+        held.set(id, d);
+        asks.get(id)?.abort();
+      }
       try {
-        return (await d.interrupt()).ok;
+        return (await answered).ok;
       } finally {
-        for (const id of [...asks.keys()]) {
-          asks.get(id)?.abort();
+        // interrupt の後で、未回答の問いへ明示の deny を返す（子が待ちを消していなければ、これで閉じる。済みの答えは上書きしない）
+        for (const id of open) {
+          if (held.get(id) === d) held.delete(id);
           denyAsk(d, id, "cancelled");
         }
       }
