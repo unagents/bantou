@@ -53,7 +53,10 @@ function parseFile(raw: string): FileShape {
   }
   const v = validateCatalogV1(c);
   if (!v.ok) throw new PluginCatalogError(`カタログの file が壊れている: ${v.problems.join("; ")}`);
-  return { version: 1, catalog: v.value, history: o.history as HistoryItem[] };
+  // 履歴の形が壊れていたら履歴だけ捨てる（本体は保つ。read は snapshot に倒れる）
+  const okItem = (h: any): boolean => !!h && typeof h === "object" && Number.isInteger(h.revision) && Array.isArray(h.changes);
+  const history = (o.history as unknown[]).every(okItem) ? (o.history as HistoryItem[]) : [];
+  return { version: 1, catalog: v.value, history };
 }
 
 function diff(prev: CatalogPlugin[], next: CatalogPlugin[]): CatalogChange[] {

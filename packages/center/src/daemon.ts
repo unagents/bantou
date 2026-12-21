@@ -5,6 +5,8 @@ import { createAgentDeleteHandover } from "./agent-delete-handover.js";
 import { createHandoverPort } from "./handover-port.js";
 import { restoreOnStart } from "./startup-restore.js";
 import { migrateAgentsV2, fillDefaultModels, codexExecutableExists } from "./agents-migrate.js";
+import { bootstrapPluginCatalog, type PluginCatalogHandle } from "./plugin-catalog-bootstrap.ts";
+import { OFFICIAL_PLUGIN_DECLARATIONS } from "./official-plugin-declarations.ts";
 import { catalogFor, selectionSourceOf } from "./agent-catalogs.js";
 import { settingsHasToken } from "./agent-home-switch.js";
 import { createTrustStore } from "./conversation/launch-gate.js";
@@ -241,6 +243,9 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   try { migrateAgentsV2({ dir: stateDir, codexExecutableOk: () => codexExecutableExists(), log }); } catch (e) { log(`agents.json の移行に失敗: ${e instanceof Error ? e.message : String(e)}`); }
   // 行の defaultModelId を埋める（欠けた行だけ・冪等）。落ちても center は起動する（行は「モデル未定」のまま）
   try { fillDefaultModels({ dir: stateDir, catalogOf: catalogFor, currentModel: config.remoteControl.model ?? null, log }); } catch (e) { log(`defaultModelId の移行に失敗（モデル未定のまま）: ${e instanceof Error ? e.message : String(e)}`); }
+  // 実行カタログ（初回だけ公式を登録。取得・配置は待たずに非同期。失敗は「未導入」と再試行。落ちても center は起動する）
+  let pluginCatalog: PluginCatalogHandle | null = null;
+  try { pluginCatalog = bootstrapPluginCatalog({ file: join(stateDir, "agent-plugin-catalog.json"), declarations: OFFICIAL_PLUGIN_DECLARATIONS, log }); } catch (e) { log(`実行カタログを開けない: ${e instanceof Error ? e.message : String(e)}`); }
   const trustStore = createTrustStore(join(stateDir, "conversation-trust.json"));
   // 削除の引き継ぎ（定義の削除と session の記録の更新を、journal を通る 1 つの手順で行う。sessions・agentLogin は下で作る）
   const agentHandover = createAgentDeleteHandover({
@@ -584,6 +589,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     if (closing) return;
     closing = true;
     log(`終了開始: ${reason}`);
+    pluginCatalog?.close();
     const hard = setTimeout(() => {
       log("終了処理が間に合わず強制終了");
       supervisor.killAllSync("SIGKILL");
