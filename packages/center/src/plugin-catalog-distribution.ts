@@ -2,7 +2,7 @@
 // - 採用: 追加された配布元から最新互換の安定版を選び、検証できた版だけをカタログ項目にする。取れない・検証に落ちたら失敗（現行を維持）。
 // - 準備: 採用した項目の、この host の対象の版を KurocoPort.preparePlugin で非同期に用意し、状態を出す。
 // - 取得・展開・manifest の解析は Kuroco（KurocoPort）が行う。ここは info を受けて版を選び、カタログ項目にするだけ。
-import { SETTINGS_SCHEMA_VERSION, SUPPORTED_CONTRACT_VERSION, isCompatibleContract, targetKey, type CatalogArtifact, type CatalogPlugin, type PluginSource } from "@agent-hand/bantou-agent-bridge/contract";
+import { SETTINGS_SCHEMA_VERSION, SUPPORTED_CONTRACT_VERSION, isCompatibleContract, targetKey, MAX_ARTIFACTS, ARCHS, PLATFORMS, artifactIdProblem, type CatalogArtifact, type CatalogPlugin, type PluginSource } from "@agent-hand/bantou-agent-bridge/contract";
 import { bantouModesOf, contractVersionString, kurocoHostTarget, sameTarget, settingDefProblem, settingValueProblem, targetMatches, toKurocoSource, type AvailableVersion, type KurocoPort, type KurocoTarget, type PluginInfo, type PreparedInfo } from "./kuroco-port.ts";
 
 export type PluginPrepState = { state: "preparing" | "ready" | "failed"; version: string; error: string | null };
@@ -52,6 +52,12 @@ export interface CenterDistributionOptions {
 const DEFAULT_STARTUP_TIMEOUT_MS = 30_000;
 
 const STABLE = /^(\d+)\.(\d+)\.(\d+)$/;
+const ARCH_OK = new Set<string>(ARCHS);
+/** 対象の語彙の検証（catalog-v1 の validateTarget と同じ規則）。 */
+const targetProblem = (t: KurocoTarget): string | null =>
+  !(PLATFORMS as readonly string[]).includes(t.os) ? `os ${String(t.os)} は未知` : !ARCH_OK.has(t.cpu) ? `cpu ${String(t.cpu)} は未知`
+  : t.libc !== undefined && t.libc !== "glibc" && t.libc !== "musl" ? "libc は glibc か musl" : t.libc !== undefined && t.os !== "linux" ? "libc は os が linux の時だけ"
+  : t.runtime !== undefined && t.runtime !== "node" && t.runtime !== "bun" ? "runtime は node か bun" : null;
 const parts = (v: string): number[] => STABLE.exec(v)!.slice(1).map(Number);
 const newer = (a: string, b: string): number => { const x = parts(a), y = parts(b); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return y[i]! - x[i]!; return 0; };
 
@@ -66,7 +72,9 @@ export function createCenterPluginDistribution(o: CenterDistributionOptions): Ce
   const prepare = async (plugin: CatalogPlugin): Promise<void> => {
     const version = plugin.pluginVersion;
     // host の対象に合う成果物があればそれ、無ければ最初の対象（Server だけが動かす版でも info は取れる）。
-    const art = plugin.artifacts.find((a) => targetMatches(target, a.target)) ?? plugin.artifacts[0]!;
+    const sel = selectArtifact(plugin.artifacts);
+    if (!sel.ok) { const error = sel.reason; states.set(plugin.pluginId, { state: "failed", version, error }); o.log?.(`${plugin.pluginId}@${version} を準備できない: ${error}`); throw new Error(error); }
+    const art = sel.art;
     states.set(plugin.pluginId, { state: "preparing", version, error: null });
     try {
       const r = await kuroco.preparePlugin({ source: toKurocoSource(plugin.source), version, target: art.target, expectedDigest: art.sha256 });
@@ -100,6 +108,16 @@ export function createCenterPluginDistribution(o: CenterDistributionOptions): Ce
     return null;
   };
 
+  /** host に合う成果物を選ぶ。複数合えば指定の多い方（libc・runtime）。同じ具体さで複数なら選べない。合う物が無ければ最初の対象（Server だけが動かす版でも info は取れる）。 */
+  const selectArtifact = (arts: CatalogArtifact[]): { ok: true; art: CatalogArtifact } | { ok: false; reason: string } => {
+    const m = arts.filter((a) => targetMatches(target, a.target));
+    if (m.length === 0) return { ok: true, art: arts[0]! };
+    const spec = (a: CatalogArtifact): number => (a.target.libc ? 1 : 0) + (a.target.runtime ? 1 : 0);
+    const top = Math.max(...m.map(spec));
+    const best = m.filter((a) => spec(a) === top);
+    return best.length === 1 ? { ok: true, art: best[0]! } : { ok: false, reason: `この host に同じ具体さで合う成果物が複数ある（${best.map((a) => targetKey(a.target)).join(", ")}）` };
+  };
+
   /** 版の候補（新しい安定版から）を準備して info を検証し、最初に通った物を返す。通らなければ理由。 */
   async function pick(source: PluginSource, pluginId: string, above: string | null): Promise<{ ok: true; info: PluginInfo; artifacts: CatalogArtifact[] } | { ok: false; upToDate: boolean; reason: string }> {
     let rows: AvailableVersion[];
@@ -115,13 +133,22 @@ export function createCenterPluginDistribution(o: CenterDistributionOptions): Ce
       const vr = rows.filter((v) => v.version === version);
       const artifacts: CatalogArtifact[] = [];
       let dup: string | null = null;
+      let bad: string | null = null;
       for (const r of vr) {
         const k = targetKey(r.target);
         if (artifacts.some((a) => targetKey(a.target) === k)) dup = k;
-        artifacts.push({ target: r.target, sha256: r.sha256.toLowerCase() });
+        const tp = targetProblem(r.target);
+        const ip = artifactIdProblem(r.archive);
+        if (tp || ip) bad ??= tp ? `対象 ${k}: ${tp}` : `artifactId（${k}）: ${ip}`;
+        artifacts.push({ target: r.target, artifactId: r.archive, sha256: r.sha256.toLowerCase() });
       }
       if (dup) { rejected.push(`${version}: 対象が重複（${dup}）`); continue; }
-      const art = artifacts.find((a) => targetMatches(target, a.target)) ?? artifacts[0]!;
+      if (bad) { rejected.push(`${version}: ${bad}`); continue; }
+      if (artifacts.length > MAX_ARTIFACTS) { rejected.push(`${version}: 成果物が ${artifacts.length} 件（${MAX_ARTIFACTS} 件まで）`); continue; }
+      artifacts.sort((a, b) => { const x = targetKey(a.target), y = targetKey(b.target); return x < y ? -1 : x > y ? 1 : 0; });
+      const sel = selectArtifact(artifacts);
+      if (!sel.ok) { rejected.push(`${version}: ${sel.reason}`); continue; }
+      const art = sel.art;
       try {
         const r = await kuroco.preparePlugin({ source: toKurocoSource(source), version, target: art.target, expectedDigest: art.sha256 });
         const i = r.info.plugins.find((x) => x.pluginId === pluginId);
@@ -142,10 +169,11 @@ export function createCenterPluginDistribution(o: CenterDistributionOptions): Ce
       if (!r.ok) return r.upToDate ? { status: "up-to-date" } : { status: "keep-current", reason: r.reason };
       const m = r.info;
       const keep = cur.execution.modes.filter((x) => bantouModesOf(m.capabilities).includes(x));
+      if (keep.length === 0) return { status: "keep-current", reason: `${m.version}: 今の modes（${cur.execution.modes.join(", ")}）がどれも新しい版の capabilities に無いため採用しない` };
       const plugin: CatalogPlugin = {
         pluginId: m.pluginId, enabled: cur.enabled, source: cur.source, pluginVersion: m.version, contractVersion: contractVersionString(m.contractVersion),
         artifacts: r.artifacts,
-        execution: { ...cur.execution, modes: keep.length ? keep : bantouModesOf(m.capabilities), settingsSchemaVersion: SETTINGS_SCHEMA_VERSION, settings: carrySettings(cur.execution.settings as Record<string, unknown>, m.settings) },
+        execution: { ...cur.execution, modes: keep, settingsSchemaVersion: SETTINGS_SCHEMA_VERSION, settings: carrySettings(cur.execution.settings as Record<string, unknown>, m.settings) },
       };
       return { status: "found", plugin, info: m };
     },

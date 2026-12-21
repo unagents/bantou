@@ -6,7 +6,21 @@ import { type PluginSource, normalizeSource } from "./source.ts";
 export const CATALOG_V1_SCHEMA_VERSION = 1 as const;
 /** Kuroco の Target（os = process.platform、cpu = process.arch、libc = glibc | musl、runtime = node | bun。libc・runtime の省略 = 不問）。 */
 export type CatalogTarget = { os: NodeJS.Platform; cpu: NodeJS.Architecture; libc?: "glibc" | "musl"; runtime?: "node" | "bun" };
-export type CatalogArtifact = { target: CatalogTarget; sha256: string };
+/** artifactId = 版一覧 JSON v1 の archive の文字列のまま（相対か https の絶対。1〜2048 文字、空白・制御文字・userinfo・?・# を含まない）。 */
+export type CatalogArtifact = { target: CatalogTarget; artifactId: string; sha256: string };
+export const MAX_ARTIFACTS = 64;
+/** artifactId の問題（無ければ null）。 */
+export function artifactIdProblem(v: unknown): string | null {
+  if (typeof v !== "string" || v.length < 1 || v.length > 2048) return "must be 1..2048 characters";
+  if (/[\s\u0000-\u001f\u007f-\u009f?#]/.test(v)) return "must not contain whitespace, control characters, ? or #";
+  if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(v)) {
+    let u: URL;
+    try { u = new URL(v); } catch { return "invalid URL"; }
+    if (u.protocol !== "https:") return "absolute artifactId must be https";
+    if (u.username || u.password || /^https:\/\/[^/]*@/i.test(v)) return "must not contain userinfo";
+  } else if (v.startsWith("//")) return "scheme-relative URL is not allowed";
+  return null;
+}
 export const targetKey = (t: CatalogTarget): string => `${t.os}/${t.cpu}/${t.libc ?? "*"}/${t.runtime ?? "*"}`;
 export type CatalogPlugin = {
   pluginId: string;
@@ -31,6 +45,7 @@ function validateTarget(raw: unknown, path: string, p: Problems): CatalogTarget 
   if (typeof o.cpu !== "string" || !(ARCHS as readonly string[]).includes(o.cpu)) p.push(`${path}.cpu: must be a process.arch value`);
   if (o.libc !== undefined && o.libc !== "glibc" && o.libc !== "musl") p.push(`${path}.libc: must be glibc or musl`);
   if (o.runtime !== undefined && o.runtime !== "node" && o.runtime !== "bun") p.push(`${path}.runtime: must be node or bun`);
+  if (o.libc !== undefined && o.os !== "linux") p.push(`${path}.libc: only allowed when os is linux`);
   if (p.length > n) return null;
   const t: CatalogTarget = { os: o.os as NodeJS.Platform, cpu: o.cpu as NodeJS.Architecture };
   if (o.libc !== undefined) t.libc = o.libc as "glibc" | "musl";
@@ -51,20 +66,23 @@ function validatePlugin(raw: unknown, path: string, p: Problems): CatalogPlugin 
   const artifacts: CatalogArtifact[] = [];
   if (!Array.isArray(o.artifacts) || o.artifacts.length === 0) p.push(`${path}.artifacts: must be a non-empty array`);
   else {
+    if (o.artifacts.length > MAX_ARTIFACTS) p.push(`${path}.artifacts: at most ${MAX_ARTIFACTS} entries`);
     const seen = new Set<string>();
     o.artifacts.forEach((a, i) => {
       const ap = `${path}.artifacts[${i}]`;
       const ao = obj(a, ap, p);
       if (!ao) return;
-      rejectUnknown(ao, ["target", "sha256"], ap, p);
+      rejectUnknown(ao, ["target", "artifactId", "sha256"], ap, p);
       const target = validateTarget(ao.target, `${ap}.target`, p);
       if (target) {
         const k = targetKey(target);
         if (seen.has(k)) p.push(`${ap}.target: duplicate target ${k}`);
         seen.add(k);
       }
+      const idp = artifactIdProblem(ao.artifactId);
+      if (idp) p.push(`${ap}.artifactId: ${idp}`);
       if (typeof ao.sha256 !== "string" || !SHA256_RE.test(ao.sha256)) p.push(`${ap}.sha256: must be 64 hex characters`);
-      artifacts.push({ target: target ?? { os: "linux", cpu: "x64" }, sha256: String(ao.sha256).toLowerCase() });
+      artifacts.push({ target: target ?? { os: "linux", cpu: "x64" }, artifactId: String(ao.artifactId), sha256: String(ao.sha256).toLowerCase() });
     });
   }
   const ex = validateExecution(o.execution, `${path}.execution`);

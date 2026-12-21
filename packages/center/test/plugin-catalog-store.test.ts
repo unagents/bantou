@@ -7,7 +7,7 @@ import { openPluginCatalogStore, PluginCatalogError, type CatalogChangedEvent } 
 
 const plugin = (id: string, over: Record<string, unknown> = {}, settings: Record<string, unknown> = {}) => ({
   pluginId: id, enabled: true, source: { type: "https", url: "https://example.test/zeta/versions.json" }, pluginVersion: "1.0.0",
-  artifacts: [{ target: { os: "linux", cpu: "x64", libc: "glibc" }, sha256: "a".repeat(64) }], contractVersion: "1.0.0",
+  artifacts: [{ target: { os: "linux", cpu: "x64", libc: "glibc" }, artifactId: "a.tgz", sha256: "a".repeat(64) }], contractVersion: "1.0.0",
   execution: { modes: ["worker"], startupTimeoutMs: 30000, settingsSchemaVersion: 1, settings }, ...over,
 });
 const tmp = (): string => mkdtempSync(join(tmpdir(), "pcs-"));

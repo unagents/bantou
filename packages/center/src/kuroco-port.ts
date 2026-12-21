@@ -2,7 +2,7 @@
 // 型は unagents/kuroco ce47465 の packages/contract/src/host.ts（暫定・独立 review 前）と同じ名前・形。
 // 【Kuroco の確定版を受け入れたら、この file の型を @unagents/kuroco-contract 等の import に置き換える】（Bantou は型を複製して持たない前提）。
 // Bantou は取得・展開・manifest の解析・import を持たない。manifest は読まず、preparePlugin が返す info だけを受ける。
-import { hostTarget, type PluginSource } from "@agent-hand/bantou-agent-bridge/contract";
+import { hostTarget, isForbiddenEntryKey, type PluginSource } from "@agent-hand/bantou-agent-bridge/contract";
 
 // ---- Kuroco 側の型（host.ts・manifest.ts・target.ts と同形）----
 export interface KurocoPluginSource { versionListUrl: string }
@@ -13,7 +13,8 @@ export interface SettingDef { type: "string" | "number" | "boolean"; default?: S
 export interface ModeCapability { id: string; send: boolean }
 export interface Capabilities { modes: ModeCapability[]; resume: boolean }
 export interface ModelInfo { id: string; displayName: string; default?: boolean }
-export interface AvailableVersion { version: string; target: KurocoTarget; sha256: string; pluginIds: string[] }
+/** archive は版一覧 JSON v1 の archive の文字列のまま（相対か https の絶対）。Kuroco の実装待ちの暫定（Kuroco が AvailableVersion に足す）。 */
+export interface AvailableVersion { version: string; target: KurocoTarget; sha256: string; pluginIds: string[]; archive: string }
 export interface PrepareRequest {
   source: KurocoPluginSource;
   /** 完全一致の版。 */
@@ -95,6 +96,7 @@ function typeOfValue(d: SettingDef, v: unknown): string | null {
 
 /** info の SettingDef の自己整合（values は type の型・default は values 内）。通れば null。 */
 export function settingDefProblem(k: string, d: SettingDef): string | null {
+  if (isForbiddenEntryKey(k)) return `settings.${k}: この名前の設定は使えない（env・shell・path・auth などの任意の実行）`;
   if (d.values !== undefined) {
     if (!Array.isArray(d.values) || d.values.length === 0) return `settings.${k}: values は 1 件以上の配列`;
     for (const v of d.values) if (typeOfValue(d, v)) return `settings.${k}: values に型違いの値`;
