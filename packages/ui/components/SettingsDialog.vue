@@ -597,9 +597,6 @@ const stateBadgeColor = computed(() => (status.value ? (attached.value && status
         <p v-else class="text-cork-muted text-xs" data-testid="connect-local-note">
           この PC の center を使う。port・token・workspace などは header の「center」の「この PC の center」で変える
         </p>
-        <section v-if="tab === 'plugins'" class="flex flex-col gap-2" data-testid="center-plugins-section">
-          <AgentPluginsSection :active="open && tab === 'plugins'" />
-        </section>
         <p v-if="error" class="text-cork-danger-text text-xs" data-testid="settings-error">{{ error }}</p>
         <UButton
           class="self-end"
@@ -837,6 +834,9 @@ const stateBadgeColor = computed(() => (status.value ? (attached.value && status
         </section>
         <section v-if="tab === 'agents'" class="flex flex-col gap-2" data-testid="center-agents-section">
           <NamedAgentsSection ref="namedAgentsSection" :active="open && tab === 'agents'" @left="onAgentsLeft" @resumed="onAgentsResumed" />
+        </section>
+        <section v-if="tab === 'plugins'" class="flex flex-col gap-2" data-testid="center-plugins-section">
+          <AgentPluginsSection :active="open && tab === 'plugins'" />
         </section>
         <p v-if="error" class="text-cork-danger-text text-xs" data-testid="settings-error">{{ error }}</p>
         <UButton
