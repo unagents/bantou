@@ -4,7 +4,8 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import ts from "typescript";
 
 export const pkgsDir = join(import.meta.dirname, "..", "..", "..");
-export const OWN = ["agent-bridge"];
+/** 許す workspace: 自分と、依存してよい共通の契約 package（packages/agent-plugin-contract。bridge に依存しない一方向）。 */
+export const OWN = ["agent-bridge", "agent-plugin-contract"];
 const readJson = (p: string) => JSON.parse(readFileSync(p, "utf8")) as { name?: string; dependencies?: Record<string, string>; devDependencies?: Record<string, string>; peerDependencies?: Record<string, string>; optionalDependencies?: Record<string, string> };
 
 /** workspace の package.json（packages/* と root）から名前を集める。 */
