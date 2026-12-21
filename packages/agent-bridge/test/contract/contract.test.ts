@@ -19,6 +19,16 @@ describe("manifest v1", () => {
     assert.deepEqual(n.targets, ["darwin-arm64", "linux-x64-gnu"]);
     assert.deepEqual(normalizeManifestV1(n), n);
   });
+  test("cli-adapter manifest carries cliName", () => {
+    const r = validateManifestV1(load("manifest.valid.cli-adapter.json"));
+    assert.ok(r.ok, JSON.stringify(!r.ok && r.problems));
+    assert.equal(r.value.entrypoint.cliName, "claude");
+    for (const bad of ["a/b", "..", ".", "a b", "", "a\\b", "-x"]) {
+      const m = load("manifest.valid.cli-adapter.json");
+      m.entrypoint.cliName = bad;
+      assert.ok(!validateManifestV1(m).ok, `cliName ${JSON.stringify(bad)} must be rejected`);
+    }
+  });
   for (const f of invalid("manifest")) {
     test(`rejects ${f}`, () => {
       const { why, input } = load(f);
