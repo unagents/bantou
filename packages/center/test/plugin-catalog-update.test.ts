@@ -192,6 +192,82 @@ describe("新しい安定版の定期の検知と採用", () => {
   });
 });
 
+describe("見直しの直し（EP-B5c）", () => {
+  async function racing(hook: (t: Awaited<ReturnType<typeof setup>>) => void) {
+    const reg: Reg = { "1.0.0": { bytes: pack("1.0.0") } };
+    const t = await setup(reg);
+    t.up.close();
+    reg["1.1.0"] = { bytes: pack("1.1.0") };
+    // 検知の採用の mutate が積まれる直前に、管理者の操作がキューの先に入る
+    const store = { snapshot: () => t.store.snapshot(), onChange: (f: Parameters<typeof t.store.onChange>[0]) => t.store.onChange(f), read: t.store.read, mutate: (ops: Parameters<typeof t.store.mutate>[0]) => { hook(t); return t.store.mutate(ops); } };
+    const up = startPluginUpdater({ store, distribution: t.dist, backoffBaseMs: 1000, setTimer: () => ({}), clearTimer: () => {} });
+    await up.checkNow("demo");
+    await t.store.mutate([]); // 管理者の操作（キューの中）が済むまで待つ
+    up.close();
+    return t;
+  }
+  it("C: 検知中に管理者が実行設定を変えたら、検知は古い値で上書きしない", async () => {
+    const t = await racing((t) => { void t.admin.setExecution("demo", { ...t.store.snapshot().plugins[0]!.execution, startupTimeoutMs: 45000 }); });
+    const p = t.store.snapshot().plugins[0]!;
+    assert.equal(p.pluginVersion, "1.0.0");
+    assert.equal(p.execution.startupTimeoutMs, 45000);
+  });
+  it("C: 検知中に削除されたら復活させない", async () => {
+    const t = await racing((t) => { void t.admin.remove("demo"); });
+    assert.equal(t.store.snapshot().plugins.length, 0);
+  });
+  it("C: 検知中に無効にされたら有効に戻さない", async () => {
+    const t = await racing((t) => { void t.admin.setEnabled("demo", false); });
+    const p = t.store.snapshot().plugins[0]!;
+    assert.equal(p.enabled, false);
+    assert.equal(p.pluginVersion, "1.0.0");
+  });
+  it("D: checkNow が重なっても同じ項目の検知は 1 つだけ", async () => {
+    const reg: Reg = { "1.0.0": { bytes: pack("1.0.0") } };
+    const t = await setup(reg);
+    t.up.close();
+    let calls = 0;
+    const dist = { ensure: t.dist.ensure, discover: async (c: Parameters<typeof t.dist.discover>[0]) => { calls++; await new Promise((r) => setTimeout(r, 30)); return t.dist.discover(c); } };
+    const live = new Set<unknown>(); let made = 0;
+    const up = startPluginUpdater({ store: t.store, distribution: dist, setTimer: () => { const x = {}; live.add(x); made++; return x; }, clearTimer: (x) => { live.delete(x); } });
+    live.clear();
+    await Promise.all([up.checkNow("demo"), up.checkNow("demo")]);
+    assert.equal(calls, 1);
+    up.close();
+    assert.equal(live.size, 0, "timer を漏らさない");
+    assert.ok(made >= 1);
+  });
+  it("A: 有効にした時に準備を始める。無効で準備されていない項目は preparing にしない", async () => {
+    const reg: Reg = { "1.0.0": { bytes: pack("1.0.0") } };
+    const t = await setup(reg);
+    t.up.close();
+    const ensured: string[] = [];
+    const admin = createPluginCatalogAdmin({ store: t.store, distribution: { ensure: (p) => { ensured.push(p.pluginId); }, status: () => undefined, manifestOf: () => null } });
+    await admin.setEnabled("demo", false);
+    assert.equal(admin.list().plugins[0]!.state, "not-installed");
+    assert.deepEqual(ensured, []);
+    await admin.setEnabled("demo", true);
+    assert.deepEqual(ensured, ["demo"]);
+    assert.equal(admin.list().plugins[0]!.state, "preparing");
+  });
+  it("B: 一覧に検知の最後の時刻と、現行を維持した理由が出る", async () => {
+    const down = { v: false };
+    const reg: Reg = { "1.0.0": { bytes: pack("1.0.0") } };
+    const t = await setup(reg, down);
+    let admin = createPluginCatalogAdmin({ store: t.store, distribution: t.dist, updater: t.up });
+    assert.equal(admin.list().plugins[0]!.lastCheckAt, null);
+    down.v = true;
+    await t.up.checkNow("demo");
+    const e = admin.list().plugins[0]!;
+    assert.equal(typeof e.lastCheckAt, "number");
+    assert.ok(e.updateError);
+    down.v = false;
+    await t.up.checkNow("demo");
+    assert.equal(admin.list().plugins[0]!.updateError, null);
+    t.up.close();
+  });
+});
+
 function readdirSyncRec(d: string): string[] {
   const out: string[] = [];
   for (const n of readdirSync(d, { withFileTypes: true })) { const p = join(d, n.name); out.push(p); if (n.isDirectory()) out.push(...readdirSyncRec(p)); }

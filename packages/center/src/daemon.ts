@@ -700,7 +700,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
       graphql: createGraphqlHandler(
         {
           config, supervisor, link, sessions, resession, remotes, remoteAgents, login, core, events, approvals,
-          ...(pluginCatalog?.store ? { pluginCatalog: createPluginCatalogAdmin({ store: pluginCatalog.store, ...(pluginDistribution ? { adopt: (r) => pluginDistribution!.adopt(r), distribution: pluginDistribution } : {}), pendingFile: join(stateDir, "agent-plugin-pending.json"), retryBaseMs: 30_000, log, statuses: () => pluginCatalog!.statuses() }) } : {}),
+          ...(pluginCatalog?.store ? { pluginCatalog: createPluginCatalogAdmin({ store: pluginCatalog.store, ...(pluginDistribution ? { adopt: (r) => pluginDistribution!.adopt(r), distribution: pluginDistribution } : {}), pendingFile: join(stateDir, "agent-plugin-pending.json"), retryBaseMs: 30_000, log, ...(pluginUpdater ? { updater: pluginUpdater } : {}), statuses: () => pluginCatalog!.statuses() }) } : {}),
           namedAgents, namedAgentSessions, agentHandover, agentLogin, agentAuth, agentCredential,
           centerUpdate: createCenterUpdate({ currentVersion: appVersion() ?? UNKNOWN_VERSION, working: () => workingSessionsOf(sessions.list()) }),
           ...(config.workspace ? { workspace: config.workspace } : {}), log,

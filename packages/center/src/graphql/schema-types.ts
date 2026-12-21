@@ -731,6 +731,10 @@ export const typeDefs = /* GraphQL */ `
     models: JSON
     """ 採用した版の manifest の設定スキーマ { schemaVersion, fields: [{key,type,default,values?}] }。採用前は null。 """
     settingsSchema: JSON
+    """ 新しい版の検知の最後の時刻（epoch ms）。未検知・採用前は null。 """
+    lastCheckAt: Float
+    """ 新しい版を採用できず現行を維持している理由。なければ null。 """
+    updateError: String
   }
   type AgentPluginCatalog {
     catalogId: String!

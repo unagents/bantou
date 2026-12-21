@@ -47,7 +47,16 @@ export function startPluginUpdater(o: {
   };
   const track = (p: Promise<void>): Promise<void> => { running.add(p); void p.finally(() => running.delete(p)); return p; };
 
-  async function check(pid: string): Promise<void> {
+  const inflight = new Map<string, Promise<void>>();
+  /** 同じ項目の check は 1 つだけ（重なれば走行中のものを待つ）。 */
+  function check(pid: string): Promise<void> {
+    const p0 = inflight.get(pid);
+    if (p0) return p0;
+    const p = doCheck(pid).finally(() => inflight.delete(pid));
+    inflight.set(pid, p);
+    return p;
+  }
+  async function doCheck(pid: string): Promise<void> {
     if (closed) return;
     const cur: CatalogPlugin | undefined = o.store.snapshot().plugins.find((p) => p.pluginId === pid);
     const s = st.get(pid);
@@ -58,11 +67,9 @@ export function startPluginUpdater(o: {
       const r = await o.distribution.discover(cur);
       if (r.status === "keep-current") fail = r.reason;
       else if (r.status === "found") {
-        const latest = o.store.snapshot().plugins.find((p) => p.pluginId === pid);
-        if (!latest || !latest.enabled || latest.pluginVersion !== cur.pluginVersion) { schedule(pid, interval); return; } // 検知中に変わった
-        // 検知中に実行設定が変わっていたら、新しい値から引き継ぎ直すため次の機会に回す
-        if (JSON.stringify(latest.execution) !== JSON.stringify(cur.execution)) { schedule(pid, base); return; }
-        await o.store.mutate([{ op: "upsert", plugin: r.plugin }]);
+        // 採用は store の中で「現行が検知の時に見た版・execution・enabled のまま」を確かめる（管理者の操作が先に在れば採用せず次に回す）
+        const res = await o.store.mutate([{ op: "upsert", plugin: r.plugin, ifCurrent: { pluginVersion: cur.pluginVersion, execution: cur.execution, enabled: cur.enabled } }]);
+        if (res.skipped) { schedule(pid, base); return; }
         log(`${pid} を ${cur.pluginVersion} から ${r.plugin.pluginVersion} に更新した`);
         o.distribution.ensure(r.plugin);
       }

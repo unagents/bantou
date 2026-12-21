@@ -5,6 +5,7 @@ import { PluginCatalogError, type PluginCatalogStore } from "./plugin-catalog-st
 import { readFileSync } from "node:fs";
 import { atomicWriteSync } from "./atomic-file.ts";
 import type { CenterPluginDistribution } from "./plugin-catalog-distribution.ts";
+import type { PluginUpdateStatus } from "./plugin-catalog-update.ts";
 import type { PluginInstallStatus } from "./plugin-catalog-bootstrap.ts";
 
 /** 採用の関数（版・成果物・execution を決めて 1 項目を返す）。 */
@@ -23,6 +24,10 @@ export interface PluginEntryView {
   models: PluginManifestV1["models"] | null;
   /** 採用した版の manifest の設定スキーマ。 */
   settingsSchema: PluginManifestV1["settings"] | null;
+  /** 新しい版の検知の最後の時刻（epoch ms）。検知していない・採用前は null。 */
+  lastCheckAt: number | null;
+  /** 新しい版を採用できず現行を維持している理由（検知の失敗）。成功・未検知は null。 */
+  updateError: string | null;
 }
 export interface PluginCatalogView { catalogId: string; revision: number; plugins: PluginEntryView[] }
 
@@ -44,6 +49,8 @@ export function createPluginCatalogAdmin(o: {
   pendingFile?: string;
   /** 失敗した採用の再試行の最初の待ち（ms。倍々で retryMaxMs まで）。pendingFile がある時だけ再試行する。 */
   retryBaseMs?: number; retryMaxMs?: number;
+  /** 新しい版の検知の状態（一覧に最後の時刻と現行維持の理由を出す）。 */
+  updater?: { statuses(): PluginUpdateStatus[] };
   log?: (m: string) => void;
 }): PluginCatalogAdmin {
   const { store } = o;
@@ -97,16 +104,18 @@ export function createPluginCatalogAdmin(o: {
   function view(): PluginCatalogView {
     const c = store.snapshot();
     const st = new Map((o.statuses?.() ?? []).map((s) => [s.pluginId, s]));
+    const us = new Map((o.updater?.statuses() ?? []).map((u) => [u.pluginId, u]));
     const plugins: PluginEntryView[] = c.plugins.map((p) => {
+      const u = us.get(p.pluginId);
       const s = st.get(p.pluginId);
       const d = o.distribution?.status(p);
       const m = o.distribution?.manifestOf(p) ?? null;
-      const base = { pluginId: p.pluginId, enabled: p.enabled, source: p.source, pluginVersion: p.pluginVersion, contractVersion: p.contractVersion, execution: p.execution, models: m?.models ?? null, settingsSchema: m?.settings ?? null };
+      const base = { pluginId: p.pluginId, enabled: p.enabled, source: p.source, pluginVersion: p.pluginVersion, contractVersion: p.contractVersion, execution: p.execution, models: m?.models ?? null, settingsSchema: m?.settings ?? null, lastCheckAt: u?.lastCheckAt ?? null, updateError: u?.lastError ?? null };
       if (s) return { ...base, state: s.state, lastError: s.lastError };
       if (d) return { ...base, state: d.state, lastError: d.error };
-      return { ...base, state: o.distribution ? "preparing" : "ready", lastError: null };
+      return { ...base, state: o.distribution ? (p.enabled ? "preparing" : "not-installed") : "ready", lastError: null };
     });
-    for (const [pid, q] of pending) plugins.push({ pluginId: pid, enabled: false, source: q.source, pluginVersion: null, contractVersion: null, execution: null, state: q.error ? "failed" : "preparing", lastError: q.error, models: null, settingsSchema: null });
+    for (const [pid, q] of pending) plugins.push({ pluginId: pid, enabled: false, source: q.source, pluginVersion: null, contractVersion: null, execution: null, state: q.error ? "failed" : "preparing", lastError: q.error, models: null, settingsSchema: null, lastCheckAt: null, updateError: null });
     plugins.sort((a, b) => (a.pluginId < b.pluginId ? -1 : a.pluginId > b.pluginId ? 1 : 0));
     return { catalogId: c.catalogId, revision: c.revision, plugins };
   }
@@ -171,6 +180,7 @@ export function createPluginCatalogAdmin(o: {
       if (typeof enabled !== "boolean") throw new PluginCatalogError("enabled は真偽値");
       const p = need(id(pluginId));
       await store.mutate([enabled ? { op: "upsert", plugin: { ...p, enabled: true } } : { op: "disable", pluginId: p.pluginId }]);
+      if (enabled) o.distribution?.ensure({ ...p, enabled: true });
       return view();
     },
     async remove(pluginId) {
