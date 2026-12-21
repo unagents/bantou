@@ -3023,21 +3023,6 @@ export function createSessionManager(opts: {
           }
           // 引継ぎの指示（起動の最初の発言）を作れなければ替えない（指示なしで起こすと waking が残り、以後替えも眠りも跳ねる）
           if (!opts.wakeStartup) throw new Error("引継ぎの指示を作れないので替えない（この center は起動の指示を渡せない）");
-          try {
-            const made = await opts.wakeStartup(name, next.sleepHandoff);
-            const wakeNo = (wakeNos.get(name) ?? 0) + 1;
-            wakeNos.set(name, wakeNo);
-            swapRun = {
-              prompt: made.prompt,
-              settle: async (outcome) => {
-                await made.settle(outcome);
-                if (outcome === "failed") await undelivered(name, wakeNo);
-              },
-            };
-          } catch (e) {
-            throw new Error(`引継ぎの指示を作れないので替えない: ${e instanceof Error ? e.message : String(e)}`);
-          }
-          next.waking = true;
         }
         next.agentId = agentId;
         if (next.unassignedBy) { if (next.unassignedBy.wasSleeping !== true) delete next.sleeping; delete next.unassignedBy; }
@@ -3112,6 +3097,27 @@ export function createSessionManager(opts: {
           opts.events?.publish({ reason: "updated", name });
           log(`session の agent を入れ替えた（起こさない）: ${name} ${label}`);
           return { info: cur(), restarted: false, changed: true };
+        }
+        // 動いている session の種類替え: 引継ぎの指示は、断る筋（モデルの門・保存の失敗）を全部通った後に作る（断った時に端末へ区切りを積まない・引継ぎを取り出さない）
+        if (running && kindChange && opts.fallbackHandoff && next.sleepHandoff) {
+          const handoffRef = next.sleepHandoff;
+          try {
+            const made = await opts.wakeStartup!(name, handoffRef);
+            const wakeNo = (wakeNos.get(name) ?? 0) + 1;
+            wakeNos.set(name, wakeNo);
+            swapRun = {
+              prompt: made.prompt,
+              settle: async (outcome) => {
+                await made.settle(outcome);
+                if (outcome === "failed") await undelivered(name, wakeNo);
+              },
+            };
+          } catch (e) {
+            replaceSaved(name, prev);
+            await persist().catch((pe) => log(`入れ替えの取り消しを保存できない: ${name} ${(pe as Error).message}`));
+            throw new Error(`引継ぎの指示を作れないので替えない: ${e instanceof Error ? e.message : String(e)}`);
+          }
+          next.waking = true;
         }
         // 動いている session: 止めて、新しい実行 file・置き場で元の会話を resume する
         stopping(name, true);

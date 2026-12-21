@@ -39,6 +39,7 @@ const ack = { acknowledgeNewConversation: true, refusal: () => null };
 
 let n = 0;
 type Rig = { wake?: "none" | "throw"; codexStart?: boolean; peer?: { calls: number }; cxDefault?: string };
+const wakeCalls: string[] = [];
 async function rig(o: Rig = {}) {
   const dir = join(ROOT, `r${++n}`);
   const config = parseConfig({ workspace: join(dir, "ws"), projects: [], conversationView: true, remoteControl: { claude: "fake-claude" }, logDir: join(dir, "logs") }, join(dir, "c.json"));
@@ -82,7 +83,7 @@ async function rig(o: Rig = {}) {
     peerPresent: o.peer ? async () => { o.peer!.calls++; return true; } : undefined,
     peerGoneTimeoutMs: 150,
     peerGonePollMs: 20,
-    ...(o.wake === "none" ? {} : { wakeStartup: async (_n: string, h: SleepHandoffRef) => { if (o.wake === "throw") throw new Error("指示を作れない"); return { prompt: `[bantou] 引継ぎ ${h.id} SWAP-HANDOFF-BODY`, settle: async () => undefined }; } }),
+    ...(o.wake === "none" ? {} : { wakeStartup: async (_n: string, h: SleepHandoffRef) => { wakeCalls.push(h.id); if (o.wake === "throw") throw new Error("指示を作れない"); return { prompt: `[bantou] 引継ぎ ${h.id} SWAP-HANDOFF-BODY`, settle: async () => undefined }; } }),
   } as unknown as Parameters<typeof createSessionManager>[0]);
   cleanups.push(async () => {
     for (const x of mgr.list()) await mgr.stop(x.name).catch(() => {});
@@ -193,5 +194,17 @@ test("AP-SWAP5 替え先の定義の既定モデルが一覧に無い時は、�
     assert.equal(rec.agent, undefined, "元の claude のまま");
     assert.equal(rec.modelId, undefined);
     assert.equal(r.mgr.list().find((x) => x.name === "pm1")!.state, "connected", "動き続ける");
+  });
+});
+
+test("AP-SWAP6 断る筋（替え先の既定が一覧に無い）では、引継ぎの指示を作らない（wakeStartup を呼ばない = 端末に起こした区切りを積まず、引継ぎも取り出さない）", async () => {
+  const r = await rig({ cxDefault: "no-such-model-xyz" });
+  await withCodexPath(r.dir, async () => {
+    await r.mgr.restore();
+    await until(() => r.mgr.list().find((x) => x.name === "pm1")?.state === "connected");
+    wakeCalls.length = 0;
+    await assert.rejects(r.mgr.setAgent("pm1", "a-cx", ack), /一覧に無いので起動しない/);
+    assert.deepEqual(wakeCalls, [], "断った後に wakeStartup（prepareWake = WAKE_DIVIDER の push・引継ぎの取り出し）が走っていない");
+    assert.equal((await recOf(r)).waking, undefined);
   });
 });
