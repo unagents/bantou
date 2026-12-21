@@ -3011,29 +3011,31 @@ export function createSessionManager(opts: {
         const prev: SavedSession = { ...rec };
         const next: SavedSession = { ...rec };
         let swapRun: StartupRun | undefined;
+        // 巻き戻しで元の会話を指すための、その時点で分かっている会話の id（種類替えでは live の id を next に入れないので、ここで控える）
+        let knownConversationId: string | undefined;
         if (running && kindChange && opts.fallbackHandoff) {
           try {
             // 会話の id が未着だと代替の本文が空になるので、先に待つ
-            await awaitConversationId(name, rec.agent);
+            knownConversationId = await awaitConversationId(name, rec.agent);
             next.sleepHandoff = await opts.fallbackHandoff(name, "動いている session の種類替え");
           } catch (e) {
             throw new Error(`代替の引継ぎを作れないので替えない: ${e instanceof Error ? e.message : String(e)}`);
           }
-          if (opts.wakeStartup) {
-            try {
-              const made = await opts.wakeStartup(name, next.sleepHandoff);
-              const wakeNo = (wakeNos.get(name) ?? 0) + 1;
-              wakeNos.set(name, wakeNo);
-              swapRun = {
-                prompt: made.prompt,
-                settle: async (outcome) => {
-                  await made.settle(outcome);
-                  if (outcome === "failed") await undelivered(name, wakeNo);
-                },
-              };
-            } catch (e) {
-              log(`種類替えの引継ぎの指示を作れない（指示なしで起こす）: ${name} ${e instanceof Error ? e.message : String(e)}`);
-            }
+          // 引継ぎの指示（起動の最初の発言）を作れなければ替えない（指示なしで起こすと waking が残り、以後替えも眠りも跳ねる）
+          if (!opts.wakeStartup) throw new Error("引継ぎの指示を作れないので替えない（この center は起動の指示を渡せない）");
+          try {
+            const made = await opts.wakeStartup(name, next.sleepHandoff);
+            const wakeNo = (wakeNos.get(name) ?? 0) + 1;
+            wakeNos.set(name, wakeNo);
+            swapRun = {
+              prompt: made.prompt,
+              settle: async (outcome) => {
+                await made.settle(outcome);
+                if (outcome === "failed") await undelivered(name, wakeNo);
+              },
+            };
+          } catch (e) {
+            throw new Error(`引継ぎの指示を作れないので替えない: ${e instanceof Error ? e.message : String(e)}`);
           }
           next.waking = true;
         }
@@ -3141,7 +3143,7 @@ export function createSessionManager(opts: {
           await persist().catch((pe) => log(`入れ替えの取り消しを保存できない: ${name} ${(pe as Error).message}`));
           await supervisor.remove(name).catch(() => {});
           supervisor.add(toProject(prev), addOpts(prev));
-          await startGuarded(name, resumeOpts(prev, liveConversationId ?? prev.conversationId)).catch((re) => log(`元の agent での起動も失敗: ${name} ${(re as Error).message}`));
+          await startGuarded(name, resumeOpts(prev, liveConversationId ?? knownConversationId ?? prev.conversationId)).catch((re) => log(`元の agent での起動も失敗: ${name} ${(re as Error).message}`));
           stopping(name, false);
           throw new Error(`入れ替えた agent で起動できない（元に戻した）: ${(e as Error).message}`);
         }
