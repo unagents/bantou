@@ -23,6 +23,7 @@ import { createCenterAsker, describeCenter, loadCenterBook } from "./centers";
 import { createCatalogSync, createReconnectWatch, type CatalogSync, type PrepareStates } from "./catalog-sync";
 import { createCatalogPreparer, hostTargetId, pluginCacheRoot, type CatalogPreparer } from "./catalog-prepare";
 import { loadCatalogStore } from "./catalog-store";
+import { createCatalogPrefetcher, prefetchTmpRoot } from "./catalog-prefetch";
 import { availableCpus, DEFAULT_MAX_PARALLEL, isValidMaxParallel, loadConfig, MAX_PARALLEL_LIMIT, writeConfigMaxParallel } from "./config";
 import { log, redactUrl } from "./log";
 import { setBashWorkspace } from "./bash";
@@ -697,6 +698,10 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
   for (const n of startupTargets) void catalogSync.queryCenter(n, "起動時").catch((e: unknown) => log(`カタログの照会でエラー: ${e instanceof Error ? e.message : String(e)}`));
   catalogSync.start();
   catalogSync.prepareStored();
+  // 登録済みの配布元の新版の日次の先取り（準備だけ。採用版・コピー・catalog-state は変えない）
+  const prefetchCache = catalogPreparer.cache?.();
+  const catalogPrefetch = prefetchCache === undefined ? undefined : createCatalogPrefetcher({ cache: prefetchCache, copy: () => catalogStore.get(), target: hostTargetId(), tmpRoot: prefetchTmpRoot(config.workspace), log });
+  catalogPrefetch?.start();
 
   // 前の実行の記録・待ちを、接続の前に読み終えて file を片付けた物を続ける（知らせは送れてから消す。送れなかった物は file に残して送り直す）
   await notices.sendAll();
@@ -784,6 +789,7 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
       if (reason !== undefined) running.setStopReason(reason);
       await running.flush();
       catalogSync.stop();
+      catalogPrefetch?.stop();
       await centers.flush();
       await states.flush();
       await client.close();

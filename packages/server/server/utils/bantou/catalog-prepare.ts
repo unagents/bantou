@@ -21,6 +21,8 @@ export interface CatalogPreparer {
   /** 状態が変わった時の通知（準備の完了・失敗）。 */
   onChange(fn: () => void): void;
   stop(): void;
+  /** 採用版の準備が使う VersionCache（新版の先取りと共有し、同一版の並行取得を 1 件にまとめる）。 */
+  cache?(): VersionCache;
 }
 
 export interface CatalogPreparerDeps {
@@ -147,6 +149,7 @@ export function createCatalogPreparer(d: CatalogPreparerDeps): CatalogPreparer {
       }
       return out;
     },
+    cache: getCache,
     onChange: (fn) => void listeners.push(fn),
     stop() {
       stopped = true;
