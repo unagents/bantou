@@ -1,0 +1,6 @@
+{
+  "agent": "claude",
+  "entry": "./dist/claude.mjs",
+  "models": ["sonnet"],
+  "defaultModel": "sonnet"
+}
