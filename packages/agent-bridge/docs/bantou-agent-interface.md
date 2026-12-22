@@ -514,11 +514,11 @@ type AgentErrorCode =
 | `server/bin/launcher.mjs:75`（自分を `--supervise` で起こす）、`server/bin/supervisor.mjs:162`（`npx` で `--handoff-protocol`）・`:283`（子の起動）・`:434`（次期 supervisor の起動） | Server 自身の起動・見張り・引き継ぎ |
 | `server/bin/host-lock.mjs:93`（`ps -o lstart=`） | Server の lock の為に pid の開始時刻を読む |
 | `center-app/src-tauri/src/center_query.rs:68`（`curl` で `127.0.0.1` の `/graphql` へ） | Center への問い合わせ |
-| `center-app/src-tauri/src/update_run.rs:64`（更新の script。起こすのは `:60`）、`center-app/src-tauri/src/update_release.rs:80`（`curl`）、`center-app/src-tauri/src/update_window.rs:45`（`scutil`）、`center-app/src-tauri/src/update_socket.rs:414`・`:433`（`/usr/bin/true`・`/bin/sleep`） | Center の app 自身の更新 |
+| `center-app/src-tauri/src/update_run.rs:64`（更新の script。起こすのは `:60`）、`center-app/src-tauri/src/update_release.rs:80`（`curl`）、`center-app/src-tauri/src/update_window.rs:45`（`scutil`） | Center の app 自身の更新 |
 | `center-app/src-tauri/src/login_item.rs:430`・`:439`・`:455`・`:468`（`launchctl`）、`center-app/src-tauri/src/service.rs:171`（`launchctl`）・`:179`（`osascript`）・`:186`（`open`） | Center の app の launchd・service の扱い |
 | `desktop/src-tauri/src/launch.rs:104`（`open`）・`:314`（自分の実行 file） | Desktop 自身の起動し直し |
 
-同じ走査で名前が挙がるが、子 process を起こさない file: `center-app/src-tauri/src/settings.rs`・`tray.rs`・`update.rs`、`desktop/src-tauri/src/attachment.rs`・`center_graphql.rs`（`std::thread::spawn`・`tauri::async_runtime::spawn` で thread・task を起こすだけ）、`center/src/temp/bash-policy.ts`（`:1953` の正規表現の中の文字列）。
+同じ走査で名前が挙がるが、子 process を起こさない file: `center-app/src-tauri/src/settings.rs`・`tray.rs`・`update.rs`、`desktop/src-tauri/src/attachment.rs`・`center_graphql.rs`（`std::thread::spawn`・`tauri::async_runtime::spawn` で thread・task を起こすだけ）、`center/src/temp/bash-policy.ts`（`:1953` の正規表現の中の文字列）、`center-app/src-tauri/src/update_socket.rs`（`:414`・`:433` の `/usr/bin/true`・`/bin/sleep` は `:184` からの `#[cfg(test)]` の test の中。本体は thread を起こすだけ）。
 
 ### A.8 エージェントに関わるが、利用側の操作ではない子 process
 追跡で見つかった残りの `spawn`・`execFile`。エージェントの実行に関わるが、利用側の共通コードが呼ぶ操作ではない。
