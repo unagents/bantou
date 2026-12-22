@@ -814,6 +814,29 @@ await test("x mcpServers env or headers with a non-string value fails", async (c
   }
 });
 
+await test("y resume with continued prompts publishes each turn before the prompt closes", async (ctx) => {
+  const injected = injectClaude();
+  const resumeId = "sess-resume-stream";
+  const stream = promptStream();
+  const { iter } = openQuery(ctx, { env: injected.env, cwd: injected.root, resume: resumeId }, stream);
+  // 入力を閉じないまま result まで読める事（CLI が resume と同じ id を報告しても message を保留しない）
+  stream.push({ text: "one" });
+  const first = await pullUntil(iter, (m) => m.kind === "result");
+  assert.equal(first.done, false);
+  assert.equal(resultsOf(first.messages).length, 1);
+  assert.equal(resultsOf(first.messages)[0].type, "success");
+  assert.ok(textOf(first.messages).includes("echo:one"), textOf(first.messages));
+  stream.push({ text: "two" });
+  const second = await pullUntil(iter, (m) => m.kind === "result");
+  assert.equal(second.done, false);
+  assert.equal(resultsOf(second.messages).length, 1);
+  assert.ok(textOf(second.messages).includes("echo:two"), textOf(second.messages));
+  const all = first.messages.concat(second.messages);
+  assertValid(all);
+  for (const m of all) assert.equal(m.sessionId, resumeId, JSON.stringify(m));
+  stream.close();
+});
+
 console.log(passed + " passed, " + failed + " failed");
 cleanup();
 if (failed > 0) process.exit(1);

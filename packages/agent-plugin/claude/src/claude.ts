@@ -55,6 +55,15 @@ function usageFromResultLine(line: string): Usage | null {
   return { contextTokens, contextWindow };
 }
 
+/** CLI の init 行が報告した session id。init 行でなければ null */
+function sessionIdFromInitLine(line: string): string | null {
+  if (!line.includes('"init"')) return null;
+  let v: unknown;
+  try { v = JSON.parse(line); } catch { return null; }
+  if (!isRecord(v) || v.type !== "system" || v.subtype !== "init") return null;
+  return typeof v.session_id === "string" && v.session_id ? v.session_id : null;
+}
+
 function unsupportedReason(options: Options): string | null {
   if (typeof options.systemPrompt === "string") return "systemPrompt の文字列による全置換には対応していない";
   if (options.outputFormat !== undefined) return "outputFormat には対応していない";
@@ -395,6 +404,11 @@ export const modelFor = (modelValue: string | null) => defineModel((options) => 
         driverFactory: (o) => startClaudeStream({
           ...o,
           onRawLine: (t) => {
+            // resume の時、実行部は resumeRef と同じ id の報告では provider_session を出さない（interactive.ts:88・158）。
+            // 継続入力だと run_end まで writer が作られず message が保留されるので、CLI の init 行が報告した id をここで採る。
+            // 行の受け手（onLine）より先に呼ばれるので、その行から出る event より前に並ぶ。同じ id なら何もしない
+            const sid = sessionIdFromInitLine(t);
+            if (sid) void onEvent({ kind: "provider_session", id: sid, prev: null }).catch((e) => { fatal = e instanceof Error ? e : new Error(String(e)); });
             const u = usageFromResultLine(t);
             // result 行に context_window が無い時は、先に context event で得た値を残す
             if (u) { turnUsage = lastUsage = { contextTokens: u.contextTokens, contextWindow: u.contextWindow ?? lastUsage.contextWindow }; }
