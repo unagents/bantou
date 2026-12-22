@@ -181,7 +181,7 @@ export function createCenterPluginDistribution(o: CenterDistributionOptions): Ce
     status(p) { const s = states.get(p.pluginId); return s && s.version === p.pluginVersion ? { ...s } : undefined; },
     infoOf(p) { return infos.get(key(p)) ?? null; },
     async adopt({ pluginId, source }) {
-      const r = await pick(source, pluginId, null);
+      const r = await (kuroco.withSourceAllowed ? kuroco.withSourceAllowed(toKurocoSource(source), () => pick(source, pluginId, null)) : pick(source, pluginId, null));
       if (!r.ok) throw new Error(`${pluginId} を採用できない（${r.reason}）`);
       const m = r.info;
       const modes = bantouModesOf(m.capabilities);

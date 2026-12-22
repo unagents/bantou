@@ -178,3 +178,35 @@ describe("inspectSource は admin（desktop 種の client）の経路からだ�
     await assert.rejects(t.admin.add({ pluginId: "alpha", source: { type: "https", url: "https://127.0.0.1:1/versions.json" } }).then(() => settle(t.admin)).then(() => { if (t.store.snapshot().plugins.length) return; throw new Error("入らない"); }), /./);
   });
 });
+
+describe("追加の確認で足した origin は、その処理の間だけ許す", () => {
+  const mk = (name: string, sources: () => { type: "https"; url: string }[]) => {
+    const d = join(ROOT, name); mkdirSync(d);
+    return createCenterKurocoPort({ storeDir: join(d, "kuroco"), catalogSources: sources, credentials: () => ({ ca }) });
+  };
+  const prep = (k: KurocoPort, version: string) => k.preparePlugin({ source: { versionListUrl: SRC.url }, version, target, expectedDigest: rows.find((r) => r.version === version)!.sha256 });
+  const ksrc = () => ({ versionListUrl: SRC.url });
+  it("処理の間は通り、成功でも失敗でも、終われば外れる（カタログに無ければ通らない）", async () => {
+    rows = []; publish("1.0.0"); publish("1.1.0"); publish("1.2.0");
+    const k = mk("extra1", () => []);
+    await assert.rejects(prep(k, "1.0.0"));
+    await k.withSourceAllowed!(ksrc(), async () => { await prep(k, "1.0.0"); });
+    await assert.rejects(prep(k, "1.1.0"));
+    await assert.rejects(k.withSourceAllowed!(ksrc(), async () => { await prep(k, "1.1.0"); throw new Error("登録に失敗"); }), /登録に失敗/);
+    await assert.rejects(prep(k, "1.2.0"));
+  });
+  it("inspectSource の後も許しは残らない", async () => {
+    rows = []; publish("1.0.0");
+    const k = mk("extra2", () => []);
+    assert.ok((await k.inspectSource(ksrc())).length > 0);
+    await assert.rejects(prep(k, "1.0.0"));
+  });
+  it("カタログから削除した source の origin は、後で通らない", async () => {
+    rows = []; publish("1.0.0"); publish("1.1.0");
+    let list: { type: "https"; url: string }[] = [SRC];
+    const k = mk("extra3", () => list);
+    await prep(k, "1.0.0");
+    list = [];
+    await assert.rejects(prep(k, "1.1.0"));
+  });
+});

@@ -11,14 +11,17 @@ export type { AvailableVersion, Capabilities, ModelInfo, PluginInfo, KurocoPlugi
 export type SettingValue = string | number | boolean;
 
 /** Center が使う準備側の口（agent-bridge の createKurocoPrepareHost と同形。createAgent・start は含めない）。 */
-export type KurocoPort = KurocoPrepareHost;
+export type KurocoPort = KurocoPrepareHost & {
+  /** 管理者の追加の処理の間だけ、その source の origin を許す（終わったら成功でも失敗でも外す）。登録に成功した source はカタログの許可に入る。 */
+  withSourceAllowed?<T>(source: KurocoPluginSource, fn: () => Promise<T>): Promise<T>;
+};
 
 /** 本物の口。store は Center のデータの置き場の下。許す配布元はカタログに登録された物（＋管理者が追加で確かめる source の origin）。資格は渡さない。 */
 export function createCenterKurocoPort(o: { storeDir: string; catalogSources: () => readonly PluginSource[]; log?: (m: string) => void; /** test 用（隔離 HTTPS の CA）。本番は渡さない。 */ credentials?: Parameters<typeof buildKurocoOptions>[0]["credentials"] }): KurocoPort {
   if (!isAbsolute(o.storeDir)) throw new Error("kuroco port: storeDir は絶対パス");
-  const extra = new Set<string>();
+  const extra = new Map<string, number>(); // origin → 処理中の数
   const originOf = (url: string): string | null => { try { const u = new URL(url); return u.protocol === "https:" && !u.username && !u.password ? u.origin : null; } catch { return null; } };
-  const origins = (): string[] => [...new Set([...o.catalogSources().map((s) => originOf(s.url)), ...extra].filter((x): x is string => !!x))];
+  const origins = (): string[] => [...new Set([...o.catalogSources().map((s) => originOf(s.url)), ...extra.keys()].filter((x): x is string => !!x))];
   const options = buildKurocoOptions({ storeDir: o.storeDir, allowedOrigins: [], logger: { warn: o.log, error: o.log } });
   // 許す一覧は呼び出しごとに引く（登録・削除に追従する）。リダイレクトの各段でも同じ判定。
   options.resolveSourceAccess = async (url: string) => {
@@ -27,9 +30,17 @@ export function createCenterKurocoPort(o: { storeDir: string; catalogSources: ()
     return { allowed: true, ...(cred ?? {}) };
   };
   const host = createKurocoPrepareHost({ storeDir: o.storeDir, allowedOrigins: [] }, createKuroco(options));
+  const withSourceAllowed = async <T>(source: KurocoPluginSource, fn: () => Promise<T>): Promise<T> => {
+    const og = originOf(source.versionListUrl);
+    if (og) extra.set(og, (extra.get(og) ?? 0) + 1);
+    try { return await fn(); } finally {
+      if (og) { const n = (extra.get(og) ?? 1) - 1; if (n <= 0) extra.delete(og); else extra.set(og, n); }
+    }
+  };
   return {
-    // 追加の確認（登録前）は管理者の操作。その source の origin だけを許す。
-    inspectSource(source, signal) { const og = originOf(source.versionListUrl); if (og) extra.add(og); return host.inspectSource(source, signal); },
+    withSourceAllowed,
+    // 追加の確認（登録前）は管理者の操作。その call の間だけ、その source の origin を許す。
+    inspectSource(source, signal) { return withSourceAllowed(source, () => host.inspectSource(source, signal)); },
     preparePlugin: (req) => host.preparePlugin(req),
     listModels: (ref, id) => host.listModels(ref, id),
   };
