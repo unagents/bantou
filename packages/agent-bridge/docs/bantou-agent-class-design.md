@@ -1,6 +1,6 @@
 # #107 エージェント接合部の設計
 
-設計問答中。詳細の型・未確定項目は今後決定する。
+Bantouの現行機能に必要な接合設計。
 
 [現行利用箇所の対応表（28分類）](./bantou-agent-current-usage.md)／[新設計との対応表](./agent-execution-usage-mapping.md)／[境界調査](https://github.com/unagents/bantou/pull/115)
 
@@ -35,53 +35,29 @@
 - **各エージェントプラグイン**：共通I/Fと自エージェント実装の差分を吸収する。Claudeは同SDKのI/Fが基準となるため接合に必要な変換は最小限となる。Codex・JAIはそれぞれのプラグイン内で変換を担う。
 - プラグインの取得・モデル選択・DIはLoadAgentとKurocoの生成処理が担う。
 
-### 2.2 インスタンスの生成
+### 2.2 インスタンスの生成・制御
 
-```text
-const { query, abort } = createKuroco({
-  model: model,
-  sessionId: sessionId,
-  systemInstruction: "",
-  permissionMode: 未定,
-  mcp: 未定,
-  params: 未定
+引数・入力ストリーム・中断・終了・承認コールバックの型定義は [共通実行SDK I/F](./agent-execution-sdk-contract.md) を正とする。
+
+```ts
+const { query, abort, close } = createKuroco({
+  model, sessionId, cwd, systemInstruction, permissionMode,
+  allowedTools, disallowedTools, sandbox, mcp, env,
+  outputFormat, settings, canUseTool
 })
 ```
 
-| パラメータ | 内容 |
-|---|---|
-| `model` | LoadAgentで選択したモデル定義。 |
-| `sessionId` | 既存セッションを再開する場合のID。新規開始時の扱いは後続の型定義で整理する。 |
-| `systemInstruction` | システム指示（空文字列でも可）。 |
-| `permissionMode` | 未定。 |
-| `mcp` | 未定。 |
-| `params` | 用途未確定の仮名。 |
-
 モデルまたはpermissionModeを変更する場合は、既存sessionIdと変更後の設定を指定してインスタンスを生成する。
-
-生成時に返す操作：
-
-| メソッド | 内容 |
-|---|---|
-| `query({ prompt })` | モデルへの入力を開始し、構造化されたメッセージを非同期に返す。 |
-| `abort()` | 当該インスタンスの現在のqueryを中断する。中断後に同じインスタンスから次のqueryを実行できる。 |
 
 ### 2.3 入出力
 
-```ts
-const prompt = [
-  { type: 'text', text: 'この画像を確認' },
-  { type: 'image', data: base64, mediaType: 'image/png' }
-]
+対話ではBantouの入力を非同期列として `query` へ渡し、セッション終了まで出力を受信する。単発のworkerは1つのpromptを渡す。promptは順序を保持したテキスト・画像のブロック配列。
 
-for await (const message of query({ prompt })) {
-  // message.kind に応じて処理し、ConversationHubへ接続する
+```ts
+for await (const message of query({ prompt: inputQueue.messages() })) {
+  // message.kind に応じて処理し、ConversationHubに渡す
 }
 ```
-
-- `prompt`：順序を保持した型付きブロック配列。通常ファイルは実行環境に配置し、テキストでパスを参照する。画像入力形式の差分はプラグイン側で吸収する。
-- `outputSchema`：構造化結果用の候補（未定）。
-
 
 #### 受信メッセージ
 
@@ -110,13 +86,6 @@ for await (const message of query({ prompt })) {
 
 Bantouが受信メッセージを処理し、ConversationHubに渡す。Hubはイベントに連番を付け、履歴へ記録し、購読者へ配信する。再接続時は未受信のイベントを履歴から取り直す。
 
-#### 未確定項目
-
-- モデル定義から実行対象エージェントを参照する方法。
-- 生成・queryの正確な型と同期／非同期の契約。
-- ストリームの寿命とターン終了後のバックグラウンド出力の扱い。
-- 中断時の実行中ツール／バックグラウンドタスクの具体的な扱い。
-
 ### 2.4 利用順序
 
 ```text
@@ -128,12 +97,14 @@ agent.listModels()
 model = agent.getModel()       // 組み込み既定
 model = agent.getModel(model)  // 指定モデル
 
-const { query, abort } = createKuroco({ model, sessionId, systemInstruction, permissionMode, mcp, params })
-query({ prompt })
+const { query, abort, close } = createKuroco(options)
+query({ prompt: inputQueue.messages() })
 → Bantouの既存会話管理
 → ConversationHub
 → UI
 
 // UIの停止操作時
 abort()
+// セッション終了時
+close()
 ```
