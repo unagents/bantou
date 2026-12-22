@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:https";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { gzipSync } from "node:zlib";
+import type { KurocoPrepareHost } from "@agent-hand/bantou-agent-bridge/kuroco";
 import { createCatalogPreparer, hostTarget, pickArtifact } from "../../../../server/utils/bantou/catalog-prepare";
 import type { CatalogCopy } from "../../../../server/utils/bantou/catalog-store";
 
@@ -86,7 +87,7 @@ const entry = (pluginId: string, over: Record<string, unknown> = {}) => ({
   execution: { modes: ["worker"], startupTimeoutMs: 5000, settingsSchemaVersion: 1 }, ...over,
 });
 const copy = (...plugins: Record<string, unknown>[]): CatalogCopy => ({ catalogId: "c", revision: 1, center: "center", body: { plugins: plugins as never } });
-const mk = (name: string) => createCatalogPreparer({ root: join(WORK, name), credentials: () => ({ ca }), schedule: () => () => {}, log: () => {} });
+const mk = (name: string) => createCatalogPreparer({ storeDir: join(WORK, name), credentials: () => ({ ca }), schedule: () => () => {}, log: () => {} });
 
 describe("事前配置（Kuroco の preparePlugin）", () => {
   it("合う artifacts の行で準備し ready。ref はメモリのみ。コードは走らない。同じ版は合流する", async () => {
@@ -135,13 +136,123 @@ describe("事前配置（Kuroco の preparePlugin）", () => {
     assert.equal((globalThis as { __bantouKurocoLoaded?: unknown }).__bantouKurocoLoaded, undefined);
     p.stop(); q.stop();
   });
+});
 
-  it("配布元の origin 外の URL は Kuroco が断る（failed）", async () => {
-    const p = mk("deny");
-    const c = copy(entry("synthetic-host", { source: { type: "https", url: "https://127.0.0.1:1/versions.json" } }));
+describe("1 つの Kuroco instance・複数の origin", () => {
+  it("store は 1 つ。別 origin の 2 つの source を同じ instance で準備できる", async () => {
+    const second = createServer({ key: readFileSync(join(WORK, "key.pem")), cert: ca }, (req, res) => {
+      if (req.url === "/versions.json") { res.writeHead(200); res.end(JSON.stringify({ schemaVersion: 1, versions: [{ version: VERSION, target, archive: "pack-1.0.0.tar.gz", sha256, pluginIds: ["synthetic-host"] }] })); }
+      else if (req.url === "/pack-1.0.0.tar.gz") { res.writeHead(200); res.end(archive); }
+      else { res.writeHead(404); res.end(); }
+    });
+    await new Promise<void>((ok) => second.listen(0, "127.0.0.1", () => ok()));
+    const origin2 = `https://127.0.0.1:${(second.address() as AddressInfo).port}`;
+    try {
+      const p = mk("multi");
+      const c = copy(entry("synthetic-host"), entry("synthetic-host-b", { source: { type: "https", url: `${origin2}/versions.json` } }));
+      p.reconcile(c);
+      await wait(() => p.states(c).length === 2 && p.states(c).every((s) => s.state !== "preparing"));
+      // synthetic-host-b の pluginIds は synthetic-host なので Kuroco が pluginId 違いを断る場合もある。両 origin に届いた事（許された事）を見る
+      assert.equal(p.states(c).find((s) => s.pluginId === "synthetic-host")?.state, "ready");
+      assert.ok(!/origin|許/.test(p.states(c).find((s) => s.pluginId === "synthetic-host-b")?.reason ?? ""), "2 つ目の origin も許される");
+      assert.deepEqual(readdirSync(join(WORK, "multi")).filter((n) => /127\.0\.0\.1/.test(n)), [], "origin ごとの dir は作らない");
+      p.stop();
+    } finally {
+      await new Promise<void>((ok) => { second.closeAllConnections?.(); second.close(() => ok()); });
+    }
+  });
+});
+
+describe("日次の新版の先取り", () => {
+  const row = (version: string, over: Record<string, unknown> = {}): never => ({ version, target, archive: `p-${version}.tgz`, sha256: "a".repeat(64), pluginIds: ["x"], ...over }) as never;
+  function fake(versions: unknown[], opts: { failFirst?: boolean } = {}) {
+    const prepared: string[] = [];
+    let inspects = 0;
+    let fail = opts.failFirst === true;
+    const host: KurocoPrepareHost = {
+      async inspectSource() { inspects++; return versions as never; },
+      async preparePlugin(req) {
+        if (req.version === "1.0.0") return { info: {} as never, ref: {} as never };
+        await new Promise((r) => setTimeout(r, 10));
+        if (fail) { fail = false; throw new Error("boom"); }
+        prepared.push(req.version);
+        return { info: {} as never, ref: {} as never };
+      },
+      listModels: () => [],
+    };
+    return { host, prepared, inspects: () => inspects };
+  }
+  const x = (v = "1.0.0") => entry("x", { pluginVersion: v });
+  const mkf = (host: KurocoPrepareHost, timers?: (() => void)[]) => createCatalogPreparer({ storeDir: join(WORK, "f"), host, schedule: (fn) => { timers?.push(fn); return () => {}; }, log: () => {} });
+
+  it("新しい安定版だけを置く（prerelease・古い版・対象外・pluginId 違いは置かない）。一番新しい物を選ぶ", async () => {
+    const f = fake([
+      row("2.0.0-beta.1"), row("0.9.0"), row("1.0.0"), row("3.0.0", { target: { os: "plan9", cpu: target.cpu } }), row("4.0.0", { pluginIds: ["other"] }),
+      row("1.2.0"), row("1.10.0"), row("1.9.0"),
+    ]);
+    const p = mkf(f.host);
+    p.reconcile(copy(x()));
+    const r = await p.prefetchNow();
+    assert.deepEqual(r.map((v) => v.pluginVersion), ["1.10.0"]);
+    assert.deepEqual(f.prepared, ["1.10.0"]);
+    p.stop();
+  });
+
+  it("採用版・catalog-state・コピーを変えない", async () => {
+    const f = fake([row("1.5.0")]);
+    const p = mkf(f.host);
+    const c = copy(x());
+    const snap = JSON.stringify(c);
     p.reconcile(c);
-    await wait(() => p.states(c)[0]?.state === "failed");
-    assert.equal(p.states(c)[0]!.state, "failed");
+    await wait(() => p.states(c)[0]?.state === "ready");
+    let changes = 0;
+    p.onChange(() => changes++);
+    await p.prefetchNow();
+    assert.equal(JSON.stringify(c), snap);
+    assert.deepEqual(p.states(c), [{ pluginId: "x", pluginVersion: "1.0.0", state: "ready" }]);
+    assert.equal(changes, 0);
+    assert.deepEqual(p.prefetched().map((v) => v.pluginVersion), ["1.5.0"]);
+    p.stop();
+  });
+
+  it("失敗は今の配置を壊さず、次の日次でやり直す", async () => {
+    const f = fake([row("1.5.0")], { failFirst: true });
+    const timers: (() => void)[] = [];
+    const p = mkf(f.host, timers);
+    const c = copy(x());
+    p.reconcile(c);
+    await wait(() => p.states(c)[0]?.state === "ready");
+    const refBefore = p.ref("x");
+    assert.ok(refBefore);
+    p.startPrefetch();
+    assert.equal(timers.length, 1);
+    timers.shift()!(); // 起動の後の 1 回（失敗）
+    await wait(() => timers.length === 1);
+    assert.deepEqual(p.prefetched(), []);
+    assert.equal(p.ref("x"), refBefore);
+    assert.equal(p.states(c)[0]!.state, "ready");
+    timers.shift()!(); // 次の日次
+    await wait(() => p.prefetched().length === 1);
+    assert.deepEqual(f.prepared, ["1.5.0"]);
+    assert.equal(f.inspects(), 2);
+    p.stop();
+  });
+
+  it("同じ物の準備は合流する", async () => {
+    const f = fake([row("1.5.0")]);
+    const p = mkf(f.host);
+    p.reconcile(copy(x()));
+    await Promise.all([p.prefetchNow(), p.prefetchNow(), p.prefetchNow()]);
+    assert.deepEqual(f.prepared, ["1.5.0"]);
+    p.stop();
+  });
+
+  it("無効な entry は先取りしない", async () => {
+    const f = fake([row("1.5.0")]);
+    const p = mkf(f.host);
+    p.reconcile(copy(entry("x", { enabled: false })));
+    assert.deepEqual(await p.prefetchNow(), []);
+    assert.equal(f.inspects(), 0);
     p.stop();
   });
 });

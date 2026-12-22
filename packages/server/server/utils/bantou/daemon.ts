@@ -436,7 +436,7 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
   // カタログの永続コピーと同期（登録済みの Center へ照会する）
   const catalogStore = await loadCatalogStore(config.workspace, log);
   let catalogRawSend: ((...a: Parameters<typeof client.send>) => ReturnType<typeof client.send>) | undefined;
-  const catalogPreparer = deps.preparer ?? createCatalogPreparer({ root: pluginStoreRoot(config.workspace), log });
+  const catalogPreparer = deps.preparer ?? createCatalogPreparer({ storeDir: pluginStoreRoot(config.workspace), log });
   const catalogSync = createCatalogSync({
     store: catalogStore,
     preparer: catalogPreparer,
@@ -697,6 +697,7 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
   for (const n of startupTargets) void catalogSync.queryCenter(n, "起動時").catch((e: unknown) => log(`カタログの照会でエラー: ${e instanceof Error ? e.message : String(e)}`));
   catalogSync.start();
   catalogSync.prepareStored();
+  catalogPreparer.startPrefetch();
 
   // 前の実行の記録・待ちを、接続の前に読み終えて file を片付けた物を続ける（知らせは送れてから消す。送れなかった物は file に残して送り直す）
   await notices.sendAll();

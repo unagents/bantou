@@ -1,6 +1,8 @@
 import { join } from "node:path";
 import { CATALOG_REASON_MAX_LENGTH, isCatalogEntry, type CatalogEntry, type PluginPrepareState } from "@agent-hand/bantou-protocol";
-import { createKurocoPrepareHost, type KurocoHostLogger, type KurocoPrepareHost, type PreparedResult } from "@agent-hand/bantou-agent-bridge/kuroco";
+import { buildKurocoOptions, createKurocoPrepareHost, isAllowedSourceUrl, type KurocoPrepareHost, type PreparedResult } from "@agent-hand/bantou-agent-bridge/kuroco";
+import type { AvailableVersion, Target } from "@kuroco/contract";
+import { createKuroco } from "@kuroco/runtime";
 import type { CatalogCopy } from "./catalog-store";
 
 /**
@@ -11,7 +13,12 @@ import type { CatalogCopy } from "./catalog-store";
 export const PLUGIN_STORE_DIR = "plugin-store";
 export const pluginStoreRoot = (workspace: string): string => join(workspace, PLUGIN_STORE_DIR);
 
-type Target = Parameters<KurocoPrepareHost["preparePlugin"]>[0]["target"];
+/** 日次の先取り（#84）。起動の後の 1 回の待ち。 */
+export const PREFETCH_STARTUP_DELAY_MS = 60_000;
+export const PREFETCH_INTERVAL_MS = 24 * 60 * 60 * 1000;
+
+/** 先取りで置いた新版（メモリのみ。採用版・カタログ・catalog-state は変えない）。 */
+export interface PrefetchedVersion { pluginId: string; pluginVersion: string; sourceUrl: string; at: number }
 
 export interface CatalogPreparer {
   /** コピーの enabled の項目を準備に回す（待たない）。 */
@@ -22,20 +29,46 @@ export interface CatalogPreparer {
   stop(): void;
   /** 準備した ref（メモリのみ。#85 の起動が使う）。 */
   ref(pluginId: string): PreparedResult["ref"] | undefined;
+  /** 日次（と起動の後の 1 回）の先取りを始める。 */
+  startPrefetch(): void;
+  /** 今すぐ 1 回（テスト・手動）。置いた物を返す。失敗は今の配置を壊さず、次の日次で再試行。 */
+  prefetchNow(): Promise<PrefetchedVersion[]>;
+  /** 先取りで置いた新版（採用版とは別）。 */
+  prefetched(): PrefetchedVersion[];
 }
 
 export interface CatalogPreparerDeps {
-  /** Kuroco の store の親 dir（<workspace>/plugin-store）。origin ごとに下へ分ける。 */
-  root: string;
+  /** Kuroco の store の dir（<workspace>/plugin-store）。Server に 1 つ。 */
+  storeDir: string;
   target?: Target;
-  /** 準備側の差し替え（テスト）。origin ごとに作る。 */
-  hostFor?: (storeDir: string, origin: string) => KurocoPrepareHost;
+  /** 準備側の差し替え（テスト）。 */
+  host?: KurocoPrepareHost;
+  now?: () => number;
+  prefetchStartupDelayMs?: number;
+  prefetchIntervalMs?: number;
   /** テスト用: 隔離 HTTPS の CA を資格の窓口で渡す。本番は渡さない。 */
   credentials?: (url: string) => { ca?: string } | undefined;
   schedule?: (fn: () => void, ms: number) => () => void;
   backoffBaseMs?: number;
   backoffMaxMs?: number;
   log: (msg: string) => void;
+}
+
+/** 行の対象がこの Server に合うか（libc・runtime は行が指定した時だけ照合）。 */
+export function targetFits(host: Target, row: Target): boolean {
+  return row.os === host.os && row.cpu === host.cpu && (row.libc === undefined || row.libc === host.libc) && (row.runtime === undefined || row.runtime === host.runtime);
+}
+
+const STABLE = /^(\d+)\.(\d+)\.(\d+)$/;
+const parts = (v: string): number[] | undefined => { const m = STABLE.exec(v); return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : undefined; };
+function cmpStable(a: string, b: string): number {
+  const x = parts(a) ?? [0, 0, 0], y = parts(b) ?? [0, 0, 0];
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i]! - y[i]!;
+  return 0;
+}
+/** 安定版（prerelease・build 無し）で、今の採用版より新しい。採用版が安定版でなければ数値の比較ができないので先取りしない。 */
+export function stableNewer(candidate: string, adopted: string): boolean {
+  return parts(candidate) !== undefined && parts(adopted) !== undefined && cmpStable(candidate, adopted) > 0;
 }
 
 /** この Server の Kuroco の Target（runtime は node）。 */
@@ -69,17 +102,28 @@ export function createCatalogPreparer(d: CatalogPreparerDeps): CatalogPreparer {
   const base = d.backoffBaseMs ?? 60_000;
   const max = d.backoffMaxMs ?? 60 * 60_000;
   const target = d.target ?? hostTarget();
-  const logger: KurocoHostLogger = { warn: (m) => d.log(`kuroco: ${m}`) };
-  const hosts = new Map<string, KurocoPrepareHost>();
-  const hostFor = (origin: string): KurocoPrepareHost => {
-    let h = hosts.get(origin);
-    if (h === undefined) {
-      const dir = join(d.root, origin.replace(/[^A-Za-z0-9.-]+/g, "_"));
-      h = d.hostFor?.(dir, origin) ?? createKurocoPrepareHost({ storeDir: dir, allowedOrigins: [origin], logger, ...(d.credentials !== undefined ? { credentials: d.credentials as never } : {}) });
-      hosts.set(origin, h);
+  const now = d.now ?? Date.now;
+  /** 最後に適用したカタログのコピー。許す配布元はこの全 entry の source の origin を呼び出しごとに引く。 */
+  let lastCopy: CatalogCopy | undefined;
+  const allowedOrigins = (): string[] => {
+    const out = new Set<string>();
+    for (const e of lastCopy?.body.plugins ?? []) {
+      if (!isCatalogEntry(e)) continue;
+      try { const u = new URL(e.source.url); if (u.protocol === "https:" && u.username === "" && u.password === "") out.add(u.origin); } catch { /* 不正な URL は許さない */ }
     }
-    return h;
+    return [...out];
   };
+  /** Kuroco の instance は Server に 1 つ（store・ロードキャッシュ・実行管理を持つ）。 */
+  const host: KurocoPrepareHost = d.host ?? (() => {
+    const log = (m: string): void => d.log(`kuroco: ${m}`);
+    const options = buildKurocoOptions({ storeDir: d.storeDir, allowedOrigins: [], logger: { warn: log, error: log } });
+    options.resolveSourceAccess = async (url: string) => {
+      if (!isAllowedSourceUrl(url, allowedOrigins())) return { allowed: false };
+      const cred = await d.credentials?.(url);
+      return { allowed: true, ...(cred ?? {}) };
+    };
+    return createKurocoPrepareHost({ storeDir: d.storeDir, allowedOrigins: [] }, createKuroco(options));
+  })();
   const slots = new Map<string, Slot>();
   /** 合流: 同じ（pluginId・版・対象・sha256）の準備は 1 件。 */
   const inflight = new Map<string, Promise<PreparedResult>>();
@@ -104,8 +148,7 @@ export function createCatalogPreparer(d: CatalogPreparerDeps): CatalogPreparer {
     s.state = stateOf(e, "preparing");
     let p = inflight.get(s.key);
     if (p === undefined) {
-      const origin = new URL(e.source.url).origin;
-      p = hostFor(origin).preparePlugin({ source: { versionListUrl: e.source.url }, version: e.pluginVersion, target: art.target as unknown as Target, expectedDigest: art.sha256 });
+      p = host.preparePlugin({ source: { versionListUrl: e.source.url }, version: e.pluginVersion, target: art.target as unknown as Target, expectedDigest: art.sha256 });
       inflight.set(s.key, p);
       const clear = (): void => { if (inflight.get(s.key) === p) inflight.delete(s.key); };
       p.then(clear, clear);
@@ -136,8 +179,45 @@ export function createCatalogPreparer(d: CatalogPreparerDeps): CatalogPreparer {
     return JSON.stringify([e.pluginId, e.pluginVersion, a?.target ?? null, a?.sha256 ?? null, e.source.url]);
   };
 
+  // ---- 日次の新版の先取り: 置くだけ。カタログ・採用版・catalog-state は変えない ----
+  const prefetchedMap = new Map<string, PrefetchedVersion>();
+  const prefetchInflight = new Map<string, Promise<PreparedResult>>();
+  let prefetchStarted = false;
+  let cancelPrefetch: (() => void) | undefined;
+  const prefetchEntry = async (e: CatalogEntry): Promise<PrefetchedVersion | undefined> => {
+    const versions = await host.inspectSource({ versionListUrl: e.source.url });
+    const cands = versions.filter((v: AvailableVersion) => v.pluginIds.includes(e.pluginId) && targetFits(target, v.target) && stableNewer(v.version, e.pluginVersion));
+    cands.sort((a, b) => cmpStable(b.version, a.version));
+    const best = cands[0];
+    if (best === undefined) return undefined;
+    const k = JSON.stringify([e.pluginId, best.version, best.target, best.sha256, e.source.url]);
+    let p = prefetchInflight.get(k);
+    if (p === undefined) {
+      p = host.preparePlugin({ source: { versionListUrl: e.source.url }, version: best.version, target: best.target, expectedDigest: best.sha256 });
+      prefetchInflight.set(k, p);
+      const clear = (): void => { if (prefetchInflight.get(k) === p) prefetchInflight.delete(k); };
+      p.then(clear, clear);
+    }
+    await p;
+    const r: PrefetchedVersion = { pluginId: e.pluginId, pluginVersion: best.version, sourceUrl: e.source.url, at: now() };
+    prefetchedMap.set(e.pluginId, r);
+    d.log(`新版を先取りした: ${e.pluginId}@${best.version}`);
+    return r;
+  };
+  const prefetchNow = async (): Promise<PrefetchedVersion[]> => {
+    const out: PrefetchedVersion[] = [];
+    if (stopped) return out;
+    const entries = (lastCopy?.body.plugins ?? []).filter((e): e is CatalogEntry => isCatalogEntry(e) && e.enabled);
+    await Promise.all(entries.map(async (e) => {
+      try { const r = await prefetchEntry(e); if (r !== undefined) out.push(r); }
+      catch (err) { d.log(`新版の先取りに失敗（次の日次でやり直す）: ${e.pluginId}: ${prepareFailureReason(err)}`); }
+    }));
+    return out;
+  };
+
   return {
     reconcile(copy) {
+      lastCopy = copy;
       const want = new Map<string, CatalogEntry>();
       for (const e of copy.body.plugins) if (isCatalogEntry(e) && e.enabled) want.set(e.pluginId, e);
       for (const [k, s] of [...slots]) {
@@ -157,7 +237,17 @@ export function createCatalogPreparer(d: CatalogPreparerDeps): CatalogPreparer {
       return out;
     },
     onChange: (fn) => void listeners.push(fn),
-    stop() { stopped = true; for (const s of slots.values()) dispose(s); },
+    stop() { stopped = true; cancelPrefetch?.(); cancelPrefetch = undefined; for (const s of slots.values()) dispose(s); },
     ref: (id) => refs.get(id),
+    startPrefetch() {
+      if (prefetchStarted || stopped) return;
+      prefetchStarted = true;
+      const loop = (ms: number): void => {
+        cancelPrefetch = schedule(() => { void prefetchNow().catch(() => {}).finally(() => { if (!stopped) loop(d.prefetchIntervalMs ?? PREFETCH_INTERVAL_MS); }); }, ms);
+      };
+      loop(d.prefetchStartupDelayMs ?? PREFETCH_STARTUP_DELAY_MS);
+    },
+    prefetchNow,
+    prefetched: () => [...prefetchedMap.values()].map((x) => ({ ...x })),
   };
 }
