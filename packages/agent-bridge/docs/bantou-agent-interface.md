@@ -131,7 +131,7 @@ interface BantouAgent {
 | 11 | 承認・質問・計画 | `agent-conversation.ts:73`（`approvalBridge`）、`resolvers/conversation.ts:82`（`pending`）・`:166`（`answer`） | Bantou／実行部。`AskBroker` と、生成前に渡す `ToolApproval`。出た事は `events` |
 | 12 | 許可の mode の変更 | `resolvers/conversation.ts:179`（`supervisor.setPermissionMode`。`:176` は一時チャットの断り）、`schema-conversation.ts:86` | 実行。`setPermissionMode` |
 | 13 | モデルの変更 | `schema-mutation.ts:53`（`setSessionModel`。`restart`・`interrupt`）、`resolvers/conversation.ts:192`（`supervisor.setModel`）、`supervisor.ts:294` | 実行。`setModel`。未対応の時の起こし直しは Bantou |
-| 14 | 停止・起こし直し・眠り・リセッション | `agent-conversation.ts:385`（`handle.close`）、`schema-mutation.ts:40-51`、`sessions.ts:797`（`s.stop`）・`:972-989`（区切りと、引き継げない時の新しい会話での起こし直し） | 実行／Bantou。`close` と新しい生成。判断と区切りは Bantou |
+| 14 | 停止・起こし直し・眠り・リセッション | `agent-conversation.ts:385`（`handle.close`）・`:392`（`runAbort.abort()`。`:132` で作り `:426` で `start` に渡した `signal`）、`schema-mutation.ts:40-51`、`sessions.ts:797`（`s.stop`）・`:972-989`（区切りと、引き継げない時の新しい会話での起こし直し） | 実行／Bantou。`close`・生成の `signal` と新しい生成。判断と区切りは Bantou |
 | 15 | 予期しない終了からの復帰 | `supervisor.ts:13`（resume で 1 回）、`onRestart` | 実行部。実行部が起こし直す。`events` の `divider`（`restart`）で受ける |
 | 16 | 使用量 | `conversation/agent-events.ts:17`（`context`）、`descriptor.ts` の `onJaiUsage`、`usage-wiring.ts:12` | 実行。`events` の `context`。JAI の実測は既存の `providerOptions` の `onUsage` のまま |
 | 17 | 追加指示・MCP | `worker.ts:233-234`、`RunRequest.instructions`・`mcpServers` | 実行。生成の `request.instructions`・`mcpServers` |

@@ -118,7 +118,7 @@ declare function createBantouAgent(options: BantouAgentOptions): BantouAgent;
 | `setPermissionMode` | `agent-conversation.ts:481`（画面からは `resolvers/conversation.ts:179`） | 許可の mode を変える | 一時チャットでは断る決まり、mode の選び方 | 効く時（`capabilities.setPermissionMode`） |
 | `close` | `agent-conversation.ts:385`・`:447`、`worker.ts:269` | 実行を止める | 停止・眠り・リセッション・削除の判断、終端を待つ上限、queue の枠を返す事 | 穏やかに待ってから強く止める事、子と孫を残さない事、`run_end` |
 | `capabilities` | `agent-conversation.ts:489` | 中断・設定変更・割り込み・画像・使用量・続きの可否を知る | 画面に出す可否、代わりの道の選び | `HandleCapabilities`（生成の時に決まり、後から変わらない） |
-| `signal`（生成の引数） | `worker.ts:127`（`agentAbort`）・`:260` | Worker の中止 | 中止の判断 | abort で実行部が閉じ始める事（`runtime/guard.ts:304`。意味は実行部の既存のまま） |
+| `signal`（生成の引数） | `agent-conversation.ts:132`（`runAbort`）・`:426`（`start` へ渡す）・`:392`（`stopNow` の中の `abort`）、`worker.ts:127`（`agentAbort`）・`:260`（`start` へ渡す）・`:132`（`abort`） | 会話の停止、Worker の中止 | 中止の判断 | abort で実行部が閉じ始める事（`runtime/guard.ts:304`。意味は実行部の既存のまま） |
 | `request.hooks`（生成の引数の中） | `agent-conversation.ts:425`（`onSpawn`・`onExit`）、`worker.ts:245-253`（`onSpawn`・`onRawLine`。`onExit` は登録していない） | 子の pid、子の終わり、診断の生の行 | pid の記録、queue の枠、log file | 既存の `RunHooks` のまま。BantouAgent は別の操作を足さない |
 
 問いには公開の操作が無い。所有者が `instance` を作る時に渡す `ToolApproval` が答えの道で、Center は `approvalBridge`（`agent-conversation.ts:73`）で `AskBroker` に繋ぎ、Worker は全部 deny する（`server/server/utils/bantou/agents.ts:57`）。問いが出た事・片付いた事は `events`（`ask`・`ask_resolved`）で受ける。
@@ -279,6 +279,8 @@ declare function createBantouAgent(options: BantouAgentOptions): BantouAgent;
 
 残っている事。
 
-- 修正の後の文書は、独立のセッションでは再レビューしていない。
+- 修正の後の文書（commit `1d9fe5ca`）は、経緯を渡さない別セッションで再レビューした。前回の 6 件は直っているとの判定。第一判定の 3 点目に違反が 1 件在り、判定は「差し戻し」。会話側も `start` に `AbortSignal` を渡す（`agent-conversation.ts:426`）のに、3 章の `signal` の行と I/F 文書の 6 章が Worker だけを挙げていた。3 章の `signal` の行と I/F 文書の 6 章 #14 に会話側を足した。
+- この再レビューは、`df0dae40` と `e4cc39e9` の source が同じ事、付録A の `file:行` の網羅、I/F 文書の 1〜5 章の全文は確かめていない。
+- 上の 1 件の修正の確認の結果は、文書でなく PR #109 のコメントに記す。
 - レビューは `agent-conversation.ts`・`worker.ts`・`contract.ts`・`events.ts` の全文を読んで行った。付録A のほかの file は、上の機械的な照合だけ。
 - 8.2 の 5 点は未決のまま。とくに 4（`AgentHandle` と別の型にする価値）はサムの判断を仰ぐ。
