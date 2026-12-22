@@ -260,7 +260,7 @@ abort()
 ```
 ### 2.5 詳細仕様（Kuroco と agent.mjs の接合）
 
-今回の独立検証環境の実装を基に記載する。第1章で修正したアセット構造・モデルkey/valueによる取得は別途再検査する。
+今回の独立検証環境の実装を基に記載し、ユーザーによる修正を反映する。第1章のアセット構造・モデルkey/valueによる取得およびモデル単位abortに改めた共通契約は別途再検査する。
 
 #### 2.5.0 Kurocoの2つの提供物と依存方向（確定済み規約）
 
@@ -297,17 +297,14 @@ const model = (await import(agentFileURL))[modelKey]()
 interface Model {
   query(args: {
     prompt: Prompt
-    options?: Options
-  }): AgentQuery
-}
-
-interface AgentQuery extends AsyncIterableIterator<Message> {
-  interrupt(): Promise<void>
+    options: Options
+  }): AsyncIterable<Message>
+  abort(): Promise<void>
 }
 ```
 
-- `Prompt`・`Options`・`Message` は第2.2、2.3節および[メッセージ定義](./agent-message-formats.md)の共通I/F。今回の候補ではAbort時に `interrupt()` を呼ぶ。
-- `query` の戻りはメッセージを逐次取得できるAsyncIterableIterator。出力の組み立てやSDK出力との差分吸収は各プラグイン内で行い、Kuroco側では加工しない。
+- `Prompt`・`Options`・`Message` は第2.2、2.3節および[メッセージ定義](./agent-message-formats.md)の共通I/F。共通の中断操作はモデルに対する `abort()` のみ。試作のQuery側の中断操作を正式仕様には採用しない。
+- `query` の戻りはメッセージを逐次取得できるAsyncIterable。出力の組み立てやSDK出力との差分吸収は各プラグイン内で行い、Kuroco側では加工しない。
 
 #### 2.5.2 Kuroco（薄いラッパー）の処理
 
@@ -315,11 +312,11 @@ interface AgentQuery extends AsyncIterableIterator<Message> {
 const { query, abort } = createKuroco({ model, ...options })
 ```
 
-| 操作 | 今回の検証実装 |
+| 操作 | 採用する接合I/F（修正後・再検査前） |
 |---|---|
 | createKuroco({ model, ...options }) | model.queryを備えたモデル実体を受け取り、optionsを保持する。モデル名やエージェントの種類による分岐はない。 |
-| query({ prompt }) | model.query({ prompt, options })を呼び、返されたQueryをそのまま返す。現在のQueryをabortの対象として保持する。 |
-| abort() | 現在のQueryのinterrupt()を呼ぶ。Kuroco自体ではプロセスの停止やイベント変換を行わない。 |
+| query({ prompt }) | model.query({ prompt, options })を呼び、返されたメッセージストリームをそのまま返す。 |
+| abort() | 同じモデルインスタンスのabort()を呼ぶ。Kuroco自体ではプロセスの停止やイベント変換を行わない。 |
 
 処理の接合関係（呼出順）:
 
@@ -330,7 +327,7 @@ Bantou → LoadAgent.getAgent(name).getModel(key)
            └─ model.query({ prompt, options })
               └─ 各プラグインが実行・入力変換・出力変換
        ← AsyncIterable<Message>（Kurocoがそのまま返す）
-Bantou → abort() → 現在のQuery.interrupt()
+Bantou → abort() → model.abort()
 ```
 
 #### 2.5.3 ストリームの扱い
@@ -351,3 +348,38 @@ Bantou → abort() → 現在のQuery.interrupt()
 実装・試験の根拠：[Kuroco最小接合](https://github.com/unagents/kuroco/blob/ec95ea53b0bd5ce9ddb569542bce5994ef9ae5fb/examples/verification-web/src/kuroco.mjs)、[Kuroco #21の試験結果](https://github.com/unagents/kuroco/issues/21#issuecomment-7949303093)、[Claude候補PR #121](https://github.com/unagents/bantou/pull/121)。
 
 **未検査：** 本番Bantouへの移植、実環境の継続入力・承認／質問・中断・resume、全モデル・全OS/CPU、画像入力と全optionsの網羅。Claude候補ではsystemPromptのappendのみ対応・画像入力未対応。Codex候補の実検査はない。現在の検証はDraft内の限定試作であり、正式配布版や本番受入の合格を意味しない。
+
+### 2.6 Plugin Frameworkのメッセージ生成I/F（設計案・レビュー対象）
+
+既存の[9種類のMessage型](./agent-message-formats.md)を正本として、全kindのフォーマットをFrameworkが提供する。pluginは実行実体から受けたデータをそれぞれのkindの生成関数に渡し、戻り値をqueryの出力としてyieldする。pluginに共通型・各kindの組み立てを再実装させない。
+
+```ts
+type MessageOf<K extends Message['kind']> = Extract<Message, { kind: K }>
+type MessageFactory = {
+  [K in Message['kind']]: (
+    body: Omit<MessageOf<K>, 'kind' | 'sessionId'>
+  ) => MessageOf<K>
+}
+
+interface PluginFramework {
+  defineModel(factory: (framework: {
+    messages(sessionId: string): MessageFactory
+  }) => Model): () => Model
+}
+```
+
+| Factoryのメソッド | 生成するkind |
+|---|---|
+| user_message(body) | user_message |
+| assistant_block(body) | assistant_block |
+| tool_call(body) | tool_call |
+| tool_result(body) | tool_result |
+| task(body) | task |
+| status(body) | status |
+| context(body) | context |
+| result(body) | result |
+| notice(body) | notice |
+
+各メソッドは対応する既存Message型のbodyを引数に取り、kindと取得済みのsessionIdを付与し、実行時にも契約を検査したMessageを返す。存在しない情報を作らない。Plugin側では実モデルや固有イベントとの差分を共通フォーマットへ変換するだけで、同じkindの型を定義し直さない。入力や中断に伴う実行方式はplugin側に閉じるが、共通の中断I/Fは `abort()` のみとする。
+
+SDK側はモデルをDIし、第2.2節の `{query, abort}` を提供する。Frameworkの共通処理とSDKの利用側I/Fが同じ正本を参照する。以上の具体的なFactory名・メソッド名は設計レビューの対象であり、未実装・未検証。
