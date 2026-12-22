@@ -36,13 +36,13 @@
 ### 2.2 インスタンスの生成
 
 ```text
-createKuroco(
+const { query, abort } = createKuroco({
   model: model,
   systemInstruction: "",
   permissionMode: 未定,
   mcp: 未定,
   params: 未定
-)
+})
 ```
 
 | パラメータ | 内容 |
@@ -53,6 +53,13 @@ createKuroco(
 | `mcp` | 未定。 |
 | `params` | 未定。 |
 
+生成時に返す操作：
+
+| メソッド | 内容 |
+|---|---|
+| `query({ prompt })` | モデルへの入力を開始し、構造化されたメッセージを非同期に返す。 |
+| `abort()` | 当該インスタンスの現在のqueryを中断する。中断後に同じインスタンスから次のqueryを実行できる。 |
+
 ### 2.3 入出力
 
 ```ts
@@ -61,14 +68,14 @@ const prompt = [
   { type: 'image', data: base64, mediaType: 'image/png' }
 ]
 
-for await (const message of kuroco.query({ prompt })) {
+for await (const message of query({ prompt })) {
   // message.kind に応じて処理し、ConversationHubへ接続する
 }
 ```
 
 - `prompt`：順序を保持した型付きブロック配列。通常ファイルは実行環境に配置し、テキストでパスを参照する。画像入力形式の差分はプラグイン側で吸収する。
 - `outputSchema`：構造化結果用の候補（未定）。
-- `signal`：実行中断用のAbortSignalの候補（未定）。
+
 
 #### 受信メッセージ
 
@@ -102,7 +109,7 @@ Bantouが受信メッセージを処理し、ConversationHubに渡す。Hubは�
 - モデル定義から実行対象エージェントを参照する方法。
 - 生成・queryの正確な型と同期／非同期の契約。
 - ストリームの寿命とターン終了後のバックグラウンド出力の扱い。
-- 実行中断の詳細I/F。
+- 中断時の実行中ツール／バックグラウンドタスクの具体的な扱い。
 
 ### 2.4 利用順序
 
@@ -115,9 +122,12 @@ agent.listModels()
 model = agent.getModel()       // 組み込み既定
 model = agent.getModel(model)  // 指定モデル
 
-kuroco = createKuroco({ model, systemInstruction, permissionMode, mcp, params })
-kuroco.query({ prompt })
+const { query, abort } = createKuroco({ model, systemInstruction, permissionMode, mcp, params })
+query({ prompt })
 → Bantouの既存会話管理
 → ConversationHub
 → UI
+
+// UIの停止操作時
+abort()
 ```
