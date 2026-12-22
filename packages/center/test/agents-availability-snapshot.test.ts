@@ -7,7 +7,7 @@
  */
 import { test, beforeEach, afterEach } from "node:test";
 import { agentAvailability, listAgents, resetProbesForTest, setClaudeCheck, setProbeForTest } from "../src/agents/registry.js";
-import { catalogFor } from "../src/agent-catalogs.js";
+import { catalogFor, setJaiModelsReaderForTest } from "../src/agent-catalogs.js";
 import { expectGolden } from "./helpers/golden.js";
 
 const rows = () =>
@@ -17,8 +17,9 @@ const rows = () =>
   });
 
 // 他の file と同じ process で流しても落ちない様、状態（確かめの控え・claude の確かめ元）を test の頭で戻す
-beforeEach(() => { resetProbesForTest(); setClaudeCheck(null); });
-afterEach(() => { setClaudeCheck(null); resetProbesForTest(); });
+// JAI の一覧は置き場の models.json から読む（#112）。この host に SDK が在っても golden が変わらない様、無い物として固定する
+beforeEach(() => { resetProbesForTest(); setClaudeCheck(null); setJaiModelsReaderForTest(() => null); });
+afterEach(() => { setClaudeCheck(null); resetProbesForTest(); setJaiModelsReaderForTest(null); });
 
 const SCENARIOS: Record<string, () => void> = {
   "all-ok": () => {
