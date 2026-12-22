@@ -67,10 +67,27 @@ describe("boundary", () => {
   });
 });
 
+const oldPkgName = (n: string) => new RegExp("@agent-hand/bantou-agent-" + n + "(?![\\w-])");
+describe("old package name pattern", () => {
+  it("matches the old workspace package names only", () => {
+    for (const n of ["runtime", "plugins"]) {
+      const re = oldPkgName(n);
+      assert.ok(re.test("@agent-hand/bantou-agent-" + n));
+      assert.ok(re.test('"@agent-hand/bantou-agent-' + n + '"'));
+      assert.ok(re.test("@agent-hand/bantou-agent-" + n + "/sub"));
+      assert.ok(!re.test("@agent-hand/bantou-agent-" + n + "-extra"));
+    }
+    assert.ok(!oldPkgName("runtime").test("@agent-hand/bantou-agent-bridge"));
+    assert.ok(!oldPkgName("plugins").test("@agent-hand/bantou-agent-bridge"));
+  });
+});
+
 describe("old package names are gone", () => {
   it("no tracked file (outside docs/ history) mentions the old two workspaces", () => {
     // 旧い名前は連結で作る（この file 自身が引っかからないように）
-    const old = ["agent-" + "runtime", "agent-" + "plugins"].map((o) => new RegExp(o + "(?!\\.md)"));
+    // 旧 workspace は 2 つの package（path は packages/<名前>、package 名は @agent-hand/<名前>。名前は連結で作る＝この file 自身が引っかからない）。
+    // それを指す形（旧 package の path・package 名）だけを見る。UI の機能名（画面・e2e の file 名・docs/design の設計書）は対象外。
+    const old = ["runtime", "plugins"].flatMap((n) => [new RegExp("packages/agent-" + n + "(?![\\w.-])"), oldPkgName(n)]);
     const root = join(pkgsDir, "..");
     // git の管理下（root に .git がある）なら git ls-files。git の無い写し（git archive の展開）は dir を歩く。失敗は握りつぶさない
     const SKIP = new Set(["node_modules", ".git", "dist", ".output", ".nuxt", "target", ".jai-sdk", "docs", "reports"]);
