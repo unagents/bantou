@@ -1,6 +1,6 @@
 # メッセージフォーマット定義一覧
 
-Bantouのmessageフォーマット整理。`result` は新設計で確定した形式。その他の型は現行の参照定義。
+Bantouのmessageフォーマット整理。共通のセッションIDと `result` は新設計で決定した形式。その他の型は現行の参照定義。
 
 | kind | Claudeに相当するmessage | Claudeの形式 |
 |---|---|---|
@@ -11,15 +11,17 @@ Bantouのmessageフォーマット整理。`result` は新設計で確定した�
 | `task` | あり | `system / task_started, task_progress, task_updated, task_notification` |
 | `status` | あり | `system / session_state_changed`（設定時） |
 | `context` | 条件付き | `assistant.context_usage`（/context実行時）、または `getContextUsage()` |
-| `provider_session` | 専用messageなし | 各messageの `session_id` |
 | `result` | あり | `type: result` |
 | `notice` | あり | `system / informational`、エラーは `result` |
 
 ## message定義
 
+`sessionId` は全message共通のエージェント側セッションID。
+
 ```ts
 export type UserMessageBody = {
   kind: "user_message";
+  sessionId: string;
   text: string;
   attachments?: AttachmentRef[];
   from: ClientRef;
@@ -28,6 +30,7 @@ export type UserMessageBody = {
 
 export type AssistantBlockBody = {
   kind: "assistant_block";
+  sessionId: string;
   messageId: string;
   index: number;
   block: "text" | "thinking";
@@ -37,6 +40,7 @@ export type AssistantBlockBody = {
 
 export type ToolCallBody = {
   kind: "tool_call";
+  sessionId: string;
   toolUseId: string;
   name: string;
   input: unknown;
@@ -46,6 +50,7 @@ export type ToolCallBody = {
 
 export type ToolResultBody = {
   kind: "tool_result";
+  sessionId: string;
   toolUseId: string;
   content: unknown;
   isError: boolean;
@@ -57,6 +62,7 @@ export type ToolResultBody = {
 
 export type TaskBody = {
   kind: "task";
+  sessionId: string;
   taskId: string;
   phase: "started" | "updated" | "notification";
   toolUseId?: string;
@@ -68,6 +74,7 @@ export type TaskBody = {
 
 export type StatusBody = {
   kind: "status";
+  sessionId: string;
   state: "starting" | "idle" | "running" | "waiting_ask" | "stopped" | "error";
   permissionMode?: string;
   model?: string;
@@ -77,20 +84,16 @@ export type StatusBody = {
 
 export type ContextBody = {
   kind: "context";
+  sessionId: string;
   totalTokens: number;
   percentage: number;
   windowTokens?: number;
   model?: string };
 
-export type ProviderSessionBody = {
-  kind: "provider_session";
-  id: string;
-  prev: string | null };
-
 export type ResultBody = {
   kind: "result";
+  sessionId: string;
   type: "success" | "error" | "interrupted";
-  providerSessionId?: string;
   finalText?: string;
   structuredOutput?: unknown;
   usage?: RunUsage;
@@ -103,6 +106,7 @@ export type ResultBody = {
 
 export type NoticeBody = {
   kind: "notice";
+  sessionId: string;
   level: "info" | "warn" | "error";
   code: string;
   text: string;
