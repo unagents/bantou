@@ -262,12 +262,24 @@ abort()
 
 今回の独立検証環境の実装を基に記載する。第1章で修正したアセット構造・モデルkey/valueによる取得は別途再検査する。
 
+#### 2.5.0 Kurocoの2つの提供物と依存方向（確定済み規約）
+
+[Kurocoの設計原則 #18](https://github.com/unagents/kuroco/issues/18)および[architecture.md](https://github.com/unagents/kuroco/blob/main/docs/architecture.md)に従う。
+
+| 提供物 | 利用者と依存関係 |
+|---|---|
+| Kuroco SDK（利用者向け、現runtimeを発展） | Bantou等の利用側がimport。取得・ロード・DI・共通実行I/Fの提供。 |
+| Kuroco Plugin Framework（作者向け、現contractを発展） | エージェントpluginがimportし、Kurocoが正本を持つ作者向けI/F、実装支援、共通型、契約適合の検査を利用する。型定義を合わせるだけでは不可。 |
+
+**検査判定の訂正：依存方向は不合格。** 今回のClaude候補および追加候補はPlugin Frameworkをimportしていない。各候補が共通I/Fを独自定義しており、検証WebのKurocoもexample内の試作である。第2.5節の試験結果は接合形状・模擬応答等だけの確認であって、上述の規約の受入合格ではない。正式な作者向けFrameworkの接合、両候補の修正と再検査が必要。Frameworkの具体的なexport名・実装支援I/Fは別途決定する。
+
 #### 2.5.1 agent.mjs（プラグインの入口）
 
 | 項目 | 仕様 |
 |---|---|
 | モジュール | エージェントごとのESM入口。manifestのentryから取得する。 |
 | 公開export | modelsの各keyに対応する生成関数をnamed exportする。default exportや共通getModelを持たせない。 |
+| 依存 | Kuroco Plugin Frameworkをimportし、その共通契約・実装支援を使用する（今回の試作は未対応）。 |
 | 生成関数 | 引数なしでモデルインスタンスを返す。 |
 | モデルインスタンス | 共通のqueryを提供する。各エージェントの実行方式・設定・メッセージとの差分はこの内側で吸収する。 |
 
