@@ -228,7 +228,7 @@ export function namedAgentsPhoneTests() {
       expect(sideways).toBe(false);
     });
 
-    test("the center's tab row slides (#120): whole names, the chosen tab comes into view, the page does not go sideways", async ({ page, stack }) => {
+    test("the center's tab row slides (#120): whole names, the chosen tab comes into view, the page does not go sideways", async ({ page, stack, browserName, isMobile }) => {
       stack.setSessions(["alpha"]);
       await page.goto("/");
       await page.getByTestId("open-center").click();
@@ -255,11 +255,14 @@ export function namedAgentsPhoneTests() {
       }
       expect((await centerTabRow(page)).active).toBe(LAST);
       // the wheel slides the row back to its start; the chosen mark stays under the chosen tab
-      const row = await rowBox();
-      await page.mouse.move(row.x + row.width / 2, row.y + row.height / 2);
-      await page.mouse.wheel(0, -2000);
-      await expect.poll(async () => (await centerTabRow(page)).scrollLeft).toBe(0);
-      expect((await centerTabRow(page)).indicatorOnActive).toBe(true);
+      // (Playwright has no wheel in mobile WebKit: the E2E_WEBKIT=1 phone project leaves this step out)
+      if (!(browserName === "webkit" && isMobile)) {
+        const row = await rowBox();
+        await page.mouse.move(row.x + row.width / 2, row.y + row.height / 2);
+        await page.mouse.wheel(0, -2000);
+        await expect.poll(async () => (await centerTabRow(page)).scrollLeft).toBe(0);
+        expect((await centerTabRow(page)).indicatorOnActive).toBe(true);
+      }
       // the keys reach both ends, each chosen tab in view
       await tabs.getByRole("tab", { name: LAST, exact: true }).focus();
       for (const [key, name] of [["Home", "状態"], ["End", LAST]] as const) {
