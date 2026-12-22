@@ -9,8 +9,8 @@
 | 3 | 対話の起動 | `createKuroco()` |
 | 4 | 続きから・新しい会話の id | `sessionId` |
 | 5 | 逐次出力・確定・Tool・task | `query()` の出力 |
-| 6 | 会話の id の知らせ | `provider_session` |
-| 7 | 状態 | `status` |
+| 6 | 会話の id の知らせ | `query()` の出力（具体のmessage定義は未確定） |
+| 7 | 状態 | `query()` の出力（具体のmessage定義は未確定） |
 | 8 | 発言・追加の発言・添付 | `query({ prompt })` |
 | 9 | 最初の発言 | Bantouの既存処理・`query()` |
 | 10 | 中断 | `abort()` |
@@ -19,7 +19,7 @@
 | 13 | モデルの変更 | `model` を指定して再生成 |
 | 14 | 停止・起こし直し・眠り・リセッション | 実行終了・再生成 |
 | 15 | 予期しない終了からの復帰 | Bantouの復帰処理 |
-| 16 | 使用量 | `context` |
+| 16 | 使用量 | `query()` の出力（具体のmessage定義は未確定） |
 | 17 | 追加指示・MCP | `systemInstruction`・`mcp` |
 | 18 | Worker の実行・構造化結果 | `query()`・結果schema |
 | 19 | Worker の中止・時間切れ | `abort()`・Bantouのタイマー |
