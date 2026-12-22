@@ -70,3 +70,9 @@ Resume notes for the session developing bantou (compact / session switch).
   - push は sam の指示どおり、命令ごとに gh の資格情報（tamamushi）を指定して行っている。repo の認証設定は変えていない。
   - 未実施（変わらず）: 実 JAI での検証、稼働版の実症状との突き合わせ、道具を使った独立レビュー（今回のレビューは貼った資料だけが根拠）、develop への merge、リリース。実機の確認が揃うまで完了としない。
   - 再開の手順: (1) sam から実 JAI を検証できる環境の指示を受ける (2) そこで、一覧の取得・選択と保存・起動に渡る値・一覧に無い指定の拒否・既存 session の起動・SDK 無しと壊れた models.json の時の動き・置き直し後の一覧の更新を確かめる (3) merge、Issue #112 へ証跡、bantou-cap へリリース依頼。
+- sam への報告と返信待ち（2026-12-22、上の項より新しい。PR #113、head 6f179fbe の時点）:
+  - CI（center・contracts・screens・server）は head 6f179fbe（docs だけの commit）でも 4 件 pass。PR は OPEN・MERGEABLE、reviewDecision は空。
+  - agent-messenger で sam へ到達点を報告し、(a) 実 JAI を検証できる環境（host と手順、または SDK の置き方）の指示 (b) 実機の確認の前に merge してよいか、を問い合わせた。送信は成功（delivery: pull、返信待ちを broker に登録）。この追記の時点で返信は届いていない。
+  - この session の agent-messenger の名前は bantou-jai-1（set_name の結果で確認）。
+  - 未実施（変わらず）: 実 JAI での検証、稼働版の実症状との突き合わせ、道具を使った独立レビュー、.app・更新の tar への検査、develop への merge、リリース。指示が無い間は merge しない。
+  - 再開の手順: (1) check_messages で sam の返信を読む (2) 指示された環境で、上の項の (2) の項目を確かめる (3) 結果を PR と Issue #112 へ残し、merge の可否は sam の指示に従う。
