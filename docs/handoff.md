@@ -179,3 +179,11 @@ Resume notes for the session developing bantou (compact / session switch).
   - 未確認のまま: JAI に実際に渡った起動値（実 JAI の start に選んだモデルが載った事）と、実 JAI での 1 回の発言。リリース前の実機確認は未完了。
   - 未実施（変わらず）: 実 JAI での起動・発言、既存 session の切り替えの実機確認、置き直し後の一覧の更新、稼働版の実症状との突き合わせ、.app・更新の tar への検査、隔離 dir の片付け、develop への merge、リリース。
   - 再開の手順: (1) check_messages で sam の返信を読む (2) 実機確認は sam が指定した host・手順に従う。koube の既存の XDG を候補から参照する方式は使わない。ほかの session へは頼まない (3) 隔離 dir は sam の指示が在るまで保持 (4) merge・リリースは、0.1.125 の公開の後、最終 SHA の実機検証・独立レビュー・CI が揃い、sam の指示が在った後にだけ行う。
+- 上の項の訂正と、PR コメントの再投稿（2026-12-22、上の項より新しい。PR #113、head 5a886650 の時点）:
+  - 訂正: 上の項の「PR #113 へのコメント: exit=0」は誤り。その回の PR へのコメントは GitHub の 502 Bad Gateway で失敗していた（exit=0 は pipe の tail の終了コード。PR のコメント数は 2 のままだった）。Issue #112 へのコメント（issuecomment-7943350695）は投稿できていたが、1 行目が「PR に書いた: PR #113 のコメント（投稿に失敗）」という誤った文だった。
+  - 上の項の追記は commit 5a886650 として push 済み（local と remote の head は一致）。head 5a886650 の CI は center・contracts・screens・server の 4 件 success。sam への結論の送信は成功した。この追記の時点で sam の返信は届いていない。
+  - PR #113 へのコメントの再投稿（同じ見出しのコメントが無い事を確かめて 1 回だけ）: 投稿済み（��
+  - Issue #112 のコメント（7943350695）の 1 行目の訂正: 訂正済み
+  - 未確認のまま: JAI に実際に渡った起動値（実 JAI の start に選んだモデルが載った事）と、実 JAI での 1 回の発言。リリース前の実機確認は未完了。
+  - 未実施（変わらず）: 実 JAI での起動・発言、既存 session の切り替えの実機確認、置き直し後の一覧の更新、稼働版の実症状との突き合わせ、.app・更新の tar への検査、隔離 dir の片付け、develop への merge、リリース。
+  - 再開の手順: (1) check_messages で sam の返信を読む (2) PR コメントが未投稿のままなら、同じ見出しのコメントが無い事を確かめて /tmp/bantou-112-pr-comment.md を投稿する（file が消えていれば上の項の内容から作り直す） (3) 実機確認は sam が指定した host・手順に従う。koube の既存の XDG を候補から参照する方式は使わない。ほかの session へは頼まない (4) 隔離 dir（mac200 の /tmp/bantou-112-koube）は sam の指示が在るまで保持 (5) merge・リリースは、0.1.125 の公開の後、最終 SHA の実機検証・独立レビュー・CI が揃い、sam の指示が在った後にだけ行う。
