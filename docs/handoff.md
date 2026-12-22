@@ -680,3 +680,20 @@ Resume notes for the session developing bantou (compact / session switch).
 - 未実施: desktop の画面でのモデル選択の操作、compile した sidecar と公開した app での確かめ（`docs/ops/jai-setup.md` 6.1 節）、実機の旧い設定 file での確かめ、mac200 の E2E、claude・codex の session の起動、基点から在る fail 3 test の原因の調査、#113・#118 の merge と release。
 - 残作業・阻害要因: git の push の認証（https の `claude.cli`）が通らない。bantou-cap の返信は、この追記を書いた時点で未着。
 - 再開の手順: 1) `gh pr view 113`・`gh pr view 118` と `git ls-remote --heads origin develop` で、merge の有無と develop の head を見る。2) 未 merge なら bantou-cap（agent-messenger）の返信を読み、#113 → #118 の順の merge を確かめる。develop が 0fb720ba から進んでいたら、新しい develop の上で統合を作り直して衝突を見る。3) 公開の後は `docs/ops/release.md` 6・7 節と jai-setup.md 6.1 節（`RESULT: OK`）で確かめる。4) push の認証が直ったら、この追記の commit を `fix/jai-project-auth-117` へ通常の push をする。
+
+### 追記 39（2026-12-22 20:25Z 頃）bantou-cap の受領と、server の版上げの要否
+
+対象: PR #113（`fix/jai-model-catalog-112`、head `780decf4`）・PR #118（`fix/jai-project-auth-117`、head `ab558203`）。worktree は `.worktrees/issue-117`。追記 38 の続き（追記 38 の内容は変えていない）。
+
+- 実施内容: bantou-cap の返信を読み、了解を返した。server の版上げの要否を読み取りで調べ、PR #118 へコメントを書き、bantou-cap へ知らせた。code と test は変えていない。
+- 確認できた事実:
+  - bantou-cap は引継ぎを受けた（`[ACCEPTED]`、0.1.127 の見込み、との返信）。先方の依頼は、見直しの結果が返るまで develop へ merge を入れない事と、入れ替えの後の `docs/ops/jai-setup.md` 6.1 節を SDK 0.2.0 と Project の鍵の在る host（こちら）で流す事。
+  - 20:24Z の時点で #113・#118 は OPEN・未 merge・CLEAN、develop は `0fb720ba`、最新の release は v0.1.126。
+  - #118 は `packages/server/server/utils/bantou/agents.ts` を変えている（`fs` に `mode` を足す +2 −2）。#113 は `packages/server` を変えていない。
+  - server の版は develop `0fb720ba`・統合 `1c12ff91` とも `0.15.0`。npm にも `0.15.0` が出ている。`npm view bantou@0.15.1 version` は版を返さなかった。#118 の branch が `0.14.0` なのは分岐点 `6c8e8f12` が `0.14.0` のためで、#118 は `package.json` を変えていない。
+  - `docs/ops/release.md` 103 行の決まりでは、`packages/server/` を変えた時は develop で版を上げておく。#113・#118 のどちらも上げていないので、release の前に版上げの commit が要る。
+- 未確認: `createBuiltinRegistry`（`plugins/builtin.ts`）が jai plugin を含むか、server の `.output` に #118 の agent-bridge の変更が入るか。版を上げない時の `release.sh` の動き。統合の上での server の test と `check:no-jai-sdk`。追記 38 の未実施の項目もそのまま。
+- 外部への操作: PR #118 へコメント 1 件、agent-messenger で bantou-cap へ 2 件（了解、版上げの要否）。merge・版上げの commit・release はしていない。
+- 変更 file: `docs/handoff.md`（この追記）。
+- 残作業・阻害要因: bantou-cap の見直しの結果と、版上げの commit を誰が入れるかの返信が未着。git の push の認証（https の `claude.cli`）は止まったままで、追記 38・39 の commit は手元の `fix/jai-project-auth-117` にだけ在る。
+- 再開の手順: 1) agent-messenger の `check_messages` で bantou-cap の返信を読む。2) `gh pr view 113`・`gh pr view 118`・`git ls-remote --heads origin develop`・`gh release list` で merge と公開の有無を見る。3) 版上げをこちらで行う事になったら、develop の最新から branch を切り `packages/server/package.json` を `0.15.1` にして PR を作る（push の認証が要る）。4) 公開と入れ替えの後、この host で jai-setup.md 6.1 節を流し `RESULT: OK` を見て、結果を PR #118 へ書く。
