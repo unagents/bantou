@@ -425,6 +425,37 @@ describe("jai plugin", () => {
     assert.equal(r.available, true, "addon は host.env の置き場で見つかる");
     assert.equal(r.available && r.catalog?.models[0].id, "m", "一覧も同じ置き場から出る");
     const other = await inst.probe({ platform: process.platform, env: { JAI_PROJECT_API_KEY: "k", JAI_SDK_HOME: "/none" } });
-    assert.equal(other.available, false, "別の置き場を指した host.env では、addon も一覧も出ない");
+    assert.equal(other.available, false, "別の置き場を指した host.env では addon が見つからず、利用不可（前の probe の成功を使い回さない）");
+  });
+  test("probe: 有効な置き場が 2 つ在る時、addon も一覧も host.env の置き場から出る（plugin を作った時の env の置き場は読まない）", async () => {
+    const V = JAI_SDK_PINNED_VERSION;
+    const place = (root: string, id: string): [string, string][] => [
+      [`${root}/${V}/${JAI_SDK_STAMP}`, "a".repeat(64)], [`${root}/${V}/package.json`, JSON.stringify({ version: V })],
+      [`${root}/${V}/dist/index.js`, ""], [`${root}/${V}/native/${jaiAddonName()}`, ""],
+      [`${root}/${V}/models.json`, JSON.stringify({ schemaVersion: 1, recommendedModelId: id, models: [{ id, label: id, value: id }] })],
+    ];
+    // 置き場 /a（一覧の model は "a"）と /b（"b"）はどちらも有効。plugin を作った時の env は /a、probe の host.env は /b を指す
+    const m = new Map<string, string>([...place("/a", "a"), ...place("/b", "b")]);
+    const seen: string[] = [];
+    const under = (root: string) => seen.filter((p) => p === root || p.startsWith(root + "/"));
+    const sdk = {
+      env: { JAI_SDK_HOME: "/a" }, execPath: "/x", packageDir: () => null,
+      exists: (p: string) => { seen.push(p); return [...m.keys()].some((k) => k === p || k.startsWith(p + "/")); },
+      readText: (p: string) => { seen.push(p); return m.get(p) ?? null; },
+      listDir: (p: string) => { seen.push(p); return [...new Set([...m.keys()].filter((k) => k.startsWith(p + "/")).map((k) => k.slice(p.length + 1).split("/")[0]))]; },
+    };
+    const plugin = createJaiPlugin({ sdk, launch: { command: "x", args: [], env: {} }, catalog: null });
+    const inst = createRegistry([plugin]).create("jai", { ...testDeps(), fs: { readFile: async () => "", writeFile: async () => undefined, exists: async () => false } });
+    seen.length = 0;
+    const r = await inst.probe({ platform: process.platform, env: { JAI_PROJECT_API_KEY: "k", JAI_SDK_HOME: "/b" } });
+    assert.equal(r.available, true, "addon は host.env の置き場（/b）で見つかる");
+    assert.equal(r.available && r.catalog?.models[0].id, "b", "一覧は host.env の置き場（/b）の物");
+    assert.ok(seen.includes(`/b/${V}/models.json`), "一覧の file は /b から読んだ");
+    assert.deepEqual(under("/a"), [], "plugin を作った時の env の置き場（/a）は、addon の解決でも一覧でも読まない");
+    // host.env が置き場を指さない時は、plugin を作った時の env の置き場（/a）で揃う
+    seen.length = 0;
+    const r2 = await inst.probe({ platform: process.platform, env: { JAI_PROJECT_API_KEY: "k" } });
+    assert.equal(r2.available && r2.catalog?.models[0].id, "a", "host.env に指定が無ければ /a の一覧");
+    assert.deepEqual(under("/b"), [], "この時 /b は読まない");
   });
 });
