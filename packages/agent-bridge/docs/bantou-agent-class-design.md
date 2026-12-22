@@ -2,7 +2,7 @@
 
 設計問答中。詳細の型・未確定項目は今後決定する。
 
-[現行利用箇所の対応表（28分類）](./bantou-agent-current-usage.md)／[境界調査](https://github.com/unagents/bantou/pull/115)
+[現行利用箇所の対応表（28分類）](./bantou-agent-current-usage.md)／[新設計との対応表](./agent-execution-usage-mapping.md)／[境界調査](https://github.com/unagents/bantou/pull/115)
 
 ## 1. LoadAgent
 
@@ -55,7 +55,7 @@ const { query, abort } = createKuroco({
 | `systemInstruction` | システム指示（空文字列でも可）。 |
 | `permissionMode` | 未定。 |
 | `mcp` | 未定。 |
-| `params` | 未定。 |
+| `params` | 用途未確定の仮名。 |
 
 モデルまたはpermissionModeを変更する場合は、既存sessionIdと変更後の設定を指定してインスタンスを生成する。
 
