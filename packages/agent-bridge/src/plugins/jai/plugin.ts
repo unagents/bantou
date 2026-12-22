@@ -73,7 +73,11 @@ export async function jaiProjectKeyState(env: Record<string, string | undefined>
     if (!(await fs.exists(legacy))) return null;
     const v: unknown = JSON.parse(await fs.readFile(legacy));
     const profiles = isRec(v) ? v.profiles : undefined;
-    const jai = isRec(profiles) ? profiles.jai : undefined;
+    if (!isRec(profiles)) return null;
+    // 上流（legacy_profile.rs）は profiles の全部を { env: 文字列, apiKey: 文字列 } として読む（serde。default が無い）。
+    // 別の profile でも形が 1 つ違えば file 全体を読めず、鍵は無い扱いになる。余分な field は上流も通す
+    for (const p of Object.values(profiles)) if (!isRec(p) || typeof p.env !== "string" || typeof p.apiKey !== "string") return null;
+    const jai = profiles.jai;
     if (!isRec(jai) || jai.env !== "production") return null;
     return typeof jai.apiKey === "string" && jai.apiKey.replace(EDGE_WS, "") !== "" ? "legacy_profile" : null;
   } catch { return null; }
