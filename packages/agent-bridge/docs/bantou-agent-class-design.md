@@ -75,7 +75,7 @@ const prompt = [
 ]
 
 for await (const message of query({ prompt })) {
-  // message.kind に応じて処理し、ConversationHubへ接続する
+  // 受信メッセージを処理し、ConversationHubへ接続する
 }
 ```
 
@@ -85,26 +85,7 @@ for await (const message of query({ prompt })) {
 
 #### 受信メッセージ
 
-確定本文のメッセージ、ツール・タスク・質問・状態・使用量等を発生順に受信する。既存のkindとフィールドを引き継ぎ、受信ごとに `message.kind` で処理を分岐する。
-
-| kind | Bantou側の現行処理目的 |
-|---|---|
-| `user_message` | ユーザー発言の記録、ターン開始 |
-| `assistant_block` | 確定した本文・思考の表示、履歴 |
-| `tool_call` | ツール開始の表示、実行状態の追跡 |
-| `tool_result` | ツール呼出IDとの対応、結果表示・状態更新 |
-| `task` | サブエージェント・バックグラウンド作業の進捗 |
-| `ask` | 承認・質問・計画を画面に表示し回答待ちへ |
-| `ask_resolved` | 対応する問いの回答済み・取消の反映 |
-| `status` | セッションの起動・稼働・待機等の状態管理 |
-| `context` | コンテキスト使用量の表示 |
-| `provider_session` | エージェント側セッションIDの保存・引継ぎ |
-| `divider` | 会話の区切り、再起動等の表示 |
-| `turn_end` | 1回の応答の完了／失敗／中断 |
-| `run_end` | 実行の終端と最終結果 |
-| `notice` | 通知・警告・エラーの表示 |
-
-既存型：[runtime/events.ts](https://github.com/unagents/bantou/blob/develop/packages/agent-bridge/src/runtime/events.ts)。
+Claude Agent SDKを基準にした確定メッセージの受信I/F。共通の具体的なメッセージ定義は確定後に記載する。
 
 #### ConversationHub
 
