@@ -239,11 +239,11 @@ interface RunEnd { outcome: "completed" | "failed" | "stopped" | "timed_out"; er
 
 | 操作 | 引数 → 戻り値 | 呼出者 | 責務・根拠 |
 |---|---|---|---|
-| `getRunStatus` | `(runId \| sessionKey) → RunStatus` | Center（表 3 の `status` 18 行。U-25・U-28） | 現在の状態・`continuation`・進捗・使用量の最新を返す（読むだけ） |
+| `getRunStatus` | `({ runId } \| { sessionKey }) → Maybe<RunStatus>` | Center（表 3 の `status` 18 行。U-25・U-28） | 現在の状態・`continuation`・進捗・使用量の最新を返す（読むだけ） |
 | `getToolCall` | `(runId, toolCallId) → ToolCallRecord` | Center（hub の頁の対の引き。C-71、U-09） | 1 つの Tool Call と、その**畳んだ結果（最大 1）**。複数の結果の畳みは向こう側 |
 | `listToolCalls` | `(runId, { parentToolCallId?; after?: eventSeq; limit? }) → ToolCallRecord[]` | Center（頁・畳み。U-10） | 畳んだ一覧。どれを畳んで何を出すかは Bantou が決める |
 | `getRunResult` | `(runId) → RunResult` | Server の Worker（S-07） | `run.ended` の後の最終結果。構造化結果・最終の発言・usage・`continuation` |
-| `readHistory` | `({ continuation, cwd?: string, before?: eventSeq; limit?: number }) → { events: AgentEvent[]; hasOlder: boolean }` | Center（前の会話の取り込み。C-19・C-12、表 2 の 17） | agent 側が持つ記録を、共通の event 列で返す（claude の jsonl・codex の turns の形は向こう側）。`capabilities.history.source = "none"` なら `unsupported`。**Bantou の hub が持つ履歴（C-61）とは別物** |
+| `readHistory` | `({ agentId, continuation, cwd?: string, before?: number /* 返した順の位置 */; limit?: number }) → { events: AgentEvent[]; hasOlder: boolean }` | Center（前の会話の取り込み。C-19・C-12、表 2 の 17） | agent 側が持つ記録を、共通の event 列で返す（claude の jsonl・codex の turns の形は向こう側）。`capabilities.history.source = "none"` なら `unsupported`。**Bantou の hub が持つ履歴（C-61）とは別物** |
 
 ```ts
 interface ToolCallRecord {
@@ -463,6 +463,8 @@ interface RunStatus {
 | Desktop が Center の sidecar を spawn・終了を監視 | agent ではない | U-45・U-49 |
 | `bantou` CLI が Server 自身を子として起動・引継ぎ | agent ではない | S-34 |
 | Web の relay・SSE・Center の MCP tool | agent ではない（Center への呼び出し） | U-37〜U-39・U-47 |
+| Server・Center 間の launch の protocol（`agentSelection`・`workerArgs`・`order:"stop"`・`WorkerCapabilities`） | Bantou 自身の protocol。中の値（`agentSelection` = `agentId` + モデル）は BantouAgent への入力に使うが、protocol 自体は BantouAgent の外 | S-32・S-33、C-48 |
+| plugin の共通の包み・guard・registry・各 plugin の spawn（claude/codex/jai の `run.ts`・`stream-driver`・`app-server-driver`・`sdk-driver`） | Kuroco・plugin の内部。実行基盤の内部設計は対象外 | S-24〜S-31 |
 | `packages/legacy-wrapper-stub` | 届く物 0 件（廃止済み） | `usage-server.md` の「packages/legacy-wrapper-stub」の記載 |
 | `claude remote-control` の URL 待ち（`capabilities.remoteUrl`） | 端末の道の機能。§6 | C-59a・C-30 |
 | 端末の入力・リサイズ（`terminalInput`・`terminalResize`・`terminalOutput`） | 今は案内の 1 行を流すだけ・何もしない。§6 | C-65 |
@@ -550,6 +552,39 @@ type AgentErrorKind =
 4. **名前で分岐しない**: Bantou は `agentId` を見て分岐せず、`capabilities` で分岐する。
 
 ---
+
+### 3.4 順序と保証（利用側が頼ってよい物）
+
+- 1 つの run の event は `seq` の昇順で、欠けも重複も無い。`subscribe(after)` で再開できる。
+- `turn.started` と `turn.ended` は対で出る（`run.ended` の前に開いた turn は閉じる。`interrupted`）。
+- 同じ `toolCallId` の `toolcall.started` は `toolcall.result` より先。`toolcall.result` は最大 1 回。
+- `ask.opened` は同じ `askId` の `ask.closed` で必ず閉じる。`run.ended` の前に、開いた問いは全て `ask.closed(by:"stop")`。
+- `run.ended` は run の最後の event（1 回だけ）。その後 `send`・`answerAsk` は `not_running`。
+- `send` を並べて呼んだ場合、受けた順に処理する（追加送信の順序。C-02）。
+- `stop` は冪等。`ended` の run に呼んでも `RunEnd` を返す。
+
+### 3.5 使い方の例（概念。Bantou 側の呼び出しの流れ）
+
+対話（1 セッション）:
+
+```ts
+// Bantou がセッションの設定から組む。agent 名の分岐は無い
+const run = await agent.startSession({ sessionKey, agentId, cwd, model, permissionMode, instructions, mcpServers, continuation, firstMessage });
+(async () => { for await (const ev of events.subscribe(run.runId)) hub.push(toBantouEvent(ev)); })();
+await agent.send(run.runId, { text, origin: { kind: "user" } });         // 出力のたびに startSession しない
+await agent.answerAsk(run.runId, askId, { kind: "allow" });
+// 設定の変更（モデル等）: Bantou が設定を保存 → 反映が要るなら
+await agent.stop(run.runId, { reason: "restart" });
+await agent.startSession({ ...nextRequestFromCurrentSettings, continuation });  // その時点の設定を渡す
+```
+
+Worker（1 回の依頼）:
+
+```ts
+const h = await agent.runOnce({ ownerKey: jobId, agentId, cwd, model, approval: "deny-all", prompt, outputSchema, timeoutMs });
+for await (const ev of events.subscribe(h.runId)) tracker.touch();     // 進捗の印
+const result = await agent.getRunResult(h.runId);                       // structured・text・continuation
+```
 
 ## 4 現行利用箇所と新 I/F の対応表
 
