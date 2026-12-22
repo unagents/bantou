@@ -2,7 +2,7 @@
 
 I/F とクラス設計の二重管理をやめるため、このファイルは正本ではない。
 
-- 設計の正本：[bantou-agent-class-design.md](./bantou-agent-class-design.md)（LoadAgent / BantouAgent の2章。未承認）
+- 設計の正本：[bantou-agent-class-design.md](./bantou-agent-class-design.md)（LoadAgent / Kurocoによるエージェント実行の2章。設計問答中）
 - 現行利用箇所の対応表：[bantou-agent-current-usage.md](./bantou-agent-current-usage.md)（切り出し・再検証済み）
 - [旧文書全文（変更前の固定コミット）](https://github.com/unagents/bantou/blob/38f979e3b94b1a80855cde7e2687eab0a2c5ec9d/packages/agent-bridge/docs/bantou-agent-interface.md)
 
