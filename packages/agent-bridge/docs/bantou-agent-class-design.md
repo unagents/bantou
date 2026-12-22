@@ -153,7 +153,7 @@ declare function createBantouAgent(options: BantouAgentOptions): BantouAgent;
 | 11 | 承認・質問・計画 | Bantou／実行部 | `AskBroker` と、生成前に渡す `ToolApproval`。出た事は `events` |
 | 12 | 許可の mode の変更 | 実行 | `setPermissionMode` |
 | 13 | モデルの変更 | 実行 | `setModel`。未対応の時の起こし直しは Bantou |
-| 14 | 停止・起こし直し・眠り・リセッション | 実行／Bantou | `close` と新しい生成。判断と区切りは Bantou |
+| 14 | 停止・起こし直し・眠り・リセッション | 実行／Bantou | `close`・生成の `signal` と新しい生成。判断と区切りは Bantou |
 | 15 | 予期しない終了からの復帰 | 実行部 | 実行部が起こし直す。`events` の `divider`（`restart`）で受ける |
 | 16 | 使用量 | 実行 | `events` の `context`。JAI の実測は既存の `providerOptions` の `onUsage` のまま |
 | 17 | 追加指示・MCP | 実行 | 生成の `request.instructions`・`mcpServers` |
