@@ -21,6 +21,7 @@
 //   usage    assistant のあと result(success)。usage と context_window を載せる。
 //            実装は contextTokens = input_tokens + cache_creation_input_tokens + cache_read_input_tokens
 //            （111+4+3=118）、contextWindow = context_window（200000）に写す。
+//   __newsession__ session_id を sess-2 に替えて init を出し直し、result(success)。以後の行は sess-2。
 //   __argv__ 受けた argv（process.argv.slice(2)）を assistant の文にする。
 //   その他   echo:<text> して result(success)。
 //
@@ -39,7 +40,7 @@ if (resume === "missing") {
   process.stderr.write("No conversation found with session ID: missing\n");
   process.exit(1);
 }
-const sid = resume ?? flag("--session-id") ?? "sess-new";
+let sid = resume ?? flag("--session-id") ?? "sess-new";
 const statePath = process.env.BANTOU_FAKE_STATE;
 const controls = [];
 const persist = () => {
@@ -187,6 +188,14 @@ rl.on("line", (line) => {
       usage: { input_tokens: 111, output_tokens: 22, cache_read_input_tokens: 3, cache_creation_input_tokens: 4 },
       context_window: 200000,
     });
+    return;
+  }
+  if (t === "__newsession__") {
+    // /clear 相当: 以後の行を新しい session_id で出す
+    sid = "sess-2";
+    out({ type: "system", subtype: "init", session_id: sid, model: "fake", permissionMode: "default" });
+    asst("switched");
+    success("switched");
     return;
   }
   if (t === "__argv__") {

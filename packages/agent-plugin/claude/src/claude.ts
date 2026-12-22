@@ -57,7 +57,7 @@ function usageFromResultLine(line: string): Usage | null {
 function unsupportedReason(options: Options): string | null {
   if (typeof options.systemPrompt === "string") return "systemPrompt の文字列による全置換には対応していない";
   if (options.outputFormat !== undefined) return "outputFormat には対応していない";
-  if (options.sandbox !== undefined && typeof options.sandbox !== "boolean") return "sandbox のオブジェクトには対応していない";
+  if (options.sandbox !== undefined && options.sandbox !== false) return "sandbox には対応していない（対話 mode の CLI へ渡す経路が無い）";
   return null;
 }
 
@@ -128,15 +128,26 @@ export const model = defineModel((options) => {
       const bin = await findClaude(envIn);
       if (!bin) throw new Error("claude の実行 file が見つからない");
 
+      // 形の検査は一時 dir を作る前に済ませる（失敗しても dir が残らない）
+      const mcp = options.mcpServers ? toMcp(options.mcpServers) : undefined;
+      // 対話 mode の実行部は permissionPolicy から mode だけを読む（interactive.ts:300）。tool の許可・禁止は CLI の引数で渡す
+      const toolArgs = [
+        ...(options.allowedTools?.length ? ["--allowedTools", ...options.allowedTools] : []),
+        ...(options.disallowedTools?.length ? ["--disallowedTools", ...options.disallowedTools] : []),
+      ];
+
       const tmp = await mkdtemp(join(tmpdir(), "bantou-claude-"));
       const imagePaths: string[] = [];
       let claudePath = bin;
-      if (options.sessionId && !options.resume) {
+      if (options.sessionId && !options.resume) try {
         claudePath = join(tmp, "claude-session");
         // 中継は /bin/sh にする（options.env の PATH に node が在るとは限らない。exec なので signal と終了 code はそのまま伝わる）。
         const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
         await writeFile(claudePath, `#!/bin/sh\nexec ${q(bin)} --session-id ${q(options.sessionId)} "$@"\n`);
         await chmod(claudePath, 0o755);
+      } catch (e) {
+        await rm(tmp, { recursive: true, force: true }).catch(() => undefined);
+        throw e;
       }
 
       let sessionId = "";
@@ -186,16 +197,18 @@ export const model = defineModel((options) => {
 
       const onEvent = (ev: RuntimeEvent) => enqueue(async () => {
         if (ev.kind === "provider_session") {
-          if (!sessionId && ev.id) {
+          // id が替わった時（/clear・起こし直し）は、以後の message を新しい id で出す
+          if (ev.id && ev.id !== sessionId) {
+            const first = !sessionId;
             sessionId = ev.id;
             writer = context.messages(sessionId);
-            if (preset) {
+            if (first && preset) {
               await writer.notice({
                 level: "warn", code: "system_prompt_preset", text:
                   `systemPrompt.preset (${preset.preset}) は CLI に渡さない。append だけを --append-system-prompt にする`,
               });
             }
-            if (!options.canUseTool) {
+            if (first && !options.canUseTool) {
               await writer.notice({
                 level: "warn", code: "can_use_tool_missing", text: "canUseTool が無いので tool の使用は拒否する",
               });
@@ -286,6 +299,13 @@ export const model = defineModel((options) => {
           return { decision: "answer", answers: out };
         }
         const perms = result.updatedPermissions;
+        // 実行部は remember の時に CLI の suggestions をそのまま返す（interactive.ts:267-268）。違う中身は渡せないので明示する
+        if (Array.isArray(perms) && perms.length > 0 && JSON.stringify(perms) !== JSON.stringify(suggestions ?? [])) {
+          void write("notice", {
+            level: "warn", code: "updated_permissions_replaced", text:
+              "updatedPermissions は CLI が示した suggestions と同じ中身だけを渡せる。suggestions が在ればそれを適用し、無ければ何も適用しない",
+          }).catch(() => undefined);
+        }
         return {
           decision: "allow",
           ...(result.updatedInput ? { updatedInput: result.updatedInput } : {}),
@@ -308,7 +328,7 @@ export const model = defineModel((options) => {
         ...(options.resume ? { resumeRef: options.resume } : {}),
         ...(options.sessionId ? { newSessionId: options.sessionId } : {}),
         ...(preset?.append ? { instructions: preset.append } : {}),
-        ...(options.mcpServers ? { mcpServers: toMcp(options.mcpServers) } : {}),
+        ...(mcp ? { mcpServers: mcp } : {}),
         input: { text: "" },
       };
 
@@ -323,6 +343,7 @@ export const model = defineModel((options) => {
         credentials: { resolve: async () => null },
         approval,
         claudePath,
+        ...(toolArgs.length ? { prefixArgs: toolArgs } : {}),
         maxImageBytes: MAX_IMAGE_BYTES,
         driverFactory: (o) => startClaudeStream({
           ...o,

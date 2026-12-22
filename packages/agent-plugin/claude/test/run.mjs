@@ -450,6 +450,98 @@ await test("j usage", async (ctx) => {
   assertValid(plainPull.messages);
 });
 
+function errorText(err) {
+  const parts = [];
+  let cur = err;
+  for (let i = 0; i < 5 && cur; i += 1) {
+    parts.push(String(cur.message ?? cur));
+    cur = cur.cause;
+  }
+  return parts.join(" | ");
+}
+
+await test("k allowedTools and disallowedTools reach the CLI", async (ctx) => {
+  const injected = injectClaude();
+  const { iter } = openQuery(ctx, {
+    env: injected.env,
+    cwd: injected.root,
+    allowedTools: ["Read", "Bash(ls:*)"],
+    disallowedTools: ["WebFetch"],
+  }, "__argv__");
+  const pulled = await pullUntil(iter, (m) => m.kind === "result");
+  assert.equal(resultsOf(pulled.messages).at(-1).type, "success");
+  const argv = (await readState(injected.statePath)).argv;
+  const a = argv.indexOf("--allowedTools");
+  assert.ok(a >= 0, JSON.stringify(argv));
+  assert.deepEqual(argv.slice(a + 1, a + 3), ["Read", "Bash(ls:*)"]);
+  const d = argv.indexOf("--disallowedTools");
+  assert.ok(d >= 0, JSON.stringify(argv));
+  assert.deepEqual(argv.slice(d + 1, d + 2), ["WebFetch"]);
+  assert.ok(argv.includes("--input-format"), JSON.stringify(argv));
+});
+
+await test("l sandbox is rejected, not ignored", async (ctx) => {
+  const injected = injectClaude();
+  let caught;
+  try {
+    const { iter } = openQuery(ctx, { env: injected.env, cwd: injected.root, sandbox: true }, "x");
+    await iter.next();
+  } catch (err) {
+    caught = err;
+  }
+  assert.ok(caught, "sandbox:true was accepted");
+  assert.ok(errorText(caught).includes("sandbox"), errorText(caught));
+  assert.equal(existsSync(injected.statePath), false, "CLI was started");
+});
+
+await test("m session id switch", async (ctx) => {
+  const injected = injectClaude();
+  const stream = promptStream();
+  const { iter } = openQuery(ctx, { env: injected.env, cwd: injected.root }, stream);
+  stream.push({ text: "hi" });
+  const first = await pullUntil(iter, (m) => m.kind === "result");
+  assert.ok(first.messages.every((m) => JSON.stringify(m).includes("sess-new")), JSON.stringify(first.messages));
+  stream.push({ text: "__newsession__" });
+  const sw = await pullUntil(iter, (m) => m.kind === "result");
+  assert.equal(resultsOf(sw.messages).at(-1).type, "success");
+  stream.push({ text: "after" });
+  const next = await pullUntil(iter, (m) => m.kind === "result");
+  assert.equal(resultsOf(next.messages).at(-1).type, "success");
+  assert.ok(next.messages.length > 0);
+  for (const m of next.messages) {
+    const raw = JSON.stringify(m);
+    assert.ok(raw.includes("sess-2"), raw);
+    assert.equal(raw.includes("sess-new"), false, raw);
+  }
+  assertValid(first.messages.concat(sw.messages, next.messages));
+  stream.close();
+});
+
+await test("n updatedPermissions that differ from suggestions are announced", async (ctx) => {
+  const injected = injectClaude();
+  const { iter } = openQuery(ctx, {
+    env: injected.env,
+    cwd: injected.root,
+    canUseTool(_tool, _input, info) {
+      return { behavior: "allow", updatedPermissions: [{ type: "addRules", behavior: "allow", destination: "session" }] };
+    },
+  }, "ask");
+  const differ = await pullUntil(iter, (m) => m.kind === "result");
+  assert.ok(differ.messages.some((m) => m.kind === "notice" && m.code === "updated_permissions_replaced"), JSON.stringify(differ.messages));
+  await closeIter(iter);
+
+  const same = openQuery(ctx, {
+    env: injected.env,
+    cwd: injected.root,
+    canUseTool(_tool, _input, info) {
+      return { behavior: "allow", updatedPermissions: info.suggestions };
+    },
+  }, "ask");
+  const samePull = await pullUntil(same.iter, (m) => m.kind === "result");
+  assert.equal(samePull.messages.some((m) => m.kind === "notice" && m.code === "updated_permissions_replaced"), false, JSON.stringify(samePull.messages));
+  assert.ok(textOf(samePull.messages).includes("updatedPermissions:yes"));
+});
+
 console.log(passed + " passed, " + failed + " failed");
 cleanup();
 if (failed > 0) process.exit(1);
