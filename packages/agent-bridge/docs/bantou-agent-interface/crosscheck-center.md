@@ -51,7 +51,7 @@
 | C-22 | `agents/registry.ts:126,131,162`（`probeAgents`）、`:69`・`:79` | 違 | A.5（`registry.ts:73`）、6章 #1 | `AgentAvailability.capabilities` の中身が違う。実物は 12 項目（上の「実物で確かめた事」）で、正の文書は別の 9 項目。`tempChat`・`messenger`・`backgroundCount`・`instructions`・`outputStyle`・`launchContext`・`remoteUrl` の対応が文書に無い。呼出元 `sessions.ts:2052,2236,3452` も載っていない | `availability`。足りない能力の受け口は無し（返す物の 1） |
 | C-30 | `remote-control.ts:433,766`、`agents/types.ts:LaunchPlan` | 誤 | A.3 行1（`launch` が必ず断る）・行2（`:766` `buildLaunch`） | 「端末の道で agent を起動する」は実物と違う（`remote-control.ts:603-613` が起動を断る）。`:766` の `buildLaunch` は会話の起動の args 組みとして使われ、A.3 行2・A.2 行2 に載る | 受け口無し（端末の起動は無い）。`buildLaunch` は `start` の中 |
 | C-31 | `agents/types.ts:sendText`、`claude|codex adapter`、`codex/notice.ts` | 誤 | A.3 冒頭（基点で端末の道は起こさない） | `sendText` の呼び出しは `agents/` の外に無い | 届かない。会話の送信は `send` |
-| C-32 | `agents/types.ts:AgentSignals`、`codex/signals.ts`、`codex/osc.ts`、`claude/hook-events.ts`、`hook-routing.ts:10`、`status-line.ts:57` | 誤 | A.3 冒頭、A.9（`hook-events.ts`） | `createSignals` の呼び出しは `agents/` の外に無い。`hook-routing.ts`・`status-line.ts` が会話の道でも生きているかは未確認（CD-23 参照） | 届かない（signals・osc）。hook・statusLine は未確認 |
+| C-32 | `agents/types.ts:AgentSignals`、`codex/signals.ts`、`codex/osc.ts`、`claude/hook-events.ts`、`hook-routing.ts:10`、`status-line.ts:57` | 誤 | A.3 冒頭、A.9（`hook-events.ts`） | `createSignals` の呼び出しは `agents/` の外に無い。`conversation/hook-routing.ts:13`（`if (o.conversation) return;`）で、会話の session の hook の event は捨てる。`status-line.ts` は `cli.ts:37`・`http.ts:38` で今も受け、`daemon.ts:231-233` のコメントでは claude の使用量の元の 1 つ（実際の流れは未確認） | 届かない（signals・osc・hook）。statusLine は `usage`（CD-23） |
 | C-33 | `remote-control.ts:682-690,1020`、`stop.ts:5`、`wrapper.ts:30` | 載 | A.3 行3（`:685`・`:1020`・`:130-139`） | — | `close`（`closeGraceMs`）。A.3 が「基点で到達しない」と書く |
 | C-34 | `remote-control.ts:938`、`codex/notice.ts`、`codex/queue.ts:43`、`daemon.ts:468,486` | 載 | A.3（`:938`・`:959`、`daemon.ts:486`、`notice.ts:67`、`queue.ts:26`） | `daemon.ts:480-488`: 会話の session は `convNotice.enqueue`（発言として渡す）、そうでない時だけ端末の `enqueueNotice` | `send`。`messenger: "stand-in"` の能力の受け口は無し（C-59b） |
 | C-35 | `claude/reap.ts:1-52`、`types.ts:reapOrphans`、`remote-control.ts:435` | 載 | A.3（`:435`、`reap.ts:50`、`adapter.ts:108`） | — | `terminate(runToken)` |
@@ -125,7 +125,7 @@
 | CD-20 | `normalize.ts`・`codex-normalize.ts` | 載 | A.9（同名 2 file） | — | `events` |
 | CD-21 | `claude/launch.ts:48,140,168,187,208` | 載 | A.9（`claude/launch.ts`）、A.3 行2 | 出力スタイル・hook・許可の規則を 1 つの `--settings` に入れる中身は文書に書かれていない（CD-23・CD-24 参照） | `start` の中 |
 | CD-22 | `claude/mcp.ts:30,55` | 無 | 載っていない（C-45 と同じ） | C-45 | `mcpServers`。許可の規則は受け口無し |
-| CD-23 | `claude/settings.ts:9,19,30`、`hook-config.ts` | 無 | A.9（`hook-config.ts`・`hook-events.ts`）は載る。`settings.ts` は無い | `launch.ts:96-99` が会話の起動の `--settings` に statusLine・hook の command を入れる。Center の URL を agent に渡す逆向きの道で、`agentOptions`（利用者の値だけ）には入らない。使っているかは `hook-routing.ts` の中身を未確認 | 受け口無し（返す物の 5）。使っていなければ棚卸しの誤り |
+| CD-23 | `claude/settings.ts:9,19,30`、`hook-config.ts` | 無 | A.9（`hook-config.ts`・`hook-events.ts`）は載る。`settings.ts` は無い | `launch.ts:96-99` が会話の起動の `--settings` に statusLine・hook の command を入れる。Center の URL を agent に渡す逆向きの道で、`agentOptions`（利用者の値だけ）には入らない。hook は会話の session では `hook-routing.ts:13` で捨てるので届かない（hook の部分は棚卸しの誤り）。statusLine は使量の元として今も受ける（`http.ts:38`） | statusLine の受け口は無し（返す物の 5）。hook は届かない |
 | CD-24 | `claude/output-style.ts:12,22,36` | 無 | 載っていない（A.3 `:441` の `setOutputStyle` は「次の `start` の引数で渡す」） | `launch.ts:78` が project の `.claude/output-styles/bantou.md` を書いて `--settings` に名前を入れる。`AgentStartRequest`（4.2）に出力スタイルの欄が無く、file を書く副作用の持ち主も未定 | 受け口無し（返す物の 5） |
 | CD-25 | `claude/login.ts:57,7,36` | 載 | A.3 行（`agents/claude/login.ts`） | — | `BantouAgentAuth` |
 | CD-26 | `claude/named.ts:15,22,27,32` | 載 | A.5（`named-agents.ts:338`） | `named.ts` 自体は載っていない（目的は同じ） | `availability` |
@@ -151,13 +151,13 @@
 2. **MCP の許可の規則（受け口無し）**: `launch.ts:102` は bantou の MCP の許可 `mcp__<server>__*` を作って `--settings` に入れる。`McpServer`・`permission.allowedTools`（4.2）には、この規則を誰が作るかが無い（C-45・CD-22）。
 3. **codex の履歴（違）**: 正の `history`（4.1）は run の外で読む操作。実物の codex は再開の `start` の最中の `thread/resume` の答えから取る（`codex/conversation.ts:40-47`）。claude は Center が jsonl を読み、JAI は自分で持つ。3 つを 1 つの `history` で受けるには、codex の読み方の定義が要る（C-12・C-19・CD-35）。
 4. **`workerArgs`（受け口が曖昧）**: cap が launch に載せる CLI の引数の生の文字列で、`worker.ts:243` が `claude.extraArgs` に付ける。`agentOptions`（#27）は「利用者の設定の値」で、2章は CLI の引数を I/F に出さないとする。付録A・6章のどちらにも `server-link.ts:94`・`daemon.ts:583` が無い（C-48）。
-5. **Center が agent に渡す自前の設定（受け口無し）**: `--settings` の statusLine・hook の command（Center の URL）、出力スタイルの file 書き込み（`.claude/output-styles/bantou.md`）。`agentOptions` は利用者の設定だけなので入らない。hook・statusLine が会話の道で今も使われているかは未確認（C-32・CD-23・CD-24）。
+5. **Center が agent に渡す自前の設定（受け口無し）**: `--settings` の statusLine・hook の command（Center の URL）、出力スタイルの file 書き込み（`.claude/output-styles/bantou.md`）。`agentOptions` は利用者の設定だけなので入らない。statusLine は使用量の元として今も受けている（`http.ts:38`、`daemon.ts:231-233`）。hook の event は会話の session では捨てられる（`hook-routing.ts:13`）ので、hook の command は受け口が要らない（C-32・CD-23・CD-24）。
 6. **C-08 の棚卸し側の記述が正と逆（違）**: 棚卸しは「変更の口は作らない」と書くが、正の文書は `setModel`・`setPermissionMode` を持つ。棚卸しを直す側の問題。
 7. **載っていない行（目的は受けられる）**: `sessions.ts:716,732`（工場の選択）、`:1076-1100`（`agent-assigned` の会話 id を待つ）、`:1871`（`setAgent`）、`claude|codex|jai/conversation.ts`・`claude/mcp.ts`・`codex/mcp.ts`・`jai/launch.ts`・`conversation/types.ts`・`claude|codex/path.ts`・`jai/sdk-driver.ts`（A.9 に載っていない 8 file。`agent-bridge` を import する）。`sessions.ts` の名前の分岐（C-58）は 8章 の 1 の対象（`conversation/`・`graphql/`・`temp/`・`worker.ts`）に `sessions.ts` が入っておらず、残る。
 8. **棚卸しの誤り（届かない）**: 端末の道の C-30〜C-32・C-36・CD-01・CD-02・CD-04・CD-07・CD-08・CD-32・CD-33（呼び出しが無い）、C-59a、記録・hub・通知の C-54〜C-56・C-59f・C-60・C-61・C-64〜C-66・C-70〜C-75・CD-12・CD-13・CD-17・CD-19・CD-36〜CD-38。正の文書は付録A.3 冒頭で端末の道を「基点で到達しない」と書き、7章で hub を Bantou とするので、正の文書は変えなくてよい。
 
 ## 未調査
 
-- hook・statusLine の会話の道での利用（`hook-routing.ts`・`status-line.ts`）、`claudeSessionId`（C-63）、`buildProjectLaunch`（CD-03）。
+- statusLine から `usage` の event までの実際の流れ（`daemon.ts:231` 前後）、`claudeSessionId`（C-63。`temp/temp-registry.ts:32` の型にある名前までは確認）、`buildProjectLaunch`（CD-03。呼び出しは `agents/` の外に無い事は確認したが、行の判定は載に置いたまま）。
 - 行ごとの test の列（棚卸しの test の題と正の文書の「既存テスト」の突き合わせ）は照らしていない。
 - 他の package（Server・agent-bridge）の行。
