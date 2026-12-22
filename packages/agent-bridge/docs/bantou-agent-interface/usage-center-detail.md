@@ -4,6 +4,7 @@
 - 前の成果物: `origin/docs/103-inv-center` の `usage-center.md`（表 1 = C-01〜C-49）。この file はその続きで、C-xx の行は書き直さない。
 - 調べた範囲: `packages/center/src` の `agents/{claude,codex,jai}/adapter.ts`、`agents/codex/{notice,osc,signals,queue}.ts`、`agent-auth`・`agent-home-switch`・`agent-model-input`・`agents-migrate`・`agent-catalogs`・`catalog-sync*`・`plugin-catalog-*`・`agent-delete-handover`（先頭・型・`migrateRow` と `HandoverDeps`）、`conversation/normalize.ts`・`codex-normalize.ts`・`conversation-compat.ts`。test は `packages/center/test/` の題と、一部の本文。
 - 調べ方: 各 file の先頭の説明文と export、`spawn|execFile|agent-bridge|isClaudeKind|=== "claude"` の grep、adapter と notice の本文の通読。test は `test(`/`it(` の題を読み、実装と突き合わせた（本文まで読んだ物は少ない。「確かめる事」は題に基づく）。
+- 103-INV-C5（2 回目）: 表 A に CD-21〜CD-41 を足した。本文を通読した file は「未調査」に書いた。test は claude の `sendText`・`canResume`・`resumeFailed`・`wrapperStopHow` の有無を `test/` 全体の本文検索で確定し（直接の test 無し）、`named-agents*`・`session-model-*`・`notice-*`・`conversation-hooks-b16`・`agent-delete-handover*` の題を表 B に書いた。
 - 重要な発見: `codex/rollout.ts`・`rollout-file.ts`・`resume.ts`・`path.ts`、`jai/normalizer.ts`・`sdk*.ts`、`conversation/normalize.ts`・`codex-normalize.ts` は **1〜3 行の再 export で、実体は agent-bridge**（`@agent-hand/bantou-agent-bridge/plugins/...`）にある。
 
 ## 表 A: 詳細の利用箇所（CD-xx）
@@ -77,7 +78,7 @@
 | C-45 | `mcp-assign.test.ts`、`mcp-connections.test.ts`、`settings-mcp-servers.test.ts`、`coordinator.test.ts` | 統括の MCP の項目を設定に書いた session だけに出る。`--mcp-config` に http の項目としてそのまま載り、Authorization は env の参照で実値は子の env にだけ入り、許可は `mcp__<名>__*`。独自の書き方（`transport: builtin`・`auth.env`）は断る。鍵 file の接続も載り値は引数・CLI・状態 file に出ない。設定の更新を受ける tool は起動元の判定を通る。coordinator: session_brief の 1 行は件数だけ、1 行 200 文字・40 行・6000 文字の上限 |
 | C-47 | `stand-in*.test.ts`（9 本） | pid の見分け（/proc の起動時刻・macOS の lstart。同じ = 生きている、違う = 使い回しで引き取り登録を外す、見分けられない = 上限まで待ち未読だけ引き取る）。身代わりに落ちた center 自身の転送は 1 回だけ届く。改名（新しい子の登録 → 控えを移す → 前の子の bye）の途中で落ちても未読が 1 回ずつ渡る。A→B→A の改名。`spoolMove` の控えと exit.log の併合。止められたまま殺された子の引き取り |
 | C-48 | `worker-args.test.ts`、`server-link.test.ts` | `splitWorkerArgs`: ASCII 空白で区切る・全角空白・NBSP は残す・引用符で 1 引数・閉じていない引用符と NUL は投げる。`launchWorkerArgsOf`: 分けた配列は protocol の guard を通る、空は載せない。server-link: connect の登録失敗、`connectKeeping` の再接続、`brokerOptions`、launch の本文に schema が在れば入る |
-| CD-17 | `agent-delete-handover*.test.ts`（27 本。`-ops*` の 3 本は題が `test(` 形でない） | 題を読んだ範囲: 種類をまたぐ移り（claude→codex・逆向き。file を跨いで移り、旧い会話は履歴へ、モデルは移し先の既定）、3 つの定義の連鎖、同時の削除、見積りが違えば実行せず新しい見積りを返す、各書き込みの段で落ちても後の保存が旧い行に戻さない（`fault`）、journal の続きで完了、実行中は保留して止まった後の最初の送信で移る、未割当は眠らせ再割当で戻す、旧い会話の id が遅れて届いても再開の項目に書かない、モデルの印（利用者が計画の後に選んだ物は残す）、公開版との往復、乱数の操作列 |
+| CD-17 | `agent-delete-handover*.test.ts`（27 本。`-ops`・`-ops-unassigned`・`-ops-unreadable` の 3 本は 4 行で、題は `test/helpers/handover-ops-table.ts` の `registerOpsTable` に在り未読） | 題を読んだ範囲: 種類をまたぐ移り（claude→codex・逆向き。file を跨いで移り、旧い会話は履歴へ、モデルは移し先の既定）、3 つの定義の連鎖、同時の削除、見積りが違えば実行せず新しい見積りを返す、各書き込みの段で落ちても後の保存が旧い行に戻さない（`fault`）、journal の続きで完了、実行中は保留して止まった後の最初の送信で移る、未割当は眠らせ再割当で戻す、旧い会話の id が遅れて届いても再開の項目に書かない、モデルの印（利用者が計画の後に選んだ物は残す）、公開版との往復、乱数の操作列 |
 
 C-38・C-39・C-46・C-49 は依頼の範囲外（C-46・C-49 は agent ではない）。
 
