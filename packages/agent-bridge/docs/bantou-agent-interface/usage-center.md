@@ -3,13 +3,14 @@
 - 基の SHA: `e4cc39e9d94eccd4af820b9c0164bdc38dfe082f`（develop。branch `docs/103-inv-center`）
 - 調べた範囲: `packages/center/src` 全体。他 package は grep で拾うだけ（下の「他の範囲」）。
 - 調べ方: (1) repo 全体を `child_process|Bun.spawn|spawn(|execFile|execSync|.stdin|.stdout|.pid|.kill(|agent-bridge|SDK` で grep。(2) center の中で、agent の実行に届く入口（spawn・agent-bridge の plugin・`ConversationSupervisor`）から、呼出元へ向けて読んだ。(3) 主要な file（`conversation/agent-conversation.ts`、`conversation/conversation-supervisor.ts`、`agents/types.ts`、`agents/registry.ts`、`graphql/resolvers/conversation.ts`、`agents/*/conversation.ts`、`temp/temp-chats.ts`）は本文を読んだ。それ以外（codex の signals・notice、history-import、login、credential、stand-in 等）は先頭・関数名・該当行だけ読んだ（表の「深さ」列）。
+- 調べ方（103-INV-C2 で足した確かめ）: (4) `sessions.ts`（3,472 行）を `DEFAULT_AGENT|isClaudeKind|agentOf|descriptorOf|agentAvailability|conversationFactoryFor|supervisor\.|conv\.sessions|capabilities\.` で全行 grep し、ヒットした各行の前後を読んで「その分岐が何の為か」を C-50 以降に書いた（件数でなく目的で書いた。実測（行数）: `isClaudeKind` 18 行、`agentOf` 46 行、`supervisor.` 86 行）。(5) GraphQL は `graphql/resolvers/subscription.ts`・`conversation.ts`・`query.ts` と `schema-conversation.ts` を読み、agent の出力・状態・履歴に届く物を C-60 以降に書いた。(6) `stand-in.ts:795-815` を読み、spawn する `cmd` を確かめた。(7)「1 call に複数 result」は `agent-conversation.ts`・`conversation-hub.ts`・`interrupted-turn.ts` を読んで確かめた（表 2 の 5）。(8) C-01〜C-22 の test 列は、各 test file の `test(`/`it(` の題名を読んで書き直した（実行はしていない。題名で足りない物は「file 名のみ対応」と書いた）。
 - 注: 行番号は基の SHA の物。「エージェント固有の依存」の列は、利用側の共通 I/F に出してはいけない物（#103 作業 5）の候補。
 
 ## 全体像（Center が agent に届く 2 つの道）
 
 1. **会話の道**（`ConversationSupervisor`）。Center は agent-bridge の `AgentHandle`（`send` / `interrupt` / `setModel` / `setPermissionMode` / `close` / `events`）だけを見て動く。ここが BantouAgent に最も近い（C-01〜C-14）。agent ごとの違いは `conversationFactoryFor(agent)`（`agents/registry.ts:100`）で選ぶ工場に閉じている。ただし工場の中は CLI の引数の拾い直し（`claudeStreamOptsFromArgs`、`codexAppServerFromArgs`、`jaiStartFromArgs`）を含み、完全には閉じていない。
 2. **端末（pty）の道**（`remote-control.ts` + `InteractiveAgentAdapter`）。CLI を pty wrapper 越しに起こし、画面の文字・記録 file・hook から状態を読み、端末へ文を書く。agent 固有の依存が最も多い（C-30〜C-37）。会話の道に置き換わりつつあるが、基の SHA では両方在る。
-3. **補助の spawn**: login、credential の検証、版の確認、codex の queue、孤児の回収（C-40〜C-47）。
+3. **補助の spawn**: login、credential の検証、版の確認、codex の queue、孤児の回収（C-40〜C-45・C-48）。
 
 ## 表 1: 利用箇所
 
@@ -65,10 +66,61 @@
 | C-43 | `agents-migrate.ts`、`agent-catalogs.ts`、`plugin-catalog-*.ts`、`official-plugin-declarations.ts`（`agent-bridge` の import） | daemon の起動・catalog の同期 | agent の plugin の宣言（manifest・catalog）を読む | catalog | 宣言の一覧 | catalog store の更新 | — | 起動・同期 | `catalog-sync*.test` ほか | agent-bridge の manifest | △（中身は未読） |
 | C-44 | `session-model.ts`（import agent-bridge）、`graphql/resolvers/mutation.ts:227`（`sessions.setModel(name, model, {restart, interrupt})`） | 会話の無い（端末の道の）session のモデル変更 | モデルを記録し、必要なら再起動して反映する | name・model・restart・interrupt | session の情報 | 記録の更新、再起動 | — | 利用者の操作 | `conversation-model-restart-e2.test.ts` | モデル名の検証は agent ごと（`agent-model-input.ts`、未読） | △ |
 | C-45 | `agents/claude/mcp.ts:11-62`、`agents/codex/mcp.ts`、`coordinator-mcp.ts`、`mcp-session.ts`、`mcp-json-file.ts` | C-01・C-30 の起動の組み立て | Bantou 自身の MCP（messenger・coordinator・memory）と利用者の MCP を、agent に渡す形にする | `Record<string, McpServerDef>`、session | claude: `--mcp-config` の JSON + `mcp__<server>__*` の許可規則。codex: `-c` の引数 | secret は `${VAR}` に移し env で渡す | — | 起動のたび | `coordinator.test.ts` ほか | **各社の MCP の書式**（claude の JSON・`${VAR}`・許可の名前、codex の `-c`）。`LaunchInput.mcp` は「変換前」の共通形で渡している | ○ |
-| C-46 | `coordinator-mcp.ts:326`（`spawn(cmd,…)`、`startCoordinatorChild`）、`daemon.ts:739` | daemon の起動 | center の coordinator の MCP を子 process として起こす（agent の実行ではなく Bantou 自身の道具） | cmd・env・token | 子 | stderr を log | — | daemon の起動 | `coordinator.test.ts` | なし（**agent ではない**。#103 の範囲外の候補。範囲の判断は cap） | △ |
-| C-47 | `stand-in.ts:807`（`spawn(cmd,…)`）、`:620-650`（stdin の line を読む）、`daemon.ts:447` | Messenger の身代わり（center が起きている間も知らせを受ける。codex の `messenger: "stand-in"`） | agent に代わって Messenger の message を受け、spool する | peerName・brokerUrl・spoolDir | 子 process の登録（pid・procStart） | spool file、child の記録、`ps` で開始時刻を確かめる（`:192`） | 前の子が生きているか見分けられない時は登録を外さない | center の起動中 | `stand-in*.test.ts` | **PID・開始時刻**（agent の process の管理ではなく、身代わり自身の管理。agent の spawn ではない可能性が高い → 未確認） | △ |
 | C-48 | `server-link.ts:94-96`（`workerArgs`・`agentSelection`）、`daemon.ts:583-584`（`launchWorkerArgsOf`）、`worker-args.ts`、`project-settings.ts:74-76` | server からの launch の依頼 | Worker の起動の依頼（launch メッセージ）に、worker の claude へ足す引数と、動かす agent・モデルを載せる | `workerArgs: string[]`、`agentSelection` | launch メッセージ | なし（Center は値を載せるだけ） | — | launch ごと | `remote-agent-link.test.ts`、`remote-agents.test.ts`、`remote-agent-persist.test.ts` | **CLI 固有の引数**（`workerArgs` は worker の claude に足す引数の生の文字列）。`agentSelection` は agent 名 + モデル。実行そのものは Worker（packages/server 等）の範囲 | ○ |
-| C-49 | `service-supervisor.ts:68`（`spawn(command,args,{stdio:"inherit"})`） | `cli.ts` の service 起動 | center 自身の daemon を子として起こして見張る（agent ではない） | command・args | 子の終了 | signal の転送 | — | `bantou-center` の起動 | `service-supervisor.test.ts` | なし（**agent ではない**。範囲外） | △ |
+
+
+### sessions.ts の agent 名・agent 種別による分岐（103-INV-C2。行は基の SHA）
+
+`DEFAULT_AGENT`（`agents/registry.ts`）と `isClaudeKind`/`agentOf`/`agentAvailability(...).capabilities` で分かれる所。「種別」= 名前で分岐（N）／能力値で分岐（C）／記述表を引く（D）。
+
+| ID | file:line | 目的（その分岐は何の為か） | 種別 | 備考 |
+|---|---|---|---|---|
+| C-50 | `sessions.ts:53`（`agentCaps`） | agent 名 → 能力表を引く小関数。以下の C 分岐の入口 | D | `agentOf` は未指定を `DEFAULT_AGENT`（= claude）にする |
+| C-51 | `:564` | 一時チャットは `capabilities.tempChat === false` の agent では断る。文言は「claude の session だけ」 | C | 文言に claude が埋まっている |
+| C-52 | `:676`（`descriptorOf(...).launchTrust`）、`:716`・`:732`（`launchKind`・`conversationFactoryFor(agentOf(rec.agent))`） | 起動前の関門（codex の信頼設定）と、会話の工場の選択（claude/codex/jai） | D | C-10 の入口。agent 名 → 工場の表引き |
+| C-53 | `:1078-1079`（`conversationId !== "agent-assigned"`） | 停止前に会話 id を待つか。codex 等の agent-assigned だけ、記録に id が出るまで（上限 idWaitMs）待つ。claude は caller-assigned なので待たない | C | 端末の道の `noticeProbe`・`enterPendingAt`（Enter 後に turn が始まる印）を使う |
+| C-54 | `:1140`（`agentFileUnreadable && !isClaudeKind`） | `agent-sessions.json` が読めない間、claude 以外の記録を書き換えない（claude は `sessions.json` に別保存） | N | 記録の置き場が claude とそれ以外で分かれている |
+| C-55 | `:1223`（`isClaude`） | 保存時に claude の記録は `sessions.json`、それ以外は `agent-sessions.json` に振り分ける（前の版の center が claude として起こさない為） | N | 同上 |
+| C-56 | `:1271`・`:1276`（`agentIdent`） | 記録の `agentId`（名前つき agent の id）が無ければ、種類名（claude/codex/jai）が id = 表示名になる | N | 名前つき agent と種類の対応 |
+| C-57 | `:1298` | claude 以外で停止中の session は、一覧に `agentAvailability` の理由（使えない理由）を出す | N | |
+| C-58 | `:1320`（`contextUsage` の `freshStart: !isClaudeKind`、`jaiKeyField`）、`:1330`・`:1336` | 一覧の 1 行に agent 名・能力・使用量を載せる。claude 以外は「新しく始めた」扱いで前の使用量を引き継がず、JAI はキー `jai:<model>` を足す | N | C-20 の使用量源の分岐 |
+| C-59 | `:1349`・`:1361`・`:1376`・`:1388`・`:1401`・`:1420`・`:1451`・`:1461` | 一覧・設定表示・起動前の門（`launchRefusal`）・設定項目（`agentAvailability(...).options`・`describeStored`）を、種類名で記述表から引く | D | 項目は agent ごとの記述表（`agentDescriptors`）に在る |
+| C-59a | `:1508`（`capabilities.remoteUrl !== false`） | 起動後に remote の URL を待つか。URL を出さない agent では待たない | C | 端末の道（C-30） |
+| C-59b | `:1808`（`capabilities.messenger === "stand-in"`） | 身代わり（stand-in）が常に登録されている session か。眠る時に孫の登録解除を待つかの判断に使う | C | C-47 は対象外の節 |
+| C-59c | `:1871`・`:1876`・`:1879` | session の agent の種類が変わった時（`setAgent`）に、supervisor の agent・設定を差し替え、使えない種類から使える種類へ変わる時は起こし直しの対象にする | N | |
+| C-59d | `:1896-1901`（`claude || available`）、`:2052`・`:2068-2072`・`:2096`・`:2104` | restore（app 起動）で記録を復元する時、claude は無条件で、claude 以外は `available`（SDK・実行 file が在る）の時だけ起こす。使えない物は保持して一覧に出す | N | `probeAgentsFresh` を先に呼ぶ（C-22） |
+| C-59e | `:2219`・`:2230-2259` | create で agent の種類を確かめる（名前つき agent の kind と指定が食い違えば拒否）。claude 以外は `probeAgentsFresh` を呼び、記録に `agent` を足す（claude は足さない） | N | 既定 agent は記録に書かない |
+| C-59f | `:2450`（`keepSleep`）、`:3198-3199`（`toKind` が claude なら `next.agent` を消す） | 改名・種類の変更で、claude 以外は眠ったまま付け替える（claude は起きて元の会話で起動し直す。0.1.81 の動きを変えない）。claude に戻す時は `agent` 欄を消す | N | |
+| C-59g | `:2716`・`:2736`・`:2830`・`:3101`・`:3119-3121` | `setModel`（`resolveExplicit`・`launchRefusal`）・`setOption`（設定項目の spec）・`setAgent` の可否を agent の記述表・`conversationId` 能力で決める | D・C | C-08 の「Bantou が設定を持ち次の start へ」の実体 |
+| C-59h | `:3440-3446` | 起動（start）前に、claude 以外で使えない物は理由つきで断る（設定の保存・別 agent への切り替えは通す）。`launchRefusal` でモデルの門 | N | `startGuarded`（`:1427`）が supervisor.start の唯一の入口 |
+| C-59i | `:3452` | 使えない記録の起動が来たら `probeAgentsFresh` で確かめ直す | N | C-22 |
+
+supervisor（端末の道）を使う所（`supervisor.start/stop/status/add/remove/list/setAgent/setAgentConfig/setInstructions/setAddDirs/setOutputStyle/effectiveModel/noticeProbe/conversationLaunch/conversationRevoke`）は86 行。agent 名での分岐は無く、`startGuarded`（`:1427-1429`、全ての `start` が通る）・`addOpts`（`:1496`、`supervisor.add` に `agent: agentOf(s.agent)`・`agentConfig` を渡す）・`stopConversation`（`:787-804`）・`conversationSend`（`:3003-3024`）に集まる（C-10・C-09・C-18）。補足として会話の道の登録は `conv.sessions`（`:757`）、`conversationInputLocked`（`:3003`）、restore の `restoreOpts`、`awaitConversationId`（`:1076-1100`）。
+
+### GraphQL（agent の出力・状態・履歴に届く物。103-INV-C2）
+
+| ID | file:line | 目的 | 入力 → 結果 | 失敗の時 | 既存の test | 備考 |
+|---|---|---|---|---|---|---|
+| C-60 | `graphql/resolvers/conversation.ts:216-239`（`Subscription.conversation`） | 画面が会話の出力・状態を逐次受ける（hub の購読）。`after`（seq）と `epoch` から差分を流してから live に移る | `session, after, epoch` → `HubDelivery`（event・resync 等）。一時チャットは購読 0 で parked（10 分で閉じる）、戻れば active | main でない key は `notConversation`。差分を出せなければ最初に resync を 1 つ流し、購読は閉じず続ける | `graphql-conversation*.test.ts`・`conversation-hub.test.ts`（file 名・hub の頁・再接続の題名） | agent 名で分岐しない。C-03 の hub の出力がここから出る |
+| C-61 | `conversation.ts:84-98`（`Query.conversationPage`） | 履歴の頁の取得。`latest`（最新）か `before`（古い側へ）で、limit は既定・上限あり | `session, before?, limit` → `{events, oldestSeq, headSeq, epoch, hasOlder, truncatedBefore, partial}` | 会話でない session は空の頁 | `conversation-hub.test.ts`（latest 40 件・before で重ならず始まりまで・buffer が捨てた境で `truncatedBefore`） | 4-17 の「画面から hub を引く経路」。agent 名で分岐しない（claude の jsonl 取り込みは C-19 で hub に入れてから引く） |
+| C-62 | `conversation.ts:77-83`（`Query.pendingAsks`） | 画面を開いた時、未解決の ask（許可・質問・計画）を取り直す。一時チャットは送信待ちの ask も足す | `session` → `[{askId, data}]` | broker 無しは空配列 | `conversation-ask-broker.test.ts`・`graphql-conversation-c*.test.ts`（file 名のみ対応） | C-06・C-16 と対 |
+| C-63 | `conversation.ts:73-76`（`Query.tempChat`）、`:100-117`（`openTempChat`・`closeTempChat`） | 一時チャットの状態・作成・終了 | key → `{key,state,claudeSessionId}` | | `temp-graphql.test.ts`（file 名のみ対応） | C-14 の入口。`claudeSessionId` という名前が claude 固有 |
+| C-64 | `graphql/resolvers/subscription.ts:130-135`（`sessionsChanged`・`sessionMessage`）、`:152`（`remotesChanged`） | session の一覧・状態・作業状態の変化を画面に流す（`services.events`）。agent の状態は C-04 → `agent-events.ts` → ここ | → `reason`（changed・created・activity・remote 等）つきの通知 | | `graphql-subscription.test.ts`・`graphql-subscription-leak.test.ts`（file 名のみ対応、中身は未読） | agent 名では分岐しない |
+| C-65 | `subscription.ts:136-148`（`terminalOutput`） | 端末の出力の購読。今は **会話の案内の 1 行（`CONVERSATION_VIEW_NOTICE`）を 1 回流し、開いたままにするだけ**（agent の出力は流さない）。`after` つきの再接続には出し直さない | `session, after?` → `{type:"output", id:0, data(base64), status:null}` | | 未読 | 端末の道（C-30〜）の出力の GraphQL 経路は実質無い（互換の為の殻） |
+| C-66 | `subscription.ts:159`（`approvalsChanged`）、`:178-199`（`namedAgentChanged`・`centerStatus`） | 承認（Messenger の承認）の変化、名前つき agent の追加・変更・login の進み、center の状態（`protocolFeatures`）を流す | → 状態の通知 | 同じ中身は流さない | `agent-login.test.ts`ほか（file 名のみ） | agent の認証状態（C-40）に届く。出力・履歴ではない |
+| C-67 | `graphql/resolvers/query.ts`（`agents` 等） | 使える agent の一覧（C-22）と session の一覧を返す | → `AgentAvailability[]`・session の情報 | | `agents-registry-*.test.ts` | 履歴の頁の取得は `query.ts` には無く、`conversation.ts` の C-61 だけ |
+
+### 対象外（agent ではない子 process。#103 の範囲外）
+
+| file:line | 何の spawn か | 理由 |
+|---|---|---|
+| `coordinator-mcp.ts:326`（`startCoordinatorChild`）、`daemon.ts:739` | center の coordinator の MCP を子 process として起こす | Bantou 自身の道具で agent の実行ではない（旧 C-46）|
+| `service-supervisor.ts:68` | `bantou-center` が自分の daemon を子として起こして見張る | agent ではない（旧 C-49）|
+| `stand-in.ts:807`（`spawn(cmd, rest, ...)`） | `cmd` は `opts.command`（test 等の差し替え）が無ければ `selfCommand()` + `standInArgs(peerName, brokerUrl, spoolDir)` = **center 自身の実行 file を身代わりモードで再起動した子**（`:802-805`）。agent の CLI は起こさない | 身代わり自身の管理（pid・開始時刻・orphan の引き取り）。agent の spawn ではない（旧 C-47。確認済み）|
+| `packages/server/server/utils/bantou/name.ts:19` | `ioreg`（機械名の取得） | agent ではない（旧「他の範囲」17）|
+| `packages/server/test/helpers/fake-claude.ts` | test の偽 agent | test 用（旧 18）|
+| `packages/desktop/scripts/build-sidecar.ts:42-92` | build | agent ではない（旧 19）|
+| `packages/web/scripts/pack-check.ts:33-89` | build の確認 | agent ではない（旧 20）|
 
 ## 表 2: #103 作業 4 の項目ごとの Center の利用箇所
 
@@ -80,9 +132,9 @@
 | 2 | 送信 | 使用 | C-02, C-15, C-18, C-31 | |
 | 2b | 追加送信（busy 中の発言） | 使用 | C-02（`queued`）, C-15 | busy でも `deliver` する。`queued: state==="busy" \|\| delivering>0`（`agent-conversation.ts:368`） |
 | 2c | 添付 | 使用 | C-02, C-15 | `resolveAttachments`（`conversation/attachment-input.ts`）。画像は path 渡し |
-| 3 | 逐次出力（partial） | 使用 | C-03 | partial の扱いの詳細（`agent-events.ts` は partial を渡さない、`:33` の注）は未精査 |
+| 3 | 逐次出力（partial） | 使用 | C-03, C-60（購読）, C-61（`partial` を頁に載せる）| partial の扱いの詳細（`agent-events.ts` は partial を渡さない、`:33` の注）は未精査 |
 | 4 | メッセージ確定 | 使用 | C-03, C-20 | hub に入った確定 event が購読者に渡る |
-| 5 | Tool Call と結果・複数結果の参照 | 使用 | C-03（`toolUseId`・`parentToolUseId`・`outcome:"interrupted"`・`task`） | 複数の結果が 1 つの call を指す形（複数結果の参照）は `tool_result.toolUseId` で引く。「1 call に複数結果」が実在するかは未調査 |
+| 5 | Tool Call と結果・複数結果の参照 | 使用 | C-03（`toolUseId`・`parentToolUseId`・`outcome:"interrupted"`・`task`） | **「1 つの tool_call に複数の結果」を Center が作る・扱う箇所は無い**。根拠: (a) `agent-conversation.ts:189-190` は call 開始で `openCalls.set`、**最初の** result で `delete` する（1 call = 最大 1 result の前提）。(b) `interrupted-turn.ts:50-57` は result を `Set` で数え、result の無い call にだけ `interrupted` を 1 つ足す。(c) `agent-conversation.ts:197` の `closeLeftovers` も開いた call にだけ足す。(d) hub の対の引き `conversation-hub.ts:70`・`:78` は `tool:<toolUseId>` を鍵にするので、同じ id の result が 2 つ来ても受けるが、対になるのは call の 1 件で、2 つ目を区別する印は無い。plugin 側（`agent-bridge` の `runtime/events.ts`・各 normalize）が複数 result を出す形かは Center の範囲外（server・agent-bridge の worker が確認）|
 | 6 | 承認 yes/no | 使用 | C-06, C-16 | allow（+ remember・updatedInput）/ deny（+ reason） |
 | 7 | 選択型の質問と回答 | 使用 | C-06, C-16 | kind: question。answers は問い → label の配列 |
 | 7b | 自由記述の質問と回答 | 使用 | C-06, C-16 | decision `answer`。自由記述が「label の配列」で運ばれる細部は未精査 |
@@ -104,8 +156,8 @@
 | 14 | MCP 設定 | 使用 | C-45, C-11, C-12 | 変換前の共通形（`McpServerDef`）を部品が変換する |
 | 15 | 認証参照 | 使用 | C-40, C-41, `agent-auth.ts`、`agents/types.ts:AgentHome` | 認証情報の置き場（home）は Center が決めて渡し、部品は中身を解釈しない。`secretEnv` は argv・log に出さない |
 | 16 | タイムアウト | 使用 | C-01（起動 120 秒・最初の発言 60 秒）、C-09（停止 9+1 秒）、C-22（確かめ）、C-40〜C-42、C-34（知らせの届き） | 上限は Center と plugin の両方が持つ（二重の保険） |
-| 17 | 履歴取得 | 使用 | C-19, C-12 | claude: Center が記録 file を読む。codex: thread/resume の答え。JAI: `history: "self"` |
-| 18 | 能力表（agent ごとの違い） | 使用（追加項目） | C-22（`AgentCapabilities`） | 画面は能力を見て機能を出す。agent 名で分岐しない建前だが、`isClaudeKind`・`DEFAULT_AGENT` が残る（`registry.ts:31-37`。`sessions.ts` にも `isClaudeKind`/`agentOf` の参照が多数 = grep で 23 行、`:2052,2236,3452` など） |
+| 17 | 履歴取得 | 使用 | C-19, C-12, C-61, C-60 | claude: Center が記録 file を読む。codex: thread/resume の答え。JAI: `history: "self"` |
+| 18 | 能力表（agent ごとの違い） | 使用（追加項目） | C-22（`AgentCapabilities`）、C-50〜C-59i | 画面は能力を見て機能を出す。agent 名で分岐しない建前だが、`isClaudeKind`・`DEFAULT_AGENT` が残る（`registry.ts:31-37`）。`sessions.ts` の名前での分岐（N）は C-54〜C-59i に行ごとに書いた（記録の置き場、restore、改名、create、start の門など）|
 | 19 | pid・生死の確認 | 使用（追加項目） | C-21, C-33, C-35 | BantouAgent から pid を隠すなら、二重起動の防止・孤児の回収の代わりが要る |
 | 20 | 知らせの差し込み（会話への enqueue） | 使用（追加項目） | C-34, C-18 | 端末へ書かずに会話へ入れる。会話の道では `send`（C-02）に一本化されている |
 | 21 | 実行 file の存在確認・版 | 使用（追加項目） | C-22, C-42 | |
@@ -129,22 +181,22 @@
 14. `packages/server/server/utils/bantou/running.ts:92`（`ps -p`）
 15. `packages/server/server/utils/bantou/workspace.ts:88`（`execFile`）
 16. `packages/server/server/utils/bantou/update.ts:41`（`execFile`）
-17. `packages/server/server/utils/bantou/name.ts:19`（`ioreg`。agent ではない）
-18. `packages/server/test/helpers/fake-claude.ts`（test の偽 agent）
-19. `packages/desktop/scripts/build-sidecar.ts:42-92`（build。agent ではない）
-20. `packages/web/scripts/pack-check.ts:33-89`（build の確認。agent ではない）
 
-件数: 20 行（番号 1〜20）。うち 17〜20 は agent ではない（参考）。1〜16 は agent の実行・管理に届く、または届く部品の周辺。`packages/desktop/e2e/*`、`packages/server/test/*` は test なので数えない。`packages/ui`・`packages/web`・`packages/desktop` の src は、上の grep（`child_process`・`spawn`・`execFile`）では agent の実行に届く箇所を拾えなかった。GraphQL 経由の呼び出しは Center の C-15〜C-17 が受け口。
+件数: 16 行（番号 1〜16。旧 17〜20 は「対象外」の節へ移した）。1〜16 は agent の実行・管理に届く、または届く部品の周辺。`packages/desktop/e2e/*`、`packages/server/test/*` は test なので数えない。`packages/ui`・`packages/web`・`packages/desktop` の src は、上の grep（`child_process`・`spawn`・`execFile`）では agent の実行に届く箇所を拾えなかった。GraphQL 経由の呼び出しは Center の C-15〜C-17 が受け口。
 
-## 未調査（時間内に追えなかった物）
+## 未調査（残った物）
 
-- `agents/codex/signals.ts`・`merge.ts`・`notice.ts`・`osc.ts`・`rollout.ts` の中身（C-31・C-32・C-34 は先頭・関数名・grep だけ）。
-- `conversation/normalize.ts`・`codex-normalize.ts`・`event-log.ts`・`conversation-hub.ts`・`buffer-budget.ts` の本文。会話の道で agent 固有の「生の出力形式」がどこまで Center に残るか（C-03 の備考）。
-- `agents/claude/adapter.ts`・`agents/codex/adapter.ts` の `sendText`・`canResume`・`resumeFailed` の本文（C-31・C-36）。
-- `agent-auth.ts`・`agent-delete-handover.ts`・`agent-home-switch.ts`・`agent-model-input.ts`・`agents-migrate.ts`・`catalog-sync*.ts`・`plugin-catalog-*.ts` の本文（認証参照の細部、C-43・C-44）。
-- `stand-in.ts:807` の `cmd` が何か（agent の spawn か、身代わり自身か）。`coordinator-mcp.ts:326`・`service-supervisor.ts:68` は agent ではないと判断したが、範囲の最終判断は cap に任せる。
-- `sessions.ts`（3,000 行超）の全体。ここで拾ったのは supervisor を使う箇所（`:570,732,761,797,953,1022,1429,3003`）だけ。agent 名・`isClaudeKind` による分岐の数と場所は網羅していない。
-- `graphql/resolvers/subscription.ts`・`query.ts`（履歴の頁の取得、購読の resync）の本文。履歴取得（4-17）の「画面から hub を引く経路」は未精査。
-- 「複数の tool_result が 1 つの tool_call を指す」形の有無（4-5）。
-- 各行の「既存の test」は file 名からの対応で、test の中身は読んでいない（実際にその挙動を検証しているかは未確認）。
-- GraphQL の schema（`schema-*.ts`）の型の一覧、`packages/center-client`・`center-app` の利用（範囲外 = 他の worker）。
+103-INV-C3 が `usage-center-detail.md` で扱う（この file では触らない）:
+
+- codex の `signals.ts`・`merge.ts`・`notice.ts`・`osc.ts`・`rollout.ts` の中身（C-31・C-32・C-34）。
+- `conversation/normalize.ts`・`codex-normalize.ts` ほか normalize 系（C-03 の備考）。
+- `agents/claude/adapter.ts`・`agents/codex/adapter.ts` の `sendText`・`canResume`・`resumeFailed`（C-31・C-36）。
+- `agent-auth.ts`・`agent-delete-handover.ts`・`agent-home-switch.ts`・`agent-model-input.ts`・`agents-migrate.ts`・`catalog-sync*.ts`・`plugin-catalog-*.ts`（C-43・C-44）。
+- C-30〜C-45・C-48 の「既存の test」列。
+
+この file で残った物:
+
+- C-13・C-14・C-15〜C-18・C-20・C-22 の test 列のうち「file 名のみ対応」と書いた test の中身（`jai-adapter.test.ts`・`temp-daemon.test.ts`・`graphql-conversation-c*.test.ts` など）。test は実行していない（題名を読んだだけ）。
+- `conversation-hub.ts`・`event-log.ts`・`buffer-budget.ts` の本文。agent-bridge 側（`runtime/events.ts`・各 normalize）が複数 result を出すか（表 2 の 5）。
+- `sessions.ts` のうち、agent 名で分岐しない 86 行ほどの `supervisor.*` 呼出は目的を束ねて書いた（個別の行の副作用は未精査）。C-59 の `:1830〜` は設定表示の周辺で、行の細部は未確認。
+- GraphQL の `graphql-subscription*.test.ts`・`terminalOutput`（C-65）の test、schema（`schema-*.ts`）の型の一覧、`packages/center-client`・`center-app` の利用（範囲外 = 他の worker）。
