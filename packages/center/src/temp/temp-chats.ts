@@ -192,6 +192,13 @@ export function createTempChats(d: TempChatsDeps): TempChats {
         o.appendSystemPrompt = noted(o.appendSystemPrompt, `参照フォルダの skill・command・agent（${p.dropped.join(", ")}）は、置き場の応答が遅いので今回は読み込んでいない。`);
       }
     }
+    // 受理の検査: 型付き option を確かめる（argv は読み直さない）。位置は旧実装と同じで、configDir の登録・sandbox の用意より前（断る時に残る物を増やさない）。
+    // この後に変わるのは settings.env の追加と system prompt の注記だけで、検査が見る field は変わらない
+    const bad = checkTempOptions(o);
+    if (bad.length > 0) {
+      d.revoke(key);
+      throw new Error(`一時チャットの起動の引数が安全でない: ${bad.join(", ")}`);
+    }
     const env: NodeJS.ProcessEnv = { ...l.env, ...d.env };
     const configDir = d.claudeConfigDir ?? claudeConfigDirFor(env);
     configDirs.set(key, configDir);
@@ -225,12 +232,6 @@ export function createTempChats(d: TempChatsDeps): TempChats {
     let ended = false;
     let stderrTail = "";
     let spawnedPid: number | undefined;
-    // 受理の検査: 最後の形の型付き option を確かめる（sandbox の注記・env の固定も入った後の物。argv は読み直さない）
-    const bad = checkTempOptions(o);
-    if (bad.length > 0) {
-      d.revoke(key);
-      throw new Error(`一時チャットの起動の引数が安全でない: ${bad.join(", ")}`);
-    }
     const reg = createRegistry([
       claudeInteractivePlugin({
         // 実行 file の存在は見ない（起動の失敗は spawn として返る。今までの一時チャットと同じ）

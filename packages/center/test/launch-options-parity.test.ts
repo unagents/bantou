@@ -185,6 +185,21 @@ test("Claude oracle normalization: empty settings, statusLine and last flag wins
   assert.deepEqual(claudeStreamOptsOf({ kind: "claude", permissionMode: "auto", mcpConfig: null, settings: { statusLine: {} } }), { permissionMode: "auto" });
 });
 
+test("Claude oracle: agent-bridge の golden から移した fromArgs の 5 case（値は旧 golden のまま）", () => {
+  const cases: Record<string, [string[], Record<string, unknown>]> = {
+    none: [[], {}],
+    tui: [
+      ["--remote-control", "x-cap", "--permission-mode", "default", "--model", "opus", "--append-system-prompt", "S", "--plugin-dir", "/a", "--plugin-dir", "/b", "--mcp-config", "{}", "--settings", '{"statusLine":{"type":"command"},"permissions":{"allow":["a"]}}', "--continue", "--", "start now"],
+      { permissionMode: "default", model: "opus", appendSystemPrompt: "S", mcpConfig: "{}", settings: '{"permissions":{"allow":["a"]}}', pluginDirs: ["/a", "/b"] },
+    ],
+    only_status: [["--settings", '{"statusLine":{}}'], {}],
+    dash_first: [["--", "--model", "x"], {}],
+    dangling: [["--model"], {}],
+  };
+  assert.equal(Object.keys(cases).length, 5);
+  for (const [k, [argv, want]] of Object.entries(cases)) assert.deepEqual(legacy.claudeStreamOptsFromArgs(argv), want, k);
+});
+
 test("Codex oracle normalization: malformed config and prompt boundary", () => {
   // Real builder's conf(key, value) always emits key=value; arbitrary -c argv
   // is not an input of that builder. Prompt boundary is also covered above.
