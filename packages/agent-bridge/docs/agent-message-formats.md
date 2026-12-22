@@ -18,6 +18,8 @@ Bantouのmessageフォーマット整理。共通のセッションIDと `result
 
 `sessionId` は全message共通のエージェント側セッションID。
 
+新Kurocoの `result.type` は `success | error | aborted`。`abort()` によって停止したターンは `aborted` とし、継続入力ストリームは終了しない。旧Bantouの `interrupted` は接合境界でのみ相互変換し、Kurocoの公開resultでは受け付けない。`tool_result.outcome` は既存参照定義であり今回の変更対象外。
+
 ```ts
 export type UserMessageBody = {
   kind: "user_message";
@@ -93,7 +95,7 @@ export type ContextBody = {
 export type ResultBody = {
   kind: "result";
   sessionId: string;
-  type: "success" | "error" | "interrupted";
+  type: "success" | "error" | "aborted";
   finalText?: string;
   structuredOutput?: unknown;
   usage?: RunUsage;
