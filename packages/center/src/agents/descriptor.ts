@@ -2,7 +2,7 @@ import type { JaiUsageReport } from "@agent-hand/bantou-agent-bridge/plugins/jai
 import type { ClaudeAdapterDeps } from "./claude/adapter.js";
 import type { Logger } from "../log.js";
 import type { AgentWording } from "./wording.js";
-import type { AgentCapabilityTable, AgentId, InteractiveAgentAdapter } from "./types.js";
+import type { AgentCapabilityTable, AgentId, AgentLaunchOptions, InteractiveAgentAdapter } from "./types.js";
 import type { AskBroker } from "../conversation/ask-broker.js";
 import type { BufferBudget } from "../conversation/buffer-budget.js";
 import type { ConversationHub } from "../conversation/conversation-hub.js";
@@ -34,8 +34,8 @@ export interface ConversationCreateInput {
   guard: ProcessGuard;
   hub: ConversationHub;
   budget: BufferBudget;
-  /** 起動の組み立て（conversationLaunch）の実行 file と引数。無い時は部品の既定で起こす。 */
-  launch?: { command: string; args: string[] };
+  /** 起動の組み立て（conversationLaunch）の実行 file と型付きの option。無い時は部品の既定で起こす。argv は運ばない（Issue #126）。 */
+  launch?: { command: string; options?: AgentLaunchOptions };
   cwd: string;
   env: NodeJS.ProcessEnv;
   permissionMode: string;

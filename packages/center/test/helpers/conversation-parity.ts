@@ -248,7 +248,7 @@ const temp = (o: ClaudeFake, extra: object = {}) => {
   const events: string[] = [];
   const chats = createTempChats({
     hub, budget, gateUrl: () => "http://127.0.0.1:1/temp-gate", sandbox: { platform: "linux" }, claudeConfigDir: join(ROOT, `t${++seq}`), claudeVersion: async () => "2.1.400",
-    launch: async () => ({ ok: true, command: "claude", args: ["--permission-mode", "default"], env: { BANTOU_SESSION_TOKEN: "t" }, cwd: ROOT }),
+    launch: async () => ({ ok: true, command: "claude", args: ["--permission-mode", "default"], env: { BANTOU_SESSION_TOKEN: "t" }, cwd: ROOT, options: { kind: "claude", permissionMode: "default", mcpConfig: null, settings: null } }),
     revoke: () => {}, canOpen: () => undefined, mainSend: async () => ({ ok: false, reason: "x" }), driverFactory: f.factory, ...extra,
   } as Parameters<typeof createTempChats>[0]);
   const watch = () => hub.subscribe("p#temp", hub.page("p#temp", { latest: true }, 1).headSeq, hub.epoch, (e) => { if (e.kind !== "partial" && e.kind !== "resync") events.push(line(e)); });
@@ -614,7 +614,7 @@ export const scenarios: Record<string, () => Promise<unknown>> = {
   "F2 Claude の起動の引数・env・止める段": async () => {
     const f = fakeClaude();
     const args = ["--remote-control", "s", "--permission-mode", "acceptEdits", "--model", "opus", "--append-system-prompt", "指示", "--plugin-dir", "/a", "--plugin-dir", "/b", "--mcp-config", '{"mcpServers":{}}', "--settings", '{"statusLine":{},"hooks":{}}', "--continue", "--", "x"];
-    const t = setup("claude", { driverFactory: f.factory }, { launch: { command: process.execPath, args }, resumeSessionId: "old-9", env: { A: "1", UNDEF: undefined, CLAUDE_CODE_OAUTH_TOKEN: "x" } });
+    const t = setup("claude", { driverFactory: f.factory }, { launch: { command: process.execPath, args, options: { kind: "claude", permissionMode: "acceptEdits", model: "opus", appendSystemPrompt: "指示", pluginDirs: ["/a", "/b"], mcpConfig: { mcpServers: {} }, settings: { statusLine: {}, hooks: {} } } }, resumeSessionId: "old-9", env: { A: "1", UNDEF: undefined, CLAUDE_CODE_OAUTH_TOKEN: "x" } });
     await t.s.start();
     const o = f.procs[0]!.opts;
     const stream = Object.fromEntries(Object.entries(o.stream).filter(([, v]) => v !== null && v !== undefined).sort(([a], [b]) => (a < b ? -1 : 1)));
@@ -649,7 +649,7 @@ export const scenarios: Record<string, () => Promise<unknown>> = {
   },
   "G6 Codex の起動の引数・env・止める段": async () => {
     const args = ["-C", "/w", "-m", "gpt-5", "-s", "workspace-write", "-a", "on-request", "-c", "tui.x=1", "-c", "shell_environment_policy.filters={}", "-c", 'developer_instructions="d"', "-c", "mcp_servers.bantou={}", "--", "指示"];
-    const t = codex({}, { launch: { command: "codex", args }, resumeSessionId: "th-1", addDirs: () => ["/ref"], env: { A: "1", CODEX_HOME: "/none" } });
+    const t = codex({}, { launch: { command: "codex", args, options: { kind: "codex", model: "gpt-5", config: ["shell_environment_policy.filters={}", 'developer_instructions="d"', "mcp_servers.bantou={}"] } }, resumeSessionId: "th-1", addDirs: () => ["/ref"], env: { A: "1", CODEX_HOME: "/none" } });
     await t.s.start();
     const o = t.f.procs[0].opts;
     const [method, p] = t.f.procs[0].calls[0] as [string, Record<string, unknown>];

@@ -14,10 +14,3 @@ export const STREAM_CASES: Record<string, Record<string, unknown>> = {
     pluginDirs: ["/p/a"], mcpConfig: "{}", settings: "{\"a\":1}",
   },
 };
-export const FROM_ARGS_CASES: Record<string, string[]> = {
-  none: [],
-  tui: ["--remote-control", "x-cap", "--permission-mode", "default", "--model", "opus", "--append-system-prompt", "S", "--plugin-dir", "/a", "--plugin-dir", "/b", "--mcp-config", "{}", "--settings", "{\"statusLine\":{\"type\":\"command\"},\"permissions\":{\"allow\":[\"a\"]}}", "--continue", "--", "start now"],
-  only_status: ["--settings", "{\"statusLine\":{}}"],
-  dash_first: ["--", "--model", "x"],
-  dangling: ["--model"],
-};

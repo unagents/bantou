@@ -1,62 +1,19 @@
 /**
- * main の claude 起動（引数・環境・MCP）を、一時チャット（sub）の物に変える純粋な関数。
- * 同じにする: model・effort・agent・作業 dir・追加の指示・利用者の MCP・その他の引数。
+ * main の claude 起動（型付き option・環境・MCP）を、一時チャット（sub）の物に変える純粋な関数。
+ * 同じにする: model・作業 dir・追加の指示・plugin・利用者の MCP。
  * 変える: 新しい session id、resume 系を外す、書く道具を禁止、permission は center が答える形に固定、
  *   bantou の MCP は役割 sub の token、messenger は登録しない、外部記憶は読む側だけ、会話の記録を書かない。
- * 入力の args は stream の形（buildClaudeStreamArgs）でも TUI の形（buildClaudeArgs）でもよい。出力は常に stream の形。
+ * 入力は ClaudeLaunchOptions。sub の option を返し、argv は出力境界でだけ作る。
  */
 import { randomUUID } from "node:crypto";
 import { addTempClaudeSessionId } from "../conversation/history-import.js";
 import { gateHookEntry, type GateHookConfig } from "./tool-gate.js";
 import { knowsSkillShellSetting } from "./slash.js";
 import { mainOf, tempKey } from "./types.js";
-
-export interface MainLaunch {
-  command: string;
-  args: string[];
-  env: NodeJS.ProcessEnv;
-  cwd: string;
-}
-
-export interface TempLaunchInput {
-  /** main の session 名 */
-  session: string;
-  main: MainLaunch;
-  /** 役割 sub の token（作業 C の issueTemp が発行）。BANTOU_SESSION_TOKEN に入る。 */
-  subToken: string;
-  /** 新しい claude の session id。省略時は乱数。 */
-  claudeSessionId?: string;
-  /** PreToolUse の関門（第一の関門）。起動の時は必須（省略は test 用: 関門 hook が付かない）。 */
-  gate?: GateHookConfig;
-  /** 起動する claude の版。渡した時、disableSkillShellExecution を知らない版（分からない版も）では Skill を禁止する。省略時は検査しない（test 用）。 */
-  claudeVersion?: string | null;
-  /** 外側の壁（macOS の sandbox-exec）で claude を包む時 true。claude 自身の sandbox を切る（入れ子で Bash が全部失敗するため）。 */
-  wrapped?: boolean;
-}
-
-export interface TempLaunch extends MainLaunch {
-  claudeSessionId: string;
-  /** 外した・直した物の説明（log 用。値は含めない）。 */
-  notes: string[];
-}
+import type { ClaudeLaunchOptions } from "../agents/launch-options.js";
 
 /** 禁止する道具（--disallowedTools）。MultiEdit は NotebookEdit と同じ扱い。mcp__bantou-messenger と外部記憶の書く側も。 */
 export const TEMP_DISALLOWED_TOOLS: readonly string[] = ["Edit", "MultiEdit", "Write", "NotebookEdit", "mcp__bantou-messenger", "mcp__memory__event"];
-
-/** 値を 1 つ取る flag のうち、sub では外す物。 */
-const DROP_WITH_VALUE = new Set([
-  "--resume", "-r", "--session-id", "--permission-mode", "--permission-prompt-tool", "--permission-prompts",
-  "--name", "-n", "--input-format", "--output-format", "--fork-from", "--from-pr",
-]);
-/** 値を持たない flag のうち、sub では外す物。 */
-const DROP_BOOL = new Set([
-  "--continue", "-c", "--fork-session", "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions",
-  "--verbose", "--include-partial-messages", "-p", "--print", "--no-session-persistence", "--bare",
-]);
-/** 値が省略できる flag（次が flag でなければ値を食う）。 */
-const DROP_OPTIONAL_VALUE = new Set(["--remote-control", "--rc"]);
-/** 値が複数の flag（次の flag まで食う）。disallowed は作り直す。allowed は外す（allow 規則が center の判定を飛ばすため）。 */
-const DROP_VARIADIC = new Set(["--disallowedTools", "--disallowed-tools", "--allowedTools", "--allowed-tools"]);
 
 /** env から外す key（permission を飛ばす道・messenger の登録）。 */
 const DANGEROUS_ENV = /(SKIP_PERMISSION|BYPASS|DANGEROUS|PERMISSION_MODE|ACCEPT_EDITS|AUTO_MODE|ALLOWED_TOOLS|IS_SANDBOX|MESSENGER|REMOTE_CONTROL|RESUME|CONTINUE|SESSION_ID)/i;
@@ -64,21 +21,8 @@ const DANGEROUS_ENV = /(SKIP_PERMISSION|BYPASS|DANGEROUS|PERMISSION_MODE|ACCEPT_
 /** main の秘密らしい env の名前。claude が動くのに要る物（認証・proxy・PATH・HOME）は下の KEEP で残す。 */
 const SECRET_ENV = /(TOKEN|SECRET|PASSW|CREDENTIAL|PRIVATE|APIKEY|API_KEY|_KEY$|^KEY$|AUTH|COOKIE|SESSION_ID)/i;
 const KEEP_ENV = /^(ANTHROPIC_(API_KEY|AUTH_TOKEN|BASE_URL|MODEL|[A-Z_]*)|CLAUDE_CODE_[A-Z_]*|CLAUDE_CONFIG_DIR|AWS_(ACCESS_KEY_ID|SECRET_ACCESS_KEY|SESSION_TOKEN|PROFILE|REGION|DEFAULT_REGION)|GOOGLE_APPLICATION_CREDENTIALS|(HTTPS?|ALL|NO)_PROXY|(https?|all|no)_proxy)$/;
-/** mcp-config が `${NAME}` で参照する env の名前。 */
-const mcpRefs = (args: readonly string[]): Set<string> => {
-  const out = new Set<string>();
-  for (let i = 0; i < args.length; i++) {
-    const t = args[i];
-    const v = t === "--mcp-config" ? args[i + 1] : t.startsWith("--mcp-config=") ? t.slice(13) : undefined;
-    if (v) for (const m of v.matchAll(/\$\{?([A-Za-z_][A-Za-z0-9_]*)/g)) out.add(m[1]);
-  }
-  return out;
-};
-
 /** 一時チャットで MCP の接続を待つ上限（claude の env MCP_TIMEOUT）。 */
 export const TEMP_MCP_TIMEOUT_MS = 8000;
-
-const isFlag = (s: string | undefined): boolean => s !== undefined && s.startsWith("-") && s.length > 1;
 
 /** sub の system 指示（日本語）。 */
 export function tempSystemPrompt(session: string): string {
@@ -124,16 +68,9 @@ export function dropMainStateHooks(hooks: Record<string, unknown>): Record<strin
   return out;
 }
 
-/** --settings の JSON を sub 向けに直す。許可の規則・既定の mode・bypass の道を外す。JSON でなければ undefined（外す）。 */
-export function tempSettings(value: string, gate?: GateHookConfig, session?: string, wrapped?: boolean): string | undefined {
-  let s: unknown;
-  try {
-    s = JSON.parse(value);
-  } catch {
-    return undefined;
-  }
-  if (typeof s !== "object" || s === null || Array.isArray(s)) return undefined;
-  const o = { ...(s as Record<string, unknown>) };
+/** settings（object）を sub 向けに直す。入力は書き換えない。 */
+export function tempSettingsOf(s: Record<string, unknown>, gate?: GateHookConfig, session?: string, wrapped?: boolean): Record<string, unknown> {
+  const o = { ...s };
   const p = typeof o.permissions === "object" && o.permissions !== null && !Array.isArray(o.permissions) ? { ...(o.permissions as Record<string, unknown>) } : {};
   delete p.allow; // allow 規則は center の判定（can_use_tool）を飛ばす
   delete p.defaultMode;
@@ -165,21 +102,14 @@ export function tempSettings(value: string, gate?: GateHookConfig, session?: str
     h.PreToolUse = [gateHookEntry(gate), ...pre];
     o.hooks = h;
   }
-  return JSON.stringify(o);
+  return o;
 }
 
-/** --mcp-config の JSON を sub 向けに直す。messenger を外す。bantou は Authorization を env の token 参照のまま（実値は env）。 */
-export function tempMcpConfig(value: string, session: string): string | undefined {
-  let c: unknown;
-  try {
-    c = JSON.parse(value);
-  } catch {
-    return undefined;
-  }
-  if (typeof c !== "object" || c === null || Array.isArray(c)) return undefined;
-  const o = { ...(c as Record<string, unknown>) };
+/** MCP の定義（object）を sub 向けに直す。入力は書き換えない。 */
+export function tempMcpConfigOf(c: Record<string, unknown>, session: string): Record<string, unknown> {
+  const o = { ...c };
   const src = o.mcpServers;
-  if (typeof src !== "object" || src === null || Array.isArray(src)) return JSON.stringify(o);
+  if (typeof src !== "object" || src === null || Array.isArray(src)) return o;
   const servers: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(src as Record<string, unknown>)) {
     if (/messenger/i.test(k)) continue;
@@ -192,89 +122,20 @@ export function tempMcpConfig(value: string, session: string): string | undefine
     } else servers[k] = v;
   }
   o.mcpServers = servers;
-  return JSON.stringify(o);
+  return o;
 }
 
-export function buildTempLaunch(input: TempLaunchInput): TempLaunch {
-  if (mainOf(input.session) !== undefined || input.session.includes("#")) throw new Error("main の session 名が不正");
-  const id = input.claudeSessionId ?? randomUUID();
-  const notes: string[] = [];
-  const rest: string[] = [];
-  let sysPrompt: string | undefined;
-  let sawSettings = false;
-  const userDisallowed: string[] = [];
-  const a = input.main.args;
-  for (let i = 0; i < a.length; i++) {
-    const t = a[i];
-    if (t === "--") {
-      notes.push("起動の指示（-- 以降）を外した");
-      break;
-    }
-    const eq = t.startsWith("--") ? t.indexOf("=") : -1;
-    const name = eq > 0 ? t.slice(0, eq) : t;
-    const inlineVal = eq > 0 ? t.slice(eq + 1) : undefined;
-    if (DROP_BOOL.has(name)) {
-      notes.push(`外した: ${name}`);
-      continue;
-    }
-    if (DROP_WITH_VALUE.has(name)) {
-      if (inlineVal === undefined) i++;
-      notes.push(`外した: ${name}`);
-      continue;
-    }
-    if (DROP_OPTIONAL_VALUE.has(name)) {
-      if (inlineVal === undefined && !isFlag(a[i + 1]) && a[i + 1] !== "--") i++;
-      notes.push(`外した: ${name}`);
-      continue;
-    }
-    if (DROP_VARIADIC.has(name)) {
-      const dis = name.toLowerCase().includes("disallowed");
-      if (inlineVal !== undefined) {
-        if (dis) userDisallowed.push(inlineVal);
-      } else
-        while (i + 1 < a.length && !isFlag(a[i + 1]) && a[i + 1] !== "--") {
-          i++;
-          if (dis) userDisallowed.push(a[i]);
-        }
-      notes.push(`作り直した: ${name}`);
-      continue;
-    }
-    if (name === "--append-system-prompt") {
-      const v = inlineVal ?? a[++i];
-      if (v !== undefined) sysPrompt = sysPrompt === undefined ? v : `${sysPrompt}\n\n${v}`;
-      continue;
-    }
-    if (name === "--settings") {
-      const v = inlineVal ?? a[++i];
-      const s = v === undefined ? undefined : tempSettings(v, input.gate, input.session, input.wrapped);
-      if (s === undefined) notes.push("外した: --settings（JSON でない）");
-      else rest.push("--settings", s);
-      sawSettings = true;
-      continue;
-    }
-    if (name === "--mcp-config") {
-      const v = inlineVal ?? a[++i];
-      const s = v === undefined ? undefined : tempMcpConfig(v, input.session);
-      if (s === undefined) notes.push("外した: --mcp-config（JSON でない）");
-      else rest.push("--mcp-config", s);
-      continue;
-    }
-    rest.push(t);
-  }
-  if (!sawSettings && input.gate) rest.push("--settings", tempSettings("{}", input.gate, input.session, input.wrapped) as string);
-  const args = [
-    "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
-    "--permission-prompt-tool", "stdio",
-    "--permission-mode", "default",
-    "--session-id", id,
-    "--no-session-persistence",
-    "--disallowedTools", ...new Set([...TEMP_DISALLOWED_TOOLS, ...(input.claudeVersion !== undefined && !knowsSkillShellSetting(input.claudeVersion) ? ["Skill"] : []), ...userDisallowed]),
-    "--append-system-prompt", sysPrompt === undefined ? tempSystemPrompt(input.session) : `${sysPrompt}\n\n${tempSystemPrompt(input.session)}`,
-    ...rest,
-  ];
+/** MCP の定義の文字列が `${NAME}` で参照する env の名前（型付きの道。argv は見ない）。 */
+const mcpRefsOfText = (v: string | undefined): Set<string> => {
+  const out = new Set<string>();
+  if (v) for (const m of v.matchAll(/\$\{?([A-Za-z_][A-Za-z0-9_]*)/g)) out.add(m[1]);
+  return out;
+};
+
+/** main の env を sub の env にする（秘密・permission を飛ばす道を外し、役割 sub の token・MCP の上限・関門の行き先を入れる）。argv は参照しない。 */
+function tempEnvOf(mainEnv: NodeJS.ProcessEnv, refs: Set<string>, input: { session: string; subToken: string; gate?: GateHookConfig }, notes: string[]): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
-  const refs = mcpRefs(input.main.args);
-  for (const [k, v] of Object.entries(input.main.env)) {
+  for (const [k, v] of Object.entries(mainEnv)) {
     if (k === "BANTOU_SESSION_TOKEN") continue;
     if (!refs.has(k) && (k.startsWith("BANTOU_") || (SECRET_ENV.test(k) && !KEEP_ENV.test(k)))) {
       notes.push(`外した env: ${k}`);
@@ -294,30 +155,118 @@ export function buildTempLaunch(input: TempLaunchInput): TempLaunch {
     env.BANTOU_TEMP_GATE_URL = input.gate.url;
     env.BANTOU_TEMP_GATE_KEY = tempKey(input.session);
   }
-  addTempClaudeSessionId(id);
-  return { command: input.main.command, args, env, cwd: input.main.cwd, claudeSessionId: id, notes };
+  return env;
 }
 
-/** 起動の引数に危ない物が残っていないかの検査（受理時の二重の確認）。問題の説明の配列（空 = 安全）。 */
-export function checkTempArgs(args: readonly string[]): string[] {
+/** sub の claude の型付きの起動 option（Issue #126）。argv へは tempExtraArgsOf と stream の部品が 1 回だけ直す。 */
+export interface TempClaudeOptions {
+  permissionMode: "default";
+  model?: string;
+  appendSystemPrompt: string;
+  pluginDirs?: string[];
+  mcpConfig?: Record<string, unknown>;
+  settings?: Record<string, unknown>;
+  /** 新しい claude の session id（--session-id）。会話の記録は書かない（--no-session-persistence を必ず付ける）。 */
+  sessionId: string;
+  /** 禁止の道具（--disallowedTools）。 */
+  disallowedTools: string[];
+}
+
+export interface TempLaunchOfInput {
+  /** main の session 名 */
+  session: string;
+  /** 役割 sub の token（作業 C の issueTemp が発行）。BANTOU_SESSION_TOKEN に入る。 */
+  subToken: string;
+  /** 新しい claude の session id。省略時は乱数。 */
+  claudeSessionId?: string;
+  /** PreToolUse の関門（第一の関門）。起動の時は必須（省略は test 用: 関門 hook が付かない）。 */
+  gate?: GateHookConfig;
+  /** 起動する claude の版。渡した時、disableSkillShellExecution を知らない版（分からない版も）では Skill を禁止する。省略時は検査しない（test 用）。 */
+  claudeVersion?: string | null;
+  /** 外側の壁（macOS の sandbox-exec）で claude を包む時 true。claude 自身の sandbox を切る（入れ子で Bash が全部失敗するため）。 */
+  wrapped?: boolean;
+  /** main の起動（型付きの option。argv は受け取らない）。 */
+  main: { command: string; env: NodeJS.ProcessEnv; cwd: string; options: ClaudeLaunchOptions };
+}
+
+export interface TempClaudeLaunch {
+  command: string;
+  env: NodeJS.ProcessEnv;
+  cwd: string;
+  claudeSessionId: string;
+  options: TempClaudeOptions;
+  /** 外した・直した物の説明（log 用。値は含めない）。 */
+  notes: string[];
+}
+
+/**
+ * main の型付きの起動 option から、一時チャット（sub）の起動を作る（Issue #126。argv は読まない）。
+ * 旧 argv 実装との一致は試験専用 oracle に対する parity test で固定する。
+ */
+export function buildTempLaunchOf(input: TempLaunchOfInput): TempClaudeLaunch {
+  if (mainOf(input.session) !== undefined || input.session.includes("#")) throw new Error("main の session 名が不正");
+  const id = input.claudeSessionId ?? randomUUID();
+  const notes: string[] = [];
+  const m = input.main.options;
+  // main の option と中身を共有しないよう、JSON に出る形の写しを直す（argv に載せた時と同じ値になる）
+  const mcpText = m.mcpConfig ? JSON.stringify(m.mcpConfig) : undefined;
+  const mainSettings = m.settings ? (JSON.parse(JSON.stringify(m.settings)) as Record<string, unknown>) : undefined;
+  const settings = mainSettings ? tempSettingsOf(mainSettings, input.gate, input.session, input.wrapped) : input.gate ? tempSettingsOf({}, input.gate, input.session, input.wrapped) : undefined;
+  const mcpConfig = mcpText === undefined ? undefined : tempMcpConfigOf(JSON.parse(mcpText) as Record<string, unknown>, input.session);
+  const sub = tempSystemPrompt(input.session);
+  const options: TempClaudeOptions = {
+    permissionMode: "default",
+    ...(m.model ? { model: m.model } : {}),
+    appendSystemPrompt: m.appendSystemPrompt ? `${m.appendSystemPrompt}\n\n${sub}` : sub,
+    ...(m.pluginDirs?.length ? { pluginDirs: [...m.pluginDirs] } : {}),
+    ...(mcpConfig ? { mcpConfig } : {}),
+    ...(settings ? { settings } : {}),
+    sessionId: id,
+    disallowedTools: [...new Set([...TEMP_DISALLOWED_TOOLS, ...(input.claudeVersion !== undefined && !knowsSkillShellSetting(input.claudeVersion) ? ["Skill"] : [])])],
+  };
+  const env = tempEnvOf(input.main.env, mcpRefsOfText(mcpText), input, notes);
+  addTempClaudeSessionId(id);
+  return { command: input.main.command, env, cwd: input.main.cwd, claudeSessionId: id, options, notes };
+}
+
+/** stream の形（buildClaudeStreamArgs）で表せない引数。plugin の prefixArgs として渡す。 */
+export function tempExtraArgsOf(o: TempClaudeOptions): string[] {
+  return ["--session-id", o.sessionId, "--no-session-persistence", "--disallowedTools", ...o.disallowedTools];
+}
+
+/** sub の起動 option → claude の argv（最後に 1 回だけ作る。並びは旧実装との parity test で固定）。test が使う（本番の argv は plugin が同じ部品から作る）。 */
+export function tempArgsOf(o: TempClaudeOptions): string[] {
+  return [
+    "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+    "--permission-prompt-tool", "stdio",
+    "--permission-mode", o.permissionMode,
+    ...tempExtraArgsOf(o),
+    "--append-system-prompt", o.appendSystemPrompt,
+    ...(o.model ? ["--model", o.model] : []),
+    ...(o.pluginDirs ?? []).flatMap((d) => ["--plugin-dir", d]),
+    ...(o.mcpConfig ? ["--mcp-config", JSON.stringify(o.mcpConfig)] : []),
+    ...(o.settings ? ["--settings", JSON.stringify(o.settings)] : []),
+  ];
+}
+
+/**
+ * 起動の option に危ない物が残っていないかの検査（受理時の二重の確認）。問題の説明の配列（空 = 安全）。
+ * 型付きの option を直接見る（Issue #126: 作った argv・JSON 文字列は読み直さない）。説明の語は旧 checkTempArgs と同じ。
+ * 旧検査が argv で見ていた --resume・--allowedTools などは、option に載せる field が無いので argv に出ない（test で固定）。
+ */
+export function checkTempOptions(o: TempClaudeOptions): string[] {
   const bad: string[] = [];
-  const has = (n: string) => args.some((x) => x === n || x.startsWith(`${n}=`));
-  for (const f of ["--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--resume", "-r", "--continue", "-c", "--fork-session", "--remote-control", "--rc", "--allowedTools", "--allowed-tools"]) if (has(f)) bad.push(f);
-  const pm = args.flatMap((x, i) => (x === "--permission-mode" ? [args[i + 1]] : []));
-  if (pm.length !== 1 || pm[0] !== "default") bad.push("--permission-mode");
-  const pt = args.flatMap((x, i) => (x === "--permission-prompt-tool" ? [args[i + 1]] : []));
-  if (pt.length !== 1 || pt[0] !== "stdio") bad.push("--permission-prompt-tool");
-  const di = args.indexOf("--disallowedTools");
-  const si = args.indexOf("--settings");
-  if (si >= 0) {
+  if ((o.permissionMode as string) !== "default") bad.push("--permission-mode");
+  const st = o.settings as { disableAllHooks?: unknown; disableSkillShellExecution?: unknown; hooks?: { PreToolUse?: { matcher?: string; hooks?: { command?: string }[] }[] } } | undefined;
+  if (st) {
     try {
-      const st = JSON.parse(args[si + 1]) as { disableAllHooks?: unknown; disableSkillShellExecution?: unknown; hooks?: { PreToolUse?: { matcher?: string; hooks?: { command?: string }[] }[] } };
       if (st.disableSkillShellExecution !== true) bad.push("disableSkillShellExecution");
       if (st.disableAllHooks !== false || !st.hooks?.PreToolUse?.some((e) => e.matcher === "*" && e.hooks?.some((x) => /gate-hook/.test(x.command ?? "")))) bad.push("gate-hook");
     } catch {
       bad.push("gate-hook");
     }
   } else bad.push("gate-hook");
-  for (const t of ["Edit", "Write", "NotebookEdit"]) if (di < 0 || !args.slice(di + 1).includes(t)) bad.push(`disallowed:${t}`);
+  const tools: readonly unknown[] = Array.isArray(o.disallowedTools) ? o.disallowedTools : [];
+  for (const t of ["Edit", "Write", "NotebookEdit"]) if (!tools.includes(t)) bad.push(`disallowed:${t}`);
   return bad;
 }

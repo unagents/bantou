@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { createRegistry, type AgentDeps, type AgentInstance, type AgentPlugin } from "@agent-hand/bantou-agent-bridge/runtime";
 import { claudeManifest } from "@agent-hand/bantou-agent-bridge/plugins/claude";
 import { startInteractive, type InteractiveDeps } from "@agent-hand/bantou-agent-bridge/plugins/claude/interactive";
-import { claudeStreamOptsFromArgs } from "@agent-hand/bantou-agent-bridge/plugins/claude/stream-args";
+import { claudeStreamOptsOf } from "./launch.js";
 import { createAgentConversation } from "../../conversation/agent-conversation.js";
 import type { ConversationSupervisor } from "../../conversation/conversation-supervisor.js";
 import type { ConversationCreateInput } from "../descriptor.js";
@@ -39,8 +39,8 @@ export function claudeInteractivePlugin(o: Pick<InteractiveDeps, "claudePath" | 
 export function createClaudeConversation(i: ConversationCreateInput): ConversationSupervisor {
   const c = i.overrides;
   const claudePath = c?.claudePath ?? (i.launch ? i.launch.command : (i.configuredExecutable ?? "claude"));
-  // 起動の引数（TUI と同じ中身）から stream の引数を拾い直す。組み立てが無い時は permission mode だけ
-  const stream = i.launch ? claudeStreamOptsFromArgs(i.launch.args) : { permissionMode: i.permissionMode };
+  // 起動の組み立てが解決した型付きの option（TUI と同じ中身）を stream の形へ変換する（argv は読み直さない。Issue #126）。組み立てが無い時は permission mode だけ
+  const stream = i.launch?.options?.kind === "claude" ? claudeStreamOptsOf(i.launch.options) : { permissionMode: i.permissionMode };
   const plugin = claudeInteractivePlugin({ claudePath, ...(c?.prefixArgs ? { prefixArgs: c.prefixArgs } : {}), ...(c?.driverFactory ? { driverFactory: c.driverFactory } : {}) });
   const reg = createRegistry([plugin]);
   const deps = hostDeps(i.log);

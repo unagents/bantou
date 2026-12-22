@@ -736,8 +736,8 @@ export function createSessionManager(opts: {
       guard: conv.guard,
       hub: conv.hub,
       budget: conv.budget,
-      // 今の TUI の起動と同じ中身（B11b）。引数からの拾い直しは部品が行う
-      ...(spec ? { launch: { command: spec.command, args: spec.args } } : {}),
+      // 今の TUI の起動と同じ中身（B11b）。起動の組み立てが解決した型付きの option を運ぶ（argv は運ばない。Issue #126）
+      ...(spec ? { launch: { command: spec.command, ...(spec.options ? { options: spec.options } : {}) } } : {}),
       cwd,
       env,
       permissionMode: rec.permissionMode,

@@ -174,7 +174,7 @@ export interface RemoteControlSupervisor {
    * 名前つきの agent（実行 file・CLAUDE_CONFIG_DIR 等）、model、MCP、--settings、指示、参照の plugin、env の除外を TUI の launch と同じに組む。
    * 起動はしない（TUI の state も変えない）。引けない時は error。
    */
-  conversationLaunch?(name: string, tempKey?: string): Promise<{ ok: true; command: string; args: string[]; env: NodeJS.ProcessEnv; cwd: string } | { ok: false; error: string }>;
+  conversationLaunch?(name: string, tempKey?: string): Promise<{ ok: true; command: string; args: string[]; env: NodeJS.ProcessEnv; cwd: string; options?: LaunchPlan["options"] } | { ok: false; error: string }>;
   /** E1d: 前の center が残した同名の孤児（端末の claude・codex）を回収する（会話の道へ移る前に呼ぶ） */
   reapOrphans?(name: string): Promise<unknown>;
   /** 会話の起動（conversationLaunch）で出した BANTOU_SESSION_TOKEN を revoke する（会話を止める・消す・眠らせる時） */
@@ -707,7 +707,7 @@ export function createRemoteControlSupervisor(opts: {
     return snapshot(e);
   };
 
-  const conversationLaunch = async (name: string, tempKey?: string): Promise<{ ok: true; command: string; args: string[]; env: NodeJS.ProcessEnv; cwd: string } | { ok: false; error: string }> => {
+  const conversationLaunch = async (name: string, tempKey?: string): Promise<{ ok: true; command: string; args: string[]; env: NodeJS.ProcessEnv; cwd: string; options?: LaunchPlan["options"] } | { ok: false; error: string }> => {
     const e = entries.get(name);
     if (!e) return { ok: false, error: `未定義の project: ${name}` };
     const wd = opts.wrapper;
@@ -798,10 +798,16 @@ export function createRemoteControlSupervisor(opts: {
       else wd.tokens.revoke(name);
       return { ok: false, error: plan.refuse };
     }
+    // 型付きの option は起動の組み立てが必ず載せる（Issue #126）。欠けたまま進むと、会話の道が settings・MCP・model の無い既定値で黙って起きるので、ここで断る
+    if (!plan.options) {
+      if (tempKey) wd.tokens.revokeSub(tempKey);
+      else wd.tokens.revoke(name);
+      return { ok: false, error: "組み立てに失敗: 起動の option が無い" };
+    }
     const env = { ...plan.env };
     for (const k of Object.keys(env)) if (k.startsWith(MCP_KEY_ENV_PREFIX)) delete env[k];
     delete env[LAUNCHER_KEY_ENV];
-    return { ok: true, command: plan.command, args: plan.args, env, cwd: e.project.path };
+    return { ok: true, command: plan.command, args: plan.args, env, cwd: e.project.path, ...(plan.options ? { options: plan.options } : {}) };
   };
 
   const add = (project: ProjectConfig, addOpts: { wrapper?: boolean; instructions?: string; addDirs?: string[]; outputStyle?: string; memory?: MemorySetting; stop?: StopStrategy; agent?: AgentId; agentConfig?: Record<string, unknown>; named?: NamedLaunch; namedResolve?: NamedResolve } = {}): void => {

@@ -16,21 +16,25 @@ import type { InteractiveDeps } from "@agent-hand/bantou-agent-bridge/plugins/cl
 import type { ProcessGuard } from "../conversation/process-guard.js";
 import type { ClientRef } from "../conversation/types.js";
 import type { NormalizedOutput } from "../conversation/normalize.js";
-import { claudeStreamOptsFromArgs } from "../agents/claude/launch.js";
+import type { AgentLaunchOptions } from "../agents/launch-options.js";
 import { createSendToMain, type SendToMain, type SendToMainAskEvent, type SendToMainResolvedEvent } from "./send-to-main.js";
 import { createTempRegistry, type TempClock, type TempOpenResult, type TempProcess, type TempRegistry, type TempRegistryDeps, type TempTraceStore } from "./temp-registry.js";
 import { judgeTool, type GateOptions } from "./tool-gate.js";
 import { psStartTime } from "./temp-ps.js";
-import { buildTempLaunch, checkTempArgs } from "./temp-launch.js";
-import { checkSandbox, claudeConfigDirFor, makeTempTmpDir, pinSettingsEnv, realPath, removeTempTmpDir, SANDBOX_EXEC, SANDBOX_NOTE, sandboxEnv, sandboxProfile, sandboxSupported, wrapInSandbox, recentDenials } from "./temp-sandbox.js";
+import { buildTempLaunchOf, checkTempOptions, tempExtraArgsOf } from "./temp-launch.js";
+import { checkSandbox, claudeConfigDirFor, makeTempTmpDir, realPath, removeTempTmpDir, SANDBOX_EXEC, SANDBOX_NOTE, sandboxEnv, sandboxProfile, sandboxSupported, wrapInSandbox, recentDenials } from "./temp-sandbox.js";
 import { judgeSlash, type SlashVerdict } from "./slash.js";
-import { createTempRefs, pluginDirsOf, withPluginCopies, type TempRefs } from "./temp-refs.js";
+import { createTempRefs, type TempRefs } from "./temp-refs.js";
 import { redactTail } from "../agent-login.js";
 import { parseClaudeVersion, runVersionLimited } from "../named-agents.js";
 import { randomUUID } from "node:crypto";
 import { mainOf, tempKey, type SendToMainResult, type TempChatInfo } from "./types.js";
 
-export type TempMainSpec = { ok: true; command: string; args: string[]; env: NodeJS.ProcessEnv; cwd: string } | { ok: false; error: string };
+/** main の起動 spec。一時チャットは options（型付き。Issue #126）だけを変換し、args は読まない。 */
+export type TempMainSpec = { ok: true; command: string; args: string[]; env: NodeJS.ProcessEnv; cwd: string; options?: AgentLaunchOptions } | { ok: false; error: string };
+
+/** 追加の指示の終わりに 1 文足す。 */
+const noted = (text: string, note: string): string => `${text}\n${note}`;
 
 export interface TempChatsDeps {
   hub: ConversationHub;
@@ -116,49 +120,6 @@ const noGuard: ProcessGuard = {
   reapStale: async () => "none",
 };
 
-const HANDLED_BOOL = new Set(["-p", "--verbose", "--include-partial-messages"]);
-const HANDLED_VAL = new Set(["--input-format", "--output-format", "--permission-prompt-tool", "--permission-mode", "--model", "--append-system-prompt", "--plugin-dir", "--mcp-config", "--settings"]);
-
-/** stream の起動の形（buildClaudeStreamArgs）で表せない引数（--session-id・--disallowedTools など）を、そのまま前置きの引数にする。 */
-export function extraArgsOf(args: readonly string[]): string[] {
-  const out: string[] = [];
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (HANDLED_BOOL.has(a)) continue;
-    if (HANDLED_VAL.has(a)) {
-      i++;
-      continue;
-    }
-    out.push(a);
-  }
-  return out;
-}
-
-/** --mcp-config の bantou の header（X-Bantou-Session）を、一時チャットの鍵にする（窓口は鍵で役割を決める）。 */
-export function withKeyHeader(args: string[], key: string): string[] {
-  const i = args.indexOf("--mcp-config");
-  if (i < 0 || args[i + 1] === undefined) return args;
-  try {
-    const c = JSON.parse(args[i + 1]) as { mcpServers?: Record<string, { headers?: Record<string, string> }> };
-    const b = c.mcpServers?.bantou;
-    if (b) b.headers = { ...(b.headers ?? {}), "X-Bantou-Session": key };
-    const out = [...args];
-    out[i + 1] = JSON.stringify(c);
-    return out;
-  } catch {
-    return args;
-  }
-}
-
-/** --append-system-prompt の終わりに 1 文足す。 */
-export function withNote(args: string[], note: string): string[] {
-  const i = args.indexOf("--append-system-prompt");
-  if (i < 0 || args[i + 1] === undefined) return args;
-  const out = [...args];
-  out[i + 1] = `${args[i + 1]}\n${note}`;
-  return out;
-}
-
 export function createTempChats(d: TempChatsDeps): TempChats {
   const log = d.log ?? (() => {});
   const convs = new Map<string, TempConversation>();
@@ -203,28 +164,38 @@ export function createTempChats(d: TempChatsDeps): TempChats {
       claudeVersion = null;
     }
     versions.set(key, claudeVersion);
-    const l = buildTempLaunch({ session, main: spec, subToken: token, claudeSessionId, gate: { url: gateUrl }, claudeVersion, wrapped: sandboxSupported(d.sandbox?.platform) });
-    let args = withKeyHeader(l.args, key);
+    // 型付きの起動 option を sub 向けに変換する（Issue #126。argv は読み直さない）。option が無い（claude 以外の）起動は開かない
+    if (spec.options?.kind !== "claude") {
+      d.revoke(key);
+      throw new Error("一時チャットの起動の option（claude）が無いので開けない");
+    }
+    const l = buildTempLaunchOf({ session, main: { command: spec.command, env: spec.env, cwd: spec.cwd, options: spec.options }, subToken: token, claudeSessionId, gate: { url: gateUrl }, claudeVersion, wrapped: sandboxSupported(d.sandbox?.platform) });
+    const o = l.options;
+    // bantou の MCP の header（X-Bantou-Session）を、一時チャットの鍵にする（窓口は鍵で役割を決める）
+    const servers = o.mcpConfig?.mcpServers as Record<string, { headers?: Record<string, string> } | undefined> | undefined;
+    const bantou = servers && typeof servers === "object" ? servers.bantou : undefined;
+    if (bantou) bantou.headers = { ...(bantou.headers ?? {}), "X-Bantou-Session": key };
     // 参照フォルダの plugin は写しを渡す（遅い mount を claude に読ませない。initialize の答えがその分だけ遅れるため）
-    const plugins = pluginDirsOf(args);
+    const plugins = o.pluginDirs ?? [];
     if (refs && plugins.length > 0) {
       const p = await refs.prepare(plugins);
-      args = withPluginCopies(args, p.map);
+      // 写しに替える。写しの無い物は外す
+      const copies = plugins.flatMap((dir) => {
+        const to = p.map.get(dir);
+        return to !== undefined ? [to] : [];
+      });
+      if (copies.length > 0) o.pluginDirs = copies;
+      else delete o.pluginDirs;
       if (p.stale.length > 0) log(`一時チャット: 参照フォルダの応答が遅いので前の写しを使う: session=${session} ${p.stale.join(", ")}`);
       if (p.dropped.length > 0) {
         log(`一時チャット: 参照フォルダの応答が遅いので読まずに開く: session=${session} ${p.dropped.join(", ")}`);
-        args = withNote(args, `参照フォルダの skill・command・agent（${p.dropped.join(", ")}）は、置き場の応答が遅いので今回は読み込んでいない。`);
+        o.appendSystemPrompt = noted(o.appendSystemPrompt, `参照フォルダの skill・command・agent（${p.dropped.join(", ")}）は、置き場の応答が遅いので今回は読み込んでいない。`);
       }
-    }
-    const bad = checkTempArgs(args);
-    if (bad.length > 0) {
-      d.revoke(key);
-      throw new Error(`一時チャットの起動の引数が安全でない: ${bad.join(", ")}`);
     }
     const env: NodeJS.ProcessEnv = { ...l.env, ...d.env };
     const configDir = d.claudeConfigDir ?? claudeConfigDirFor(env);
     configDirs.set(key, configDir);
-    let launch = { command: d.claudePath ?? l.command, prefixArgs: d.prefixArgs ?? [], args };
+    let launch = { command: d.claudePath ?? l.command, prefixArgs: d.prefixArgs ?? [] };
     // 2 枚目の壁（macOS）: claude の process 全体を sandbox-exec で包む。用意できない時は開かない（素通しにしない）
     if (sandboxSupported(d.sandbox?.platform)) {
       try {
@@ -237,7 +208,13 @@ export function createTempChats(d: TempChatsDeps): TempChats {
         const senv = sandboxEnv(tmpDir);
         Object.assign(env, senv);
         const w = wrapInSandbox(profile, launch.command, exec);
-        launch = { command: w.command, prefixArgs: [...w.prefixArgs, ...launch.prefixArgs], args: withNote(pinSettingsEnv(args, senv), SANDBOX_NOTE) };
+        // settings の env にも同じ値を固定する（利用者の settings.json の env が TMPDIR などを外へ向けない）。settings が無ければそのまま
+        if (o.settings) {
+          const cur = typeof o.settings.env === "object" && o.settings.env !== null && !Array.isArray(o.settings.env) ? (o.settings.env as Record<string, unknown>) : {};
+          o.settings = { ...o.settings, env: { ...cur, ...senv } };
+        }
+        o.appendSystemPrompt = noted(o.appendSystemPrompt, SANDBOX_NOTE);
+        launch = { command: w.command, prefixArgs: [...w.prefixArgs, ...launch.prefixArgs] };
       } catch (e) {
         d.revoke(key);
         throw new Error(`書き込みを止める仕組み（macOS の sandbox）を用意できないので開けない: ${(e as Error).message}`);
@@ -248,12 +225,17 @@ export function createTempChats(d: TempChatsDeps): TempChats {
     let ended = false;
     let stderrTail = "";
     let spawnedPid: number | undefined;
-    const stream = claudeStreamOptsFromArgs(launch.args);
+    // 受理の検査: 最後の形の型付き option を確かめる（sandbox の注記・env の固定も入った後の物。argv は読み直さない）
+    const bad = checkTempOptions(o);
+    if (bad.length > 0) {
+      d.revoke(key);
+      throw new Error(`一時チャットの起動の引数が安全でない: ${bad.join(", ")}`);
+    }
     const reg = createRegistry([
       claudeInteractivePlugin({
         // 実行 file の存在は見ない（起動の失敗は spawn として返る。今までの一時チャットと同じ）
         resolveClaude: async () => launch.command,
-        prefixArgs: [...launch.prefixArgs, ...extraArgsOf(launch.args)],
+        prefixArgs: [...launch.prefixArgs, ...tempExtraArgsOf(o)],
         // 起動の失敗の log に残す stderr の尻尾を driver から横取りする
         driverFactory: (o) => {
           const drv = (d.driverFactory ?? startClaudeStream)({ ...o, onStderr: (t) => { stderrTail = (stderrTail + t).slice(-4000); o.onStderr?.(t); } });
@@ -289,15 +271,15 @@ export function createTempChats(d: TempChatsDeps): TempChats {
       request: {
         cwd: l.cwd,
         profileRef: "",
-        modelValue: stream.model ?? null,
+        modelValue: o.model ?? null,
         env: Object.fromEntries(Object.entries(env).filter((e): e is [string, string] => typeof e[1] === "string")),
-        permissionPolicy: { mode: stream.permissionMode ?? "default" },
+        permissionPolicy: { mode: o.permissionMode },
         providerOptions: {
           claude: {
-            ...(stream.appendSystemPrompt ? { appendSystemPrompt: stream.appendSystemPrompt } : {}),
-            ...(stream.pluginDirs ? { pluginDirs: stream.pluginDirs } : {}),
-            mcpConfig: stream.mcpConfig ?? null,
-            settings: stream.settings ?? null,
+            ...(o.appendSystemPrompt ? { appendSystemPrompt: o.appendSystemPrompt } : {}),
+            ...(o.pluginDirs?.length ? { pluginDirs: o.pluginDirs } : {}),
+            mcpConfig: o.mcpConfig ? JSON.stringify(o.mcpConfig) : null,
+            settings: o.settings ? JSON.stringify(o.settings) : null,
           },
         },
       },

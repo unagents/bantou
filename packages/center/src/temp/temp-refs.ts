@@ -135,20 +135,3 @@ export function createTempRefs(o: { stateDir: string; log?: (m: string) => void;
     },
   };
 }
-
-/** 引数の `--plugin-dir` の値。 */
-export const pluginDirsOf = (args: readonly string[]): string[] => args.flatMap((a, i) => (a === "--plugin-dir" && args[i + 1] !== undefined ? [args[i + 1]!] : []));
-
-/** `--plugin-dir` を写しに替える。写しの無い物は外す。 */
-export function withPluginCopies(args: readonly string[], map: PreparedRefs["map"]): string[] {
-  const out: string[] = [];
-  for (let i = 0; i < args.length; i++) {
-    if (args[i] !== "--plugin-dir" || args[i + 1] === undefined) {
-      out.push(args[i]!);
-      continue;
-    }
-    const to = map.get(args[++i]!);
-    if (to !== undefined) out.push("--plugin-dir", to);
-  }
-  return out;
-}
