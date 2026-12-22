@@ -388,7 +388,7 @@ async function tempChat(stop: "exit" | "late") {
   const claude = fakeClaude({ stop });
   const temp = createTempChats({
     hub, budget, gateUrl: () => "http://127.0.0.1:1/temp-gate", sandbox: { platform: "linux" }, claudeConfigDir: dir, claudeVersion: async () => "2.1.400",
-    launch: async () => ({ ok: true, command: "claude", args: ["--permission-mode", "default"], env: { BANTOU_SESSION_TOKEN: "t" }, cwd: ROOT }),
+    launch: async () => ({ ok: true, command: "claude", args: ["--permission-mode", "default"], env: { BANTOU_SESSION_TOKEN: "t" }, cwd: ROOT, options: { kind: "claude", permissionMode: "default", mcpConfig: null, settings: null } }),
     revoke: () => {}, canOpen: () => undefined, mainSend: async () => ({ ok: false, reason: "x" }), driverFactory: claude.factory,
   });
   cleanups.push(() => temp.closeAll());

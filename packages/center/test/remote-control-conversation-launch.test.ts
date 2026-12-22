@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseConfig, type ProjectConfig } from "../src/config.js";
 import { createCore } from "../src/core.js";
-import { claudeStreamOptsFromArgs } from "../src/agents/claude/launch.js";
+import { claudeStreamOptsOf } from "../src/agents/claude/launch.js";
+import type { ClaudeLaunchOptions } from "../src/agents/launch-options.js";
 import { createRemoteControlSupervisor } from "../src/remote-control.js";
 import { createSessionTokens } from "../src/session-auth.js";
 import { CLAUDE_PARENT_SESSION_ENV_NAMES } from "../src/agents/claude/parent-env.js";
@@ -36,7 +37,7 @@ test("conversationLaunch: 名前つきの agent の実行 file・CLAUDE_CONFIG_D
   // token は入っている事だけを見る（値は出さない）
   assert.equal(typeof r.env.BANTOU_SESSION_TOKEN, "string");
   assert.ok((r.env.BANTOU_SESSION_TOKEN ?? "").length > 0);
-  const s = claudeStreamOptsFromArgs(r.args);
+  const s = claudeStreamOptsOf(r.options as ClaudeLaunchOptions);
   assert.equal(s.model, "opus-x");
   assert.equal(s.permissionMode, "auto");
   assert.ok(s.mcpConfig);
@@ -85,7 +86,7 @@ test("conversationLaunch: 親 session の env と古い token は渡さず、鍵
     const argv = r.args.join("\0");
     for (const s of SECRETS) assert.ok(!argv.includes(s), s);
     assert.ok(!argv.includes(r.env.BANTOU_SESSION_TOKEN ?? "\0"));
-    const s = claudeStreamOptsFromArgs(r.args);
+    const s = claudeStreamOptsOf(r.options as ClaudeLaunchOptions);
     const servers = Object.keys((JSON.parse(s.mcpConfig!) as { mcpServers: Record<string, unknown> }).mcpServers);
     assert.ok(servers.includes("bantou"), servers.join(","));
     assert.ok(servers.length >= 3, servers.join(","));

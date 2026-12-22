@@ -5,7 +5,6 @@
 import type { ConversationSupervisor } from "../../conversation/conversation-supervisor.js";
 import type { ConversationCreateInput } from "../descriptor.js";
 import { selfCommand } from "../../status-line.js";
-import { jaiStartFromArgs } from "./launch.js";
 import { jaiChildEnv } from "./sdk.js";
 import { createJaiConversationSupervisor } from "./supervisor.js";
 
@@ -35,7 +34,8 @@ export function createJaiConversation(i: ConversationCreateInput): ConversationS
     cwd: i.cwd,
     env: jaiChildEnv(i.env),
     ...(c?.jaiDriverFactory ? { driverFactory: c.jaiDriverFactory } : {}),
-    start: jaiStartFromArgs(i.launch?.args),
+    // 起動の組み立てが解決した start をそのまま渡す（argv は読み直さない。Issue #126）
+    start: i.launch?.options?.kind === "jai" ? i.launch.options.start : {},
     ...(i.resumeSessionId ? { resumeSessionId: i.resumeSessionId } : {}),
     ...(i.firstMessage ? { firstMessage: i.firstMessage, ...(i.onFirstMessage ? { onFirstMessage: i.onFirstMessage } : {}) } : {}),
     onStateChange: i.onStateChange,

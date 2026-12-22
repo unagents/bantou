@@ -8,7 +8,7 @@ import { createBufferBudget } from "../src/conversation/buffer-budget.js";
 import { createConversationHub } from "../src/conversation/conversation-hub.js";
 import { buildClaudeStreamArgs } from "../src/agents/claude/launch.js";
 import { createTempChats, type TempChatsDeps } from "../src/temp/temp-chats.js";
-import { checkSandbox, claudeConfigDirFor, makeTempTmpDir, pinSettingsEnv, realPath, removeTempTmpDir, SANDBOX_EXEC, SANDBOX_NOTE, sandboxEnv, sandboxProfile, sandboxSupported, sweepTempTmpDirs, tempTmpDir, wrapInSandbox } from "../src/temp/temp-sandbox.js";
+import { checkSandbox, claudeConfigDirFor, makeTempTmpDir, realPath, removeTempTmpDir, SANDBOX_EXEC, SANDBOX_NOTE, sandboxEnv, sandboxProfile, sandboxSupported, sweepTempTmpDirs, tempTmpDir, wrapInSandbox } from "../src/temp/temp-sandbox.js";
 import { testTmp } from "./helpers/test-tmp.js";
 
 const ID = "11111111-2222-4333-8444-555555555555";
@@ -63,12 +63,6 @@ test("包み方: sandbox-exec -p <profile> <claude>。env は TMPDIR へ向け�
   assert.deepEqual(wrapInSandbox("P", "/bin/claude"), { command: SANDBOX_EXEC, prefixArgs: ["-p", "P", "/bin/claude"] });
   const e = sandboxEnv("/s/t");
   assert.deepEqual([e.TMPDIR, e.CLAUDE_CODE_TMPDIR, e.TMPPREFIX, e.GIT_OPTIONAL_LOCKS, e.npm_config_cache], ["/s/t/", "/s/t", "/s/t/zsh", "0", "/s/t/npm"]);
-  const args = pinSettingsEnv(["-p", "--settings", JSON.stringify({ env: { TMPDIR: "/evil", KEEP: "1" }, hooks: {} })], e);
-  const s = JSON.parse(args[2]!);
-  assert.equal(s.env.TMPDIR, "/s/t/");
-  assert.equal(s.env.KEEP, "1");
-  assert.deepEqual(s.hooks, {});
-  assert.deepEqual(pinSettingsEnv(["-p"], e), ["-p"]);
   assert.equal(claudeConfigDirFor({ CLAUDE_CONFIG_DIR: "/c", HOME: "/h" }), "/c");
   assert.equal(claudeConfigDirFor({ HOME: "/h" }), "/h/.claude");
   assert.equal(sandboxSupported("darwin"), true);
@@ -103,14 +97,14 @@ test("TMPDIR: id ごとに 700 で作り、在れば失敗、消すのは自分�
 });
 
 /** 偽の driver で、起こそうとした形だけを見る。 */
-function chats(over: Partial<TempChatsDeps>, spec: { args?: string[]; env?: NodeJS.ProcessEnv } = {}) {
+function chats(over: Partial<TempChatsDeps>, spec: { args?: string[]; env?: NodeJS.ProcessEnv; settings?: Record<string, unknown> } = {}) {
   const revoked: string[] = [];
   const launched: { claudePath: string; prefixArgs?: string[]; env: NodeJS.ProcessEnv; stream?: { settings?: string | null; appendSystemPrompt?: string } }[] = [];
   const budget = createBufferBudget({ epoch: "e" });
   const temp = createTempChats({
     hub: createConversationHub({ budget }),
     budget,
-    launch: async () => ({ ok: true, command: "/opt/claude", args: spec.args ?? buildClaudeStreamArgs({ permissionMode: "default" }), env: { HOME: "/h", BANTOU_SESSION_TOKEN: "tok", ...spec.env } as NodeJS.ProcessEnv, cwd: ROOT }),
+    launch: async () => ({ ok: true, command: "/opt/claude", args: spec.args ?? buildClaudeStreamArgs({ permissionMode: "default" }), env: { HOME: "/h", BANTOU_SESSION_TOKEN: "tok", ...spec.env } as NodeJS.ProcessEnv, cwd: ROOT, options: { kind: "claude", permissionMode: "default", mcpConfig: null, settings: spec.settings ?? null } }),
     revoke: (k) => void revoked.push(k),
     canOpen: () => undefined,
     mainSend: () => ({ ok: false, reason: "-" }),
@@ -167,7 +161,7 @@ test("macOS 以外は今までどおり（包まない・TMPDIR を作らない�
 
 test("macOS: claude は sandbox-exec で包まれ、env・settings・指示が壁に合う", MAC, async () => {
   const st = fresh();
-  const { temp, launched } = chats({ stateDir: st }, { args: buildClaudeStreamArgs({ permissionMode: "default", settings: JSON.stringify({ env: { TMPDIR: "/evil" } }) }) });
+  const { temp, launched } = chats({ stateDir: st }, { settings: { env: { TMPDIR: "/evil" } } });
   await temp.open("proj");
   const l = launched[0]!;
   assert.equal(l.claudePath, SANDBOX_EXEC);

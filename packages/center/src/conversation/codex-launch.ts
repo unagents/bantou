@@ -5,7 +5,7 @@ import { selfAndAncestors } from "./launch-gate.js";
 export {
   PERMISSION_MODE_TO_CODEX,
   CODEX_DEFAULT_PERMISSION,
-  codexAppServerFromArgs,
+  codexAppServerOf,
   codexPermissionOf,
   readCodexTrustedProjects,
   readCodexWorkspaceWriteNetworkAccess,
