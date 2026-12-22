@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, test } from "node:test";
+import { setJaiModelsReaderForTest } from "../src/agent-catalogs.js";
 import { createAgentEventHub } from "../src/agents/events-hub.js";
 import type { AgentEvent } from "../src/agents/types.js";
 import { setProbeForTest } from "../src/agents/registry.js";
@@ -208,6 +209,9 @@ test("sweep: いなくなった session の since を消す（同名で作り直
 // ---- 本物の SessionManager（usage-wiring と同じ配線）----
 let dir: string;
 /** center の確かめを通す為の、SDK の置き場の偽物（repo の .jai-sdk/<版>/。作った時だけ後で消す。SDK の中身は無い）。 */
+// JAI の一覧は置き場の models.json から読む（#112）。この host に SDK が在っても結果が変わらない様、無い物として固定する
+beforeEach(() => { setJaiModelsReaderForTest(() => null); });
+afterEach(() => { setJaiModelsReaderForTest(null); });
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "center-jai-usage-"));
 });
