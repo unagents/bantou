@@ -38,7 +38,8 @@ export async function jaiProjectKeyPlace(env: Record<string, string | undefined>
 /** 在りかは在るが、SDK が起動で必ず断る形（上流 v0.2.0 の project_key.rs の resolve と同じ規則）。 */
 export type JaiProjectKeyProblem = "env_empty" | "env_chars" | "file_perm";
 
-// Rust の str::trim・char::is_whitespace（White_Space）・char::is_control（Cc）と同じ集合
+// Rust の str::trim・char::is_whitespace（White_Space）・char::is_control（Cc）と同じ集合（rustc 1.98.1 と node 24 で全 code point を測って一致）。
+// JS の trim() は集合が違う（U+0085 を除かず、U+FEFF を除く）ので使わない。
 const EDGE_WS = /^\p{White_Space}+|\p{White_Space}+$/gu;
 const BAD_CHAR = /[\p{White_Space}\p{Cc}]/u;
 
@@ -63,6 +64,7 @@ export async function jaiProjectKeyState(env: Record<string, string | undefined>
   try {
     const pj = join(jaiDefaultDir(env as NodeJS.ProcessEnv), "project.json");
     if (await fs.exists(pj)) {
+      // win32 かどうかは、この process の OS で見る（probe は先に host.platform と process.platform が同じ事を確かめている）
       const mode = process.platform === "win32" || !fs.mode ? null : await fs.mode(pj);
       return mode !== null && (mode & 0o077) !== 0 ? "file_perm" : "project_file";
     }
@@ -73,7 +75,7 @@ export async function jaiProjectKeyState(env: Record<string, string | undefined>
     const profiles = isRec(v) ? v.profiles : undefined;
     const jai = isRec(profiles) ? profiles.jai : undefined;
     if (!isRec(jai) || jai.env !== "production") return null;
-    return typeof jai.apiKey === "string" && jai.apiKey.trim() !== "" ? "legacy_profile" : null;
+    return typeof jai.apiKey === "string" && jai.apiKey.replace(EDGE_WS, "") !== "" ? "legacy_profile" : null;
   } catch { return null; }
 }
 

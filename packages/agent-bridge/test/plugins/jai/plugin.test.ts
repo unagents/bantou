@@ -261,6 +261,8 @@ describe("jai plugin", () => {
     assert.equal(await jaiProjectKeyPlace(env, mkfs(legacy({ jai: { apiKey: "k" } }))), null, "env の明示が無い");
     assert.equal(await jaiProjectKeyPlace(env, mkfs(legacy({ other: { env: "production", apiKey: "k" } }))), null, "別の profile は読まない");
     assert.equal(await jaiProjectKeyPlace(env, mkfs(legacy({ jai: { env: "production", apiKey: " " } }))), null, "鍵が空");
+    assert.equal(await jaiProjectKeyPlace(env, mkfs(legacy({ jai: { env: "production", apiKey: "\u0085" } }))), null, "U+0085 だけは Rust の trim で空（JS の trim() は除かない）");
+    assert.equal(await jaiProjectKeyPlace(env, mkfs(legacy({ jai: { env: "production", apiKey: "\uFEFF" } }))), "legacy_profile", "U+FEFF は Rust の空白ではない（JS の trim() は除く）");
     assert.equal(await jaiProjectKeyPlace(env, mkfs({ [LEGACY]: JSON.stringify({ apiKey: "k" }) })), null, "トップレベルの鍵は読まない");
     assert.equal(await jaiProjectKeyPlace(env, mkfs({ [LEGACY]: "{not json" })), null);
     assert.equal(await jaiProjectKeyPlace(env, mkfs({})), null);
@@ -268,7 +270,11 @@ describe("jai plugin", () => {
     assert.equal(await jaiProjectKeyState({ ...env, JAI_PROJECT_API_KEY: "" }, mkfs({ [PJ]: "x" })), "env_empty");
     assert.equal(await jaiProjectKeyState({ ...env, JAI_PROJECT_API_KEY: " \u3000\n" }, mkfs({ [PJ]: "x" })), "env_empty", "空白だけ（全角の空白を含む）");
     assert.equal(await jaiProjectKeyState({ ...env, JAI_PROJECT_API_KEY: "  k\n" }, mkfs({})), "env", "前後の空白は除く");
-    for (const bad of ["a b", "a\tb", "a\u0000b", "a\u007fb", "a\u3000b"]) {
+    assert.equal(await jaiProjectKeyState({ ...env, JAI_PROJECT_API_KEY: "\u0085" }, mkfs({})), "env_empty", "U+0085 は空白");
+    for (const ok of ["\u200Ek", "k\u200F", "\uFEFFk", "k\u200B", "\u180Ek"]) {
+      assert.equal(await jaiProjectKeyState({ ...env, JAI_PROJECT_API_KEY: ok }, mkfs({})), "env", "Rust の空白でも制御文字でもない字は SDK も断らない");
+    }
+    for (const bad of ["a b", "a\tb", "a\u0000b", "a\u007fb", "a\u3000b", "a\u0085b", "a\u000bb", "a\u009fb"]) {
       assert.equal(await jaiProjectKeyState({ ...env, JAI_PROJECT_API_KEY: bad }, mkfs({ [PJ]: "x" })), "env_chars");
       assert.equal(await jaiProjectKeyPlace({ ...env, JAI_PROJECT_API_KEY: bad }, mkfs({ [PJ]: "x" })), null, "使えない env から下位へ落ちない");
     }
