@@ -31,6 +31,8 @@
   "devDependencies": {
     "@agent-hand/bantou-agent-bridge": "workspace:*",
     "@agent-hand/bantou-protocol": "^0.2.0",
+    "@kuroco/contract": "https://raw.githubusercontent.com/unagents/kuroco/b3fe0a1c4e7fabd3cc3a581afb43c3010c3ea88d/candidates/ddcb200db8a118d916793d26b368b2bcd81dd828/kuroco-contract-0.0.0.tgz",
+    "@kuroco/runtime": "https://raw.githubusercontent.com/unagents/kuroco/b3fe0a1c4e7fabd3cc3a581afb43c3010c3ea88d/candidates/ddcb200db8a118d916793d26b368b2bcd81dd828/kuroco-runtime-0.0.0.tgz",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@types/node": "^22.0.0",
     "h3": "^1.15.11",
