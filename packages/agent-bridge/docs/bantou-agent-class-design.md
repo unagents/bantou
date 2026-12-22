@@ -84,7 +84,7 @@ declare function createBantouAgent(options: BantouAgentOptions): BantouAgent;
 - 1 個 = 生成から終端（`run_end`）までの 1 実行。turn ごとには作らない。対話では何回 `send` しても同じ 1 個。
 - 予期しない終了からの自動の起こし直しは実行部が持つ（`agent-bridge/src/runtime/events.ts` の `DividerBody` の `restart`・`attempt`）。同じ 1 個のまま続く。
 - 眠りからの起こし・リセッション・モデル変更に伴う起こし直しは、所有者が `close` してから `resumeRef` を付けて新しく生成する。終端の 1 個は使い回さない。
-- 所有者は 4 か所。`center/src/agents/claude/conversation.ts:47`・`center/src/agents/codex/conversation.ts:57`・`center/src/temp/temp-chats.ts:267`（いずれも `createAgentConversation` を呼ぶ）と、`server/server/utils/bantou/worker.ts:225`。host に 1 つの窓口や、実行の一覧は置かない。
+- 所有者は 4 か所。`center/src/agents/claude/conversation.ts:47`・`center/src/agents/codex/conversation.ts:57`・`center/src/temp/temp-chats.ts:267`（いずれも `createAgentConversation` を呼ぶ）と、`server/server/utils/bantou/worker.ts:225`（`registry.create`。`start` は `:226`）。host に 1 つの窓口や、実行の一覧は置かない。
 
 ### 2.2 BantouAgent が持つ責務
 1. 所有者が選んだ実行部と起動の設定を受け、実行 1 つを始める事。
