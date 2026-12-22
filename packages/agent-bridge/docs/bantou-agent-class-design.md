@@ -77,12 +77,17 @@ interface AgentDefinition {
   "agents": {
     "agent-a": {
       "entry": "./agent-a.mjs",
-      "models": ["model-a", "model-b"],
+      "models": [
+        { "key": "model-a", "value": "..." },
+        { "key": "model-b", "value": "..." }
+      ],
       "defaultModel": "model-a"
     },
     "agent-b": {
       "entry": "./agent-b.mjs",
-      "models": ["model-c"],
+      "models": [
+        { "key": "model-c", "value": "..." }
+      ],
       "defaultModel": "model-c"
     }
   }
@@ -90,7 +95,7 @@ interface AgentDefinition {
 ```
 
 - 1アセットに複数のエージェント定義を含める。1回の `load(repo)` の後で `listAgents()` がそのアセットの全エージェント名を返し、`getAgent(name)` が該当する定義を返す。各エージェントは自身の入口ファイル・モデル一覧・組み込み既定モデルを持つ。上記JSONのフィールド表現は構造例であり、複数エージェント入りの実機検査は未実施。
-- `version` はその配布物自身の版を示す。エージェント名の検証規則は検証実装の単体agentと同様に、小文字英数字で始まる英数字・ドット・_・- の最大64文字とする候補。入口は配布物内の .mjs、親ディレクトリ参照は禁止。モデル名は空文字不可・重複禁止、defaultModel は models 内の値。入口ファイルの存在も検証する。
+- `version` はその配布物自身の版を示す。エージェント名の検証規則は検証実装の単体agentと同様に、小文字英数字で始まる英数字・ドット・_・- の最大64文字とする候補。入口は配布物内の .mjs、親ディレクトリ参照は禁止。`models` は `{ key, value }` の配列とする。`key` はモデル名（named export・getModelの指定に対応）で空文字不可・重複禁止、`defaultModel` は models 内のいずれかのkeyを指定する。`value` の具体的な意味・型は未確定。入口ファイルの存在も検証する。
 - 入口ファイルはモデルIDと同じ named export を持つ。default export やプラグイン固有の取得分岐は使用しない。
 
 #### 1.4.3 取得から参照までの処理順序
@@ -102,7 +107,7 @@ interface AgentDefinition {
 | 3 | アーカイブ取得・SHA-256照合 | 許可済みの取得元から配布物を取得し、実バイトと配布元から得た検証用digestの一致を確認してから展開。 |
 | 4 | 展開・manifest検証 | 既存Kurocoのgunzip/tar処理、展開先外へのパス拒否、manifestのversionと各エージェント定義の入口/model/既定モデルを確認。 |
 | 5 | 配置 | 一時ディレクトリで書き切り、版＋digest別のローカル配置へ移動し、成功後は取得済みアセット内のエージェント定義を参照可能にする。 |
-| 6 | 定義の参照 | listAgentsは取得済みアセット内のエージェント名一覧、getAgentは同じアセット内の指定名のエージェント定義、listModelsはそのエージェントに属するモデル名一覧を返す。 |
+| 6 | 定義の参照 | listAgentsは取得済みアセット内のエージェント名一覧、getAgentは同じアセット内の指定名のエージェント定義、listModelsはそのエージェントに属するmodelsのkeyに対応するモデル名一覧を返す。 |
 
 検証実装の既定上限：アーカイブ32 MiB、展開後64 MiB、200エントリ。これらの数値は実装観測値であり製品の固定値としては未確定。取得先の許可判定は呼出側から渡し、既定はHTTPS不許可。
 
@@ -118,7 +123,7 @@ const model = await agent.getModel() // manifest の既定
 const { query, abort } = createKuroco({ model, ...options })
 ```
 
-明示指定と既定指定は同じ処理を通る。指定モデル名がmanifest内に存在するか確認し、入口を動的import、named exportが関数であることを確認した上で呼び出す。戻り値をそのままDIする。モデル照会でSDKの実行開始はしない。
+明示指定と既定指定は同じ処理を通る。指定モデル名がmanifestのmodelsのkeyに存在するか確認し、入口を動的import、named exportが関数であることを確認した上で呼び出す。戻り値をそのままDIする。モデル照会でSDKの実行開始はしない。
 
 #### 1.4.5 異常時
 
