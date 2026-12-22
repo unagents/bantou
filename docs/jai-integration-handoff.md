@@ -2,7 +2,7 @@
 
 ## 最新の再開入口（2026-12-20：JAI は jai-tui の SDK を module として読む。`jai-host` は使わない。以下の全節より優先）
 
-- **SDK の取り方は替わった（この節の GitHub Packages・`bunfig.toml`・bun の cache・`jai-sdk-cache.sh` の記述より優先）。** SDK は公開の依存に無く、`packages/agent-bridge/scripts/jai/sdk.lock.json` に固定した版（0.1.19）を `packages/agent-bridge/scripts/jai/sdk.mjs` が認証つきの Release から置く。今の手順は `docs/ops/release.md` の 1.4・1.5 節。
+- **SDK の取り方は替わった（この節の GitHub Packages・`bunfig.toml`・bun の cache・`jai-sdk-cache.sh` の記述より優先）。** SDK は公開の依存に無く、`packages/agent-bridge/scripts/jai/sdk.lock.json` に固定した版（2026-12-22 から 0.2.0。Issue #117。それまでは 0.1.19）を `packages/agent-bridge/scripts/jai/sdk.mjs` が認証つきの Release から置く。今の手順は `docs/ops/release.md` の 1.4・1.5 節。
 
 - **release をする session（mac200）へ: する事は 3 つ。質問はしない。SDK は取らない・置かない（例外は 1 の block だけ。`docs/ops/release.md` の 0・1.4 節）。**
   1. `docs/ops/release.md` の 1.5 節の block（`# release: jai-sdk-update`）を 1 回流す（流す場所と前提は 1.5 節）。取得元が設定されていなければ `jai-sdk: 取得元が未設定（1.4 節。今の版のまま release する）`、取得元の Release を読めなければ `jai-sdk: Release を読めない（今の版のまま release する）` が出る。どちらも今の版のまま出すだけなので、そのまま次へ進む。ほかの結果の手は 1.5 節に在る。

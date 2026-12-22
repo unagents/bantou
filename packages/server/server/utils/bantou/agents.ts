@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { readFile, writeFile, access } from "node:fs/promises";
+import { readFile, writeFile, access, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { defaultExecutableResolveDeps, findInPath } from "@agent-hand/bantou-agent-bridge/runtime/executable";
 import { createBuiltinRegistry, type BuiltinRegistryOptions } from "@agent-hand/bantou-agent-bridge/plugins";
@@ -51,7 +51,7 @@ export const nodeCli: AgentDeps["cli"] = {
 export function makeAgentDeps(log: (m: string) => void): AgentDeps {
   return {
     cli: nodeCli,
-    fs: { readFile: (p) => readFile(p, "utf8"), writeFile: (p, d) => writeFile(p, d), exists: (p) => access(p).then(() => true, () => false) },
+    fs: { readFile: (p) => readFile(p, "utf8"), writeFile: (p, d) => writeFile(p, d), exists: (p) => access(p).then(() => true, () => false), mode: (p) => stat(p).then((s) => s.mode & 0o777, () => null) },
     logger: { debug: () => {}, info: (m) => log(m), warn: (m) => log(m), error: (m) => log(m) },
     credentials: { resolve: async () => null },
     approval: async () => ({ decision: "deny", reason: "worker run: permission requests are denied" }),

@@ -3,7 +3,7 @@
  * （agent-bridge の startInteractive）で動かす。stream の組み立て・process の管理・起こし直しは plugin の側。
  * test の差し替え（claudePath・prefixArgs・driverFactory）は plugin の deps へ渡す。
  */
-import { access } from "node:fs/promises";
+import { access, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { createRegistry, type AgentDeps, type AgentInstance, type AgentPlugin } from "@agent-hand/bantou-agent-bridge/runtime";
 import { claudeManifest } from "@agent-hand/bantou-agent-bridge/plugins/claude";
@@ -17,7 +17,7 @@ import type { ConversationCreateInput } from "../descriptor.js";
 export function hostDeps(log: (m: string) => void): AgentDeps {
   const noop = () => undefined;
   return {
-    fs: { readFile: async () => "", writeFile: async () => undefined, exists: (p: string) => access(p).then(() => true, () => false) },
+    fs: { readFile: async () => "", writeFile: async () => undefined, exists: (p: string) => access(p).then(() => true, () => false), mode: (p: string) => stat(p).then((s) => s.mode & 0o777, () => null) },
     cli: { launch: async () => { throw new Error("not used"); } },
     logger: { debug: noop, info: (m: string) => log(m), warn: (m: string) => log(m), error: (m: string) => log(m) },
     credentials: { resolve: async () => null },

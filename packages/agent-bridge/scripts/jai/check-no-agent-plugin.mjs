@@ -9,7 +9,7 @@
  * 目印（file 名の path と、中身の文字列の両方）:
  *   path: packages/agent-plugin/ の下・official-support-agent・plugins/{claude,codex}/・agent-plugin/{claude,codex}/・{claude,codex}/plugin.{ts,js,mjs,cjs}
  *   中身: manifest の形（schemaVersion: 1, id: "claude"|"codex", label:…transport: "cli"|"native-sdk"）・入口の関数（createClaudePlugin・createCodexPlugin・startCodexAppServer）
- *   JAI 区分: path（plugins/jai/・agent-plugin/jai/・jai/plugin.*）・中身（JAI_AGENT_ID, label:・plugins/jai/plugin・createJaiPlugin・jaiStudioProjectPresent）
+ *   JAI 区分: path（plugins/jai/・agent-plugin/jai/・jai/plugin.*）・中身（JAI_AGENT_ID, label:・plugins/jai/plugin・createJaiPlugin・jaiProjectKeyPlace・旧名の jaiStudioProjectPresent）
  *   pluginId の宣言や official-support-agent の文字列は中身の目印にしない（Center 本体が公式の宣言として持つため）。
  * 出す物: 成果物の中の path と目印の種類。終了コード: 0 = 無い（warn では見つけても 0）、1 = 見つけた（strict）・成果物が無い・開けない（strict）、2 = 使い方の誤り。
  */
@@ -40,7 +40,7 @@ export const JAI_NAME_RULES = [
 export const JAI_CONTENT_RULES = [
   [/\bJAI_AGENT_ID\s*,\s*label:/, "JAI の manifest の宣言"],
   [/plugins\/jai\/plugin/, "JAI の入口の path"],
-  [/\b(?:createJaiPlugin|jaiStudioProjectPresent)\b/, "JAI のアダプタの入口の関数"],
+  [/\b(?:createJaiPlugin|jaiProjectKeyPlace|jaiStudioProjectPresent)\b/, "JAI のアダプタの入口の関数"],
 ];
 const MAX_READ = 400 * 1024 * 1024;
 const ARCHIVE = /\.(tgz|tar\.gz|tar)$/;
