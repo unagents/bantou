@@ -31,8 +31,9 @@
 ### 2.1 責務
 
 - **Bantou**：エージェント・モデルの選択、実行設定の組み立て、既存の会話管理・履歴・UIへの接続。cap／workerのロールは共通のエージェント実体を利用する。
-- **Kuroco**：エージェントの共通実行I/F。入力・出力メッセージ・実行制御を提供し、個々のエージェント実装差分を吸収する。
-- 共通SDKの公開I/Fは [Claude Agent SDK（TypeScript）](https://code.claude.com/docs/en/agent-sdk/typescript) の設計を基準とする。Claudeプラグインは同SDKを薄くラップし、Codex・JAIプラグインは共通I/Fへ実装差分を変換する。プラグインの取得・モデル選択・DIはLoadAgentとKurocoの生成処理が担う。
+- **Kuroco**： [Claude Agent SDK（TypeScript）](https://code.claude.com/docs/en/agent-sdk/typescript) の設計に寄せた薄い共通ラッパー。DIされたエージェント実装を共通I/Fで利用可能にする。
+- **各エージェントプラグイン**：共通I/Fと自エージェント実装の差分を吸収する。Claudeは同SDKのI/Fが基準となるため接合に必要な変換は最小限となる。Codex・JAIはそれぞれのプラグイン内で変換を担う。
+- プラグインの取得・モデル選択・DIはLoadAgentとKurocoの生成処理が担う。
 
 ### 2.2 インスタンスの生成
 
