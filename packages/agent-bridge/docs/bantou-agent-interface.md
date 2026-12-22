@@ -73,6 +73,7 @@ interface BantouAgent {
 | `divider` | 実行部が持つ区切り（`restart` など） | 履歴へ記録。resession・wake の区切りは Bantou が入れる |
 | `turn_end`・`notice` | turn の終わり、知らせ | 履歴、最初の発言の結末 |
 | `resync` | 取り直しの合図。型（`ConversationEventBody`）には含まれるが、実行部の source（`agent-bridge/src`。test を除く）に出す箇所は無い。出しているのは `ConversationHub`（`conversation-hub.ts:126-127`）で、購読者への取り直しの合図 | 購読の取り直し（`ConversationHub`）。所有者はインスタンスからの `resync` を前提にしない |
+| `ask_order`・`send_wait` | 包みが取る印（`events.ts:76`・`:83`） | 会話の所有者は読んで履歴に足さない（`agent-conversation.ts:221-223`）。問いそのものは `AskBroker` が履歴に入れる |
 | `run_end` | 実行の終端（1 実行に 1 回）と結果（`RunResult`） | Worker の結果の通知、終端の扱い |
 
 ### 4.4 問い（承認・質問・計画）
@@ -120,7 +121,7 @@ interface BantouAgent {
 |---|---|---|---|
 | 1 | 使えるかの確かめ | `center/src/agents/registry.ts:73`（`plugin.create().probe`）、`server/.../agents.ts:123`（`inst.probe`）・`:176`（`check`）、`center/src/named-agents.ts:338`（`--version` を spawn） | 管理。既存の `AgentInstance.probe` を呼ぶ箇所のまま |
 | 2 | モデルの一覧 | `runtime/model-list.ts:125`（`extendCatalogFromModelList`）、`runtime/catalog.ts:33`（`resolveSelection`）、`center/src/agent-catalogs.ts:17`（`manifest(kind).catalog`）、`server/.../agents.ts:154`（`workerCapabilities`） | 管理。既存の catalog のまま |
-| 3 | 対話の起動 | `conversation/agent-conversation.ts:424`（`inst.start`。`mode: interactive`・`input` 空）、`agents/jai/supervisor.ts:203`（`createJaiSession`）・`:278` | 実行。生成（`createBantouAgent`） |
+| 3 | 対話の起動 | `conversation/agent-conversation.ts:424`（`inst.start`。`mode: interactive`・`input` 空）、`agents/jai/supervisor.ts:203`（`createJaiSession`）・`:278` | 実行。生成（`createBantouAgent`）。JAI の会話（`supervisor.ts:203`）は契約の plugin を通さない別の作りで、同じ外形に載せるかは未決（クラス設計の 6.1・8.2 の 3） |
 | 4 | 続きから・新しい会話の id | `agent-conversation.ts:123`（`resumeRef`）、`worker.ts:242`、`supervisor.ts:210` | 実行。生成の `request.resumeRef`・`newSessionId`。どちらを渡すかは Bantou |
 | 5 | 逐次出力・確定・Tool・task | `agent-conversation.ts:283`（`for await h.events`）・`:188-191`・`:218-275` | 実行。`events`。正規化と集約は実行部 |
 | 6 | 会話の id の知らせ | `agent-conversation.ts:218`（`provider_session`）、`descriptor.ts` の `onSessionId` | 実行。`events` の `provider_session`。保存は Bantou |
@@ -129,8 +130,8 @@ interface BantouAgent {
 | 9 | 最初の発言 | `descriptor.ts` の `firstMessage`・`onFirstMessage` | Bantou。いつ送るか・結末の覚え。送る操作は `send` |
 | 10 | 中断 | `resolvers/conversation.ts:207` | 実行。`interrupt` |
 | 11 | 承認・質問・計画 | `agent-conversation.ts:73`（`approvalBridge`）、`resolvers/conversation.ts:82`（`pending`）・`:166`（`answer`） | Bantou／実行部。`AskBroker` と、生成前に渡す `ToolApproval`。出た事は `events` |
-| 12 | 許可の mode の変更 | `resolvers/conversation.ts:179`（`supervisor.setPermissionMode`。`:176` は一時チャットの断り）、`schema-conversation.ts:86` | 実行。`setPermissionMode` |
-| 13 | モデルの変更 | `schema-mutation.ts:53`（`setSessionModel`。`restart`・`interrupt`）、`resolvers/conversation.ts:192`（`supervisor.setModel`）、`supervisor.ts:294` | 実行。`setModel`。未対応の時の起こし直しは Bantou |
+| 12 | 許可の mode の変更 | `resolvers/conversation.ts:179`（`supervisor.setPermissionMode`。`:176` は一時チャットの断り）、`schema-conversation.ts:86` | 実行。`setPermissionMode`。可否は `capabilities` の読み（`agent-conversation.ts:489`） |
+| 13 | モデルの変更 | `schema-mutation.ts:53`（`setSessionModel`。`restart`・`interrupt`）、`resolvers/conversation.ts:192`（`supervisor.setModel`）、`supervisor.ts:294` | 実行。`setModel`。可否は `capabilities` の読み（`agent-conversation.ts:489`）。未対応の時の起こし直しは Bantou |
 | 14 | 停止・起こし直し・眠り・リセッション | `agent-conversation.ts:385`（`handle.close`）・`:392`（`runAbort.abort()`。`:132` で作り `:426` で `start` に渡した `signal`）、`schema-mutation.ts:40-51`、`sessions.ts:797`（`s.stop`）・`:972-989`（区切りと、引き継げない時の新しい会話での起こし直し） | 実行／Bantou。`close`・生成の `signal` と新しい生成。判断と区切りは Bantou |
 | 15 | 予期しない終了からの復帰 | `supervisor.ts:13`（resume で 1 回）、`onRestart` | 実行部。実行部が起こし直す。`events` の `divider`（`restart`）で受ける |
 | 16 | 使用量 | `conversation/agent-events.ts:17`（`context`）、`descriptor.ts` の `onJaiUsage`、`usage-wiring.ts:12` | 実行。`events` の `context`。JAI の実測は既存の `providerOptions` の `onUsage` のまま |

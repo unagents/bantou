@@ -134,6 +134,7 @@ declare function createBantouAgent(options: BantouAgentOptions): BantouAgent;
 | `divider`（`restart`） | 区切りのうち resession・wake（`sessions.ts`） |
 | `turn_end`・`run_end`・`notice` | Worker の結果の通知、queue・tracker、log file |
 | `resync`（型（`ConversationEventBody`）には含まれるが、実行部の source（`agent-bridge/src`。test を除く）に出す箇所は無い。出しているのは `ConversationHub`（`conversation-hub.ts:126-127`）で、購読者への取り直しの合図） | 購読の取り直し（`ConversationHub`）。所有者はインスタンスからの `resync` を前提にしない |
+| `ask_order`・`send_wait`（包みが取る印。`events.ts:76`・`:83`） | 会話の所有者は読んで履歴に足さない（`agent-conversation.ts:221-223`）。問いそのものは `AskBroker` が履歴に入れる |
 
 ## 5. 旧 I/F 文書の 28 項目の再分類
 分類: **実行** = BantouAgent の公開の操作。**管理** = 実行 1 つとは寿命・責務が違い、既存の箇所に残す（新しい管理クラスは設計しない）。**Bantou** = 所有者の側の既存の処理。**実行部** = 共通実行部の責務で、BantouAgent は受け取るだけ。
