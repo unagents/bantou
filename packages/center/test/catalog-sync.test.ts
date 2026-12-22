@@ -202,6 +202,25 @@ test("読み直した file の登録外の server の state は捨てる", async
   } finally { f.cleanup(); }
 });
 
+test("登録から外れた server の state は、実行中も保存 file からも消える", () => {
+  const f = withFile();
+  try {
+    let regs = ["s1", "s2"];
+    let handler: any;
+    const link = { sendCatalog: async () => {}, onCatalogMessage: (fn: unknown) => { handler = fn; }, listCapabilities: async () => ({ brokerError: null, servers: [] }) } as any;
+    const svc = createCatalogSync({ store: f.store, link, registered: () => regs, stateFile: f.stateFile });
+    handler("s1", { kind: "state", state: st1(1) });
+    handler("s2", { kind: "state", state: st1(1) });
+    assert.deepEqual(Object.keys(JSON.parse(readFileSync(f.stateFile, "utf8")).states).sort(), ["s1", "s2"]);
+    regs = ["s1"];
+    assert.deepEqual(svc.statuses().map((s) => s.server), ["s1"]);
+    assert.deepEqual(Object.keys(JSON.parse(readFileSync(f.stateFile, "utf8")).states), ["s1"]);
+    regs = ["s1", "s2"]; // 再登録しても古い state は戻らない
+    assert.equal(svc.statuses().find((s) => s.server === "s2")?.applied, null);
+    svc.close();
+  } finally { f.cleanup(); }
+});
+
 test("照会の答え: snapshot と delta は schemaVersion を載せ、unchanged は載せない", async () => {
   const t = setup({ s1: newCaps });
   try {

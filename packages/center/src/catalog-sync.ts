@@ -125,6 +125,11 @@ export function createCatalogSync(o: {
     statuses() {
       const master = o.store.snapshot();
       const names = new Set([...o.registered()]);
+      // 登録から外れた Server の分は、実行中の控えからも保存 file からも消す
+      let pruned = false;
+      for (const k of [...states.keys()]) if (!names.has(k)) { states.delete(k); pruned = true; }
+      for (const k of [...notified.keys()]) if (!names.has(k)) notified.delete(k);
+      if (pruned) saveStates();
       return [...names].map((server) => {
         const st = states.get(server);
         return {
