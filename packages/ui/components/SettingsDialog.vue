@@ -615,7 +615,7 @@ const stateBadgeColor = computed(() => (status.value ? (attached.value && status
           :content="false"
           size="sm"
           class="w-full"
-          :ui="{ list: 'overflow-x-auto', trigger: 'shrink-0' }"
+          :ui="{ trigger: 'min-w-0 flex-1 whitespace-normal px-2 text-center' }"
           data-testid="center-tabs"
         >
           <!-- UTabs does not render attributes of its items on the triggers: the mark is drawn here so that it can be found -->
