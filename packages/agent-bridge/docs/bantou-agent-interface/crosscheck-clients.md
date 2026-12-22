@@ -97,7 +97,7 @@
 | §2.7 #1 起動・再開・リセッション（`startSession`・`continuation`） | 扱われている | 4.2（`start`・`resume`・`newConversationRef`）、6 章 #3・#4・#14。名前は違う（`startSession`/`continuation` ↔ `start`/`resume`） | 名前の差のみ。挙動は同じ |
 | #2 送信・#2b 追加送信（`queued`）・#2c 添付 | 扱われている | 4.3 の `send`・`SendReceipt.queued`・`capabilities.steer`、4.2 の `AgentInput.attachments`、6 章 #8 | 同じ |
 | #3・#4 逐次出力・確定 | 扱われている | 4.4 の `message_delta`・`message`、順序の約束（確定の後に同じ id の delta は出ない） | 同じ |
-| #5 Tool Call と結果（1 call に結果は最大 1） | 扱われている（言い方が違う） | 4.4（1 つの Tool Call の結果は `tool_result` 1 つ。複数の結果は `content` の配列）。案の `getToolCall`・`listToolCalls`・`kind` は正に無い | 結果が 1 つの点は同じ（UI `conversationView.ts:74,78` は 1 `toolUseId` に 1 結果）。案の「2 つ目は捨てて notice」（N7）は今と違う: UI は 2 つ目で**上書き**（`results.set`）。Center 側（`agent-conversation.ts:190`）は `openCalls.delete` するだけ（2 つ目の扱いは未確認） |
+| #5 Tool Call と結果（1 call に結果は最大 1） | 扱われている（言い方が違う） | 4.4（1 つの Tool Call の結果は `tool_result` 1 つ。複数の結果は `content` の配列）。案の `getToolCall`・`listToolCalls`・`kind` は正に無い | 結果が 1 つの点は同じ（UI `conversationView.ts:74,78` は 1 `toolUseId` に 1 結果）。案の「2 つ目は捨てて notice」（N7）は今と違う: UI は 2 つ目で**上書き**（`results.set`）。Center 側（`agent-conversation.ts:186-190`）の `track` は `openCalls.delete` するだけで、重複を弾く処理は無い（読んで確かめた）。よって案の「捨てて notice」は今に無い新しい挙動 |
 | #6・#7・#7c 承認・選択型質問・計画 | 扱われている | 4.5（`kind: "permission"\|"question"\|"plan"`・`answerAsk`） | 同じ |
 | #7b 自由記述（`freeText` は全 agent で false） | 違う扱い | 4.5 は `allowFreeText: boolean` を問いごとに持ち、`AskAnswer.answers` は `string \| string[]`（自由記述または選んだ label）。案は「型を足さない。`answers[問い] = string[]`」 | 画面に自由記述の欄は無い（`git grep freeText\|allowFreeText` が `ui`・`center/src` で 0 件。`AskQuestion.vue`）。今の挙動は「選択肢だけ」で案に合う。正は先に自由記述を契約へ入れている（現行に無い機能。**推測**: 将来の拡張を見込んだ物） |
 | #8・#8b・#8c 状態・進捗・使用量 | 扱われている（細部は違う） | 4.4 の `state`・`usage`、5.1。**進捗（`progress.changed`・背景作業の数）は正に無い**: `task` event（`status` running/completed 等）だけ | 画面は背景作業の数を使う（U-28 `StatusBar.vue`、`sessionFields` の `background`）。正の `task` で数えられるかは未確認（**推測**） |
@@ -116,7 +116,7 @@
 | 知らせの差し込み（`send` の `origin: "peer"\|"system"`・`message.delivered`） | 違う扱い | 正は 4.3 の `send`・`SendReceipt`（`started`）で受ける。`origin` は無い（`AgentInput` は `text`・`attachments` だけ）。「発言元（peer・center）」は 6 章 #8 の外 | 今の Center は `conversation-notice.ts` の `running`・`enqueue`・`alreadyDelivered`（案の根拠）。送り手を持つ物は `sessions.ts` の `s.send`（A.2 `:409`「text・送り手」）。**正は送り手を I/F に出さず Bantou が持つ形**。どちらかは今の挙動からは決められない（送り手が agent に届くかは未確認） |
 | 実行 file の確認・版（`available`・`unavailableReason`・`version`） | 扱われている | 4.1 の `AgentAvailability`（`available:false` の `code`・`message`、`version`）。5.3 の `executable_missing`。実行 file の path は出さない（8 章 8） | 同じ |
 | 一時チャット（`startSession({tempChat:{toolPolicy}})`・`capabilities.tempChat`） | 違う扱い | 正は `permission.sandbox`・`allowedTools`・`disallowedTools`（4.2）と、6 章 #23（`start`（interactive）・`close`）。`tempChat`・`toolPolicy` の能力は無い。「claude 以外は無効」は正に無い | 実物 `ui/composables/tempChat.ts:22`（claude 以外は無効。agent 名の分岐）。正は 8 章 1 の範囲（`temp/`）で名前分岐を禁じるが、画面側の分岐（U-43）は範囲外 |
-| 使用量・context（`usage.updated`・`UsageReport`・`model`） | 違う扱い | 正は 4.4 の `usage` event、`AgentUsage = {usedTokens; windowTokens; updatedAt}`。`percent`・`model` は無い | 実物の JAI は `runModel`・`runAgeMs` を持つ（`plugins/jai/context-usage.ts:12-19`）。Center は別の run・別のモデルの古い値を捨てる（案 U12 が引く `center/context-usage.ts:44`。**本作業では中身を読んでいない**）。正の `AgentUsage` にはこの情報が無く、古い値の判定は `runId`＋`updatedAt` だけになる。**案の指摘（モデルが変わった時の古い値）は、実物に在る要件**。ただし正の 4.4 の `runId` で足りるかは未確認 |
+| 使用量・context（`usage.updated`・`UsageReport`・`model`） | 違う扱い | 正は 4.4 の `usage` event、`AgentUsage = {usedTokens; windowTokens; updatedAt}`。`percent`・`model` は無い | 実物の JAI は `runModel`・`runAgeMs` を持つ（`plugins/jai/context-usage.ts:12-19`）。Center は別の run・別のモデルの古い値を捨てる（`center/src/context-usage.ts:14` の `jaiUsageKey`、`:40-48` で `runModel`・`runAgeMs` を見て古い物を捨てる。読んで確かめた）。正の `AgentUsage` にはこの情報が無く、古い値の判定は `runId`＋`updatedAt` だけになる。**案の指摘（モデルが変わった時の古い値）は、実物に在る要件**。ただし正の 4.4 の `runId` で足りるかは未確認 |
 | 自動の起こし直し・agent が始めた turn・発言が届いた確認 | 扱われている / 違う（届いた確認のみ） | `restarted`（4.4）、`state` の `cause: "self"`（4.4）。「届いた確認」は `SendReceipt.started`（4.3） | 近い。`message.delivered`（案）は `delivered\|queued\|unknown` の 3 値で、正の `queued`・`started` とは粒度が違う |
 | Worker の許可の問いに全て deny | 扱われている | 4.5（worker は BantouAgent が全部 deny）、現行 `agents.ts:57` | 同じ |
 | Worker の生ログ（`diagnostic`） | 違う扱い | 正は `log` event（4.4）。名前違い。資格情報・env の値を落とす約束（4.4・8 章 8）が在る | 名前の差のみ（案 U8 は不透明な 1 行で、正の `log` と同じ） |
@@ -146,7 +146,7 @@
 | U10 | pty の道は使われていない | 扱われている | A.3（`:429`）。案が「`remote-control.ts` 全体を消す話ではない」と添えるのと、A.3 の書き方は同じ向き |
 | U11 | `ToolCallRecord.kind` は 8 種（`mcp` を足す） | 扱いが無い | 正は `toolName: string`・`input: unknown` だけで kind を持たない（4.4）。実物は 8 種（`toolRun.ts:200`）で案と一致。分類は claude の道具名の表（`:202-215`）に依存 |
 | U12 | `usage.updated`・`UsageReport.model` | 違う扱い | 4.4 の `usage` event は有り。`model` は無い（上の「使用量」） |
-| U13（未決） | `ToolCallRecord.input` の欄名を契約で保証するか | 扱いが無い | 正は `input: unknown`（4.4）。画面は `description`→`command`・`file_path` 等の欄名を読む（`toolRun.ts:289-`。案の指摘。本作業で欄名は読んでいない） |
+| U13（未決） | `ToolCallRecord.input` の欄名を契約で保証するか | 扱いが無い | 正は `input: unknown`（4.4）。画面は `description`→`command`・`file_path`→`notebook_path`・`pattern`・`query`→`url`・`prompt` の欄名を読む（`toolRun.ts:289-310` の `toolTargetOf`。読んで確かめた。案の記述と合う） |
 | C-52（受け口無し） | codex の起動前の信頼の関門（`launchTrust`） | 違う扱い（正は Bantou 側） | 正は 7 章「起動前の関門（`preflight`・`requestGate`）」を Bantou に置き、6.1 で `SupervisorStartResult.gate` を I/F に出さない。実物: `agents/descriptor.ts:129`（`launchTrust`）、`sessions.ts:676-682`（`launchTrust?.(env)` を Center が起動前に使う）。**今の配置は Bantou 側（Center）で、正に合う**。案の「§2 に表す所が無い」は、案が関門を BantouAgent の側に置く前提での指摘 |
 
 ### 2.4 案の §5（受入条件）と新しく要る test N1〜N17 のうち、正の文書の 8 章に無い物
@@ -193,5 +193,5 @@
 **C. 調べていない所（未調査）**
 - develop の現在の head（`6c8e8f12`）の tree。基は `e4cc39e9` のまま。
 - U 行 49 行のうち、行の中身（目的の記述）を実物で読んだのは §0 に並べた file:line の範囲だけ。残りは file の存在と行番号の収まりだけを機械的に確かめた。
-- 案が引く `center/context-usage.ts:44`・`conversation-notice.ts`・`toolRun.ts:289-`（`input` の欄名）・codex/JAI の `input` の欄名・`agent-conversation.ts` の「2 つ目の `tool_result`」の扱い・「背景作業の数」を正の `task` で数えられるか。
+- 案が引く `conversation-notice.ts`・codex/JAI の `input` の欄名（`toolTargetOf` は claude の欄名を前提とするが、codex・JAI が同じ欄名で届くかは未確認）・「背景作業の数」を正の `task` で数えられるか・`restartKeepsConversation`（#94）の中身。
 - 案の §5 の「既存の test」の名前の実在（`c:`・`s:` 等）は照らしていない。
