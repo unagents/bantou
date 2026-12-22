@@ -162,3 +162,20 @@ Resume notes for the session developing bantou (compact / session switch).
   - 未確認のまま: JAI に実際に渡った起動値（SDK の `start` に選んだモデルが載った事）と、実 JAI での 1 回の発言。リリース前の実機確認は未完了。
   - 未実施（変わらず）: 実 JAI での起動・発言、既存 session の切り替えの実機確認、置き直し後の一覧の更新、稼働版の実症状との突き合わせ、.app・更新の tar への検査、隔離 dir の片付け、develop への merge、リリース。
   - 再開の手順: (1) check_messages で sam の返信を読む (2) 許可が在れば、隔離 center.json の `brokerUrl` が本番と違う事・7990 が空いている事・本番の center が在るままの事を確かめてから、上の形で 1 回だけ起こし、モデルを明示した session の start の値と 1 回の発言を確かめ、止めて process が無い事を確かめる (3) 不可なら sam の指定した host・手順に従う。ほかの session へは sam の指示なしに頼まない (4) 結果を PR #113 と Issue #112 へ残す（モデル名・秘密の値は書かない） (5) 隔離 dir は sam の指示が在るまで保持 (6) merge・リリースは、0.1.125 の公開の後、最終 SHA の実機検証・独立レビュー・CI が揃い、sam の指示が在った後にだけ行う。
+- sam の 08:20Z の指示（基点と修正版の、認証なしの隔離 fixture での比較）の結果（2026-12-22、上の項より新しい。PR #113、head 271fcee9 の時点）:
+  - 上の項の追記は commit 271fcee9 として push 済み。sam への準備の依頼は送信に成功した。head 271fcee9 の CI は center・contracts・screens・server の 4 件 success。
+  - sam の指示: koube の既存の XDG を候補から参照する方式は採らない（個人鍵の代用は禁止、本番 data への記録の恐れも未解消）。基点と修正版を同じ認証なしの隔離 fixture で比べる（実 JAI への送信なし）。Project だけで動く既存の提供版・SDK の有無を資料から確かめ、認証の制約とモデル不具合の差を Issue・PR に手短に残す。ほかの session への依頼・code の変更は禁止。同じ認証の確認の繰り返しは不要。
+  - 確認できた事（この host。合成の SDK の dir・空の HOME・認証の env なし。同じ probe を両方に流した）:
+    - 基点 6c8e8f12: catalogFor("jai") は null。modelForCreate は「model catalog of jai is unavailable」で投げる。resolveExplicit は id をそのまま値にする（listed=null）。一覧に無い id も通す。
+    - 修正版 271fcee9: catalogFor("jai") は 2 件・推奨あり。modelForCreate は推奨の id。resolveExplicit は一覧の値に解決（listed=true）。一覧に無い id は「一覧に無い」で断る。
+    - 起動値の経路の src（agents/jai の launch.ts・adapter.ts・supervisor.ts、session-model.ts、agent-model-input.ts、launcher.ts）は基点と byte 一致。
+    - 修正版の test（1 file ずつ）: agent-catalog-jai 8 pass、jai-adapter 5 pass、session-model-launch 13 pass、session-model-center 16 pass、session-model-restore 7 pass。session-model-reject は 6 pass・2 fail（一時チャットの 2 件。断りの文は「center の state dir が分からない」）。同じ 2 件は基点でも落ちる。CI の center は同じ head で success。この host で落ちる原因は確かめていない。
+    - 取り出した基点（.test-tmp の下）では、ほかに 7 件落ちた（jai-adapter 1、session-model-launch 4、session-model-reject の codex 2）。原因は未確認。基点の test 結果は比較の根拠にしていない。
+    - plugin.ts の probe は、個人の認証の組が無いと project の構成が在っても auth_missing を返す。packages/agent-bridge はこの PR で変えていない。
+    - Project だけで動く提供版・SDK は、この repo の資料では見つからなかった。docs/project-credentials.md は、この repo にも隔離の SDK の dir にも無い（sam の言う資料はこちらでは未確認）。
+  - PR #113 へのコメント: exit=����。Issue #112 へのコメント: exit=����。モデル名・秘密の値は書いていない。
+  - 検証用に作った packages/center/.test-tmp の base-6c8e8f12 と probe-112 は消した（git が無視する場所）。mac200 の隔離 dir（/tmp/bantou-112-koube）は保持。
+  - 結論を agent-messenger で sam へ送る（この追記と同じ回に送信。成否は次の項で確かめて書く）。
+  - 未確認のまま: JAI に実際に渡った起動値（実 JAI の start に選んだモデルが載った事）と、実 JAI での 1 回の発言。リリース前の実機確認は未完了。
+  - 未実施（変わらず）: 実 JAI での起動・発言、既存 session の切り替えの実機確認、置き直し後の一覧の更新、稼働版の実症状との突き合わせ、.app・更新の tar への検査、隔離 dir の片付け、develop への merge、リリース。
+  - 再開の手順: (1) check_messages で sam の返信を読む (2) 実機確認は sam が指定した host・手順に従う。koube の既存の XDG を候補から参照する方式は使わない。ほかの session へは頼まない (3) 隔離 dir は sam の指示が在るまで保持 (4) merge・リリースは、0.1.125 の公開の後、最終 SHA の実機検証・独立レビュー・CI が揃い、sam の指示が在った後にだけ行う。
