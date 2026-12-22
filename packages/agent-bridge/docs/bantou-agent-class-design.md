@@ -85,7 +85,7 @@ for await (const message of query({ prompt })) {
 
 #### 受信メッセージ
 
-Claude Agent SDKを基準にした確定メッセージの受信I/F。共通の具体的なメッセージ定義は確定後に記載する。
+Claude Agent SDKを基準にした確定メッセージの受信I/F。[メッセージフォーマット定義一覧](./agent-message-formats.md)を参照。応答の完了は `kind: 'result'`、セッションの終了はストリームの終端で判断する。
 
 #### ConversationHub
 
