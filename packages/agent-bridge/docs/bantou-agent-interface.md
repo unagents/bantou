@@ -511,7 +511,7 @@ type AgentErrorCode =
 | `desktop/e2e/global-setup.ts:9`（`bun build`） | e2e の mock の bundle |
 | `web/e2e/stack.ts:793`（`node .output/server/index.mjs`） | e2e の為の起動 |
 | `web/scripts/pack-check.ts:33`・`:41`・`:45`・`:58`・`:86`・`:89`（nuxt の build、`npm pack`・`npm install`、入れた bin の起動、`tar`） | package の検査の script |
-| `server/bin/launcher.mjs:75`（自分を `--supervise` で起こす）、`server/bin/supervisor.mjs:162`（`npx` で `--handoff-protocol`）・`:283`（子の起動）・`:434`（次期 supervisor の起動） | Server 自身の起動・見張り・引き継ぎ |
+| `server/bin/launcher.mjs:75`（自分を `--supervise` で起こす）、`server/bin/supervisor.mjs:162`（`npx` 経由で `bantou --handoff-protocol`）・`:283`（子の起動）・`:434`（次期 supervisor の起動） | Server 自身の起動・見張り・引き継ぎ |
 | `server/bin/host-lock.mjs:93`（`ps -o lstart=`） | Server の lock の為に pid の開始時刻を読む |
 | `center-app/src-tauri/src/center_query.rs:68`（`curl` で `127.0.0.1` の `/graphql` へ） | Center への問い合わせ |
 | `center-app/src-tauri/src/update_run.rs:64`（更新の script。起こすのは `:60`）、`center-app/src-tauri/src/update_release.rs:80`（`curl`）、`center-app/src-tauri/src/update_window.rs:45`（`scutil`） | Center の app 自身の更新 |
@@ -519,6 +519,18 @@ type AgentErrorCode =
 | `desktop/src-tauri/src/launch.rs:104`（`open`）・`:314`（自分の実行 file） | Desktop 自身の起動し直し |
 
 同じ走査で名前が挙がるが、子 process を起こさない file: `center-app/src-tauri/src/settings.rs`・`tray.rs`・`update.rs`、`desktop/src-tauri/src/attachment.rs`・`center_graphql.rs`（`std::thread::spawn`・`tauri::async_runtime::spawn` で thread・task を起こすだけ）、`center/src/temp/bash-policy.ts`（`:1953` の正規表現の中の文字列）、`center-app/src-tauri/src/update_socket.rs`（`:414`・`:433` の `/usr/bin/true`・`/bin/sleep` は `:184` からの `#[cfg(test)]` の test の中。本体は thread を起こすだけ）。
+
+別の起動の手段の走査（同じ日・同じ tree。`execSync(`・`Bun.$`・`Deno.Command`・`node-pty`・`.sidecar(`・`tauri_plugin_shell`・`execa`・`posix_spawn`・`popen` などの語と、`packages/` の下の test 以外の `.sh`・`.rb`・`.js` の file）で名前が挙がった物。どれもエージェントを起こさない。
+
+| 物 | 理由 |
+|---|---|
+| `desktop/src-tauri/src/lib.rs:64`（`tauri_plugin_shell::init()`。許している権限は `desktop/src-tauri/capabilities/default.json:15` の `shell:allow-open` だけで、呼ぶのは `desktop/src/tauri/platform.ts:44` の `openExternal`） | http(s) の URL を既定のブラウザで開く（再ログインの URL）。process の起動には使っていない |
+| `center-app/scripts/update-center.sh:391`（`launchctl bootout`）、`center-app/scripts/update-center.sh:523`・`center-app/scripts/update-center.sh:772`（`open` で app を開く） | Center の app 自身の更新（`center-app/src-tauri/src/update_run.rs:64` が起こす script） |
+| `server/scripts/install-service.sh:214`・`server/scripts/install-service.sh:219`（`launchctl`） | Server の service の導入。`server/scripts/install-service.sh:136` はエージェントの設定の置き場を作るだけ。`server/scripts/install-service.sh:228-231` の `claude` の行は、設置者へ表示する案内の文（225 行目からの heredoc）の中で、script は実行しない |
+| `desktop/scripts/release.sh:319`（`open`）、`desktop/scripts/bundle-center-app.sh:40`（`hdiutil`） | Desktop の release の script |
+| `center-app/ui/settings.js:6`（`claude` は設定の欄の名前。`center-app/ui/index.html:32` の「claude の path」） | Center の app の設定画面。path を保存するだけで、起こさない |
+
+この走査で見た残りの `.sh`・`.rb`・`.js`（`center-app/ui/update.js`、`desktop/Casks/bantou.rb`、`desktop/scripts/` の残りの 7 本）には、`spawn`・`exec`・`claude`・`codex`・`child_process`・`launchctl` の語が無い。走査から外した `test/` の下には偽のエージェント（`agent-bridge/test/plugins/` の下の `fixtures/fake-*.mjs` など）が在るが、test の為の物で利用箇所ではない。
 
 ### A.8 エージェントに関わるが、利用側の操作ではない子 process
 追跡で見つかった残りの `spawn`・`execFile`。エージェントの実行に関わるが、利用側の共通コードが呼ぶ操作ではない。
@@ -534,7 +546,7 @@ type AgentErrorCode =
 | `center/src/temp/temp-refs.ts:76`（`/bin/sh` で参照フォルダの plugin を写す） | 一時チャットに渡す `--plugin-dir` の用意 | Bantou が写しを用意し、path を `agentOptions`／`additionalDirs` で渡す |
 | `center/src/temp/temp-ps.ts:11`（`ps -o … -p`） | 残った一時チャットの process を pid と開始時刻で見分ける（`temp-chats.ts:328-334`） | `runToken`・`terminate`（6章 #22）。利用側は pid を持たない |
 
-追加の走査（A.7 と同じ）で見つかった、実行基盤の内側の file。
+追加の走査（A.7 と同じ）で見つかった、実行基盤の内側の file。2 行目の 2 file は型の import だけで、子 process は起こさない。
 
 | 位置 | 何をしているか | 新I/Fでの扱い |
 |---|---|---|
