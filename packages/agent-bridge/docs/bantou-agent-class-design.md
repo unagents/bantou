@@ -351,35 +351,115 @@ Bantou → abort() → model.abort()
 
 ### 2.6 Plugin Frameworkのメッセージ生成I/F（設計案・レビュー対象）
 
-既存の[9種類のMessage型](./agent-message-formats.md)を正本として、全kindのフォーマットをFrameworkが提供する。pluginは実行実体から受けたデータをそれぞれのkindの生成関数に渡し、戻り値をqueryの出力としてyieldする。pluginに共通型・各kindの組み立てを再実装させない。
+#### 2.6.1 共通モデルと作者向けI/F
+
+Kuroco Plugin Frameworkを実行時にimportして使用する。作者はエージェント固有の実行／イベント変換と中断だけを `PluginImplementation` として実装する。Frameworkはそれを基に `Model` インスタンスの生成関数を提供し、共通messageを生成・検査する処理と出力ストリームを一度だけ実装する。既存の[9種類のMessage型](./agent-message-formats.md)を正本とする。
 
 ```ts
-type MessageOf<K extends Message['kind']> = Extract<Message, { kind: K }>
-type MessageFactory = {
-  [K in Message['kind']]: (
-    body: Omit<MessageOf<K>, 'kind' | 'sessionId'>
-  ) => MessageOf<K>
+interface QueryInput {
+  prompt: Prompt
+  options: Options
+}
+
+interface Model {
+  query(input: QueryInput): AsyncIterable<Message>
+  abort(): Promise<void>
+}
+
+interface PluginImplementation {
+  query(input: QueryInput, context: QueryContext): Promise<void>
+  abort(): Promise<void>
+}
+
+interface QueryContext {
+  messages(sessionId: string): MessageWriter
+  signal: AbortSignal
 }
 
 interface PluginFramework {
-  defineModel(factory: (framework: {
-    messages(sessionId: string): MessageFactory
-  }) => Model): () => Model
+  defineModel(create: () => PluginImplementation): () => Model
 }
 ```
 
-| Factoryのメソッド | 生成するkind |
-|---|---|
-| user_message(body) | user_message |
-| assistant_block(body) | assistant_block |
-| tool_call(body) | tool_call |
-| tool_result(body) | tool_result |
-| task(body) | task |
-| status(body) | status |
-| context(body) | context |
-| result(body) | result |
-| notice(body) | notice |
+- defineModelの戻りは各モデルkeyに対応するnamed export用の生成関数。呼び出されたとき個別のPluginImplementationを生成する。モデルの状態・中断対象はモデルインスタンスごとに分離する。
+- Model.queryはFrameworkが作るAsyncIterableを返し、PluginImplementation.queryを開始する。pluginはベンダー固有処理を共通フォーマットへ変換してMessageWriterへ渡す。
+- queryの入力には既に合意済みのPrompt/Optionsを用いる。独自引数は追加しない。abortは現在のターンを中断する意思をPluginImplementation.abortへ伝える。queryの出力ストリームや継続入力を閉じる操作ではない。
+- context.signalは出力ストリームの終了・消費中止を実装へ伝える内部の通知であり、ユーザーのabortと混同しない。
 
-各メソッドは対応する既存Message型のbodyを引数に取り、kindと取得済みのsessionIdを付与し、実行時にも契約を検査したMessageを返す。存在しない情報を作らない。Plugin側では実モデルや固有イベントとの差分を共通フォーマットへ変換するだけで、同じkindの型を定義し直さない。入力や中断に伴う実行方式はplugin側に閉じるが、共通の中断I/Fは `abort()` のみとする。
+#### 2.6.2 MessageWriter（9種類のmessageを提供する具体I/F）
 
-SDK側はモデルをDIし、第2.2節の `{query, abort}` を提供する。Frameworkの共通処理とSDKの利用側I/Fが同じ正本を参照する。以上の具体的なFactory名・メソッド名は設計レビューの対象であり、未実装・未検証。
+```ts
+type Payload<T> = Omit<T, 'kind' | 'sessionId'>
+
+interface MessageWriter {
+  user_message(body: Payload<UserMessageBody>): Promise<void>
+  assistant_block(body: Payload<AssistantBlockBody>): Promise<void>
+  tool_call(body: Payload<ToolCallBody>): Promise<void>
+  tool_result(body: Payload<ToolResultBody>): Promise<void>
+  task(body: Payload<TaskBody>): Promise<void>
+  status(body: Payload<StatusBody>): Promise<void>
+  context(body: Payload<ContextBody>): Promise<void>
+  result(body: Payload<ResultBody>): Promise<void>
+  notice(body: Payload<NoticeBody>): Promise<void>
+}
+```
+
+`*Body`の詳細は[共通message定義](./agent-message-formats.md)を参照し、Framework内で型を一元管理する。以下は既存定義におけるkindと必須情報、各kindの役割。
+
+| kind／メソッド | pluginが提供する必須フィールド（共通kind/sessionIdを除く） | 意味・確認 |
+|---|---|---|
+| user_message | text, from, queued | ユーザー入力の事実。添付・undeliveredは実情報がある場合だけ。 |
+| assistant_block | messageId, index, block, text | text/thinkingの出力、順序とmessageIdを維持。 |
+| tool_call | toolUseId, name, input | 実際のツール呼び出し。 |
+| tool_result | toolUseId, content, isError | tool_callとの対応IDを維持。拒否・中断・background等は実情報を使用。 |
+| task | taskId, phase | taskの開始・更新・通知。実際の関連ツールID等を維持。 |
+| status | state | セッション状態。model、permissionMode等は実値がある場合のみ。 |
+| context | totalTokens, percentage | 実際のトークンと比率。取得できなければ生成しない。 |
+| result | type | success / error / interruptedのターン結果。実測された結果・usage・error等のみ付与。 |
+| notice | level, code, text | 情報・警告・エラー通知。 |
+
+- `context.messages(sessionId)` が実際のセッションIDを束縛したMessageWriterを返す。各メソッドはkindとsessionIdを自動付加し、既存の該当Message型の必須フィールド・値の形式を実行時に検査した上で、queryの出力ストリームへ渡す。plugin作者はkind/sessionIdを各messageに手で付与しない。
+- 非同期のWriterを呼出順にawaitすることで逐次出力を維持する。型・構造違反は検査失敗として扱い、不足データの推測や偽の成功を生成しない。
+- sessionIdは実行実体から確定した値を渡す。セッションID未確定の失敗を架空のIDで補わない。実行時のツールID、タスクID、メッセージIDは改変せず保持する。
+- `result` はターン完了を表すだけで出力ストリームを自動終了させない。PluginImplementation.queryが終了した時に出力ストリームを終了させる。入力AsyncIterableが開いている間は追加入力が可能。abortは現ターンの中断を実装へ伝え、以後の入力の処理を可能にする。消費側がストリームを終了した場合はcontext.signalで実行の後始末を通知する。
+
+#### 2.6.3 プラグイン入口での利用方法（外形、内部実装は規定しない）
+
+```ts
+import { defineModel } from '@kuroco/contract' // 現行名（正式公開名未確定）
+
+export const sonnet = defineModel(() => ({
+  async query(input, context) {
+    // provider固有SDKで実行・逐次イベントを受信
+    const writer = context.messages(sessionId)
+    // 実受信データを共通型へマッピングし、該当kindへ渡す
+    await writer.assistant_block({ messageId, index, block: 'text', text })
+    await writer.result({ type: 'success', finalText })
+    // 継続入力の場合はこの結果の後も入力を処理する
+  },
+  async abort() {
+    // 同じ実行インスタンスの現在のターンを中断
+  }
+}))
+```
+
+上は成功時の出力I/Fを示す外形例であり、provider固有のコードや実際の変数生成は省略している。pluginは所定のkindのbodyを供給し、出力用AsyncIterator・queueを自作しない。
+
+#### 2.6.4 Kuroco SDK（利用側）のI/F
+
+```ts
+interface Kuroco {
+  query(input: { prompt: Prompt }): AsyncIterable<Message>
+  abort(): Promise<void>
+}
+
+function createKuroco(options: Options & { model: Model }): Kuroco
+```
+
+SDKはDIされたModelのqueryにoptionsを渡し、そのoutput streamを返す。abortはmodel.abortへ委譲するだけ。プラグインごとの実行・出力の処理は作者向けFrameworkとpluginの境界内で完結し、BantouやSDKに個別provider分岐を設けない。SDKの取得・照会I/Fは第1章を使用する。
+
+#### 2.6.5 再検査
+
+両プラグインが作者用Frameworkを実行時にimportし、defineModelが作るModelを入口から返すこと、9種類の出力経路が共通Writerを通ること、kindの型不一致拒否・ID維持・結果とストリーム終端の区別・abort後の継続入力を確認する。実機で未提供のkindやフィールドは未対応として扱い、合成の値で合格を装わない。Kuroco SDK側にはエージェント別の分岐がないことも検査する。
+
+本節は設計レビュー中であり、現実装や合格済みとの扱いはしない。
