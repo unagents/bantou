@@ -3,8 +3,8 @@ import { hostname } from "node:os";
 import { createBrokerClient, createMessengerClient, loadConfig as loadMessengerConfig, resolveBroker } from "@unagents/messenger-client";
 import { messageKey } from "./message-key.js";
 import type { ClientConfig } from "@unagents/messenger-client";
-import { isMaxParallelState, MESSENGER_PROTOCOL, parseCenterInfoRequest, parseMaxParallelReply, parseServerInfoReply, readWorkerCapabilities } from "@agent-hand/bantou-protocol";
-import type { AgentSelection, AnswerMessage, ApproveMessage, CenterEndpoint, CenterInfoMessage, LaunchMessage, MaxParallelMessage, MaxParallelState, RejectMessage, SchemaDiscovery, WorkerCapabilities, ServerInfoMessage, ServerInfoReply, StopMessage } from "@agent-hand/bantou-protocol";
+import { isMaxParallelState, MESSENGER_PROTOCOL, parseCatalogQuery, parseCatalogState, parseCenterInfoRequest, parseMaxParallelReply, parseServerInfoReply, readWorkerCapabilities } from "@agent-hand/bantou-protocol";
+import type { CatalogQuery, CatalogResponse, CatalogState, CatalogSyncNotice, AgentSelection, AnswerMessage, ApproveMessage, CenterEndpoint, CenterInfoMessage, LaunchMessage, MaxParallelMessage, MaxParallelState, RejectMessage, SchemaDiscovery, WorkerCapabilities, ServerInfoMessage, ServerInfoReply, StopMessage } from "@agent-hand/bantou-protocol";
 import type { Logger } from "./log.js";
 
 /** messenger の meta（protocol 名と version）。 */
@@ -152,6 +152,10 @@ export interface ServerLink {
   sendCenterInfo(server: string, center: CenterEndpoint): Promise<void>;
   /** server からの center-info の聞き直し（center 無し）を受けた時に呼ぶ関数を置く（1 個。置き直すと入れ替わる）。引数は送り主の名前。 */
   onCenterInfoRequest(fn: (from: string) => void): void;
+  /** 2.6.0: catalog-sync（通知）か catalog-response（照会の答え）を server に送る。呼び手が、catalogSync の能力を確かめた server にだけ送る。 */
+  sendCatalog(server: string, message: CatalogSyncNotice | CatalogResponse, peerId?: string): Promise<void>;
+  /** 2.6.0: server からの catalog-query / catalog-state を受ける関数を置く（1 個。置き直すと入れ替わる）。from = 送り主の名前、peerId = 名前の解決と from_id が一致した相手（照合済みだけ届く）。 */
+  onCatalogMessage(fn: (from: string, m: { kind: "query"; query: CatalogQuery } | { kind: "state"; state: CatalogState }, peerId: string) => void): void;
   /** server-info の答えで控えた、server（名前）の npm bantou の版。未取得は undefined。 */
   serverVersionOf(server: string): string | undefined;
   /** server-info の答えの控え（未取得は undefined）。能力（workerCapabilities）は控えない（古い能力で照らさせない）。 */
@@ -492,8 +496,9 @@ export function createServerLink(opts: {
     });
 
   let centerInfoRequested: ((from: string) => void) | undefined;
+  let catalogReceived: Parameters<ServerLink["onCatalogMessage"]>[0] | undefined;
 
-  const body = (b: LaunchMessage | StopMessage | AnswerMessage | ApproveMessage | RejectMessage | ServerInfoMessage | CenterInfoMessage | MaxParallelMessage): string => JSON.stringify(b);
+  const body = (b: LaunchMessage | StopMessage | AnswerMessage | ApproveMessage | RejectMessage | ServerInfoMessage | CenterInfoMessage | MaxParallelMessage | CatalogSyncNotice | CatalogResponse): string => JSON.stringify(b);
 
   const clientOrThrow = (): LinkClient => {
     if (closed) throw new Error("center 終了");
@@ -578,6 +583,15 @@ export function createServerLink(opts: {
     } catch (e) {
       return { ok: false, why: e instanceof Error ? e.message : String(e) };
     }
+  };
+  /** catalog-query / catalog-state の送り主の照合: 名前を peerId に解決し、from_id と一致する時だけ受け口へ渡す（同名の別 peer・なりすましは捨てる）。 */
+  const verifyCatalogSender = (name: string, fromId: string | undefined, msg: { kind: "query"; query: CatalogQuery } | { kind: "state"; state: CatalogState }): void => {
+    void (async () => {
+      if (fromId === undefined) return log(`catalog を受けない（送り主の id が無い）: from=${name}`);
+      const at = locate(name, await peersNow());
+      if (!at.ok || at.peerId !== fromId) return log(`catalog を受けない（名前が指す相手と送り主の id が合わない）: from=${name} id=${fromId}`);
+      catalogReceived?.(name, msg, fromId);
+    })().catch((e: unknown) => log(`catalog の送り主を照合できない: from=${name} ${e instanceof Error ? e.message : String(e)}`));
   };
   /** 解決済みの id の相手だけに送る。名前から引き直さない（client の send の前に待ちを挟まない）。 */
   const sendToPeer = async (server: string, peerId: string, message: Parameters<typeof body>[0]): Promise<void> => {
@@ -687,6 +701,10 @@ export function createServerLink(opts: {
           for (const w of waiting) w(r);
           return;
         }
+        const cq = parseCatalogQuery(text);
+        if (cq) { verifyCatalogSender(m.from_name, m.from_id, { kind: "query", query: cq }); return; }
+        const cs = parseCatalogState(text);
+        if (cs) { verifyCatalogSender(m.from_name, m.from_id, { kind: "state", state: cs }); return; }
         // server からの聞き直し（protocol 2.1.0）。答えるかは受け手（remotes: 控えに在る server だけ）が決める
         if (parseCenterInfoRequest(text)) {
           log(`center-info の聞き直し: from=${m.from_name}`);
@@ -734,6 +752,10 @@ export function createServerLink(opts: {
     sendCenterInfo: (server, center) => sendTo(server, { protocol: "bantou", callType: "status", order: "center-info", center }),
     onCenterInfoRequest(fn) {
       centerInfoRequested = fn;
+    },
+    sendCatalog: (server, message, peerId) => (peerId === undefined ? sendTo(server, message) : sendToPeer(server, peerId, message)),
+    onCatalogMessage(fn) {
+      catalogReceived = fn;
     },
     serverVersionOf: (server) => versions.get(server),
     serverInfoOf: (server) => infos.get(server),

@@ -747,3 +747,29 @@ test("withDefaultPort: port なしだけ補う（IPv6・path・query・userinfo 
   assert.equal(withDefaultPort("not a url", {}), "not a url");
   assert.deepEqual(brokerOptions("http://h", {}).brokers, [withDefaultPort("http://h", {})]);
 });
+
+test("catalog-query / catalog-state: 名前が指す peer の id と from_id が一致する時だけ受ける。同名の別 peer・id 無しは捨てる。受けた時は照合済みの peerId を渡す", async () => {
+  const { link, client } = setup([peer("srv", "real-1")]);
+  const got: Array<{ from: string; kind: string; peerId: string }> = [];
+  link.onCatalogMessage((from, m, peerId) => void got.push({ from, kind: m.kind, peerId }));
+  await link.connect();
+  const q = JSON.stringify({ protocol: "bantou", callType: "status", order: "catalog-query", requestId: "r1" });
+  const s = JSON.stringify({ protocol: "bantou", callType: "status", order: "catalog-state", catalogId: "c-1", revision: 1, plugins: [] });
+  client.inbound({ from_name: "srv", from_id: "fake-9", text: q });
+  client.inbound({ from_name: "srv", from_id: "fake-9", text: s });
+  client.inbound({ from_name: "srv", text: q });
+  client.inbound({ from_name: "srv", from_id: "real-1", text: q });
+  client.inbound({ from_name: "srv", from_id: "real-1", text: s });
+  await waitUntil("catalog 受信2件", () => got.length >= 2);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(got, [{ from: "srv", kind: "query", peerId: "real-1" }, { from: "srv", kind: "state", peerId: "real-1" }]);
+  await link.close();
+});
+
+test("sendCatalog: peerId を渡すと名前から引き直さずその peer に送る", async () => {
+  const { link, client } = setup([peer("srv", "other")]);
+  await link.connect();
+  await link.sendCatalog("srv", { protocol: "bantou", callType: "reply", order: "catalog-response", requestId: "r1" } as never, "asker-1");
+  assert.deepEqual(client.sent.map((x) => x.to), ["asker-1"]);
+  await link.close();
+});

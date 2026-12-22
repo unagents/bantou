@@ -114,6 +114,7 @@ export const queryResolvers: Record<string, Resolver> = {
     if (!services.pluginCatalog) throw new GraphQLError("実行カタログが使えない", { extensions: { code: "OPERATION_FAILED" } });
     return services.pluginCatalog.list();
   },
+  agentPluginCatalogSync: (_p, _a, { services }) => services.catalogSyncStatus?.() ?? [],
   centerSettings: async (_p, _a, { services }) => {
     await loaded(services);
     return services.sessions.getCenterSettings().settings;
