@@ -109,7 +109,7 @@ export function choicesKeptTests() {
     stack.setAgentLoginSupported(true);
     await page.goto("/");
     await page.getByTestId("open-center").click();
-    await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント" }).click();
+    await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント", exact: true }).click();
     const sec = page.getByTestId("named-agents");
     const row = sec.getByTestId("named-agent-row-claude");
     await row.getByTestId("named-agent-row-menu").click();

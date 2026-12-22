@@ -314,6 +314,11 @@ export const mutationResolvers: Record<string, Resolver> = {
       return r.ok ? { server: r.server, ok: true, error: null, maxParallel: r.maxParallel } : { server: r.server, ok: false, error: r.error, maxParallel: r.maxParallel };
     }),
 
+  addAgentPlugin: (_p, args, ctx) => pluginCall(ctx, (a) => a.add({ pluginId: args.pluginId, source: args.source })),
+  setAgentPluginEnabled: (_p, args, ctx) => pluginCall(ctx, (a) => a.setEnabled(args.pluginId, args.enabled === true)),
+  removeAgentPlugin: (_p, args, ctx) => pluginCall(ctx, (a) => a.remove(args.pluginId)),
+  setAgentPluginExecution: (_p, args, ctx) => pluginCall(ctx, (a) => a.setExecution(args.pluginId, args.execution)),
+
   setRemoteAgent: (_p, args, { services }) =>
     run(async () => {
       if (!services.remoteAgents) throw new Error("remoteAgents が使えない");
@@ -406,6 +411,20 @@ export const mutationResolvers: Record<string, Resolver> = {
       return { accepted: true };
     }),
 };
+
+/** エージェントプラグイン管理の書き込み。desktop の種類の鍵だけ（mcp 種・鍵無しは FORBIDDEN）。入力の誤りは BAD_USER_INPUT。 */
+async function pluginCall(ctx: GraphqlContext, fn: (a: import("../../plugin-catalog-admin.js").PluginCatalogAdmin) => Promise<unknown>): Promise<unknown> {
+  if (!ctx.client || ctx.client.kind !== "desktop") {
+    throw new GraphQLError("エージェントプラグインの管理は desktop の種類の鍵だけが呼べる", { extensions: { code: "FORBIDDEN" } });
+  }
+  const admin = ctx.services.pluginCatalog;
+  if (!admin) throw new GraphQLError("実行カタログが使えない", { extensions: { code: "OPERATION_FAILED" } });
+  try {
+    return await fn(admin);
+  } catch (e) {
+    throw badInput(e instanceof Error ? e.message : String(e));
+  }
+}
 
 /** center の更新の入口。desktop の種類の鍵だけ。center-app の拒否・不通は理由つきの error にする。 */
 async function updateCall(ctx: GraphqlContext, fn: () => Promise<unknown>): Promise<unknown> {

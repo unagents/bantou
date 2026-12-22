@@ -58,6 +58,9 @@ export interface Stack {
   pushSessionMessage(session: string, text: string, at: string): Promise<void>;
   /** Set the center-wide settings (`centerSettings`; the fields left out are null). */
   setCenterSettings(s: Record<string, unknown>): void;
+  /** The agent plugin catalog (`agentPluginCatalog` and its 4 mutations; the same rows as the desktop mock) and the kind of the caller's key (writes need "desktop", else FORBIDDEN). */
+  agentPlugins: Record<string, unknown>[];
+  setClientKind(kind: "desktop" | "mcp"): void;
   /** Named agents (`namedAgents`); null = an older center (the query is not in its schema). */
   setNamedAgents(list: Record<string, unknown>[] | null): void;
   /** W44: when set, `setSessionAgent` fails with this message (the center's refusal). */
@@ -178,6 +181,12 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
   // W67: agent login (false = an older center: the 5 fields are not in its schema)
   let agentLoginSupported = false;
   let agentsV2 = false;
+  let clientKind: "desktop" | "mcp" = "desktop";
+  const agentPlugins: Record<string, unknown>[] = [
+    { pluginId: "codex", enabled: true, source: { type: "https", url: "https://example.test/versions.json" }, pluginVersion: "1.2.0", contractVersion: "1", execution: { modes: ["worker"], startupTimeoutMs: 1000, settingsSchemaVersion: 1, settings: { retries: 3 } }, state: "ready", lastError: null, models: [{ id: "gpt-5", displayName: "GPT-5", default: true }, { id: "gpt-5-mini", displayName: "GPT-5 mini" }], settingsSchema: { retries: { type: "number", default: 1 } }, lastCheckAt: Date.UTC(2026, 0, 2, 3, 4), updateError: "2.0.0: manifest が読めない" },
+    { pluginId: "fresh", enabled: true, source: { type: "https", url: "https://example.test/versions.json" }, pluginVersion: null, contractVersion: null, execution: null, state: "preparing", lastError: null, models: null, settingsSchema: null, lastCheckAt: null, updateError: null },
+    { pluginId: "broken", enabled: false, source: { type: "https", url: "https://example.test/versions.json" }, pluginVersion: null, contractVersion: null, execution: null, state: "failed", lastError: "no release found", models: null, settingsSchema: null, lastCheckAt: null, updateError: null },
+  ];
   let agents112 = false;
   let agentsModel = false;
   const remote: Stack["remote"] = { servers: null, selections: {}, setError: null, serversError: null, setRequests: [], serversReads: 0 };
@@ -695,6 +704,21 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     const requestOf = (id: string) => ((tool("request_details") as unknown as Record<string, Record<string, unknown>> | undefined) ?? {})[id];
     const failWith = (message: string, code: string, extra: Record<string, unknown> = {}) =>
       res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ errors: [{ message, extensions: { code, ...extra } }], data: null }));
+    if (/agentPluginCatalog|AgentPlugin\(|AgentPluginEnabled\(|AgentPluginExecution\(/.test(q)) {
+      const op = /(addAgentPlugin|setAgentPluginEnabled|removeAgentPlugin|setAgentPluginExecution)\(/.exec(q)?.[1];
+      if (op) {
+        if (clientKind !== "desktop") return failWith("書き込みは desktop の種類の鍵だけ", "FORBIDDEN"), true;
+        const id = String(v.pluginId);
+        if (op === "addAgentPlugin") agentPlugins.push({ pluginId: id, enabled: true, source: v.source, pluginVersion: null, contractVersion: null, execution: null, state: "preparing", lastError: null, models: null, settingsSchema: null, lastCheckAt: null, updateError: null });
+        else if (op === "removeAgentPlugin") agentPlugins.splice(0, agentPlugins.length, ...agentPlugins.filter((p) => p.pluginId !== id));
+        else {
+          const p = agentPlugins.find((x) => x.pluginId === id);
+          if (op === "setAgentPluginEnabled") p!.enabled = v.enabled;
+          else p!.execution = v.execution;
+        }
+      }
+      return json({ [op ?? "agentPluginCatalog"]: { catalogId: "c", revision: 1, plugins: structuredClone(agentPlugins) } }), true;
+    }
     if (/sessionRequestArtifact\(/.test(q)) {
       const key = `${v.id}/${v.name}${v.capability ? `:${v.capability}` : ""}`;
       requestLog.push(`artifact ${key}`);
@@ -747,7 +771,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     else if (/servers\s*\{/.test(q)) return json({ servers: (tool("server_list") ?? []).map((x) => ({ name: x.name, host: x.host ?? null, protocol: x.protocol ?? null, lastSeen: x.last_seen ?? null })) }), true;
     else if (/rcStatus/.test(q)) return json({ rcStatus: [] }), true;
     // the add dialog's folder placeholder asks for the center's workspace
-    else if (/centerInfo\s*\{\s*clientKind/.test(q)) return json({ centerInfo: { clientKind: "desktop" } }), true;
+    else if (/centerInfo\s*\{\s*clientKind/.test(q)) return json({ centerInfo: { clientKind } }), true;
     else if (/centerInfo\s*\{/.test(q)) return json({ centerInfo: { workspace: "/work" } }), true;
     // `login`: a kind without a login says false (AgentLoginKinds); the fake's kinds all have one unless the row says otherwise
     // `options`: the kind's setting items (AgentOptions); none unless the row says otherwise
@@ -825,6 +849,8 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     setCenterSettings: (x) => {
       centerSettings = { ...CENTER_BLANK, ...x };
     },
+    agentPlugins,
+    setClientKind: (k) => { clientKind = k; },
     setAgents112: (on) => { agents112 = on; },
     remote,
     setAgentsModel: (on) => { agentsModel = on; },

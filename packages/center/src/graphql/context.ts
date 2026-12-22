@@ -51,6 +51,8 @@ export interface GraphqlServices {
   /** center の更新（常駐の center-app の control socket への中継。docs/design/center-update-button.md）。 */
   centerUpdate: CenterUpdate;
   log: Logger;
+  /** エージェントプラグイン管理（実行カタログ）。無ければ断る。 */
+  pluginCatalog?: import("../plugin-catalog-admin.js").PluginCatalogAdmin;
   /** 名前つきの agent（agents.json）。無ければ namedAgents 系は断る。 */
   namedAgents?: NamedAgentStore;
   /** その agent を使う session の名前（削除の判定と一覧の数）。 */

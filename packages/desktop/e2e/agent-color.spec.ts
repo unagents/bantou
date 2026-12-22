@@ -79,7 +79,7 @@ test("settings: choose a colour for an agent (8 colours), the list and the icons
   await page.goto("/");
   await sessions(page);
   await page.getByTestId("open-center").click();
-  await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント" }).click();
+  await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント", exact: true }).click();
   const row = page.getByTestId("named-agent-row-work");
   await expect(row.getByTestId("named-agent-row-color")).toHaveAttribute("data-color", "rose");
   await row.getByTestId("named-agent-row-menu").click();
@@ -99,7 +99,7 @@ test("new-session default: chosen in the settings, marked in the list, selected 
   await seedNamed(page, AGENTS);
   await page.goto("/");
   await page.getByTestId("open-center").click();
-  await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント" }).click();
+  await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント", exact: true }).click();
   const sec = page.getByTestId("named-agents");
   await expect(sec.getByTestId("named-agent-row-claude").getByTestId("named-agent-row-default")).toHaveText("新しい session の既定");
   await expect(sec.getByTestId("named-agent-row-default")).toHaveCount(1);
@@ -135,7 +135,7 @@ test("first run: the first agent added becomes the new-session default and has a
   await expect(wiz).toHaveAttribute("data-step", "login");
   await page.getByTestId("wizard-close-login").click();
   await page.getByTestId("open-center").click();
-  await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント" }).click();
+  await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント", exact: true }).click();
   const row = page.getByTestId("named-agent-row-claude");
   await expect(row.getByTestId("named-agent-row-default")).toBeVisible();
   await expect(row.getByTestId("named-agent-row-color")).toHaveAttribute("data-color", "emerald");
@@ -149,7 +149,7 @@ test("a 0.1.111 center (no colour, no default): icons stay purple, no colour or 
   await expect.poll(() => iconColor(page, "sc")).toBe(HEX.indigo);
   expect(await iconColor(page, "sb")).toBe(HEX.indigo);
   await page.getByTestId("open-center").click();
-  await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント" }).click();
+  await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント", exact: true }).click();
   const sec = page.getByTestId("named-agents");
   await expect(sec.getByTestId("named-agent-list")).toBeVisible();
   await expect(sec.getByTestId("named-agent-row-set-default")).toHaveCount(0);
@@ -163,7 +163,7 @@ test("removing the default row leaves no default (nothing else becomes it)", asy
   await seedNamed(page, AGENTS);
   await page.goto("/");
   await page.getByTestId("open-center").click();
-  await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント" }).click();
+  await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント", exact: true }).click();
   const sec = page.getByTestId("named-agents");
   await expect(sec.getByTestId("named-agent-row-claude").getByTestId("named-agent-row-default")).toBeVisible();
   await sec.getByTestId("named-agent-row-claude").getByTestId("named-agent-row-menu").click();
