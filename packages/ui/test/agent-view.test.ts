@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
 import { mCreateSession } from "../api/graphql-docs";
-import { agentMarkText, agentMissing, agentTip, modelRefused, agentUnusable, commonNotes, showAgentPicker, supportsOutputStyle } from "../composables/agentView";
+import { agentMarkText, agentMissing, agentTip, modelRefused, agentUnusable, commonNotes, instructionsRestartNote, showAgentPicker, supportsOutputStyle } from "../composables/agentView";
 import type { CenterAgent } from "../api/sessions";
 
 const caps = { label: "Codex", remoteUrl: false, backgroundCount: false, outputStyle: false, instructions: "frozen-at-conversation-start" };
@@ -49,6 +49,20 @@ describe("agent view", () => {
       outputStyle: "Codex の session では使えません",
       instructions: "Codex の session は、変えた内容が次の新しい会話から効きます",
     });
+  });
+  test("#94: JAI on a center that reads the instructions on every start gets the restart note; an older center's JAI stays frozen", () => {
+    const jaiNew: CenterAgent = { id: "jai", label: "JAI", available: true, reason: null, capabilities: { ...caps, label: "JAI", instructions: "every-launch" } };
+    const jaiOld: CenterAgent = { ...jaiNew, capabilities: { ...caps, label: "JAI" } };
+    assert.equal(instructionsRestartNote({ id: "jai", instructions: "every-launch" }), "次回起動から適用。再起動で今の会話に反映");
+    assert.equal(instructionsRestartNote({ id: "jai", instructions: "frozen-at-conversation-start" }), null);
+    assert.equal(instructionsRestartNote({ id: "jai" }), null);
+    // claude / codex: unchanged
+    assert.equal(instructionsRestartNote({ id: "claude", instructions: "every-launch" }), null);
+    assert.equal(instructionsRestartNote({ id: "codex", instructions: "frozen-at-conversation-start" }), null);
+    assert.equal(instructionsRestartNote(null), null);
+    assert.equal(commonNotes([claude, jaiNew]).instructions, null);
+    assert.equal(commonNotes([claude, jaiOld]).instructions, "JAI の session は、変えた内容が次の新しい会話から効きます");
+    assert.equal(commonNotes([claude, codex, jaiNew]).instructions, "Codex の session は、変えた内容が次の新しい会話から効きます");
   });
   test("createSession names the agent argument only when asked", () => {
     assert.ok(!mCreateSession().includes("agent:"));

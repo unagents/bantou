@@ -1,7 +1,7 @@
 /**
  * JAI の部品（InteractiveAgentAdapter。docs/jai-integration-design.md 3 章）。
  * JAI は端末の道を持たない（会話の道だけ。橋と 1 行 1 JSON で話す）。端末向けの口（sendText・createSignals・enqueueNotice）は持たないか、最小の実装。
- * 能力の値は仮説を含む（橋の作りで決まる物: conversationId・instructions）。
+ * 能力の値: conversationId は橋の作りで決まる（agent-assigned）。instructions は every-launch（#94: 続きの起動でも SDK の systemPrompt に渡り、最初の request から届く）。
  */
 import { log as defaultLog } from "../../log.js";
 import type { AgentCapabilityTable, InteractiveAgentAdapter } from "../types.js";
@@ -14,7 +14,8 @@ export const JAI_CAPABILITIES: AgentCapabilityTable = {
   remoteUrl: false,
   backgroundCount: false,
   outputStyle: false,
-  instructions: "frozen-at-conversation-start",
+  // #94: 起動のたびに SDK の systemPrompt へ渡す。同じ会話の続き（resume）でも、その時の設定が最初の request から届く（固定の SDK で確かめた）
+  instructions: "every-launch",
   conversationId: "agent-assigned",
   messenger: "stand-in",
   centerModel: false,
