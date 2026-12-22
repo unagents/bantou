@@ -258,3 +258,84 @@ query({ prompt })
 // UIの停止操作時
 abort()
 ```
+### 2.5 詳細仕様（Kuroco と agent.mjs の接合）
+
+今回の独立検証環境の実装を基に記載する。第1章で修正したアセット構造・モデルkey/valueによる取得は別途再検査する。
+
+#### 2.5.1 agent.mjs（プラグインの入口）
+
+| 項目 | 仕様 |
+|---|---|
+| モジュール | エージェントごとのESM入口。manifestのentryから取得する。 |
+| 公開export | modelsの各keyに対応する生成関数をnamed exportする。default exportや共通getModelを持たせない。 |
+| 生成関数 | 引数なしでモデルインスタンスを返す。 |
+| モデルインスタンス | 共通のqueryを提供する。各エージェントの実行方式・設定・メッセージとの差分はこの内側で吸収する。 |
+
+```ts
+// agent.mjs の外形例（生成関数の内部実装は規定しない）
+export function sonnet(): Model {
+  // モデルインスタンスを返す
+}
+
+// LoadAgent内
+const model = (await import(agentFileURL))[modelKey]()
+```
+
+```ts
+interface Model {
+  query(args: {
+    prompt: Prompt
+    options?: Options
+  }): AgentQuery
+}
+
+interface AgentQuery extends AsyncIterableIterator<Message> {
+  interrupt(): Promise<void>
+}
+```
+
+- `Prompt`・`Options`・`Message` は第2.2、2.3節および[メッセージ定義](./agent-message-formats.md)の共通I/F。今回の候補ではAbort時に `interrupt()` を呼ぶ。
+- `query` の戻りはメッセージを逐次取得できるAsyncIterableIterator。出力の組み立てやSDK出力との差分吸収は各プラグイン内で行い、Kuroco側では加工しない。
+
+#### 2.5.2 Kuroco（薄いラッパー）の処理
+
+```ts
+const { query, abort } = createKuroco({ model, ...options })
+```
+
+| 操作 | 今回の検証実装 |
+|---|---|
+| createKuroco({ model, ...options }) | model.queryを備えたモデル実体を受け取り、optionsを保持する。モデル名やエージェントの種類による分岐はない。 |
+| query({ prompt }) | model.query({ prompt, options })を呼び、返されたQueryをそのまま返す。現在のQueryをabortの対象として保持する。 |
+| abort() | 現在のQueryのinterrupt()を呼ぶ。Kuroco自体ではプロセスの停止やイベント変換を行わない。 |
+
+処理の接合関係（呼出順）:
+
+```text
+Bantou → LoadAgent.getAgent(name).getModel(key)
+       → createKuroco({ model, ...options })
+       → query({ prompt })
+           └─ model.query({ prompt, options })
+              └─ 各プラグインが実行・入力変換・出力変換
+       ← AsyncIterable<Message>（Kurocoがそのまま返す）
+Bantou → abort() → 現在のQuery.interrupt()
+```
+
+#### 2.5.3 ストリームの扱い
+
+- 単発入力は1回の応答の結果で終了。継続入力は `prompt` にAsyncIterableを渡すことで、開いた入力ストリームから追加入力を受け付ける。
+- 入力1回ごとの完了は `kind: 'result'`、セッション全体の終了は出力ストリームの終端。中断後も同じセッションで入力できることを模擬環境で確認した。
+- Web検証側の `openInput()` はテストのための入力ストリーム作成ヘルパーであり、Kurocoやagent.mjsの必須公開I/Fには含めない。
+- 並行queryの制御、異常終了・ストリームの後始末に関する詳細、未対応optionの扱いは各プラグインの接合と実環境での検査を経て判断する。Kuroco側に個別のCLIやSDKを操作する処理は追加しない。
+
+#### 2.5.4 検査結果
+
+| 対象 | 確認結果 |
+|---|---|
+| Claude候補のagent.mjs | 模擬CLIで7/7、既存CLI実行部の回帰28/28、型検査成功。実CLIで1往復成功。 |
+| Kuroco最小接合＋Claude候補 | 模擬API23/23、実ブラウザ22/22。実CLIの小さな1往復成功。 |
+| Kuroco最小接合＋別エージェント候補 | 模擬API23/23、実ブラウザ22/22。実SDKへの会話送信未実施。 |
+
+実装・試験の根拠：[Kuroco最小接合](https://github.com/unagents/kuroco/blob/ec95ea53b0bd5ce9ddb569542bce5994ef9ae5fb/examples/verification-web/src/kuroco.mjs)、[Kuroco #21の試験結果](https://github.com/unagents/kuroco/issues/21#issuecomment-7949303093)、[Claude候補PR #121](https://github.com/unagents/bantou/pull/121)。
+
+**未検査：** 本番Bantouへの移植、実環境の継続入力・承認／質問・中断・resume、全モデル・全OS/CPU、画像入力と全optionsの網羅。Claude候補ではsystemPromptのappendのみ対応・画像入力未対応。Codex候補の実検査はない。現在の検証はDraft内の限定試作であり、正式配布版や本番受入の合格を意味しない。
