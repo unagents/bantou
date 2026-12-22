@@ -263,6 +263,14 @@ describe("jai plugin", () => {
     assert.equal(await jaiProjectKeyPlace(env, mkfs(legacy({ jai: { env: "production", apiKey: " " } }))), null, "鍵が空");
     assert.equal(await jaiProjectKeyPlace(env, mkfs(legacy({ jai: { env: "production", apiKey: "\u0085" } }))), null, "U+0085 だけは Rust の trim で空（JS の trim() は除かない）");
     assert.equal(await jaiProjectKeyPlace(env, mkfs(legacy({ jai: { env: "production", apiKey: "\uFEFF" } }))), "legacy_profile", "U+FEFF は Rust の空白ではない（JS の trim() は除く）");
+    // 上流は profiles の全部を { env: 文字列, apiKey: 文字列 } として読む（serde で実測）。別の profile の形が 1 つでも違えば file 全体を読めず、鍵は無い扱い
+    const good = { env: "production", apiKey: "k" };
+    for (const other of [{ apiKey: "k" }, { env: "staging" }, { env: "staging", apiKey: null }, "x", {}]) {
+      assert.equal(await jaiProjectKeyPlace(env, mkfs(legacy({ jai: good, other }))), null, "別の profile の形が違う");
+    }
+    assert.equal(await jaiProjectKeyPlace(env, mkfs(legacy({ jai: { env: "production", apiKey: 1 } }))), null, "apiKey が文字列でない");
+    assert.equal(await jaiProjectKeyPlace(env, mkfs(legacy(null))), null, "profiles が null");
+    assert.equal(await jaiProjectKeyPlace(env, mkfs({ [LEGACY]: JSON.stringify({ apiKey: "k", activeProfile: "x", profiles: { jai: { ...good, url: "u" }, other: { env: "staging", apiKey: "k", x: 1 } } }) })), "legacy_profile", "余分な field とトップレベルの鍵は上流も通す");
     assert.equal(await jaiProjectKeyPlace(env, mkfs({ [LEGACY]: JSON.stringify({ apiKey: "k" }) })), null, "トップレベルの鍵は読まない");
     assert.equal(await jaiProjectKeyPlace(env, mkfs({ [LEGACY]: "{not json" })), null);
     assert.equal(await jaiProjectKeyPlace(env, mkfs({})), null);
