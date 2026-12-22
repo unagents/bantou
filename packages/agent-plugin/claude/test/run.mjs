@@ -785,6 +785,35 @@ await test("w mcpServers args with a non-string value fails", async (ctx) => {
   assert.deepEqual(newTemps(before), []);
 });
 
+await test("x mcpServers env or headers with a non-string value fails", async (ctx) => {
+  const cases = [
+    { bad: { command: "x", env: { A: "ok", B: 1 } } },
+    { bad: { type: "http", url: "http://127.0.0.1:9/mcp", headers: { A: "ok", B: 1 } } },
+  ];
+  for (const mcpServers of cases) {
+    const injected = injectClaude();
+    const before = pluginTemps();
+    const stream = promptStream();
+    const { iter } = openQuery(ctx, { env: injected.env, cwd: injected.root, mcpServers }, stream);
+    stream.push({ text: "hi" });
+    const got = [];
+    let thrown = null;
+    try {
+      while (true) {
+        const next = await iter.next();
+        if (next.done) break;
+        got.push(next.value);
+      }
+    } catch (e) {
+      thrown = e;
+    }
+    stream.close();
+    assert.ok(thrown, "失敗が表面化しなかった: " + JSON.stringify(got));
+    assert.equal(resultsOf(got).length, 0, JSON.stringify(got));
+    assert.deepEqual(newTemps(before), []);
+  }
+});
+
 console.log(passed + " passed, " + failed + " failed");
 cleanup();
 if (failed > 0) process.exit(1);

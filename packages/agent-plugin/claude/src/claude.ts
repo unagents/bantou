@@ -62,6 +62,14 @@ function unsupportedReason(options: Options): string | null {
   return null;
 }
 
+/** env・headers は文字列の map だけを受ける。違う形は黙って落とさず失敗にする */
+function assertStringMap(label: string, v: unknown): void {
+  if (v === undefined) return;
+  if (!isRecord(v) || !Object.values(v).every((x) => typeof x === "string")) {
+    throw new Error(`${label} に文字列でない値が在る`);
+  }
+}
+
 function toMcp(servers: Record<string, unknown>): RunRequest["mcpServers"] {
   const out: NonNullable<RunRequest["mcpServers"]> = [];
   for (const [name, raw] of Object.entries(servers)) {
@@ -71,6 +79,7 @@ function toMcp(servers: Record<string, unknown>): RunRequest["mcpServers"] {
       if (Array.isArray(raw.args) && !raw.args.every((a) => typeof a === "string")) {
         throw new Error(`mcpServers.${name}.args に文字列でない値が在る`);
       }
+      assertStringMap(`mcpServers.${name}.env`, raw.env);
       out.push({
         name, type: "stdio", command: raw.command,
         ...(Array.isArray(raw.args) ? { args: raw.args.filter((a): a is string => typeof a === "string") } : {}),
@@ -79,6 +88,7 @@ function toMcp(servers: Record<string, unknown>): RunRequest["mcpServers"] {
       continue;
     }
     if (typeof raw.url === "string" && (type === "http" || type === "sse" || type === undefined)) {
+      assertStringMap(`mcpServers.${name}.headers`, raw.headers);
       out.push({
         name, type: type === "sse" ? "sse" : "http", url: raw.url,
         ...(isRecord(raw.headers) ? { headers: stringEnv(raw.headers as Record<string, string | undefined>) } : {}),
