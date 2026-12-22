@@ -713,3 +713,20 @@ Resume notes for the session developing bantou (compact / session switch).
 - 変更 file: `docs/handoff.md`（この追記）。
 - 残作業・阻害要因: bantou-cap の見直し・merge・版上げ・公開・入れ替えが未了。git の push の認証（https の `claude.cli`）は止まったままで、追記 38〜40 の commit は手元の `fix/jai-project-auth-117` にだけ在る（#118 の head は `ab558203` のまま）。
 - 再開の手順: 1) agent-messenger の `check_messages` で bantou-cap の知らせを読む。2) `gh pr view 113`・`gh pr view 118`・`git ls-remote --heads origin develop`・`gh release list` で merge と公開の有無を見る。3) 公開と入れ替えの後、この host（SDK 0.2.0 と Project の鍵が在る）で `docs/ops/jai-setup.md` 6.1 節を流し `RESULT: OK` を見て、結果を PR #118 へ書く。4) push の認証が直ったら、追記 38〜40 の commit の扱い（#118 の merge の後なら別 PR）を決めて push する。
+
+### 追記 41（2026-12-22 20:34Z 頃）#113 は merge 済み。#118 の head は a120fee1 で CI pass。公開・入れ替え待ち（最新の状態。追記 40 の「#113・#118 は未 merge」「#118 の head は ab558203 のまま」を置き換える）
+
+対象: PR #118（`fix/jai-project-auth-117`）。worktree は `.worktrees/issue-117`（手元の HEAD は origin の branch と分かれている。下記）。
+
+- 実施内容: bantou-cap の知らせを読み、了解を返した。#113 の merge と #118 の新しい head を読み取りで確かめ、PR #118 へコメントを 2 件書いた。code と test は変えていない。
+- 確認できた事実:
+  - bantou-cap の知らせ（20:29:06Z）: #118 の独立の見直しは「入れてよい」（直す物 0、実 JAI は未）。#113 は develop へ squash merge した。#118 は先方の worker が develop を merge する commit を足して push する。server の版上げ（0.15.1）はその後に先方が入れる。
+  - #113 は 20:28:39Z に MERGED（merge commit `50db498e`）。develop の head は `50db498e`。
+  - #118 の head は `a120fee1`（親は `ab558203` と `50db498e`）。実 JAI で確かめた統合 `1c12ff91` との差分は `docs/handoff.md` の 1 file だけ（それ以外は 0 file）。`a120fee1` そのものを実 JAI で流してはいない。
+  - `a120fee1` の CI は 4 job とも pass。20:33Z の時点で OPEN・未 merge・CLEAN。
+  - 手元の branch は `ab558203` の上に追記 38〜40 の commit 4 件（`01729ff7`・`24f0de40`・`6b4166c1`・`0ac46ce8`）とこの追記の commit が在り、origin の `a120fee1` を含まない。4 件を `a120fee1` に重ねた時の衝突の印は 0（`git merge-tree <merge-base> a120fee1 HEAD`、git 2.36.1）。実際の merge・rebase はしていない。
+- 未実施: 追記 38 の未実施の項目はそのまま。#118 の merge・版上げ・release（bantou-cap の担当）。
+- 外部への操作: PR #118 へコメント 2 件、agent-messenger で bantou-cap へ 2 件（了解、CI pass の知らせ）。
+- 変更 file: `docs/handoff.md`（この追記）。
+- 残作業・阻害要因: bantou-cap の #118 の merge・版上げ・公開・入れ替えが未了。git の push の認証（https の `claude.cli`）は止まったまま。
+- 再開の手順: 1) agent-messenger の `check_messages` で bantou-cap の知らせを読む。2) `gh pr view 118`・`git ls-remote --heads origin develop`・`gh release list`・`npm view bantou version` で merge と公開の有無を見る。3) 公開と入れ替えの後、この host で `docs/ops/jai-setup.md` 6.1 節を流し `RESULT: OK` を見て、結果を PR #118 へ書く。4) push の認証が直ったら、手元の追記の commit を、#118 が未 merge なら `a120fee1` 以降の head の上へ、merge 済みなら develop から切った別 branch へ重ねて push する（force はしない）。
