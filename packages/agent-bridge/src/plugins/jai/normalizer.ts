@@ -263,7 +263,7 @@ export function createJaiNormalizer(options: JaiNormalizerOptions): JaiNormalize
           endRun();
           const text = e.errors.join("\n");
           const auth = AUTH_MARKS.some((m) => text.includes(m));
-          return [...out, notice("error", auth ? "auth_required" : "jai_error", auth ? "JAI の認証に失敗しました。jai-tui で認証し直すか、JAI_API_KEY と JAI_USER_ID を確かめてください" : "JAI の応答がエラーで終わりました"), ev({ kind: "turn_end", result: "error", ...(auth ? { reason: "auth" } : {}) })];
+          return [...out, notice("error", auth ? "auth_required" : "jai_error", auth ? "JAI の認証に失敗しました。JAI_PROJECT_API_KEY か、jai-tui の project.json の Project の鍵を確かめてください" : "JAI の応答がエラーで終わりました"), ev({ kind: "turn_end", result: "error", ...(auth ? { reason: "auth" } : {}) })];
         }
         case "run.limitReached": {
           const out = closeOpen(false);

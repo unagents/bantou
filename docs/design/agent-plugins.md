@@ -249,7 +249,7 @@ RunErrorCode = auth_missing | permission_denied | unsupported_platform | executa
 ## JAI の plugin の決まり（Issue #7）
 
 - 起動の失敗の code は文から決めない。実行子が原因（`src/plugins/jai/start-failure.ts` の `JaiStartCause`）を決めて親へ渡し、親が契約の code と、設定の値・path を写さない決まった文にする。probe の code も、SDK を探した結果の種類（`JaiUnavailable.code`）から決める。
-- 認証: 環境変数の鍵の組か、個人の認証の保存場所の組が要る。Studio の project の構成だけでは使えない（SDK は project の鍵で話す時も個人の認証を要る）。環境変数の鍵の組が在る時は、保存済みの project を補わない。
+- 認証: SDK 0.2.0 から（Issue #117）は Project の鍵だけで話す。probe は鍵の在りかの有無だけを見る（`JAI_PROJECT_API_KEY` → `<config>/jai-tui/project.json` → 旧 jai-studio の設定の profile `jai`（env が production の時だけ）。上位が在れば下位は見ない。値は外へ出さない）。個人の認証（`credentials.enc`・`secret.key`・`JAI_API_KEY`・`JAI_USER_ID`）は見ない・要らない。jai-tui の config.json の `project` は補わない（project は `jai` か無指定だけが通る）。
 - 追加の指示は SDK の `instructions` で渡す（system prompt の後ろに付き、サブエージェントにも届く）。
 - run の途中の発言は、道具の区切りで今の run に合流する（`steer: true`、`queued: true`。発言 2 つに `turn_end` は 1 回）。区切りが来ないまま run が終われば、続けて次の run になる。`started` は発言の id で照らし、合流した時か、その run が始まった時に決着する。
 - 実行子が落ちた時: 話した会話は続きから 1 回だけ起こし直す。1 回も run の始まっていない会話は記録が無いので、新しい会話で起こし直す（`provider_session` で id の替わりを知らせる）。
