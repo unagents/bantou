@@ -11,16 +11,13 @@ import { buildCatalogQuery, type CatalogCopy, type CatalogStore, type CatalogVal
 /** プラグインの準備状態の取り方（#82 の別の作業。注入する）。 */
 export type PrepareStates = (copy: CatalogCopy) => PluginPrepareState[] | Promise<PluginPrepareState[]>;
 
-/** 既定: 準備の仕組みが無い。ready と偽らず、failed + 理由で返す。 */
-export const noPrepareMechanism: PrepareStates = (copy) =>
-  copy.body.plugins.map((p) => ({ pluginId: p.pluginId, state: "failed" as const, reason: "準備の仕組みが無い（未実装）" }));
-
 export interface CatalogSyncDeps {
   store: CatalogStore;
   /** 登録済みの Center。get が undefined の名前の message は受けない。 */
   centers: { get(name: string): unknown; names(): string[] };
   /** protocol の message（meta 付き）を Center へ送る。 */
   send: (to: string, text: string) => Promise<void>;
+  /** 準備状態の取り方。preparer と、どちらかは必須（daemon は常に preparer を渡す）。 */
   prepareStates?: PrepareStates;
   /** 採用版の準備（catalog-prepare.ts）。在れば prepareStates の既定になり、適用・起動で準備を回し、状態が変わる度に catalog-state を送り直す。 */
   preparer?: CatalogPreparer;
@@ -120,7 +117,10 @@ export function createCatalogSync(d: CatalogSyncDeps): CatalogSync {
   const max = d.backoffMaxMs ?? interval;
   const timeoutMs = d.responseTimeoutMs ?? 60 * 1000;
   const preparer = d.preparer;
-  const prepare: PrepareStates = d.prepareStates ?? (preparer !== undefined ? (copy) => preparer.states(copy) : noPrepareMechanism);
+  const prepare: PrepareStates | undefined = d.prepareStates ?? (preparer !== undefined ? (copy) => preparer.states(copy) : undefined);
+  if (prepare === undefined) throw new Error("createCatalogSync: prepareStates か preparer が要る");
+  /** 再接続・center-info の後の最初の照会（応答 1 通で閉じる）。応答が unchanged でも catalog-state を 1 回送る。 */
+  const resendState = new Set<string>();
   /** Center ごとに最後に送った catalog-state（同じ状態なら送らない）。 */
   const lastState = new Map<string, string>();
 
@@ -215,6 +215,9 @@ export function createCatalogSync(d: CatalogSyncDeps): CatalogSync {
     if (c === undefined || d.centers.get(c.center) !== undefined) return false;
     d.log(`カタログのコピーを捨てる（コピーの Center が登録から外れた。配置済みの成果物には触らない）: center=${c.center} catalogId=${c.catalogId} revision=${c.revision}`);
     await d.store.clear();
+    // 外れた Center のカタログ由来の許す配布元・準備の slot・ref・先取りも空にする
+    preparer?.clear();
+    lastState.delete(c.center);
     // 捨てたコピーの Center の失敗数・timer だけ消す（他の Center のバックオフは残す）
     noteSuccess(c.center);
     return true;
@@ -228,7 +231,10 @@ export function createCatalogSync(d: CatalogSyncDeps): CatalogSync {
   };
 
   return {
-    queryCenter: (name, why) => issue(name, false, why),
+    queryCenter: (name, why) => {
+      resendState.add(name);
+      return issue(name, false, why);
+    },
     dropOrphanCopy,
     async reconcile(why) {
       if (!(await dropOrphanCopy())) return;
@@ -261,6 +267,9 @@ export function createCatalogSync(d: CatalogSyncDeps): CatalogSync {
       }
       p.cancel();
       pending.delete(from);
+      // 再接続の後の最初の応答: Center が適用済み rev の記憶を失っていても分かる様に、重複の抑止を解く
+      const resend = resendState.delete(from);
+      if (resend) lastState.delete(from);
       const r = await d.store.apply(from, res, { pendingRequestId: p.id, center: from, ...(d.validate !== undefined ? { validate: d.validate } : {}) });
       switch (r.kind) {
         case "applied":
@@ -269,9 +278,12 @@ export function createCatalogSync(d: CatalogSyncDeps): CatalogSync {
           preparer?.reconcile(r.copy);
           await sendState(from, r.copy);
           return;
-        case "noop":
+        case "noop": {
           noteSuccess(from);
+          const c = d.store.get();
+          if (resend && c !== undefined && c.center === from) await sendState(from, c);
           return;
+        }
         case "refetch": {
           const n = (refetchCounts.get(from) ?? 0) + 1;
           if (n > MAX_REFETCH) {
@@ -289,6 +301,7 @@ export function createCatalogSync(d: CatalogSyncDeps): CatalogSync {
           d.log(`catalog-response を適用しなかった（${r.reason}）: from=${from}`);
           return;
         case "invalid":
+          // Center への通知（適用しなかった事）は protocol 2.6.0 の catalog-state に項目が無いので、wire は変えない。Center への通知は protocol の次の版で。
           d.log(`catalog-response を適用しなかった（最後のコピーを保つ）: from=${from} ${r.reason}`);
           refetchCounts.delete(from);
           noteFailure(from);

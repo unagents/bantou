@@ -29,6 +29,8 @@ export interface CatalogPreparer {
   stop(): void;
   /** 準備した ref（メモリのみ。#85 の起動が使う）。 */
   ref(pluginId: string): PreparedResult["ref"] | undefined;
+  /** 手元のカタログを空にする（Center が登録から外れた時）。slots・ref・先取りも捨てる。配置済みの成果物には触らない。 */
+  clear(): void;
   /** 日次（と起動の後の 1 回）の先取りを始める。 */
   startPrefetch(): void;
   /** 今すぐ 1 回（テスト・手動）。置いた物を返す。失敗は今の配置を壊さず、次の日次で再試行。 */
@@ -83,7 +85,7 @@ export function hostTarget(): Target {
 
 /** artifacts から、この Server の対象に合う行。libc・runtime は行が指定した時だけ照合する。 */
 export function pickArtifact(e: CatalogEntry, host: Target): CatalogEntry["artifacts"][number] | undefined {
-  return e.artifacts.find((a) => a.target.os === host.os && a.target.cpu === host.cpu && (a.target.libc === undefined || a.target.libc === host.libc) && (a.target.runtime === undefined || a.target.runtime === host.runtime));
+  return e.artifacts.find((a) => targetFits(host, a.target as unknown as Target));
 }
 
 const cap = (text: string): string => (text.length > CATALOG_REASON_MAX_LENGTH ? `${text.slice(0, CATALOG_REASON_MAX_LENGTH - 1)}…` : text);
@@ -235,6 +237,13 @@ export function createCatalogPreparer(d: CatalogPreparerDeps): CatalogPreparer {
       const out: PluginPrepareState[] = [];
       for (const e of copy.body.plugins) { const s = slots.get(e.pluginId); if (s !== undefined) out.push({ ...s.state }); }
       return out;
+    },
+    clear() {
+      lastCopy = undefined;
+      for (const s of slots.values()) dispose(s);
+      slots.clear();
+      refs.clear();
+      prefetchedMap.clear();
     },
     onChange: (fn) => void listeners.push(fn),
     stop() { stopped = true; cancelPrefetch?.(); cancelPrefetch = undefined; for (const s of slots.values()) dispose(s); },

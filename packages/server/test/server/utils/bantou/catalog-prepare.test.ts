@@ -238,6 +238,23 @@ describe("日次の新版の先取り", () => {
     p.stop();
   });
 
+  it("clear で slots・ref・先取り・許す配布元を空にする", async () => {
+    const f = fake([row("1.5.0")]);
+    const p = mkf(f.host);
+    const c = copy(x());
+    p.reconcile(c);
+    await wait(() => p.states(c)[0]?.state === "ready");
+    await p.prefetchNow();
+    assert.ok(p.ref("x"));
+    assert.equal(p.prefetched().length, 1);
+    p.clear();
+    assert.equal(p.ref("x"), undefined);
+    assert.deepEqual(p.prefetched(), []);
+    assert.deepEqual(p.states(c), []);
+    assert.deepEqual(await p.prefetchNow(), []);
+    p.stop();
+  });
+
   it("同じ物の準備は合流する", async () => {
     const f = fake([row("1.5.0")]);
     const p = mkf(f.host);

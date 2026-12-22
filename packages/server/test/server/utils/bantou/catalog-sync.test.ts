@@ -24,7 +24,7 @@ async function rig(opts: { registered?: string[]; prepare?: PrepareStates; sendF
       if (opts.sendFails?.()) throw new Error("down");
       sent.push({ to, msg: JSON.parse(text) });
     },
-    ...(opts.prepare ? { prepareStates: opts.prepare } : {}),
+    prepareStates: opts.prepare ?? ((copy) => copy.body.plugins.map((p) => ({ pluginId: p.pluginId, state: "failed" as const, reason: "準備の仕組みが無い（未実装）" }))),
     schedule: (fn, ms) => {
       const t = { fn, ms, live: true };
       timers.push(t);
@@ -285,6 +285,7 @@ test("日次のバックオフは Center ごとに数える（足し合わせな
   const store = await loadCatalogStore(ws);
   const timers: { fn: () => void; ms: number; live: boolean }[] = [];
   const sync = createCatalogSync({
+    prepareStates: () => [],
     store,
     centers: { get: () => ({}), names: () => ["a", "b"] },
     send: async (to) => {
@@ -380,6 +381,7 @@ test("dropOrphanCopy は捨てたコピーの Center の失敗数・timer だけ
   const timers: { fn: () => void; ms: number; live: boolean }[] = [];
   const ids: string[] = [];
   const sync = createCatalogSync({
+    prepareStates: () => [],
     store,
     centers: { get: (n) => (registered.has(n) ? {} : undefined), names: () => [...registered] },
     send: async (to, text) => {
@@ -413,5 +415,50 @@ test("dropOrphanCopy は捨てたコピーの Center の失敗数・timer だけ
   } finally {
     sync.stop();
     await rm(ws, { recursive: true, force: true });
+  }
+});
+
+test("再接続・center-info の後の最初の応答は、unchanged でも catalog-state を 1 回送る（日次の unchanged では送らない）", async () => {
+  const r = await rig();
+  try {
+    await r.sync.queryCenter(C, "起動時");
+    await r.sync.onResponse(C, snap("req-1", 3));
+    assert.equal(r.states().length, 1);
+    await r.sync.queryCenter(C, "Server の再接続");
+    await r.sync.onResponse(C, res("req-2", { kind: "unchanged", catalogId: "cat-1", revision: 3 }));
+    assert.equal(r.states().length, 2);
+    await r.sync.queryCenter(C, "再接続");
+    await r.sync.onResponse(C, res("req-3", { kind: "unchanged", catalogId: "cat-1", revision: 3 }));
+    assert.equal(r.states().length, 3);
+    // 日次（queryCenter でない照会）の unchanged は重複抑止のまま
+    r.sync.start();
+    await r.fire(1000);
+    await r.sync.onResponse(C, res("req-4", { kind: "unchanged", catalogId: "cat-1", revision: 3 }));
+    assert.equal(r.states().length, 3);
+  } finally {
+    await r.done();
+  }
+});
+
+test("dropOrphanCopy は preparer の clear を呼ぶ", async () => {
+  const r = await rig();
+  try {
+    let cleared = 0;
+    await r.sync.queryCenter(C, "起動時");
+    await r.sync.onResponse(C, snap("req-1", 1));
+    r.registered.delete(C);
+    // preparer は rig の外なので、同じ store で別の sync を作って確かめる
+    const { createCatalogSync } = await import("../../../../server/utils/bantou/catalog-sync");
+    const sync2 = createCatalogSync({
+      store: r.store,
+      centers: { get: () => undefined, names: () => [] },
+      send: async () => {},
+      preparer: { clear: () => void cleared++, onChange: () => {}, stop: () => {}, reconcile: () => {}, states: () => [], ref: () => undefined, startPrefetch: () => {}, prefetchNow: async () => [], prefetched: () => [] },
+      log: () => {},
+    });
+    assert.equal(await sync2.dropOrphanCopy(), true);
+    assert.equal(cleared, 1);
+  } finally {
+    await r.done();
   }
 });
