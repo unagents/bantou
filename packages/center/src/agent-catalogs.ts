@@ -18,19 +18,39 @@ export const JAI_CATALOG_TTL_MS = 5000;
 const defaultJaiRead = (): unknown => readJaiModels();
 let jaiRead: () => unknown = defaultJaiRead;
 let jaiMemo: { at: number; catalog: ModelCatalog | null } | null = null;
+let jaiNow: () => number = Date.now;
+let jaiLog: (m: string) => void = defaultLog;
+/** 前の読みで使えなかった理由の code（同じ理由を続けて log に出さない）。 */
+let jaiWhy: string | null = null;
+/** 失敗の code だけ（文・中身は出さない。model の値が混ざりうる）。 */
+const jaiFailureCode = (e: unknown): string => {
+  const c = (e as { code?: unknown } | null)?.code;
+  return typeof c === "string" && /^[a-z_]{1,40}$/.test(c) ? c : "read_failed";
+};
 /**
  * JAI の catalog（#112）。組み込みの registry には JAI の plugin を載せないので、置き場の models.json を直に読む。
  * 無い・壊れている・形が違う時は null（= 選べない）。値（provider に渡す model 名）は log に出さない。
  */
-function jaiCatalog(now: number = Date.now()): ModelCatalog | null {
+function jaiCatalog(now: number = jaiNow()): ModelCatalog | null {
   if (jaiMemo && now >= jaiMemo.at && now - jaiMemo.at < JAI_CATALOG_TTL_MS) return jaiMemo.catalog;
   let catalog: ModelCatalog | null = null;
-  try { catalog = jaiCatalogFrom(jaiRead()); } catch { catalog = null; }
+  let why: string | null = null;
+  try { catalog = jaiCatalogFrom(jaiRead()); } catch (e) { catalog = null; why = jaiFailureCode(e); }
+  if (why !== jaiWhy) {
+    jaiWhy = why;
+    if (why) jaiLog(`JAI のモデルの一覧（models.json）を使えない（選べない）: ${why}`);
+  }
   jaiMemo = { at: now, catalog };
   return catalog;
 }
 /** test 用: JAI の models.json の読み元を差し替える（null で元へ戻す）。覚えも消す。 */
-export function setJaiModelsReaderForTest(read: (() => unknown) | null): void { jaiRead = read ?? defaultJaiRead; jaiMemo = null; }
+export function setJaiModelsReaderForTest(read: (() => unknown) | null, opts: { now?: () => number; log?: (m: string) => void } = {}): void {
+  jaiRead = read ?? defaultJaiRead;
+  jaiNow = opts.now ?? Date.now;
+  jaiLog = opts.log ?? defaultLog;
+  jaiMemo = null;
+  jaiWhy = null;
+}
 
 /** その種類の catalog（得られない・知らない種類は null）。 */
 export function catalogFor(kind: string): ModelCatalog | null {
@@ -72,6 +92,6 @@ export function refreshCodexCatalog(opts: { codexPath: string | null; env?: Node
   })();
 }
 /** test 用: 取り直しの覚えを消す。 */
-export function resetCatalogsForTest(): void { live.clear(); codexAt = 0; codexInflight = null; jaiMemo = null; }
+export function resetCatalogsForTest(): void { live.clear(); codexAt = 0; codexInflight = null; setJaiModelsReaderForTest(null); }
 /** test 用: 取り直しの完了を待つ。 */
 export const catalogRefreshIdle = (): Promise<void> => codexInflight ?? Promise.resolve();
