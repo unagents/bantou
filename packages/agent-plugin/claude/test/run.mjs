@@ -1,5 +1,5 @@
 import assert from "node:assert";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -123,10 +123,17 @@ function assertValid(messages) {
 
 async function closeIter(iter) {
   if (iter && typeof iter.return === "function") {
+    // 後始末が hang しても全体が終わるよう、5 秒で打ち切る
+    let timer;
     try {
-      await iter.return();
+      await Promise.race([
+        iter.return(),
+        new Promise((r) => { timer = setTimeout(r, 5000); }),
+      ]);
     } catch {
       /* ignore */
+    } finally {
+      clearTimeout(timer);
     }
   }
 }
@@ -236,6 +243,11 @@ await test("a manifest exports aliases", async (ctx) => {
     assert.ok(textOf(pulled.messages).includes("alias-" + key));
     const state = await readState(injected.statePath);
     assert.equal(result.sessionId, state.sessionId);
+    // manifest の value が CLI の --model に届く
+    const value = agent.models.find((m) => m.key === key).value;
+    const mi = state.argv.indexOf("--model");
+    assert.ok(mi >= 0, "--model is missing: " + JSON.stringify(state.argv));
+    assert.equal(state.argv[mi + 1], value, key + " --model");
     seen.push(result.sessionId);
     await closeIter(iter);
   }
@@ -540,6 +552,119 @@ await test("n updatedPermissions that differ from suggestions are announced", as
   const samePull = await pullUntil(same.iter, (m) => m.kind === "result");
   assert.equal(samePull.messages.some((m) => m.kind === "notice" && m.code === "updated_permissions_replaced"), false, JSON.stringify(samePull.messages));
   assert.ok(textOf(samePull.messages).includes("updatedPermissions:yes"));
+});
+
+/** plugin が作る一時 dir（試験用の bantou-claude-test- は除く） */
+function pluginTemps() {
+  return readdirSync(tmpdir()).filter((n) => n.startsWith("bantou-claude-") && !n.startsWith("bantou-claude-test-")).sort();
+}
+
+// before の後に増えた一時 dir だけを返す（前の試験の片付け途中の dir と混ぜない）
+function newTemps(before) {
+  return pluginTemps().filter((n) => !before.includes(n));
+}
+
+async function waitGone(pid, ms) {
+  const start = Date.now();
+  while (Date.now() - start < ms) {
+    try {
+      process.kill(pid, 0);
+    } catch {
+      return true;
+    }
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  return false;
+}
+
+await test("o claude not found fails before start", async (ctx) => {
+  const injected = injectClaude();
+  rmSync(join(injected.root, "bin", "claude"));
+  const before = pluginTemps();
+  let caught;
+  try {
+    const { iter } = openQuery(ctx, { env: injected.env, cwd: injected.root }, "x");
+    await iter.next();
+  } catch (err) {
+    caught = err;
+  }
+  assert.ok(caught, "missing claude was accepted");
+  assert.ok(errorText(caught).includes("claude"), errorText(caught));
+  assert.equal(existsSync(injected.statePath), false, "CLI was started");
+  assert.deepEqual(newTemps(before), []);
+});
+
+await test("p no canUseTool denies and announces", async (ctx) => {
+  const injected = injectClaude();
+  const { iter } = openQuery(ctx, { env: injected.env, cwd: injected.root }, "ask");
+  const pulled = await pullUntil(iter, (m) => m.kind === "result");
+  assert.equal(pulled.done, false);
+  assert.ok(pulled.messages.some((m) => m.kind === "notice" && m.code === "can_use_tool_missing"), JSON.stringify(pulled.messages));
+  assert.ok(textOf(pulled.messages).includes("behavior:deny"), textOf(pulled.messages));
+  assert.equal(textOf(pulled.messages).includes("behavior:allow"), false);
+  assertValid(pulled.messages);
+});
+
+await test("q canUseTool throw becomes deny", async (ctx) => {
+  const injected = injectClaude();
+  const stream = promptStream();
+  const { iter } = openQuery(ctx, {
+    env: injected.env,
+    cwd: injected.root,
+    canUseTool() {
+      throw new Error("boom");
+    },
+  }, stream);
+  stream.push({ text: "ask" });
+  const pulled = await pullUntil(iter, (m) => m.kind === "result");
+  assert.equal(pulled.done, false);
+  assert.ok(textOf(pulled.messages).includes("behavior:deny"), textOf(pulled.messages));
+  assert.equal(resultsOf(pulled.messages).length, 1);
+  // throw の後も同じ query が続く
+  stream.push({ text: "after" });
+  const next = await pullUntil(iter, (m) => m.kind === "result");
+  assert.equal(resultsOf(next.messages).at(-1).type, "success");
+  assert.ok(textOf(next.messages).includes("echo:after"));
+  assertValid(pulled.messages.concat(next.messages));
+  stream.close();
+});
+
+await test("r image block", async (ctx) => {
+  const injected = injectClaude();
+  const before = pluginTemps();
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+  const stream = promptStream();
+  const { iter } = openQuery(ctx, { env: injected.env, cwd: injected.root }, stream);
+  stream.push({ blocks: [{ type: "text", text: "img" }, { type: "image", mediaType: "image/png", data: png }] });
+  const pulled = await pullUntil(iter, (m) => m.kind === "result");
+  assert.equal(pulled.done, false);
+  assert.equal(resultsOf(pulled.messages).at(-1).type, "success", JSON.stringify(pulled.messages));
+  assert.equal(resultsOf(pulled.messages).length, 1);
+  assertValid(pulled.messages);
+  stream.close();
+  const rest = await pullUntil(iter, () => false);
+  assert.equal(rest.done, true);
+  assert.deepEqual(newTemps(before), [], "image の一時 dir が残った");
+});
+
+await test("s closing the prompt ends the child and removes temp files", async (ctx) => {
+  const injected = injectClaude();
+  const before = pluginTemps();
+  const stream = promptStream();
+  const { iter } = openQuery(ctx, { env: injected.env, cwd: injected.root, sessionId: "sess-close" }, stream);
+  stream.push({ text: "hi" });
+  const first = await pullUntil(iter, (m) => m.kind === "result");
+  assert.equal(resultsOf(first.messages).at(-1).type, "success");
+  const pid = (await readState(injected.statePath)).pid;
+  assert.equal(typeof pid, "number");
+  // --session-id 用の wrapper が在る間は一時 dir が 1 つ増えている
+  assert.equal(newTemps(before).length, 1);
+  stream.close();
+  const rest = await pullUntil(iter, () => false);
+  assert.equal(rest.done, true);
+  assert.equal(resultsOf(rest.messages).length, 0, "close の後に result が出た");
+  assert.equal(await waitGone(pid, 5000), true, "child is still alive: " + pid);
+  assert.deepEqual(newTemps(before), []);
 });
 
 console.log(passed + " passed, " + failed + " failed");

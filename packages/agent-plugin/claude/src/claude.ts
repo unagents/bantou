@@ -106,7 +106,8 @@ function extOf(mediaType: string): string {
   return ".bin";
 }
 
-export const model = defineModel((options) => {
+/** manifest の model value ごとの export を作る。value は CLI の --model へ渡る（null なら CLI の既定） */
+export const modelFor = (modelValue: string | null) => defineModel((options) => {
   let handle: AgentHandle | null = null;
   let opened = false;
   let closed = false;
@@ -208,6 +209,11 @@ export const model = defineModel((options) => {
                   `systemPrompt.preset (${preset.preset}) は CLI に渡さない。append だけを --append-system-prompt にする`,
               });
             }
+            if (first && options.sandbox === false) {
+              await writer.notice({
+                level: "warn", code: "sandbox_not_forwarded", text: "sandbox: false は CLI へ渡さない。sandbox の有無は CLI 側の設定に従う",
+              });
+            }
             if (first && !options.canUseTool) {
               await writer.notice({
                 level: "warn", code: "can_use_tool_missing", text: "canUseTool が無いので tool の使用は拒否する",
@@ -294,7 +300,8 @@ export const model = defineModel((options) => {
           if (!isRecord(answers)) return { decision: "deny", reason: "AskUserQuestion の answers が無い" };
           const out: Record<string, string | readonly string[]> = {};
           for (const [k, v] of Object.entries(answers)) {
-            if (typeof v === "string" || Array.isArray(v)) out[k] = v as string | readonly string[];
+            if (typeof v === "string") out[k] = v;
+            else if (Array.isArray(v) && v.every((x): x is string => typeof x === "string")) out[k] = v;
           }
           return { decision: "answer", answers: out };
         }
@@ -317,7 +324,7 @@ export const model = defineModel((options) => {
         mode: "interactive",
         cwd: options.cwd ?? process.cwd(),
         profileRef: "default",
-        modelValue: null,
+        modelValue,
         env: stringEnv(envIn),
         permissionPolicy: {
           mode: options.permissionMode ?? "default",
@@ -349,7 +356,8 @@ export const model = defineModel((options) => {
           ...o,
           onRawLine: (t) => {
             const u = usageFromResultLine(t);
-            if (u) { turnUsage = u; lastUsage = u; }
+            // result 行に context_window が無い時は、先に context event で得た値を残す
+            if (u) { turnUsage = lastUsage = { contextTokens: u.contextTokens, contextWindow: u.contextWindow ?? lastUsage.contextWindow }; }
             o.onRawLine?.(t);
           },
         }),
@@ -407,13 +415,25 @@ export const model = defineModel((options) => {
           await gate;
           if (fatal) throw fatal;
         }
+      } catch (e) {
+        // 開いている turn は result を 1 件出してから失敗させる（画像の検査・書き込み・event の読み取りの失敗）
+        if (turnOpen && !resultWritten) {
+          const message = e instanceof Error ? e.message : String(e);
+          await enqueue(async () => { await publishResult({ type: "error", error: { code: "plugin_error", message } }); }).catch(() => undefined);
+        }
+        throw e;
       } finally {
         closed = true;
-        try { await handle?.close(); } catch { /* 閉じ済みでも失敗にしない */ }
+        // 実行部の close は stdin を閉じる → 5 秒 → SIGTERM → 3 秒 → SIGKILL（stream-driver.ts）。それより長く返らなければ先へ進む
+        const limit = (ms: number) => new Promise<void>((r) => { const t = setTimeout(r, ms); t.unref?.(); });
+        await Promise.race([Promise.resolve(handle?.close()).catch(() => undefined), limit(10000)]);
         ac.abort();
-        if (opened) await Promise.race([ended, new Promise((r) => setTimeout(r, 3000))]);
+        if (opened) await Promise.race([ended, limit(3000)]);
+        await Promise.race([chain, limit(3000)]);
         await rm(tmp, { recursive: true, force: true }).catch(() => undefined);
       }
+      // id が最後まで分からず、保留した message（result を含む）を出せなかった時は、成功として終えない
+      if (!sessionId && pending.length > 0) throw new Error("claude が session id を報告しなかったので、message を出せなかった");
     },
   };
 });

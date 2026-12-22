@@ -6,7 +6,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, readdirSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -21,7 +21,7 @@ function filesIn(dir, base = "") {
   for (const ent of readdirSync(dir).sort()) {
     const rel = base === "" ? ent : `${base}/${ent}`;
     const path = join(dir, ent);
-    const st = statSync(path);
+    const st = lstatSync(path);
     if (st.isSymbolicLink()) throw new Error(`pack: symlink is not allowed: ${rel}`);
     if (st.isDirectory()) out.push(...filesIn(path, rel));
     else if (st.isFile()) out.push(rel);

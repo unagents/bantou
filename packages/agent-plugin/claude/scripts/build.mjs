@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
  * Claude agent plugin の配布入口を 1 本の ESM にする。
- * 入口 source は `export const model = defineModel(...)` を出す。
- * manifest の各 key の named export は、この script が作る薄い入口で付ける。
+ * 入口 source は `export const modelFor = (value) => defineModel(...)` を出す。
+ * manifest の各 key の named export は、この script が作る薄い入口で、key の value を束ねて付ける。
  *
  * 入口の差し替え: 第1引数、または環境変数 BANTOU_CLAUDE_ENTRY（pack 内相対。既定 src/claude.ts）。
  */
@@ -36,9 +36,12 @@ mkdirSync(genDir, { recursive: true });
 const gen = resolve(genDir, "generated-entry.mjs");
 let spec = relative(genDir, entry).replaceAll("\\", "/");
 if (!spec.startsWith(".")) spec = `./${spec}`;
+// 同じ value の key（alias）は同じ export を共有する
+const values = [...new Set(agent.models.map((m) => m.value))];
 writeFileSync(gen, [
-  `import { model } from ${JSON.stringify(spec)};`,
-  ...keys.map((key) => `export { model as ${JSON.stringify(key)} };`),
+  `import { modelFor } from ${JSON.stringify(spec)};`,
+  ...values.map((value, i) => `const m${i} = modelFor(${JSON.stringify(value)});`),
+  ...agent.models.map((m) => `export { m${values.indexOf(m.value)} as ${JSON.stringify(m.key)} };`),
   "",
 ].join("\n"));
 
