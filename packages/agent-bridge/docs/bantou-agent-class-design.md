@@ -71,7 +71,16 @@ interface KurocoSDK {
 }
 ```
 
-`agents` は読み取り専用の照会名前空間であり、SDKのメソッド名とエージェント名の衝突を避けるために用いる。モデル一覧を取得するためのimportはしない。optionsの型は既存のClaude Agent SDK準拠の共通options（resume, sessionId, systemPrompt, permissionMode, mcpServers, cwd, env, allowedTools, disallowedTools, sandbox, outputFormat, canUseTool）とし、未対応項目は個々のpluginから明示する。シグナルや別の中断操作を新設しない。
+`agents` は読み取り専用の照会名前空間であり、SDKのメソッド名とエージェント名の衝突を避けるために用いる。モデル一覧を取得するためのimportはしない。optionsの型は既存のClaude Agent SDK準拠の共通options（resume, sessionId, systemPrompt, permissionMode, mcpServers, cwd, env, allowedTools, disallowedTools, sandbox, outputFormat, maxTurns, canUseTool）とし、未対応項目は個々のpluginから明示する。シグナルや別の中断操作を新設しない。
+
+#### 実行ターンの上限（追加設計）
+
+`Options.maxTurns?: number` を `createAgent(name, options)` の共通オプションに追加する。Worker／Capの起動元から、エージェント実装の差し替えに依存せず同じ値を指定できるようにする。未指定時は既存動作、指定時は正の安全な整数のみ受理する（0・負数・小数・非有限値は禁止）。モデル生成時に他のoptionsと同様に束縛し、別インスタンスへ状態を共有しない。
+
+- 1実行要求（1入力に対するモデル推論と、ツール結果を受けて続行する推論のまとまり）内で、実行先のモデル呼出回数に上限を設ける。単発入力ならqueryの実行全体、継続入力の場合は各入力から始まる実行要求ごと。ツールの個数・会話履歴の件数・自動リセッション閾値や時間制限ではない。サブエージェントなど別の実行実体の累積を親に重複加算しない。
+- 各pluginが実行先のネイティブ上限設定または実際の推論開始前の制御に接合し、指定回数を超える新たなモデル呼出しを開始しない。実行先が上限を強制できない場合は明示的に未対応として拒否し、値を捨てたりプロンプト指示だけで強制できた扱いにしない。
+- 上限までに正常完了した場合は通常のsuccess。上限に達して未完了なら `kind: "result", type: "error", reason: "max_turns"` で終了理由を明示し、成功・ユーザーによるabortとは区別する。継続入力ストリームは終了させない。完了した結果・証跡は保持し、意図しない追加実行・自動リセッションを起こさない。
+- 受入: 未指定互換、指定値チェック、1回/複数回、上限ちょうどの成功、上限超過直前の停止、継続入力でカウンタ再開、別モデル/会話の隔離、対応不能の明示、実際のネイティブ実行先での制約確認。設計追加のみ。既存検証版rc.2の成果物は変更せず、実装・採番は後続の契約変更として扱う。
 
 `createAgent` は名前から管理用manifestの入口を解決し、動的importする。戻されたモジュールのmanifestに対応する各named exportを検査し、指定optionsを束縛したモデル生成関数群を返す。利用側はkeyで1つを選択して生成する。モデル指定をoptionsへ混ぜず、モデルを選ぶときoptionsを再指定しない。モデルごとの実行実体は選んだ時点で生成され、実行はqueryにより始まる。モジュールのグローバルな設定を上書きせず、異なるoptionsでの複数createAgentを相互に独立させる。Promiseと衝突する予約キー（then）は拒否し、動的プロパティは自前の定義だけを解決する。
 
