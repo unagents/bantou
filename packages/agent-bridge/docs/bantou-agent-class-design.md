@@ -82,7 +82,10 @@ createKuroco(
 
 ```text
 kuroco.query(
-  prompt: ""
+  prompt: [
+    { type: 'text', text: 'この画像を確認' },
+    { type: 'image', data: base64, mediaType: 'image/png' }
+  ]
 )
 ```
 
@@ -95,11 +98,12 @@ for await (const message of kuroco.query({ prompt })) {
 }
 ```
 
-- `attachments`：現行の添付機能のための追加候補。
+- `prompt` は順序を保持した型付きブロックの配列とする。`type: 'text'` は `text`、`type: 'image'` はBase64の `data` と `mediaType` を持つ。テキストとBase64を同一文字列に混ぜて検出・分離しない（2026-12-22 17:57 JST合意）。独立した `attachments` パラメータは設けない。
+- 通常ファイルはBantouの実行環境に置いてテキストブロックからパス参照する。画像入力の下層SDKごとの差異（Base64ブロックやローカルファイルパス等）は各プラグインが吸収する。適切なファイルアクセスと保存・片付けの詳細は後続設計で定義する。
 - `outputSchema`：現行の構造化結果のための追加候補。
 - `signal`：UI停止に対応するAbortSignalの候補。実行を止める責務はKuroco側。ストリームを読まなくなるだけでは裏の処理を終了したことにならない。
 
-上記候補の引数型・必須/任意・適用条件は未確定。Bantouが独自の子プロセス制御用 `interrupt()` を持つ必要はない。実際の処理中断を成立させる共通I/FはKuroco側の設計として扱う。
+`outputSchema` と `signal` の引数型・必須/任意・適用条件は未確定。Bantouが独自の子プロセス制御用 `interrupt()` を持つ必要はない。実際の処理中断を成立させる共通I/FはKuroco側の設計として扱う。
 
 ターンの終了とストリームの寿命を同一視しない。ターン終了後のサブエージェント等の出力の扱いを後続のKuroco I/F設計で明確にする。
 
