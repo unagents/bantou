@@ -169,7 +169,8 @@ export function createJaiPlugin(o: CreateJaiPluginOptions): AgentPlugin {
             return { available: false, code: "auth_missing", reason: "JAI の Project の鍵が無い（JAI_PROJECT_API_KEY か、jai-tui の project.json）" };
           }
           // SDK を後から置いた時の一覧は manifest（登録の時に固まる）より新しい。probe の度に置き場から読み直して返す。
-          const catalog = jaiCatalogNow(o.sdk);
+          // addon の解決（上の findJaiAddon）と同じ、host.env を重ねた sdk で読む（置き場を env で指した host で、addon と一覧の出所を揃える）。
+          const catalog = jaiCatalogNow(sdk);
           return { available: true, version: r.version, ...(catalog ? { catalog } : {}) };
         },
         start(request: RunRequest, signal: AbortSignal) {

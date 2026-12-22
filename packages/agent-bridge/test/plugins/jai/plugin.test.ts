@@ -410,4 +410,21 @@ describe("jai plugin", () => {
     const bad = await probe({ ...withAuth, "/h/.config/jai-studio/config.json": "{not json" });
     assert.equal(bad.available, true, "project.json が在れば、旧設定の崩れは関係しない");
   });
+  test("probe: 一覧は addon の解決と同じ env（host.env を重ねた物）の置き場から読む（plugin を作った時の env の置き場からは読まない）", async () => {
+    const root = "/e";
+    const m = new Map<string, string>([
+      [`${root}/${JAI_SDK_PINNED_VERSION}/${JAI_SDK_STAMP}`, "a".repeat(64)], [`${root}/${JAI_SDK_PINNED_VERSION}/package.json`, JSON.stringify({ version: JAI_SDK_PINNED_VERSION })],
+      [`${root}/${JAI_SDK_PINNED_VERSION}/dist/index.js`, ""], [`${root}/${JAI_SDK_PINNED_VERSION}/native/${jaiAddonName()}`, ""],
+      [`${root}/${JAI_SDK_PINNED_VERSION}/models.json`, JSON.stringify(catalog)],
+    ]);
+    // dataRoot を渡さない = 置き場は env（JAI_SDK_HOME）から決まる。plugin を作った時の env には無く、probe の host.env にだけ在る
+    const sdk = { env: {}, execPath: "/x", exists: (p: string) => [...m.keys()].some((k) => k === p || k.startsWith(p + "/")), readText: (p: string) => m.get(p) ?? null, listDir: (p: string) => [...new Set([...m.keys()].filter((k) => k.startsWith(p + "/")).map((k) => k.slice(p.length + 1).split("/")[0]))], packageDir: () => null };
+    const plugin = createJaiPlugin({ sdk, launch: { command: "x", args: [], env: {} }, catalog: null });
+    const inst = createRegistry([plugin]).create("jai", { ...testDeps(), fs: { readFile: async () => "", writeFile: async () => undefined, exists: async () => false } });
+    const r = await inst.probe({ platform: process.platform, env: { JAI_PROJECT_API_KEY: "k", JAI_SDK_HOME: root } });
+    assert.equal(r.available, true, "addon は host.env の置き場で見つかる");
+    assert.equal(r.available && r.catalog?.models[0].id, "m", "一覧も同じ置き場から出る");
+    const other = await inst.probe({ platform: process.platform, env: { JAI_PROJECT_API_KEY: "k", JAI_SDK_HOME: "/none" } });
+    assert.equal(other.available, false, "別の置き場を指した host.env では、addon も一覧も出ない");
+  });
 });

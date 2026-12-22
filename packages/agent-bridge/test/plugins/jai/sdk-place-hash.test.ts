@@ -10,7 +10,10 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const script = pathToFileURL(join(fileURLToPath(import.meta.url), "..", "..", "..", "..", "scripts", "jai", "sdk.mjs")).href;
 const checkNo = join(fileURLToPath(import.meta.url), "..", "..", "..", "..", "scripts", "jai", "check-no-jai-sdk.mjs");
 
-const lockOf = (sha: string, version = "0.1.19") => ({
+/** 今の固定の版（scripts/jai/sdk.lock.json）。helper の既定はこれに合わせる。 */
+const PINNED: string = JSON.parse(readFileSync(join(fileURLToPath(import.meta.url), "..", "..", "..", "..", "scripts", "jai", "sdk.lock.json"), "utf8")).version;
+
+const lockOf = (sha: string, version = PINNED) => ({
   package: "@jai-tools/agent-sdk",
   version,
   sha256: sha,
@@ -66,6 +69,7 @@ test("SDK place: hash が合っても package の版が固定と違えば拒否�
     const tar = spawnSync("tar", ["-czf", tgz, "-C", src, "."], { encoding: "utf8" });
     assert.equal(tar.status, 0, tar.stderr);
     const sha = createHash("sha256").update(readFileSync(tgz)).digest("hex");
+    // lock の版はわざと旧版（0.1.19）で固定する: tgz の版（9.9.9）が lock と違えば、lock がどの版でも断る
     const r = place(tgz, join(d, "root"), lockOf(sha, "0.1.19"));
     assert.equal(r.status, 1);
     assert.match(r.stdout, /package の名前か版が、固定 file と違う/);
