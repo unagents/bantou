@@ -14,14 +14,18 @@ export type SettingValue = string | number | boolean;
 export type KurocoPort = KurocoPrepareHost;
 
 /** 本物の口。store は Center のデータの置き場の下。許す配布元はカタログに登録された物（＋管理者が追加で確かめる source の origin）。資格は渡さない。 */
-export function createCenterKurocoPort(o: { storeDir: string; catalogSources: () => readonly PluginSource[]; log?: (m: string) => void }): KurocoPort {
+export function createCenterKurocoPort(o: { storeDir: string; catalogSources: () => readonly PluginSource[]; log?: (m: string) => void; /** test 用（隔離 HTTPS の CA）。本番は渡さない。 */ credentials?: Parameters<typeof buildKurocoOptions>[0]["credentials"] }): KurocoPort {
   if (!isAbsolute(o.storeDir)) throw new Error("kuroco port: storeDir は絶対パス");
   const extra = new Set<string>();
   const originOf = (url: string): string | null => { try { const u = new URL(url); return u.protocol === "https:" && !u.username && !u.password ? u.origin : null; } catch { return null; } };
   const origins = (): string[] => [...new Set([...o.catalogSources().map((s) => originOf(s.url)), ...extra].filter((x): x is string => !!x))];
   const options = buildKurocoOptions({ storeDir: o.storeDir, allowedOrigins: [], logger: { warn: o.log, error: o.log } });
   // 許す一覧は呼び出しごとに引く（登録・削除に追従する）。リダイレクトの各段でも同じ判定。
-  options.resolveSourceAccess = async (url: string) => (isAllowedSourceUrl(url, origins()) ? { allowed: true } : { allowed: false });
+  options.resolveSourceAccess = async (url: string) => {
+    if (!isAllowedSourceUrl(url, origins())) return { allowed: false };
+    const cred = await o.credentials?.(url);
+    return { allowed: true, ...(cred ?? {}) };
+  };
   const host = createKurocoPrepareHost({ storeDir: o.storeDir, allowedOrigins: [] }, createKuroco(options));
   return {
     // 追加の確認（登録前）は管理者の操作。その source の origin だけを許す。
