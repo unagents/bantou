@@ -373,7 +373,6 @@ interface PluginImplementation {
 
 interface QueryContext {
   messages(sessionId: string): MessageWriter
-  signal: AbortSignal
 }
 
 interface PluginFramework {
@@ -384,7 +383,6 @@ interface PluginFramework {
 - defineModelの戻りは各モデルkeyに対応するnamed export用の生成関数。呼び出されたとき個別のPluginImplementationを生成する。モデルの状態・中断対象はモデルインスタンスごとに分離する。
 - Model.queryはFrameworkが作るAsyncIterableを返し、PluginImplementation.queryを開始する。pluginはベンダー固有処理を共通フォーマットへ変換してMessageWriterへ渡す。
 - queryの入力には既に合意済みのPrompt/Optionsを用いる。独自引数は追加しない。abortは現在のターンを中断する意思をPluginImplementation.abortへ伝える。queryの出力ストリームや継続入力を閉じる操作ではない。
-- context.signalは出力ストリームの終了・消費中止を実装へ伝える内部の通知であり、ユーザーのabortと混同しない。
 
 #### 2.6.2 MessageWriter（9種類のmessageを提供する具体I/F）
 
@@ -421,7 +419,7 @@ interface MessageWriter {
 - `context.messages(sessionId)` が実際のセッションIDを束縛したMessageWriterを返す。各メソッドはkindとsessionIdを自動付加し、既存の該当Message型の必須フィールド・値の形式を実行時に検査した上で、queryの出力ストリームへ渡す。plugin作者はkind/sessionIdを各messageに手で付与しない。
 - 非同期のWriterを呼出順にawaitすることで逐次出力を維持する。型・構造違反は検査失敗として扱い、不足データの推測や偽の成功を生成しない。
 - sessionIdは実行実体から確定した値を渡す。セッションID未確定の失敗を架空のIDで補わない。実行時のツールID、タスクID、メッセージIDは改変せず保持する。
-- `result` はターン完了を表すだけで出力ストリームを自動終了させない。PluginImplementation.queryが終了した時に出力ストリームを終了させる。入力AsyncIterableが開いている間は追加入力が可能。abortは現ターンの中断を実装へ伝え、以後の入力の処理を可能にする。消費側がストリームを終了した場合はcontext.signalで実行の後始末を通知する。
+- `result` はターン完了を表すだけで出力ストリームを自動終了させない。PluginImplementation.queryが終了した時に出力ストリームを終了させる。入力AsyncIterableが開いている間は追加入力が可能。abortは現ターンの中断を実装へ伝え、以後の入力の処理を可能にする。
 
 #### 2.6.3 プラグイン入口での利用方法（外形、内部実装は規定しない）
 
