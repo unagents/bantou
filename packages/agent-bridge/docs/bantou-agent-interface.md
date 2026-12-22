@@ -36,7 +36,7 @@ Bantou の session 名は BantouAgent に渡さない（Bantou が `runId`・`co
 interface BantouAgents {
   /** 使えるか。process を起こしてよいが、会話は始めない。結果の寿命（覚え）は呼ぶ側が持つ。 */
   availability(agentId: string, opts?: { profile?: string; env?: Record<string, string> }): Promise<AgentAvailability>;
-  /** 選べるモデル。取れない時は ok:false（利用側は自由入力に落とす）。 */
+  /** 選べるモデル。取れない時は ok:false（利用側は自由入力に落とす）。一覧を持たないエージェントは unsupported_operation、取りに行って失敗した時は provider_error か timed_out、agentId が無ければ unknown_agent。 */
   models(agentId: string, opts?: { profile?: string }): Promise<Result<AgentModelList>>;
   /** 実行を始める。すぐ返る。起動の成否は run.ready で分かる。 */
   start(request: AgentStartRequest, signal?: AbortSignal): AgentRun;
@@ -58,7 +58,7 @@ type AgentModelList = { models: { id: string; label: string; recommended?: boole
 type AgentMode = "interactive" | "worker";
 
 /** 履歴は実行の外なので runId を持たない。turnId・messageId は読むたびに振り直してよい。 */
-type AgentHistory = { items: AgentHistoryItem[]; /** maxBytes を超え、一部を捨てた */ truncated: boolean };
+type AgentHistory = { items: AgentHistoryItem[]; /** maxBytes を超え、古い側を捨てた（新しい側を残す。現行 history-import.ts:87-91 は末尾から読む） */ truncated: boolean };
 type AgentHistoryItem = { at: number; turnId: string } & (
   | { kind: "user_message"; messageId: string; text: string }
   | { kind: "message"; messageId: string; text: string; thinking?: boolean; parentToolUseId?: string }
@@ -89,7 +89,7 @@ type AgentStartRequest = {
   permission: { mode: string; allowedTools?: string[]; disallowedTools?: string[]; sandbox?: boolean };
   /** 続きから始める。無い会話なら ready が session_missing で失敗する。 */
   resume?: string;
-  /** 新しく始める時に会話の参照を呼ぶ側が決める（capabilities.assignConversationRef が true の時だけ。availability で先に分かる。false のエージェントに渡せば ready が unsupported_operation で失敗する）。 */
+  /** 新しく始める時に会話の参照を呼ぶ側が決める（capabilities.assignConversationRef が true の時だけ。availability で先に分かる。false のエージェントに渡せば ready が unsupported_operation で失敗する）。true でも省いてよく、その時は BantouAgent の側が決めて conversation の event で知らせる。 */
   newConversationRef?: string;
   /** worker だけ必須。interactive は渡さない（渡せば invalid_request）。 */
   input?: AgentInput;
@@ -113,7 +113,7 @@ type AgentInput = { text: string; attachments?: { id: string; path: string; imag
 - 画像を受けられないエージェント（`capabilities.images` が false）では、添付の path を相手に渡す文に足すのは BantouAgent の側（現行の plugin と同じ）。利用側は分岐しない。`user_message` の event の `text` は呼ぶ側が渡した文のままで、足した path は入らない（添付は `attachmentIds`）。
 - MCP の定義をエージェントごとの形式（JSON・TOML）に直すのは BantouAgent の側。
 - `agentOptions` と `permission.mode` を CLI の引数や設定 file に直すのも BantouAgent の側。利用側の共通コードは引数を組まない。
-- `signal` の abort は `close()` と同じ意味（5.2）。
+- `signal` の abort は `close()` と同じ意味（5.2）。`ready` が決まる前に `close`・abort された時、`ready` は `ok:false` の `not_running` で決まり、`run_end` の `outcome` は `closed`。`ready` は `released` を待たない。
 
 ### 4.3 実行（run）
 ```ts
@@ -205,6 +205,7 @@ type ToolResultPart = { type: "text"; text: string } | { type: "image"; path: st
 - 予期しない終了から起こし直す時（`restarted`）も同じに閉じる。順は、結果の無い `tool_call` の `tool_result`（`interrupted`）、終わっていない `task` の終わり（`stopped`）、残った問いの `ask_resolved`（`withdrawn`）、途中の turn の `turn_end`（`failed`・`crashed`）、`state`（`starting`）、`restarted`。この時 `run_end` は出ない。
 - `ask` はその問いの元になった説明・`tool_call` より後に出る（現行の `ask_order` の目的）。
 - `send` が原因の event は、`send` が `accepted` を返した後に出る。
+- `notice` の `code` は記録・診断の為の文字列で、語彙は約束しない。利用側の共通コードは値で分岐せず、`level` と `message` を出すだけ（8章 1）。
 - `log` は BantouAgent が出す診断の行。形式は約束しない（エージェントの出力の形式を I/F にしない）。資格情報・env の値・MCP の `env`／`headers` の値は落としてから出す。利用側は保存・表示だけで、中を解釈する code を持たない（8章 1）。
 
 ### 4.5 問い（承認・質問・計画）
@@ -248,7 +249,7 @@ interface BantouAgentAuth {
 }
 type AuthAttempt = { attemptId: string; state: "in_progress" | "needs_code" | "succeeded" | "failed" | "cancelled" | "timed_out"; url?: string; message?: string };
 ```
-`capabilities` とは別に、ログインを扱えないエージェントは全操作が `unsupported_operation`（現行 `AgentDescriptor.login` が null）。試みの数の上限・同時 1 本・結果の覚えは Bantou（`AgentLoginManager`）の責務。
+`capabilities` とは別に、ログインを扱えないエージェントは全操作が `unsupported_operation`（現行 `AgentDescriptor.login` が null）。`ok:false` になるのは、未対応（`unsupported_operation`）、`agentId` が無い（`unknown_agent`）、`attemptId` が無い・要求の形が違う（`invalid_request`）、置き場に書けない（`permission_denied`）、BantouAgent の中の失敗（`internal_error`）だけ。ログインの試みそのものの失敗・時間切れ・取り消しは `ok:true` と `AuthAttempt.state`（`failed`・`timed_out`・`cancelled`）で返す。試みの数の上限・同時 1 本・結果の覚えは Bantou（`AgentLoginManager`）の責務。
 
 ## 5. 状態・操作・エラーの意味
 
@@ -262,19 +263,19 @@ type AuthAttempt = { attemptId: string; state: "in_progress" | "needs_code" | "s
 | starting | busy | worker の最初の turn | busy |
 | starting | failed | 起動の失敗（`ready` が ok:false） | failed |
 | idle | busy | `send` が渡った／エージェントが自分で始めた（`cause: "self"`） | busy |
-| busy | idle | `turn_end`（積んだ発言が無い） | ready |
+| busy | idle | `turn_end`（対話で、積んだ発言が無い） | ready |
 | idle・busy | starting | 予期しない終了からの自動の起こし直し（`restarted` を出す。回数の上限は BantouAgent） | starting（`restarts` が増える） |
 | starting・idle・busy | closed | `close`・`signal` の abort・`terminate`、worker の完了 | stopped |
 | idle・busy | failed | 起こし直せない終了、上限切れ | failed |
 
-`closed`・`failed` は終端で、`run_end` を 1 回出す。終端からは動かない（終端の後の `close` は何もしない）。worker の完了も止めたのも状態は `closed` で、見分けは `run_end` の `outcome`（`completed`／`closed`）。時間切れは状態が `failed`、`outcome` が `timed_out`。状態が変わるたびに `state` の event が出る（現行 `onStateChange`）。
+`closed`・`failed` は終端で、`run_end` を 1 回出す。終端からは動かない（終端の後の `close` は何もしない）。worker の完了は、最後の `turn_end` の後に busy から直に `closed` へ移る（idle を経ない）。worker の完了も止めたのも状態は `closed` で、見分けは `run_end` の `outcome`（`completed`／`closed`）。時間切れは状態が `failed`、`outcome` が `timed_out`。状態が変わるたびに `state` の event が出る（現行 `onStateChange`）。
 
 ### 5.2 操作の意味
 | 操作 | 呼べる状態 | 結果 | 外れた時 |
 |---|---|---|---|
 | `send` | interactive の starting・idle・busy。starting の間は `ready` だけを待ってから渡す（`events` の読みは待たない） | `accepted` = 相手に渡せた（始まりは待たない）。`started` = turn が始まった／始まらなかった。`queued` = 今の turn の後ろに積んだ | 全部 `accepted:false`。終端（closed・failed）と、待つ間に `ready` が失敗した・`close` された時 = `not_running`（理由は `ready`・`run_end` に在る）。worker の実行 = `unsupported_operation`。渡す前に `interrupt` が来た = `send_interrupted` と `interrupted: true`。動いているのに相手が受け取らない = `timed_out`・`provider_error` |
-| `interrupt` | busy | 今の turn を止める。止まった事は `turn_end` の `interrupted` で分かる | idle = `no_active_turn`。終端 = `not_running`。発言を渡した後で turn が始まる前 = `turn_starting`（止める指示は届いていない）。未対応 = `unsupported_operation` |
-| `setModel`・`setPermissionMode` | idle・busy | `effective` で効く時を返す | 未対応 = `unsupported_operation`（利用側は `resume` 付きの起こし直しに落とす）。終端 = `not_running` |
+| `interrupt` | busy | 今の turn を止める。止まった事は `turn_end` の `interrupted` で分かる | idle と、turn の無い starting = `no_active_turn`（starting で `ready` を待っている `send` は `send_interrupted` で返る）。終端 = `not_running`。発言を渡した後で turn が始まる前 = `turn_starting`（止める指示は届いていない）。未対応 = `unsupported_operation` |
+| `setModel`・`setPermissionMode` | starting・idle・busy。starting の間は `send` と同じに `ready` だけを待ってから行う | `effective` で効く時を返す | 未対応 = `unsupported_operation`（利用側は `resume` 付きの起こし直しに落とす）。終端と、待つ間に `ready` が失敗した・`close` された時 = `not_running` |
 | `answerAsk` | 問いが残っている間 | 最初の 1 回が効く（受け付けたかを同期で返す） | `unknown_ask`・`invalid_request` |
 | `close` | どれでも | `closeGraceMs` だけ穏やかに待ち、過ぎたら強く止める。`run_end` の `outcome` は `closed`。`signal` の abort と、生きている run への `terminate` も同じ（`run_end` は 1 回）。子の片付けまで待つ時は `released` | 終端の後は何もしない |
 
@@ -306,7 +307,7 @@ type AgentErrorCode =
 | `unsupported_mode` | その `mode` で動かせない | 選べなくする |
 | `unsupported_operation` | この実行・エージェントに無い操作（`capabilities` で先に分かる） | 代わりの道（起こし直し）に落とすか、断る |
 | `not_running` | 実行が終端（closed・failed）。この意味だけに使う | 動いていないと伝える |
-| `no_active_turn` | 止める turn が無い（idle の `interrupt`） | 何もしない |
+| `no_active_turn` | 止める turn が無い（idle・starting の `interrupt`） | 何もしない |
 | `turn_starting` | 発言は渡ったが turn が始まる前で、止める指示は届いていない | 始まってから呼び直す |
 | `send_interrupted` | 発言を渡す前に `interrupt` が来て、渡さなかった | 中断として伝える |
 | `unknown_ask` | その問いが無い・既に片付いた | 片付いたと伝える |
@@ -320,7 +321,7 @@ type AgentErrorCode =
 | # | 機能 | 現行（基点での位置） | 新I/F |
 |---|---|---|---|
 | 1 | 使えるかの確かめ | `center/src/agents/registry.ts:73`（`plugin.create().probe`）、`server/.../agents.ts:123`（`inst.probe`）・`:176`（`check`）、`center/src/named-agents.ts:338`（`--version` を spawn） | `availability` |
-| 2 | モデルの一覧 | `runtime/model-list.ts`・`catalog.ts`、`server/.../agents.ts:154`（`workerCapabilities`） | `models`、`availability().modes` |
+| 2 | モデルの一覧 | `runtime/model-list.ts:125`（`extendCatalogFromModelList`）、`runtime/catalog.ts:33`（`resolveSelection`）、`center/src/agent-catalogs.ts:17`（`manifest(kind).catalog`）、`server/.../agents.ts:154`（`workerCapabilities`） | `models`、`availability().modes` |
 | 3 | 対話の起動 | `conversation/agent-conversation.ts:424`（`inst.start`。`mode: interactive`・`input` 空）、`agents/jai/supervisor.ts:203`（`createJaiSession`）・`:278` | `start`（interactive）＋`ready` |
 | 4 | 続きから・新しい会話の id | `agent-conversation.ts:123`（`resumeRef`）、`worker.ts:242`、`supervisor.ts:210` | `resume`・`newConversationRef` |
 | 5 | 逐次出力・確定・Tool・task | `agent-conversation.ts:283`（`for await h.events`）・`:188-191`・`:218-275` | `events`（`message_delta`・`message`・`tool_call`・`tool_result`・`task`） |
