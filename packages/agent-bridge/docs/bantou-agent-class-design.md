@@ -23,8 +23,20 @@
 | メソッド | 内容 |
 |---|---|
 | `agent.listModels()` | モデル名の一覧。 |
-| `agent.getModel()` | 組み込み既定モデルの定義。 |
-| `agent.getModel(model)` | 指定されたモデルの定義。 |
+| `agent.getModel()` | 組み込み既定モデルのインスタンス。 |
+| `agent.getModel(model)` | 指定されたモデルのインスタンス。 |
+
+### 1.3 モデルの取得
+
+エージェント単位で入口ファイルを分け、manifestに対応するファイルとモデル名・組み込み既定モデルを定義する。ファイルはモデル名に対応する生成関数を直接exportする。
+
+`getModel(modelName)` は対応するファイルを動的importし、モデル名の関数を直接呼び出す。`getModel()` はmanifestの既定モデル名で同じ処理を行う。
+
+```ts
+const model = (await import(agentFileURL))[modelName]()
+```
+
+返されたmodelはプラグインから取得したモデルインスタンスで、createKurocoへDIする。
 
 ## 2. Kuroco によるエージェント実行
 
@@ -55,11 +67,11 @@ const { query, abort } = createKuroco({
 })
 ```
 
-各項目の名称・型は [Claude SDK Options](https://code.claude.com/docs/en/agent-sdk/typescript#options) に準拠する。modelのみLoadAgentが返すモデル定義を利用する。
+各項目の名称・型は [Claude SDK Options](https://code.claude.com/docs/en/agent-sdk/typescript#options) に準拠する。modelのみLoadAgentが返すモデルインスタンスを利用する。
 
 | パラメータ | 内容 |
 |---|---|
-| `model` | LoadAgentで選択したモデル定義。 |
+| `model` | LoadAgentで取得したモデルインスタンス。 |
 | `resume` | 既存セッションID。 |
 | `sessionId` | 新規セッションIDを明示する場合の値。 |
 | `systemPrompt` | システム指示。追加指示はSDKのappend方式。 |
@@ -108,7 +120,6 @@ Bantouが受信メッセージを処理し、ConversationHubに渡す。Hubは�
 
 #### 未確定項目
 
-- モデル定義から実行対象エージェントを参照する方法。
 - 継続入力時の具体的なストリーム運用とバックグラウンド出力の扱い。
 - 中断時の実行中ツール／バックグラウンドタスクの具体的な扱い。
 
@@ -120,8 +131,8 @@ loader.listAgents()
 agent = loader.getAgent(name)
 
 agent.listModels()
-model = agent.getModel()       // 組み込み既定
-model = agent.getModel(model)  // 指定モデル
+model = await agent.getModel()       // 組み込み既定
+model = await agent.getModel(model)  // 指定モデル
 
 const { query, abort } = createKuroco({ model, resume, sessionId, systemPrompt, permissionMode, mcpServers, cwd, env, allowedTools, disallowedTools, sandbox, outputFormat, canUseTool })
 query({ prompt })
