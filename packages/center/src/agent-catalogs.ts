@@ -1,7 +1,9 @@
 // 種類（plugin id）ごとの model catalog を引く 1 か所（一覧の表示・定義の保存・session の選択が全部ここを通る）。
-// 元は組み込み registry の manifest.catalog。Codex だけ、app-server の model/list で足した一覧（取れた時）を優先する。JAI は #7 でつなぐ（今は null）。
+// 元は組み込み registry の manifest.catalog。Codex だけ、app-server の model/list で足した一覧（取れた時）を優先する。JAI は SDK の置き場の models.json から読む（#112。無い・壊れている時は null）。
 import { codexCatalogWithModelList } from "@agent-hand/bantou-agent-bridge/plugins/codex";
 import { createBuiltinRegistry } from "@agent-hand/bantou-agent-bridge/plugins/builtin";
+import { jaiCatalogFrom } from "@agent-hand/bantou-agent-bridge/plugins/catalogs";
+import { readJaiModels } from "@agent-hand/bantou-agent-bridge/plugins/jai";
 import type { ModelCatalog, SelectionSource } from "@agent-hand/bantou-agent-bridge/runtime";
 import { log as defaultLog } from "./log.js";
 
@@ -10,10 +12,31 @@ const builtin = createBuiltinRegistry();
 
 /** probe が返した・取り直した catalog（manifest の一覧より優先）。 */
 const live = new Map<string, ModelCatalog>();
+
+/** JAI の一覧を覚えておく長さ。models.json は SDK を置く時にだけ変わるので短く覚え、置いた後は center を起こし直さなくても次の読みで出る。 */
+export const JAI_CATALOG_TTL_MS = 5000;
+const defaultJaiRead = (): unknown => readJaiModels();
+let jaiRead: () => unknown = defaultJaiRead;
+let jaiMemo: { at: number; catalog: ModelCatalog | null } | null = null;
+/**
+ * JAI の catalog（#112）。組み込みの registry には JAI の plugin を載せないので、置き場の models.json を直に読む。
+ * 無い・壊れている・形が違う時は null（= 選べない）。値（provider に渡す model 名）は log に出さない。
+ */
+function jaiCatalog(now: number = Date.now()): ModelCatalog | null {
+  if (jaiMemo && now >= jaiMemo.at && now - jaiMemo.at < JAI_CATALOG_TTL_MS) return jaiMemo.catalog;
+  let catalog: ModelCatalog | null = null;
+  try { catalog = jaiCatalogFrom(jaiRead()); } catch { catalog = null; }
+  jaiMemo = { at: now, catalog };
+  return catalog;
+}
+/** test 用: JAI の models.json の読み元を差し替える（null で元へ戻す）。覚えも消す。 */
+export function setJaiModelsReaderForTest(read: (() => unknown) | null): void { jaiRead = read ?? defaultJaiRead; jaiMemo = null; }
+
 /** その種類の catalog（得られない・知らない種類は null）。 */
 export function catalogFor(kind: string): ModelCatalog | null {
   const l = live.get(kind);
   if (l) return l;
+  if (kind === "jai") return jaiCatalog();
   try { return builtin.manifest(kind).catalog ?? null; } catch { return null; }
 }
 /** named-agents の store に渡す形（検証は plugin id の一致も見る）。 */
@@ -49,6 +72,6 @@ export function refreshCodexCatalog(opts: { codexPath: string | null; env?: Node
   })();
 }
 /** test 用: 取り直しの覚えを消す。 */
-export function resetCatalogsForTest(): void { live.clear(); codexAt = 0; codexInflight = null; }
+export function resetCatalogsForTest(): void { live.clear(); codexAt = 0; codexInflight = null; jaiMemo = null; }
 /** test 用: 取り直しの完了を待つ。 */
 export const catalogRefreshIdle = (): Promise<void> => codexInflight ?? Promise.resolve();
