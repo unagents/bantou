@@ -496,3 +496,15 @@ Resume notes for the session developing bantou (compact / session switch).
   - 統合候補 80eb5288 への取り込み、作業ツリーを自分で読める担当による独立レビュー、実機の旧設定の file・実 JAI での確かめ。
   - PR #118 は Draft のまま。
 - 再開の手順: 追記 27 の再開の手順の通り（`check_messages` で sam の返事を読む所から）。
+
+### 追記 29（2026-12-22）: sam へ push の通知を送った（最新の状態）
+
+- 対象: worktree `.worktrees/issue-117`、branch `fix/jai-project-auth-117`。docs だけ。code と test は 35311341 のまま。
+- 実施内容: 利用者の指示で、agent-messenger から sam へ delivery push の通知を送った（「#117 の質問 2 点あり。check_messages で返事を」の趣旨。await_reply で返事待ちを登録）。質問の本文は追記 27 の pull の送信の物。
+- 確認できた事実:
+  - 質問の全文を push で送る試みは `PUSH_BODY_TOO_LONG`（push の本文は 50 文字まで）で失敗した。短い通知の push は送信に成功した。
+  - 送信の直後の `check_messages` は No new messages。この追記の時点で sam の返事は無い。
+- 変更 file: `docs/handoff.md`（この追記）。
+- push していない物（git）: ccf945d5、67543ed2、35311341、65ad2b2a、9f7b3575、この追記の commit。remote の branch と PR #118 の head は c1cada5c のまま。git の push はやり直していない。
+- 未実施: 追記 28 の「未実施」の通り（変わっていない）。
+- 再開の手順: 追記 27 の再開の手順の通り（`check_messages` で sam の返事を読む所から）。長い文面を sam へ送る時は delivery pull で送り、push は 50 文字以内の通知だけにする。
