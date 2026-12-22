@@ -94,3 +94,8 @@ Resume notes for the session developing bantou (compact / session switch).
   - sam の返信（実 JAI の環境、実機の確認の前に merge してよいか）は、この追記の時点で届いていない（check_messages は No new messages）。
   - 未実施（変わらず）: 実 JAI での検証、稼働版の実症状との突き合わせ、.app・更新の tar への検査、develop への merge、リリース。指示が無い間は merge しない。未調査: `daemon-smoke.test.ts` の 1 回だけの落ち、変更前から在る `session-model-reject` の 2 件と bun の組の 4 fail。
   - 再開の手順: (1) check_messages で sam の返信を読む (2) 指示された環境で実 JAI の項目（一覧の取得・選択と保存・起動に渡る値・一覧に無い指定の拒否・既存 session の起動・SDK 無しと壊れた models.json の時の動き・置き直し後の一覧の更新）を確かめる (3) 結果を PR と Issue #112 へ残し、merge の可否は sam の指示に従う。
+- sam への続報と返信待ち（2026-12-22、上の項より新しい。PR #113、head 949a32ae の時点）:
+  - head 949a32ae（docs だけの commit）の check-runs の読み取り結果: center=completed/success contracts=completed/success screens=completed/success server=completed/success
+  - agent-messenger で sam（xrx3v479）へ続報を 1 件送った（レビューの確認結果、test 6 file の固定、65194c5c の CI 4 件 pass、PR への注記、未実施の項目）。あわせて返信待ちを broker に登録した（await_reply）。聞いているのは (a) 実 JAI を検証できる環境 (b) 実機の確認の前に merge してよいか、の 2 点。
+  - この追記の時点で sam の返信は届いていない（check_messages は No new messages）。この追記の commit 自体の CI は、追記の時点では未確認。
+  - 未実施・未調査・再開の手順は上の項から変わらない（実 JAI の検証・merge・リリースは未実施。指示が無い間は merge しない）。
