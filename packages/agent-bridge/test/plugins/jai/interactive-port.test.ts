@@ -359,3 +359,35 @@ test("問いの途中で interrupt すると、run は interrupted で終わり�
   await t.h.close();
 });
 
+
+// 許可の問いの途中で host の approval が投げた時（取り消しは無い）: session の catch が deny cancelled にし、今の子へ返す（fail closed）。
+// 子は問いを denied で閉じて run を普通に終える。問いが開いたまま止まらず、会話も続く
+for (const [label, fail] of [
+  ["非同期で reject", async () => { throw new Error("host down"); }],
+  ["同期で throw", () => { throw new Error("host down"); }],
+] as const) {
+  test(`許可の問いの途中で host の approval が投げた（${label}）時は、子へ deny cancelled を 1 回返し、run は普通に終わって会話は続く`, async (tc) => {
+    const dir = mkdtempSync(join(tmpdir(), "jai-ask-throw-"));
+    const log = join(dir, "permits.log");
+    tc.after(() => rmSync(dir, { recursive: true, force: true }));
+    let called = 0;
+    const approval: AgentDeps["approval"] = () => { called++; return fail(); };
+    const t = start({ env: { FAKE_LOG: log } }, "normal", { approval });
+    await t.h.send({ text: "ask" });
+    const end = (await t.until((e) => e.kind === "turn_end")) as Extract<RuntimeEvent, { kind: "turn_end" }>;
+    assert.equal(end.result, "success");
+    assert.equal(called, 1);
+    // 子が受けた答え（FAKE_LOG）。子は答えを受けてから道具を閉じるので、turn_end の時には書いてある
+    const answers = readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((s) => JSON.parse(s) as { id: string; askAnswer: unknown });
+    assert.deepEqual(answers, [{ id: "p-1", askAnswer: { behavior: "deny", message: "cancelled" } }]);
+    assert.deepEqual(text(t.seen), ["denied cancelled"]);
+    const denied = t.seen.find((e) => e.kind === "tool_result") as Extract<RuntimeEvent, { kind: "tool_result" }> | undefined;
+    assert.equal(denied?.outcome, "denied");
+    // 会話は続く（次の発言が流れる）
+    const from = t.seen.length;
+    await t.h.send({ text: "hi" });
+    await t.until((e) => e.kind === "turn_end", from);
+    assert.deepEqual(text(t.seen.slice(from)), ["echo hi"]);
+    await t.h.close();
+  });
+}
