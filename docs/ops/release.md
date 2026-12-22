@@ -12,7 +12,7 @@ bantou の desktop（`bantou.app`・`bantou-center.app`・web の版）を出す
 - SDK の版を上げるかどうかは 1.5 節。上げなければ `packages/agent-bridge/scripts/jai/sdk.lock.json` の版（2026-12-22 時点は 0.2.0）のまま出る。
 - **bantou の中での JAI の起動の確かめは、release をする session が自分で行う（画面なし）。** 入れ替えの後、repo の root で `export CENTER_USER=koube` をしてから `docs/ops/jai-setup.md` の 6.1 節の block（`# jai-setup: verify`）を流す。`RESULT: OK`・`exit=0` で済み。利用者に操作を頼まない・誰が行うかを質問しない。center の鍵は script が読む（許可は取り直さない）。通らない時は 6.1 節の表の手を打つ。**ただし SDK の行（`JAI の SDK がこの host に置かれていません`・`JAI の SDK の版`・`壊れている`）の時は、release をする session は表の 3 節を流さない（SDK を取らない・置かない。1.4 節。置くのはその host の管理者）。** その時と、表の手でも通らない時は、出力を報告して終える（release は取り消さない）。
 - 今の状態（2026-12-20）: 0.1.115 は公開済み（JAI の設定を model だけにする修正と、auto で動かす修正まで入っている）。次に出す版は 0.1.116 以降。下の例の版は、出す版に読み替える。
-- 次の版には、JAI を SDK で動かす修正が入る（上の 4 項）。認証は置き直さない。
+- 次の版には、JAI を SDK で動かす修正が入る（上の 4 項）。SDK 0.2.0 からは Project の鍵（`JAI_PROJECT_API_KEY` か jai-tui の `project.json`）が要り、個人の認証の file では動かない（`docs/ops/jai-setup.md`）。
 - 主 repo は GitHub `unagents/bantou`。Gitea は読み取り専用の mirror で、push しない。
 
 ## 1. 流す Mac を決める（preflight）

@@ -75,6 +75,25 @@ test("SDK の版・対象外の OS は unsupported_platform、続けられない
   assert.equal((await failure({ throws: { kind: "protocol", code: "resumeFailed", message: "auth/sessions/1: no such file" }, request: { resumeRef: "gone" } })).code, "session_missing");
   assert.equal((await failure({ throws: { kind: "protocol", code: "internal", message: "資格情報がない" } })).code, "auth_missing");
 });
+test("Project の鍵の error（SDK 0.2.0 の文・code internal）は auth_missing。権限の時は chmod 600、旧 profile の時は production を示し、path は出さない", async () => {
+  const HOW = "Project API key（project jai）は JAI_PROJECT_API_KEY に設定するか、$XDG_CONFIG_HOME/jai-tui/project.json に書いてください";
+  const P = "/home/secret-user/.config/jai-tui/project.json";
+  const of = (m: string) => failure({ throws: { kind: "protocol", code: "internal", message: m + "。" + HOW } });
+  const perm = await of(P + " の権限（0644）が group/other に読み書きを許しているため、鍵を使いません。`chmod 600 " + P + "` で所有者だけが読み書きできる権限にしてください（file は変更していません）");
+  assert.equal(perm.code, "auth_missing", perm.message);
+  assert.match(perm.message, /chmod 600/);
+  assert.equal(perm.message.includes("secret-user"), false, perm.message);
+  const legacy = await of("旧設定の profile「jai」は production ではないため、鍵は使いません（旧設定の環境・URL・activeProfile は接続先に採用しません）");
+  assert.equal(legacy.code, "auth_missing", legacy.message);
+  assert.match(legacy.message, /production ではない/);
+  for (const m of ["JAI_PROJECT_API_KEY が空または空白だけです", "JAI_PROJECT_API_KEY に空白または制御文字が含まれています", P + " の apiKey が空", P + " が JSON として読めません（expected value at line 1 column 1）", P + " を読めません（Permission denied (os error 13)）", "Project API key（project jai）が未設定です"]) {
+    const r = await of(m);
+    assert.equal(r.code, "auth_missing", m);
+    assert.match(r.message, /空白や制御文字/, m);
+    assert.match(r.message, /所有者だけが読める権限/, m);
+    assert.equal(r.message.includes("secret-user") || r.message.includes("chmod"), false, r.message);
+  }
+});
 test("project の指定を SDK が断った時は auth_missing と直し方の文。設定の値（project の名前・SDK の文）は出さない", async () => {
   const throws = { code: "invalidConfig", message: "no key: secret-proj" };
   const r = await failure({ throws, request: { providerOptions: { jai: { project: "secret-proj" } } } });
