@@ -900,3 +900,20 @@ Resume notes for the session developing bantou (compact / session switch).
 - 検証: center の typecheck は通った。`test/temp-*.test.ts` と `test/launch-options-parity.test.ts` は 608 件中 607 件が通り、落ちたのは `macOS: 外への書き込みは全部止まる…` の 1 件（上の「検証の結果」の 5 件に含まれる物）。`git diff --check` は通った。
 - 未実施: 52ed023b への独立レビュー、実 CLI・実 API・稼働中の Center での起動確認、desktop の E2E、PR の作成、merge、リリース。素の develop 0224821b の全件試験は別 worktree で実行中で、終了は未確認（ログは repo 直下の `.jai-command-runs/1797981616971-43598-486/`）。52ed023b での全件試験の結果は、この下に追記が無ければ未確認。
 - 再開の手順: 上の追記の 0（push の方法の決定を待つ）→ 1〜5。4 の比較には 52ed023b 以降の全件試験のログ（`.baseline-126/after-52ed-center.log`）を使う。
+
+### 追記: develop との全件試験の照合（2026-12-23 08:53 JST。上の追記より新しい）
+
+- 対象 branch・worktree: `refactor/cap-launch-options-126`、`.worktrees/issue-126`。試験した HEAD は d3c5a868（実装の最後の commit は 52ed023b）。push は未完了のまま（認証エラー。再試行していない）。
+- 比較の相手: 素の develop 0224821b を `.worktrees/base-0224821b`（detached）に置いた。この worktree は残してある（`packages/protocol/dist` を build 済み）。
+- center の全件試験（`bun run test`）:
+  - branch d3c5a868: 4054 件、通過 3979、失敗 4、skip 71（ログ `.baseline-126/after-52ed-center-2.log`）。
+  - develop 0224821b: 3610 件、通過 3535、失敗 4、skip 71（ログ `.baseline-126/develop-full-center-2.log`）。型検査は error 0 件。
+  - 失敗した試験の名前の集合は branch と develop で同じ（diff は空）。4 件は `一時チャットのモデル: 親が作業中でも…`、`一時チャットのモデル: setModel・既定に戻す…`、`ensureNoBrowser: bin dir の権限を 0700 に直し…`、`macOS: 外への書き込みは全部止まる…`。基点 0fb720ba のログ（`test-center-2.log`）の 4 件とも同じ集合。
+  - branch の 1 回目（`after-52ed-center.log`）だけ `center を本物の process として起こし、2 つの agent の通しの流れを通す`（`daemon-smoke.test.ts`）が追加で落ちた。ログには `setTypeOfService` の `EINVAL` が出ている。単体の再実行 3 回と全件の 2 回目では通った。原因は未特定。
+- agent-bridge の全件試験:
+  - develop 0224821b: 1065 件、失敗 1（2 回とも。ログ `develop-full-bridge-1.log`・`-2.log`）。
+  - branch d3c5a868: 1064 件、失敗 1（2 回とも。ログ `after-52ed-bridge.log`・`-2.log`）。
+  - 落ちた試験は両方とも `SDK driver: 子が stdin だけを閉じて生きている時…`。#126 が agent-bridge で変えた file は `src/plugins/claude/stream-args.ts`、`src/plugins/codex/launch.ts`、`src/plugins/codex/tui/launch.ts`、`test/plugins/claude/stream-args-cases.ts`、`test/plugins/claude/stream-args.test.ts` の 5 個。
+- 無効だった実行: develop の最初の全件試験（`develop-full-center.log`、1146 件中 213 件が失敗）は、base の worktree に `packages/protocol/dist` が無いまま流した物で、比較には使わない。実行は取り消した。
+- 未実施: 52ed023b への独立レビュー（この下に追記が無ければ未実施）、実 CLI・実 API・稼働中の Center での起動確認、desktop の E2E、push、PR の作成、merge、リリース。
+- 再開の手順: 52ed023b の独立レビュー → 指摘があれば直して上の 2 種の全件試験を流し直す → push の方法について Sam の返事（Issue #126）を読む → push できたら PR を作り Issue へ報告する。`.worktrees/base-0224821b` は比較が要らなくなったら `git worktree remove` で片付ける。
