@@ -730,3 +730,19 @@ Resume notes for the session developing bantou (compact / session switch).
 - 変更 file: `docs/handoff.md`（この追記）。
 - 残作業・阻害要因: bantou-cap の #118 の merge・版上げ・公開・入れ替えが未了。git の push の認証（https の `claude.cli`）は止まったまま。
 - 再開の手順: 1) agent-messenger の `check_messages` で bantou-cap の知らせを読む。2) `gh pr view 118`・`git ls-remote --heads origin develop`・`gh release list`・`npm view bantou version` で merge と公開の有無を見る。3) 公開と入れ替えの後、この host で `docs/ops/jai-setup.md` 6.1 節を流し `RESULT: OK` を見て、結果を PR #118 へ書く。4) push の認証が直ったら、手元の追記の commit を、#118 が未 merge なら `a120fee1` 以降の head の上へ、merge 済みなら develop から切った別 branch へ重ねて push する（force はしない）。
+
+### 追記 42（2026-12-22 23:10Z 頃）#118・#127 は merge 済み。0.1.127 は利用者の公開の承諾待ち（最新の状態。追記 41 の「#118 は OPEN・未 merge」を置き換える）
+
+対象: 修正リリース 0.1.127（#113・#118・#127）。worktree は `.worktrees/issue-117`（手元の branch は origin と分かれたまま）。
+
+- 実施内容: merge と公開の状態を読み取りで確かめ、実 JAI で確かめた統合と develop を照合した。bantou-cap へ公開の段階を問い合わせて返信を受け、PR #118 へコメントを 1 件書いた。code と test は変えていない。
+- 確認できた事実（こちらの読み取り）:
+  - #113 は `50db498e`、#118 は `5d33f373`（20:37:55Z）、#127（server 0.15.1）は `0224821b`（21:07:12Z）で develop へ MERGED。develop の head は `0224821b`。
+  - 実 JAI で確かめた統合 `1c12ff91` と `0224821b` の差分は `bun.lock`・`docs/handoff.md`・`packages/server/package.json` の 3 file。`docs/handoff.md` を除く差分は server の版 `0.15.0` → `0.15.1` の 2 行だけ。
+  - 23:09:37Z の時点で、最新の release は v0.1.126、`v0.1.127` の tag は無い、main は `3db50f5d`、npm の `bantou` は `0.15.0`。この host の `/Applications/bantou.app` は 0.1.126。
+- bantou-cap の返信（23:08:54Z。こちらでは再実行していない）: 0.1.127 は利用者の公開の承諾待ち。前の確認（G3 48 pass・0 fail、center の node の組 3610 件で fail 2 = session-model-reject の一時チャット 2 件で v0.1.126 でも同じとの説明、agent-bridge 1065 pass、ui 706、web unit 139、JAI・モデルの e2e web 474・desktop 186 全 pass）と dry-run（06:38 JST、server 0.15.1 の tgz の検査 OK）は済み。止まっている所は無く、手伝う事も無い。公開と入れ替えが済んだら知らせる。server 0.15.1 で server に届くのは `agents.ts` の file の権限の読み取りだけ（JAI は Center で動く）。
+- 未実施: `0224821b` そのものの実 JAI での確認。公開した app での `docs/ops/jai-setup.md` 6.1 節。追記 38 の未実施の項目はそのまま。
+- 外部への操作: PR #118 へコメント 1 件、agent-messenger で bantou-cap へ 1 件（23:08Z）。
+- 変更 file: `docs/handoff.md`（この追記）。
+- 残作業・阻害要因: 利用者の公開の承諾 → bantou-cap による 0.1.127 の公開と入れ替え。git の push の認証は確かめ直していない（追記 38〜42 の commit は手元にだけ在る）。
+- 再開の手順: 1) agent-messenger の `check_messages` で bantou-cap の公開の知らせを読む。2) `gh release list -R unagents/bantou`・`npm view bantou version`・`git ls-remote --tags origin 'v0.1.127*'` で公開を見る。3) 公開の後、この host の app を 0.1.127 へ上げ、repo の root で `docs/ops/jai-setup.md` 6.1 節の block を流し、`jai-verify: RESULT: OK` と `exit=0` を見て、結果を PR #118 へ書く。4) 手元の追記の commit は、develop から切った別 branch へ重ねて push する（force はしない）。
