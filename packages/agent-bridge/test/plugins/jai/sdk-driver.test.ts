@@ -102,6 +102,37 @@ test("SDK driver: 知らない行は読み飛ばし、後の event を受け取�
   assert.equal(d.exited, null);
 });
 
+test("SDK driver: 子が stdin だけを閉じて生きている時、書けない事が writable に出て、interrupt は時間切れを待たず not_sent", async (t) => {
+  /** 答えが 2 秒で来なければ "waited"（直す前は、書けた扱いで答えを 30 秒待っていた）。 */
+  const quick = <T>(p: Promise<T>) => Promise.race([p, delay(2000).then(() => "waited" as const)]);
+  // 最初に書く物を替えて 2 回（node は最初の 1 回だけ、bun は毎回、閉じた口への書き込みを書けた扱いにしていた）
+  for (const first of ["interrupt", "input"] as const) {
+    const events: any[] = [];
+    const logs: string[] = [];
+    const d = create({ onEvent: (e) => events.push(e), log: (m) => logs.push(m), killGraceMs: 2000 }, "stdin-closed");
+    t.after(() => d.stop());
+    await until(() => events.some((e) => e.type === "fake.stdinClosed"));
+    let interrupted: Awaited<ReturnType<typeof d.interrupt>> | "waited";
+    let sent: boolean;
+    if (first === "interrupt") {
+      interrupted = await quick(d.interrupt());
+      sent = d.input("input-1", "hello");
+    } else {
+      sent = d.input("input-1", "hello");
+      interrupted = await quick(d.interrupt());
+    }
+    assert.deepEqual(interrupted, { ok: false, kind: "not_sent" }, `${first} が先`);
+    assert.equal(sent, false, `${first} が先: input`);
+    assert.equal(d.writable, false, `${first} が先: writable`);
+    assert.equal(d.permit("p-1", { behavior: "deny", message: "x" }), false);
+    assert.deepEqual(await quick(d.setModel("model-a")), { ok: false, kind: "not_sent" });
+    assert.equal(d.exited, null, "子は生きている");
+    const exit = await d.stop();
+    assert.equal(exit.signal, "SIGTERM", "close は届かないので SIGTERM で止まる");
+    assert.equal(logs.filter((m) => m.includes("stdin が壊れた: EPIPE")).length, 1, logs.join("\n"));
+  }
+});
+
 test("SDK driver: 起動の SDK error を結果で返す", async (t) => {
   const d = create({}, "auth"); t.after(() => d.stop());
   assert.deepEqual(await d.start(options), { ok: false, kind: "error", hostKind: "protocol", code: "internal", message: "資格情報がない" });

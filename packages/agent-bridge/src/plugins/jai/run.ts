@@ -3,6 +3,7 @@ import { assertJaiLaunchInput } from "./launch-input.js";
 import { AgentRuntimeError, type AgentHandle, type RunErrorCode, type RunRequest } from "../../runtime/index.ts";
 import type { RunEnd, RuntimeEvent } from "../../runtime/events.ts";
 import { codeOfNotice, denyAll, EventQueue, makeSession, toRuntime, type JaiRunDeps } from "./common.js";
+import { DEFAULT_JAI_TURN_START_TIMEOUT_MS } from "./session.js";
 
 /** outputSchema を追加の指示に足す文（1 か所）。SDK に構造化の結果の option が在るかは非公開で確かめられないので、文で頼む。 */
 export const jaiSchemaInstruction = (schema: Record<string, unknown>): string =>
@@ -63,6 +64,11 @@ export function startWorkerRun(deps: JaiRunDeps, request: RunRequest, signal: Ab
       }
     },
     decide: denyAll,
+    // 子が発言を受けた合図（run.started）を返さない: session は待ちを解いて ready に戻すだけで turn_end を出さないので、run はここで終える
+    // （timeoutMs が無くても終わる）。session が同じ時に流す notice（turn_start_timeout）を先に通してから終える
+    onTurnStart: (ok, why) => {
+      if (!ok && why === "timeout") queueMicrotask(() => err("timed_out", `JAI did not start the run (no run.started within ${deps.turnStartTimeoutMs ?? DEFAULT_JAI_TURN_START_TIMEOUT_MS}ms)`, { timedOut: true }));
+    },
     onProcess: (pid) => { if (!ended) { liveChild = pid; request.hooks?.onSpawn?.({ pid, pgid: pid }); } },
     onChildExit: () => exitChild(),
     onFail: (_code, text, runCode) => err(runCode, text),
