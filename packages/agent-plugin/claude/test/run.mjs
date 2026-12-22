@@ -667,6 +667,124 @@ await test("s closing the prompt ends the child and removes temp files", async (
   assert.deepEqual(newTemps(before), []);
 });
 
+await test("t canUseTool return that is neither allow nor deny is denied", async (ctx) => {
+  const injected = injectClaude();
+  const stream = promptStream();
+  const returns = [undefined, {}, { behavior: "yes" }, { behavior: "allow", updatedInput: "x" }];
+  let calls = 0;
+  const { iter } = openQuery(ctx, {
+    env: injected.env,
+    cwd: injected.root,
+    canUseTool() {
+      const value = returns[calls];
+      calls += 1;
+      return value;
+    },
+  }, stream);
+  const all = [];
+  for (let i = 0; i < returns.length; i += 1) {
+    stream.push({ text: "ask" });
+    const pulled = await pullUntil(iter, (m) => m.kind === "result");
+    assert.equal(pulled.done, false);
+    assert.ok(textOf(pulled.messages).includes("behavior:deny"), "case " + i + ": " + textOf(pulled.messages));
+    assert.equal(textOf(pulled.messages).includes("behavior:allow"), false, "case " + i);
+    assert.equal(resultsOf(pulled.messages).length, 1);
+    all.push(...pulled.messages);
+  }
+  assert.equal(calls, returns.length);
+  assertValid(all);
+  stream.close();
+});
+
+await test("u attachments are rejected with an error result, not dropped", async (ctx) => {
+  const injected = injectClaude();
+  const stream = promptStream();
+  const { iter } = openQuery(ctx, { env: injected.env, cwd: injected.root }, stream);
+  stream.push({ text: "with-attachment", attachments: [{ id: "att-1", mimeType: "text/plain" }] });
+  const pulled = await pullUntil(iter, (m) => m.kind === "result");
+  assert.equal(pulled.done, false);
+  const result = resultsOf(pulled.messages).at(-1);
+  assert.equal(result.type, "error", JSON.stringify(pulled.messages));
+  assert.equal(result.error.code, "attachments_unsupported");
+  assert.equal(textOf(pulled.messages).includes("echo:with-attachment"), false, "入力が CLI へ届いた");
+  // 拒否の後も同じ query が続く
+  stream.push({ text: "after" });
+  const next = await pullUntil(iter, (m) => m.kind === "result");
+  assert.equal(resultsOf(next.messages).at(-1).type, "success");
+  assert.ok(textOf(next.messages).includes("echo:after"));
+  assertValid(pulled.messages.concat(next.messages));
+  stream.close();
+});
+
+await test("v abort releases a pending canUseTool", async (ctx) => {
+  const injected = injectClaude();
+  const stream = promptStream();
+  let asked;
+  const askedOnce = new Promise((r) => { asked = r; });
+  let calls = 0;
+  const { model, iter } = openQuery(ctx, {
+    env: injected.env,
+    cwd: injected.root,
+    canUseTool() {
+      calls += 1;
+      asked();
+      // 返事をしない利用側
+      return new Promise(() => {});
+    },
+  }, stream);
+  stream.push({ text: "ask" });
+  const collected = [];
+  const pulling = (async () => {
+    while (true) {
+      const next = await iter.next();
+      if (next.done) return true;
+      collected.push(next.value);
+      if (next.value.kind === "result") return false;
+    }
+  })();
+  await askedOnce;
+  await model.abort();
+  const done = await pulling;
+  assert.equal(done, false);
+  assert.equal(calls, 1);
+  const result = resultsOf(collected).at(-1);
+  // 偽 CLI は hold 中でない interrupt を ack するだけなので、deny を受けて success で閉じる場合が在る。実 CLI は aborted
+  assert.ok(result.type === "success" || result.type === "aborted", JSON.stringify(result));
+  assert.equal(textOf(collected).includes("behavior:allow"), false, textOf(collected));
+  assert.equal(JSON.stringify(collected).includes("interrupted"), false);
+  assert.equal(resultsOf(collected).length, 1);
+  assertValid(collected);
+  stream.close();
+});
+
+await test("w mcpServers args with a non-string value fails", async (ctx) => {
+  const injected = injectClaude();
+  const before = pluginTemps();
+  const stream = promptStream();
+  const { iter } = openQuery(ctx, {
+    env: injected.env,
+    cwd: injected.root,
+    mcpServers: { bad: { command: "x", args: ["ok", 1] } },
+  }, stream);
+  stream.push({ text: "hi" });
+  const got = [];
+  let thrown = null;
+  try {
+    while (true) {
+      const next = await iter.next();
+      if (next.done) break;
+      got.push(next.value);
+    }
+  } catch (e) {
+    thrown = e;
+  }
+  stream.close();
+  assert.ok(thrown, "失敗が表面化しなかった: " + JSON.stringify(got));
+  assert.equal(resultsOf(got).filter((r) => r.type === "success").length, 0);
+  // 前の試験の片付け途中の dir が before に入り得るので、増えた分だけを見る
+  assert.deepEqual(newTemps(before), []);
+});
+
 console.log(passed + " passed, " + failed + " failed");
 cleanup();
 if (failed > 0) process.exit(1);

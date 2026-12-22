@@ -28,6 +28,7 @@ type ResultPayload = {
 };
 
 const EMPTY_USAGE: Usage = { contextTokens: null, contextWindow: null };
+const CANCELLED = Symbol("cancelled");
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -67,6 +68,9 @@ function toMcp(servers: Record<string, unknown>): RunRequest["mcpServers"] {
     if (!isRecord(raw)) throw new Error(`mcpServers.${name} の形には対応していない`);
     const type = typeof raw.type === "string" ? raw.type : undefined;
     if (typeof raw.command === "string" && (type === undefined || type === "stdio")) {
+      if (Array.isArray(raw.args) && !raw.args.every((a) => typeof a === "string")) {
+        throw new Error(`mcpServers.${name}.args に文字列でない値が在る`);
+      }
       out.push({
         name, type: "stdio", command: raw.command,
         ...(Array.isArray(raw.args) ? { args: raw.args.filter((a): a is string => typeof a === "string") } : {}),
@@ -111,7 +115,10 @@ export const modelFor = (modelValue: string | null) => defineModel((options) => 
   let handle: AgentHandle | null = null;
   let opened = false;
   let closed = false;
+  // 返事待ちの canUseTool を打ち切る関数（abort で deny として閉じる）
+  const pendingAsks = new Set<() => void>();
   const abortTurn = async () => {
+    for (const cancel of [...pendingAsks]) cancel();
     if (!handle || closed) return;
     try { await handle.interrupt(); }
     catch (e) {
@@ -284,17 +291,40 @@ export const modelFor = (modelValue: string | null) => defineModel((options) => 
         if (!options.canUseTool) return { decision: "deny", reason: "canUseTool が設定されていない" };
         const input = isRecord(req.input) ? req.input : {};
         const suggestions = Array.isArray(req.suggestions) ? req.suggestions : undefined;
-        let result;
+        // abort・実行部からの取り消し（req.signal）で、返らない canUseTool を待ち続けない
+        let cancel: () => void = () => undefined;
+        const cancelled = new Promise<typeof CANCELLED>((resolve) => { cancel = () => resolve(CANCELLED); });
+        pendingAsks.add(cancel);
+        req.signal?.addEventListener("abort", cancel, { once: true });
+        let raw: unknown;
         try {
-          result = await options.canUseTool(req.toolName, input, {
-            toolUseId: req.askId,
-            ...(req.description ? { title: req.description } : {}),
-            ...(suggestions ? { suggestions } : {}),
-          });
+          if (req.signal?.aborted) cancel();
+          raw = await Promise.race([
+            Promise.resolve(options.canUseTool(req.toolName, input, {
+              toolUseId: req.askId,
+              ...(req.description ? { title: req.description } : {}),
+              ...(suggestions ? { suggestions } : {}),
+            })),
+            cancelled,
+          ]);
         } catch (e) {
           return { decision: "deny", reason: e instanceof Error ? e.message : "canUseTool failed" };
+        } finally {
+          pendingAsks.delete(cancel);
+          req.signal?.removeEventListener("abort", cancel);
         }
-        if (result.behavior === "deny") return { decision: "deny", reason: result.message || "denied" };
+        if (raw === CANCELLED) return { decision: "deny", reason: "中断された" };
+        // allow と明示された時だけ許可する。それ以外の形は拒否する
+        if (!isRecord(raw) || (raw.behavior !== "allow" && raw.behavior !== "deny")) {
+          return { decision: "deny", reason: "canUseTool の戻り値が allow でも deny でもない" };
+        }
+        if (raw.behavior === "deny") {
+          return { decision: "deny", reason: typeof raw.message === "string" && raw.message ? raw.message : "denied" };
+        }
+        if (raw.updatedInput !== undefined && !isRecord(raw.updatedInput)) {
+          return { decision: "deny", reason: "canUseTool の updatedInput が object でない" };
+        }
+        const result = raw as { behavior: "allow"; updatedInput?: Record<string, unknown>; updatedPermissions?: unknown[] };
         if (req.kind === "question") {
           const answers = result.updatedInput?.answers;
           if (!isRecord(answers)) return { decision: "deny", reason: "AskUserQuestion の answers が無い" };
@@ -381,6 +411,16 @@ export const modelFor = (modelValue: string | null) => defineModel((options) => 
           resultWritten = false;
           turnOpen = true;
           turnStartedAt = Date.now();
+          // 参照だけの添付は CLI へ渡す経路が無い。黙って落とさず、その入力を error で終える
+          if (Array.isArray(input.attachments) && input.attachments.length > 0) {
+            await enqueue(async () => {
+              await publishResult({
+                type: "error",
+                error: { code: "attachments_unsupported", message: "attachments には対応していない。画像は blocks の image で渡す" },
+              });
+            });
+            continue;
+          }
           const attachments = [];
           if (input.blocks) {
             for (const block of input.blocks) {
