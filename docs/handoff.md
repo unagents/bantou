@@ -131,3 +131,12 @@ Resume notes for the session developing bantou (compact / session switch).
   - 稼働中の center（pid 21423、port 7910）は在るまま。本番の broker へは繋いでいない。
   - 未実施: bantou-cap への引き継ぎの送信、sam への診断結果の報告（この追記の commit の後に行う）。実 JAI での起動・発言、既存 session の切り替えの実機確認、置き直し後の一覧の更新、稼働版の実症状との突き合わせ、.app・更新の tar への検査、develop への merge、リリース。指示が無い間は merge しない。
   - 再開の手順: (1) この追記の commit の SHA を PR #113 の最終 SHA として、agent-messenger で bantou-cap へ実機確認を引き継ぎ、sam へ診断結果を報告する（送ったら、その事実をここへ追記する） (2) head の check-runs の結果を確かめる (3) bantou-cap の実機確認の結果と sam の指示を待つ。merge・リリースは sam の指示の後 (4) 隔離 dir を片付ける（消す前に process が無い事を確かめる。片付けてよいかは sam に確かめる）。
+- bantou-cap への実機確認の引き継ぎと、sam への診断結果の報告（2026-12-22、上の項より新しい。PR #113、head 6426b6ee の時点）:
+  - 上の項の追記は commit 6426b6ee として push 済み（local と remote の head は一致）。code を最後に変えた commit は 65194c5c で、それより後は `docs/handoff.md` の追記だけ。
+  - CI: 1 つ前の head 2941fb6e は center・contracts・screens・server の 4 件 success。head 6426b6ee の 4 件は、この追記の時点で in_progress（結果は未確認）。PR は OPEN・MERGEABLE。
+  - agent-messenger で bantou-cap（awjjqdsh、Host mcp-server.local）へ、リリース準備の実機確認だけを引き継ぐメッセージを 1 件送った（送信は成功、delivery: pull、返信待ちを broker に登録）。添えた物は PR #113 の SHA（6426b6ee と 65194c5c）・モデル指定の経路・隔離の結果・失敗の原因。頼んだ確認は (1) 認証と SDK の在る環境で、JAI の agent を作る時にモデルの一覧が出て選べる事 (2) モデルを明示した JAI の session が起動し、選んだモデルが start に載った事と 1 回の発言が返る事 (3) モデル未定の既存の JAI の定義・session が壊れずに起動する事。merge・リリースは頼んでいない。ほかの session へは頼んでいない。
+  - agent-messenger で sam（xrx3v479）へ、診断・判断・状態を 1 件送った（送信は成功、delivery: pull、返信待ちを登録）。質問は、隔離 dir（mac200 の `/tmp/bantou-112-koube`）を bantou-cap の確認が済むまで残すか、片付けてよいか。
+  - この追記の時点で、bantou-cap と sam のどちらの返信も届いていない。bantou-cap がメッセージを読んだ事・実機確認に着手した事は未確認。
+  - 未確認のまま: JAI に実際に渡った起動値（SDK の `start` に選んだモデルが載った事）と、実 JAI での 1 回の発言。
+  - 未実施（変わらず）: 既存 session の切り替えの実機確認、置き直し後の一覧の更新、稼働版の実症状との突き合わせ、.app・更新の tar への検査、隔離 dir の片付け、develop への merge、リリース。指示が無い間は merge しない。
+  - 再開の手順: (1) check_messages で bantou-cap と sam の返信を読む (2) head の check-runs の結果を確かめる (3) bantou-cap の実機確認の結果を PR #113 と Issue #112 へ残す（モデル名・秘密の値は書かない） (4) 隔離 dir は sam の回答に従って片付ける（消す前に process が無い事を確かめる） (5) merge・リリースは、最終 SHA の実機検証・独立レビュー・CI が揃い、sam の指示が在った後にだけ行う。
