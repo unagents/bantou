@@ -212,6 +212,8 @@ export interface RemoteManager {
   scopeOf(owner: string): { servers: string[] | undefined; out_of_scope: number };
   /** session の remote 集計。 */
   summary(session: string): RemoteSummary;
+  /** 控えに在る server の名前（重複なし）。カタログの同期の宛先・照会の相手の範囲。 */
+  servers(): string[];
   /**
    * session 名 name が remote の控えと衝突するか。衝突すれば理由、無ければ null。
    * create: parent-id（cap の名前）が capSessionName(name) の控えを別の session が持つ時。
@@ -722,6 +724,7 @@ export function createRemoteManager(opts: {
     },
 
     summary: summarize,
+    servers: () => [...new Set(records.map((x) => x.server))],
 
     list: (filter) => {
       const allowed = filter?.owner !== undefined && filter.includeOutOfScope !== true ? opts.serversOf?.(filter.owner) : undefined;

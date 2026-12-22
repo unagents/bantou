@@ -1,6 +1,6 @@
 // The state and operations of the agent plugin management screen. The api is injected so a test runs it without a center.
 import { ref } from "vue";
-import { errorText, FORBIDDEN_TEXT, isForbidden, type AgentPluginCatalog, type AgentPluginEntry, type AgentPluginExecution, type AgentPluginSource } from "../api/agent-plugin-util";
+import { errorText, FORBIDDEN_TEXT, isForbidden, type AgentPluginCatalog, type AgentPluginCatalogSync, type AgentPluginEntry, type AgentPluginExecution, type AgentPluginSource } from "../api/agent-plugin-util";
 import type { AgentPluginApi } from "../api/agent-plugins";
 
 export function createAgentPlugins(api: AgentPluginApi) {
@@ -11,6 +11,8 @@ export function createAgentPlugins(api: AgentPluginApi) {
   const readOnly = ref(false);
   const opError = ref<string | null>(null);
   const busy = ref(false);
+  /** Per-server sync status; empty when the center does not tell (older center) or the read fails (not an error of the screen). */
+  const syncs = ref<AgentPluginCatalogSync[]>([]);
 
   const take = (c: AgentPluginCatalog) => void (plugins.value = c.plugins);
   async function load() {
@@ -18,6 +20,7 @@ export function createAgentPlugins(api: AgentPluginApi) {
     try {
       take(await api.list());
       loadError.value = null;
+      syncs.value = (await api.listSync?.().catch(() => null)) ?? [];
       // Judge the permission before offering writes: a key that is not the desktop kind cannot write. Unknown (older center) is left to FORBIDDEN.
       const kind = await api.clientKind?.().catch(() => null);
       if (kind && kind !== "desktop") {
@@ -48,7 +51,7 @@ export function createAgentPlugins(api: AgentPluginApi) {
     }
   }
   return {
-    plugins, loading, loadError, readOnly, opError, busy, load,
+    plugins, syncs, loading, loadError, readOnly, opError, busy, load,
     add: (id: string, s: AgentPluginSource) => write(() => api.add(id, s)),
     setEnabled: (id: string, on: boolean) => write(() => api.setEnabled(id, on)),
     remove: (id: string) => write(() => api.remove(id)),

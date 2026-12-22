@@ -76,6 +76,7 @@ import { createSessionActivityTracker, publishLastMessage } from "./session-acti
 import { createAgentEventHub } from "./agents/events-hub.js";
 import { eventsFromHook } from "./agents/registry.js";
 import { resolvePairServerVersion } from "./pair.js";
+import { createCatalogSync, registeredServers } from "./catalog-sync.js";
 import { createServerLink } from "./server-link.js";
 import { createUnreadHandoff, wireReadyHandoff } from "./unread-handoff.js";
 import { adoptAwakeSpools, adoptOrphanChild, createProcessStandInClient, spoolDrop, spoolMove, standInSpoolDir } from "./stand-in.js";
@@ -665,6 +666,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   // カタログの同期の確かめのきっかけ。起動の時に center の版が前と違えば「center の更新」（受け手は #84 が足す）
   const catalogSync = createCatalogSyncTrigger(log);
   checkCenterUpdated({ file: join(stateDir, "center-version.json"), current: appVersion(), trigger: catalogSync, log });
+  const catalogSyncService = pluginCatalog?.store ? createCatalogSync({ store: pluginCatalog.store, link, trigger: catalogSync, registered: () => registeredServers({ remotes: remotes.servers(), config: config.servers, sessions: sessions.list().map((x) => sessions.serversOf(x.name)) }), stateFile: join(stateDir, "catalog-state.json"), log }) : undefined;
   const makeServer = (launcher: boolean) => createCenterServer({ config, supervisor, link, sessions, remotes, login, log, launcher, resession, approvals });
   if (args.transport === "http") {
     // config に token が無い起動（bantou-center の本番。client は鍵で繋ぐ）は、center 自身が使う token を state dir に 1 度作って使う。client には渡さない
@@ -708,6 +710,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
           ...(pluginCatalog?.store ? { pluginCatalog: createPluginCatalogAdmin({ store: pluginCatalog.store, ...(pluginDistribution ? { adopt: (r) => pluginDistribution!.adopt(r), distribution: pluginDistribution } : {}), pendingFile: join(stateDir, "agent-plugin-pending.json"), retryBaseMs: 30_000, log, ...(pluginUpdater ? { updater: pluginUpdater } : {}), statuses: () => pluginCatalog!.statuses() }) } : {}),
           namedAgents, namedAgentSessions, agentHandover, agentLogin, agentAuth, agentCredential,
           catalogSync,
+          ...(catalogSyncService ? { catalogSyncStatus: () => catalogSyncService.statuses() } : {}),
           centerUpdate: createCenterUpdate({ currentVersion: appVersion() ?? UNKNOWN_VERSION, working: () => workingSessionsOf(sessions.list()) }),
           ...(config.workspace ? { workspace: config.workspace } : {}), log,
           listSessionChanges: coalesceBySession((session) => listSessionChangesWithStatus(session, { url: sessions.getCenterSettings().settings.openspecUrl, schema: schemaOf() })),

@@ -35,6 +35,8 @@ export const queryTypeDefs = /* GraphQL */ `
     remoteAgentServers: RemoteAgentServerList!
     """ エージェントプラグインの実行カタログ（catalogId・revision・項目ごとの配布元・採用版・execution・準備の状態と失敗理由）。centerSettings と同じ守り（読みは鍵の種類を問わない）。 """
     agentPluginCatalog: AgentPluginCatalog!
+    """ Server ごとの、マスタの適用（applied / matchesMaster）とプラグインの準備（plugins）。別の物として返す """
+    agentPluginCatalogSync: [AgentPluginCatalogSync!]!
     """ rc の状態（rc_list）。 """
     rcStatus: [RcStatus!]!
     """ 端末の出力の取り直し（GET /sessions/<n>/output?after=）。通常は subscription terminalOutput を使う。 """

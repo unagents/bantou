@@ -182,6 +182,10 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
   let agentLoginSupported = false;
   let agentsV2 = false;
   let clientKind: "desktop" | "mcp" = "desktop";
+  const agentPluginSync: Record<string, unknown>[] = [
+    { server: "srv-a", applied: { catalogId: "c", revision: 1 }, matchesMaster: true, notified: null, plugins: [{ pluginId: "codex", pluginVersion: "1.2.0", state: "ready", reason: null }] },
+    { server: "srv-b", applied: { catalogId: "c", revision: 0 }, matchesMaster: false, notified: { catalogId: "c", revision: 1 }, plugins: [{ pluginId: "fresh", pluginVersion: null, state: "preparing", reason: null }, { pluginId: "broken", pluginVersion: null, state: "failed", reason: "sha256 が合わない" }] },
+  ];
   const agentPlugins: Record<string, unknown>[] = [
     { pluginId: "codex", enabled: true, source: { type: "https", url: "https://example.test/versions.json" }, pluginVersion: "1.2.0", contractVersion: "1", execution: { modes: ["worker"], startupTimeoutMs: 1000, settingsSchemaVersion: 1, settings: { retries: 3 } }, state: "ready", lastError: null, models: [{ id: "gpt-5", displayName: "GPT-5", default: true }, { id: "gpt-5-mini", displayName: "GPT-5 mini" }], settingsSchema: { retries: { type: "number", default: 1 } }, lastCheckAt: Date.UTC(2026, 0, 2, 3, 4), updateError: "2.0.0: manifest が読めない" },
     { pluginId: "fresh", enabled: true, source: { type: "https", url: "https://example.test/versions.json" }, pluginVersion: null, contractVersion: null, execution: null, state: "preparing", lastError: null, models: null, settingsSchema: null, lastCheckAt: null, updateError: null },
@@ -704,6 +708,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     const requestOf = (id: string) => ((tool("request_details") as unknown as Record<string, Record<string, unknown>> | undefined) ?? {})[id];
     const failWith = (message: string, code: string, extra: Record<string, unknown> = {}) =>
       res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ errors: [{ message, extensions: { code, ...extra } }], data: null }));
+    if (/agentPluginCatalogSync/.test(q)) return json({ agentPluginCatalogSync: structuredClone(agentPluginSync) }), true;
     if (/agentPluginCatalog|AgentPlugin\(|AgentPluginEnabled\(|AgentPluginExecution\(/.test(q)) {
       const op = /(addAgentPlugin|setAgentPluginEnabled|removeAgentPlugin|setAgentPluginExecution)\(/.exec(q)?.[1];
       if (op) {

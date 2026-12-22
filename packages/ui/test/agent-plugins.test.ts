@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import * as docs from "../api/agent-plugin-docs";
 import * as client from "../../center-client/src/agent-plugins";
-import { buildSource, emptySourceForm, FORBIDDEN_TEXT, lastCheckLabel, modelsLabel, parseSettingField, settingDraft, settingFields, sourceLabel, stateLabel, versionLabel, type AgentPluginCatalog, type AgentPluginEntry, type AgentPluginSettingField } from "../api/agent-plugin-util";
+import { appliedLabel, matchLabel, notifiedLabel, prepareLabel, type AgentPluginCatalogSync, buildSource, emptySourceForm, FORBIDDEN_TEXT, lastCheckLabel, modelsLabel, parseSettingField, settingDraft, settingFields, sourceLabel, stateLabel, versionLabel, type AgentPluginCatalog, type AgentPluginEntry, type AgentPluginSettingField } from "../api/agent-plugin-util";
 import type { AgentPluginApi } from "../api/agent-plugins";
 import { createAgentPlugins } from "../composables/agentPlugins";
 
@@ -166,3 +166,30 @@ describe("row details", () => {
   });
 });
 
+
+describe("per-server sync status (#84)", () => {
+  const sync = (o: Partial<AgentPluginCatalogSync> = {}): AgentPluginCatalogSync => ({ server: "srv1", applied: { catalogId: "c", revision: 4 }, matchesMaster: false, notified: { catalogId: "c", revision: 5 }, plugins: [{ pluginId: "p1", pluginVersion: "1.0.0", state: "ready", reason: null }, { pluginId: "p2", pluginVersion: null, state: "preparing", reason: null }, { pluginId: "p3", pluginVersion: null, state: "failed", reason: "hash mismatch" }], ...o });
+  test("loads next to the catalog; a read failure or an older center leaves it empty", async () => {
+    const m = createAgentPlugins(fake({ listSync: async () => [sync()] }).api);
+    await m.load();
+    assert.deepEqual(m.syncs.value.map((s) => s.server), ["srv1"]);
+    assert.deepEqual(m.syncs.value[0]!.plugins.map((p) => p.state), ["ready", "preparing", "failed"]);
+    const bad = createAgentPlugins(fake({ listSync: async () => { throw new Error("no field"); } }).api);
+    await bad.load();
+    assert.deepEqual(bad.syncs.value, []);
+    assert.equal(bad.loadError.value, null);
+    const none = createAgentPlugins(fake().api);
+    await none.load();
+    assert.deepEqual(none.syncs.value, []);
+  });
+  test("labels: applied rev, master match, notified is not applied, preparation", () => {
+    assert.equal(appliedLabel(sync()), "適用 rev 4");
+    assert.equal(appliedLabel(sync({ applied: null })), "未適用");
+    assert.equal(matchLabel(sync()), "マスタと不一致");
+    assert.equal(matchLabel(sync({ matchesMaster: true })), "マスタと一致");
+    assert.equal(matchLabel(sync({ applied: null })), "マスタ未適用");
+    assert.equal(notifiedLabel(sync()), "通知済み rev 5（未適用）");
+    assert.equal(notifiedLabel(sync({ notified: null })), null);
+    assert.deepEqual((["ready", "preparing", "failed"] as const).map(prepareLabel), ["準備済み", "準備中", "準備失敗"]);
+  });
+});

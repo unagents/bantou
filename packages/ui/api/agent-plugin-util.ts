@@ -103,3 +103,13 @@ export function lastCheckLabel(at: number | null): string | null {
   const z = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`;
 }
+
+/** Per-server sync status (#84): the applied master revision and the per-plugin preparation are separate; a notice sent (notified) is not applied. */
+export interface CatalogRef { catalogId: string; revision: number }
+export interface PluginPrepareStatus { pluginId: string; pluginVersion: string | null; state: "ready" | "preparing" | "failed"; reason: string | null }
+export interface AgentPluginCatalogSync { server: string; applied: CatalogRef | null; matchesMaster: boolean; notified: CatalogRef | null; plugins: PluginPrepareStatus[] }
+
+export const appliedLabel = (s: Pick<AgentPluginCatalogSync, "applied">): string => (s.applied ? `適用 rev ${s.applied.revision}` : "未適用");
+export const matchLabel = (s: Pick<AgentPluginCatalogSync, "applied" | "matchesMaster">): string => (!s.applied ? "マスタ未適用" : s.matchesMaster ? "マスタと一致" : "マスタと不一致");
+export const notifiedLabel = (s: Pick<AgentPluginCatalogSync, "notified">): string | null => (s.notified ? `通知済み rev ${s.notified.revision}（未適用）` : null);
+export const prepareLabel = (s: PluginPrepareStatus["state"]): string => ({ ready: "準備済み", preparing: "準備中", failed: "準備失敗" })[s];
