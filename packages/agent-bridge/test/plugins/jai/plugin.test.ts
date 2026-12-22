@@ -307,6 +307,10 @@ describe("jai plugin", () => {
       [String.raw`{"profiles":{"jai":{"env":"\uD800","apiKey":"k"}}}`, "jai の env に単独"],
       [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"k"},"other":{"env":"staging","apiKey":"\uDC00"}}}`, "別の profile の apiKey に単独の下位"],
       [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"\uDE00\uD83D"}}}`, "下位・上位の逆順"],
+      [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"\uD800\uD800"}}}`, "上位が 2 つ続く"],
+      [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"\uDC00\uDC00"}}}`, "下位が 2 つ続く"],
+      [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"\uD83D\uDE00\uD800"}}}`, "正しい対の直後の端に単独の上位"],
+      [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"A\uD800B"}}}`, "文字の間に単独の上位"],
     ];
     for (const [text, why] of loneBad) assert.equal(await raw(text), null, why);
     // 読まれない field の値の中と、正しい対は上流も通す
@@ -319,6 +323,8 @@ describe("jai plugin", () => {
       [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"k","x":{"\uDC00":1}}}}`, "profile の中の読まれない field の値の object の鍵の名前に単独"],
       [String.raw`{"x":[{"a":{"\uD800":1}}],"profiles":{"jai":{"env":"production","apiKey":"k"}}}`, "読まれない配列の中の object の鍵の名前に単独"],
       [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"k","x":["\uD800"]}}}`, "profile の中の読まれない field の値の配列に単独"],
+      [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"k"},"\uD800\uDC00":{"env":"staging","apiKey":"k"}}}`, "profile 名が正しい対"],
+      [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"\uD800\uDE00"}}}`, "範囲の端の正しい対"],
     ];
     for (const [text, why] of loneOk) assert.equal(await raw(text), "legacy_profile", why);
     assert.equal(await jaiProjectKeyPlace(env, mkfs({ [LEGACY]: "{not json" })), null);
