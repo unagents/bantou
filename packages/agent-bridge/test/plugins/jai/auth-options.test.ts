@@ -14,51 +14,30 @@ function fixture(t: { after(fn: () => void): void }) {
   return { root, env, dir, write };
 }
 
-test("新規会話は CLI の保存済み project を SDK に渡し、他の指定を保つ", (t) => {
-  const f = fixture(t); f.write({ project: "jai", model: "ignored" });
+test("新規会話に jai-tui の config.json の project を補わない（SDK 0.2.0 は project jai の Project の鍵だけで話す）", (t) => {
+  const f = fixture(t);
   const options = { agent: "agent", model: "chosen", cwd: "/workspace" };
-  assert.deepEqual(jaiAuthOptions(options, f.env), { ...options, project: "jai" });
+  for (const value of [{ project: "other" }, { project: "jai", model: "ignored" }, {}, { project: null }]) {
+    f.write(value);
+    assert.equal(jaiAuthOptions(options, f.env), options);
+  }
   assert.equal("project" in options, false);
 });
 
-test("明示 project と resume は CLI 設定で上書きしない", (t) => {
-  const f = fixture(t); f.write({ project: "jai" });
-  for (const options of [{ project: "explicit" }, { resume: "personal-session" }, { resume: "project-session", project: "explicit" }]) {
+test("明示の project と resume は、そのまま SDK へ渡す（可否は SDK が決める）", (t) => {
+  const f = fixture(t); f.write({ project: "other" });
+  for (const options of [{ project: "jai" }, { project: "explicit" }, { resume: "session" }, { resume: "session", project: "explicit" }]) {
     assert.equal(jaiAuthOptions(options, f.env), options);
   }
 });
 
-test("設定無し・project 無し・null は個人認証のまま", (t) => {
-  const f = fixture(t); const options = {};
+test("使わない config.json が壊れていても起動を止めない。個人の鍵の env が在っても同じ", (t) => {
+  const f = fixture(t);
+  const options = { agent: "a" };
+  writeFileSync(join(f.dir, "config.json"), "secret-invalid-json");
   assert.equal(jaiAuthOptions(options, f.env), options);
-  for (const value of [{}, { project: null }]) {
+  for (const value of [[], null, { project: 12 }]) {
     f.write(value); assert.equal(jaiAuthOptions(options, f.env), options);
   }
-});
-
-test("XDG_CONFIG_HOME と USERPROFILE を CLI と同じ順序で解決する", (t) => {
-  const f = fixture(t); f.write({ project: "home" });
-  const xdg = join(f.root, "xdg"); mkdirSync(join(xdg, "jai-tui"), { recursive: true });
-  writeFileSync(join(xdg, "jai-tui", "config.json"), JSON.stringify({ project: "xdg" }));
-  assert.deepEqual(jaiAuthOptions({}, { ...f.env, XDG_CONFIG_HOME: xdg }), { project: "xdg" });
-  assert.deepEqual(jaiAuthOptions({}, { USERPROFILE: f.root, XDG_CONFIG_HOME: "" }), { project: "home" });
-});
-
-test("壊れた設定では個人認証へ黙って切り替えず、秘密を含めない失敗を返す", (t) => {
-  const f = fixture(t);
-  writeFileSync(join(f.dir, "config.json"), "secret-invalid-json");
-  assert.throws(() => jaiAuthOptions({}, f.env), /^Error: Invalid jai-tui config for authentication$/);
-  for (const value of [[], null, { project: 12 }]) {
-    f.write(value); assert.throws(() => jaiAuthOptions({}, f.env), /Invalid jai-tui/);
-  }
-});
-
-test("環境変数の鍵の組が在る時は project を補わない（SDK は env の鍵と project の鍵を併せて使えない）。片方だけなら今までどおり", (t) => {
-  const f = fixture(t); f.write({ project: "jai" });
-  const options = { agent: "a" };
-  assert.equal(jaiAuthOptions(options, { ...f.env, JAI_API_KEY: "k", JAI_USER_ID: "u" }), options);
-  assert.deepEqual(jaiAuthOptions(options, { ...f.env, JAI_API_KEY: "k" }), { agent: "a", project: "jai" });
-  // 使わない設定 file の壊れは、起動を止めない
-  writeFileSync(join(f.dir, "config.json"), "broken");
   assert.equal(jaiAuthOptions(options, { ...f.env, JAI_API_KEY: "k", JAI_USER_ID: "u" }), options);
 });

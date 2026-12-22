@@ -306,7 +306,7 @@ test("橋が落ちたら同じ会話で 1 回だけ起こし直す（過去の�
 
 test("起動の失敗: start のエラー・start の答えが来ない・続けられない会話", async () => {
   const auth = setup({ firstMessage: { text: "hello" } }, "auth");
-  assert.deepEqual(await auth.s.start(), { ok: false, reason: "initialize", message: "start: internal JAI の認証の資格情報が足りません。jai-tui で認証し直すか、JAI_API_KEY と JAI_USER_ID を確かめてください" });
+  assert.deepEqual(await auth.s.start(), { ok: false, reason: "initialize", message: "start: internal JAI の Project の鍵を使えません（未設定・空・空白や制御文字が入っている・project.json を読めないか JSON の形が崩れている）。JAI_PROJECT_API_KEY か、jai-tui の project.json（既定 ~/.config/jai-tui/project.json。{\"apiKey\": \"...\"} を所有者だけが読める権限で）を確かめてください" });
   assert.equal(auth.s.state, "failed");
   assert.ok(auth.notices().includes("initialize_failed"));
   assert.deepEqual(auth.firsts, [false]);

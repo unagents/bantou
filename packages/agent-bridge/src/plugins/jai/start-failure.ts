@@ -1,5 +1,5 @@
 /**
- * 起動の失敗の原因（cause）を決める 1 か所。文でなく、起きた場所・SDK の error の kind / code・渡した設定で先に分け、文を見るのは個人の認証の欠落だけにする
+ * 起動の失敗の原因（cause）を決める 1 か所。文でなく、起きた場所・SDK の error の kind / code・渡した設定で先に分け、文を見るのは Project の鍵の error（SDK は code internal で投げる）だけにする
  * （path や設定の値に "auth" などの語が入っていても、原因が化けない）。
  * 実行子（session-child）が原因を決めて親へ渡し、親は原因 → 契約の code と、利用者に見せる文（設定の値を写さない決まった文）にする。
  */
@@ -13,6 +13,8 @@ export type JaiStartCause =
   | "addon"
   | "addon_arch"
   | "auth"
+  | "auth_perm"
+  | "auth_legacy"
   | "auth_config"
   | "auth_project"
   | "session"
@@ -28,6 +30,8 @@ const CODE: Record<JaiStartCause, RunErrorCode> = {
   addon: "executable_missing",
   addon_arch: "unsupported_platform",
   auth: "auth_missing",
+  auth_perm: "auth_missing",
+  auth_legacy: "auth_missing",
   auth_config: "auth_missing",
   auth_project: "auth_missing",
   session: "session_missing",
@@ -49,12 +53,16 @@ const TEXT: Partial<Record<JaiStartCause, string>> = {
   addon_arch: "JAI の SDK の addon が、この OS・CPU 用の物ではありません",
   auth_config: "jai-tui の config.json を読めないか、形が崩れています。jai-tui で設定し直してください",
   auth_project:
-    "Studio の project の認証を使えません（project に当たる profile が無いか、項目が欠けている）。jai-tui で project を設定し直すか、project の指定を外してください。JAI_API_KEY を使う時は project を指定できません",
+    "JAI の project の指定を使えません。会話は project jai の Project の鍵だけで行います。project の指定を外すか、jai にしてください",
   sdk_missing: `JAI の SDK が置かれていません。管理者が SDK を置くと使えます${SETUP}`,
   sdk_version: `JAI の SDK の版が、この bantou の対応の版と違います。対応の版の SDK を置き直してください${SETUP}`,
   platform: "JAI は、この OS・CPU では使えません",
   addon: `JAI の SDK の addon を読み込めず、実行子を起こせません。SDK を置き直してください${SETUP}`,
-  auth: "JAI の認証の資格情報が足りません。jai-tui で認証し直すか、JAI_API_KEY と JAI_USER_ID を確かめてください",
+  auth: "JAI の Project の鍵を使えません（未設定・空・空白や制御文字が入っている・project.json を読めないか JSON の形が崩れている）。JAI_PROJECT_API_KEY か、jai-tui の project.json（既定 ~/.config/jai-tui/project.json。{\"apiKey\": \"...\"} を所有者だけが読める権限で）を確かめてください",
+  auth_perm:
+    "jai-tui の project.json の権限が、所有者以外に読み書きを許しているため、JAI は Project の鍵を使いません。`chmod 600` で所有者だけが読み書きできる権限にしてください（既定の場所は ~/.config/jai-tui/project.json）",
+  auth_legacy:
+    "旧 jai-studio の設定の profile jai が production ではないため、JAI はその鍵を使いません。Project の鍵を JAI_PROJECT_API_KEY か、jai-tui の project.json に設定してください",
   session: "前の会話を JAI の SDK から再開できません。新しい会話で始めてください",
   lost: "JAI の実行子が、起動の途中で終わりました。もう一度試してください",
   cwd: "作業 dir がありません",
@@ -73,6 +81,9 @@ export class JaiStartError extends Error {
 /** 別の OS・CPU 用の native module を読んだ時の、OS の loader の文（macOS・Linux）。 */
 const WRONG_ARCH = /incompatible architecture|wrong ELF class|Exec format error/i;
 const NO_CREDENTIAL = /資格情報|credential|api key|userId|User not found/i;
+/** Project の鍵の error のうち、直し方が違う物（SDK 0.2.0 の project_key.rs・legacy_profile.rs の文）。文そのものは写さない（path を含む）。 */
+const KEY_PERMISSION = /chmod 600/;
+const KEY_LEGACY_ENV = /production ではない/;
 
 /** SDK の error（kind・code・message）と、渡した設定から原因を決める。分からなければ undefined（provider_error になる）。 */
 export function jaiStartCauseOf(e: { kind?: string; code?: string; message?: string }, given: { project?: boolean; cwdMissing?: boolean } = {}): JaiStartCause | undefined {
@@ -83,7 +94,8 @@ export function jaiStartCauseOf(e: { kind?: string; code?: string; message?: str
   if (e.code === "resumeFailed") return "session";
   if (e.code === "invalidConfig") return given.cwdMissing ? "cwd" : given.project ? "auth_project" : undefined;
   if (e.kind === "exited") return "lost";
-  return NO_CREDENTIAL.test(message) ? "auth" : undefined;
+  if (!NO_CREDENTIAL.test(message)) return undefined;
+  return KEY_PERMISSION.test(message) ? "auth_perm" : KEY_LEGACY_ENV.test(message) ? "auth_legacy" : "auth";
 }
 
 export const jaiStartCode = (cause: JaiStartCause | undefined): RunErrorCode => (cause ? CODE[cause] : "provider_error");

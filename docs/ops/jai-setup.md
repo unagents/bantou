@@ -15,18 +15,18 @@ bantou の JAI agent を、認証がまだ無いマシンで使えるように�
 
 ## 0.1 この手順が前提にする互換性
 
-bantou は `@jai-tools/agent-sdk` を公開の依存に書かず、`packages/agent-bridge/scripts/jai/sdk.lock.json` に 1 つの版と SHA-256 で固定する（2026-12-20 時点は 0.1.19）。取り方は `docs/ops/release.md` の 1.4 節、版の上げ方は 1.5 節（自動で上げるのは 0.1.x の中だけ）。bantou は橋の frame・hello・`protocolVersion` を自分では持たない（SDK の中の事）。
+bantou は `@jai-tools/agent-sdk` を公開の依存に書かず、`packages/agent-bridge/scripts/jai/sdk.lock.json` に 1 つの版と SHA-256 で固定する（2026-12-22 時点は 0.2.0）。取り方は `docs/ops/release.md` の 1.4 節、版の上げ方は 1.5 節（自動で上げるのは 0.2.x の中だけ）。bantou は橋の frame・hello・`protocolVersion` を自分では持たない（SDK の中の事）。
 
 | 前提 | bantou の側の根拠 | 崩れた時の出方 |
 |---|---|---|
 | A. 固定した版の SDK の tgz が、取得元（公開 repo に書かない。env `BANTOU_JAI_SDK_REPO`、または `${XDG_CONFIG_HOME:-~/.config}/bantou/jai-sdk-source` の 1 行 `owner/name`）の Release に在り、置く利用者の `gh` の認証で読める（または、同じ SHA-256 の tgz が手元に在る） | `packages/agent-bridge/scripts/jai/sdk.lock.json`、`packages/agent-bridge/scripts/jai/sdk.mjs` | `sdk.mjs` が置けずに止まる |
 | B. package の `native/` に、対象の OS・CPU の addon（`jai-addon.<os>-<cpu>.node`。darwin/linux × arm64/x64）が入っている | `packages/agent-bridge/src/plugins/jai/sdk.ts`（addon が無ければ「置き場が壊れている」、対象外の OS・CPU なら「使えない」と答える） | 3 節の確かめで出る |
 | C. SDK の口（`query()` と渡す options、event、道具の許可の問い）の型と意味が保たれる | `packages/center/src/agents/jai/session-child.ts`・`sdk-types.ts`（使う分だけの自前の型）、`packages/center/scripts/jai-sdk-check.ts`、center の test | `jai-sdk-check.ts` か test が落ちる（center の typecheck は SDK を見ないので落ちない）。型に出ない意味の変化は、6.1 節の確かめで出る |
-| D. 認証は `~/.config/jai-tui/credentials.enc` と `~/.local/share/jai-tui/secret.key` の組で、登録した時の形式のまま読める | この手順の 2 節の置き場所 | 6.1 節が `資格情報がない` で NG になる |
+| D. 認証は Project の鍵（project `jai`）で、`JAI_PROJECT_API_KEY` か `~/.config/jai-tui/project.json`（`apiKey`）に在る（SDK 0.2.0 から。個人の認証の file 2 件は使われない） | この手順の 2 節の冒頭の注、`packages/agent-bridge/src/plugins/jai/plugin.ts` の `jaiProjectKeyPlace` | probe が `auth_missing` と答える。鍵が在って使えない時は、起動の時の SDK の error になる（実 JAI では未確認） |
 
 - A は SDK を置く host（JAI を使う host。3 節）、B・D は JAI を動かす host、C は 1.5 節で版を上げる時の話。release を流す Mac は、1.5 節の版上げの確かめの外では SDK を取らない・置かない（`docs/ops/release.md` の 0・1.4 節）。
 - C が崩れた版が出た時: 固定を上げずに今の版のまま出す（`docs/ops/release.md` の 1.5 節の block が、型の確かめか test が落ちた時に固定を戻す）。崩れた版と中身は `docs/jai-integration-handoff.md` に書く。
-- 0.2.0 以上へ上げる時は、中身を見てから `packages/agent-bridge/scripts/jai/sdk.lock.json` を手で書き換える（1.5 節の block は上げない）。
+- 0.3.0 以上へ上げる時は、中身を見てから `packages/agent-bridge/scripts/jai/sdk.lock.json` を手で書き換える（1.5 節の block は上げない）。
 
 ## 1. 道具を確かめる
 
@@ -67,6 +67,8 @@ echo "ok: $DEST/tokenbox $("$DEST/tokenbox" --version 2>&1 | head -1)"
 
 ## 2. 認証を置く（tokenbox）
 
+> **SDK 0.2.0 から（Issue #117、2026-12-22）: 認証は Project の鍵（project `jai`）だけ。** SDK は `JAI_PROJECT_API_KEY`、無ければ `${XDG_CONFIG_HOME:-~/.config}/jai-tui/project.json`（`{"apiKey": "..."}` だけの JSON。file は 600）、無ければ旧 jai-studio の設定の profile `jai`（env が production の時だけ）の順で読む。上位が在って空・崩れている時は下位へ落ちない。個人の認証（`credentials.enc`・`secret.key`・`JAI_API_KEY`・`JAI_USER_ID`）は使われない。下の block（個人の認証の file 2 件を置く）は 0.1.x の時の手順で、0.2.0 の SDK では JAI を使えるようにならない。Project の鍵を tokenbox から配る手順はまだ無い（未作成・未確認）。鍵は管理者から受け取り、center を動かす利用者の HOME の `project.json` か center の環境変数に置く。値はこの repo・log・報告に書かない。
+
 ```bash
 # jai-setup: creds
 (
@@ -94,7 +96,7 @@ echo "ok: credentials.enc $S1 byte / secret.key $S2 byte"
 - **center を動かす利用者の HOME に置く。** JAI の SDK は center の子 process の中で動き、その利用者の HOME の 2 件を読む。ssh の利用者と center の利用者が違うマシン（mac200 は ssh が `claude-cli`、center が `koube`）では、この手順の block を center の利用者で流す（block を file に抜き出し、`sudo -n -H -u <利用者> bash -s < <file>`）。流す前に、その shell の `echo $HOME` が center の利用者の HOME かを見る。別の HOME に置くと、bantou で「start: internal 資格情報がない」と出る。
 - 取得は無認証（対応表も store も読める）。Gitea の token は要らない。
 - そのマシンに既に別の認証が在った時は、中身が違う物だけ `*.bak-<日時>` に控えてから置き換える。戻す時は控えを元の名前へ戻す。
-- center の環境に `JAI_API_KEY` と `JAI_USER_ID` の両方が在ると、file よりそちらが使われる（`jai-host` の時の動き。SDK では確かめていない）。
+- SDK 0.2.0 は `JAI_API_KEY`・`JAI_USER_ID` を認証に使わない（上流 v0.2.0 の `packages/io/src/project_key.rs` の読み順による。実 JAI では未確認）。
 
 ## 3. SDK を置く（JAI を使う host で、app を上げるたびに確かめる）
 
@@ -177,7 +179,7 @@ mac200 では、頭に `CENTER_USER=koube` を付けて流す（`export CENTER_U
 
 | `NG:` の理由 | 次の手 |
 |---|---|
-| `資格情報がない` | 2 節の block を center の利用者で流し直す（HOME がその利用者の物かを見る） |
+| `資格情報がない`（0.1.x の SDK の時） | 2 節の block を center の利用者で流し直す（HOME がその利用者の物かを見る）。0.2.0 の SDK では、2 節の冒頭の注の Project の鍵を確かめる |
 | `JAI の SDK がこの host に置かれていません`・`JAI の SDK の版`・`壊れている` | 3 節を流す（`node packages/agent-bridge/scripts/jai/sdk.mjs`）。置いた後の起こし直しは要らない。**release をする session は 3 節を流さない**（SDK を取らない・置かない。出力を報告して終える。`docs/ops/release.md` の 0・1.4 節） |
 | `addonを読み込めない`（`dlopen(` … `have different Team IDs`） | center の app の署名に `disable-library-validation` の entitlement が無い（0.1.116 以前。自己署名の app は、別署名の addon を hardened runtime の library validation が断る）。マシン側で直す手は無い。0.1.117 以降へ上げてから流し直す（直しは `desktop-signing.md` の 10 節） |
 | `agent の種類に jai を持たない` | center（desktop）の版が古い。0.1.113 以降へ上げてから流す |

@@ -8,6 +8,8 @@ export type HostFs = {
   readFile(path: string): Promise<string>;
   writeFile(path: string, data: string): Promise<void>;
   exists(path: string): Promise<boolean>;
+  /** 権限の bit（`mode & 0o777`。link は辿る）。無い・見られない時は null。host が持たない時は、権限を見ない。 */
+  mode?(path: string): Promise<number | null>;
 };
 export type CliProcess = {
   stdout: AsyncIterable<string>;

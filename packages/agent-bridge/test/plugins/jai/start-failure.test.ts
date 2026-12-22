@@ -75,13 +75,36 @@ test("SDK の版・対象外の OS は unsupported_platform、続けられない
   assert.equal((await failure({ throws: { kind: "protocol", code: "resumeFailed", message: "auth/sessions/1: no such file" }, request: { resumeRef: "gone" } })).code, "session_missing");
   assert.equal((await failure({ throws: { kind: "protocol", code: "internal", message: "資格情報がない" } })).code, "auth_missing");
 });
-test("project の鍵を引けない時は auth_missing と直し方の文。設定の値（project の名前・SDK の文）は出さない", async () => {
-  const throws = { code: "invalidConfig", message: "no key: secret-proj" };
-  for (const r of [await failure({ throws, config: JSON.stringify({ project: "secret-proj" }) }), await failure({ throws, request: { providerOptions: { jai: { project: "secret-proj" } } } })]) {
-    assert.equal(r.code, "auth_missing", r.message);
-    assert.match(r.message, /Studio の project の認証を使えません/);
-    assert.equal(r.message.includes("secret-proj"), false);
+test("Project の鍵の error（SDK 0.2.0 の文・code internal）は auth_missing。権限の時は chmod 600、旧 profile の時は production を示し、path は出さない", async () => {
+  // 上流 v0.2.0 の project_key.rs の HOW_TO_SET の全文。SDK（query.ts の toError）は文の頭に「code: 」を付ける
+  const HOW = 'Project API key（project jai）は JAI_PROJECT_API_KEY に設定するか、$XDG_CONFIG_HOME/jai-tui/project.json（既定 ~/.config/jai-tui/project.json）に {"apiKey": "..."} を所有者だけ読める権限で書いてください。Personal API key（JAI_API_KEY）は使いません。';
+  const P = "/home/secret-user/.config/jai-tui/project.json";
+  const of = (m: string) => failure({ throws: { kind: "protocol", code: "internal", message: "internal: " + m + "。" + HOW } });
+  const perm = await of(P + " の権限（0644）が group/other に読み書きを許しているため、鍵を使いません。`chmod 600 " + P + "` で所有者だけが読み書きできる権限にしてください（file は変更していません）");
+  assert.equal(perm.code, "auth_missing", perm.message);
+  assert.match(perm.message, /chmod 600/);
+  assert.equal(perm.message.includes("secret-user"), false, perm.message);
+  const legacy = await of("旧設定の profile「jai」は production ではないため、鍵は使いません（旧設定の環境・URL・activeProfile は接続先に採用しません）");
+  assert.equal(legacy.code, "auth_missing", legacy.message);
+  assert.match(legacy.message, /production ではない/);
+  for (const m of ["JAI_PROJECT_API_KEY が空または空白だけです", "JAI_PROJECT_API_KEY に空白または制御文字が含まれています", P + " の apiKey が空", P + " が JSON として読めません（expected value at line 1 column 1）", P + " を読めません（Permission denied (os error 13)）", P + " が JSON のオブジェクトではない", P + " に文字列の apiKey が無い", "JAI_PROJECT_API_KEY が UTF-8 として読めません", "Project API key（project jai）が未設定です"]) {
+    const r = await of(m);
+    assert.equal(r.code, "auth_missing", m);
+    assert.match(r.message, /空白や制御文字/, m);
+    assert.match(r.message, /所有者だけが読める権限/, m);
+    assert.equal(r.message.includes("secret-user") || r.message.includes("chmod"), false, r.message);
   }
+});
+test("project の指定を SDK が断った時は auth_missing と直し方の文。設定の値（project の名前・SDK の文）は出さない", async () => {
+  const throws = { code: "invalidConfig", message: "no key: secret-proj" };
+  const r = await failure({ throws, request: { providerOptions: { jai: { project: "secret-proj" } } } });
+  assert.equal(r.code, "auth_missing", r.message);
+  assert.match(r.message, /JAI の project の指定を使えません/);
+  assert.equal(r.message.includes("secret-proj"), false);
+  // jai-tui の config.json の project は SDK へ渡さないので、原因にしない
+  const c = await failure({ throws, config: JSON.stringify({ project: "secret-proj" }) });
+  assert.equal(c.code, "provider_error", c.message);
+  assert.equal(c.message.includes("secret-proj"), false);
 });
 test("project を渡していない・作業 dir が無い時の invalidConfig は、認証のせいにしない", async () => {
   const throws = { code: "invalidConfig", message: "bad: secret-value" };
@@ -89,8 +112,8 @@ test("project を渡していない・作業 dir が無い時の invalidConfig �
   assert.equal(a.code, "provider_error");
   assert.equal(a.message.includes("secret-value"), false);
 });
-test("jai-tui の設定が壊れている時は auth_missing（値・path を出さない）", async () => {
-  const r = await failure({ config: "secret-invalid-json" });
-  assert.equal(r.code, "auth_missing", r.message);
+test("jai-tui の config.json が壊れていても、起動の失敗の原因にしない（読まない。値・path を出さない）", async () => {
+  const r = await failure({ throws: { code: "invalidConfig", message: "bad" }, config: "secret-invalid-json" });
+  assert.equal(r.code, "provider_error", r.message);
   assert.equal(r.message.includes("secret") || r.message.includes(root), false);
 });

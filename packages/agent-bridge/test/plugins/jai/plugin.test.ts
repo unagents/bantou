@@ -8,7 +8,7 @@ import { createRegistry, type AgentDeps, type AgentHandle, type RunRequest } fro
 import type { RunEnd, RuntimeEvent } from "@agent-hand/bantou-agent-bridge/runtime/events";
 import { runContractSuite } from "@agent-hand/bantou-agent-bridge/runtime/testing";
 import { testDeps } from "@agent-hand/bantou-agent-bridge/runtime/testing";
-import { createJaiPlugin, jaiAuthPresent, jaiCatalogNow } from "../../../src/plugins/jai/plugin.ts";
+import { createJaiPlugin, jaiCatalogNow, jaiProjectKeyPlace, jaiProjectKeyState } from "../../../src/plugins/jai/plugin.ts";
 import { JAI_SDK_PINNED_VERSION, JAI_SDK_STAMP, jaiAddonName } from "../../../src/plugins/jai/sdk.ts";
 import { jaiSchemaInstruction } from "../../../src/plugins/jai/run.ts";
 
@@ -216,7 +216,7 @@ describe("jai plugin", () => {
       const sdk = { env: {}, execPath: "/x", dataRoot: () => "/d", exists: (p: string) => [...m.keys()].some((k) => k === p || k.startsWith(p + "/")), readText: (p: string) => m.get(p) ?? null, listDir: (p: string) => [...new Set([...m.keys()].filter((k) => k.startsWith(p + "/")).map((k) => k.slice(p.length + 1).split("/")[0]))], packageDir: () => null };
       const plugin = createJaiPlugin({ sdk, launch: { command: "x", args: [], env: {} }, catalog: over.catalog === null ? null : catalog });
       const inst = createRegistry([plugin]).create("jai", { ...testDeps(), fs: { readFile: async () => "", writeFile: async () => undefined, exists: async () => over.auth !== false } });
-      return inst.probe({ platform: over.platform ?? process.platform, env: { JAI_API_KEY: "k", JAI_USER_ID: "u", ...over.env } });
+      return inst.probe({ platform: over.platform ?? process.platform, env: { JAI_PROJECT_API_KEY: "k", ...over.env } });
     };
     const ok = await probeWith(files());
     assert.deepEqual(ok, { available: true, version: JAI_SDK_PINNED_VERSION });
@@ -232,16 +232,135 @@ describe("jai plugin", () => {
     assert.equal(broken.available, false);
     const noAddon = files(); noAddon.delete(`/d/${JAI_SDK_PINNED_VERSION}/native/${jaiAddonName()}`);
     assert.equal((await probeWith(noAddon)).available, false);
+    // 鍵の在りかは在るが SDK が必ず断る形は、使えると答えない。理由に鍵の値を写さない
+    const spaced = await probeWith(files(), { env: { JAI_PROJECT_API_KEY: "sec ret" } });
+    assert.equal(spaced.available === false && spaced.code, "auth_missing");
+    assert.match(spaced.available === false ? spaced.reason : "", /空白または制御文字/);
+    assert.doesNotMatch(JSON.stringify(spaced), /sec ret/);
+    const blank = await probeWith(files(), { env: { JAI_PROJECT_API_KEY: "  " } });
+    assert.equal(blank.available === false && blank.code, "auth_missing");
+    assert.match(blank.available === false ? blank.reason : "", /空または空白だけ/);
   });
-  test("probe: 認証は credentials.enc と secret.key の組か env の鍵の組の有無だけ（config.json は認証ではない）", async () => {
+  test("probe: 認証は Project の鍵の在りかの有無だけ（SDK 0.2.0 の読み順。個人の認証の file・JAI_API_KEY は認証ではない）", async () => {
     const env = { HOME: "/h" };
-    const present = (paths: string[]) => async (p: string) => paths.includes(p);
-    assert.equal(await jaiAuthPresent({ ...env, JAI_API_KEY: "k", JAI_USER_ID: "u" }, present([])), true);
-    assert.equal(await jaiAuthPresent({ ...env, JAI_API_KEY: "k" }, present([])), false, "片方だけでは認証にならない");
-    assert.equal(await jaiAuthPresent(env, present(["/h/.config/jai-tui/config.json"])), false, "config.json だけは認証ではない");
-    assert.equal(await jaiAuthPresent(env, present(["/h/.config/jai-tui/credentials.enc"])), false, "鍵 file が無い");
-    assert.equal(await jaiAuthPresent(env, present(["/h/.config/jai-tui/credentials.enc", "/h/.local/share/jai-tui/secret.key"])), true);
-    assert.equal(await jaiAuthPresent({ ...env, XDG_CONFIG_HOME: "/c", XDG_DATA_HOME: "/x" }, present(["/c/jai-tui/credentials.enc", "/x/jai-tui/secret.key"])), true);
+    const mkfs = (files: Record<string, string>) => ({ exists: async (p: string) => p in files, readFile: async (p: string) => files[p] ?? "" });
+    const PJ = "/h/.config/jai-tui/project.json";
+    const LEGACY = "/h/.config/jai-studio/config.json";
+    const legacy = (profiles: unknown) => ({ [LEGACY]: JSON.stringify({ profiles }) });
+    assert.equal(await jaiProjectKeyPlace({ ...env, JAI_PROJECT_API_KEY: "k" }, mkfs({})), "env");
+    assert.equal(await jaiProjectKeyPlace({ ...env, JAI_PROJECT_API_KEY: "  " }, mkfs({ [PJ]: "x" })), null, "空の env から下位へ落ちない");
+    assert.equal(await jaiProjectKeyPlace({ ...env, JAI_API_KEY: "k", JAI_USER_ID: "u" }, mkfs({})), null, "個人の鍵の env は認証ではない");
+    const personal = { "/h/.config/jai-tui/credentials.enc": "x", "/h/.local/share/jai-tui/secret.key": "x", "/h/.config/jai-tui/config.json": JSON.stringify({ project: "jai" }) };
+    assert.equal(await jaiProjectKeyPlace(env, mkfs(personal)), null, "個人の認証の file と config.json は認証ではない");
+    assert.equal(await jaiProjectKeyPlace(env, mkfs({ [PJ]: "x" })), "project_file");
+    assert.equal(await jaiProjectKeyPlace({ ...env, XDG_CONFIG_HOME: "/c" }, mkfs({ "/c/jai-tui/project.json": "x" })), "project_file");
+    assert.equal(await jaiProjectKeyPlace(env, mkfs({ [PJ]: "x", [LEGACY]: "{not json" })), "project_file", "上位が在れば旧設定を見ない");
+    // 旧 jai-studio の設定: profile jai が production を明示し、apiKey が空でない時だけ
+    assert.equal(await jaiProjectKeyPlace(env, mkfs(legacy({ jai: { env: "production", apiKey: "k" } }))), "legacy_profile");
+    assert.equal(await jaiProjectKeyPlace(env, mkfs(legacy({ jai: { env: "staging", apiKey: "k" } }))), null, "production でない");
+    assert.equal(await jaiProjectKeyPlace(env, mkfs(legacy({ jai: { apiKey: "k" } }))), null, "env の明示が無い");
+    assert.equal(await jaiProjectKeyPlace(env, mkfs(legacy({ other: { env: "production", apiKey: "k" } }))), null, "別の profile は読まない");
+    assert.equal(await jaiProjectKeyPlace(env, mkfs(legacy({ jai: { env: "production", apiKey: " " } }))), null, "鍵が空");
+    assert.equal(await jaiProjectKeyPlace(env, mkfs(legacy({ jai: { env: "production", apiKey: "\u0085" } }))), null, "U+0085 だけは Rust の trim で空（JS の trim() は除かない）");
+    assert.equal(await jaiProjectKeyPlace(env, mkfs(legacy({ jai: { env: "production", apiKey: "\uFEFF" } }))), "legacy_profile", "U+FEFF は Rust の空白ではない（JS の trim() は除く）");
+    // 上流は profiles の全部を { env: 文字列, apiKey: 文字列 } として読む（serde で実測）。別の profile の形が 1 つでも違えば file 全体を読めず、鍵は無い扱い
+    const good = { env: "production", apiKey: "k" };
+    for (const other of [{ apiKey: "k" }, { env: "staging" }, { env: "staging", apiKey: null }, "x", {}]) {
+      assert.equal(await jaiProjectKeyPlace(env, mkfs(legacy({ jai: good, other }))), null, "別の profile の形が違う");
+    }
+    assert.equal(await jaiProjectKeyPlace(env, mkfs(legacy({ jai: { env: "production", apiKey: 1 } }))), null, "apiKey が文字列でない");
+    assert.equal(await jaiProjectKeyPlace(env, mkfs(legacy(null))), null, "profiles が null");
+    // 独立レビューの推奨: 配列と null の形も固定する（isRec の定義が変わっても落ちる様に）
+    for (const other of [[], { env: null, apiKey: "k" }]) {
+      assert.equal(await jaiProjectKeyPlace(env, mkfs(legacy({ jai: good, other }))), null, "別の profile が配列・env が null");
+    }
+    assert.equal(await jaiProjectKeyPlace(env, mkfs(legacy([good]))), null, "profiles が配列");
+    assert.equal(await jaiProjectKeyPlace(env, mkfs(legacy({ jai: { apiKey: "k" } }))), null, "jai が env を欠く");
+    assert.equal(await jaiProjectKeyPlace(env, mkfs({ [LEGACY]: JSON.stringify({}) })), null, "profiles の鍵が無い");
+    assert.equal(await jaiProjectKeyPlace(env, mkfs({ [LEGACY]: JSON.stringify({ apiKey: "k", activeProfile: "x", profiles: { jai: { ...good, url: "u" }, other: { env: "staging", apiKey: "k", x: 1 } } }) })), "legacy_profile", "余分な field とトップレベルの鍵は上流も通す");
+    assert.equal(await jaiProjectKeyPlace(env, mkfs({ [LEGACY]: JSON.stringify({ apiKey: "k" }) })), null, "トップレベルの鍵は読まない");
+    // JSON の同じ鍵の重複（上流の lock と同じ serde 1.0.229・serde_json 1.0.154 で実測）。JSON.parse は後勝ちで通すが、上流は duplicate field で file 全体を読めない
+    const raw = (text: string) => jaiProjectKeyPlace(env, mkfs({ [LEGACY]: text }));
+    assert.equal(await raw('{"profiles":{"jai":{"env":"staging","env":"production","apiKey":"k"}}}'), null, "env の重複");
+    assert.equal(await raw('{"profiles":{"jai":{"env":"production","apiKey":"","apiKey":"k"}}}'), null, "apiKey の重複");
+    assert.equal(await raw('{"profiles":{"other":{"env":"staging","apiKey":"k","apiKey":"k"},"jai":{"env":"production","apiKey":"k"}}}'), null, "別の profile の中の重複");
+    assert.equal(await raw('{"profiles":{},"profiles":{"jai":{"env":"production","apiKey":"k"}}}'), null, "profiles の重複");
+    assert.equal(await raw(String.raw`{"profiles":{"jai":{"\u0065nv":"production","env":"production","apiKey":"k"}}}`), null, "escape で書いた同じ鍵");
+    assert.equal(await raw('{"profiles":{"jai":{"env":"staging"},"jai":{"env":"production","apiKey":"k"}}}'), null, "前の jai の形が違う（上流は断る。JS からは前が見えない）");
+    // profile 名の重複は、上流は後勝ちで通す。probe は前の形を見られないので、安全側で「鍵が無い」に倒す（上流と違う所）
+    assert.equal(await raw('{"profiles":{"jai":{"env":"staging","apiKey":"k"},"jai":{"env":"production","apiKey":"k"}}}'), null, "profile 名の重複は安全側");
+    // 読まれない field の重複・文字列の中の見かけの重複は上流も通す
+    assert.equal(await raw('{"activeProfile":"a","activeProfile":"b","profiles":{"jai":{"env":"production","apiKey":"k","url":"a","url":"b"}}}'), "legacy_profile", "読まれない field の重複");
+    assert.equal(await raw('{"profiles":{"jai":{"env":"production","apiKey":"k","x":{"env":1,"env":2}}}}'), "legacy_profile", "読まれない field の中の重複");
+    assert.equal(await raw(String.raw`{"profiles":{"jai":{"env":"production","apiKey":"k","url":"{\"env\":1,\"env\":2}"}}}`), "legacy_profile", "文字列の中の見かけの重複");
+    assert.equal(await raw('{ "profiles" : { "jai" : { "env" : "production" ,\n "apiKey" : "k" } } }'), "legacy_profile", "空白と改行");
+    // 対になっていないサロゲートの escape（上流の lock と同じ serde 1.0.229・serde_json 1.0.154 で実測）。JSON.parse は通すが、上流は読まれる文字列で断る
+    const loneBad: [string, string][] = [
+      [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"\uD800"}}}`, "apiKey が単独の上位"],
+      [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"k\uD800"}}}`, "apiKey の末尾に単独の上位"],
+      [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"\uDC00k"}}}`, "apiKey に単独の下位"],
+      [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"k"},"other":{"env":"\uD800","apiKey":"k"}}}`, "別の profile の env に単独"],
+      [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"k"},"\uD800":{"env":"staging","apiKey":"k"}}}`, "profile 名に単独"],
+      [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"k","\uD800":1}}}`, "profile の中の読まれない鍵の名前に単独"],
+      [String.raw`{"\uD800":1,"profiles":{"jai":{"env":"production","apiKey":"k"}}}`, "トップレベルの読まれない鍵の名前に単独"],
+      [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"\uD800\u0041"}}}`, "上位の後に対でない escape"],
+      [String.raw`{"profiles":{"jai":{"env":"\uD800","apiKey":"k"}}}`, "jai の env に単独"],
+      [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"k"},"other":{"env":"staging","apiKey":"\uDC00"}}}`, "別の profile の apiKey に単独の下位"],
+      [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"\uDE00\uD83D"}}}`, "下位・上位の逆順"],
+      [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"\uD800\uD800"}}}`, "上位が 2 つ続く"],
+      [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"\uDC00\uDC00"}}}`, "下位が 2 つ続く"],
+      [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"\uD83D\uDE00\uD800"}}}`, "正しい対の直後の端に単独の上位"],
+      [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"A\uD800B"}}}`, "文字の間に単独の上位"],
+    ];
+    for (const [text, why] of loneBad) assert.equal(await raw(text), null, why);
+    // 読まれない field の値の中と、正しい対は上流も通す
+    const loneOk: [string, string][] = [
+      [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"k","url":"\uD800"}}}`, "読まれない field の値に単独"],
+      [String.raw`{"activeProfile":"\uD800","profiles":{"jai":{"env":"production","apiKey":"k"}}}`, "トップレベルの読まれない field の値に単独"],
+      [String.raw`{"x":{"a":["\uDC00"]},"profiles":{"jai":{"env":"production","apiKey":"k"}}}`, "読まれない field の入れ子の値に単独"],
+      [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"\uD83D\uDE00"}}}`, "正しい対"],
+      [String.raw`{"x":{"\uD800":1},"profiles":{"jai":{"env":"production","apiKey":"k"}}}`, "読まれない field の値の object の鍵の名前に単独"],
+      [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"k","x":{"\uDC00":1}}}}`, "profile の中の読まれない field の値の object の鍵の名前に単独"],
+      [String.raw`{"x":[{"a":{"\uD800":1}}],"profiles":{"jai":{"env":"production","apiKey":"k"}}}`, "読まれない配列の中の object の鍵の名前に単独"],
+      [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"k","x":["\uD800"]}}}`, "profile の中の読まれない field の値の配列に単独"],
+      [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"k"},"\uD800\uDC00":{"env":"staging","apiKey":"k"}}}`, "profile 名が正しい対"],
+      [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"\uD800\uDE00"}}}`, "範囲の端の正しい対"],
+    ];
+    for (const [text, why] of loneOk) assert.equal(await raw(text), "legacy_profile", why);
+    // 不正な UTF-8 の file（上流は fs::read_to_string が InvalidData で断る）。host の readFile(p, "utf8") は不正な byte を U+FFFD に置き換えて返すので、同じ decode を通した text を渡す
+    const bytes = (head: string, bad: number[], tail: string) => Buffer.concat([Buffer.from(head, "utf8"), Buffer.from(bad), Buffer.from(tail, "utf8")]).toString("utf8");
+    const badUtf8: [number[], string][] = [[[0xff], "0xFF"], [[0xc3], "途中で切れた 2 byte"], [[0xed, 0xa0, 0x80], "UTF-8 で書いたサロゲート"], [[0xc0, 0xaf], "冗長な符号化"]];
+    for (const [bad, why] of badUtf8) {
+      assert.equal(await raw(bytes('{"profiles":{"jai":{"env":"production","apiKey":"k', bad, '"}}}')), null, `不正な UTF-8（apiKey の中）: ${why}`);
+      assert.equal(await raw(bytes('{"profiles":{"jai":{"env":"production","apiKey":"k","url":"', bad, '"}}}')), null, `不正な UTF-8（読まれない field の中でも file 全体を断る）: ${why}`);
+    }
+    assert.equal(await raw(Buffer.from('{"profiles":{"jai":{"env":"production","apiKey":"鍵🔑é"}}}', "utf8").toString("utf8")), "legacy_profile", "正しい UTF-8 の多 byte の字は通す");
+    assert.equal(await raw(String.raw`{"profiles":{"jai":{"env":"production","apiKey":"k\uFFFD"}}}`), "legacy_profile", "escape で書いた U+FFFD は置換ではないので通す");
+    // 制約: HostFs の readFile は文字列しか返さないので、置換で出来た U+FFFD と、file に元から在る字としての U+FFFD を区別できない。後者の正しい UTF-8 の file も断る（安全側）
+    assert.equal(await raw('{"profiles":{"jai":{"env":"production","apiKey":"k\uFFFD"}}}'), null, "制約: 字としての U+FFFD を含む file は断る");
+    assert.equal(await jaiProjectKeyPlace(env, mkfs({ [LEGACY]: "{not json" })), null);
+    assert.equal(await jaiProjectKeyPlace(env, mkfs({})), null);
+    // SDK が起動で必ず断る形（上流 v0.2.0 の project_key.rs の resolve）。値を取り出さずに分かる物だけ
+    assert.equal(await jaiProjectKeyState({ ...env, JAI_PROJECT_API_KEY: "" }, mkfs({ [PJ]: "x" })), "env_empty");
+    assert.equal(await jaiProjectKeyState({ ...env, JAI_PROJECT_API_KEY: " \u3000\n" }, mkfs({ [PJ]: "x" })), "env_empty", "空白だけ（全角の空白を含む）");
+    assert.equal(await jaiProjectKeyState({ ...env, JAI_PROJECT_API_KEY: "  k\n" }, mkfs({})), "env", "前後の空白は除く");
+    assert.equal(await jaiProjectKeyState({ ...env, JAI_PROJECT_API_KEY: "\u0085" }, mkfs({})), "env_empty", "U+0085 は空白");
+    for (const ok of ["\u200Ek", "k\u200F", "\uFEFFk", "k\u200B", "\u180Ek"]) {
+      assert.equal(await jaiProjectKeyState({ ...env, JAI_PROJECT_API_KEY: ok }, mkfs({})), "env", "Rust の空白でも制御文字でもない字は SDK も断らない");
+    }
+    for (const bad of ["a b", "a\tb", "a\u0000b", "a\u007fb", "a\u3000b", "a\u0085b", "a\u000bb", "a\u009fb"]) {
+      assert.equal(await jaiProjectKeyState({ ...env, JAI_PROJECT_API_KEY: bad }, mkfs({ [PJ]: "x" })), "env_chars");
+      assert.equal(await jaiProjectKeyPlace({ ...env, JAI_PROJECT_API_KEY: bad }, mkfs({ [PJ]: "x" })), null, "使えない env から下位へ落ちない");
+    }
+    if (process.platform !== "win32") {
+      const withMode = (mode: number | null) => ({ ...mkfs({ [PJ]: "x", ...legacy({ jai: { env: "production", apiKey: "k" } }) }), mode: async () => mode });
+      for (const open of [0o644, 0o640, 0o604, 0o660, 0o601]) {
+        assert.equal(await jaiProjectKeyState(env, withMode(open)), "file_perm");
+        assert.equal(await jaiProjectKeyPlace(env, withMode(open)), null, "開いた project.json から旧設定へ落ちない");
+      }
+      for (const closed of [0o600, 0o400, 0o700]) assert.equal(await jaiProjectKeyState(env, withMode(closed)), "project_file");
+      assert.equal(await jaiProjectKeyState(env, withMode(null)), "project_file", "権限を見られない時は決めつけない");
+    }
   });
   test("catalog: 置き場の models.json を呼ぶ度に読む（SDK を後から置いても次の plugin で一覧が出る）・無い／壊れていれば null", () => {
     let text: string | null = null;
@@ -255,7 +374,7 @@ describe("jai plugin", () => {
     text = null;
     assert.equal(createJaiPlugin({ sdk, launch: { command: "x", args: [], env: {} }, catalog: () => jaiCatalogNow(sdk) }).manifest.catalog, null);
   });
-  test("probe: catalog は置いた直後の probe で出る・壊れた時は無し。Studio の project の構成だけでは使えると答えない", async () => {
+  test("probe: catalog は置いた直後の probe で出る・壊れた時は無し。Project の鍵の在りかが無ければ使えると答えない", async () => {
     let models: string | null = null;
     const sdkFiles = new Map<string, string>([
       [`/d/${JAI_SDK_PINNED_VERSION}/${JAI_SDK_STAMP}`, "a".repeat(64)], [`/d/${JAI_SDK_PINNED_VERSION}/package.json`, JSON.stringify({ version: JAI_SDK_PINNED_VERSION })],
@@ -269,7 +388,7 @@ describe("jai plugin", () => {
     };
     const tui = (project: string) => ({ "/h/.config/jai-tui/config.json": JSON.stringify({ project }) });
     const studio = (profiles: unknown) => ({ "/h/.config/jai-studio/config.json": JSON.stringify({ profiles }) });
-    const withAuth = { "/h/.config/jai-tui/credentials.enc": "x", "/h/.local/share/jai-tui/secret.key": "x" };
+    const withAuth = { "/h/.config/jai-tui/project.json": "x" };
     // catalog
     const r0 = await probe(withAuth);
     assert.equal(r0.available, true);
@@ -280,15 +399,62 @@ describe("jai plugin", () => {
     models = "{bad";
     const r2 = await probe(withAuth);
     assert.equal(r2.available && r2.catalog, undefined, "壊れた時は一覧が無い（probe は使える）");
-    // Studio の project の構成だけ（個人の認証が無い host）では使えない。SDK は project の鍵で話す時も個人の認証を要る
-    const only = await probe({ ...tui("proj"), ...studio({ proj: { k: 1 } }) });
-    assert.equal(only.available === false && only.code, "auth_missing", "project の構成だけでは足りない");
-    assert.match(only.available === false ? only.reason : "", /Studio の project の構成は在る/);
-    const noName = await probe({ ...tui("proj"), ...studio({ other: {} }) });
-    assert.equal(noName.available === false && noName.code, "auth_missing", "名前が無い");
-    assert.doesNotMatch(noName.available === false ? noName.reason : "Studio", /Studio/);
-    assert.equal((await probe({ ...withAuth, ...tui("proj"), ...studio({ proj: { k: 1 } }) })).available, true, "個人の認証と project の構成が在る");
-    const bad = await probe({ ...withAuth, ...tui("proj"), "/h/.config/jai-studio/config.json": "{not json" });
-    assert.equal(bad.available, true, "個人の認証が在れば、構成の崩れは起動の時の error に任せる");
+    // Project の鍵の在りかが無い host は使えない。個人の認証・jai-tui の config.json の project・別の profile は鍵の代わりにならない
+    const personal = await probe({ "/h/.config/jai-tui/credentials.enc": "x", "/h/.local/share/jai-tui/secret.key": "x", ...tui("proj"), ...studio({ proj: { env: "production", apiKey: "secret-k" } }) });
+    assert.equal(personal.available === false && personal.code, "auth_missing", "個人の認証と別の profile だけでは足りない");
+    assert.match(personal.available === false ? personal.reason : "", /Project の鍵が無い/);
+    assert.doesNotMatch(personal.available === false ? personal.reason : "secret-k", /secret-k|\bproj\b/);
+    assert.equal((await probe(studio({ jai: { env: "production", apiKey: "k" } }))).available, true, "旧設定の profile jai（production）");
+    const staging = await probe(studio({ jai: { env: "staging", apiKey: "k" } }));
+    assert.equal(staging.available === false && staging.code, "auth_missing", "production でない旧設定は使わない");
+    const bad = await probe({ ...withAuth, "/h/.config/jai-studio/config.json": "{not json" });
+    assert.equal(bad.available, true, "project.json が在れば、旧設定の崩れは関係しない");
+  });
+  test("probe: 一覧は addon の解決と同じ env（host.env を重ねた物）の置き場から読む（plugin を作った時の env の置き場からは読まない）", async () => {
+    const root = "/e";
+    const m = new Map<string, string>([
+      [`${root}/${JAI_SDK_PINNED_VERSION}/${JAI_SDK_STAMP}`, "a".repeat(64)], [`${root}/${JAI_SDK_PINNED_VERSION}/package.json`, JSON.stringify({ version: JAI_SDK_PINNED_VERSION })],
+      [`${root}/${JAI_SDK_PINNED_VERSION}/dist/index.js`, ""], [`${root}/${JAI_SDK_PINNED_VERSION}/native/${jaiAddonName()}`, ""],
+      [`${root}/${JAI_SDK_PINNED_VERSION}/models.json`, JSON.stringify(catalog)],
+    ]);
+    // dataRoot を渡さない = 置き場は env（JAI_SDK_HOME）から決まる。plugin を作った時の env には無く、probe の host.env にだけ在る
+    const sdk = { env: {}, execPath: "/x", exists: (p: string) => [...m.keys()].some((k) => k === p || k.startsWith(p + "/")), readText: (p: string) => m.get(p) ?? null, listDir: (p: string) => [...new Set([...m.keys()].filter((k) => k.startsWith(p + "/")).map((k) => k.slice(p.length + 1).split("/")[0]))], packageDir: () => null };
+    const plugin = createJaiPlugin({ sdk, launch: { command: "x", args: [], env: {} }, catalog: null });
+    const inst = createRegistry([plugin]).create("jai", { ...testDeps(), fs: { readFile: async () => "", writeFile: async () => undefined, exists: async () => false } });
+    const r = await inst.probe({ platform: process.platform, env: { JAI_PROJECT_API_KEY: "k", JAI_SDK_HOME: root } });
+    assert.equal(r.available, true, "addon は host.env の置き場で見つかる");
+    assert.equal(r.available && r.catalog?.models[0].id, "m", "一覧も同じ置き場から出る");
+    const other = await inst.probe({ platform: process.platform, env: { JAI_PROJECT_API_KEY: "k", JAI_SDK_HOME: "/none" } });
+    assert.equal(other.available, false, "別の置き場を指した host.env では addon が見つからず、利用不可（前の probe の成功を使い回さない）");
+  });
+  test("probe: 有効な置き場が 2 つ在る時、addon も一覧も host.env の置き場から出る（plugin を作った時の env の置き場は読まない）", async () => {
+    const V = JAI_SDK_PINNED_VERSION;
+    const place = (root: string, id: string): [string, string][] => [
+      [`${root}/${V}/${JAI_SDK_STAMP}`, "a".repeat(64)], [`${root}/${V}/package.json`, JSON.stringify({ version: V })],
+      [`${root}/${V}/dist/index.js`, ""], [`${root}/${V}/native/${jaiAddonName()}`, ""],
+      [`${root}/${V}/models.json`, JSON.stringify({ schemaVersion: 1, recommendedModelId: id, models: [{ id, label: id, value: id }] })],
+    ];
+    // 置き場 /a（一覧の model は "a"）と /b（"b"）はどちらも有効。plugin を作った時の env は /a、probe の host.env は /b を指す
+    const m = new Map<string, string>([...place("/a", "a"), ...place("/b", "b")]);
+    // 一覧の file（models.json）の readText だけを記録する（exists・listDir の探索は判定に使わない）
+    const modelsRead: string[] = [];
+    const sdk = {
+      env: { JAI_SDK_HOME: "/a" }, execPath: "/x", packageDir: () => null,
+      exists: (p: string) => [...m.keys()].some((k) => k === p || k.startsWith(p + "/")),
+      readText: (p: string) => { if (p.endsWith("/models.json")) modelsRead.push(p); return m.get(p) ?? null; },
+      listDir: (p: string) => [...new Set([...m.keys()].filter((k) => k.startsWith(p + "/")).map((k) => k.slice(p.length + 1).split("/")[0]))],
+    };
+    const plugin = createJaiPlugin({ sdk, launch: { command: "x", args: [], env: {} }, catalog: null });
+    const inst = createRegistry([plugin]).create("jai", { ...testDeps(), fs: { readFile: async () => "", writeFile: async () => undefined, exists: async () => false } });
+    modelsRead.length = 0;
+    const r = await inst.probe({ platform: process.platform, env: { JAI_PROJECT_API_KEY: "k", JAI_SDK_HOME: "/b" } });
+    assert.equal(r.available, true, "addon は host.env の置き場（/b）で見つかる");
+    assert.equal(r.available && r.catalog?.models[0].id, "b", "一覧は host.env の置き場（/b）の物");
+    assert.deepEqual([...new Set(modelsRead)], [`/b/${V}/models.json`], "一覧の file は /b の物だけを読んだ（/a の models.json は読まない）");
+    // host.env が置き場を指さない時は、plugin を作った時の env の置き場（/a）で揃う
+    modelsRead.length = 0;
+    const r2 = await inst.probe({ platform: process.platform, env: { JAI_PROJECT_API_KEY: "k" } });
+    assert.equal(r2.available && r2.catalog?.models[0].id, "a", "host.env に指定が無ければ /a の一覧");
+    assert.deepEqual([...new Set(modelsRead)], [`/a/${V}/models.json`], "この時、一覧の file は /a の物だけを読む");
   });
 });
