@@ -242,3 +242,10 @@ test("D127: setSessionAgentOption passes from the web (inline and by variable); 
   // beside a refused one in the same document it is still refused
   assert.equal(graphqlRefusal(body('mutation { setSessionAgentOption(name: "a", key: "k") { name } deleteSession(name: "a") }'))?.status, 403);
 });
+
+test("the allow list has the plugin catalog mutations (and refuses a similar name)", () => {
+  for (const n of ["addAgentPlugin", "setAgentPluginEnabled", "removeAgentPlugin", "setAgentPluginExecution"]) {
+    assert.equal(graphqlRefusal(body(`mutation { ${n}(pluginId: "a") { revision } }`)), undefined, n);
+  }
+  assert.equal(graphqlRefusal(body(`mutation { addAgentPluginX(pluginId: "a") { revision } }`))?.status, 403);
+});

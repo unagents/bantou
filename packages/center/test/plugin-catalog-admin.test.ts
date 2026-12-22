@@ -8,7 +8,6 @@ import { bootstrapPluginCatalog } from "../src/plugin-catalog-bootstrap.ts";
 import { mutationResolvers } from "../src/graphql/resolvers/mutation.js";
 import { queryResolvers } from "../src/graphql/resolvers/query.js";
 import type { GraphqlContext } from "../src/graphql/context.js";
-import { graphqlRefusal } from "../../center-client/src/graphql-guard.ts";
 
 const tmp = (): string => mkdtempSync(join(process.cwd(), ".tmp-pca-"));
 const src = { type: "https", url: "https://example.test/zeta/versions.json" };
@@ -119,12 +118,6 @@ describe("plugin catalog admin", () => {
       await t.admin.idle();
       assert.equal((queryResolvers as any).agentPluginCatalog(null, {}, ctx(t.admin, { kind: "mcp", id: "m" })).revision, 1);
     } finally { t.done(); }
-  });
-  it("Web の許可表に新しい mutation が在る", () => {
-    for (const n of ["addAgentPlugin", "setAgentPluginEnabled", "removeAgentPlugin", "setAgentPluginExecution"]) {
-      assert.equal(graphqlRefusal(JSON.stringify({ query: `mutation { ${n}(pluginId: "a") { revision } }` })), undefined, n);
-    }
-    assert.equal(graphqlRefusal(JSON.stringify({ query: `mutation { addAgentPluginX(pluginId: "a") { revision } }` }))?.status, 403);
   });
 });
 
