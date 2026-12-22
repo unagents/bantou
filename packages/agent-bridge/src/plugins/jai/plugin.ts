@@ -117,7 +117,14 @@ export async function jaiProjectKeyState(env: Record<string, string | undefined>
     if (!isRec(profiles)) return null;
     // 上流（legacy_profile.rs）は profiles の全部を { env: 文字列, apiKey: 文字列 } として読む（serde。default が無い）。
     // 別の profile でも形が 1 つ違えば file 全体を読めず、鍵は無い扱いになる。余分な field は上流も通す
-    for (const p of Object.values(profiles)) if (!isRec(p) || typeof p.env !== "string" || typeof p.apiKey !== "string") return null;
+    // 対になっていないサロゲート（`\uD800` の様な escape）は JSON.parse は通すが、上流の serde_json は読まれる文字列（鍵の名前・profile 名・env・apiKey）で断る（1.0.154 で実測）。
+    // 読まれない field の値の中は上流も通すので見ない
+    const lone = (s: string) => /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(s);
+    if (Object.keys(v as Record<string, unknown>).some(lone) || Object.keys(profiles).some(lone)) return null;
+    for (const p of Object.values(profiles)) {
+      if (!isRec(p) || typeof p.env !== "string" || typeof p.apiKey !== "string") return null;
+      if (lone(p.env) || lone(p.apiKey) || Object.keys(p).some(lone)) return null;
+    }
     const jai = profiles.jai;
     if (!isRec(jai) || jai.env !== "production") return null;
     return typeof jai.apiKey === "string" && jai.apiKey.replace(EDGE_WS, "") !== "" ? "legacy_profile" : null;
