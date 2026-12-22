@@ -500,6 +500,26 @@ type AgentErrorCode =
 | `server/server/utils/bantou/update.ts:41`（`npx` で最新版の確認） | Server 自身の更新 |
 | `server/server/utils/bantou/workspace.ts:88`（MCP tool `prepare_workspace` の `execFile`） | Worker の作業の環境（worktree）の用意。実行の前に Bantou が済ませ、結果の `cwd` を `start` に渡す |
 
+追加の走査（2026-12-22。基点と同じ tree。`packages/` の下の test 以外の source で、`spawn`・`spawnSync`・`execFile`・`execFileSync`・`fork`・`Command::new`・`Bun.spawn`・`child_process` を含む file）で見つかった子 process。build・検査の script、e2e、Center の app（`center-app`）、Desktop、Server の起動口の物で、エージェントの実行ではないので BantouAgent に入れない。
+
+| 物 | 理由 |
+|---|---|
+| `agent-bridge/scripts/jai/build-jai-session.mjs:8`（`bun build`） | build の script |
+| `agent-bridge/scripts/jai/check-no-agent-plugin.mjs:64-65`・`agent-bridge/scripts/jai/check-no-jai-sdk.mjs:113-114`（`unzip`・`tar`） | 検査の script が archive を展開する |
+| `agent-bridge/scripts/jai/sdk.mjs:85`（`gh`）・`:154`（`tar`） | 開発用の script |
+| `center/scripts/e2e.ts:119`（`src/cli.ts` を `tsx` で起こす） | e2e の為の起動 |
+| `desktop/e2e/global-setup.ts:9`（`bun build`） | e2e の mock の bundle |
+| `web/e2e/stack.ts:793`（`node .output/server/index.mjs`） | e2e の為の起動 |
+| `web/scripts/pack-check.ts:33`・`:41`・`:45`・`:58`・`:86`・`:89`（nuxt の build、`npm pack`・`npm install`、入れた bin の起動、`tar`） | package の検査の script |
+| `server/bin/launcher.mjs:75`（自分を `--supervise` で起こす）、`server/bin/supervisor.mjs:162`（`npx` で `--handoff-protocol`）・`:283`（子の起動）・`:434`（次期 supervisor の起動） | Server 自身の起動・見張り・引き継ぎ |
+| `server/bin/host-lock.mjs:93`（`ps -o lstart=`） | Server の lock の為に pid の開始時刻を読む |
+| `center-app/src-tauri/src/center_query.rs:68`（`curl` で `127.0.0.1` の `/graphql` へ） | Center への問い合わせ |
+| `center-app/src-tauri/src/update_run.rs:64`（更新の script。起こすのは `:60`）、`center-app/src-tauri/src/update_release.rs:80`（`curl`）、`center-app/src-tauri/src/update_window.rs:45`（`scutil`）、`center-app/src-tauri/src/update_socket.rs:414`・`:433`（`/usr/bin/true`・`/bin/sleep`） | Center の app 自身の更新 |
+| `center-app/src-tauri/src/login_item.rs:430`・`:439`・`:455`・`:468`（`launchctl`）、`center-app/src-tauri/src/service.rs:171`（`launchctl`）・`:179`（`osascript`）・`:186`（`open`） | Center の app の launchd・service の扱い |
+| `desktop/src-tauri/src/launch.rs:104`（`open`）・`:314`（自分の実行 file） | Desktop 自身の起動し直し |
+
+同じ走査で名前が挙がるが、子 process を起こさない file: `center-app/src-tauri/src/settings.rs`・`tray.rs`・`update.rs`、`desktop/src-tauri/src/attachment.rs`・`center_graphql.rs`（`std::thread::spawn`・`tauri::async_runtime::spawn` で thread・task を起こすだけ）、`center/src/temp/bash-policy.ts`（`:1953` の正規表現の中の文字列）。
+
 ### A.8 エージェントに関わるが、利用側の操作ではない子 process
 追跡で見つかった残りの `spawn`・`execFile`。エージェントの実行に関わるが、利用側の共通コードが呼ぶ操作ではない。
 
@@ -513,6 +533,13 @@ type AgentErrorCode =
 | `center/src/temp/temp-sandbox.ts:192`（`sandbox-exec` の試し）・`:179`（`log show` で deny を読む） | 一時チャットの 2 枚目の壁（macOS）の確かめと診断 | `permission.sandbox`。壁の掛け方は実行基盤の内側、deny の診断は `log` の event |
 | `center/src/temp/temp-refs.ts:76`（`/bin/sh` で参照フォルダの plugin を写す） | 一時チャットに渡す `--plugin-dir` の用意 | Bantou が写しを用意し、path を `agentOptions`／`additionalDirs` で渡す |
 | `center/src/temp/temp-ps.ts:11`（`ps -o … -p`） | 残った一時チャットの process を pid と開始時刻で見分ける（`temp-chats.ts:328-334`） | `runToken`・`terminate`（6章 #22）。利用側は pid を持たない |
+
+追加の走査（A.7 と同じ）で見つかった、実行基盤の内側の file。
+
+| 位置 | 何をしているか | 新I/Fでの扱い |
+|---|---|---|
+| `agent-bridge/src/runtime/process/kill.ts:21`・`:28`・`:33`・`:37`（子とその group へ signal）・`:61`（group へ signal 0） | 実行子を止める・残りを確かめる | 実行基盤の内側。利用側は `interrupt`・`close`・`terminate` だけを見る |
+| `agent-bridge/src/runtime/process/child-stdin.ts:13`・`agent-bridge/src/plugins/claude/plugin.ts:1`（`ChildProcess` の型の import だけ） | 子の型を受ける | 実行基盤の内側。型は I/F に出さない |
 
 ### A.9 agent-bridge を import する残りの source
 基点で `@agent-hand/bantou-agent-bridge` の文字を含む source（agent-bridge 自身と test を除く）は 75 file。A.2〜A.8 に載せた 22 file の残り 53 file（import が在る 47、comment だけ 6）を、ここに全部載せる。どれも利用側の共通コードが呼ぶ「実行の操作」ではないが、実装の Issue で import の向き先を変える対象になるので、扱いを決めておく。
