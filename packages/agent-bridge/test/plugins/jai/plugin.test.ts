@@ -294,6 +294,33 @@ describe("jai plugin", () => {
     assert.equal(await raw('{"profiles":{"jai":{"env":"production","apiKey":"k","x":{"env":1,"env":2}}}}'), "legacy_profile", "読まれない field の中の重複");
     assert.equal(await raw(String.raw`{"profiles":{"jai":{"env":"production","apiKey":"k","url":"{\"env\":1,\"env\":2}"}}}`), "legacy_profile", "文字列の中の見かけの重複");
     assert.equal(await raw('{ "profiles" : { "jai" : { "env" : "production" ,\n "apiKey" : "k" } } }'), "legacy_profile", "空白と改行");
+    // 対になっていないサロゲートの escape（上流の lock と同じ serde 1.0.229・serde_json 1.0.154 で実測）。JSON.parse は通すが、上流は読まれる文字列で断る
+    const loneBad: [string, string][] = [
+      [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"\uD800"}}}`, "apiKey が単独の上位"],
+      [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"k\uD800"}}}`, "apiKey の末尾に単独の上位"],
+      [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"\uDC00k"}}}`, "apiKey に単独の下位"],
+      [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"k"},"other":{"env":"\uD800","apiKey":"k"}}}`, "別の profile の env に単独"],
+      [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"k"},"\uD800":{"env":"staging","apiKey":"k"}}}`, "profile 名に単独"],
+      [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"k","\uD800":1}}}`, "profile の中の読まれない鍵の名前に単独"],
+      [String.raw`{"\uD800":1,"profiles":{"jai":{"env":"production","apiKey":"k"}}}`, "トップレベルの読まれない鍵の名前に単独"],
+      [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"\uD800\u0041"}}}`, "上位の後に対でない escape"],
+      [String.raw`{"profiles":{"jai":{"env":"\uD800","apiKey":"k"}}}`, "jai の env に単独"],
+      [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"k"},"other":{"env":"staging","apiKey":"\uDC00"}}}`, "別の profile の apiKey に単独の下位"],
+      [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"\uDE00\uD83D"}}}`, "下位・上位の逆順"],
+    ];
+    for (const [text, why] of loneBad) assert.equal(await raw(text), null, why);
+    // 読まれない field の値の中と、正しい対は上流も通す
+    const loneOk: [string, string][] = [
+      [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"k","url":"\uD800"}}}`, "読まれない field の値に単独"],
+      [String.raw`{"activeProfile":"\uD800","profiles":{"jai":{"env":"production","apiKey":"k"}}}`, "トップレベルの読まれない field の値に単独"],
+      [String.raw`{"x":{"a":["\uDC00"]},"profiles":{"jai":{"env":"production","apiKey":"k"}}}`, "読まれない field の入れ子の値に単独"],
+      [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"\uD83D\uDE00"}}}`, "正しい対"],
+      [String.raw`{"x":{"\uD800":1},"profiles":{"jai":{"env":"production","apiKey":"k"}}}`, "読まれない field の値の object の鍵の名前に単独"],
+      [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"k","x":{"\uDC00":1}}}}`, "profile の中の読まれない field の値の object の鍵の名前に単独"],
+      [String.raw`{"x":[{"a":{"\uD800":1}}],"profiles":{"jai":{"env":"production","apiKey":"k"}}}`, "読まれない配列の中の object の鍵の名前に単独"],
+      [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"k","x":["\uD800"]}}}`, "profile の中の読まれない field の値の配列に単独"],
+    ];
+    for (const [text, why] of loneOk) assert.equal(await raw(text), "legacy_profile", why);
     assert.equal(await jaiProjectKeyPlace(env, mkfs({ [LEGACY]: "{not json" })), null);
     assert.equal(await jaiProjectKeyPlace(env, mkfs({})), null);
     // SDK が起動で必ず断る形（上流 v0.2.0 の project_key.rs の resolve）。値を取り出さずに分かる物だけ
