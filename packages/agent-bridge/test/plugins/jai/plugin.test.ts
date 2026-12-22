@@ -14,12 +14,12 @@ import { jaiSchemaInstruction } from "../../../src/plugins/jai/run.ts";
 
 const fixture = fileURLToPath(new URL("./fixtures/fake-jai-session.mjs", import.meta.url));
 const catalog = { schemaVersion: 1 as const, recommendedModelId: "m", models: [{ id: "m", label: "M", value: "m" }] };
-const mk = (mode = "normal", over: Partial<AgentDeps> = {}) => {
+const mk = (mode = "normal", over: Partial<AgentDeps> = {}, run: { turnStartTimeoutMs?: number } = {}) => {
   const plugin = createJaiPlugin({
     sdk: { env: {}, execPath: "/x", exists: () => false, readText: () => null, packageDir: () => null },
     launch: { command: process.execPath, args: [fixture], env: { ...process.env, FAKE_MODE: mode } },
     catalog,
-    run: { readyTimeoutMs: 5000 },
+    run: { readyTimeoutMs: 5000, ...run },
   });
   const inst = createRegistry([plugin]).create("jai", { ...testDeps(), ...over });
   return { plugin, inst };
@@ -164,6 +164,31 @@ describe("jai plugin", () => {
     const c = end(await all(begin(inst, req({ input: { text: "credit" } }), sig()))).result;
     assert.doesNotMatch(c.error!.message, /daily credit limit/);
     assert.notEqual(c.error!.code, "auth_missing", "credit の上限（403）は認証の欠落ではない");
+  });
+  test("worker: 子が始まりの合図（run.started）を返さない時は、timeoutMs が無くても timed_out で 1 回だけ終わり、実行子を残さない", async () => {
+    const { inst } = mk("normal", {}, { turnStartTimeoutMs: 200 });
+    let pid = 0;
+    let exits = 0;
+    const h = begin(inst, req({ input: { text: "swallow" }, hooks: { onSpawn: (p) => { pid = p.pid; }, onExit: () => { exits++; } } }), sig());
+    let timer: NodeJS.Timeout | undefined;
+    const evs = await Promise.race([all(h), new Promise<null>((r) => { timer = setTimeout(() => r(null), 5000); })]);
+    clearTimeout(timer);
+    if (!evs) {
+      await h.close();
+      assert.fail("run_end が 5 秒出ない（timeoutMs の無い run が終わらない）");
+    }
+    assert.equal(evs.filter((e) => e.kind === "run_end").length, 1);
+    const r = end(evs).result;
+    assert.equal(r.outcome, "error");
+    assert.equal(r.error?.code, "timed_out", r.error?.message);
+    assert.equal(r.timedOut, true);
+    // 合図の待ちの notice は終端より前に届く
+    assert.ok(evs.some((e) => e.kind === "notice" && e.code === "turn_start_timeout"));
+    assert.equal(exits, 1, "onExit は終端より前に 1 回");
+    for (const until = Date.now() + 3000; ; await new Promise((res) => setTimeout(res, 20))) {
+      try { process.kill(pid, 0); } catch { break; }
+      assert.ok(Date.now() < until, "実行子が残っている");
+    }
   });
   test("crash の隔離: 親は生きていて次の run が動く", async () => {
     const { inst } = mk();
