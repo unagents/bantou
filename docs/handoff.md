@@ -660,3 +660,23 @@ Resume notes for the session developing bantou (compact / session switch).
 - 阻害要因: 作業した host に Project の鍵も SDK の取得元の設定も無い。sam の次の指示（test の題名を直すか、Draft を解除するか、#89・#116 との merge の順）が未着。
 - この追記の commit の扱い: PR の branch へ push し、統合候補へ merge して push し、sam へ知らせる。その結果と CI はこの文書には書き足さない（docs だけの commit）。下の再開の手順 1・2 で読み取る。
 - 再開の手順: 1) `git ls-remote --heads origin fix/jai-project-auth-117 integ/jai-112-117-d543a develop` と各 worktree の `git log -1 --format='%h %p'` を照らす。develop が 543a60d4 から進んでいたら、新しい develop の上で統合候補を作り直す（#113、#118 の順に merge）。2) `gh pr checks 118 --repo unagents/bantou` と `gh run list --repo unagents/bantou --branch integ/jai-112-117-d543a` で CI を見る（統合候補は push だけでは CI が流れないので、要る時は `gh workflow run pr-checks.yml --ref integ/jai-112-117-d543a`）。3) agent-messenger の `check_messages` で sam の返事を読み、指示に従う。Draft の解除と merge は sam の指示が在るまでしない。
+
+### 追記 38（2026-12-22 20:22Z 頃）: 最新 develop の上で実 JAI のモデル選択・保存・指定モデル起動を確認し、bantou-cap へ修正リリースを引き継いだ（最新の状態。追記 37 の「未実施: 実 JAI での起動」「Draft のまま」「阻害要因: Project の鍵も SDK の取得元の設定も無い」と、統合候補の branch 名 `integ/jai-112-117-d543a` を置き換える）
+
+- 対象: PR #113（`fix/jai-model-catalog-112`、head 780decf4、worktree `.worktrees/issue-112`）、PR #118（`fix/jai-project-auth-117`、head ab558203、worktree `.worktrees/issue-117`）。統合は手元だけの branch `integ/jai-112-117-d0fb7`（1c12ff91、worktree `.worktrees/integ-112-117-d0fb7`。develop 0fb720ba・780decf4・ab558203 を含み、develop との差分は 31 file）。
+- 実施内容: 隔離した center（port 17931、state は `.worktrees/jai-live-d0fb7/state`、tsx で起動、SDK 0.2.0 は `.worktrees/jai-sdk-home-d0fb7`）へ GraphQL で操作し、実 JAI へ発言を送った。稼働中の Center（pid 57796）には触れていない。確認の後、隔離 center は止めた（17931 は閉じた）。
+- 確認できた事実（実 JAI。使われたモデルは SDK の会話記録 `~/.local/share/jai-tui/sessions/<conversationId>.json` の返事ごとの model で見た）:
+  - 一覧: jai は `available=true`・`catalogAvailable=true`・23 件・推奨 `gpt-6.1-sol`。
+  - `jai-live-a`: 定義の既定 `gemini-3.8-flash`（`modelSource=DEFAULT`）で起動し返事あり。記録も `gemini-3.8-flash`。
+  - `jai-live-b`: 作成時に `claude-sonnet-5` を指定（`OVERRIDE`、`agent-sessions.json` に `modelId`・`modelOverride:true`）。1 回目の返事の記録は `claude-sonnet-5`。`setSessionModel`（`gpt-6.1-sol`、`restart:true`）の後の 2 回目、`restartSession` の後の 3 回目の記録は `gpt-6.1-sol`。
+  - 一覧に無い `no-such-model` は `unknown_model` で断られた。
+  - 定義の既定を `gemini-4-neon` に変えた後、新しい `jai-live-c` は `DEFAULT` で起動し記録は `gemini-4-neon`。既存の a・b は保存値のまま。
+  - claude（`sonnet`）・codex（`gpt-5.4`）の定義は作成でき `defaultModelUsable=true`。session の起動は試していない。
+- 検証用の center の注意（製品の code ではない）: center は親 process の終了を検知して自分で止まるので、`start.sh` は perl を親として残す。子（jai-session）は session の作業 dir で起きるので、`--import` の tsx は絶対 URL で渡す（相対の `tsx` だと `Cannot find package 'tsx'` で子が終わり `initialize start: exited` になる）。compile した sidecar で同じ事が起きるかは確かめていない。
+- test・検証: 手元の typecheck は center・agent-bridge とも通った。手元の test は 3 test が落ちる（center `session-model-reject.test.ts` の一時チャットのモデル 2 件、agent-bridge `sdk-driver.test.ts` 1 件）。develop 0fb720b（worktree `.worktrees/base-develop-0fb7`）でも同じ所で落ちた。一時チャットの 2 件は `center の state dir が分からない` で断られている。`sdk-driver` の 1 件の理由は未確認。CI は #113・#118 とも 4 job が pass。
+- 外部への操作: PR #118 の Draft を外した（head ab558203、CLEAN。`gh pr ready 118 --undo` で戻せる）。PR #118 へ進捗のコメントを書いた。agent-messenger で bantou-cap へ修正リリースの引継ぎを送った。merge・release はしていない。
+- 止まった操作: 統合 branch `integ/jai-112-117-d0fb7` の origin への push は認証エラー（`could not read Password for 'https://claude.cli@github.com'`）で止まり、やり直していない。同じ理由で、この追記の commit も push していない（手元の `fix/jai-project-auth-117` にだけ在る）。
+- 変更 file: `docs/handoff.md`（この追記）。code と test は ab558203 から変えていない。検証の script は `.worktrees/jai-live-d0fb7/`（`start.sh`・`gql.mjs`・`step1.mjs`・`step2.mjs`。git の管理外）。
+- 未実施: desktop の画面でのモデル選択の操作、compile した sidecar と公開した app での確かめ（`docs/ops/jai-setup.md` 6.1 節）、実機の旧い設定 file での確かめ、mac200 の E2E、claude・codex の session の起動、基点から在る fail 3 test の原因の調査、#113・#118 の merge と release。
+- 残作業・阻害要因: git の push の認証（https の `claude.cli`）が通らない。bantou-cap の返信は、この追記を書いた時点で未着。
+- 再開の手順: 1) `gh pr view 113`・`gh pr view 118` と `git ls-remote --heads origin develop` で、merge の有無と develop の head を見る。2) 未 merge なら bantou-cap（agent-messenger）の返信を読み、#113 → #118 の順の merge を確かめる。develop が 0fb720ba から進んでいたら、新しい develop の上で統合を作り直して衝突を見る。3) 公開の後は `docs/ops/release.md` 6・7 節と jai-setup.md 6.1 節（`RESULT: OK`）で確かめる。4) push の認証が直ったら、この追記の commit を `fix/jai-project-auth-117` へ通常の push をする。
