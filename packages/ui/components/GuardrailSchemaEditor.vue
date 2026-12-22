@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import type { GuardrailRow, GuardrailTemplate } from "../composables/guardrailSchemas";
 import { importSchemaFile, unregisteredTemplates } from "../composables/guardrailSchemaImport";
 import {
@@ -39,6 +39,10 @@ const importError = ref<string | null>(null);
 const imported = ref<string[]>([]);
 /** Only the last pick is used: a read that ends after a newer pick started adds nothing. */
 let importSeq = 0;
+// the editor went away (the dialog closed) while a file was being read: that read adds nothing
+onBeforeUnmount(() => {
+  importSeq++;
+});
 /** Why the last operation on the steps was not done (shown, the text left as it was). */
 const opError = ref<string | null>(null);
 /** Stable keys of the shown steps, given when a schema is opened and moved with its step. */

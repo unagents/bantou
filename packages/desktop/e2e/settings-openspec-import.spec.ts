@@ -233,16 +233,47 @@ test.describe("OpenSpec tab: a schema added from a YAML file", () => {
       const orig = Blob.prototype.arrayBuffer;
       proto.arrayBuffer = function (this: Blob) {
         delete proto.arrayBuffer;
-        return new Promise((r) => setTimeout(r, 500)).then(() => orig.call(this));
+        const w = window as unknown as { __releaseSlow?: () => void; __slowDone?: boolean };
+        return new Promise<void>((r) => (w.__releaseSlow = r)).then(() => orig.call(this)).finally(() => (w.__slowDone = true));
       };
     });
     await pick(dlg, file("a.yml", "name: slow\n"));
     await pick(dlg, file("b.yml", "name: fast\n"));
     await expect(names(dlg)).toHaveText(["flow", "later", "fast"]);
-    await page.waitForTimeout(900);
+    // the slow read is let go only now, and its end is waited for: what it would add is seen
+    await page.evaluate(() => (window as unknown as { __releaseSlow: () => void }).__releaseSlow());
+    await page.waitForFunction(() => (window as unknown as { __slowDone?: boolean }).__slowDone === true);
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 0)));
     await expect(names(dlg)).toHaveText(["flow", "later", "fast"]);
     await expect(dlg.getByTestId("center-guardrail-editor")).toContainText("fast");
     await expect(dlg.getByTestId("center-guardrail-import")).toBeEnabled();
+    expect(await updates(page)).toHaveLength(0);
+  });
+
+  test("a read that ends after the dialog was closed adds nothing to the dialog opened again", async ({ page }) => {
+    const dlg = await openOpenSpec(page, SAVED);
+    await page.evaluate(() => {
+      const proto = File.prototype as unknown as { arrayBuffer?: () => Promise<ArrayBuffer> };
+      const orig = Blob.prototype.arrayBuffer;
+      proto.arrayBuffer = function (this: Blob) {
+        delete proto.arrayBuffer;
+        const w = window as unknown as { __releaseSlow?: () => void; __slowDone?: boolean };
+        return new Promise<void>((r) => (w.__releaseSlow = r)).then(() => orig.call(this)).finally(() => (w.__slowDone = true));
+      };
+    });
+    await pick(dlg, file("schema.yml", "name: late\n"));
+    await page.waitForFunction(() => typeof (window as unknown as { __releaseSlow?: () => void }).__releaseSlow === "function");
+    await page.keyboard.press("Escape");
+    await expect(dlg).toBeHidden();
+    const again = await openTab(page);
+    await expect(names(again)).toHaveText(["flow"]);
+    // the read started in the closed dialog ends only now
+    await page.evaluate(() => (window as unknown as { __releaseSlow: () => void }).__releaseSlow());
+    await page.waitForFunction(() => (window as unknown as { __slowDone?: boolean }).__slowDone === true);
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 0)));
+    await expect(names(again)).toHaveText(["flow"]);
+    await expect(dirty(again)).toHaveCount(0);
+    await expect(again.getByTestId("center-guardrail-import")).toBeEnabled();
     expect(await updates(page)).toHaveLength(0);
   });
 

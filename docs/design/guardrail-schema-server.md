@@ -96,6 +96,12 @@ openspec-mcp（別 project。http stream で単独起動。schema-discovery を 
 - **更新**: 今の設定と同じ規則（項目ごとのマージ、`null` で消す）。center 共通の設定の更新の口（`center_settings_update`。GraphQL では `updateCenterSettings`）に載せる。専用の口は足さない（`project-settings.md` の決定 4 の比較: 項目ごとの tool は増えるので採らない）。
 - **保存先**: center の host の `center-settings.json`（1.3）。client に保存しない（center-graphql-server の設計に合わせる）。定義は center が呼び出しの度に読み直すので、足した定義は center の再起動なしで schema の MCP server から返る（`mcp-source.ts` と同じ読み方。【推測】同じ読み方を使えば足りる。実装で確かめる）。
 - **画面での足し方**: 設定の画面（`SettingsDialog.vue`。今の center 共通の設定の画面）に「guardrail」の欄を足す。一覧（名前）・追加・編集・削除。定義の中身は text の入力（`ProjectSettingsFields.vue:175-183` の `mcpServers` の入力欄と同じ向き: 書いた物をそのまま保存する）。画面は client の設定の画面なので、desktop・web とも同じ画面（`packages/ui`）。center の設定は全部 client から変えられる、という center-graphql-server の決定に従い、launcher からだけ書ける形にはしない（center-graphql-server の「決定 6」に従う）。
+- **file からの追加（#108）**: 一覧の「schema を足す」の隣の「YAMLから追加」で、利用者の端末の `schema.yml` / `schema.yaml` を 1 つ選ぶと、新しい schema として下書きに足して開く。browser の file 選択（HTML File API）だけを使うので desktop・web で同じ。desktop 固有の file の API も、center の host の path を読む口も足さない。実装は `packages/ui/composables/guardrailSchemaImport.ts` と `GuardrailSchemaEditor.vue`。
+  - 見る物は、UTF-8 である事・YAML 文書が 1 つである事・一番上が mapping である事・`name` が文字列で名前の規則（`schemaNameError`）に合う事・キーが重なっていない事だけ。schema の名前は YAML の `name`（file の名前は使わない）。下書きに同じ名前（保存済み・未保存とも）があれば足さない（上書きも改名もしない）。足さなかった時は理由を画面に出し、下書きは変えない。
+  - `name` を alias（`name: *x`）で書いた file は、指す先が文字列でも足さない（「name が文字列でない」）。他の場所の anchor / alias は足せて、steps の画面に出せない時は YAML の欄で開く。
+  - 足す物は file の文字列そのまま（コメント・キーの順・知らないキー・改行・BOM を変えない。読んだ結果から書き直さない）。templates は空で、file が指す template は取りに行かない。steps が指す template が未登録の間は「テンプレートは別途登録してください」と出す。この注意は、この画面で file から足した行を開いている間だけ出る（保存して読み直した後は出ない）。
+  - 足した時点では未保存で、center へは何も送らない。送るのは今までと同じ保存のボタンだけ（`guardrailUpdate` の差分 = 新しい名前だけ）。
+  - file の大きさの上限は足していない（3.3: 利用者が決めていない上限・数値は足さない。手で貼る時と同じ扱い）。
 - **定義の中身**: openspec の schema の定義。bantou は中身を解釈せず、そのまま保存して返す（3.1）。形（1 つの text か、複数の file か）は、openspec-mcp のプロトコルが返す形に合わせる【プロトコル待ち】。
 
 ### 3.3 「中身を解釈しない」の範囲
