@@ -486,7 +486,9 @@ const tabsUi = computed(() => {
   const fade = start && end ? TAB_FADE.both : start ? TAB_FADE.start : end ? TAB_FADE.end : "";
   return {
     list: `overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${fade}`,
-    trigger: "shrink-0",
+    // px-2 (Nuxt UI's sm is px-2.5): where the row fits, `grow` spreads the room left over, so the tabs look the same; the
+    // 24px saved lets the desktop's 6 tabs with 3 未保存 marks fit at 1280 too.
+    trigger: "shrink-0 px-2",
     // Nuxt UI's label is `truncate` (a "…" where it is narrower than its name): the whole name in one line instead.
     label: "text-clip whitespace-nowrap",
   };
