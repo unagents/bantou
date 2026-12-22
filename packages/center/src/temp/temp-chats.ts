@@ -193,7 +193,7 @@ export function createTempChats(d: TempChatsDeps): TempChats {
       }
     }
     // 受理の検査: 型付き option を確かめる（argv は読み直さない）。位置は旧実装と同じで、configDir の登録・sandbox の用意より前（断る時に残る物を増やさない）。
-    // この後に変わるのは settings.env の追加と system prompt の注記だけで、検査が見る field は変わらない
+    // この後に `o` の field として変わるのは settings.env の追加と system prompt の注記だけで、検査が見る field は変わらない（env・command・prefixArgs は `o` の外で別に変わる）
     const bad = checkTempOptions(o);
     if (bad.length > 0) {
       d.revoke(key);
