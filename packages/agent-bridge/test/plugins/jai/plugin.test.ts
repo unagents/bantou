@@ -8,7 +8,7 @@ import { createRegistry, type AgentDeps, type AgentHandle, type RunRequest } fro
 import type { RunEnd, RuntimeEvent } from "@agent-hand/bantou-agent-bridge/runtime/events";
 import { runContractSuite } from "@agent-hand/bantou-agent-bridge/runtime/testing";
 import { testDeps } from "@agent-hand/bantou-agent-bridge/runtime/testing";
-import { createJaiPlugin, jaiAuthPresent, jaiCatalogNow } from "../../../src/plugins/jai/plugin.ts";
+import { createJaiPlugin, jaiCatalogNow, jaiProjectKeyPlace } from "../../../src/plugins/jai/plugin.ts";
 import { JAI_SDK_PINNED_VERSION, JAI_SDK_STAMP, jaiAddonName } from "../../../src/plugins/jai/sdk.ts";
 import { jaiSchemaInstruction } from "../../../src/plugins/jai/run.ts";
 
@@ -216,7 +216,7 @@ describe("jai plugin", () => {
       const sdk = { env: {}, execPath: "/x", dataRoot: () => "/d", exists: (p: string) => [...m.keys()].some((k) => k === p || k.startsWith(p + "/")), readText: (p: string) => m.get(p) ?? null, listDir: (p: string) => [...new Set([...m.keys()].filter((k) => k.startsWith(p + "/")).map((k) => k.slice(p.length + 1).split("/")[0]))], packageDir: () => null };
       const plugin = createJaiPlugin({ sdk, launch: { command: "x", args: [], env: {} }, catalog: over.catalog === null ? null : catalog });
       const inst = createRegistry([plugin]).create("jai", { ...testDeps(), fs: { readFile: async () => "", writeFile: async () => undefined, exists: async () => over.auth !== false } });
-      return inst.probe({ platform: over.platform ?? process.platform, env: { JAI_API_KEY: "k", JAI_USER_ID: "u", ...over.env } });
+      return inst.probe({ platform: over.platform ?? process.platform, env: { JAI_PROJECT_API_KEY: "k", ...over.env } });
     };
     const ok = await probeWith(files());
     assert.deepEqual(ok, { available: true, version: JAI_SDK_PINNED_VERSION });
@@ -233,15 +233,29 @@ describe("jai plugin", () => {
     const noAddon = files(); noAddon.delete(`/d/${JAI_SDK_PINNED_VERSION}/native/${jaiAddonName()}`);
     assert.equal((await probeWith(noAddon)).available, false);
   });
-  test("probe: 認証は credentials.enc と secret.key の組か env の鍵の組の有無だけ（config.json は認証ではない）", async () => {
+  test("probe: 認証は Project の鍵の在りかの有無だけ（SDK 0.2.0 の読み順。個人の認証の file・JAI_API_KEY は認証ではない）", async () => {
     const env = { HOME: "/h" };
-    const present = (paths: string[]) => async (p: string) => paths.includes(p);
-    assert.equal(await jaiAuthPresent({ ...env, JAI_API_KEY: "k", JAI_USER_ID: "u" }, present([])), true);
-    assert.equal(await jaiAuthPresent({ ...env, JAI_API_KEY: "k" }, present([])), false, "片方だけでは認証にならない");
-    assert.equal(await jaiAuthPresent(env, present(["/h/.config/jai-tui/config.json"])), false, "config.json だけは認証ではない");
-    assert.equal(await jaiAuthPresent(env, present(["/h/.config/jai-tui/credentials.enc"])), false, "鍵 file が無い");
-    assert.equal(await jaiAuthPresent(env, present(["/h/.config/jai-tui/credentials.enc", "/h/.local/share/jai-tui/secret.key"])), true);
-    assert.equal(await jaiAuthPresent({ ...env, XDG_CONFIG_HOME: "/c", XDG_DATA_HOME: "/x" }, present(["/c/jai-tui/credentials.enc", "/x/jai-tui/secret.key"])), true);
+    const mkfs = (files: Record<string, string>) => ({ exists: async (p: string) => p in files, readFile: async (p: string) => files[p] ?? "" });
+    const PJ = "/h/.config/jai-tui/project.json";
+    const LEGACY = "/h/.config/jai-studio/config.json";
+    const legacy = (profiles: unknown) => ({ [LEGACY]: JSON.stringify({ profiles }) });
+    assert.equal(await jaiProjectKeyPlace({ ...env, JAI_PROJECT_API_KEY: "k" }, mkfs({})), "env");
+    assert.equal(await jaiProjectKeyPlace({ ...env, JAI_PROJECT_API_KEY: "  " }, mkfs({ [PJ]: "x" })), null, "空の env から下位へ落ちない");
+    assert.equal(await jaiProjectKeyPlace({ ...env, JAI_API_KEY: "k", JAI_USER_ID: "u" }, mkfs({})), null, "個人の鍵の env は認証ではない");
+    const personal = { "/h/.config/jai-tui/credentials.enc": "x", "/h/.local/share/jai-tui/secret.key": "x", "/h/.config/jai-tui/config.json": JSON.stringify({ project: "jai" }) };
+    assert.equal(await jaiProjectKeyPlace(env, mkfs(personal)), null, "個人の認証の file と config.json は認証ではない");
+    assert.equal(await jaiProjectKeyPlace(env, mkfs({ [PJ]: "x" })), "project_file");
+    assert.equal(await jaiProjectKeyPlace({ ...env, XDG_CONFIG_HOME: "/c" }, mkfs({ "/c/jai-tui/project.json": "x" })), "project_file");
+    assert.equal(await jaiProjectKeyPlace(env, mkfs({ [PJ]: "x", [LEGACY]: "{not json" })), "project_file", "上位が在れば旧設定を見ない");
+    // 旧 jai-studio の設定: profile jai が production を明示し、apiKey が空でない時だけ
+    assert.equal(await jaiProjectKeyPlace(env, mkfs(legacy({ jai: { env: "production", apiKey: "k" } }))), "legacy_profile");
+    assert.equal(await jaiProjectKeyPlace(env, mkfs(legacy({ jai: { env: "staging", apiKey: "k" } }))), null, "production でない");
+    assert.equal(await jaiProjectKeyPlace(env, mkfs(legacy({ jai: { apiKey: "k" } }))), null, "env の明示が無い");
+    assert.equal(await jaiProjectKeyPlace(env, mkfs(legacy({ other: { env: "production", apiKey: "k" } }))), null, "別の profile は読まない");
+    assert.equal(await jaiProjectKeyPlace(env, mkfs(legacy({ jai: { env: "production", apiKey: " " } }))), null, "鍵が空");
+    assert.equal(await jaiProjectKeyPlace(env, mkfs({ [LEGACY]: JSON.stringify({ apiKey: "k" }) })), null, "トップレベルの鍵は読まない");
+    assert.equal(await jaiProjectKeyPlace(env, mkfs({ [LEGACY]: "{not json" })), null);
+    assert.equal(await jaiProjectKeyPlace(env, mkfs({})), null);
   });
   test("catalog: 置き場の models.json を呼ぶ度に読む（SDK を後から置いても次の plugin で一覧が出る）・無い／壊れていれば null", () => {
     let text: string | null = null;
@@ -255,7 +269,7 @@ describe("jai plugin", () => {
     text = null;
     assert.equal(createJaiPlugin({ sdk, launch: { command: "x", args: [], env: {} }, catalog: () => jaiCatalogNow(sdk) }).manifest.catalog, null);
   });
-  test("probe: catalog は置いた直後の probe で出る・壊れた時は無し。Studio の project の構成だけでは使えると答えない", async () => {
+  test("probe: catalog は置いた直後の probe で出る・壊れた時は無し。Project の鍵の在りかが無ければ使えると答えない", async () => {
     let models: string | null = null;
     const sdkFiles = new Map<string, string>([
       [`/d/${JAI_SDK_PINNED_VERSION}/${JAI_SDK_STAMP}`, "a".repeat(64)], [`/d/${JAI_SDK_PINNED_VERSION}/package.json`, JSON.stringify({ version: JAI_SDK_PINNED_VERSION })],
@@ -269,7 +283,7 @@ describe("jai plugin", () => {
     };
     const tui = (project: string) => ({ "/h/.config/jai-tui/config.json": JSON.stringify({ project }) });
     const studio = (profiles: unknown) => ({ "/h/.config/jai-studio/config.json": JSON.stringify({ profiles }) });
-    const withAuth = { "/h/.config/jai-tui/credentials.enc": "x", "/h/.local/share/jai-tui/secret.key": "x" };
+    const withAuth = { "/h/.config/jai-tui/project.json": "x" };
     // catalog
     const r0 = await probe(withAuth);
     assert.equal(r0.available, true);
@@ -280,15 +294,15 @@ describe("jai plugin", () => {
     models = "{bad";
     const r2 = await probe(withAuth);
     assert.equal(r2.available && r2.catalog, undefined, "壊れた時は一覧が無い（probe は使える）");
-    // Studio の project の構成だけ（個人の認証が無い host）では使えない。SDK は project の鍵で話す時も個人の認証を要る
-    const only = await probe({ ...tui("proj"), ...studio({ proj: { k: 1 } }) });
-    assert.equal(only.available === false && only.code, "auth_missing", "project の構成だけでは足りない");
-    assert.match(only.available === false ? only.reason : "", /Studio の project の構成は在る/);
-    const noName = await probe({ ...tui("proj"), ...studio({ other: {} }) });
-    assert.equal(noName.available === false && noName.code, "auth_missing", "名前が無い");
-    assert.doesNotMatch(noName.available === false ? noName.reason : "Studio", /Studio/);
-    assert.equal((await probe({ ...withAuth, ...tui("proj"), ...studio({ proj: { k: 1 } }) })).available, true, "個人の認証と project の構成が在る");
-    const bad = await probe({ ...withAuth, ...tui("proj"), "/h/.config/jai-studio/config.json": "{not json" });
-    assert.equal(bad.available, true, "個人の認証が在れば、構成の崩れは起動の時の error に任せる");
+    // Project の鍵の在りかが無い host は使えない。個人の認証・jai-tui の config.json の project・別の profile は鍵の代わりにならない
+    const personal = await probe({ "/h/.config/jai-tui/credentials.enc": "x", "/h/.local/share/jai-tui/secret.key": "x", ...tui("proj"), ...studio({ proj: { env: "production", apiKey: "secret-k" } }) });
+    assert.equal(personal.available === false && personal.code, "auth_missing", "個人の認証と別の profile だけでは足りない");
+    assert.match(personal.available === false ? personal.reason : "", /Project の鍵が無い/);
+    assert.doesNotMatch(personal.available === false ? personal.reason : "secret-k", /secret-k|\bproj\b/);
+    assert.equal((await probe(studio({ jai: { env: "production", apiKey: "k" } }))).available, true, "旧設定の profile jai（production）");
+    const staging = await probe(studio({ jai: { env: "staging", apiKey: "k" } }));
+    assert.equal(staging.available === false && staging.code, "auth_missing", "production でない旧設定は使わない");
+    const bad = await probe({ ...withAuth, "/h/.config/jai-studio/config.json": "{not json" });
+    assert.equal(bad.available, true, "project.json が在れば、旧設定の崩れは関係しない");
   });
 });

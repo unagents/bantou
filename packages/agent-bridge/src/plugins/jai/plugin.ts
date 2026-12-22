@@ -19,44 +19,31 @@ export function jaiCatalogNow(deps?: JaiSdkDeps): ModelCatalog | null {
   try { return jaiCatalogFrom(readJaiModels(deps)); } catch { return null; }
 }
 
-/** 認証の保存場所（個人の認証 = `<config>/jai-tui/credentials.enc` と `<data>/jai-tui/secret.key` の組）の有無。中身は読まない。 */
-export async function jaiAuthPresent(env: Record<string, string | undefined>, exists: (p: string) => Promise<boolean>): Promise<boolean> {
-  if (env.JAI_API_KEY && env.JAI_USER_ID) return true;
-  const home = env.HOME || homedir();
-  const dataDir = join(env.XDG_DATA_HOME || join(home, ".local", "share"), "jai-tui");
-  return (await exists(join(jaiDefaultDir(env as NodeJS.ProcessEnv), "credentials.enc"))) && (await exists(join(dataDir, "secret.key")));
-}
+/** Project の鍵の在りか（SDK 0.2.0 の読み順の上から）。 */
+export type JaiProjectKeyPlace = "env" | "project_file" | "legacy_profile";
 
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /**
- * Studio の project の構成の有無。jai-tui の config.json の `project` が、jai-studio の設定の `profiles` に在る時だけ true。
- * 見るのは名前の有無だけ（鍵などの値は取り出さない・log に出さない）。ファイルが無ければ false、在って形が崩れていれば null（分からない）。
+ * Project の鍵の在りかの有無。SDK 0.2.0 は Project の鍵だけで話し、個人の認証（credentials.enc・secret.key・JAI_API_KEY・JAI_USER_ID）は使わない。
+ * 読み順は SDK と同じ: `JAI_PROJECT_API_KEY` → `<config>/jai-tui/project.json` → 旧 jai-studio の設定の profile `jai`（env が production の時だけ）。
+ * 上位が在る時は下位を見ない（SDK は、在るのに空・崩れている上位から下位へ落ちない）。
+ * 鍵の値は取り出さない・log に出さない。env は空でないか、project.json は在るかだけを見る。中身・権限の正しさは、起動の時の SDK の error に任せる。
  */
-export async function jaiStudioProjectPresent(env: Record<string, string | undefined>, fs: Pick<HostFs, "exists" | "readFile">): Promise<boolean | null> {
-  const home = env.HOME || homedir();
-  const tui = join(jaiDefaultDir(env as NodeJS.ProcessEnv), "config.json");
-  const studio = join(env.XDG_CONFIG_HOME || join(home, ".config"), "jai-studio", "config.json");
-  const read = async (p: string): Promise<{ state: "none" } | { state: "bad" } | { state: "ok"; value: Record<string, unknown> }> => {
-    try {
-      if (!(await fs.exists(p))) return { state: "none" };
-      const v: unknown = JSON.parse(await fs.readFile(p));
-      return isRec(v) ? { state: "ok", value: v } : { state: "bad" };
-    } catch { return { state: "bad" }; }
-  };
-  const t = await read(tui);
-  if (t.state === "none") return false;
-  if (t.state === "bad") return null;
-  const project = t.value.project;
-  if (project === undefined || project === null || project === "") return false;
-  if (typeof project !== "string") return null;
-  const st = await read(studio);
-  if (st.state === "none") return false;
-  if (st.state === "bad") return null;
-  const profiles = st.value.profiles;
-  if (isRec(profiles)) return Object.prototype.hasOwnProperty.call(profiles, project);
-  if (Array.isArray(profiles)) return profiles.some((x) => isRec(x) && (x.name === project || x.id === project));
-  return profiles === undefined ? false : null;
+export async function jaiProjectKeyPlace(env: Record<string, string | undefined>, fs: Pick<HostFs, "exists" | "readFile">): Promise<JaiProjectKeyPlace | null> {
+  const fromEnv = env.JAI_PROJECT_API_KEY;
+  if (fromEnv !== undefined) return fromEnv.trim() !== "" ? "env" : null;
+  try {
+    if (await fs.exists(join(jaiDefaultDir(env as NodeJS.ProcessEnv), "project.json"))) return "project_file";
+    const home = env.HOME || homedir();
+    const legacy = join(env.XDG_CONFIG_HOME || join(home, ".config"), "jai-studio", "config.json");
+    if (!(await fs.exists(legacy))) return null;
+    const v: unknown = JSON.parse(await fs.readFile(legacy));
+    const profiles = isRec(v) ? v.profiles : undefined;
+    const jai = isRec(profiles) ? profiles.jai : undefined;
+    if (!isRec(jai) || jai.env !== "production") return null;
+    return typeof jai.apiKey === "string" && jai.apiKey.trim() !== "" ? "legacy_profile" : null;
+  } catch { return null; }
 }
 
 export type CreateJaiPluginOptions = {
@@ -85,13 +72,10 @@ export function createJaiPlugin(o: CreateJaiPluginOptions): AgentPlugin {
           if (host.platform !== process.platform) return { available: false, code: "unsupported_platform", reason: `JAI は ${host.platform} では使えない` };
           const r = findJaiAddon(undefined, sdk);
           if (!r.ok) return { available: false, code: r.code, reason: r.reason };
-          // 認証: 環境変数の鍵の組か、個人の認証の保存場所（credentials.enc と secret.key）の有無だけを見る（中身は読まない）。
-          // SDK は、Studio の project の鍵で話す時も個人の認証の組を要る。project の構成だけの host は使えない（理由だけ変える）。
-          // 個人の認証が在って project の構成が崩れている時は、ここで決めつけず、起動の時の error（auth_missing と直し方の文）に任せる。
-          if (!(await jaiAuthPresent(host.env, (p) => deps.fs.exists(p)))) {
-            const studio = await jaiStudioProjectPresent(host.env, deps.fs);
-            const what = "個人の認証（jai-tui の credentials.enc と secret.key、または JAI_API_KEY・JAI_USER_ID）";
-            return { available: false, code: "auth_missing", reason: studio ? `Studio の project の構成は在るが、JAI の${what}が無い。project で使う時も要る` : `JAI の${what}が無い` };
+          // 認証: SDK 0.2.0 は Project の鍵だけで話す。鍵の在りかの有無だけを見る（値は取り出さない）。個人の認証の file は見ない・要らない。
+          // 在りかが在って中身・権限が崩れている時は、ここで決めつけず、起動の時の error（auth_missing と直し方の文）に任せる。
+          if (!(await jaiProjectKeyPlace(host.env, deps.fs))) {
+            return { available: false, code: "auth_missing", reason: "JAI の Project の鍵が無い（JAI_PROJECT_API_KEY か、jai-tui の project.json）" };
           }
           // SDK を後から置いた時の一覧は manifest（登録の時に固まる）より新しい。probe の度に置き場から読み直して返す。
           const catalog = jaiCatalogNow(o.sdk);

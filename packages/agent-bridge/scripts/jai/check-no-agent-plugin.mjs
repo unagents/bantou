@@ -40,7 +40,7 @@ export const JAI_NAME_RULES = [
 export const JAI_CONTENT_RULES = [
   [/\bJAI_AGENT_ID\s*,\s*label:/, "JAI の manifest の宣言"],
   [/plugins\/jai\/plugin/, "JAI の入口の path"],
-  [/\b(?:createJaiPlugin|jaiStudioProjectPresent)\b/, "JAI のアダプタの入口の関数"],
+  [/\b(?:createJaiPlugin|jaiProjectKeyPlace)\b/, "JAI のアダプタの入口の関数"],
 ];
 const MAX_READ = 400 * 1024 * 1024;
 const ARCHIVE = /\.(tgz|tar\.gz|tar)$/;
