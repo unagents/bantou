@@ -38,6 +38,123 @@ const model = (await import(agentFileURL))[modelName]()
 
 返されたmodelはプラグインから取得したモデルインスタンスで、createKurocoへDIする。
 
+### 1.4 詳細仕様（独立検証での実装・受入範囲）
+
+2026-12-22 の検証結果（[Kuroco #21](https://github.com/unagents/kuroco/issues/21)、[Draft PR #22](https://github.com/unagents/kuroco/pull/22)）を基準とする。以下は最小接合の確認結果とコード照合による詳細であり、本番統合・配布方式の確定を意味しない。
+
+#### 1.4.1 LoadAgent の境界・型
+
+```ts
+type LoadSource = string | {
+  versionListUrl: string
+  version?: string
+  expectedDigest?: string
+  signal?: AbortSignal
+}
+
+interface LoadAgent {
+  load(repo: LoadSource): Promise<LoadedAgentInfo>
+  listAgents(): string[]
+  getAgent(name: string): AgentDefinition
+}
+
+interface AgentDefinition {
+  name: string
+  listModels(): string[]
+  getModel(modelName?: string): Promise<Model>
+}
+```
+
+- `repo` の文字列は版一覧のURLを指す（検証環境ではローカルパスも対応）。`load` は配布物の取得・検証・配置と定義登録を行い、モデル生成は行わない。
+- `LoadedAgentInfo` は取得した agent、source、version、target、sha256、archive、entry、models、defaultModel のメタデータ。検証実装の補助参照 `agent.info()` と `localNodeModules` は検証用であり、上記の必須I/Fには含めない。
+- `Model` はプラグインの生成関数から戻る実体。LoadAgent内でprovider固有のオブジェクトを作り直したり、実行・認証・会話を管理したりしない。型の内部構造は実行側との共通契約で定義する。
+
+#### 1.4.2 配布物の構造
+
+版一覧（versions.json）の例：
+
+```json
+{
+  "schemaVersion": 1,
+  "versions": [{
+    "version": "1.0.0",
+    "target": { "os": "linux", "cpu": "x64", "runtime": "node" },
+    "archive": "example-1.0.0.tar.gz",
+    "sha256": "<アーカイブの64桁小文字SHA-256>",
+    "pluginIds": ["example"]
+  }]
+}
+```
+
+アーカイブ直下の manifest.json：
+
+```json
+{
+  "agent": "example",
+  "entry": "./agent.mjs",
+  "models": ["model-a", "model-b"],
+  "defaultModel": "model-a"
+}
+```
+
+- 版一覧は既存Kurocoのバリデーションを再利用。検証実装では1アーカイブ＝1エージェント（pluginIds と manifest.agent の一致）。複数エージェントはロードを重ねて登録する。
+- `agent` は小文字英数字で始まる英数字・ドット・_・- の最大64文字。入口は配布物内の .mjs、親ディレクトリ参照は禁止。モデル名は空文字不可・重複禁止、defaultModel は models 内の値。入口ファイルの存在も検証する。
+- 入口ファイルはモデルIDと同じ named export を持つ。default export やプラグイン固有の取得分岐は使用しない。
+
+#### 1.4.3 取得から登録までの処理順序
+
+| 順序 | 処理 | 条件 |
+|---:|---|---|
+| 1 | 版一覧の取得・JSON／構造検証 | HTTPSは許可した取得先のみ。file: はローカル検証専用。 |
+| 2 | 配布版の決定 | ホストOS・CPU・runtime（指定されている場合）と要求versionに一致する1件。0件・複数件は失敗。勝手に最新版を選択しない。 |
+| 3 | アーカイブ取得・SHA-256照合 | 要求expectedDigestがあれば掲載値に一致すること。実バイトのSHA-256が掲載値と一致してから展開。 |
+| 4 | 展開・manifest検証 | 既存Kurocoのgunzip/tar処理、展開先外へのパス拒否、agent/入口/model/既定モデルの整合を確認。 |
+| 5 | 配置・登録 | 一時ディレクトリで書き切り、版＋digest別のローカル配置へ移動し、成功後にagent名で定義を登録。 |
+| 6 | 定義の参照 | listAgents／getAgent／listModels は登録済み定義を参照。agent名が同じ場合は最新に成功したロード結果が現在の参照になる（検証実装）。 |
+
+検証実装の既定上限：版一覧64 KiB、アーカイブ32 MiB、展開後64 MiB、200エントリ。これらの数値は実装観測値であり製品の固定値としては未確定。取得先の許可判定は呼出側から渡し、既定はHTTPS不許可。
+
+#### 1.4.4 モデルインスタンスの取得
+
+```ts
+await loader.load(repo)
+const names = loader.listAgents()
+const agent = loader.getAgent(names[0])
+const models = agent.listModels()
+const model = await agent.getModel() // manifest の既定
+// const model = await agent.getModel(models[1]) // 明示選択
+const { query, abort } = createKuroco({ model, ...options })
+```
+
+明示指定と既定指定は同じ処理を通る。指定モデル名がmanifest内に存在するか確認し、入口を動的import、named exportが関数であることを確認した上で呼び出す。戻り値をそのままDIする。モデル照会でSDKの実行開始はしない。
+
+#### 1.4.5 異常時
+
+| 条件 | 検証実装での識別コード |
+|---|---|
+| 取得元不正・未対応プロトコル・取得失敗 | invalid_source / unsupported_source / fetch_failed |
+| 版一覧不正・対象版なし・複数該当 | invalid_version_list / version_not_found / ambiguous_version |
+| SHA-256不一致 | digest_mismatch |
+| manifest不正・agent不一致・展開先外参照 | invalid_manifest / agent_mismatch / unsafe_path |
+| サイズ超過 | too_large |
+| 未登録agent・未知モデル | agent_not_found / model_not_found |
+| モデル生成関数のnamed export不足 | model_export_missing |
+
+取得・展開・manifest検証の失敗は新規登録を行わない。既存Kurocoの取得・展開エラーおよびimport・生成時の例外は失敗として扱う。検証実装のエラーコードをここに記録するが、製品共通エラー型の最終決定は別途。
+
+#### 1.4.6 検査結果と適用範囲
+
+| 検査 | 結果（#21/#22の報告・試験コード照合） |
+|---|---|
+| 正常取得、SHA-256表示、期待digest不一致の拒否、未知の取得元の拒否 | 合格 |
+| エージェント・モデル一覧、既定モデル、未知モデルの拒否 | 合格 |
+| named exportから生成したモデルをcreateKurocoへDIしてチャットを開始 | 合格（模擬2候補、Claude実CLIは1往復） |
+| API一巡／実ブラウザ操作 | Claude候補23/23・22/22、追加候補23/23・22/22（いずれも模擬） |
+
+根拠：[検査報告（5e6c093）](https://github.com/unagents/kuroco/issues/21#issuecomment-7949303093)／[LoadAgent実装](https://github.com/unagents/kuroco/blob/ec95ea53b0bd5ce9ddb569542bce5994ef9ae5fb/examples/verification-web/src/load-agent.mjs)／[API試験](https://github.com/unagents/kuroco/blob/ec95ea53b0bd5ce9ddb569542bce5994ef9ae5fb/examples/verification-web/scripts/e2e-mock.mjs)。検査報告版からPR head ec95ea53への差分ではLoadAgent本体とAPI試験は変更されていない。
+
+**未確定・未検査：** Kuroco本体への取り込み、本番同等Bantouへの移植（Bantou #123）、実配布元の取得・更新／再起動後の復元・同時ロード・旧版保持、別OS／CPU／runtime、追加候補の実SDK実行。ローカル依存へのsymlinkは検証限定であり、本番の配布仕様ではない。検証実装はexample内で、Kuroco packagesの正式な実装に昇格していない。個々の異常系・上限値を全網羅で合格したとの扱いにはしない。
+
 ## 2. Kuroco によるエージェント実行
 
 ### 2.1 責務
