@@ -111,6 +111,9 @@ export async function jaiProjectKeyState(env: Record<string, string | undefined>
     const legacy = join(env.XDG_CONFIG_HOME || join(home, ".config"), "jai-studio", "config.json");
     if (!(await fs.exists(legacy))) return null;
     const text = await fs.readFile(legacy);
+    // 不正な UTF-8 の file は上流の fs::read_to_string が断る（InvalidData。実測）。HostFs の readFile は文字列しか返さず、node の "utf8" は不正な byte を U+FFFD に置き換えて通すので、
+    // text に U+FFFD が在れば断る（安全側。字としての U+FFFD を含む正しい UTF-8 の file もここでは区別できないので断る。escape で書いた U+FFFD は置換ではないので見ない）
+    if (text.includes("\uFFFD")) return null;
     const v: unknown = JSON.parse(text);
     if (legacyHasDuplicate(text)) return null;
     const profiles = isRec(v) ? v.profiles : undefined;

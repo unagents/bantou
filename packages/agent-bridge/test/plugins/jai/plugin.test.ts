@@ -307,6 +307,10 @@ describe("jai plugin", () => {
       [String.raw`{"profiles":{"jai":{"env":"\uD800","apiKey":"k"}}}`, "jai の env に単独"],
       [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"k"},"other":{"env":"staging","apiKey":"\uDC00"}}}`, "別の profile の apiKey に単独の下位"],
       [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"\uDE00\uD83D"}}}`, "下位・上位の逆順"],
+      [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"\uD800\uD800"}}}`, "上位が 2 つ続く"],
+      [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"\uDC00\uDC00"}}}`, "下位が 2 つ続く"],
+      [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"\uD83D\uDE00\uD800"}}}`, "正しい対の直後の端に単独の上位"],
+      [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"A\uD800B"}}}`, "文字の間に単独の上位"],
     ];
     for (const [text, why] of loneBad) assert.equal(await raw(text), null, why);
     // 読まれない field の値の中と、正しい対は上流も通す
@@ -319,8 +323,21 @@ describe("jai plugin", () => {
       [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"k","x":{"\uDC00":1}}}}`, "profile の中の読まれない field の値の object の鍵の名前に単独"],
       [String.raw`{"x":[{"a":{"\uD800":1}}],"profiles":{"jai":{"env":"production","apiKey":"k"}}}`, "読まれない配列の中の object の鍵の名前に単独"],
       [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"k","x":["\uD800"]}}}`, "profile の中の読まれない field の値の配列に単独"],
+      [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"k"},"\uD800\uDC00":{"env":"staging","apiKey":"k"}}}`, "profile 名が正しい対"],
+      [String.raw`{"profiles":{"jai":{"env":"production","apiKey":"\uD800\uDE00"}}}`, "範囲の端の正しい対"],
     ];
     for (const [text, why] of loneOk) assert.equal(await raw(text), "legacy_profile", why);
+    // 不正な UTF-8 の file（上流は fs::read_to_string が InvalidData で断る）。host の readFile(p, "utf8") は不正な byte を U+FFFD に置き換えて返すので、同じ decode を通した text を渡す
+    const bytes = (head: string, bad: number[], tail: string) => Buffer.concat([Buffer.from(head, "utf8"), Buffer.from(bad), Buffer.from(tail, "utf8")]).toString("utf8");
+    const badUtf8: [number[], string][] = [[[0xff], "0xFF"], [[0xc3], "途中で切れた 2 byte"], [[0xed, 0xa0, 0x80], "UTF-8 で書いたサロゲート"], [[0xc0, 0xaf], "冗長な符号化"]];
+    for (const [bad, why] of badUtf8) {
+      assert.equal(await raw(bytes('{"profiles":{"jai":{"env":"production","apiKey":"k', bad, '"}}}')), null, `不正な UTF-8（apiKey の中）: ${why}`);
+      assert.equal(await raw(bytes('{"profiles":{"jai":{"env":"production","apiKey":"k","url":"', bad, '"}}}')), null, `不正な UTF-8（読まれない field の中でも file 全体を断る）: ${why}`);
+    }
+    assert.equal(await raw(Buffer.from('{"profiles":{"jai":{"env":"production","apiKey":"鍵🔑é"}}}', "utf8").toString("utf8")), "legacy_profile", "正しい UTF-8 の多 byte の字は通す");
+    assert.equal(await raw(String.raw`{"profiles":{"jai":{"env":"production","apiKey":"k\uFFFD"}}}`), "legacy_profile", "escape で書いた U+FFFD は置換ではないので通す");
+    // 制約: HostFs の readFile は文字列しか返さないので、置換で出来た U+FFFD と、file に元から在る字としての U+FFFD を区別できない。後者の正しい UTF-8 の file も断る（安全側）
+    assert.equal(await raw('{"profiles":{"jai":{"env":"production","apiKey":"k\uFFFD"}}}'), null, "制約: 字としての U+FFFD を含む file は断る");
     assert.equal(await jaiProjectKeyPlace(env, mkfs({ [LEGACY]: "{not json" })), null);
     assert.equal(await jaiProjectKeyPlace(env, mkfs({})), null);
     // SDK が起動で必ず断る形（上流 v0.2.0 の project_key.rs の resolve）。値を取り出さずに分かる物だけ
