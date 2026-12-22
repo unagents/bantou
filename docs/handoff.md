@@ -76,3 +76,14 @@ Resume notes for the session developing bantou (compact / session switch).
   - この session の agent-messenger の名前は bantou-jai-1（set_name の結果で確認）。
   - 未実施（変わらず）: 実 JAI での検証、稼働版の実症状との突き合わせ、道具を使った独立レビュー、.app・更新の tar への検査、develop への merge、リリース。指示が無い間は merge しない。
   - 再開の手順: (1) check_messages で sam の返信を読む (2) 指示された環境で、上の項の (2) の項目を確かめる (3) 結果を PR と Issue #112 へ残し、merge の可否は sam の指示に従う。
+- 道具ありの独立レビューと、host の SDK に依る test の固定（2026-12-22、上の項より新しい。PR #113、head a4e6e046 の次の commit）:
+  - 道具ありの独立レビュー（別エージェント、ソースを読んだが test は流していない）の結論は「条件つき承認」。必須 2 件はレビュー側が未読の file に基づく物だったので、担当がソースで確かめた。
+  - 必須 1（`plugins/jai` の barrel が plugin の入口を sidecar に引き込むか）: `plugins/jai/index.ts` は `plugin.ts`・`entry.ts` を出していない。手元の sidecar（aarch64-apple-darwin）でも `createJaiPlugin`・`jaiStudioProjectPresent`・`plugins/jai/plugin` は 0 件。
+  - 必須 2（test の assert が実装と合うか）: `launchRefusal`・`pinStoredModel`・`describeStored` は test の記述どおり。値が在れば一覧に無くても起動し、断るのは値が無く id だけが一覧に無い時だけ。`fillDefaultModels`（`agents-migrate.ts`）は既存の値に触らず、`defaultModelId` が欠けた行だけを埋める。一覧が在る様になると、モデル未定の JAI の行は center の起動時にも推奨で埋まる（backup を 1 つ作る）。PR への注記は未実施。
+  - 推奨 1（JSON として壊れた `models.json`）: 指摘どおり。`readJaiModels` が parse の失敗を null に潰すので「無い」と区別できず、log に出ない。`readJaiModels` は `plugin.ts` も使う共通の口なので code は変えていない（既知の制限。PR への注記は未実施）。
+  - 推奨 2（host の SDK に依る test）: 再現した。合成の SDK の dir（`/tmp/jai-sdk-synth-112`。`dist/index.js`・`models.json`・`package.json`、中身は合成の id だけ）を `JAI_SDK_DIR` に向けると、「JAI の一覧が無い」前提の test が 6 file で 11 件落ちた（`agent-default-model` 1、`agent-model-graphql` 3、`session-model-restore` 2、`session-agent-option` 2、`session-model-center` 1、`jai-context-usage` 2。多くは `unknown_model`）。この 6 file に `setJaiModelsReaderForTest(() => null)` の固定と後始末を入れた（test だけの変更、src は変えていない）。
+  - `jai-context-usage` の 2 件は固定とは別の理由だった: 合成の SDK に `package.json` が無いと「置いてある JAI の SDK が壊れている」で落ちる（固定を入れる前の版でも同じ）。`package.json`（版は `JAI_SDK_PINNED_VERSION`）を足すと 11 件 pass。
+  - 検証（合成 fixture のみ）: center 全体（`node scripts/test.mjs`）は SDK 無し・合成の SDK 有りの両方で同じ結果。並べる組 3610 件中 pass 3537・fail 2・skip 71、通しの組 17 pass、番人 6 pass、bun の組 11 pass・4 fail・3 errors、exit 1。落ちる 2 件は `session-model-reject` の一時チャット（「center の state dir が分からない」）で、bun の組の 4 fail と共に変更前から在る物（原因は未調査）。`tsc --noEmit -p tsconfig.json` は exit 0。
+  - 未調査: 全体を流した 1 回だけ `daemon-smoke.test.ts` が落ちた（`thread/resume` の所が `thread/start`）。単体で 2 回、全体で 2 回は pass。JAI の一覧とは別の所で、揺れの原因は調べていない。
+  - 未実施（変わらず）: 実 JAI での検証、稼働版の実症状との突き合わせ、.app・更新の tar への検査、develop への merge、リリース。sam の返信（実 JAI の環境、実機の確認の前に merge してよいか）はこの追記の時点で届いていない。指示が無い間は merge しない。
+  - 再開の手順: (1) この commit の CI（center・contracts・screens・server）の結果を確かめる (2) PR #113 に、起動時の `fillDefaultModels` と壊れた JSON の制限を注記する (3) check_messages で sam の返信を読み、指示された環境で実 JAI の項目を確かめる (4) 結果を PR と Issue #112 へ残し、merge の可否は sam の指示に従う。
