@@ -21,7 +21,7 @@
 | 載っていない | 7 | 1 | 8 | S-11・S-12・S-19・S-24・S-28c・S-32・S-33、X-01 |
 | 棚卸しの誤り（確かめた結果） | 2 | 1 | 3 | S-21（`:40` の部分。`:36` は載っている）・S-23、X-03（status-line の部分。hook は実行に届くが結果が捨てられる） |
 
-- 「載っていない」8 行のうち、実行に届くのは 8 行全部。S-32・S-33 は Bantou の側の入口で、実行に届く終点（S-14・S-15・S-05）は載っている。
+- 「載っていない」8 行は、どれも実行に届く。S-32・S-33 は Bantou の側の入口（protocol の message）で、実行へは終点（S-14・S-15・S-05。載っている）を通って届く。直接の spawn・入出力は無い。
 - S の行に無く、実物で見つかった物が 1 件（W-1。表の後ろ）。
 - S-08 は「載っている」。ただし `:351` の `mcpConfig` は使われない変数（実物で確かめた）。
 
@@ -52,7 +52,7 @@
 | S-17 | U/worker.ts:244 `timeoutMs` | 載っている | #19、A.4 1 行目 | 実物と一致 | `timeoutMs` |
 | S-18 | U/worker.ts:233・:235 | 載っている | #17・#18、A.4 1 行目 | 実物と一致 | `instructions`・`outputSchema` |
 | S-19 | U/worker.ts:232 `env`（`stripNpxEnv`・`WORKER_MARK_ENV`） | 載っていない | A.4 に env の行が無い。4.2（env は「呼ぶ側が filter 済み」）・7 章（env の filter は Bantou）が文として在る | 実物: Server が env を作り、`BANTOU_WORKER_ID=<workerId>`（running.ts:15）の印を入れて渡す。この印は S-20 の孤児の照合が読む | `start.env`。**env の印を孤児の照合が使う事は書かれていない**（S-20 へ） |
-| S-20 | U/running.ts:276 `killWorkerGroup`・:384 `setPid`・:189 `orphanGroupVerified`・daemon.ts:561〜600 | 違う | #22・A.4 7 行目（`running.ts:92` の起動時刻の読みだけ）、3 章 `runToken`（PID と開始時刻）、4.1 `terminate`、7 章 | 実物: 起動時に前の worker の pid・起動時刻を照らして kill するのに加え、**頭が居なくても group の残りが居れば、Linux の /proc で boot id・起動時刻・環境の `BANTOU_WORKER_ID` を読んで前の worker の物と確かめた時だけ止める**（running.ts:189〜213）。確かめられなければ止めず利用者へ知らせる（daemon.ts:577〜595 の 5 種の結果: orphan・stuck・orphan_unverified・unverified・gone） | `runToken`・`terminate`。**「頭の居ない group の残り」「確かめられない時は止めない」「止めた・止められない・確かめられないの結果を返す」は 4.1 に無い**（`terminate` は wasRunning だけ）。受け口が足りない。要決定（返す物 1） |
+| S-20 | U/running.ts:276 `killWorkerGroup`・:384 `setPid`・:189 `orphanGroupVerified`・daemon.ts:561〜600 | 違う | #22・A.4 7 行目（`running.ts:92` の起動時刻の読みだけ）、3 章 `runToken`（PID と開始時刻）、4.1 `terminate`、7 章 | 実物: 起動時に前の worker の pid・起動時刻を照らして kill するのに加え、**頭が居なくても group の残りが居れば、Linux の /proc で boot id・起動時刻・環境の `BANTOU_WORKER_ID` を読んで前の worker の物と確かめた時だけ止める**（running.ts:189〜213）。確かめられなければ止めず利用者へ知らせる（daemon.ts:565〜595 の 5 種の結果: orphan・stuck・orphan_unverified・unverified・gone） | `runToken`・`terminate`。**「頭の居ない group の残り」「確かめられない時は止めない」「止めた・止められない・確かめられないの結果を返す」は 4.1 に無い**（`terminate` は wasRunning だけ）。受け口が足りない。要決定（返す物 1） |
 | S-21 | U/claude.ts:36 `killGroup`・:40 `export { runClaude }` | 誤り（`:40`）。`:36` は載っている | `:36` は A.9（`claude.ts:36`） | 実物: `runClaude` を呼ぶ file は Server に無い（`server/server`・`bin` を grep: 再 export の 1 行と、worker.ts:220・tracker.ts:2 のコメントだけ）。実行に届かない（test の差替用の再 export） | `:36` は `close`・`terminate`。`:40` は不要 |
 
 ### Server の入口・protocol・agent-bridge・CLI（S-22〜S-34）
@@ -79,7 +79,7 @@
 | S-30c | AB/plugins/jai/normalizer.ts・think-split.ts・context-usage.ts | 載っている | A.9（`center/src/agents/jai/normalizer.ts`・`think-split.ts`）、#16 | 目的が合う | 4.4 `events`・`usage` |
 | S-31 | AB/runtime/process/{kill.ts:17・reap.ts:27・child-stdin.ts:71}・runtime/executable/index.ts:36・codex/path.ts:24 | 載っている | A.8（`kill.ts`・`child-stdin.ts`・`path.ts:24`・`executable/index.ts:36`）、`reap.ts` は A.3 の `agents/claude/reap.ts:50`（center 側の呼び手） | `reap.ts` は Server からは呼ばれない（server/utils/bantou を grep して 0 件）。center の孤児回収が使う | 内側。`terminate` |
 | S-32 | protocol/src/envelope.ts:58〜114・:145・server.ts | 載っていない | A.9 は `protocol/src/guards.ts`・`server.ts` を comment だけとして対象外にするが、envelope.ts の agentSelection は無い | 実物: launch の `agentSelection`（pluginId・modelId）は Server が受けて `check`（S-14）→ `start` の model に変える。**これ自体は Bantou の通信で、BantouAgent に届くのは S-14・S-15 の経由だけ**。ただし `workerArgs`（claude の CLI 引数そのもの）が `worker.ts:243` で `providerOptions.claude` に入って届く | `start.agentId`・`model`。**`workerArgs` の受け口が無い**（次の「S の行に無い届く物」W-1） |
-| S-33 | protocol/src/envelope.ts:283 `order:"stop"`・daemon.ts:203 | 載っていない | A.4 3 行目（`worker.ts:127` の abort）が終点。入口の daemon・queue は載らない | 実物: `queue.stop` → `j.abort()`（queue.ts:158）→ `agentAbort.abort()`。Bantou の側の入口 | `start` の `signal`・`close`（S-05 と同じ終点） |
+| S-33 | protocol/src/envelope.ts:283〜286 `StopMessage`（`order:"stop"` は :286）・daemon.ts:203 | 載っていない | A.4 3 行目（`worker.ts:127` の abort）が終点。入口の daemon・queue は載らない | 実物: `queue.stop` → `j.abort()`（queue.ts:158）→ `agentAbort.abort()`。Bantou の側の入口 | `start` の `signal`・`close`（S-05 と同じ終点） |
 | S-34 | server/bin/supervisor.mjs:162・:283・:434・launcher.mjs:75 | 載っている | A.7（同じ行番号。「Server 自身の起動・見張り・引き継ぎ」） | 実物（supervisor.mjs:162 は `npx … bantou --handoff-protocol`）。エージェントの CLI は起こさない | 対象外 |
 
 ### S の行に無いが、実物で届く物（確かめて見つかった）
@@ -97,7 +97,7 @@
 | X-03 | C/cli.ts:36〜47 `status-line`・`hook`、status-line.ts、agents/claude/launch.ts:96〜98・settings.ts | 誤り（status-line）／hook は実行に届くが結果が捨てられる | A.9（`center/src/agents/claude/hook-config.ts`・`hook-events.ts`。内側）。cli.ts の入口の行は無い | 実物: 会話の claude の起動では `claudeStreamOptsFromArgs` が `statusLine` を落とす（stream-args.ts:62。コメントに「-p では呼ばれない」）。hooks は `--settings` に残るので claude は `hook` を起こして center へ POST するが、`routeHookEvents` は会話の session では何も流さない（hook-routing.ts:15 `if (o.conversation) return`）。端末の道（TUI）は基点で起動しない（A.3 `remote-control.ts:603`） | 受け口は要らない（会話では結果が捨てられる）。BantouAgent 化の時に hook・statusLine の設定を `start` へ入れる必要は無い。Center の launch.ts の側の整理（返す物 7） |
 | X-04 | C/cli.ts:55 `jai-session`・agents/jai/conversation.ts:13〜18 | 載っている | A.8 3 行目（`sdk-driver.ts:86`）、A.9（`center/src/agents/jai/session-child.ts`） | 実物: 子の実行 file は center 自身（`selfCommand()`）+ `jai-session`（conversation.ts:15〜18）。入口の `cli.ts:55` の行は載らないが、子の目的（JAI の会話の実行子）は A.8 と同じ | 内側（`start`）。実行 file の path は 4.2 で I/F に出さない |
 | X-05 | C/path-env.ts:29・daemon.ts:145 | 載っている | A.7（`path-env.ts:29`。「PATH を取るだけ。env の filter は Bantou の側」） | 実物: login shell で PATH を取って `process.env.PATH` を書く（daemon.ts:145）。範囲・目的が合う | 対象外（env は呼ぶ側が決める。4.2・7 章） |
-| X-06 | AB/plugins/jai/auth-options.ts:6・named.ts:10・plugin.ts:23・session-child.ts:130 | 違う | A.9（`center/src/agents/jai/auth-options.ts`・`named.ts`・`session-child.ts` の名前だけ。「JAI の plugin について同上」） | 実物: JAI の認証用 project を `$XDG_CONFIG_HOME` か `~/.config` の `jai-tui/config.json` から読み、SDK の起動 options に入れる。読めなければ `auth_config` で失敗（auth-options.ts:6〜30）。center 側は再 export で、中身は agent-bridge の側。実行に届く。正の文書に目的（認証 config の読み・`auth_config` の失敗）が無い | 受け口: 内側（`profile`・4.6 の `auth.status`）。**`auth_config` が 5.3 のエラーのどの code になるかは書かれていない**（返す物 8） |
+| X-06 | AB/plugins/jai/auth-options.ts:6・named.ts:10・plugin.ts:23・session-child.ts:130 | 違う | A.9（`center/src/agents/jai/auth-options.ts`・`named.ts`・`session-child.ts` の名前だけ。「JAI の plugin について同上」） | 実物: JAI の認証用 project を `$XDG_CONFIG_HOME` か `~/.config` の `jai-tui/config.json` から読み、SDK の起動 options に入れる。読めなければ `auth_config` で失敗（auth-options.ts:6〜30）。center 側は再 export で、中身は agent-bridge の側。実行に届く。正の文書に目的（認証 config の読み・`auth_config` の失敗）が無い | 受け口: 内側（`profile`・4.6 の `auth.status`）。失敗の code は `auth_missing`（jai/start-failure.ts:31 が `auth_config`→`auth_missing` に写す）で、5.3 の `auth_missing` で受けられる。**受け口の不足は無い。正の文書に、JAI は `jai-tui` の config を読んで認証に使う（`profile` の中身）という目的が書かれていないだけ**（返す物 8） |
 
 ## #103 に返す物
 
@@ -110,7 +110,7 @@
 5. **道具ごとの関門（X-01）**: 一時チャットの PreToolUse の関門（center の `/temp-gate` へ問う）。4.5 の `ask` とも `permission` とも別の仕組みで、定めが無い。設定を `agentOptions` で渡すだけなら受けられる。
 6. **一時チャットの孤児掃除（X-02）**: `runToken`・`terminate` で止める所は受ける。残り file（`removeTempClaudeFiles`）と TMPDIR の掃除の持ち主が未記載。
 7. **棚卸しの誤り**: S-21 の `claude.ts:40`（`runClaude` は呼ばれない）・S-23（kuroco の prepare に実行側が無い）・X-03 の `status-line`（会話の起動で落とされ、hook の結果も会話では捨てられる）。`S-08` の `:351 mcpConfig` は使われない変数。
-8. **`auth_config`（X-06）**: JAI の認証 config の読みと失敗の code が 5.3 に無い。
+8. **JAI の認証 config（X-06）**: `jai-tui` の config.json を読んで SDK の起動に入れる目的が、正の文書に無い（失敗は `auth_missing` で 5.3 に入る。受け口の不足ではなく、記述の不足）。
 
 ## 未調査
 
@@ -118,4 +118,4 @@
 - S-25〜S-30 の plugin の内側の分岐（時間切れ・孫の pipe・rpcFailure の code）の 1 つずつは、正の文書の「内側」の方針に入るとして実物を読み直していない。
 - S-28c の control request の 1 つずつ、S-24 の guard の規約違反の扱いは、実物の本文を読んでいない。
 - X-02 の `temp-files.ts`（`removeTempClaudeFiles`）・`temp-sandbox.ts:136` の中身は読んでいない（呼び出しの行まで）。
-- 正の文書の 4.4・5.3 のエラーの code の表との突き合わせ（`auth_config`・`timed_out` など）は、X-06 の 1 件しか見ていない。
+- 正の文書の 5.3 のエラーの code の表との突き合わせは、X-06（`auth_config`→`auth_missing`）の 1 件しか見ていない。
