@@ -918,14 +918,16 @@ Resume notes for the session developing bantou (compact / session switch).
 - 未実施: 52ed023b への独立レビュー（この下に追記が無ければ未実施）、実 CLI・実 API・稼働中の Center での起動確認、desktop の E2E、push、PR の作成、merge、リリース。
 - 再開の手順: 52ed023b の独立レビュー → 指摘があれば直して上の 2 種の全件試験を流し直す → push の方法について Sam の返事（Issue #126）を読む → push できたら PR を作り Issue へ報告する。`.worktrees/base-0224821b` は比較が要らなくなったら `git worktree remove` で片付ける。
 
-### 追記: 52ed023b の独立レビューと Issue への報告（2026-12-23 08:57 JST。上の追記より新しい）
+### 追記: 52ed023b の独立レビューと Issue への報告（2026-12-23 08:57 JST、09 時台に書き直し。上の追記より新しい）
 
-- 対象 branch・worktree: `refactor/cap-launch-options-126`、`.worktrees/issue-126`。実装側の最後の commit は ��comment だけの変更）。push は未完了のまま（認証エラー。再試行していない）。
-- 実施内容: 52ed023b を読むだけのサブエージェントで独立にレビューした。結果は承認（要修正・要確認なし、軽微 1 件）。軽微の 1 件（`temp/temp-chats.ts` の comment が、検査の後に env・command・prefixArgs も変わる事と紛れる）は表現を直した（��。
+- この節の書き直しについて: 最初の版（commit 8d800aa8）は、shell の変数の展開の誤りで commit ID が 3 か所抜けていた。中身は同じで、ID を直に書いた版へ差し替えた。同じ誤りが在った Issue コメントも上書き編集した。
+- 対象 branch・worktree: `refactor/cap-launch-options-126`、`.worktrees/issue-126`。実装側の最後の commit は c7f8fa5b で、comment だけの変更。push は未完了のまま（認証エラー。再試行していない）。
+- 実施内容: 52ed023b を読むだけのサブエージェントで独立にレビューした。結果は承認（要修正・要確認なし、軽微 1 件）。軽微の 1 件（`temp/temp-chats.ts` の comment が、検査の後に env・command・prefixArgs も変わる事と紛れる）は表現を直した。直しの commit は c7f8fa5b。
 - レビューが確かめた事: 受理の検査の位置は基点 0fb720ba と対応する（基点も最終 argv ではなく途中の argv を検査していた）。fromArgs の 5 case は旧 golden の入力・期待値と一致。oracle の `claudeStreamOptsFromArgs` は基点の関数と source が一致。個別試験 4 file は 467 件が通過。
 - レビューが確かめていない事: 失敗時に残る物の実測（静的に読んだだけ）、prefixArgs・env 全般の安全性。検査で断った時、共有の plugin の写しと session ID の除外用の集合は残り得る（基点からの挙動、とレビューは読んだ）。
-- 検証（��: center の typecheck と個別試験 4 file の結果はログ `.baseline-126/after-review5.log`。全件試験は c7f8fa5b では流していない（最後の全件試験は d3c5a868）。
-- Issue への報告: https://github.com/unagents/bantou/issues/126#issuecomment-7972567575
+- 検証: c7f8fa5b で center の typecheck は通り、個別試験 4 file（`temp-launch-options-parity`・`launch-options-parity`・`temp-launch`・`temp-gate`）は 467 件すべて通った（ログ `.baseline-126/after-review5.log`）。全件試験は c7f8fa5b では流していない（最後の全件試験は d3c5a868）。
+- Issue への報告: https://github.com/unagents/bantou/issues/126#issuecomment-7972567575 。agent-messenger でも Sam へ push の方法と PR の可否を問うた（返事は、この下に追記が無ければ未着）。
 - 未実施: push、PR の作成、merge、リリース、実 CLI・実 API・稼働中の Center での起動確認、desktop の E2E。
 - 阻害要因: push の方法（`claude.cli` の認証情報を直す／`tamamushi` で push する）について Sam の返事が無い。
 - 再開の手順: Issue #126 と agent-messenger で Sam の返事を読む → 指示された方法で `git push -u origin refactor/cap-launch-options-126` → PR の可否の指示に従う。`.worktrees/base-0224821b` は比較が要らなくなったら `git worktree remove` で片付ける。
+- 注意: heredoc の中で shell の変数の直後に全角の文字を続けない（`${VAR}` と書くか、値を直に書く）。
