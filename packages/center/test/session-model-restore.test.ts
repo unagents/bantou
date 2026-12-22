@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, test } from "node:test";
+import { setJaiModelsReaderForTest } from "../src/agent-catalogs.js";
 import { descriptorOf } from "../src/agents/registry.js";
 import { parseConfig, type Config, type ProjectConfig } from "../src/config.js";
 import type { RcStatus, RemoteControlSupervisor } from "../src/remote-control.js";
@@ -62,6 +63,9 @@ const jai = descriptorOf("jai")!;
 const codexD = descriptorOf("codex")!;
 const realProbe = jai.probe;
 const realCodexProbe = codexD.probe;
+// JAI の一覧は置き場の models.json から読む（#112）。この host に SDK が在っても結果が変わらない様、無い物として固定する
+beforeEach(() => { setJaiModelsReaderForTest(() => null); });
+afterEach(() => { setJaiModelsReaderForTest(null); });
 beforeEach(async () => {
   dir = await mkdtemp(join(process.env.TMPDIR ?? tmpdir(), "center-agent-option-"));
   // JAI の SDK（非公開）は無い host が在る。ここで見るのは設定の保存なので、JAI は使える物とする。
