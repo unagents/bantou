@@ -1,7 +1,7 @@
 // 偽の JAI の会話の子 process（session-child.ts の代わり。親子の 1 行 1 JSON を話す）。FAKE_MODE と発言の文で振る舞いを変える。
 // 親 → 子: {op:start|input|interrupt|setModel|permit|close}。子 → 親: {t:event|permission|cancel|result|error|end}。event は SDK の JaiEvent の形（道具の id は toolUseID）。
 import { spawn } from "node:child_process";
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 const mode = process.env.FAKE_MODE ?? "normal";
 const write = (v) => process.stdout.write(JSON.stringify(v) + "\n");
@@ -9,6 +9,13 @@ const event = (e) => write({ t: "event", event: e });
 if (mode === "ignore-term") process.on("SIGTERM", () => {});
 if (mode === "exit-soon") setTimeout(() => process.exit(3), 100);
 process.stderr.write("fake session diagnostics\n");
+if (mode === "stdin-closed") {
+  // stdin（fd 0）だけを閉じて生き続ける（SIGTERM で終わる）。閉じた後に印の event を 1 つ出す（親はこれを待ってから書く）
+  closeSync(0);
+  event({ type: "fake.stdinClosed" });
+  setInterval(() => {}, 1000);
+  await new Promise(() => {});
+}
 
 let started = null;
 let model;

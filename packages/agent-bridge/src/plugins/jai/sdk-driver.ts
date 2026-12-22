@@ -5,11 +5,14 @@
  * - 子 → 親の event は onEvent（SDK の JaiEvent のまま）、道具の許可の問いは onPermission、取り消しは onCancel。答えは permit()。
  * - 子の行を読めない・行が長すぎる時は fail closed: onProtocolError を呼び、子を止める。
  * - 止める: close を送る → stdin を閉じる → 猶予 → SIGTERM → 猶予 → SIGKILL。signal は子の process group（detached）へ。
+ * - 子の stdin へは共通の口（runtime/process/child-stdin.ts。claude・codex の driver と同じ）で書く。子が stdin だけを閉じた・壊れた時は、
+ *   最初の書き込みから false（node・bun とも）で、writable も false になる（届かない発言・interrupt を送れた扱いにしない）。
  * - 止めたのでなく落ちた時（signal で終わった時を含む）は、動いていた道具の command を止める（SDK は道具を別の process group で起こす。descendants.ts）。
  * - stderr の本文・行の中身は log に出さない（長さ・名前だけ）。
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
+import { createChildStdin } from "../../runtime/process/index.ts";
 import type { JaiUsageReport } from "./context-usage.ts";
 import { createDescendants, type Descendants, type ProcRow } from "./descendants.ts";
 import type { JaiEvent, PermissionResult } from "./sdk-types.js";
@@ -86,7 +89,7 @@ export function startJaiSdkChild(o: JaiSdkDriverOptions): JaiSdkDriver {
   const child: ChildProcess = spawn(o.command, o.args, { cwd: o.cwd, env: o.env, stdio: ["pipe", "pipe", "pipe"], detached: true });
   let exited: JaiSdkExit | null = null;
   let leaderExit: JaiSdkExit | null = null;
-  let stdinOpen = true;
+  const stdin = createChildStdin(child, (code) => log(`JAI の子の stdin が壊れた: ${code}`));
   let stopArmed = false;
   let broken = false;
   let seq = 0;
@@ -107,7 +110,7 @@ export function startJaiSdkChild(o: JaiSdkDriverOptions): JaiSdkDriver {
     }
   }
 
-  const canWrite = (): boolean => !exited && stdinOpen && !!child.stdin && !child.stdin.destroyed;
+  const canWrite = (): boolean => !exited && stdin.open;
 
   function write(m: JaiChildIn): boolean {
     if (!canWrite()) return false;
@@ -118,8 +121,7 @@ export function startJaiSdkChild(o: JaiSdkDriverOptions): JaiSdkDriver {
       log(`子へ送れない: ${m.op}`);
       return false;
     }
-    child.stdin!.write(line);
-    return true;
+    return stdin.write(line);
   }
 
   function settleStart(r: JaiSdkStartResult) {
@@ -224,22 +226,17 @@ export function startJaiSdkChild(o: JaiSdkDriverOptions): JaiSdkDriver {
     if (rest.length > JAI_CHILD_LINE_MAX) protocolFail("line_too_long");
   });
   child.stderr?.on("data", (chunk: Buffer) => log(`JAI の子の stderr: ${chunk.length} bytes`));
-  child.stdin?.on("error", () => {
-    stdinOpen = false;
-  });
   child.on("error", (err) => {
     log(`JAI の子を起こせない: ${err.name}`);
     o.onError?.(err);
     finish({ code: null, signal: null });
   });
   child.on("exit", (code, signal) => {
-    stdinOpen = false;
     leaderExit = { code, signal };
     // close を送って自分で終わった時は、SDK が道具を片付けている。落ちた時・signal で終わった時だけ、残った command を止める
     void tree?.stop(!stopArmed || signal !== null);
   });
   child.on("close", (code, signal) => {
-    stdinOpen = false;
     finish(leaderExit ?? { code, signal });
   });
 
@@ -283,11 +280,9 @@ export function startJaiSdkChild(o: JaiSdkDriverOptions): JaiSdkDriver {
       return Promise.resolve(exited);
     }
     const p = new Promise<JaiSdkExit>((r) => waiters.push(r));
-    if (stdinOpen) {
-      write({ op: "close" });
-      stdinOpen = false;
-      child.stdin?.end();
-    }
+    // 口が開いていれば close を送ってから閉じる（壊れていれば送らない。どちらでも停止の timer は下で 1 回だけ仕掛ける）
+    write({ op: "close" });
+    stdin.end();
     if (!stopArmed) {
       stopArmed = true;
       timers.push(
