@@ -255,6 +255,20 @@ describe("日次の新版の先取り", () => {
     p.stop();
   });
 
+  it("先取りの途中で clear したら、終わった後も prefetched に戻らない", async () => {
+    const f = fake([row("1.5.0")]);
+    const p = mkf(f.host);
+    const c = copy(x());
+    p.reconcile(c);
+    await wait(() => p.states(c)[0]?.state === "ready");
+    const running = p.prefetchNow();
+    await new Promise((r) => setTimeout(r, 2));
+    p.clear();
+    assert.deepEqual(await running, []);
+    assert.deepEqual(p.prefetched(), []);
+    p.stop();
+  });
+
   it("同じ物の準備は合流する", async () => {
     const f = fake([row("1.5.0")]);
     const p = mkf(f.host);

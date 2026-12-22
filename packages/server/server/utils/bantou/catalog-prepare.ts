@@ -184,9 +184,12 @@ export function createCatalogPreparer(d: CatalogPreparerDeps): CatalogPreparer {
   // ---- 日次の新版の先取り: 置くだけ。カタログ・採用版・catalog-state は変えない ----
   const prefetchedMap = new Map<string, PrefetchedVersion>();
   const prefetchInflight = new Map<string, Promise<PreparedResult>>();
+  /** clear の度に 1 つ上げる世代。先取りの途中で clear されたら、終わっても書き戻さない。 */
+  let prefetchGen = 0;
   let prefetchStarted = false;
   let cancelPrefetch: (() => void) | undefined;
   const prefetchEntry = async (e: CatalogEntry): Promise<PrefetchedVersion | undefined> => {
+    const gen = prefetchGen;
     const versions = await host.inspectSource({ versionListUrl: e.source.url });
     const cands = versions.filter((v: AvailableVersion) => v.pluginIds.includes(e.pluginId) && targetFits(target, v.target) && stableNewer(v.version, e.pluginVersion));
     cands.sort((a, b) => cmpStable(b.version, a.version));
@@ -201,6 +204,7 @@ export function createCatalogPreparer(d: CatalogPreparerDeps): CatalogPreparer {
       p.then(clear, clear);
     }
     await p;
+    if (gen !== prefetchGen) return undefined;
     const r: PrefetchedVersion = { pluginId: e.pluginId, pluginVersion: best.version, sourceUrl: e.source.url, at: now() };
     prefetchedMap.set(e.pluginId, r);
     d.log(`新版を先取りした: ${e.pluginId}@${best.version}`);
@@ -244,6 +248,7 @@ export function createCatalogPreparer(d: CatalogPreparerDeps): CatalogPreparer {
       slots.clear();
       refs.clear();
       prefetchedMap.clear();
+      prefetchGen++;
     },
     onChange: (fn) => void listeners.push(fn),
     stop() { stopped = true; cancelPrefetch?.(); cancelPrefetch = undefined; for (const s of slots.values()) dispose(s); },
