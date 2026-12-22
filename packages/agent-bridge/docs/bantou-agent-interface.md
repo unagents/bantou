@@ -365,7 +365,7 @@ type AgentErrorCode =
 - 対象の package は基点に在る `agent-bridge`・`center`・`center-app`・`center-client`・`desktop`・`server`・`ui`・`web`・`protocol`・`memory`・`legacy-wrapper-stub`。独立した CLI の package は基点に無い。
 - 追った物: `spawn`・`execFile`、stdin への書き込み、stdout の読み、process の状態・終了・pid、契約の `AgentHandle`、会話の `ConversationSupervisor`、端末の道の `RemoteControlSupervisor`、エージェントごとの SDK・プロトコル。
 - 位置は `package/…:行`（基点での行）。「新I/F」は 4 章の操作・event の名前。「Bantou」は BantouAgent に入れず Bantou の側に残す物。
-- 経路は 5 つ: 会話（A.2）、端末の道（A.3）、Worker（A.4）、確かめ・モデル・認証・使用量・履歴（A.5）、画面（A.6）。A.7 はエージェントを動かさない子 process（対象外の根拠）。
+- 経路は 5 つ: 会話（A.2）、端末の道（A.3）、Worker（A.4）、確かめ・モデル・認証・使用量・履歴（A.5）、画面（A.6）。A.7 はエージェントを動かさない子 process（対象外の根拠）、A.8 はエージェントに関わるが利用側の操作ではない子 process、A.9 は agent-bridge を import する残りの source。
 
 ### A.2 会話（Center。Claude・Codex・一時チャット・JAI）
 会話 1 つの外形は `center/src/conversation/conversation-supervisor.ts` の `ConversationSupervisor`。作るのは `center/src/conversation/agent-conversation.ts`（契約の plugin の上）と `center/src/agents/jai/supervisor.ts`。
@@ -392,14 +392,14 @@ type AgentErrorCode =
 ### A.3 端末の道（Center。`RemoteControlSupervisor`）
 `center/src/remote-control.ts:142`（型）・`:360`（作る所）。エージェントごとの差は `center/src/agents/types.ts` の `InteractiveAgentAdapter`（`buildLaunch` は `:244`、`reapOrphans` は `:272`）で、実体は `agents/claude/adapter.ts:61`・`agents/codex/adapter.ts:79`・`agents/jai/adapter.ts:49`。
 
-基点では端末（pty）の道でエージェントを起こさない。`launch`（`:603`）が起動を必ず断り、`remote-control.ts` に `e.child` へ子を入れる箇所が無い（`:483` の `null` のまま）。この節の表は、残っている操作の目的を新I/Fのどこで受けるかを示す為の物で、「基点で到達しない」と書いた行は実装の Issue で消す対象になる。
+基点では端末（pty）の道でエージェントを起こさない。`launch`（`remote-control.ts:603`）が起動を必ず断り、`remote-control.ts` に `e.child` へ子を入れる箇所が無い（`:483` の `null` のまま）。この節の表は、残っている操作の目的を新I/Fのどこで受けるかを示す為の物で、「基点で到達しない」と書いた行は実装の Issue で消す対象になる。
 
 | 位置 | 呼出元 | 目的 | 入力 | 結果・副作用 | 失敗 | タイミング | 新I/F |
 |---|---|---|---|---|---|---|---|
-| `remote-control.ts:615`（`start`）、呼ぶのは `sessions.ts:878`・`:1429`・`:2305` | session の起動・復元・起床 | エージェントを起こす／続きから起こす | `resume`・`prompt`・`conversationId` | 基点では必ず断る。`launch`（`:603`）が子を起こさず、state を `error`、`lastError` を「端末の道は 0.1.102 で無くなった」にして `RcStatus` を返す | 同左（例外は投げない） | 断る前に孤児の回収（`reap`）は走る | 無し（基点で無くなった経路。エージェントの起動は A.2 の会話の `start` だけ） |
+| `remote-control.ts:615`（`start`）、呼ぶのは `sessions.ts:878`・`:1429`・`:2305` | session の起動・復元・起床 | エージェントを起こす／続きから起こす | `resume`・`prompt`・`conversationId` | 基点では必ず断る。`launch`（`remote-control.ts:603`）が子を起こさず、state を `error`、`lastError` を「端末の道は 0.1.102 で無くなった」にして `RcStatus` を返す | 同左（例外は投げない） | 断る前に孤児の回収（`reap`）は走る | 無し（基点で無くなった経路。エージェントの起動は A.2 の会話の `start` だけ） |
 | `remote-control.ts:710`（`conversationLaunch`）の中の `:766`（`adapter.buildLaunch`） | `sessions.ts:627`・`:881`・`:924`（会話の起動。A.2） | command・args・env・止め方・pty の要否を組む | `LaunchInput`（session・cwd・mode・startupPrompt・model・agentConfig・systemInstructions・addDirs） | `LaunchPlan` | 例外 | 起動のたび | `start` の中（実行引数は利用側に出さない） |
 | `remote-control.ts:685`・`:1020`（wrapper の stdin へ `encodeStop`）、`:130`〜`:139`・`:1022`（process group へ signal）、呼ぶのは `sessions.ts:1063`・`:2683`・`:2992`・`:3047` | 停止・眠り・リセッション・削除 | エージェントを止める | 止め方（signal・close-pty） | `RcStatus`。基点で到達しない（`e.child` が `null` のままなので、stdin への書き込みも signal も走らず、state の記録だけが変わる）。残っている code の意図は「子と孫を残さない」 | 止められない時は log | code の上では wrapper は閉じて待つ 5 秒 + SIGTERM 3 秒、その後に SIGKILL | `close`（`closeGraceMs`）。会話の停止は A.2 の `handle.close` |
-| `daemon.ts:610`・`:659`（`killAllSync("SIGKILL")`） | center の終了 | 残さず止める | signal | 同期で全部止める（端末の道の子は基点に無いので、`:1017` の `if (!e.child) continue` で何もしない） | 無し | 終了の時 | `close`（全部。同期の止めは BantouAgent の終了の処理） |
+| `daemon.ts:610`・`:659`（`killAllSync("SIGKILL")`） | center の終了 | 残さず止める | signal | 同期で全部止める（端末の道の子は基点に無いので、`remote-control.ts:1017` の `if (!e.child) continue` で何もしない） | 無し | 終了の時 | `close`（全部。同期の止めは BantouAgent の終了の処理） |
 | `remote-control.ts:435`（`reap`）、`agents/claude/reap.ts:50`、`agents/claude/adapter.ts:108` | 起動の前 | 同じ session の孤児の process を回収 | session の名前 | 回収した数 | 無し | 起動の前 | BantouAgent の中 |
 | `remote-control.ts:938`・`:959`（`enqueueNotice`）、呼ぶのは `daemon.ts:486`。実体は `agents/codex/notice.ts:67`・`agents/codex/queue.ts:26`（`codex queue` を spawn） | center の知らせ | 知らせを会話へ入れる | text・作業の状態・`route`（queue・terminal）・`nudge`・`enterOnly` | `NoticeResult`（`queued`・`delivered`・`recheck`・`viaQueue`） | `queued:false` と理由（`not-supported` など）、`unknown`（入ったか分からない） | queue の子は 30 秒（`QUEUE_TIMEOUT_MS`）で SIGKILL | `send`（`cause` は center）。届いたかの確かめは `user_message` の event |
 | `remote-control.ts` の `status`・`list`（`sessions.ts:861`・`:1078`・`:1512`・`:1922` ほか） | session の一覧・画面 | 状態・会話の id・起動の番号を読む | session の名前 | `RcStatus` | 無し | いつでも | `state`・`conversationRef` |
@@ -477,3 +477,21 @@ type AgentErrorCode =
 | `center/src/temp/temp-sandbox.ts:192`（`sandbox-exec` の試し）・`:179`（`log show` で deny を読む） | 一時チャットの 2 枚目の壁（macOS）の確かめと診断 | `permission.sandbox`。壁の掛け方は実行基盤の内側、deny の診断は `log` の event |
 | `center/src/temp/temp-refs.ts:76`（`/bin/sh` で参照フォルダの plugin を写す） | 一時チャットに渡す `--plugin-dir` の用意 | Bantou が写しを用意し、path を `agentOptions`／`additionalDirs` で渡す |
 | `center/src/temp/temp-ps.ts:11`（`ps -o … -p`） | 残った一時チャットの process を pid と開始時刻で見分ける（`temp-chats.ts:328-334`） | `runToken`・`terminate`（6章 #22）。利用側は pid を持たない |
+
+### A.9 agent-bridge を import する残りの source
+基点で `@agent-hand/bantou-agent-bridge` の文字を含む source（agent-bridge 自身と test を除く）は 75 file。A.2〜A.8 に載せた 22 file の残り 53 file（import が在る 47、comment だけ 6）を、ここに全部載せる。どれも利用側の共通コードが呼ぶ「実行の操作」ではないが、実装の Issue で import の向き先を変える対象になるので、扱いを決めておく。
+
+| 位置 | 何をしているか | 新I/Fでの扱い |
+|---|---|---|
+| `center/src/agents/claude/auth-url.ts`・`center/src/agents/claude/context-usage.ts`・`center/src/agents/claude/hook-config.ts`・`center/src/agents/claude/hook-events.ts`・`center/src/agents/claude/parent-env.ts`・`center/src/agents/claude/reference-plugins.ts`・`center/src/agents/claude/transcript.ts`・`center/src/agents/claude/wording.ts` | Claude の plugin の実体・定数・型を読み直すだけの薄い file（17 行以下） | 実行基盤の内側。I/F に出さない |
+| `center/src/agents/codex/launch.ts`・`center/src/agents/codex/named.ts`・`center/src/agents/codex/past-notice.ts`・`center/src/agents/codex/resume.ts`・`center/src/agents/codex/rollout-file.ts`・`center/src/agents/codex/rollout.ts`・`center/src/agents/codex/toml.ts`・`center/src/agents/codex/wording.ts` | Codex の plugin について同上 | 同上 |
+| `center/src/agents/jai/auth-options.ts`・`center/src/agents/jai/event-shape.ts`・`center/src/agents/jai/named.ts`・`center/src/agents/jai/normalizer.ts`・`center/src/agents/jai/options.ts`・`center/src/agents/jai/sdk-types.ts`・`center/src/agents/jai/sdk.ts`・`center/src/agents/jai/session-child.ts`・`center/src/agents/jai/think-split.ts`・`center/src/agents/jai/wording.ts` | JAI の plugin について同上 | 同上 |
+| `center/src/agents/wording.ts`・`center/src/conversation/codex-launch.ts`・`center/src/conversation/codex-normalize.ts`・`center/src/conversation/normalize.ts` | 文言の型、Codex の起動の値と正規化、Claude の正規化を plugin から読み直す薄い file | 同上（正規化の結果は 4.4 の event） |
+| `center/src/agents/claude/launch.ts` | Claude の起動の引数を組む（`plugins/claude/stream-args` の `buildClaudeStreamArgs`） | `start` の中（実行引数は利用側に出さない） |
+| `center/src/agent-catalogs.ts`・`center/src/agent-model-input.ts`・`center/src/agents-migrate.ts`・`center/src/session-model.ts` | 種類ごとのモデルの catalog を引く、保存済みのモデルの移行、session のモデルの決まり（`runtime` の `ModelCatalog`・`classifyStoredModel`・`ModelSelectionErrorCode` ほか） | 一覧は `models`。選び方・保存・移行は Bantou（7章） |
+| `center/src/context-usage.ts` | context の使用量の型（`plugins/shared` の `ContextUsage`・`UsageTarget`） | `usage` の event |
+| `center/src/conversation/ask-broker.ts:15`・`:145`（`ASK_RUN_ENDED`） | 実行が終わって問いが取り消された事を、理由の印で見分ける | 4.5 の問いの取り消し。`AskBroker` は Bantou（7章） |
+| `server/server/utils/bantou/result.ts:1`（`RunResult`。`:69` `interpretClaudeResult`・`:77` `interpretAgentResult`） | Worker の結果を cap への文に直す | `run_end` の結果を読む側。文への直しは Bantou |
+| `server/server/utils/bantou/claude.ts:36`（`killGroup`。plugin の型・関数の再 export も持つ） | Worker の中止で process group へ signal を送る（`worker.ts:136` SIGTERM・`:142` SIGKILL。子を持つのは Claude 以外の時だけで、`worker.ts:249`） | `close`・`terminate`。利用側は pid も signal も持たない |
+| `center/src/kuroco-port.ts`・`center/src/official-plugin-declarations.ts`・`center/src/plugin-catalog-admin.ts`・`center/src/plugin-catalog-bootstrap.ts`・`center/src/plugin-catalog-distribution.ts`・`center/src/plugin-catalog-store.ts`・`center/src/plugin-catalog-update.ts`、`server/server/utils/bantou/catalog-prepare.ts:3` | プラグインのカタログの検証・保存・配布と、Kuroco での事前配置（`contract`・`kuroco` の subpath） | 対象外。プラグインの配布と準備で、実行の操作ではない。この文書の I/F に入れない |
+| `center/scripts/build-bin.ts`・`center/scripts/jai-sdk-check.ts`・`desktop/scripts/build-sidecar.ts`・`protocol/src/guards.ts`・`protocol/src/server.ts`・`server/server/utils/bantou/catalog-store.ts` | comment に名前が出るだけ（import は無い） | 対象外 |
