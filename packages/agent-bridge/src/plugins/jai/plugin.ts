@@ -50,6 +50,45 @@ const KEY_PROBLEM: Record<JaiProjectKeyProblem, string> = {
 };
 
 /**
+ * 旧設定の text（JSON.parse が通った物）に、上流の serde が断る鍵の重複が在るか。JSON.parse は後勝ちで通すので、text を走査して数える。
+ * 上流の lock と同じ serde 1.0.229・serde_json 1.0.154 で実測: トップレベルの `profiles` の重複と、profile の中の `env`・`apiKey` の重複は duplicate field で失敗する。
+ * `profiles` の中の同じ profile 名は上流では後勝ちで通るが、前の方の形が違えば上流は断る（JS からは前の方が見えない）ので、ここでは重複として扱う（安全側）。
+ * それ以外（読まれない field）の重複は上流も通すので数えない。
+ */
+function legacyHasDuplicate(text: string): boolean {
+  const stack: { obj: boolean; under: string | null; seen: Set<string> }[] = [];
+  let pending: string | null = null;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '"') {
+      let j = i + 1;
+      while (j < text.length && text[j] !== '"') j += text[j] === "\\" ? 2 : 1;
+      let k = j + 1;
+      while (text[k] === " " || text[k] === "\n" || text[k] === "\r" || text[k] === "\t") k++;
+      const top = stack[stack.length - 1];
+      if (top?.obj && text[k] === ":") {
+        const key = JSON.parse(text.slice(i, j + 1)) as string;
+        const d = stack.length;
+        const inProfiles = stack[1]?.obj === true && stack[1].under === "profiles";
+        if ((d === 1 && key === "profiles") || (d === 2 && inProfiles) || (d === 3 && inProfiles && (key === "env" || key === "apiKey"))) {
+          if (top.seen.has(key)) return true;
+          top.seen.add(key);
+        }
+        pending = key;
+      }
+      i = j;
+    } else if (c === "{" || c === "[") {
+      stack.push({ obj: c === "{", under: pending, seen: new Set() });
+      pending = null;
+    } else if (c === "}" || c === "]") {
+      stack.pop();
+      pending = null;
+    } else if (c === ",") pending = null;
+  }
+  return false;
+}
+
+/**
  * 在りかに加えて、値を取り出さずに分かる「使えない形」を答える。
  * env は前後の空白を除いて空か、空白・制御文字が残るか。project.json は中身を読まず、unix で group/other に開いているか（host が mode を持つ時だけ）。
  * project.json の中身（JSON の形・apiKey）は見ない。そこは起動の時の SDK の error に任せる。
@@ -71,7 +110,9 @@ export async function jaiProjectKeyState(env: Record<string, string | undefined>
     const home = env.HOME || homedir();
     const legacy = join(env.XDG_CONFIG_HOME || join(home, ".config"), "jai-studio", "config.json");
     if (!(await fs.exists(legacy))) return null;
-    const v: unknown = JSON.parse(await fs.readFile(legacy));
+    const text = await fs.readFile(legacy);
+    const v: unknown = JSON.parse(text);
+    if (legacyHasDuplicate(text)) return null;
     const profiles = isRec(v) ? v.profiles : undefined;
     if (!isRec(profiles)) return null;
     // 上流（legacy_profile.rs）は profiles の全部を { env: 文字列, apiKey: 文字列 } として読む（serde。default が無い）。

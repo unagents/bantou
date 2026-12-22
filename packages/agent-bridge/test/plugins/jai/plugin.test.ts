@@ -279,6 +279,21 @@ describe("jai plugin", () => {
     assert.equal(await jaiProjectKeyPlace(env, mkfs({ [LEGACY]: JSON.stringify({}) })), null, "profiles の鍵が無い");
     assert.equal(await jaiProjectKeyPlace(env, mkfs({ [LEGACY]: JSON.stringify({ apiKey: "k", activeProfile: "x", profiles: { jai: { ...good, url: "u" }, other: { env: "staging", apiKey: "k", x: 1 } } }) })), "legacy_profile", "余分な field とトップレベルの鍵は上流も通す");
     assert.equal(await jaiProjectKeyPlace(env, mkfs({ [LEGACY]: JSON.stringify({ apiKey: "k" }) })), null, "トップレベルの鍵は読まない");
+    // JSON の同じ鍵の重複（上流の lock と同じ serde 1.0.229・serde_json 1.0.154 で実測）。JSON.parse は後勝ちで通すが、上流は duplicate field で file 全体を読めない
+    const raw = (text: string) => jaiProjectKeyPlace(env, mkfs({ [LEGACY]: text }));
+    assert.equal(await raw('{"profiles":{"jai":{"env":"staging","env":"production","apiKey":"k"}}}'), null, "env の重複");
+    assert.equal(await raw('{"profiles":{"jai":{"env":"production","apiKey":"","apiKey":"k"}}}'), null, "apiKey の重複");
+    assert.equal(await raw('{"profiles":{"other":{"env":"staging","apiKey":"k","apiKey":"k"},"jai":{"env":"production","apiKey":"k"}}}'), null, "別の profile の中の重複");
+    assert.equal(await raw('{"profiles":{},"profiles":{"jai":{"env":"production","apiKey":"k"}}}'), null, "profiles の重複");
+    assert.equal(await raw(String.raw`{"profiles":{"jai":{"\u0065nv":"production","env":"production","apiKey":"k"}}}`), null, "escape で書いた同じ鍵");
+    assert.equal(await raw('{"profiles":{"jai":{"env":"staging"},"jai":{"env":"production","apiKey":"k"}}}'), null, "前の jai の形が違う（上流は断る。JS からは前が見えない）");
+    // profile 名の重複は、上流は後勝ちで通す。probe は前の形を見られないので、安全側で「鍵が無い」に倒す（上流と違う所）
+    assert.equal(await raw('{"profiles":{"jai":{"env":"staging","apiKey":"k"},"jai":{"env":"production","apiKey":"k"}}}'), null, "profile 名の重複は安全側");
+    // 読まれない field の重複・文字列の中の見かけの重複は上流も通す
+    assert.equal(await raw('{"activeProfile":"a","activeProfile":"b","profiles":{"jai":{"env":"production","apiKey":"k","url":"a","url":"b"}}}'), "legacy_profile", "読まれない field の重複");
+    assert.equal(await raw('{"profiles":{"jai":{"env":"production","apiKey":"k","x":{"env":1,"env":2}}}}'), "legacy_profile", "読まれない field の中の重複");
+    assert.equal(await raw(String.raw`{"profiles":{"jai":{"env":"production","apiKey":"k","url":"{\"env\":1,\"env\":2}"}}}`), "legacy_profile", "文字列の中の見かけの重複");
+    assert.equal(await raw('{ "profiles" : { "jai" : { "env" : "production" ,\n "apiKey" : "k" } } }'), "legacy_profile", "空白と改行");
     assert.equal(await jaiProjectKeyPlace(env, mkfs({ [LEGACY]: "{not json" })), null);
     assert.equal(await jaiProjectKeyPlace(env, mkfs({})), null);
     // SDK が起動で必ず断る形（上流 v0.2.0 の project_key.rs の resolve）。値を取り出さずに分かる物だけ
