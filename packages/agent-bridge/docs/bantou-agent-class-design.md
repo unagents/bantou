@@ -24,16 +24,16 @@
 |---|---|
 | `agent.listModels()` | モデルの表示名と実名のkey/value一覧。 |
 | `agent.getModel()` | 組み込み既定モデルのインスタンス。 |
-| `agent.getModel(model)` | 実モデル名で指定されたモデルのインスタンス。 |
+| `agent.getModel(model)` | keyで指定されたモデルのインスタンス。 |
 
 ### 1.3 モデルの取得
 
-エージェント単位で入口ファイルを分け、manifestに対応するファイルとモデルの表示名・実名・組み込み既定モデルを定義する。ファイルは実モデル名に対応する生成関数を直接exportする。
+エージェント単位で入口ファイルを分け、manifestに対応するファイルとモデルの表示名・実名・組み込み既定モデルを定義する。ファイルはモデルのkeyに対応する生成関数を直接named exportする。
 
-`getModel(modelName)` は対応するファイルを動的importし、モデル名の関数を直接呼び出す。`getModel()` はmanifestの既定モデル名で同じ処理を行う。
+`getModel(modelKey)` は対応するファイルを動的importし、keyに対応する関数を直接呼び出す。`getModel()` はmanifestのdefaultModel（key）で同じ処理を行う。
 
 ```ts
-const model = (await import(agentFileURL))[modelName]()
+const model = (await import(agentFileURL))[modelKey]()
 ```
 
 返されたmodelはプラグインから取得したモデルインスタンスで、createKurocoへDIする。
@@ -57,7 +57,7 @@ interface LoadAgent {
 interface AgentDefinition {
   name: string
   listModels(): Array<{ key: string; value: string }>
-  getModel(modelName?: string): Promise<Model>
+  getModel(modelKey?: string): Promise<Model>
 }
 ```
 
@@ -81,22 +81,22 @@ interface AgentDefinition {
         { "key": "Model A", "value": "model-a" },
         { "key": "Model B", "value": "model-b" }
       ],
-      "defaultModel": "model-a"
+      "defaultModel": "Model A"
     },
     "agent-b": {
       "entry": "./agent-b.mjs",
       "models": [
         { "key": "Model C", "value": "model-c" }
       ],
-      "defaultModel": "model-c"
+      "defaultModel": "Model C"
     }
   }
 }
 ```
 
 - 1アセットに複数のエージェント定義を含める。1回の `load(repo)` の後で `listAgents()` がそのアセットの全エージェント名を返し、`getAgent(name)` が該当する定義を返す。各エージェントは自身の入口ファイル・モデル一覧・組み込み既定モデルを持つ。上記JSONのフィールド表現は構造例であり、複数エージェント入りの実機検査は未実施。
-- `version` はその配布物自身の版を示す。エージェント名の検証規則は検証実装の単体agentと同様に、小文字英数字で始まる英数字・ドット・_・- の最大64文字とする候補。入口は配布物内の .mjs、親ディレクトリ参照は禁止。`models` は `{ key: string, value: string }` の配列。`key` は表示名、`value` は実モデル名。`defaultModel` は models 内のいずれかのvalue（実モデル名）を指定する。入口ファイルの存在も検証する。
-- 入口ファイルはモデルIDと同じ named export を持つ。default export やプラグイン固有の取得分岐は使用しない。
+- `version` はその配布物自身の版を示す。エージェント名の検証規則は検証実装の単体agentと同様に、小文字英数字で始まる英数字・ドット・_・- の最大64文字とする候補。入口は配布物内の .mjs、親ディレクトリ参照は禁止。`models` は `{ key: string, value: string }` の配列。`key` は表示名を兼ねる参照キー（同一エージェント内で一意）、`value` は実モデル名。`defaultModel` は models 内のいずれかのkeyを指定する。実モデル名の変更が参照先の選択に影響しないよう、実行する生成関数はkeyで解決する。入口ファイルの存在も検証する。
+- 入口ファイルはモデルのkeyと同じ named export を持つ。default export やプラグイン固有の取得分岐は使用しない。
 
 #### 1.4.3 取得から参照までの処理順序
 
@@ -119,11 +119,11 @@ const names = loader.listAgents()
 const agent = loader.getAgent(names[0])
 const models = agent.listModels()
 const model = await agent.getModel() // manifest の既定
-// const model = await agent.getModel(models[1].value) // 実モデル名を指定
+// const model = await agent.getModel(models[1].key) // keyを指定
 const { query, abort } = createKuroco({ model, ...options })
 ```
 
-明示指定と既定指定は同じ処理を通る。指定実モデル名がmanifestのmodelsのvalueに存在するか確認し、入口を動的import、named exportが関数であることを確認した上で呼び出す。戻り値をそのままDIする。モデル照会でSDKの実行開始はしない。
+明示指定と既定指定は同じ処理を通る。指定keyがmanifestのmodelsのkeyに存在するか確認し、入口を動的import、keyに対応するnamed exportが関数であることを確認した上で呼び出す。戻り値をそのままDIする。モデル照会でSDKの実行開始はしない。
 
 #### 1.4.5 異常時
 
