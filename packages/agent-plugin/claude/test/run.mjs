@@ -835,6 +835,12 @@ await test("y resume with continued prompts publishes each turn before the promp
   assertValid(all);
   for (const m of all) assert.equal(m.sessionId, resumeId, JSON.stringify(m));
   stream.close();
+  // 入力を閉じた後は、余分な result を出さずに終わる事（全体で result はちょうど 2 件）
+  const rest = await pullUntil(iter, () => false);
+  assert.equal(rest.done, true);
+  assert.equal(resultsOf(rest.messages).length, 0, JSON.stringify(rest.messages));
+  for (const m of rest.messages) assert.equal(m.sessionId, resumeId, JSON.stringify(m));
+  assertValid(all.concat(rest.messages));
 });
 
 console.log(passed + " passed, " + failed + " failed");

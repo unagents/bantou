@@ -222,8 +222,11 @@ export const modelFor = (modelValue: string | null) => defineModel((options) => 
         return job(writer);
       };
 
-      const onEvent = (ev: RuntimeEvent) => enqueue(async () => {
+      // initialOnly: CLI の init 行から直接入れる時に立てる。最初の writer の確立にだけ使い、確立後は何もしない。
+      // 切替まで init 行で先取りすると、実行部の queue に残る旧 session の event を追い越して新しい id で出してしまう
+      const onEvent = (ev: RuntimeEvent, initialOnly = false) => enqueue(async () => {
         if (ev.kind === "provider_session") {
+          if (initialOnly && sessionId) return;
           // id が替わった時（/clear・起こし直し）は、以後の message を新しい id で出す
           if (ev.id && ev.id !== sessionId) {
             const first = !sessionId;
@@ -406,9 +409,10 @@ export const modelFor = (modelValue: string | null) => defineModel((options) => 
           onRawLine: (t) => {
             // resume の時、実行部は resumeRef と同じ id の報告では provider_session を出さない（interactive.ts:88・158）。
             // 継続入力だと run_end まで writer が作られず message が保留されるので、CLI の init 行が報告した id をここで採る。
-            // 行の受け手（onLine）より先に呼ばれるので、その行から出る event より前に並ぶ。同じ id なら何もしない
+            // 行の受け手（onLine）より先に呼ばれるので、その行から出る event より前に並ぶ。
+            // 使うのは sessionId が未確定の時だけ（判定は enqueue の中）。確立後の切替は実行部の provider_session に任せる
             const sid = sessionIdFromInitLine(t);
-            if (sid) void onEvent({ kind: "provider_session", id: sid, prev: null }).catch((e) => { fatal = e instanceof Error ? e : new Error(String(e)); });
+            if (sid) void onEvent({ kind: "provider_session", id: sid, prev: null }, true).catch((e) => { fatal = e instanceof Error ? e : new Error(String(e)); });
             const u = usageFromResultLine(t);
             // result 行に context_window が無い時は、先に context event で得た値を残す
             if (u) { turnUsage = lastUsage = { contextTokens: u.contextTokens, contextWindow: u.contextWindow ?? lastUsage.contextWindow }; }
