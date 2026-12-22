@@ -136,7 +136,7 @@ interface MessageWriter {
 
 [message定義](./agent-message-formats.md)の9種を共通契約の正本としてFrameworkから提供する。実行時にkind・sessionIdを自動付加し、対応する必須フィールドの形式を検査してストリームへ送る。入力・結果の関連IDを維持し、欠落値や未対応種類を推測・捏造しない。Toolの承認・質問は共通canUseToolのI/Fを各pluginが実際の実行先へ接合する。
 
-queryは単発入力・開いた入力ストリームの両方を扱う。kind=resultはターンの結果通知、出力ストリーム終端はセッション終了と区別する。abortは現在のターンを止めるが、継続入力ストリームを終了させない。出力・状態・結果の規約を満たす実装をFrameworkで共通化し、特定vendor向け分岐をSDKに持たない。
+queryは単発入力・開いた入力ストリームの両方を扱う。kind=resultはターンの結果通知、出力ストリーム終端はセッション終了と区別する。公開resultのtypeは`success | error | aborted`。従来の`interrupted`は旧実行系との接合境界でのみ変換する。abortは現在のターンを止めるが、継続入力ストリームを終了させない。出力・状態・結果の規約を満たす実装をFrameworkで共通化し、特定vendor向け分岐をSDKに持たない。
 
 ## 3. 実装順・受入条件
 
