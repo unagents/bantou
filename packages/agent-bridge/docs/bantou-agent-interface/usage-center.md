@@ -198,5 +198,5 @@ supervisor（端末の道）を使う所（`supervisor.start/stop/status/add/rem
 
 - C-13・C-14・C-15〜C-18・C-20・C-22 の test 列のうち「file 名のみ対応」と書いた test の中身（`jai-adapter.test.ts`・`temp-daemon.test.ts`・`graphql-conversation-c*.test.ts` など）。test は実行していない（題名を読んだだけ）。
 - `conversation-hub.ts`・`event-log.ts`・`buffer-budget.ts` の本文。agent-bridge 側（`runtime/events.ts`・各 normalize）が複数 result を出すか（表 2 の 5）。
-- `sessions.ts` のうち、agent 名で分岐しない 86 行ほどの `supervisor.*` 呼出は目的を束ねて書いた（個別の行の副作用は未精査）。C-59 の `:1830〜` は設定表示の周辺で、行の細部は未確認。
+- `sessions.ts` のうち、agent 名で分岐しない 86 行ほどの `supervisor.*` 呼出は目的を束ねて書いた（個別の行の副作用は未精査）。
 - GraphQL の `graphql-subscription*.test.ts`・`terminalOutput`（C-65）の test、schema（`schema-*.ts`）の型の一覧、`packages/center-client`・`center-app` の利用（範囲外 = 他の worker）。
