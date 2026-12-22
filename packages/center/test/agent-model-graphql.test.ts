@@ -6,13 +6,16 @@ import { test, before, after } from "node:test";
 import { mutationResolvers } from "../src/graphql/resolvers/mutation.js";
 import { queryResolvers } from "../src/graphql/resolvers/query.js";
 import { createNamedAgentStore } from "../src/named-agents.js";
-import { selectionSourceOf, catalogFor } from "../src/agent-catalogs.js";
+import { selectionSourceOf, catalogFor, setJaiModelsReaderForTest } from "../src/agent-catalogs.js";
 import { modelForCreate, modelForUpdate } from "../src/agent-model-input.js";
 
 let dir = "";
 let n = 0;
 before(async () => { const base = resolve(import.meta.dirname ?? ".", "..", ".test-tmp"); await mkdir(base, { recursive: true }); dir = await mkdtemp(join(base, "agent-model-gql-")); });
 after(async () => { await rm(dir, { recursive: true, force: true }); });
+// JAI の一覧は置き場の models.json から読む（#112）。この host に SDK が在っても結果が変わらない様、無い物として固定する
+before(() => { setJaiModelsReaderForTest(() => null); });
+after(() => { setJaiModelsReaderForTest(null); });
 
 function ctx() {
   const d = join(dir, `c${++n}`);

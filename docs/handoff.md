@@ -235,3 +235,168 @@ Resume notes for the session developing bantou (compact / session switch).
 - sam へ、独立レビューの結果・既存の fail との比較・直した点を報告し、次の作業を尋ねる（返事はこの追記の時点で未受領）。
 - 変わっていない事: PR #118 は Draft・OPEN。追記 13 の「未実施・残り」のうち、CI の確認以外はそのまま残っている。#112（PR #113）と #120 には触れていない。
 - 再開の手順: `cd .worktrees/issue-117 && git status --short && git log --oneline -3` → `gh pr checks 118 --repo unagents/bantou` → agent-messenger の `check_messages` で sam の返事を読む → 追記 13 の「未実施・残り」を sam の指示の順に。push は追記 4 の指定を付ける。
+
+## #112 JAI の model catalog（2026-12-22 追記。上の 2026-09 の記述より新しい）
+
+- 対象: Issue #112（JAI を選ぶとモデルを指定できない）。worktree `.worktrees/issue-112`、branch `fix/jai-model-catalog-112`（develop 6c8e8f12 起点）。担当 bantou-jai-1、連絡先は sam（リリースだけ bantou-cap）。
+- 実施: `packages/center/src/agent-catalogs.ts` の `catalogFor("jai")` を、SDK の置き場の `models.json`（`readJaiModels` → `jaiCatalogFrom`）へつないだ。読みは 5 秒だけ覚える（`JAI_CATALOG_TTL_MS`）。無い・壊れている時は今まで通り null（理由つきで選べない）。UI・server・認証・依存 package は変えていない。
+- 確認できた事実: 変更前は、組み込み registry が JAI の plugin を載せず live の登録も Codex だけなので、`catalogFor("jai")` は常に null（ソースで確認）。`packages/server/src` に catalog を引く所は無い（grep 0 件）。
+- 変更 file: `packages/center/src/agent-catalogs.ts`、`packages/center/test/agent-catalog-jai.test.ts`（新規）、`packages/center/test/agents-availability-snapshot.test.ts`（golden を host の SDK の有無に依らせない）、本 file。
+- 検証（合成 fixture のみ）: 該当 5 file 23 件 pass。center の `tsc --noEmit` exit 0（先に `packages/protocol` の build が要る）。UI `agent-model-logic` 7 pass。center 全体（`node scripts/test.mjs`）は exit 1: 並べる組 3606 件中 pass 3533・fail 2・skip 71、通しの組 17 pass、番人 6 pass、bun の組 11 pass・4 fail。
+- 落ちた物は変更前（stash した基準）でも同じ: `test/session-model-reject.test.ts` の一時チャット 2 件（「center の state dir が分からない」）と bun の組の 4 fail（SSE の stall の待ち切れ、`node:sqlite` が無い、ほか）。原因は未調査。
+- 未実施: 実 JAI での検証（一覧の取得・選択と保存・新規 session に選んだ値が渡る事・既存 session の切り替え）。この開発機の既定の置き場（`~/.local/share/bantou/jai-sdk`）に SDK が無い。稼働版の実症状との突き合わせも未実施。独立レビュー・develop への merge・リリースも未実施。
+- 残作業 / 再開の手順: (1) PR の独立レビューと指摘対応 (2) 実 JAI の在る環境での検証（環境は sam に相談。モデルの実値は公開の log・Issue に書かない）(3) develop へ merge し、PR・SHA・証跡を Issue #112 へ記す (4) bantou-cap へリリースを依頼し、リリース版で再現手順を確認して sam に報告。実機の確認が揃うまで完了としない。
+- push の停止（2026-12-22、上の項より新しい）: `git push -u origin fix/jai-model-catalog-112` が認証エラーで失敗（`could not read Password for 'https://claude.cli@github.com'`、exit 128）。remote に branch は無く、PR も未作成。認証エラーなので自動ではやり直していない。local の commit は d4a86d19（修正）と bb512b30（引継ぎ）、およびこの追記の commit。再開の手順: git の GitHub 向け認証（`claude.cli` の資格情報）を直すか、どの資格情報で push するかを sam に確認してから push し、develop 宛の PR を作る。
+- push の失敗の原因（2026-12-22、読み取りで確認）: repo の `.git/config` に `credential.username claude.cli` と `credential.helper store --file ~/.config/careery/git-credentials` が在り、github.com 向けの password を得られない。`gh` は account `tamamushi` で login 済みで、`unagents/bantou` の push 権限は true。設定は変えていない。別の資格情報での push は sam の回答待ち（未実施）。
+- リリース時の検査への影響（2026-12-22、ソースの読み取りだけ）: 今回 center に足した import は `plugins/catalogs`（`jaiCatalogFrom`）と `plugins/jai`（`readJaiModels`）。`plugins/jai` は develop の center が既に import している。`plugins/catalogs` は `claude/catalog.ts`・`codex/catalog.ts`・`jai/catalog.ts` の再 export だけで、その 4 file に `check-no-agent-plugin.mjs` の中身の目印の関数（createClaudePlugin・createCodexPlugin・startCodexAppServer・createJaiPlugin・jaiStudioProjectPresent）は無い（grep 0 件）。develop の center・ui・server に `plugins/catalogs` の import は無かった（今回が初）。実際の成果物（sidecar・.app）に検査を流す確認は未実施。
+- push と PR（2026-12-22、上の「push の停止」「sam の回答待ち」より新しい）: sam の指示で、その push だけ gh の資格情報（account tamamushi）を命令単位で指定して push した（`git -c credential.helper= -c 'credential.helper=!gh auth git-credential' -c credential.username=tamamushi push`）。repo の `.git/config` の credential 設定は変えていない（読み戻しで確認）。remote の branch `fix/jai-model-catalog-112` の head は 77b54301 で local と一致。develop 宛の PR #113（https://github.com/unagents/bantou/pull/113）は OPEN。この追記の commit は、作成時点では local のみ。
+- 最新の残作業（2026-12-22）: (1) この追記 commit の push (2) PR #113 の独立レビューと指摘対応 (3) 実 JAI の在る環境での検証（未実施。環境は sam に相談）(4) 実際の成果物に `check-no-agent-plugin` を流す確認（未実施）(5) develop へ merge し、PR・SHA・証跡を Issue #112 へ記す (6) bantou-cap へリリースを依頼し、リリース版で確認して sam に報告。実機の確認が揃うまで完了としない。
+- CI（2026-12-22、PR #113 の head 77b54301）: center・contracts・screens・server の 4 件とも pass（run 50988973876）。local の center 全体で落ちた 2 件と bun の組の 4 fail は CI では出ていない（local の環境に依る物かは未調査）。後続の push（この追記を含む local のみの commit）は、同じ方法で行ってよいかを sam に確認中で、回答が来るまで行わない。
+- 後続の push の扱い（2026-12-22、上の「sam に確認中」より新しい）: sam の回答で、#112 の同じ repo・作業 branch・レビュー対応・PR の merge までの範囲は、gh の資格情報を命令単位で指定する方法を続けてよい（都度の確認は不要）。repo・global の認証設定は変えない、秘密の値を表示・記録しない、無関係な repo・branch には使わない。独立レビューは 1 回委任したが、委任先が結論を返さず未完了（委任し直す）。
+- レビュー対応と sidecar の検査（2026-12-22、上の項より新しい。PR #113、head 2a135ff1 の時点）:
+  - 独立レビュー（別エージェント、資料だけで判断・道具なし）の結論は「条件つき承認」。必須 1（一覧が在る様になった時の既存の記録の起動）・必須 2（`resetCatalogsForTest` が読み元を戻さない）・推奨 3（失敗を黙って null にする）・推奨 6（TTL 切れ・時計の逆戻りの test）は commit 2a135ff1 で対応: 読み元も既定へ戻す、models.json を使えない時は理由の code だけを log に 1 回出す（中身・値は出さない）、TTL 切れと逆戻りの読み直しの test、既存の記録が今までの値で起動する事の test。
+  - 推奨 4（`catalogFor` からの同期の読み）は code を変えていない。`jaiPlaceState` は置き場が在る時は exists・readText を数回呼ぶだけで、dir の一覧を取るのは置き場が無い時だけ（ソースで確認）。重さの実測はしていない。
+  - 推奨 5（`plugins/catalogs` 経由の import）は直接 import に変えていない。agent-bridge の exports に `plugins/jai/catalog` の口が無く、`plugins/jai` の index も catalog を出していないため。代わりに実際の sidecar（`bun scripts/build-sidecar.ts`、aarch64-apple-darwin）へ `check-no-agent-plugin.mjs` を流した: warn は exit 0 で警告 2 件（claude・codex の manifest の宣言、入口の関数）、JAI 区分の目印は 0 件。`agent-catalogs.ts` だけ develop の内容に戻して build した基準でも、warn の出力は同じ（diff 無し）。bundle は基準 1094 modules、変更後 1096 modules。strict（exit 1、同じ 2 件）は変更後の binary にだけ流した（基準は warn のみ）。.app・更新の tar への検査は未実施。
+  - 任意 7: 一覧が在る様になると、`modelForUpdate` はモデル未定の JAI の定義の更新で推奨 id を返し、`store.update` は値が在れば保存する（ソースの読み取り）。code は変えず、PR に注記した。
+  - CI（center・contracts・screens・server）は head 2a135ff1 で 4 件 pass。PR は OPEN・MERGEABLE。
+  - push は sam の指示どおり、命令ごとに gh の資格情報（tamamushi）を指定して行っている。repo の認証設定は変えていない。
+  - 未実施（変わらず）: 実 JAI での検証、稼働版の実症状との突き合わせ、道具を使った独立レビュー（今回のレビューは貼った資料だけが根拠）、develop への merge、リリース。実機の確認が揃うまで完了としない。
+  - 再開の手順: (1) sam から実 JAI を検証できる環境の指示を受ける (2) そこで、一覧の取得・選択と保存・起動に渡る値・一覧に無い指定の拒否・既存 session の起動・SDK 無しと壊れた models.json の時の動き・置き直し後の一覧の更新を確かめる (3) merge、Issue #112 へ証跡、bantou-cap へリリース依頼。
+- sam への報告と返信待ち（2026-12-22、上の項より新しい。PR #113、head 6f179fbe の時点）:
+  - CI（center・contracts・screens・server）は head 6f179fbe（docs だけの commit）でも 4 件 pass。PR は OPEN・MERGEABLE、reviewDecision は空。
+  - agent-messenger で sam へ到達点を報告し、(a) 実 JAI を検証できる環境（host と手順、または SDK の置き方）の指示 (b) 実機の確認の前に merge してよいか、を問い合わせた。送信は成功（delivery: pull、返信待ちを broker に登録）。この追記の時点で返信は届いていない。
+  - この session の agent-messenger の名前は bantou-jai-1（set_name の結果で確認）。
+  - 未実施（変わらず）: 実 JAI での検証、稼働版の実症状との突き合わせ、道具を使った独立レビュー、.app・更新の tar への検査、develop への merge、リリース。指示が無い間は merge しない。
+  - 再開の手順: (1) check_messages で sam の返信を読む (2) 指示された環境で、上の項の (2) の項目を確かめる (3) 結果を PR と Issue #112 へ残し、merge の可否は sam の指示に従う。
+- 道具ありの独立レビューと、host の SDK に依る test の固定（2026-12-22、上の項より新しい。PR #113、head a4e6e046 の次の commit）:
+  - 道具ありの独立レビュー（別エージェント、ソースを読んだが test は流していない）の結論は「条件つき承認」。必須 2 件はレビュー側が未読の file に基づく物だったので、担当がソースで確かめた。
+  - 必須 1（`plugins/jai` の barrel が plugin の入口を sidecar に引き込むか）: `plugins/jai/index.ts` は `plugin.ts`・`entry.ts` を出していない。手元の sidecar（aarch64-apple-darwin）でも `createJaiPlugin`・`jaiStudioProjectPresent`・`plugins/jai/plugin` は 0 件。
+  - 必須 2（test の assert が実装と合うか）: `launchRefusal`・`pinStoredModel`・`describeStored` は test の記述どおり。値が在れば一覧に無くても起動し、断るのは値が無く id だけが一覧に無い時だけ。`fillDefaultModels`（`agents-migrate.ts`）は既存の値に触らず、`defaultModelId` が欠けた行だけを埋める。一覧が在る様になると、モデル未定の JAI の行は center の起動時にも推奨で埋まる（backup を 1 つ作る）。PR への注記は未実施。
+  - 推奨 1（JSON として壊れた `models.json`）: 指摘どおり。`readJaiModels` が parse の失敗を null に潰すので「無い」と区別できず、log に出ない。`readJaiModels` は `plugin.ts` も使う共通の口なので code は変えていない（既知の制限。PR への注記は未実施）。
+  - 推奨 2（host の SDK に依る test）: 再現した。合成の SDK の dir（`/tmp/jai-sdk-synth-112`。`dist/index.js`・`models.json`・`package.json`、中身は合成の id だけ）を `JAI_SDK_DIR` に向けると、「JAI の一覧が無い」前提の test が 6 file で 11 件落ちた（`agent-default-model` 1、`agent-model-graphql` 3、`session-model-restore` 2、`session-agent-option` 2、`session-model-center` 1、`jai-context-usage` 2。多くは `unknown_model`）。この 6 file に `setJaiModelsReaderForTest(() => null)` の固定と後始末を入れた（test だけの変更、src は変えていない）。
+  - `jai-context-usage` の 2 件は固定とは別の理由だった: 合成の SDK に `package.json` が無いと「置いてある JAI の SDK が壊れている」で落ちる（固定を入れる前の版でも同じ）。`package.json`（版は `JAI_SDK_PINNED_VERSION`）を足すと 11 件 pass。
+  - 検証（合成 fixture のみ）: center 全体（`node scripts/test.mjs`）は SDK 無し・合成の SDK 有りの両方で同じ結果。並べる組 3610 件中 pass 3537・fail 2・skip 71、通しの組 17 pass、番人 6 pass、bun の組 11 pass・4 fail・3 errors、exit 1。落ちる 2 件は `session-model-reject` の一時チャット（「center の state dir が分からない」）で、bun の組の 4 fail と共に変更前から在る物（原因は未調査）。`tsc --noEmit -p tsconfig.json` は exit 0。
+  - 未調査: 全体を流した 1 回だけ `daemon-smoke.test.ts` が落ちた（`thread/resume` の所が `thread/start`）。単体で 2 回、全体で 2 回は pass。JAI の一覧とは別の所で、揺れの原因は調べていない。
+  - 未実施（変わらず）: 実 JAI での検証、稼働版の実症状との突き合わせ、.app・更新の tar への検査、develop への merge、リリース。sam の返信（実 JAI の環境、実機の確認の前に merge してよいか）はこの追記の時点で届いていない。指示が無い間は merge しない。
+  - 再開の手順: (1) この commit の CI（center・contracts・screens・server）の結果を確かめる (2) PR #113 に、起動時の `fillDefaultModels` と壊れた JSON の制限を注記する (3) check_messages で sam の返信を読み、指示された環境で実 JAI の項目を確かめる (4) 結果を PR と Issue #112 へ残し、merge の可否は sam の指示に従う。
+- CI の結果と PR への注記（2026-12-22、上の項より新しい。PR #113、head 65194c5c の時点）:
+  - commit 65194c5c（test 6 file の固定と引継ぎ）を push した。remote の branch の head は 65194c5c で local と一致（gh api で確認）。
+  - CI（center・contracts・screens・server）は head 65194c5c で 4 件 pass（check-runs は 4 件とも completed / success）。PR は OPEN・MERGEABLE、reviewDecision は空。
+  - PR #113 に注記を 1 件コメントした（issuecomment-7941242852）: 起動時の `fillDefaultModels` がモデル未定の JAI の行を推奨で埋める事、JSON として壊れた `models.json` が log に出ない既知の制限、test の固定。上の項の「PR への注記は未実施」はこれで実施済み。
+  - sam の返信（実 JAI の環境、実機の確認の前に merge してよいか）は、この追記の時点で届いていない（check_messages は No new messages）。
+  - 未実施（変わらず）: 実 JAI での検証、稼働版の実症状との突き合わせ、.app・更新の tar への検査、develop への merge、リリース。指示が無い間は merge しない。未調査: `daemon-smoke.test.ts` の 1 回だけの落ち、変更前から在る `session-model-reject` の 2 件と bun の組の 4 fail。
+  - 再開の手順: (1) check_messages で sam の返信を読む (2) 指示された環境で実 JAI の項目（一覧の取得・選択と保存・起動に渡る値・一覧に無い指定の拒否・既存 session の起動・SDK 無しと壊れた models.json の時の動き・置き直し後の一覧の更新）を確かめる (3) 結果を PR と Issue #112 へ残し、merge の可否は sam の指示に従う。
+- sam への続報と返信待ち（2026-12-22、上の項より新しい。PR #113、head 949a32ae の時点）:
+  - head 949a32ae（docs だけの commit）の check-runs の読み取り結果: center=completed/success contracts=completed/success screens=completed/success server=completed/success
+  - agent-messenger で sam（xrx3v479）へ続報を 1 件送った（レビューの確認結果、test 6 file の固定、65194c5c の CI 4 件 pass、PR への注記、未実施の項目）。あわせて返信待ちを broker に登録した（await_reply）。聞いているのは (a) 実 JAI を検証できる環境 (b) 実機の確認の前に merge してよいか、の 2 点。
+  - この追記の時点で sam の返信は届いていない（check_messages は No new messages）。この追記の commit 自体の CI は、追記の時点では未確認。
+  - 未実施・未調査・再開の手順は上の項から変わらない（実 JAI の検証・merge・リリースは未実施。指示が無い間は merge しない）。
+- mac200 の隔離 center での検証（2026-12-22、上の項より新しい。PR #113、head 46f1e469 の時点）:
+  - 環境: mac200 の `/tmp/bantou-112-koube`（koube の持ち物）に隔離した center を起こした。clone は `/tmp/bantou-112/repo`（head 46f1e469。PR の head と同じで、src の差は 0 file）。`center.json` は port 7990・token は新規・`brokerUrl` は空きの `http://127.0.0.1:7991`、`HOME` は `/tmp/bantou-112-koube/home`、`JAI_SDK_HOME` は `/tmp/bantou-112-koube/jai-sdk`（SDK 0.1.19、source=data）。起こし方は `node --import tsx src/cli.ts --config ... --transport http --port 7990 --bind 127.0.0.1`。最初の 1 回は `nohup: can't detach from console` で起きず、起こし直した物（pid 86092）で確かめた。
+  - 確認済み（`catalogFor("jai")` の 3 通り）: 隔離した SDK 有り = 23 件・推奨は一覧に在り・freeze 済み。空の置き場 = null。決まりに合わない `models.json` = null で、log に `invalid_manifest` が 1 行。
+  - 確認済み（定義。GraphQL）: 一覧の id での `createNamedAgent` は保存され `defaultModelUsable` は true。一覧に無い id は `unknown model id for jai` で断られた。指定なしで作ると推奨の id で埋まった。`updateNamedAgent` は一覧の別の id へ替えられ、一覧に無い id は断られ、モデルを省いて名前だけ替えるとモデルは変わらなかった。
+  - 確認済み（session。GraphQL）: モデル指定なしの `createSession` は定義の値で `modelSource` は DEFAULT、明示すると OVERRIDE、一覧に無い id は「一覧に無い」で断られた。`setSessionModel`（restart:false）は推奨へ替えると OVERRIDE、一覧に無い id は断られ、null で定義の値（DEFAULT）に戻った。どれも `modelListed` は true。
+  - 未確認（JAI に実際に渡った起動値）: モデルを明示した session（OVERRIDE）の起動は `起動失敗: initialize start: exited` で失敗した。notice は `jai_mcp_unsupported`（warn）と `initialize_failed`（error）。JAI の子は stderr に 985 bytes を出して終わった。stderr の中身は読んでおらず、原因は未確認（隔離した `HOME` に JAI の認証が無い為という見込みは推測）。
+  - 起動値の経路は test とソースの読み取りだけ: agent-bridge の `launch-input.test.ts`・`plugin-launch.test.ts` は 5 件 pass、center の `jai-adapter.test.ts` は 5 件 pass（`start.model` と display の `model=` を assert）。`agents/jai/launch.ts` の `jaiStartOf` は `input.model` が在れば start の `model` に載せる。
+  - 隔離 center の今の状態: 7990 の listen も、隔離 dir を使う process も無い（止まった理由は未確認）。`/tmp/bantou-112-koube` の中身（`center`・`home`・`ws`・`jai-sdk`・`broken`・`empty`）は残してある。`center/center.json` に検証用の token、`center/agents.json` に検証用の定義（`v112-a2-*`・`v112-b-*`）、`center/out.log` に選んだモデル名を含む行が在る（公開の log・Issue へ貼らない）。片付けは未実施。
+  - 稼働中の center（pid 21423、port 7910）と本番の `control.sock` は、検証の前後で在るまま（設定・認証・session には触れていない）。本番の broker へは繋いでいない（`brokerUrl` は空きの port）。
+  - sam の返信は、この追記の時点で届いていない（check_messages は No new messages）。この検証結果の sam への報告は未実施。
+  - 未実施（変わらず）: 実 JAI での起動・発言、既存 session の切り替えの実機確認、置き直し後の一覧の更新、稼働版の実症状との突き合わせ、.app・更新の tar への検査、develop への merge、リリース。指示が無い間は merge しない。
+  - 再開の手順: (1) check_messages で sam の返信を読む (2) 起動失敗の原因を確かめる（`/tmp/bantou-112-koube/center/center-logs` と JAI の子の stderr を、モデル名・秘密の値を出さずに読む。認証が要るなら、koube の認証を使ってよいかを sam に確認する） (3) 起動できたら、選んだモデルが start に載った事と 1 回の発言を確かめる (4) 検証後に隔離 dir を片付ける（`/tmp/bantou-112-koube` の `center`・`home`・`ws`。消す前に process が無い事を確かめる） (5) 結果を PR #113 と Issue #112 へ残し、merge の可否は sam の指示に従う。
+- sam への検証結果の報告と、起動失敗の読み取り（2026-12-22、上の項より新しい。PR #113、head 2c4851a2 の時点）:
+  - 上の項の追記は commit 2c4851a2 として push 済み（local と remote の head は一致）。head 2c4851a2 の check-runs は、この追記の時点で 4 件とも in_progress（結果は未確認）。PR は OPEN・MERGEABLE。
+  - agent-messenger で sam（xrx3v479）へ検証結果を 1 件送った（送信は成功、delivery: pull、返信待ちを broker に登録）。上の項の「sam への報告は未実施」はこれで実施済み。聞いているのは (a) 隔離 center から koube の JAI の認証を使ってよいか、または別の環境・手順 (b) 実機の起動の確認の前に develop へ merge してよいか。この追記の時点で返信は届いていない。
+  - 隔離 center が止まった理由: `out.log` の末尾に `終了開始: SIGTERM`（07:56:10Z）と `終了` が在る。SIGTERM の送り元は未確認。
+  - 起動失敗の原因は未確認のまま: center は JAI の子の stderr を bytes 数だけ log に残し、中身は残さない（`agents/jai/supervisor.ts` の冒頭の注記）。`center-logs` には `center.log` だけで、session ごとの log は無かった。
+  - 認証の置き場（ソースの読み取り）: `plugins/jai/plugin.ts` と `named.ts` は、`HOME`（または `XDG_CONFIG_HOME`）を基に `<config>/jai-tui/credentials.enc` と `<data>/jai-tui/secret.key` の有無を見る。隔離した `HOME`（`/tmp/bantou-112-koube/home`）は空だった。起動失敗が認証の欠けによるという確認は取れていない（推測）。
+  - koube の認証は使っていない。sam の回答が来るまで、起動の再試行はしない。隔離 dir の片付けは未実施。
+  - 未実施（変わらず）: 実 JAI での起動・発言、既存 session の切り替えの実機確認、置き直し後の一覧の更新、稼働版の実症状との突き合わせ、.app・更新の tar への検査、develop への merge、リリース。指示が無い間は merge しない。
+  - 再開の手順: (1) check_messages で sam の返信を読む (2) head の check-runs の結果を確かめる (3) 認証の使用が許されたら、その指示の方法で隔離 center を起こし直し、選んだモデルが start に載った事と 1 回の発言を確かめる（モデル名・秘密の値は出さない） (4) 隔離 dir を片付ける（消す前に process が無い事を確かめる） (5) 結果を PR #113 と Issue #112 へ残し、merge の可否は sam の指示に従う。
+- 隔離 HOME での起動失敗の診断と、実機確認の引き継ぎの判断（2026-12-22、上の項より新しい。PR #113、head 2941fb6e の時点）:
+  - sam の指示（08:00Z、agent-messenger）: 実 JAI の起動前に merge しない。隔離 HOME の `initialize exited` の原因を、認証情報を表示せずに診断する。mac200 の既存の認証・SDK は、資料に沿った既存の起動方式で安全に使える場合に限り、隔離した候補の最小の test 1 回に使ってよい。koube の鍵・token・資格情報の抽出・copy・共有・log 出力と、稼働中の center・本番の broker・利用者の設定の変更は不可。隔離で使えなければ無理に復旧・再試行せず、bantou-cap へリリース準備の実機確認だけを引き継ぐ（PR #113 の最終 SHA・モデル指定の経路・隔離の結果・失敗の原因を添える）。ほかの session への依頼は禁止。最終 SHA の実機検証・独立レビュー・CI を満たした後にだけ既定のリリース手順。
+  - 確認済み（mac200、隔離 center を `tsx` の loader の絶対 path の `--import` で起こした物、listen pid 89197、log は `center/out3.log`）: モデルを明示した session（`ws/s5`）は作成の時点で `modelSource` は OVERRIDE・`modelListed` は true・`effectiveModel` は明示した id。信頼の問いに allow の後、state は error で、`lastError` と notice（`initialize_failed`）は「JAI の認証の資格情報が足りません」。notice は他に `jai_mcp_unsupported`（warn）が 1 件。隔離した `HOME` は空。session は止め、center も止めた（7990 の listen 無し、SIGTERM で終了、exit=0）。
+  - 上の項の `initialize start: exited`（子の stderr 985 bytes）について: 同じ手順を絶対 path の `tsx` で流した今回は exited にならず、認証の失敗まで進んだ。相対の `--import tsx` で workspace の cwd から子（`cli.ts jai-session`）を起こすと `ERR_MODULE_NOT_FOUND` で status 1（stderr 982 bytes）、絶対 path なら status 0 だった。前回の exited は検証環境の起こし方による可能性が高いが、前回の stderr の中身は読めておらず、3 bytes の差も在るので断定はしていない。稼働版（sidecar の binary）は `tsx` を使わないので、この失敗は検証環境だけの物という見立て（稼働版では未確認）。
+  - 未確認のまま: JAI に実際に渡った起動値（SDK の `start` に選んだモデルが載った事）と、実 JAI での 1 回の発言。起動は認証の段で止まった。
+  - 判断: koube の認証は隔離した候補では使わない。理由は (1) 資料の起動方式（`docs/ops/jai-setup.md` 6.1 節の `jai-verify.mjs`）は稼働中の center へ繋ぐ形で、候補の code を通らない (2) 隔離 center を koube の `HOME` で起こすと、control socket の既定（`center-update.ts` の `DEFAULT_CONTROL_SOCKET`、`HOME` で決まる）が本番の `control.sock` に当たる恐れが在る (3) 認証の file の copy・env での受け渡しは sam が禁じている。koube の認証には触れていない。
+  - 検証の途中の出来事: 2 回目の起こし直し（listen pid 89027、`out2.log`）では、前回の session が `ws/s4` を持ったまま残っていて「path が既に使われている」で session を作れなかった。3 回目は `ws/s5` で流した。
+  - 隔離 dir（`/tmp/bantou-112-koube`）は残してある。増えた物: `center/out2.log`・`out3.log`・`verify-*.mjs`・`ws/s5`。`center/sessions` の類に検証用の session（`v112-s1`・`s2`・`s4`・`s5`）の記録が残る。log に選んだモデル名を含む行が在る（公開の場へ貼らない）。片付けは未実施。
+  - 稼働中の center（pid 21423、port 7910）は在るまま。本番の broker へは繋いでいない。
+  - 未実施: bantou-cap への引き継ぎの送信、sam への診断結果の報告（この追記の commit の後に行う）。実 JAI での起動・発言、既存 session の切り替えの実機確認、置き直し後の一覧の更新、稼働版の実症状との突き合わせ、.app・更新の tar への検査、develop への merge、リリース。指示が無い間は merge しない。
+  - 再開の手順: (1) この追記の commit の SHA を PR #113 の最終 SHA として、agent-messenger で bantou-cap へ実機確認を引き継ぎ、sam へ診断結果を報告する（送ったら、その事実をここへ追記する） (2) head の check-runs の結果を確かめる (3) bantou-cap の実機確認の結果と sam の指示を待つ。merge・リリースは sam の指示の後 (4) 隔離 dir を片付ける（消す前に process が無い事を確かめる。片付けてよいかは sam に確かめる）。
+- bantou-cap への実機確認の引き継ぎと、sam への診断結果の報告（2026-12-22、上の項より新しい。PR #113、head 6426b6ee の時点）:
+  - 上の項の追記は commit 6426b6ee として push 済み（local と remote の head は一致）。code を最後に変えた commit は 65194c5c で、それより後は `docs/handoff.md` の追記だけ。
+  - CI: 1 つ前の head 2941fb6e は center・contracts・screens・server の 4 件 success。head 6426b6ee の 4 件は、この追記の時点で in_progress（結果は未確認）。PR は OPEN・MERGEABLE。
+  - agent-messenger で bantou-cap（awjjqdsh、Host mcp-server.local）へ、リリース準備の実機確認だけを引き継ぐメッセージを 1 件送った（送信は成功、delivery: pull、返信待ちを broker に登録）。添えた物は PR #113 の SHA（6426b6ee と 65194c5c）・モデル指定の経路・隔離の結果・失敗の原因。頼んだ確認は (1) 認証と SDK の在る環境で、JAI の agent を作る時にモデルの一覧が出て選べる事 (2) モデルを明示した JAI の session が起動し、選んだモデルが start に載った事と 1 回の発言が返る事 (3) モデル未定の既存の JAI の定義・session が壊れずに起動する事。merge・リリースは頼んでいない。ほかの session へは頼んでいない。
+  - agent-messenger で sam（xrx3v479）へ、診断・判断・状態を 1 件送った（送信は成功、delivery: pull、返信待ちを登録）。質問は、隔離 dir（mac200 の `/tmp/bantou-112-koube`）を bantou-cap の確認が済むまで残すか、片付けてよいか。
+  - この追記の時点で、bantou-cap と sam のどちらの返信も届いていない。bantou-cap がメッセージを読んだ事・実機確認に着手した事は未確認。
+  - 未確認のまま: JAI に実際に渡った起動値（SDK の `start` に選んだモデルが載った事）と、実 JAI での 1 回の発言。
+  - 未実施（変わらず）: 既存 session の切り替えの実機確認、置き直し後の一覧の更新、稼働版の実症状との突き合わせ、.app・更新の tar への検査、隔離 dir の片付け、develop への merge、リリース。指示が無い間は merge しない。
+  - 再開の手順: (1) check_messages で bantou-cap と sam の返信を読む (2) head の check-runs の結果を確かめる (3) bantou-cap の実機確認の結果を PR #113 と Issue #112 へ残す（モデル名・秘密の値は書かない） (4) 隔離 dir は sam の回答に従って片付ける（消す前に process が無い事を確かめる） (5) merge・リリースは、最終 SHA の実機検証・独立レビュー・CI が揃い、sam の指示が在った後にだけ行う。
+- bantou-cap の返信（BLOCKED）と、sam への伝達（2026-12-22、上の項より新しい。PR #113、head 6225cade の時点）:
+  - 上の項の追記は commit 6225cade として push 済み（local と remote の head は一致）。code を最後に変えた commit は 65194c5c のまま。
+  - bantou-cap（awjjqdsh）から 08:10Z に `[BLOCKED]` の返信が届いた。内容: PR #113 の実機確認（頼んだ 3 項目）は bantou-cap では今できない。理由は、bantou-cap の host（mcp-server.local）に JAI の SDK が置かれておらず（koube の data の置き場に `bantou/jai-sdk` が無い）、`release.md` の決まりで bantou-cap の session は SDK を取らない・置かない為。確かめられるのは SDK と JAI の認証の在る host で、SDK を置くのはその host の管理者、との事。これは bantou-cap の申告で、こちらでは確かめていない。
+  - bantou-cap からの依頼: 0.1.125 の公開の為に develop の merge を止めている（PR #114 の回帰の直しの後に公開、見込み 18:00 JST ごろ）。PR #113 の merge はその後にしてほしい。sam にも伝えてほしい。
+  - 上の内容を agent-messenger で sam（xrx3v479）へ送る（この追記と同じ回に送信。送信の成否は次の項で確かめて書く）。質問は (a) 実 JAI の起動の確認をどの host・誰の手で行うか (b) 隔離 dir を片付けてよいか。
+  - 未確認のまま: JAI に実際に渡った起動値（SDK の `start` に選んだモデルが載った事）と、実 JAI での 1 回の発言。隔離した候補は認証の段で止まり、引き継ぎ先（bantou-cap）でも確かめられていない。実機確認の担い手は未定。
+  - CI: head 2941fb6e は 4 件 success。6426b6ee は前回見た時点で 4 件 in_progress、6225cade は未確認。
+  - 未実施（変わらず）: 実 JAI での起動・発言、既存 session の切り替えの実機確認、置き直し後の一覧の更新、稼働版の実症状との突き合わせ、.app・更新の tar への検査、隔離 dir の片付け、develop への merge、リリース。merge は 0.1.125 の公開と sam の指示の後まで行わない。
+  - 再開の手順: (1) check_messages で sam の返信を読む（sam への送信が成功したかも確かめる） (2) head の check-runs の結果を確かめる (3) sam が指定した host・手順で実機確認を行う、または結果を受け取る。ほかの session へは sam の指示なしに頼まない (4) 結果を PR #113 と Issue #112 へ残す（モデル名・秘密の値は書かない） (5) 隔離 dir は sam の回答に従って片付ける（消す前に process が無い事を確かめる） (6) merge・リリースは、0.1.125 の公開の後、最終 SHA の実機検証・独立レビュー・CI が揃い、sam の指示が在った後にだけ行う。
+- sam の 08:12Z の指示（認証・SDK の状態の比較と、安全な実 JAI 確認の方法の有無）への調査と報告（2026-12-22、上の項より新しい。PR #113、head 2019f988 の時点）:
+  - 上の項の追記は commit 2019f988 として push 済み。sam への BLOCKED の伝達は送信に成功した。head 2019f988 の CI は center・contracts・screens・server の 4 件 success、PR は OPEN・MERGEABLE。6426b6ee と 6225cade の 4 件は cancelled（原因は確かめていない）。
+  - sam の指示: 0.1.125 の公開待ち・merge 停止は厳守。この session の host と mac200 の既存の JAI の認証・SDK の利用可否を、秘密を読み出さない状態の確認で比べる。候補を本番と違う config・state・control.sock・broker・port で動かし、既存の認可済みの Project の認証を通常の仕組みで安全に参照できる方法が在るかを code と資料から確かめる。個人鍵・tokenbox からの取得や複写・既存の認証や本番設定の変更は不可。条件を満たす時だけ最小の実 JAI 確認を行い、ほかの session へは頼まない。無ければ必要な準備を 1 回に絞って sam へ送る。隔離 dir は保持。
+  - 確認できた事（読み取りだけ。中身は読まず、有無・mode・key 名だけ）:
+    - この host（MacBook-Pro2023、koube）と mac200（koube）のどちらにも、jai-tui の認証の file 2 件（mode 600）、jai-tui の config の project の指定、jai-studio の profiles が在り、指定の project は profiles に在る。既定の SDK の置き場はどちらにも無く、SDK は mac200 の隔離 dir（`/tmp/bantou-112-koube/jai-sdk/0.1.19`）にだけ在る。
+    - 候補を分ける手段: config・state は `--config`（state は config の親 dir）、port は `--port`、broker は config の `brokerUrl`、SDK は `JAI_SDK_HOME`。`control.sock` は `center-update.ts` が `homedir()` から決め、`daemon.ts` は `socketPath` を渡さないので、本番と分けるには HOME の隔離が要る。認証の置き場は `XDG_CONFIG_HOME`・`XDG_DATA_HOME` で HOME と別に指せる（`plugins/jai/named.ts`・`plugin.ts`・`auth-options.ts`）。
+    - Project の認証の経路は候補に在る（`jaiAuthOptions` が jai-tui の config の project を新規会話に補う）。ただし `plugin.ts` の probe は、個人の認証 2 件が無いと project の構成が在っても `auth_missing` を返し、理由に「project で使う時も要る」と書いている。center がこの probe を実際に通るかは未確認。
+    - 隔離 dir の最上位は 0700（koube）。隔離 dir を使う process は無く、7990 は listen していない。隔離の home は空。
+  - 判断: Project の認証だけを参照して個人の鍵（data 側）に触れない形は、code の上では成り立たない見込み（実行では確かめていない）。個人鍵の利用は不可との指示なので、実 JAI の起動は行っていない。
+  - sam へ agent-messenger で、必要な準備 1 件を送る（この追記と同じ回に送信。成否は次の項で確かめて書く）。内容: HOME=隔離、`XDG_CONFIG_HOME`・`XDG_DATA_HOME`=koube の既存の置き場、`JAI_SDK_HOME`=隔離の SDK、`--config`=隔離の center.json、`--port 7990` で隔離 center を 1 回だけ起こす形の可否。懸念は (1) koube の個人の認証 2 件を参照する (2) SDK が会話の記録を koube の data 側へ書く恐れ（推測。未確認） (3) 隔離 center.json の `brokerUrl` の向き先は流す前に確かめる。不可なら、確認を行う host・利用者の指定を求めた。
+  - 未確認のまま: JAI に実際に渡った起動値（SDK の `start` に選んだモデルが載った事）と、実 JAI での 1 回の発言。リリース前の実機確認は未完了。
+  - 未実施（変わらず）: 実 JAI での起動・発言、既存 session の切り替えの実機確認、置き直し後の一覧の更新、稼働版の実症状との突き合わせ、.app・更新の tar への検査、隔離 dir の片付け、develop への merge、リリース。
+  - 再開の手順: (1) check_messages で sam の返信を読む (2) 許可が在れば、隔離 center.json の `brokerUrl` が本番と違う事・7990 が空いている事・本番の center が在るままの事を確かめてから、上の形で 1 回だけ起こし、モデルを明示した session の start の値と 1 回の発言を確かめ、止めて process が無い事を確かめる (3) 不可なら sam の指定した host・手順に従う。ほかの session へは sam の指示なしに頼まない (4) 結果を PR #113 と Issue #112 へ残す（モデル名・秘密の値は書かない） (5) 隔離 dir は sam の指示が在るまで保持 (6) merge・リリースは、0.1.125 の公開の後、最終 SHA の実機検証・独立レビュー・CI が揃い、sam の指示が在った後にだけ行う。
+- sam の 08:20Z の指示（基点と修正版の、認証なしの隔離 fixture での比較）の結果（2026-12-22、上の項より新しい。PR #113、head 271fcee9 の時点）:
+  - 上の項の追記は commit 271fcee9 として push 済み。sam への準備の依頼は送信に成功した。head 271fcee9 の CI は center・contracts・screens・server の 4 件 success。
+  - sam の指示: koube の既存の XDG を候補から参照する方式は採らない（個人鍵の代用は禁止、本番 data への記録の恐れも未解消）。基点と修正版を同じ認証なしの隔離 fixture で比べる（実 JAI への送信なし）。Project だけで動く既存の提供版・SDK の有無を資料から確かめ、認証の制約とモデル不具合の差を Issue・PR に手短に残す。ほかの session への依頼・code の変更は禁止。同じ認証の確認の繰り返しは不要。
+  - 確認できた事（この host。合成の SDK の dir・空の HOME・認証の env なし。同じ probe を両方に流した）:
+    - 基点 6c8e8f12: catalogFor("jai") は null。modelForCreate は「model catalog of jai is unavailable」で投げる。resolveExplicit は id をそのまま値にする（listed=null）。一覧に無い id も通す。
+    - 修正版 271fcee9: catalogFor("jai") は 2 件・推奨あり。modelForCreate は推奨の id。resolveExplicit は一覧の値に解決（listed=true）。一覧に無い id は「一覧に無い」で断る。
+    - 起動値の経路の src（agents/jai の launch.ts・adapter.ts・supervisor.ts、session-model.ts、agent-model-input.ts、launcher.ts）は基点と byte 一致。
+    - 修正版の test（1 file ずつ）: agent-catalog-jai 8 pass、jai-adapter 5 pass、session-model-launch 13 pass、session-model-center 16 pass、session-model-restore 7 pass。session-model-reject は 6 pass・2 fail（一時チャットの 2 件。断りの文は「center の state dir が分からない」）。同じ 2 件は基点でも落ちる。CI の center は同じ head で success。この host で落ちる原因は確かめていない。
+    - 取り出した基点（.test-tmp の下）では、ほかに 7 件落ちた（jai-adapter 1、session-model-launch 4、session-model-reject の codex 2）。原因は未確認。基点の test 結果は比較の根拠にしていない。
+    - plugin.ts の probe は、個人の認証の組が無いと project の構成が在っても auth_missing を返す。packages/agent-bridge はこの PR で変えていない。
+    - Project だけで動く提供版・SDK は、この repo の資料では見つからなかった。docs/project-credentials.md は、この repo にも隔離の SDK の dir にも無い（sam の言う資料はこちらでは未確認）。
+  - PR #113 へのコメント: exit の値は追記の時に壊れて失われた。Issue #112 へのコメント: exit の値は追記の時に壊れて失われた。モデル名・秘密の値は書いていない。
+  - 検証用に作った packages/center/.test-tmp の base-6c8e8f12 と probe-112 は消した（git が無視する場所）。mac200 の隔離 dir（/tmp/bantou-112-koube）は保持。
+  - 結論を agent-messenger で sam へ送る（この追記と同じ回に送信。成否は次の項で確かめて書く）。
+  - 未確認のまま: JAI に実際に渡った起動値（実 JAI の start に選んだモデルが載った事）と、実 JAI での 1 回の発言。リリース前の実機確認は未完了。
+  - 未実施（変わらず）: 実 JAI での起動・発言、既存 session の切り替えの実機確認、置き直し後の一覧の更新、稼働版の実症状との突き合わせ、.app・更新の tar への検査、隔離 dir の片付け、develop への merge、リリース。
+  - 再開の手順: (1) check_messages で sam の返信を読む (2) 実機確認は sam が指定した host・手順に従う。koube の既存の XDG を候補から参照する方式は使わない。ほかの session へは頼まない (3) 隔離 dir は sam の指示が在るまで保持 (4) merge・リリースは、0.1.125 の公開の後、最終 SHA の実機検証・独立レビュー・CI が揃い、sam の指示が在った後にだけ行う。
+- 上の項の訂正と、PR コメントの再投稿（2026-12-22、上の項より新しい。PR #113、head 5a886650 の時点）:
+  - 訂正: 上の項の「PR #113 へのコメント: exit=0」は誤り。その回の PR へのコメントは GitHub の 502 Bad Gateway で失敗していた（exit=0 は pipe の tail の終了コード。PR のコメント数は 2 のままだった）。Issue #112 へのコメント（issuecomment-7943350695）は投稿できていたが、1 行目が「PR に書いた: PR #113 のコメント（投稿に失敗）」という誤った文だった。
+  - 上の項の追記は commit 5a886650 として push 済み（local と remote の head は一致）。head 5a886650 の CI は center・contracts・screens・server の 4 件 success。sam への結論の送信は成功した。この追記の時点で sam の返信は届いていない。
+  - PR #113 へのコメントの再投稿（同じ見出しのコメントが無い事を確かめて 1 回だけ）: 投稿済み（issuecomment-7943559202）。
+  - Issue #112 のコメント（7943350695）の 1 行目の訂正: 訂正済み
+  - 未確認のまま: JAI に実際に渡った起動値（実 JAI の start に選んだモデルが載った事）と、実 JAI での 1 回の発言。リリース前の実機確認は未完了。
+  - 未実施（変わらず）: 実 JAI での起動・発言、既存 session の切り替えの実機確認、置き直し後の一覧の更新、稼働版の実症状との突き合わせ、.app・更新の tar への検査、隔離 dir の片付け、develop への merge、リリース。
+  - 再開の手順: (1) check_messages で sam の返信を読む (2) PR コメントが未投稿のままなら、同じ見出しのコメントが無い事を確かめて /tmp/bantou-112-pr-comment.md を投稿する（file が消えていれば上の項の内容から作り直す） (3) 実機確認は sam が指定した host・手順に従う。koube の既存の XDG を候補から参照する方式は使わない。ほかの session へは頼まない (4) 隔離 dir（mac200 の /tmp/bantou-112-koube）は sam の指示が在るまで保持 (5) merge・リリースは、0.1.125 の公開の後、最終 SHA の実機検証・独立レビュー・CI が揃い、sam の指示が在った後にだけ行う。
+- Project だけの認証と SDK の版の確認（2026-12-22、上の項より新しい。PR #113、head 6f4b9b29 の時点）:
+  - 上の項の追記は commit 6f4b9b29 として push 済み（local と remote の head は一致）。head 6f4b9b29 の CI は center・contracts・screens・server の 4 件 success。PR #113 への比較のコメントは再投稿できた（issuecomment-7943559202）。Issue #112 のコメント（7943350695）の 1 行目も訂正済み。
+  - sam の 08:36Z の指示: SDK の取得先のリリース・版の情報を読み取り、Project だけの認証に対応した版が配布済みかと、今の probe が Project だけの host を阻むかを確かめる。鍵の取得・別 repo や lock の変更・別 session への依頼・同じ認証の試行は禁止。モデル選択の修正と合成比較は確かめ済みとして、実 JAI の確認とは分ける。
+  - 確かめた事（読み取りだけ。SDK の download・鍵の取得・lock の変更・認証の試行はしていない）:
+    - JAI 側の Issue #48 は 2026-12-21 に CLOSED、PR #69・#71 は同日に main へ MERGED。
+    - sam が示した JAI 側の repo で、2 件の merge commit を含む最初の tag は v0.2.0（2026-12-21 公開）。v0.2.0 から v0.5.3（2026-12-22 公開）までの全部の Release に SDK の tgz が付いている。v0.1.19 から v0.1.23 までは 2 件を含まない。v0.2.0 の Release の本文に「会話認証を Project に統一した（Issue #48、PR #69・#71）」の行が在る。
+    - bantou の固定は 0.1.19（sdk.lock.json と plugins/jai/sdk.ts）。
+    - plugin.ts の 88〜94 行の probe は、個人の認証の組が無いと project の構成が在っても auth_missing を返す。JAI_PROJECT_API_KEY と project.json を読む所は plugins/jai と center/src/agents/jai に無い。auth-options.ts は project の名前を補うだけ。
+  - 結論: 対応版は配布済み。止まっている理由は、bantou の固定と probe が古い契約のままである事。固定の版上げと probe の直しは PR #113 の範囲の外で、行っていない。
+  - 未確認: この host（作業 host）には取得元の設定（env も設定 file も）と SDK の置き場が無く、bantou の正規の取得元が sam の示した repo と同じである事は確かめていない。0.2.0 以降の SDK が bantou の今の code と型・契約で合う事も確かめていない。
+  - Issue #112 への記録: 投稿済み（issuecomment-7943825212）。
+  - 未確認のまま: JAI に実際に渡った起動値（実 JAI の start に選んだモデルが載った事）と、実 JAI での 1 回の発言。リリース前の実機確認は未完了。
+  - 未実施（変わらず）: 実 JAI での起動・発言、既存 session の切り替えの実機確認、置き直し後の一覧の更新、稼働版の実症状との突き合わせ、.app・更新の tar への検査、隔離 dir の片付け、develop への merge、リリース。SDK の固定の版上げと probe の直しも未実施（指示が無い）。
+  - 再開の手順: (1) この結果を sam へ送り（この追記の次の回に送信。成否は次の項で書く）、check_messages で返信を読む (2) sam の指示が在るまで待つ。同じ認証の試行はしない。ほかの session へは頼まない (3) SDK の版上げと probe の直しを行う指示が在れば、docs/ops/release.md の 1.5 節の手順に従い、別の Issue・PR として扱うかを sam に確かめる (4) 隔離 dir（mac200 の /tmp/bantou-112-koube）は sam の指示が在るまで保持 (5) merge・リリースは、0.1.125 の公開の後、最終 SHA の実機検証・独立レビュー・CI が揃い、sam の指示が在った後にだけ行う。
+- 壊れた行の直しと、sam への送信の結果（2026-12-22、上の項より新しい。PR #113、head 3b81893e の時点）:
+  - 上の項の追記は commit 3b81893e として push 済み（local と remote の head は一致）。head 3b81893e の CI は center・contracts・screens・server の 4 件 success。PR #113 は OPEN・MERGEABLE。
+  - 直し: この file の 176・185・200 行に不正な byte が入っていた（commit 5a886650・6f4b9b29・3b81893e。271fcee9 までは正しい）。shell の変数の直後に全角の括弧を置いた追記で、値が抜けて括弧の byte が欠けた物。この commit で 3 行を直した。176 行の exit の値は元の値が分からないので「失われた」と書いた。185・200 行のコメントの番号は、GitHub の API で在る事を確かめられた時だけ書いている。1 回目の直し（200 行だけ）は、ほかの 2 行が残っていて書き込み前に止まり、失敗していた。
+  - agent-messenger で sam（xrx3v479）へ、Project だけの認証と SDK の版の結論・根拠・未確認・状態を送った。送信は成功（Message sent）。添えた案は、SDK の固定を Project 認証の版へ上げて probe を直す事（PR #113 の範囲の外。別の Issue・PR にするか、どの版へ上げるかは sam の指示待ち）。この追記の時点で sam の返信は無い。
+  - 未確認のまま: JAI に実際に渡った起動値（実 JAI の start に選んだモデルが載った事）と、実 JAI での 1 回の発言。リリース前の実機確認は未完了。bantou の正規の取得元が sam の示した repo と同じである事、0.2.0 以降の SDK が bantou の今の code と合う事も未確認。
+  - 未実施（変わらず）: 実 JAI での起動・発言、既存 session の切り替えの実機確認、置き直し後の一覧の更新、稼働版の実症状との突き合わせ、.app・更新の tar への検査、隔離 dir の片付け、develop への merge、リリース、SDK の固定の版上げと probe の直し。
+  - 再開の手順: (1) check_messages で sam の返信を読む (2) sam の指示が在るまで待つ。同じ認証の試行はしない。ほかの session へは頼まない (3) SDK の版上げと probe の直しの指示が在れば、docs/ops/release.md の 1.5 節の手順に従う (4) 隔離 dir（mac200 の /tmp/bantou-112-koube）は sam の指示が在るまで保持 (5) merge・リリースは、0.1.125 の公開の後、最終 SHA の実機検証・独立レビュー・CI が揃い、sam の指示が在った後にだけ行う (6) この file へ shell から追記する時は、変数を波括弧で囲むか、python で書く。
