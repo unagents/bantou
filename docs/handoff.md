@@ -829,7 +829,7 @@ Resume notes for the session developing bantou (compact / session switch).
 
 - branch: `refactor/cap-launch-options-126`、worktree: `.worktrees/issue-126`。基点は `origin/develop` 0224821b（当初の基点 0fb720ba から rebase 済み、衝突なし）。実装の commit は 82331b99。
 - rebase 前の状態はローカルの branch `backup/issue-126-pre-rebase`（4971bb17）に残してある。push していない。
-- push はこの追記の commit の直後に行う予定。成否は `git ls-remote --heads origin refactor/cap-launch-options-126` と Issue #126 のコメントで確かめること。PR は未作成。
+- **push は未完了**（2026-12-23）。`git push -u origin refactor/cap-launch-options-126` は `fatal: could not read Password for 'https://claude.cli@github.com': Device not configured` で失敗し、remote に branch は無い（`git ls-remote --heads origin refactor/cap-launch-options-126` が空）。認証エラーなので自動ではやり直していない。commit はローカルの worktree にだけある。PR は未作成。
 
 ### 実施内容
 
@@ -879,3 +879,11 @@ Resume notes for the session developing bantou (compact / session switch).
 3. 指示があれば develop 向けの PR を作る。その前に、レビュー後の直しの差分（`git diff backup/issue-126-pre-rebase~1 82331b99` ではなく、試験 file と `temp/temp-launch.ts` の `checkTempOptions`）を独立に再レビューする。
 4. develop が進んでいたら rebase し、`bun install --frozen-lockfile`、両 package の typecheck と `bun run test` を流して、失敗が上の 5 件のままかを比べる。
 5. merge 後に `backup/issue-126-pre-rebase` を消す。
+
+### 追記: push 失敗後の状態（2026-12-23 08:19 JST。上の「次に再開する手順」より新しい）
+
+- 確認できた事実: リポジトリの `.git/config` に `credential.username claude.cli` と `credential.helper store --file ~/.config/careery/git-credentials` がある。git は `claude.cli` のパスワードを求めて止まった。`gh auth status` は `tamamushi` でログイン済み、`gh api repos/unagents/bantou` の permissions は push: true。
+- `tamamushi` の認証へ切り替えた push は、設定済みのアカウントの迂回になるので、指示なしには行っていない。
+- Issue #126 への報告コメント（push 未完了、(a) `claude.cli` の認証を直す / (b) この push だけ `tamamushi` で行う、の判断依頼を含む）: 投稿済み（��。
+- 再開の手順は、上の 1〜5 の前に次を入れる:
+  0. Issue #126 または利用者の指示で push の方法が決まったら、`git push -u origin refactor/cap-launch-options-126` を行い、`git ls-remote --heads origin refactor/cap-launch-options-126` がローカルの HEAD と同じ SHA を返す事を確かめ、Issue に SHA をコメントする。force push はしない。
