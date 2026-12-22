@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import type { ModelCatalog } from "@agent-hand/bantou-agent-bridge/runtime";
 import { createNamedAgentStore, DefaultAgentError, DefaultModelError, defaultAfterRemoval, oldestAgentId, resolveDefaultId, type NamedAgentRecord } from "../src/named-agents.js";
-import { catalogFor } from "../src/agent-catalogs.js";
+import { catalogFor, setJaiModelsReaderForTest } from "../src/agent-catalogs.js";
 import { fillDefaultModels, MODEL_BACKUP_SUFFIX } from "../src/agents-migrate.js";
 
 let dir: string;
@@ -15,6 +15,9 @@ beforeEach(async () => {
   dir = await mkdtemp(join(base, "defmodel-"));
 });
 afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+// JAI の一覧は置き場の models.json から読む（#112）。この host に SDK が在っても結果が変わらない様、無い物として固定する
+beforeEach(() => { setJaiModelsReaderForTest(() => null); });
+afterEach(() => { setJaiModelsReaderForTest(null); });
 
 const cat = (ids: string[], rec = ids[0]!): ModelCatalog => ({ schemaVersion: 1 as never, recommendedModelId: rec, models: ids.map((id) => ({ id, label: id, value: `v-${id}` })) as never });
 const CATS: Record<string, ModelCatalog | null> = { claude: cat(["c-a", "c-b"], "c-b"), codex: cat(["x-a"]), jai: null };
