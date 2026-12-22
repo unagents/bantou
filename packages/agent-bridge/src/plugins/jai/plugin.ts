@@ -28,13 +28,44 @@ const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object
  * Project の鍵の在りかの有無。SDK 0.2.0 は Project の鍵だけで話し、個人の認証（credentials.enc・secret.key・JAI_API_KEY・JAI_USER_ID）は使わない。
  * 読み順は SDK と同じ: `JAI_PROJECT_API_KEY` → `<config>/jai-tui/project.json` → 旧 jai-studio の設定の profile `jai`（env が production の時だけ）。
  * 上位が在る時は下位を見ない（SDK は、在るのに空・崩れている上位から下位へ落ちない）。
- * 鍵の値は取り出さない・log に出さない。env は空でないか、project.json は在るかだけを見る。中身・権限の正しさは、起動の時の SDK の error に任せる。
+ * 鍵の値は取り出さない・log に出さない。使えない形（env の空・空白や制御文字、project.json の権限）は null にする。理由は jaiProjectKeyState が答える。
  */
-export async function jaiProjectKeyPlace(env: Record<string, string | undefined>, fs: Pick<HostFs, "exists" | "readFile">): Promise<JaiProjectKeyPlace | null> {
+export async function jaiProjectKeyPlace(env: Record<string, string | undefined>, fs: Pick<HostFs, "exists" | "readFile" | "mode">): Promise<JaiProjectKeyPlace | null> {
+  const s = await jaiProjectKeyState(env, fs);
+  return s === "env" || s === "project_file" || s === "legacy_profile" ? s : null;
+}
+
+/** 在りかは在るが、SDK が起動で必ず断る形（上流 v0.2.0 の project_key.rs の resolve と同じ規則）。 */
+export type JaiProjectKeyProblem = "env_empty" | "env_chars" | "file_perm";
+
+// Rust の str::trim・char::is_whitespace（White_Space）・char::is_control（Cc）と同じ集合
+const EDGE_WS = /^\p{White_Space}+|\p{White_Space}+$/gu;
+const BAD_CHAR = /[\p{White_Space}\p{Cc}]/u;
+
+const KEY_PROBLEM: Record<JaiProjectKeyProblem, string> = {
+  env_empty: "JAI_PROJECT_API_KEY が空または空白だけ（SDK は下位の project.json を見ない）",
+  env_chars: "JAI_PROJECT_API_KEY に空白または制御文字が入っている",
+  file_perm: "jai-tui の project.json が所有者以外に開いている（`chmod 600` で所有者だけが読み書きできる権限にする。既定 ~/.config/jai-tui/project.json）",
+};
+
+/**
+ * 在りかに加えて、値を取り出さずに分かる「使えない形」を答える。
+ * env は前後の空白を除いて空か、空白・制御文字が残るか。project.json は中身を読まず、unix で group/other に開いているか（host が mode を持つ時だけ）。
+ * project.json の中身（JSON の形・apiKey）は見ない。そこは起動の時の SDK の error に任せる。
+ */
+export async function jaiProjectKeyState(env: Record<string, string | undefined>, fs: Pick<HostFs, "exists" | "readFile" | "mode">): Promise<JaiProjectKeyPlace | JaiProjectKeyProblem | null> {
   const fromEnv = env.JAI_PROJECT_API_KEY;
-  if (fromEnv !== undefined) return fromEnv.trim() !== "" ? "env" : null;
+  if (fromEnv !== undefined) {
+    const key = fromEnv.replace(EDGE_WS, "");
+    if (key === "") return "env_empty";
+    return BAD_CHAR.test(key) ? "env_chars" : "env";
+  }
   try {
-    if (await fs.exists(join(jaiDefaultDir(env as NodeJS.ProcessEnv), "project.json"))) return "project_file";
+    const pj = join(jaiDefaultDir(env as NodeJS.ProcessEnv), "project.json");
+    if (await fs.exists(pj)) {
+      const mode = process.platform === "win32" || !fs.mode ? null : await fs.mode(pj);
+      return mode !== null && (mode & 0o077) !== 0 ? "file_perm" : "project_file";
+    }
     const home = env.HOME || homedir();
     const legacy = join(env.XDG_CONFIG_HOME || join(home, ".config"), "jai-studio", "config.json");
     if (!(await fs.exists(legacy))) return null;
@@ -73,8 +104,11 @@ export function createJaiPlugin(o: CreateJaiPluginOptions): AgentPlugin {
           const r = findJaiAddon(undefined, sdk);
           if (!r.ok) return { available: false, code: r.code, reason: r.reason };
           // 認証: SDK 0.2.0 は Project の鍵だけで話す。鍵の在りかの有無だけを見る（値は取り出さない）。個人の認証の file は見ない・要らない。
-          // 在りかが在って中身・権限が崩れている時は、ここで決めつけず、起動の時の error（auth_missing と直し方の文）に任せる。
-          if (!(await jaiProjectKeyPlace(host.env, deps.fs))) {
+          // project.json の中身（JSON の形・apiKey）が崩れている時は、ここで決めつけず、起動の時の error（auth_missing と直し方の文）に任せる。
+          // env の鍵の文字と project.json の権限は、値を取り出さずに分かるので、ここで「使えない」と答える（SDK は起動で必ず断る）。
+          const key = await jaiProjectKeyState(host.env, deps.fs);
+          if (key === "env_empty" || key === "env_chars" || key === "file_perm") return { available: false, code: "auth_missing", reason: KEY_PROBLEM[key] };
+          if (!key) {
             return { available: false, code: "auth_missing", reason: "JAI の Project の鍵が無い（JAI_PROJECT_API_KEY か、jai-tui の project.json）" };
           }
           // SDK を後から置いた時の一覧は manifest（登録の時に固まる）より新しい。probe の度に置き場から読み直して返す。

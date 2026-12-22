@@ -8,7 +8,7 @@ import { createRegistry, type AgentDeps, type AgentHandle, type RunRequest } fro
 import type { RunEnd, RuntimeEvent } from "@agent-hand/bantou-agent-bridge/runtime/events";
 import { runContractSuite } from "@agent-hand/bantou-agent-bridge/runtime/testing";
 import { testDeps } from "@agent-hand/bantou-agent-bridge/runtime/testing";
-import { createJaiPlugin, jaiCatalogNow, jaiProjectKeyPlace } from "../../../src/plugins/jai/plugin.ts";
+import { createJaiPlugin, jaiCatalogNow, jaiProjectKeyPlace, jaiProjectKeyState } from "../../../src/plugins/jai/plugin.ts";
 import { JAI_SDK_PINNED_VERSION, JAI_SDK_STAMP, jaiAddonName } from "../../../src/plugins/jai/sdk.ts";
 import { jaiSchemaInstruction } from "../../../src/plugins/jai/run.ts";
 
@@ -232,6 +232,14 @@ describe("jai plugin", () => {
     assert.equal(broken.available, false);
     const noAddon = files(); noAddon.delete(`/d/${JAI_SDK_PINNED_VERSION}/native/${jaiAddonName()}`);
     assert.equal((await probeWith(noAddon)).available, false);
+    // 鍵の在りかは在るが SDK が必ず断る形は、使えると答えない。理由に鍵の値を写さない
+    const spaced = await probeWith(files(), { env: { JAI_PROJECT_API_KEY: "sec ret" } });
+    assert.equal(spaced.available === false && spaced.code, "auth_missing");
+    assert.match(spaced.available === false ? spaced.reason : "", /空白または制御文字/);
+    assert.doesNotMatch(JSON.stringify(spaced), /sec ret/);
+    const blank = await probeWith(files(), { env: { JAI_PROJECT_API_KEY: "  " } });
+    assert.equal(blank.available === false && blank.code, "auth_missing");
+    assert.match(blank.available === false ? blank.reason : "", /空または空白だけ/);
   });
   test("probe: 認証は Project の鍵の在りかの有無だけ（SDK 0.2.0 の読み順。個人の認証の file・JAI_API_KEY は認証ではない）", async () => {
     const env = { HOME: "/h" };
@@ -256,6 +264,23 @@ describe("jai plugin", () => {
     assert.equal(await jaiProjectKeyPlace(env, mkfs({ [LEGACY]: JSON.stringify({ apiKey: "k" }) })), null, "トップレベルの鍵は読まない");
     assert.equal(await jaiProjectKeyPlace(env, mkfs({ [LEGACY]: "{not json" })), null);
     assert.equal(await jaiProjectKeyPlace(env, mkfs({})), null);
+    // SDK が起動で必ず断る形（上流 v0.2.0 の project_key.rs の resolve）。値を取り出さずに分かる物だけ
+    assert.equal(await jaiProjectKeyState({ ...env, JAI_PROJECT_API_KEY: "" }, mkfs({ [PJ]: "x" })), "env_empty");
+    assert.equal(await jaiProjectKeyState({ ...env, JAI_PROJECT_API_KEY: " \u3000\n" }, mkfs({ [PJ]: "x" })), "env_empty", "空白だけ（全角の空白を含む）");
+    assert.equal(await jaiProjectKeyState({ ...env, JAI_PROJECT_API_KEY: "  k\n" }, mkfs({})), "env", "前後の空白は除く");
+    for (const bad of ["a b", "a\tb", "a\u0000b", "a\u007fb", "a\u3000b"]) {
+      assert.equal(await jaiProjectKeyState({ ...env, JAI_PROJECT_API_KEY: bad }, mkfs({ [PJ]: "x" })), "env_chars");
+      assert.equal(await jaiProjectKeyPlace({ ...env, JAI_PROJECT_API_KEY: bad }, mkfs({ [PJ]: "x" })), null, "使えない env から下位へ落ちない");
+    }
+    if (process.platform !== "win32") {
+      const withMode = (mode: number | null) => ({ ...mkfs({ [PJ]: "x", ...legacy({ jai: { env: "production", apiKey: "k" } }) }), mode: async () => mode });
+      for (const open of [0o644, 0o640, 0o604, 0o660, 0o601]) {
+        assert.equal(await jaiProjectKeyState(env, withMode(open)), "file_perm");
+        assert.equal(await jaiProjectKeyPlace(env, withMode(open)), null, "開いた project.json から旧設定へ落ちない");
+      }
+      for (const closed of [0o600, 0o400, 0o700]) assert.equal(await jaiProjectKeyState(env, withMode(closed)), "project_file");
+      assert.equal(await jaiProjectKeyState(env, withMode(null)), "project_file", "権限を見られない時は決めつけない");
+    }
   });
   test("catalog: 置き場の models.json を呼ぶ度に読む（SDK を後から置いても次の plugin で一覧が出る）・無い／壊れていれば null", () => {
     let text: string | null = null;
