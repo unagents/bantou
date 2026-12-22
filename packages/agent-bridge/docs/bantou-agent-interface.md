@@ -348,21 +348,208 @@ interface UsageReport {
 - `message.partial` は `capabilities.partialOutput` が false なら出ない。Bantou は `message.committed` だけで画面を作れる。
 - 画面の hub（`seq`・buffer・resync）は Bantou の物。BantouAgent の `eventSeq` は購読の再開の為だけに使う。
 
-### 2.5 名前での分岐の置き換え（103-IF-W1 で追記中）
+### 2.5 名前での分岐の置き換え
+
+現行の名前での分岐（C-50〜C-59i、U-41〜U-43、C-20 の `jai:<model>`）は、次の問い合わせに置き換える。**agent 名の if を利用側に残さない。**
+
+| 現行の分岐（根拠） | 置き換え |
+|---|---|
+| 一時チャットは claude だけ（C-51） | `capabilities.tempChat` |
+| `conversationId !== "agent-assigned"` で記録に id が出るまで待つ（C-53） | `capabilities.continuation.assignedBy === "agent"` と `continuation.assigned` event |
+| claude の記録は `sessions.json`、他は `agent-sessions.json`（C-54・C-55） | **BantouAgent の外。** Bantou の記録の置き場の互換（前の版の center が claude として起こさない為）。agent 種別を「記録の version」で表すのは Bantou の責務。I/F に入れない（§2.9） |
+| `available` の時だけ restore で起こす。claude は無条件（C-59d） | `listAgents({fresh:true})` の `available`。claude 特例は Bantou の互換の判断（未決 U9） |
+| `capabilities.remoteUrl`（C-59a） | **端末の道の機能**（§6）。会話の道では使わない |
+| `capabilities.messenger === "stand-in"`（C-59b） | `capabilities.notice.inSession`（未決 U7） |
+| 使用量の見せ方 `agent === "jai"`・`jaiKeyField`・`freshStart: !isClaudeKind`（C-20・C-58、U-29・U-41） | `UsageReport` の `null` と `capabilities.usage`。「前の使用量を引き継ぐか」は `usage.updated` が来るまで null として扱う |
+| login の手順 `kind === "codex"`（U-42・C-40） | `capabilities.login.kind` と `beginLogin` の `instruction.kind` |
+| 許可の方式を持たない JAI（S-30b） | `capabilities.permissionModes` が空 |
+| tool 名での見せ方 command/read/edit…（U-40） | `ToolCallRecord.kind` |
+| `DEFAULT_AGENT = "claude"`・`agentOf` の既定（C-50・C-59e） | **Bantou の既定の選び方。** 既定の `agentId` は Bantou の設定が持つ。BantouAgent は既定を持たない |
+| モデルの検証・既定値の補い（CD-14・CD-15・C-59g） | `listModels` の `recommended` と `ModelInfo.id` の検証 |
+| `workerArgs`（worker の claude に足す生の引数。C-48・U-35） | `agentOptions`（`AgentOptionSpec` で宣言された項目）。**生の CLI 引数の自由入力は I/F に出さない**（未決 U5） |
 
 ### 2.6 状態の照会
 
+```ts
+interface RunStatus {
+  runId: RunId; sessionKey: Maybe<SessionKey>;
+  state: RunState;                                  // §3.1
+  endedAs: Maybe<RunEnd>;                            // state === "ended" の時
+  continuation: Maybe<ContinuationRef>;
+  currentTurn: Maybe<{ turnId: TurnId; turnSeq: number; startedAt: string; byAgent: boolean }>;
+  pendingAsks: Array<{ askId: AskId; ask: AskPayload }>;  // 開いた時に待ちの問いを引く（C-62・U-13）
+  progress: { background: Maybe<number>; subagents: Maybe<number> };
+  usage: Maybe<UsageReport>;
+  lastEventSeq: number;
+  lastError: Maybe<AgentErrorInfo>;
+}
+```
+
+- 戻りは**読むだけ**。副作用なし（表 3 の `status`）。
+- `sessionKey` から引いた時、動いている run が無ければ `not_running` を投げず、`state: "ended"`・`endedAs` の最後の値を返す（保持の範囲）。run が 1 度も無ければ `null`（呼出側が `RcStatus` の stopped とする）。
+- Bantou の状態（starting/ready/busy/stopped/failed。C-04 の `STATE_OF`）への写しは **Bantou の責務**: `starting→starting`、`idle→ready`、`running`・`waiting_ask`→`busy`、`ended(failed)→failed`、`ended(その他)→stopped`。
+
 ### 2.7 作業 4 の項目ごとの受け方
+
+「操作」は §2.3〜2.4 の名前。根拠は表 2 の項目番号と行 ID。
+
+| # | 項目 | 受け方 | 根拠・備考 |
+|---|---|---|---|
+| 1 | 起動 | `startSession`（対話）・`runOnce`（Worker）。再開 = `continuation` を渡す。リセッション = `continuation` 無し + `firstMessage` | C-01・C-10〜C-14・C-37、S-01 |
+| 2 | 送信 | `send` | C-02・C-15・C-18 |
+| 2b | 追加送信（busy 中） | `send` の `whenBusy: "queue"` と `SendReceipt.queued` | C-02 の `queued`。codex の端末の queue（CD-05・CD-06）は向こう側 |
+| 2c | 添付 | `UserInput.attachments`（path 渡し。保存・検証は Bantou） | C-02・C-15、U-03・U-46・U-48 |
+| 3 | 逐次出力 | `message.partial` | C-03・C-60、U-05〜U-07。`capabilities.partialOutput` |
+| 4 | メッセージ確定 | `message.committed`（と `message.delivered`） | C-03・C-70、U-08、CD-05・CD-08（発言が届いた確認） |
+| 5 | Tool Call と結果・複数結果 | `toolcall.started`・`toolcall.result`・`getToolCall`・`listToolCalls`。**1 call に結果は最大 1。複数の畳みは向こう側、どれを畳んで出すかは Bantou** | 表 2 の 5、C-03・C-71、U-09・U-10 |
+| 6 | 承認 yes/no | `ask.opened(kind:"permission")` と `answerAsk(allow\|deny)` | C-06・C-16、U-11 |
+| 7 | 選択型の質問と回答 | `ask.opened(kind:"question")` と `answerAsk(answer)` | C-06、U-12 |
+| 7b | 自由記述の質問と回答 | `AskPayload.questions[].freeText` と `answerAsk(answer)`（label の配列の 1 要素として text を運ぶ。現行の細部は未精査、未決 U6） | 表 2 の 7b |
+| 7c | 計画の確認 | `ask.opened(kind:"plan")` と `answerAsk(allow\|deny)` | 表 2 の 7c |
+| 8 | 状態 | `state.changed`・`getRunStatus` | C-04・C-20、U-25・U-28 |
+| 8b | 進捗 | `progress.changed` | C-20（backgroundCount）、U-25 |
+| 8c | 使用量 | `usage.updated`・`RunStatus.usage`・`RunResult.usage`。測れない = `null` | C-20、U-29 |
+| 9 | ターン終了 | `turn.ended` | C-04・C-20、U-30 |
+| 9b | 実行終了 | `run.ended`（`RunEnd`） | C-05、U-30 |
+| 10 | 中断 | `interrupt` | C-07・C-17、U-15 |
+| 10b | 停止 | `stop` | C-09・C-33、U-16・U-17 |
+| 11 | 再開 | `startSession({continuation})`・`continuation.assigned` | C-01・C-12・C-36、S-16 |
+| 11b | リセッション | `startSession`（`continuation` 無し・`firstMessage` あり）。区切り（divider resession）は Bantou の hub に入れる | C-37、U-02 |
+| 12 | モデルの変更 | **操作を作らない。** Bantou がセッション設定に持ち、次の `startSession` の `model` に渡す。反映は「stop(reason:"restart") → startSession」。`listModels` で選べる値を知る | C-08・C-44・C-17、U-20 |
+| 12b | 許可の方式の変更 | 同上（`permissionMode`）。選べる値は `capabilities.permissionModes` | C-08、S-30b |
+| 12c | 追加指示の変更 | 同上（`instructions`）。`capabilities.instructions === "frozen-at-session-start"` の agent は、反映に「会話を保った再起動」が要る（#94）。保った再起動が出来るかは `capabilities.restartKeepsConversation`。これを見て再起動するかは Bantou | C-30、U-22 |
+| 13 | Worker での実行 | `runOnce` | S-01〜S-02・S-15〜S-19 |
+| 13b | 構造化結果 | `RunOnceRequest.outputSchema` と `RunResult.structured`。Center では未使用（表 2 の 13b）。Server の Worker で使う | S-07・S-18 |
+| 14 | MCP 設定 | `StartRequest.mcpServers`・`RunOnceRequest.mcpServers`（共通形の `McpServerDef`） | C-45、S-08 |
+| 15 | 認証参照 | `CredentialRef`（start に渡す）と §2.3.5 の login 系 | C-40・C-41、S-11 |
+| 16 | タイムアウト | `timeouts`（start・最初の発言・停止の猶予）、`RunOnceRequest.timeoutMs`。上限を越えたら `AgentError(kind:"timed_out")` か `RunEnd(outcome:"timed_out")` | C-01・C-09・C-22・C-34、S-17。Center と plugin の二重の保険は残す |
+| 17 | 履歴取得 | `readHistory`（agent 側の記録）。Bantou の履歴（画面）は Bantou の hub | C-19・C-12・C-61、`capabilities.history` |
 
 ### 2.8 棚卸しで見つかった追加項目の受け方
 
+| 項目 | 受け方 | 根拠・備考 |
+|---|---|---|
+| 能力表・モデル一覧（18） | `listAgents`・`getCapabilities`・`listModels` | C-22・C-50〜C-59i、CD-14・CD-15、S-13・S-14 |
+| 二重起動の防止（19） | `startSession` の `sessionKey` の排他（`AgentError(kind:"locked")`）。Bantou の `process-guard`（lock file・`kill(pid,0)`）は **BantouAgent の向こう側へ移る**。鍵は `sessionKey`。他の center が生きて持つ lock の扱いも向こう側 | C-21。PID は出さない |
+| 孤児の回収（19） | `reclaimOrphans({ownerKey})`。start の前に呼ぶ（Center）、Server 起動時に呼ぶ（S-20）。`startSession`・`runOnce` が内部でも呼んでよいかは向こう側 | C-35、S-20 |
+| 知らせの差し込み（20） | `send`（`origin.kind: "peer" \| "system"`）+ `SendReceipt` / `message.delivered`。端末へ書かない（会話の道では `send` に一本化済み） | C-34・C-18、CD-05。codex の queue 子 process は向こう側。`unknown` の時は入れ直さず記録で確かめる（C-34 の既存挙動）。未決 U7 |
+| 実行 file の確認・版（21） | `listAgents` の `available`・`unavailableReason`・`version` | C-22・C-42 |
+| 一時チャット（22） | `startSession({ tempChat: { toolPolicy } })`。道具の判定（allow/deny は画面に出さず、ask だけ出す）は `toolPolicy` と `ask.opened` で受ける。`capabilities.tempChat` が前提 | C-14・C-51・C-63 |
+| 使用量・context | `usage.updated`・`UsageReport` | C-20、S-28d |
+| 自動の起こし直し | `run.restarted` | C-05・C-01 |
+| agent が自分で始めた turn | `turn.started.byAgent` | C-04（`cause:"output"`） |
+| 発言が届いた確認 | `message.delivered` | CD-05・CD-08 |
+| 発言元（peer・center） | `UserInput.origin` | C-18、C-04 の `user_message(from peer)` |
+| Worker の許可の問いに全て deny | `RunOnceRequest.approval: "deny-all"` | S-10 |
+| Worker の生ログ（jsonl） | `diagnostic` event（不透明な 1 行。解釈しない） | S-03。未決 U8 |
+| Worker の job の孤児・停止 | `runOnce.ownerKey`・`stop`・`reclaimOrphans` | S-04〜S-06・S-20 |
+| 計画の確認 | `ask.opened(kind:"plan")` | 表 2 の 7c |
+
 ### 2.9 I/F に入れない物
+
+| 物 | 理由 | 根拠 |
+|---|---|---|
+| 会話の途中でモデル・許可の方式を変える口（`setModel`・`setPermissionMode`） | 決定済み。Bantou が設定を持ち、次の start に渡す | C-08・C-17、表 2 の 12・12b |
+| セッションの設定の保存・登録（`supervisor.add/remove/list`・`setAgentConfig` 等） | Bantou の物。BantouAgent は run を持つだけ | 表 3 |
+| 履歴の保存・頁・購読・buffer・resync（hub・event-log） | Bantou の物 | C-60〜C-62・C-70〜C-76、U-05・U-06 |
+| tool call の畳み・画面での出し方 | Bantou の物（共通の結果照会は向こう側） | U-10 |
+| cap の承認台帳（`resolveApproval`・`approvalsChanged`） | Bantou 自身の物。Tool の許可（`answerAsk`）とは別系統 | U-33、C-66 |
+| 入力 lock・添付の検証と保存・アップロードの分割 | Bantou の物 | C-15、U-03・U-46〜U-48 |
+| 変更ファイル一覧 | agent の実行ではない（git の差分） | U-34 |
+| agent の plugin の取得・配置・catalog の採用・同期 | Kuroco SDK の「取得先照会・検証・配置」と Bantou の採用の話。実行の操作ではない（未決 U1） | C-43、CD-18、S-22・S-23 |
+| agent の削除の引継ぎ・移行（`agent-delete-handover`・`agents-migrate`） | Bantou の記録の整合。agent の実行ではない | CD-16・CD-17 |
+| 記録 file の置き場の分け（`sessions.json` と `agent-sessions.json`） | Bantou の互換の問題 | C-54・C-55 |
+| 古い client との互換（`conversation-compat`） | Bantou の protocol | CD-19、U-26 |
+| Desktop が Center の sidecar を spawn・終了を監視 | agent ではない | U-45・U-49 |
+| `bantou` CLI が Server 自身を子として起動・引継ぎ | agent ではない | S-34 |
+| Web の relay・SSE・Center の MCP tool | agent ではない（Center への呼び出し） | U-37〜U-39・U-47 |
+| `packages/legacy-wrapper-stub` | 届く物 0 件（廃止済み） | `usage-server.md` の「packages/legacy-wrapper-stub」の記載 |
+| `claude remote-control` の URL 待ち（`capabilities.remoteUrl`） | 端末の道の機能。§6 | C-59a・C-30 |
+| 端末の入力・リサイズ（`terminalInput`・`terminalResize`・`terminalOutput`） | 今は案内の 1 行を流すだけ・何もしない。§6 | C-65 |
+| CLI の生の出力・OSC・hook の POST・rollout file の解析 | plugin の内側（利用側に出さない） | C-32・CD-07〜CD-09・S-28b〜S-28f |
+| PID・process group・signal・spawn の引数・env の組み立て | 利用側の契約に出さない（BantouAgent の外の責務） | C-33・C-30・S-04・S-12・S-31 |
 
 ---
 
 ## 3 状態遷移とエラー
 
-（追記中）
+### 3.1 状態（run）
+
+```
+        startSession / runOnce
+              │
+          starting ──(失敗)──────────────▶ ended(failed)
+              │ ready
+              ▼
+   ┌────────▶ idle ◀───────────────┐
+   │   send(or 自発の turn)        │ turn.ended
+   │          ▼                    │
+   │       running ──ask.opened──▶ waiting_ask
+   │          │ ◀──ask.closed──────┘
+   │          │ interrupt → turn.ended(interrupted) → idle
+   │          │ stop / 異常 / timeout
+   │          ▼
+   └──── stopping ──────────────▶ ended(completed | failed | stopped | timed_out)
+```
+
+- `run.restarted`（plugin の自動の起こし直し）の間は `starting` に戻る。`runId` は変えない（C-05）。
+- 起動中の `running` の記録は表示用で、状態を動かさない（C-04）。`ended` の後の status は無視する。
+- `runOnce` は `idle` を持たない: `starting → running → (waiting_ask) → ended`。1 回の依頼が終わる = `run.ended`。
+- **ターンの状態**: `turn.started → (toolcall.* / message.* / ask.*)* → turn.ended(success | error | interrupted)`。1 run に複数のターン。agent が自分で始めるターン（`byAgent`）がある。**ターンの終わりは run の終わりではない。**
+- **セッションの状態は Bantou の物**（登録済み・眠り・停止・起床中。表 3、U-16〜U-18）。BantouAgent は run の状態だけを持つ。
+
+遷移の所有:
+
+| 遷移 | 起こす物 |
+|---|---|
+| `starting → idle`・`running → idle` | BantouAgent（Kuroco の状態管理） |
+| `idle → running`（`send`）| `send` |
+| `running → waiting_ask → running` | agent の問い ↔ `answerAsk` |
+| `* → stopping → ended` | `stop`・timeout・異常 |
+| セッションの `sleep`・`wake`・`restart` | Bantou（`stop` と `startSession` の組み合わせ） |
+
+### 3.2 エラー
+
+```ts
+interface AgentErrorInfo {
+  kind: AgentErrorKind;
+  code: string;                  // 小さな閉じた集合（下の表）。CLI の終了 code・生の出力は入れない
+  message: string;               // 人が読む文。log・画面用
+  phase: "start" | "send" | "run" | "stop" | "query";
+  retryable: boolean;
+  capability?: string;           // kind:"unsupported" の時、足りない能力の名前
+}
+type AgentErrorKind =
+  | "unsupported" | "unavailable" | "auth_required" | "locked" | "invalid_request"
+  | "not_running" | "already_resolved" | "timed_out" | "aborted" | "spawn_failed"
+  | "initialize_failed" | "permission_denied" | "agent_failed" | "internal";
+```
+
+操作の失敗は、`AgentError`（`AgentErrorInfo` を持つ Error）を **reject** する。run の途中の失敗は `run.ended`（`error` つき）と `notice` で届く。
+
+| kind | 意味 | 誰が受けて何をするか |
+|---|---|---|
+| `unsupported` | その agent は機能を持たない（`capability` に能力名）。例: 許可の方式の変更が無い、`readHistory` が無い | 利用側は **先に `capabilities` を見て** 口を出さない。呼ばれたら Bantou は画面に「この agent では使えない」を出し、**代わりの値を作らない**（C-08・S-30b） |
+| `unavailable` | 実行 file が無い・SDK が無い・probe が時間切れ。`executable_missing` 等 | Center は起動を断り、一覧に `unavailableReason` を出す（C-59h・C-22） |
+| `auth_required` | login が要る | Center が login の流れを出す（U-31・U-32） |
+| `locked` | 同じ `sessionKey` が既に動いている | Center は起動を断る（二重起動の防止。C-21）。他の center が生きて持つ場合も同じ |
+| `invalid_request` | 引数が不正（未知の model・許可の方式・outputSchema を持てない agent 等） | 呼出側の誤り。Bantou は設定の検証で先に弾く（C-59g） |
+| `not_running` | run が starting・ended | `send` の呼出側が断る（C-18） |
+| `already_resolved` | 先着で閉じた問い | 無視する（C-06） |
+| `timed_out` | start・最初の発言・停止の上限 | start の失敗 → `RcStatus` の error。停止 → 強制の停止へ。Center の上限と plugin の上限の二重（表 2 の 16） |
+| `aborted` | `abort` signal・`stop` | 正常の停止として扱う |
+| `spawn_failed`・`initialize_failed`・`permission_denied` | 起動の段階の失敗（C-05 の code） | Center は `RcStatus` の error と `notice` を 1 件。起動を再試行するかは Bantou の方針（自動の起こし直しは向こう側が 1 回。C-01） |
+| `agent_failed` | 実行中の異常 | `run.ended(failed)`。Bantou は `failed` とし、`notice` を 1 件（plugin の `FAILURE_NOTICES` と重ねない。C-05） |
+| `internal` | 契約違反・予期しない状態 | log。run を `failed` に |
+
+### 3.3 未対応の機能の表し方
+
+1. **能力で先に分かる**: `capabilities` の値で表す。`permissionModes: []`（変更不可）、`usage.percent: false`、`history.source: "none"` など。
+2. **値は `null`**: 測れない・対応しない値は `null`。`0`・空文字・既定値で代用しない（`UsageReport`・`RunResult.structured`・`RunStatus`）。
+3. **呼ばれたら `AgentError(kind:"unsupported")`**。黙って無視しない。暗黙の代替（別の方法で近い事をする）もしない。
+4. **名前で分岐しない**: Bantou は `agentId` を見て分岐せず、`capabilities` で分岐する。
+
+---
 
 ## 4 現行利用箇所と新 I/F の対応表
 
@@ -374,8 +561,98 @@ interface UsageReport {
 
 ## 6 pty の道の扱い
 
-（追記中）
+棚卸しの C-30〜C-37 は、`remote-control.ts` と `InteractiveAgentAdapter`（pty wrapper 越しに CLI を起こし、画面・記録 file・hook から状態を読み、端末へ文を書く道）。
+
+**判断: 利用者向けの機能としては使われていない。BantouAgent の操作では受けず、「置き換えの対象外」とする。** ただし、その道が果たしていた**目的**のうち、会話の道にも要る物は §2 の操作で受ける。
+
+根拠:
+
+- UI・API の経路は全て会話の道（`ConversationSupervisor`）。`sessions.ts` の `supervisor.*` の呼び出し 86 行は全て会話の supervisor（表 3）。UI の送信・中断・承認・停止は会話の道を通る（U-01・U-11・U-15・U-16）。
+- 端末の購読は **案内の 1 行を 1 回流して開いたままにするだけ**。`terminalInput`・`terminalResize` は何もせず false を返す（C-65、CD-19）。端末の出力を使う画面は無い。
+- pty-wrapper は廃止済み。`packages/legacy-wrapper-stub` は stderr に 1 行書いて exit 1 するだけで、届く物は 0 件（usage-server.md、S 範囲）。
+- `agents/types.ts` の端末の道の部品（`sendText`・`createSignals`・`canResume`・`resumeFailed`・`wrapperStopHow`）は、JAI にそもそも無い（CD-11）。会話の道の hook は `routeHookEvents` が捨てる（C-32 の「二重を避ける」）。
+- 棚卸しの注記: 「会話の道に置き換わりつつあるが、基の SHA では両方在る」（`usage-center.md` の全体像）。
+
+| 行 | 内容 | 判断 | 目的が残る物の行き先 |
+|---|---|---|---|
+| C-30 | 端末の道で起動（pty wrapper・CLI の全引数） | **置き換えの対象外**（CLI の引数・wrapper・`CLAUDE_CONFIG_DIR` は契約に出さない） | 起動 = `startSession` |
+| C-31 | 端末へ文を書く手順（bytes・間隔・Enter） | **対象外**（pty の byte） | 送信 = `send`、追加送信 = `whenBusy:"queue"` |
+| C-32 | 画面・OSC・rollout・hook から作業状態を読む | **対象外**（画面の文言・OSC は plugin の内側） | 状態 = `state.changed`、会話 id = `continuation.assigned` |
+| C-33 | 端末の道の停止（`signal`・`close-pty`） | **対象外**（PID・signal） | 停止 = `stop` |
+| C-34 | 知らせを会話へ入れる（codex の queue 子 process） | **操作で受ける**（会話の道は `send` に一本化済み。表 2 の 20） | `send(origin: peer/system)`・`message.delivered` |
+| C-35 | 孤児 process の回収（`--name` の照合・PID） | **操作で受ける**（PID の代わりの鍵） | `reclaimOrphans({ownerKey: sessionKey})` |
+| C-36 | 続きから起動できるか・失敗の判定（`--continue`） | **対象外**（`--continue` の挙動）。目的（続きの可否）は能力で受ける | `capabilities.continuation`・`startSession({continuation})`・`run.restarted` |
+| C-37 | 新しい会話で起こし直す（restartFresh） | **操作で受ける**（会話の道でも使う） | `startSession`（`continuation` 無し・`firstMessage`） |
+| C-59a | remote の URL を待つ | **対象外**（端末の道だけ） | — |
+| C-65 | `terminalOutput`・`terminalInput`・`terminalResize` | **対象外**（今は案内の 1 行・何もしない） | Bantou の GraphQL の互換のまま（BantouAgent に関係しない） |
+
+注意: 「使われていない」の判断は棚卸し（基 `e4cc39e9`）の行からの判断で、`remote-control.ts` が起動する経路が本当に 0 かは、コードの実行での確認をしていない（未決 U10）。
+
+---
 
 ## 7 未決
 
-（追記中）
+各案と推奨。番号は文書の中で参照する（U1〜）。
+
+**U1. plugin の取得・配置・catalog の採用を BantouAgent の操作に入れるか（C-43、CD-18、S-22・S-23）**
+- 案 A: 入れない。Kuroco SDK の取得・配置は「実行の操作」とは別の窓口で、Bantou が catalog の採用・同期の時に直接呼ぶ。
+- 案 B: `listAgents` の延長として BantouAgent に置く。
+- **推奨 A**。実行の操作と取得の操作は呼出者・時機が違う（daemon 起動時・admin の操作）。#103 の範囲は「agent の実行」。
+
+**U2. `sessionKey` を何にするか。改名の扱い（表 3 の改名 `:2535`・`:2587`）**
+- 案 A: セッションの名前をそのまま使う。改名 = `stop` → 新名で `startSession`（現行の `remove`/`add` と同じ）。
+- 案 B: Bantou が不変の id を振る。改名しても変わらない。
+- **推奨 B**。lock・孤児の回収の鍵が改名で変わると、二重起動の防止（C-21）が切れる。なお現行の記録は名前が鍵なので、記録に id を足す互換の作業が Bantou に出る。
+
+**U3. 対話の 1 起動（run）と「会話を保った再起動」の関係（#94、C-05）**
+- 案 A: 再起動は `stop(reason:"restart")` → 新しい `startSession({continuation})`（run が変わる）。
+- 案 B: 1 つの run の中で設定を差し替える `restart` 操作を足す。
+- **推奨 A**。決定済みの方針（会話の途中で設定を変える口は作らない）に沿う。`capabilities.restartKeepsConversation` が false の agent は、再起動で会話が切れる事を Bantou が画面で出す。
+
+**U4. `readHistory` の戻りと、Bantou の hub への取り込みの境界（C-19、表 2 の 17）**
+- 案 A: 共通の `AgentEvent` 列で返す（`message.committed`・`toolcall.*`）。
+- 案 B: 取り込み専用の形（`HistoryTurn[]`）を作る。
+- **推奨 A**。hub は確定 event を積む（C-70）ので、同じ形で受けられる。claude の jsonl 末尾 16MB の制限は向こう側。
+
+**U5. `workerArgs`（worker の claude に足す生の引数。C-48・U-35・U-36）の置き換え**
+- 案 A: `agentOptions`（宣言された設定項目）に置き換え、生の引数は廃止する（互換の移行が要る）。
+- 案 B: 不透明な `providerOptions: Record<string, unknown>` を足す（agent ごとに意味が違う）。
+- 案 C: 現行どおり生の引数（契約に CLI 固有の引数が出る。方針に反する）。
+- **推奨 A**。既存の利用者の設定（Center 全体の `workerArgs`）の読み替えが要るので、**挙動を保つ条件**と衝突しないか、103-IF-W2 の受入条件で扱う。
+
+**U6. 自由記述の質問の運び方（表 2 の 7b。現行は「label の配列」で運ぶ細部が未精査）**
+- 案 A: `answer.answers[問い id] = [text]`（現行に合わせる）。
+- 案 B: `AskDecision` に `{kind:"text"; text}` を足す。
+- **推奨 B**。選択と自由記述が型で分かれる。ただし現行の挙動を確かめた上で決める（未精査）。
+
+**U7. 知らせ（notice）の `whileBusy` の挙動と、`messenger: "stand-in"` の能力（C-34・C-59b、CD-04〜CD-06）**
+- 案 A: `send` に一本化し、届き方は `message.delivered`（`delivered|queued|unknown`）で返す。`messenger` の能力は Bantou の登録の話として別（BantouAgent に入れない）。
+- 案 B: `enqueueNotice` を別の操作として足す。
+- **推奨 A**。会話の道は既に `send` に一本化されている。`messenger` が agent の能力か Bantou の登録の方式かは、C-47（対象外の節）の確認が要る。
+
+**U8. Worker の生ログ（jsonl。S-03）**
+- 案 A: `diagnostic` event（不透明な 1 行）を残す。
+- 案 B: 入れない（Kuroco 側の診断に任せ、Bantou の jsonl は無くなる）。
+- **推奨 A**。調査に使う既存の挙動を保つ。形は解釈しない。
+
+**U9. restore で claude だけ無条件で起こす特例（C-59d・C-59e・C-59f）**
+- 案 A: Bantou が互換の特例として残す（`agentId` ではなく「記録に `agent` 欄が無い物」で判断する）。
+- 案 B: 全 agent を `available` で判断する。
+- **推奨 A**（記録の有無で判断）。挙動を保つ為。名前の if は消せる。
+
+**U10. pty の道の最終確認（§6）**
+- 案 A: 103-IF-W2 の対応表の作成時に `remote-control.ts` の呼び出し経路を確かめ、0 なら「対象外」を確定する。
+- 案 B: 今の判断で確定する。
+- **推奨 A**。
+
+**U11. `kind` の分類（`ToolCallRecord.kind`）が Bantou の画面の見せ方（U-40）を満たすか**
+- 案 A: `command/read/edit/search/web/subagent/other` の 7 種を共通の語彙として Kuroco に求める。
+- 案 B: Bantou が `displayName` と `input` から見せ方を決める。
+- **推奨 A**。Bantou に名前の分岐が戻る事を避ける。
+
+**U12. 使用量の更新の頻度・出所（C-20、S-28d）**
+- 案 A: `usage.updated` を event で出す。取得の頻度は向こう側。
+- 案 B: `getUsage` の取得の操作を足す。
+- **推奨 A**。`getRunStatus.usage` で最新が引ける。
+
+（103-IF-W1 で書き切れなかった物は report に書く。）
