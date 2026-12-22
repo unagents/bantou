@@ -107,6 +107,31 @@ for await (const message of kuroco.query({ prompt })) {
 
 ターンの終了とストリームの寿命を同一視しない。ターン終了後のサブエージェント等の出力の扱いを後続のKuroco I/F設計で明確にする。
 
+### 2.3.1 受信メッセージと処理パターン（2026-12-22 18:11 JST合意）
+
+既存の共通kindをそのまま移植する方針。文章の生成途中の差分（`partial`）は共通I/Fに含めず、確定した `assistant_block` を渡す。1回のquery中にmessageは発生順に複数回返り、同じkindが複数回発生する場合や発生しないkindもある。Bantouは受信ごとに `message.kind` を判別する。
+
+| kind | Bantou側の現行処理目的 |
+|---|---|
+| `user_message` | ユーザー発言の記録、ターン開始 |
+| `assistant_block` | 確定した本文・思考の表示、履歴 |
+| `tool_call` | ツール開始の表示、実行状態の追跡 |
+| `tool_result` | ツール呼出IDとの対応、結果表示・状態更新 |
+| `task` | サブエージェント・バックグラウンド作業の進捗 |
+| `ask` | 承認・質問・計画を画面に表示し回答待ちへ |
+| `ask_resolved` | 対応する問いの回答済み・取消の反映 |
+| `status` | セッションの起動・稼働・待機等の状態管理 |
+| `context` | コンテキスト使用量の表示 |
+| `provider_session` | エージェント側セッションIDの保存・引継ぎ |
+| `divider` | 会話の区切り、再起動等の表示 |
+| `turn_end` | 1回の応答の完了／失敗／中断 |
+| `run_end` | 実行の終端と最終結果 |
+| `notice` | 通知・警告・エラーの表示 |
+
+現行型の基点：[`runtime/events.ts`](https://github.com/unagents/bantou/blob/develop/packages/agent-bridge/src/runtime/events.ts)。各kindのフィールドを現行定義から引き継ぐ。Hub購読の再同期（`resync`）や実行内部の制御印（`ask_order`・`send_wait`）は上表の表示・実行メッセージとは異なる。これらの内部機構の扱いは既存利用箇所に照らして後続の詳細設計で整理する。
+
+**ストリーム表示の取り決め**：確定本文の出力と実行の完了を混同しない。ツール・task・質問・状態・使用量等は発生時に受信し処理できる。本文をすべての実行完了まで溜めるという意味ではない。
+
 ### 2.4 利用順序
 
 ```text
