@@ -61,19 +61,20 @@ interface AgentDefinition {
 }
 ```
 
-- `repo` はプラグイン配布元を指定する。`versions.json` は持たない。配布元の指定形式と配布版の解決・検証情報取得の方法は未確定。`load` は配布物の取得・検証・配置と定義登録を行い、モデル生成は行わない。
-- `LoadedAgentInfo` は取得した agent、source、version、target、sha256、archive、defaultModel のメタデータ。`models` は `agent.listModels()` から取得し、`entry` はLoadAgent内部の配布物解決情報とする。`LoadedAgentInfo` には `models` と `entry` を返さない。検証実装の補助参照 `agent.info()` と `localNodeModules` は検証用であり、上記の必須I/Fには含めない。現行の検証コードが返す `models` と `entry` は、今回の設計修正に合わせて正式実装時に削除する（修正後の返却型は未検査）。
+- `repo` はプラグイン配布元を指定する。`versions.json` は持たない。配布元がその時点で提供する配布物を取得し、配布物内の `manifest.json` の `version` をその配布物の版として扱う。過去の版一覧・選択・遡及管理は行わない。配布元の指定形式と検証情報取得方法は未確定。`load` は配布物の取得・検証・配置と定義登録を行い、モデル生成は行わない。
+- `LoadedAgentInfo` は取得した agent、source、version、target、sha256、archive、defaultModel のメタデータ。`version` は取得した配布物のmanifest.versionである。`models` は `agent.listModels()` から取得し、`entry` はLoadAgent内部の配布物解決情報とする。`LoadedAgentInfo` には `models` と `entry` を返さない。検証実装の補助参照 `agent.info()` と `localNodeModules` は検証用であり、上記の必須I/Fには含めない。現行の検証コードが返す `models` と `entry` は、今回の設計修正に合わせて正式実装時に削除する（修正後の返却型は未検査）。
 - `Model` はプラグインの生成関数から戻る実体。LoadAgent内でprovider固有のオブジェクトを作り直したり、実行・認証・会話を管理したりしない。型の内部構造は実行側との共通契約で定義する。
 
 #### 1.4.2 配布物の構造
 
-配布物に `versions.json` は設けない。版・対応OS/CPU/runtime・アーカイブ・検証用digestをどの配布元情報から取得するかは別途決定する。
+配布物自体に `manifest.json` を1つ持ち、その時点の `version` を記載する。別途 `versions.json` や過去版の一覧を設けない。対応OS/CPU/runtime・検証用digestの取得方法は別途決定する。
 
 アーカイブ直下の manifest.json：
 
 ```json
 {
   "agent": "example",
+  "version": "1.0.0",
   "entry": "./agent.mjs",
   "models": ["model-a", "model-b"],
   "defaultModel": "model-a"
@@ -81,7 +82,7 @@ interface AgentDefinition {
 ```
 
 - 検証で確認した1アーカイブ＝1エージェントの構成を記録する。複数エージェントはロードを重ねて登録する。
-- `agent` は小文字英数字で始まる英数字・ドット・_・- の最大64文字。入口は配布物内の .mjs、親ディレクトリ参照は禁止。モデル名は空文字不可・重複禁止、defaultModel は models 内の値。入口ファイルの存在も検証する。
+- `version` はその配布物自身の版を示す。`agent` は小文字英数字で始まる英数字・ドット・_・- の最大64文字。入口は配布物内の .mjs、親ディレクトリ参照は禁止。モデル名は空文字不可・重複禁止、defaultModel は models 内の値。入口ファイルの存在も検証する。
 - 入口ファイルはモデルIDと同じ named export を持つ。default export やプラグイン固有の取得分岐は使用しない。
 
 #### 1.4.3 取得から登録までの処理順序
@@ -89,9 +90,9 @@ interface AgentDefinition {
 | 順序 | 処理 | 条件 |
 |---:|---|---|
 | 1 | 配布元の解決 | `repo` から配布元を解決する。専用の版一覧ファイルは設けない。具体的な取得元I/Fは未確定。 |
-| 2 | 配布物の決定 | 配布元から対象版・ホストに対応する配布物を特定する。版の決定方法と失敗条件の詳細は未確定。 |
+| 2 | 配布物の取得対象 | 配布元がその時点で提供するホスト対応の配布物。過去版の一覧取得・選択は行わない。 |
 | 3 | アーカイブ取得・SHA-256照合 | 許可済みの取得元から配布物を取得し、実バイトと配布元から得た検証用digestの一致を確認してから展開。 |
-| 4 | 展開・manifest検証 | 既存Kurocoのgunzip/tar処理、展開先外へのパス拒否、agent/入口/model/既定モデルの整合を確認。 |
+| 4 | 展開・manifest検証 | 既存Kurocoのgunzip/tar処理、展開先外へのパス拒否、manifestのversion/agent/入口/model/既定モデルを確認。 |
 | 5 | 配置・登録 | 一時ディレクトリで書き切り、版＋digest別のローカル配置へ移動し、成功後にagent名で定義を登録。 |
 | 6 | 定義の参照 | listAgents／getAgent／listModels は登録済み定義を参照。agent名が同じ場合は最新に成功したロード結果が現在の参照になる（検証実装）。 |
 
@@ -116,7 +117,6 @@ const { query, abort } = createKuroco({ model, ...options })
 | 条件 | 検証実装での識別コード |
 |---|---|
 | 取得元不正・未対応プロトコル・取得失敗 | invalid_source / unsupported_source / fetch_failed |
-| 対象版なし・複数該当 | version_not_found / ambiguous_version（検証実装のコード、正式仕様未確定） |
 | SHA-256不一致 | digest_mismatch |
 | manifest不正・agent不一致・展開先外参照 | invalid_manifest / agent_mismatch / unsafe_path |
 | サイズ超過 | too_large |
@@ -136,7 +136,7 @@ const { query, abort } = createKuroco({ model, ...options })
 
 根拠：[検査報告（5e6c093）](https://github.com/unagents/kuroco/issues/21#issuecomment-7949303093)／[LoadAgent実装](https://github.com/unagents/kuroco/blob/ec95ea53b0bd5ce9ddb569542bce5994ef9ae5fb/examples/verification-web/src/load-agent.mjs)／[API試験](https://github.com/unagents/kuroco/blob/ec95ea53b0bd5ce9ddb569542bce5994ef9ae5fb/examples/verification-web/scripts/e2e-mock.mjs)。検査報告版からPR head ec95ea53への差分ではLoadAgent本体とAPI試験は変更されていない。
 
-**設計修正：** #21/#22の検証コードでは版一覧JSONを利用したが、正式仕様には `versions.json` を採用しない。代替の配布元解決経路による再検査が必要であり、下記の検証結果をその新経路の合格とは扱わない。
+**設計修正：** #21/#22の検証コードでは版一覧JSONを利用したが、正式仕様には `versions.json` を採用せず、取得物自身が記載する `manifest.version` を利用する。この修正後の取得・manifest検証・返却型について再検査が必要であり、上記の検証結果を変更後の合格とは扱わない。
 
 **未確定・未検査：** Kuroco本体への取り込み、本番同等Bantouへの移植（Bantou #123）、実配布元の取得・更新／再起動後の復元・同時ロード・旧版保持、別OS／CPU／runtime、追加候補の実SDK実行。ローカル依存へのsymlinkは検証限定であり、本番の配布仕様ではない。検証実装はexample内で、Kuroco packagesの正式な実装に昇格していない。個々の異常系・上限値を全網羅で合格したとの扱いにはしない。
 
