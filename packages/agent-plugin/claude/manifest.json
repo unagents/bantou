@@ -1,0 +1,13 @@
+{
+  "version": "0.1.0-rc.1",
+  "agents": {
+    "claude": {
+      "entry": "./claude.mjs",
+      "models": [
+        { "key": "Sonnet", "value": "sonnet" },
+        { "key": "sonnet", "value": "sonnet" }
+      ],
+      "defaultModel": "Sonnet"
+    }
+  }
+}
