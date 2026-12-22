@@ -87,3 +87,10 @@ Resume notes for the session developing bantou (compact / session switch).
   - 未調査: 全体を流した 1 回だけ `daemon-smoke.test.ts` が落ちた（`thread/resume` の所が `thread/start`）。単体で 2 回、全体で 2 回は pass。JAI の一覧とは別の所で、揺れの原因は調べていない。
   - 未実施（変わらず）: 実 JAI での検証、稼働版の実症状との突き合わせ、.app・更新の tar への検査、develop への merge、リリース。sam の返信（実 JAI の環境、実機の確認の前に merge してよいか）はこの追記の時点で届いていない。指示が無い間は merge しない。
   - 再開の手順: (1) この commit の CI（center・contracts・screens・server）の結果を確かめる (2) PR #113 に、起動時の `fillDefaultModels` と壊れた JSON の制限を注記する (3) check_messages で sam の返信を読み、指示された環境で実 JAI の項目を確かめる (4) 結果を PR と Issue #112 へ残し、merge の可否は sam の指示に従う。
+- CI の結果と PR への注記（2026-12-22、上の項より新しい。PR #113、head 65194c5c の時点）:
+  - commit 65194c5c（test 6 file の固定と引継ぎ）を push した。remote の branch の head は 65194c5c で local と一致（gh api で確認）。
+  - CI（center・contracts・screens・server）は head 65194c5c で 4 件 pass（check-runs は 4 件とも completed / success）。PR は OPEN・MERGEABLE、reviewDecision は空。
+  - PR #113 に注記を 1 件コメントした（issuecomment-7941242852）: 起動時の `fillDefaultModels` がモデル未定の JAI の行を推奨で埋める事、JSON として壊れた `models.json` が log に出ない既知の制限、test の固定。上の項の「PR への注記は未実施」はこれで実施済み。
+  - sam の返信（実 JAI の環境、実機の確認の前に merge してよいか）は、この追記の時点で届いていない（check_messages は No new messages）。
+  - 未実施（変わらず）: 実 JAI での検証、稼働版の実症状との突き合わせ、.app・更新の tar への検査、develop への merge、リリース。指示が無い間は merge しない。未調査: `daemon-smoke.test.ts` の 1 回だけの落ち、変更前から在る `session-model-reject` の 2 件と bun の組の 4 fail。
+  - 再開の手順: (1) check_messages で sam の返信を読む (2) 指示された環境で実 JAI の項目（一覧の取得・選択と保存・起動に渡る値・一覧に無い指定の拒否・既存 session の起動・SDK 無しと壊れた models.json の時の動き・置き直し後の一覧の更新）を確かめる (3) 結果を PR と Issue #112 へ残し、merge の可否は sam の指示に従う。
