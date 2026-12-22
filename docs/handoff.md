@@ -53,3 +53,22 @@ Resume notes for the session developing bantou (compact / session switch).
 - 変更ファイル：上記独立文書と本引継ぎのみ。機械検証：番号1〜28完全一致、代表アンカー存在・行・文字列、対象コードの旧基点との差分なしは成功。実行時テスト・E2E・全call site再列挙は未実施。
 - 現在：文書生成と読み戻し、旧表・監査表の番号1〜28、代表アンカー98件／固有95件／27ファイル、対象コードの旧基点との差分なし、git diff --check の検証は成功。実行時テスト・E2Eは未実施。commit・push・PR作成・samへの最終返信は、この記録時点では未実施。
 - 次：差分と文書を読み戻し、代表アンカーと番号を再検証してcommit。この専用ブランチだけをoriginへpushし、base `docs/107-two-chapter-restructure` のPRを作成（マージしない）。固定正本URL・検証結果・commit SHAをsamへ返信する。
+
+
+### 2026-12-22 最新追記：公開は認証エラーで停止
+
+- 監査文書と引継ぎをローカルcommit済み：`12f83bf797e2fe7f6f4719f686d362b720886f4d`。対象worktree・ブランチ・検証結果・未実施項目は上記のとおり。上記「commit未実施」「次にcommit」はこの追記で更新する。
+- `origin`への専用ブランチのpushは `fatal: could not read Password for 'https://claude.cli@github.com': Device not configured` で失敗。後続のPR作成は実行されていない。失敗後の読み取りではリモートの対象ブランチなし、該当PR一覧は空だった。公開正本URLは未取得。
+- 認証エラー後のpush再試行・別経路での公開は行っていない。設計2章、実装、他ブランチ、別セッションは変更せず、マージもしていない。
+- samへ監査commit SHA、28分類の検証結果、認証エラーとPR未作成を送信し、送信成功を確認。認証復旧後の対応指示を依頼済み。
+- 今回の変更は本引継ぎへの追記のみ。追記の読み戻しと `git diff --check` を実施する。追記は未commitのまま保持し、外部操作は行わない。
+- 再開手順：samから明示的な対応指示を受けた後、対象ブランチ・ローカル差分・リモートブランチ・既存PRを読み取り確認する。本追記を確認して必要ならローカルcommitし、許可された認証復旧手順を経て専用ブランチのみpushする。PRがなければbase `docs/107-two-chapter-restructure` のDraft PRを作成し、固定正本URL・検証結果・SHAをsamへ返す。マージしない。
+
+
+### 2026-12-22 再開：既存GH CLI認証による公開準備
+
+- samから明示的な再開指示を受信。既存GH CLIログイン有効、対象repoのviewerPermissionはADMINと確認。以前のpush失敗は履歴として残す。
+- repo/global設定は変更せず、sam指定のコマンド単位credential helperで専用ブランチのみpushする。トークン値の取得・出力・転送は行わない。
+- 監査文書のcommitは12f83bf797e2fe7f6f4719f686d362b720886f4d。本追記と既存の停止記録をローカルcommitしてから公開する。公開先はunagents/bantou、PRのbaseはdocs/107-two-chapter-restructure、Draftを維持しマージしない。
+- この記録時点では再開後のpush・PR作成は未実施。成功後にremote SHAとPRのbase/head/Draft/変更ファイルを確認し、正本URL・検証結果・SHAをsamへ返信する。失敗した場合は自動再試行せず、その結果を記録する。
+- 変更は監査文書と本引継ぎのみ。28分類・代表アンカーの検証結果は前記のとおり。実行時テスト・E2E・全物理call site再列挙は未実施。
