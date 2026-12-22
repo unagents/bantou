@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import type { GuardrailRow, GuardrailTemplate } from "../composables/guardrailSchemas";
+import { importSchemaFile, unregisteredTemplates } from "../composables/guardrailSchemaImport";
 import {
   addStep,
   moveStep,
@@ -29,6 +30,19 @@ const open = ref<string | null>(null);
 const openIndex = computed(() => (open.value === null ? -1 : rows.value.findIndex((r) => r.name === open.value)));
 const textMode = ref(false);
 const newName = ref("");
+// Adding from a local schema.yml / schema.yaml (composables/guardrailSchemaImport.ts): the browser's file dialog, so desktop and web are the same.
+const fileInput = ref<HTMLInputElement | null>(null);
+const importing = ref(false);
+/** Why the last picked file was not added (kept until the next pick that is read). */
+const importError = ref<string | null>(null);
+/** Names added from a file while this editor is shown: the note about templates not registered is for these. */
+const imported = ref<string[]>([]);
+/** Only the last pick is used: a read that ends after a newer pick started adds nothing. */
+let importSeq = 0;
+// the editor went away (the dialog closed) while a file was being read: that read adds nothing
+onBeforeUnmount(() => {
+  importSeq++;
+});
 /** Why the last operation on the steps was not done (shown, the text left as it was). */
 const opError = ref<string | null>(null);
 /** Stable keys of the shown steps, given when a schema is opened and moved with its step. */
@@ -93,9 +107,51 @@ function addSchema() {
   newName.value = "";
 }
 function removeSchema(i: number) {
-  if (open.value === rows.value[i]?.name) open.value = null;
+  const name = rows.value[i]?.name;
+  if (open.value === name) open.value = null;
+  imported.value = imported.value.filter((n) => n !== name);
   rows.value = rows.value.filter((_, k) => k !== i);
 }
+/** A file was picked (a cancelled dialog gives no file: nothing changes). The file's text is neither shown as HTML nor logged. */
+async function onImportPick(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const files = input.files ? Array.from(input.files) : [];
+  // the same file can be picked again (change fires only when the value differs)
+  input.value = "";
+  const file = files[0];
+  if (!file) return;
+  const seq = ++importSeq;
+  importing.value = true;
+  let bytes: Uint8Array | null = null;
+  if (files.length === 1) {
+    try {
+      bytes = new Uint8Array(await file.arrayBuffer());
+    } catch {
+      bytes = null;
+    }
+  }
+  if (seq !== importSeq) return;
+  importing.value = false;
+  if (files.length !== 1) {
+    importError.value = "追加しなかった: ファイルは 1 つだけ選ぶ";
+    return;
+  }
+  if (!bytes) {
+    importError.value = "追加しなかった: ファイルを読めなかった";
+    return;
+  }
+  // the names are read now, after the wait: a row added meanwhile counts
+  const r = importSchemaFile(file.name, bytes, rows.value.map((x) => x.name));
+  if (!r.ok) {
+    importError.value = r.error;
+    return;
+  }
+  importError.value = null;
+  rows.value = [...rows.value, r.row];
+  imported.value = [...imported.value.filter((n) => n !== r.row.name), r.row.name];
+  open.value = r.row.name;
+}
+const missingTemplates = computed(() => (row.value && imported.value.includes(row.value.name) ? unregisteredTemplates(row.value.schema, row.value.templates) : []));
 const patchStep = (j: number, p: Partial<SchemaStep>) => setSchema((t) => updateStep(t, j, p));
 const patchApply = (p: Partial<SchemaApply>) => setSchema((t) => updateApply(t, p));
 function addTemplate() {
@@ -130,11 +186,33 @@ function patchTemplate(j: number, p: Partial<GuardrailTemplate>) {
         <UButton size="xs" variant="ghost" color="neutral" icon="i-lucide-trash-2" :aria-label="`${r.name} を削除`" :data-testid="`${props.idPrefix}-remove`" @click="removeSchema(i)" />
       </li>
     </ul>
-    <div class="flex items-center gap-2">
+    <div class="flex flex-wrap items-center gap-2">
       <UInput v-model="newName" placeholder="schema-name" size="xs" class="w-64 font-mono" :data-testid="`${props.idPrefix}-name`" @keydown.enter="addSchema" />
       <UButton size="xs" label="schema を足す" icon="i-lucide-plus" color="neutral" variant="outline" :disabled="newName === '' || !!newNameError" :data-testid="`${props.idPrefix}-add`" @click="addSchema" />
+      <UButton
+        size="xs"
+        label="YAMLから追加"
+        icon="i-lucide-file-up"
+        color="neutral"
+        variant="outline"
+        :loading="importing"
+        :disabled="importing"
+        :data-testid="`${props.idPrefix}-import`"
+        @click="fileInput?.click()"
+      />
+      <input
+        ref="fileInput"
+        type="file"
+        accept=".yml,.yaml,application/yaml,application/x-yaml,text/yaml,text/x-yaml"
+        class="hidden"
+        tabindex="-1"
+        aria-hidden="true"
+        :data-testid="`${props.idPrefix}-import-file`"
+        @change="onImportPick"
+      />
       <span v-if="newNameError" class="text-xs text-red-500" :data-testid="`${props.idPrefix}-name-error`">{{ newNameError }}</span>
     </div>
+    <p v-if="importError" role="alert" class="text-xs text-red-500" :data-testid="`${props.idPrefix}-import-error`">{{ importError }}</p>
 
     <div v-if="row" class="border-cork-border flex flex-col gap-2 rounded border p-2" :data-testid="`${props.idPrefix}-editor`">
       <div class="flex items-center gap-2">
@@ -217,6 +295,9 @@ function patchTemplate(j: number, p: Partial<GuardrailTemplate>) {
         </div>
       </template>
 
+      <p v-if="missingTemplates.length" class="text-xs text-amber-600" :data-testid="`${props.idPrefix}-template-note`">
+        テンプレートは別途登録してください（steps が指す未登録の template: {{ missingTemplates.join(", ") }}。ファイルからは読み込まない）
+      </p>
       <div v-for="(t, j) in row.templates" :key="j" class="border-cork-border flex flex-col gap-1 rounded border p-2" :data-testid="`${props.idPrefix}-template`">
         <div class="flex items-center gap-2">
           <UInput
