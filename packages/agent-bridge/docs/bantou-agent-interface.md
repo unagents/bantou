@@ -36,7 +36,7 @@ Bantou の session 名は BantouAgent に渡さない（Bantou が `runId`・`co
 interface BantouAgents {
   /** 使えるか。process を起こしてよいが、会話は始めない。結果の寿命（覚え）は呼ぶ側が持つ。 */
   availability(agentId: string, opts?: { profile?: string; env?: Record<string, string> }): Promise<AgentAvailability>;
-  /** 選べるモデル。取れない時は ok:false（利用側は自由入力に落とす）。一覧を持たないエージェントは unsupported_operation、取りに行って失敗した時は provider_error か timed_out、agentId が無ければ unknown_agent。 */
+  /** 選べるモデル。取れない時は ok:false。利用側は、取得済みの有効な一覧が在ればそこから選ばせ、無ければ選べなくして理由（code と message）を出す。自由入力へは落とさない（既定モデルは必須で、定義済みのモデルから選ぶ。#107）。一覧を持たないエージェントは unsupported_operation、取りに行って失敗した時は provider_error か timed_out、agentId が無ければ unknown_agent。 */
   models(agentId: string, opts?: { profile?: string }): Promise<Result<AgentModelList>>;
   /** 実行を始める。すぐ返る。起動の成否は run.ready で分かる。 */
   start(request: AgentStartRequest, signal?: AbortSignal): AgentRun;
@@ -201,7 +201,7 @@ type ToolResultPart = { type: "text"; text: string } | { type: "image"; path: st
 順序の約束:
 - `message_delta` は同じ `messageId` の `message`（確定）より前。確定の後に同じ id の delta は出ない。
 - `tool_call` はその `tool_result` より前。1 つの Tool Call の結果は `tool_result` 1 つで、複数の結果は `content` の配列に並ぶ。入れ子（サブエージェントの道具）は `parentToolUseId` で辿る。
-- 終わる時、結果の来ていない `tool_call` は `outcome: "interrupted"` の `tool_result` で、終わっていない `task` は終わりの `task` で必ず閉じてから `turn_end`・`run_end` を出す。
+- turn が終わる時（`turn_end`）は、その turn の結果の来ていない `tool_call` を `outcome: "interrupted"` の `tool_result` で閉じてから出す。続いている `task` は通常の `turn_end` では閉じず、次の turn へ残してよい（`task` は turn をまたぐ）。実行が終わる時（`run_end`）と、起こし直す時（次の項）だけ、終わっていない `task` を終わりの `task`（`stopped`）で必ず閉じる（#107）。
 - 予期しない終了から起こし直す時（`restarted`）も同じに閉じる。順は、結果の無い `tool_call` の `tool_result`（`interrupted`）、終わっていない `task` の終わり（`stopped`）、残った問いの `ask_resolved`（`withdrawn`）、途中の turn の `turn_end`（`failed`・`crashed`）、`state`（`starting`）、`restarted`。この時 `run_end` は出ない。
 - `ask` はその問いの元になった説明・`tool_call` より後に出る（現行の `ask_order` の目的）。
 - `send` が原因の event は、`send` が `accepted` を返した後に出る。
@@ -247,9 +247,18 @@ interface BantouAgentAuth {
   submitCredential(agentId: string, profile: string, credential: string): Promise<Result<void>>;
   logout(agentId: string, profile: string): Promise<Result<void>>;
 }
-type AuthAttempt = { attemptId: string; state: "in_progress" | "needs_code" | "succeeded" | "failed" | "cancelled" | "timed_out"; url?: string; message?: string };
+type AuthAttempt = {
+  attemptId: string;
+  state: "in_progress" | "needs_code" | "succeeded" | "failed" | "cancelled" | "timed_out";
+  url?: string;
+  /** 利用者が browser に入れる、ログイン用の表示 code（現行 AgentLoginAttemptView.deviceCode）。画面に要る時だけ返す。 */
+  deviceCode?: string;
+  /** 試みの期限（epoch ms。現行 AgentLoginAttemptView.expiresAt）。 */
+  expiresAt?: number;
+  message?: string;
+};
 ```
-`capabilities` とは別に、ログインを扱えないエージェントは全操作が `unsupported_operation`（現行 `AgentDescriptor.login` が null）。`ok:false` になるのは、未対応（`unsupported_operation`）、`agentId` が無い（`unknown_agent`）、`attemptId` が無い・要求の形が違う（`invalid_request`）、置き場に書けない（`permission_denied`）、BantouAgent の中の失敗（`internal_error`）だけ。ログインの試みそのものの失敗・時間切れ・取り消しは `ok:true` と `AuthAttempt.state`（`failed`・`timed_out`・`cancelled`）で返す。試みの数の上限・同時 1 本・結果の覚えは Bantou（`AgentLoginManager`）の責務。
+`capabilities` とは別に、ログインを扱えないエージェントは全操作が `unsupported_operation`（現行 `AgentDescriptor.login` が null）。`ok:false` になるのは、未対応（`unsupported_operation`）、`agentId` が無い（`unknown_agent`）、`attemptId` が無い・要求の形が違う（`invalid_request`）、置き場に書けない（`permission_denied`）、BantouAgent の中の失敗（`internal_error`）だけ。ログインの試みそのものの失敗・時間切れ・取り消しは `ok:true` と `AuthAttempt.state`（`failed`・`timed_out`・`cancelled`）で返す。試みの数の上限・同時 1 本・結果の覚えは Bantou（`AgentLoginManager`）の責務。`deviceCode` は、利用者が browser に code を入れるのを待つ間だけ返す（ログインの子が終わって結果を確かめている間は返さない。利用側はこれで待ちと確かめを見分ける）。`deviceCode` と `expiresAt` は画面へ返す為だけの値で、`log`・`notice`・保存する記録・会話の出力には出さない。現行のログインの状態（`starting`・`waiting-code`・`waiting-device`・`verifying` など）との対応は [bantou-agent-class-design.md](./bantou-agent-class-design.md) の 5.3（#107）。
 
 ## 5. 状態・操作・エラーの意味
 
