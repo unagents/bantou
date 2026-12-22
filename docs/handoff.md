@@ -887,3 +887,16 @@ Resume notes for the session developing bantou (compact / session switch).
 - Issue #126 への報告コメント（push 未完了、(a) `claude.cli` の認証を直す / (b) この push だけ `tamamushi` で行う、の判断依頼を含む）: 投稿済み（https://github.com/unagents/bantou/issues/126#issuecomment-7971543258 、2026-12-23 08:19 JST、tamamushi 名義）。
 - 再開の手順は、上の 1〜5 の前に次を入れる:
   0. Issue #126 または利用者の指示で push の方法が決まったら、`git push -u origin refactor/cap-launch-options-126` を行い、`git ls-remote --heads origin refactor/cap-launch-options-126` がローカルの HEAD と同じ SHA を返す事を確かめ、Issue に SHA をコメントする。force push はしない。
+
+### 追記: 独立の再レビューと対応（2026-12-23 08:40 JST。上の追記より新しい）
+
+- 対象 branch・worktree: `refactor/cap-launch-options-126`、`.worktrees/issue-126`。HEAD は 52ed023b（この追記の commit を除く）。push は未完了のまま（認証エラー。再試行していない）。
+- 実施内容: レビュー後の直し（82331b99）を、読むだけのサブエージェントで独立に再レビューした。結果は承認に至らず、要確認 3 件。実物で確かめて次の通り対応した。
+  - 受理の検査の位置（直した）: `temp/temp-chats.ts` の `checkTempOptions` が `configDirs` の登録と sandbox の一時 dir の作成より後にあった。基点（0fb720ba）と同じく、それらより前へ戻した（52ed023b）。
+  - fromArgs の 5 case（直した）: agent-bridge の golden から消した `none`・`tui`・`only_status`・`dash_first`・`dangling` を、旧 golden の値のまま `packages/center/test/launch-options-parity.test.ts` へ足した（52ed023b）。
+  - `Foo`（利用者の禁止は残る）の assert の消失（直していない）: 基点の `agents/claude/launch.ts` に `disallowed`・`allowedTools` の語は無い（grep で 0 件）。main の argv に `--disallowedTools` が載る入力は基点の builder からは出ない、と判断した。置き換え先の試験は `--allowedTools`・`--resume`・危ない env が argv に出ない事を見ている。
+  - `temp/temp-launch.ts` 213・215 行の `JSON.parse(JSON.stringify(...))`（直していない）: main の option と中身を共有しないための写しで、argv から値を取り出してはいない。
+- 変更 file（52ed023b）: `packages/center/src/temp/temp-chats.ts`、`packages/center/test/launch-options-parity.test.ts`。
+- 検証: center の typecheck は通った。`test/temp-*.test.ts` と `test/launch-options-parity.test.ts` は 608 件中 607 件が通り、落ちたのは `macOS: 外への書き込みは全部止まる…` の 1 件（上の「検証の結果」の 5 件に含まれる物）。`git diff --check` は通った。
+- 未実施: 52ed023b への独立レビュー、実 CLI・実 API・稼働中の Center での起動確認、desktop の E2E、PR の作成、merge、リリース。素の develop 0224821b の全件試験は別 worktree で実行中で、終了は未確認（ログは repo 直下の `.jai-command-runs/1797981616971-43598-486/`）。52ed023b での全件試験の結果は、この下に追記が無ければ未確認。
+- 再開の手順: 上の追記の 0（push の方法の決定を待つ）→ 1〜5。4 の比較には 52ed023b 以降の全件試験のログ（`.baseline-126/after-52ed-center.log`）を使う。
