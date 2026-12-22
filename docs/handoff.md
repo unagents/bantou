@@ -43,3 +43,14 @@ Resume notes for the session developing bantou (compact / session switch).
 - Screen: this Mac's terminal has no Screen Recording / Accessibility; verify UI by headless render (Playwright + mock) and look at the screenshot yourself before reporting.
 - Credential expiry on mac200 (2026-11-08) was not a login problem: the login keychain was locked after a WindowServer crash / forced re-login under memory pressure, so claude could not save the refreshed OAuth token and every session hit `401 ... Please run /login` ~8 h later while `claude auth status` still said `loggedIn: true`. Check the keychain (`security find-generic-password -s "Claude Code-credentials"` hangs when locked, `SecurityAgent` running) before suspecting the account. The center now reports `auth` per session and the desktop offers the re-login (see `packages/center/README.md` 再ログイン).
 - The wrapper's `text` stream is the TUI's diff rendering: spaces are missing and letters drop out (`Could't ave yo login`). Never match claude's messages exactly on it; use `fuzzyIndexOf` (space-insensitive, a few drops) and verify a new pattern against the real `<session>.log` in `center-logs`.
+
+## #112 JAI の model catalog（2026-12-22 追記。上の 2026-09 の記述より新しい）
+
+- 対象: Issue #112（JAI を選ぶとモデルを指定できない）。worktree `.worktrees/issue-112`、branch `fix/jai-model-catalog-112`（develop 6c8e8f12 起点）。担当 bantou-jai-1、連絡先は sam（リリースだけ bantou-cap）。
+- 実施: `packages/center/src/agent-catalogs.ts` の `catalogFor("jai")` を、SDK の置き場の `models.json`（`readJaiModels` → `jaiCatalogFrom`）へつないだ。読みは 5 秒だけ覚える（`JAI_CATALOG_TTL_MS`）。無い・壊れている時は今まで通り null（理由つきで選べない）。UI・server・認証・依存 package は変えていない。
+- 確認できた事実: 変更前は、組み込み registry が JAI の plugin を載せず live の登録も Codex だけなので、`catalogFor("jai")` は常に null（ソースで確認）。`packages/server/src` に catalog を引く所は無い（grep 0 件）。
+- 変更 file: `packages/center/src/agent-catalogs.ts`、`packages/center/test/agent-catalog-jai.test.ts`（新規）、`packages/center/test/agents-availability-snapshot.test.ts`（golden を host の SDK の有無に依らせない）、本 file。
+- 検証（合成 fixture のみ）: 該当 5 file 23 件 pass。center の `tsc --noEmit` exit 0（先に `packages/protocol` の build が要る）。UI `agent-model-logic` 7 pass。center 全体（`node scripts/test.mjs`）は exit 1: 並べる組 3606 件中 pass 3533・fail 2・skip 71、通しの組 17 pass、番人 6 pass、bun の組 11 pass・4 fail。
+- 落ちた物は変更前（stash した基準）でも同じ: `test/session-model-reject.test.ts` の一時チャット 2 件（「center の state dir が分からない」）と bun の組の 4 fail（SSE の stall の待ち切れ、`node:sqlite` が無い、ほか）。原因は未調査。
+- 未実施: 実 JAI での検証（一覧の取得・選択と保存・新規 session に選んだ値が渡る事・既存 session の切り替え）。この開発機の既定の置き場（`~/.local/share/bantou/jai-sdk`）に SDK が無い。稼働版の実症状との突き合わせも未実施。独立レビュー・develop への merge・リリースも未実施。
+- 残作業 / 再開の手順: (1) PR の独立レビューと指摘対応 (2) 実 JAI の在る環境での検証（環境は sam に相談。モデルの実値は公開の log・Issue に書かない）(3) develop へ merge し、PR・SHA・証跡を Issue #112 へ記す (4) bantou-cap へリリースを依頼し、リリース版で再現手順を確認して sam に報告。実機の確認が揃うまで完了としない。
