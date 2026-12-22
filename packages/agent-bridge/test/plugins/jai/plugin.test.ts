@@ -270,6 +270,13 @@ describe("jai plugin", () => {
     }
     assert.equal(await jaiProjectKeyPlace(env, mkfs(legacy({ jai: { env: "production", apiKey: 1 } }))), null, "apiKey が文字列でない");
     assert.equal(await jaiProjectKeyPlace(env, mkfs(legacy(null))), null, "profiles が null");
+    // 独立レビューの推奨: 配列と null の形も固定する（isRec の定義が変わっても落ちる様に）
+    for (const other of [[], { env: null, apiKey: "k" }]) {
+      assert.equal(await jaiProjectKeyPlace(env, mkfs(legacy({ jai: good, other }))), null, "別の profile が配列・env が null");
+    }
+    assert.equal(await jaiProjectKeyPlace(env, mkfs(legacy([good]))), null, "profiles が配列");
+    assert.equal(await jaiProjectKeyPlace(env, mkfs(legacy({ jai: { apiKey: "k" } }))), null, "jai が env を欠く");
+    assert.equal(await jaiProjectKeyPlace(env, mkfs({ [LEGACY]: JSON.stringify({}) })), null, "profiles の鍵が無い");
     assert.equal(await jaiProjectKeyPlace(env, mkfs({ [LEGACY]: JSON.stringify({ apiKey: "k", activeProfile: "x", profiles: { jai: { ...good, url: "u" }, other: { env: "staging", apiKey: "k", x: 1 } } }) })), "legacy_profile", "余分な field とトップレベルの鍵は上流も通す");
     assert.equal(await jaiProjectKeyPlace(env, mkfs({ [LEGACY]: JSON.stringify({ apiKey: "k" }) })), null, "トップレベルの鍵は読まない");
     assert.equal(await jaiProjectKeyPlace(env, mkfs({ [LEGACY]: "{not json" })), null);
