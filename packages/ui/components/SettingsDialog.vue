@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useResizeObserver } from "@vueuse/core";
+import type { ComponentPublicInstance } from "vue";
 import { getPlatform } from "~/tauri";
 import {
   agentLoginCancel,
@@ -412,6 +414,85 @@ const tabItems = computed(() =>
 watch(localTabVisible, (v) => {
   if (!v && tab.value === "local") tab.value = "status";
 });
+
+// The tab row is a slide row where the names do not fit in one line (a phone, a narrow window): no name is cut (the
+// label's own `truncate` is undone in `tabsUi`), the row slides by finger, wheel and keys, the chosen tab is brought into
+// the row's view (on open, on a change, when its 未保存 mark comes), and a faded edge shows the side with more tabs.
+// Where the names fit (PC width) nothing slides and the row looks as before.
+const centerTabs = ref<ComponentPublicInstance | null>(null);
+const tabList = computed(() => ((centerTabs.value?.$el as HTMLElement | undefined)?.querySelector?.<HTMLElement>('[role="tablist"]') ?? null));
+// Room kept beside the chosen tab so that the next one peeks in (wider than the faded edge).
+const TAB_PEEK = 32;
+function revealTab(behavior: ScrollBehavior) {
+  const list = tabList.value;
+  const active = list?.querySelector<HTMLElement>('[role="tab"][data-state="active"]');
+  if (!list || !active) return;
+  // offsetLeft is from the row's padding edge (the row is `relative`), like scrollLeft.
+  const start = active.offsetLeft;
+  const end = start + active.offsetWidth;
+  let to: number | null = null;
+  if (start - TAB_PEEK < list.scrollLeft) to = start - TAB_PEEK;
+  else if (end + TAB_PEEK > list.scrollLeft + list.clientWidth) to = Math.min(end + TAB_PEEK - list.clientWidth, start);
+  if (to === null) return;
+  const max = list.scrollWidth - list.clientWidth;
+  list.scrollTo({ left: Math.max(0, Math.min(max, to)), behavior });
+}
+const tabEdges = ref({ start: false, end: false });
+function updateTabEdges() {
+  const list = tabList.value;
+  if (!list) return;
+  const max = list.scrollWidth - list.clientWidth;
+  const start = list.scrollLeft > 1;
+  const end = list.scrollLeft < max - 1;
+  if (start !== tabEdges.value.start || end !== tabEdges.value.end) tabEdges.value = { start, end };
+}
+// The row and its tabs (read again when a tab comes or goes): a narrower window, a 未保存 mark or a late font change what fits.
+const tabSizeTargets = computed(() => {
+  const list = tabList.value;
+  return list && tabItems.value.length ? [list, ...list.querySelectorAll<HTMLElement>('[role="tab"]')] : [];
+});
+useResizeObserver(tabSizeTargets, updateTabEdges);
+const reducedMotion = () => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+watch(
+  [tabList, tab, () => tabItems.value.length, () => JSON.stringify(tabDirty.value)],
+  ([list], [oldList]) => {
+    // On open the row is placed at once; afterwards it slides (unless motion is reduced).
+    revealTab(list !== oldList || reducedMotion() ? "instant" : "smooth");
+    updateTabEdges();
+  },
+  { flush: "post" },
+);
+// A vertical wheel (a mouse) over the row slides it sideways; at either end it scrolls the dialog as usual. A sideways
+// wheel or a trackpad slides it by itself; ctrl + wheel is the zoom.
+function onTabsWheel(e: WheelEvent) {
+  const list = tabList.value;
+  if (!list || e.ctrlKey || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+  const max = list.scrollWidth - list.clientWidth;
+  if (max <= 0) return;
+  const step = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * list.clientWidth : e.deltaY;
+  const to = Math.max(0, Math.min(max, list.scrollLeft + step));
+  // (scrollLeft can stop a fraction of a pixel short of the end)
+  if (Math.abs(to - list.scrollLeft) < 1) return;
+  e.preventDefault();
+  list.scrollLeft = to;
+}
+const TAB_FADE = {
+  both: "[mask-image:linear-gradient(to_right,transparent,#000_1.5rem,#000_calc(100%_-_1.5rem),transparent)]",
+  start: "[mask-image:linear-gradient(to_left,#000_calc(100%_-_1.5rem),transparent)]",
+  end: "[mask-image:linear-gradient(to_right,#000_calc(100%_-_1.5rem),transparent)]",
+};
+const tabsUi = computed(() => {
+  const { start, end } = tabEdges.value;
+  const fade = start && end ? TAB_FADE.both : start ? TAB_FADE.start : end ? TAB_FADE.end : "";
+  return {
+    list: `overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${fade}`,
+    // px-2 (Nuxt UI's sm is px-2.5): where the row fits, `grow` spreads the room left over, so the tabs look the same; the
+    // 24px saved lets the desktop's 6 tabs with 3 未保存 marks fit at 1280 too.
+    trigger: "shrink-0 px-2",
+    // Nuxt UI's label is `truncate` (a "…" where it is narrower than its name): the whole name in one line instead.
+    label: "text-clip whitespace-nowrap",
+  };
+});
 // The menu / header "center を更新" while the center view is open: it goes to 状態 (where the update section is).
 // The check itself is CenterStatusPanel's (`checkUpdateRequest`).
 watch(
@@ -610,13 +691,16 @@ const stateBadgeColor = computed(() => (status.value ? (attached.value && status
       </div>
       <div v-else-if="settings" class="flex min-w-0 flex-col gap-4" data-testid="settings-dialog" data-view="center">
         <UTabs
+          ref="centerTabs"
           v-model="tab"
           :items="tabItems"
           :content="false"
           size="sm"
           class="w-full"
-          :ui="{ list: 'overflow-x-auto', trigger: 'shrink-0' }"
+          :ui="tabsUi"
           data-testid="center-tabs"
+          @wheel="onTabsWheel"
+          @scroll.capture="updateTabEdges"
         >
           <!-- UTabs does not render attributes of its items on the triggers: the mark is drawn here so that it can be found -->
           <template #trailing="{ item }">

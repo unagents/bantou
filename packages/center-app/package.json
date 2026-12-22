@@ -1,6 +1,6 @@
 {
   "name": "bantou-center-app",
-  "version": "0.1.124",
+  "version": "0.1.126",
   "private": true,
   "type": "module",
   "scripts": {
