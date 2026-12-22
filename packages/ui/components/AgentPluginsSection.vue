@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { agentPluginApi } from "../api/agent-plugins";
-import { buildSource, emptySourceForm, FORBIDDEN_TEXT, lastCheckLabel, modelsLabel, parseSettingField, settingDraft, settingFields, sourceLabel, stateLabel, versionLabel, type AgentPluginEntry, type AgentPluginSettingField } from "../api/agent-plugin-util";
+import { buildSource, emptySourceForm, FORBIDDEN_TEXT, appliedLabel, lastCheckLabel, matchLabel, notifiedLabel, prepareLabel, modelsLabel, parseSettingField, settingDraft, settingFields, sourceLabel, stateLabel, versionLabel, type AgentPluginEntry, type AgentPluginSettingField } from "../api/agent-plugin-util";
 import { createAgentPlugins } from "../composables/agentPlugins";
 
 /** エージェントプラグイン管理 (external-plugin-catalog §3): list, add, enable / disable, remove, run settings. Apart from the agents section. */
 const props = defineProps<{ active: boolean }>();
 const m = createAgentPlugins(agentPluginApi);
-const { plugins, loading, loadError, readOnly, opError, busy } = m;
+const { plugins, syncs, loading, loadError, readOnly, opError, busy } = m;
 
 watch(() => props.active, (a) => a && void m.load(), { immediate: true });
 
@@ -102,6 +102,25 @@ async function saveSettings(e: AgentPluginEntry) {
         </div>
       </li>
     </ul>
+    <div v-if="syncs.length" class="flex flex-col gap-2" data-testid="agent-plugin-sync">
+      <span class="text-sm font-medium">Server への適用</span>
+      <div v-for="s in syncs" :key="s.server" class="border-cork-border flex flex-col gap-1 rounded border p-2 text-xs" data-testid="agent-plugin-sync-server" :data-server="s.server">
+        <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span class="font-medium" data-testid="agent-plugin-sync-name">{{ s.server }}</span>
+          <span data-testid="agent-plugin-sync-applied">{{ appliedLabel(s) }}</span>
+          <span data-testid="agent-plugin-sync-match" :data-match="s.applied ? String(s.matchesMaster) : 'none'" :class="s.applied && s.matchesMaster ? 'text-cork-muted' : 'text-cork-danger-text'">{{ matchLabel(s) }}</span>
+          <span v-if="notifiedLabel(s)" class="text-cork-muted" data-testid="agent-plugin-sync-notified">{{ notifiedLabel(s) }}</span>
+        </div>
+        <ul v-if="s.plugins.length" class="flex flex-col gap-1">
+          <li v-for="p in s.plugins" :key="p.pluginId" class="flex flex-wrap items-center gap-x-2" data-testid="agent-plugin-sync-plugin" :data-plugin-id="p.pluginId">
+            <span>{{ p.pluginId }}</span>
+            <span data-testid="agent-plugin-sync-state" :data-state="p.state" :class="p.state === 'failed' ? 'text-cork-danger-text' : 'text-cork-muted'">{{ prepareLabel(p.state) }}</span>
+            <span v-if="p.pluginVersion" class="text-cork-muted">{{ p.pluginVersion }}</span>
+            <span v-if="p.reason" class="text-cork-danger-text whitespace-pre-wrap" data-testid="agent-plugin-sync-reason">{{ p.reason }}</span>
+          </li>
+        </ul>
+      </div>
+    </div>
     <p v-if="opError" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="agent-plugins-op-error">{{ opError }}</p>
 
     <form v-if="!readOnly" class="border-cork-border flex flex-col gap-2 border-t pt-3 text-xs" data-testid="agent-plugin-add" @submit.prevent="add">

@@ -36,6 +36,18 @@ export function agentPluginsTests(prefix: string, size: { width: number; height:
       await expect(row(page, "broken").getByTestId("agent-plugin-state")).toHaveAttribute("data-state", "failed");
       await expect(row(page, "broken").getByTestId("agent-plugin-error")).toContainText("no release found");
       await expect(page.getByTestId("agent-plugins-readonly")).toHaveCount(0);
+
+      // #84: per-server applied revision / master match / preparation state
+      await expect(page.getByTestId("agent-plugin-sync-server")).toHaveCount(2);
+      const a = page.locator("[data-testid=agent-plugin-sync-server][data-server=srv-a]");
+      const b = page.locator("[data-testid=agent-plugin-sync-server][data-server=srv-b]");
+      await expect(a.getByTestId("agent-plugin-sync-applied")).toHaveText("適用 rev 1");
+      await expect(a.getByTestId("agent-plugin-sync-match")).toHaveText("マスタと一致");
+      await expect(b.getByTestId("agent-plugin-sync-match")).toHaveText("マスタと不一致");
+      await expect(b.getByTestId("agent-plugin-sync-notified")).toContainText("rev 1");
+      await expect(b.locator("[data-plugin-id=fresh]").getByTestId("agent-plugin-sync-state")).toHaveAttribute("data-state", "preparing");
+      await expect(b.locator("[data-plugin-id=broken]").getByTestId("agent-plugin-sync-state")).toHaveAttribute("data-state", "failed");
+      await expect(b.locator("[data-plugin-id=broken]").getByTestId("agent-plugin-sync-reason")).toContainText("sha256 が合わない");
     });
 
     test("adds a plugin by its versions URL", async ({ page, stack }) => {

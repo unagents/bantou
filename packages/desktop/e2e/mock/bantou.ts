@@ -238,6 +238,11 @@ export class MockBantou {
   /** The kind of the key this desktop calls the center with: an `mcp` key cannot resolve (the center answers FORBIDDEN). */
   approvalKeyKind: "desktop" | "mcp" = "desktop";
   /** The agent plugin catalog (`agentPluginCatalog` and its 4 mutations; writes need a desktop key). */
+  /** The per-server sync status (#84; `agentPluginCatalogSync`). */
+  agentPluginSync: Record<string, unknown>[] = [
+    { server: "srv-a", applied: { catalogId: "c", revision: 1 }, matchesMaster: true, notified: null, plugins: [{ pluginId: "codex", pluginVersion: "1.2.0", state: "ready", reason: null }] },
+    { server: "srv-b", applied: { catalogId: "c", revision: 0 }, matchesMaster: false, notified: { catalogId: "c", revision: 1 }, plugins: [{ pluginId: "fresh", pluginVersion: null, state: "preparing", reason: null }, { pluginId: "broken", pluginVersion: null, state: "failed", reason: "sha256 が合わない" }] },
+  ];
   agentPlugins: Record<string, unknown>[] = [
     { pluginId: "codex", enabled: true, source: { type: "https", url: "https://example.test/versions.json" }, pluginVersion: "1.2.0", contractVersion: "1", execution: { modes: ["worker"], startupTimeoutMs: 1000, settingsSchemaVersion: 1, settings: { retries: 3 } }, state: "ready", lastError: null, models: [{ id: "gpt-5", displayName: "GPT-5", default: true }, { id: "gpt-5-mini", displayName: "GPT-5 mini" }], settingsSchema: { retries: { type: "number", default: 1 } }, lastCheckAt: Date.UTC(2026, 0, 2, 3, 4), updateError: "2.0.0: manifest が読めない" },
     { pluginId: "fresh", enabled: true, source: { type: "https", url: "https://example.test/versions.json" }, pluginVersion: null, contractVersion: null, execution: null, state: "preparing", lastError: null, models: null, settingsSchema: null, lastCheckAt: null, updateError: null },
@@ -1188,6 +1193,8 @@ export class MockBantou {
         if (this.protocolFeaturesUnsupported) throw new MockGqlError('Cannot query field "protocolFeatures" on type "CenterVersion".', "GRAPHQL_VALIDATION_FAILED");
         return { centerVersion: { protocolFeatures: ["conversation-v1"] } };
       }
+      case "AgentPluginCatalogSync":
+        return { agentPluginCatalogSync: structuredClone(this.agentPluginSync) };
       case "AgentPluginCatalog":
         return { agentPluginCatalog: this.pluginCatalog() };
       case "AddAgentPlugin":
