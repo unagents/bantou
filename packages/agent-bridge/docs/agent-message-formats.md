@@ -1,6 +1,6 @@
 # メッセージフォーマット定義一覧
 
-現行Bantouの型を参照用に抽出した一覧。Claude Agent SDKの実際のmessage形式と対応を確認する。
+Bantouのmessageフォーマット整理。`result` は新設計で確定した形式。その他の型は現行の参照定義。
 
 | kind | Claudeに相当するmessage | Claudeの形式 |
 |---|---|---|
@@ -12,11 +12,10 @@
 | `status` | あり | `system / session_state_changed`（設定時） |
 | `context` | 条件付き | `assistant.context_usage`（/context実行時）、または `getContextUsage()` |
 | `provider_session` | 専用messageなし | 各messageの `session_id` |
-| `turn_end` | あり | `type: result` |
-| `run_end` | 専用messageなし | ストリーム終端 |
+| `result` | あり | `type: result` |
 | `notice` | あり | `system / informational`、エラーは `result` |
 
-## 現行のmessage定義
+## message定義
 
 ```ts
 export type UserMessageBody = {
@@ -88,16 +87,18 @@ export type ProviderSessionBody = {
   id: string;
   prev: string | null };
 
-export type TurnEndBody = {
-  kind: "turn_end";
-  result: "success" | "error" | "interrupted";
-  reason?: string };
-
-export type RunEnd = {
-  kind: "run_end";
-  result: RunResult;
-  
-  decidedBeforeStop?: true;
+export type ResultBody = {
+  kind: "result";
+  type: "success" | "error" | "interrupted";
+  providerSessionId?: string;
+  finalText?: string;
+  structuredOutput?: unknown;
+  usage?: RunUsage;
+  durationMs?: number;
+  signal?: string | null;
+  timedOut?: boolean;
+  error?: { code: RunErrorCode; message: string };
+  reason?: string;
 };
 
 export type NoticeBody = {
@@ -121,28 +122,10 @@ export type AttachmentRef = { id: string;
   name?: string;
   mimeType?: string };
 
-export type RunOutcome = "ok" | "error" | "cancelled";
-
 export type RunUsage = { contextTokens: number | null;
   contextWindow: number | null };
 
-export type RunResult = {
-  outcome: RunOutcome;
-  
-  providerSessionId?: string;
-  finalText?: string;
-  
-  structuredOutput?: unknown;
-  usage?: RunUsage;
-  durationMs?: number;
-  
-  signal?: string | null;
-  timedOut?: boolean;
-  error?: { code: RunErrorCode;
-  message: string };
-  
-  reason?: string;
-};
+
 ```
 
 `RunErrorCode` は[既存型](https://github.com/unagents/bantou/blob/develop/packages/agent-bridge/src/runtime/errors.ts)を参照。
