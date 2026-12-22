@@ -66,7 +66,7 @@ interface AgentDefinition {
 ```
 
 - `repo` の文字列は版一覧のURLを指す（検証環境ではローカルパスも対応）。`load` は配布物の取得・検証・配置と定義登録を行い、モデル生成は行わない。
-- `LoadedAgentInfo` は取得した agent、source、version、target、sha256、archive、entry、models、defaultModel のメタデータ。検証実装の補助参照 `agent.info()` と `localNodeModules` は検証用であり、上記の必須I/Fには含めない。
+- `LoadedAgentInfo` は取得した agent、source、version、target、sha256、archive、defaultModel のメタデータ。`models` は `agent.listModels()` から取得し、`entry` はLoadAgent内部の配布物解決情報とする。`LoadedAgentInfo` には `models` と `entry` を返さない。検証実装の補助参照 `agent.info()` と `localNodeModules` は検証用であり、上記の必須I/Fには含めない。現行の検証コードが返す `models` と `entry` は、今回の設計修正に合わせて正式実装時に削除する（修正後の返却型は未検査）。
 - `Model` はプラグインの生成関数から戻る実体。LoadAgent内でprovider固有のオブジェクトを作り直したり、実行・認証・会話を管理したりしない。型の内部構造は実行側との共通契約で定義する。
 
 #### 1.4.2 配布物の構造
