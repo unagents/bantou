@@ -17,7 +17,7 @@ await kuroco.removeAgent(agentName, options?) // 管理用manifestから削除
 
 - Kurocoはsingleton。既定のmanifestPathとagentsDirを保持し、初期設定で上書きできる。loadAgent/removeAgentには同じ配置先を既定とするパスオプションを許容する。上書きした場合は利用側も同じ設定を明示して参照する（別台帳を暗黙に混ぜない）。
 - 配布元はrepo URLまたは明示的な配布アーカイブURL。repoから現在提供されるリリースの対象アセットを解決する。公開されている既存配布経路を用い、曖昧なら対象アセットを明示できる。履歴一覧を自作しない。versions.jsonは持たない。取得元・対象OS/CPU・digestの明示的な対応および取得許可が必要。実バイトを検証してから展開し、認可済み配布元以外を読まない。
-- アセットは1つのmanifest.jsonと1つ以上のエージェントのビルド済み入口（agent.mjs等）・依存ファイルを含む。asset自身のversionをmanifest.jsonに持つ。モデルのkeyは表示名兼参照キーで一意、valueは実モデル名（重複可）、defaultModelはkey。設定情報の紐付けは既存仕様から必要なものだけを管理用manifestへ保持する。資格情報の実値は含めない。
+- アセットは1つのmanifest.jsonと1つ以上のエージェントのビルド済み入口（agent.mjs等）・依存ファイルを含む。asset自身のversionをmanifest.jsonに持つ。モデルのkeyは表示名兼参照キーで一意、valueは実モデル名（重複可）、defaultModelはkey。モデル定義は任意の `contextWindow`（トークン数）を持てる。設定情報の紐付けは既存仕様から必要なものだけを管理用manifestへ保持する。資格情報の実値は含めない。
 
 配布アセットのmanifest.json:
 ```json
@@ -27,8 +27,8 @@ await kuroco.removeAgent(agentName, options?) // 管理用manifestから削除
     "agent-a": {
       "entry": "./agent-a.mjs",
       "models": [
-        { "key": "Model A", "value": "model-a" },
-        { "key": "Model A (alias)", "value": "model-a" }
+        { "key": "Model A", "value": "model-a", "contextWindow": 200000 },
+        { "key": "Model A (alias)", "value": "model-a", "contextWindow": 200000 }
       ],
       "defaultModel": "Model A"
     },
@@ -45,6 +45,14 @@ await kuroco.removeAgent(agentName, options?) // 管理用manifestから削除
 - 既存の同一配布元は更新できるが、別配布元が同じエージェント名を占有する場合は明示的な失敗にする。配置途中やdigest不一致・異常時は既存の管理用manifestを変更しない。管理用manifestは一時書き込みから置き換え、競合で既存登録を失わない。削除は台帳上の定義を物理的に削除し、共有アセットの他エージェントを壊さない。使用中の配布ファイルは実行中セッションが参照している間は保持する。
 - 管理時に実行コードをimportしない。秘密の取得や実API呼び出しを行わない。台帳管理とファイル配置は同じSDKの配置設定を正本とする。cacheする場合は登録・削除・別プロセス更新の後に古い台帳を返さないこと。
 
+#### モデル別コンテキスト上限（追加設計）
+
+- 配布manifestの各 `models[]` に `contextWindow?: number` を任意指定できる。単位はtoken、意味はそのplugin経由で選択したモデルが1回の推論で扱えるコンテキスト全体（入力履歴・system/tool定義・出力/推論トークンを含む）の上限。セッション全体の累計使用量、maxTurns、最大出力トークン単独、リセッション実行閾値ではない。
+- 既知の実効上限を正の安全な整数で宣言する。0・負数・小数・非有限値・文字列を拒否し、未確認時はフィールドを省略する。公称モデル上限より実行基盤側の上限が小さいと確認できるならその実効値とする。公称値から推測しない。
+- `loadAgent` は登録時に値の形式を検証して管理用manifestにモデルkey単位で保持する。利用側は `kuroco.agents[name].models` の `ModelInfo.contextWindow` から、モデルの実行コードをimportせず取得する。モデルkey/value/defaultModelの既存規約を維持し、別名を実モデル名で勝手に統合しない。値未指定の既存manifestは互換とする。
+- 上限の宣言はモデルのメタデータであり、自動リセッションや入力切り詰めをこのプロパティによってSDKに強制するものではない。実行時に取得した実測context/上限は既存のcontext messageと区別して扱い、不明な値を0や既定値で補完しない。利用側は宣言値を表示や予算判定に利用できる。
+- 受入: 宣言あり/なし、正負・小数・非数値、モデル別/別名、登録・マージ・再読込・照会の保持、既存manifest互換、実行コードを読み込まない照会を検証する。今回の追加は仕様のみ。検証版rc.2を上書きせず、契約変更の次候補で実装する。
+
 ### 1.3 実行時のpublic I/F
 
 ```ts
@@ -59,7 +67,7 @@ for await (const message of query({ prompt })) {
 
 ```ts
 type ModelKey = string
-type ModelInfo = { key: string; value: string }
+type ModelInfo = { key: string; value: string; contextWindow?: number }
 type AgentInfo = { models: readonly ModelInfo[]; defaultModel: ModelKey }
 type AgentExports = Record<ModelKey, () => Model>
 interface KurocoSDK {
