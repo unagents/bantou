@@ -38,6 +38,7 @@
 ```text
 const { query, abort } = createKuroco({
   model: model,
+  sessionId: sessionId,
   systemInstruction: "",
   permissionMode: 未定,
   mcp: 未定,
@@ -48,10 +49,13 @@ const { query, abort } = createKuroco({
 | パラメータ | 内容 |
 |---|---|
 | `model` | LoadAgentで選択したモデル定義。 |
+| `sessionId` | 既存セッションを再開する場合のID。新規開始時の扱いは後続の型定義で整理する。 |
 | `systemInstruction` | システム指示（空文字列でも可）。 |
 | `permissionMode` | 未定。 |
 | `mcp` | 未定。 |
 | `params` | 未定。 |
+
+モデルまたはpermissionModeを変更する場合は、既存sessionIdと変更後の設定を指定してインスタンスを生成する。
 
 生成時に返す操作：
 
@@ -122,7 +126,7 @@ agent.listModels()
 model = agent.getModel()       // 組み込み既定
 model = agent.getModel(model)  // 指定モデル
 
-const { query, abort } = createKuroco({ model, systemInstruction, permissionMode, mcp, params })
+const { query, abort } = createKuroco({ model, sessionId, systemInstruction, permissionMode, mcp, params })
 query({ prompt })
 → Bantouの既存会話管理
 → ConversationHub
