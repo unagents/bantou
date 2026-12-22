@@ -35,7 +35,7 @@ async function openSettings(page: Page, named: unknown = AGENTS) {
   await page.goto("/");
   await mock(page, (m, a) => { m.center.enabled = true; m.agentsV2 = true; m.namedAgents = structuredClone(a) as Record<string, unknown>[]; }, named);
   await page.getByTestId("open-center").click();
-  await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント" }).click();
+  await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント", exact: true }).click();
   const sec = page.getByTestId("named-agents");
   await expect(sec.getByTestId("named-agent-list")).toBeVisible();
   return sec;
@@ -96,7 +96,7 @@ test("(c2) a kind without a login (JAI): it is among the kinds, the wizard ends 
   // the kinds are set before the settings open (the list reads which kinds have no login when it is shown)
   await mock(page, (m, a) => { m.center.enabled = true; m.agentsV2 = true; m.namedAgents = structuredClone(a.named) as Record<string, unknown>[]; m.centerAgents = structuredClone(a.kinds) as Record<string, unknown>[]; }, { named: AGENTS, kinds: [...BOTH, jai] });
   await page.getByTestId("open-center").click();
-  await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント" }).click();
+  await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント", exact: true }).click();
   const sec = page.getByTestId("named-agents");
   await expect(sec.getByTestId("named-agent-list")).toBeVisible();
   await sec.getByTestId("named-agent-add").click();

@@ -145,3 +145,4 @@ export { WEB_ALLOWED_MUTATIONS, graphqlRefusal, type GuardRefusal } from "./grap
 export { MASK, maskGraphqlAnswer } from "./graphql-secrets.ts";
 export { MAX_BODY_BYTES, drainBody, readBodyLimited, readBytesLimited, type BodyRead, type BytesRead } from "./body.ts";
 export * from "./remote-agents.ts";
+export * from "./agent-plugins.ts";

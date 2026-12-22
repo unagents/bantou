@@ -1,0 +1,94 @@
+{
+  "why": "duplicate pluginId",
+  "input": {
+    "schemaVersion": 1,
+    "catalogId": "cat-1",
+    "revision": 3,
+    "plugins": [
+      {
+        "pluginId": "zeta",
+        "enabled": false,
+        "source": {
+          "type": "release",
+          "provider": "github",
+          "repo": "Acme/Zeta"
+        },
+        "pluginVersion": "2.0.0",
+        "artifacts": [
+          {
+            "target": { "os": "linux", "cpu": "x64", "libc": "glibc" },
+            "artifactId": "plugin-1.2.3-linux-x64.tar.gz", "sha256": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+          }
+        ],
+        "contractVersion": "1.0.0",
+        "execution": {
+          "modes": [
+            "worker",
+            "interactive"
+          ],
+          "startupTimeoutMs": 30000,
+          "settingsSchemaVersion": 1,
+          "settings": {}
+        }
+      },
+      {
+        "pluginId": "example-agent",
+        "enabled": true,
+        "source": {
+          "type": "npm",
+          "registry": "npmjs",
+          "package": "@Acme/Example-Agent"
+        },
+        "pluginVersion": "1.2.3",
+        "artifacts": [
+          {
+            "target": { "os": "linux", "cpu": "x64", "libc": "glibc" },
+            "artifactId": "plugin-1.2.3-linux-x64.tar.gz", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "target": { "os": "darwin", "cpu": "arm64" },
+            "artifactId": "plugin-1.2.3-linux-x64.tar.gz", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        ],
+        "contractVersion": "1.0.0",
+        "execution": {
+          "modes": [
+            "interactive"
+          ],
+          "startupTimeoutMs": 30000,
+          "settingsSchemaVersion": 1,
+          "settings": {
+            "maxTurns": 10,
+            "effort": "high"
+          }
+        }
+      },
+      {
+        "pluginId": "zeta",
+        "enabled": false,
+        "source": {
+          "type": "release",
+          "provider": "github",
+          "repo": "Acme/Zeta"
+        },
+        "pluginVersion": "2.0.0",
+        "artifacts": [
+          {
+            "target": { "os": "linux", "cpu": "x64", "libc": "glibc" },
+            "artifactId": "plugin-1.2.3-linux-x64.tar.gz", "sha256": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+          }
+        ],
+        "contractVersion": "1.0.0",
+        "execution": {
+          "modes": [
+            "worker",
+            "interactive"
+          ],
+          "startupTimeoutMs": 30000,
+          "settingsSchemaVersion": 1,
+          "settings": {}
+        }
+      }
+    ]
+  }
+}

@@ -715,4 +715,30 @@ export const typeDefs = /* GraphQL */ `
     reason: ApprovalStatus!
     approval: Approval!
   }
+
+  type AgentPluginEntry {
+    pluginId: String!
+    enabled: Boolean!
+    source: JSON!
+    """ 採用前（preparing / failed）は null。 """
+    pluginVersion: String
+    contractVersion: String
+    execution: JSON
+    """ ready / preparing / not-installed / failed """
+    state: String!
+    lastError: String
+    """ 採用した版のモデル [{ id, displayName, default? }]（Kuroco の ModelInfo）。default は省略可で 0 件もある。採用前は null。 """
+    models: JSON
+    """ 採用した版の設定（Kuroco の settings）{ key: { type: string|number|boolean, default?, required? } }。採用前は null。 """
+    settingsSchema: JSON
+    """ 新しい版の検知の最後の時刻（epoch ms）。未検知・採用前は null。 """
+    lastCheckAt: Float
+    """ 新しい版を採用できず現行を維持している理由。なければ null。 """
+    updateError: String
+  }
+  type AgentPluginCatalog {
+    catalogId: String!
+    revision: Int!
+    plugins: [AgentPluginEntry!]!
+  }
 `;

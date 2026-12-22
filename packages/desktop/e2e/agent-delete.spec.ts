@@ -32,7 +32,7 @@ async function open(page: Page, named: Record<string, unknown>[], estimate = tru
   await page.goto("/");
   await mock(page, (m, a) => { m.center.enabled = true; m.agentsV2 = true; m.agents112 = true; m.agentsModel = true; m.agentDelete = a.est; m.namedAgents = structuredClone(a.named); }, { named, est: estimate });
   await page.getByTestId("open-center").click();
-  await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント" }).click();
+  await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント", exact: true }).click();
   const sec = page.getByTestId("named-agents");
   await expect(sec.getByTestId("named-agent-list")).toBeVisible();
   return sec;

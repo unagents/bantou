@@ -21,3 +21,4 @@ packages/agent-bridge/dist/
 # 旧版混在の test の置き場（取得した公開版・一時物。scripts/version-mix/run.mjs）
 /.vmix/
 /.vmix-tmp/
+.tmp-worker-parity-*

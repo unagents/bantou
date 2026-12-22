@@ -36,7 +36,7 @@ async function openSettings(page: Page, named: unknown = AGENTS, center: { v2?: 
   await page.goto("/");
   await mock(page, (m, a) => { m.center.enabled = true; m.agentsV2 = a.v2; m.agentLoginSupported = a.login; m.namedAgents = structuredClone(a.named) as Record<string, unknown>[]; }, { named, v2: center.v2 ?? true, login: center.login ?? true });
   await page.getByTestId("open-center").click();
-  await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント" }).click();
+  await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント", exact: true }).click();
   const sec = page.getByTestId("named-agents");
   await expect(sec.getByTestId("named-agent-list")).toBeVisible();
   return sec;
@@ -220,7 +220,7 @@ test("(g) W75: a tab switch does not cancel; back, the same attempt goes on. Clo
   await leave(page);
   await page.waitForTimeout(500);
   expect(await cancelCount(page)).toBe(0);
-  await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント" }).click();
+  await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント", exact: true }).click();
   await menu(page, sec, "work", "続きを開く");
   const back = sec.getByTestId("agent-login");
   await expect(back.getByTestId("agent-login-url")).toHaveText(url!);
@@ -344,7 +344,7 @@ test("(m1-ii) W76: 「続きを開く」 on an IN_PROGRESS card goes on with the
   const first = (await attempt(page)).attemptId;
   const url = await panel.getByTestId("agent-login-url").textContent();
   await leave(page);
-  await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント" }).click();
+  await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント", exact: true }).click();
   const resume = sec.getByTestId("named-agent-row-work").getByTestId("named-agent-row-login-button");
   await expect(resume).toHaveText("続きを開く");
   await resume.click();
