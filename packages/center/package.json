@@ -11,6 +11,7 @@
   "scripts": {
     "build": "node scripts/gen-instructions.mjs && tsc -p tsconfig.json",
     "build:bin": "node scripts/gen-instructions.mjs && bun scripts/build-bin.ts",
+    "build:linux": "node scripts/gen-instructions.mjs && bun scripts/build-linux.ts",
     "dev": "node --import tsx src/cli.ts",
     "test": "node scripts/test.mjs",
     "test:bun": "node ../../scripts/test-guard/run.mjs bun test --timeout 60000 test/conn-guard.test.ts test/graphql-subscription.test.ts test/graphql-subscription-leak.test.ts test/codex-copy-sqlite.test.ts",
