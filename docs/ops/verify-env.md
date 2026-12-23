@@ -51,11 +51,12 @@ browser →（必要な時だけ）検証用 web → 検証用 Center → 検証
 3. 検証専用 dir を作る（HOME、prefix、state、workspace、broker 用）。既存の dir の下に置かない。
 4. unit file と config の下書きを検証専用 dir に置く（`~/.config/systemd/user` へはまだ置かない、`daemon-reload` もしない）。
 
-実施状況（2026-12-23 22:50 UTC）: 1〜3 は実施済み、4 は未着手。
+実施状況（2026-12-23 22:53 UTC）: 1〜4 は実施済み。unit の配置・`daemon-reload`・起動は未実施。
 
 - 1: 実機を一般 user の ssh（既存の鍵、`known_hosts` に既に在る host だけ）で読み取った。既存の Center（user unit）と Server（system unit）は active で再起動 0 回。既存の Center の bind は全 interface、`keyRanges` は LAN の /24 が 1 項目。node 22、bun 1.3、linger 有効、HOME の空きは 228G。`claude`・`codex` は `~/.local/bin` に在り、非 login shell の PATH には入っていない（unit の `--path` に `~/.local/bin` を入れる必要が在る）。
-- 2: 検証用 broker（loopback）・Center・web の port と、Center の bind（LAN の address 1 つ）・`keyRanges`（LAN の /24 を 1 項目）を Sam へ非公開で提案した。返答待ち。候補の 3 port が空いている事は実機で読んだ。具体値はこの文書に書かない。
+- 2: 検証用 broker（loopback）・Center・web の port と、Center の bind（LAN の address 1 つ）・`keyRanges`（LAN の /24 を 1 項目）を Sam へ非公開で提案し、承認を受けた（22:50 UTC。bind は実機の LAN の address だけ、`keyRanges` は作業端末の LAN 送信元が確定できればその範囲で、LAN の /24 は必要時の上限。鍵は正規の発行機構で新しく発行し、既存の鍵と設定を使わない。unit の配置と起動は候補の固定後だけ）。候補の 3 port が空いている事は実機で読んだ。具体値はこの文書に書かない。
 - 3: 実機の HOME 直下に `bantou-verify`（mode 700）を作り、中に `home`・`opt`・`state`・`workspace`・`broker`・`stage`・`drafts`（各 700、file は 0 個）を置いた。作成の前後で既存の Center・Server の PID と再起動回数、`~/.config/systemd/user` の一覧は変わっていない。取り消しはこの dir を消すだけ。
+- 4: `bantou-verify/drafts` に下書き 4 file（各 mode 600）を置いた: `bantou-verify-center.service`、`bantou-verify-broker.service`、`center.json`、`README.md`。Center の unit は worktree の `center-linux.sh render` の出力から `User=`・`Group=` を外し、`WantedBy=default.target` に直した物で、`After` に broker の unit、env に `AGENT_MESSENGER_HOST`（loopback）・`AGENT_MESSENGER_PORT`・`AGENT_MESSENGER_DISCOVERY=off` を足した（5 節の、session の client が既存の broker へ落ちる危険を減らす狙い。効くかは未確認）。`center.json` の key は `brokerUrl`・`port`・`logDir`・`workspace`・`keyRanges` で、`token` は書いていない（無い時は Center が state dir に `internal-token` を作る、という README の記述に拠る。実機では未確認）。`keyRanges` は作業端末の今の LAN 送信元 1 台分。割り当てが DHCP なので、変わった時は承認済みの範囲を上限に直す。`systemd-analyze --user verify` の指摘は Center の binary が未配置である事の 1 件だけで、broker の unit は指摘無し（package は未取得）。配置の前後で既存の Center・Server の PID と再起動回数、`~/.config/systemd/user` の一覧は変わらず、systemd が知っている `bantou-verify` の unit は 0 個、候補の 3 port は空き。取り消しは `drafts` の中の 4 file を消すだけ。
 
 ### 4.2 親候補の確定後
 

@@ -1534,3 +1534,18 @@ Resume notes for the session developing bantou (compact / session switch).
 - 未確認・残作業: 4.1 の 4（unit file と config の下書き）。port・bind・`keyRanges` の発行手順への Sam の返答。runtime の統合候補の確定。検証用の認証（正規の Project login の手順は Sam から別途）。`verify-env.md` 5 節の残り。
 - 阻害要因: Sam の返答待ち（port と bind の可否、`keyRanges` の発行手順）と、候補の確定待ち。
 - 再開手順: (1) `check_messages` で Sam の返答を読む。(2) 確定した port・bind で unit file と config の下書きを実機の `bantou-verify/drafts` に置く（`~/.config/systemd/user` へは置かない）。(3) 候補の確定後、その commit を検証専用 dir の中で build し、`verify-env.md` の 4.2 を順に実施する。(4) 撤去する時は検証用の unit を stop・disable してから `bantou-verify` を消す。既存の unit には触れない。
+
+### 追記（jai-BT-K-ENV、2026-12-23 22:53 UTC 時点。最新。4.1 は 1〜4 まで実施。起動は未着手）
+
+- 対象: worktree `wt-bt-k-env-123`、branch `verify/bt-k-env-123`、PR #153（base `feat/kuroco-rc2-integration-91`）。直前の追記（22:50 UTC）の「4.1 の 4 は未着手」「Sam の返答待ち（port と bind）」は古い状態。
+- Sam の承認（22:50 UTC 受領）: 提案した 3 つの port、Center の bind は実機の LAN の address だけ、検証範囲は LAN だけ、既存の Center の構成は変えない。検証用 Center の鍵は既存の正規の発行機構で新しく発行し、既存の鍵の複写と既存の設定の流用はしない。`keyRanges` は作業端末の LAN 送信元が確定できればその範囲、LAN の /24 は必要時の上限。Desktop 検証版の初回接続で鍵を受け取り、同じ Center への再接続を確かめる。鍵の値は報告しない。unit の配置と起動は候補の固定後だけ。
+- 実施内容: `verify-env.md` の 4.1 の 4。作業 Mac で下書きを作り、実機の `bantou-verify/drafts`（空である事を確かめてから）へ 4 file を置いた。同節に実施状況を書いた。
+- 確認できた事実（実機で読んだ物）:
+  - `drafts` に `bantou-verify-center.service`・`bantou-verify-broker.service`・`center.json`・`README.md`（各 mode 600）が在る。`center.json` に `token` の key は無く、`keyRanges` は 1 項目。
+  - `systemd-analyze --user verify` の指摘は Center の binary 未配置の 1 件だけ。
+  - 配置の前後で既存の Center・Server の PID・再起動回数、user unit の dir の一覧は不変。systemd が知っている `bantou-verify` の unit は 0 個。候補の 3 port は空き。
+- 変更ファイル: `docs/ops/verify-env.md`、`docs/handoff.md`（この追記）。実機の変更は `bantou-verify/drafts` の 4 file だけ。下書きの控えと流した script・log は作業 Mac の `.scratch/bt-k-env/`（`drafts/`・`gen-drafts.sh`・`place-drafts-203.*`。address と port を含むので公開しない、commit しない）。
+- テスト・検証: build、broker の package の取得、検証用 broker・Center の起動、unit の配置、`daemon-reload`、鍵の発行と Desktop からの接続は未実施。
+- 未確認・残作業: runtime の統合候補の確定。broker を `dist/main.mjs` で起こす形が正規か。`token` を書かない config で Center が起動するか。unit の env が session の MCP の子へ渡るか。検証用 HOME の `.agent-messenger/config.json` の書き方。検証用の認証（正規の Project login の手順は Sam から別途）。Center の unit の PATH に同じ dir が 2 回入っている（害は無い見込み。配置の前に直す）。`verify-env.md` 5 節の残り。
+- 阻害要因: 候補の確定待ち。確定まで実機での unit の配置と起動はしない。
+- 再開手順: (1) `check_messages` で Sam から候補の commit の通知を読む。(2) その commit を検証専用 dir の中で build し、sha256 を控える。(3) `verify-env.md` の 4.2 を順に実施する（broker の package → Center の `stage`・`switch` → `center.json` を `state/` へ → 2 つの unit を user unit の dir へ → `daemon-reload` → broker、Center の順に起動）。起動の直後に既存の unit の状態と既存 broker の peer 一覧が変わっていない事を読む。(4) 作業端末の LAN 送信元が変わっていたら `keyRanges` を直してから起動する。(5) 撤去する時は検証用の unit を stop・disable してから `bantou-verify` を消す。既存の unit には触れない。
