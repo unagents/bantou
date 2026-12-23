@@ -1645,7 +1645,7 @@ Resume notes for the session developing bantou (compact / session switch).
 - 未実施・未検証: 上の追記の一覧から変わらない。
 - 再開の手順: 寄せる差分を足すなら、`remote-control.ts` の `conversationLaunch`（710 行目〜）が採る値と各 adapter の `buildLaunch` を読み、`packages/center/test/launch-options-parity.test.ts` と `launch-options-single-entry.test.ts` を先に流してから変える。
 
-### 追記: #126 残条件の独立修正（env の採用順・codex の許可と参照フォルダの特性試験）（2026-12-24 JST。上の追記より新しい。この節が最新）
+### 追記: #126 残条件の独立修正（env の採用順・codex の許可と参照フォルダの特性試験）（2026-12-24 JST。上の追記より新しい。下に更に新しい追記が在る）
 
 - 対象 branch・worktree: `refactor/cap-launch-options-126-resolver`、`wt-bt-k-opt-126r`（担当 jai-BT-K-OPT）。親固定は `feat/kuroco-rc2-integration-91` e12ff870（PR #152 合流済）。draft PR #154（https://github.com/unagents/bantou/pull/154 、base は `feat/kuroco-rc2-integration-91`）。この追記の前の HEAD は 87876976。上の 3 つの追記（`refactor/cap-launch-options-126-opt`・PR #152）は古い状態の記録。
 - 依頼（Sam、2026-12-23T22:59Z）: #126 の残条件の独立修正。write set は `packages/center/src/agents/**`、`center/src/conversation/*launch*`、`agent-bridge/src/plugins/codex/**` と対応する試験だけ。
@@ -1683,3 +1683,30 @@ Resume notes for the session developing bantou (compact / session switch).
   2. `cd wt-bt-k-opt-126r && git status --short && git log --oneline -4` で local と remote の head が同じか確かめる。
   3. 試験を流す: `cd packages/center && node ../../scripts/test-guard/run.mjs node --import tsx --test --test-timeout=60000 test/launch-options-env-precedence.test.ts`（先に `bun install --frozen-lockfile` と `packages/protocol` の `bun run build`）。
   4. 共通型へ載せるなら、`agent-bridge/src/plugins/codex/launch.ts` の `CodexLaunchOptions` と `center/src/agents/codex/conversation.ts` を変える前に、上の 5 件目の試験（option の key）を新しい形へ書き換える。供給元 `sessions.ts` の変更は write set の持ち主と調整する。
+
+### 追記: #126 codex の許可・参照フォルダを型付きの option へ載せた（2026-12-24 JST。上の追記より新しい。この節が最新）
+
+- 対象 branch・worktree: `refactor/cap-launch-options-126-resolver`、`wt-bt-k-opt-126r`（担当 jai-BT-K-OPT）。draft PR #154（base は `feat/kuroco-rc2-integration-91`）。この追記の前の HEAD は 877f7853。src と試験の commit は 81ced3eb。
+- 依頼（Sam、2026-12-23T23:09Z）: `sessions.ts`・`remote-control.ts` の起動オプション採用と共通型の供給箇所に限って write set を追加で承認。既存挙動を維持した単一の型付き resolve 入口を実際の起動経路に通し、Codex の permission・addDirs も確定型へ。最小差分で PR #154 に載せる。
+- 実施内容:
+  - `CodexLaunchOptions`（`agent-bridge/src/plugins/codex/launch.ts`）に `permissionMode?`・`addDirs?` を足した。
+  - `tui/launch.ts` の `TuiLaunchInput` に `permissionMode?` を足し、`buildCodexArgs` が返す option に `permissionMode`（在る時）と `addDirs`（常に。無ければ空の配列）を載せた。TUI の argv（固定の `-s workspace-write -a on-request` と `--add-dir`）は変えていない。
+  - `center/src/agents/codex/conversation.ts` は、型付きの option に値が在ればそれを使い、無ければ今までどおり `i.permissionMode`・`i.addDirs()` を使う。
+  - 試験: `launch-options-env-precedence.test.ts` の 5 件目を「option に許可と参照フォルダが載る」へ書き換えた。`conversation-codex-supervisor.test.ts` に 2 件足した（option に在る時はそれを使う・無い時は呼び手の値）。
+- 確認できた事実（コードの読み取り）:
+  - center の `buildCodexLaunch` は `LaunchInput` をそのまま bridge へ渡すので、`permissionMode` は option まで届く。
+  - `e.project` は `toProject(rec)` で作られ、`permissionMode` は `rec.permissionMode` の写し。参照フォルダは起動の組み立て・会話の道とも `composeAddDirs(common, rec.settings)` が元。
+  - option の `addDirs`・`permissionMode` を読む src は `center/src/agents/codex/conversation.ts` の 35・36 行目だけ。
+- 検証の結果（macOS、`wt-bt-k-opt-126r`、commit 前の同じ中身の作業 tree。log は `.scratch/bt-k-opt/logs/` の r5・r6、git の対象外）:
+  - center・agent-bridge の `bun run typecheck`: どちらも終了コード 0。
+  - agent-bridge の `test/plugins/codex` 全体: tests 192・pass 192・fail 0・skipped 0。
+  - center の関係する 11 file（env-precedence・parity・single-entry・conversation-codex-supervisor・conversation-codex-sessions-x4・agents-codex-launch・agent-conversation・session-agent-option・session-model-restart・session-model-launch・session-model-single-gate）: tests 183・pass 171・fail 0・skipped 12。
+- 未実施・未検証（完了ではない）:
+  - `sessions.ts`・`remote-control.ts` は変えていない（追加で承認された write set は未使用）。入口は `conversationLaunch` → `adapter.buildLaunch` のままで、名前つきの関数 1 つへ寄せる変更はしていない。`sessions.ts` は今も `permissionMode: rec.permissionMode` と `addDirs` を `ConversationCreateInput` に渡す（option が無い時の予備として残した）。
+  - 実際の起動経路で、option の値と呼び手の値（`rec.permissionMode`・`i.addDirs()`）がどの時点でも同じになるかは、読み取りで見ただけで、端から端までの試験は無い。`setAddDirs` と会話の作成の時点がずれた時の差は未確認。
+  - 設定の再起動・`setModel`・`setAgentOption` の新しい試験、親 #135 が置換する経路との重なりの確認、center・agent-bridge の全件試験、実 CLI・実 API、desktop の E2E、Linux、PR #154 の CI の結果の確認。
+- 残作業: 親 BT-K-A による PR #154 の合流・後始末。`conversationLaunch` を名前つきの入口へ寄せる差分の要否の判断（Sam・親）。
+- 再開の手順:
+  1. `gh pr view 154 -R unagents/bantou --json state,isDraft,headRefOid,statusCheckRollup` で PR と CI を確かめる。
+  2. `cd wt-bt-k-opt-126r && git status --short && git log --oneline -4`。
+  3. 入口を寄せるなら `remote-control.ts` の `conversationLaunch`（710 行目〜）と `sessions.ts` 736〜750 行目を読み、上の 11 file の試験を先に流してから変える。予備の道（`i.permissionMode`・`i.addDirs()`）を消すなら、起動の組み立てを通らない試験の `setup` を先に直す。
