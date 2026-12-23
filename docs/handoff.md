@@ -1032,3 +1032,18 @@ Resume notes for the session developing bantou (compact / session switch).
   1. `gh pr view 152 -R unagents/bantou --json state,isDraft,headRefOid` で PR の状態と head を確かめる。
   2. `cd wt-bt-k-opt-126 && git status --short && git log --oneline -3` で local と remote の head が同じか確かめる。
   3. 未検証の項目を足すなら、`packages/center/test/launch-options-single-entry.test.ts` に試験を足し、上の追記の手順 2 のコマンドで流す。
+
+### 追記: 終了条件「単一入口」に対する残り（2026-12-24 JST。上の追記より新しい。この節が最新）
+
+- 対象 branch・worktree: `refactor/cap-launch-options-126-opt`、`wt-bt-k-opt-126`（担当 jai-BT-K-OPT）。draft PR #152。
+- 実施内容: 既存候補の照合（サブエージェントの報告 `.scratch/bt-k-opt/audit-1.1.md`。git の対象外）で出た「単一入口」の残りを、PR #152 の本文とこの節に書いた。上の 2 つの追記と PR の最初の本文には載っていなかった。src・試験の変更は無い。
+- 確認できた事実（コードの読み取り。候補 8d038d56 の src のまま）:
+  - Issue の仮名 `resolveCapLaunchOptions(...)` という名前の関数は無い。入口は `remote-control.ts` の `conversationLaunch` → `adapter.buildLaunch` で、option の解決は claude・codex・jai の adapter に分かれる。共通なのは型（`AgentLaunchOptions`）。
+  - model・MCP・system 指示・env・home・secretEnv の採用は `conversationLaunch` が決め、一部は adapter が決める（判断が二層）。
+  - codex の permission と参照ディレクトリは `LaunchPlan.options` に載らない（`agents/codex/conversation.ts` の `i.addDirs()`、`sessions.ts` の `permissionMode: rec.permissionMode`。従来どおりの別の道）。
+  - env の優先順位は式のままで、関数にはまとめていない。順は `docs/design/cap-launch-options.md` の 4 節に記録した。
+  - `temp/temp-launch.ts` の `JSON.parse(JSON.stringify(...))` は option の写しで、argv の読み直しではないが、字面は文字列化して読み直す形のまま残る。
+- 判断していない事: 上の残りが Issue #126 の終了条件「どの値を最終起動へ採用するかの判断は一箇所」を満たすと見るか、名前つきの関数 1 つへ寄せる追加の差分が要るか。親 BT-K-A と Sam の判断に委ねる。
+- 変更 file（この追記の分）: `docs/handoff.md` だけ。試験は流していない（docs だけの変更）。
+- 未実施・未検証: 上の追記の一覧から変わらない。
+- 再開の手順: 寄せる差分を足すなら、`remote-control.ts` の `conversationLaunch`（710 行目〜）が採る値と各 adapter の `buildLaunch` を読み、`packages/center/test/launch-options-parity.test.ts` と `launch-options-single-entry.test.ts` を先に流してから変える。
