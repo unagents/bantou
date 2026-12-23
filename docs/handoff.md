@@ -941,3 +941,20 @@ Resume notes for the session developing bantou (compact / session switch).
 - Sam の返事: Issue #126（コメント 3 件、全部こちらの投稿）にも agent-messenger にも未着。
 - 未実施: push、PR の作成、merge、リリース、実 CLI・実 API・稼働中の Center での起動確認、desktop の E2E。
 - 再開の手順: 上の節の「再開の手順」と同じ。push の方法の指示を受けたら push し、remote の branch の HEAD がローカルと同じ事を `git ls-remote` で確かめる。
+
+### 追記: develop の前進の確認と停止時の状態（2026-12-23 09:03 JST。上の追記より新しい）
+
+- 対象 branch・worktree: `refactor/cap-launch-options-126`、`.worktrees/issue-126`。この追記の前の HEAD は c03ef806（実装側の最後の commit は c7f8fa5b）。merge-base は develop 0224821b のまま。
+- 確認できた事実: `origin/develop` は e3b57eec へ進んだ（45809970 `bantou 0.1.127`、e3b57eec `bantou 0.1.127 cask`）。この 2 commit が変えたのは `bun.lock`、`packages/center-app`・`packages/desktop`・`packages/web` の版の file と `packages/desktop/Casks/bantou.rb` の計 9 file。#126 の branch が変えた file との重なりは 0 件（`comm -12` の結果が空）。launch・temp・agents の code には触れていない。
+- 未検証: 試しの merge。この環境の git は `git merge-tree --write-tree` を受け付けず、実行できていない。file の重なりが無い事だけを確かめた。e3b57eec の上での全件試験も流していない（全件試験は 0224821b を基点にした HEAD 512f94eb での結果）。
+- 実施しなかった事: rebase。branch は 0224821b の上のまま。
+- 変更 file（この追記）: `docs/handoff.md` だけ。
+- push: 未完了。認証エラー（`could not read Password for 'https://claude.cli@github.com'`）の後は再試行していない。remote に branch は無い。
+- Sam の返事: Issue #126（コメント 3 件、全部こちらの投稿）にも agent-messenger（push の方法と PR の可否を問うた）にも未着。
+- 未実施: push、PR の作成、merge、リリース、実 CLI・実 API・稼働中の Center での起動確認、desktop の E2E。
+- 阻害要因: push の方法の決定（`claude.cli` の認証情報を直す／この push だけ `tamamushi` の gh 認証で行う）。
+- 再開の手順:
+  1. Issue #126 と agent-messenger で Sam の返事を読む。
+  2. 指示された方法で `git push -u origin refactor/cap-launch-options-126` を行い、`git ls-remote --heads origin refactor/cap-launch-options-126` の ID がローカルの HEAD と同じ事を確かめる。
+  3. PR を作ってよいと指示されたら develop 向けに作る。その前に e3b57eec 以降の develop へ載せ直すかを決め、載せ直したら center と agent-bridge の全件試験を流し直して、失敗の集合を `.baseline-126/tmp/fail-develop.txt`・`fail-develop-bridge.txt` と比べる。
+  4. `.worktrees/base-0224821b` は比較が要らなくなったら `git worktree remove` で片付ける。
