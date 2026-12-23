@@ -72,3 +72,14 @@ Resume notes for the session developing bantou (compact / session switch).
 - 監査文書のcommitは12f83bf797e2fe7f6f4719f686d362b720886f4d。本追記と既存の停止記録をローカルcommitしてから公開する。公開先はunagents/bantou、PRのbaseはdocs/107-two-chapter-restructure、Draftを維持しマージしない。
 - この記録時点では再開後のpush・PR作成は未実施。成功後にremote SHAとPRのbase/head/Draft/変更ファイルを確認し、正本URL・検証結果・SHAをsamへ返信する。失敗した場合は自動再試行せず、その結果を記録する。
 - 変更は監査文書と本引継ぎのみ。28分類・代表アンカーの検証結果は前記のとおり。実行時テスト・E2E・全物理call site再列挙は未実施。
+
+
+### 2026-12-22 最新確定：公開成功・samへ報告済み
+
+- 上記の認証停止・公開準備は過去の状態。sam指定のコマンド単位credential helperによるpushが成功し、Draft PR https://github.com/unagents/bantou/pull/116 を作成した。repo/global設定は変更していない。
+- 公開HEAD：`cbc123659d917071a9a298a7d0fb42dc85ef92d3`。監査本文commit：`12f83bf797e2fe7f6f4719f686d362b720886f4d`。公開正本：https://github.com/unagents/bantou/blob/cbc123659d917071a9a298a7d0fb42dc85ef92d3/packages/agent-bridge/docs/bantou-agent-current-usage.md
+- 公開後にremote SHAとPR HEAD一致、OPEN・Draft、base `docs/107-two-chapter-restructure`、head `docs/107-current-usage-audit`、変更が監査文書と本引継ぎの2ファイルのみであることを確認した。
+- 検証結果：28は機能分類数。旧表・監査表の番号欠落0・番号重複0。代表アンカー延べ98件／固有95件／27ファイルであり、全物理call site数ではない。分類16・20・22・28の訂正・限定を保持。実行時テスト・E2E・全物理call site再列挙は未実施。
+- samへPR・正本URL・SHA・検証結果・未実施項目を送信し、Message sent（delivery: pull）を確認した。既読・承認を意味しない。マージ・リリースはしていない。
+- 今回は公開成功記録として本引継ぎのみ追記し、読み戻しとdiff --checkで確認する。この追記は未commitで保持し、追加pushはしない。
+- 残作業：samのレビュー待ち。再開時は本worktreeの未commit追記とPR状態を確認し、明示的な指示の範囲で対応する。設計2章・#103/#115・実装・他ブランチは変更しない。
