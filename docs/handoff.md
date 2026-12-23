@@ -1499,3 +1499,19 @@ Resume notes for the session developing bantou (compact / session switch).
 - 未確認: 上の 4 点の実機での動き。claude が stdio の MCP の子へ unit の env を渡すか。そのほか `verify-env.md` 5 節の残り。
 - 阻害要因: 親候補の確定待ち。port・bind・`keyRanges`・認証の出所、4.1 の実機調査の接続手段は Sam の指定待ち（同 6 節）。
 - 再開手順: (1) `check_messages` で Sam の返答を読む。(2) `verify-env.md` の 4.1（実機の読み取り調査と port の提案）を Sam の指定した接続手段で行う。(3) 親候補の確定後に 4.2 を順に実施し、既存 broker の peer 一覧に検証用の名前が増えていない事を読んで記録する。(4) テスト用 session の `mcpServers` は、`sessions.json` の控えを取り、一時 file → rename で書き、読み戻して値が残っている事を確かめる。
+
+### 追記（jai-BT-K-ENV、2026-12-23 22:45 UTC 時点。最新。読み取りと文書の更新のみ、実機は未着手）
+
+- 対象: worktree `wt-bt-k-env-123`、branch `verify/bt-k-env-123`、PR #153（base `feat/kuroco-rc2-integration-91`）。1 つ前の追記（22:44 UTC）の commit `96141f14` は push 済みで、PR の head がそこへ進んだ事を `gh pr view` で確認した。
+- 実施内容: `packages/web`（`package.json`・`nuxt.config.ts`・`app/pages`・`bin/bantou-web.mjs`）、`docs/ops/web-install.md`、`docs/ops/web-setup/setup-root.sh` を読み、`docs/ops/verify-env.md` の 5 節の web の項目へ、source から build して置く手順を反映した。
+- 確認できた事実（source と資料の読み取りのみ。実行した確認は無い）:
+  - `packages/web` は `ssr: false` で、`app/pages` に `index.vue` と `s/[name].vue` を持つ。
+  - `web-install.md` の 43 行目は「画面を持たない（`pages: false`）」、277 行目は「backend が画面も配る」としており、文書の中でも合っていない。
+  - `setup-root.sh` の既定の web の版は worktree の `package.json` の版より古い。`--web-version` で変えられるが、入るのは npm の公開版だけ。
+  - source から置く手順は `bun install`、`packages/web` で `bun run build`、`node bin/bantou-web.mjs --config <path>`（`web-install.md` の 110 行目）。bin は `.output/server/index.mjs` を起こす。
+- 変更ファイル: `docs/ops/verify-env.md`、`docs/handoff.md`（この追記）。
+- テスト・検証: 実施なし。build、起動、ssh、systemctl はしていない。
+- 未確認: build 出力に SPA が入るか。実機の bun・node の版。`guard` を省いた検証用 web の動き。そのほか `verify-env.md` 5 節の残り（broker の単体起動、session の messenger client の接続先、network namespace、`control.sock`、rollback など）は実機が要る。
+- 残作業: `web-install.md` の 43 行目の記述の訂正は、この PR では行っていない（担当と扱いは Sam に確認する）。
+- 阻害要因: 親候補の確定待ち。port・bind・`keyRanges`・認証の出所、4.1 の実機調査の接続手段は Sam の指定待ち（同 6 節）。
+- 再開手順: (1) `check_messages` で Sam の返答を読む。(2) `verify-env.md` の 4.1（実機の読み取り調査と port の提案）を Sam の指定した接続手段で行う。(3) 親候補の確定後に 4.2 を順に実施し、既存 broker の peer 一覧に検証用の名前が増えていない事を読んで記録する。(4) web を置く時は、親候補の source を手元で build し、出力に画面が入る事を確かめてから実機へ運ぶ。
