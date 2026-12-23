@@ -1148,3 +1148,15 @@ Resume notes for the session developing bantou (compact / session switch).
 - pack 候補（作り直し、publish なし）: `/tmp/bt-mcp-a/pack4/bantou-0.15.2.tgz`、sha256 `f8145d92f017b7106972da02d890fc1450c83e810b380163ab69e0f587d4ba49`、npm shasum `72146f32a7fd7de7b8d0c72c6b074a77c79b70d4`、544 file。`ff1a32c2` で作成。展開先の `nitro.mjs` に新しい判定（servers を受ける `jaiWorkerAllows`）が在り、旧 `MCP_TOOL` は 0 件。`bin/jai-session.mjs` の sha256 は pack3 と同じ。pack3 は置き換え。
 - 未実施・未検証: `__` 入りの server 名での実 SDK の受入（表 test だけ）。許可を絞った受入・許可無しの受入・cap 側の実 SDK 受入の流し直し（`945ce422`・`7935e35c` の時点の結果のまま）。server・center の test と typecheck は `ff1a32c2` では流し直していない（どちらの code も未変更）。3 package の test 全体・`test:bun`・CI。実物の bantou の MCP への実呼出。release・配備・worktree と `/tmp` の後始末。
 - 再開の手順: 1) PR #138 のレビューの追加の指摘を `gh pr view 138 --comments` で読む。2) 指摘が在れば同じ branch に積み、上の 3 file の test と agent-bridge の typecheck を流す。3) pack 候補が要れば `packages/server` で `npm pack --pack-destination <dir>` を流し、sha256 を記録する。merge・release・配備は Sam の判断。
+
+### 追記 51（2026-12-24、BT-MCP-A、#136）: Sam の再レビュー（PR #138 comment 8005625370）への対応。境目が 1 通りに読めない道具名は無条件で断る
+
+- 対象: worktree `~/work/bantou-mcp-fix/A`、branch `fix/jai-mcp-integration`、PR #138（base `fix/server-jai-worker`）。追記 50 の「境目を mcpServers の名前で決める」判定は古い状態で、この追記の判定に置き換わった。この追記が最新。
+- 指摘: SDK v0.2.0 の `packages/sdk/host/src/host.rs` 315–320 が host の設定の MCP と request の MCP を merge する（Sam の再レビューの記載。私は SDK の source を読んでいない）。RunRequest の外の server が在り得るので、RunRequest の名前だけでは境目の曖昧さを消せない。
+- 実施（commit `fb98a4ed`）: `jaiWorkerAllows` は、入口の `mcp__` の後に `__` がちょうど 1 つで両側が空でない名前だけを扱う。`__` が 2 つ以上・`___` のように重なる名前は、許可が在っても無条件で断る。読めた server がその run の `RunRequest.mcpServers` の名前に無ければ断る（維持）。`disallowedTools` が先（維持）。`allowedTools` は `mcp__<server>` か道具の名前の完全一致だけ（維持）。SDK・global の設定は変更していない。
+- 影響: 名前に `__` の入る server、および名前に `__` の入る道具は、worker では許可できない（`mcp__bantou__<tool>` のような通常の名前は維持）。
+- 変更ファイル: `packages/agent-bridge/src/plugins/jai/run.ts`、`packages/agent-bridge/test/plugins/jai/plugin.test.ts`（表 test: 曖昧な名前の許可を期待していた行を拒否へ直し、`___`・空の server・空の道具・拒否優先の行を追加）、`docs/handoff.md`。
+- 検証（`fb98a4ed`）: agent-bridge の JAI の test 3 file（plugin・mcp-transport・interactive-port）70 pass / 0 fail。agent-bridge の typecheck exit 0。実 SDK の受入は流し直していない（Sam の指示で追加の実 API・CI は不要）。
+- pack 候補（作り直し、publish なし）: `/tmp/bt-mcp-a/pack5/bantou-0.15.2.tgz`、sha256 `e1276eadf8acdb0ca0590b4aa3104e38dd13dd8d64f16e163157b99422480b19`、npm shasum `1ddaa5b46f45d3ad0da6136f245fc8f16bc79eac`、544 file。`fb98a4ed` で作成。展開先の `nitro.mjs` の `jaiWorkerAllows` が新しい判定で、旧い `owners.length` は 0 件。`bin/jai-session.mjs` の sha256 は pack4 と同じ。pack4 は置き換え。
+- 未実施・未検証: `fb98a4ed` での実 SDK の worker 受入（直近の実呼出の結果は `ff1a32c2` の run8 のもの）。server・center の test と typecheck の流し直し（どちらの code も未変更）。3 package の test 全体・`test:bun`・CI。実物の bantou の MCP への実呼出。merge・release・配備・worktree と `/tmp` の後始末。
+- 再開の手順: 1) PR #138 の追加の指摘を `gh pr view 138 --comments` で読む。2) 指摘が在れば同じ branch に積み、上の 3 file の test と agent-bridge の typecheck を流す。3) pack 候補が要れば `packages/server` で `npm pack --pack-destination <dir>` を流し、sha256 を記録する。merge・release・配備は Sam の判断。
