@@ -29,9 +29,9 @@ const props = withDefaults(
      * center: the header's "center", in tabs (状態 / この PC の center / 共通の設定 / OpenSpec); one save for the settings tabs.
      */
     view?: "connect" | "center";
-    /** center view: look for a newer center once when it opens (the header's "center を更新"; it opens on 状態). */
+    /** center view: look for a newer center once when it opens (the menu's "center を更新..."; it opens on 状態). */
     checkUpdateOnOpen?: boolean;
-    /** center view: bumped by the menu / header "center を更新" while it is open: back to 状態 and look for a newer center again. */
+    /** center view: bumped by the menu's "center を更新..." while it is open: back to 状態 and look for a newer center again. */
     checkUpdateRequest?: number;
   }>(),
   { view: "connect", checkUpdateOnOpen: false, checkUpdateRequest: 0 },
@@ -410,7 +410,7 @@ const tabItems = computed(() =>
 watch(localTabVisible, (v) => {
   if (!v && tab.value === "local") tab.value = "status";
 });
-// The menu / header "center を更新" while the center view is open: it goes to 状態 (where the update section is).
+// The menu's "center を更新..." while the center view is open: it goes to 状態 (where the update section is).
 // The check itself is CenterStatusPanel's (`checkUpdateRequest`).
 watch(
   () => props.checkUpdateRequest,

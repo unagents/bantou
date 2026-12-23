@@ -8,7 +8,7 @@ const props = defineProps<{
   active: boolean;
   /** Look for a newer center once when the dialog opens (its update section, the first time it shows). */
   checkUpdateOnOpen?: boolean;
-  /** Bumped by the menu / header "center を更新" while the dialog is open: look for a newer center again. */
+  /** Bumped by the menu's "center を更新..." while the dialog is open: look for a newer center again. */
   checkUpdateRequest?: number;
 }>();
 /** The check on open is still to be done: the section that shows first does it, later ones (another center) do not. */

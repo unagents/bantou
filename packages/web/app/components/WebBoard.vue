@@ -20,7 +20,6 @@ const serverOpen = ref(false);
           :approval-attention="h.approvalAttention"
           :add-session-disabled-reason="h.addSessionDisabledReason"
           :updater="null"
-          :show-center-update="false"
           :show-connect="false"
           :window-controls="false"
           @add-session="h.openAddSession"

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { UpdaterState } from "#bantou-ui/types";
 
-// The shared header. The controls web does not show (center update, the app's own update, "接続", the LAN notice) are
+// The shared header. The controls web does not show (the app's own update, "接続", the LAN notice) are
 // turned off by props; the defaults are the desktop's header.
 const props = withDefaults(defineProps<{
   /** Questions waiting for the user's press (approvals), and entries the cap refused / has not acknowledged. */
@@ -13,21 +13,14 @@ const props = withDefaults(defineProps<{
   addSessionDisabledReason?: string | null;
   /** State of the in-app updater; drives the single update control. Unset: no app-update control. */
   updater?: UpdaterState | null;
-  /** The host of the center the update button is for, when it is not this Mac's own center (another host). */
-  centerUpdateHost?: string | null;
-  /** The hostname of the url the center is reached by (another host only): shown in the tooltip next to the answered name. */
-  centerUpdateUrlHost?: string | null;
-  /** Show "center を更新" (default: shown). */
-  showCenterUpdate?: boolean;
   /** Show "接続" (default: shown). */
   showConnect?: boolean;
   /** Show the drag-region padding for the window controls (default: on). */
   windowControls?: boolean;
-}>(), { showCenterUpdate: true, showConnect: true, windowControls: true, updater: null, networkNotice: null });
+}>(), { showConnect: true, windowControls: true, updater: null, networkNotice: null });
 defineEmits<{
   addSession: [];
   center: [];
-  centerUpdate: [];
   approvals: [];
   settings: [];
   checkUpdate: [];
@@ -35,13 +28,6 @@ defineEmits<{
 }>();
 
 const idleLabel = computed(() => (props.updater?.kind === "checking" ? "確認中…" : props.updater?.kind === "latest" ? "最新" : "アップデートを確認"));
-
-const centerUpdateTip = computed(() => {
-  const h = props.centerUpdateHost;
-  if (!h) return "center の版を確かめて更新する";
-  const url = props.centerUpdateUrlHost;
-  return `${h}${url && url !== h ? `（${url}）` : ""} の center の版を確かめて更新する`;
-});
 
 function fmt(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -145,21 +131,6 @@ function progressText(downloaded: number, total: number | null): string {
             @click="$emit('checkUpdate')"
           />
         </span>
-      </UTooltip>
-      <UTooltip v-if="showCenterUpdate" :text="centerUpdateTip">
-        <!-- The words stay at every width (an icon alone was not found); only the host is cut short. -->
-        <UButton
-          size="sm"
-          variant="ghost"
-          color="neutral"
-          icon="i-lucide-server-cog"
-          class="max-w-64 min-w-36 shrink"
-          data-testid="open-center-update"
-          :data-host="centerUpdateHost ?? ''"
-          @click="$emit('centerUpdate')"
-        >
-          <span class="flex min-w-0 items-center whitespace-nowrap"><span class="shrink-0" data-testid="open-center-update-label">center を更新</span><span v-if="centerUpdateHost" class="flex min-w-0">（<span class="min-w-10 truncate" data-testid="open-center-update-host">{{ centerUpdateHost }}</span>）</span></span>
-        </UButton>
       </UTooltip>
       <UButton
         size="sm"

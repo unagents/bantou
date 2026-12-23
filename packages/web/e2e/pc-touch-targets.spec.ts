@@ -10,7 +10,7 @@ const OUT = process.env.H8_OUT ?? "";
 const TEMP = `${CONV}#temp`;
 const IDS = [
   "status-interrupt", "ask-allow", "ask-deny", "ask-always", "ask-deny-send", "ask-option", "ask-answer", "ask-plan-approve", "ask-plan-reject",
-  "temp-back", "temp-reopen", "conversation-unseen", "composer-attachment-remove", "open-add-session", "open-center-update", "open-approvals",
+  "temp-back", "temp-reopen", "conversation-unseen", "composer-attachment-remove", "open-add-session", "open-approvals",
   "open-settings", "open-center", "session-remote-open", "tab-server", "session-settings-open", "session-sleep", "side-row", "session-activity-summary-working",
   "session-activity-summary-needs-input", "session-activity-summary-idle", "composer-attach", "composer-temp", "composer-send", "composer-interrupt",
 ];

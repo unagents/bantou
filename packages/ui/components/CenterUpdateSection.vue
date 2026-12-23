@@ -5,7 +5,7 @@ const props = defineProps<{
   /** Look for a newer version once when the section has read the state (the user opened it to update). An older center
    * (no update), a read that failed or a check already going on: nothing is asked. */
   checkOnOpen?: boolean;
-  /** Bumped to look for a newer version again while the section is shown (the menu / header "center を更新" with the dialog open). */
+  /** Bumped to look for a newer version again while the section is shown (the menu's "center を更新..." with the dialog open). */
   checkRequest?: number;
 }>();
 

@@ -23,8 +23,6 @@ const props = defineProps<{
   select?: string | null;
 }>();
 const emit = defineEmits<{
-  /** The center this screen talks to may have changed: the connection came up or went, or a dialog that can change it closed. */
-  centerMayChange: [];
   /** A row was clicked (the user opened that session). */
   open: [name: string];
 }>();
@@ -105,7 +103,7 @@ const pane = usePaneWidths(computed(() => Math.max(0, paneRowWidth.value - chang
 const approvalsStore = useApprovals();
 const approvalOpen = ref(false);
 
-// "center を更新" (header / menu) also looks for a newer version once (the user asked for it): the dialog is told to
+// The menu's "center を更新..." also looks for a newer version once (the user asked for it): the dialog is told to
 // (`checkUpdateOnOpen`). When the center dialog is already open, it goes to 状態 and checks again (`checkUpdateRequest`).
 // The other way in (the server icon) only opens the dialog.
 const centerCheckOnOpen = ref(false);
@@ -122,11 +120,8 @@ function openCenter() {
   centerCheckOnOpen.value = false;
   centerOpen.value = true;
 }
-// The settings may point to another center: told whenever a dialog that can change it closes, or the connection changes.
-watch(addSessionDisabledReason, () => emit("centerMayChange"));
-watch([centerOpen, settingsOpen], ([c, s]) => {
+watch(centerOpen, (c) => {
   if (!c) centerCheckOnOpen.value = false;
-  if (!c && !s) emit("centerMayChange");
 });
 
 let stopApprovals: (() => void) | undefined;

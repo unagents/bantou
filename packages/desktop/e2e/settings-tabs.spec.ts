@@ -33,14 +33,6 @@ test.describe("header: 接続 and center open their own views", () => {
     await expect(dlg.getByTestId("center-common-section")).toBeHidden();
   });
 
-  test("center を更新 opens the center view on the status tab", async ({ page }) => {
-    await page.goto("/");
-    await page.getByTestId("open-center-update").click();
-    const dlg = page.getByTestId("settings-dialog");
-    await expect(dlg).toHaveAttribute("data-view", "center");
-    await expect(dlg.getByTestId("center-tab-panel-status")).toBeVisible();
-  });
-
   test("this PC's center off: no 「この PC の center」 tab (and no note in its place)", async ({ page }) => {
     await page.goto("/");
     await page.getByTestId("open-center").click();

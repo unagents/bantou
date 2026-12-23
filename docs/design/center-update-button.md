@@ -328,3 +328,4 @@ center が自分では入れ替えられない（C1）ので、**mutation は「
 - 途中で止まった更新は、center と center-app のどちらも「途中の state のまま、pid が居ない、または updatedAt が 10 分より古い」で見る。
 - 入れ替え役の終了 code: 0 = 成功、1 = 失敗、2 = state dir を使えない（center-app は失敗）、3 = 別の更新が動いている（center-app は busy。status.json は変わらない）。
 - 成功の後、入れ替え役は `message` だけを変える事がある（messenger につながらない時の案内）。state は成功のまま、menu・desktop の画面はその文を添えて見せる。
+- 2026-12-22: desktop の header の「center を更新」ボタンを外した（header の center の icon と同じ画面を開いていたため）。desktop の入口は、header の center の icon（画面を開くだけ。確認はしない）と、app の menu の「center を更新...」（状態 tab を開いて 1 回確認する）の 2 つ。別 host の center の host 名は、画面の更新の節と確認の画面に出る（header には出さない）。
