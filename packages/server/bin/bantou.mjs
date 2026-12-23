@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveDefaultConfig } from "./default-config.mjs";
+import { applyJaiSessionEntry } from "./jai-entry.mjs";
 
 // --config 省略時: $BANTOU_HOME（無ければ $HOME）の config.json。無ければ旧既定 ~/.config/bantou/config.json（default-config.mjs）
 const DEFAULT_CONFIG = resolveDefaultConfig();
@@ -135,6 +136,8 @@ if (args.supervise) {
   process.env.NUXT_BANTOU_SERVER_VERSION = packageVersion();
   // npm package に同梱した protocol 定義（packages/server/protocol/、scripts/copy-protocol.mjs が作る）
   process.env.NUXT_BANTOU_PROTOCOL_DIR = join(binDir, "..", "protocol");
+  // 同梱した JAI の実行子の entry（bin/jai-session.mjs）の絶対 path を、内部用の env BANTOU_JAI_SESSION_ENTRY で常駐本体へ渡す（外から渡された値は使わない。jai-entry.mjs）
+  applyJaiSessionEntry(binDir);
   const entry = join(binDir, "..", ".output", "server", "index.mjs");
   await import(entry);
 }
