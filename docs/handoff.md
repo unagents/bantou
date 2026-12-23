@@ -1376,3 +1376,26 @@ Resume notes for the session developing bantou (compact / session switch).
 - 変更ファイル: repo はこの追記だけ。実機は無し。
 - 残作業・阻害要因: 上の 1〜4 は承認待ち。SDK の取得元の値と Project の鍵は本人・管理者からしか得られない。skillvol-agent の切り替えは別件で保留のまま。`docs/ops/center-linux.md` に codex・JAI の設置手順と `keyRanges` の記載が無い（資料の抜け）。
 - 再開の手順: Sam の指示を `check_messages` で読む。承認された項目だけを上の順で行い、項目ごとに `codex --version`・`sdk.mjs check`・Desktop の一覧で確かめ、#139 とこの節を更新する。
+
+## Issue #139 追記: session 追加画面の遅さの切り分け（jai-LC-A、2026-12-23 22:40 UTC 頃、読み取りのみ。上の節より新しい）
+
+- 対象: branch `feat/center-linux-lock`、worktree `.scratch/center-linux/A`、PR #142。実機の設定・unit・data は変えていない。新しい鍵も発行していない。
+- 結論: 原因は未特定。Center 側の照会と LAN の往復では遅さを再現できなかった。Desktop 側（画面の中の処理）は未測定。
+- 確認できた事実:
+  - 追加画面（`packages/ui/components/AddSessionDialog.vue`）が `onMounted` で出す照会は `agents`（`fetchKindModels`・`fetchAgents`）、`namedAgents`（`readAgents`）、`centerInfo`（`sessionPathHints`）。`serverMaxParallel` の呼び出し元は設定画面の `ServerMaxParallelSection.vue` だけ。
+  - 実機の loopback で各 3 回測った所要: `agents` 2〜6 ms、`namedAgents` 1〜7 ms、`centerInfo` 1〜28 ms、`servers` 3〜7 ms、`serverMaxParallel` 928〜1006 ms。全て status 200・errors 無し。
+  - `agents` の答えは claude が使える、codex・jai が使えない（前の節の調査と同じ）。
+  - 作業 Mac から実機への LAN の往復（鍵無しの `/graphql`、401 応答まで）は 5 回とも 2〜3 ms。
+  - `agents` の resolver は確かめの答えを最大 6 秒待つ作り（`settleProbesForList`、`PROBE_TIMEOUT_MS` = `CODEX_VERSION_TIMEOUT_MS` + 1000）。ただし実測では待っていない。restart 以降の log に codex・jai・確かめに触れる行は 0 件。
+  - server-info の往復は 0.8〜1.8 秒で、応答の無い指示は 0 件。
+  - Center の log の接続数は 21:22 UTC に 19 本、21:32 UTC に 26 本（1 つの接続元が 18 → 25）。増えた理由は未調査。
+  - 名前つきの agent は 1 件（claude、path 指定無し）。unit は `--service` つきで起動している。
+  - 測定の前後で Center の MainPID・NRestarts は同一（active、NRestarts 0）。
+- 変更ファイル: repo はこの追記だけ。実機は無し。
+- 未実施・未検証: Desktop の画面での所要の計測（どの照会・どの処理で待つか）、Desktop 側の `centerConnection`・`targetKey` の所要、接続数が増える理由、log の 21:29:39 → 21:29:45 UTC の約 6.6 秒の空きの理由。長い test は指示により行っていない。
+- 残作業・阻害要因: 遅さの再現条件（どの操作から何秒か）が手元に無い。Desktop の画面はこちらから操作できない。codex・JAI の設置、skillvol-agent の切り替えは前の節のまま承認待ち・保留。
+- 再開の手順:
+  1. Sam から、遅い操作と体感の秒数、その時刻を受け取る。
+  2. その時刻の実機の log で、接続元ごとの `/graphql` の行と接続数を読む。
+  3. Desktop の開発者 tool の network 欄で、追加画面を開いた時の各照会の所要を見る（本人か Desktop を操作できる担当）。
+  4. 結果を #139 に記録し、この節を更新する（address・port・token は公開の場に書かない）。
