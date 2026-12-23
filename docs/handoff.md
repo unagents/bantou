@@ -1348,3 +1348,31 @@ Resume notes for the session developing bantou (compact / session switch).
   1. 本人が LAN 経由で Desktop をつなぎ直した結果を Sam から受け取る。
   2. 表示が直らなければ、実機の log で「鍵を渡した」と `/graphql` の status を接続元ごとに読む。
   3. 結果を #139 に記録し、この節を更新する（address・port・token は公開の場に書かない）。
+
+## Issue #139 追記: Desktop で codex・JAI が選べない原因の調査（jai-LC-A、2026-12-23 21:40 UTC、読み取りのみ。上の節より新しい）
+
+- 対象: branch `feat/center-linux-lock`、worktree `.scratch/center-linux/A`、PR #142。実機は読み取りだけ（install・認証・設定・unit・他サービスは未変更。Center は MainPID・NRestarts が調査の前後で同一）。
+- 依頼（Sam 経由の本人報告）: 203 の Desktop で codex も JAI も無いと表示される。
+- 確認できた事実（codex）:
+  - Center の unit の PATH（`~/.local/bin`・`/usr/local/bin`・`/usr/bin`・`/bin`）にも login shell にも `codex` の実行 file が無い。実機の探索（深さ 6）でも見つからない。`~/.codex` も無い（login 未実施）。
+  - Center は codex を「設定の path > PATH > login shell」で探し、無ければ選べないと答える（`packages/agent-bridge/src/plugins/codex/path.ts`）。最小の版は 0.174.0。
+  - npm の registry から見える `@openai/codex` は 0.180.0。node 22・npm 10 が在る。npm の global の prefix は一般 user では書けない。`~/.local/bin` は書けて、unit の PATH に入っている。
+- 確認できた事実（JAI）:
+  - Center の user の置き場 `~/.local/share/bantou/jai-sdk/` が無い。Center の環境に `JAI_SDK_DIR`・`JAI_SDK_HOME`・`XDG_DATA_HOME` は無い。SDK は binary に入らない仕様で、実機の binary の固定の版は 0.2.0。
+  - 取得元の設定（env `BANTOU_JAI_SDK_REPO`・`~/.config/bantou/jai-sdk-source`）がどちらも無い。`gh` は在り認証済みだが、SDK の Release を読めるかは未確認。
+  - Project の鍵も無い（env `JAI_PROJECT_API_KEY` 無し、`~/.config/jai-tui/project.json` 無し）。SDK を置いても、鍵を置くまで起動は認証の理由で断られる。
+- 確認できた事実（Server との差）:
+  - Server（npm `bantou` 0.15.2）は別の user・別の HOME で動く。SDK の置き場の決め方と固定の版（0.2.0）は Center と同じだが、置き場は HOME ごとなので Server の user の置き場を Center は見ない。
+  - Server の user の home・process の環境は一般 user から読めない（sudo 不可）。Server 側に SDK・鍵が置いてあるかは未確認。
+- 原因（二者とも設置の抜け。Center の code・経路の誤りではない）:
+  - codex: 実行 file が実機に無い。
+  - JAI: Center の user の置き場に SDK が無い。加えて Project の鍵が無い。
+- 未確認: Desktop の画面の理由の文（直近 24 時間の Center の log に codex・JAI の行は 0 件で、log からは理由を読めていない。原因は source と実機の状態からの判断）。
+- 最短の復旧（未実施。本人の承認の後に、Center の user で行う。sudo・Center の restart・unit の変更は要らない見込み）:
+  1. codex: `npm install -g --prefix ~/.local @openai/codex` で `~/.local/bin/codex` を置き、`codex --version` が 0.174.0 以上である事を見る。`codex login --device-auth` は本人が行う。
+  2. JAI の SDK: `sdk.mjs` と `sdk.lock.json` の 2 file を実機へ置き、取得元（`owner/name`。管理者から受け取る）を設定して `node sdk.mjs`。または手元の tgz を `--tgz` で渡す。`node sdk.mjs check` で確かめる（`docs/ops/jai-setup.md` の 3 節）。
+  3. JAI の鍵: `~/.config/jai-tui/project.json`（mode 600）を本人が置く。
+  4. Desktop で agent の一覧を開き直す（一覧の入口で確かめ直すので、restart は不要の見込み。未検証）。
+- 変更ファイル: repo はこの追記だけ。実機は無し。
+- 残作業・阻害要因: 上の 1〜4 は承認待ち。SDK の取得元の値と Project の鍵は本人・管理者からしか得られない。skillvol-agent の切り替えは別件で保留のまま。`docs/ops/center-linux.md` に codex・JAI の設置手順と `keyRanges` の記載が無い（資料の抜け）。
+- 再開の手順: Sam の指示を `check_messages` で読む。承認された項目だけを上の順で行い、項目ごとに `codex --version`・`sdk.mjs check`・Desktop の一覧で確かめ、#139 とこの節を更新する。
