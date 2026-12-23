@@ -1470,3 +1470,17 @@ Resume notes for the session developing bantou (compact / session switch).
 - 未確認: 直接編集する設定 file の正確な場所と形、書いた後の再起動の要否（`mcp-source.ts` は未読）。claude が stdio の MCP の子へ unit の env を渡すか。そのほか `verify-env.md` 5 節の残り。
 - 阻害要因: 親候補の確定待ち。port・bind・`keyRanges`・認証の出所は Sam と非公開でやり取りする（同 6 節）。
 - 再開手順: (1) `check_messages` で Sam の返答を読む。(2) `packages/center/src/mcp-source.ts` を読み、session の `mcpServers` を書く file と形を確かめて 5 節へ反映する。(3) `verify-env.md` の 4.1（実機の読み取り調査と port の提案）を Sam の指定した接続手段で行う。(4) 親候補の確定後に 4.2 を順に実施し、既存 broker の peer 一覧に検証用の名前が増えていない事を読んで記録する。
+
+### 追記（jai-BT-K-ENV、2026-12-23 22:43 UTC 時点。最新。読み取りと文書の更新のみ、実機は未着手）
+
+- 対象: worktree `wt-bt-k-env-123`、branch `verify/bt-k-env-123`、PR #153（base `feat/kuroco-rc2-integration-91`）。1 つ前の追記（22:41 UTC）の commit `ca279e0b` は push 済みで、PR の head がそこへ進んだ事を `gh pr view` で確認した。
+- 実施内容: `packages/center/src/mcp-source.ts` と呼び出し元を読み、session の `mcpServers` を書く file と反映の時期を `docs/ops/verify-env.md` の 5 節へ反映した。
+- 確認できた事実（source の読み取りのみ。実行した確認は無い）:
+  - 書く file は state の dir の `sessions.json`（session ごと）と `center-settings.json`（共通）。claude 以外の session は `agent-sessions.json`（`daemon.ts:402-411`）。
+  - Center は file の mtime・size・inode が変わった時に読み直す。割り当ての判定は呼び出しの度、`--mcp-config` は session の起動のたびに作る（`remote-control.ts:400` の comment）。
+  - file が読めない時は割り当て無しとして扱う。
+- 変更ファイル: `docs/ops/verify-env.md`、`docs/handoff.md`（この追記）。
+- テスト・検証: 実施なし。build、起動、ssh、systemctl はしていない。
+- 未確認: `mcpServers` の entry の正確な形、Center が動いている間の直接編集が Center の保存で上書きされないか、書く時に Center を止める要否。claude が stdio の MCP の子へ unit の env を渡すか。そのほか `verify-env.md` 5 節の残り。
+- 阻害要因: 親候補の確定待ち。port・bind・`keyRanges`・認証の出所、4.1 の実機調査の接続手段は Sam の指定待ち（同 6 節）。
+- 再開手順: (1) `check_messages` で Sam の返答を読む。(2) `verify-env.md` の 4.1（実機の読み取り調査と port の提案）を Sam の指定した接続手段で行う。(3) 親候補の確定後に 4.2 を順に実施し、既存 broker の peer 一覧に検証用の名前が増えていない事を読んで記録する。(4) テスト用 session の `mcpServers` を書く前に、`mcp-session.ts` で entry の形を読み、上の未確認 3 点を検証用 Center で確かめる。
