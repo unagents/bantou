@@ -1549,3 +1549,23 @@ Resume notes for the session developing bantou (compact / session switch).
 - 未確認・残作業: runtime の統合候補の確定。broker を `dist/main.mjs` で起こす形が正規か。`token` を書かない config で Center が起動するか。unit の env が session の MCP の子へ渡るか。検証用 HOME の `.agent-messenger/config.json` の書き方。検証用の認証（正規の Project login の手順は Sam から別途）。Center の unit の PATH に同じ dir が 2 回入っている（害は無い見込み。配置の前に直す）。`verify-env.md` 5 節の残り。
 - 阻害要因: 候補の確定待ち。確定まで実機での unit の配置と起動はしない。
 - 再開手順: (1) `check_messages` で Sam から候補の commit の通知を読む。(2) その commit を検証専用 dir の中で build し、sha256 を控える。(3) `verify-env.md` の 4.2 を順に実施する（broker の package → Center の `stage`・`switch` → `center.json` を `state/` へ → 2 つの unit を user unit の dir へ → `daemon-reload` → broker、Center の順に起動）。起動の直後に既存の unit の状態と既存 broker の peer 一覧が変わっていない事を読む。(4) 作業端末の LAN 送信元が変わっていたら `keyRanges` を直してから起動する。(5) 撤去する時は検証用の unit を stop・disable してから `bantou-verify` を消す。既存の unit には触れない。
+
+### 追記（jai-BT-K-ENV、2026-12-23 23:01 UTC、既存の本番の緊急の読み取り確認）
+
+- 位置付け: Sam の緊急指示（22:58 UTC 受領）による、既存の本番（実機）の読み取り確認。#123 の検証環境の作業ではない。対象 worktree `wt-bt-k-env-123`、branch `verify/bt-k-env-123`、PR #153。#123 の状態は直前の追記（22:53 UTC）から変わっていない。
+- 依頼: Web 版が稼働中の Center へ接続できなくなった件で、Center・Web/backend・broker の unit、process、待ち受け、health、最近の接続 error を読み取りだけで確かめ、原因候補と再起動が必要な unit を Sam へ報告する。再起動・停止・設定変更・検証環境の起動はしない。秘密値と通信本文は読まない。
+- 実施内容: 承認済みの SSH で読み取りを 2 回（22:59 と 23:00 UTC）。`systemctl show`・`list-units`、待ち受けの一覧、journal の error 系の行と件数の集計、status code だけを見る GET、state dir の file 名と更新時刻。Sam へ中間報告と最終報告を送った。
+- 確認できた事実（23:00 UTC 時点）:
+  - Center の unit（user）と Server の unit（system）は active/running。failed の unit は user・system とも 0。Center の起動は 21:12:00 UTC、Server の起動は 16:40:13 UTC。
+  - Center は 20:25:43・20:59:54・21:12:00 UTC に SIGTERM で停止して起動し直している（異常終了の行は無い）。各回とも broker へ登録し直した行が在る。
+  - Center の待ち受けは実機の loopback と作業 Mac の両方から HTTP の応答が在る（試した path は 404。正しい health の path は未確認）。Center の log 上の broker の待ち受けは loopback で 200。Web らしい待ち受け（別の user unit の process）は 200。loopback のもう 1 つの待ち受けは GET に 500（正体と、500 が平常かは未確認）。
+  - Center の state dir で、`center.json` の更新が 21:12:00 UTC、名前に keyranges を含む `center.json` の backup が在る。鍵の一覧の file の更新は 21:12:47 UTC。中身は読んでいない。
+  - Center の log（20:00 UTC 以降）: `/graphql` の 401 が 220 件、`/auth/key` の 403 が 20 件、`/mcp` の 401 が 10 件、`/mcp/session` の 400 が 2 件。送信元は LAN と tailscale の両方。集中は 21:00〜21:19 UTC。最後の 401 は 21:37:52 UTC で、以後 23:00 まで 401・403 は 0 件。
+  - 実機の disk は 48% 使用、kernel の OOM は 0 件。検証用の unit・待ち受け・process は 0。
+- 原因候補（未確定）: (a) Center の再起動と `keyRanges` の変更で、Web 版の持つ鍵が通らず（401）、鍵の再取得が拒否された（403）。(b) 21:37 UTC 以後は拒否の行が無いので、今の Web 版の request が Center に届いていない（接続先・経路、または再試行の停止）。成功した request は log に出ない様子で、届いているかは log から判別できない。
+- 再起動が必要な unit: 特定できない。止まっている unit は無く、再起動で直る根拠も無い。
+- 変更ファイル: `docs/handoff.md`（この追記）だけ。実機の変更は無い。流した script と log は作業 Mac の `.scratch/bt-k-env/emerg-203.*`・`emerg2-203.*`（公開しない、commit しない）。
+- テスト・検証: 読み取りだけ。再起動・停止・設定変更・sudo・検証環境の起動はしていない。
+- 未確認: Web 版の接続元と接続先。21:12 UTC の `center.json` の変更者と意図、今の `keyRanges` の中身（読む承認が無い）。Server の journal（権限が無く読めない）。500 を返す待ち受けの正体。
+- 阻害要因: 上の未確認は Sam の判断と追加の承認が要る。
+- 再開手順: (1) `check_messages` で Sam の指示を読む。(2) 追加の読み取りの承認が出たら、その範囲だけを読む。(3) 指示が無ければ既存の unit には触れない。(4) #123 は 22:53 UTC の追記の再開手順のまま（候補の commit の通知待ち）。
