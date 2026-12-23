@@ -1399,3 +1399,25 @@ Resume notes for the session developing bantou (compact / session switch).
   2. その時刻の実機の log で、接続元ごとの `/graphql` の行と接続数を読む。
   3. Desktop の開発者 tool の network 欄で、追加画面を開いた時の各照会の所要を見る（本人か Desktop を操作できる担当）。
   4. 結果を #139 に記録し、この節を更新する（address・port・token は公開の場に書かない）。
+
+## Issue #139 追記: 実機への Codex・JAI SDK の設置（jai-LC-A、2026-12-23 21:41〜21:44 UTC、Sam 経由の本人承認による。上の節より新しい）
+
+- 対象: branch `feat/center-linux-lock`、worktree `.scratch/center-linux/A`、PR #142。実機は Center を動かす利用者の HOME の下だけを変えた。
+- 実施内容:
+  - Codex: `npm install -g --prefix ~/.local @openai/codex@0.180.0`。出来た物は `~/.local/lib/node_modules/@openai/codex` と `~/.local/bin/codex`（symlink）。
+  - JAI SDK 0.2.0: 作業 Mac に残っていた正規の tgz（20,941,401 bytes、SHA-256 が `sdk.lock.json` と一致）と `sdk.mjs`・`sdk.lock.json` を実機の一時 dir へ写し、実機の側で SHA-256 を再照合してから `node sdk.mjs --tgz` を流した。一時 dir は消した。
+- 確認できた事実:
+  - Center と同じ PATH で `codex --version` は `codex-cli 0.180.0`。Center の log に `codex 実行ファイル: ~/.local/bin/codex (source=PATH version=0.180.0)`。
+  - `sdk.mjs` は `jai-sdk: OK（0.2.0 を置いた。zod は registry から。models 23 件）`、`check` は `OK（0.2.0 を置いてある）`。置き場 `~/.local/share/bantou/jai-sdk/0.2.0/`（700）に完了の印が在り、固定の値と一致。addon は linux-x64 と linux-arm64 が在る。Center の log に `JAI の SDK: addon=…/jai-addon.linux-x64.node (source=data version=0.2.0)`。
+  - Center の `agents` の答え（設置の後）: claude は使える（model 3 件）、codex は使える（model 13 件、勧め `gpt-5.4`）、jai は使える（model 23 件、勧め `gpt-6.1-sol`）。status 200・errors 無し。
+  - 設置の前後で Center の MainPID・NRestarts は同一（active、NRestarts 0）。Center の起こし直しはしていない。unit・Center の設定・data は変えていない。
+  - 認証の file: `~/.codex/auth.json` は無い。`~/.config/jai-tui/project.json` は無い。どちらも置いていない（鍵は写していない、新しい鍵も発行していない）。
+- 変更ファイル: repo はこの追記だけ。実機は上の 2 か所（Codex の package と symlink、JAI SDK の置き場）。
+- 未実施・未検証: codex・jai の session を実際に起こして応答が返る事（認証の file が無いので、起動または最初の応答で失敗する見込みだが確かめていない）。Desktop の追加画面での見え方。追加画面の遅さの原因（前の節のまま未特定）。長い test は指示により行っていない。
+- 残作業・阻害要因: Codex の認証と JAI の Project の鍵を実機に置くかは本人の判断待ち。skillvol-agent の切り替えは保留。
+- 戻し方: Codex は `npm uninstall -g --prefix ~/.local @openai/codex`。JAI SDK は `rm -rf ~/.local/share/bantou/jai-sdk/0.2.0`。どちらも Center の起こし直しは要らない。
+- 再開の手順:
+  1. Sam から認証を置く可否と方法を受け取る（鍵の値は引数・log・Issue に出さない）。
+  2. 置いた後、codex・jai の session を 1 件ずつ起こし、応答が返る事を見る。
+  3. Desktop の追加画面で 3 種が選べる事と、開くまでの所要を見る。
+  4. 結果を #139 に記録し、この節を更新する。
