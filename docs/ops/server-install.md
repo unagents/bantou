@@ -285,3 +285,76 @@ center の discovery（`server_peers` / `remote_list`）に現れることを確
 ## JAI の SDK（server を上げた後）
 
 - server の npm package に JAI の SDK は入らない。**server を上げた後に、JAI を使う host で SDK を置く**（`node packages/agent-bridge/scripts/jai/sdk.mjs`。`jai-setup.md` の 3 節）。置くまで JAI だけが理由つきで使えない（ほかは普通に動く）。起こし直しは要らない。
+
+## JAI の実行子を server 単独の npm 配布で届ける（#131。bantou 0.15.2 から）
+
+> 2026-12-24 の状態: branch `fix/server-jai-pack` の中身。**npm への公開・203 の実切替はしていない。** この節が届けるのは実行子の entry と、その場所を常駐本体へ渡す所まで。それを使って JAI の worker を起こす側（registry・Worker・実行経路）は #130 の別 branch（`fix/server-jai-worker`）の担当で、両方が入った版でないと server で JAI は動かない。
+
+### 何が package に入るか
+
+- `bin/jai-session.mjs`: JAI の実行子の entry（Node で動く単一 file）。`packages/server/scripts/build-jai-session.mjs` が、agent-bridge の `build:jai-session` と同じ入口（`packages/agent-bridge/scripts/jai/build-jai-session.mjs`）へ出力先を渡して作る。`build` / `dev` / `prepack` の先頭で流れる。git 管理外（`.gitignore`）。**build に bun が要る**（test は従来どおり node だけ）。
+- `bin/jai-entry.mjs`: `bin/bantou.mjs`（常駐本体の枝）が呼ぶ。自分の `binDir` から `bin/jai-session.mjs` の絶対 path を決め、内部用の env `BANTOU_JAI_SESSION_ENTRY` に入れる。外から渡された値は使わない（在れば上書き、entry が無ければ消す）。
+- **SDK 本体・addon・鍵は入らない。** 実行子は実行の時に host の置き場から SDK を読む。置き場に無ければ JAI だけが理由つき（`sdk_missing`）で断られる。
+
+### 公開する側: 版・検査・手順（server 単独）
+
+版は `packages/server/package.json` と `bun.lock` の `packages/server` の 2 か所（0.15.1 → 0.15.2）。npm の `latest` は 0.15.1（2026-12-24 に `npm view bantou` で確認）。
+
+```bash
+cd packages/server
+npm run build && npm run check:no-jai-sdk            # bin・.output・protocol に SDK が無い事
+npm pack --pack-destination <dir>                    # prepack が実行子と nuxt を build し直す
+tar -tzf <dir>/bantou-0.15.2.tgz | grep -c '^package/bin/jai-session.mjs$'   # 1
+node ../agent-bridge/scripts/jai/check-no-jai-sdk.mjs <dir>/bantou-0.15.2.tgz
+mkdir <dir>/x && tar -xzf <dir>/bantou-0.15.2.tgz -C <dir>/x
+node ../../.github/smoke/check-artifact.mjs <dir>/x/package   # 秘密と SDK。tgz を渡すと中を開かない（1 file と数える）ので、開いた dir を渡す
+node <dir>/x/package/bin/bantou.mjs --version        # 0.15.2
+npm publish <dir>/bantou-0.15.2.tgz                  # 検査した tgz をそのまま出す。dir から publish しない（docs/ops/release.md の 8 節と同じ理由）
+```
+
+- `packages/desktop/scripts/release.sh` は、develop の server の版が npm に無ければ desktop の release の中で同じ検査と publish を行う（`docs/ops/release.md`）。**版を上げた commit が develop に入ると、次の desktop の release が server も公開する。** server だけ先に出す時は上の手順を手で流す。
+- `npm publish` は取り消せない。`latest` で出すと、`latest` を追う全ての server が `update.checkIntervalMs`（既定 10 分）以内に自己更新で上がる（4 節「版の更新」）。
+- 203 だけへ先に届ける案（**未検証**。`server/utils/bantou/update.ts` を読んだ限り、自己更新は `latest` の版が今の版より新しい時だけ動く）: `npm publish <tgz> --tag next` で出して `latest` を 0.15.1 のままにし、203 の unit だけ `--version 0.15.2` で置き直す。全体へ広げる時に `npm dist-tag add bantou@0.15.2 latest`。どちらで出すかは公開の担当が決める。
+
+### host 側: SDK 0.2.0 を置く
+
+SDK の版と SHA-256 の固定は `packages/agent-bridge/scripts/jai/sdk.lock.json`（`@jai-tools/agent-sdk` 0.2.0）。置き場は `${XDG_DATA_HOME:-~/.local/share}/bantou/jai-sdk/0.2.0/`。手順の正本は `docs/ops/jai-setup.md` の 3 節。server で違うのは次の点。
+
+- **server を動かす利用者（service の `User`。unit の `HOME` = server root）で置く。** unit は `XDG_DATA_HOME` を入れないので、既定では `<server root>/.local/share/bantou/jai-sdk/0.2.0/` を読む。別の利用者の HOME に置いても読まれない。
+- repo の無い host は `sdk.mjs` と `sdk.lock.json` の 2 file を同じ dir に置いて流す: `sudo -n -H -u <利用者> node <dir>/sdk.mjs --tgz <SDK の tgz>`（gh で取るなら取得元の設定が要る。`jai-setup.md` の 3 節）。確かめは `... node <dir>/sdk.mjs check`。
+- `JAI_SDK_HOME` で置き場を替えた時は、unit の env にも同じ値を入れる（入れないと既定の置き場を見る）。
+- 置くのは server の更新の前でも後でもよい。起こし直しは要らない。
+
+### host 側: 認証（Project の鍵）
+
+SDK 0.2.0 は Project の鍵だけを読む（`jai-setup.md` の 2 節の注記）。server を動かす利用者の `${XDG_CONFIG_HOME:-~/.config}/jai-tui/project.json`（`{"apiKey": "..."}`、file は 600、dir は 700）に置く。鍵は管理者から受け取り、repo・Issue・log に書かない。配る手順（tokenbox）はまだ無い。
+
+### host 側: server の更新（通常の npx / service）
+
+- service が `latest` を追う host（install-service.sh の既定）: `latest` に公開されれば自己更新で上がる。手の操作は要らない。急ぐ時は 4 節の表の再起動。
+- `--version` で固定した host: `sudo ./install-service.sh --version 0.15.2`（他の引数は設置の時と同じ）で unit を置き直す。config・認証は上書きされない。
+- 手で起こす host: `npx -y --prefer-online bantou@0.15.2 --config <config.json>`。
+- 上がった事: `server.log` の起動の行の版、または center の server-info の `version`。
+
+### JAI を有効にする
+
+`<server root>/config.json` の `agents.allowed` に `jai` を足して再起動する（4.5 節。既定は `["claude"]` だけ）。
+
+```json
+{ "agents": { "allowed": ["claude", "jai"] } }
+```
+
+SDK か鍵が無い host では、許可しても server-info の `plugins` に理由つきで使えない物として載る想定（その判定は `fix/server-jai-worker` 側。この branch では未確認）。
+
+### 切戻し
+
+軽い順。
+
+1. **JAI だけ止める**: `agents.allowed` から `jai` を外して再起動。版はそのまま。ほかの agent に影響しない。
+2. **SDK・鍵を戻す**: `sdk.mjs` は `--prune` を付けない限り前の版を残す。鍵の file を退ければ JAI だけが理由つきで使えなくなる。
+3. **版を戻す**（**未検証**。update.ts を読んだ限り）: `npm unpublish` はしない。`npm dist-tag add bantou@0.15.1 latest` で `latest` を戻し、host を再起動（固定の host は `install-service.sh --version 0.15.1`）。`latest` を戻さずに固定だけ下げると、次の確認でまた上がる。新しい版が起動できない時は supervisor が前の版へ自動で戻す（4 節）。直した版を上の番号で出す方が確実。
+
+### 確かめた事・確かめていない事（2026-12-24、作業 host、node 24.16.0・bun 1.3.13）
+
+- 確かめた: `npm pack` の tgz に `bin/jai-session.mjs` が入る／開いた package の `applyJaiSessionEntry` が絶対 path を返し、外から渡した値を上書きする／SDK の無い HOME で実行子が `sdk_missing` を返して exit 1／`check-no-jai-sdk`（tgz）と `check-artifact`（開いた dir）が通る。結果の数字は `docs/handoff.md` の追記 38。
+- 確かめていない: npm への公開、203 を含む実 host での更新・SDK の配置・JAI の起動、`--tag next` による段階の配布と `dist-tag` による切戻し、常駐本体が `BANTOU_JAI_SESSION_ENTRY` を読んで worker を起こす経路（別 branch）、server の test 全体と CI。
