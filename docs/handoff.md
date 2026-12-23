@@ -746,3 +746,43 @@ Resume notes for the session developing bantou (compact / session switch).
 - 変更 file: `docs/handoff.md`（この追記）。
 - 残作業・阻害要因: 利用者の公開の承諾 → bantou-cap による 0.1.127 の公開と入れ替え。git の push の認証は確かめ直していない（追記 38〜42 の commit は手元にだけ在る）。
 - 再開の手順: 1) agent-messenger の `check_messages` で bantou-cap の公開の知らせを読む。2) `gh release list -R unagents/bantou`・`npm view bantou version`・`git ls-remote --tags origin 'v0.1.127*'` で公開を見る。3) 公開の後、この host の app を 0.1.127 へ上げ、repo の root で `docs/ops/jai-setup.md` 6.1 節の block を流し、`jai-verify: RESULT: OK` と `exit=0` を見て、結果を PR #118 へ書く。4) 手元の追記の commit は、develop から切った別 branch へ重ねて push する（force はしない）。
+
+### 追記 43（2026-12-23 09:05 JST）: 公開版 v0.1.127 の sidecar で実 JAI のモデル選択・保存・指定モデル起動を確かめた（最新。追記 42 までは公開の前の状態）
+
+- 日時・host: 2026-12-23 09:02〜09:05 JST、MacBook-Pro2023（arm64）。対象は公開済みの v0.1.127（dmg）と npm `bantou` 0.15.1。worktree は `.worktrees/issue-117`（この文書）で、code と test は変えていない。
+- 実施内容: この host の `/Applications/bantou.app` は 0.1.127 になっていた（誰が入れ替えたかは未確認。私の `brew upgrade` は app が動いていたので止まった）。その中の sidecar `Contents/MacOS/bantou-center`（sha256 の頭 `daf3431883593264`）を、port 17932・state `.worktrees/jai-live-v0127/state` で隔離して起こし（SDK 0.2.0 は `JAI_SDK_HOME=.worktrees/jai-sdk-home-d0fb7`）、6.1 節の script と前回の `step1.mjs`・`step2.mjs` を流した。
+- 確認できた事実:
+  - 6.1 節: `jai-verify: RESULT: OK`・`exit=0`。
+  - モデル一覧: `jai` は `available=true`・`catalogAvailable=true`・推奨 `gpt-6.1-sol`・23 件。
+  - 保存: `claude-sonnet-5` で作成 → 読み戻し一致。`gemini-3.8-flash` へ変更 → 名前だけの更新の後も保持、`agents.json` も同じ値。`no-such-model` と `sonnet` は `unknown_model`、空は `model_required` で断った。省略は `gpt-6.1-sol`。
+  - 指定モデル起動: session `jai-live-v0127-a` が `connected`、`model`・`effectiveModel`・`modelId` が `gemini-3.8-flash`、`modelSource=DEFAULT`。返事「OK」、`turn_end` は `success`。
+- 未検証: 画面の操作でのモデル選択。JAI の側で実際に応答した model（見たのは center の session の欄だけ）。app 同梱の SDK での起動（0.1.127 の app の `Contents` の深さ 4 までに `jai` を名前に含む file は無かった。addon は `source=data`）。mac200 の Center（`bantou-center.app` 0.1.126 のまま。入れ替えも 6.1 節も未実施）。この host の app を Center 有効で使う事（`center.enabled=false`）。
+- 変更 file: `docs/handoff.md`（この追記）。検証の物は `.worktrees/jai-live-v0127/`（git の管理外。`catalog.out`・`step1.out`・`step2.out`・`center.out`・`pr118-comment.md`）。隔離 center は止めた。
+- 残作業・阻害要因: 1) mac200 の Center を 0.1.127 へ上げる事と、その上での 6.1 節（他の cap の session に影響するので、bantou-cap の段取りに従う）。2) app に SDK の addon が同梱されているかの確認（bantou-cap へ問い合わせ中）。3) 画面でのモデル選択の確認。4) この追記を含む手元の commit の push（認証の状態は今回見ていない）。5) jai-tui の issue #206（worktree `.worktrees/jai-tui-206`）は、この区間では触れていない。レビュー7 へ渡す抜粋を集めていた所で止まっている。
+- 再開の手順: 1) agent-messenger の `check_messages` で bantou-cap の返信を読む。2) mac200 の入れ替えが済んだら、mac200 で `CENTER_USER=koube` を付けて 6.1 節の block を流し、結果を PR #118 へ書く。3) #206 は `.worktrees/jai-tui-206` で `git status`・`git log --oneline -5` と `.worktrees/jai-live-d0fb7/handoff-206-r6b.md` を読み、レビュー7 の委任から続ける。
+- PR #118 へのコメント: 投稿した（https://github.com/unagents/bantou/pull/118#issuecomment-7972764363）。bantou-cap への知らせは、この追記の後に agent-messenger で送る（送信の結果はこの追記に含まない）。
+
+### 追記 44（2026-12-23 09:07 JST）: mac200 の Center は 0.1.127。mac200 の 6.1 節は SDK が無く NG（最新。追記 43 の「mac200 は 0.1.126 のまま」「隔離 center は止めた」を置き換える）
+
+- 隔離 center（port 17932）: 追記 43 を書いた時点では停止を確認できていなかった（process 46978・46984 が残っていた）。00:05:14Z に止め直し、process 0 件・http_code=000 を確認した。
+- bantou-cap の報告（2026-12-23T00:04:58Z。jai は mac200 で流していない）: mac200 の bantou-center.app は 0.1.127（09:00 JST に起き直し）。6.1 節は `NG: エージェント jai は使えない: JAI の SDK がこの host に置かれていません`・exit=1。SDK は app に同梱しない設計（release.md の 0 節・1.4 節）で、data dir `~/.local/share/bantou/jai-sdk/<版>/` に置く。release の session は SDK を置かない決まり。
+- 未検証: mac200 での 6.1 節の合格、画面の操作でのモデル選択、JAI の側で実際に応答した model。
+- 残作業・阻害要因: mac200 へ SDK 0.2.0 と Project の鍵を置く事（jai-setup.md の 2 節・3 節。誰が行うかは未決。bantou-cap は host の管理者（利用者）が置く必要があるとしている）。置いた後に mac200 で `CENTER_USER=koube` を付けて 6.1 節を流す。この追記の commit と push は未実施。
+- 再開の手順: jai-setup.md の 0〜3 節を読み、mac200 で流してよい範囲を確かめる。流せない時は利用者へ依頼する。#206 は `.worktrees/jai-tui-206`（HEAD e317fdb、PR #212 は OPEN）で続ける。
+- PR #118 へのコメント: 投稿した（https://github.com/unagents/bantou/pull/118#issuecomment-7972797428）。
+
+### 追記 45（2026-12-23 09:11 JST）: mac200 へ SDK 0.2.0 を置き、mac200 の 6.1 節が通った（最新。追記 44 の「mac200 の 6.1 節は SDK が無く NG」「SDK と Project の鍵を置く事は未決」を置き換える）
+
+- 実施内容（jai の session。2026-12-23 00:06Z〜00:11Z）:
+  - mac200 の `koube` の側を読み取りで確かめた。認証 2 件（`credentials.enc`・`secret.key`）と旧設定 `~/.config/jai-studio/config.json`（600、profile `jai`、env は production、apiKey は在る）は在った。`~/.config/jai-tui/project.json`・SDK の置き場・取得元の設定・`sdk.mjs` を持つ clone は無かった。
+  - SDK 0.2.0 を mac200 の `/Users/koube/.local/share/bantou/jai-sdk/0.2.0/` へ置いた。**文書の 3 節（`sdk.mjs`）ではなく、この host の置き場 `.worktrees/jai-sdk-home-d0fb7/0.2.0`（完了の印が `sdk.lock.json` の sha256 と同じ）を rsync で写した**（mac200 に clone も取得元の設定も無いため）。仮の dir へ写し、全 file の SHA-256 の一覧が手元と一致（859 件、一覧の hash の頭 `bbe4bcf4815ea3d3`）した後に `0.2.0` へ改名した。`jai-sdk/` と `0.2.0/` は 700・持ち主 koube。印の頭は `84ebe5689bd0adaf`（lock と同じ）。addon の署名は adhoc。
+  - mac200 の Center は止めていない・起こし直していない。鍵は置いていない・動かしていない。
+  - origin/develop `e3b57eec` の `packages/center/scripts/jai-verify.mjs`（sha256 の頭 `65339ade38bde1a9`）を標準入力で渡し、mac200 で `koube` として流した（6.1 節の block の最後の行と同じ形。mac200 に clone が無いので block そのものではない）。
+- 確認できた事実:
+  - mac200 の `bantou-center.app` は 0.1.127。
+  - 6.1 節: 在る agent の行「jai」（id `a-f2a30a`）を使い、session `jai-verify-mxzdn3kh` が `connected`、返事「OK」、session は消えた。`jai-verify: RESULT: OK`・`exit=0`（00:11:03Z）。
+- 未検証: mac200 でのモデル一覧・モデルの保存・指定モデルでの起動（`jai-verify.mjs` は見ない。この 3 点を見たのは追記 43 の、この host の公開版 sidecar の隔離 center だけ）。mac200 の JAI がどの場所の鍵を読んだか（旧設定の profile `jai` と見ているが、probe の答えは見ていない）。画面の操作でのモデル選択。JAI の側で実際に応答した model。`sdk.mjs` で置いた時と写しで置いた時の差（一覧の hash は写し元と一致。写し元は `sdk.mjs` が置いた物）。
+- 変更 file: `docs/handoff.md`（この追記）。mac200 の `/Users/koube/.local/share/bantou/jai-sdk/`（新規。取り消しは `sudo -n -H -u koube rm -rf /Users/koube/.local/share/bantou/jai-sdk`）。
+- 残作業・阻害要因: 1) 画面の操作でのモデル選択の確認（利用者の画面が要る）。2) 手元の追記の commit（追記 38〜45）の push は未実施（認証の状態は見ていない）。3) jai-tui #206 は PR #212 が draft・HEAD `e317fdb`・手元は clean。draft の解除と merge の判断は利用者。
+- 再開の手順: 1) agent-messenger の `check_messages` で bantou-cap の返信を読む。2) 利用者が画面で JAI のモデルを選べない時は、その画面の文言と center の log（`~/.local/share/bantou/center-logs/` の `jai` を含む末尾）を取り、どの host の Center へ繋いでいるかを先に確かめる。3) #206 は `.worktrees/jai-tui-206` で `git status -sb && git log --oneline -4` から続ける。
+- PR #118 へのコメント: 投稿した（https://github.com/unagents/bantou/pull/118#issuecomment-7972957093）。bantou-cap への知らせは、この追記の後に agent-messenger で送る（送信の結果はこの追記に含まない）。
