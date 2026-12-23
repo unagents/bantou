@@ -198,3 +198,30 @@ test("E1g: 移りながら resume する時、conversationLaunch は 1 回だけ
   await until(() => r.sup("g2")?.state === "ready").catch((e) => { console.log(r.logs.join("\n")); throw e; });
   assert.deepEqual(launched, ["g2"]);
 });
+
+// Issue #126: 再起動の道でも、1 回の起動につき起動の option の解決（conversationLaunch）は 1 回だけ
+test("#126: restartFresh と sleep → wake は、それぞれ conversationLaunch を 1 回だけ呼ぶ", async () => {
+  const cfg = join(ROOT, "cfg126");
+  const r = await rig([{ name: "g3", conversationId: "same3" }], { env: { CLAUDE_CONFIG_DIR: cfg } });
+  const launched: string[] = [];
+  (r.tui.sup as unknown as Record<string, unknown>).conversationLaunch = async (name: string) => {
+    launched.push(name);
+    const env: NodeJS.ProcessEnv = { ...process.env, CLAUDE_CONFIG_DIR: cfg };
+    delete env.CLAUDECODE;
+    return { ok: true, command: process.execPath, args: [FAKE_CLAUDE], env, cwd: join(r.dir, "ws", name) };
+  };
+  const dump = (e: unknown) => { console.log(r.logs.join("\n")); throw e; };
+  await r.mgr.restore();
+  await until(() => r.sup("g3")?.state === "ready").catch(dump);
+  assert.deepEqual(launched, ["g3"]);
+  await r.mgr.restartFresh("g3");
+  await until(() => launched.length >= 2 && r.sup("g3")?.state === "ready").catch(dump);
+  await sleep(100);
+  assert.deepEqual(launched, ["g3", "g3"]);
+  await r.mgr.sleep("g3");
+  assert.deepEqual(launched, ["g3", "g3"]);
+  await r.mgr.wake("g3");
+  await until(() => launched.length >= 3 && r.sup("g3")?.state === "ready").catch(dump);
+  await sleep(100);
+  assert.deepEqual(launched, ["g3", "g3", "g3"]);
+});
