@@ -1644,3 +1644,43 @@ Resume notes for the session developing bantou (compact / session switch).
 - 変更 file（この追記の分）: `docs/handoff.md` だけ。試験は流していない（docs だけの変更）。
 - 未実施・未検証: 上の追記の一覧から変わらない。
 - 再開の手順: 寄せる差分を足すなら、`remote-control.ts` の `conversationLaunch`（710 行目〜）が採る値と各 adapter の `buildLaunch` を読み、`packages/center/test/launch-options-parity.test.ts` と `launch-options-single-entry.test.ts` を先に流してから変える。
+
+## #83 管理 UI・採用の rc.2 接続差分（jai-BT-K-UI、2026-12-23 UTC 時点・作業中）
+
+- worktree `wt-bt-k-ui-83`、branch `feat/83-rc2-admin-ui`、親 `feat/kuroco-rc2-integration-91` の 36cb3753 から分岐。この追記の時点で code の変更は無い（未実装）。
+- 指示元: Sam（agent-messenger、2026-12-23T23:13:20Z）。write-set は plugin-catalog-*.ts・kuroco-port.ts・official-plugin-declarations.ts・graphql・center-client・UI・web+desktop e2e。daemon.ts、#84 の catalog-sync/remotes/server-link/protocol/server catalog-*、#126/#135 の起動部、配布資産は触らない。
+- 項 1（差分棚卸し）で確認できた事実:
+  - PR 95・97・99・100 は develop に merge 済みで、対象 file は worktree に在る（再実装しない）。
+  - 入っている `@kuroco/contract`・`@kuroco/runtime` はどちらも 0.1.0-rc.2。
+  - Center の `kuroco-port.ts` は準備側の口（`inspectSource`・`preparePlugin`・`listModels`）だけを使う。`loadAgent`・`createAgent` を Center の src から呼ぶ所は grep で見つからなかった。
+  - rc.2 の利用側（`@kuroco/runtime` の `sdk.d.ts`）: `AgentInfo = { models: readonly { key, value }[]; defaultModel: ModelKey }`。`kuroco.agents` は管理用 manifest を毎回読む照会（import はしない）。`createAgent(name, options)` は key ごとの生成関数を返す。
+  - rc.2 の contract `asset.d.ts`: `AssetModel { key, value }`。「key は表示名を兼ねる参照キーで一意。value は実モデル名で重複してよい」。
+  - Center の GraphQL `AgentPluginEntry.models`（JSON）・center-client・UI（`agent-plugin-util.ts` の `AgentPluginModels`・`modelsLabel`）・e2e の mock は `{ id, displayName, default? }` の形のまま。ここが model key 対応の差分。
+- 未実施: 差分の実装、試験、PR、親 BT-K-A と Sam への報告。
+- 再開手順: `kuroco-port.ts` に SDK の `AgentInfo` を受ける変換を置き、GraphQL・center-client・UI の model を key・value・既定に対応させ、center と ui の試験を足して `bun test` で確かめる。
+
+### #83 の最新状態（2026-12-23T23:27Z 時点。上の「code の変更は無い」は古い状態）
+
+- 実施内容: 利用側（Kuroco SDK）の台帳照会を、登録（loadAgent）・起動（createAgent）から分けた読むだけの口として足した。
+  - `packages/center/src/kuroco-port.ts`: `createKurocoAgentLedger(sdk)`。`sdk.agents` だけを読み、SDK の `AgentInfo`（`models: { key, value }[]`・`defaultModel`）を形を変えずに返す。無い名前は null。
+  - `packages/center/src/plugin-catalog-admin.ts`: 任意の `agentModels(pluginId)` を受け、一覧の各行に `agentModels` を出す。照会の失敗はその行だけ null にして log に出し、一覧は止めない。
+  - GraphQL `AgentPluginEntry.agentModels: JSON`、center-client と ui の型・取得欄、ui の `modelsLabel`（台帳に在れば key を表示名に、value が違えば併記、`defaultModel` の key に既定の印）。既存の `models`（準備側の `id`・`displayName`・`default`）は残した。
+- 変更 file: `packages/center/src/kuroco-port.ts`・`plugin-catalog-admin.ts`・`graphql/schema-types.ts`、`packages/center/test/plugin-catalog-admin.test.ts`、`packages/center-client/src/agent-plugins.ts`、`packages/ui/api/agent-plugin-docs.ts`・`agent-plugin-util.ts`、`packages/ui/components/AgentPluginsSection.vue`、`packages/ui/test/agent-plugins.test.ts`、`docs/handoff.md`。
+- 検証の結果:
+  - center `plugin-catalog-admin`・`-distribution`・`-update` の試験: 53 件 pass・fail 0（#83 の台帳照会の試験 3 件を含む）。
+  - center `plugin-catalog-real-kuroco`・`-store`・`-bootstrap` の試験: 22 件 pass・fail 0。
+  - center・center-client の typecheck: 終了コード 0。
+  - ui `bun test test`: 704 pass・2 fail。失敗は `operations > each calls the api and takes the answer` と `per-server sync status (#84) > loads next to the catalog; ...`。変更を stash で退避した状態でも同じ 2 件が落ちた（原因は未調査）。
+- 未実施・未検証:
+  - `daemon.ts` で `createPluginCatalogAdmin` に `agentModels` を渡す結線（親だけが触る file）。結線するまで `agentModels` は常に null。
+  - pluginId から SDK のエージェント名への対応（渡す側が決める。未決定）。
+  - 登録時の `loadAgent` の実接続（#82）。Center の src から `loadAgent`・`createAgent` を呼ぶ所は今も無い。
+  - desktop・web の e2e、center の試験全体（`bun run test`）、e2e の mock への `agentModels` の追加。
+  - Issue #83 の項 3 の fixture のうち、再起動・同一版での設定 rev 変更・取得失敗での既存採用維持は、この差分では新しい試験を足していない（既存の試験の pass だけを確認）。
+- 再開手順: 親が `daemon.ts` で `createKurocoAgentLedger(configure 済みの kuroco)` を名前の対応つきで `agentModels` に渡す。その後 `packages/desktop/e2e/mock/bantou.ts`・`packages/web/e2e/stack.ts` の行に `agentModels` を足して e2e を流す。ui の既存の失敗 2 件は別件として原因を調べる。
+
+### #83 の追記（2026-12-23T23:28Z 時点。親 branch が進んだ件）
+
+- 確認できた事実: 親 `feat/kuroco-rc2-integration-91` の remote の先頭は 36cb3753 から bb07e6dd へ早送りで進んでいた（4 commit: 9ab607c7・805b9abb・c4ac2cfe・bb07e6dd）。進んだ分の file は `packages/agent-bridge/src/kuroco/sdk.ts`・`packages/center/src/daemon.ts`・`packages/center/src/kuroco-sdk.ts`・`packages/server/server/utils/bantou/daemon.ts` とその試験・文書で、#83 の変更 file との重なりは無い（`comm -12` で 0 件）。
+- この branch の base は 36cb3753 のまま（rebase していない）。bb07e6dd の上での試験は未実施。
+- 親の bb07e6dd は Center の起動時に kuroco SDK を設定する（commit の題による。中身は未読）。`agentModels` の結線はこの設定の後に置く想定だが、未確認。
