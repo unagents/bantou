@@ -1630,7 +1630,7 @@ Resume notes for the session developing bantou (compact / session switch).
   2. `cd wt-bt-k-opt-126 && git status --short && git log --oneline -3` で local と remote の head が同じか確かめる。
   3. 未検証の項目を足すなら、`packages/center/test/launch-options-single-entry.test.ts` に試験を足し、上の追記の手順 2 のコマンドで流す。
 
-### 追記: 終了条件「単一入口」に対する残り（2026-12-24 JST。上の追記より新しい。この節が最新）
+### 追記: 終了条件「単一入口」に対する残り（2026-12-24 JST。上の追記より新しい。下に更に新しい追記が在る）
 
 - 対象 branch・worktree: `refactor/cap-launch-options-126-opt`、`wt-bt-k-opt-126`（担当 jai-BT-K-OPT）。draft PR #152。
 - 実施内容: 既存候補の照合（サブエージェントの報告 `.scratch/bt-k-opt/audit-1.1.md`。git の対象外）で出た「単一入口」の残りを、PR #152 の本文とこの節に書いた。上の 2 つの追記と PR の最初の本文には載っていなかった。src・試験の変更は無い。
@@ -1644,3 +1644,42 @@ Resume notes for the session developing bantou (compact / session switch).
 - 変更 file（この追記の分）: `docs/handoff.md` だけ。試験は流していない（docs だけの変更）。
 - 未実施・未検証: 上の追記の一覧から変わらない。
 - 再開の手順: 寄せる差分を足すなら、`remote-control.ts` の `conversationLaunch`（710 行目〜）が採る値と各 adapter の `buildLaunch` を読み、`packages/center/test/launch-options-parity.test.ts` と `launch-options-single-entry.test.ts` を先に流してから変える。
+
+### 追記: #126 残条件の独立修正（env の採用順・codex の許可と参照フォルダの特性試験）（2026-12-24 JST。上の追記より新しい。この節が最新）
+
+- 対象 branch・worktree: `refactor/cap-launch-options-126-resolver`、`wt-bt-k-opt-126r`（担当 jai-BT-K-OPT）。親固定は `feat/kuroco-rc2-integration-91` e12ff870（PR #152 合流済）。draft PR #154（https://github.com/unagents/bantou/pull/154 、base は `feat/kuroco-rc2-integration-91`）。この追記の前の HEAD は 87876976。上の 3 つの追記（`refactor/cap-launch-options-126-opt`・PR #152）は古い状態の記録。
+- 依頼（Sam、2026-12-23T22:59Z）: #126 の残条件の独立修正。write set は `packages/center/src/agents/**`、`center/src/conversation/*launch*`、`agent-bridge/src/plugins/codex/**` と対応する試験だけ。
+- 実施内容:
+  - env の採用順と、codex の許可・参照フォルダの運び方を、旧基点 0224821b からの差分と今のコードで照らした（読み取り）。
+  - 現状の挙動を固定する特性試験を 5 件足した（`packages/center/test/launch-options-env-precedence.test.ts`。commit 14557fef・87876976）。src は変えていない。
+  - branch を origin へ新規に push し、draft PR #154 を作った。merge はしていない。
+- 確認できた事実（試験の実行結果）:
+  - codex: center の env < configEnv < home.env < secretEnv。
+  - jai: center の env < configEnv < secretEnv。home.env は plan.env に載らない。
+  - claude: center の env < configEnv < secretEnv。
+  - codex: MCP の定義から center が起こした変数（`BANTOU_CODEX_SECRET_<n>`）は、同じ名前の secretEnv より後に載る（`tui/launch.ts` の `{ ...baseEnv, ...home.env, ...secretEnv, ...mcpEnv }`）。
+  - codex の TUI の argv は `--add-dir <dir>` と固定の `-s workspace-write -a on-request`。`plan.options` の key は `kind`・`config` だけ（model 無しの時）。
+- 確認できた事実（コードの読み取り）:
+  - codex の会話の道は、許可を `ConversationCreateInput.permissionMode` → `codexPermissionOf`（`agent-bridge/src/plugins/codex/interactive.ts` 126 行目）、参照フォルダを `addDirs()` → `writableRoots`（`center/src/agents/codex/conversation.ts` 33・75 行目）で運ぶ。供給元は `sessions.ts` 743・746 行目（write set の外）。
+  - 旧基点 0224821b からの codex の差は、`codexAppServerFromArgs`（argv の読み直し）が `CodexLaunchOptions` + `codexAppServerOf` に替わった事。
+  - `setModel` は `sessions.ts` 2705 行目、`setAgentOption` は 2822 行目。`AgentOptionSpec[]` を持つ agent は jai だけで鍵は `model` の 1 つ、その `model` を `setAgentOption` は断る。現行コードに `setAgentOption` が成功する経路は見つからなかった。
+- 判断:
+  - codex の許可・参照フォルダを共通型（`AgentLaunchOptions`）へ載せる src の修正は入れなかった。供給元の `sessions.ts`・`remote-control.ts` が write set の外で、会話の道は既存の試験（`conversation-codex-supervisor.test.ts` 236・263 行目、`agent-bridge/test/plugins/codex/interactive.test.ts` 483 行目）が固定している。要否は親 BT-K-A・Sam の判断に委ねる。
+  - env の順は部品ごとに違う（home.env を載せるのは codex だけ）が、揃えていない（挙動維持）。
+- 変更 file: `packages/center/test/launch-options-env-precedence.test.ts`（新規、96 行）、`docs/handoff.md`（この追記）。
+- 検証の結果（macOS、`wt-bt-k-opt-126r`。log は `.scratch/bt-k-opt/logs/`、git の対象外）:
+  - `test/launch-options-env-precedence.test.ts`: tests 5・pass 5・fail 0・skipped 0（87876976 の中身）。
+  - center の `bun run typecheck`: 終了コード 0。
+  - agent-bridge の `test/plugins/codex` の試験: tests 192・pass 192・fail 0。
+  - center の関係する試験 9 file（env-precedence・parity・single-entry・conversation-codex-supervisor・agents-codex-launch・session-agent-option・session-model-restart・session-model-launch・session-model-single-gate）: tests 109・pass 97・fail 0・skipped 12。5 件目の試験を足す前（14557fef）の実行。
+- 未実施・未検証:
+  - 「最終値の採用を一箇所にする」src の変更（入口は `remote-control.ts` の `conversationLaunch` → `adapter.buildLaunch` のまま）。
+  - 設定の再起動・`setModel` の起こし直しの新しい試験（既存の `session-model-*.test.ts` を流しただけ。端末の道の skip は既存）。`setAgentOption` が成功する時の試験（対象の経路が無い）。
+  - 親 #135 が置換する経路との重なりの確認（#135 の差分は読んでいない）。
+  - center・agent-bridge の全件試験、agent-bridge の型検査、実 CLI・実 API、desktop の E2E、Linux、PR #154 の CI の結果の確認、この追記の commit の後の試験の流し直し（docs だけの変更）。
+- 残作業: 親 BT-K-A による PR #154 の合流・後始末（`docs/handoff.md` の衝突は両方の塊を残す）。共通型へ載せる修正・一箇所化の要否の判断。
+- 再開の手順:
+  1. `gh pr view 154 -R unagents/bantou --json state,isDraft,headRefOid,statusCheckRollup` で PR の状態と CI を確かめる。
+  2. `cd wt-bt-k-opt-126r && git status --short && git log --oneline -4` で local と remote の head が同じか確かめる。
+  3. 試験を流す: `cd packages/center && node ../../scripts/test-guard/run.mjs node --import tsx --test --test-timeout=60000 test/launch-options-env-precedence.test.ts`（先に `bun install --frozen-lockfile` と `packages/protocol` の `bun run build`）。
+  4. 共通型へ載せるなら、`agent-bridge/src/plugins/codex/launch.ts` の `CodexLaunchOptions` と `center/src/agents/codex/conversation.ts` を変える前に、上の 5 件目の試験（option の key）を新しい形へ書き換える。供給元 `sessions.ts` の変更は write set の持ち主と調整する。
