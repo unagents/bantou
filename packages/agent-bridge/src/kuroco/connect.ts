@@ -66,3 +66,47 @@ export async function loadKurocoAgents(req: KurocoAgentArchive, sdk: Pick<Kuroco
     return { replaced };
   }
 }
+
+export interface KurocoAgentPlacement {
+  /** カタログの pluginId。前に配置した名前を覚える単位。 */
+  pluginId: string;
+  /** 配布アーカイブの URL と SHA-256（KurocoAgentArchive と同じ）。 */
+  url: string;
+  sha256: string;
+}
+
+export interface KurocoAgentPlacer {
+  /** 配置する。同じ pluginId・url・sha256 を配置済みなら何もしない（skipped）。agents はこの配置で台帳に増えた名前。 */
+  place(req: KurocoAgentPlacement): Promise<{ replaced: string[]; agents: string[]; skipped: boolean }>;
+}
+
+/**
+ * pluginId ごとに「この process が前に配置した時に台帳へ増えた名前」を覚え、版が変わった時に入れ替えてよい名前として loadKurocoAgents へ渡す。
+ * 台帳の中身は読まない（名前は listAgents の前後の差で知る）。配置は 1 件ずつ順に行う（差を混ぜないため）。
+ * 覚えはメモリだけ。再起動の後は入れ替えてよい名前が分からないので、版が変わった配置は agent_name_taken のまま失敗する。
+ */
+export function createKurocoAgentPlacer(sdk: Pick<KurocoSDK, "loadAgent" | "removeAgent" | "listAgents"> = kuroco): KurocoAgentPlacer {
+  const placed = new Map<string, { url: string; sha256: string; agents: string[] }>();
+  let tail: Promise<unknown> = Promise.resolve();
+  const run = async (req: KurocoAgentPlacement): Promise<{ replaced: string[]; agents: string[]; skipped: boolean }> => {
+    const prev = placed.get(req.pluginId);
+    if (prev && prev.url === req.url && prev.sha256 === req.sha256) return { replaced: [], agents: [...prev.agents], skipped: true };
+    const before = sdk.listAgents();
+    try {
+      const { replaced } = await loadKurocoAgents({ url: req.url, sha256: req.sha256, replace: prev?.agents ?? [] }, sdk);
+      const kept = new Set(before.filter((n) => !replaced.includes(n)));
+      const agents = sdk.listAgents().filter((n) => !kept.has(n));
+      placed.set(req.pluginId, { url: req.url, sha256: req.sha256, agents });
+      return { replaced, agents, skipped: false };
+    } catch (e) {
+      // 入れ替えの途中で失敗すると、外した名前は台帳に無い。覚えは台帳に残っている名前だけにする。
+      if (prev) {
+        const now = new Set(sdk.listAgents());
+        const left = prev.agents.filter((n) => now.has(n));
+        if (left.length > 0) placed.set(req.pluginId, { ...prev, agents: left }); else placed.delete(req.pluginId);
+      }
+      throw e;
+    }
+  };
+  return { place(req) { const p = tail.then(() => run(req)); tail = p.catch(() => {}); return p; } };
+}

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { Model, Options } from "@kuroco/contract";
 import type { AgentExports, AgentInfo, SdkConfig } from "@kuroco/runtime";
-import { configureKurocoSdk, createKurocoModel, loadKurocoAgents, KUROCO_SDK_DEFAULT_LIMITS } from "../../src/kuroco/index.ts";
+import { configureKurocoSdk, createKurocoModel, loadKurocoAgents, createKurocoAgentPlacer, KUROCO_SDK_DEFAULT_LIMITS } from "../../src/kuroco/index.ts";
 
 // SDK を呼ぶ結線の確かめ。SDK の代わりの物を渡す（singleton の kuroco の設定を試験から書き換えない。通信・配置もしない）。
 const DIR = join(import.meta.dirname, ".kuroco-connect-never-created");
@@ -120,4 +120,48 @@ test("loadKurocoAgents: 入れ直しが失敗したら、外した名前を入�
   const sdk = fakeLoader((n) => (n === 1 ? sdkError("agent_name_taken") : sdkError("sha256_mismatch")));
   await assert.rejects(loadKurocoAgents({ url: URL2, sha256: SHA, replace: ["codex"] }, sdk), /台帳から外した名前: codex/);
   assert.deepEqual(sdk.listAgents(), []);
+});
+
+// createKurocoAgentPlacer: 台帳の代わりの物。アーカイブは codex を 1 つ登録する。別の URL から登録済みなら agent_name_taken。
+function fakeLedger(init: Record<string, string> = {}) {
+  const log: string[] = [];
+  const reg = new Map<string, string>(Object.entries(init));
+  return {
+    log,
+    listAgents: (): string[] => [...reg.keys()],
+    async loadAgent(url: string): Promise<void> {
+      log.push(`load ${url}`);
+      const cur = reg.get("codex");
+      if (cur !== undefined && cur !== url) throw sdkError("agent_name_taken");
+      reg.set("codex", url);
+    },
+    async removeAgent(name: string): Promise<void> { log.push(`remove ${name}`); reg.delete(name); },
+  };
+}
+const URL1 = "https://dist.example.com/0.1.0/p.tar.gz";
+
+test("createKurocoAgentPlacer: 配置で増えた名前を返し、同じ pluginId・url・sha256 の 2 回目は loadAgent を呼ばない", async () => {
+  const sdk = fakeLedger({ other: "https://dist.example.com/x/o.tar.gz" });
+  const placer = createKurocoAgentPlacer(sdk);
+  assert.deepEqual(await placer.place({ pluginId: "p", url: URL1, sha256: SHA }), { replaced: [], agents: ["codex"], skipped: false });
+  assert.deepEqual(await placer.place({ pluginId: "p", url: URL1, sha256: SHA }), { replaced: [], agents: ["codex"], skipped: true });
+  assert.deepEqual(sdk.log, [`load ${URL1}`]);
+});
+
+test("createKurocoAgentPlacer: 版が変わったら、前に自分が配置した名前だけを外して入れ直す", async () => {
+  const sdk = fakeLedger({ other: "https://dist.example.com/x/o.tar.gz" });
+  const placer = createKurocoAgentPlacer(sdk);
+  await placer.place({ pluginId: "p", url: URL1, sha256: SHA });
+  assert.deepEqual(await placer.place({ pluginId: "p", url: URL2, sha256: SHA }), { replaced: ["codex"], agents: ["codex"], skipped: false });
+  assert.deepEqual(sdk.log, [`load ${URL1}`, `load ${URL2}`, "remove codex", `load ${URL2}`]);
+  assert.deepEqual(sdk.listAgents().sort(), ["codex", "other"]);
+});
+
+test("createKurocoAgentPlacer: 自分が配置した覚えの無い名前は外さない（agent_name_taken のまま投げる）", async () => {
+  const sdk = fakeLedger({ codex: URL1 });
+  const placer = createKurocoAgentPlacer(sdk);
+  await assert.rejects(placer.place({ pluginId: "p", url: URL2, sha256: SHA }), (e) => (e as { code?: string }).code === "agent_name_taken");
+  assert.deepEqual(sdk.log, [`load ${URL2}`]);
+  // 失敗の後も次の配置は進む（順番待ちが詰まらない）
+  assert.deepEqual(await placer.place({ pluginId: "p", url: URL1, sha256: SHA }), { replaced: [], agents: [], skipped: false });
 });

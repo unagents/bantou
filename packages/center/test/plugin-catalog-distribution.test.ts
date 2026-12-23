@@ -225,3 +225,30 @@ describe("Center の版の採用と準備", () => {
     h.close();
   });
 });
+
+describe("ready の通知（SDK の台帳への配置の入口）", () => {
+  it("host に合う成果物が ready になった時に、その項目と成果物を知らせる（採用の確認では知らせない）", async () => {
+    const b = pack("1.0.0");
+    const seen: string[] = [];
+    const dist = createCenterPluginDistribution({ kuroco: fakeKuroco({ "1.0.0": { bytes: b } }), target: TARGET, onReady: (r) => { seen.push(`${r.plugin.pluginId}@${r.plugin.pluginVersion} ${r.artifact.artifactId} ${r.artifact.sha256}`); } });
+    const p = await dist.adopt({ pluginId: "demo", source: SRC });
+    assert.deepEqual(seen, []);
+    await dist.prepare(p);
+    assert.deepEqual(seen, [`demo@1.0.0 1.0.0/linux-x64-glibc-bun.tar.gz ${sha(b)}`]);
+  });
+
+  it("host に合う成果物が無い版は ready でも知らせない。通知が投げても ready のまま", async () => {
+    const other = { os: "darwin", cpu: "arm64" } as typeof TARGET;
+    const seen: string[] = [];
+    const d1 = createCenterPluginDistribution({ kuroco: fakeKuroco({ "1.0.0": { bytes: pack("1.0.0", { targets: [other] }) } }), target: TARGET, onReady: (r) => { seen.push(r.plugin.pluginId); } });
+    const p1 = await d1.adopt({ pluginId: "demo", source: SRC });
+    await d1.prepare(p1);
+    assert.equal(d1.status(p1)?.state, "ready");
+    assert.deepEqual(seen, []);
+
+    const d2 = createCenterPluginDistribution({ kuroco: fakeKuroco({ "1.0.0": { bytes: pack("1.0.0") } }), target: TARGET, onReady: () => { throw new Error("boom"); } });
+    const p2 = await d2.adopt({ pluginId: "demo", source: SRC });
+    await d2.prepare(p2);
+    assert.equal(d2.status(p2)?.state, "ready");
+  });
+});

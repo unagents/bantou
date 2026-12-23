@@ -19,11 +19,11 @@ import {
   type MaxParallelState,
   type ServerMessage,
 } from "@agent-hand/bantou-protocol";
-import { configureKurocoSdk, type KurocoSdkPolicy } from "@agent-hand/bantou-agent-bridge/kuroco";
+import { configureKurocoSdk, createKurocoAgentPlacer, type KurocoAgentPlacer, type KurocoSdkPolicy } from "@agent-hand/bantou-agent-bridge/kuroco";
 import { createAgentHost, type AgentHost } from "./agents";
 import { createCenterAsker, describeCenter, loadCenterBook } from "./centers";
 import { createCatalogSync, createReconnectWatch, type CatalogSync, type PrepareStates } from "./catalog-sync";
-import { createCatalogPreparer, pluginStoreRoot, type CatalogPreparer } from "./catalog-prepare";
+import { createCatalogPreparer, pluginStoreRoot, type CatalogPreparer, type CatalogReady } from "./catalog-prepare";
 import { loadCatalogStore } from "./catalog-store";
 import { availableCpus, DEFAULT_MAX_PARALLEL, isValidMaxParallel, loadConfig, MAX_PARALLEL_LIMIT, writeConfigMaxParallel } from "./config";
 import { log, redactUrl } from "./log";
@@ -334,6 +334,8 @@ export interface DaemonDeps {
   preparer?: CatalogPreparer;
   /** Kuroco の利用側の入口（SDK）への設定の渡し方（#82。テストで差し替える。省略時は @kuroco/runtime の kuroco へ設定する）。 */
   configureKuroco?: (policy: KurocoSdkPolicy) => void;
+  /** ready になった成果物の SDK の台帳への配置（#82。テストで差し替える。省略時は @kuroco/runtime の kuroco へ配置する。configureKuroco を差し替えた時は、これも渡さない限り配置しない）。 */
+  placeKurocoAgents?: KurocoAgentPlacer["place"];
   /** agent-messenger の client の作り方（テストで差し替える）。 */
   createClient?: typeof createMessengerClient;
   /** 自己更新の入れ替えのための終了を頼む（plugin の shutdown）。未指定なら自己更新は動かさない。 */
@@ -452,7 +454,19 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
     logger: { warn: (m: string) => log(`kuroco: ${m}`) },
   });
   let catalogRawSend: ((...a: Parameters<typeof client.send>) => ReturnType<typeof client.send>) | undefined;
-  const catalogPreparer = deps.preparer ?? createCatalogPreparer({ storeDir: pluginStoreRoot(config.workspace), log });
+  // 準備が ready になった成果物を SDK の台帳へ配置する（#82）。SDK の設定を差し替えた時（テスト）は、未設定の本物へ置かない。失敗は記録だけ。
+  const placeAgents = deps.placeKurocoAgents ?? (deps.configureKuroco === undefined ? createKurocoAgentPlacer().place : undefined);
+  const onCatalogReady = ({ entry, artifact }: CatalogReady): void => {
+    if (placeAgents === undefined) return;
+    const what = `${entry.pluginId}@${entry.pluginVersion}`;
+    let url: string;
+    try { url = new URL(artifact.artifactId, entry.source.url).href; } catch { log(`${what} を SDK へ配置できない: アーカイブの URL を作れない`); return; }
+    void placeAgents({ pluginId: entry.pluginId, url, sha256: artifact.sha256 }).then(
+      (r) => { if (!r.skipped) log(`${what} を SDK へ配置した（増えたエージェント: ${r.agents.join(", ") || "なし"}${r.replaced.length > 0 ? `、入れ替え: ${r.replaced.join(", ")}` : ""}）`); },
+      (e: unknown) => log(`${what} を SDK へ配置できない: ${e instanceof Error ? e.message : String(e)}`),
+    );
+  };
+  const catalogPreparer = deps.preparer ?? createCatalogPreparer({ storeDir: pluginStoreRoot(config.workspace), log, onReady: onCatalogReady });
   const catalogSync = createCatalogSync({
     store: catalogStore,
     preparer: catalogPreparer,

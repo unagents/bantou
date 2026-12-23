@@ -287,3 +287,29 @@ describe("日次の新版の先取り", () => {
     p.stop();
   });
 });
+
+describe("ready の通知（SDK の台帳への配置の入口）", () => {
+  it("採用版が ready になった時に entry と成果物を知らせる。通知が投げても ready のまま", async () => {
+    badSha = false;
+    const seen: string[] = [];
+    const p = createCatalogPreparer({ storeDir: join(WORK, "ready-ok"), credentials: () => ({ ca }), schedule: () => () => {}, log: () => {}, onReady: (r) => { seen.push(`${r.entry.pluginId}@${r.entry.pluginVersion} ${r.artifact.artifactId} ${r.artifact.sha256}`); throw new Error("boom"); } });
+    const c = copy(entry("synthetic-host"));
+    p.reconcile(c);
+    await wait(() => p.states(c)[0]?.state !== "preparing");
+    assert.deepEqual(p.states(c), [{ pluginId: "synthetic-host", pluginVersion: VERSION, state: "ready" }]);
+    assert.deepEqual(seen, [`synthetic-host@${VERSION} pack-1.0.0.tar.gz ${sha256}`]);
+    p.stop();
+  });
+
+  it("準備が failed の時は知らせない", async () => {
+    badSha = false;
+    const seen: string[] = [];
+    const p = createCatalogPreparer({ storeDir: join(WORK, "ready-bad"), credentials: () => ({ ca }), schedule: () => () => {}, log: () => {}, onReady: (r) => { seen.push(r.entry.pluginId); } });
+    const c = copy(entry("synthetic-host", { artifacts: [{ target, artifactId: "pack-1.0.0.tar.gz", sha256: "b".repeat(64) }] }));
+    p.reconcile(c);
+    await wait(() => p.states(c)[0]?.state !== "preparing");
+    assert.equal(p.states(c)[0]?.state, "failed");
+    assert.deepEqual(seen, []);
+    p.stop();
+  });
+});
