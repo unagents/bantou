@@ -327,4 +327,30 @@ describe("利用側（Kuroco SDK）の台帳照会 agentModels（#83）", () => 
       assert.equal(v.plugins[0]!.agentModels, null);
     } finally { t.done(); }
   });
+  it("登録・削除・再起動を通して台帳は読むだけ。再起動の後も同じ採用状態と agentModels を返し、照会は revision も file も変えない", async () => {
+    const d = tmp();
+    const file = join(d, "c.json");
+    const { sdk, calls } = sdkOf(() => ({ zeta: info }));
+    const boot = () => createPluginCatalogAdmin({ store: openPluginCatalogStore({ file }), pendingFile: join(d, "p.json"), adopt: adopter, agentModels: createKurocoAgentLedger(sdk as never) });
+    const pick = (p: any) => ({ pluginId: p.pluginId, enabled: p.enabled, state: p.state, pluginVersion: p.pluginVersion, agentModels: p.agentModels });
+    try {
+      const a1 = boot();
+      const v0 = await a1.add({ pluginId: "zeta", source: src });
+      assert.equal(v0.plugins[0]!.agentModels, null);
+      await a1.idle();
+      const l1 = a1.list();
+      assert.equal(l1.revision, 1);
+      assert.deepEqual(l1.plugins[0]!.agentModels, info);
+      const before = readFileSync(file, "utf8");
+      const a2 = boot(); // 再起動
+      const l2 = a2.list(); a2.list();
+      assert.equal(l2.revision, 1);
+      assert.deepEqual(l2.plugins.map(pick), l1.plugins.map(pick));
+      assert.equal(readFileSync(file, "utf8"), before);
+      const l3 = await a2.remove("zeta");
+      assert.equal(l3.revision, 2);
+      assert.deepEqual(l3.plugins, []);
+      assert.ok(calls.length > 0 && calls.every((c) => c === "agents"), "呼ばれた口: " + calls.join(","));
+    } finally { rmSync(d, { recursive: true }); }
+  });
 });
