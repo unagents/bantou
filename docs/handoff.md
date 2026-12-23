@@ -1512,6 +1512,6 @@ Resume notes for the session developing bantou (compact / session switch).
 - 変更ファイル: `docs/ops/verify-env.md`、`docs/handoff.md`（この追記）。
 - テスト・検証: 実施なし。build、起動、ssh、systemctl はしていない。
 - 未確認: build 出力に SPA が入るか。実機の bun・node の版。`guard` を省いた検証用 web の動き。そのほか `verify-env.md` 5 節の残り（broker の単体起動、session の messenger client の接続先、network namespace、`control.sock`、rollback など）は実機が要る。
-- 残作業: `web-install.md` の 43 行目の記述の訂正は、この PR では行っていない（担当と扱いは Sam に確認する）。
+- 残作業: `web-install.md` の 43 行目の記述の訂正は、この PR では行っていない。担当と扱いの確認は、この追記の commit `8e471711` の push の後に agent-messenger で sam-http へ送信済みで、返答待ち（同じ確認を重ねて送らない）。同じ通知で、PR の head と読み取りのみである事、6 節の値と 4.1 の接続手段の指定待ちである事も伝えた。
 - 阻害要因: 親候補の確定待ち。port・bind・`keyRanges`・認証の出所、4.1 の実機調査の接続手段は Sam の指定待ち（同 6 節）。
 - 再開手順: (1) `check_messages` で Sam の返答を読む。(2) `verify-env.md` の 4.1（実機の読み取り調査と port の提案）を Sam の指定した接続手段で行う。(3) 親候補の確定後に 4.2 を順に実施し、既存 broker の peer 一覧に検証用の名前が増えていない事を読んで記録する。(4) web を置く時は、親候補の source を手元で build し、出力に画面が入る事を確かめてから実機へ運ぶ。
