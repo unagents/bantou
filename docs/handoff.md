@@ -1421,3 +1421,116 @@ Resume notes for the session developing bantou (compact / session switch).
   2. 置いた後、codex・jai の session を 1 件ずつ起こし、応答が返る事を見る。
   3. Desktop の追加画面で 3 種が選べる事と、開くまでの所要を見る。
   4. 結果を #139 に記録し、この節を更新する。
+
+## Issue #123: 独立検証環境の準備（jai-BT-K-ENV、2026-12-23 22:33 UTC 時点。最新。読み取りと文書化のみ、実機は未着手）
+
+- 対象: worktree `wt-bt-k-env-123`、local branch `verify/bt-k-env-123`（基点 `feat/kuroco-rc2-integration-91` の `f2877cde`）。push はしていない。
+- 実施内容: 既存手順の照合（1.1。`feat/center-linux-lock` の `a11eee1a` を対象に source と資料を読んだ）。Sam の指示（案 1: 検証専用の独立 broker、別 Center、必要なら検証専用 Server。既存には登録・変更・停止なし。実機起動は親候補の確定後）に沿って、設計と手順の案を `docs/ops/verify-env.md` に書いた。
+- 確認できた事実（読み取りのみ）:
+  - Center の peer 名は machine-id だけから決まり、同じ host の 2 つ目は同名になる。`brokerUrl` を書くと discovery を切ってその broker だけに繋ぐ。
+  - Server は内蔵 broker を起こし、port・bind・discovery は config の `broker.*`。host lock の場所は env `BANTOU_SERVER_HOST_LOCK` で変わる。
+  - `packages/web` は `ssr: false` で `app/pages` を持つ。`web-install.md` の「画面を持たない」は source と合わない。
+- 変更ファイル: `docs/ops/verify-env.md`（新規）、`docs/handoff.md`（この節）。commit は未実施。
+- テスト・検証: 実施なし。build、起動、ssh、systemctl はしていない。2 つ並べて動かした確認は無い。
+- 追加で読んだ事（2026-12-23 22:34 UTC、source の読み取りのみ）:
+  - Server は messenger client に env も `brokers` も渡さない。client は `AGENT_MESSENGER_HOST` が在ればその先だけを使い、無ければ `brokers` → UDP 発見 → loopback の順。`brokers` だけだと自分の broker が答えない時に既存の broker へ登録され得るので、検証用 Server の unit に `AGENT_MESSENGER_HOST`・`AGENT_MESSENGER_PORT`・`AGENT_MESSENGER_DISCOVERY=off` を入れる手順を `verify-env.md` の 4 節 2 と 5 節に書いた。
+  - cap の network namespace: `packages/server/server` と `packages/agent-plugin` に `unshare`・`bwrap` などの語は見つからなかった。worker は Server の子として cwd と env を渡して起こす。`session.capBashSandbox` の既定は `false`。実機では未確認。
+- 未実施・未確認: `docs/ops/verify-env.md` の 5 節の全項目（先頭の項目は source の読み取りまで。実機は未確認）。
+- 他担当からの依頼（未着手）: jai-CG-A から 2026-12-23 22:31 UTC に、検証 Center に隔離したテスト cap を 1 つ用意し、その cap の個別設定にだけ CodeGraph の MCP（http、loopback）を入れる依頼と、cap が host と同じ network namespace で動くかの問い合わせを受けた。sam-http 経由の指示ではないので、Sam へ確認を送り、jai-CG-A へは「検証 Center は未起動、テスト cap は無い、namespace は未確認」と返した。Sam の返答は未受領。
+- 阻害要因: 親候補の確定待ち。検証用の host・port・token・認証の出所は Sam の指定待ち（`verify-env.md` の 6 節）。
+- 再開手順: (1) `check_messages` で Sam の返答（6 節の値、jai-CG-A の依頼の扱い）を読む。(2) 5 節の 2 項目め（`BANTOU_SERVER_HOST_LOCK` を変えた時の動き）と `server_id` を生成する code の場所を source で確かめる（先頭の項目の解決順と発見の切り方は読み取り済み）。(3) 親候補の確定後、`verify-env.md` の 4 節を 1 から順に実施し、5 の読み取り確認の結果をこの文書に追記する。(4) jai-CG-A の依頼を Sam が認めたら、テスト cap の名前・repo の remote URL・HEAD と namespace の確認結果を jai-CG-A へ返す。
+
+### Issue #123 の更新（jai-BT-K-ENV、2026-12-23 22:40 UTC 時点。この項が最新で、上の節の「阻害要因」「再開手順」「他担当からの依頼」を置き換える）
+
+- Sam の承認（2026-12-23 22:33 UTC、sam-http）: jai-CG-A の依頼を取り込む。検証 Center は指定実機の一般 user（非 root）。テスト cap は公開 repo `unagents/agent-messenger` で、その cap の個別設定にだけ CodeGraph の MCP（http、loopback）を入れる。既存の Center・Server・broker・設定・データは変えない。検証 broker は別 port の loopback。既存の host lock を外さない・迂回しない。UI 接続はテスト専用の範囲に限り認証を保つ。秘密値の複写と新しい外部公開はしない。手順を commit・push して PR を出す。親候補の確定前は非 root の事前準備と構成の確認まで。
+- 設計の変更: 上の節の「検証用 Server の内蔵 broker を使い、`BANTOU_SERVER_HOST_LOCK` で lock の場所を変える」案は取り下げた（lock の迂回に当たる）。新しい案は、検証用 Server を置かず、`@unagents/messenger-broker` を単体で起こし、検証用 Center だけを `brokerUrl` で繋ぐ。テスト cap は Center 上の session（`session_create`）。`docs/ops/verify-env.md` を全体に書き直した。
+- 確認できた事実（source の読み取りのみ、実行なし）: broker の package 0.10.0 は `./main` を export し、port・bind・token・state・discovery・config を env から読む。`bin` の項目は見つからなかった。Center は broker に届かない間も起動を止めず繋ぎ直す。session ごとの `mcpServers` は状態 dir の `sessions.json` に持つ。
+- テスト・検証: 実施なし。build、起動、ssh、systemctl はしていない。
+- 未確認: `verify-env.md` の 5 節の全項目。特に、broker の単体起動が運用として正規か、Center の session の messenger client が既存の broker へ登録されないか、`session_create` で `mcpServers` を渡せるか。
+- この構成で検証できない物: Server を経由する remote session（`remote_*`）。要る時は別 host の検証用 Server の案になり、Sam の判断が要る。
+- 阻害要因: 親候補の確定待ち（実機の起動）。port・bind・`keyRanges` は実機の調査の後に提案する。
+- 再開手順: (1) branch `verify/bt-k-env-123` を push し、base `feat/kuroco-rc2-integration-91` へ PR を出す（未実施なら）。(2) `verify-env.md` の 4.1 を実機の読み取りから進め、port などを Sam へ提案する。(3) 5 節の未確認を source で読める物から潰す。(4) 親候補の確定後に 4.2 を実施し、結果をこの文書に追記する。(5) テスト cap の名前・remote URL・HEAD を jai-CG-A へ知らせる。
+
+### Issue #123 の更新 2（jai-BT-K-ENV、2026-12-23 22:39 UTC 時点。この項が最新）
+
+- 実施: commit `4109e505`（`docs/ops/verify-env.md` の新規と `docs/handoff.md` の追記）を branch `verify/bt-k-env-123` として origin へ push し、base `feat/kuroco-rc2-integration-91` へ PR #153 を出した（open、draft ではない）。push の前に、base との差分がこの 2 file だけである事と、秘匿値の検査が 0 件である事を確かめた。
+- テスト・検証: 実施なし（文書だけの変更）。実機では何も起動していない。ssh・systemctl もしていない。
+- 未実施: `verify-env.md` の 4.1（実機の読み取り調査、port・bind・`keyRanges` の提案、検証専用 dir と下書きの用意）、4.2 の全部、5 節の未確認の全項目。
+- 阻害要因: 親候補の確定待ち（実機の起動）。
+- 再開手順: (1) 4.1 の 1 を実機の読み取りだけで行い、結果から port などを Sam へ非公開で提案する。(2) 5 節の未確認を source で読める物から確かめ、`verify-env.md` を直して PR #153 へ追加する。(3) 親候補の確定後に 4.2 を実施する。(4) テスト cap の名前・remote URL・HEAD を jai-CG-A へ知らせる。
+
+### 追記（jai-BT-K-ENV、2026-12-23 22:41 UTC 時点。最新。読み取りと文書の更新のみ、実機は未着手）
+
+- 実施内容: `docs/ops/verify-env.md` 5 節の未確認 2 点を source の読み取りで確かめ、同節を書き直した。
+- 確認できた事実（読み取りのみ。実行した確認は無い）:
+  - session の `mcpServers` は、service の Center へ http で繋ぐ呼び出しからは書けない（`tools.ts` の `assertCenterOnly`、`project-settings.ts:226`・`:256`、`launcher.ts`）。手段は設定 file の直接の編集。
+  - Center の session の messenger client は broker を指名されず、env の host 指定 → HOME の下の config の `brokers` → UDP 発見 → 既定 port の loopback の順で解決する（`agents/claude/mcp.ts:34`、`@unagents/messenger-client` 0.10.0 の `resolveBroker`）。検証用 broker に届かない時、発見と loopback の fallback の 2 経路で既存の broker へ登録され得る。
+- 変更ファイル: `docs/ops/verify-env.md`、`docs/handoff.md`（この追記）。
+- テスト・検証: 実施なし。build、起動、ssh、systemctl はしていない。
+- 未確認: 直接編集する設定 file の正確な場所と形、書いた後の再起動の要否（`mcp-source.ts` は未読）。claude が stdio の MCP の子へ unit の env を渡すか。そのほか `verify-env.md` 5 節の残り。
+- 阻害要因: 親候補の確定待ち。port・bind・`keyRanges`・認証の出所は Sam と非公開でやり取りする（同 6 節）。
+- 再開手順: (1) `check_messages` で Sam の返答を読む。(2) `packages/center/src/mcp-source.ts` を読み、session の `mcpServers` を書く file と形を確かめて 5 節へ反映する。(3) `verify-env.md` の 4.1（実機の読み取り調査と port の提案）を Sam の指定した接続手段で行う。(4) 親候補の確定後に 4.2 を順に実施し、既存 broker の peer 一覧に検証用の名前が増えていない事を読んで記録する。
+
+### 追記（jai-BT-K-ENV、2026-12-23 22:43 UTC 時点。最新。読み取りと文書の更新のみ、実機は未着手）
+
+- 対象: worktree `wt-bt-k-env-123`、branch `verify/bt-k-env-123`、PR #153（base `feat/kuroco-rc2-integration-91`）。1 つ前の追記（22:41 UTC）の commit `ca279e0b` は push 済みで、PR の head がそこへ進んだ事を `gh pr view` で確認した。
+- 実施内容: `packages/center/src/mcp-source.ts` と呼び出し元を読み、session の `mcpServers` を書く file と反映の時期を `docs/ops/verify-env.md` の 5 節へ反映した。
+- 確認できた事実（source の読み取りのみ。実行した確認は無い）:
+  - 書く file は state の dir の `sessions.json`（session ごと）と `center-settings.json`（共通）。claude 以外の session は `agent-sessions.json`（`daemon.ts:402-411`）。
+  - Center は file の mtime・size・inode が変わった時に読み直す。割り当ての判定は呼び出しの度、`--mcp-config` は session の起動のたびに作る（`remote-control.ts:400` の comment）。
+  - file が読めない時は割り当て無しとして扱う。
+- 変更ファイル: `docs/ops/verify-env.md`、`docs/handoff.md`（この追記）。
+- テスト・検証: 実施なし。build、起動、ssh、systemctl はしていない。
+- 未確認: `mcpServers` の entry の正確な形、Center が動いている間の直接編集が Center の保存で上書きされないか、書く時に Center を止める要否。claude が stdio の MCP の子へ unit の env を渡すか。そのほか `verify-env.md` 5 節の残り。
+- 阻害要因: 親候補の確定待ち。port・bind・`keyRanges`・認証の出所、4.1 の実機調査の接続手段は Sam の指定待ち（同 6 節）。
+- 再開手順: (1) `check_messages` で Sam の返答を読む。(2) `verify-env.md` の 4.1（実機の読み取り調査と port の提案）を Sam の指定した接続手段で行う。(3) 親候補の確定後に 4.2 を順に実施し、既存 broker の peer 一覧に検証用の名前が増えていない事を読んで記録する。(4) テスト用 session の `mcpServers` を書く前に、`mcp-session.ts` で entry の形を読み、上の未確認 3 点を検証用 Center で確かめる。
+
+### 追記（jai-BT-K-ENV、2026-12-23 22:44 UTC 時点。最新。読み取りと文書の更新のみ、実機は未着手）
+
+- 対象: worktree `wt-bt-k-env-123`、branch `verify/bt-k-env-123`、PR #153（base `feat/kuroco-rc2-integration-91`）。1 つ前の追記（22:43 UTC）の commit `4c3e642c` は push 済みで、PR の head がそこへ進んだ事を `gh pr view` で確認した。
+- 実施内容: `packages/center/README.md` の「追加の MCP の server」の節、`mcp-session.ts`、`mcp-cli.ts`、`sessions.ts` の `adoptMcpFromDisk` を読み、1 つ前の追記の未確認 3 点（entry の形、Center の保存による上書き、書く時の停止の要否）を `docs/ops/verify-env.md` の 5 節へ反映した。
+- 確認できた事実（資料と source の読み取りのみ。実行した確認は無い）:
+  - entry の形は Claude Code の mcp.json の `mcpServers` と同じ。http は `type`・`url`・`headers`。center が組み立てる名前（`bantou`・`bantou-messenger`・`memory`）は使えない。
+  - 直接の書き換えに Center の再起動は要らない。Center の保存は file の今の値に重ねて書く。取り込みから保存（一時 file → rename）までのごく短い間の書き換えは失われる（README の記述）。
+  - `sessions.json` が壊れて読めない間は全 session の割り当てが外れる。
+  - `bantou-center mcp set` は旧設定の `mcp-connections.json` を書く CLI で、session の `mcpServers` の直接の設定には使わない。
+- 変更ファイル: `docs/ops/verify-env.md`、`docs/handoff.md`（この追記）。
+- テスト・検証: 実施なし。build、起動、ssh、systemctl はしていない。
+- 未確認: 上の 4 点の実機での動き。claude が stdio の MCP の子へ unit の env を渡すか。そのほか `verify-env.md` 5 節の残り。
+- 阻害要因: 親候補の確定待ち。port・bind・`keyRanges`・認証の出所、4.1 の実機調査の接続手段は Sam の指定待ち（同 6 節）。
+- 再開手順: (1) `check_messages` で Sam の返答を読む。(2) `verify-env.md` の 4.1（実機の読み取り調査と port の提案）を Sam の指定した接続手段で行う。(3) 親候補の確定後に 4.2 を順に実施し、既存 broker の peer 一覧に検証用の名前が増えていない事を読んで記録する。(4) テスト用 session の `mcpServers` は、`sessions.json` の控えを取り、一時 file → rename で書き、読み戻して値が残っている事を確かめる。
+
+### 追記（jai-BT-K-ENV、2026-12-23 22:45 UTC 時点。最新。読み取りと文書の更新のみ、実機は未着手）
+
+- 対象: worktree `wt-bt-k-env-123`、branch `verify/bt-k-env-123`、PR #153（base `feat/kuroco-rc2-integration-91`）。1 つ前の追記（22:44 UTC）の commit `96141f14` は push 済みで、PR の head がそこへ進んだ事を `gh pr view` で確認した。
+- 実施内容: `packages/web`（`package.json`・`nuxt.config.ts`・`app/pages`・`bin/bantou-web.mjs`）、`docs/ops/web-install.md`、`docs/ops/web-setup/setup-root.sh` を読み、`docs/ops/verify-env.md` の 5 節の web の項目へ、source から build して置く手順を反映した。
+- 確認できた事実（source と資料の読み取りのみ。実行した確認は無い）:
+  - `packages/web` は `ssr: false` で、`app/pages` に `index.vue` と `s/[name].vue` を持つ。
+  - `web-install.md` の 43 行目は「画面を持たない（`pages: false`）」、277 行目は「backend が画面も配る」としており、文書の中でも合っていない。
+  - `setup-root.sh` の既定の web の版は worktree の `package.json` の版より古い。`--web-version` で変えられるが、入るのは npm の公開版だけ。
+  - source から置く手順は `bun install`、`packages/web` で `bun run build`、`node bin/bantou-web.mjs --config <path>`（`web-install.md` の 110 行目）。bin は `.output/server/index.mjs` を起こす。
+- 変更ファイル: `docs/ops/verify-env.md`、`docs/handoff.md`（この追記）。
+- テスト・検証: 実施なし。build、起動、ssh、systemctl はしていない。
+- 未確認: build 出力に SPA が入るか。実機の bun・node の版。`guard` を省いた検証用 web の動き。そのほか `verify-env.md` 5 節の残り（broker の単体起動、session の messenger client の接続先、network namespace、`control.sock`、rollback など）は実機が要る。
+- 残作業: `web-install.md` の 43 行目の記述の訂正は、この PR では行っていない。担当と扱いの確認は、この追記の commit `8e471711` の push の後に agent-messenger で sam-http へ送信済みで、返答待ち（同じ確認を重ねて送らない）。同じ通知で、PR の head と読み取りのみである事、6 節の値と 4.1 の接続手段の指定待ちである事も伝えた。
+- 阻害要因: 親候補の確定待ち。port・bind・`keyRanges`・認証の出所、4.1 の実機調査の接続手段は Sam の指定待ち（同 6 節）。
+- 再開手順: (1) `check_messages` で Sam の返答を読む。(2) `verify-env.md` の 4.1（実機の読み取り調査と port の提案）を Sam の指定した接続手段で行う。(3) 親候補の確定後に 4.2 を順に実施し、既存 broker の peer 一覧に検証用の名前が増えていない事を読んで記録する。(4) web を置く時は、親候補の source を手元で build し、出力に画面が入る事を確かめてから実機へ運ぶ。
+
+### 追記（jai-BT-K-ENV、2026-12-23 22:50 UTC 時点。最新。実機は読み取りと検証専用 dir の作成まで。起動は未着手）
+
+- 対象: worktree `wt-bt-k-env-123`、branch `verify/bt-k-env-123`、PR #153（base `feat/kuroco-rc2-integration-91`）。これより前の追記の「実機は未着手」は古い状態。
+- Sam の指示（22:46 UTC 受領）: 親の rc.2 の固定基点は `ab25aab2` で確定、runtime の統合候補は未確定。指定実機は一般 user・既存の SSH 鍵。既存の Center・Server と分けた非 root の dir・unit、検証用 broker は loopback。読み取り接続・空き port の調査・検証専用 dir の中の build と配置の準備は可。既存 service の起動停止・host lock の迂回・production の設定変更は不可。認証の複写は禁止。実機での起動は候補の確定後。
+- 実施内容:
+  - `docs/ops/web-install.md` の「画面を持たない」の記述を source に合わせて直した（commit `85246811`、push 済み、PR の head を `gh pr view` で確認）。必要な UI を満たすかは未確認と書き、Desktop の画面の代わりとは扱っていない。
+  - 親の固定基点 `ab25aab2` を `git fetch` で取得した（作業 tree は変えていない）。
+  - `verify-env.md` の 4.1 の 1〜3 を実施し、同節に実施状況を書いた。
+- 確認できた事実（実機で読んだ物）:
+  - 既存の Center（user unit）と Server（system unit）は active・再起動 0 回。検証専用 dir の作成の前後で PID・再起動回数・user unit の dir の一覧は不変。
+  - 既存の Center の bind は全 interface、`keyRanges` は LAN の /24 が 1 項目。
+  - node 22、bun 1.3、linger 有効、HOME の空き 228G。`claude`・`codex` は `~/.local/bin` に在り、非 login shell の PATH には無い。
+  - 候補の 3 port は空き。実機の HOME 直下に `bantou-verify`（mode 700、中は空の 7 dir、file 0 個）が在る。
+- 変更ファイル: `docs/ops/web-install.md`、`docs/ops/verify-env.md`、`docs/handoff.md`（この追記）。実機の変更は `bantou-verify` の作成だけ。log と流した script は作業 Mac の `.scratch/bt-k-env/`（`probe-203.*`・`mkdir-203.*`。port を含むので公開しない）。
+- テスト・検証: build、検証用 broker・Center の起動、unit の配置、`daemon-reload` は未実施。
+- 未確認・残作業: 4.1 の 4（unit file と config の下書き）。port・bind・`keyRanges` の発行手順への Sam の返答。runtime の統合候補の確定。検証用の認証（正規の Project login の手順は Sam から別途）。`verify-env.md` 5 節の残り。
+- 阻害要因: Sam の返答待ち（port と bind の可否、`keyRanges` の発行手順）と、候補の確定待ち。
+- 再開手順: (1) `check_messages` で Sam の返答を読む。(2) 確定した port・bind で unit file と config の下書きを実機の `bantou-verify/drafts` に置く（`~/.config/systemd/user` へは置かない）。(3) 候補の確定後、その commit を検証専用 dir の中で build し、`verify-env.md` の 4.2 を順に実施する。(4) 撤去する時は検証用の unit を stop・disable してから `bantou-verify` を消す。既存の unit には触れない。
