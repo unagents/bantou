@@ -1265,3 +1265,11 @@ Resume notes for the session developing bantou (compact / session switch).
   2. URL が無効だった時は、実機の一般 user で flag なしの `tailscale up` を打って新しい URL を取る。権限で拒否されたら、必要な command（`sudo tailscale up`）だけを Sam へ報告し、実行しない。
   3. 作業 Mac から Tailscale の address 宛てに token 無し 401・token つき 200 を確かめる。通らない時は `--bind` の変更が要るかを Sam に確かめ、変える時は退避してから Center の unit だけ再起動し、既存 Server の MainPID・NRestarts を前後で照合する。
   4. 結果を #139 に記録し、この節を更新する。
+
+## 指定実機の Skillvol のマウント先の再確認・新しい指定先（jai-LC-A、2026-12-23 21:05 UTC 時点。読み取りのみ。上の「Skillvol のマウント先の確認」の節は旧い指定先の結果。#139 の最新状態は「Tailscale の再ログイン用 URL の受け渡し」の節のまま）
+
+- 依頼: Sam 経由で、指定先を `/opt/bantou-server/.claude/skills` に変えた後の読み取り確認。設定変更・sudo・mkdir・マウント操作・再起動はしていない。変更した file は無い（この追記だけ）。
+- 確認できた事実: マウントされていない（FUSE 系は `fusectl` だけで、mountinfo に `/opt/` 配下のマウントは無い）。`/opt/bantou-server` は存在し、`bantou:bantou` の 750。接続に使った一般 user は `bantou` group に入っておらず、`.claude` 以下は Permission denied。`skillvol-agent.service`（その一般 user で実行、再起動なし）の log は、20:52:56 UTC までが旧い指定先、20:53:01 UTC からが新しい指定先で、どちらも `EACCES: permission denied, mkdir` が 5 秒おきに出ている。既存 Server と Center の unit は MainPID・NRestarts=0 が変わっていない。
+- 旧い指定先との差: 旧は親 dir が存在しない。新は親 dir は在るが、別 user の 750 で agent の実行 user が入れない。
+- 未確認: `.claude/skills` が在るか、直下の skill 名と SKILL.md の有無（その一般 user からは見えない）。`bantou` user からの読み取り（sudo が要るので試していない）。Skillvol 側の登録内容。
+- 記録: Sam へ messenger で回答。残作業は無い（修正の指示が来た時は別の作業として扱う）。
