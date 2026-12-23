@@ -1287,7 +1287,7 @@ Resume notes for the session developing bantou (compact / session switch).
   2. 案 (1) の時: 実機の unit file を退避 → ExecStart の `--bind` を変更 → `systemctl --user daemon-reload` → `systemctl --user restart bantou-center` → 作業 Mac から LAN と Tailscale の両方の address で token 無し 401・token つき 200 を確かめる → 既存 Server の MainPID・NRestarts を前後で照合する。戻す時は退避した unit file を戻して同じ手順で restart。
   3. 結果と Desktop の設定方法を Sam へ返し、#139 に記録して、この節を更新する（address・port・token は公開の場に書かない）。
 
-## Issue #139: 待ち受けを LAN・Tailscale 両対応へ変更（jai-LC-A、変更の実施は 2026-12-23 20:59 UTC。最新。両経路の受入は済み、Desktop の実接続と初回の本番 session は未検証）
+## Issue #139: 待ち受けを LAN・Tailscale 両対応へ変更（jai-LC-A、変更の実施は 2026-12-23 20:59 UTC。古い状態（待ち受けの変更は有効のまま。最新は下の「初回の鍵配布エラーの原因確認」の節）。両経路の受入は済み、Desktop の実接続と初回の本番 session は未検証）
 
 - 注記: 上の節の見出しの時刻はおおよその値。この節の変更は実機の退避 file の名前の時刻（2026-12-23 20:59 UTC）に行った。
 - 依頼: Sam 経由で、利用者が「LAN・Tailscale 両対応を許可」と明示で承認。Center の unit の `--bind` だけを `0.0.0.0` に変え、Center だけ restart し、両経路で受入する。ACL・route 広告・Funnel・外部公開・他のサービスの変更はしない。
@@ -1303,3 +1303,25 @@ Resume notes for the session developing bantou (compact / session switch).
   2. 利用者が初回の本番 session を立ち上げた後、Center の session_list と Desktop の表示を確かめる（cap の自動生成はしない）。
   3. skillvol-agent の切り替えは、sudo の経路か Server の user での実行の経路が決まってから。現行の一般 user の unit は止めない。
   4. 結果を #139 に記録し、この節を更新する（address・port・token は公開の場に書かない）。
+
+## Issue #139: Desktop の初回の鍵配布エラーの原因確認（jai-LC-A、2026-12-23 21:08 UTC ごろ。最新。読み取りのみ。修正は未実施、Sam の判断待ち）
+
+- 依頼: Sam から、実機の Center に Desktop をつなぐと「keyRanges の範囲外」と出る件の原因確認のみ。設定変更・再起動・範囲の拡張はしない。skillvol-agent は別件で保留。
+- 実施内容（すべて読み取り）: source の判定の箇所、実機の config の key 一覧・unit・listen・log、作業 Mac の経路ごとの送信元を照合した。repo で変更した file はこの追記だけ。実機は変更していない。
+- 確認できた事実:
+  - 実機の `center.json` に `keyRanges` の項目が無い（key は `brokerUrl`・`logDir`・`port`・`token`・`workspace`、mode 600）。
+  - 既定は空で、空・無しなら鍵を渡さない（`packages/center/src/config.ts:109`、`daemon.ts:679`）。判定は `http.ts` の `handleKeyIssue` で、接続元の address が範囲に入る時だけ鍵を発行し、範囲外で Authorization 無しは 403。`http.ts`・`client-keys.ts`・`config.ts` は v0.1.127（実機の版）と作業 branch の間で差分なし。
+  - 鍵配布の endpoint は `POST /auth/key` で、MCP と同じ HTTP server・同じ port（listen は 1 つ）。
+  - 作業 Mac の送信元は LAN 経由と Tailscale 経由で別の address になり、実機の log の接続元と一致する（NAT による書き換えは無い）。
+  - 実機の log（待ち受け変更の restart 以降）: `/auth/key` の 403 が LAN 側の接続元から 8 件・Tailscale 側の接続元から 3 件、「鍵を渡さない」が同じ 11 件、「鍵を渡した」は直近 6 時間で 0 件。`/graphql` の 401 が 77 件・43 件。Desktop の要求は実機に届いている（宛先の誤りではない）。
+  - `docs/ops/center-linux.md` に `keyRanges` の記載が無い（資料の抜け。未修正）。
+- 原因: `keyRanges` が未設定のため、どの接続元にも鍵を渡さない。Desktop の文言の「LAN の IP でつなぎ直す」は範囲が設定済みの前提で、今の実機では LAN でも通らない。
+- 修正案（どちらも未実施。Sam へ 2026-12-23 21:08 UTC ごろ agent-messenger で報告済み、選択は指示待ち）:
+  - 案 A: `center.json` に `keyRanges` を 1 項目足し（その Mac の LAN の address 1 つ、または LAN の subnet の CIDR）、Center だけ restart する（起動時に読む）。
+  - 案 B: 設定変更・再起動なしで、Desktop の設定の bearer 欄に `center.json` の `token` を入れる。`/mcp` では token つき 200 を確認済みだが、Desktop の `/graphql` で token が通る事は未検証。
+- Desktop の接続先: 設定で「center を起動する」を OFF にし、「server の center に接続」の IP に実機の address（LAN か Tailscale）を入れ、port は空（既定）。`/mcp` の URL は MCP client 用で、Desktop の欄には入れない。
+- 未実施・未検証: 修正の適用、適用の後の鍵の受け取りと Desktop の表示、鍵を受け取った後に Tailscale の address へ替えて入れる事（Desktop の文言の記載のみ）。前の節の未検証の項目もそのまま残る。
+- 再開の手順:
+  1. Sam の返答を読む（案 A か案 B か）。
+  2. 案 A なら: `center.json` を退避 → `keyRanges` を足す → Center だけ restart → log に「鍵を渡した」が出る事と Desktop の表示を確かめ、既存 Server の MainPID・NRestarts を前後で照合する。
+  3. 結果を #139 に記録し、この節を更新する（address・port・token は公開の場に書かない）。
