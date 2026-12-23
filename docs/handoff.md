@@ -958,3 +958,15 @@ Resume notes for the session developing bantou (compact / session switch).
   2. 指示された方法で `git push -u origin refactor/cap-launch-options-126` を行い、`git ls-remote --heads origin refactor/cap-launch-options-126` の ID がローカルの HEAD と同じ事を確かめる。
   3. PR を作ってよいと指示されたら develop 向けに作る。その前に e3b57eec 以降の develop へ載せ直すかを決め、載せ直したら center と agent-bridge の全件試験を流し直して、失敗の集合を `.baseline-126/tmp/fail-develop.txt`・`fail-develop-bridge.txt` と比べる。
   4. `.worktrees/base-0224821b` は比較が要らなくなったら `git worktree remove` で片付ける。
+
+### 追記: 進んだ develop への試しの merge と全件試験（2026-12-23 09 時台。上の追記より新しい）
+
+- 対象 branch・worktree: `refactor/cap-launch-options-126`、`.worktrees/issue-126`。この追記の前の HEAD は 4bfc0647（実装側の最後の commit は c7f8fa5b）。branch 本体は rebase も merge もしていない（0224821b の上のまま）。
+- 実施内容: 使い捨ての worktree `.worktrees/trial-126`（detached、4bfc0647）で `git merge --no-ff origin/develop`（e3b57eec）を行った。衝突は 0 件、merge commit は d85e7cda（どの branch にも載せていない）。#126 が変えた dir（center・agent-bridge の src と test、docs）に branch との差分は無い。
+- 検証（d85e7cda）: center の typecheck は通った。全件試験は 4054 件、通過 3979、失敗 4、skip 71（ログ `.baseline-126/trial-full-center.log`）。agent-bridge の typecheck は通った。全件試験は 1064 件、通過 1063、失敗 1（ログ `.baseline-126/trial-full-bridge.log`）。失敗した試験の名前の集合は、どちらも develop 0224821b と同じ（diff は空）。
+- 上の「未検証: 試しの merge」は、この追記で検証済みに変わった。develop e3b57eec そのものの全件試験は流していない（比較の相手は 0224821b の失敗の集合）。
+- `.worktrees/trial-126` は、この追記の後に `git worktree remove` で片付ける（結果は、この下に追記が無ければ終了報告を見る）。
+- push: 未完了。認証エラーの後は再試行していない。remote に branch は無い。
+- Sam の返事: Issue #126 にも agent-messenger にも未着（Sam は broker に接続中）。
+- 未実施: push、PR の作成、merge、リリース、実 CLI・実 API・稼働中の Center での起動確認、desktop の E2E。
+- 再開の手順: 上の節「develop の前進の確認と停止時の状態」の 1〜4 と同じ。3 の載せ直しは、衝突が無い事と試験の結果が変わらない事をこの追記で確かめてある。
