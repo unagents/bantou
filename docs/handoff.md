@@ -786,3 +786,4 @@ Resume notes for the session developing bantou (compact / session switch).
 - 残作業・阻害要因: 1) 画面の操作でのモデル選択の確認（利用者の画面が要る）。2) 手元の追記の commit（追記 38〜45）の push は未実施（認証の状態は見ていない）。3) jai-tui #206 は PR #212 が draft・HEAD `e317fdb`・手元は clean。draft の解除と merge の判断は利用者。
 - 再開の手順: 1) agent-messenger の `check_messages` で bantou-cap の返信を読む。2) 利用者が画面で JAI のモデルを選べない時は、その画面の文言と center の log（`~/.local/share/bantou/center-logs/` の `jai` を含む末尾）を取り、どの host の Center へ繋いでいるかを先に確かめる。3) #206 は `.worktrees/jai-tui-206` で `git status -sb && git log --oneline -4` から続ける。
 - PR #118 へのコメント: 投稿した（https://github.com/unagents/bantou/pull/118#issuecomment-7972957093）。bantou-cap への知らせは、この追記の後に agent-messenger で送る（送信の結果はこの追記に含まない）。
+- bantou-cap への知らせ: 送った（agent-messenger、2026-12-23 00:11Z 頃、宛先 bantou-cap (mj58qtje)、delivery は pull）。返信はこの行の時点で未着。
