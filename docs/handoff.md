@@ -1484,3 +1484,18 @@ Resume notes for the session developing bantou (compact / session switch).
 - 未確認: `mcpServers` の entry の正確な形、Center が動いている間の直接編集が Center の保存で上書きされないか、書く時に Center を止める要否。claude が stdio の MCP の子へ unit の env を渡すか。そのほか `verify-env.md` 5 節の残り。
 - 阻害要因: 親候補の確定待ち。port・bind・`keyRanges`・認証の出所、4.1 の実機調査の接続手段は Sam の指定待ち（同 6 節）。
 - 再開手順: (1) `check_messages` で Sam の返答を読む。(2) `verify-env.md` の 4.1（実機の読み取り調査と port の提案）を Sam の指定した接続手段で行う。(3) 親候補の確定後に 4.2 を順に実施し、既存 broker の peer 一覧に検証用の名前が増えていない事を読んで記録する。(4) テスト用 session の `mcpServers` を書く前に、`mcp-session.ts` で entry の形を読み、上の未確認 3 点を検証用 Center で確かめる。
+
+### 追記（jai-BT-K-ENV、2026-12-23 22:44 UTC 時点。最新。読み取りと文書の更新のみ、実機は未着手）
+
+- 対象: worktree `wt-bt-k-env-123`、branch `verify/bt-k-env-123`、PR #153（base `feat/kuroco-rc2-integration-91`）。1 つ前の追記（22:43 UTC）の commit `4c3e642c` は push 済みで、PR の head がそこへ進んだ事を `gh pr view` で確認した。
+- 実施内容: `packages/center/README.md` の「追加の MCP の server」の節、`mcp-session.ts`、`mcp-cli.ts`、`sessions.ts` の `adoptMcpFromDisk` を読み、1 つ前の追記の未確認 3 点（entry の形、Center の保存による上書き、書く時の停止の要否）を `docs/ops/verify-env.md` の 5 節へ反映した。
+- 確認できた事実（資料と source の読み取りのみ。実行した確認は無い）:
+  - entry の形は Claude Code の mcp.json の `mcpServers` と同じ。http は `type`・`url`・`headers`。center が組み立てる名前（`bantou`・`bantou-messenger`・`memory`）は使えない。
+  - 直接の書き換えに Center の再起動は要らない。Center の保存は file の今の値に重ねて書く。取り込みから保存（一時 file → rename）までのごく短い間の書き換えは失われる（README の記述）。
+  - `sessions.json` が壊れて読めない間は全 session の割り当てが外れる。
+  - `bantou-center mcp set` は旧設定の `mcp-connections.json` を書く CLI で、session の `mcpServers` の直接の設定には使わない。
+- 変更ファイル: `docs/ops/verify-env.md`、`docs/handoff.md`（この追記）。
+- テスト・検証: 実施なし。build、起動、ssh、systemctl はしていない。
+- 未確認: 上の 4 点の実機での動き。claude が stdio の MCP の子へ unit の env を渡すか。そのほか `verify-env.md` 5 節の残り。
+- 阻害要因: 親候補の確定待ち。port・bind・`keyRanges`・認証の出所、4.1 の実機調査の接続手段は Sam の指定待ち（同 6 節）。
+- 再開手順: (1) `check_messages` で Sam の返答を読む。(2) `verify-env.md` の 4.1（実機の読み取り調査と port の提案）を Sam の指定した接続手段で行う。(3) 親候補の確定後に 4.2 を順に実施し、既存 broker の peer 一覧に検証用の名前が増えていない事を読んで記録する。(4) テスト用 session の `mcpServers` は、`sessions.json` の控えを取り、一時 file → rename で書き、読み戻して値が残っている事を確かめる。
