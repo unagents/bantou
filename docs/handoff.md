@@ -1160,3 +1160,12 @@ Resume notes for the session developing bantou (compact / session switch).
 - pack 候補（作り直し、publish なし）: `/tmp/bt-mcp-a/pack5/bantou-0.15.2.tgz`、sha256 `e1276eadf8acdb0ca0590b4aa3104e38dd13dd8d64f16e163157b99422480b19`、npm shasum `1ddaa5b46f45d3ad0da6136f245fc8f16bc79eac`、544 file。`fb98a4ed` で作成。展開先の `nitro.mjs` の `jaiWorkerAllows` が新しい判定で、旧い `owners.length` は 0 件。`bin/jai-session.mjs` の sha256 は pack4 と同じ。pack4 は置き換え。
 - 未実施・未検証: `fb98a4ed` での実 SDK の worker 受入（直近の実呼出の結果は `ff1a32c2` の run8 のもの）。server・center の test と typecheck の流し直し（どちらの code も未変更）。3 package の test 全体・`test:bun`・CI。実物の bantou の MCP への実呼出。merge・release・配備・worktree と `/tmp` の後始末。
 - 再開の手順: 1) PR #138 の追加の指摘を `gh pr view 138 --comments` で読む。2) 指摘が在れば同じ branch に積み、上の 3 file の test と agent-bridge の typecheck を流す。3) pack 候補が要れば `packages/server` で `npm pack --pack-destination <dir>` を流し、sha256 を記録する。merge・release・配備は Sam の判断。
+
+### 追記 52（2026-12-24、BT-MCP-A、#136）: Sam の受領で BT-MCP-A の担当分を終了
+
+- 対象: worktree `~/work/bantou-mcp-fix/A`、branch `fix/jai-mcp-integration`、PR #138（base `fix/server-jai-worker`）。code の状態は追記 51 のまま（最後の code の commit は `fb98a4ed`）。この追記が最新。
+- 確認できた事実: Sam（sam-http）から agent-messenger で「PR138再レビュー可。候補受領、終了可。公開・配備は別工程。」を受領（message_id 810811、2026-12-23T19:21:37Z）。この時点の PR #138 の head は `90da0911`、state は OPEN。
+- 実施: この追記だけ（`docs/handoff.md`）。code・test・pack 候補は変更していない。この追記の commit で PR #138 の head は `90da0911` から 1 つ進む（差分は `docs/handoff.md` だけ）。
+- pack 候補（受領済み、publish なし）: `/tmp/bt-mcp-a/pack5/bantou-0.15.2.tgz`、sha256 `e1276eadf8acdb0ca0590b4aa3104e38dd13dd8d64f16e163157b99422480b19`。`fb98a4ed` で作成。`/tmp` の中なので、再起動などで消えたら `packages/server` で `npm pack --pack-destination <dir>` で作り直す（sha256 は変わり得る）。
+- 未実施・未検証（追記 51 から変わらず）: `fb98a4ed` での実 SDK の worker 受入（直近の実呼出の結果は `ff1a32c2` の run8）。server・center の test と typecheck の流し直し。3 package の test 全体・`test:bun`・CI。実物の bantou の MCP への実呼出。PR #138 の merge。公開（npm publish）・release・配備（Sam の言う別工程）。worktree `~/work/bantou-mcp-fix` と `/tmp/bt-mcp-a` の後始末。
+- 再開の手順: 1) `gh pr view 138 --repo unagents/bantou --json state,headRefOid` と `--comments` で PR の状態と追加の指摘を読む。2) 指摘が在れば同じ branch に積み、agent-bridge の JAI の test 3 file と typecheck を流す。3) merge・公開・配備は Sam の判断と別工程の手順に従う。
