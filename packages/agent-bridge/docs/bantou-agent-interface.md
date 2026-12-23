@@ -1,83 +1,146 @@
-# BantouAgent 外部I/F 定義 v2（設計。#107 で改訂）
+# BantouAgent 外部I/F 定義 v3（設計。#107 で改訂）
 
-親 #81、調査 #103、改訂 #107。外形と責務の詳しい表は [bantou-agent-class-design.md](./bantou-agent-class-design.md)。
+親 #81、調査 #103、改訂 #107。責務と対応表は [bantou-agent-class-design.md](./bantou-agent-class-design.md)。
 
-2026-12-22 に #107 が全面改訂された。v1（host に 1 つの窓口へ `agentId` を毎回渡し、可用性・モデル・認証・履歴・後始末までを 1 つの I/F に載せた案）は撤回した。v1 の調査結果（6 章の現行の位置、付録A）は残し、置き場の割り当てだけを直した。
+- v1（host に 1 つの窓口へ `agentId` を毎回渡し、可用性・モデル・認証・履歴・後始末までを 1 つの I/F に載せた案）は、2026-12-22 の #107 の全面改訂で撤回した。
+- v2（既存の `AgentHandle` と同じ形をそのまま転送する案）は、サムの再レビュー（PR #109 のコメント 7940145153）で差し戻された。
+- v3（この版）は、同じコメントの確定 5 点に沿う。v1 の調査結果（6 章の現行の位置、付録A）は残し、置き場の割り当てを直した。
 
 ## 1. 位置づけと範囲
 BantouAgent（名称は仮）は、従来の CLI の実行インスタンスを、プログラムから扱えるエージェントの実行インスタンスへ置き換える為の、Bantou の側の接合層。Center の会話・一時チャットと Server の Worker が、エージェントを同じ形で扱う為に置く。
 
 - 1 個の BantouAgent は、論理的なエージェント実行 1 つに対応する。持つのは既存の所有者（Center は session ごとの会話、Server は Worker の 1 回の実行）。
+- BantouAgent は共通の実行を内側に 1 つ持ち、その共通の出力を Bantou のアプリケーションが要る形へ接合して、所有者へ渡す。
 - この文書が決めるのは、その 1 個の外から見える形と、責務の置き場だけ。
-- 決めない物: 実装、公開の export、置く package、実行部の中身、外部の実行基盤との接続。
+- 決めない物: 実装、実行部の中身と下層の契約、外部の実行基盤との接続。置き場は `packages/agent-bridge/src/bantou-agent/` を予定し、外へ出すのは実行インスタンスの型と生成の窓口だけ（今回は作らない）。
 
 ## 2. 設計方針
-1. 実行部が既に共通化した物を、もう一度定義しない。型は既存の契約（`agent-bridge/src/runtime/contract.ts`・`events.ts`）の物をそのまま使う。
-2. 入力の操作は 1 つ（`send`）、非同期の出力は 1 経路（`events`）。同じ意味の操作を並べない。
-3. エージェントの差の吸収、event の正規化、Tool Call の集約、process と資源の寿命、認証の方式の差、モデルの定義は実行部の責務。BantouAgent は受け取るだけで、作り替えない。
-4. 実行 1 つとは寿命・責務の違う操作（使えるかの確かめ、モデルの一覧、ログイン、履歴の取り込み、起動の前と復旧の管理）は BantouAgent に載せず、既存の箇所に残す。その為の新しい管理クラスは設計しない。
-5. Bantou 固有でない状態の写し、独自の id、独自の event、実行の一覧は足さない。
+1. 利用側（Center・Server）が渡すのは、選択済みのエージェントの id と、意味の設定・入力。生の command／args、spawn、`providerOptions` のエージェント別の組み立て、実行 file の path は利用側に置かない。
+2. 入力の操作は 1 つ（`send`）、非同期の出力は 1 経路（`outputs`）。同じ意味の操作を並べない。
+3. BantouAgent の仕事は Bantou 固有の接合。実行部の共通の出力を、Bantou 用の出力と操作の結果へ変える。エージェントの差の吸収、event の正規化、Tool Call の集約、process と資源の寿命、認証の方式の差、モデルの定義は実行部の責務で、BantouAgent は再実装しない。
+4. `ConversationHub` の保存、`AskBroker` の先着の回答、通知先、queue、session・Worker の記録、再起動の判断は、既存の所有者に残す。BantouAgent は出力を既存の型で渡すだけ。
+5. 利用側は pid で止めない・待たない。停止は `stop` 1 つで、実行の停止と資源の解放の完了を区別できる。
+6. 実行 1 つとは寿命・責務の違う操作（使えるかの確かめ、モデルの一覧、ログイン、履歴の取り込み、起動の前と復旧の管理）は BantouAgent に載せず、既存の箇所に残す。その為の新しい管理クラスは設計しない。
+7. Bantou 固有でない状態の写し、独自の id、実行の一覧は足さない。
 
 ## 3. 識別子
 BantouAgent は id を発行しない。使うのは既存の物だけ。
 
 | id | 出す所 | 使い道 |
 |---|---|---|
-| 会話の id（provider の側） | 実行部（`events` の `provider_session`、`run_end` の `providerSessionId`） | 次の生成の `request.resumeRef`。保存は Bantou |
-| 新しい会話の id | Bantou（`request.newSessionId`） | 続きからでない生成 |
-| `askId` | 実行部（`events` の `ask`） | 問いと答えの対応。待ちの管理は `AskBroker` |
-| `toolUseId`・`taskId`・`messageId` | 実行部（`events`） | Tool Call と結果、task、文の対応 |
+| 会話の id（provider の側） | 実行部。BantouAgent は `outputs` の `conversation` と、`end` の `result.providerSessionId` で渡す | 次の生成の `conversation: { resume }`。保存は Bantou |
+| 新しい会話の id | Bantou（生成の `conversation: { fresh }`） | 続きからでない生成 |
+| `askId` | 実行部（`record` の `ask`） | 問いと答えの対応。待ちの管理は `AskBroker` |
+| `toolUseId`・`taskId`・`messageId` | 実行部（`record`） | Tool Call と結果、task、文の対応 |
 | session の名前・Worker の実行の id | Bantou | BantouAgent には渡さない |
 
 ## 4. I/F 定義
 
 ### 4.1 生成
 ```ts
+// RunRequest・RunInput・ToolApproval・SendReceipt・HandleCapabilities・RunResult は agent-bridge/src/runtime/contract.ts、
+// ConversationEventBody は agent-bridge/src/runtime/events.ts の既存の型。
 type BantouAgentOptions = {
-  /** 選択済みのエージェントの実行部。所有者が既存の registry から作って渡す */
-  instance: AgentInstance;
-  /** 起動の設定と最初の入力。所有者が組み立てる */
-  request: RunRequest;
-  /** 中止。`start` にそのまま渡す。abort で実行部が閉じ始める（`runtime/guard.ts:304` の `beginClose`）。意味は実行部の既存のまま */
-  signal: AbortSignal;
+  /** Bantou が選んだエージェント。BantouAgent は選ばない */
+  agentId: string;
+  /** 対話か、Worker の 1 回の実行か */
+  mode: "interactive" | "worker";
+  cwd: RunRequest["cwd"];
+  profileRef: RunRequest["profileRef"];
+  modelValue: RunRequest["modelValue"];
+  env: RunRequest["env"];
+  instructions?: RunRequest["instructions"];
+  mcpServers?: RunRequest["mcpServers"];
+  permissionPolicy: RunRequest["permissionPolicy"];
+  /** 会話の続き。resume = 続きから、fresh = 新しい会話の id。使うかは実行部 */
+  conversation?: { resume: string } | { fresh: string };
+  /** 意味の設定。command・args・providerOptions は受けない */
+  settings?: BantouAgentSettings;
+  /** 問いの答えの道。待ち・先着・履歴は所有者の側（AskBroker） */
+  approval: ToolApproval;
+  /** mode が worker の時の入力・結果の schema・時間切れ */
+  worker?: { input: RunInput; outputSchema?: RunRequest["outputSchema"]; timeoutMs?: RunRequest["timeoutMs"] };
+  /** 診断の生の行を outputs に出す（Worker の log 用） */
+  diagnostics?: boolean;
 };
+
+type BantouAgentSettings = {
+  /** 追加で書ける dir */
+  writableDirs?: string[];
+  /** 配る plugin の dir */
+  pluginDirs?: string[];
+  /** エージェントの設定として Bantou が渡す値（hook など） */
+  agentSettings?: string | null;
+  /** 自動の起こし直しをしない（会話の記録を書かない一時チャット） */
+  noAutoRestart?: boolean;
+  /** 書き込みを止める壁（一時チャット）。profile と一時 dir は Bantou が用意する */
+  sandbox?: { profile: string; tmpDir: string };
+  /** 利用者が設定に書いた、エージェントへそのまま渡す追加の指定。Bantou は組み立ても解釈もしない */
+  userPassthrough?: { args?: string[]; workerArgs?: string[] };
+};
+
 declare function createBantouAgent(options: BantouAgentOptions): BantouAgent;
 ```
-生成が開始を兼ねる。対話（`mode: "interactive"`）は発言を受けずに始まり、Worker（`mode: "worker"`）は最初の入力を `request.input` で渡す。エージェント・モデル・作業場所・env・追加指示・MCP・許可の方針・続きの id・エージェント固有の設定は、所有者が今と同じ所で決めて `request` に入れる。BantouAgent は選ばない。
+生成が開始を兼ねる。対話は発言を受けずに始まり、Worker は最初の入力を `worker.input` で渡す。各項目の現行の出どころと、利用側から無くす物（command／args・実行 file・`providerOptions`）の全件の分類は、クラス設計の文書の 3.2。
 
 ### 4.2 操作
 ```ts
 interface BantouAgent {
-  readonly capabilities: HandleCapabilities;
-  /** 非同期の出力はこの 1 経路だけ。読み手は 1 つ */
-  readonly events: AsyncIterable<RuntimeEvent>;
+  /** 非同期の出力はこの 1 経路だけ。読み手は 1 つ。end が最後の 1 件で、その後に閉じる */
+  readonly outputs: AsyncIterable<BantouAgentOutput>;
+  /** 発言・追加の発言・添付 */
   send(input: RunInput): Promise<SendReceipt>;
-  interrupt(): Promise<void>;
-  setModel(modelValue: string | null): Promise<void>;
-  setPermissionMode(mode: string): Promise<void>;
-  close(): Promise<void>;
+  interrupt(): Promise<BantouControlResult>;
+  setModel(modelValue: string | null): Promise<BantouControlResult>;
+  setPermissionMode(mode: string): Promise<BantouControlResult>;
+  /** 実行を止める。解決 = 資源の解放まで済んだ。restarting = 続きから起こし直す為の停止 */
+  stop(how?: { restarting?: boolean }): Promise<void>;
+  /** 起動が済む前は null */
+  readonly capabilities: HandleCapabilities | null;
 }
+
+/** 値は既存の ControlResult（center/src/conversation/conversation-supervisor.ts:13）の区別と同じ */
+type BantouControlResult = { ok: true } | { ok: false; kind: "not_sent" | "unsupported" | "error"; message?: string };
 ```
-操作ごとの「呼び出す Bantou 側の箇所・何が必要か・Bantou 側に残る処理・実行部から受け取る結果と委譲する責務」は、クラス設計の文書の 3 章の表。
+操作ごとの「呼び出す Bantou 側の箇所・何が必要か・Bantou 側に残る処理・実行部から受け取る結果と委譲する責務」は、クラス設計の文書の 3.1。
 
-### 4.3 出力（`events`）
-流れるのは既存の `RuntimeEvent`（`events.ts`）。BantouAgent は種類を足さず、写し替えない。
+`send` の引数と結果は既存の型のまま。入力には Bantou の側で変える物が無く、結果を GraphQL の値へ写す所は、入力の lock と送った発言の記録に絡むので所有者に残す。
 
-| 種類 | 中身 | Bantou の側の受け |
+### 4.3 出力（`outputs`）
+```ts
+type BantouAgentOutput =
+  /** 会話の履歴へ入れる物。既存の型のまま */
+  | { kind: "record"; body: ConversationEventBody }
+  /** Bantou の状態。値は既存の SupervisorState と同じ */
+  | { kind: "state"; state: "starting" | "ready" | "busy" | "stopped" | "failed"; cause?: "output" }
+  /** 会話の id が分かった・変わった */
+  | { kind: "conversation"; id: string }
+  /** 実行部が起こし直した */
+  | { kind: "restart"; attempt: number }
+  /** 所有者が記録に入れる値。終わったら null */
+  | { kind: "resource"; ref: { pid: number } | null }
+  /** 診断の生の行（diagnostics: true の時だけ） */
+  | { kind: "diagnostic"; line: string }
+  /** 実行が止まった。1 実行に 1 回 */
+  | { kind: "end"; result: RunResult; decidedBeforeStop?: boolean };
+```
+
+| 種類 | 元になる実行部の共通の出力 | Bantou の側の受け |
 |---|---|---|
-| `status` | 実行の状態（5.1） | `SupervisorState` の導出、入力の lock |
-| `user_message`・`assistant_block`・`tool_call`・`tool_result`・`task` | 発言、文と思考、Tool Call と結果、task | 会話の履歴（`ConversationHub`） |
-| `ask`・`ask_resolved` | 問いが出た事・片付いた事 | `AskBroker` |
-| `context` | 使用量 | 画面の使用量への繋ぎ |
-| `provider_session` | 会話の id | session・Worker の state へ保存 |
-| `divider` | 実行部が持つ区切り（`restart` など） | 履歴へ記録。resession・wake の区切りは Bantou が入れる |
-| `turn_end`・`notice` | turn の終わり、知らせ | 履歴、最初の発言の結末 |
-| `resync` | 取り直しの合図。型（`ConversationEventBody`）には含まれるが、実行部の source（`agent-bridge/src`。test を除く）に出す箇所は無い。出しているのは `ConversationHub`（`conversation-hub.ts:126-127`）で、購読者への取り直しの合図 | 購読の取り直し（`ConversationHub`）。所有者はインスタンスからの `resync` を前提にしない |
-| `ask_order`・`send_wait` | 包みが取る印（`events.ts:76`・`:83`） | 会話の所有者は読んで履歴に足さない（`agent-conversation.ts:221-223`）。問いそのものは `AskBroker` が履歴に入れる |
-| `run_end` | 実行の終端（1 実行に 1 回）と結果（`RunResult`） | Worker の結果の通知、終端の扱い |
+| `record` | 発言、文と思考、Tool Call と結果、task、問い（`ask`・`ask_resolved`）、使用量（`context`）、turn の終わり、知らせ、区切り、履歴に残す `status` | 会話の履歴（`ConversationHub`）。Worker は読み捨て |
+| `state` | `status` | 入力の lock、budget、画面の状態 |
+| `conversation` | `provider_session` | session・Worker の state へ保存 |
+| `restart` | `divider`（`restart`） | 開いた turn を閉じる、`onRestart` |
+| `resource` | process を起こした・終わった知らせ | 二重起動の lock、実行中の記録 |
+| `diagnostic` | 診断の生の行 | Worker の log file |
+| `end` | `run_end` | 終わりの扱い、Worker の結果の通知 |
+
+内部の印（`ask_order`・`send_wait`）は出さない。`resync` は BantouAgent から出ない（出すのは `ConversationHub`。`conversation-hub.ts:126-127`）。変換の今の位置（`agent-conversation.ts` の `onEvent`）との対応は、クラス設計の文書の 2.2。
+
+`BantouAgentOutput` は実行部の event の写し替えではない。会話の中身は既存の `ConversationEventBody` のまま `record` で運ぶ。ほかの種類は、今 所有者が callback（`onStateChange`・`onSessionId`・`onRestart`）と内部の変数（pid、終わり）で受けている Bantou の側の区切りを、1 経路に並べた物。
 
 ### 4.4 問い（承認・質問・計画）
-公開の操作は無い。所有者が `instance` を作る時に渡す既存の `ToolApproval` が答えの道。Center は `approvalBridge` で `AskBroker` に繋ぎ、Worker は全部 deny する。問いが出た事・片付いた事は `events` で受ける。回答者・先着・履歴は `AskBroker` のまま。
+公開の操作は無い。生成の `approval`（既存の `ToolApproval`）が答えの道。Center は `approvalBridge` で `AskBroker` に繋ぎ、Worker は全部 deny する。問いが出た事・片付いた事は `record` で受ける。回答者・先着・履歴は `AskBroker` のまま。
 
 ### 4.5 BantouAgent に置かない操作
 | 操作 | 置き場（既存のまま） |
@@ -96,21 +159,22 @@ interface BantouAgent {
 - 背景の task は通常の turn の終わりで閉じず、実行の終わりで閉じる（実行部の側）。
 
 ## 5. 状態・操作・エラーの意味
-新しい状態・結果の型・エラーコードは定義しない。既存の契約の値をそのまま受ける。
 
 ### 5.1 状態
-実行の状態は `events` の `status` の `state`（`starting`・`idle`・`running`・`waiting_ask`・`stopped`・`error`）。BantouAgent に状態の属性は無い。画面・session に出す状態（`SupervisorState`）は、所有者が今と同じに `status` から導く。終端は `run_end` で、`RunResult.outcome` は `ok`・`error`・`cancelled`。終端の 1 個は使い回さない。
+`outputs` の `state` は、実行部の `status`（`starting`・`idle`・`running`・`waiting_ask`・`stopped`・`error`）から BantouAgent が導く。対応は今の `agent-conversation.ts:110` と同じ（`idle` → `ready`、`running`・`waiting_ask` → `busy`、`error` → `failed`）。起動・起こし直しの途中に来る `running` は状態を動かさず、止めている間も動かさない（`:259-261`）。BantouAgent に状態の属性は無い。終わりは `end` で、`result.outcome` は `ok`・`error`・`cancelled`。終わった 1 個は使い回さない。
 
 ### 5.2 操作の意味
 | 操作 | 結果 | 外れた時 |
 |---|---|---|
-| `send` | 既存の `SendReceipt`（渡せたか・積んだか・始まったか） | 既存のまま `SendReceipt` の値で返る。GraphQL の結果への写しと入力の lock は Bantou |
-| `interrupt` | 今の turn を止める。止まった事は `turn_end` の `interrupted` | 既存の `AgentRuntimeError` |
-| `setModel`・`setPermissionMode` | 効く時は `capabilities` で先に分かる | 未対応の時は、Bantou が `close` → 続きから生成し直す |
-| `close` | 穏やかに待ってから強く止める。`run_end` が出る | 終端を待つ上限は所有者 |
+| `send` | 既存の `SendReceipt`（渡せたか・積んだか・始まったか） | `SendReceipt` の値で返る。GraphQL の結果への写しと入力の lock は Bantou |
+| `interrupt` | 今の turn を止める。止まった事は `record` の `turn_end` | `BantouControlResult`。止め始めた後・起動の前は `not_sent` |
+| `setModel`・`setPermissionMode` | 効く時は `capabilities` で先に分かる | 未対応は `unsupported`。その時は Bantou が `stop` → 続きから生成し直す |
+| `stop` | 実行を止める。実行が止まった事は `end`、資源の解放まで済んだ事は `stop()` の解決で分かる。`end` が先か同時 | 待つ上限は所有者。上限を過ぎた時は、解放を確かめられないまま片付ける今の動きを保つ |
+
+`stop()` の解決は、実行部の完了の知らせ（この実行が起こした process が残っていない事）を受けた後。BantouAgent は pid を見て確かめず、signal も送らない。契約の全文と現行の箇所の置換先は、クラス設計の文書の 3.3。
 
 ### 5.3 エラー
-既存の `RunErrorCode`（`agent-bridge/src/runtime/errors.ts`）と `AgentRuntimeError` をそのまま返す。BantouAgent は code を足さず、包み直さない。
+終わりの理由は既存の `RunResult`（`RunErrorCode`。`agent-bridge/src/runtime/errors.ts`）を `end` でそのまま運ぶ。BantouAgent は code を足さない。操作の例外は `BantouControlResult` に写す。
 
 ## 6. 現行利用箇所との対応表
 この表は path を縮めて書く。`agent-conversation.ts`・`agent-events.ts`・`history-import.ts` は `center/src/conversation/` の下、`supervisor.ts` は `center/src/agents/jai/supervisor.ts`、`resolvers/conversation.ts`・`schema-conversation.ts`・`schema-mutation.ts` は `center/src/graphql/` の下、`sessions.ts` は `center/src/sessions.ts`、`descriptor.ts` は `center/src/agents/descriptor.ts`、`usage-wiring.ts` は `center/src/usage-wiring.ts`、`contract.ts` は `agent-bridge/src/runtime/contract.ts`、`temp/…` は `center/src/temp/` の下、`worker.ts` と `server/.../` は `server/server/utils/bantou/` の下、`runtime/…` は `agent-bridge/src/runtime/` の下。縮めない path は付録A。
@@ -121,31 +185,31 @@ interface BantouAgent {
 |---|---|---|---|
 | 1 | 使えるかの確かめ | `center/src/agents/registry.ts:73`（`plugin.create().probe`）、`server/.../agents.ts:123`（`inst.probe`）・`:176`（`check`）、`center/src/named-agents.ts:338`（`--version` を spawn） | 管理。既存の `AgentInstance.probe` を呼ぶ箇所のまま |
 | 2 | モデルの一覧 | `runtime/model-list.ts:125`（`extendCatalogFromModelList`）、`runtime/catalog.ts:33`（`resolveSelection`）、`center/src/agent-catalogs.ts:17`（`manifest(kind).catalog`）、`server/.../agents.ts:154`（`workerCapabilities`） | 管理。既存の catalog のまま |
-| 3 | 対話の起動 | `conversation/agent-conversation.ts:424`（`inst.start`。`mode: interactive`・`input` 空）、`agents/jai/supervisor.ts:203`（`createJaiSession`）・`:278` | 実行。生成（`createBantouAgent`）。JAI の会話（`supervisor.ts:203`）は契約の plugin を通さない別の作りで、同じ外形に載せるかは未決（クラス設計の 6.1・8.2 の 3） |
-| 4 | 続きから・新しい会話の id | `agent-conversation.ts:123`（`resumeRef`）、`worker.ts:242`、`supervisor.ts:210` | 実行。生成の `request.resumeRef`・`newSessionId`。どちらを渡すかは Bantou |
-| 5 | 逐次出力・確定・Tool・task | `agent-conversation.ts:283`（`for await h.events`）・`:188-191`・`:218-275` | 実行。`events`。正規化と集約は実行部 |
-| 6 | 会話の id の知らせ | `agent-conversation.ts:218`（`provider_session`）、`descriptor.ts` の `onSessionId` | 実行。`events` の `provider_session`。保存は Bantou |
-| 7 | 状態 | `agent-conversation.ts:255`（`status`）、`onStateChange` | 実行／Bantou。`events` の `status`。`SupervisorState` は Bantou が導く |
+| 3 | 対話の起動 | `conversation/agent-conversation.ts:424`（`inst.start`。`mode: interactive`・`input` 空）、`agents/jai/supervisor.ts:203`（`createJaiSession`）・`:278` | 実行。生成（`createBantouAgent`、`mode: interactive`）。JAI の会話も同じ外形へ置き換える（クラス設計の 3.5） |
+| 4 | 続きから・新しい会話の id | `agent-conversation.ts:123`（`resumeRef`）、`worker.ts:242`、`supervisor.ts:210` | 実行。生成の `conversation`（`resume`・`fresh`）。どちらを渡すかは Bantou |
+| 5 | 逐次出力・確定・Tool・task | `agent-conversation.ts:283`（`for await h.events`）・`:188-191`・`:218-275` | 実行。`outputs` の `record`。正規化と集約は実行部 |
+| 6 | 会話の id の知らせ | `agent-conversation.ts:218`（`provider_session`）、`descriptor.ts` の `onSessionId` | 実行。`outputs` の `conversation`。保存は Bantou |
+| 7 | 状態 | `agent-conversation.ts:255`（`status`）、`onStateChange` | 実行／Bantou。`outputs` の `state`（実行部の `status` から BantouAgent が導く）。lock・budget・画面への反映は Bantou |
 | 8 | 発言・追加の発言・添付 | `graphql/resolvers/conversation.ts:118-148`（`sendMessage`）、`supervisor.ts:246` | 実行。`send` |
 | 9 | 最初の発言 | `descriptor.ts` の `firstMessage`・`onFirstMessage` | Bantou。いつ送るか・結末の覚え。送る操作は `send` |
 | 10 | 中断 | `resolvers/conversation.ts:207` | 実行。`interrupt` |
-| 11 | 承認・質問・計画 | `agent-conversation.ts:73`（`approvalBridge`）、`resolvers/conversation.ts:82`（`pending`）・`:166`（`answer`） | Bantou／実行部。`AskBroker` と、生成前に渡す `ToolApproval`。出た事は `events` |
-| 12 | 許可の mode の変更 | `resolvers/conversation.ts:179`（`supervisor.setPermissionMode`。`:176` は一時チャットの断り）、`schema-conversation.ts:86` | 実行。`setPermissionMode`。可否は `capabilities` の読み（`agent-conversation.ts:489`） |
-| 13 | モデルの変更 | `schema-mutation.ts:53`（`setSessionModel`。`restart`・`interrupt`）、`resolvers/conversation.ts:192`（`supervisor.setModel`）、`supervisor.ts:294` | 実行。`setModel`。可否は `capabilities` の読み（`agent-conversation.ts:489`）。未対応の時の起こし直しは Bantou |
-| 14 | 停止・起こし直し・眠り・リセッション | `agent-conversation.ts:385`（`handle.close`）・`:392`（`runAbort.abort()`。`:132` で作り `:426` で `start` に渡した `signal`）、`schema-mutation.ts:40-51`、`sessions.ts:797`（`s.stop`）・`:972-989`（区切りと、引き継げない時の新しい会話での起こし直し） | 実行／Bantou。`close`・生成の `signal` と新しい生成。判断と区切りは Bantou |
-| 15 | 予期しない終了からの復帰 | `supervisor.ts:13`（resume で 1 回）、`onRestart` | 実行部。実行部が起こし直す。`events` の `divider`（`restart`）で受ける |
-| 16 | 使用量 | `conversation/agent-events.ts:17`（`context`）、`descriptor.ts` の `onJaiUsage`、`usage-wiring.ts:12` | 実行。`events` の `context`。JAI の実測は既存の `providerOptions` の `onUsage` のまま |
-| 17 | 追加指示・MCP | `worker.ts:233-234`、`RunRequest.instructions`・`mcpServers` | 実行。生成の `request.instructions`・`mcpServers` |
-| 18 | Worker の実行・構造化結果 | `server/.../worker.ts:226`（`inst.start`）・`:235`（`outputSchema`）・`:262-263`（`run_end` まで読む）・`:367-373` | 実行。生成（`mode: worker`・`input`・`outputSchema`）と `events` の `run_end` |
-| 19 | Worker の中止・時間切れ | `worker.ts:127-132`（`agentAbort`）・`:244`（`timeoutMs`）・`:269` | 実行。生成の `signal`・`request.timeoutMs`、`close` |
-| 20 | 子の終わりを待つ | 会話: `agent-conversation.ts:425`（`onExit`）。Worker: `worker.ts:245-253` の `hooks` は `onSpawn`・`onRawLine` だけで `onExit` は未使用。Claude の中止の後に `groupGone` で待つ（`worker.ts:271`） | 実行部。会話側は既存の `RunHooks.onExit`（`request.hooks`）のまま。queue の枠は Bantou |
-| 21 | 診断の記録 | `RunHooks.onRawLine`（worker の log に書く生の行） | 実行部。既存の `RunHooks.onRawLine` のまま。log file は Bantou |
-| 22 | 残った実行の後始末 | `temp/temp-chats.ts:328-334`（pid・開始時刻・kill）、`ConversationSupervisor.pid`、`server/.../running.ts:92` | 管理。既存の箇所のまま |
-| 23 | 一時チャット | `temp/temp-chats.ts:314`（`sup.start`）、`schema-conversation.ts:88-90` | 実行。所有者の 1 つ。生成と `close` |
+| 11 | 承認・質問・計画 | `agent-conversation.ts:73`（`approvalBridge`）、`resolvers/conversation.ts:82`（`pending`）・`:166`（`answer`） | Bantou／実行部。`AskBroker` と、生成の `approval`（既存の `ToolApproval`）。出た事は `outputs` の `record`（`ask`・`ask_resolved`） |
+| 12 | 許可の mode の変更 | `resolvers/conversation.ts:179`（`supervisor.setPermissionMode`。`:176` は一時チャットの断り）、`schema-conversation.ts:86` | 実行。`setPermissionMode`。可否は `capabilities` |
+| 13 | モデルの変更 | `schema-mutation.ts:53`（`setSessionModel`。`restart`・`interrupt`）、`resolvers/conversation.ts:192`（`supervisor.setModel`）、`supervisor.ts:294` | 実行。`setModel`。可否は `capabilities`。未対応の時の起こし直しは Bantou |
+| 14 | 停止・起こし直し・眠り・リセッション | `agent-conversation.ts:385`（`handle.close`）・`:392`（`runAbort.abort()`。`:132` で作り `:426` で `start` に渡した `signal`）、`schema-mutation.ts:40-51`、`sessions.ts:797`（`s.stop`）・`:972-989`（区切りと、引き継げない時の新しい会話での起こし直し） | 実行／Bantou。`stop` と新しい生成。判断と区切りは Bantou |
+| 15 | 予期しない終了からの復帰 | `supervisor.ts:13`（resume で 1 回）、`onRestart` | 実行部。実行部が起こし直す。`outputs` の `restart` と `record`（`divider`）で受ける |
+| 16 | 使用量 | `conversation/agent-events.ts:17`（`context`）、`descriptor.ts` の `onJaiUsage`、`usage-wiring.ts:12` | 実行。`outputs` の `record`（`context`）。JAI の実測（`onJaiUsage`）を同じ道へ載せる対応はクラス設計の 3.5 |
+| 17 | 追加指示・MCP | `worker.ts:233-234`、`RunRequest.instructions`・`mcpServers` | 実行。生成の `instructions`・`mcpServers` |
+| 18 | Worker の実行・構造化結果 | `server/.../worker.ts:226`（`inst.start`）・`:235`（`outputSchema`）・`:262-263`（`run_end` まで読む）・`:367-373` | 実行。生成（`mode: worker`・`worker.input`・`worker.outputSchema`）と `outputs` の `end` |
+| 19 | Worker の中止・時間切れ | `worker.ts:127-132`（`agentAbort`）・`:244`（`timeoutMs`）・`:269` | 実行。`stop`、生成の `worker.timeoutMs` |
+| 20 | 子の終わりを待つ | 会話: `agent-conversation.ts:425`（`onExit`）。Worker: `worker.ts:245-253` の `hooks` は `onSpawn`・`onRawLine` だけで `onExit` は未使用。Claude の中止の後に `groupGone` で待つ（`worker.ts:271`） | 実行／実行部。`stop` の解決（資源の解放まで済んだ時点）。完了の知らせは実行部。queue の枠は Bantou（クラス設計の 3.3） |
+| 21 | 診断の記録 | `RunHooks.onRawLine`（worker の log に書く生の行） | 実行。`outputs` の `diagnostic`（`diagnostics: true` の時）。log file は Bantou |
+| 22 | 残った実行の後始末 | `temp/temp-chats.ts:328-334`（pid・開始時刻・kill）、`ConversationSupervisor.pid`、`server/.../running.ts:92` | 管理。既存の箇所のまま。記録に入れる値は `outputs` の `resource`（クラス設計の 3.3） |
+| 23 | 一時チャット | `temp/temp-chats.ts:314`（`sup.start`）、`schema-conversation.ts:88-90` | 実行。所有者の 1 つ。生成と `stop` |
 | 24 | ログイン | `center/src/agent-login.ts:388`（状態）・`:592`（login）・`:715`（logout）を spawn、`schema-mutation.ts:15-21` | 管理。既存の `AgentLoginManager` のまま |
 | 25 | 資格情報の投入 | `center/src/agent-credential.ts:136`、`schema-mutation.ts:23` | 管理。既存の箇所のまま |
 | 26 | 履歴の取り込み | `conversation/history-import.ts:35`・`:453`・`:475`、`ProviderOptions.codex.onResumed` | 管理。既存の箇所のまま |
-| 27 | エージェント固有の起動の設定 | `ProviderOptions`（`claude.extraArgs`・`pluginDirs`・`settings`、`codex.writableRoots` など）、`schema-mutation.ts:55` | 実行。生成の `request.providerOptions`（既存の型のまま。値は Bantou の設定から） |
+| 27 | エージェント固有の起動の設定 | `ProviderOptions`（`claude.extraArgs`・`pluginDirs`・`settings`、`codex.writableRoots` など）、`schema-mutation.ts:55` | 実行／実行部。生成の `settings`（意味の設定）。`providerOptions`・command・args を組むのは実行部（クラス設計の 3.2） |
 | 28 | 画面（UI・Web・Desktop） | Center の GraphQL だけを呼ぶ（`schema-conversation.ts:66-91`） | Bantou。変えない（Center の GraphQL だけを呼ぶ） |
 
 利用箇所ごとの入力・結果・副作用・失敗・タイミング・既存テストは付録A。現行に在って BantouAgent に足さない物と理由は、クラス設計の文書の 2.3。
@@ -154,26 +218,29 @@ interface BantouAgent {
 | Bantou（既存の所有者・管理） | BantouAgent | 実行部 |
 |---|---|---|
 | session（名前・置き場・設定・眠り）、Worker の queue・tracker | 実行 1 つを始め、持つ | 起動、process と資源の寿命 |
-| エージェント・モデルの選択、`request` の組み立て、env の filter | 受けた `instance` と `request` をそのまま使う | エージェントごとの起動の差、モデルの定義 |
-| 会話の履歴の保存・ページ・購読（`ConversationHub`） | `events` を変えずに 1 経路で渡す | event の正規化、Tool Call の集約、順序、`run_end` を 1 回出す事 |
-| 問いの回答者・先着・履歴（`AskBroker`）、起動前の関門 | 無し（4.4） | 問いを出し、答えを相手に渡す事 |
-| 入力の lock、最初の発言をいつ送るか、添付の保存と id、送った発言の記録 | `send` を渡す | 渡せたか・積んだか・始まったか |
-| 停止・眠り・リセッション・起こし直しの判断、区切り（resession・wake） | `close` を渡す。終端の後は新しく生成される | 穏やかな止めと強い止め、子と孫を残さない事、予期しない終了からの起こし直し |
-| 使えるかの確かめ、モデルの一覧、ログイン、資格情報、履歴の取り込み、残った実行の後始末、二重起動の lock | 無し（4.5） | 認証の方式の差、配布物の取得・検証・ロード |
+| エージェント・モデルの選択、意味の設定の値、env の filter | 受けた値を実行部へ渡す。選ばない | 実行 file の解決、command・args・`providerOptions` の組み立て、エージェントごとの起動の差、モデルの定義 |
+| 会話の履歴の保存・ページ・購読（`ConversationHub`） | 共通の出力を `record` などの Bantou 用の形にして 1 経路で渡す。内部の印を除く | event の正規化、Tool Call の集約、順序、終わりを 1 回出す事 |
+| 状態の持ち、入力の lock、budget、画面への反映 | `status` から `state` を導く | 実行の状態を知らせる事 |
+| 問いの回答者・先着・履歴（`AskBroker`）、起動前の関門 | 無し（4.4。`approval` を実行部へ渡すだけ） | 問いを出し、答えを相手に渡す事 |
+| 最初の発言をいつ送るか、添付の保存と id、送った発言の記録、GraphQL の結果への写し | `send` を渡す。操作の例外を `BantouControlResult` に写す | 渡せたか・積んだか・始まったか |
+| 停止・眠り・リセッション・起こし直しの判断、区切り（resession・wake）、lock を外す事、queue の枠を返す事、待つ上限 | `stop`。実行部の完了の知らせを待って解決する | 穏やかな止めと強い止め、子と孫を残さない事、完了の知らせ、予期しない終了からの起こし直し |
+| 記録（二重起動の lock、実行中の記録）の保存と、host の再起動の後の回収 | 記録に入れる値を `resource` で渡す | process を起こした・終わった知らせ |
+| 使えるかの確かめ、モデルの一覧、ログイン、資格情報、履歴の取り込み | 無し（4.5） | 認証の方式の差、配布物の取得・検証・ロード |
 
-利用側にエージェントごとの実行 file・引数・pid・エージェント名の分岐が残っている箇所が在り、BantouAgent を置くだけでは無くならない。位置と扱いはクラス設計の文書の 8.2。
+利用側に今 残っている command／args・実行 file・`providerOptions`・pid・エージェント名の分岐は、全件の位置と置換先をクラス設計の文書の 3.2〜3.5 に記した。
 
 ## 8. 既存互換の受入条件
-この章は後続の実装の Issue へ引き継ぐ受入条件で、今回の外形の定義では実装も下層の接続も決めない。実装の Issue は次を満たす事を、既存のテスト（付録A）と E2E で確かめる。1 は BantouAgent を置くだけでは満たせない箇所が在る（クラス設計の文書の 8.2 の 1・2。実行部の側の対応が要り、扱いは未決）。
-1. 利用側の共通コード（`conversation/`・`graphql/`・`temp/`・`server/server/utils/bantou/worker.ts`）に、エージェント名での分岐、PID、CLI の引数、生の出力の解釈が無い。
+この章は後続の実装の Issue へ引き継ぐ受入条件で、今回の外形の定義では実装も下層の接続も決めない。実装の Issue は次を満たす事を、既存のテスト（付録A）と E2E で確かめる。1 のうち「委譲」と分類した箇所（クラス設計の文書の 3.2・3.3）は、実行部の側の対応が要る。
+1. 利用側の共通コード（`conversation/`・`graphql/`・`temp/`・`server/server/utils/bantou/worker.ts`）に、エージェント名での分岐、pid を使った止めと待ち、command／args、`providerOptions` の組み立て、生の出力の解釈が無い。
 2. GraphQL の schema（`schema-conversation.ts`・`schema-mutation.ts` の該当の操作）と、その結果の値（`SendResult.result` の `ok`・`interrupted`・`refused`・`not_running`・`locked`、`AnswerAskResult.result` の `ok`・`already_resolved`・`invalid`・`unknown`）が変わらない。
 3. 会話の event の列（hub に入る kind と順序）が、同じ入力に対して今と同じ。逐次出力→確定、Tool Call→結果、問い→答えの順が保たれる。
-4. 6章の表で分類が「実行」の行は、BantouAgent の公開の操作（4 章）だけで動く。「管理」「Bantou」「実行部」の行は既存の箇所のまま動く。表に無い経路でエージェントを起こす箇所が残らない。
-5. 止めた時・落ちた時に、結果の無い Tool Call・task・問いが残らない。`run_end` が必ず 1 回出る。
+4. 6章の表で分類が「実行」の行は、BantouAgent の公開の操作（4 章）だけで動く。「管理」「Bantou」「実行部」の行は既存の箇所のまま動く。表に無い経路でエージェントを起こす箇所が残らない。JAI の会話も同じ外形で動く。
+5. 止めた時・落ちた時に、結果の無い Tool Call・task・問いが残らない。`end` が必ず 1 回出る。
 6. 続きから（resume）・リセッション・眠りからの起こし・一時チャット・Worker の resume が今と同じに動く。
 7. host を再起動した後、前の実行が残らない（既存の後始末のまま。6章 #22）。
-8. 資格情報・env の値・MCP の `env`／`headers` の値・エージェントの実行 file の path が、結果・event の message・診断の記録の行に出ない。`user_message` の `text` は呼ぶ側が渡した文のまま。
+8. 資格情報・env の値・MCP の `env`／`headers` の値・エージェントの実行 file の path が、結果・出力の message・診断の記録の行に出ない。`user_message` の `text` は呼ぶ側が渡した文のまま。
 9. 能力（`capabilities`）の値が、今の `HandleCapabilities` と同じ意味で各エージェントに付く。
+10. `stop()` が返った後に、その実行が起こした process が残っていない。Worker の queue の枠・会話の lock は、その後に返る（今の順を保つ）。
 
 ## 付録A. 利用箇所の一覧
 （基点 `df0dae40` での位置。追跡した `e4cc39e9` から `df0dae40` までの変更は文書だけで、source は同じ。次の節で経路ごとに記す。）

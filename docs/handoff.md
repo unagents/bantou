@@ -43,3 +43,15 @@ Resume notes for the session developing bantou (compact / session switch).
 - Screen: this Mac's terminal has no Screen Recording / Accessibility; verify UI by headless render (Playwright + mock) and look at the screenshot yourself before reporting.
 - Credential expiry on mac200 (2026-11-08) was not a login problem: the login keychain was locked after a WindowServer crash / forced re-login under memory pressure, so claude could not save the refreshed OAuth token and every session hit `401 ... Please run /login` ~8 h later while `claude auth status` still said `loggedIn: true`. Check the keychain (`security find-generic-password -s "Claude Code-credentials"` hangs when locked, `SecurityAgent` running) before suspecting the account. The center now reports `auth` per session and the desktop offers the re-login (see `packages/center/README.md` 再ログイン).
 - The wrapper's `text` stream is the TUI's diff rendering: spaces are missing and letters drop out (`Could't ave yo login`). Never match claude's messages exactly on it; use `fuzzyIndexOf` (space-insensitive, a few drops) and verify a new pattern against the real `<session>.log` in `center-logs`.
+
+## #107 BantouAgent クラス設計（PR #109）: 中断（2026-12-22 16:07 JST 記録）
+
+状態: **中断**。sam 経由の光部さんの停止指示（agent-messenger、2026-12-22T07:01:28Z）による。別の指示があるまで再開しない。
+
+- worktree: `.worktrees/issue-107`、branch `docs/bantou-agent-class-design-107`、HEAD `38f979e3b94b1a80855cde7e2687eab0a2c5ec9d`（PR #109 の head と同じ。Draft・未マージ）。
+- 実施内容: sam の再レビュー（PR #109 コメント 7940145153、判定は差し戻し、8.2 の未決 5 点への確定指示）を受け、`packages/agent-bridge/docs/bantou-agent-class-design.md` と `bantou-agent-interface.md` を確定 5 点に沿って書き直した（改訂 2 / v3）。
+- 変更ファイル（すべて未 commit・未 push）: 上の文書 2 file と、この `docs/handoff.md`。実コード・exports・package.json は変えていない。
+- 検証の実施結果: 作者の側の機械検査だけ（表の列数の不揃い無し、定義する型・関数の一覧の確認）。
+- 未実施: 書き直した版の `file:行` の引用の機械照合、commit、push、経緯を渡さない独立レビュー、PR 本文の更新、sam への再レビュー依頼。書き直した版は誰のレビューも受けていない。
+- 過去の状態（古い）: push 済みの `38f979e3` の版は sam が差し戻した版で、受入されていない。
+- 再開の手順（再開の指示が出た時だけ）: 1) `git -C .worktrees/issue-107 status --short` で未 commit の 3 file が残っている事を確かめる。2) 引用行を照合。3) commit・push（Draft のまま）。4) #107 の改訂後の本文と sam の確定 5 点を基準に独立レビュー。5) 指摘を解消し、最終 head とレビュー証跡を PR #109 と #107 に記して sam へ再レビュー依頼。マージ・後続実装は sam の受入まで不可。
