@@ -1,9 +1,12 @@
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { readFile, writeFile, access, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { defaultExecutableResolveDeps, findInPath } from "@agent-hand/bantou-agent-bridge/runtime/executable";
 import { createBuiltinRegistry, type BuiltinRegistryOptions } from "@agent-hand/bantou-agent-bridge/plugins";
-import type { AgentDeps, AgentRegistry, CliProcess, ProbeResult, RunErrorCode } from "@agent-hand/bantou-agent-bridge/runtime";
+import { defaultJaiSdkDeps, jaiChildEnv, nodeJaiSessionLaunch } from "@agent-hand/bantou-agent-bridge/plugins/jai";
+import { createJaiPlugin, jaiCatalogNow } from "@agent-hand/bantou-agent-bridge/plugins/jai/plugin";
+import type { AgentDeps, AgentPlugin, AgentRegistry, CliProcess, ProbeResult, RunErrorCode } from "@agent-hand/bantou-agent-bridge/runtime";
 import { CAPABILITY_LABEL_MAX_LENGTH, CAPABILITY_MAX_AGENTS, CAPABILITY_MAX_MODELS, isValidModelId, isValidPluginId, type WorkerCapabilities } from "@agent-hand/bantou-protocol";
 import { DEFAULT_AGENTS_ALLOWED, type Config } from "./config";
 
@@ -79,6 +82,31 @@ export interface AgentHostOptions {
   intervalMs?: number;
   /** 時計（テスト用）。 */
   now?: () => number;
+  /** JAI の実行子の entry の絶対 path。省くと内部用の env BANTOU_JAI_SESSION_ENTRY（bin/bantou.mjs が自分の package の物を入れる）。null = 載せない。 */
+  jaiSessionEntry?: string | null;
+}
+
+/** 内部用の env。bin/bantou.mjs（jai-entry.mjs）が、同梱した実行子の絶対 path を入れる。無ければ JAI を載せない。 */
+export const JAI_SESSION_ENTRY_ENV = "BANTOU_JAI_SESSION_ENTRY";
+
+/**
+ * Server の registry に載せる JAI の plugin（既存の createJaiPlugin を node の独立 entry で起こす）。
+ * entry が無い・絶対 path でない・file が無い時は載せない（undefined）。SDK・認証の有無は probe が答える（ここでは決めない）。
+ * 載せても、使えるのは config の agents.allowed に jai が在る時だけ（既定は許可しない）。
+ */
+export function serverJaiPlugin(entry: string | null | undefined, env: NodeJS.ProcessEnv, log: (m: string) => void): AgentPlugin | undefined {
+  if (!entry) return undefined;
+  if (!isAbsolute(entry) || !existsSync(entry)) {
+    log("JAI は載せない: 実行子の entry が絶対 path でないか、file が無い");
+    return undefined;
+  }
+  const sdk = { ...defaultJaiSdkDeps(), env };
+  // 一覧が壊れていても server は止めない（一覧なし = catalog_unavailable として断る）
+  const catalog = () => { try { return jaiCatalogNow(sdk); } catch { return null; } };
+  const base = nodeJaiSessionLaunch(entry, env);
+  // 子の env（SDK の dir・addon の path）は起こす度に決める: server を起こした後に SDK を置いても、次の実行から届く
+  const launch = { command: base.command, args: base.args, get env(): NodeJS.ProcessEnv { return jaiChildEnv(env, sdk); } };
+  return createJaiPlugin({ sdk, launch, catalog });
 }
 
 /** config.session.claude（実行 file を決める口）を、実際にある file にする。無ければ null（probe は executable_missing）。 */
@@ -92,7 +120,12 @@ const clip = (s: string, n: number): string => (s.length > n ? s.slice(0, n) : s
 export function createAgentHost(o: AgentHostOptions): AgentHost {
   const { config, log } = o;
   const claudePath = config.session.claude;
-  const registry = o.registry ?? createBuiltinRegistry({ ...o.builtin, claude: { findExecutable: (env) => resolveClaude(claudePath, env), ...o.builtin?.claude } });
+  const jaiPlugin = (): AgentPlugin | undefined => o.builtin?.jai
+    ?? serverJaiPlugin(o.jaiSessionEntry === undefined ? process.env[JAI_SESSION_ENTRY_ENV] : o.jaiSessionEntry, { ...process.env, ...config.session.env }, log);
+  const registry = o.registry ?? (() => {
+    const jai = jaiPlugin();
+    return createBuiltinRegistry({ ...o.builtin, ...(jai ? { jai } : {}), claude: { findExecutable: (env) => resolveClaude(claudePath, env), ...o.builtin?.claude } });
+  })();
   const deps = makeAgentDeps(log);
   const allowed = new Set(config.agents?.allowed ?? DEFAULT_AGENTS_ALLOWED);
   const instances = new Map<string, ReturnType<AgentRegistry["create"]>>();
