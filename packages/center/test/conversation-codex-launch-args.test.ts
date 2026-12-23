@@ -113,6 +113,38 @@ test("会話の道の codex: MCP（mcp_servers.*）と system 指示（developer
   await r.mgr.delete("ca1");
 });
 
+test("#126 会話の道の codex: 新規・設定変更後の再開で、許可の方式と参照フォルダは起動の組み立て（resolveCapLaunchOptions）が決めた値で provider に渡る", async () => {
+  const r = rig();
+  const refA = join(r.dir, "ref-a");
+  const refB = join(r.dir, "ref-b");
+  mkdirSync(refA, { recursive: true });
+  mkdirSync(refB, { recursive: true });
+  type Rec = { method: string; threadId: string | null; policy?: { approvalPolicy?: string; sandbox?: string; writableRoots?: string[] } };
+  const recs = () => r.recs() as unknown as Rec[];
+  await r.mgr.create({ name: "cc1", agent: "codex", permissionMode: "default", settings: { addDirs: [refA] } });
+  await until(() => recs().length >= 1);
+  const first = recs()[0]!;
+  assert.equal(first.method, "thread/start");
+  assert.equal(first.policy?.approvalPolicy, "untrusted");
+  assert.equal(first.policy?.sandbox, "workspace-write");
+  assert.deepEqual(first.policy?.writableRoots, [refA]);
+  await until(() => r.sup("cc1")?.state === "ready");
+  const file = join(r.dir, "agent-sessions.json");
+  await until(() => (JSON.parse(readFileSync(file, "utf8")) as SavedSession[]).some((s) => s.name === "cc1" && s.conversationId === "th-1"));
+  // 設定変更（参照フォルダの差し替え）の後に止めて、同じ会話の続きで起こす
+  await r.mgr.updateSettings("cc1", { addDirs: [refB] });
+  await r.mgr.stop("cc1");
+  const before = recs().length;
+  await r.mgr.restartSession("cc1");
+  await until(() => recs().length > before);
+  const again = recs()[before]!;
+  assert.equal(again.method, "thread/resume");
+  assert.equal(again.threadId, "th-1");
+  assert.equal(again.policy?.approvalPolicy, "untrusted");
+  assert.deepEqual(again.policy?.writableRoots, [refB]);
+  await r.mgr.delete("cc1");
+});
+
 test("会話の道の codex: 会話の id が分からない続き（center の restore）は resume せず新しい会話（thread/start）で起きる。id が在れば thread/resume", async () => {
   const r = rig();
   await r.mgr.create({ name: "cb1", agent: "codex" });

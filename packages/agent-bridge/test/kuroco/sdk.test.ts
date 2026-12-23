@@ -69,3 +69,16 @@ test("設定の誤りは作る時に断る（相対パス・https 以外の orig
   assert.throws(() => buildKurocoSdkConfig(policy({ limits: { maxArchiveBytes: 1.5 } })), /正の安全な整数/);
   assert.equal(existsSync(DIR), false);
 });
+
+test("allowedOrigins が関数なら、聞かれるたびにその時点の一覧を引く（誤った項目・関数の失敗は断る）", async () => {
+  let list: string[] = [];
+  const cfg = buildKurocoSdkConfig(policy({ allowedOrigins: () => list }));
+  const ask = (u: string) => cfg.resolveSourceAccess!(u);
+  assert.deepEqual(await ask(`${ORIGIN}/a.tgz`), { allowed: false });
+  list = [ORIGIN];
+  assert.deepEqual(await ask(`${ORIGIN}/a.tgz`), { allowed: true });
+  list = ["http://dist.example.com", "https://u:p@dist.example.com", "not a url"];
+  assert.deepEqual(await ask(`${ORIGIN}/a.tgz`), { allowed: false });
+  const broken = buildKurocoSdkConfig(policy({ allowedOrigins: () => { throw new Error("x"); } }));
+  assert.deepEqual(await broken.resolveSourceAccess!(`${ORIGIN}/a.tgz`), { allowed: false });
+});

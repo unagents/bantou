@@ -30,9 +30,12 @@ export function codexLaunchTrust(env: NodeJS.ProcessEnv): { trusts(dir: string):
 export function createCodexConversation(i: ConversationCreateInput): ConversationSupervisor {
   const c = i.overrides;
   // TUI の `--add-dir`（書ける dir を足す）を app-server の sandbox の書ける root に写す
-  const roots = i.addDirs();
+  // 起動の組み立てが解決した型付きの option に在ればそれを使う（Issue #126）。無い時（起動の組み立てを通らない道）は呼び手の値
+  const opt = i.launch?.options?.kind === "codex" ? i.launch.options : undefined;
+  const roots = opt?.addDirs ? [...opt.addDirs] : i.addDirs();
+  const permissionMode = opt?.permissionMode ?? i.permissionMode;
   // 起動の組み立てが解決した型付きの option を変換するだけ（argv は読み直さない。Issue #126）
-  const { extraArgs, model } = codexAppServerOf(i.launch?.options?.kind === "codex" ? i.launch.options : undefined);
+  const { extraArgs, model } = codexAppServerOf(opt);
   const codexPath = c?.codexPath ?? (i.launch ? i.launch.command : "codex");
   const attachmentsDir = i.sessionDir ? join(i.sessionDir, "attachments") : undefined;
   const sentLog = i.sessionDir ? join(i.sessionDir, "sent-messages.jsonl") : undefined;
@@ -68,7 +71,7 @@ export function createCodexConversation(i: ConversationCreateInput): Conversatio
       profileRef: "",
       modelValue: model ?? null,
       env: i.env as Record<string, string>,
-      permissionPolicy: { mode: i.permissionMode },
+      permissionPolicy: { mode: permissionMode },
       ...(i.resumeSessionId ? { resumeRef: i.resumeSessionId } : {}),
       providerOptions: {
         codex: {

@@ -642,6 +642,9 @@ export function createSessionManager(opts: {
     }
     // L1: conversationLaunch が出した BANTOU_SESSION_TOKEN（止める時に revoke する）
     if (spec) conv.tokens.add(rec.name);
+    // Issue #126: 許可の方式と参照フォルダは、起動の組み立て（resolveCapLaunchOptions）が決めた値をここで 1 回だけ採る。組み立てを通らない道は記録の値
+    const launchPermissionMode = spec?.permissionMode ?? rec.permissionMode;
+    const launchAddDirs = spec?.addDirs ?? composeAddDirs(common, rec.settings);
     // B15: supervisor の状態と hub の event から今の AgentEvent を作り、daemon の購読者へ流す
     const bridge = createConversationAgentEvents({ publish: (evs) => opts.onConversationAgentEvents?.(rec.name, convStopping.has(rec.name) ? evs.map((e) => (e.type === "turn-ended" && e.outcome === "aborted" ? { ...e, stopped: true as const } : e)) : evs) });
     conv.unsub.get(rec.name)?.();
@@ -687,7 +690,7 @@ export function createSessionManager(opts: {
             cwd,
             ...(migratedLaunch ? { trustAddDirsWithCwd: true, skipOwnerCheck: true } : {}),
             configDirIsHome: !env.CLAUDE_CONFIG_DIR,
-            addDirs: composeAddDirs(common, rec.settings),
+            addDirs: launchAddDirs,
             ...(resumeSessionId ? { resumeSessionId } : {}),
             store: trust,
             broker: askBroker,
@@ -740,10 +743,10 @@ export function createSessionManager(opts: {
       ...(spec ? { launch: { command: spec.command, ...(spec.options ? { options: spec.options } : {}) } } : {}),
       cwd,
       env,
-      permissionMode: rec.permissionMode,
+      permissionMode: launchPermissionMode,
       ...(config.remoteControl.claude != null ? { configuredExecutable: config.remoteControl.claude } : {}),
       ...(config.workspace ? { sessionDir: join(config.workspace, rec.name) } : {}),
-      addDirs: () => composeAddDirs(common, rec.settings),
+      addDirs: () => [...launchAddDirs],
       ...(resumeSessionId ? { resumeSessionId } : {}),
       // B12: 起動の指示（リセッション・起床の引継ぎ、app 再起動の確認、承認の知らせの足し）は最初の発言（from は center）
       ...(firstText !== undefined ? { firstMessage: { text: firstText }, onFirstMessage } : {}),

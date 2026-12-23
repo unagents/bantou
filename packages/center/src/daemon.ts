@@ -11,6 +11,8 @@ import { createPluginCatalogAdmin } from "./plugin-catalog-admin.js";
 import { startPluginUpdater, type PluginUpdater } from "./plugin-catalog-update.js";
 import { createCenterPluginDistribution, type CenterPluginDistribution } from "./plugin-catalog-distribution.js";
 import { createCenterKurocoPort } from "./kuroco-port.js";
+import { configureKurocoSdk } from "@agent-hand/bantou-agent-bridge/kuroco";
+import { centerKurocoSdkPolicy } from "./kuroco-sdk.js";
 import { OFFICIAL_PLUGIN_DECLARATIONS } from "./official-plugin-declarations.js";
 import { catalogFor, selectionSourceOf } from "./agent-catalogs.js";
 import { settingsHasToken } from "./agent-home-switch.js";
@@ -260,6 +262,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     // 新しい安定版の定期の検知と採用（起動は待たない。公式も追加も enabled の全項目）
     if (pluginCatalog.store) pluginUpdater = startPluginUpdater({ store: pluginCatalog.store, distribution: pluginDistribution, log });
   } catch (e) { log(`実行カタログを開けない: ${e instanceof Error ? e.message : String(e)}`); }
+  // Kuroco の利用側の入口（SDK）へ、この Center の置き場と許す配布元を設定する（#82）。設定だけで、通信も dir の作成もしない。落ちても center は起動する
+  try { configureKurocoSdk(centerKurocoSdkPolicy({ stateDir, catalogSources: () => pluginCatalog?.store?.snapshot().plugins.map((p) => p.source) ?? [], log })); } catch (e) { log(`kuroco の SDK を設定できない: ${e instanceof Error ? e.message : String(e)}`); }
   const trustStore = createTrustStore(join(stateDir, "conversation-trust.json"));
   // 削除の引き継ぎ（定義の削除と session の記録の更新を、journal を通る 1 つの手順で行う。sessions・agentLogin は下で作る）
   const agentHandover = createAgentDeleteHandover({

@@ -17,6 +17,8 @@ export interface TuiLaunchInput {
   model?: string;
   systemInstructions?: string;
   addDirs?: string[];
+  /** 許可の方式（center の permission mode）。TUI の argv には使わず、型付きの option に載せるだけ（Issue #126）。 */
+  permissionMode?: string;
   mcp: Record<string, McpServerDef>;
   userInstructions?: string;
   secretEnv: Record<string, string>;
@@ -100,7 +102,7 @@ function buildCodexArgs(deps: CodexTuiLaunchDeps, input: TuiLaunchInput, baseEnv
     args.push("--", p);
     display.push("--", `<${p.length} 文字>`);
   }
-  return { args, display, mcpEnv: mcp.env, skipped: mcp.skipped, options: { kind: "codex", ...(input.model ? { model: input.model } : {}), config } };
+  return { args, display, mcpEnv: mcp.env, skipped: mcp.skipped, options: { kind: "codex", ...(input.model ? { model: input.model } : {}), config, ...(input.permissionMode ? { permissionMode: input.permissionMode } : {}), addDirs: [...(input.addDirs ?? [])] } };
 }
 
 /** platform = 指示を引数で渡せる長さの上限を決める OS（既定は今の OS。test が両方を確かめる）。 */
