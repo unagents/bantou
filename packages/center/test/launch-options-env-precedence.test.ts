@@ -83,3 +83,14 @@ test("#126 env の順（codex）: MCP の定義から center が起こした変�
   assert.equal(plan.env.BANTOU_P126_REF, "x");
   assert.equal(plan.env.BANTOU_CODEX_SECRET_0, "k-x-v");
 });
+
+test("#126 codex の許可と参照フォルダ（現状）: TUI の argv は --add-dir と固定の -s workspace-write -a on-request。型付きの option には載らない（会話の道は ConversationCreateInput の permissionMode・addDirs() で運ぶ）", async () => {
+  const plan = await buildCodexLaunch(input({ addDirs: ["/p126/ref"] } as unknown as Partial<LaunchInput>), exe, {});
+  assert.equal(plan.refuse, undefined);
+  const a = plan.args;
+  const d = a.indexOf("--add-dir");
+  assert.deepEqual(a.slice(d, d + 2), ["--add-dir", "/p126/ref"]);
+  const s = a.indexOf("-s");
+  assert.deepEqual(a.slice(s, s + 4), ["-s", "workspace-write", "-a", "on-request"]);
+  assert.deepEqual(Object.keys(plan.options ?? {}).sort(), ["config", "kind"]);
+});
