@@ -1207,7 +1207,7 @@ Resume notes for the session developing bantou (compact / session switch).
   3. 利用者が初回の本番 session を立ち上げた後、Desktop からの接続を確かめる（cap の自動生成はしない）。
   4. 結果を #139 に記録し、この節を更新する。
 
-## Issue #139: PR #142 の作成と Sam の判断（jai-LC-A、2026-12-23 20:20 UTC 時点。最新。ネットワーク設定の確認待ちで中断）
+## Issue #139: PR #142 の作成と Sam の判断（jai-LC-A、2026-12-23 20:20 UTC 時点。古い状態。最新は「2026-12-23 20:30 UTC 時点」の節。ネットワーク設定の確認待ちで中断）
 
 - 対象 branch・worktree: `feat/center-linux-lock`、作業 Mac の `.scratch/center-linux/A`。
 - 実施: PR #142 を作成した（base は PR #138 の head branch `fix/jai-mcp-integration`、作成時の head は `e0257a72`。この追記の commit で head は進む）。#139 に判断と現状の comment を追加した。
@@ -1221,4 +1221,19 @@ Resume notes for the session developing bantou (compact / session switch).
   1. Sam からネットワーク設定の結論を受け取る。変える時は上の節の「再開の手順 2」に従い、既存 Server の MainPID・NRestarts を前後で照合する。
   2. 利用者が初回の本番 session を立ち上げた後、Desktop からの接続を確かめる（cap の自動生成はしない）。
   3. PR #142 のレビューの指摘に対応する。main・develop へは merge しない。
+  4. 結果を #139 に記録し、この節を更新する。
+
+## Issue #139: 共通 broker への切り替えと LAN 経由の受入（jai-LC-A、2026-12-23 20:30 UTC 時点。最新。Desktop の実接続と Tailscale 経由は未検証）
+
+- 対象: branch `feat/center-linux-lock`、worktree は作業 Mac の `.scratch/center-linux/A`。code の変更は無い（実機の設定だけ）。
+- 実施（指定実機、Center の user unit だけ）: `center.json` の `brokerUrl` を実機の loopback の broker から共通 broker に変えた。user unit の `--bind` を loopback から実機の LAN address に変え、Center の unit だけ再起動した。token・port・state は変えていない。上の節の「待ち受けは loopback」は古い。
+- 退避: 変更前の `center.json` と unit file は実機の `~/.local/state/bantou-center-backup-20261223T202543Z`（700、`center.json` は 600）。自動の書き戻しは発動していない。
+- 確認できた事実: Center は active/running で待ち受けは LAN address（loopback の同じ port は応答しない）。作業 Mac から LAN 経由で、token 無しは 401、token つきの initialize は 200、tools/list は 200（22 個）、`session_list`・`remote_list` は 200 で `[]`、`center_info` は 200。共通 broker の peer 一覧に Center が出た。Center の `server_list` は 200 で 6 件（指定実機の既存 Server を含む）。既存 Server の unit は前後で MainPID・NRestarts=0 が変わっていない。実機の loopback の broker と共通 broker は別物（id と版が違う）。
+- 未実施・未検証: Tailscale 経由の接続（実機の tailscale は daemon が active だが「Logged out」、tailnet に実機の LAN を広告する node も無い。再ログインには認証が要るので変更していない）。Desktop からの実接続、利用者による初回の本番 session、JAI/Claude の実行。実機での版の rollback と終了 78、OS 再起動の後の自動起動、CI。
+- 記録: #139 の comment（共通 broker への切り替えと LAN 経由の受入）。流した log は作業 Mac の `.scratch/center-linux/out/rebind-203.log`。接続先・port・token は公開の場に書かない（実機の `center.json`）。
+- 取り消し方（実機、その user で）: 退避 dir の 2 file を元の場所へ書き戻し、`systemctl --user daemon-reload` → `systemctl --user restart bantou-center`。配備ごと消す手順は上の節のまま。
+- 再開の手順:
+  1. Sam の返答を読む（Tailscale の再ログインを誰がするか、Desktop の接続の確かめ方）。
+  2. Tailscale を使う時は、実機の再ログインの後に tailnet の address で token 無し 401・token つき 200 を確かめる。`--bind` を変える時は退避してから Center の unit だけ再起動し、既存 Server の MainPID・NRestarts を前後で照合する。
+  3. 利用者が初回の本番 session を立ち上げた後、Desktop からの接続を確かめる（cap の自動生成はしない）。
   4. 結果を #139 に記録し、この節を更新する。
