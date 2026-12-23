@@ -931,3 +931,13 @@ Resume notes for the session developing bantou (compact / session switch).
 - 阻害要因: push の方法（`claude.cli` の認証情報を直す／`tamamushi` で push する）について Sam の返事が無い。
 - 再開の手順: Issue #126 と agent-messenger で Sam の返事を読む → 指示された方法で `git push -u origin refactor/cap-launch-options-126` → PR の可否の指示に従う。`.worktrees/base-0224821b` は比較が要らなくなったら `git worktree remove` で片付ける。
 - 注意: heredoc の中で shell の変数の直後に全角の文字を続けない（`${VAR}` と書くか、値を直に書く）。
+
+### 追記: 最後の HEAD での全件試験（2026-12-23 09 時台。上の追記より新しい）
+
+- 対象 branch・worktree: `refactor/cap-launch-options-126`、`.worktrees/issue-126`。試験した HEAD は 512f94eb（実装側の最後の commit は c7f8fa5b）。
+- center: typecheck は通った。全件試験は 4054 件、通過 3979、失敗 4、skip 71（ログ `.baseline-126/final-full-center.log`）。失敗した試験の名前の集合は develop 0224821b の 4 件と同じ（diff は空）。
+- agent-bridge: typecheck は通った。全件試験は 1064 件、通過 1063、失敗 1（ログ `.baseline-126/final-full-bridge.log`）。失敗した試験の名前の集合は develop 0224821b の 1 件と同じ（diff は空）。
+- push: 未完了。認証エラーの後は再試行していない。remote に branch は無い（`git ls-remote` で 0 件）。
+- Sam の返事: Issue #126（コメント 3 件、全部こちらの投稿）にも agent-messenger にも未着。
+- 未実施: push、PR の作成、merge、リリース、実 CLI・実 API・稼働中の Center での起動確認、desktop の E2E。
+- 再開の手順: 上の節の「再開の手順」と同じ。push の方法の指示を受けたら push し、remote の branch の HEAD がローカルと同じ事を `git ls-remote` で確かめる。
