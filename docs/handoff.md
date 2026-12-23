@@ -1169,3 +1169,23 @@ Resume notes for the session developing bantou (compact / session switch).
 - pack 候補（受領済み、publish なし）: `/tmp/bt-mcp-a/pack5/bantou-0.15.2.tgz`、sha256 `e1276eadf8acdb0ca0590b4aa3104e38dd13dd8d64f16e163157b99422480b19`。`fb98a4ed` で作成。`/tmp` の中なので、再起動などで消えたら `packages/server` で `npm pack --pack-destination <dir>` で作り直す（sha256 は変わり得る）。
 - 未実施・未検証（追記 51 から変わらず）: `fb98a4ed` での実 SDK の worker 受入（直近の実呼出の結果は `ff1a32c2` の run8）。server・center の test と typecheck の流し直し。3 package の test 全体・`test:bun`・CI。実物の bantou の MCP への実呼出。PR #138 の merge。公開（npm publish）・release・配備（Sam の言う別工程）。worktree `~/work/bantou-mcp-fix` と `/tmp/bt-mcp-a` の後始末。
 - 再開の手順: 1) `gh pr view 138 --repo unagents/bantou --json state,headRefOid` と `--comments` で PR の状態と追加の指摘を読む。2) 指摘が在れば同じ branch に積み、agent-bridge の JAI の test 3 file と typecheck を流す。3) merge・公開・配備は Sam の判断と別工程の手順に従う。
+
+## Issue #139: Linux Center の常駐起動と指定実機への配備（jai-LC-A、2026-12-23 20:10 UTC 時点。未完了・B の成果待ちで中断）
+
+- 担当と場所: 親 #139 = jai-LC-A、配布・systemd #141 = jai-LC-B、実機の事前調査 #140 = jai-LC-C。指示元は sam-http。作業場所は JAI TUI の起動 CWD の `.scratch/center-linux/`（管理 repo、worktree `A` = `feat/center-linux-lock`、worktree `B` = `feat/center-linux-dist`、`probe/`・`out/`・`notes/`）。基点は PR #138 の head `b1e7aebb`。
+- 実施（項目 1）: `packages/center/src/state-lock.ts` に Linux の分岐を追加（open(2) の後に flock(2) LOCK_EX|LOCK_NB を `bun:ffi` で呼ぶ。PID file は作らない。Linux の Node は invalid = 終了 78。Darwin の O_EXLOCK は維持）。test は `packages/center/test/state-lock.test.ts`（変更）と `state-lock-linux.test.ts`（新規）。commit `ecdfc802`、origin の `feat/center-linux-lock` へ push 済み。
+- 確認できた事実:
+  - state 排他の probe（Docker、Linux aarch64、Bun 1.3.13、glibc と musl）: 同時は busy、別 state は取得、SIGTERM・SIGKILL の後に再取得、symlink・無い dir・file は invalid、compile 済み binary でも同じ。
+  - test file: Linux の Node 24 + Bun 1.3.13 で `state-lock-linux.test.ts` 4 pass / 0 fail。macOS で state-lock の 2 file 5 pass / 0 fail。center の typecheck は `packages/protocol` を build した後で exit 0。
+  - center 本体（`bun-linux-arm64` 向け compile、network 無しの container、uid 1000、`--service --transport http --bind 127.0.0.1`）: token 無しの POST /mcp は 401、token つきの initialize は 200、同じ state・別 port は 73、別 state・同じ port は 73、SIGTERM は 0、PATH が空は 78、root は 78。
+  - `/etc/machine-id`（無ければ `/var/lib/dbus/machine-id`）が読めないと終了 1 で起動しない（既存の仕様。変更していない）。
+  - x64 向けの cross-compile（`--target=bun-linux-x64`）は通る。
+  - 記録: #139 の comment 8006741613・8006963428・8007020098。x64 の実機での state 排他の probe と、center の test 全体（macOS）の結果は 8006963428 を見る。
+- 未実施・未検証: Linux x64 での center 本体の実起動。broker・Server・Desktop との接続。B の成果の合流（B は worktree に未 commit の作業が在り、origin に未 push）。版を埋めた固定版 binary。指定実機への配備と受入。CI。PR の作成。
+- 阻害要因: B の branch `feat/center-linux-dist` が origin に無い。
+- 配備の条件（Sam の指示）: 既存 Server を保持、別 unit、非 root、既存の鍵を保持、退避と rollback を用意、Center だけを配備。初回の本番 session は利用者が立ち上げる（cap の自動生成なし）。publish・main への merge・OS の再起動はしない。接続情報と秘密は公開 Issue に書かない。実機の調査結果と不変条件・中止条件は LC-C が messenger で共有済み（#140）。
+- 再開の手順:
+  1. `git -C .scratch/center-linux/A fetch origin` で `origin/feat/center-linux-dist` の有無を見る。在れば B の差分を読み、`feat/center-linux-lock` へ合流して typecheck と center の test を流す。
+  2. B の build script で版を埋めた x64 の binary を作り、hash を記録する。
+  3. 指定実機で、配備の前に LC-C の不変条件を照合してから、B の手順で stage・switch・unit の配置を行い、起動・73・78・停止・rollback を確かめる。既存 Server の MainPID・NRestarts が変わったら即停止して Sam へ報告する。
+  4. 結果を #139 に記録し、この節を更新して Sam へ報告する。
