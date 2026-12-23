@@ -1063,3 +1063,17 @@ Resume notes for the session developing bantou (compact / session switch).
   1. #137 の comment で SHA と PR を読む。
   2. `cd ~/work/bantou-mcp-fix/B/packages/agent-bridge && node --import tsx --test --test-timeout=60000 test/plugins/jai/mcp-transport.test.ts test/plugins/jai/interactive-port.test.ts` で差分の test を流す。
   3. 親 branch へ合流した後、`packages/server` と `packages/center` の test 全体と、Server 本体から JAI worker を起こす実機の確認を行う。
+
+### 追記 47（2026-12-24、BT-MCP-B、#137）: push と #137 への記録は済み、PR は未作成（最新の状態。追記 46 の続き）
+
+- 対象: branch `fix/jai-mcp-server`（worktree `~/work/bantou-mcp-fix/B`）。親 branch は `fix/jai-mcp-integration`。
+- 実施内容: 追記 46 の変更を commit `8c1e8f60` として origin の `fix/jai-mcp-server` へ push した。#137 へ SHA・変更・検証結果の comment を投稿した（`issuecomment-8004180811`）。agent-messenger で sam-http へ同じ内容を送った。この追記 47 は `docs/handoff.md` だけを変える commit で、SHA は #137 の後続の comment に在る。
+- 確認できた事実: `git ls-remote --heads origin fix/jai-mcp-integration` の出力が空で、親 branch は origin に無かった（local は `e5e92b48`）。`gh pr list --head fix/jai-mcp-server --state all` は 0 件。
+- 変更ファイル: `docs/handoff.md` だけ（code と test は追記 46 から変えていない）。
+- 検証: 追記 46 の後に新しく流した test は無い。
+- 未実施: 親 branch `fix/jai-mcp-integration` に対する PR の作成（base が origin に無く、作れなかった。親 branch の push は親担当 A の担当なので BT-MCP-B は行っていない）。追記 46 の「未実施・未検証」は全部そのまま残っている。
+- 残作業・阻害要因: 親 branch が origin に push されるまで PR を作れない。
+- 再開の手順:
+  1. `git ls-remote --heads origin fix/jai-mcp-integration` で親 branch が origin に在ることを確かめる。
+  2. `gh pr create --repo unagents/bantou --base fix/jai-mcp-integration --head fix/jai-mcp-server` で PR を作り、URL を #137 に書く。
+  3. 追記 46 の再開の手順 2・3 へ進む。
