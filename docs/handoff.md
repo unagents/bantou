@@ -1450,3 +1450,11 @@ Resume notes for the session developing bantou (compact / session switch).
 - この構成で検証できない物: Server を経由する remote session（`remote_*`）。要る時は別 host の検証用 Server の案になり、Sam の判断が要る。
 - 阻害要因: 親候補の確定待ち（実機の起動）。port・bind・`keyRanges` は実機の調査の後に提案する。
 - 再開手順: (1) branch `verify/bt-k-env-123` を push し、base `feat/kuroco-rc2-integration-91` へ PR を出す（未実施なら）。(2) `verify-env.md` の 4.1 を実機の読み取りから進め、port などを Sam へ提案する。(3) 5 節の未確認を source で読める物から潰す。(4) 親候補の確定後に 4.2 を実施し、結果をこの文書に追記する。(5) テスト cap の名前・remote URL・HEAD を jai-CG-A へ知らせる。
+
+### Issue #123 の更新 2（jai-BT-K-ENV、2026-12-23 22:39 UTC 時点。この項が最新）
+
+- 実施: commit `4109e505`（`docs/ops/verify-env.md` の新規と `docs/handoff.md` の追記）を branch `verify/bt-k-env-123` として origin へ push し、base `feat/kuroco-rc2-integration-91` へ PR #153 を出した（open、draft ではない）。push の前に、base との差分がこの 2 file だけである事と、秘匿値の検査が 0 件である事を確かめた。
+- テスト・検証: 実施なし（文書だけの変更）。実機では何も起動していない。ssh・systemctl もしていない。
+- 未実施: `verify-env.md` の 4.1（実機の読み取り調査、port・bind・`keyRanges` の提案、検証専用 dir と下書きの用意）、4.2 の全部、5 節の未確認の全項目。
+- 阻害要因: 親候補の確定待ち（実機の起動）。
+- 再開手順: (1) 4.1 の 1 を実機の読み取りだけで行い、結果から port などを Sam へ非公開で提案する。(2) 5 節の未確認を source で読める物から確かめ、`verify-env.md` を直して PR #153 へ追加する。(3) 親候補の確定後に 4.2 を実施する。(4) テスト cap の名前・remote URL・HEAD を jai-CG-A へ知らせる。
