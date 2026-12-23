@@ -1458,3 +1458,15 @@ Resume notes for the session developing bantou (compact / session switch).
 - 未実施: `verify-env.md` の 4.1（実機の読み取り調査、port・bind・`keyRanges` の提案、検証専用 dir と下書きの用意）、4.2 の全部、5 節の未確認の全項目。
 - 阻害要因: 親候補の確定待ち（実機の起動）。
 - 再開手順: (1) 4.1 の 1 を実機の読み取りだけで行い、結果から port などを Sam へ非公開で提案する。(2) 5 節の未確認を source で読める物から確かめ、`verify-env.md` を直して PR #153 へ追加する。(3) 親候補の確定後に 4.2 を実施する。(4) テスト cap の名前・remote URL・HEAD を jai-CG-A へ知らせる。
+
+### 追記（jai-BT-K-ENV、2026-12-23 22:41 UTC 時点。最新。読み取りと文書の更新のみ、実機は未着手）
+
+- 実施内容: `docs/ops/verify-env.md` 5 節の未確認 2 点を source の読み取りで確かめ、同節を書き直した。
+- 確認できた事実（読み取りのみ。実行した確認は無い）:
+  - session の `mcpServers` は、service の Center へ http で繋ぐ呼び出しからは書けない（`tools.ts` の `assertCenterOnly`、`project-settings.ts:226`・`:256`、`launcher.ts`）。手段は設定 file の直接の編集。
+  - Center の session の messenger client は broker を指名されず、env の host 指定 → HOME の下の config の `brokers` → UDP 発見 → 既定 port の loopback の順で解決する（`agents/claude/mcp.ts:34`、`@unagents/messenger-client` 0.10.0 の `resolveBroker`）。検証用 broker に届かない時、発見と loopback の fallback の 2 経路で既存の broker へ登録され得る。
+- 変更ファイル: `docs/ops/verify-env.md`、`docs/handoff.md`（この追記）。
+- テスト・検証: 実施なし。build、起動、ssh、systemctl はしていない。
+- 未確認: 直接編集する設定 file の正確な場所と形、書いた後の再起動の要否（`mcp-source.ts` は未読）。claude が stdio の MCP の子へ unit の env を渡すか。そのほか `verify-env.md` 5 節の残り。
+- 阻害要因: 親候補の確定待ち。port・bind・`keyRanges`・認証の出所は Sam と非公開でやり取りする（同 6 節）。
+- 再開手順: (1) `check_messages` で Sam の返答を読む。(2) `packages/center/src/mcp-source.ts` を読み、session の `mcpServers` を書く file と形を確かめて 5 節へ反映する。(3) `verify-env.md` の 4.1（実機の読み取り調査と port の提案）を Sam の指定した接続手段で行う。(4) 親候補の確定後に 4.2 を順に実施し、既存 broker の peer 一覧に検証用の名前が増えていない事を読んで記録する。
