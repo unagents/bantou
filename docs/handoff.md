@@ -766,3 +766,17 @@ This supersedes the "waiting for sam on the bind address" state in the two entri
 - 変更 file: この追記（`docs/handoff.md`、branch `feat/center-system-daemon` の作業 tree、未 commit）だけ。
 - 未検証・既知の制約・直していない推奨: 09:44・09:46 の節の通りで変わらない。Homebrew の `/usr/local/bin/git`・`/usr/local/bin/gh` が固まる原因は未調査。
 - 再開手順: 09:44 の節の再開手順と同じ。git は `export PATH=/usr/bin:$PATH` で `/usr/bin/git` を使う。
+
+## ワークスペース片付け（未 push 退避）: 中断（2026-12-23 記録）
+
+状態: **中断**。push が認証エラーで失敗。フォルダは削除していない。
+
+- 実施内容: 未 push の確認、main worktree の未 commit 分を commit（e5c439dd、branch feat/center-system-daemon）。
+- 確認できた事実: `git push origin` は `could not read Password for 'https://claude.cli@github.com'` で失敗。gh は tamamushi で認証済み（repo scope）だが、push には使っていない。gitea は pull mirror（読み取り専用）で push 先にならない。
+- 変更ファイル: AGENTS.md（新規）、docs/handoff.md ほか 13 file（e5c439dd に記載）。
+- 検証: 参照の残り検索のみ。test・typecheck は未実施。push は未完了。
+- 未 push の branch（origin に無い、または ahead）: refactor/cap-launch-options-126（14）、fix/jai-project-auth-117（8、origin と分岐）、feat/jai-agent、integ/jai-112-117、integ/jai-112-117-d0fb7、backup/*、verify/isolated-web-123。
+- 未 commit の worktree: issue-107（3 file、中断中の書き直し）、issue-107-current-usage（handoff）、jai-driver（.release-work 7.1G、実行計画 md、tmp-merge-resolve.py）、issue-123（.local 28M）。
+- 含めていない物: .codex/（Bearer トークンを含む config.toml）、.jai-command-runs/、packages/pty-wrapper/target。
+- 残作業・阻害要因: GitHub への push の認証。フォルダ削除は未実施（push 完了まで不可）。
+- 再開手順: 1) 認証方法を決める（例: `git -c credential.helper='!gh auth git-credential' push origin feat/center-system-daemon`）。2) 上記 branch と worktree の未 commit 分を push・commit。3) 全て origin に在る事を `git log --branches --not --remotes=origin` で確認。4) 削除の可否を利用者に確認して実行。
