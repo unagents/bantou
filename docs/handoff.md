@@ -1304,7 +1304,7 @@ Resume notes for the session developing bantou (compact / session switch).
   3. skillvol-agent の切り替えは、sudo の経路か Server の user での実行の経路が決まってから。現行の一般 user の unit は止めない。
   4. 結果を #139 に記録し、この節を更新する（address・port・token は公開の場に書かない）。
 
-## Issue #139: Desktop の初回の鍵配布エラーの原因確認（jai-LC-A、2026-12-23 21:08 UTC ごろ。最新。読み取りのみ。修正は未実施、Sam の判断待ち）
+## Issue #139: Desktop の初回の鍵配布エラーの原因確認（jai-LC-A、2026-12-23 21:08 UTC ごろ。古い状態（原因の記載は有効。修正は下の「keyRanges の設定と LAN からの鍵配布の確認」の節で実施済み）。読み取りのみ）
 
 - 依頼: Sam から、実機の Center に Desktop をつなぐと「keyRanges の範囲外」と出る件の原因確認のみ。設定変更・再起動・範囲の拡張はしない。skillvol-agent は別件で保留。
 - 実施内容（すべて読み取り）: source の判定の箇所、実機の config の key 一覧・unit・listen・log、作業 Mac の経路ごとの送信元を照合した。repo で変更した file はこの追記だけ。実機は変更していない。
@@ -1324,4 +1324,27 @@ Resume notes for the session developing bantou (compact / session switch).
 - 再開の手順:
   1. Sam の返答を読む（案 A か案 B か）。
   2. 案 A なら: `center.json` を退避 → `keyRanges` を足す → Center だけ restart → log に「鍵を渡した」が出る事と Desktop の表示を確かめ、既存 Server の MainPID・NRestarts を前後で照合する。
+  3. 結果を #139 に記録し、この節を更新する（address・port・token は公開の場に書かない）。
+
+## Issue #139: keyRanges の設定と LAN からの鍵配布の確認（jai-LC-A、実施は 2026-12-23 21:12 UTC。最新。設定反映・LAN の鍵配布・他サービス不変は確認済み、Desktop の画面は未確認）
+
+- 依頼: Sam の再開指示（本人が「LAN 全体を許可」を明示承認）。実機の Center の `center.json` に `keyRanges` だけを LAN の subnet の CIDR（/24）1 項目で設定し、Center の user unit だけ restart する。VPN の範囲は足さない。skillvol-agent は保留のまま。
+- 実施内容:
+  - 変更前の `center.json` を同じ directory に `center.json.bak-keyranges-20261223T211200Z`（mode 600）で退避した。
+  - `center.json` に `keyRanges` を 1 項目足した。既存の項目（`brokerUrl`・`logDir`・`port`・`token`・`workspace`）は書き込みの後に同一である事を照合した。mode 600 と ACL も同一。
+  - Center の user unit だけ restart した（21:12:00 UTC）。unit の file は変えていない（待ち受けは前の節のまま）。
+- 確認できた事実:
+  - restart の後、Center は active・NRestarts 0 で、待ち受けは前と同じ。起動 log に error は 0 件。
+  - 作業 Mac の LAN から credential 無し・body 無しの `POST /auth/key` が 200（種類 desktop、`cache-control: no-store`）。実機の log に「鍵を渡した」が出た。
+  - その鍵で `/graphql` が 200（鍵無しは 401）、`servers` は 6 件で errors 無し。`/mcp` の initialize が 200（鍵無しは 401）で、開いた session は DELETE で閉じた（200）。
+  - Tailscale 経由の `POST /auth/key` は 403 のまま（範囲に足していない。鍵は出ない）。
+  - 他の unit（host-agent・openspec-mcp・skillvol-agent・superbash・bantou-server）は MainPID・NRestarts が前後で同一。
+  - 試験の鍵は 1 本だけ発行し、process の memory 内で使って破棄した（表示・保存・転送なし）。Center に鍵の失効の機能が無いので、実機の `client-keys.json` に hash の記録が 1 件残る。
+  - 試験より前の 21:12:22 UTC に、作業 Mac の LAN の接続元へ desktop の鍵が 1 本発行された（`client-keys.json` は計 2 件）。それ以降、その接続元からの `/graphql` の 401 は試験の 1 件だけ（それ以前は約 4 秒ごとに 401）。実 Desktop が自動で鍵を受け取ったと推定するが、Desktop の画面は確認していない。実 Desktop の設定・保存済みの状態はこちらから操作していない。
+- 変更ファイル: 実機は `center.json`（1 項目の追加）と退避 file の追加だけ。repo はこの追記だけ。
+- 未実施・未検証: Desktop の画面での表示、鍵を受け取った後に Tailscale の address へ替えてつなぐ事、初回の本番 session、firewall 設定の読み取り、OS 再起動後の自動起動、`docs/ops/center-linux.md` への `keyRanges` の記載（資料の抜けのまま）、skillvol-agent の切り替え（保留）。
+- 戻し方: 退避 file を `center.json` へ戻し、Center の user unit だけ restart する。発行済みの鍵は `client-keys.json` に残る（失効の機能は無い）。
+- 再開の手順:
+  1. 本人が LAN 経由で Desktop をつなぎ直した結果を Sam から受け取る。
+  2. 表示が直らなければ、実機の log で「鍵を渡した」と `/graphql` の status を接続元ごとに読む。
   3. 結果を #139 に記録し、この節を更新する（address・port・token は公開の場に書かない）。
