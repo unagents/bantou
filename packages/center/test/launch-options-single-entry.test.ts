@@ -83,3 +83,22 @@ test("#126 単一入口: 型付きの option を載せない plan は断り、�
   assert.equal(r.seen.length, 1);
   assert.equal(r.tokens.has("s1"), false);
 });
+
+test("#126 単一入口: 参照フォルダは setAddDirs で写した今の値が、許可の方式は project の値が、型付きの option に載る", async () => {
+  const r = rig();
+  const a = await r.sup.conversationLaunch!("s1");
+  r.sup.setAddDirs("s1", ["/p126/ref-b"]);
+  const b = await r.sup.conversationLaunch!("s1");
+  await r.sup.shutdown();
+  if (!a.ok) throw new Error(a.error);
+  if (!b.ok) throw new Error(b.error);
+  const oa = a.options as { kind: string; addDirs?: string[]; permissionMode?: string };
+  const ob = b.options as { kind: string; addDirs?: string[]; permissionMode?: string };
+  assert.equal(oa.kind, "codex");
+  assert.deepEqual(oa.addDirs, []);
+  assert.equal(oa.permissionMode, "default");
+  assert.deepEqual(ob.addDirs, ["/p126/ref-b"]);
+  assert.equal(ob.permissionMode, "default");
+  assert.equal(r.seen.length, 2);
+  assert.deepEqual(r.seen[1]!.addDirs, ["/p126/ref-b"]);
+});
