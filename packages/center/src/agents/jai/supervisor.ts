@@ -8,8 +8,9 @@
  *         permissionMode が auto・bypassPermissions の時は broker に問わず許す。
  *   model: run 中の切り替えが busy で断られたら覚えておき、run の終わりに送る。
  *   許可の方式: SDK に口が無い（setPermissionMode は unsupported）。
- *   MCP: SDK が起こせるのは stdio（command）の定義だけ。それ以外は付けず、名前を notice に出す。
- *        `${VAR}` は展開されないので、args・env の参照は子の env で展開してから渡す（参照先が無い server は付けず、名前を notice に出す）。
+ *   MCP: SDK 0.2.0 が起こせる stdio（command）と Streamable HTTP（url・headers）の定義を渡す。sse・未知の type・形が不正な物は付けず、名前を notice に出す。
+ *        `${VAR}` の参照（stdio の args・env、http の url・headers）は子の env で展開してから渡す（参照先が無い server は付けず、名前を notice に出す）。
+ *        展開した値は start の frame（子の stdin）にだけ載り、log・notice には名前しか出さない。
  *   落ちた時: 予期しない終了は resume で 1 回だけ起こし直す（divider restart）。2 回目は failed。子の出力を読めない時は起こし直さず failed。
  *   過去の会話の取り込みは無い（SDK に履歴を返す口が無い）。会話の本文・子の stderr は log に出さない。
  */
@@ -26,7 +27,7 @@ import { expandEnvRefs } from "../../mcp-server-def.js";
 import { JAI_DEFAULT_AGENT_ID } from "./options.js";
 import { createJaiSession, DEFAULT_JAI_READY_TIMEOUT_MS, DEFAULT_JAI_TURN_START_TIMEOUT_MS, type JaiApprovalAnswer, type JaiSession } from "@agent-hand/bantou-agent-bridge/plugins/jai/session";
 import type { JaiUsageReport } from "@agent-hand/bantou-agent-bridge/plugins/jai-usage";
-import type { JaiSdkDriver, JaiSdkDriverOptions } from "@agent-hand/bantou-agent-bridge/plugins/jai";
+import type { JaiSdkDriver, JaiSdkDriverOptions, JaiStartOptions } from "@agent-hand/bantou-agent-bridge/plugins/jai";
 
 export { DEFAULT_JAI_READY_TIMEOUT_MS, DEFAULT_JAI_TURN_START_TIMEOUT_MS };
 
@@ -39,7 +40,7 @@ export interface JaiStartParams {
   project?: string;
   /** SDK の Options.systemPrompt。 */
   instructions?: string;
-  /** MCP の定義。SDK へ渡るのは stdio（command）の物だけ。 */
+  /** MCP の定義。SDK へ渡るのは stdio（command）と Streamable HTTP（url）の物。 */
   mcp?: Record<string, unknown>;
 }
 
@@ -89,38 +90,91 @@ const isStrArr = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) 
 export { JAI_AUTO_ALLOW_MODES } from "@agent-hand/bantou-agent-bridge/plugins/jai";
 
 type StdioMcp = { command: string; args?: string[]; env?: Record<string, string> };
+type HttpMcp = { type: "http"; url: string; headers?: Record<string, string> };
+/** SDK 0.2.0 の Options.mcpServers に渡す 1 件（stdio か Streamable HTTP）。 */
+export type JaiMcpDef = StdioMcp | HttpMcp;
 
 const ENV_REF = /\$\{([A-Za-z_][A-Za-z0-9_]*)(:-[^}]*)?\}/g;
 /** `${VAR}`（default なし）のうち、env に無い物が在るか。 */
 const missingRef = (v: string, env: Record<string, string | undefined>): boolean => [...v.matchAll(ENV_REF)].some((m) => m[2] === undefined && env[m[1] ?? ""] === undefined);
 
+/** http の url・headers の展開。SDK 0.2.0 の host と同じ読み方（空の値は無い扱いで、default が在ればそれ）。参照先が無ければ null。 */
+const expandHttp = (v: string, env: Record<string, string | undefined>): string | null => {
+  let missing = false;
+  const out = v.replace(ENV_REF, (_m, name: string, def: string | undefined) => {
+    const x = env[name];
+    if (x !== undefined && x !== "") return x;
+    if (def !== undefined) return def.slice(2);
+    missing = true;
+    return "";
+  });
+  return missing ? null : out;
+};
+
+const HTTP_TYPES: readonly string[] = ["http", "streamable-http", "streamableHttp"];
+/** transport の決め方は SDK 0.2.0（jai-io の mcp_config.rs の resolve）と同じ。sse・未知の type・command も url も無い物は null。 */
+const transportOf = (def: Record<string, unknown>): "stdio" | "http" | null => {
+  const raw = def.type;
+  if (raw !== undefined && typeof raw !== "string") return null;
+  const t = (raw ?? "").trim();
+  if (t === "") return typeof def.command === "string" ? "stdio" : typeof def.url === "string" ? "http" : null;
+  if (t === "stdio") return "stdio";
+  return HTTP_TYPES.includes(t) ? "http" : null;
+};
+
 /**
- * MCP の定義を、SDK が起こせる物（stdio）と付けられない物の名前に分ける。
- * `${VAR}` は展開されないので、args・env の参照は env（子に渡す環境変数）で展開する。参照先が無い物は unresolved（空にして渡さない）。
+ * MCP の定義を、SDK が起こせる物（stdio・Streamable HTTP）と付けられない物の名前に分ける。
+ * `${VAR}` の参照は env（子に渡す環境変数）で展開する。参照先が無い物は unresolved（空にして渡さない）。
+ * dropped = sse・未知の type・形が不正（command / url が無い、headers が文字列の値の object でない、url が http(s) でない）。値は返す名前に含めない。
  */
-export function jaiStdioMcp(
+export function jaiMcpServers(
   mcp: Record<string, unknown> | undefined,
   env: Record<string, string | undefined> = {},
-): { servers: Record<string, StdioMcp>; dropped: string[]; unresolved: string[] } {
-  const servers: Record<string, StdioMcp> = {};
+): { servers: Record<string, JaiMcpDef>; dropped: string[]; unresolved: string[] } {
+  const servers: Record<string, JaiMcpDef> = {};
   const dropped: string[] = [];
   const unresolved: string[] = [];
   for (const [name, def] of Object.entries(mcp ?? {})) {
-    if (!isRec(def) || typeof def.command !== "string" || def.command === "") {
+    const kind = isRec(def) ? transportOf(def) : null;
+    if (!isRec(def) || kind === null) {
       dropped.push(name);
       continue;
     }
-    const args = isStrArr(def.args) ? def.args : undefined;
-    const vars = isStrRec(def.env) ? def.env : undefined;
-    if ([...(args ?? []), ...Object.values(vars ?? {})].some((v) => missingRef(v, env))) {
+    if (kind === "stdio") {
+      if (typeof def.command !== "string" || def.command.trim() === "") {
+        dropped.push(name);
+        continue;
+      }
+      const args = isStrArr(def.args) ? def.args : undefined;
+      const vars = isStrRec(def.env) ? def.env : undefined;
+      if ([...(args ?? []), ...Object.values(vars ?? {})].some((v) => missingRef(v, env))) {
+        unresolved.push(name);
+        continue;
+      }
+      servers[name] = {
+        command: def.command,
+        ...(args ? { args: args.map((a) => expandEnvRefs(a, env)) } : {}),
+        ...(vars ? { env: Object.fromEntries(Object.entries(vars).map(([k, v]) => [k, expandEnvRefs(v, env)])) } : {}),
+      };
+      continue;
+    }
+    // http: headers の形が違う物は、認証を落として繋がないように server ごと付けない
+    const headers = def.headers === undefined ? undefined : isStrRec(def.headers) ? def.headers : null;
+    if (typeof def.url !== "string" || def.url.trim() === "" || headers === null) {
+      dropped.push(name);
+      continue;
+    }
+    const url = expandHttp(def.url.trim(), env);
+    const expanded = Object.entries(headers ?? {}).map(([k, v]) => [k, expandHttp(v, env)] as const);
+    if (url === null || expanded.some(([, v]) => v === null)) {
       unresolved.push(name);
       continue;
     }
-    servers[name] = {
-      command: def.command,
-      ...(args ? { args: args.map((a) => expandEnvRefs(a, env)) } : {}),
-      ...(vars ? { env: Object.fromEntries(Object.entries(vars).map(([k, v]) => [k, expandEnvRefs(v, env)])) } : {}),
-    };
+    if (!(url.startsWith("http://") || url.startsWith("https://"))) {
+      dropped.push(name);
+      continue;
+    }
+    servers[name] = { type: "http", url, ...(headers ? { headers: Object.fromEntries(expanded.map(([k, v]) => [k, v ?? ""])) } : {}) };
   }
   return { servers, dropped, unresolved };
 }
@@ -176,7 +230,7 @@ export function createJaiConversationSupervisor(o: JaiConversationSupervisorOpti
   const plan = () => {
     // agent は固定（指定が無ければ既定の id）。SDK の Options は agent を省けない
     const agent = o.start?.agent || JAI_DEFAULT_AGENT_ID;
-    const { servers, dropped, unresolved } = jaiStdioMcp(o.start?.mcp, o.env);
+    const { servers, dropped, unresolved } = jaiMcpServers(o.start?.mcp, o.env);
     const warn = !mcpWarned && (dropped.length > 0 || unresolved.length > 0);
     if (warn) mcpWarned = true;
     const notices: { level: "warn"; code: string; text: string }[] = [];
@@ -184,7 +238,7 @@ export function createJaiConversationSupervisor(o: JaiConversationSupervisorOpti
       notices.push({ level: "warn", code: "jai_mcp_env_missing", text: `JAI に付けなかった MCP（参照する環境変数が無い）: ${unresolved.join(", ").slice(0, 256)}` });
     }
     if (warn && dropped.length > 0) {
-      notices.push({ level: "warn", code: "jai_mcp_unsupported", text: `JAI に付けられない MCP（stdio 以外）: ${dropped.join(", ").slice(0, 256)}` });
+      notices.push({ level: "warn", code: "jai_mcp_unsupported", text: `JAI に付けられない MCP（stdio・http 以外、または形が不正）: ${dropped.join(", ").slice(0, 256)}` });
     }
     return {
       options: {
@@ -192,7 +246,8 @@ export function createJaiConversationSupervisor(o: JaiConversationSupervisorOpti
         ...(o.start?.instructions ? { systemPrompt: o.start.instructions } : {}),
         ...(o.start?.project ? { project: o.start.project } : {}),
         builtinTools: true,
-        mcpServers: servers,
+        // 共通の型（JaiMcpServer）は #137 が stdio / http の両方へ広げる。合流までは stdio だけの型なので、ここで合わせる
+        mcpServers: servers as JaiStartOptions["mcpServers"],
         subagents: {},
       },
       notices,
