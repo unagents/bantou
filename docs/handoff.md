@@ -1274,7 +1274,7 @@ Resume notes for the session developing bantou (compact / session switch).
 - 未確認: `.claude/skills` が在るか、直下の skill 名と SKILL.md の有無（その一般 user からは見えない）。`bantou` user からの読み取り（sudo が要るので試していない）。Skillvol 側の登録内容。
 - 記録: Sam へ messenger で回答。残作業は無い（修正の指示が来た時は別の作業として扱う）。
 
-## Issue #139: 指定実機の Tailscale 経由の到達性の確認（jai-LC-A、2026-12-23 21:10 UTC 時点。最新。読み取りのみ。Tailscale 経由は未成立、待ち受けの変更は Sam の判断待ち）
+## Issue #139: 指定実機の Tailscale 経由の到達性の確認（jai-LC-A、2026-12-23 21:10 UTC 時点。古い状態。最新は下の「待ち受けを LAN・Tailscale 両対応へ変更」の節）
 
 - 依頼: Sam 経由で、本人の認証の後の Tailscale の状態、作業 Mac からの Tailscale 経由の到達性、Center の認証つき MCP 接続の確認。route 広告・ACL・権限・サービスの変更はしない。
 - 実施内容: 実機と作業 Mac で読み取りと接続の試行だけを行った。実機での変更は無い。変更した file はこの追記だけ。log は作業 Mac の `.scratch/center-linux/out/ts-reach-203.log`（address を含むので公開しない）。
@@ -1286,3 +1286,19 @@ Resume notes for the session developing bantou (compact / session switch).
   1. Sam の返答を読む（どの案にするか。2026-12-23 20:55 UTC の指示では、別のネットワーク変更はまだしない）。
   2. 案 (1) の時: 実機の unit file を退避 → ExecStart の `--bind` を変更 → `systemctl --user daemon-reload` → `systemctl --user restart bantou-center` → 作業 Mac から LAN と Tailscale の両方の address で token 無し 401・token つき 200 を確かめる → 既存 Server の MainPID・NRestarts を前後で照合する。戻す時は退避した unit file を戻して同じ手順で restart。
   3. 結果と Desktop の設定方法を Sam へ返し、#139 に記録して、この節を更新する（address・port・token は公開の場に書かない）。
+
+## Issue #139: 待ち受けを LAN・Tailscale 両対応へ変更（jai-LC-A、変更の実施は 2026-12-23 20:59 UTC。最新。両経路の受入は済み、Desktop の実接続と初回の本番 session は未検証）
+
+- 注記: 上の節の見出しの時刻はおおよその値。この節の変更は実機の退避 file の名前の時刻（2026-12-23 20:59 UTC）に行った。
+- 依頼: Sam 経由で、利用者が「LAN・Tailscale 両対応を許可」と明示で承認。Center の unit の `--bind` だけを `0.0.0.0` に変え、Center だけ restart し、両経路で受入する。ACL・route 広告・Funnel・外部公開・他のサービスの変更はしない。
+- 事前確認（実機、読み取り）: IPv4 の interface は loopback・LAN（private）・Tailscale の 3 つだけで、公開 address は 0 件。Tailscale の serve・funnel の設定は無し。LAN の interface に global の IPv6 address が有る。
+- 実施内容: 実機の Center の user unit の ExecStart の `--bind` を 1 行だけ `0.0.0.0` に変更（diff は 1 行の置き換え）。変更前の unit file は同じ dir に `bantou-center.service.bak-bind-20261223T205954Z` の名前で退避。`systemctl --user daemon-reload` と Center の unit だけ restart。repo で変更した file はこの追記だけ。log は作業 Mac の `.scratch/center-linux/out/bind-pre-203.log`・`bind-apply-203.log`・`bind-accept.log`（address を含むので公開しない）。
+- 確認できた事実: restart の後、Center は active/running・NRestarts=0 で、MCP の listen は IPv4 の wildcard だけ（IPv6 側の listen は出ていない）。log に broker への再登録が出ている。作業 Mac から LAN 経由と Tailscale 経由の両方で、token 無しの initialize は 401、token つきは 200、tools/list は 200（22 件）、session_list は 200 で 0 件、server_list は 200 で 6 件。既存 Server の unit と、同じ実機の別タスクの user unit（skillvol-agent）は、前後で MainPID・NRestarts=0 が変わっていない。token は実機の `center.json`（600）に有り、出力していない。
+- 別件の読み取り（skillvol-agent を Server の user 側へ切り替える依頼の事前調査。変更は無し、未完了）: 実機の一般 user では password 無しの sudo が通らない。Server の home は一般 user から中が読めない。agent の log には Server の home の下の skills の dir の作成で permission denied が続いている。Server の user への既存鍵での SSH の可否は結果を回収していない。切り替えは未実施。
+- 未実施・未検証: Desktop からの実接続、利用者による初回の本番 session。実機の firewall の設定の読み取り。実機での rollback（版が 1 つ）と終了 78、OS 再起動の後の自動起動、CI。skillvol-agent の切り替え。
+- 戻し方（実機、その user で）: 退避した unit file を元の名前へ書き戻す → `systemctl --user daemon-reload` → `systemctl --user restart bantou-center` → 既存 Server の MainPID・NRestarts を前後で照合する。
+- 再開の手順:
+  1. Sam の返答を読む（Desktop の接続の結果、skillvol-agent の切り替えの進め方）。
+  2. 利用者が初回の本番 session を立ち上げた後、Center の session_list と Desktop の表示を確かめる（cap の自動生成はしない）。
+  3. skillvol-agent の切り替えは、sudo の経路か Server の user での実行の経路が決まってから。現行の一般 user の unit は止めない。
+  4. 結果を #139 に記録し、この節を更新する（address・port・token は公開の場に書かない）。
