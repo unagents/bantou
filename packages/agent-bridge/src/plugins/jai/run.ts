@@ -11,17 +11,21 @@ export const jaiSchemaInstruction = (schema: Record<string, unknown>): string =>
 
 /**
  * worker の許可の問いの答え。RunRequest の permissionPolicy に明示された MCP の道具だけを通す（mode は見ない。auto でも通さない）。
- * - 道具の名前は SDK が `mcp__<server>__<tool>` と作る。server の名前に `__` が入り得るので、境目は名前の形からは決めず、この run の mcpServers の名前で決める。
- * - 当たる server がちょうど 1 つの時だけ進む。0（知らない server）・2 つ以上（境目がどちらとも読める）は断る。
- * - servers は RunRequest に書かれた名前すべて（SDK へ付けなかった物も含む。候補が増える分は断る側に倒れる）。
- * - disallowedTools が先。道具の名前、`<指定>__` で始まる道具（server・その前半の指定）、`名前(...)`、`*` の前までの一致のどれに当たっても断る（読み切れない形は断る側に倒す）。
+ * - 道具の名前は SDK が `mcp__<server>__<tool>` と作る。SDK は host の設定の MCP も足すので、実際に付く server の集合はここからは分からない。
+ * - そのため境目が 1 通りにしか読めない名前だけを扱う: 入口の `mcp__` の後に `__` がちょうど 1 つで、両側が空でない。`__` が 2 つ以上・`___` のように重なる名前は、許可が在っても無条件で断る。
+ * - 読めた server が、この run の mcpServers の名前に無ければ断る。
+ * - disallowedTools が先。道具の名前、`<指定>__` で始まる道具、`名前(...)`、`*` の前までの一致のどれに当たっても断る（読み切れない形は断る側に倒す）。
  * - allowedTools は `mcp__<server>`（その server の道具すべて）か `mcp__<server>__<tool>`（その道具だけ）の完全一致だけ。MCP でない名前・`(...)`・`*` の入った指定は一致しない。
  * - 無い・空・一致しない・MCP でない道具（対話の質問を含む）は、これまでどおり断る。
  */
 export function jaiWorkerAllows(policy: Pick<RunRequest["permissionPolicy"], "allowedTools" | "disallowedTools">, toolName: string, servers: Iterable<string>): boolean {
-  const owners = [...new Set(servers)].filter((n) => n !== "" && toolName.startsWith(`mcp__${n}__`) && toolName.length > n.length + 7);
-  if (owners.length !== 1) return false;
-  const server = `mcp__${owners[0]}`;
+  if (!toolName.startsWith("mcp__")) return false;
+  const rest = toolName.slice(5);
+  const at = rest.indexOf("__");
+  if (at <= 0 || at + 2 >= rest.length || rest.indexOf("__", at + 1) >= 0) return false;
+  const name = rest.slice(0, at);
+  if (![...servers].includes(name)) return false;
+  const server = `mcp__${name}`;
   for (const d of policy.disallowedTools ?? []) {
     const base = d.split("(")[0].trim();
     const star = base.indexOf("*");

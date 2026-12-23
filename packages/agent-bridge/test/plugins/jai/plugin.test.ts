@@ -89,7 +89,7 @@ describe("jai plugin", () => {
     assert.equal(reached, 0);
     assert.equal(end(evs).result.finalText, "denied worker run: approval is not available");
   });
-  test("worker: 許可は permissionPolicy に明示した MCP の道具だけ（server の境目は mcpServers の名前で決める・拒否が先・他は断る）", () => {
+  test("worker: 許可は permissionPolicy に明示した MCP の道具だけ（境目が 1 通りに読める名前だけ・拒否が先・他は断る）", () => {
     const t = "mcp__bantou__bash";
     const S = ["bantou", "bt_stdio"];
     const rows: [string[], string[] | undefined, string[] | undefined, string, boolean][] = [
@@ -111,18 +111,19 @@ describe("jai plugin", () => {
       [S, ["mcp__bantou"], ["mcp__bantou__bash(rm:*)"], t, false],
       [S, ["shell"], [], "shell", false], // 組み込みの道具は明示が在っても通さない
       [S, ["AskUserQuestion"], [], "AskUserQuestion", false], // 対話の質問
-      // server の名前に `__` が入る（SDK は禁じていない）
-      [["a__b"], ["mcp__a"], [], "mcp__a__b__c", false], // 別の server（a）の許可では通さない
-      [["a__b"], ["mcp__a__b"], [], "mcp__a__b__c", true],
-      [["a__b"], ["mcp__a__b__c"], [], "mcp__a__b__c", true],
-      [["a__b"], ["mcp__a__b"], ["mcp__a"], "mcp__a__b__c", false], // 前半に当たる禁止は拒否が先
-      [["a__b"], ["mcp__a__b"], ["mcp__a__b__c"], "mcp__a__b__c", false],
-      [["a", "a__b"], ["mcp__a", "mcp__a__b"], [], "mcp__a__b__c", false], // 境目がどちらとも読める
-      [["a", "a__b"], ["mcp__a__b__c"], [], "mcp__a__b__c", false], // 道具の名前の明示でも曖昧なら断る
-      [["a", "a__b"], ["mcp__a"], [], "mcp__a__x", true], // 曖昧でない道具は通る
-      [["a"], ["mcp__a"], [], "mcp__a___t", true], // server が a だけなら道具は `_t`
-      [["a", "a_"], ["mcp__a", "mcp__a_"], [], "mcp__a___t", false],
+      // 境目が 1 通りに読めない名前は、許可が在っても無条件で断る（SDK は host の設定の MCP も足すので、実際の server の集合は分からない）
+      [["a__b"], ["mcp__a"], [], "mcp__a__b__c", false],
+      [["a__b"], ["mcp__a__b"], [], "mcp__a__b__c", false],
+      [["a__b"], ["mcp__a__b__c"], [], "mcp__a__b__c", false],
+      [["a"], ["mcp__a", "mcp__a__b__c"], [], "mcp__a__b__c", false],
+      [["a", "a__b"], ["mcp__a", "mcp__a__b", "mcp__a__b__c"], [], "mcp__a__b__c", false],
+      [["a", "a__b"], ["mcp__a"], [], "mcp__a__x", true], // 1 通りに読める道具は通る
+      [["a"], ["mcp__a", "mcp__a___t"], [], "mcp__a___t", false], // `___` は境目が重なる
+      [["a_"], ["mcp__a_", "mcp__a___t"], [], "mcp__a___t", false],
+      [["a"], ["mcp__a"], [], "mcp__a___", false],
       [["a"], ["mcp__a"], [], "mcp__a__", false], // 道具の名前が空
+      [["a"], ["mcp__a"], [], "mcp____a", false], // server の名前が空
+      [["a"], ["mcp__a"], ["mcp__a"], "mcp__a__x", false], // 拒否が先
     ];
     for (const [servers, allowedTools, disallowedTools, name, want] of rows) {
       assert.equal(jaiWorkerAllows({ allowedTools, disallowedTools }, name, servers), want, JSON.stringify({ servers, allowedTools, disallowedTools, name }));
