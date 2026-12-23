@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { hostname, loadavg } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { startBroker } from "@unagents/messenger-broker";
 import { createMessengerClient } from "@unagents/messenger-client";
 import type { InboundMessage, MessengerClient } from "@unagents/messenger-client";
@@ -13,11 +13,13 @@ import {
   isCenterEndpoint,
   parseLaunch,
   checkAgentSelection,
+  isCatalogEntry,
   type CenterEndpoint,
   type WorkerCapabilities,
   type MaxParallelState,
   type ServerMessage,
 } from "@agent-hand/bantou-protocol";
+import { configureKurocoSdk, type KurocoSdkPolicy } from "@agent-hand/bantou-agent-bridge/kuroco";
 import { createAgentHost, type AgentHost } from "./agents";
 import { createCenterAsker, describeCenter, loadCenterBook } from "./centers";
 import { createCatalogSync, createReconnectWatch, type CatalogSync, type PrepareStates } from "./catalog-sync";
@@ -330,6 +332,8 @@ export interface DaemonDeps {
   prepareStates?: PrepareStates;
   /** 採用版の準備（#84 EP-U4a。テストで差し替える。省略時は workspace の plugin-cache に host の読み取り設定で用意する）。 */
   preparer?: CatalogPreparer;
+  /** Kuroco の利用側の入口（SDK）への設定の渡し方（#82。テストで差し替える。省略時は @kuroco/runtime の kuroco へ設定する）。 */
+  configureKuroco?: (policy: KurocoSdkPolicy) => void;
   /** agent-messenger の client の作り方（テストで差し替える）。 */
   createClient?: typeof createMessengerClient;
   /** 自己更新の入れ替えのための終了を頼む（plugin の shutdown）。未指定なら自己更新は動かさない。 */
@@ -347,6 +351,9 @@ export interface DaemonDeps {
   /** 送信箱の file を書く前の遅れ（ms。テストで結果の書き込みの遅れを作る）。 */
   outboxWriteDelayMs?: number;
 }
+
+/** Kuroco の SDK の置き場（workspace の下。管理用 manifest と配置したエージェント。準備側の plugin-store とは別）。 */
+export const KUROCO_SDK_DIR = "kuroco-sdk";
 
 /** stop が、終わった worker の結果の書き込みを待つ上限（ms）。 */
 export const SETTLE_WAIT_MS = 5000;
@@ -435,6 +442,15 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
 
   // カタログの永続コピーと同期（登録済みの Center へ照会する）
   const catalogStore = await loadCatalogStore(config.workspace, log);
+  // Kuroco の利用側の入口（SDK）へ、この Server の置き場と許す配布元を設定する（#82）。設定だけで、通信も dir の作成もしない。
+  // 許す配布元は、聞かれた時点のカタログのコピーの source の origin。資格は渡さない。
+  const kurocoSdkRoot = join(resolve(config.workspace), KUROCO_SDK_DIR);
+  (deps.configureKuroco ?? configureKurocoSdk)({
+    manifestPath: join(kurocoSdkRoot, "agents.json"),
+    agentsDir: join(kurocoSdkRoot, "agents"),
+    allowedOrigins: () => (catalogStore.get()?.body.plugins ?? []).flatMap((e) => (isCatalogEntry(e) ? [e.source.url] : [])),
+    logger: { warn: (m: string) => log(`kuroco: ${m}`) },
+  });
   let catalogRawSend: ((...a: Parameters<typeof client.send>) => ReturnType<typeof client.send>) | undefined;
   const catalogPreparer = deps.preparer ?? createCatalogPreparer({ storeDir: pluginStoreRoot(config.workspace), log });
   const catalogSync = createCatalogSync({

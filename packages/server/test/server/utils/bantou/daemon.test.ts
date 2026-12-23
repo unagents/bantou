@@ -1782,3 +1782,23 @@ test("dispatcher: server-info の workerCapabilities はそのまま載る（能
     await r.cleanup();
   }
 });
+
+test("daemon: 起動時に Kuroco の SDK へ、workspace の下の置き場と許す配布元の関数を設定する（資格は渡さない）", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "bantou-daemon-kuroco-sdk-"));
+  try {
+    const got: { manifestPath: string; agentsDir: string; allowedOrigins: unknown }[] = [];
+    const d = await startDaemon(await daemonConfig(dir), { machineId: () => "m", startMcp: stubMcp, createClient: fakeClientFactory({}).create, configureKuroco: (p) => void got.push(p) });
+    await d.stop();
+    assert.equal(got.length, 1);
+    const p = got[0]!;
+    assert.equal(p.manifestPath, join(dir, "ws", "kuroco-sdk", "agents.json"));
+    assert.equal(p.agentsDir, join(dir, "ws", "kuroco-sdk", "agents"));
+    assert.deepEqual(Object.keys(p).sort(), ["agentsDir", "allowedOrigins", "logger", "manifestPath"]);
+    assert.equal(typeof p.allowedOrigins, "function");
+    assert.deepEqual((p.allowedOrigins as () => readonly string[])(), []);
+    await assert.rejects(access(join(dir, "ws", "kuroco-sdk")));
+  } finally {
+    dropStateStore(join(dir, "ws"));
+    await rm(dir, { recursive: true, force: true });
+  }
+});
