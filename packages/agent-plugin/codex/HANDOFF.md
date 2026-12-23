@@ -87,3 +87,12 @@ manifest の model: key `GPT-5.4` と別名 `gpt-5.4`（どちらも value `gpt-
 - PR #155 の file は 51 件で、全部 `packages/agent-plugin/codex/` の中（`gh pr view` の files で確認。`36cb3753..90a4f59d` の差分でも plugin dir の外は 0 件）。
 - 親の統合 branch は `36cb3753` の後も進んでいる（fetch した時点の `origin/feat/kuroco-rc2-integration-91` は `805b9abb`）。この branch はそこへ追従していない。進んだ分の上での型検査・test は未実施。
 - 未実施のまま: 実物の codex CLI での確認。#82 への通知の有無は #82 の comment を見る。
+
+### 2026-12-24 通知・報告と受領
+
+- #82 への通知: 投稿済み（https://github.com/unagents/bantou/issues/82#issuecomment-8012774487 、読み戻しで確認）。candidate SHA `a27eba32d0f7f0238a1836c5cfec8fd8103ab739`、PR #155、テスト証跡、未検証の事項を書いた。
+- sam への報告: agent-messenger で送信済み。
+- sam-http の受領（2026-12-23T23:23:11Z の message）: 成果・未検証範囲を確認した、合流と実 load/create は親 #82 に引き渡した、との事。以後この作業は待機。報告先は sam-http。
+- この追記の commit で PR #155 の head は `aff9fc6c` から 1 つ進む（変えたのは `HANDOFF.md` だけ）。#82 の comment に書いた head は `aff9fc6c` のまま。candidate SHA は変わらない。
+- 最新の状態: #134 の項 3.2 まで実施済み。未実施のまま残る物は上の「3. 未検証・未実施」と「訂正と確認」の節の通り（実物の codex CLI での確認、親 branch `805b9abb` の上での型検査・test ほか）。この作業での残作業は無い。
+- 再開する時: 親 #82 か sam-http から指示が来たら、上の「4. 残作業と再開の手順」の 1〜4 を行う。
