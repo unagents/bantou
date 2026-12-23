@@ -1190,7 +1190,7 @@ Resume notes for the session developing bantou (compact / session switch).
   3. 指定実機で、配備の前に LC-C の不変条件を照合してから、B の手順で stage・switch・unit の配置を行い、起動・73・78・停止・rollback を確かめる。既存 Server の MainPID・NRestarts が変わったら即停止して Sam へ報告する。
   4. 結果を #139 に記録し、この節を更新して Sam へ報告する。
 
-## Issue #139: 合流と指定実機への配備・受入（jai-LC-A、2026-12-23 20:20 UTC 時点。最新。配備と単体の受入は済み、Desktop・Server との接続は未検証）
+## Issue #139: 合流と指定実機への配備・受入（jai-LC-A、2026-12-23 20:20 UTC 時点。PR 作成の前の状態。最新は下の「PR #142」の節。配備と単体の受入は済み、Desktop・Server との接続は未検証）
 
 - 上の節の「未実施」のうち、B の成果の合流・版を埋めた x64 binary・指定実機への配備と単体の受入は実施した。上の節の「阻害要因」は解消した。
 - 合流: `feat/center-linux-lock` に `feat/center-linux-dist`（`7a7d858c`）を merge した `53b74acc`（origin へ push 済み）。重なる file は無し。
@@ -1205,4 +1205,20 @@ Resume notes for the session developing bantou (compact / session switch).
   1. Sam の返答を読む（broker の指定、user unit のままで良いか、PR を作るか）。
   2. broker の指定を変える時は、実機の `center.json` の `brokerUrl` を直して `systemctl --user restart bantou-center`。既存 Server の MainPID・NRestarts を前後で照合する。
   3. 利用者が初回の本番 session を立ち上げた後、Desktop からの接続を確かめる（cap の自動生成はしない）。
+  4. 結果を #139 に記録し、この節を更新する。
+
+## Issue #139: PR #142 の作成と Sam の判断（jai-LC-A、2026-12-23 20:20 UTC 時点。最新。ネットワーク設定の確認待ちで中断）
+
+- 対象 branch・worktree: `feat/center-linux-lock`、作業 Mac の `.scratch/center-linux/A`。
+- 実施: PR #142 を作成した（base は PR #138 の head branch `fix/jai-mcp-integration`、作成時の head は `e0257a72`。この追記の commit で head は進む）。#139 に判断と現状の comment を追加した。
+- Sam の判断（上の節の「再開の手順 1」への返答）: 配備の形は sudo を使わない一般 user の user unit で確定し、system unit へは移さない。PR は作成可で、main・develop への merge は禁止。broker・待ち受けの設定は利用者の確認中で、変更しない。追加の CI 反復はしない。
+- 確認できた事実（PR 作成の後、実機は読み取りだけ）: 既存 Server の unit は MainPID・NRestarts=0 が前回と同じ。Center の unit は active/running・enabled・NRestarts=0。state dir は 700、`center.json` は 600。token 無しの POST は 401。
+- 既知 fail の扱い: 上の節の test 結果のまま。この PR では直していない。bun 側の 4 fail・3 errors が基点でも落ちるかは未確認。
+- 変更 file（この節の分）: `docs/handoff.md` だけ。
+- 未実施・未検証: Desktop・Server とこの Center の接続、実機での rollback と終了 78、OS 再起動の後の自動起動、CI、PR #142 のレビュー。
+- 阻害要因: broker・待ち受けの設定が利用者の確認中。
+- 再開の手順:
+  1. Sam からネットワーク設定の結論を受け取る。変える時は上の節の「再開の手順 2」に従い、既存 Server の MainPID・NRestarts を前後で照合する。
+  2. 利用者が初回の本番 session を立ち上げた後、Desktop からの接続を確かめる（cap の自動生成はしない）。
+  3. PR #142 のレビューの指摘に対応する。main・develop へは merge しない。
   4. 結果を #139 に記録し、この節を更新する。
