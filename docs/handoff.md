@@ -1421,3 +1421,32 @@ Resume notes for the session developing bantou (compact / session switch).
   2. 置いた後、codex・jai の session を 1 件ずつ起こし、応答が返る事を見る。
   3. Desktop の追加画面で 3 種が選べる事と、開くまでの所要を見る。
   4. 結果を #139 に記録し、この節を更新する。
+
+## Issue #123: 独立検証環境の準備（jai-BT-K-ENV、2026-12-23 22:33 UTC 時点。最新。読み取りと文書化のみ、実機は未着手）
+
+- 対象: worktree `wt-bt-k-env-123`、local branch `verify/bt-k-env-123`（基点 `feat/kuroco-rc2-integration-91` の `f2877cde`）。push はしていない。
+- 実施内容: 既存手順の照合（1.1。`feat/center-linux-lock` の `a11eee1a` を対象に source と資料を読んだ）。Sam の指示（案 1: 検証専用の独立 broker、別 Center、必要なら検証専用 Server。既存には登録・変更・停止なし。実機起動は親候補の確定後）に沿って、設計と手順の案を `docs/ops/verify-env.md` に書いた。
+- 確認できた事実（読み取りのみ）:
+  - Center の peer 名は machine-id だけから決まり、同じ host の 2 つ目は同名になる。`brokerUrl` を書くと discovery を切ってその broker だけに繋ぐ。
+  - Server は内蔵 broker を起こし、port・bind・discovery は config の `broker.*`。host lock の場所は env `BANTOU_SERVER_HOST_LOCK` で変わる。
+  - `packages/web` は `ssr: false` で `app/pages` を持つ。`web-install.md` の「画面を持たない」は source と合わない。
+- 変更ファイル: `docs/ops/verify-env.md`（新規）、`docs/handoff.md`（この節）。commit は未実施。
+- テスト・検証: 実施なし。build、起動、ssh、systemctl はしていない。2 つ並べて動かした確認は無い。
+- 追加で読んだ事（2026-12-23 22:34 UTC、source の読み取りのみ）:
+  - Server は messenger client に env も `brokers` も渡さない。client は `AGENT_MESSENGER_HOST` が在ればその先だけを使い、無ければ `brokers` → UDP 発見 → loopback の順。`brokers` だけだと自分の broker が答えない時に既存の broker へ登録され得るので、検証用 Server の unit に `AGENT_MESSENGER_HOST`・`AGENT_MESSENGER_PORT`・`AGENT_MESSENGER_DISCOVERY=off` を入れる手順を `verify-env.md` の 4 節 2 と 5 節に書いた。
+  - cap の network namespace: `packages/server/server` と `packages/agent-plugin` に `unshare`・`bwrap` などの語は見つからなかった。worker は Server の子として cwd と env を渡して起こす。`session.capBashSandbox` の既定は `false`。実機では未確認。
+- 未実施・未確認: `docs/ops/verify-env.md` の 5 節の全項目（先頭の項目は source の読み取りまで。実機は未確認）。
+- 他担当からの依頼（未着手）: jai-CG-A から 2026-12-23 22:31 UTC に、検証 Center に隔離したテスト cap を 1 つ用意し、その cap の個別設定にだけ CodeGraph の MCP（http、loopback）を入れる依頼と、cap が host と同じ network namespace で動くかの問い合わせを受けた。sam-http 経由の指示ではないので、Sam へ確認を送り、jai-CG-A へは「検証 Center は未起動、テスト cap は無い、namespace は未確認」と返した。Sam の返答は未受領。
+- 阻害要因: 親候補の確定待ち。検証用の host・port・token・認証の出所は Sam の指定待ち（`verify-env.md` の 6 節）。
+- 再開手順: (1) `check_messages` で Sam の返答（6 節の値、jai-CG-A の依頼の扱い）を読む。(2) 5 節の 2 項目め（`BANTOU_SERVER_HOST_LOCK` を変えた時の動き）と `server_id` を生成する code の場所を source で確かめる（先頭の項目の解決順と発見の切り方は読み取り済み）。(3) 親候補の確定後、`verify-env.md` の 4 節を 1 から順に実施し、5 の読み取り確認の結果をこの文書に追記する。(4) jai-CG-A の依頼を Sam が認めたら、テスト cap の名前・repo の remote URL・HEAD と namespace の確認結果を jai-CG-A へ返す。
+
+### Issue #123 の更新（jai-BT-K-ENV、2026-12-23 22:40 UTC 時点。この項が最新で、上の節の「阻害要因」「再開手順」「他担当からの依頼」を置き換える）
+
+- Sam の承認（2026-12-23 22:33 UTC、sam-http）: jai-CG-A の依頼を取り込む。検証 Center は指定実機の一般 user（非 root）。テスト cap は公開 repo `unagents/agent-messenger` で、その cap の個別設定にだけ CodeGraph の MCP（http、loopback）を入れる。既存の Center・Server・broker・設定・データは変えない。検証 broker は別 port の loopback。既存の host lock を外さない・迂回しない。UI 接続はテスト専用の範囲に限り認証を保つ。秘密値の複写と新しい外部公開はしない。手順を commit・push して PR を出す。親候補の確定前は非 root の事前準備と構成の確認まで。
+- 設計の変更: 上の節の「検証用 Server の内蔵 broker を使い、`BANTOU_SERVER_HOST_LOCK` で lock の場所を変える」案は取り下げた（lock の迂回に当たる）。新しい案は、検証用 Server を置かず、`@unagents/messenger-broker` を単体で起こし、検証用 Center だけを `brokerUrl` で繋ぐ。テスト cap は Center 上の session（`session_create`）。`docs/ops/verify-env.md` を全体に書き直した。
+- 確認できた事実（source の読み取りのみ、実行なし）: broker の package 0.10.0 は `./main` を export し、port・bind・token・state・discovery・config を env から読む。`bin` の項目は見つからなかった。Center は broker に届かない間も起動を止めず繋ぎ直す。session ごとの `mcpServers` は状態 dir の `sessions.json` に持つ。
+- テスト・検証: 実施なし。build、起動、ssh、systemctl はしていない。
+- 未確認: `verify-env.md` の 5 節の全項目。特に、broker の単体起動が運用として正規か、Center の session の messenger client が既存の broker へ登録されないか、`session_create` で `mcpServers` を渡せるか。
+- この構成で検証できない物: Server を経由する remote session（`remote_*`）。要る時は別 host の検証用 Server の案になり、Sam の判断が要る。
+- 阻害要因: 親候補の確定待ち（実機の起動）。port・bind・`keyRanges` は実機の調査の後に提案する。
+- 再開手順: (1) branch `verify/bt-k-env-123` を push し、base `feat/kuroco-rc2-integration-91` へ PR を出す（未実施なら）。(2) `verify-env.md` の 4.1 を実機の読み取りから進め、port などを Sam へ提案する。(3) 5 節の未確認を source で読める物から潰す。(4) 親候補の確定後に 4.2 を実施し、結果をこの文書に追記する。(5) テスト cap の名前・remote URL・HEAD を jai-CG-A へ知らせる。
