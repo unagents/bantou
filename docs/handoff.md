@@ -1110,3 +1110,30 @@ Resume notes for the session developing bantou (compact / session switch).
   2. `cd ~/work/bantou-mcp-fix/A && git status -sb` で origin と一致している事を確かめる。
   3. 差分の test: `cd packages/agent-bridge && node --import tsx --test --test-timeout=60000 test/plugins/jai/plugin.test.ts test/plugins/jai/mcp-transport.test.ts test/plugins/jai/interactive-port.test.ts`、`cd packages/center && node --import tsx --test --test-timeout=60000 test/jai-mcp-transport.test.ts test/jai-supervisor.test.ts test/jai-adapter.test.ts`。
   4. worker の受入の再実行: `cd packages/server && JAI_SDK_DIR=/tmp/bt-mcp-b/sdk/0.2.0 BT_ALLOW='mcp__bantou,mcp__bt_stdio' BT_DENY='Bash(git clone:*)' node --import tsx /tmp/bt-mcp-a/verify2/worker-accept-pack2.mts`（`/tmp` が消えていたら script は作り直しになる）。
+
+### 追記 49（2026-12-24、BT-MCP-A、#136）: http の空文字の環境変数を Center と同じ読み方へ揃え、pack 候補を作り直した。PR は #133 の head へ積む（最新の状態。追記 48 の「空文字の扱いは未決」と pack 候補 `pack2` を置き換える）
+
+- 対象: branch `fix/jai-mcp-integration`（worktree `~/work/bantou-mcp-fix/A`、基点は PR #133 の head `2540b03b`）。この追記の commit の SHA・PR の番号・push の成否は #136 の comment が正（この追記には書いていない）。
+- Sam の判断（#136 の comment 8005305946）: (a) #136 の PR は `fix/server-jai-worker`（#133 の head）を base にした積み重ね PR。merge・release・本番配備は含めない。(b) 独立した差分レビューは Sam が担当。(c) http の環境変数の空文字は Center の既存の結果（無い扱い、default が在れば default）へ Server を合わせる。
+- 実施内容:
+  - `581355c1`: `packages/agent-bridge/src/plugins/jai/common.ts` に `expandHttp` を足し、http の url・headers の `${VAR}` は空文字も無い扱いにした。default が在れば default、無ければその server は unresolved。stdio の展開は変えていない。`test/plugins/jai/mcp-transport.test.ts` に A8 を 1 件。
+  - pack 候補を `581355c1` で作り直した（publish はしていない）。
+- 変更ファイル（`581355c1`）: `packages/agent-bridge/src/plugins/jai/common.ts`、`packages/agent-bridge/test/plugins/jai/mcp-transport.test.ts`。
+- 検証の結果（worktree A、`581355c1`）:
+  - agent-bridge の `plugin.test.ts`・`mcp-transport.test.ts`・`interactive-port.test.ts`: tests 70 pass 70 fail 0。`bun run typecheck` exit 0。
+  - server の `worker.test.ts`・`worker-pin.test.ts`: tests 45 pass 45 fail 0。`bun run typecheck` exit 0。
+  - center の `jai-mcp-transport.test.ts`・`jai-supervisor.test.ts`・`jai-adapter.test.ts`: tests 28 pass 28 fail 0（center の typecheck はこの commit では流し直していない。center の code は変えていない）。
+  - pack 候補: `/tmp/bt-mcp-a/pack3/bantou-0.15.2.tgz`（`npm pack` exit 0、sha256 `eb6dd147aaa7867ed9e1646eee53e3b29bdc270bc5b07a1995f6335729bde39d`、npm の shasum `3188e0b0dc22077cbcf875f2f6cfbf189a41b2d3`、544 file）。展開先の `.output/server/chunks/nitro/nitro.mjs` に `expandHttp` が在る（`pack2` には無い）。`bin/jai-session.mjs` の sha256 は `pack2` と同じ `5cf81b43…`。この追記の commit は pack に入っていない（docs だけの差）。
+  - 実 SDK 0.2.0・worker 側（`581355c1` の plugin + `pack2` の実行子 = `pack3` と同じ sha256、`/tmp/bt-mcp-a/verify2/run7.log`）: `mcp__bantou`・`mcp__bt_stdio` を許可 → HTTP（query・header 付き）と stdio の道具が各 1 回 `isError=false`、MCP 側に `tools/call` が各 1 件、認証 header 一致。SSE の server は名前だけの notice。記録に検証用 token は 0 件。
+- 未実施・未検証:
+  - 許可を絞った受入・許可無しの受入（追記 48 の run5・run6）は `581355c1` では流し直していない。cap 側（Center の supervisor）の実 SDK の受入も流し直していない（center の code は `7935e35c` から変えていない）。
+  - 実物の bantou の MCP（常駐の Server・cap の daemon）への実呼出。受入の MCP は検証用の echo の server。
+  - 3 package の test 全体、`test:bun`、CI。Sam の独立レビューの結果。
+  - release・配備・既存 host の切替。worktree の後始末。
+- 残作業・阻害要因: Sam のレビューと、PR・pack 候補の採否、配備の判断待ち。
+- 後始末の残り: 追記 48 と同じ（`/tmp/bt-mcp-a/`、`/tmp/bt-mcp-b/sdk`、worktree `~/work/bantou-mcp-fix/A`・`B` と管理用 repo）。
+- 再開の手順:
+  1. #136 の comment で最終 SHA・PR・Sam の判断を読む。
+  2. `cd ~/work/bantou-mcp-fix/A && git status -sb` で origin と一致している事を確かめる。
+  3. 差分の test と worker の受入は追記 48 の再開の手順 3・4 と同じ command（`/tmp` が消えていたら受入の script は作り直しになる）。
+  4. レビューの指摘が在れば同じ branch に commit を積み、pack 候補を作り直す（`cd packages/server && npm pack --pack-destination <dir>`）。
