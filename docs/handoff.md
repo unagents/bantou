@@ -1253,7 +1253,7 @@ Resume notes for the session developing bantou (compact / session switch).
 - 未確認: skill dir の名前と SKILL.md の有無（パスが無いので照合できない）。Skillvol 側の登録内容。登録したパスが意図どおりか。
 - 記録: Sam へ messenger で回答。残作業は無い（修正の指示が来た時は別の作業として扱う）。
 
-## Issue #139: 指定実機の Tailscale の再ログイン用 URL の受け渡し（jai-LC-A、2026-12-23 21:00 UTC 時点。最新。本人の認証待ちで中断。broker と LAN 経由の受入は上の「2026-12-23 20:30 UTC 時点」の節のまま）
+## Issue #139: 指定実機の Tailscale の再ログイン用 URL の受け渡し（jai-LC-A、2026-12-23 21:00 UTC 時点。古い状態。最新は下の「2026-12-23 21:10 UTC 時点」の節。broker と LAN 経由の受入は上の「2026-12-23 20:30 UTC 時点」の節のまま）
 
 - 依頼: Sam 経由で、指定実機の Tailscale を既存の tailnet へ再ログインするための認証 URL を発行して非公開で返す事。認証は本人が行う。auth key・route 広告・ACL・Funnel・他のサービスの変更はしない。
 - 実施内容: 実機の tailscale の状態と prefs を読み取った。認証 URL は tailscaled が既に出していたので、`tailscale up` は実行していない。実機での変更は無い。URL は Sam へ messenger で返した（この文書と Issue には書かない）。
@@ -1273,3 +1273,16 @@ Resume notes for the session developing bantou (compact / session switch).
 - 旧い指定先との差: 旧は親 dir が存在しない。新は親 dir は在るが、別 user の 750 で agent の実行 user が入れない。
 - 未確認: `.claude/skills` が在るか、直下の skill 名と SKILL.md の有無（その一般 user からは見えない）。`bantou` user からの読み取り（sudo が要るので試していない）。Skillvol 側の登録内容。
 - 記録: Sam へ messenger で回答。残作業は無い（修正の指示が来た時は別の作業として扱う）。
+
+## Issue #139: 指定実機の Tailscale 経由の到達性の確認（jai-LC-A、2026-12-23 21:10 UTC 時点。最新。読み取りのみ。Tailscale 経由は未成立、待ち受けの変更は Sam の判断待ち）
+
+- 依頼: Sam 経由で、本人の認証の後の Tailscale の状態、作業 Mac からの Tailscale 経由の到達性、Center の認証つき MCP 接続の確認。route 広告・ACL・権限・サービスの変更はしない。
+- 実施内容: 実機と作業 Mac で読み取りと接続の試行だけを行った。実機での変更は無い。変更した file はこの追記だけ。log は作業 Mac の `.scratch/center-linux/out/ts-reach-203.log`（address を含むので公開しない）。
+- 確認できた事実: 実機の Tailscale は BackendState が Running で、tailnet の address が付いた。prefs は route 広告・tag・exit node・SSH とも無しのまま。作業 Mac から tailscale ping・ICMP は通り、TCP 22 は open。Center の port は Tailscale の address 宛てで接続できない（token 無し・token つきとも HTTP 000）。実機自身からの Tailscale address 宛ても 000。unit の ExecStart は `--bind` に LAN の address を 1 つ指定していて、Center の MCP の listen はその address だけ。既存 Server と Center の unit は前後で MainPID・NRestarts=0 が変わっていない。
+- source の読み取り（grep だけ。`args.ts` の全文は未読）: `--bind` は `http.listen(opts.port, opts.bind)` に渡る。wildcard（`0.0.0.0`・`::`）の扱いは `http.ts` と `center-endpoint.ts` に有る。
+- Sam へ出した案（どれも未実行）: (1) unit の `--bind` を `0.0.0.0` に変えて Center の unit だけ restart（推奨。全 interface で待ち受ける事になる。WAN 直結の interface の有無と firewall は未確認）。(2) Tailscale の address に差し替え（LAN が止まる）。(3) 複数 address の待ち受けを code で足す（binary の作り直しと再配備）。(4) Tailscale 側の中継を足す（Tailscale の設定変更、sudo が要る可能性）。
+- 未実施・未検証: 待ち受けの変更。Tailscale 経由の 401・200。wildcard bind の実機での動作。Desktop からの実接続、利用者による初回の本番 session。
+- 再開の手順:
+  1. Sam の返答を読む（どの案にするか。2026-12-23 20:55 UTC の指示では、別のネットワーク変更はまだしない）。
+  2. 案 (1) の時: 実機の unit file を退避 → ExecStart の `--bind` を変更 → `systemctl --user daemon-reload` → `systemctl --user restart bantou-center` → 作業 Mac から LAN と Tailscale の両方の address で token 無し 401・token つき 200 を確かめる → 既存 Server の MainPID・NRestarts を前後で照合する。戻す時は退避した unit file を戻して同じ手順で restart。
+  3. 結果と Desktop の設定方法を Sam へ返し、#139 に記録して、この節を更新する（address・port・token は公開の場に書かない）。
