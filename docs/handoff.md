@@ -1245,3 +1245,10 @@ Resume notes for the session developing bantou (compact / session switch).
 - 痕跡: `~/.claude/projects` に、既存 Server の cap が skillhub という名前の dir で作業した履歴が 56 件ある。その作業 dir 自体は `~/work` と `/opt/bantou-server` の深さ 5 までには残っていない。
 - 未確認: それより深い階層、他の user の home、その user で読めない所。
 - 記録: Sam へ messenger で回答。残作業は無い（導入の指示が来た時は別の作業として扱う）。
+
+## 指定実機の Skillvol のマウント先の確認（jai-LC-A、2026-12-23 20:55 UTC 時点。読み取りのみ。#139 の最新状態は上の「2026-12-23 20:30 UTC 時点」の節のまま）
+
+- 依頼: Sam 経由で、指定実機の `/opt/bantou/.claude/skills`（Skillvol のマウント先として登録したパス）の読み取り確認。mkdir・mount/unmount・chmod・sudo・設定修正・再起動はしていない。変更した file は無い（この追記だけ）。
+- 確認できた事実: パスは存在しない。`/opt` は root:root の 755 で、その下の `/opt/bantou` が No such file or directory（親から無い）。findmnt は対象パスそのものも、それを含むマウントも空。FUSE 系は `fusectl` だけで、`/opt` 配下のマウントは無い。`skillvol-agent.service` は user unit で、接続に使った一般 user で動いており active/running。その log に `EACCES: permission denied, mkdir '/opt/bantou/.claude/skills'` が 5 秒おきに出ている（取得した 100 行中 93 行が該当パス）。既存 Server の unit の User は `bantou`、cwd は `/opt/bantou-server`。
+- 未確認: skill dir の名前と SKILL.md の有無（パスが無いので照合できない）。Skillvol 側の登録内容。登録したパスが意図どおりか。
+- 記録: Sam へ messenger で回答。残作業は無い（修正の指示が来た時は別の作業として扱う）。
