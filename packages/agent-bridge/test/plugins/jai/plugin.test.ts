@@ -10,7 +10,7 @@ import { runContractSuite } from "@agent-hand/bantou-agent-bridge/runtime/testin
 import { testDeps } from "@agent-hand/bantou-agent-bridge/runtime/testing";
 import { createJaiPlugin, jaiCatalogNow, jaiProjectKeyPlace, jaiProjectKeyState } from "../../../src/plugins/jai/plugin.ts";
 import { JAI_SDK_PINNED_VERSION, JAI_SDK_STAMP, jaiAddonName } from "../../../src/plugins/jai/sdk.ts";
-import { jaiSchemaInstruction } from "../../../src/plugins/jai/run.ts";
+import { jaiSchemaInstruction, jaiWorkerAllows } from "../../../src/plugins/jai/run.ts";
 
 const fixture = fileURLToPath(new URL("./fixtures/fake-jai-session.mjs", import.meta.url));
 const catalog = { schemaVersion: 1 as const, recommendedModelId: "m", models: [{ id: "m", label: "M", value: "m" }] };
@@ -88,6 +88,30 @@ describe("jai plugin", () => {
     const evs = await all(begin(inst, req({ input: { text: "ask" } }), sig()));
     assert.equal(reached, 0);
     assert.equal(end(evs).result.finalText, "denied worker run: approval is not available");
+  });
+  test("worker: 許可は permissionPolicy に明示した MCP の道具だけ（拒否が先・他は断る）", () => {
+    const t = "mcp__bantou__bash";
+    const rows: [string[] | undefined, string[] | undefined, string, boolean][] = [
+      [["mcp__bantou"], [], t, true], // server 単位（Server の worker が渡す形）
+      [[t], [], t, true],
+      [["mcp__bt_stdio__echo"], ["Bash(git clone:*)"], "mcp__bt_stdio__echo", true], // 関係の無い禁止は効かない
+      [undefined, undefined, t, false],
+      [[], [], t, false],
+      [["mcp__bantou__other"], [], t, false],
+      [["mcp__ban"], [], t, false], // 前方一致では通さない
+      [["*"], [], t, false],
+      [["mcp__bantou__*"], [], t, false],
+      [["mcp__bantou"], [t], t, false], // 競合は拒否が先
+      [[t], ["mcp__bantou"], t, false],
+      [["mcp__bantou"], ["mcp__bantou__*"], t, false],
+      [["mcp__bantou"], ["mcp__bantou__bash(rm:*)"], t, false],
+      [["shell"], [], "shell", false], // 組み込みの道具は明示が在っても通さない
+      [["AskUserQuestion"], [], "AskUserQuestion", false], // 対話の質問
+      [["mcp__a"], [], "mcp__a___t", false], // server の境目がどちらとも読める名前
+    ];
+    for (const [allowedTools, disallowedTools, name, want] of rows) {
+      assert.equal(jaiWorkerAllows({ allowedTools, disallowedTools }, name), want, JSON.stringify({ allowedTools, disallowedTools, name }));
+    }
   });
   test("interactive: 続き・割り込み・許可の allow / deny", async () => {
     for (const [decision, text] of [["allow", "allowed"], ["deny", "denied no"]] as const) {
