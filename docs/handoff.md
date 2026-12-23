@@ -1684,3 +1684,9 @@ Resume notes for the session developing bantou (compact / session switch).
 - 確認できた事実: 親 `feat/kuroco-rc2-integration-91` の remote の先頭は 36cb3753 から bb07e6dd へ早送りで進んでいた（4 commit: 9ab607c7・805b9abb・c4ac2cfe・bb07e6dd）。進んだ分の file は `packages/agent-bridge/src/kuroco/sdk.ts`・`packages/center/src/daemon.ts`・`packages/center/src/kuroco-sdk.ts`・`packages/server/server/utils/bantou/daemon.ts` とその試験・文書で、#83 の変更 file との重なりは無い（`comm -12` で 0 件）。
 - この branch の base は 36cb3753 のまま（rebase していない）。bb07e6dd の上での試験は未実施。
 - 親の bb07e6dd は Center の起動時に kuroco SDK を設定する（commit の題による。中身は未読）。`agentModels` の結線はこの設定の後に置く想定だが、未確認。
+
+### #83 の追記（2026-12-23T23:29Z 時点。PR を出した後の状態）
+
+- PR: https://github.com/unagents/bantou/pull/156 （`feat/83-rc2-admin-ui` → `feat/kuroco-rc2-integration-91`、OPEN、作成直後の確認で MERGEABLE）。code の commit は b7f33b27（base 36cb3753）。この追記は docs だけの後続 commit。
+- 未実施のまま: PR の review・merge、bb07e6dd の上での試験、上の「未実施・未検証」の各項目。
+- 再開手順: PR #156 の review の結果を見る。親が merge した後に `daemon.ts` の結線と e2e の mock への `agentModels` の追加を進める。
