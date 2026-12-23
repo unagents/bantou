@@ -1684,7 +1684,7 @@ Resume notes for the session developing bantou (compact / session switch).
   3. 試験を流す: `cd packages/center && node ../../scripts/test-guard/run.mjs node --import tsx --test --test-timeout=60000 test/launch-options-env-precedence.test.ts`（先に `bun install --frozen-lockfile` と `packages/protocol` の `bun run build`）。
   4. 共通型へ載せるなら、`agent-bridge/src/plugins/codex/launch.ts` の `CodexLaunchOptions` と `center/src/agents/codex/conversation.ts` を変える前に、上の 5 件目の試験（option の key）を新しい形へ書き換える。供給元 `sessions.ts` の変更は write set の持ち主と調整する。
 
-### 追記: #126 codex の許可・参照フォルダを型付きの option へ載せた（2026-12-24 JST。上の追記より新しい。この節が最新）
+### 追記: #126 codex の許可・参照フォルダを型付きの option へ載せた（2026-12-24 JST。上の追記より新しい。下に更に新しい追記が在る）
 
 - 対象 branch・worktree: `refactor/cap-launch-options-126-resolver`、`wt-bt-k-opt-126r`（担当 jai-BT-K-OPT）。draft PR #154（base は `feat/kuroco-rc2-integration-91`）。この追記の前の HEAD は 877f7853。src と試験の commit は 81ced3eb。
 - 依頼（Sam、2026-12-23T23:09Z）: `sessions.ts`・`remote-control.ts` の起動オプション採用と共通型の供給箇所に限って write set を追加で承認。既存挙動を維持した単一の型付き resolve 入口を実際の起動経路に通し、Codex の permission・addDirs も確定型へ。最小差分で PR #154 に載せる。
@@ -1710,3 +1710,25 @@ Resume notes for the session developing bantou (compact / session switch).
   1. `gh pr view 154 -R unagents/bantou --json state,isDraft,headRefOid,statusCheckRollup` で PR と CI を確かめる。
   2. `cd wt-bt-k-opt-126r && git status --short && git log --oneline -4`。
   3. 入口を寄せるなら `remote-control.ts` の `conversationLaunch`（710 行目〜）と `sessions.ts` 736〜750 行目を読み、上の 11 file の試験を先に流してから変える。予備の道（`i.permissionMode`・`i.addDirs()`）を消すなら、起動の組み立てを通らない試験の `setup` を先に直す。
+
+### 追記: #126 単一入口の試験の追加と、参照フォルダの供給元の読み取り（2026-12-24 JST。上の追記より新しい。この節が最新）
+
+- 対象 branch・worktree: `refactor/cap-launch-options-126-resolver`、`wt-bt-k-opt-126r`（担当 jai-BT-K-OPT）。draft PR #154。この追記の前の HEAD は c73beb1e。試験の commit は f5a6ba31。src は変えていない。
+- 実施内容: `packages/center/test/launch-options-single-entry.test.ts` に 1 件足した。実物の `createRemoteControlSupervisor` で `conversationLaunch` を 2 回呼び、間に `setAddDirs` を挟んで、結果の option の `addDirs` が写した今の値に、`permissionMode` が project の値になる事を確かめる。
+- 確認できた事実（コードの読み取り。試験ではない）:
+  - `e.addDirs` を書くのは `remote-control.ts` の `setAddDirs`（839 行目）と `add` だけ。`setAddDirs` の呼び手は `sessions.ts` の 2339・2403 行目の 2 か所で、どちらも `rec.settings`・`common` を書いた直後に `composeAddDirs` の値を渡す。保存に失敗した時は `setAddDirs` の前で throw する。
+  - `rec.settings` を書く残りの 3 か所（`sessions.ts` 1147・1663・1700 行目）が書き換えるのは `mcpServers`・`memory`。
+  - `supervisor.add(` の呼び手は grep で 8 か所（1901・2090・2283・2522・2584・3231・3286・3318 行目）で、どれも `addOpts(rec)` を渡す。`addOpts` は `instrOpt` 経由で `composeAddDirs` の値を載せる。
+  - `conversationFactoryFor(` の呼び手は `sessions.ts` 732 行目の 1 か所。一時チャット（`temp/temp-chats.ts` 277 行目）は自前で `permissionPolicy` を組む。
+- 検証の結果（macOS、commit 前の同じ中身の作業 tree。log は `.scratch/bt-k-opt/logs/` の r7、git の対象外）:
+  - center の `bun run typecheck`: 終了コード 0。
+  - center の 8 file（single-entry・env-precedence・parity・conversation-codex-supervisor・conversation-codex-sessions-x4・conversation-codex-launch-args・agents-codex-launch・agent-conversation）: tests 148・pass 148・fail 0・skipped 0。
+- 未実施・未検証（完了ではない）:
+  - `sessions.ts`・`remote-control.ts` は変えていない（Sam が 2026-12-23T23:09Z に追加で承認した write set は未使用）。入口は `conversationLaunch` → `adapter.buildLaunch` のままで、名前つきの関数 1 つへ寄せる変更はしていない。`sessions.ts` は今も `permissionMode: rec.permissionMode` と `addDirs` を `ConversationCreateInput` に渡す（option が無い時の予備）。
+  - `rec.settings`・`common` と `e.addDirs` がずれない事は上の読み取りだけで、session manager と実物の supervisor を両方通した試験は無い。`rec.permissionMode` を作成の後に書き換える道が無い事も grep の範囲でしか見ていない。
+  - 設定の再起動・`setModel`・`setAgentOption` の新しい試験、親 #135 が置換する経路との重なりの確認、center・agent-bridge の全件試験、実 CLI・実 API、desktop の E2E、Linux、PR #154 の CI の結果の確認。
+- 残作業: `conversationLaunch` を名前つきの入口へ寄せる差分の要否の判断（Sam・親 BT-K-A）。親による PR #154 の合流・後始末。
+- 再開の手順:
+  1. `gh pr view 154 -R unagents/bantou --json state,isDraft,headRefOid,statusCheckRollup` で PR と CI を確かめる。
+  2. `cd wt-bt-k-opt-126r && git status --short && git log --oneline -5`。
+  3. 入口を寄せるなら `remote-control.ts` の `conversationLaunch`（710 行目〜）と `sessions.ts` 732〜756 行目を読み、上の 8 file の試験を先に流してから変える。
