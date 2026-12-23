@@ -1,0 +1,13 @@
+{
+  "version": "0.1.0-rc.1",
+  "agents": {
+    "codex": {
+      "entry": "./codex.mjs",
+      "models": [
+        { "key": "GPT-5.4", "value": "gpt-5.4" },
+        { "key": "gpt-5.4", "value": "gpt-5.4" }
+      ],
+      "defaultModel": "GPT-5.4"
+    }
+  }
+}

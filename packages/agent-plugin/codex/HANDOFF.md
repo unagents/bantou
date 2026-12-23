@@ -1,0 +1,74 @@
+# 引継ぎ: Codex agent plugin（Kuroco rc.2、#134 BT-K-CODEX）
+
+- issue: unagents/bantou #134（親 #82、全体 #81）
+- branch: `feat/codex-kuroco-rc2-plugin-134`（worktree `wt-bt-k-codex-134`）
+- 基点: 親の統合 branch `feat/kuroco-rc2-integration-91` の `36cb3753`（作業の開始時は `e12ff870`。2026-12-24 に fast-forward した）
+- 変更の範囲: `packages/agent-plugin/codex/` の中だけ。agent-bridge・Center・Server・Claude plugin は変えていない。
+
+## 最新の状態（2026-12-24）
+
+実装・偽 codex での test・pack までは済み。実物の codex CLI での確認は未実施。
+
+### 1. 既存資産と差分の表（終了条件 1）
+
+既存の Codex 実行部（`packages/agent-bridge/src/plugins/codex/`）は変えずに import して使う。plugin が足したのは、Kuroco の Framework との間の写しだけ。
+
+| 項目 | 既存の実行部（再利用） | plugin の差分（`src/codex.ts`） |
+| --- | --- | --- |
+| 実行の入口 | `interactive.ts:73` `startInteractive`（codex app-server） | `defineModel` の query から呼び、RuntimeEvent を 9 種の MessageWriter へ写す |
+| model | `interactive.ts:149` `req.modelValue` を渡す | manifest の key ごとの named export を作り、その value を modelValue にする |
+| resume・session id | `interactive.ts:153` `resumeThreadId: req.resumeRef`、`provider_session` の event（`interactive.ts:172`） | `resume` を渡す。thread id を message の sessionId にする。`sessionId` の指定は起動前に失敗にする |
+| 承認・質問 | `interactive.ts:46` `decisionToAskReply` | `canUseTool` の allow / deny を答えに写す。`canUseTool` が無い時・不正な戻り値・例外は拒否にする |
+| 許可の方式 | `launch.ts:18` `PERMISSION_MODE_TO_CODEX`、`run.ts:71` `ignoredPolicyItems` | 適用しない項目を notice（`permission_policy_ignored`）で知らせる |
+| abort | `interactive.ts:366` `interruptNow`（`turn/interrupt`） | `abort()` から呼び、その turn を `aborted` の result で終える。同じ query の次の入力は続けて受ける |
+| codex の path・版 | `path.ts:46` `resolveCodex`、`path.ts:8` `CODEX_MIN_VERSION = "0.174.0"` | env の `BANTOU_CODEX_PATH` を渡す。実行できない・版が古い時は失敗にする |
+| 落ちた時 | 実行部が 1 回だけ起こし直し、2 回目は `run_end`（error） | result を 1 件出して終える |
+
+対応していない入力（起動前に失敗にする）: `systemPrompt` の文字列、`outputFormat`、`sandbox`（false 以外）、`sessionId`。`attachments` は result の error で終える。
+
+既存の candidate・PR の再利用:
+
+| 物 | 元 | 扱い |
+| --- | --- | --- |
+| `vendor/kuroco-contract/` | Claude plugin（#119、PR #129）の vendor | 同一の複製（`diff -rq` で差なし） |
+| `tsconfig.json`・`.gitignore` | Claude plugin | 同一 |
+| `scripts/build.mjs`・`pack.mjs`・`verify-pack.mjs` | Claude plugin | Codex 用に 14 行・2 行・4 行（diff の行数）を変えた |
+| `test/fixtures/fake-codex.mjs` | agent-bridge の偽 app-server（`test/plugins/codex/fixtures/fake-interactive-app-server.mjs`） | `--version` だけ足して import する |
+| `src/codex.ts`・`test/run.mjs`・`README.md`・`manifest.json` | 新しく書いた | — |
+
+#134 を指す既存の PR・remote branch は、作業の開始時点で無かった。
+
+### 2. 実装と検証（終了条件 2・3）
+
+manifest の model: key `GPT-5.4` と別名 `gpt-5.4`（どちらも value `gpt-5.4`）。既定は `GPT-5.4`。
+
+`36cb3753` の上の作業 tree で実施（macOS arm64、node v24.16.0、bun 1.3.13）:
+
+- 型検査: `tsc --noEmit` exit 0（`wt-server-jai-pack` の typescript 5.9.3 を明示して実行）。
+- build: ok、keys=GPT-5.4,gpt-5.4。
+- pack: `bantou-agent-plugin-codex-0.1.0-rc.1.tar.gz`、sha256 `286e1baa3f56bc6cc76e7571bf9bc8456ad2fac43185368266aafe61db7fe3bd`、28963 bytes。
+- verify-pack: node・bun とも ok。
+- test（`test/run.mjs`、偽 codex）: node・bun とも 25 passed, 0 failed。
+  - 見ている事: 別名・未知 key の export、1 turn、複数 turn、resume、起動前の失敗、codex の path・版、承認（allow・deny・不正・無し）、質問、abort、abort→継続、途中で落ちた時、許可の項目の notice、systemPrompt の preset、画像、attachments、一時 dir が残らない事。
+
+### 3. 未検証・未実施
+
+- 実物の codex CLI・実 API での確認は未実施。実 CLI 用の script は作っていない（Claude plugin の `real-run.mjs`・`real-scenarios.mjs` に当たる物は無い）。
+- verify-pack は `createAgent`・`loadAgent` を呼んでいない（pack を import して key を見るだけ）。
+- `package.json` の `typecheck` が指す tsc（`../../agent-bridge/node_modules/.bin/tsc`）は、この worktree に無かった。型検査は別の worktree の tsc で行った。依存を入れた環境での `npm run typecheck` は未確認。
+- resume の test は id `th-1` だけ。偽 app-server が知らせを `th-1` 固定で出すため、他の id での resume は偽 codex では確認できていない。
+- 入力が尽きた時に thread id が未確定なら最長 15 秒待ってから close する（`src/codex.ts`）。15 秒という値は実機で確かめていない。
+- Linux・Windows では実行していない。
+
+### 4. 残作業と再開の手順
+
+- PR 番号・head・#82 への通知は、この文書の末尾の「追記」に記す。
+- 親への merge・待機は行わない（#134 の指示）。
+- 再開する時:
+  1. `cd wt-bt-k-codex-134/packages/agent-plugin/codex`
+  2. `node scripts/build.mjs && node scripts/pack.mjs && node scripts/verify-pack.mjs`
+  3. `node test/run.mjs && bun test/run.mjs`
+  4. 実 CLI の確認をするなら、codex 0.174.0 以上と、実 API を使う許可を先に確かめる。
+- local だけに在る物: `.scratch/bt-k-codex/`（作業の覚え・検証の出力・退避した Claude 版の複製）。成果物ではない。
+
+## 追記
