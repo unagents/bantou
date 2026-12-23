@@ -37,6 +37,8 @@ let invalid = 0;
 let emptyId = 0;
 const open = [];
 const dirs = [];
+// 場面の外で例外が出て末尾の片付けに届かなかった時も、一時 dir は消す
+process.on('exit', () => { for (const d of dirs) { try { rmSync(d, { recursive: true, force: true }); } catch { /* 残りは利用側が ls で見る */ } } });
 const tempDir = (tag) => { const d = mkdtempSync(join(tmpdir(), 'bantou-119-real' + tag + '-')); dirs.push(d); return d; };
 
 function promptStream() {
@@ -113,7 +115,9 @@ async function finish(s) {
 }
 
 const brief = (t) => ({ result: t.result, kinds: t.kinds, timedOut: t.timedOut, done: t.done, sessionIdCount: t.ids.size });
-const fail = (e) => ({ pass: false, error: String(e && e.message).slice(0, 200) });
+// 例外の文面に session id や一時 dir の絶対 path が入り得るので、伏せてから出す
+const redact = (t) => t.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '<id>').split(tmpdir()).join('<tmp>');
+const fail = (e) => ({ pass: false, error: redact(String(e && e.message)).slice(0, 200) });
 const echo = (v) => `次の文字列だけをそのまま返してください。道具は使わないでください: ${v}`;
 const report = { summary: true, key, selected, scenarios: {} };
 let sidA = null;
@@ -234,7 +238,8 @@ if (want('question')) {
 
 // session id の切替: /clear を入力として送り、その後の message の sessionId を見る。
 // /clear で id が替わるかは CLI 次第なので合否にせず、switched として記録する。
-// 合否は「切替の有無に関わらず、後の入力が 1 種類の id で success になり、替わった後に古い id が出ない事」。
+// 合否は切替を要求しない。見るのは「後の入力が success で、その message の id が 1 種類である事（旧い id と新しい id が混ざらない事）」。
+// README の「/clear で id が替わる」「/clear を送った入力に新旧の id が現れる」は、switched・mixedIdsInClearTurn の報告値で見る（合否には入れない）。
 if (want('switch')) {
   try {
     const cwdS = tempDir('S');
@@ -257,15 +262,21 @@ if (want('switch')) {
     const end = await finish(s);
     const afterIds = new Set([...t3.ids, ...t4.ids]);
     const switched = afterIds.size > 0 && [...afterIds].every((id) => !t1.ids.has(id));
-    const oldIdAfterSwitch = switched ? false : null;
+    const mixedOldAndNewAfter = [...afterIds].some((id) => t1.ids.has(id)) && [...afterIds].some((id) => !t1.ids.has(id));
     report.scenarios.switch = {
       first: brief(t1), clear: brief(t2), clearWaitMs: CLEAR_MS, clearAbort, clearSettled,
       after: brief(t3), afterContains: t3.text.includes(B2), recall: brief(t4), recallsFirst: t4.text.includes(A1),
-      switched, afterSessionIdCount: afterIds.size, oldIdAfterSwitch,
-      mixedIdsInClearTurn: t2.ids.size > 1, ended: end.ended, afterClose: end.extraKinds,
+      switched, afterSessionIdCount: afterIds.size, mixedOldAndNewAfter,
+      mixedIdsInClearTurn: t2.ids.size > 1,
+      // /clear の入力の message が、切替前の id（t1 の id）と切替後の id（後の入力の id）をそれぞれ含むか。値は出さない
+      clearHasOldId: [...t2.ids].some((id) => t1.ids.has(id)),
+      clearHasNewId: [...t2.ids].some((id) => afterIds.has(id) && !t1.ids.has(id)),
+      clearHasOtherId: [...t2.ids].some((id) => !t1.ids.has(id) && !afterIds.has(id)),
+      clearSessionIdCount: t2.ids.size,
+      ended: end.ended, afterClose: end.extraKinds,
       pass: t1.result === 'success' && t1.ids.size === 1 && clearSettled
         && t3.result === 'success' && t3.text.includes(B2) && t4.result === 'success'
-        && afterIds.size === 1 && end.ended && end.onlyStatus,
+        && afterIds.size === 1 && !mixedOldAndNewAfter && end.ended && end.onlyStatus,
     };
   } catch (e) { report.scenarios.switch = fail(e); }
 }
