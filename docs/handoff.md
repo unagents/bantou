@@ -780,3 +780,11 @@ This supersedes the "waiting for sam on the bind address" state in the two entri
 - 含めていない物: .codex/（Bearer トークンを含む config.toml）、.jai-command-runs/、packages/pty-wrapper/target。
 - 残作業・阻害要因: GitHub への push の認証。フォルダ削除は未実施（push 完了まで不可）。
 - 再開手順: 1) 認証方法を決める（例: `git -c credential.helper='!gh auth git-credential' push origin feat/center-system-daemon`）。2) 上記 branch と worktree の未 commit 分を push・commit。3) 全て origin に在る事を `git log --branches --not --remotes=origin` で確認。4) 削除の可否を利用者に確認して実行。
+
+## ワークスペース片付け: 完了（2026-12-23 記録、最新。上の「中断」は古い状態）
+
+- 未 push の branch はすべて origin に push 済み。diverge していた fix/jai-project-auth-117 は backup/fix-jai-project-auth-117-local-20261223 に退避した。
+- stash@{0} は backup/stash0-20261223、release-work の入れ子 clone の 6afcc0b9 は backup/release-work-clone-0.1.112-20261223 に退避した。
+- push は gh auth token を使った一時 URL で行った（設定には保存していない）。
+- 退避しなかったもの: .codex/（Bearer トークンを含む）、.jai-command-runs/、pty-wrapper/target、.release-work のログ類、tmp-merge-resolve.py、issue-123/.local。
+- test・typecheck は未実施。この作業フォルダは削除済み。復元は origin（GitHub unagents/bantou）から clone する。
