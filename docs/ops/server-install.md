@@ -288,7 +288,7 @@ center の discovery（`server_peers` / `remote_list`）に現れることを確
 
 ## JAI の実行子を server 単独の npm 配布で届ける（#131。bantou 0.15.2 から）
 
-> 2026-12-24 の状態: branch `fix/server-jai-worker`（#131 の `fix/server-jai-pack` を合流済み）の中身。**npm への公開・初回の対象 host の実切替はしていない。** 実行子の entry とその場所を常駐本体へ渡す所は #131、それを使って JAI の worker を起こす側（registry・Worker・実行経路）は #130 の分で、`fix/server-jai-worker` で両方を合わせた（合流 e8d4055b）。両方が入った版（0.15.2）でないと server で JAI は動かない。
+> 2026-12-24 の状態: branch `fix/server-jai-worker`（#131 の `fix/server-jai-pack` を合流済み）の中身。**npm へは dist-tag `next` で 0.15.2 を公開済み（`latest` は 0.15.1 のまま）。初回の対象 host 1 台だけを 0.15.2 に固定し、SDK・Project の鍵を置いて JAI を有効にし、service 本体を通した実応答を確かめた（2026-12-24。下の「確かめた事」）。`latest` への移行と他の host の切替はしていない。** 実行子の entry とその場所を常駐本体へ渡す所は #131、それを使って JAI の worker を起こす側（registry・Worker・実行経路）は #130 の分で、`fix/server-jai-worker` で両方を合わせた（合流 e8d4055b）。両方が入った版（0.15.2）でないと server で JAI は動かない。
 
 ### 何が package に入るか
 
@@ -361,4 +361,12 @@ SDK か鍵が無い host では、許可しても server-info の `agents` に `
 - 合流後も確かめていない: 実 SDK・実鍵での JAI の実応答、npm への公開、実 host での更新と切戻し。
 - 初回の対象 host で確かめた前提（2026-12-24、読み取りだけ）: service は専用の利用者で動き、server root はその利用者だけが読める（750）。接続に使う利用者が password なしで出来るのは service の start/stop/restart/status・daemon-reload・journal の読み取りまでで、service の利用者にはなれなかった。JAI の有効化（SDK の配置と Project の鍵の有無の確認、`config.json` の `agents.allowed` の変更）は service の利用者か root で行う。その権限が無い接続では進められない。unit は `bantou@latest` を追うので、`latest` へ公開すると `latest` を追う host は対象 1 host に限らず上がる。1 host だけで試すなら `next` で出し、その host の unit だけを版指定に替える（unit の書換えにも root が要る）。この回は公開・配備・実応答とも未実施。
 - 公開の試し（2026-12-24）: 既存の release 経路の host で `npm publish <tgz> --tag next` の dry-run は通った。実行は `+ bantou@0.15.2`・`PUT 202` を返したが、その後の registry の読み戻しに 0.15.2 は現れず、**公開の成立は未確認**。対象 host の版固定は行っていない（`docs/handoff.md` の追記 43）。実 SDK 0.2.0 での JAI の実応答は、pack の実物の隔離起動で成立した（対象 host ではない）。
-- 確かめていない（#131 の時点の記録。上の 2 行が新しい）: npm への公開、初回の対象 host を含む実 host での更新・SDK の配置・JAI の起動、`--tag next` による段階の配布と `dist-tag` による切戻し、常駐本体が `BANTOU_JAI_SESSION_ENTRY` を読んで worker を起こす経路（別 branch）、server の test 全体と CI。
+- 初回の対象 host での配備と実応答（2026-12-24。**上の 2 行の「未確認」「未実施」を置き換える最新の状態**。数字と手順は `docs/handoff.md` の追記 44）:
+  - 公開: registry を 1 回読み直し、`dist-tags` は `latest=0.15.1`・`next=0.15.2`、0.15.2 の shasum は公開した tgz と同じ、tarball は 200 だった。再公開はしていない。
+  - 版固定: 対象 host の unit を `/var/backups/bantou-server.service.pre-0.15.2` に退避し、`ExecStart` を `bantou@0.15.2` にした。`server.ready` の版は 0.15.2。
+  - SDK: 既存の release 経路の host の `gh` の認証で正規の tgz を取り、SHA-256 が `sdk.lock.json` と合う事を両側で見てから、service の利用者で `sdk.mjs --tgz` を流した。置き場は `<server root>/.local/share/bantou/jai-sdk/0.2.0/`（700、完了の印あり）。
+  - 認証: Project `jai` の鍵 1 項目だけを `<server root>/.config/jai-tui/project.json`（600、dir 700、key は `apiKey` だけ）に置いた。値は ssh の pipe だけを通し、引数・log・Issue に出していない。個人の認証と旧設定の全体は写していない。
+  - 有効化: `config.json` を `config.json.pre-jai` に退避し、`agents.allowed` を `["claude","jai"]` にして再起動した。**再起動の直後は broker への登録の前で、server-info が「peer が見つからない」で返らない事がある**（1 回目は返らず、約 1 分半後の問い合わせでは返った）。返った server-info は version 0.15.2、agents は `claude` と `jai`（既定 model `gpt-6.1-sol`、model 23 件）。
+  - 実応答: service 本体へ `jai`・`gpt-6.1-sol` の launch を 1 回送り、report は `status=success`（約 7.6 秒）。その間の server log に鍵と SDK の path は無く、実行子の残りは 0、service の再起動は 0 回。受入で出来た cap dir は消した。
+  - 確かめていない: desktop の画面からの JAI 指定・停止・再開、実 SDK での `unknown-model`・`unknown-plugin` の断り、切戻しの実演（退避の書き戻し）、`latest` への移行と自己更新での波及。
+- 確かめていない（#131 の時点の記録。上の 3 項が新しい）: npm への公開、初回の対象 host を含む実 host での更新・SDK の配置・JAI の起動、`--tag next` による段階の配布と `dist-tag` による切戻し、常駐本体が `BANTOU_JAI_SESSION_ENTRY` を読んで worker を起こす経路（別 branch）、server の test 全体と CI。
