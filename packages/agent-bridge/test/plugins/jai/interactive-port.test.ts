@@ -56,11 +56,11 @@ test("起動 → ready（status idle）→ 最初の発言が流れ、run.comple
   await t.h.close();
 });
 
-test("start の項目が橋に渡る（MCP は stdio だけ）。setModel は待機中ならすぐ、run 中なら run の終わりに届く。許可の方式は未対応", async () => {
+test("start の項目が橋に渡る（MCP の SSE と未解決の参照は付けない）。setModel は待機中ならすぐ、run 中なら run の終わりに届く。許可の方式は未対応", async () => {
   const t = start({
     mcpServers: [
       { name: "ok", type: "stdio", command: "node", args: ["--x=${HOME_X}"], env: { K: "${HOME_X}" } },
-      { name: "web", type: "http", url: "http://x/secret-url" },
+      { name: "web", type: "sse", url: "http://x/secret-url" },
       { name: "gone", type: "stdio", command: "node", env: { K: "${NO_SUCH_VAR_X}" } },
     ],
     env: { HOME_X: "v1" }, instructions: "be brief",

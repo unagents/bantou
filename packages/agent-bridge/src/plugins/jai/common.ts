@@ -5,6 +5,7 @@ import type { RuntimeEvent } from "../../runtime/events.ts";
 import type { NormalizedOutput } from "../../runtime/normalize.ts";
 import { JAI_DEFAULT_AGENT_ID } from "./options.js";
 import type { JaiSdkDriverOptions, JaiSdkDriver } from "./sdk-driver.js";
+import type { JaiMcpServer } from "./sdk-types.js";
 import type { JaiSessionLaunch } from "./session-launch.js";
 import { createJaiSession, type JaiApprovalAnswer, type JaiSession, type JaiSessionOptions } from "./session.js";
 
@@ -58,7 +59,7 @@ export function toRuntime(out: NormalizedOutput): RuntimeEvent | null {
 export const codeOfNotice = (code: string): RunErrorCode | null =>
   code === "auth_required" ? "auth_missing" : code === "jai_error" || code === "jai_limit" || code === "jai_sdk_failed" ? "provider_error" : null;
 
-type StdioMcp = { command: string; args?: string[]; env?: Record<string, string> };
+const isStrRec = (v: unknown): v is Record<string, string> => typeof v === "object" && v !== null && !Array.isArray(v) && Object.values(v).every((x) => typeof x === "string");
 const ENV_REF = /\$\{([A-Za-z_][A-Za-z0-9_]*)(:-([^}]*))?\}/g;
 const expandRefs = (s: string, env: Record<string, string | undefined>): string => s.replace(ENV_REF, (_m, n: string, _d, def: string | undefined) => env[n] ?? def ?? "");
 const missingRef = (v: string, env: Record<string, string | undefined>): boolean => [...v.matchAll(ENV_REF)].some((m) => m[2] === undefined && env[m[1] ?? ""] === undefined);
@@ -67,21 +68,32 @@ const missingRef = (v: string, env: Record<string, string | undefined>): boolean
 export const withPathText = (text: string, paths: readonly string[]): string => text + paths.map((p) => ` ${p} `).join("");
 
 /**
- * MCP を SDK が起こせる物（stdio）と付けられない物の名前に分ける。`${VAR}` は子の env で展開し、参照先が無い物は unresolved（付けない）。
- * 出すのは名前だけ（args・env の値は出さない）。
+ * MCP を SDK に渡せる物（stdio・Streamable HTTP）と付けられない物の名前に分ける。`${VAR}` は子の env で展開し、参照先が無い物は unresolved（付けない）。
+ * SSE・形の違う定義・http(s) で始まらない url は dropped。出すのは名前だけ（args・env・url・headers の値は出さない）。
  */
-export function jaiStdioMcp(defs: McpServerDef[] | undefined, env: Record<string, string | undefined> = {}): { servers: Record<string, StdioMcp>; dropped: string[]; unresolved: string[] } {
-  const servers: Record<string, StdioMcp> = {};
+export function jaiStdioMcp(defs: McpServerDef[] | undefined, env: Record<string, string | undefined> = {}): { servers: Record<string, JaiMcpServer>; dropped: string[]; unresolved: string[] } {
+  const servers: Record<string, JaiMcpServer> = {};
   const dropped: string[] = [];
   const unresolved: string[] = [];
+  const expandAll = (r: Record<string, string>): Record<string, string> => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, expandRefs(v, env)]));
   for (const d of defs ?? []) {
-    if (d.type !== "stdio" || !d.command) { dropped.push(d.name); continue; }
-    if ([...(d.args ?? []), ...Object.values(d.env ?? {})].some((v) => missingRef(v, env))) { unresolved.push(d.name); continue; }
-    servers[d.name] = {
-      command: d.command,
-      ...(d.args ? { args: d.args.map((a) => expandRefs(a, env)) } : {}),
-      ...(d.env ? { env: Object.fromEntries(Object.entries(d.env).map(([k, v]) => [k, expandRefs(v, env)])) } : {}),
-    };
+    if (d.type === "stdio" && d.command) {
+      if ([...(d.args ?? []), ...Object.values(d.env ?? {})].some((v) => missingRef(v, env))) { unresolved.push(d.name); continue; }
+      servers[d.name] = {
+        command: d.command,
+        ...(d.args ? { args: d.args.map((a) => expandRefs(a, env)) } : {}),
+        ...(d.env ? { env: expandAll(d.env) } : {}),
+      };
+      continue;
+    }
+    if (d.type === "http" && typeof d.url === "string" && (d.headers === undefined || isStrRec(d.headers))) {
+      if ([d.url, ...Object.values(d.headers ?? {})].some((v) => missingRef(v, env))) { unresolved.push(d.name); continue; }
+      const url = expandRefs(d.url, env).trim();
+      if (!url.startsWith("http://") && !url.startsWith("https://")) { dropped.push(d.name); continue; }
+      servers[d.name] = { type: "http", url, ...(d.headers ? { headers: expandAll(d.headers) } : {}) };
+      continue;
+    }
+    dropped.push(d.name);
   }
   return { servers, dropped, unresolved };
 }
@@ -103,7 +115,7 @@ export function makeSession(deps: JaiRunDeps, req: RunRequest, w: SessionWiring)
       if (warn) mcpWarned = true;
       const notices: { level: "warn"; code: string; text: string }[] = [];
       if (warn && unresolved.length > 0) notices.push({ level: "warn", code: "jai_mcp_env_missing", text: `JAI に付けなかった MCP（参照する環境変数が無い）: ${unresolved.join(", ").slice(0, 256)}` });
-      if (warn && dropped.length > 0) notices.push({ level: "warn", code: "jai_mcp_unsupported", text: `JAI に付けられない MCP（stdio 以外）: ${dropped.join(", ").slice(0, 256)}` });
+      if (warn && dropped.length > 0) notices.push({ level: "warn", code: "jai_mcp_unsupported", text: `JAI に付けられない MCP（未対応の transport・不正な定義）: ${dropped.join(", ").slice(0, 256)}` });
       return {
         options: {
           agent: jai?.agent || JAI_DEFAULT_AGENT_ID,

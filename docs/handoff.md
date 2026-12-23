@@ -1030,3 +1030,36 @@ Resume notes for the session developing bantou (compact / session switch).
   2. desktop から各 host へ JAI と model を指定して launch・停止・再開を見る（利用者の実機受入）。
   3. `latest` へ移す指示が在れば、既存の release 経路の host で `npm dist-tag add bantou@0.15.2 latest`、registry を 1 回読み、固定した unit を退避から戻すかを決める。
 - 後始末の残り: 共通作業 root の `tmp-bt-a-*`、作業 host の `/tmp/bt-a-*`（script と出力。秘密値は入れていない）。
+
+### 追記 46（2026-12-24、BT-MCP-B、#137）: Server 側の JAI の MCP 変換と共通 SDK 型を stdio / Streamable HTTP の両対応にした（最新の状態。追記 45 までとは別の作業。親は #136、合流・後始末・配備は親担当 A）
+
+- 対象: branch `fix/jai-mcp-server`（worktree `~/work/bantou-mcp-fix/B`、基点 `2540b03b`）。親 branch は `fix/jai-mcp-integration`（worktree `~/work/bantou-mcp-fix/A`）。commit の SHA・PR・push の成否は #137 の comment が正（この追記には書いていない）。
+- 実施内容:
+  - `packages/agent-bridge/src/plugins/jai/sdk-types.ts`: `JaiMcpServer` を `JaiStdioMcpServer | JaiHttpMcpServer` にした（SDK 0.2.0 の `McpStdioServerConfig`・`McpHttpServerConfig` に合わせた）。
+  - `packages/agent-bridge/src/plugins/jai/common.ts`: `jaiStdioMcp` が stdio に加えて `type: "http"` の `url`・`headers` を通す。`${VAR}`・`${VAR:-default}` は url・headers の値でも展開し、default の無い未定義の参照は `unresolved`。SSE、command の無い stdio、url が文字列でない物、headers に文字列でない値の在る物、展開後に `http://`・`https://` で始まらない url は `dropped`。notice の文は名前だけ（文言を「未対応の transport・不正な定義」に替えた）。関数名 `jaiStdioMcp` は変えていない。
+  - `packages/agent-bridge/test/plugins/jai/interactive-port.test.ts`: 既存の 1 件で「付かない物」の例を http から sse に替えた（http は付くようになったため）。
+  - `packages/agent-bridge/test/plugins/jai/mcp-transport.test.ts`（新規。作成は委任先の軽量 model、内容は BT-MCP-B が読んで確認）: 変換の単体 7 件と、RunRequest から偽の実行子の options までの経路 1 件。
+  - Center（`packages/center`）と Server（`packages/server`）の code は変えていない。
+- 確認できた事実:
+  - SDK 0.2.0 の `dist/types.d.ts` の `McpServerConfig` は stdio・http・disabled・sdk の 4 種で、SSE の型は無い。
+  - Server の `worker.ts` は `bantou`（http、header `x-bantou-worker-id`）・extraMcp（stdio）・`openspec`（http、query `schemaSource`）を `McpServerDef[]` で `runPlugin` に渡している。変更前の `jaiStdioMcp` は stdio 以外を全部 `dropped` にしていた。
+- 検証の結果（worktree B、node 24.16.0）:
+  - `mcp-transport.test.ts` と `interactive-port.test.ts`: 30 件中 30 件 pass。
+  - `packages/agent-bridge` の `test/plugins/jai/*.test.ts`: 185 件中 184 件 pass、1 件 fail。fail は `sdk-driver.test.ts` の「子が stdin だけを閉じて生きている時…not_sent」で、変更を stash した基点の状態でも同じ 1 件が fail した。原因は調べていない。
+  - `packages/agent-bridge` の `bun run typecheck`: error の出力無し。
+  - `packages/center` の `scripts/jai-sdk-check.ts`（`JAI_SDK_HOME=/tmp/bt-mcp-b/sdk` に置いた SDK 0.2.0）: 「型: ずれ無し」。
+  - `packages/server` の `worker.test.ts`・`worker-pin.test.ts`: 45 件中 45 件 pass（`packages/protocol` を `bun run build` した後。build 前は変更の有無に関係なく `@agent-hand/bantou-protocol/dist/index.js` が無くて 2 file とも読み込みで fail した）。
+  - 実 SDK 0.2.0（隔離の script `/tmp/bt-mcp-b/verify/verify2.mts`。`jaiStdioMcp` の結果をそのまま `sdk.query` の `mcpServers` に渡した）: `mcp__bt_http__echo_http` と `mcp__bt_stdio__echo_stdio` が各 1 回 `tool.finished`（outcome ok）、`run.completed` の text は 2 つの tool の結果。HTTP の MCP 側の記録で、url の query（`?schemaSource=...`）と header `x-bantou-worker-id` の値が全 request に届いていた。stdio 側は args・env の展開後の値が届いていた。SSE の定義は `dropped`。SDK の stderr は 0 byte。
+  - 同じ script で `builtinTools: false` を付けた回（`verify.mts`）は、tool の event が 0 件、MCP の server 側の記録も 0 行で、model は tool が使えないと答えた。理由は調べていない。
+- 未実施・未検証:
+  - 実 SDK を `makeSession`・実行子（session-child）経由で起こした呼出（実 SDK の確認は変換の関数と `sdk.query` の直結だけ。RunRequest からの経路は偽の実行子の test だけ）。
+  - 常駐の Server 本体から JAI worker を起こして `bantou` の MCP を呼ぶ実機の確認、認証 header 付きの外部 HTTP MCP。
+  - `packages/agent-bridge`・`packages/server`・`packages/center` の test 全体、`test:bun`、CI。
+  - `${VAR:-default}` で変数が空文字の時の扱い（test に入れていない）。
+  - 親 branch `fix/jai-mcp-integration`（Center 側 `e5e92b48`）との合流後の test。
+- 残作業・阻害要因: 合流、release、配備、worktree の後始末は親担当 A。`docs/handoff.md` の末尾は A の追記と衝突し得る。
+- 後始末の残り: `/tmp/bt-mcp-b/`（SDK 0.2.0 の置き場と検証の script・記録。秘密値は入れていない）。worktree B の `packages/protocol/dist`（gitignore 対象の build 結果）。
+- 再開の手順:
+  1. #137 の comment で SHA と PR を読む。
+  2. `cd ~/work/bantou-mcp-fix/B/packages/agent-bridge && node --import tsx --test --test-timeout=60000 test/plugins/jai/mcp-transport.test.ts test/plugins/jai/interactive-port.test.ts` で差分の test を流す。
+  3. 親 branch へ合流した後、`packages/server` と `packages/center` の test 全体と、Server 本体から JAI worker を起こす実機の確認を行う。
