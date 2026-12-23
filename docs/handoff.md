@@ -1010,3 +1010,25 @@ Resume notes for the session developing bantou (compact / session switch).
   1. `cd wt-bt-k-opt-126 && bun install --frozen-lockfile && (cd packages/protocol && bun run build)`。
   2. `cd packages/center && node ../../scripts/test-guard/run.mjs node --import tsx --test --test-timeout=60000 test/launch-options-single-entry.test.ts`（e1d も同じ形）。
   3. `git status --short` と `git log --oneline -3` で commit・push の状態を確かめ、未 push なら親 BT-K-A と Sam へ head SHA・試験結果・未確認の一覧を知らせる。
+
+### 追記: -opt 候補の push と draft PR #152（2026-12-24 JST。上の追記より新しい。この節が最新）
+
+- 対象 branch・worktree: `refactor/cap-launch-options-126-opt`、`wt-bt-k-opt-126`（担当 jai-BT-K-OPT）。
+- 実施内容: 7c5f8137（試験 4 件・対照表・経路図・handoff の追記）を local commit し、origin へ push して、develop 向けの draft PR #152（https://github.com/unagents/bantou/pull/152）を作った。merge はしていない。この追記は、その後ろの docs だけの commit として同じ branch へ足す。
+- 上の追記で「未実施」とした内、次の 1 件は実施した（古い状態: 未実施 → 最新: 実施済み）:
+  - 試験を足した後の全件試験（7c5f8137、手元の macOS、各 1 回）: center は 4058 件中 pass 3983・fail 4・skipped 71、agent-bridge は 1064 件中 pass 1063・fail 1。失敗 5 件の名前は、基点で既知と記録されている 5 件と同じ。
+- 確認できた事実:
+  - `origin/develop`（e3b57eec）との merge-tree: changed in both 0 件、衝突印 0 組。
+  - `origin/feat/center-linux-lock`（a11eee1a）との merge-tree: changed in both は `docs/handoff.md` の 1 件、衝突印 1 組。他の file の衝突は無い。
+  - origin の `refactor/cap-launch-options-126` は 8d038d56 のまま（この担当は触っていない）。
+- 変更 file（この追記の分）: `docs/handoff.md` だけ。
+- 未実施・未検証（上の追記から変わらない物）:
+  - 基点 0224821b を同じ手元で流す比較（既知の 5 件との区別は名前の照合だけ）。
+  - `secretEnv` を含む env の順・cwd の新旧比較、codex の TUI だけの key の直接の assert、setModel・setAgentOption の再起動での解決の回数。
+  - 実 CLI・実 API・稼働中の Center での起動、desktop の E2E、Linux での試験、PR の review、merge、リリース。
+  - この追記の commit の後の試験の流し直し（docs だけの変更なので流していない）。
+- 残作業: 親 BT-K-A による合流・cleanup（`docs/handoff.md` の衝突は両方の塊を残す）。PR #152 と既存候補 `refactor/cap-launch-options-126` のどちらを残すかは親の判断。
+- 再開の手順:
+  1. `gh pr view 152 -R unagents/bantou --json state,isDraft,headRefOid` で PR の状態と head を確かめる。
+  2. `cd wt-bt-k-opt-126 && git status --short && git log --oneline -3` で local と remote の head が同じか確かめる。
+  3. 未検証の項目を足すなら、`packages/center/test/launch-options-single-entry.test.ts` に試験を足し、上の追記の手順 2 のコマンドで流す。
