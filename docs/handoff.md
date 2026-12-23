@@ -1137,3 +1137,14 @@ Resume notes for the session developing bantou (compact / session switch).
   2. `cd ~/work/bantou-mcp-fix/A && git status -sb` で origin と一致している事を確かめる。
   3. 差分の test と worker の受入は追記 48 の再開の手順 3・4 と同じ command（`/tmp` が消えていたら受入の script は作り直しになる）。
   4. レビューの指摘が在れば同じ branch に commit を積み、pack 候補を作り直す（`cd packages/server && npm pack --pack-destination <dir>`）。
+
+### 追記 50（2026-12-24、BT-MCP-A、#136）: 独立レビューの指摘（PR #138 comment 8005496938）への対応。worker の MCP の許可の server の境目
+
+- 対象: worktree `~/work/bantou-mcp-fix/A`、branch `fix/jai-mcp-integration`、PR #138（base `fix/server-jai-worker`）。追記 49 までの状態はそのまま（古い状態）。この追記が最新。
+- 指摘: `run.ts` の `jaiWorkerAllows` が道具の名前の最初の `__` を server の境目と仮定していた。実 SDK 0.2.0 は server の名前の `__` を禁じていない（Sam のレビューの記載。私は SDK の source を読んでいない）ので、server `a__b` の道具 `mcp__a__b__c` が許可 `mcp__a` で通り得た。
+- 実施（commit `ff1a32c2`）: 境目を名前の形から決めるのをやめ、その run の `RunRequest.mcpServers` の名前で決める。当たる server がちょうど 1 つの時だけ進み、0（知らない server）・2 つ以上（境目が曖昧）は断る。`disallowedTools` は先に見て、`<指定>__` で始まる道具も断る。`allowedTools` は `mcp__<server>` か道具の名前の完全一致だけ。正規表現 `MCP_TOOL` は削除。`jaiWorkerAllows` の引数に servers を追加（呼び出し元は `run.ts` の decide と test だけ）。
+- 変更ファイル: `packages/agent-bridge/src/plugins/jai/run.ts`、`packages/agent-bridge/test/plugins/jai/plugin.test.ts`（表 test を差し替え: 既存の名前、同名の重複、mcpServers に無い server、`__` 入りの server、境目の曖昧、拒否優先）、`docs/handoff.md`。
+- 検証（`ff1a32c2`）: agent-bridge の JAI の test 3 file（plugin・mcp-transport・interactive-port）70 pass / 0 fail。agent-bridge の typecheck exit 0。実 SDK 0.2.0 の worker 受入 1 回（検証用の echo の MCP server、許可 `mcp__bantou,mcp__bt_stdio`、`/tmp/bt-mcp-a/verify2/run8.log`）で HTTP と stdio の道具が各 1 回 isError=false、MCP 側の tools/call 2 件、記録に検証用 token 0 件。
+- pack 候補（作り直し、publish なし）: `/tmp/bt-mcp-a/pack4/bantou-0.15.2.tgz`、sha256 `f8145d92f017b7106972da02d890fc1450c83e810b380163ab69e0f587d4ba49`、npm shasum `72146f32a7fd7de7b8d0c72c6b074a77c79b70d4`、544 file。`ff1a32c2` で作成。展開先の `nitro.mjs` に新しい判定（servers を受ける `jaiWorkerAllows`）が在り、旧 `MCP_TOOL` は 0 件。`bin/jai-session.mjs` の sha256 は pack3 と同じ。pack3 は置き換え。
+- 未実施・未検証: `__` 入りの server 名での実 SDK の受入（表 test だけ）。許可を絞った受入・許可無しの受入・cap 側の実 SDK 受入の流し直し（`945ce422`・`7935e35c` の時点の結果のまま）。server・center の test と typecheck は `ff1a32c2` では流し直していない（どちらの code も未変更）。3 package の test 全体・`test:bun`・CI。実物の bantou の MCP への実呼出。release・配備・worktree と `/tmp` の後始末。
+- 再開の手順: 1) PR #138 のレビューの追加の指摘を `gh pr view 138 --comments` で読む。2) 指摘が在れば同じ branch に積み、上の 3 file の test と agent-bridge の typecheck を流す。3) pack 候補が要れば `packages/server` で `npm pack --pack-destination <dir>` を流し、sha256 を記録する。merge・release・配備は Sam の判断。
