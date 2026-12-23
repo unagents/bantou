@@ -1515,3 +1515,22 @@ Resume notes for the session developing bantou (compact / session switch).
 - 残作業: `web-install.md` の 43 行目の記述の訂正は、この PR では行っていない。担当と扱いの確認は、この追記の commit `8e471711` の push の後に agent-messenger で sam-http へ送信済みで、返答待ち（同じ確認を重ねて送らない）。同じ通知で、PR の head と読み取りのみである事、6 節の値と 4.1 の接続手段の指定待ちである事も伝えた。
 - 阻害要因: 親候補の確定待ち。port・bind・`keyRanges`・認証の出所、4.1 の実機調査の接続手段は Sam の指定待ち（同 6 節）。
 - 再開手順: (1) `check_messages` で Sam の返答を読む。(2) `verify-env.md` の 4.1（実機の読み取り調査と port の提案）を Sam の指定した接続手段で行う。(3) 親候補の確定後に 4.2 を順に実施し、既存 broker の peer 一覧に検証用の名前が増えていない事を読んで記録する。(4) web を置く時は、親候補の source を手元で build し、出力に画面が入る事を確かめてから実機へ運ぶ。
+
+### 追記（jai-BT-K-ENV、2026-12-23 22:50 UTC 時点。最新。実機は読み取りと検証専用 dir の作成まで。起動は未着手）
+
+- 対象: worktree `wt-bt-k-env-123`、branch `verify/bt-k-env-123`、PR #153（base `feat/kuroco-rc2-integration-91`）。これより前の追記の「実機は未着手」は古い状態。
+- Sam の指示（22:46 UTC 受領）: 親の rc.2 の固定基点は `ab25aab2` で確定、runtime の統合候補は未確定。指定実機は一般 user・既存の SSH 鍵。既存の Center・Server と分けた非 root の dir・unit、検証用 broker は loopback。読み取り接続・空き port の調査・検証専用 dir の中の build と配置の準備は可。既存 service の起動停止・host lock の迂回・production の設定変更は不可。認証の複写は禁止。実機での起動は候補の確定後。
+- 実施内容:
+  - `docs/ops/web-install.md` の「画面を持たない」の記述を source に合わせて直した（commit `85246811`、push 済み、PR の head を `gh pr view` で確認）。必要な UI を満たすかは未確認と書き、Desktop の画面の代わりとは扱っていない。
+  - 親の固定基点 `ab25aab2` を `git fetch` で取得した（作業 tree は変えていない）。
+  - `verify-env.md` の 4.1 の 1〜3 を実施し、同節に実施状況を書いた。
+- 確認できた事実（実機で読んだ物）:
+  - 既存の Center（user unit）と Server（system unit）は active・再起動 0 回。検証専用 dir の作成の前後で PID・再起動回数・user unit の dir の一覧は不変。
+  - 既存の Center の bind は全 interface、`keyRanges` は LAN の /24 が 1 項目。
+  - node 22、bun 1.3、linger 有効、HOME の空き 228G。`claude`・`codex` は `~/.local/bin` に在り、非 login shell の PATH には無い。
+  - 候補の 3 port は空き。実機の HOME 直下に `bantou-verify`（mode 700、中は空の 7 dir、file 0 個）が在る。
+- 変更ファイル: `docs/ops/web-install.md`、`docs/ops/verify-env.md`、`docs/handoff.md`（この追記）。実機の変更は `bantou-verify` の作成だけ。log と流した script は作業 Mac の `.scratch/bt-k-env/`（`probe-203.*`・`mkdir-203.*`。port を含むので公開しない）。
+- テスト・検証: build、検証用 broker・Center の起動、unit の配置、`daemon-reload` は未実施。
+- 未確認・残作業: 4.1 の 4（unit file と config の下書き）。port・bind・`keyRanges` の発行手順への Sam の返答。runtime の統合候補の確定。検証用の認証（正規の Project login の手順は Sam から別途）。`verify-env.md` 5 節の残り。
+- 阻害要因: Sam の返答待ち（port と bind の可否、`keyRanges` の発行手順）と、候補の確定待ち。
+- 再開手順: (1) `check_messages` で Sam の返答を読む。(2) 確定した port・bind で unit file と config の下書きを実機の `bantou-verify/drafts` に置く（`~/.config/systemd/user` へは置かない）。(3) 候補の確定後、その commit を検証専用 dir の中で build し、`verify-env.md` の 4.2 を順に実施する。(4) 撤去する時は検証用の unit を stop・disable してから `bantou-verify` を消す。既存の unit には触れない。

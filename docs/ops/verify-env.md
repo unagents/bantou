@@ -51,6 +51,12 @@ browser →（必要な時だけ）検証用 web → 検証用 Center → 検証
 3. 検証専用 dir を作る（HOME、prefix、state、workspace、broker 用）。既存の dir の下に置かない。
 4. unit file と config の下書きを検証専用 dir に置く（`~/.config/systemd/user` へはまだ置かない、`daemon-reload` もしない）。
 
+実施状況（2026-12-23 22:50 UTC）: 1〜3 は実施済み、4 は未着手。
+
+- 1: 実機を一般 user の ssh（既存の鍵、`known_hosts` に既に在る host だけ）で読み取った。既存の Center（user unit）と Server（system unit）は active で再起動 0 回。既存の Center の bind は全 interface、`keyRanges` は LAN の /24 が 1 項目。node 22、bun 1.3、linger 有効、HOME の空きは 228G。`claude`・`codex` は `~/.local/bin` に在り、非 login shell の PATH には入っていない（unit の `--path` に `~/.local/bin` を入れる必要が在る）。
+- 2: 検証用 broker（loopback）・Center・web の port と、Center の bind（LAN の address 1 つ）・`keyRanges`（LAN の /24 を 1 項目）を Sam へ非公開で提案した。返答待ち。候補の 3 port が空いている事は実機で読んだ。具体値はこの文書に書かない。
+- 3: 実機の HOME 直下に `bantou-verify`（mode 700）を作り、中に `home`・`opt`・`state`・`workspace`・`broker`・`stage`・`drafts`（各 700、file は 0 個）を置いた。作成の前後で既存の Center・Server の PID と再起動回数、`~/.config/systemd/user` の一覧は変わっていない。取り消しはこの dir を消すだけ。
+
 ### 4.2 親候補の確定後
 
 1. broker: 検証専用 dir に package を入れ、user unit で起こす。health と peer 一覧が空である事を読む。
