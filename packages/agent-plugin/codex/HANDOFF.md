@@ -72,3 +72,11 @@ manifest の model: key `GPT-5.4` と別名 `gpt-5.4`（どちらも value `gpt-
 - local だけに在る物: `.scratch/bt-k-codex/`（作業の覚え・検証の出力・退避した Claude 版の複製）。成果物ではない。
 
 ## 追記
+
+### 2026-12-24 commit・push・PR
+
+- 候補の commit（実装・test・manifest を含む）: `a27eba32d0f7f0238a1836c5cfec8fd8103ab739`。この追記はその次の commit で、変えたのは `HANDOFF.md` だけ。
+- remote: `origin/feat/codex-kuroco-rc2-plugin-134` へ push 済み。
+- PR: #��Draft、base `feat/kuroco-rc2-integration-91`）。merge はしていない。
+- 1 回目の commit の試みは、stage の確認の式が `vendor/kuroco-contract/dist/` を誤って想定外と判定して止まった（commit 前に stage を取り消した）。式を直してやり直した。vendor の 39 件は Claude plugin と同じく追跡対象。
+- #82 への通知と、その後の状態は PR #155 と #82 の comment を見る。
