@@ -239,7 +239,7 @@ if (want('question')) {
 // session id の切替: /clear を入力として送り、その後の message の sessionId を見る。
 // /clear で id が替わるかは CLI 次第なので合否にせず、switched として記録する。
 // 合否は切替を要求しない。見るのは「後の入力が success で、その message の id が 1 種類である事（旧い id と新しい id が混ざらない事）」。
-// README の「/clear で id が替わる」「/clear を送った入力に新旧の id が現れる」は、switched・mixedIdsInClearTurn の報告値で見る（合否には入れない）。
+// README の「/clear で id が替わる」「/clear を送った入力に新旧の id が現れる」は、switched と clearHasOldId・clearHasNewId・clearHasOtherId・clearSessionIdCount の報告値で見る（合否には入れない）。
 if (want('switch')) {
   try {
     const cwdS = tempDir('S');
