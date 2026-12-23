@@ -288,7 +288,7 @@ center の discovery（`server_peers` / `remote_list`）に現れることを確
 
 ## JAI の実行子を server 単独の npm 配布で届ける（#131。bantou 0.15.2 から）
 
-> 2026-12-24 の状態: branch `fix/server-jai-worker`（#131 の `fix/server-jai-pack` を合流済み）の中身。**npm へは dist-tag `next` で 0.15.2 を公開済み（`latest` は 0.15.1 のまま）。初回の対象 host 1 台だけを 0.15.2 に固定し、SDK・Project の鍵を置いて JAI を有効にし、service 本体を通した実応答を確かめた（2026-12-24。下の「確かめた事」）。`latest` への移行と他の host の切替はしていない。** 実行子の entry とその場所を常駐本体へ渡す所は #131、それを使って JAI の worker を起こす側（registry・Worker・実行経路）は #130 の分で、`fix/server-jai-worker` で両方を合わせた（合流 e8d4055b）。両方が入った版（0.15.2）でないと server で JAI は動かない。
+> 2026-12-24 の状態: branch `fix/server-jai-worker`（#131 の `fix/server-jai-pack` を合流済み）の中身。**npm へは dist-tag `next` で 0.15.2 を公開済み（`latest` は 0.15.1 のまま）。初回の対象 host 1 台だけを 0.15.2 に固定し、SDK・Project の鍵を置いて JAI を有効にし、service 本体を通した実応答を確かめた（2026-12-24。下の「確かめた事」）。その後、指定の追加 5 台も 0.15.2 に切り替えて同じ確認をした（計 6 台。下の「指定の 6 台への展開」）。`latest` への移行はしていない。** 実行子の entry とその場所を常駐本体へ渡す所は #131、それを使って JAI の worker を起こす側（registry・Worker・実行経路）は #130 の分で、`fix/server-jai-worker` で両方を合わせた（合流 e8d4055b）。両方が入った版（0.15.2）でないと server で JAI は動かない。
 
 ### 何が package に入るか
 
@@ -369,4 +369,10 @@ SDK か鍵が無い host では、許可しても server-info の `agents` に `
   - 有効化: `config.json` を `config.json.pre-jai` に退避し、`agents.allowed` を `["claude","jai"]` にして再起動した。**再起動の直後は broker への登録の前で、server-info が「peer が見つからない」で返らない事がある**（1 回目は返らず、約 1 分半後の問い合わせでは返った）。返った server-info は version 0.15.2、agents は `claude` と `jai`（既定 model `gpt-6.1-sol`、model 23 件）。
   - 実応答: service 本体へ `jai`・`gpt-6.1-sol` の launch を 1 回送り、report は `status=success`（約 7.6 秒）。その間の server log に鍵と SDK の path は無く、実行子の残りは 0、service の再起動は 0 回。受入で出来た cap dir は消した。
   - 確かめていない: desktop の画面からの JAI 指定・停止・再開、実 SDK での `unknown-model`・`unknown-plugin` の断り、切戻しの実演（退避の書き戻し）、`latest` への移行と自己更新での波及。
-- 確かめていない（#131 の時点の記録。上の 3 項が新しい）: npm への公開、初回の対象 host を含む実 host での更新・SDK の配置・JAI の起動、`--tag next` による段階の配布と `dist-tag` による切戻し、常駐本体が `BANTOU_JAI_SESSION_ENTRY` を読んで worker を起こす経路（別 branch）、server の test 全体と CI。
+- 指定の 6 台への展開（2026-12-24。**上の「他の host の切替はしていない」を置き換える最新の状態**。host ごとの結果は `docs/handoff.md` の追記 45）:
+  - 追加の 5 台（どれも user unit で `bantou@latest` を追っていた host。うち 2 台は service の利用者が接続の利用者と別）を 0.15.1 から 0.15.2 に切り替え、SDK 0.2.0 と Project の鍵を service の利用者の HOME に置き、`agents.allowed` に `jai` を足した。初回の 1 台は再配備せず、0.15.2・`claude` と `jai` の許可・active を読み取りで照合した。
+  - 5 台とも、動いている service 本体が server-info に version 0.15.2 と `jai`（既定 model `gpt-6.1-sol`、model 23 件）を返し、`jai`・`gpt-6.1-sol` の launch 1 回の report は `status=success`（7.6 秒前後）だった。返信と server の log に鍵は無い。
+  - **unit を再起動せずに版を替えた手順（実機で通った形）**: 1) 版が 0.15.1、常駐本体と supervisor が生きている、SDK の印と鍵が在る、`update.json` が無い、`running*.json` が空、を見る。2) `config.json` を `config.json.pre-jai` に退避して `agents.allowed` に `jai` を足す。3) workspace に `update.json`（`state` は `restart`、`to` は `0.15.2`、`spec` は `bantou@0.15.2`）を置く。4) `server.ready` の pid（常駐本体）だけへ TERM を送る。supervisor が 0.15.2 を起こして引き継ぎ、2〜4 秒で `server.ready` と `server.lock` の版が 0.15.2 になった。unit の MainPID と起動時刻は変わらず、切替の前から居た claude の process（多い host で 7）は全部残った。5) 成立を見てから unit file を `<unit>.pre-0.15.2` に退避し、`bantou@latest` を `bantou@0.15.2` に替えて `daemon-reload`。
+  - `latest` は 0.15.1 のまま。自己更新は `latest` が動いている版より新しい時だけ入れ替えるので、0.15.2 から下がらない（`update.ts` の読みによる）。
+  - 確かめていない: 5 台で版を固定した unit からの起動（unit の restart・host の再起動）、desktop の画面からの JAI 指定・停止・再開、実 SDK での断り、切戻しの実演、`latest` への移行。
+- 確かめていない（#131 の時点の記録。上の 4 項が新しい）: npm への公開、初回の対象 host を含む実 host での更新・SDK の配置・JAI の起動、`--tag next` による段階の配布と `dist-tag` による切戻し、常駐本体が `BANTOU_JAI_SESSION_ENTRY` を読んで worker を起こす経路（別 branch）、server の test 全体と CI。

@@ -987,3 +987,46 @@ Resume notes for the session developing bantou (compact / session switch).
   3. desktop から対象 host へ JAI と model を指定して launch・停止・再開を見る。
   4. 結果を #130 と PR #133 に書き、draft を外す。
 - 後始末の残り: 共通作業 root の `tmp-bt-a-*`、作業 host の `/tmp/bt-a-*`（script と出力。秘密値は入れていない）。
+
+### 追記 45（2026-12-24、BT-A、#130）: 指定の 6 台へ展開。追加の 5 台を 0.15.2 に切り替えて JAI を有効化し、server-info と最小の実応答が成立。既配備の 1 台は照合のみ（最新の状態。追記 44 の「他の host の切替はしていない」を置き換える）
+
+- branch `fix/server-jai-worker`（PR #133、base は develop）。この追記の前の HEAD は `f9f3b275`。code の変更は無い。
+- 根拠にした Sam の指示: #130 の 8001117579（6 台への配備の承認）、8000874916（PR をレビュー可能にする）。
+- host の書き方: 識別情報は書かない。下の「番」は非公開の指示に在った対象の並び順（1〜5 が追加の 5 台、6 が追記 44 の既配備の 1 台）。
+- 確認できた事実（時刻は UTC、2026-12-23）:
+
+| 番 | unit と service の利用者 | 版 | 切替の時に居た既存の process（前 / 後） | server-info | 最小の実応答（`jai`・`gpt-6.1-sol`） |
+|---|---|---|---|---|---|
+| 1 | user unit、接続の利用者とは別の利用者 | 0.15.1 → 0.15.2（17:13） | 0 / 0 | 0.15.2、`claude` と `jai` | `status=success`、7585 ms |
+| 2 | user unit、接続の利用者と同じ | 0.15.1 → 0.15.2（17:14） | 7 / 7 | 0.15.2、`claude` と `jai` | `status=success`、7629 ms |
+| 3 | user unit、接続の利用者と同じ | 0.15.1 → 0.15.2（17:14） | 1 / 1 | 0.15.2、`claude` と `jai` | `status=success`、7579 ms |
+| 4 | user unit、接続の利用者と同じ | 0.15.1 → 0.15.2（17:14） | 0 / 0 | 0.15.2、`claude` と `jai` | `status=success`、7562 ms |
+| 5 | user unit、接続の利用者とは別の利用者 | 0.15.1 → 0.15.2（17:14） | 0 / 0 | 0.15.2、`claude` と `jai` | `status=success`、7671 ms |
+| 6 | system unit、専用の利用者 | 0.15.2 のまま（再配備なし） | 触れていない | この回は流していない（追記 44 の結果が正） | この回は流していない（追記 44 の結果が正） |
+
+  - 共通（1〜5）: SDK 0.2.0 は、既存の release 経路の host で正規の tgz を取り（20,941,401 bytes、digest は `sdk.lock.json` と一致）、各 host で SHA-256 を再照合してから service の利用者で `sdk.mjs --tgz` を流した（`jai-sdk: OK`、models 23 件、完了の印 `.jai-sdk.sha256` あり）。Project の鍵は 1 項目だけを ssh の pipe で `~/.config/jai-tui/project.json`（600、dir 700）に置いた。値は引数・log・Issue に出していない。中継の一時 file は消した。個人の認証と旧設定の全体は写していない。
+  - 許可設定（1〜5）: `config.json` を `config.json.pre-jai` に退避し、`agents.allowed` は元の値（無ければ既定の `claude`）に `jai` を足した。5 台とも結果は `claude` と `jai`。
+  - 切替の方法（1〜5）: unit を再起動していない。workspace に `update.json`（`state=restart`、`to=0.15.2`、`spec=bantou@0.15.2`）を置き、常駐本体（`--serve` の子）だけへ TERM を送った。supervisor が 0.15.2 を起こして次期 supervisor へ引き継ぎ、`server.ready` と `server.lock` の版は 2〜4 秒で 0.15.2 になった。`update.json` は消えていた。unit の MainPID と起動時刻は 5 台とも切替の前のまま。番 4 の `NRestarts=1` は unit の起動時刻（12-15）より後に増えていない値で、この切替によるものではない。
+  - 切替の前の条件（script で見てから進めた）: 版が 0.15.1、常駐本体と supervisor が生きている、SDK の印と鍵が在る、`update.json` が無い、`running*.json` が空。
+  - 既存の process: 切替の前に居た claude・実行子に当たる process（番 2 は 7、番 3 は 1）は、切替の後も全部残っていた。約 3 分後の読み直しでも、5 分より古い該当 process は番 2 が 7、番 3 が 1。強制終了はしていない。
+  - unit の版固定（1〜5）: 切替が成立した後に、unit file を `<unit>.pre-0.15.2` に退避し、`ExecStart` の `bantou@latest` を `bantou@0.15.2` に替えて `daemon-reload` だけ流した。`latest` の記述の残りは 0、`NeedDaemonReload=no`。**この unit での起動（unit の restart・host の再起動）は流していない。**
+  - server-info と実応答（1〜5。番 2〜4 は 17:14:49、番 1・5 は 17:15:36 に開始）: registry の `bantou@0.15.2` を一時 dir に開いて一時の peer を作り、動いている service 本体へ server-info と launch を 1 回ずつ送った。agents は `claude`（既定 `sonnet`、model 3 件）と `jai`（既定 `gpt-6.1-sol`、model 23 件）。返信に鍵は無く、その間の server の log に鍵は無い。実行子の残りは 0。一時 dir と stage は消し、各 host の `/tmp/bt-a-*` の残りは 0。
+  - 番 1 の `SDK_PATH_IN_LOG=true`: 検査の command 自身を記録した sudo の journal 1 行によるもの。同じ時間帯の `bantou: ` の行に SDK の path は 0 件だった。
+  - 番 1・5 は user の journal から server 名を拾えず、別の出所から名前を取って検証した（手順の細部は session の記録。この追記では読み直していない）。
+  - 番 6 の照合（読み取りだけ）: unit は `bantou@0.15.2` の固定、`ActiveState=active`、`server.ready` と `server.lock` は 0.15.2、`agents.allowed` は `claude` と `jai`、鍵の file は 600、SDK の dir は 700。pid は追記 44 の時と連続する値で、再起動も再配備もしていない。
+  - npm: 最終の確認で `dist-tags` は `latest=0.15.1`・`next=0.15.2` のまま。`latest`、対象外の host、Desktop、Center は変えていない。
+  - 自己更新: `update.ts` は `latest` が動いている版より新しい時だけ入れ替える（`compareVersions(latest, serverVersion) <= 0` なら何もしない）ので、`latest=0.15.1` の間は 0.15.2 から下がらない（code の読みによる。待って観察はしていない）。
+- 変更 file: `docs/ops/server-install.md`（状態の行、「6 台への展開」の記録と unit を再起動しない切替の手順）、`docs/handoff.md`（この追記）。
+- 検証: この回は test を流していない（code の変更なし）。直近の数字は追記 40・41 が正。
+- 未実施・未検証:
+  - 番 1〜5 で、版を固定した unit からの起動（unit の restart・host の再起動）。
+  - desktop の画面からの JAI 指定・停止・再開（6 台とも。受入は一時の peer からの launch 1 回だけ）。
+  - 実 SDK での `unknown-model`・`unknown-plugin` の断り、切戻しの実演。
+  - `latest` への移行と、`latest` を追う host の自己更新。PR #133 の merge。
+  - 番 6 のこの回の server-info と実応答（追記 44 の結果のまま）。
+- 元へ戻す手順（番 1〜5。未実演）: 1) `config.json.pre-jai` を `config.json` へ書き戻して再起動（JAI だけ止まる）。2) `<unit>.pre-0.15.2` を unit へ書き戻して `daemon-reload`（次の unit の起動から `latest` 追従）。3) 鍵の file と SDK の `0.2.0/` を消す。番 6 は追記 44 の手順。
+- 再開の手順:
+  1. #130 の Sam の回答を読む（6 台の結果の報告と PR #133 の draft 解除は、この追記の commit の後に行う。成否は #130 と PR #133 の comment が正）。
+  2. desktop から各 host へ JAI と model を指定して launch・停止・再開を見る（利用者の実機受入）。
+  3. `latest` へ移す指示が在れば、既存の release 経路の host で `npm dist-tag add bantou@0.15.2 latest`、registry を 1 回読み、固定した unit を退避から戻すかを決める。
+- 後始末の残り: 共通作業 root の `tmp-bt-a-*`、作業 host の `/tmp/bt-a-*`（script と出力。秘密値は入れていない）。
