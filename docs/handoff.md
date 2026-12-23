@@ -1252,3 +1252,16 @@ Resume notes for the session developing bantou (compact / session switch).
 - 確認できた事実: パスは存在しない。`/opt` は root:root の 755 で、その下の `/opt/bantou` が No such file or directory（親から無い）。findmnt は対象パスそのものも、それを含むマウントも空。FUSE 系は `fusectl` だけで、`/opt` 配下のマウントは無い。`skillvol-agent.service` は user unit で、接続に使った一般 user で動いており active/running。その log に `EACCES: permission denied, mkdir '/opt/bantou/.claude/skills'` が 5 秒おきに出ている（取得した 100 行中 93 行が該当パス）。既存 Server の unit の User は `bantou`、cwd は `/opt/bantou-server`。
 - 未確認: skill dir の名前と SKILL.md の有無（パスが無いので照合できない）。Skillvol 側の登録内容。登録したパスが意図どおりか。
 - 記録: Sam へ messenger で回答。残作業は無い（修正の指示が来た時は別の作業として扱う）。
+
+## Issue #139: 指定実機の Tailscale の再ログイン用 URL の受け渡し（jai-LC-A、2026-12-23 21:00 UTC 時点。最新。本人の認証待ちで中断。broker と LAN 経由の受入は上の「2026-12-23 20:30 UTC 時点」の節のまま）
+
+- 依頼: Sam 経由で、指定実機の Tailscale を既存の tailnet へ再ログインするための認証 URL を発行して非公開で返す事。認証は本人が行う。auth key・route 広告・ACL・Funnel・他のサービスの変更はしない。
+- 実施内容: 実機の tailscale の状態と prefs を読み取った。認証 URL は tailscaled が既に出していたので、`tailscale up` は実行していない。実機での変更は無い。URL は Sam へ messenger で返した（この文書と Issue には書かない）。
+- 確認できた事実: tailscaled は active/running、BackendState は NeedsLogin、tailnet の address は無い。prefs は route 広告・tag・exit node・SSH とも無し、OperatorUser も無し。Health に「last login error: register request: unexpected end of JSON input」と、coordination server へ接続できない旨が出ている。既存 Server と Center の unit は前後で MainPID・NRestarts=0 が変わっていない。
+- 変更ファイル: この追記だけ。log は作業 Mac の `.scratch/center-linux/out/ts-login-203.log`（URL を含むので公開しない）。
+- 未実施・未検証: 本人の認証。その URL で認証が通るか。認証後に Tailscale の address 宛ての接続が通るか（Center は実機の LAN address に bind している）。Desktop からの実接続、利用者による初回の本番 session。
+- 再開の手順:
+  1. Sam から認証完了の連絡を受けたら、実機で `tailscale status` を読み、address が付いた事を確かめる。
+  2. URL が無効だった時は、実機の一般 user で flag なしの `tailscale up` を打って新しい URL を取る。権限で拒否されたら、必要な command（`sudo tailscale up`）だけを Sam へ報告し、実行しない。
+  3. 作業 Mac から Tailscale の address 宛てに token 無し 401・token つき 200 を確かめる。通らない時は `--bind` の変更が要るかを Sam に確かめ、変える時は退避してから Center の unit だけ再起動し、既存 Server の MainPID・NRestarts を前後で照合する。
+  4. 結果を #139 に記録し、この節を更新する。
