@@ -89,28 +89,43 @@ describe("jai plugin", () => {
     assert.equal(reached, 0);
     assert.equal(end(evs).result.finalText, "denied worker run: approval is not available");
   });
-  test("worker: 許可は permissionPolicy に明示した MCP の道具だけ（拒否が先・他は断る）", () => {
+  test("worker: 許可は permissionPolicy に明示した MCP の道具だけ（server の境目は mcpServers の名前で決める・拒否が先・他は断る）", () => {
     const t = "mcp__bantou__bash";
-    const rows: [string[] | undefined, string[] | undefined, string, boolean][] = [
-      [["mcp__bantou"], [], t, true], // server 単位（Server の worker が渡す形）
-      [[t], [], t, true],
-      [["mcp__bt_stdio__echo"], ["Bash(git clone:*)"], "mcp__bt_stdio__echo", true], // 関係の無い禁止は効かない
-      [undefined, undefined, t, false],
-      [[], [], t, false],
-      [["mcp__bantou__other"], [], t, false],
-      [["mcp__ban"], [], t, false], // 前方一致では通さない
-      [["*"], [], t, false],
-      [["mcp__bantou__*"], [], t, false],
-      [["mcp__bantou"], [t], t, false], // 競合は拒否が先
-      [[t], ["mcp__bantou"], t, false],
-      [["mcp__bantou"], ["mcp__bantou__*"], t, false],
-      [["mcp__bantou"], ["mcp__bantou__bash(rm:*)"], t, false],
-      [["shell"], [], "shell", false], // 組み込みの道具は明示が在っても通さない
-      [["AskUserQuestion"], [], "AskUserQuestion", false], // 対話の質問
-      [["mcp__a"], [], "mcp__a___t", false], // server の境目がどちらとも読める名前
+    const S = ["bantou", "bt_stdio"];
+    const rows: [string[], string[] | undefined, string[] | undefined, string, boolean][] = [
+      [S, ["mcp__bantou"], [], t, true], // server 単位（Server の worker が渡す形）
+      [S, [t], [], t, true],
+      [S, ["mcp__bt_stdio__echo"], ["Bash(git clone:*)"], "mcp__bt_stdio__echo", true], // 関係の無い禁止は効かない
+      [["bantou", "bantou"], ["mcp__bantou"], [], t, true], // 同じ名前の重複は 1 つ
+      [S, undefined, undefined, t, false],
+      [S, [], [], t, false],
+      [S, ["mcp__bantou__other"], [], t, false],
+      [S, ["mcp__ban"], [], t, false], // 前方一致では通さない
+      [S, ["*"], [], t, false],
+      [S, ["mcp__bantou__*"], [], t, false],
+      [[], ["mcp__bantou"], [], t, false], // mcpServers に無い server
+      [["other"], ["mcp__bantou", t], [], t, false],
+      [S, ["mcp__bantou"], [t], t, false], // 競合は拒否が先
+      [S, [t], ["mcp__bantou"], t, false],
+      [S, ["mcp__bantou"], ["mcp__bantou__*"], t, false],
+      [S, ["mcp__bantou"], ["mcp__bantou__bash(rm:*)"], t, false],
+      [S, ["shell"], [], "shell", false], // 組み込みの道具は明示が在っても通さない
+      [S, ["AskUserQuestion"], [], "AskUserQuestion", false], // 対話の質問
+      // server の名前に `__` が入る（SDK は禁じていない）
+      [["a__b"], ["mcp__a"], [], "mcp__a__b__c", false], // 別の server（a）の許可では通さない
+      [["a__b"], ["mcp__a__b"], [], "mcp__a__b__c", true],
+      [["a__b"], ["mcp__a__b__c"], [], "mcp__a__b__c", true],
+      [["a__b"], ["mcp__a__b"], ["mcp__a"], "mcp__a__b__c", false], // 前半に当たる禁止は拒否が先
+      [["a__b"], ["mcp__a__b"], ["mcp__a__b__c"], "mcp__a__b__c", false],
+      [["a", "a__b"], ["mcp__a", "mcp__a__b"], [], "mcp__a__b__c", false], // 境目がどちらとも読める
+      [["a", "a__b"], ["mcp__a__b__c"], [], "mcp__a__b__c", false], // 道具の名前の明示でも曖昧なら断る
+      [["a", "a__b"], ["mcp__a"], [], "mcp__a__x", true], // 曖昧でない道具は通る
+      [["a"], ["mcp__a"], [], "mcp__a___t", true], // server が a だけなら道具は `_t`
+      [["a", "a_"], ["mcp__a", "mcp__a_"], [], "mcp__a___t", false],
+      [["a"], ["mcp__a"], [], "mcp__a__", false], // 道具の名前が空
     ];
-    for (const [allowedTools, disallowedTools, name, want] of rows) {
-      assert.equal(jaiWorkerAllows({ allowedTools, disallowedTools }, name), want, JSON.stringify({ allowedTools, disallowedTools, name }));
+    for (const [servers, allowedTools, disallowedTools, name, want] of rows) {
+      assert.equal(jaiWorkerAllows({ allowedTools, disallowedTools }, name, servers), want, JSON.stringify({ servers, allowedTools, disallowedTools, name }));
     }
   });
   test("interactive: 続き・割り込み・許可の allow / deny", async () => {

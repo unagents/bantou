@@ -9,27 +9,25 @@ import { DEFAULT_JAI_TURN_START_TIMEOUT_MS } from "./session.js";
 export const jaiSchemaInstruction = (schema: Record<string, unknown>): string =>
   `最後の返答は、次の JSON schema に合う JSON だけにしてください（前後に説明や code fence を付けない）。\n${JSON.stringify(schema)}`;
 
-/** 許可を問われる MCP の道具の名前（`mcp__<server>__<tool>`）。server の名前に `__` は入らない。どちらとも読める名前は当てない。 */
-const MCP_TOOL = /^mcp__([^_](?:[^_]|_(?!_))*)__([^_].*)$/;
-
 /**
  * worker の許可の問いの答え。RunRequest の permissionPolicy に明示された MCP の道具だけを通す（mode は見ない。auto でも通さない）。
- * - 識別子は Server の worker が渡す物と同じ: `mcp__<server>`（その server の道具すべて）か `mcp__<server>__<tool>`（その道具だけ）。
- * - disallowedTools が先。道具・server の名前、`名前(...)`、`*` の前までの一致のどれに当たっても断る（読み切れない形は断る側に倒す）。
- * - allowedTools の、MCP でない名前・`(...)`・`*` の入った指定は一致しない（組み込みの道具の名前は provider ごとに違うので通さない）。
+ * - 道具の名前は SDK が `mcp__<server>__<tool>` と作る。server の名前に `__` が入り得るので、境目は名前の形からは決めず、この run の mcpServers の名前で決める。
+ * - 当たる server がちょうど 1 つの時だけ進む。0（知らない server）・2 つ以上（境目がどちらとも読める）は断る。
+ * - servers は RunRequest に書かれた名前すべて（SDK へ付けなかった物も含む。候補が増える分は断る側に倒れる）。
+ * - disallowedTools が先。道具の名前、`<指定>__` で始まる道具（server・その前半の指定）、`名前(...)`、`*` の前までの一致のどれに当たっても断る（読み切れない形は断る側に倒す）。
+ * - allowedTools は `mcp__<server>`（その server の道具すべて）か `mcp__<server>__<tool>`（その道具だけ）の完全一致だけ。MCP でない名前・`(...)`・`*` の入った指定は一致しない。
  * - 無い・空・一致しない・MCP でない道具（対話の質問を含む）は、これまでどおり断る。
  */
-export function jaiWorkerAllows(policy: Pick<RunRequest["permissionPolicy"], "allowedTools" | "disallowedTools">, toolName: string): boolean {
-  const m = MCP_TOOL.exec(toolName);
-  if (!m) return false;
-  const server = `mcp__${m[1]}`;
-  const hit = (entry: string): boolean => entry === toolName || entry === server;
+export function jaiWorkerAllows(policy: Pick<RunRequest["permissionPolicy"], "allowedTools" | "disallowedTools">, toolName: string, servers: Iterable<string>): boolean {
+  const owners = [...new Set(servers)].filter((n) => n !== "" && toolName.startsWith(`mcp__${n}__`) && toolName.length > n.length + 7);
+  if (owners.length !== 1) return false;
+  const server = `mcp__${owners[0]}`;
   for (const d of policy.disallowedTools ?? []) {
     const base = d.split("(")[0].trim();
     const star = base.indexOf("*");
-    if (star >= 0 ? toolName.startsWith(base.slice(0, star)) : hit(base)) return false;
+    if (star >= 0 ? toolName.startsWith(base.slice(0, star)) : base === toolName || toolName.startsWith(`${base}__`)) return false;
   }
-  return (policy.allowedTools ?? []).some(hit);
+  return (policy.allowedTools ?? []).some((e) => e === toolName || e === server);
 }
 
 export function startWorkerRun(deps: JaiRunDeps, request: RunRequest, signal: AbortSignal): AgentHandle {
@@ -86,7 +84,7 @@ export function startWorkerRun(deps: JaiRunDeps, request: RunRequest, signal: Ab
         if (e.kind === "turn_end") onTurnEnd(e);
       }
     },
-    decide: async (ask) => (jaiWorkerAllows(request.permissionPolicy, ask.toolName) ? { decision: "allow" } : denyAll()),
+    decide: async (ask) => (jaiWorkerAllows(request.permissionPolicy, ask.toolName, (request.mcpServers ?? []).map((d) => d.name)) ? { decision: "allow" } : denyAll()),
     // 子が発言を受けた合図（run.started）を返さない: session は待ちを解いて ready に戻すだけで turn_end を出さないので、run はここで終える
     // （timeoutMs が無くても終わる）。session が同じ時に流す notice（turn_start_timeout）を先に通してから終える
     onTurnStart: (ok, why) => {
