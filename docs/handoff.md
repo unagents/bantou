@@ -1801,3 +1801,27 @@ Resume notes for the session developing bantou (compact / session switch).
   1. `gh pr view 154 -R unagents/bantou --json state,isDraft,headRefOid,statusCheckRollup` で PR と CI を確かめる。
   2. `cd wt-bt-k-opt-126r && git status --short && git log --oneline -5`。
   3. 3 件の失敗を調べるなら `cd packages/center && node ../../scripts/test-guard/run.mjs node --import tsx --test test/session-model-reject.test.ts test/temp-sandbox.test.ts` を流し、`src/temp/temp-chats.ts` 209・380 行目の `d.stateDir` の供給元から読む。
+
+### #83 の追記（2026-12-23T23:36Z 時点。#83 の節ではこれが最新。上の #83 の 3 つの追記は古い状態）
+
+- 対象: branch `feat/83-rc2-admin-ui`、worktree `wt-bt-k-ui-83`、PR #156（base `feat/kuroco-rc2-integration-91`）。
+- 実施内容:
+  - fixture を 1 件足した（162d6d13、`packages/center/test/plugin-catalog-admin.test.ts`）。台帳照会つきで登録・再起動・削除を通し、呼ばれた SDK の口が `agents` だけである事、再起動の後も同じ採用状態と `agentModels` を返す事、照会が revision と file を変えない事を確かめる。
+  - 親 `feat/kuroco-rc2-integration-91` の 3c4e6e74 を merge した（163ead9a）。衝突は `docs/handoff.md` だけで、両側の追記を残す union で解いた。rebase・force push はしていない。
+- Issue #83 項 3 の証跡（どれも既存または今回の試験。行は `packages/center/test/` の file）:
+  - 再起動: `plugin-catalog-admin.test.ts` の「追加 → 再起動 → 待ちとして残り…」、`plugin-catalog-bootstrap.test.ts` の「新規で公式 2 つを 1 回だけ登録…再起動…で上書きしない」、今回の fixture。
+  - 同一版でも設定 rev 変更: `plugin-catalog-admin.test.ts` の「有効・無効・実行設定・削除で revision が進み…」（setExecution で 3 → 4、pluginVersion は 1.0.0 のまま）、`plugin-catalog-store.test.ts` の「同じ内容は据え置き、実行設定だけの変更で +1、再起動で戻さない…」。
+  - 取得失敗で既存採用維持: `plugin-catalog-update.test.ts` の「検証に落ちる／取得できない時は現行維持・理由・バックオフ…」。
+  - 登録・削除に照会の副作用なし: 今回の fixture と「SDK の AgentInfo をそのまま一覧に出す。照会は読むだけで…」。
+  - 管理権限: `plugin-catalog-admin.test.ts` の「書き込みは desktop 種だけ…」。Desktop・Web の e2e は未実施。
+- 検証結果（親 3c4e6e74 を merge した後の tree）:
+  - center の `plugin-catalog-admin`・`-bootstrap`・`-distribution`・`-store`・`-update`・`-real-kuroco`: 76 件 pass・fail 0。
+  - center・center-client の typecheck: 終了コード 0。
+  - ui `test/agent-plugins.test.ts`: 17 pass・2 fail。失敗は前の追記と同じ題の 2 件。変更を退避しても落ちる事を確かめたのは base 36cb3753 の上だけで、merge 後の tree では退避しての確認をしていない。原因は未調査。
+- 名前の対応（pluginId と SDK のエージェント名）について確認できた事実:
+  - `@kuroco/runtime` の `KurocoSDK.agents` は `Record<string, AgentInfo>` で、key はエージェント名。`@kuroco/contract` の `AssetManifest` は `agents: Record<string, AssetAgent>` で、pluginId の欄は無い。
+  - pluginId は `@kuroco/contract` の `PluginManifest`・`VersionEntry.pluginIds`・`CreateAgentOptions` の側に在る。
+  - repo の `packages/agent-plugin/claude/manifest.json` の agents の key は `claude`、`packages/agent-plugin/codex/manifest.json` は `codex`。`official-plugin-declarations.ts` の註は pluginId に registry の ID（claude・codex）を使うと書く。
+  - 固定した版の d.ts と同梱の文書からは、エージェント名と pluginId を同じにする定めを見つけていない。対応は未決定のまま（#91 を通す事項）。
+- 未実施・未検証: `daemon.ts` で `agentModels` を渡す結線（親の 714 行の `createPluginCatalogAdmin` の呼び出しに `agentModels` は無い）、登録時の `loadAgent` の実接続（#82）、Desktop・Web の e2e と mock への `agentModels` の追加、center の試験全体、ui の失敗 2 件の原因、PR #156 の review・merge。
+- 再開手順: PR #156 の review の結果を見る。名前の対応が #91 で決まったら、親が `daemon.ts` の `configureKurocoSdk` の後で `createKurocoAgentLedger` を `agentModels` に渡す。その後 e2e の mock に `agentModels` を足して流す。
