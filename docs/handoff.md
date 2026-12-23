@@ -1170,7 +1170,7 @@ Resume notes for the session developing bantou (compact / session switch).
 - 未実施・未検証（追記 51 から変わらず）: `fb98a4ed` での実 SDK の worker 受入（直近の実呼出の結果は `ff1a32c2` の run8）。server・center の test と typecheck の流し直し。3 package の test 全体・`test:bun`・CI。実物の bantou の MCP への実呼出。PR #138 の merge。公開（npm publish）・release・配備（Sam の言う別工程）。worktree `~/work/bantou-mcp-fix` と `/tmp/bt-mcp-a` の後始末。
 - 再開の手順: 1) `gh pr view 138 --repo unagents/bantou --json state,headRefOid` と `--comments` で PR の状態と追加の指摘を読む。2) 指摘が在れば同じ branch に積み、agent-bridge の JAI の test 3 file と typecheck を流す。3) merge・公開・配備は Sam の判断と別工程の手順に従う。
 
-## Issue #139: Linux Center の常駐起動と指定実機への配備（jai-LC-A、2026-12-23 20:10 UTC 時点。未完了・B の成果待ちで中断）
+## Issue #139: Linux Center の常駐起動と指定実機への配備（jai-LC-A、2026-12-23 20:10 UTC 時点。古い状態。最新は下の「2026-12-23 20:20 UTC 時点」の節）
 
 - 担当と場所: 親 #139 = jai-LC-A、配布・systemd #141 = jai-LC-B、実機の事前調査 #140 = jai-LC-C。指示元は sam-http。作業場所は JAI TUI の起動 CWD の `.scratch/center-linux/`（管理 repo、worktree `A` = `feat/center-linux-lock`、worktree `B` = `feat/center-linux-dist`、`probe/`・`out/`・`notes/`）。基点は PR #138 の head `b1e7aebb`。
 - 実施（項目 1）: `packages/center/src/state-lock.ts` に Linux の分岐を追加（open(2) の後に flock(2) LOCK_EX|LOCK_NB を `bun:ffi` で呼ぶ。PID file は作らない。Linux の Node は invalid = 終了 78。Darwin の O_EXLOCK は維持）。test は `packages/center/test/state-lock.test.ts`（変更）と `state-lock-linux.test.ts`（新規）。commit `ecdfc802`、origin の `feat/center-linux-lock` へ push 済み。
@@ -1189,3 +1189,20 @@ Resume notes for the session developing bantou (compact / session switch).
   2. B の build script で版を埋めた x64 の binary を作り、hash を記録する。
   3. 指定実機で、配備の前に LC-C の不変条件を照合してから、B の手順で stage・switch・unit の配置を行い、起動・73・78・停止・rollback を確かめる。既存 Server の MainPID・NRestarts が変わったら即停止して Sam へ報告する。
   4. 結果を #139 に記録し、この節を更新して Sam へ報告する。
+
+## Issue #139: 合流と指定実機への配備・受入（jai-LC-A、2026-12-23 20:20 UTC 時点。最新。配備と単体の受入は済み、Desktop・Server との接続は未検証）
+
+- 上の節の「未実施」のうち、B の成果の合流・版を埋めた x64 binary・指定実機への配備と単体の受入は実施した。上の節の「阻害要因」は解消した。
+- 合流: `feat/center-linux-lock` に `feat/center-linux-dist`（`7a7d858c`）を merge した `53b74acc`（origin へ push 済み）。重なる file は無し。
+- 合流後の検証（作業 Mac）: center の typecheck は exit 0。`linux-dist`・`state-lock`・`state-lock-linux` の 3 file は 15 件中 10 pass・5 skip・0 fail（skip の内訳は未確認）。center の test 全体は exit 1（node 側 3626 件中 4 fail で、名前は #136 の基点で落ちていた 4 件と同じ。bun 側は 4 fail・3 errors で、基点でも落ちるかは未確認）。`scripts/test.mjs` は引数を見ず、常に全体を流す。
+- binary: `npm run build:linux -- --arch x64`、`bantou-center-0.1.127-linux-x64`、sha256 `4131b2e7aab348d6fb9e664afdc1d67523d9cb451bac2a914669ef4304f0b327`、commit `53b74acc`、dirty=false。置き場は worktree `A` の `packages/center/dist-bin/linux/`（git 管理外）。
+- 配備の形（指定実機、Linux x86_64）: sudo を使わず、既存の一般 user の user unit `bantou-center.service`（linger 有効、enabled）。`center-linux.sh` の stage・switch・render を使い、render の出力から `User=`・`Group=` を外し、`WantedBy=default.target` に変えた。置き場は home の下の `.local/opt/bantou-center`（binary）、`.local/state/bantou-center`（state、700。`center.json` は 600）、`.local/share/bantou-center/workspace`、`.config/systemd/user/bantou-center.service`。待ち受けは loopback。接続先・port・token は公開の場に書かない（config は実機の `center.json`、流した script と log は作業 Mac の `.scratch/center-linux/notes/deploy-203.sh`・`out/deploy-203.log`・`out/accept-203.log`）。
+- 受入で確認できた事実（実機）: 起動して active/running（log の版は 0.1.127）。token 無しの initialize は 401、token つきは 200、tools/list は 200、`session_list` は 200 で `[]`。同じ state・別 port は終了 73。MainPID に `kill -9` の後は NRestarts=1 で active に戻る。stop は終了 0 で process も listen も残らない。start の後は 401 と 200。既存 Server の unit は前後で MainPID・NRestarts=0 が変わっていない。転送用の一時置き場は削除済み。
+- 未実施・未検証: Desktop・Server とこの Center の接続（Center は実機の loopback の broker に登録しているが、作業 Mac の session の broker の peer 一覧には出ていない。broker の指定がこれで正しいかは未確認）。実機での rollback（版が 1 つ）と終了 78。system unit（専用 user、`/opt`・`/var/lib`）での配備。OS の再起動の後の自動起動。CI。PR の作成。
+- 記録: #139 の comment（合流と配備・受入）。Sam へ messenger で報告。
+- 取り消し方（実機、その user で）: `systemctl --user disable --now bantou-center` → unit file を消して `systemctl --user daemon-reload` → 上の専用 dir を削除。
+- 再開の手順:
+  1. Sam の返答を読む（broker の指定、user unit のままで良いか、PR を作るか）。
+  2. broker の指定を変える時は、実機の `center.json` の `brokerUrl` を直して `systemctl --user restart bantou-center`。既存 Server の MainPID・NRestarts を前後で照合する。
+  3. 利用者が初回の本番 session を立ち上げた後、Desktop からの接続を確かめる（cap の自動生成はしない）。
+  4. 結果を #139 に記録し、この節を更新する。
