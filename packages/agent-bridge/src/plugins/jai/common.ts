@@ -64,11 +64,24 @@ const ENV_REF = /\$\{([A-Za-z_][A-Za-z0-9_]*)(:-([^}]*))?\}/g;
 const expandRefs = (s: string, env: Record<string, string | undefined>): string => s.replace(ENV_REF, (_m, n: string, _d, def: string | undefined) => env[n] ?? def ?? "");
 const missingRef = (v: string, env: Record<string, string | undefined>): boolean => [...v.matchAll(ENV_REF)].some((m) => m[2] === undefined && env[m[1] ?? ""] === undefined);
 
+/** http の url・headers の展開。SDK 0.2.0 の host（Center の jaiMcpServers）と同じ読み方: 空の値は無い扱いで、default が在ればそれ。参照先が無ければ null（空の認証 header で繋がない）。stdio は expandRefs のまま。 */
+const expandHttp = (s: string, env: Record<string, string | undefined>): string | null => {
+  let missing = false;
+  const out = s.replace(ENV_REF, (_m, n: string, _d, def: string | undefined) => {
+    const x = env[n];
+    if (x !== undefined && x !== "") return x;
+    if (def !== undefined) return def;
+    missing = true;
+    return "";
+  });
+  return missing ? null : out;
+};
+
 /** 添付の path を文に足す（SDK に添付の口が無い）。image も path で渡す。 */
 export const withPathText = (text: string, paths: readonly string[]): string => text + paths.map((p) => ` ${p} `).join("");
 
 /**
- * MCP を SDK に渡せる物（stdio・Streamable HTTP）と付けられない物の名前に分ける。`${VAR}` は子の env で展開し、参照先が無い物は unresolved（付けない）。
+ * MCP を SDK に渡せる物（stdio・Streamable HTTP）と付けられない物の名前に分ける。`${VAR}` は子の env で展開し、参照先が無い物は unresolved（付けない）。http は空の値も無い扱い（default が在ればそれ）、stdio は空の値へ展開する。
  * SSE・形の違う定義・http(s) で始まらない url は dropped。出すのは名前だけ（args・env・url・headers の値は出さない）。
  */
 export function jaiStdioMcp(defs: McpServerDef[] | undefined, env: Record<string, string | undefined> = {}): { servers: Record<string, JaiMcpServer>; dropped: string[]; unresolved: string[] } {
@@ -87,10 +100,12 @@ export function jaiStdioMcp(defs: McpServerDef[] | undefined, env: Record<string
       continue;
     }
     if (d.type === "http" && typeof d.url === "string" && (d.headers === undefined || isStrRec(d.headers))) {
-      if ([d.url, ...Object.values(d.headers ?? {})].some((v) => missingRef(v, env))) { unresolved.push(d.name); continue; }
-      const url = expandRefs(d.url, env).trim();
+      const rawUrl = expandHttp(d.url, env);
+      const headers = Object.entries(d.headers ?? {}).map(([k, v]) => [k, expandHttp(v, env)] as const);
+      if (rawUrl === null || headers.some(([, v]) => v === null)) { unresolved.push(d.name); continue; }
+      const url = rawUrl.trim();
       if (!url.startsWith("http://") && !url.startsWith("https://")) { dropped.push(d.name); continue; }
-      servers[d.name] = { type: "http", url, ...(d.headers ? { headers: expandAll(d.headers) } : {}) };
+      servers[d.name] = { type: "http", url, ...(d.headers ? { headers: Object.fromEntries(headers.map(([k, v]) => [k, v ?? ""])) } : {}) };
       continue;
     }
     dropped.push(d.name);

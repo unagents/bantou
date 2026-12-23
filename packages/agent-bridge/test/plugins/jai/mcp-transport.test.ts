@@ -84,6 +84,26 @@ test("A6: undefined と空配列", () => {
   assert.deepEqual(jaiStdioMcp([]), { servers: {}, dropped: [], unresolved: [] });
 });
 
+test("A8: http の空文字の環境変数は無い扱い（default が在れば default、無ければ unresolved）。stdio は空文字へ展開のまま", () => {
+  const r = jaiStdioMcp([
+    { name: "empty", type: "http", url: "http://h/mcp", headers: { Authorization: "Bearer ${E}" } },
+    { name: "undef", type: "http", url: "http://h/mcp", headers: { Authorization: "Bearer ${U}" } },
+    { name: "emptyUrl", type: "http", url: "http://h/${E}" },
+    { name: "def", type: "http", url: "http://h/mcp?x=${E:-d1}", headers: { A: "${U:-d2}", B: "${E:-}" } },
+    { name: "ok", type: "http", url: "http://h/${V}", headers: { Authorization: "Bearer ${V}" } },
+    { name: "st", type: "stdio", command: "x", args: ["--k=${E}"], env: { K: "${E}", L: "${E:-d}" } },
+  ], { E: "", V: "v" });
+  assert.deepEqual(r, {
+    servers: {
+      def: { type: "http", url: "http://h/mcp?x=d1", headers: { A: "d2", B: "" } },
+      ok: { type: "http", url: "http://h/v", headers: { Authorization: "Bearer v" } },
+      st: { command: "x", args: ["--k="], env: { K: "", L: "" } },
+    },
+    dropped: [],
+    unresolved: ["empty", "undef", "emptyUrl"],
+  });
+});
+
 test("A7: dropped / unresolved は名前だけ（値を含まない）", () => {
   const r = jaiStdioMcp([
     { name: "s1", type: "sse", url: "http://secret-sse.invalid/x", headers: { A: "hv-secret" } },
