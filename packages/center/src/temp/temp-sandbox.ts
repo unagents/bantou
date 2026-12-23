@@ -152,21 +152,6 @@ export interface SandboxWrap {
 /** claude の起動を sandbox-exec で包む形（純関数）。claude の引数はこの後ろに続ける。 */
 export const wrapInSandbox = (profile: string, command: string, sandboxExec: string = SANDBOX_EXEC): SandboxWrap => ({ command: sandboxExec, prefixArgs: ["-p", profile, command] });
 
-/** --settings の env にも同じ値を固定する（利用者の settings.json の env が TMPDIR などを外へ向けない）。--settings が無い・JSON でなければそのまま。 */
-export function pinSettingsEnv(args: string[], env: Record<string, string>): string[] {
-  const i = args.indexOf("--settings");
-  if (i < 0 || args[i + 1] === undefined) return args;
-  try {
-    const s = JSON.parse(args[i + 1]) as Record<string, unknown>;
-    const cur = typeof s.env === "object" && s.env !== null && !Array.isArray(s.env) ? (s.env as Record<string, unknown>) : {};
-    const out = [...args];
-    out[i + 1] = JSON.stringify({ ...s, env: { ...cur, ...env } });
-    return out;
-  } catch {
-    return args;
-  }
-}
-
 /** `log show` の出力から、壁の拒否を「操作 path」にして重なりを除く（純関数）。 */
 export function parseDenials(out: string): string[] {
   const seen = new Set<string>();

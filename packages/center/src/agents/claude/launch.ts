@@ -9,7 +9,8 @@ import type { McpServerDef } from "../../mcp-server-def.js";
 import { hookUrl, statusLineUrl } from "../../status-line.js";
 import { hookCommand, statusLineCommand, statusLineSettings } from "./settings.js";
 import { buildWrapperPrefix, MEMORY_TOKEN_ENV } from "../../wrapper.js";
-import { bantouAllowRules, mcpConfigJson } from "./mcp.js";
+import { bantouAllowRules, mcpConfigOf } from "./mcp.js";
+import type { ClaudeLaunchOptions } from "../launch-options.js";
 import { capSessionName } from "../../session-name.js";
 import type { ProjectConfig } from "../../config.js";
 import type { StopStrategy } from "../types.js";
@@ -49,6 +50,8 @@ export interface ClaudeWrapperLaunch {
   memory: MemorySettingDef | null;
   coordinator: boolean;
   resession: boolean;
+  /** 型付きの起動 option（Issue #126）。args はこれから作る。会話の道・一時チャットは args でなくこれを変換する。 */
+  options: ClaudeLaunchOptions;
 }
 
 export function buildClaudeWrapperLaunch(i: ClaudeWrapperLaunchInput): ClaudeWrapperLaunch {
@@ -104,16 +107,26 @@ export function buildClaudeWrapperLaunch(i: ClaudeWrapperLaunchInput): ClaudeWra
       ...(additionalDirectories.length ? { additionalDirectories } : {}),
     },
   };
-  const args = buildClaudeArgs({
-    name,
+  // 型付きの option を 1 回だけ決める（Issue #126）。TUI の argv はここから作り、会話の道・一時チャットも同じ物を変換する
+  const options: ClaudeLaunchOptions = {
+    kind: "claude",
     permissionMode: i.permissionMode,
-    mcpConfig: mcpConfigJson(mcpUrl, name, mem?.entry, mcp?.servers),
-    settings: Object.keys(settings).length ? JSON.stringify(settings) : null,
-    resume: i.resume,
-    ...(i.prompt ? { prompt: i.prompt } : {}),
     ...(i.model ? { model: i.model } : {}),
     ...(appendSystemPrompt ? { appendSystemPrompt } : {}),
-    ...(refs.pluginDirs.length ? { pluginDirs: refs.pluginDirs } : {}),
+    ...(refs.pluginDirs.length ? { pluginDirs: [...refs.pluginDirs] } : {}),
+    mcpConfig: mcpConfigOf(mcpUrl, name, mem?.entry, mcp?.servers),
+    settings: Object.keys(settings).length ? settings : null,
+  };
+  const args = buildClaudeArgs({
+    name,
+    permissionMode: options.permissionMode,
+    mcpConfig: options.mcpConfig ? JSON.stringify(options.mcpConfig) : null,
+    settings: options.settings ? JSON.stringify(options.settings) : null,
+    resume: i.resume,
+    ...(i.prompt ? { prompt: i.prompt } : {}),
+    ...(options.model ? { model: options.model } : {}),
+    ...(options.appendSystemPrompt ? { appendSystemPrompt: options.appendSystemPrompt } : {}),
+    ...(options.pluginDirs ? { pluginDirs: options.pluginDirs } : {}),
   });
   const env: NodeJS.ProcessEnv = { ...i.env, ...i.secretEnv };
   // 外部記憶の値は env だけで渡す（argv・--mcp-config・log・status には出さない）。継承分の同名の変数は消してから入れる
@@ -123,7 +136,7 @@ export function buildClaudeWrapperLaunch(i: ClaudeWrapperLaunchInput): ClaudeWra
   // 保存した接続の鍵も env だけ。継承分の同名の変数は消してから入れる
   for (const k of Object.keys(env)) if (k.startsWith(MCP_SECRET_ENV_PREFIX)) delete env[k];
   if (mcp) Object.assign(env, mcp.env);
-  return { args, env, memory, coordinator, resession };
+  return { args, env, memory, coordinator, resession, options };
 }
 
 /** claude の引数（`--remote-control <名前>` の対話の形）。pty wrapper の引数は含まない。 */
@@ -210,5 +223,25 @@ export function buildRcArgs(project: Pick<ProjectConfig, "name" | "spawn" | "cap
   ];
 }
 
+/**
+ * 型付きの起動 option を、stream の起動に渡す形へ変換する（Issue #126。argv は読み直さない）。
+ * 中身は、旧実装が TUI の argv を読み直して得ていた結果と同じ（test/helpers/legacy-argv-oracle.ts との一致を test で固定）: settings は statusLine を除き、空になれば付けない。
+ */
+export function claudeStreamOptsOf(o: ClaudeLaunchOptions): ClaudeStreamLaunchOpts {
+  const out: ClaudeStreamLaunchOpts = { permissionMode: o.permissionMode };
+  if (o.model) out.model = o.model;
+  if (o.appendSystemPrompt) out.appendSystemPrompt = o.appendSystemPrompt;
+  if (o.pluginDirs?.length) out.pluginDirs = [...o.pluginDirs];
+  if (o.mcpConfig) out.mcpConfig = JSON.stringify(o.mcpConfig);
+  if (o.settings) {
+    const { statusLine: _statusLine, ...rest } = o.settings;
+    // JSON に出ない値（undefined）だけの鍵は、文字列にした後の形で数える
+    const text = JSON.stringify(rest);
+    if (text !== "{}") out.settings = text;
+  }
+  return out;
+}
+
 // stream の引数の組み立ては plugin へ移した（動きは同じ）。元の入り口は再 export。
-export { buildClaudeStreamArgs, claudeStreamOptsFromArgs, type ClaudeStreamLaunchOpts } from "@agent-hand/bantou-agent-bridge/plugins/claude/stream-args";
+import type { ClaudeStreamLaunchOpts } from "@agent-hand/bantou-agent-bridge/plugins/claude/stream-args";
+export { buildClaudeStreamArgs, type ClaudeStreamLaunchOpts } from "@agent-hand/bantou-agent-bridge/plugins/claude/stream-args";

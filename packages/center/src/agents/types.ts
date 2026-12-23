@@ -1,5 +1,7 @@
 import type { McpServerDef } from "../mcp-server-def.js";
 import type { SessionActivity } from "../session-activity.js";
+import type { AgentLaunchOptions } from "./launch-options.js";
+export type { AgentLaunchOptions };
 
 /** 部品の能力表（label は manifest から付くので持たない。JAI は manifest が無い間だけ持つ）。 */
 export type AgentCapabilityTable = Omit<AgentCapabilities, "label"> & { label?: string };
@@ -125,6 +127,8 @@ export interface LaunchPlan {
   hasInstructions?: boolean;
   /** 渡せない理由（本文は入れない）。あれば起動せず error にする。 */
   refuse?: string;
+  /** 型付きの起動 option（Issue #126）。会話の道・一時チャットは args を読み直さず、これを変換する。 */
+  options?: AgentLaunchOptions;
 }
 
 import type { AgentEvent, ErrorClass, UsageLimit } from "@agent-hand/bantou-agent-bridge/plugins/shared";

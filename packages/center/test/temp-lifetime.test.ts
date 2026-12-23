@@ -92,7 +92,7 @@ const temp: TempChats = createTempChats({
   launch: async () => {
     const tok = `tok-${++tokenSeq}`;
     issued.add(tok);
-    return { ok: true, command: "claude", args: buildClaudeStreamArgs({ permissionMode: "default" }), env: { BANTOU_SESSION_TOKEN: tok } as NodeJS.ProcessEnv, cwd: process.cwd() };
+    return { ok: true, command: "claude", args: buildClaudeStreamArgs({ permissionMode: "default" }), env: { BANTOU_SESSION_TOKEN: tok } as NodeJS.ProcessEnv, cwd: process.cwd(), options: { kind: "claude", permissionMode: "default", mcpConfig: null, settings: null } };
   },
   revoke: (key) => void revoked.push(key),
   canOpen: (name) => {

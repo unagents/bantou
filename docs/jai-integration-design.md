@@ -17,7 +17,7 @@
 - 登録: `agents/registry.ts`。`listAgents`・`createAdapters`・`WORDINGS`・`executableFor`・`probeAgents` が claude と codex の直書き。
 - 会話の道: `ConversationSupervisor`（start・send・interrupt・setModel・setPermissionMode・stop）。codex は自前の driver と normalizer で実装し、`ConversationEventBody` を hub に流す。
 - `agents/` の外から呼ばれている adapter の口は `buildLaunch`・`defaultHome`・`enqueueNotice`（すべて `remote-control.ts`）。`createSignals`・`sendText` などの呼び出しは、`agents/` と test を除いた検索では見つからなかった。
-- model の流れ: `agentConfig.model` → `modelFor` → `conversationLaunch` が `buildLaunch` で引数を組む → `sessions.ts` の `codexThreadOf` / `claudeStreamOptsFromArgs` が引数から拾い直す。動いている会話へは `setSessionModel` → `supervisor.setModel`。
+- model の流れ: `agentConfig.model` → `modelFor` → `conversationLaunch` が `buildLaunch` で引数を組む → plan の型付き `options`（Issue #126。`agents/launch-options.ts`）を各 agent の `createConversation` が `codexAppServerOf` / `claudeStreamOptsOf` で CLI/SDK の形へ直す（argv の拾い直しは Issue #126 で廃止）。動いている会話へは `setSessionModel` → `supervisor.setModel`。
 - `agentConfig` は `Record<string, unknown>`。今使われている鍵は `model`。
 
 ### 種類の名前で分岐している所（`agents/claude`・`agents/codex` の外）
@@ -71,7 +71,7 @@ interface AgentDescriptor {
 }
 ```
 
-`createConversation` が、起動の引数から supervisor の設定を作る所まで持つ。`codexThreadOf` と `claudeStreamOptsFromArgs` はそれぞれの部品の中へ移し、`sessions.ts` に 3 つ目の拾い直しを足さない。
+`createConversation` が、起動の引数から supervisor の設定を作る所まで持つ。`codexThreadOf` と `claudeStreamOptsFromArgs` はそれぞれの部品の中へ移し、`sessions.ts` に 3 つ目の拾い直しを足さない。（Issue #126 以降: 拾い直し自体を廃止し、plan の型付き `options` を渡す。`claudeStreamOptsFromArgs`・`codexAppServerFromArgs` は src に無い。）
 
 ### 能力に足す項目（案）
 

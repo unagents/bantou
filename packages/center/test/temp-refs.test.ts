@@ -8,7 +8,7 @@ import { buildClaudeStreamArgs } from "../src/agents/claude/launch.js";
 import { createBufferBudget } from "../src/conversation/buffer-budget.js";
 import { createConversationHub } from "../src/conversation/conversation-hub.js";
 import { createTempChats, type TempChatsDeps } from "../src/temp/temp-chats.js";
-import { createTempRefs, pluginDirsOf, TEMP_REFS_DIRNAME, withPluginCopies } from "../src/temp/temp-refs.js";
+import { createTempRefs, TEMP_REFS_DIRNAME } from "../src/temp/temp-refs.js";
 import { parseDenials } from "../src/temp/temp-sandbox.js";
 import { testTmp } from "./helpers/test-tmp.js";
 
@@ -43,9 +43,6 @@ test("写し: *.md と plugin.json だけを state dir の下へ写し、引数�
   await refs.prepare([w.dir]);
   assert.equal(readFileSync(join(w.copy, "skills/alpha/SKILL.md"), "utf8"), "v2");
   assert.deepEqual(readdirSync(join(w.state, TEMP_REFS_DIRNAME)), ["+bantou"], "作りかけ・古い物を残さない");
-  const args = ["-p", "--plugin-dir", w.dir, "--plugin-dir", "/gone", "--model", "opus"];
-  assert.deepEqual(pluginDirsOf(args), [w.dir, "/gone"]);
-  assert.deepEqual(withPluginCopies(args, new Map([[w.dir, w.copy], ["/gone", undefined]])), ["-p", "--plugin-dir", w.copy, "--model", "opus"]);
   assert.deepEqual(w.logs, []);
 });
 
@@ -108,7 +105,7 @@ function chats(w: ReturnType<typeof world>, script: string, over: Partial<TempCh
   return createTempChats({
     hub: createConversationHub({ budget }),
     budget,
-    launch: async () => ({ ok: true, command: bin, args: buildClaudeStreamArgs({ permissionMode: "default", pluginDirs: [w.dir] }), env: { HOME: w.state, PATH: "/usr/bin:/bin", BANTOU_SESSION_TOKEN: "tok" } as NodeJS.ProcessEnv, cwd: w.state }),
+    launch: async () => ({ ok: true, command: bin, args: buildClaudeStreamArgs({ permissionMode: "default", pluginDirs: [w.dir] }), env: { HOME: w.state, PATH: "/usr/bin:/bin", BANTOU_SESSION_TOKEN: "tok" } as NodeJS.ProcessEnv, cwd: w.state, options: { kind: "claude", permissionMode: "default", pluginDirs: [w.dir], mcpConfig: null, settings: null } }),
     revoke: () => {},
     canOpen: () => undefined,
     mainSend: () => ({ ok: false, reason: "-" }),

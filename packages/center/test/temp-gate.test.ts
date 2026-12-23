@@ -3,7 +3,8 @@ import { spawn } from "node:child_process";
 import { createServer, type Server } from "node:http";
 import { test } from "node:test";
 import { createSessionTokens } from "../src/session-auth.js";
-import { buildTempLaunch, checkTempArgs, tempSettings } from "../src/temp/temp-launch.js";
+import { buildTempLaunchOf, tempArgsOf, checkTempOptions, tempSettingsOf } from "../src/temp/temp-launch.js";
+import { checkTempArgs as legacyCheckTempArgs } from "./helpers/legacy-temp-oracle.js";
 import { gateHookArgv, gateHookEntry, handleGate, judgeTool } from "../src/temp/tool-gate.js";
 import { reapStaleTemps } from "../src/temp/temp-registry.js";
 import { startHttpServer } from "../src/http.js";
@@ -58,20 +59,24 @@ test("handleGate: 認証・body", () => {
   assert.equal(handleGate({ authenticate: () => { throw new Error("x"); } }, { session: "p#temp", authorization: "Bearer a", body }).status, 401);
 });
 
-test("起動: --settings に関門が付く・disableAllHooks=false・env・checkTempArgs", () => {
+test("起動: --settings に関門が付く・disableAllHooks=false・env・checkTempOptions", () => {
   const gate = { url: "http://127.0.0.1:1/temp-gate" };
-  const st = JSON.parse(tempSettings(JSON.stringify({ disableAllHooks: true, permissions: { allow: ["Bash(*)"] }, hooks: { PreToolUse: [{ matcher: "x", hooks: [] }] } }), gate) as string);
+  const st = tempSettingsOf({ disableAllHooks: true, permissions: { allow: ["Bash(*)"] }, hooks: { PreToolUse: [{ matcher: "x", hooks: [] }] } }, gate) as { disableAllHooks: boolean; permissions: { allow?: string[] }; hooks: { PreToolUse: { matcher: string }[] } };
   assert.equal(st.disableAllHooks, false);
   assert.equal(st.permissions.allow, undefined);
   assert.equal(st.hooks.PreToolUse[0].matcher, "*");
   assert.equal(st.hooks.PreToolUse.length, 2);
-  const r = buildTempLaunch({ session: "p", main: { command: "claude", args: ["-p"], env: {}, cwd: "/w" }, subToken: "T-SECRET", gate });
-  assert.deepEqual(checkTempArgs(r.args), []);
+  const r = buildTempLaunchOf({ session: "p", main: { command: "claude", options: { kind: "claude", permissionMode: "default", settings: null, mcpConfig: null }, env: {}, cwd: "/w" }, subToken: "T-SECRET", gate });
+  assert.deepEqual(checkTempOptions(r.options), []);
+  assert.deepEqual(legacyCheckTempArgs(tempArgsOf(r.options)), []);
   assert.equal(r.env.BANTOU_TEMP_GATE_KEY, "p#temp");
-  assert.ok(!r.args.join(" ").includes("T-SECRET"), "token は argv に出ない");
-  const r2 = buildTempLaunch({ session: "p", main: { command: "claude", args: ["-p"], env: {}, cwd: "/w" }, subToken: "t" });
-  assert.ok(checkTempArgs(r2.args).includes("gate-hook"), "関門が無い起動は検査で落ちる");
-  assert.ok(checkTempArgs([...r.args, "--settings", JSON.stringify({ disableAllHooks: true })]).length >= 0);
+  assert.ok(!tempArgsOf(r.options).join(" ").includes("T-SECRET"), "token は argv に出ない");
+  const r2 = buildTempLaunchOf({ session: "p", main: { command: "claude", options: { kind: "claude", permissionMode: "default", settings: null, mcpConfig: null }, env: {}, cwd: "/w" }, subToken: "t" });
+  assert.ok(checkTempOptions(r2.options).includes("gate-hook"), "関門が無い起動は検査で落ちる");
+  assert.deepEqual(checkTempOptions(r2.options), legacyCheckTempArgs(tempArgsOf(r2.options)));
+  const unsafe = { ...r.options, settings: { disableAllHooks: true } };
+  assert.ok(checkTempOptions(unsafe).includes("gate-hook"));
+  assert.deepEqual(checkTempOptions(unsafe), legacyCheckTempArgs(tempArgsOf(unsafe)));
 });
 
 // ---- 偽の center + 本物の hook（配る形: bun build --compile した binary を副 command で起こす）----
@@ -194,7 +199,7 @@ test("latestClaudeSessionId: 一時チャットの id を除く", () => {
     utimesSync(join(pd, "sub-1.jsonl"), new Date(5000), new Date(5000));
     assert.equal(latestClaudeSessionId(dir, "/w"), "sub-1");
     assert.equal(latestClaudeSessionId(dir, "/w", ["sub-1"]), "main-1");
-    buildTempLaunch({ session: "p", main: { command: "claude", args: [], env: {}, cwd: "/w" }, subToken: "t", claudeSessionId: "sub-1" });
+    buildTempLaunchOf({ session: "p", main: { command: "claude", options: { kind: "claude", permissionMode: "default", settings: null, mcpConfig: null }, env: {}, cwd: "/w" }, subToken: "t", claudeSessionId: "sub-1" });
     assert.equal(latestClaudeSessionId(dir, "/w"), "main-1", "launch した id は自動で除かれる");
   } finally {
     rmSync(dir, { recursive: true, force: true });

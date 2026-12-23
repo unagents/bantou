@@ -12,7 +12,7 @@ import { createBufferBudget } from "../src/conversation/buffer-budget.js";
 import { createConversationHub } from "../src/conversation/conversation-hub.js";
 import { createProcessGuard, lockFileIn } from "../src/conversation/process-guard.js";
 import { createJaiConversationSupervisor, jaiMcpServers, type JaiConversationSupervisorOptions } from "../src/agents/jai/supervisor.js";
-import { buildJaiLaunch, jaiStartFromArgs } from "../src/agents/jai/launch.js";
+import { buildJaiLaunch } from "../src/agents/jai/launch.js";
 import type { LaunchInput } from "../src/agents/types.js";
 
 const ROOT = mkdtempSync(join(fileURLToPath(new URL("./", import.meta.url)), ".tmp-jai-mcp-transport-"));
@@ -200,7 +200,10 @@ test("経路: cap の組込み bantou（HTTP）・追加の stdio・追加の HT
     "bantou-messenger": { type: "http", url: "http://127.0.0.1:1/m" },
   } as unknown as LaunchInput["mcp"];
   const plan = buildJaiLaunch(input({ mcp, configEnv: {}, secretEnv: { BANTOU_SESSION_TOKEN: TOKEN, EXTRA_KEY: KEY } }), { path: "/x/jai-tui" }, {});
-  const start = jaiStartFromArgs(plan.args);
+  // start の中身は argv でなく型付きの option に載る（Issue #126）
+  assert.deepEqual(plan.args, []);
+  assert.equal(plan.options?.kind, "jai");
+  const start = plan.options?.kind === "jai" ? plan.options.start : {};
   assert.deepEqual(Object.keys(start.mcp ?? {}), ["bantou", "extra-stdio", "extra-http"]);
   const shown = plan.display.join(" ");
   for (const v of [TOKEN, KEY, BANTOU_URL, "127.0.0.1:43210", "Bearer", "X-Bantou-Session", "X-Api-Key"]) assert.ok(!shown.includes(v), v);

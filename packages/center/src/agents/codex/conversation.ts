@@ -8,7 +8,7 @@ import { createCodexPlugin, startInteractive } from "@agent-hand/bantou-agent-br
 import { createAgentConversation } from "../../conversation/agent-conversation.js";
 import { createAttachmentMatcher, codexTurnsOutputs, importHistoryIfEmpty } from "../../conversation/history-import.js";
 import { readSent } from "../../conversation/sent-log.js";
-import { codexAppServerFromArgs, codexTrusts, readCodexTrustedProjects, readCodexWorkspaceWriteNetworkAccess } from "../../conversation/codex-launch.js";
+import { codexAppServerOf, codexTrusts, readCodexTrustedProjects, readCodexWorkspaceWriteNetworkAccess } from "../../conversation/codex-launch.js";
 import type { ConversationSupervisor } from "../../conversation/conversation-supervisor.js";
 import { hostDeps } from "../claude/conversation.js";
 import type { ConversationCreateInput } from "../descriptor.js";
@@ -31,7 +31,8 @@ export function createCodexConversation(i: ConversationCreateInput): Conversatio
   const c = i.overrides;
   // TUI の `--add-dir`（書ける dir を足す）を app-server の sandbox の書ける root に写す
   const roots = i.addDirs();
-  const { extraArgs, model } = codexAppServerFromArgs(i.launch?.args ?? []);
+  // 起動の組み立てが解決した型付きの option を変換するだけ（argv は読み直さない。Issue #126）
+  const { extraArgs, model } = codexAppServerOf(i.launch?.options?.kind === "codex" ? i.launch.options : undefined);
   const codexPath = c?.codexPath ?? (i.launch ? i.launch.command : "codex");
   const attachmentsDir = i.sessionDir ? join(i.sessionDir, "attachments") : undefined;
   const sentLog = i.sessionDir ? join(i.sessionDir, "sent-messages.jsonl") : undefined;

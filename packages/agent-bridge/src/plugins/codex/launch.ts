@@ -25,25 +25,24 @@ export const PERMISSION_MODE_TO_CODEX: Record<string, { approvalPolicy: AskForAp
 /** TUI だけの `-c` の key（app-server には渡さない） */
 const TUI_ONLY_CONFIG = [/^tui\./, /^check_for_update_on_startup$/];
 
-/** TUI の起動の引数 → app-server の `-c` の引数と model。 */
-export function codexAppServerFromArgs(args: readonly string[]): { extraArgs: string[]; model?: string } {
-  const extraArgs: string[] = [];
-  let model: string | undefined;
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i]!;
-    if (a === "--") break;
-    if (a === "-m" && i + 1 < args.length) {
-      model = args[++i];
-      continue;
-    }
-    if (a === "-c" && i + 1 < args.length) {
-      const kv = args[++i]!;
-      const key = kv.slice(0, Math.max(0, kv.indexOf("=")));
-      if (!key || TUI_ONLY_CONFIG.some((r) => r.test(key))) continue;
-      extraArgs.push("-c", kv);
-    }
-  }
-  return { extraArgs, ...(model ? { model } : {}) };
+/** `-c` の key が TUI だけの物か（app-server には渡さない）。 */
+export const isTuiOnlyCodexConfig = (key: string): boolean => TUI_ONLY_CONFIG.some((r) => r.test(key));
+
+/**
+ * codex の型付きの起動 option（Issue #126）。TUI の起動の組み立て（tui/launch.ts）が argv と同時に作る。
+ * app-server の道は argv を読み直さず、これを変換する。
+ */
+export interface CodexLaunchOptions {
+  kind: "codex";
+  /** thread/start の model（TUI の `-m` と同じ値）。 */
+  model?: string;
+  /** app-server へ渡す `-c` の設定（`key=value`。TUI だけの key は含まない。並びは TUI の argv と同じ）。 */
+  config: string[];
+}
+
+/** 起動 option → app-server の `-c` の引数と model。option が無い時は空。 */
+export function codexAppServerOf(o: CodexLaunchOptions | undefined): { extraArgs: string[]; model?: string } {
+  return { extraArgs: (o?.config ?? []).flatMap((kv) => ["-c", kv]), ...(o?.model ? { model: o.model } : {}) };
 }
 
 /** TUI の codex の既定の許可（launch.ts の `-s workspace-write -a on-request`）。 */

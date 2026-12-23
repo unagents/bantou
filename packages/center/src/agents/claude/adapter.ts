@@ -91,6 +91,7 @@ export function createClaudeAdapter(deps: ClaudeAdapterDeps): InteractiveAgentAd
         command: exe.path,
         args: built.args,
         env: built.env,
+        options: built.options,
         // 伏せるのは「最初の `--` の後が claude」の形で数える（pty wrapper の区切りの `--` を仮に前に置く）
         display: [exe.path, ...redactSessionArgs(["--", exe.path, ...built.args]).slice(2)],
         ...(input.stop ? { stop: input.stop } : {}),
