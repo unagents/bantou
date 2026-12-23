@@ -31,3 +31,38 @@ export async function createKurocoModel(req: KurocoModelRequest, sdk: Pick<Kuroc
   if (typeof make !== "function") throw new Error(`kuroco sdk: エージェント ${req.agent} がモデル ${key} を export していない`);
   return make();
 }
+
+export interface KurocoAgentArchive {
+  /** 配布アーカイブの https の URL（.tar.gz／.tgz。query・fragment なし）。台帳の source になる。 */
+  url: string;
+  /** アーカイブの SHA-256（小文字 16 進 64 桁）。 */
+  sha256: string;
+  /** 別の URL から登録済みでも、外して入れ替えてよいエージェント名。省くと入れ替えない。 */
+  replace?: readonly string[];
+}
+
+const kurocoCode = (e: unknown): string | undefined => { const c = (e as { code?: unknown } | null)?.code; return typeof c === "string" ? c : undefined; };
+
+/**
+ * 配布アーカイブを取得・検証して配置し、中のエージェントを台帳へ登録する（取得の可否は configure した方針が決める）。
+ * 版が変わると URL が変わり、SDK は同名を agent_name_taken で断る。その時だけ、replace に在って登録済みの名前を外して入れ直す。
+ * 入れ直しが失敗すると、外した名前は台帳に戻らない（エラーに名前を入れる）。
+ */
+export async function loadKurocoAgents(req: KurocoAgentArchive, sdk: Pick<KurocoSDK, "loadAgent" | "removeAgent" | "listAgents"> = kuroco): Promise<{ replaced: string[] }> {
+  try {
+    await sdk.loadAgent(req.url, { sha256: req.sha256 });
+    return { replaced: [] };
+  } catch (e) {
+    if (kurocoCode(e) !== "agent_name_taken") throw e;
+    const registered = new Set(sdk.listAgents());
+    const replaced = [...new Set(req.replace ?? [])].filter((n) => registered.has(n));
+    if (replaced.length === 0) throw e;
+    for (const n of replaced) await sdk.removeAgent(n);
+    try {
+      await sdk.loadAgent(req.url, { sha256: req.sha256 });
+    } catch (e2) {
+      throw new Error(`kuroco sdk: 入れ替えの配置に失敗した（台帳から外した名前: ${replaced.join(", ")}）: ${e2 instanceof Error ? e2.message : String(e2)}`, { cause: e2 });
+    }
+    return { replaced };
+  }
+}

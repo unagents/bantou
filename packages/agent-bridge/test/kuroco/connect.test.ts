@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { Model, Options } from "@kuroco/contract";
 import type { AgentExports, AgentInfo, SdkConfig } from "@kuroco/runtime";
-import { configureKurocoSdk, createKurocoModel, KUROCO_SDK_DEFAULT_LIMITS } from "../../src/kuroco/index.ts";
+import { configureKurocoSdk, createKurocoModel, loadKurocoAgents, KUROCO_SDK_DEFAULT_LIMITS } from "../../src/kuroco/index.ts";
 
 // SDK を呼ぶ結線の確かめ。SDK の代わりの物を渡す（singleton の kuroco の設定を試験から書き換えない。通信・配置もしない）。
 const DIR = join(import.meta.dirname, ".kuroco-connect-never-created");
@@ -66,4 +66,58 @@ test("createKurocoModel: manifest に在るのに export が無いモデルは�
   const sdk = fakeSdk(() => ({ opus: model }));
   await assert.rejects(createKurocoModel({ agent: "claude", options: {} }, sdk), /モデル sonnet を export していない/);
   assert.equal(sdk.calls.length, 1);
+});
+
+// loadKurocoAgents: SDK の代わりの物。fail(n) が値を返した回の loadAgent はそれを投げる。
+function fakeLoader(fail: (n: number) => unknown) {
+  const log: string[] = [];
+  let names = ["codex"];
+  let n = 0;
+  return {
+    log,
+    listAgents: (): string[] => [...names],
+    async loadAgent(url: string, o?: { sha256?: string }): Promise<void> {
+      log.push(`load ${url} ${o?.sha256 ?? ""}`);
+      const e = fail(++n);
+      if (e !== undefined) throw e;
+      names = ["codex"];
+    },
+    async removeAgent(name: string): Promise<void> { log.push(`remove ${name}`); names = names.filter((x) => x !== name); },
+  };
+}
+const SHA = "a".repeat(64);
+const URL2 = "https://dist.example.com/0.2.0/p.tar.gz";
+const sdkError = (code: string): Error => Object.assign(new Error(code), { code });
+
+test("loadKurocoAgents: url と sha256 を loadAgent へ 1 回渡す", async () => {
+  const sdk = fakeLoader(() => undefined);
+  assert.deepEqual(await loadKurocoAgents({ url: URL2, sha256: SHA, replace: ["codex"] }, sdk), { replaced: [] });
+  assert.deepEqual(sdk.log, [`load ${URL2} ${SHA}`]);
+});
+
+test("loadKurocoAgents: agent_name_taken でも replace が無ければ外さずにそのまま投げる", async () => {
+  const err = sdkError("agent_name_taken");
+  const sdk = fakeLoader(() => err);
+  await assert.rejects(loadKurocoAgents({ url: URL2, sha256: SHA }, sdk), (e) => e === err);
+  await assert.rejects(loadKurocoAgents({ url: URL2, sha256: SHA, replace: ["ghost"] }, sdk), (e) => e === err);
+  assert.equal(sdk.log.filter((l) => l.startsWith("remove")).length, 0);
+});
+
+test("loadKurocoAgents: agent_name_taken の時、replace に在って登録済みの名前だけを外して入れ直す", async () => {
+  const sdk = fakeLoader((n) => (n === 1 ? sdkError("agent_name_taken") : undefined));
+  assert.deepEqual(await loadKurocoAgents({ url: URL2, sha256: SHA, replace: ["codex", "ghost", "codex"] }, sdk), { replaced: ["codex"] });
+  assert.deepEqual(sdk.log, [`load ${URL2} ${SHA}`, "remove codex", `load ${URL2} ${SHA}`]);
+});
+
+test("loadKurocoAgents: 他の失敗（sha256 の不一致など）では外さない", async () => {
+  const err = sdkError("sha256_mismatch");
+  const sdk = fakeLoader(() => err);
+  await assert.rejects(loadKurocoAgents({ url: URL2, sha256: SHA, replace: ["codex"] }, sdk), (e) => e === err);
+  assert.deepEqual(sdk.log, [`load ${URL2} ${SHA}`]);
+});
+
+test("loadKurocoAgents: 入れ直しが失敗したら、外した名前を入れたエラーを投げる", async () => {
+  const sdk = fakeLoader((n) => (n === 1 ? sdkError("agent_name_taken") : sdkError("sha256_mismatch")));
+  await assert.rejects(loadKurocoAgents({ url: URL2, sha256: SHA, replace: ["codex"] }, sdk), /台帳から外した名前: codex/);
+  assert.deepEqual(sdk.listAgents(), []);
 });
