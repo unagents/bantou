@@ -288,7 +288,7 @@ center の discovery（`server_peers` / `remote_list`）に現れることを確
 
 ## JAI の実行子を server 単独の npm 配布で届ける（#131。bantou 0.15.2 から）
 
-> 2026-12-24 の状態: branch `fix/server-jai-pack` の中身。**npm への公開・203 の実切替はしていない。** この節が届けるのは実行子の entry と、その場所を常駐本体へ渡す所まで。それを使って JAI の worker を起こす側（registry・Worker・実行経路）は #130 の別 branch（`fix/server-jai-worker`）の担当で、両方が入った版でないと server で JAI は動かない。
+> 2026-12-24 の状態: branch `fix/server-jai-worker`（#131 の `fix/server-jai-pack` を合流済み）の中身。**npm への公開・初回の対象 host の実切替はしていない。** 実行子の entry とその場所を常駐本体へ渡す所は #131、それを使って JAI の worker を起こす側（registry・Worker・実行経路）は #130 の分で、`fix/server-jai-worker` で両方を合わせた（合流 e8d4055b）。両方が入った版（0.15.2）でないと server で JAI は動かない。
 
 ### 何が package に入るか
 
@@ -314,7 +314,7 @@ npm publish <dir>/bantou-0.15.2.tgz                  # 検査した tgz をそ�
 
 - `packages/desktop/scripts/release.sh` は、develop の server の版が npm に無ければ desktop の release の中で同じ検査と publish を行う（`docs/ops/release.md`）。**版を上げた commit が develop に入ると、次の desktop の release が server も公開する。** server だけ先に出す時は上の手順を手で流す。
 - `npm publish` は取り消せない。`latest` で出すと、`latest` を追う全ての server が `update.checkIntervalMs`（既定 10 分）以内に自己更新で上がる（4 節「版の更新」）。
-- 203 だけへ先に届ける案（**未検証**。`server/utils/bantou/update.ts` を読んだ限り、自己更新は `latest` の版が今の版より新しい時だけ動く）: `npm publish <tgz> --tag next` で出して `latest` を 0.15.1 のままにし、203 の unit だけ `--version 0.15.2` で置き直す。全体へ広げる時に `npm dist-tag add bantou@0.15.2 latest`。どちらで出すかは公開の担当が決める。
+- 初回の対象 host だけへ先に届ける案（**未検証**。`server/utils/bantou/update.ts` を読んだ限り、自己更新は `latest` の版が今の版より新しい時だけ動く）: `npm publish <tgz> --tag next` で出して `latest` を 0.15.1 のままにし、初回の対象 host の unit だけ `--version 0.15.2` で置き直す。全体へ広げる時に `npm dist-tag add bantou@0.15.2 latest`。どちらで出すかは公開の担当が決める。
 
 ### host 側: SDK 0.2.0 を置く
 
@@ -344,7 +344,7 @@ SDK 0.2.0 は Project の鍵だけを読む（`jai-setup.md` の 2 節の注記�
 { "agents": { "allowed": ["claude", "jai"] } }
 ```
 
-SDK か鍵が無い host では、許可しても server-info の `plugins` に理由つきで使えない物として載る想定（その判定は `fix/server-jai-worker` 側。この branch では未確認）。
+SDK か鍵が無い host では、許可しても server-info の `agents` に `jai` は載らず、`jai` を指定した launch は `unknown-plugin` で断られる（ほかの agent には替えない）。SDK と鍵が在っても、一覧に無い model は `unknown-model` で断られる。どちらも pack した実物と偽の SDK で確かめた（実 SDK では未確認）。
 
 ### 切戻し
 
@@ -357,4 +357,6 @@ SDK か鍵が無い host では、許可しても server-info の `plugins` に�
 ### 確かめた事・確かめていない事（2026-12-24、作業 host、node 24.16.0・bun 1.3.13）
 
 - 確かめた: `npm pack` の tgz に `bin/jai-session.mjs` が入る／開いた package の `applyJaiSessionEntry` が絶対 path を返し、外から渡した値を上書きする／SDK の無い HOME で実行子が `sdk_missing` を返して exit 1／`check-no-jai-sdk`（tgz）と `check-artifact`（開いた dir）が通る。結果の数字は `docs/handoff.md` の追記 38。
-- 確かめていない: npm への公開、203 を含む実 host での更新・SDK の配置・JAI の起動、`--tag next` による段階の配布と `dist-tag` による切戻し、常駐本体が `BANTOU_JAI_SESSION_ENTRY` を読んで worker を起こす経路（別 branch）、server の test 全体と CI。
+- 合流後（e8d4055b）に確かめた: 常駐本体が `BANTOU_JAI_SESSION_ENTRY` を読んで JAI の worker を起こす経路（pack した実物と偽の SDK・偽の鍵。同梱の entry で起き、失敗の report で終わり、server は残る。外から渡した entry は使われず、鍵と SDK の path は log に出ない）／server の test 全体と CI。数字は `docs/handoff.md` の追記 40。
+- 合流後も確かめていない: 実 SDK・実鍵での JAI の実応答、npm への公開、実 host での更新と切戻し。
+- 確かめていない（#131 の時点の記録。上の 2 行が新しい）: npm への公開、初回の対象 host を含む実 host での更新・SDK の配置・JAI の起動、`--tag next` による段階の配布と `dist-tag` による切戻し、常駐本体が `BANTOU_JAI_SESSION_ENTRY` を読んで worker を起こす経路（別 branch）、server の test 全体と CI。
