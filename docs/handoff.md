@@ -1237,3 +1237,11 @@ Resume notes for the session developing bantou (compact / session switch).
   2. Tailscale を使う時は、実機の再ログインの後に tailnet の address で token 無し 401・token つき 200 を確かめる。`--bind` を変える時は退避してから Center の unit だけ再起動し、既存 Server の MainPID・NRestarts を前後で照合する。
   3. 利用者が初回の本番 session を立ち上げた後、Desktop からの接続を確かめる（cap の自動生成はしない）。
   4. 結果を #139 に記録し、この節を更新する。
+
+## 指定実機の skillhub の有無の確認（jai-LC-A、2026-12-23 20:45 UTC 時点。読み取りのみ。#139 の最新状態は上の「2026-12-23 20:30 UTC 時点」の節のまま）
+
+- 依頼: Sam 経由で、指定実機に skillhub（Go の MCP/REST・WebUI、通常 8080）が既に入っているかの確認。インストール・設定変更・起動はしていない。変更した file は無い（この追記だけ）。
+- 確認できた事実: system・user とも skillhub・skillserver の名前の unit・unit file は無い。同名の process は 0 件。8080 の待ち受けは無い。3000 の待ち受けは `openspec-mcp`。PATH に該当の binary は無く、`/opt`・`/srv`・`/usr/local`・home の深さ 3 までに該当名の配備 dir は無い。docker・podman・go は入っていない。`skillvol-agent.service` は別物で待ち受けも無い。
+- 痕跡: `~/.claude/projects` に、既存 Server の cap が skillhub という名前の dir で作業した履歴が 56 件ある。その作業 dir 自体は `~/work` と `/opt/bantou-server` の深さ 5 までには残っていない。
+- 未確認: それより深い階層、他の user の home、その user で読めない所。
+- 記録: Sam へ messenger で回答。残作業は無い（導入の指示が来た時は別の作業として扱う）。
