@@ -77,6 +77,13 @@ manifest の model: key `GPT-5.4` と別名 `gpt-5.4`（どちらも value `gpt-
 
 - 候補の commit（実装・test・manifest を含む）: `a27eba32d0f7f0238a1836c5cfec8fd8103ab739`。この追記はその次の commit で、変えたのは `HANDOFF.md` だけ。
 - remote: `origin/feat/codex-kuroco-rc2-plugin-134` へ push 済み。
-- PR: #��Draft、base `feat/kuroco-rc2-integration-91`）。merge はしていない。
+- PR: #155（Draft、base `feat/kuroco-rc2-integration-91`）。merge はしていない。
 - 1 回目の commit の試みは、stage の確認の式が `vendor/kuroco-contract/dist/` を誤って想定外と判定して止まった（commit 前に stage を取り消した）。式を直してやり直した。vendor の 39 件は Claude plugin と同じく追跡対象。
 - #82 への通知と、その後の状態は PR #155 と #82 の comment を見る。
+
+### 2026-12-24 訂正と確認
+
+- 上の「PR: #155」の行は、追記の時に shell の変数展開で番号と括弧が壊れた状態で push していた（commit `90a4f59d`）。この commit で直した。変えたのは `HANDOFF.md` だけ。
+- PR #155 の file は 51 件で、全部 `packages/agent-plugin/codex/` の中（`gh pr view` の files で確認。`36cb3753..90a4f59d` の差分でも plugin dir の外は 0 件）。
+- 親の統合 branch は `36cb3753` の後も進んでいる（fetch した時点の `origin/feat/kuroco-rc2-integration-91` は `805b9abb`）。この branch はそこへ追従していない。進んだ分の上での型検査・test は未実施。
+- 未実施のまま: 実物の codex CLI での確認。#82 への通知の有無は #82 の comment を見る。
