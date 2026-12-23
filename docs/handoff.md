@@ -1711,7 +1711,7 @@ Resume notes for the session developing bantou (compact / session switch).
   2. `cd wt-bt-k-opt-126r && git status --short && git log --oneline -4`。
   3. 入口を寄せるなら `remote-control.ts` の `conversationLaunch`（710 行目〜）と `sessions.ts` 736〜750 行目を読み、上の 11 file の試験を先に流してから変える。予備の道（`i.permissionMode`・`i.addDirs()`）を消すなら、起動の組み立てを通らない試験の `setup` を先に直す。
 
-### 追記: #126 単一入口の試験の追加と、参照フォルダの供給元の読み取り（2026-12-24 JST。上の追記より新しい。この節が最新）
+### 追記: #126 単一入口の試験の追加と、参照フォルダの供給元の読み取り（2026-12-24 JST。上の追記より新しい。下に更に新しい追記が在る）
 
 - 対象 branch・worktree: `refactor/cap-launch-options-126-resolver`、`wt-bt-k-opt-126r`（担当 jai-BT-K-OPT）。draft PR #154。この追記の前の HEAD は c73beb1e。試験の commit は f5a6ba31。src は変えていない。
 - 実施内容: `packages/center/test/launch-options-single-entry.test.ts` に 1 件足した。実物の `createRemoteControlSupervisor` で `conversationLaunch` を 2 回呼び、間に `setAddDirs` を挟んで、結果の option の `addDirs` が写した今の値に、`permissionMode` が project の値になる事を確かめる。
@@ -1732,3 +1732,27 @@ Resume notes for the session developing bantou (compact / session switch).
   1. `gh pr view 154 -R unagents/bantou --json state,isDraft,headRefOid,statusCheckRollup` で PR と CI を確かめる。
   2. `cd wt-bt-k-opt-126r && git status --short && git log --oneline -5`。
   3. 入口を寄せるなら `remote-control.ts` の `conversationLaunch`（710 行目〜）と `sessions.ts` 732〜756 行目を読み、上の 8 file の試験を先に流してから変える。
+
+### 追記: #126 起動の値の解決を resolveCapLaunchOptions へ寄せた（2026-12-24 JST。上の追記より新しい。この節が最新）
+
+- 対象 branch・worktree: `refactor/cap-launch-options-126-resolver`、`wt-bt-k-opt-126r`（担当 jai-BT-K-OPT）。draft PR #154。この追記の前の HEAD は 1a02e7db。src・試験の commit は 0febc9cf。Sam（sam-http）の 2026-12-23T23:21Z の指示（同じ PR #154 に残差分を入れる。別の並行 resolver や管理 class は作らない）による。
+- 実施内容:
+  - `packages/center/src/remote-control.ts`: `conversationLaunch` の本体を `resolveCapLaunchOptions` に改名した（710 行目付近）。supervisor の口の名前は `conversationLaunch` のままで、これを指す。許可の方式（`e.project.permissionMode`）と参照フォルダ（`e.addDirs` の写し）を 1 回読み、`adapter.buildLaunch` の入力と結果（`permissionMode`・`addDirs`）の両方に使う。口の型では 2 つとも省略可能（試験の偽の supervisor の互換）。
+  - `packages/center/src/sessions.ts`: 会話を作る所で `spec?.permissionMode ?? rec.permissionMode`・`spec?.addDirs ?? composeAddDirs(common, rec.settings)` を 1 回だけ採り、起動前の関門の `addDirs`、`ConversationCreateInput` の `permissionMode`・`addDirs()` に使う。spec が無い道は今までどおり記録の値。
+  - 試験: `test/fixtures/fake-codex-conversation.mjs` の記録に `policy`（approvalPolicy・sandbox・writableRoots）を足した。`test/conversation-codex-launch-args.test.ts` に 1 件足した（実物の session manager → supervisor → 偽の codex app-server）。
+- 変更 file: 上の 4 file と `docs/handoff.md`。agent-bridge はこの追記では変えていない。一時チャット（`packages/center/src/temp/`）は変えていない。
+- 検証の結果（macOS、commit 前の同じ中身の作業 tree。log は `.scratch/bt-k-opt/logs/` の r6〜r8、git の対象外）:
+  - center の `bun run typecheck`: 終了コード 0。agent-bridge の `bun run typecheck`: 終了コード 0。
+  - 足した試験: 新規は `thread/start` で approvalPolicy `untrusted`・sandbox `workspace-write`・writableRoots が作成時の参照フォルダ。`updateSettings` で参照フォルダを差し替え → `stop` → `restartSession` の後は `thread/resume`（同じ thread id）で approvalPolicy `untrusted`・writableRoots が差し替え後の値。通過。
+  - center の 9 file（conversation-codex-launch-args・single-entry・env-precedence・parity・conversation-codex-supervisor・conversation-codex-sessions-x4・agents-codex-launch・agent-conversation・conversation-launch-gate）: tests 157・pass 157・fail 0・skipped 0。
+  - center の 39 file（`conversationLaunch`・一時チャット・`conversationView: true` に触れる試験）: tests 818・pass 797・fail 3・skipped 18。落ちた 3 件は `session-model-reject.test.ts` の「一時チャットのモデル」2 件（断りの文「center の state dir が分からない」）と `temp-sandbox.test.ts` の「macOS: 外への書き込みは全部止まる」1 件（`chmod 600 a.txt`）。この 2 file は差分を stash した HEAD 1a02e7db でも同じ 3 件が落ちた（どちらも tests 21・pass 18・fail 3）。原因は調べていない。
+- 未実施・未検証（完了ではない）:
+  - 上の 3 件の失敗の原因の調査と修正（この PR の差分の有無で結果は変わらなかった、という事だけを確かめた）。
+  - 許可の方式を作成の後に変える道の試験（足した試験は参照フォルダの差し替えだけ）。再開時の sandbox の値の assert。claude・jai の会話の道で、解決済みの値が使われる事の端から端までの試験。一時チャットの互換は既存の試験だけで、新しい試験は無い。
+  - `setModel`・`setAgentOption` の新しい試験、親 #135 が置換する経路との重なりの確認、center・agent-bridge の全件試験、実 CLI・実 API、desktop の E2E、Linux、PR #154 の CI の結果の確認。
+  - 予備の道（spec が無い時の記録の値、option が無い時の `i.permissionMode`・`i.addDirs()`）は残している。
+- 残作業: 親 BT-K-A（#135）による PR #154 の合流・後始末。上の 3 件の失敗の扱いの判断（Sam・親）。
+- 再開の手順:
+  1. `gh pr view 154 -R unagents/bantou --json state,isDraft,headRefOid,statusCheckRollup` で PR と CI を確かめる。
+  2. `cd wt-bt-k-opt-126r && git status --short && git log --oneline -5`。
+  3. 3 件の失敗を調べるなら `cd packages/center && node ../../scripts/test-guard/run.mjs node --import tsx --test test/session-model-reject.test.ts test/temp-sandbox.test.ts` を流し、`src/temp/temp-chats.ts` 209・380 行目の `d.stateDir` の供給元から読む。
