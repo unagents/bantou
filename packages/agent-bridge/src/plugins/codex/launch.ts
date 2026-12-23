@@ -38,6 +38,10 @@ export interface CodexLaunchOptions {
   model?: string;
   /** app-server へ渡す `-c` の設定（`key=value`。TUI だけの key は含まない。並びは TUI の argv と同じ）。 */
   config: string[];
+  /** 許可の方式（center の permission mode）。会話の道が codexPermissionOf で thread/start の approvalPolicy・sandbox に写す。TUI の argv（固定の `-s`・`-a`）には使わない。 */
+  permissionMode?: string;
+  /** 参照フォルダ（TUI の `--add-dir` と同じ値・同じ並び）。会話の道は writableRoots にする。 */
+  addDirs?: string[];
 }
 
 /** 起動 option → app-server の `-c` の引数と model。option が無い時は空。 */
