@@ -970,3 +970,15 @@ Resume notes for the session developing bantou (compact / session switch).
 - Sam の返事: Issue #126 にも agent-messenger にも未着（Sam は broker に接続中）。
 - 未実施: push、PR の作成、merge、リリース、実 CLI・実 API・稼働中の Center での起動確認、desktop の E2E。
 - 再開の手順: 上の節「develop の前進の確認と停止時の状態」の 1〜4 と同じ。3 の載せ直しは、衝突が無い事と試験の結果が変わらない事をこの追記で確かめてある。
+
+### 追記: 試しの worktree の片付けと停止時の状態（2026-12-23 09 時台。上の追記より新しい。この節が最新）
+
+- 対象 branch・worktree: `refactor/cap-launch-options-126`、`.worktrees/issue-126`。この追記の前の HEAD は f2c678a3（実装側の最後の commit は c7f8fa5b）。
+- 実施内容: `.worktrees/trial-126` を `git worktree remove`（`--force` なし）で片付けた。終了コードは 0 で、`git worktree list` に載っていない。merge commit d85e7cda はどの branch にも載せていない。試験のログは `.baseline-126/trial-*.log` に残る。
+- Issue への追加の報告: https://github.com/unagents/bantou/issues/126#issuecomment-7972856260 （試しの merge と全件試験の結果。Issue のコメントは 4 件で、全部こちらの投稿）。
+- 変更 file（この追記）: `docs/handoff.md` だけ。
+- push: 未完了。認証エラー（`claude.cli` の認証情報）の後は再試行していない。remote に branch は無い（`git ls-remote` で 0 件）。`tamamushi` の gh 認証での push は、Sam に可否を問うている最中なので行っていない。
+- Sam の返事: Issue #126 にも agent-messenger にも未着。
+- 未実施: push、PR の作成、merge、リリース、実 CLI・実 API・稼働中の Center での起動確認、desktop の E2E。
+- 残っている worktree: `.worktrees/base-0224821b`（develop の比較用。比較が要らなくなったら `git worktree remove`）。
+- 再開の手順: 上の節「develop の前進の確認と停止時の状態」の 1〜4 と同じ。
