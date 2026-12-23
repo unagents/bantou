@@ -22,7 +22,8 @@ export interface KurocoSdkPolicy {
   /** エージェントの配置先（絶対パス）。既定は無い。 */
   agentsDir: string;
   /** ホストが許した配布元の origin の一覧。ここに無い URL・https 以外・userinfo つきは断る。空なら全て断る。 */
-  allowedOrigins: readonly string[];
+  /** 関数を渡すと、取得の可否を聞かれるたびにその時点の一覧を引く（カタログの現在値など）。関数の時は、誤った項目を捨て、関数の失敗は全て断る。 */
+  allowedOrigins: readonly string[] | (() => readonly string[]);
   /** 資格の解決窓口（任意）。許した URL にだけ呼ばれる。 */
   credentials?: KurocoCredentialResolver;
   limits?: Partial<SdkLimits>;
@@ -33,11 +34,22 @@ export interface KurocoSdkPolicy {
 export function buildKurocoSdkConfig(policy: KurocoSdkPolicy): SdkConfig {
   if (!isAbsolute(policy.manifestPath)) throw new Error("kuroco sdk: manifestPath は絶対パスで渡す");
   if (!isAbsolute(policy.agentsDir)) throw new Error("kuroco sdk: agentsDir は絶対パスで渡す");
-  const origins = policy.allowedOrigins.map((o) => {
+  const originOf = (o: string): string => {
     const u = new URL(o);
     if (u.protocol !== "https:" || u.username !== "" || u.password !== "") throw new Error(`kuroco sdk: 許す配布元は userinfo なしの https の origin: ${o}`);
     return u.origin;
-  });
+  };
+  const source = policy.allowedOrigins;
+  // 配列は作る時に検査して固定する（誤りは起動時に知らせる）。関数は聞かれるたびに引く
+  const fixed = typeof source === "function" ? undefined : source.map(originOf);
+  const currentOrigins = (): readonly string[] => {
+    if (fixed !== undefined) return fixed;
+    const out: string[] = [];
+    for (const o of (source as () => readonly string[])()) {
+      try { out.push(originOf(o)); } catch { /* 誤った項目は許さない */ }
+    }
+    return out;
+  };
   // 指定された項目は正の安全な整数だけ許す（既定値で黙って上書きしない。設定の誤りは起動時に知らせる）
   for (const [k, v] of Object.entries(policy.limits ?? {})) {
     if (!Object.hasOwn(KUROCO_SDK_DEFAULT_LIMITS, k)) throw new Error(`kuroco sdk: limits.${k} は未知の項目`);
@@ -51,6 +63,8 @@ export function buildKurocoSdkConfig(policy: KurocoSdkPolicy): SdkConfig {
     limits,
     async resolveSourceAccess(url: string): Promise<SourceAccess> {
       // リダイレクトの各段でも呼ばれる。許した一覧の外へ出る段はここで断る
+      let origins: readonly string[];
+      try { origins = currentOrigins(); } catch { return { allowed: false }; }
       if (!isAllowedSourceUrl(url, origins)) return { allowed: false };
       let cred: Awaited<ReturnType<KurocoCredentialResolver>>;
       try {
