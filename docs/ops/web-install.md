@@ -40,7 +40,7 @@
 | `POST /api/sessions/:name/attachments` | 画像 1 枚（png/jpeg/gif/webp、20 MB まで） |
 
 - 守りは**全 route に掛かる**（server middleware）。順序は ①共有鍵 `X-Bantou-Proxy-Key`（無い・違うは 403）→ ②`Cf-Access-Jwt-Assertion` の署名・`iss`・`aud`・`exp`（401）と email の許可一覧（403）→ ③変更系は `Origin` が `Host` と一致（403）。したがって `/api/health` も proxy key と JWT 無しでは見えない。
-- **現状の develop は画面（SPA）を持たない**（`pages: false`）。配信するのは `/api/*` だけ。画面が入った後に 6 章の `location /` を足す。
+- **source は画面（SPA）を持つ**。`packages/web/nuxt.config.ts` は `ssr: false` で、`packages/web/app/pages` に `index.vue`（`/`）と `s/[name].vue`（`/s/<name>`）が在る。backend が `/api/*` と合わせて画面も配る前提で、6 章の `location /` は全部を backend へ中継する。ただし build 出力に画面が入る事と、この 2 page が必要な UI を満たすかは未確認で、Desktop の画面の代わりになるとは扱わない。
 
 ## 2. config の file・権限
 
