@@ -27,7 +27,7 @@ import { expandEnvRefs } from "../../mcp-server-def.js";
 import { JAI_DEFAULT_AGENT_ID } from "./options.js";
 import { createJaiSession, DEFAULT_JAI_READY_TIMEOUT_MS, DEFAULT_JAI_TURN_START_TIMEOUT_MS, type JaiApprovalAnswer, type JaiSession } from "@agent-hand/bantou-agent-bridge/plugins/jai/session";
 import type { JaiUsageReport } from "@agent-hand/bantou-agent-bridge/plugins/jai-usage";
-import type { JaiSdkDriver, JaiSdkDriverOptions, JaiStartOptions } from "@agent-hand/bantou-agent-bridge/plugins/jai";
+import type { JaiSdkDriver, JaiSdkDriverOptions } from "@agent-hand/bantou-agent-bridge/plugins/jai";
 
 export { DEFAULT_JAI_READY_TIMEOUT_MS, DEFAULT_JAI_TURN_START_TIMEOUT_MS };
 
@@ -246,8 +246,7 @@ export function createJaiConversationSupervisor(o: JaiConversationSupervisorOpti
         ...(o.start?.instructions ? { systemPrompt: o.start.instructions } : {}),
         ...(o.start?.project ? { project: o.start.project } : {}),
         builtinTools: true,
-        // 共通の型（JaiMcpServer）は #137 が stdio / http の両方へ広げる。合流までは stdio だけの型なので、ここで合わせる
-        mcpServers: servers as JaiStartOptions["mcpServers"],
+        mcpServers: servers,
         subagents: {},
       },
       notices,
