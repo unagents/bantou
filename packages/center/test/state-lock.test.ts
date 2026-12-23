@@ -120,9 +120,9 @@ test("Darwin: exec した子へ lock fd を継承しない", { skip: !darwin, ti
   }
 });
 
-// この host（Linux）で動く範囲: O_EXLOCK が無い環境では、排他を外して起動せず invalid(78) にし、state の中身を変えない。
-// 別 process の busy(73)・SIGKILL 後の再取得は Darwin だけで動く（上の skip の test）。
-test("排他に未対応の環境（Darwin 以外）は invalid で拒否し、state の中身を変えない", { skip: darwin }, () => {
+// この test は Node で動く。Darwin 以外の Node では排他を取れない（Linux の flock は Bun だけ）ので、排他を外して起動せず invalid(78) にし、state の中身を変えない。
+// Linux の別 process の busy(73)・SIGKILL 後の再取得は state-lock-linux.test.ts（Bun の子 process）が見る。
+test("Darwin 以外の Node は排他を取れず invalid で拒否し、state の中身を変えない", { skip: darwin }, () => {
   const state = temporary();
   try {
     writeFileSync(join(state, "agents.json"), "keep");

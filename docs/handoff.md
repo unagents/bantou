@@ -1169,3 +1169,255 @@ Resume notes for the session developing bantou (compact / session switch).
 - pack 候補（受領済み、publish なし）: `/tmp/bt-mcp-a/pack5/bantou-0.15.2.tgz`、sha256 `e1276eadf8acdb0ca0590b4aa3104e38dd13dd8d64f16e163157b99422480b19`。`fb98a4ed` で作成。`/tmp` の中なので、再起動などで消えたら `packages/server` で `npm pack --pack-destination <dir>` で作り直す（sha256 は変わり得る）。
 - 未実施・未検証（追記 51 から変わらず）: `fb98a4ed` での実 SDK の worker 受入（直近の実呼出の結果は `ff1a32c2` の run8）。server・center の test と typecheck の流し直し。3 package の test 全体・`test:bun`・CI。実物の bantou の MCP への実呼出。PR #138 の merge。公開（npm publish）・release・配備（Sam の言う別工程）。worktree `~/work/bantou-mcp-fix` と `/tmp/bt-mcp-a` の後始末。
 - 再開の手順: 1) `gh pr view 138 --repo unagents/bantou --json state,headRefOid` と `--comments` で PR の状態と追加の指摘を読む。2) 指摘が在れば同じ branch に積み、agent-bridge の JAI の test 3 file と typecheck を流す。3) merge・公開・配備は Sam の判断と別工程の手順に従う。
+
+## Issue #139: Linux Center の常駐起動と指定実機への配備（jai-LC-A、2026-12-23 20:10 UTC 時点。古い状態。最新は下の「2026-12-23 20:20 UTC 時点」の節）
+
+- 担当と場所: 親 #139 = jai-LC-A、配布・systemd #141 = jai-LC-B、実機の事前調査 #140 = jai-LC-C。指示元は sam-http。作業場所は JAI TUI の起動 CWD の `.scratch/center-linux/`（管理 repo、worktree `A` = `feat/center-linux-lock`、worktree `B` = `feat/center-linux-dist`、`probe/`・`out/`・`notes/`）。基点は PR #138 の head `b1e7aebb`。
+- 実施（項目 1）: `packages/center/src/state-lock.ts` に Linux の分岐を追加（open(2) の後に flock(2) LOCK_EX|LOCK_NB を `bun:ffi` で呼ぶ。PID file は作らない。Linux の Node は invalid = 終了 78。Darwin の O_EXLOCK は維持）。test は `packages/center/test/state-lock.test.ts`（変更）と `state-lock-linux.test.ts`（新規）。commit `ecdfc802`、origin の `feat/center-linux-lock` へ push 済み。
+- 確認できた事実:
+  - state 排他の probe（Docker、Linux aarch64、Bun 1.3.13、glibc と musl）: 同時は busy、別 state は取得、SIGTERM・SIGKILL の後に再取得、symlink・無い dir・file は invalid、compile 済み binary でも同じ。
+  - test file: Linux の Node 24 + Bun 1.3.13 で `state-lock-linux.test.ts` 4 pass / 0 fail。macOS で state-lock の 2 file 5 pass / 0 fail。center の typecheck は `packages/protocol` を build した後で exit 0。
+  - center 本体（`bun-linux-arm64` 向け compile、network 無しの container、uid 1000、`--service --transport http --bind 127.0.0.1`）: token 無しの POST /mcp は 401、token つきの initialize は 200、同じ state・別 port は 73、別 state・同じ port は 73、SIGTERM は 0、PATH が空は 78、root は 78。
+  - `/etc/machine-id`（無ければ `/var/lib/dbus/machine-id`）が読めないと終了 1 で起動しない（既存の仕様。変更していない）。
+  - x64 向けの cross-compile（`--target=bun-linux-x64`）は通る。
+  - 記録: #139 の comment 8006741613・8006963428・8007020098。x64 の実機での state 排他の probe と、center の test 全体（macOS）の結果は 8006963428 を見る。
+- 未実施・未検証: Linux x64 での center 本体の実起動。broker・Server・Desktop との接続。B の成果の合流（B は worktree に未 commit の作業が在り、origin に未 push）。版を埋めた固定版 binary。指定実機への配備と受入。CI。PR の作成。
+- 阻害要因: B の branch `feat/center-linux-dist` が origin に無い。
+- 配備の条件（Sam の指示）: 既存 Server を保持、別 unit、非 root、既存の鍵を保持、退避と rollback を用意、Center だけを配備。初回の本番 session は利用者が立ち上げる（cap の自動生成なし）。publish・main への merge・OS の再起動はしない。接続情報と秘密は公開 Issue に書かない。実機の調査結果と不変条件・中止条件は LC-C が messenger で共有済み（#140）。
+- 再開の手順:
+  1. `git -C .scratch/center-linux/A fetch origin` で `origin/feat/center-linux-dist` の有無を見る。在れば B の差分を読み、`feat/center-linux-lock` へ合流して typecheck と center の test を流す。
+  2. B の build script で版を埋めた x64 の binary を作り、hash を記録する。
+  3. 指定実機で、配備の前に LC-C の不変条件を照合してから、B の手順で stage・switch・unit の配置を行い、起動・73・78・停止・rollback を確かめる。既存 Server の MainPID・NRestarts が変わったら即停止して Sam へ報告する。
+  4. 結果を #139 に記録し、この節を更新して Sam へ報告する。
+
+## Issue #139: 合流と指定実機への配備・受入（jai-LC-A、2026-12-23 20:20 UTC 時点。PR 作成の前の状態。最新は下の「PR #142」の節。配備と単体の受入は済み、Desktop・Server との接続は未検証）
+
+- 上の節の「未実施」のうち、B の成果の合流・版を埋めた x64 binary・指定実機への配備と単体の受入は実施した。上の節の「阻害要因」は解消した。
+- 合流: `feat/center-linux-lock` に `feat/center-linux-dist`（`7a7d858c`）を merge した `53b74acc`（origin へ push 済み）。重なる file は無し。
+- 合流後の検証（作業 Mac）: center の typecheck は exit 0。`linux-dist`・`state-lock`・`state-lock-linux` の 3 file は 15 件中 10 pass・5 skip・0 fail（skip の内訳は未確認）。center の test 全体は exit 1（node 側 3626 件中 4 fail で、名前は #136 の基点で落ちていた 4 件と同じ。bun 側は 4 fail・3 errors で、基点でも落ちるかは未確認）。`scripts/test.mjs` は引数を見ず、常に全体を流す。
+- binary: `npm run build:linux -- --arch x64`、`bantou-center-0.1.127-linux-x64`、sha256 `4131b2e7aab348d6fb9e664afdc1d67523d9cb451bac2a914669ef4304f0b327`、commit `53b74acc`、dirty=false。置き場は worktree `A` の `packages/center/dist-bin/linux/`（git 管理外）。
+- 配備の形（指定実機、Linux x86_64）: sudo を使わず、既存の一般 user の user unit `bantou-center.service`（linger 有効、enabled）。`center-linux.sh` の stage・switch・render を使い、render の出力から `User=`・`Group=` を外し、`WantedBy=default.target` に変えた。置き場は home の下の `.local/opt/bantou-center`（binary）、`.local/state/bantou-center`（state、700。`center.json` は 600）、`.local/share/bantou-center/workspace`、`.config/systemd/user/bantou-center.service`。待ち受けは loopback。接続先・port・token は公開の場に書かない（config は実機の `center.json`、流した script と log は作業 Mac の `.scratch/center-linux/notes/deploy-203.sh`・`out/deploy-203.log`・`out/accept-203.log`）。
+- 受入で確認できた事実（実機）: 起動して active/running（log の版は 0.1.127）。token 無しの initialize は 401、token つきは 200、tools/list は 200、`session_list` は 200 で `[]`。同じ state・別 port は終了 73。MainPID に `kill -9` の後は NRestarts=1 で active に戻る。stop は終了 0 で process も listen も残らない。start の後は 401 と 200。既存 Server の unit は前後で MainPID・NRestarts=0 が変わっていない。転送用の一時置き場は削除済み。
+- 未実施・未検証: Desktop・Server とこの Center の接続（Center は実機の loopback の broker に登録しているが、作業 Mac の session の broker の peer 一覧には出ていない。broker の指定がこれで正しいかは未確認）。実機での rollback（版が 1 つ）と終了 78。system unit（専用 user、`/opt`・`/var/lib`）での配備。OS の再起動の後の自動起動。CI。PR の作成。
+- 記録: #139 の comment（合流と配備・受入）。Sam へ messenger で報告。
+- 取り消し方（実機、その user で）: `systemctl --user disable --now bantou-center` → unit file を消して `systemctl --user daemon-reload` → 上の専用 dir を削除。
+- 再開の手順:
+  1. Sam の返答を読む（broker の指定、user unit のままで良いか、PR を作るか）。
+  2. broker の指定を変える時は、実機の `center.json` の `brokerUrl` を直して `systemctl --user restart bantou-center`。既存 Server の MainPID・NRestarts を前後で照合する。
+  3. 利用者が初回の本番 session を立ち上げた後、Desktop からの接続を確かめる（cap の自動生成はしない）。
+  4. 結果を #139 に記録し、この節を更新する。
+
+## Issue #139: PR #142 の作成と Sam の判断（jai-LC-A、2026-12-23 20:20 UTC 時点。古い状態。最新は「2026-12-23 20:30 UTC 時点」の節。ネットワーク設定の確認待ちで中断）
+
+- 対象 branch・worktree: `feat/center-linux-lock`、作業 Mac の `.scratch/center-linux/A`。
+- 実施: PR #142 を作成した（base は PR #138 の head branch `fix/jai-mcp-integration`、作成時の head は `e0257a72`。この追記の commit で head は進む）。#139 に判断と現状の comment を追加した。
+- Sam の判断（上の節の「再開の手順 1」への返答）: 配備の形は sudo を使わない一般 user の user unit で確定し、system unit へは移さない。PR は作成可で、main・develop への merge は禁止。broker・待ち受けの設定は利用者の確認中で、変更しない。追加の CI 反復はしない。
+- 確認できた事実（PR 作成の後、実機は読み取りだけ）: 既存 Server の unit は MainPID・NRestarts=0 が前回と同じ。Center の unit は active/running・enabled・NRestarts=0。state dir は 700、`center.json` は 600。token 無しの POST は 401。
+- 既知 fail の扱い: 上の節の test 結果のまま。この PR では直していない。bun 側の 4 fail・3 errors が基点でも落ちるかは未確認。
+- 変更 file（この節の分）: `docs/handoff.md` だけ。
+- 未実施・未検証: Desktop・Server とこの Center の接続、実機での rollback と終了 78、OS 再起動の後の自動起動、CI、PR #142 のレビュー。
+- 阻害要因: broker・待ち受けの設定が利用者の確認中。
+- 再開の手順:
+  1. Sam からネットワーク設定の結論を受け取る。変える時は上の節の「再開の手順 2」に従い、既存 Server の MainPID・NRestarts を前後で照合する。
+  2. 利用者が初回の本番 session を立ち上げた後、Desktop からの接続を確かめる（cap の自動生成はしない）。
+  3. PR #142 のレビューの指摘に対応する。main・develop へは merge しない。
+  4. 結果を #139 に記録し、この節を更新する。
+
+## Issue #139: 共通 broker への切り替えと LAN 経由の受入（jai-LC-A、2026-12-23 20:30 UTC 時点。最新。Desktop の実接続と Tailscale 経由は未検証）
+
+- 対象: branch `feat/center-linux-lock`、worktree は作業 Mac の `.scratch/center-linux/A`。code の変更は無い（実機の設定だけ）。
+- 実施（指定実機、Center の user unit だけ）: `center.json` の `brokerUrl` を実機の loopback の broker から共通 broker に変えた。user unit の `--bind` を loopback から実機の LAN address に変え、Center の unit だけ再起動した。token・port・state は変えていない。上の節の「待ち受けは loopback」は古い。
+- 退避: 変更前の `center.json` と unit file は実機の `~/.local/state/bantou-center-backup-20261223T202543Z`（700、`center.json` は 600）。自動の書き戻しは発動していない。
+- 確認できた事実: Center は active/running で待ち受けは LAN address（loopback の同じ port は応答しない）。作業 Mac から LAN 経由で、token 無しは 401、token つきの initialize は 200、tools/list は 200（22 個）、`session_list`・`remote_list` は 200 で `[]`、`center_info` は 200。共通 broker の peer 一覧に Center が出た。Center の `server_list` は 200 で 6 件（指定実機の既存 Server を含む）。既存 Server の unit は前後で MainPID・NRestarts=0 が変わっていない。実機の loopback の broker と共通 broker は別物（id と版が違う）。
+- 未実施・未検証: Tailscale 経由の接続（実機の tailscale は daemon が active だが「Logged out」、tailnet に実機の LAN を広告する node も無い。再ログインには認証が要るので変更していない）。Desktop からの実接続、利用者による初回の本番 session、JAI/Claude の実行。実機での版の rollback と終了 78、OS 再起動の後の自動起動、CI。
+- 記録: #139 の comment（共通 broker への切り替えと LAN 経由の受入）。流した log は作業 Mac の `.scratch/center-linux/out/rebind-203.log`。接続先・port・token は公開の場に書かない（実機の `center.json`）。
+- 取り消し方（実機、その user で）: 退避 dir の 2 file を元の場所へ書き戻し、`systemctl --user daemon-reload` → `systemctl --user restart bantou-center`。配備ごと消す手順は上の節のまま。
+- 再開の手順:
+  1. Sam の返答を読む（Tailscale の再ログインを誰がするか、Desktop の接続の確かめ方）。
+  2. Tailscale を使う時は、実機の再ログインの後に tailnet の address で token 無し 401・token つき 200 を確かめる。`--bind` を変える時は退避してから Center の unit だけ再起動し、既存 Server の MainPID・NRestarts を前後で照合する。
+  3. 利用者が初回の本番 session を立ち上げた後、Desktop からの接続を確かめる（cap の自動生成はしない）。
+  4. 結果を #139 に記録し、この節を更新する。
+
+## 指定実機の skillhub の有無の確認（jai-LC-A、2026-12-23 20:45 UTC 時点。読み取りのみ。#139 の最新状態は上の「2026-12-23 20:30 UTC 時点」の節のまま）
+
+- 依頼: Sam 経由で、指定実機に skillhub（Go の MCP/REST・WebUI、通常 8080）が既に入っているかの確認。インストール・設定変更・起動はしていない。変更した file は無い（この追記だけ）。
+- 確認できた事実: system・user とも skillhub・skillserver の名前の unit・unit file は無い。同名の process は 0 件。8080 の待ち受けは無い。3000 の待ち受けは `openspec-mcp`。PATH に該当の binary は無く、`/opt`・`/srv`・`/usr/local`・home の深さ 3 までに該当名の配備 dir は無い。docker・podman・go は入っていない。`skillvol-agent.service` は別物で待ち受けも無い。
+- 痕跡: `~/.claude/projects` に、既存 Server の cap が skillhub という名前の dir で作業した履歴が 56 件ある。その作業 dir 自体は `~/work` と `/opt/bantou-server` の深さ 5 までには残っていない。
+- 未確認: それより深い階層、他の user の home、その user で読めない所。
+- 記録: Sam へ messenger で回答。残作業は無い（導入の指示が来た時は別の作業として扱う）。
+
+## 指定実機の Skillvol のマウント先の確認（jai-LC-A、2026-12-23 20:55 UTC 時点。読み取りのみ。#139 の最新状態は上の「2026-12-23 20:30 UTC 時点」の節のまま）
+
+- 依頼: Sam 経由で、指定実機の `/opt/bantou/.claude/skills`（Skillvol のマウント先として登録したパス）の読み取り確認。mkdir・mount/unmount・chmod・sudo・設定修正・再起動はしていない。変更した file は無い（この追記だけ）。
+- 確認できた事実: パスは存在しない。`/opt` は root:root の 755 で、その下の `/opt/bantou` が No such file or directory（親から無い）。findmnt は対象パスそのものも、それを含むマウントも空。FUSE 系は `fusectl` だけで、`/opt` 配下のマウントは無い。`skillvol-agent.service` は user unit で、接続に使った一般 user で動いており active/running。その log に `EACCES: permission denied, mkdir '/opt/bantou/.claude/skills'` が 5 秒おきに出ている（取得した 100 行中 93 行が該当パス）。既存 Server の unit の User は `bantou`、cwd は `/opt/bantou-server`。
+- 未確認: skill dir の名前と SKILL.md の有無（パスが無いので照合できない）。Skillvol 側の登録内容。登録したパスが意図どおりか。
+- 記録: Sam へ messenger で回答。残作業は無い（修正の指示が来た時は別の作業として扱う）。
+
+## Issue #139: 指定実機の Tailscale の再ログイン用 URL の受け渡し（jai-LC-A、2026-12-23 21:00 UTC 時点。古い状態。最新は下の「2026-12-23 21:10 UTC 時点」の節。broker と LAN 経由の受入は上の「2026-12-23 20:30 UTC 時点」の節のまま）
+
+- 依頼: Sam 経由で、指定実機の Tailscale を既存の tailnet へ再ログインするための認証 URL を発行して非公開で返す事。認証は本人が行う。auth key・route 広告・ACL・Funnel・他のサービスの変更はしない。
+- 実施内容: 実機の tailscale の状態と prefs を読み取った。認証 URL は tailscaled が既に出していたので、`tailscale up` は実行していない。実機での変更は無い。URL は Sam へ messenger で返した（この文書と Issue には書かない）。
+- 確認できた事実: tailscaled は active/running、BackendState は NeedsLogin、tailnet の address は無い。prefs は route 広告・tag・exit node・SSH とも無し、OperatorUser も無し。Health に「last login error: register request: unexpected end of JSON input」と、coordination server へ接続できない旨が出ている。既存 Server と Center の unit は前後で MainPID・NRestarts=0 が変わっていない。
+- 変更ファイル: この追記だけ。log は作業 Mac の `.scratch/center-linux/out/ts-login-203.log`（URL を含むので公開しない）。
+- 未実施・未検証: 本人の認証。その URL で認証が通るか。認証後に Tailscale の address 宛ての接続が通るか（Center は実機の LAN address に bind している）。Desktop からの実接続、利用者による初回の本番 session。
+- 再開の手順:
+  1. Sam から認証完了の連絡を受けたら、実機で `tailscale status` を読み、address が付いた事を確かめる。
+  2. URL が無効だった時は、実機の一般 user で flag なしの `tailscale up` を打って新しい URL を取る。権限で拒否されたら、必要な command（`sudo tailscale up`）だけを Sam へ報告し、実行しない。
+  3. 作業 Mac から Tailscale の address 宛てに token 無し 401・token つき 200 を確かめる。通らない時は `--bind` の変更が要るかを Sam に確かめ、変える時は退避してから Center の unit だけ再起動し、既存 Server の MainPID・NRestarts を前後で照合する。
+  4. 結果を #139 に記録し、この節を更新する。
+
+## 指定実機の Skillvol のマウント先の再確認・新しい指定先（jai-LC-A、2026-12-23 21:05 UTC 時点。読み取りのみ。上の「Skillvol のマウント先の確認」の節は旧い指定先の結果。#139 の最新状態は「Tailscale の再ログイン用 URL の受け渡し」の節のまま）
+
+- 依頼: Sam 経由で、指定先を `/opt/bantou-server/.claude/skills` に変えた後の読み取り確認。設定変更・sudo・mkdir・マウント操作・再起動はしていない。変更した file は無い（この追記だけ）。
+- 確認できた事実: マウントされていない（FUSE 系は `fusectl` だけで、mountinfo に `/opt/` 配下のマウントは無い）。`/opt/bantou-server` は存在し、`bantou:bantou` の 750。接続に使った一般 user は `bantou` group に入っておらず、`.claude` 以下は Permission denied。`skillvol-agent.service`（その一般 user で実行、再起動なし）の log は、20:52:56 UTC までが旧い指定先、20:53:01 UTC からが新しい指定先で、どちらも `EACCES: permission denied, mkdir` が 5 秒おきに出ている。既存 Server と Center の unit は MainPID・NRestarts=0 が変わっていない。
+- 旧い指定先との差: 旧は親 dir が存在しない。新は親 dir は在るが、別 user の 750 で agent の実行 user が入れない。
+- 未確認: `.claude/skills` が在るか、直下の skill 名と SKILL.md の有無（その一般 user からは見えない）。`bantou` user からの読み取り（sudo が要るので試していない）。Skillvol 側の登録内容。
+- 記録: Sam へ messenger で回答。残作業は無い（修正の指示が来た時は別の作業として扱う）。
+
+## Issue #139: 指定実機の Tailscale 経由の到達性の確認（jai-LC-A、2026-12-23 21:10 UTC 時点。古い状態。最新は下の「待ち受けを LAN・Tailscale 両対応へ変更」の節）
+
+- 依頼: Sam 経由で、本人の認証の後の Tailscale の状態、作業 Mac からの Tailscale 経由の到達性、Center の認証つき MCP 接続の確認。route 広告・ACL・権限・サービスの変更はしない。
+- 実施内容: 実機と作業 Mac で読み取りと接続の試行だけを行った。実機での変更は無い。変更した file はこの追記だけ。log は作業 Mac の `.scratch/center-linux/out/ts-reach-203.log`（address を含むので公開しない）。
+- 確認できた事実: 実機の Tailscale は BackendState が Running で、tailnet の address が付いた。prefs は route 広告・tag・exit node・SSH とも無しのまま。作業 Mac から tailscale ping・ICMP は通り、TCP 22 は open。Center の port は Tailscale の address 宛てで接続できない（token 無し・token つきとも HTTP 000）。実機自身からの Tailscale address 宛ても 000。unit の ExecStart は `--bind` に LAN の address を 1 つ指定していて、Center の MCP の listen はその address だけ。既存 Server と Center の unit は前後で MainPID・NRestarts=0 が変わっていない。
+- source の読み取り（grep だけ。`args.ts` の全文は未読）: `--bind` は `http.listen(opts.port, opts.bind)` に渡る。wildcard（`0.0.0.0`・`::`）の扱いは `http.ts` と `center-endpoint.ts` に有る。
+- Sam へ出した案（どれも未実行）: (1) unit の `--bind` を `0.0.0.0` に変えて Center の unit だけ restart（推奨。全 interface で待ち受ける事になる。WAN 直結の interface の有無と firewall は未確認）。(2) Tailscale の address に差し替え（LAN が止まる）。(3) 複数 address の待ち受けを code で足す（binary の作り直しと再配備）。(4) Tailscale 側の中継を足す（Tailscale の設定変更、sudo が要る可能性）。
+- 未実施・未検証: 待ち受けの変更。Tailscale 経由の 401・200。wildcard bind の実機での動作。Desktop からの実接続、利用者による初回の本番 session。
+- 再開の手順:
+  1. Sam の返答を読む（どの案にするか。2026-12-23 20:55 UTC の指示では、別のネットワーク変更はまだしない）。
+  2. 案 (1) の時: 実機の unit file を退避 → ExecStart の `--bind` を変更 → `systemctl --user daemon-reload` → `systemctl --user restart bantou-center` → 作業 Mac から LAN と Tailscale の両方の address で token 無し 401・token つき 200 を確かめる → 既存 Server の MainPID・NRestarts を前後で照合する。戻す時は退避した unit file を戻して同じ手順で restart。
+  3. 結果と Desktop の設定方法を Sam へ返し、#139 に記録して、この節を更新する（address・port・token は公開の場に書かない）。
+
+## Issue #139: 待ち受けを LAN・Tailscale 両対応へ変更（jai-LC-A、変更の実施は 2026-12-23 20:59 UTC。古い状態（待ち受けの変更は有効のまま。最新は下の「初回の鍵配布エラーの原因確認」の節）。両経路の受入は済み、Desktop の実接続と初回の本番 session は未検証）
+
+- 注記: 上の節の見出しの時刻はおおよその値。この節の変更は実機の退避 file の名前の時刻（2026-12-23 20:59 UTC）に行った。
+- 依頼: Sam 経由で、利用者が「LAN・Tailscale 両対応を許可」と明示で承認。Center の unit の `--bind` だけを `0.0.0.0` に変え、Center だけ restart し、両経路で受入する。ACL・route 広告・Funnel・外部公開・他のサービスの変更はしない。
+- 事前確認（実機、読み取り）: IPv4 の interface は loopback・LAN（private）・Tailscale の 3 つだけで、公開 address は 0 件。Tailscale の serve・funnel の設定は無し。LAN の interface に global の IPv6 address が有る。
+- 実施内容: 実機の Center の user unit の ExecStart の `--bind` を 1 行だけ `0.0.0.0` に変更（diff は 1 行の置き換え）。変更前の unit file は同じ dir に `bantou-center.service.bak-bind-20261223T205954Z` の名前で退避。`systemctl --user daemon-reload` と Center の unit だけ restart。repo で変更した file はこの追記だけ。log は作業 Mac の `.scratch/center-linux/out/bind-pre-203.log`・`bind-apply-203.log`・`bind-accept.log`（address を含むので公開しない）。
+- 確認できた事実: restart の後、Center は active/running・NRestarts=0 で、MCP の listen は IPv4 の wildcard だけ（IPv6 側の listen は出ていない）。log に broker への再登録が出ている。作業 Mac から LAN 経由と Tailscale 経由の両方で、token 無しの initialize は 401、token つきは 200、tools/list は 200（22 件）、session_list は 200 で 0 件、server_list は 200 で 6 件。既存 Server の unit と、同じ実機の別タスクの user unit（skillvol-agent）は、前後で MainPID・NRestarts=0 が変わっていない。token は実機の `center.json`（600）に有り、出力していない。
+- 別件の読み取り（skillvol-agent を Server の user 側へ切り替える依頼の事前調査。変更は無し、未完了）: 実機の一般 user では password 無しの sudo が通らない。Server の home は一般 user から中が読めない。agent の log には Server の home の下の skills の dir の作成で permission denied が続いている。Server の user への既存鍵での SSH は拒否された（publickey,password。2026-12-23 21:01 UTC に結果を回収）。切り替えは未実施。
+- Sam への報告（2026-12-23 21:01 UTC ごろ、agent-messenger）: 待ち受けの変更と受入の結果、skillvol-agent の切り替えが未実施であることと阻害要因（sudo 不可、Server の home が読めない、Server の user への SSH 拒否）を送信済み。切り替えの経路（sudo か、Server の user での実行か）は Sam の指示待ち。
+- 未実施・未検証: Desktop からの実接続、利用者による初回の本番 session。実機の firewall の設定の読み取り。実機での rollback（版が 1 つ）と終了 78、OS 再起動の後の自動起動、CI。skillvol-agent の切り替え。
+- 戻し方（実機、その user で）: 退避した unit file を元の名前へ書き戻す → `systemctl --user daemon-reload` → `systemctl --user restart bantou-center` → 既存 Server の MainPID・NRestarts を前後で照合する。
+- 再開の手順:
+  1. Sam の返答を読む（Desktop の接続の結果、skillvol-agent の切り替えの進め方）。
+  2. 利用者が初回の本番 session を立ち上げた後、Center の session_list と Desktop の表示を確かめる（cap の自動生成はしない）。
+  3. skillvol-agent の切り替えは、sudo の経路か Server の user での実行の経路が決まってから。現行の一般 user の unit は止めない。
+  4. 結果を #139 に記録し、この節を更新する（address・port・token は公開の場に書かない）。
+
+## Issue #139: Desktop の初回の鍵配布エラーの原因確認（jai-LC-A、2026-12-23 21:08 UTC ごろ。古い状態（原因の記載は有効。修正は下の「keyRanges の設定と LAN からの鍵配布の確認」の節で実施済み）。読み取りのみ）
+
+- 依頼: Sam から、実機の Center に Desktop をつなぐと「keyRanges の範囲外」と出る件の原因確認のみ。設定変更・再起動・範囲の拡張はしない。skillvol-agent は別件で保留。
+- 実施内容（すべて読み取り）: source の判定の箇所、実機の config の key 一覧・unit・listen・log、作業 Mac の経路ごとの送信元を照合した。repo で変更した file はこの追記だけ。実機は変更していない。
+- 確認できた事実:
+  - 実機の `center.json` に `keyRanges` の項目が無い（key は `brokerUrl`・`logDir`・`port`・`token`・`workspace`、mode 600）。
+  - 既定は空で、空・無しなら鍵を渡さない（`packages/center/src/config.ts:109`、`daemon.ts:679`）。判定は `http.ts` の `handleKeyIssue` で、接続元の address が範囲に入る時だけ鍵を発行し、範囲外で Authorization 無しは 403。`http.ts`・`client-keys.ts`・`config.ts` は v0.1.127（実機の版）と作業 branch の間で差分なし。
+  - 鍵配布の endpoint は `POST /auth/key` で、MCP と同じ HTTP server・同じ port（listen は 1 つ）。
+  - 作業 Mac の送信元は LAN 経由と Tailscale 経由で別の address になり、実機の log の接続元と一致する（NAT による書き換えは無い）。
+  - 実機の log（待ち受け変更の restart 以降）: `/auth/key` の 403 が LAN 側の接続元から 8 件・Tailscale 側の接続元から 3 件、「鍵を渡さない」が同じ 11 件、「鍵を渡した」は直近 6 時間で 0 件。`/graphql` の 401 が 77 件・43 件。Desktop の要求は実機に届いている（宛先の誤りではない）。
+  - `docs/ops/center-linux.md` に `keyRanges` の記載が無い（資料の抜け。未修正）。
+- 原因: `keyRanges` が未設定のため、どの接続元にも鍵を渡さない。Desktop の文言の「LAN の IP でつなぎ直す」は範囲が設定済みの前提で、今の実機では LAN でも通らない。
+- 修正案（どちらも未実施。Sam へ 2026-12-23 21:08 UTC ごろ agent-messenger で報告済み、選択は指示待ち）:
+  - 案 A: `center.json` に `keyRanges` を 1 項目足し（その Mac の LAN の address 1 つ、または LAN の subnet の CIDR）、Center だけ restart する（起動時に読む）。
+  - 案 B: 設定変更・再起動なしで、Desktop の設定の bearer 欄に `center.json` の `token` を入れる。`/mcp` では token つき 200 を確認済みだが、Desktop の `/graphql` で token が通る事は未検証。
+- Desktop の接続先: 設定で「center を起動する」を OFF にし、「server の center に接続」の IP に実機の address（LAN か Tailscale）を入れ、port は空（既定）。`/mcp` の URL は MCP client 用で、Desktop の欄には入れない。
+- 未実施・未検証: 修正の適用、適用の後の鍵の受け取りと Desktop の表示、鍵を受け取った後に Tailscale の address へ替えて入れる事（Desktop の文言の記載のみ）。前の節の未検証の項目もそのまま残る。
+- 再開の手順:
+  1. Sam の返答を読む（案 A か案 B か）。
+  2. 案 A なら: `center.json` を退避 → `keyRanges` を足す → Center だけ restart → log に「鍵を渡した」が出る事と Desktop の表示を確かめ、既存 Server の MainPID・NRestarts を前後で照合する。
+  3. 結果を #139 に記録し、この節を更新する（address・port・token は公開の場に書かない）。
+
+## Issue #139: keyRanges の設定と LAN からの鍵配布の確認（jai-LC-A、実施は 2026-12-23 21:12 UTC。最新。設定反映・LAN の鍵配布・他サービス不変は確認済み、Desktop の画面は未確認）
+
+- 依頼: Sam の再開指示（本人が「LAN 全体を許可」を明示承認）。実機の Center の `center.json` に `keyRanges` だけを LAN の subnet の CIDR（/24）1 項目で設定し、Center の user unit だけ restart する。VPN の範囲は足さない。skillvol-agent は保留のまま。
+- 実施内容:
+  - 変更前の `center.json` を同じ directory に `center.json.bak-keyranges-20261223T211200Z`（mode 600）で退避した。
+  - `center.json` に `keyRanges` を 1 項目足した。既存の項目（`brokerUrl`・`logDir`・`port`・`token`・`workspace`）は書き込みの後に同一である事を照合した。mode 600 と ACL も同一。
+  - Center の user unit だけ restart した（21:12:00 UTC）。unit の file は変えていない（待ち受けは前の節のまま）。
+- 確認できた事実:
+  - restart の後、Center は active・NRestarts 0 で、待ち受けは前と同じ。起動 log に error は 0 件。
+  - 作業 Mac の LAN から credential 無し・body 無しの `POST /auth/key` が 200（種類 desktop、`cache-control: no-store`）。実機の log に「鍵を渡した」が出た。
+  - その鍵で `/graphql` が 200（鍵無しは 401）、`servers` は 6 件で errors 無し。`/mcp` の initialize が 200（鍵無しは 401）で、開いた session は DELETE で閉じた（200）。
+  - Tailscale 経由の `POST /auth/key` は 403 のまま（範囲に足していない。鍵は出ない）。
+  - 他の unit（host-agent・openspec-mcp・skillvol-agent・superbash・bantou-server）は MainPID・NRestarts が前後で同一。
+  - 試験の鍵は 1 本だけ発行し、process の memory 内で使って破棄した（表示・保存・転送なし）。Center に鍵の失効の機能が無いので、実機の `client-keys.json` に hash の記録が 1 件残る。
+  - 試験より前の 21:12:22 UTC に、作業 Mac の LAN の接続元へ desktop の鍵が 1 本発行された（`client-keys.json` は計 2 件）。それ以降、その接続元からの `/graphql` の 401 は試験の 1 件だけ（それ以前は約 4 秒ごとに 401）。実 Desktop が自動で鍵を受け取ったと推定するが、Desktop の画面は確認していない。実 Desktop の設定・保存済みの状態はこちらから操作していない。
+- 変更ファイル: 実機は `center.json`（1 項目の追加）と退避 file の追加だけ。repo はこの追記だけ。
+- 未実施・未検証: Desktop の画面での表示、鍵を受け取った後に Tailscale の address へ替えてつなぐ事、初回の本番 session、firewall 設定の読み取り、OS 再起動後の自動起動、`docs/ops/center-linux.md` への `keyRanges` の記載（資料の抜けのまま）、skillvol-agent の切り替え（保留）。
+- 戻し方: 退避 file を `center.json` へ戻し、Center の user unit だけ restart する。発行済みの鍵は `client-keys.json` に残る（失効の機能は無い）。
+- 再開の手順:
+  1. 本人が LAN 経由で Desktop をつなぎ直した結果を Sam から受け取る。
+  2. 表示が直らなければ、実機の log で「鍵を渡した」と `/graphql` の status を接続元ごとに読む。
+  3. 結果を #139 に記録し、この節を更新する（address・port・token は公開の場に書かない）。
+
+## Issue #139 追記: Desktop で codex・JAI が選べない原因の調査（jai-LC-A、2026-12-23 21:40 UTC、読み取りのみ。上の節より新しい）
+
+- 対象: branch `feat/center-linux-lock`、worktree `.scratch/center-linux/A`、PR #142。実機は読み取りだけ（install・認証・設定・unit・他サービスは未変更。Center は MainPID・NRestarts が調査の前後で同一）。
+- 依頼（Sam 経由の本人報告）: 203 の Desktop で codex も JAI も無いと表示される。
+- 確認できた事実（codex）:
+  - Center の unit の PATH（`~/.local/bin`・`/usr/local/bin`・`/usr/bin`・`/bin`）にも login shell にも `codex` の実行 file が無い。実機の探索（深さ 6）でも見つからない。`~/.codex` も無い（login 未実施）。
+  - Center は codex を「設定の path > PATH > login shell」で探し、無ければ選べないと答える（`packages/agent-bridge/src/plugins/codex/path.ts`）。最小の版は 0.174.0。
+  - npm の registry から見える `@openai/codex` は 0.180.0。node 22・npm 10 が在る。npm の global の prefix は一般 user では書けない。`~/.local/bin` は書けて、unit の PATH に入っている。
+- 確認できた事実（JAI）:
+  - Center の user の置き場 `~/.local/share/bantou/jai-sdk/` が無い。Center の環境に `JAI_SDK_DIR`・`JAI_SDK_HOME`・`XDG_DATA_HOME` は無い。SDK は binary に入らない仕様で、実機の binary の固定の版は 0.2.0。
+  - 取得元の設定（env `BANTOU_JAI_SDK_REPO`・`~/.config/bantou/jai-sdk-source`）がどちらも無い。`gh` は在り認証済みだが、SDK の Release を読めるかは未確認。
+  - Project の鍵も無い（env `JAI_PROJECT_API_KEY` 無し、`~/.config/jai-tui/project.json` 無し）。SDK を置いても、鍵を置くまで起動は認証の理由で断られる。
+- 確認できた事実（Server との差）:
+  - Server（npm `bantou` 0.15.2）は別の user・別の HOME で動く。SDK の置き場の決め方と固定の版（0.2.0）は Center と同じだが、置き場は HOME ごとなので Server の user の置き場を Center は見ない。
+  - Server の user の home・process の環境は一般 user から読めない（sudo 不可）。Server 側に SDK・鍵が置いてあるかは未確認。
+- 原因（二者とも設置の抜け。Center の code・経路の誤りではない）:
+  - codex: 実行 file が実機に無い。
+  - JAI: Center の user の置き場に SDK が無い。加えて Project の鍵が無い。
+- 未確認: Desktop の画面の理由の文（直近 24 時間の Center の log に codex・JAI の行は 0 件で、log からは理由を読めていない。原因は source と実機の状態からの判断）。
+- 最短の復旧（未実施。本人の承認の後に、Center の user で行う。sudo・Center の restart・unit の変更は要らない見込み）:
+  1. codex: `npm install -g --prefix ~/.local @openai/codex` で `~/.local/bin/codex` を置き、`codex --version` が 0.174.0 以上である事を見る。`codex login --device-auth` は本人が行う。
+  2. JAI の SDK: `sdk.mjs` と `sdk.lock.json` の 2 file を実機へ置き、取得元（`owner/name`。管理者から受け取る）を設定して `node sdk.mjs`。または手元の tgz を `--tgz` で渡す。`node sdk.mjs check` で確かめる（`docs/ops/jai-setup.md` の 3 節）。
+  3. JAI の鍵: `~/.config/jai-tui/project.json`（mode 600）を本人が置く。
+  4. Desktop で agent の一覧を開き直す（一覧の入口で確かめ直すので、restart は不要の見込み。未検証）。
+- 変更ファイル: repo はこの追記だけ。実機は無し。
+- 残作業・阻害要因: 上の 1〜4 は承認待ち。SDK の取得元の値と Project の鍵は本人・管理者からしか得られない。skillvol-agent の切り替えは別件で保留のまま。`docs/ops/center-linux.md` に codex・JAI の設置手順と `keyRanges` の記載が無い（資料の抜け）。
+- 再開の手順: Sam の指示を `check_messages` で読む。承認された項目だけを上の順で行い、項目ごとに `codex --version`・`sdk.mjs check`・Desktop の一覧で確かめ、#139 とこの節を更新する。
+
+## Issue #139 追記: session 追加画面の遅さの切り分け（jai-LC-A、2026-12-23 22:40 UTC 頃、読み取りのみ。上の節より新しい）
+
+- 対象: branch `feat/center-linux-lock`、worktree `.scratch/center-linux/A`、PR #142。実機の設定・unit・data は変えていない。新しい鍵も発行していない。
+- 結論: 原因は未特定。Center 側の照会と LAN の往復では遅さを再現できなかった。Desktop 側（画面の中の処理）は未測定。
+- 確認できた事実:
+  - 追加画面（`packages/ui/components/AddSessionDialog.vue`）が `onMounted` で出す照会は `agents`（`fetchKindModels`・`fetchAgents`）、`namedAgents`（`readAgents`）、`centerInfo`（`sessionPathHints`）。`serverMaxParallel` の呼び出し元は設定画面の `ServerMaxParallelSection.vue` だけ。
+  - 実機の loopback で各 3 回測った所要: `agents` 2〜6 ms、`namedAgents` 1〜7 ms、`centerInfo` 1〜28 ms、`servers` 3〜7 ms、`serverMaxParallel` 928〜1006 ms。全て status 200・errors 無し。
+  - `agents` の答えは claude が使える、codex・jai が使えない（前の節の調査と同じ）。
+  - 作業 Mac から実機への LAN の往復（鍵無しの `/graphql`、401 応答まで）は 5 回とも 2〜3 ms。
+  - `agents` の resolver は確かめの答えを最大 6 秒待つ作り（`settleProbesForList`、`PROBE_TIMEOUT_MS` = `CODEX_VERSION_TIMEOUT_MS` + 1000）。ただし実測では待っていない。restart 以降の log に codex・jai・確かめに触れる行は 0 件。
+  - server-info の往復は 0.8〜1.8 秒で、応答の無い指示は 0 件。
+  - Center の log の接続数は 21:22 UTC に 19 本、21:32 UTC に 26 本（1 つの接続元が 18 → 25）。増えた理由は未調査。
+  - 名前つきの agent は 1 件（claude、path 指定無し）。unit は `--service` つきで起動している。
+  - 測定の前後で Center の MainPID・NRestarts は同一（active、NRestarts 0）。
+- 変更ファイル: repo はこの追記だけ。実機は無し。
+- 未実施・未検証: Desktop の画面での所要の計測（どの照会・どの処理で待つか）、Desktop 側の `centerConnection`・`targetKey` の所要、接続数が増える理由、log の 21:29:39 → 21:29:45 UTC の約 6.6 秒の空きの理由。長い test は指示により行っていない。
+- 残作業・阻害要因: 遅さの再現条件（どの操作から何秒か）が手元に無い。Desktop の画面はこちらから操作できない。codex・JAI の設置、skillvol-agent の切り替えは前の節のまま承認待ち・保留。
+- 再開の手順:
+  1. Sam から、遅い操作と体感の秒数、その時刻を受け取る。
+  2. その時刻の実機の log で、接続元ごとの `/graphql` の行と接続数を読む。
+  3. Desktop の開発者 tool の network 欄で、追加画面を開いた時の各照会の所要を見る（本人か Desktop を操作できる担当）。
+  4. 結果を #139 に記録し、この節を更新する（address・port・token は公開の場に書かない）。
+
+## Issue #139 追記: 実機への Codex・JAI SDK の設置（jai-LC-A、2026-12-23 21:41〜21:44 UTC、Sam 経由の本人承認による。上の節より新しい）
+
+- 対象: branch `feat/center-linux-lock`、worktree `.scratch/center-linux/A`、PR #142。実機は Center を動かす利用者の HOME の下だけを変えた。
+- 実施内容:
+  - Codex: `npm install -g --prefix ~/.local @openai/codex@0.180.0`。出来た物は `~/.local/lib/node_modules/@openai/codex` と `~/.local/bin/codex`（symlink）。
+  - JAI SDK 0.2.0: 作業 Mac に残っていた正規の tgz（20,941,401 bytes、SHA-256 が `sdk.lock.json` と一致）と `sdk.mjs`・`sdk.lock.json` を実機の一時 dir へ写し、実機の側で SHA-256 を再照合してから `node sdk.mjs --tgz` を流した。一時 dir は消した。
+- 確認できた事実:
+  - Center と同じ PATH で `codex --version` は `codex-cli 0.180.0`。Center の log に `codex 実行ファイル: ~/.local/bin/codex (source=PATH version=0.180.0)`。
+  - `sdk.mjs` は `jai-sdk: OK（0.2.0 を置いた。zod は registry から。models 23 件）`、`check` は `OK（0.2.0 を置いてある）`。置き場 `~/.local/share/bantou/jai-sdk/0.2.0/`（700）に完了の印が在り、固定の値と一致。addon は linux-x64 と linux-arm64 が在る。Center の log に `JAI の SDK: addon=…/jai-addon.linux-x64.node (source=data version=0.2.0)`。
+  - Center の `agents` の答え（設置の後）: claude は使える（model 3 件）、codex は使える（model 13 件、勧め `gpt-5.4`）、jai は使える（model 23 件、勧め `gpt-6.1-sol`）。status 200・errors 無し。
+  - 設置の前後で Center の MainPID・NRestarts は同一（active、NRestarts 0）。Center の起こし直しはしていない。unit・Center の設定・data は変えていない。
+  - 認証の file: `~/.codex/auth.json` は無い。`~/.config/jai-tui/project.json` は無い。どちらも置いていない（鍵は写していない、新しい鍵も発行していない）。
+- 変更ファイル: repo はこの追記だけ。実機は上の 2 か所（Codex の package と symlink、JAI SDK の置き場）。
+- 未実施・未検証: codex・jai の session を実際に起こして応答が返る事（認証の file が無いので、起動または最初の応答で失敗する見込みだが確かめていない）。Desktop の追加画面での見え方。追加画面の遅さの原因（前の節のまま未特定）。長い test は指示により行っていない。
+- 残作業・阻害要因: Codex の認証と JAI の Project の鍵を実機に置くかは本人の判断待ち。skillvol-agent の切り替えは保留。
+- 戻し方: Codex は `npm uninstall -g --prefix ~/.local @openai/codex`。JAI SDK は `rm -rf ~/.local/share/bantou/jai-sdk/0.2.0`。どちらも Center の起こし直しは要らない。
+- 再開の手順:
+  1. Sam から認証を置く可否と方法を受け取る（鍵の値は引数・log・Issue に出さない）。
+  2. 置いた後、codex・jai の session を 1 件ずつ起こし、応答が返る事を見る。
+  3. Desktop の追加画面で 3 種が選べる事と、開くまでの所要を見る。
+  4. 結果を #139 に記録し、この節を更新する。
