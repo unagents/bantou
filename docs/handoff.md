@@ -1077,3 +1077,36 @@ Resume notes for the session developing bantou (compact / session switch).
   1. `git ls-remote --heads origin fix/jai-mcp-integration` で親 branch が origin に在ることを確かめる。
   2. `gh pr create --repo unagents/bantou --base fix/jai-mcp-integration --head fix/jai-mcp-server` で PR を作り、URL を #137 に書く。
   3. 追記 46 の再開の手順 2・3 へ進む。
+
+### 追記 48（2026-12-24、BT-MCP-A、#136）: Center 側の両 transport、#137 の合流、JAI worker の許可の反映、実 SDK の受入、pack 候補まで済み。配備・CI・第三者レビューは未実施（最新の状態。追記 46・47 の「合流・PR は未」を置き換える）
+
+- 対象: branch `fix/jai-mcp-integration`（worktree `~/work/bantou-mcp-fix/A`、基点は PR #133 の head `2540b03b`）。この追記の commit の SHA・PR・push の成否は #136 の comment が正（この追記には書いていない）。
+- 実施内容（commit 順）:
+  - `e5e92b48`: `packages/center/src/agents/jai/supervisor.ts` の `jaiStdioMcp` を `jaiMcpServers` に置き換え、stdio と Streamable HTTP（url・headers）の両方を SDK options の `mcpServers` へ渡す。`test/jai-mcp-transport.test.ts`（新規。作成は軽量 model へ委任、親が読み直して実行・修正）、`test/jai-supervisor.test.ts` の追従。
+  - `180e49de`: #137 の `fix/jai-mcp-server`（`fe788523`）を merge。
+  - `7935e35c`: Center を #137 の共通型 `JaiMcpServer` に合わせ、合流までの型合わせを外した。
+  - `945ce422`: `packages/agent-bridge/src/plugins/jai/run.ts` に `jaiWorkerAllows` を足した。worker の許可の問いは、RunRequest の `permissionPolicy.allowedTools` に明示された MCP の道具（`mcp__<server>` か `mcp__<server>__<tool>`）だけを通し、`disallowedTools` が先、他は断る（#136 の comment 8004728608 の Sam 判断 案(b)）。`test/plugins/jai/plugin.test.ts` に表の test 1 件。
+- 確認できた事実:
+  - `945ce422` より前は worker の `decide` が全部断る作りで、実 SDK の worker では MCP の道具が `outcome=denied` になり、MCP の server 側に `tools/call` が届かなかった（`/tmp/bt-mcp-a/verify2/run1.log`）。
+  - pack 候補の `bin/jai-session.mjs` は `945ce422` の前後で sha256 が同じ（許可の判定は実行子でなく plugin 側に在る）。許可の判定の正規表現を含む file は、`945ce422` の pack 候補の展開先に 1 件、その前の pack の展開先に 0 件（node_modules を除く grep）。
+  - http の `${VAR}` が空文字の時、Center は「無い」扱い、Server 側（`common.ts`、#137）は空文字へ展開する。Server 側は #137 の範囲なので変えていない。
+- 検証の結果（worktree A、HEAD `945ce422`）:
+  - agent-bridge の `plugin.test.ts`・`mcp-transport.test.ts`・`interactive-port.test.ts`: tests 69 pass 69 fail 0。
+  - center の `jai-mcp-transport.test.ts`・`jai-supervisor.test.ts`・`jai-adapter.test.ts`: tests 28 pass 28 fail 0。
+  - server の `worker.test.ts`・`worker-pin.test.ts`: 45 件中 45 件 pass。
+  - `bun run typecheck`: agent-bridge・center・server とも exit 0。`packages/center/scripts/jai-sdk-check.ts`（SDK 0.2.0）: 「型: ずれ無し」。
+  - 実 SDK 0.2.0・cap 側（Center の supervisor、`7935e35c` の時点。`/tmp/bt-mcp-a/verify/run1.log`）: 検証用の MCP server 3 つ（`bantou` の形の HTTP、追加 stdio、query 付きの追加 HTTP）の道具が各 1 回 `isError=false`。MCP 側の記録で認証 header の一致と query の維持を確認。未解決・SSE の server は名前だけの notice。Center の code は `945ce422` で変えていない。
+  - 実 SDK 0.2.0・worker 側（`serverJaiPlugin` + `945ce422` の pack 候補の実行子、`/tmp/bt-mcp-a/verify2/run4〜6.log`）: `mcp__bantou`・`mcp__bt_stdio` を許可 → HTTP（query・header 付き）と stdio の両方が実呼出まで成功。`mcp__bantou` だけ許可し stdio の道具を禁止 → HTTP だけ成功、stdio は denied。許可無し → 両方 denied、MCP 側の `tools/call` は 0 件。event・plugin の log に検証用 token は出ていない。
+  - pack 候補: `/tmp/bt-mcp-a/pack2/bantou-0.15.2.tgz`（`945ce422` で `npm pack`。sha256 `e41519980dcc3ab8cc397aa89aac82cda95fc48c80976d9ca2b0a1b1c0d9c5d2`、npm の shasum `8715048072ade0885f43c81aef0dec4556466473`、544 file）。この追記の commit は pack に入っていない。
+- 未実施・未検証:
+  - 第三者の独立レビュー（委任を 2 回出したが、どちらも報告が出ないまま終わった。親が差分を読み直しただけ）。
+  - 実物の bantou の MCP（常駐の Server・cap の daemon）への実呼出。受入の MCP は検証用の echo の server。
+  - 3 package の test 全体、`test:bun`、CI。Center の `npm test` は基点でも同じ 4 件が fail する（追記の対象外、原因は未調査）。
+  - release・配備・既存 host の切替。worktree の後始末。
+- 残作業・阻害要因: Sam のレビューと、pack 候補の採否・配備の判断待ち。http の空文字の扱いの差を揃えるかは未決。
+- 後始末の残り: `/tmp/bt-mcp-a/`（pack 候補、検証の script・記録。token は検証用の作り物）、`/tmp/bt-mcp-b/sdk`（SDK 0.2.0 の置き場）、worktree `~/work/bantou-mcp-fix/A`・`B` と管理用 repo。
+- 再開の手順:
+  1. #136 の comment で最終 SHA・PR・Sam の判断を読む。
+  2. `cd ~/work/bantou-mcp-fix/A && git status -sb` で origin と一致している事を確かめる。
+  3. 差分の test: `cd packages/agent-bridge && node --import tsx --test --test-timeout=60000 test/plugins/jai/plugin.test.ts test/plugins/jai/mcp-transport.test.ts test/plugins/jai/interactive-port.test.ts`、`cd packages/center && node --import tsx --test --test-timeout=60000 test/jai-mcp-transport.test.ts test/jai-supervisor.test.ts test/jai-adapter.test.ts`。
+  4. worker の受入の再実行: `cd packages/server && JAI_SDK_DIR=/tmp/bt-mcp-b/sdk/0.2.0 BT_ALLOW='mcp__bantou,mcp__bt_stdio' BT_DENY='Bash(git clone:*)' node --import tsx /tmp/bt-mcp-a/verify2/worker-accept-pack2.mts`（`/tmp` が消えていたら script は作り直しになる）。
