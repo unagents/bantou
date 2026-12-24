@@ -16,6 +16,32 @@ export const KUROCO_SDK_DEFAULT_LIMITS: Readonly<SdkLimits> = Object.freeze({
   maxEntries: 5000,
 });
 
+/**
+ * 台帳の source（版が変わっても同じ URL）と、今回の配置で読むリリース記述の URL の対応。
+ * 配置の側が配置のたびに pin し、SDK の resolveReleaseUrl が resolve で引く。対応の無い source は投げる（Kuroco の既定の GitHub の latest を見ない）。
+ */
+export interface KurocoReleasePins {
+  pin(source: string, releaseUrl: string): void;
+  resolve(source: string): string;
+}
+
+export function createKurocoReleasePins(): KurocoReleasePins {
+  const pins = new Map<string, string>();
+  const key = (s: string): string => new URL(s).href;
+  return {
+    pin(source, releaseUrl) { pins.set(key(source), new URL(releaseUrl).href); },
+    resolve(source) {
+      let url: string | undefined;
+      try { url = pins.get(key(source)); } catch { url = undefined; }
+      if (url === undefined) throw new Error("kuroco sdk: この source の採用版のリリース記述が決まっていない（配置の外からの loadAgent は断る）");
+      return url;
+    },
+  };
+}
+
+/** process で 1 つの対応（SDK の kuroco が process で 1 つなのと同じ）。 */
+export const kurocoReleasePins: KurocoReleasePins = createKurocoReleasePins();
+
 export interface KurocoSdkPolicy {
   /** 管理用 manifest の置き場（絶対パス）。既定は無い（Kuroco の既定の ~/.kuroco を黙って使わない）。 */
   manifestPath: string;
@@ -28,6 +54,8 @@ export interface KurocoSdkPolicy {
   credentials?: KurocoCredentialResolver;
   limits?: Partial<SdkLimits>;
   logger?: KurocoHostLogger;
+  /** source → リリース記述の対応（既定は process で 1 つの kurocoReleasePins。テストで差し替える）。 */
+  releasePins?: KurocoReleasePins;
 }
 
 /** kuroco.configure へ渡す設定を作る。configure は呼ばない（通信も配置先の作成もしない）。 */
@@ -61,6 +89,8 @@ export function buildKurocoSdkConfig(policy: KurocoSdkPolicy): SdkConfig {
     manifestPath: policy.manifestPath,
     agentsDir: policy.agentsDir,
     limits,
+    // アーカイブ名でない source は、配置の側が pin した採用版のリリース記述だけを読む（latest を見ない）
+    resolveReleaseUrl: (repoUrl: string): string => (policy.releasePins ?? kurocoReleasePins).resolve(repoUrl),
     async resolveSourceAccess(url: string): Promise<SourceAccess> {
       // リダイレクトの各段でも呼ばれる。許した一覧の外へ出る段はここで断る
       let origins: readonly string[];

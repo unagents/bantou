@@ -3,7 +3,7 @@
 // モデル・許可の方式を後から変える口は作らない。query を作るたびに、その時点の options で createKurocoModel を呼ぶ。
 import type { Model, Options } from "@kuroco/contract";
 import { kuroco, type KurocoSDK } from "@kuroco/runtime";
-import { buildKurocoSdkConfig, type KurocoSdkPolicy } from "./sdk.ts";
+import { buildKurocoSdkConfig, kurocoReleasePins, type KurocoReleasePins, type KurocoSdkPolicy } from "./sdk.ts";
 
 /** Bantou のホストの方針を SDK へ設定する。方針の誤りは configure を呼ぶ前に投げる。通信も配置先の作成もしない。 */
 export function configureKurocoSdk(policy: KurocoSdkPolicy, sdk: Pick<KurocoSDK, "configure"> = kuroco): void {
@@ -53,30 +53,38 @@ export async function loadKurocoAgents(req: KurocoAgentArchive, sdk: Pick<Kuroco
 export interface KurocoAgentPlacement {
   /** カタログの pluginId。配置済みかを覚える単位。 */
   pluginId: string;
-  /** 配布アーカイブの URL と SHA-256（KurocoAgentArchive と同じ）。 */
-  url: string;
+  /** 台帳の source。版が変わっても同じ値（カタログの source.url＝版一覧の URL。query・fragment なしの https）。 */
+  source: string;
+  /** 今回の採用版のリリース記述（assets[] を持つ JSON）の URL。この配置で SDK が読むのはこれだけ。 */
+  releaseUrl: string;
+  /** リリース記述の assets[] から選ぶアセットの名前（カタログの artifactId の file 名）。 */
+  asset: string;
+  /** アーカイブの SHA-256（カタログの値）。リリース記述の digest と違えば SDK が digest_mismatch で断る。 */
   sha256: string;
 }
 
 export interface KurocoAgentPlacer {
-  /** 配置する。同じ pluginId・url・sha256 をこの process が配置済みなら何もしない（skipped）。agents はこの配置で台帳に増えた名前。 */
+  /** 配置する。同じ pluginId・source・releaseUrl・asset・sha256 をこの process が配置済みなら何もしない（skipped）。agents はこの配置で台帳に増えた名前。 */
   place(req: KurocoAgentPlacement): Promise<{ agents: string[]; skipped: boolean }>;
 }
 
 /**
  * 配置を 1 件ずつ順に行い、同じ成果物の配置を繰り返さない。台帳の中身は読まない（増えた名前は listAgents の前後の差で、log 用）。
- * 版の入れ替えはしない。別の URL から同名が登録済みなら agent_name_taken のまま失敗し、前の版が残る。
+ * 版の更新は、同じ source への loadAgent 1 回（SDK の台帳の書き換え 1 回）。失敗した時 SDK は台帳を書かないので、前の版が残る。
+ * pin と loadAgent は順番待ちの中で続けて行う（別の配置の pin が間に入らない）。
  */
-export function createKurocoAgentPlacer(sdk: Pick<KurocoSDK, "loadAgent" | "listAgents"> = kuroco): KurocoAgentPlacer {
-  const placed = new Map<string, { url: string; sha256: string; agents: string[] }>();
+export function createKurocoAgentPlacer(sdk: Pick<KurocoSDK, "loadAgent" | "listAgents"> = kuroco, pins: KurocoReleasePins = kurocoReleasePins): KurocoAgentPlacer {
+  const placed = new Map<string, { key: string; agents: string[] }>();
   let tail: Promise<unknown> = Promise.resolve();
   const run = async (req: KurocoAgentPlacement): Promise<{ agents: string[]; skipped: boolean }> => {
+    const key = JSON.stringify([req.source, req.releaseUrl, req.asset, req.sha256]);
     const prev = placed.get(req.pluginId);
-    if (prev && prev.url === req.url && prev.sha256 === req.sha256) return { agents: [...prev.agents], skipped: true };
+    if (prev && prev.key === key) return { agents: [...prev.agents], skipped: true };
     const before = new Set(sdk.listAgents());
-    await loadKurocoAgents({ url: req.url, sha256: req.sha256 }, sdk);
+    pins.pin(req.source, req.releaseUrl);
+    await sdk.loadAgent(req.source, { sha256: req.sha256, asset: req.asset });
     const agents = sdk.listAgents().filter((n) => !before.has(n));
-    placed.set(req.pluginId, { url: req.url, sha256: req.sha256, agents });
+    placed.set(req.pluginId, { key, agents });
     return { agents, skipped: false };
   };
   return { place(req) { const p = tail.then(() => run(req)); tail = p.catch(() => {}); return p; } };
@@ -85,27 +93,39 @@ export function createKurocoAgentPlacer(sdk: Pick<KurocoSDK, "loadAgent" | "list
 export interface KurocoReadyArtifact {
   pluginId: string;
   pluginVersion: string;
-  /** 版一覧の URL。相対の archive はこれを基準に解く（SDK の版一覧の解き方と同じ）。 */
+  /** 版一覧の URL。台帳の source になり、リリース記述の URL の基準にもなる。 */
   sourceUrl: string;
-  /** 版一覧の archive の文字列（相対か絶対）。 */
+  /** 版一覧の archive の文字列（相対か絶対）。file 名をアセットの名前に使う。 */
   archive: string;
   sha256: string;
 }
 
+/** 採用版のリリース記述の置き場（版一覧の URL 基準）。配布元は版ごとにこの file を置く。 */
+export function kurocoReleaseUrl(sourceUrl: string, pluginVersion: string): string {
+  return new URL(`releases/${encodeURIComponent(pluginVersion)}.json`, sourceUrl).href;
+}
+
 /**
- * 準備が ready になった成果物を配置する（URL の組み立て → 配置 → 記録）。Center と Server の daemon が同じ形で呼ぶ。
+ * 準備が ready になった成果物を配置する（source・リリース記述・アセット名の組み立て → 配置 → 記録）。Center と Server の daemon が同じ形で呼ぶ。
  * 投げない。失敗は log へ書くだけ（配置の失敗で準備の状態を変えない）。
  */
 export async function placeReadyKurocoArtifact(r: KurocoReadyArtifact, place: KurocoAgentPlacer["place"], log: (m: string) => void): Promise<void> {
   const what = `${r.pluginId}@${r.pluginVersion}`;
-  let url: string;
-  try { url = new URL(r.archive, r.sourceUrl).href; } catch { log(`${what} を SDK へ配置できない: アーカイブの URL を作れない`); return; }
+  let source: string;
+  let releaseUrl: string;
+  let asset: string;
   try {
-    const p = await place({ pluginId: r.pluginId, url, sha256: r.sha256 });
+    source = new URL(r.sourceUrl).href;
+    releaseUrl = kurocoReleaseUrl(source, r.pluginVersion);
+    asset = decodeURIComponent(new URL(r.archive, source).pathname.split("/").pop() ?? "");
+    if (asset === "") throw new Error("アセットの名前が空");
+  } catch { log(`${what} を SDK へ配置できない: source・リリース記述・アセット名を作れない`); return; }
+  try {
+    const p = await place({ pluginId: r.pluginId, source, releaseUrl, asset, sha256: r.sha256 });
     if (!p.skipped) log(`${what} を SDK へ配置した（増えたエージェント: ${p.agents.join(", ") || "なし"}）`);
   } catch (e) {
     const m = e instanceof Error ? e.message : String(e);
-    if (kurocoCode(e) === "agent_name_taken") log(`${what} を SDK へ配置できない: 同名のエージェントが別の URL（前の版）から登録済み。SDK に版を入れ替える口が無いので、前の版の登録のまま残す（${m}）`);
-    else log(`${what} を SDK へ配置できない: ${m}`);
+    if (kurocoCode(e) === "agent_name_taken") log(`${what} を SDK へ配置できない: 同名のエージェントが別の配布元（別の source）から登録済み。前の登録のまま残す（${m}）`);
+    else log(`${what} を SDK へ配置できない: ${m}（前の版の登録は残る）`);
   }
 }

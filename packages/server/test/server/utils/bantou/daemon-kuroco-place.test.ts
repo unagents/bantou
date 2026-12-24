@@ -112,8 +112,8 @@ function workspaceOf(name: string): string {
   return configPath;
 }
 
-test("daemon: 手元のカタログの採用版が ready になると、版一覧を基準にしたアーカイブの URL と sha256 で SDK への配置を 1 回呼ぶ", async () => {
-  const calls: { pluginId: string; url: string; sha256: string }[] = [];
+test("daemon: 手元のカタログの採用版が ready になると、版一覧の URL を source に、採用版のリリース記述・アセット名・sha256 で SDK への配置を 1 回呼ぶ", async () => {
+  const calls: { pluginId: string; source: string; releaseUrl: string; asset: string; sha256: string }[] = [];
   const d = await startDaemon(workspaceOf("ok"), {
     machineId: () => "m", startMcp: stubMcp, createClient: fakeClient,
     configureKuroco: () => {},
@@ -122,7 +122,7 @@ test("daemon: 手元のカタログの採用版が ready になると、版一�
   });
   try {
     await wait(() => calls.length > 0);
-    assert.deepEqual(calls, [{ pluginId: "synthetic-host", url: `${origin}/dist/${ARCHIVE}`, sha256 }]);
+    assert.deepEqual(calls, [{ pluginId: "synthetic-host", source: `${origin}/dist/versions.json`, releaseUrl: `${origin}/dist/releases/${VERSION}.json`, asset: ARCHIVE, sha256 }]);
   } finally {
     await d.stop();
   }

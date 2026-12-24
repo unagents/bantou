@@ -23,7 +23,9 @@ test("buildKurocoSdkConfig: 置き場と limits がそのまま載り、作っ�
   assert.equal(cfg.agentsDir, join(DIR, "agents"));
   assert.deepEqual(cfg.limits, { ...KUROCO_SDK_DEFAULT_LIMITS, maxEntries: 7 });
   assert.deepEqual(buildKurocoSdkConfig(policy()).limits, { ...KUROCO_SDK_DEFAULT_LIMITS });
-  assert.equal(cfg.resolveReleaseUrl, undefined, "リリースの URL の作り方は Kuroco の既定のまま");
+  assert.throws(() => cfg.resolveReleaseUrl?.("https://dist.example.com/never-pinned/versions.json"), /採用版のリリース記述が決まっていない/, "pin の無い source は断る（Kuroco の既定の latest を見ない）");
+  const pinned = buildKurocoSdkConfig(policy({ releasePins: { pin() {}, resolve: (s) => `${s}#pinned` } }));
+  assert.equal(pinned.resolveReleaseUrl?.("https://dist.example.com/list/versions.json"), "https://dist.example.com/list/versions.json#pinned", "リリース記述の URL は渡した対応から引く");
   assert.equal(existsSync(DIR), false);
 });
 
