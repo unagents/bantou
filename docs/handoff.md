@@ -2278,8 +2278,10 @@ Resume notes for the session developing bantou (compact / session switch).
 
 #### 判定と範囲
 
-- 不合格: SDK は MCP server へ接続して `tools/list` までは取るが、その道具がモデルから見えていない。description・inputSchema の欠落以前に、道具そのものが届いていない。
-- plugin と Kuroco を通さなくても再現するので、欠落は plugin・統合ルートより下（SDK の native addon か JAI の API 側）にある。どちらかは未特定。
+- 不合格: SDK は MCP server へ接続して `tools/list` までは取るが、モデルの答えに `bt_k_probe_*` が出ず、`tools/call` も 0 回だった。モデル API へ送られた request は観測していないので、道具が request から脱落したとは断定しない（2026-12-24 04:56Z の sam-http の指示で訂正。訂正前は「道具そのものが届いていない」と書いていた）。
+- 試験の条件（この条件での結果に限る）: SDK 0.10.1 の `query` を直接、agent・project は plugin と同じ指定、model=gpt-6.1-sol、keepRooms=false、canUseTool=allow、`mcpServers` 2 件（HTTP・stdio）、linux-x64 の addon、`env -i`・検証用 HOME。別の agent・model・harness 指定では試していない。
+- sam-http からの連絡（04:56Z、jai-BT-K-A は未確認）: JAI Core の description / schema の欠落は実 TUI でも再現し、PAR-A が 0.10.2 の hotfix 中。
+- plugin と Kuroco を通さなくても同じ結果になった。原因の場所（SDK の native addon か JAI の API 側か）は未特定。
 - `tools/list` の取得とモデルへの受け渡しは SDK の JS（`dist/*.js`）には無く、native addon（`native/jai-addon.linux-x64.node`）の中にある。addon の文字列に出る source path は `packages/io/src/mcp.rs`・`packages/io/src/mcp_config.rs`・`packages/core/src/tool_registry.rs`・`packages/core/src/tools.rs`・`packages/io/src/chat/client.rs`。binary しか無いので行番号は出せていない。
 - Bantou 側での独自上書き・回避の実装はしていない（指示どおり）。
 
