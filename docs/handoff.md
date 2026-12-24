@@ -2153,3 +2153,22 @@ Resume notes for the session developing bantou (compact / session switch).
   - 残作業・阻害要因: JAI の pack が env を受けないまま、認証などをどの口で渡すかの設計（Kuroco の側の対応か、別の option か）が決まっていない。`onDroppedOption` は Center・Server のどちらからも渡していない（空の env を外した事は notice に出ない）。SDK driver の試験の失敗の原因。
   - 再開の手順: `cd wt-bt-k-a-91 && git status -sb && git log --oneline -4` → `mcp__agent-messenger__check_messages` → `connect.ts` の `createKurocoModel` の catch 節と、呼ぶ側の `kuroco-agent.ts` 135 行・`kuroco-conversation.ts` 169〜170 行、jai を断る `packages/center/src/sessions.ts` 670 行から始める。
   - 数字: agent-bridge connect.test.ts exit=0 tests 20 pass 20 fail 0／Center conversation-kuroco 2 file exit=0 tests 20 pass 20 fail 0／Server kuroco-agent・kuroco-agent-host exit=0 tests 13 pass 13 fail 0／agent-bridge tsc exit=0（この行は 02:53Z の書き込みで shell の変数展開の誤りにより壊れていたので、同じ実行の stdout の実数で書き直した）
+
+### 2026-12-24 BT-K-PACK: Codex の固定 pack の model・digest・版の整合（#90、方針の決定待ちで中断）
+
+- branch `fix/codex-pack-model-90`（worktree `wt-bt-k-pack-codex-90`、基点 64226eb8）。この追記の他に変更は無い。push はしていない。
+- 状態: 実装は未着手。方針が 1 つに決まらず、親 jai-BT-K-A へ案を送って判断を待っている。
+- 読んだ事実（読み取りだけ。codex は起こさず、実 query も流していない）:
+  - `packages/agent-plugin/codex/manifest.json` の models は key `GPT-5.4`・`gpt-5.4`（value はどちらも `gpt-5.4`）、defaultModel は `GPT-5.4`、version は `0.1.0-rc.1`。
+  - 契約（`vendor/kuroco-contract/dist/src/asset.js` の `checkAssetModels` と `result.js` の `reqString`）: models の `value` は空でない文字列が必須。項目は `key` と `value` だけ。
+  - `vendor/kuroco-contract/dist/src/host.d.ts:34` の注記: `listModels` の要素は「検証済みmanifest由来。独自フォールバックなし」。
+  - `src/codex.ts:113` の `modelFor(modelValue: string | null)` は null を受ける。`agent-bridge/src/plugins/codex/interactive.ts:149` は modelValue が在る時だけ model を渡す。source と試験と scripts の中に `modelFor(null)` を呼ぶ所は grep で見つからなかった。
+  - 実行時の一覧（app-server の `model/list`）を読む経路は `agent-bridge/src/plugins/codex/plugin.ts` の `codexCatalogWithModelList` と `center/src/agent-catalogs.ts` の `refreshCodexCatalog`。固定の一覧は `agent-bridge/src/plugins/codex/models.json`（`gpt-5.4` の 1 件、recommendedModelId も `gpt-5.4`）。
+  - `agent-bridge/src/runtime/model-list.ts`・`plugins/codex/app-server-types.ts`・`plugins/codex/model-list.ts` を grep した範囲では、行の既定の印（isDefault / is_default）を読む所は無く、`hidden` だけを読む。
+  - 手元の `~/.codex/models_cache.json`（fetched_at 2026-12-24T03:50:46Z、client_version 0.180.0）は 13 件で、`gpt-5.4` は無い。priority 1 は `gpt-6.3-astra`。この file は CLI の内部の cache で、repo の取得経路ではない。手元の `codex --version` は 0.174.0。
+  - digest・版の固定値を持つ追跡 file: `packages/agent-plugin/codex/HANDOFF.md:49`（sha256 286e1baa…）と `packages/agent-plugin/codex/scripts/pack.mjs`。`packages/center/src`・`packages/server`・`packages/agent-bridge/src`・`desktop` には grep で見つからなかった。`dist` は追跡していない。
+  - `gpt-5.4` を持つ追跡 file は 32 件（agent-bridge の `catalog.test.ts`・`session-model-table.test.ts`、center・protocol・server の試験と fixture を含む）。
+- 親へ送った案: A = 固定の一覧（models.json と manifest）の値を替える / B = manifest から CLI の既定（null）を指す / C = 実行時の一覧を Kuroco へ流す。A は値の出所の指定が要る。B と C は契約か write-set の外の変更が要る。
+- 検証: 試験も typecheck も走らせていない（変更が無いため）。実 API での成功は未達。
+- 作業中の失敗: `.scratch/bt-k-pack-90/cand` に仮の値の候補 pack を作る手は shell の構文 error（終了コード 2）で止まり、build と pack は走っていない。採用しない。
+- 再開の手順: 1) agent-messenger で親 jai-BT-K-A の返事を読む。2) 決まった案に沿って `fix/codex-pack-model-90` で実装する。3) `packages/agent-plugin/codex` の build・pack・test と該当の typecheck だけを流す。4) 新旧の digest・version、commit SHA、試験の実数、未検証の項目を親と sam-http へ報告する。
