@@ -96,3 +96,18 @@ manifest の model: key `GPT-5.4` と別名 `gpt-5.4`（どちらも value `gpt-
 - この追記の commit で PR #155 の head は `aff9fc6c` から 1 つ進む（変えたのは `HANDOFF.md` だけ）。#82 の comment に書いた head は `aff9fc6c` のまま。candidate SHA は変わらない。
 - 最新の状態: #134 の項 3.2 まで実施済み。未実施のまま残る物は上の「3. 未検証・未実施」と「訂正と確認」の節の通り（実物の codex CLI での確認、親 branch `805b9abb` の上での型検査・test ほか）。この作業での残作業は無い。
 - 再開する時: 親 #82 か sam-http から指示が来たら、上の「4. 残作業と再開の手順」の 1〜4 を行う。
+
+## 追記（2026-12-24、BT-K-PACK、#90）: model の一覧を snapshot から生成、版 0.1.0-rc.2（この節が最新。上の「GPT-5.4」「0.1.0-rc.1」「sha256 286e1baa…」の記述は古い状態）
+
+- branch `fix/codex-pack-model-90`（worktree `wt-bt-k-pack-codex-90`、基点 64226eb8）。push はしていない。
+- 方針（sam-http、親 jai-BT-K-A の転送）: manifest 固定の契約を維持し、Codex CLI の model catalog の cache から build-time snapshot を作る。`gpt-5.4` は含めない。runtime の動的登録はしない。
+- 供給元: `$CODEX_HOME/models_cache.json`。`models.snapshot.json` の記録は fetchedAt 2026-12-24T03:57:13.584841Z、clientVersion 0.174.0、etag `W/"b40ed2c7c2ed0984f7da87119a7c094c"`、account「手元の login の cache」、filter `visibility == "list"`、9 件。
+  - 同じ日の 03:50:46Z に読んだ時の cache は client_version 0.180.0・13 件だった。手元の `codex --version` は 0.174.0。この食い違いの理由は調べていない。
+- 既定: `gpt-6.3-astra`。公式の既定とは主張しない。根拠は「利用者の既存設定であり、かつ catalog に掲載されている値」（sam-http の判断）。cache に model の既定の印は無かった。
+- 一覧（slug）: gpt-6.3-astra、gpt-6.2-astra、gpt-6.2-sol、gpt-6.1-terra、gpt-6.1-sol、gpt-6-astra、gpt-6-sol、gpt-6-luna、gpt-5.6-luna。
+- 生成の手順: README の「model の一覧の更新」の 4 行。今回の take は `--default gpt-6.3-astra --account '手元の login の cache' --write`。
+- 版と digest:
+  - 旧: `bantou-agent-plugin-codex-0.1.0-rc.1.tar.gz`、sha256 `286e1baa3f56bc6cc76e7571bf9bc8456ad2fac43185368266aafe61db7fe3bd`、28963 bytes。
+  - 新: `bantou-agent-plugin-codex-0.1.0-rc.2.tar.gz`、sha256 `7087972e8e0d69e8491d9b54a28aded3fe06c50c824b167757870466ddfd9791`、29197 bytes（2 回の pack で同じ値）。`dist` は git で追跡していない。
+- 検証（macOS arm64、偽 codex だけ）: snapshot の check・build・pack・verify は exit 0。`test/run.mjs` は node・bun とも 25 passed。plugin の `tsc --noEmit` は exit 0（agent-bridge の node_modules は別の worktree からの借り物）。
+- 未検証: 実 CLI・実 API の推論（利用枠の上限のため流していない）。Linux・Windows。上の「3. 未検証・未実施」の他の項目もそのまま。

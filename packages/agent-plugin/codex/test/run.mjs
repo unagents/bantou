@@ -13,7 +13,12 @@ const root = resolve(here, "..");
 const packDir = resolve(process.env.BANTOU_CODEX_PACK_DIR ?? join(root, "dist/pack"));
 if (!existsSync(join(packDir, "codex.mjs"))) execFileSync("node", [join(root, "scripts/build.mjs")], { stdio: "inherit" });
 const fake = join(here, "fixtures/fake-codex.mjs");
-const KEY = "GPT-5.4";
+// 期待値は snapshot（models.snapshot.json）から取る。pack の manifest が snapshot から作られている事もここで見る
+const snapshot = JSON.parse(readFileSync(join(root, "models.snapshot.json"), "utf8"));
+const SLUGS = snapshot.models.map((m) => m.slug);
+const VALUE = snapshot.defaultModel;
+const packManifest = JSON.parse(readFileSync(join(packDir, "manifest.json"), "utf8"));
+const KEY = packManifest.agents.codex.defaultModel;
 
 // plugin の一時 dir（bantou-codex-*）が残らない事を見るため、この test 専用の TMPDIR を使う
 const base = mkdtempSync(join(realpathSync(tmpdir()), "bt-codex-test-"));
@@ -87,21 +92,26 @@ const okResult = (r, finalText, sessionId = "th-1") => {
 await test("export: 別名を含む manifest の key がすべて出ていて、未知の key は出ていない", async () => {
   const manifest = JSON.parse(readFileSync(join(packDir, "manifest.json"), "utf8"));
   const keys = manifest.agents.codex.models.map((m) => m.key);
-  assert.deepEqual([...keys].sort(), ["GPT-5.4", "gpt-5.4"]);
+  const models = manifest.agents.codex.models;
+  assert.deepEqual([...new Set(models.map((m) => m.value))].sort(), [...SLUGS].sort());
+  for (const slug of SLUGS) assert.equal(models.find((m) => m.key === slug)?.value, slug, slug);
+  assert.equal(models.find((m) => m.key === KEY)?.value, VALUE);
+  assert.ok(SLUGS.includes(VALUE));
+  assert.ok(!keys.some((k) => k.includes("5.4")), keys.join(","));
   for (const k of keys) assert.equal(typeof mod[k], "function", k);
   assert.ok(keys.includes(manifest.agents.codex.defaultModel));
-  for (const k of ["GPT-9", "gpt5.4", "GPT-5.4 ", "codex", "Sonnet", "sonnet"]) assert.equal(mod[k], undefined, k);
+  for (const k of ["GPT-9", "gpt5.4", "GPT-5.4", "gpt-5.4", "GPT-5.4 ", "codex", "Sonnet", "sonnet"]) assert.equal(mod[k], undefined, k);
   // 関数の export は manifest の key だけ
   const fns = Object.keys(mod).filter((k) => typeof mod[k] === "function" && k !== "default").sort();
   assert.deepEqual(fns, [...keys].sort());
 });
 
-await test("別名: key gpt-5.4 でも同じ value が turn/start の model になる", async () => {
+await test("別名: slug の key でも同じ value が turn/start の model になる", async () => {
   const dir = mkdtempSync(join(base, "alias-"));
   const log = join(dir, "log.jsonl");
   const env = { PATH: process.env.PATH ?? "", HOME: dir, BANTOU_CODEX_PATH: fake, FAKE_LOG: log, FAKE_STATE: dir };
   const results = [];
-  const it = mod["gpt-5.4"]({ env, cwd: dir }).query({ prompt: "hello" })[Symbol.asyncIterator]();
+  const it = mod[VALUE]({ env, cwd: dir }).query({ prompt: "hello" })[Symbol.asyncIterator]();
   while (true) {
     const n = await limit(it.next(), 15000);
     assert.notEqual(n, TIMEOUT, "timeout");
@@ -113,12 +123,12 @@ await test("別名: key gpt-5.4 でも同じ value が turn/start の model に�
   const logs = readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l));
   const turn = logs.find((l) => l.method === "turn/start");
   assert.ok(turn, "turn/start が無い");
-  assert.ok(JSON.stringify(turn).includes('"gpt-5.4"'), JSON.stringify(turn).slice(0, 300));
+  assert.ok(JSON.stringify(turn).includes(JSON.stringify(VALUE)), JSON.stringify(turn).slice(0, 300));
 });
 
 await test("export: manifest の model の key が関数として出ている", async () => {
   assert.equal(typeof mod[KEY], "function");
-  assert.equal(typeof mod["gpt-5.4"], "function");
+  assert.equal(typeof mod[VALUE], "function");
 });
 
 await test("1 turn: thread/start の後に発言が届き、result が 1 件出る", async () => {
@@ -127,7 +137,7 @@ await test("1 turn: thread/start の後に発言が届き、result が 1 件出�
   assert.ok(r.messages.every((m) => m.sessionId === "th-1"), JSON.stringify(r.messages));
   const start = r.call("thread/start");
   assert.ok(start, "thread/start が無い");
-  assert.equal(start.params.model, "gpt-5.4");
+  assert.equal(start.params.model, VALUE);
   assert.equal(start.params.cwd, r.dir);
   assert.equal(start.params.approvalPolicy, "untrusted");
   assert.equal(start.params.sandbox, "workspace-write");
@@ -140,8 +150,8 @@ await test("1 turn: thread/start の後に発言が届き、result が 1 件出�
 
 await test("model: manifest の value が turn/start の model になる", async () => {
   const r = await run("MODEL");
-  okResult(r, "model:gpt-5.4");
-  assert.equal(r.call("turn/start").params.model, "gpt-5.4");
+  okResult(r, `model:${VALUE}`);
+  assert.equal(r.call("turn/start").params.model, VALUE);
 });
 
 await test("複数 turn: 入力ごとに result が 1 件ずつ出る", async () => {

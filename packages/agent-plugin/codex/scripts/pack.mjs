@@ -6,7 +6,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, readFileSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -14,7 +14,13 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const packDir = resolve(root, "dist/pack");
 const dist = resolve(root, "dist");
 const EPOCH = 1577836800;
-const name = "bantou-agent-plugin-codex-0.1.0-rc.1.tar.gz";
+// pack の名前は package.json の版から作る（版と名前の食い違いを作らない）
+const version = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8")).version;
+if (typeof version !== "string" || !/^[0-9A-Za-z.+-]+$/.test(version)) {
+  console.error(`pack: package.json has no usable version: ${JSON.stringify(version)}`);
+  process.exit(1);
+}
+const name = `bantou-agent-plugin-codex-${version}.tar.gz`;
 
 function filesIn(dir, base = "") {
   const out = [];

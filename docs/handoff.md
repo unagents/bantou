@@ -2172,3 +2172,25 @@ Resume notes for the session developing bantou (compact / session switch).
 - 検証: 試験も typecheck も走らせていない（変更が無いため）。実 API での成功は未達。
 - 作業中の失敗: `.scratch/bt-k-pack-90/cand` に仮の値の候補 pack を作る手は shell の構文 error（終了コード 2）で止まり、build と pack は走っていない。採用しない。
 - 再開の手順: 1) agent-messenger で親 jai-BT-K-A の返事を読む。2) 決まった案に沿って `fix/codex-pack-model-90` で実装する。3) `packages/agent-plugin/codex` の build・pack・test と該当の typecheck だけを流す。4) 新旧の digest・version、commit SHA、試験の実数、未検証の項目を親と sam-http へ報告する。
+
+### 2026-12-24 BT-K-PACK: Codex の固定 pack の model を snapshot から生成、版 0.1.0-rc.2（#90。この節が最新。直前の「方針の決定待ちで中断」の節は古い状態）
+
+- branch `fix/codex-pack-model-90`（worktree `wt-bt-k-pack-codex-90`、基点 64226eb8）。手元の commit だけで、push はしていない。`feat/kuroco-rc2-integration-91` への取り込みは親 jai-BT-K-A が行う。
+- 決まった方針（sam-http 03:53:40Z・03:56:51Z、親の転送）: rc.2 の manifest 固定の契約を維持。Codex CLI の model catalog の cache から build-time snapshot を作る。既定は必須の引数で渡し、今回は `gpt-6.3-astra`（公式の既定とは主張しない。根拠は「利用者の既存設定であり、かつ catalog に掲載されている値」）。`gpt-5.4` は含めない。空文字・null の代用はしない。供給元が取れなければ error。runtime の動的登録はしない。
+- 実施内容:
+  - `packages/agent-plugin/codex/scripts/snapshot-models.mjs`（新規。take / apply / check）。take は `$CODEX_HOME/models_cache.json` の `visibility == "list"` の行から `models.snapshot.json` を作る。apply は `manifest.json` と `packages/agent-bridge/src/plugins/codex/models.json` を生成する。`--default` が無い・一覧に無い、`--account` が無い、cache が無い時は error。
+  - `models.snapshot.json`（新規）: fetchedAt 2026-12-24T03:57:13.584841Z、clientVersion 0.174.0、account「手元の login の cache」、9 件（gpt-6.3-astra、gpt-6.2-astra、gpt-6.2-sol、gpt-6.1-terra、gpt-6.1-sol、gpt-6-astra、gpt-6-sol、gpt-6-luna、gpt-5.6-luna）。03:50:46Z に読んだ時の cache は client_version 0.180.0・13 件で、手元の `codex --version` は 0.174.0。食い違いの理由は調べていない。
+  - `package.json` の version を 0.1.0-rc.1 から 0.1.0-rc.2 へ。`scripts/pack.mjs` は pack の名前を `package.json` の version から作る。
+  - `test/run.mjs` は期待値を snapshot から取る。`packages/agent-bridge/test/plugins/catalog.test.ts` を新しい一覧に合わせた。
+- 版と digest: 旧 `bantou-agent-plugin-codex-0.1.0-rc.1.tar.gz` sha256 `286e1baa3f56bc6cc76e7571bf9bc8456ad2fac43185368266aafe61db7fe3bd`（28963 bytes）。新 `bantou-agent-plugin-codex-0.1.0-rc.2.tar.gz` sha256 `7087972e8e0d69e8491d9b54a28aded3fe06c50c824b167757870466ddfd9791`（29197 bytes、2 回の pack で同じ値）。digest の固定値を持つ追跡 file は `packages/agent-plugin/codex/HANDOFF.md` と `docs/handoff.md` の 2 つで、どちらも追記で新しい値を記した。
+- 変更 file: `packages/agent-plugin/codex/` の `manifest.json`・`package.json`・`models.snapshot.json`（新規）・`scripts/snapshot-models.mjs`（新規）・`scripts/pack.mjs`・`test/run.mjs`・`README.md`・`HANDOFF.md`、`packages/agent-bridge/src/plugins/codex/models.json`、`packages/agent-bridge/test/plugins/catalog.test.ts`、`docs/handoff.md`。
+- 検証（実施済み。node_modules は `.scratch/bt-k-ui-123/wt` からの借り物で、bun.lock と deps の差は無し）:
+  - plugin: snapshot の check・build・pack・verify は exit 0、`test/run.mjs` は node・bun とも 25 passed、`tsc --noEmit` は exit 0。試験は偽 codex だけ。
+  - agent-bridge: `tsc --noEmit` rc=0。全件は tests 1107・pass 1105・fail 2。
+  - center: `tsc --noEmit` rc=0。`gpt-5.4` を持つ試験 13 file は tests 429・pass 385・fail 43・skipped 1。
+- write-set の外で、この変更で壊れる試験（触っていない。扱いは親が決める）:
+  - `packages/agent-bridge/test/plugins/session-model-table.test.ts` の 1 件（10・12 行が `gpt-5.4` を使う）。
+  - center の 5 file・43 件: `agent-delete-handover-records.test.ts` 5、`session-model-center.test.ts` 5、`session-model-launch.test.ts` 3、`session-model-reject.test.ts` 4、`session-records-loading.test.ts` 26。理由の文「モデル gpt-5.4 は … の一覧に無い」を読んだのは `session-model-center` と `session-model-launch` の 2 file で、他の 3 file の理由は読んでいない。
+- この変更との関係を確かめていない fail: `packages/agent-bridge/test/plugins/jai/sdk-driver.test.ts` の 1 件（全件の時は 114 行の event timeout）。単独でも 2 回とも tests 18・pass 17・fail 1。この branch は agent-bridge の jai の src・test を変えていない。基点 64226eb8 での単独は流していない。
+- 未検証・未実施: 実 CLI・実 API の推論（利用枠の上限。推論の実 query は流していない）。server・protocol の `gpt-5.4` を持つ試験と fixture（流していない）。center の全件。CI。push。
+- 再開の手順: 1) `git -C wt-bt-k-pack-codex-90 log -3 --format='%h %s'` で commit を確かめる。2) 親が `fix/codex-pack-model-90` を取り込む時は、上の write-set の外の試験の扱いを先に決める。3) 一覧を取り直す時は `packages/agent-plugin/codex/README.md` の「model の一覧の更新」の 4 行を流し、version を上げる。4) 利用枠の回復の後に、実 CLI で既定の `gpt-6.3-astra` の推論を 1 回確かめる。
