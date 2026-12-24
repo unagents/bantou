@@ -1980,3 +1980,29 @@ Resume notes for the session developing bantou (compact / session switch).
   - 取り込みの条件: e796328c（能力通知）は親の `daemon.ts` の配線 3 点と同時に入れる。配線より先に入れない。
   - 未実施: 試しの merge（この git は `merge-tree --write-tree` を使えない）、CI の結果の確認、`daemon.ts` の配線（親）、Linux、実 plugin、Center から version 2 を送る経路。
   - 再開の手順: `gh pr view 159 -R unagents/bantou --json state,mergeable,headRefOid,statusCheckRollup` で状態を見る → 親 jai-BT-K-A の配線の状態を確かめる → 配線が入った親 branch を取り込んで tsc と試験を流す。
+
+### 追記: #85 PR #159 のローカル取り込みと、Server の daemon の配線・断りの欄（jai-BT-K-A、2026-12-24 JST。上の BT-K-WORKER の #85 の節より新しい。親統合 branch の #85 についてはこの節が最新）
+
+- 上の節の「`daemon.ts` の配線（親の範囲）が無い」「断りの欄はこの branch には無い」は古い状態。下の 3 つの commit で、親統合 branch のローカルには入った。**3 件とも push していない。**
+- branch・worktree: `wt-bt-k-a-91` の local branch `feat/kuroco-rc2-integration-91`。origin の同名 branch は fb779245 のまま（ローカルが 3 commit 先）。
+- 実施内容（ローカルの commit 3 件）:
+  - 63e93b9c: PR #159 の head（`feat/server-worker-v2-request-85`、af924532）をローカルで merge した。GitHub 上の PR #159 の状態はこの追記の時点で読み直していない（未確認）。
+  - 3d4c6183: `worker.ts` の revision-unmatched の断りに、requestId が在る時だけ `request-id` と `refusal-reason: "revision-unmatched"` を載せた。requestId の無い断りには載せない。`worker-v2-revision.test.ts` に検査を足した。
+  - 1efe8e8c: `daemon.ts` で、version 2 の選択の launch の時だけ `msg.requestId` を `WorkerRunInput.requestId` へ運ぶ。`adopted` はカタログの写しから引く（`catalog-store.ts` の `adoptedFromCopy`。写し無し・項目無し・契約に合わない項目は undefined）。`daemon.test.ts`・`catalog-store.test.ts` に検査を足した。
+- 変更 file（63e93b9c より後）: `packages/server/server/utils/bantou/` の `worker.ts`・`daemon.ts`・`catalog-store.ts`、`packages/server/test/server/utils/bantou/` の `worker-v2-revision.test.ts`・`daemon.test.ts`・`catalog-store.test.ts`、この追記の `docs/handoff.md`。
+- 検証の結果（macOS、1efe8e8c の作業 tree、偽の deps を渡す fixture）:
+  - `packages/server` の `bun run typecheck`: rc=0。
+  - `packages/server` の `bun run test`: tests 552・pass 550・fail 0・skipped 2。
+  - `catalog-store.test.ts` 単体: 13 件 pass。`daemon.test.ts` 単体: tests 54・pass 53・fail 0・skipped 1（1efe8e8c の直前の作業 tree）。
+- 未実施・未検証（完了ではない）:
+  - **push、CI、Linux、実 plugin での起動、実経路（Center から version 2 の launch を送って Server が受ける通し）の試験。**
+  - **`worker.ts` の unavailable-plugin の断り（`agents.check` が通らない時）には `request-id` も `refusal-reason` も載っていない。** `agents.check` の戻りは `code: string` で、`LaunchRefusalReason` の 7 つ（preparing・revision-unmatched・model-retired・unsupported・fetch-failed・disabled・auth-missing）への対応はまだ決めていない。
+  - **Center の受け側は未実装。** 断りは cap の名前へ直接届き、Center は転送しない（`system-instructions.ts`）。Center が `readLaunchRefusal` で断りを読んで同じ requestId で確かめ直す経路は無い。
+  - `daemon.ts` の dispatcher が断りに欄を載せるのは、version 2 かつ unsupported-server の時だけ（読み取りで確認）。他の理由の断りは content の文だけ。
+- 残作業: (1) unavailable-plugin の断りの理由の対応を決めて欄を載せる（対応が契約で決まらなければ sam へ確認）。(2) Center の受け側の設計と実装。(3) push（sam の指示の後）と PR #159・#157 の状態の読み直し。
+- rollback: push 前なので、`git reset --hard fb779245` でローカルの 3 commit とこの追記の commit を外せる。push 後は 1efe8e8c・3d4c6183 を revert し、merge 63e93b9c は `git revert -m 1` で戻す。
+- 再開の手順:
+  1. `cd wt-bt-k-a-91 && git status -sb && git log --oneline -6`（先頭がこの追記の commit、その下に 1efe8e8c・3d4c6183・63e93b9c）。
+  2. `cd packages/server && bun run typecheck && bun run test` で上の数字を再現する。
+  3. `packages/server/server/utils/bantou/agents.ts` の `check` の `code` の値を読み、7 つの理由へ対応できる物だけ `worker.ts` の断りに欄を載せる。
+  4. `gh pr view 159 -R unagents/bantou --json state,mergeable,headRefOid,statusCheckRollup` で PR の状態を読む。push は sam の指示を確かめてから。
