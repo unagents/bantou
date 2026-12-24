@@ -2095,3 +2095,26 @@ Resume notes for the session developing bantou (compact / session switch).
 - 残作業・阻害要因: 実 API の 1 往復は #123 側（203 の既存の正規認証経路）の担当の成果待ち。この session からは進めない。
 - 再開の手順: cd wt-bt-k-a-91 && git status -sb && git log --oneline -4 → mcp__agent-messenger__check_messages → #90 / #123 の新しい comment と accept 用の branch を読む → sam / sam-http の指示が無ければ code は変えない。
 - 05934933 から、この追記の前の HEAD までに変わった file: docs/handoff.md 
+
+### 2026-12-24 02:4xZ 更新: Draft PR #168 の作成と、#90・#123 の報告の受領（直前の「02:3xZ 更新」の節より新しい。この節が最新。jai-BT-K-A、worktree wt-bt-k-a-91、branch feat/kuroco-rc2-integration-91）
+
+- 実施:
+  - sam-http の指示を受けて、統合候補の Draft PR #168（`feat/kuroco-rc2-integration-91` → `develop`、https://github.com/unagents/bantou/pull/168 ）を作成した。作成時の head は 26652d26、code の候補は 05934933（それより後の commit は `docs/handoff.md` だけ）。merge・release・npm publish はしていない。
+  - 1 回目の作成コマンドは `sh` が `<( )` を解釈できず構文エラー（終了コード 2）で、`gh pr create` まで進まなかった。2 回目で作成した。
+  - PR の本文に、固定コード SHA、合流済みの PR、確認済みの範囲、#90 と #123 の報告の写し、未達・未検証、非同梱の確認を書いた。#123 の節は作成後に `gh pr edit` で足した。
+- 確認できた事実:
+  - PR #168 は draft=true、base=develop。作成直後は mergeable=MERGEABLE・state=CLEAN。本文は送った物と読み戻しが一致した（末尾の空行を除く）。
+  - 非同梱（新しい pack は作っていない）: この branch の `packages/server/package.json` は `files` が `bin`・`.output`・`protocol`、`dependencies` は空。`packages/desktop/scripts/release.sh` は develop との差に無い。既存の pack（fb98a4ed で作成、sha256 e1276ead…、544 file）は `agent-plugin` を含む path が 0 件、`jai` を含む path が 3 件（`bin/jai-entry.mjs`・`bin/jai-session.mjs`・`bin/jai-entry.d.mts`）、`@kuroco` を含む path が 23 件。05934933 から作った pack での確認は未実施。
+- 受けた報告（どちらも担当 session の報告の写しで、jai-BT-K-A は証跡を読み直していない）:
+  - #90 実 pack 受入（jai-BT-K-PACK、02:34Z、基点 05934933 の専用 worktree `.scratch/bt-k-pack-90/wt`、darwin-arm64）: digest 一致・違う digest の拒否・load・`createAgent({})`・model key（claude 2/2、codex 2/2、jai 23/23）は node・bun とも FAIL 0。実 query / abort（node だけ、各 1 回）は Claude 合格、JAI 合格、Codex 未達（result の type が error、reason は記録が無く不明、流し直していない）。JAI plugin は `createAgent` の options に `env` が在ると「Unsupported option: env」（category=start、code=create_failed）で失敗し、`cwd` だけなら通った。報告で未確認とされた物: bun での実 query、JAI の darwin-arm64 以外の pack、Center / Server に接合した実 API 受入。証跡は `.scratch/bt-k-pack-90/`（commit・push 無し）。
+  - #123 最小受入（jai-BT-K-UI、02:34Z、候補 0593493、203 の隔離検証環境の Center :17910、GraphQL 直接）: model 選択は達成（一覧に無い model は `agentCode=unknown_model` で断り、sonnet は成功）。cap 起動は state=starting で launch-gate の信頼の確認で止まり、connected は未到達。未達は Server worker の実経路（検証用 Center に Server が 0 件）、実 Web の画面、JAI（Kuroco）の model 選択（jai は SDK 未配置で unavailable）。記録は作業 Mac の `.scratch/bt-k-ui-123/notes/accept-123-20261224T0234Z.md`（git 管理外）。
+- 変更ファイル: この `docs/handoff.md` だけ（code・試験の変更は無い）。repo の外では PR #168 の作成と本文の更新。
+- 試験・検証: この更新では試験を流していない。PR の本文の数字は `docs/handoff.md` に記録した時点の物で、05934933 での流し直しではない。
+- 残作業・阻害要因（完了ではない）:
+  1. Center / Server に接合した実 API 受入、Server worker の実経路、cap 起動の connected までの到達、実 Web の画面。
+  2. Codex の実 query が error になった理由の確認。
+  3. JAI へ `env` を渡す経路の扱い。この branch では調べておらず、直してもいない。
+  4. 実際の受信先 cap での `request-id` の相関、CI、Linux。
+  5. 旧版混在の test（`npm run test:version-mix`）は公開版の取得が済んでおらず、合否の根拠が無い。
+  6. PR #168 を draft から外す・merge する判断は sam / sam-http に在る。
+- 再開の手順: `cd wt-bt-k-a-91 && git status -sb && git log --oneline -4` → `gh pr view 168 --repo unagents/bantou --json isDraft,state,headRefOid,mergeable` → `mcp__agent-messenger__check_messages` で sam / sam-http の指示を読む → 指示が在る物だけ進める（追加修正は 02:30Z の指示で止めている）。
