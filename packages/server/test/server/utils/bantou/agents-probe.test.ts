@@ -29,7 +29,7 @@ test("起動時の probe が遅い間: 「使える」と言わず、server-info
   await tick();
   assert.deepEqual(ids(host), [], "probe 中は載せない");
   assert.equal(host.check("jai", "m1", { requireModel: true }).ok, false);
-  assert.deepEqual(host.workerCapabilities(), { launchSchemaVersion: 1, agents: [] }, "答えは同期で返る");
+  assert.deepEqual(host.workerCapabilities(), { launchSchemaVersion: 1, launchSchemaVersions: [1, 2], agents: [] }, "答えは同期で返る");
   release();
   await started;
   assert.deepEqual(ids(host), ["jai"]);

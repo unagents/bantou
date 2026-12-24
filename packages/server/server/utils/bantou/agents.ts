@@ -209,7 +209,8 @@ export function createAgentHost(o: AgentHostOptions): AgentHost {
         return [{ pluginId: id, models, ...(rec !== undefined && models.some((m) => m.modelId === rec) ? { defaultModelId: rec } : {}) }];
       });
       noteOnce("a", all.length > CAPABILITY_MAX_AGENTS ? `能力の通知: agent ${all.length} 件中 ${CAPABILITY_MAX_AGENTS} 件を載せた（上限）` : undefined);
-      return { launchSchemaVersion: 1, agents };
+      // 2.6.0: version 2 の launch（採用版 / rev と requestId を持つ）を受ける。1 は必ず含める（契約）
+      return { launchSchemaVersion: 1, launchSchemaVersions: [1, 2], agents };
     },
     check(pluginId, modelId, opts) {
       const s = state(pluginId);
