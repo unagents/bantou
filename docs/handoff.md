@@ -2015,3 +2015,9 @@ Resume notes for the session developing bantou (compact / session switch).
     2. Center の受け側（断りを読んで同じ requestId で確かめ直す経路）を今回の範囲で作るか、別 Issue にするか。未実装。
     3. 上の未 push の commit を origin の `feat/kuroco-rc2-integration-91` へ通常 push してよいか。
   - 再開の手順: `mcp__agent-messenger__check_messages` で sam（または sam-http）の返事を読む → 1 の返事に従って `worker.ts` 331 行の断りに欄を載せ、`worker-v2-revision.test.ts` か近い試験に検査を足し、`cd packages/server && bun run typecheck && bun run test` を流す → 3 の許可が在れば `git push origin feat/kuroco-rc2-integration-91`（force なし）の後に `git ls-remote` で head を確かめる。
+- 更新（dispatcher を通す試験、2026-12-24 JST。この節の上の記述より新しい）:
+  - 実施: `worker-v2-revision.test.ts` に、dispatcher → queue → 実 `createWorkerJob`（本番の `daemon.ts` の makeJob と同じ繋ぎ）で version 2 の launch を通し、revision-unmatched の断りが `request-id` と `refusal-reason` を対で cap へ運ぶ事を `readLaunchRefusal` で確かめる試験を 1 件足した（commit d9f9f1d3）。変更は試験 file だけ。
+  - 検証（成功）: `packages/server` の `bun run typecheck` は rc=0、`bun run test` は 555 件中 553 pass・fail 0・skip 2（macOS、偽の deps の fixture）。
+  - 未検証: CI、Linux、実 plugin での起動、Center から version 2 の launch を送る通しの経路（`startDaemon` と実 broker を通す試験は足していない）。
+  - 状態: origin の `feat/kuroco-rc2-integration-91` は 5334d895。この追記の前の時点で、ローカルは 3 commit 先・0 commit 後ろ（d9f9f1d3 959d2faa 1caa6682 ）と、この追記の commit。push の許可を確認できているのは 5334d895 までで、それより後は未 push。
+  - 再開の手順: `mcp__agent-messenger__check_messages` で sam / sam-http の返事を読む → push の許可が在れば `git push origin feat/kuroco-rc2-integration-91`（force なし）の後に `git ls-remote` で head を確かめる → 残りの未検証（実経路・Linux・CI）は指示に従う。
