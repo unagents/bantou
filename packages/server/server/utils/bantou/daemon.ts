@@ -19,7 +19,7 @@ import {
   type MaxParallelState,
   type ServerMessage,
 } from "@agent-hand/bantou-protocol";
-import { configureKurocoSdk, createKurocoAgentPlacer, type KurocoAgentPlacer, type KurocoSdkPolicy } from "@agent-hand/bantou-agent-bridge/kuroco";
+import { configureKurocoSdk, createKurocoAgentPlacer, placeReadyKurocoArtifact, type KurocoAgentPlacer, type KurocoSdkPolicy } from "@agent-hand/bantou-agent-bridge/kuroco";
 import { createAgentHost, type AgentHost } from "./agents";
 import { createCenterAsker, describeCenter, loadCenterBook } from "./centers";
 import { createCatalogSync, createReconnectWatch, type CatalogSync, type PrepareStates } from "./catalog-sync";
@@ -458,13 +458,7 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
   const placeAgents = deps.placeKurocoAgents ?? (deps.configureKuroco === undefined ? createKurocoAgentPlacer().place : undefined);
   const onCatalogReady = ({ entry, artifact }: CatalogReady): void => {
     if (placeAgents === undefined) return;
-    const what = `${entry.pluginId}@${entry.pluginVersion}`;
-    let url: string;
-    try { url = new URL(artifact.artifactId, entry.source.url).href; } catch { log(`${what} を SDK へ配置できない: アーカイブの URL を作れない`); return; }
-    void placeAgents({ pluginId: entry.pluginId, url, sha256: artifact.sha256 }).then(
-      (r) => { if (!r.skipped) log(`${what} を SDK へ配置した（増えたエージェント: ${r.agents.join(", ") || "なし"}${r.replaced.length > 0 ? `、入れ替え: ${r.replaced.join(", ")}` : ""}）`); },
-      (e: unknown) => log(`${what} を SDK へ配置できない: ${e instanceof Error ? e.message : String(e)}`),
-    );
+    void placeReadyKurocoArtifact({ pluginId: entry.pluginId, pluginVersion: entry.pluginVersion, sourceUrl: entry.source.url, archive: artifact.artifactId, sha256: artifact.sha256 }, placeAgents, log);
   };
   const catalogPreparer = deps.preparer ?? createCatalogPreparer({ storeDir: pluginStoreRoot(config.workspace), log, onReady: onCatalogReady });
   const catalogSync = createCatalogSync({

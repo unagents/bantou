@@ -11,7 +11,7 @@ import { createPluginCatalogAdmin } from "./plugin-catalog-admin.js";
 import { startPluginUpdater, type PluginUpdater } from "./plugin-catalog-update.js";
 import { createCenterPluginDistribution, type CenterPluginDistribution, type CenterPluginReady } from "./plugin-catalog-distribution.js";
 import { createCenterKurocoPort } from "./kuroco-port.js";
-import { configureKurocoSdk, createKurocoAgentPlacer } from "@agent-hand/bantou-agent-bridge/kuroco";
+import { configureKurocoSdk, createKurocoAgentPlacer, placeReadyKurocoArtifact } from "@agent-hand/bantou-agent-bridge/kuroco";
 import { centerKurocoSdkPolicy } from "./kuroco-sdk.js";
 import { OFFICIAL_PLUGIN_DECLARATIONS } from "./official-plugin-declarations.js";
 import { catalogFor, selectionSourceOf } from "./agent-catalogs.js";
@@ -259,14 +259,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   let kurocoSdkReady = false;
   const kurocoPlacer = createKurocoAgentPlacer();
   const placeKurocoAgents = ({ plugin, artifact }: CenterPluginReady): void => {
-    const what = `${plugin.pluginId}@${plugin.pluginVersion}`;
-    if (!kurocoSdkReady) { log(`${what} を SDK へ配置しない（SDK が未設定）`); return; }
-    let url: string;
-    try { url = new URL(artifact.artifactId, plugin.source.url).href; } catch { log(`${what} を SDK へ配置できない: アーカイブの URL を作れない`); return; }
-    void kurocoPlacer.place({ pluginId: plugin.pluginId, url, sha256: artifact.sha256 }).then(
-      (r) => { if (!r.skipped) log(`${what} を SDK へ配置した（増えたエージェント: ${r.agents.join(", ") || "なし"}${r.replaced.length > 0 ? `、入れ替え: ${r.replaced.join(", ")}` : ""}）`); },
-      (e: unknown) => log(`${what} を SDK へ配置できない: ${e instanceof Error ? e.message : String(e)}`),
-    );
+    if (!kurocoSdkReady) { log(`${plugin.pluginId}@${plugin.pluginVersion} を SDK へ配置しない（SDK が未設定）`); return; }
+    void placeReadyKurocoArtifact({ pluginId: plugin.pluginId, pluginVersion: plugin.pluginVersion, sourceUrl: plugin.source.url, archive: artifact.artifactId, sha256: artifact.sha256 }, kurocoPlacer.place, log);
   };
   try {
     pluginDistribution = createCenterPluginDistribution({ kuroco: createCenterKurocoPort({ storeDir: join(stateDir, "kuroco"), catalogSources: () => pluginCatalog?.store?.snapshot().plugins.map((p) => p.source) ?? [], log }), log, onReady: placeKurocoAgents });
