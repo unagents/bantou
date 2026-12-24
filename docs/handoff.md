@@ -864,3 +864,41 @@ Resume notes for the session developing bantou (compact / session switch).
 2. 203 の現状を読む: `systemctl --user show bantou-center.service -p MainPID -p NRestarts -p ActiveState`、`readlink ~/.local/opt/bantou-center/current`。
 3. 上の「Sam の判断待ち」の返答を `check_messages` で読み、返答の有る項目だけ行う。
 - 証跡（作業 host、秘密らしい値は伏せ字）: `.scratch/bt-k-ui-jai-builtin/` の `prod-preswitch-203-*.log`・`prod-switch-203.log`・`prod-postswitch-203-read1.log`・`prod-roundtrip-203-1.log`・`prod-postrt-203-1.log`。
+
+## 203 の JAI SDK 0.10.1 への復旧: 後片付けと deploy branch の push（PR #169。2026-12-24T04:06Z 追記。最新の状態）
+
+- 上の節「203 の JAI SDK 0.10.1 への復旧」のうち、次は古い状態: 冒頭の「local だけで push していない」、「残作業・Sam の判断待ち」の最初の 3 項目（試験 session の片付け、検証用 Center、deploy branch の push）、「未実施・未検証」の CI の確認と基点との比較。最新はこの節。それ以外（切替の記録、切戻し）は上の節のまま。
+- 根拠の指示: sam-http 2026-12-24T03:59:35Z（試験専用 `jaisdk-prodrt1` の session・workspace・試験 peer に限る後片付け。既存 3 cap・minecraft・Server・Broker・OS に触れない。検証用 Center は変更しない。`deploy/203-jai-sdk-0.10.1` の baa2aa6d を通常 push。追加の CI 待ちはしない）。担当は jai-BT-K-UI。
+
+### 実施内容
+- 203 の本番 Center で、試験専用 session `jaisdk-prodrt1`（`stopped`）を Center の MCP の道具 `session_delete` で削除した（04:04:09Z、203 の上で実行。token は本番の `center.json` からその場で読み、表示・コピーはしていない）。GraphQL には session を消す mutation が無かった。
+- `session_delete` は workspace の dir を消さないので、session が消えた事を読み戻した後に `~/.local/share/bantou-center/workspace/jaisdk-prodrt1` を削除した。削除の前の中身は file 0・合計 0 byte・`.git` 無し。
+- `.scratch/bt-k-ui-jai-builtin/wt203` の `deploy/203-jai-sdk-0.10.1`（baa2aa6d、基点 53b74acc）を origin の同じ名前の branch へ通常 push した（force なし）。
+- `sdk-driver.test.ts` を PR の head と PR の基点（`git merge-base HEAD origin/develop` = 45809970、一時 worktree `.scratch/bt-k-ui-jai-builtin/wt-base`）で 1 回ずつ流した。
+
+### 確認できた事実
+- 後片付けの後（04:04:11Z の読み取り）: GraphQL の `session(name: jaisdk-prodrt1)` は null、errors は null。sessions は agent-messenger・Nennoi・bantou が `connected`・`lastError=null`、minecraft が `stopped`・`sleeping=true` で、削除の前と同じ。`agent-sessions.json` の名前の出現は 2 → 0。workspace の直下は Nennoi・agent-messenger・bantou・minecraft の 4 件。
+- Center の log: `session 削除: jaisdk-prodrt1`（04:04:09.167Z）、`messenger(jaisdk-prodrt1-cap 身代わり): Unregistered from broker`（04:04:09.195Z）。
+- 後片付けの前後で Center の MainPID は 3109483、NRestarts 0、`current -> releases/0.1.127-jaisdk0101.1`。Server の MainPID は 2962461、NRestarts 0。どちらも再起動していない。
+- deploy branch: push の後の読み戻しで local と remote はどちらも baa2aa6d56dacd41d467ec0e13b7d7a7135a778d。基点 53b74acc からの差は 5 file（+71 −11）で、生成物らしい file は無く、秘密の欄名らしい追加行は 0 件。
+- deploy branch と PR #169 の対応（PR の head 74df1ceb と blob を照合）: `sdk.lock.json`・`plugin.ts`・`sdk.ts` の 3 file は同じ blob。`plugin.test.ts` は違う（diff で 42 行。deploy 側は PR の test の変更を全部は持たない）。`packages/desktop/package.json` は違う（deploy 側だけ version が `0.1.127-jaisdk0101.1`）。203 の本番の binary は deploy branch 側から作った物で、PR #169 の head そのものではない。
+- `sdk-driver.test.ts`: PR の head（tests 18 pass 17 fail 1）と基点 45809970（tests 18 pass 17 fail 1）のどちらでも、同じ名前の 1 件「子が stdin だけを閉じて生きている時、書けない事が writable に出て、interrupt は時間切れを待たず not_sent」が約 3 秒で fail した。基点でも出るので、今回の差分で増えた fail ではない。原因は調べていない。
+- PR #169 の check（head 74df1ceb、04:04Z の読み取り）: center・contracts・screens・server の 4 件が pass。
+
+### 未実施・未検証（残した物を含む）
+- 203 の本番 state に `stand-in-spool/jaisdk-prodrt1-cap` の dir と、`conversation-trust.json` の中の `jaisdk-prodrt1` の記録 1 件が残っている。Sam の指定（session・workspace・試験 peer）の外なので消していない。
+- 203 の `~/.local/share/jai-tui/sessions/20261224-035436-9bdb2a*` の 2 file（試験の会話の記録）は証跡として残した。
+- 検証用 Center（203）は Sam の指示で変えていない（0.1.127 へ戻していない）。
+- この追記の commit の後の CI は見ていない（追加の CI 待ちはしない指示）。agent-bridge・center の `npm test` 全体は流していない。
+- 外部の鍵がどこにも無い host での、組込みの鍵による起動。
+- Draft の解除、develop への merge、release、203 以外の host への配備はしていない。
+- 作業 host に一時 worktree `.scratch/bt-k-ui-jai-builtin/wt-base`（detached、`node_modules` は `wt` への symlink）が残っている。
+
+### 残作業・阻害要因
+- 指示された作業は残っていない。次は Sam の判断待ち: 上の spool の dir と trust の記録 1 件を消すか、PR #169 の Draft の解除と merge の順、正式な版へ載せる時の作り直し（版名 `0.1.127-jaisdk0101.1` は 203 だけの物）。
+
+### 再開の手順
+1. `git ls-remote --heads origin fix/jai-builtin-key-probe deploy/203-jai-sdk-0.10.1` と `.scratch/bt-k-ui-jai-builtin/wt`・`wt203` の `git log -1 --format='%h %s'` を照らす。`gh pr checks 169 --repo unagents/bantou` で CI を読む。
+2. 203 の現状を読む: `systemctl --user show bantou-center.service -p MainPID -p NRestarts -p ActiveState`、`readlink ~/.local/opt/bantou-center/current`。
+3. agent-messenger の `check_messages` で sam-http の指示を読み、指示の有る項目だけ行う。切戻しは上の節の「切戻し」のまま。
+- 証跡（作業 host、秘密らしい値は伏せ字）: `.scratch/bt-k-ui-jai-builtin/` の `prod-cleanup-203-pre.log`・`-pre2.log`・`-pre3.log`・`-run1.log`・`-post1.log`、`q-prod-cleanup.py`、`sdkdriver-wt.log`・`sdkdriver-wt-base.log`、`plugin.test.deploy.ts`・`plugin.test.pr.ts`。
