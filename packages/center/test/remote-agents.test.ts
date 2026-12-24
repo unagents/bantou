@@ -1282,3 +1282,25 @@ test("version 2: 組み込みでない plugin は、カタログ未提供・項�
   assert.equal(negotiateSelection(CAPS2, "s1", { pluginId: "claude", modelId: "m" }, undefined, rid, () => false).ok, false);
   assert.equal(ids, 0, "断る時・version 1 の時に requestId を作らない");
 });
+
+test("version 2: remote_send の返り値と控えに requestId が載る（cap が断りの request-id と突き合わせる）。version 1 の launch に替わると消える", async () => {
+  let cat: ReturnType<typeof catalogOf> | undefined = catalogOf(7, [["claude", "1.2.3", true]]);
+  let n = 0;
+  const a = setup(() => ["--verbose"], undefined, { catalog: () => cat, newRequestId: () => `req-${++n}` });
+  a.answers.s1 = withCaps(CAPS2, "2.6.0");
+  await a.sessions.create({ name: "p1" });
+  await a.remoteAgents.save("p1", "s1", "claude", "sonnet");
+  const r1 = await a.remotes.send({ owner: "p1", server: "s1", prompt: "go" });
+  assert.equal(r1.requestId, "req-1");
+  assert.equal(recs.find((r) => r.session === "p1" && r.server === "s1")?.requestId, "req-1");
+  const r2 = await a.remotes.send({ owner: "p1", server: "s1", prompt: "again" });
+  assert.equal(r2.requestId, "req-2");
+  assert.equal(recs.find((r) => r.session === "p1" && r.server === "s1")?.requestId, "req-2", "控えは最後の launch の物");
+  cat = undefined;
+  const r3 = await a.remotes.send({ owner: "p1", server: "s1", prompt: "v1" });
+  assert.equal("requestId" in r3, false);
+  assert.equal(a.launches[2]?.arg.requestId, undefined);
+  const kept = recs.find((r) => r.session === "p1" && r.server === "s1");
+  assert.equal(kept !== undefined && "requestId" in kept, false, "version 1 の launch の後は控えに残さない");
+  assert.equal(kept?.pluginId, "claude");
+});

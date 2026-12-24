@@ -130,6 +130,7 @@ export const MASTER_CAP_ROLE: SystemInstructionPart = {
       "- remote_stop: server に stop を送り、center の控えも消す。返り値が sent: false, forgotten: true の時は、server が broker の表に居なくて stop を送れず、控えだけ消えた（worker は止めていない。note に訳と今の server の名前と host。server が同じ名前で戻ったら、もう一度 remote_stop を送れば止められる）。",
       "- worker の結果・report・質問は、server から cap の名前（この session）に直接届く（center は転送しない）。届いたら読んで、必要なら worker_reply か次の remote_send を出す。動きは remote_list で見る。",
       "- 結果・質問の本文に report-id が在る。同じ report-id の 2 通目は届き直しなので無視する。",
+      "- remote_send の返り値に requestId が在る時（エージェントの選択を version 2 で送った launch）: server が起動を断ると、failed の report に request-id が載る（訳が確定する時は refusal-reason も）。request-id が、自分が送って答えを待っている remote_send の requestId と一致する時だけ、その launch の断りとして扱う。一致しない物・request-id の無い物は、今まで通りの failed の report として扱う。最後の launch の requestId は remote_list にも出る。",
       "",
       ...serversScopeLines(servers),
       "[分担の指示]",
