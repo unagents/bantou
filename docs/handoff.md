@@ -1802,6 +1802,40 @@ Resume notes for the session developing bantou (compact / session switch).
   2. `cd wt-bt-k-opt-126r && git status --short && git log --oneline -5`。
   3. 3 件の失敗を調べるなら `cd packages/center && node ../../scripts/test-guard/run.mjs node --import tsx --test test/session-model-reject.test.ts test/temp-sandbox.test.ts` を流し、`src/temp/temp-chats.ts` 209・380 行目の `d.stateDir` の供給元から読む。
 
+## Issue #135: Center の会話の実行を Kuroco rc.2 の Model へ繋ぐ接合（jai-BT-K-A、2026-12-24 JST。この節が #135 の最新。本番の経路は未配線）
+
+- 対象 branch・worktree: `feat/center-kuroco-rc2-exec-135`、`wt-bt-k-exec-135`。基点は 6c955610（#82 の配置）。src・試験の commit は d956dfee（origin へ push 済み）。PR 先は `feat/kuroco-rc2-integration-91`。
+- 実施内容:
+  - 新規 `packages/center/src/agents/kuroco-conversation.ts`: `kurocoAgent({agent, modelKey?, sdk?})(approval) → AgentInstance`。agent-bridge の `createKurocoModel` で Model を 1 つ作り、`RunRequest` を Kuroco の `Options`（cwd・env・許可の方式・resume・sessionId・MCP・追加の指示・canUseTool）へ写し、Kuroco の Message を `RuntimeEvent` へ写す（result → turn_end、最初の sessionId → provider_session、終わりに run_end を 1 回）。`user_message` は流さない（center が 1 つだけ作る）。`setModel`・`setPermissionMode` は unsupported_operation。
+  - `packages/center/src/agents/descriptor.ts`: `ConversationOverrides.kuroco?`（採用した agent 名・model の key）を足した。
+  - `packages/center/src/agents/claude/conversation.ts`・`codex/conversation.ts`: `overrides.kuroco` が在る時だけ、registry の `create` を `kurocoAgent` に差し替える。request の組み立て（#126 の型付き option → RunRequest）は元の 1 か所のまま。
+  - 新規 `packages/center/test/conversation-kuroco.test.ts`（16 件）: 偽の rc.2 SDK（`agents`・`createAgent`）で、起動・再開・abort・result・権限・失敗・close・signal・渡していない設定の notice を確かめる。
+- 変更 file: 上の 5 file と `docs/handoff.md`。#126 の resolver（`resolveCapLaunchOptions`）・`daemon.ts`・`kuroco-sdk.ts`・agent-bridge の `kuroco/connect.ts`・`packages/server` は変えていない。
+- 独立レビュー（claude-sonnet-5-5、読むだけ。記録は worktree の外の `.scratch/bt-k-exec/review-1.md`、git の対象外）: must-fix 無し、should-fix 10 件。入れた物は S1（close で turn を止める）・S2（abort・close で積んだ発言を捨てる）・S3（abort 済みの signal、listener の解除）・S4（close の後の send は断る、添付は notice）・S5（turn_starting・run_closed）・S6（turn の始まりで status running）・S7（newSessionId → sessionId、渡していない設定は notice `kuroco_options_not_passed`）・S10 のうち approval の throw を deny にする所。
+- 検証の結果（macOS、commit d956dfee と同じ中身の作業 tree）:
+  - center の `bun run typecheck`: 終了コード 0、`error TS` 0 件。
+  - `node --import tsx --test test/conversation-kuroco.test.ts`: tests 16・pass 16・fail 0（直前の回の実測。commit の回は終了コード 0 だけを確かめた）。
+  - 回帰 `test/agent-conversation.test.ts`・`test/conversation-codex-launch-args.test.ts`: tests 64・pass 64・fail 0（同上）。
+- 未実施・未検証（完了ではない）:
+  - 本番の配線。`overrides.kuroco` を渡す所が無い（`sessions.ts` の `conversation` の型は `claudePath`・`prefixArgs`・`driverFactory` だけを採り、`temp/temp-chats.ts` は自前で registry を作る）。今この実行が動くのは試験の中だけ。
+  - 採用する Kuroco の agent 名・model の key の出所。既存設定にこれを持つ項目は見つからなかった（grep 0 件）。決める人は Sam・親。
+  - jai の会話、worker、一時チャット、リモート起動の置き換え。
+  - `createClaudeConversation`・`createCodexConversation` を通した配線の試験（今の試験は `kurocoAgent` と、会話の管理へ直接渡す道だけ）。
+  - レビューの残り: S8（systemPrompt の preset 名の根拠）、S10 の `kind`・`updatedPermissions`、codex の `onResumed`（再開時の履歴）。S9 の対応の有無はこの追記では確かめていない。
+  - Options へ渡していない設定（`modelValue`、claude の `pluginDirs`・`settings`、path の `mcpConfig`、codex の `writableRoots` など、添付）。今は notice に名前を出すだけ。
+  - center の全件試験の結果の確定（途中の全件の回で 212 file 中 34 file が失敗した。その後の経過はこの追記では確定していない）、agent-bridge の試験、実物の Kuroco agent での実行、実 CLI・実 API、desktop の E2E、Linux、PR の CI の結果の確認。
+  - #91 の 28 分類への対応づけの本文への反映（棚卸しは worktree の外の `.scratch/bt-k-exec/inventory-1.md`、git の対象外）。
+- 残作業・阻害要因: agent 名・model の key の出所が決まらないと本番の配線を書けない。PR 先 `feat/kuroco-rc2-integration-91` は基点より進んでいる（origin は 0508baf6）ので、合流の前に追従が要る。
+- 再開の手順:
+  1. `cd wt-bt-k-exec-135 && git status --short && git log --oneline -5`、`gh pr list -R unagents/bantou --head feat/center-kuroco-rc2-exec-135 --state all` で PR と CI を確かめる。
+  2. `cd packages/center && bun run typecheck && node --import tsx --test test/conversation-kuroco.test.ts test/agent-conversation.test.ts test/conversation-codex-launch-args.test.ts`。
+  3. 出所が決まったら、`sessions.ts` の `conversation` の型（469 行目付近）と会話を作る所（736 行目付近の `overrides: c`）に `kuroco` を通し、`createClaudeConversation`・`createCodexConversation` を通す試験を足す。その後に jai・一時チャットを同じ形で繋ぐ。
+
+### 追記: draft PR #158 と PR 先との関係（2026-12-24 JST。上の #135 の節より新しい）
+
+- draft PR #158（https://github.com/unagents/bantou/pull/158）を作った。先は feat/kuroco-rc2-integration-91、作成時の head は 8027cd24。CI の結果は未確認。
+- PR 先（origin は 0508baf6）に対して behind 8・ahead 2（作成時）。合流の試し（読み取りだけ、実際の merge はしていない）: git merge-tree --write-tree は終了コード 128 で判定できず。旧形式の出力の衝突の印は 1 件。両側が触った file: docs/handoff.md 。
+- 追従（merge または rebase）は未実施。上の節の未実施・再開の手順はそのまま有効。
 ### #83 の追記（2026-12-23T23:36Z 時点。#83 の節ではこれが最新。上の #83 の 3 つの追記は古い状態）
 
 - 対象: branch `feat/83-rc2-admin-ui`、worktree `wt-bt-k-ui-83`、PR #156（base `feat/kuroco-rc2-integration-91`）。
@@ -1862,3 +1896,35 @@ Resume notes for the session developing bantou (compact / session switch).
 - #81 へ提出の comment を 1 件投稿した（issuecomment-8014564747。PR / head・検証・残課題・rollback）。comment に書いた head は 40d989ce で、この取り込みより前の物。
 - 未実施・未検証（上の節の一覧はそのまま残る。完了ではない）: この追記の push の後の PR #157 の合流可否と CI の結果は、この追記の時点では確かめていない。親が取り込みの後に足した試験（0508baf6 の daemon の ready から配置までの実経路の試験など）は流していない。`packages/server` の全件試験、実 plugin での起動・停止・許可も未実施。
 - 再開の手順: 上の節の 1〜4 と同じ。親が更に進んで PR が再び衝突したら、同じ手順（`docs/handoff.md` は親の版 + #85 の 2 つの節）で取り込み、同じ 13 file と tsc を流す。取り込みの取り消しは merge commit の revert。
+### 追記: PR 先の取り込み（2026-12-24 JST。上の「draft PR #158 と PR 先との関係」より新しい。この節が #135 の最新）
+
+- 上の追記の「判定できず」の続き: GitHub の PR #158 の mergeable は CONFLICTING だった（head 8027cd24 の時点）。手元の git は 2.36.1 で、`git merge-tree --write-tree` は `fatal: unknown rev --write-tree` で断られた。
+- origin/feat/kuroco-rc2-integration-91（0508baf6）を branch へ merge した（merge commit 386353d7、merge の前の head は 12ce4827）。衝突は `docs/handoff.md` だけで、両側の追記を残した（`git merge-file --union`、衝突の印は 0 件）。この file の中の節の並びは時系列どおりとは限らない（各節の見出しの日時と「最新」の記載で読む）。
+- merge 後の検証（macOS、merge commit と同じ中身の作業 tree）: center の `bun run typecheck` 終了コード 0。`test/conversation-kuroco.test.ts`・`test/agent-conversation.test.ts`・`test/conversation-codex-launch-args.test.ts` 終了コード 0（tests 80 pass 80 fail 0）。
+- 未実施: merge 後の center の全件試験・agent-bridge の試験、`bun install` のやり直し（PR 先が依存を変えたかは `git diff 12ce4827 386353d7 -- '*package.json' bun.lock` で確かめる）、PR #158 の CI の結果の確認。上の #135 の節の未実施（本番の配線、agent 名・model の key の出所、jai・worker・一時チャット・リモート起動）はそのまま残る。
+
+### 追記: remote launch の選択 version 2 の送り側（2026-12-24 JST。上の「PR 先の取り込み」より新しい。この節が #135 の最新）
+
+- 対象: branch feat/center-kuroco-rc2-exec-135（worktree wt-bt-k-exec-135）、PR #158（draft）。実装の commit は 18c664ab。
+- 実施内容: Center が launch の agentSelection を version 2（pluginVersion・catalogRevision）と requestId 付きで送る口を足した。形は negotiateSelection（remote-agents.ts）が、起動の直前に聞いた能力と、Center のカタログの採用の状態から決める。
+  - カタログに採用の在る plugin: version 2 で送る。相手の能力の launchSchemaVersions に 2 が無ければ 1 通も送らず unsupported-server で断る（version 1 に落とさない）。採用が無効なら unknown-plugin で断る。
+  - カタログに採用の無い plugin、catalog を渡されない・undefined の時: 今までの version 1（requestId の項目なし）。選択の無い session の launch は変えていない。
+- 変更ファイル: packages/center/src/remote-agents.ts（AdoptedCatalog・NegotiatedSelection・negotiateSelection）、packages/center/src/remotes.ts（createRemoteManager の opts.catalog・opts.newRequestId、launch に requestId、version 2 の log）、packages/center/src/server-link.ts（LaunchInput.requestId と LaunchMessage への載せ）、packages/center/test/remote-agents.test.ts（setup に口、試験 5 件）。
+- 検証（実施済み）: packages/center で bun run typecheck 終了コード 0。remote の試験（remote-agents.test.ts と remotes / remote-agent / server-link で始まる試験）224 件通過・失敗 0（追加前 219 件）。version 2 の 5 件は結果行で個別に通過を確認。
+- 未実施・未検証:
+  - 本番の配線が無い。packages/center/src/daemon.ts の createRemoteManager（584 行付近）へ catalog を渡していない（daemon.ts は親の write-set）。渡されるまで本番の launch は version 1 のまま。渡す値の案: pluginCatalog?.store?.snapshot() の revision と plugins（pluginId・pluginVersion・enabled）。
+  - 拒否応答の受け側が無い。failed の report の request-id / refusal-reason を読み、答え待ちの requestId と突き合わせる処理、revision-unmatched を同じ requestId で再確認する処理は未実装（protocol の readLaunchRefusal は親が実装予定で未着）。requestId は launch に載せて log に出すだけで、控えには残していない。
+  - 実物の Server との接続、2.6.0 と 2.6.1 候補の混在は未確認。center の全試験は走らせていない（上の remote の試験だけ）。
+  - 設計の判断で親の確認が要る点: revision 0（未採用の空のカタログ）は plugins が空なので version 1 になる。組み込みの claude / codex がカタログに載らない場合は version 1 のままになる。
+- 再開の手順: (1) 親が daemon.ts で catalog を渡す。(2) 親の readLaunchRefusal の commit を取り込む。(3) remotes.ts に答え待ちの requestId の記録と、failed の report の受け側を足し、試験を書く。(4) 実物の Server で version 2 の launch を確かめる。
+
+### 追記: 親（jai-BT-K-A）の 00:56Z の返信と待ちの状態（2026-12-24 JST。上の「remote launch の選択 version 2 の送り側」より新しい。この節が #135 の最新）
+
+- 対象: branch feat/center-kuroco-rc2-exec-135（worktree wt-bt-k-exec-135）、PR #158（draft）。この追記の回にコードの変更は無い（実装の最新は 18c664ab のまま）。
+- 親から聞いた事（こちらでは未確認。親の報告のまま）:
+  - protocol の 2.6.1 候補（readLaunchRefusal）は統合 branch feat/kuroco-rc2-integration-91 のローカル commit 570ea90f、Server の failed report への "request-id" / "refusal-reason" は 64abf85d。どちらも push は未で、origin は 0508baf6 のまま。こちらからは取得できない。
+  - center の daemon.ts から createRemoteManager へ catalog を渡す配線は親側で未実装。PR #158 は統合 branch へ未取り込みで、親側では未検証。
+  - revision 0 の空カタログ・カタログに載らない組み込み plugin・catalog 未提供を version 1 で通すかは Sam へ確認中（返事は未着）。返事が来るまで今の実装（version 1）を変えない。
+  - 2.6.0 と 2.6.1 候補の混在の実接続は未確認（親の broker 0.10.0 のコード読解では、PROTOCOL_CONFLICT は同じ name・version で hash が違う時だけ）。
+- 残作業・阻害要因: 拒否応答の受け側（答え待ちの requestId の記録、request-id / refusal-reason の突き合わせ、revision-unmatched の同じ requestId での再確認）は未実装。親の push の知らせ待ち。本番の launch は version 1 のまま。
+- 再開の手順: (1) 親から統合 branch の push の知らせを受ける。(2) origin/feat/kuroco-rc2-integration-91 を取り込み、packages/protocol を build し、typecheck と remote の試験（224 件）を走らせ直す。(3) remotes.ts に受け側を足し、試験を書く。(4) Sam の返事が「拒否」なら negotiateSelection の version 1 へ落とす 3 つの場合を拒否へ変え、試験を直す。
