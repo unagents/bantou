@@ -2049,3 +2049,18 @@ Resume notes for the session developing bantou (compact / session switch).
   - 検証（macOS）: 対象 file は tests 11・pass 11・fail 0。`bun run typecheck` は rc=0。`packages/server` の `bun run test` は rc=0（tests 556 pass 554 fail 0 skipped 2 ）。
   - 未検証・未実装（完了ではない）: CI、Linux、実 SDK / 実 plugin、実 broker、混在接続の受入。Center の受け側（断りを読んで同じ requestId で確かめ直す経路）は未実装。center 全体の試験で落ちる 4 件（直前の更新を参照）の原因も未調査。
   - 再開の手順: `cd wt-bt-k-a-91 && git status -sb && git log --oneline -4` → `mcp__agent-messenger__check_messages` で sam / sam-http の指示を読む → Center の受け側を作る指示が在れば `packages/protocol/src/server.ts` の `readLaunchRefusal` と `packages/center/src/server-link.ts` から読み始める。
+- 更新（混在接続の試験の記録と、実 SDK / 実 plugin の受入の状況、2026-12-24 JST。直前の更新の「実 broker、混在接続の受入」「Center の受け側 … は未実装」より新しい）:
+  - sam-http の指示（02:03Z、原文は agent-messenger）: Center に新しい受け側 / 転送経路は作らない。再試行の自動化は別件で、現ゴールの必須にしない。受入は「実際の受信先 cap で既存の report の構造と request-id の相関が取れる事」。実 SDK / 実 plugin・実 broker の混在経路を優先し、長い全体試験は繰り返さない。center の 4 fail は基点未確認として区別して記録する。
+    - このため、上の各更新の「Center の受け側は未実装」は残作業ではなく、作らないと決まった物として読む。
+  - 混在接続の試験（これまで handoff に記述が無かった）: `packages/server/test/server/utils/bantou/protocol-mix-261.test.ts`（commit 585d5567、origin に在る）。`@unagents/messenger-broker` の `startBroker` で起こした broker と実 client（試験用の `peer.mjs`）で、2.6.0 の定義の peer と 2.6.1 候補の peer を同じ broker に並べる。試験の記述では、PROTOCOL_CONFLICT にならない事、版での絞り込み、version 2 の選択 + requestId の launch が新旧どちら向きも読める事、断りの 2 欄（request-id・refusal-reason）が broker を通っても落ちず 2.6.1 の側だけが `readLaunchRefusal` で読む事を確かめる。
+    - 検証（1f818f5c、macOS）: `cd packages/server && node --import tsx --test --test-timeout=90000 test/server/utils/bantou/protocol-mix-261.test.ts` は tests 1・pass 1・fail 0。
+    - 区別: peer は試験用の script で、実物の Server の daemon 2 つ（2.6.0 の release と 2.6.1 候補）を並べた受入ではない。実際の受信先 cap での相関の確認（sam-http の言う受入）も未実施。
+  - `not_allowed` → `disabled` の読み: `agents.ts` は plugin が registry に在り `agents.allowed` に無い時だけ `not_allowed` を返す（173 行）。これを「実際の disabled 時」に当たると読んで 959d2faa のままにした。protocol 側（`LAUNCH_REFUSAL_REASONS`、`docs/protocol.md` 152 行）に `disabled` の意味の定義は無く、この読みは私の解釈で、sam / sam-http の確認は取っていない。
+  - 実 SDK / 実 plugin の受入: 未実施（この session では試みていない）。調べた事実（中身は読んでいない）:
+    - この shell に `JAI_SDK_HOME`・`JAI_PROJECT_API_KEY` は無い。`~/.local/share/bantou/jai-sdk` と `~/.config/jai-tui/project.json` は無い。`/tmp/bt-mcp-b/sdk` は在る（中身・版は今回未確認）。
+    - `codex`（codex-cli 0.174.0）と `claude`（2.1.357）は PATH の shim に在る。認証の状態は確かめていない。
+    - `packages/center/scripts/jai-verify.mjs` は稼働中の center へ繋ぐ形（この handoff の 128 行付近の判断と同じ）。
+    - 実施には実 API の呼出と koube の認証の利用が要る。その許可は確認していないので進めていない。
+  - center 全体の試験で落ちる 4 件: 基点（bd92f2b6 の前、また分岐元）で落ちるかは未確認のまま。この branch の退行とも、既存の失敗とも判定していない。
+  - 残作業・阻害要因: (1) 実 SDK / 実 plugin の受入と、実際の受信先 cap での request-id の相関の確認 — 鍵・SDK の配置と実 API の利用の許可待ち。(2) 実物の Server 2 版の混在。(3) CI・Linux。(4) `disabled` の読みの確認。
+  - 再開の手順: `cd wt-bt-k-a-91 && git status -sb && git log --oneline -4` → `mcp__agent-messenger__check_messages` で sam / sam-http の返事を読む → 実 plugin の受入の許可と手段（どの認証・どの SDK を使うか）が示されたら、`docs/ops/jai-setup.md` 6 節と上の「実 SDK 0.2.0 の worker 受入」（`/tmp/bt-mcp-a/verify2/run8.log` の回）の手順を読んでから始める。
