@@ -1756,3 +1756,32 @@ Resume notes for the session developing bantou (compact / session switch).
   1. `gh pr view 154 -R unagents/bantou --json state,isDraft,headRefOid,statusCheckRollup` で PR と CI を確かめる。
   2. `cd wt-bt-k-opt-126r && git status --short && git log --oneline -5`。
   3. 3 件の失敗を調べるなら `cd packages/center && node ../../scripts/test-guard/run.mjs node --import tsx --test test/session-model-reject.test.ts test/temp-sandbox.test.ts` を流し、`src/temp/temp-chats.ts` 209・380 行目の `d.stateDir` の供給元から読む。
+
+## Issue #135: Center の会話の実行を Kuroco rc.2 の Model へ繋ぐ接合（jai-BT-K-A、2026-12-24 JST。この節が #135 の最新。本番の経路は未配線）
+
+- 対象 branch・worktree: `feat/center-kuroco-rc2-exec-135`、`wt-bt-k-exec-135`。基点は 6c955610（#82 の配置）。src・試験の commit は d956dfee（origin へ push 済み）。PR 先は `feat/kuroco-rc2-integration-91`。
+- 実施内容:
+  - 新規 `packages/center/src/agents/kuroco-conversation.ts`: `kurocoAgent({agent, modelKey?, sdk?})(approval) → AgentInstance`。agent-bridge の `createKurocoModel` で Model を 1 つ作り、`RunRequest` を Kuroco の `Options`（cwd・env・許可の方式・resume・sessionId・MCP・追加の指示・canUseTool）へ写し、Kuroco の Message を `RuntimeEvent` へ写す（result → turn_end、最初の sessionId → provider_session、終わりに run_end を 1 回）。`user_message` は流さない（center が 1 つだけ作る）。`setModel`・`setPermissionMode` は unsupported_operation。
+  - `packages/center/src/agents/descriptor.ts`: `ConversationOverrides.kuroco?`（採用した agent 名・model の key）を足した。
+  - `packages/center/src/agents/claude/conversation.ts`・`codex/conversation.ts`: `overrides.kuroco` が在る時だけ、registry の `create` を `kurocoAgent` に差し替える。request の組み立て（#126 の型付き option → RunRequest）は元の 1 か所のまま。
+  - 新規 `packages/center/test/conversation-kuroco.test.ts`（16 件）: 偽の rc.2 SDK（`agents`・`createAgent`）で、起動・再開・abort・result・権限・失敗・close・signal・渡していない設定の notice を確かめる。
+- 変更 file: 上の 5 file と `docs/handoff.md`。#126 の resolver（`resolveCapLaunchOptions`）・`daemon.ts`・`kuroco-sdk.ts`・agent-bridge の `kuroco/connect.ts`・`packages/server` は変えていない。
+- 独立レビュー（claude-sonnet-5-5、読むだけ。記録は worktree の外の `.scratch/bt-k-exec/review-1.md`、git の対象外）: must-fix 無し、should-fix 10 件。入れた物は S1（close で turn を止める）・S2（abort・close で積んだ発言を捨てる）・S3（abort 済みの signal、listener の解除）・S4（close の後の send は断る、添付は notice）・S5（turn_starting・run_closed）・S6（turn の始まりで status running）・S7（newSessionId → sessionId、渡していない設定は notice `kuroco_options_not_passed`）・S10 のうち approval の throw を deny にする所。
+- 検証の結果（macOS、commit d956dfee と同じ中身の作業 tree）:
+  - center の `bun run typecheck`: 終了コード 0、`error TS` 0 件。
+  - `node --import tsx --test test/conversation-kuroco.test.ts`: tests 16・pass 16・fail 0（直前の回の実測。commit の回は終了コード 0 だけを確かめた）。
+  - 回帰 `test/agent-conversation.test.ts`・`test/conversation-codex-launch-args.test.ts`: tests 64・pass 64・fail 0（同上）。
+- 未実施・未検証（完了ではない）:
+  - 本番の配線。`overrides.kuroco` を渡す所が無い（`sessions.ts` の `conversation` の型は `claudePath`・`prefixArgs`・`driverFactory` だけを採り、`temp/temp-chats.ts` は自前で registry を作る）。今この実行が動くのは試験の中だけ。
+  - 採用する Kuroco の agent 名・model の key の出所。既存設定にこれを持つ項目は見つからなかった（grep 0 件）。決める人は Sam・親。
+  - jai の会話、worker、一時チャット、リモート起動の置き換え。
+  - `createClaudeConversation`・`createCodexConversation` を通した配線の試験（今の試験は `kurocoAgent` と、会話の管理へ直接渡す道だけ）。
+  - レビューの残り: S8（systemPrompt の preset 名の根拠）、S10 の `kind`・`updatedPermissions`、codex の `onResumed`（再開時の履歴）。S9 の対応の有無はこの追記では確かめていない。
+  - Options へ渡していない設定（`modelValue`、claude の `pluginDirs`・`settings`、path の `mcpConfig`、codex の `writableRoots` など、添付）。今は notice に名前を出すだけ。
+  - center の全件試験の結果の確定（途中の全件の回で 212 file 中 34 file が失敗した。その後の経過はこの追記では確定していない）、agent-bridge の試験、実物の Kuroco agent での実行、実 CLI・実 API、desktop の E2E、Linux、PR の CI の結果の確認。
+  - #91 の 28 分類への対応づけの本文への反映（棚卸しは worktree の外の `.scratch/bt-k-exec/inventory-1.md`、git の対象外）。
+- 残作業・阻害要因: agent 名・model の key の出所が決まらないと本番の配線を書けない。PR 先 `feat/kuroco-rc2-integration-91` は基点より進んでいる（origin は 0508baf6）ので、合流の前に追従が要る。
+- 再開の手順:
+  1. `cd wt-bt-k-exec-135 && git status --short && git log --oneline -5`、`gh pr list -R unagents/bantou --head feat/center-kuroco-rc2-exec-135 --state all` で PR と CI を確かめる。
+  2. `cd packages/center && bun run typecheck && node --import tsx --test test/conversation-kuroco.test.ts test/agent-conversation.test.ts test/conversation-codex-launch-args.test.ts`。
+  3. 出所が決まったら、`sessions.ts` の `conversation` の型（469 行目付近）と会話を作る所（736 行目付近の `overrides: c`）に `kuroco` を通し、`createClaudeConversation`・`createCodexConversation` を通す試験を足す。その後に jai・一時チャットを同じ形で繋ぐ。
