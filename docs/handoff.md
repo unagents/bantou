@@ -2405,3 +2405,33 @@ Resume notes for the session developing bantou (compact / session switch).
 1. `git -C wt-bt-k-a-91 log -4 --format='%h %s'` と `git ls-remote origin feat/jai-kuroco-wiring-91 feat/kuroco-rc2-integration-91` で commit と push を確かめる。
 2. 親（PR #168）へ取り込むかは Sam の判断を待つ。取り込んだ後は `cd packages/agent-plugin/codex && node scripts/build.mjs && npm test` を流す（旧い `dist/pack` が在ると 5 件落ちる）。
 3. SDK 0.10.2 が出たら、候補 pack を作り直して `.scratch/bt-k-jai/mcp-203.mjs` で実 MCP 受入をやり直す。
+
+### 2026-12-24 05:2xZ 更新: 合流後の tree で codex の pack・verify を再実行、push の結果（jai-BT-K-A。この節が最新）
+
+対象: worktree `wt-bt-k-a-91`、branch `feat/jai-kuroco-wiring-91`。上の「05:1xZ 更新」の節の「未 push」「pack・verify は未実施」は、この節で置き換える。
+
+#### 確認できた事実
+
+- push: 上の節の commit 47d2fafe までを origin の `feat/jai-kuroco-wiring-91` へ通常 push した（新規 branch、push exit 0、`git ls-remote` の値が手元の HEAD と一致）。PR #168 の head `feat/kuroco-rc2-integration-91`（cb2cd539）と `develop` は動かしていない。
+- codex plugin（`packages/agent-plugin/codex`、版 0.1.0-rc.2）の `build`・`pack` は exit 0。`bantou-agent-plugin-codex-0.1.0-rc.2.tar.gz` は 29197 bytes、sha256 `7087972e8e0d69e8491d9b54a28aded3fe06c50c824b167757870466ddfd9791`。`packages/agent-plugin/codex/HANDOFF.md` 111 行の記録と同じ値。
+- `verify` は、`dist` に旧い rc.1 の tar.gz が残っていると exit 1（「expected one tar.gz in dist/」）。rc.1 の tar.gz を `dist` の外へ移した後は exit 0（`verify: ok runtime=node`・`runtime=bun`）。`shasum -a 256 -c SHA256SUMS` は OK。
+- `verify` の出力のとおり、`createAgent`・`loadAgent` は呼ばれていない（verify が見ているのは入口の検査まで）。
+- `package.json` に `check` の script は無い（流していない）。
+
+#### 未実施・未確認
+
+- center・server・agent-bridge の試験の全体実行、agent-bridge の bun 側の試験。
+- 203 での pack・Center・Server の接合の受入、差分受入。実 MCP の項目は JAI 側（0.10.2）待ちで不合格のまま。
+- 「一時チャットのモデル」2 件の原因。
+
+#### 変更ファイル・残っている物
+
+- repo: この節の追記だけ（`docs/handoff.md`）。
+- repo の外: 旧い rc.1 の tar.gz は `/tmp/bt-k-a-codex-rc1-moved/` へ移した（削除していない。戻すなら `mv /tmp/bt-k-a-codex-rc1-moved/*.tar.gz packages/agent-plugin/codex/dist/`）。旧い `dist` 全体の copy は `/tmp/bt-k-a-codex-dist-rc1`。worktree の `dist` は rc.2 の tar.gz・SHA256SUMS・pack だけ（gitignore の対象）。
+- 手元の process 25 件（上の節のとおり）は触っていない。扱いは Sam へ問い合わせ中。
+
+#### 再開の手順
+
+1. agent-messenger の `check_messages` で Sam・sam-http の返信を読む（問い合わせ中: 親 PR #168 への取り込み、MCP 以外の項目の 203 受入を先に流すか、残り process の扱い）。
+2. `git ls-remote origin feat/jai-kuroco-wiring-91` と `git -C wt-bt-k-a-91 rev-parse HEAD` が一致するかを確かめる。
+3. 以降は上の節の再開の手順 2・3 と同じ。
