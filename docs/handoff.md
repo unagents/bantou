@@ -1756,3 +1756,31 @@ Resume notes for the session developing bantou (compact / session switch).
   1. `gh pr view 154 -R unagents/bantou --json state,isDraft,headRefOid,statusCheckRollup` で PR と CI を確かめる。
   2. `cd wt-bt-k-opt-126r && git status --short && git log --oneline -5`。
   3. 3 件の失敗を調べるなら `cd packages/center && node ../../scripts/test-guard/run.mjs node --import tsx --test test/session-model-reject.test.ts test/temp-sandbox.test.ts` を流し、`src/temp/temp-chats.ts` 209・380 行目の `d.stateDir` の供給元から読む。
+
+### 追記: #85 Server Worker の起動経路を Kuroco の配置済みエージェントへ接合（BT-K-WORKER、2026-12-24 JST。上の #126 の節とは別の作業。#85 についてはこの節が最新）
+
+- 対象 branch・worktree: `feat/server-worker-kuroco-rc2-85`、`wt-bt-k-worker-85`（担当 jai-BT-K-WORKER）。基点は 6c955610（その時点の親 `feat/kuroco-rc2-integration-91` の先頭）。src・試験の commit は 08b306da。PR #157（base `feat/kuroco-rc2-integration-91`、OPEN）。Issue #85（親 #81）。
+- 実施内容:
+  - 作業 1（Sonnet、読み取りだけの棚卸し）: 起動は `daemon.ts` の launch → queue → `worker.ts` の `runPlugin` → `agents.registry.create(plug).start()`。Kuroco は「準備 → 台帳へ配置」（`daemon.ts` 447〜469 行付近）だけがつながっていて、`createKurocoModel`（`packages/agent-bridge/src/kuroco/connect.ts`）の呼び出し元は無かった。
+  - 作業 2（実接合）: `packages/server/server/utils/bantou/kuroco-agent.ts`（新規）。台帳（`sdk.agents`）→ `createKurocoModel`（createAgent → model key の factory）→ `Model.query` / `Model.abort` を AgentPlugin にする。独自の loader・独自の interrupt は持たない。`agents.ts` は既定の registry に `withKurocoAgents` で重ね、`AgentHostOptions.kurocoSdk` を足した（null = 載せない。`registry` を渡す経路は不変）。
+  - model は値に合う key が 1 つの時だけ使う（未指定・無い・曖昧は断る。既定の model へ替えない）。`claude`・`codex`・`jai` の id は、組み込みに載っていない構成でも Kuroco の物で載せない（#130 / #131 の Server JAI 経路は変えていない）。`timeoutMs` は timed_out の error で終え `Model.abort` で止める。道具の許可は host の approval が決め、拒否・例外・不明な返りは deny。
+  - 作業 3（Sonnet、fixture と実装のレビュー）: 判定は「直してから commit」。必須 4 点（予約 id、timeoutMs、`createAgentHost({ kurocoSdk })` の結線の試験、`canUseTool` の第 3 引数 `toolUseId` と askId の assert）は対応した。
+- 変更 file: `packages/server/server/utils/bantou/agents.ts`（7 行）、`packages/server/server/utils/bantou/kuroco-agent.ts`（新規）、`packages/server/test/server/utils/bantou/kuroco-agent.test.ts`（新規、9 件）、`packages/server/test/server/utils/bantou/kuroco-agent-host.test.ts`（新規、4 件）、`docs/handoff.md`。編集禁止の file（`daemon.ts`・`catalog-*.ts`・agent-bridge・agent-plugin・protocol）に差分は無い（`git status --porcelain` で確認）。
+- 検証の結果（macOS、08b306da と同じ中身の作業 tree。偽の SDK を渡す fixture で、通信・配置・実 plugin の実行はしていない）:
+  - `packages/server` の `./node_modules/.bin/tsc --noEmit -p tsconfig.json`: error 0 件。
+  - `node --import tsx --test`（13 file: agents-*・worker*・agent-abort・abort-claude-jai・agent-switch*・approval-flow・kuroco-agent*）: tests 105・pass 105・fail 0・skipped 0。`@agent-hand/bantou-protocol` の dist（git の管理外）を local で build した後に実行した。build の前は読み込みで止まり、試験は走らなかった。
+- 未実施・未検証（完了ではない）:
+  - 実 plugin（実 JAI 候補。#90 の証跡との突合）での起動・停止・許可。fixture だけで、実物では 1 度も動かしていない。
+  - #85 の fixture のうち、初回配置・通知欠落・版切替は試験に含めていない（配置は `daemon.ts` 側で、この作業の編集範囲の外）。稼働中の旧 session の保護・二重起動・再送は既存の試験の回帰だけで、Kuroco の経路での新しい試験は無い。
+  - 採用版 / rev を launch から運ぶ欄は無い（`AgentSelection` は pluginId・modelId だけ）。protocol 共通部分の変更が要るので親の判断待ち。
+  - レビューの推奨項目（`outputFormat`・`mcpServers` 等の assert、通過させる Message の kind の試験、sleep の loop の置き換え、close の後に event を出さない事の試験、sessionId の無い success の扱い）。
+  - `packages/server` の試験の全件、Linux、PR #157 の CI の結果の確認。
+  - 作業の途中で tsc の error が 28 件から 0 件になった理由（依存の install・protocol の dist の build の前後と見ているが、確かめていない）。
+  - 親 branch は push の時点で origin が 0508baf6 まで進んでいた（基点 6c955610 より先）。進んだ親との merge・試験はしていない。この file の末尾への追記が親側の追記と衝突し得る。
+- 残作業: 親（BT-K-A）による PR #157 の review・合流。版 / rev の運び方の判断。実 plugin での受入。旧実装の撤去は実受入の後に親の統合で判断する（#85 の記述）。
+- rollback: merge 前は PR #157 を close する。merge 後は merge commit を revert する。Kuroco の台帳が空か `kurocoSdk: null` なら、既存の registry のまま動く。
+- 再開の手順:
+  1. `gh pr view 157 -R unagents/bantou --json state,mergeable,headRefOid,statusCheckRollup` で PR と CI を確かめる。
+  2. `cd wt-bt-k-worker-85 && git status --short && git log --oneline -5`。親が進んでいるので `git fetch origin feat/kuroco-rc2-integration-91` の後、試しの merge は別の worktree で行う。
+  3. 試験は `packages/protocol` の dist を build してから、`cd packages/server && node --import tsx --test test/server/utils/bantou/kuroco-agent.test.ts test/server/utils/bantou/kuroco-agent-host.test.ts`。
+  4. 作業の覚えは親 dir の `.scratch/bt-k-worker/notes/progress.md`（git の対象外）。
