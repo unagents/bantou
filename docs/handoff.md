@@ -2064,3 +2064,19 @@ Resume notes for the session developing bantou (compact / session switch).
   - center 全体の試験で落ちる 4 件: 基点（bd92f2b6 の前、また分岐元）で落ちるかは未確認のまま。この branch の退行とも、既存の失敗とも判定していない。
   - 残作業・阻害要因: (1) 実 SDK / 実 plugin の受入と、実際の受信先 cap での request-id の相関の確認 — 鍵・SDK の配置と実 API の利用の許可待ち。(2) 実物の Server 2 版の混在。(3) CI・Linux。(4) `disabled` の読みの確認。
   - 再開の手順: `cd wt-bt-k-a-91 && git status -sb && git log --oneline -4` → `mcp__agent-messenger__check_messages` で sam / sam-http の返事を読む → 実 plugin の受入の許可と手段（どの認証・どの SDK を使うか）が示されたら、`docs/ops/jai-setup.md` 6 節と上の「実 SDK 0.2.0 の worker 受入」（`/tmp/bt-mcp-a/verify2/run8.log` の回）の手順を読んでから始める。
+- 更新（実物の Server の daemon 2 版の混在を隔離で起こした結果、2026-12-24 JST（02:25〜02:26Z の実行）。直前の更新の残作業「(2) 実物の Server 2 版の混在」より新しい。jai-BT-K-A、worktree `wt-bt-k-a-91`、branch `feat/kuroco-rc2-integration-91`、HEAD 05934933 の build）:
+  - 実施: 2 つの実 daemon を `bin/bantou.mjs --config` から起こし、同じ broker に並べた。A = 固定配布 pack（`/tmp/bt-mcp-a/pack5/x/package`、server 0.15.2・protocol 2.6.0）、B = この branch の build（protocol 2.6.1 候補）。名前は `--name-prefix` で `mixa-…`・`mixb-…`。center と cap は試験用の peer（`@unagents/messenger-client`）で、center の ws は繋がらない port（127.0.0.1:9）を渡した。
+  - 隔離の形: daemon ごとに別の broker port（127.0.0.1、discovery off）と別の `HOME`・workspace を与え、client は `AGENT_MESSENGER_HOST`・`AGENT_MESSENGER_PORT` で 1 つの broker へ寄せた。host の lock は `BANTOU_SERVER_HOST_LOCK` で差し替えた。`agents.allowed` は `["codex"]`、PATH には `--version` だけ答える偽の `codex`（`codex-cli 0.999.0`）と node だけを置いた。`session.claude` は `test/fixtures/fake-claude.sh`。`update.checkIntervalMs` は 86400000（自己更新は `setInterval` だけで、起動直後には見に行かない）。
+  - 観測した事実（`driver.log`・`A.log`・`B.log` の原文）:
+    - 版の絞り込み: `listPeers` は protocol=bantou で A（`bantou@2.6.0`）と B（`bantou@2.6.1`）の両方、version=2.6.0 で A だけ、2.6.1 で B だけ、9.9.9 で 0 件。2 版が同じ broker に登録できた。
+    - B（2.6.1 候補）: version 2 の選択（plugin=codex、model=gpt-5.4、指定 1.2.3 rev 7）+ requestId の launch に対し、cap が受けた report は `status=failed`・`request-id`（送った requestId と同じ値: req-b-261 / req-b-260）・`refusal-reason=revision-unmatched`・`report-id`・`worker-id` 付き。送る側の meta が 2.6.1 でも 2.6.0 でも同じ。B.log は「版 / rev が合わない launch を断る … 採用=無し」。
+    - A（2.6.0、pack5）: 同じ形の launch に対し、cap が受けた report は `{"status":"failed","content":"worker を起こさなかった: agentSelection を受けられない（unavailable-plugin）…"}` で、`request-id`・`refusal-reason`・`report-id`・`worker-id` は無い。meta が 2.6.0 でも 2.6.1 でも同じ。A.log は「launch を断る（agentSelection が今の能力に無い）… reason=unavailable-plugin」。
+    - 偽 codex の呼ばれ方は `--version` が 2 回だけ。
+    - 後始末: 残りの process 0、`~/.agent-messenger` の一覧は変化なし、worktree は dirty=0。
+  - コードの読み（実行時にどの分岐を通ったかは観測していない）: pack5 の bundle で `launchSchemaVersions` が出るのは guard と `checkAgentSelection` の 2 か所だけで、能力に載せる所が無い。このため version 2 の選択は `unsupported-server` になり、dispatcher が `unavailable-plugin` に読み替えると読める（知らない plugin なら `unknown-plugin` になる分岐）。この branch は `agents.ts` 213 行で `[1, 2]` を載せる。
+  - 意味: 2.6.0 の Server へ version 2 の launch を送ると、断りに `request-id` が無く、cap の側で相関は取れない。2.6.1 候補の Server では取れる。
+  - 区別（完了ではない）: codex は偽物で、実 plugin・実 SDK・実 API は使っていない。cap / center は試験用の peer で、実物の Center・実際の受信先 cap ではない。sam-http の言う受入（実際の受信先 cap での相関）には当たらない。macOS の 1 回の実行。
+  - 記録の場所: `/tmp/bt-mix-iso2.RX4yXb`（`driver.mjs`・`driver.log`・`A.log`・`B.log`・`cfgA.json`・`cfgB.json`・`codex-calls.log`）。`/tmp` なので消える事が在る。repo には入れていない。1 回目の隔離起動（偽 codex 無し）の scratch も `/tmp` に残っている。
+  - 変更ファイル: この `docs/handoff.md` だけ（code・試験の変更は無い）。
+  - 残作業・阻害要因: (1) 実 SDK / 実 plugin の受入と、実際の受信先 cap での request-id の相関の確認 — 鍵・SDK の配置と実 API の利用の許可待ち（変わらず）。(2) CI・Linux。(3) `disabled` の読みの確認。(4) center 全体の試験の 4 fail の基点の確認。(5) 隔離起動の手順を repo の script にするかは未決（sam / sam-http に聞いていない）。
+  - 再開の手順: `cd wt-bt-k-a-91 && git status -sb && git log --oneline -4` → `mcp__agent-messenger__check_messages` → 隔離起動をやり直すなら `/tmp/bt-mix-iso2.RX4yXb/driver.mjs` と `cfgA.json` を見本にする（消えていたら上の「隔離の形」から組み直す。pack5 が消えていたら 0.15.2 の tgz を取り直す）。
