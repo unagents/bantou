@@ -19,11 +19,11 @@ import {
   type MaxParallelState,
   type ServerMessage,
 } from "@agent-hand/bantou-protocol";
-import { configureKurocoSdk, createKurocoAgentPlacer, type KurocoAgentPlacer, type KurocoSdkPolicy } from "@agent-hand/bantou-agent-bridge/kuroco";
+import { configureKurocoSdk, createKurocoAgentPlacer, placeReadyKurocoArtifact, type KurocoAgentPlacer, type KurocoSdkPolicy } from "@agent-hand/bantou-agent-bridge/kuroco";
 import { createAgentHost, type AgentHost } from "./agents";
 import { createCenterAsker, describeCenter, loadCenterBook } from "./centers";
 import { createCatalogSync, createReconnectWatch, type CatalogSync, type PrepareStates } from "./catalog-sync";
-import { createCatalogPreparer, pluginStoreRoot, type CatalogPreparer, type CatalogReady } from "./catalog-prepare";
+import { createCatalogPreparer, pluginStoreRoot, type CatalogPreparer, type CatalogPreparerDeps, type CatalogReady } from "./catalog-prepare";
 import { loadCatalogStore } from "./catalog-store";
 import { availableCpus, DEFAULT_MAX_PARALLEL, isValidMaxParallel, loadConfig, MAX_PARALLEL_LIMIT, writeConfigMaxParallel } from "./config";
 import { log, redactUrl } from "./log";
@@ -332,6 +332,8 @@ export interface DaemonDeps {
   prepareStates?: PrepareStates;
   /** 採用版の準備（#84 EP-U4a。テストで差し替える。省略時は workspace の plugin-cache に host の読み取り設定で用意する）。 */
   preparer?: CatalogPreparer;
+  /** テスト用: 既定の準備（preparer を渡さない時）へ、隔離 HTTPS の CA を資格の窓口で渡す。本番は渡さない。 */
+  catalogCredentials?: CatalogPreparerDeps["credentials"];
   /** Kuroco の利用側の入口（SDK）への設定の渡し方（#82。テストで差し替える。省略時は @kuroco/runtime の kuroco へ設定する）。 */
   configureKuroco?: (policy: KurocoSdkPolicy) => void;
   /** ready になった成果物の SDK の台帳への配置（#82。テストで差し替える。省略時は @kuroco/runtime の kuroco へ配置する。configureKuroco を差し替えた時は、これも渡さない限り配置しない）。 */
@@ -458,15 +460,9 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
   const placeAgents = deps.placeKurocoAgents ?? (deps.configureKuroco === undefined ? createKurocoAgentPlacer().place : undefined);
   const onCatalogReady = ({ entry, artifact }: CatalogReady): void => {
     if (placeAgents === undefined) return;
-    const what = `${entry.pluginId}@${entry.pluginVersion}`;
-    let url: string;
-    try { url = new URL(artifact.artifactId, entry.source.url).href; } catch { log(`${what} を SDK へ配置できない: アーカイブの URL を作れない`); return; }
-    void placeAgents({ pluginId: entry.pluginId, url, sha256: artifact.sha256 }).then(
-      (r) => { if (!r.skipped) log(`${what} を SDK へ配置した（増えたエージェント: ${r.agents.join(", ") || "なし"}${r.replaced.length > 0 ? `、入れ替え: ${r.replaced.join(", ")}` : ""}）`); },
-      (e: unknown) => log(`${what} を SDK へ配置できない: ${e instanceof Error ? e.message : String(e)}`),
-    );
+    void placeReadyKurocoArtifact({ pluginId: entry.pluginId, pluginVersion: entry.pluginVersion, sourceUrl: entry.source.url, archive: artifact.artifactId, sha256: artifact.sha256 }, placeAgents, log);
   };
-  const catalogPreparer = deps.preparer ?? createCatalogPreparer({ storeDir: pluginStoreRoot(config.workspace), log, onReady: onCatalogReady });
+  const catalogPreparer = deps.preparer ?? createCatalogPreparer({ storeDir: pluginStoreRoot(config.workspace), log, onReady: onCatalogReady, ...(deps.catalogCredentials !== undefined ? { credentials: deps.catalogCredentials } : {}) });
   const catalogSync = createCatalogSync({
     store: catalogStore,
     preparer: catalogPreparer,

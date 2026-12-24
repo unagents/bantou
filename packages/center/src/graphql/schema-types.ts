@@ -729,6 +729,8 @@ export const typeDefs = /* GraphQL */ `
     lastError: String
     """ 採用した版のモデル [{ id, displayName, default? }]（Kuroco の ModelInfo）。default は省略可で 0 件もある。採用前は null。 """
     models: JSON
+    """ 利用側（Kuroco SDK）の台帳の照会結果 { models: [{ key, value }], defaultModel }（SDK の AgentInfo そのまま）。key は表示名を兼ねる参照キー、value は実モデル名。台帳に無い・照会の口が無い間は null。 """
+    agentModels: JSON
     """ 採用した版の設定（Kuroco の settings）{ key: { type: string|number|boolean, default?, required? } }。採用前は null。 """
     settingsSchema: JSON
     """ 新しい版の検知の最後の時刻（epoch ms）。未検知・採用前は null。 """

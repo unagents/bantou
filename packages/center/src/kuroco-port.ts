@@ -5,8 +5,9 @@ import { isAbsolute } from "node:path";
 import { hostTarget, isForbiddenEntryKey, type PluginSource } from "@agent-hand/bantou-agent-bridge/contract";
 import { buildKurocoOptions, createKurocoPrepareHost, isAllowedSourceUrl, type KurocoPrepareHost } from "@agent-hand/bantou-agent-bridge/kuroco";
 import { KurocoError, type AvailableVersion, type Capabilities, type ModelInfo, type PluginInfo, type PluginSource as KurocoPluginSource, type PreparedInfo, type PreparedRef, type PrepareRequest, type SettingDef, type Target as KurocoTarget } from "@kuroco/contract";
-import { createKuroco } from "@kuroco/runtime";
+import { createKuroco, type AgentInfo, type KurocoSDK } from "@kuroco/runtime";
 export { KurocoError };
+export type { AgentInfo };
 export type { AvailableVersion, Capabilities, ModelInfo, PluginInfo, KurocoPluginSource, PreparedInfo, PreparedRef, PrepareRequest, SettingDef, KurocoTarget };
 export type SettingValue = string | number | boolean;
 
@@ -52,6 +53,24 @@ export const kurocoNotAccepted: KurocoPort = {
   async preparePlugin() { throw new Error("Kuroco の口が無い"); },
   listModels() { return []; },
 };
+
+// ---- 利用側（SDK）の台帳照会（#83）----
+/**
+ * 配置済みのエージェントの台帳照会。返すのは SDK の AgentInfo（models: { key, value }[]・defaultModel）そのままで、Bantou は形を作り替えない。
+ * 無い名前は null。読むだけで、loadAgent（登録）・createAgent（起動）は呼ばない。
+ */
+export type KurocoAgentLedger = (name: string) => AgentInfo | null;
+
+/**
+ * SDK の agents（管理用 manifest を毎回読む照会。import はしない）から台帳照会を作る。
+ * sdk は configure 済みの物を呼ぶ側が渡す（既定は置かない。未設定の SDK で Kuroco の既定の置き場を黙って読まないため）。
+ */
+export function createKurocoAgentLedger(sdk: Pick<KurocoSDK, "agents">): KurocoAgentLedger {
+  return (name) => {
+    const agents = sdk.agents;
+    return Object.hasOwn(agents, name) ? agents[name]! : null;
+  };
+}
 
 // ---- Bantou の表現 ⇄ Kuroco の表現（口の所だけで変換する）----
 /** Bantou の source（{ type: "https", url }）→ Kuroco の { versionListUrl }。 */
