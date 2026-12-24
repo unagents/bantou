@@ -8,7 +8,7 @@ import { createRegistry, type AgentDeps, type AgentHandle, type RunRequest } fro
 import type { RunEnd, RuntimeEvent } from "@agent-hand/bantou-agent-bridge/runtime/events";
 import { runContractSuite } from "@agent-hand/bantou-agent-bridge/runtime/testing";
 import { testDeps } from "@agent-hand/bantou-agent-bridge/runtime/testing";
-import { createJaiPlugin, jaiCatalogNow, jaiProjectKeyPlace, jaiProjectKeyState } from "../../../src/plugins/jai/plugin.ts";
+import { createJaiPlugin, jaiCatalogNow, jaiProjectKeyDetail, jaiProjectKeyPlace, jaiProjectKeyState, JAI_SDK_BUILTIN_KEY } from "../../../src/plugins/jai/plugin.ts";
 import { JAI_SDK_PINNED_VERSION, JAI_SDK_STAMP, jaiAddonName } from "../../../src/plugins/jai/sdk.ts";
 import { jaiSchemaInstruction, jaiWorkerAllows } from "../../../src/plugins/jai/run.ts";
 
@@ -421,8 +421,9 @@ describe("jai plugin", () => {
       [`/d/${JAI_SDK_PINNED_VERSION}/dist/index.js`, ""], [`/d/${JAI_SDK_PINNED_VERSION}/native/${jaiAddonName()}`, ""],
     ]);
     const sdk = { env: {}, execPath: "/x", dataRoot: () => "/d", exists: (p: string) => p.endsWith("models.json") ? models !== null : [...sdkFiles.keys()].some((k) => k === p || k.startsWith(p + "/")), readText: (p: string) => (p.endsWith("models.json") ? models : sdkFiles.get(p) ?? null), listDir: () => [JAI_SDK_PINNED_VERSION], packageDir: () => null };
+    // 組込みの鍵を持たない SDK（builtinKey: false）での答え。既定（固定の版 0.10.1 は true）は下で別に見る
     const probe = async (home: Record<string, string>) => {
-      const plugin = createJaiPlugin({ sdk, launch: { command: "x", args: [], env: {} }, catalog: () => jaiCatalogNow(sdk) });
+      const plugin = createJaiPlugin({ sdk, launch: { command: "x", args: [], env: {} }, catalog: () => jaiCatalogNow(sdk), builtinKey: false });
       const fs = { readFile: async (p: string) => home[p] ?? "", writeFile: async () => undefined, exists: async (p: string) => p in home };
       return createRegistry([plugin]).create("jai", { ...testDeps(), fs }).probe({ platform: process.platform, env: { HOME: "/h" } });
     };
@@ -449,6 +450,44 @@ describe("jai plugin", () => {
     assert.equal(staging.available === false && staging.code, "auth_missing", "production でない旧設定は使わない");
     const bad = await probe({ ...withAuth, "/h/.config/jai-studio/config.json": "{not json" });
     assert.equal(bad.available, true, "project.json が在れば、旧設定の崩れは関係しない");
+    // 組込みの鍵（上流 docs/builtin-project-key.md 2 節）。固定の版 0.10.1 は組込みの鍵を持ち得るので、既定では外部の鍵が無くても決めつけない
+    assert.equal(JAI_SDK_BUILTIN_KEY, true, "固定の版 0.10.1 は組込みの鍵を持ち得る（版の固定を替える時に一緒に替える）");
+    const dflt = await createRegistry([createJaiPlugin({ sdk, launch: { command: "x", args: [], env: {} }, catalog: () => jaiCatalogNow(sdk) })])
+      .create("jai", { ...testDeps(), fs: { readFile: async () => "", writeFile: async () => undefined, exists: async () => false } })
+      .probe({ platform: process.platform, env: { HOME: "/h" } });
+    assert.equal(dflt.available, true, "既定: 外部の鍵がどこにも無い時は決めつけない");
+    const none = await probe({});
+    assert.equal(none.available === false && none.code, "auth_missing", "組込みの鍵を持たない SDK では、外部の鍵がどこにも無ければ使えない");
+    // 組込みの鍵を持ち得る SDK（builtinKey: true）: 外部の鍵がどこにも無い時だけ決めつけない。SDK が組込みの鍵へ進まずに止まる形は、今のまま使えない
+    const probeB = async (home: Record<string, string>, env: Record<string, string> = {}) => {
+      const plugin = createJaiPlugin({ sdk, launch: { command: "x", args: [], env: {} }, catalog: () => jaiCatalogNow(sdk), builtinKey: true });
+      const fs = { readFile: async (p: string) => home[p] ?? "", writeFile: async () => undefined, exists: async (p: string) => p in home };
+      return createRegistry([plugin]).create("jai", { ...testDeps(), fs }).probe({ platform: process.platform, env: { HOME: "/h", ...env } });
+    };
+    assert.equal((await probeB({})).available, true, "組込み: 外部の鍵がどこにも無い時は決めつけない");
+    assert.equal((await probeB(studio({ other: { env: "production", apiKey: "k" } }))).available, true, "組込み: 旧設定に profile jai が無い");
+    assert.equal((await probeB(studio({ jai: { env: "production", apiKey: " " } }))).available, true, "組込み: production で apiKey が空");
+    assert.equal((await probeB(withAuth)).available, true, "組込み: 外部の鍵が在れば今までどおり");
+    const stagingB = await probeB(studio({ jai: { env: "staging", apiKey: "k" } }));
+    assert.equal(stagingB.available === false && stagingB.code, "auth_missing", "組込み: production でない旧 profile は組込みへ進まない");
+    const brokenB = await probeB({ "/h/.config/jai-studio/config.json": "{not json" });
+    assert.equal(brokenB.available === false && brokenB.code, "auth_missing", "組込み: 旧設定が JSON として読めない時は組込みへ進まない");
+    const shapeB = await probeB(studio({ jai: { apiKey: "k" } }));
+    assert.equal(shapeB.available === false && shapeB.code, "auth_missing", "組込み: 旧設定の形が崩れている時は組込みへ進まない");
+    const emptyEnvB = await probeB({}, { JAI_PROJECT_API_KEY: " " });
+    assert.equal(emptyEnvB.available === false && emptyEnvB.code, "auth_missing", "組込み: 空の env の明示値から組込みへ落ちない");
+    // 鍵が無い時の 2 つの見分け（absent = 組込みへ進む形、null = SDK が止まる形）。jaiProjectKeyState の答えは変わらない
+    const dfs = (files: Record<string, string>) => ({ exists: async (p: string) => p in files, readFile: async (p: string) => files[p] ?? "" });
+    const h = { HOME: "/h" };
+    assert.equal(await jaiProjectKeyDetail(h, dfs({})), "absent");
+    assert.equal(await jaiProjectKeyState(h, dfs({})), null);
+    assert.equal(await jaiProjectKeyDetail(h, dfs(studio({ other: { env: "production", apiKey: "k" } }))), "absent");
+    assert.equal(await jaiProjectKeyDetail(h, dfs(studio({ jai: { env: "production", apiKey: "\u0085" } }))), "absent", "Rust の trim で空");
+    assert.equal(await jaiProjectKeyDetail(h, dfs(studio({ jai: { env: "staging", apiKey: "k" } }))), null);
+    assert.equal(await jaiProjectKeyDetail(h, dfs(studio({ jai: "x" }))), null);
+    assert.equal(await jaiProjectKeyDetail(h, dfs({ "/h/.config/jai-studio/config.json": "{not json" })), null);
+    assert.equal(await jaiProjectKeyDetail(h, dfs(studio({ jai: { env: "production", apiKey: "k" } }))), "legacy_profile");
+    assert.equal(await jaiProjectKeyDetail({ ...h, JAI_PROJECT_API_KEY: "" }, dfs({})), "env_empty");
   });
   test("probe: 一覧は addon の解決と同じ env（host.env を重ねた物）の置き場から読む（plugin を作った時の env の置き場からは読まない）", async () => {
     const root = "/e";
