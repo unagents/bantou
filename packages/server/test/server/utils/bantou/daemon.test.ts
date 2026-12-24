@@ -1839,6 +1839,12 @@ test("dispatcher: version 2 の選択を受けない server は、断りに requ
     assert.equal(sent.length, 3);
     assert.equal(r.jobs.length, 1);
     assert.deepEqual(r.jobs[0]!.input.agentSelection, v2);
+    // version 2 の launch の requestId は job の入力へ渡る（断りの request-id の鍵）
+    assert.equal(r.jobs[0]!.input.requestId, "req-ok");
+    // version 1 の選択の launch は requestId を運ばない
+    await disp.handle(msg(selBody(okSel, { requestId: "req-v1" })));
+    assert.equal(r.jobs.length, 2);
+    assert.equal(Object.hasOwn(r.jobs[1]!.input, "requestId"), false);
   } finally {
     await r.cleanup();
   }

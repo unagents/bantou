@@ -10,6 +10,18 @@ import { PROTOCOL_NAME, checkCatalogResponse, isCatalogEntry, isCatalogResponse,
  */
 export const CATALOG_FILE = "catalog.json";
 
+/**
+ * version 2 の launch の照合（2.6.0）に使う、写しの中のその plugin の版と写しの revision。
+ * 写しが無い・項目が無い・項目が契約に合わない時は undefined（worker は起こさずに断る）。
+ */
+export function adoptedFromCopy(copy: CatalogCopy | undefined, pluginId: string): { pluginVersion: string; catalogRevision: number } | undefined {
+  if (copy === undefined) return undefined;
+  for (const e of copy.body.plugins) {
+    if (isCatalogEntry(e) && e.pluginId === pluginId) return { pluginVersion: e.pluginVersion, catalogRevision: copy.revision };
+  }
+  return undefined;
+}
+
 /** 適用したコピー。`center` = 受け取った Center の識別（message の送り主の名前。daemon.ts の centerName と同じ）。 */
 export interface CatalogCopy {
   catalogId: string;

@@ -25,7 +25,7 @@ import { createAgentHost, type AgentHost } from "./agents";
 import { createCenterAsker, describeCenter, loadCenterBook } from "./centers";
 import { createCatalogSync, createReconnectWatch, type CatalogSync, type PrepareStates } from "./catalog-sync";
 import { createCatalogPreparer, pluginStoreRoot, type CatalogPreparer, type CatalogPreparerDeps, type CatalogReady } from "./catalog-prepare";
-import { loadCatalogStore } from "./catalog-store";
+import { adoptedFromCopy, loadCatalogStore } from "./catalog-store";
 import { availableCpus, DEFAULT_MAX_PARALLEL, isValidMaxParallel, loadConfig, MAX_PARALLEL_LIMIT, writeConfigMaxParallel } from "./config";
 import { log, redactUrl } from "./log";
 import { setBashWorkspace } from "./bash";
@@ -198,6 +198,8 @@ export function createDispatcher(d: DispatchDeps): Dispatcher {
           ...(msg.schema !== undefined ? { schema: msg.schema } : {}),
           ...(msg.model !== undefined ? { model: msg.model } : {}),
           ...(msg.workerArgs !== undefined ? { workerArgs: msg.workerArgs } : {}),
+          // launch の requestId（2.6.0）: version 2 の選択の時だけ運ぶ（二重起動の防止と、断りの request-id の鍵）。version 1 の launch は今まで通り持たない
+          ...(sel !== undefined && sel.version === 2 && typeof msg.requestId === "string" && msg.requestId !== "" ? { requestId: msg.requestId } : {}),
           // version 2 の選択（2.6.0）は作り直さずに渡す（pluginVersion・catalogRevision を落とさない）。version 1 は今まで通りの形
           ...(sel !== undefined ? { agentSelection: sel.version === 2 ? sel : { version: 1 as const, pluginId: sel.pluginId, modelId: sel.modelId, agentOptions: {} } } : {}),
           mode: "new",
@@ -504,6 +506,8 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
   const workerDeps: WorkerDeps = {
     config,
     agents,
+    // version 2 の launch の照合（2.6.0）: カタログの写しに在るその plugin の版と、写しの revision。写しが無い・項目が無い時は undefined（worker は起こさずに断る）
+    adopted: (pluginId) => adoptedFromCopy(catalogStore.get(), pluginId),
     centers: {
       get: (n) => centers.get(n),
       reached: (n) => asker.reached(n),
