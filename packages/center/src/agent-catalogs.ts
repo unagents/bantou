@@ -2,6 +2,7 @@
 // 元は組み込み registry の manifest.catalog。Codex だけ、app-server の model/list で足した一覧（取れた時）を優先する。JAI は SDK の置き場の models.json から読む（#112。無い・壊れている時は null）。
 import { codexCatalogWithModelList } from "@agent-hand/bantou-agent-bridge/plugins/codex";
 import { claudeCatalogWithModelList } from "@agent-hand/bantou-agent-bridge/plugins/claude";
+import { mergeChildEnv } from "./agents/claude/parent-env.js";
 import { createBuiltinRegistry } from "@agent-hand/bantou-agent-bridge/plugins/builtin";
 import { jaiCatalogFrom } from "@agent-hand/bantou-agent-bridge/plugins/catalogs";
 import { readJaiModels } from "@agent-hand/bantou-agent-bridge/plugins/jai";
@@ -118,7 +119,8 @@ export function refreshClaudeCatalog(opts: { env?: NodeJS.ProcessEnv; now?: () =
   const path = claudePath;
   claudeInflight = (async () => {
     try {
-      const r = await fetchList({ claudePath: path, cwd: process.cwd(), env: opts.env ?? process.env }, { logger: { warn: (m) => log(`claude models: ${m}`) } });
+      // env は session の起動と同じ決まりで作る（mergeChildEnv。親の印・ANTHROPIC_API_KEY・TMUX を除く）。違う認証で起こすと一覧が session の時と違いうる
+      const r = await fetchList({ claudePath: path, cwd: process.cwd(), env: mergeChildEnv(opts.env ?? process.env) }, { logger: { warn: (m) => log(`claude models: ${m}`) } });
       if (r.extraError) log(`claude のモデルの一覧を取れない（前の一覧のまま）: ${r.extraError.code}: ${r.extraError.message}`);
       else live.set("claude", r.catalog);
     } catch (e) {

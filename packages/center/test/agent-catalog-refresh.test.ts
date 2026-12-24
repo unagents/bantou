@@ -30,19 +30,25 @@ test("claude の一覧（#160）: 口が未設定なら取らず、初回は取�
   assert.ok(fixed);
   const logs: string[] = [];
   const paths: string[] = [];
+  const envs: NodeJS.ProcessEnv[] = [];
   const extended = { ...fixed, models: [...fixed.models, { ...fixed.models[0]!, id: "extra-c", label: "Extra" }] };
   let t = 1000;
-  const connect = (async (c: { claudePath: string }) => {
+  const connect = (async (c: { claudePath: string; env: NodeJS.ProcessEnv }) => {
     paths.push(c.claudePath);
+    envs.push(c.env);
     return paths.length === 1 ? { catalog: extended } : { catalog: fixed, extraError: { code: "failed", message: "boom" } };
   }) as never;
-  const go = () => { refreshClaudeCatalog({ now: () => t, log: (m) => logs.push(m), connect }); return catalogRefreshIdle(); };
+  const go = () => { refreshClaudeCatalog({ env: { PATH: "/bin", ANTHROPIC_API_KEY: "k", TMUX: "t" }, now: () => t, log: (m) => logs.push(m), connect }); return catalogRefreshIdle(); };
   await go();
   assert.equal(paths.length, 0, "口が未設定なら取らない");
   assert.ok(!catalogFor("claude")?.models.some((m) => m.id === "extra-c"));
   setClaudeCatalogSource(() => "/x/claude");
   await go();
   assert.deepEqual(paths, ["/x/claude"]);
+  // env は session の起動と同じ決まり（ANTHROPIC_API_KEY・TMUX を渡さない。他は残す）
+  assert.equal(envs[0]!.PATH, "/bin");
+  assert.equal(envs[0]!.ANTHROPIC_API_KEY, undefined);
+  assert.equal(envs[0]!.TMUX, undefined);
   assert.ok(catalogFor("claude")?.models.some((m) => m.id === "extra-c"));
   t += 1000; await go();
   assert.equal(paths.length, 1, "間隔内は取り直さない");

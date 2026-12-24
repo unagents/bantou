@@ -71,6 +71,15 @@ test("error の答え・すぐ終わる子・使える行が無い答え: failed
   }
 });
 
+test("failed の理由は control の失敗の種類と文を持つ（どの失敗も同じ文にしない）", async () => {
+  const { r, warns } = await run({ FAKE_MODELS_MODE: "error" });
+  assert.equal(r.extraError?.code, "failed");
+  assert.match(r.extraError!.message, /^error: /);
+  assert.ok(r.extraError!.message.includes("nope"), r.extraError!.message);
+  assert.notEqual(r.extraError!.message, "initialize failed");
+  assert.ok(warns[0]!.includes("nope"));
+});
+
 test("実行 file が無い: failed（投げない・待ち続けない）", async () => {
   const r = await claudeCatalogWithModelList(
     { claudePath: join(dir, "no-such-claude"), cwd: process.cwd(), env: process.env },

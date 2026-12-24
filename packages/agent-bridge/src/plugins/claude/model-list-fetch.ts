@@ -33,12 +33,9 @@ export const CLAUDE_MODEL_LIST_TIMEOUT_MS = 20_000;
 type Answer = { kind: "answer"; v: Awaited<ReturnType<typeof initializeControl>> };
 type Early = { kind: "timeout" | "exit" | "error"; detail: string };
 
-const failureText = (r: unknown): string => {
-  const e = r as { error?: unknown; code?: unknown };
-  if (typeof e.error === "string" && e.error) return e.error.slice(0, 200);
-  if (typeof e.code === "string" && e.code) return e.code.slice(0, 200);
-  return "initialize failed";
-};
+/** control の失敗の理由（種類と、在れば文）。log から原因を分けられる様、種類を必ず入れる。 */
+const failureText = (r: { kind: string; message?: string }): string =>
+  `${r.kind}${typeof r.message === "string" && r.message ? `: ${r.message}` : ""}`.slice(0, 200);
 
 export async function claudeCatalogWithModelList(
   connect: ClaudeModelListConnect,
