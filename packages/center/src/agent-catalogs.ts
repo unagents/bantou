@@ -59,6 +59,14 @@ export function catalogFor(kind: string): ModelCatalog | null {
   if (kind === "jai") return jaiCatalog();
   try { return builtin.manifest(kind).catalog ?? null; } catch { return null; }
 }
+/**
+ * 従来の組み込み（Kuroco の採用を経ない互換経路）の種類か。catalogFor と同じ明示の分岐（jai と、組み込み registry に載る物）だけで決める。
+ * 名前からの推定はしない。ここで false の物は Kuroco の採用が要る（remote launch は採用版を保証できなければ送らない）。
+ */
+export function isBuiltinKind(kind: string): boolean {
+  if (kind === "jai") return true;
+  try { builtin.manifest(kind); return true; } catch { return false; }
+}
 /** named-agents の store に渡す形（検証は plugin id の一致も見る）。 */
 export function selectionSourceOf(kind: string): SelectionSource {
   return { id: kind, catalog: catalogFor(kind) };

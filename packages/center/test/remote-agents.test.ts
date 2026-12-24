@@ -1257,3 +1257,28 @@ test("version 2: 選択の無い session の launch は、カタログを渡し�
   assert.equal(a.launches.length, 1);
   assert.ok(!("agentSelection" in a.launches[0]!.arg) && !("requestId" in a.launches[0]!.arg));
 });
+
+// Sam の判断（2026-12-24T00:57:46Z）: version 1 は従来の組み込みの互換経路だけ。Kuroco の採用が要る plugin を、カタログ未提供・項目無し・revision 0 で version 1 へ黙って落とさない。
+test("version 2: 組み込みでない plugin は、カタログ未提供・項目無しなら送らない。採用が在っても revision が 1 未満なら送らない。組み込みは今までの version 1", async () => {
+  const { negotiateSelection } = await import("../src/remote-agents.js");
+  let ids = 0;
+  const rid = (): string => `req-${++ids}`;
+  const ext = { pluginId: "acme-agent", modelId: "m1" };
+  for (const cat of [undefined, catalogOf(7, [["claude", "1.2.3", true]]), catalogOf(0, [])]) {
+    const r = negotiateSelection(CAPS2, "s1", ext, cat, rid);
+    assert.equal(r.ok, false, `組み込みでない plugin を version 1 で通した: ${JSON.stringify(cat)}`);
+    if (!r.ok) { assert.equal(r.kind, "unknown-plugin"); assert.ok(r.message.includes("acme-agent")); }
+  }
+  for (const sel of [ext, { pluginId: "claude", modelId: "sonnet" }]) {
+    const r = negotiateSelection(CAPS2, "s1", sel, catalogOf(0, [[sel.pluginId, "1.0.0", true]]), rid);
+    assert.equal(r.ok, false, `revision 0 の採用を通した: ${sel.pluginId}`);
+  }
+  for (const pluginId of ["claude", "codex", "jai"]) {
+    for (const cat of [undefined, catalogOf(7, [])]) {
+      assert.deepEqual(negotiateSelection(CAPS2, "s1", { pluginId, modelId: "m" }, cat, rid), { ok: true, agentSelection: { version: 1, pluginId, modelId: "m" } });
+    }
+  }
+  // 組み込みかどうかは渡した口で決まる（名前から推定しない）
+  assert.equal(negotiateSelection(CAPS2, "s1", { pluginId: "claude", modelId: "m" }, undefined, rid, () => false).ok, false);
+  assert.equal(ids, 0, "断る時・version 1 の時に requestId を作らない");
+});

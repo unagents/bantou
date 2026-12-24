@@ -1928,3 +1928,23 @@ Resume notes for the session developing bantou (compact / session switch).
   - 2.6.0 と 2.6.1 候補の混在の実接続は未確認（親の broker 0.10.0 のコード読解では、PROTOCOL_CONFLICT は同じ name・version で hash が違う時だけ）。
 - 残作業・阻害要因: 拒否応答の受け側（答え待ちの requestId の記録、request-id / refusal-reason の突き合わせ、revision-unmatched の同じ requestId での再確認）は未実装。親の push の知らせ待ち。本番の launch は version 1 のまま。
 - 再開の手順: (1) 親から統合 branch の push の知らせを受ける。(2) origin/feat/kuroco-rc2-integration-91 を取り込み、packages/protocol を build し、typecheck と remote の試験（224 件）を走らせ直す。(3) remotes.ts に受け側を足し、試験を書く。(4) Sam の返事が「拒否」なら negotiateSelection の version 1 へ落とす 3 つの場合を拒否へ変え、試験を直す。
+
+### 追記: remote launch の version 1 を従来の組み込みだけに絞る・daemon の catalog 配線（jai-BT-K-A、2026-12-24 JST。上の「親（jai-BT-K-A）の 00:56Z の返信と待ちの状態」より新しい。remote launch の選択の版についてはこの節が最新）
+
+- 対象: branch feat/kuroco-rc2-integration-91（worktree wt-bt-k-a-91）。親 commit は 17f638dd（PR #158 の取り込み）。この節の変更はローカル commit だけで、push は未実施。
+- 判断の出所: Sam の 2026-12-24T00:57:46Z の返信。version 1 は明示された従来組込・未移行の互換経路だけに残す。Kuroco の採用対象は、版を保証できなければ送信 0 で拒否する。従来組込の判定は既存実装の明示分岐を使い、名称からの推定や新しい設定は作らない。
+- 実施内容:
+  - packages/center/src/agent-catalogs.ts: isBuiltinKind を足した。catalogFor と同じ明示の分岐（jai と、組み込み registry の manifest が引ける物）だけで決める。
+  - packages/center/src/remote-agents.ts: negotiateSelection を変えた。カタログが undefined・項目が無い時は、isBuiltinKind が true の plugin だけ version 1 で送り、それ以外は unknown-plugin で断る。採用は在るがカタログの revision が 1 未満の時も unknown-plugin で断る。採用が在る時の version 2・無効・相手の能力不足の扱いは前のまま。
+  - packages/center/src/daemon.ts: createRemoteManager へ catalog を渡した（カタログ store の snapshot の revision と plugins の pluginId・pluginVersion・enabled。store が無い間は undefined）。上の節の「本番の配線が無い」はこれで古い状態。newRequestId は渡していない（既定の randomUUID）。
+  - packages/center/test/remote-agents.test.ts: 上の場合の試験を足した。
+- 検証（実施済み、macOS）: packages/center の bun run typecheck 終了コード 0。remote の試験（remote-agents.test.ts と remotes / remote-agent / server-link で始まる試験）225 件通過・失敗 0（daemon の配線の後に実行）。
+- 検証（失敗が残る物）: center の試験の全体実行は 43 件中 pass 39・fail 4（agent-login・session-model-reject・temp-sandbox の系統）。この節の変更を退避した状態でも同じ 4 件が落ちた。原因は未調査。
+- 未実施・未検証:
+  - 実 daemon を起こして catalog が渡る事を確かめる試験、実物の Server との version 2 の launch、2.6.0 と 2.6.1 候補の混在の実接続。
+  - 拒否応答の受け側（答え待ちの requestId の記録、request-id / refusal-reason の突き合わせ、revision-unmatched の再確認）。
+  - 設計資料 docs/design/remote-agent-selection.md と docs/protocol.md への反映（この節の規則は未記載）。
+  - PR #159（af924532、feat/server-worker-v2-request-85）の取り込みと検証。develop での再現（実行ID 1798071663727-71426-297）は paused のままで結果は未確認。
+  - push。origin/feat/kuroco-rc2-integration-91 は 0508baf6 のままのはず（この回には未確認）。
+- 影響の注意: OFFICIAL_PLUGIN_DECLARATIONS は空なので、カタログ file が無い Center では catalog が undefined になる。この時、claude・codex・jai は version 1 で送られ、それ以外の plugin の remote launch は断られる。
+- 再開の手順: (1) この commit を Sam へ報告し、push の可否を確かめる。(2) PR #159 を取り込み、packages/protocol を build して typecheck と remote の試験を流す。(3) remotes.ts に拒否応答の受け側を足す。(4) 設計資料 2 件へ版の規則を書く。(5) 全体実行で落ちる 4 件の原因を調べる。

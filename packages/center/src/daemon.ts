@@ -596,6 +596,11 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     store: createJsonListStore(join(stateDir, "remotes.json"), log),
     log,
     onSummaryChange: (name) => events.publish({ reason: "remote", name }),
+    // launch の選択の形（version 1 / 2）を決める、カタログの今の採用の状態。送るたびに引く。store が無い間（宣言が空で file も無い・開けなかった）は undefined（従来の組み込みだけ version 1、他は送らない）
+    catalog: () => {
+      const snap = pluginCatalog?.store?.snapshot();
+      return snap === undefined ? undefined : { revision: snap.revision, plugins: snap.plugins.map((p) => ({ pluginId: p.pluginId, pluginVersion: p.pluginVersion, enabled: p.enabled })) };
+    },
     // session ごとの servers（無ければ center 共通）。sessions は先に作ってあるので直接引く
     serversOf: (owner) => sessions.serversOf(owner),
     memoryEvents,
