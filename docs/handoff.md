@@ -2469,3 +2469,33 @@ Resume notes for the session developing bantou (compact / session switch).
 1. agent-messenger の `check_messages` で Sam・sam-http の返信を読む。
 2. 続きの受入を流すなら、`accept-jai-gate-203.mjs` を土台に、connected の後の発話の送受信を足す。同名の session（`accept-btk-jai-g`）が一覧に在ると script は止まるので、NAME を変える。信頼の確認へ答えると `conversation-trust.json` に 1 件足される点に注意。
 3. 実 MCP の項目は JAI 側の候補が届いてから流す。
+
+### 2026-12-24 05:2xZ 更新（その 3）: 203 の隔離検証用 Center で JAI の発話の送受信（jai-BT-K-A。この節が最新）
+
+対象: worktree `wt-bt-k-a-91`。sam-http の 05:21Z の指示 (a)(b) に対する結果。上の「その 2」の節の「未実施」のうち、発話の送受信だけがこの節で実施済みに変わる。
+
+#### 確認できた事実
+
+- (b) 発話の送受信（`.scratch/bt-k-jai/accept-jai-say-203.mjs`、出力は同名の `.out`、05:23:40Z〜05:23:51Z、流したのは 1 回、送信も 1 回）: PASS 6・FAIL 0。
+  - 既存の session `accept-btk-jai-g`（`stopped`、model `claude-sonnet-5`）を `restartSession` で起こした。`center:trust_folder`・`kind=cwd` の ask が出て、`answerAsk` に `decision: allow` を渡すと `result=ok`。約 4 秒後に `state=connected`・`activity=idle`・`inputLocked=false`・`lastError=null`。
+  - `sendMessage` の `result=ok`。約 4 秒後までに `user_message`・`status`（running）・`assistant_block`（text が `BTK-OK`）・`turn_end`（`result=success`）の 4 件が `conversationPage` に出た。
+  - `stopSession` 後は `stopped`、残った `pendingAsks` は 0 件。
+- 信頼の記録: 受入の後、`~/bantou-verify/state/conversation-trust.json` の sha256 の先頭は `82ed42d4f795a203`（183 byte）に変わっていた。backup（`conversation-trust.json.bak-btk-20261224T051851Z`）から上書きで戻し、戻した後の先頭は `9e28793ba020dce5`（実行前と同じ、mode 600）。変わった後の file は `conversation-trust.json.after-say-20261224T052351Z` として残してある。Center を起こし直してはいない（Center が memory に持つ記録が file と同じかは未確認）。
+- unit `bantou-verify-center`・`bantou-verify-broker` は受入の後も active。
+
+#### 未実施・未確認
+
+- Server 経由（remote）の session、pack を載せた状態での接合、差分受入。
+- 実 MCP の項目（JAI 側の 0.10.2 待ち、不合格のまま）。
+- 道具を使う発話、複数 turn の発話、model を切り替えた後の発話。
+
+#### 203 に残っている物
+
+- 「その 2」の節の物に加えて、`conversation-trust.json.after-say-20261224T052351Z`。session の記録・作業フォルダ・backup は消していない。
+
+#### 再開の手順
+
+1. agent-messenger の `check_messages` で Sam・sam-http の返信を読む。
+2. `git ls-remote origin feat/jai-kuroco-wiring-91 feat/kuroco-rc2-integration-91` で両 branch の先頭を確かめる（この節の commit は親 branch へは入れていない。親への取り込みは Sam の許可を得てから通常の FF で行う）。
+3. Server remote・pack の接合を流すなら、先に 203 の `servers`・`remoteAgentServers` を読み取りの query（`.scratch/bt-k-jai/gql-ro.mjs`）で確かめる。
+- (a) この節を書く直前の `git ls-remote origin`: 親 `feat/kuroco-rc2-integration-91` = `d54701d7400c91acf901337152df621c15745145`、`feat/jai-kuroco-wiring-91` = `d54701d7400c91acf901337152df621c15745145`。
