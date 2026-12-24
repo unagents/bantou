@@ -17,6 +17,8 @@ export interface KurocoModelRequest {
   modelKey?: string;
   /** この query の時点の設定。SDK が検査・複製するので、後から書き換えても効かない。 */
   options: Options;
+  /** plugin が未対応と明示した option を外して作り直した時に呼ぶ（今は env だけ）。記録用。 */
+  onDroppedOption?: (key: "env") => void;
 }
 
 /** 配置済みのエージェントから、options を束縛した Model を 1 つ作る。実行は返した Model の query で始まる。 */
@@ -26,10 +28,23 @@ export async function createKurocoModel(req: KurocoModelRequest, sdk: Pick<Kuroc
   if (!info) throw new Error(`kuroco sdk: 配置されていないエージェント: ${req.agent}`);
   const key = req.modelKey ?? info.defaultModel;
   if (!info.models.some((m) => m.key === key)) throw new Error(`kuroco sdk: エージェント ${req.agent} に無いモデル: ${key}`);
-  const exports = await sdk.createAgent(req.agent, req.options);
-  const make = Object.hasOwn(exports, key) ? exports[key] : undefined;
-  if (typeof make !== "function") throw new Error(`kuroco sdk: エージェント ${req.agent} がモデル ${key} を export していない`);
-  return make();
+  const build = async (options: Options): Promise<Model> => {
+    const exports = await sdk.createAgent(req.agent, options);
+    const make = Object.hasOwn(exports, key) ? exports[key] : undefined;
+    if (typeof make !== "function") throw new Error(`kuroco sdk: エージェント ${req.agent} がモデル ${key} を export していない`);
+    return make();
+  };
+  try {
+    return await build(req.options);
+  } catch (e) {
+    // rc.2 の契約: env は正式な Options だが、未対応の plugin は失敗で明示する（例: JAI の pack）。
+    // その明示（Unsupported option: env）の時だけ、env を外して 1 回だけ作り直す。他の失敗・他の option はそのまま投げる。
+    const msg = e instanceof Error ? e.message : String(e);
+    if (req.options.env === undefined || !/Unsupported option: env(?![A-Za-z0-9_])/.test(msg)) throw e;
+    const rest = Object.fromEntries(Object.entries(req.options).filter(([k]) => k !== "env")) as Options;
+    req.onDroppedOption?.("env");
+    return build(rest);
+  }
 }
 
 export interface KurocoAgentArchive {

@@ -2131,3 +2131,14 @@ Resume notes for the session developing bantou (compact / session switch).
   - 変更ファイル: この `docs/handoff.md` だけ。
   - 残作業・阻害要因: JAI の pack を Kuroco の経路で使う設計にするなら、`env` を落とすか別の口で渡すかの判断が要る（sam / sam-http の指示待ち。勝手に直さない）。他の残作業は直前の更新のまま。
   - 再開の手順: `cd wt-bt-k-a-91 && git status -sb && git log --oneline -4` → `mcp__agent-messenger__check_messages` → 指示が来たら `kuroco-agent.ts` 69〜86 行の `buildOptions` と `kuroco-conversation.ts` 137〜145 行から始める。
+
+- **更新（2026-12-24T02:53Z）— Kuroco の plugin が env を未対応と明示した時の作り直しを `createKurocoModel` に入れた（jai-BT-K-A、worktree `wt-bt-k-a-91`、branch `feat/kuroco-rc2-integration-91`）。直前の 02:39Z の更新（読みだけ・code 未変更）より新しい状態**:
+  - 実施内容: `packages/agent-bridge/src/kuroco/connect.ts` の `createKurocoModel` で、`createAgent` が「Unsupported option: env」を含む失敗を投げ、かつ `env` を渡していた時だけ、`env` を外して 1 回だけ作り直す。他の失敗・他の option の未対応はそのまま投げる。渡された options は書き換えない。`KurocoModelRequest` に記録用の `onDroppedOption?` を足した。
+  - 根拠として読んだ事実: `@kuroco/contract` の `framework.d.ts` 45〜57 行。`Options` に `env?` が在り、「未対応の項目は各 plugin が明示する（notice か失敗）」と書かれている。`AgentInfo` から pack が受ける option を事前に知る口は見つからなかった。
+  - 変更ファイル: `packages/agent-bridge/src/kuroco/connect.ts`、`packages/agent-bridge/test/kuroco/connect.test.ts`（試験 1 件を追加）、この `docs/handoff.md`。
+  - 検証（実施・合格）: `connect.test.ts` 20/20、Center の `conversation-kuroco.test.ts`・`conversation-kuroco-sessions.test.ts` 20/20、Server の `kuroco-agent.test.ts` 9/9、`kuroco-agent-host.test.ts` 4/4、agent-bridge と Center の `tsc --noEmit` exit 0。
+  - 検証（失敗が残る）: agent-bridge の全試験（npm test）は、変更ありで 2 回とも 1107 件中 1 件が失敗（`test/plugins/jai/sdk-driver.test.ts` 114 行、「SDK driver: 子が stdin だけを閉じて生きている時、書けない事が writable に出て、interrupt は時間切れを待たず not_sent」）。変更 2 file を退避した状態（HEAD 9fe98ff7）の全試験でも、失敗は同じ 1 件だけだった。数字はこの節の末尾の行。この失敗の原因は調べていない。直していない。
+  - 未実施・未検証: (1) 実物の JAI pack での実行（失敗の文言は jai-BT-K-PACK の報告の文字列に合わせただけで、実 pack では確かめていない）。(2) Server の typecheck（`nuxt prepare` 付き）と Server・Center の全試験。(3) `onDroppedOption` は Center・Server のどちらからも渡していないので、env を外した事は notice にも log にも出ない。(4) env を外した JAI pack が、Bantou の渡したかった env（認証・SDK の置き場など）無しで正しく動くか。(5) Center の `sessions.ts` 670 行は jai の会話を Kuroco の実行の対象外として断るままで、変えていない。(6) 上の SDK driver の試験の失敗の原因、他の環境・main でも出るか。
+  - 残作業・阻害要因: 上の (1)(3)(4)(6) の扱いは sam / sam-http の判断待ち。Draft PR #168 の本文にはこの変更をまだ書いていない。
+  - 再開の手順: `cd wt-bt-k-a-91 && git status -sb && git log --oneline -4` → `mcp__agent-messenger__check_messages` → 指示が来たら `connect.ts` 31〜47 行と、呼ぶ側の `kuroco-agent.ts` 135 行・`kuroco-conversation.ts` 169〜170 行から始める。SDK driver の失敗を調べるなら `cd packages/agent-bridge && node --import tsx --test test/plugins/jai/sdk-driver.test.ts` から。
+  - 数字: 変更なし（9fe98ff7）の全試験 exit=1 tests 1106 pass 1105 fail 1 ／変更ありの sdk-driver.test.ts 単独 3 回（exit/pass fail）= 1/pass 17 fail 1 | 1/pass 17 fail 1 | 1/pass 17 fail 1 | 
