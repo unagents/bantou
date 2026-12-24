@@ -2186,3 +2186,12 @@ Resume notes for the session developing bantou (compact / session switch).
   - 変更ファイル: `packages/center/src/agents/jai/conversation.ts`、この `docs/handoff.md`。
   - 残作業・阻害要因: この branch を `feat/kuroco-rc2-integration-91`（Draft PR #168）へ合流して push する事（sam-http の 04:05:57Z の判断で可。この節の時点では未実施）。実 pack での確認と env の設計は未決。
   - 再開の手順: `cd wt-bt-k-a-91 && git status -sb && git log --oneline -5` → `git fetch origin feat/kuroco-rc2-integration-91 && git rev-list --count HEAD..origin/feat/kuroco-rc2-integration-91`（0 なら早送りで合流できる）→ `mcp__agent-messenger__check_messages` → 合流が済んでいなければ `git push origin HEAD:feat/kuroco-rc2-integration-91`（force は使わない）→ `gh pr view 168 --json headRefOid` で先端を確かめ、sam-http へ報告する。
+
+- **更新（2026-12-24T04:20Z）— JAI の Kuroco 配線の 3 commit を統合 branch へ push した（jai-BT-K-A、worktree `wt-bt-k-a-91`、local の branch `feat/jai-kuroco-wiring-91`）。直前の 04:12Z の節の「local だけで push していない」「残作業: 合流して push する事」は古い状態で、この節が最新**:
+  - 経緯: sam-http の 04:05:57Z の判断（PR #168 の branch へ通常合流・push 可）。
+  - 実施内容: `git push origin HEAD:feat/kuroco-rc2-integration-91`（force なし、早送り）。remote の先端は 64226eb8 → a937a669（84ca5972・60d0c34d・a937a669 の 3 commit）。code の変更はこの節では無い。
+  - 確認できた事実: push の終了コード 0、push 後の `git fetch` で remote の先端 a937a669。push の直後の `gh pr view 168` は headRefOid が 64226eb8 のままだった。数秒後に取り直した値は a937a669（a937a669 でなければ PR の側への反映は未確認）。PR #168 は OPEN・Draft・base `develop`。`gh pr checks 168` は「no checks reported」で、CI の結果は無い。
+  - 未実施・未検証: この節の追記の commit（a937a669 の次）の push の結果はこの節には書けない。`git fetch origin feat/kuroco-rc2-integration-91 && git rev-parse --short=8 FETCH_HEAD` で確かめる事。CI は走っていない。04:12Z の節の未実施 1〜5（実 pack・実 API、env が空でない時の扱い、env を直に検査する試験、全試験、04:05Z の 4〜6）はそのまま。
+  - 変更ファイル: この `docs/handoff.md` だけ。
+  - 残作業・阻害要因: 実 pack での確認と env の設計は未決。jai-BT-K-PACK の #90（`fix/codex-pack-model-90`、d2198e12）の合流と、write-set の外で壊れる試験の扱いは sam-http の判断に従う（親は PACK の差分を重複して編集しない）。
+  - 再開の手順: `cd wt-bt-k-a-91 && git status -sb && git log --oneline -5` → `git fetch origin feat/kuroco-rc2-integration-91 && git rev-list --left-right --count HEAD...FETCH_HEAD`（0 0 なら remote と同じ）→ `gh pr view 168 --json headRefOid,isDraft,state` → `mcp__agent-messenger__check_messages` で sam-http の次の指示を読む。
