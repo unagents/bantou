@@ -2534,3 +2534,42 @@ Resume notes for the session developing bantou (compact / session switch).
 1. agent-messenger の `check_messages` で Sam・sam-http の返信を読む（問い合わせ中: remote の受入に使う Server をどう用意するか、この節までの commit を親へ FF してよいか）。
 2. `git ls-remote origin feat/jai-kuroco-wiring-91 feat/kuroco-rc2-integration-91` で両 branch の先頭を確かめる。
 3. Server の用意の方針が決まったら、203 の `servers` が 1 件以上になったことを `.scratch/bt-k-jai/gql-ro.mjs` で確かめてから、`accept-jai-say-203.mjs` を土台に remote の session の受入を書く。信頼の確認へ答えると `conversation-trust.json` が変わるので、流した後に backup（`conversation-trust.json.bak-btk-20261224T051851Z`）と sha256 を比べて戻す。
+
+### 2026-12-24 05:50Z BT-K-A: 検証用 Center と一時 Server（候補 0.15.2）の組み合わせ（中断）
+
+- 対象: worktree `wt-bt-k-a-91`、候補 commit b6290728。host は 203 だけ。
+- 受けた指示（sam-http、05:27Z）: 既存 Server は変えず、検証用 Center と同一候補 Server を専用の一時 dir・未使用 port・一時 process で短時間だけ組み合わせ、可能なら MCP 以外の pack / remote の接合を短い fixture で実証する。既存の service・鍵・権限は変えない。別の環境変更が必須なら具体的に報告して終了する。
+
+#### 実施内容と確認できた事実
+
+- 一時 Server を 203 の `~/bantou-verify/bt-k-a/tmpsrv` で起こした（05:43:56Z、version=0.15.2、常駐 unit なし）。一時 broker は 127.0.0.1:17921、mcp は 127.0.0.1:17922。検証用 broker（127.0.0.1:17901）へ peer `btkatmp-bantou-server-2ade1eb6c7` として登録し、protocol bantou@2.6.1 を登録した（server.log）。
+- 実証できた接合: 検証用 Center（peer `bantou-center-2ade1eb6c7`）からの `status/server-info` を 05:44:34Z と 05:45:02Z に受け、2 回とも `server-info version=0.15.2` を返信した（server.log）。
+- 実証できていない接合: worker の起動を伴う pack / remote の接合。一時 Server の `agents` が空だったため流していない。
+- `agents` が空の原因は未確定。probe の `auth_missing` は server.log に出ておらず未観測。読み取りで分かった事:
+  - 一時 Server の config の `agents.allowed` は `["jai"]`、`session.env` は空。
+  - 一時 Server の `HOME` は `/home/vagrant`、`XDG_DATA_HOME` は無い。`~/.local/share/bantou/jai-sdk/0.2.0`（固定版）に完了の印・`package.json`（0.2.0）・`models.json` が在る。
+  - 常駐本体の env に `JAI_PROJECT_API_KEY` は無い。`~/.config/jai-tui` は無い。`jai-tui/project.json` と旧形式の `jai-studio/config.json` は、`/home/vagrant` 側にも検証用 Center の `HOME`（`~/bantou-verify/home`）側にも無い。
+  - 検証用 Center（release `0.1.127-jaisdk0101.1`）の SDK は 0.10.1 だけで、一時 Server の固定版 0.2.0 と違う。Center とその子 process の env に `JAI_` は無い。Center が 05:23Z の JAI の発話で鍵をどこから得たかは分かっていない。
+- 鍵の値は読んでいない・出していない。実 API は今回 1 回も呼んでいない。
+
+#### 後始末（05:50Z、確認済み）
+
+- 止めたのは自分が起こした 3 process（launcher・supervisor・serve。cwd が `bt-k-a/tmpsrv/app`、owner=vagrant と確かめてから TERM）。3 つとも終了コード 0 で終わった（server.log 05:50:11〜12Z）。
+- port 17921・17922 の listen は無い。`bt-k-a/tmpsrv` を cwd に持つ process は残っていない。
+- 検証用 Center は前後とも MainPID=3105426・active。既存の unit・service・鍵・権限は変えていない。
+- 一時 dir `~/bantou-verify/bt-k-a/tmpsrv`（14M、config・server.log・app）は消さずに残した。
+
+#### 変更ファイル
+
+- `docs/handoff.md`（この節だけ）。code の変更なし。
+
+#### 残作業・阻害要因
+
+- worker の起動を伴う接合の実証には、203 の一時 Server が JAI の Project の鍵を読める事が要る見込み（一時 config の `session.env` の `JAI_PROJECT_API_KEY`、または `~/.config/jai-tui/project.json` を権限 600 で置く）。これは「既存の鍵の変更なし」の条件の外なので行っていない。鍵を置けば `agents` に jai が載るかは未検証。
+- Center（SDK 0.10.1）と候補 Server（固定版 0.2.0）の SDK の版の違いが接合に影響するかは未検証。
+
+#### 再開の手順
+
+1. `check_messages` でサムの返信（鍵の配置の可否）を読む。
+2. 許可が出たら、残した一時 dir の config に鍵の在りかを足し、同じ port で一時 Server を起こす。`status/server-info` の答えの `agents` に jai が載る事を確かめる。
+3. 載ったら `.scratch/bt-k-jai/accept-jai-say-203.mjs` を土台に、remote の session の起動と 1 回の発話を流す。終わったら一時 process だけを止める。
