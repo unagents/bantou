@@ -8,7 +8,8 @@ import { fileURLToPath } from "node:url";
 import { createBuiltinRegistry } from "@agent-hand/bantou-agent-bridge/plugins";
 import { parseAgentSelection, readLaunchRefusal, type AgentSelection } from "@agent-hand/bantou-protocol";
 import type { InboundMessage } from "@unagents/messenger-client";
-import { createAgentHost } from "../../../../server/utils/bantou/agents";
+import { createRegistry, type AgentPlugin, type ProbeResult } from "@agent-hand/bantou-agent-bridge/runtime";
+import { createAgentHost, PROBE_INTERVAL_MS } from "../../../../server/utils/bantou/agents";
 import { withFakeClaude } from "../../../helpers/fake-claude";
 import { DEFAULT_SESSION, DEFAULT_UPDATE, type Config } from "../../../../server/utils/bantou/config";
 import { takePending, writePending } from "../../../../server/utils/bantou/pending";
@@ -259,4 +260,46 @@ test("version 2 の launch: dispatcher → queue → job を通した revision-u
     assert.deepEqual(readLaunchRefusal(b), { requestId: "req-e2e", reason: "revision-unmatched" });
     assert.deepEqual(replies, [], "送り主（center）へは返さない。断りは cap 宛てだけ");
   } finally { queue.close(); await r.done(); }
+});
+
+test("version 2 の launch: unavailable-plugin の断りの理由の対応（auth_missing → auth-missing、probing → preparing。catalog_unavailable と他の code は理由を載せない）", async () => {
+  const mk = (probe: () => Promise<ProbeResult>, noCatalog = false): AgentPlugin => ({
+    manifest: {
+      schemaVersion: 1, id: "codex", label: "codex", transport: "cli",
+      capabilities: { interactive: false, worker: true, resume: true, interrupt: true, approval: false, usage: false },
+      catalog: noCatalog ? null : { schemaVersion: 1, recommendedModelId: "m1", models: [{ id: "m1", label: "M1", value: "m1" }] },
+    },
+    create: () => ({ probe, start: () => { throw new Error("not used"); } }) as never,
+  }) as never;
+  const ng = (code: string) => async (): Promise<ProbeResult> => ({ available: false, code, reason: "x" }) as never;
+  const up = async (): Promise<ProbeResult> => ({ available: true });
+  // [場面, plugin, probe の答えを古くするか, agents.check の code, 断りの理由]
+  const cases: Array<[string, AgentPlugin, boolean, string, string | undefined]> = [
+    ["認証が無い", mk(ng("auth_missing")), false, "auth_missing", "auth-missing"],
+    ["probe の答えが古い", mk(up), true, "probing", "preparing"],
+    ["catalog が無い（取得失敗かは判別できない）", mk(up, true), false, "catalog_unavailable", undefined],
+    ["実行 file が無い（7 つの理由に対応が無い）", mk(ng("executable_missing")), false, "executable_missing", undefined],
+  ];
+  for (const [name, plugin, stale, code, reason] of cases) {
+    const r = await rig(() => ({ pluginVersion: "1.2.3", catalogRevision: 7 }));
+    let t = 1000;
+    const host = createAgentHost({ config: r.deps.config, log: () => {}, now: () => t, registry: createRegistry([plugin]) });
+    try {
+      await host.start();
+      if (stale) t += 2 * PROBE_INTERVAL_MS + 1;
+      const chk = host.check("codex", "m1", { requireModel: true });
+      assert.equal(chk.ok, false, `${name}: 前提（check が通らない）`);
+      assert.equal((chk as { code?: string }).code, code, `${name}: 前提の code`);
+      (r.deps as { agents: unknown }).agents = host;
+      await r.run(r.input({ agentSelection: v2("1.2.3", 7), requestId: "req-u2" }));
+      assert.equal(r.sent.length, 1, name);
+      const b = r.sent[0] as unknown as Record<string, unknown>;
+      assert.equal(b.status, "failed", name);
+      assert.match(String(b.content ?? ""), /unavailable-plugin/, name);
+      assert.equal(b["request-id"], "req-u2", name);
+      if (reason === undefined) assert.equal("refusal-reason" in b, false, name);
+      else assert.equal(b["refusal-reason"], reason, name);
+      assert.equal(await stateStore(r.ws).findByWorkerId("w-v2a"), undefined, `${name}: 記録を作らない`);
+    } finally { host.stop(); await r.done(); }
+  }
 });
