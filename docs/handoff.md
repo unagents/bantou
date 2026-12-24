@@ -2142,3 +2142,14 @@ Resume notes for the session developing bantou (compact / session switch).
   - 残作業・阻害要因: 上の (1)(3)(4)(6) の扱いは sam / sam-http の判断待ち。Draft PR #168 の本文にはこの変更をまだ書いていない。
   - 再開の手順: `cd wt-bt-k-a-91 && git status -sb && git log --oneline -4` → `mcp__agent-messenger__check_messages` → 指示が来たら `connect.ts` 31〜47 行と、呼ぶ側の `kuroco-agent.ts` 135 行・`kuroco-conversation.ts` 169〜170 行から始める。SDK driver の失敗を調べるなら `cd packages/agent-bridge && node --import tsx --test test/plugins/jai/sdk-driver.test.ts` から。
   - 数字: 変更なし（9fe98ff7）の全試験 exit=1 tests 1106 pass 1105 fail 1 ／変更ありの sdk-driver.test.ts 単独 3 回（exit/pass fail）= 1/pass 17 fail 1 | 1/pass 17 fail 1 | 1/pass 17 fail 1 | 
+
+- **更新（2026-12-24T02:53Z）— env の扱いを「空の env だけ外す・値の入った env は断る」へ直した（jai-BT-K-A、worktree `wt-bt-k-a-91`、branch `feat/kuroco-rc2-integration-91`）。02:53Z の更新（env を値ごと外して作り直す）は古い状態で、この節が最新**:
+  - 経緯: sam-http の 02:51Z の指示。env を黙って落とすのは契約違反の恐れが在るので、空の env だけ省略可、値の入った env は未対応を明示して断る。認証などの env を失ったまま実行しない。
+  - 実施内容: `packages/agent-bridge/src/kuroco/connect.ts` の `createKurocoModel`。`createAgent` が「Unsupported option: env」を含む失敗を投げた時、渡した env が空（key 0 件）なら env を外して 1 回だけ作り直す。env に 1 件でも入っていれば作り直さず、`code: "kuroco_env_unsupported"`・`agent`・`modelKey`・`option: "env"`・`cause`（元の失敗）を持つ Error を投げる。文言には env の件数だけを入れ、値と key の名前は入れない。
+  - 変更ファイル: `packages/agent-bridge/src/kuroco/connect.ts`、`packages/agent-bridge/test/kuroco/connect.test.ts`（02:53Z に足した試験 1 件を置き換え）、この `docs/handoff.md`。
+  - 検証（実施）: この節の末尾の「数字」の行。走らせたのは Kuroco の試験と agent-bridge の `tsc --noEmit` だけ。
+  - 未実施・未検証: (1) この修正の後の agent-bridge の全試験（指示により走らせていない。直前の実数は、変更あり 2fe36d65 の手前で 1107 件中 1 件失敗、基点 9fe98ff7 で 1106 件中 1 件失敗、どちらも `test/plugins/jai/sdk-driver.test.ts` 114 行の同じ 1 件。原因は調べておらず、直していない）。(2) Center の typecheck、Server の typecheck、Server・Center の全試験。(3) 実物の JAI pack での実行。失敗の文言は jai-BT-K-PACK の報告の文字列に合わせただけ。(4) Server の `worker.ts` 239 行は env を常に組むので、env を受けない pack を worker で起こすと、env が空でない限りこの Error で止まる見込み（読みだけ。実行していない）。
+  - 未達: JAI を Kuroco の実経路に載せる配線はしていない。Center の `sessions.ts` 670 行は jai の会話を Kuroco の実行の対象外として断るままで、Server は `RESERVED_IDS` により id `jai` を既存の plugin で動かす。完全移行は未達。
+  - 残作業・阻害要因: JAI の pack が env を受けないまま、認証などをどの口で渡すかの設計（Kuroco の側の対応か、別の option か）が決まっていない。`onDroppedOption` は Center・Server のどちらからも渡していない（空の env を外した事は notice に出ない）。SDK driver の試験の失敗の原因。
+  - 再開の手順: `cd wt-bt-k-a-91 && git status -sb && git log --oneline -4` → `mcp__agent-messenger__check_messages` → `connect.ts` の `createKurocoModel` の catch 節と、呼ぶ側の `kuroco-agent.ts` 135 行・`kuroco-conversation.ts` 169〜170 行、jai を断る `packages/center/src/sessions.ts` 670 行から始める。
+  - 数字: ������ agent-bridge tsc exit=0

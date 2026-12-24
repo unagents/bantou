@@ -38,9 +38,15 @@ export async function createKurocoModel(req: KurocoModelRequest, sdk: Pick<Kuroc
     return await build(req.options);
   } catch (e) {
     // rc.2 の契約: env は正式な Options だが、未対応の plugin は失敗で明示する（例: JAI の pack）。
-    // その明示（Unsupported option: env）の時だけ、env を外して 1 回だけ作り直す。他の失敗・他の option はそのまま投げる。
+    // 空の env は外しても何も失わないので、その時だけ env を外して 1 回だけ作り直す。
+    // 値の入った env は黙って落とさない（認証などを失ったまま実行しない）。エージェント・モデル・option を添えて断る。
     const msg = e instanceof Error ? e.message : String(e);
-    if (req.options.env === undefined || !/Unsupported option: env(?![A-Za-z0-9_])/.test(msg)) throw e;
+    const env = req.options.env;
+    if (env === undefined || !/Unsupported option: env(?![A-Za-z0-9_])/.test(msg)) throw e;
+    const count = Object.keys(env).length;
+    if (count > 0) {
+      throw Object.assign(new Error(`kuroco sdk: エージェント ${req.agent}（モデル ${key}）は env を受けない。env（${count} 件）を外しては実行しない: ${msg}`), { code: "kuroco_env_unsupported", agent: req.agent, modelKey: key, option: "env", cause: e });
+    }
     const rest = Object.fromEntries(Object.entries(req.options).filter(([k]) => k !== "env")) as Options;
     req.onDroppedOption?.("env");
     return build(rest);

@@ -227,7 +227,7 @@ test("placeReadyKurocoArtifact: 他の配置の失敗も投げずに記録する
   assert.deepEqual(logs, ["p@0.2.0 を SDK へ配置できない: digest_mismatch（前の版の登録は残る）"]);
 });
 
-test("createKurocoModel: plugin が env を未対応と明示した時だけ、env を外して 1 回だけ作り直す", async () => {
+test("createKurocoModel: env を未対応と明示する plugin では、空の env だけ外して作り直し、値の入った env は断る", async () => {
   const info = { models: [{ key: "m", value: "v" }], defaultModel: "m" };
   const model = { query: async function* () {}, abort: async () => {} } as unknown as Model;
   const mk = (fail: (o: Options) => string | null) => {
@@ -235,17 +235,34 @@ test("createKurocoModel: plugin が env を未対応と明示した時だけ、e
     const sdk = { agents: { a: info }, async createAgent(_n: string, o: Options) { calls.push(o); const m = fail(o); if (m) throw new Error(m); return { m: () => model }; } };
     return { calls, sdk: sdk as never };
   };
-  // env を断る plugin: env だけ外して作り直す。他の option は残り、渡した options は書き換えない
-  const a = mk((o) => ("env" in o ? "create_failed: Unsupported option: env" : null));
+  const noEnv = (o: Options): string | null => ("env" in o ? "create_failed: Unsupported option: env" : null);
+  // 空の env: 外して 1 回だけ作り直す。他の option は残り、渡した options は書き換えない
+  const a = mk(noEnv);
   const dropped: string[] = [];
-  const options: Options = { cwd: "/w", env: { A: "1" }, permissionMode: "default" };
-  assert.equal(await createKurocoModel({ agent: "a", options, onDroppedOption: (k) => dropped.push(k) }, a.sdk), model);
+  const empty: Options = { cwd: "/w", env: {}, permissionMode: "default" };
+  assert.equal(await createKurocoModel({ agent: "a", options: empty, onDroppedOption: (k) => dropped.push(k) }, a.sdk), model);
   assert.equal(a.calls.length, 2);
-  assert.deepEqual(a.calls[0], { cwd: "/w", env: { A: "1" }, permissionMode: "default" });
   assert.deepEqual(a.calls[1], { cwd: "/w", permissionMode: "default" });
   assert.equal("env" in a.calls[1]!, false);
-  assert.deepEqual(options.env, { A: "1" });
+  assert.deepEqual(empty.env, {});
   assert.deepEqual(dropped, ["env"]);
+  // 値の入った env: 作り直さず、エージェント・モデル・option を添えて断る
+  const b = mk(noEnv);
+  const droppedB: string[] = [];
+  const options: Options = { cwd: "/w", env: { A: "1" }, permissionMode: "default" };
+  await assert.rejects(createKurocoModel({ agent: "a", options, onDroppedOption: (k) => droppedB.push(k) }, b.sdk), (e: unknown) => {
+    const x = e as Error & { code?: string; agent?: string; modelKey?: string; option?: string; cause?: unknown };
+    assert.equal(x.code, "kuroco_env_unsupported");
+    assert.equal(x.agent, "a");
+    assert.equal(x.modelKey, "m");
+    assert.equal(x.option, "env");
+    assert.match(x.message, /Unsupported option: env/);
+    assert.ok(x.cause instanceof Error);
+    return true;
+  });
+  assert.equal(b.calls.length, 1);
+  assert.deepEqual(droppedB, []);
+  assert.deepEqual(options.env, { A: "1" });
   // env を受ける plugin: 1 回だけ、env 付きのまま
   const ok = mk(() => null);
   await createKurocoModel({ agent: "a", options }, ok.sdk);
@@ -253,16 +270,16 @@ test("createKurocoModel: plugin が env を未対応と明示した時だけ、e
   assert.deepEqual(ok.calls[0]!.env, { A: "1" });
   // 他の option の未対応・env で始まる別の名前・他の失敗は、作り直さずにそのまま投げる
   for (const msg of ["Unsupported option: sandbox", "Unsupported option: environment", "boom"]) {
-    const b = mk(() => msg);
-    await assert.rejects(createKurocoModel({ agent: "a", options }, b.sdk), new RegExp(msg));
-    assert.equal(b.calls.length, 1, msg);
+    const c = mk(() => msg);
+    await assert.rejects(createKurocoModel({ agent: "a", options: empty }, c.sdk), new RegExp(msg));
+    assert.equal(c.calls.length, 1, msg);
   }
   // env を渡していない時は作り直さない
-  const c = mk(() => "Unsupported option: env");
-  await assert.rejects(createKurocoModel({ agent: "a", options: { cwd: "/w" } }, c.sdk), /Unsupported option: env/);
-  assert.equal(c.calls.length, 1);
-  // 作り直しは 1 回だけ（env を外しても同じ失敗なら投げる）
   const d = mk(() => "Unsupported option: env");
-  await assert.rejects(createKurocoModel({ agent: "a", options }, d.sdk), /Unsupported option: env/);
-  assert.equal(d.calls.length, 2);
+  await assert.rejects(createKurocoModel({ agent: "a", options: { cwd: "/w" } }, d.sdk), /Unsupported option: env/);
+  assert.equal(d.calls.length, 1);
+  // 作り直しは 1 回だけ（空の env を外しても同じ失敗なら投げる）
+  const f = mk(() => "Unsupported option: env");
+  await assert.rejects(createKurocoModel({ agent: "a", options: empty }, f.sdk), /Unsupported option: env/);
+  assert.equal(f.calls.length, 2);
 });
