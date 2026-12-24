@@ -332,7 +332,7 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
           const reqId = kind === "launch" && selection.version === 2 && input.requestId !== undefined && input.requestId !== "" ? input.requestId : undefined;
           const reason = chk.code === "auth_missing" ? "auth-missing" as const
             : chk.code === "probing" ? "preparing" as const
-            : chk.code === "not_allowed" ? "disabled" as const
+            // not_allowed は agents.allowed に無いだけで、明示の無効化か許可の範囲外かを区別できないので refusal-reason を載せない（request-id と content だけ。disabled は明示の無効化を確認できた時だけ）
             : chk.code === "unknown" ? "unsupported" as const
             : undefined;
           if (!aborted) await send({ status: "failed", ...(reqId !== undefined ? { "request-id": reqId, ...(reason !== undefined ? { "refusal-reason": reason } : {}) } : {}), content: `worker を起こさなかった（unavailable-plugin）: ${chk.message}` });

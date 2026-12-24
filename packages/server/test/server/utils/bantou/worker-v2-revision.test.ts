@@ -129,7 +129,8 @@ test("version 2 の launch: unavailable-plugin の断りは request-id を常に
   const ok = () => ({ pluginVersion: "1.2.3", catalogRevision: 7 });
   const cases: Array<[string, string[] | undefined, AgentSelection, string | undefined]> = [
     ["知らない plugin", undefined, { ...v2("1.2.3", 7), pluginId: "nope" } as unknown as AgentSelection, "unsupported"],
-    ["許可していない plugin", ["claude"], v2("1.2.3", 7), "disabled"],
+    // not_allowed は明示の無効化か許可の範囲外かを区別できないので、refusal-reason を載せない（request-id と content だけ）
+    ["許可していない plugin", ["claude"], v2("1.2.3", 7), undefined],
     ["catalog に無い model（退役かは判別できない）", undefined, { ...v2("1.2.3", 7), modelId: "zzz" } as unknown as AgentSelection, undefined],
   ];
   for (const [name, allowed, sel, reason] of cases) {
