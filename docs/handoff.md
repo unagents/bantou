@@ -824,3 +824,26 @@ Resume notes for the session developing bantou (compact / session switch).
 - 阻害要因: 作業した host に Project の鍵も SDK の取得元の設定も無い。sam の次の指示（test の題名を直すか、Draft を解除するか、#89・#116 との merge の順）が未着。
 - この追記の commit の扱い: PR の branch へ push し、統合候補へ merge して push し、sam へ知らせる。その結果と CI はこの文書には書き足さない（docs だけの commit）。下の再開の手順 1・2 で読み取る。
 - 再開の手順: 1) `git ls-remote --heads origin fix/jai-project-auth-117 integ/jai-112-117-d543a develop` と各 worktree の `git log -1 --format='%h %p'` を照らす。develop が 543a60d4 から進んでいたら、新しい develop の上で統合候補を作り直す（#113、#118 の順に merge）。2) `gh pr checks 118 --repo unagents/bantou` と `gh run list --repo unagents/bantou --branch integ/jai-112-117-d543a` で CI を見る（統合候補は push だけでは CI が流れないので、要る時は `gh workflow run pr-checks.yml --ref integ/jai-112-117-d543a`）。3) agent-messenger の `check_messages` で sam の返事を読み、指示に従う。Draft の解除と merge は sam の指示が在るまでしない。
+
+## #160 Claude のモデルの一覧が 3 件しか出ない（2026-12-24、BT-CLAUDE-LIST）
+
+- 対象: worktree `wt-bt-claude-list-160`、branch `fix/claude-model-list-160`（base は origin/develop e3b57eec）。依頼は agent-messenger の sam-http。
+- 原因（確認済み）: 3 件の出所は `packages/agent-bridge/src/plugins/claude/models.json` の固定 3 行（sonnet / opus / haiku）。main・develop・v0.1.127・Kuroco 親候補（0508baf6）で同じ blob。Codex は `refreshCodexCatalog` で実行時の一覧を足すが、Claude には同じ経路が無かった。claude の control の initialize の答えの `models` は保存するだけで使う所が無かった。
+- 実施内容:
+  - agent-bridge: `src/plugins/claude/model-list.ts`（initialize の models を catalog に合わせる純関数。固定 3 行の id と recommendedModelId = sonnet は残し、label は displayName）と `model-list-fetch.ts`（`claudeCatalogWithModelList`。claude を stream の形で 1 回起こし、initialize を 1 回だけ送る。prompt は送らない。成功・失敗・時間切れのどれでも止める。失敗は固定の一覧 + extraError）を新規に足し、`index.ts` から export。
+  - center: `agent-catalogs.ts` に `refreshClaudeCatalog`・`setClaudeCatalogSource`・`CLAUDE_CATALOG_MIN_INTERVAL_MS`（10 分。失敗は前の一覧のまま、理由は log）。`graphql/resolvers/query.ts` の agents から呼び、`daemon.ts` が今の実行 file を渡す（未設定・使えない時は取らない）。
+- 変更 file: `packages/agent-bridge/src/plugins/claude/{index.ts,model-list.ts,model-list-fetch.ts}`、`packages/agent-bridge/test/plugins/claude/{model-list.test.ts,model-list-fetch.test.ts,fixtures/fake-claude-models.mjs}`、`packages/center/src/{agent-catalogs.ts,daemon.ts,graphql/resolvers/query.ts}`、`packages/center/test/agent-catalog-refresh.test.ts`、`docs/handoff.md`。
+- 検証（実施済み）:
+  - agent-bridge と center の `tsc --noEmit` は rc=0（center は `packages/protocol` を build した後）。`git diff --check` は rc=0。
+  - `model-list.test.ts` + `catalog.test.ts` は tests 13・pass 13。`model-list-fetch.test.ts` は tests 5・pass 5。center の `agent-catalog-refresh.test.ts` + `agent-model-graphql.test.ts` は tests 8・pass 8。
+  - agent-bridge の全件（`npm test`）: 変更ありは tests 1076・pass 1075・fail 1、変更を外した状態（`git stash -u`）は tests 1065・pass 1064・fail 1。落ちるのは両方とも `test/plugins/jai/sdk-driver.test.ts` の「SDK driver: 子が stdin だけを閉じて生きている時…not_sent」（114 行目の待ちが event timeout）。
+  - center の全件（`node scripts/test.mjs`）: node の組は tests 3611・pass 3536・fail 4・skipped 71、bun の組は 11 pass・4 fail・3 errors。どちらも変更を外した状態で同じ失敗（node の組は同じ 4 件、bun の組は失敗の名前の差 0 行）。
+  - 本物の claude 2.1.357 で取得の口を prompt 無しで 1 回起こした: 1775ms、extraError 無し、固定 3 件 → 15 件（default / opus / fable / sonnet / haiku と版つきの id 10 件）、recommended は sonnet。
+- 未実施・未確認:
+  - desktop の画面での表示と、足された値（default・fable・版つきの id）での session の起動。
+  - 上の `sdk-driver.test.ts` の 1 件と center の基点から在る失敗の原因の調査。`sdk-driver.test.ts` の単独の実行もしていない（作業中の記録にある「単独 3 回 pass」は `claude/stream-driver.test.ts` を流した結果で、この試験の結果ではない）。
+  - Kuroco 移行版（`packages/agent-plugin/claude/manifest.json` は Sonnet・sonnet の 2 key だけ）への反映。この branch では変えていない。
+  - 独立レビュー、CI の結果。
+- 既知の限界: 一覧は種類ごとに 1 つ（名前つき agent ごとの CLAUDE_CONFIG_DIR の差は見ない）。center を起こし直した後は、最初の取り直しが済むまで固定の 3 件。
+- 残っていた process（止めていない）: pid 13654（`close-decided.test.ts` の fixture `resume-hang.mjs`、09:21:22 JST 開始、親 1。誰が起こしたかは未確認）と、ほかの worktree の `fake-claude-supervisor.mjs` 8 個。
+- 再開の手順: 1) `git ls-remote --heads origin fix/claude-model-list-160 develop` と `git -C wt-bt-claude-list-160 log -1 --format='%h %p'` を照らす。2) `gh pr list --repo unagents/bantou --head fix/claude-model-list-160` で PR と CI を読む。3) desktop で一覧と起動を確かめる。4) Kuroco 移行版へ同じ取得を入れるかを sam に確かめる。

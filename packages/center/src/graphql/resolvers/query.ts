@@ -6,7 +6,7 @@ import type { GraphqlContext } from "../context.js";
 import type { NamedAgent } from "../../named-agents.js";
 import type { AgentAuthView } from "../../agent-auth.js";
 import { executableFor, listAgents, settleProbesForList } from "../../agents/registry.js";
-import { catalogFor, refreshCodexCatalog } from "../../agent-catalogs.js";
+import { catalogFor, refreshClaudeCatalog, refreshCodexCatalog } from "../../agent-catalogs.js";
 import { appVersion } from "../../version.js";
 import { SESSION_NAME } from "../../sessions.js";
 import { describeSystemInstructions } from "../../system-instructions.js";
@@ -82,6 +82,8 @@ export const queryResolvers: Record<string, Resolver> = {
     // 一覧を開いた時: Codex の追加のモデルを裏で取り直す（待たない。間隔・失敗の決まりは refreshCodexCatalog）
     const codex = listAgents().find((a) => a.id === "codex");
     if (codex?.available) refreshCodexCatalog({ codexPath: executableFor("codex", { path: "claude", source: "PATH" }).path });
+    // Claude も同じ（#160）。実行 file は daemon が渡した口から引く（未設定なら取らない）
+    if (listAgents().find((a) => a.id === "claude")?.available) refreshClaudeCatalog();
     return listAgents().map((a) => {
       const cat = catalogFor(a.id);
       return { ...a, models: (cat?.models ?? []).map((m) => ({ id: m.id, label: m.label })), recommendedModelId: cat?.recommendedModelId ?? null, catalogAvailable: cat !== null, catalogReason: cat ? null : "モデルの一覧を用意できない（選べない）" };
