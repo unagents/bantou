@@ -18,6 +18,8 @@ export interface AgentPluginEntry {
   lastError: string | null;
   /** The adopted version's manifest models. null before adoption. */
   models: AgentPluginModels | null;
+  /** The Kuroco SDK ledger's answer for this agent (key / value / defaultModel), as the SDK returns it. null if not in the ledger. */
+  agentModels: AgentPluginAgentModels | null;
   /** The adopted version's manifest settings schema. null while the manifest cannot be read. */
   settingsSchema: AgentPluginSettingsSchema | null;
   /** Last time a newer version was looked for (epoch ms). */
@@ -27,6 +29,8 @@ export interface AgentPluginEntry {
 }
 /** Kuroco's ModelInfo (provisional contract): `default` may be absent on every model, and the list may be empty. */
 export type AgentPluginModels = { id: string; displayName: string; default?: boolean }[];
+/** Kuroco SDK's AgentInfo (rc.2): `key` is the unique reference key that doubles as the display name, `value` is the real model name (may repeat), `defaultModel` is a key. */
+export type AgentPluginAgentModels = { models: { key: string; value: string }[]; defaultModel: string };
 /** Kuroco's settings: key -> definition (no enum, `default` optional, `required` optional). */
 export type AgentPluginSettingsSchema = Record<string, { type: "string" | "number" | "boolean"; default?: string | number | boolean; required?: boolean; values?: (string | number | boolean)[] }>;
 export type AgentPluginSettingField = { key: string } & AgentPluginSettingsSchema[string];
@@ -91,7 +95,11 @@ export function parseSettingField(f: AgentPluginSettingField, input: string | bo
 }
 
 /** The models line of a row: the manifest's models with the default marked; null before adoption. */
-export function modelsLabel(m: AgentPluginModels | null): string | null {
+export function modelsLabel(m: AgentPluginModels | null, agent: AgentPluginAgentModels | null = null): string | null {
+  // The SDK ledger wins when it has this agent: show the key (the display name), the real name when it differs, and mark the default key.
+  if (agent && agent.models.length) {
+    return agent.models.map((x) => `${x.key === x.value ? x.key : `${x.key} [${x.value}]`}${x.key === agent.defaultModel ? "（既定）" : ""}`).join(", ");
+  }
   if (!m || !m.length) return null;
   return m.map((x) => (x.default ? `${x.displayName}（既定）` : x.displayName)).join(", ");
 }

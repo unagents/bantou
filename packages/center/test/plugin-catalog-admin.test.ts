@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { openPluginCatalogStore } from "../src/plugin-catalog-store.ts";
 import { createPluginCatalogAdmin, type PluginAdopter } from "../src/plugin-catalog-admin.ts";
 import { bootstrapPluginCatalog } from "../src/plugin-catalog-bootstrap.ts";
+import { createKurocoAgentLedger } from "../src/kuroco-port.ts";
 import { mutationResolvers } from "../src/graphql/resolvers/mutation.js";
 import { queryResolvers } from "../src/graphql/resolvers/query.js";
 import type { GraphqlContext } from "../src/graphql/context.js";
@@ -271,5 +272,85 @@ describe("管理者の操作は現行に対して変える部分だけを当て�
       assert.equal(t.store.snapshot().plugins[0]!.pluginVersion, "2.0.0");
       assert.equal(t.admin.list().plugins.length, 1);
     } finally { t.done(); }
+  });
+});
+
+describe("利用側（Kuroco SDK）の台帳照会 agentModels（#83）", () => {
+  const info = { models: [{ key: "Fast", value: "m-1" }, { key: "m-2", value: "m-2" }], defaultModel: "m-2" };
+  function sdkOf(agents: () => Record<string, unknown>) {
+    const calls: string[] = [];
+    const sdk = {
+      get agents() { calls.push("agents"); return agents(); },
+      loadAgent: async () => { calls.push("loadAgent"); },
+      createAgent: async () => { calls.push("createAgent"); return {}; },
+    };
+    return { sdk, calls };
+  }
+  it("SDK の AgentInfo をそのまま一覧に出す。照会は読むだけで、loadAgent・createAgent を呼ばず revision も変えない", async () => {
+    const d = tmp();
+    const store = openPluginCatalogStore({ file: join(d, "c.json") });
+    const { sdk, calls } = sdkOf(() => ({ zeta: info }));
+    const admin = createPluginCatalogAdmin({ store, agentModels: createKurocoAgentLedger(sdk as never) });
+    try {
+      await store.mutate([{ op: "upsert", plugin: plugin("zeta") as never }, { op: "upsert", plugin: plugin("alpha") as never }]);
+      const rev = store.snapshot().revision;
+      const file = readFileSync(join(d, "c.json"), "utf8");
+      const v = await (queryResolvers as any).agentPluginCatalog(null, {}, ctx(admin));
+      const by = new Map<string, any>(v.plugins.map((p: any) => [p.pluginId, p]));
+      assert.deepEqual(by.get("zeta").agentModels, info);
+      assert.equal(by.get("alpha").agentModels, null); // 台帳に無い名前
+      admin.list();
+      assert.equal(store.snapshot().revision, rev);
+      assert.equal(readFileSync(join(d, "c.json"), "utf8"), file);
+      assert.ok(calls.length > 0 && calls.every((c) => c === "agents"), `呼ばれた口: ${calls.join(",")}`);
+    } finally { rmSync(d, { recursive: true }); }
+  });
+  it("照会の口が無ければ null。照会が失敗しても一覧は止めず、その行を null にして log に出す", async () => {
+    const d = tmp();
+    const store = openPluginCatalogStore({ file: join(d, "c.json") });
+    const logs: string[] = [];
+    try {
+      await store.mutate([{ op: "upsert", plugin: plugin("zeta") as never }]);
+      assert.equal(createPluginCatalogAdmin({ store }).list().plugins[0]!.agentModels, null);
+      const { sdk } = sdkOf(() => { throw new Error("manifest が壊れている"); });
+      const l = createPluginCatalogAdmin({ store, agentModels: createKurocoAgentLedger(sdk as never), log: (m) => logs.push(m) }).list();
+      assert.equal(l.plugins.length, 1);
+      assert.equal(l.plugins[0]!.agentModels, null);
+      assert.ok(logs.some((m) => /台帳照会に失敗（zeta）.*manifest が壊れている/.test(m)), logs.join(" | "));
+    } finally { rmSync(d, { recursive: true }); }
+  });
+  it("採用待ち（準備中）の行は agentModels が null", async () => {
+    const t = setup(() => new Promise(() => {}) as never);
+    try {
+      const v = await t.admin.add({ pluginId: "zeta", source: src });
+      assert.equal(v.plugins[0]!.state, "preparing");
+      assert.equal(v.plugins[0]!.agentModels, null);
+    } finally { t.done(); }
+  });
+  it("登録・削除・再起動を通して台帳は読むだけ。再起動の後も同じ採用状態と agentModels を返し、照会は revision も file も変えない", async () => {
+    const d = tmp();
+    const file = join(d, "c.json");
+    const { sdk, calls } = sdkOf(() => ({ zeta: info }));
+    const boot = () => createPluginCatalogAdmin({ store: openPluginCatalogStore({ file }), pendingFile: join(d, "p.json"), adopt: adopter, agentModels: createKurocoAgentLedger(sdk as never) });
+    const pick = (p: any) => ({ pluginId: p.pluginId, enabled: p.enabled, state: p.state, pluginVersion: p.pluginVersion, agentModels: p.agentModels });
+    try {
+      const a1 = boot();
+      const v0 = await a1.add({ pluginId: "zeta", source: src });
+      assert.equal(v0.plugins[0]!.agentModels, null);
+      await a1.idle();
+      const l1 = a1.list();
+      assert.equal(l1.revision, 1);
+      assert.deepEqual(l1.plugins[0]!.agentModels, info);
+      const before = readFileSync(file, "utf8");
+      const a2 = boot(); // 再起動
+      const l2 = a2.list(); a2.list();
+      assert.equal(l2.revision, 1);
+      assert.deepEqual(l2.plugins.map(pick), l1.plugins.map(pick));
+      assert.equal(readFileSync(file, "utf8"), before);
+      const l3 = await a2.remove("zeta");
+      assert.equal(l3.revision, 2);
+      assert.deepEqual(l3.plugins, []);
+      assert.ok(calls.length > 0 && calls.every((c) => c === "agents"), "呼ばれた口: " + calls.join(","));
+    } finally { rmSync(d, { recursive: true }); }
   });
 });

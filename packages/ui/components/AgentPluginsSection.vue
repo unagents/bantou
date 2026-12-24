@@ -70,7 +70,7 @@ async function saveSettings(e: AgentPluginEntry) {
           <span class="text-cork-muted" data-testid="agent-plugin-version">採用版: {{ versionLabel(e) }}</span>
         </div>
         <span class="text-cork-muted break-all" data-testid="agent-plugin-source">{{ sourceLabel(e.source) }}</span>
-        <span v-if="modelsLabel(e.models)" class="text-cork-muted" data-testid="agent-plugin-models">モデル: {{ modelsLabel(e.models) }}</span>
+        <span v-if="modelsLabel(e.models, e.agentModels)" class="text-cork-muted" data-testid="agent-plugin-models">モデル: {{ modelsLabel(e.models, e.agentModels) }}</span>
         <span v-if="lastCheckLabel(e.lastCheckAt)" class="text-cork-muted" data-testid="agent-plugin-lastcheck">新版の確認: {{ lastCheckLabel(e.lastCheckAt) }}</span>
         <p v-if="e.updateError" class="text-cork-danger-text whitespace-pre-wrap" data-testid="agent-plugin-update-error">新版は採用せず現行を維持: {{ e.updateError }}</p>
         <p v-if="e.lastError" class="text-cork-danger-text whitespace-pre-wrap" data-testid="agent-plugin-error">{{ e.lastError }}</p>
