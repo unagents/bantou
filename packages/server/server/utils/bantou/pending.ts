@@ -32,6 +32,7 @@ function parseJob(v: unknown): PendingJob | undefined {
     (i.model !== undefined && !isStr(i.model)) ||
     (i.workerArgs !== undefined && !isWorkerArgs(i.workerArgs)) ||
     (i.agentSelection !== undefined && !isAgentSelection(i.agentSelection)) ||
+    (i.requestId !== undefined && !isStr(i.requestId)) ||
     (i.providerSessionId !== undefined && !isStr(i.providerSessionId)) ||
     (i.schema !== undefined && !isSchemaDiscovery(i.schema)) ||
     (i.centerName !== undefined && !isStr(i.centerName)) ||

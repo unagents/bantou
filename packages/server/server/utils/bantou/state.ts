@@ -29,6 +29,8 @@ export interface WorkerState {
   worker_args?: string[];
   /** launch の agentSelection（2.5.0。版・pluginId・modelId・空の option）。無ければ旧い形（Claude の model / worker_args）。旧い記録は読み替えない。旧い版の server は無視して読める。 */
   agent_selection?: AgentSelection;
+  /** launch の requestId（version 2 の launch）。同じ cap の同じ requestId の launch を 2 回起こさない為の鍵。無ければ照合しない。旧い記録には無い。 */
+  request_id?: string;
   /** provider 側の会話の id（再開に使う。無ければ session_id）。 */
   provider_session_id?: string;
   last_started_at: string | null;
@@ -62,6 +64,7 @@ export function parseWorkerState(d: unknown): WorkerState | undefined {
     (o.worker_args !== undefined && !isWorkerArgs(o.worker_args)) ||
     (o.schema !== undefined && !isSchemaDiscovery(o.schema)) ||
     (o.agent_selection !== undefined && !isAgentSelection(o.agent_selection)) ||
+    (o.request_id !== undefined && !isString(o.request_id)) ||
     (o.provider_session_id !== undefined && !isString(o.provider_session_id)) ||
     !isNullableString(o.last_started_at) ||
     !isNullableString(o.last_finished_at)
@@ -79,6 +82,7 @@ export function parseWorkerState(d: unknown): WorkerState | undefined {
     ...(o.model !== undefined ? { model: o.model } : {}),
     ...(o.worker_args !== undefined ? { worker_args: o.worker_args } : {}),
     ...(o.agent_selection !== undefined ? { agent_selection: o.agent_selection } : {}),
+    ...(o.request_id !== undefined ? { request_id: o.request_id } : {}),
     ...(o.provider_session_id !== undefined ? { provider_session_id: o.provider_session_id } : {}),
     last_started_at: o.last_started_at,
     last_finished_at: o.last_finished_at,

@@ -132,6 +132,17 @@ export function createWorkQueue(o: QueueOptions): WorkQueue {
 
   return {
     submit(job) {
+      // 同じ cap の同じ requestId の launch が待ちか稼働中なら、後から来た方は入れない（二重起動の防止。requestId の無い launch は今のまま）
+      const rid = job.kind === "launch" ? job.input?.requestId : undefined;
+      if (rid !== undefined && [...launches, ...running].some((j) => j !== job && j.kind === "launch" && j.parentId === job.parentId && j.input?.requestId === rid)) {
+        log(`同じ requestId の launch は queue に入れない: worker_id=${job.workerId} parent_id=${job.parentId}`);
+        try {
+          job.cancelled?.();
+        } catch (e) {
+          log(`queue に入れなかった知らせで例外: ${e instanceof Error ? e.message : String(e)}`);
+        }
+        return;
+      }
       (job.kind === "reply" ? replies : launches).push(job);
       try {
         job.queued?.();

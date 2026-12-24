@@ -54,6 +54,11 @@ export interface WorkerDeps {
   config: Config;
   /** plugin（Claude を含む）の registry と許可。launch / reply は全部この入口の plugin の worker で動かす。 */
   agents: AgentHost;
+  /**
+   * その plugin の、今 Server が採用している版と catalog の rev（Center から受けた写しの物。持ち主は daemon）。採用していなければ undefined。
+   * version 2 の launch は、起こす前に selection の pluginVersion / catalogRevision とこれを突き合わせる。省略時は照合しない。
+   */
+  adopted?: (pluginId: string) => { pluginVersion: string; catalogRevision: number } | undefined;
   /** worker の bash 道具の URL（/mcp）。未起動なら undefined。 */
   mcpUrl: () => string | undefined;
   /** cap（parent-id の名前）へ、ふつうの agent-messenger の message を送る（delivery pull、meta 無し）。 */
@@ -98,6 +103,8 @@ export interface WorkerRunInput {
   workerArgs?: string[];
   /** 2.5.0: この worker の agent と model（launch の agentSelection。reply の起こし直しでは記録の物）。無ければ今までの Claude の経路（model / workerArgs）。 */
   agentSelection?: AgentSelection;
+  /** launch の requestId（version 2 の launch。reply の起こし直しでは記録の物）。同じ cap の同じ requestId の launch は 1 回だけ起こす。無ければ今まで通り。 */
+  requestId?: string;
   /** 再開に使う provider の会話の id（plugin の worker。state の物）。 */
   providerSessionId?: string;
   mode: RunMode;
@@ -300,6 +307,14 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
       set.add(p);
     };
     try {
+      // 同じ requestId の launch を別の worker が既に受けている（稼働済み・終了済み・再起動をまたいだ再送）: 起こさない。report も送らない（先の worker の結果が 1 回だけ届く）
+      if (kind === "launch" && input.requestId !== undefined) {
+        const dup = (await states.list(input.parentId)).find((st) => st.request_id === input.requestId && st.worker_id !== input.workerId);
+        if (dup !== undefined) {
+          log(`同じ requestId の launch は起こさない: worker_id=${input.workerId} parent_id=${input.parentId} 先の worker_id=${dup.worker_id}`);
+          return;
+        }
+      }
       // tracker の用意も try の中（例外でも finally で記録を消す）
       const tracker = ensureTracker();
       tracker.setWaiting(false);
@@ -317,6 +332,16 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
           return;
         }
         if (chk.modelValue !== undefined) modelValue = chk.modelValue;
+        // version 2 の launch: 選ばれた版 / rev が、今の採用版 / rev と同じ時だけ起こす（違う版で黙って動かさない）。reply の起こし直しは記録の版のまま動かすので照合しない
+        if (kind === "launch" && selection.version === 2 && deps.adopted !== undefined) {
+          const now = deps.adopted(plug);
+          if (now === undefined || now.pluginVersion !== selection.pluginVersion || now.catalogRevision !== selection.catalogRevision) {
+            log(`版 / rev が合わない launch を断る: worker_id=${input.workerId} plugin=${plug} 指定=${selection.pluginVersion}@${selection.catalogRevision} 採用=${now === undefined ? "無し" : `${now.pluginVersion}@${now.catalogRevision}`}`);
+            beginSettle();
+            if (!aborted) await send({ status: "failed", content: `worker を起こさなかった（revision-unmatched）: plugin ${plug} の指定 ${selection.pluginVersion}（rev ${selection.catalogRevision}）は、今の採用版${now === undefined ? "に無い" : ` ${now.pluginVersion}（rev ${now.catalogRevision}）と違う`}` });
+            return;
+          }
+        }
       }
       state = {
         worker_id: input.workerId,
@@ -329,6 +354,7 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
         model: modelValue,
         ...(input.workerArgs !== undefined ? { worker_args: input.workerArgs } : {}),
         ...(selection !== undefined ? { agent_selection: selection } : {}),
+        ...(input.requestId !== undefined ? { request_id: input.requestId } : {}),
         ...(input.providerSessionId !== undefined ? { provider_session_id: input.providerSessionId } : {}),
         last_started_at: startedAt,
         last_finished_at: null,
@@ -454,6 +480,8 @@ export function resumeInput(hit: WorkerHit, prompt: string, sender?: string): Wo
     // 起こし直しでも launch の時の workerArgs を付ける（launch の後に画面の値を変えても、その worker の引数は変えない）
     ...(st.worker_args !== undefined ? { workerArgs: st.worker_args } : {}),
     ...(st.agent_selection !== undefined ? { agentSelection: st.agent_selection } : {}),
+    // 起こし直しでも記録の requestId を持ち回る（state は起こす度に入力から書き直すため、落とすと二重起動の照合が効かなくなる）
+    ...(st.request_id !== undefined ? { requestId: st.request_id } : {}),
     ...(st.provider_session_id !== undefined ? { providerSessionId: st.provider_session_id } : {}),
     mode: "resume",
     sessionId: st.session_id,
