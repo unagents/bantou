@@ -632,3 +632,19 @@ export function checkCatalogSyncNotice(ctx: CatalogCheckContext, from: string, n
   const a = ctx.applied;
   return { ok: true, action: a !== undefined && a.catalogId === notice.catalogId && notice.revision <= a.revision ? "up-to-date" : "ask" };
 }
+
+/**
+ * 2.6.1: read a launch refusal from the server's failed report to the cap (`request-id` + `refusal-reason`).
+ * Returns it only when status is "failed", `request-id` is a non-empty string and `refusal-reason` is a LaunchRefusalReason.
+ * The caller must still match `requestId` with a launch it is waiting on; otherwise it is a plain failed report.
+ */
+export function readLaunchRefusal(body: unknown): { requestId: string; reason: LaunchRefusalReason } | undefined {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return undefined;
+  const o = body as Record<string, unknown>;
+  if (o.status !== "failed") return undefined;
+  const requestId = o["request-id"];
+  const reason = o["refusal-reason"];
+  if (typeof requestId !== "string" || requestId.length === 0) return undefined;
+  if (!isLaunchRefusalReason(reason)) return undefined;
+  return { requestId, reason };
+}
