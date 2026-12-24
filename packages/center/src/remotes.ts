@@ -91,6 +91,8 @@ export interface RemoteRecord {
   /** 最後の launch に付けた選択（2.5.0 の agentSelection）のエージェントとモデルの id。選択を付けない launch では無い。 */
   pluginId?: string;
   modelId?: string;
+  /** 最後の launch が version 2 の選択だった時の、その launch の requestId（2.6.1）。server の断り（failed の report の request-id）と cap が突き合わせる。version 1・選択なしの launch では無い。 */
+  requestId?: string;
   /** 登録の id で指されて名前に直した launch の、その id（最後の 1 つ）。server が起動し直して id が替わった後も、その id で指されればこの控えを引く。一覧には出さない。 */
   launchedAs?: string;
   createdAt: string;
@@ -149,6 +151,8 @@ export interface RemoteSendResult {
   remote_id: string;
   server: string;
   model?: string;
+  /** version 2 の選択で送った launch の requestId（2.6.1）。server の断り（failed の report の request-id）と突き合わせる。version 1・選択なしの launch では無い。 */
+  requestId?: string;
   sent: true;
 }
 
@@ -504,7 +508,7 @@ export function createRemoteManager(opts: {
           server: r.server,
           serverName: r.server,
           ...(typeof r.model === "string" ? { model: r.model } : {}),
-          ...(isValidPluginId(r.pluginId) && isValidModelId(r.modelId) ? { pluginId: r.pluginId, modelId: r.modelId } : {}),
+          ...(isValidPluginId(r.pluginId) && isValidModelId(r.modelId) ? { pluginId: r.pluginId, modelId: r.modelId, ...(typeof r.requestId === "string" && r.requestId !== "" ? { requestId: r.requestId } : {}) } : {}),
           ...(typeof r.launchedAs === "string" ? { launchedAs: r.launchedAs } : {}),
           createdAt: typeof r.createdAt === "string" ? r.createdAt : new Date(nowMs()).toISOString(),
         });
@@ -628,7 +632,7 @@ export function createRemoteManager(opts: {
         if (++tries >= MAX_RESELECT) throw stopped("settings-changed", `server「${server}」へ送る間に、この session のエージェントの選択が替わり続けたので止めた。もう一度送ってほしい`);
       }
       }
-      const agent = checked === undefined ? undefined : { pluginId: checked.agentSelection.pluginId, modelId: checked.agentSelection.modelId };
+      const agent = checked === undefined ? undefined : { pluginId: checked.agentSelection.pluginId, modelId: checked.agentSelection.modelId, ...(checked.requestId !== undefined ? { requestId: checked.requestId } : {}) };
       let rec = find(input.owner, server);
       if (!rec) {
         rec = { remote_id: remoteIdOf(parentId, server), session: input.owner, server, serverName: server, ...(model !== undefined ? { model } : {}), ...agent, createdAt: new Date(nowMs()).toISOString() };
@@ -639,6 +643,7 @@ export function createRemoteManager(opts: {
         else delete rec.model;
         delete rec.pluginId;
         delete rec.modelId;
+        delete rec.requestId;
         Object.assign(rec, agent);
       }
       if (server !== input.server) {
@@ -651,7 +656,7 @@ export function createRemoteManager(opts: {
       wake();
       opts.memoryEvents?.task(input.owner, { capId: parentId, taskId: newLaunchId(), goal: input.prompt });
       log(`remote launch: parent-id=${parentId} server=${server} model=${model ?? "(指定なし)"}${agent !== undefined ? ` agent=${agent.pluginId}/${agent.modelId}` : ""}`);
-      return { remote_id: remoteIdOf(parentId, server), server, ...(model !== undefined ? { model } : {}), sent: true };
+      return { remote_id: remoteIdOf(parentId, server), server, ...(model !== undefined ? { model } : {}), ...(checked?.requestId !== undefined ? { requestId: checked.requestId } : {}), sent: true };
     },
 
     async stop({ owner, server: given }) {

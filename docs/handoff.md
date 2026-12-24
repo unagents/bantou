@@ -2153,3 +2153,17 @@ Resume notes for the session developing bantou (compact / session switch).
   - 残作業・阻害要因: JAI の pack が env を受けないまま、認証などをどの口で渡すかの設計（Kuroco の側の対応か、別の option か）が決まっていない。`onDroppedOption` は Center・Server のどちらからも渡していない（空の env を外した事は notice に出ない）。SDK driver の試験の失敗の原因。
   - 再開の手順: `cd wt-bt-k-a-91 && git status -sb && git log --oneline -4` → `mcp__agent-messenger__check_messages` → `connect.ts` の `createKurocoModel` の catch 節と、呼ぶ側の `kuroco-agent.ts` 135 行・`kuroco-conversation.ts` 169〜170 行、jai を断る `packages/center/src/sessions.ts` 670 行から始める。
   - 数字: agent-bridge connect.test.ts exit=0 tests 20 pass 20 fail 0／Center conversation-kuroco 2 file exit=0 tests 20 pass 20 fail 0／Server kuroco-agent・kuroco-agent-host exit=0 tests 13 pass 13 fail 0／agent-bridge tsc exit=0（この行は 02:53Z の書き込みで shell の変数展開の誤りにより壊れていたので、同じ実行の stdout の実数で書き直した）
+
+### 追記: launch の断りの突き合わせ（requestId を cap へ返す）（2026-12-24 JST。上の「PR 先の取り込み」より新しい。この節が #135 の最新）
+
+- branch・worktree: `feat/center-launch-refusal-135`（worktree `wt-bt-k-exec-135`）。基点は `feat/kuroco-rc2-integration-91` の 64226eb8（`readLaunchRefusal` 入り）。PR #158（head ce9d1239）は MERGED 済みで、この追記はその後の別 branch。
+- 確認できた事実: Server の断り（failed の report の `request-id` / `refusal-reason`、2.6.1）は Center を通らず cap へ直接届く（Center は転送しない）。そのため Center の src に `readLaunchRefusal` を呼ぶ箇所は作っていない。`daemon.ts` の `catalog` の連結は統合 branch に既に在り、手元では足していない。
+- 実施内容: version 2 の選択で送った launch の `requestId` を、cap が断りと突き合わせられるように返して控える。
+  - `packages/center/src/remotes.ts`: `RemoteSendResult.requestId`（remote_send の返り値）、`RemoteRecord.requestId`（控え。remote_list に出る）、控えの読み込みで `requestId` を保つ、version 1・選択なしの launch に替わると控えから消す。
+  - `packages/center/src/system-instructions.ts`: cap への指示を 1 行追加（request-id が自分の待っている requestId と一致する時だけ断りとして扱う。一致しない物・無い物は今まで通りの failed の report）。
+  - `packages/center/test/remote-agents.test.ts`: 試験を 1 件追加（返り値・控え・version 1 で消える事）。
+- 検証（実施済み）: `packages/center` の `bun run typecheck` 終了コード 0。`node --import tsx --test` で system-instructions・agent-instructions・remotes*・remote-agent*・server-link* の試験 250 件すべて通過。
+- 未実施: center の試験の全体、実 Server との接続（断りの report が実際に cap へ届き、cap が突き合わせる事）、2.6.0 と 2.6.1 候補の混在の接続、desktop の画面が `requestId` の増えた控えを読める事の確認、独立レビュー。
+- 残作業・阻害要因: cap（LLM）が指示文どおりに突き合わせるかは指示文に頼っており、機械的な検査は無い。`refusal-reason` の無い断り（request-id と content だけ）も同じ規則で扱う文にしたが、理由別の再試行（revision-unmatched を同じ requestId で再確認）は Center の道具に無い（remote_send は毎回新しい requestId を作る）。要否は sam / BT-K-A の判断待ち。
+- 避ける範囲: `sessions.ts` 657〜680 行と `agents/kuroco-conversation.ts`（BT-K-A が編集予定）。
+- 再開の手順: `cd wt-bt-k-exec-135 && git status --short && git log --oneline -3` で状態を確かめ、この branch の PR の状態を `gh pr list --head feat/center-launch-refusal-135` で見る。上の試験は `cd packages/center && bun run typecheck && node --import tsx --test test/remote-agents.test.ts test/system-instructions.test.ts`。
