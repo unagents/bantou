@@ -2499,3 +2499,38 @@ Resume notes for the session developing bantou (compact / session switch).
 2. `git ls-remote origin feat/jai-kuroco-wiring-91 feat/kuroco-rc2-integration-91` で両 branch の先頭を確かめる（この節の commit は親 branch へは入れていない。親への取り込みは Sam の許可を得てから通常の FF で行う）。
 3. Server remote・pack の接合を流すなら、先に 203 の `servers`・`remoteAgentServers` を読み取りの query（`.scratch/bt-k-jai/gql-ro.mjs`）で確かめる。
 - (a) この節を書く直前の `git ls-remote origin`: 親 `feat/kuroco-rc2-integration-91` = `d54701d7400c91acf901337152df621c15745145`、`feat/jai-kuroco-wiring-91` = `d54701d7400c91acf901337152df621c15745145`。
+
+### 2026-12-24 05:3xZ 更新（その 4）: 203 の Server remote・pack の接合は未実施のまま停止（jai-BT-K-A。この節が最新）
+
+対象: worktree `wt-bt-k-a-91`。sam-http の 05:21Z の指示のうち「MCP 以外の Server remote / pack 実接合を先行」に対する結果。受入は流していない。203 への操作は読み取りだけ。
+
+#### 確認できた事実（読み取りだけ）
+
+- 検証用 Center（`http://192.168.1.203:17910/graphql`、版 0.1.127-jaisdk0101.1）への読み取りの query: `servers` は 0 件、`remoteAgentServers` は `{"brokerError":null}`（下位の欄を選んだ query は表示部分の例外で読めていない）。
+- 検証用 Center の log（03:30:18Z の起動時）: 「設定読込 … (projects=0 servers=0 …)」「remote-control は起動しない: projects が 0 件」「remote の控えを読込: 0 件」。`~/bantou-verify/state/center.json` の key は `brokerUrl`・`port`・`logDir`・`workspace` の 4 つ。
+- 203 の Server: process は `bantou@0.15.2 --config /opt/bantou-server/config.json`（`--supervise` と `--serve`）。`systemctl is-active bantou-server` は active、`systemctl --user is-active bantou-server` は inactive。`~/bantou-verify` の下に Server らしき物は見当たらなかった（深さ 3 の find）。
+- 203 の user unit は `bantou-center`・`bantou-verify-broker`・`bantou-verify-center` の 3 つが一覧に出た。listen は 17910（検証用 Center）と 127.0.0.1:17901（検証用 broker）。
+- 203 の `~/bantou-verify/bt-k-a/pack/` に `jai-linux-x64.tar.gz`（6919571 byte）と `jai-linux-x64.evidence.json`（1073 byte）が在る。同じ場所に `SHA256SUMS`・`SOURCE`・`manifest*.json` の名前の file は見当たらなかった（深さ 4 の find）。
+
+#### 流さなかった理由
+
+- 検証用 Center に Server が 1 件もつながっていない。remote の session の受入には、既存の `/opt/bantou-server` の Server を検証用 Center へ向けるか、検証用の Server を新しく立てる必要がある。前者は既存環境の変更、後者は 203 への新しい常駐物の追加になり、どちらも今回の許可（既承認の隔離 Center、既存本番変更なし）に含まれるかを確認できていない。
+- pack を載せた状態での接合を検証用 Center でどう流すか（Center に pack を渡す設定の場所）は調べていない。
+
+#### 未実施・未確認
+
+- Server 経由（remote）の session、pack を載せた状態での接合、差分受入。
+- 実 MCP の項目（JAI 側の 0.10.2 待ち、不合格のまま）。
+- 道具を使う発話、複数 turn の発話、model を切り替えた後の発話。
+
+#### 変更ファイル・残っている物
+
+- repo: この節の追記だけ（`docs/handoff.md`）。この節と「その 3」の commit は `feat/jai-kuroco-wiring-91` にだけ在り、親 `feat/kuroco-rc2-integration-91` へは入れていない（親への FF の許可は d54701d7 までだった）。
+- 203: 「その 2」「その 3」の節の物から増減なし。
+- 手元: `.scratch/bt-k-jai/gql-ro-servers.mjs`（読み取りの query、mode 600）。
+
+#### 再開の手順
+
+1. agent-messenger の `check_messages` で Sam・sam-http の返信を読む（問い合わせ中: remote の受入に使う Server をどう用意するか、この節までの commit を親へ FF してよいか）。
+2. `git ls-remote origin feat/jai-kuroco-wiring-91 feat/kuroco-rc2-integration-91` で両 branch の先頭を確かめる。
+3. Server の用意の方針が決まったら、203 の `servers` が 1 件以上になったことを `.scratch/bt-k-jai/gql-ro.mjs` で確かめてから、`accept-jai-say-203.mjs` を土台に remote の session の受入を書く。信頼の確認へ答えると `conversation-trust.json` が変わるので、流した後に backup（`conversation-trust.json.bak-btk-20261224T051851Z`）と sha256 を比べて戻す。
