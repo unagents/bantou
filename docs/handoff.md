@@ -2254,3 +2254,53 @@ Resume notes for the session developing bantou (compact / session switch).
   - 変更ファイル: この `docs/handoff.md` だけ。
   - 残作業・阻害要因: 上の未実施 1〜4 は sam の指示待ち。
   - 再開の手順: `cd wt-bt-k-a-91 && git status -sb && git fetch origin feat/kuroco-rc2-integration-91 && git rev-list --left-right --count HEAD...FETCH_HEAD` → `mcp__agent-messenger__check_messages` → 指示が在れば `shasum -a 256 ../.scratch/bt-k-jai/plugin-wt-sdk0101/dist/jai-linux-x64.tar.gz` で pack を確かめてから 203 の再実行へ進む。
+
+### 2026-12-24 04:56Z 更新: 候補側の実 MCP 受入は不合格（直前の「02:4xZ 更新」の節より新しい。実 MCP 受入についてはこの節が最新。jai-BT-K-A、worktree wt-bt-k-a-91、branch feat/jai-kuroco-wiring-91、HEAD cb2cd539）
+
+契機: sam-http の 04:45Z の指示（候補側の SDK 0.10.1・統合ルートに限り、mcpServers → 取得した tool.description / inputSchema → モデル API に渡る tool 定義 → 実 call を確認。JAI core / SDK 自身の欠落が見えたら Sam へ報告し、Bantou で独自上書きしない。pack 実証は既存隔離のみ、本番無変更）。
+
+#### 実施内容
+
+- 203（192.168.1.203）の既存の隔離場所 `~/bantou-verify/bt-k-a` で、候補 pack（linux-x64、sha256 先頭 1a7c3ee15057）を `env -i`・検証用 HOME で使い、試験を 2 本流した。
+  - `mcp-203.mjs`: plugin + Kuroco runtime 経由。Server の buildOptions と同じ変換（配列 → 名前を key にした record）で `mcpServers` を渡した。
+  - `sdk-203.mjs`: plugin と Kuroco を通さず、pack 内の `vendor/agent-sdk`（@jai-tools/agent-sdk@0.10.1）の `query` を直接呼んだ。options は plugin と同じ（agent・model=gpt-6.1-sol・project・keepRooms=false・canUseTool=allow）に `mcpServers` 2 件を足した。
+- MCP server は試験 script の中に立てた 2 つ（127.0.0.1 の Streamable HTTP、node の子 process の stdio）。それぞれ道具 1 つ（`bt_k_probe_http` / `bt_k_probe_stdio`）を返す。説明文にしか無い値（code）と schema の enum にしか無い値（mode）を引数に要求し、prompt には値を書かない。
+
+#### 確認できた事実（sdk-203.out）
+
+- query 2 回とも `run.completed`。
+- 両 server が受けた要求は `initialize` → `notifications/initialized` → `tools/list` だけ。`tools/call` は 0 回。
+- 呼べる道具名を列挙させた query の答えに `bt_k_probe_*` は無かった（列挙されたのは `functions.bash`・`functions.read_file` など 23 個と `multi_tool_use.parallel`）。
+- 道具を呼べと指示した query の答えは「道具なし」。`tool.*` の event 0 件、`canUseTool` の呼び出し 0 件。
+- event は `query.ready`・`run.started`・`turn.started`・`text.delta`・`checkpoint.saved`・`run.completed` だけで、警告・失敗の event は無かった。
+- plugin + Kuroco 経由（mcp-203.out）も不合格だった。
+- 試験後、203 の既存 unit（bantou-verify-center・bantou-verify-broker・bantou-center）は active、試験 process の残りは 0。
+
+#### 判定と範囲
+
+- 不合格: SDK は MCP server へ接続して `tools/list` までは取るが、その道具がモデルから見えていない。description・inputSchema の欠落以前に、道具そのものが届いていない。
+- plugin と Kuroco を通さなくても再現するので、欠落は plugin・統合ルートより下（SDK の native addon か JAI の API 側）にある。どちらかは未特定。
+- `tools/list` の取得とモデルへの受け渡しは SDK の JS（`dist/*.js`）には無く、native addon（`native/jai-addon.linux-x64.node`）の中にある。addon の文字列に出る source path は `packages/io/src/mcp.rs`・`packages/io/src/mcp_config.rs`・`packages/core/src/tool_registry.rs`・`packages/core/src/tools.rs`・`packages/io/src/chat/client.rs`。binary しか無いので行番号は出せていない。
+- Bantou 側での独自上書き・回避の実装はしていない（指示どおり）。
+
+#### 未確認・未実施
+
+- モデル API へ実際に送られた request の tools（JS からは読めない）。
+- SDK 定義の道具（`createSdkToolServer`）での同じ試験、別の agent・model・harness 指定での挙動、macOS の addon。
+- 現行 203 配備版での原因特定（BT-K-UI の担当。重複させていない）。
+
+#### 変更ファイル
+
+- repo: この節の追記だけ（`docs/handoff.md`）。code の変更なし。
+- repo の外に置いた一時物: 手元 `.scratch/bt-k-jai/` の `mcp-203.mjs`・`mcp-203.out`・`sdk-203.mjs`・`sdk-203.out`、手元 `/tmp/bt-k-a-addon.str`、203 の `~/bantou-verify/bt-k-a/` の `mcp-203.mjs`・`sdk-203.mjs`（前回からの `real-203.mjs`・`pack`・`rt` も残っている）。203 の隔離場所の戻し方は `rm -rf ~/bantou-verify/bt-k-a`。
+
+#### 報告と残作業
+
+- Sam（peer `sam`）へ証跡つきで報告済み（JAI 担当に source での確認を依頼したい旨を含む）。返信はまだ読んでいない。
+- 残作業: JAI 担当の回答待ち。#135・#85 の実起動・pack 受入は、この不合格が解けるまで MCP の項目を合格にできない。
+
+#### 再開の手順
+
+1. agent-messenger の `check_messages` で Sam・sam-http の返信を読む。
+2. 追加の切り分けを指示されたら、`.scratch/bt-k-jai/sdk-203.mjs` を元に（例: `createSdkToolServer` の道具を足す）、203 の `~/bantou-verify/bt-k-a` で `env -i HOME=$HOME/bantou-verify/home PATH=/usr/bin:/bin LC_ALL=C node sdk-203.mjs` を流す。
+3. 修正版の SDK が出たら、候補 pack を作り直して `mcp-203.mjs`（plugin + Kuroco 経由）で受入をやり直す。
