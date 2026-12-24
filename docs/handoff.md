@@ -2118,3 +2118,16 @@ Resume notes for the session developing bantou (compact / session switch).
   5. 旧版混在の test（`npm run test:version-mix`）は公開版の取得が済んでおらず、合否の根拠が無い。
   6. PR #168 を draft から外す・merge する判断は sam / sam-http に在る。
 - 再開の手順: `cd wt-bt-k-a-91 && git status -sb && git log --oneline -4` → `gh pr view 168 --repo unagents/bantou --json isDraft,state,headRefOid,mergeable` → `mcp__agent-messenger__check_messages` で sam / sam-http の指示を読む → 指示が在る物だけ進める（追加修正は 02:30Z の指示で止めている）。
+
+- **更新（2026-12-24T02:39Z）— #90 で報告された「Unsupported option: env」が Bantou のどの経路に当たるかの読み（code の読みだけ。実行はしていない。jai-BT-K-A、worktree `wt-bt-k-a-91`、branch `feat/kuroco-rc2-integration-91`、読んだ時の HEAD 8485d843）**:
+  - 経緯: jai-BT-K-PACK の #90 実 pack 受入の報告（02:34Z）に「JAI plugin は `createAgent` の options に `env` が在ると Unsupported option: env（category=start、code=create_failed）で失敗する。`cwd` だけなら通った」と在った。sam-http の指示で追加修正は止めているので、code・試験は変えていない。
+  - 読んだ事実:
+    - Server: `packages/server/server/utils/bantou/kuroco-agent.ts` 77 行は `req.env` が定義されている時だけ Options に `env` を載せる。`worker.ts` 239 行は `env` を常に組むので、Kuroco の配置済みエージェントを worker で起こす時は Options に `env` が載る。
+    - Server: `kuroco-agent.ts` 204・218 行の `RESERVED_IDS`（`claude`・`codex`・`jai`）により、台帳に同じ id の物が在っても Kuroco の物は載せず、既存の plugin を使う。
+    - JAI の既存の経路: `packages/agent-bridge/src/plugins/jai/common.ts` 119〜126 行で `env` は子 process の env として渡り、SDK へ渡す options（135〜144 行）と `session-child.ts` 134〜137 行の `sdk.query` の options に `env` は無い。`packages/center/src/agents/jai` と `packages/agent-bridge/src/plugins/jai` に `kuroco` の文字は 0 件。
+    - Center: `packages/center/src/agents/kuroco-conversation.ts` 139 行は常に `env: req.env` を載せる。`kurocoAgent` を呼ぶのは `agents/claude/conversation.ts` 48 行と `agents/codex/conversation.ts` 58 行（`overrides.kuroco` が在る時）だけ。
+  - 読みから言える事（未検証）: 今の branch では、id `jai` の実行は Kuroco の Model の作成を通らない。報告の失敗に当たり得るのは、Kuroco の JAI pack を `jai` 以外の id で配置して `agents.allowed` に入れ、Server の worker で起こす場合。
+  - 未確認: (1) 上の場合に実際に失敗するか（実行していない）。(2) Kuroco の Claude・Codex の pack が `env` 付きの Options を受けるか（#90 の報告は `createAgent({})` と実 query の合否だけで、渡した options は書かれていない）。(3) Codex の実 query の未達（reason 不明）と `env` の関係。
+  - 変更ファイル: この `docs/handoff.md` だけ。
+  - 残作業・阻害要因: JAI の pack を Kuroco の経路で使う設計にするなら、`env` を落とすか別の口で渡すかの判断が要る（sam / sam-http の指示待ち。勝手に直さない）。他の残作業は直前の更新のまま。
+  - 再開の手順: `cd wt-bt-k-a-91 && git status -sb && git log --oneline -4` → `mcp__agent-messenger__check_messages` → 指示が来たら `kuroco-agent.ts` 69〜86 行の `buildOptions` と `kuroco-conversation.ts` 137〜145 行から始める。
