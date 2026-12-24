@@ -2021,3 +2021,15 @@ Resume notes for the session developing bantou (compact / session switch).
   - 未検証: CI、Linux、実 plugin での起動、Center から version 2 の launch を送る通しの経路（`startDaemon` と実 broker を通す試験は足していない）。
   - 状態: origin の `feat/kuroco-rc2-integration-91` は 5334d895。この追記の前の時点で、ローカルは 3 commit 先・0 commit 後ろ（d9f9f1d3 959d2faa 1caa6682 ）と、この追記の commit。push の許可を確認できているのは 5334d895 までで、それより後は未 push。
   - 再開の手順: `mcp__agent-messenger__check_messages` で sam / sam-http の返事を読む → push の許可が在れば `git push origin feat/kuroco-rc2-integration-91`（force なし）の後に `git ls-remote` で head を確かめる → 残りの未検証（実経路・Linux・CI）は指示に従う。
+- 更新（Center → Server の version 2 の通し試験、2026-12-24 JST。この節の上の「Center から version 2 の launch を送る通しの経路（`startDaemon` と実 broker を通す試験は足していない）」より新しい）:
+  - 実施: `packages/center/test/remote-agent-link.test.ts` に試験を 2 件足した（commit bd92f2b6、変更は試験 file 1 つだけ）。rig に `v2: { center, server }` の口を足し、workspace に `centers.json`（Center の登録）と `catalog.json`（カタログのコピー）を置き、Center 側の manager に `catalog`・`newRequestId`・`center` を渡す。Server は `startDaemon`、broker は試験内の loopback（実 broker ではない）。
+    - m: Center と Server の採用版（codex 1.0.0）と revision（3）が合う → Codex だけが動き、launch の agentSelection は version 2・pluginVersion・catalogRevision を持ち、requestId が載る。
+    - n: revision が Center 4・Server 3 → Server が断り、failed の report が 1 回、`request-id` と `refusal-reason: revision-unmatched` が載る。どのエージェントも動かない。
+  - 確認できた事実: Server は `center` の無い launch を受けると Center の登録を消し、続けてカタログのコピーを捨てる。このため version 2 の場面では launch に `center` を載せないと revision-unmatched になる（試験の rig で 1 度この失敗を踏んだ）。
+  - 検証（成功、macOS）: `cd packages/center && node --import tsx --test --test-timeout=60000 test/remote-agent-link.test.ts` は tests 17・pass 17・fail 0。`bun run typecheck` は rc=0。n は Server の log の「指定=1.0.0@4 採用=1.0.0@3」の断りも確認した。
+  - 未検証・未解決（完了ではない）:
+    - `packages/center` の全体の `node scripts/test.mjs` は、`center` を載せる修正の前に 1 度流しただけで rc=1（並べて流す組は tests 4119・fail 5）。m 以外の 4 件（ensureNoBrowser の権限、一時チャットのモデル 2 件、macOS の外への書き込み）は今回触っていない file の試験で、変更前から落ちるかは未確認。修正後の全体の流し直しはしていない。
+    - bun の組は変更前の状態（stash）でも 11 pass・4 fail・3 errors（`node:sqlite` が無い、など）。原因は調べていない。
+    - CI、Linux、実 plugin での起動、実 broker を通す経路。Center の受け側（断りを読んで同じ requestId で確かめ直す経路）は未実装のまま。
+  - 状態: origin の `feat/kuroco-rc2-integration-91` は 61a3765a。ローカルは bd92f2b6 とこの追記の commit が未 push。この 2 件の push の許可は確認していない。
+  - 再開の手順: `cd wt-bt-k-a-91 && git status -sb && git log --oneline -4` → `mcp__agent-messenger__check_messages` で sam / sam-http の返事を読む → push の許可が在れば `git push origin feat/kuroco-rc2-integration-91`（force なし）の後に `git ls-remote` で head を確かめる → `cd packages/center && node scripts/test.mjs` を流し直し、落ちる 4 件が bd92f2b6 の前（61a3765a）でも落ちるかを比べる。
