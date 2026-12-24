@@ -2153,3 +2153,21 @@ Resume notes for the session developing bantou (compact / session switch).
   - 残作業・阻害要因: JAI の pack が env を受けないまま、認証などをどの口で渡すかの設計（Kuroco の側の対応か、別の option か）が決まっていない。`onDroppedOption` は Center・Server のどちらからも渡していない（空の env を外した事は notice に出ない）。SDK driver の試験の失敗の原因。
   - 再開の手順: `cd wt-bt-k-a-91 && git status -sb && git log --oneline -4` → `mcp__agent-messenger__check_messages` → `connect.ts` の `createKurocoModel` の catch 節と、呼ぶ側の `kuroco-agent.ts` 135 行・`kuroco-conversation.ts` 169〜170 行、jai を断る `packages/center/src/sessions.ts` 670 行から始める。
   - 数字: agent-bridge connect.test.ts exit=0 tests 20 pass 20 fail 0／Center conversation-kuroco 2 file exit=0 tests 20 pass 20 fail 0／Server kuroco-agent・kuroco-agent-host exit=0 tests 13 pass 13 fail 0／agent-bridge tsc exit=0（この行は 02:53Z の書き込みで shell の変数展開の誤りにより壊れていたので、同じ実行の stdout の実数で書き直した）
+
+- **更新（2026-12-24T04:05Z）— JAI の会話を Kuroco の Model で動かす分岐を Center に入れた（jai-BT-K-A、worktree `wt-bt-k-a-91`、branch `feat/jai-kuroco-wiring-91`、基点 64226eb8。local だけで push していない）。直前の 02:53Z の節の「未達: JAI を Kuroco の実経路に載せる配線はしていない」は Center の会話の道については古い状態で、この節が最新。Server の側は変えていない**:
+  - 経緯: sam-http の 03:50Z・03:56Z の指示（Codex pack の model の整合は jai-BT-K-PACK、JAI 配線は並列で継続）。
+  - 実施内容:
+    - `packages/center/src/sessions.ts` 670 行: Kuroco を採用した session の種類の断りから `jai` を外した（claude・codex・jai 以外は今までどおり断る）。
+    - `packages/center/src/agents/jai/conversation.ts`: `overrides.kuroco` が在る時は、子 process（jai-session）を起こさず、claude・codex と同じく `createRegistry` + `createAgentConversation` + `kurocoAgent` で動かす。manifest は id `jai`・transport `native-sdk` をこの file の中に直に書いた（agent-bridge の jai の plugin の manifest は使っていない）。request には `cwd`・`modelValue`（起動の組み立ての model）・`env: jaiChildEnv(i.env)`・`instructions`・`permissionPolicy`・`resumeRef` を載せる。`overrides.kuroco` が無い時の道は変えていない。
+    - `packages/center/test/conversation-kuroco-sessions.test.ts`: jai の試験 1 件を追加。rig の `namedAgentInfo` に `jai` を足した。JAI の SDK が無い host でも通る様、試験の間だけ `descriptorOf("jai").probe` を差し替えて終わりに戻す（`session-agent-option.test.ts` と同じ方法）。
+  - 検証（実施・合格。SDK は偽物）: `conversation-kuroco-sessions.test.ts` 5/5、`conversation-kuroco.test.ts`・`session-agent-option.test.ts` 19/19、jai の既存の試験 5 file（`jai-supervisor`・`jai-adapter`・`jai-context-usage`・`jai-mcp-transport`・`agent-catalog-jai`）47/47、`kuroco-port-values.test.ts`・`kuroco-sdk.test.ts` 3/3、Center の `bun run typecheck`（`tsc --noEmit`）exit 0。
+  - 未実施・未検証:
+    1. 実物の JAI pack での実行。試験は偽の SDK で、実 pack・実 API では 1 回も動かしていない。
+    2. env の扱い。この分岐は `jaiChildEnv(i.env)` を request の env に載せる。`createKurocoModel`（02:53Z の節）は、pack が「Unsupported option: env」を返し、かつ env に 1 件でも値が在る時は `kuroco_env_unsupported` で断る。jai-BT-K-PACK の 02:34Z の報告どおり JAI pack が env を受けないなら、実 pack ではこの分岐の起動が断られる見込み（code の読みからの推定。実行で確かめていない）。認証などをどの口で渡すかは未決のまま。
+    3. Center の全試験、agent-bridge の全試験、Server の試験・typecheck はこの変更の後に走らせていない。
+    4. 一時チャットは Kuroco を採用した session では断るまま（`sessions.ts` 573 行。変えていない）。
+    5. manifest の capabilities（`usage: false` など）は実 pack の能力と照らしていない。`modelValue` は Kuroco の Options に写す先が無く、`kurocoAgent` の notice に出るだけ。
+    6. Server は `RESERVED_IDS` により id `jai` を既存の plugin で動かすまま。
+  - 変更ファイル: `packages/center/src/agents/jai/conversation.ts`、`packages/center/src/sessions.ts`、`packages/center/test/conversation-kuroco-sessions.test.ts`、この `docs/handoff.md`。
+  - 残作業・阻害要因: 上の 1・2 が実経路の合否を決める。env の設計（空で渡す・別の option・pack の側の対応）は sam / sam-http の判断待ち。この branch を `feat/kuroco-rc2-integration-91`（Draft PR #168）へ入れるか、別 PR にするかも判断待ち。Codex pack の model の整合は jai-BT-K-PACK が `fix/codex-pack-model-90` で担当（gpt-6.3-astra を明示既定値、実 API の成功は未達）。
+  - 再開の手順: `cd wt-bt-k-a-91 && git status -sb && git log --oneline -4`（branch は `feat/jai-kuroco-wiring-91`）→ `mcp__agent-messenger__check_messages` → `cd packages/center && node --import tsx --test test/conversation-kuroco-sessions.test.ts` で 5/5 を確かめる → env の判断が来たら `agents/jai/conversation.ts` の request の `env` の行と `packages/agent-bridge/src/kuroco/connect.ts` の `createKurocoModel` の catch 節から始める。

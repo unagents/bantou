@@ -11,6 +11,7 @@ import { after, before, test } from "node:test";
 import { parseConfig, type ProjectConfig } from "../src/config.js";
 import type { RcStatus, RemoteControlSupervisor } from "../src/remote-control.js";
 import { type SavedSession } from "../src/sessions.js";
+import { descriptorOf } from "../src/agents/registry.js";
 import { createStartedManager as createSessionManager } from "./helpers/started-manager.js";
 import { createJsonListStore, createJsonObjectStore } from "../src/store.js";
 import type { Message, Options, PromptInput } from "@kuroco/contract";
@@ -102,7 +103,7 @@ function rig(kurocoChoice: (s: Asked) => KurocoLaunchChoice | undefined) {
     centerStore: createJsonObjectStore(join(dir, "center-settings.json"), () => {}),
     log: (m: string) => void logs.push(m),
     waitMs: 0,
-    namedAgentInfo: (id: string) => (id === "claude" || id === "codex" ? { kind: id, name: id, isDefault: true } : null),
+    namedAgentInfo: (id: string) => (id === "claude" || id === "codex" || id === "jai" ? { kind: id, name: id, isDefault: true } : null),
     conversation: {
       claudePath: process.execPath,
       prefixArgs: [FAKE_CLAUDE],
@@ -156,6 +157,29 @@ test("#135 採用した codex の session は、受け取った model の key �
   await until(() => r.texts("kc1").includes("kuroco:やあ"));
   assert.deepEqual(r.tui.calls, []);
   await r.mgr.delete("kc1");
+});
+
+test("#135 採用した jai の session は、子 process（jai-session）を起こさず、受け取った agent 名の Kuroco の Model で動く", async (t) => {
+  // JAI の SDK（非公開）は無い host が在る。ここで見るのは Kuroco の分岐なので、JAI は使える物とする（session-agent-option.test.ts と同じ差し替え。終わりに戻す）
+  const jai = descriptorOf("jai")!;
+  const realProbe = jai.probe;
+  jai.probe = async () => ({ ok: true, path: "/fake/jai-addon.node", source: "config" });
+  t.after(() => { jai.probe = realProbe; });
+  const { sdk, log } = fakeSdk();
+  const r = rig((s) => (s.kind === "jai" ? { ok: true, agent: "demo", sdk } : undefined));
+  await r.mgr.create({ name: "kj1", agent: "jai" });
+  await until(() => r.sup("kj1")?.state === "ready");
+  assert.deepEqual(log.created, ["demo"]);
+  assert.equal(r.asked.length, 1, "起動 1 回につき解決は 1 回");
+  assert.equal(r.asked[0]?.kind, "jai");
+  assert.equal(typeof log.options[0]?.canUseTool, "function", "許可の問いは今の approval へ繋がる");
+  assert.equal(await r.mgr.conversationSend?.("kj1", "もしもし"), true);
+  await until(() => r.texts("kj1").includes("kuroco:もしもし"));
+  assert.equal(r.events("kj1").filter((e) => e.kind === "user_message").length, 1, "user_message は center の 1 つだけ");
+  await until(() => r.sup("kj1")?.sessionId === "ks1");
+  assert.equal(r.logs.some((m) => m.includes("Kuroco の実行を組めない")), false, "jai は断られない");
+  assert.deepEqual(r.tui.calls, [], "端末の道は使わない");
+  await r.mgr.delete("kj1");
 });
 
 test("#135 採用していない session（解決が undefined）は今の道のまま。SDK は呼ばれない", async () => {

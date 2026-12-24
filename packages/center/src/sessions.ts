@@ -667,7 +667,7 @@ export function createSessionManager(opts: {
       }
       if (kc && !kc.ok) why = kc.error || "agent 名・model の key を解決できない";
       else if (kc && !kc.agent) why = "agent 名が空";
-      else if (kc && kind !== "claude" && kind !== "codex") why = `${kind} の会話は Kuroco の実行に対応していない`;
+      else if (kc && kind !== "claude" && kind !== "codex" && kind !== "jai") why = `${kind} の会話は Kuroco の実行に対応していない`;
       if (why !== undefined) {
         log(`会話の起動を組めない（Kuroco の実行を組めない）: ${rec.name} ${why}`);
         convError.set(rec.name, `起動失敗: Kuroco の実行を組めない: ${why}`);
