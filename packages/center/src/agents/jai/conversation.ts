@@ -49,7 +49,8 @@ export function createJaiConversation(i: ConversationCreateInput): ConversationS
         profileRef: "",
         // Kuroco の Model は modelKey で決まる。起動の組み立ての model は写す先が無く、kurocoAgent が notice に出す
         modelValue: start.model ?? null,
-        env: jaiChildEnv(i.env) as Record<string, string>,
+        // jaiChildEnv（addon・SDK の場所）は旧い子 process の起動だけの物で、ここへは持ち込まない。利用者の env はそのまま渡し、未対応の時は Kuroco の接続（connect.ts）が明示して断る
+        env: Object.fromEntries(Object.entries(i.env).filter((e): e is [string, string] => typeof e[1] === "string")),
         ...(start.instructions ? { instructions: start.instructions } : {}),
         permissionPolicy: { mode: i.permissionMode },
         ...(i.resumeSessionId ? { resumeRef: i.resumeSessionId } : {}),
