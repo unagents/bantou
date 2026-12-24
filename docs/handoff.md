@@ -2006,3 +2006,12 @@ Resume notes for the session developing bantou (compact / session switch).
   2. `cd packages/server && bun run typecheck && bun run test` で上の数字を再現する。
   3. `packages/server/server/utils/bantou/agents.ts` の `check` の `code` の値を読み、7 つの理由へ対応できる物だけ `worker.ts` の断りに欄を載せる。
   4. `gh pr view 159 -R unagents/bantou --json state,mergeable,headRefOid,statusCheckRollup` で PR の状態を読む。push は sam の指示を確かめてから。
+- 更新（sam への確認と PR の状態、2026-12-24 JST。この節の上の「GitHub 上の PR #159 の状態は読み直していない」「残作業 (1)〜(3)」より新しい）:
+  - 確認できた事実（`gh pr view`・`git ls-remote` の読み取り）: PR #157 は MERGED（head 42340691）。PR #159 は OPEN（head af924532、checks の報告なし、mergeable は UNKNOWN）。origin の `feat/kuroco-rc2-integration-91` は fb779245、`feat/server-worker-v2-request-85` は af924532。
+  - ローカルの未 push は 4 件（63e93b9c・3d4c6183・1efe8e8c・5334d895）と、この更新の commit。
+  - `agents.check` の `code` の値（`agents.ts` の読み取り）: unknown・not_allowed・catalog_unavailable・probing・model_required・model_unknown と、probe の code（auth_missing・permission_denied・unsupported_platform・executable_missing・session_missing・timed_out・crashed・output_invalid・provider_error）。`LaunchRefusalReason` の 7 つへの対応は `docs/protocol.md`（152 行は理由の名前だけで、運ぶ message はこの版では未定義と書く）にも Issue #85・#135 の本文にも規定が見つからない。Center の `src`・`test` と `desktop/src` に `readLaunchRefusal`・`refusal-reason` の利用は無い（grep）。
+  - **阻害要因: 下の 3 点を agent-messenger で sam へ送り、返事待ち。返事が来るまで実装の変更と push をしない。**
+    1. unavailable-plugin の断りの理由の対応。送った案: auth_missing→auth-missing、probing→preparing、not_allowed→disabled、unknown→unsupported、model_unknown→model-retired、catalog_unavailable→fetch-failed、他は欄を載せず content の文だけ。案は未承認で、未実装。
+    2. Center の受け側（断りを読んで同じ requestId で確かめ直す経路）を今回の範囲で作るか、別 Issue にするか。未実装。
+    3. 上の未 push の commit を origin の `feat/kuroco-rc2-integration-91` へ通常 push してよいか。
+  - 再開の手順: `mcp__agent-messenger__check_messages` で sam（または sam-http）の返事を読む → 1 の返事に従って `worker.ts` 331 行の断りに欄を載せ、`worker-v2-revision.test.ts` か近い試験に検査を足し、`cd packages/server && bun run typecheck && bun run test` を流す → 3 の許可が在れば `git push origin feat/kuroco-rc2-integration-91`（force なし）の後に `git ls-remote` で head を確かめる。
