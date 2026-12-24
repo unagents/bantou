@@ -30,7 +30,7 @@ export interface CapMessage {
 export interface CapReport {
   status: "success" | "failed";
   content: string;
-  /** 2.6.1: 起動の断りだけに載る。version 2 の選択の launch の requestId と同じ値。refusal-reason と必ず対で載せる。 */
+  /** 2.6.1: 起動の断りだけに載る。version 2 の選択の launch の requestId と同じ値。refusal-reason は理由の意味が確定する断りにだけ載る（無い時は request-id だけ）。 */
   "request-id"?: string;
   /** 2.6.1: 起動の断りの理由（protocol の LaunchRefusalReason）。content は人が読む説明で、こちらが正本。 */
   "refusal-reason"?: LaunchRefusalReason;

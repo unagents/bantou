@@ -328,7 +328,14 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
           log(`plugin の launch / reply を断る: worker_id=${input.workerId} plugin=${plug} kind=${kind}`);
           // 失敗の知らせも他の経路と同じく、server の停止の待ち（settling）に入れる
           beginSettle();
-          if (!aborted) await send({ status: "failed", content: `worker を起こさなかった（unavailable-plugin）: ${chk.message}` });
+          // 2.6.1: version 2 の選択の launch の断りは、元の requestId を常に載せる。refusal-reason は code の意味が確定する時だけ載せる（model_unknown が退役か、catalog_unavailable が取得失敗かは、この server では判別できないので載せない）。version 1・reply・requestId 無しは従来のまま
+          const reqId = kind === "launch" && selection.version === 2 && input.requestId !== undefined && input.requestId !== "" ? input.requestId : undefined;
+          const reason = chk.code === "auth_missing" ? "auth-missing" as const
+            : chk.code === "probing" ? "preparing" as const
+            : chk.code === "not_allowed" ? "disabled" as const
+            : chk.code === "unknown" ? "unsupported" as const
+            : undefined;
+          if (!aborted) await send({ status: "failed", ...(reqId !== undefined ? { "request-id": reqId, ...(reason !== undefined ? { "refusal-reason": reason } : {}) } : {}), content: `worker を起こさなかった（unavailable-plugin）: ${chk.message}` });
           return;
         }
         if (chk.modelValue !== undefined) modelValue = chk.modelValue;

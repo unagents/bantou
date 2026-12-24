@@ -26,7 +26,7 @@ const OK_TEXT = JSON.stringify({ lastType: "message", status: "ask", content: "�
 
 type Adopted = WorkerDeps["adopted"];
 
-async function rig(adopted: Adopted | null) {
+async function rig(adopted: Adopted | null, allowed: string[] = ["claude", "codex"]) {
   const ws = await mkdtemp(join(tmpdir(), "bantou-v2-rev-test-"));
   const config: Config = {
     workspace: ws,
@@ -35,7 +35,7 @@ async function rig(adopted: Adopted | null) {
     session: { ...structuredClone(DEFAULT_SESSION), claude: "/nonexistent/claude", maxParallel: 2, env: { FAKE_MODE: "ok", FAKE_TEXT: OK_TEXT } },
     update: { ...DEFAULT_UPDATE },
     extraMcp: {},
-    agents: { allowed: ["claude", "codex"] },
+    agents: { allowed },
   };
   const registry = createBuiltinRegistry({ codex: { codexPath: process.execPath, prefixArgs: [FAKE], rpcTimeoutMs: 3000 }, catalogs: { codex: catalog } });
   const host = createAgentHost({ config, log: () => {}, registry: withFakeClaude(registry, { run: async () => ({ ok: false, detail: "fake", timedOut: false, signal: null, sessionMissing: false, durationMs: 1 }) as never }, config) });
@@ -119,6 +119,48 @@ test("version 2 の launch: requestId の無い断りは、request-id も refusa
     assert.equal("request-id" in b, false);
     assert.equal("refusal-reason" in b, false);
   } finally { await r.done(); }
+});
+
+test("version 2 の launch: unavailable-plugin の断りは request-id を常に載せ、refusal-reason は意味が確定する code の時だけ載せる", async () => {
+  const ok = () => ({ pluginVersion: "1.2.3", catalogRevision: 7 });
+  const cases: Array<[string, string[] | undefined, AgentSelection, string | undefined]> = [
+    ["知らない plugin", undefined, { ...v2("1.2.3", 7), pluginId: "nope" } as unknown as AgentSelection, "unsupported"],
+    ["許可していない plugin", ["claude"], v2("1.2.3", 7), "disabled"],
+    ["catalog に無い model（退役かは判別できない）", undefined, { ...v2("1.2.3", 7), modelId: "zzz" } as unknown as AgentSelection, undefined],
+  ];
+  for (const [name, allowed, sel, reason] of cases) {
+    const r = await rig(ok, allowed);
+    try {
+      await r.run(r.input({ agentSelection: sel, requestId: "req-u" }));
+      assert.equal(r.sent.length, 1, name);
+      const b = r.sent[0] as unknown as Record<string, unknown>;
+      assert.equal(b.status, "failed", name);
+      assert.match(String(b.content ?? ""), /unavailable-plugin/, name);
+      assert.equal(b["request-id"], "req-u", name);
+      if (reason === undefined) assert.equal("refusal-reason" in b, false, name);
+      else assert.equal(b["refusal-reason"], reason, name);
+      assert.equal(await stateStore(r.ws).findByWorkerId("w-v2a"), undefined, `${name}: 記録を作らない`);
+    } finally { await r.done(); }
+  }
+});
+
+test("unavailable-plugin の断り: version 1 と requestId の無い version 2 には、request-id も refusal-reason も載せない", async () => {
+  const sels: Array<[string, AgentSelection, string | undefined]> = [
+    ["version 1", { version: 1, pluginId: "nope", modelId: "m1", agentOptions: {} } as unknown as AgentSelection, "req-v1"],
+    ["version 2・requestId 無し", { ...v2("1.2.3", 7), pluginId: "nope" } as unknown as AgentSelection, undefined],
+  ];
+  for (const [name, sel, requestId] of sels) {
+    const r = await rig(() => ({ pluginVersion: "1.2.3", catalogRevision: 7 }));
+    try {
+      await r.run(r.input({ agentSelection: sel, ...(requestId !== undefined ? { requestId } : {}) }));
+      assert.equal(r.sent.length, 1, name);
+      const b = r.sent[0] as unknown as Record<string, unknown>;
+      assert.equal(b.status, "failed", name);
+      assert.match(String(b.content ?? ""), /unavailable-plugin/, name);
+      assert.equal("request-id" in b, false, name);
+      assert.equal("refusal-reason" in b, false, name);
+    } finally { await r.done(); }
+  }
 });
 
 test("版 / rev の照合をしない場合: adopted を渡さない時、version 1 の launch、reply の起こし直し", async () => {
