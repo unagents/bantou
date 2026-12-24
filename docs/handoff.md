@@ -2080,3 +2080,18 @@ Resume notes for the session developing bantou (compact / session switch).
   - 変更ファイル: この `docs/handoff.md` だけ（code・試験の変更は無い）。
   - 残作業・阻害要因: (1) 実 SDK / 実 plugin の受入と、実際の受信先 cap での request-id の相関の確認 — 鍵・SDK の配置と実 API の利用の許可待ち（変わらず）。(2) CI・Linux。(3) `disabled` の読みの確認。(4) center 全体の試験の 4 fail の基点の確認。(5) 隔離起動の手順を repo の script にするかは未決（sam / sam-http に聞いていない）。
   - 再開の手順: `cd wt-bt-k-a-91 && git status -sb && git log --oneline -4` → `mcp__agent-messenger__check_messages` → 隔離起動をやり直すなら `/tmp/bt-mix-iso2.RX4yXb/driver.mjs` と `cfgA.json` を見本にする（消えていたら上の「隔離の形」から組み直す。pack5 が消えていたら 0.15.2 の tgz を取り直す）。
+
+### 2026-12-24 02:3xZ 更新: sam-http の 02:30Z の指示を受けて追加修正を止めた（直前の「実物の Server の daemon 2 版の混在」の節より新しい。jai-BT-K-A、worktree wt-bt-k-a-91、branch feat/kuroco-rc2-integration-91）
+
+- 受けた指示（sam-http、02:30Z、原文の要旨）: 実 daemon 2 版の隔離混在は合格範囲として再利用し、実 cap 経路は未実証と区別する。2.6.0 は能力交渉で version 2 を送らない既存経路を守る。not_allowed の件は 05934933 で修正済みで再検討不要。script 増設・Center 全件再実行・CI 追加は不要。実 API は、203 に設定済みの既存の正規認証経路を #123 側で再利用する場合に限り最小 1 往復可。この Mac に鍵が無ければ探索・移動しない。#90 / #123 担当の成果を引き取り、追加修正を止めて 11:56 JST までに候補確定・結果報告。
+- 実施: 追加修正を止めた（code・試験の変更は無い）。#90 と #123 の直近の comment 3 件、親統合枝への open PR、accept 用の branch を読んだ（読み取りだけ）。
+- 確認できた事実:
+  - #90 の直近の comment 3 件（最新は 2026-12-23T22:42Z の Sam の comment）と #123 の直近の comment 3 件（最新は 2026-12-23T00:44Z）に、Bantou Center / Server に接合した実 API 受入の結果は無い。#90 の最新の comment は「実API受入は未達」と書いている。issue の updatedAt は両方 02:27Z 台だが、何が更新されたかは見ていない。
+  - 親統合枝への open PR は #153（verify/bt-k-env-123、docs）の 1 件。origin に fix/kuroco-rc2-accept-* の branch は無い。
+  - この Mac で鍵は探していない。実 API は 1 回も呼んでいない。
+- 途中で流した物（指示の前に始めた物。合否の根拠にしない）: packages/center/test/version-mix/mix.test.ts を 1 回流し、8 件とも fail。理由は VMIX_OLD / VMIX_NPM が無い（公開版の取得が済んでいない）事で、製品の合否ではない。rig.ts は /proc の無い host（macOS）では 0.13.0 の後始末ができないとして投げる作りで、Linux で npm run test:version-mix から流す物。流した後の残り process は 0、~/.agent-messenger の一覧は変化なし、worktree は dirty=0。
+- 候補: code の候補は 05934933。それより後の commit は文書だけ（下の行に差の file を書く）。
+- 未実施・未検証: 実 SDK / 実 plugin の受入、実際の受信先 cap での request-id の相関、CI・Linux、旧版混在の test（version-mix）。
+- 残作業・阻害要因: 実 API の 1 往復は #123 側（203 の既存の正規認証経路）の担当の成果待ち。この session からは進めない。
+- 再開の手順: cd wt-bt-k-a-91 && git status -sb && git log --oneline -4 → mcp__agent-messenger__check_messages → #90 / #123 の新しい comment と accept 用の branch を読む → sam / sam-http の指示が無ければ code は変えない。
+- 05934933 から、この追記の前の HEAD までに変わった file: docs/handoff.md 
