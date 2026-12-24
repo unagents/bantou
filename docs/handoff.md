@@ -2173,7 +2173,7 @@ Resume notes for the session developing bantou (compact / session switch).
 - 作業中の失敗: `.scratch/bt-k-pack-90/cand` に仮の値の候補 pack を作る手は shell の構文 error（終了コード 2）で止まり、build と pack は走っていない。採用しない。
 - 再開の手順: 1) agent-messenger で親 jai-BT-K-A の返事を読む。2) 決まった案に沿って `fix/codex-pack-model-90` で実装する。3) `packages/agent-plugin/codex` の build・pack・test と該当の typecheck だけを流す。4) 新旧の digest・version、commit SHA、試験の実数、未検証の項目を親と sam-http へ報告する。
 
-### 2026-12-24 BT-K-PACK: Codex の固定 pack の model を snapshot から生成、版 0.1.0-rc.2（#90。この節が最新。直前の「方針の決定待ちで中断」の節は古い状態）
+### 2026-12-24 BT-K-PACK: Codex の固定 pack の model を snapshot から生成、版 0.1.0-rc.2（#90。古い状態。最新は下の「write-set の外の試験の期待値を合わせる」の節。この節の「write-set の外で壊れる試験」「未検証」「push」の記述はそこで更新した）
 
 - branch `fix/codex-pack-model-90`（worktree `wt-bt-k-pack-codex-90`、基点 64226eb8）。手元の commit だけで、push はしていない。`feat/kuroco-rc2-integration-91` への取り込みは親 jai-BT-K-A が行う。
 - 決まった方針（sam-http 03:53:40Z・03:56:51Z、親の転送）: rc.2 の manifest 固定の契約を維持。Codex CLI の model catalog の cache から build-time snapshot を作る。既定は必須の引数で渡し、今回は `gpt-6.3-astra`（公式の既定とは主張しない。根拠は「利用者の既存設定であり、かつ catalog に掲載されている値」）。`gpt-5.4` は含めない。空文字・null の代用はしない。供給元が取れなければ error。runtime の動的登録はしない。
@@ -2194,3 +2194,21 @@ Resume notes for the session developing bantou (compact / session switch).
 - この変更との関係を確かめていない fail: `packages/agent-bridge/test/plugins/jai/sdk-driver.test.ts` の 1 件（全件の時は 114 行の event timeout）。単独でも 2 回とも tests 18・pass 17・fail 1。この branch は agent-bridge の jai の src・test を変えていない。基点 64226eb8 での単独は流していない。
 - 未検証・未実施: 実 CLI・実 API の推論（利用枠の上限。推論の実 query は流していない）。server・protocol の `gpt-5.4` を持つ試験と fixture（流していない）。center の全件。CI。push。
 - 再開の手順: 1) `git -C wt-bt-k-pack-codex-90 log -3 --format='%h %s'` で commit を確かめる。2) 親が `fix/codex-pack-model-90` を取り込む時は、上の write-set の外の試験の扱いを先に決める。3) 一覧を取り直す時は `packages/agent-plugin/codex/README.md` の「model の一覧の更新」の 4 行を流し、version を上げる。4) 利用枠の回復の後に、実 CLI で既定の `gpt-6.3-astra` の推論を 1 回確かめる。
+
+### 2026-12-24 BT-K-PACK: write-set の外の試験の期待値を合わせる、隔離 branch を push（#90。この節が最新）
+
+- branch `fix/codex-pack-model-90`（worktree `wt-bt-k-pack-codex-90`、基点 64226eb8）。前の commit は d2198e12。この節の commit の SHA は `git log` で確かめる。この commit の後に origin へ通常 push する手順で、push の成否は `git ls-remote origin fix/codex-pack-model-90` で確かめる（この節を書いた時点では push していない）。`feat/kuroco-rc2-integration-91` への取り込みは親 jai-BT-K-A が行う。
+- 指示（sam-http 04:08:14Z）: 今回の model snapshot の変更に直接起因する試験の期待値・fixture だけを変えてよい。全置換・試験の削除・無視・条件の弱体化は禁止。旧 `gpt-5.4` を意図する互換・失敗の試験は維持。`jai/sdk-driver` は UI 担当が基点で同じ fail を実測済みで、触らない。実 query は利用枠の回復まで不要。
+- 実施内容: 次の 6 file の、「Codex の一覧に在る有効な id」として使っていた `gpt-5.4` を `gpt-6.3-astra` に替えた（42 行。行ごとに 1 行の置き換えで、試験の削除・skip・条件の変更は無い）。
+  - `packages/agent-bridge/test/plugins/session-model-table.test.ts`（2 行）
+  - `packages/center/test/agent-delete-handover-records.test.ts`（8 行）、`session-model-center.test.ts`（8 行）、`session-model-launch.test.ts`（17 行）、`session-model-reject.test.ts`（6 行）、`session-records-loading.test.ts`（1 行）
+- 前の節の「壊れる試験 44 件」の訂正: 直接起因は 42 件（agent-bridge 1、center 41）。残る 2 件は `packages/center/test/session-model-reject.test.ts` の「一時チャットのモデル」の 2 件で、理由は「center の state dir が分からない」（`packages/center/src/temp/temp-chats.ts`）。基点 64226eb8 の別 worktree でも同じ 2 件が 2 回とも落ちた（tests 8・pass 6・fail 2）。今回の変更が原因ではないので触っていない。原因は調べていない。
+- 検証（実施済み。node_modules は `.scratch/bt-k-ui-123/wt` からの借り物）:
+  - agent-bridge: `session-model-table.test.ts`・`catalog.test.ts` は tests 8・pass 8。`tsc --noEmit` rc=0。
+  - center: 上の 5 file は tests 119・pass 117・fail 2（上の 2 件）。`gpt-5.4` か `gpt-6.3-astra` を持つ 13 file は tests 429・pass 426・fail 2・skipped 1。`tsc --noEmit` rc=0。
+  - protocol: `tsc` で dist を作り、`compat.test.mjs`・`schema-guard.test.mjs` は tests 41・pass 41、`test/*.test.mjs` の全件は tests 88・pass 88。
+  - server: `agents-capabilities.test.ts`・`protocol-mix-261.test.ts` は tests 5・pass 5。
+  - pack: check・build・pack・verify は exit 0。`bantou-agent-plugin-codex-0.1.0-rc.2.tar.gz` の sha256 は `7087972e8e0d69e8491d9b54a28aded3fe06c50c824b167757870466ddfd9791`（29197 bytes）で前と同じ。pack の中身は `codex.mjs` と `manifest.json` の 2 つ。
+- 書き換えていない物（`gpt-5.4` が残る）: protocol の `compat.test.mjs`・`schema-guard.test.mjs`・fixture 4 file と、server の 2 file は Codex の一覧を読まず、そのままで通る。center の他の試験 file と `test/golden/agents/availability.json`・`test/helpers/conversation-parity.ts` も、上の 13 file の再試験で落ちなかったので触っていない。
+- 未検証・未実施: 実 CLI・実 API の推論（利用枠の上限）。agent-bridge の全件の流し直し（前回は tests 1107・pass 1105・fail 2。今回は該当 2 file だけ）。center の全件。server の全件。CI。`jai/sdk-driver.test.ts` の 1 件はこの担当では基点で流していない（UI 担当の実測に依る）。
+- 再開の手順: 1) `git -C wt-bt-k-pack-codex-90 log -3 --format='%h %s'` と `git ls-remote origin fix/codex-pack-model-90` で commit と push を確かめる。2) 親が branch を取り込む。3) `session-model-reject.test.ts` の一時チャットの 2 件は別件として原因を分ける。4) 利用枠の回復の後に、実 CLI で既定の `gpt-6.3-astra` の推論を 1 回確かめる。

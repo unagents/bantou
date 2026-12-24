@@ -7,9 +7,9 @@ import { codexCatalog } from "../../src/plugins/codex/catalog.ts";
 
 const CASES: { kind: string; id: string; outcome: "ok" | "unknown_model" | "wrong_plugin" }[] = [
   { kind: "claude", id: "opus", outcome: "ok" },
-  { kind: "claude", id: "gpt-5.4", outcome: "wrong_plugin" },
+  { kind: "claude", id: "gpt-6.3-astra", outcome: "wrong_plugin" },
   { kind: "claude", id: "nope", outcome: "unknown_model" },
-  { kind: "codex", id: "gpt-5.4", outcome: "ok" },
+  { kind: "codex", id: "gpt-6.3-astra", outcome: "ok" },
   { kind: "codex", id: "sonnet", outcome: "wrong_plugin" },
   { kind: "codex", id: "nope", outcome: "unknown_model" },
 ];
