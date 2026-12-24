@@ -39,7 +39,7 @@ codexD.probe = async () => ({ ok: true, path: "/fake/codex", source: "config" })
 after(() => { codexD.probe = realCodexProbe; });
 let n = 0;
 /** 1 つの center。center を作り直す時は同じ dir・定義で newCenter を呼ぶ（記録は file に残る）。 */
-function world(defs: Record<string, Def> = { claude: { kind: "claude", name: "claude", defaultModelId: "sonnet" }, "a-c2": { kind: "claude", name: "claude2", defaultModelId: "haiku" }, codex: { kind: "codex", name: "codex", defaultModelId: "gpt-5.4" } }) {
+function world(defs: Record<string, Def> = { claude: { kind: "claude", name: "claude", defaultModelId: "sonnet" }, "a-c2": { kind: "claude", name: "claude2", defaultModelId: "haiku" }, codex: { kind: "codex", name: "codex", defaultModelId: "gpt-6.3-astra" } }) {
   const dir = join(ROOT, `w${++n}`);
   const argvLog = join(dir, "argv.log");
   const codexLog = join(dir, "codex.log");
@@ -176,9 +176,9 @@ test("codex thread/start を断られる: 理由の notice が 1 件（提供元
     assert.equal(stateOf(mgr, "c"), "error");
     assert.equal(errNotices(mgr, "c").length, 1);
     // 一覧の物へ替える → 次の送信で普通に動く
-    await mgr.setModel("c", "gpt-5.4", { restart: true, interrupt: true });
-    assert.equal(await codexTurn(w, mgr, "c"), "gpt-5.4");
-    assert.deepEqual(w.codexThreadModels(), ["gpt-x1", "gpt-5.4"]);
+    await mgr.setModel("c", "gpt-6.3-astra", { restart: true, interrupt: true });
+    assert.equal(await codexTurn(w, mgr, "c"), "gpt-6.3-astra");
+    assert.deepEqual(w.codexThreadModels(), ["gpt-x1", "gpt-6.3-astra"]);
     assert.deepEqual(userMsgs(mgr, "c"), ["MODEL"]);
   } finally { delete process.env.FAKE_REJECT_MODEL; }
 });
@@ -203,8 +203,8 @@ test("codex turn/start を断られる: 理由の notice が 1 件（提供元�
     assert.match(String(ns[0]!.text), /model gpt-x1 is not available/);
     assert.deepEqual(userMsgs(mgr, "c"), ["MODEL"], "発言は消えない");
     assert.equal(w.codexThreadModels().length, 1, "起こし直さない");
-    await mgr.setModel("c", "gpt-5.4", { restart: true, interrupt: true });
-    assert.equal(await codexTurn(w, mgr, "c"), "gpt-5.4");
+    await mgr.setModel("c", "gpt-6.3-astra", { restart: true, interrupt: true });
+    assert.equal(await codexTurn(w, mgr, "c"), "gpt-6.3-astra");
     assert.deepEqual(userMsgs(mgr, "c"), ["MODEL", "MODEL"]);
     assert.equal(errNotices(mgr, "c").length, 1);
   } finally { delete process.env.FAKE_REJECT_TURN_MODEL; }

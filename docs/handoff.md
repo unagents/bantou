@@ -2306,3 +2306,61 @@ Resume notes for the session developing bantou (compact / session switch).
 1. agent-messenger の `check_messages` で Sam・sam-http の返信を読む。
 2. 追加の切り分けを指示されたら、`.scratch/bt-k-jai/sdk-203.mjs` を元に（例: `createSdkToolServer` の道具を足す）、203 の `~/bantou-verify/bt-k-a` で `env -i HOME=$HOME/bantou-verify/home PATH=/usr/bin:/bin LC_ALL=C node sdk-203.mjs` を流す。
 3. 修正版の SDK が出たら、候補 pack を作り直して `mcp-203.mjs`（plugin + Kuroco 経由）で受入をやり直す。
+### 2026-12-24 BT-K-PACK: Codex の固定 pack の model・digest・版の整合（#90、方針の決定待ちで中断）
+
+- branch `fix/codex-pack-model-90`（worktree `wt-bt-k-pack-codex-90`、基点 64226eb8）。この追記の他に変更は無い。push はしていない。
+- 状態: 実装は未着手。方針が 1 つに決まらず、親 jai-BT-K-A へ案を送って判断を待っている。
+- 読んだ事実（読み取りだけ。codex は起こさず、実 query も流していない）:
+  - `packages/agent-plugin/codex/manifest.json` の models は key `GPT-5.4`・`gpt-5.4`（value はどちらも `gpt-5.4`）、defaultModel は `GPT-5.4`、version は `0.1.0-rc.1`。
+  - 契約（`vendor/kuroco-contract/dist/src/asset.js` の `checkAssetModels` と `result.js` の `reqString`）: models の `value` は空でない文字列が必須。項目は `key` と `value` だけ。
+  - `vendor/kuroco-contract/dist/src/host.d.ts:34` の注記: `listModels` の要素は「検証済みmanifest由来。独自フォールバックなし」。
+  - `src/codex.ts:113` の `modelFor(modelValue: string | null)` は null を受ける。`agent-bridge/src/plugins/codex/interactive.ts:149` は modelValue が在る時だけ model を渡す。source と試験と scripts の中に `modelFor(null)` を呼ぶ所は grep で見つからなかった。
+  - 実行時の一覧（app-server の `model/list`）を読む経路は `agent-bridge/src/plugins/codex/plugin.ts` の `codexCatalogWithModelList` と `center/src/agent-catalogs.ts` の `refreshCodexCatalog`。固定の一覧は `agent-bridge/src/plugins/codex/models.json`（`gpt-5.4` の 1 件、recommendedModelId も `gpt-5.4`）。
+  - `agent-bridge/src/runtime/model-list.ts`・`plugins/codex/app-server-types.ts`・`plugins/codex/model-list.ts` を grep した範囲では、行の既定の印（isDefault / is_default）を読む所は無く、`hidden` だけを読む。
+  - 手元の `~/.codex/models_cache.json`（fetched_at 2026-12-24T03:50:46Z、client_version 0.180.0）は 13 件で、`gpt-5.4` は無い。priority 1 は `gpt-6.3-astra`。この file は CLI の内部の cache で、repo の取得経路ではない。手元の `codex --version` は 0.174.0。
+  - digest・版の固定値を持つ追跡 file: `packages/agent-plugin/codex/HANDOFF.md:49`（sha256 286e1baa…）と `packages/agent-plugin/codex/scripts/pack.mjs`。`packages/center/src`・`packages/server`・`packages/agent-bridge/src`・`desktop` には grep で見つからなかった。`dist` は追跡していない。
+  - `gpt-5.4` を持つ追跡 file は 32 件（agent-bridge の `catalog.test.ts`・`session-model-table.test.ts`、center・protocol・server の試験と fixture を含む）。
+- 親へ送った案: A = 固定の一覧（models.json と manifest）の値を替える / B = manifest から CLI の既定（null）を指す / C = 実行時の一覧を Kuroco へ流す。A は値の出所の指定が要る。B と C は契約か write-set の外の変更が要る。
+- 検証: 試験も typecheck も走らせていない（変更が無いため）。実 API での成功は未達。
+- 作業中の失敗: `.scratch/bt-k-pack-90/cand` に仮の値の候補 pack を作る手は shell の構文 error（終了コード 2）で止まり、build と pack は走っていない。採用しない。
+- 再開の手順: 1) agent-messenger で親 jai-BT-K-A の返事を読む。2) 決まった案に沿って `fix/codex-pack-model-90` で実装する。3) `packages/agent-plugin/codex` の build・pack・test と該当の typecheck だけを流す。4) 新旧の digest・version、commit SHA、試験の実数、未検証の項目を親と sam-http へ報告する。
+
+### 2026-12-24 BT-K-PACK: Codex の固定 pack の model を snapshot から生成、版 0.1.0-rc.2（#90。古い状態。最新は下の「write-set の外の試験の期待値を合わせる」の節。この節の「write-set の外で壊れる試験」「未検証」「push」の記述はそこで更新した）
+
+- branch `fix/codex-pack-model-90`（worktree `wt-bt-k-pack-codex-90`、基点 64226eb8）。手元の commit だけで、push はしていない。`feat/kuroco-rc2-integration-91` への取り込みは親 jai-BT-K-A が行う。
+- 決まった方針（sam-http 03:53:40Z・03:56:51Z、親の転送）: rc.2 の manifest 固定の契約を維持。Codex CLI の model catalog の cache から build-time snapshot を作る。既定は必須の引数で渡し、今回は `gpt-6.3-astra`（公式の既定とは主張しない。根拠は「利用者の既存設定であり、かつ catalog に掲載されている値」）。`gpt-5.4` は含めない。空文字・null の代用はしない。供給元が取れなければ error。runtime の動的登録はしない。
+- 実施内容:
+  - `packages/agent-plugin/codex/scripts/snapshot-models.mjs`（新規。take / apply / check）。take は `$CODEX_HOME/models_cache.json` の `visibility == "list"` の行から `models.snapshot.json` を作る。apply は `manifest.json` と `packages/agent-bridge/src/plugins/codex/models.json` を生成する。`--default` が無い・一覧に無い、`--account` が無い、cache が無い時は error。
+  - `models.snapshot.json`（新規）: fetchedAt 2026-12-24T03:57:13.584841Z、clientVersion 0.174.0、account「手元の login の cache」、9 件（gpt-6.3-astra、gpt-6.2-astra、gpt-6.2-sol、gpt-6.1-terra、gpt-6.1-sol、gpt-6-astra、gpt-6-sol、gpt-6-luna、gpt-5.6-luna）。03:50:46Z に読んだ時の cache は client_version 0.180.0・13 件で、手元の `codex --version` は 0.174.0。食い違いの理由は調べていない。
+  - `package.json` の version を 0.1.0-rc.1 から 0.1.0-rc.2 へ。`scripts/pack.mjs` は pack の名前を `package.json` の version から作る。
+  - `test/run.mjs` は期待値を snapshot から取る。`packages/agent-bridge/test/plugins/catalog.test.ts` を新しい一覧に合わせた。
+- 版と digest: 旧 `bantou-agent-plugin-codex-0.1.0-rc.1.tar.gz` sha256 `286e1baa3f56bc6cc76e7571bf9bc8456ad2fac43185368266aafe61db7fe3bd`（28963 bytes）。新 `bantou-agent-plugin-codex-0.1.0-rc.2.tar.gz` sha256 `7087972e8e0d69e8491d9b54a28aded3fe06c50c824b167757870466ddfd9791`（29197 bytes、2 回の pack で同じ値）。digest の固定値を持つ追跡 file は `packages/agent-plugin/codex/HANDOFF.md` と `docs/handoff.md` の 2 つで、どちらも追記で新しい値を記した。
+- 変更 file: `packages/agent-plugin/codex/` の `manifest.json`・`package.json`・`models.snapshot.json`（新規）・`scripts/snapshot-models.mjs`（新規）・`scripts/pack.mjs`・`test/run.mjs`・`README.md`・`HANDOFF.md`、`packages/agent-bridge/src/plugins/codex/models.json`、`packages/agent-bridge/test/plugins/catalog.test.ts`、`docs/handoff.md`。
+- 検証（実施済み。node_modules は `.scratch/bt-k-ui-123/wt` からの借り物で、bun.lock と deps の差は無し）:
+  - plugin: snapshot の check・build・pack・verify は exit 0、`test/run.mjs` は node・bun とも 25 passed、`tsc --noEmit` は exit 0。試験は偽 codex だけ。
+  - agent-bridge: `tsc --noEmit` rc=0。全件は tests 1107・pass 1105・fail 2。
+  - center: `tsc --noEmit` rc=0。`gpt-5.4` を持つ試験 13 file は tests 429・pass 385・fail 43・skipped 1。
+- write-set の外で、この変更で壊れる試験（触っていない。扱いは親が決める）:
+  - `packages/agent-bridge/test/plugins/session-model-table.test.ts` の 1 件（10・12 行が `gpt-5.4` を使う）。
+  - center の 5 file・43 件: `agent-delete-handover-records.test.ts` 5、`session-model-center.test.ts` 5、`session-model-launch.test.ts` 3、`session-model-reject.test.ts` 4、`session-records-loading.test.ts` 26。理由の文「モデル gpt-5.4 は … の一覧に無い」を読んだのは `session-model-center` と `session-model-launch` の 2 file で、他の 3 file の理由は読んでいない。
+- この変更との関係を確かめていない fail: `packages/agent-bridge/test/plugins/jai/sdk-driver.test.ts` の 1 件（全件の時は 114 行の event timeout）。単独でも 2 回とも tests 18・pass 17・fail 1。この branch は agent-bridge の jai の src・test を変えていない。基点 64226eb8 での単独は流していない。
+- 未検証・未実施: 実 CLI・実 API の推論（利用枠の上限。推論の実 query は流していない）。server・protocol の `gpt-5.4` を持つ試験と fixture（流していない）。center の全件。CI。push。
+- 再開の手順: 1) `git -C wt-bt-k-pack-codex-90 log -3 --format='%h %s'` で commit を確かめる。2) 親が `fix/codex-pack-model-90` を取り込む時は、上の write-set の外の試験の扱いを先に決める。3) 一覧を取り直す時は `packages/agent-plugin/codex/README.md` の「model の一覧の更新」の 4 行を流し、version を上げる。4) 利用枠の回復の後に、実 CLI で既定の `gpt-6.3-astra` の推論を 1 回確かめる。
+
+### 2026-12-24 BT-K-PACK: write-set の外の試験の期待値を合わせる、隔離 branch を push（#90。この節が最新）
+
+- branch `fix/codex-pack-model-90`（worktree `wt-bt-k-pack-codex-90`、基点 64226eb8）。前の commit は d2198e12。この節の commit の SHA は `git log` で確かめる。この commit の後に origin へ通常 push する手順で、push の成否は `git ls-remote origin fix/codex-pack-model-90` で確かめる（この節を書いた時点では push していない）。`feat/kuroco-rc2-integration-91` への取り込みは親 jai-BT-K-A が行う。
+- 指示（sam-http 04:08:14Z）: 今回の model snapshot の変更に直接起因する試験の期待値・fixture だけを変えてよい。全置換・試験の削除・無視・条件の弱体化は禁止。旧 `gpt-5.4` を意図する互換・失敗の試験は維持。`jai/sdk-driver` は UI 担当が基点で同じ fail を実測済みで、触らない。実 query は利用枠の回復まで不要。
+- 実施内容: 次の 6 file の、「Codex の一覧に在る有効な id」として使っていた `gpt-5.4` を `gpt-6.3-astra` に替えた（42 行。行ごとに 1 行の置き換えで、試験の削除・skip・条件の変更は無い）。
+  - `packages/agent-bridge/test/plugins/session-model-table.test.ts`（2 行）
+  - `packages/center/test/agent-delete-handover-records.test.ts`（8 行）、`session-model-center.test.ts`（8 行）、`session-model-launch.test.ts`（17 行）、`session-model-reject.test.ts`（6 行）、`session-records-loading.test.ts`（1 行）
+- 前の節の「壊れる試験 44 件」の訂正: 直接起因は 42 件（agent-bridge 1、center 41）。残る 2 件は `packages/center/test/session-model-reject.test.ts` の「一時チャットのモデル」の 2 件で、理由は「center の state dir が分からない」（`packages/center/src/temp/temp-chats.ts`）。基点 64226eb8 の別 worktree でも同じ 2 件が 2 回とも落ちた（tests 8・pass 6・fail 2）。今回の変更が原因ではないので触っていない。原因は調べていない。
+- 検証（実施済み。node_modules は `.scratch/bt-k-ui-123/wt` からの借り物）:
+  - agent-bridge: `session-model-table.test.ts`・`catalog.test.ts` は tests 8・pass 8。`tsc --noEmit` rc=0。
+  - center: 上の 5 file は tests 119・pass 117・fail 2（上の 2 件）。`gpt-5.4` か `gpt-6.3-astra` を持つ 13 file は tests 429・pass 426・fail 2・skipped 1。`tsc --noEmit` rc=0。
+  - protocol: `tsc` で dist を作り、`compat.test.mjs`・`schema-guard.test.mjs` は tests 41・pass 41、`test/*.test.mjs` の全件は tests 88・pass 88。
+  - server: `agents-capabilities.test.ts`・`protocol-mix-261.test.ts` は tests 5・pass 5。
+  - pack: check・build・pack・verify は exit 0。`bantou-agent-plugin-codex-0.1.0-rc.2.tar.gz` の sha256 は `7087972e8e0d69e8491d9b54a28aded3fe06c50c824b167757870466ddfd9791`（29197 bytes）で前と同じ。pack の中身は `codex.mjs` と `manifest.json` の 2 つ。
+- 書き換えていない物（`gpt-5.4` が残る）: protocol の `compat.test.mjs`・`schema-guard.test.mjs`・fixture 4 file と、server の 2 file は Codex の一覧を読まず、そのままで通る。center の他の試験 file と `test/golden/agents/availability.json`・`test/helpers/conversation-parity.ts` も、上の 13 file の再試験で落ちなかったので触っていない。
+- 未検証・未実施: 実 CLI・実 API の推論（利用枠の上限）。agent-bridge の全件の流し直し（前回は tests 1107・pass 1105・fail 2。今回は該当 2 file だけ）。center の全件。server の全件。CI。`jai/sdk-driver.test.ts` の 1 件はこの担当では基点で流していない（UI 担当の実測に依る）。
+- 再開の手順: 1) `git -C wt-bt-k-pack-codex-90 log -3 --format='%h %s'` と `git ls-remote origin fix/codex-pack-model-90` で commit と push を確かめる。2) 親が branch を取り込む。3) `session-model-reject.test.ts` の一時チャットの 2 件は別件として原因を分ける。4) 利用枠の回復の後に、実 CLI で既定の `gpt-6.3-astra` の推論を 1 回確かめる。

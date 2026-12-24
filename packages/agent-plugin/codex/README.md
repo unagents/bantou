@@ -6,7 +6,7 @@ CLI の実行は `packages/agent-bridge/src/plugins/codex/interactive.ts` の `s
 
 ## 構成
 
-- `manifest.json`: agent `codex`、entry `./codex.mjs`、model key `GPT-5.4`・`gpt-5.4`（value はどちらも `gpt-5.4`。value は仮で、実 CLI では確かめていない）。
+- `manifest.json`: agent `codex`、entry `./codex.mjs`、version `0.1.0-rc.2`。models と既定は `models.snapshot.json` から `scripts/snapshot-models.mjs apply` が生成する（手で書かない）。今の snapshot は 9 件で、model ごとに表示名の key と slug の key を持つ。既定は `gpt-6.3-astra`。value は推論の実 query では確かめていない。
 - `src/codex.ts`: `modelFor(modelValue)` を出す。manifest の key ごとの named export は `scripts/build.mjs` が生成する入口で付ける。manifest に無い key の export は無い。
 - `scripts/build.mjs` / `scripts/pack.mjs` / `scripts/verify-pack.mjs`: build、再現できる tar.gz の作成、展開先だけを見た入口の確認（Node・Bun）。
 - `test/run.mjs`: 合成試験。偽 codex（`test/fixtures/fake-codex.mjs`）だけを使う。偽 codex は `--version` に答え、それ以外は agent-bridge の偽 app-server（`packages/agent-bridge/test/plugins/codex/fixtures/fake-interactive-app-server.mjs`）として動く。
@@ -69,6 +69,22 @@ node test/run.mjs && bun test/run.mjs
 ## 未検証の範囲
 
 - 実物の codex CLI・実 API での動作（すべて）。確認は偽 codex に対する合成試験だけである。
-- model の value `gpt-5.4` が実 CLI で通るか。
+- snapshot の model の value（既定の `gpt-6.3-astra` を含む 9 件）が実 CLI・実 API の推論で通るか（推論の実 query は流していない）。
 - resume で codex が別の thread id を報告する場合。偽 app-server は知らせを `th-1` 固定で出すので、合成試験の resume は `th-1` だけである。
 - macOS（arm64）以外。
+
+## model の一覧の更新（build-time snapshot）
+
+model の一覧は実行時には取らない（rc.2 の契約どおり manifest 固定）。一覧は Codex CLI の model catalog の cache（`$CODEX_HOME/models_cache.json`）から作る。
+
+```sh
+node scripts/snapshot-models.mjs take --default <slug> --account '<どの account の cache か>' --write
+node scripts/snapshot-models.mjs apply   # manifest.json と agent-bridge の plugins/codex/models.json を生成
+node scripts/snapshot-models.mjs check   # snapshot と生成物の一致を確かめる
+node scripts/build.mjs && node scripts/pack.mjs && node scripts/verify-pack.mjs
+```
+
+- `take` は cache の `visibility == "list"` の行だけを採る。`--write` が無ければ file は書かない。
+- cache に model の既定の印は無いので、既定は `--default` で必ず渡す。その slug が一覧に無い時、`--default`・`--account` が無い時、cache が無い時は error で止まり、一覧は作らない。
+- cache の identity の値は snapshot に書き出さない。
+- pack の名前は `package.json` の version から作る。一覧を替えたら version を上げて pack し直す。

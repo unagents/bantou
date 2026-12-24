@@ -1,13 +1,83 @@
 {
-  "version": "0.1.0-rc.1",
+  "version": "0.1.0-rc.2",
   "agents": {
     "codex": {
       "entry": "./codex.mjs",
       "models": [
-        { "key": "GPT-5.4", "value": "gpt-5.4" },
-        { "key": "gpt-5.4", "value": "gpt-5.4" }
+        {
+          "key": "GPT-6.3-Astra",
+          "value": "gpt-6.3-astra"
+        },
+        {
+          "key": "gpt-6.3-astra",
+          "value": "gpt-6.3-astra"
+        },
+        {
+          "key": "GPT-6.2-Astra",
+          "value": "gpt-6.2-astra"
+        },
+        {
+          "key": "gpt-6.2-astra",
+          "value": "gpt-6.2-astra"
+        },
+        {
+          "key": "GPT-6.2-Sol",
+          "value": "gpt-6.2-sol"
+        },
+        {
+          "key": "gpt-6.2-sol",
+          "value": "gpt-6.2-sol"
+        },
+        {
+          "key": "GPT-6.1 Terra",
+          "value": "gpt-6.1-terra"
+        },
+        {
+          "key": "gpt-6.1-terra",
+          "value": "gpt-6.1-terra"
+        },
+        {
+          "key": "GPT-6.1-Sol",
+          "value": "gpt-6.1-sol"
+        },
+        {
+          "key": "gpt-6.1-sol",
+          "value": "gpt-6.1-sol"
+        },
+        {
+          "key": "GPT-6-Astra",
+          "value": "gpt-6-astra"
+        },
+        {
+          "key": "gpt-6-astra",
+          "value": "gpt-6-astra"
+        },
+        {
+          "key": "GPT-6-Sol",
+          "value": "gpt-6-sol"
+        },
+        {
+          "key": "gpt-6-sol",
+          "value": "gpt-6-sol"
+        },
+        {
+          "key": "GPT-6-Luna",
+          "value": "gpt-6-luna"
+        },
+        {
+          "key": "gpt-6-luna",
+          "value": "gpt-6-luna"
+        },
+        {
+          "key": "GPT-5.6-Luna",
+          "value": "gpt-5.6-luna"
+        },
+        {
+          "key": "gpt-5.6-luna",
+          "value": "gpt-5.6-luna"
+        }
       ],
-      "defaultModel": "GPT-5.4"
+      "defaultModel": "GPT-6.3-Astra"
     }
   }
 }

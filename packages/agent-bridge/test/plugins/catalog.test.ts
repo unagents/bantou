@@ -15,12 +15,14 @@ describe("fixed catalogs", () => {
     assert.equal(claudeCatalog.recommendedModelId, "sonnet");
   });
   it("codex", () => {
-    assert.deepEqual(codexCatalog.models, [{ id: "gpt-5.4", label: "GPT-5.4", value: "gpt-5.4" }]);
-    assert.equal(codexCatalog.recommendedModelId, "gpt-5.4");
+    // packages/agent-plugin/codex/models.snapshot.json から生成した一覧（scripts/snapshot-models.mjs apply）
+    assert.deepEqual(codexCatalog.models.map((m) => m.id), ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-luna"]);
+    assert.ok(codexCatalog.models.every((m) => m.value === m.id));
+    assert.equal(codexCatalog.recommendedModelId, "gpt-6.3-astra");
   });
   it("select by id; other plugin refused", () => {
     assert.equal(resolveSelection({ id: "claude", catalog: claudeCatalog }, "claude", "opus"), "opus");
-    assert.throws(() => resolveSelection({ id: "codex", catalog: codexCatalog }, "claude", "gpt-5.4"), { code: "wrong_plugin" });
+    assert.throws(() => resolveSelection({ id: "codex", catalog: codexCatalog }, "claude", "gpt-6.3-astra"), { code: "wrong_plugin" });
   });
 });
 
