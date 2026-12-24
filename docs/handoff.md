@@ -2206,3 +2206,11 @@ Resume notes for the session developing bantou (compact / session switch).
   - 変更ファイル: `packages/server/server/utils/bantou/kuroco-agent.ts`、`packages/server/server/utils/bantou/agents.ts`、`packages/server/test/server/utils/bantou/kuroco-agent-host.test.ts`、この `docs/handoff.md`。
   - 残作業・阻害要因: この branch の push（PR #168 の branch へ）。実 API の実行は README の定めで承認済みの隔離 Project 環境に限られ、sam-http の判断が要る。
   - 再開の手順: `cd wt-bt-k-a-91 && git status -sb && git log --oneline -5` → `git fetch origin feat/kuroco-rc2-integration-91 && git rev-list --left-right --count HEAD...FETCH_HEAD` → `cd packages/server && npm test && npm run typecheck` → `mcp__agent-messenger__check_messages` → 実 API の可否を sam に確かめてから、`.scratch/bt-k-jai/plugin-wt-sdk0101/dist` の候補 pack で短い query・abort と env の差分試験へ進む。
+
+- **更新（2026-12-24T04:26Z）— Server の `jai` の Kuroco 選択（7eab8ac5）と引継ぎの追記（d927f771）を統合 branch へ push した（jai-BT-K-A、worktree `wt-bt-k-a-91`、local の branch `feat/jai-kuroco-wiring-91`）。直前の 04:25Z の節の「local だけで push していない」「残作業: この branch の push」は古い状態で、この節が最新**:
+  - 実施内容: `git push origin HEAD:feat/kuroco-rc2-integration-91`（force なし、早送り）。remote の先端は d969914b → d927f771。code の変更はこの節では無い。
+  - 確認できた事実: push の終了コード 0、push 後の `git fetch` で remote の先端 d927f771、手元との差 0/0。`gh pr view 168` の headRefOid は d927f771、PR は Draft・OPEN。CI は check（center など）が始まった所までを見た。
+  - 未実施・未検証: CI の結論（この節の時点では未確認）。この節の追記の commit の push の結果はこの節には書けない（`git fetch origin feat/kuroco-rc2-integration-91 && git rev-parse --short=8 FETCH_HEAD` で確かめる事）。04:25Z の節の未実施 1〜7（実 API の query・abort、env の差分試験、候補 pack の公開と plugin の branch の push、plugin の repo の handoff、Server の実機と E2E、darwin-arm64 以外の `pack-load-check`）はそのまま。
+  - 変更ファイル: この `docs/handoff.md` だけ。
+  - 残作業・阻害要因: 実 API の実行の可否（README の定めで承認済みの隔離 Project 環境に限る）を sam に確かめている。答えが出るまで実 API は呼ばない。
+  - 再開の手順: `cd wt-bt-k-a-91 && git status -sb && git log --oneline -5` → `git fetch origin feat/kuroco-rc2-integration-91 && git rev-list --left-right --count HEAD...FETCH_HEAD` → `gh pr checks 168` → `mcp__agent-messenger__check_messages` → 実 API の可が出たら `.scratch/bt-k-jai/plugin-wt-sdk0101/dist` の候補 pack で短い query・abort と env の差分試験へ進む。
