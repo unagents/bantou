@@ -1866,7 +1866,7 @@ Resume notes for the session developing bantou (compact / session switch).
 ### 追記: #85 version 2 の launch の requestId の二重起動防止・版 / rev の照合・能力通知（BT-K-WORKER、2026-12-24 JST。上の #85 の 2 つの節より新しい。#85 についてはこの節が最新）
 
 - 上の節の「採用版 / rev を launch から運ぶ欄は無い」は古い状態。protocol の `parseAgentSelection` は version 2（pluginVersion・catalogRevision 必須）を通し、`classifyLaunch` は version 2 に requestId を必須にしている（読み取りで確認）。
-- branch・worktree: `wt-bt-k-worker-85` の local branch `feat/server-worker-v2-request-85`（`feat/server-worker-kuroco-rc2-85` の 42340691 から）。**push していない。PR も無い。** PR #157 の branch は動かしていない。
+- branch・worktree: `wt-bt-k-worker-85` の local branch `feat/server-worker-v2-request-85`（`feat/server-worker-kuroco-rc2-85` の 42340691 から）。（この行の「push していない。PR も無い」は古い状態。下の「更新（push と PR）」が最新）**push していない。PR も無い。** PR #157 の branch は動かしていない。
 - 実施内容（commit 2 件）:
   - 0510bdad: `WorkerRunInput.requestId` と記録の `request_id` を足した。待ちの file（`pending.ts`）は requestId の形を検査する。同じ cap（parentId）の同じ requestId の launch は、`queue.submit`（待ち・稼働中）と `worker.ts` の start（記録に同じ request_id で別の worker_id が在る時）で、後から来た方を起こさない。後から来た方には report を送らず log だけ残す（親 jai-BT-K-A の 00:47Z の決定）。requestId の無い launch は今までのまま。version 2 の selection は `WorkerDeps.adopted`（任意。pluginId → 採用版と rev）と違えば起こさず、failed を 1 回返す（content の文に revision-unmatched）。reply の起こし直しは記録の selection と request_id をそのまま使う。
   - e796328c: `agents.ts` の `workerCapabilities()` に `launchSchemaVersions: [1, 2]` を足し、形を見ている試験 2 file の期待値を合わせた。
@@ -1887,3 +1887,10 @@ Resume notes for the session developing bantou (compact / session switch).
   2. 親の配線の状態を親 jai-BT-K-A に確かめる。配線が入った親 branch を取り込み、`cd packages/server && ./node_modules/.bin/tsc --noEmit -p tsconfig.json && node --import tsx --test test/server/utils/bantou/*.test.ts` を流す（先に `packages/protocol` の dist を build する）。
   3. push と PR は親の指示の後（base は親の合流の状態で決める）。
   4. 作業の覚えは親 dir の `.scratch/bt-k-worker/notes/progress.md`（git の対象外）。
+- 更新（push と PR、2026-12-24 JST。この節の上の「push していない。PR も無い」「push と PR は親の指示の後」より新しい）:
+  - sam-http の指示（00:57Z）で、`feat/server-worker-v2-request-85` を origin（`unagents/bantou`）へ通常 push した（force なし。5e380c35 の時点で remote の head = local を確認）。
+  - 続編 PR #159（https://github.com/unagents/bantou/pull/159）を作った。base は `feat/kuroco-rc2-integration-91`（origin は 0508baf6 で、この branch の merge-base と同じ）。作成直後は OPEN・mergeable は UNKNOWN（未確認）。merge はしていない。本番 deploy もしていない。
+  - PR #157（OPEN、head 42340691）が未 merge なので、#159 の差分には #157 の commit 4 件も載る（親統合 origin との差は 14 file）。#157 を先に入れると #159 は続編の commit だけになる。
+  - 取り込みの条件: e796328c（能力通知）は親の `daemon.ts` の配線 3 点と同時に入れる。配線より先に入れない。
+  - 未実施: 試しの merge（この git は `merge-tree --write-tree` を使えない）、CI の結果の確認、`daemon.ts` の配線（親）、Linux、実 plugin、Center から version 2 を送る経路。
+  - 再開の手順: `gh pr view 159 -R unagents/bantou --json state,mergeable,headRefOid,statusCheckRollup` で状態を見る → 親 jai-BT-K-A の配線の状態を確かめる → 配線が入った親 branch を取り込んで tsc と試験を流す。
