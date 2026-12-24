@@ -1826,7 +1826,7 @@ Resume notes for the session developing bantou (compact / session switch).
 - 未実施・未検証: `daemon.ts` で `agentModels` を渡す結線（親の 714 行の `createPluginCatalogAdmin` の呼び出しに `agentModels` は無い）、登録時の `loadAgent` の実接続（#82）、Desktop・Web の e2e と mock への `agentModels` の追加、center の試験全体、ui の失敗 2 件の原因、PR #156 の review・merge。
 - 再開手順: PR #156 の review の結果を見る。名前の対応が #91 で決まったら、親が `daemon.ts` の `configureKurocoSdk` の後で `createKurocoAgentLedger` を `agentModels` に渡す。その後 e2e の mock に `agentModels` を足して流す。
 
-### 追記: #85 Server Worker の起動経路を Kuroco の配置済みエージェントへ接合（BT-K-WORKER、2026-12-24 JST。上の #126 の節とは別の作業。#85 についてはこの節が最新）
+### 追記: #85 Server Worker の起動経路を Kuroco の配置済みエージェントへ接合（BT-K-WORKER、2026-12-24 JST。上の #126 の節とは別の作業。#85 については下に更に新しい追記が在る）
 
 - 対象 branch・worktree: `feat/server-worker-kuroco-rc2-85`、`wt-bt-k-worker-85`（担当 jai-BT-K-WORKER）。基点は 6c955610（その時点の親 `feat/kuroco-rc2-integration-91` の先頭）。src・試験の commit は 08b306da。PR #157（base `feat/kuroco-rc2-integration-91`、OPEN）。Issue #85（親 #81）。
 - 実施内容:
@@ -1854,7 +1854,7 @@ Resume notes for the session developing bantou (compact / session switch).
   3. 試験は `packages/protocol` の dist を build してから、`cd packages/server && node --import tsx --test test/server/utils/bantou/kuroco-agent.test.ts test/server/utils/bantou/kuroco-agent-host.test.ts`。
   4. 作業の覚えは親 dir の `.scratch/bt-k-worker/notes/progress.md`（git の対象外）。
 
-### 追記: #85 親 0508baf6 の取り込み（BT-K-WORKER、2026-12-24 JST。上の #85 の節より新しい。#85 についてはこの節が最新）
+### 追記: #85 親 0508baf6 の取り込み（BT-K-WORKER、2026-12-24 JST。上の #85 の節より新しい。#85 については下に更に新しい追記が在る）
 
 - 上の節の「進んだ親との merge・試験はしていない」は古い状態。この追記で、親 `feat/kuroco-rc2-integration-91` の 0508baf6 を `feat/server-worker-kuroco-rc2-85` へ merge した（merge commit be28388a、`wt-bt-k-worker-85`）。きっかけは PR #157 が CONFLICTING になった事。
 - 衝突は `docs/handoff.md` だけ。親の版をそのまま採り、末尾に上の #85 の節（28 行）を足した（親の版との差は追加 28・削除 0）。src・試験の file に衝突は無い。親との差は 5 file（`docs/handoff.md`、`agents.ts`、`kuroco-agent.ts`、試験 2 file）のまま。親は 6c955610 から 0508baf6 の間に package.json・lock・`packages/protocol` を変えていない。
@@ -1862,3 +1862,28 @@ Resume notes for the session developing bantou (compact / session switch).
 - #81 へ提出の comment を 1 件投稿した（issuecomment-8014564747。PR / head・検証・残課題・rollback）。comment に書いた head は 40d989ce で、この取り込みより前の物。
 - 未実施・未検証（上の節の一覧はそのまま残る。完了ではない）: この追記の push の後の PR #157 の合流可否と CI の結果は、この追記の時点では確かめていない。親が取り込みの後に足した試験（0508baf6 の daemon の ready から配置までの実経路の試験など）は流していない。`packages/server` の全件試験、実 plugin での起動・停止・許可も未実施。
 - 再開の手順: 上の節の 1〜4 と同じ。親が更に進んで PR が再び衝突したら、同じ手順（`docs/handoff.md` は親の版 + #85 の 2 つの節）で取り込み、同じ 13 file と tsc を流す。取り込みの取り消しは merge commit の revert。
+
+### 追記: #85 version 2 の launch の requestId の二重起動防止・版 / rev の照合・能力通知（BT-K-WORKER、2026-12-24 JST。上の #85 の 2 つの節より新しい。#85 についてはこの節が最新）
+
+- 上の節の「採用版 / rev を launch から運ぶ欄は無い」は古い状態。protocol の `parseAgentSelection` は version 2（pluginVersion・catalogRevision 必須）を通し、`classifyLaunch` は version 2 に requestId を必須にしている（読み取りで確認）。
+- branch・worktree: `wt-bt-k-worker-85` の local branch `feat/server-worker-v2-request-85`（`feat/server-worker-kuroco-rc2-85` の 42340691 から）。**push していない。PR も無い。** PR #157 の branch は動かしていない。
+- 実施内容（commit 2 件）:
+  - 0510bdad: `WorkerRunInput.requestId` と記録の `request_id` を足した。待ちの file（`pending.ts`）は requestId の形を検査する。同じ cap（parentId）の同じ requestId の launch は、`queue.submit`（待ち・稼働中）と `worker.ts` の start（記録に同じ request_id で別の worker_id が在る時）で、後から来た方を起こさない。後から来た方には report を送らず log だけ残す（親 jai-BT-K-A の 00:47Z の決定）。requestId の無い launch は今までのまま。version 2 の selection は `WorkerDeps.adopted`（任意。pluginId → 採用版と rev）と違えば起こさず、failed を 1 回返す（content の文に revision-unmatched）。reply の起こし直しは記録の selection と request_id をそのまま使う。
+  - e796328c: `agents.ts` の `workerCapabilities()` に `launchSchemaVersions: [1, 2]` を足し、形を見ている試験 2 file の期待値を合わせた。
+- 変更 file（42340691 との差は 10 file・追加 482・削除 3）: `packages/server/server/utils/bantou/` の `agents.ts`・`pending.ts`・`queue.ts`・`state.ts`・`worker.ts`、`packages/server/test/server/utils/bantou/` の `queue-request-id.test.ts`・`worker-request-id.test.ts`・`worker-v2-revision.test.ts`（3 つとも新規）・`agent-switch.test.ts`・`agents-probe.test.ts`。この節の追記で `docs/handoff.md` も変わる。`daemon.ts`・`catalog-*.ts`・`packages/protocol` には触っていない。
+- 検証の結果（macOS、e796328c と同じ中身の作業 tree。偽の deps を渡す fixture）:
+  - `packages/server` の `./node_modules/.bin/tsc --noEmit -p tsconfig.json`: rc=0。`npx tsc` はこの worktree では使えない。
+  - 新しい試験 3 file: 15 件 pass（0510bdad の時点）。
+  - `node --import tsx --test test/server/utils/bantou/*.test.ts`（56 file）: tests 548・pass 546・fail 0・skipped 2。skipped は Linux 専用の試験（group の残りの確認）と、未 build の時に skip する実行子の試験で、今回の変更とは無関係。
+- 未実施・未検証（完了ではない）:
+  - **`daemon.ts` の配線（親の範囲）が無い。** 今の `daemon.ts` は受けた selection を version 1 に作り直して渡し、requestId を `WorkerRunInput` へ運ばず、`adopted` も渡していない。このため、二重起動防止と版 / rev の照合は実経路では効かない（fixture でだけ確認）。配線の前に e796328c だけを出すと、能力通知は 2 を名乗るのに version 2 の launch が version 1 に作り直されて動く。
+  - 断りの欄（"request-id"・"refusal-reason"）は親が protocol・`result.ts`・`daemon.ts` に足す予定で、この branch には無い。版 / rev の不一致の理由は content の文だけ。
+  - push、PR、CI、Linux、実 plugin での起動、Center 側が `launchSchemaVersions` を読んで version 2 を送る経路の確認。
+  - 上の 2 つの節の未実施の一覧（実 plugin の受入など）はそのまま残る。
+- 残作業: 親（BT-K-A）による `daemon.ts` の配線（version 2 の selection をそのまま渡す・`msg.requestId` を渡す・`adopted` を catalog の採用版から作る）と、この branch の取り込み。その後に実経路の試験。
+- rollback: 取り込み前は branch を使わない。取り込み後は 2 つの commit を revert する（e796328c だけの revert で能力通知は version 1 に戻る）。
+- 再開の手順:
+  1. `cd wt-bt-k-worker-85 && git status -sb && git log --oneline -5`（先頭がこの追記の commit、その下に e796328c・0510bdad）。
+  2. 親の配線の状態を親 jai-BT-K-A に確かめる。配線が入った親 branch を取り込み、`cd packages/server && ./node_modules/.bin/tsc --noEmit -p tsconfig.json && node --import tsx --test test/server/utils/bantou/*.test.ts` を流す（先に `packages/protocol` の dist を build する）。
+  3. push と PR は親の指示の後（base は親の合流の状態で決める）。
+  4. 作業の覚えは親 dir の `.scratch/bt-k-worker/notes/progress.md`（git の対象外）。
