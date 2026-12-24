@@ -2171,3 +2171,18 @@ Resume notes for the session developing bantou (compact / session switch).
   - 変更ファイル: `packages/center/src/agents/jai/conversation.ts`、`packages/center/src/sessions.ts`、`packages/center/test/conversation-kuroco-sessions.test.ts`、この `docs/handoff.md`。
   - 残作業・阻害要因: 上の 1・2 が実経路の合否を決める。env の設計（空で渡す・別の option・pack の側の対応）は sam / sam-http の判断待ち。この branch を `feat/kuroco-rc2-integration-91`（Draft PR #168）へ入れるか、別 PR にするかも判断待ち。Codex pack の model の整合は jai-BT-K-PACK が `fix/codex-pack-model-90` で担当（gpt-6.3-astra を明示既定値、実 API の成功は未達）。
   - 再開の手順: `cd wt-bt-k-a-91 && git status -sb && git log --oneline -4`（branch は `feat/jai-kuroco-wiring-91`）→ `mcp__agent-messenger__check_messages` → `cd packages/center && node --import tsx --test test/conversation-kuroco-sessions.test.ts` で 5/5 を確かめる → env の判断が来たら `agents/jai/conversation.ts` の request の `env` の行と `packages/agent-bridge/src/kuroco/connect.ts` の `createKurocoModel` の catch 節から始める。
+
+- **更新（2026-12-24T04:12Z）— JAI の Kuroco 経路の env を直した（jai-BT-K-A、worktree `wt-bt-k-a-91`、branch `feat/jai-kuroco-wiring-91`、commit 60d0c34d、基点 64226eb8。この節を書いた時点では local だけで push していない）。直前の 04:05Z の節の「request には `env: jaiChildEnv(i.env)` を載せる」と「未実施・未検証 2」の前提は古い状態で、この節が最新**:
+  - 経緯: sam-http の指示（message 811762）。旧い子 process 専用の env を Kuroco の道へ持ち込まない。
+  - 実施内容: `packages/center/src/agents/jai/conversation.ts` の Kuroco の分岐で、request の `env` を `jaiChildEnv(i.env)` から、`i.env` のうち値が文字列の物だけをそのまま渡す形へ変えた（1 か所）。`jaiChildEnv`（addon・SDK の場所を足す）は `overrides.kuroco` が無い時の子 process の道だけで使う。他の file は変えていない。
+  - 検証（実施・合格。SDK は偽物）: commit 60d0c34d の上で、Center の `bun run typecheck`（`tsc --noEmit`）exit 0／`conversation-kuroco-sessions.test.ts`・`conversation-kuroco.test.ts`・`session-agent-option.test.ts` 24 件中 24 pass／`jai-supervisor`・`jai-adapter`・`jai-context-usage`・`jai-mcp-transport`・`agent-catalog-jai`・`kuroco-port-values`・`kuroco-sdk` の 7 file 50 件中 50 pass。
+  - 未実施・未検証:
+    1. 実物の JAI pack・実 API での実行は 1 回もしていない。
+    2. 利用者の env が空でなく、pack が env を受けない時は、`packages/agent-bridge/src/kuroco/connect.ts` の `createKurocoModel` が `kuroco_env_unsupported` で断る見込み（code の読みからの推定。実行で確かめていない）。env が空の時に起動が通るかも実 pack では確かめていない。認証などをどの口で渡すかは未決のまま。
+    3. env の中身が request にそのまま載る事を直に検査する試験は足していない（既存の試験が通る事だけを確かめた）。
+    4. Center の全試験、agent-bridge の全試験、Server の試験・typecheck はこの変更の後に走らせていない。
+    5. 04:05Z の節の未実施 4〜6（一時チャット、manifest の capabilities、Server の `RESERVED_IDS`）はそのまま。
+  - 関連（他担当。親の側では未検証）: jai-BT-K-PACK が #90 の実装完了を報告した（branch `fix/codex-pack-model-90`、手元の commit d2198e12、push なし）。PACK の報告では、write-set の外で gpt-5.4 を前提にした試験が壊れる（agent-bridge 1 件、center 5 file 43 件）。sam-http の指示により、親は PACK の差分を重複して編集せず、`test/plugins/jai/sdk-driver.test.ts` の 1 件の失敗にも触れていない（原因は未調査）。
+  - 変更ファイル: `packages/center/src/agents/jai/conversation.ts`、この `docs/handoff.md`。
+  - 残作業・阻害要因: この branch を `feat/kuroco-rc2-integration-91`（Draft PR #168）へ合流して push する事（sam-http の 04:05:57Z の判断で可。この節の時点では未実施）。実 pack での確認と env の設計は未決。
+  - 再開の手順: `cd wt-bt-k-a-91 && git status -sb && git log --oneline -5` → `git fetch origin feat/kuroco-rc2-integration-91 && git rev-list --count HEAD..origin/feat/kuroco-rc2-integration-91`（0 なら早送りで合流できる）→ `mcp__agent-messenger__check_messages` → 合流が済んでいなければ `git push origin HEAD:feat/kuroco-rc2-integration-91`（force は使わない）→ `gh pr view 168 --json headRefOid` で先端を確かめ、sam-http へ報告する。
