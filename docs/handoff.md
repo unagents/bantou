@@ -1866,3 +1866,18 @@ Resume notes for the session developing bantou (compact / session switch).
 - origin/feat/kuroco-rc2-integration-91（0508baf6）を branch へ merge した（merge commit 386353d7、merge の前の head は 12ce4827）。衝突は `docs/handoff.md` だけで、両側の追記を残した（`git merge-file --union`、衝突の印は 0 件）。この file の中の節の並びは時系列どおりとは限らない（各節の見出しの日時と「最新」の記載で読む）。
 - merge 後の検証（macOS、merge commit と同じ中身の作業 tree）: center の `bun run typecheck` 終了コード 0。`test/conversation-kuroco.test.ts`・`test/agent-conversation.test.ts`・`test/conversation-codex-launch-args.test.ts` 終了コード 0（tests 80 pass 80 fail 0）。
 - 未実施: merge 後の center の全件試験・agent-bridge の試験、`bun install` のやり直し（PR 先が依存を変えたかは `git diff 12ce4827 386353d7 -- '*package.json' bun.lock` で確かめる）、PR #158 の CI の結果の確認。上の #135 の節の未実施（本番の配線、agent 名・model の key の出所、jai・worker・一時チャット・リモート起動）はそのまま残る。
+
+### 追記: remote launch の選択 version 2 の送り側（2026-12-24 JST。上の「PR 先の取り込み」より新しい。この節が #135 の最新）
+
+- 対象: branch feat/center-kuroco-rc2-exec-135（worktree wt-bt-k-exec-135）、PR #158（draft）。実装の commit は 18c664ab。
+- 実施内容: Center が launch の agentSelection を version 2（pluginVersion・catalogRevision）と requestId 付きで送る口を足した。形は negotiateSelection（remote-agents.ts）が、起動の直前に聞いた能力と、Center のカタログの採用の状態から決める。
+  - カタログに採用の在る plugin: version 2 で送る。相手の能力の launchSchemaVersions に 2 が無ければ 1 通も送らず unsupported-server で断る（version 1 に落とさない）。採用が無効なら unknown-plugin で断る。
+  - カタログに採用の無い plugin、catalog を渡されない・undefined の時: 今までの version 1（requestId の項目なし）。選択の無い session の launch は変えていない。
+- 変更ファイル: packages/center/src/remote-agents.ts（AdoptedCatalog・NegotiatedSelection・negotiateSelection）、packages/center/src/remotes.ts（createRemoteManager の opts.catalog・opts.newRequestId、launch に requestId、version 2 の log）、packages/center/src/server-link.ts（LaunchInput.requestId と LaunchMessage への載せ）、packages/center/test/remote-agents.test.ts（setup に口、試験 5 件）。
+- 検証（実施済み）: packages/center で bun run typecheck 終了コード 0。remote の試験（remote-agents.test.ts と remotes / remote-agent / server-link で始まる試験）224 件通過・失敗 0（追加前 219 件）。version 2 の 5 件は結果行で個別に通過を確認。
+- 未実施・未検証:
+  - 本番の配線が無い。packages/center/src/daemon.ts の createRemoteManager（584 行付近）へ catalog を渡していない（daemon.ts は親の write-set）。渡されるまで本番の launch は version 1 のまま。渡す値の案: pluginCatalog?.store?.snapshot() の revision と plugins（pluginId・pluginVersion・enabled）。
+  - 拒否応答の受け側が無い。failed の report の request-id / refusal-reason を読み、答え待ちの requestId と突き合わせる処理、revision-unmatched を同じ requestId で再確認する処理は未実装（protocol の readLaunchRefusal は親が実装予定で未着）。requestId は launch に載せて log に出すだけで、控えには残していない。
+  - 実物の Server との接続、2.6.0 と 2.6.1 候補の混在は未確認。center の全試験は走らせていない（上の remote の試験だけ）。
+  - 設計の判断で親の確認が要る点: revision 0（未採用の空のカタログ）は plugins が空なので version 1 になる。組み込みの claude / codex がカタログに載らない場合は version 1 のままになる。
+- 再開の手順: (1) 親が daemon.ts で catalog を渡す。(2) 親の readLaunchRefusal の commit を取り込む。(3) remotes.ts に答え待ちの requestId の記録と、failed の report の受け側を足し、試験を書く。(4) 実物の Server で version 2 の launch を確かめる。
