@@ -1881,3 +1881,14 @@ Resume notes for the session developing bantou (compact / session switch).
   - 実物の Server との接続、2.6.0 と 2.6.1 候補の混在は未確認。center の全試験は走らせていない（上の remote の試験だけ）。
   - 設計の判断で親の確認が要る点: revision 0（未採用の空のカタログ）は plugins が空なので version 1 になる。組み込みの claude / codex がカタログに載らない場合は version 1 のままになる。
 - 再開の手順: (1) 親が daemon.ts で catalog を渡す。(2) 親の readLaunchRefusal の commit を取り込む。(3) remotes.ts に答え待ちの requestId の記録と、failed の report の受け側を足し、試験を書く。(4) 実物の Server で version 2 の launch を確かめる。
+
+### 追記: 親（jai-BT-K-A）の 00:56Z の返信と待ちの状態（2026-12-24 JST。上の「remote launch の選択 version 2 の送り側」より新しい。この節が #135 の最新）
+
+- 対象: branch feat/center-kuroco-rc2-exec-135（worktree wt-bt-k-exec-135）、PR #158（draft）。この追記の回にコードの変更は無い（実装の最新は 18c664ab のまま）。
+- 親から聞いた事（こちらでは未確認。親の報告のまま）:
+  - protocol の 2.6.1 候補（readLaunchRefusal）は統合 branch feat/kuroco-rc2-integration-91 のローカル commit 570ea90f、Server の failed report への "request-id" / "refusal-reason" は 64abf85d。どちらも push は未で、origin は 0508baf6 のまま。こちらからは取得できない。
+  - center の daemon.ts から createRemoteManager へ catalog を渡す配線は親側で未実装。PR #158 は統合 branch へ未取り込みで、親側では未検証。
+  - revision 0 の空カタログ・カタログに載らない組み込み plugin・catalog 未提供を version 1 で通すかは Sam へ確認中（返事は未着）。返事が来るまで今の実装（version 1）を変えない。
+  - 2.6.0 と 2.6.1 候補の混在の実接続は未確認（親の broker 0.10.0 のコード読解では、PROTOCOL_CONFLICT は同じ name・version で hash が違う時だけ）。
+- 残作業・阻害要因: 拒否応答の受け側（答え待ちの requestId の記録、request-id / refusal-reason の突き合わせ、revision-unmatched の同じ requestId での再確認）は未実装。親の push の知らせ待ち。本番の launch は version 1 のまま。
+- 再開の手順: (1) 親から統合 branch の push の知らせを受ける。(2) origin/feat/kuroco-rc2-integration-91 を取り込み、packages/protocol を build し、typecheck と remote の試験（224 件）を走らせ直す。(3) remotes.ts に受け側を足し、試験を書く。(4) Sam の返事が「拒否」なら negotiateSelection の version 1 へ落とす 3 つの場合を拒否へ変え、試験を直す。
