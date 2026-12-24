@@ -824,3 +824,43 @@ Resume notes for the session developing bantou (compact / session switch).
 - 阻害要因: 作業した host に Project の鍵も SDK の取得元の設定も無い。sam の次の指示（test の題名を直すか、Draft を解除するか、#89・#116 との merge の順）が未着。
 - この追記の commit の扱い: PR の branch へ push し、統合候補へ merge して push し、sam へ知らせる。その結果と CI はこの文書には書き足さない（docs だけの commit）。下の再開の手順 1・2 で読み取る。
 - 再開の手順: 1) `git ls-remote --heads origin fix/jai-project-auth-117 integ/jai-112-117-d543a develop` と各 worktree の `git log -1 --format='%h %p'` を照らす。develop が 543a60d4 から進んでいたら、新しい develop の上で統合候補を作り直す（#113、#118 の順に merge）。2) `gh pr checks 118 --repo unagents/bantou` と `gh run list --repo unagents/bantou --branch integ/jai-112-117-d543a` で CI を見る（統合候補は push だけでは CI が流れないので、要る時は `gh workflow run pr-checks.yml --ref integ/jai-112-117-d543a`）。3) agent-messenger の `check_messages` で sam の返事を読み、指示に従う。Draft の解除と merge は sam の指示が在るまでしない。
+
+## 203 の JAI SDK 0.10.1 への復旧（PR #169。2026-12-24 追記。最新の状態）
+
+- 対象: branch `fix/jai-builtin-key-probe`（PR #169、Draft のまま OPEN、base develop）。作業 dir は作業 host の `.scratch/bt-k-ui-jai-builtin/wt`。203 へ置いた binary の元は `.scratch/bt-k-ui-jai-builtin/wt203`（branch `deploy/203-jai-sdk-0.10.1`、基点 53b74acc、local だけで push していない。2844dd54 は含まず、同じ内容の差分を当てた物）。担当は jai-BT-K-UI。
+- 根拠の指示: sam-http 2026-12-24T03:16:30Z（203 限定の復旧）と 03:44:48Z（203 の Center サービスだけの切替・一時停止の承認。Server・Broker・OS は再起動しない）。
+
+### 実施内容
+- 公式 Release v0.10.1（jai-tools/jai-tui）の `jai-tools-agent-sdk-0.10.1.tgz` を既存の gh 認証で取得した。SHA256 は、取得物・`sdk.lock.json`・Sam の指示の値の 3 つが一致（commit の直前に再計算して照合）。
+- code の変更（この追記の 1 つ前の commit）: `sdk.lock.json`（version 0.2.0 → 0.10.1 と sha256）、`sdk.ts`（`JAI_SDK_PINNED_VERSION` を 0.10.1）、`plugin.ts`（`JAI_SDK_BUILTIN_KEY` を true）、`plugin.test.ts`。4 file、+14 −9。
+- 203 の本番 Center を `0.1.127` から `0.1.127-jaisdk0101.1` へ切り替えた（03:51:15Z。`current -> releases/0.1.127-jaisdk0101.1`、`previous -> releases/0.1.127`、`systemctl --user restart bantou-center.service` は exit 0）。切替の直前に state の控え（7 file）を 203 の `~/.local/state/` の下へ取った（控えの dir 名は記録の伏せ字の処理で読めない。203 で `ls -dt ~/.local/state/*` で探す）。
+- 本番で JAI の 1 往復をした（03:54:32Z〜03:54:47Z、203 の上で実行、token は本番の `center.json` からその場で読み、表示・コピーはしていない）。
+
+### 確認できた事実
+- 切替の前後: Center の MainPID 3005935 → 3109483、NRestarts 0、ActiveState active。Server（bantou-server.service）の MainPID は 2962461 のまま、NRestarts 0。検証用 Center の MainPID は 3105426 のまま。
+- 版: GraphQL の `centerVersion.version` と `center-version.json` はどちらも `0.1.127-jaisdk0101.1`。起動の log は `JAI の SDK: addon=…/jai-sdk/0.10.1/native/jai-addon.linux-x64.node (source=data version=0.10.1)`。jai の agent は `available=True`、model 23 件（03:53Z の読み取り）。
+- 既存 session: log に agent-messenger・Nennoi・bantou の「session 復帰」、minecraft の「スリープのまま復帰」。03:54:47Z の読み取りで agent-messenger・Nennoi・bantou は `connected`・`idle`・`lastError=null`、minecraft は `stopped`・`sleeping=true`。
+- 3 session の claude は新しい process で起きた（pid 3109617・3109622・3109627、引数に `--resume` 無し）。切替の前の読み取りでは、3 件の継続 ID に当たる jsonl は見つからず（`a-290dd7/projects` は jsonl 0）、3 件とも `status=idle` で `updatedAt` は起動の 1〜2 秒後だった。切替の前に会話が在ったかどうかは、この読み取りからは決められない。
+- 本番の 1 往復: `createSession`（name `jaisdk-prodrt1`、agent jai、model gpt-6.1-sol）→ `center:trust_folder` の ask に allow → `connected` → `sendMessage` → `assistant_block` の text が「OK」→ `turn_end` の `result=success`（1 件）→ `stopSession`。各 mutation の errors は null。
+- 試験（03:40Z〜03:41Z、この差分ありで）: agent-bridge・center の typecheck は exit 0。agent-bridge の `test/plugins/jai/*.test.ts` は 21 file 中 20 file が全件 pass、`sdk-driver.test.ts` は 18 件中 fail 1（「子が stdin だけを閉じて生きている時…not_sent」、今回の差分に含まれない file）。center の jai の test 5 file は 51 件 pass。
+
+### 未実施・未検証
+- agent-bridge・center の `npm test` 全体、この push の後の CI の結果の確認。
+- `sdk-driver.test.ts` の fail 1 件が基点でも出るかの比較（基点の `repo` に `tsx` が無く流せなかった）。
+- 外部の鍵がどこにも無い host での、組込みの鍵による起動（203 は既存の Project の認証で通った）。
+- Draft の解除、develop への merge、release、203 以外の host への配備はしていない。
+
+### 残作業・Sam の判断待ち
+- 本番に、1 往復で作った session `jaisdk-prodrt1`（`stopped`）と workspace `~/.local/share/bantou-center/workspace/jaisdk-prodrt1`、身代わり peer `jaisdk-prodrt1-cap` が残っている。消すかどうか。
+- 検証用 Center（203、MainPID 3105426）を 0.1.127 へ戻すかどうか。
+- `deploy/203-jai-sdk-0.10.1` を push するかどうか（本番の binary の元の記録として）。
+- 本番の版名 `0.1.127-jaisdk0101.1` は 203 だけの物。正式な版へ載せる時は develop の上で作り直す。
+
+### 切戻し
+- 203 で `center-linux.sh rollback`（`current` を `releases/0.1.127` へ）→ `systemctl --user restart bantou-center.service`。SDK の 0.2.0 は置き場に残してある。code は、この追記の 1 つ前の commit を revert する。
+
+### 再開の手順
+1. `git ls-remote --heads origin fix/jai-builtin-key-probe` と `.scratch/bt-k-ui-jai-builtin/wt` の `git log -3 --format='%h %s'` を照らす。`gh pr checks 169 --repo unagents/bantou` で CI を読む。
+2. 203 の現状を読む: `systemctl --user show bantou-center.service -p MainPID -p NRestarts -p ActiveState`、`readlink ~/.local/opt/bantou-center/current`。
+3. 上の「Sam の判断待ち」の返答を `check_messages` で読み、返答の有る項目だけ行う。
+- 証跡（作業 host、秘密らしい値は伏せ字）: `.scratch/bt-k-ui-jai-builtin/` の `prod-preswitch-203-*.log`・`prod-switch-203.log`・`prod-postswitch-203-read1.log`・`prod-roundtrip-203-1.log`・`prod-postrt-203-1.log`。
