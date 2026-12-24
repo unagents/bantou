@@ -847,3 +847,4 @@ Resume notes for the session developing bantou (compact / session switch).
 - 既知の限界: 一覧は種類ごとに 1 つ（名前つき agent ごとの CLAUDE_CONFIG_DIR の差は見ない）。center を起こし直した後は、最初の取り直しが済むまで固定の 3 件。
 - 残っていた process（止めていない）: pid 13654（`close-decided.test.ts` の fixture `resume-hang.mjs`、09:21:22 JST 開始、親 1。誰が起こしたかは未確認）と、ほかの worktree の `fake-claude-supervisor.mjs` 8 個。
 - 再開の手順: 1) `git ls-remote --heads origin fix/claude-model-list-160 develop` と `git -C wt-bt-claude-list-160 log -1 --format='%h %p'` を照らす。2) `gh pr list --repo unagents/bantou --head fix/claude-model-list-160` で PR と CI を読む。3) desktop で一覧と起動を確かめる。4) Kuroco 移行版へ同じ取得を入れるかを sam に確かめる。
+- 追記（2026-12-24、PR）: 実装の commit は f56f9846（親 e3b57eec）。通常の push 済み。Draft PR は https://github.com/unagents/bantou/pull/161 （base develop）。この追記の時点で CI の結果・独立レビュー・desktop での確認は未実施。merge はしていない。
