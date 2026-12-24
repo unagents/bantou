@@ -229,6 +229,11 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
         await mkdir(dirname(logFile), { recursive: true }).catch(() => {});
         await appendFile(logFile, `# ${new Date().toISOString()} mode=${input.mode} session=${input.sessionId}\n`).catch(() => {});
       }
+      // in-process（transport: "sdk" = Kuroco 経由）の agent は Server の process の環境をそのまま持つ。process.env・worker の印は Options へ写さず、config の明示分だけ渡す（空なら plugin 側で省かれる）
+      let inProcess = false;
+      try { inProcess = agents.registry.manifest(plug).transport === "sdk"; } catch { /* 無い id は下の create が投げる */ }
+      const strEnv = (o: Record<string, unknown>): Record<string, string> => Object.fromEntries(Object.entries(o).filter((e): e is [string, string] => typeof e[1] === "string"));
+      const workerEnv = inProcess ? strEnv({ ...config.session.env }) : strEnv({ ...stripNpxEnv(process.env), ...config.session.env, [WORKER_MARK_ENV]: input.workerId });
       const inst = agents.registry.create(plug, agents.deps);
       handle = inst.start(
         {
@@ -236,7 +241,7 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
           cwd: input.dir,
           profileRef: "default",
           modelValue: modelValue ?? null,
-          env: Object.fromEntries(Object.entries({ ...stripNpxEnv(process.env), ...config.session.env, [WORKER_MARK_ENV]: input.workerId }).filter((e): e is [string, string] => typeof e[1] === "string")),
+          env: workerEnv,
           instructions: WORKER_GUIDE,
           mcpServers,
           outputSchema: JSON.parse(WORKER_SCHEMA_JSON) as Record<string, unknown>,
