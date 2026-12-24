@@ -2435,3 +2435,37 @@ Resume notes for the session developing bantou (compact / session switch).
 1. agent-messenger の `check_messages` で Sam・sam-http の返信を読む（問い合わせ中: 親 PR #168 への取り込み、MCP 以外の項目の 203 受入を先に流すか、残り process の扱い）。
 2. `git ls-remote origin feat/jai-kuroco-wiring-91` と `git -C wt-bt-k-a-91 rev-parse HEAD` が一致するかを確かめる。
 3. 以降は上の節の再開の手順 2・3 と同じ。
+
+### 2026-12-24 05:2xZ 更新（その 2）: 203 の隔離検証用 Center で JAI の model 選択と起動の受入（jai-BT-K-A。この節が最新）
+
+対象: worktree `wt-bt-k-a-91`。sam-http の 05:05Z の指示 B（203 の既存の隔離 Center/Server で、MCP 以外の未達の受入を先行）に対する結果。実 MCP の項目は対象外で、不合格のまま。
+
+#### 確認できた事実（203 `http://192.168.1.203:17910/graphql`、unit `bantou-verify-center`、agent `a-d53946`）
+
+- 読み取りの query: JAI の agent は available、model は 23 件。log では JAI の SDK の addon は 0.10.1（source=data）。
+- model 選択の受入（`.scratch/bt-k-jai/accept-jai-model-203.mjs`、出力は同名の `.out`）: PASS 5・FAIL 1。
+  - PASS: 一覧に無い model の `createSession` は断る（agentCode `unknown_model`）、`claude-sonnet-5` 指定の `createSession`、一覧に無い model の `setSessionModel` は断る、`gemini-4-argon` への `setSessionModel`、`stopSession` 後は `stopped`。
+  - FAIL: 作成 8 秒後も `state=starting`・`activity=needs_input`・`lastError=null`。Center の log に同時刻の「launch-gate: 信頼の確認を出す (a-d53946 cwd)」が在り、答える client が居なかった。
+- 起動の受入（`.scratch/bt-k-jai/accept-jai-gate-203.mjs`、出力は同名の `.out`、05:18:51Z〜05:18:58Z）: PASS 5・FAIL 0。
+  - `createSession` の後、`pendingAsks` に `center:trust_folder`・`kind=cwd` の ask が 1 件だけ出た。
+  - `answerAsk` に `decision: allow` を渡すと `result=ok`。3 秒後に `state=connected`・`activity=idle`・`inputLocked=false`・`lastError=null`。答えた後の `pendingAsks` は 0 件。
+  - `stopSession` 後は `stopped`。
+- 流したのは各 1 回。
+
+#### 未実施・未確認
+
+- connected の後の発話の送受信、Server 経由（remote）の session、pack を載せた状態での接合、差分受入。
+- 実 MCP の項目（JAI 側の 0.10.2 待ち、不合格のまま）。
+- center・server・agent-bridge の試験の全体実行の結果はこの節には書いていない（上の節と Sam への報告を見ること）。
+
+#### 203 に残っている物
+
+- session の記録 `accept-btk-jai`・`accept-btk-jai-g`（どちらも `stopped`）と、その作業フォルダ `~/bantou-verify/workspace/accept-btk-jai`・`accept-btk-jai-g`。消していない。
+- `~/bantou-verify/state/conversation-trust.json`: 起動の受入で `accept-btk-jai-g` の path が 1 件足された。受入の後に backup（`conversation-trust.json.bak-btk-20261224T051851Z`）から戻す操作を行った。戻った後の sha・行数は Sam への報告と会話の記録を見ること（この節は戻す操作と同じ手で書いた）。backup の file は残してある。
+- repo の変更は無い（script と出力は `.scratch/bt-k-jai/`、repo の外）。
+
+#### 再開の手順
+
+1. agent-messenger の `check_messages` で Sam・sam-http の返信を読む。
+2. 続きの受入を流すなら、`accept-jai-gate-203.mjs` を土台に、connected の後の発話の送受信を足す。同名の session（`accept-btk-jai-g`）が一覧に在ると script は止まるので、NAME を変える。信頼の確認へ答えると `conversation-trust.json` に 1 件足される点に注意。
+3. 実 MCP の項目は JAI 側の候補が届いてから流す。
