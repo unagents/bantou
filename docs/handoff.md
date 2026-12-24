@@ -1785,3 +1785,9 @@ Resume notes for the session developing bantou (compact / session switch).
   1. `cd wt-bt-k-exec-135 && git status --short && git log --oneline -5`、`gh pr list -R unagents/bantou --head feat/center-kuroco-rc2-exec-135 --state all` で PR と CI を確かめる。
   2. `cd packages/center && bun run typecheck && node --import tsx --test test/conversation-kuroco.test.ts test/agent-conversation.test.ts test/conversation-codex-launch-args.test.ts`。
   3. 出所が決まったら、`sessions.ts` の `conversation` の型（469 行目付近）と会話を作る所（736 行目付近の `overrides: c`）に `kuroco` を通し、`createClaudeConversation`・`createCodexConversation` を通す試験を足す。その後に jai・一時チャットを同じ形で繋ぐ。
+
+### 追記: draft PR #158 と PR 先との関係（2026-12-24 JST。上の #135 の節より新しい）
+
+- draft PR #158（https://github.com/unagents/bantou/pull/158）を作った。先は feat/kuroco-rc2-integration-91、作成時の head は 8027cd24。CI の結果は未確認。
+- PR 先（origin は 0508baf6）に対して behind 8・ahead 2（作成時）。合流の試し（読み取りだけ、実際の merge はしていない）: git merge-tree --write-tree は終了コード 128 で判定できず。旧形式の出力の衝突の印は 1 件。両側が触った file: docs/handoff.md 。
+- 追従（merge または rebase）は未実施。上の節の未実施・再開の手順はそのまま有効。
