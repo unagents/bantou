@@ -203,9 +203,16 @@ export function kurocoAgentPlugin(agent: string, info: AgentInfo, sdk: KurocoSdk
 /** 既存の plugin の id。base に載っていない構成（例: JAI の実行子が無い）でも、Kuroco の同じ名前の物では埋めない（#130 / #131 の経路と id を取り合わない）。 */
 const RESERVED_IDS: readonly string[] = ["claude", "codex", "jai"];
 
+/**
+ * Kuroco に配置済みなら、既存の plugin より Kuroco の物を使う id（Server の既定。#135）。
+ * 台帳に在る間は既存の経路（JAI の実行子）を同じ id では使わない（二つの経路を同時に生かさない）。台帳に無ければ既存の経路のまま。
+ */
+export const KUROCO_PREFERRED_IDS: readonly string[] = ["jai"];
+
 /** 既存の registry に、Kuroco の配置済みエージェントを重ねる。台帳は呼ばれる度に読む（配置・版の切替が次の呼び出しから見える）。 */
-export function withKurocoAgents(base: AgentRegistry, o: { sdk?: KurocoSdkLike; log: Log }): AgentRegistry {
+export function withKurocoAgents(base: AgentRegistry, o: { sdk?: KurocoSdkLike; log: Log; prefer?: readonly string[] }): AgentRegistry {
   const sdk = o.sdk ?? kuroco;
+  const prefer = o.prefer ?? [];
   const cache = new Map<string, { sig: string; reg: AgentRegistry | null }>();
   const noted = new Map<string, string>();
   const note = (key: string, msg: string): void => { if (noted.get(key) !== msg) { noted.set(key, msg); o.log(msg); } };
@@ -215,7 +222,8 @@ export function withKurocoAgents(base: AgentRegistry, o: { sdk?: KurocoSdkLike; 
   const sub = (id: string, agents: Record<string, AgentInfo> = read()): AgentRegistry | undefined => {
     const info = Object.hasOwn(agents, id) ? agents[id] : undefined;
     if (!info) { cache.delete(id); return undefined; }
-    if (RESERVED_IDS.includes(id) || base.ids().includes(id)) { note(id, `kuroco: ${id} は既存の plugin と同じ id なので載せない（既存を使う）`); return undefined; }
+    // prefer に在る id は、配置済みなら Kuroco の物が勝つ（既存の plugin は同じ id では使わない）
+    if (!prefer.includes(id) && (RESERVED_IDS.includes(id) || base.ids().includes(id))) { note(id, `kuroco: ${id} は既存の plugin と同じ id なので載せない（既存を使う）`); return undefined; }
     const sig = JSON.stringify(info);
     const hit = cache.get(id);
     if (hit?.sig === sig) return hit.reg ?? undefined;
@@ -229,9 +237,27 @@ export function withKurocoAgents(base: AgentRegistry, o: { sdk?: KurocoSdkLike; 
     return Object.keys(agents).sort().flatMap((id) => { const reg = sub(id, agents); return reg ? [{ id, reg }] : []; });
   };
   return {
-    ids: () => [...base.ids(), ...extra().map((e) => e.id)],
-    manifests: () => [...base.manifests(), ...extra().map((e) => e.reg.manifest(e.id))],
+    // 同じ id は 1 件だけ載せる（prefer で Kuroco が勝った id は、既存の位置のまま中身を Kuroco の物にする）
+    ids: () => { const b = base.ids(); return [...b, ...extra().map((e) => e.id).filter((id) => !b.includes(id))]; },
+    manifests: () => {
+      const ex = extra();
+      const by = new Map(ex.map((e) => [e.id, e.reg]));
+      const b = base.manifests();
+      const seen = new Set(b.map((m) => m.id));
+      return [...b.map((m) => by.get(m.id)?.manifest(m.id) ?? m), ...ex.filter((e) => !seen.has(e.id)).map((e) => e.reg.manifest(e.id))];
+    },
     manifest: (id) => (sub(id) ?? base).manifest(id),
-    create: (id, deps) => (sub(id) ?? base).create(id, deps),
+    create: (id, deps) => {
+      if (!prefer.includes(id)) return (sub(id) ?? base).create(id, deps);
+      // prefer の id は台帳の変化で経路が替わる。host が instance を保持していても、呼ぶ度に今の経路の物を使う（前の経路で probe・起動し続けない）
+      let held: { reg: AgentRegistry; inst: AgentInstance } | undefined;
+      const cur = (): AgentInstance => {
+        const reg = sub(id) ?? base;
+        if (held?.reg !== reg) held = { reg, inst: reg.create(id, deps) };
+        return held.inst;
+      };
+      cur(); // どちらにも無い id は、今までどおりここで投げる
+      return { probe: (host) => cur().probe(host), start: (req, signal) => cur().start(req, signal) };
+    },
   };
 }

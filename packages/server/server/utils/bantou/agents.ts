@@ -9,7 +9,7 @@ import { createJaiPlugin, jaiCatalogNow } from "@agent-hand/bantou-agent-bridge/
 import type { AgentDeps, AgentPlugin, AgentRegistry, CliProcess, ProbeResult, RunErrorCode } from "@agent-hand/bantou-agent-bridge/runtime";
 import { CAPABILITY_LABEL_MAX_LENGTH, CAPABILITY_MAX_AGENTS, CAPABILITY_MAX_MODELS, isValidModelId, isValidPluginId, type WorkerCapabilities } from "@agent-hand/bantou-protocol";
 import { DEFAULT_AGENTS_ALLOWED, type Config } from "./config";
-import { withKurocoAgents } from "./kuroco-agent";
+import { KUROCO_PREFERRED_IDS, withKurocoAgents } from "./kuroco-agent";
 
 /** probe を取り直す間隔（ms）。probe は重いので、答える度には行わない。 */
 export const PROBE_INTERVAL_MS = 5 * 60 * 1000;
@@ -129,7 +129,7 @@ export function createAgentHost(o: AgentHostOptions): AgentHost {
     const jai = jaiPlugin();
     const base = createBuiltinRegistry({ ...o.builtin, ...(jai ? { jai } : {}), claude: { findExecutable: (env) => resolveClaude(claudePath, env), ...o.builtin?.claude } });
     // Kuroco の配置済みエージェントを重ねる（#85）。組み込みと同じ id は組み込みを使う。使えるのは agents.allowed に在る物だけ（既定では許可しない）。
-    return o.kurocoSdk === null ? base : withKurocoAgents(base, { ...(o.kurocoSdk !== undefined ? { sdk: o.kurocoSdk } : {}), log });
+    return o.kurocoSdk === null ? base : withKurocoAgents(base, { ...(o.kurocoSdk !== undefined ? { sdk: o.kurocoSdk } : {}), log, prefer: KUROCO_PREFERRED_IDS });
   })();
   const deps = makeAgentDeps(log);
   const allowed = new Set(config.agents?.allowed ?? DEFAULT_AGENTS_ALLOWED);

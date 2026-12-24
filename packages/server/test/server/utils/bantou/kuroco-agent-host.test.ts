@@ -79,17 +79,79 @@ test("createAgentHost: 許可していない Kuroco のエージェントは not
   assert.equal(f.calls.length, 0);
 });
 
-test("予約 id: claude・codex・jai は、組み込みに載っていない構成でも Kuroco の同じ名前の物で埋めない", async () => {
+test("予約 id: claude・codex は、組み込みに載っていない構成でも Kuroco の同じ名前の物で埋めない。jai は配置済みなら Kuroco の物を載せる（#135）", async () => {
   const logs: string[] = [];
   const f = fakeSdk({ claude: INFO, codex: INFO, jai: INFO, kagent: INFO });
   const h = await mkHost(["claude", "codex", "jai", "kagent"], { kurocoSdk: f.sdk }, logs);
-  assert.deepEqual(h.registry.ids(), ["kagent"]);
-  for (const id of ["claude", "codex", "jai"]) {
+  assert.deepEqual(h.registry.ids(), ["jai", "kagent"]);
+  for (const id of ["claude", "codex"]) {
     assert.equal((h.check(id, "sonnet", { requireModel: true }) as { code?: string }).code, "unknown", id);
     assert.ok(logs.some((m) => m.includes(`kuroco: ${id} は`)), `${id} を載せない事を残す`);
   }
-  assert.deepEqual(h.workerCapabilities().agents.map((a) => a.pluginId), ["kagent"]);
+  assert.equal(logs.some((m) => m.includes("kuroco: jai は")), false, "jai は載せるので、載せない知らせは出ない");
+  assert.deepEqual(h.check("jai", "sonnet", { requireModel: true }), { ok: true, pluginId: "jai", modelId: "sonnet", modelValue: "v-sonnet" });
+  assert.deepEqual(h.workerCapabilities().agents.map((a) => a.pluginId), ["jai", "kagent"]);
   assert.equal(f.calls.length, 0);
+});
+
+test("jai の選択（#135）: 台帳に jai が在れば Kuroco の Model で動かし、旧い plugin は同じ id では使わない。台帳に無ければ旧い plugin のまま", async () => {
+  let legacyStarts = 0;
+  const legacy: AgentPlugin = {
+    manifest: { schemaVersion: 1, id: "jai", label: "jai-legacy", transport: "cli", capabilities: { interactive: true, worker: true, resume: true, interrupt: true, approval: true, usage: true }, catalog: { schemaVersion: 1, recommendedModelId: "m1", models: [{ id: "m1", label: "M1", value: "m1-value" }] } } as never,
+    create: () => ({ probe: async () => ({ available: true }), start: () => { legacyStarts++; throw new Error("旧い plugin の start は呼ばない"); } }) as never,
+  };
+  const builtin = { include: { claude: false, codex: false }, jai: legacy };
+  // 台帳に jai が在る: id は 1 件だけ、中身は Kuroco の物
+  const f = fakeSdk({ jai: INFO });
+  const h = await mkHost(["jai"], { kurocoSdk: f.sdk, builtin });
+  assert.deepEqual(h.registry.ids(), ["jai"]);
+  assert.deepEqual(h.registry.manifests().map((m) => m.id), ["jai"]);
+  assert.notEqual(h.registry.manifest("jai").label, "jai-legacy");
+  assert.notEqual(h.registry.manifests()[0]?.label, "jai-legacy");
+  assert.deepEqual(h.check("jai", "sonnet", { requireModel: true }), { ok: true, pluginId: "jai", modelId: "sonnet", modelValue: "v-sonnet" });
+  assert.equal((h.check("jai", "m1", { requireModel: true }) as { code?: string }).code, "model_unknown", "旧い plugin の model は選べない");
+  assert.deepEqual(h.workerCapabilities().agents.map((a) => [a.pluginId, a.models.map((m) => m.modelId)]), [["jai", ["sonnet", "opus"]]]);
+  const evs = await collect(h.registry.create("jai", h.deps).start(req(), new AbortController().signal) as never);
+  assert.equal(evs.at(-1)?.result?.outcome, "ok");
+  assert.equal(evs.at(-1)?.result?.providerSessionId, "ks-1");
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.calls[0]?.name, "jai");
+  assert.equal(legacyStarts, 0);
+  // 台帳に jai が無い: 旧い plugin のまま（Kuroco は呼ばない）
+  const g = fakeSdk({ kagent: INFO });
+  const h2 = await mkHost(["jai"], { kurocoSdk: g.sdk, builtin });
+  assert.deepEqual(h2.registry.ids(), ["jai", "kagent"]);
+  assert.equal(h2.registry.manifest("jai").label, "jai-legacy");
+  assert.deepEqual(h2.check("jai", "m1", { requireModel: true }), { ok: true, pluginId: "jai", modelId: "m1", modelValue: "m1-value" });
+  assert.equal(g.calls.length, 0);
+});
+
+test("jai の選択（#135）: 保持された instance でも、台帳に jai が載った・外れた後は、その時の経路で probe・起動する", async () => {
+  let legacyStarts = 0;
+  const legacy: AgentPlugin = {
+    manifest: { schemaVersion: 1, id: "jai", label: "jai-legacy", transport: "cli", capabilities: { interactive: true, worker: true, resume: true, interrupt: true, approval: true, usage: true }, catalog: { schemaVersion: 1, recommendedModelId: "m1", models: [{ id: "m1", label: "M1", value: "m1-value" }] } } as never,
+    create: () => ({ probe: async () => ({ available: false, code: "auth_missing", reason: "legacy" }), start: () => { legacyStarts++; throw new Error("legacy-start"); } }) as never,
+  };
+  const agents: Record<string, Info> = {};
+  const f = fakeSdk(agents);
+  const h = await mkHost(["jai"], { kurocoSdk: f.sdk, builtin: { include: { claude: false, codex: false }, jai: legacy } });
+  const inst = h.registry.create("jai", h.deps);
+  const host = { platform: "x", env: {} } as never;
+  // 台帳に無い: 旧い plugin
+  assert.deepEqual(await inst.probe(host), { available: false, code: "auth_missing", reason: "legacy" });
+  // 台帳に載った: 同じ instance が Kuroco の物で probe・起動する
+  agents.jai = INFO;
+  assert.equal((await inst.probe(host)).available, true);
+  const evs = await collect(inst.start(req(), new AbortController().signal) as never);
+  assert.equal(evs.at(-1)?.result?.providerSessionId, "ks-1");
+  assert.equal(f.calls.length, 1);
+  assert.equal(legacyStarts, 0);
+  // 台帳から外れた: 旧い plugin へ戻る（Kuroco は呼ばない）
+  delete agents.jai;
+  assert.deepEqual(await inst.probe(host), { available: false, code: "auth_missing", reason: "legacy" });
+  assert.throws(() => inst.start(req(), new AbortController().signal), /legacy-start/);
+  assert.equal(legacyStarts, 1);
+  assert.equal(f.calls.length, 1);
 });
 
 test("時間切れ: timeoutMs を過ぎたら timed_out の error で終え、Model.abort で止める。間に合えば timer は効かない", async () => {
