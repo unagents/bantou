@@ -99,10 +99,26 @@ test("version 2 の launch: 版が違う・rev が違う・採用版が無い時
       const b = r.sent[0] as { status?: string; content?: string };
       assert.equal(b.status, "failed", name);
       assert.match(b.content ?? "", /revision-unmatched/, name);
+      // 2.6.1: requestId の在る断りは、request-id と refusal-reason を一緒に載せる
+      assert.equal((b as Record<string, unknown>)["request-id"], "req-x", name);
+      assert.equal((b as Record<string, unknown>)["refusal-reason"], "revision-unmatched", name);
       assert.equal(await stateStore(r.ws).findByWorkerId("w-v2a"), undefined, `${name}: 記録を作らない`);
       assert.ok(r.logs.some((m) => m.includes("版 / rev が合わない launch を断る")), name);
     } finally { await r.done(); }
   }
+});
+
+test("version 2 の launch: requestId の無い断りは、request-id も refusal-reason も載せない", async () => {
+  const r = await rig(() => undefined);
+  try {
+    await r.run(r.input({ agentSelection: v2("1.2.3", 7) }));
+    assert.equal(r.sent.length, 1);
+    const b = r.sent[0] as unknown as Record<string, unknown>;
+    assert.equal(b.status, "failed");
+    assert.match(String(b.content ?? ""), /revision-unmatched/);
+    assert.equal("request-id" in b, false);
+    assert.equal("refusal-reason" in b, false);
+  } finally { await r.done(); }
 });
 
 test("版 / rev の照合をしない場合: adopted を渡さない時、version 1 の launch、reply の起こし直し", async () => {

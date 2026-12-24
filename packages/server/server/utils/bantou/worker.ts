@@ -338,7 +338,7 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
           if (now === undefined || now.pluginVersion !== selection.pluginVersion || now.catalogRevision !== selection.catalogRevision) {
             log(`版 / rev が合わない launch を断る: worker_id=${input.workerId} plugin=${plug} 指定=${selection.pluginVersion}@${selection.catalogRevision} 採用=${now === undefined ? "無し" : `${now.pluginVersion}@${now.catalogRevision}`}`);
             beginSettle();
-            if (!aborted) await send({ status: "failed", content: `worker を起こさなかった（revision-unmatched）: plugin ${plug} の指定 ${selection.pluginVersion}（rev ${selection.catalogRevision}）は、今の採用版${now === undefined ? "に無い" : ` ${now.pluginVersion}（rev ${now.catalogRevision}）と違う`}` });
+            if (!aborted) await send({ status: "failed", ...(input.requestId !== undefined && input.requestId !== "" ? { "request-id": input.requestId, "refusal-reason": "revision-unmatched" as const } : {}), content: `worker を起こさなかった（revision-unmatched）: plugin ${plug} の指定 ${selection.pluginVersion}（rev ${selection.catalogRevision}）は、今の採用版${now === undefined ? "に無い" : ` ${now.pluginVersion}（rev ${now.catalogRevision}）と違う`}` });
             return;
           }
         }
