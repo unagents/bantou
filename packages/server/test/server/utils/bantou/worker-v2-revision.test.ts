@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createBuiltinRegistry } from "@agent-hand/bantou-agent-bridge/plugins";
-import { parseAgentSelection, type AgentSelection } from "@agent-hand/bantou-protocol";
+import { parseAgentSelection, readLaunchRefusal, type AgentSelection } from "@agent-hand/bantou-protocol";
+import type { InboundMessage } from "@unagents/messenger-client";
 import { createAgentHost } from "../../../../server/utils/bantou/agents";
 import { withFakeClaude } from "../../../helpers/fake-claude";
 import { DEFAULT_SESSION, DEFAULT_UPDATE, type Config } from "../../../../server/utils/bantou/config";
@@ -16,6 +17,8 @@ import type { Job } from "../../../../server/utils/bantou/queue";
 import type { CapMessage, CapReport } from "../../../../server/utils/bantou/result";
 import { dropStateStore, parseWorkerState, stateStore } from "../../../../server/utils/bantou/state";
 import { createWorkerJob, resumeInput, type WorkerDeps, type WorkerRunInput } from "../../../../server/utils/bantou/worker";
+import { createDispatcher } from "../../../../server/utils/bantou/daemon";
+import { createWorkQueue } from "../../../../server/utils/bantou/queue";
 
 const v2 = (pluginVersion: string, catalogRevision: number): AgentSelection =>
   ({ version: 2, pluginId: "codex", modelId: "m1", agentOptions: {}, pluginVersion, catalogRevision }) as unknown as AgentSelection;
@@ -59,7 +62,7 @@ async function rig(adopted: Adopted | null, allowed: string[] = ["claude", "code
   const run = async (i: WorkerRunInput, kind: "launch" | "reply" = "launch") => {
     await new Promise<void>((r) => void createWorkerJob(deps, i, kind, r).start());
   };
-  return { ws, sent, logs, asked, input, run, done: async () => { host.stop(); dropStateStore(ws); await rm(ws, { recursive: true, force: true }); } };
+  return { ws, sent, logs, asked, input, run, deps, host, done: async () => { host.stop(); dropStateStore(ws); await rm(ws, { recursive: true, force: true }); } };
 }
 
 test("version 2 の selection は protocol の検査を通る（この試験の前提）", () => {
@@ -215,4 +218,45 @@ test("待ちの列の file: version 2 の selection と requestId を持った�
     assert.equal(back.jobs[0]!.input.requestId, "req-1");
     assert.equal(back.skipped, 1);
   } finally { await rm(ws, { recursive: true, force: true }); }
+});
+
+// 本番の配線（daemon.ts の makeJob = createWorkerJob）と同じく、dispatcher → queue → job を通す
+test("version 2 の launch: dispatcher → queue → job を通した revision-unmatched の断りが、request-id と refusal-reason を対で cap へ運ぶ", { timeout: 30_000 }, async () => {
+  const r = await rig(() => ({ pluginVersion: "1.2.3", catalogRevision: 7 }));
+  const queue = createWorkQueue({ maxParallel: 1, cpus: () => 1, loadavg1: () => 0 });
+  try {
+    let settle!: () => void;
+    const settled = new Promise<void>((res) => (settle = res));
+    const replies: string[] = [];
+    const d = createDispatcher({
+      workspace: r.ws,
+      serverVersion: "0.0.0",
+      queue,
+      sendToCap: r.deps.sendToCap,
+      capabilities: () => r.host.workerCapabilities(),
+      makeJob: (input, kind) => createWorkerJob(r.deps, input, kind, settle),
+      replyToSender: async (_to, text) => { replies.push(text); },
+      log: (m) => { r.logs.push(m); },
+    });
+    const sel = v2("9.9.9", 7);
+    await d.handle({
+      text: JSON.stringify({ protocol: "bantou", callType: "invoke", order: "launch", "parent-id": "cap-main", prompt: "go", ws: "ws://127.0.0.1:1/c", agentSelection: sel, requestId: "req-e2e" }),
+      meta: { protocol: "bantou", version: "2.6.1" },
+      from_id: "id-center",
+      from_name: "center-name",
+      mode: "message" as InboundMessage["mode"],
+    });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      settled,
+      new Promise<void>((_res, rej) => { timer = setTimeout(() => rej(new Error(`job が終わらない: sent=${JSON.stringify(r.sent)} logs=${r.logs.slice(-6).join(" | ")}`)), 15_000); }),
+    ]).finally(() => clearTimeout(timer));
+    assert.deepEqual(r.asked, ["codex"], "job が採用版を確かめた（dispatcher は通した）");
+    assert.equal(r.sent.length, 1);
+    const b = r.sent[0] as unknown as Record<string, unknown>;
+    assert.equal(b.status, "failed");
+    assert.match(String(b.content ?? ""), /revision-unmatched/);
+    assert.deepEqual(readLaunchRefusal(b), { requestId: "req-e2e", reason: "revision-unmatched" });
+    assert.deepEqual(replies, [], "送り主（center）へは返さない。断りは cap 宛てだけ");
+  } finally { queue.close(); await r.done(); }
 });
