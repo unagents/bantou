@@ -1859,3 +1859,10 @@ Resume notes for the session developing bantou (compact / session switch).
   - 固定した版の d.ts と同梱の文書からは、エージェント名と pluginId を同じにする定めを見つけていない。対応は未決定のまま（#91 を通す事項）。
 - 未実施・未検証: `daemon.ts` で `agentModels` を渡す結線（親の 714 行の `createPluginCatalogAdmin` の呼び出しに `agentModels` は無い）、登録時の `loadAgent` の実接続（#82）、Desktop・Web の e2e と mock への `agentModels` の追加、center の試験全体、ui の失敗 2 件の原因、PR #156 の review・merge。
 - 再開手順: PR #156 の review の結果を見る。名前の対応が #91 で決まったら、親が `daemon.ts` の `configureKurocoSdk` の後で `createKurocoAgentLedger` を `agentModels` に渡す。その後 e2e の mock に `agentModels` を足して流す。
+
+### 追記: PR 先の取り込み（2026-12-24 JST。上の「draft PR #158 と PR 先との関係」より新しい。この節が #135 の最新）
+
+- 上の追記の「判定できず」の続き: GitHub の PR #158 の mergeable は CONFLICTING だった（head 8027cd24 の時点）。手元の git は 2.36.1 で、`git merge-tree --write-tree` は `fatal: unknown rev --write-tree` で断られた。
+- origin/feat/kuroco-rc2-integration-91（0508baf6）を branch へ merge した（merge commit 386353d7、merge の前の head は 12ce4827）。衝突は `docs/handoff.md` だけで、両側の追記を残した（`git merge-file --union`、衝突の印は 0 件）。この file の中の節の並びは時系列どおりとは限らない（各節の見出しの日時と「最新」の記載で読む）。
+- merge 後の検証（macOS、merge commit と同じ中身の作業 tree）: center の `bun run typecheck` 終了コード 0。`test/conversation-kuroco.test.ts`・`test/agent-conversation.test.ts`・`test/conversation-codex-launch-args.test.ts` 終了コード 0（tests 80 pass 80 fail 0）。
+- 未実施: merge 後の center の全件試験・agent-bridge の試験、`bun install` のやり直し（PR 先が依存を変えたかは `git diff 12ce4827 386353d7 -- '*package.json' bun.lock` で確かめる）、PR #158 の CI の結果の確認。上の #135 の節の未実施（本番の配線、agent 名・model の key の出所、jai・worker・一時チャット・リモート起動）はそのまま残る。
