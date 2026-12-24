@@ -74,7 +74,8 @@ function buildOptions(req: RunRequest, canUseTool: NonNullable<Options["canUseTo
   const p = req.permissionPolicy;
   return {
     cwd: req.cwd,
-    ...(req.env !== undefined ? { env: req.env } : {}),
+    // 空の env は何も足さないので入れない。空でない env はそのまま渡し、受けられない agent は起動の段で拒否する（黙って落とさない）
+    ...(req.env !== undefined && Object.keys(req.env).length > 0 ? { env: req.env } : {}),
     ...(req.resumeRef ? { resume: req.resumeRef } : {}),
     ...(req.newSessionId ? { sessionId: req.newSessionId } : {}),
     ...(req.instructions ? { systemPrompt: req.instructions } : {}),

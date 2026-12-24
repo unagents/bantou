@@ -114,6 +114,20 @@ test("起動（配置済み）: createAgent → model key の factory → query�
   assert.deepEqual(end.result?.structuredOutput, { status: "completed" });
 });
 
+test("起動: 空の env・env の無い指定は Options に env を入れず、空でない env はそのまま渡す（黙って落とさない）", async () => {
+  const optionsOf = async (over: Record<string, unknown>) => {
+    const f = fakeSdk({ kagent: INFO }, () => okModel("ks-env"));
+    const h = kurocoAgentPlugin("kagent", INFO as never, f.sdk).create(deps()).start(req(over), new AbortController().signal);
+    await collect(h as never);
+    await h.close();
+    assert.equal(f.calls.length, 1);
+    return f.calls[0]!.options;
+  };
+  assert.equal(Object.hasOwn(await optionsOf({}), "env"), false);
+  assert.equal(Object.hasOwn(await optionsOf({ env: {} }), "env"), false);
+  assert.deepEqual((await optionsOf({ env: { BT_SYNTHETIC: "1" } })).env, { BT_SYNTHETIC: "1" });
+});
+
 test("起動（通知の欠落・未配置・無い model・未指定）: createAgent を呼ばずに error で終わる", async () => {
   const f = fakeSdk({ kagent: INFO }, () => okModel());
   const plugin = kurocoAgentPlugin("kagent", INFO as never, f.sdk);
