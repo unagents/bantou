@@ -2364,3 +2364,44 @@ Resume notes for the session developing bantou (compact / session switch).
 - 書き換えていない物（`gpt-5.4` が残る）: protocol の `compat.test.mjs`・`schema-guard.test.mjs`・fixture 4 file と、server の 2 file は Codex の一覧を読まず、そのままで通る。center の他の試験 file と `test/golden/agents/availability.json`・`test/helpers/conversation-parity.ts` も、上の 13 file の再試験で落ちなかったので触っていない。
 - 未検証・未実施: 実 CLI・実 API の推論（利用枠の上限）。agent-bridge の全件の流し直し（前回は tests 1107・pass 1105・fail 2。今回は該当 2 file だけ）。center の全件。server の全件。CI。`jai/sdk-driver.test.ts` の 1 件はこの担当では基点で流していない（UI 担当の実測に依る）。
 - 再開の手順: 1) `git -C wt-bt-k-pack-codex-90 log -3 --format='%h %s'` と `git ls-remote origin fix/codex-pack-model-90` で commit と push を確かめる。2) 親が branch を取り込む。3) `session-model-reject.test.ts` の一時チャットの 2 件は別件として原因を分ける。4) 利用枠の回復の後に、実 CLI で既定の `gpt-6.3-astra` の推論を 1 回確かめる。
+
+### 2026-12-24 05:1xZ 更新: BT-K-PACK の branch（#90）を合流、実 MCP 受入の節の断定を訂正（jai-BT-K-A。この節が最新）
+
+対象: worktree `wt-bt-k-a-91`、branch `feat/jai-kuroco-wiring-91`。上の「BT-K-PACK」の 3 節は合流で入った PACK 側の記録で、時刻はこの節より前。
+
+#### 実施内容
+
+- sam-http の 04:56Z・04:58Z の指示（JAI 以外の独立した残作業を先に進める、handoff は通常 push 可、PR #168 の親 branch への合流と既存の PACK 成果を確認）を受けた。
+- 「04:56Z 更新」の節の断定（「道具そのものが届いていない」）を、観測した事実だけの表現に訂正した（commit 72b9695f）。
+- sam-http からの連絡（04:58Z、jai-BT-K-A は source を見ていない）: SDK 0.10.1 は API の native tools の一覧ではなく、Core の system_prompt の text の tool 定義を渡す（host.rs 721・746・781 行 → engine.rs 5792・5974 行）。独自上書きは不要。
+- `origin/fix/codex-pack-model-90`（d925c543、統合 branch に無い commit 3 件）を merge した（commit 60bca3f9、親は 72b9695f と d925c543）。衝突は `docs/handoff.md` だけで、両側の追記を残して解いた（統合側の追記 128 行・PACK 側の追記 53 行、合流後に欠けた行 0、衝突 marker 0）。
+
+#### 検証（合流後の tree。実行した物だけ）
+
+- codex plugin（`packages/agent-plugin/codex`）: `dist/pack` が旧い rc.1 の build（08:26）のままだと `node test/run.mjs`・`bun test/run.mjs` とも 20 passed・5 failed（試験は pack が在ると build し直さない）。`node scripts/build.mjs`（exit 0）の後は node・bun とも 25 passed・0 failed。typecheck は exit 0。
+- agent-bridge: `test/plugins/catalog.test.ts`・`session-model-table.test.ts` は tests 8・pass 8・fail 0。typecheck は exit 0。
+- center: `agent-delete-handover-records`・`session-model-center`・`session-model-launch`・`session-records-loading`・`conversation-kuroco-sessions` の 5 file は exit 0。`session-model-reject.test.ts` は exit 1 で、落ちたのは「一時チャットのモデル」の 2 件（理由は「center の state dir が分からない」）。この 2 件は上の節に既知の不合格として記載がある物と同じ名前・同じ理由。合流前の HEAD で同じ試験を今回流し直してはいない。この file の合流での差は `gpt-5.4` → `gpt-6.3-astra` の期待値の置き換え 6 行だけ。
+- push する差分（統合 branch cb2cd539 との差、17 file・追加 595 行）の秘密の検査: 鍵・token の 10 pattern のうち当たったのは 40 桁以上の hex の 4 件だけで、どれも tar.gz の sha256 の記載（`docs/handoff.md` 2 件、`packages/agent-plugin/codex/HANDOFF.md` 2 件）。binary・400 行を超える追加の file は無い。
+
+#### 未実施・未確認
+
+- center・server・agent-bridge の試験の全体実行、agent-bridge の bun 側の試験、codex の `pack`・`verify` の再実行（rc.2 の tar.gz と digest の作り直し）。
+- 203 での pack・Center・Server の接合の受入、差分受入。実 MCP の項目は JAI 側（0.10.2 の hotfix）待ちで不合格のまま。
+- 「一時チャットのモデル」2 件の原因（`packages/center/src/temp/temp-chats.ts` 209・380 行の `d.stateDir` の供給元）。
+
+#### 変更ファイル・残っている物
+
+- repo: `docs/handoff.md`（訂正とこの節）と、merge で入った PACK の 16 file（`packages/agent-plugin/codex/`、`packages/agent-bridge/src/plugins/codex/models.json`、agent-bridge の試験 2 件、center の試験 5 件）。jai-BT-K-A による code の変更は無い。
+- repo の外: 旧い `dist`（rc.1）の退避 `/tmp/bt-k-a-codex-dist-rc1`。worktree の `packages/agent-plugin/codex/dist/pack` は rc.2 の manifest で build し直した物（gitignore の対象）。`dist` の直下には rc.1 の tar.gz と SHA256SUMS が残っている。
+- 手元に `wt-bt-k-a-91` の center の試験由来と見える process が 25 件残っている（親 pid 1、経過 3〜6 時間、`coordinator-mcp serve` と `fake-claude-supervisor.mjs`）。今回の試験より前からの物で、触っていない。
+
+#### push と残作業
+
+- この節の commit までを origin の `feat/jai-kuroco-wiring-91` へ通常 push する。成否は `git ls-remote origin feat/jai-kuroco-wiring-91` で確かめること（この節を書いた時点では未 push）。
+- PR #168 の head（`feat/kuroco-rc2-integration-91`、cb2cd539）はこの branch の祖先なので、親は fast-forward で取り込める。親 branch と `develop` は jai-BT-K-A からは動かしていない。
+
+#### 再開の手順
+
+1. `git -C wt-bt-k-a-91 log -4 --format='%h %s'` と `git ls-remote origin feat/jai-kuroco-wiring-91 feat/kuroco-rc2-integration-91` で commit と push を確かめる。
+2. 親（PR #168）へ取り込むかは Sam の判断を待つ。取り込んだ後は `cd packages/agent-plugin/codex && node scripts/build.mjs && npm test` を流す（旧い `dist/pack` が在ると 5 件落ちる）。
+3. SDK 0.10.2 が出たら、候補 pack を作り直して `.scratch/bt-k-jai/mcp-203.mjs` で実 MCP 受入をやり直す。
