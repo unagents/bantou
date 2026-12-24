@@ -2033,3 +2033,13 @@ Resume notes for the session developing bantou (compact / session switch).
     - CI、Linux、実 plugin での起動、実 broker を通す経路。Center の受け側（断りを読んで同じ requestId で確かめ直す経路）は未実装のまま。
   - 状態: origin の `feat/kuroco-rc2-integration-91` は 61a3765a。ローカルは bd92f2b6 とこの追記の commit が未 push。この 2 件の push の許可は確認していない。
   - 再開の手順: `cd wt-bt-k-a-91 && git status -sb && git log --oneline -4` → `mcp__agent-messenger__check_messages` で sam / sam-http の返事を読む → push の許可が在れば `git push origin feat/kuroco-rc2-integration-91`（force なし）の後に `git ls-remote` で head を確かめる → `cd packages/center && node scripts/test.mjs` を流し直し、落ちる 4 件が bd92f2b6 の前（61a3765a）でも落ちるかを比べる。
+- 更新（push と center 全体の試験の流し直し、2026-12-24 JST。直前の更新の「修正後の全体の流し直しはしていない」「bd92f2b6 とこの追記の commit が未 push。push の許可は確認していない」より新しい）:
+  - push: sam-http の返事（01:50Z。同 branch への通常 push は可、以降も都度確認不要。force・main・develop・release・配備は別判断）を受けて、bd92f2b6 と 556e584b を origin の `feat/kuroco-rc2-integration-91` へ通常 push した（force なし）。`git ls-remote` で remote head = local = 556e584b を確認した。
+  - sam-http の指示: 今回の 2 件（m・n）は loopback の契約試験として記録し、実 SDK / 実 plugin・混在接続の受入とは区別する。長い全回帰の繰り返しは不要。
+  - 検証（556e584b、macOS）: `cd packages/center && node scripts/test.mjs` は rc=1。並べて流す組は tests 4119・pass 4040・fail 4・skipped 75、他の 2 組は 17 件・6 件とも全て pass。m は pass に変わった。
+  - 落ちる 4 件（今回触っていない file。単独で流しても同じく落ちる）:
+    - `test/agent-login.test.ts`（22 件中 1 fail）: ensureNoBrowser の権限。actual 384（0600）・expected 420（0644）。
+    - `test/session-model-reject.test.ts`（8 件中 2 fail）: 一時チャットのモデル 2 件。理由は「center の state dir が分からない」。
+    - `test/temp-sandbox.test.ts`（13 件中 1 fail）: macOS の外への書き込み（「止まる: chmod 600 a.txt」）。
+  - 未検証: この 4 件が bd92f2b6 の前（61a3765a）でも落ちるかは流していない（bd92f2b6 の変更は `remote-agent-link.test.ts` だけ）。原因も調べていない。この実行環境に依る物か、branch の退行かは未確認。bun の組、CI、Linux、実 SDK / 実 plugin、実 broker、混在接続の受入も未実施。Center の受け側（断りを読んで同じ requestId で確かめ直す経路）は未実装のまま。
+  - 再開の手順: `cd wt-bt-k-a-91 && git status -sb && git log --oneline -4` → `mcp__agent-messenger__check_messages` で sam / sam-http の指示を読む → 上の 4 件を調べるなら `cd packages/center && node --import tsx --test --test-timeout=60000 test/agent-login.test.ts`（他の 2 file も同じ形）を、この branch と分岐元とで比べる。
