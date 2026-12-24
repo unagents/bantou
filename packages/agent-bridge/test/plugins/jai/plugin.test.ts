@@ -381,8 +381,9 @@ describe("jai plugin", () => {
       [`/d/${JAI_SDK_PINNED_VERSION}/dist/index.js`, ""], [`/d/${JAI_SDK_PINNED_VERSION}/native/${jaiAddonName()}`, ""],
     ]);
     const sdk = { env: {}, execPath: "/x", dataRoot: () => "/d", exists: (p: string) => p.endsWith("models.json") ? models !== null : [...sdkFiles.keys()].some((k) => k === p || k.startsWith(p + "/")), readText: (p: string) => (p.endsWith("models.json") ? models : sdkFiles.get(p) ?? null), listDir: () => [JAI_SDK_PINNED_VERSION], packageDir: () => null };
+    // 組込みの鍵を持たない SDK（builtinKey: false）での答え。既定（固定の版 0.10.1 は true）は下で別に見る
     const probe = async (home: Record<string, string>) => {
-      const plugin = createJaiPlugin({ sdk, launch: { command: "x", args: [], env: {} }, catalog: () => jaiCatalogNow(sdk) });
+      const plugin = createJaiPlugin({ sdk, launch: { command: "x", args: [], env: {} }, catalog: () => jaiCatalogNow(sdk), builtinKey: false });
       const fs = { readFile: async (p: string) => home[p] ?? "", writeFile: async () => undefined, exists: async (p: string) => p in home };
       return createRegistry([plugin]).create("jai", { ...testDeps(), fs }).probe({ platform: process.platform, env: { HOME: "/h" } });
     };
@@ -409,10 +410,14 @@ describe("jai plugin", () => {
     assert.equal(staging.available === false && staging.code, "auth_missing", "production でない旧設定は使わない");
     const bad = await probe({ ...withAuth, "/h/.config/jai-studio/config.json": "{not json" });
     assert.equal(bad.available, true, "project.json が在れば、旧設定の崩れは関係しない");
-    // 組込みの鍵（上流 docs/builtin-project-key.md 2 節）。既定（固定の版 0.2.0）は組込みの鍵を持たないので、外部の鍵が無ければ使えない
-    assert.equal(JAI_SDK_BUILTIN_KEY, false, "固定の版 0.2.0 は組込みの鍵を持たない（版の固定を替える時に一緒に替える）");
+    // 組込みの鍵（上流 docs/builtin-project-key.md 2 節）。固定の版 0.10.1 は組込みの鍵を持ち得るので、既定では外部の鍵が無くても決めつけない
+    assert.equal(JAI_SDK_BUILTIN_KEY, true, "固定の版 0.10.1 は組込みの鍵を持ち得る（版の固定を替える時に一緒に替える）");
+    const dflt = await createRegistry([createJaiPlugin({ sdk, launch: { command: "x", args: [], env: {} }, catalog: () => jaiCatalogNow(sdk) })])
+      .create("jai", { ...testDeps(), fs: { readFile: async () => "", writeFile: async () => undefined, exists: async () => false } })
+      .probe({ platform: process.platform, env: { HOME: "/h" } });
+    assert.equal(dflt.available, true, "既定: 外部の鍵がどこにも無い時は決めつけない");
     const none = await probe({});
-    assert.equal(none.available === false && none.code, "auth_missing", "既定では、外部の鍵がどこにも無ければ使えない");
+    assert.equal(none.available === false && none.code, "auth_missing", "組込みの鍵を持たない SDK では、外部の鍵がどこにも無ければ使えない");
     // 組込みの鍵を持ち得る SDK（builtinKey: true）: 外部の鍵がどこにも無い時だけ決めつけない。SDK が組込みの鍵へ進まずに止まる形は、今のまま使えない
     const probeB = async (home: Record<string, string>, env: Record<string, string> = {}) => {
       const plugin = createJaiPlugin({ sdk, launch: { command: "x", args: [], env: {} }, catalog: () => jaiCatalogNow(sdk), builtinKey: true });

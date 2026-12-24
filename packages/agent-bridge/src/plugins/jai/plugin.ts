@@ -22,9 +22,9 @@ export function jaiCatalogNow(deps?: JaiSdkDeps): ModelCatalog | null {
 /**
  * 固定した版の SDK（sdk.ts の JAI_SDK_PINNED_VERSION）が、組込みの Project の鍵を持ち得るか。版の固定を替える時に一緒に替える。
  * SDK には組込みの鍵の有無を問う口が無い（上流の docs/builtin-project-key.md 2 節）。true の時、外部の鍵がどこにも無い host では probe は決めつけず、起動の時の SDK の判定に任せる。
- * 0.2.0 は組込みの鍵を持たない（false）。
+ * 0.2.0 は組込みの鍵を持たない（false）。0.10.1 は持ち得る（true）。
  */
-export const JAI_SDK_BUILTIN_KEY = false;
+export const JAI_SDK_BUILTIN_KEY = true;
 
 /** Project の鍵の在りか（SDK 0.2.0 の読み順の上から）。 */
 export type JaiProjectKeyPlace = "env" | "project_file" | "legacy_profile";
