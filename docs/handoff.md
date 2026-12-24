@@ -1853,3 +1853,12 @@ Resume notes for the session developing bantou (compact / session switch).
   2. `cd wt-bt-k-worker-85 && git status --short && git log --oneline -5`。親が進んでいるので `git fetch origin feat/kuroco-rc2-integration-91` の後、試しの merge は別の worktree で行う。
   3. 試験は `packages/protocol` の dist を build してから、`cd packages/server && node --import tsx --test test/server/utils/bantou/kuroco-agent.test.ts test/server/utils/bantou/kuroco-agent-host.test.ts`。
   4. 作業の覚えは親 dir の `.scratch/bt-k-worker/notes/progress.md`（git の対象外）。
+
+### 追記: #85 親 0508baf6 の取り込み（BT-K-WORKER、2026-12-24 JST。上の #85 の節より新しい。#85 についてはこの節が最新）
+
+- 上の節の「進んだ親との merge・試験はしていない」は古い状態。この追記で、親 `feat/kuroco-rc2-integration-91` の 0508baf6 を `feat/server-worker-kuroco-rc2-85` へ merge した（merge commit be28388a、`wt-bt-k-worker-85`）。きっかけは PR #157 が CONFLICTING になった事。
+- 衝突は `docs/handoff.md` だけ。親の版をそのまま採り、末尾に上の #85 の節（28 行）を足した（親の版との差は追加 28・削除 0）。src・試験の file に衝突は無い。親との差は 5 file（`docs/handoff.md`、`agents.ts`、`kuroco-agent.ts`、試験 2 file）のまま。親は 6c955610 から 0508baf6 の間に package.json・lock・`packages/protocol` を変えていない。
+- 取り込み後の検証（macOS、be28388a の作業 tree。偽の SDK を渡す fixture）: `packages/server` の `tsc --noEmit` は error 0 件。`node --import tsx --test` の同じ 13 file は tests 105・pass 105・fail 0・skipped 0。
+- #81 へ提出の comment を 1 件投稿した（issuecomment-8014564747。PR / head・検証・残課題・rollback）。comment に書いた head は 40d989ce で、この取り込みより前の物。
+- 未実施・未検証（上の節の一覧はそのまま残る。完了ではない）: この追記の push の後の PR #157 の合流可否と CI の結果は、この追記の時点では確かめていない。親が取り込みの後に足した試験（0508baf6 の daemon の ready から配置までの実経路の試験など）は流していない。`packages/server` の全件試験、実 plugin での起動・停止・許可も未実施。
+- 再開の手順: 上の節の 1〜4 と同じ。親が更に進んで PR が再び衝突したら、同じ手順（`docs/handoff.md` は親の版 + #85 の 2 つの節）で取り込み、同じ 13 file と tsc を流す。取り込みの取り消しは merge commit の revert。
