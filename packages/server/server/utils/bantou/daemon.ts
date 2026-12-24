@@ -18,6 +18,7 @@ import {
   type WorkerCapabilities,
   type MaxParallelState,
   type ServerMessage,
+  type LaunchRefusalReason,
 } from "@agent-hand/bantou-protocol";
 import { configureKurocoSdk, createKurocoAgentPlacer, placeReadyKurocoArtifact, type KurocoAgentPlacer, type KurocoSdkPolicy } from "@agent-hand/bantou-agent-bridge/kuroco";
 import { createAgentHost, type AgentHost } from "./agents";
@@ -117,7 +118,7 @@ export interface DispatchDeps {
   /** protocol の message（meta 付き）を、送ってきた名前へ返す。 */
   replyToSender: (to: string, text: string) => Promise<void>;
   /** cap（parent-id の名前）へ failed の report を送る。崩れた launch への答えに使う。省略時は log だけ。 */
-  sendToCap?: (to: string, body: { status: "failed"; content: string }) => Promise<void>;
+  sendToCap?: (to: string, body: { status: "failed"; content: string; "request-id"?: string; "refusal-reason"?: LaunchRefusalReason }) => Promise<void>;
   log: (msg: string) => void;
 }
 
@@ -128,10 +129,11 @@ export interface Dispatcher {
 
 /** center → server の message を処理する。server は断らない（空きが無ければ queue で待たせる）。 */
 export function createDispatcher(d: DispatchDeps): Dispatcher {
-  const rejectLaunch = async (parentId: string, reason: string, detail: string): Promise<void> => {
+  // refusal（2.6.1）: version 2 の選択の launch を断る時だけ渡す。report に request-id と refusal-reason が対で載る（content の文は変えない）
+  const rejectLaunch = async (parentId: string, reason: string, detail: string, refusal?: { requestId: string; reason: LaunchRefusalReason }): Promise<void> => {
     // parent-id が cap の名前として読める時だけ送る。読めなければ log だけ
     if (!isValidCapName(parentId) || d.sendToCap === undefined) { d.log(`断りの送り先（parent-id）が読めない: reason=${reason}`); return; }
-    await d.sendToCap(parentId, { status: "failed", content: `worker を起こさなかった: ${detail}` }).catch((e: unknown) => d.log(`断りの report を送れない: ${e instanceof Error ? e.message : String(e)}`));
+    await d.sendToCap(parentId, { status: "failed", content: `worker を起こさなかった: ${detail}`, ...(refusal !== undefined ? { "request-id": refusal.requestId, "refusal-reason": refusal.reason } : {}) }).catch((e: unknown) => d.log(`断りの report を送れない: ${e instanceof Error ? e.message : String(e)}`));
   };
   const handle: Dispatcher["handle"] = async (m) => {
     if (m.mode === "ping") return;
@@ -170,7 +172,9 @@ export function createDispatcher(d: DispatchDeps): Dispatcher {
           if (!chk.ok) {
             const reason = chk.reason === "unsupported-server" ? "unavailable-plugin" : chk.reason;
             d.log(`launch を断る（agentSelection が今の能力に無い）: from=${from} reason=${reason} plugin=${sel.pluginId}`);
-            await rejectLaunch(msg["parent-id"], reason, `agentSelection を受けられない（${reason}）: plugin=${sel.pluginId} model=${sel.modelId}`);
+            // 2.6.1: version 2 の選択を受けない server（能力に launchSchemaVersions の 2 が無い）は、断りに request-id と理由（unsupported）を載せる。version 1 と、知らない plugin / model の断りには載せない
+            const refusal = sel.version === 2 && chk.reason === "unsupported-server" && typeof msg.requestId === "string" && msg.requestId !== "" ? { requestId: msg.requestId, reason: "unsupported" as const } : undefined;
+            await rejectLaunch(msg["parent-id"], reason, `agentSelection を受けられない（${reason}）: plugin=${sel.pluginId} model=${sel.modelId}`, refusal);
             return;
           }
         }
@@ -194,7 +198,8 @@ export function createDispatcher(d: DispatchDeps): Dispatcher {
           ...(msg.schema !== undefined ? { schema: msg.schema } : {}),
           ...(msg.model !== undefined ? { model: msg.model } : {}),
           ...(msg.workerArgs !== undefined ? { workerArgs: msg.workerArgs } : {}),
-          ...(sel !== undefined ? { agentSelection: { version: 1 as const, pluginId: sel.pluginId, modelId: sel.modelId, agentOptions: {} } } : {}),
+          // version 2 の選択（2.6.0）は作り直さずに渡す（pluginVersion・catalogRevision を落とさない）。version 1 は今まで通りの形
+          ...(sel !== undefined ? { agentSelection: sel.version === 2 ? sel : { version: 1 as const, pluginId: sel.pluginId, modelId: sel.modelId, agentOptions: {} } } : {}),
           mode: "new",
           sessionId: randomUUID(),
           prompt: msg.prompt,

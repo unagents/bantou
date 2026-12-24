@@ -1,4 +1,5 @@
 import type { RunResult } from "@agent-hand/bantou-agent-bridge/runtime";
+import type { LaunchRefusalReason } from "@agent-hand/bantou-protocol";
 
 /**
  * worker の最後の返答の形（claude の --json-schema）。全部必須。
@@ -29,6 +30,10 @@ export interface CapMessage {
 export interface CapReport {
   status: "success" | "failed";
   content: string;
+  /** 2.6.1: 起動の断りだけに載る。version 2 の選択の launch の requestId と同じ値。refusal-reason と必ず対で載せる。 */
+  "request-id"?: string;
+  /** 2.6.1: 起動の断りの理由（protocol の LaunchRefusalReason）。content は人が読む説明で、こちらが正本。 */
+  "refusal-reason"?: LaunchRefusalReason;
 }
 
 const failed = (content: string): CapReport => ({ status: "failed", content });

@@ -1,3 +1,4 @@
+import { readLaunchRefusal } from "@agent-hand/bantou-protocol";
 import { test } from "node:test";
 import { hostWithRunner, type FakeRunner } from "../../../helpers/fake-claude";
 import assert from "node:assert/strict";
@@ -1800,5 +1801,45 @@ test("daemon: 起動時に Kuroco の SDK へ、workspace の下の置き場と�
   } finally {
     dropStateStore(join(dir, "ws"));
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+// ---- 2.6.1 起動の断り: version 2 の選択の launch を断る時だけ、failed の report に request-id と refusal-reason が対で載る ----
+test("dispatcher: version 2 の選択を受けない server は、断りに request-id と refusal-reason（unsupported）を載せる。version 1・requestId 無しの断りには載せない", async () => {
+  const r = await drig();
+  try {
+    const sent: Array<{ to: string; body: Record<string, unknown> }> = [];
+    r.d.sendToCap = async (to, body) => void sent.push({ to, body });
+    r.d.capabilities = () => CAPS;
+    const disp = createDispatcher(r.d);
+    const v2 = { version: 2, pluginId: "codex", modelId: "m1", pluginVersion: "1.0.0", catalogRevision: 3 };
+    // 能力に launchSchemaVersions の 2 が無い: 断りは 1 回で、欄が 2 つとも載る。content の文は今まで通り
+    await disp.handle(msg(selBody(v2, { requestId: "req-v2" })));
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0]!.to, "cap-1");
+    assert.equal(sent[0]!.body.status, "failed");
+    assert.match(String(sent[0]!.body.content), /^worker を起こさなかった: agentSelection を受けられない/);
+    assert.equal(sent[0]!.body["request-id"], "req-v2");
+    assert.equal(sent[0]!.body["refusal-reason"], "unsupported");
+    assert.deepEqual(readLaunchRefusal(sent[0]!.body), { requestId: "req-v2", reason: "unsupported" });
+    // requestId の無い version 2（malformed）と、version 1 の断り（知らない plugin）には欄が載らない
+    await disp.handle(msg(selBody(v2)));
+    await disp.handle(msg(selBody({ ...okSel, pluginId: "nope" })));
+    assert.equal(sent.length, 3);
+    for (const s of sent.slice(1)) {
+      assert.equal(s.body.status, "failed");
+      assert.equal(Object.hasOwn(s.body, "request-id"), false);
+      assert.equal(Object.hasOwn(s.body, "refusal-reason"), false);
+      assert.equal(readLaunchRefusal(s.body), undefined);
+    }
+    assert.equal(r.jobs.length, 0, "worker を作らない");
+    // 2 を載せた server: version 2 の選択は作り直さずに入力へ載り、断りは増えない
+    r.d.capabilities = () => ({ ...CAPS, launchSchemaVersions: [1, 2] });
+    await disp.handle(msg(selBody(v2, { requestId: "req-ok" })));
+    assert.equal(sent.length, 3);
+    assert.equal(r.jobs.length, 1);
+    assert.deepEqual(r.jobs[0]!.input.agentSelection, v2);
+  } finally {
+    await r.cleanup();
   }
 });
