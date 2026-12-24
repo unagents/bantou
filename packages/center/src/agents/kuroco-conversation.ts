@@ -16,6 +16,12 @@ export interface KurocoAgentChoice {
   sdk?: Pick<KurocoSDK, "agents" | "createAgent">;
 }
 
+/**
+ * 起動の入口が外から受け取る、Kuroco の採用の解決の結果（Issue #135）。解決（正規の台帳・採用版との対応づけ）は呼ぶ側が持ち、ここは推測しない。
+ * ok: false = 採用しているが agent 名・model の key を解決できない（起動を断る。旧い道へは落とさない）。採用していない session は、この値自体を渡さない（undefined）。
+ */
+export type KurocoLaunchChoice = ({ ok: true } & KurocoAgentChoice) | { ok: false; error: string };
+
 /** 積んだ順に 1 つずつ渡す列。close の後は、残りを渡してから終わる（残りを渡さない時は先に clear）。 */
 function queue<T>(): { push(v: T): void; clear(): void; close(): void; items: AsyncIterable<T> } {
   const buf: T[] = [];
