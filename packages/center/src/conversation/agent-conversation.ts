@@ -23,9 +23,9 @@ import { ASK_ANSWER_LISTS, type AskBroker } from "./ask-broker.js";
 import type { UserAttachment } from "./attachment-input.js";
 import type { BufferBudget } from "./buffer-budget.js";
 import type { ConversationHub } from "./conversation-hub.js";
+import { createEventIntake } from "./event-intake.js";
 import type { ControlResult, ConversationSupervisor, SendOutcome, SupervisorStartResult, SupervisorState } from "./conversation-supervisor.js";
 import { closeOpenTurn, RESTART_INTERRUPT_TEXT, STOP_INTERRUPT_TEXT } from "./interrupted-turn.js";
-import type { NormalizedOutput } from "./normalize.js";
 import type { GuardClaim, ProcessGuard } from "./process-guard.js";
 import { appendSent } from "./sent-log.js";
 import type { ClientRef, ConversationEventBody } from "./types.js";
@@ -153,7 +153,8 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
     if (next === "stopped" || next === "failed") settleFirst(false);
     safe("onStateChange", () => o.onStateChange?.(next, prev, cause));
   };
-  const stamp = (body: ConversationEventBody) => o.hub.push(o.session, { type: "event", event: { ...body, at: now(), sessionId: sessionId ?? "" } } as NormalizedOutput);
+  const intake = createEventIntake({ hub: o.hub, session: o.session, now, sessionId: () => sessionId ?? "", trackOpen: true });
+  const stamp = intake.body;
   const attachNow = () => { if (pid) claim?.attach(pid, sessionId); };
   const rememberSessionId = (id: string) => {
     if (!id || id === sessionId) return;
@@ -182,23 +183,7 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
    * この run で始まり、終わりの知らせの来ていない道具と task。閉じるのは plugin の責任だが、close が上限で切れた・plugin が落ちた時に
    * 枠が「実行中」のまま残らない様に、run の終わりに残った物だけをここで閉じる。
    */
-  const openCalls = new Map<string, string | undefined>();
-  const openTasks = new Map<string, Extract<ConversationEventBody, { kind: "task" }>>();
-  const track = (e: ConversationEventBody) => {
-    if (e.kind === "turn_end") { for (const [id, parent] of openCalls) if (!parent) openCalls.delete(id); } // 本体の道具は turn と一緒に終わる
-    else if (e.kind === "tool_call") openCalls.set(e.toolUseId, e.parentToolUseId);
-    else if (e.kind === "tool_result") openCalls.delete(e.toolUseId);
-    else if (e.kind === "task" && e.taskId !== "") {
-      if (e.phase === "notification") openTasks.delete(e.taskId);
-      else openTasks.set(e.taskId, { ...openTasks.get(e.taskId), ...e });
-    }
-  };
-  const closeLeftovers = (text: string) => {
-    for (const [id, parent] of openCalls) stamp({ kind: "tool_result", toolUseId: id, content: text, isError: true, outcome: "interrupted", ...(parent ? { parentToolUseId: parent } : {}) });
-    for (const [id, t] of openTasks) stamp({ kind: "task", taskId: id, phase: "notification", ...(t.toolUseId ? { toolUseId: t.toolUseId } : {}), ...(t.taskType ? { taskType: t.taskType } : {}), ...(t.ownedBySubagent ? { ownedBySubagent: true as const } : {}), taskStatus: "stopped" });
-    openCalls.clear();
-    openTasks.clear();
-  };
+  const { closeLeftovers } = intake;
   const interruptOpenTurn = (stopped = false) => {
     closeLeftovers(stopped ? STOP_INTERRUPT_TEXT : RESTART_INTERRUPT_TEXT);
     closeOpenTurn(o.hub, o.session, { sessionId: sessionId ?? "", now, ...(stopped ? { stopped } : {}) });
@@ -271,7 +256,6 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
       }
       default:
         if (e.kind === "notice" && e.level === "error" && FAILURE_NOTICES.has(e.code)) failureTold = true;
-        track(e);
         stamp(restarting && e.kind === "tool_result" && e.outcome === "interrupted" ? { ...e, content: RESTART_INTERRUPT_TEXT } : e);
     }
   };
