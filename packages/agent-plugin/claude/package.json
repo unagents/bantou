@@ -1,0 +1,15 @@
+{
+  "name": "bantou-agent-plugin-claude",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "../../agent-bridge/node_modules/.bin/tsc --noEmit -p tsconfig.json",
+    "test": "node scripts/build.mjs && node ../../../scripts/test-guard/run.mjs node --test --test-timeout=60000 test/plugin.test.mjs",
+    "real": "node scripts/build.mjs && node scripts/real-run.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
