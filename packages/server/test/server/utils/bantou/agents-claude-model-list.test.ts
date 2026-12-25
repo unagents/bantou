@@ -1,52 +1,47 @@
-// #160: Server の AgentHost が claude 本体のモデル一覧を、能力の通知と launch の検査の両方で使う。
-// 本物の claude は起こさない。agent-bridge の偽の claude（initialize にだけ答える）を起こす。
+// #160: Server の AgentHost は claude のモデルを manifest の固定の定義だけから答える（claude 本体からは取らない）。
+// 能力の通知には版つきの実 ID だけを載せ、通称・default は launch の検査（check）でだけ通る。
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fileURLToPath } from "node:url";
 import { createRegistry, type AgentPlugin } from "@agent-hand/bantou-agent-bridge/runtime";
 import { isWorkerCapabilities } from "@agent-hand/bantou-protocol";
-import { createAgentHost, type AgentHostOptions } from "../../../../server/utils/bantou/agents";
+import { createAgentHost } from "../../../../server/utils/bantou/agents";
 import { DEFAULT_SESSION, DEFAULT_UPDATE, type Config } from "../../../../server/utils/bantou/config";
 
-const FAKE = fileURLToPath(new URL("../../../../../agent-bridge/test/plugins/claude/fixtures/fake-claude-models.mjs", import.meta.url));
-const ROWS = [
-  { value: "default", displayName: "Default (recommended)" },
-  { value: "opus", displayName: "Opus 5.6" },
-  { value: "fable", displayName: "Fable 5.2" },
-  { value: "sonnet", displayName: "Sonnet 5.6" },
-  { value: "claude-opus-5-5", displayName: "Opus 5.5" },
+const VERSIONED: [string, string][] = [
+  ["claude-fable-5-2", "Fable 5.2"], ["claude-opus-5-6", "Opus 5.6"], ["claude-opus-5-5", "Opus 5.5"],
+  ["claude-sonnet-5-6", "Sonnet 5.6"], ["claude-haiku-5-5", "Haiku 5.5"],
 ];
+const LEGACY = ["sonnet", "opus", "haiku", "fable", "default"];
 const FIXED = ["sonnet", "opus", "haiku"];
 
-const cfg = (env: Record<string, string>): Config => ({
+const cfg = (): Config => ({
   workspace: "", broker: { port: 0, bind: "127.0.0.1", discovery: "off", token: "" }, mcp: { port: 0, bind: "127.0.0.1" },
-  session: { ...structuredClone(DEFAULT_SESSION), claude: "/nonexistent/claude", maxParallel: 2, env }, update: { ...DEFAULT_UPDATE }, extraMcp: {}, agents: { allowed: ["claude"] },
+  session: { ...structuredClone(DEFAULT_SESSION), claude: "/nonexistent/claude", maxParallel: 2, env: {} }, update: { ...DEFAULT_UPDATE }, extraMcp: {}, agents: { allowed: ["claude"] },
 });
-const claude = (): AgentPlugin => ({
+const claude = (models: { id: string; label: string; value: string }[]): AgentPlugin => ({
   manifest: {
     schemaVersion: 1, id: "claude", label: "claude", transport: "cli",
     capabilities: { interactive: false, worker: true, resume: true, interrupt: true, approval: false, usage: false },
-    catalog: { schemaVersion: 1, recommendedModelId: "sonnet", models: FIXED.map((i) => ({ id: i, label: i, value: i })) },
+    catalog: { schemaVersion: 1, recommendedModelId: "sonnet", models },
   } as never,
   create: () => ({ probe: async () => ({ available: true }), start: () => { throw new Error("not used"); } }) as never,
 });
-const build = async (env: Record<string, string>, list: AgentHostOptions["claudeModelList"], logs: string[] = []) => {
-  const host = createAgentHost({ config: cfg(env), log: (m) => logs.push(m), now: () => 0, registry: createRegistry([claude()]), ...(list !== undefined ? { claudeModelList: list } : {}) });
+const build = async (models: { id: string; label: string; value: string }[]) => {
+  const host = createAgentHost({ config: cfg(), log: () => {}, now: () => 0, registry: createRegistry([claude(models)]) });
   await host.start();
   host.stop();
   return host;
 };
-const LIST = { claudePath: process.execPath, prefixArgs: [FAKE], timeoutMs: 5000 };
 
-test("取れた一覧が能力の通知に載り、固定に無い id（fable・default・版つき）の launch の検査が通る", async () => {
-  const host = await build({ FAKE_MODELS: JSON.stringify(ROWS) }, LIST);
+test("能力の通知には版つきの実 ID だけが載り、通称・default は launch の検査でだけ通る", async () => {
+  const host = await build([...VERSIONED.map(([id, label]) => ({ id, label, value: id })), ...LEGACY.map((id) => ({ id, label: id, value: id }))]);
   const caps = host.workerCapabilities();
   assert.ok(isWorkerCapabilities(caps));
   const [a] = caps.agents;
-  assert.deepEqual(a!.models.map((m) => m.modelId), ["default", "opus", "fable", "sonnet", "claude-opus-5-5", "haiku"]);
-  assert.equal(a!.models.find((m) => m.modelId === "fable")!.label, "Fable 5.2");
-  assert.equal(a!.defaultModelId, "sonnet", "推奨は固定のまま");
-  for (const id of ["fable", "default", "claude-opus-5-5", "haiku"]) {
+  assert.deepEqual(a!.models.map((m) => m.modelId), VERSIONED.map(([id]) => id));
+  assert.equal(a!.models.find((m) => m.modelId === "claude-opus-5-5")!.label, "Opus 5.5");
+  assert.equal(a!.defaultModelId, undefined, "推奨（通称 sonnet）は載せる行に無いので通知に載せない");
+  for (const id of ["fable", "default", "claude-opus-5-5", "haiku", "sonnet"]) {
     assert.deepEqual(host.check("claude", id, { requireModel: true }), { ok: true, pluginId: "claude", modelId: id, modelValue: id });
   }
   const no = host.check("claude", "nope", { requireModel: true });
@@ -54,21 +49,12 @@ test("取れた一覧が能力の通知に載り、固定に無い id（fable・
   assert.equal(!no.ok && no.code, "model_unknown");
 });
 
-test("取得が失敗しても起動は続き、固定の一覧で答える。理由は log に残る", async () => {
-  const logs: string[] = [];
-  const host = await build({ FAKE_MODELS_MODE: "error" }, LIST, logs);
+test("版つきの行が無い定義では、default を除いた行を載せる（一覧を空にしない）", async () => {
+  const host = await build([...FIXED, "default"].map((id) => ({ id, label: id, value: id })));
   const caps = host.workerCapabilities();
   assert.ok(isWorkerCapabilities(caps));
   assert.deepEqual(caps.agents[0]!.models.map((m) => m.modelId), FIXED);
   const r = host.check("claude", "fable", { requireModel: true });
   assert.equal(!r.ok && r.code, "model_unknown");
-  assert.equal(host.check("claude", "sonnet", { requireModel: true }).ok, true);
-  assert.ok(logs.some((l) => l.includes("using fixed catalog only")), logs.join(" / "));
-});
-
-test("registry を渡し、取得を明示しない時は取らない（固定の一覧のまま）。false でも同じ", async () => {
-  for (const list of [undefined, false] as const) {
-    const host = await build({ FAKE_MODELS: JSON.stringify(ROWS) }, list);
-    assert.deepEqual(host.workerCapabilities().agents[0]!.models.map((m) => m.modelId), FIXED);
-  }
+  assert.equal(host.check("claude", "default", { requireModel: true }).ok, true);
 });
