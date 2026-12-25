@@ -1,6 +1,6 @@
 # bantou-server 設置手順書（標準形: 専用ユーザーの HOME = server root）
 
-- 更新: 2026-11-08（旧版は 192.168.1.209 向け手順書。204 の実測を元にしていた）。
+- 更新: 2026-12-25（Server HOME を `/opt/bantou/server` にする設置契約を反映。Server と Center の配置・移行・rollback・実装が要る箇所は `docs/ops/install-layout.md`）。2026-11-08（旧版は 192.168.1.209 向け手順書。204 の実測を元にしていた）。
 - 手作業は**設置時の 1 回だけ**。以後の起動・再起動・host 再起動後の復帰は OS の監督（systemd / launchd）に任せる。
 - token・パスワード・credential の値はこの文書に書かない。
 
@@ -55,7 +55,7 @@ S="$WORK/bantou/packages/server/scripts/install-service.sh"
 sudo "$S" --dry-run
 
 sudo "$S" \
-  [--user bantou] [--home /home/bantou] [--version 0.6.2] \
+  --home /opt/bantou/server [--user bantou] [--version 0.6.2] \
   [--broker http://192.168.1.202:7901 ...] \
   [--broker-port N --mcp-port N --discovery off] [--no-start]
 
@@ -63,7 +63,7 @@ sudo "$S" \
 rm -rf "$WORK"
 ```
 
-- 既定: user=`bantou`、home=`/home/bantou`（macOS は `/Users/bantou`。`/var/lib/bantou` にしたい時は `--home`）、version=`latest`。**`--version` での固定は非推奨**（下記）。
+- **`--home /opt/bantou/server` は必ず付ける**（設置契約。`docs/ops/install-layout.md`）。script の既定は今も user=`bantou`、home=`/home/bantou`（macOS は `/Users/bantou`）のままで、既定の変更は実装側の残作業（同資料の「実装が要る箇所」）。親 dir `/opt/bantou` は先に作る（`sudo install -d -m 755 -o root -g root /opt/bantou`。script が親 dir を作るかは未確認の為）。version の既定は `latest`。**`--version` での固定は非推奨**（下記）。
 - やること: ユーザー作成（パスワードログイン不可。HOME が先にあって所有が違えば `chown` で bantou にする。**HOME 直下の 1 つだけで再帰しない**）→ bantou から node が実行できるか検査 → HOME 配下の雛形（`.claude` `.config/git` `.agent-messenger` `.local/bin`、`server.log` を bantou 所有・`640` で先に作成）→ `config.json` / `gitconfig` 生成 → unit（plist）配置 → enable・起動 → 「次に手でやること」を表示。
 - `latest` が既定なのは、server の自己更新（npm の最新版へ自分で上がる。§4「版の更新」）と整合するため。unit の `ExecStart` は `npx -y --prefer-online bantou@<version>` で（`--prefer-online` は npx の cache にある古い版で起動しないよう registry に問い直す。無いと restart で cache の古い版が起動することがある。既存の unit は script の再実行で入る。それまでは server の自己更新が npm の最新版へ上げる。protocol 1.x の server だけは center の `update_server` が移す）、restart / host 再起動のたびにこの版を起動する。`latest` なら自己更新後も追従する。`--version` で固定すると、自己更新で版を上げても **restart / host 再起動で固定版に戻る**。
 - 冪等: 既存のユーザー・config.json・gitconfig・認証は上書きしない。HOME が違う既存ユーザーには die する。unit は内容が変わった時だけ置き換えて **restart する**。内容が同じなら start のみ。
@@ -77,19 +77,19 @@ rm -rf "$WORK"
 
 ### 設置後に手でやること（正規手順）
 
-以下の `/home/bantou` は既定の HOME。`--home` / `--user` を変えた場合は、パスとユーザー名を読み替える（`/home/bantou` → `--home` の値、`bantou` → `--user` の値）。5・6 章のパスも同じ。
+以下の `/opt/bantou/server` は設置契約の Server HOME（`--home` に渡した値）。`--user` を変えた場合は、ユーザー名を読み替える（`bantou` → `--user` の値）。5・6 章のパスも同じ。
 
 ```bash
-# 1. claude CLI を bantou ユーザーで入れる（公式 native installer。/home/bantou/.local/bin/claude に入る。
+# 1. claude CLI を bantou ユーザーで入れる（公式 native installer。/opt/bantou/server/.local/bin/claude に入る。
 #    https://code.claude.com/docs/en/setup の "Native Install"）
 sudo -u bantou -H bash -c 'curl -fsSL https://claude.ai/install.sh | bash'
-sudo -u bantou -H /home/bantou/.local/bin/claude --version
+sudo -u bantou -H /opt/bantou/server/.local/bin/claude --version
 #    ログイン（対話が要る。browser が開けない host は、表示された URL を別端末で開き、出た code を貼る）
-sudo -u bantou -H env CLAUDE_CONFIG_DIR=/home/bantou/.claude /home/bantou/.local/bin/claude auth login
-sudo -u bantou -H env CLAUDE_CONFIG_DIR=/home/bantou/.claude /home/bantou/.local/bin/claude auth status
+sudo -u bantou -H env CLAUDE_CONFIG_DIR=/opt/bantou/server/.claude /opt/bantou/server/.local/bin/claude auth login
+sudo -u bantou -H env CLAUDE_CONFIG_DIR=/opt/bantou/server/.claude /opt/bantou/server/.local/bin/claude auth status
 
 # 2. GitHub の鍵/credential は bantou の HOME 配下に、この host 専用のものを置く
-#    /home/bantou/.config/git/credentials  （https://<user>:<token>@github.com 形式、chmod 600）
+#    /opt/bantou/server/.config/git/credentials  （https://<user>:<token>@github.com 形式、chmod 600）
 #    または sudo -u bantou -H gh auth login
 #    token は最小権限（対象 repo の contents read/write 程度）。他 host の token を使い回さない。
 
@@ -146,7 +146,7 @@ worker を動かせる agent は `$HOME/config.json` の `agents.allowed`（plug
 - workspace や VM をコピーして `server.json` ごと複製すると、同じ `server_id` の server が 2 つできる。複製した側は `server.json` を消してから起動する（新しい id が生成される）。
 - 識別情報（`host` / `user` / `workspace` / `server_id`）は、`hello` / `status` を送れる messenger の peer に見える。`server.json` に secret は無く、読み取り可（umask 次第の既定権限）でよい。
 - **同じ host に 2 つ server がある時**（例: 移行中に旧 vagrant 直の server と bantou ユーザーの server が並ぶ）は、`host` が同じでも `user` と `workspace` と `server_id` が違うので、それで見分ける。名前（`bantou-server`）は全部同じで、見分ける材料にならない。
-- 確認: `sudo grep server_id= /home/bantou/server.log | tail -1`（起動行 `server_id=... host=... user=...`）、または `sudo cat /home/bantou/server.json`。
+- 確認: `sudo grep server_id= /opt/bantou/server/server.log | tail -1`（起動行 `server_id=... host=... user=...`）、または `sudo cat /opt/bantou/server/server.json`。
 
 ## 4.6 退役（server を外す）
 
@@ -157,6 +157,8 @@ host に入って root で止めずに、center から server を退役させる
    ```bash
    sudo systemctl disable --now 'bantou-server.service' && sudo rm -f '/etc/systemd/system/bantou-server.service' && sudo systemctl daemon-reload
    sudo userdel -r 'bantou'      # 専用ユーザーの時だけ。HOME（= workspace）ごと消える
+   # 同じ host の Center も bantou で動かしている時は userdel しない（Center が動かなくなる）。
+   # Server だけ外す時は unit を消した後に sudo rm -rf '/opt/bantou/server'（docs/ops/install-layout.md）
    ```
    workspace が HOME の外なら 3 行目に `sudo rm -rf '<workspace>'`。macOS は `sudo launchctl bootout 'system/<label>'; sudo rm -f '/Library/LaunchDaemons/<label>.plist'` と `sudo sysadminctl -deleteUser`。専用でないユーザー（人のアカウント）では user 削除を**実行しない**。
 3. **戻らない仕組み**: 子の exit 76 が既存の経路（supervisor の `server.exit` → launcher の終了コード）で launcher の終了コードになる。unit は `RestartPreventExitStatus=75 76` で再起動しない。host lock と `server.lock` は解放される。印がある間 `bin/bantou.mjs` は起動せず exit 75。
@@ -172,11 +174,11 @@ host に入って root で止めずに、center から server を退役させる
 
 見るのは設置者が sudo で（ssh して bantou の HOME に入らない。1 章）。
 
-- `/home/bantou/server.log`（起動・設定読込・broker・`peer 登録: name=bantou-server id=...`・`指示受信`/`返信`）。所有は bantou、`640`（script が先に作る）。他ユーザーは読めないので `sudo tail -f /home/bantou/server.log`。
-  - 運用メモ: `server.log` は追記のみでローテーションしない。放置すると無限に伸びるので、`du -h /home/bantou/server.log` を時々見て、大きければ設置者が `sudo logrotate` 等で整理する（`copytruncate` が安全。`append:` で開いたままなので mv だけでは書き先が変わらない）。
+- `/opt/bantou/server/server.log`（起動・設定読込・broker・`peer 登録: name=bantou-server id=...`・`指示受信`/`返信`）。所有は bantou、`640`（script が先に作る）。他ユーザーは読めないので `sudo tail -f /opt/bantou/server/server.log`。
+  - 運用メモ: `server.log` は追記のみでローテーションしない。放置すると無限に伸びるので、`du -h /opt/bantou/server/server.log` を時々見て、大きければ設置者が `sudo logrotate` 等で整理する（`copytruncate` が安全。`append:` で開いたままなので mv だけでは書き先が変わらない）。
   - worker の log（`<workspace>/<cap>/jsonl/<worker_id>.jsonl`）: 書き込みが遅い disk で溜まる文字列は 4 MiB まで。越えた行は file へ書かずに捨て、終わりに「何行を捨てた」を 1 行だけ残す（結果・報告は減らない）。worker の終わりが log の書き終わりを待つのは最大 5 秒。
 - `sudo journalctl -u bantou-server -e`: systemd の起動/停止/再起動のメッセージ程度。unit は `StandardOutput` / `StandardError` を `append:` で `server.log` に向けているので、**server と npx の出力（起動失敗の本文を含む）は journal に出ず `server.log` にだけ出る**。起動失敗の原因は必ず `server.log` を見る（macOS は `server.log` のみ）。
-- `sudo systemctl status bantou-server` が failed → 原因は `server.log` の末尾（`sudo tail -n 50 /home/bantou/server.log`）。journal は「いつ落ちて再起動したか」の確認用。`Restart=always` / `RestartSec=10` なので連続失敗でも 10 秒間隔で再試行する。
+- `sudo systemctl status bantou-server` が failed → 原因は `server.log` の末尾（`sudo tail -n 50 /opt/bantou/server/server.log`）。journal は「いつ落ちて再起動したか」の確認用。`Restart=always` / `RestartSec=10` なので連続失敗でも 10 秒間隔で再試行する。
 - 起動しない: `config.json` の JSON と `workspace`、node ≥ 22 が bantou の PATH にあるか、ポート衝突（`ss -tulnp | grep -E ':79[01][0-9]'`）。
 - 「既に起動中 pid=...」: `server.lock` の pid が生きている。旧手動プロセスが残っていないか `pgrep -af bantou`。
 - messenger に出ない: `$HOME/.agent-messenger/config.json` の broker に host から届くか（`curl <broker>/health`）。
@@ -226,7 +228,7 @@ sudo sh -c "grep -l '\"state\": \"running\"' $WS/caps/*/state.json $WS/workers/*
 ```bash
 mkdir -p ~/bantou-migration                       # 設置者の HOME。bantou の HOME ではない
 cp -a <旧 config.json> ~/bantou-migration/config.json.old
-# 中の broker / mcp / discovery / model 等の値を控え、新 config は script の引数で作る（旧 config を /home/bantou に置かない）
+# 中の broker / mcp / discovery / model 等の値を控え、新 config は script の引数で作る（旧 config を /opt/bantou/server に置かない）
 ```
 
 旧 config は**移行が完了するまで消さない**（問題があれば旧 server をこの config で起動し直して戻せるようにする）。消すのは 6 の後片付けで、旧 workspace と一緒に。
@@ -236,18 +238,18 @@ cp -a <旧 config.json> ~/bantou-migration/config.json.old
 旧 server は止まっているので既定 port のままでよい。`--no-start` で unit の配置と enable までにし、caps を移す前に新 server が空の caps で起動しないようにする。
 
 ```bash
-sudo "$S" --no-start --broker <旧 config の broker> ...      # $S は 3 章の script
+sudo "$S" --home /opt/bantou/server --no-start --broker <旧 config の broker> ...      # $S は 3 章の script
 ```
 
 **4. caps を移す**（新 server は未起動）
 
 ```bash
-sudo rsync -a "$WS/caps/" /home/bantou/caps/
-sudo rsync -a "$WS/workers/" /home/bantou/workers/        # worker の owner 記録（logs/owner.json）を引き継ぐため
-sudo chown -R bantou:bantou /home/bantou/caps /home/bantou/workers
+sudo rsync -a "$WS/caps/" /opt/bantou/server/caps/
+sudo rsync -a "$WS/workers/" /opt/bantou/server/workers/        # worker の owner 記録（logs/owner.json）を引き継ぐため
+sudo chown -R bantou:bantou /opt/bantou/server/caps /opt/bantou/server/workers
 # HOME は 750 だが bantou 自身が所有者なので読める。確認:
-sudo -u bantou ls /home/bantou/caps | head
-sudo -u bantou sh -c 'for f in /home/bantou/caps/*/state.json; do test -r "$f" || echo "NG $f"; done'
+sudo -u bantou ls /opt/bantou/server/caps | head
+sudo -u bantou sh -c 'for f in /opt/bantou/server/caps/*/state.json; do test -r "$f" || echo "NG $f"; done'
 ```
 
 **5. 認証を用意して起動**
@@ -256,7 +258,7 @@ claude CLI の導入・login と GitHub 鍵を 3 章の手順で bantou の HOME
 
 ```bash
 sudo systemctl start bantou-server
-sudo tail -n 30 /home/bantou/server.log          # 「起動」と「peer 登録」
+sudo tail -n 30 /opt/bantou/server/server.log          # 「起動」と「peer 登録」
 ```
 
 center の discovery（`server_peers` / `remote_list`）に現れることを確認する。
@@ -269,12 +271,16 @@ center の discovery（`server_peers` / `remote_list`）に現れることを確
 
 同じ標準形へ移行する。vagrant 配下の server は worker（cap）自身を動かしていることがあるので、**新 instance を先に別 port で立ち上げて動作確認し、切替は cap が空の時に行う**。順序は 6.1 と同じ「旧 server 停止 → caps 移送 → 新 server 起動」で、旧と新を並走させてよいのは移送前の動作確認だけ。**旧が動いている間は caps を rsync しない**。
 
-1. `install-service.sh` を `--broker-port` / `--mcp-port` / `--discovery off` 付きで実行し、第 2 instance として起動・確認（209 でこの手順を実施済み。`docs/history/20261108-*-service-user-install/report.md`）。この時の caps は空。
+1. `install-service.sh` を `--home /opt/bantou/server` と `--broker-port` / `--mcp-port` / `--discovery off` 付きで実行し、第 2 instance として起動・確認（209 でこの手順を実施済み。`docs/history/20261108-*-service-user-install/report.md`）。この時の caps は空。
 2. claude CLI の導入・login と GitHub 鍵を bantou の HOME に用意（3 章）。
 3. cap が空になるのを待つ（6.1 の 0 章の確認。running が 0 件）。旧 server を停止する（6.1 の 1 章。`server.lock` の `launcher` に SIGTERM、`server.lock` が消えるまで待つ）。旧 config は 6.1 の 2 章のとおり退避する。
 4. 新 instance を止めて旧 workspace の `caps/` と `workers/` を移す（6.1 の 4 章。旧パスの扱いも同じ）。
-5. 新 instance の port を既定に戻す: `config.json` の `broker` / `mcp` を **`sudo -u bantou` で**消し（例: `sudo -u bantou -H nano /home/bantou/config.json`。root で編集すると所有が root になり bantou が読めなくなる）、`sudo systemctl restart bantou-server`（旧は 3 で止まっているので衝突しない）。
+5. 新 instance の port を既定に戻す: `config.json` の `broker` / `mcp` を **`sudo -u bantou` で**消し（例: `sudo -u bantou -H nano /opt/bantou/server/config.json`。root で編集すると所有が root になり bantou が読めなくなる）、`sudo systemctl restart bantou-server`（旧は 3 で止まっているので衝突しない）。
 6. 旧 workspace は退避してから削除。
+
+### 6.3 `/home/bantou` で設置済みの host（旧既定の HOME）
+
+2026-12-25 より前にこの手順で設置した host は、Server HOME が `/home/bantou`。`/opt/bantou/server` への移し方、`server_id`・caps・認証の引き継ぎ、戻し方（rollback）は `docs/ops/install-layout.md` の「移行」「rollback」。実機の停止・sudo は利用者の承認を得てから行う。
 
 ## 7. 参考: 旧手順書の要点（204 実測 2026-11-03）
 
