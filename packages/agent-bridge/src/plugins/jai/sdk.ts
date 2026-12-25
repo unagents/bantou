@@ -25,7 +25,7 @@ export const JAI_ADDON_PATH_ENV = "JAI_ADDON_PATH";
 export const jaiAddonName = (platform: string = process.platform, arch: string = process.arch): string => `jai-addon.${platform}-${arch}.node`;
 
 /** 固定した SDK の版（packages/agent-bridge/scripts/jai/sdk.lock.json の version と同じ。test が照らす）。置き場の dir 名と、読む版はこれだけ。 */
-export const JAI_SDK_PINNED_VERSION = "0.2.0";
+export const JAI_SDK_PINNED_VERSION = "0.10.2";
 /** 置き場の「完了の印」（最後に書く。SHA-256 の 1 行）。無ければ半端な置き場として、無いのと同じに扱う。 */
 export const JAI_SDK_STAMP = ".jai-sdk.sha256";
 /** SDK が対応する OS・CPU（addon の file 名の元）。 */
