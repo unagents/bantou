@@ -194,7 +194,7 @@ export function startJaiSdkChild(o: JaiSdkDriverOptions): JaiSdkDriver {
         settle(m.rid, m.ok === true ? { ok: true } : { ok: false, kind: "error", ...(typeof m.code === "string" ? { code: m.code } : {}), ...(typeof m.message === "string" ? { message: m.message } : {}) });
         return;
       case "error": {
-        const f: JaiChildFatal = { kind: typeof m.kind === "string" ? m.kind : "internal", ...(typeof m.code === "string" ? { code: m.code } : {}), message: typeof m.message === "string" ? m.message : "", ...(typeof m.cause === "string" ? { cause: m.cause } : {}) };
+        const f: JaiChildFatal = { kind: typeof m.kind === "string" ? m.kind : "internal", ...(typeof m.code === "string" ? { code: m.code } : {}), message: typeof m.message === "string" ? m.message : "", ...(typeof m.cause === "string" ? { cause: m.cause } : {}), ...(m.at === "query" || m.at === "command" || m.at === "input" ? { at: m.at } : {}) };
         if (startWait) settleStart({ ok: false, kind: "error", hostKind: f.kind, ...(f.code ? { code: f.code } : {}), message: f.message, ...(f.cause ? { cause: f.cause } : {}) });
         else if (o.onFatal) safe(() => o.onFatal!(f), "致命の失敗の受け手");
         return;

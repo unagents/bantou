@@ -82,6 +82,7 @@ function input(p) {
   }
   if (text === "die") process.exit(7);
   if (text === "fatal") return fatal("exited", undefined, "host exited");
+  if (text === "fatal-at") { write({ t: "error", kind: "internal", message: "status 401 Unauthorized /home/victim/LEAKMARK", at: "query" }); write({ t: "end" }); process.exit(1); }
   if (text === "askq" || text.startsWith("ask:question")) {
     runEvent({ type: "approval.required", toolUseID, toolName: "AskUserQuestion" });
     const id = `p-${++pid}`;

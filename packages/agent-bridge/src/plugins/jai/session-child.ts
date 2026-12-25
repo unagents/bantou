@@ -4,7 +4,7 @@ import { createInterface } from "node:readline";
 import { jaiAuthOptions } from "./auth-options.js";
 import { loadJaiSdk } from "./sdk.js";
 import { createJaiUsageProbe, type JaiUsageReport } from "./context-usage.ts";
-import { JaiStartError, jaiStartCauseOf, type JaiStartCause } from "./start-failure.ts";
+import { JaiStartError, jaiStartCauseOf, type JaiFatalAt, type JaiStartCause } from "./start-failure.ts";
 import type { JaiEvent, JaiQuery, JaiStartOptions, JaiUserInput, PermissionResult } from "./sdk-types.js";
 
 /** 親 → 子の start に載せる SDK の options（関数・process 内の物は子が足す。MCP は stdio の定義だけ）。 */
@@ -12,7 +12,7 @@ export type JaiChildStart = JaiStartOptions;
 /** 子 → 親の道具の許可の問い（id は子が振る。答えは permit で返す）。 */
 export type JaiPermissionAsk = { id: string; toolName: string; input: Record<string, unknown>; toolUseID: string; runId?: string; subrunId?: string; preview: string };
 /** 子 → 親の致命の失敗（kind は SDK の JaiHostError の kind、他は internal）。 */
-export type JaiChildFatal = { kind: string; code?: string; message: string; /** 起動の失敗の原因（実行子が分かった時だけ）。 */ cause?: JaiStartCause };
+export type JaiChildFatal = { kind: string; code?: string; message: string; /** 失敗が起きた場所（実行子が決めた語）。 */ at?: JaiFatalAt; /** 起動の失敗の原因（実行子が分かった時だけ）。 */ cause?: JaiStartCause };
 /** 親 → 子の 1 行。 */
 export type JaiChildIn =
   | { op: "start"; options: JaiChildStart }
@@ -113,12 +113,12 @@ export async function runJaiSessionChild(): Promise<number> {
     lines.close();
     process.stdin.pause();
   };
-  const fatal = (e: unknown): void => {
+  const fatal = (e: unknown, at: JaiFatalAt = "command"): void => {
     if (ended) return;
     failed = true;
     const err = errorOf(e);
     const cause = ready ? undefined : e instanceof JaiStartError ? e.startCause : jaiStartCauseOf(err, given);
-    send({ t: "error", ...err, ...(cause ? { cause } : {}) });
+    send({ t: "error", ...err, ...(cause ? { cause } : {}), at });
     close();
     end();
   };
@@ -165,7 +165,7 @@ export async function runJaiSessionChild(): Promise<number> {
         watchUsage(event);
       }
     } catch (e) {
-      if (!closing) { fatal(e); return; }
+      if (!closing) { fatal(e, "query"); return; }
     } finally {
       query.close();
     }
@@ -210,10 +210,10 @@ export async function runJaiSessionChild(): Promise<number> {
   const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
   lines.on("line", (line) => {
     if (ended || !line.trim()) return;
-    if (Buffer.byteLength(line) > 8 * 1024 * 1024) { fatal(new Error("Session command too large")); return; }
+    if (Buffer.byteLength(line) > 8 * 1024 * 1024) { fatal(new Error("Session command too large"), "input"); return; }
     let message: unknown;
-    try { message = JSON.parse(line); } catch { fatal(new Error("Invalid session JSON")); return; }
-    void command(message).catch(fatal);
+    try { message = JSON.parse(line); } catch { fatal(new Error("Invalid session JSON"), "input"); return; }
+    void command(message).catch((e) => fatal(e, "command"));
   });
   lines.on("close", () => { close(); if (!query) end(); });
   process.stdout.on("error", close);

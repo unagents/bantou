@@ -3,6 +3,7 @@
  * （path や設定の値に "auth" などの語が入っていても、原因が化けない）。
  * 実行子（session-child）が原因を決めて親へ渡し、親は原因 → 契約の code と、利用者に見せる文（設定の値を写さない決まった文）にする。
  */
+import { createHash } from "node:crypto";
 import type { RunErrorCode } from "../../runtime/errors.ts";
 
 export type JaiStartCause =
@@ -102,6 +103,43 @@ export const jaiStartCode = (cause: JaiStartCause | undefined): RunErrorCode => 
 /** SDK の error の code のうち、そのまま名前として出してよい物（こちらで決めた語だけ。他は "error"）。 */
 const KNOWN_NAMES: ReadonlySet<string> = new Set(["internal", "resumeFailed", "version", "spawn", "exited", "protocol", "invalidConfig", "unsupportedPlatform", "unsupported", "timeout", "not_sent", "busy", "error"]);
 export const jaiSafeName = (x: string | undefined): string => (x !== undefined && KNOWN_NAMES.has(x) ? x : "error");
+/** 実行子が決める、致命の失敗が起きた場所（こちらで決めた語だけ）。 */
+export type JaiFatalAt = "query" | "command" | "input";
+const FATAL_AT: ReadonlySet<string> = new Set(["query", "command", "input"]);
+/**
+ * 致命の失敗の診断（log 用の 1 行。Issue #191）。SDK・OS の文と、こちらが知らない kind / code の値そのものは出さない（path・設定の値・鍵を写し得る）。
+ * 出す物: 既知の語（KNOWN_NAMES）はそのまま、知らない語は長さと sha256 の先頭 12 桁（SDK の code の一覧と照らして特定する為。元の値には戻せない）、
+ *         起動の失敗と同じ分類（jaiStartCauseOf）の原因、文から決めた分類（auth・rate_limit・model・mcp・timeout・network・input・sdk）、HTTP の status の数、起きた場所、文の長さ。
+ *         決まらない項目は unclassified / unknown / none と書く（決まらなかった事が log から分かる）。
+ */
+export function jaiFatalDiag(f: { kind?: string; code?: string; message?: string; cause?: string; at?: string }): string {
+  const name = (x: string | undefined): string => {
+    if (x === undefined) return "none";
+    if (KNOWN_NAMES.has(x)) return x;
+    return `other(len=${x.length},sha256=${createHash("sha256").update(x).digest("hex").slice(0, 12)})`;
+  };
+  const message = f.message ?? "";
+  // 原因は許可した語（JaiStartCause）だけ。子が付けた値も、知らない語なら捨てて分類し直す。決まらなければ unclassified と明記する
+  const cause = f.cause !== undefined && Object.hasOwn(CODE, f.cause) ? f.cause : (jaiStartCauseOf(f) ?? "unclassified");
+  const status = HTTP_STATUS.exec(message)?.[1];
+  const byText = FATAL_CLASS.find(([, re]) => re.test(message))?.[0];
+  const cls = byText ?? (status === "401" || status === "403" ? "auth" : status === "429" ? "rate_limit" : "unclassified");
+  const at = f.at !== undefined && FATAL_AT.has(f.at) ? f.at : "unknown";
+  return `kind=${name(f.kind)} code=${name(f.code)} cause=${cause} class=${cls} http=${status ?? "none"} at=${at} message=len:${message.length}`;
+}
+/** 文に書かれた HTTP の status（3 桁の数だけを取る。前後の文は写さない）。 */
+const HTTP_STATUS = /\b(?:status|http)[^0-9]{0,12}([1-5]\d\d)\b/i;
+/** 起動後の失敗の文から決める分類（こちらで決めた語だけ。文は写さない）。上から順に、最初に当たった物。どれにも当たらなければ unclassified。 */
+const FATAL_CLASS: ReadonlyArray<readonly [string, RegExp]> = [
+  ["auth", /資格情報|credential|api[ _-]?key|unauthori[sz]ed|forbidden|authenticat|permission denied|User not found|userId/i],
+  ["rate_limit", /rate.?limit|too many requests|quota|overloaded/i],
+  ["model", /model/i],
+  ["mcp", /\bmcp\b/i],
+  ["timeout", /timed? ?out|ETIMEDOUT|deadline/i],
+  ["network", /ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|EPIPE|socket|network|connect|dns|tls|certificate|fetch failed/i],
+  ["input", /invalid|malformed|parse|JSON|schema|too large/i],
+  ["sdk", /addon|native|panic|napi/i],
+];
 /** 原因が決まらない時の、名前ごとの決まった文（SDK・OS の文は使わない）。 */
 const BY_NAME: Record<string, string> = {
   protocol: "JAI の子 process の出力を読めませんでした",

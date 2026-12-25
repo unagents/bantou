@@ -167,6 +167,18 @@ test("SDK driver: 起動後の致命の失敗を通知する", async (t) => {
   assert.deepEqual(failures, [{ kind: "exited", message: "host exited" }]);
 });
 
+test("SDK driver: 致命の失敗の発生箇所 at が子 process から届き、診断の行に本文が出ない", async (t) => {
+  const { jaiFatalDiag } = await import("../../../src/plugins/jai/start-failure.js");
+  const failures: any[] = [];
+  const d = create({ onFatal: (f) => failures.push(f) }); t.after(() => d.stop());
+  await d.start(options); d.input("input-1", "fatal-at");
+  await until(() => failures.length === 1);
+  assert.equal(failures[0].at, "query");
+  const diag = jaiFatalDiag(failures[0]);
+  assert.match(diag, / class=auth http=401 at=query message=len:\d+$/);
+  assert.ok(!diag.includes("LEAKMARK") && !diag.includes("victim"), diag);
+});
+
 test("SDK driver: close と SIGTERM を無視する子は SIGKILL で止める", async (t) => {
   const d = create({}, "ignore-term"); t.after(() => d.stop());
   await d.start(options);

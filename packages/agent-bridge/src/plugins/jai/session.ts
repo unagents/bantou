@@ -14,7 +14,7 @@ import { createJaiNormalizer, type JaiNormalizer } from "./normalizer.js";
 import { startJaiSdkChild, type JaiSdkDriver, type JaiSdkDriverOptions, type JaiSdkExit, type JaiSdkStartResult } from "./sdk-driver.js";
 import type { JaiEvent, PermissionResult } from "./sdk-types.js";
 import type { JaiChildFatal, JaiChildStart, JaiPermissionAsk } from "./session-child.js";
-import { jaiSafeName, jaiStartCauseOf, jaiStartCode, jaiStartText, jaiStartTextByName, type JaiStartCause } from "./start-failure.ts";
+import { jaiFatalDiag, jaiSafeName, jaiStartCauseOf, jaiStartCode, jaiStartText, jaiStartTextByName, type JaiStartCause } from "./start-failure.ts";
 import type { RunErrorCode } from "../../runtime/errors.ts";
 
 export const DEFAULT_JAI_READY_TIMEOUT_MS = 60_000;
@@ -266,7 +266,8 @@ export function createJaiSession(o: JaiSessionOptions): JaiSession {
   const onFatal = (f: JaiChildFatal) => {
     // 文は設定の値を写し得るので、名前（既知の語だけ）を出す。この後、子は終わる（onExit が起こし直すか failed にする）
     const what = jaiSafeName(f.code ?? f.kind);
-    log(`jai-session: SDK が失敗で終わった ${what}`);
+    // log には、原因を辿る為の診断を足す（文と、知らない code の値そのものは出さない。Issue #191）。notice は変えない
+    log(`jai-session: SDK が失敗で終わった ${what} [${jaiFatalDiag(f)}]`);
     pushEvent({ kind: "notice", level: "warn", code: "jai_sdk_failed", text: `JAI の SDK が失敗で終わりました: ${what}` });
   };
 
