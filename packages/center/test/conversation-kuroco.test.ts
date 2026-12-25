@@ -17,6 +17,7 @@ import { createRegistry, type RuntimeEvent, type ToolApproval } from "@agent-han
 import { dummyManifest, testDeps } from "@agent-hand/bantou-agent-bridge/runtime/testing";
 import type { Message, Options, PromptInput } from "@kuroco/contract";
 import { kurocoAgent, type KurocoAgentChoice } from "../src/agents/kuroco-conversation.js";
+import { createCodexConversation } from "../src/agents/codex/conversation.js";
 
 const ROOT = mkdtempSync(join(fileURLToPath(new URL("./", import.meta.url)), ".tmp-kuroco-conv-"));
 after(() => rmSync(ROOT, { recursive: true, force: true }));
@@ -30,13 +31,14 @@ const until = async (f: () => boolean, ms = 5000) => {
 
 /** 偽の SDK。発言の文で turn の形を選ぶ: ask = 許可を問う、hang = abort まで待つ、fail = error の result、throw = stream の失敗。 */
 function fakeSdk() {
-  const log = { options: [] as Options[], perms: [] as unknown[], aborts: 0, created: [] as string[] };
+  const log = { options: [] as Options[], perms: [] as unknown[], aborts: 0, created: [] as string[], prompts: [] as PromptInput[] };
   let stopTurn: (() => void) | null = null;
   const model = (options: Options) => ({
     async *query({ prompt }: { prompt: unknown }): AsyncIterable<Message> {
       const sessionId = options.resume ?? "ks1";
       let i = 0;
       for await (const p of prompt as AsyncIterable<PromptInput>) {
+        log.prompts.push(p);
         const text = p.text ?? "";
         yield { kind: "user_message", sessionId, text, from: { kind: "kuroco" }, queued: false };
         yield { kind: "assistant_block", sessionId, messageId: `m${++i}`, index: 0, block: "text", text: `re:${text}` };
@@ -55,7 +57,7 @@ function fakeSdk() {
     async abort() { log.aborts++; stopTurn?.(); },
   });
   const sdk = {
-    agents: { demo: { defaultModel: "m1", models: [{ key: "m1" }, { key: "m2" }] } },
+    agents: { demo: { defaultModel: "m1", models: [{ key: "m1", value: "m1" }, { key: "m2", value: "m2" }] } },
     async createAgent(name: string, options: Options) { log.created.push(name); log.options.push(options); return { m1: () => model(options), m2: () => model(options) }; },
   } as unknown as NonNullable<KurocoAgentChoice["sdk"]>;
   return { sdk, log };
@@ -122,14 +124,16 @@ test("再開・model の key・MCP・追加の指示が Options へ渡る", asyn
   await r.done;
 });
 
-test("path の mcpConfig は渡さず notice を出す", async () => {
+const endOf = (r: ReturnType<typeof run>) => (r.evs.at(-1) as { result: { outcome: string; error?: { message: string } } }).result;
+
+test("path の mcpConfig は渡せないので起動を断る", async () => {
   const { sdk, log } = fakeSdk();
   const r = run({ agent: "demo", sdk }, undefined, { ...REQ, providerOptions: { claude: { mcpConfig: "/tmp/mcp.json" } } } as Req);
-  await until(() => r.kinds().includes("notice"));
-  assert.equal(log.options[0]!.mcpServers, undefined);
-  assert.equal((r.evs.find((e) => e.kind === "notice") as { code: string }).code, "kuroco_mcp_config_unreadable");
-  r.ac.abort();
   await r.done;
+  assert.deepEqual(log.created, []);
+  assert.deepEqual(r.kinds(), ["run_end"]);
+  assert.equal(endOf(r).outcome, "error");
+  assert.ok(endOf(r).error?.message.includes("MCP"));
 });
 
 test("abort: 動いている turn を止めると interrupted で終わり、実行は続く。止める turn が無い時は not_running", async () => {
@@ -302,29 +306,76 @@ test("interrupt: turn の始まる前は turn_starting。発言を 2 つ積ん�
   await r.done;
 });
 
-test("新しい会話の id は Options の sessionId へ。渡していない設定は notice に名前を出す", async () => {
+test("新しい会話の id は Options の sessionId へ。渡せない設定は名前を出して起動を断る", async () => {
   const { sdk, log } = fakeSdk();
-  const req = { ...REQ, newSessionId: "new1", modelValue: "mv", providerOptions: { claude: { settings: "{}", pluginDirs: ["/p"] }, codex: { writableRoots: ["/w"] } } } as Req;
-  const r = run({ agent: "demo", sdk }, undefined, req);
-  await until(() => r.kinds().includes("notice"));
+  const r = run({ agent: "demo", sdk }, undefined, { ...REQ, newSessionId: "new1" } as Req);
+  await until(() => r.kinds().includes("status"));
   assert.equal(log.options[0]!.sessionId, "new1");
   assert.equal(log.options[0]!.resume, undefined);
-  const n = r.evs.find((e) => e.kind === "notice") as { code: string; text: string };
-  assert.equal(n.code, "kuroco_options_not_passed");
-  for (const k of ["modelValue", "claude.pluginDirs", "claude.settings", "codex.writableRoots"]) assert.ok(n.text.includes(k), k);
   r.ac.abort();
   await r.done;
+  const bad = fakeSdk();
+  const req = { ...REQ, timeoutMs: 1000, providerOptions: { claude: { pluginDirs: ["/p"] }, codex: { writableRoots: ["/w"] } } } as Req;
+  const r2 = run({ agent: "demo", sdk: bad.sdk }, undefined, req);
+  await r2.done;
+  assert.deepEqual(bad.log.created, []);
+  assert.deepEqual(r2.kinds(), ["run_end"]);
+  assert.equal(endOf(r2).outcome, "error");
+  for (const k of ["timeoutMs", "claude.pluginDirs", "codex.writableRoots"]) assert.ok(endOf(r2).error?.message.includes(k), k);
 });
 
-test("添付は渡さず notice を出す", async () => {
-  const { sdk } = fakeSdk();
-  const r = run({ agent: "demo", sdk });
+test("許可する道具・許可しない道具・出力の schema が Options へ渡る。model の指定は key の値と同じなら通り、食い違えば起動を断る", async () => {
+  const { sdk, log } = fakeSdk();
+  const schema = { type: "object" };
+  const r = run({ agent: "demo", sdk }, undefined, { ...REQ, modelValue: "m1", outputSchema: schema, permissionPolicy: { mode: "default", allowedTools: ["Read"], disallowedTools: ["Bash"] } } as Req);
   await until(() => r.kinds().includes("status"));
-  await r.h.send({ text: "q", attachments: [{ ref: { id: "a" }, path: "/tmp/a.png", image: true }] } as unknown as Parameters<typeof r.h.send>[0]);
+  const o = log.options[0]!;
+  assert.deepEqual(o.allowedTools, ["Read"]);
+  assert.deepEqual(o.disallowedTools, ["Bash"]);
+  assert.deepEqual(o.outputFormat, { type: "json_schema", schema });
+  r.ac.abort();
+  await r.done;
+  const bad = fakeSdk();
+  const r2 = run({ agent: "demo", modelKey: "m2", sdk: bad.sdk }, undefined, { ...REQ, modelValue: "m1" } as Req);
+  await r2.done;
+  assert.deepEqual(bad.log.created, []);
+  assert.deepEqual(r2.kinds(), ["run_end"]);
+  assert.equal(endOf(r2).outcome, "error");
+  assert.ok(endOf(r2).error?.message.includes("食い違う"));
+});
+
+test("呼ぶ側の refuse が理由を返すと、起動を断る", async () => {
+  const { sdk, log } = fakeSdk();
+  const r = run({ agent: "demo", sdk, refuse: () => "再開は未対応" });
+  await r.done;
+  assert.deepEqual(log.created, []);
+  assert.deepEqual(r.kinds(), ["run_end"]);
+  assert.equal(endOf(r).outcome, "error");
+  assert.ok(endOf(r).error?.message.includes("再開は未対応"));
+});
+
+test("添付: 画像は取得経路で id から引き直して blocks で渡す。画像でない添付・取得経路が無い時は send が断る", async () => {
+  const { sdk, log } = fakeSdk();
+  const asked: string[][] = [];
+  type In = Parameters<ReturnType<typeof run>["h"]["send"]>[0];
+  const img = { text: "q", attachments: [{ ref: { id: "a.png" }, path: "/tmp/a.png", image: true }] } as unknown as In;
+  const r = run({ agent: "demo", sdk, attachments: async (ids) => { asked.push([...ids]); return [{ image: { mediaType: "image/png", data: "AAAA" } }]; } });
+  await until(() => r.kinds().includes("status"));
+  assert.deepEqual(await r.h.send(img), { accepted: true, queued: false });
   await until(() => r.count("turn_end") === 1);
-  assert.equal((r.evs.find((e) => e.kind === "notice") as { code: string }).code, "kuroco_attachments_not_passed");
+  assert.deepEqual(asked, [["a.png"]]);
+  assert.deepEqual(log.prompts[0], { blocks: [{ type: "text", text: "q" }, { type: "image", mediaType: "image/png", data: "AAAA" }] });
+  const file = await r.h.send({ text: "q", attachments: [{ ref: { id: "a.txt" }, path: "/tmp/a.txt", image: false }] } as unknown as In);
+  assert.equal(file.accepted, false);
+  assert.equal(log.prompts.length, 1);
   await r.h.close();
   await r.done;
+  const r2 = run({ agent: "demo", sdk });
+  await until(() => r2.kinds().includes("status"));
+  assert.equal((await r2.h.send(img)).accepted, false);
+  assert.equal(log.prompts.length, 1);
+  await r2.h.close();
+  await r2.done;
 });
 
 test("権限: approval が失敗した時は deny を Kuroco へ返す", async () => {
@@ -338,4 +389,67 @@ test("権限: approval が失敗した時は deny を Kuroco へ返す", async (
   assert.ok(p.message.includes("broker down"));
   await r.h.close();
   await r.done;
+});
+
+/** codex の会話を Kuroco の Model で組む（createCodexConversation を直に呼ぶ）。history が真なら Hub へ先に 1 件入れる。 */
+function codexRig(name: string, extra: { resumeSessionId?: string; history?: boolean }) {
+  const { sdk, log } = fakeSdk();
+  const base = join(ROOT, name);
+  const guard = createProcessGuard({ lockPath: (s) => lockFileIn(join(base, s)) });
+  const budget = createBufferBudget({ epoch: "ep1" });
+  const hub = createConversationHub({ budget });
+  const broker = createAskBroker({ session: "sess", hub });
+  if (extra.history) hub.push("sess", { type: "event", event: { kind: "notice", level: "error", code: "auth_required", text: "前の会話", at: 1, sessionId: "" } } as never);
+  const s = createCodexConversation({
+    session: "sess",
+    askBroker: broker,
+    guard,
+    hub,
+    budget,
+    cwd: process.cwd(),
+    env: { ...process.env, CODEX_HOME: join(base, "codex-home") },
+    permissionMode: "default",
+    addDirs: () => [],
+    ...(extra.resumeSessionId ? { resumeSessionId: extra.resumeSessionId } : {}),
+    onStateChange: () => {},
+    onRestart: () => {},
+    onSessionId: () => {},
+    log: () => {},
+    overrides: { kuroco: { agent: "demo", sdk } },
+  });
+  return { s, log };
+}
+
+test("codex の再開: Hub が空なら起動を断る（前の会話の取り込みは未対応）", async () => {
+  const t = codexRig("codex-resume-empty", { resumeSessionId: "th-old" });
+  try {
+    const r = await t.s.start();
+    assert.equal(r.ok, false);
+    assert.ok((r as { message?: string }).message?.includes("Hub に履歴が無い"), JSON.stringify(r));
+    assert.deepEqual(t.log.created, []);
+  } finally {
+    await t.s.stop();
+  }
+});
+
+test("codex の再開: Hub に履歴が在れば続ける（resume が Options へ渡る）", async () => {
+  const t = codexRig("codex-resume-history", { resumeSessionId: "th-old", history: true });
+  try {
+    assert.deepEqual(await t.s.start(), { ok: true });
+    assert.deepEqual(t.log.created, ["demo"]);
+    assert.equal(t.log.options[0]!.resume, "th-old");
+  } finally {
+    await t.s.stop();
+  }
+});
+
+test("codex の新規: Hub が空でも続ける（resume は渡らない）", async () => {
+  const t = codexRig("codex-new", {});
+  try {
+    assert.deepEqual(await t.s.start(), { ok: true });
+    assert.deepEqual(t.log.created, ["demo"]);
+    assert.equal(t.log.options[0]!.resume, undefined);
+  } finally {
+    await t.s.stop();
+  }
 });

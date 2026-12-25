@@ -10,7 +10,7 @@ import { createJaiConversationSupervisor } from "./supervisor.js";
 import { createRegistry } from "@agent-hand/bantou-agent-bridge/runtime";
 import { createAgentConversation } from "../../conversation/agent-conversation.js";
 import { hostDeps } from "../claude/conversation.js";
-import { kurocoAgent } from "../kuroco-conversation.js";
+import { kurocoAgent, withSessionAttachments } from "../kuroco-conversation.js";
 
 /** center 自身の、JAI の会話の子 process の入口（cli.ts）。 */
 export const JAI_SESSION_COMMAND = "jai-session";
@@ -34,7 +34,7 @@ export function createJaiConversation(i: ConversationCreateInput): ConversationS
         capabilities: { interactive: true, worker: true, resume: true, interrupt: true, approval: true, usage: false },
         catalog: null,
       },
-      create: (deps) => kurocoAgent(k)(deps.approval),
+      create: (deps) => kurocoAgent(withSessionAttachments(k, i.sessionDir))(deps.approval),
     }]);
     return createAgentConversation({
       session: i.session,
@@ -47,7 +47,7 @@ export function createJaiConversation(i: ConversationCreateInput): ConversationS
       request: {
         cwd: i.cwd,
         profileRef: "",
-        // Kuroco の Model は modelKey で決まる。起動の組み立ての model は写す先が無く、kurocoAgent が notice に出す
+        // Kuroco の Model は modelKey で決まる。起動の組み立ての model は、kurocoAgent が model の key の値と照合し、食い違えば起動を断る
         modelValue: start.model ?? null,
         // jaiChildEnv（addon・SDK の場所）は旧い子 process の起動だけの物で、ここへは持ち込まない。利用者の env はそのまま渡し、未対応の時は Kuroco の接続（connect.ts）が明示して断る
         env: Object.fromEntries(Object.entries(i.env).filter((e): e is [string, string] => typeof e[1] === "string")),

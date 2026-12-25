@@ -2,12 +2,12 @@
  * codex の会話の道の supervisor の組み立て（記述表 createConversation）と、起動前の関門で使う codex の信頼の記録の読み（記述表 launchTrust）。
  * sessions.ts に在った codexThreadOf・codexConversation と組み立てを移した物で、動きは同じ。
  */
-import { kurocoAgent } from "../kuroco-conversation.js";
+import { kurocoAgent, withSessionAttachments } from "../kuroco-conversation.js";
 import { join } from "node:path";
 import { createRegistry } from "@agent-hand/bantou-agent-bridge/runtime";
 import { createCodexPlugin, startInteractive } from "@agent-hand/bantou-agent-bridge/plugins/codex";
 import { createAgentConversation } from "../../conversation/agent-conversation.js";
-import { createAttachmentMatcher, codexTurnsOutputs, importHistoryIfEmpty } from "../../conversation/history-import.js";
+import { createAttachmentMatcher, codexTurnsOutputs, hubIsEmpty, importHistoryIfEmpty } from "../../conversation/history-import.js";
 import { readSent } from "../../conversation/sent-log.js";
 import { codexAppServerOf, codexTrusts, readCodexTrustedProjects, readCodexWorkspaceWriteNetworkAccess } from "../../conversation/codex-launch.js";
 import type { ConversationSupervisor } from "../../conversation/conversation-supervisor.js";
@@ -57,7 +57,8 @@ export function createCodexConversation(i: ConversationCreateInput): Conversatio
   const reg = createRegistry([{
     manifest: createCodexPlugin().manifest,
     // Kuroco の Model で動かす時も、契約の包み（registry）と request の組み立ては同じ物を通す（Issue #135）
-    create: (deps) => c?.kuroco ? kurocoAgent(c.kuroco)(deps.approval) : ({
+    // Kuroco の道は前の会話の取り込み（onResumed）を持たない。再開で Hub が空の時だけ起動を断る（Hub に履歴が在る時と新規は続ける）
+    create: (deps) => c?.kuroco ? kurocoAgent({ ...withSessionAttachments(c.kuroco, i.sessionDir), refuse: () => c.kuroco?.refuse?.() ?? (i.resumeSessionId && hubIsEmpty(i.hub, i.session) ? "codex の再開で、前の会話の取り込みは未対応（Hub に履歴が無い）" : undefined) })(deps.approval) : ({
       probe: async () => ({ available: true }),
       start: (req, signal) => startInteractive({ approval: deps.approval, codexPath, ...(c?.codexPrefixArgs ? { prefixArgs: c.codexPrefixArgs } : {}), ...(c?.codexDriverFactory ? { driverFactory: c.codexDriverFactory } : {}), log }, req, signal),
     }),

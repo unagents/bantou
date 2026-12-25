@@ -4,6 +4,8 @@
  * 会話の管理（createAgentConversation）は今のまま: 起動の済み = 最初の status idle、会話の id = provider_session、終わり = run_end を 1 回。
  */
 import { randomUUID } from "node:crypto";
+import { basename, dirname } from "node:path";
+import { resolveAttachments } from "../conversation/attachment-input.js";
 import { AgentRuntimeError, type AgentHandle, type AgentInstance, type RunInput, type RunResult, type RuntimeEvent, type ToolApproval } from "@agent-hand/bantou-agent-bridge/runtime";
 import type { CanUseTool, Message, Model, Options, PromptInput } from "@kuroco/contract";
 import { kuroco, type KurocoSDK } from "@kuroco/runtime";
@@ -13,6 +15,10 @@ export interface KurocoAgentChoice {
   agent: string;
   modelKey?: string;
   sdk?: Pick<KurocoSDK, "agents" | "createAgent">;
+  /** 発言の添付を、保存済みの添付の取得経路（center の resolveAttachments）で id から引き直す（画像の実データ）。無い時は添付つきの発言を断る。 */
+  attachments?: (ids: readonly string[]) => Promise<readonly { image?: { mediaType: string; data: string } }[]>;
+  /** 呼ぶ側だけが知る、起動を断る理由（無ければ起動する）。 */
+  refuse?: () => string | undefined;
 }
 
 /**
@@ -20,6 +26,12 @@ export interface KurocoAgentChoice {
  * ok: false = 採用しているが agent 名・model の key を解決できない（起動を断る。旧い道へは落とさない）。採用していない session は、この値自体を渡さない（undefined）。
  */
 export type KurocoLaunchChoice = ({ ok: true } & KurocoAgentChoice) | { ok: false; error: string };
+
+/** 添付の取得経路を、session の置き場（<workspace>/<session>）から組んで足す（既に在る時・置き場が無い時はそのまま）。 */
+export function withSessionAttachments(k: KurocoAgentChoice, sessionDir: string | undefined): KurocoAgentChoice {
+  if (k.attachments || !sessionDir) return k;
+  return { ...k, attachments: (ids) => resolveAttachments({ workspace: dirname(sessionDir), session: basename(sessionDir), ids }) };
+}
 
 /** 積んだ順に 1 つずつ渡す列。close の後は、残りを渡してから終わる（残りを渡さない時は先に clear）。 */
 function queue<T>(): { push(v: T): void; clear(): void; close(): void; items: AsyncIterable<T> } {
@@ -67,13 +79,12 @@ function mcpServersOf(req: Req): { servers?: Record<string, unknown>; skipped: b
   return { ...(Object.keys(servers).length > 0 ? { servers } : {}), skipped };
 }
 
-/** RunRequest に在るが、Kuroco の Options に写す先を持たせていない項目の名前（黙って落とさず notice に出す）。 */
-function notPassedOf(req: Req): string[] {
+/** RunRequest に在るが、Kuroco の Options へ渡せない項目の名前（黙って落とさず、起動を断る理由に出す）。 */
+function refusedOf(req: Req): string[] {
   const keys: string[] = [];
   const has = (v: unknown): boolean => (Array.isArray(v) ? v.length > 0 : v != null && v !== "");
-  if (has(req.modelValue)) keys.push("modelValue");
   if (has(req.timeoutMs)) keys.push("timeoutMs");
-  if (has(req.outputSchema)) keys.push("outputSchema");
+  if (has(req.permissionPolicy.sandbox)) keys.push("permissionPolicy.sandbox");
   const c = req.providerOptions?.claude;
   if (has(c?.pluginDirs)) keys.push("claude.pluginDirs");
   if (has(c?.settings)) keys.push("claude.settings");
@@ -82,7 +93,6 @@ function notPassedOf(req: Req): string[] {
   if (has(x?.writableRoots)) keys.push("codex.writableRoots");
   if (has(x?.workspaceWriteNetworkAccess)) keys.push("codex.workspaceWriteNetworkAccess");
   if (has(x?.extraArgs)) keys.push("codex.extraArgs");
-  if (has(x?.onResumed)) keys.push("codex.onResumed");
   return keys;
 }
 
@@ -132,7 +142,7 @@ export function kurocoAgent(o: KurocoAgentChoice): (approval: ToolApproval) => A
       };
       const append = req.instructions ?? req.providerOptions?.claude?.appendSystemPrompt;
       const mcp = mcpServersOf(req);
-      const notPassed = notPassedOf(req);
+      const refused = refusedOf(req);
       const options: Options = {
         cwd: req.cwd,
         env: req.env,
@@ -140,6 +150,9 @@ export function kurocoAgent(o: KurocoAgentChoice): (approval: ToolApproval) => A
         ...(req.resumeRef ? { resume: req.resumeRef } : req.newSessionId ? { sessionId: req.newSessionId } : {}),
         ...(append ? { systemPrompt: { type: "preset" as const, preset: SYSTEM_PROMPT_PRESET, append } } : {}),
         ...(mcp.servers ? { mcpServers: mcp.servers as Options["mcpServers"] } : {}),
+        ...(req.permissionPolicy.allowedTools ? { allowedTools: req.permissionPolicy.allowedTools } : {}),
+        ...(req.permissionPolicy.disallowedTools ? { disallowedTools: req.permissionPolicy.disallowedTools } : {}),
+        ...(req.outputSchema ? { outputFormat: { type: "json_schema" as const, schema: req.outputSchema } } : {}),
         canUseTool,
       };
       const onMessage = (m: Message): void => {
@@ -171,15 +184,20 @@ export function kurocoAgent(o: KurocoAgentChoice): (approval: ToolApproval) => A
           const info = Object.hasOwn(agents, o.agent) ? agents[o.agent] : undefined;
           if (!info) throw new Error(`kuroco: 配置されていない agent: ${o.agent}`);
           const key = o.modelKey ?? info.defaultModel;
-          if (!info.models.some((x) => x.key === key)) throw new Error(`kuroco: agent ${o.agent} に無い model の key: ${key}`);
+          const chosen = info.models.find((x) => x.key === key);
+          if (!chosen) throw new Error(`kuroco: agent ${o.agent} に無い model の key: ${key}`);
+          // 渡せない設定・食い違う model の指定は、黙って落とさず起動を断る
+          const refusal = o.refuse?.();
+          if (refusal) throw new Error(`kuroco: ${refusal}`);
+          if (mcp.skipped) throw new Error("kuroco: MCP の設定（file の path か読めない JSON）は渡せない");
+          if (refused.length > 0) throw new Error(`kuroco: 渡せない起動の設定: ${refused.join(", ")}`);
+          if (req.modelValue != null && req.modelValue !== "" && req.modelValue !== chosen.value) throw new Error(`kuroco: model の指定 ${req.modelValue} が、model の key ${key} の値 ${chosen.value} と食い違う`);
           const made = await sdk.createAgent(o.agent, options);
           const make = Object.hasOwn(made, key) ? made[key] : undefined;
           if (typeof make !== "function") throw new Error(`kuroco: agent ${o.agent} が model の key ${key} を export していない`);
           model = make();
           if (signal.aborted) { end({ outcome: "cancelled" }); return; }
           out.push({ kind: "status", state: "idle" });
-          if (mcp.skipped) out.push({ kind: "notice", level: "warn", code: "kuroco_mcp_config_unreadable", text: "MCP の設定（file の path か読めない JSON）は Kuroco の実行へ渡していない" });
-          if (notPassed.length > 0) out.push({ kind: "notice", level: "info", code: "kuroco_options_not_passed", text: `Kuroco の実行へ渡していない起動の設定: ${notPassed.join(", ")}` });
           for await (const m of model.query({ prompt: input.items })) onMessage(m);
           end({ outcome: signal.aborted ? "cancelled" : "ok" });
         } catch (e) {
@@ -187,14 +205,29 @@ export function kurocoAgent(o: KurocoAgentChoice): (approval: ToolApproval) => A
         }
       })();
       return {
-        capabilities: { interrupt: true, setModel: false, setPermissionMode: false, steer: false, images: false, contextUsage: true, resume: true },
+        capabilities: { interrupt: true, setModel: false, setPermissionMode: false, steer: false, images: !!o.attachments, contextUsage: true, resume: true },
         events: out.items,
         async send(i: RunInput) {
           if (ended) return { accepted: false, code: "crashed", reason: "kuroco: 実行は終わっている" };
           if (closed) return { accepted: false, code: "crashed", reason: "kuroco: 実行を閉じている" };
-          if (i.attachments && i.attachments.length > 0) out.push({ kind: "notice", level: "warn", code: "kuroco_attachments_not_passed", text: `添付 ${i.attachments.length} 件は Kuroco の実行へ渡していない` });
+          let item: PromptInput = { text: i.text };
+          if (i.attachments && i.attachments.length > 0) {
+            // 黙って落とさない: 画像でない添付は断る。画像は保存済みの添付の取得経路で id から引き直す（ここで path を読まない）
+            if (i.attachments.some((a) => !a.image)) return { accepted: false, code: "provider_error", reason: "kuroco: 画像でない添付は渡せない" };
+            if (!o.attachments) return { accepted: false, code: "provider_error", reason: "kuroco: 添付の取得経路が無いので、添付つきの発言を受けない" };
+            let got: readonly { image?: { mediaType: string; data: string } }[];
+            try {
+              got = await o.attachments(i.attachments.map((a) => a.ref.id));
+            } catch (e) {
+              return { accepted: false, code: "provider_error", reason: `kuroco: 添付を読めない: ${textOf(e)}` };
+            }
+            const images = got.flatMap((g) => (g.image ? [{ type: "image" as const, mediaType: g.image.mediaType, data: g.image.data }] : []));
+            if (images.length !== i.attachments.length) return { accepted: false, code: "provider_error", reason: "kuroco: 添付の画像を取得できない" };
+            if (ended || closed) return { accepted: false, code: "crashed", reason: "kuroco: 実行は終わっている" };
+            item = { blocks: [...(i.text !== "" ? [{ type: "text" as const, text: i.text }] : []), ...images] };
+          }
           pending++;
-          input.push({ text: i.text });
+          input.push(item);
           return { accepted: true, queued: false };
         },
         async interrupt() {
