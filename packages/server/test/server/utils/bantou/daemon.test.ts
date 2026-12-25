@@ -575,6 +575,8 @@ const FAKE_CLAUDE = `#!/usr/bin/env node
 const fs = require("node:fs");
 const argv = process.argv.slice(2);
 const cut = argv.indexOf("--");
+// worker の起動は「--」の後に prompt が付く。付かない起動（#160 のモデル一覧の取得）は worker ではないので、記録せずに終わる（取得は失敗し、固定の一覧になる）
+if (cut < 0) process.exit(0);
 const prompt = argv.slice(cut + 1).join(" ");
 const flag = (n) => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : undefined; };
 const sessionId = flag("--session-id") ?? flag("--resume");
