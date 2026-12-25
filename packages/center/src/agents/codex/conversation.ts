@@ -2,6 +2,7 @@
  * codex の会話の道の supervisor の組み立て（記述表 createConversation）と、起動前の関門で使う codex の信頼の記録の読み（記述表 launchTrust）。
  * sessions.ts に在った codexThreadOf・codexConversation と組み立てを移した物で、動きは同じ。
  */
+import { kurocoAgent } from "../kuroco-conversation.js";
 import { join } from "node:path";
 import { createRegistry } from "@agent-hand/bantou-agent-bridge/runtime";
 import { createCodexPlugin, startInteractive } from "@agent-hand/bantou-agent-bridge/plugins/codex";
@@ -55,7 +56,8 @@ export function createCodexConversation(i: ConversationCreateInput): Conversatio
   // 契約の包み（registry）を通す。終端 1 回・閉じる上限・event の順は包みが守る（Claude・一時チャットと同じ）
   const reg = createRegistry([{
     manifest: createCodexPlugin().manifest,
-    create: (deps) => ({
+    // Kuroco の Model で動かす時も、契約の包み（registry）と request の組み立ては同じ物を通す（Issue #135）
+    create: (deps) => c?.kuroco ? kurocoAgent(c.kuroco)(deps.approval) : ({
       probe: async () => ({ available: true }),
       start: (req, signal) => startInteractive({ approval: deps.approval, codexPath, ...(c?.codexPrefixArgs ? { prefixArgs: c.codexPrefixArgs } : {}), ...(c?.codexDriverFactory ? { driverFactory: c.codexDriverFactory } : {}), log }, req, signal),
     }),

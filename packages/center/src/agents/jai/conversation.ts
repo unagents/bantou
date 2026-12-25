@@ -7,6 +7,10 @@ import type { ConversationCreateInput } from "../descriptor.js";
 import { selfCommand } from "../../status-line.js";
 import { jaiChildEnv } from "./sdk.js";
 import { createJaiConversationSupervisor } from "./supervisor.js";
+import { createRegistry } from "@agent-hand/bantou-agent-bridge/runtime";
+import { createAgentConversation } from "../../conversation/agent-conversation.js";
+import { hostDeps } from "../claude/conversation.js";
+import { kurocoAgent } from "../kuroco-conversation.js";
 
 /** center 自身の、JAI の会話の子 process の入口（cli.ts）。 */
 export const JAI_SESSION_COMMAND = "jai-session";
@@ -19,6 +23,45 @@ export function jaiSessionCommand(): { command: string; args: string[] } {
 
 export function createJaiConversation(i: ConversationCreateInput): ConversationSupervisor {
   const c = i.overrides;
+  // Kuroco の Model で動かす時は、claude・codex と同じく契約の包み（registry）と共通の管理を通す（Issue #135）。
+  // 子 process（jai-session）は起こさない。認証は Kuroco の SDK の内側で、ここでは鍵を取り出さない・移さない。
+  const k = c?.kuroco;
+  if (k) {
+    const start = i.launch?.options?.kind === "jai" ? i.launch.options.start : {};
+    const reg = createRegistry([{
+      manifest: {
+        schemaVersion: 1, id: "jai", label: "JAI", transport: "native-sdk",
+        capabilities: { interactive: true, worker: true, resume: true, interrupt: true, approval: true, usage: false },
+        catalog: null,
+      },
+      create: (deps) => kurocoAgent(k)(deps.approval),
+    }]);
+    return createAgentConversation({
+      session: i.session,
+      guard: i.guard,
+      hub: i.hub,
+      budget: i.budget,
+      askBroker: i.askBroker,
+      ...(i.preflight ? { preflight: i.preflight } : {}),
+      agent: (approval) => reg.create("jai", { ...hostDeps(i.log), approval }),
+      request: {
+        cwd: i.cwd,
+        profileRef: "",
+        // Kuroco の Model は modelKey で決まる。起動の組み立ての model は写す先が無く、kurocoAgent が notice に出す
+        modelValue: start.model ?? null,
+        // jaiChildEnv（addon・SDK の場所）は旧い子 process の起動だけの物で、ここへは持ち込まない。利用者の env はそのまま渡し、未対応の時は Kuroco の接続（connect.ts）が明示して断る
+        env: Object.fromEntries(Object.entries(i.env).filter((e): e is [string, string] => typeof e[1] === "string")),
+        ...(start.instructions ? { instructions: start.instructions } : {}),
+        permissionPolicy: { mode: i.permissionMode },
+        ...(i.resumeSessionId ? { resumeRef: i.resumeSessionId } : {}),
+      },
+      ...(i.firstMessage ? { firstMessage: i.firstMessage, onFirstMessage: i.onFirstMessage } : {}),
+      onStateChange: i.onStateChange,
+      onRestart: i.onRestart,
+      onSessionId: i.onSessionId,
+      log: i.log,
+    });
+  }
   // test の差し替え（jaiPath）が在る時は、それと jaiPrefixArgs で起こす
   const child = c?.jaiPath ? { command: c.jaiPath, args: c.jaiPrefixArgs ?? [] } : jaiSessionCommand();
   return createJaiConversationSupervisor({
