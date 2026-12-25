@@ -322,11 +322,11 @@ npm publish <dir>/bantou-0.15.2.tgz                  # 検査した tgz をそ�
 - `npm publish` は取り消せない。`latest` で出すと、`latest` を追う全ての server が `update.checkIntervalMs`（既定 10 分）以内に自己更新で上がる（4 節「版の更新」）。
 - 初回の対象 host だけへ先に届ける案（**未検証**。`server/utils/bantou/update.ts` を読んだ限り、自己更新は `latest` の版が今の版より新しい時だけ動く）: `npm publish <tgz> --tag next` で出して `latest` を 0.15.1 のままにし、初回の対象 host の unit だけ `--version 0.15.2` で置き直す。全体へ広げる時に `npm dist-tag add bantou@0.15.2 latest`。どちらで出すかは公開の担当が決める。
 
-### host 側: SDK 0.2.0 を置く
+### host 側: SDK 0.10.2 を置く
 
-SDK の版と SHA-256 の固定は `packages/agent-bridge/scripts/jai/sdk.lock.json`（`@jai-tools/agent-sdk` 0.2.0）。置き場は `${XDG_DATA_HOME:-~/.local/share}/bantou/jai-sdk/0.2.0/`。手順の正本は `docs/ops/jai-setup.md` の 3 節。server で違うのは次の点。
+SDK の版と SHA-256 の固定は `packages/agent-bridge/scripts/jai/sdk.lock.json`（`@jai-tools/agent-sdk` 0.10.2）。置き場は `${XDG_DATA_HOME:-~/.local/share}/bantou/jai-sdk/0.10.2/`。手順の正本は `docs/ops/jai-setup.md` の 3 節。server で違うのは次の点。
 
-- **server を動かす利用者（service の `User`。unit の `HOME` = server root）で置く。** unit は `XDG_DATA_HOME` を入れないので、既定では `<server root>/.local/share/bantou/jai-sdk/0.2.0/` を読む。別の利用者の HOME に置いても読まれない。
+- **server を動かす利用者（service の `User`。unit の `HOME` = server root）で置く。** unit は `XDG_DATA_HOME` を入れないので、既定では `<server root>/.local/share/bantou/jai-sdk/0.10.2/` を読む。別の利用者の HOME に置いても読まれない。
 - repo の無い host は `sdk.mjs` と `sdk.lock.json` の 2 file を同じ dir に置いて流す: `sudo -n -H -u <利用者> node <dir>/sdk.mjs --tgz <SDK の tgz>`（gh で取るなら取得元の設定が要る。`jai-setup.md` の 3 節）。確かめは `... node <dir>/sdk.mjs check`。
 - `JAI_SDK_HOME` で置き場を替えた時は、unit の env にも同じ値を入れる（入れないと既定の置き場を見る）。
 - 置くのは server の更新の前でも後でもよい。起こし直しは要らない。
