@@ -12,7 +12,7 @@ import { startPluginUpdater, type PluginUpdater } from "./plugin-catalog-update.
 import { createCenterPluginDistribution, type CenterPluginDistribution } from "./plugin-catalog-distribution.js";
 import { createCenterKurocoPort } from "./kuroco-port.js";
 import { OFFICIAL_PLUGIN_DECLARATIONS } from "./official-plugin-declarations.js";
-import { catalogFor, selectionSourceOf } from "./agent-catalogs.js";
+import { catalogFor, selectionSourceOf, setClaudeCatalogSource } from "./agent-catalogs.js";
 import { settingsHasToken } from "./agent-home-switch.js";
 import { createTrustStore } from "./conversation/launch-gate.js";
 import { createAgentLoginManager } from "./agent-login.js";
@@ -154,6 +154,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   };
   // listAgents の claude: 実行 file が無ければ available: false（起動のたびに探し直すので、後から入れれば使える）
   setClaudeCheck(() => claudeExecutableProblem((claudeFound ?? claude).path));
+  // モデルの一覧の取り直し（#160）に、今の実行 file を渡す（使えない時は null = 取らない）
+  setClaudeCatalogSource(() => (claudeExecutableProblem((claudeFound ?? claude).path) ? null : (claudeFound ?? claude).path));
   // 起動直後の利用者の入力の停止（center の memory だけ）。events は後で作るので、呼ばれる時に参照する
   const inputLock = createInputLock({ log, onChange: (name) => events.publish({ reason: "changed", name }), onUnlocked: (name, reason) => startupInput.onUnlocked(name, reason) });
   // 起動の指示（引数で渡す）を渡し終えたかの受け手。結果は supervisor が決める（startup-input.ts）
