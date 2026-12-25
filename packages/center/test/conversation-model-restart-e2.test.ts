@@ -34,6 +34,8 @@ const until = async (f: () => boolean, ms = 8000) => {
 
 type Flags = { running?: number; waitingReply?: number; resessionPending?: boolean; startupPending?: boolean };
 let n = 0;
+/** conversationLaunch（起動の値の解決。Issue #126）を呼んだ session の名前。 */
+const launches: string[] = [];
 async function setup(flags: Flags = {}): Promise<SessionManager> {
   const dir = join(ROOT, `r${++n}`);
   const config = parseConfig({ workspace: join(dir, "ws"), projects: [], conversationView: true, remoteControl: { claude: "fake-claude" }, logDir: join(dir, "logs") }, join(dir, "c.json"));
@@ -45,6 +47,11 @@ async function setup(flags: Flags = {}): Promise<SessionManager> {
     memoryOf: (name) => mgr.memoryOf(name),
     wrapper: { core: createCore(), tokens: createSessionTokens(), path: "/fake/bantou-pty-wrapper", mcpUrl: () => "http://127.0.0.1:4567/mcp/session", statusLineSelf: ["/fake/bantou-center"] },
   });
+  const resolveLaunch = sup.conversationLaunch!.bind(sup);
+  sup.conversationLaunch = async (name, tempKey) => {
+    launches.push(name);
+    return resolveLaunch(name, tempKey);
+  };
   mgr = createSessionManager({
     config, supervisor: sup,
     store: createJsonListStore<SavedSession>(join(dir, "sessions.json"), log),
@@ -126,4 +133,14 @@ test("E2h-model 未返答の ask がある会話の session は needs-input で�
   assert.match(reason, /needs-input.*の間は起こし直さない。次の起動から反映する$/);
   assert.doesNotMatch(reason, /リセッション|申告/);
   assert.equal(pidOf(mgr), pid);
+});
+
+test("#126 setModel(restart) の起こし直しは、起動の値を 1 回だけ解決する", async () => {
+  const mgr = await setup();
+  const pid = pidOf(mgr);
+  const before = launches.length;
+  const r = await mgr.setModel("a", "opus", { restart: true });
+  assert.equal(r.modelRestarted, true);
+  await until(() => mgr.list()[0]!.state === "connected" && pidOf(mgr) !== pid);
+  assert.equal(launches.length - before, 1, "起こし直し 1 回につき conversationLaunch は 1 回");
 });

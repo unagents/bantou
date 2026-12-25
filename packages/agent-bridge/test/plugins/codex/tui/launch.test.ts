@@ -1,7 +1,8 @@
 // codex の端末の道の起動の組み立ての test（center の agents-codex-launch.test.ts から移した。期待と golden は変えない）。
 // center の物（`${VAR}` の展開・server 名の規則・指示の長さの検査）は、center の実装と同じ中身の test 用の写しを渡す。
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -118,5 +119,25 @@ describe("利用者の追加指示（userInstructions）", () => {
   it("指示が無ければ hasInstructions は false", async () => {
     const plan = await buildCodexLaunch(input(), { path: "codex" }, {});
     assert.equal(plan.hasInstructions, false);
+  });
+});
+
+describe("#126 利用者の codex の設定（sandbox_workspace_write.network_access）", () => {
+  it("起動する env の CODEX_HOME の config.toml が true の時だけ、型付きの option に workspaceWriteNetworkAccess が載る", async () => {
+    const home = mkdtempSync(join(tmpdir(), "bantou-126-codex-home-"));
+    try {
+      const none = await buildCodexLaunch(input({ home: { env: { CODEX_HOME: home } } }), { path: "codex" }, {});
+      assert.equal(none.options?.kind, "codex");
+      assert.equal("workspaceWriteNetworkAccess" in (none.options ?? {}), false);
+      writeFileSync(join(home, "config.toml"), "[sandbox_workspace_write]\nnetwork_access = true\n");
+      const on = await buildCodexLaunch(input({ home: { env: { CODEX_HOME: home } } }), { path: "codex" }, {});
+      assert.equal(on.options?.workspaceWriteNetworkAccess, true);
+      assert.equal(on.env.CODEX_HOME, home);
+      writeFileSync(join(home, "config.toml"), "[sandbox_workspace_write]\nnetwork_access = false\n");
+      const off = await buildCodexLaunch(input({ home: { env: { CODEX_HOME: home } } }), { path: "codex" }, {});
+      assert.equal("workspaceWriteNetworkAccess" in (off.options ?? {}), false);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });

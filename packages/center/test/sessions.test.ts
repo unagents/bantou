@@ -1569,7 +1569,9 @@ test("create（会話の表示 B11b）: stream の claude は TUI と同じ mode
     seen.push(name);
     const env: NodeJS.ProcessEnv = { ...process.env, CLAUDE_CONFIG_DIR: join(dir, "agent-home"), BANTOU_SESSION_TOKEN: "x" };
     delete env.CLAUDECODE;
-    return { ok: true, command: process.execPath, args: tuiArgs, env, cwd: join(dir, "ws", "cv2") };
+    // 会話の道は args を読み直さず、型付きの option を変換する（Issue #126）。args は TUI の物のまま返し、TUI だけの引数が stream へ漏れない事も見る
+    const options = { kind: "claude", permissionMode: "auto", model: "opus-x", appendSystemPrompt: "cap の指示", pluginDirs: ["/p1", "/p2"], mcpConfig: JSON.parse(mcp) as Record<string, unknown>, settings };
+    return { ok: true, command: process.execPath, args: tuiArgs, options, env, cwd: join(dir, "ws", "cv2") };
   };
   await mgr.create({ name: "cv2" });
   assert.deepEqual(seen, ["cv2"]);
