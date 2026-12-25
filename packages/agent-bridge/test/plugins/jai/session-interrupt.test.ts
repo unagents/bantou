@@ -31,6 +31,7 @@ function harness() {
   const signals = new Map<string, AbortSignal>();
   const answers = new Map<string, (a: JaiApprovalAnswer) => void>();
   const s = createJaiSession({
+    inputIdPrefix: "u-",
     command: "x", args: [], cwd: "/", env: {}, plan: () => ({ options: {} as never }),
     emit: () => {},
     decide: (ask, signal) => new Promise<JaiApprovalAnswer>((resolve) => {

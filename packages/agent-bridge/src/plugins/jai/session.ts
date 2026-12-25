@@ -5,6 +5,7 @@
  * 持たない物（呼ぶ側）: hub・ask-broker・buffer の上限・process-guard・session の保存。呼ぶ側の事情は callback で受ける（center の型を import しない）。
  * 会話の本文・実行子の stderr は log に出さない。
  */
+import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { AttachmentRef, ClientRef, ConversationEventBody } from "../../runtime/events.ts";
 import type { NormalizedOutput } from "../../runtime/normalize.ts";
@@ -43,6 +44,8 @@ export interface JaiSessionOptions {
   plan(): JaiStartPlan;
   model?: string;
   resumeSessionId?: string;
+  /** 発言の id の頭（試験で id を固定する時だけ渡す）。無ければ、この object だけの語（randomUUID）を使う。 */
+  inputIdPrefix?: string;
   /** 正規化済みの出力（hub に流す物）。 */
   emit(out: NormalizedOutput[]): void;
   /** 許可の問い。signal は問いの取り消し。投げる・取り消しは deny として答える（fail closed）。 */
@@ -123,6 +126,8 @@ export function createJaiSession(o: JaiSessionOptions): JaiSession {
   let pendingModel = false;
   let askSeq = 0;
   let userSeq = 0;
+  /** 発言の id の頭。SDK は、再開した会話に保存済みの id を拒否する（queueFull）。Center の起こし直しの後は連番が 1 に戻るので、この object だけの語を入れて、同じ id を送らない（#195）。 */
+  const inputPrefix = o.inputIdPrefix ?? `u-${randomUUID()}-`;
   /** SDK に、この会話の記録が在る（続きから始められる）。記録は run の始まりに出来る。 */
   let recorded = o.resumeSessionId !== undefined;
   /** 送った発言のうち、まだ始まっていない物（発言の id → 結末の受け手）。 */
@@ -397,7 +402,7 @@ export function createJaiSession(o: JaiSessionOptions): JaiSession {
       const d = driver;
       if (!d || !d.writable || !sessionId || (state !== "ready" && state !== "busy")) return false;
       const wasReady = state === "ready";
-      const id = `u-${++userSeq}`;
+      const id = `${inputPrefix}${++userSeq}`;
       if (!d.input(id, body)) return false;
       inputs.set(id, onOutcome ?? (() => {}));
       pushEvent({

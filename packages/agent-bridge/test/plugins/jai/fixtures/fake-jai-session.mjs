@@ -33,6 +33,9 @@ let toolRuns = 0;
 const records = process.env.FAKE_RECORDS;
 let sid = "jc-1";
 const hasRecord = (id) => existsSync(records) && readFileSync(records, "utf8").split("\n").includes(id);
+/** FAKE_INPUT_IDS = 保存済みの発言の id の file（1 行 = 会話の id、tab、発言の id）。在れば本物と同じに、再開した会話へ保存済みの id の発言が来たら queueFull で拒む（#195）。 */
+const inputIdsFile = process.env.FAKE_INPUT_IDS;
+let savedInputIds = new Set();
 
 const runEvent = (p) => { if (run) event({ ...p, runId: run.id, seq: run.seq++ }); };
 const endRun = (p) => { runEvent({ ...p, inputIds: run?.inputIds ?? [] }); run = null; };
@@ -51,13 +54,18 @@ function start(o) {
   started = o;
   model = o.model;
   sid = o.resume ?? o.sessionId ?? (records ? `jc-${process.pid}` : "jc-1");
+  if (inputIdsFile && o.resume && existsSync(inputIdsFile)) {
+    savedInputIds = new Set(readFileSync(inputIdsFile, "utf8").split("\n").filter((l) => l.startsWith(`${sid}\t`)).map((l) => l.slice(sid.length + 1)));
+  }
   event({ type: "query.ready", sessionId: sid });
 }
 
 function input(p) {
   if (!started || typeof p.id !== "string" || typeof p.text !== "string") return fatal("internal", undefined, "Invalid input or session state");
+  if (savedInputIds.has(p.id)) return fatal("protocol", "queueFull", "queueFull: saved input id");
   if (seen.has(p.id)) return;
   seen.add(p.id);
+  if (inputIdsFile) appendFileSync(inputIdsFile, `${sid}\t${p.id}\n`);
   if (run) {
     run.inputIds.push(p.id);
     runEvent({ type: "input.delivered", inputId: p.id });
