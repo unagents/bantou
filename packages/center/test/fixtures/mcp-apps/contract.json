@@ -1,0 +1,180 @@
+{
+  "contract": "docs/design/mcp-apps-host.md",
+  "note": "親（#183）が固定する契約の fixture。子は編集しない。各値は GraphQL の応答の data の中身。",
+  "connection": { "name": "fixture-apps", "otherName": "fixture-plain", "configHash": "cfg-0001", "appSessionId": "app-0001" },
+  "tools": {
+    "ok": {
+      "status": "OK",
+      "httpStatus": 200,
+      "serverName": "fixture-apps",
+      "serverVersion": "0.0.1",
+      "configHash": "cfg-0001",
+      "tools": [
+        {
+          "name": "show_counter",
+          "title": "Counter",
+          "description": "counter の値を返し、UI で表示する",
+          "inputSchema": { "type": "object", "properties": { "label": { "type": "string" } } },
+          "uiResourceUri": "ui://fixture-apps/counter.html",
+          "visibility": ["model", "app"],
+          "allowed": true
+        },
+        {
+          "name": "increment",
+          "title": null,
+          "description": "counter を増やす（View からだけ呼べる）",
+          "inputSchema": { "type": "object", "properties": { "by": { "type": "integer" } } },
+          "uiResourceUri": null,
+          "visibility": ["app"],
+          "allowed": true
+        },
+        {
+          "name": "model_only",
+          "title": null,
+          "description": "View からは呼べない道具",
+          "inputSchema": { "type": "object" },
+          "uiResourceUri": null,
+          "visibility": ["model"],
+          "allowed": true
+        },
+        {
+          "name": "plain_echo",
+          "title": null,
+          "description": "UI の無い普通の道具",
+          "inputSchema": { "type": "object", "properties": { "text": { "type": "string" } } },
+          "uiResourceUri": null,
+          "visibility": ["model", "app"],
+          "allowed": true
+        },
+        {
+          "name": "denied_ui",
+          "title": null,
+          "description": "UI は有るが tools.deny で許可外",
+          "inputSchema": { "type": "object" },
+          "uiResourceUri": "ui://fixture-apps/counter.html",
+          "visibility": ["model", "app"],
+          "allowed": false
+        },
+        {
+          "name": "bad_uri",
+          "title": null,
+          "description": "resourceUri が ui:// でない",
+          "inputSchema": { "type": "object" },
+          "uiResourceUri": "https://example.invalid/app.html",
+          "visibility": ["model", "app"],
+          "allowed": true
+        },
+        {
+          "name": "bad_mime",
+          "title": null,
+          "description": "resource の mimeType が text/html;profile=mcp-app でない",
+          "inputSchema": { "type": "object" },
+          "uiResourceUri": "ui://fixture-apps/plain.html",
+          "visibility": ["model", "app"],
+          "allowed": true
+        }
+      ]
+    },
+    "plainServer": {
+      "status": "OK",
+      "httpStatus": 200,
+      "serverName": "fixture-plain",
+      "serverVersion": "0.0.1",
+      "configHash": "cfg-0002",
+      "tools": [
+        { "name": "echo", "title": null, "description": "MCP Apps 非対応のサーバーの道具", "inputSchema": { "type": "object" }, "uiResourceUri": null, "visibility": ["model", "app"], "allowed": true }
+      ]
+    },
+    "unsupportedTransport": { "status": "UNSUPPORTED_TRANSPORT", "httpStatus": null, "serverName": null, "serverVersion": null, "configHash": "cfg-0003", "tools": [] },
+    "unreachable": { "status": "UNREACHABLE", "httpStatus": null, "serverName": null, "serverVersion": null, "configHash": "cfg-0001", "tools": [] },
+    "timeout": { "status": "TIMEOUT", "httpStatus": null, "serverName": null, "serverVersion": null, "configHash": "cfg-0001", "tools": [] },
+    "auth": { "status": "AUTH", "httpStatus": 401, "serverName": null, "serverVersion": null, "configHash": "cfg-0001", "tools": [] },
+    "protocol": { "status": "PROTOCOL", "httpStatus": 200, "serverName": null, "serverVersion": null, "configHash": "cfg-0001", "tools": [] }
+  },
+  "open": {
+    "ok": {
+      "status": "OK",
+      "appSessionId": "app-0001",
+      "configHash": "cfg-0001",
+      "tool": {
+        "name": "show_counter",
+        "title": "Counter",
+        "description": "counter の値を返し、UI で表示する",
+        "inputSchema": { "type": "object", "properties": { "label": { "type": "string" } } },
+        "uiResourceUri": "ui://fixture-apps/counter.html",
+        "visibility": ["model", "app"],
+        "allowed": true
+      },
+      "resource": {
+        "uri": "ui://fixture-apps/counter.html",
+        "mimeType": "text/html;profile=mcp-app",
+        "html": "<!doctype html><html><head><meta charset='utf-8'><title>Counter</title></head><body><p id='v'>-</p><button id='inc'>+1</button><button id='link'>link</button><script>var n=1,p={};function rq(m,a){var id=n++;parent.postMessage({jsonrpc:'2.0',id:id,method:m,params:a},'*');return new Promise(function(r){p[id]=r})}function nt(m,a){parent.postMessage({jsonrpc:'2.0',method:m,params:a},'*')}function show(r){var s=r&&r.structuredContent;document.getElementById('v').textContent=s?String(s.count):'?'}addEventListener('message',function(e){var d=e.data;if(!d||d.jsonrpc!=='2.0')return;if(d.id!==undefined&&!d.method&&p[d.id]){p[d.id](d);delete p[d.id];return}if(d.method==='ui/notifications/tool-result')show(d.params);if(d.method==='ui/resource-teardown'&&d.id!==undefined)parent.postMessage({jsonrpc:'2.0',id:d.id,result:{}},'*')});document.getElementById('inc').onclick=function(){rq('tools/call',{name:'increment',arguments:{by:1}}).then(function(d){if(d.result)show(d.result)})};document.getElementById('link').onclick=function(){rq('ui/open-link',{url:'https://example.com/'})};rq('ui/initialize',{protocolVersion:'2026-01-26',appInfo:{name:'fixture-counter',version:'0.0.1'},appCapabilities:{}}).then(function(){nt('ui/notifications/initialized',{})});</script></body></html>",
+        "meta": null
+      }
+    },
+    "noUi": { "status": "NO_UI", "appSessionId": null, "configHash": "cfg-0001", "tool": null, "resource": null },
+    "forbidden": { "status": "FORBIDDEN", "appSessionId": null, "configHash": "cfg-0001", "tool": null, "resource": null },
+    "invalidUri": { "status": "INVALID_URI", "appSessionId": null, "configHash": "cfg-0001", "tool": null, "resource": null },
+    "invalidResource": { "status": "INVALID_RESOURCE", "appSessionId": null, "configHash": "cfg-0001", "tool": null, "resource": null },
+    "tooLarge": { "status": "TOO_LARGE", "appSessionId": null, "configHash": "cfg-0001", "tool": null, "resource": null },
+    "unreachable": { "status": "UNREACHABLE", "appSessionId": null, "configHash": "cfg-0001", "tool": null, "resource": null }
+  },
+  "call": {
+    "userShowCounter": {
+      "request": { "appSessionId": "app-0001", "callId": "call-0001", "name": "show_counter", "arguments": { "label": "a" }, "origin": "USER" },
+      "response": { "status": "OK", "result": { "content": [{ "type": "text", "text": "count=0" }], "structuredContent": { "count": 0 }, "isError": false } }
+    },
+    "viewIncrement": {
+      "request": { "appSessionId": "app-0001", "callId": "call-0002", "name": "increment", "arguments": { "by": 1 }, "origin": "VIEW" },
+      "response": { "status": "OK", "result": { "content": [{ "type": "text", "text": "count=1" }], "structuredContent": { "count": 1 }, "isError": false } }
+    },
+    "toolError": {
+      "request": { "appSessionId": "app-0001", "callId": "call-0003", "name": "increment", "arguments": { "by": "x" }, "origin": "VIEW" },
+      "response": { "status": "OK", "result": { "content": [{ "type": "text", "text": "by must be an integer" }], "isError": true } }
+    },
+    "viewModelOnly": {
+      "request": { "appSessionId": "app-0001", "callId": "call-0004", "name": "model_only", "arguments": {}, "origin": "VIEW" },
+      "response": { "status": "FORBIDDEN", "result": null }
+    },
+    "denied": {
+      "request": { "appSessionId": "app-0001", "callId": "call-0005", "name": "denied_ui", "arguments": {}, "origin": "USER" },
+      "response": { "status": "FORBIDDEN", "result": null }
+    },
+    "unknownTool": {
+      "request": { "appSessionId": "app-0001", "callId": "call-0006", "name": "no_such_tool", "arguments": {}, "origin": "VIEW" },
+      "response": { "status": "NOT_FOUND", "result": null }
+    },
+    "otherConnectionTool": {
+      "request": { "appSessionId": "app-0001", "callId": "call-0007", "name": "echo", "arguments": {}, "origin": "VIEW" },
+      "response": { "status": "NOT_FOUND", "result": null }
+    },
+    "cancelled": {
+      "request": { "appSessionId": "app-0001", "callId": "call-0008", "name": "show_counter", "arguments": {}, "origin": "USER" },
+      "response": { "status": "CANCELLED", "result": null }
+    },
+    "stale": {
+      "request": { "appSessionId": "app-0001", "callId": "call-0009", "name": "show_counter", "arguments": {}, "origin": "USER" },
+      "response": { "status": "STALE", "result": null }
+    },
+    "closed": {
+      "request": { "appSessionId": "app-0001", "callId": "call-0010", "name": "show_counter", "arguments": {}, "origin": "USER" },
+      "response": { "status": "CLOSED", "result": null }
+    },
+    "tooLarge": {
+      "request": { "appSessionId": "app-0001", "callId": "call-0011", "name": "show_counter", "arguments": {}, "origin": "USER" },
+      "response": { "status": "TOO_LARGE", "result": null }
+    }
+  },
+  "read": {
+    "ok": {
+      "request": { "appSessionId": "app-0001", "uri": "ui://fixture-apps/counter.html" },
+      "response": { "status": "OK", "result": { "contents": [{ "uri": "ui://fixture-apps/counter.html", "mimeType": "text/html;profile=mcp-app", "text": "<!doctype html><html><body>counter</body></html>" }] } }
+    },
+    "closed": {
+      "request": { "appSessionId": "app-0001", "uri": "ui://fixture-apps/counter.html" },
+      "response": { "status": "CLOSED", "result": null }
+    }
+  },
+  "cancel": { "ok": true, "unknownCall": false },
+  "close": { "ok": true, "alreadyClosed": false }
+}
