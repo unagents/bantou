@@ -26,6 +26,7 @@ function harness() {
   });
   const answers = new Map<string, (a: JaiApprovalAnswer) => void>();
   const s = createJaiSession({
+    inputIdPrefix: "u-",
     command: "x", args: [], cwd: "/", env: {}, plan: () => ({ options: {} as never }), emit: () => {},
     decide: (ask, signal) => new Promise<JaiApprovalAnswer>((resolve) => {
       answers.set(ask.toolUseId, resolve);
