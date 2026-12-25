@@ -15,8 +15,6 @@
     "./runtime/normalize": "./src/runtime/normalize.ts",
     "./runtime/testing": "./src/runtime/testing/index.ts",
     "./kuroco": "./src/kuroco/index.ts",
-    "./kuroco/host": "./src/kuroco/host.ts",
-    "./kuroco/prepare": "./src/kuroco/prepare.ts",
     "./contract": "./src/contract/index.ts",
     "./plugins": "./src/plugins/index.ts",
     "./plugins/builtin": "./src/plugins/builtin.ts",
