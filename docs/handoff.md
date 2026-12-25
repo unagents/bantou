@@ -2231,3 +2231,15 @@ sam-http の指示（2026-12-25T05:39:12Z、光部さん指示）で、担当作
 - 必要な環境・依存（この Mac での版。203 での版は未確認）: node v24.16.0、bun 1.3.13、git version 2.36.1、gh（unagents/bantou へ認証済み）、Claude Code の CLI（2.1.358 (Claude Code)。#160 の実測は認証済みの CLI が要る。sam-http の指示では v2.1.354 以上）。#90 の model の一覧の生成は Codex CLI の cache の snapshot を読む（203 に同じ cache が在るかは未確認）。依存の install は各 package の手順のとおりで、203 では未実施。
 - 未解決点: 203 に上の環境が揃っているかは未確認。この Mac に残っている process（pid 13654・22411・23751・36531）は cwd が別担当の worktree なので止めていない。.scratch/bt-tmux-203-*.out の 5 file は作成者が分からないので触っていない。
 - この追記の commit の SHA と push の成否、片付けの結果は sam-http への報告に書く（この文書には書いていない）。
+
+## BT-HANDOFF: #91 と #135 の最小限の保全（2026-12-25 15:11 JST。最新の状態）
+
+sam-http の指示（2026-12-25T06:10:49Z、光部さん指示）で、停止中の jai-BT-K-A（#91）と jai-BT-K-EXEC（#135）の worktree を、別 session（jai-BT-K-PACK）が読み取り、未 commit 分だけを保存した。試験・build・CI は流していない。両 worktree・branch・process は変えていない。
+
+- #135: worktree wt-bt-k-exec-135、branch feat/center-launch-refusal-135、HEAD 78461608f50b0d5fac5f4ff3b4dfe1589d369381。upstream origin/feat/center-launch-refusal-135 は同じ SHA（local の追跡 ref での比較。fetch はしていない）。未 commit なし、stash 0。保存する物は無い。
+- #91: worktree wt-bt-k-a-91、branch feat/jai-kuroco-wiring-91、HEAD c0ba6fd9c14621d5fd4fca4ffce1fbfeaa34a31f。upstream の設定は無いが、local の追跡 ref では origin/feat/jai-kuroco-wiring-91 と origin/feat/kuroco-rc2-integration-91 がこの HEAD を含む（fetch はしていない）。未 commit = 変更 8 file（docs/handoff.md、agent-bridge の jai/session.ts と試験 3 file、server の agents.ts・config.ts・kuroco-agent.ts）と未追跡の試験 2 file（session-input-id.test.ts、kuroco-agent-required.test.ts）。最後の更新は 12-24 15:41 で、読み取りの時点（12-25 15:11）の直近 10 分に変化は無い。
+- #91 の保存先（この Mac の local だけ。remote にも 203 にも無い）: 起動 CWD の .scratch/bt-handoff-91/。uncommitted-on-c0ba6fd9.patch（17743 bytes、8 file）、untracked/ の下に試験 2 file、MANIFEST.txt（sha256 と status）。確認 = patch の逆適用の検査 rc=0、試験 2 file は cmp で一致、秘密らしい語（key・secret・token など）の検出は 0 件、worktree の status は保存の前後で同じ。
+- 戻し方: c0ba6fd9 を checkout し、git apply uncommitted-on-c0ba6fd9.patch、untracked/ の中身を同じ path へ copy する。
+- 保存していない物: wt-bt-k-a-91/.scratch/（bt-k-jai、one.log、server-rerun-1.log、server-rerun-2.log。中身は読んでいない）。
+- 未実施: 203 への copy（していない）、この未 commit 分の試験・typecheck（流していない。動くかは未確認）、commit・push（#91 の担当の判断）。
+- 次の手: #91 の担当が worktree で commit・push するか、上の patch を c0ba6fd9 に当てて続ける。Mac が不通になる前に 203 へ移すなら、.scratch/bt-handoff-91/ の 4 file を写す。
