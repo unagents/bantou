@@ -155,7 +155,7 @@ async function saveAndRestart() {
         <SessionRemoteAgentField v-if="row" :key="`remote-agent-${name}`" :name="name" :row="row" :disabled="!!unusable" @updated="emit('updated')" />
         <!-- Not editable until the saved settings are read (like the center-wide form): the answer replaces the form, so what was typed before it would be lost -->
         <fieldset :disabled="!loaded" class="min-w-0">
-          <ProjectSettingsFields v-model="draft" id-prefix="settings" :can-pick="canPick" session-scope :agent="agentScope" @error="actionError = $event" />
+          <ProjectSettingsFields v-model="draft" id-prefix="settings" :can-pick="canPick" session-scope :mcp-apps="{ session: name }" :agent="agentScope" @error="actionError = $event" />
         </fieldset>
         <p v-if="problem" class="text-cork-danger-text text-xs" data-testid="settings-problem">{{ problem }}</p>
         <div class="flex items-center justify-end gap-2">

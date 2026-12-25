@@ -1,0 +1,307 @@
+<script setup lang="ts">
+// The MCP Apps of the saved connections (docs/design/mcp-apps-host.md chapters 6 and 7): list the tools of a connection, open the UI
+// of a tool in the sandbox iframe, run the tool. Nothing is asked of the Center until the user presses a button, and listing and
+// opening never call a tool: a tool is called by the run button (origin USER) or by the View after the user's consent (origin VIEW).
+import { PostMessageTransport } from "@modelcontextprotocol/ext-apps/app-bridge";
+
+import { getPlatform } from "~/tauri";
+
+import { openExternalUrl } from "../api";
+import { createMcpAppHost, MCP_APP_MIN_HEIGHT, type McpAppHost } from "../api/mcp-app-host";
+import { MCP_APP_NO_SANDBOX_TEXT, mcpAppSandboxSrc } from "../api/mcp-app-sandbox-util";
+import {
+  callMcpAppTool,
+  cancelMcpAppCall,
+  closeMcpApp,
+  fetchMcpAppTools,
+  MCP_APP_TOOL_KIND_TEXT,
+  mcpAppListKind,
+  mcpAppStatusText,
+  mcpAppToolKind,
+  openMcpApp,
+  readMcpAppResource,
+  type McpAppTool,
+  type McpAppToolsResult,
+} from "../api/mcp-apps";
+import { parseServersText } from "../composables/sessionInstructions";
+
+const props = defineProps<{
+  idPrefix: string;
+  /** The session whose effective connections are used. Absent = the Center-wide settings. */
+  session?: string | null;
+  /** The form's text of the extra MCP servers: only the names are taken from it (the Center uses what is saved). */
+  serversText: string;
+}>();
+
+const names = computed(() => {
+  const r = parseServersText(props.serversText);
+  return "value" in r && r.value ? Object.keys(r.value) : [];
+});
+const target = (name: string) => (props.session ? { session: props.session, name } : { name });
+
+// ---- the list (chapter 7)
+interface ListState { loading: boolean; result?: McpAppToolsResult | null; error?: string }
+const lists = reactive<Record<string, ListState>>({});
+
+async function loadTools(name: string) {
+  if (lists[name]?.loading) return;
+  lists[name] = { loading: true };
+  try {
+    lists[name] = { loading: false, result: await fetchMcpAppTools(target(name)) };
+  } catch (e) {
+    lists[name] = { loading: false, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+const listKind = (s: ListState) => (s.error ? "error" : s.result === null ? "absent" : s.result ? mcpAppListKind(s.result.status) : "");
+const listText = (s: ListState) =>
+  s.error ? `取得に失敗した: ${s.error}` : s.result === null ? "つないでいる center は UI の表示に対応していない" : s.result ? mcpAppStatusText(s.result.status) : "";
+
+// ---- one opened app
+interface Opened { server: string; tool: McpAppTool; appSessionId: string; height: number; ready: boolean }
+const opened = ref<Opened | null>(null);
+const frame = ref<HTMLIFrameElement | null>(null);
+const opening = ref<string | null>(null);
+const openError = ref("");
+const noSandbox = ref(false);
+const argsText = ref("{}");
+const running = ref(false);
+const runNote = ref("");
+let host: McpAppHost | null = null;
+let generation = 0;
+
+// The consent the Host asks for (a tool the View wants to call, a link it wants to open): shown in the panel, one at a time.
+interface Ask { kind: "tool" | "link"; text: string; detail: string; resolve(ok: boolean): void }
+const ask = ref<Ask | null>(null);
+function confirm(kind: Ask["kind"], text: string, detail: string): Promise<boolean> {
+  ask.value?.resolve(false);
+  return new Promise<boolean>((resolve) => {
+    ask.value = { kind, text, detail, resolve };
+  });
+}
+function answer(ok: boolean) {
+  const a = ask.value;
+  ask.value = null;
+  a?.resolve(ok);
+}
+
+const openKey = (server: string, tool: string) => `${server}\n${tool}`;
+
+async function openApp(server: string, tool: McpAppTool) {
+  await closeApp();
+  const mine = ++generation;
+  opening.value = openKey(server, tool.name);
+  openError.value = "";
+  noSandbox.value = false;
+  runNote.value = "";
+  argsText.value = "{}";
+  try {
+    const r = await openMcpApp(target(server), tool.name);
+    if (mine !== generation) {
+      if (r.appSessionId) void closeMcpApp(r.appSessionId).catch(() => {});
+      return;
+    }
+    if (r.status !== "OK" || !r.appSessionId || !r.resource) {
+      openError.value = mcpAppStatusText(r.status === "OK" ? "PROTOCOL" : r.status);
+      if (r.appSessionId) void closeMcpApp(r.appSessionId).catch(() => {});
+      return;
+    }
+    const id = r.appSessionId;
+    const platform = getPlatform();
+    const h = createMcpAppHost(
+      {
+        appSessionId: id,
+        resource: { html: r.resource.html, meta: r.resource.meta },
+        tools: lists[server]?.result?.tools,
+        platform: platform.centerSidecar === false ? "web" : "desktop",
+        locale: navigator.language,
+      },
+      {
+        callTool: callMcpAppTool,
+        readResource: readMcpAppResource,
+        cancel: cancelMcpAppCall,
+        close: closeMcpApp,
+        confirmViewTool: (name, args) => confirm("tool", `UI が道具「${name}」の実行を求めている`, JSON.stringify(args ?? {}, null, 2)),
+        confirmOpenLink: (href) => confirm("link", "UI が次の URL を既定の browser で開く事を求めている", href),
+        openExternal: (href) => openExternalUrl(href),
+        onHeight: (px) => {
+          if (opened.value?.appSessionId === id) opened.value.height = px;
+        },
+        onInitialized: () => {
+          if (opened.value?.appSessionId === id) opened.value.ready = true;
+        },
+        onLog: (level, data) => {
+          if (import.meta.dev) console.debug(`[mcp-app ${level}]`, data);
+        },
+        onStatus: (status) => {
+          if (opened.value?.appSessionId === id) runNote.value = mcpAppStatusText(status);
+        },
+      },
+    );
+    const src = mcpAppSandboxSrc(platform.mcpAppSandboxUrl?.(), window.location.href, h.policy);
+    if (!src) {
+      noSandbox.value = true;
+      void h.close().catch(() => {});
+      return;
+    }
+    host = h;
+    opened.value = { server, tool: r.tool ?? tool, appSessionId: id, height: MCP_APP_MIN_HEIGHT, ready: false };
+    await nextTick();
+    const el = frame.value;
+    const win = el?.contentWindow;
+    if (mine !== generation || !el || !win) return;
+    // Listen first, then load the proxy: its `sandbox-proxy-ready` must not be missed.
+    await h.connect(new PostMessageTransport(win, win));
+    if (mine !== generation) return;
+    el.src = src;
+  } catch (e) {
+    if (mine === generation) openError.value = e instanceof Error ? e.message : String(e);
+  } finally {
+    if (mine === generation) opening.value = null;
+  }
+}
+
+async function run() {
+  const o = opened.value;
+  const h = host;
+  if (!o || !h || running.value) return;
+  let args: unknown;
+  try {
+    args = argsText.value.trim() ? JSON.parse(argsText.value) : {};
+  } catch {
+    args = null;
+  }
+  if (!args || typeof args !== "object" || Array.isArray(args)) {
+    runNote.value = "引数は JSON の object で書く";
+    return;
+  }
+  running.value = true;
+  runNote.value = "";
+  try {
+    const r = await h.runTool(o.tool.name, args as Record<string, unknown>);
+    if (r.status !== "OK") runNote.value = mcpAppStatusText(r.status);
+    else runNote.value = (r.result as { isError?: boolean } | null)?.isError ? "道具が error を返した" : "実行した";
+  } catch (e) {
+    runNote.value = e instanceof Error ? e.message : String(e);
+  } finally {
+    running.value = false;
+  }
+}
+const cancelRun = () => void host?.cancelRun().catch(() => {});
+
+/** ui/resource-teardown → the iframe is dropped → mcpAppClose (the host does the first and the last). */
+async function closeApp() {
+  generation++;
+  answer(false);
+  const h = host;
+  host = null;
+  if (h) await h.close().catch(() => {});
+  opened.value = null;
+  opening.value = null;
+  running.value = false;
+}
+
+watch(
+  () => props.session,
+  () => {
+    void closeApp();
+    for (const k of Object.keys(lists)) delete lists[k];
+    openError.value = "";
+    noSandbox.value = false;
+  },
+);
+onBeforeUnmount(() => void closeApp());
+</script>
+
+<template>
+  <div v-if="names.length" class="flex flex-col gap-2" :data-testid="`${idPrefix}-mcp-apps`">
+    <p class="text-cork-muted text-xs">
+      接続の道具と UI（MCP Apps）。保存済みの設定の接続を対象にする（未保存の変更は反映されない）。一覧の取得と「開く」は道具を実行しない。
+    </p>
+    <div v-for="name in names" :key="name" class="flex flex-col gap-1" :data-testid="`${idPrefix}-mcp-app-server`" :data-name="name">
+      <div class="flex items-center gap-2">
+        <span class="font-mono text-xs">{{ name }}</span>
+        <UButton
+          size="xs"
+          color="neutral"
+          variant="subtle"
+          label="道具の一覧を取得"
+          :loading="lists[name]?.loading"
+          :data-testid="`${idPrefix}-mcp-app-list`"
+          :data-name="name"
+          @click="loadTools(name)"
+        />
+        <span
+          v-if="lists[name] && !lists[name].loading"
+          class="text-xs"
+          :class="listKind(lists[name]) === 'ok' ? 'text-cork-muted' : 'text-cork-danger-text'"
+          :data-testid="`${idPrefix}-mcp-app-status`"
+          :data-name="name"
+          :data-kind="listKind(lists[name])"
+        >{{ listText(lists[name]) }}</span>
+      </div>
+      <ul v-if="lists[name]?.result?.status === 'OK'" class="flex flex-col gap-0.5 pl-3">
+        <li v-if="!lists[name].result!.tools.length" class="text-cork-muted text-xs">道具は無い</li>
+        <li
+          v-for="t in lists[name].result!.tools"
+          :key="t.name"
+          class="flex items-center gap-2 text-xs"
+          :data-testid="`${idPrefix}-mcp-app-tool`"
+          :data-name="name"
+          :data-tool="t.name"
+          :data-kind="mcpAppToolKind(t)"
+        >
+          <span class="font-mono">{{ t.name }}</span>
+          <span v-if="t.title" class="text-cork-muted">{{ t.title }}</span>
+          <span class="text-cork-muted">（{{ MCP_APP_TOOL_KIND_TEXT[mcpAppToolKind(t)] }}）</span>
+          <UButton
+            v-if="mcpAppToolKind(t) === 'ui'"
+            size="xs"
+            color="neutral"
+            variant="subtle"
+            label="開く"
+            :loading="opening === openKey(name, t.name)"
+            :disabled="!!opening"
+            :data-testid="`${idPrefix}-mcp-app-open`"
+            :data-name="name"
+            :data-tool="t.name"
+            @click="openApp(name, t)"
+          />
+        </li>
+      </ul>
+    </div>
+    <p v-if="openError" class="text-cork-danger-text text-xs" :data-testid="`${idPrefix}-mcp-app-open-error`">{{ openError }}</p>
+    <p v-if="noSandbox" class="text-cork-danger-text text-xs" :data-testid="`${idPrefix}-mcp-app-no-sandbox`">{{ MCP_APP_NO_SANDBOX_TEXT }}</p>
+    <section v-if="opened" class="border-default flex flex-col gap-2 rounded border p-2" :data-testid="`${idPrefix}-mcp-app-view`" :data-tool="opened.tool.name" :data-ready="opened.ready">
+      <div class="flex items-center gap-2">
+        <span class="text-xs font-semibold">{{ opened.server }} / {{ opened.tool.title || opened.tool.name }}</span>
+        <UButton class="ml-auto" size="xs" color="neutral" variant="subtle" label="閉じる" :data-testid="`${idPrefix}-mcp-app-close`" @click="closeApp" />
+      </div>
+      <iframe
+        ref="frame"
+        class="w-full rounded border-0 bg-white"
+        :style="{ height: `${opened.height}px` }"
+        sandbox="allow-scripts allow-same-origin"
+        referrerpolicy="no-referrer"
+        :title="`MCP App: ${opened.tool.name}`"
+        :data-testid="`${idPrefix}-mcp-app-frame`"
+      />
+      <div v-if="ask" class="border-default flex flex-col gap-1 rounded border p-2" :data-testid="`${idPrefix}-mcp-app-ask`" :data-kind="ask.kind">
+        <p class="text-xs">{{ ask.text }}</p>
+        <pre class="max-h-32 overflow-auto font-mono text-xs break-all whitespace-pre-wrap" :data-testid="`${idPrefix}-mcp-app-ask-detail`">{{ ask.detail }}</pre>
+        <div class="flex justify-end gap-2">
+          <UButton size="xs" color="neutral" variant="subtle" label="許可しない" :data-testid="`${idPrefix}-mcp-app-ask-no`" @click="answer(false)" />
+          <UButton size="xs" :label="ask.kind === 'link' ? '開く' : '実行を許可'" :data-testid="`${idPrefix}-mcp-app-ask-yes`" @click="answer(true)" />
+        </div>
+      </div>
+      <div class="flex flex-col gap-1">
+        <label class="text-cork-muted text-xs">引数（JSON の object）</label>
+        <UTextarea v-model="argsText" :rows="2" autoresize :maxrows="10" class="w-full font-mono text-xs" spellcheck="false" :data-testid="`${idPrefix}-mcp-app-args`" />
+        <div class="flex items-center gap-2">
+          <p class="text-cork-muted mr-auto text-xs" :data-testid="`${idPrefix}-mcp-app-run-note`">{{ runNote }}</p>
+          <UButton v-if="running" size="xs" color="neutral" variant="subtle" label="中止" :data-testid="`${idPrefix}-mcp-app-cancel`" @click="cancelRun" />
+          <UButton size="xs" label="実行" :loading="running" :disabled="running" :data-testid="`${idPrefix}-mcp-app-run`" @click="run" />
+        </div>
+      </div>
+    </section>
+  </div>
+</template>

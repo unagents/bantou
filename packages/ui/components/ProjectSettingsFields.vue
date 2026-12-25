@@ -14,6 +14,8 @@ const props = defineProps<{
   noServers?: boolean;
   /** The form is a session's (an entry may be null: drops the center-wide server of that name for this session). */
   sessionScope?: boolean;
+  /** Show the MCP Apps of the saved connections under the extra MCP servers: `session` = that session's, absent = the Center-wide ones. Not given = not shown (a session not created yet). */
+  mcpApps?: { session?: string | null } | null;
   /** The agent the form is for (a session's, or the one picked in the add dialog). Absent: claude / the center-wide form. */
   agent?: { id: string; label: string; instructions?: string; outputStyle?: boolean } | null;
   /** The center-wide form: a short note on what does not reach the other agents' sessions. */
@@ -186,6 +188,7 @@ async function pickAdd() {
         :data-testid="`${idPrefix}-mcp-servers`"
       />
       <p class="text-cork-muted text-xs" :data-testid="`${idPrefix}-mcp-servers-note`">{{ INSTRUCTIONS_NOTE }}</p>
+      <McpAppPanel v-if="mcpApps" :id-prefix="idPrefix" :session="mcpApps.session ?? null" :servers-text="draft.mcpServers" />
     </section>
     <section class="flex flex-col gap-1" :data-testid="`${idPrefix}-section-memory`">
       <h3 class="text-sm font-semibold">外部記憶</h3>
