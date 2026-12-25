@@ -15,7 +15,7 @@ bantou の JAI agent を、認証がまだ無いマシンで使えるように�
 
 ## 0.1 この手順が前提にする互換性
 
-bantou は `@jai-tools/agent-sdk` を公開の依存に書かず、`packages/agent-bridge/scripts/jai/sdk.lock.json` に 1 つの版と SHA-256 で固定する（2026-12-22 時点は 0.2.0）。取り方は `docs/ops/release.md` の 1.4 節、版の上げ方は 1.5 節（自動で上げるのは 0.2.x の中だけ）。bantou は橋の frame・hello・`protocolVersion` を自分では持たない（SDK の中の事）。
+bantou は `@jai-tools/agent-sdk` を公開の依存に書かず、`packages/agent-bridge/scripts/jai/sdk.lock.json` に 1 つの版と SHA-256 で固定する（2026-12-25 時点は 0.10.2）。取り方は `docs/ops/release.md` の 1.4 節、版の上げ方は 1.5 節（1.5 節の block が自動で上げるのは 0.2.x の中だけ。0.10.2 へは手で固定を替えた）。bantou は橋の frame・hello・`protocolVersion` を自分では持たない（SDK の中の事）。
 
 | 前提 | bantou の側の根拠 | 崩れた時の出方 |
 |---|---|---|
