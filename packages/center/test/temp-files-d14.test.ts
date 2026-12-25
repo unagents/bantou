@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync 
 import { join } from "node:path";
 import { test } from "node:test";
 import { removeTempClaudeFiles } from "../src/temp/temp-files.js";
-import { dropMainStateHooks, tempSettings } from "../src/temp/temp-launch.js";
+import { dropMainStateHooks, tempSettingsOf } from "../src/temp/temp-launch.js";
 import { hookCommand, statusLineCommand, statusLineSettings } from "../src/agents/claude/settings.js";
 
 const ID = "11111111-2222-4333-8444-555555555555";
@@ -57,22 +57,22 @@ test("D14: 閉じる時の片付け: 自分の id の dir だけ消し、ほか�
 test("D14: 一時チャットの起動の設定から center の状態の hook を外す（利用者の hook・関門は残る）", () => {
   const url = "http://127.0.0.1:1234/sessions/proj/hook";
   const self = ["/opt/bin/bantou-center"];
-  const main = JSON.stringify({
+  const main = {
     ...statusLineSettings(statusLineCommand("http://127.0.0.1:1234/sessions/proj/status-line", self), hookCommand(url, self)),
     permissions: { allow: ["Bash(*)"] },
-  });
-  const withUser = JSON.parse(main) as { hooks: Record<string, unknown[]> };
+  };
+  const withUser = structuredClone(main) as { hooks: Record<string, unknown[]> };
   withUser.hooks.PreToolUse.push({ matcher: "Bash", hooks: [{ type: "command", command: "/home/u/my-hook.sh" }] });
   withUser.hooks.Stop.push({ hooks: [{ type: "command", command: "/home/u/stop.sh" }, { type: "command", command: hookCommand(url, self) }] });
   const gate = { url: "http://127.0.0.1:1234/temp-gate", command: ["/opt/bin/bantou-center", "temp-gate-hook"] };
-  const out = JSON.parse(tempSettings(JSON.stringify(withUser), gate, "proj") as string) as { hooks: Record<string, { matcher?: string; hooks: { command: string }[] }[]> };
+  const out = tempSettingsOf(withUser, gate, "proj") as { hooks: Record<string, { matcher?: string; hooks: { command: string }[] }[]> };
   const all = Object.values(out.hooks).flat().flatMap((e) => e.hooks.map((h) => h.command));
   assert.equal(all.some((c) => /'hook' '--url'/.test(c)), false, "状態の hook が残っていない");
   assert.ok(all.includes("/home/u/my-hook.sh") && all.includes("/home/u/stop.sh"), "利用者の hook は残る");
   assert.ok(out.hooks.PreToolUse[0]!.hooks[0]!.command.includes("temp-gate-hook"), "関門が先頭");
   assert.equal(Object.keys(out.hooks).includes("SessionStart"), false, "空になった event は消える");
   // 関門なし・hook が全部状態用なら hooks ごと消える
-  const only = JSON.parse(tempSettings(main) as string) as { hooks?: unknown };
+  const only = tempSettingsOf(main) as { hooks?: unknown };
   assert.equal(only.hooks, undefined);
   // 形が違う物は触らない
   assert.deepEqual(dropMainStateHooks({ X: "str", Y: [{ matcher: "*" }] }), { X: "str", Y: [{ matcher: "*" }] });

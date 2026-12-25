@@ -13,7 +13,7 @@ import type { RcStatus, RemoteControlSupervisor } from "../src/remote-control.js
 import { type SavedSession } from "../src/sessions.js";
 import { createStartedManager as createSessionManager } from "./helpers/started-manager.js";
 import { createJsonListStore, createJsonObjectStore } from "../src/store.js";
-import { codexAppServerFromArgs, codexPermissionOf, codexTrusts, readCodexTrustedProjects, readCodexWorkspaceWriteNetworkAccess } from "../src/conversation/codex-launch.js";
+import { codexAppServerOf, codexPermissionOf, codexTrusts, readCodexTrustedProjects, readCodexWorkspaceWriteNetworkAccess } from "../src/conversation/codex-launch.js";
 import { createTrustStore, runLaunchGate } from "../src/conversation/launch-gate.js";
 
 const ROOT = mkdtempSync(join(fileURLToPath(new URL("./", import.meta.url)), ".tmp-x4-"));
@@ -176,9 +176,11 @@ test("X4 conversationView=false は読み捨て: codex の session も常に会�
   void r;
 });
 
-test("X4 codex の起動の中身: TUI の引数から app-server に渡す -c と model だけを抜く。permission mode の写し", () => {
-  const args = ["--no-daemon", "-C", "/w", "-m", "gpt-5", "--add-dir", "/x", "-s", "workspace-write", "-a", "on-request", "-c", "check_for_update_on_startup=false", "-c", 'tui.terminal_title=["a"]', "-c", "shell_environment_policy.filters={}", "-c", 'developer_instructions="d"', "-c", "mcp_servers.bantou={}", "--", "指示"];
-  assert.deepEqual(codexAppServerFromArgs(args), { extraArgs: ["-c", "shell_environment_policy.filters={}", "-c", 'developer_instructions="d"', "-c", "mcp_servers.bantou={}"], model: "gpt-5" });
+test("X4 codex の起動の中身: 型付きの option から app-server に渡す -c と model を作る（argv は読み直さない。Issue #126）。permission mode の写し", () => {
+  // TUI だけの key（tui.*・check_for_update_on_startup）は option を作る側（tui/launch.ts）が入れない
+  const options = { kind: "codex" as const, model: "gpt-5", config: ["shell_environment_policy.filters={}", 'developer_instructions="d"', "mcp_servers.bantou={}"] };
+  assert.deepEqual(codexAppServerOf(undefined), { extraArgs: [] });
+  assert.deepEqual(codexAppServerOf(options), { extraArgs: ["-c", "shell_environment_policy.filters={}", "-c", 'developer_instructions="d"', "-c", "mcp_servers.bantou={}"], model: "gpt-5" });
   assert.deepEqual(codexPermissionOf("auto"), { approvalPolicy: "on-request", sandbox: "workspace-write" });
   assert.deepEqual(codexPermissionOf("default"), { approvalPolicy: "untrusted", sandbox: "workspace-write" });
 });

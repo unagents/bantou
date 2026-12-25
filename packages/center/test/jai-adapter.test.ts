@@ -13,7 +13,7 @@ import { createConversationHub } from "../src/conversation/conversation-hub.js";
 import { createProcessGuard, lockFileIn } from "../src/conversation/process-guard.js";
 import { createJaiAdapter, JAI_CAPABILITIES } from "../src/agents/jai/adapter.js";
 import { createJaiConversation } from "../src/agents/jai/conversation.js";
-import { JAI_START_FLAG, jaiLaunchArgs, jaiStartFromArgs } from "../src/agents/jai/launch.js";
+import { jaiStartOf } from "../src/agents/jai/launch.js";
 import { agentDescriptors, conversationFactoryFor, descriptorOf } from "../src/agents/registry.js";
 import type { LaunchInput } from "../src/agents/types.js";
 
@@ -38,13 +38,14 @@ const input = (extra: Partial<LaunchInput> = {}): LaunchInput => ({
   ...extra,
 });
 
-test("jai launch: start の中身は args に入り、拾い直すと同じ物になる。読めない args は空", () => {
-  const start = { agent: "ag-1", model: "jai-a", project: "p1", instructions: "指示", mcp: { bantou: { type: "http", url: "http://127.0.0.1:1/mcp" } } };
-  assert.deepEqual(jaiStartFromArgs(jaiLaunchArgs(start)), start);
-  assert.deepEqual(jaiStartFromArgs(undefined), {});
-  assert.deepEqual(jaiStartFromArgs(["--model", "x"]), {});
-  assert.deepEqual(jaiStartFromArgs([JAI_START_FLAG, "{壊れた"]), {});
-  assert.deepEqual(jaiStartFromArgs([JAI_START_FLAG, JSON.stringify({ model: 1, mcp: [] })]), {});
+test("jai launch: start の中身は型付きの option に載る（argv には入れない。Issue #126）。空の指示・付けない MCP は載せない", async () => {
+  const bantou = { type: "http", url: "http://127.0.0.1:1/mcp" };
+  assert.deepEqual(jaiStartOf(input()), {});
+  assert.deepEqual(jaiStartOf(input({ systemInstructions: "  ", userInstructions: "", mcp: { "bantou-messenger": bantou } as unknown as LaunchInput["mcp"] })), {});
+  assert.deepEqual(jaiStartOf(input({ model: "jai-a", systemInstructions: "指示", mcp: { bantou } as unknown as LaunchInput["mcp"] })), { model: "jai-a", instructions: "指示", mcp: { bantou } });
+  const plan = await createJaiAdapter({ log: () => {} }).buildLaunch(input({ model: "jai-a", systemInstructions: "指示" }), { path: "/x/jai-tui" }, {});
+  assert.deepEqual(plan.args, []);
+  assert.deepEqual(plan.options, { kind: "jai", start: { model: "jai-a", instructions: "指示" } });
 });
 
 test("jai adapter: buildLaunch は指示と MCP を start に載せ、display に本文を出さない。messenger の MCP は付けない", async () => {
@@ -64,7 +65,10 @@ test("jai adapter: buildLaunch は指示と MCP を start に載せ、display �
   );
   assert.equal(plan.refuse, undefined);
   assert.equal(plan.command, "/x/jai-tui");
-  const start = jaiStartFromArgs(plan.args);
+  // start の中身は argv でなく型付きの option に載る（Issue #126）
+  assert.deepEqual(plan.args, []);
+  assert.equal(plan.options?.kind, "jai");
+  const start = (plan.options?.kind === "jai" ? plan.options.start : {}) as { model?: string; agent?: unknown; project?: unknown; instructions?: string; mcp?: Record<string, unknown> };
   assert.equal(start.model, "jai-b");
   // 保存済みの agentConfig に古い鍵（agent・project）が残っていても読まない（agent は supervisor の固定の id、project は渡さない）
   assert.equal(start.agent, undefined);
@@ -119,7 +123,7 @@ test("jai conversation: 記述表の作り方で偽の橋を起こすと ready �
     guard,
     hub,
     budget,
-    launch: { command: "jai-tui-not-used", args: jaiLaunchArgs({ agent: "ag-1", model: "jai-a" }) },
+    launch: { command: "jai-tui-not-used", args: [], options: { kind: "jai", start: { agent: "ag-1", model: "jai-a" } } },
     cwd: process.cwd(),
     env: { ...process.env, FAKE_MODE: "normal" },
     permissionMode: "default",

@@ -1082,3 +1082,225 @@ Resume notes for the session developing bantou (compact / session switch).
   2. desktop から各 host へ JAI と model を指定して launch・停止・再開を見る（利用者の実機受入）。
   3. `latest` へ移す指示が在れば、既存の release 経路の host で `npm dist-tag add bantou@0.15.2 latest`、registry を 1 回読み、固定した unit を退避から戻すかを決める。
 - 後始末の残り: 共通作業 root の `tmp-bt-a-*`、作業 host の `/tmp/bt-a-*`（script と出力。秘密値は入れていない）。
+## Issue #126: master-cap の起動 option を単一の型付き入口へ（2026-12-23 時点。候補 branch を作成、merge・リリースは未実施）
+
+- branch: `refactor/cap-launch-options-126`、worktree: `.worktrees/issue-126`。基点は `origin/develop` 0224821b（当初の基点 0fb720ba から rebase 済み、衝突なし）。実装の commit は 82331b99。
+- rebase 前の状態はローカルの branch `backup/issue-126-pre-rebase`（4971bb17）に残してある。push していない。
+- **push は未完了**（2026-12-23）。`git push -u origin refactor/cap-launch-options-126` は `fatal: could not read Password for 'https://claude.cli@github.com': Device not configured` で失敗し、remote に branch は無い（`git ls-remote --heads origin refactor/cap-launch-options-126` が空）。認証エラーなので自動ではやり直していない。commit はローカルの worktree にだけある。PR は未作成。
+
+### 実施内容
+
+- 新規 `packages/center/src/agents/launch-options.ts`（`kind: claude | codex | jai` の union）。`LaunchPlan`（`agents/types.ts`）・`remote-control.ts` の `conversationLaunch`・`sessions.ts` が `options` を運ぶ。
+- Claude: `agents/claude/launch.ts` が options を 1 回決めて argv を作る。会話の道は `claudeStreamOptsOf(options)`。
+- Codex: `packages/agent-bridge/src/plugins/codex/launch.ts` の `codexAppServerOf(options)` と `tui/launch.ts`。
+- JAI: `agents/jai/launch.ts` の `jaiStartOf(input)`。`plan.args` は `[]`。
+- 一時チャット: `temp/temp-launch.ts`・`temp-chats.ts`・`temp-refs.ts`・`temp-sandbox.ts`。main の options から sub の型付き option を作り、最後に 1 回だけ argv を作る。受理の検査は `checkTempOptions`（型付き field を見る）。
+- src から外した物: `claudeStreamOptsFromArgs`・`codexAppServerFromArgs`・`JAI_START_FLAG`・`jaiLaunchArgs`・`jaiStartFromArgs`・`buildTempLaunch`・`checkTempArgs`・`extraArgsOf`・`pinSettingsEnv`・`withPluginCopies`。
+- `conversationLaunch` は options の無い plan を、token を revoke して `組み立てに失敗: 起動の option が無い` で断る。
+- 旧実装は試験専用に凍結: `packages/center/test/helpers/legacy-temp-oracle.ts`（本体は基点 0fb720ba の `temp/temp-launch.ts` と diff 無し。末尾に基点の `temp-chats`・`temp-sandbox`・`temp-refs` の補助関数を足した。`withPluginCopies` の宣言行 1 行だけ基点と字面が違う）と `legacy-argv-oracle.ts`。
+- 一致の試験: `packages/center/test/launch-options-parity.test.ts`・`temp-launch-options-parity.test.ts`。既存の temp-*・jai-adapter・conversation 系の試験は新しい入口へ移した。agent-bridge の golden の `fromArgs` は center 側の oracle の試験へ移した。
+- `docs/jai-integration-design.md` の 2 か所を今の形に直した。
+
+### 独立レビュー（サブエージェント 3 本、読むだけ）と対応
+
+- 再解析の残り（`checkTempArgs` が生成済み argv を `indexOf`・`JSON.parse` で読み直す、`claudeStreamOptsFromArgs` が src に残る）→ 直した。`grep -rn -E 'FromArgs|indexOf\("-' packages/center/src packages/agent-bridge/src` の残りは `stand-in.ts`・`status-line.ts` の、外から受けた argv の読み取りだけ。
+- 一致試験の正解役が基点の写しになっていない → 基点の file から作り直した。
+- 問題なしと確かめた物: `tempArgsOf` が `extraArgs` を含む、`conversationLaunch` は `adapter.buildLaunch` だけを呼ぶ、`jaiStartOf` は空の model・指示・mcp を入れない。
+- レビュー後の直し（`checkTempOptions` への移行、oracle の作り直し、試験の移行）は、独立の再レビューを受けていない。
+
+### 検証の結果
+
+- 型検査（`bun run typecheck`）: center・agent-bridge とも通過（rebase 後）。center の tsconfig の対象は `src` だけで、test は型検査に入らない。
+- center 全件（`bun run test`、rebase 後）: tests 4053 / pass 3978 / fail 4 / skipped 71。
+- agent-bridge 全件（rebase 後）: tests 1064 / pass 1063 / fail 1。
+- 失敗 5 件は変更前（基点 0fb720ba、center 3602 / 3527 / 4 / 71、agent-bridge 1067 / 1066 / 1）の失敗と試験名が同じ:
+  - 一時チャットのモデル: 親が作業中でも、親と同じ値で開ける…
+  - 一時チャットのモデル: setModel・既定に戻す・エージェントの切り替え…
+  - ensureNoBrowser: bin dir の権限を 0700 に直し、symlink の file は作り直す
+  - macOS: 外への書き込みは全部止まる…
+  - SDK driver: 子が stdin だけを閉じて生きている時…
+- ログは worktree の `.baseline-126/`（git の対象外）。rebase 後は `rebased-full-center.log`・`rebased-full-bridge.log`。
+
+### 未実施
+
+- 素の develop 0224821b での全件試験（変更前の記録は 0fb720ba の物だけ）。
+- 上の 5 件の原因調査。
+- 実 CLI・実 API・稼働中の Center での起動確認、desktop の E2E。
+- レビュー後の直しへの独立の再レビュー。
+- PR の作成、merge、リリース、本番変更。
+
+### 次に再開する手順
+
+1. `cd .worktrees/issue-126 && git status && git log --oneline -3` で状態を見る。
+2. `gh issue view 126 --repo unagents/bantou --comments` で Sam の返事を読む。
+3. 指示があれば develop 向けの PR を作る。その前に、レビュー後の直しの差分（`git diff backup/issue-126-pre-rebase~1 82331b99` ではなく、試験 file と `temp/temp-launch.ts` の `checkTempOptions`）を独立に再レビューする。
+4. develop が進んでいたら rebase し、`bun install --frozen-lockfile`、両 package の typecheck と `bun run test` を流して、失敗が上の 5 件のままかを比べる。
+5. merge 後に `backup/issue-126-pre-rebase` を消す。
+
+### 追記: push 失敗後の状態（2026-12-23 08:19 JST。上の「次に再開する手順」より新しい）
+
+- 確認できた事実: リポジトリの `.git/config` に `credential.username claude.cli` と `credential.helper store --file ~/.config/careery/git-credentials` がある。git は `claude.cli` のパスワードを求めて止まった。`gh auth status` は `tamamushi` でログイン済み、`gh api repos/unagents/bantou` の permissions は push: true。
+- `tamamushi` の認証へ切り替えた push は、設定済みのアカウントの迂回になるので、指示なしには行っていない。
+- Issue #126 への報告コメント（push 未完了、(a) `claude.cli` の認証を直す / (b) この push だけ `tamamushi` で行う、の判断依頼を含む）: 投稿済み（https://github.com/unagents/bantou/issues/126#issuecomment-7971543258 、2026-12-23 08:19 JST、tamamushi 名義）。
+- 再開の手順は、上の 1〜5 の前に次を入れる:
+  0. Issue #126 または利用者の指示で push の方法が決まったら、`git push -u origin refactor/cap-launch-options-126` を行い、`git ls-remote --heads origin refactor/cap-launch-options-126` がローカルの HEAD と同じ SHA を返す事を確かめ、Issue に SHA をコメントする。force push はしない。
+
+### 追記: 独立の再レビューと対応（2026-12-23 08:40 JST。上の追記より新しい）
+
+- 対象 branch・worktree: `refactor/cap-launch-options-126`、`.worktrees/issue-126`。HEAD は 52ed023b（この追記の commit を除く）。push は未完了のまま（認証エラー。再試行していない）。
+- 実施内容: レビュー後の直し（82331b99）を、読むだけのサブエージェントで独立に再レビューした。結果は承認に至らず、要確認 3 件。実物で確かめて次の通り対応した。
+  - 受理の検査の位置（直した）: `temp/temp-chats.ts` の `checkTempOptions` が `configDirs` の登録と sandbox の一時 dir の作成より後にあった。基点（0fb720ba）と同じく、それらより前へ戻した（52ed023b）。
+  - fromArgs の 5 case（直した）: agent-bridge の golden から消した `none`・`tui`・`only_status`・`dash_first`・`dangling` を、旧 golden の値のまま `packages/center/test/launch-options-parity.test.ts` へ足した（52ed023b）。
+  - `Foo`（利用者の禁止は残る）の assert の消失（直していない）: 基点の `agents/claude/launch.ts` に `disallowed`・`allowedTools` の語は無い（grep で 0 件）。main の argv に `--disallowedTools` が載る入力は基点の builder からは出ない、と判断した。置き換え先の試験は `--allowedTools`・`--resume`・危ない env が argv に出ない事を見ている。
+  - `temp/temp-launch.ts` 213・215 行の `JSON.parse(JSON.stringify(...))`（直していない）: main の option と中身を共有しないための写しで、argv から値を取り出してはいない。
+- 変更 file（52ed023b）: `packages/center/src/temp/temp-chats.ts`、`packages/center/test/launch-options-parity.test.ts`。
+- 検証: center の typecheck は通った。`test/temp-*.test.ts` と `test/launch-options-parity.test.ts` は 608 件中 607 件が通り、落ちたのは `macOS: 外への書き込みは全部止まる…` の 1 件（上の「検証の結果」の 5 件に含まれる物）。`git diff --check` は通った。
+- 未実施: 52ed023b への独立レビュー、実 CLI・実 API・稼働中の Center での起動確認、desktop の E2E、PR の作成、merge、リリース。素の develop 0224821b の全件試験は別 worktree で実行中で、終了は未確認（ログは repo 直下の `.jai-command-runs/1797981616971-43598-486/`）。52ed023b での全件試験の結果は、この下に追記が無ければ未確認。
+- 再開の手順: 上の追記の 0（push の方法の決定を待つ）→ 1〜5。4 の比較には 52ed023b 以降の全件試験のログ（`.baseline-126/after-52ed-center.log`）を使う。
+
+### 追記: develop との全件試験の照合（2026-12-23 08:53 JST。上の追記より新しい）
+
+- 対象 branch・worktree: `refactor/cap-launch-options-126`、`.worktrees/issue-126`。試験した HEAD は d3c5a868（実装の最後の commit は 52ed023b）。push は未完了のまま（認証エラー。再試行していない）。
+- 比較の相手: 素の develop 0224821b を `.worktrees/base-0224821b`（detached）に置いた。この worktree は残してある（`packages/protocol/dist` を build 済み）。
+- center の全件試験（`bun run test`）:
+  - branch d3c5a868: 4054 件、通過 3979、失敗 4、skip 71（ログ `.baseline-126/after-52ed-center-2.log`）。
+  - develop 0224821b: 3610 件、通過 3535、失敗 4、skip 71（ログ `.baseline-126/develop-full-center-2.log`）。型検査は error 0 件。
+  - 失敗した試験の名前の集合は branch と develop で同じ（diff は空）。4 件は `一時チャットのモデル: 親が作業中でも…`、`一時チャットのモデル: setModel・既定に戻す…`、`ensureNoBrowser: bin dir の権限を 0700 に直し…`、`macOS: 外への書き込みは全部止まる…`。基点 0fb720ba のログ（`test-center-2.log`）の 4 件とも同じ集合。
+  - branch の 1 回目（`after-52ed-center.log`）だけ `center を本物の process として起こし、2 つの agent の通しの流れを通す`（`daemon-smoke.test.ts`）が追加で落ちた。ログには `setTypeOfService` の `EINVAL` が出ている。単体の再実行 3 回と全件の 2 回目では通った。原因は未特定。
+- agent-bridge の全件試験:
+  - develop 0224821b: 1065 件、失敗 1（2 回とも。ログ `develop-full-bridge-1.log`・`-2.log`）。
+  - branch d3c5a868: 1064 件、失敗 1（2 回とも。ログ `after-52ed-bridge.log`・`-2.log`）。
+  - 落ちた試験は両方とも `SDK driver: 子が stdin だけを閉じて生きている時…`。#126 が agent-bridge で変えた file は `src/plugins/claude/stream-args.ts`、`src/plugins/codex/launch.ts`、`src/plugins/codex/tui/launch.ts`、`test/plugins/claude/stream-args-cases.ts`、`test/plugins/claude/stream-args.test.ts` の 5 個。
+- 無効だった実行: develop の最初の全件試験（`develop-full-center.log`、1146 件中 213 件が失敗）は、base の worktree に `packages/protocol/dist` が無いまま流した物で、比較には使わない。実行は取り消した。
+- 未実施: 52ed023b への独立レビュー（この下に追記が無ければ未実施）、実 CLI・実 API・稼働中の Center での起動確認、desktop の E2E、push、PR の作成、merge、リリース。
+- 再開の手順: 52ed023b の独立レビュー → 指摘があれば直して上の 2 種の全件試験を流し直す → push の方法について Sam の返事（Issue #126）を読む → push できたら PR を作り Issue へ報告する。`.worktrees/base-0224821b` は比較が要らなくなったら `git worktree remove` で片付ける。
+
+### 追記: 52ed023b の独立レビューと Issue への報告（2026-12-23 08:57 JST、09 時台に書き直し。上の追記より新しい）
+
+- この節の書き直しについて: 最初の版（commit 8d800aa8）は、shell の変数の展開の誤りで commit ID が 3 か所抜けていた。中身は同じで、ID を直に書いた版へ差し替えた。同じ誤りが在った Issue コメントも上書き編集した。
+- 対象 branch・worktree: `refactor/cap-launch-options-126`、`.worktrees/issue-126`。実装側の最後の commit は c7f8fa5b で、comment だけの変更。push は未完了のまま（認証エラー。再試行していない）。
+- 実施内容: 52ed023b を読むだけのサブエージェントで独立にレビューした。結果は承認（要修正・要確認なし、軽微 1 件）。軽微の 1 件（`temp/temp-chats.ts` の comment が、検査の後に env・command・prefixArgs も変わる事と紛れる）は表現を直した。直しの commit は c7f8fa5b。
+- レビューが確かめた事: 受理の検査の位置は基点 0fb720ba と対応する（基点も最終 argv ではなく途中の argv を検査していた）。fromArgs の 5 case は旧 golden の入力・期待値と一致。oracle の `claudeStreamOptsFromArgs` は基点の関数と source が一致。個別試験 4 file は 467 件が通過。
+- レビューが確かめていない事: 失敗時に残る物の実測（静的に読んだだけ）、prefixArgs・env 全般の安全性。検査で断った時、共有の plugin の写しと session ID の除外用の集合は残り得る（基点からの挙動、とレビューは読んだ）。
+- 検証: c7f8fa5b で center の typecheck は通り、個別試験 4 file（`temp-launch-options-parity`・`launch-options-parity`・`temp-launch`・`temp-gate`）は 467 件すべて通った（ログ `.baseline-126/after-review5.log`）。全件試験は c7f8fa5b では流していない（最後の全件試験は d3c5a868）。
+- Issue への報告: https://github.com/unagents/bantou/issues/126#issuecomment-7972567575 。agent-messenger でも Sam へ push の方法と PR の可否を問うた（返事は、この下に追記が無ければ未着）。
+- 未実施: push、PR の作成、merge、リリース、実 CLI・実 API・稼働中の Center での起動確認、desktop の E2E。
+- 阻害要因: push の方法（`claude.cli` の認証情報を直す／`tamamushi` で push する）について Sam の返事が無い。
+- 再開の手順: Issue #126 と agent-messenger で Sam の返事を読む → 指示された方法で `git push -u origin refactor/cap-launch-options-126` → PR の可否の指示に従う。`.worktrees/base-0224821b` は比較が要らなくなったら `git worktree remove` で片付ける。
+- 注意: heredoc の中で shell の変数の直後に全角の文字を続けない（`${VAR}` と書くか、値を直に書く）。
+
+### 追記: 最後の HEAD での全件試験（2026-12-23 09 時台。上の追記より新しい）
+
+- 対象 branch・worktree: `refactor/cap-launch-options-126`、`.worktrees/issue-126`。試験した HEAD は 512f94eb（実装側の最後の commit は c7f8fa5b）。
+- center: typecheck は通った。全件試験は 4054 件、通過 3979、失敗 4、skip 71（ログ `.baseline-126/final-full-center.log`）。失敗した試験の名前の集合は develop 0224821b の 4 件と同じ（diff は空）。
+- agent-bridge: typecheck は通った。全件試験は 1064 件、通過 1063、失敗 1（ログ `.baseline-126/final-full-bridge.log`）。失敗した試験の名前の集合は develop 0224821b の 1 件と同じ（diff は空）。
+- push: 未完了。認証エラーの後は再試行していない。remote に branch は無い（`git ls-remote` で 0 件）。
+- Sam の返事: Issue #126（コメント 3 件、全部こちらの投稿）にも agent-messenger にも未着。
+- 未実施: push、PR の作成、merge、リリース、実 CLI・実 API・稼働中の Center での起動確認、desktop の E2E。
+- 再開の手順: 上の節の「再開の手順」と同じ。push の方法の指示を受けたら push し、remote の branch の HEAD がローカルと同じ事を `git ls-remote` で確かめる。
+
+### 追記: develop の前進の確認と停止時の状態（2026-12-23 09:03 JST。上の追記より新しい）
+
+- 対象 branch・worktree: `refactor/cap-launch-options-126`、`.worktrees/issue-126`。この追記の前の HEAD は c03ef806（実装側の最後の commit は c7f8fa5b）。merge-base は develop 0224821b のまま。
+- 確認できた事実: `origin/develop` は e3b57eec へ進んだ（45809970 `bantou 0.1.127`、e3b57eec `bantou 0.1.127 cask`）。この 2 commit が変えたのは `bun.lock`、`packages/center-app`・`packages/desktop`・`packages/web` の版の file と `packages/desktop/Casks/bantou.rb` の計 9 file。#126 の branch が変えた file との重なりは 0 件（`comm -12` の結果が空）。launch・temp・agents の code には触れていない。
+- 未検証: 試しの merge。この環境の git は `git merge-tree --write-tree` を受け付けず、実行できていない。file の重なりが無い事だけを確かめた。e3b57eec の上での全件試験も流していない（全件試験は 0224821b を基点にした HEAD 512f94eb での結果）。
+- 実施しなかった事: rebase。branch は 0224821b の上のまま。
+- 変更 file（この追記）: `docs/handoff.md` だけ。
+- push: 未完了。認証エラー（`could not read Password for 'https://claude.cli@github.com'`）の後は再試行していない。remote に branch は無い。
+- Sam の返事: Issue #126（コメント 3 件、全部こちらの投稿）にも agent-messenger（push の方法と PR の可否を問うた）にも未着。
+- 未実施: push、PR の作成、merge、リリース、実 CLI・実 API・稼働中の Center での起動確認、desktop の E2E。
+- 阻害要因: push の方法の決定（`claude.cli` の認証情報を直す／この push だけ `tamamushi` の gh 認証で行う）。
+- 再開の手順:
+  1. Issue #126 と agent-messenger で Sam の返事を読む。
+  2. 指示された方法で `git push -u origin refactor/cap-launch-options-126` を行い、`git ls-remote --heads origin refactor/cap-launch-options-126` の ID がローカルの HEAD と同じ事を確かめる。
+  3. PR を作ってよいと指示されたら develop 向けに作る。その前に e3b57eec 以降の develop へ載せ直すかを決め、載せ直したら center と agent-bridge の全件試験を流し直して、失敗の集合を `.baseline-126/tmp/fail-develop.txt`・`fail-develop-bridge.txt` と比べる。
+  4. `.worktrees/base-0224821b` は比較が要らなくなったら `git worktree remove` で片付ける。
+
+### 追記: 進んだ develop への試しの merge と全件試験（2026-12-23 09 時台。上の追記より新しい）
+
+- 対象 branch・worktree: `refactor/cap-launch-options-126`、`.worktrees/issue-126`。この追記の前の HEAD は 4bfc0647（実装側の最後の commit は c7f8fa5b）。branch 本体は rebase も merge もしていない（0224821b の上のまま）。
+- 実施内容: 使い捨ての worktree `.worktrees/trial-126`（detached、4bfc0647）で `git merge --no-ff origin/develop`（e3b57eec）を行った。衝突は 0 件、merge commit は d85e7cda（どの branch にも載せていない）。#126 が変えた dir（center・agent-bridge の src と test、docs）に branch との差分は無い。
+- 検証（d85e7cda）: center の typecheck は通った。全件試験は 4054 件、通過 3979、失敗 4、skip 71（ログ `.baseline-126/trial-full-center.log`）。agent-bridge の typecheck は通った。全件試験は 1064 件、通過 1063、失敗 1（ログ `.baseline-126/trial-full-bridge.log`）。失敗した試験の名前の集合は、どちらも develop 0224821b と同じ（diff は空）。
+- 上の「未検証: 試しの merge」は、この追記で検証済みに変わった。develop e3b57eec そのものの全件試験は流していない（比較の相手は 0224821b の失敗の集合）。
+- `.worktrees/trial-126` は、この追記の後に `git worktree remove` で片付ける（結果は、この下に追記が無ければ終了報告を見る）。
+- push: 未完了。認証エラーの後は再試行していない。remote に branch は無い。
+- Sam の返事: Issue #126 にも agent-messenger にも未着（Sam は broker に接続中）。
+- 未実施: push、PR の作成、merge、リリース、実 CLI・実 API・稼働中の Center での起動確認、desktop の E2E。
+- 再開の手順: 上の節「develop の前進の確認と停止時の状態」の 1〜4 と同じ。3 の載せ直しは、衝突が無い事と試験の結果が変わらない事をこの追記で確かめてある。
+
+### 追記: 試しの worktree の片付けと停止時の状態（2026-12-23 09 時台。上の追記より新しい。この節が最新）
+
+- 対象 branch・worktree: `refactor/cap-launch-options-126`、`.worktrees/issue-126`。この追記の前の HEAD は f2c678a3（実装側の最後の commit は c7f8fa5b）。
+- 実施内容: `.worktrees/trial-126` を `git worktree remove`（`--force` なし）で片付けた。終了コードは 0 で、`git worktree list` に載っていない。merge commit d85e7cda はどの branch にも載せていない。試験のログは `.baseline-126/trial-*.log` に残る。
+- Issue への追加の報告: https://github.com/unagents/bantou/issues/126#issuecomment-7972856260 （試しの merge と全件試験の結果。Issue のコメントは 4 件で、全部こちらの投稿）。
+- 変更 file（この追記）: `docs/handoff.md` だけ。
+- push: 未完了。認証エラー（`claude.cli` の認証情報）の後は再試行していない。remote に branch は無い（`git ls-remote` で 0 件）。`tamamushi` の gh 認証での push は、Sam に可否を問うている最中なので行っていない。
+- Sam の返事: Issue #126 にも agent-messenger にも未着。
+- 未実施: push、PR の作成、merge、リリース、実 CLI・実 API・稼働中の Center での起動確認、desktop の E2E。
+- 残っている worktree: `.worktrees/base-0224821b`（develop の比較用。比較が要らなくなったら `git worktree remove`）。
+- 再開の手順: 上の節「develop の前進の確認と停止時の状態」の 1〜4 と同じ。
+
+### 追記: 別 worktree（-opt）での照合・試験の追加・対照表（2026-12-24 JST。上の追記より新しい。この節が最新）
+
+- 対象 branch・worktree: `refactor/cap-launch-options-126-opt`、`wt-bt-k-opt-126`（担当 jai-BT-K-OPT）。この追記の前の HEAD は 8d038d56、develop との merge-base は 0224821b。上の節までの `refactor/cap-launch-options-126`・`.worktrees/issue-126` とは別の worktree。
+- 実施内容:
+  - 既存候補（8d038d56）を Issue #126 の終了条件と照らした（読み取りだけ。サブエージェント 1 本と自分の読み直し）。src の変更は足していない。
+  - 試験を足した。`packages/center/test/launch-options-single-entry.test.ts`（新規 3 件: buildLaunch が 1 回で option と token が載る / env の順と home / option の無い plan を断り token を破棄する）と、`packages/center/test/conversation-migrate-e1d.test.ts` に 1 件（restartFresh と sleep → wake が conversationLaunch をそれぞれ 1 回だけ呼ぶ）。
+  - 対照表と新旧の経路図を `docs/design/cap-launch-options.md`（新規）に書いた。
+- 確認できた事実:
+  - `sessions.ts:990`（resume 失敗後の起こし直し）の 2 回目の conversationLaunch は、0224821b にも同じ行に在る。今回の差分で増えた物ではない。
+  - `temp-launch.ts` の JSON.parse は option の写しを作る物、`claude/launch.ts:184` は表示用の伏せ字で、どちらも argv の読み直しではない。
+  - src に残る `argv.indexOf` は `stand-in.ts` と `status-line.ts` の、外から受けた argv の読み取りだけ。
+- 変更 file（この追記の分）: `packages/center/test/launch-options-single-entry.test.ts`（新規）、`packages/center/test/conversation-migrate-e1d.test.ts`、`docs/design/cap-launch-options.md`（新規）、`docs/handoff.md`（この追記だけ）。
+- 検証の結果（手元の macOS、bun 1.3.13、node v24.16.0。先に `packages/protocol` で `bun run build` が要る。dist は git の対象外）:
+  - 型検査: center・agent-bridge とも終了コード 0（試験を足した後に流し直した）。
+  - 足した試験: launch-options-single-entry 3 件中 3 件、conversation-migrate-e1d 10 件中 10 件が通った。
+  - 8d038d56 での関連試験（サブエージェントが実行）: center の 17 file のうち失敗は temp-sandbox の 1 件、agent-bridge の 4 file は失敗なし。
+  - 8d038d56 での全件（同上、各 1 回）: center は 4054 件中 pass 3979・fail 4・skipped 71、agent-bridge は 1064 件中 pass 1063・fail 1。失敗 5 件の名前は、基点で既知の 5 件と一致した。
+- 未実施・未検証:
+  - 試験を足した後の全件試験。
+  - 基点 0224821b を同じ手元で流す比較（既知の 5 件との区別は名前の照合だけ）。
+  - `secretEnv` を含む env の順・cwd の新旧比較、codex の TUI だけの key の直接の assert、setModel・setAgentOption の再起動での解決の回数。
+  - 実 CLI・実 API・稼働中の Center での起動、desktop の E2E、PR、merge、リリース。
+- 他 branch との重なり: `origin/feat/center-linux-lock`（a11eee1a）と両側で変わる file は `docs/handoff.md` の 1 件。同じ位置（基点 826 行目の後ろ）への挿入なので、合流の時は両方の塊を残す手作業が要る。
+- 再開の手順:
+  1. `cd wt-bt-k-opt-126 && bun install --frozen-lockfile && (cd packages/protocol && bun run build)`。
+  2. `cd packages/center && node ../../scripts/test-guard/run.mjs node --import tsx --test --test-timeout=60000 test/launch-options-single-entry.test.ts`（e1d も同じ形）。
+  3. `git status --short` と `git log --oneline -3` で commit・push の状態を確かめ、未 push なら親 BT-K-A と Sam へ head SHA・試験結果・未確認の一覧を知らせる。
+
+### 追記: -opt 候補の push と draft PR #152（2026-12-24 JST。上の追記より新しい。この節が最新）
+
+- 対象 branch・worktree: `refactor/cap-launch-options-126-opt`、`wt-bt-k-opt-126`（担当 jai-BT-K-OPT）。
+- 実施内容: 7c5f8137（試験 4 件・対照表・経路図・handoff の追記）を local commit し、origin へ push して、develop 向けの draft PR #152（https://github.com/unagents/bantou/pull/152）を作った。merge はしていない。この追記は、その後ろの docs だけの commit として同じ branch へ足す。
+- 上の追記で「未実施」とした内、次の 1 件は実施した（古い状態: 未実施 → 最新: 実施済み）:
+  - 試験を足した後の全件試験（7c5f8137、手元の macOS、各 1 回）: center は 4058 件中 pass 3983・fail 4・skipped 71、agent-bridge は 1064 件中 pass 1063・fail 1。失敗 5 件の名前は、基点で既知と記録されている 5 件と同じ。
+- 確認できた事実:
+  - `origin/develop`（e3b57eec）との merge-tree: changed in both 0 件、衝突印 0 組。
+  - `origin/feat/center-linux-lock`（a11eee1a）との merge-tree: changed in both は `docs/handoff.md` の 1 件、衝突印 1 組。他の file の衝突は無い。
+  - origin の `refactor/cap-launch-options-126` は 8d038d56 のまま（この担当は触っていない）。
+- 変更 file（この追記の分）: `docs/handoff.md` だけ。
+- 未実施・未検証（上の追記から変わらない物）:
+  - 基点 0224821b を同じ手元で流す比較（既知の 5 件との区別は名前の照合だけ）。
+  - `secretEnv` を含む env の順・cwd の新旧比較、codex の TUI だけの key の直接の assert、setModel・setAgentOption の再起動での解決の回数。
+  - 実 CLI・実 API・稼働中の Center での起動、desktop の E2E、Linux での試験、PR の review、merge、リリース。
+  - この追記の commit の後の試験の流し直し（docs だけの変更なので流していない）。
+- 残作業: 親 BT-K-A による合流・cleanup（`docs/handoff.md` の衝突は両方の塊を残す）。PR #152 と既存候補 `refactor/cap-launch-options-126` のどちらを残すかは親の判断。
+- 再開の手順:
+  1. `gh pr view 152 -R unagents/bantou --json state,isDraft,headRefOid` で PR の状態と head を確かめる。
+  2. `cd wt-bt-k-opt-126 && git status --short && git log --oneline -3` で local と remote の head が同じか確かめる。
+  3. 未検証の項目を足すなら、`packages/center/test/launch-options-single-entry.test.ts` に試験を足し、上の追記の手順 2 のコマンドで流す。
+
+### 追記: 終了条件「単一入口」に対する残り（2026-12-24 JST。上の追記より新しい。この節が最新）
+
+- 対象 branch・worktree: `refactor/cap-launch-options-126-opt`、`wt-bt-k-opt-126`（担当 jai-BT-K-OPT）。draft PR #152。
+- 実施内容: 既存候補の照合（サブエージェントの報告 `.scratch/bt-k-opt/audit-1.1.md`。git の対象外）で出た「単一入口」の残りを、PR #152 の本文とこの節に書いた。上の 2 つの追記と PR の最初の本文には載っていなかった。src・試験の変更は無い。
+- 確認できた事実（コードの読み取り。候補 8d038d56 の src のまま）:
+  - Issue の仮名 `resolveCapLaunchOptions(...)` という名前の関数は無い。入口は `remote-control.ts` の `conversationLaunch` → `adapter.buildLaunch` で、option の解決は claude・codex・jai の adapter に分かれる。共通なのは型（`AgentLaunchOptions`）。
+  - model・MCP・system 指示・env・home・secretEnv の採用は `conversationLaunch` が決め、一部は adapter が決める（判断が二層）。
+  - codex の permission と参照ディレクトリは `LaunchPlan.options` に載らない（`agents/codex/conversation.ts` の `i.addDirs()`、`sessions.ts` の `permissionMode: rec.permissionMode`。従来どおりの別の道）。
+  - env の優先順位は式のままで、関数にはまとめていない。順は `docs/design/cap-launch-options.md` の 4 節に記録した。
+  - `temp/temp-launch.ts` の `JSON.parse(JSON.stringify(...))` は option の写しで、argv の読み直しではないが、字面は文字列化して読み直す形のまま残る。
+- 判断していない事: 上の残りが Issue #126 の終了条件「どの値を最終起動へ採用するかの判断は一箇所」を満たすと見るか、名前つきの関数 1 つへ寄せる追加の差分が要るか。親 BT-K-A と Sam の判断に委ねる。
+- 変更 file（この追記の分）: `docs/handoff.md` だけ。試験は流していない（docs だけの変更）。
+- 未実施・未検証: 上の追記の一覧から変わらない。
+- 再開の手順: 寄せる差分を足すなら、`remote-control.ts` の `conversationLaunch`（710 行目〜）が採る値と各 adapter の `buildLaunch` を読み、`packages/center/test/launch-options-parity.test.ts` と `launch-options-single-entry.test.ts` を先に流してから変える。

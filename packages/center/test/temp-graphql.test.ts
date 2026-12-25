@@ -73,7 +73,7 @@ const temp: TempChats = createTempChats({
     if (name === "broken") return { ok: false, error: "claude を起動できません" };
     const tok = `tok-${++tokenSeq}`;
     issued.add(tok);
-    return { ok: true, command: "claude", args: buildClaudeStreamArgs({ permissionMode: "default" }), env: { BANTOU_SESSION_TOKEN: tok } as NodeJS.ProcessEnv, cwd: process.cwd() };
+    return { ok: true, command: "claude", args: buildClaudeStreamArgs({ permissionMode: "default" }), env: { BANTOU_SESSION_TOKEN: tok } as NodeJS.ProcessEnv, cwd: process.cwd(), options: { kind: "claude", permissionMode: "default", mcpConfig: null, settings: null } };
   },
   revoke: (key) => void revoked.push(key),
   canOpen: (name) => {

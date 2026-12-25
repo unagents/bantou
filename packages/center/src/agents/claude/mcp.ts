@@ -23,7 +23,7 @@ export const toClaudeEntry = (def: McpServerDef, alloc: SecretAlloc): McpServerD
  * - memory: 外部記憶の設定がある時だけ付ける（mcp-session.ts の memoryEntry が作った entry。普通の MCP の設定の形のまま、
  *   headers・env の値は ${…} の参照にして実値は env で渡す）。
  */
-export function mcpConfigJson(url: string | null, session: string, memory?: Record<string, unknown>, extra: Record<string, unknown> = {}): string {
+export function mcpConfigOf(url: string | null, session: string, memory?: Record<string, unknown>, extra: Record<string, unknown> = {}): { mcpServers: Record<string, unknown> } {
   // 保存した接続（mcp-session.ts）。center の組み立てる entry と同じ名前は center の側が勝つ（下で上書きする）
   const mcpServers: Record<string, unknown> = {
     ...extra,
@@ -42,7 +42,12 @@ export function mcpConfigJson(url: string | null, session: string, memory?: Reco
     };
   }
   if (memory) mcpServers[MEMORY_SERVER_KEY] = memory;
-  return JSON.stringify({ mcpServers });
+  return { mcpServers };
+}
+
+/** `--mcp-config` に渡す JSON 文字列（mcpConfigOf をそのまま文字列にした物）。 */
+export function mcpConfigJson(url: string | null, session: string, memory?: Record<string, unknown>, extra: Record<string, unknown> = {}): string {
+  return JSON.stringify(mcpConfigOf(url, session, memory, extra));
 }
 
 /**
