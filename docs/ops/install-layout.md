@@ -105,7 +105,11 @@ HOME と `.claude` を分けるので、次は Server と Center で別々に用
 | JAI の SDK | — | `${XDG_DATA_HOME:-~/.local/share}/bantou/jai-sdk/<版>/` = `/opt/bantou/center/.local/share/bantou/jai-sdk/<版>/`（`packages/center/README.md`） |
 | skills | `/opt/bantou/server/.claude/skills` | `/opt/bantou/center/.claude/skills`（6 章） |
 
-## 5. 今の host の配置（2026-12-25 に読み取りで確かめた 1 台）
+## 5. 今の host の配置（1 台。移行前の記録と、移行後の現状）
+
+### 移行前の記録（2026-12-25、07:41 UTC の移行より前に読み取りで確かめた物）
+
+下の表と箇条書きは移行前の配置で、今の配置ではない。6 章の手順の「今」もこの配置を指す。
 
 | service | unit | 実行 user | HOME | 主な path |
 |---|---|---|---|---|
@@ -113,9 +117,16 @@ HOME と `.claude` を分けるので、次は Server と Center で別々に用
 | bantou-center | **user unit**（`~/.config/systemd/user/`、`WantedBy=default.target`） | `vagrant`（人の user） | `/home/vagrant` | binary `/home/vagrant/.local/opt/bantou-center/current/bantou-center`、`--config /home/vagrant/.local/state/bantou-center/center.json` |
 | skillvol-agent | system unit | `bantou` | `/opt/bantou-server`（`Environment=HOME`） | `WorkingDirectory=/opt/bantou-server/skillvol-agent`、`PYTHONPATH`・`FUSE_LIBRARY_PATH` も同じ dir の下 |
 
-- `/opt/bantou` はまだ無い（`/opt/bantou/.claude/skills` も無い）。
+- 移行前は `/opt/bantou` が無かった（`/opt/bantou/.claude/skills` も無かった）。
 - `server-install.md` の旧既定（`/home/bantou`）で設置した host は、下の手順の `/opt/bantou-server` を `/home/bantou` に読み替える。
 - `bantou` の所有の dir の中（`config.json`、`.claude`、SkillVol の mount の指定）は、`vagrant` からは読めず確かめていない（9 章）。
+
+### 移行後の現状（2026-12-25 08:33 UTC に読み取りで確かめた物）
+
+- HOME の分離: `bantou-server` は system unit・`User=bantou`・`HOME=/opt/bantou/server`・`CLAUDE_CONFIG_DIR=/opt/bantou/server/.claude`。`bantou-center` は system unit（`/etc/systemd/system/bantou-center.service`）・`User=bantou`・`HOME=/opt/bantou/center`・`CLAUDE_CONFIG_DIR=/opt/bantou/center/.claude`。どちらも active。`vagrant` の user unit の `bantou-center` は disabled で動いていない。
+- 親: `/opt/bantou` は `bantou:bantou` `755`。`/opt/bantou/server` と `/opt/bantou/center` は `bantou:bantou` `750`。
+- SkillVol: `/opt/bantou/.claude/skills` に mount が在る（`findmnt` で SOURCE `SkillVol`、`fuse`）。`skillvol-agent` は再起動していない（Main PID と起動の時刻 2026-12-24 01:02:32 UTC が移行前と同じ）。unit の path は `/opt/bantou-server`（今は `/opt/bantou/server` への symlink）のまま。mount の中は `vagrant` からは読めず、`SKILL.md` の見え方はこの読み取りでは確かめていない。
+- 未完: JAI の会話の再開。上の 3 行とは別で、まだ済んでいない。
 
 ## 6. 移行（承認の後。停止を伴う）
 
