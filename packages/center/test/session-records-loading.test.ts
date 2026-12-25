@@ -97,7 +97,7 @@ for (const [win, what] of [["a", "止まった削除の続きの間"], ["b", "�
         assert.equal(h.journal(), null);
         await h.shutdown();
         const c2 = await h.boot({ manager: { centerStore: centerStore(h) } });
-        await c2.mgr.setModel("k", "gpt-5.4"); // 次の保存でも消えない（codex の一覧に在る id。一覧に無い物は断る = D115）
+        await c2.mgr.setModel("k", "gpt-6.3-astra"); // 次の保存でも消えない（codex の一覧に在る id。一覧に無い物は断る = D115）
         assert.deepEqual([fileNames(h), listNames(c2.mgr)], [want, want], "起動し直した後");
         op.check(h, "起動し直した後");
       } finally { await h.close(); }

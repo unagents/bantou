@@ -54,7 +54,11 @@ export interface CatalogPreparerDeps {
   backoffBaseMs?: number;
   backoffMaxMs?: number;
   log: (msg: string) => void;
+  /** 採用版の準備が ready になった時に呼ぶ（この Server の対象に合う行）。SDK の台帳への配置に使う（#82）。投げても準備の状態は変えない。 */
+  onReady?: (r: CatalogReady) => void;
 }
+
+export interface CatalogReady { entry: CatalogEntry; artifact: CatalogEntry["artifacts"][number] }
 
 /** 行の対象がこの Server に合うか（libc・runtime は行が指定した時だけ照合）。 */
 export function targetFits(host: Target, row: Target): boolean {
@@ -162,6 +166,7 @@ export function createCatalogPreparer(d: CatalogPreparerDeps): CatalogPreparer {
         s.failures = 0;
         s.state = stateOf(e, "ready");
         d.log(`プラグインを準備した: ${e.pluginId}@${e.pluginVersion}`);
+        try { d.onReady?.({ entry: e, artifact: art }); } catch (x) { d.log(`ready の通知に失敗: ${e.pluginId}@${e.pluginVersion}（${x instanceof Error ? x.message : String(x)}）`); }
         notify();
       },
       (err: unknown) => {

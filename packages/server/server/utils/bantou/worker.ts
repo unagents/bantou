@@ -54,6 +54,11 @@ export interface WorkerDeps {
   config: Config;
   /** plugin（Claude を含む）の registry と許可。launch / reply は全部この入口の plugin の worker で動かす。 */
   agents: AgentHost;
+  /**
+   * その plugin の、今 Server が採用している版と catalog の rev（Center から受けた写しの物。持ち主は daemon）。採用していなければ undefined。
+   * version 2 の launch は、起こす前に selection の pluginVersion / catalogRevision とこれを突き合わせる。省略時は照合しない。
+   */
+  adopted?: (pluginId: string) => { pluginVersion: string; catalogRevision: number } | undefined;
   /** worker の bash 道具の URL（/mcp）。未起動なら undefined。 */
   mcpUrl: () => string | undefined;
   /** cap（parent-id の名前）へ、ふつうの agent-messenger の message を送る（delivery pull、meta 無し）。 */
@@ -98,6 +103,8 @@ export interface WorkerRunInput {
   workerArgs?: string[];
   /** 2.5.0: この worker の agent と model（launch の agentSelection。reply の起こし直しでは記録の物）。無ければ今までの Claude の経路（model / workerArgs）。 */
   agentSelection?: AgentSelection;
+  /** launch の requestId（version 2 の launch。reply の起こし直しでは記録の物）。同じ cap の同じ requestId の launch は 1 回だけ起こす。無ければ今まで通り。 */
+  requestId?: string;
   /** 再開に使う provider の会話の id（plugin の worker。state の物）。 */
   providerSessionId?: string;
   mode: RunMode;
@@ -222,6 +229,11 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
         await mkdir(dirname(logFile), { recursive: true }).catch(() => {});
         await appendFile(logFile, `# ${new Date().toISOString()} mode=${input.mode} session=${input.sessionId}\n`).catch(() => {});
       }
+      // in-process（transport: "sdk" = Kuroco 経由）の agent は Server の process の環境をそのまま持つ。process.env・worker の印は Options へ写さず、config の明示分だけ渡す（空なら plugin 側で省かれる）
+      let inProcess = false;
+      try { inProcess = agents.registry.manifest(plug).transport === "sdk"; } catch { /* 無い id は下の create が投げる */ }
+      const strEnv = (o: Record<string, unknown>): Record<string, string> => Object.fromEntries(Object.entries(o).filter((e): e is [string, string] => typeof e[1] === "string"));
+      const workerEnv = inProcess ? strEnv({ ...config.session.env }) : strEnv({ ...stripNpxEnv(process.env), ...config.session.env, [WORKER_MARK_ENV]: input.workerId });
       const inst = agents.registry.create(plug, agents.deps);
       handle = inst.start(
         {
@@ -229,7 +241,7 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
           cwd: input.dir,
           profileRef: "default",
           modelValue: modelValue ?? null,
-          env: Object.fromEntries(Object.entries({ ...stripNpxEnv(process.env), ...config.session.env, [WORKER_MARK_ENV]: input.workerId }).filter((e): e is [string, string] => typeof e[1] === "string")),
+          env: workerEnv,
           instructions: WORKER_GUIDE,
           mcpServers,
           outputSchema: JSON.parse(WORKER_SCHEMA_JSON) as Record<string, unknown>,
@@ -300,6 +312,14 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
       set.add(p);
     };
     try {
+      // 同じ requestId の launch を別の worker が既に受けている（稼働済み・終了済み・再起動をまたいだ再送）: 起こさない。report も送らない（先の worker の結果が 1 回だけ届く）
+      if (kind === "launch" && input.requestId !== undefined) {
+        const dup = (await states.list(input.parentId)).find((st) => st.request_id === input.requestId && st.worker_id !== input.workerId);
+        if (dup !== undefined) {
+          log(`同じ requestId の launch は起こさない: worker_id=${input.workerId} parent_id=${input.parentId} 先の worker_id=${dup.worker_id}`);
+          return;
+        }
+      }
       // tracker の用意も try の中（例外でも finally で記録を消す）
       const tracker = ensureTracker();
       tracker.setWaiting(false);
@@ -313,10 +333,27 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
           log(`plugin の launch / reply を断る: worker_id=${input.workerId} plugin=${plug} kind=${kind}`);
           // 失敗の知らせも他の経路と同じく、server の停止の待ち（settling）に入れる
           beginSettle();
-          if (!aborted) await send({ status: "failed", content: `worker を起こさなかった（unavailable-plugin）: ${chk.message}` });
+          // 2.6.1: version 2 の選択の launch の断りは、元の requestId を常に載せる。refusal-reason は code の意味が確定する時だけ載せる（model_unknown が退役か、catalog_unavailable が取得失敗かは、この server では判別できないので載せない）。version 1・reply・requestId 無しは従来のまま
+          const reqId = kind === "launch" && selection.version === 2 && input.requestId !== undefined && input.requestId !== "" ? input.requestId : undefined;
+          const reason = chk.code === "auth_missing" ? "auth-missing" as const
+            : chk.code === "probing" ? "preparing" as const
+            // not_allowed は agents.allowed に無いだけで、明示の無効化か許可の範囲外かを区別できないので refusal-reason を載せない（request-id と content だけ。disabled は明示の無効化を確認できた時だけ）
+            : chk.code === "unknown" ? "unsupported" as const
+            : undefined;
+          if (!aborted) await send({ status: "failed", ...(reqId !== undefined ? { "request-id": reqId, ...(reason !== undefined ? { "refusal-reason": reason } : {}) } : {}), content: `worker を起こさなかった（unavailable-plugin）: ${chk.message}` });
           return;
         }
         if (chk.modelValue !== undefined) modelValue = chk.modelValue;
+        // version 2 の launch: 選ばれた版 / rev が、今の採用版 / rev と同じ時だけ起こす（違う版で黙って動かさない）。reply の起こし直しは記録の版のまま動かすので照合しない
+        if (kind === "launch" && selection.version === 2 && deps.adopted !== undefined) {
+          const now = deps.adopted(plug);
+          if (now === undefined || now.pluginVersion !== selection.pluginVersion || now.catalogRevision !== selection.catalogRevision) {
+            log(`版 / rev が合わない launch を断る: worker_id=${input.workerId} plugin=${plug} 指定=${selection.pluginVersion}@${selection.catalogRevision} 採用=${now === undefined ? "無し" : `${now.pluginVersion}@${now.catalogRevision}`}`);
+            beginSettle();
+            if (!aborted) await send({ status: "failed", ...(input.requestId !== undefined && input.requestId !== "" ? { "request-id": input.requestId, "refusal-reason": "revision-unmatched" as const } : {}), content: `worker を起こさなかった（revision-unmatched）: plugin ${plug} の指定 ${selection.pluginVersion}（rev ${selection.catalogRevision}）は、今の採用版${now === undefined ? "に無い" : ` ${now.pluginVersion}（rev ${now.catalogRevision}）と違う`}` });
+            return;
+          }
+        }
       }
       state = {
         worker_id: input.workerId,
@@ -329,6 +366,7 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
         model: modelValue,
         ...(input.workerArgs !== undefined ? { worker_args: input.workerArgs } : {}),
         ...(selection !== undefined ? { agent_selection: selection } : {}),
+        ...(input.requestId !== undefined ? { request_id: input.requestId } : {}),
         ...(input.providerSessionId !== undefined ? { provider_session_id: input.providerSessionId } : {}),
         last_started_at: startedAt,
         last_finished_at: null,
@@ -454,6 +492,8 @@ export function resumeInput(hit: WorkerHit, prompt: string, sender?: string): Wo
     // 起こし直しでも launch の時の workerArgs を付ける（launch の後に画面の値を変えても、その worker の引数は変えない）
     ...(st.worker_args !== undefined ? { workerArgs: st.worker_args } : {}),
     ...(st.agent_selection !== undefined ? { agentSelection: st.agent_selection } : {}),
+    // 起こし直しでも記録の requestId を持ち回る（state は起こす度に入力から書き直すため、落とすと二重起動の照合が効かなくなる）
+    ...(st.request_id !== undefined ? { requestId: st.request_id } : {}),
     ...(st.provider_session_id !== undefined ? { providerSessionId: st.provider_session_id } : {}),
     mode: "resume",
     sessionId: st.session_id,

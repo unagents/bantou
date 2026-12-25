@@ -21,7 +21,8 @@ import { createSessionTokens } from "../src/session-auth.js";
 import { type SavedSession, type SessionManager } from "../src/sessions.js";
 import { createStartedManager as createSessionManager } from "./helpers/started-manager.js";
 import { createJsonListStore, createJsonObjectStore } from "../src/store.js";
-import { claudeStreamOptsFromArgs } from "../src/agents/claude/launch.js";
+import { claudeStreamOptsOf } from "../src/agents/claude/launch.js";
+import type { ClaudeLaunchOptions } from "../src/agents/launch-options.js";
 
 const ROOT = mkdtempSync(join(fileURLToPath(new URL("./", import.meta.url)), ".tmp-w137-"));
 const FAKE = fileURLToPath(new URL("./fixtures/fake-claude-supervisor.mjs", import.meta.url));
@@ -127,8 +128,8 @@ test("W137-2 mcpServers: 共通と session ごとに保存でき、会話の起�
   const l1 = await r.sup.conversationLaunch!("pm1");
   const l2 = await r.sup.conversationLaunch!("pm2");
   assert.ok(l1.ok && l2.ok);
-  const m1 = (JSON.parse(claudeStreamOptsFromArgs(l1.args).mcpConfig!) as { mcpServers: Record<string, any> }).mcpServers;
-  const m2 = (JSON.parse(claudeStreamOptsFromArgs(l2.args).mcpConfig!) as { mcpServers: Record<string, any> }).mcpServers;
+  const m1 = (JSON.parse(claudeStreamOptsOf(l1.options as ClaudeLaunchOptions).mcpConfig!) as { mcpServers: Record<string, any> }).mcpServers;
+  const m2 = (JSON.parse(claudeStreamOptsOf(l2.options as ClaudeLaunchOptions).mcpConfig!) as { mcpServers: Record<string, any> }).mcpServers;
   assert.ok(m1.tools && m1.web, "共通 + session ごと");
   assert.ok(m2.tools && !m2.web, "他の session には session ごとの server は載らない");
   assert.match(m1.tools.env.TOOLS_KEY, /^\$\{BANTOU_MCP_SECRET_\d+\}$/);

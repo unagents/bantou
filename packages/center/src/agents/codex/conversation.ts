@@ -2,13 +2,14 @@
  * codex の会話の道の supervisor の組み立て（記述表 createConversation）と、起動前の関門で使う codex の信頼の記録の読み（記述表 launchTrust）。
  * sessions.ts に在った codexThreadOf・codexConversation と組み立てを移した物で、動きは同じ。
  */
+import { kurocoAgent } from "../kuroco-conversation.js";
 import { join } from "node:path";
 import { createRegistry } from "@agent-hand/bantou-agent-bridge/runtime";
 import { createCodexPlugin, startInteractive } from "@agent-hand/bantou-agent-bridge/plugins/codex";
 import { createAgentConversation } from "../../conversation/agent-conversation.js";
 import { createAttachmentMatcher, codexTurnsOutputs, importHistoryIfEmpty } from "../../conversation/history-import.js";
 import { readSent } from "../../conversation/sent-log.js";
-import { codexAppServerFromArgs, codexTrusts, readCodexTrustedProjects, readCodexWorkspaceWriteNetworkAccess } from "../../conversation/codex-launch.js";
+import { codexAppServerOf, codexTrusts, readCodexTrustedProjects, readCodexWorkspaceWriteNetworkAccess } from "../../conversation/codex-launch.js";
 import type { ConversationSupervisor } from "../../conversation/conversation-supervisor.js";
 import { hostDeps } from "../claude/conversation.js";
 import type { ConversationCreateInput } from "../descriptor.js";
@@ -30,8 +31,12 @@ export function codexLaunchTrust(env: NodeJS.ProcessEnv): { trusts(dir: string):
 export function createCodexConversation(i: ConversationCreateInput): ConversationSupervisor {
   const c = i.overrides;
   // TUI の `--add-dir`（書ける dir を足す）を app-server の sandbox の書ける root に写す
-  const roots = i.addDirs();
-  const { extraArgs, model } = codexAppServerFromArgs(i.launch?.args ?? []);
+  // 起動の組み立てが解決した型付きの option に在ればそれを使う（Issue #126）。無い時（起動の組み立てを通らない道）は呼び手の値
+  const opt = i.launch?.options?.kind === "codex" ? i.launch.options : undefined;
+  const roots = opt?.addDirs ? [...opt.addDirs] : i.addDirs();
+  const permissionMode = opt?.permissionMode ?? i.permissionMode;
+  // 起動の組み立てが解決した型付きの option を変換するだけ（argv は読み直さない。Issue #126）
+  const { extraArgs, model } = codexAppServerOf(opt);
   const codexPath = c?.codexPath ?? (i.launch ? i.launch.command : "codex");
   const attachmentsDir = i.sessionDir ? join(i.sessionDir, "attachments") : undefined;
   const sentLog = i.sessionDir ? join(i.sessionDir, "sent-messages.jsonl") : undefined;
@@ -49,7 +54,8 @@ export function createCodexConversation(i: ConversationCreateInput): Conversatio
   // 契約の包み（registry）を通す。終端 1 回・閉じる上限・event の順は包みが守る（Claude・一時チャットと同じ）
   const reg = createRegistry([{
     manifest: createCodexPlugin().manifest,
-    create: (deps) => ({
+    // Kuroco の Model で動かす時も、契約の包み（registry）と request の組み立ては同じ物を通す（Issue #135）
+    create: (deps) => c?.kuroco ? kurocoAgent(c.kuroco)(deps.approval) : ({
       probe: async () => ({ available: true }),
       start: (req, signal) => startInteractive({ approval: deps.approval, codexPath, ...(c?.codexPrefixArgs ? { prefixArgs: c.codexPrefixArgs } : {}), ...(c?.codexDriverFactory ? { driverFactory: c.codexDriverFactory } : {}), log }, req, signal),
     }),
@@ -67,7 +73,7 @@ export function createCodexConversation(i: ConversationCreateInput): Conversatio
       profileRef: "",
       modelValue: model ?? null,
       env: i.env as Record<string, string>,
-      permissionPolicy: { mode: i.permissionMode },
+      permissionPolicy: { mode: permissionMode },
       ...(i.resumeSessionId ? { resumeRef: i.resumeSessionId } : {}),
       providerOptions: {
         codex: {

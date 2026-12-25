@@ -4,7 +4,7 @@ import { chmod, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PROTOCOL_NAME, type CatalogResponse } from "@agent-hand/bantou-protocol";
-import { buildCatalogQuery, CATALOG_FILE, loadCatalogStore, type CatalogApplyContext } from "../../../../server/utils/bantou/catalog-store";
+import { adoptedFromCopy, buildCatalogQuery, CATALOG_FILE, loadCatalogStore, type CatalogApplyContext } from "../../../../server/utils/bantou/catalog-store";
 
 const C = "center-1";
 const ctx = (over: Partial<CatalogApplyContext> = {}): CatalogApplyContext => ({ pendingRequestId: "r1", center: C, ...over });
@@ -198,5 +198,18 @@ test("catalog: 未対応の schemaVersion・登録外の Center は適用せず�
     assert.equal((await s.apply(C, bad, ctx())).kind, "invalid");
     assert.equal((await s.apply("other", snap(3), ctx())).kind, "discarded");
     assert.equal(s.get()?.revision, 1);
+  });
+});
+
+test("catalog: adoptedFromCopy は写しの中の plugin の版と写しの revision を返す。写し無し・項目無し・契約に合わない項目は undefined", async () => {
+  await withWs(async (ws) => {
+    const s = await loadCatalogStore(ws);
+    assert.equal(adoptedFromCopy(s.get(), "claude"), undefined);
+    assert.equal((await s.apply(C, snap(4, ["claude", "codex"]), ctx())).kind, "applied");
+    assert.deepEqual(adoptedFromCopy(s.get(), "codex"), { pluginVersion: "1.0.0", catalogRevision: 4 });
+    assert.equal(adoptedFromCopy(s.get(), "nope"), undefined);
+    const copy = s.get()!;
+    const broken = { ...copy, body: { plugins: [{ pluginId: "codex" } as unknown as (typeof copy.body.plugins)[number]] } };
+    assert.equal(adoptedFromCopy(broken, "codex"), undefined);
   });
 });

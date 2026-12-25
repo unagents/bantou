@@ -4,7 +4,7 @@ A center sends messages to a server, and the server answers or asks the center. 
 
 ## Meta
 
-Send every message with `meta: {protocol: "bantou", version: "<protocol version>"}`. `version` is the registered protocol version (`protocol.json`, now `2.6.0`). The body field `protocol` is always `"bantou"`.
+Send every message with `meta: {protocol: "bantou", version: "<protocol version>"}`. `version` is the registered protocol version (`protocol.json`, now `2.6.1`). The body field `protocol` is always `"bantou"`.
 
 ## Messages (center to server)
 
@@ -42,3 +42,7 @@ The server keeps the latest `center` per center name (the name of the sender of 
 - A message that does not match one of the 15 shapes above is ignored (this includes every message of protocol 1.x).
 - The peer id changes when a peer re-registers; answers go to the sender's current peer id.
 - Changing this definition requires a new `version` (same name and version with different content is a PROTOCOL_CONFLICT).
+
+## Launch refusal (2.6.1)
+
+When the server does not run a `launch` with a version 2 `agentSelection`, it answers the cap `parent-id` with its ordinary failed report (a plain agent-messenger message, no `meta.protocol`): `{"status":"failed","content":"<text for a person>","request-id":"<the requestId of the launch>","refusal-reason":"preparing"|"revision-unmatched"|"model-retired"|"unsupported"|"fetch-failed"|"disabled"|"auth-missing"}`. `request-id` and `refusal-reason` are optional and present together only in this case; a version 1 launch and the reasons of 2.5.0 (malformed, unknown plugin / model, legacy conflict, unsupported version) keep the report without them. The reader applies a refusal only when `request-id` equals the `requestId` of a launch it is waiting on and `refusal-reason` is one of the seven; anything else is a plain failed report. For `revision-unmatched` the center re-checks with the same `requestId`. No new message and no new ledger: 2.6.0 and 2.6.1 share the wire shape between center and server.

@@ -1,7 +1,7 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { isValidModelId, isValidPluginId, MODEL_PATTERN } from "@agent-hand/bantou-protocol";
-import type { CenterEndpoint, SchemaDiscovery } from "@agent-hand/bantou-protocol";
+import type { AgentSelection, CenterEndpoint, SchemaDiscovery } from "@agent-hand/bantou-protocol";
 import { describeEndpoint, sameEndpoint } from "./center-endpoint.js";
 import type { Logger } from "./log.js";
 import { NO_BROKER_TEXT, type LaunchInput, type ServerLink } from "./server-link.js";
@@ -10,7 +10,7 @@ import type { JsonListStore } from "./store.js";
 import { capSessionName } from "./session-name.js";
 import { serverAllowed } from "./project-settings.js";
 import { brief, readRemoteAgents, type RemoteAgentRecord, type RemoteAgentRef } from "./remote-agent-record.js";
-import { hasSelection, judgeSelection, RemoteAgentRefusal, selectionIn, toAgentSelection, type RemoteAgentRefusalKind } from "./remote-agents.js";
+import { hasSelection, judgeSelection, negotiateSelection, RemoteAgentRefusal, selectionIn, type AdoptedCatalog, type RemoteAgentRefusalKind } from "./remote-agents.js";
 import type { CenterMemoryEvents } from "./memory-events.js";
 
 /** 送る間に選択が替わった（始めから照らし直す）。 */
@@ -256,6 +256,13 @@ export function createRemoteManager(opts: {
    * 記録を読めない・照らせない・相手が入れ替わった・待つ間に選択か範囲が変わった時は 1 通も送らず RemoteAgentRefusal を投げる。1 つも無い session は今までの launch。
    */
   agentSelections?: (owner: string) => RemoteAgentRecord;
+  /**
+   * Center のカタログの今の採用の状態（2.6.0）。選択の plugin がここに採用されていれば、launch の選択を version 2（採用版・catalogRevision・requestId）で送る。
+   * 相手の能力に version 2 が無い・採用が無効の時は 1 通も送らず RemoteAgentRefusal を投げる。採用の無い plugin と、省略時・undefined の時は今までの version 1。呼ぶたびに引く（送る直前の値）。
+   */
+  catalog?: () => AdoptedCatalog | undefined;
+  /** version 2 の launch の requestId を作る。省略時は randomUUID。テスト用。 */
+  newRequestId?: () => string;
   /** session が使ってよい server の指定（server の名前）。undefined = 全部。呼ぶたびに引くので、設定の更新はすぐ効く。 */
   serversOf?: (owner: string) => string[] | undefined;
   /** 外部記憶への書き込み（launch の送信・reply の送信）。省略時は何もしない。 */
@@ -549,7 +556,7 @@ export function createRemoteManager(opts: {
       // launch を作る道は、全部ここで選択を引く。選択（読めない記録も）を 1 つも持たない session は、server を渡されたまま使う（今までと同じ）。
       // 1 つでも持つ session は、選択の在る名前で指された時の他は、先に登録の名前に直す（登録の id のまま引くと、選択を見落として黙って Claude が起動する）
       let server = input.server;
-      let checked: { peerId: string; agentSelection: ReturnType<typeof toAgentSelection> } | undefined;
+      let checked: { peerId: string; agentSelection: AgentSelection; requestId?: string } | undefined;
       let tries = 0;
       // 照らしている間・送る直前に選択が替わっていたら、新しい選択で始めから照らし直す（決まった回数まで。替わり続ける時は settings-changed で断る）
       for (;;) {
@@ -591,7 +598,11 @@ export function createRemoteManager(opts: {
         assertUnchanged();
         if (!now.ok) throw stopped("unreachable", `server「${server}」を照らした後、送る前に相手を確かめられない: ${now.why}。送らない`);
         if (now.peerId !== answer.peerId) throw stopped("unreachable", replacedText(server));
-        checked = { peerId: answer.peerId, agentSelection: toAgentSelection(picked) };
+        // 選択の形（version 1 / 2）を、今聞いた能力と、今のカタログの採用の状態で決める（待ちを挟まない）
+        const n = negotiateSelection(answer.info.workerCapabilities, server, picked, opts.catalog?.(), opts.newRequestId ?? randomUUID);
+        if (!n.ok) throw stopped(n.kind, n.message);
+        checked = { peerId: answer.peerId, agentSelection: n.agentSelection, ...(n.requestId !== undefined ? { requestId: n.requestId } : {}) };
+        if (n.agentSelection.version === 2) log(`remote launch の選択 version 2: parent-id=${parentId} server=${server} plugin=${n.agentSelection.pluginId}@${n.agentSelection.pluginVersion} catalogRevision=${n.agentSelection.catalogRevision} requestId=${n.requestId}`);
         // ここから link.launch が送るまで、待ち（await）を挟まない
       }
       const schema = opts.schema?.();
@@ -599,7 +610,7 @@ export function createRemoteManager(opts: {
       const center = opts.center?.();
       // 候補が 2 個以上の時、旧い server（ws 1 個）と schema の URL が使う host を log に残す（publicHost が無ければ候補の先頭。先頭は interface の並び次第）
       if (center !== undefined && center.hosts.length >= 2) log(`launch の ws・schema の host: ${hostOfUrl(ws)}（候補 ${center.hosts.length} 個: ${center.hosts.join(", ")}。旧い server と schema はこの 1 個だけを使う）`);
-      const launch: LaunchInput = { parentId, ...(model !== undefined ? { model } : {}), prompt: input.prompt, ws, ...(center !== undefined ? { center } : {}), ...(schema !== undefined ? { schema } : {}), ...(workerArgs !== undefined ? { workerArgs } : {}), ...(checked !== undefined ? { agentSelection: checked.agentSelection } : {}) };
+      const launch: LaunchInput = { parentId, ...(model !== undefined ? { model } : {}), prompt: input.prompt, ws, ...(center !== undefined ? { center } : {}), ...(schema !== undefined ? { schema } : {}), ...(workerArgs !== undefined ? { workerArgs } : {}), ...(checked !== undefined ? { agentSelection: checked.agentSelection } : {}), ...(checked?.requestId !== undefined ? { requestId: checked.requestId } : {}) };
       const peerId = checked?.peerId ?? named?.peerId;
       if (peerId === undefined) await link.launch(server, launch, undefined, noNewSelection);
       else {

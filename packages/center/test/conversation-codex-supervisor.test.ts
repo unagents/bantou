@@ -37,6 +37,8 @@ type Extra = {
   resumeSessionId?: string;
   permissionMode?: string;
   roots?: string[];
+  /** 起動の組み立てが解決した型付きの option（Issue #126）。 */
+  launch?: { command: string; options?: { kind: "codex"; model?: string; config: string[]; permissionMode?: string; addDirs?: string[] } };
   networkAccess?: boolean;
   preflight?: (signal: AbortSignal) => Promise<{ ok: true } | { ok: false; reason: string }>;
   onRestart?: (i: { attempt: number; sessionId: string | null }) => void;
@@ -81,6 +83,7 @@ function setup(extra: Extra = {}) {
     env: { ...process.env, CODEX_HOME: home },
     permissionMode: extra.permissionMode ?? "acceptEdits",
     addDirs: () => extra.roots ?? [],
+    ...(extra.launch ? { launch: extra.launch } : {}),
     ...(extra.resumeSessionId ? { resumeSessionId: extra.resumeSessionId } : {}),
     ...(extra.firstMessage ? { firstMessage: extra.firstMessage } : {}),
     onStateChange: (st) => states.push(st),
@@ -258,6 +261,24 @@ test("R35 L7 permission mode を変えた turn/start の workspace-write の net
   await until(() => d.params.some((x) => x.k === "turnStart"));
   assert.equal((d.params.find((x) => x.k === "turnStart")?.p as { sandboxPolicy?: { networkAccess?: boolean } }).sandboxPolicy?.networkAccess, false, "設定が無ければ codex の既定（false）");
   await d.s.stop();
+});
+
+test("#126 型付きの option に許可の方式と参照フォルダが在れば、会話の道は呼び手の値ではなくそれを使う", async () => {
+  const t = setup({ roots: ["/caller/ref"], permissionMode: "acceptEdits", launch: { command: process.execPath, options: { kind: "codex", config: [], permissionMode: "default", addDirs: ["/opt/ref"] } } });
+  await t.s.start();
+  const ts = t.params.find((x) => x.k === "threadStart")?.p as { sandbox?: string; approvalPolicy?: string; config?: { sandbox_workspace_write?: { writable_roots?: string[] } } };
+  assert.equal(ts.approvalPolicy, "untrusted");
+  assert.equal(ts.sandbox, "workspace-write");
+  assert.deepEqual(ts.config?.sandbox_workspace_write?.writable_roots, ["/opt/ref"]);
+});
+
+test("#126 型付きの option に許可の方式と参照フォルダが無ければ、会話の道は呼び手の値を使う", async () => {
+  const t = setup({ roots: ["/caller/ref"], permissionMode: "acceptEdits", launch: { command: process.execPath, options: { kind: "codex", config: [] } } });
+  await t.s.start();
+  const ts = t.params.find((x) => x.k === "threadStart")?.p as { sandbox?: string; approvalPolicy?: string; config?: { sandbox_workspace_write?: { writable_roots?: string[] } } };
+  assert.equal(ts.approvalPolicy, "on-request");
+  assert.equal(ts.sandbox, "workspace-write");
+  assert.deepEqual(ts.config?.sandbox_workspace_write?.writable_roots, ["/caller/ref"]);
 });
 
 test("参照フォルダ（--add-dir）は workspace-write の時だけ thread/start・turn/start の書ける root に載る", async () => {

@@ -1,0 +1,15 @@
+{
+  "name": "@kuroco/contract",
+  "private": true,
+  "version": "0.1.0-rc.2",
+  "type": "module",
+  "main": "dist/src/index.js",
+  "types": "dist/src/index.d.ts",
+  "files": ["dist/src", "fixtures", "README.md"],
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build": "tsc -p tsconfig.json",
+    "test:node": "npm run build && node dist/test/run.js && node dist/test/framework.js",
+    "test:bun": "npm run build && bun dist/test/run.js && bun dist/test/framework.js"
+  }
+}

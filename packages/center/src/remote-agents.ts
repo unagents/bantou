@@ -1,8 +1,9 @@
-import { checkAgentSelection, isValidModelId, isValidPluginId } from "@agent-hand/bantou-protocol";
+import { checkAgentSelection, isValidModelId, isValidPluginId, supportsLaunchSchema } from "@agent-hand/bantou-protocol";
 import type { AgentSelection } from "@agent-hand/bantou-protocol";
 import type { KnownServerInfo, ServerCapabilityEntry, ServerLink } from "./server-link.js";
 import { brief, isPlainName, NAME_MAX, type RemoteAgentItem, type RemoteAgentRecord, type RemoteAgentRef } from "./remote-agent-record.js";
 import type { SessionManager } from "./sessions.js";
+import { isBuiltinKind } from "./agent-catalogs.js";
 
 /**
  * リモートの Server で動かすエージェントとモデルの選択（session × server）。保存と、起動の直前の照合。
@@ -75,6 +76,43 @@ export function judgeSelection(
 
 export function toAgentSelection(sel: { pluginId: string; modelId: string }): AgentSelection {
   return { version: 1, pluginId: sel.pluginId, modelId: sel.modelId };
+}
+
+/** Center のカタログの今の採用の状態（launch の version 2 の選択に載せる版と revision の出所）。 */
+export interface AdoptedCatalog {
+  revision: number;
+  plugins: ReadonlyArray<{ pluginId: string; pluginVersion: string; enabled: boolean }>;
+}
+
+export type NegotiatedSelection =
+  | { ok: true; agentSelection: AgentSelection; /** version 2 の時だけ（launch の requestId）。 */ requestId?: string }
+  | { ok: false; kind: Exclude<JudgedState, "usable" | "unreachable">; message: string };
+
+/**
+ * launch に載せる選択の形を、相手の能力と Center のカタログの採用の状態から決める（2.6.0）。judgeSelection で usable と出た後に呼ぶ。
+ * - カタログに採用の無い plugin（カタログを渡されない時も）: 従来の組み込み（isLegacyBuiltin が true。既定は agent-catalogs の明示の分岐）だけ、今までの version 1。
+ *   それ以外（Kuroco の採用が要る plugin）は、採用版を保証できないので送らない（version 1 へ黙って落とさない）。
+ * - 採用は在るが、カタログの revision が 1 未満: 版を保証できないので送らない。
+ * - カタログに採用の在る plugin: 版を保証する為に version 2（採用版・catalogRevision・requestId）。相手の能力に 2 が無ければ送らない（旧い Server は version 2 を自分では断らず、version 1 では採用版を保証できない）。
+ * - 採用は在るが無効: 送らない。
+ */
+export function negotiateSelection(capabilities: unknown, server: string, sel: { pluginId: string; modelId: string }, catalog: AdoptedCatalog | undefined, newRequestId: () => string, isLegacyBuiltin: (pluginId: string) => boolean = isBuiltinKind): NegotiatedSelection {
+  const adopted = catalog?.plugins.find((p) => p.pluginId === sel.pluginId);
+  if (catalog === undefined || adopted === undefined) {
+    if (isLegacyBuiltin(sel.pluginId)) return { ok: true, agentSelection: toAgentSelection(sel) };
+    return { ok: false, kind: "unknown-plugin", message: `エージェント「${sel.pluginId}」は Center のカタログに採用が無い（${catalog === undefined ? "カタログを読めない" : "項目が無い"}）。組み込みではないので、採用版を保証できない。${NO_SWAP}（カタログで採用するか、選び直す）` };
+  }
+  if (!Number.isSafeInteger(catalog.revision) || catalog.revision < 1) {
+    return { ok: false, kind: "unknown-plugin", message: `Center のカタログの revision（${String(catalog.revision)}）が定まっていない。エージェント「${sel.pluginId}」の採用版 ${adopted.pluginVersion} で動く事を保証できないので${NO_SWAP}` };
+  }
+  if (!adopted.enabled) return { ok: false, kind: "unknown-plugin", message: `エージェント「${sel.pluginId}」は Center のカタログで無効になっている。${NO_SWAP}（有効に戻すか、選び直す）` };
+  if (!supportsLaunchSchema(capabilities, 2)) {
+    return { ok: false, kind: "unsupported-server", message: `server「${server}」は version 2 の選択（採用版の指定）に対応していない。エージェント「${sel.pluginId}」の採用版 ${adopted.pluginVersion} で動く事を保証できないので${NO_SWAP}。Server の更新が要る` };
+  }
+  const v2: AgentSelection = { version: 2, pluginId: sel.pluginId, modelId: sel.modelId, pluginVersion: adopted.pluginVersion, catalogRevision: catalog.revision };
+  const r = checkAgentSelection(capabilities, v2);
+  if (!r.ok) return { ok: false, kind: r.reason, message: `server「${server}」は、エージェント「${sel.pluginId}」/ モデル「${sel.modelId}」の version 2 の選択を受けられない（${r.reason}）。${NO_SWAP}` };
+  return { ok: true, agentSelection: v2, requestId: newRequestId() };
 }
 
 export interface RemoteAgentStatus extends RemoteAgentRef {

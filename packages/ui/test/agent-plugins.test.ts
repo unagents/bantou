@@ -9,7 +9,7 @@ import { createAgentPlugins } from "../composables/agentPlugins";
 const entry = (o: Partial<AgentPluginEntry> = {}): AgentPluginEntry => ({
   pluginId: "p1", enabled: true, source: { type: "https", url: "https://example.test/a/versions.json" }, pluginVersion: "1.0.0", contractVersion: "1",
   execution: { modes: ["worker"], startupTimeoutMs: 1000, settingsSchemaVersion: 1, settings: { n: 3, s: "x", b: false } }, state: "ready", lastError: null,
-  models: [{ id: "m1", displayName: "M1" }, { id: "m2", displayName: "M2", default: true }],
+  models: [{ id: "m1", displayName: "M1" }, { id: "m2", displayName: "M2", default: true }], agentModels: null,
   settingsSchema: { n: { type: "number", default: 1 }, s: { type: "string", default: "" }, b: { type: "boolean", default: false }, e: { type: "string" } },
   lastCheckAt: null, updateError: null, ...o,
 });
@@ -158,6 +158,11 @@ describe("row details", () => {
   test("models mark the default; null before adoption", () => {
     assert.equal(modelsLabel(entry().models), "M1, M2（既定）");
     assert.equal(modelsLabel(null), null);
+    // SDK の台帳（key・value・defaultModel）が在れば、そちらを出す: key が表示名、実名が違う時だけ併記、既定は defaultModel の key
+    const ledger = { models: [{ key: "Fast", value: "m-1" }, { key: "m-2", value: "m-2" }], defaultModel: "m-2" };
+    assert.equal(modelsLabel(entry().models, ledger), "Fast [m-1], m-2（既定）");
+    assert.equal(modelsLabel(null, ledger), "Fast [m-1], m-2（既定）");
+    assert.equal(modelsLabel(entry().models, { models: [], defaultModel: "" }), "M1, M2（既定）");
   });
   test("last check time and update error", () => {
     assert.equal(lastCheckLabel(null), null);

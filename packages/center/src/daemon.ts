@@ -9,8 +9,10 @@ import { migrateAgentsV2, fillDefaultModels, codexExecutableExists } from "./age
 import { bootstrapPluginCatalog, type PluginCatalogHandle } from "./plugin-catalog-bootstrap.js";
 import { createPluginCatalogAdmin } from "./plugin-catalog-admin.js";
 import { startPluginUpdater, type PluginUpdater } from "./plugin-catalog-update.js";
-import { createCenterPluginDistribution, type CenterPluginDistribution } from "./plugin-catalog-distribution.js";
+import { createCenterPluginDistribution, type CenterPluginDistribution, type CenterPluginReady } from "./plugin-catalog-distribution.js";
 import { createCenterKurocoPort } from "./kuroco-port.js";
+import { configureKurocoSdk, createKurocoAgentPlacer, placeReadyKurocoArtifact } from "@agent-hand/bantou-agent-bridge/kuroco";
+import { centerKurocoSdkPolicy } from "./kuroco-sdk.js";
 import { OFFICIAL_PLUGIN_DECLARATIONS } from "./official-plugin-declarations.js";
 import { catalogFor, selectionSourceOf, setClaudeCatalogSource } from "./agent-catalogs.js";
 import { settingsHasToken } from "./agent-home-switch.js";
@@ -255,13 +257,22 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   let pluginCatalog: PluginCatalogHandle | null = null;
   let pluginDistribution: CenterPluginDistribution | null = null;
   let pluginUpdater: PluginUpdater | null = null;
+  // 準備が ready になった、この host で動く成果物を SDK の台帳へ配置する（#82）。SDK の設定が通った時だけ（未設定のまま既定の置き場へ置かない）。失敗は記録だけ。
+  let kurocoSdkReady = false;
+  const kurocoPlacer = createKurocoAgentPlacer();
+  const placeKurocoAgents = ({ plugin, artifact }: CenterPluginReady): void => {
+    if (!kurocoSdkReady) { log(`${plugin.pluginId}@${plugin.pluginVersion} を SDK へ配置しない（SDK が未設定）`); return; }
+    void placeReadyKurocoArtifact({ pluginId: plugin.pluginId, pluginVersion: plugin.pluginVersion, sourceUrl: plugin.source.url, archive: artifact.artifactId, sha256: artifact.sha256 }, kurocoPlacer.place, log);
+  };
   try {
-    pluginDistribution = createCenterPluginDistribution({ kuroco: createCenterKurocoPort({ storeDir: join(stateDir, "kuroco"), catalogSources: () => pluginCatalog?.store?.snapshot().plugins.map((p) => p.source) ?? [], log }), log });
+    pluginDistribution = createCenterPluginDistribution({ kuroco: createCenterKurocoPort({ storeDir: join(stateDir, "kuroco"), catalogSources: () => pluginCatalog?.store?.snapshot().plugins.map((p) => p.source) ?? [], log }), log, onReady: placeKurocoAgents });
     pluginCatalog = bootstrapPluginCatalog({ file: join(stateDir, "agent-plugin-catalog.json"), declarations: OFFICIAL_PLUGIN_DECLARATIONS, prepare: (p) => pluginDistribution!.prepare(p), log });
     for (const p of pluginCatalog.store?.snapshot().plugins ?? []) if (p.enabled && !OFFICIAL_PLUGIN_DECLARATIONS.some((d) => d.pluginId === p.pluginId)) pluginDistribution.ensure(p);
     // 新しい安定版の定期の検知と採用（起動は待たない。公式も追加も enabled の全項目）
     if (pluginCatalog.store) pluginUpdater = startPluginUpdater({ store: pluginCatalog.store, distribution: pluginDistribution, log });
   } catch (e) { log(`実行カタログを開けない: ${e instanceof Error ? e.message : String(e)}`); }
+  // Kuroco の利用側の入口（SDK）へ、この Center の置き場と許す配布元を設定する（#82）。設定だけで、通信も dir の作成もしない。落ちても center は起動する
+  try { configureKurocoSdk(centerKurocoSdkPolicy({ stateDir, catalogSources: () => pluginCatalog?.store?.snapshot().plugins.map((p) => p.source) ?? [], log })); kurocoSdkReady = true; } catch (e) { log(`kuroco の SDK を設定できない: ${e instanceof Error ? e.message : String(e)}`); }
   const trustStore = createTrustStore(join(stateDir, "conversation-trust.json"));
   // 削除の引き継ぎ（定義の削除と session の記録の更新を、journal を通る 1 つの手順で行う。sessions・agentLogin は下で作る）
   const agentHandover = createAgentDeleteHandover({
@@ -587,6 +598,11 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     store: createJsonListStore(join(stateDir, "remotes.json"), log),
     log,
     onSummaryChange: (name) => events.publish({ reason: "remote", name }),
+    // launch の選択の形（version 1 / 2）を決める、カタログの今の採用の状態。送るたびに引く。store が無い間（宣言が空で file も無い・開けなかった）は undefined（従来の組み込みだけ version 1、他は送らない）
+    catalog: () => {
+      const snap = pluginCatalog?.store?.snapshot();
+      return snap === undefined ? undefined : { revision: snap.revision, plugins: snap.plugins.map((p) => ({ pluginId: p.pluginId, pluginVersion: p.pluginVersion, enabled: p.enabled })) };
+    },
     // session ごとの servers（無ければ center 共通）。sessions は先に作ってあるので直接引く
     serversOf: (owner) => sessions.serversOf(owner),
     memoryEvents,

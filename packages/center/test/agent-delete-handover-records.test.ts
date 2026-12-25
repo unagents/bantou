@@ -14,7 +14,7 @@ import { def, HandoverCenter, until, type Row } from "./helpers/handover-center.
 const A1 = def("a-1", "claude", 1, { defaultModelId: "opus" });
 const A2 = def("a-2", "claude", 2, { defaultModelId: "sonnet" });
 const A3 = def("a-3", "claude", 3);
-const CX = def("cx", "codex", 4, { defaultModelId: "gpt-5.4" });
+const CX = def("cx", "codex", 4, { defaultModelId: "gpt-6.3-astra" });
 const codexRow = (name: string, extra: object = {}): Row => ({ name, agent: "codex", agentId: "cx", conversationId: `t-${name}`, ...extra });
 const prev = (r: Row | undefined): string[] => (r?.previousSessions ?? []).map((p: Row) => `${p.agentId}/${p.kind}/${p.providerSessionId}`);
 const names = (h: HandoverCenter): string[] => [...h.main(), ...h.others()].map((r) => r.name).sort();
@@ -90,12 +90,12 @@ test("codex が使えない Mac で、ほかの codex の定義へ移る・claud
   const c = await h.boot();
   await c.port.remove("cx-b"); // codex → codex
   await c.port.remove("a-2"); // claude → codex
-  await c.mgr.setModel("cl", "gpt-5.4");
+  await c.mgr.setModel("cl", "gpt-6.3-astra");
   for (const where of ["変更の後", "起動し直した後"]) {
     assert.deepEqual(h.main(), [], where);
     assert.deepEqual(names(h), ["b1", "cl"], where);
     assert.deepEqual([h.row("b1")!.agentId, prev(h.row("b1"))], ["cx", ["cx-b/codex/t-b1"]], where);
-    assert.deepEqual([h.row("cl")!.agentId, h.row("cl")!.agent, h.row("cl")!.agentConfig.model, prev(h.row("cl"))], ["cx", "codex", "gpt-5.4", ["a-2/claude/c-cl"]], where);
+    assert.deepEqual([h.row("cl")!.agentId, h.row("cl")!.agent, h.row("cl")!.agentConfig.model, prev(h.row("cl"))], ["cx", "codex", "gpt-6.3-astra", ["a-2/claude/c-cl"]], where);
     if (where === "変更の後") await restart(h);
   }
 }));
@@ -119,7 +119,7 @@ test("移った session は、次の起動から新しい種類・モデル・�
   assert.deepEqual([c.regs.get("s")!.agent, c.regs.get("s")!.instructions], ["claude", "旧い定義の指示"]);
   await c.port.remove("a-2");
   assert.equal(c.regs.get("s")!.agent, "codex");
-  assert.equal(c.regs.get("s")!.agentConfig.model, "gpt-5.4");
+  assert.equal(c.regs.get("s")!.agentConfig.model, "gpt-6.3-astra");
   assert.equal(c.regs.get("s")!.instructions, "新しい定義の指示");
   await c.mgr.wake("s");
   await until(() => h.row("s")?.conversationId === "th-1", "codex で起きた会話の id");
@@ -151,11 +151,11 @@ for (const [how, spoil] of Object.entries(breakIt)) {
     await c.mgr.updateSettings("s1", { instructions: "after" });
     await c.mgr.setAgentOption?.("un", "effort", null).catch(() => undefined);
     await c.mgr.setModel("un", "haiku");
-    await c.mgr.setModel("k1", "gpt-5.4");
+    await c.mgr.setModel("k1", "gpt-6.3-astra");
     const check = (where: string): void => {
       assert.deepEqual(names(h), ["k1", "s1", "un"], where);
       assert.deepEqual([h.row("s1")!.agentId, h.row("s1")!.conversationId, h.row("s1")!.settings.instructions, prev(h.row("s1"))], ["a-1", undefined, "after", ["a-2/claude/c1"]], where);
-      assert.deepEqual([h.row("un")!.agentConfig.model, h.row("un")!.conversationId, h.row("k1")!.agentConfig.model], ["haiku", "c-un", "gpt-5.4"], where);
+      assert.deepEqual([h.row("un")!.agentConfig.model, h.row("un")!.conversationId, h.row("k1")!.agentConfig.model], ["haiku", "c-un", "gpt-6.3-astra"], where);
     };
     check("変更の後");
     await restart(h);
@@ -175,7 +175,7 @@ for (const [how, spoil] of Object.entries(breakIt)) {
       await assert.rejects(make("n-bad", "a-1"), /記録を読めていないので/);
       // 読めた側の session は普段どおり使える（sessions.json は保存のたびに書くので、読めない間は変更を全部断る）
       if (file === "agent-sessions.json") await c.mgr.setModel("s1", "haiku");
-      else await assert.rejects(c.mgr.setModel("k1", "gpt-5.4"), /読めなかったので、上書きしない/);
+      else await assert.rejects(c.mgr.setModel("k1", "gpt-6.3-astra"), /読めなかったので、上書きしない/);
       // 定義の削除も、何も書かずに断る
       await assert.rejects(c.port.remove("a-2"), /読めない|壊れている/);
       assert.ok(h.agents().some((a) => a.id === "a-2"));
@@ -327,7 +327,7 @@ test("保留の session を別の定義に替えた後の送信: 選んだ定義
   assert.deepEqual([h.row("s")!.agentId, h.journal(), existsSync(join(h.dir, "agent-homes", "a-2"))], ["a-3", null, false]);
 }));
 test("保留の session のモデルを削除の後に選んだら、同じ種類へ移る時は残し、種類が替わる時は移し先の既定にする", async () => {
-  for (const [target, want] of [[A1, "haiku"], [CX, "gpt-5.4"]] as const) await withCenter("usable", async (h) => {
+  for (const [target, want] of [[A1, "haiku"], [CX, "gpt-6.3-astra"]] as const) await withCenter("usable", async (h) => {
     h.seed({ agents: [target, A2], defaultAgentId: target.id, main: [{ name: "s", agentId: "a-2", agentConfig: { model: "sonnet" }, modelId: "sonnet" }, { name: "t", agentId: "a-2", agentConfig: { model: "sonnet" } }] });
     const c = await h.boot();
     await until(() => ["s", "t"].every((n) => h.row(n)?.conversationId === "s1"), "起きた");

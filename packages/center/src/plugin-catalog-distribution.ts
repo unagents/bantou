@@ -47,7 +47,11 @@ export interface CenterDistributionOptions {
   /** test 用。既定は kurocoHostTarget()。 */
   target?: KurocoTarget;
   log?: (m: string) => void;
+  /** 準備が ready になり、その成果物がこの host の対象に合う時だけ呼ぶ（SDK の台帳への配置に使う。#82）。投げても準備の状態は変えない。 */
+  onReady?: (r: CenterPluginReady) => void;
 }
+
+export interface CenterPluginReady { plugin: CatalogPlugin; artifact: CatalogArtifact }
 
 const DEFAULT_STARTUP_TIMEOUT_MS = 30_000;
 
@@ -83,6 +87,8 @@ export function createCenterPluginDistribution(o: CenterDistributionOptions): Ce
       if (why) throw new Error(`info を採用できない（${why}）`);
       infos.set(key(plugin), info!);
       states.set(plugin.pluginId, { state: "ready", version, error: null });
+      // host で動く成果物だけを知らせる（合う物が無くて最初の対象で info を取った時は知らせない）。通知の失敗で準備を失敗にしない。
+      if (o.onReady && targetMatches(target, art.target)) { try { o.onReady({ plugin, artifact: art }); } catch (e) { o.log?.(`${plugin.pluginId}@${version} の ready の通知に失敗: ${msg(e)}`); } }
     } catch (e) {
       const error = msg(e);
       states.set(plugin.pluginId, { state: "failed", version, error });

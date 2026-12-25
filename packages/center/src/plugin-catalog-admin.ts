@@ -8,6 +8,7 @@ import { atomicWriteSync } from "./atomic-file.ts";
 import type { CenterPluginDistribution } from "./plugin-catalog-distribution.ts";
 import type { PluginUpdateStatus } from "./plugin-catalog-update.ts";
 import type { PluginInstallStatus } from "./plugin-catalog-bootstrap.ts";
+import type { AgentInfo } from "./kuroco-port.ts";
 
 /** 採用の関数（版・成果物・execution を決めて 1 項目を返す）。 */
 export type PluginAdopter = (req: { pluginId: string; source: PluginSource }) => Promise<CatalogPlugin>;
@@ -23,6 +24,8 @@ export interface PluginEntryView {
   lastError: string | null;
   /** 採用した版のモデル（Kuroco の PluginInfo.models: id・displayName・default?）。採用前・info が無い間は null。 */
   models: PluginInfo["models"] | null;
+  /** 利用側（Kuroco SDK）の台帳の照会結果（AgentInfo: models の key・value と defaultModel）。SDK が返した形のまま。台帳に無い・照会の口が無い・照会に失敗した間は null。 */
+  agentModels: AgentInfo | null;
   /** 採用した版の設定（Kuroco の PluginInfo.settings: key → { type, default?, required? }）。 */
   settingsSchema: PluginInfo["settings"] | null;
   /** 新しい版の検知の最後の時刻（epoch ms）。検知していない・採用前は null。 */
@@ -52,6 +55,11 @@ export function createPluginCatalogAdmin(o: {
   retryBaseMs?: number; retryMaxMs?: number;
   /** 新しい版の検知の状態（一覧に最後の時刻と現行維持の理由を出す）。 */
   updater?: { statuses(): PluginUpdateStatus[] };
+  /**
+   * 利用側（Kuroco SDK）の台帳照会（#83）。pluginId から SDK のエージェント名への対応は渡す側が決める（ここでは決めない）。
+   * 読むだけの照会で、loadAgent（登録）・createAgent（起動）を呼ばない物を渡す。無ければ一覧の agentModels は null。
+   */
+  agentModels?: (pluginId: string) => AgentInfo | null;
   log?: (m: string) => void;
 }): PluginCatalogAdmin {
   const { store } = o;
@@ -111,7 +119,10 @@ export function createPluginCatalogAdmin(o: {
       const s = st.get(p.pluginId);
       const d = o.distribution?.status(p);
       const m = o.distribution?.infoOf(p) ?? null;
-      const base = { pluginId: p.pluginId, enabled: p.enabled, source: p.source, pluginVersion: p.pluginVersion, contractVersion: p.contractVersion, execution: p.execution, models: m?.models ?? null, settingsSchema: m?.settings ?? null, lastCheckAt: u?.lastCheckAt ?? null, updateError: u?.lastError ?? null };
+      // 台帳照会の失敗で一覧を止めない（その行だけ null にして log に出す）
+      let am: AgentInfo | null = null;
+      try { am = o.agentModels?.(p.pluginId) ?? null; } catch (e) { o.log?.(`台帳照会に失敗（${p.pluginId}）: ${e instanceof Error ? e.message : String(e)}`); }
+      const base = { pluginId: p.pluginId, enabled: p.enabled, source: p.source, pluginVersion: p.pluginVersion, contractVersion: p.contractVersion, execution: p.execution, models: m?.models ?? null, agentModels: am, settingsSchema: m?.settings ?? null, lastCheckAt: u?.lastCheckAt ?? null, updateError: u?.lastError ?? null };
       if (s) return { ...base, state: s.state, lastError: s.lastError };
       if (d) {
         const need = d.state === "ready" && m ? missingRequired(m.settings, p.execution.settings) : [];
@@ -119,7 +130,7 @@ export function createPluginCatalogAdmin(o: {
       }
       return { ...base, state: o.distribution ? (p.enabled ? "preparing" : "not-installed") : "ready", lastError: null };
     });
-    for (const [pid, q] of pending) plugins.push({ pluginId: pid, enabled: false, source: q.source, pluginVersion: null, contractVersion: null, execution: null, state: q.error ? "failed" : "preparing", lastError: q.error, models: null, settingsSchema: null, lastCheckAt: null, updateError: null });
+    for (const [pid, q] of pending) plugins.push({ pluginId: pid, enabled: false, source: q.source, pluginVersion: null, contractVersion: null, execution: null, state: q.error ? "failed" : "preparing", lastError: q.error, models: null, agentModels: null, settingsSchema: null, lastCheckAt: null, updateError: null });
     plugins.sort((a, b) => (a.pluginId < b.pluginId ? -1 : a.pluginId > b.pluginId ? 1 : 0));
     return { catalogId: c.catalogId, revision: c.revision, plugins };
   }

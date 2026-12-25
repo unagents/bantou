@@ -42,6 +42,7 @@ import type { RemoteSummary } from "./remotes.js";
 import { STAND_IN_STOP_TIMEOUT_MS } from "./stand-in.js";
 import { createLoadGate } from "./load-gate.js";
 import type { ConversationOverrides } from "./agents/descriptor.js";
+import type { KurocoAgentChoice, KurocoLaunchChoice } from "./agents/kuroco-conversation.js";
 import { agentAvailability, agentOf, conversationFactoryFor, descriptorOf, isClaudeKind, probeAgentsFresh, defaultCapabilities } from "./agents/registry.js";
 import type { AgentCapabilities } from "./agents/types.js";
 import { SessionModelError, resolveExplicit, describeStored, launchRefusal, pinStoredModel } from "./session-model.js";
@@ -478,6 +479,11 @@ export function createSessionManager(opts: {
     codexPath?: string;
     codexPrefixArgs?: string[];
     codexDriverFactory?: CodexInteractiveDeps["driverFactory"];
+    /**
+     * Issue #135: Kuroco の SDK の Model で動かす session の、解決済みの agent 名・model の key を返す（正規の台帳・採用版との対応づけは呼ぶ側。ここは表示名・plugin の id から推測しない）。
+     * undefined = 採用していない（今の道のまま）。ok: false = 採用しているが解決できない（起動を断る。旧い道へは落とさない）。会話の起動のたびに 1 回呼ぶ。
+     */
+    kurocoChoice?: (session: { name: string; agent: SavedSession["agent"]; kind: string }) => KurocoLaunchChoice | undefined;
   };
   /** 一時チャットの関門（POST /temp-gate）の URL（この center の loopback の port。待ち受ける前は undefined）。無ければ一時チャットは開けない。 */
   tempGateUrl?: () => string | undefined;
@@ -563,6 +569,14 @@ export function createSessionManager(opts: {
       if (!rec) return gate.loading ? gate.reason : `session が無い: ${name}`;
       if (agentCaps(rec.agent)?.tempChat === false) return `${agentOf(rec.agent)} の session では一時チャットは使えない（claude の session だけ）`;
       if (rec.conversation !== true || !conv.sessions.get(name)) return `会話の表示で動いている claude の session でない: ${name}`;
+      // Issue #135: Kuroco を採用した session の一時チャットは未対応（sub の壁・sub 用の起動の option が Kuroco の実行に掛からない）。旧い道（claude の直接の起動）で黙って開かず、断る。解決が投げた時も断る
+      if (opts.conversation?.kurocoChoice) {
+        try {
+          if (opts.conversation.kurocoChoice({ name: rec.name, agent: rec.agent, kind: agentOf(rec.agent) }) !== undefined) return `Kuroco の実行で動く session では一時チャットはまだ使えない: ${name}`;
+        } catch (e) {
+          return `Kuroco の採用を確かめられないので一時チャットを開けない: ${name} ${e instanceof Error ? e.message : String(e)}`;
+        }
+      }
       // main の次の起動と同じ判定（今の記録の写しに pinModel → launchRefusal。値の無い記録は今の定義の既定で見る。D136）
       return modelRefusalNow(name);
     },
@@ -640,8 +654,34 @@ export function createSessionManager(opts: {
       if (firstText !== undefined) opts.startup?.abort(rec.name);
       return;
     }
+    // Issue #135: Kuroco を採用した session は、外から受け取った解決済みの agent 名・model の key で動かす。解決できない・対象外の時は起動を断る（旧い道へ黙って落とさない）
+    let kuroco: KurocoAgentChoice | undefined;
+    if (c?.kurocoChoice) {
+      const kind: string = agentOf(rec.agent);
+      let kc: KurocoLaunchChoice | undefined;
+      let why: string | undefined;
+      try {
+        kc = c.kurocoChoice({ name: rec.name, agent: rec.agent, kind });
+      } catch (e) {
+        why = `解決に失敗: ${e instanceof Error ? e.message : String(e)}`;
+      }
+      if (kc && !kc.ok) why = kc.error || "agent 名・model の key を解決できない";
+      else if (kc && !kc.agent) why = "agent 名が空";
+      else if (kc && kind !== "claude" && kind !== "codex" && kind !== "jai") why = `${kind} の会話は Kuroco の実行に対応していない`;
+      if (why !== undefined) {
+        log(`会話の起動を組めない（Kuroco の実行を組めない）: ${rec.name} ${why}`);
+        convError.set(rec.name, `起動失敗: Kuroco の実行を組めない: ${why}`);
+        if (spec?.ok) supervisor.conversationRevoke?.(rec.name);
+        if (firstText !== undefined) opts.startup?.abort(rec.name);
+        return;
+      }
+      if (kc?.ok) kuroco = { agent: kc.agent, ...(kc.modelKey ? { modelKey: kc.modelKey } : {}), ...(kc.sdk ? { sdk: kc.sdk } : {}) };
+    }
     // L1: conversationLaunch が出した BANTOU_SESSION_TOKEN（止める時に revoke する）
     if (spec) conv.tokens.add(rec.name);
+    // Issue #126: 許可の方式と参照フォルダは、起動の組み立て（resolveCapLaunchOptions）が決めた値をここで 1 回だけ採る。組み立てを通らない道は記録の値
+    const launchPermissionMode = spec?.permissionMode ?? rec.permissionMode;
+    const launchAddDirs = spec?.addDirs ?? composeAddDirs(common, rec.settings);
     // B15: supervisor の状態と hub の event から今の AgentEvent を作り、daemon の購読者へ流す
     const bridge = createConversationAgentEvents({ publish: (evs) => opts.onConversationAgentEvents?.(rec.name, convStopping.has(rec.name) ? evs.map((e) => (e.type === "turn-ended" && e.outcome === "aborted" ? { ...e, stopped: true as const } : e)) : evs) });
     conv.unsub.get(rec.name)?.();
@@ -687,7 +727,7 @@ export function createSessionManager(opts: {
             cwd,
             ...(migratedLaunch ? { trustAddDirsWithCwd: true, skipOwnerCheck: true } : {}),
             configDirIsHome: !env.CLAUDE_CONFIG_DIR,
-            addDirs: composeAddDirs(common, rec.settings),
+            addDirs: launchAddDirs,
             ...(resumeSessionId ? { resumeSessionId } : {}),
             store: trust,
             broker: askBroker,
@@ -736,14 +776,14 @@ export function createSessionManager(opts: {
       guard: conv.guard,
       hub: conv.hub,
       budget: conv.budget,
-      // 今の TUI の起動と同じ中身（B11b）。引数からの拾い直しは部品が行う
-      ...(spec ? { launch: { command: spec.command, args: spec.args } } : {}),
+      // 今の TUI の起動と同じ中身（B11b）。起動の組み立てが解決した型付きの option を運ぶ（argv は運ばない。Issue #126）
+      ...(spec ? { launch: { command: spec.command, ...(spec.options ? { options: spec.options } : {}) } } : {}),
       cwd,
       env,
-      permissionMode: rec.permissionMode,
+      permissionMode: launchPermissionMode,
       ...(config.remoteControl.claude != null ? { configuredExecutable: config.remoteControl.claude } : {}),
       ...(config.workspace ? { sessionDir: join(config.workspace, rec.name) } : {}),
-      addDirs: () => composeAddDirs(common, rec.settings),
+      addDirs: () => [...launchAddDirs],
       ...(resumeSessionId ? { resumeSessionId } : {}),
       // B12: 起動の指示（リセッション・起床の引継ぎ、app 再起動の確認、承認の知らせの足し）は最初の発言（from は center）
       ...(firstText !== undefined ? { firstMessage: { text: firstText }, onFirstMessage } : {}),
@@ -752,7 +792,7 @@ export function createSessionManager(opts: {
       onSessionId,
       onJaiUsage: (r) => bridge.jaiUsage(r),
       log: (m) => log(m),
-      ...(c ? { overrides: c } : {}),
+      ...(c || kuroco ? { overrides: { ...c, ...(kuroco ? { kuroco } : {}) } } : {}),
     });
     conv.sessions.set(rec.name, s);
     if (firstText !== undefined) firstPending.set(rec.name, s);

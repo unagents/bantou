@@ -14,6 +14,8 @@ import type { InboundMessage } from "@unagents/messenger-client";
 import { startDaemon, type DaemonDeps } from "../../server/server/utils/bantou/daemon";
 import { createAgentHost } from "../../server/server/utils/bantou/agents";
 import { loadConfig } from "../../server/server/utils/bantou/config";
+import { CATALOG_FILE } from "../../server/server/utils/bantou/catalog-store";
+import { CENTERS_FILE } from "../../server/server/utils/bantou/centers";
 import { withFakeClaude } from "../../server/test/helpers/fake-claude";
 import { readRemoteAgents } from "../src/remote-agent-record";
 import { createRemoteManager, type RemoteRecord } from "../src/remotes";
@@ -36,7 +38,8 @@ let picked: { pluginId: string; modelId: string } | undefined;
 /** 在れば、picked の代わりに session の記録の remoteAgents そのもの（読めない記録の場面）。 */
 let rawRecord: { value: unknown } | undefined;
 
-async function rig(opts: { allowed: string[]; legacy?: boolean }) {
+/** v2: Center のカタログの revision と、Server の手元のコピーの revision（どちらも codex 1.0.0 を採用）。在れば選択は version 2 で送られる。 */
+async function rig(opts: { allowed: string[]; legacy?: boolean; v2?: { center: number; server: number } }) {
   const dir = await mkdtemp(join(tmpdir(), "bantou-center-link-"));
   const ws = join(dir, "ws");
   await mkdir(ws, { recursive: true });
@@ -49,6 +52,18 @@ async function rig(opts: { allowed: string[]; legacy?: boolean }) {
     }));
   };
   await writeConfig(opts.allowed);
+  if (opts.v2) {
+    // 登録済みの Center（名前は center 側の client の名前）と、その Center のカタログのコピー。登録が無いと起動時にコピーが捨てられる
+    await writeFile(join(ws, CENTERS_FILE), JSON.stringify({ centers: { "bantou-center-t": { hosts: ["127.0.0.1"], port: 1, token: "t" } } }));
+    await writeFile(join(ws, CATALOG_FILE), JSON.stringify({
+      catalogId: "c", revision: opts.v2.server, center: "bantou-center-t",
+      body: { plugins: [{
+        pluginId: "codex", enabled: true, source: { type: "https", url: "https://127.0.0.1:1/versions.json" }, pluginVersion: "1.0.0",
+        artifacts: [{ target: { os: "linux", cpu: "x64" }, artifactId: "p.tar.gz", sha256: "a".repeat(64) }], contractVersion: "1.0.0",
+        execution: { modes: ["worker"], startupTimeoutMs: 5000, settingsSchemaVersion: 1 },
+      }] },
+    }));
+  }
 
   // loopback の broker: 名前 → 受け口。server 側と center 側の client は、ここを通してだけ話す
   const inbox = new Map<string, (m: InboundMessage) => void>();
@@ -117,7 +132,7 @@ async function rig(opts: { allowed: string[]; legacy?: boolean }) {
   const startServer = async (): Promise<void> => {
     const { host, runs } = await mkHost();
     claudeRuns = runs;
-    daemon = await startDaemon(configPath, { machineId: () => "m", serverVersion: "2.6.0", startMcp: stubMcp, createClient: serverClient, agents: host, cpus: () => 4, loadavg1: () => 0 });
+    daemon = await startDaemon(configPath, { machineId: () => "m", serverVersion: "2.6.0", startMcp: stubMcp, createClient: serverClient, agents: host, cpus: () => 4, loadavg1: () => 0, ...(opts.v2 ? { configureKuroco: (() => {}) as never } : {}) });
     serverName = daemon.name;
   };
   await startServer();
@@ -136,6 +151,7 @@ async function rig(opts: { allowed: string[]; legacy?: boolean }) {
   };
   const link = createServerLink({ name: "bantou-center-t", log: () => {}, clientFactory: () => centerClient });
   let saved: RemoteRecord[] = [];
+  let reqN = 0;
   const manager = createRemoteManager({
     link,
     store: { load: async () => structuredClone(saved), save: async (x: RemoteRecord[]) => void (saved = structuredClone(x)) },
@@ -145,6 +161,7 @@ async function rig(opts: { allowed: string[]; legacy?: boolean }) {
     workerArgs: () => [],
     agentSelections: () => readRemoteAgents(rawRecord ? rawRecord.value : picked && [{ server: serverName, ...picked }]),
     summaryCheckMs: 0,
+    ...(opts.v2 ? { catalog: () => ({ revision: opts.v2!.center, plugins: [{ pluginId: "codex", pluginVersion: "1.0.0", enabled: true }] }), newRequestId: () => `req-${++reqN}`, center: () => ({ hosts: ["127.0.0.1"], port: 1, token: "t" }) } : {}),
   });
   await link.connect();
   await manager.restore();
@@ -385,5 +402,40 @@ test("l. 読めない記録: 名前・id のどちらで指しても launch は 
     const caps = await r.waitCap(1);
     assert.equal(caps[0]!.body.content, "claude done");
     assert.equal("agentSelection" in r.sentLaunches[0]!, false);
+  } finally { await r.done(); }
+});
+
+test("m. version 2（採用版の指定）: Center と Server の採用版・revision が合えば Codex だけが動き、launch に採用版・catalogRevision・requestId が載る", { timeout: 60_000 }, async () => {
+  const r = await rig({ allowed: ["claude", "codex"], v2: { center: 3, server: 3 } });
+  try {
+    pick("codex", "m1");
+    await send(r);
+    const caps = await r.waitCap(1);
+    await quiet();
+    assert.equal(r.caps.length, 1);
+    assert.equal(caps[0]!.body.content, "codex done");
+    assert.equal("request-id" in caps[0]!.body, false);
+    assert.equal(r.claudeRuns().length, 0);
+    assert.equal(r.jaiStarts.length, 0);
+    assert.deepEqual(r.sentLaunches[0]!.agentSelection, { version: 2, pluginId: "codex", modelId: "m1", pluginVersion: "1.0.0", catalogRevision: 3 });
+    assert.equal(r.sentLaunches[0]!.requestId, "req-1");
+  } finally { await r.done(); }
+});
+
+test("n. version 2 で revision が合わない: Server が断り、failed の report が 1 回（request-id と refusal-reason = revision-unmatched）。どのエージェントも動かない", { timeout: 60_000 }, async () => {
+  const r = await rig({ allowed: ["claude", "codex"], v2: { center: 4, server: 3 } });
+  try {
+    pick("codex", "m1");
+    await send(r);
+    const caps = await r.waitCap(1);
+    await quiet();
+    assert.equal(r.caps.length, 1);
+    assert.equal(caps[0]!.body.status, "failed");
+    assert.equal(caps[0]!.body["request-id"], "req-1");
+    assert.equal(caps[0]!.body["refusal-reason"], "revision-unmatched");
+    assert.match(String(caps[0]!.body.content), /worker を起こさなかった/);
+    assert.equal(r.claudeRuns().length, 0);
+    assert.equal(r.jaiStarts.length, 0);
+    assert.equal((r.sentLaunches[0]!.agentSelection as { catalogRevision: number }).catalogRevision, 4);
   } finally { await r.done(); }
 });

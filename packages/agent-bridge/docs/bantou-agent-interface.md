@@ -113,6 +113,7 @@ type AgentInput = { text: string; attachments?: { id: string; path: string; imag
 - 画像を受けられないエージェント（`capabilities.images` が false）では、添付の path を相手に渡す文に足すのは BantouAgent の側（現行の plugin と同じ）。利用側は分岐しない。`user_message` の event の `text` は呼ぶ側が渡した文のままで、足した path は入らない（添付は `attachmentIds`）。
 - MCP の定義をエージェントごとの形式（JSON・TOML）に直すのは BantouAgent の側。
 - `agentOptions` と `permission.mode` を CLI の引数や設定 file に直すのも BantouAgent の側。利用側の共通コードは引数を組まない。
+- モデル・許可の mode を実行の途中で変える口は I/F に作らない（利用者の決め、#103 の 2026-12-22 のコメント）。Bantou がセッションごとに設定を持ち、実行を始めるたび（`start`。Kuroco の SDK では query を作るたび）にその時点の設定を渡す。動いている実行へ効かせる時は `close({restarting})`→`start({resume})` で起こし直す。
 - `signal` の abort は `close()` と同じ意味（5.2）。`ready` が決まる前に `close`・abort された時、`ready` は `ok:false` の `not_running` で決まり、`run_end` の `outcome` は `closed`。`ready` は `released` を待たない。
 
 ### 4.3 実行（run）
@@ -134,8 +135,6 @@ interface AgentRun {
 
   send(input: AgentInput): Promise<SendReceipt>;
   interrupt(): Promise<Result<void>>;
-  setModel(model: string | null): Promise<Result<{ effective: "now" | "next_turn" }>>;
-  setPermissionMode(mode: string): Promise<Result<{ effective: "now" | "next_turn" }>>;
   pendingAsks(): AgentAsk[];
   answerAsk(askId: string, answer: AskAnswer): Result<void>;
   usage(): AgentUsage | null;
@@ -145,8 +144,6 @@ interface AgentRun {
 
 type AgentCapabilities = {
   interrupt: boolean;
-  setModel: "now" | "next_turn" | false;
-  setPermissionMode: "now" | "next_turn" | false;
   /** busy 中の send が今の turn に入るか（false = 後ろに積む） */
   steer: boolean;
   images: boolean;
@@ -275,7 +272,7 @@ type AuthAttempt = { attemptId: string; state: "in_progress" | "needs_code" | "s
 |---|---|---|---|
 | `send` | interactive の starting・idle・busy。starting の間は `ready` だけを待ってから渡す（`events` の読みは待たない） | `accepted` = 相手に渡せた（始まりは待たない）。`started` = turn が始まった／始まらなかった。`queued` = 今の turn の後ろに積んだ | 全部 `accepted:false`。終端（closed・failed）と、待つ間に `ready` が失敗した・`close` された時 = `not_running`（理由は `ready`・`run_end` に在る）。worker の実行 = `unsupported_operation`。渡す前に `interrupt` が来た = `send_interrupted` と `interrupted: true`。動いているのに相手が受け取らない = `timed_out`・`provider_error` |
 | `interrupt` | busy | 今の turn を止める。止まった事は `turn_end` の `interrupted` で分かる | idle と、turn の無い starting = `no_active_turn`（starting で `ready` を待っている `send` は `send_interrupted` で返る）。終端 = `not_running`。発言を渡した後で turn が始まる前 = `turn_starting`（止める指示は届いていない）。未対応 = `unsupported_operation` |
-| `setModel`・`setPermissionMode` | starting・idle・busy。starting の間は `send` と同じに `ready` だけを待ってから行う | `effective` で効く時を返す | 未対応 = `unsupported_operation`（利用側は `resume` 付きの起こし直しに落とす）。終端と、待つ間に `ready` が失敗した・`close` された時 = `not_running` |
+| モデル・許可の mode の変更 | I/F に変える口は無い | Bantou がセッションごとに設定を持ち、次の `start` へその時点の値を渡す | 動いている実行へ効かせる時は `close({restarting})`→`start({resume})`（判断は Bantou） |
 | `answerAsk` | 問いが残っている間 | 最初の 1 回が効く（受け付けたかを同期で返す） | `unknown_ask`・`invalid_request` |
 | `close` | どれでも | `closeGraceMs` だけ穏やかに待ち、過ぎたら強く止める。`run_end` の `outcome` は `closed`。`signal` の abort と、生きている run への `terminate` も同じ（`run_end` は 1 回）。子の片付けまで待つ時は `released` | 終端の後は何もしない |
 
@@ -331,8 +328,8 @@ type AgentErrorCode =
 | 9 | 最初の発言 | `descriptor.ts` の `firstMessage`・`onFirstMessage` | `send`（`starting` の間に呼んでもよく、`ready` を待って渡る）と `started` |
 | 10 | 中断 | `resolvers/conversation.ts:207` | `interrupt` |
 | 11 | 承認・質問・計画 | `agent-conversation.ts:73`（`approvalBridge`）、`resolvers/conversation.ts:82`（`pending`）・`:166`（`answer`） | `ask` の event、`pendingAsks`、`answerAsk` |
-| 12 | 許可の mode の変更 | `resolvers/conversation.ts:179`（`supervisor.setPermissionMode`。`:176` は一時チャットの断り）、`schema-conversation.ts:86` | `setPermissionMode` |
-| 13 | モデルの変更 | `schema-mutation.ts:53`（`setSessionModel`。`restart`・`interrupt`）、`resolvers/conversation.ts:192`（`supervisor.setModel`）、`supervisor.ts:294` | `setModel`。未対応は `close({restarting})`→`start({resume})` |
+| 12 | 許可の mode の変更 | `resolvers/conversation.ts:179`（`supervisor.setPermissionMode`。`:176` は一時チャットの断り）、`schema-conversation.ts:86` | 口は無い。Bantou がセッションの設定を替え、次の `start` の `permission.mode` へ渡す。動いている実行へは `close({restarting})`→`start({resume})` |
+| 13 | モデルの変更 | `schema-mutation.ts:53`（`setSessionModel`。`restart`・`interrupt`）、`resolvers/conversation.ts:192`（`supervisor.setModel`）、`supervisor.ts:294` | 口は無い。Bantou がセッションの設定を替え、次の `start` へその時点のモデルを渡す。動いている実行へは `close({restarting})`→`start({resume})` |
 | 14 | 停止・起こし直し・眠り・リセッション | `agent-conversation.ts:385`（`handle.close`）、`schema-mutation.ts:40-51`、`sessions.ts:797`（`s.stop`）・`:972-989`（区切りと、引き継げない時の新しい会話での起こし直し） | `close`、`start({resume})`／新しい会話。区切り（divider）は Bantou |
 | 15 | 予期しない終了からの復帰 | `supervisor.ts:13`（resume で 1 回）、`onRestart` | `restarted` の event、`state` |
 | 16 | 使用量 | `conversation/agent-events.ts:17`（`context`）、`descriptor.ts` の `onJaiUsage`、`usage-wiring.ts:12` | `usage` の event、`run.usage()` |
@@ -409,8 +406,8 @@ type AgentErrorCode =
 | `center/src/sessions.ts:576`・`:3007`（`s.send`） | center（知らせ・main への送り） | 発言を会話へ入れる | text・送り手 | 受け取ったかの真偽。`user_message` を hub に入れる | 入らない時は false（`:576` は理由の文を返す） | 入力の lock では止めない | `send` |
 | `center/src/graphql/resolvers/conversation.ts:148`（`supervisor.send`） | 画面の `sendMessage` | 発言・追加の発言・添付を送る | text・添付 | `ok`・`not_running`（`sendOutcome` が在れば `interrupted`・`refused` も）。busy 中は `steer` で今の turn に入るか列に積む | `:136` 動いていない、入力の lock は `locked` | 返事の上限は `DEFAULT_SEND_TIMEOUT_MS` | `send`（`accepted`・`queued`・`interrupted`）。lock は Bantou |
 | `center/src/graphql/resolvers/conversation.ts:207`（`supervisor.interrupt`） | 画面の中断 | 今の turn を止める | 無し | `ControlResult` | `unsupported`・`error`・`timeout`・`exited`・`cancelled`・`not_sent` | turn が始まる前は渡らない（`undelivered`） | `interrupt`・`turn_end` の `interrupted` |
-| `center/src/graphql/schema-mutation.ts:53`（`setSessionModel`）、`center/src/graphql/resolvers/conversation.ts:192`（`supervisor.setModel`）、`center/src/agents/jai/supervisor.ts:294` | 画面のモデルの変更 | モデルを変える | モデル・`restart`・`interrupt` | 効く時は `capabilities.setModel`（`now`・`next_turn`）。未対応は続きからの起こし直し | `not_sent`（`set_model`）ほか `ControlResult` | 同上 | `setModel`（`effective`）。起こし直しの判断は Bantou |
-| `center/src/graphql/resolvers/conversation.ts:179`（`supervisor.setPermissionMode`。`:176` は一時チャットの断り） | 画面の許可の変更 | 許可の mode を変える | mode | `ControlResult` | 一時チャットは `temp_chat_fixed_…` で断る（Bantou の決まり） | 同上 | `setPermissionMode` |
+| `center/src/graphql/schema-mutation.ts:53`（`setSessionModel`）、`center/src/graphql/resolvers/conversation.ts:192`（`supervisor.setModel`）、`center/src/agents/jai/supervisor.ts:294` | 画面のモデルの変更 | モデルを変える | モデル・`restart`・`interrupt` | I/F に変える口は無い。続きからの起こし直しで、次の `start` へその時点のモデルを渡す | `not_sent`（`set_model`）ほか `ControlResult` | 同上 | 口は無い（`close({restarting})`→`start({resume})`）。起こし直しの判断は Bantou |
+| `center/src/graphql/resolvers/conversation.ts:179`（`supervisor.setPermissionMode`。`:176` は一時チャットの断り） | 画面の許可の変更 | 許可の mode を変える | mode | `ControlResult` | 一時チャットは `temp_chat_fixed_…` で断る（Bantou の決まり） | 同上 | 口は無い（次の `start` の `permission.mode` へ渡す。動いている実行へは `close({restarting})`→`start({resume})`） |
 | `center/src/graphql/resolvers/conversation.ts:82`（`askBroker.pending`）・`:166`（`askBroker.answer`） | 画面の問いの表示・答え | 承認・質問・計画の問いを出し、答えを返す | askId・答え（allow・deny・answer・remember） | 最初の 1 回が効く。誰が答えたかを記録 | 無い問い・片付いた問い | 実行が終わると残りは取り消し（`ASK_RUN_ENDED`） | `ask`・`answerAsk`・`ask_resolved`。先着・記録は Bantou（ask-broker） |
 | `center/src/sessions.ts:797`（`s.stop`） | 停止・眠り・再起動・リセッション | 会話を止める | `restarting`（続きから起こし直す為か） | state が stopped。途切れた turn に印 | 投げずに済ませる | 穏やかに待つ上限は `CONVERSATION_CLOSE_GRACE_MS` | `close`・`run_end` |
 | `center/src/sessions.ts:3003`（`inputLocked`）・`:3127`（`convSup.state`。`:3126` で会話の supervisor を取る） | 画面・GraphQL | 状態と入力の可否を出す | 無し | `SupervisorState`・真偽 | 無し | 状態が変わるたび | `state` の event。lock は Bantou |

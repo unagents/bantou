@@ -97,7 +97,7 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-function setup(workerArgs?: () => string[] | undefined, realLink?: ServerLink) {
+function setup(workerArgs?: () => string[] | undefined, realLink?: ServerLink, v2?: { catalog?: () => import("../src/remote-agents.js").AdoptedCatalog | undefined; newRequestId?: () => string }) {
   const fs = fakeSupervisor();
   const store = createJsonListStore<SavedSession>(join(dir, "sessions.json"), () => {});
   const centerStore = createJsonObjectStore<ProjectSettings>(join(dir, "center-settings.json"), () => {});
@@ -123,6 +123,8 @@ function setup(workerArgs?: () => string[] | undefined, realLink?: ServerLink) {
     agentSelections: (o) => sessions.remoteAgentRecordOf(o),
     serversOf: (o) => sessions.serversOf(o),
     summaryCheckMs: 0,
+    ...(v2?.catalog ? { catalog: v2.catalog } : {}),
+    ...(v2?.newRequestId ? { newRequestId: v2.newRequestId } : {}),
   });
   return { ...fl, ...fs, sessions, remoteAgents, remotes, events, settled, managerLogs: logs, replies, tracker, time };
 }
@@ -1182,3 +1184,101 @@ for (const start of [false, true]) {
     console.log(rows.join("\n"));
   });
 }
+
+// 2.6.0: launch の選択の version 2（採用版・catalogRevision・requestId）。Center のカタログに採用の在る plugin だけ version 2 で送る。
+const CAPS2: WorkerCapabilities = { ...CAPS, launchSchemaVersions: [1, 2] };
+const catalogOf = (revision: number, plugins: Array<[string, string, boolean]>) => ({ revision, plugins: plugins.map(([pluginId, pluginVersion, enabled]) => ({ pluginId, pluginVersion, enabled })) });
+
+test("version 2: カタログに採用の在る plugin は、採用版・catalogRevision・requestId を付けて送る。カタログは送るたびに引き、requestId は launch ごとに別", async () => {
+  let cat = catalogOf(7, [["claude", "1.2.3", true]]);
+  let n = 0;
+  const a = setup(() => ["--verbose"], undefined, { catalog: () => cat, newRequestId: () => `req-${++n}` });
+  a.answers.s1 = withCaps(CAPS2, "2.6.0");
+  await a.sessions.create({ name: "p1" });
+  await a.remoteAgents.save("p1", "s1", "claude", "sonnet");
+  await a.remotes.send({ owner: "p1", server: "s1", prompt: "go" });
+  assert.deepEqual(a.launches, [{ server: "s1", arg: { parentId: "p1-cap", prompt: "go", ws: WS, agentSelection: { version: 2, pluginId: "claude", modelId: "sonnet", pluginVersion: "1.2.3", catalogRevision: 7 }, requestId: "req-1" } }]);
+  assert.ok(a.managerLogs.some((l) => l.includes("version 2") && l.includes("claude@1.2.3") && l.includes("catalogRevision=7") && l.includes("requestId=req-1")), "version 2 で送った事を log に出す");
+  cat = catalogOf(8, [["claude", "1.3.0", true]]);
+  await a.remotes.send({ owner: "p1", server: "s1", prompt: "again" });
+  assert.equal(a.launches.length, 2);
+  assert.deepEqual(a.launches[1]?.arg.agentSelection, { version: 2, pluginId: "claude", modelId: "sonnet", pluginVersion: "1.3.0", catalogRevision: 8 });
+  assert.equal(a.launches[1]?.arg.requestId, "req-2");
+});
+
+test("version 2: requestId を作る口を渡さなければ UUID", async () => {
+  const a = setup(undefined, undefined, { catalog: () => catalogOf(1, [["claude", "1.0.0", true]]) });
+  a.answers.s1 = withCaps(CAPS2, "2.6.0");
+  await a.sessions.create({ name: "p1" });
+  await a.remoteAgents.save("p1", "s1", "claude", "opus");
+  await a.remotes.send({ owner: "p1", server: "s1", prompt: "go" });
+  assert.match(String(a.launches[0]?.arg.requestId), /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  assert.equal(a.launches[0]?.arg.agentSelection?.version, 2);
+});
+
+test("version 2: 採用は在るが相手の能力に version 2 が無ければ 0 通（version 1 に落とさない）", async () => {
+  const a = setup(undefined, undefined, { catalog: () => catalogOf(7, [["claude", "1.2.3", true]]), newRequestId: () => "req-x" });
+  a.answers.s1 = withCaps(CAPS); // launchSchemaVersions が無い（2.5.0 の Server）
+  a.answers.s2 = withCaps({ ...CAPS, launchSchemaVersions: [1] }, "2.6.0");
+  await a.sessions.create({ name: "p1" });
+  await a.remoteAgents.save("p1", "s1", "claude", "sonnet");
+  await a.remoteAgents.save("p1", "s2", "claude", "sonnet");
+  await refused(a.remotes.send({ owner: "p1", server: "s1", prompt: "go" }), "unsupported-server");
+  await refused(a.remotes.send({ owner: "p1", server: "s2", prompt: "go" }), "unsupported-server");
+  assert.deepEqual(a.launches, []);
+});
+
+test("version 2: 採用が無効なら 0 通。採用の無い plugin と、カタログが undefined の時は今までの version 1（requestId なし）", async () => {
+  let cat: ReturnType<typeof catalogOf> | undefined = catalogOf(7, [["claude", "1.2.3", false]]);
+  const a = setup(undefined, undefined, { catalog: () => cat, newRequestId: () => "req-x" });
+  a.answers.s1 = withCaps(CAPS2, "2.6.0");
+  a.answers.s2 = withCaps(CAPS2, "2.6.0");
+  await a.sessions.create({ name: "p1" });
+  await a.remoteAgents.save("p1", "s1", "claude", "sonnet");
+  await a.remoteAgents.save("p1", "s2", "codex", "gpt-x");
+  await refused(a.remotes.send({ owner: "p1", server: "s1", prompt: "go" }), "unknown-plugin");
+  assert.deepEqual(a.launches, []);
+  // codex はカタログに採用が無い → version 1
+  await a.remotes.send({ owner: "p1", server: "s2", prompt: "go" });
+  assert.deepEqual(a.launches.map((l) => [l.server, l.arg.agentSelection, l.arg.requestId]), [["s2", { version: 1, pluginId: "codex", modelId: "gpt-x" }, undefined]]);
+  assert.ok(!("requestId" in a.launches[0]!.arg), "version 1 の launch に requestId の項目を作らない");
+  // カタログが引けない（undefined）→ version 1
+  cat = undefined;
+  await a.remotes.send({ owner: "p1", server: "s1", prompt: "go" });
+  assert.deepEqual(a.launches[1]?.arg.agentSelection, { version: 1, pluginId: "claude", modelId: "sonnet" });
+  assert.ok(!("requestId" in a.launches[1]!.arg));
+});
+
+test("version 2: 選択の無い session の launch は、カタログを渡しても今までと同じ（agentSelection も requestId も無い）", async () => {
+  const a = setup(() => ["--verbose"], undefined, { catalog: () => catalogOf(7, [["claude", "1.2.3", true]]), newRequestId: () => "req-x" });
+  a.answers.s1 = withCaps(CAPS2, "2.6.0");
+  await a.sessions.create({ name: "p1" });
+  await a.remotes.send({ owner: "p1", server: "s1", prompt: "go" });
+  assert.equal(a.launches.length, 1);
+  assert.ok(!("agentSelection" in a.launches[0]!.arg) && !("requestId" in a.launches[0]!.arg));
+});
+
+// Sam の判断（2026-12-24T00:57:46Z）: version 1 は従来の組み込みの互換経路だけ。Kuroco の採用が要る plugin を、カタログ未提供・項目無し・revision 0 で version 1 へ黙って落とさない。
+test("version 2: 組み込みでない plugin は、カタログ未提供・項目無しなら送らない。採用が在っても revision が 1 未満なら送らない。組み込みは今までの version 1", async () => {
+  const { negotiateSelection } = await import("../src/remote-agents.js");
+  let ids = 0;
+  const rid = (): string => `req-${++ids}`;
+  const ext = { pluginId: "acme-agent", modelId: "m1" };
+  for (const cat of [undefined, catalogOf(7, [["claude", "1.2.3", true]]), catalogOf(0, [])]) {
+    const r = negotiateSelection(CAPS2, "s1", ext, cat, rid);
+    assert.equal(r.ok, false, `組み込みでない plugin を version 1 で通した: ${JSON.stringify(cat)}`);
+    if (!r.ok) { assert.equal(r.kind, "unknown-plugin"); assert.ok(r.message.includes("acme-agent")); }
+  }
+  for (const sel of [ext, { pluginId: "claude", modelId: "sonnet" }]) {
+    const r = negotiateSelection(CAPS2, "s1", sel, catalogOf(0, [[sel.pluginId, "1.0.0", true]]), rid);
+    assert.equal(r.ok, false, `revision 0 の採用を通した: ${sel.pluginId}`);
+  }
+  for (const pluginId of ["claude", "codex", "jai"]) {
+    for (const cat of [undefined, catalogOf(7, [])]) {
+      assert.deepEqual(negotiateSelection(CAPS2, "s1", { pluginId, modelId: "m" }, cat, rid), { ok: true, agentSelection: { version: 1, pluginId, modelId: "m" } });
+    }
+  }
+  // 組み込みかどうかは渡した口で決まる（名前から推定しない）
+  assert.equal(negotiateSelection(CAPS2, "s1", { pluginId: "claude", modelId: "m" }, undefined, rid, () => false).ok, false);
+  assert.equal(ids, 0, "断る時・version 1 の時に requestId を作らない");
+});

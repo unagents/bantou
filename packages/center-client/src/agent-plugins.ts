@@ -22,6 +22,8 @@ export interface AgentPluginEntry {
   lastError: string | null;
   /** The adopted version's manifest models (the manifest is the source of truth). null before adoption. */
   models: AgentPluginModels | null;
+  /** The Kuroco SDK ledger's answer for this agent (key / value / defaultModel), as the SDK returns it. null if not in the ledger. */
+  agentModels: AgentPluginAgentModels | null;
   /** The adopted version's manifest settings schema. null before adoption. */
   settingsSchema: AgentPluginSettingsSchema | null;
   /** Last time a newer version was looked for (epoch ms). null if never / not adopted. */
@@ -31,6 +33,8 @@ export interface AgentPluginEntry {
 }
 /** Kuroco's ModelInfo (provisional contract): `default` may be absent on every model, and the list may be empty. */
 export type AgentPluginModels = { id: string; displayName: string; default?: boolean }[];
+/** Kuroco SDK's AgentInfo (rc.2): `key` is the unique reference key that doubles as the display name, `value` is the real model name (may repeat), `defaultModel` is a key. */
+export type AgentPluginAgentModels = { models: { key: string; value: string }[]; defaultModel: string };
 /** Kuroco's settings: key -> definition (no enum, `default` optional, `required` optional). */
 export type AgentPluginSettingsSchema = Record<string, { type: "string" | "number" | "boolean"; default?: string | number | boolean; required?: boolean; values?: (string | number | boolean)[] }>;
 export type AgentPluginSettingField = { key: string } & AgentPluginSettingsSchema[string];
@@ -40,7 +44,7 @@ export interface AgentPluginCatalog {
   plugins: AgentPluginEntry[];
 }
 
-const FIELDS = "catalogId revision plugins { pluginId enabled source pluginVersion contractVersion execution state lastError models settingsSchema lastCheckAt updateError }";
+const FIELDS = "catalogId revision plugins { pluginId enabled source pluginVersion contractVersion execution state lastError models agentModels settingsSchema lastCheckAt updateError }";
 
 export const AGENT_PLUGIN_CATALOG_QUERY = `query AgentPluginCatalog { agentPluginCatalog { ${FIELDS} } }`;
 export const ADD_AGENT_PLUGIN_MUTATION = `mutation AddAgentPlugin($pluginId: String!, $source: JSON!) { addAgentPlugin(pluginId: $pluginId, source: $source) { ${FIELDS} } }`;

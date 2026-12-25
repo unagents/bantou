@@ -107,7 +107,7 @@ test("使えない plugin（実行 file が無い）は理由つきで断り、s
     await host.start();
     const caps = host.workerCapabilities();
     host.stop();
-    assert.deepEqual(caps, { launchSchemaVersion: 1, agents: [] });
+    assert.deepEqual(caps, { launchSchemaVersion: 1, launchSchemaVersions: [1, 2], agents: [] });
     const chk = host.check("claude", undefined, { requireModel: false });
     assert.equal(chk.ok, false);
   } finally { dropStateStore(ws); await rm(ws, { recursive: true, force: true }); }

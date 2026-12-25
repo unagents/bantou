@@ -36,7 +36,7 @@ codexD.probe = async () => ({ ok: true, path: "/fake/codex", source: "config" })
 after(() => { codexD.probe = realCodexProbe; });
 let n = 0;
 /** 1 つの center。center を作り直す時は同じ dir・定義で newCenter を呼ぶ（記録は file に残る）。 */
-function world(defs: Record<string, Def> = { claude: { kind: "claude", name: "claude", defaultModelId: "sonnet" }, "a-c2": { kind: "claude", name: "claude2", defaultModelId: "haiku" }, codex: { kind: "codex", name: "codex", defaultModelId: "gpt-5.4" } }) {
+function world(defs: Record<string, Def> = { claude: { kind: "claude", name: "claude", defaultModelId: "sonnet" }, "a-c2": { kind: "claude", name: "claude2", defaultModelId: "haiku" }, codex: { kind: "codex", name: "codex", defaultModelId: "gpt-6.3-astra" } }) {
   const dir = join(ROOT, `w${++n}`);
   const argvLog = join(dir, "argv.log");
   const codexLog = join(dir, "codex.log");
@@ -247,7 +247,7 @@ test("claude 10: 一覧に無い名前への変更は断られ、表示も起動
   await mgr.create({ name: "a", model: "opus" });
   await settle(w, mgr, "a", 1);
   await assert.rejects(mgr.setModel("a", "nope", { restart: true, interrupt: true }), (e: Error & { code?: string }) => e.code === "unknown_model");
-  await assert.rejects(mgr.setModel("a", "gpt-5.4", { restart: true, interrupt: true }), (e: Error & { code?: string }) => e.code === "wrong_plugin");
+  await assert.rejects(mgr.setModel("a", "gpt-6.3-astra", { restart: true, interrupt: true }), (e: Error & { code?: string }) => e.code === "wrong_plugin");
   assert.deepEqual(shown(mgr, "a"), ["opus", "OVERRIDE", true]);
   assert.equal(w.launches().length, 1, "起こし直していない");
   mgr = await w.rebuild();
@@ -344,9 +344,9 @@ test("codex 11（1・2・5・6）: 既定 → 替える → 既定に戻す → 
   await mgr.create({ name: "c", agentId: "codex" });
   await codexStarted(w, 1);
   // 1: 既定
-  assert.deepEqual(codexShown(mgr, "c"), ["gpt-5.4", "DEFAULT", true]);
-  assert.equal(w.codexThreadModels()[0], "gpt-5.4");
-  assert.equal(await codexTurn(w, mgr, "c"), "gpt-5.4");
+  assert.deepEqual(codexShown(mgr, "c"), ["gpt-6.3-astra", "DEFAULT", true]);
+  assert.equal(w.codexThreadModels()[0], "gpt-6.3-astra");
+  assert.equal(await codexTurn(w, mgr, "c"), "gpt-6.3-astra");
   // 1: 別のモデルへ（起こし直す）
   await mgr.setModel("c", other, { restart: true, interrupt: true });
   await codexStarted(w, 2);
@@ -362,9 +362,9 @@ test("codex 11（1・2・5・6）: 既定 → 替える → 既定に戻す → 
   // 2: 既定に戻す
   await mgr.setModel("c", null, { restart: true, interrupt: true });
   await codexStarted(w, 4);
-  assert.deepEqual(codexShown(mgr, "c"), ["gpt-5.4", "DEFAULT", true]);
-  assert.equal(w.codexThreadModels()[3], "gpt-5.4");
-  assert.equal(await codexTurn(w, mgr, "c"), "gpt-5.4");
+  assert.deepEqual(codexShown(mgr, "c"), ["gpt-6.3-astra", "DEFAULT", true]);
+  assert.equal(w.codexThreadModels()[3], "gpt-6.3-astra");
+  assert.equal(await codexTurn(w, mgr, "c"), "gpt-6.3-astra");
   // 5: 眠っている間に替えて起こす
   await mgr.sleep("c");
   await mgr.setModel("c", other, { restart: true });
@@ -375,14 +375,14 @@ test("codex 11（1・2・5・6）: 既定 → 替える → 既定に戻す → 
   assert.deepEqual(codexShown(mgr, "c"), [other, "OVERRIDE", true]);
   assert.equal(await codexTurn(w, mgr, "c"), other);
   // 6: 切り替え（同じ種類 = 移し先の既定。codex の定義をもう 1 つ）
-  w.defs["a-cx2"] = { kind: "codex", name: "codex2", defaultModelId: "gpt-5.4" };
+  w.defs["a-cx2"] = { kind: "codex", name: "codex2", defaultModelId: "gpt-6.3-astra" };
   await mgr.setAgent("c", "a-cx2", { refusal: () => null });
-  assert.deepEqual(codexShown(mgr, "c"), ["gpt-5.4", "DEFAULT", true]);
+  assert.deepEqual(codexShown(mgr, "c"), ["gpt-6.3-astra", "DEFAULT", true]);
   mgr = await w.rebuild();
   const n = w.codexThreadModels().length;
   await codexStarted(w, n);
-  assert.equal(w.codexThreadModels()[n - 1], "gpt-5.4", JSON.stringify(w.codexThreadModels()));
-  assert.equal(await codexTurn(w, mgr, "c"), "gpt-5.4");
+  assert.equal(w.codexThreadModels()[n - 1], "gpt-6.3-astra", JSON.stringify(w.codexThreadModels()));
+  assert.equal(await codexTurn(w, mgr, "c"), "gpt-6.3-astra");
 });
 
 test("codex 12: 一覧の取り直しで今のモデルが一覧から消える → 表示は「一覧に無い」、走っている起動は今までの値（作り直した後の起動は launch-found に控え）", async () => {
@@ -459,15 +459,15 @@ test("claude → codex → claude と種類を替える（それぞれの既定�
   await settle(w, mgr, "a", 1);
   await mgr.sleep("a");
   await mgr.setAgent("a", "codex", { acknowledgeNewConversation: true, refusal: () => null });
-  assert.deepEqual(codexShown(mgr, "a"), ["gpt-5.4", "DEFAULT", true]);
+  assert.deepEqual(codexShown(mgr, "a"), ["gpt-6.3-astra", "DEFAULT", true]);
   await mgr.wake("a");
   await codexStarted(w, 1);
-  assert.equal(w.codexThreadModels()[0], "gpt-5.4");
-  assert.equal(await codexTurn(w, mgr, "a"), "gpt-5.4");
+  assert.equal(w.codexThreadModels()[0], "gpt-6.3-astra");
+  assert.equal(await codexTurn(w, mgr, "a"), "gpt-6.3-astra");
   mgr = await w.rebuild();
   await codexStarted(w, 2);
-  assert.deepEqual(codexShown(mgr, "a"), ["gpt-5.4", "DEFAULT", true]);
-  assert.equal(w.codexThreadModels()[1], "gpt-5.4");
+  assert.deepEqual(codexShown(mgr, "a"), ["gpt-6.3-astra", "DEFAULT", true]);
+  assert.equal(w.codexThreadModels()[1], "gpt-6.3-astra");
   await mgr.sleep("a");
   await mgr.setAgent("a", "claude", { acknowledgeNewConversation: true, refusal: () => null });
   assert.deepEqual(codexShown(mgr, "a"), ["sonnet", "DEFAULT", true]);

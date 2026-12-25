@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { hostname, loadavg } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { startBroker } from "@unagents/messenger-broker";
 import { createMessengerClient } from "@unagents/messenger-client";
 import type { InboundMessage, MessengerClient } from "@unagents/messenger-client";
@@ -13,16 +13,19 @@ import {
   isCenterEndpoint,
   parseLaunch,
   checkAgentSelection,
+  isCatalogEntry,
   type CenterEndpoint,
   type WorkerCapabilities,
   type MaxParallelState,
   type ServerMessage,
+  type LaunchRefusalReason,
 } from "@agent-hand/bantou-protocol";
+import { configureKurocoSdk, createKurocoAgentPlacer, placeReadyKurocoArtifact, type KurocoAgentPlacer, type KurocoSdkPolicy } from "@agent-hand/bantou-agent-bridge/kuroco";
 import { createAgentHost, type AgentHost } from "./agents";
 import { createCenterAsker, describeCenter, loadCenterBook } from "./centers";
 import { createCatalogSync, createReconnectWatch, type CatalogSync, type PrepareStates } from "./catalog-sync";
-import { createCatalogPreparer, pluginStoreRoot, type CatalogPreparer } from "./catalog-prepare";
-import { loadCatalogStore } from "./catalog-store";
+import { createCatalogPreparer, pluginStoreRoot, type CatalogPreparer, type CatalogPreparerDeps, type CatalogReady } from "./catalog-prepare";
+import { adoptedFromCopy, loadCatalogStore } from "./catalog-store";
 import { availableCpus, DEFAULT_MAX_PARALLEL, isValidMaxParallel, loadConfig, MAX_PARALLEL_LIMIT, writeConfigMaxParallel } from "./config";
 import { log, redactUrl } from "./log";
 import { setBashWorkspace } from "./bash";
@@ -115,7 +118,7 @@ export interface DispatchDeps {
   /** protocol の message（meta 付き）を、送ってきた名前へ返す。 */
   replyToSender: (to: string, text: string) => Promise<void>;
   /** cap（parent-id の名前）へ failed の report を送る。崩れた launch への答えに使う。省略時は log だけ。 */
-  sendToCap?: (to: string, body: { status: "failed"; content: string }) => Promise<void>;
+  sendToCap?: (to: string, body: { status: "failed"; content: string; "request-id"?: string; "refusal-reason"?: LaunchRefusalReason }) => Promise<void>;
   log: (msg: string) => void;
 }
 
@@ -126,10 +129,11 @@ export interface Dispatcher {
 
 /** center → server の message を処理する。server は断らない（空きが無ければ queue で待たせる）。 */
 export function createDispatcher(d: DispatchDeps): Dispatcher {
-  const rejectLaunch = async (parentId: string, reason: string, detail: string): Promise<void> => {
+  // refusal（2.6.1）: version 2 の選択の launch を断る時だけ渡す。report に request-id と refusal-reason が対で載る（content の文は変えない）
+  const rejectLaunch = async (parentId: string, reason: string, detail: string, refusal?: { requestId: string; reason: LaunchRefusalReason }): Promise<void> => {
     // parent-id が cap の名前として読める時だけ送る。読めなければ log だけ
     if (!isValidCapName(parentId) || d.sendToCap === undefined) { d.log(`断りの送り先（parent-id）が読めない: reason=${reason}`); return; }
-    await d.sendToCap(parentId, { status: "failed", content: `worker を起こさなかった: ${detail}` }).catch((e: unknown) => d.log(`断りの report を送れない: ${e instanceof Error ? e.message : String(e)}`));
+    await d.sendToCap(parentId, { status: "failed", content: `worker を起こさなかった: ${detail}`, ...(refusal !== undefined ? { "request-id": refusal.requestId, "refusal-reason": refusal.reason } : {}) }).catch((e: unknown) => d.log(`断りの report を送れない: ${e instanceof Error ? e.message : String(e)}`));
   };
   const handle: Dispatcher["handle"] = async (m) => {
     if (m.mode === "ping") return;
@@ -168,7 +172,9 @@ export function createDispatcher(d: DispatchDeps): Dispatcher {
           if (!chk.ok) {
             const reason = chk.reason === "unsupported-server" ? "unavailable-plugin" : chk.reason;
             d.log(`launch を断る（agentSelection が今の能力に無い）: from=${from} reason=${reason} plugin=${sel.pluginId}`);
-            await rejectLaunch(msg["parent-id"], reason, `agentSelection を受けられない（${reason}）: plugin=${sel.pluginId} model=${sel.modelId}`);
+            // 2.6.1: version 2 の選択を受けない server（能力に launchSchemaVersions の 2 が無い）は、断りに request-id と理由（unsupported）を載せる。version 1 と、知らない plugin / model の断りには載せない
+            const refusal = sel.version === 2 && chk.reason === "unsupported-server" && typeof msg.requestId === "string" && msg.requestId !== "" ? { requestId: msg.requestId, reason: "unsupported" as const } : undefined;
+            await rejectLaunch(msg["parent-id"], reason, `agentSelection を受けられない（${reason}）: plugin=${sel.pluginId} model=${sel.modelId}`, refusal);
             return;
           }
         }
@@ -192,7 +198,10 @@ export function createDispatcher(d: DispatchDeps): Dispatcher {
           ...(msg.schema !== undefined ? { schema: msg.schema } : {}),
           ...(msg.model !== undefined ? { model: msg.model } : {}),
           ...(msg.workerArgs !== undefined ? { workerArgs: msg.workerArgs } : {}),
-          ...(sel !== undefined ? { agentSelection: { version: 1 as const, pluginId: sel.pluginId, modelId: sel.modelId, agentOptions: {} } } : {}),
+          // launch の requestId（2.6.0）: version 2 の選択の時だけ運ぶ（二重起動の防止と、断りの request-id の鍵）。version 1 の launch は今まで通り持たない
+          ...(sel !== undefined && sel.version === 2 && typeof msg.requestId === "string" && msg.requestId !== "" ? { requestId: msg.requestId } : {}),
+          // version 2 の選択（2.6.0）は作り直さずに渡す（pluginVersion・catalogRevision を落とさない）。version 1 は今まで通りの形
+          ...(sel !== undefined ? { agentSelection: sel.version === 2 ? sel : { version: 1 as const, pluginId: sel.pluginId, modelId: sel.modelId, agentOptions: {} } } : {}),
           mode: "new",
           sessionId: randomUUID(),
           prompt: msg.prompt,
@@ -330,6 +339,12 @@ export interface DaemonDeps {
   prepareStates?: PrepareStates;
   /** 採用版の準備（#84 EP-U4a。テストで差し替える。省略時は workspace の plugin-cache に host の読み取り設定で用意する）。 */
   preparer?: CatalogPreparer;
+  /** テスト用: 既定の準備（preparer を渡さない時）へ、隔離 HTTPS の CA を資格の窓口で渡す。本番は渡さない。 */
+  catalogCredentials?: CatalogPreparerDeps["credentials"];
+  /** Kuroco の利用側の入口（SDK）への設定の渡し方（#82。テストで差し替える。省略時は @kuroco/runtime の kuroco へ設定する）。 */
+  configureKuroco?: (policy: KurocoSdkPolicy) => void;
+  /** ready になった成果物の SDK の台帳への配置（#82。テストで差し替える。省略時は @kuroco/runtime の kuroco へ配置する。configureKuroco を差し替えた時は、これも渡さない限り配置しない）。 */
+  placeKurocoAgents?: KurocoAgentPlacer["place"];
   /** agent-messenger の client の作り方（テストで差し替える）。 */
   createClient?: typeof createMessengerClient;
   /** 自己更新の入れ替えのための終了を頼む（plugin の shutdown）。未指定なら自己更新は動かさない。 */
@@ -347,6 +362,9 @@ export interface DaemonDeps {
   /** 送信箱の file を書く前の遅れ（ms。テストで結果の書き込みの遅れを作る）。 */
   outboxWriteDelayMs?: number;
 }
+
+/** Kuroco の SDK の置き場（workspace の下。管理用 manifest と配置したエージェント。準備側の plugin-store とは別）。 */
+export const KUROCO_SDK_DIR = "kuroco-sdk";
 
 /** stop が、終わった worker の結果の書き込みを待つ上限（ms）。 */
 export const SETTLE_WAIT_MS = 5000;
@@ -435,8 +453,23 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
 
   // カタログの永続コピーと同期（登録済みの Center へ照会する）
   const catalogStore = await loadCatalogStore(config.workspace, log);
+  // Kuroco の利用側の入口（SDK）へ、この Server の置き場と許す配布元を設定する（#82）。設定だけで、通信も dir の作成もしない。
+  // 許す配布元は、聞かれた時点のカタログのコピーの source の origin。資格は渡さない。
+  const kurocoSdkRoot = join(resolve(config.workspace), KUROCO_SDK_DIR);
+  (deps.configureKuroco ?? configureKurocoSdk)({
+    manifestPath: join(kurocoSdkRoot, "agents.json"),
+    agentsDir: join(kurocoSdkRoot, "agents"),
+    allowedOrigins: () => (catalogStore.get()?.body.plugins ?? []).flatMap((e) => (isCatalogEntry(e) ? [e.source.url] : [])),
+    logger: { warn: (m: string) => log(`kuroco: ${m}`) },
+  });
   let catalogRawSend: ((...a: Parameters<typeof client.send>) => ReturnType<typeof client.send>) | undefined;
-  const catalogPreparer = deps.preparer ?? createCatalogPreparer({ storeDir: pluginStoreRoot(config.workspace), log });
+  // 準備が ready になった成果物を SDK の台帳へ配置する（#82）。SDK の設定を差し替えた時（テスト）は、未設定の本物へ置かない。失敗は記録だけ。
+  const placeAgents = deps.placeKurocoAgents ?? (deps.configureKuroco === undefined ? createKurocoAgentPlacer().place : undefined);
+  const onCatalogReady = ({ entry, artifact }: CatalogReady): void => {
+    if (placeAgents === undefined) return;
+    void placeReadyKurocoArtifact({ pluginId: entry.pluginId, pluginVersion: entry.pluginVersion, sourceUrl: entry.source.url, archive: artifact.artifactId, sha256: artifact.sha256 }, placeAgents, log);
+  };
+  const catalogPreparer = deps.preparer ?? createCatalogPreparer({ storeDir: pluginStoreRoot(config.workspace), log, onReady: onCatalogReady, ...(deps.catalogCredentials !== undefined ? { credentials: deps.catalogCredentials } : {}) });
   const catalogSync = createCatalogSync({
     store: catalogStore,
     preparer: catalogPreparer,
@@ -473,6 +506,8 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
   const workerDeps: WorkerDeps = {
     config,
     agents,
+    // version 2 の launch の照合（2.6.0）: カタログの写しに在るその plugin の版と、写しの revision。写しが無い・項目が無い時は undefined（worker は起こさずに断る）
+    adopted: (pluginId) => adoptedFromCopy(catalogStore.get(), pluginId),
     centers: {
       get: (n) => centers.get(n),
       reached: (n) => asker.reached(n),

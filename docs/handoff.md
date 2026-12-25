@@ -1077,3 +1077,1546 @@ Resume notes for the session developing bantou (compact / session switch).
   2. desktop から各 host へ JAI と model を指定して launch・停止・再開を見る（利用者の実機受入）。
   3. `latest` へ移す指示が在れば、既存の release 経路の host で `npm dist-tag add bantou@0.15.2 latest`、registry を 1 回読み、固定した unit を退避から戻すかを決める。
 - 後始末の残り: 共通作業 root の `tmp-bt-a-*`、作業 host の `/tmp/bt-a-*`（script と出力。秘密値は入れていない）。
+
+### 追記 46（2026-12-24、BT-MCP-B、#137）: Server 側の JAI の MCP 変換と共通 SDK 型を stdio / Streamable HTTP の両対応にした（最新の状態。追記 45 までとは別の作業。親は #136、合流・後始末・配備は親担当 A）
+
+- 対象: branch `fix/jai-mcp-server`（worktree `~/work/bantou-mcp-fix/B`、基点 `2540b03b`）。親 branch は `fix/jai-mcp-integration`（worktree `~/work/bantou-mcp-fix/A`）。commit の SHA・PR・push の成否は #137 の comment が正（この追記には書いていない）。
+- 実施内容:
+  - `packages/agent-bridge/src/plugins/jai/sdk-types.ts`: `JaiMcpServer` を `JaiStdioMcpServer | JaiHttpMcpServer` にした（SDK 0.2.0 の `McpStdioServerConfig`・`McpHttpServerConfig` に合わせた）。
+  - `packages/agent-bridge/src/plugins/jai/common.ts`: `jaiStdioMcp` が stdio に加えて `type: "http"` の `url`・`headers` を通す。`${VAR}`・`${VAR:-default}` は url・headers の値でも展開し、default の無い未定義の参照は `unresolved`。SSE、command の無い stdio、url が文字列でない物、headers に文字列でない値の在る物、展開後に `http://`・`https://` で始まらない url は `dropped`。notice の文は名前だけ（文言を「未対応の transport・不正な定義」に替えた）。関数名 `jaiStdioMcp` は変えていない。
+  - `packages/agent-bridge/test/plugins/jai/interactive-port.test.ts`: 既存の 1 件で「付かない物」の例を http から sse に替えた（http は付くようになったため）。
+  - `packages/agent-bridge/test/plugins/jai/mcp-transport.test.ts`（新規。作成は委任先の軽量 model、内容は BT-MCP-B が読んで確認）: 変換の単体 7 件と、RunRequest から偽の実行子の options までの経路 1 件。
+  - Center（`packages/center`）と Server（`packages/server`）の code は変えていない。
+- 確認できた事実:
+  - SDK 0.2.0 の `dist/types.d.ts` の `McpServerConfig` は stdio・http・disabled・sdk の 4 種で、SSE の型は無い。
+  - Server の `worker.ts` は `bantou`（http、header `x-bantou-worker-id`）・extraMcp（stdio）・`openspec`（http、query `schemaSource`）を `McpServerDef[]` で `runPlugin` に渡している。変更前の `jaiStdioMcp` は stdio 以外を全部 `dropped` にしていた。
+- 検証の結果（worktree B、node 24.16.0）:
+  - `mcp-transport.test.ts` と `interactive-port.test.ts`: 30 件中 30 件 pass。
+  - `packages/agent-bridge` の `test/plugins/jai/*.test.ts`: 185 件中 184 件 pass、1 件 fail。fail は `sdk-driver.test.ts` の「子が stdin だけを閉じて生きている時…not_sent」で、変更を stash した基点の状態でも同じ 1 件が fail した。原因は調べていない。
+  - `packages/agent-bridge` の `bun run typecheck`: error の出力無し。
+  - `packages/center` の `scripts/jai-sdk-check.ts`（`JAI_SDK_HOME=/tmp/bt-mcp-b/sdk` に置いた SDK 0.2.0）: 「型: ずれ無し」。
+  - `packages/server` の `worker.test.ts`・`worker-pin.test.ts`: 45 件中 45 件 pass（`packages/protocol` を `bun run build` した後。build 前は変更の有無に関係なく `@agent-hand/bantou-protocol/dist/index.js` が無くて 2 file とも読み込みで fail した）。
+  - 実 SDK 0.2.0（隔離の script `/tmp/bt-mcp-b/verify/verify2.mts`。`jaiStdioMcp` の結果をそのまま `sdk.query` の `mcpServers` に渡した）: `mcp__bt_http__echo_http` と `mcp__bt_stdio__echo_stdio` が各 1 回 `tool.finished`（outcome ok）、`run.completed` の text は 2 つの tool の結果。HTTP の MCP 側の記録で、url の query（`?schemaSource=...`）と header `x-bantou-worker-id` の値が全 request に届いていた。stdio 側は args・env の展開後の値が届いていた。SSE の定義は `dropped`。SDK の stderr は 0 byte。
+  - 同じ script で `builtinTools: false` を付けた回（`verify.mts`）は、tool の event が 0 件、MCP の server 側の記録も 0 行で、model は tool が使えないと答えた。理由は調べていない。
+- 未実施・未検証:
+  - 実 SDK を `makeSession`・実行子（session-child）経由で起こした呼出（実 SDK の確認は変換の関数と `sdk.query` の直結だけ。RunRequest からの経路は偽の実行子の test だけ）。
+  - 常駐の Server 本体から JAI worker を起こして `bantou` の MCP を呼ぶ実機の確認、認証 header 付きの外部 HTTP MCP。
+  - `packages/agent-bridge`・`packages/server`・`packages/center` の test 全体、`test:bun`、CI。
+  - `${VAR:-default}` で変数が空文字の時の扱い（test に入れていない）。
+  - 親 branch `fix/jai-mcp-integration`（Center 側 `e5e92b48`）との合流後の test。
+- 残作業・阻害要因: 合流、release、配備、worktree の後始末は親担当 A。`docs/handoff.md` の末尾は A の追記と衝突し得る。
+- 後始末の残り: `/tmp/bt-mcp-b/`（SDK 0.2.0 の置き場と検証の script・記録。秘密値は入れていない）。worktree B の `packages/protocol/dist`（gitignore 対象の build 結果）。
+- 再開の手順:
+  1. #137 の comment で SHA と PR を読む。
+  2. `cd ~/work/bantou-mcp-fix/B/packages/agent-bridge && node --import tsx --test --test-timeout=60000 test/plugins/jai/mcp-transport.test.ts test/plugins/jai/interactive-port.test.ts` で差分の test を流す。
+  3. 親 branch へ合流した後、`packages/server` と `packages/center` の test 全体と、Server 本体から JAI worker を起こす実機の確認を行う。
+
+### 追記 47（2026-12-24、BT-MCP-B、#137）: push と #137 への記録は済み、PR は未作成（最新の状態。追記 46 の続き）
+
+- 対象: branch `fix/jai-mcp-server`（worktree `~/work/bantou-mcp-fix/B`）。親 branch は `fix/jai-mcp-integration`。
+- 実施内容: 追記 46 の変更を commit `8c1e8f60` として origin の `fix/jai-mcp-server` へ push した。#137 へ SHA・変更・検証結果の comment を投稿した（`issuecomment-8004180811`）。agent-messenger で sam-http へ同じ内容を送った。この追記 47 は `docs/handoff.md` だけを変える commit で、SHA は #137 の後続の comment に在る。
+- 確認できた事実: `git ls-remote --heads origin fix/jai-mcp-integration` の出力が空で、親 branch は origin に無かった（local は `e5e92b48`）。`gh pr list --head fix/jai-mcp-server --state all` は 0 件。
+- 変更ファイル: `docs/handoff.md` だけ（code と test は追記 46 から変えていない）。
+- 検証: 追記 46 の後に新しく流した test は無い。
+- 未実施: 親 branch `fix/jai-mcp-integration` に対する PR の作成（base が origin に無く、作れなかった。親 branch の push は親担当 A の担当なので BT-MCP-B は行っていない）。追記 46 の「未実施・未検証」は全部そのまま残っている。
+- 残作業・阻害要因: 親 branch が origin に push されるまで PR を作れない。
+- 再開の手順:
+  1. `git ls-remote --heads origin fix/jai-mcp-integration` で親 branch が origin に在ることを確かめる。
+  2. `gh pr create --repo unagents/bantou --base fix/jai-mcp-integration --head fix/jai-mcp-server` で PR を作り、URL を #137 に書く。
+  3. 追記 46 の再開の手順 2・3 へ進む。
+
+### 追記 48（2026-12-24、BT-MCP-A、#136）: Center 側の両 transport、#137 の合流、JAI worker の許可の反映、実 SDK の受入、pack 候補まで済み。配備・CI・第三者レビューは未実施（最新の状態。追記 46・47 の「合流・PR は未」を置き換える）
+
+- 対象: branch `fix/jai-mcp-integration`（worktree `~/work/bantou-mcp-fix/A`、基点は PR #133 の head `2540b03b`）。この追記の commit の SHA・PR・push の成否は #136 の comment が正（この追記には書いていない）。
+- 実施内容（commit 順）:
+  - `e5e92b48`: `packages/center/src/agents/jai/supervisor.ts` の `jaiStdioMcp` を `jaiMcpServers` に置き換え、stdio と Streamable HTTP（url・headers）の両方を SDK options の `mcpServers` へ渡す。`test/jai-mcp-transport.test.ts`（新規。作成は軽量 model へ委任、親が読み直して実行・修正）、`test/jai-supervisor.test.ts` の追従。
+  - `180e49de`: #137 の `fix/jai-mcp-server`（`fe788523`）を merge。
+  - `7935e35c`: Center を #137 の共通型 `JaiMcpServer` に合わせ、合流までの型合わせを外した。
+  - `945ce422`: `packages/agent-bridge/src/plugins/jai/run.ts` に `jaiWorkerAllows` を足した。worker の許可の問いは、RunRequest の `permissionPolicy.allowedTools` に明示された MCP の道具（`mcp__<server>` か `mcp__<server>__<tool>`）だけを通し、`disallowedTools` が先、他は断る（#136 の comment 8004728608 の Sam 判断 案(b)）。`test/plugins/jai/plugin.test.ts` に表の test 1 件。
+- 確認できた事実:
+  - `945ce422` より前は worker の `decide` が全部断る作りで、実 SDK の worker では MCP の道具が `outcome=denied` になり、MCP の server 側に `tools/call` が届かなかった（`/tmp/bt-mcp-a/verify2/run1.log`）。
+  - pack 候補の `bin/jai-session.mjs` は `945ce422` の前後で sha256 が同じ（許可の判定は実行子でなく plugin 側に在る）。許可の判定の正規表現を含む file は、`945ce422` の pack 候補の展開先に 1 件、その前の pack の展開先に 0 件（node_modules を除く grep）。
+  - http の `${VAR}` が空文字の時、Center は「無い」扱い、Server 側（`common.ts`、#137）は空文字へ展開する。Server 側は #137 の範囲なので変えていない。
+- 検証の結果（worktree A、HEAD `945ce422`）:
+  - agent-bridge の `plugin.test.ts`・`mcp-transport.test.ts`・`interactive-port.test.ts`: tests 69 pass 69 fail 0。
+  - center の `jai-mcp-transport.test.ts`・`jai-supervisor.test.ts`・`jai-adapter.test.ts`: tests 28 pass 28 fail 0。
+  - server の `worker.test.ts`・`worker-pin.test.ts`: 45 件中 45 件 pass。
+  - `bun run typecheck`: agent-bridge・center・server とも exit 0。`packages/center/scripts/jai-sdk-check.ts`（SDK 0.2.0）: 「型: ずれ無し」。
+  - 実 SDK 0.2.0・cap 側（Center の supervisor、`7935e35c` の時点。`/tmp/bt-mcp-a/verify/run1.log`）: 検証用の MCP server 3 つ（`bantou` の形の HTTP、追加 stdio、query 付きの追加 HTTP）の道具が各 1 回 `isError=false`。MCP 側の記録で認証 header の一致と query の維持を確認。未解決・SSE の server は名前だけの notice。Center の code は `945ce422` で変えていない。
+  - 実 SDK 0.2.0・worker 側（`serverJaiPlugin` + `945ce422` の pack 候補の実行子、`/tmp/bt-mcp-a/verify2/run4〜6.log`）: `mcp__bantou`・`mcp__bt_stdio` を許可 → HTTP（query・header 付き）と stdio の両方が実呼出まで成功。`mcp__bantou` だけ許可し stdio の道具を禁止 → HTTP だけ成功、stdio は denied。許可無し → 両方 denied、MCP 側の `tools/call` は 0 件。event・plugin の log に検証用 token は出ていない。
+  - pack 候補: `/tmp/bt-mcp-a/pack2/bantou-0.15.2.tgz`（`945ce422` で `npm pack`。sha256 `e41519980dcc3ab8cc397aa89aac82cda95fc48c80976d9ca2b0a1b1c0d9c5d2`、npm の shasum `8715048072ade0885f43c81aef0dec4556466473`、544 file）。この追記の commit は pack に入っていない。
+- 未実施・未検証:
+  - 第三者の独立レビュー（委任を 2 回出したが、どちらも報告が出ないまま終わった。親が差分を読み直しただけ）。
+  - 実物の bantou の MCP（常駐の Server・cap の daemon）への実呼出。受入の MCP は検証用の echo の server。
+  - 3 package の test 全体、`test:bun`、CI。Center の `npm test` は基点でも同じ 4 件が fail する（追記の対象外、原因は未調査）。
+  - release・配備・既存 host の切替。worktree の後始末。
+- 残作業・阻害要因: Sam のレビューと、pack 候補の採否・配備の判断待ち。http の空文字の扱いの差を揃えるかは未決。
+- 後始末の残り: `/tmp/bt-mcp-a/`（pack 候補、検証の script・記録。token は検証用の作り物）、`/tmp/bt-mcp-b/sdk`（SDK 0.2.0 の置き場）、worktree `~/work/bantou-mcp-fix/A`・`B` と管理用 repo。
+- 再開の手順:
+  1. #136 の comment で最終 SHA・PR・Sam の判断を読む。
+  2. `cd ~/work/bantou-mcp-fix/A && git status -sb` で origin と一致している事を確かめる。
+  3. 差分の test: `cd packages/agent-bridge && node --import tsx --test --test-timeout=60000 test/plugins/jai/plugin.test.ts test/plugins/jai/mcp-transport.test.ts test/plugins/jai/interactive-port.test.ts`、`cd packages/center && node --import tsx --test --test-timeout=60000 test/jai-mcp-transport.test.ts test/jai-supervisor.test.ts test/jai-adapter.test.ts`。
+  4. worker の受入の再実行: `cd packages/server && JAI_SDK_DIR=/tmp/bt-mcp-b/sdk/0.2.0 BT_ALLOW='mcp__bantou,mcp__bt_stdio' BT_DENY='Bash(git clone:*)' node --import tsx /tmp/bt-mcp-a/verify2/worker-accept-pack2.mts`（`/tmp` が消えていたら script は作り直しになる）。
+
+### 追記 49（2026-12-24、BT-MCP-A、#136）: http の空文字の環境変数を Center と同じ読み方へ揃え、pack 候補を作り直した。PR は #133 の head へ積む（最新の状態。追記 48 の「空文字の扱いは未決」と pack 候補 `pack2` を置き換える）
+
+- 対象: branch `fix/jai-mcp-integration`（worktree `~/work/bantou-mcp-fix/A`、基点は PR #133 の head `2540b03b`）。この追記の commit の SHA・PR の番号・push の成否は #136 の comment が正（この追記には書いていない）。
+- Sam の判断（#136 の comment 8005305946）: (a) #136 の PR は `fix/server-jai-worker`（#133 の head）を base にした積み重ね PR。merge・release・本番配備は含めない。(b) 独立した差分レビューは Sam が担当。(c) http の環境変数の空文字は Center の既存の結果（無い扱い、default が在れば default）へ Server を合わせる。
+- 実施内容:
+  - `581355c1`: `packages/agent-bridge/src/plugins/jai/common.ts` に `expandHttp` を足し、http の url・headers の `${VAR}` は空文字も無い扱いにした。default が在れば default、無ければその server は unresolved。stdio の展開は変えていない。`test/plugins/jai/mcp-transport.test.ts` に A8 を 1 件。
+  - pack 候補を `581355c1` で作り直した（publish はしていない）。
+- 変更ファイル（`581355c1`）: `packages/agent-bridge/src/plugins/jai/common.ts`、`packages/agent-bridge/test/plugins/jai/mcp-transport.test.ts`。
+- 検証の結果（worktree A、`581355c1`）:
+  - agent-bridge の `plugin.test.ts`・`mcp-transport.test.ts`・`interactive-port.test.ts`: tests 70 pass 70 fail 0。`bun run typecheck` exit 0。
+  - server の `worker.test.ts`・`worker-pin.test.ts`: tests 45 pass 45 fail 0。`bun run typecheck` exit 0。
+  - center の `jai-mcp-transport.test.ts`・`jai-supervisor.test.ts`・`jai-adapter.test.ts`: tests 28 pass 28 fail 0（center の typecheck はこの commit では流し直していない。center の code は変えていない）。
+  - pack 候補: `/tmp/bt-mcp-a/pack3/bantou-0.15.2.tgz`（`npm pack` exit 0、sha256 `eb6dd147aaa7867ed9e1646eee53e3b29bdc270bc5b07a1995f6335729bde39d`、npm の shasum `3188e0b0dc22077cbcf875f2f6cfbf189a41b2d3`、544 file）。展開先の `.output/server/chunks/nitro/nitro.mjs` に `expandHttp` が在る（`pack2` には無い）。`bin/jai-session.mjs` の sha256 は `pack2` と同じ `5cf81b43…`。この追記の commit は pack に入っていない（docs だけの差）。
+  - 実 SDK 0.2.0・worker 側（`581355c1` の plugin + `pack2` の実行子 = `pack3` と同じ sha256、`/tmp/bt-mcp-a/verify2/run7.log`）: `mcp__bantou`・`mcp__bt_stdio` を許可 → HTTP（query・header 付き）と stdio の道具が各 1 回 `isError=false`、MCP 側に `tools/call` が各 1 件、認証 header 一致。SSE の server は名前だけの notice。記録に検証用 token は 0 件。
+- 未実施・未検証:
+  - 許可を絞った受入・許可無しの受入（追記 48 の run5・run6）は `581355c1` では流し直していない。cap 側（Center の supervisor）の実 SDK の受入も流し直していない（center の code は `7935e35c` から変えていない）。
+  - 実物の bantou の MCP（常駐の Server・cap の daemon）への実呼出。受入の MCP は検証用の echo の server。
+  - 3 package の test 全体、`test:bun`、CI。Sam の独立レビューの結果。
+  - release・配備・既存 host の切替。worktree の後始末。
+- 残作業・阻害要因: Sam のレビューと、PR・pack 候補の採否、配備の判断待ち。
+- 後始末の残り: 追記 48 と同じ（`/tmp/bt-mcp-a/`、`/tmp/bt-mcp-b/sdk`、worktree `~/work/bantou-mcp-fix/A`・`B` と管理用 repo）。
+- 再開の手順:
+  1. #136 の comment で最終 SHA・PR・Sam の判断を読む。
+  2. `cd ~/work/bantou-mcp-fix/A && git status -sb` で origin と一致している事を確かめる。
+  3. 差分の test と worker の受入は追記 48 の再開の手順 3・4 と同じ command（`/tmp` が消えていたら受入の script は作り直しになる）。
+  4. レビューの指摘が在れば同じ branch に commit を積み、pack 候補を作り直す（`cd packages/server && npm pack --pack-destination <dir>`）。
+
+### 追記 50（2026-12-24、BT-MCP-A、#136）: 独立レビューの指摘（PR #138 comment 8005496938）への対応。worker の MCP の許可の server の境目
+
+- 対象: worktree `~/work/bantou-mcp-fix/A`、branch `fix/jai-mcp-integration`、PR #138（base `fix/server-jai-worker`）。追記 49 までの状態はそのまま（古い状態）。この追記が最新。
+- 指摘: `run.ts` の `jaiWorkerAllows` が道具の名前の最初の `__` を server の境目と仮定していた。実 SDK 0.2.0 は server の名前の `__` を禁じていない（Sam のレビューの記載。私は SDK の source を読んでいない）ので、server `a__b` の道具 `mcp__a__b__c` が許可 `mcp__a` で通り得た。
+- 実施（commit `ff1a32c2`）: 境目を名前の形から決めるのをやめ、その run の `RunRequest.mcpServers` の名前で決める。当たる server がちょうど 1 つの時だけ進み、0（知らない server）・2 つ以上（境目が曖昧）は断る。`disallowedTools` は先に見て、`<指定>__` で始まる道具も断る。`allowedTools` は `mcp__<server>` か道具の名前の完全一致だけ。正規表現 `MCP_TOOL` は削除。`jaiWorkerAllows` の引数に servers を追加（呼び出し元は `run.ts` の decide と test だけ）。
+- 変更ファイル: `packages/agent-bridge/src/plugins/jai/run.ts`、`packages/agent-bridge/test/plugins/jai/plugin.test.ts`（表 test を差し替え: 既存の名前、同名の重複、mcpServers に無い server、`__` 入りの server、境目の曖昧、拒否優先）、`docs/handoff.md`。
+- 検証（`ff1a32c2`）: agent-bridge の JAI の test 3 file（plugin・mcp-transport・interactive-port）70 pass / 0 fail。agent-bridge の typecheck exit 0。実 SDK 0.2.0 の worker 受入 1 回（検証用の echo の MCP server、許可 `mcp__bantou,mcp__bt_stdio`、`/tmp/bt-mcp-a/verify2/run8.log`）で HTTP と stdio の道具が各 1 回 isError=false、MCP 側の tools/call 2 件、記録に検証用 token 0 件。
+- pack 候補（作り直し、publish なし）: `/tmp/bt-mcp-a/pack4/bantou-0.15.2.tgz`、sha256 `f8145d92f017b7106972da02d890fc1450c83e810b380163ab69e0f587d4ba49`、npm shasum `72146f32a7fd7de7b8d0c72c6b074a77c79b70d4`、544 file。`ff1a32c2` で作成。展開先の `nitro.mjs` に新しい判定（servers を受ける `jaiWorkerAllows`）が在り、旧 `MCP_TOOL` は 0 件。`bin/jai-session.mjs` の sha256 は pack3 と同じ。pack3 は置き換え。
+- 未実施・未検証: `__` 入りの server 名での実 SDK の受入（表 test だけ）。許可を絞った受入・許可無しの受入・cap 側の実 SDK 受入の流し直し（`945ce422`・`7935e35c` の時点の結果のまま）。server・center の test と typecheck は `ff1a32c2` では流し直していない（どちらの code も未変更）。3 package の test 全体・`test:bun`・CI。実物の bantou の MCP への実呼出。release・配備・worktree と `/tmp` の後始末。
+- 再開の手順: 1) PR #138 のレビューの追加の指摘を `gh pr view 138 --comments` で読む。2) 指摘が在れば同じ branch に積み、上の 3 file の test と agent-bridge の typecheck を流す。3) pack 候補が要れば `packages/server` で `npm pack --pack-destination <dir>` を流し、sha256 を記録する。merge・release・配備は Sam の判断。
+
+### 追記 51（2026-12-24、BT-MCP-A、#136）: Sam の再レビュー（PR #138 comment 8005625370）への対応。境目が 1 通りに読めない道具名は無条件で断る
+
+- 対象: worktree `~/work/bantou-mcp-fix/A`、branch `fix/jai-mcp-integration`、PR #138（base `fix/server-jai-worker`）。追記 50 の「境目を mcpServers の名前で決める」判定は古い状態で、この追記の判定に置き換わった。この追記が最新。
+- 指摘: SDK v0.2.0 の `packages/sdk/host/src/host.rs` 315–320 が host の設定の MCP と request の MCP を merge する（Sam の再レビューの記載。私は SDK の source を読んでいない）。RunRequest の外の server が在り得るので、RunRequest の名前だけでは境目の曖昧さを消せない。
+- 実施（commit `fb98a4ed`）: `jaiWorkerAllows` は、入口の `mcp__` の後に `__` がちょうど 1 つで両側が空でない名前だけを扱う。`__` が 2 つ以上・`___` のように重なる名前は、許可が在っても無条件で断る。読めた server がその run の `RunRequest.mcpServers` の名前に無ければ断る（維持）。`disallowedTools` が先（維持）。`allowedTools` は `mcp__<server>` か道具の名前の完全一致だけ（維持）。SDK・global の設定は変更していない。
+- 影響: 名前に `__` の入る server、および名前に `__` の入る道具は、worker では許可できない（`mcp__bantou__<tool>` のような通常の名前は維持）。
+- 変更ファイル: `packages/agent-bridge/src/plugins/jai/run.ts`、`packages/agent-bridge/test/plugins/jai/plugin.test.ts`（表 test: 曖昧な名前の許可を期待していた行を拒否へ直し、`___`・空の server・空の道具・拒否優先の行を追加）、`docs/handoff.md`。
+- 検証（`fb98a4ed`）: agent-bridge の JAI の test 3 file（plugin・mcp-transport・interactive-port）70 pass / 0 fail。agent-bridge の typecheck exit 0。実 SDK の受入は流し直していない（Sam の指示で追加の実 API・CI は不要）。
+- pack 候補（作り直し、publish なし）: `/tmp/bt-mcp-a/pack5/bantou-0.15.2.tgz`、sha256 `e1276eadf8acdb0ca0590b4aa3104e38dd13dd8d64f16e163157b99422480b19`、npm shasum `1ddaa5b46f45d3ad0da6136f245fc8f16bc79eac`、544 file。`fb98a4ed` で作成。展開先の `nitro.mjs` の `jaiWorkerAllows` が新しい判定で、旧い `owners.length` は 0 件。`bin/jai-session.mjs` の sha256 は pack4 と同じ。pack4 は置き換え。
+- 未実施・未検証: `fb98a4ed` での実 SDK の worker 受入（直近の実呼出の結果は `ff1a32c2` の run8 のもの）。server・center の test と typecheck の流し直し（どちらの code も未変更）。3 package の test 全体・`test:bun`・CI。実物の bantou の MCP への実呼出。merge・release・配備・worktree と `/tmp` の後始末。
+- 再開の手順: 1) PR #138 の追加の指摘を `gh pr view 138 --comments` で読む。2) 指摘が在れば同じ branch に積み、上の 3 file の test と agent-bridge の typecheck を流す。3) pack 候補が要れば `packages/server` で `npm pack --pack-destination <dir>` を流し、sha256 を記録する。merge・release・配備は Sam の判断。
+
+### 追記 52（2026-12-24、BT-MCP-A、#136）: Sam の受領で BT-MCP-A の担当分を終了
+
+- 対象: worktree `~/work/bantou-mcp-fix/A`、branch `fix/jai-mcp-integration`、PR #138（base `fix/server-jai-worker`）。code の状態は追記 51 のまま（最後の code の commit は `fb98a4ed`）。この追記が最新。
+- 確認できた事実: Sam（sam-http）から agent-messenger で「PR138再レビュー可。候補受領、終了可。公開・配備は別工程。」を受領（message_id 810811、2026-12-23T19:21:37Z）。この時点の PR #138 の head は `90da0911`、state は OPEN。
+- 実施: この追記だけ（`docs/handoff.md`）。code・test・pack 候補は変更していない。この追記の commit で PR #138 の head は `90da0911` から 1 つ進む（差分は `docs/handoff.md` だけ）。
+- pack 候補（受領済み、publish なし）: `/tmp/bt-mcp-a/pack5/bantou-0.15.2.tgz`、sha256 `e1276eadf8acdb0ca0590b4aa3104e38dd13dd8d64f16e163157b99422480b19`。`fb98a4ed` で作成。`/tmp` の中なので、再起動などで消えたら `packages/server` で `npm pack --pack-destination <dir>` で作り直す（sha256 は変わり得る）。
+- 未実施・未検証（追記 51 から変わらず）: `fb98a4ed` での実 SDK の worker 受入（直近の実呼出の結果は `ff1a32c2` の run8）。server・center の test と typecheck の流し直し。3 package の test 全体・`test:bun`・CI。実物の bantou の MCP への実呼出。PR #138 の merge。公開（npm publish）・release・配備（Sam の言う別工程）。worktree `~/work/bantou-mcp-fix` と `/tmp/bt-mcp-a` の後始末。
+- 再開の手順: 1) `gh pr view 138 --repo unagents/bantou --json state,headRefOid` と `--comments` で PR の状態と追加の指摘を読む。2) 指摘が在れば同じ branch に積み、agent-bridge の JAI の test 3 file と typecheck を流す。3) merge・公開・配備は Sam の判断と別工程の手順に従う。
+
+## Issue #139: Linux Center の常駐起動と指定実機への配備（jai-LC-A、2026-12-23 20:10 UTC 時点。古い状態。最新は下の「2026-12-23 20:20 UTC 時点」の節）
+
+- 担当と場所: 親 #139 = jai-LC-A、配布・systemd #141 = jai-LC-B、実機の事前調査 #140 = jai-LC-C。指示元は sam-http。作業場所は JAI TUI の起動 CWD の `.scratch/center-linux/`（管理 repo、worktree `A` = `feat/center-linux-lock`、worktree `B` = `feat/center-linux-dist`、`probe/`・`out/`・`notes/`）。基点は PR #138 の head `b1e7aebb`。
+- 実施（項目 1）: `packages/center/src/state-lock.ts` に Linux の分岐を追加（open(2) の後に flock(2) LOCK_EX|LOCK_NB を `bun:ffi` で呼ぶ。PID file は作らない。Linux の Node は invalid = 終了 78。Darwin の O_EXLOCK は維持）。test は `packages/center/test/state-lock.test.ts`（変更）と `state-lock-linux.test.ts`（新規）。commit `ecdfc802`、origin の `feat/center-linux-lock` へ push 済み。
+- 確認できた事実:
+  - state 排他の probe（Docker、Linux aarch64、Bun 1.3.13、glibc と musl）: 同時は busy、別 state は取得、SIGTERM・SIGKILL の後に再取得、symlink・無い dir・file は invalid、compile 済み binary でも同じ。
+  - test file: Linux の Node 24 + Bun 1.3.13 で `state-lock-linux.test.ts` 4 pass / 0 fail。macOS で state-lock の 2 file 5 pass / 0 fail。center の typecheck は `packages/protocol` を build した後で exit 0。
+  - center 本体（`bun-linux-arm64` 向け compile、network 無しの container、uid 1000、`--service --transport http --bind 127.0.0.1`）: token 無しの POST /mcp は 401、token つきの initialize は 200、同じ state・別 port は 73、別 state・同じ port は 73、SIGTERM は 0、PATH が空は 78、root は 78。
+  - `/etc/machine-id`（無ければ `/var/lib/dbus/machine-id`）が読めないと終了 1 で起動しない（既存の仕様。変更していない）。
+  - x64 向けの cross-compile（`--target=bun-linux-x64`）は通る。
+  - 記録: #139 の comment 8006741613・8006963428・8007020098。x64 の実機での state 排他の probe と、center の test 全体（macOS）の結果は 8006963428 を見る。
+- 未実施・未検証: Linux x64 での center 本体の実起動。broker・Server・Desktop との接続。B の成果の合流（B は worktree に未 commit の作業が在り、origin に未 push）。版を埋めた固定版 binary。指定実機への配備と受入。CI。PR の作成。
+- 阻害要因: B の branch `feat/center-linux-dist` が origin に無い。
+- 配備の条件（Sam の指示）: 既存 Server を保持、別 unit、非 root、既存の鍵を保持、退避と rollback を用意、Center だけを配備。初回の本番 session は利用者が立ち上げる（cap の自動生成なし）。publish・main への merge・OS の再起動はしない。接続情報と秘密は公開 Issue に書かない。実機の調査結果と不変条件・中止条件は LC-C が messenger で共有済み（#140）。
+- 再開の手順:
+  1. `git -C .scratch/center-linux/A fetch origin` で `origin/feat/center-linux-dist` の有無を見る。在れば B の差分を読み、`feat/center-linux-lock` へ合流して typecheck と center の test を流す。
+  2. B の build script で版を埋めた x64 の binary を作り、hash を記録する。
+  3. 指定実機で、配備の前に LC-C の不変条件を照合してから、B の手順で stage・switch・unit の配置を行い、起動・73・78・停止・rollback を確かめる。既存 Server の MainPID・NRestarts が変わったら即停止して Sam へ報告する。
+  4. 結果を #139 に記録し、この節を更新して Sam へ報告する。
+
+## Issue #139: 合流と指定実機への配備・受入（jai-LC-A、2026-12-23 20:20 UTC 時点。PR 作成の前の状態。最新は下の「PR #142」の節。配備と単体の受入は済み、Desktop・Server との接続は未検証）
+
+- 上の節の「未実施」のうち、B の成果の合流・版を埋めた x64 binary・指定実機への配備と単体の受入は実施した。上の節の「阻害要因」は解消した。
+- 合流: `feat/center-linux-lock` に `feat/center-linux-dist`（`7a7d858c`）を merge した `53b74acc`（origin へ push 済み）。重なる file は無し。
+- 合流後の検証（作業 Mac）: center の typecheck は exit 0。`linux-dist`・`state-lock`・`state-lock-linux` の 3 file は 15 件中 10 pass・5 skip・0 fail（skip の内訳は未確認）。center の test 全体は exit 1（node 側 3626 件中 4 fail で、名前は #136 の基点で落ちていた 4 件と同じ。bun 側は 4 fail・3 errors で、基点でも落ちるかは未確認）。`scripts/test.mjs` は引数を見ず、常に全体を流す。
+- binary: `npm run build:linux -- --arch x64`、`bantou-center-0.1.127-linux-x64`、sha256 `4131b2e7aab348d6fb9e664afdc1d67523d9cb451bac2a914669ef4304f0b327`、commit `53b74acc`、dirty=false。置き場は worktree `A` の `packages/center/dist-bin/linux/`（git 管理外）。
+- 配備の形（指定実機、Linux x86_64）: sudo を使わず、既存の一般 user の user unit `bantou-center.service`（linger 有効、enabled）。`center-linux.sh` の stage・switch・render を使い、render の出力から `User=`・`Group=` を外し、`WantedBy=default.target` に変えた。置き場は home の下の `.local/opt/bantou-center`（binary）、`.local/state/bantou-center`（state、700。`center.json` は 600）、`.local/share/bantou-center/workspace`、`.config/systemd/user/bantou-center.service`。待ち受けは loopback。接続先・port・token は公開の場に書かない（config は実機の `center.json`、流した script と log は作業 Mac の `.scratch/center-linux/notes/deploy-203.sh`・`out/deploy-203.log`・`out/accept-203.log`）。
+- 受入で確認できた事実（実機）: 起動して active/running（log の版は 0.1.127）。token 無しの initialize は 401、token つきは 200、tools/list は 200、`session_list` は 200 で `[]`。同じ state・別 port は終了 73。MainPID に `kill -9` の後は NRestarts=1 で active に戻る。stop は終了 0 で process も listen も残らない。start の後は 401 と 200。既存 Server の unit は前後で MainPID・NRestarts=0 が変わっていない。転送用の一時置き場は削除済み。
+- 未実施・未検証: Desktop・Server とこの Center の接続（Center は実機の loopback の broker に登録しているが、作業 Mac の session の broker の peer 一覧には出ていない。broker の指定がこれで正しいかは未確認）。実機での rollback（版が 1 つ）と終了 78。system unit（専用 user、`/opt`・`/var/lib`）での配備。OS の再起動の後の自動起動。CI。PR の作成。
+- 記録: #139 の comment（合流と配備・受入）。Sam へ messenger で報告。
+- 取り消し方（実機、その user で）: `systemctl --user disable --now bantou-center` → unit file を消して `systemctl --user daemon-reload` → 上の専用 dir を削除。
+- 再開の手順:
+  1. Sam の返答を読む（broker の指定、user unit のままで良いか、PR を作るか）。
+  2. broker の指定を変える時は、実機の `center.json` の `brokerUrl` を直して `systemctl --user restart bantou-center`。既存 Server の MainPID・NRestarts を前後で照合する。
+  3. 利用者が初回の本番 session を立ち上げた後、Desktop からの接続を確かめる（cap の自動生成はしない）。
+  4. 結果を #139 に記録し、この節を更新する。
+
+## Issue #139: PR #142 の作成と Sam の判断（jai-LC-A、2026-12-23 20:20 UTC 時点。古い状態。最新は「2026-12-23 20:30 UTC 時点」の節。ネットワーク設定の確認待ちで中断）
+
+- 対象 branch・worktree: `feat/center-linux-lock`、作業 Mac の `.scratch/center-linux/A`。
+- 実施: PR #142 を作成した（base は PR #138 の head branch `fix/jai-mcp-integration`、作成時の head は `e0257a72`。この追記の commit で head は進む）。#139 に判断と現状の comment を追加した。
+- Sam の判断（上の節の「再開の手順 1」への返答）: 配備の形は sudo を使わない一般 user の user unit で確定し、system unit へは移さない。PR は作成可で、main・develop への merge は禁止。broker・待ち受けの設定は利用者の確認中で、変更しない。追加の CI 反復はしない。
+- 確認できた事実（PR 作成の後、実機は読み取りだけ）: 既存 Server の unit は MainPID・NRestarts=0 が前回と同じ。Center の unit は active/running・enabled・NRestarts=0。state dir は 700、`center.json` は 600。token 無しの POST は 401。
+- 既知 fail の扱い: 上の節の test 結果のまま。この PR では直していない。bun 側の 4 fail・3 errors が基点でも落ちるかは未確認。
+- 変更 file（この節の分）: `docs/handoff.md` だけ。
+- 未実施・未検証: Desktop・Server とこの Center の接続、実機での rollback と終了 78、OS 再起動の後の自動起動、CI、PR #142 のレビュー。
+- 阻害要因: broker・待ち受けの設定が利用者の確認中。
+- 再開の手順:
+  1. Sam からネットワーク設定の結論を受け取る。変える時は上の節の「再開の手順 2」に従い、既存 Server の MainPID・NRestarts を前後で照合する。
+  2. 利用者が初回の本番 session を立ち上げた後、Desktop からの接続を確かめる（cap の自動生成はしない）。
+  3. PR #142 のレビューの指摘に対応する。main・develop へは merge しない。
+  4. 結果を #139 に記録し、この節を更新する。
+
+## Issue #139: 共通 broker への切り替えと LAN 経由の受入（jai-LC-A、2026-12-23 20:30 UTC 時点。最新。Desktop の実接続と Tailscale 経由は未検証）
+
+- 対象: branch `feat/center-linux-lock`、worktree は作業 Mac の `.scratch/center-linux/A`。code の変更は無い（実機の設定だけ）。
+- 実施（指定実機、Center の user unit だけ）: `center.json` の `brokerUrl` を実機の loopback の broker から共通 broker に変えた。user unit の `--bind` を loopback から実機の LAN address に変え、Center の unit だけ再起動した。token・port・state は変えていない。上の節の「待ち受けは loopback」は古い。
+- 退避: 変更前の `center.json` と unit file は実機の `~/.local/state/bantou-center-backup-20261223T202543Z`（700、`center.json` は 600）。自動の書き戻しは発動していない。
+- 確認できた事実: Center は active/running で待ち受けは LAN address（loopback の同じ port は応答しない）。作業 Mac から LAN 経由で、token 無しは 401、token つきの initialize は 200、tools/list は 200（22 個）、`session_list`・`remote_list` は 200 で `[]`、`center_info` は 200。共通 broker の peer 一覧に Center が出た。Center の `server_list` は 200 で 6 件（指定実機の既存 Server を含む）。既存 Server の unit は前後で MainPID・NRestarts=0 が変わっていない。実機の loopback の broker と共通 broker は別物（id と版が違う）。
+- 未実施・未検証: Tailscale 経由の接続（実機の tailscale は daemon が active だが「Logged out」、tailnet に実機の LAN を広告する node も無い。再ログインには認証が要るので変更していない）。Desktop からの実接続、利用者による初回の本番 session、JAI/Claude の実行。実機での版の rollback と終了 78、OS 再起動の後の自動起動、CI。
+- 記録: #139 の comment（共通 broker への切り替えと LAN 経由の受入）。流した log は作業 Mac の `.scratch/center-linux/out/rebind-203.log`。接続先・port・token は公開の場に書かない（実機の `center.json`）。
+- 取り消し方（実機、その user で）: 退避 dir の 2 file を元の場所へ書き戻し、`systemctl --user daemon-reload` → `systemctl --user restart bantou-center`。配備ごと消す手順は上の節のまま。
+- 再開の手順:
+  1. Sam の返答を読む（Tailscale の再ログインを誰がするか、Desktop の接続の確かめ方）。
+  2. Tailscale を使う時は、実機の再ログインの後に tailnet の address で token 無し 401・token つき 200 を確かめる。`--bind` を変える時は退避してから Center の unit だけ再起動し、既存 Server の MainPID・NRestarts を前後で照合する。
+  3. 利用者が初回の本番 session を立ち上げた後、Desktop からの接続を確かめる（cap の自動生成はしない）。
+  4. 結果を #139 に記録し、この節を更新する。
+
+## 指定実機の skillhub の有無の確認（jai-LC-A、2026-12-23 20:45 UTC 時点。読み取りのみ。#139 の最新状態は上の「2026-12-23 20:30 UTC 時点」の節のまま）
+
+- 依頼: Sam 経由で、指定実機に skillhub（Go の MCP/REST・WebUI、通常 8080）が既に入っているかの確認。インストール・設定変更・起動はしていない。変更した file は無い（この追記だけ）。
+- 確認できた事実: system・user とも skillhub・skillserver の名前の unit・unit file は無い。同名の process は 0 件。8080 の待ち受けは無い。3000 の待ち受けは `openspec-mcp`。PATH に該当の binary は無く、`/opt`・`/srv`・`/usr/local`・home の深さ 3 までに該当名の配備 dir は無い。docker・podman・go は入っていない。`skillvol-agent.service` は別物で待ち受けも無い。
+- 痕跡: `~/.claude/projects` に、既存 Server の cap が skillhub という名前の dir で作業した履歴が 56 件ある。その作業 dir 自体は `~/work` と `/opt/bantou-server` の深さ 5 までには残っていない。
+- 未確認: それより深い階層、他の user の home、その user で読めない所。
+- 記録: Sam へ messenger で回答。残作業は無い（導入の指示が来た時は別の作業として扱う）。
+
+## 指定実機の Skillvol のマウント先の確認（jai-LC-A、2026-12-23 20:55 UTC 時点。読み取りのみ。#139 の最新状態は上の「2026-12-23 20:30 UTC 時点」の節のまま）
+
+- 依頼: Sam 経由で、指定実機の `/opt/bantou/.claude/skills`（Skillvol のマウント先として登録したパス）の読み取り確認。mkdir・mount/unmount・chmod・sudo・設定修正・再起動はしていない。変更した file は無い（この追記だけ）。
+- 確認できた事実: パスは存在しない。`/opt` は root:root の 755 で、その下の `/opt/bantou` が No such file or directory（親から無い）。findmnt は対象パスそのものも、それを含むマウントも空。FUSE 系は `fusectl` だけで、`/opt` 配下のマウントは無い。`skillvol-agent.service` は user unit で、接続に使った一般 user で動いており active/running。その log に `EACCES: permission denied, mkdir '/opt/bantou/.claude/skills'` が 5 秒おきに出ている（取得した 100 行中 93 行が該当パス）。既存 Server の unit の User は `bantou`、cwd は `/opt/bantou-server`。
+- 未確認: skill dir の名前と SKILL.md の有無（パスが無いので照合できない）。Skillvol 側の登録内容。登録したパスが意図どおりか。
+- 記録: Sam へ messenger で回答。残作業は無い（修正の指示が来た時は別の作業として扱う）。
+
+## Issue #139: 指定実機の Tailscale の再ログイン用 URL の受け渡し（jai-LC-A、2026-12-23 21:00 UTC 時点。古い状態。最新は下の「2026-12-23 21:10 UTC 時点」の節。broker と LAN 経由の受入は上の「2026-12-23 20:30 UTC 時点」の節のまま）
+
+- 依頼: Sam 経由で、指定実機の Tailscale を既存の tailnet へ再ログインするための認証 URL を発行して非公開で返す事。認証は本人が行う。auth key・route 広告・ACL・Funnel・他のサービスの変更はしない。
+- 実施内容: 実機の tailscale の状態と prefs を読み取った。認証 URL は tailscaled が既に出していたので、`tailscale up` は実行していない。実機での変更は無い。URL は Sam へ messenger で返した（この文書と Issue には書かない）。
+- 確認できた事実: tailscaled は active/running、BackendState は NeedsLogin、tailnet の address は無い。prefs は route 広告・tag・exit node・SSH とも無し、OperatorUser も無し。Health に「last login error: register request: unexpected end of JSON input」と、coordination server へ接続できない旨が出ている。既存 Server と Center の unit は前後で MainPID・NRestarts=0 が変わっていない。
+- 変更ファイル: この追記だけ。log は作業 Mac の `.scratch/center-linux/out/ts-login-203.log`（URL を含むので公開しない）。
+- 未実施・未検証: 本人の認証。その URL で認証が通るか。認証後に Tailscale の address 宛ての接続が通るか（Center は実機の LAN address に bind している）。Desktop からの実接続、利用者による初回の本番 session。
+- 再開の手順:
+  1. Sam から認証完了の連絡を受けたら、実機で `tailscale status` を読み、address が付いた事を確かめる。
+  2. URL が無効だった時は、実機の一般 user で flag なしの `tailscale up` を打って新しい URL を取る。権限で拒否されたら、必要な command（`sudo tailscale up`）だけを Sam へ報告し、実行しない。
+  3. 作業 Mac から Tailscale の address 宛てに token 無し 401・token つき 200 を確かめる。通らない時は `--bind` の変更が要るかを Sam に確かめ、変える時は退避してから Center の unit だけ再起動し、既存 Server の MainPID・NRestarts を前後で照合する。
+  4. 結果を #139 に記録し、この節を更新する。
+
+## 指定実機の Skillvol のマウント先の再確認・新しい指定先（jai-LC-A、2026-12-23 21:05 UTC 時点。読み取りのみ。上の「Skillvol のマウント先の確認」の節は旧い指定先の結果。#139 の最新状態は「Tailscale の再ログイン用 URL の受け渡し」の節のまま）
+
+- 依頼: Sam 経由で、指定先を `/opt/bantou-server/.claude/skills` に変えた後の読み取り確認。設定変更・sudo・mkdir・マウント操作・再起動はしていない。変更した file は無い（この追記だけ）。
+- 確認できた事実: マウントされていない（FUSE 系は `fusectl` だけで、mountinfo に `/opt/` 配下のマウントは無い）。`/opt/bantou-server` は存在し、`bantou:bantou` の 750。接続に使った一般 user は `bantou` group に入っておらず、`.claude` 以下は Permission denied。`skillvol-agent.service`（その一般 user で実行、再起動なし）の log は、20:52:56 UTC までが旧い指定先、20:53:01 UTC からが新しい指定先で、どちらも `EACCES: permission denied, mkdir` が 5 秒おきに出ている。既存 Server と Center の unit は MainPID・NRestarts=0 が変わっていない。
+- 旧い指定先との差: 旧は親 dir が存在しない。新は親 dir は在るが、別 user の 750 で agent の実行 user が入れない。
+- 未確認: `.claude/skills` が在るか、直下の skill 名と SKILL.md の有無（その一般 user からは見えない）。`bantou` user からの読み取り（sudo が要るので試していない）。Skillvol 側の登録内容。
+- 記録: Sam へ messenger で回答。残作業は無い（修正の指示が来た時は別の作業として扱う）。
+
+## Issue #139: 指定実機の Tailscale 経由の到達性の確認（jai-LC-A、2026-12-23 21:10 UTC 時点。古い状態。最新は下の「待ち受けを LAN・Tailscale 両対応へ変更」の節）
+
+- 依頼: Sam 経由で、本人の認証の後の Tailscale の状態、作業 Mac からの Tailscale 経由の到達性、Center の認証つき MCP 接続の確認。route 広告・ACL・権限・サービスの変更はしない。
+- 実施内容: 実機と作業 Mac で読み取りと接続の試行だけを行った。実機での変更は無い。変更した file はこの追記だけ。log は作業 Mac の `.scratch/center-linux/out/ts-reach-203.log`（address を含むので公開しない）。
+- 確認できた事実: 実機の Tailscale は BackendState が Running で、tailnet の address が付いた。prefs は route 広告・tag・exit node・SSH とも無しのまま。作業 Mac から tailscale ping・ICMP は通り、TCP 22 は open。Center の port は Tailscale の address 宛てで接続できない（token 無し・token つきとも HTTP 000）。実機自身からの Tailscale address 宛ても 000。unit の ExecStart は `--bind` に LAN の address を 1 つ指定していて、Center の MCP の listen はその address だけ。既存 Server と Center の unit は前後で MainPID・NRestarts=0 が変わっていない。
+- source の読み取り（grep だけ。`args.ts` の全文は未読）: `--bind` は `http.listen(opts.port, opts.bind)` に渡る。wildcard（`0.0.0.0`・`::`）の扱いは `http.ts` と `center-endpoint.ts` に有る。
+- Sam へ出した案（どれも未実行）: (1) unit の `--bind` を `0.0.0.0` に変えて Center の unit だけ restart（推奨。全 interface で待ち受ける事になる。WAN 直結の interface の有無と firewall は未確認）。(2) Tailscale の address に差し替え（LAN が止まる）。(3) 複数 address の待ち受けを code で足す（binary の作り直しと再配備）。(4) Tailscale 側の中継を足す（Tailscale の設定変更、sudo が要る可能性）。
+- 未実施・未検証: 待ち受けの変更。Tailscale 経由の 401・200。wildcard bind の実機での動作。Desktop からの実接続、利用者による初回の本番 session。
+- 再開の手順:
+  1. Sam の返答を読む（どの案にするか。2026-12-23 20:55 UTC の指示では、別のネットワーク変更はまだしない）。
+  2. 案 (1) の時: 実機の unit file を退避 → ExecStart の `--bind` を変更 → `systemctl --user daemon-reload` → `systemctl --user restart bantou-center` → 作業 Mac から LAN と Tailscale の両方の address で token 無し 401・token つき 200 を確かめる → 既存 Server の MainPID・NRestarts を前後で照合する。戻す時は退避した unit file を戻して同じ手順で restart。
+  3. 結果と Desktop の設定方法を Sam へ返し、#139 に記録して、この節を更新する（address・port・token は公開の場に書かない）。
+
+## Issue #139: 待ち受けを LAN・Tailscale 両対応へ変更（jai-LC-A、変更の実施は 2026-12-23 20:59 UTC。古い状態（待ち受けの変更は有効のまま。最新は下の「初回の鍵配布エラーの原因確認」の節）。両経路の受入は済み、Desktop の実接続と初回の本番 session は未検証）
+
+- 注記: 上の節の見出しの時刻はおおよその値。この節の変更は実機の退避 file の名前の時刻（2026-12-23 20:59 UTC）に行った。
+- 依頼: Sam 経由で、利用者が「LAN・Tailscale 両対応を許可」と明示で承認。Center の unit の `--bind` だけを `0.0.0.0` に変え、Center だけ restart し、両経路で受入する。ACL・route 広告・Funnel・外部公開・他のサービスの変更はしない。
+- 事前確認（実機、読み取り）: IPv4 の interface は loopback・LAN（private）・Tailscale の 3 つだけで、公開 address は 0 件。Tailscale の serve・funnel の設定は無し。LAN の interface に global の IPv6 address が有る。
+- 実施内容: 実機の Center の user unit の ExecStart の `--bind` を 1 行だけ `0.0.0.0` に変更（diff は 1 行の置き換え）。変更前の unit file は同じ dir に `bantou-center.service.bak-bind-20261223T205954Z` の名前で退避。`systemctl --user daemon-reload` と Center の unit だけ restart。repo で変更した file はこの追記だけ。log は作業 Mac の `.scratch/center-linux/out/bind-pre-203.log`・`bind-apply-203.log`・`bind-accept.log`（address を含むので公開しない）。
+- 確認できた事実: restart の後、Center は active/running・NRestarts=0 で、MCP の listen は IPv4 の wildcard だけ（IPv6 側の listen は出ていない）。log に broker への再登録が出ている。作業 Mac から LAN 経由と Tailscale 経由の両方で、token 無しの initialize は 401、token つきは 200、tools/list は 200（22 件）、session_list は 200 で 0 件、server_list は 200 で 6 件。既存 Server の unit と、同じ実機の別タスクの user unit（skillvol-agent）は、前後で MainPID・NRestarts=0 が変わっていない。token は実機の `center.json`（600）に有り、出力していない。
+- 別件の読み取り（skillvol-agent を Server の user 側へ切り替える依頼の事前調査。変更は無し、未完了）: 実機の一般 user では password 無しの sudo が通らない。Server の home は一般 user から中が読めない。agent の log には Server の home の下の skills の dir の作成で permission denied が続いている。Server の user への既存鍵での SSH は拒否された（publickey,password。2026-12-23 21:01 UTC に結果を回収）。切り替えは未実施。
+- Sam への報告（2026-12-23 21:01 UTC ごろ、agent-messenger）: 待ち受けの変更と受入の結果、skillvol-agent の切り替えが未実施であることと阻害要因（sudo 不可、Server の home が読めない、Server の user への SSH 拒否）を送信済み。切り替えの経路（sudo か、Server の user での実行か）は Sam の指示待ち。
+- 未実施・未検証: Desktop からの実接続、利用者による初回の本番 session。実機の firewall の設定の読み取り。実機での rollback（版が 1 つ）と終了 78、OS 再起動の後の自動起動、CI。skillvol-agent の切り替え。
+- 戻し方（実機、その user で）: 退避した unit file を元の名前へ書き戻す → `systemctl --user daemon-reload` → `systemctl --user restart bantou-center` → 既存 Server の MainPID・NRestarts を前後で照合する。
+- 再開の手順:
+  1. Sam の返答を読む（Desktop の接続の結果、skillvol-agent の切り替えの進め方）。
+  2. 利用者が初回の本番 session を立ち上げた後、Center の session_list と Desktop の表示を確かめる（cap の自動生成はしない）。
+  3. skillvol-agent の切り替えは、sudo の経路か Server の user での実行の経路が決まってから。現行の一般 user の unit は止めない。
+  4. 結果を #139 に記録し、この節を更新する（address・port・token は公開の場に書かない）。
+
+## Issue #139: Desktop の初回の鍵配布エラーの原因確認（jai-LC-A、2026-12-23 21:08 UTC ごろ。古い状態（原因の記載は有効。修正は下の「keyRanges の設定と LAN からの鍵配布の確認」の節で実施済み）。読み取りのみ）
+
+- 依頼: Sam から、実機の Center に Desktop をつなぐと「keyRanges の範囲外」と出る件の原因確認のみ。設定変更・再起動・範囲の拡張はしない。skillvol-agent は別件で保留。
+- 実施内容（すべて読み取り）: source の判定の箇所、実機の config の key 一覧・unit・listen・log、作業 Mac の経路ごとの送信元を照合した。repo で変更した file はこの追記だけ。実機は変更していない。
+- 確認できた事実:
+  - 実機の `center.json` に `keyRanges` の項目が無い（key は `brokerUrl`・`logDir`・`port`・`token`・`workspace`、mode 600）。
+  - 既定は空で、空・無しなら鍵を渡さない（`packages/center/src/config.ts:109`、`daemon.ts:679`）。判定は `http.ts` の `handleKeyIssue` で、接続元の address が範囲に入る時だけ鍵を発行し、範囲外で Authorization 無しは 403。`http.ts`・`client-keys.ts`・`config.ts` は v0.1.127（実機の版）と作業 branch の間で差分なし。
+  - 鍵配布の endpoint は `POST /auth/key` で、MCP と同じ HTTP server・同じ port（listen は 1 つ）。
+  - 作業 Mac の送信元は LAN 経由と Tailscale 経由で別の address になり、実機の log の接続元と一致する（NAT による書き換えは無い）。
+  - 実機の log（待ち受け変更の restart 以降）: `/auth/key` の 403 が LAN 側の接続元から 8 件・Tailscale 側の接続元から 3 件、「鍵を渡さない」が同じ 11 件、「鍵を渡した」は直近 6 時間で 0 件。`/graphql` の 401 が 77 件・43 件。Desktop の要求は実機に届いている（宛先の誤りではない）。
+  - `docs/ops/center-linux.md` に `keyRanges` の記載が無い（資料の抜け。未修正）。
+- 原因: `keyRanges` が未設定のため、どの接続元にも鍵を渡さない。Desktop の文言の「LAN の IP でつなぎ直す」は範囲が設定済みの前提で、今の実機では LAN でも通らない。
+- 修正案（どちらも未実施。Sam へ 2026-12-23 21:08 UTC ごろ agent-messenger で報告済み、選択は指示待ち）:
+  - 案 A: `center.json` に `keyRanges` を 1 項目足し（その Mac の LAN の address 1 つ、または LAN の subnet の CIDR）、Center だけ restart する（起動時に読む）。
+  - 案 B: 設定変更・再起動なしで、Desktop の設定の bearer 欄に `center.json` の `token` を入れる。`/mcp` では token つき 200 を確認済みだが、Desktop の `/graphql` で token が通る事は未検証。
+- Desktop の接続先: 設定で「center を起動する」を OFF にし、「server の center に接続」の IP に実機の address（LAN か Tailscale）を入れ、port は空（既定）。`/mcp` の URL は MCP client 用で、Desktop の欄には入れない。
+- 未実施・未検証: 修正の適用、適用の後の鍵の受け取りと Desktop の表示、鍵を受け取った後に Tailscale の address へ替えて入れる事（Desktop の文言の記載のみ）。前の節の未検証の項目もそのまま残る。
+- 再開の手順:
+  1. Sam の返答を読む（案 A か案 B か）。
+  2. 案 A なら: `center.json` を退避 → `keyRanges` を足す → Center だけ restart → log に「鍵を渡した」が出る事と Desktop の表示を確かめ、既存 Server の MainPID・NRestarts を前後で照合する。
+  3. 結果を #139 に記録し、この節を更新する（address・port・token は公開の場に書かない）。
+
+## Issue #139: keyRanges の設定と LAN からの鍵配布の確認（jai-LC-A、実施は 2026-12-23 21:12 UTC。最新。設定反映・LAN の鍵配布・他サービス不変は確認済み、Desktop の画面は未確認）
+
+- 依頼: Sam の再開指示（本人が「LAN 全体を許可」を明示承認）。実機の Center の `center.json` に `keyRanges` だけを LAN の subnet の CIDR（/24）1 項目で設定し、Center の user unit だけ restart する。VPN の範囲は足さない。skillvol-agent は保留のまま。
+- 実施内容:
+  - 変更前の `center.json` を同じ directory に `center.json.bak-keyranges-20261223T211200Z`（mode 600）で退避した。
+  - `center.json` に `keyRanges` を 1 項目足した。既存の項目（`brokerUrl`・`logDir`・`port`・`token`・`workspace`）は書き込みの後に同一である事を照合した。mode 600 と ACL も同一。
+  - Center の user unit だけ restart した（21:12:00 UTC）。unit の file は変えていない（待ち受けは前の節のまま）。
+- 確認できた事実:
+  - restart の後、Center は active・NRestarts 0 で、待ち受けは前と同じ。起動 log に error は 0 件。
+  - 作業 Mac の LAN から credential 無し・body 無しの `POST /auth/key` が 200（種類 desktop、`cache-control: no-store`）。実機の log に「鍵を渡した」が出た。
+  - その鍵で `/graphql` が 200（鍵無しは 401）、`servers` は 6 件で errors 無し。`/mcp` の initialize が 200（鍵無しは 401）で、開いた session は DELETE で閉じた（200）。
+  - Tailscale 経由の `POST /auth/key` は 403 のまま（範囲に足していない。鍵は出ない）。
+  - 他の unit（host-agent・openspec-mcp・skillvol-agent・superbash・bantou-server）は MainPID・NRestarts が前後で同一。
+  - 試験の鍵は 1 本だけ発行し、process の memory 内で使って破棄した（表示・保存・転送なし）。Center に鍵の失効の機能が無いので、実機の `client-keys.json` に hash の記録が 1 件残る。
+  - 試験より前の 21:12:22 UTC に、作業 Mac の LAN の接続元へ desktop の鍵が 1 本発行された（`client-keys.json` は計 2 件）。それ以降、その接続元からの `/graphql` の 401 は試験の 1 件だけ（それ以前は約 4 秒ごとに 401）。実 Desktop が自動で鍵を受け取ったと推定するが、Desktop の画面は確認していない。実 Desktop の設定・保存済みの状態はこちらから操作していない。
+- 変更ファイル: 実機は `center.json`（1 項目の追加）と退避 file の追加だけ。repo はこの追記だけ。
+- 未実施・未検証: Desktop の画面での表示、鍵を受け取った後に Tailscale の address へ替えてつなぐ事、初回の本番 session、firewall 設定の読み取り、OS 再起動後の自動起動、`docs/ops/center-linux.md` への `keyRanges` の記載（資料の抜けのまま）、skillvol-agent の切り替え（保留）。
+- 戻し方: 退避 file を `center.json` へ戻し、Center の user unit だけ restart する。発行済みの鍵は `client-keys.json` に残る（失効の機能は無い）。
+- 再開の手順:
+  1. 本人が LAN 経由で Desktop をつなぎ直した結果を Sam から受け取る。
+  2. 表示が直らなければ、実機の log で「鍵を渡した」と `/graphql` の status を接続元ごとに読む。
+  3. 結果を #139 に記録し、この節を更新する（address・port・token は公開の場に書かない）。
+
+## Issue #139 追記: Desktop で codex・JAI が選べない原因の調査（jai-LC-A、2026-12-23 21:40 UTC、読み取りのみ。上の節より新しい）
+
+- 対象: branch `feat/center-linux-lock`、worktree `.scratch/center-linux/A`、PR #142。実機は読み取りだけ（install・認証・設定・unit・他サービスは未変更。Center は MainPID・NRestarts が調査の前後で同一）。
+- 依頼（Sam 経由の本人報告）: 203 の Desktop で codex も JAI も無いと表示される。
+- 確認できた事実（codex）:
+  - Center の unit の PATH（`~/.local/bin`・`/usr/local/bin`・`/usr/bin`・`/bin`）にも login shell にも `codex` の実行 file が無い。実機の探索（深さ 6）でも見つからない。`~/.codex` も無い（login 未実施）。
+  - Center は codex を「設定の path > PATH > login shell」で探し、無ければ選べないと答える（`packages/agent-bridge/src/plugins/codex/path.ts`）。最小の版は 0.174.0。
+  - npm の registry から見える `@openai/codex` は 0.180.0。node 22・npm 10 が在る。npm の global の prefix は一般 user では書けない。`~/.local/bin` は書けて、unit の PATH に入っている。
+- 確認できた事実（JAI）:
+  - Center の user の置き場 `~/.local/share/bantou/jai-sdk/` が無い。Center の環境に `JAI_SDK_DIR`・`JAI_SDK_HOME`・`XDG_DATA_HOME` は無い。SDK は binary に入らない仕様で、実機の binary の固定の版は 0.2.0。
+  - 取得元の設定（env `BANTOU_JAI_SDK_REPO`・`~/.config/bantou/jai-sdk-source`）がどちらも無い。`gh` は在り認証済みだが、SDK の Release を読めるかは未確認。
+  - Project の鍵も無い（env `JAI_PROJECT_API_KEY` 無し、`~/.config/jai-tui/project.json` 無し）。SDK を置いても、鍵を置くまで起動は認証の理由で断られる。
+- 確認できた事実（Server との差）:
+  - Server（npm `bantou` 0.15.2）は別の user・別の HOME で動く。SDK の置き場の決め方と固定の版（0.2.0）は Center と同じだが、置き場は HOME ごとなので Server の user の置き場を Center は見ない。
+  - Server の user の home・process の環境は一般 user から読めない（sudo 不可）。Server 側に SDK・鍵が置いてあるかは未確認。
+- 原因（二者とも設置の抜け。Center の code・経路の誤りではない）:
+  - codex: 実行 file が実機に無い。
+  - JAI: Center の user の置き場に SDK が無い。加えて Project の鍵が無い。
+- 未確認: Desktop の画面の理由の文（直近 24 時間の Center の log に codex・JAI の行は 0 件で、log からは理由を読めていない。原因は source と実機の状態からの判断）。
+- 最短の復旧（未実施。本人の承認の後に、Center の user で行う。sudo・Center の restart・unit の変更は要らない見込み）:
+  1. codex: `npm install -g --prefix ~/.local @openai/codex` で `~/.local/bin/codex` を置き、`codex --version` が 0.174.0 以上である事を見る。`codex login --device-auth` は本人が行う。
+  2. JAI の SDK: `sdk.mjs` と `sdk.lock.json` の 2 file を実機へ置き、取得元（`owner/name`。管理者から受け取る）を設定して `node sdk.mjs`。または手元の tgz を `--tgz` で渡す。`node sdk.mjs check` で確かめる（`docs/ops/jai-setup.md` の 3 節）。
+  3. JAI の鍵: `~/.config/jai-tui/project.json`（mode 600）を本人が置く。
+  4. Desktop で agent の一覧を開き直す（一覧の入口で確かめ直すので、restart は不要の見込み。未検証）。
+- 変更ファイル: repo はこの追記だけ。実機は無し。
+- 残作業・阻害要因: 上の 1〜4 は承認待ち。SDK の取得元の値と Project の鍵は本人・管理者からしか得られない。skillvol-agent の切り替えは別件で保留のまま。`docs/ops/center-linux.md` に codex・JAI の設置手順と `keyRanges` の記載が無い（資料の抜け）。
+- 再開の手順: Sam の指示を `check_messages` で読む。承認された項目だけを上の順で行い、項目ごとに `codex --version`・`sdk.mjs check`・Desktop の一覧で確かめ、#139 とこの節を更新する。
+
+## Issue #139 追記: session 追加画面の遅さの切り分け（jai-LC-A、2026-12-23 22:40 UTC 頃、読み取りのみ。上の節より新しい）
+
+- 対象: branch `feat/center-linux-lock`、worktree `.scratch/center-linux/A`、PR #142。実機の設定・unit・data は変えていない。新しい鍵も発行していない。
+- 結論: 原因は未特定。Center 側の照会と LAN の往復では遅さを再現できなかった。Desktop 側（画面の中の処理）は未測定。
+- 確認できた事実:
+  - 追加画面（`packages/ui/components/AddSessionDialog.vue`）が `onMounted` で出す照会は `agents`（`fetchKindModels`・`fetchAgents`）、`namedAgents`（`readAgents`）、`centerInfo`（`sessionPathHints`）。`serverMaxParallel` の呼び出し元は設定画面の `ServerMaxParallelSection.vue` だけ。
+  - 実機の loopback で各 3 回測った所要: `agents` 2〜6 ms、`namedAgents` 1〜7 ms、`centerInfo` 1〜28 ms、`servers` 3〜7 ms、`serverMaxParallel` 928〜1006 ms。全て status 200・errors 無し。
+  - `agents` の答えは claude が使える、codex・jai が使えない（前の節の調査と同じ）。
+  - 作業 Mac から実機への LAN の往復（鍵無しの `/graphql`、401 応答まで）は 5 回とも 2〜3 ms。
+  - `agents` の resolver は確かめの答えを最大 6 秒待つ作り（`settleProbesForList`、`PROBE_TIMEOUT_MS` = `CODEX_VERSION_TIMEOUT_MS` + 1000）。ただし実測では待っていない。restart 以降の log に codex・jai・確かめに触れる行は 0 件。
+  - server-info の往復は 0.8〜1.8 秒で、応答の無い指示は 0 件。
+  - Center の log の接続数は 21:22 UTC に 19 本、21:32 UTC に 26 本（1 つの接続元が 18 → 25）。増えた理由は未調査。
+  - 名前つきの agent は 1 件（claude、path 指定無し）。unit は `--service` つきで起動している。
+  - 測定の前後で Center の MainPID・NRestarts は同一（active、NRestarts 0）。
+- 変更ファイル: repo はこの追記だけ。実機は無し。
+- 未実施・未検証: Desktop の画面での所要の計測（どの照会・どの処理で待つか）、Desktop 側の `centerConnection`・`targetKey` の所要、接続数が増える理由、log の 21:29:39 → 21:29:45 UTC の約 6.6 秒の空きの理由。長い test は指示により行っていない。
+- 残作業・阻害要因: 遅さの再現条件（どの操作から何秒か）が手元に無い。Desktop の画面はこちらから操作できない。codex・JAI の設置、skillvol-agent の切り替えは前の節のまま承認待ち・保留。
+- 再開の手順:
+  1. Sam から、遅い操作と体感の秒数、その時刻を受け取る。
+  2. その時刻の実機の log で、接続元ごとの `/graphql` の行と接続数を読む。
+  3. Desktop の開発者 tool の network 欄で、追加画面を開いた時の各照会の所要を見る（本人か Desktop を操作できる担当）。
+  4. 結果を #139 に記録し、この節を更新する（address・port・token は公開の場に書かない）。
+
+## Issue #139 追記: 実機への Codex・JAI SDK の設置（jai-LC-A、2026-12-23 21:41〜21:44 UTC、Sam 経由の本人承認による。上の節より新しい）
+
+- 対象: branch `feat/center-linux-lock`、worktree `.scratch/center-linux/A`、PR #142。実機は Center を動かす利用者の HOME の下だけを変えた。
+- 実施内容:
+  - Codex: `npm install -g --prefix ~/.local @openai/codex@0.180.0`。出来た物は `~/.local/lib/node_modules/@openai/codex` と `~/.local/bin/codex`（symlink）。
+  - JAI SDK 0.2.0: 作業 Mac に残っていた正規の tgz（20,941,401 bytes、SHA-256 が `sdk.lock.json` と一致）と `sdk.mjs`・`sdk.lock.json` を実機の一時 dir へ写し、実機の側で SHA-256 を再照合してから `node sdk.mjs --tgz` を流した。一時 dir は消した。
+- 確認できた事実:
+  - Center と同じ PATH で `codex --version` は `codex-cli 0.180.0`。Center の log に `codex 実行ファイル: ~/.local/bin/codex (source=PATH version=0.180.0)`。
+  - `sdk.mjs` は `jai-sdk: OK（0.2.0 を置いた。zod は registry から。models 23 件）`、`check` は `OK（0.2.0 を置いてある）`。置き場 `~/.local/share/bantou/jai-sdk/0.2.0/`（700）に完了の印が在り、固定の値と一致。addon は linux-x64 と linux-arm64 が在る。Center の log に `JAI の SDK: addon=…/jai-addon.linux-x64.node (source=data version=0.2.0)`。
+  - Center の `agents` の答え（設置の後）: claude は使える（model 3 件）、codex は使える（model 13 件、勧め `gpt-5.4`）、jai は使える（model 23 件、勧め `gpt-6.1-sol`）。status 200・errors 無し。
+  - 設置の前後で Center の MainPID・NRestarts は同一（active、NRestarts 0）。Center の起こし直しはしていない。unit・Center の設定・data は変えていない。
+  - 認証の file: `~/.codex/auth.json` は無い。`~/.config/jai-tui/project.json` は無い。どちらも置いていない（鍵は写していない、新しい鍵も発行していない）。
+- 変更ファイル: repo はこの追記だけ。実機は上の 2 か所（Codex の package と symlink、JAI SDK の置き場）。
+- 未実施・未検証: codex・jai の session を実際に起こして応答が返る事（認証の file が無いので、起動または最初の応答で失敗する見込みだが確かめていない）。Desktop の追加画面での見え方。追加画面の遅さの原因（前の節のまま未特定）。長い test は指示により行っていない。
+- 残作業・阻害要因: Codex の認証と JAI の Project の鍵を実機に置くかは本人の判断待ち。skillvol-agent の切り替えは保留。
+- 戻し方: Codex は `npm uninstall -g --prefix ~/.local @openai/codex`。JAI SDK は `rm -rf ~/.local/share/bantou/jai-sdk/0.2.0`。どちらも Center の起こし直しは要らない。
+- 再開の手順:
+  1. Sam から認証を置く可否と方法を受け取る（鍵の値は引数・log・Issue に出さない）。
+  2. 置いた後、codex・jai の session を 1 件ずつ起こし、応答が返る事を見る。
+  3. Desktop の追加画面で 3 種が選べる事と、開くまでの所要を見る。
+  4. 結果を #139 に記録し、この節を更新する。
+
+## Issue #126: master-cap の起動 option を単一の型付き入口へ（2026-12-23 時点。候補 branch を作成、merge・リリースは未実施）
+
+- branch: `refactor/cap-launch-options-126`、worktree: `.worktrees/issue-126`。基点は `origin/develop` 0224821b（当初の基点 0fb720ba から rebase 済み、衝突なし）。実装の commit は 82331b99。
+- rebase 前の状態はローカルの branch `backup/issue-126-pre-rebase`（4971bb17）に残してある。push していない。
+- **push は未完了**（2026-12-23）。`git push -u origin refactor/cap-launch-options-126` は `fatal: could not read Password for 'https://claude.cli@github.com': Device not configured` で失敗し、remote に branch は無い（`git ls-remote --heads origin refactor/cap-launch-options-126` が空）。認証エラーなので自動ではやり直していない。commit はローカルの worktree にだけある。PR は未作成。
+
+### 実施内容
+
+- 新規 `packages/center/src/agents/launch-options.ts`（`kind: claude | codex | jai` の union）。`LaunchPlan`（`agents/types.ts`）・`remote-control.ts` の `conversationLaunch`・`sessions.ts` が `options` を運ぶ。
+- Claude: `agents/claude/launch.ts` が options を 1 回決めて argv を作る。会話の道は `claudeStreamOptsOf(options)`。
+- Codex: `packages/agent-bridge/src/plugins/codex/launch.ts` の `codexAppServerOf(options)` と `tui/launch.ts`。
+- JAI: `agents/jai/launch.ts` の `jaiStartOf(input)`。`plan.args` は `[]`。
+- 一時チャット: `temp/temp-launch.ts`・`temp-chats.ts`・`temp-refs.ts`・`temp-sandbox.ts`。main の options から sub の型付き option を作り、最後に 1 回だけ argv を作る。受理の検査は `checkTempOptions`（型付き field を見る）。
+- src から外した物: `claudeStreamOptsFromArgs`・`codexAppServerFromArgs`・`JAI_START_FLAG`・`jaiLaunchArgs`・`jaiStartFromArgs`・`buildTempLaunch`・`checkTempArgs`・`extraArgsOf`・`pinSettingsEnv`・`withPluginCopies`。
+- `conversationLaunch` は options の無い plan を、token を revoke して `組み立てに失敗: 起動の option が無い` で断る。
+- 旧実装は試験専用に凍結: `packages/center/test/helpers/legacy-temp-oracle.ts`（本体は基点 0fb720ba の `temp/temp-launch.ts` と diff 無し。末尾に基点の `temp-chats`・`temp-sandbox`・`temp-refs` の補助関数を足した。`withPluginCopies` の宣言行 1 行だけ基点と字面が違う）と `legacy-argv-oracle.ts`。
+- 一致の試験: `packages/center/test/launch-options-parity.test.ts`・`temp-launch-options-parity.test.ts`。既存の temp-*・jai-adapter・conversation 系の試験は新しい入口へ移した。agent-bridge の golden の `fromArgs` は center 側の oracle の試験へ移した。
+- `docs/jai-integration-design.md` の 2 か所を今の形に直した。
+
+### 独立レビュー（サブエージェント 3 本、読むだけ）と対応
+
+- 再解析の残り（`checkTempArgs` が生成済み argv を `indexOf`・`JSON.parse` で読み直す、`claudeStreamOptsFromArgs` が src に残る）→ 直した。`grep -rn -E 'FromArgs|indexOf\("-' packages/center/src packages/agent-bridge/src` の残りは `stand-in.ts`・`status-line.ts` の、外から受けた argv の読み取りだけ。
+- 一致試験の正解役が基点の写しになっていない → 基点の file から作り直した。
+- 問題なしと確かめた物: `tempArgsOf` が `extraArgs` を含む、`conversationLaunch` は `adapter.buildLaunch` だけを呼ぶ、`jaiStartOf` は空の model・指示・mcp を入れない。
+- レビュー後の直し（`checkTempOptions` への移行、oracle の作り直し、試験の移行）は、独立の再レビューを受けていない。
+
+### 検証の結果
+
+- 型検査（`bun run typecheck`）: center・agent-bridge とも通過（rebase 後）。center の tsconfig の対象は `src` だけで、test は型検査に入らない。
+- center 全件（`bun run test`、rebase 後）: tests 4053 / pass 3978 / fail 4 / skipped 71。
+- agent-bridge 全件（rebase 後）: tests 1064 / pass 1063 / fail 1。
+- 失敗 5 件は変更前（基点 0fb720ba、center 3602 / 3527 / 4 / 71、agent-bridge 1067 / 1066 / 1）の失敗と試験名が同じ:
+  - 一時チャットのモデル: 親が作業中でも、親と同じ値で開ける…
+  - 一時チャットのモデル: setModel・既定に戻す・エージェントの切り替え…
+  - ensureNoBrowser: bin dir の権限を 0700 に直し、symlink の file は作り直す
+  - macOS: 外への書き込みは全部止まる…
+  - SDK driver: 子が stdin だけを閉じて生きている時…
+- ログは worktree の `.baseline-126/`（git の対象外）。rebase 後は `rebased-full-center.log`・`rebased-full-bridge.log`。
+
+### 未実施
+
+- 素の develop 0224821b での全件試験（変更前の記録は 0fb720ba の物だけ）。
+- 上の 5 件の原因調査。
+- 実 CLI・実 API・稼働中の Center での起動確認、desktop の E2E。
+- レビュー後の直しへの独立の再レビュー。
+- PR の作成、merge、リリース、本番変更。
+
+### 次に再開する手順
+
+1. `cd .worktrees/issue-126 && git status && git log --oneline -3` で状態を見る。
+2. `gh issue view 126 --repo unagents/bantou --comments` で Sam の返事を読む。
+3. 指示があれば develop 向けの PR を作る。その前に、レビュー後の直しの差分（`git diff backup/issue-126-pre-rebase~1 82331b99` ではなく、試験 file と `temp/temp-launch.ts` の `checkTempOptions`）を独立に再レビューする。
+4. develop が進んでいたら rebase し、`bun install --frozen-lockfile`、両 package の typecheck と `bun run test` を流して、失敗が上の 5 件のままかを比べる。
+5. merge 後に `backup/issue-126-pre-rebase` を消す。
+
+### 追記: push 失敗後の状態（2026-12-23 08:19 JST。上の「次に再開する手順」より新しい）
+
+- 確認できた事実: リポジトリの `.git/config` に `credential.username claude.cli` と `credential.helper store --file ~/.config/careery/git-credentials` がある。git は `claude.cli` のパスワードを求めて止まった。`gh auth status` は `tamamushi` でログイン済み、`gh api repos/unagents/bantou` の permissions は push: true。
+- `tamamushi` の認証へ切り替えた push は、設定済みのアカウントの迂回になるので、指示なしには行っていない。
+- Issue #126 への報告コメント（push 未完了、(a) `claude.cli` の認証を直す / (b) この push だけ `tamamushi` で行う、の判断依頼を含む）: 投稿済み（https://github.com/unagents/bantou/issues/126#issuecomment-7971543258 、2026-12-23 08:19 JST、tamamushi 名義）。
+- 再開の手順は、上の 1〜5 の前に次を入れる:
+  0. Issue #126 または利用者の指示で push の方法が決まったら、`git push -u origin refactor/cap-launch-options-126` を行い、`git ls-remote --heads origin refactor/cap-launch-options-126` がローカルの HEAD と同じ SHA を返す事を確かめ、Issue に SHA をコメントする。force push はしない。
+
+### 追記: 独立の再レビューと対応（2026-12-23 08:40 JST。上の追記より新しい）
+
+- 対象 branch・worktree: `refactor/cap-launch-options-126`、`.worktrees/issue-126`。HEAD は 52ed023b（この追記の commit を除く）。push は未完了のまま（認証エラー。再試行していない）。
+- 実施内容: レビュー後の直し（82331b99）を、読むだけのサブエージェントで独立に再レビューした。結果は承認に至らず、要確認 3 件。実物で確かめて次の通り対応した。
+  - 受理の検査の位置（直した）: `temp/temp-chats.ts` の `checkTempOptions` が `configDirs` の登録と sandbox の一時 dir の作成より後にあった。基点（0fb720ba）と同じく、それらより前へ戻した（52ed023b）。
+  - fromArgs の 5 case（直した）: agent-bridge の golden から消した `none`・`tui`・`only_status`・`dash_first`・`dangling` を、旧 golden の値のまま `packages/center/test/launch-options-parity.test.ts` へ足した（52ed023b）。
+  - `Foo`（利用者の禁止は残る）の assert の消失（直していない）: 基点の `agents/claude/launch.ts` に `disallowed`・`allowedTools` の語は無い（grep で 0 件）。main の argv に `--disallowedTools` が載る入力は基点の builder からは出ない、と判断した。置き換え先の試験は `--allowedTools`・`--resume`・危ない env が argv に出ない事を見ている。
+  - `temp/temp-launch.ts` 213・215 行の `JSON.parse(JSON.stringify(...))`（直していない）: main の option と中身を共有しないための写しで、argv から値を取り出してはいない。
+- 変更 file（52ed023b）: `packages/center/src/temp/temp-chats.ts`、`packages/center/test/launch-options-parity.test.ts`。
+- 検証: center の typecheck は通った。`test/temp-*.test.ts` と `test/launch-options-parity.test.ts` は 608 件中 607 件が通り、落ちたのは `macOS: 外への書き込みは全部止まる…` の 1 件（上の「検証の結果」の 5 件に含まれる物）。`git diff --check` は通った。
+- 未実施: 52ed023b への独立レビュー、実 CLI・実 API・稼働中の Center での起動確認、desktop の E2E、PR の作成、merge、リリース。素の develop 0224821b の全件試験は別 worktree で実行中で、終了は未確認（ログは repo 直下の `.jai-command-runs/1797981616971-43598-486/`）。52ed023b での全件試験の結果は、この下に追記が無ければ未確認。
+- 再開の手順: 上の追記の 0（push の方法の決定を待つ）→ 1〜5。4 の比較には 52ed023b 以降の全件試験のログ（`.baseline-126/after-52ed-center.log`）を使う。
+
+### 追記: develop との全件試験の照合（2026-12-23 08:53 JST。上の追記より新しい）
+
+- 対象 branch・worktree: `refactor/cap-launch-options-126`、`.worktrees/issue-126`。試験した HEAD は d3c5a868（実装の最後の commit は 52ed023b）。push は未完了のまま（認証エラー。再試行していない）。
+- 比較の相手: 素の develop 0224821b を `.worktrees/base-0224821b`（detached）に置いた。この worktree は残してある（`packages/protocol/dist` を build 済み）。
+- center の全件試験（`bun run test`）:
+  - branch d3c5a868: 4054 件、通過 3979、失敗 4、skip 71（ログ `.baseline-126/after-52ed-center-2.log`）。
+  - develop 0224821b: 3610 件、通過 3535、失敗 4、skip 71（ログ `.baseline-126/develop-full-center-2.log`）。型検査は error 0 件。
+  - 失敗した試験の名前の集合は branch と develop で同じ（diff は空）。4 件は `一時チャットのモデル: 親が作業中でも…`、`一時チャットのモデル: setModel・既定に戻す…`、`ensureNoBrowser: bin dir の権限を 0700 に直し…`、`macOS: 外への書き込みは全部止まる…`。基点 0fb720ba のログ（`test-center-2.log`）の 4 件とも同じ集合。
+  - branch の 1 回目（`after-52ed-center.log`）だけ `center を本物の process として起こし、2 つの agent の通しの流れを通す`（`daemon-smoke.test.ts`）が追加で落ちた。ログには `setTypeOfService` の `EINVAL` が出ている。単体の再実行 3 回と全件の 2 回目では通った。原因は未特定。
+- agent-bridge の全件試験:
+  - develop 0224821b: 1065 件、失敗 1（2 回とも。ログ `develop-full-bridge-1.log`・`-2.log`）。
+  - branch d3c5a868: 1064 件、失敗 1（2 回とも。ログ `after-52ed-bridge.log`・`-2.log`）。
+  - 落ちた試験は両方とも `SDK driver: 子が stdin だけを閉じて生きている時…`。#126 が agent-bridge で変えた file は `src/plugins/claude/stream-args.ts`、`src/plugins/codex/launch.ts`、`src/plugins/codex/tui/launch.ts`、`test/plugins/claude/stream-args-cases.ts`、`test/plugins/claude/stream-args.test.ts` の 5 個。
+- 無効だった実行: develop の最初の全件試験（`develop-full-center.log`、1146 件中 213 件が失敗）は、base の worktree に `packages/protocol/dist` が無いまま流した物で、比較には使わない。実行は取り消した。
+- 未実施: 52ed023b への独立レビュー（この下に追記が無ければ未実施）、実 CLI・実 API・稼働中の Center での起動確認、desktop の E2E、push、PR の作成、merge、リリース。
+- 再開の手順: 52ed023b の独立レビュー → 指摘があれば直して上の 2 種の全件試験を流し直す → push の方法について Sam の返事（Issue #126）を読む → push できたら PR を作り Issue へ報告する。`.worktrees/base-0224821b` は比較が要らなくなったら `git worktree remove` で片付ける。
+
+### 追記: 52ed023b の独立レビューと Issue への報告（2026-12-23 08:57 JST、09 時台に書き直し。上の追記より新しい）
+
+- この節の書き直しについて: 最初の版（commit 8d800aa8）は、shell の変数の展開の誤りで commit ID が 3 か所抜けていた。中身は同じで、ID を直に書いた版へ差し替えた。同じ誤りが在った Issue コメントも上書き編集した。
+- 対象 branch・worktree: `refactor/cap-launch-options-126`、`.worktrees/issue-126`。実装側の最後の commit は c7f8fa5b で、comment だけの変更。push は未完了のまま（認証エラー。再試行していない）。
+- 実施内容: 52ed023b を読むだけのサブエージェントで独立にレビューした。結果は承認（要修正・要確認なし、軽微 1 件）。軽微の 1 件（`temp/temp-chats.ts` の comment が、検査の後に env・command・prefixArgs も変わる事と紛れる）は表現を直した。直しの commit は c7f8fa5b。
+- レビューが確かめた事: 受理の検査の位置は基点 0fb720ba と対応する（基点も最終 argv ではなく途中の argv を検査していた）。fromArgs の 5 case は旧 golden の入力・期待値と一致。oracle の `claudeStreamOptsFromArgs` は基点の関数と source が一致。個別試験 4 file は 467 件が通過。
+- レビューが確かめていない事: 失敗時に残る物の実測（静的に読んだだけ）、prefixArgs・env 全般の安全性。検査で断った時、共有の plugin の写しと session ID の除外用の集合は残り得る（基点からの挙動、とレビューは読んだ）。
+- 検証: c7f8fa5b で center の typecheck は通り、個別試験 4 file（`temp-launch-options-parity`・`launch-options-parity`・`temp-launch`・`temp-gate`）は 467 件すべて通った（ログ `.baseline-126/after-review5.log`）。全件試験は c7f8fa5b では流していない（最後の全件試験は d3c5a868）。
+- Issue への報告: https://github.com/unagents/bantou/issues/126#issuecomment-7972567575 。agent-messenger でも Sam へ push の方法と PR の可否を問うた（返事は、この下に追記が無ければ未着）。
+- 未実施: push、PR の作成、merge、リリース、実 CLI・実 API・稼働中の Center での起動確認、desktop の E2E。
+- 阻害要因: push の方法（`claude.cli` の認証情報を直す／`tamamushi` で push する）について Sam の返事が無い。
+- 再開の手順: Issue #126 と agent-messenger で Sam の返事を読む → 指示された方法で `git push -u origin refactor/cap-launch-options-126` → PR の可否の指示に従う。`.worktrees/base-0224821b` は比較が要らなくなったら `git worktree remove` で片付ける。
+- 注意: heredoc の中で shell の変数の直後に全角の文字を続けない（`${VAR}` と書くか、値を直に書く）。
+
+### 追記: 最後の HEAD での全件試験（2026-12-23 09 時台。上の追記より新しい）
+
+- 対象 branch・worktree: `refactor/cap-launch-options-126`、`.worktrees/issue-126`。試験した HEAD は 512f94eb（実装側の最後の commit は c7f8fa5b）。
+- center: typecheck は通った。全件試験は 4054 件、通過 3979、失敗 4、skip 71（ログ `.baseline-126/final-full-center.log`）。失敗した試験の名前の集合は develop 0224821b の 4 件と同じ（diff は空）。
+- agent-bridge: typecheck は通った。全件試験は 1064 件、通過 1063、失敗 1（ログ `.baseline-126/final-full-bridge.log`）。失敗した試験の名前の集合は develop 0224821b の 1 件と同じ（diff は空）。
+- push: 未完了。認証エラーの後は再試行していない。remote に branch は無い（`git ls-remote` で 0 件）。
+- Sam の返事: Issue #126（コメント 3 件、全部こちらの投稿）にも agent-messenger にも未着。
+- 未実施: push、PR の作成、merge、リリース、実 CLI・実 API・稼働中の Center での起動確認、desktop の E2E。
+- 再開の手順: 上の節の「再開の手順」と同じ。push の方法の指示を受けたら push し、remote の branch の HEAD がローカルと同じ事を `git ls-remote` で確かめる。
+
+### 追記: develop の前進の確認と停止時の状態（2026-12-23 09:03 JST。上の追記より新しい）
+
+- 対象 branch・worktree: `refactor/cap-launch-options-126`、`.worktrees/issue-126`。この追記の前の HEAD は c03ef806（実装側の最後の commit は c7f8fa5b）。merge-base は develop 0224821b のまま。
+- 確認できた事実: `origin/develop` は e3b57eec へ進んだ（45809970 `bantou 0.1.127`、e3b57eec `bantou 0.1.127 cask`）。この 2 commit が変えたのは `bun.lock`、`packages/center-app`・`packages/desktop`・`packages/web` の版の file と `packages/desktop/Casks/bantou.rb` の計 9 file。#126 の branch が変えた file との重なりは 0 件（`comm -12` の結果が空）。launch・temp・agents の code には触れていない。
+- 未検証: 試しの merge。この環境の git は `git merge-tree --write-tree` を受け付けず、実行できていない。file の重なりが無い事だけを確かめた。e3b57eec の上での全件試験も流していない（全件試験は 0224821b を基点にした HEAD 512f94eb での結果）。
+- 実施しなかった事: rebase。branch は 0224821b の上のまま。
+- 変更 file（この追記）: `docs/handoff.md` だけ。
+- push: 未完了。認証エラー（`could not read Password for 'https://claude.cli@github.com'`）の後は再試行していない。remote に branch は無い。
+- Sam の返事: Issue #126（コメント 3 件、全部こちらの投稿）にも agent-messenger（push の方法と PR の可否を問うた）にも未着。
+- 未実施: push、PR の作成、merge、リリース、実 CLI・実 API・稼働中の Center での起動確認、desktop の E2E。
+- 阻害要因: push の方法の決定（`claude.cli` の認証情報を直す／この push だけ `tamamushi` の gh 認証で行う）。
+- 再開の手順:
+  1. Issue #126 と agent-messenger で Sam の返事を読む。
+  2. 指示された方法で `git push -u origin refactor/cap-launch-options-126` を行い、`git ls-remote --heads origin refactor/cap-launch-options-126` の ID がローカルの HEAD と同じ事を確かめる。
+  3. PR を作ってよいと指示されたら develop 向けに作る。その前に e3b57eec 以降の develop へ載せ直すかを決め、載せ直したら center と agent-bridge の全件試験を流し直して、失敗の集合を `.baseline-126/tmp/fail-develop.txt`・`fail-develop-bridge.txt` と比べる。
+  4. `.worktrees/base-0224821b` は比較が要らなくなったら `git worktree remove` で片付ける。
+
+### 追記: 進んだ develop への試しの merge と全件試験（2026-12-23 09 時台。上の追記より新しい）
+
+- 対象 branch・worktree: `refactor/cap-launch-options-126`、`.worktrees/issue-126`。この追記の前の HEAD は 4bfc0647（実装側の最後の commit は c7f8fa5b）。branch 本体は rebase も merge もしていない（0224821b の上のまま）。
+- 実施内容: 使い捨ての worktree `.worktrees/trial-126`（detached、4bfc0647）で `git merge --no-ff origin/develop`（e3b57eec）を行った。衝突は 0 件、merge commit は d85e7cda（どの branch にも載せていない）。#126 が変えた dir（center・agent-bridge の src と test、docs）に branch との差分は無い。
+- 検証（d85e7cda）: center の typecheck は通った。全件試験は 4054 件、通過 3979、失敗 4、skip 71（ログ `.baseline-126/trial-full-center.log`）。agent-bridge の typecheck は通った。全件試験は 1064 件、通過 1063、失敗 1（ログ `.baseline-126/trial-full-bridge.log`）。失敗した試験の名前の集合は、どちらも develop 0224821b と同じ（diff は空）。
+- 上の「未検証: 試しの merge」は、この追記で検証済みに変わった。develop e3b57eec そのものの全件試験は流していない（比較の相手は 0224821b の失敗の集合）。
+- `.worktrees/trial-126` は、この追記の後に `git worktree remove` で片付ける（結果は、この下に追記が無ければ終了報告を見る）。
+- push: 未完了。認証エラーの後は再試行していない。remote に branch は無い。
+- Sam の返事: Issue #126 にも agent-messenger にも未着（Sam は broker に接続中）。
+- 未実施: push、PR の作成、merge、リリース、実 CLI・実 API・稼働中の Center での起動確認、desktop の E2E。
+- 再開の手順: 上の節「develop の前進の確認と停止時の状態」の 1〜4 と同じ。3 の載せ直しは、衝突が無い事と試験の結果が変わらない事をこの追記で確かめてある。
+
+### 追記: 試しの worktree の片付けと停止時の状態（2026-12-23 09 時台。上の追記より新しい。この節が最新）
+
+- 対象 branch・worktree: `refactor/cap-launch-options-126`、`.worktrees/issue-126`。この追記の前の HEAD は f2c678a3（実装側の最後の commit は c7f8fa5b）。
+- 実施内容: `.worktrees/trial-126` を `git worktree remove`（`--force` なし）で片付けた。終了コードは 0 で、`git worktree list` に載っていない。merge commit d85e7cda はどの branch にも載せていない。試験のログは `.baseline-126/trial-*.log` に残る。
+- Issue への追加の報告: https://github.com/unagents/bantou/issues/126#issuecomment-7972856260 （試しの merge と全件試験の結果。Issue のコメントは 4 件で、全部こちらの投稿）。
+- 変更 file（この追記）: `docs/handoff.md` だけ。
+- push: 未完了。認証エラー（`claude.cli` の認証情報）の後は再試行していない。remote に branch は無い（`git ls-remote` で 0 件）。`tamamushi` の gh 認証での push は、Sam に可否を問うている最中なので行っていない。
+- Sam の返事: Issue #126 にも agent-messenger にも未着。
+- 未実施: push、PR の作成、merge、リリース、実 CLI・実 API・稼働中の Center での起動確認、desktop の E2E。
+- 残っている worktree: `.worktrees/base-0224821b`（develop の比較用。比較が要らなくなったら `git worktree remove`）。
+- 再開の手順: 上の節「develop の前進の確認と停止時の状態」の 1〜4 と同じ。
+
+### 追記: 別 worktree（-opt）での照合・試験の追加・対照表（2026-12-24 JST。上の追記より新しい。この節が最新）
+
+- 対象 branch・worktree: `refactor/cap-launch-options-126-opt`、`wt-bt-k-opt-126`（担当 jai-BT-K-OPT）。この追記の前の HEAD は 8d038d56、develop との merge-base は 0224821b。上の節までの `refactor/cap-launch-options-126`・`.worktrees/issue-126` とは別の worktree。
+- 実施内容:
+  - 既存候補（8d038d56）を Issue #126 の終了条件と照らした（読み取りだけ。サブエージェント 1 本と自分の読み直し）。src の変更は足していない。
+  - 試験を足した。`packages/center/test/launch-options-single-entry.test.ts`（新規 3 件: buildLaunch が 1 回で option と token が載る / env の順と home / option の無い plan を断り token を破棄する）と、`packages/center/test/conversation-migrate-e1d.test.ts` に 1 件（restartFresh と sleep → wake が conversationLaunch をそれぞれ 1 回だけ呼ぶ）。
+  - 対照表と新旧の経路図を `docs/design/cap-launch-options.md`（新規）に書いた。
+- 確認できた事実:
+  - `sessions.ts:990`（resume 失敗後の起こし直し）の 2 回目の conversationLaunch は、0224821b にも同じ行に在る。今回の差分で増えた物ではない。
+  - `temp-launch.ts` の JSON.parse は option の写しを作る物、`claude/launch.ts:184` は表示用の伏せ字で、どちらも argv の読み直しではない。
+  - src に残る `argv.indexOf` は `stand-in.ts` と `status-line.ts` の、外から受けた argv の読み取りだけ。
+- 変更 file（この追記の分）: `packages/center/test/launch-options-single-entry.test.ts`（新規）、`packages/center/test/conversation-migrate-e1d.test.ts`、`docs/design/cap-launch-options.md`（新規）、`docs/handoff.md`（この追記だけ）。
+- 検証の結果（手元の macOS、bun 1.3.13、node v24.16.0。先に `packages/protocol` で `bun run build` が要る。dist は git の対象外）:
+  - 型検査: center・agent-bridge とも終了コード 0（試験を足した後に流し直した）。
+  - 足した試験: launch-options-single-entry 3 件中 3 件、conversation-migrate-e1d 10 件中 10 件が通った。
+  - 8d038d56 での関連試験（サブエージェントが実行）: center の 17 file のうち失敗は temp-sandbox の 1 件、agent-bridge の 4 file は失敗なし。
+  - 8d038d56 での全件（同上、各 1 回）: center は 4054 件中 pass 3979・fail 4・skipped 71、agent-bridge は 1064 件中 pass 1063・fail 1。失敗 5 件の名前は、基点で既知の 5 件と一致した。
+- 未実施・未検証:
+  - 試験を足した後の全件試験。
+  - 基点 0224821b を同じ手元で流す比較（既知の 5 件との区別は名前の照合だけ）。
+  - `secretEnv` を含む env の順・cwd の新旧比較、codex の TUI だけの key の直接の assert、setModel・setAgentOption の再起動での解決の回数。
+  - 実 CLI・実 API・稼働中の Center での起動、desktop の E2E、PR、merge、リリース。
+- 他 branch との重なり: `origin/feat/center-linux-lock`（a11eee1a）と両側で変わる file は `docs/handoff.md` の 1 件。同じ位置（基点 826 行目の後ろ）への挿入なので、合流の時は両方の塊を残す手作業が要る。
+- 再開の手順:
+  1. `cd wt-bt-k-opt-126 && bun install --frozen-lockfile && (cd packages/protocol && bun run build)`。
+  2. `cd packages/center && node ../../scripts/test-guard/run.mjs node --import tsx --test --test-timeout=60000 test/launch-options-single-entry.test.ts`（e1d も同じ形）。
+  3. `git status --short` と `git log --oneline -3` で commit・push の状態を確かめ、未 push なら親 BT-K-A と Sam へ head SHA・試験結果・未確認の一覧を知らせる。
+
+### 追記: -opt 候補の push と draft PR #152（2026-12-24 JST。上の追記より新しい。この節が最新）
+
+- 対象 branch・worktree: `refactor/cap-launch-options-126-opt`、`wt-bt-k-opt-126`（担当 jai-BT-K-OPT）。
+- 実施内容: 7c5f8137（試験 4 件・対照表・経路図・handoff の追記）を local commit し、origin へ push して、develop 向けの draft PR #152（https://github.com/unagents/bantou/pull/152）を作った。merge はしていない。この追記は、その後ろの docs だけの commit として同じ branch へ足す。
+- 上の追記で「未実施」とした内、次の 1 件は実施した（古い状態: 未実施 → 最新: 実施済み）:
+  - 試験を足した後の全件試験（7c5f8137、手元の macOS、各 1 回）: center は 4058 件中 pass 3983・fail 4・skipped 71、agent-bridge は 1064 件中 pass 1063・fail 1。失敗 5 件の名前は、基点で既知と記録されている 5 件と同じ。
+- 確認できた事実:
+  - `origin/develop`（e3b57eec）との merge-tree: changed in both 0 件、衝突印 0 組。
+  - `origin/feat/center-linux-lock`（a11eee1a）との merge-tree: changed in both は `docs/handoff.md` の 1 件、衝突印 1 組。他の file の衝突は無い。
+  - origin の `refactor/cap-launch-options-126` は 8d038d56 のまま（この担当は触っていない）。
+- 変更 file（この追記の分）: `docs/handoff.md` だけ。
+- 未実施・未検証（上の追記から変わらない物）:
+  - 基点 0224821b を同じ手元で流す比較（既知の 5 件との区別は名前の照合だけ）。
+  - `secretEnv` を含む env の順・cwd の新旧比較、codex の TUI だけの key の直接の assert、setModel・setAgentOption の再起動での解決の回数。
+  - 実 CLI・実 API・稼働中の Center での起動、desktop の E2E、Linux での試験、PR の review、merge、リリース。
+  - この追記の commit の後の試験の流し直し（docs だけの変更なので流していない）。
+- 残作業: 親 BT-K-A による合流・cleanup（`docs/handoff.md` の衝突は両方の塊を残す）。PR #152 と既存候補 `refactor/cap-launch-options-126` のどちらを残すかは親の判断。
+- 再開の手順:
+  1. `gh pr view 152 -R unagents/bantou --json state,isDraft,headRefOid` で PR の状態と head を確かめる。
+  2. `cd wt-bt-k-opt-126 && git status --short && git log --oneline -3` で local と remote の head が同じか確かめる。
+  3. 未検証の項目を足すなら、`packages/center/test/launch-options-single-entry.test.ts` に試験を足し、上の追記の手順 2 のコマンドで流す。
+
+### 追記: 終了条件「単一入口」に対する残り（2026-12-24 JST。上の追記より新しい。下に更に新しい追記が在る）
+
+- 対象 branch・worktree: `refactor/cap-launch-options-126-opt`、`wt-bt-k-opt-126`（担当 jai-BT-K-OPT）。draft PR #152。
+- 実施内容: 既存候補の照合（サブエージェントの報告 `.scratch/bt-k-opt/audit-1.1.md`。git の対象外）で出た「単一入口」の残りを、PR #152 の本文とこの節に書いた。上の 2 つの追記と PR の最初の本文には載っていなかった。src・試験の変更は無い。
+- 確認できた事実（コードの読み取り。候補 8d038d56 の src のまま）:
+  - Issue の仮名 `resolveCapLaunchOptions(...)` という名前の関数は無い。入口は `remote-control.ts` の `conversationLaunch` → `adapter.buildLaunch` で、option の解決は claude・codex・jai の adapter に分かれる。共通なのは型（`AgentLaunchOptions`）。
+  - model・MCP・system 指示・env・home・secretEnv の採用は `conversationLaunch` が決め、一部は adapter が決める（判断が二層）。
+  - codex の permission と参照ディレクトリは `LaunchPlan.options` に載らない（`agents/codex/conversation.ts` の `i.addDirs()`、`sessions.ts` の `permissionMode: rec.permissionMode`。従来どおりの別の道）。
+  - env の優先順位は式のままで、関数にはまとめていない。順は `docs/design/cap-launch-options.md` の 4 節に記録した。
+  - `temp/temp-launch.ts` の `JSON.parse(JSON.stringify(...))` は option の写しで、argv の読み直しではないが、字面は文字列化して読み直す形のまま残る。
+- 判断していない事: 上の残りが Issue #126 の終了条件「どの値を最終起動へ採用するかの判断は一箇所」を満たすと見るか、名前つきの関数 1 つへ寄せる追加の差分が要るか。親 BT-K-A と Sam の判断に委ねる。
+- 変更 file（この追記の分）: `docs/handoff.md` だけ。試験は流していない（docs だけの変更）。
+- 未実施・未検証: 上の追記の一覧から変わらない。
+- 再開の手順: 寄せる差分を足すなら、`remote-control.ts` の `conversationLaunch`（710 行目〜）が採る値と各 adapter の `buildLaunch` を読み、`packages/center/test/launch-options-parity.test.ts` と `launch-options-single-entry.test.ts` を先に流してから変える。
+
+## #83 管理 UI・採用の rc.2 接続差分（jai-BT-K-UI、2026-12-23 UTC 時点・作業中）
+
+- worktree `wt-bt-k-ui-83`、branch `feat/83-rc2-admin-ui`、親 `feat/kuroco-rc2-integration-91` の 36cb3753 から分岐。この追記の時点で code の変更は無い（未実装）。
+- 指示元: Sam（agent-messenger、2026-12-23T23:13:20Z）。write-set は plugin-catalog-*.ts・kuroco-port.ts・official-plugin-declarations.ts・graphql・center-client・UI・web+desktop e2e。daemon.ts、#84 の catalog-sync/remotes/server-link/protocol/server catalog-*、#126/#135 の起動部、配布資産は触らない。
+- 項 1（差分棚卸し）で確認できた事実:
+  - PR 95・97・99・100 は develop に merge 済みで、対象 file は worktree に在る（再実装しない）。
+  - 入っている `@kuroco/contract`・`@kuroco/runtime` はどちらも 0.1.0-rc.2。
+  - Center の `kuroco-port.ts` は準備側の口（`inspectSource`・`preparePlugin`・`listModels`）だけを使う。`loadAgent`・`createAgent` を Center の src から呼ぶ所は grep で見つからなかった。
+  - rc.2 の利用側（`@kuroco/runtime` の `sdk.d.ts`）: `AgentInfo = { models: readonly { key, value }[]; defaultModel: ModelKey }`。`kuroco.agents` は管理用 manifest を毎回読む照会（import はしない）。`createAgent(name, options)` は key ごとの生成関数を返す。
+  - rc.2 の contract `asset.d.ts`: `AssetModel { key, value }`。「key は表示名を兼ねる参照キーで一意。value は実モデル名で重複してよい」。
+  - Center の GraphQL `AgentPluginEntry.models`（JSON）・center-client・UI（`agent-plugin-util.ts` の `AgentPluginModels`・`modelsLabel`）・e2e の mock は `{ id, displayName, default? }` の形のまま。ここが model key 対応の差分。
+- 未実施: 差分の実装、試験、PR、親 BT-K-A と Sam への報告。
+- 再開手順: `kuroco-port.ts` に SDK の `AgentInfo` を受ける変換を置き、GraphQL・center-client・UI の model を key・value・既定に対応させ、center と ui の試験を足して `bun test` で確かめる。
+
+### #83 の最新状態（2026-12-23T23:27Z 時点。上の「code の変更は無い」は古い状態）
+
+- 実施内容: 利用側（Kuroco SDK）の台帳照会を、登録（loadAgent）・起動（createAgent）から分けた読むだけの口として足した。
+  - `packages/center/src/kuroco-port.ts`: `createKurocoAgentLedger(sdk)`。`sdk.agents` だけを読み、SDK の `AgentInfo`（`models: { key, value }[]`・`defaultModel`）を形を変えずに返す。無い名前は null。
+  - `packages/center/src/plugin-catalog-admin.ts`: 任意の `agentModels(pluginId)` を受け、一覧の各行に `agentModels` を出す。照会の失敗はその行だけ null にして log に出し、一覧は止めない。
+  - GraphQL `AgentPluginEntry.agentModels: JSON`、center-client と ui の型・取得欄、ui の `modelsLabel`（台帳に在れば key を表示名に、value が違えば併記、`defaultModel` の key に既定の印）。既存の `models`（準備側の `id`・`displayName`・`default`）は残した。
+- 変更 file: `packages/center/src/kuroco-port.ts`・`plugin-catalog-admin.ts`・`graphql/schema-types.ts`、`packages/center/test/plugin-catalog-admin.test.ts`、`packages/center-client/src/agent-plugins.ts`、`packages/ui/api/agent-plugin-docs.ts`・`agent-plugin-util.ts`、`packages/ui/components/AgentPluginsSection.vue`、`packages/ui/test/agent-plugins.test.ts`、`docs/handoff.md`。
+- 検証の結果:
+  - center `plugin-catalog-admin`・`-distribution`・`-update` の試験: 53 件 pass・fail 0（#83 の台帳照会の試験 3 件を含む）。
+  - center `plugin-catalog-real-kuroco`・`-store`・`-bootstrap` の試験: 22 件 pass・fail 0。
+  - center・center-client の typecheck: 終了コード 0。
+  - ui `bun test test`: 704 pass・2 fail。失敗は `operations > each calls the api and takes the answer` と `per-server sync status (#84) > loads next to the catalog; ...`。変更を stash で退避した状態でも同じ 2 件が落ちた（原因は未調査）。
+- 未実施・未検証:
+  - `daemon.ts` で `createPluginCatalogAdmin` に `agentModels` を渡す結線（親だけが触る file）。結線するまで `agentModels` は常に null。
+  - pluginId から SDK のエージェント名への対応（渡す側が決める。未決定）。
+  - 登録時の `loadAgent` の実接続（#82）。Center の src から `loadAgent`・`createAgent` を呼ぶ所は今も無い。
+  - desktop・web の e2e、center の試験全体（`bun run test`）、e2e の mock への `agentModels` の追加。
+  - Issue #83 の項 3 の fixture のうち、再起動・同一版での設定 rev 変更・取得失敗での既存採用維持は、この差分では新しい試験を足していない（既存の試験の pass だけを確認）。
+- 再開手順: 親が `daemon.ts` で `createKurocoAgentLedger(configure 済みの kuroco)` を名前の対応つきで `agentModels` に渡す。その後 `packages/desktop/e2e/mock/bantou.ts`・`packages/web/e2e/stack.ts` の行に `agentModels` を足して e2e を流す。ui の既存の失敗 2 件は別件として原因を調べる。
+
+### #83 の追記（2026-12-23T23:28Z 時点。親 branch が進んだ件）
+
+- 確認できた事実: 親 `feat/kuroco-rc2-integration-91` の remote の先頭は 36cb3753 から bb07e6dd へ早送りで進んでいた（4 commit: 9ab607c7・805b9abb・c4ac2cfe・bb07e6dd）。進んだ分の file は `packages/agent-bridge/src/kuroco/sdk.ts`・`packages/center/src/daemon.ts`・`packages/center/src/kuroco-sdk.ts`・`packages/server/server/utils/bantou/daemon.ts` とその試験・文書で、#83 の変更 file との重なりは無い（`comm -12` で 0 件）。
+- この branch の base は 36cb3753 のまま（rebase していない）。bb07e6dd の上での試験は未実施。
+- 親の bb07e6dd は Center の起動時に kuroco SDK を設定する（commit の題による。中身は未読）。`agentModels` の結線はこの設定の後に置く想定だが、未確認。
+
+### #83 の追記（2026-12-23T23:29Z 時点。PR を出した後の状態）
+
+- PR: https://github.com/unagents/bantou/pull/156 （`feat/83-rc2-admin-ui` → `feat/kuroco-rc2-integration-91`、OPEN、作成直後の確認で MERGEABLE）。code の commit は b7f33b27（base 36cb3753）。この追記は docs だけの後続 commit。
+- 未実施のまま: PR の review・merge、bb07e6dd の上での試験、上の「未実施・未検証」の各項目。
+- 再開手順: PR #156 の review の結果を見る。親が merge した後に `daemon.ts` の結線と e2e の mock への `agentModels` の追加を進める。
+### 追記: #126 残条件の独立修正（env の採用順・codex の許可と参照フォルダの特性試験）（2026-12-24 JST。上の追記より新しい。下に更に新しい追記が在る）
+
+- 対象 branch・worktree: `refactor/cap-launch-options-126-resolver`、`wt-bt-k-opt-126r`（担当 jai-BT-K-OPT）。親固定は `feat/kuroco-rc2-integration-91` e12ff870（PR #152 合流済）。draft PR #154（https://github.com/unagents/bantou/pull/154 、base は `feat/kuroco-rc2-integration-91`）。この追記の前の HEAD は 87876976。上の 3 つの追記（`refactor/cap-launch-options-126-opt`・PR #152）は古い状態の記録。
+- 依頼（Sam、2026-12-23T22:59Z）: #126 の残条件の独立修正。write set は `packages/center/src/agents/**`、`center/src/conversation/*launch*`、`agent-bridge/src/plugins/codex/**` と対応する試験だけ。
+- 実施内容:
+  - env の採用順と、codex の許可・参照フォルダの運び方を、旧基点 0224821b からの差分と今のコードで照らした（読み取り）。
+  - 現状の挙動を固定する特性試験を 5 件足した（`packages/center/test/launch-options-env-precedence.test.ts`。commit 14557fef・87876976）。src は変えていない。
+  - branch を origin へ新規に push し、draft PR #154 を作った。merge はしていない。
+- 確認できた事実（試験の実行結果）:
+  - codex: center の env < configEnv < home.env < secretEnv。
+  - jai: center の env < configEnv < secretEnv。home.env は plan.env に載らない。
+  - claude: center の env < configEnv < secretEnv。
+  - codex: MCP の定義から center が起こした変数（`BANTOU_CODEX_SECRET_<n>`）は、同じ名前の secretEnv より後に載る（`tui/launch.ts` の `{ ...baseEnv, ...home.env, ...secretEnv, ...mcpEnv }`）。
+  - codex の TUI の argv は `--add-dir <dir>` と固定の `-s workspace-write -a on-request`。`plan.options` の key は `kind`・`config` だけ（model 無しの時）。
+- 確認できた事実（コードの読み取り）:
+  - codex の会話の道は、許可を `ConversationCreateInput.permissionMode` → `codexPermissionOf`（`agent-bridge/src/plugins/codex/interactive.ts` 126 行目）、参照フォルダを `addDirs()` → `writableRoots`（`center/src/agents/codex/conversation.ts` 33・75 行目）で運ぶ。供給元は `sessions.ts` 743・746 行目（write set の外）。
+  - 旧基点 0224821b からの codex の差は、`codexAppServerFromArgs`（argv の読み直し）が `CodexLaunchOptions` + `codexAppServerOf` に替わった事。
+  - `setModel` は `sessions.ts` 2705 行目、`setAgentOption` は 2822 行目。`AgentOptionSpec[]` を持つ agent は jai だけで鍵は `model` の 1 つ、その `model` を `setAgentOption` は断る。現行コードに `setAgentOption` が成功する経路は見つからなかった。
+- 判断:
+  - codex の許可・参照フォルダを共通型（`AgentLaunchOptions`）へ載せる src の修正は入れなかった。供給元の `sessions.ts`・`remote-control.ts` が write set の外で、会話の道は既存の試験（`conversation-codex-supervisor.test.ts` 236・263 行目、`agent-bridge/test/plugins/codex/interactive.test.ts` 483 行目）が固定している。要否は親 BT-K-A・Sam の判断に委ねる。
+  - env の順は部品ごとに違う（home.env を載せるのは codex だけ）が、揃えていない（挙動維持）。
+- 変更 file: `packages/center/test/launch-options-env-precedence.test.ts`（新規、96 行）、`docs/handoff.md`（この追記）。
+- 検証の結果（macOS、`wt-bt-k-opt-126r`。log は `.scratch/bt-k-opt/logs/`、git の対象外）:
+  - `test/launch-options-env-precedence.test.ts`: tests 5・pass 5・fail 0・skipped 0（87876976 の中身）。
+  - center の `bun run typecheck`: 終了コード 0。
+  - agent-bridge の `test/plugins/codex` の試験: tests 192・pass 192・fail 0。
+  - center の関係する試験 9 file（env-precedence・parity・single-entry・conversation-codex-supervisor・agents-codex-launch・session-agent-option・session-model-restart・session-model-launch・session-model-single-gate）: tests 109・pass 97・fail 0・skipped 12。5 件目の試験を足す前（14557fef）の実行。
+- 未実施・未検証:
+  - 「最終値の採用を一箇所にする」src の変更（入口は `remote-control.ts` の `conversationLaunch` → `adapter.buildLaunch` のまま）。
+  - 設定の再起動・`setModel` の起こし直しの新しい試験（既存の `session-model-*.test.ts` を流しただけ。端末の道の skip は既存）。`setAgentOption` が成功する時の試験（対象の経路が無い）。
+  - 親 #135 が置換する経路との重なりの確認（#135 の差分は読んでいない）。
+  - center・agent-bridge の全件試験、agent-bridge の型検査、実 CLI・実 API、desktop の E2E、Linux、PR #154 の CI の結果の確認、この追記の commit の後の試験の流し直し（docs だけの変更）。
+- 残作業: 親 BT-K-A による PR #154 の合流・後始末（`docs/handoff.md` の衝突は両方の塊を残す）。共通型へ載せる修正・一箇所化の要否の判断。
+- 再開の手順:
+  1. `gh pr view 154 -R unagents/bantou --json state,isDraft,headRefOid,statusCheckRollup` で PR の状態と CI を確かめる。
+  2. `cd wt-bt-k-opt-126r && git status --short && git log --oneline -4` で local と remote の head が同じか確かめる。
+  3. 試験を流す: `cd packages/center && node ../../scripts/test-guard/run.mjs node --import tsx --test --test-timeout=60000 test/launch-options-env-precedence.test.ts`（先に `bun install --frozen-lockfile` と `packages/protocol` の `bun run build`）。
+  4. 共通型へ載せるなら、`agent-bridge/src/plugins/codex/launch.ts` の `CodexLaunchOptions` と `center/src/agents/codex/conversation.ts` を変える前に、上の 5 件目の試験（option の key）を新しい形へ書き換える。供給元 `sessions.ts` の変更は write set の持ち主と調整する。
+
+### 追記: #126 codex の許可・参照フォルダを型付きの option へ載せた（2026-12-24 JST。上の追記より新しい。下に更に新しい追記が在る）
+
+- 対象 branch・worktree: `refactor/cap-launch-options-126-resolver`、`wt-bt-k-opt-126r`（担当 jai-BT-K-OPT）。draft PR #154（base は `feat/kuroco-rc2-integration-91`）。この追記の前の HEAD は 877f7853。src と試験の commit は 81ced3eb。
+- 依頼（Sam、2026-12-23T23:09Z）: `sessions.ts`・`remote-control.ts` の起動オプション採用と共通型の供給箇所に限って write set を追加で承認。既存挙動を維持した単一の型付き resolve 入口を実際の起動経路に通し、Codex の permission・addDirs も確定型へ。最小差分で PR #154 に載せる。
+- 実施内容:
+  - `CodexLaunchOptions`（`agent-bridge/src/plugins/codex/launch.ts`）に `permissionMode?`・`addDirs?` を足した。
+  - `tui/launch.ts` の `TuiLaunchInput` に `permissionMode?` を足し、`buildCodexArgs` が返す option に `permissionMode`（在る時）と `addDirs`（常に。無ければ空の配列）を載せた。TUI の argv（固定の `-s workspace-write -a on-request` と `--add-dir`）は変えていない。
+  - `center/src/agents/codex/conversation.ts` は、型付きの option に値が在ればそれを使い、無ければ今までどおり `i.permissionMode`・`i.addDirs()` を使う。
+  - 試験: `launch-options-env-precedence.test.ts` の 5 件目を「option に許可と参照フォルダが載る」へ書き換えた。`conversation-codex-supervisor.test.ts` に 2 件足した（option に在る時はそれを使う・無い時は呼び手の値）。
+- 確認できた事実（コードの読み取り）:
+  - center の `buildCodexLaunch` は `LaunchInput` をそのまま bridge へ渡すので、`permissionMode` は option まで届く。
+  - `e.project` は `toProject(rec)` で作られ、`permissionMode` は `rec.permissionMode` の写し。参照フォルダは起動の組み立て・会話の道とも `composeAddDirs(common, rec.settings)` が元。
+  - option の `addDirs`・`permissionMode` を読む src は `center/src/agents/codex/conversation.ts` の 35・36 行目だけ。
+- 検証の結果（macOS、`wt-bt-k-opt-126r`、commit 前の同じ中身の作業 tree。log は `.scratch/bt-k-opt/logs/` の r5・r6、git の対象外）:
+  - center・agent-bridge の `bun run typecheck`: どちらも終了コード 0。
+  - agent-bridge の `test/plugins/codex` 全体: tests 192・pass 192・fail 0・skipped 0。
+  - center の関係する 11 file（env-precedence・parity・single-entry・conversation-codex-supervisor・conversation-codex-sessions-x4・agents-codex-launch・agent-conversation・session-agent-option・session-model-restart・session-model-launch・session-model-single-gate）: tests 183・pass 171・fail 0・skipped 12。
+- 未実施・未検証（完了ではない）:
+  - `sessions.ts`・`remote-control.ts` は変えていない（追加で承認された write set は未使用）。入口は `conversationLaunch` → `adapter.buildLaunch` のままで、名前つきの関数 1 つへ寄せる変更はしていない。`sessions.ts` は今も `permissionMode: rec.permissionMode` と `addDirs` を `ConversationCreateInput` に渡す（option が無い時の予備として残した）。
+  - 実際の起動経路で、option の値と呼び手の値（`rec.permissionMode`・`i.addDirs()`）がどの時点でも同じになるかは、読み取りで見ただけで、端から端までの試験は無い。`setAddDirs` と会話の作成の時点がずれた時の差は未確認。
+  - 設定の再起動・`setModel`・`setAgentOption` の新しい試験、親 #135 が置換する経路との重なりの確認、center・agent-bridge の全件試験、実 CLI・実 API、desktop の E2E、Linux、PR #154 の CI の結果の確認。
+- 残作業: 親 BT-K-A による PR #154 の合流・後始末。`conversationLaunch` を名前つきの入口へ寄せる差分の要否の判断（Sam・親）。
+- 再開の手順:
+  1. `gh pr view 154 -R unagents/bantou --json state,isDraft,headRefOid,statusCheckRollup` で PR と CI を確かめる。
+  2. `cd wt-bt-k-opt-126r && git status --short && git log --oneline -4`。
+  3. 入口を寄せるなら `remote-control.ts` の `conversationLaunch`（710 行目〜）と `sessions.ts` 736〜750 行目を読み、上の 11 file の試験を先に流してから変える。予備の道（`i.permissionMode`・`i.addDirs()`）を消すなら、起動の組み立てを通らない試験の `setup` を先に直す。
+
+### 追記: #126 単一入口の試験の追加と、参照フォルダの供給元の読み取り（2026-12-24 JST。上の追記より新しい。下に更に新しい追記が在る）
+
+- 対象 branch・worktree: `refactor/cap-launch-options-126-resolver`、`wt-bt-k-opt-126r`（担当 jai-BT-K-OPT）。draft PR #154。この追記の前の HEAD は c73beb1e。試験の commit は f5a6ba31。src は変えていない。
+- 実施内容: `packages/center/test/launch-options-single-entry.test.ts` に 1 件足した。実物の `createRemoteControlSupervisor` で `conversationLaunch` を 2 回呼び、間に `setAddDirs` を挟んで、結果の option の `addDirs` が写した今の値に、`permissionMode` が project の値になる事を確かめる。
+- 確認できた事実（コードの読み取り。試験ではない）:
+  - `e.addDirs` を書くのは `remote-control.ts` の `setAddDirs`（839 行目）と `add` だけ。`setAddDirs` の呼び手は `sessions.ts` の 2339・2403 行目の 2 か所で、どちらも `rec.settings`・`common` を書いた直後に `composeAddDirs` の値を渡す。保存に失敗した時は `setAddDirs` の前で throw する。
+  - `rec.settings` を書く残りの 3 か所（`sessions.ts` 1147・1663・1700 行目）が書き換えるのは `mcpServers`・`memory`。
+  - `supervisor.add(` の呼び手は grep で 8 か所（1901・2090・2283・2522・2584・3231・3286・3318 行目）で、どれも `addOpts(rec)` を渡す。`addOpts` は `instrOpt` 経由で `composeAddDirs` の値を載せる。
+  - `conversationFactoryFor(` の呼び手は `sessions.ts` 732 行目の 1 か所。一時チャット（`temp/temp-chats.ts` 277 行目）は自前で `permissionPolicy` を組む。
+- 検証の結果（macOS、commit 前の同じ中身の作業 tree。log は `.scratch/bt-k-opt/logs/` の r7、git の対象外）:
+  - center の `bun run typecheck`: 終了コード 0。
+  - center の 8 file（single-entry・env-precedence・parity・conversation-codex-supervisor・conversation-codex-sessions-x4・conversation-codex-launch-args・agents-codex-launch・agent-conversation）: tests 148・pass 148・fail 0・skipped 0。
+- 未実施・未検証（完了ではない）:
+  - `sessions.ts`・`remote-control.ts` は変えていない（Sam が 2026-12-23T23:09Z に追加で承認した write set は未使用）。入口は `conversationLaunch` → `adapter.buildLaunch` のままで、名前つきの関数 1 つへ寄せる変更はしていない。`sessions.ts` は今も `permissionMode: rec.permissionMode` と `addDirs` を `ConversationCreateInput` に渡す（option が無い時の予備）。
+  - `rec.settings`・`common` と `e.addDirs` がずれない事は上の読み取りだけで、session manager と実物の supervisor を両方通した試験は無い。`rec.permissionMode` を作成の後に書き換える道が無い事も grep の範囲でしか見ていない。
+  - 設定の再起動・`setModel`・`setAgentOption` の新しい試験、親 #135 が置換する経路との重なりの確認、center・agent-bridge の全件試験、実 CLI・実 API、desktop の E2E、Linux、PR #154 の CI の結果の確認。
+- 残作業: `conversationLaunch` を名前つきの入口へ寄せる差分の要否の判断（Sam・親 BT-K-A）。親による PR #154 の合流・後始末。
+- 再開の手順:
+  1. `gh pr view 154 -R unagents/bantou --json state,isDraft,headRefOid,statusCheckRollup` で PR と CI を確かめる。
+  2. `cd wt-bt-k-opt-126r && git status --short && git log --oneline -5`。
+  3. 入口を寄せるなら `remote-control.ts` の `conversationLaunch`（710 行目〜）と `sessions.ts` 732〜756 行目を読み、上の 8 file の試験を先に流してから変える。
+
+### 追記: #126 起動の値の解決を resolveCapLaunchOptions へ寄せた（2026-12-24 JST。上の追記より新しい。この節が最新）
+
+- 対象 branch・worktree: `refactor/cap-launch-options-126-resolver`、`wt-bt-k-opt-126r`（担当 jai-BT-K-OPT）。draft PR #154。この追記の前の HEAD は 1a02e7db。src・試験の commit は 0febc9cf。Sam（sam-http）の 2026-12-23T23:21Z の指示（同じ PR #154 に残差分を入れる。別の並行 resolver や管理 class は作らない）による。
+- 実施内容:
+  - `packages/center/src/remote-control.ts`: `conversationLaunch` の本体を `resolveCapLaunchOptions` に改名した（710 行目付近）。supervisor の口の名前は `conversationLaunch` のままで、これを指す。許可の方式（`e.project.permissionMode`）と参照フォルダ（`e.addDirs` の写し）を 1 回読み、`adapter.buildLaunch` の入力と結果（`permissionMode`・`addDirs`）の両方に使う。口の型では 2 つとも省略可能（試験の偽の supervisor の互換）。
+  - `packages/center/src/sessions.ts`: 会話を作る所で `spec?.permissionMode ?? rec.permissionMode`・`spec?.addDirs ?? composeAddDirs(common, rec.settings)` を 1 回だけ採り、起動前の関門の `addDirs`、`ConversationCreateInput` の `permissionMode`・`addDirs()` に使う。spec が無い道は今までどおり記録の値。
+  - 試験: `test/fixtures/fake-codex-conversation.mjs` の記録に `policy`（approvalPolicy・sandbox・writableRoots）を足した。`test/conversation-codex-launch-args.test.ts` に 1 件足した（実物の session manager → supervisor → 偽の codex app-server）。
+- 変更 file: 上の 4 file と `docs/handoff.md`。agent-bridge はこの追記では変えていない。一時チャット（`packages/center/src/temp/`）は変えていない。
+- 検証の結果（macOS、commit 前の同じ中身の作業 tree。log は `.scratch/bt-k-opt/logs/` の r6〜r8、git の対象外）:
+  - center の `bun run typecheck`: 終了コード 0。agent-bridge の `bun run typecheck`: 終了コード 0。
+  - 足した試験: 新規は `thread/start` で approvalPolicy `untrusted`・sandbox `workspace-write`・writableRoots が作成時の参照フォルダ。`updateSettings` で参照フォルダを差し替え → `stop` → `restartSession` の後は `thread/resume`（同じ thread id）で approvalPolicy `untrusted`・writableRoots が差し替え後の値。通過。
+  - center の 9 file（conversation-codex-launch-args・single-entry・env-precedence・parity・conversation-codex-supervisor・conversation-codex-sessions-x4・agents-codex-launch・agent-conversation・conversation-launch-gate）: tests 157・pass 157・fail 0・skipped 0。
+  - center の 39 file（`conversationLaunch`・一時チャット・`conversationView: true` に触れる試験）: tests 818・pass 797・fail 3・skipped 18。落ちた 3 件は `session-model-reject.test.ts` の「一時チャットのモデル」2 件（断りの文「center の state dir が分からない」）と `temp-sandbox.test.ts` の「macOS: 外への書き込みは全部止まる」1 件（`chmod 600 a.txt`）。この 2 file は差分を stash した HEAD 1a02e7db でも同じ 3 件が落ちた（どちらも tests 21・pass 18・fail 3）。原因は調べていない。
+- 未実施・未検証（完了ではない）:
+  - 上の 3 件の失敗の原因の調査と修正（この PR の差分の有無で結果は変わらなかった、という事だけを確かめた）。
+  - 許可の方式を作成の後に変える道の試験（足した試験は参照フォルダの差し替えだけ）。再開時の sandbox の値の assert。claude・jai の会話の道で、解決済みの値が使われる事の端から端までの試験。一時チャットの互換は既存の試験だけで、新しい試験は無い。
+  - `setModel`・`setAgentOption` の新しい試験、親 #135 が置換する経路との重なりの確認、center・agent-bridge の全件試験、実 CLI・実 API、desktop の E2E、Linux、PR #154 の CI の結果の確認。
+  - 予備の道（spec が無い時の記録の値、option が無い時の `i.permissionMode`・`i.addDirs()`）は残している。
+- 残作業: 親 BT-K-A（#135）による PR #154 の合流・後始末。上の 3 件の失敗の扱いの判断（Sam・親）。
+- 再開の手順:
+  1. `gh pr view 154 -R unagents/bantou --json state,isDraft,headRefOid,statusCheckRollup` で PR と CI を確かめる。
+  2. `cd wt-bt-k-opt-126r && git status --short && git log --oneline -5`。
+  3. 3 件の失敗を調べるなら `cd packages/center && node ../../scripts/test-guard/run.mjs node --import tsx --test test/session-model-reject.test.ts test/temp-sandbox.test.ts` を流し、`src/temp/temp-chats.ts` 209・380 行目の `d.stateDir` の供給元から読む。
+
+## Issue #135: Center の会話の実行を Kuroco rc.2 の Model へ繋ぐ接合（jai-BT-K-A、2026-12-24 JST。この節が #135 の最新。本番の経路は未配線）
+
+- 対象 branch・worktree: `feat/center-kuroco-rc2-exec-135`、`wt-bt-k-exec-135`。基点は 6c955610（#82 の配置）。src・試験の commit は d956dfee（origin へ push 済み）。PR 先は `feat/kuroco-rc2-integration-91`。
+- 実施内容:
+  - 新規 `packages/center/src/agents/kuroco-conversation.ts`: `kurocoAgent({agent, modelKey?, sdk?})(approval) → AgentInstance`。agent-bridge の `createKurocoModel` で Model を 1 つ作り、`RunRequest` を Kuroco の `Options`（cwd・env・許可の方式・resume・sessionId・MCP・追加の指示・canUseTool）へ写し、Kuroco の Message を `RuntimeEvent` へ写す（result → turn_end、最初の sessionId → provider_session、終わりに run_end を 1 回）。`user_message` は流さない（center が 1 つだけ作る）。`setModel`・`setPermissionMode` は unsupported_operation。
+  - `packages/center/src/agents/descriptor.ts`: `ConversationOverrides.kuroco?`（採用した agent 名・model の key）を足した。
+  - `packages/center/src/agents/claude/conversation.ts`・`codex/conversation.ts`: `overrides.kuroco` が在る時だけ、registry の `create` を `kurocoAgent` に差し替える。request の組み立て（#126 の型付き option → RunRequest）は元の 1 か所のまま。
+  - 新規 `packages/center/test/conversation-kuroco.test.ts`（16 件）: 偽の rc.2 SDK（`agents`・`createAgent`）で、起動・再開・abort・result・権限・失敗・close・signal・渡していない設定の notice を確かめる。
+- 変更 file: 上の 5 file と `docs/handoff.md`。#126 の resolver（`resolveCapLaunchOptions`）・`daemon.ts`・`kuroco-sdk.ts`・agent-bridge の `kuroco/connect.ts`・`packages/server` は変えていない。
+- 独立レビュー（claude-sonnet-5-5、読むだけ。記録は worktree の外の `.scratch/bt-k-exec/review-1.md`、git の対象外）: must-fix 無し、should-fix 10 件。入れた物は S1（close で turn を止める）・S2（abort・close で積んだ発言を捨てる）・S3（abort 済みの signal、listener の解除）・S4（close の後の send は断る、添付は notice）・S5（turn_starting・run_closed）・S6（turn の始まりで status running）・S7（newSessionId → sessionId、渡していない設定は notice `kuroco_options_not_passed`）・S10 のうち approval の throw を deny にする所。
+- 検証の結果（macOS、commit d956dfee と同じ中身の作業 tree）:
+  - center の `bun run typecheck`: 終了コード 0、`error TS` 0 件。
+  - `node --import tsx --test test/conversation-kuroco.test.ts`: tests 16・pass 16・fail 0（直前の回の実測。commit の回は終了コード 0 だけを確かめた）。
+  - 回帰 `test/agent-conversation.test.ts`・`test/conversation-codex-launch-args.test.ts`: tests 64・pass 64・fail 0（同上）。
+- 未実施・未検証（完了ではない）:
+  - 本番の配線。`overrides.kuroco` を渡す所が無い（`sessions.ts` の `conversation` の型は `claudePath`・`prefixArgs`・`driverFactory` だけを採り、`temp/temp-chats.ts` は自前で registry を作る）。今この実行が動くのは試験の中だけ。
+  - 採用する Kuroco の agent 名・model の key の出所。既存設定にこれを持つ項目は見つからなかった（grep 0 件）。決める人は Sam・親。
+  - jai の会話、worker、一時チャット、リモート起動の置き換え。
+  - `createClaudeConversation`・`createCodexConversation` を通した配線の試験（今の試験は `kurocoAgent` と、会話の管理へ直接渡す道だけ）。
+  - レビューの残り: S8（systemPrompt の preset 名の根拠）、S10 の `kind`・`updatedPermissions`、codex の `onResumed`（再開時の履歴）。S9 の対応の有無はこの追記では確かめていない。
+  - Options へ渡していない設定（`modelValue`、claude の `pluginDirs`・`settings`、path の `mcpConfig`、codex の `writableRoots` など、添付）。今は notice に名前を出すだけ。
+  - center の全件試験の結果の確定（途中の全件の回で 212 file 中 34 file が失敗した。その後の経過はこの追記では確定していない）、agent-bridge の試験、実物の Kuroco agent での実行、実 CLI・実 API、desktop の E2E、Linux、PR の CI の結果の確認。
+  - #91 の 28 分類への対応づけの本文への反映（棚卸しは worktree の外の `.scratch/bt-k-exec/inventory-1.md`、git の対象外）。
+- 残作業・阻害要因: agent 名・model の key の出所が決まらないと本番の配線を書けない。PR 先 `feat/kuroco-rc2-integration-91` は基点より進んでいる（origin は 0508baf6）ので、合流の前に追従が要る。
+- 再開の手順:
+  1. `cd wt-bt-k-exec-135 && git status --short && git log --oneline -5`、`gh pr list -R unagents/bantou --head feat/center-kuroco-rc2-exec-135 --state all` で PR と CI を確かめる。
+  2. `cd packages/center && bun run typecheck && node --import tsx --test test/conversation-kuroco.test.ts test/agent-conversation.test.ts test/conversation-codex-launch-args.test.ts`。
+  3. 出所が決まったら、`sessions.ts` の `conversation` の型（469 行目付近）と会話を作る所（736 行目付近の `overrides: c`）に `kuroco` を通し、`createClaudeConversation`・`createCodexConversation` を通す試験を足す。その後に jai・一時チャットを同じ形で繋ぐ。
+
+### 追記: draft PR #158 と PR 先との関係（2026-12-24 JST。上の #135 の節より新しい）
+
+- draft PR #158（https://github.com/unagents/bantou/pull/158）を作った。先は feat/kuroco-rc2-integration-91、作成時の head は 8027cd24。CI の結果は未確認。
+- PR 先（origin は 0508baf6）に対して behind 8・ahead 2（作成時）。合流の試し（読み取りだけ、実際の merge はしていない）: git merge-tree --write-tree は終了コード 128 で判定できず。旧形式の出力の衝突の印は 1 件。両側が触った file: docs/handoff.md 。
+- 追従（merge または rebase）は未実施。上の節の未実施・再開の手順はそのまま有効。
+### #83 の追記（2026-12-23T23:36Z 時点。#83 の節ではこれが最新。上の #83 の 3 つの追記は古い状態）
+
+- 対象: branch `feat/83-rc2-admin-ui`、worktree `wt-bt-k-ui-83`、PR #156（base `feat/kuroco-rc2-integration-91`）。
+- 実施内容:
+  - fixture を 1 件足した（162d6d13、`packages/center/test/plugin-catalog-admin.test.ts`）。台帳照会つきで登録・再起動・削除を通し、呼ばれた SDK の口が `agents` だけである事、再起動の後も同じ採用状態と `agentModels` を返す事、照会が revision と file を変えない事を確かめる。
+  - 親 `feat/kuroco-rc2-integration-91` の 3c4e6e74 を merge した（163ead9a）。衝突は `docs/handoff.md` だけで、両側の追記を残す union で解いた。rebase・force push はしていない。
+- Issue #83 項 3 の証跡（どれも既存または今回の試験。行は `packages/center/test/` の file）:
+  - 再起動: `plugin-catalog-admin.test.ts` の「追加 → 再起動 → 待ちとして残り…」、`plugin-catalog-bootstrap.test.ts` の「新規で公式 2 つを 1 回だけ登録…再起動…で上書きしない」、今回の fixture。
+  - 同一版でも設定 rev 変更: `plugin-catalog-admin.test.ts` の「有効・無効・実行設定・削除で revision が進み…」（setExecution で 3 → 4、pluginVersion は 1.0.0 のまま）、`plugin-catalog-store.test.ts` の「同じ内容は据え置き、実行設定だけの変更で +1、再起動で戻さない…」。
+  - 取得失敗で既存採用維持: `plugin-catalog-update.test.ts` の「検証に落ちる／取得できない時は現行維持・理由・バックオフ…」。
+  - 登録・削除に照会の副作用なし: 今回の fixture と「SDK の AgentInfo をそのまま一覧に出す。照会は読むだけで…」。
+  - 管理権限: `plugin-catalog-admin.test.ts` の「書き込みは desktop 種だけ…」。Desktop・Web の e2e は未実施。
+- 検証結果（親 3c4e6e74 を merge した後の tree）:
+  - center の `plugin-catalog-admin`・`-bootstrap`・`-distribution`・`-store`・`-update`・`-real-kuroco`: 76 件 pass・fail 0。
+  - center・center-client の typecheck: 終了コード 0。
+  - ui `test/agent-plugins.test.ts`: 17 pass・2 fail。失敗は前の追記と同じ題の 2 件。変更を退避しても落ちる事を確かめたのは base 36cb3753 の上だけで、merge 後の tree では退避しての確認をしていない。原因は未調査。
+- 名前の対応（pluginId と SDK のエージェント名）について確認できた事実:
+  - `@kuroco/runtime` の `KurocoSDK.agents` は `Record<string, AgentInfo>` で、key はエージェント名。`@kuroco/contract` の `AssetManifest` は `agents: Record<string, AssetAgent>` で、pluginId の欄は無い。
+  - pluginId は `@kuroco/contract` の `PluginManifest`・`VersionEntry.pluginIds`・`CreateAgentOptions` の側に在る。
+  - repo の `packages/agent-plugin/claude/manifest.json` の agents の key は `claude`、`packages/agent-plugin/codex/manifest.json` は `codex`。`official-plugin-declarations.ts` の註は pluginId に registry の ID（claude・codex）を使うと書く。
+  - 固定した版の d.ts と同梱の文書からは、エージェント名と pluginId を同じにする定めを見つけていない。対応は未決定のまま（#91 を通す事項）。
+- 未実施・未検証: `daemon.ts` で `agentModels` を渡す結線（親の 714 行の `createPluginCatalogAdmin` の呼び出しに `agentModels` は無い）、登録時の `loadAgent` の実接続（#82）、Desktop・Web の e2e と mock への `agentModels` の追加、center の試験全体、ui の失敗 2 件の原因、PR #156 の review・merge。
+- 再開手順: PR #156 の review の結果を見る。名前の対応が #91 で決まったら、親が `daemon.ts` の `configureKurocoSdk` の後で `createKurocoAgentLedger` を `agentModels` に渡す。その後 e2e の mock に `agentModels` を足して流す。
+
+### 追記: #85 Server Worker の起動経路を Kuroco の配置済みエージェントへ接合（BT-K-WORKER、2026-12-24 JST。上の #126 の節とは別の作業。#85 については下に更に新しい追記が在る）
+
+- 対象 branch・worktree: `feat/server-worker-kuroco-rc2-85`、`wt-bt-k-worker-85`（担当 jai-BT-K-WORKER）。基点は 6c955610（その時点の親 `feat/kuroco-rc2-integration-91` の先頭）。src・試験の commit は 08b306da。PR #157（base `feat/kuroco-rc2-integration-91`、OPEN）。Issue #85（親 #81）。
+- 実施内容:
+  - 作業 1（Sonnet、読み取りだけの棚卸し）: 起動は `daemon.ts` の launch → queue → `worker.ts` の `runPlugin` → `agents.registry.create(plug).start()`。Kuroco は「準備 → 台帳へ配置」（`daemon.ts` 447〜469 行付近）だけがつながっていて、`createKurocoModel`（`packages/agent-bridge/src/kuroco/connect.ts`）の呼び出し元は無かった。
+  - 作業 2（実接合）: `packages/server/server/utils/bantou/kuroco-agent.ts`（新規）。台帳（`sdk.agents`）→ `createKurocoModel`（createAgent → model key の factory）→ `Model.query` / `Model.abort` を AgentPlugin にする。独自の loader・独自の interrupt は持たない。`agents.ts` は既定の registry に `withKurocoAgents` で重ね、`AgentHostOptions.kurocoSdk` を足した（null = 載せない。`registry` を渡す経路は不変）。
+  - model は値に合う key が 1 つの時だけ使う（未指定・無い・曖昧は断る。既定の model へ替えない）。`claude`・`codex`・`jai` の id は、組み込みに載っていない構成でも Kuroco の物で載せない（#130 / #131 の Server JAI 経路は変えていない）。`timeoutMs` は timed_out の error で終え `Model.abort` で止める。道具の許可は host の approval が決め、拒否・例外・不明な返りは deny。
+  - 作業 3（Sonnet、fixture と実装のレビュー）: 判定は「直してから commit」。必須 4 点（予約 id、timeoutMs、`createAgentHost({ kurocoSdk })` の結線の試験、`canUseTool` の第 3 引数 `toolUseId` と askId の assert）は対応した。
+- 変更 file: `packages/server/server/utils/bantou/agents.ts`（7 行）、`packages/server/server/utils/bantou/kuroco-agent.ts`（新規）、`packages/server/test/server/utils/bantou/kuroco-agent.test.ts`（新規、9 件）、`packages/server/test/server/utils/bantou/kuroco-agent-host.test.ts`（新規、4 件）、`docs/handoff.md`。編集禁止の file（`daemon.ts`・`catalog-*.ts`・agent-bridge・agent-plugin・protocol）に差分は無い（`git status --porcelain` で確認）。
+- 検証の結果（macOS、08b306da と同じ中身の作業 tree。偽の SDK を渡す fixture で、通信・配置・実 plugin の実行はしていない）:
+  - `packages/server` の `./node_modules/.bin/tsc --noEmit -p tsconfig.json`: error 0 件。
+  - `node --import tsx --test`（13 file: agents-*・worker*・agent-abort・abort-claude-jai・agent-switch*・approval-flow・kuroco-agent*）: tests 105・pass 105・fail 0・skipped 0。`@agent-hand/bantou-protocol` の dist（git の管理外）を local で build した後に実行した。build の前は読み込みで止まり、試験は走らなかった。
+- 未実施・未検証（完了ではない）:
+  - 実 plugin（実 JAI 候補。#90 の証跡との突合）での起動・停止・許可。fixture だけで、実物では 1 度も動かしていない。
+  - #85 の fixture のうち、初回配置・通知欠落・版切替は試験に含めていない（配置は `daemon.ts` 側で、この作業の編集範囲の外）。稼働中の旧 session の保護・二重起動・再送は既存の試験の回帰だけで、Kuroco の経路での新しい試験は無い。
+  - 採用版 / rev を launch から運ぶ欄は無い（`AgentSelection` は pluginId・modelId だけ）。protocol 共通部分の変更が要るので親の判断待ち。
+  - レビューの推奨項目（`outputFormat`・`mcpServers` 等の assert、通過させる Message の kind の試験、sleep の loop の置き換え、close の後に event を出さない事の試験、sessionId の無い success の扱い）。
+  - `packages/server` の試験の全件、Linux、PR #157 の CI の結果の確認。
+  - 作業の途中で tsc の error が 28 件から 0 件になった理由（依存の install・protocol の dist の build の前後と見ているが、確かめていない）。
+  - 親 branch は push の時点で origin が 0508baf6 まで進んでいた（基点 6c955610 より先）。進んだ親との merge・試験はしていない。この file の末尾への追記が親側の追記と衝突し得る。
+- 残作業: 親（BT-K-A）による PR #157 の review・合流。版 / rev の運び方の判断。実 plugin での受入。旧実装の撤去は実受入の後に親の統合で判断する（#85 の記述）。
+- rollback: merge 前は PR #157 を close する。merge 後は merge commit を revert する。Kuroco の台帳が空か `kurocoSdk: null` なら、既存の registry のまま動く。
+- 再開の手順:
+  1. `gh pr view 157 -R unagents/bantou --json state,mergeable,headRefOid,statusCheckRollup` で PR と CI を確かめる。
+  2. `cd wt-bt-k-worker-85 && git status --short && git log --oneline -5`。親が進んでいるので `git fetch origin feat/kuroco-rc2-integration-91` の後、試しの merge は別の worktree で行う。
+  3. 試験は `packages/protocol` の dist を build してから、`cd packages/server && node --import tsx --test test/server/utils/bantou/kuroco-agent.test.ts test/server/utils/bantou/kuroco-agent-host.test.ts`。
+  4. 作業の覚えは親 dir の `.scratch/bt-k-worker/notes/progress.md`（git の対象外）。
+
+### 追記: #85 親 0508baf6 の取り込み（BT-K-WORKER、2026-12-24 JST。上の #85 の節より新しい。#85 については下に更に新しい追記が在る）
+
+- 上の節の「進んだ親との merge・試験はしていない」は古い状態。この追記で、親 `feat/kuroco-rc2-integration-91` の 0508baf6 を `feat/server-worker-kuroco-rc2-85` へ merge した（merge commit be28388a、`wt-bt-k-worker-85`）。きっかけは PR #157 が CONFLICTING になった事。
+- 衝突は `docs/handoff.md` だけ。親の版をそのまま採り、末尾に上の #85 の節（28 行）を足した（親の版との差は追加 28・削除 0）。src・試験の file に衝突は無い。親との差は 5 file（`docs/handoff.md`、`agents.ts`、`kuroco-agent.ts`、試験 2 file）のまま。親は 6c955610 から 0508baf6 の間に package.json・lock・`packages/protocol` を変えていない。
+- 取り込み後の検証（macOS、be28388a の作業 tree。偽の SDK を渡す fixture）: `packages/server` の `tsc --noEmit` は error 0 件。`node --import tsx --test` の同じ 13 file は tests 105・pass 105・fail 0・skipped 0。
+- #81 へ提出の comment を 1 件投稿した（issuecomment-8014564747。PR / head・検証・残課題・rollback）。comment に書いた head は 40d989ce で、この取り込みより前の物。
+- 未実施・未検証（上の節の一覧はそのまま残る。完了ではない）: この追記の push の後の PR #157 の合流可否と CI の結果は、この追記の時点では確かめていない。親が取り込みの後に足した試験（0508baf6 の daemon の ready から配置までの実経路の試験など）は流していない。`packages/server` の全件試験、実 plugin での起動・停止・許可も未実施。
+- 再開の手順: 上の節の 1〜4 と同じ。親が更に進んで PR が再び衝突したら、同じ手順（`docs/handoff.md` は親の版 + #85 の 2 つの節）で取り込み、同じ 13 file と tsc を流す。取り込みの取り消しは merge commit の revert。
+### 追記: PR 先の取り込み（2026-12-24 JST。上の「draft PR #158 と PR 先との関係」より新しい。この節が #135 の最新）
+
+- 上の追記の「判定できず」の続き: GitHub の PR #158 の mergeable は CONFLICTING だった（head 8027cd24 の時点）。手元の git は 2.36.1 で、`git merge-tree --write-tree` は `fatal: unknown rev --write-tree` で断られた。
+- origin/feat/kuroco-rc2-integration-91（0508baf6）を branch へ merge した（merge commit 386353d7、merge の前の head は 12ce4827）。衝突は `docs/handoff.md` だけで、両側の追記を残した（`git merge-file --union`、衝突の印は 0 件）。この file の中の節の並びは時系列どおりとは限らない（各節の見出しの日時と「最新」の記載で読む）。
+- merge 後の検証（macOS、merge commit と同じ中身の作業 tree）: center の `bun run typecheck` 終了コード 0。`test/conversation-kuroco.test.ts`・`test/agent-conversation.test.ts`・`test/conversation-codex-launch-args.test.ts` 終了コード 0（tests 80 pass 80 fail 0）。
+- 未実施: merge 後の center の全件試験・agent-bridge の試験、`bun install` のやり直し（PR 先が依存を変えたかは `git diff 12ce4827 386353d7 -- '*package.json' bun.lock` で確かめる）、PR #158 の CI の結果の確認。上の #135 の節の未実施（本番の配線、agent 名・model の key の出所、jai・worker・一時チャット・リモート起動）はそのまま残る。
+
+### 追記: remote launch の選択 version 2 の送り側（2026-12-24 JST。上の「PR 先の取り込み」より新しい。この節が #135 の最新）
+
+- 対象: branch feat/center-kuroco-rc2-exec-135（worktree wt-bt-k-exec-135）、PR #158（draft）。実装の commit は 18c664ab。
+- 実施内容: Center が launch の agentSelection を version 2（pluginVersion・catalogRevision）と requestId 付きで送る口を足した。形は negotiateSelection（remote-agents.ts）が、起動の直前に聞いた能力と、Center のカタログの採用の状態から決める。
+  - カタログに採用の在る plugin: version 2 で送る。相手の能力の launchSchemaVersions に 2 が無ければ 1 通も送らず unsupported-server で断る（version 1 に落とさない）。採用が無効なら unknown-plugin で断る。
+  - カタログに採用の無い plugin、catalog を渡されない・undefined の時: 今までの version 1（requestId の項目なし）。選択の無い session の launch は変えていない。
+- 変更ファイル: packages/center/src/remote-agents.ts（AdoptedCatalog・NegotiatedSelection・negotiateSelection）、packages/center/src/remotes.ts（createRemoteManager の opts.catalog・opts.newRequestId、launch に requestId、version 2 の log）、packages/center/src/server-link.ts（LaunchInput.requestId と LaunchMessage への載せ）、packages/center/test/remote-agents.test.ts（setup に口、試験 5 件）。
+- 検証（実施済み）: packages/center で bun run typecheck 終了コード 0。remote の試験（remote-agents.test.ts と remotes / remote-agent / server-link で始まる試験）224 件通過・失敗 0（追加前 219 件）。version 2 の 5 件は結果行で個別に通過を確認。
+- 未実施・未検証:
+  - 本番の配線が無い。packages/center/src/daemon.ts の createRemoteManager（584 行付近）へ catalog を渡していない（daemon.ts は親の write-set）。渡されるまで本番の launch は version 1 のまま。渡す値の案: pluginCatalog?.store?.snapshot() の revision と plugins（pluginId・pluginVersion・enabled）。
+  - 拒否応答の受け側が無い。failed の report の request-id / refusal-reason を読み、答え待ちの requestId と突き合わせる処理、revision-unmatched を同じ requestId で再確認する処理は未実装（protocol の readLaunchRefusal は親が実装予定で未着）。requestId は launch に載せて log に出すだけで、控えには残していない。
+  - 実物の Server との接続、2.6.0 と 2.6.1 候補の混在は未確認。center の全試験は走らせていない（上の remote の試験だけ）。
+  - 設計の判断で親の確認が要る点: revision 0（未採用の空のカタログ）は plugins が空なので version 1 になる。組み込みの claude / codex がカタログに載らない場合は version 1 のままになる。
+- 再開の手順: (1) 親が daemon.ts で catalog を渡す。(2) 親の readLaunchRefusal の commit を取り込む。(3) remotes.ts に答え待ちの requestId の記録と、failed の report の受け側を足し、試験を書く。(4) 実物の Server で version 2 の launch を確かめる。
+
+### 追記: 親（jai-BT-K-A）の 00:56Z の返信と待ちの状態（2026-12-24 JST。上の「remote launch の選択 version 2 の送り側」より新しい。この節が #135 の最新）
+
+- 対象: branch feat/center-kuroco-rc2-exec-135（worktree wt-bt-k-exec-135）、PR #158（draft）。この追記の回にコードの変更は無い（実装の最新は 18c664ab のまま）。
+- 親から聞いた事（こちらでは未確認。親の報告のまま）:
+  - protocol の 2.6.1 候補（readLaunchRefusal）は統合 branch feat/kuroco-rc2-integration-91 のローカル commit 570ea90f、Server の failed report への "request-id" / "refusal-reason" は 64abf85d。どちらも push は未で、origin は 0508baf6 のまま。こちらからは取得できない。
+  - center の daemon.ts から createRemoteManager へ catalog を渡す配線は親側で未実装。PR #158 は統合 branch へ未取り込みで、親側では未検証。
+  - revision 0 の空カタログ・カタログに載らない組み込み plugin・catalog 未提供を version 1 で通すかは Sam へ確認中（返事は未着）。返事が来るまで今の実装（version 1）を変えない。
+  - 2.6.0 と 2.6.1 候補の混在の実接続は未確認（親の broker 0.10.0 のコード読解では、PROTOCOL_CONFLICT は同じ name・version で hash が違う時だけ）。
+- 残作業・阻害要因: 拒否応答の受け側（答え待ちの requestId の記録、request-id / refusal-reason の突き合わせ、revision-unmatched の同じ requestId での再確認）は未実装。親の push の知らせ待ち。本番の launch は version 1 のまま。
+- 再開の手順: (1) 親から統合 branch の push の知らせを受ける。(2) origin/feat/kuroco-rc2-integration-91 を取り込み、packages/protocol を build し、typecheck と remote の試験（224 件）を走らせ直す。(3) remotes.ts に受け側を足し、試験を書く。(4) Sam の返事が「拒否」なら negotiateSelection の version 1 へ落とす 3 つの場合を拒否へ変え、試験を直す。
+
+### 追記: remote launch の version 1 を従来の組み込みだけに絞る・daemon の catalog 配線（jai-BT-K-A、2026-12-24 JST。上の「親（jai-BT-K-A）の 00:56Z の返信と待ちの状態」より新しい。remote launch の選択の版についてはこの節が最新）
+
+- 対象: branch feat/kuroco-rc2-integration-91（worktree wt-bt-k-a-91）。親 commit は 17f638dd（PR #158 の取り込み）。この節の変更はローカル commit だけで、push は未実施。
+- 判断の出所: Sam の 2026-12-24T00:57:46Z の返信。version 1 は明示された従来組込・未移行の互換経路だけに残す。Kuroco の採用対象は、版を保証できなければ送信 0 で拒否する。従来組込の判定は既存実装の明示分岐を使い、名称からの推定や新しい設定は作らない。
+- 実施内容:
+  - packages/center/src/agent-catalogs.ts: isBuiltinKind を足した。catalogFor と同じ明示の分岐（jai と、組み込み registry の manifest が引ける物）だけで決める。
+  - packages/center/src/remote-agents.ts: negotiateSelection を変えた。カタログが undefined・項目が無い時は、isBuiltinKind が true の plugin だけ version 1 で送り、それ以外は unknown-plugin で断る。採用は在るがカタログの revision が 1 未満の時も unknown-plugin で断る。採用が在る時の version 2・無効・相手の能力不足の扱いは前のまま。
+  - packages/center/src/daemon.ts: createRemoteManager へ catalog を渡した（カタログ store の snapshot の revision と plugins の pluginId・pluginVersion・enabled。store が無い間は undefined）。上の節の「本番の配線が無い」はこれで古い状態。newRequestId は渡していない（既定の randomUUID）。
+  - packages/center/test/remote-agents.test.ts: 上の場合の試験を足した。
+- 検証（実施済み、macOS）: packages/center の bun run typecheck 終了コード 0。remote の試験（remote-agents.test.ts と remotes / remote-agent / server-link で始まる試験）225 件通過・失敗 0（daemon の配線の後に実行）。
+- 検証（失敗が残る物）: center の試験の全体実行は 43 件中 pass 39・fail 4（agent-login・session-model-reject・temp-sandbox の系統）。この節の変更を退避した状態でも同じ 4 件が落ちた。原因は未調査。
+- 未実施・未検証:
+  - 実 daemon を起こして catalog が渡る事を確かめる試験、実物の Server との version 2 の launch、2.6.0 と 2.6.1 候補の混在の実接続。
+  - 拒否応答の受け側（答え待ちの requestId の記録、request-id / refusal-reason の突き合わせ、revision-unmatched の再確認）。
+  - 設計資料 docs/design/remote-agent-selection.md と docs/protocol.md への反映（この節の規則は未記載）。
+  - PR #159（af924532、feat/server-worker-v2-request-85）の取り込みと検証。develop での再現（実行ID 1798071663727-71426-297）は paused のままで結果は未確認。
+  - push。origin/feat/kuroco-rc2-integration-91 は 0508baf6 のままのはず（この回には未確認）。
+- 影響の注意: OFFICIAL_PLUGIN_DECLARATIONS は空なので、カタログ file が無い Center では catalog が undefined になる。この時、claude・codex・jai は version 1 で送られ、それ以外の plugin の remote launch は断られる。
+- 再開の手順: (1) この commit を Sam へ報告し、push の可否を確かめる。(2) PR #159 を取り込み、packages/protocol を build して typecheck と remote の試験を流す。(3) remotes.ts に拒否応答の受け側を足す。(4) 設計資料 2 件へ版の規則を書く。(5) 全体実行で落ちる 4 件の原因を調べる。
+
+### 追記: #85 version 2 の launch の requestId の二重起動防止・版 / rev の照合・能力通知（BT-K-WORKER、2026-12-24 JST。上の #85 の 2 つの節より新しい。#85 についてはこの節が最新）
+
+- 上の節の「採用版 / rev を launch から運ぶ欄は無い」は古い状態。protocol の `parseAgentSelection` は version 2（pluginVersion・catalogRevision 必須）を通し、`classifyLaunch` は version 2 に requestId を必須にしている（読み取りで確認）。
+- branch・worktree: `wt-bt-k-worker-85` の local branch `feat/server-worker-v2-request-85`（`feat/server-worker-kuroco-rc2-85` の 42340691 から）。（この行の「push していない。PR も無い」は古い状態。下の「更新（push と PR）」が最新）**push していない。PR も無い。** PR #157 の branch は動かしていない。
+- 実施内容（commit 2 件）:
+  - 0510bdad: `WorkerRunInput.requestId` と記録の `request_id` を足した。待ちの file（`pending.ts`）は requestId の形を検査する。同じ cap（parentId）の同じ requestId の launch は、`queue.submit`（待ち・稼働中）と `worker.ts` の start（記録に同じ request_id で別の worker_id が在る時）で、後から来た方を起こさない。後から来た方には report を送らず log だけ残す（親 jai-BT-K-A の 00:47Z の決定）。requestId の無い launch は今までのまま。version 2 の selection は `WorkerDeps.adopted`（任意。pluginId → 採用版と rev）と違えば起こさず、failed を 1 回返す（content の文に revision-unmatched）。reply の起こし直しは記録の selection と request_id をそのまま使う。
+  - e796328c: `agents.ts` の `workerCapabilities()` に `launchSchemaVersions: [1, 2]` を足し、形を見ている試験 2 file の期待値を合わせた。
+- 変更 file（42340691 との差は 10 file・追加 482・削除 3）: `packages/server/server/utils/bantou/` の `agents.ts`・`pending.ts`・`queue.ts`・`state.ts`・`worker.ts`、`packages/server/test/server/utils/bantou/` の `queue-request-id.test.ts`・`worker-request-id.test.ts`・`worker-v2-revision.test.ts`（3 つとも新規）・`agent-switch.test.ts`・`agents-probe.test.ts`。この節の追記で `docs/handoff.md` も変わる。`daemon.ts`・`catalog-*.ts`・`packages/protocol` には触っていない。
+- 検証の結果（macOS、e796328c と同じ中身の作業 tree。偽の deps を渡す fixture）:
+  - `packages/server` の `./node_modules/.bin/tsc --noEmit -p tsconfig.json`: rc=0。`npx tsc` はこの worktree では使えない。
+  - 新しい試験 3 file: 15 件 pass（0510bdad の時点）。
+  - `node --import tsx --test test/server/utils/bantou/*.test.ts`（56 file）: tests 548・pass 546・fail 0・skipped 2。skipped は Linux 専用の試験（group の残りの確認）と、未 build の時に skip する実行子の試験で、今回の変更とは無関係。
+- 未実施・未検証（完了ではない）:
+  - **`daemon.ts` の配線（親の範囲）が無い。** 今の `daemon.ts` は受けた selection を version 1 に作り直して渡し、requestId を `WorkerRunInput` へ運ばず、`adopted` も渡していない。このため、二重起動防止と版 / rev の照合は実経路では効かない（fixture でだけ確認）。配線の前に e796328c だけを出すと、能力通知は 2 を名乗るのに version 2 の launch が version 1 に作り直されて動く。
+  - 断りの欄（"request-id"・"refusal-reason"）は親が protocol・`result.ts`・`daemon.ts` に足す予定で、この branch には無い。版 / rev の不一致の理由は content の文だけ。
+  - push、PR、CI、Linux、実 plugin での起動、Center 側が `launchSchemaVersions` を読んで version 2 を送る経路の確認。
+  - 上の 2 つの節の未実施の一覧（実 plugin の受入など）はそのまま残る。
+- 残作業: 親（BT-K-A）による `daemon.ts` の配線（version 2 の selection をそのまま渡す・`msg.requestId` を渡す・`adopted` を catalog の採用版から作る）と、この branch の取り込み。その後に実経路の試験。
+- rollback: 取り込み前は branch を使わない。取り込み後は 2 つの commit を revert する（e796328c だけの revert で能力通知は version 1 に戻る）。
+- 再開の手順:
+  1. `cd wt-bt-k-worker-85 && git status -sb && git log --oneline -5`（先頭がこの追記の commit、その下に e796328c・0510bdad）。
+  2. 親の配線の状態を親 jai-BT-K-A に確かめる。配線が入った親 branch を取り込み、`cd packages/server && ./node_modules/.bin/tsc --noEmit -p tsconfig.json && node --import tsx --test test/server/utils/bantou/*.test.ts` を流す（先に `packages/protocol` の dist を build する）。
+  3. push と PR は親の指示の後（base は親の合流の状態で決める）。
+  4. 作業の覚えは親 dir の `.scratch/bt-k-worker/notes/progress.md`（git の対象外）。
+- 更新（push と PR、2026-12-24 JST。この節の上の「push していない。PR も無い」「push と PR は親の指示の後」より新しい）:
+  - sam-http の指示（00:57Z）で、`feat/server-worker-v2-request-85` を origin（`unagents/bantou`）へ通常 push した（force なし。5e380c35 の時点で remote の head = local を確認）。
+  - 続編 PR #159（https://github.com/unagents/bantou/pull/159）を作った。base は `feat/kuroco-rc2-integration-91`（origin は 0508baf6 で、この branch の merge-base と同じ）。作成直後は OPEN・mergeable は UNKNOWN（未確認）。merge はしていない。本番 deploy もしていない。
+  - PR #157（OPEN、head 42340691）が未 merge なので、#159 の差分には #157 の commit 4 件も載る（親統合 origin との差は 14 file）。#157 を先に入れると #159 は続編の commit だけになる。
+  - 取り込みの条件: e796328c（能力通知）は親の `daemon.ts` の配線 3 点と同時に入れる。配線より先に入れない。
+  - 未実施: 試しの merge（この git は `merge-tree --write-tree` を使えない）、CI の結果の確認、`daemon.ts` の配線（親）、Linux、実 plugin、Center から version 2 を送る経路。
+  - 再開の手順: `gh pr view 159 -R unagents/bantou --json state,mergeable,headRefOid,statusCheckRollup` で状態を見る → 親 jai-BT-K-A の配線の状態を確かめる → 配線が入った親 branch を取り込んで tsc と試験を流す。
+
+### 追記: #85 PR #159 のローカル取り込みと、Server の daemon の配線・断りの欄（jai-BT-K-A、2026-12-24 JST。上の BT-K-WORKER の #85 の節より新しい。親統合 branch の #85 についてはこの節が最新）
+
+- 上の節の「`daemon.ts` の配線（親の範囲）が無い」「断りの欄はこの branch には無い」は古い状態。下の 3 つの commit で、親統合 branch のローカルには入った。**3 件とも push していない。**
+- branch・worktree: `wt-bt-k-a-91` の local branch `feat/kuroco-rc2-integration-91`。origin の同名 branch は fb779245 のまま（ローカルが 3 commit 先）。
+- 実施内容（ローカルの commit 3 件）:
+  - 63e93b9c: PR #159 の head（`feat/server-worker-v2-request-85`、af924532）をローカルで merge した。GitHub 上の PR #159 の状態はこの追記の時点で読み直していない（未確認）。
+  - 3d4c6183: `worker.ts` の revision-unmatched の断りに、requestId が在る時だけ `request-id` と `refusal-reason: "revision-unmatched"` を載せた。requestId の無い断りには載せない。`worker-v2-revision.test.ts` に検査を足した。
+  - 1efe8e8c: `daemon.ts` で、version 2 の選択の launch の時だけ `msg.requestId` を `WorkerRunInput.requestId` へ運ぶ。`adopted` はカタログの写しから引く（`catalog-store.ts` の `adoptedFromCopy`。写し無し・項目無し・契約に合わない項目は undefined）。`daemon.test.ts`・`catalog-store.test.ts` に検査を足した。
+- 変更 file（63e93b9c より後）: `packages/server/server/utils/bantou/` の `worker.ts`・`daemon.ts`・`catalog-store.ts`、`packages/server/test/server/utils/bantou/` の `worker-v2-revision.test.ts`・`daemon.test.ts`・`catalog-store.test.ts`、この追記の `docs/handoff.md`。
+- 検証の結果（macOS、1efe8e8c の作業 tree、偽の deps を渡す fixture）:
+  - `packages/server` の `bun run typecheck`: rc=0。
+  - `packages/server` の `bun run test`: tests 552・pass 550・fail 0・skipped 2。
+  - `catalog-store.test.ts` 単体: 13 件 pass。`daemon.test.ts` 単体: tests 54・pass 53・fail 0・skipped 1（1efe8e8c の直前の作業 tree）。
+- 未実施・未検証（完了ではない）:
+  - **push、CI、Linux、実 plugin での起動、実経路（Center から version 2 の launch を送って Server が受ける通し）の試験。**
+  - **`worker.ts` の unavailable-plugin の断り（`agents.check` が通らない時）には `request-id` も `refusal-reason` も載っていない。** `agents.check` の戻りは `code: string` で、`LaunchRefusalReason` の 7 つ（preparing・revision-unmatched・model-retired・unsupported・fetch-failed・disabled・auth-missing）への対応はまだ決めていない。
+  - **Center の受け側は未実装。** 断りは cap の名前へ直接届き、Center は転送しない（`system-instructions.ts`）。Center が `readLaunchRefusal` で断りを読んで同じ requestId で確かめ直す経路は無い。
+  - `daemon.ts` の dispatcher が断りに欄を載せるのは、version 2 かつ unsupported-server の時だけ（読み取りで確認）。他の理由の断りは content の文だけ。
+- 残作業: (1) unavailable-plugin の断りの理由の対応を決めて欄を載せる（対応が契約で決まらなければ sam へ確認）。(2) Center の受け側の設計と実装。(3) push（sam の指示の後）と PR #159・#157 の状態の読み直し。
+- rollback: push 前なので、`git reset --hard fb779245` でローカルの 3 commit とこの追記の commit を外せる。push 後は 1efe8e8c・3d4c6183 を revert し、merge 63e93b9c は `git revert -m 1` で戻す。
+- 再開の手順:
+  1. `cd wt-bt-k-a-91 && git status -sb && git log --oneline -6`（先頭がこの追記の commit、その下に 1efe8e8c・3d4c6183・63e93b9c）。
+  2. `cd packages/server && bun run typecheck && bun run test` で上の数字を再現する。
+  3. `packages/server/server/utils/bantou/agents.ts` の `check` の `code` の値を読み、7 つの理由へ対応できる物だけ `worker.ts` の断りに欄を載せる。
+  4. `gh pr view 159 -R unagents/bantou --json state,mergeable,headRefOid,statusCheckRollup` で PR の状態を読む。push は sam の指示を確かめてから。
+- 更新（sam への確認と PR の状態、2026-12-24 JST。この節の上の「GitHub 上の PR #159 の状態は読み直していない」「残作業 (1)〜(3)」より新しい）:
+  - 確認できた事実（`gh pr view`・`git ls-remote` の読み取り）: PR #157 は MERGED（head 42340691）。PR #159 は OPEN（head af924532、checks の報告なし、mergeable は UNKNOWN）。origin の `feat/kuroco-rc2-integration-91` は fb779245、`feat/server-worker-v2-request-85` は af924532。
+  - ローカルの未 push は 4 件（63e93b9c・3d4c6183・1efe8e8c・5334d895）と、この更新の commit。
+  - `agents.check` の `code` の値（`agents.ts` の読み取り）: unknown・not_allowed・catalog_unavailable・probing・model_required・model_unknown と、probe の code（auth_missing・permission_denied・unsupported_platform・executable_missing・session_missing・timed_out・crashed・output_invalid・provider_error）。`LaunchRefusalReason` の 7 つへの対応は `docs/protocol.md`（152 行は理由の名前だけで、運ぶ message はこの版では未定義と書く）にも Issue #85・#135 の本文にも規定が見つからない。Center の `src`・`test` と `desktop/src` に `readLaunchRefusal`・`refusal-reason` の利用は無い（grep）。
+  - **阻害要因: 下の 3 点を agent-messenger で sam へ送り、返事待ち。返事が来るまで実装の変更と push をしない。**
+    1. unavailable-plugin の断りの理由の対応。送った案: auth_missing→auth-missing、probing→preparing、not_allowed→disabled、unknown→unsupported、model_unknown→model-retired、catalog_unavailable→fetch-failed、他は欄を載せず content の文だけ。案は未承認で、未実装。
+    2. Center の受け側（断りを読んで同じ requestId で確かめ直す経路）を今回の範囲で作るか、別 Issue にするか。未実装。
+    3. 上の未 push の commit を origin の `feat/kuroco-rc2-integration-91` へ通常 push してよいか。
+  - 再開の手順: `mcp__agent-messenger__check_messages` で sam（または sam-http）の返事を読む → 1 の返事に従って `worker.ts` 331 行の断りに欄を載せ、`worker-v2-revision.test.ts` か近い試験に検査を足し、`cd packages/server && bun run typecheck && bun run test` を流す → 3 の許可が在れば `git push origin feat/kuroco-rc2-integration-91`（force なし）の後に `git ls-remote` で head を確かめる。
+- 更新（dispatcher を通す試験、2026-12-24 JST。この節の上の記述より新しい）:
+  - 実施: `worker-v2-revision.test.ts` に、dispatcher → queue → 実 `createWorkerJob`（本番の `daemon.ts` の makeJob と同じ繋ぎ）で version 2 の launch を通し、revision-unmatched の断りが `request-id` と `refusal-reason` を対で cap へ運ぶ事を `readLaunchRefusal` で確かめる試験を 1 件足した（commit d9f9f1d3）。変更は試験 file だけ。
+  - 検証（成功）: `packages/server` の `bun run typecheck` は rc=0、`bun run test` は 555 件中 553 pass・fail 0・skip 2（macOS、偽の deps の fixture）。
+  - 未検証: CI、Linux、実 plugin での起動、Center から version 2 の launch を送る通しの経路（`startDaemon` と実 broker を通す試験は足していない）。
+  - 状態: origin の `feat/kuroco-rc2-integration-91` は 5334d895。この追記の前の時点で、ローカルは 3 commit 先・0 commit 後ろ（d9f9f1d3 959d2faa 1caa6682 ）と、この追記の commit。push の許可を確認できているのは 5334d895 までで、それより後は未 push。
+  - 再開の手順: `mcp__agent-messenger__check_messages` で sam / sam-http の返事を読む → push の許可が在れば `git push origin feat/kuroco-rc2-integration-91`（force なし）の後に `git ls-remote` で head を確かめる → 残りの未検証（実経路・Linux・CI）は指示に従う。
+- 更新（Center → Server の version 2 の通し試験、2026-12-24 JST。この節の上の「Center から version 2 の launch を送る通しの経路（`startDaemon` と実 broker を通す試験は足していない）」より新しい）:
+  - 実施: `packages/center/test/remote-agent-link.test.ts` に試験を 2 件足した（commit bd92f2b6、変更は試験 file 1 つだけ）。rig に `v2: { center, server }` の口を足し、workspace に `centers.json`（Center の登録）と `catalog.json`（カタログのコピー）を置き、Center 側の manager に `catalog`・`newRequestId`・`center` を渡す。Server は `startDaemon`、broker は試験内の loopback（実 broker ではない）。
+    - m: Center と Server の採用版（codex 1.0.0）と revision（3）が合う → Codex だけが動き、launch の agentSelection は version 2・pluginVersion・catalogRevision を持ち、requestId が載る。
+    - n: revision が Center 4・Server 3 → Server が断り、failed の report が 1 回、`request-id` と `refusal-reason: revision-unmatched` が載る。どのエージェントも動かない。
+  - 確認できた事実: Server は `center` の無い launch を受けると Center の登録を消し、続けてカタログのコピーを捨てる。このため version 2 の場面では launch に `center` を載せないと revision-unmatched になる（試験の rig で 1 度この失敗を踏んだ）。
+  - 検証（成功、macOS）: `cd packages/center && node --import tsx --test --test-timeout=60000 test/remote-agent-link.test.ts` は tests 17・pass 17・fail 0。`bun run typecheck` は rc=0。n は Server の log の「指定=1.0.0@4 採用=1.0.0@3」の断りも確認した。
+  - 未検証・未解決（完了ではない）:
+    - `packages/center` の全体の `node scripts/test.mjs` は、`center` を載せる修正の前に 1 度流しただけで rc=1（並べて流す組は tests 4119・fail 5）。m 以外の 4 件（ensureNoBrowser の権限、一時チャットのモデル 2 件、macOS の外への書き込み）は今回触っていない file の試験で、変更前から落ちるかは未確認。修正後の全体の流し直しはしていない。
+    - bun の組は変更前の状態（stash）でも 11 pass・4 fail・3 errors（`node:sqlite` が無い、など）。原因は調べていない。
+    - CI、Linux、実 plugin での起動、実 broker を通す経路。Center の受け側（断りを読んで同じ requestId で確かめ直す経路）は未実装のまま。
+  - 状態: origin の `feat/kuroco-rc2-integration-91` は 61a3765a。ローカルは bd92f2b6 とこの追記の commit が未 push。この 2 件の push の許可は確認していない。
+  - 再開の手順: `cd wt-bt-k-a-91 && git status -sb && git log --oneline -4` → `mcp__agent-messenger__check_messages` で sam / sam-http の返事を読む → push の許可が在れば `git push origin feat/kuroco-rc2-integration-91`（force なし）の後に `git ls-remote` で head を確かめる → `cd packages/center && node scripts/test.mjs` を流し直し、落ちる 4 件が bd92f2b6 の前（61a3765a）でも落ちるかを比べる。
+- 更新（push と center 全体の試験の流し直し、2026-12-24 JST。直前の更新の「修正後の全体の流し直しはしていない」「bd92f2b6 とこの追記の commit が未 push。push の許可は確認していない」より新しい）:
+  - push: sam-http の返事（01:50Z。同 branch への通常 push は可、以降も都度確認不要。force・main・develop・release・配備は別判断）を受けて、bd92f2b6 と 556e584b を origin の `feat/kuroco-rc2-integration-91` へ通常 push した（force なし）。`git ls-remote` で remote head = local = 556e584b を確認した。
+  - sam-http の指示: 今回の 2 件（m・n）は loopback の契約試験として記録し、実 SDK / 実 plugin・混在接続の受入とは区別する。長い全回帰の繰り返しは不要。
+  - 検証（556e584b、macOS）: `cd packages/center && node scripts/test.mjs` は rc=1。並べて流す組は tests 4119・pass 4040・fail 4・skipped 75、他の 2 組は 17 件・6 件とも全て pass。m は pass に変わった。
+  - 落ちる 4 件（今回触っていない file。単独で流しても同じく落ちる）:
+    - `test/agent-login.test.ts`（22 件中 1 fail）: ensureNoBrowser の権限。actual 384（0600）・expected 420（0644）。
+    - `test/session-model-reject.test.ts`（8 件中 2 fail）: 一時チャットのモデル 2 件。理由は「center の state dir が分からない」。
+    - `test/temp-sandbox.test.ts`（13 件中 1 fail）: macOS の外への書き込み（「止まる: chmod 600 a.txt」）。
+  - 未検証: この 4 件が bd92f2b6 の前（61a3765a）でも落ちるかは流していない（bd92f2b6 の変更は `remote-agent-link.test.ts` だけ）。原因も調べていない。この実行環境に依る物か、branch の退行かは未確認。bun の組、CI、Linux、実 SDK / 実 plugin、実 broker、混在接続の受入も未実施。Center の受け側（断りを読んで同じ requestId で確かめ直す経路）は未実装のまま。
+  - 再開の手順: `cd wt-bt-k-a-91 && git status -sb && git log --oneline -4` → `mcp__agent-messenger__check_messages` で sam / sam-http の指示を読む → 上の 4 件を調べるなら `cd packages/center && node --import tsx --test --test-timeout=60000 test/agent-login.test.ts`（他の 2 file も同じ形）を、この branch と分岐元とで比べる。
+- 更新（unavailable-plugin の断りの理由の対応、2026-12-24 JST。この節の上の「1. unavailable-plugin の断りの理由の対応 … 案は未承認で、未実装」「未実装で返事待ち (1)」より新しい）:
+  - 確認できた事実: 対応は `packages/server/server/utils/bantou/worker.ts` に既に入っている（commit 959d2faa、push 済み）。auth_missing→auth-missing、probing→preparing、not_allowed→disabled、unknown→unsupported。model_unknown・catalog_unavailable と他の code は `refusal-reason` を載せず、`request-id` だけ載せる（version 2 の launch で requestId が在る時）。先に送った案の model_unknown→model-retired、catalog_unavailable→fetch-failed は入れていない。sam-http の返事①（原文は agent-messenger）を読んだ後に実装を読み比べ、合っていると判断した。
+  - 実施: `packages/server/test/server/utils/bantou/worker-v2-revision.test.ts` に試験を 1 件足した（commit 1730789b、変更は試験 file 1 つだけ）。実 `createAgentHost` と偽の plugin で、auth_missing（→ auth-missing）、probing（→ preparing）、catalog_unavailable（理由なし）、executable_missing（理由なし）の 4 場面を通す。unknown・not_allowed・model_unknown は 959d2faa の試験が通している。
+  - 検証（macOS）: 対象 file は tests 11・pass 11・fail 0。`bun run typecheck` は rc=0。`packages/server` の `bun run test` は rc=0（tests 556 pass 554 fail 0 skipped 2 ）。
+  - 未検証・未実装（完了ではない）: CI、Linux、実 SDK / 実 plugin、実 broker、混在接続の受入。Center の受け側（断りを読んで同じ requestId で確かめ直す経路）は未実装。center 全体の試験で落ちる 4 件（直前の更新を参照）の原因も未調査。
+  - 再開の手順: `cd wt-bt-k-a-91 && git status -sb && git log --oneline -4` → `mcp__agent-messenger__check_messages` で sam / sam-http の指示を読む → Center の受け側を作る指示が在れば `packages/protocol/src/server.ts` の `readLaunchRefusal` と `packages/center/src/server-link.ts` から読み始める。
+- 更新（混在接続の試験の記録と、実 SDK / 実 plugin の受入の状況、2026-12-24 JST。直前の更新の「実 broker、混在接続の受入」「Center の受け側 … は未実装」より新しい）:
+  - sam-http の指示（02:03Z、原文は agent-messenger）: Center に新しい受け側 / 転送経路は作らない。再試行の自動化は別件で、現ゴールの必須にしない。受入は「実際の受信先 cap で既存の report の構造と request-id の相関が取れる事」。実 SDK / 実 plugin・実 broker の混在経路を優先し、長い全体試験は繰り返さない。center の 4 fail は基点未確認として区別して記録する。
+    - このため、上の各更新の「Center の受け側は未実装」は残作業ではなく、作らないと決まった物として読む。
+  - 混在接続の試験（これまで handoff に記述が無かった）: `packages/server/test/server/utils/bantou/protocol-mix-261.test.ts`（commit 585d5567、origin に在る）。`@unagents/messenger-broker` の `startBroker` で起こした broker と実 client（試験用の `peer.mjs`）で、2.6.0 の定義の peer と 2.6.1 候補の peer を同じ broker に並べる。試験の記述では、PROTOCOL_CONFLICT にならない事、版での絞り込み、version 2 の選択 + requestId の launch が新旧どちら向きも読める事、断りの 2 欄（request-id・refusal-reason）が broker を通っても落ちず 2.6.1 の側だけが `readLaunchRefusal` で読む事を確かめる。
+    - 検証（1f818f5c、macOS）: `cd packages/server && node --import tsx --test --test-timeout=90000 test/server/utils/bantou/protocol-mix-261.test.ts` は tests 1・pass 1・fail 0。
+    - 区別: peer は試験用の script で、実物の Server の daemon 2 つ（2.6.0 の release と 2.6.1 候補）を並べた受入ではない。実際の受信先 cap での相関の確認（sam-http の言う受入）も未実施。
+  - `not_allowed` → `disabled` の読み: `agents.ts` は plugin が registry に在り `agents.allowed` に無い時だけ `not_allowed` を返す（173 行）。これを「実際の disabled 時」に当たると読んで 959d2faa のままにした。protocol 側（`LAUNCH_REFUSAL_REASONS`、`docs/protocol.md` 152 行）に `disabled` の意味の定義は無く、この読みは私の解釈で、sam / sam-http の確認は取っていない。
+  - 実 SDK / 実 plugin の受入: 未実施（この session では試みていない）。調べた事実（中身は読んでいない）:
+    - この shell に `JAI_SDK_HOME`・`JAI_PROJECT_API_KEY` は無い。`~/.local/share/bantou/jai-sdk` と `~/.config/jai-tui/project.json` は無い。`/tmp/bt-mcp-b/sdk` は在る（中身・版は今回未確認）。
+    - `codex`（codex-cli 0.174.0）と `claude`（2.1.357）は PATH の shim に在る。認証の状態は確かめていない。
+    - `packages/center/scripts/jai-verify.mjs` は稼働中の center へ繋ぐ形（この handoff の 128 行付近の判断と同じ）。
+    - 実施には実 API の呼出と koube の認証の利用が要る。その許可は確認していないので進めていない。
+  - center 全体の試験で落ちる 4 件: 基点（bd92f2b6 の前、また分岐元）で落ちるかは未確認のまま。この branch の退行とも、既存の失敗とも判定していない。
+  - 残作業・阻害要因: (1) 実 SDK / 実 plugin の受入と、実際の受信先 cap での request-id の相関の確認 — 鍵・SDK の配置と実 API の利用の許可待ち。(2) 実物の Server 2 版の混在。(3) CI・Linux。(4) `disabled` の読みの確認。
+  - 再開の手順: `cd wt-bt-k-a-91 && git status -sb && git log --oneline -4` → `mcp__agent-messenger__check_messages` で sam / sam-http の返事を読む → 実 plugin の受入の許可と手段（どの認証・どの SDK を使うか）が示されたら、`docs/ops/jai-setup.md` 6 節と上の「実 SDK 0.2.0 の worker 受入」（`/tmp/bt-mcp-a/verify2/run8.log` の回）の手順を読んでから始める。
+- 更新（実物の Server の daemon 2 版の混在を隔離で起こした結果、2026-12-24 JST（02:25〜02:26Z の実行）。直前の更新の残作業「(2) 実物の Server 2 版の混在」より新しい。jai-BT-K-A、worktree `wt-bt-k-a-91`、branch `feat/kuroco-rc2-integration-91`、HEAD 05934933 の build）:
+  - 実施: 2 つの実 daemon を `bin/bantou.mjs --config` から起こし、同じ broker に並べた。A = 固定配布 pack（`/tmp/bt-mcp-a/pack5/x/package`、server 0.15.2・protocol 2.6.0）、B = この branch の build（protocol 2.6.1 候補）。名前は `--name-prefix` で `mixa-…`・`mixb-…`。center と cap は試験用の peer（`@unagents/messenger-client`）で、center の ws は繋がらない port（127.0.0.1:9）を渡した。
+  - 隔離の形: daemon ごとに別の broker port（127.0.0.1、discovery off）と別の `HOME`・workspace を与え、client は `AGENT_MESSENGER_HOST`・`AGENT_MESSENGER_PORT` で 1 つの broker へ寄せた。host の lock は `BANTOU_SERVER_HOST_LOCK` で差し替えた。`agents.allowed` は `["codex"]`、PATH には `--version` だけ答える偽の `codex`（`codex-cli 0.999.0`）と node だけを置いた。`session.claude` は `test/fixtures/fake-claude.sh`。`update.checkIntervalMs` は 86400000（自己更新は `setInterval` だけで、起動直後には見に行かない）。
+  - 観測した事実（`driver.log`・`A.log`・`B.log` の原文）:
+    - 版の絞り込み: `listPeers` は protocol=bantou で A（`bantou@2.6.0`）と B（`bantou@2.6.1`）の両方、version=2.6.0 で A だけ、2.6.1 で B だけ、9.9.9 で 0 件。2 版が同じ broker に登録できた。
+    - B（2.6.1 候補）: version 2 の選択（plugin=codex、model=gpt-5.4、指定 1.2.3 rev 7）+ requestId の launch に対し、cap が受けた report は `status=failed`・`request-id`（送った requestId と同じ値: req-b-261 / req-b-260）・`refusal-reason=revision-unmatched`・`report-id`・`worker-id` 付き。送る側の meta が 2.6.1 でも 2.6.0 でも同じ。B.log は「版 / rev が合わない launch を断る … 採用=無し」。
+    - A（2.6.0、pack5）: 同じ形の launch に対し、cap が受けた report は `{"status":"failed","content":"worker を起こさなかった: agentSelection を受けられない（unavailable-plugin）…"}` で、`request-id`・`refusal-reason`・`report-id`・`worker-id` は無い。meta が 2.6.0 でも 2.6.1 でも同じ。A.log は「launch を断る（agentSelection が今の能力に無い）… reason=unavailable-plugin」。
+    - 偽 codex の呼ばれ方は `--version` が 2 回だけ。
+    - 後始末: 残りの process 0、`~/.agent-messenger` の一覧は変化なし、worktree は dirty=0。
+  - コードの読み（実行時にどの分岐を通ったかは観測していない）: pack5 の bundle で `launchSchemaVersions` が出るのは guard と `checkAgentSelection` の 2 か所だけで、能力に載せる所が無い。このため version 2 の選択は `unsupported-server` になり、dispatcher が `unavailable-plugin` に読み替えると読める（知らない plugin なら `unknown-plugin` になる分岐）。この branch は `agents.ts` 213 行で `[1, 2]` を載せる。
+  - 意味: 2.6.0 の Server へ version 2 の launch を送ると、断りに `request-id` が無く、cap の側で相関は取れない。2.6.1 候補の Server では取れる。
+  - 区別（完了ではない）: codex は偽物で、実 plugin・実 SDK・実 API は使っていない。cap / center は試験用の peer で、実物の Center・実際の受信先 cap ではない。sam-http の言う受入（実際の受信先 cap での相関）には当たらない。macOS の 1 回の実行。
+  - 記録の場所: `/tmp/bt-mix-iso2.RX4yXb`（`driver.mjs`・`driver.log`・`A.log`・`B.log`・`cfgA.json`・`cfgB.json`・`codex-calls.log`）。`/tmp` なので消える事が在る。repo には入れていない。1 回目の隔離起動（偽 codex 無し）の scratch も `/tmp` に残っている。
+  - 変更ファイル: この `docs/handoff.md` だけ（code・試験の変更は無い）。
+  - 残作業・阻害要因: (1) 実 SDK / 実 plugin の受入と、実際の受信先 cap での request-id の相関の確認 — 鍵・SDK の配置と実 API の利用の許可待ち（変わらず）。(2) CI・Linux。(3) `disabled` の読みの確認。(4) center 全体の試験の 4 fail の基点の確認。(5) 隔離起動の手順を repo の script にするかは未決（sam / sam-http に聞いていない）。
+  - 再開の手順: `cd wt-bt-k-a-91 && git status -sb && git log --oneline -4` → `mcp__agent-messenger__check_messages` → 隔離起動をやり直すなら `/tmp/bt-mix-iso2.RX4yXb/driver.mjs` と `cfgA.json` を見本にする（消えていたら上の「隔離の形」から組み直す。pack5 が消えていたら 0.15.2 の tgz を取り直す）。
+
+### 2026-12-24 02:3xZ 更新: sam-http の 02:30Z の指示を受けて追加修正を止めた（直前の「実物の Server の daemon 2 版の混在」の節より新しい。jai-BT-K-A、worktree wt-bt-k-a-91、branch feat/kuroco-rc2-integration-91）
+
+- 受けた指示（sam-http、02:30Z、原文の要旨）: 実 daemon 2 版の隔離混在は合格範囲として再利用し、実 cap 経路は未実証と区別する。2.6.0 は能力交渉で version 2 を送らない既存経路を守る。not_allowed の件は 05934933 で修正済みで再検討不要。script 増設・Center 全件再実行・CI 追加は不要。実 API は、203 に設定済みの既存の正規認証経路を #123 側で再利用する場合に限り最小 1 往復可。この Mac に鍵が無ければ探索・移動しない。#90 / #123 担当の成果を引き取り、追加修正を止めて 11:56 JST までに候補確定・結果報告。
+- 実施: 追加修正を止めた（code・試験の変更は無い）。#90 と #123 の直近の comment 3 件、親統合枝への open PR、accept 用の branch を読んだ（読み取りだけ）。
+- 確認できた事実:
+  - #90 の直近の comment 3 件（最新は 2026-12-23T22:42Z の Sam の comment）と #123 の直近の comment 3 件（最新は 2026-12-23T00:44Z）に、Bantou Center / Server に接合した実 API 受入の結果は無い。#90 の最新の comment は「実API受入は未達」と書いている。issue の updatedAt は両方 02:27Z 台だが、何が更新されたかは見ていない。
+  - 親統合枝への open PR は #153（verify/bt-k-env-123、docs）の 1 件。origin に fix/kuroco-rc2-accept-* の branch は無い。
+  - この Mac で鍵は探していない。実 API は 1 回も呼んでいない。
+- 途中で流した物（指示の前に始めた物。合否の根拠にしない）: packages/center/test/version-mix/mix.test.ts を 1 回流し、8 件とも fail。理由は VMIX_OLD / VMIX_NPM が無い（公開版の取得が済んでいない）事で、製品の合否ではない。rig.ts は /proc の無い host（macOS）では 0.13.0 の後始末ができないとして投げる作りで、Linux で npm run test:version-mix から流す物。流した後の残り process は 0、~/.agent-messenger の一覧は変化なし、worktree は dirty=0。
+- 候補: code の候補は 05934933。それより後の commit は文書だけ（下の行に差の file を書く）。
+- 未実施・未検証: 実 SDK / 実 plugin の受入、実際の受信先 cap での request-id の相関、CI・Linux、旧版混在の test（version-mix）。
+- 残作業・阻害要因: 実 API の 1 往復は #123 側（203 の既存の正規認証経路）の担当の成果待ち。この session からは進めない。
+- 再開の手順: cd wt-bt-k-a-91 && git status -sb && git log --oneline -4 → mcp__agent-messenger__check_messages → #90 / #123 の新しい comment と accept 用の branch を読む → sam / sam-http の指示が無ければ code は変えない。
+- 05934933 から、この追記の前の HEAD までに変わった file: docs/handoff.md 
+
+### 2026-12-24 02:4xZ 更新: Draft PR #168 の作成と、#90・#123 の報告の受領（直前の「02:3xZ 更新」の節より新しい。この節が最新。jai-BT-K-A、worktree wt-bt-k-a-91、branch feat/kuroco-rc2-integration-91）
+
+- 実施:
+  - sam-http の指示を受けて、統合候補の Draft PR #168（`feat/kuroco-rc2-integration-91` → `develop`、https://github.com/unagents/bantou/pull/168 ）を作成した。作成時の head は 26652d26、code の候補は 05934933（それより後の commit は `docs/handoff.md` だけ）。merge・release・npm publish はしていない。
+  - 1 回目の作成コマンドは `sh` が `<( )` を解釈できず構文エラー（終了コード 2）で、`gh pr create` まで進まなかった。2 回目で作成した。
+  - PR の本文に、固定コード SHA、合流済みの PR、確認済みの範囲、#90 と #123 の報告の写し、未達・未検証、非同梱の確認を書いた。#123 の節は作成後に `gh pr edit` で足した。
+- 確認できた事実:
+  - PR #168 は draft=true、base=develop。作成直後は mergeable=MERGEABLE・state=CLEAN。本文は送った物と読み戻しが一致した（末尾の空行を除く）。
+  - 非同梱（新しい pack は作っていない）: この branch の `packages/server/package.json` は `files` が `bin`・`.output`・`protocol`、`dependencies` は空。`packages/desktop/scripts/release.sh` は develop との差に無い。既存の pack（fb98a4ed で作成、sha256 e1276ead…、544 file）は `agent-plugin` を含む path が 0 件、`jai` を含む path が 3 件（`bin/jai-entry.mjs`・`bin/jai-session.mjs`・`bin/jai-entry.d.mts`）、`@kuroco` を含む path が 23 件。05934933 から作った pack での確認は未実施。
+- 受けた報告（どちらも担当 session の報告の写しで、jai-BT-K-A は証跡を読み直していない）:
+  - #90 実 pack 受入（jai-BT-K-PACK、02:34Z、基点 05934933 の専用 worktree `.scratch/bt-k-pack-90/wt`、darwin-arm64）: digest 一致・違う digest の拒否・load・`createAgent({})`・model key（claude 2/2、codex 2/2、jai 23/23）は node・bun とも FAIL 0。実 query / abort（node だけ、各 1 回）は Claude 合格、JAI 合格、Codex 未達（result の type が error、reason は記録が無く不明、流し直していない）。JAI plugin は `createAgent` の options に `env` が在ると「Unsupported option: env」（category=start、code=create_failed）で失敗し、`cwd` だけなら通った。報告で未確認とされた物: bun での実 query、JAI の darwin-arm64 以外の pack、Center / Server に接合した実 API 受入。証跡は `.scratch/bt-k-pack-90/`（commit・push 無し）。
+  - #123 最小受入（jai-BT-K-UI、02:34Z、候補 0593493、203 の隔離検証環境の Center :17910、GraphQL 直接）: model 選択は達成（一覧に無い model は `agentCode=unknown_model` で断り、sonnet は成功）。cap 起動は state=starting で launch-gate の信頼の確認で止まり、connected は未到達。未達は Server worker の実経路（検証用 Center に Server が 0 件）、実 Web の画面、JAI（Kuroco）の model 選択（jai は SDK 未配置で unavailable）。記録は作業 Mac の `.scratch/bt-k-ui-123/notes/accept-123-20261224T0234Z.md`（git 管理外）。
+- 変更ファイル: この `docs/handoff.md` だけ（code・試験の変更は無い）。repo の外では PR #168 の作成と本文の更新。
+- 試験・検証: この更新では試験を流していない。PR の本文の数字は `docs/handoff.md` に記録した時点の物で、05934933 での流し直しではない。
+- 残作業・阻害要因（完了ではない）:
+  1. Center / Server に接合した実 API 受入、Server worker の実経路、cap 起動の connected までの到達、実 Web の画面。
+  2. Codex の実 query が error になった理由の確認。
+  3. JAI へ `env` を渡す経路の扱い。この branch では調べておらず、直してもいない。
+  4. 実際の受信先 cap での `request-id` の相関、CI、Linux。
+  5. 旧版混在の test（`npm run test:version-mix`）は公開版の取得が済んでおらず、合否の根拠が無い。
+  6. PR #168 を draft から外す・merge する判断は sam / sam-http に在る。
+- 再開の手順: `cd wt-bt-k-a-91 && git status -sb && git log --oneline -4` → `gh pr view 168 --repo unagents/bantou --json isDraft,state,headRefOid,mergeable` → `mcp__agent-messenger__check_messages` で sam / sam-http の指示を読む → 指示が在る物だけ進める（追加修正は 02:30Z の指示で止めている）。
+
+- **更新（2026-12-24T02:39Z）— #90 で報告された「Unsupported option: env」が Bantou のどの経路に当たるかの読み（code の読みだけ。実行はしていない。jai-BT-K-A、worktree `wt-bt-k-a-91`、branch `feat/kuroco-rc2-integration-91`、読んだ時の HEAD 8485d843）**:
+  - 経緯: jai-BT-K-PACK の #90 実 pack 受入の報告（02:34Z）に「JAI plugin は `createAgent` の options に `env` が在ると Unsupported option: env（category=start、code=create_failed）で失敗する。`cwd` だけなら通った」と在った。sam-http の指示で追加修正は止めているので、code・試験は変えていない。
+  - 読んだ事実:
+    - Server: `packages/server/server/utils/bantou/kuroco-agent.ts` 77 行は `req.env` が定義されている時だけ Options に `env` を載せる。`worker.ts` 239 行は `env` を常に組むので、Kuroco の配置済みエージェントを worker で起こす時は Options に `env` が載る。
+    - Server: `kuroco-agent.ts` 204・218 行の `RESERVED_IDS`（`claude`・`codex`・`jai`）により、台帳に同じ id の物が在っても Kuroco の物は載せず、既存の plugin を使う。
+    - JAI の既存の経路: `packages/agent-bridge/src/plugins/jai/common.ts` 119〜126 行で `env` は子 process の env として渡り、SDK へ渡す options（135〜144 行）と `session-child.ts` 134〜137 行の `sdk.query` の options に `env` は無い。`packages/center/src/agents/jai` と `packages/agent-bridge/src/plugins/jai` に `kuroco` の文字は 0 件。
+    - Center: `packages/center/src/agents/kuroco-conversation.ts` 139 行は常に `env: req.env` を載せる。`kurocoAgent` を呼ぶのは `agents/claude/conversation.ts` 48 行と `agents/codex/conversation.ts` 58 行（`overrides.kuroco` が在る時）だけ。
+  - 読みから言える事（未検証）: 今の branch では、id `jai` の実行は Kuroco の Model の作成を通らない。報告の失敗に当たり得るのは、Kuroco の JAI pack を `jai` 以外の id で配置して `agents.allowed` に入れ、Server の worker で起こす場合。
+  - 未確認: (1) 上の場合に実際に失敗するか（実行していない）。(2) Kuroco の Claude・Codex の pack が `env` 付きの Options を受けるか（#90 の報告は `createAgent({})` と実 query の合否だけで、渡した options は書かれていない）。(3) Codex の実 query の未達（reason 不明）と `env` の関係。
+  - 変更ファイル: この `docs/handoff.md` だけ。
+  - 残作業・阻害要因: JAI の pack を Kuroco の経路で使う設計にするなら、`env` を落とすか別の口で渡すかの判断が要る（sam / sam-http の指示待ち。勝手に直さない）。他の残作業は直前の更新のまま。
+  - 再開の手順: `cd wt-bt-k-a-91 && git status -sb && git log --oneline -4` → `mcp__agent-messenger__check_messages` → 指示が来たら `kuroco-agent.ts` 69〜86 行の `buildOptions` と `kuroco-conversation.ts` 137〜145 行から始める。
+
+- **更新（2026-12-24T02:53Z）— Kuroco の plugin が env を未対応と明示した時の作り直しを `createKurocoModel` に入れた（jai-BT-K-A、worktree `wt-bt-k-a-91`、branch `feat/kuroco-rc2-integration-91`）。直前の 02:39Z の更新（読みだけ・code 未変更）より新しい状態**:
+  - 実施内容: `packages/agent-bridge/src/kuroco/connect.ts` の `createKurocoModel` で、`createAgent` が「Unsupported option: env」を含む失敗を投げ、かつ `env` を渡していた時だけ、`env` を外して 1 回だけ作り直す。他の失敗・他の option の未対応はそのまま投げる。渡された options は書き換えない。`KurocoModelRequest` に記録用の `onDroppedOption?` を足した。
+  - 根拠として読んだ事実: `@kuroco/contract` の `framework.d.ts` 45〜57 行。`Options` に `env?` が在り、「未対応の項目は各 plugin が明示する（notice か失敗）」と書かれている。`AgentInfo` から pack が受ける option を事前に知る口は見つからなかった。
+  - 変更ファイル: `packages/agent-bridge/src/kuroco/connect.ts`、`packages/agent-bridge/test/kuroco/connect.test.ts`（試験 1 件を追加）、この `docs/handoff.md`。
+  - 検証（実施・合格）: `connect.test.ts` 20/20、Center の `conversation-kuroco.test.ts`・`conversation-kuroco-sessions.test.ts` 20/20、Server の `kuroco-agent.test.ts` 9/9、`kuroco-agent-host.test.ts` 4/4、agent-bridge と Center の `tsc --noEmit` exit 0。
+  - 検証（失敗が残る）: agent-bridge の全試験（npm test）は、変更ありで 2 回とも 1107 件中 1 件が失敗（`test/plugins/jai/sdk-driver.test.ts` 114 行、「SDK driver: 子が stdin だけを閉じて生きている時、書けない事が writable に出て、interrupt は時間切れを待たず not_sent」）。変更 2 file を退避した状態（HEAD 9fe98ff7）の全試験でも、失敗は同じ 1 件だけだった。数字はこの節の末尾の行。この失敗の原因は調べていない。直していない。
+  - 未実施・未検証: (1) 実物の JAI pack での実行（失敗の文言は jai-BT-K-PACK の報告の文字列に合わせただけで、実 pack では確かめていない）。(2) Server の typecheck（`nuxt prepare` 付き）と Server・Center の全試験。(3) `onDroppedOption` は Center・Server のどちらからも渡していないので、env を外した事は notice にも log にも出ない。(4) env を外した JAI pack が、Bantou の渡したかった env（認証・SDK の置き場など）無しで正しく動くか。(5) Center の `sessions.ts` 670 行は jai の会話を Kuroco の実行の対象外として断るままで、変えていない。(6) 上の SDK driver の試験の失敗の原因、他の環境・main でも出るか。
+  - 残作業・阻害要因: 上の (1)(3)(4)(6) の扱いは sam / sam-http の判断待ち。Draft PR #168 の本文にはこの変更をまだ書いていない。
+  - 再開の手順: `cd wt-bt-k-a-91 && git status -sb && git log --oneline -4` → `mcp__agent-messenger__check_messages` → 指示が来たら `connect.ts` 31〜47 行と、呼ぶ側の `kuroco-agent.ts` 135 行・`kuroco-conversation.ts` 169〜170 行から始める。SDK driver の失敗を調べるなら `cd packages/agent-bridge && node --import tsx --test test/plugins/jai/sdk-driver.test.ts` から。
+  - 数字: 変更なし（9fe98ff7）の全試験 exit=1 tests 1106 pass 1105 fail 1 ／変更ありの sdk-driver.test.ts 単独 3 回（exit/pass fail）= 1/pass 17 fail 1 | 1/pass 17 fail 1 | 1/pass 17 fail 1 | 
+
+- **更新（2026-12-24T02:53Z）— env の扱いを「空の env だけ外す・値の入った env は断る」へ直した（jai-BT-K-A、worktree `wt-bt-k-a-91`、branch `feat/kuroco-rc2-integration-91`）。02:53Z の更新（env を値ごと外して作り直す）は古い状態で、この節が最新**:
+  - 経緯: sam-http の 02:51Z の指示。env を黙って落とすのは契約違反の恐れが在るので、空の env だけ省略可、値の入った env は未対応を明示して断る。認証などの env を失ったまま実行しない。
+  - 実施内容: `packages/agent-bridge/src/kuroco/connect.ts` の `createKurocoModel`。`createAgent` が「Unsupported option: env」を含む失敗を投げた時、渡した env が空（key 0 件）なら env を外して 1 回だけ作り直す。env に 1 件でも入っていれば作り直さず、`code: "kuroco_env_unsupported"`・`agent`・`modelKey`・`option: "env"`・`cause`（元の失敗）を持つ Error を投げる。文言には env の件数だけを入れ、値と key の名前は入れない。
+  - 変更ファイル: `packages/agent-bridge/src/kuroco/connect.ts`、`packages/agent-bridge/test/kuroco/connect.test.ts`（02:53Z に足した試験 1 件を置き換え）、この `docs/handoff.md`。
+  - 検証（実施）: この節の末尾の「数字」の行。走らせたのは Kuroco の試験と agent-bridge の `tsc --noEmit` だけ。
+  - 未実施・未検証: (1) この修正の後の agent-bridge の全試験（指示により走らせていない。直前の実数は、変更あり 2fe36d65 の手前で 1107 件中 1 件失敗、基点 9fe98ff7 で 1106 件中 1 件失敗、どちらも `test/plugins/jai/sdk-driver.test.ts` 114 行の同じ 1 件。原因は調べておらず、直していない）。(2) Center の typecheck、Server の typecheck、Server・Center の全試験。(3) 実物の JAI pack での実行。失敗の文言は jai-BT-K-PACK の報告の文字列に合わせただけ。(4) Server の `worker.ts` 239 行は env を常に組むので、env を受けない pack を worker で起こすと、env が空でない限りこの Error で止まる見込み（読みだけ。実行していない）。
+  - 未達: JAI を Kuroco の実経路に載せる配線はしていない。Center の `sessions.ts` 670 行は jai の会話を Kuroco の実行の対象外として断るままで、Server は `RESERVED_IDS` により id `jai` を既存の plugin で動かす。完全移行は未達。
+  - 残作業・阻害要因: JAI の pack が env を受けないまま、認証などをどの口で渡すかの設計（Kuroco の側の対応か、別の option か）が決まっていない。`onDroppedOption` は Center・Server のどちらからも渡していない（空の env を外した事は notice に出ない）。SDK driver の試験の失敗の原因。
+  - 再開の手順: `cd wt-bt-k-a-91 && git status -sb && git log --oneline -4` → `mcp__agent-messenger__check_messages` → `connect.ts` の `createKurocoModel` の catch 節と、呼ぶ側の `kuroco-agent.ts` 135 行・`kuroco-conversation.ts` 169〜170 行、jai を断る `packages/center/src/sessions.ts` 670 行から始める。
+  - 数字: agent-bridge connect.test.ts exit=0 tests 20 pass 20 fail 0／Center conversation-kuroco 2 file exit=0 tests 20 pass 20 fail 0／Server kuroco-agent・kuroco-agent-host exit=0 tests 13 pass 13 fail 0／agent-bridge tsc exit=0（この行は 02:53Z の書き込みで shell の変数展開の誤りにより壊れていたので、同じ実行の stdout の実数で書き直した）
+
+- **更新（2026-12-24T04:05Z）— JAI の会話を Kuroco の Model で動かす分岐を Center に入れた（jai-BT-K-A、worktree `wt-bt-k-a-91`、branch `feat/jai-kuroco-wiring-91`、基点 64226eb8。local だけで push していない）。直前の 02:53Z の節の「未達: JAI を Kuroco の実経路に載せる配線はしていない」は Center の会話の道については古い状態で、この節が最新。Server の側は変えていない**:
+  - 経緯: sam-http の 03:50Z・03:56Z の指示（Codex pack の model の整合は jai-BT-K-PACK、JAI 配線は並列で継続）。
+  - 実施内容:
+    - `packages/center/src/sessions.ts` 670 行: Kuroco を採用した session の種類の断りから `jai` を外した（claude・codex・jai 以外は今までどおり断る）。
+    - `packages/center/src/agents/jai/conversation.ts`: `overrides.kuroco` が在る時は、子 process（jai-session）を起こさず、claude・codex と同じく `createRegistry` + `createAgentConversation` + `kurocoAgent` で動かす。manifest は id `jai`・transport `native-sdk` をこの file の中に直に書いた（agent-bridge の jai の plugin の manifest は使っていない）。request には `cwd`・`modelValue`（起動の組み立ての model）・`env: jaiChildEnv(i.env)`・`instructions`・`permissionPolicy`・`resumeRef` を載せる。`overrides.kuroco` が無い時の道は変えていない。
+    - `packages/center/test/conversation-kuroco-sessions.test.ts`: jai の試験 1 件を追加。rig の `namedAgentInfo` に `jai` を足した。JAI の SDK が無い host でも通る様、試験の間だけ `descriptorOf("jai").probe` を差し替えて終わりに戻す（`session-agent-option.test.ts` と同じ方法）。
+  - 検証（実施・合格。SDK は偽物）: `conversation-kuroco-sessions.test.ts` 5/5、`conversation-kuroco.test.ts`・`session-agent-option.test.ts` 19/19、jai の既存の試験 5 file（`jai-supervisor`・`jai-adapter`・`jai-context-usage`・`jai-mcp-transport`・`agent-catalog-jai`）47/47、`kuroco-port-values.test.ts`・`kuroco-sdk.test.ts` 3/3、Center の `bun run typecheck`（`tsc --noEmit`）exit 0。
+  - 未実施・未検証:
+    1. 実物の JAI pack での実行。試験は偽の SDK で、実 pack・実 API では 1 回も動かしていない。
+    2. env の扱い。この分岐は `jaiChildEnv(i.env)` を request の env に載せる。`createKurocoModel`（02:53Z の節）は、pack が「Unsupported option: env」を返し、かつ env に 1 件でも値が在る時は `kuroco_env_unsupported` で断る。jai-BT-K-PACK の 02:34Z の報告どおり JAI pack が env を受けないなら、実 pack ではこの分岐の起動が断られる見込み（code の読みからの推定。実行で確かめていない）。認証などをどの口で渡すかは未決のまま。
+    3. Center の全試験、agent-bridge の全試験、Server の試験・typecheck はこの変更の後に走らせていない。
+    4. 一時チャットは Kuroco を採用した session では断るまま（`sessions.ts` 573 行。変えていない）。
+    5. manifest の capabilities（`usage: false` など）は実 pack の能力と照らしていない。`modelValue` は Kuroco の Options に写す先が無く、`kurocoAgent` の notice に出るだけ。
+    6. Server は `RESERVED_IDS` により id `jai` を既存の plugin で動かすまま。
+  - 変更ファイル: `packages/center/src/agents/jai/conversation.ts`、`packages/center/src/sessions.ts`、`packages/center/test/conversation-kuroco-sessions.test.ts`、この `docs/handoff.md`。
+  - 残作業・阻害要因: 上の 1・2 が実経路の合否を決める。env の設計（空で渡す・別の option・pack の側の対応）は sam / sam-http の判断待ち。この branch を `feat/kuroco-rc2-integration-91`（Draft PR #168）へ入れるか、別 PR にするかも判断待ち。Codex pack の model の整合は jai-BT-K-PACK が `fix/codex-pack-model-90` で担当（gpt-6.3-astra を明示既定値、実 API の成功は未達）。
+  - 再開の手順: `cd wt-bt-k-a-91 && git status -sb && git log --oneline -4`（branch は `feat/jai-kuroco-wiring-91`）→ `mcp__agent-messenger__check_messages` → `cd packages/center && node --import tsx --test test/conversation-kuroco-sessions.test.ts` で 5/5 を確かめる → env の判断が来たら `agents/jai/conversation.ts` の request の `env` の行と `packages/agent-bridge/src/kuroco/connect.ts` の `createKurocoModel` の catch 節から始める。
+
+- **更新（2026-12-24T04:12Z）— JAI の Kuroco 経路の env を直した（jai-BT-K-A、worktree `wt-bt-k-a-91`、branch `feat/jai-kuroco-wiring-91`、commit 60d0c34d、基点 64226eb8。この節を書いた時点では local だけで push していない）。直前の 04:05Z の節の「request には `env: jaiChildEnv(i.env)` を載せる」と「未実施・未検証 2」の前提は古い状態で、この節が最新**:
+  - 経緯: sam-http の指示（message 811762）。旧い子 process 専用の env を Kuroco の道へ持ち込まない。
+  - 実施内容: `packages/center/src/agents/jai/conversation.ts` の Kuroco の分岐で、request の `env` を `jaiChildEnv(i.env)` から、`i.env` のうち値が文字列の物だけをそのまま渡す形へ変えた（1 か所）。`jaiChildEnv`（addon・SDK の場所を足す）は `overrides.kuroco` が無い時の子 process の道だけで使う。他の file は変えていない。
+  - 検証（実施・合格。SDK は偽物）: commit 60d0c34d の上で、Center の `bun run typecheck`（`tsc --noEmit`）exit 0／`conversation-kuroco-sessions.test.ts`・`conversation-kuroco.test.ts`・`session-agent-option.test.ts` 24 件中 24 pass／`jai-supervisor`・`jai-adapter`・`jai-context-usage`・`jai-mcp-transport`・`agent-catalog-jai`・`kuroco-port-values`・`kuroco-sdk` の 7 file 50 件中 50 pass。
+  - 未実施・未検証:
+    1. 実物の JAI pack・実 API での実行は 1 回もしていない。
+    2. 利用者の env が空でなく、pack が env を受けない時は、`packages/agent-bridge/src/kuroco/connect.ts` の `createKurocoModel` が `kuroco_env_unsupported` で断る見込み（code の読みからの推定。実行で確かめていない）。env が空の時に起動が通るかも実 pack では確かめていない。認証などをどの口で渡すかは未決のまま。
+    3. env の中身が request にそのまま載る事を直に検査する試験は足していない（既存の試験が通る事だけを確かめた）。
+    4. Center の全試験、agent-bridge の全試験、Server の試験・typecheck はこの変更の後に走らせていない。
+    5. 04:05Z の節の未実施 4〜6（一時チャット、manifest の capabilities、Server の `RESERVED_IDS`）はそのまま。
+  - 関連（他担当。親の側では未検証）: jai-BT-K-PACK が #90 の実装完了を報告した（branch `fix/codex-pack-model-90`、手元の commit d2198e12、push なし）。PACK の報告では、write-set の外で gpt-5.4 を前提にした試験が壊れる（agent-bridge 1 件、center 5 file 43 件）。sam-http の指示により、親は PACK の差分を重複して編集せず、`test/plugins/jai/sdk-driver.test.ts` の 1 件の失敗にも触れていない（原因は未調査）。
+  - 変更ファイル: `packages/center/src/agents/jai/conversation.ts`、この `docs/handoff.md`。
+  - 残作業・阻害要因: この branch を `feat/kuroco-rc2-integration-91`（Draft PR #168）へ合流して push する事（sam-http の 04:05:57Z の判断で可。この節の時点では未実施）。実 pack での確認と env の設計は未決。
+  - 再開の手順: `cd wt-bt-k-a-91 && git status -sb && git log --oneline -5` → `git fetch origin feat/kuroco-rc2-integration-91 && git rev-list --count HEAD..origin/feat/kuroco-rc2-integration-91`（0 なら早送りで合流できる）→ `mcp__agent-messenger__check_messages` → 合流が済んでいなければ `git push origin HEAD:feat/kuroco-rc2-integration-91`（force は使わない）→ `gh pr view 168 --json headRefOid` で先端を確かめ、sam-http へ報告する。
+
+- **更新（2026-12-24T04:20Z）— JAI の Kuroco 配線の 3 commit を統合 branch へ push した（jai-BT-K-A、worktree `wt-bt-k-a-91`、local の branch `feat/jai-kuroco-wiring-91`）。直前の 04:12Z の節の「local だけで push していない」「残作業: 合流して push する事」は古い状態で、この節が最新**:
+  - 経緯: sam-http の 04:05:57Z の判断（PR #168 の branch へ通常合流・push 可）。
+  - 実施内容: `git push origin HEAD:feat/kuroco-rc2-integration-91`（force なし、早送り）。remote の先端は 64226eb8 → a937a669（84ca5972・60d0c34d・a937a669 の 3 commit）。code の変更はこの節では無い。
+  - 確認できた事実: push の終了コード 0、push 後の `git fetch` で remote の先端 a937a669。push の直後の `gh pr view 168` は headRefOid が 64226eb8 のままだった。数秒後に取り直した値は a937a669（a937a669 でなければ PR の側への反映は未確認）。PR #168 は OPEN・Draft・base `develop`。`gh pr checks 168` は「no checks reported」で、CI の結果は無い。
+  - 未実施・未検証: この節の追記の commit（a937a669 の次）の push の結果はこの節には書けない。`git fetch origin feat/kuroco-rc2-integration-91 && git rev-parse --short=8 FETCH_HEAD` で確かめる事。CI は走っていない。04:12Z の節の未実施 1〜5（実 pack・実 API、env が空でない時の扱い、env を直に検査する試験、全試験、04:05Z の 4〜6）はそのまま。
+  - 変更ファイル: この `docs/handoff.md` だけ。
+  - 残作業・阻害要因: 実 pack での確認と env の設計は未決。jai-BT-K-PACK の #90（`fix/codex-pack-model-90`、d2198e12）の合流と、write-set の外で壊れる試験の扱いは sam-http の判断に従う（親は PACK の差分を重複して編集しない）。
+  - 再開の手順: `cd wt-bt-k-a-91 && git status -sb && git log --oneline -5` → `git fetch origin feat/kuroco-rc2-integration-91 && git rev-list --left-right --count HEAD...FETCH_HEAD`（0 0 なら remote と同じ）→ `gh pr view 168 --json headRefOid,isDraft,state` → `mcp__agent-messenger__check_messages` で sam-http の次の指示を読む。
+
+- **更新（2026-12-24T04:25Z）— Server で `jai` を Kuroco の配置済みエージェントへ切り替える選択を入れ、SDK 0.10.1 の候補 pack を手元で作って検査した（jai-BT-K-A、worktree `wt-bt-k-a-91`、local の branch `feat/jai-kuroco-wiring-91`、commit 7eab8ac5。この節を書いた時点では local だけで push していない）。直前の 04:20Z の節の「未実施 5（Server の `RESERVED_IDS`）」は古い状態で、この節が最新**:
+  - 経緯: sam-http の 04:12Z の指示（実 pack の確認、env の差分試験、Server の JAI Kuroco 選択と `RESERVED_IDS` の排他）。
+  - 実施内容（Server、commit 7eab8ac5）: `kuroco-agent.ts` に `KUROCO_PREFERRED_IDS = ["jai"]` と `withKurocoAgents` の `prefer` を足した。prefer の id は、Kuroco の台帳に在る間は Kuroco の物を載せ、既存の plugin は同じ id では使わない。台帳に無ければ既存の plugin のまま。`ids()`・`manifests()` は同じ id を 1 件だけ返す。`create()` は prefer の id に限り、呼ぶ度に今の経路の instance を選ぶ（`agents.ts` が probe 用の instance を id ごとに保持するため）。`agents.ts` は `prefer: KUROCO_PREFERRED_IDS` を渡すだけ。`claude`・`codex` の予約は変えていない。
+  - 実施内容（plugin、bantou の repo の外）: `.scratch/bt-k-jai/plugin-wt-sdk0101`（branch `feat/kuroco-jai-sdk-0.10.1`、基点 1dcb4c1、local の commit 702fadcd、push なし）で SDK の固定値を 0.6.0 → 0.10.1（sha256 dcdc0e0b…）に替えた（`scripts/build.mjs`・`fetch-sdk.mjs`・`pack-check.mjs`・`package.json`・`package-lock.json`）。
+  - 確認できた事実（Server）: 対象 3 file（`kuroco-agent.test.ts`・`kuroco-agent-host.test.ts`・`agents-jai.test.ts`）は 22 件中 22 pass。`npm test`（packages/server）は tests 558・pass 557・fail 0・skipped 1。`npm run typecheck` は終了コード 0。試験は偽の SDK で、実 plugin・実 API は呼んでいない。
+  - 確認できた事実（plugin）: `npm test` は 152 件中 152 pass。4 対象（darwin-arm64・darwin-x64・linux-arm64・linux-x64）の build は終了コード 0、source は 702fadcd・dirty=false。`pack-check --dir=dist`（`--write` 無し）は PASS 49・FAIL 0・SKIP 2。`pack-load-check`（darwin-arm64）は node・bun とも PASS 8・FAIL 0。SDK の型の差は 0.6.0 → 0.10.1 で `types.d.ts` の 54 行。
+  - 未実施・未検証: 1. 実 API の query・abort（候補 pack では 1 回も呼んでいない）。2. env の差分試験（0.10.1 の pack が env を受けるかは実行では未確認）。3. 候補 pack の公開・`--write` の記録・plugin の branch の push。4. plugin の repo の `docs/handoff.md` への追記。5. Server の実機（配置済みの `jai` を実際の台帳で選ぶ事）と E2E。6. CI。7. darwin-arm64 以外の対象での `pack-load-check`。
+  - 変更ファイル: `packages/server/server/utils/bantou/kuroco-agent.ts`、`packages/server/server/utils/bantou/agents.ts`、`packages/server/test/server/utils/bantou/kuroco-agent-host.test.ts`、この `docs/handoff.md`。
+  - 残作業・阻害要因: この branch の push（PR #168 の branch へ）。実 API の実行は README の定めで承認済みの隔離 Project 環境に限られ、sam-http の判断が要る。
+  - 再開の手順: `cd wt-bt-k-a-91 && git status -sb && git log --oneline -5` → `git fetch origin feat/kuroco-rc2-integration-91 && git rev-list --left-right --count HEAD...FETCH_HEAD` → `cd packages/server && npm test && npm run typecheck` → `mcp__agent-messenger__check_messages` → 実 API の可否を sam に確かめてから、`.scratch/bt-k-jai/plugin-wt-sdk0101/dist` の候補 pack で短い query・abort と env の差分試験へ進む。
+
+- **更新（2026-12-24T04:26Z）— Server の `jai` の Kuroco 選択（7eab8ac5）と引継ぎの追記（d927f771）を統合 branch へ push した（jai-BT-K-A、worktree `wt-bt-k-a-91`、local の branch `feat/jai-kuroco-wiring-91`）。直前の 04:25Z の節の「local だけで push していない」「残作業: この branch の push」は古い状態で、この節が最新**:
+  - 実施内容: `git push origin HEAD:feat/kuroco-rc2-integration-91`（force なし、早送り）。remote の先端は d969914b → d927f771。code の変更はこの節では無い。
+  - 確認できた事実: push の終了コード 0、push 後の `git fetch` で remote の先端 d927f771、手元との差 0/0。`gh pr view 168` の headRefOid は d927f771、PR は Draft・OPEN。CI は check（center など）が始まった所までを見た。
+  - 未実施・未検証: CI の結論（この節の時点では未確認）。この節の追記の commit の push の結果はこの節には書けない（`git fetch origin feat/kuroco-rc2-integration-91 && git rev-parse --short=8 FETCH_HEAD` で確かめる事）。04:25Z の節の未実施 1〜7（実 API の query・abort、env の差分試験、候補 pack の公開と plugin の branch の push、plugin の repo の handoff、Server の実機と E2E、darwin-arm64 以外の `pack-load-check`）はそのまま。
+  - 変更ファイル: この `docs/handoff.md` だけ。
+  - 残作業・阻害要因: 実 API の実行の可否（README の定めで承認済みの隔離 Project 環境に限る）を sam に確かめている。答えが出るまで実 API は呼ばない。
+  - 再開の手順: `cd wt-bt-k-a-91 && git status -sb && git log --oneline -5` → `git fetch origin feat/kuroco-rc2-integration-91 && git rev-list --left-right --count HEAD...FETCH_HEAD` → `gh pr checks 168` → `mcp__agent-messenger__check_messages` → 実 API の可が出たら `.scratch/bt-k-jai/plugin-wt-sdk0101/dist` の候補 pack で短い query・abort と env の差分試験へ進む。
+
+- **更新（2026-12-24T04:34Z）— SDK 0.10.1 の候補 pack で、203 の隔離場所から実 API の短い query・abort と env の差分試験を 1 回流した（jai-BT-K-A、worktree `wt-bt-k-a-91`、local の branch `feat/jai-kuroco-wiring-91`）。04:25Z・04:26Z の節の「未実施 1（実 API の query・abort）」「未実施 2（env の差分試験）」は古い状態で、この節が最新**:
+  - 経緯: sam-http の 04:27Z の可（203 の隔離環境、組込 Project 認証）の範囲で実行した。
+  - 実施内容: 203 の `~/bantou-verify/bt-k-a` を新しく作り、候補 pack（linux-x64、sha256 1a7c3ee1…、source 702fadcd）、`@kuroco/runtime`・`@kuroco/contract` 0.1.0-rc.2、一時 script `real-203.mjs` を置いた。`env -i`（HOME=検証用 HOME、PATH=/usr/bin:/bin、LC_ALL）で node 22.22.0 から 1 回実行した。pack は 127.0.0.1 の HTTPS で取得して登録した。実 API の query は 2 回（短い query 1 回、abort 用 1 回）。bantou の repo の code は変えていない。
+  - 確認できた事実（script の出力）: clean-placement PASS（配置先の親に見える zod・@jai-tools 0 件）。load PASS（登録 `["jai"]`、models 23 / evidence 23、既定 key `GPT-6.1 Sol`）。real-query PASS（result の type=success、固定文字列の応答=true、kinds は status 1・assistant_block 1・result 1、終了後の abort=ok、3076ms）。real-abort PASS（abort の契機は最初の message（status）、abort=ok、result の type=aborted、abort から列の終了まで 2ms、全体 29ms）。env-absent PASS（env を渡さなければ createAgent と model の作成が通る）。
+  - 確認できた事実（env）: `env: {}` と `env: { BT_K_A_SYNTHETIC: '1' }` は、どちらも model を作る段で拒否された（category=start、code=create_failed、message=`Unsupported option: env (the JAI SDK has no such setting)`）。createAgent の段では拒否されていない。script はこの 2 件を FAIL と出した（判定条件を code・message に `unsupported_option` という文字列が在る事にしていたため。実際の code は `create_failed`）。そのため script 全体は NG（PASS 5・FAIL 2・NOTE 0、run_exit=1）。
+  - 確認できた事実（203 の状態）: 実行後、`bantou-verify-center`・`bantou-verify-broker`・`bantou-center` は 3 つとも active。`~/bantou-verify/state/agents.json` の時刻は 03:33 のまま。`~/bantou-verify/bt-k-a` には `pack`・`real-203.mjs`・`rt` が残っている（`work` は script が消した）。
+  - 未実施・未検証: 1. 応答の本文が流れている途中での abort（今回は status の直後で、assistant の出力は 1 件も出ていない）。2. script の env の判定条件の修正と再実行。3. Server（`kuroco-agent.ts`）が env を渡す・渡さないの確認と、渡している場合の対処。4. 候補 pack の公開・`--write` の記録・plugin の branch の push。5. plugin の repo の `docs/handoff.md` への追記。6. Server の実機（配置済みの `jai` を実際の台帳で選ぶ事）と E2E。7. PR #168 の CI の結論。8. darwin-arm64 以外の対象での `pack-load-check`。9. 203 の `~/bantou-verify/bt-k-a` の片付け。
+  - 変更ファイル: この `docs/handoff.md` だけ。repo の外の一時物は、作業 dir の `.scratch/bt-k-jai/real-203.mjs`（script）と `.scratch/bt-k-jai/real-203.out`（出力）。
+  - 残作業・阻害要因: plugin の branch の push と候補 pack の公開は sam の指示待ち。203 の `bt-k-a` を消すかどうかも sam に確かめている。
+  - 再開の手順: `cd wt-bt-k-a-91 && git status -sb && git log --oneline -5` → `git fetch origin feat/kuroco-rc2-integration-91 && git rev-list --left-right --count HEAD...FETCH_HEAD` → `cat ../.scratch/bt-k-jai/real-203.out` → `grep -n 'env' packages/server/server/utils/bantou/kuroco-agent.ts`（Server が env を渡すかの確認）→ `mcp__agent-messenger__check_messages`。203 の片付けは可が出てから `ssh 192.168.1.203 'rm -rf ~/bantou-verify/bt-k-a'`。
+
+- **更新（2026-12-24T04:38Z）— env の契約（空の env は省く、空でない env は明示拒否）を plugin と Server の `buildOptions` に入れた。`worker.ts` は未変更で、worker からの `jai` の起動は未解決（jai-BT-K-A、worktree `wt-bt-k-a-91`、local の branch `feat/jai-kuroco-wiring-91`）。直前の節の「未実施 3（Server が env を渡すかの確認）」は古い状態で、この節が最新**:
+  - 経緯: sam-http の指示（`env: {}` だけ省略、非空は明示拒否、Server も同じ契約）。
+  - 実施内容（plugin、作業 dir の `.scratch/bt-k-jai/plugin-wt-sdk0101`、branch `feat/kuroco-jai-sdk-0.10.1`）: `src/native-session.mjs` の `checkOptions` を、空の `env` は受けて SDK へ渡さない形に変えた。空でない `env` は `unsupported_option` のまま。`test/native-session.test.mjs` の期待を合わせた。local の commit 9cc3d69。push していない（remote に branch は無い）。
+  - 実施内容（Server）: `packages/server/server/utils/bantou/kuroco-agent.ts` の `buildOptions` を、空の `env` は Options に入れず、空でない `env` はそのまま渡す形に変えた。`packages/server/test/server/utils/bantou/kuroco-agent.test.ts` に test を 1 件足した。
+  - 確認できた事実: plugin の `npm test` は 152 件 pass・fail 0。Server の `kuroco-agent.test.ts`・`kuroco-agent-host.test.ts` は 16 件 pass・fail 0。`tsc --noEmit`（`nuxt prepare` は省いた）の出力に `kuroco-agent` を含む行は 0 件。
+  - 確認できた事実（読み取り）: `worker.ts:239` は agent の種類を問わず、`process.env`・`config.session.env`・`BANTOU_WORKER_ID` を合わせた env を渡す。`kuroco-agent.ts` に `onSpawn`・`hooks` の語は無い。`BANTOU_WORKER_ID` を読む `running.ts:210` は process の environ を見る。
+  - 未実施・未検証: 1. `worker.ts` の修正（kuroco 経由の agent へ渡す env の方針。案 A: `config.session.env` だけ渡す、案 B: 常に `env: {}`。sam に確認中で、返事は未着）。このままでは worker からの `jai` の起動は拒否になる見込みで、実機では未確認。2. 候補 pack の作り直し（今の pack は sha256 1a7c3ee1…、source 702fadcd で、9cc3d69 を含まない。203 の実行結果は作り直し前の pack の物）。3. 作り直した pack での 203 の再実行と、応答の本文が流れている途中での abort。4. Server の test 全体と `nuxt prepare` 付きの typecheck。5. plugin の branch の push、pack の公開、plugin の repo の `docs/handoff.md` への追記。6. Server の実機・E2E、PR #168 の CI の結論。7. 203 の `~/bantou-verify/bt-k-a` の片付け（sam の可は未着）。
+  - 変更ファイル: `packages/server/server/utils/bantou/kuroco-agent.ts`、`packages/server/test/server/utils/bantou/kuroco-agent.test.ts`、この `docs/handoff.md`。
+  - 残作業・阻害要因: `worker.ts` の方針、plugin の branch の push、203 の片付けは sam の返事待ち。
+  - 再開の手順: `mcp__agent-messenger__check_messages` → 方針が出たら `packages/server/server/utils/bantou/worker.ts` の 239 行目を直し、`cd packages/server && node --import tsx --test --test-timeout=60000 test/server/utils/bantou/worker.test.ts test/server/utils/bantou/worker-pin.test.ts test/server/utils/bantou/kuroco-agent.test.ts` → plugin の pack を作り直す（`cd ../.scratch/bt-k-jai/plugin-wt-sdk0101 && cat package.json` で script を確かめる）→ `cat ../.scratch/bt-k-jai/real-203.out`。
+
+- **更新（2026-12-24T04:43Z）— 案 A を `worker.ts` に入れた: in-process（manifest の `transport: "sdk"` = Kuroco 経由）の agent へは `config.session.env` の明示分だけを渡し、`process.env`・`BANTOU_WORKER_ID` は足さない（jai-BT-K-A、worktree `wt-bt-k-a-91`、local の branch `feat/jai-kuroco-wiring-91`）。直前の 04:38Z の節の「`worker.ts` は未変更」「未実施 1（`worker.ts` の修正。sam に確認中）」は古い状態で、この節が最新**:
+  - 経緯: sam-http から案 A（`config.session.env` だけ渡す）の指示を受けた。
+  - 実施内容: `packages/server/server/utils/bantou/worker.ts` の `createWorkerJob` で、`agents.registry.manifest(plug).transport === "sdk"` の時だけ env を `config.session.env` の文字列の値だけにした。`cli`・`native-sdk` の経路は今までと同じ env（`stripNpxEnv(process.env)` + `config.session.env` + `BANTOU_WORKER_ID`）。manifest が引けない id は今までと同じ env のまま進み、直後の `create` が投げる。`packages/server/test/server/utils/bantou/worker-kuroco-env.test.ts` を新しく足した（2 件: `session.env` が空なら Options に `env` の欄が無い事、`{ BT_SYNTHETIC: "1" }` ならその 1 件だけが渡る事）。
+  - 確認できた事実: 新しい test は 2 件 pass。既存の 6 file（`worker`・`worker-pin`・`worker-v2-revision`・`kuroco-agent`・`kuroco-agent-host`・`child-env`）と合わせて 76 件 pass・fail 0。`npm test`（packages/server）は tests 561・pass 560・fail 0・skipped 1。`npm run typecheck`（`nuxt prepare && tsc --noEmit -p tsconfig.json`）は終了コード 0、`error TS` の行 0 件。試験は偽の SDK で、実 plugin・実 API は呼んでいない。
+  - 訂正: packages/server での `npx tsc --noEmit` は TypeScript 本体ではない別の command が動き（「This is not the tsc command you are looking for」、終了コード 1）、型検査になっていなかった。直前の 04:38Z の節の「`tsc --noEmit`（`nuxt prepare` は省いた）の出力に `kuroco-agent` を含む行は 0 件」は同じ呼び方だった可能性が在り、型検査の根拠として扱わない事。型検査は `npm run typecheck` を使う。
+  - 未実施・未検証: 1. 実機での worker からの `jai`（Kuroco 経由）の起動（`session.env` が空でない設定では plugin が `unsupported_option` で拒否する。その時の利用者への見え方は未確認）。2. `BANTOU_WORKER_ID` を渡さない事の影響の実機確認（`running.ts:210` は process の environ を見るので、in-process の worker は元から対象外という読み取りだけ）。3. 候補 pack の作り直し（今の pack は source 702fadcd で plugin の 9cc3d69 を含まない）と 203 での再実行。4. plugin の branch の push・候補 pack の公開・plugin の repo の handoff。5. 203 の `~/bantou-verify/bt-k-a` の片付け。6. CI。この節の commit の push の結果はこの節には書けない（`git fetch origin feat/kuroco-rc2-integration-91 && git rev-list --left-right --count HEAD...FETCH_HEAD` で確かめる事）。
+  - 変更ファイル: `packages/server/server/utils/bantou/worker.ts`、`packages/server/test/server/utils/bantou/worker-kuroco-env.test.ts`、この `docs/handoff.md`。
+  - 残作業・阻害要因: plugin の branch の push、候補 pack の公開、203 の片付けは sam の指示待ち。
+  - 再開の手順: `cd wt-bt-k-a-91 && git status -sb && git log --oneline -5` → `git fetch origin feat/kuroco-rc2-integration-91 && git rev-list --left-right --count HEAD...FETCH_HEAD` → `cd packages/server && npm test && npm run typecheck` → `mcp__agent-messenger__check_messages` → 指示に従い、plugin の pack の作り直し（`cd ../.scratch/bt-k-jai/plugin-wt-sdk0101 && cat package.json`）へ進む。
+
+- **更新（2026-12-24T04:44Z）— 案 A の commit dd6f19bd の push と、隔離領域での候補 pack の作り直し（jai-BT-K-A、worktree `wt-bt-k-a-91`、local の branch `feat/jai-kuroco-wiring-91`）。直前の 04:43Z の節の「未実施 3（候補 pack の作り直し）」のうち作り直しは済み、203 での再実行は未実施のまま。「この節の commit の push の結果はこの節には書けない」は古い状態で、この節が最新**:
+  - 確認できた事実（push）: dd6f19bd を `origin` の `feat/kuroco-rc2-integration-91` へ通常の push で送った（`d9a70323..dd6f19bd`、push の終了コード 0）。直後の fetch で local の HEAD と remote はどちらも dd6f19bd、ahead/behind は 0/0。差分は `docs/handoff.md`・`worker.ts`・`worker-kuroco-env.test.ts` の 3 file。
+  - 確認できた事実（pack）: 作業 dir の `.scratch/bt-k-jai/plugin-wt-sdk0101`（git 対象外の隔離領域、plugin の HEAD 9cc3d695、dirty 0）で `node scripts/build.mjs --target=linux-x64` を実行し、終了コード 0。新しい `dist/jai-linux-x64.tar.gz` は sha256 `e39b357ac66def2f3a0d0d5d71e6b65e94758d1b29c125a465b4c839d5ab0bec`、evidence の `source.commit` は 9cc3d695…、`dirty` false、`synthetic` false、SDK 0.10.1。pack の中の `native-session.mjs` に `key === 'env'` の行が 1 件在る。作り直し前の pack（sha256 1a7c3ee1…、source 702fadcd）は `.scratch/bt-k-jai/pack-702fadcd/` に控えた。
+  - 未実施・未検証: 1. 作り直した pack（e39b357a…）の 203 での再実行・実 API での query・abort（203 の実行結果は作り直し前の pack の物）。`pack-check.mjs`・`pack-load-check.mjs` も新しい pack では未実行。2. 実機での worker からの `jai`（Kuroco 経由）の起動。試験は偽の SDK だけ。3. plugin の branch `feat/kuroco-jai-sdk-0.10.1` の push（remote に branch は無い）・pack の公開・plugin の repo の handoff（sam-http の 04:38Z の指示で、実鍵資産の公開と他 repo の commit は不可）。4. 203 の `~/bantou-verify/bt-k-a` の片付け。5. CI（sam-http の指示で待たない）。この節の commit の push の結果はこの節には書けない。
+  - 変更ファイル: この `docs/handoff.md` だけ。
+  - 残作業・阻害要因: 上の未実施 1〜4 は sam の指示待ち。
+  - 再開の手順: `cd wt-bt-k-a-91 && git status -sb && git fetch origin feat/kuroco-rc2-integration-91 && git rev-list --left-right --count HEAD...FETCH_HEAD` → `mcp__agent-messenger__check_messages` → 指示が在れば `shasum -a 256 ../.scratch/bt-k-jai/plugin-wt-sdk0101/dist/jai-linux-x64.tar.gz` で pack を確かめてから 203 の再実行へ進む。
+
+### 2026-12-24 04:56Z 更新: 候補側の実 MCP 受入は不合格（直前の「02:4xZ 更新」の節より新しい。実 MCP 受入についてはこの節が最新。jai-BT-K-A、worktree wt-bt-k-a-91、branch feat/jai-kuroco-wiring-91、HEAD cb2cd539）
+
+契機: sam-http の 04:45Z の指示（候補側の SDK 0.10.1・統合ルートに限り、mcpServers → 取得した tool.description / inputSchema → モデル API に渡る tool 定義 → 実 call を確認。JAI core / SDK 自身の欠落が見えたら Sam へ報告し、Bantou で独自上書きしない。pack 実証は既存隔離のみ、本番無変更）。
+
+#### 実施内容
+
+- 203（192.168.1.203）の既存の隔離場所 `~/bantou-verify/bt-k-a` で、候補 pack（linux-x64、sha256 先頭 1a7c3ee15057）を `env -i`・検証用 HOME で使い、試験を 2 本流した。
+  - `mcp-203.mjs`: plugin + Kuroco runtime 経由。Server の buildOptions と同じ変換（配列 → 名前を key にした record）で `mcpServers` を渡した。
+  - `sdk-203.mjs`: plugin と Kuroco を通さず、pack 内の `vendor/agent-sdk`（@jai-tools/agent-sdk@0.10.1）の `query` を直接呼んだ。options は plugin と同じ（agent・model=gpt-6.1-sol・project・keepRooms=false・canUseTool=allow）に `mcpServers` 2 件を足した。
+- MCP server は試験 script の中に立てた 2 つ（127.0.0.1 の Streamable HTTP、node の子 process の stdio）。それぞれ道具 1 つ（`bt_k_probe_http` / `bt_k_probe_stdio`）を返す。説明文にしか無い値（code）と schema の enum にしか無い値（mode）を引数に要求し、prompt には値を書かない。
+
+#### 確認できた事実（sdk-203.out）
+
+- query 2 回とも `run.completed`。
+- 両 server が受けた要求は `initialize` → `notifications/initialized` → `tools/list` だけ。`tools/call` は 0 回。
+- 呼べる道具名を列挙させた query の答えに `bt_k_probe_*` は無かった（列挙されたのは `functions.bash`・`functions.read_file` など 23 個と `multi_tool_use.parallel`）。
+- 道具を呼べと指示した query の答えは「道具なし」。`tool.*` の event 0 件、`canUseTool` の呼び出し 0 件。
+- event は `query.ready`・`run.started`・`turn.started`・`text.delta`・`checkpoint.saved`・`run.completed` だけで、警告・失敗の event は無かった。
+- plugin + Kuroco 経由（mcp-203.out）も不合格だった。
+- 試験後、203 の既存 unit（bantou-verify-center・bantou-verify-broker・bantou-center）は active、試験 process の残りは 0。
+
+#### 判定と範囲
+
+- 不合格: SDK は MCP server へ接続して `tools/list` までは取るが、モデルの答えに `bt_k_probe_*` が出ず、`tools/call` も 0 回だった。モデル API へ送られた request は観測していないので、道具が request から脱落したとは断定しない（2026-12-24 04:56Z の sam-http の指示で訂正。訂正前は「道具そのものが届いていない」と書いていた）。
+- 試験の条件（この条件での結果に限る）: SDK 0.10.1 の `query` を直接、agent・project は plugin と同じ指定、model=gpt-6.1-sol、keepRooms=false、canUseTool=allow、`mcpServers` 2 件（HTTP・stdio）、linux-x64 の addon、`env -i`・検証用 HOME。別の agent・model・harness 指定では試していない。
+- sam-http からの連絡（04:56Z、jai-BT-K-A は未確認）: JAI Core の description / schema の欠落は実 TUI でも再現し、PAR-A が 0.10.2 の hotfix 中。
+- plugin と Kuroco を通さなくても同じ結果になった。原因の場所（SDK の native addon か JAI の API 側か）は未特定。
+- `tools/list` の取得とモデルへの受け渡しは SDK の JS（`dist/*.js`）には無く、native addon（`native/jai-addon.linux-x64.node`）の中にある。addon の文字列に出る source path は `packages/io/src/mcp.rs`・`packages/io/src/mcp_config.rs`・`packages/core/src/tool_registry.rs`・`packages/core/src/tools.rs`・`packages/io/src/chat/client.rs`。binary しか無いので行番号は出せていない。
+- Bantou 側での独自上書き・回避の実装はしていない（指示どおり）。
+
+#### 未確認・未実施
+
+- モデル API へ実際に送られた request の tools（JS からは読めない）。
+- SDK 定義の道具（`createSdkToolServer`）での同じ試験、別の agent・model・harness 指定での挙動、macOS の addon。
+- 現行 203 配備版での原因特定（BT-K-UI の担当。重複させていない）。
+
+#### 変更ファイル
+
+- repo: この節の追記だけ（`docs/handoff.md`）。code の変更なし。
+- repo の外に置いた一時物: 手元 `.scratch/bt-k-jai/` の `mcp-203.mjs`・`mcp-203.out`・`sdk-203.mjs`・`sdk-203.out`、手元 `/tmp/bt-k-a-addon.str`、203 の `~/bantou-verify/bt-k-a/` の `mcp-203.mjs`・`sdk-203.mjs`（前回からの `real-203.mjs`・`pack`・`rt` も残っている）。203 の隔離場所の戻し方は `rm -rf ~/bantou-verify/bt-k-a`。
+
+#### 報告と残作業
+
+- Sam（peer `sam`）へ証跡つきで報告済み（JAI 担当に source での確認を依頼したい旨を含む）。返信はまだ読んでいない。
+- 残作業: JAI 担当の回答待ち。#135・#85 の実起動・pack 受入は、この不合格が解けるまで MCP の項目を合格にできない。
+
+#### 再開の手順
+
+1. agent-messenger の `check_messages` で Sam・sam-http の返信を読む。
+2. 追加の切り分けを指示されたら、`.scratch/bt-k-jai/sdk-203.mjs` を元に（例: `createSdkToolServer` の道具を足す）、203 の `~/bantou-verify/bt-k-a` で `env -i HOME=$HOME/bantou-verify/home PATH=/usr/bin:/bin LC_ALL=C node sdk-203.mjs` を流す。
+3. 修正版の SDK が出たら、候補 pack を作り直して `mcp-203.mjs`（plugin + Kuroco 経由）で受入をやり直す。
+### 2026-12-24 BT-K-PACK: Codex の固定 pack の model・digest・版の整合（#90、方針の決定待ちで中断）
+
+- branch `fix/codex-pack-model-90`（worktree `wt-bt-k-pack-codex-90`、基点 64226eb8）。この追記の他に変更は無い。push はしていない。
+- 状態: 実装は未着手。方針が 1 つに決まらず、親 jai-BT-K-A へ案を送って判断を待っている。
+- 読んだ事実（読み取りだけ。codex は起こさず、実 query も流していない）:
+  - `packages/agent-plugin/codex/manifest.json` の models は key `GPT-5.4`・`gpt-5.4`（value はどちらも `gpt-5.4`）、defaultModel は `GPT-5.4`、version は `0.1.0-rc.1`。
+  - 契約（`vendor/kuroco-contract/dist/src/asset.js` の `checkAssetModels` と `result.js` の `reqString`）: models の `value` は空でない文字列が必須。項目は `key` と `value` だけ。
+  - `vendor/kuroco-contract/dist/src/host.d.ts:34` の注記: `listModels` の要素は「検証済みmanifest由来。独自フォールバックなし」。
+  - `src/codex.ts:113` の `modelFor(modelValue: string | null)` は null を受ける。`agent-bridge/src/plugins/codex/interactive.ts:149` は modelValue が在る時だけ model を渡す。source と試験と scripts の中に `modelFor(null)` を呼ぶ所は grep で見つからなかった。
+  - 実行時の一覧（app-server の `model/list`）を読む経路は `agent-bridge/src/plugins/codex/plugin.ts` の `codexCatalogWithModelList` と `center/src/agent-catalogs.ts` の `refreshCodexCatalog`。固定の一覧は `agent-bridge/src/plugins/codex/models.json`（`gpt-5.4` の 1 件、recommendedModelId も `gpt-5.4`）。
+  - `agent-bridge/src/runtime/model-list.ts`・`plugins/codex/app-server-types.ts`・`plugins/codex/model-list.ts` を grep した範囲では、行の既定の印（isDefault / is_default）を読む所は無く、`hidden` だけを読む。
+  - 手元の `~/.codex/models_cache.json`（fetched_at 2026-12-24T03:50:46Z、client_version 0.180.0）は 13 件で、`gpt-5.4` は無い。priority 1 は `gpt-6.3-astra`。この file は CLI の内部の cache で、repo の取得経路ではない。手元の `codex --version` は 0.174.0。
+  - digest・版の固定値を持つ追跡 file: `packages/agent-plugin/codex/HANDOFF.md:49`（sha256 286e1baa…）と `packages/agent-plugin/codex/scripts/pack.mjs`。`packages/center/src`・`packages/server`・`packages/agent-bridge/src`・`desktop` には grep で見つからなかった。`dist` は追跡していない。
+  - `gpt-5.4` を持つ追跡 file は 32 件（agent-bridge の `catalog.test.ts`・`session-model-table.test.ts`、center・protocol・server の試験と fixture を含む）。
+- 親へ送った案: A = 固定の一覧（models.json と manifest）の値を替える / B = manifest から CLI の既定（null）を指す / C = 実行時の一覧を Kuroco へ流す。A は値の出所の指定が要る。B と C は契約か write-set の外の変更が要る。
+- 検証: 試験も typecheck も走らせていない（変更が無いため）。実 API での成功は未達。
+- 作業中の失敗: `.scratch/bt-k-pack-90/cand` に仮の値の候補 pack を作る手は shell の構文 error（終了コード 2）で止まり、build と pack は走っていない。採用しない。
+- 再開の手順: 1) agent-messenger で親 jai-BT-K-A の返事を読む。2) 決まった案に沿って `fix/codex-pack-model-90` で実装する。3) `packages/agent-plugin/codex` の build・pack・test と該当の typecheck だけを流す。4) 新旧の digest・version、commit SHA、試験の実数、未検証の項目を親と sam-http へ報告する。
+
+### 2026-12-24 BT-K-PACK: Codex の固定 pack の model を snapshot から生成、版 0.1.0-rc.2（#90。古い状態。最新は下の「write-set の外の試験の期待値を合わせる」の節。この節の「write-set の外で壊れる試験」「未検証」「push」の記述はそこで更新した）
+
+- branch `fix/codex-pack-model-90`（worktree `wt-bt-k-pack-codex-90`、基点 64226eb8）。手元の commit だけで、push はしていない。`feat/kuroco-rc2-integration-91` への取り込みは親 jai-BT-K-A が行う。
+- 決まった方針（sam-http 03:53:40Z・03:56:51Z、親の転送）: rc.2 の manifest 固定の契約を維持。Codex CLI の model catalog の cache から build-time snapshot を作る。既定は必須の引数で渡し、今回は `gpt-6.3-astra`（公式の既定とは主張しない。根拠は「利用者の既存設定であり、かつ catalog に掲載されている値」）。`gpt-5.4` は含めない。空文字・null の代用はしない。供給元が取れなければ error。runtime の動的登録はしない。
+- 実施内容:
+  - `packages/agent-plugin/codex/scripts/snapshot-models.mjs`（新規。take / apply / check）。take は `$CODEX_HOME/models_cache.json` の `visibility == "list"` の行から `models.snapshot.json` を作る。apply は `manifest.json` と `packages/agent-bridge/src/plugins/codex/models.json` を生成する。`--default` が無い・一覧に無い、`--account` が無い、cache が無い時は error。
+  - `models.snapshot.json`（新規）: fetchedAt 2026-12-24T03:57:13.584841Z、clientVersion 0.174.0、account「手元の login の cache」、9 件（gpt-6.3-astra、gpt-6.2-astra、gpt-6.2-sol、gpt-6.1-terra、gpt-6.1-sol、gpt-6-astra、gpt-6-sol、gpt-6-luna、gpt-5.6-luna）。03:50:46Z に読んだ時の cache は client_version 0.180.0・13 件で、手元の `codex --version` は 0.174.0。食い違いの理由は調べていない。
+  - `package.json` の version を 0.1.0-rc.1 から 0.1.0-rc.2 へ。`scripts/pack.mjs` は pack の名前を `package.json` の version から作る。
+  - `test/run.mjs` は期待値を snapshot から取る。`packages/agent-bridge/test/plugins/catalog.test.ts` を新しい一覧に合わせた。
+- 版と digest: 旧 `bantou-agent-plugin-codex-0.1.0-rc.1.tar.gz` sha256 `286e1baa3f56bc6cc76e7571bf9bc8456ad2fac43185368266aafe61db7fe3bd`（28963 bytes）。新 `bantou-agent-plugin-codex-0.1.0-rc.2.tar.gz` sha256 `7087972e8e0d69e8491d9b54a28aded3fe06c50c824b167757870466ddfd9791`（29197 bytes、2 回の pack で同じ値）。digest の固定値を持つ追跡 file は `packages/agent-plugin/codex/HANDOFF.md` と `docs/handoff.md` の 2 つで、どちらも追記で新しい値を記した。
+- 変更 file: `packages/agent-plugin/codex/` の `manifest.json`・`package.json`・`models.snapshot.json`（新規）・`scripts/snapshot-models.mjs`（新規）・`scripts/pack.mjs`・`test/run.mjs`・`README.md`・`HANDOFF.md`、`packages/agent-bridge/src/plugins/codex/models.json`、`packages/agent-bridge/test/plugins/catalog.test.ts`、`docs/handoff.md`。
+- 検証（実施済み。node_modules は `.scratch/bt-k-ui-123/wt` からの借り物で、bun.lock と deps の差は無し）:
+  - plugin: snapshot の check・build・pack・verify は exit 0、`test/run.mjs` は node・bun とも 25 passed、`tsc --noEmit` は exit 0。試験は偽 codex だけ。
+  - agent-bridge: `tsc --noEmit` rc=0。全件は tests 1107・pass 1105・fail 2。
+  - center: `tsc --noEmit` rc=0。`gpt-5.4` を持つ試験 13 file は tests 429・pass 385・fail 43・skipped 1。
+- write-set の外で、この変更で壊れる試験（触っていない。扱いは親が決める）:
+  - `packages/agent-bridge/test/plugins/session-model-table.test.ts` の 1 件（10・12 行が `gpt-5.4` を使う）。
+  - center の 5 file・43 件: `agent-delete-handover-records.test.ts` 5、`session-model-center.test.ts` 5、`session-model-launch.test.ts` 3、`session-model-reject.test.ts` 4、`session-records-loading.test.ts` 26。理由の文「モデル gpt-5.4 は … の一覧に無い」を読んだのは `session-model-center` と `session-model-launch` の 2 file で、他の 3 file の理由は読んでいない。
+- この変更との関係を確かめていない fail: `packages/agent-bridge/test/plugins/jai/sdk-driver.test.ts` の 1 件（全件の時は 114 行の event timeout）。単独でも 2 回とも tests 18・pass 17・fail 1。この branch は agent-bridge の jai の src・test を変えていない。基点 64226eb8 での単独は流していない。
+- 未検証・未実施: 実 CLI・実 API の推論（利用枠の上限。推論の実 query は流していない）。server・protocol の `gpt-5.4` を持つ試験と fixture（流していない）。center の全件。CI。push。
+- 再開の手順: 1) `git -C wt-bt-k-pack-codex-90 log -3 --format='%h %s'` で commit を確かめる。2) 親が `fix/codex-pack-model-90` を取り込む時は、上の write-set の外の試験の扱いを先に決める。3) 一覧を取り直す時は `packages/agent-plugin/codex/README.md` の「model の一覧の更新」の 4 行を流し、version を上げる。4) 利用枠の回復の後に、実 CLI で既定の `gpt-6.3-astra` の推論を 1 回確かめる。
+
+### 2026-12-24 BT-K-PACK: write-set の外の試験の期待値を合わせる、隔離 branch を push（#90。この節が最新）
+
+- branch `fix/codex-pack-model-90`（worktree `wt-bt-k-pack-codex-90`、基点 64226eb8）。前の commit は d2198e12。この節の commit の SHA は `git log` で確かめる。この commit の後に origin へ通常 push する手順で、push の成否は `git ls-remote origin fix/codex-pack-model-90` で確かめる（この節を書いた時点では push していない）。`feat/kuroco-rc2-integration-91` への取り込みは親 jai-BT-K-A が行う。
+- 指示（sam-http 04:08:14Z）: 今回の model snapshot の変更に直接起因する試験の期待値・fixture だけを変えてよい。全置換・試験の削除・無視・条件の弱体化は禁止。旧 `gpt-5.4` を意図する互換・失敗の試験は維持。`jai/sdk-driver` は UI 担当が基点で同じ fail を実測済みで、触らない。実 query は利用枠の回復まで不要。
+- 実施内容: 次の 6 file の、「Codex の一覧に在る有効な id」として使っていた `gpt-5.4` を `gpt-6.3-astra` に替えた（42 行。行ごとに 1 行の置き換えで、試験の削除・skip・条件の変更は無い）。
+  - `packages/agent-bridge/test/plugins/session-model-table.test.ts`（2 行）
+  - `packages/center/test/agent-delete-handover-records.test.ts`（8 行）、`session-model-center.test.ts`（8 行）、`session-model-launch.test.ts`（17 行）、`session-model-reject.test.ts`（6 行）、`session-records-loading.test.ts`（1 行）
+- 前の節の「壊れる試験 44 件」の訂正: 直接起因は 42 件（agent-bridge 1、center 41）。残る 2 件は `packages/center/test/session-model-reject.test.ts` の「一時チャットのモデル」の 2 件で、理由は「center の state dir が分からない」（`packages/center/src/temp/temp-chats.ts`）。基点 64226eb8 の別 worktree でも同じ 2 件が 2 回とも落ちた（tests 8・pass 6・fail 2）。今回の変更が原因ではないので触っていない。原因は調べていない。
+- 検証（実施済み。node_modules は `.scratch/bt-k-ui-123/wt` からの借り物）:
+  - agent-bridge: `session-model-table.test.ts`・`catalog.test.ts` は tests 8・pass 8。`tsc --noEmit` rc=0。
+  - center: 上の 5 file は tests 119・pass 117・fail 2（上の 2 件）。`gpt-5.4` か `gpt-6.3-astra` を持つ 13 file は tests 429・pass 426・fail 2・skipped 1。`tsc --noEmit` rc=0。
+  - protocol: `tsc` で dist を作り、`compat.test.mjs`・`schema-guard.test.mjs` は tests 41・pass 41、`test/*.test.mjs` の全件は tests 88・pass 88。
+  - server: `agents-capabilities.test.ts`・`protocol-mix-261.test.ts` は tests 5・pass 5。
+  - pack: check・build・pack・verify は exit 0。`bantou-agent-plugin-codex-0.1.0-rc.2.tar.gz` の sha256 は `7087972e8e0d69e8491d9b54a28aded3fe06c50c824b167757870466ddfd9791`（29197 bytes）で前と同じ。pack の中身は `codex.mjs` と `manifest.json` の 2 つ。
+- 書き換えていない物（`gpt-5.4` が残る）: protocol の `compat.test.mjs`・`schema-guard.test.mjs`・fixture 4 file と、server の 2 file は Codex の一覧を読まず、そのままで通る。center の他の試験 file と `test/golden/agents/availability.json`・`test/helpers/conversation-parity.ts` も、上の 13 file の再試験で落ちなかったので触っていない。
+- 未検証・未実施: 実 CLI・実 API の推論（利用枠の上限）。agent-bridge の全件の流し直し（前回は tests 1107・pass 1105・fail 2。今回は該当 2 file だけ）。center の全件。server の全件。CI。`jai/sdk-driver.test.ts` の 1 件はこの担当では基点で流していない（UI 担当の実測に依る）。
+- 再開の手順: 1) `git -C wt-bt-k-pack-codex-90 log -3 --format='%h %s'` と `git ls-remote origin fix/codex-pack-model-90` で commit と push を確かめる。2) 親が branch を取り込む。3) `session-model-reject.test.ts` の一時チャットの 2 件は別件として原因を分ける。4) 利用枠の回復の後に、実 CLI で既定の `gpt-6.3-astra` の推論を 1 回確かめる。
+
+### 2026-12-24 05:1xZ 更新: BT-K-PACK の branch（#90）を合流、実 MCP 受入の節の断定を訂正（jai-BT-K-A。この節が最新）
+
+対象: worktree `wt-bt-k-a-91`、branch `feat/jai-kuroco-wiring-91`。上の「BT-K-PACK」の 3 節は合流で入った PACK 側の記録で、時刻はこの節より前。
+
+#### 実施内容
+
+- sam-http の 04:56Z・04:58Z の指示（JAI 以外の独立した残作業を先に進める、handoff は通常 push 可、PR #168 の親 branch への合流と既存の PACK 成果を確認）を受けた。
+- 「04:56Z 更新」の節の断定（「道具そのものが届いていない」）を、観測した事実だけの表現に訂正した（commit 72b9695f）。
+- sam-http からの連絡（04:58Z、jai-BT-K-A は source を見ていない）: SDK 0.10.1 は API の native tools の一覧ではなく、Core の system_prompt の text の tool 定義を渡す（host.rs 721・746・781 行 → engine.rs 5792・5974 行）。独自上書きは不要。
+- `origin/fix/codex-pack-model-90`（d925c543、統合 branch に無い commit 3 件）を merge した（commit 60bca3f9、親は 72b9695f と d925c543）。衝突は `docs/handoff.md` だけで、両側の追記を残して解いた（統合側の追記 128 行・PACK 側の追記 53 行、合流後に欠けた行 0、衝突 marker 0）。
+
+#### 検証（合流後の tree。実行した物だけ）
+
+- codex plugin（`packages/agent-plugin/codex`）: `dist/pack` が旧い rc.1 の build（08:26）のままだと `node test/run.mjs`・`bun test/run.mjs` とも 20 passed・5 failed（試験は pack が在ると build し直さない）。`node scripts/build.mjs`（exit 0）の後は node・bun とも 25 passed・0 failed。typecheck は exit 0。
+- agent-bridge: `test/plugins/catalog.test.ts`・`session-model-table.test.ts` は tests 8・pass 8・fail 0。typecheck は exit 0。
+- center: `agent-delete-handover-records`・`session-model-center`・`session-model-launch`・`session-records-loading`・`conversation-kuroco-sessions` の 5 file は exit 0。`session-model-reject.test.ts` は exit 1 で、落ちたのは「一時チャットのモデル」の 2 件（理由は「center の state dir が分からない」）。この 2 件は上の節に既知の不合格として記載がある物と同じ名前・同じ理由。合流前の HEAD で同じ試験を今回流し直してはいない。この file の合流での差は `gpt-5.4` → `gpt-6.3-astra` の期待値の置き換え 6 行だけ。
+- push する差分（統合 branch cb2cd539 との差、17 file・追加 595 行）の秘密の検査: 鍵・token の 10 pattern のうち当たったのは 40 桁以上の hex の 4 件だけで、どれも tar.gz の sha256 の記載（`docs/handoff.md` 2 件、`packages/agent-plugin/codex/HANDOFF.md` 2 件）。binary・400 行を超える追加の file は無い。
+
+#### 未実施・未確認
+
+- center・server・agent-bridge の試験の全体実行、agent-bridge の bun 側の試験、codex の `pack`・`verify` の再実行（rc.2 の tar.gz と digest の作り直し）。
+- 203 での pack・Center・Server の接合の受入、差分受入。実 MCP の項目は JAI 側（0.10.2 の hotfix）待ちで不合格のまま。
+- 「一時チャットのモデル」2 件の原因（`packages/center/src/temp/temp-chats.ts` 209・380 行の `d.stateDir` の供給元）。
+
+#### 変更ファイル・残っている物
+
+- repo: `docs/handoff.md`（訂正とこの節）と、merge で入った PACK の 16 file（`packages/agent-plugin/codex/`、`packages/agent-bridge/src/plugins/codex/models.json`、agent-bridge の試験 2 件、center の試験 5 件）。jai-BT-K-A による code の変更は無い。
+- repo の外: 旧い `dist`（rc.1）の退避 `/tmp/bt-k-a-codex-dist-rc1`。worktree の `packages/agent-plugin/codex/dist/pack` は rc.2 の manifest で build し直した物（gitignore の対象）。`dist` の直下には rc.1 の tar.gz と SHA256SUMS が残っている。
+- 手元に `wt-bt-k-a-91` の center の試験由来と見える process が 25 件残っている（親 pid 1、経過 3〜6 時間、`coordinator-mcp serve` と `fake-claude-supervisor.mjs`）。今回の試験より前からの物で、触っていない。
+
+#### push と残作業
+
+- この節の commit までを origin の `feat/jai-kuroco-wiring-91` へ通常 push する。成否は `git ls-remote origin feat/jai-kuroco-wiring-91` で確かめること（この節を書いた時点では未 push）。
+- PR #168 の head（`feat/kuroco-rc2-integration-91`、cb2cd539）はこの branch の祖先なので、親は fast-forward で取り込める。親 branch と `develop` は jai-BT-K-A からは動かしていない。
+
+#### 再開の手順
+
+1. `git -C wt-bt-k-a-91 log -4 --format='%h %s'` と `git ls-remote origin feat/jai-kuroco-wiring-91 feat/kuroco-rc2-integration-91` で commit と push を確かめる。
+2. 親（PR #168）へ取り込むかは Sam の判断を待つ。取り込んだ後は `cd packages/agent-plugin/codex && node scripts/build.mjs && npm test` を流す（旧い `dist/pack` が在ると 5 件落ちる）。
+3. SDK 0.10.2 が出たら、候補 pack を作り直して `.scratch/bt-k-jai/mcp-203.mjs` で実 MCP 受入をやり直す。
+
+### 2026-12-24 05:2xZ 更新: 合流後の tree で codex の pack・verify を再実行、push の結果（jai-BT-K-A。この節が最新）
+
+対象: worktree `wt-bt-k-a-91`、branch `feat/jai-kuroco-wiring-91`。上の「05:1xZ 更新」の節の「未 push」「pack・verify は未実施」は、この節で置き換える。
+
+#### 確認できた事実
+
+- push: 上の節の commit 47d2fafe までを origin の `feat/jai-kuroco-wiring-91` へ通常 push した（新規 branch、push exit 0、`git ls-remote` の値が手元の HEAD と一致）。PR #168 の head `feat/kuroco-rc2-integration-91`（cb2cd539）と `develop` は動かしていない。
+- codex plugin（`packages/agent-plugin/codex`、版 0.1.0-rc.2）の `build`・`pack` は exit 0。`bantou-agent-plugin-codex-0.1.0-rc.2.tar.gz` は 29197 bytes、sha256 `7087972e8e0d69e8491d9b54a28aded3fe06c50c824b167757870466ddfd9791`。`packages/agent-plugin/codex/HANDOFF.md` 111 行の記録と同じ値。
+- `verify` は、`dist` に旧い rc.1 の tar.gz が残っていると exit 1（「expected one tar.gz in dist/」）。rc.1 の tar.gz を `dist` の外へ移した後は exit 0（`verify: ok runtime=node`・`runtime=bun`）。`shasum -a 256 -c SHA256SUMS` は OK。
+- `verify` の出力のとおり、`createAgent`・`loadAgent` は呼ばれていない（verify が見ているのは入口の検査まで）。
+- `package.json` に `check` の script は無い（流していない）。
+
+#### 未実施・未確認
+
+- center・server・agent-bridge の試験の全体実行、agent-bridge の bun 側の試験。
+- 203 での pack・Center・Server の接合の受入、差分受入。実 MCP の項目は JAI 側（0.10.2）待ちで不合格のまま。
+- 「一時チャットのモデル」2 件の原因。
+
+#### 変更ファイル・残っている物
+
+- repo: この節の追記だけ（`docs/handoff.md`）。
+- repo の外: 旧い rc.1 の tar.gz は `/tmp/bt-k-a-codex-rc1-moved/` へ移した（削除していない。戻すなら `mv /tmp/bt-k-a-codex-rc1-moved/*.tar.gz packages/agent-plugin/codex/dist/`）。旧い `dist` 全体の copy は `/tmp/bt-k-a-codex-dist-rc1`。worktree の `dist` は rc.2 の tar.gz・SHA256SUMS・pack だけ（gitignore の対象）。
+- 手元の process 25 件（上の節のとおり）は触っていない。扱いは Sam へ問い合わせ中。
+
+#### 再開の手順
+
+1. agent-messenger の `check_messages` で Sam・sam-http の返信を読む（問い合わせ中: 親 PR #168 への取り込み、MCP 以外の項目の 203 受入を先に流すか、残り process の扱い）。
+2. `git ls-remote origin feat/jai-kuroco-wiring-91` と `git -C wt-bt-k-a-91 rev-parse HEAD` が一致するかを確かめる。
+3. 以降は上の節の再開の手順 2・3 と同じ。
+
+### 2026-12-24 05:2xZ 更新（その 2）: 203 の隔離検証用 Center で JAI の model 選択と起動の受入（jai-BT-K-A。この節が最新）
+
+対象: worktree `wt-bt-k-a-91`。sam-http の 05:05Z の指示 B（203 の既存の隔離 Center/Server で、MCP 以外の未達の受入を先行）に対する結果。実 MCP の項目は対象外で、不合格のまま。
+
+#### 確認できた事実（203 `http://192.168.1.203:17910/graphql`、unit `bantou-verify-center`、agent `a-d53946`）
+
+- 読み取りの query: JAI の agent は available、model は 23 件。log では JAI の SDK の addon は 0.10.1（source=data）。
+- model 選択の受入（`.scratch/bt-k-jai/accept-jai-model-203.mjs`、出力は同名の `.out`）: PASS 5・FAIL 1。
+  - PASS: 一覧に無い model の `createSession` は断る（agentCode `unknown_model`）、`claude-sonnet-5` 指定の `createSession`、一覧に無い model の `setSessionModel` は断る、`gemini-4-argon` への `setSessionModel`、`stopSession` 後は `stopped`。
+  - FAIL: 作成 8 秒後も `state=starting`・`activity=needs_input`・`lastError=null`。Center の log に同時刻の「launch-gate: 信頼の確認を出す (a-d53946 cwd)」が在り、答える client が居なかった。
+- 起動の受入（`.scratch/bt-k-jai/accept-jai-gate-203.mjs`、出力は同名の `.out`、05:18:51Z〜05:18:58Z）: PASS 5・FAIL 0。
+  - `createSession` の後、`pendingAsks` に `center:trust_folder`・`kind=cwd` の ask が 1 件だけ出た。
+  - `answerAsk` に `decision: allow` を渡すと `result=ok`。3 秒後に `state=connected`・`activity=idle`・`inputLocked=false`・`lastError=null`。答えた後の `pendingAsks` は 0 件。
+  - `stopSession` 後は `stopped`。
+- 流したのは各 1 回。
+
+#### 未実施・未確認
+
+- connected の後の発話の送受信、Server 経由（remote）の session、pack を載せた状態での接合、差分受入。
+- 実 MCP の項目（JAI 側の 0.10.2 待ち、不合格のまま）。
+- center・server・agent-bridge の試験の全体実行の結果はこの節には書いていない（上の節と Sam への報告を見ること）。
+
+#### 203 に残っている物
+
+- session の記録 `accept-btk-jai`・`accept-btk-jai-g`（どちらも `stopped`）と、その作業フォルダ `~/bantou-verify/workspace/accept-btk-jai`・`accept-btk-jai-g`。消していない。
+- `~/bantou-verify/state/conversation-trust.json`: 起動の受入で `accept-btk-jai-g` の path が 1 件足された。受入の後に backup（`conversation-trust.json.bak-btk-20261224T051851Z`）から戻す操作を行った。戻った後の sha・行数は Sam への報告と会話の記録を見ること（この節は戻す操作と同じ手で書いた）。backup の file は残してある。
+- repo の変更は無い（script と出力は `.scratch/bt-k-jai/`、repo の外）。
+
+#### 再開の手順
+
+1. agent-messenger の `check_messages` で Sam・sam-http の返信を読む。
+2. 続きの受入を流すなら、`accept-jai-gate-203.mjs` を土台に、connected の後の発話の送受信を足す。同名の session（`accept-btk-jai-g`）が一覧に在ると script は止まるので、NAME を変える。信頼の確認へ答えると `conversation-trust.json` に 1 件足される点に注意。
+3. 実 MCP の項目は JAI 側の候補が届いてから流す。
+
+### 2026-12-24 05:2xZ 更新（その 3）: 203 の隔離検証用 Center で JAI の発話の送受信（jai-BT-K-A。この節が最新）
+
+対象: worktree `wt-bt-k-a-91`。sam-http の 05:21Z の指示 (a)(b) に対する結果。上の「その 2」の節の「未実施」のうち、発話の送受信だけがこの節で実施済みに変わる。
+
+#### 確認できた事実
+
+- (b) 発話の送受信（`.scratch/bt-k-jai/accept-jai-say-203.mjs`、出力は同名の `.out`、05:23:40Z〜05:23:51Z、流したのは 1 回、送信も 1 回）: PASS 6・FAIL 0。
+  - 既存の session `accept-btk-jai-g`（`stopped`、model `claude-sonnet-5`）を `restartSession` で起こした。`center:trust_folder`・`kind=cwd` の ask が出て、`answerAsk` に `decision: allow` を渡すと `result=ok`。約 4 秒後に `state=connected`・`activity=idle`・`inputLocked=false`・`lastError=null`。
+  - `sendMessage` の `result=ok`。約 4 秒後までに `user_message`・`status`（running）・`assistant_block`（text が `BTK-OK`）・`turn_end`（`result=success`）の 4 件が `conversationPage` に出た。
+  - `stopSession` 後は `stopped`、残った `pendingAsks` は 0 件。
+- 信頼の記録: 受入の後、`~/bantou-verify/state/conversation-trust.json` の sha256 の先頭は `82ed42d4f795a203`（183 byte）に変わっていた。backup（`conversation-trust.json.bak-btk-20261224T051851Z`）から上書きで戻し、戻した後の先頭は `9e28793ba020dce5`（実行前と同じ、mode 600）。変わった後の file は `conversation-trust.json.after-say-20261224T052351Z` として残してある。Center を起こし直してはいない（Center が memory に持つ記録が file と同じかは未確認）。
+- unit `bantou-verify-center`・`bantou-verify-broker` は受入の後も active。
+
+#### 未実施・未確認
+
+- Server 経由（remote）の session、pack を載せた状態での接合、差分受入。
+- 実 MCP の項目（JAI 側の 0.10.2 待ち、不合格のまま）。
+- 道具を使う発話、複数 turn の発話、model を切り替えた後の発話。
+
+#### 203 に残っている物
+
+- 「その 2」の節の物に加えて、`conversation-trust.json.after-say-20261224T052351Z`。session の記録・作業フォルダ・backup は消していない。
+
+#### 再開の手順
+
+1. agent-messenger の `check_messages` で Sam・sam-http の返信を読む。
+2. `git ls-remote origin feat/jai-kuroco-wiring-91 feat/kuroco-rc2-integration-91` で両 branch の先頭を確かめる（この節の commit は親 branch へは入れていない。親への取り込みは Sam の許可を得てから通常の FF で行う）。
+3. Server remote・pack の接合を流すなら、先に 203 の `servers`・`remoteAgentServers` を読み取りの query（`.scratch/bt-k-jai/gql-ro.mjs`）で確かめる。
+- (a) この節を書く直前の `git ls-remote origin`: 親 `feat/kuroco-rc2-integration-91` = `d54701d7400c91acf901337152df621c15745145`、`feat/jai-kuroco-wiring-91` = `d54701d7400c91acf901337152df621c15745145`。
+
+### 2026-12-24 05:3xZ 更新（その 4）: 203 の Server remote・pack の接合は未実施のまま停止（jai-BT-K-A。この節が最新）
+
+対象: worktree `wt-bt-k-a-91`。sam-http の 05:21Z の指示のうち「MCP 以外の Server remote / pack 実接合を先行」に対する結果。受入は流していない。203 への操作は読み取りだけ。
+
+#### 確認できた事実（読み取りだけ）
+
+- 検証用 Center（`http://192.168.1.203:17910/graphql`、版 0.1.127-jaisdk0101.1）への読み取りの query: `servers` は 0 件、`remoteAgentServers` は `{"brokerError":null}`（下位の欄を選んだ query は表示部分の例外で読めていない）。
+- 検証用 Center の log（03:30:18Z の起動時）: 「設定読込 … (projects=0 servers=0 …)」「remote-control は起動しない: projects が 0 件」「remote の控えを読込: 0 件」。`~/bantou-verify/state/center.json` の key は `brokerUrl`・`port`・`logDir`・`workspace` の 4 つ。
+- 203 の Server: process は `bantou@0.15.2 --config /opt/bantou-server/config.json`（`--supervise` と `--serve`）。`systemctl is-active bantou-server` は active、`systemctl --user is-active bantou-server` は inactive。`~/bantou-verify` の下に Server らしき物は見当たらなかった（深さ 3 の find）。
+- 203 の user unit は `bantou-center`・`bantou-verify-broker`・`bantou-verify-center` の 3 つが一覧に出た。listen は 17910（検証用 Center）と 127.0.0.1:17901（検証用 broker）。
+- 203 の `~/bantou-verify/bt-k-a/pack/` に `jai-linux-x64.tar.gz`（6919571 byte）と `jai-linux-x64.evidence.json`（1073 byte）が在る。同じ場所に `SHA256SUMS`・`SOURCE`・`manifest*.json` の名前の file は見当たらなかった（深さ 4 の find）。
+
+#### 流さなかった理由
+
+- 検証用 Center に Server が 1 件もつながっていない。remote の session の受入には、既存の `/opt/bantou-server` の Server を検証用 Center へ向けるか、検証用の Server を新しく立てる必要がある。前者は既存環境の変更、後者は 203 への新しい常駐物の追加になり、どちらも今回の許可（既承認の隔離 Center、既存本番変更なし）に含まれるかを確認できていない。
+- pack を載せた状態での接合を検証用 Center でどう流すか（Center に pack を渡す設定の場所）は調べていない。
+
+#### 未実施・未確認
+
+- Server 経由（remote）の session、pack を載せた状態での接合、差分受入。
+- 実 MCP の項目（JAI 側の 0.10.2 待ち、不合格のまま）。
+- 道具を使う発話、複数 turn の発話、model を切り替えた後の発話。
+
+#### 変更ファイル・残っている物
+
+- repo: この節の追記だけ（`docs/handoff.md`）。この節と「その 3」の commit は `feat/jai-kuroco-wiring-91` にだけ在り、親 `feat/kuroco-rc2-integration-91` へは入れていない（親への FF の許可は d54701d7 までだった）。
+- 203: 「その 2」「その 3」の節の物から増減なし。
+- 手元: `.scratch/bt-k-jai/gql-ro-servers.mjs`（読み取りの query、mode 600）。
+
+#### 再開の手順
+
+1. agent-messenger の `check_messages` で Sam・sam-http の返信を読む（問い合わせ中: remote の受入に使う Server をどう用意するか、この節までの commit を親へ FF してよいか）。
+2. `git ls-remote origin feat/jai-kuroco-wiring-91 feat/kuroco-rc2-integration-91` で両 branch の先頭を確かめる。
+3. Server の用意の方針が決まったら、203 の `servers` が 1 件以上になったことを `.scratch/bt-k-jai/gql-ro.mjs` で確かめてから、`accept-jai-say-203.mjs` を土台に remote の session の受入を書く。信頼の確認へ答えると `conversation-trust.json` が変わるので、流した後に backup（`conversation-trust.json.bak-btk-20261224T051851Z`）と sha256 を比べて戻す。
+
+### 2026-12-24 05:50Z BT-K-A: 検証用 Center と一時 Server（候補 0.15.2）の組み合わせ（中断）
+
+- 対象: worktree `wt-bt-k-a-91`、候補 commit b6290728。host は 203 だけ。
+- 受けた指示（sam-http、05:27Z）: 既存 Server は変えず、検証用 Center と同一候補 Server を専用の一時 dir・未使用 port・一時 process で短時間だけ組み合わせ、可能なら MCP 以外の pack / remote の接合を短い fixture で実証する。既存の service・鍵・権限は変えない。別の環境変更が必須なら具体的に報告して終了する。
+
+#### 実施内容と確認できた事実
+
+- 一時 Server を 203 の `~/bantou-verify/bt-k-a/tmpsrv` で起こした（05:43:56Z、version=0.15.2、常駐 unit なし）。一時 broker は 127.0.0.1:17921、mcp は 127.0.0.1:17922。検証用 broker（127.0.0.1:17901）へ peer `btkatmp-bantou-server-2ade1eb6c7` として登録し、protocol bantou@2.6.1 を登録した（server.log）。
+- 実証できた接合: 検証用 Center（peer `bantou-center-2ade1eb6c7`）からの `status/server-info` を 05:44:34Z と 05:45:02Z に受け、2 回とも `server-info version=0.15.2` を返信した（server.log）。
+- 実証できていない接合: worker の起動を伴う pack / remote の接合。一時 Server の `agents` が空だったため流していない。
+- `agents` が空の原因は未確定。probe の `auth_missing` は server.log に出ておらず未観測。読み取りで分かった事:
+  - 一時 Server の config の `agents.allowed` は `["jai"]`、`session.env` は空。
+  - 一時 Server の `HOME` は `/home/vagrant`、`XDG_DATA_HOME` は無い。`~/.local/share/bantou/jai-sdk/0.2.0`（固定版）に完了の印・`package.json`（0.2.0）・`models.json` が在る。
+  - 常駐本体の env に `JAI_PROJECT_API_KEY` は無い。`~/.config/jai-tui` は無い。`jai-tui/project.json` と旧形式の `jai-studio/config.json` は、`/home/vagrant` 側にも検証用 Center の `HOME`（`~/bantou-verify/home`）側にも無い。
+  - 検証用 Center（release `0.1.127-jaisdk0101.1`）の SDK は 0.10.1 だけで、一時 Server の固定版 0.2.0 と違う。Center とその子 process の env に `JAI_` は無い。Center が 05:23Z の JAI の発話で鍵をどこから得たかは分かっていない。
+- 鍵の値は読んでいない・出していない。実 API は今回 1 回も呼んでいない。
+
+#### 後始末（05:50Z、確認済み）
+
+- 止めたのは自分が起こした 3 process（launcher・supervisor・serve。cwd が `bt-k-a/tmpsrv/app`、owner=vagrant と確かめてから TERM）。3 つとも終了コード 0 で終わった（server.log 05:50:11〜12Z）。
+- port 17921・17922 の listen は無い。`bt-k-a/tmpsrv` を cwd に持つ process は残っていない。
+- 検証用 Center は前後とも MainPID=3105426・active。既存の unit・service・鍵・権限は変えていない。
+- 一時 dir `~/bantou-verify/bt-k-a/tmpsrv`（14M、config・server.log・app）は消さずに残した。
+
+#### 変更ファイル
+
+- `docs/handoff.md`（この節だけ）。code の変更なし。
+
+#### 残作業・阻害要因
+
+- worker の起動を伴う接合の実証には、203 の一時 Server が JAI の Project の鍵を読める事が要る見込み（一時 config の `session.env` の `JAI_PROJECT_API_KEY`、または `~/.config/jai-tui/project.json` を権限 600 で置く）。これは「既存の鍵の変更なし」の条件の外なので行っていない。鍵を置けば `agents` に jai が載るかは未検証。
+- Center（SDK 0.10.1）と候補 Server（固定版 0.2.0）の SDK の版の違いが接合に影響するかは未検証。
+
+#### 再開の手順
+
+1. `check_messages` でサムの返信（鍵の配置の可否）を読む。
+2. 許可が出たら、残した一時 dir の config に鍵の在りかを足し、同じ port で一時 Server を起こす。`status/server-info` の答えの `agents` に jai が載る事を確かめる。
+3. 載ったら `.scratch/bt-k-jai/accept-jai-say-203.mjs` を土台に、remote の session の起動と 1 回の発話を流す。終わったら一時 process だけを止める。

@@ -1,0 +1,16 @@
+{
+  "name": "bantou-agent-plugin-codex",
+  "private": true,
+  "version": "0.1.0-rc.2",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "pack": "node scripts/pack.mjs",
+    "verify": "node scripts/verify-pack.mjs",
+    "typecheck": "../../agent-bridge/node_modules/.bin/tsc --noEmit -p tsconfig.json",
+    "test": "node test/run.mjs && bun test/run.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

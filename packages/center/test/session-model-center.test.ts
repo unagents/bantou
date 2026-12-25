@@ -88,7 +88,7 @@ const setupM = () => {
   Object.assign(defs, {
     claude: { kind: "claude", name: "claude", defaultModelId: "sonnet" },
     "a-c2": { kind: "claude", name: "claude2", defaultModelId: "haiku" },
-    codex: { kind: "codex", name: "codex", defaultModelId: "gpt-5.4" },
+    codex: { kind: "codex", name: "codex", defaultModelId: "gpt-6.3-astra" },
     "a-old": { kind: "claude", name: "old" }, // 既定モデルの無い旧い定義
     jai: { kind: "jai", name: "jai", defaultModelId: "whatever-jai" },
   });
@@ -107,9 +107,9 @@ const find = (m: { list(): { name: string }[] }, n: string) => m.list().find((s)
 // 共通の例の表: agent-bridge の test/plugins/session-model-table.test.ts と同じ内容（UI・GraphQL・worker の契約の一致）
 export const MODEL_CASES: { kind: string; id: string; outcome: "ok" | "unknown_model" | "wrong_plugin" }[] = [
   { kind: "claude", id: "opus", outcome: "ok" },
-  { kind: "claude", id: "gpt-5.4", outcome: "wrong_plugin" },
+  { kind: "claude", id: "gpt-6.3-astra", outcome: "wrong_plugin" },
   { kind: "claude", id: "nope", outcome: "unknown_model" },
-  { kind: "codex", id: "gpt-5.4", outcome: "ok" },
+  { kind: "codex", id: "gpt-6.3-astra", outcome: "ok" },
   { kind: "codex", id: "sonnet", outcome: "wrong_plugin" },
   { kind: "codex", id: "nope", outcome: "unknown_model" },
 ];
@@ -136,7 +136,7 @@ test("新規: 明示なし = 定義の既定モデル（起動の引数 agentCon
   assert.equal(agentConfig.get("n1")?.model, "sonnet");
   assert.deepEqual([find(mgr, "n1").modelId, find(mgr, "n1").modelSource, find(mgr, "n1").modelListed], ["sonnet", "DEFAULT", true]);
   await mgr.create({ name: "n2", agentId: "codex", start: false });
-  assert.equal(agentConfig.get("n2")?.model, "gpt-5.4");
+  assert.equal(agentConfig.get("n2")?.model, "gpt-6.3-astra");
   await mgr.create({ name: "n3", agentId: "a-old", start: false });
   assert.equal(agentConfig.get("n3")?.model, undefined, "旧い定義は CLI の既定");
   await mgr.create({ name: "n4", agentId: "claude", model: "opus", start: false });
@@ -152,7 +152,7 @@ test("setModel: 一覧に無い・別の種類は断って保存しない / null
   const { mgr, agentConfig } = setupM();
   await mgr.create({ name: "m", agentId: "claude", start: false });
   await assert.rejects(mgr.setModel("m", "nope"), (e: Error & { code?: string }) => e.code === "unknown_model");
-  await assert.rejects(mgr.setModel("m", "gpt-5.4"), (e: Error & { code?: string }) => e.code === "wrong_plugin");
+  await assert.rejects(mgr.setModel("m", "gpt-6.3-astra"), (e: Error & { code?: string }) => e.code === "wrong_plugin");
   assert.equal(agentConfig.get("m")?.model, "sonnet");
   await mgr.setModel("m", "opus");
   assert.equal(find(mgr, "m").modelSource, "OVERRIDE");
@@ -170,8 +170,8 @@ test("エージェントの切り替え: 同じ種類の別の定義でも上書
   assert.equal(find(mgr, "s").modelSource, "DEFAULT");
   await mgr.setModel("s", "opus");
   await mgr.setAgent("s", "codex", { acknowledgeNewConversation: true, refusal: () => null });
-  assert.equal(agentConfig.get("s")?.model, "gpt-5.4");
-  assert.equal(find(mgr, "s").modelId, "gpt-5.4");
+  assert.equal(agentConfig.get("s")?.model, "gpt-6.3-astra");
+  assert.equal(find(mgr, "s").modelId, "gpt-6.3-astra");
   await mgr.setAgent("s", "a-old", { acknowledgeNewConversation: true, refusal: () => null });
   assert.equal(agentConfig.get("s")?.model, undefined, "既定の無い旧い定義へ: モデルは持たない");
 });
@@ -256,7 +256,7 @@ test("GraphQL: createSession / setSessionModel の断りは extensions.agentCode
   const s = await call("createSession", { name: "gx" });
   assert.equal(s.modelId, "sonnet", "引数なしの旧い画面は既定のエージェントと既定モデル");
   assert.equal(await code(call("setSessionModel", { name: "gx", model: "nope" })), "unknown_model");
-  assert.equal(await code(call("setSessionModel", { name: "gx", model: "gpt-5.4" })), "wrong_plugin");
+  assert.equal(await code(call("setSessionModel", { name: "gx", model: "gpt-6.3-astra" })), "wrong_plugin");
   const r = await call("setSessionModel", { name: "gx", model: "opus" });
   assert.deepEqual([r.modelId, r.modelLabel, r.modelListed, r.modelSource], ["opus", "Opus", true, "OVERRIDE"]);
 });

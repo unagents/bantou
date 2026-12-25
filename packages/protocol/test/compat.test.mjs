@@ -169,8 +169,9 @@ test("版: 2.2.0 と 2.3.0 は isProtocolCompatible では別（minor が違う�
   assert.equal(now.isProtocolCompatible("2.2.0", "2.3.0"), false);
 });
 
-test("版: 今は 2.6.0。2.5.0（agentSelection・workerCapabilities）・2.4.0・2.3.0 とは isProtocolCompatible では別", () => {
-  assert.equal(now.MESSENGER_PROTOCOL.version, "2.6.0");
+test("版: 今は 2.6.1（2.6.0 とは patch の差で互換）。2.5.0（agentSelection・workerCapabilities）・2.4.0・2.3.0 とは isProtocolCompatible では別", () => {
+  assert.equal(now.MESSENGER_PROTOCOL.version, "2.6.1");
+  assert.equal(now.isProtocolCompatible("2.6.0", "2.6.1"), true);
   assert.equal(now.isProtocolCompatible("2.5.0", "2.6.0"), false);
   assert.equal(now.isProtocolCompatible("2.3.0", "2.4.0"), false);
 });
@@ -549,4 +550,32 @@ test("2.6.0: 状態 catalog-state: 適用した catalogId・revision と、プ�
   ];
   bad.forEach((b, i) => assert.equal(now.isCatalogState({ ...s, ...b }), false, `bad ${i}`));
   assert.equal(now.parseCatalogState("x"), undefined);
+});
+
+// ---- 2.6.0 → 2.6.1（断りの運び方: failed の report の request-id / refusal-reason）。fixture は 2.6.0 の build をそのまま置いた物。
+import * as old26 from "./fixtures/v2.6.0/guards.js";
+import { MESSENGER_PROTOCOL as OLD26_PROTOCOL, LAUNCH_REFUSAL_REASONS as OLD26_REASONS } from "./fixtures/v2.6.0/server.js";
+
+test("fixture は 2.6.0 の定義そのもの（hash が versions.json の 2.6.0 と一致する）。2.6.0 の hash は変えていない", () => {
+  assert.equal(OLD26_PROTOCOL.version, "2.6.0");
+  assert.equal(fixtureHash("v2.6.0"), versionsJson["2.6.0"]);
+  assert.equal(versionsJson["2.6.0"], "2213415a865070a01c820282f78646a1b56672a942efbbd8db95f8e340ec0cd6");
+  assert.notEqual(versionsJson["2.6.1"], versionsJson["2.6.0"]);
+});
+
+test("2.6.1: center と server の間の形は 2.6.0 と同じ（version 2 の launch を両方が同じに読む。断りの理由も同じ 7 つ）", () => {
+  const t = JSON.stringify(launch2);
+  assert.deepEqual(old26.parseServerMessage(t), now.parseServerMessage(t));
+  assert.deepEqual([...OLD26_REASONS], [...now.LAUNCH_REFUSAL_REASONS]);
+  assert.equal(now.isProtocolCompatible(OLD26_PROTOCOL.version, now.MESSENGER_PROTOCOL.version), true);
+});
+
+test("2.6.1: readLaunchRefusal は failed・空でない request-id・7 つの理由が揃う時だけ読む", () => {
+  const ok = { status: "failed", content: "worker を起こさなかった: x", "request-id": "r-1", "refusal-reason": "revision-unmatched" };
+  assert.deepEqual(now.readLaunchRefusal(ok), { requestId: "r-1", reason: "revision-unmatched" });
+  for (const r of now.LAUNCH_REFUSAL_REASONS) assert.deepEqual(now.readLaunchRefusal({ ...ok, "refusal-reason": r }), { requestId: "r-1", reason: r });
+  const { "request-id": _i, ...noId } = ok;
+  const { "refusal-reason": _r, ...noReason } = ok;
+  const bad = [noId, noReason, { ...ok, status: "success" }, { ...ok, "request-id": "" }, { ...ok, "request-id": 1 }, { ...ok, "refusal-reason": "malformed" }, { ...ok, "refusal-reason": "unknown-plugin" }, { status: "failed", content: "x" }, null, "x", [ok], undefined];
+  bad.forEach((b, i) => assert.equal(now.readLaunchRefusal(b), undefined, `bad ${i}`));
 });

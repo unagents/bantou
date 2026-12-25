@@ -45,7 +45,7 @@ rl.on("line", async (line) => {
   if (m.method === "initialize") return out({ id: m.id, result: { userAgent: "fake/0.177.4" } });
   if (m.method === "initialized") return;
   // FAKE_CODEX_REC があれば、thread/start・thread/resume を 1 行ずつ足す（通しの test が「前の会話の続きで起きた」を確かめる）
-  if (process.env.FAKE_CODEX_REC && (m.method === "thread/start" || m.method === "thread/resume")) appendFileSync(process.env.FAKE_CODEX_REC, JSON.stringify({ method: m.method, threadId: m.params?.threadId ?? null, pid: process.pid, argv: process.argv.slice(2) }) + "\n");
+  if (process.env.FAKE_CODEX_REC && (m.method === "thread/start" || m.method === "thread/resume")) appendFileSync(process.env.FAKE_CODEX_REC, JSON.stringify({ method: m.method, threadId: m.params?.threadId ?? null, pid: process.pid, argv: process.argv.slice(2), policy: { approvalPolicy: m.params?.approvalPolicy, sandbox: m.params?.sandbox, writableRoots: m.params?.config?.sandbox_workspace_write?.writable_roots } }) + "\n");
   if (m.method === "thread/start") {
     // FAKE_CODEX_START_HOLD=<file>: その file が在る間、thread/start の応答を返さない（会話の id が出る前の場面。無ければ待たない）
     if (process.env.FAKE_CODEX_START_HOLD) while (existsSync(process.env.FAKE_CODEX_START_HOLD)) await new Promise((r) => setTimeout(r, 50));

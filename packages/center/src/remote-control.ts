@@ -174,7 +174,7 @@ export interface RemoteControlSupervisor {
    * 名前つきの agent（実行 file・CLAUDE_CONFIG_DIR 等）、model、MCP、--settings、指示、参照の plugin、env の除外を TUI の launch と同じに組む。
    * 起動はしない（TUI の state も変えない）。引けない時は error。
    */
-  conversationLaunch?(name: string, tempKey?: string): Promise<{ ok: true; command: string; args: string[]; env: NodeJS.ProcessEnv; cwd: string } | { ok: false; error: string }>;
+  conversationLaunch?(name: string, tempKey?: string): Promise<{ ok: true; command: string; args: string[]; env: NodeJS.ProcessEnv; cwd: string; options?: LaunchPlan["options"]; permissionMode?: ProjectConfig["permissionMode"]; addDirs?: string[] } | { ok: false; error: string }>;
   /** E1d: 前の center が残した同名の孤児（端末の claude・codex）を回収する（会話の道へ移る前に呼ぶ） */
   reapOrphans?(name: string): Promise<unknown>;
   /** 会話の起動（conversationLaunch）で出した BANTOU_SESSION_TOKEN を revoke する（会話を止める・消す・眠らせる時） */
@@ -707,7 +707,8 @@ export function createRemoteControlSupervisor(opts: {
     return snapshot(e);
   };
 
-  const conversationLaunch = async (name: string, tempKey?: string): Promise<{ ok: true; command: string; args: string[]; env: NodeJS.ProcessEnv; cwd: string } | { ok: false; error: string }> => {
+  /** master-cap の起動の値（実行 file・env・型付きの option・許可の方式・参照フォルダ）を決める唯一の入口（Issue #126）。会話の道と一時チャットは conversationLaunch の名前でこれを呼ぶ。 */
+  const resolveCapLaunchOptions = async (name: string, tempKey?: string): Promise<{ ok: true; command: string; args: string[]; env: NodeJS.ProcessEnv; cwd: string; options?: LaunchPlan["options"]; permissionMode: ProjectConfig["permissionMode"]; addDirs: string[] } | { ok: false; error: string }> => {
     const e = entries.get(name);
     if (!e) return { ok: false, error: `未定義の project: ${name}` };
     const wd = opts.wrapper;
@@ -742,6 +743,9 @@ export function createRemoteControlSupervisor(opts: {
     }
     const configEnv = { ...rc.env, ...e.project.env, ...(named?.env ?? {}) };
     const model = modelFor(adapter.capabilities, e.agentConfig, rc.model);
+    // 許可の方式と参照フォルダは、ここで 1 回だけ読んだ値を option と結果の両方に使う（Issue #126）
+    const permissionMode = e.project.permissionMode;
+    const addDirs = [...e.addDirs];
     // X4: codex には TUI の起動と同じく、center が組む MCP（bantou・外部記憶・保存した接続）と system 指示を渡す（鍵の実値は env だけ）
     let mcp: { servers: Record<string, unknown>; env: Record<string, string>; coordinator: boolean } | undefined;
     const mcpUrl = centerContext ? wd.mcpUrl() : null;
@@ -771,9 +775,9 @@ export function createRemoteControlSupervisor(opts: {
           ...(model ? { model } : {}),
           ...(e.agentConfig ? { agentConfig: e.agentConfig } : {}),
           ...(centerContext && opts.systemInstructions ? { systemInstructions: opts.systemInstructions.build({ session: name, memory: memory !== null, coordinator: mcp?.coordinator === true, resession: mcpUrl !== null && wordingFor(e.agent).noResession !== true }) } : {}),
-          permissionMode: e.project.permissionMode,
+          permissionMode,
           userInstructions: e.instructions,
-          addDirs: e.addDirs,
+          addDirs,
           ...(tempKey ? { refsAsIs: true } : {}),
           outputStyle: e.outputStyle,
           memory,
@@ -798,10 +802,16 @@ export function createRemoteControlSupervisor(opts: {
       else wd.tokens.revoke(name);
       return { ok: false, error: plan.refuse };
     }
+    // 型付きの option は起動の組み立てが必ず載せる（Issue #126）。欠けたまま進むと、会話の道が settings・MCP・model の無い既定値で黙って起きるので、ここで断る
+    if (!plan.options) {
+      if (tempKey) wd.tokens.revokeSub(tempKey);
+      else wd.tokens.revoke(name);
+      return { ok: false, error: "組み立てに失敗: 起動の option が無い" };
+    }
     const env = { ...plan.env };
     for (const k of Object.keys(env)) if (k.startsWith(MCP_KEY_ENV_PREFIX)) delete env[k];
     delete env[LAUNCHER_KEY_ENV];
-    return { ok: true, command: plan.command, args: plan.args, env, cwd: e.project.path };
+    return { ok: true, command: plan.command, args: plan.args, env, cwd: e.project.path, ...(plan.options ? { options: plan.options } : {}), permissionMode, addDirs };
   };
 
   const add = (project: ProjectConfig, addOpts: { wrapper?: boolean; instructions?: string; addDirs?: string[]; outputStyle?: string; memory?: MemorySetting; stop?: StopStrategy; agent?: AgentId; agentConfig?: Record<string, unknown>; named?: NamedLaunch; namedResolve?: NamedResolve } = {}): void => {
@@ -864,7 +874,7 @@ export function createRemoteControlSupervisor(opts: {
     setMemory,
     setAgentConfig,
     setAgent,
-    conversationLaunch,
+    conversationLaunch: resolveCapLaunchOptions,
     reapOrphans: (name) => reap(name),
     conversationRevoke: (name) => {
       opts.wrapper?.tokens.revoke(name);

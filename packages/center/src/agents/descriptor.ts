@@ -1,8 +1,9 @@
+import type { KurocoAgentChoice } from "./kuroco-conversation.js";
 import type { JaiUsageReport } from "@agent-hand/bantou-agent-bridge/plugins/jai-usage";
 import type { ClaudeAdapterDeps } from "./claude/adapter.js";
 import type { Logger } from "../log.js";
 import type { AgentWording } from "./wording.js";
-import type { AgentCapabilityTable, AgentId, InteractiveAgentAdapter } from "./types.js";
+import type { AgentCapabilityTable, AgentId, AgentLaunchOptions, InteractiveAgentAdapter } from "./types.js";
 import type { AskBroker } from "../conversation/ask-broker.js";
 import type { BufferBudget } from "../conversation/buffer-budget.js";
 import type { ConversationHub } from "../conversation/conversation-hub.js";
@@ -23,6 +24,8 @@ export interface ConversationOverrides {
   jaiPath?: string;
   jaiPrefixArgs?: string[];
   jaiDriverFactory?: JaiConversationSupervisorOptions["driverFactory"];
+  /** Kuroco の SDK の Model で動かす時の、採用した agent 名・model の key（Issue #135。配置・設定は管理側）。在る時だけ claude・codex の会話がこの実行を使う。 */
+  kuroco?: KurocoAgentChoice;
 }
 
 /** 会話の道の supervisor を作る時に本体が渡す物。部品は要る物だけ使う。 */
@@ -34,8 +37,8 @@ export interface ConversationCreateInput {
   guard: ProcessGuard;
   hub: ConversationHub;
   budget: BufferBudget;
-  /** 起動の組み立て（conversationLaunch）の実行 file と引数。無い時は部品の既定で起こす。 */
-  launch?: { command: string; args: string[] };
+  /** 起動の組み立て（conversationLaunch）の実行 file と型付きの option。無い時は部品の既定で起こす。argv は運ばない（Issue #126）。 */
+  launch?: { command: string; options?: AgentLaunchOptions };
   cwd: string;
   env: NodeJS.ProcessEnv;
   permissionMode: string;

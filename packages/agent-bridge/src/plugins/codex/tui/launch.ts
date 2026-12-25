@@ -6,6 +6,7 @@
  */
 import { SHELL_ENV_EXCLUDE_PATTERNS, type CodexMcpResult, type McpServerDef } from "../mcp.js";
 import { tomlArray, tomlString, tomlTable } from "../toml.js";
+import { isTuiOnlyCodexConfig, type CodexLaunchOptions } from "../launch.js";
 
 // center の agents/types.ts の LaunchInput・LaunchPlan・StopStrategy のうち、ここが読む・作る物だけ（構造で合う。plugin から center は import しない）。
 export type TuiStopStrategy = { kind: "signal" } | { kind: "close-pty" };
@@ -16,6 +17,8 @@ export interface TuiLaunchInput {
   model?: string;
   systemInstructions?: string;
   addDirs?: string[];
+  /** 許可の方式（center の permission mode）。TUI の argv には使わず、型付きの option に載せるだけ（Issue #126）。 */
+  permissionMode?: string;
   mcp: Record<string, McpServerDef>;
   userInstructions?: string;
   secretEnv: Record<string, string>;
@@ -30,6 +33,8 @@ export interface TuiLaunchPlan {
   stop?: TuiStopStrategy;
   hasInstructions?: boolean;
   refuse?: string;
+  /** app-server（会話の道）へ渡す型付きの起動 option。argv からは読み直さない（Issue #126）。 */
+  options?: CodexLaunchOptions;
 }
 /** center の物に依る 2 つ（MCP の変換と、指示を引数で渡せる長さか）。引数で渡す。 */
 export interface CodexTuiLaunchDeps {
@@ -56,7 +61,7 @@ export const guardPrompt = (p: string): string => (p.startsWith("!") ? ` ${p}` :
 /** 渡した指示の照合（記録に書かれた文との一致）に使う、実際に渡す形。 */
 export const deliveredPrompt = guardPrompt;
 
-function buildCodexArgs(deps: CodexTuiLaunchDeps, input: TuiLaunchInput, baseEnv: NodeJS.ProcessEnv): { args: string[]; display: string[]; mcpEnv: Record<string, string>; skipped: { name: string; reason: string }[] } {
+function buildCodexArgs(deps: CodexTuiLaunchDeps, input: TuiLaunchInput, baseEnv: NodeJS.ProcessEnv): { args: string[]; display: string[]; mcpEnv: Record<string, string>; skipped: { name: string; reason: string }[]; options: CodexLaunchOptions } {
   const mcpEnvLookup = { ...baseEnv, ...input.home.env, ...input.secretEnv };
   const mcp = deps.toCodexMcp(input.mcp, mcpEnvLookup);
 
@@ -72,10 +77,13 @@ function buildCodexArgs(deps: CodexTuiLaunchDeps, input: TuiLaunchInput, baseEnv
   for (const d of input.addDirs ?? []) push("--add-dir"), push(d);
   push("-s"), push("workspace-write");
   push("-a"), push("on-request");
+  // app-server へ渡す設定（TUI だけの key を除く）。argv と同じ値・同じ並びで同時に作る
+  const config: string[] = [];
   const conf = (key: string, value: string, shownValue: string = value): void => {
     push("-c");
     opts.push(`${key}=${value}`);
     shown.push(`${key}=${shownValue}`);
+    if (!isTuiOnlyCodexConfig(key)) config.push(`${key}=${value}`);
   };
   conf("check_for_update_on_startup", "false");
   conf("tui.terminal_title", tomlArray(TERMINAL_TITLE_ITEMS.map(tomlString)));
@@ -94,7 +102,7 @@ function buildCodexArgs(deps: CodexTuiLaunchDeps, input: TuiLaunchInput, baseEnv
     args.push("--", p);
     display.push("--", `<${p.length} 文字>`);
   }
-  return { args, display, mcpEnv: mcp.env, skipped: mcp.skipped };
+  return { args, display, mcpEnv: mcp.env, skipped: mcp.skipped, options: { kind: "codex", ...(input.model ? { model: input.model } : {}), config, ...(input.permissionMode ? { permissionMode: input.permissionMode } : {}), addDirs: [...(input.addDirs ?? [])] } };
 }
 
 /** platform = 指示を引数で渡せる長さの上限を決める OS（既定は今の OS。test が両方を確かめる）。 */
@@ -103,7 +111,7 @@ async function buildCodexLaunch(deps: CodexTuiLaunchDeps, input: TuiLaunchInput,
   const bad = Object.keys(input.secretEnv).find((k) => !k.startsWith("BANTOU_"));
   if (bad) return refuse(`鍵の環境変数の名前が BANTOU_ で始まらない（model の shell から隠せない）: ${bad}`);
   if (input.startupPrompt && !deps.canPassPromptAsArg(guardPrompt(input.startupPrompt), platform)) return refuse("起動の指示が長すぎて引数で渡せない");
-  const { args, display, mcpEnv, skipped } = buildCodexArgs(deps, input, baseEnv);
+  const { args, display, mcpEnv, skipped, options } = buildCodexArgs(deps, input, baseEnv);
   for (const s of skipped) input.host.log(`codex に渡さない MCP: ${s.name}（${s.reason}）`);
   return {
     command: exe.path,
@@ -112,6 +120,7 @@ async function buildCodexLaunch(deps: CodexTuiLaunchDeps, input: TuiLaunchInput,
     display: [exe.path, ...display],
     stop: CODEX_STOP,
     hasInstructions: !!input.userInstructions,
+    options,
   };
 }
 

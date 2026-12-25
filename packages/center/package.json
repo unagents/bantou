@@ -11,6 +11,7 @@
   "scripts": {
     "build": "node scripts/gen-instructions.mjs && tsc -p tsconfig.json",
     "build:bin": "node scripts/gen-instructions.mjs && bun scripts/build-bin.ts",
+    "build:linux": "node scripts/gen-instructions.mjs && bun scripts/build-linux.ts",
     "dev": "node --import tsx src/cli.ts",
     "test": "node scripts/test.mjs",
     "test:bun": "node ../../scripts/test-guard/run.mjs bun test --timeout 60000 test/conn-guard.test.ts test/graphql-subscription.test.ts test/graphql-subscription-leak.test.ts test/codex-copy-sqlite.test.ts",
@@ -23,8 +24,8 @@
   "dependencies": {
     "@agent-hand/bantou-agent-bridge": "workspace:*",
     "@agent-hand/bantou-protocol": "^0.2.0",
-    "@kuroco/contract": "https://raw.githubusercontent.com/unagents/kuroco/b3fe0a1c4e7fabd3cc3a581afb43c3010c3ea88d/candidates/ddcb200db8a118d916793d26b368b2bcd81dd828/kuroco-contract-0.0.0.tgz",
-    "@kuroco/runtime": "https://raw.githubusercontent.com/unagents/kuroco/b3fe0a1c4e7fabd3cc3a581afb43c3010c3ea88d/candidates/ddcb200db8a118d916793d26b368b2bcd81dd828/kuroco-runtime-0.0.0.tgz",
+    "@kuroco/contract": "https://raw.githubusercontent.com/unagents/kuroco/589e7336657a9dd97498e12f115598e9ad5f11de/candidates/5dbabc332b1960c4e5ae897b8556e39707cb9b7f/kuroco-contract-0.1.0-rc.2.tgz",
+    "@kuroco/runtime": "https://raw.githubusercontent.com/unagents/kuroco/589e7336657a9dd97498e12f115598e9ad5f11de/candidates/5dbabc332b1960c4e5ae897b8556e39707cb9b7f/kuroco-runtime-0.1.0-rc.2.tgz",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@unagents/messenger-client": "0.10.0",
     "graphql": "^17.1.0",
