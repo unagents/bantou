@@ -6,6 +6,7 @@ mod center_mcp;
 mod center_snippet;
 mod error;
 mod launch;
+mod mcp_app_sandbox;
 mod menu;
 mod os_events;
 mod terminal;
@@ -64,6 +65,8 @@ pub fn run() {
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        // The MCP Apps sandbox proxy: an origin of its own, with no capability (see mcp_app_sandbox.rs).
+        .register_uri_scheme_protocol(mcp_app_sandbox::SCHEME, |_ctx, request| mcp_app_sandbox::respond(&request))
         .manage(os_events::OsEvents::default())
         .manage(center::Center::default())
         .manage(center_graphql::GraphqlFetches::default())

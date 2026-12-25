@@ -1,0 +1,207 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
+import type { Page } from "@playwright/test";
+
+import { expect, test } from "./fixtures";
+import type { Seed } from "./mock/bantou";
+import { E2E_DIR } from "./paths";
+import { boardSeed } from "./seed";
+
+// The MCP Apps host in the settings (docs/design/mcp-apps-host.md chapters 6 and 7): list the tools of a saved connection, open the
+// UI of a tool in the sandbox iframe, run the tool, and the consent for what the View asks. The Center is the mock, answering from
+// the contract fixture of packages/center; the sandbox proxy is the real HTML, served here from another origin with the
+// Content-Security-Policy of its `csp` query as a header (what src-tauri/src/mcp_app_sandbox.rs does in the desktop).
+
+const ROOT = path.resolve(E2E_DIR, "../..");
+const contract = JSON.parse(readFileSync(path.join(ROOT, "center/test/fixtures/mcp-apps/contract.json"), "utf8"));
+const PROXY_HTML = readFileSync(path.join(ROOT, "ui/mcp-app/sandbox-proxy.html"), "utf8");
+const SANDBOX_URL = "http://mcp-app-sandbox.test/proxy.html";
+
+const APPS = contract.connection.name as string; // fixture-apps
+const PLAIN = contract.connection.otherName as string; // fixture-plain
+const mcpApps: NonNullable<Seed["mcpApps"]> = {
+  sandboxUrl: SANDBOX_URL,
+  tools: { [APPS]: contract.tools.ok, [PLAIN]: contract.tools.plainServer, broken: contract.tools.unreachable },
+  open: { show_counter: contract.open.ok },
+  call: { show_counter: contract.call.userShowCounter.response, increment: contract.call.viewIncrement.response },
+};
+const SERVERS = {
+  mcpServers: {
+    [APPS]: { type: "http", url: "https://apps.example/mcp" },
+    [PLAIN]: { type: "http", url: "https://plain.example/mcp" },
+    broken: { type: "http", url: "https://broken.example/mcp" },
+  },
+};
+
+type Op = { op: string; variables: Record<string, unknown> };
+type Mock = { mcpAppOps: Op[]; calls: { cmd: string; args?: Record<string, unknown> }[] };
+
+/** Run `fn(mock)` in the page. `fn` is serialized: it must not capture anything. */
+const mock = <T>(page: Page, fn: (m: Mock) => T) =>
+  page.evaluate(
+    (src) => new Function("m", `return (${src})(m)`)((window as unknown as { __BANTOU_MOCK__: Mock }).__BANTOU_MOCK__),
+    fn.toString(),
+  ) as Promise<T>;
+const ops = (page: Page) => mock(page, (m) => m.mcpAppOps);
+const opNames = async (page: Page) => (await ops(page)).map((o) => o.op);
+
+/** Serve the sandbox proxy from another origin, the policy of the `csp` query as the header. */
+const serveSandbox = (page: Page) =>
+  page.route("http://mcp-app-sandbox.test/**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "text/html; charset=utf-8",
+      headers: {
+        "content-security-policy": new URL(route.request().url()).searchParams.get("csp") ?? "default-src 'none'",
+        "x-content-type-options": "nosniff",
+        "cache-control": "no-store",
+      },
+      body: PROXY_HTML,
+    }),
+  );
+
+const openCommon = async (page: Page) => {
+  await page.goto("/");
+  await page.getByTestId("open-center").click();
+  await page.getByRole("tab", { name: "共通の設定" }).click();
+  await expect(page.getByTestId("center-common-mcp-servers")).toBeVisible();
+  await page.getByTestId("center-common-mcp-servers").fill(JSON.stringify(SERVERS, null, 2));
+  await expect(page.getByTestId("center-common-mcp-apps")).toBeVisible();
+};
+const P = "center-common";
+const by = (page: Page, id: string, name?: string) => page.locator(`[data-testid="${P}-mcp-app-${id}"]${name ? `[data-name="${name}"]` : ""}`);
+/** The "open" button of one tool. */
+const openOf = (page: Page, name: string, tool: string) => by(page, "open", name).and(page.locator(`[data-tool="${tool}"]`));
+const list = async (page: Page, name: string) => {
+  await by(page, "list", name).click();
+  await expect(by(page, "status", name)).toBeVisible();
+};
+/** The View: the document the proxy wrote into its inner iframe. */
+const view = (page: Page) => page.frameLocator(`[data-testid="${P}-mcp-app-frame"]`).frameLocator("iframe");
+
+test.describe("settings: MCP Apps of the saved connections", () => {
+  test.use({ seed: { ...boardSeed, mcpApps } });
+
+  test("nothing is asked of the center until a button is pressed; listing shows the tools and offers the UI only where there is one", async ({ page }) => {
+    await openCommon(page);
+    expect(await opNames(page)).toEqual([]);
+    await list(page, APPS);
+    await expect(by(page, "status", APPS)).toHaveAttribute("data-kind", "ok");
+    const tools = page.locator(`[data-testid="${P}-mcp-app-tool"][data-name="${APPS}"]`);
+    await expect(tools).toHaveCount((contract.tools.ok.tools as unknown[]).length);
+    await expect(tools.and(page.locator('[data-tool="show_counter"]'))).toHaveAttribute("data-kind", "ui");
+    // "open" is offered exactly for the tools shown as having a UI.
+    await expect(openOf(page, APPS, "show_counter")).toHaveCount(1);
+    const withUi = await tools.and(page.locator('[data-kind="ui"]')).evaluateAll((els) => els.map((e) => e.getAttribute("data-tool")));
+    expect(await by(page, "open", APPS).evaluateAll((els) => els.map((e) => e.getAttribute("data-tool")))).toEqual(withUi);
+    expect(withUi.length).toBeLessThan((contract.tools.ok.tools as unknown[]).length);
+
+    await list(page, PLAIN);
+    await expect(by(page, "status", PLAIN)).toHaveAttribute("data-kind", "ok");
+    await expect(page.locator(`[data-testid="${P}-mcp-app-tool"][data-name="${PLAIN}"]`)).toHaveCount(1);
+    await expect(by(page, "open", PLAIN)).toHaveCount(0);
+
+    await list(page, "broken");
+    await expect(by(page, "status", "broken")).not.toHaveAttribute("data-kind", "ok");
+    await expect(page.locator(`[data-testid="${P}-mcp-app-tool"][data-name="broken"]`)).toHaveCount(0);
+
+    const sent = await ops(page);
+    expect(sent.map((o) => o.op)).toEqual(["McpAppTools", "McpAppTools", "McpAppTools"]);
+    expect(sent.map((o) => (o.variables.target as { name: string }).name)).toEqual([APPS, PLAIN, "broken"]);
+  });
+
+  test("open shows the UI in the sandbox without calling a tool; run, the View's tool call and its link each need the user", async ({ page }) => {
+    await serveSandbox(page);
+    await openCommon(page);
+    await list(page, APPS);
+    await openOf(page, APPS, "show_counter").click();
+    const panel = by(page, "view");
+    await expect(panel).toHaveAttribute("data-ready", "true");
+    await expect(panel).toHaveAttribute("data-tool", "show_counter");
+    await expect(view(page).locator("#v")).toHaveText("-");
+    // Listing and opening called no tool.
+    expect(await opNames(page)).toEqual(["McpAppTools", "McpAppOpen"]);
+    expect((await ops(page))[1].variables.toolName).toBe("show_counter");
+
+    // Run (the user): origin USER, the result reaches the View.
+    await by(page, "args").fill('{"label":"a"}');
+    await by(page, "run").click();
+    await expect(view(page).locator("#v")).toHaveText("0");
+    await expect(by(page, "run-note")).toHaveText("実行した");
+    let sent = await ops(page);
+    expect(sent.map((o) => o.op)).toEqual(["McpAppTools", "McpAppOpen", "McpAppCallTool"]);
+    expect(sent[2].variables).toMatchObject({ appSessionId: contract.connection.appSessionId, name: "show_counter", arguments: { label: "a" }, origin: "USER" });
+
+    // The View asks for a tool: nothing is sent before the user answers, and a refusal sends nothing.
+    await view(page).locator("#inc").click();
+    await expect(by(page, "ask")).toHaveAttribute("data-kind", "tool");
+    await expect(by(page, "ask-detail")).toContainText('"by": 1');
+    expect(await opNames(page)).toHaveLength(3);
+    await by(page, "ask-no").click();
+    await expect(by(page, "ask")).toBeHidden();
+    await expect(view(page).locator("#v")).toHaveText("0");
+    expect(await opNames(page)).toHaveLength(3);
+
+    // Allowed: origin VIEW, the result goes back to the View.
+    await view(page).locator("#inc").click();
+    await expect(by(page, "ask")).toHaveAttribute("data-kind", "tool");
+    await by(page, "ask-yes").click();
+    await expect(view(page).locator("#v")).toHaveText("1");
+    sent = await ops(page);
+    expect(sent).toHaveLength(4);
+    expect(sent[3]).toMatchObject({ op: "McpAppCallTool", variables: { name: "increment", arguments: { by: 1 }, origin: "VIEW" } });
+
+    // A link of the View: shown to the user first, opened outside only after the consent.
+    await view(page).locator("#link").click();
+    await expect(by(page, "ask")).toHaveAttribute("data-kind", "link");
+    await expect(by(page, "ask-detail")).toHaveText("https://example.com/");
+    expect(await mock(page, (m) => JSON.stringify(m.calls).includes("https://example.com/"))).toBe(false);
+    await by(page, "ask-yes").click();
+    await expect.poll(() => mock(page, (m) => JSON.stringify(m.calls).includes("https://example.com/"))).toBe(true);
+
+    // Close: the app session is closed at the center, the iframe is gone.
+    await by(page, "close").click();
+    await expect(panel).toHaveCount(0);
+    await expect.poll(async () => (await opNames(page)).at(-1)).toBe("McpAppClose");
+    sent = await ops(page);
+    expect(sent.at(-1)!.variables).toMatchObject({ appSessionId: contract.connection.appSessionId });
+    expect(sent.filter((o) => o.op === "McpAppCallTool")).toHaveLength(2);
+  });
+
+  test("a session's settings ask for the session's connection", async ({ page }) => {
+    await page.goto("/");
+    await page.locator("[data-testid=session-settings-open][data-name=careery]").click();
+    await expect(page.getByTestId("settings-mcp-servers")).toBeVisible();
+    await page.getByTestId("settings-mcp-servers").fill(JSON.stringify(SERVERS, null, 2));
+    await page.locator(`[data-testid="settings-mcp-app-list"][data-name="${APPS}"]`).click();
+    await expect(page.locator(`[data-testid="settings-mcp-app-status"][data-name="${APPS}"]`)).toHaveAttribute("data-kind", "ok");
+    const sent = await ops(page);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].variables.target).toMatchObject({ session: "careery", name: APPS });
+  });
+});
+
+test.describe("settings: MCP Apps without a sandbox origin", () => {
+  test.use({ seed: { ...boardSeed, mcpApps: { ...mcpApps, sandboxUrl: "" } } });
+
+  test("open shows that the UI cannot be displayed here, and calls no tool", async ({ page }) => {
+    await openCommon(page);
+    await list(page, APPS);
+    await openOf(page, APPS, "show_counter").click();
+    await expect(by(page, "no-sandbox")).toBeVisible();
+    await expect(by(page, "view")).toHaveCount(0);
+    expect((await opNames(page)).filter((o) => o === "McpAppCallTool")).toEqual([]);
+  });
+});
+
+test.describe("settings: MCP Apps against a center without the API", () => {
+  test.use({ seed: boardSeed });
+
+  test("listing says the center does not support it", async ({ page }) => {
+    await openCommon(page);
+    await list(page, APPS);
+    await expect(by(page, "status", APPS)).toHaveAttribute("data-kind", "absent");
+    await expect(page.locator(`[data-testid="${P}-mcp-app-tool"]`)).toHaveCount(0);
+  });
+});

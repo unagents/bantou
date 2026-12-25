@@ -1,6 +1,6 @@
 // The Host side of an MCP App (docs/design/mcp-apps-host.md chapter 6), driven as a View would over an in-memory transport.
 // The Center's answers are the contract fixture (packages/center/test/fixtures/mcp-apps/contract.json).
-import { describe, test } from "bun:test";
+import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
