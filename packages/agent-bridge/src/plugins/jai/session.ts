@@ -9,6 +9,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { AttachmentRef, ClientRef, ConversationEventBody } from "../../runtime/events.ts";
 import type { NormalizedOutput } from "../../runtime/normalize.ts";
+import { createEventBuilder } from "../../runtime/event-build.ts";
 import type { JaiUsageReport } from "./context-usage.ts";
 import { jaiEventShape } from "./event-shape.js";
 import { createJaiNormalizer, type JaiNormalizer } from "./normalizer.js";
@@ -143,8 +144,9 @@ export function createJaiSession(o: JaiSessionOptions): JaiSession {
     state = next;
     o.onStateChange?.(next, prev);
   };
+  const eventBuilder = createEventBuilder({ now, sessionId: () => sessionId ?? "" });
   const pushEvent = (body: ConversationEventBody) => {
-    o.emit([{ type: "event", event: { ...body, at: now(), sessionId: sessionId ?? "" } } as NormalizedOutput]);
+    o.emit([eventBuilder.ev(body)]);
   };
   const rememberSessionId = (id: string) => {
     if (!id || id === sessionId) return;
