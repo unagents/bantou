@@ -130,6 +130,19 @@ export function refreshClaudeCatalog(opts: { env?: NodeJS.ProcessEnv; now?: () =
     }
   })();
 }
+/** 初回の一覧の取得を待つ上限（ms）。本物の claude での取得は 2 秒前後。 */
+export const CLAUDE_CATALOG_FIRST_WAIT_MS = 4000;
+/**
+ * まだ Claude の一覧を取れていない間だけ、進行中の取得を上限つきで待つ（#160）。
+ * 画面は一覧を開いた時に 1 回だけ読むので、待たないと起動後の初回が固定の一覧のまま残る。取得済み・取得が走っていない時は待たない。
+ */
+export async function settleFirstClaudeCatalog(ms: number = CLAUDE_CATALOG_FIRST_WAIT_MS): Promise<void> {
+  const p = claudeInflight;
+  if (!p || live.has("claude")) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([p, new Promise<void>((r) => { timer = setTimeout(r, ms); })]);
+  clearTimeout(timer);
+}
 /** test 用: 取り直しの覚えを消す。 */
 export function resetCatalogsForTest(): void { live.clear(); codexAt = 0; codexInflight = null; claudeAt = 0; claudeInflight = null; claudeSource = null; setJaiModelsReaderForTest(null); }
 /** test 用: 取り直しの完了を待つ。 */

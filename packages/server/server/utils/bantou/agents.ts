@@ -5,6 +5,8 @@ import { defaultExecutableResolveDeps, findInPath } from "@agent-hand/bantou-age
 import { createBuiltinRegistry, type BuiltinRegistryOptions } from "@agent-hand/bantou-agent-bridge/plugins";
 import type { AgentDeps, AgentRegistry, CliProcess, ProbeResult, RunErrorCode } from "@agent-hand/bantou-agent-bridge/runtime";
 import { CAPABILITY_LABEL_MAX_LENGTH, CAPABILITY_MAX_AGENTS, CAPABILITY_MAX_MODELS, isValidModelId, isValidPluginId, type WorkerCapabilities } from "@agent-hand/bantou-protocol";
+import { claudeCatalogWithModelList, type ClaudeExtendedCatalog } from "@agent-hand/bantou-agent-bridge/plugins/claude";
+import { stripNpxEnv } from "./child-env";
 import { DEFAULT_AGENTS_ALLOWED, type Config } from "./config";
 
 /** probe を取り直す間隔（ms）。probe は重いので、答える度には行わない。 */
@@ -79,6 +81,11 @@ export interface AgentHostOptions {
   intervalMs?: number;
   /** 時計（テスト用）。 */
   now?: () => number;
+  /**
+   * claude 本体からモデルの一覧を取るか（#160）。省略時は、組み込みの registry（`registry` を渡さない時）だけ取る。
+   * false = 取らない（固定の一覧だけ）。object = 取る（テストで偽の実行 file・待つ上限を渡す）。
+   */
+  claudeModelList?: false | { claudePath?: string; prefixArgs?: string[]; timeoutMs?: number };
 }
 
 /** config.session.claude（実行 file を決める口）を、実際にある file にする。無ければ null（probe は executable_missing）。 */
@@ -110,6 +117,34 @@ export function createAgentHost(o: AgentHostOptions): AgentHost {
     log(msg);
   };
 
+  // claude 本体から取ったモデルの一覧（#160）。取れた時だけ入る。無い間は manifest の固定の一覧を使う
+  const live = new Map<string, ClaudeExtendedCatalog["catalog"]>();
+  const catalogOf = (id: string) => live.get(id) ?? registry.manifest(id).catalog;
+  const listOpt = o.claudeModelList ?? (o.registry ? false : {});
+  let listing = false;
+  /** 取得は agent-bridge の口に任せる（失敗・時間切れでも投げず、固定の一覧が残る）。取れるまで probe の度に試す。 */
+  const fetchClaudeModels = async (): Promise<void> => {
+    if (listOpt === false || listing || stopped || live.has("claude")) return;
+    listing = true;
+    try {
+      const fixed = registry.manifest("claude").catalog;
+      if (!fixed) return;
+      const env = { ...stripNpxEnv(process.env), ...config.session.env };
+      const path = listOpt.claudePath ?? (await resolveClaude(claudePath, env));
+      if (!path) return;
+      const cwd = await access(config.workspace).then(() => config.workspace, () => process.cwd());
+      const r = await claudeCatalogWithModelList(
+        { claudePath: path, cwd, env, ...(listOpt.prefixArgs ? { prefixArgs: listOpt.prefixArgs } : {}) },
+        { fixed, logger: { warn: (m) => noteOnce(`cl:${m}`, clip(m, 300)) }, ...(listOpt.timeoutMs !== undefined ? { timeoutMs: listOpt.timeoutMs } : {}) },
+      );
+      if (!r.extraError && !stopped) live.set("claude", r.catalog);
+    } catch (e) {
+      log(`claude のモデル一覧の取得に失敗（固定の一覧を使う）: ${e instanceof Error ? clip(e.message, 100) : "error"}`);
+    } finally {
+      listing = false;
+    }
+  };
+
   const probeAll = async (): Promise<void> => {
     if (probing) return; // 遅い probe に次の probe を重ねない
     probing = true;
@@ -122,6 +157,7 @@ export function createAgentHost(o: AgentHostOptions): AgentHost {
         if (!inst) { inst = registry.create(id, deps); instances.set(id, inst); }
         const r = await inst.probe({ platform: process.platform, env: { ...process.env, ...config.session.env } });
         if (!stopped) probes.set(id, { r, at: now() });
+        if (id === "claude" && r.available) await fetchClaudeModels();
       } catch (e) {
         // probe の失敗で server は止めない
         log(`agent の probe に失敗（使えない物として扱う）: id=${id} ${e instanceof Error ? clip(e.message, 100) : "error"}`);
@@ -155,7 +191,7 @@ export function createAgentHost(o: AgentHostOptions): AgentHost {
       const all = [...registry.ids()].sort().filter(isValidPluginId);
       const agents = all.slice(0, CAPABILITY_MAX_AGENTS).flatMap((id) => {
         if (!state(id).available) return [];
-        const cat = registry.manifest(id).catalog;
+        const cat = catalogOf(id);
         const seen = new Set<string>();
         const valid = (cat?.models ?? []).filter((x) => {
           if (!isValidModelId(x.id) || x.label.length === 0 || seen.has(x.id)) return false;
@@ -176,7 +212,7 @@ export function createAgentHost(o: AgentHostOptions): AgentHost {
     check(pluginId, modelId, opts) {
       const s = state(pluginId);
       if (!s.available) return { ok: false, code: s.code, message: `${pluginId} は使えない: ${s.text}` };
-      const cat = registry.manifest(pluginId).catalog!;
+      const cat = catalogOf(pluginId)!;
       if (modelId === undefined) {
         if (opts.requireModel) return { ok: false, code: "model_required", message: `${pluginId} の launch には modelId が要る（省略は推奨のモデルにならない。明示で選ぶ）` };
         return { ok: true, pluginId };
