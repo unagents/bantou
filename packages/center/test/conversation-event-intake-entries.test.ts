@@ -18,7 +18,6 @@ import { createProcessGuard, lockFileIn } from "../src/conversation/process-guar
 import { createClaudeConversation } from "../src/agents/claude/conversation.js";
 import { createCodexConversation } from "../src/agents/codex/conversation.js";
 import { createJaiConversation } from "../src/agents/jai/conversation.js";
-import { jaiLaunchArgs } from "../src/agents/jai/launch.js";
 
 const ROOT = mkdtempSync(join(fileURLToPath(new URL("./", import.meta.url)), ".tmp-event-intake-entries-"));
 const FAKE_CLAUDE = fileURLToPath(new URL("./fixtures/fake-claude-supervisor.mjs", import.meta.url));
@@ -68,7 +67,7 @@ function setup(kind: Kind) {
   const sup: ConversationSupervisor =
     kind === "claude" ? createClaudeConversation({ ...common, env: { ...process.env }, overrides: { claudePath: process.execPath, prefixArgs: [FAKE_CLAUDE] } })
     : kind === "codex" ? createCodexConversation({ ...common, env: { ...process.env, CODEX_HOME: join(base, "home") }, overrides: { codexPath: process.execPath, codexPrefixArgs: [FAKE_CODEX] } })
-    : createJaiConversation({ ...common, env: { ...process.env, FAKE_MODE: "normal" }, launch: { command: "jai-tui-not-used", args: jaiLaunchArgs({ agent: "ag-1", model: "jai-a" }) }, overrides: { jaiPath: process.execPath, jaiPrefixArgs: [FAKE_JAI] } });
+    : createJaiConversation({ ...common, env: { ...process.env, FAKE_MODE: "normal" }, launch: { command: "jai-tui-not-used", options: { kind: "jai", start: { agent: "ag-1", model: "jai-a" } } }, overrides: { jaiPath: process.execPath, jaiPrefixArgs: [FAKE_JAI] } });
   sups.push(sup);
   const stored = () => real.page("sess", { latest: true }, 200).events as unknown as Stamped[];
   return { sup, pushed, partials, stored };
