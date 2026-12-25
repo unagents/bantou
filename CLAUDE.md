@@ -32,6 +32,7 @@
 - `docs/protocol.md`: work session と bantou のメッセージ仕様。
 - `docs/handoff.md`: 開発引き継ぎメモ（Lessons 節を含む）。
 - `packages/server/README.md`: bantou-server の概要。
+- `docs/ops/install-layout.md`: Server と Center の設置契約（実行 user `bantou`、HOME は `/opt/bantou/server` と `/opt/bantou/center`）・移行・rollback・実装が要る箇所。
 
 ## publish 方針（確定事項）
 

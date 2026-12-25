@@ -26,7 +26,7 @@ bun run --cwd packages/center dev --config ~/.config/bantou/center.json   # node
 ./packages/center/dist-bin/bantou-center --config ~/.config/bantou/center.json
 ```
 
-`--config` の既定は `~/.config/bantou/center.json`。
+`--config` の既定は `~/.config/bantou/center.json`。Linux の host で常駐させる時は既定に頼らず `--config` を明示する（配置は `docs/ops/install-layout.md`。Center HOME は `/opt/bantou/center`）。
 
 ```
 bantou-center [--config <path>] [--transport stdio|http] [--port <n>] [--bind <addr>]

@@ -2,6 +2,8 @@
 
 設計: `docs/design/center-graphql-server.md`（決定 1〜9、2.2、2.4、2.7、2.8）。この文書は手順と、移行で何が起きるかだけを書く。
 
+**Linux の host で Center を常駐させる時の配置（実行 user `bantou`、Center HOME `/opt/bantou/center`、Server とは HOME・状態・`.claude` を分ける）は `docs/ops/install-layout.md`。** この文書の `~/.local/share/bantou/` は、Mac で login している利用者の HOME の下を指す（形 (a)・(b) の Mac の配置。設置契約の対象外で、そのまま残す）。
+
 **実機で未確認の事は「確かめる事」の節に手順を書いてある。** launchd の登録・常駐への切り替え・app の更新をまたぐ動きは、実機で確かめてから使う。
 
 ## 2 つの形
