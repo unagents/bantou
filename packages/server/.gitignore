@@ -6,3 +6,4 @@ node_modules
 .nuxt
 .data
 protocol
+bin/jai-session.mjs
