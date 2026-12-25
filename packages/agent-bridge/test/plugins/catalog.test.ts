@@ -11,7 +11,8 @@ const SYNTH = { schemaVersion: 1, recommendedModelId: "synthetic-fixture-a", mod
 
 describe("fixed catalogs", () => {
   it("claude", () => {
-    assert.deepEqual(claudeCatalog.models.map((m) => [m.id, m.label, m.value]), [["sonnet", "Sonnet", "sonnet"], ["opus", "Opus", "opus"], ["haiku", "Haiku", "haiku"]]);
+    // 版つきの実 ID の行は model-list.test.ts で見る。ここは通称・default の行（保存済みの値を解くために残す。#160）
+    assert.deepEqual(claudeCatalog.models.filter((m) => !m.id.startsWith("claude-")).map((m) => [m.id, m.label, m.value]), [["sonnet", "Sonnet", "sonnet"], ["opus", "Opus", "opus"], ["haiku", "Haiku", "haiku"], ["fable", "Fable", "fable"], ["default", "Default", "default"]]);
     assert.equal(claudeCatalog.recommendedModelId, "sonnet");
   });
   it("codex", () => {
