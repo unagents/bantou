@@ -17,7 +17,7 @@
 - HOME・状態・`.claude` は Server と Center で分ける。片方の dir をもう片方が読み書きしない。
 - 人の login 用 user の HOME（`/home/<人>`）は使わない。binary・設定・状態・認証・log のどれも置かない。
 - user unit + linger は使わない（`docs/ops/server-install.md` 1 章と同じ理由）。
-- 親の `/opt/bantou` は `root:root` `755` で先に作る。`/opt/bantou/server` と `/opt/bantou/center` は `bantou` の所有で `750`。
+- 親の `/opt/bantou` は `bantou` の所有（`bantou:bantou` `755`）で、`bantou` が直下に書き込める。所有を変えるのは `/opt/bantou` の 1 つだけで、再帰しない（`chown -R` を使わない）。`/opt/bantou/server` と `/opt/bantou/center` は `bantou` の所有で `750` のまま、HOME・状態・`.claude` の分離は変えない。
 - OS の user `bantou` の passwd 上の HOME は 1 つしか持てない。`/opt/bantou/server` にする。Center は unit の `Environment=HOME=/opt/bantou/center` で明示する（Center のサービスモードは HOME と PATH の明示を求め、login shell にも passwd にも問い合わせない。`packages/center/src/service-mode.ts`）。
 - 対象は Linux の host の常駐。Mac の配置（`docs/ops/center-server.md` の形 (a)・(b)、`~/.local/share/bantou/`）は対象外で、今のまま。macOS の Server（LaunchDaemon）の HOME は未決（9 章）。
 
@@ -105,7 +105,11 @@ HOME と `.claude` を分けるので、次は Server と Center で別々に用
 | JAI の SDK | — | `${XDG_DATA_HOME:-~/.local/share}/bantou/jai-sdk/<版>/` = `/opt/bantou/center/.local/share/bantou/jai-sdk/<版>/`（`packages/center/README.md`） |
 | skills | `/opt/bantou/server/.claude/skills` | `/opt/bantou/center/.claude/skills`（6 章） |
 
-## 5. 今の host の配置（2026-12-25 に読み取りで確かめた 1 台）
+## 5. 今の host の配置（1 台。移行前の記録と、移行後の現状）
+
+### 移行前の記録（2026-12-25、07:41 UTC の移行より前に読み取りで確かめた物）
+
+下の表と箇条書きは移行前の配置で、今の配置ではない。6 章の手順の「今」もこの配置を指す。
 
 | service | unit | 実行 user | HOME | 主な path |
 |---|---|---|---|---|
@@ -113,9 +117,16 @@ HOME と `.claude` を分けるので、次は Server と Center で別々に用
 | bantou-center | **user unit**（`~/.config/systemd/user/`、`WantedBy=default.target`） | `vagrant`（人の user） | `/home/vagrant` | binary `/home/vagrant/.local/opt/bantou-center/current/bantou-center`、`--config /home/vagrant/.local/state/bantou-center/center.json` |
 | skillvol-agent | system unit | `bantou` | `/opt/bantou-server`（`Environment=HOME`） | `WorkingDirectory=/opt/bantou-server/skillvol-agent`、`PYTHONPATH`・`FUSE_LIBRARY_PATH` も同じ dir の下 |
 
-- `/opt/bantou` はまだ無い（`/opt/bantou/.claude/skills` も無い）。
+- 移行前は `/opt/bantou` が無かった（`/opt/bantou/.claude/skills` も無かった）。
 - `server-install.md` の旧既定（`/home/bantou`）で設置した host は、下の手順の `/opt/bantou-server` を `/home/bantou` に読み替える。
 - `bantou` の所有の dir の中（`config.json`、`.claude`、SkillVol の mount の指定）は、`vagrant` からは読めず確かめていない（9 章）。
+
+### 移行後の現状（2026-12-25 08:33 UTC に読み取りで確かめた物）
+
+- HOME の分離: `bantou-server` は system unit・`User=bantou`・`HOME=/opt/bantou/server`・`CLAUDE_CONFIG_DIR=/opt/bantou/server/.claude`。`bantou-center` は system unit（`/etc/systemd/system/bantou-center.service`）・`User=bantou`・`HOME=/opt/bantou/center`・`CLAUDE_CONFIG_DIR=/opt/bantou/center/.claude`。どちらも active。`vagrant` の user unit の `bantou-center` は disabled で動いていない。
+- 親: `/opt/bantou` は `bantou:bantou` `755`。`/opt/bantou/server` と `/opt/bantou/center` は `bantou:bantou` `750`。
+- SkillVol: `/opt/bantou/.claude/skills` に mount が在る（`findmnt` で SOURCE `SkillVol`、`fuse`）。`skillvol-agent` は再起動していない（Main PID と起動の時刻 2026-12-24 01:02:32 UTC が移行前と同じ）。unit の path は `/opt/bantou-server`（今は `/opt/bantou/server` への symlink）のまま。mount の中は `vagrant` からは読めず、`SKILL.md` の見え方はこの読み取りでは確かめていない。
+- 未完: JAI の会話の再開。上の 3 行とは別で、まだ済んでいない。
 
 ## 6. 移行（承認の後。停止を伴う）
 
@@ -123,7 +134,7 @@ HOME と `.claude` を分けるので、次は Server と Center で別々に用
 
 1. 止める前に記録する: 両 unit の `systemctl cat`、`server.json` の `server_id`、Center の `center-id`、desktop から見えている session の一覧、`findmnt` の SkillVol の mount。
 2. 止める: Center（`systemctl --user stop bantou-center` を `vagrant` で。`disable` もする）→ `sudo systemctl stop bantou-server skillvol-agent`。`bantou` の process が残っていない事を `pgrep -u bantou` で見る。
-3. 親を作る: `sudo install -d -o root -g root -m 755 /opt/bantou`。
+3. 親を作る: `sudo install -d -o bantou -g bantou -m 755 /opt/bantou`（`bantou` の所有。既に `root` の所有で在る時は `sudo chown bantou:bantou /opt/bantou`。`-R` は付けない）。
 4. Server: `sudo mv /opt/bantou-server /opt/bantou/server`（同じ file system なら rename で、所有・mode・中身は変わらない）。passwd の HOME を合わせる: `sudo usermod -d /opt/bantou/server bantou`（`-m` は付けない。`install-service.sh` は既存 user の HOME が `--home` と違うと止まる）。
 5. Server の unit: `install-service.sh --home /opt/bantou/server --version <今の版>` を流し直す（unit の path が全部替わる）。雛形に無い行（5 章の `EnvironmentFile`）は流し直すと消えるので、drop-in（`/etc/systemd/system/bantou-server.service.d/`）へ新しい path で移す。`config.json` の中に旧 path の絶対 path（`workspace`、`session.env` など）が在れば直す。
 6. Center: `sudo install -d -o bantou -g bantou -m 750 /opt/bantou/center`。binary の dir（`.local/opt/bantou-center`）と状態 dir（`.local/state/bantou-center`）を `/home/vagrant` から写し（`sudo cp -a` の後 `sudo chown -R bantou:bantou /opt/bantou/center`）、**元は消さずに残す**（rollback 用）。`center.json` と状態の file の中の `/home/vagrant` の絶対 path（`workspace`、`logDir`、`remoteControl.claude`、project の dir、session の作業 dir）を洗い出して直す。project の作業 dir が人の HOME に在る時は、`bantou` が読み書きできる場所へ移すかを project ごとに決める（9 章）。
@@ -144,7 +155,7 @@ HOME と `.claude` を分けるので、次は Server と Center で別々に用
 
 | 箇所 | 今 | 要る変更 |
 |---|---|---|
-| `packages/server/scripts/install-service.sh:53-54` | 既定の HOME が `/home/$USER_NAME`（macOS は `/Users/$USER_NAME`） | Linux の既定を `/opt/bantou/server` に。親 `/opt/bantou` を作る |
+| `packages/server/scripts/install-service.sh:53-54` | 既定の HOME が `/home/$USER_NAME`（macOS は `/Users/$USER_NAME`） | Linux の既定を `/opt/bantou/server` に。親 `/opt/bantou` を `bantou` の所有（`755`、非再帰）で作る |
 | `packages/server/scripts/install-service.sh:103` | 既存 user の HOME が違うと止まる | 旧 HOME からの移行（`usermod -d` と dir の移動）を案内するか、移行の mode を足す |
 | `packages/server/scripts/service/bantou-server.service.in` | `@HOME@` の置換だけ。path の変更は不要 | 実機に在る `EnvironmentFile`（oauth-token.env）を雛形か drop-in の手順に入れるかを決める |
 | Center の Linux 用 unit・installer | develop に無い。実機の unit の頭は `packages/center/linux/center-linux.sh` と `docs/ops/center-linux.md` を指すが、どちらも develop に無い | 3 章の形（system unit、`User=bantou`、`/opt/bantou/center`）で作る／develop へ入れる。今の物は人の HOME の user unit を作る |
