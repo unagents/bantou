@@ -39,7 +39,7 @@ export function buildHeaders(conn: McpConnection, secret: string | undefined, id
   return h;
 }
 
-function classify(e: unknown, StreamableHTTPError: new (...a: never[]) => Error & { code?: number }, McpError: new (...a: never[]) => Error & { code?: number }): { kind: ProbeKind; httpStatus?: number } {
+export function classify(e: unknown, StreamableHTTPError: new (...a: never[]) => Error & { code?: number }, McpError: new (...a: never[]) => Error & { code?: number }): { kind: ProbeKind; httpStatus?: number } {
   if (e instanceof StreamableHTTPError) {
     const code = typeof e.code === "number" ? e.code : undefined;
     const httpStatus = code !== undefined && code > 0 ? code : undefined;
