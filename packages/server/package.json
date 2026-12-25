@@ -1,6 +1,6 @@
 {
   "name": "bantou",
-  "version": "0.15.1",
+  "version": "0.15.3",
   "description": "Remote session and remote cap launcher server for bantou-desktop",
   "license": "MIT",
   "repository": {
@@ -18,9 +18,10 @@
     "protocol"
   ],
   "scripts": {
-    "build": "node scripts/copy-protocol.mjs && node scripts/gen-instructions.mjs && nuxt build",
-    "dev": "node scripts/copy-protocol.mjs && node scripts/gen-instructions.mjs && nuxt build && node bin/bantou.mjs",
-    "prepack": "node scripts/copy-protocol.mjs && node scripts/gen-instructions.mjs && nuxt build",
+    "build:jai-session": "node scripts/build-jai-session.mjs",
+    "build": "node scripts/build-jai-session.mjs && node scripts/copy-protocol.mjs && node scripts/gen-instructions.mjs && nuxt build",
+    "dev": "node scripts/build-jai-session.mjs && node scripts/copy-protocol.mjs && node scripts/gen-instructions.mjs && nuxt build && node bin/bantou.mjs",
+    "prepack": "node scripts/build-jai-session.mjs && node scripts/copy-protocol.mjs && node scripts/gen-instructions.mjs && nuxt build",
     "check:no-jai-sdk": "node ../agent-bridge/scripts/jai/check-no-jai-sdk.mjs bin .output protocol",
     "test": "node ../../scripts/test-guard/run.mjs node --import tsx --test --test-timeout=60000 \"test/**/*.test.ts\"",
     "typecheck": "nuxt prepare && tsc --noEmit -p tsconfig.json"

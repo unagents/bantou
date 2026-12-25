@@ -872,3 +872,208 @@ Resume notes for the session developing bantou (compact / session switch).
   - 変更 file（この追記の commit）: `packages/server/server/utils/bantou/agents.ts`、`packages/server/test/server/utils/bantou/agents-claude-model-list.test.ts`（新規）、`packages/server/test/server/utils/bantou/daemon.test.ts`、`packages/center/src/agent-catalogs.ts`、`packages/center/src/graphql/resolvers/query.ts`、`packages/center/test/claude-model-list-first-wait.test.ts`（新規）、`docs/handoff.md`。
   - 再開の手順: 1) `gh pr view 161 --repo unagents/bantou --json isDraft,mergeable,headRefOid,statusCheckRollup` で PR と CI を読む。2) `git -C wt-bt-claude-list-160 log -3 --format='%h %s'` と照らす。3) 上の「未実施・未確認」から、sam の指示の在る物を進める。
 - 追記（2026-12-25、CI と ready 化。最新の状態。直前の追記の「この commit の CI」は未確認、を置き換える）: commit 5e6aba74（親 8c0a4216）を通常の push 済み。PR #161 の head 5e6aba74 で CI の 4 件（center / contracts / screens / server）は pass（run 51731149371）。その後 `gh pr ready 161` を行い、PR は ready・OPEN・MERGEABLE、base develop（Draft へ戻す時は `gh pr ready 161 --undo`）。この追記の commit（文書だけ）の後の CI は未確認。merge・リリース・203 の再起動はしていない。未実施・未確認の残りは直前の追記のとおり（desktop の画面での表示、足された値での session / worker の実起動、`--model default` の実測、取得が 4000ms を超えた時の画面側の取り直し、bun の組の失敗の名前の全件照合、pid 13654、Kuroco 版の扱い）。sam-http への報告はこの追記の後に送る（送信の成否はこの文書に書いていない）。
+### 追記 38（2026-12-24）: #131 server の npm package へ JAI の実行子を同梱（BT-B。最新の状態。追記 37 までとは別の作業）
+
+- 対象: Issue #131（親 #130）。branch `fix/server-jai-pack`、worktree `wt-server-jai-pack`（基点 develop e3b57eec。A の `fix/server-jai-worker` と同じ基点）。A の registry・Worker・実行経路は触っていない。
+- 実施内容:
+  - `packages/server/scripts/build-jai-session.mjs`（新規）: agent-bridge の `build:jai-session` と同じ入口（`packages/agent-bridge/scripts/jai/build-jai-session.mjs`）へ出力先を渡し、`packages/server/bin/jai-session.mjs` を作る。`build` / `dev` / `prepack` の先頭で流す。出力は `.gitignore`。build に bun が要る。
+  - `packages/server/bin/jai-entry.mjs`（新規）+ `bin/bantou.mjs`: 常駐本体の枝で、自分の `binDir` から `bin/jai-session.mjs` の絶対 path を決め、内部用の env `BANTOU_JAI_SESSION_ENTRY` に入れる。外から渡された値は使わない（在れば上書き、entry が無ければ消す）。
+  - server の版を 0.15.1 → 0.15.2（`packages/server/package.json` と `bun.lock`）。
+  - 文書: `docs/ops/server-install.md` の末尾に「JAI の実行子を server 単独の npm 配布で届ける」の節（版・検査・公開の手順、SDK 0.2.0 の配置、npx / service の更新、JAI の有効化、切戻し）。`packages/server/README.md` に 1 行。
+- 確認できた事実（2026-12-24、作業 host、node 24.16.0・bun 1.3.13）:
+  - `npm pack` の `bantou-0.15.2.tgz` は 544 file、`package/bin/jai-session.mjs` が 1 件（20.1kB）。開いた package の `bin/bantou.mjs --version` は 0.15.2。
+  - 開いた package の `applyJaiSessionEntry` は絶対 path を返し、外から入れた `BANTOU_JAI_SESSION_ENTRY` を上書きした。
+  - SDK の無い HOME で `bin/jai-session.mjs` に start を渡すと、`cause: sdk_missing` の error と end を返して exit 1。
+  - `check-no-jai-sdk.mjs <tgz>` は OK（exit 0。SDK が手元に無いので名前・module の path だけの検査）。`.github/smoke/check-artifact.mjs <開いた dir>` は「秘密と非公開の SDK は無い（544 file）」（exit 0）。`npm run check:no-jai-sdk` は OK（3 件）。
+  - `node --import tsx --test` で `jai-pack.test.ts` と `default-config.test.ts` の 6 件が pass。`npm run typecheck` は `error TS` が 0 行。`bun install --frozen-lockfile` は no changes。
+  - npm の `bantou` の `latest` は 0.15.1（`npm view`）。
+- 変更 file: `bun.lock`、`docs/ops/server-install.md`、`docs/handoff.md`（この追記）、`packages/server/.gitignore`、`packages/server/README.md`、`packages/server/bin/bantou.mjs`、`packages/server/bin/jai-entry.mjs`、`packages/server/bin/jai-entry.d.mts`、`packages/server/package.json`、`packages/server/scripts/build-jai-session.mjs`、`packages/server/test/server/utils/bantou/jai-pack.test.ts`。
+- 未実施・未検証: server の test 全体（`npm test`）と CI／npm への公開／初回の対象 host を含む実 host での更新・SDK の配置・Project の鍵の配置・JAI の起動／常駐本体が `BANTOU_JAI_SESSION_ENTRY` を読んで worker を起こす経路（A の branch）／`npm publish --tag next` による段階の配布と `dist-tag` による切戻し（code を読んだだけの案）／SDK が在る host での `check-no-jai-sdk` の中身の検査。
+- 残作業・阻害要因: A の branch との合流・最終受入・後始末は A の担当。版 0.15.2 が develop に入ると、次の desktop の release が server も公開する（`release.sh`）。A 側でも版を上げていれば合流の時に揃える。
+- この追記の commit の扱い: `fix/server-jai-pack` を push し、`fix/server-jai-worker` 向けの子 PR を作り、#130 に SHA と未検証の内容を書く。その結果（PR 番号・SHA）はこの文書には書き足さない。下の手順 1 で読み取る。
+- 再開の手順: 1) `git ls-remote --heads origin fix/server-jai-pack fix/server-jai-worker develop` と `gh pr list --repo unagents/bantou --head fix/server-jai-pack --state all`、#130 のコメントを見る。2) pack の実物を見直す時は `packages/server` で `npm pack --pack-destination <dir>` の後、`docs/ops/server-install.md` の該当節の検査を上から流す。3) 公開と 初回の対象 host の切替は Sam の指示を待つ。
+
+### 追記 39（2026-12-24）: #131 追記 38 の後の確かめ（BT-B。最新の状態。追記 38 の「未実施・未検証」のうち server の test 全体と CI の行を置き換える）
+
+- 対象: 追記 38 と同じ（branch `fix/server-jai-pack`、worktree `wt-server-jai-pack`、子 PR #132、base `fix/server-jai-worker`）。code は追記 38 の commit 7c937d32 から変えていない。
+- 確認できた事実:
+  - `packages/server` で `npm test`（全体）: tests 508、pass 507、fail 0、skipped 1、exit 0（作業 host、node 24.16.0）。
+  - PR #132 に CI は自動では付かない。`.github/workflows/pr-checks.yml` の `pull_request` は `branches: [develop]` だけで、`.github/workflows/package-smoke.yml` は `workflow_dispatch` だけ。base が `fix/server-jai-worker` の子 PR では走らない。
+  - push 済みの中身の読み戻し: origin の branch は手元の HEAD と一致、PR #132 は OPEN・MERGEABLE、変更は `packages/server`（bin・scripts・test・package.json・README・.gitignore）と `docs/`・`bun.lock` だけ。
+- 実施内容: この追記を commit して push し、その SHA に対して `pr-checks.yml` と `package-smoke.yml` を `gh workflow run --ref fix/server-jai-pack` で手動起動する。結果はこの文書には書き足さない（下の手順 1 で読み取る。#130 のコメントにも書く）。
+- 変更 file: `docs/handoff.md`（この追記）。
+- 未実施・未検証: 追記 38 の残り（npm への公開／実 host での更新・SDK と鍵の配置・JAI の起動／常駐本体が `BANTOU_JAI_SESSION_ENTRY` を読んで worker を起こす経路／`--tag next` と `dist-tag` の案／SDK が在る host での `check-no-jai-sdk` の中身の検査）。
+- 残作業・阻害要因: 追記 38 と同じ（合流・最終受入・後始末は A）。
+- 再開の手順: 1) `gh run list --repo unagents/bantou --branch fix/server-jai-pack --limit 10` で手動起動した run の結果を見る。失敗なら `gh run view <id> --log-failed`。2) 以降は追記 38 の再開の手順。
+
+### 追記 40（2026-12-24）: #130 server で既存の JAI Worker を起こす経路と、#131 の合流・fixture 受入（BT-A。最新の状態。追記 38・39 の「未実施・未検証」のうち、常駐本体が entry を読んで worker を起こす経路・合流後の test 全体と CI の行を置き換える）
+
+- 対象: Issue #130（子 #131）。branch `fix/server-jai-worker`、worktree `wt-a-server-jai-worker`（共通作業 root の管理用 bare repo `bantou.git` から作成。基点 develop e3b57eec）。
+- 実施内容:
+  - 8c89095c: `packages/server/server/utils/bantou/agents.ts` で、既存の `createJaiPlugin` と `nodeJaiSessionLaunch` を既存の registry に載せた。entry は常駐本体の env `BANTOU_JAI_SESSION_ENTRY`（絶対 path で file が在る時だけ）。無ければ JAI を載せない（server は起きる）。新しい loader・SDK client・常駐 process は作っていない。wire・設定項目は足していない（`agents.allowed` の既定は claude だけのまま）。test は `packages/server/test/server/utils/bantou/agents-jai.test.ts`（7 件）。
+  - e8d4055b: 子 PR #132（`fix/server-jai-pack`、f5abd747）を merge した（server 0.15.2、`bin/jai-session.mjs` の同梱、配備文書）。
+  - この追記の commit: `docs/ops/server-install.md` の JAI の節を合流後の状態に直し、対象 host の識別を一般化した。追記 38 の同じ識別も一般化した。
+- 確認できた事実（作業 host、node 24.16.0・bun 1.3.13）:
+  - 合流後の `packages/server`: typecheck は error 0。test 全体は tests 515、pass 514、fail 0、skipped 1、exit 0。
+  - CI（e8d4055b に手動起動）: pr-checks は success。package-smoke は linux-server が success、macos-apps はこの追記の時点で実行中（結果は下の手順 1 で読む）。
+  - pack の実物（e8d4055b から `npm pack`。`bantou-0.15.2.tgz`、SHA-256 af076009df8d73cd2e2aa573241ad610bc9ff244c9dc74d83c33d1fe7ea4b3d8。作業 host の一時 dir に在り、消えていれば作り直す）を開いて起こし、偽の SDK・偽の鍵で次を見た。どの場合も、外から渡した entry は使われず、鍵と SDK の path は log に出ない。
+    - SDK・鍵なしで `jai` を許可: server-info の `agents` に `jai` は載らない。`jai` 指定の launch は `unknown-plugin` で断る。
+    - 偽の SDK と鍵あり・`jai` を許可: `jai` が model の一覧つきで載る。一覧に無い model は `unknown-model` で断る。一覧に在る model は同梱の entry で起き、`status=failed` の report で終わり、server は残る（実行子の残りなし）。
+    - 偽の SDK と鍵あり・`jai` を許可しない: 載らない。launch は `unknown-plugin` で断る。
+  - Bun 依存: bun が要るのは `build` / `dev` / `prepack` だけ。CI（pr-checks・package-smoke）と `packages/desktop/scripts/release.sh` は元から bun を使う。package の `files` は `bin`・`.output`・`protocol`、`engines` は node >=22 で、npx で動かす host に bun は要らない。
+  - npm の `bantou` は 0.15.1（`latest`）。0.15.2 は未公開。
+- 変更 file（develop との差）: `packages/server/server/utils/bantou/agents.ts`、`packages/server/test/server/utils/bantou/agents-jai.test.ts`、#131 の分（`packages/server` の bin・scripts・package.json・README・.gitignore・`jai-pack.test.ts`、`bun.lock`）、`docs/ops/server-install.md`、`docs/handoff.md`。
+- 未実施・未検証:
+  - 実 SDK 0.2.0・実鍵での JAI の実応答（#130 の 3.2）。この作業 host に SDK・鍵は無く、隔離 server と対象 host の接続情報も受け取っていない。上の受入は全部 fixture（偽の SDK）で、実 SDK の成功とは別。
+  - npm への公開、対象 host の更新・SDK と鍵の配置・稼働確認・切戻しの実演。`--tag next` と `dist-tag` の案は code を読んだだけ。
+  - desktop からの remote Worker 起動での JAI 指定（実機）。停止・再開の実機の試し。
+  - SDK が在る host での `check-no-jai-sdk` の中身の検査。
+- 残作業・阻害要因: 実 JAI 受入と公開・配備には、隔離 server か対象 host への接続方法、SDK の取得元、Project の鍵の受け渡し、npm の公開権限が要る。#130 で Sam に種類だけを問い合わせて中断している（具体値は公開の場に書かない）。版 0.15.2 が develop に入ると次の desktop の release が server も公開するので、develop 宛 PR は draft のままにしてある。
+- この追記の commit の扱い: push して develop 宛の draft PR を作り、#130 に SHA と未検証を書く。PR 番号・SHA・CI の結果はこの文書には書き足さない（下の手順 1 で読む）。
+- 再開の手順: 1) `git ls-remote --heads origin fix/server-jai-worker develop`、`gh pr list --repo unagents/bantou --head fix/server-jai-worker --state all`、`gh run list --repo unagents/bantou --branch fix/server-jai-worker --limit 10`、#130 の最新コメント（Sam の返事）を見る。2) Sam から非公開で接続情報を受けたら、`docs/ops/server-install.md` の JAI の節の順（SDK を置く → 鍵 → server の更新 → `agents.allowed` に `jai`）で隔離 server に入れ、desktop から JAI と model を指定して短い実応答と終端を見る。3) 通れば pack をやり直して検査（同じ節の手順）し、公開と対象 host の更新は Sam の指示の範囲で行う。4) 結果を #130 と PR に書き、PR を draft から外す。5) 後始末: 共通作業 root の `tmp-bt-a-*`、作業 host の一時 dir（pack・偽の SDK）、合流後の branch と worktree。
+
+### 追記 41（2026-12-24、BT-A、#130: 最終 SHA の pack 検査と公開経路の照合。実 JAI 受入・公開・配備は未実施のまま中断）
+
+- 対象: branch `fix/server-jai-worker`、worktree `wt-a-server-jai-worker`、PR #133（develop 宛、draft）。追記 40 より新しい状態。
+- 実施内容（書き込みは作業 host の一時 dir への pack 出力だけ。公開・配備はしていない）:
+  - `53d28675` から `packages/server` で `npm pack` をやり直した。`bantou-0.15.2.tgz`、544 file（`.output` 529・`bin` 10・`protocol` 3・`package.json`・`README.md`）、SHA-256 `60c55e1a3cb94feca6e2df05b7587ff32ba16b7fd1e5a16bbe1e44d86b978556`、npm の shasum `a0cf44006c83617df9b0a512b21d2732ad72cfcf`。`dependencies` は空。
+  - その tgz に `check-no-jai-sdk.mjs` を掛けて終了コード 0（名前の検査だけ。作業 host に SDK が無いので中身の検査は走っていない）。dir（`bin`・`.output`・`protocol`）への `check:no-jai-sdk` も 0。名前での鍵・SDK の混入の grep は 0 件。
+  - `npm publish --dry-run <tgz>` は name `bantou`・version 0.15.2・544 file・tag `latest` を表示した（dry-run。公開していない）。
+  - PR #133 の pr-checks（`53d28675`）は center・contracts・screens・server とも pass。
+  - 差分（`agents.ts`・`bin/bantou.mjs`・`bin/jai-entry.mjs`・`scripts/build-jai-session.mjs`・`package.json`）を読み直した。直す所は見つけていない。
+- 公開経路と権限（読み取りで確認）:
+  - 既存の正式な経路は `packages/desktop/scripts/release.sh`: server の版が npm に無ければ `npm pack` → tgz の `check_no_jai_sdk`・`check_no_agent_plugin` → 同じ tgz を `npm publish`。release を回す host の npm login を使う（`npm whoami` で門）。CI の workflow に `npm publish` は無く、repo の secret 名の一覧は空だった。
+  - npm の `bantou` は 0.15.1 が `latest`。作業 host は npm に login していない（`npm whoami` が失敗）。
+  - `check_no_agent_plugin` は今回の tgz に掛けていない（未実施）。
+- 注意: 上の tgz は `53d28675` の物。この追記の commit は文書だけで、package の `files`（`bin`・`.output`・`protocol`）には入らない。公開の時は公開する SHA で pack と検査をやり直す（SHA-256 が同じになるかは確かめていない）。
+- 未実施: 実 SDK 0.2.0・実鍵での JAI の実応答（#130 の 3.2）、desktop からの JAI 指定・停止・再開の実機の試し、npm への公開、初回の対象 host の更新・稼働確認・切戻し、この追記の commit に対する CI の結果の確認。
+- 阻害要因: 実機の接続情報が届いていない（Sam が非公開で渡す予定）。作業 host に実 SDK・鍵が無い。作業 host に npm の公開権限（login）が無い。
+- 再開の手順: 追記 40 の手順の 1) から。公開は、npm に login 済みの既存の release 経路（上の `release.sh`、または `docs/ops/server-install.md` の JAI の節の tgz 直接公開）で、実 JAI 受入の後に行う。段階の dist-tag は既存運用の範囲で、実機成功の後に正式版へ。新しい鍵は発行しない。
+- 残っている一時物: 共通作業 root の `tmp-bt-a-*`（fixture 受入の script・偽の SDK・本文の下書き）、作業 host の一時 dir の pack 出力。受入の後で消す。
+
+### 追記 42（2026-12-24、BT-A、#130）: 初回の対象 host の前提を読み取りで確認。権限不足で公開・配備・実応答は未実施
+
+- branch `fix/server-jai-worker`（PR #133、draft のまま）。この追記の前の HEAD は `8ee95604`。code の変更は無い。
+- 実施した事（全部読み取り。service・設定・file は変えていない。秘密値は読んでいない）:
+  - 作業 host の既存の SSH 設定だけで初回の対象 host へ接続できた（鍵認証）。指示に在ったもう一方の利用者名での接続は鍵認証で断られた。
+  - 対象 host: service は専用の利用者で稼働中（`npx bantou@latest` を追う unit、node 22）。server root はその利用者だけが読める（750）。
+  - 接続に使う利用者が password なしで出来るのは、service の start/stop/restart/status、daemon-reload、journal の読み取りまで。service の利用者にも root にもなれない。
+  - このため対象 host では次を確認・実行できていない: SDK 0.2.0 の配置の有無、Project の鍵の有無、`config.json` の `agents.allowed`、稼働中の server の版（journal に版の行は無かった）、unit の書換え。
+  - npm: 作業 host と対象 host は未ログイン。既存の release 経路の host はログイン済み（`npm whoami` の成否だけ見た）。公開中の `latest` は 0.15.1。
+  - 既存の release 経路の host の center の利用者: SDK 0.2.0 は配置済み。`project.json` は無い。旧 jai-studio の設定 file は在る（中身・profile の env は見ていない）。
+- 判断:
+  - `latest` へ公開すると、`latest` を追う host は対象 1 host に限らず上がる。実機の成功が無いので公開していない。
+  - 対象 host で JAI を有効にするには service の利用者か root の権限が要る。今の接続では進められない。
+- 変更 file: `docs/ops/server-install.md`（上の前提を 1 行追記）、`docs/handoff.md`（この追記）。
+- 検証: この回は test を流していない（code の変更なし）。直近の数字は追記 40 と、その後の追記の物が正。
+- 未実施: 実 SDK・実鍵での JAI の実応答（#130 の 3.2）、npm への公開、対象 host の更新・有効化・切戻し、PR #133 の draft 解除。
+- 阻害要因（#130 で Sam に問い合わせ済み。種類だけ）: 対象 host で service の利用者として命令を流せる権限（または root）。その host の SDK と Project の鍵の準備状況。
+- 再開の手順: 1) 権限を受け取ったら、対象 host で service の利用者として SDK（`<data>/bantou/jai-sdk/0.2.0`）と Project の鍵の在りか（env → `jai-tui/project.json` → 旧設定の profile）の有無だけを見る。2) 無ければ `docs/ops/jai-setup.md` の 3 節と 2 節冒頭の注の経路で置く（旧個人認証の block は流さない）。3) 既存の release 経路の host から `next` で公開し、対象 host の unit だけを版指定に替えて起こし直し、`agents.allowed` に `jai` を足す。4) desktop から JAI と model を指定して短い実応答と終端を見る。5) 通れば `latest` へ移し、unit を戻し、結果を #130 と PR #133 に書いて draft を外す。切戻しは `server-install.md` の同じ節。
+- 後始末の残り: 共通作業 root の `tmp-bt-a-*`、作業 host の一時 dir（pack・偽の SDK）。
+
+### 追記 43（2026-12-24、BT-A、#130）: 実 SDK の実応答（隔離起動）は成立。`next` での公開は受理の応答だけで registry に現れず、対象 host は未変更のまま中断（最新の状態。追記 42 の「権限不足」「実応答は未実施」を置き換える）
+
+- branch `fix/server-jai-worker`（PR #133、draft のまま）。この追記の前の HEAD は `83b306a2`。code の変更は無い。
+- 実 SDK の実応答（確認済み。既存の release 経路の host での隔離起動で、対象 host ではない）:
+  - pack の実物 `bantou-0.15.2.tgz`（SHA-256 `60c55e1a3cb94feca6e2df05b7587ff32ba16b7fd1e5a16bbe1e44d86b978556`）を一時 dir に展開し、その host に配置済みの SDK 0.2.0 と既存の正式設定で起動した。本番の service・設定には触れていない。
+  - `jai` の worker は同梱の entry から起き、model `gpt-6.1-sol` で report が `status=success` になった。server は残り、実行子の残りは無く、鍵と SDK の path は log に出ていなかった。
+  - 途中の 2 回は `output_invalid` で失敗した。受入 script の prompt が worker の出力形式（最後の発言が JSON）と食い違っていたためで、prompt を直して成立した（`packages/agent-bridge/src/plugins/jai/run.ts` の検査のとおり。code は直していない）。
+- 対象 host（初回の 1 host）で確かめた事（読み取りだけ。接続は利用者の指示した方法で、認証情報は記録していない）:
+  - `sudo` で service の利用者として読めるようになった。linux x64。unit は `bantou@latest`、稼働中の版は 0.15.1、`KillMode=control-group`。
+  - service の利用者には SDK 0.2.0 も Project の鍵も置かれていない。`gh` は未ログイン、SDK の取得元の設定 file も無い。
+  - service の利用者の process は 56 個（cgroup 内 53）。見えた範囲は 3〜6 日前からの test fixture と `nuxt dev`（port 14211）の残りで、1 時間以内に生まれた process と直近 180 分の cap dir の更新は無かった。unit の主 process とは別に `npm exec bantou --supervise` の系統（port 7901・7902）も動いていた（どちらが現用かは確かめていない）。
+  - 先の probe が時間切れで残した自分の `grep` は止めた（2 → 0）。service は起こし直していない。
+- 公開（**成立は未確認**）:
+  - 既存の release 経路の host で `npm publish --dry-run <tgz> --tag next` は通った（544 file、shasum `a0cf44006c83617df9b0a512b21d2732ad72cfcf`）。
+  - 同じ tgz を SHA-256 の一致を見てから `npm publish <tgz> --tag next` で 1 回だけ出した（2026-12-23T16:16:32Z）。表示は `+ bantou@0.15.2`、npm の log は `PUT 202`・exit 0。公開利用者は `bantou` の owner。
+  - その後 registry を直接 4 回読んだ（最後は 16:19:36Z）が、どれも `dist-tags` は `latest=0.15.1` だけで、0.15.2 の版も tarball（404）も無く、`modified` も変わっていなかった。
+  - 再公開はしていない（受理済みなら二重になるため）。`latest` は動かしていない。
+- 対象 host の版固定: **未実施**。registry に 0.15.2 が見えた時だけ進む条件にしていたので、unit も service も変えていない。退避 file も作っていない。
+- 判断:
+  - 自己更新は `bantou@latest` の版だけを比べる（`update.ts` を読んだ限り。実演は未実施）ので、`next` での公開は `latest` を追う host を動かさない見込み。
+  - 対象 host での JAI の実応答は、SDK の取得元と Project の鍵を service の利用者に置く正式な手段が今は無いので進められない。他 host からの複製は正式手順でないので行っていない。
+- 変更 file: `docs/handoff.md`（この追記）、`docs/ops/server-install.md`（公開の受理と未反映の 1 行）。
+- 検証: この回は test を流していない（code の変更なし）。直近の数字は追記 40・41 が正。
+- 未実施: 公開の成立の確認、対象 host の版固定・`agents.allowed` への `jai` の追加・実応答・切戻しの試し、`latest` への移行、PR #133 の draft 解除、desktop からの JAI 指定・停止・再開の実機の試し。
+- 阻害要因（#130 で Sam に問い合わせ済み）: 1) 公開が受理の応答の後も registry に現れない。2) 対象 host の service の利用者に SDK 0.2.0 と Project の鍵を置く正式な手段が無い。
+- 再開の手順:
+  1. `curl -s https://registry.npmjs.org/bantou` で `dist-tags.next` が `0.15.2`、`versions["0.15.2"].dist.shasum` が `a0cf4400…` かを見る。
+  2. 見えていれば、対象 host で unit を `/var/backups/bantou-server.service.pre-0.15.2` に退避してから `install-service.sh --user bantou --home /opt/bantou-server --version 0.15.2` を流し、`server.ready` の版・`is-active`・`ExecStart`・log の末尾を読む。戻す時は退避を書き戻して `daemon-reload` と `restart`。
+  3. 見えていなければ再公開の可否を Sam の回答で決める（同じ版番号の再公開が通るかは確かめていない）。
+  4. SDK と鍵の配り方が決まったら `docs/ops/jai-setup.md` の順で対象 host に置き、`agents.allowed` に `jai` を足して実応答を見る。
+- 後始末の残り: 共通作業 root の `tmp-bt-a-*`、作業 host の `/tmp/bt-a-*`（pack・script）。既存の release 経路の host の公開用の一時 dir は消した。同じ host の隔離起動用の一時 dir が残っているかは確かめていない。
+- 記録時の registry の読み戻し (2026-12-23T16:21:05Z, 1 回): `tags={"latest":"0.15.1"} has0152=false shasum=(none)`
+
+### 追記 44（2026-12-24、BT-A、#130）: `next` の公開を確認。初回の対象 host 1 台を 0.15.2 に固定し、SDK・Project の鍵を置いて JAI を有効化、service 本体を通した実応答が成立（最新の状態。追記 43 の「公開の成立は未確認」「版固定は未実施」「対象 host では進められない」を置き換える）
+
+- branch `fix/server-jai-worker`（PR #133、draft のまま、base は develop）。この追記の前の HEAD は `a10f2a60`。code の変更は無い。
+- 根拠にした Sam の回答: #130 の 7999372632・8000329688。
+- 確認できた事実（時刻は UTC）:
+  - 公開: 2026-12-23T16:31:49Z に registry を 1 回読み、`dist-tags` は `{"latest":"0.15.1","next":"0.15.2"}`、0.15.2 の shasum は `a0cf44006c83617df9b0a512b21d2732ad72cfcf`（dry-run の値と同じ）、tarball は HTTP 200、`modified` は 16:23:43Z。再公開・版の削除・`latest` の変更はしていない。
+  - 版固定（対象 host 1 台だけ）: unit を `/var/backups/bantou-server.service.pre-0.15.2` に退避し、`ExecStart` は `npx -y --prefer-online bantou@0.15.2 --config /opt/bantou-server/config.json`。`server.ready` の版は 0.15.2、`is-active` は `active`。drop-in `oauth-token.conf` は元のまま。
+  - Project の鍵: 既存の release 経路の host の既存の設定から Project `jai` の鍵 1 項目だけを取り出し、ssh の pipe で対象 host の `/opt/bantou-server/.config/jai-tui/project.json` に置いた（所有者は service の利用者、600、dir 700、key は `apiKey` だけ）。値は引数・log・Issue に出していない。中継の一時 file は消した。個人の認証と旧設定の全体は写していない。
+  - SDK 0.2.0: 既存の release 経路の host の `gh` の認証で正規の tgz を取得（20,941,401 bytes、SHA-256 は `sdk.lock.json` の値と一致）。対象 host で SHA-256 を再照合してから service の利用者で `sdk.mjs --tgz` を流した。置き場 `/opt/bantou-server/.local/share/bantou/jai-sdk/0.2.0/`（700）に完了の印 `.jai-sdk.sha256` が在る。
+  - 有効化: `config.json` を `config.json.pre-jai` に退避し、`agents.allowed` を `["claude","jai"]` にして `systemctl restart`（16:40:13 に active）。事前に 1 時間以内の worker が 0 件である事を見た。
+  - server-info: 再起動の直後の 1 回目は「peer が見つからない」で時間切れ。後の 1 回で version 0.15.2、agents は `claude` と `jai`（既定 model `gpt-6.1-sol`、model 23 件）。
+  - 実応答（service 本体。16:42:53〜16:42:57）: 一時の peer から `jai`・`gpt-6.1-sol` の launch を 1 回送り、report は `status=success`（elapsed 7584 ms）。その間の server log 8 行に鍵と SDK の path は無い。`jai-session` の残りは 0、`NRestarts=0`、pid は変わらず。
+  - 同じ対象 host で、有効化の前に registry の 0.15.2 の実物を隔離起動した実応答も成立していた（service 本体とは別の起動）。
+  - 後始末: 対象 host の受入の cap dir（`/opt/bantou-server/bt-a-accept-*`）と一時 dir は消し、`bt-a-*` の残りは 0 件。
+- 変更 file: `docs/ops/server-install.md`（状態の行、確認記録、再起動直後の server-info の注意）、`docs/handoff.md`（この追記）。
+- 検証: この回は test を流していない（code の変更なし）。直近の数字は追記 40・41 が正。
+- 未実施・未検証:
+  - desktop の画面からの JAI 指定・停止・再開（受入は一時の peer からの launch 1 回だけ）。
+  - 実 SDK での `unknown-model`・`unknown-plugin` の断り、切戻しの実演。
+  - `latest` への移行（`npm dist-tag add bantou@0.15.2 latest`）と、`latest` を追う host の自己更新。
+  - 対象 host の unit を `latest` 追従へ戻す事、PR #133 の draft 解除と merge。
+  - 対象 host に前から残っている test fixture・`nuxt dev`・`--supervise` の系統（追記 43）の整理（触れていない）。
+- 阻害要因: `latest` への移行は `latest` を追う全 host に波及するので、時期の判断を #130 で Sam に問い合わせる。
+- 対象 host を元へ戻す手順（未実演）: 1) `config.json.pre-jai` を `config.json` へ書き戻して再起動（JAI だけ止まる）。2) `/var/backups/bantou-server.service.pre-0.15.2` を unit へ書き戻し、`daemon-reload` と `restart`（`latest` 追従へ戻る）。3) 鍵の file と SDK の `0.2.0/` を消す。
+- 再開の手順:
+  1. #130 の Sam の回答を読む。
+  2. `latest` へ移す指示が在れば、既存の release 経路の host で `npm dist-tag add bantou@0.15.2 latest`、registry を 1 回読み、対象 host の unit を退避から戻す（`latest` 追従）。
+  3. desktop から対象 host へ JAI と model を指定して launch・停止・再開を見る。
+  4. 結果を #130 と PR #133 に書き、draft を外す。
+- 後始末の残り: 共通作業 root の `tmp-bt-a-*`、作業 host の `/tmp/bt-a-*`（script と出力。秘密値は入れていない）。
+
+### 追記 45（2026-12-24、BT-A、#130）: 指定の 6 台へ展開。追加の 5 台を 0.15.2 に切り替えて JAI を有効化し、server-info と最小の実応答が成立。既配備の 1 台は照合のみ（最新の状態。追記 44 の「他の host の切替はしていない」を置き換える）
+
+- branch `fix/server-jai-worker`（PR #133、base は develop）。この追記の前の HEAD は `f9f3b275`。code の変更は無い。
+- 根拠にした Sam の指示: #130 の 8001117579（6 台への配備の承認）、8000874916（PR をレビュー可能にする）。
+- host の書き方: 識別情報は書かない。下の「番」は非公開の指示に在った対象の並び順（1〜5 が追加の 5 台、6 が追記 44 の既配備の 1 台）。
+- 確認できた事実（時刻は UTC、2026-12-23）:
+
+| 番 | unit と service の利用者 | 版 | 切替の時に居た既存の process（前 / 後） | server-info | 最小の実応答（`jai`・`gpt-6.1-sol`） |
+|---|---|---|---|---|---|
+| 1 | user unit、接続の利用者とは別の利用者 | 0.15.1 → 0.15.2（17:13） | 0 / 0 | 0.15.2、`claude` と `jai` | `status=success`、7585 ms |
+| 2 | user unit、接続の利用者と同じ | 0.15.1 → 0.15.2（17:14） | 7 / 7 | 0.15.2、`claude` と `jai` | `status=success`、7629 ms |
+| 3 | user unit、接続の利用者と同じ | 0.15.1 → 0.15.2（17:14） | 1 / 1 | 0.15.2、`claude` と `jai` | `status=success`、7579 ms |
+| 4 | user unit、接続の利用者と同じ | 0.15.1 → 0.15.2（17:14） | 0 / 0 | 0.15.2、`claude` と `jai` | `status=success`、7562 ms |
+| 5 | user unit、接続の利用者とは別の利用者 | 0.15.1 → 0.15.2（17:14） | 0 / 0 | 0.15.2、`claude` と `jai` | `status=success`、7671 ms |
+| 6 | system unit、専用の利用者 | 0.15.2 のまま（再配備なし） | 触れていない | この回は流していない（追記 44 の結果が正） | この回は流していない（追記 44 の結果が正） |
+
+  - 共通（1〜5）: SDK 0.2.0 は、既存の release 経路の host で正規の tgz を取り（20,941,401 bytes、digest は `sdk.lock.json` と一致）、各 host で SHA-256 を再照合してから service の利用者で `sdk.mjs --tgz` を流した（`jai-sdk: OK`、models 23 件、完了の印 `.jai-sdk.sha256` あり）。Project の鍵は 1 項目だけを ssh の pipe で `~/.config/jai-tui/project.json`（600、dir 700）に置いた。値は引数・log・Issue に出していない。中継の一時 file は消した。個人の認証と旧設定の全体は写していない。
+  - 許可設定（1〜5）: `config.json` を `config.json.pre-jai` に退避し、`agents.allowed` は元の値（無ければ既定の `claude`）に `jai` を足した。5 台とも結果は `claude` と `jai`。
+  - 切替の方法（1〜5）: unit を再起動していない。workspace に `update.json`（`state=restart`、`to=0.15.2`、`spec=bantou@0.15.2`）を置き、常駐本体（`--serve` の子）だけへ TERM を送った。supervisor が 0.15.2 を起こして次期 supervisor へ引き継ぎ、`server.ready` と `server.lock` の版は 2〜4 秒で 0.15.2 になった。`update.json` は消えていた。unit の MainPID と起動時刻は 5 台とも切替の前のまま。番 4 の `NRestarts=1` は unit の起動時刻（12-15）より後に増えていない値で、この切替によるものではない。
+  - 切替の前の条件（script で見てから進めた）: 版が 0.15.1、常駐本体と supervisor が生きている、SDK の印と鍵が在る、`update.json` が無い、`running*.json` が空。
+  - 既存の process: 切替の前に居た claude・実行子に当たる process（番 2 は 7、番 3 は 1）は、切替の後も全部残っていた。約 3 分後の読み直しでも、5 分より古い該当 process は番 2 が 7、番 3 が 1。強制終了はしていない。
+  - unit の版固定（1〜5）: 切替が成立した後に、unit file を `<unit>.pre-0.15.2` に退避し、`ExecStart` の `bantou@latest` を `bantou@0.15.2` に替えて `daemon-reload` だけ流した。`latest` の記述の残りは 0、`NeedDaemonReload=no`。**この unit での起動（unit の restart・host の再起動）は流していない。**
+  - server-info と実応答（1〜5。番 2〜4 は 17:14:49、番 1・5 は 17:15:36 に開始）: registry の `bantou@0.15.2` を一時 dir に開いて一時の peer を作り、動いている service 本体へ server-info と launch を 1 回ずつ送った。agents は `claude`（既定 `sonnet`、model 3 件）と `jai`（既定 `gpt-6.1-sol`、model 23 件）。返信に鍵は無く、その間の server の log に鍵は無い。実行子の残りは 0。一時 dir と stage は消し、各 host の `/tmp/bt-a-*` の残りは 0。
+  - 番 1 の `SDK_PATH_IN_LOG=true`: 検査の command 自身を記録した sudo の journal 1 行によるもの。同じ時間帯の `bantou: ` の行に SDK の path は 0 件だった。
+  - 番 1・5 は user の journal から server 名を拾えず、別の出所から名前を取って検証した（手順の細部は session の記録。この追記では読み直していない）。
+  - 番 6 の照合（読み取りだけ）: unit は `bantou@0.15.2` の固定、`ActiveState=active`、`server.ready` と `server.lock` は 0.15.2、`agents.allowed` は `claude` と `jai`、鍵の file は 600、SDK の dir は 700。pid は追記 44 の時と連続する値で、再起動も再配備もしていない。
+  - npm: 最終の確認で `dist-tags` は `latest=0.15.1`・`next=0.15.2` のまま。`latest`、対象外の host、Desktop、Center は変えていない。
+  - 自己更新: `update.ts` は `latest` が動いている版より新しい時だけ入れ替える（`compareVersions(latest, serverVersion) <= 0` なら何もしない）ので、`latest=0.15.1` の間は 0.15.2 から下がらない（code の読みによる。待って観察はしていない）。
+- 変更 file: `docs/ops/server-install.md`（状態の行、「6 台への展開」の記録と unit を再起動しない切替の手順）、`docs/handoff.md`（この追記）。
+- 検証: この回は test を流していない（code の変更なし）。直近の数字は追記 40・41 が正。
+- 未実施・未検証:
+  - 番 1〜5 で、版を固定した unit からの起動（unit の restart・host の再起動）。
+  - desktop の画面からの JAI 指定・停止・再開（6 台とも。受入は一時の peer からの launch 1 回だけ）。
+  - 実 SDK での `unknown-model`・`unknown-plugin` の断り、切戻しの実演。
+  - `latest` への移行と、`latest` を追う host の自己更新。PR #133 の merge。
+  - 番 6 のこの回の server-info と実応答（追記 44 の結果のまま）。
+- 元へ戻す手順（番 1〜5。未実演）: 1) `config.json.pre-jai` を `config.json` へ書き戻して再起動（JAI だけ止まる）。2) `<unit>.pre-0.15.2` を unit へ書き戻して `daemon-reload`（次の unit の起動から `latest` 追従）。3) 鍵の file と SDK の `0.2.0/` を消す。番 6 は追記 44 の手順。
+- 再開の手順:
+  1. #130 の Sam の回答を読む（6 台の結果の報告と PR #133 の draft 解除は、この追記の commit の後に行う。成否は #130 と PR #133 の comment が正）。
+  2. desktop から各 host へ JAI と model を指定して launch・停止・再開を見る（利用者の実機受入）。
+  3. `latest` へ移す指示が在れば、既存の release 経路の host で `npm dist-tag add bantou@0.15.2 latest`、registry を 1 回読み、固定した unit を退避から戻すかを決める。
+- 後始末の残り: 共通作業 root の `tmp-bt-a-*`、作業 host の `/tmp/bt-a-*`（script と出力。秘密値は入れていない）。

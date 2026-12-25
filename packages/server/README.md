@@ -251,6 +251,7 @@ npm run dev -- --config <path>
 - 実装は `server/utils/bantou/`（Nitro 非依存の純 TS）と `server/plugins/01.bantou.ts`（起動・signal・exit）。
 - `--config` は `bin/bantou.mjs` が解釈し、パスだけを `NUXT_BANTOU_CONFIG_PATH`（runtimeConfig `bantou.configPath`）へ渡す。config の中身は env に載せない。
 - `npm pack` は `prepack` で build し、`bin` と `.output` を同梱する。runtime 依存は `.output/server/node_modules` に含まれる。
+- JAI の実行子の entry `bin/jai-session.mjs`（git 管理外）も同梱する。`scripts/build-jai-session.mjs` が agent-bridge の `build:jai-session` と同じ入口で作り（build / dev / prepack の先頭。**bun が要る**）、`bin/bantou.mjs` が `bin/jai-entry.mjs` で自分の `binDir` からの絶対 path を内部用の env `BANTOU_JAI_SESSION_ENTRY` に入れて常駐本体へ渡す（外から渡された値は使わない）。SDK・鍵は入れない。配布と host 側の手順は `docs/ops/server-install.md` の「JAI の実行子を server 単独の npm 配布で届ける」。
 - test は `node --import tsx --test`。Node >=22 のみで動き、bun を要しない。unit test は claude もネットワークも使わない。
 
 ## e2e
