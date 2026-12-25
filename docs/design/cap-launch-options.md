@@ -126,17 +126,71 @@ flowchart LR
 
 | # | 終了条件 | 実コード位置 | 試験名・結果 | 未確認 |
 |---|---|---|---|---|
-| 1 | 全起動入口・組み立て箇所・優先順位の列挙と対照表 | 本書 3・4・5 節。入口 `remote-control.ts:711`、呼ぶ所 `sessions.ts:627・884・927` | 試験の対象ではない | `daemon.ts`・`project-settings.ts` の合成の行。resume 失敗後の起こし直しの旧側の行 |
+| 1 | 全起動入口・組み立て箇所・優先順位の列挙と対照表 | 本書 3・4・5 節。入口 `remote-control.ts:711`、呼ぶ所 `sessions.ts:627・884・927` | 試験の対象ではない | resume 失敗後の起こし直しの旧側の行（`daemon.ts`・`project-settings.ts` の合成は下の「既存の合成と優先順位」） |
 | 2 | 共通の型付き経路。変換以外の再組み立て・argv 再解析が残らない | `claude/conversation.ts:43`、`codex/conversation.ts:34-40・82`、`jai/conversation.ts:38`、`temp-chats.ts:168-172`。残る一致は 5 節 | `conversation-codex-sessions-x4`「X4 codex の起動の中身: 型付きの option から…（argv は読み直さない）」、`jai-adapter`「jai launch: start の中身は型付きの option に載る（argv には入れない）」、`conversation-codex-supervisor`「#126 networkAccess は型付きの option の値を使い…」: pass | 独立レビューは `efbddd04` で Request changes。この版の再レビューは未実施 |
 | 3 | 変更前後の実入力の比較試験。TUI の argv golden、SDK は型付き object | `test/launch-options-parity.test.ts`、`test/temp-launch-options-parity.test.ts` | `launch-options-parity` 44 pass（Claude / Codex / JAI の baseline・fixture・secret separation・oracle）、`temp-launch-options-parity` 400 pass、`launch-options-env-precedence` 5 pass、`conversation-codex-launch-args`「#126 会話の道の codex: 新規・設定変更後の再開で…」pass、`codex/tui/launch` 7 pass | 条件の各項目（home・空 / 未設定 ほか）と fixture の 1 対 1 の突き合わせ。cwd は新旧比較ではなく値の assert だけ（`launch-options-single-entry.test.ts:53-54`、`remote-control-conversation-launch.test.ts:35`） |
-| 4 | 全起動経路で取り違えない。token・失敗・拒否・一時チャット・sleep/wake 等の回帰 | 拒否と token の破棄 `remote-control.ts:806-817`、一時チャットの検査 `temp-chats.ts:168-171` | `launch-options-single-entry`「型付きの option を載せない plan は断り、発行した token を破棄する」「部品の種類と違う kind の option を載せた plan は断り…」、`conversation-migrate-e1d`「#126: restartFresh と sleep → wake…」、`conversation-model-restart-e2`「#126 setModel(restart)…」: pass | 複数 session の独立性・coordinator・OpenSpec を名指しする試験は #126 関連の 4 file（parity・single-entry・temp-parity・remote-control-conversation-launch）に無い。既存履歴。setAgentOption は読み取りだけ |
-| 5 | typecheck・関連試験、Node / Bun。基点 fail と今回の fail の区別、新規 fail ゼロ | — | typecheck 2 package: error 0。上の 13 file: fail 0。全件（`efbddd04`、PR #197 の本文）: agent-bridge は head / 基点とも fail 0。center は top-level の not ok が共通 25 件・head だけ 4 件（3 file の 60 秒時間切れと内 1 件。単独では head / 基点とも 34 pass）。bun の組は head / 基点とも 2 pass・12 fail | head だけの 4 件の原因。この版の変更の後の全件。UI の関連試験。実物環境（本物の claude / codex） |
+| 4 | 全起動経路で取り違えない。token・失敗・拒否・一時チャット・sleep/wake 等の回帰 | 拒否と token の破棄 `remote-control.ts:806-817`、一時チャットの検査 `temp-chats.ts:168-171` | `launch-options-single-entry`「型付きの option を載せない plan は断り、発行した token を破棄する」「部品の種類と違う kind の option を載せた plan は断り…」、`conversation-migrate-e1d`「#126: restartFresh と sleep → wake…」、`conversation-model-restart-e2`「#126 setModel(restart)…」: pass | 複数 session の独立性・coordinator・OpenSpec を名指しする試験は #126 関連の 4 file（parity・single-entry・temp-parity・remote-control-conversation-launch）に無く、既存の試験に紐付けた（下の「既存の試験への紐付け」）。setAgentOption の成功の道を見る試験は無い（届く設定項目が記述表に無い） |
+| 5 | typecheck・関連試験、Node / Bun。基点 fail と今回の fail の区別、新規 fail ゼロ | — | typecheck 2 package: error 0。上の 13 file: fail 0。全件（`efbddd04`、PR #197 の本文）: agent-bridge は head / 基点とも fail 0。center は top-level の not ok が共通 25 件・head だけ 4 件（3 file の 60 秒時間切れと内 1 件。単独では head / 基点とも 34 pass）。bun の組は head / 基点とも 2 pass・12 fail（内訳は下の「全件の結果の読み方」） | head だけの 4 件の原因（全件は流し直していない。断定しない）。この版の変更の後の全件。実物環境（本物の claude / codex） |
 | 6 | 専用 branch の PR、独立レビューと指摘修正、最新 SHA の再検査、証跡と経路図 | PR #197（draft、base develop）。本書 | レビュー: `efbddd04` で Request changes（①networkAccess の再読、②option 欠落 / kind 違いの fallback、③本書、④判定表） | この版の SHA での再レビューと Approve。main / develop への merge はしていない |
 
 ### 終了条件（大項番 3 項目）
 
 | # | 終了条件 | 根拠 | 未確認 |
 |---|---|---|---|
-| 1 | 候補の存在と差分・継承の可否 | `52ed023b`・`c7f8fa5b`・`82331b99` は head の祖先（`git merge-base --is-ancestor`）。PR #152 の head `f3922686` を祖先に含み、後の 5 commit は `-resolver` の commit と patch が同じ（PR #197 の本文）。既存成果を引き継いでいる | 統合枝 `c0ba6fd9` と中身が違う 6 file の精査。不要になる PR / branch の扱いは未決 |
+| 1 | 候補の存在と差分・継承の可否 | `52ed023b`・`c7f8fa5b`・`82331b99` は head の祖先（`git merge-base --is-ancestor`）。PR #152 の head `f3922686` を祖先に含み、後の 5 commit は `-resolver` の commit と patch が同じ（PR #197 の本文）。既存成果を引き継いでいる | 不要になる PR / branch の扱いは未決。`docs/handoff.md` の差の中身（6 file の対照は下の「統合枝 `c0ba6fd9` との対照」） |
 | 2 | 単一入口で設計の全条件、二重組立や内部 argv 往復なし | 詳細 1〜4 の行 | 詳細 1〜4 の未確認と同じ |
 | 3 | PR / head とテスト・残課題記録、成果 push 済み | PR #197。試験と残りは本節と PR の本文 | この版の head は PR #197 に記録する。再レビュー |
+
+### 既存の合成と優先順位（読み取り）
+
+- `daemon.ts`・`project-settings.ts`・`mcp-session.ts`・`coordinator-mcp.ts` は基点 `7ea036c2` との差が 0 行。#126 はこの合成を変えていない。
+
+| 項目 | 合成の所 | 優先順位 |
+|---|---|---|
+| MCP | `daemon.ts:184-194` の `mcpOf`（`buildSessionMcp` → `applyOpenspec`）。その後 `remote-control.ts:753-765` で bantou・外部記憶を足す | 入口が足す bantou・外部記憶が上書きする。center の名前と重なる利用者の項目は `mcp-session.ts` で skip |
+| 参照フォルダ | `project-settings.ts:446-448` の `composeAddDirs` | 共通が先、session が後。重複は除く |
+| 追加指示 | `project-settings.ts` の `composeInstructions` | 共通 → session → エージェントごとの文 |
+| 出力スタイル | `project-settings.ts` の `composeOutputStyle` | session の値。無ければ共通 |
+| 使ってよい server | `project-settings.ts` の `composeServers` | session の値だけ（共通は見ない） |
+| env | `remote-control.ts:744` | `rc.env` → `project.env` → 名前付き起動の `env`（後が勝つ） |
+| 許可の方式・参照フォルダ | `remote-control.ts:747-748` で 1 回読む | 同じ値を 778・780 行で `buildLaunch` へ、821 行で結果へ載せる |
+
+### 未設定時の fallback（許可の方式・参照フォルダ）
+
+- `ProjectConfig.permissionMode` は `config.ts:54` の zod enum で default 付き。入口が読む時点で値が在る。
+- claude の option は `permissionMode` が必須の型（`launch-options.ts:15`）。codex の option は `addDirs` を必ず載せ、`permissionMode` は値が在る時だけ載せる（agent-bridge `codex/tui/launch.ts:106`）。
+- `sessions.ts:646-647` の `??` は起動の組み立てを通らない道（spec が無い時）だけで使う。入口を通った起動は spec の値を採る。
+- option の欠落・kind 違いの plan は `remote-control.ts:806-817` で断る（fallback へ落とさない）。
+- 既存の試験: `launch-options-single-entry.test.ts:88`、`remote-control-conversation-launch.test.ts:42・93`（pass）。
+
+### 既存の試験への紐付け
+
+- 2026-12-26 05:05 JST、203 sam-3、head `84f611ff` の作業ツリーで file ごとに流した。全て fail 0。
+
+| 観点 | 既存の試験 | 結果 |
+|---|---|---|
+| 複数 session の独立性（入口経由） | `conversation-parity-w137.test.ts:120`（2 session を `conversationLaunch` で起こし、session ごとの MCP と鍵の env が他方に載らない） | 3 pass |
+| model の独立性 | `session-model.test.ts:79` | 3 pass |
+| coordinator | `mcp-assign.test.ts:49` | 7 pass |
+| OpenSpec | `schema-server.test.ts:331・342`（`applyOpenspec`） | 15 pass |
+| MCP・設定の合成 | `project-settings`、`settings-mcp-servers` | 22 pass、8 pass |
+| setAgentOption | `session-agent-option`（断る道で保存も supervisor の呼び出しも無い） | 3 pass |
+| session の管理 | `sessions` | 101 件中 83 pass・skipped 18（skip の理由は未確認） |
+| UI | ui 3 file、center-client `commands` | 55 pass、5 pass |
+
+- setAgentOption（`sessions.ts:2825-2866`）は 検査 → 保存 → `supervisor.setAgentConfig` → 知らせ の順で、入口（`conversationLaunch`）を呼ぶ行は無い（読み取り）。
+- 記述表の設定項目は 3 部品とも `[MODEL_OPTION]`（`registry.ts:91-93`）。setAgentOption は `model` を先に断るので、成功の道に届く項目が今は無い。このため短い試験は足していない。
+- ui・center-client・web・desktop・center-app は基点からの変更が 0 file。
+
+### 統合枝 `c0ba6fd9` との対照（読み取り）
+
+- `c0ba6fd9` と head は互いに祖先ではない。全体の差は 245 file（+1420 / -17642）。
+- 対象の 6 file の差は 59 行追加 / 1414 行削除: `docs/handoff.md` 1375、`claude/conversation.ts` 5、`codex/conversation.ts` 8、`descriptor.ts` 3、`jai/conversation.ts` 43、`sessions.ts` 39。
+- src の 5 file の差は、Kuroco（#135）の行が head に無い事と、networkAccess の 2 行（`codex/conversation.ts`、#126）。
+- `docs/handoff.md` の差の中身は対照していない。
+
+### 全件の結果の読み方（`efbddd04` と基点 `7ea036c2`）
+
+- head だけの 4 件（3 file の 60 秒時間切れと内 1 件）は、単独の短い試験では head・基点とも 34 pass。全件は流し直しておらず、原因は断定しない。
+- bun の組は head・基点とも同じ 4 file（`graphql-subscription`、`graphql-subscription-leak`、`codex-copy-sqlite`、`conn-guard`）で、2 pass・12 fail。
+- 12 fail の内訳は head・基点で同じ: `(fail)` の 9 件は同じ試験名、`Unhandled error between tests` の 3 件は同じ 3 file（`codex-copy-sqlite` は `node:sqlite` を解決できない）。head だけ・基点だけの fail は 0 件。
