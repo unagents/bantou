@@ -210,7 +210,7 @@ export function createJaiConversationSupervisor(o: JaiConversationSupervisorOpti
       plan,
       model,
       resumeSessionId: o.resumeSessionId,
-      emit: (out) => intake.outputs(out),
+      emit: (out) => intake.take(out),
       decide,
       onAsksCancelled: () => o.askBroker?.cancelAll(),
       onProcess: (pid, id) => claim?.attach(pid, id),

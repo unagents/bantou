@@ -86,6 +86,14 @@ rl.on("line", async (line) => {
       msg(answer);
       return done("completed");
     }
+    // "intake-tool": 文の差分 → 道具（commandExecution）の始まりと終わり → 確定した文（入口の試験用。#198）
+    if (text === "intake-tool") {
+      out({ method: "item/agentMessage/delta", params: { threadId: thread, turnId: turn, itemId: "im-intake", delta: "par" } });
+      out({ method: "item/started", params: { threadId: thread, turnId: turn, item: { type: "commandExecution", id: "ic-intake", command: "ls", cwd: "/w", status: "inProgress" } } });
+      out({ method: "item/completed", params: { threadId: thread, turnId: turn, item: { type: "commandExecution", id: "ic-intake", command: "ls", cwd: "/w", status: "completed", aggregatedOutput: "ok", exitCode: 0 } } });
+      msg("tool done");
+      return done("completed");
+    }
     msg(`echo ${text}`);
     // FAKE_CODEX_USAGE=1: turn の終わりに使用量（thread/tokenUsage/updated）を出す（通しの test の「使用量が一覧に出る」用）
     if (process.env.FAKE_CODEX_USAGE === "1") out({ method: "thread/tokenUsage/updated", params: { threadId: thread, turnId: turn, tokenUsage: { total: { totalTokens: 2000 }, modelContextWindow: 200000 } } });

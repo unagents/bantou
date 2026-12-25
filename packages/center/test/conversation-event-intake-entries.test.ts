@@ -37,7 +37,7 @@ const until = async (f: () => boolean, ms = 10000) => {
   }
 };
 
-type Stamped = { kind: string; at?: unknown; sessionId?: unknown };
+type Stamped = { kind: string; at?: unknown; sessionId?: unknown; toolUseId?: unknown };
 type Kind = "claude" | "codex" | "jai";
 
 function setup(kind: Kind) {
@@ -47,11 +47,16 @@ function setup(kind: Kind) {
   const real = createConversationHub({ budget });
   // hub へ入った物（push の引数）をそのまま覚える
   const pushed: Stamped[] = [];
+  // hub へ入った進行中の差分（partial）
+  const partials: unknown[] = [];
   const hub = new Proxy(real, {
     get(t, k) {
       if (k !== "push") return Reflect.get(t, k, t);
       return (session: string, output: NormalizedOutput | NormalizedOutput[]) => {
-        for (const o of Array.isArray(output) ? output : [output]) if (o.type === "event") pushed.push(o.event as Stamped);
+        for (const o of Array.isArray(output) ? output : [output]) {
+          if (o.type === "event") pushed.push(o.event as Stamped);
+          else partials.push(o.partial);
+        }
         return t.push(session, output);
       };
     },
@@ -66,7 +71,7 @@ function setup(kind: Kind) {
     : createJaiConversation({ ...common, env: { ...process.env, FAKE_MODE: "normal" }, launch: { command: "jai-tui-not-used", args: jaiLaunchArgs({ agent: "ag-1", model: "jai-a" }) }, overrides: { jaiPath: process.execPath, jaiPrefixArgs: [FAKE_JAI] } });
   sups.push(sup);
   const stored = () => real.page("sess", { latest: true }, 200).events as unknown as Stamped[];
-  return { sup, pushed, stored };
+  return { sup, pushed, partials, stored };
 }
 
 for (const kind of ["claude", "codex", "jai"] as const) {
@@ -98,6 +103,33 @@ for (const kind of ["claude", "codex", "jai"] as const) {
       assert.equal(e.sessionId, sid, `${e.kind} の sessionId`);
       assert.ok(typeof e.at === "number" && e.at >= t0 && e.at <= t1, `${e.kind} の at`);
     }
+    await t.sup.stop();
+  });
+}
+
+// 道具を 1 つ使う turn の発言（偽の相手ごと）
+const TOOL_TURN: Record<Kind, string> = { claude: "intake-tool", codex: "intake-tool", jai: "tool" };
+
+for (const kind of ["claude", "codex", "jai"] as const) {
+  // partial の確認は jai だけ（claude・codex の道は基点の時点から partial を center の取り込みへ渡さない。#198 の対象外）
+  test(`${kind}: 道具を使う turn で、tool_call・tool_result は hub に 1 回だけ入る${kind === "jai" ? "（partial も hub へ届く）" : ""}`, async () => {
+    const t = setup(kind);
+    assert.deepEqual(await t.sup.start(), { ok: true });
+    await t.sup.send(TOOL_TURN[kind]);
+    await until(() => t.stored().some((e) => e.kind === "turn_end"));
+    for (const where of [t.pushed, t.stored()]) {
+      const calls = where.filter((e) => e.kind === "tool_call");
+      const results = where.filter((e) => e.kind === "tool_result");
+      assert.equal(calls.length, 1, "tool_call の数");
+      assert.equal(results.length, 1, "tool_result の数");
+      assert.equal(typeof calls[0].toolUseId, "string");
+      assert.equal(results[0].toolUseId, calls[0].toolUseId);
+      for (const e of [calls[0], results[0]]) {
+        assert.equal(typeof e.at, "number", `${e.kind} の at`);
+        assert.equal(typeof e.sessionId, "string", `${e.kind} の sessionId`);
+      }
+    }
+    if (kind === "jai") assert.ok(t.partials.length >= 1, "partial が hub へ届く");
     await t.sup.stop();
   });
 }

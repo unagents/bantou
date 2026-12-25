@@ -26,7 +26,6 @@ import type { ConversationHub } from "./conversation-hub.js";
 import { createEventIntake } from "./event-intake.js";
 import type { ControlResult, ConversationSupervisor, SendOutcome, SupervisorStartResult, SupervisorState } from "./conversation-supervisor.js";
 import { closeOpenTurn, RESTART_INTERRUPT_TEXT, STOP_INTERRUPT_TEXT } from "./interrupted-turn.js";
-import type { NormalizedOutput } from "./normalize.js";
 import type { GuardClaim, ProcessGuard } from "./process-guard.js";
 import { appendSent } from "./sent-log.js";
 import type { ClientRef, ConversationEventBody } from "./types.js";
@@ -154,7 +153,7 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
     if (next === "stopped" || next === "failed") settleFirst(false);
     safe("onStateChange", () => o.onStateChange?.(next, prev, cause));
   };
-  const intake = createEventIntake({ hub: o.hub, session: o.session, now, sessionId: () => sessionId ?? "" });
+  const intake = createEventIntake({ hub: o.hub, session: o.session, now, sessionId: () => sessionId ?? "", trackOpen: true });
   const stamp = intake.body;
   const attachNow = () => { if (pid) claim?.attach(pid, sessionId); };
   const rememberSessionId = (id: string) => {
@@ -184,7 +183,7 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
    * この run で始まり、終わりの知らせの来ていない道具と task。閉じるのは plugin の責任だが、close が上限で切れた・plugin が落ちた時に
    * 枠が「実行中」のまま残らない様に、run の終わりに残った物だけをここで閉じる。
    */
-  const { track, closeLeftovers } = intake;
+  const { closeLeftovers } = intake;
   const interruptOpenTurn = (stopped = false) => {
     closeLeftovers(stopped ? STOP_INTERRUPT_TEXT : RESTART_INTERRUPT_TEXT);
     closeOpenTurn(o.hub, o.session, { sessionId: sessionId ?? "", now, ...(stopped ? { stopped } : {}) });
@@ -257,7 +256,6 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
       }
       default:
         if (e.kind === "notice" && e.level === "error" && FAILURE_NOTICES.has(e.code)) failureTold = true;
-        track(e);
         stamp(restarting && e.kind === "tool_result" && e.outcome === "interrupted" ? { ...e, content: RESTART_INTERRUPT_TEXT } : e);
     }
   };
