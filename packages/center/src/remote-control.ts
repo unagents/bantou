@@ -1,5 +1,5 @@
 import { wrapperStopHow } from "./agents/stop.js";
-import { agentOf, wordingFor, createAdapters, isClaudeKind, defaultClaudeExecutable, executableFor } from "./agents/registry.js";
+import { agentOf, descriptorOf, wordingFor, createAdapters, isClaudeKind, defaultClaudeExecutable, executableFor } from "./agents/registry.js";
 import type { AgentEvent, AgentId, InteractiveAgentAdapter, LaunchPlan, NoticeResult, StopStrategy } from "./agents/types.js";
 
 /** 名前つきの agent の起動の差分。executable = 実行 file の path（無ければ今の解決結果）。env = 置き場の env（CLAUDE_CONFIG_DIR / CODEX_HOME）。既定の agent では渡さない。 */
@@ -807,6 +807,13 @@ export function createRemoteControlSupervisor(opts: {
       if (tempKey) wd.tokens.revokeSub(tempKey);
       else wd.tokens.revoke(name);
       return { ok: false, error: "組み立てに失敗: 起動の option が無い" };
+    }
+    // option の kind は起こす部品の種類と同じ物だけ通す（Issue #126）。違うまま進むと、会話の道が option を捨てて既定値で黙って起きるので、ここで断る。部品の表に無い id は今までどおり
+    const expectedKind = descriptorOf(agentOf(e.agent))?.id;
+    if (expectedKind && plan.options.kind !== expectedKind) {
+      if (tempKey) wd.tokens.revokeSub(tempKey);
+      else wd.tokens.revoke(name);
+      return { ok: false, error: `組み立てに失敗: 起動の option の種類が違う（${expectedKind} の起動に ${plan.options.kind}）` };
     }
     const env = { ...plan.env };
     for (const k of Object.keys(env)) if (k.startsWith(MCP_KEY_ENV_PREFIX)) delete env[k];

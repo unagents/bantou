@@ -36,6 +36,8 @@ export function createCodexConversation(i: ConversationCreateInput): Conversatio
   const permissionMode = opt?.permissionMode ?? i.permissionMode;
   // 起動の組み立てが解決した型付きの option を変換するだけ（argv は読み直さない。Issue #126）
   const { extraArgs, model } = codexAppServerOf(opt);
+  // networkAccess は起動の組み立てが config.toml から 1 回読んだ値を使う（Issue #126）。起動の組み立てを通らない道だけ、今までどおりここで読む
+  const networkAccess = opt ? opt.workspaceWriteNetworkAccess : readCodexWorkspaceWriteNetworkAccess(codexHomeOf(i.env));
   const codexPath = c?.codexPath ?? (i.launch ? i.launch.command : "codex");
   const attachmentsDir = i.sessionDir ? join(i.sessionDir, "attachments") : undefined;
   const sentLog = i.sessionDir ? join(i.sessionDir, "sent-messages.jsonl") : undefined;
@@ -77,7 +79,7 @@ export function createCodexConversation(i: ConversationCreateInput): Conversatio
         codex: {
           ...(roots.length ? { writableRoots: roots } : {}),
           // R35 L7 permission mode を変えた turn/start の networkAccess は利用者の codex の設定に合わせる（無ければ codex の既定）
-          ...(readCodexWorkspaceWriteNetworkAccess(codexHomeOf(i.env)) === true ? { workspaceWriteNetworkAccess: true } : {}),
+          ...(networkAccess === true ? { workspaceWriteNetworkAccess: true } : {}),
           ...(extraArgs.length ? { extraArgs } : {}),
           onResumed,
         },

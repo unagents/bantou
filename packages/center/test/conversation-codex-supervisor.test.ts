@@ -38,7 +38,7 @@ type Extra = {
   permissionMode?: string;
   roots?: string[];
   /** 起動の組み立てが解決した型付きの option（Issue #126）。 */
-  launch?: { command: string; options?: { kind: "codex"; model?: string; config: string[]; permissionMode?: string; addDirs?: string[] } };
+  launch?: { command: string; options?: { kind: "codex"; model?: string; config: string[]; permissionMode?: string; addDirs?: string[]; workspaceWriteNetworkAccess?: boolean } };
   networkAccess?: boolean;
   preflight?: (signal: AbortSignal) => Promise<{ ok: true } | { ok: false; reason: string }>;
   onRestart?: (i: { attempt: number; sessionId: string | null }) => void;
@@ -279,6 +279,25 @@ test("#126 型付きの option に許可の方式と参照フォルダが無け�
   assert.equal(ts.approvalPolicy, "on-request");
   assert.equal(ts.sandbox, "workspace-write");
   assert.deepEqual(ts.config?.sandbox_workspace_write?.writable_roots, ["/caller/ref"]);
+});
+
+test("#126 networkAccess は型付きの option の値を使い、option が在る時は会話の道が config.toml を読み直さない", async () => {
+  // config.toml は無いが、起動の組み立てが載せた値が true
+  const a = setup({ launch: { command: process.execPath, options: { kind: "codex", config: [], workspaceWriteNetworkAccess: true } } });
+  await a.s.start();
+  assert.equal((await a.s.setPermissionMode("acceptEdits")).ok, true);
+  await a.s.send("hi");
+  await until(() => a.params.some((x) => x.k === "turnStart"));
+  assert.equal((a.params.find((x) => x.k === "turnStart")?.p as { sandboxPolicy?: { networkAccess?: boolean } }).sandboxPolicy?.networkAccess, true);
+  await a.s.stop();
+  // config.toml は true だが、起動の組み立てが載せていない（option が在る時は読み直さない）
+  const b = setup({ networkAccess: true, launch: { command: process.execPath, options: { kind: "codex", config: [] } } });
+  await b.s.start();
+  assert.equal((await b.s.setPermissionMode("acceptEdits")).ok, true);
+  await b.s.send("hi");
+  await until(() => b.params.some((x) => x.k === "turnStart"));
+  assert.equal((b.params.find((x) => x.k === "turnStart")?.p as { sandboxPolicy?: { networkAccess?: boolean } }).sandboxPolicy?.networkAccess, false);
+  await b.s.stop();
 });
 
 test("参照フォルダ（--add-dir）は workspace-write の時だけ thread/start・turn/start の書ける root に載る", async () => {

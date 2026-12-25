@@ -42,6 +42,8 @@ export interface CodexLaunchOptions {
   permissionMode?: string;
   /** 参照フォルダ（TUI の `--add-dir` と同じ値・同じ並び）。会話の道は writableRoots にする。 */
   addDirs?: string[];
+  /** 利用者の codex の設定（config.toml の sandbox_workspace_write.network_access）が true の時だけ載せる。起動の組み立てが起動する env の CODEX_HOME から 1 回読む。会話の道は turn/start の sandboxPolicy の networkAccess に写す。 */
+  workspaceWriteNetworkAccess?: boolean;
 }
 
 /** 起動 option → app-server の `-c` の引数と model。option が無い時は空。 */

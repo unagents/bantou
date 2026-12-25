@@ -6,7 +6,8 @@
  */
 import { SHELL_ENV_EXCLUDE_PATTERNS, type CodexMcpResult, type McpServerDef } from "../mcp.js";
 import { tomlArray, tomlString, tomlTable } from "../toml.js";
-import { isTuiOnlyCodexConfig, type CodexLaunchOptions } from "../launch.js";
+import { join } from "node:path";
+import { isTuiOnlyCodexConfig, readCodexWorkspaceWriteNetworkAccess, type CodexLaunchOptions } from "../launch.js";
 
 // center の agents/types.ts の LaunchInput・LaunchPlan・StopStrategy のうち、ここが読む・作る物だけ（構造で合う。plugin から center は import しない）。
 export type TuiStopStrategy = { kind: "signal" } | { kind: "close-pty" };
@@ -113,14 +114,17 @@ async function buildCodexLaunch(deps: CodexTuiLaunchDeps, input: TuiLaunchInput,
   if (input.startupPrompt && !deps.canPassPromptAsArg(guardPrompt(input.startupPrompt), platform)) return refuse("起動の指示が長すぎて引数で渡せない");
   const { args, display, mcpEnv, skipped, options } = buildCodexArgs(deps, input, baseEnv);
   for (const s of skipped) input.host.log(`codex に渡さない MCP: ${s.name}（${s.reason}）`);
+  const env = { ...baseEnv, ...input.home.env, ...input.secretEnv, ...mcpEnv };
+  // Issue #126: 利用者の codex の設定（sandbox_workspace_write.network_access）は、起動する env の CODEX_HOME（無ければ ~/.codex）からここで 1 回だけ読み、型付きの option に載せる
+  const networkAccess = readCodexWorkspaceWriteNetworkAccess(env.CODEX_HOME || join(env.HOME || process.env.HOME || "", ".codex"));
   return {
     command: exe.path,
     args,
-    env: { ...baseEnv, ...input.home.env, ...input.secretEnv, ...mcpEnv },
+    env,
     display: [exe.path, ...display],
     stop: CODEX_STOP,
     hasInstructions: !!input.userInstructions,
-    options,
+    options: { ...options, ...(networkAccess === true ? { workspaceWriteNetworkAccess: true } : {}) },
   };
 }
 

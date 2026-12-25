@@ -18,7 +18,7 @@ import { createSessionTokens } from "../src/session-auth.js";
 const ROOT = mkdtempSync(join(tmpdir(), "bantou-126-entry-"));
 after(() => rmSync(ROOT, { recursive: true, force: true }));
 
-function rig(o: { stripOptions?: boolean; named?: NamedLaunch; rcEnv?: Record<string, string>; projectEnv?: Record<string, string> } = {}) {
+function rig(o: { stripOptions?: boolean; wrongKind?: boolean; named?: NamedLaunch; rcEnv?: Record<string, string>; projectEnv?: Record<string, string> } = {}) {
   const seen: LaunchInput[] = [];
   const real = createCodexAdapter({ log: () => {} });
   const fake = Object.assign(Object.create(real) as InteractiveAgentAdapter, {
@@ -26,6 +26,7 @@ function rig(o: { stripOptions?: boolean; named?: NamedLaunch; rcEnv?: Record<st
       seen.push(input);
       const plan = { ...(await real.buildLaunch(input, exe, baseEnv)) };
       if (o.stripOptions) delete plan.options;
+      if (o.wrongKind) plan.options = { kind: "jai", start: {} } as never;
       return plan;
     },
   }) as InteractiveAgentAdapter;
@@ -101,4 +102,13 @@ test("#126 単一入口: 参照フォルダは setAddDirs で写した今の値�
   assert.equal(ob.permissionMode, "default");
   assert.equal(r.seen.length, 2);
   assert.deepEqual(r.seen[1]!.addDirs, ["/p126/ref-b"]);
+});
+
+test("#126 単一入口: 部品の種類と違う kind の option を載せた plan は断り、発行した token を破棄する（option を捨てて既定値で黙って起こさない）", async () => {
+  const r = rig({ wrongKind: true });
+  const out = await r.sup.conversationLaunch!("s1");
+  await r.sup.shutdown();
+  assert.deepEqual(out, { ok: false, error: "組み立てに失敗: 起動の option の種類が違う（codex の起動に jai）" });
+  assert.equal(r.seen.length, 1);
+  assert.equal(r.tokens.has("s1"), false);
 });
