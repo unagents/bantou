@@ -162,4 +162,22 @@ mod tests {
         let post = Request::builder().method(Method::POST).uri("mcpappsandbox://localhost/").body(Vec::new()).unwrap();
         assert_eq!(respond(&post).status(), StatusCode::NOT_FOUND);
     }
+
+    /// The sandbox origin gets no Tauri command only while no capability names a remote origin: a `remote` entry in any
+    /// capability file must be reviewed against this scheme before it is added.
+    #[test]
+    fn no_capability_names_a_remote_origin() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("capabilities");
+        let mut seen = 0;
+        for entry in std::fs::read_dir(&dir).expect("capabilities directory") {
+            let path = entry.expect("capability entry").path();
+            if path.extension().and_then(|e| e.to_str()) != Some("json") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).expect("capability file");
+            assert!(!text.contains("\"remote\""), "{} names a remote origin", path.display());
+            seen += 1;
+        }
+        assert!(seen > 0, "no capability file was read");
+    }
 }
