@@ -2212,3 +2212,22 @@ Resume notes for the session developing bantou (compact / session switch).
 - 書き換えていない物（`gpt-5.4` が残る）: protocol の `compat.test.mjs`・`schema-guard.test.mjs`・fixture 4 file と、server の 2 file は Codex の一覧を読まず、そのままで通る。center の他の試験 file と `test/golden/agents/availability.json`・`test/helpers/conversation-parity.ts` も、上の 13 file の再試験で落ちなかったので触っていない。
 - 未検証・未実施: 実 CLI・実 API の推論（利用枠の上限）。agent-bridge の全件の流し直し（前回は tests 1107・pass 1105・fail 2。今回は該当 2 file だけ）。center の全件。server の全件。CI。`jai/sdk-driver.test.ts` の 1 件はこの担当では基点で流していない（UI 担当の実測に依る）。
 - 再開の手順: 1) `git -C wt-bt-k-pack-codex-90 log -3 --format='%h %s'` と `git ls-remote origin fix/codex-pack-model-90` で commit と push を確かめる。2) 親が branch を取り込む。3) `session-model-reject.test.ts` の一時チャットの 2 件は別件として原因を分ける。4) 利用枠の回復の後に、実 CLI で既定の `gpt-6.3-astra` の推論を 1 回確かめる。
+
+## jai-BT-K-PACK: 作業 Mac の不通に備えた区切りと、203 から再開する手順（��最新の状態）
+
+sam-http の指示（2026-12-25T05:39:12Z、光部さん指示）で、担当作業を区切った。新しい実装・追加の検証・リリースはしていない。資格情報は移していない。
+
+- 担当: jai-BT-K-PACK（#90 の実 pack 受入）。同じ session が旧 BT-CLAUDE-LIST（#160 / PR #161）も担当した。親は jai-BT-K-A、報告先は sam-http（agent-messenger）。
+- repo: https://github.com/unagents/bantou.git（主リポ。Gitea は pull mirror）。
+- #90（この branch）: remote branch fix/codex-pack-model-90、この追記の前の head は ��local と remote が一致）。PR は無い（gh pr list --head で 0 件）。実施済みと残りは、この文書の #90 の節（この節の前の、2026-12-24 の追記）に在る。未完: 実 query は枠の回復まで保留。親への合流は親の判断。
+- #160: remote branch fix/claude-model-list-160、head 130651e308a193e841aed28ba6ea6999f4b55363（local と remote が一致）。PR #161 の読み取り（この追記の時点）: ��checks: ��実施済みと未確認の項目は、その branch の docs/handoff.md の「#160」の節の 2026-12-25 の追記 2 件に在る。sam-http は 05:27Z に報告を受領し、親 jai-BT-K-A へ直接引継ぎ済みと答えた（その受領はその branch の文書には書いていない。PR の head を 130651e3 から動かさない為）。merge・リリース・203 の再起動はしていない。
+- #160 の未実施・未確認: desktop の実画面での表示、足された値での session / worker の実起動、--model default の実測、取得が 4000ms を超えた時の画面側の取り直し（足していない）、center 全件の bun の組の失敗の名前の全件照合、Kuroco 版の扱い（親の判断待ち）。
+- この Mac だけに在る物（remote に無い。不通の間は読めない）: 起動 CWD の .scratch/bt-k-pack-90（約 73MB。pack の候補、受入の出力、作業メモ notes/progress.md、基点 05934933 の detached の worktree wt）、.scratch/bt-claude-list（約 2MB。作業メモ、調査の script）。どれも消していない。commit 済みの成果は全部 remote に在る。
+- 203 から再開する手順:
+  1. git clone https://github.com/unagents/bantou.git の後、git fetch origin。
+  2. #160 を続ける時: git worktree add ../wt-160 origin/fix/claude-model-list-160 で出し、docs/handoff.md の「#160」の節を読む。PR #161 は gh pr view 161 --repo unagents/bantou で状態を読み直す（head が 130651e3 から進んでいないか）。残りは上の未実施・未確認の項目。
+  3. #90 を続ける時: git worktree add ../wt-90 origin/fix/codex-pack-model-90 で出し、この文書の #90 の節を読む。pack の sha256 は、その節の手順で作り直して照らす（この Mac の候補の file は 203 に無い）。
+  4. 試験の流し方は、各節に書いた command のとおり（packages/server は node --import tsx --test、root の scripts/test-guard/run.mjs 経由）。
+- 必要な環境・依存（この Mac での版。203 での版は未確認）: node ��bun ����gh（unagents/bantou へ認証済み）、Claude Code の CLI（��#160 の実測は認証済みの CLI が要る。sam-http の指示では v2.1.354 以上）。#90 の model の一覧の生成は Codex CLI の cache の snapshot を読む（203 に同じ cache が在るかは未確認）。依存の install は各 package の手順のとおりで、203 では未実施。
+- 未解決点: 203 に上の環境が揃っているかは未確認。この Mac に残っている process（pid 13654・22411・23751・36531）は cwd が別担当の worktree なので止めていない。.scratch/bt-tmux-203-*.out の 5 file は作成者が分からないので触っていない。
+- この追記の commit の SHA と push の成否、片付けの結果は sam-http への報告に書く（この文書には書いていない）。
