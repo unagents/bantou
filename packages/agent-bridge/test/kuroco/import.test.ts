@@ -1,23 +1,18 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
 import { test } from "node:test";
-import type { Kuroco } from "@kuroco/contract";
-import { createKuroco } from "@kuroco/runtime";
+import { KurocoError as OfficialKurocoError } from "@kuroco/contract";
+import { kuroco as officialKuroco } from "@kuroco/runtime";
+import { kuroco, KurocoError, type KurocoSDK } from "../../src/kuroco/index.ts";
 
-// 取り込みの確かめ: createKuroco を呼んでも通信せず、プラグインのコードも実行せず、store も作らない。
-test("createKuroco は呼んだだけでは通信・コード実行・store 作成をしない", () => {
-  const dir = join(import.meta.dirname, ".kuroco-never-created");
-  let resolved = 0;
-  const kuroco: Kuroco = createKuroco({
-    store: { dir, limits: { maxVersionListBytes: 1, maxArchiveBytes: 1, maxExtractedBytes: 1, maxEntries: 1 } },
-    resolveSourceAccess: () => { resolved++; return { allowed: false }; },
-    log: () => {},
-  });
-  assert.equal(typeof kuroco.inspectSource, "function");
-  assert.equal(typeof kuroco.preparePlugin, "function");
-  assert.equal(typeof kuroco.listModels, "function");
-  assert.equal(typeof kuroco.createAgent, "function");
-  assert.equal(resolved, 0);
-  assert.equal(existsSync(dir), false);
+// 取り込みの確かめ: agent-bridge/kuroco は公式の入口をそのまま渡すだけで、Bantou 固有の API を足さない。
+test("agent-bridge/kuroco は公式の kuroco と KurocoError をそのまま再 export する", () => {
+  assert.equal(kuroco, officialKuroco);
+  assert.equal(KurocoError, OfficialKurocoError);
+  const sdk: KurocoSDK = kuroco;
+  for (const k of ["listAgents", "createAgent", "loadAgent", "removeAgent", "configure"] as const) assert.equal(typeof sdk[k], "function");
+});
+
+test("agent-bridge/kuroco の export は kuroco と KurocoError だけ", async () => {
+  const mod = await import("../../src/kuroco/index.ts");
+  assert.deepEqual(Object.keys(mod).sort(), ["KurocoError", "kuroco"]);
 });

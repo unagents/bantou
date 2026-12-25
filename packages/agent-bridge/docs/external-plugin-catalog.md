@@ -8,7 +8,7 @@
 - 公開npm・Desktop・Centerバイナリに公式・私有を問わずエージェントプラグイン実装、私有SDK／カタログの実データ／認証を同梱しない。Bantou本体のビルド・公開時に非公開パッケージを取得しない。対象はプラグイン運用までで、Bantou本体・OSの遠隔更新、サービス再起動、既存外部サービスの配備は含めない。
 
 ## Kurocoとの接続
-Kuroco側の正本は [Kuroco v1仕様](https://github.com/unagents/kuroco/blob/c62544edeaf6395d1a03a6e7ce080e041ea1c940/docs/specification.md)。[Kuroco実装計画](https://github.com/unagents/kuroco/issues/1) を先行とし、公開APIは `createKuroco → preparePlugin → createAgent → start` とする。準備結果のカタログ向け `info` だけを保存できる。ローカル参照 `ref` は共有しない。Serverは同じsource/版/ハッシュから自分で準備する。Kurocoがロード検証・DI・ライフサイクルを担い、Bantouは永続キュー、依頼IDの重複排除、権限判断・カタログの採用と同期を担う。
+Kuroco側の正本は [Kuroco v1仕様](https://github.com/unagents/kuroco/blob/c62544edeaf6395d1a03a6e7ce080e041ea1c940/docs/specification.md)。[Kuroco実装計画](https://github.com/unagents/kuroco/issues/1) を先行とし、公開APIは `@kuroco/runtime` の `kuroco`（`configure`・`listAgents`・`createAgent`・`loadAgent`・`removeAgent`）とし、Bantouは `agent-bridge/kuroco` から公式の入口をそのまま再exportする。準備結果のカタログ向け `info` だけを保存できる。ローカル参照 `ref` は共有しない。Serverは同じsource/版/ハッシュから自分で準備する。Kurocoがロード検証・DI・ライフサイクルを担い、Bantouは永続キュー、依頼IDの重複排除、権限判断・カタログの採用と同期を担う。
 
 ## 2. 三つのデータ面
 1. **配布物manifest**（`manifestVersion: 1`）：固定 `pluginId`、SemVerの `version`、`contractVersion`、対応OS／CPU／必要なlibc・ランタイム、entrypointと実行種別、対話／Worker等の能力、モデルID・表示名・既定モデル、エージェント固有設定の型・既定値。モデルと能力の正本は配布版のmanifestで、読むのはフレームワークのみ。Bantouはそのインスタンスが返す正規化済みのモデルID・表示名、能力、設定スキーマを採用版に紐づくスナップショットとして保存できる。手入力の正本を二重に作らない。モデル一覧の照会に実行コードのロードは不要。ローカルの認証／配置／対応環境を含む実可用性は別に照会する。entrypointはパック内相対パスに限定し、未知の実行種別は拒否。配布物の索引は含まれるプラグインIDとmanifestへの相対パスを列挙する。エージェント側がCLIを使う場合も、CLIの同梱・自動ログインを前提としない。CLI/SDK/ネイティブの選び直しは今回の共通ローダー受入から分離する。

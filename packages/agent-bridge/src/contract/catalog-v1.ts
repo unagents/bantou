@@ -4,9 +4,8 @@ import { type Execution, validateExecution } from "./execution.ts";
 import { type PluginSource, normalizeSource } from "./source.ts";
 
 export const CATALOG_V1_SCHEMA_VERSION = 1 as const;
-/** Kuroco の Target（os = process.platform、cpu = process.arch、libc = glibc | musl、runtime = node | bun。libc・runtime の省略 = 不問）。 */
-/** Kuroco の Target（@kuroco/contract）そのもの。写しを持たない。 */
-export type CatalogTarget = import("@kuroco/contract").Target;
+/** Bantou のカタログの wire 型（os = process.platform、cpu = process.arch、libc = glibc | musl、runtime = node | bun。libc・runtime の省略 = 不問）。 */
+export type CatalogTarget = { os: (typeof PLATFORMS)[number]; cpu: (typeof ARCHS)[number]; libc?: "glibc" | "musl"; runtime?: "node" | "bun" };
 /** artifactId = 版一覧 JSON v1 の archive の文字列のまま（相対か https の絶対。1〜2048 文字、空白・制御文字・userinfo・?・# を含まない）。 */
 export type CatalogArtifact = { target: CatalogTarget; artifactId: string; sha256: string };
 export const MAX_ARTIFACTS = 64;
