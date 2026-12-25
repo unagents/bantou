@@ -71,9 +71,11 @@ test("setDefaultAgent(null) は 0 件の時だけ。行が在る間は default_r
 test("agents の一覧: 種類ごとの models・推奨・catalogAvailable", async () => {
   const list = await (queryResolvers.agents as any)(null, {}, ctx());
   const claude = list.find((x: { id: string }) => x.id === "claude");
-  assert.deepEqual(claude.models.map((m: { id: string }) => m.id), ["sonnet", "opus", "haiku"]);
+  // 選ぶ一覧は版つきの実 ID だけ（固定の定義。通称・default は出さない。#160）
+  assert.equal(claude.models.length, 15);
+  assert.ok(claude.models.every((m: { id: string }) => m.id.startsWith("claude-")));
   assert.deepEqual(Object.keys(claude.models[0]).sort(), ["id", "label"]);
-  assert.equal(claude.recommendedModelId, "sonnet");
+  assert.equal(claude.recommendedModelId, null);
   assert.equal(claude.catalogAvailable, true);
   const jai = list.find((x: { id: string }) => x.id === "jai");
   if (jai) { assert.equal(jai.catalogAvailable, false); assert.deepEqual(jai.models, []); assert.equal(jai.recommendedModelId, null); assert.ok(jai.catalogReason); }

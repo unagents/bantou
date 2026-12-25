@@ -6,10 +6,11 @@ import type { GraphqlContext } from "../context.js";
 import type { NamedAgent } from "../../named-agents.js";
 import type { AgentAuthView } from "../../agent-auth.js";
 import { executableFor, listAgents, settleProbesForList } from "../../agents/registry.js";
-import { catalogFor, refreshClaudeCatalog, refreshCodexCatalog, settleFirstClaudeCatalog } from "../../agent-catalogs.js";
+import { catalogFor, refreshCodexCatalog } from "../../agent-catalogs.js";
 import { appVersion } from "../../version.js";
 import { SESSION_NAME } from "../../sessions.js";
 import { describeSystemInstructions } from "../../system-instructions.js";
+import { claudeModelChoices } from "@agent-hand/bantou-agent-bridge/plugins/claude";
 
 /**
  * Query の resolver。schema-query.ts の field と 1 対 1。
@@ -82,15 +83,11 @@ export const queryResolvers: Record<string, Resolver> = {
     // 一覧を開いた時: Codex の追加のモデルを裏で取り直す（待たない。間隔・失敗の決まりは refreshCodexCatalog）
     const codex = listAgents().find((a) => a.id === "codex");
     if (codex?.available) refreshCodexCatalog({ codexPath: executableFor("codex", { path: "claude", source: "PATH" }).path });
-    // Claude も同じ（#160）。実行 file は daemon が渡した口から引く（未設定なら取らない）
-    if (listAgents().find((a) => a.id === "claude")?.available) {
-      refreshClaudeCatalog();
-      // 初回だけ、取得の完了を上限つきで待つ（画面は 1 回しか読まないので、待たないと固定の 3 件のまま残る）
-      await settleFirstClaudeCatalog();
-    }
     return listAgents().map((a) => {
       const cat = catalogFor(a.id);
-      return { ...a, models: (cat?.models ?? []).map((m) => ({ id: m.id, label: m.label })), recommendedModelId: cat?.recommendedModelId ?? null, catalogAvailable: cat !== null, catalogReason: cat ? null : "モデルの一覧を用意できない（選べない）" };
+      // claude は版つきの実 ID だけを出す（通称・default は catalog に残し、保存済みの値を解くのにだけ使う。#160）
+      const shown = cat ? (a.id === "claude" ? claudeModelChoices(cat) : { models: cat.models, recommendedModelId: cat.recommendedModelId as string | null }) : null;
+      return { ...a, models: (shown?.models ?? []).map((m) => ({ id: m.id, label: m.label })), recommendedModelId: shown?.recommendedModelId ?? null, catalogAvailable: cat !== null, catalogReason: cat ? null : "モデルの一覧を用意できない（選べない）" };
     });
   },
 

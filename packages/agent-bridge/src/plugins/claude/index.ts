@@ -8,7 +8,6 @@ export * from "./stream-driver.js";
 export * from "./control-channel.js";
 export * from "./capabilities.js";
 export * from "./model-list.js";
-export * from "./model-list-fetch.js";
 export * from "./interactive.js";
 export * from "./run.js";
 export * from "./plugin.js";

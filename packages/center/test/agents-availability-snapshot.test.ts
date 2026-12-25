@@ -8,12 +8,15 @@
 import { test, beforeEach, afterEach } from "node:test";
 import { agentAvailability, listAgents, resetProbesForTest, setClaudeCheck, setProbeForTest } from "../src/agents/registry.js";
 import { catalogFor, setJaiModelsReaderForTest } from "../src/agent-catalogs.js";
+import { claudeModelChoices } from "@agent-hand/bantou-agent-bridge/plugins/claude";
 import { expectGolden } from "./helpers/golden.js";
 
 const rows = () =>
   listAgents().map((a) => {
     const cat = catalogFor(a.id);
-    return { ...a, models: (cat?.models ?? []).map((m) => ({ id: m.id, label: m.label })), recommendedModelId: cat?.recommendedModelId ?? null, catalogAvailable: cat !== null, catalogReason: cat ? null : "モデルの一覧を用意できない（選べない）" };
+    // query.ts の agents と同じ造り（claude は版つきの実 ID だけを出す。#160）
+    const shown = cat ? (a.id === "claude" ? claudeModelChoices(cat) : { models: cat.models, recommendedModelId: cat.recommendedModelId as string | null }) : null;
+    return { ...a, models: (shown?.models ?? []).map((m) => ({ id: m.id, label: m.label })), recommendedModelId: shown?.recommendedModelId ?? null, catalogAvailable: cat !== null, catalogReason: cat ? null : "モデルの一覧を用意できない（選べない）" };
   });
 
 // 他の file と同じ process で流しても落ちない様、状態（確かめの控え・claude の確かめ元）を test の頭で戻す
