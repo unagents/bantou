@@ -121,6 +121,15 @@ rl.on("line", async (l) => {
       return out({ type: "result", subtype: "success", session_id: sid, is_error: false });
     }
     if (text === "usage-limit") return out({ type: "result", subtype: "error_during_execution", session_id: sid, is_error: true, terminal_reason: "usage_limit_exceeded" });
+    // "intake-tool": 文の差分（stream_event）→ 道具の始まりと終わり → 確定した文（入口の試験用。#198）
+    if (text === "intake-tool") {
+      out({ type: "stream_event", session_id: sid, event: { type: "message_start", message: { id: "m-intake-1" } } });
+      out({ type: "stream_event", session_id: sid, event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "par" } } });
+      out({ type: "assistant", session_id: sid, message: { id: "m-intake-1", role: "assistant", content: [{ type: "tool_use", id: "tu-intake", name: "Bash", input: { command: "ls" } }] } });
+      out({ type: "user", session_id: sid, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu-intake", content: "ok" }] } });
+      out({ type: "assistant", session_id: sid, message: { id: "m-intake-2", role: "assistant", content: [{ type: "text", text: "tool done" }] } });
+      return out({ type: "result", subtype: "success", session_id: sid, is_error: false, result: "tool done" });
+    }
     const id = `c-${++cmd}`;
     if (process.env.FAKE_SLOW_MARK && typeof text === "string" && text.includes(process.env.FAKE_SLOW_MARK)) {
       return void setTimeout(() => {

@@ -29,12 +29,13 @@
  * 古い形（applyPatchApproval・execCommandApproval）は ask にせず、常に拒む答えを返す（`LEGACY_APPROVAL_METHODS`）。
  */
 
-import { truncateLarge, type UnsequencedEvent } from "../../runtime/normalize.ts";
-import type { AskBody, ConversationEventBody } from "../../runtime/events.ts";
+import { createEventBuilder, NOTICE_TEXT_MAX } from "../../runtime/event-build.ts";
+import type { NormalizedOutput, PartialEvent } from "../../runtime/normalize.ts";
+import type { AskBody } from "../../runtime/events.ts";
 import { SERVER_REQUEST_METHODS, NOTIFICATION_METHODS } from "./app-server-types.js";
 
-export type PartialEvent = { kind: "partial"; sessionId: string; messageId: string; index: number; textDelta: string; thinking?: boolean };
-export type NormalizedOutput = { type: "event"; event: UnsequencedEvent } | { type: "partial"; partial: PartialEvent };
+// 形の本体は agent-bridge/runtime の `./normalize`（同じ形を写していた）。
+export type { NormalizedOutput, PartialEvent };
 /** 許可の問いへの返事（center の AskReply と同じ形）。 */
 export type AskReply =
   | { decision: "allow"; remember?: boolean; updatedInput?: Record<string, unknown> }
@@ -42,12 +43,10 @@ export type AskReply =
   | { decision: "answer"; answers: Record<string, string | readonly string[]> };
 const answerLabels = (v: string | readonly string[]): string[] => (typeof v === "string" ? [v] : [...v]);
 
-const NOTICE_TEXT_MAX = 512;
 type Rec = Record<string, unknown>;
 const isRec = (v: unknown): v is Rec => typeof v === "object" && v !== null && !Array.isArray(v);
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
 const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
-const head = (s: string) => s.slice(0, NOTICE_TEXT_MAX);
 const safeJson = (v: unknown) => {
   try {
     return JSON.stringify(v) ?? "";
@@ -159,12 +158,10 @@ export function createCodexNormalizer(options: CodexNormalizerOptions): CodexNor
   const startedTools = new Set<string>();
   const partials = new Map<string, PartialEvent>();
 
-  const ev = (body: ConversationEventBody): NormalizedOutput => ({ type: "event", event: { ...body, at: now(), sessionId } as UnsequencedEvent });
-  const notice = (level: "info" | "warn" | "error", code: string, text: string): NormalizedOutput => ev({ kind: "notice", level, code, text: head(text) });
+  const { ev, notice, toolCall, toolResult, partial } = createEventBuilder({ now, sessionId: () => sessionId, noticeTextMax: NOTICE_TEXT_MAX });
 
   function toolCallEvent(id: string, call: { name: string; input: unknown }): NormalizedOutput {
-    const t = truncateLarge(call.input);
-    return ev({ kind: "tool_call", toolUseId: id, name: call.name, input: t.value, ...(t.truncated ? { truncated: true, originalBytes: t.originalBytes } : {}) });
+    return toolCall({ toolUseId: id, name: call.name, input: call.input });
   }
 
   function itemStarted(item: Rec): NormalizedOutput[] {
@@ -198,8 +195,7 @@ export function createCodexNormalizer(options: CodexNormalizerOptions): CodexNor
         if (!startedTools.has(id)) out.push(toolCallEvent(id, call));
         startedTools.delete(id);
         const r = toolResultOf(item);
-        const t = truncateLarge(r.content);
-        out.push(ev({ kind: "tool_result", toolUseId: id, content: t.value, isError: r.isError, ...(t.truncated ? { truncated: true, originalBytes: t.originalBytes } : {}) }));
+        out.push(toolResult({ toolUseId: id, content: r.content, isError: r.isError }));
         return out;
       }
     }
@@ -227,7 +223,7 @@ export function createCodexNormalizer(options: CodexNormalizerOptions): CodexNor
         if (!itemId || delta === undefined) return [];
         const prev = partials.get(itemId);
         partials.set(itemId, { kind: "partial", sessionId, messageId: itemId, index: 0, textDelta: (prev?.textDelta ?? "") + delta });
-        return [{ type: "partial", partial: { kind: "partial", sessionId, messageId: itemId, index: 0, textDelta: delta } }];
+        return [partial(itemId, 0, delta)];
       }
       case NOTIFICATION_METHODS.tokenUsageUpdated: {
         const usage = isRec(p.tokenUsage) ? p.tokenUsage : {};

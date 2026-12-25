@@ -21,12 +21,11 @@
  *   思考の終わり・文の区切りで assistant_block（block は thinking）にする。同じ messageId:index なので hub が partial を消す。
  *   思考の直後の本文の頭の空白と、思考の直前の空白だけの文は捨てる（空の本文の行を作らない）。空白だけの間は partial を出さない。
  */
-import type { ConversationEventBody } from "../../runtime/events.ts";
-import { truncateLarge, type NormalizedOutput, type PartialEvent, type UnsequencedEvent } from "../../runtime/normalize.ts";
+import { createEventBuilder, NOTICE_TEXT_MAX } from "../../runtime/event-build.ts";
+import type { NormalizedOutput, PartialEvent } from "../../runtime/normalize.ts";
 import type { JaiEvent } from "./sdk-types.js";
 import { createThinkSplitter, type ThinkPiece, type ThinkSplitter } from "./think-split.js";
 
-const NOTICE_TEXT_MAX = 512;
 /** 資格情報が原因の失敗の印（jai-tui の is_credential_error と同じ文）。 */
 const AUTH_MARKS = ["Invalid API key", "User not found", "requires userId"];
 /** subrun の親の道具の名前（画面が subagent の束として描く名前）。 */
@@ -78,8 +77,7 @@ export function createJaiNormalizer(options: JaiNormalizerOptions): JaiNormalize
   const open = new Set<string>();
   const names = new Map<string, string>();
 
-  const ev = (body: ConversationEventBody): NormalizedOutput => ({ type: "event", event: { ...body, at: now(), sessionId } as UnsequencedEvent });
-  const notice = (level: "info" | "warn" | "error", code: string, text: string): NormalizedOutput => ev({ kind: "notice", level, code, text: text.slice(0, NOTICE_TEXT_MAX) });
+  const { ev, notice, toolCall, toolResult, partial } = createEventBuilder({ now, sessionId: () => sessionId, noticeTextMax: NOTICE_TEXT_MAX });
   /** turn の外で来た文にも id を付ける。 */
   const mid = (s: Stream): string => (s.messageId ??= `jai-${epoch}-x${++seq}`);
   const tid = (callId: string): string => (epoch === 0 ? callId : `${callId}~${epoch}`);
@@ -99,7 +97,7 @@ export function createJaiNormalizer(options: JaiNormalizerOptions): JaiNormalize
     if (sub !== undefined) subOf.set(callId, sub);
   }
 
-  const live = (s: Stream, textDelta: string, thinking = false): NormalizedOutput => ({ type: "partial", partial: { kind: "partial", sessionId, messageId: mid(s), index: s.index, textDelta, ...(thinking ? { thinking: true } : {}) } });
+  const live = (s: Stream, textDelta: string, thinking = false): NormalizedOutput => partial(mid(s), s.index, textDelta, thinking);
 
   /** 進行中の思考を閉じ、thinking の block にする（文が空でも出す。hub が「考え中」の partial を消す）。 */
   function closeThink(sub: string | undefined, s: Stream): NormalizedOutput[] {
@@ -160,17 +158,16 @@ export function createJaiNormalizer(options: JaiNormalizerOptions): JaiNormalize
     if (open.has(callId)) return [];
     open.add(callId);
     const sub = subOf.get(callId);
-    const t = truncateLarge(input ?? {});
-    return [...flush(sub), ev({ kind: "tool_call", toolUseId: tid(callId), name, input: t.value, ...parent(sub), ...(t.truncated ? { truncated: true, originalBytes: t.originalBytes } : {}) })];
+    return [...flush(sub), toolCall({ toolUseId: tid(callId), name, input: input ?? {}, ...parent(sub) })];
   }
 
   function closeOpen(interrupted: boolean): NormalizedOutput[] {
     const out = [
       ...flush(),
       ...[...streams.keys()].flatMap((sub) => flush(sub)),
-      ...[...open].map((id) => ev({ kind: "tool_result", toolUseId: tid(id), content: "", isError: true, ...(interrupted ? { outcome: "interrupted" as const } : {}), ...parent(subOf.get(id)) })),
+      ...[...open].map((id) => toolResult({ toolUseId: tid(id), content: "", isError: true, ...(interrupted ? { outcome: "interrupted" as const } : {}), ...parent(subOf.get(id)) })),
       // 子を閉じてから、親（subrun）を閉じる
-      ...[...subruns].map((sub) => ev({ kind: "tool_result", toolUseId: tid(sub), content: "", isError: true, ...(interrupted ? { outcome: "interrupted" as const } : {}) })),
+      ...[...subruns].map((sub) => toolResult({ toolUseId: tid(sub), content: "", isError: true, ...(interrupted ? { outcome: "interrupted" as const } : {}) })),
     ];
     open.clear();
     names.clear();
@@ -212,7 +209,7 @@ export function createJaiNormalizer(options: JaiNormalizerOptions): JaiNormalize
           if (!subruns.delete(e.subrunId)) return [];
           const out = flush(e.subrunId);
           streams.delete(e.subrunId);
-          return [...out, ev({ kind: "tool_result", toolUseId: tid(e.subrunId), content: "", isError: false })];
+          return [...out, toolResult({ toolUseId: tid(e.subrunId), content: "", isError: false })];
         }
         case "turn.started": {
           const out = flush(e.subrunId);
@@ -243,7 +240,7 @@ export function createJaiNormalizer(options: JaiNormalizerOptions): JaiNormalize
           names.delete(e.toolUseID);
           subOf.delete(e.toolUseID);
           const outcome = e.outcome === "denied" ? { outcome: "denied" as const } : e.outcome === "unknown" ? { outcome: "interrupted" as const } : {};
-          return [...pre, ev({ kind: "tool_result", toolUseId: tid(e.toolUseID), content: "", isError: e.outcome !== "ok", ...outcome, ...parent(sub) })];
+          return [...pre, toolResult({ toolUseId: tid(e.toolUseID), content: "", isError: e.outcome !== "ok", ...outcome, ...parent(sub) })];
         }
         case "run.completed": {
           const out = flush();

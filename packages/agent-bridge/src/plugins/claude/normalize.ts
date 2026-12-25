@@ -35,7 +35,8 @@ import {
   truncateLarge,
   type UnsequencedEvent,
 } from "../../runtime/normalize.ts";
-import type { ClientRef, ConversationEventBody } from "../../runtime/events.ts";
+import { createEventBuilder, NOTICE_TEXT_MAX } from "../../runtime/event-build.ts";
+import type { ClientRef } from "../../runtime/events.ts";
 import { resultReasonToken, resultSourceText } from "./errors.js";
 import { parseStreamLine, type ClassifiedStreamLine, type PartialEvent, type StreamContentBlock } from "./stream-types.js";
 
@@ -63,7 +64,6 @@ export type Normalizer = {
   forgetAsk(askId: string): void;
 };
 
-const NOTICE_TEXT_MAX = 512;
 /** 知らない system の通知に添える項目（これ以外は保存も表示もしない） */
 const NOTICE_FIELDS = ["content", "text", "message", "status", "error", "reason", "filename"] as const;
 /** 結果の来ない子の tool_call を閉じる時の本文 */
@@ -186,8 +186,7 @@ export function createNormalizer(options: NormalizerOptions = {}): Normalizer {
   /** background で動いている道具の id（本体の turn が終わっても、その子は動き続ける） */
   const detached = new Set<string>();
 
-  const ev = (body: ConversationEventBody): NormalizedOutput => ({ type: "event", event: { ...body, at: now(), sessionId } });
-  const notice = (level: "info" | "warn" | "error", code: string, text: string) => ev({ kind: "notice", level, code, text });
+  const { ev, notice, toolCall, toolResult } = createEventBuilder({ now, sessionId: () => sessionId });
   /** compact_boundary の後、要約の発言（synthetic の user）が来るまで。要約は他の session の発言として出さない。 */
   let afterCompact = false;
   /** 直前に出した利用制限の状態（同じ状態が続く間は 1 回だけ出す。allowed に戻ったら消す） */
@@ -236,7 +235,7 @@ export function createNormalizer(options: NormalizerOptions = {}): Normalizer {
       }
       if (!hit) continue;
       openChildren.delete(id);
-      out.push(ev({ kind: "tool_result", toolUseId: id, content: INTERRUPTED_TEXT, isError: true, outcome: "interrupted", ...(parentToolUseId ? { parentToolUseId } : {}) }));
+      out.push(toolResult({ toolUseId: id, content: INTERRUPTED_TEXT, isError: true, outcome: "interrupted", ...(parentToolUseId ? { parentToolUseId } : {}) }));
     }
     return out;
   }
@@ -264,7 +263,6 @@ export function createNormalizer(options: NormalizerOptions = {}): Normalizer {
         pendingThinkingTokens = undefined;
         out.push(ev({ kind: "assistant_block", messageId, index, block: "thinking", text: "", ...(tokens !== undefined ? { thinkingTokens: tokens } : {}), ...parent }));
       } else if (block.type === "tool_use") {
-        const t = truncateLarge(block.input);
         const callId = str(block.id);
         if (callId && parentToolUseId) {
           parentOfCall.set(callId, parentToolUseId);
@@ -275,16 +273,7 @@ export function createNormalizer(options: NormalizerOptions = {}): Normalizer {
             openChildren.delete(oldest);
           }
         }
-        out.push(
-          ev({
-            kind: "tool_call",
-            toolUseId: str(block.id) ?? "",
-            name: str(block.name) ?? "",
-            input: t.value,
-            ...parent,
-            ...(t.truncated ? { truncated: true, originalBytes: t.originalBytes } : {}),
-          }),
-        );
+        out.push(toolCall({ toolUseId: str(block.id) ?? "", name: str(block.name) ?? "", input: block.input, ...parent }));
       } else {
         out.push(notice("info", `assistant_block:${String(block.type)}`, String(block.type)));
       }
@@ -307,7 +296,6 @@ export function createNormalizer(options: NormalizerOptions = {}): Normalizer {
     const launched = asyncAgent || (isRecord(use) && typeof use.backgroundTaskId === "string" && use.backgroundTaskId !== "");
     for (const block of content) {
       if (block.type !== "tool_result") continue;
-      const t = truncateLarge(block.content ?? "");
       const id = str(block.tool_use_id);
       const outcome = toolOutcomeOf(line, block);
       if (id) {
@@ -317,15 +305,13 @@ export function createNormalizer(options: NormalizerOptions = {}): Normalizer {
         else if (!detached.has(id)) out.push(...closeChildren({ root: id }));
       }
       out.push(
-        ev({
-          kind: "tool_result",
+        toolResult({
           toolUseId: str(block.tool_use_id) ?? "",
-          content: t.value,
+          content: block.content ?? "",
           isError: block.is_error === true,
           ...(outcome ? { outcome } : {}),
           ...(launched ? { backgrounded: true as const } : {}),
           ...(parentToolUseId ? { parentToolUseId } : {}),
-          ...(t.truncated ? { truncated: true, originalBytes: t.originalBytes } : {}),
         }),
       );
     }

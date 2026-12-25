@@ -18,6 +18,7 @@ import type { AskBroker } from "../../conversation/ask-broker.js";
 import { withPathText, type UserAttachment } from "../../conversation/attachment-input.js";
 import type { BufferBudget } from "../../conversation/buffer-budget.js";
 import type { ConversationHub } from "../../conversation/conversation-hub.js";
+import { createEventIntake } from "../../conversation/event-intake.js";
 import type { ControlResult, ConversationSupervisor, SupervisorStartResult, SupervisorState } from "../../conversation/conversation-supervisor.js";
 import type { NormalizedOutput } from "../../conversation/normalize.js";
 import type { GuardClaim, ProcessGuard } from "../../conversation/process-guard.js";
@@ -141,6 +142,7 @@ export function createJaiConversationSupervisor(o: JaiConversationSupervisorOpti
   let model = o.start?.model;
   const gateAbort = new AbortController();
   o.askBroker?.bindSessionId(() => session?.sessionId ?? o.resumeSessionId ?? "");
+  const intake = createEventIntake({ hub: o.hub, session: o.session, now, sessionId: () => session?.sessionId ?? o.resumeSessionId ?? "" });
 
   const first = (sent: boolean) => {
     if (firstDone) return;
@@ -208,7 +210,7 @@ export function createJaiConversationSupervisor(o: JaiConversationSupervisorOpti
       plan,
       model,
       resumeSessionId: o.resumeSessionId,
-      emit: (out) => o.hub.push(o.session, out),
+      emit: (out) => intake.take(out),
       decide,
       onAsksCancelled: () => o.askBroker?.cancelAll(),
       onProcess: (pid, id) => claim?.attach(pid, id),
