@@ -3,7 +3,8 @@
 // 前半は公開 singleton で、通信なしで確かめられる範囲（基点・照会・取得の拒否・配置の失敗）を見る。
 // 後半は自己署名 HTTPS での配置を、試験専用の別 instance（createIsolatedSdkForTest。#84 の fixture と同じ形）で確かめる。CA はその instance だけに渡す。
 import { describe, it, after, before } from "node:test";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { promisify } from "node:util";
 import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:https";
 import type { AddressInfo } from "node:net";
@@ -360,5 +361,89 @@ describe("本物の Kuroco（試験専用の別 instance・隔離 HTTPS）", () 
     await t.sdk.loadAgent(`${origin}/q/pack.tar.gz`, { sha256: shaOf(v2) });
     assert.equal(seen(t.sdk, "demo"), undefined);
     assert.deepEqual(Object.keys(t.sdk.agents), ["renamed"]);
+  });
+
+  // ---- 公開 singleton での成功経路（#83・#91）----
+  // 公開 singleton は CA を差し替えられないので、この file の before が作った自己署名の証明書を NODE_EXTRA_CA_CERTS で渡した子 process で流す。
+  // 証明書と子 script は一時 dir（ROOT）に毎回作り、commit しない。model は同梱の @kuroco/contract の defineModel で作った合成モデル（実 plugin の message の流れは見ない）。
+  it("公開 singleton（子 process）: Center の prepare → ready → registeredAgents → createAgent → 合成モデルの生成。同じ基点の別 instance は同じ登録を見て、別基点では見えず createAgent は失敗する", async () => {
+    const contractUrl = pathToFileURL(join(import.meta.dirname, "../node_modules/@kuroco/contract/dist/src/index.js")).href;
+    const distUrl = pathToFileURL(join(import.meta.dirname, "../src/plugin-catalog-distribution.ts")).href;
+    const sdkUrl = pathToFileURL(join(import.meta.dirname, "../node_modules/@kuroco/runtime/dist/src/sdk.js")).href;
+    const pack = gzipSync(tarOf([
+      { path: "manifest.json", data: JSON.stringify({ version: "1.0.0", agents: { alpha: { entry: "index.mjs", models: [{ key: "small", value: "m-small" }], defaultModel: "small" } } }) },
+      { path: "index.mjs", data: `import { defineModel } from ${JSON.stringify(contractUrl)};\nexport const small = defineModel((options) => ({ async query(input, context) { globalThis.__bantouPublicSingleton83 = { cwd: options.cwd ?? null }; }, async abort() {} }));\n` },
+    ]));
+    served.set("/s/pack.tar.gz", pack);
+    const dirA = dir(), dirB = dir();
+    const script = join(ROOT, "public-singleton.mjs");
+    writeFileSync(script, `
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { kuroco } from "@kuroco/runtime";
+import { createCenterPluginDistribution } from ${JSON.stringify(distUrl)};
+const { createIsolatedSdkForTest } = await import(${JSON.stringify(sdkUrl)});
+const a = JSON.parse(process.env.BANTOU_TEST_ARGS);
+const out = {};
+kuroco.configure(a.dirA);
+out.before = kuroco.listAgents();
+const dist = createCenterPluginDistribution({ kuroco });
+const p = {
+  pluginId: "synthetic-host", enabled: true, source: { type: "https", url: a.origin + "/versions.json" }, pluginVersion: "1.0.0", contractVersion: "1.0.0",
+  artifacts: [{ target: dist.target, artifactId: "s/pack.tar.gz", sha256: a.sha256 }],
+  execution: { modes: ["worker"], startupTimeoutMs: 30000, settingsSchemaVersion: 1, settings: {} },
+};
+await dist.prepare(p);
+out.state = dist.status(p)?.state ?? null;
+out.info = dist.infoOf(p);
+out.placed = existsSync(join(a.dirA, ".kuroco", "agents", a.sha256, "index.mjs"));
+out.listed = kuroco.listAgents();
+out.registered = dist.registeredAgents().map((r) => ({ agentName: r.agentName, models: r.models.map((m) => ({ ...m })), defaultModel: r.defaultModel }));
+const ex = await kuroco.createAgent("alpha", { cwd: a.dirA });
+out.modelKeys = Object.keys(ex);
+const model = ex.small();
+out.modelShape = [typeof model.query, typeof model.abort];
+let count = 0;
+for await (const _ of model.query({ prompt: "ping" })) count++;
+out.messages = count;
+out.pluginSaw = globalThis.__bantouPublicSingleton83 ?? null;
+const iso = createIsolatedSdkForTest().sdk;
+iso.configure(a.dirA);
+out.isoSameBase = iso.listAgents();
+iso.configure(a.dirB);
+out.isoOtherBase = iso.listAgents();
+kuroco.configure(a.dirB);
+out.otherBaseListed = kuroco.listAgents();
+out.otherBaseRegistered = dist.registeredAgents().length;
+out.otherBaseCreate = await kuroco.createAgent("alpha", {}).then(() => "resolved", (e) => String(e instanceof Error ? e.message : e));
+kuroco.configure(a.dirA);
+out.backListed = kuroco.listAgents();
+console.log(JSON.stringify(out));
+`);
+    const { stdout } = await promisify(execFile)(process.execPath, ["--import", "tsx", script], {
+      env: { ...process.env, NODE_EXTRA_CA_CERTS: join(ROOT, "cert.pem"), BANTOU_TEST_ARGS: JSON.stringify({ origin, sha256: shaOf(pack), dirA, dirB }) },
+      timeout: 50000,
+    });
+    const r = JSON.parse(stdout.trim().split("\n").at(-1)!) as Record<string, unknown>;
+    // 1. 配置前は空。prepare で ready・配置済み。登録名は結べないので infoOf は null。
+    assert.deepEqual(r["before"], []);
+    assert.equal(r["state"], "ready");
+    assert.equal(r["info"], null);
+    assert.equal(r["placed"], true);
+    // 2. 公開 singleton の照会と Center の registeredAgents。
+    assert.deepEqual(r["listed"], ["alpha"]);
+    assert.deepEqual(r["registered"], [{ agentName: "alpha", models: [{ key: "small", value: "m-small" }], defaultModel: "small" }]);
+    // 3. createAgent → 合成モデルの生成。plugin 側には渡した cwd が届く。
+    assert.deepEqual(r["modelKeys"], ["small"]);
+    assert.deepEqual(r["modelShape"], ["function", "function"]);
+    assert.equal(r["messages"], 0);
+    assert.deepEqual(r["pluginSaw"], { cwd: dirA });
+    // 4. 対照: 同じ基点の別 instance は同じ登録を見る。別基点では見えず、createAgent は失敗する。基点を戻すと再び見える。
+    assert.deepEqual(r["isoSameBase"], ["alpha"]);
+    assert.deepEqual(r["isoOtherBase"], []);
+    assert.deepEqual(r["otherBaseListed"], []);
+    assert.equal(r["otherBaseRegistered"], 0);
+    assert.match(String(r["otherBaseCreate"]), /not registered/);
+    assert.deepEqual(r["backListed"], ["alpha"]);
   });
 });
