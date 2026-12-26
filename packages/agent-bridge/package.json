@@ -14,6 +14,7 @@
     "./runtime/executable": "./src/runtime/executable/index.ts",
     "./runtime/normalize": "./src/runtime/normalize.ts",
     "./runtime/testing": "./src/runtime/testing/index.ts",
+    "./runtime/kuroco-agent": "./src/runtime/kuroco-agent.ts",
     "./kuroco": "./src/kuroco/index.ts",
     "./contract": "./src/contract/index.ts",
     "./plugins": "./src/plugins/index.ts",
