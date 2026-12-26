@@ -86,7 +86,7 @@ interface IsolatedSdk {
   loadAgent(url: string, options?: { sha256?: string }): Promise<void>;
   configure(baseDir: string): void;
 }
-interface Isolated { sdk: IsolatedSdk; setTestOverrides(config: { resolveSourceAccess?: (url: string) => unknown } | null): void }
+interface Isolated { sdk: IsolatedSdk; setTestOverrides(config: { resolveSourceAccess?: (url: string) => unknown; resolveReleaseUrl?: (repoUrl: string) => string } | null): void }
 const NUL = String.fromCharCode(0);
 function tarOf(entries: { path: string; data: string }[]): Buffer {
   const blocks: Buffer[] = [];
@@ -144,7 +144,8 @@ describe("本物の Kuroco（試験専用の別 instance・隔離 HTTPS）", () 
   const setup = (allowedSources?: () => readonly string[]) => {
     const d = dir();
     const iso = createIsolatedSdkForTest();
-    iso.setTestOverrides({ resolveSourceAccess: () => ({ allowed: true, ca }) });
+    // repo URL の「現在のリリース」の照会先は、隔離 server の /rel/<owner>/<repo> へ向ける（GitHub へは通信しない）
+    iso.setTestOverrides({ resolveSourceAccess: () => ({ allowed: true, ca }), resolveReleaseUrl: (repoUrl) => `${origin}/rel${new URL(repoUrl).pathname}` });
     iso.sdk.configure(d);
     const dist = createCenterPluginDistribution({ kuroco: iso.sdk as never as KurocoPort, ...(allowedSources ? { allowedSources } : {}) });
     const registry = join(d, ".kuroco", "agents.json");
@@ -244,5 +245,91 @@ describe("本物の Kuroco（試験専用の別 instance・隔離 HTTPS）", () 
     assert.equal(ledger["alpha"]?.sha256, shaOf(v1));
     // 拒否は台帳の更新の段で起きるので、新しい版の file は配置済みで残る
     assert.ok(t.placed(shaOf(v2)));
+  });
+
+  // ---- repo URL（現在のリリースから asset を決める）での更新・同名の拒否・digest 違い ----
+  const ASSET = `pack-${process.platform}-${process.arch}.tar.gz`;
+  /** 隔離 server の「現在のリリース」の応答を置き換える。digest を省くと、asset に digest の無い応答になる。 */
+  const putRelease = (repoPath: string, assetPath: string, digest?: string): void => {
+    served.set(`/rel${repoPath}`, Buffer.from(JSON.stringify({ assets: [{ name: ASSET, browser_download_url: `${origin}${assetPath}`, ...(digest !== undefined ? { digest: `sha256:${digest}` } : {}) }] })));
+  };
+
+  it("同じ repo URL のまま、現在のリリースの応答が新しい版へ替わると更新される（source は repo URL のまま。新しい版に無い agent は台帳から外れ、前の版の file は残る）", async () => {
+    const repo = "https://github.com/acme-update/pack";
+    const v1 = packWith("1.0.0", ["alpha", "beta"]);
+    const v2 = packWith("1.1.0", ["alpha"]);
+    served.set("/u/v1.tar.gz", v1);
+    served.set("/u/v2.tar.gz", v2);
+    const t = setup();
+    putRelease("/acme-update/pack", "/u/v1.tar.gz", shaOf(v1));
+    await t.sdk.loadAgent(repo);
+    const first = ledgerOf(t.registry);
+    assert.deepEqual(Object.keys(first).sort(), ["alpha", "beta"]);
+    assert.equal(first["alpha"]?.source, repo);
+    assert.equal(first["alpha"]?.version, "1.0.0");
+    assert.equal(first["alpha"]?.sha256, shaOf(v1));
+
+    putRelease("/acme-update/pack", "/u/v2.tar.gz", shaOf(v2));
+    await t.sdk.loadAgent(repo);
+    const second = ledgerOf(t.registry);
+    assert.deepEqual(Object.keys(second), ["alpha"]);
+    assert.equal(second["alpha"]?.source, repo);
+    assert.equal(second["alpha"]?.version, "1.1.0");
+    assert.equal(second["alpha"]?.sha256, shaOf(v2));
+    assert.deepEqual(Object.keys(t.sdk.agents), ["alpha"]);
+    assert.ok(t.placed(shaOf(v1)));
+    assert.ok(t.placed(shaOf(v2)));
+  });
+
+  it("別の repo URL が同じ agent 名を持つと拒否され、台帳は先の repo の版のまま", async () => {
+    const mine = "https://github.com/acme-owner/pack";
+    const theirs = "https://github.com/acme-other/pack";
+    const a = packWith("1.0.0", ["alpha"]);
+    const b = packWith("5.0.0", ["alpha"]);
+    served.set("/o/a.tar.gz", a);
+    served.set("/o/b.tar.gz", b);
+    const t = setup();
+    putRelease("/acme-owner/pack", "/o/a.tar.gz", shaOf(a));
+    putRelease("/acme-other/pack", "/o/b.tar.gz", shaOf(b));
+    await t.sdk.loadAgent(mine);
+    await assert.rejects(t.sdk.loadAgent(theirs), /already registered from another source/);
+    const ledger = ledgerOf(t.registry);
+    assert.deepEqual(Object.keys(ledger), ["alpha"]);
+    assert.equal(ledger["alpha"]?.source, mine);
+    assert.equal(ledger["alpha"]?.version, "1.0.0");
+    assert.equal(ledger["alpha"]?.sha256, shaOf(a));
+  });
+
+  it("repo URL で digest が合わない・無い時は登録しない（fail closed）。台帳は前の版のまま、新しい版の file も置かない", async () => {
+    const repo = "https://github.com/acme-digest/pack";
+    const v1 = packWith("1.0.0", ["alpha"]);
+    const v2 = packWith("1.1.0", ["alpha"]);
+    const wrong = "b".repeat(64);
+    served.set("/d/v1.tar.gz", v1);
+    served.set("/d/v2.tar.gz", v2);
+    const t = setup();
+    putRelease("/acme-digest/pack", "/d/v1.tar.gz", shaOf(v1));
+    await t.sdk.loadAgent(repo);
+    const unchanged = (): void => {
+      const ledger = ledgerOf(t.registry);
+      assert.deepEqual(Object.keys(ledger), ["alpha"]);
+      assert.equal(ledger["alpha"]?.version, "1.0.0");
+      assert.equal(ledger["alpha"]?.sha256, shaOf(v1));
+      assert.equal(t.placed(shaOf(v2)), false);
+      assert.equal(t.placed(wrong), false);
+    };
+
+    // (1) リリースが示す digest と、実際の archive の中身が違う
+    putRelease("/acme-digest/pack", "/d/v2.tar.gz", wrong);
+    await assert.rejects(t.sdk.loadAgent(repo), /SHA-256 mismatch/);
+    unchanged();
+    // (2) 呼び出し側の sha256 と、リリースが示す digest が違う（archive は取得しない段で止まる）
+    putRelease("/acme-digest/pack", "/d/v2.tar.gz", shaOf(v2));
+    await assert.rejects(t.sdk.loadAgent(repo, { sha256: wrong }), /differs from the digest of the release asset/);
+    unchanged();
+    // (3) リリースに digest が無く、呼び出し側も sha256 を渡さない
+    putRelease("/acme-digest/pack", "/d/v2.tar.gz");
+    await assert.rejects(t.sdk.loadAgent(repo), /has no digest/);
+    unchanged();
   });
 });
