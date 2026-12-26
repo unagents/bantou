@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRegistry, type AgentDeps, type AgentHandle, type AgentInstance, type RunRequest, type RunResult, type RuntimeEvent } from "@agent-hand/bantou-agent-bridge/runtime";
-import { kurocoWorkerPlugin, kurocoWorkerRefusal, type KurocoWorkerChoice } from "../../../../server/utils/bantou/kuroco-worker";
+import { STOP_UNCONFIRMED, kurocoWorkerPlugin, kurocoWorkerRefusal, type KurocoWorkerChoice } from "../../../../server/utils/bantou/kuroco-worker";
 
 const deps = {} as AgentDeps;
 const catalog = { schemaVersion: 1 as const, recommendedModelId: "m1", models: [{ id: "m1", label: "M1", value: "m1" }] };
@@ -137,4 +137,16 @@ test("manifest の resume・approval は載せる側の明示入力をそのま�
   const caps = (resume: boolean, approval: boolean) => kurocoWorkerPlugin({ id: "kuroco-fixture", label: "x", choice: { agent: "a" }, catalog, adapter, resume, approval }).manifest.capabilities;
   assert.deepEqual([caps(true, false).resume, caps(true, false).approval], [true, false]);
   assert.deepEqual([caps(false, true).resume, caps(false, true).approval], [false, true]);
+});
+
+test("終了未確認の印: 猶予の内に adapter が終わらなければ時間切れの終端に付ける。終われば付けない。adapter が付けた印は消さない", async () => {
+  const a = fake("never", 30);
+  const e1 = (await collect(a.plugin.create(deps).start(req({ timeoutMs: 40 }), new AbortController().signal)))[0];
+  assert.ok(e1 !== undefined && e1.kind === "run_end" && isTimedOut(e1) && e1.result.reason === STOP_UNCONFIRMED);
+  const b = fake("on-abort", 5_000);
+  const e2 = (await collect(b.plugin.create(deps).start(req({ timeoutMs: 40 }), new AbortController().signal)))[0];
+  assert.ok(e2 !== undefined && e2.kind === "run_end" && isTimedOut(e2) && e2.result.reason === undefined);
+  const marked: RunResult = { outcome: "error", reason: STOP_UNCONFIRMED, error: { code: "provider_error", message: "終了未確認" } };
+  const c = fake([{ kind: "run_end", result: marked }]);
+  assert.deepEqual(await collect(c.plugin.create(deps).start(req({ timeoutMs: 60_000 }), new AbortController().signal)), [{ kind: "run_end", result: marked }]);
 });

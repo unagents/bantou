@@ -230,3 +230,19 @@ test("state: stateStore は workspace ごとに 1 つ（daemon・worker・bash �
     assert.equal((await stateStore(ws).findBySession("s-1"))?.capName, "cap-1");
   });
 });
+
+test("state: 終了未確認の印（stop_unconfirmed）は記録して、読み直し（再起動）の後も残る。印の無い記録（正常・旧い版）はそのまま読める。true 以外の値の記録は読まない", async () => {
+  await withWs(async (ws) => {
+    const marked: WorkerState = { ...sample("w-1", "s-1"), stop_unconfirmed: true };
+    await createStateStore(ws).put(marked);
+    await createStateStore(ws).put(sample("w-2", "s-2"));
+    const s = createStateStore(ws);
+    assert.deepEqual((await s.findBySession("s-1"))?.state, marked);
+    assert.equal((await s.findByWorkerId("w-1"))?.state.stop_unconfirmed, true);
+    const plain = (await s.findBySession("s-2"))?.state;
+    assert.deepEqual(plain, sample("w-2", "s-2"));
+    assert.equal(plain !== undefined && "stop_unconfirmed" in plain, false);
+    assert.equal(parseWorkerState(sample("w-3", "s-3"))?.stop_unconfirmed, undefined);
+    for (const bad of [false, "true", 1, null]) assert.equal(parseWorkerState({ ...sample("w-1", "s-1"), stop_unconfirmed: bad }), undefined, JSON.stringify(bad));
+  });
+});

@@ -215,6 +215,10 @@ export function createDispatcher(d: DispatchDeps): Dispatcher {
           d.log(`無視(session-id の worker が無い): session-id=${sessionId}`);
           return;
         }
+        if (found.state.stop_unconfirmed === true) {
+          d.log(`拒否(前の run の終了を確かめられていない worker は起こし直さない): session-id=${sessionId} worker_id=${found.state.worker_id}`);
+          return;
+        }
         const input = resumeInput(found, replyPrompt(msg.order, msg.order === "answer" ? msg.content : undefined), centerName);
         d.queue.submit(d.makeJob(input, "reply", () => {}));
         return;

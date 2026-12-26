@@ -79,6 +79,8 @@ export interface AgentHost {
    * 既に start した handle は呼び出し側が持つ物で、ここでは触らない。
    */
   switchRegistry(next: AgentRegistry, opts?: { changed?: readonly string[] }): { added: string[]; removed: string[]; changed: string[] };
+  /** host を作る時に Kuroco と明示した id で、今の registry に在る物だけ true。無い host（test の偽物）は Kuroco 無しとして扱う。 */
+  isKuroco?(id: string): boolean;
 }
 
 export interface AgentHostOptions {
@@ -92,6 +94,8 @@ export interface AgentHostOptions {
   now?: () => number;
   /** JAI の実行子の entry の絶対 path。省くと内部用の env BANTOU_JAI_SESSION_ENTRY（bin/bantou.mjs が自分の package の物を入れる）。null = 載せない。 */
   jaiSessionEntry?: string | null;
+  /** Kuroco の Worker 接合口（kurocoWorkerPlugin）として載せた plugin の id。ここに明示した id だけを Kuroco として扱う（transport などからは推測しない）。 */
+  kurocoWorkerIds?: readonly string[];
 }
 
 /** 内部用の env。bin/bantou.mjs（jai-entry.mjs）が、同梱した実行子の絶対 path を入れる。無ければ JAI を載せない。 */
@@ -198,6 +202,7 @@ export function createAgentHost(o: AgentHostOptions): AgentHost {
   return {
     get registry() { return registry; },
     deps,
+    isKuroco: (id) => (o.kurocoWorkerIds ?? []).includes(id) && registry.ids().includes(id),
     switchRegistry(next, opts) {
       const prev = registry;
       const before = new Set(prev.ids());

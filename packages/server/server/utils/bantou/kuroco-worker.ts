@@ -58,6 +58,11 @@ function endedHandle(result: RunResult): AgentHandle {
   };
 }
 
+/** 猶予の内に終了を確かめられなかった run_end の印（RunResult.reason）。共通 adapter が付ける値と同じ文字列。 */
+export const STOP_UNCONFIRMED = "stop_unconfirmed";
+/** Kuroco 経路の request に載せる closeGraceMs。共通 adapter の内部の猶予（10 秒）より長くし、guard が先に cancelled を出さないようにする。agent-bridge が共通の定数を公開したらそれに替える。 */
+export const KUROCO_CLOSE_GRACE_MS = 12_000;
+
 /** 共通 adapter の instance を、Server の Worker 用の判断で包む。 */
 export function kurocoWorkerInstance(base: AgentInstance, opts: KurocoWorkerOptions = {}): AgentInstance {
   const stopGraceMs = opts.stopGraceMs ?? DEFAULT_STOP_GRACE_MS;
@@ -85,7 +90,7 @@ export function kurocoWorkerInstance(base: AgentInstance, opts: KurocoWorkerOpti
       let closed: Promise<void> | undefined;
       const closeOnce = (): Promise<void> => (closed ??= Promise.resolve().then(() => handle.close()).catch(() => {}));
       let timedOut = false;
-      const timeoutEnd = (): RuntimeEvent => ({ kind: "run_end", result: { outcome: "error", timedOut: true, error: { code: "timed_out", message: `時間切れ（${timeoutMs} ms）` } } });
+      const timeoutEnd = (unconfirmed: boolean): RuntimeEvent => ({ kind: "run_end", result: { outcome: "error", timedOut: true, ...(unconfirmed ? { reason: STOP_UNCONFIRMED } : {}), error: { code: "timed_out", message: `時間切れ（${timeoutMs} ms）` } } });
       const fired = new Promise<"timeout">((r) => {
         if (timeoutMs === undefined) return;
         timer = setTimeout(() => { timedOut = true; inner.abort(); r("timeout"); }, timeoutMs);
@@ -94,32 +99,39 @@ export function kurocoWorkerInstance(base: AgentInstance, opts: KurocoWorkerOpti
         const it = handle.events[Symbol.asyncIterator]();
         let graceTimer: ReturnType<typeof setTimeout> | undefined;
         /** 時間切れの後: adapter の終端（猶予まで）→ close の完了、の順に待つ。 */
-        const settleAfterTimeout = async (pending: Promise<IteratorResult<RuntimeEvent>> | undefined): Promise<void> => {
+        const settleAfterTimeout = async (pending: Promise<IteratorResult<RuntimeEvent>> | undefined): Promise<boolean> => {
+          // 終了未確認: adapter の終端が印を持つ、または包みの猶予の内に adapter の終端が来なかった
+          let unconfirmed = false;
+          let ended = false;
           if (pending !== undefined) {
             const drained = (async (): Promise<void> => {
               try {
                 let r = await pending;
                 while (!r.done && r.value.kind !== "run_end") r = await it.next();
+                if (!r.done && r.value.kind === "run_end" && r.value.result.reason === STOP_UNCONFIRMED) unconfirmed = true;
               } catch { /* adapter の失敗も終わりとして扱う */ }
+              ended = true;
             })();
             await Promise.race([drained, new Promise<void>((r) => { graceTimer = setTimeout(r, stopGraceMs); })]);
+            if (!ended) unconfirmed = true;
             clearTimeout(graceTimer);
           }
           await closeOnce();
+          return unconfirmed;
         };
         try {
           while (true) {
             const p = it.next();
             const next = await Promise.race([p, fired]);
             if (next === "timeout") {
-              await settleAfterTimeout(p);
-              yield timeoutEnd();
+              const unconfirmed = await settleAfterTimeout(p);
+              yield timeoutEnd(unconfirmed);
               return;
             }
             if (next.done || next.value.kind === "run_end") {
               cleanup();
               // timer が先に発火していたら、adapter の終端（中止の結果）ではなく時間切れとして 1 回だけ出す
-              if (timedOut) { await settleAfterTimeout(undefined); yield timeoutEnd(); }
+              if (timedOut) { await settleAfterTimeout(undefined); yield timeoutEnd(!next.done && next.value.kind === "run_end" && next.value.result.reason === STOP_UNCONFIRMED); }
               else if (!next.done) yield next.value;
               return;
             }

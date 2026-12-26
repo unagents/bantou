@@ -21,7 +21,7 @@ const okResult: RunResult = { outcome: "ok", providerSessionId: "kuroco-s1", fin
 
 type Seen = { choices: KurocoWorkerChoice[]; reqs: RunRequest[]; signals: AbortSignal[]; closes: number };
 
-async function rig(o: { behavior?: "ok" | "on-abort"; allowed?: string[]; session?: Partial<Config["session"]>; resume?: boolean } = {}) {
+async function rig(o: { behavior?: "ok" | "on-abort" | "unconfirmed"; kuroco?: boolean; allowed?: string[]; session?: Partial<Config["session"]>; resume?: boolean } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "bantou-kuroco-job-test-"));
   const ws = join(dir, "ws");
   await mkdir(ws, { recursive: true });
@@ -47,6 +47,10 @@ async function rig(o: { behavior?: "ok" | "on-abort"; allowed?: string[]; sessio
               yield { kind: "run_end", result: { outcome: "cancelled" } };
               return;
             }
+            if (o.behavior === "unconfirmed") {
+              yield { kind: "run_end", result: { outcome: "error", reason: "stop_unconfirmed", error: { code: "timed_out", message: "x" } } };
+              return;
+            }
             yield { kind: "run_end", result: okResult };
           })(),
           send: async () => ({ accepted: false as const, code: "crashed" as const, reason: "x" }),
@@ -57,7 +61,7 @@ async function rig(o: { behavior?: "ok" | "on-abort"; allowed?: string[]; sessio
     };
   };
   const plugin = kurocoWorkerPlugin({ id: ID, label: "Kuroco fixture", choice: { agent: "fixture-agent", modelKey: "m1" }, catalog, adapter, resume: o.resume ?? true, approval: false, stopGraceMs: 200 });
-  const host = createAgentHost({ config, log: () => {}, registry: createRegistry([plugin]) });
+  const host = createAgentHost({ config, log: () => {}, registry: createRegistry([plugin]), ...(o.kuroco === false ? {} : { kurocoWorkerIds: [ID] }) });
   await host.start();
   const sent: Array<{ to: string; body: CapMessage | CapReport }> = [];
   const deps: WorkerDeps = {
@@ -87,6 +91,7 @@ test("runPlugin 経由: launch の選択・設定を保ったまま adapter へ�
     assert.equal(q.modelValue, "kuroco-m1", "launch の modelId を catalog の value へ解決した物");
     assert.deepEqual(q.input, { text: "やること" });
     assert.equal("timeoutMs" in q, false, "timeoutMs は接合口が持ち、adapter へは渡さない");
+    assert.equal(q.closeGraceMs, 12_000, "Kuroco 経路だけ、止める時の猶予を adapter の内部の猶予（10 秒）より長く渡す");
     assert.equal("resumeRef" in q, false);
     assert.equal(q.permissionPolicy.mode, r.config.session.permissionMode);
     assert.equal(q.permissionPolicy.sandbox, false);
@@ -226,4 +231,18 @@ test("runPlugin 経由: 結果は送信箱に固定の report-id で残り、cap
     assert.equal((await files()).length, 0);
     assert.equal(r.seen.reqs.length, 1);
   } finally { a.close(); b?.close(); await r.cleanup(); }
+});
+
+test("runPlugin 経由: closeGraceMs と終了未確認の印は、host に Kuroco と明示した id だけに付く。明示の無い同じ形（transport が sdk）の plugin には付かない", async () => {
+  for (const kuroco of [true, false]) {
+    const r = await rig({ behavior: "unconfirmed", kuroco });
+    try {
+      await createWorkerJob(r.deps, r.input, "launch").start();
+      assert.equal(r.seen.reqs.length, 1, `kuroco=${kuroco}`);
+      assert.equal(r.seen.reqs[0]!.closeGraceMs, kuroco ? 12_000 : undefined, `kuroco=${kuroco}`);
+      const st = (await stateStore(dirname(dirname(r.input.dir))).findByWorkerId(r.input.workerId))?.state;
+      assert.equal(st?.stop_unconfirmed, kuroco ? true : undefined, `kuroco=${kuroco}`);
+      assert.equal(r.sent.length, 1, `kuroco=${kuroco}`);
+    } finally { await r.cleanup(); }
+  }
 });
