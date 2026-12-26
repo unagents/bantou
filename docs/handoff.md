@@ -1077,3 +1077,41 @@ Resume notes for the session developing bantou (compact / session switch).
   2. desktop から各 host へ JAI と model を指定して launch・停止・再開を見る（利用者の実機受入）。
   3. `latest` へ移す指示が在れば、既存の release 経路の host で `npm dist-tag add bantou@0.15.2 latest`、registry を 1 回読み、固定した unit を退避から戻すかを決める。
 - 後始末の残り: 共通作業 root の `tmp-bt-a-*`、作業 host の `/tmp/bt-a-*`（script と出力。秘密値は入れていない）。
+
+### 追記 46（2026-12-26 UTC、#186）: repo root の `.superbash.json` を新形式で新規作成し、Superbash 97fe232b の隔離 fixture で取得・選択・無害な実行を対照した（最新の状態。追記 45 までとは別の作業）
+
+- branch `feat/186-superbash-json`（Issue #186 の Development から作成。base は統合枝 `feature/superbash-mcp-apps` = `2762d3ab`）。worktree は既存 clone の `wt-186-superbash-json`。この追記の前の HEAD は `48873059`。
+- 根拠にした Sam の指示（agent-messenger、2026-12-26 15:40Z・15:42Z・15:45Z）: root の定義だけを新形式にする。対照は隔離 fixture・固定 SHA（Superbash develop `97fe232b`）で短い正負試験だけ。全体 CI の反復はしない。main / develop の merge・本番・正式公開は Sam。
+- 実施内容:
+  - `.superbash.json` を新規作成（統合枝 `2762d3ab` には無かった）。version `1.0.0` の 1 件で、toolset は `macbuild`・`github`・`gitea`・`npm` の 4 つ。どれも source `agent-hand@superbash`、path `packages/commands` の参照だけ（name / source / path 以外の key は無い）。実装・秘密は置いていない。旧 `superbash-bantou` に在った最上位の `release` と `publish` は入れていない。
+  - version の値 `1.0.0` は利用側の定義の選択キーで、Superbash 本体・commands の版とは独立（Sam 15:45Z の確認済み）。
+- 確認できた事実（隔離 fixture。供給側 `agent-hand/superbash` = `97fe232b`、利用側 `unagents/bantou` = `48873059` を local の bare repo に置き、git の `insteadOf` で `https://github.com/` を向けた。HOME と npm cache も fixture の下。binary は `97fe232b` の detached worktree で `cargo build -p superbash` した物）:
+
+| 件 | 接続・呼び出し | 結果 |
+|---|---|---|
+| 正 1 | `/mcp?repo=unagents@bantou`（version 省略） | initialize 200、tools/list が `superbash-command`・`tools_list`・`register_tool` を返した |
+| 正 2 | `/mcp?repo=unagents@bantou@1.0.0` | 同上。実行 dir の `package.json` の bin は gitea・github・macbuild・npm、shas は 4 つとも `97fe232b` |
+| 正 3 | `superbash-command` で `macbuild info`（args は空） | `isError=false`、終了 code 0。署名の設定は有無だけが出て値は出ない |
+| 負 1 | `@9.9.9`（無い version） | tools/list が `version-not-found` で失敗（ある版: 1.0.0） |
+| 負 2 | fixture に無い repo | 取得の失敗 |
+| 負 3 | repo 指定なし | HTTP 400 |
+| 負 4 | 旧 `release`（最上位） | `isError=true`（実行できない command） |
+| 負 5 | 葉でない `macbuild` | `isError=true`（呼べるのは葉だけ） |
+| 負 6 | 定義に無い `publish npm` | `isError=true`（実行できない command） |
+
+  - 説明に出る最上位の name は macbuild・github・gitea・npm の 4 つ。呼べる葉は `macbuild info / tauri / sign / upload / release`、`github repo create`、`github release create`、`gitea repo create`、`gitea release create`、`npm publish`。`macbuild release` は供給側の `macbuild` の葉で、除いた旧最上位の `release` とは別物。
+  - 1 回目の対照は、供給側 fixture への push が shallow update not allowed で拒否されて正 2 件が不成立だった。bare repo に `receive.shallowUpdate=true` を付けて `97fe232b` のまま置き直した 2 回目で成立した。負 2・負 3 は 1 回目の結果。
+  - 契約（Superbash `docs/exec-contract.md`）では利用側 repo は既定の branch の snapshot を取り、URL に ref は置けない。この branch の定義は GitHub 経由の実取得では選べないので、対照は local の fixture だけで行った。
+- 変更 file: `.superbash.json`（新規）、`docs/handoff.md`（この追記）。
+- 検証: 上の正 3 件・負 6 件と、node による定義の key・必須と供給側の定義の照合。Bantou の test 全体と CI はこの回は流していない（code の変更なし）。
+- 未実施・未検証:
+  - GitHub からの実取得（`https://github.com/` 経由。統合枝が既定の branch に入り、Superbash の該当 commit が正式な main に入った後）。
+  - `macbuild info` 以外の葉の実行（build・署名・公開を伴うので流していない）。
+  - Superbash #34 の CI / fixture の全件再実行（Sam の指示で対象外）。
+  - PR の review・merge。PR はこの追記の commit の後に作る。番号と状態は Issue #186 の Development が正。
+- 残作業・阻害要因: 阻害要因は無い。merge と正式公開は Sam の判断。
+- 再開の手順:
+  1. Issue #186 の Development から PR と Sam の回答を読む。
+  2. 指摘が在れば `feat/186-superbash-json` の worktree で `.superbash.json` を直し、同じ fixture の作り方（供給側・利用側を固定 SHA で local の bare repo に置き、`insteadOf` で向ける）で正負を流し直す。
+  3. 正式 main の後に、動いている Superbash へ `/mcp?repo=unagents@bantou` で繋ぎ、tools/list と `macbuild info` を 1 回ずつ見る。
+- 後始末の残り: Superbash の clone の `.scratch/bantou186/`（detached worktree `wt` と fixture `fx`。秘密値は入れていない）。worktree は `git worktree remove` で外す。
