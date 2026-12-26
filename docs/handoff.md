@@ -1334,3 +1334,36 @@ Resume notes for the session developing bantou (compact / session switch).
   2. `git -C wt-bt-k-core2-83 status --short --branch` と `git -C wt-bt-k-core2-83 log --oneline -n 6` で local と origin が同じか確かめる。
   3. `bun run --cwd wt-bt-k-core2-83/packages/center node --import tsx --test --test-timeout=60000 test/plugin-catalog-distribution.test.ts test/plugin-catalog-update.test.ts test/plugin-catalog-admin.test.ts test/plugin-catalog-real-kuroco.test.ts` を流してから変える。
   4. #91 の結論が出たら、`plugin-catalog-distribution.ts` の「登録名を証明できない」の分岐を、返ってきた agent 名で ready にする形へ変え、models の変換値の試験を足す。
+
+### 追記 2: #83 source 許可の統一・実 SDK の隔離 HTTPS 試験・Development の連結（2026-12-26 JST。#83 についてはこの節が最新で、上の節の「origin 許可は項目自身だけ」「実 SDK の成功経路は書けていない」「58 件」は古い）
+
+- 対象 branch・worktree: `feat/83-center-official-kuroco`、`wt-bt-k-core2-83`。draft PR #208。merge はしていない。
+- commit: 上の節の後ろに 9bf5f401（上の節の追記）、7d4452f9（source 許可の統一と実 SDK 試験）。7d4452f9 まで origin へ push 済み。この追記は、その後ろの docs だけの commit。
+- 実施内容（sam-http の 2026-12-26T00:24:31Z の指示への対応）:
+  1. 取得を許す配布元を、#84 と同じ「カタログに登録された全項目の配布元の origin 一覧」に揃えた。`createCenterPluginDistribution` に `allowedSources` を足し、`daemon.ts` が store の全項目の `source.url` を渡す。`allowedSources` を渡さない呼び出しでは項目自身の配布元だけを許す。判定は共通 helper `isAllowedSourceUrl` のまま。認証・redirect は足していない。
+  2. `plugin-catalog-distribution.test.ts` に、別項目の origin は Kuroco に渡し、未知の origin と空の一覧は拒否する試験を足した。
+  3. `plugin-catalog-real-kuroco.test.ts` に、試験専用の別 instance（`createIsolatedSdkForTest`。package の exports に無いので `dist/src/sdk.js` を file の URL で読む）と自己署名の隔離 HTTPS の試験を 4 件足した（配置・登録、sha256 の不一致、許可外の origin の拒否、別項目の origin の許可）。公開本体は公式 singleton のまま。
+  4. GraphQL の `addCloseIssueReferences` で PR #208 と #83 を連結した。外す時は `removeCloseIssueReferences`。
+  5. PR #208 の本文を現状へ差し替えた。
+- 確認できた事実:
+  - 試験専用の別 instance では、archive は `<baseDir>/.kuroco/agents/<sha256>/` に配置され、台帳に登録され、`agents` に出る。それでも distribution は登録名を証明できないので failed にする（ready になる項目は無い）。
+  - PR #208 の `closingIssuesReferences` に #83、#83 の `closedByPullRequestsReferences` に #208 が出る（読み戻し）。#83 は OPEN、PR は draft。
+  - PR 本文の差し替えは読み戻しで確認した（head 7d4452f9 の時点）。
+- 変更 file（9bf5f401..7d4452f9）: `packages/center/src/daemon.ts`・`plugin-catalog-distribution.ts`、`packages/center/test/plugin-catalog-distribution.test.ts`・`plugin-catalog-real-kuroco.test.ts`。
+- 試験・検証（手元の macOS、各 1 回、commit 前の同じ内容）:
+  - center の typecheck: 終了コード 0。
+  - `plugin-catalog-real-kuroco.test.ts`: 8 件 pass・fail 0。
+  - `plugin-catalog-distribution`・`-update`・`-admin` の 3 file: 終了コード 0（dot 表示で流したので件数は数えていない）。
+- 未実施・未検証:
+  - 公開 singleton（本番と同じ instance）での配置の成功経路。成功経路を確かめたのは試験専用の別 instance だけ。
+  - models の wire 変換の値の試験、UI の実画面での互換。
+  - center・agent-bridge の全件試験。agent-bridge は 6f65b2af の commit 前の実行以降、再実行していない。`remote-agent-lifecycle` の失敗の基点 a0674ef4 との比較。
+  - adopt・discover・設定の schema（#91 待ち）。
+- 残作業・阻害要因:
+  - #91 が決まるまで ready・models・設定の表示は成立しない。PR #208 は最終完成ではなく draft のまま。
+  - 最小案（loadAgent の返り値で登録した agent の name・version・sha256 を返す案、版ごとに URL が変わる時の source identity と版指定の案）は 2026-12-26 に sam-http へ報告した（pull 配信、送信成功を確認。返信は未着）。#91 へ comment として追記するかは Sam の判断待ちで、#91 には投稿していない。現行 SDK が同名・別 source の登録をどう扱うかは未確認。上流の実装はしていない。
+- 再開の手順:
+  1. `gh pr view 208 -R unagents/bantou --json state,isDraft,headRefOid,closingIssuesReferences` で PR の状態・head・連結を確かめる。
+  2. `git -C wt-bt-k-core2-83 status --short --branch` と `git -C wt-bt-k-core2-83 log --oneline -n 6` で local と origin が同じか確かめる。
+  3. 上の節の再開の手順 3 の 4 file の試験を流してから変える。
+  4. sam-http の返信（最小案の扱い、#91 への追記の要否）を `check_messages` で確かめ、指示された範囲だけ進める。
