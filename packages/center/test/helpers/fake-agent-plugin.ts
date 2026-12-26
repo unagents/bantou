@@ -1,5 +1,5 @@
 /** 契約の上で動く偽の plugin（3 者の busy の定め方の違いをまねる）。test 専用。 */
-import { AgentRuntimeError, type AgentHandle, type AgentInstance, type ApprovalDecision, type HandleCapabilities, type RunInput, type RunRequest, type RuntimeEvent, type SendReceipt, type ToolApproval } from "@agent-hand/bantou-agent-bridge/runtime";
+import { AgentRuntimeError, KUROCO_STOP_UNCONFIRMED, type AgentHandle, type AgentInstance, type ApprovalDecision, type HandleCapabilities, type RunInput, type RunRequest, type RuntimeEvent, type SendReceipt, type ToolApproval } from "@agent-hand/bantou-agent-bridge/runtime";
 
 /** output = 出力が来て busy（claude）、turn = turn の始まりで busy（codex）、run = run の始まりで busy（jai） */
 export type BusyStyle = "output" | "turn" | "run";
@@ -17,6 +17,8 @@ export type FakeOptions = {
   rejectSend?: boolean;
   /** send が例外を投げる */
   throwSend?: boolean;
+  /** close の時の終端を、止めた後に実行の終了を確認できなかった形（error・reason が KUROCO_STOP_UNCONFIRMED）にする */
+  closeUnconfirmed?: boolean;
   /** close の時の終端を、失敗（error）にする。decided が真なら「止められる前に決めた」印（decidedBeforeStop）を付ける */
   closeWithError?: { decided: boolean };
   /** close が返らない */
@@ -96,7 +98,7 @@ export function fakePlugin(opts: FakeOptions = {}) {
     async interrupt() { log.interrupts++; emit({ kind: "turn_end", result: "interrupted" }); emit({ kind: "status", state: "idle" }); },
     async setModel(m) { if (!caps.setModel) throw new AgentRuntimeError("unsupported_operation", "setModel"); log.models.push(m); },
     async setPermissionMode(m) { if (!caps.setPermissionMode) throw new AgentRuntimeError("unsupported_operation", "setPermissionMode"); log.modes.push(m); },
-    async close() { log.closes++; if (opts.closeHang) return new Promise<void>(() => undefined); if (opts.closeWithError) { emit({ kind: "run_end", result: { outcome: "error", error: { code: "crashed", message: "boom-decided" } }, ...(opts.closeWithError.decided ? { decidedBeforeStop: true as const } : {}) }); return; } emit({ kind: "run_end", result: { outcome: "cancelled", reason: "closed" } }); },
+    async close() { log.closes++; if (opts.closeHang) return new Promise<void>(() => undefined); if (opts.closeUnconfirmed) { emit({ kind: "run_end", result: { outcome: "error", error: { code: "timed_out", message: "stop unconfirmed" }, reason: KUROCO_STOP_UNCONFIRMED } }); return; } if (opts.closeWithError) { emit({ kind: "run_end", result: { outcome: "error", error: { code: "crashed", message: "boom-decided" } }, ...(opts.closeWithError.decided ? { decidedBeforeStop: true as const } : {}) }); return; } emit({ kind: "run_end", result: { outcome: "cancelled", reason: "closed" } }); },
   });
   /** run_end を出さずに events を終える（plugin の stream が落ちた形） */
   const endStream = () => { ended = true; wake?.(); wake = null; };
