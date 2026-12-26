@@ -1508,3 +1508,4 @@ Resume notes for the session developing bantou (compact / session switch).
   2. 全件試験の切り分け: 親 `origin/feat/kuroco-fixed-sdk-81` の worktree で、失敗した file だけを `bun run --cwd <worktree>/packages/center node --import tsx --test --test-timeout=60000 test/<file>` で流し、同じく落ちるかを見る。まず `test/remote-agent-link.test.ts` と `test/agent-login.test.ts`（短時間で終わる）から。途中で止めずに流す。
   3. 隔離合成の接合を見直す時は `git -C .scratch/bt-k-core2-83-merge207/wt diff -- packages/center/src/daemon.ts` で 2 か所を確かめる。
   4. 全件試験の出力の控えは `.jai-command-runs/1798302871665-77496-2493/stdout`・`stderr`（追跡外）。
+- 追記 7 の後の状態（2026-12-27 JST。上の再開の手順 2 より新しい）: 追記 7 は commit ea9d6643 として push 済み（25d5a3f6..ea9d6643）。その後 sam-http へ区切り報告 6（全件試験の確定結果）を送り、手順 2 の親基点との対照を行ってよいかを問い合わせた。**返事は未着**。返事があるまで対照は流さない（指示の外の作業をしない）。
