@@ -1115,3 +1115,16 @@ Resume notes for the session developing bantou (compact / session switch).
   2. 指摘が在れば `feat/186-superbash-json` の worktree で `.superbash.json` を直し、同じ fixture の作り方（供給側・利用側を固定 SHA で local の bare repo に置き、`insteadOf` で向ける）で正負を流し直す。
   3. 正式 main の後に、動いている Superbash へ `/mcp?repo=unagents@bantou` で繋ぎ、tools/list と `macbuild info` を 1 回ずつ見る。
 - 後始末の残り: Superbash の clone の `.scratch/bantou186/`（detached worktree `wt` と fixture `fx`。秘密値は入れていない）。worktree は `git worktree remove` で外す。
+
+### 追記 47（2026-12-26 UTC、#186）: PR #210 を作成。Issue #186 との紐付けは確認できていない（最新の状態。追記 46 の「PR はこの追記の commit の後に作る。番号と状態は Issue #186 の Development が正」と、再開の手順 1 を置き換える）
+
+- branch `feat/186-superbash-json`。この追記の前の HEAD は `594c6b6a`（追記 46 の commit。push 済みで remote と一致を確認）。
+- 実施内容: PR #210（https://github.com/unagents/bantou/pull/210 ）を作成した。base は `feature/superbash-mcp-apps`、draft ではない、作成時の head は `594c6b6a`。本文の先頭に `Closes #186` を書いた。
+- 確認できた事実: 作成直後の `gh pr list` の読み戻しで state は OPEN、`closingIssuesReferences` は空だった。base が統合枝であるためと見ているが、原因は確かめていない。Issue #186 の Development に PR #210 が出るかは見ていない。
+- 変更 file: `docs/handoff.md`（この追記）。code と `.superbash.json` の変更は無い。
+- 検証: 追記 46 の正 3 件・負 6 件のまま。この回は対照も test も流していない。PR #210 の CI の結果は見ていない。
+- 未実施・未検証: 追記 46 の未実施の項目すべて（GitHub 経由の実取得、`macbuild info` 以外の葉の実行、PR の review・merge）。Issue #186 と PR #210 の手での紐付け。
+- 残作業・阻害要因: 阻害要因は無い。review・merge・正式公開は Sam の判断。PR #210 が統合枝へ merge されても Issue #186 は自動では閉じない可能性がある。
+- 再開の手順:
+  1. PR #210 の comment・review と、agent-messenger の Sam の回答を読む（PR の番号は Issue の Development ではなくこの追記が正）。
+  2. 以降は追記 46 の再開の手順 2・3 と同じ。
