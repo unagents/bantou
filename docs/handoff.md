@@ -1390,3 +1390,33 @@ Resume notes for the session developing bantou (compact / session switch).
   2. `gh pr view 208 -R unagents/bantou --json state,isDraft,headRefOid,closingIssuesReferences` と `git -C wt-bt-k-core2-83 status --short --branch` で PR と local の状態を確かめる。
   3. 追記 1 の再開の手順 3 の 4 file の試験を流してから変える。
   4. loadAgent が登録結果を返す版が固定候補になったら、`plugin-catalog-distribution.ts` の「登録名を証明できない」の分岐を、返ってきた agent 名で ready にする形へ変え、models の変換値の試験を足す。
+
+### 追記 4: #83 Kuroco に登録済みの全 agent（実名とモデル）を一覧に出す `registeredAgents`（2026-12-27 JST。#83 についてはこの節が最新で、追記 3 の「作業は指示により停止中」「コードの変更は 7d4452f9 が最後」は古い）
+
+- 対象 branch・worktree: `feat/83-center-official-kuroco`、`wt-bt-k-core2-83`。draft PR #208。merge はしていない。
+- commit: HEAD は 46c22cce（実 SDK の試験の追加）。この節のコードの変更（12 file）と、この追記は、46c22cce の次の commit にまとめる（sam-http が 2026-12-26T15:50:03Z に draft PR #208 への通常の commit・push を許可）。SHA と push の結果は、この行を書いた時点では未確認なので `git log -1` と `git status --short --branch` で確かめる。
+- 実施内容:
+  1. 乗せ先を読み取りで比べた。`agents`（`AgentInfo`）は共有 UI の種類選択（`fetchAgents`・`fetchKindModels`）が直接使い、`remoteAgentServers` は Server の能力通知なので、どちらも採らなかった。既存の `agentPluginCatalog` に全体の一覧として足した。
+  2. Center: `CenterPluginDistribution.registeredAgents()` が Kuroco の `agents` を名前順で返す（`[{ agentName, models, defaultModel }]`。models・defaultModel は `kuroco-port.ts` の `AgentInfo` のまま）。`PluginCatalogView.registeredAgents`（`[{ agentName, models: [{ id, label }], defaultModelId }]`、照会の口が無い時は null）を足し、GraphQL の `AgentPluginCatalog.registeredAgents: [AgentPluginRegisteredAgent!]` に出した（最初は無型の `JSON` と `{ id, displayName, default }` で書いたが、下の 5 で型つきへ直した。古い形は残っていない）。項目ごとの `models` は null のまま（配布物と登録名を結べない。#91）。
+  3. center-client・UI: 既存の `FIELDS` には足さず、別 query `AGENT_PLUGIN_REGISTERED_AGENTS_QUERY` で読む（古い Center でこの読みだけが落ち、一覧は落ちない形）。`AgentPluginsSection.vue` に「登録済みのエージェント」の節（`data-testid="agent-plugin-registered"`）を足した。
+  4. jai-203-sam-3（#135 / PR #207 担当）から、#83 が登録 agent の列挙、または session の agent/model から Kuroco の登録名・model key を選ぶ処理を実装しているかの問い合わせを受けた（2026-12-26T15:47:46Z）。回答の内容: 列挙は上の `registeredAgents()`（未 commit）、選ぶ処理は実装も予定もしていない、daemon.ts と createSessionManager は触っていない。返信は送信済み（pull 配信。送信の応答で確認）。相手の開封・返事は未確認。sam-http へも進捗を報告し、commit・push の可否を問い合わせた。
+  5. sam-http の返事（2026-12-26T15:50:03Z）: draft PR #208 への通常の commit・push は可。無型 JSON を新契約にする事は未承認で、既存の GraphQL の model 型の再利用を検討する。`registeredAgents` の field・別 query・UI の節が既存の agents・namedAgents・model 一覧の経路より必要な根拠を Issue #91 に明記する。独立した UI を増やす事自体をゴールにしない。B/C へ実型と SHA を渡す。draft 維持、merge なし、実 API・実鍵なし。これを受けて、GraphQL に `type AgentPluginRegisteredAgent { agentName: String!, models: [AgentModel!]!, defaultModelId: String }` を足し、models は既存の `AgentModel { id, label }` を再利用した（id = Kuroco の model key、label = 表示名、defaultModelId = Kuroco の既定の model key）。Center の view、center-client、UI（docs・util・節・試験）を同じ形に直した。
+- 変更 file（未 commit）: `packages/center/src/plugin-catalog-distribution.ts`・`plugin-catalog-admin.ts`・`graphql/schema-types.ts`、`packages/center/test/plugin-catalog-distribution.test.ts`・`plugin-catalog-real-kuroco.test.ts`、`packages/center-client/src/agent-plugins.ts`、`packages/ui/api/agent-plugin-docs.ts`・`agent-plugin-util.ts`・`agent-plugins.ts`、`packages/ui/components/AgentPluginsSection.vue`、`packages/ui/composables/agentPlugins.ts`、`packages/ui/test/agent-plugins.test.ts`、と、この `docs/handoff.md`。
+- 試験・検証（この Mac）:
+  - Center の型検査（`bun run --cwd packages/center typecheck`）: 終了コード 0。
+  - Center の試験 3 file（`bun run --cwd packages/center node --import tsx --test --test-timeout=60000 test/plugin-catalog-distribution.test.ts test/plugin-catalog-admin.test.ts test/plugin-catalog-real-kuroco.test.ts`）: 54 件 pass、fail 0。
+  - `test/graphql.test.ts`（同じ起動方法）: 10 件 pass、fail 0。
+  - center-client の型検査: 終了コード 0。
+  - UI の `test/agent-plugins.test.ts`: 18 件 pass、2 件 fail。この 2 件は差分の無い `wt-bt-k-a-develop` でも同じ行で落ちた（この差分が原因ではない、という判断の根拠はその照合だけ。原因は調べていない）。
+  - 試験の起動で `bun --cwd=... x tsx --test <3 file>` は file を 1 つの引数と解釈して「Could not find」で落ちる。上の `node --import tsx --test` の形で流す。
+  - web の型検査（`bun run --cwd packages/web typecheck`。`nuxt prepare && tsc --noEmit && nuxt typecheck`）: 終了コード 0（Duplicated imports の WARN のみ）。
+  - UI 単体の型検査: 実行できていない。`packages/ui/package.json` に `typecheck` スクリプトが無い（`Script not found`）。
+  - 型つきへ直した後の流し直し（上の 54 件・10 件は直す前の結果）: Center の型検査は終了コード 0。Center の試験 4 file（上の 3 file と `test/graphql.test.ts`）は 64 件 pass、fail 0。center-client の型検査は終了コード 0。web の型検査は終了コード 0。UI の `test/agent-plugins.test.ts` は 18 件 pass、2 件 fail（87 行目と 198 行目。直す前と同じ 2 件）。既存の一覧表示の試験（list・operations の残り・row details など）は pass のまま。
+- 未実施・未検証: UI 単体の型検査（スクリプトが無い）、web の e2e、Center・UI の試験全体の流し直し、desktop での画面の目視、commit・push、CI。`packages/web/e2e/stack.ts` の偽の Center は `registeredAgents` を返さないので、e2e ではこの節は出ないはず（読みだけで、流して確かめていない）。追記 2・3 の未実施の一覧もそのまま残る。
+- 残作業・阻害要因: #91 の結論と上流（Kuroco）の改修が出るまで、項目ごとの models・設定は出せず、#83 は最終完成ではない。PR #208 は draft のまま。commit・push は sam-http が許可済み（上の 5）。Issue #91 への根拠の明記、B/C への実型と SHA の連絡、sam-http への終了報告は、この行を書いた時点では未実施。#135 が `registeredAgents()` を呼ぶなら、先に commit・push が要る。
+- 再開の手順:
+  1. `check_messages` で sam-http と jai-203-sam-3 の返事を確かめる。
+  2. `git -C wt-bt-k-core2-83 status --short --branch` と `git -C wt-bt-k-core2-83 diff --stat` で、上の 12 file と `docs/handoff.md` の差分が残っている事を確かめる。
+  3. 上の試験 3 file と `test/graphql.test.ts`、`bun test test/agent-plugins.test.ts`（`packages/ui`）を流し直す。
+  4. web の e2e を流す（web の型検査は通過済み。差分を変えたら流し直す）。e2e で節を確かめるなら `stack.ts` の偽の応答に `registeredAgents` を足す。
+  5. 指示があれば commit して push し、`gh pr checks 208 --repo unagents/bantou` で CI を見る。

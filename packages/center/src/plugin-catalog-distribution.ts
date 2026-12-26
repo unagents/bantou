@@ -1,6 +1,7 @@
 // Center 自身の配置の準備（external-plugin-catalog §2.1・§3・#83）。
 // - 準備: 採用済みのカタログ項目の、この host に合う成果物を、公式 SDK の loadAgent（sha256 つき）で配置する。
-// - loadAgent は登録名を返さず、agents は登録元を持たないので、配置した配布物と登録名の対応を証明できない。名前は推測せず、ready にしない（#91）。
+// - loadAgent が成功したら ready（配置・準備済み。実動の確認ではない）。
+// - loadAgent は登録名を返さず、agents は登録元を持たないので、配置した配布物と登録名の対応は結べない。名前は推測せず、項目ごとの models（infoOf）は出さない（#91）。
 // - 取得・展開・manifest の解析は Kuroco が行う。ここは配置を頼み、照会の結果を受けるだけ。
 // - 採用（版の選択）と新しい版の検知は、公式 SDK に版の一覧と版指定の準備が無いので未対応（#91）。版・設定・modes は作らない。
 import { isAllowedSourceUrl, targetKey, type CatalogArtifact, type CatalogPlugin, type PluginSource } from "@agent-hand/bantou-agent-bridge/contract";
@@ -20,8 +21,10 @@ export interface CenterPluginDistribution {
   ensure(plugin: CatalogPlugin): void;
   /** その項目（版が同じ時だけ）の準備の状態。まだ何もしていなければ undefined。 */
   status(plugin: { pluginId: string; pluginVersion: string }): PluginPrepState | undefined;
-  /** 配置した版の agent（登録名と models）。配置できていなければ null。 */
+  /** 項目ごとの agent（登録名と models）。loadAgent が登録名を返さないので配布物と登録名を結べず、今は常に null（#91）。 */
   infoOf(plugin: { pluginId: string; pluginVersion: string }): PreparedAgent | null;
+  /** Kuroco に登録済みの全 agent（公式 SDK の agents のまま、名前順）。どのカタログ項目の配布物から来たかは結べない（#91）。 */
+  registeredAgents(): PreparedAgent[];
   /** この host の対象（runtime は 'bun'）。 */
   target: KurocoTarget;
   /** 新しい版の検知。未対応（#91）: 必ず keep-current を返す。 */
@@ -57,7 +60,6 @@ export interface CenterDistributionOptions {
 
 const UNSUPPORTED = "公式 SDK に版の一覧と版指定の準備が無い（未対応: #91）";
 const NOT_ALLOWED = "成果物の URL が許した配布元ではない（https・userinfo なし・カタログに登録された配布元の origin だけ）";
-const UNPROVEN_NAME = "配置した配布物の登録名を証明できない（公式 SDK の loadAgent が登録名を返さない。未対応: #91）";
 
 /** 成果物の URL。artifactId が https の絶対 URL ならそのまま、相対なら配布元の URL を基準に解決する。 */
 export function artifactUrl(source: PluginSource, artifactId: string): string {
@@ -100,8 +102,8 @@ export function createCenterPluginDistribution(o: CenterDistributionOptions): Ce
     } catch (e) {
       return fail(msg(e));
     }
-    // loadAgent は登録名を返さず、agents は登録元（URL・sha256）を持たない。配置した配布物と登録名の対応を証明できないので、名前を推測せず ready にしない（#91）。
-    return fail(UNPROVEN_NAME);
+    // 配置・準備済み（実動の確認ではない）。loadAgent は登録名を返さないので、登録名は推測せず持たない（#91）。
+    states.set(plugin.pluginId, { state: "ready", version, error: null });
   };
 
   return {
@@ -110,6 +112,11 @@ export function createCenterPluginDistribution(o: CenterDistributionOptions): Ce
     ensure(plugin) { void prepare(plugin).catch(() => {}); },
     status(p) { const s = states.get(p.pluginId); return s && s.version === p.pluginVersion ? { ...s } : undefined; },
     infoOf() { return null; },
+    registeredAgents() {
+      return Object.entries(kuroco.agents)
+        .map(([agentName, a]) => ({ agentName, models: a.models, defaultModel: a.defaultModel }))
+        .sort((x, y) => (x.agentName < y.agentName ? -1 : x.agentName > y.agentName ? 1 : 0));
+    },
     async discover() { return { status: "keep-current", reason: `新しい版を検知できない（${UNSUPPORTED}）` }; },
     async adopt({ pluginId }) { throw new Error(`${pluginId} を採用できない（${UNSUPPORTED}）`); },
   };

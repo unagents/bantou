@@ -30,7 +30,13 @@ export interface PluginEntryView {
   /** 新しい版を採用できず現行を維持している理由（検知の失敗）。成功・未検知は null。 */
   updateError: string | null;
 }
-export interface PluginCatalogView { catalogId: string; revision: number; plugins: PluginEntryView[] }
+/** Kuroco に登録済みの agent 1 件（実名とモデル）。カタログ項目との対応は持たない。 */
+export interface RegisteredAgentView { agentName: string; models: { id: string; label: string }[]; defaultModelId: string | null }
+export interface PluginCatalogView {
+  catalogId: string; revision: number; plugins: PluginEntryView[];
+  /** Kuroco に登録済みの全 agent（名前順）。照会の口が無い時は null。項目ごとの models の代わり（配布物と登録名を結べない。#91）。 */
+  registeredAgents: RegisteredAgentView[] | null;
+}
 
 export interface PluginCatalogAdmin {
   list(): PluginCatalogView;
@@ -45,7 +51,7 @@ export interface PluginCatalogAdmin {
 export function createPluginCatalogAdmin(o: {
   store: PluginCatalogStore; statuses?: () => PluginInstallStatus[]; adopt?: PluginAdopter;
   /** Center 自身の版別キャッシュの準備（採用後に非同期で始める）と、manifest の読み出し。 */
-  distribution?: Pick<CenterPluginDistribution, "ensure" | "status" | "infoOf">;
+  distribution?: Pick<CenterPluginDistribution, "ensure" | "status" | "infoOf"> & Partial<Pick<CenterPluginDistribution, "registeredAgents">>;
   /** 採用待ちを保存する file（カタログとは別。revision に入れず、Server へ送らない）。無ければメモリだけ。 */
   pendingFile?: string;
   /** 失敗した採用の再試行の最初の待ち（ms。倍々で retryMaxMs まで）。pendingFile がある時だけ再試行する。 */
@@ -120,7 +126,9 @@ export function createPluginCatalogAdmin(o: {
     });
     for (const [pid, q] of pending) plugins.push({ pluginId: pid, enabled: false, source: q.source, pluginVersion: null, contractVersion: null, execution: null, state: q.error ? "failed" : "preparing", lastError: q.error, models: null, settingsSchema: null, lastCheckAt: null, updateError: null });
     plugins.sort((a, b) => (a.pluginId < b.pluginId ? -1 : a.pluginId > b.pluginId ? 1 : 0));
-    return { catalogId: c.catalogId, revision: c.revision, plugins };
+    const ra = o.distribution?.registeredAgents?.() ?? null;
+    const registeredAgents = ra ? ra.map((a) => ({ agentName: a.agentName, models: a.models.map((x) => ({ id: x.key, label: x.value })), defaultModelId: a.defaultModel ?? null })) : null;
+    return { catalogId: c.catalogId, revision: c.revision, plugins, registeredAgents };
   }
 
   function clearPending(pid: string): void {

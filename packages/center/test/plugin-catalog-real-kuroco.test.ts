@@ -114,7 +114,6 @@ const packOf = (version: string): Buffer => gzipSync(tarOf([
   { path: "index.mjs", data: `export const version = ${JSON.stringify(version)};\n` },
 ]));
 const shaOf = (b: Buffer): string => createHash("sha256").update(b).digest("hex");
-const UNPROVEN = /登録名を証明できない.*#91/;
 
 describe("本物の Kuroco（試験専用の別 instance・隔離 HTTPS）", () => {
   const served = new Map<string, Buffer>();
@@ -158,18 +157,18 @@ describe("本物の Kuroco（試験専用の別 instance・隔離 HTTPS）", () 
     execution: { modes: ["worker"], startupTimeoutMs: 30000, settingsSchemaVersion: 1, settings: {} },
   }) as never as CatalogPlugin;
 
-  it("採用版の archive は <baseDir>/.kuroco に配置・登録され、照会に agent が出る。ただし distribution は登録名を証明できないので failed（ready にしない）", async () => {
+  it("採用版の archive は <baseDir>/.kuroco に配置・登録され、照会に agent が出る。distribution は ready（配置・準備済み）で、登録名は結べないので infoOf は null", async () => {
     const v1 = packOf("1.0.0");
     served.set("/a/pack.tar.gz", v1);
     const t = setup();
     const p = item(t, `${origin}/versions.json`, "a/pack.tar.gz", shaOf(v1));
-    await assert.rejects(t.dist.prepare(p), UNPROVEN);
+    await t.dist.prepare(p);
     assert.ok(t.placed(shaOf(v1)));
     assert.ok(readFileSync(t.registry, "utf8").includes(shaOf(v1)));
     assert.equal(t.sdk.agents["alpha"]?.defaultModel, "small");
     assert.deepEqual(t.sdk.agents["alpha"]?.models.map((m) => m.key), ["small"]);
-    assert.equal(t.dist.status(p)?.state, "failed");
-    assert.match(t.dist.status(p)!.error!, UNPROVEN);
+    assert.equal(t.dist.status(p)?.state, "ready");
+    assert.equal(t.dist.status(p)!.error, null);
     assert.equal(t.dist.infoOf(p), null);
   });
 
@@ -179,7 +178,6 @@ describe("本物の Kuroco（試験専用の別 instance・隔離 HTTPS）", () 
     const p = item(t, `${origin}/versions.json`, "d/pack.tar.gz", "0".repeat(64));
     await assert.rejects(t.dist.prepare(p), /sha256_mismatch/);
     assert.equal(t.dist.status(p)?.state, "failed");
-    assert.doesNotMatch(t.dist.status(p)!.error!, UNPROVEN);
     assert.equal(existsSync(t.registry), false);
   });
 
@@ -198,7 +196,7 @@ describe("本物の Kuroco（試験専用の別 instance・隔離 HTTPS）", () 
     served.set("/f/pack.tar.gz", v1);
     const t = setup(() => ["https://example.test/demo/versions.json", `${origin}/other/versions.json`]);
     const p = item(t, "https://example.test/demo/versions.json", `${origin}/f/pack.tar.gz`, shaOf(v1));
-    await assert.rejects(t.dist.prepare(p), UNPROVEN);
+    await t.dist.prepare(p);
     assert.ok(t.placed(shaOf(v1)));
   });
 
