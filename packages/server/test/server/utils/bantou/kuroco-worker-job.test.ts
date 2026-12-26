@@ -2,13 +2,14 @@
 // 偽物は共通 adapter だけ。registry・guard・createAgentHost・createWorkerJob・state は実物。
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createRegistry, type AgentHandle, type AgentInstance, type RunRequest, type RunResult, type RuntimeEvent } from "@agent-hand/bantou-agent-bridge/runtime";
 import { createAgentHost } from "../../../../server/utils/bantou/agents";
 import { loadConfig, type Config } from "../../../../server/utils/bantou/config";
 import { kurocoWorkerPlugin, type KurocoWorkerChoice } from "../../../../server/utils/bantou/kuroco-worker";
+import { createOutbox } from "../../../../server/utils/bantou/outbox";
 import type { CapMessage, CapReport } from "../../../../server/utils/bantou/result";
 import { dropStateStore, stateStore } from "../../../../server/utils/bantou/state";
 import type { Tracker } from "../../../../server/utils/bantou/tracker";
@@ -172,4 +173,57 @@ test("runPlugin 経由: stop（job の abort）は adapter の signal へ伝わ�
     assert.equal(r.seen.closes, 1);
     assert.equal(r.sent.length, 0);
   } finally { await r.cleanup(); }
+});
+
+test("runPlugin 経由: 結果は送信箱に固定の report-id で残り、cap が居ない間と daemon の起こし直しの後も同じ id で 1 通だけ届く", async () => {
+  const r = await rig();
+  const clock = { t: 1_000_000 };
+  const state = { down: true };
+  const wire: Array<{ to: string; text: string }> = [];
+  const build = () => createOutbox({
+    workspace: r.ws,
+    send: async (to, text) => {
+      if (state.down) throw new Error(`Peer "${to}" not found`);
+      wire.push({ to, text });
+      return { to_id: "peer-1" };
+    },
+    brokerVersion: async () => "0.14.3",
+    peerAlive: async () => true,
+    log: () => {},
+    now: () => clock.t,
+  });
+  const files = async (): Promise<string[]> => (await readdir(join(r.ws, "outbox")).catch(() => [] as string[])).filter((f) => f.endsWith(".json"));
+  const a = await build();
+  let b: Awaited<ReturnType<typeof build>> | undefined;
+  try {
+    await createWorkerJob({ ...r.deps, outbox: a }, r.input, "launch").start();
+    await a.flush();
+    assert.equal(r.seen.reqs.length, 1, "adapter は 1 回だけ動く");
+    assert.equal(r.sent.length, 0, "送信箱が在る時は sendToCap で直接送らない");
+    assert.equal(wire.length, 0, "cap が居ない間は届かない");
+    assert.equal(a.has(r.input.workerId), true);
+    const kept = await files();
+    assert.equal(kept.length, 1, "結果は file に 1 件残る");
+    const stored = JSON.parse(await readFile(join(r.ws, "outbox", kept[0]!), "utf8")) as { body: Record<string, unknown> };
+    const id = String(stored.body["report-id"]);
+    assert.match(id, /^r-w-kuroco1-\d+$/);
+    // daemon の起こし直し: 送信箱を作り直しても同じ項目が残り、adapter は動かし直さない
+    a.close();
+    b = await build();
+    assert.equal(b.has(r.input.workerId), true);
+    state.down = false;
+    await b.flush();
+    assert.equal(wire.length, 1);
+    assert.equal(wire[0]!.to, "cap-main");
+    const body = JSON.parse(wire[0]!.text) as Record<string, unknown>;
+    assert.equal(body["report-id"], id, "送り直しでも report-id は変わらない");
+    assert.equal(body["worker-id"], r.input.workerId);
+    assert.equal(body.status, "success");
+    assert.equal(body.content, "できた");
+    clock.t += 600_000;
+    await b.flush();
+    assert.equal(wire.length, 1, "届いた後は送り直さない");
+    assert.equal((await files()).length, 0);
+    assert.equal(r.seen.reqs.length, 1);
+  } finally { a.close(); b?.close(); await r.cleanup(); }
 });
