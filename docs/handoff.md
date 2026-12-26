@@ -1159,3 +1159,23 @@ Resume notes for the session developing bantou (compact / session switch).
 - 再開の手順:
   1. PR #210 の state を読む。merge 済みなら、Issue #186 の state を読み、Superbash の clone で `git worktree remove .scratch/bantou186/wt` と `.scratch/bantou186/fx` の削除を行う（自分が作った物だけ。他の作業の成果には触れない）。
   2. 未 merge で指摘が在れば、追記 46 の再開の手順 2 と同じ。
+
+### 追記 50（2026-12-26 UTC、#186）: PR #210 の merge を確認し、自分が作った fixture・worktree・作業枝を後始末した（最新の状態。追記 49 の「PR #210 の merge 待ち」「後始末は未実施」を置き換える）
+
+- この追記は枝 `docs/186-handoff-cleanup`（統合枝 `feature/superbash-mcp-apps` から切った docs だけの枝）に在る。作業枝 `feat/186-superbash-json` は下のとおり削除済み。
+- 根拠にした Sam の連絡（agent-messenger、2026-12-26 15:57Z）: PR #210 を統合枝へ merge 済み（`2887364e`）、Issue は手で close 済み。自分の隔離 fixture / worktree・不要な作業枝だけ後始末する（PR の Development の履歴は保持）。#304 と旧 CodeGraph / Bantou は保全。終了報告だけ。
+- 確認できた事実（15:57Z〜15:58Z の読み取り）: PR #210 は MERGED（merge commit `2887364e97eec22f272c00f3ad6f4217c7dd754f`、mergedAt 15:56:38Z）。Issue #186 は CLOSED。`f05b78b5` は統合枝の祖先で、統合枝に `.superbash.json` と handoff の追記 46〜49 が在る。
+- 実施内容（各段は実行後に読み戻した）:
+  1. Superbash の clone（`superbash-core`）で `git worktree remove .scratch/bantou186/wt`（force なし）。
+  2. fixture `.scratch/bantou186/fx` を削除し、空になった `.scratch/bantou186/` を `rmdir`。
+  3. Bantou の clone で `git worktree remove wt-186-superbash-json`（force なし）、`git branch -d feat/186-superbash-json`。
+  4. `git push origin --delete feat/186-superbash-json`。
+- 後始末の後の状態: remote と local の枝 `feat/186-superbash-json` は無い。Bantou の他の worktree 14 件と Superbash の他の worktree 13 件の一覧は前後で同じ。PR #210 は MERGED のまま、`closingIssuesReferences` に #186、Issue #186 の `closedByPullRequestsReferences` に #210 が残る。Issue #186 の `linkedBranches` は枝の削除で空になった。
+- 変更 file: `docs/handoff.md`（この追記）だけ。
+- 検証: 上の読み戻しだけ。test と対照はこの回は流していない。
+- 未実施・未検証:
+  - 追記 46 の未実施の項目（GitHub 経由の実取得、`macbuild info` 以外の葉の実行）。統合枝が既定の branch に入った後なら GitHub 経由の実取得を見られる。
+  - この追記の PR の review・merge。Sam への終了報告はこの追記の commit の後に送る。成否は agent-messenger の記録が正。
+- 残した物: 作業の控え `codewiki/.cache/bantou186/`（local。notes と読み取りの写し）。
+- 元へ戻す手順（未実演）: 作業枝は `git push origin f05b78b55a1297428dd739c8717557cdada7f2c7:refs/heads/feat/186-superbash-json` で戻せる。fixture と Superbash 側の worktree は追記 46 の手順で作り直せる。
+- 再開の手順: #186 に残作業は無い。この追記の PR が未 merge なら merge するか、不要なら close して枝 `docs/186-handoff-cleanup` を消す。
