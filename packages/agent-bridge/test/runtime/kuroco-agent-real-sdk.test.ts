@@ -229,6 +229,7 @@ describe("startKurocoAgent（実 SDK・合成の配布物）", () => {
     assert.equal(r.timedOut, true);
     assert.equal(r.error?.code, "timed_out");
     assert.match(r.error?.message ?? "", /終了を確認できない/);
+    assert.equal(r.reason, "stop_unconfirmed");
     assert.equal((sent as { accepted?: boolean }).accepted, false);
   });
   it("猶予超過（close 起点・応答しない model）: close は猶予の後に戻り、error / provider_error で 1 回終わる（cancelled にしない）", async (t) => {
@@ -247,6 +248,7 @@ describe("startKurocoAgent（実 SDK・合成の配布物）", () => {
     assert.notEqual(r.timedOut, true);
     assert.equal(r.error?.code, "provider_error");
     assert.match(r.error?.message ?? "", /終了を確認できない/);
+    assert.equal(r.reason, "stop_unconfirmed");
   });
   it("公式の checkOptions が拒む Options は、起動せず error で 1 回終わる", async (t) => {
     const r = endOf(await run("ok", { options: { cwd: ROOT, maxTurns: -1 } as KurocoAgentStart["options"] }));

@@ -89,6 +89,8 @@ export function kurocoRunResult(m: KurocoResult): RunResult {
 type StopReason = "timeout" | "abort" | "close";
 /** 止める指示の後、終了を待つ上限の既定（ms）。 */
 const STOP_GRACE_MS = 10_000;
+/** 猶予を過ぎても実行の終了を確認できなかった run_end の RunResult.reason に入る固定値（実行が止まった証明ではない。読む側は同じ worker・会話を再利用しない判断に使う）。 */
+export const KUROCO_STOP_UNCONFIRMED = "stop_unconfirmed";
 
 /**
  * Model を起こし、AgentHandle として返す。終わりは run_end を 1 回。
@@ -136,7 +138,7 @@ export function startKurocoAgent(o: KurocoAgentStart, signal: AbortSignal, test?
     if (m && pending > 0) abortP = Promise.resolve().then(() => m.abort()).catch(() => {});
     grace = setTimeout(() => {
       const label = reason === "timeout" ? `実行時間の上限 ${o.timeoutMs}ms を超えて止めた` : reason === "abort" ? "中断の指示" : "close";
-      end({ outcome: "error", ...(reason === "timeout" ? { timedOut: true } : {}), error: { code: reason === "timeout" ? "timed_out" : "provider_error", message: `kuroco: ${label}後 ${graceMs}ms 待っても、実行の終了を確認できない（model.abort か query の終端が未応答）` } });
+      end({ outcome: "error", reason: KUROCO_STOP_UNCONFIRMED, ...(reason === "timeout" ? { timedOut: true } : {}), error: { code: reason === "timeout" ? "timed_out" : "provider_error", message: `kuroco: ${label}後 ${graceMs}ms 待っても、実行の終了を確認できない（model.abort か query の終端が未応答）` } });
     }, graceMs);
     return settled;
   };
