@@ -200,4 +200,49 @@ describe("本物の Kuroco（試験専用の別 instance・隔離 HTTPS）", () 
     await assert.rejects(t.dist.prepare(p), UNPROVEN);
     assert.ok(t.placed(shaOf(v1)));
   });
+
+  // ---- #91 の反例: 登録の実名・版・由来を、公開の口（返り値・照会）からは得られない ----
+  const packWith = (version: string, names: string[]): Buffer => gzipSync(tarOf([
+    { path: "manifest.json", data: JSON.stringify({ version, agents: Object.fromEntries(names.map((name) => [name, { entry: "index.mjs", models: [{ key: "small", value: "m-small" }], defaultModel: "small" }])) }) },
+    { path: "index.mjs", data: `export const version = ${JSON.stringify(version)};\n` },
+  ]));
+  const ledgerOf = (file: string): Record<string, { source: string; version: string; sha256: string }> =>
+    (JSON.parse(readFileSync(file, "utf8")) as { agents: Record<string, { source: string; version: string; sha256: string }> }).agents;
+
+  it("反例（#91）: 1 回の loadAgent が 2 つの agent を登録しても返り値は無く、照会は models・defaultModel だけで由来・版・hash を出さない（台帳には在る）", async () => {
+    const other = packWith("9.9.9", ["other"]);
+    const pack = packWith("2.0.0", ["alpha", "beta"]);
+    served.set("/g/other.tar.gz", other);
+    served.set("/g/pack.tar.gz", pack);
+    const t = setup();
+    await t.sdk.loadAgent(`${origin}/g/other.tar.gz`, { sha256: shaOf(other) });
+    const returned: unknown = await t.sdk.loadAgent(`${origin}/g/pack.tar.gz`, { sha256: shaOf(pack) });
+    assert.equal(returned, undefined);
+    assert.deepEqual(Object.keys(t.sdk.agents).sort(), ["alpha", "beta", "other"]);
+    for (const name of ["alpha", "beta", "other"]) assert.deepEqual(Object.keys(t.sdk.agents[name]!).sort(), ["defaultModel", "models"]);
+    // 台帳の file には名前ごとの由来・版・hash が在る（公開の口には出ない）
+    const ledger = ledgerOf(t.registry);
+    for (const name of ["alpha", "beta"]) {
+      assert.equal(ledger[name]?.source, `${origin}/g/pack.tar.gz`);
+      assert.equal(ledger[name]?.version, "2.0.0");
+      assert.equal(ledger[name]?.sha256, shaOf(pack));
+    }
+    assert.equal(ledger["other"]?.version, "9.9.9");
+  });
+
+  it("反例（#91）: 版ごとに URL が変わる更新は、同じ agent 名が別の source として拒否され、台帳は前の版のまま", async () => {
+    const v1 = packWith("1.0.0", ["alpha"]);
+    const v2 = packWith("1.1.0", ["alpha"]);
+    served.set("/h/v1/pack.tar.gz", v1);
+    served.set("/h/v2/pack.tar.gz", v2);
+    const t = setup();
+    await t.sdk.loadAgent(`${origin}/h/v1/pack.tar.gz`, { sha256: shaOf(v1) });
+    await assert.rejects(t.sdk.loadAgent(`${origin}/h/v2/pack.tar.gz`, { sha256: shaOf(v2) }), /already registered from another source/);
+    const ledger = ledgerOf(t.registry);
+    assert.equal(ledger["alpha"]?.source, `${origin}/h/v1/pack.tar.gz`);
+    assert.equal(ledger["alpha"]?.version, "1.0.0");
+    assert.equal(ledger["alpha"]?.sha256, shaOf(v1));
+    // 拒否は台帳の更新の段で起きるので、新しい版の file は配置済みで残る
+    assert.ok(t.placed(shaOf(v2)));
+  });
 });
