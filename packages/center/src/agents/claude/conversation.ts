@@ -3,7 +3,7 @@
  * （agent-bridge の startInteractive）で動かす。stream の組み立て・process の管理・起こし直しは plugin の側。
  * test の差し替え（claudePath・prefixArgs・driverFactory）は plugin の deps へ渡す。
  */
-import { kurocoAgent, withSessionAttachments } from "../kuroco-conversation.js";
+import { KUROCO_CLOSE_GRACE_MS, KUROCO_CLOSE_TIMEOUT_MS, kurocoAgent, withSessionAttachments } from "../kuroco-conversation.js";
 import { access, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { createRegistry, type AgentDeps, type AgentInstance, type AgentPlugin } from "@agent-hand/bantou-agent-bridge/runtime";
@@ -55,7 +55,10 @@ export function createClaudeConversation(i: ConversationCreateInput): Conversati
     askBroker: i.askBroker,
     ...(i.preflight ? { preflight: i.preflight } : {}),
     agent: (approval) => reg.create("claude", { ...deps, approval }),
+    // Kuroco の時だけ、包みの猶予と stop の待ちを adapter の猶予より長くする（猶予超過の run_end を読むため。他の plugin の既定は変えない）
+    ...(k ? { closeTimeoutMs: KUROCO_CLOSE_TIMEOUT_MS } : {}),
     request: {
+      ...(k ? { closeGraceMs: KUROCO_CLOSE_GRACE_MS } : {}),
       cwd: i.cwd,
       profileRef: "",
       modelValue: stream.model ?? null,

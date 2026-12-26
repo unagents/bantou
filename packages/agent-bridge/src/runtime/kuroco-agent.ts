@@ -89,6 +89,10 @@ export function kurocoRunResult(m: KurocoResult): RunResult {
 type StopReason = "timeout" | "abort" | "close";
 /** 止める指示の後、終了を待つ上限の既定（ms）。 */
 const STOP_GRACE_MS = 10_000;
+/** Kuroco の handle を包む側（guard）の RunRequest.closeGraceMs に入れる値（ms）。adapter の猶予より長くし、猶予超過の run_end（reason が KUROCO_STOP_UNCONFIRMED）を包みが先に cancelled で終えないようにする。 */
+export const KUROCO_CLOSE_GRACE_MS = STOP_GRACE_MS + 2_000;
+/** 包みの外側（会話・worker の管理）が、close の後に終端を読み切るのを待つ上限（ms）。包みの猶予より長くする。 */
+export const KUROCO_CLOSE_TIMEOUT_MS = KUROCO_CLOSE_GRACE_MS + 1_000;
 /** 猶予を過ぎても実行の終了を確認できなかった run_end の RunResult.reason に入る固定値（実行が止まった証明ではない。読む側は同じ worker・会話を再利用しない判断に使う）。 */
 export { KUROCO_STOP_UNCONFIRMED };
 

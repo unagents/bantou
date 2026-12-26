@@ -10,7 +10,7 @@ import { createJaiConversationSupervisor } from "./supervisor.js";
 import { createRegistry } from "@agent-hand/bantou-agent-bridge/runtime";
 import { createAgentConversation } from "../../conversation/agent-conversation.js";
 import { hostDeps } from "../claude/conversation.js";
-import { kurocoAgent, withSessionAttachments } from "../kuroco-conversation.js";
+import { KUROCO_CLOSE_GRACE_MS, KUROCO_CLOSE_TIMEOUT_MS, kurocoAgent, withSessionAttachments } from "../kuroco-conversation.js";
 
 /** center 自身の、JAI の会話の子 process の入口（cli.ts）。 */
 export const JAI_SESSION_COMMAND = "jai-session";
@@ -44,7 +44,10 @@ export function createJaiConversation(i: ConversationCreateInput): ConversationS
       askBroker: i.askBroker,
       ...(i.preflight ? { preflight: i.preflight } : {}),
       agent: (approval) => reg.create("jai", { ...hostDeps(i.log), approval }),
+      // 包みの猶予と stop の待ちを adapter の猶予より長くする（猶予超過の run_end を読むため。ここは Kuroco の道だけ）
+      closeTimeoutMs: KUROCO_CLOSE_TIMEOUT_MS,
       request: {
+        closeGraceMs: KUROCO_CLOSE_GRACE_MS,
         cwd: i.cwd,
         profileRef: "",
         // Kuroco の Model は modelKey で決まる。起動の組み立ての model は、kurocoAgent が model の key の値と照合し、食い違えば起動を断る

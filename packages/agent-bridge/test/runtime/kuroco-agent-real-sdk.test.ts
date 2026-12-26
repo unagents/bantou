@@ -9,8 +9,8 @@ import type { AddressInfo } from "node:net";
 import { dirname, join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { startKurocoAgent, type KurocoAgentStart, type KurocoSdkPort } from "../../src/runtime/kuroco-agent.ts";
-import type { AgentHandle, RunResult, RuntimeEvent, ToolApproval } from "../../src/runtime/index.ts";
+import { KUROCO_CLOSE_GRACE_MS, KUROCO_CLOSE_TIMEOUT_MS, KUROCO_STOP_UNCONFIRMED, startKurocoAgent, type KurocoAgentStart, type KurocoSdkPort } from "../../src/runtime/kuroco-agent.ts";
+import { guardHandle, type AgentHandle, type RunResult, type RuntimeEvent, type ToolApproval } from "../../src/runtime/index.ts";
 
 const AGENT = "agent-fx";
 const ROOT = mkdtempSync(join(process.cwd(), ".tmp-kuroco-real-sdk-"));
@@ -249,6 +249,43 @@ describe("startKurocoAgent（実 SDK・合成の配布物）", () => {
     assert.equal(r.error?.code, "provider_error");
     assert.match(r.error?.message ?? "", /終了を確認できない/);
     assert.equal(r.reason, "stop_unconfirmed");
+  });
+  /** stuck の model を guard で包み、最初の running で close する。close と run_end までの時間（ms）も返す。 */
+  async function guardedClose(closeGraceMs: number, test?: { stopGraceMs?: number }): Promise<{ evs: RuntimeEvent[]; endMs: number; closeMs: number }> {
+    const ac = new AbortController();
+    const inner = startKurocoAgent({ agent: AGENT, modelKey: "stuck", sdk, options: { cwd: ROOT }, approval, mode: "worker", prompt: "hello" }, ac.signal, test);
+    const h = guardHandle(inner, ac.signal, { mode: "worker", closeGraceMs });
+    const evs: RuntimeEvent[] = [];
+    let t0 = 0, endMs = -1, closeMs = -1;
+    let closing: Promise<void> | undefined;
+    for await (const e of h.events) {
+      evs.push(e);
+      if (!closing && isRunning(e)) { t0 = Date.now(); closing = h.close().then(() => { closeMs = Date.now() - t0; }); }
+      if (e.kind === "run_end") endMs = Date.now() - t0;
+    }
+    await closing;
+    return { evs, endMs, closeMs };
+  }
+  it("猶予超過を guard で包む（close 起点・実際の猶予）: 包みの猶予が KUROCO_CLOSE_GRACE_MS なら、印つきの run_end が外側へ 1 回届く（時系列）", async (t) => {
+    const log: string[] = (G.__kurocoRealSdkLog = []);
+    const r = await guardedClose(KUROCO_CLOSE_GRACE_MS);
+    delete G.__kurocoRealSdkLog;
+    const end = endOf(r.evs);
+    t.diagnostic(`時系列: ${log.join(" > ")} / run_end ${r.endMs}ms / close ${r.closeMs}ms / 包みの猶予 ${KUROCO_CLOSE_GRACE_MS}ms / 外側の上限 ${KUROCO_CLOSE_TIMEOUT_MS}ms`);
+    assert.deepEqual(log, ["abort:start"]);
+    assert.ok(r.endMs >= 9_900, `adapter の猶予を待つ（${r.endMs}ms）`);
+    assert.ok(r.endMs < KUROCO_CLOSE_GRACE_MS, `包みの猶予より先に届く（${r.endMs}ms）`);
+    assert.ok(KUROCO_CLOSE_TIMEOUT_MS > KUROCO_CLOSE_GRACE_MS);
+    assert.equal(end.outcome, "error");
+    assert.equal(end.error?.code, "provider_error");
+    assert.equal(end.reason, KUROCO_STOP_UNCONFIRMED);
+  });
+  it("猶予超過を guard で包む（対照）: 包みの猶予が adapter の猶予より短いと、包みが先に cancelled で終え、印は届かない", async (t) => {
+    const r = await guardedClose(50, { stopGraceMs: 300 });
+    const end = endOf(r.evs);
+    t.diagnostic(`run_end ${r.endMs}ms / close ${r.closeMs}ms / outcome ${end.outcome} / reason ${end.reason}`);
+    assert.equal(end.outcome, "cancelled");
+    assert.notEqual(end.reason, KUROCO_STOP_UNCONFIRMED);
   });
   it("公式の checkOptions が拒む Options は、起動せず error で 1 回終わる", async (t) => {
     const r = endOf(await run("ok", { options: { cwd: ROOT, maxTurns: -1 } as KurocoAgentStart["options"] }));

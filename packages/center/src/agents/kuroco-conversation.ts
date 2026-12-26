@@ -7,6 +7,7 @@ import { basename, dirname } from "node:path";
 import { resolveAttachments } from "../conversation/attachment-input.js";
 import type { AgentHandle, AgentInstance, ToolApproval } from "@agent-hand/bantou-agent-bridge/runtime";
 import { startKurocoAgent } from "@agent-hand/bantou-agent-bridge/runtime/kuroco-agent";
+export { KUROCO_CLOSE_GRACE_MS, KUROCO_CLOSE_TIMEOUT_MS } from "@agent-hand/bantou-agent-bridge/runtime/kuroco-agent";
 import type { Options } from "@kuroco/contract";
 import type { KurocoSDK } from "@kuroco/runtime";
 

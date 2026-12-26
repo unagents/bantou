@@ -16,7 +16,7 @@ import { createProcessGuard, lockFileIn } from "../src/conversation/process-guar
 import { createRegistry, type RuntimeEvent, type ToolApproval } from "@agent-hand/bantou-agent-bridge/runtime";
 import { dummyManifest, testDeps } from "@agent-hand/bantou-agent-bridge/runtime/testing";
 import type { Message, Options, PromptInput } from "@kuroco/contract";
-import { kurocoAgent, type KurocoAgentChoice } from "../src/agents/kuroco-conversation.js";
+import { KUROCO_CLOSE_GRACE_MS, kurocoAgent, type KurocoAgentChoice } from "../src/agents/kuroco-conversation.js";
 import { createCodexConversation } from "../src/agents/codex/conversation.js";
 
 const ROOT = mkdtempSync(join(fileURLToPath(new URL("./", import.meta.url)), ".tmp-kuroco-conv-"));
@@ -30,7 +30,7 @@ const until = async (f: () => boolean, ms = 5000) => {
 };
 
 /** 偽の SDK。発言の文で turn の形を選ぶ: ask = 許可を問う、hang = abort まで待つ、fail = error の result、throw = stream の失敗。 */
-function fakeSdk() {
+function fakeSdk(o: { stuck?: boolean } = {}) {
   const log = { options: [] as Options[], perms: [] as unknown[], aborts: 0, created: [] as string[], prompts: [] as PromptInput[] };
   let stopTurn: (() => void) | null = null;
   const model = (options: Options) => ({
@@ -54,7 +54,8 @@ function fakeSdk() {
         yield { kind: "result", sessionId, type: "success", finalText: `re:${text}` };
       }
     },
-    async abort() { log.aborts++; stopTurn?.(); },
+    // stuck = abort が返らず、turn も終わらない（終了を確認できない Model）
+    async abort() { log.aborts++; if (o.stuck) return new Promise<void>(() => {}); stopTurn?.(); },
   });
   const sdk = {
     agents: { demo: { defaultModel: "m1", models: [{ key: "m1", value: "m1" }, { key: "m2", value: "m2" }] } },
@@ -392,8 +393,8 @@ test("権限: approval が失敗した時は deny を Kuroco へ返す", async (
 });
 
 /** codex の会話を Kuroco の Model で組む（createCodexConversation を直に呼ぶ）。history が真なら Hub へ先に 1 件入れる。 */
-function codexRig(name: string, extra: { resumeSessionId?: string; history?: boolean }) {
-  const { sdk, log } = fakeSdk();
+function codexRig(name: string, extra: { resumeSessionId?: string; history?: boolean; stuck?: boolean }) {
+  const { sdk, log } = fakeSdk({ ...(extra.stuck ? { stuck: true } : {}) });
   const base = join(ROOT, name);
   const guard = createProcessGuard({ lockPath: (s) => lockFileIn(join(base, s)) });
   const budget = createBufferBudget({ epoch: "ep1" });
@@ -441,6 +442,21 @@ test("codex の再開: Hub に履歴が在れば続ける（resume が Options �
   } finally {
     await t.s.stop();
   }
+});
+
+test("codex の Kuroco 経路の stop（実際の猶予・時系列）: 終了を確認できない Model でも、adapter の猶予超過の run_end を待ってから止まる（包みの猶予・stop の上限より前）", async () => {
+  const t = codexRig("codex-stop-stuck", { stuck: true });
+  assert.deepEqual(await t.s.start(), { ok: true });
+  await t.s.send("hang");
+  await until(() => t.log.prompts.some((p) => p.text === "hang") && t.s.state === "busy");
+  const t0 = Date.now();
+  await t.s.stop();
+  const ms = Date.now() - t0;
+  assert.equal(t.s.state, "stopped");
+  assert.ok(t.log.aborts >= 1, `aborts=${t.log.aborts}`);
+  // adapter の猶予（10 秒）の run_end で終わる。包みの猶予が既定のままなら約 5 秒で cancelled、包みの猶予まで待てば 12 秒になる
+  assert.ok(ms >= 9_500, `早すぎる: ${ms}ms`);
+  assert.ok(ms < KUROCO_CLOSE_GRACE_MS, `包みの猶予まで待った: ${ms}ms`);
 });
 
 test("codex の新規: Hub が空でも続ける（resume は渡らない）", async () => {

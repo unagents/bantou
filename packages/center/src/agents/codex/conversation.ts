@@ -2,7 +2,7 @@
  * codex の会話の道の supervisor の組み立て（記述表 createConversation）と、起動前の関門で使う codex の信頼の記録の読み（記述表 launchTrust）。
  * sessions.ts に在った codexThreadOf・codexConversation と組み立てを移した物で、動きは同じ。
  */
-import { kurocoAgent, withSessionAttachments } from "../kuroco-conversation.js";
+import { KUROCO_CLOSE_GRACE_MS, KUROCO_CLOSE_TIMEOUT_MS, kurocoAgent, withSessionAttachments } from "../kuroco-conversation.js";
 import { join } from "node:path";
 import { createRegistry } from "@agent-hand/bantou-agent-bridge/runtime";
 import { createCodexPlugin, startInteractive } from "@agent-hand/bantou-agent-bridge/plugins/codex";
@@ -71,7 +71,10 @@ export function createCodexConversation(i: ConversationCreateInput): Conversatio
     askBroker: i.askBroker,
     ...(i.preflight ? { preflight: i.preflight } : {}),
     agent: (approval) => reg.create("codex", { ...hostDeps(log), approval }),
+    // Kuroco の時だけ、包みの猶予と stop の待ちを adapter の猶予より長くする（猶予超過の run_end を読むため。他の plugin の既定は変えない）
+    ...(c?.kuroco ? { closeTimeoutMs: KUROCO_CLOSE_TIMEOUT_MS } : {}),
     request: {
+      ...(c?.kuroco ? { closeGraceMs: KUROCO_CLOSE_GRACE_MS } : {}),
       cwd: i.cwd,
       profileRef: "",
       modelValue: model ?? null,
