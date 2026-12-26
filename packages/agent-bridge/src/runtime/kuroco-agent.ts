@@ -32,7 +32,7 @@ export interface KurocoAgentStart {
   refuse?: () => string | undefined;
   /** 単発の入力。在る時は model.query へそのまま渡し、stream の終端で run_end を 1 回出す（開いた入力を待たない。send は受けない）。無い時は開いた入力（send で積む）。 */
   prompt?: KurocoSinglePrompt;
-  /** 実行時間の上限（ms）。過ぎたら model.abort() を呼び、run_end を error / timed_out で 1 回出す。無い時は時間で止めない。 */
+  /** 実行時間の上限（ms）。過ぎたら model.abort() を呼び、abort の完了と query の終端を待ってから run_end を error / timed_out で 1 回出す。無い時は時間で止めない。 */
   timeoutMs?: number;
   /** 添付つきの発言を PromptInput へ写す（取得は呼ぶ側）。無い時は添付つきの発言を断る。 */
   attachments?: (i: RunInput) => Promise<{ item: PromptInput } | { reason: string }>;
@@ -85,8 +85,17 @@ export function kurocoRunResult(m: KurocoResult): RunResult {
   return { outcome: "error", ...rest, error: { code: codeOf(m.error?.code), message: m.error?.message ?? m.reason ?? "kuroco: 失敗（理由は届いていない）" } };
 }
 
-/** Model を起こし、AgentHandle として返す。終わりは run_end を 1 回。 */
-export function startKurocoAgent(o: KurocoAgentStart, signal: AbortSignal): AgentHandle {
+/** 止める指示の出所。 */
+type StopReason = "timeout" | "abort" | "close";
+/** 止める指示の後、終了を待つ上限の既定（ms）。 */
+const STOP_GRACE_MS = 10_000;
+
+/**
+ * Model を起こし、AgentHandle として返す。終わりは run_end を 1 回。
+ * 止める指示（時間切れ・signal の abort・close）の後、終了を待つ上限は内部の既定（STOP_GRACE_MS）。過ぎたら「終了を確認できない」error で run_end を出す（正常終了にも cancelled にもしない）。
+ * test は試験だけの注入（猶予を短くする）。本番の呼ぶ側は渡さない。
+ */
+export function startKurocoAgent(o: KurocoAgentStart, signal: AbortSignal, test?: { stopGraceMs?: number }): AgentHandle {
   const single = o.prompt !== undefined;
   const out = queue<RuntimeEvent>();
   const input = queue<PromptInput>();
@@ -101,23 +110,48 @@ export function startKurocoAgent(o: KurocoAgentStart, signal: AbortSignal): Agen
   /** 単発の、最後の turn の結果 */
   let last: KurocoResult | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  /** 積んだ発言を捨て、動いている turn を止める（signal の abort・close・時間切れ） */
-  const stop = (): void => {
+  let grace: ReturnType<typeof setTimeout> | undefined;
+  /** 止める指示の出所（最初の 1 つだけ採る） */
+  let stopReason: StopReason | null = null;
+  const why = (): StopReason | null => stopReason;
+  /** 止める指示で呼んだ model.abort()（1 回だけ） */
+  let abortP: Promise<void> | null = null;
+  /** run_end を出した時に解決する（close はこれを待つ） */
+  let settle = (): void => {};
+  const settled = new Promise<void>((r) => { settle = r; });
+  const graceMs = test?.stopGraceMs != null && test.stopGraceMs > 0 ? test.stopGraceMs : STOP_GRACE_MS;
+  const timedOut = (): RunResult => ({ outcome: "error", timedOut: true, error: { code: "timed_out", message: `kuroco: 実行時間の上限 ${o.timeoutMs}ms を超えた` } });
+  /**
+   * 止める入口は、ここ 1 つ（時間切れ・signal の abort・close）。積んだ発言を捨て、動いている turn へ model.abort() を 1 回だけ呼ぶ。
+   * run_end はここでは出さない（abort の完了と query の終端の後に finish が出す）。猶予を過ぎても終わらない時だけ、終了を確認できない error で終える。
+   */
+  const stop = (reason: StopReason): Promise<void> => {
+    if (ended || stopReason) return settled;
+    stopReason = reason;
     closed = true;
+    if (timer) clearTimeout(timer);
     input.clear();
     input.close();
-    if (model && pending > 0) void Promise.resolve().then(() => model?.abort()).catch(() => {});
+    const m = model;
+    if (m && pending > 0) abortP = Promise.resolve().then(() => m.abort()).catch(() => {});
+    grace = setTimeout(() => {
+      const label = reason === "timeout" ? `実行時間の上限 ${o.timeoutMs}ms を超えて止めた` : reason === "abort" ? "中断の指示" : "close";
+      end({ outcome: "error", ...(reason === "timeout" ? { timedOut: true } : {}), error: { code: reason === "timeout" ? "timed_out" : "provider_error", message: `kuroco: ${label}後 ${graceMs}ms 待っても、実行の終了を確認できない（model.abort か query の終端が未応答）` } });
+    }, graceMs);
+    return settled;
   };
-  const onAbort = (): void => stop();
+  const onAbort = (): void => { void stop("abort"); };
   const end = (result: RunResult): void => {
     if (ended) return;
     ended = true;
     if (timer) clearTimeout(timer);
+    if (grace) clearTimeout(grace);
     signal.removeEventListener("abort", onAbort);
     out.push({ kind: "run_end", result: { ...result, ...(told ? { providerSessionId: told } : {}) } });
     out.close();
     input.clear();
     input.close();
+    settle();
   };
   const canUseTool: CanUseTool = async (toolName, toolInput, r) => {
     let a: Awaited<ReturnType<ToolApproval>>;
@@ -156,12 +190,14 @@ export function startKurocoAgent(o: KurocoAgentStart, signal: AbortSignal): Agen
   else signal.addEventListener("abort", onAbort, { once: true });
   if (o.timeoutMs != null && o.timeoutMs > 0) {
     const ms = o.timeoutMs;
-    timer = setTimeout(() => {
-      if (ended) return;
-      stop();
-      end({ outcome: "error", timedOut: true, error: { code: "timed_out", message: `kuroco: 実行時間の上限 ${ms}ms を超えた` } });
-    }, ms);
+    timer = setTimeout(() => { void stop("timeout"); }, ms);
   }
+  /** 終わりを出すのは、ここ 1 つ（query の終端・失敗・起動の中止の後にだけ呼ぶ）。止める指示で呼んだ abort の完了を待ってから run_end を出す。 */
+  const finish = async (natural: () => RunResult): Promise<void> => {
+    if (abortP) await abortP;
+    const reason = why();
+    end(reason === "timeout" ? timedOut() : reason === "abort" || signal.aborted ? { outcome: "cancelled" } : natural());
+  };
   void (async () => {
     try {
       // 選んだ agent・model の key が無い時は断る（別の model へ黙って替えない）。option を外した作り直しはしない（env などの値を黙って落とさない）
@@ -177,22 +213,25 @@ export function startKurocoAgent(o: KurocoAgentStart, signal: AbortSignal): Agen
       if (refusal) throw new Error(`kuroco: ${refusal}`);
       if (o.modelValue != null && o.modelValue !== "" && o.modelValue !== chosen.value) throw new Error(`kuroco: model の指定 ${o.modelValue} が、model の key ${key} の値 ${chosen.value} と食い違う`);
       const made = await sdk.createAgent(o.agent, options);
+      if (ended) return;
+      // createAgent の途中で止められた時は、query を始めない
+      if (why() || signal.aborted) { await finish(() => ({ outcome: single ? "cancelled" : "ok" })); return; }
       const make = Object.hasOwn(made, key) ? made[key] : undefined;
       if (typeof make !== "function") throw new Error(`kuroco: agent ${o.agent} が model の key ${key} を export していない`);
       model = make();
-      if (ended) return;
-      if (signal.aborted) { end({ outcome: "cancelled" }); return; }
       if (single) {
         for await (const m of model.query({ prompt: o.prompt as KurocoSinglePrompt })) onMessage(m);
-        const r = last as KurocoResult | null;
-        end(signal.aborted ? { outcome: "cancelled" } : r ? kurocoRunResult(r) : { outcome: "error", error: { code: "provider_error", message: "kuroco: 結果が来ないまま実行が終わった" } });
+        await finish(() => {
+          const r = last as KurocoResult | null;
+          return r ? kurocoRunResult(r) : { outcome: "error", error: { code: "provider_error", message: "kuroco: 結果が来ないまま実行が終わった" } };
+        });
         return;
       }
       out.push({ kind: "status", state: "idle" });
       for await (const m of model.query({ prompt: input.items })) onMessage(m);
-      end({ outcome: signal.aborted ? "cancelled" : "ok" });
+      await finish(() => ({ outcome: "ok" }));
     } catch (e) {
-      end(signal.aborted ? { outcome: "cancelled" } : { outcome: "error", error: { code: "provider_error", message: textOf(e) } });
+      await finish(() => ({ outcome: "error", error: { code: "provider_error", message: textOf(e) } }));
     }
   })();
   return {
@@ -223,6 +262,6 @@ export function startKurocoAgent(o: KurocoAgentStart, signal: AbortSignal): Agen
     },
     async setModel() { throw new AgentRuntimeError("unsupported_operation", "kuroco: 実行中の model の切替は無い"); },
     async setPermissionMode() { throw new AgentRuntimeError("unsupported_operation", "kuroco: 実行中の許可の方式の切替は無い"); },
-    async close() { stop(); },
+    async close() { await stop("close"); },
   };
 }

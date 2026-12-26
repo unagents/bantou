@@ -84,4 +84,90 @@ describe("startKurocoAgent", () => {
     const b = await drain(startKurocoAgent({ agent: "a", sdk: sdkOf(model), options: {}, approval, mode: "worker", prompt: "x", modelValue: "other" }, new AbortController().signal));
     assert.match((b.at(-1) as { result: { error: { message: string } } }).result.error.message, /食い違う/);
   });
+
+  const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+  type End = { result: { outcome: string; timedOut?: boolean; error?: { code: string; message: string } } };
+
+  it("timeoutMs: model.abort の完了と query の終端を待ってから run_end を出す（時系列）", async () => {
+    const log: string[] = [];
+    let aborts = 0;
+    let release = (): void => {};
+    const model = {
+      async *query() { await new Promise<void>((r) => { release = r; }); log.push("query:end"); yield res({ type: "aborted" }); },
+      async abort() { aborts++; log.push("abort:start"); await sleep(80); release(); await sleep(20); log.push("abort:done"); },
+    };
+    const t0 = Date.now();
+    const h = startKurocoAgent({ agent: "a", sdk: sdkOf(model), options: {}, approval, mode: "worker", prompt: "x", timeoutMs: 20 }, new AbortController().signal);
+    const evs: RuntimeEvent[] = [];
+    for await (const e of h.events) { evs.push(e); if (e.kind === "run_end") log.push("run_end"); }
+    const ms = Date.now() - t0;
+    assert.deepEqual(log, ["abort:start", "query:end", "abort:done", "run_end"]);
+    assert.ok(ms >= 100, `run_end は abort の完了の後（${ms}ms）`);
+    assert.equal(aborts, 1);
+    assert.equal(ends(evs).length, 1);
+    const r = (evs.at(-1) as End).result;
+    assert.equal(r.outcome, "error");
+    assert.equal(r.timedOut, true);
+    assert.equal(r.error?.code, "timed_out");
+  });
+  it("close: 同じ終了を待つ。重ねた close・後からの signal の abort でも、abort と run_end は 1 回", async () => {
+    const log: string[] = [];
+    let aborts = 0;
+    let release = (): void => {};
+    const model = {
+      async *query() { await new Promise<void>((r) => { release = r; }); log.push("query:end"); yield res({ type: "aborted" }); },
+      async abort() { aborts++; await sleep(50); log.push("abort:done"); release(); },
+    };
+    const ac = new AbortController();
+    const h = startKurocoAgent({ agent: "a", sdk: sdkOf(model), options: {}, approval, mode: "worker", prompt: "x" }, ac.signal);
+    const evsP = drain(h);
+    await sleep(10);
+    const c1 = h.close().then(() => { log.push("close1:done"); });
+    const c2 = h.close().then(() => { log.push("close2:done"); });
+    ac.abort();
+    await Promise.all([c1, c2]);
+    const evs = await evsP;
+    assert.deepEqual(log, ["abort:done", "query:end", "close1:done", "close2:done"]);
+    assert.equal(aborts, 1);
+    assert.equal(ends(evs).length, 1);
+    assert.equal((evs.at(-1) as End).result.outcome, "cancelled");
+  });
+  it("止める指示に応えない時: 猶予の後、終了を確認できない error で終わる（ok・cancelled にしない）", async () => {
+    const hang = () => ({ async *query() { await new Promise<void>(() => {}); yield res({ type: "success" }); }, abort: () => new Promise<void>(() => {}) });
+    const t0 = Date.now();
+    const a = await drain(startKurocoAgent({ agent: "a", sdk: sdkOf(hang()), options: {}, approval, mode: "worker", prompt: "x", timeoutMs: 20 }, new AbortController().signal, { stopGraceMs: 40 }));
+    const ms = Date.now() - t0;
+    assert.ok(ms >= 55, `猶予を待つ（${ms}ms）`);
+    assert.equal(ends(a).length, 1);
+    const ra = (a.at(-1) as End).result;
+    assert.equal(ra.outcome, "error");
+    assert.equal(ra.timedOut, true);
+    assert.equal(ra.error?.code, "timed_out");
+    assert.match(ra.error?.message ?? "", /終了を確認できない/);
+    const ac = new AbortController();
+    setTimeout(() => ac.abort(), 20);
+    const b = await drain(startKurocoAgent({ agent: "a", sdk: sdkOf(hang()), options: {}, approval, mode: "worker", prompt: "x" }, ac.signal, { stopGraceMs: 40 }));
+    assert.equal(ends(b).length, 1);
+    const rb = (b.at(-1) as End).result;
+    assert.equal(rb.outcome, "error");
+    assert.equal(rb.error?.code, "provider_error");
+    assert.match(rb.error?.message ?? "", /終了を確認できない/);
+  });
+  it("createAgent の途中で時間切れ: query を始めず、createAgent の後に timed_out で 1 回終わる", async () => {
+    let queried = false;
+    let aborts = 0;
+    let created = 0;
+    const model = { async *query() { queried = true; yield res({ type: "success" }); }, async abort() { aborts++; } };
+    const sdk = { agents: { a: { defaultModel: "m", models: [{ key: "m", value: "v" }] } }, createAgent: async () => { await sleep(70); created = Date.now(); return { m: () => model }; } } as unknown as KurocoSdkPort;
+    const evs = await drain(startKurocoAgent({ agent: "a", sdk, options: {}, approval, mode: "worker", prompt: "x", timeoutMs: 20 }, new AbortController().signal));
+    const t1 = Date.now();
+    await sleep(30);
+    assert.equal(queried, false);
+    assert.equal(aborts, 0);
+    assert.ok(created > 0 && t1 >= created, "run_end は createAgent の後");
+    assert.equal(ends(evs).length, 1);
+    const r = (evs.at(-1) as End).result;
+    assert.equal(r.outcome, "error");
+    assert.equal(r.error?.code, "timed_out");
+  });
 });
