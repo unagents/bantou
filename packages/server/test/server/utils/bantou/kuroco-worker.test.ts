@@ -43,7 +43,7 @@ const fake = (events: RuntimeEvent[] | "never" | "on-abort", stopGraceMs?: numbe
       },
     };
   };
-  const plugin = kurocoWorkerPlugin({ id: "kuroco-fixture", label: "Kuroco fixture", choice: { agent: "fixture-agent", modelKey: "m1" }, catalog, adapter, ...(stopGraceMs !== undefined ? { stopGraceMs } : {}) });
+  const plugin = kurocoWorkerPlugin({ id: "kuroco-fixture", label: "Kuroco fixture", choice: { agent: "fixture-agent", modelKey: "m1" }, catalog, adapter, resume: false, approval: false, ...(stopGraceMs !== undefined ? { stopGraceMs } : {}) });
   return { seen, plugin };
 };
 const collect = async (h: AgentHandle, order?: string[]): Promise<RuntimeEvent[]> => {
@@ -129,5 +129,12 @@ test("registry に載る（manifest の検証を通る）。agent 名が空の�
   const reg = createRegistry([plugin]);
   assert.deepEqual(reg.ids(), ["kuroco-fixture"]);
   assert.equal(reg.manifest("kuroco-fixture").capabilities.worker, true);
-  assert.throws(() => kurocoWorkerPlugin({ id: "k", label: "k", choice: { agent: " " }, catalog, adapter: () => { throw new Error("x"); } }));
+  assert.throws(() => kurocoWorkerPlugin({ id: "k", label: "k", choice: { agent: " " }, catalog, adapter: () => { throw new Error("x"); }, resume: false, approval: false }));
+});
+
+test("manifest の resume・approval は載せる側の明示入力をそのまま載せる（接合口は固定しない）", () => {
+  const adapter = (): AgentInstance => { throw new Error("unused"); };
+  const caps = (resume: boolean, approval: boolean) => kurocoWorkerPlugin({ id: "kuroco-fixture", label: "x", choice: { agent: "a" }, catalog, adapter, resume, approval }).manifest.capabilities;
+  assert.deepEqual([caps(true, false).resume, caps(true, false).approval], [true, false]);
+  assert.deepEqual([caps(false, true).resume, caps(false, true).approval], [false, true]);
 });

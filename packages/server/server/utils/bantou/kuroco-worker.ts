@@ -28,6 +28,10 @@ export interface KurocoWorkerPluginOptions extends KurocoWorkerOptions {
   choice: KurocoWorkerChoice;
   catalog: ModelCatalog;
   adapter: KurocoWorkerAdapter;
+  /** manifest の resume（guard は false の時、resumeRef つきの起動を invalid_request で断る）。接合口は値を決めない。載せる側が adapter の実際の対応に合わせて渡す。 */
+  resume: boolean;
+  /** manifest の approval。接合口は値を決めない。載せる側が渡す。 */
+  approval: boolean;
 }
 
 const DEFAULT_STOP_GRACE_MS = 10_000;
@@ -147,7 +151,7 @@ export function kurocoWorkerPlugin(opts: KurocoWorkerPluginOptions): AgentPlugin
   return {
     manifest: {
       schemaVersion: 1, id: opts.id, label: opts.label, transport: "sdk",
-      capabilities: { interactive: false, worker: true, resume: false, interrupt: true, approval: false, usage: false },
+      capabilities: { interactive: false, worker: true, resume: opts.resume, interrupt: true, approval: opts.approval, usage: false },
       catalog: opts.catalog,
     },
     create: (deps) => kurocoWorkerInstance(opts.adapter({ ...opts.choice }, deps), opts.stopGraceMs !== undefined ? { stopGraceMs: opts.stopGraceMs } : {}),
