@@ -7,7 +7,7 @@ import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { describe, it } from "node:test";
 import { dummyCapabilities } from "../../src/runtime/testing/dummies.ts";
-import { guardHandle, wrapHooks, type AgentHandle, type RunEnd, type RuntimeEvent } from "../../src/runtime/index.ts";
+import { guardHandle, wrapHooks, KUROCO_STOP_UNCONFIRMED, type AgentHandle, type RunEnd, type RuntimeEvent } from "../../src/runtime/index.ts";
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 async function within<T>(ms: number, p: Promise<T>, what: string): Promise<T> {
@@ -233,6 +233,41 @@ describe("decidedBeforeStop: a reason the plugin decided before the stop survive
     await h.close();
     await within(2000, r.done, "events end");
     assert.equal(end(r.seen).outcome, "cancelled");
+  });
+  it("an unconfirmed-stop run_end (error + reason stop_unconfirmed) arriving after close began keeps outcome, error and reason, once", async () => {
+    const unconfirmed: RunEnd = { kind: "run_end", result: { outcome: "error", reason: KUROCO_STOP_UNCONFIRMED, error: { code: "provider_error", message: "unconfirmed" } } };
+    const p = pushPlugin(async (x) => { await sleep(10); x.push(unconfirmed); });
+    const h = guardHandle(p.inner, sig(), { closeGraceMs: 2000 });
+    const r = read(h);
+    await h.close();
+    await within(2000, r.done, "events end");
+    assert.equal(r.seen.filter((e) => e.kind === "run_end").length, 1);
+    assert.equal(end(r.seen).outcome, "error");
+    assert.equal(end(r.seen).reason, KUROCO_STOP_UNCONFIRMED);
+    assert.equal(end(r.seen).error?.code, "provider_error");
+  });
+  it("an unconfirmed-stop run_end arriving after an abort keeps timedOut, the error and the reason", async () => {
+    const unconfirmed: RunEnd = { kind: "run_end", result: { outcome: "error", reason: KUROCO_STOP_UNCONFIRMED, timedOut: true, error: { code: "timed_out", message: "unconfirmed" } } };
+    const ac = new AbortController();
+    const p = pushPlugin(async (x) => { await sleep(10); x.push(unconfirmed); });
+    const h = guardHandle(p.inner, ac.signal, { closeGraceMs: 2000 });
+    const r = read(h);
+    ac.abort();
+    await within(2000, r.done, "events end");
+    assert.equal(end(r.seen).outcome, "error");
+    assert.equal(end(r.seen).reason, KUROCO_STOP_UNCONFIRMED);
+    assert.equal(end(r.seen).timedOut, true);
+    assert.equal(end(r.seen).error?.code, "timed_out");
+  });
+  it("an error run_end with another reason arriving after close began is still cancelled", async () => {
+    const other: RunEnd = { kind: "run_end", result: { outcome: "error", reason: "something_else", error: { code: "provider_error", message: "x" } } };
+    const p = pushPlugin(async (x) => { await sleep(10); x.push(other); });
+    const h = guardHandle(p.inner, sig(), { closeGraceMs: 2000 });
+    const r = read(h);
+    await h.close();
+    await within(2000, r.done, "events end");
+    assert.equal(end(r.seen).outcome, "cancelled");
+    assert.notEqual(end(r.seen).reason, "something_else");
   });
   it("a marked run_end with no close is unchanged; no run_end from the plugin still ends cancelled", async () => {
     const p = pushPlugin(async () => undefined);

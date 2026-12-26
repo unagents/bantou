@@ -7,7 +7,7 @@
 import { randomUUID } from "node:crypto";
 import type { CanUseTool, Message, Model, Options, PromptInput } from "@kuroco/contract";
 import { kuroco, type KurocoSDK } from "@kuroco/runtime";
-import { AgentRuntimeError, type AgentHandle, type RunErrorCode, type RunInput, type RunResult, type RuntimeEvent, type ToolApproval } from "./index.ts";
+import { AgentRuntimeError, KUROCO_STOP_UNCONFIRMED, type AgentHandle, type RunErrorCode, type RunInput, type RunResult, type RuntimeEvent, type ToolApproval } from "./index.ts";
 
 /** SDK のうち、ここが使う口（test では差し替える）。 */
 export type KurocoSdkPort = Pick<KurocoSDK, "agents" | "createAgent">;
@@ -90,7 +90,7 @@ type StopReason = "timeout" | "abort" | "close";
 /** 止める指示の後、終了を待つ上限の既定（ms）。 */
 const STOP_GRACE_MS = 10_000;
 /** 猶予を過ぎても実行の終了を確認できなかった run_end の RunResult.reason に入る固定値（実行が止まった証明ではない。読む側は同じ worker・会話を再利用しない判断に使う）。 */
-export const KUROCO_STOP_UNCONFIRMED = "stop_unconfirmed";
+export { KUROCO_STOP_UNCONFIRMED };
 
 /**
  * Model を起こし、AgentHandle として返す。終わりは run_end を 1 回。

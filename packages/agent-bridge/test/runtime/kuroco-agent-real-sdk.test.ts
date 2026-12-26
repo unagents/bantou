@@ -110,7 +110,7 @@ before(async () => {
   const url = `https://127.0.0.1:${(server.address() as AddressInfo).port}/agent-fx.tar.gz`;
 
   // 試験用の隔離 instance は公開入口（index）に無いので、同じ package の sdk.js を path で読む
-  const mod = await import(new URL("./sdk.js", import.meta.resolve("@kuroco/runtime")).href);
+  const mod = await import("../../node_modules/@kuroco/runtime/dist/src/sdk.js");
   const iso = mod.createIsolatedSdkForTest();
   iso.setTestOverrides({ resolveSourceAccess: () => ({ allowed: true, ca }) });
   const base = join(ROOT, "base");
