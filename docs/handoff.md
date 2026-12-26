@@ -1128,3 +1128,14 @@ Resume notes for the session developing bantou (compact / session switch).
 - 再開の手順:
   1. PR #210 の comment・review と、agent-messenger の Sam の回答を読む（PR の番号は Issue の Development ではなくこの追記が正）。
   2. 以降は追記 46 の再開の手順 2・3 と同じ。
+
+### 追記 48（2026-12-26 UTC、#186）: Sam へ結果を報告した（最新の状態。追記 47 の続き。追記 46・47 の未実施の項目は変わらない）
+
+- branch `feat/186-superbash-json`。この追記の前の HEAD は `d05cd8a4`（追記 47 の commit。push 済みで remote と一致、PR #210 の head も同じ値だった）。
+- 実施内容: agent-messenger で `sam` へ報告を 1 通送った（pull 配信。送信の応答は `Message sent to sam`）。内容は PR #210、定義の中身、正 3 件・負 6 件の結果、未実施の項目、Issue #186 との紐付けが空である点への指示の依頼。
+- 確認できた事実: 追記 47 の commit の前に読み直した時点で、PR #210 の `closingIssuesReferences` と Issue #186 の `closedByPullRequestsReferences` はどちらも空、既定の branch は `main`、PR #210 の `statusCheckRollup` は空だった。送信の直前の未読は 0 件。Sam が報告を開封したかは見ていない。
+- 変更 file: `docs/handoff.md`（この追記）。
+- 検証: この回は対照も test も流していない。
+- 未実施・未検証: 追記 46・47 のまま。Sam の回答は未着。
+- 残作業・阻害要因: Sam の回答待ち（紐付けの要否、review・merge）。
+- 再開の手順: 追記 47 の再開の手順と同じ。
