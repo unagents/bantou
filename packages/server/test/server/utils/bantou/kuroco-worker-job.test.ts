@@ -1,0 +1,175 @@
+// Issue #85: Kuroco の Worker 接合口を、worker.ts の実 caller（createWorkerJob → runPlugin）経由で動かす。
+// 偽物は共通 adapter だけ。registry・guard・createAgentHost・createWorkerJob・state は実物。
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { createRegistry, type AgentHandle, type AgentInstance, type RunRequest, type RunResult, type RuntimeEvent } from "@agent-hand/bantou-agent-bridge/runtime";
+import { createAgentHost } from "../../../../server/utils/bantou/agents";
+import { loadConfig, type Config } from "../../../../server/utils/bantou/config";
+import { kurocoWorkerPlugin, type KurocoWorkerChoice } from "../../../../server/utils/bantou/kuroco-worker";
+import type { CapMessage, CapReport } from "../../../../server/utils/bantou/result";
+import { dropStateStore, stateStore } from "../../../../server/utils/bantou/state";
+import type { Tracker } from "../../../../server/utils/bantou/tracker";
+import { createWorkerJob, resumeInput, type WorkerDeps, type WorkerRunInput } from "../../../../server/utils/bantou/worker";
+
+const ID = "kuroco-fixture";
+const catalog = { schemaVersion: 1 as const, recommendedModelId: "m1", models: [{ id: "m1", label: "M1", value: "kuroco-m1" }] };
+const okResult: RunResult = { outcome: "ok", providerSessionId: "kuroco-s1", finalText: "", structuredOutput: { lastType: "report", status: "success", content: "できた" } };
+
+type Seen = { choices: KurocoWorkerChoice[]; reqs: RunRequest[]; signals: AbortSignal[]; closes: number };
+
+async function rig(o: { behavior?: "ok" | "on-abort"; allowed?: string[]; session?: Partial<Config["session"]>; resume?: boolean } = {}) {
+  const dir = await mkdtemp(join(tmpdir(), "bantou-kuroco-job-test-"));
+  const ws = join(dir, "ws");
+  await mkdir(ws, { recursive: true });
+  const configPath = join(dir, "config.json");
+  await writeFile(configPath, JSON.stringify({
+    workspace: ws, broker: { port: 0, bind: "127.0.0.1", discovery: "off" }, mcp: { port: 0, bind: "127.0.0.1" },
+    session: { claude: "/nonexistent/claude", maxParallel: 2 }, agents: { allowed: o.allowed ?? [ID] },
+  }));
+  const config = await loadConfig(configPath);
+  Object.assign(config.session, { capBashSandbox: false, ...(o.session ?? {}) });
+  const seen: Seen = { choices: [], reqs: [], signals: [], closes: 0 };
+  const adapter = (choice: KurocoWorkerChoice): AgentInstance => {
+    seen.choices.push(choice);
+    return {
+      probe: async () => ({ available: true }),
+      start(r: RunRequest, signal: AbortSignal): AgentHandle {
+        seen.reqs.push(r); seen.signals.push(signal);
+        return {
+          capabilities: { interrupt: true, setModel: false, setPermissionMode: false, steer: false, images: false, contextUsage: false, resume: false },
+          events: (async function* (): AsyncGenerator<RuntimeEvent> {
+            if (o.behavior === "on-abort") {
+              await new Promise<void>((res) => { if (signal.aborted) res(); else signal.addEventListener("abort", () => res(), { once: true }); });
+              yield { kind: "run_end", result: { outcome: "cancelled" } };
+              return;
+            }
+            yield { kind: "run_end", result: okResult };
+          })(),
+          send: async () => ({ accepted: false as const, code: "crashed" as const, reason: "x" }),
+          interrupt: async () => {}, setModel: async () => {}, setPermissionMode: async () => {},
+          close: async () => { seen.closes++; },
+        };
+      },
+    };
+  };
+  const plugin = kurocoWorkerPlugin({ id: ID, label: "Kuroco fixture", choice: { agent: "fixture-agent", modelKey: "m1" }, catalog, adapter, resume: o.resume ?? true, approval: false, stopGraceMs: 200 });
+  const host = createAgentHost({ config, log: () => {}, registry: createRegistry([plugin]) });
+  await host.start();
+  const sent: Array<{ to: string; body: CapMessage | CapReport }> = [];
+  const deps: WorkerDeps = {
+    config, agents: host, mcpUrl: () => "http://127.0.0.1:7902/mcp",
+    sendToCap: async (to, body) => { sent.push({ to, body }); },
+    makeTracker: (): Tracker => ({ touch: () => {}, refresh: () => {}, setWaiting: () => {}, close: () => {} }),
+    log: () => {},
+  };
+  const input: WorkerRunInput = {
+    workerId: "w-kuroco1", dir: join(ws, "cap-main", "w-kuroco1"), parentId: "cap-main", ws: "ws://127.0.0.1:1/center",
+    agentSelection: { version: 1, pluginId: ID, modelId: "m1" },
+    mode: "new", sessionId: "11111111-1111-4111-8111-111111111111", prompt: "やること",
+  };
+  return { ws, config, seen, sent, deps, input, cleanup: async () => { host.stop(); dropStateStore(ws); await rm(dir, { recursive: true, force: true }); } };
+}
+
+test("runPlugin 経由: launch の選択・設定を保ったまま adapter へ渡し、report を cap へ 1 回返す。state に選択と provider の会話 id を残す", async () => {
+  const r = await rig({ session: { timeoutMs: 60_000, allowedTools: ["Read"], disallowedTools: ["WebFetch"] } });
+  try {
+    let settled = 0;
+    await createWorkerJob(r.deps, r.input, "launch", () => settled++).start();
+    assert.equal(r.seen.reqs.length, 1);
+    assert.deepEqual(r.seen.choices[0], { agent: "fixture-agent", modelKey: "m1" }, "選択は plugin を載せた時の明示入力のまま");
+    const q = r.seen.reqs[0]!;
+    assert.equal(q.mode, "worker");
+    assert.equal(q.cwd, r.input.dir);
+    assert.equal(q.modelValue, "kuroco-m1", "launch の modelId を catalog の value へ解決した物");
+    assert.deepEqual(q.input, { text: "やること" });
+    assert.equal("timeoutMs" in q, false, "timeoutMs は接合口が持ち、adapter へは渡さない");
+    assert.equal("resumeRef" in q, false);
+    assert.equal(q.permissionPolicy.mode, r.config.session.permissionMode);
+    assert.equal(q.permissionPolicy.sandbox, false);
+    assert.ok(q.permissionPolicy.allowedTools?.includes("Read"), "config の allowedTools を保つ");
+    assert.ok(q.permissionPolicy.disallowedTools?.includes("WebFetch"), "config の disallowedTools を保つ");
+    assert.ok(q.permissionPolicy.disallowedTools?.includes("Bash(git clone:*)"), "Server の禁止も保つ");
+    const bantou = q.mcpServers?.find((m) => m.name === "bantou");
+    assert.ok(bantou !== undefined && bantou.type === "http" && bantou.headers?.["x-bantou-worker-id"] === "w-kuroco1");
+    assert.equal(r.seen.closes, 1);
+    assert.equal(settled, 1);
+    assert.equal(r.sent.length, 1);
+    assert.equal(r.sent[0]!.to, "cap-main");
+    assert.equal(r.sent[0]!.body.status, "success");
+    assert.equal(r.sent[0]!.body.content, "できた");
+    const st = (await stateStore(dirname(dirname(r.input.dir))).findByWorkerId(r.input.workerId))?.state;
+    assert.deepEqual(st?.agent_selection, { version: 1, pluginId: ID, modelId: "m1" });
+    assert.equal(st?.provider_session_id, "kuroco-s1");
+    assert.equal(st?.session_id, r.input.sessionId, "Claude 用の session_id は書き換えない");
+  } finally { await r.cleanup(); }
+});
+
+test("runPlugin 経由: reply の起こし直しは記録の選択と provider の会話 id（resumeRef）で同じ plugin を動かす", async () => {
+  const r = await rig();
+  try {
+    await createWorkerJob(r.deps, r.input, "launch").start();
+    const hit = await stateStore(dirname(dirname(r.input.dir))).findByWorkerId(r.input.workerId);
+    assert.ok(hit !== undefined);
+    const again = resumeInput(hit, "答え");
+    assert.deepEqual(again.agentSelection, { version: 1, pluginId: ID, modelId: "m1" });
+    await createWorkerJob(r.deps, again, "reply").start();
+    assert.equal(r.seen.reqs.length, 2);
+    assert.equal(r.seen.reqs[1]!.resumeRef, "kuroco-s1");
+    assert.deepEqual(r.seen.reqs[1]!.input, { text: "答え" });
+    assert.deepEqual(r.seen.choices[1], { agent: "fixture-agent", modelKey: "m1" });
+    assert.equal(r.sent.length, 2);
+    assert.equal(r.sent[1]!.body.status, "success");
+  } finally { await r.cleanup(); }
+});
+
+test("runPlugin 経由: capBashSandbox が true なら adapter を起動せず、failed を 1 回だけ返す", async () => {
+  const r = await rig({ session: { capBashSandbox: true } });
+  try {
+    await createWorkerJob(r.deps, r.input, "launch").start();
+    assert.equal(r.seen.reqs.length, 0);
+    assert.equal(r.sent.length, 1);
+    assert.equal(r.sent[0]!.body.status, "failed");
+  } finally { await r.cleanup(); }
+});
+
+test("runPlugin 経由: config の timeoutMs で adapter を abort し、close の後に failed を 1 回だけ返す", async () => {
+  const r = await rig({ behavior: "on-abort", session: { timeoutMs: 50 } });
+  try {
+    const t0 = Date.now();
+    await createWorkerJob(r.deps, r.input, "launch").start();
+    assert.ok(Date.now() - t0 >= 45);
+    assert.equal(r.seen.signals[0]!.aborted, true);
+    assert.equal(r.seen.closes, 1);
+    assert.equal(r.sent.length, 1);
+    assert.equal(r.sent[0]!.body.status, "failed");
+  } finally { await r.cleanup(); }
+});
+
+test("runPlugin 経由: 許可（agents.allowed）に無ければ起こさず、unavailable-plugin の failed を 1 回返す", async () => {
+  const r = await rig({ allowed: ["claude"] });
+  try {
+    await createWorkerJob(r.deps, r.input, "launch").start();
+    assert.equal(r.seen.reqs.length, 0);
+    assert.equal(r.sent.length, 1);
+    assert.equal(r.sent[0]!.body.status, "failed");
+    assert.match(String(r.sent[0]!.body.content), /unavailable-plugin/);
+  } finally { await r.cleanup(); }
+});
+
+test("runPlugin 経由: stop（job の abort）は adapter の signal へ伝わり、結果は cap へ送らない", async () => {
+  const r = await rig({ behavior: "on-abort" });
+  try {
+    const job = createWorkerJob(r.deps, r.input, "launch");
+    const p = job.start();
+    const end = Date.now() + 5_000;
+    while (r.seen.reqs.length === 0) { if (Date.now() > end) throw new Error("adapter が起動しない"); await new Promise<void>((res) => setTimeout(res, 10)); }
+    job.abort();
+    await p;
+    assert.equal(r.seen.signals[0]!.aborted, true);
+    assert.equal(r.seen.closes, 1);
+    assert.equal(r.sent.length, 0);
+  } finally { await r.cleanup(); }
+});
