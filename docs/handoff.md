@@ -1476,3 +1476,35 @@ Resume notes for the session developing bantou (compact / session switch).
   2. `git -C wt-bt-k-core2-83 status --short --branch` で、試験 file の差分と追跡外の `packages/center/.tmp-proof-83/` が出る事を確かめる。commit する時は file を名指しで `git add` する（`git add -A` は使わない）。
   3. 試験を流し直す時: `bun run --cwd wt-bt-k-core2-83/packages/center node --import tsx --test --test-timeout=60000 test/plugin-catalog-distribution.test.ts test/plugin-catalog-admin.test.ts test/plugin-catalog-real-kuroco.test.ts test/graphql.test.ts`（環境変数の指定は不要）。
   4. 隔離合成を流し直す時は `.scratch/bt-k-core2-83-merge207/wt` を使う（merge は未 commit の状態）。要らなくなったら `git -C wt-bt-k-core2-83 worktree remove --force /Users/koube/work/orchestration/bantou/.scratch/bt-k-core2-83-merge207/wt` で消す。
+
+### 追記 7（#83）: `registeredAgents`→#135 の接合を隔離合成で検証・center の全件試験の結果（2026-12-27 JST。#83 についてはこの節が最新で、追記 6 の「試験 file は未 commit・未 push」「head 303237b0」「この配線は足していない」「center の全件試験は合成なしでも流していない」と再開の手順 1 は古い）
+
+- 対象 branch・worktree: `feat/83-center-official-kuroco`、`wt-bt-k-core2-83`。draft PR #208 の head は 25d5a3f6（公開 singleton の試験を常設にした commit）。merge はしていない。この追記の時点で作業 tree の追跡内の差分は `docs/handoff.md` だけ。
+- 受けた判断（sam-http、2026-12-26T16:41Z 台）: A カタログ／登録口が無い時は `kurocoChoice` を渡さない。B 接合の差分は隔離合成 worktree だけに置く（PR #208 へは混ぜない）。C 隔離合成で試験 6 file を流してよい。#135 担当（`jai-203-sam-3`）とは「両 PR の親合流後に #135 側が接合を 1 回だけ置く」で読みが一致している。
+- 実施内容（隔離合成 worktree `.scratch/bt-k-core2-83-merge207/wt` だけ。303237b0 + 8e613c22 の `git merge --no-commit --no-ff` の上。commit・push なし）:
+  1. `packages/center/src/daemon.ts` に import を 1 行足した: `import { kurocoChoiceFrom } from "./kuroco-selection.js";`
+  2. 同 file の `conversation` の行を次へ替えた: `conversation: { trustStore, budget: convBudget, hub: convHub, ...(pluginDistribution ? { kurocoChoice: kurocoChoiceFrom(((d) => () => d.registeredAgents())(pluginDistribution)) } : {}) },`
+  3. 差分と結果を `jai-203-sam-3` と sam-http へ送った（区切り報告 4・5）。
+- 確認できた事実（隔離合成）:
+  - Center の型検査（`npm --prefix .scratch/bt-k-core2-83-merge207/wt/packages/center run typecheck`）は終了コード 0。
+  - 試験 6 file（`kuroco-selection`・`kuroco-selection-sessions`・`plugin-catalog-distribution`・`plugin-catalog-admin`・`plugin-catalog-real-kuroco`・`graphql`）は 77 件 pass・fail 0。試験「解決の口が無い center では、選択つきの作成を断る（session を作らない）」も pass。
+  - 拒否の箇所は合成後の `sessions.ts` 2283〜2284 行（「Kuroco を選べない: この center には Kuroco の選択を解決する口が無い」）。これはコードの読み取り。
+- center の全件試験（合成なし、`wt-bt-k-core2-83`、`node scripts/test.mjs`）: **終了コード 1**。
+  - 並列の組: tests 4070・pass 3983・fail 10・cancelled 6・skipped 71。失敗 16 件: `agent-login`（ensureNoBrowser、384 !== 420）、`remote-agent-lifecycle`・`remote-agent-link`（file 単位）、`session-model-reject` 2 件（「center の state dir が分からない」）、`sessions`（flushPersists、60 秒の時間切れ）、`stand-in-cleanup`（子が終わらない）、`stand-in-rename-reg`・`stand-in-spool`・`stand-in`（60 秒の時間切れ）、`temp-daemon` 2 件（hook の待ちの timeout、ECONNRESET）、`temp-gate`・`temp-lifetime`（時間切れ）、`temp-sandbox` 2 件。
+  - 通しの組: 17 件 pass・fail 0。番人の組: 6 件 pass・fail 0。
+  - bun の組: 11 pass・4 fail・3 errors。`graphql-subscription`・`graphql-subscription-leak` は「test() inside another test() is not yet implemented in Bun」、`codex-copy-sqlite` は「No such built-in module: node:sqlite」、`conn-guard` は「[plain] 読まれない SSE は stallMs で破棄される」が 10 秒の待ちで fail。
+  - 失敗の名前に、この branch が変えた試験 file（`plugin-catalog-*`）は無い。bun の組の 4 file・`agent-login.test.ts`・`packages/center/scripts`・`src/temp`・`src/stand-in` は親 `origin/feat/kuroco-fixed-sdk-81` との差分に無い。
+  - `remote-agent-*` の 2 file は、`packages/server` の `catalog-prepare.ts` が `@agent-hand/bantou-agent-bridge/kuroco` から `buildKurocoOptions` を import できずに落ちている（この branch は `packages/server` を変えていない）。
+  - この実行は途中で一度 SIGSTOP で止められている。また `stand-in-rename-reg.test.ts` の子 process（上限 60 秒に対し 7 分以上、出力なし）1 つにこちらが SIGTERM を送った。時間切れの失敗はこれらの影響を含みうる。
+- 変更 file: 追跡内は `docs/handoff.md`（この追記）だけ。隔離合成 worktree の `daemon.ts` の 2 か所は未 commit。追跡外の `packages/center/.tmp-proof-83/`（証明書・本文の控え・暫定の試験。commit しない）はそのまま残る。
+- 未実施・未検証:
+  - 全件試験の失敗の原因は **どれも未特定**。親 branch 単体で同じく落ちるかは流して確かめていない。
+  - `daemon.ts` で `pluginDistribution` が実際に null になる経路を通す試験、`registeredAgents()` が実データを返す状態で daemon 経由の session 作成までを通す試験は流していない。
+  - 合成後の center・agent-bridge の全件試験、agent-bridge の全件試験（合成なし）は流していない。
+  - 追記 6 の未実施の残り（実 plugin の実行、CI での新しい試験、UI 単体の型検査、web の e2e、画面の目視）はそのまま。
+- 残作業・阻害要因: 接合は PR #208 に入れない（親合流後に #135 側が置く）。`adopt`・`discover`・settings・項目ごとの models は未合意のまま止めている。全件試験の失敗の切り分けは未着手。
+- 再開の手順:
+  1. `check_messages` で sam-http と `jai-203-sam-3` の返事を確かめる。
+  2. 全件試験の切り分け: 親 `origin/feat/kuroco-fixed-sdk-81` の worktree で、失敗した file だけを `bun run --cwd <worktree>/packages/center node --import tsx --test --test-timeout=60000 test/<file>` で流し、同じく落ちるかを見る。まず `test/remote-agent-link.test.ts` と `test/agent-login.test.ts`（短時間で終わる）から。途中で止めずに流す。
+  3. 隔離合成の接合を見直す時は `git -C .scratch/bt-k-core2-83-merge207/wt diff -- packages/center/src/daemon.ts` で 2 か所を確かめる。
+  4. 全件試験の出力の控えは `.jai-command-runs/1798302871665-77496-2493/stdout`・`stderr`（追跡外）。
