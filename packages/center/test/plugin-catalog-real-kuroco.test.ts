@@ -332,4 +332,35 @@ describe("本物の Kuroco（試験専用の別 instance・隔離 HTTPS）", () 
     await assert.rejects(t.sdk.loadAgent(repo), /has no digest/);
     unchanged();
   });
+
+  // ---- 既存の照会（agents）だけで「期待する名前（= pluginId）」を確かめる設計の、届く範囲と穴（#91。台帳の file は読まない）----
+  const seen = (sdk: { agents: Record<string, unknown> }, name: string): unknown => { const a = sdk.agents[name]; return a === undefined ? undefined : JSON.parse(JSON.stringify(a)); };
+
+  it("穴（#91）: 期待する名前を別の配布物が先に登録していて、今回の archive がその名前を持たない時、load は成功し、照会の結果は前後で変わらない（load の成功と名前の存在だけでは証明にならない）", async () => {
+    const other = packWith("9.9.9", ["demo"]);
+    const mine = packWith("1.0.0", ["renamed"]);
+    served.set("/p/other.tar.gz", other);
+    served.set("/p/mine.tar.gz", mine);
+    const t = setup();
+    await t.sdk.loadAgent(`${origin}/p/other.tar.gz`, { sha256: shaOf(other) });
+    const before = seen(t.sdk, "demo");
+    assert.notEqual(before, undefined);
+    await t.sdk.loadAgent(`${origin}/p/mine.tar.gz`, { sha256: shaOf(mine) });
+    assert.deepEqual(seen(t.sdk, "demo"), before);
+    assert.deepEqual(Object.keys(t.sdk.agents).sort(), ["demo", "renamed"]);
+  });
+
+  it("届く範囲（#91）: 期待する名前が未登録である事を先に見てから load すると、その名前が照会に出る。同じ URL のまま、その名前を持たない中身へ更新すると、名前は照会から消える", async () => {
+    const v1 = packWith("1.0.0", ["demo"]);
+    const v2 = packWith("1.1.0", ["renamed"]);
+    const t = setup();
+    assert.equal(seen(t.sdk, "demo"), undefined);
+    served.set("/q/pack.tar.gz", v1);
+    await t.sdk.loadAgent(`${origin}/q/pack.tar.gz`, { sha256: shaOf(v1) });
+    assert.notEqual(seen(t.sdk, "demo"), undefined);
+    served.set("/q/pack.tar.gz", v2);
+    await t.sdk.loadAgent(`${origin}/q/pack.tar.gz`, { sha256: shaOf(v2) });
+    assert.equal(seen(t.sdk, "demo"), undefined);
+    assert.deepEqual(Object.keys(t.sdk.agents), ["renamed"]);
+  });
 });
