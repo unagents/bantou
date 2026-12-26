@@ -12,6 +12,7 @@ import { WORKER_ID_HEADER } from "./mcp";
 import { jsonlFile } from "./paths";
 import { WORKER_GUIDE } from "./prompts";
 import { WORKER_SCHEMA_JSON, interpretAgentResult, interpretClaudeResult, type CapMessage, type CapReport } from "./result";
+import { KUROCO_CLOSE_GRACE_MS, STOP_UNCONFIRMED } from "./kuroco-worker";
 import { stateStore, type WorkerHit, type WorkerState } from "./state";
 import { createTracker, type Tracker, type TrackerOptions } from "./tracker";
 import type { Job } from "./queue";
@@ -242,6 +243,8 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
           ...(input.mode === "resume" ? { resumeRef: input.providerSessionId ?? input.sessionId } : isClaude ? { newSessionId: input.sessionId } : {}),
           ...(isClaude ? { providerOptions: { claude: { extraArgs: config.session.extraArgs, ...(input.workerArgs !== undefined ? { workerArgs: input.workerArgs } : {}) } } } : {}),
           timeoutMs: config.session.timeoutMs,
+          // host に Kuroco と明示した id だけ、止める時の猶予を adapter の内部の猶予より長くする（transport からは推測しない）。他の plugin の既定は変えない
+          ...(!isClaude && agents.isKuroco?.(plug) === true ? { closeGraceMs: KUROCO_CLOSE_GRACE_MS } : {}),
           hooks: {
             onSpawn: (p) => {
               spawnedPid = p.pid;
@@ -354,6 +357,7 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
       {
         const route = plug ?? "claude";
         const isClaude = route === "claude";
+        const isKuroco = !isClaude && deps.agents.isKuroco?.(route) === true;
         const mcpDefs: McpServerDef[] = [
           { name: "bantou", type: "http", url, headers: { [WORKER_ID_HEADER]: input.workerId } },
           ...Object.entries(extra.servers).map(([name, d]): McpServerDef => ({ name, type: "stdio", command: d.command, args: d.args, ...(d.env ? { env: d.env } : {}) })),
@@ -364,7 +368,7 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
         child = undefined;
         beginSettle();
         // Claude は前の版が読む session_id に書く（plugin 用の provider_session_id・plugin_id は Claude の分には足さない）
-        state = { ...state, ...(isClaude ? (pr.providerSessionId !== undefined ? { session_id: pr.providerSessionId } : {}) : (pr.providerSessionId !== undefined ? { provider_session_id: pr.providerSessionId } : {})), last_finished_at: new Date().toISOString() };
+        state = { ...state, ...(isClaude ? (pr.providerSessionId !== undefined ? { session_id: pr.providerSessionId } : {}) : (pr.providerSessionId !== undefined ? { provider_session_id: pr.providerSessionId } : {})), ...(isKuroco && pr.reason === STOP_UNCONFIRMED ? { stop_unconfirmed: true as const } : {}), last_finished_at: new Date().toISOString() };
         await states.put(state).catch((e: unknown) => log(`state を書けない: worker_id=${input.workerId} ${errMsg(e)}`));
         if (aborted) {
           log(`stop で止めた worker の結果は cap へ送らない: worker_id=${input.workerId} parent_id=${input.parentId}`);
