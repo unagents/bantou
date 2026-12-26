@@ -1,6 +1,6 @@
 // The state and operations of the agent plugin management screen. The api is injected so a test runs it without a center.
 import { ref } from "vue";
-import { errorText, FORBIDDEN_TEXT, isForbidden, type AgentPluginCatalog, type AgentPluginCatalogSync, type AgentPluginEntry, type AgentPluginExecution, type AgentPluginSource } from "../api/agent-plugin-util";
+import { errorText, FORBIDDEN_TEXT, isForbidden, type AgentPluginCatalog, type AgentPluginCatalogSync, type AgentPluginEntry, type AgentPluginExecution, type AgentPluginSource, type RegisteredAgent } from "../api/agent-plugin-util";
 import type { AgentPluginApi } from "../api/agent-plugins";
 
 export function createAgentPlugins(api: AgentPluginApi) {
@@ -13,6 +13,8 @@ export function createAgentPlugins(api: AgentPluginApi) {
   const busy = ref(false);
   /** Per-server sync status; empty when the center does not tell (older center) or the read fails (not an error of the screen). */
   const syncs = ref<AgentPluginCatalogSync[]>([]);
+  /** All agents registered at Kuroco; null when the center does not tell (older center / no Kuroco) or the read fails (not an error of the screen). */
+  const registeredAgents = ref<RegisteredAgent[] | null>(null);
 
   const take = (c: AgentPluginCatalog) => void (plugins.value = c.plugins);
   async function load() {
@@ -21,6 +23,7 @@ export function createAgentPlugins(api: AgentPluginApi) {
       take(await api.list());
       loadError.value = null;
       syncs.value = (await api.listSync?.().catch(() => null)) ?? [];
+      registeredAgents.value = (await api.listRegisteredAgents?.().catch(() => null)) ?? null;
       // Judge the permission before offering writes: a key that is not the desktop kind cannot write. Unknown (older center) is left to FORBIDDEN.
       const kind = await api.clientKind?.().catch(() => null);
       if (kind && kind !== "desktop") {
@@ -51,7 +54,7 @@ export function createAgentPlugins(api: AgentPluginApi) {
     }
   }
   return {
-    plugins, syncs, loading, loadError, readOnly, opError, busy, load,
+    plugins, syncs, registeredAgents, loading, loadError, readOnly, opError, busy, load,
     add: (id: string, s: AgentPluginSource) => write(() => api.add(id, s)),
     setEnabled: (id: string, on: boolean) => write(() => api.setEnabled(id, on)),
     remove: (id: string) => write(() => api.remove(id)),
