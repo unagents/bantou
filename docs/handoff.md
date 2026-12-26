@@ -1367,3 +1367,26 @@ Resume notes for the session developing bantou (compact / session switch).
   2. `git -C wt-bt-k-core2-83 status --short --branch` と `git -C wt-bt-k-core2-83 log --oneline -n 6` で local と origin が同じか確かめる。
   3. 上の節の再開の手順 3 の 4 file の試験を流してから変える。
   4. sam-http の返信（最小案の扱い、#91 への追記の要否）を `check_messages` で確かめ、指示された範囲だけ進める。
+
+### 追記 3: #91 への提案の追記・#135/#85 への契約引渡し・停止（2026-12-26 JST。#83 についてはこの節が最新で、上の節の「#91 には投稿していない」「同名・別 source の扱いは未確認」「返信は未着」は古い）
+
+- 対象 branch・worktree: `feat/83-center-official-kuroco`、`wt-bt-k-core2-83`。draft PR #208。merge はしていない。
+- commit: 上の節の後ろに 00b6caa0（追記 2）。この追記は、その後ろの docs だけの commit。コードの変更は 7d4452f9 が最後。
+- 受けた指示（sam-http、2026-12-26T00:32:23Z）: #91 の最小案 2 は提案として追記可。上流改修は本人へ承認を確認中で、着手しない。PR #208 は draft、#135・#85 へ契約を引き渡し、docs のみ commit して停止。
+- 実施内容:
+  1. #91 に、版ごとに URL が変わる時の source identity・版指定を「提案（未承認）」として追記した（issuecomment-8080243095）。任意文字列の sourceId（案 A）はなりすましの余地があるので単独では採らず、信頼済みの台帳の配布元 URL に archive の URL を束縛する案 C を基本に、公式 repo の URL の正規化（案 B）の併用を検討、という比較を書いた。版の期待値・hash・登録結果の返却は、既存の loadAgent の中の変更として書いた。
+  2. #135（issuecomment-8080243535）と #85（issuecomment-8080244133）に、確定した契約と未確定・未検証を分けて引き渡した。
+- 確認できた事実（固定候補 `@kuroco/runtime` 0.1.0-rc.2 の `dist/src/sdk.js` の読み。行番号は dist のもの）:
+  - 台帳の source は loadAgent に渡した URL の href（354 行）。
+  - 同名の agent が別の source で登録済みなら `agent_name_taken` で拒否する（398〜401 行）。
+  - 同じ source の再 load は更新で、新しい asset に無い agent は台帳から外す（403〜406 行）。
+  - 配置先は digest ごと（386 行）で、前の版の file は残る。`removeAgent` も file を消さない。
+- 変更 file: `docs/handoff.md` だけ。
+- 試験・検証: この節の作業では試験を流していない（コードの変更なし）。直近の結果は追記 2 のまま。
+- 未実施・未検証: 追記 2 の一覧のまま。加えて、版ごとに URL を変えた更新は #83 の試験では流していない（上はコードの読み。sam-http によれば #84 の実 SDK 試験で同 URL の版更新と別 URL の拒否は実証済みだが、こちらでは確かめていない）。案 C の path の範囲、案 B の正規化規則の具体形は未定。
+- 残作業・阻害要因: 上流（Kuroco）の改修は本人の承認待ちで未着手。承認と #91 の結論が出るまで、#83 は全項目が ready にならず最終完成ではない。PR #208 は draft のまま。作業は指示により停止中。
+- 再開の手順:
+  1. `check_messages` で sam-http の指示（上流改修の承認の結果、#91 の結論）を確かめる。指示が無ければ進めない。
+  2. `gh pr view 208 -R unagents/bantou --json state,isDraft,headRefOid,closingIssuesReferences` と `git -C wt-bt-k-core2-83 status --short --branch` で PR と local の状態を確かめる。
+  3. 追記 1 の再開の手順 3 の 4 file の試験を流してから変える。
+  4. loadAgent が登録結果を返す版が固定候補になったら、`plugin-catalog-distribution.ts` の「登録名を証明できない」の分岐を、返ってきた agent 名で ready にする形へ変え、models の変換値の試験を足す。
