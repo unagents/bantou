@@ -1,0 +1,11 @@
+[
+  {
+    "version": "1.0.0",
+    "toolset": [
+      { "name": "macbuild", "source": "agent-hand@superbash", "path": "packages/commands" },
+      { "name": "github", "source": "agent-hand@superbash", "path": "packages/commands" },
+      { "name": "gitea", "source": "agent-hand@superbash", "path": "packages/commands" },
+      { "name": "npm", "source": "agent-hand@superbash", "path": "packages/commands" }
+    ]
+  }
+]
