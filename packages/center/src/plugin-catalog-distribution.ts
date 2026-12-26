@@ -1,8 +1,9 @@
 // Center 自身の配置の準備（external-plugin-catalog §2.1・§3・#83）。
-// - 準備: 採用済みのカタログ項目の、この host に合う成果物を、公式 SDK の loadAgent（sha256 つき）で配置し、agents から登録名と models を読む。
+// - 準備: 採用済みのカタログ項目の、この host に合う成果物を、公式 SDK の loadAgent（sha256 つき）で配置する。
+// - loadAgent は登録名を返さず、agents は登録元を持たないので、配置した配布物と登録名の対応を証明できない。名前は推測せず、ready にしない（#91）。
 // - 取得・展開・manifest の解析は Kuroco が行う。ここは配置を頼み、照会の結果を受けるだけ。
 // - 採用（版の選択）と新しい版の検知は、公式 SDK に版の一覧と版指定の準備が無いので未対応（#91）。版・設定・modes は作らない。
-import { targetKey, type CatalogArtifact, type CatalogPlugin, type PluginSource } from "@agent-hand/bantou-agent-bridge/contract";
+import { isAllowedSourceUrl, targetKey, type CatalogArtifact, type CatalogPlugin, type PluginSource } from "@agent-hand/bantou-agent-bridge/contract";
 import { kurocoHostTarget, settingValueProblem, targetMatches, type KurocoPort, type KurocoTarget, type ModelInfo, type SettingsSchema } from "./kuroco-port.ts";
 
 export type PluginPrepState = { state: "preparing" | "ready" | "failed"; version: string; error: string | null };
@@ -53,6 +54,8 @@ export interface CenterDistributionOptions {
 }
 
 const UNSUPPORTED = "公式 SDK に版の一覧と版指定の準備が無い（未対応: #91）";
+const NOT_ALLOWED = "成果物の URL が許した配布元ではない（https・userinfo なし・項目の配布元と同じ origin だけ）";
+const UNPROVEN_NAME = "配置した配布物の登録名を証明できない（公式 SDK の loadAgent が登録名を返さない。未対応: #91）";
 
 /** 成果物の URL。artifactId が https の絶対 URL ならそのまま、相対なら配布元の URL を基準に解決する。 */
 export function artifactUrl(source: PluginSource, artifactId: string): string {
@@ -63,8 +66,6 @@ export function createCenterPluginDistribution(o: CenterDistributionOptions): Ce
   const kuroco = o.kuroco;
   const target = o.target ?? kurocoHostTarget();
   const states = new Map<string, PluginPrepState>();
-  const infos = new Map<string, PreparedAgent>();
-  const key = (p: { pluginId: string; pluginVersion: string }): string => `${p.pluginId}@${p.pluginVersion}`;
   const msg = (e: unknown): string => { const c = (e as { code?: unknown })?.code; return `${typeof c === "string" ? c + ": " : ""}${e instanceof Error ? e.message : String(e)}`; };
 
   /** host に合う成果物を選ぶ。複数合えば指定の多い方（libc・runtime）。同じ具体さで複数なら選べない。合う物が無ければ配置しない。 */
@@ -87,25 +88,18 @@ export function createCenterPluginDistribution(o: CenterDistributionOptions): Ce
     const sel = selectArtifact(plugin.artifacts);
     if (!sel.ok) return fail(sel.reason);
     const art = sel.art;
+    // 取得の許可: 成果物の URL は、その項目の配布元と同じ origin の https だけ（共通 helper）。外れる URL は Kuroco に渡さない。
+    let url: string;
+    try { url = artifactUrl(plugin.source, art.artifactId); } catch { return fail(NOT_ALLOWED); }
+    if (!isAllowedSourceUrl(url, [plugin.source.url])) return fail(NOT_ALLOWED);
     states.set(plugin.pluginId, { state: "preparing", version, error: null });
-    let found: PreparedAgent;
     try {
-      const before = new Set(Object.keys(kuroco.agents));
-      await kuroco.loadAgent(artifactUrl(plugin.source, art.artifactId), { sha256: art.sha256 });
-      // 登録名は配布物が決める（pluginId と同じとは限らない）。pluginId と同じ名前があればそれ、無ければ今回増えた名前がちょうど 1 件の時だけ採る。
-      const after = kuroco.agents;
-      const added = Object.keys(after).filter((n) => !before.has(n));
-      const name = Object.hasOwn(after, plugin.pluginId) ? plugin.pluginId : added.length === 1 ? added[0]! : null;
-      if (name === null) throw new Error(`登録名を特定できない（pluginId と同じ名前が無い。今回増えた名前: ${added.length ? added.join(", ") : "無し"}）`);
-      const a = after[name]!;
-      if (a.models.length === 0) throw new Error("models が 0 件");
-      if (!a.models.some((m) => m.key === a.defaultModel)) throw new Error(`defaultModel ${a.defaultModel} が models に無い`);
-      found = { agentName: name, models: a.models, defaultModel: a.defaultModel };
+      await kuroco.loadAgent(url, { sha256: art.sha256 });
     } catch (e) {
       return fail(msg(e));
     }
-    infos.set(key(plugin), found);
-    states.set(plugin.pluginId, { state: "ready", version, error: null });
+    // loadAgent は登録名を返さず、agents は登録元（URL・sha256）を持たない。配置した配布物と登録名の対応を証明できないので、名前を推測せず ready にしない（#91）。
+    return fail(UNPROVEN_NAME);
   };
 
   return {
@@ -113,7 +107,7 @@ export function createCenterPluginDistribution(o: CenterDistributionOptions): Ce
     prepare,
     ensure(plugin) { void prepare(plugin).catch(() => {}); },
     status(p) { const s = states.get(p.pluginId); return s && s.version === p.pluginVersion ? { ...s } : undefined; },
-    infoOf(p) { return infos.get(key(p)) ?? null; },
+    infoOf() { return null; },
     async discover() { return { status: "keep-current", reason: `新しい版を検知できない（${UNSUPPORTED}）` }; },
     async adopt({ pluginId }) { throw new Error(`${pluginId} を採用できない（${UNSUPPORTED}）`); },
   };

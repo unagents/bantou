@@ -1,5 +1,6 @@
 // Center 自身の配置の準備（#83）。Kuroco の口は偽の実装（fake-kuroco.ts: URL → 配布物の表）。
 // 採用（版の選択）と新しい版の検知は未対応（#91）なので、採用済みの項目を直接作って準備を確かめる。
+// 公式 SDK の loadAgent は登録名を返さないので、配置できても登録名を証明できず ready にならない（#91）。
 import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
@@ -28,6 +29,8 @@ const plug = (o: Record<string, unknown> = {}): CatalogPlugin => ({
   execution: { modes: ["worker"], startupTimeoutMs: 30000, settingsSchemaVersion: 1, settings: {} }, ...o,
 }) as never;
 const REG = (agents: Record<string, AgentInfo> = { demo: AGENT }, bad = false): Reg => ({ [urlOf("1.0.0")]: archive("1.0.0", agents, bad) });
+/** 配置はできたが登録名を証明できない時の理由。 */
+const UNPROVEN = /登録名を証明できない.*#91/;
 
 const mk = (reg: Reg, down = { v: false }) => {
   const d = dir();
@@ -39,58 +42,63 @@ const mk = (reg: Reg, down = { v: false }) => {
 };
 
 describe("Center の配置の準備（公式 SDK の loadAgent・agents）", () => {
-  it("準備: host に合う成果物を sha256 つきで loadAgent し、agents から登録名と models を読む。一覧に ready と models が出る", async () => {
+  it("準備: host に合う成果物を sha256 つきで loadAgent する。登録名を証明できないので ready にせず、一覧は failed と理由で models は無い", async () => {
     const t = mk(REG());
     await t.store.mutate([{ op: "upsert", plugin: plug() }]);
     assert.equal(t.admin.list().plugins[0]!.state, "preparing");
-    await t.dist.prepare(plug());
+    await assert.rejects(t.dist.prepare(plug()), UNPROVEN);
     assert.deepEqual(t.k.log.load, [{ url: urlOf("1.0.0"), sha256: sha("1.0.0"), keys: ["sha256"] }]);
-    assert.deepEqual(t.dist.status(plug()), { state: "ready", version: "1.0.0", error: null });
-    assert.deepEqual(t.dist.infoOf(plug()), { agentName: "demo", models: AGENT.models, defaultModel: "m2" });
+    const s = t.dist.status(plug())!;
+    assert.equal(s.state, "failed");
+    assert.equal(s.version, "1.0.0");
+    assert.match(s.error!, UNPROVEN);
+    assert.equal(t.dist.infoOf(plug()), null);
     const e = t.admin.list().plugins[0]!;
-    assert.equal(e.state, "ready");
-    assert.equal(e.lastError, null);
-    assert.deepEqual(e.models, [{ key: "m1", value: "model-one", default: false }, { key: "m2", value: "model-two", contextWindow: 200000, default: true }]);
+    assert.equal(e.state, "failed");
+    assert.match(e.lastError!, UNPROVEN);
+    assert.equal(e.models, null);
     assert.equal(e.settingsSchema, null);
   });
 
-  it("GraphQL の一覧にも models が出る（既定の印つき）", async () => {
+  it("GraphQL の一覧でも、登録名を証明できない項目は failed で models は null", async () => {
     const t = mk(REG());
     await t.store.mutate([{ op: "upsert", plugin: plug() }]);
-    await t.dist.prepare(plug());
+    await assert.rejects(t.dist.prepare(plug()), UNPROVEN);
     const g = (queryResolvers as any).agentPluginCatalog(null, {}, { services: { pluginCatalog: t.admin } } as unknown as GraphqlContext);
-    assert.equal(g.plugins[0].models.length, 2);
-    assert.ok(g.plugins[0].models.find((m: any) => m.default));
+    assert.equal(g.plugins[0].state, "failed");
+    assert.equal(g.plugins[0].models, null);
   });
 
   it("Kuroco には成果物の URL と sha256 だけを渡す（秘密値・資格は渡さない）", async () => {
     const t = mk(REG());
-    await t.dist.prepare(plug());
+    await assert.rejects(t.dist.prepare(plug()), UNPROVEN);
+    assert.equal(t.k.log.load.length, 1);
     for (const c of t.k.log.load) assert.deepEqual(c.keys, ["sha256"]);
   });
 
-  it("状態と info は版ごと（別の版を聞かれたら出さない）", async () => {
+  it("状態は版ごと（別の版を聞かれたら出さない）", async () => {
     const t = mk(REG());
-    await t.dist.prepare(plug());
+    await assert.rejects(t.dist.prepare(plug()), UNPROVEN);
     assert.equal(t.dist.status({ pluginId: "demo", pluginVersion: "9.9.9" }), undefined);
     assert.equal(t.dist.infoOf({ pluginId: "demo", pluginVersion: "9.9.9" }), null);
   });
 
-  it("同じ項目の再準備は同じ URL の上書き load で、ready のまま", async () => {
+  it("同じ項目の再準備は同じ URL の上書き load で、ready にはならない", async () => {
     const t = mk(REG());
-    await t.dist.prepare(plug());
-    await t.dist.prepare(plug());
+    await assert.rejects(t.dist.prepare(plug()), UNPROVEN);
+    await assert.rejects(t.dist.prepare(plug()), UNPROVEN);
     assert.equal(t.k.log.load.length, 2);
-    assert.equal(t.dist.status(plug())?.state, "ready");
-    assert.equal(t.dist.infoOf(plug())!.agentName, "demo");
+    assert.equal(t.dist.status(plug())?.state, "failed");
+    assert.equal(t.dist.infoOf(plug()), null);
   });
 
-  it("検証に落ちる配布物・sha256 の不一致・取得できない・配布物が無い時は失敗（理由つき）で、info は無い", async () => {
+  it("検証に落ちる配布物・sha256 の不一致・取得できない・配布物が無い時は Kuroco の失敗の理由で failed になり、info は無い", async () => {
     const failed = async (t: ReturnType<typeof mk>, p: CatalogPlugin): Promise<void> => {
       await assert.rejects(t.dist.prepare(p));
       const s = t.dist.status(p)!;
       assert.equal(s.state, "failed");
       assert.ok(s.error);
+      assert.doesNotMatch(s.error!, UNPROVEN);
       assert.equal(t.dist.infoOf(p), null);
     };
     await failed(mk(REG({ demo: AGENT }, true)), plug());
@@ -130,7 +138,7 @@ describe("Center の配置の準備（公式 SDK の loadAgent・agents）", () 
     const generic = { os: "linux", cpu: "x64" }, withLibc = { os: "linux", cpu: "x64", libc: "glibc" }, both = { os: "linux", cpu: "x64", libc: "glibc", runtime: "bun" }, rt = { os: "linux", cpu: "x64", runtime: "bun" };
     const reg: Reg = { [urlOf("1.0.0", "g")]: archive("g"), [urlOf("1.0.0", "b")]: archive("b"), [urlOf("1.0.0", "l")]: archive("l"), [urlOf("1.0.0", "r")]: archive("r") };
     const a = mk(reg);
-    await a.dist.prepare(plug({ artifacts: [art(generic, "g"), art(both, "b"), art(withLibc, "l")] }));
+    await assert.rejects(a.dist.prepare(plug({ artifacts: [art(generic, "g"), art(both, "b"), art(withLibc, "l")] })), UNPROVEN);
     assert.deepEqual(a.k.log.load.map((x) => x.url), [urlOf("1.0.0", "b")]);
     const b = mk(reg);
     await assert.rejects(b.dist.prepare(plug({ artifacts: [art(withLibc, "l"), art(rt, "r")] })), /同じ具体さで合う成果物が複数/);
@@ -142,23 +150,41 @@ describe("Center の配置の準備（公式 SDK の loadAgent・agents）", () 
     assert.equal(artifactUrl(SRC as never, "https://cdn.test/x/a.tar.gz"), "https://cdn.test/x/a.tar.gz");
   });
 
-  it("登録名は配布物が決める: pluginId と同じ名前があればそれ、無ければ今回増えた名前がちょうど 1 件の時だけ採る", async () => {
-    const same = mk(REG({ demo: AGENT, extra: AGENT }));
-    await same.dist.prepare(plug());
-    assert.equal(same.dist.infoOf(plug())!.agentName, "demo");
-    const one = mk(REG({ other: AGENT }));
-    await one.dist.prepare(plug());
-    assert.equal(one.dist.infoOf(plug())!.agentName, "other");
-    const two = mk(REG({ a: AGENT, b: AGENT }));
-    await assert.rejects(two.dist.prepare(plug()), /登録名を特定できない/);
-    assert.equal(two.dist.status(plug())?.state, "failed");
-    const none = mk(REG({}));
-    await assert.rejects(none.dist.prepare(plug()), /登録名を特定できない/);
+  it("取得の許可: 成果物の URL が項目の配布元と別の origin・別の port・http・userinfo つきなら Kuroco を呼ばず failed", async () => {
+    for (const artifactId of ["https://cdn.test/x/a.tar.gz", "https://example.test:8443/demo/1.0.0/a.tar.gz", "http://example.test/demo/1.0.0/a.tar.gz", "https://user:pw@example.test/demo/1.0.0/a.tar.gz"]) {
+      const t = mk({ ...REG(), [artifactId]: archive("1.0.0") });
+      const p = plug({ artifacts: [{ target: TARGET, artifactId, sha256: sha("1.0.0") }] });
+      await assert.rejects(t.dist.prepare(p), /許した配布元ではない/);
+      assert.equal(t.k.log.load.length, 0, artifactId);
+      assert.equal(t.dist.status(p)?.state, "failed");
+      assert.equal(t.dist.infoOf(p), null);
+    }
   });
 
-  it("採れない agent: models が 0 件・defaultModel が models に無い（暗黙の代替なし）", async () => {
-    await assert.rejects(mk(REG({ demo: { models: [], defaultModel: "m1" } })).dist.prepare(plug()), /models が 0 件/);
-    await assert.rejects(mk(REG({ demo: { models: [{ key: "a", value: "A" }], defaultModel: "z" } })).dist.prepare(plug()), /defaultModel z が models に無い/);
+  it("取得の許可: 配布元と同じ origin の https の絶対 URL は Kuroco に渡す", async () => {
+    const t = mk(REG());
+    const p = plug({ artifacts: [{ target: TARGET, artifactId: urlOf("1.0.0"), sha256: sha("1.0.0") }] });
+    await assert.rejects(t.dist.prepare(p), UNPROVEN);
+    assert.deepEqual(t.k.log.load.map((x) => x.url), [urlOf("1.0.0")]);
+  });
+
+  it("登録名は推測しない: pluginId と同じ名前がある・増えた名前が 1 件・複数・0 件のどれでも ready にせず、info は無い", async () => {
+    for (const agents of [{ demo: AGENT, extra: AGENT }, { other: AGENT }, { a: AGENT, b: AGENT }, {}] as Record<string, AgentInfo>[]) {
+      const t = mk(REG(agents));
+      await assert.rejects(t.dist.prepare(plug()), UNPROVEN);
+      assert.equal(t.dist.status(plug())?.state, "failed");
+      assert.equal(t.dist.infoOf(plug()), null);
+    }
+  });
+
+  it("別の配布元の agent が pluginId と同じ名前で登録済みでも、それを今回の配布物の agent として採らない", async () => {
+    const otherUrl = "https://other.test/x/a.tar.gz";
+    const t = mk({ [otherUrl]: archive("other", { demo: AGENT }), [urlOf("1.0.0")]: archive("1.0.0", { renamed: AGENT }) });
+    await t.k.loadAgent(otherUrl, { sha256: sha("other") });
+    assert.ok(t.k.agents.demo);
+    await assert.rejects(t.dist.prepare(plug()), UNPROVEN);
+    assert.equal(t.dist.status(plug())?.state, "failed");
+    assert.equal(t.dist.infoOf(plug()), null);
   });
 
   it("settings の values: values 外の値は断る", () => {
@@ -187,14 +213,15 @@ describe("Center の配置の準備（公式 SDK の loadAgent・agents）", () 
     assert.equal(t.k.log.load.length, 0);
   });
 
-  it("公式の宣言の初回登録の後に準備が走る（bootstrap の prepare に配線）", async () => {
+  it("公式の宣言の初回登録の後に準備が走る（bootstrap の prepare に配線）。登録名を証明できないので ready にならない", async () => {
     const t = mk(REG());
     const h = bootstrapPluginCatalog({ file: join(t.d, "official.json"), declarations: [plug()], prepare: (p) => t.dist.prepare(p), backoffBaseMs: 10_000 });
     assert.equal(h.statuses()[0]!.state, "not-installed");
     await new Promise((r) => setTimeout(r, 300));
-    assert.equal(h.statuses()[0]!.state, "ready");
-    assert.equal(t.dist.status({ pluginId: "demo", pluginVersion: "1.0.0" })?.state, "ready");
-    assert.ok(t.dist.infoOf({ pluginId: "demo", pluginVersion: "1.0.0" }));
+    assert.equal(t.k.log.load.length, 1);
+    assert.notEqual(h.statuses()[0]!.state, "ready");
+    assert.equal(t.dist.status({ pluginId: "demo", pluginVersion: "1.0.0" })?.state, "failed");
+    assert.equal(t.dist.infoOf({ pluginId: "demo", pluginVersion: "1.0.0" }), null);
     h.close();
   });
 });

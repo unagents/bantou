@@ -22,7 +22,7 @@ export interface PluginEntryView {
   state: "ready" | "preparing" | "not-installed" | "failed";
   lastError: string | null;
   /** 採用した版のモデル（Kuroco の PluginInfo.models: id・displayName・default?）。採用前・info が無い間は null。 */
-  models: (ModelInfo & { default: boolean })[] | null;
+  models: { id: string; displayName: string; default: boolean }[] | null;
   /** 採用した版の設定（Kuroco の PluginInfo.settings: key → { type, default?, required? }）。 */
   settingsSchema: SettingsSchema | null;
   /** 新しい版の検知の最後の時刻（epoch ms）。検知していない・採用前は null。 */
@@ -111,7 +111,7 @@ export function createPluginCatalogAdmin(o: {
       const s = st.get(p.pluginId);
       const d = o.distribution?.status(p);
       const m = o.distribution?.infoOf(p) ?? null;
-      const base = { pluginId: p.pluginId, enabled: p.enabled, source: p.source, pluginVersion: p.pluginVersion, contractVersion: p.contractVersion, execution: p.execution, models: m ? m.models.map((x) => ({ ...x, default: x.key === m.defaultModel })) : null, settingsSchema: null, lastCheckAt: u?.lastCheckAt ?? null, updateError: u?.lastError ?? null };
+      const base = { pluginId: p.pluginId, enabled: p.enabled, source: p.source, pluginVersion: p.pluginVersion, contractVersion: p.contractVersion, execution: p.execution, models: m ? m.models.map((x) => ({ id: x.key, displayName: x.value, default: x.key === m.defaultModel })) : null, settingsSchema: null, lastCheckAt: u?.lastCheckAt ?? null, updateError: u?.lastError ?? null };
       if (s) return { ...base, state: s.state, lastError: s.lastError };
       if (d) {
         return { ...base, state: d.state, lastError: d.error };
