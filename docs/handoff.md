@@ -1304,3 +1304,33 @@ Resume notes for the session developing bantou (compact / session switch).
 - 変更 file（この追記の分）: `docs/handoff.md` だけ。試験は流していない（docs だけの変更）。
 - 未実施・未検証: 上の追記の一覧から変わらない。
 - 再開の手順: 寄せる差分を足すなら、`remote-control.ts` の `conversationLaunch`（710 行目〜）が採る値と各 adapter の `buildLaunch` を読み、`packages/center/test/launch-options-parity.test.ts` と `launch-options-single-entry.test.ts` を先に流してから変える。
+
+### 追記: #83 Center の kuroco の口を公式 SDK へ置き換え・PR #208 の review 対応（2026-12-26 JST。#83 についてはこの節が最新）
+
+- 対象 branch・worktree: `feat/83-center-official-kuroco`、`wt-bt-k-core2-83`（担当 jai-BT-K-CORE2）。draft PR #208（https://github.com/unagents/bantou/pull/208）。merge はしていない。
+- commit（基点 a0674ef4 の後ろ）: 540dcbe0（口の置き換え）、01348a25（試験を新しい口へ）、6f65b2af（review 対応 1〜3）、6c288152（real-kuroco 試験の書き換え）。6c288152 まで origin へ push 済み。この追記は、その後ろの docs だけの commit。
+- 実施内容（sam-http の review、2026-12-26 受領への対応）:
+  1. 登録名の推測を削除した。`plugin-catalog-distribution.ts` は、pluginId と同名の既登録 agent を採る事も、load の前後で増えた 1 件を採る事もしない。配置できても ready にせず、failed と理由（登録名を証明できない・#91）を出す。
+  2. 取得の origin 許可を戻した。`packages/agent-bridge/src/contract/source.ts` に `isAllowedSourceUrl` を置き、Center は `loadAgent` の前に成果物の URL を検証する。許すのは項目自身の配布元の origin だけ。#84 側はカタログ全項目の origin を許すので、Center の方が狭い（揃えるかは Sam の判断待ち）。
+  3. `plugin-catalog-admin.ts` で models を key→id・value→displayName・default へ明示変換した（読み手 `packages/ui/api/agent-plugin-util.ts` の `AgentPluginModels` の形に合わせた）。
+  4. #91 に「loadAgent が void で登録名・版・hash の対応を返さない」問題と最小案を記録した（issuecomment-8079977174）。#135 に「確実な名前対応未確定」を共有した（issuecomment-8079977556）。上流の変更は未承認。
+  5. `plugin-catalog-real-kuroco.test.ts` を、公式 SDK の公開の口で確かめられる範囲（4 件）へ書き換えた。
+- 確認できた事実:
+  - 固定候補 `@kuroco/runtime` 0.1.0-rc.2 の `loadAgent` は `Promise<void>`。台帳（`<baseDir>/.kuroco/agents.json`）は名前ごとに source・version・sha256 を持つが、`agents` が返すのは models と defaultModel だけ。
+  - `@kuroco/runtime` の入口が export するのは `kuroco` だけで、`createIsolatedSdkForTest` は入口に無い（package.json の exports は `.` だけ）。公開の口では取得に CA を渡せないので、自己署名 HTTPS で実配置まで通す試験は書けていない。
+- 変更 file（a0674ef4..6c288152）: `packages/center/src/kuroco-port.ts`・`plugin-catalog-distribution.ts`・`plugin-catalog-admin.ts`、`packages/center/test/fake-kuroco.ts`・`plugin-catalog-{distribution,update,admin,real-kuroco}.test.ts`、`packages/agent-bridge/src/contract/source.ts`、`packages/agent-bridge/test/contract/source-allowed.test.ts`。正確な一覧は `git diff --stat a0674ef4..HEAD` で確かめる。
+- 試験・検証（手元の macOS、各 1 回）:
+  - center の typecheck: 終了コード 0。
+  - center の `plugin-catalog-distribution`・`-update`・`-admin`・`-real-kuroco` の 4 file: 58 件 pass。
+  - agent-bridge: 25 件 pass・typecheck 通過（6f65b2af の commit 前の実行。流した file の範囲は記録していない）。
+- 未実施・未検証:
+  - 実 SDK での配置の成功経路（取得・展開・登録）。real-kuroco の 4 件は、台帳の読み取り・拒否・取得失敗だけ。
+  - ready になる項目が無いので、models の wire 変換の値を確かめる試験は無い。UI の実画面での互換も未確認（型の読み合わせだけ）。
+  - center・agent-bridge の全件試験。`remote-agent-lifecycle` の失敗（`packages/server/server/utils/bantou/catalog-prepare.ts` が `@agent-hand/bantou-agent-bridge/kuroco` から `buildKurocoOptions` を import できない）が基点 a0674ef4 でも出るかの比較。
+  - adopt・discover・設定の schema（#91 待ち）。
+- 残作業・阻害要因: #91（loadAgent の返り値で検証済み agent 名を返す案）が決まるまで、#83 は ready・models・設定の表示が成立しない。PR #208 は draft のまま review 待ち。
+- 再開の手順:
+  1. `gh pr view 208 -R unagents/bantou --json state,isDraft,headRefOid` で PR の状態と head を確かめる。
+  2. `git -C wt-bt-k-core2-83 status --short --branch` と `git -C wt-bt-k-core2-83 log --oneline -n 6` で local と origin が同じか確かめる。
+  3. `bun run --cwd wt-bt-k-core2-83/packages/center node --import tsx --test --test-timeout=60000 test/plugin-catalog-distribution.test.ts test/plugin-catalog-update.test.ts test/plugin-catalog-admin.test.ts test/plugin-catalog-real-kuroco.test.ts` を流してから変える。
+  4. #91 の結論が出たら、`plugin-catalog-distribution.ts` の「登録名を証明できない」の分岐を、返ってきた agent 名で ready にする形へ変え、models の変換値の試験を足す。
