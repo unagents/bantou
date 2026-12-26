@@ -1,14 +1,16 @@
+// Center 自身の配置の準備（#83）。Kuroco の口は偽の実装（fake-kuroco.ts: URL → 配布物の表）。
+// 採用（版の選択）と新しい版の検知は未対応（#91）なので、採用済みの項目を直接作って準備を確かめる。
 import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { targetKey } from "@agent-hand/bantou-agent-bridge/contract";
-import { toKurocoSource, targetMatches, settingValueProblem } from "../src/kuroco-port.ts";
-import { fakeKuroco, pack, sha, SRC, TARGET, type Reg } from "./fake-kuroco.ts";
+import type { CatalogPlugin } from "@agent-hand/bantou-agent-bridge/contract";
+import { targetMatches, settingValueProblem, type AgentInfo } from "../src/kuroco-port.ts";
+import { AGENT, archive, fakeKuroco, sha, SRC, TARGET, type Reg } from "./fake-kuroco.ts";
 import { openPluginCatalogStore } from "../src/plugin-catalog-store.ts";
 import { createPluginCatalogAdmin } from "../src/plugin-catalog-admin.ts";
 import { bootstrapPluginCatalog } from "../src/plugin-catalog-bootstrap.ts";
-import { createCenterPluginDistribution } from "../src/plugin-catalog-distribution.ts";
+import { artifactUrl, createCenterPluginDistribution } from "../src/plugin-catalog-distribution.ts";
 import { queryResolvers } from "../src/graphql/resolvers/query.js";
 import type { GraphqlContext } from "../src/graphql/context.js";
 
@@ -17,73 +19,94 @@ after(() => rmSync(ROOT, { recursive: true, force: true }));
 let n = 0;
 const dir = (): string => { const d = join(ROOT, `t${n++}`); mkdirSync(d); return d; };
 
-const mk = (vs: Reg) => {
+/** 成果物の URL（配布元 SRC を基準にした相対の artifactId の解決先）。 */
+const urlOf = (v: string, f = "a.tar.gz"): string => `https://example.test/demo/${v}/${f}`;
+/** 採用済みのカタログ項目（既定: demo 1.0.0、成果物は TARGET 向けの 1 件、sha256 は sha("1.0.0")）。 */
+const plug = (o: Record<string, unknown> = {}): CatalogPlugin => ({
+  pluginId: "demo", enabled: true, source: SRC, pluginVersion: "1.0.0", contractVersion: "1.0.0",
+  artifacts: [{ target: TARGET, artifactId: "1.0.0/a.tar.gz", sha256: sha("1.0.0") }],
+  execution: { modes: ["worker"], startupTimeoutMs: 30000, settingsSchemaVersion: 1, settings: {} }, ...o,
+}) as never;
+const REG = (agents: Record<string, AgentInfo> = { demo: AGENT }, bad = false): Reg => ({ [urlOf("1.0.0")]: archive("1.0.0", agents, bad) });
+
+const mk = (reg: Reg, down = { v: false }) => {
   const d = dir();
-  const dist = createCenterPluginDistribution({ kuroco: fakeKuroco(vs), target: TARGET });
+  const k = fakeKuroco(reg, down);
+  const dist = createCenterPluginDistribution({ kuroco: k, target: TARGET });
   const store = openPluginCatalogStore({ file: join(d, "c.json") });
   const admin = createPluginCatalogAdmin({ store, adopt: (r) => dist.adopt(r), distribution: dist });
-  return { d, dist, store, admin };
+  return { d, k, dist, store, admin };
 };
-const settle = async (admin: { idle(): Promise<void> }) => { await admin.idle(); await new Promise((r) => setTimeout(r, 100)); };
 
-describe("Center の版の採用と準備", () => {
-  it("追加 → 最新の安定版を採用 → revision +1・項目が入る → 準備で ready・モデルと設定スキーマが一覧に出る", async () => {
-    const b1 = pack("1.0.0"), b2 = pack("1.2.0"), bpre = pack("2.0.0-beta.1");
-    const t = mk({ "1.0.0": { bytes: b1 }, "1.2.0": { bytes: b2 }, "2.0.0-beta.1": { bytes: bpre } });
-    const v0 = await t.admin.add({ pluginId: "demo", source: SRC });
-    assert.equal(v0.revision, 0);
-    await settle(t.admin);
-    const c = t.store.snapshot();
-    assert.equal(c.revision, 1);
-    const p = c.plugins[0]!;
-    assert.equal(p.pluginVersion, "1.2.0");
-    assert.deepEqual(p.artifacts, [{ target: TARGET, artifactId: "1.2.0/linux-x64-glibc-bun.tar.gz", sha256: sha(b2) }]);
-    assert.deepEqual(p.execution, { modes: ["interactive", "worker"], startupTimeoutMs: 30000, settingsSchemaVersion: 1, settings: { effort: "mid", verbose: false } });
+describe("Center の配置の準備（公式 SDK の loadAgent・agents）", () => {
+  it("準備: host に合う成果物を sha256 つきで loadAgent し、agents から登録名と models を読む。一覧に ready と models が出る", async () => {
+    const t = mk(REG());
+    await t.store.mutate([{ op: "upsert", plugin: plug() }]);
+    assert.equal(t.admin.list().plugins[0]!.state, "preparing");
+    await t.dist.prepare(plug());
+    assert.deepEqual(t.k.log.load, [{ url: urlOf("1.0.0"), sha256: sha("1.0.0"), keys: ["sha256"] }]);
+    assert.deepEqual(t.dist.status(plug()), { state: "ready", version: "1.0.0", error: null });
+    assert.deepEqual(t.dist.infoOf(plug()), { agentName: "demo", models: AGENT.models, defaultModel: "m2" });
     const e = t.admin.list().plugins[0]!;
     assert.equal(e.state, "ready");
     assert.equal(e.lastError, null);
-    assert.deepEqual(e.models, [{ id: "m1", displayName: "Model One" }, { id: "m2", displayName: "Model Two", default: true }]);
-    assert.deepEqual(e.settingsSchema, { effort: { type: "string", default: "mid" }, verbose: { type: "boolean", default: false } });
-    assert.ok(t.dist.status({ pluginId: "demo", pluginVersion: "1.2.0" })?.state === "ready");
-    // GraphQL の一覧にも出る
-    const g = (queryResolvers as any).agentPluginCatalog(null, {}, { services: { pluginCatalog: t.admin } } as unknown as GraphqlContext);
-    assert.equal(g.plugins[0].models.find((m: any) => m.default).id, "m2");
+    assert.deepEqual(e.models, [{ key: "m1", value: "model-one", default: false }, { key: "m2", value: "model-two", contextWindow: 200000, default: true }]);
+    assert.equal(e.settingsSchema, null);
   });
 
-  it("検証に落ちる版しか無い時は失敗（理由つき）で、カタログは変わらない（採用待ちのまま）", async () => {
-    const t = mk({ "1.0.0": { bytes: pack("1.0.0"), bad: true } });
-    await t.admin.add({ pluginId: "demo", source: SRC });
-    await t.admin.idle();
-    assert.equal(t.store.snapshot().revision, 0);
+  it("GraphQL の一覧にも models が出る（既定の印つき）", async () => {
+    const t = mk(REG());
+    await t.store.mutate([{ op: "upsert", plugin: plug() }]);
+    await t.dist.prepare(plug());
+    const g = (queryResolvers as any).agentPluginCatalog(null, {}, { services: { pluginCatalog: t.admin } } as unknown as GraphqlContext);
+    assert.equal(g.plugins[0].models.length, 2);
+    assert.ok(g.plugins[0].models.find((m: any) => m.default));
+  });
+
+  it("Kuroco には成果物の URL と sha256 だけを渡す（秘密値・資格は渡さない）", async () => {
+    const t = mk(REG());
+    await t.dist.prepare(plug());
+    for (const c of t.k.log.load) assert.deepEqual(c.keys, ["sha256"]);
+  });
+
+  it("状態と info は版ごと（別の版を聞かれたら出さない）", async () => {
+    const t = mk(REG());
+    await t.dist.prepare(plug());
+    assert.equal(t.dist.status({ pluginId: "demo", pluginVersion: "9.9.9" }), undefined);
+    assert.equal(t.dist.infoOf({ pluginId: "demo", pluginVersion: "9.9.9" }), null);
+  });
+
+  it("同じ項目の再準備は同じ URL の上書き load で、ready のまま", async () => {
+    const t = mk(REG());
+    await t.dist.prepare(plug());
+    await t.dist.prepare(plug());
+    assert.equal(t.k.log.load.length, 2);
+    assert.equal(t.dist.status(plug())?.state, "ready");
+    assert.equal(t.dist.infoOf(plug())!.agentName, "demo");
+  });
+
+  it("検証に落ちる配布物・sha256 の不一致・取得できない・配布物が無い時は失敗（理由つき）で、info は無い", async () => {
+    const failed = async (t: ReturnType<typeof mk>, p: CatalogPlugin): Promise<void> => {
+      await assert.rejects(t.dist.prepare(p));
+      const s = t.dist.status(p)!;
+      assert.equal(s.state, "failed");
+      assert.ok(s.error);
+      assert.equal(t.dist.infoOf(p), null);
+    };
+    await failed(mk(REG({ demo: AGENT }, true)), plug());
+    await failed(mk(REG()), plug({ artifacts: [{ target: TARGET, artifactId: "1.0.0/a.tar.gz", sha256: "0".repeat(64) }] }));
+    await failed(mk(REG(), { v: true }), plug());
+    await failed(mk({}), plug());
+  });
+
+  it("失敗は一覧に failed と理由で出る", async () => {
+    const t = mk(REG(), { v: true });
+    await t.store.mutate([{ op: "upsert", plugin: plug() }]);
+    await assert.rejects(t.dist.prepare(plug()));
     const e = t.admin.list().plugins[0]!;
     assert.equal(e.state, "failed");
-    assert.match(e.lastError!, /1\.0\.0/);
+    assert.ok(e.lastError);
     assert.equal(e.models, null);
-  });
-
-  it("新しい版が検証に落ちる時は、検証できた次の版を採用する（落ちた版は採用しない）", async () => {
-    const t = mk({ "1.0.0": { bytes: pack("1.0.0") }, "1.1.0": { bytes: pack("1.1.0"), bad: true } });
-    await t.admin.add({ pluginId: "demo", source: SRC });
-    await settle(t.admin);
-    assert.equal(t.store.snapshot().plugins[0]!.pluginVersion, "1.0.0");
-  });
-
-  it("Center は manifest を読まず、Kuroco には source（{ versionListUrl }）・版・対象（{ os, cpu, libc? }）・期待ダイジェストだけを渡す（秘密値・資格は渡さない）", async () => {
-    const reg: Reg = { "1.0.0": { bytes: pack("1.0.0") } };
-    const k = fakeKuroco(reg);
-    const d = dir();
-    const dist = createCenterPluginDistribution({ kuroco: k, target: TARGET });
-    const p = await dist.adopt({ pluginId: "demo", source: SRC as never });
-    await dist.prepare(p);
-    for (const c of k.log.prepare) assert.deepEqual(c.keys.filter((x) => x !== "expectedDigest"), ["source", "target", "version"]);
-    assert.equal(k.log.prepare.at(-1)!.expectedDigest, sha(reg["1.0.0"]!.bytes));
-    assert.ok(d);
-    assert.deepEqual(k.log.prepare[0]!.source, { versionListUrl: SRC.url });
-    assert.deepEqual(k.log.prepare[0]!.target, TARGET);
-  });
-
-  it("口の変換: source・対象 ID を Kuroco の形へ（Bantou 側の表現は変えない）", () => {
-    assert.deepEqual(toKurocoSource({ type: "https", url: "https://a.test/v.json" }), { versionListUrl: "https://a.test/v.json" });
   });
 
   it("対象の照合: libc・runtime の省略は不問、違えば合わない", () => {
@@ -94,41 +117,48 @@ describe("Center の版の採用と準備", () => {
     assert.ok(!targetMatches(TARGET, { os: "darwin", cpu: "arm64" }));
   });
 
-  it("Center の対象が無い版も採用でき、最初の行の対象で info を取る。行は全対象が artifacts に入る", async () => {
-    const D = { os: "darwin", cpu: "arm64" } as const;
-    const k = fakeKuroco({ "1.0.0": { bytes: pack("1.0.0", { targets: [D, { os: "linux", cpu: "arm64", libc: "musl" }] }) } });
-    const dist = createCenterPluginDistribution({ kuroco: k, target: TARGET });
-    const p = await dist.adopt({ pluginId: "demo", source: SRC as never });
-    assert.equal(p.artifacts.length, 2);
-    assert.deepEqual(k.log.prepare[0]!.target, D);
-    await dist.prepare(p);
-    assert.deepEqual(k.log.prepare.at(-1)!.target, D);
+  it("host に合う成果物が無い項目は配置しない（Kuroco を呼ばず、失敗と理由）", async () => {
+    const t = mk(REG());
+    const p = plug({ artifacts: [{ target: { os: "darwin", cpu: "arm64" }, artifactId: "1.0.0/a.tar.gz", sha256: sha("1.0.0") }] });
+    await assert.rejects(t.dist.prepare(p), /合う成果物が無い/);
+    assert.equal(t.k.log.load.length, 0);
+    assert.equal(t.dist.status(p)?.state, "failed");
   });
 
-  it("同じ対象の行が重複する版は断る", async () => {
-    const k = fakeKuroco({ "1.0.0": { bytes: pack("1.0.0", { targets: [TARGET, TARGET] }) } });
-    const dist = createCenterPluginDistribution({ kuroco: k, target: TARGET });
-    await assert.rejects(dist.adopt({ pluginId: "demo", source: SRC as never }), /重複/);
+  it("host に合う成果物が複数なら指定の多い方を選ぶ。同じ具体さで複数なら配置しない", async () => {
+    const art = (target: unknown, f: string) => ({ target, artifactId: `1.0.0/${f}`, sha256: sha(f) });
+    const generic = { os: "linux", cpu: "x64" }, withLibc = { os: "linux", cpu: "x64", libc: "glibc" }, both = { os: "linux", cpu: "x64", libc: "glibc", runtime: "bun" }, rt = { os: "linux", cpu: "x64", runtime: "bun" };
+    const reg: Reg = { [urlOf("1.0.0", "g")]: archive("g"), [urlOf("1.0.0", "b")]: archive("b"), [urlOf("1.0.0", "l")]: archive("l"), [urlOf("1.0.0", "r")]: archive("r") };
+    const a = mk(reg);
+    await a.dist.prepare(plug({ artifacts: [art(generic, "g"), art(both, "b"), art(withLibc, "l")] }));
+    assert.deepEqual(a.k.log.load.map((x) => x.url), [urlOf("1.0.0", "b")]);
+    const b = mk(reg);
+    await assert.rejects(b.dist.prepare(plug({ artifacts: [art(withLibc, "l"), art(rt, "r")] })), /同じ具体さで合う成果物が複数/);
+    assert.equal(b.k.log.load.length, 0);
   });
 
-  it("採用できない info: modes が interactive も worker も無い・models 0 件・default 0 件または複数（暗黙の代替なし）", async () => {
-    const m = (id: string, d?: boolean) => ({ id, displayName: id, ...(d ? { default: true } : {}) });
-    const cases: [Parameters<typeof pack>[1], RegExp][] = [
-      [{ modes: ["other"] }, /interactive も worker も無い/],
-      [{ models: [] }, /models が 0 件/],
-      [{ models: [m("a"), m("b")] }, /default が無い/],
-      [{ models: [m("a", true), m("b", true)] }, /default が 2 件/],
-      [{ settings: { e: { type: "string", default: "x", values: ["a", "b"] } } }, /default/],
-    ];
-    for (const [po, re] of cases) {
-      const dist = createCenterPluginDistribution({ kuroco: fakeKuroco({ "1.0.0": { bytes: pack("1.0.0", po) } }), target: TARGET });
-      await assert.rejects(dist.adopt({ pluginId: "demo", source: SRC as never }), re);
-    }
+  it("成果物の URL: 相対の artifactId は配布元の URL を基準に解決し、https の絶対 URL はそのまま", () => {
+    assert.equal(artifactUrl(SRC as never, "1.0.0/a.tar.gz"), urlOf("1.0.0"));
+    assert.equal(artifactUrl(SRC as never, "https://cdn.test/x/a.tar.gz"), "https://cdn.test/x/a.tar.gz");
   });
 
-  it("modes は capabilities のとおり（worker だけなら worker だけ）", async () => {
-    const dist = createCenterPluginDistribution({ kuroco: fakeKuroco({ "1.0.0": { bytes: pack("1.0.0", { modes: ["worker", "x"] }) } }), target: TARGET });
-    assert.deepEqual((await dist.adopt({ pluginId: "demo", source: SRC as never })).execution.modes, ["worker"]);
+  it("登録名は配布物が決める: pluginId と同じ名前があればそれ、無ければ今回増えた名前がちょうど 1 件の時だけ採る", async () => {
+    const same = mk(REG({ demo: AGENT, extra: AGENT }));
+    await same.dist.prepare(plug());
+    assert.equal(same.dist.infoOf(plug())!.agentName, "demo");
+    const one = mk(REG({ other: AGENT }));
+    await one.dist.prepare(plug());
+    assert.equal(one.dist.infoOf(plug())!.agentName, "other");
+    const two = mk(REG({ a: AGENT, b: AGENT }));
+    await assert.rejects(two.dist.prepare(plug()), /登録名を特定できない/);
+    assert.equal(two.dist.status(plug())?.state, "failed");
+    const none = mk(REG({}));
+    await assert.rejects(none.dist.prepare(plug()), /登録名を特定できない/);
+  });
+
+  it("採れない agent: models が 0 件・defaultModel が models に無い（暗黙の代替なし）", async () => {
+    await assert.rejects(mk(REG({ demo: { models: [], defaultModel: "m1" } })).dist.prepare(plug()), /models が 0 件/);
+    await assert.rejects(mk(REG({ demo: { models: [{ key: "a", value: "A" }], defaultModel: "z" } })).dist.prepare(plug()), /defaultModel z が models に無い/);
   });
 
   it("settings の values: values 外の値は断る", () => {
@@ -137,86 +167,29 @@ describe("Center の版の採用と準備", () => {
     assert.match(settingValueProblem(d, "c")!, /one of/);
   });
 
-  it("required で default 無しのキーが空なら、状態に「設定が要る」が出る", async () => {
-    const t = mk({ "1.0.0": { bytes: pack("1.0.0", { settings: { key: { type: "string", required: true } } }) } });
+  it("採用（版の選択）は未対応（#91）: adopt は断り、追加は失敗（理由つき）でカタログに入らない", async () => {
+    const t = mk(REG());
+    await assert.rejects(t.dist.adopt({ pluginId: "demo", source: SRC as never }), /#91/);
     await t.admin.add({ pluginId: "demo", source: SRC });
-    await settle(t.admin);
+    await t.admin.idle();
+    assert.equal(t.store.snapshot().revision, 0);
     const e = t.admin.list().plugins[0]!;
-    assert.equal(e.state, "ready");
-    assert.match(e.lastError!, /設定が要る: key/);
+    assert.equal(e.state, "failed");
+    assert.match(e.lastError!, /#91/);
+    assert.equal(t.k.log.load.length, 0);
   });
 
-  it("1 つのアーカイブの plugins[] から Bantou 側で pluginId を選ぶ", async () => {
-    const t = mk({ "1.0.0": { bytes: pack("1.0.0", { plugins: ["demo", "other"] }) } });
-    await t.admin.add({ pluginId: "other", source: SRC });
-    await settle(t.admin);
-    assert.equal(t.store.snapshot().plugins[0]!.pluginId, "other");
-    assert.equal(t.dist.infoOf({ pluginId: "other", pluginVersion: "1.0.0" })!.pluginId, "other");
-  });
-
-  it("discover: 今の modes が新しい版に 1 つも無ければ代替せず keep-current（理由つき）", async () => {
-    const dist = createCenterPluginDistribution({ kuroco: fakeKuroco({ "1.0.0": { bytes: pack("1.0.0") }, "1.1.0": { bytes: pack("1.1.0", { modes: ["interactive"] }) } }), target: TARGET });
-    const cur = await createCenterPluginDistribution({ kuroco: fakeKuroco({ "1.0.0": { bytes: pack("1.0.0", { modes: ["worker"] }) } }), target: TARGET }).adopt({ pluginId: "demo", source: SRC as never });
-    const r = await dist.discover(cur);
+  it("新しい版の検知は未対応（#91）: discover は keep-current（理由つき）で、Kuroco を呼ばない", async () => {
+    const t = mk(REG());
+    const r = await t.dist.discover(plug());
     assert.equal(r.status, "keep-current");
-    assert.match((r as { reason: string }).reason, /modes/);
-  });
-
-  it("manifest の設定名が env・shell・path・auth などの版は採用しない", async () => {
-    for (const name of ["env", "Shell", "executable_path", "A-u-t-h", "re.f", "command", "path"]) {
-      const dist = createCenterPluginDistribution({ kuroco: fakeKuroco({ "1.0.0": { bytes: pack("1.0.0", { settings: { [name]: { type: "string" } } }) } }), target: TARGET });
-      await assert.rejects(dist.adopt({ pluginId: "demo", source: SRC as never }), /この名前の設定は使えない/, name);
-    }
-  });
-
-  it("artifactId は版一覧の archive のまま。不正な archive の版は採用しない", async () => {
-    const k = fakeKuroco({ "1.0.0": { bytes: pack("1.0.0") } });
-    const good = await createCenterPluginDistribution({ kuroco: k, target: TARGET }).adopt({ pluginId: "demo", source: SRC as never });
-    assert.equal(good.artifacts[0]!.artifactId, "1.0.0/linux-x64-glibc-bun.tar.gz");
-    for (const archive of ["http://x.test/a.tar.gz", "https://u:p@x.test/a.tar.gz", "a b.tgz", "a.tar.gz?x=1", "a.tar.gz#f", "", "x".repeat(2049)]) {
-      const bad = { ...k, inspectSource: async (s: never) => (await k.inspectSource(s)).map((v) => ({ ...v, archive })) };
-      await assert.rejects(createCenterPluginDistribution({ kuroco: bad, target: TARGET }).adopt({ pluginId: "demo", source: SRC as never }), /artifactId/, archive);
-    }
-  });
-
-  it("os は Kuroco の 8 語。libc は linux だけ。成果物は 64 件まで", async () => {
-    const mkT = (os: string, libc?: "glibc") => ({ os, cpu: "x64", ...(libc ? { libc } : {}) }) as never;
-    const adoptWith = (targets: unknown[]) => createCenterPluginDistribution({ kuroco: fakeKuroco({ "1.0.0": { bytes: pack("1.0.0", { targets: targets as never }) } }), target: TARGET }).adopt({ pluginId: "demo", source: SRC as never });
-    const p = await adoptWith([TARGET, mkT("android"), mkT("aix"), mkT("sunos"), mkT("openbsd")]);
-    assert.equal(p.artifacts.length, 5);
-    await assert.rejects(adoptWith([TARGET, mkT("darwin", "glibc")]), /libc は os が linux/);
-    await assert.rejects(adoptWith([TARGET, mkT("plan9")]), /os plan9 は未知/);
-    for (const os of ["cygwin", "haiku", "netbsd"]) await assert.rejects(adoptWith([TARGET, mkT(os)]), new RegExp(`os ${os} は未知`));
-    const many = Array.from({ length: 65 }, (_, i) => ({ os: "linux", cpu: "x64", libc: "glibc", runtime: i % 2 ? "node" : "bun" }));
-    await assert.rejects(adoptWith([...many, ...Array.from({ length: 5 }, (_, i) => ({ os: "linux", cpu: ["arm", "arm64", "ia32", "loong64", "mips"][i] }))]), /重複|64 件まで/);
-  });
-
-  it("host に合う行が複数なら指定の多い方を選ぶ。同じ具体さで複数なら採用できない。artifacts は targetKey 順", async () => {
-    const generic = { os: "linux", cpu: "x64" } as never, withLibc = { os: "linux", cpu: "x64", libc: "glibc" } as never, both = { os: "linux", cpu: "x64", libc: "glibc", runtime: "bun" } as never, rt = { os: "linux", cpu: "x64", runtime: "bun" } as never;
-    const run = (targets: unknown[]) => { const k = fakeKuroco({ "1.0.0": { bytes: pack("1.0.0", { targets: targets as never }) } }); return { k, d: createCenterPluginDistribution({ kuroco: k, target: TARGET }) }; };
-    const a = run([generic, both, withLibc]);
-    const p = await a.d.adopt({ pluginId: "demo", source: SRC as never });
-    assert.deepEqual(a.k.log.prepare[0]!.target, both);
-    assert.deepEqual(p.artifacts.map((x) => targetKey(x.target)), ["linux/x64/*/*", "linux/x64/glibc/*", "linux/x64/glibc/bun"].sort());
-    await assert.rejects(run([withLibc, rt]).d.adopt({ pluginId: "demo", source: SRC as never }), /同じ具体さで合う成果物が複数/);
-  });
-
-  it("discover の現行との同値は inspectSource の行の順に左右されない", async () => {
-    const t1 = { os: "linux", cpu: "x64", libc: "glibc", runtime: "bun" } as never, t2 = { os: "darwin", cpu: "arm64" } as never;
-    const k = fakeKuroco({ "1.0.0": { bytes: pack("1.0.0", { targets: [t1, t2] }) } });
-    const rev = { ...k, inspectSource: async (x: never) => (await k.inspectSource(x)).reverse() };
-    const a = await createCenterPluginDistribution({ kuroco: k, target: TARGET }).adopt({ pluginId: "demo", source: SRC as never });
-    const b = await createCenterPluginDistribution({ kuroco: rev, target: TARGET }).adopt({ pluginId: "demo", source: SRC as never });
-    assert.deepEqual(a, b);
+    assert.match((r as { reason: string }).reason, /#91/);
+    assert.equal(t.k.log.load.length, 0);
   });
 
   it("公式の宣言の初回登録の後に準備が走る（bootstrap の prepare に配線）", async () => {
-    const b = pack("1.0.0");
-    const t = mk({ "1.0.0": { bytes: b } });
-    const decl = { pluginId: "demo", enabled: true, source: SRC, pluginVersion: "1.0.0", contractVersion: "1.0.0",
-      artifacts: [{ target: TARGET, artifactId: "1.0.0/a.tar.gz", sha256: sha(b) }],
-      execution: { modes: ["worker"], startupTimeoutMs: 30000, settingsSchemaVersion: 1, settings: {} } } as never;
-    const h = bootstrapPluginCatalog({ file: join(t.d, "official.json"), declarations: [decl], prepare: (p) => t.dist.prepare(p), backoffBaseMs: 10_000 });
+    const t = mk(REG());
+    const h = bootstrapPluginCatalog({ file: join(t.d, "official.json"), declarations: [plug()], prepare: (p) => t.dist.prepare(p), backoffBaseMs: 10_000 });
     assert.equal(h.statuses()[0]!.state, "not-installed");
     await new Promise((r) => setTimeout(r, 300));
     assert.equal(h.statuses()[0]!.state, "ready");
