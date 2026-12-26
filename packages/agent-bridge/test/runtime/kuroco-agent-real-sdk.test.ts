@@ -67,6 +67,33 @@ export const slow = defineModel(() => {
     },
   };
 });
+export const multi = defineModel(() => {
+  let stop = null;
+  let aborted = false;
+  const log = (s) => globalThis.__kurocoRealSdkLog?.push(s);
+  return {
+    async query(input, ctx) {
+      log('query:start');
+      const w = ctx.messages('s-multi');
+      let n = 0;
+      for await (const p of input.prompt) {
+        n++;
+        log('input:' + p.text);
+        if (String(p.text).startsWith('hang')) {
+          await w.status({ state: 'running' });
+          if (!aborted) await new Promise((r) => { stop = r; });
+          stop = null;
+          aborted = false;
+          await w.result({ type: 'aborted' });
+          continue;
+        }
+        await w.result({ type: 'success', finalText: 'turn' + n + ':' + p.text, usage: { contextTokens: n, contextWindow: null } });
+      }
+      log('query:end');
+    },
+    async abort() { log('abort'); aborted = true; stop?.(); },
+  };
+});
 export const stuck = defineModel(() => ({
   async query(_i, ctx) {
     await ctx.messages('s-stuck').status({ state: 'running' });
@@ -78,7 +105,7 @@ export const stuck = defineModel(() => ({
   },
 }));
 `;
-const KEYS = ["ok", "none", "err", "late", "hang", "slow", "stuck"];
+const KEYS = ["ok", "none", "err", "late", "hang", "slow", "multi", "stuck"];
 /** 配布物（同じ process で動く）が書く時系列の記録。 */
 const G = globalThis as { __kurocoRealSdkLog?: string[] };
 
@@ -219,7 +246,7 @@ describe("startKurocoAgent（実 SDK・合成の配布物）", () => {
     const log: string[] = (G.__kurocoRealSdkLog = []);
     let sent: unknown;
     const t0 = Date.now();
-    const r = endOf(await run("stuck", { timeoutMs: 100 }, async (e, h) => { if (e.kind === "run_end") sent = await h.send({ text: "more" } as never); }, { stopGraceMs: 150 }));
+    const r = endOf(await run("stuck", { timeoutMs: 100 }, async (e, h) => { if (e.kind === "run_end") sent = await h.send({ text: "more" }); }, { stopGraceMs: 150 }));
     const ms = Date.now() - t0;
     delete G.__kurocoRealSdkLog;
     t.diagnostic(`時系列: ${log.join(" > ")}（${ms}ms）/ message: ${r.error?.message} / send: ${JSON.stringify(sent)}`);
@@ -293,5 +320,89 @@ describe("startKurocoAgent（実 SDK・合成の配布物）", () => {
     assert.equal(r.error?.code, "provider_error");
     assert.equal(r.finalText, undefined);
     t.diagnostic(`checkOptions の拒否の message: ${r.error?.message}`);
+  });
+});
+
+// 開いた入力の連続入力（Issue #91 の受入・Issue #135）: query は 1 回だけ。外側の入力口は AgentHandle.send。
+describe("startKurocoAgent（実 SDK・開いた入力の連続入力）", () => {
+  type Ev = RuntimeEvent & { result?: unknown; state?: string };
+  const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+  const open = () => {
+    const log: string[] = (G.__kurocoRealSdkLog = []);
+    const h = startKurocoAgent({ agent: AGENT, modelKey: "multi", sdk, options: { cwd: ROOT }, approval, mode: "interactive" }, new AbortController().signal);
+    const evs: Ev[] = [];
+    const pump = (async () => { for await (const e of h.events) evs.push(e as Ev); })();
+    const count = (kind: string): number => evs.filter((e) => e.kind === kind).length;
+    const until = async (what: string, pred: () => boolean, ms = 5000): Promise<void> => {
+      const t0 = Date.now();
+      while (!pred()) {
+        if (Date.now() - t0 > ms) throw new Error(`待ち切れ: ${what} / events: ${evs.map((e) => e.kind).join(",")} / log: ${log.join(",")}`);
+        await sleep(10);
+      }
+    };
+    return { log, h, evs, pump, count, until };
+  };
+  const turns = (evs: Ev[]): unknown[] => evs.filter((e) => e.kind === "turn_end").map((e) => e.result);
+
+  it("query は 1 回。別の時刻の 2 件の send が同じ stream の turn_end で返り、空の間は待ち、close の後だけ終端する", async (t) => {
+    const { log, h, evs, pump, count, until } = open();
+    try {
+      await sleep(200);
+      assert.equal(count("run_end"), 0, "入力が空の間は終わらない");
+      assert.equal(count("turn_end"), 0);
+      assert.deepEqual(await h.send({ text: "A" }), { accepted: true, queued: false });
+      await until("1 つ目の turn_end", () => count("turn_end") === 1);
+      await sleep(200);
+      assert.equal(count("run_end"), 0, "turn の result では終わらない");
+      assert.equal(log.includes("query:end"), false);
+      assert.deepEqual(await h.send({ text: "B" }), { accepted: true, queued: false });
+      await until("2 つ目の turn_end", () => count("turn_end") === 2);
+      await sleep(100);
+      assert.equal(count("run_end"), 0);
+      assert.deepEqual(log, ["query:start", "input:A", "input:B"]);
+      assert.deepEqual(turns(evs), ["success", "success"]);
+      await h.close();
+      await pump;
+      t.diagnostic(`時系列: ${log.join(" > ")} / events: ${evs.map((e) => e.kind).join(",")}`);
+      assert.deepEqual(log, ["query:start", "input:A", "input:B", "query:end"]);
+      const r = endOf(evs as RuntimeEvent[]);
+      assert.equal(r.outcome, "ok");
+      assert.equal(r.providerSessionId, "s-multi");
+      assert.equal((await h.send({ text: "C" })).accepted, false);
+    } finally {
+      await h.close();
+      await pump;
+      delete G.__kurocoRealSdkLog;
+    }
+  });
+  it("interrupt は turn だけを止める: interrupted の turn_end の後も同じ query が次の send を受ける", async (t) => {
+    const { log, h, evs, pump, count, until } = open();
+    try {
+      assert.deepEqual(await h.send({ text: "hang-1" }), { accepted: true, queued: false });
+      await until("running", () => evs.some(isRunning));
+      await h.interrupt();
+      await until("1 つ目の turn_end", () => count("turn_end") === 1);
+      await sleep(100);
+      assert.equal(count("run_end"), 0, "interrupt では終わらない");
+      assert.deepEqual(await h.send({ text: "B" }), { accepted: true, queued: false });
+      await until("2 つ目の turn_end", () => count("turn_end") === 2);
+      assert.deepEqual(turns(evs), ["interrupted", "success"]);
+      await h.close();
+      await pump;
+      t.diagnostic(`時系列: ${log.join(" > ")}`);
+      assert.deepEqual(log, ["query:start", "input:hang-1", "abort", "input:B", "query:end"]);
+      assert.equal(endOf(evs as RuntimeEvent[]).outcome, "ok");
+    } finally {
+      await h.close();
+      await pump;
+      delete G.__kurocoRealSdkLog;
+    }
+  });
+  it("対照: 単発の prompt は従来どおり 1 回で終わり、後の send は断る", async () => {
+    let sent: { accepted?: boolean } | undefined;
+    const r = endOf(await run("ok", {}, async (e, h) => { if (e.kind === "run_end") sent = await h.send({ text: "more" }); }));
+    assert.equal(r.outcome, "ok");
+    assert.equal(r.finalText, "got:hello");
+    assert.equal(sent?.accepted, false);
   });
 });
