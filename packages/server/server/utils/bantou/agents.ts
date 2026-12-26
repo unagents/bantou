@@ -73,6 +73,12 @@ export interface AgentHost {
   workerCapabilities(): WorkerCapabilities;
   /** launch / reply の plugin・model の検査（起動の時点）。worker を起こす前に使う。 */
   check(pluginId: string, modelId: string | undefined, opts: { requireModel: boolean }): LaunchCheck;
+  /**
+   * registry を差し替える。消えた id・増えた id・中身が変わった id（manifest が違う物と opts.changed の物）だけ、instance と probe の答えを捨てる。
+   * 変わらない id の答えは残す。増えた・変わった id は、次の probe が済むまで「確認中」で断る（allowed と probe の両方が要るのは今まで通り）。
+   * 既に start した handle は呼び出し側が持つ物で、ここでは触らない。
+   */
+  switchRegistry(next: AgentRegistry, opts?: { changed?: readonly string[] }): { added: string[]; removed: string[]; changed: string[] };
 }
 
 export interface AgentHostOptions {
@@ -124,7 +130,7 @@ export function createAgentHost(o: AgentHostOptions): AgentHost {
   const claudePath = config.session.claude;
   const jaiPlugin = (): AgentPlugin | undefined => o.builtin?.jai
     ?? serverJaiPlugin(o.jaiSessionEntry === undefined ? process.env[JAI_SESSION_ENTRY_ENV] : o.jaiSessionEntry, { ...process.env, ...config.session.env }, log);
-  const registry = o.registry ?? (() => {
+  let registry: AgentRegistry = o.registry ?? (() => {
     const jai = jaiPlugin();
     return createBuiltinRegistry({ ...o.builtin, ...(jai ? { jai } : {}), claude: { findExecutable: (env) => resolveClaude(claudePath, env), ...o.builtin?.claude } });
   })();
@@ -135,6 +141,11 @@ export function createAgentHost(o: AgentHostOptions): AgentHost {
   const interval = o.intervalMs ?? PROBE_INTERVAL_MS;
   const now = o.now ?? Date.now;
   let probing = false;
+  /** probe の途中で registry が替わった: 今の probe の後にもう 1 回取り直す。 */
+  let again = false;
+  let started = false;
+  /** id ごとの世代。registry の切替で捨てた id は進める（切替の前に始めた probe の答えを書かない）。 */
+  const revs = new Map<string, number>();
   let timer: ReturnType<typeof setInterval> | undefined;
   let stopped = false;
   const noted = new Map<string, string>();
@@ -151,19 +162,23 @@ export function createAgentHost(o: AgentHostOptions): AgentHost {
   const probeAll = async (): Promise<void> => {
     if (probing) return; // 遅い probe に次の probe を重ねない
     probing = true;
-    try { await probeEach(); } finally { probing = false; }
+    try {
+      do { again = false; await probeEach(); } while (again && !stopped);
+    } finally { probing = false; }
   };
   const probeEach = async (): Promise<void> => {
     await Promise.all(registry.ids().filter((id) => allowed.has(id)).map(async (id) => {
+      const rev = revs.get(id) ?? 0;
+      const current = (): boolean => (revs.get(id) ?? 0) === rev;
       try {
         let inst = instances.get(id);
         if (!inst) { inst = registry.create(id, deps); instances.set(id, inst); }
         const r = await inst.probe({ platform: process.platform, env: { ...process.env, ...config.session.env } });
-        if (!stopped) probes.set(id, { r, at: now() });
+        if (!stopped && current()) probes.set(id, { r, at: now() });
       } catch (e) {
         // probe の失敗で server は止めない
         log(`agent の probe に失敗（使えない物として扱う）: id=${id} ${e instanceof Error ? clip(e.message, 100) : "error"}`);
-        probes.set(id, { r: { available: false, code: "crashed", reason: "probe failed" }, at: now() });
+        if (current()) probes.set(id, { r: { available: false, code: "crashed", reason: "probe failed" }, at: now() });
       }
     }));
   };
@@ -181,9 +196,33 @@ export function createAgentHost(o: AgentHostOptions): AgentHost {
   };
 
   return {
-    registry,
+    get registry() { return registry; },
     deps,
+    switchRegistry(next, opts) {
+      const prev = registry;
+      const before = new Set(prev.ids());
+      const after = new Set(next.ids());
+      const forced = new Set(opts?.changed ?? []);
+      const removed = [...before].filter((id) => !after.has(id)).sort();
+      const added = [...after].filter((id) => !before.has(id)).sort();
+      const changed = [...after].filter((id) => before.has(id) && (forced.has(id) || JSON.stringify(prev.manifest(id)) !== JSON.stringify(next.manifest(id)))).sort();
+      registry = next;
+      for (const id of [...removed, ...added, ...changed]) {
+        instances.delete(id);
+        probes.delete(id);
+        revs.set(id, (revs.get(id) ?? 0) + 1);
+        noted.delete(`m:${id}`);
+      }
+      log(`agent の registry を切り替えた: 増えた=${added.length} 消えた=${removed.length} 変わった=${changed.length}`);
+      // 起動の後だけ取り直す。probe の途中なら、その後にもう 1 回
+      if (started && !stopped && added.length + changed.length > 0) {
+        if (probing) again = true;
+        else void probeAll();
+      }
+      return { added, removed, changed };
+    },
     async start() {
+      started = true;
       await Promise.race([probeAll(), new Promise<void>((r) => { const t = setTimeout(r, 15_000); t.unref?.(); })]);
       timer = setInterval(() => { void probeAll(); }, o.intervalMs ?? PROBE_INTERVAL_MS);
       timer.unref?.();
