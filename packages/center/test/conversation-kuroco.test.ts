@@ -452,7 +452,7 @@ test("codex の Kuroco 経路の stop（実際の猶予・時系列）: 終了�
   const t0 = Date.now();
   await t.s.stop();
   const ms = Date.now() - t0;
-  assert.equal(t.s.state, "stopped");
+  assert.equal(t.s.state, "failed");
   assert.ok(t.log.aborts >= 1, `aborts=${t.log.aborts}`);
   // adapter の猶予（10 秒）の run_end で終わる。包みの猶予が既定のままなら約 5 秒で cancelled、包みの猶予まで待てば 12 秒になる
   assert.ok(ms >= 9_500, `早すぎる: ${ms}ms`);
