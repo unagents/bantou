@@ -1139,3 +1139,23 @@ Resume notes for the session developing bantou (compact / session switch).
 - 未実施・未検証: 追記 46・47 のまま。Sam の回答は未着。
 - 残作業・阻害要因: Sam の回答待ち（紐付けの要否、review・merge）。
 - 再開の手順: 追記 47 の再開の手順と同じ。
+
+### 追記 49（2026-12-26 UTC、#186）: Sam の指示で PR #210 と Issue #186 を GraphQL で紐付けた（最新の状態。追記 47 の「Issue #186 との紐付けは確認できていない」「手での紐付けは未実施」と、追記 48 の「Sam の回答は未着」を置き換える）
+
+- branch `feat/186-superbash-json`。この追記の前の HEAD は `9239749c`（追記 48 の commit。push 済みで remote と一致）。
+- 根拠にした Sam の指示（agent-messenger、2026-12-26 15:53Z）: 版 1.0.0 と toolset 4 つは妥当。`addCloseIssueReferences` で PR #210 → Issue #186 の紐付けを足して読み戻す。完了したら SHA と link だけ報告。merge は Sam。同等の試験の流し直しは不要。後始末は親の merge を確認した後に、自分が作った fixture / worktree だけ。
+- 実施内容: GitHub GraphQL の `addCloseIssueReferences` を 1 回実行した（input は `issueId` = Issue #186、`pullRequestIds` = [PR #210]）。応答は error なし。
+  - 1 回目の呼び出しは、入力の field を `pullRequestId`・`issueIds` と想定していて実際（`issueId`・`pullRequestIds`）と違ったため、実行前の確認で止まり mutation は出ていない。field を schema で読み直した 2 回目で実行した。
+- 確認できた事実（実行直後の読み戻し、15:54Z）: PR #210 の `closingIssuesReferences` に #186、Issue #186 の `closedByPullRequestsReferences` に #210 が出た。Issue #186 の `linkedBranches` は `feat/186-superbash-json` のまま。PR #210 は OPEN・draft でない・base `feature/superbash-mcp-apps`、本文の先頭は `Closes #186`。Issue #186 は OPEN。
+- 変更 file: `docs/handoff.md`（この追記）。code と `.superbash.json` の変更は無い。
+- 検証: 上の読み戻しだけ。対照と test はこの回は流していない（Sam の指示で不要）。
+- 未実施・未検証:
+  - 統合枝への merge で Issue #186 が実際に閉じるか（base が既定の branch `main` でないので、見ていない）。
+  - 追記 46 の未実施の項目（GitHub 経由の実取得、`macbuild info` 以外の葉の実行）。PR #210 の review・merge（Sam が行う）。
+  - 後始末（Superbash の clone の `.scratch/bantou186/` の worktree `wt` と fixture `fx`）。親の merge の確認後に行う。
+  - Sam への完了の報告はこの追記の commit の後に送る。成否は agent-messenger の記録が正。
+- 残作業・阻害要因: 阻害要因は無い。PR #210 の merge 待ち。
+- 元へ戻す手順（未実演）: 同じ input で `removeCloseIssueReferences` を実行する。
+- 再開の手順:
+  1. PR #210 の state を読む。merge 済みなら、Issue #186 の state を読み、Superbash の clone で `git worktree remove .scratch/bantou186/wt` と `.scratch/bantou186/fx` の削除を行う（自分が作った物だけ。他の作業の成果には触れない）。
+  2. 未 merge で指摘が在れば、追記 46 の再開の手順 2 と同じ。
