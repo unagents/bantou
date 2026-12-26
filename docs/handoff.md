@@ -1077,3 +1077,85 @@ Resume notes for the session developing bantou (compact / session switch).
   2. desktop から各 host へ JAI と model を指定して launch・停止・再開を見る（利用者の実機受入）。
   3. `latest` へ移す指示が在れば、既存の release 経路の host で `npm dist-tag add bantou@0.15.2 latest`、registry を 1 回読み、固定した unit を退避から戻すかを決める。
 - 後始末の残り: 共通作業 root の `tmp-bt-a-*`、作業 host の `/tmp/bt-a-*`（script と出力。秘密値は入れていない）。
+
+### 追記 46（2026-12-26 UTC、#186）: repo root の `.superbash.json` を新形式で新規作成し、Superbash 97fe232b の隔離 fixture で取得・選択・無害な実行を対照した（最新の状態。追記 45 までとは別の作業）
+
+- branch `feat/186-superbash-json`（Issue #186 の Development から作成。base は統合枝 `feature/superbash-mcp-apps` = `2762d3ab`）。worktree は既存 clone の `wt-186-superbash-json`。この追記の前の HEAD は `48873059`。
+- 根拠にした Sam の指示（agent-messenger、2026-12-26 15:40Z・15:42Z・15:45Z）: root の定義だけを新形式にする。対照は隔離 fixture・固定 SHA（Superbash develop `97fe232b`）で短い正負試験だけ。全体 CI の反復はしない。main / develop の merge・本番・正式公開は Sam。
+- 実施内容:
+  - `.superbash.json` を新規作成（統合枝 `2762d3ab` には無かった）。version `1.0.0` の 1 件で、toolset は `macbuild`・`github`・`gitea`・`npm` の 4 つ。どれも source `agent-hand@superbash`、path `packages/commands` の参照だけ（name / source / path 以外の key は無い）。実装・秘密は置いていない。旧 `superbash-bantou` に在った最上位の `release` と `publish` は入れていない。
+  - version の値 `1.0.0` は利用側の定義の選択キーで、Superbash 本体・commands の版とは独立（Sam 15:45Z の確認済み）。
+- 確認できた事実（隔離 fixture。供給側 `agent-hand/superbash` = `97fe232b`、利用側 `unagents/bantou` = `48873059` を local の bare repo に置き、git の `insteadOf` で `https://github.com/` を向けた。HOME と npm cache も fixture の下。binary は `97fe232b` の detached worktree で `cargo build -p superbash` した物）:
+
+| 件 | 接続・呼び出し | 結果 |
+|---|---|---|
+| 正 1 | `/mcp?repo=unagents@bantou`（version 省略） | initialize 200、tools/list が `superbash-command`・`tools_list`・`register_tool` を返した |
+| 正 2 | `/mcp?repo=unagents@bantou@1.0.0` | 同上。実行 dir の `package.json` の bin は gitea・github・macbuild・npm、shas は 4 つとも `97fe232b` |
+| 正 3 | `superbash-command` で `macbuild info`（args は空） | `isError=false`、終了 code 0。署名の設定は有無だけが出て値は出ない |
+| 負 1 | `@9.9.9`（無い version） | tools/list が `version-not-found` で失敗（ある版: 1.0.0） |
+| 負 2 | fixture に無い repo | 取得の失敗 |
+| 負 3 | repo 指定なし | HTTP 400 |
+| 負 4 | 旧 `release`（最上位） | `isError=true`（実行できない command） |
+| 負 5 | 葉でない `macbuild` | `isError=true`（呼べるのは葉だけ） |
+| 負 6 | 定義に無い `publish npm` | `isError=true`（実行できない command） |
+
+  - 説明に出る最上位の name は macbuild・github・gitea・npm の 4 つ。呼べる葉は `macbuild info / tauri / sign / upload / release`、`github repo create`、`github release create`、`gitea repo create`、`gitea release create`、`npm publish`。`macbuild release` は供給側の `macbuild` の葉で、除いた旧最上位の `release` とは別物。
+  - 1 回目の対照は、供給側 fixture への push が shallow update not allowed で拒否されて正 2 件が不成立だった。bare repo に `receive.shallowUpdate=true` を付けて `97fe232b` のまま置き直した 2 回目で成立した。負 2・負 3 は 1 回目の結果。
+  - 契約（Superbash `docs/exec-contract.md`）では利用側 repo は既定の branch の snapshot を取り、URL に ref は置けない。この branch の定義は GitHub 経由の実取得では選べないので、対照は local の fixture だけで行った。
+- 変更 file: `.superbash.json`（新規）、`docs/handoff.md`（この追記）。
+- 検証: 上の正 3 件・負 6 件と、node による定義の key・必須と供給側の定義の照合。Bantou の test 全体と CI はこの回は流していない（code の変更なし）。
+- 未実施・未検証:
+  - GitHub からの実取得（`https://github.com/` 経由。統合枝が既定の branch に入り、Superbash の該当 commit が正式な main に入った後）。
+  - `macbuild info` 以外の葉の実行（build・署名・公開を伴うので流していない）。
+  - Superbash #34 の CI / fixture の全件再実行（Sam の指示で対象外）。
+  - PR の review・merge。PR はこの追記の commit の後に作る。番号と状態は Issue #186 の Development が正。
+- 残作業・阻害要因: 阻害要因は無い。merge と正式公開は Sam の判断。
+- 再開の手順:
+  1. Issue #186 の Development から PR と Sam の回答を読む。
+  2. 指摘が在れば `feat/186-superbash-json` の worktree で `.superbash.json` を直し、同じ fixture の作り方（供給側・利用側を固定 SHA で local の bare repo に置き、`insteadOf` で向ける）で正負を流し直す。
+  3. 正式 main の後に、動いている Superbash へ `/mcp?repo=unagents@bantou` で繋ぎ、tools/list と `macbuild info` を 1 回ずつ見る。
+- 後始末の残り: Superbash の clone の `.scratch/bantou186/`（detached worktree `wt` と fixture `fx`。秘密値は入れていない）。worktree は `git worktree remove` で外す。
+
+### 追記 47（2026-12-26 UTC、#186）: PR #210 を作成。Issue #186 との紐付けは確認できていない（最新の状態。追記 46 の「PR はこの追記の commit の後に作る。番号と状態は Issue #186 の Development が正」と、再開の手順 1 を置き換える）
+
+- branch `feat/186-superbash-json`。この追記の前の HEAD は `594c6b6a`（追記 46 の commit。push 済みで remote と一致を確認）。
+- 実施内容: PR #210（https://github.com/unagents/bantou/pull/210 ）を作成した。base は `feature/superbash-mcp-apps`、draft ではない、作成時の head は `594c6b6a`。本文の先頭に `Closes #186` を書いた。
+- 確認できた事実: 作成直後の `gh pr list` の読み戻しで state は OPEN、`closingIssuesReferences` は空だった。base が統合枝であるためと見ているが、原因は確かめていない。Issue #186 の Development に PR #210 が出るかは見ていない。
+- 変更 file: `docs/handoff.md`（この追記）。code と `.superbash.json` の変更は無い。
+- 検証: 追記 46 の正 3 件・負 6 件のまま。この回は対照も test も流していない。PR #210 の CI の結果は見ていない。
+- 未実施・未検証: 追記 46 の未実施の項目すべて（GitHub 経由の実取得、`macbuild info` 以外の葉の実行、PR の review・merge）。Issue #186 と PR #210 の手での紐付け。
+- 残作業・阻害要因: 阻害要因は無い。review・merge・正式公開は Sam の判断。PR #210 が統合枝へ merge されても Issue #186 は自動では閉じない可能性がある。
+- 再開の手順:
+  1. PR #210 の comment・review と、agent-messenger の Sam の回答を読む（PR の番号は Issue の Development ではなくこの追記が正）。
+  2. 以降は追記 46 の再開の手順 2・3 と同じ。
+
+### 追記 48（2026-12-26 UTC、#186）: Sam へ結果を報告した（最新の状態。追記 47 の続き。追記 46・47 の未実施の項目は変わらない）
+
+- branch `feat/186-superbash-json`。この追記の前の HEAD は `d05cd8a4`（追記 47 の commit。push 済みで remote と一致、PR #210 の head も同じ値だった）。
+- 実施内容: agent-messenger で `sam` へ報告を 1 通送った（pull 配信。送信の応答は `Message sent to sam`）。内容は PR #210、定義の中身、正 3 件・負 6 件の結果、未実施の項目、Issue #186 との紐付けが空である点への指示の依頼。
+- 確認できた事実: 追記 47 の commit の前に読み直した時点で、PR #210 の `closingIssuesReferences` と Issue #186 の `closedByPullRequestsReferences` はどちらも空、既定の branch は `main`、PR #210 の `statusCheckRollup` は空だった。送信の直前の未読は 0 件。Sam が報告を開封したかは見ていない。
+- 変更 file: `docs/handoff.md`（この追記）。
+- 検証: この回は対照も test も流していない。
+- 未実施・未検証: 追記 46・47 のまま。Sam の回答は未着。
+- 残作業・阻害要因: Sam の回答待ち（紐付けの要否、review・merge）。
+- 再開の手順: 追記 47 の再開の手順と同じ。
+
+### 追記 49（2026-12-26 UTC、#186）: Sam の指示で PR #210 と Issue #186 を GraphQL で紐付けた（最新の状態。追記 47 の「Issue #186 との紐付けは確認できていない」「手での紐付けは未実施」と、追記 48 の「Sam の回答は未着」を置き換える）
+
+- branch `feat/186-superbash-json`。この追記の前の HEAD は `9239749c`（追記 48 の commit。push 済みで remote と一致）。
+- 根拠にした Sam の指示（agent-messenger、2026-12-26 15:53Z）: 版 1.0.0 と toolset 4 つは妥当。`addCloseIssueReferences` で PR #210 → Issue #186 の紐付けを足して読み戻す。完了したら SHA と link だけ報告。merge は Sam。同等の試験の流し直しは不要。後始末は親の merge を確認した後に、自分が作った fixture / worktree だけ。
+- 実施内容: GitHub GraphQL の `addCloseIssueReferences` を 1 回実行した（input は `issueId` = Issue #186、`pullRequestIds` = [PR #210]）。応答は error なし。
+  - 1 回目の呼び出しは、入力の field を `pullRequestId`・`issueIds` と想定していて実際（`issueId`・`pullRequestIds`）と違ったため、実行前の確認で止まり mutation は出ていない。field を schema で読み直した 2 回目で実行した。
+- 確認できた事実（実行直後の読み戻し、15:54Z）: PR #210 の `closingIssuesReferences` に #186、Issue #186 の `closedByPullRequestsReferences` に #210 が出た。Issue #186 の `linkedBranches` は `feat/186-superbash-json` のまま。PR #210 は OPEN・draft でない・base `feature/superbash-mcp-apps`、本文の先頭は `Closes #186`。Issue #186 は OPEN。
+- 変更 file: `docs/handoff.md`（この追記）。code と `.superbash.json` の変更は無い。
+- 検証: 上の読み戻しだけ。対照と test はこの回は流していない（Sam の指示で不要）。
+- 未実施・未検証:
+  - 統合枝への merge で Issue #186 が実際に閉じるか（base が既定の branch `main` でないので、見ていない）。
+  - 追記 46 の未実施の項目（GitHub 経由の実取得、`macbuild info` 以外の葉の実行）。PR #210 の review・merge（Sam が行う）。
+  - 後始末（Superbash の clone の `.scratch/bantou186/` の worktree `wt` と fixture `fx`）。親の merge の確認後に行う。
+  - Sam への完了の報告はこの追記の commit の後に送る。成否は agent-messenger の記録が正。
+- 残作業・阻害要因: 阻害要因は無い。PR #210 の merge 待ち。
+- 元へ戻す手順（未実演）: 同じ input で `removeCloseIssueReferences` を実行する。
+- 再開の手順:
+  1. PR #210 の state を読む。merge 済みなら、Issue #186 の state を読み、Superbash の clone で `git worktree remove .scratch/bantou186/wt` と `.scratch/bantou186/fx` の削除を行う（自分が作った物だけ。他の作業の成果には触れない）。
+  2. 未 merge で指摘が在れば、追記 46 の再開の手順 2 と同じ。
