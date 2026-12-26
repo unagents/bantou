@@ -1,63 +1,37 @@
-// Kuroco（独立フレームワーク）を受ける Center 側の口（external-plugin-catalog「Kurocoとの接続」・#82・#83）。
-// 型は @kuroco/contract のものをそのまま使う（Bantou は型を複製して持たない）。
-// Bantou は取得・展開・manifest の解析・import を持たない。manifest は読まず、preparePlugin が返す info だけを受ける。
+// Kuroco（独立フレームワーク）を受ける Center 側の口（external-plugin-catalog「Kurocoとの接続」・#83）。
+// 公式 SDK（@kuroco/runtime の kuroco）をそのまま使う。Bantou は取得・展開・manifest の解析・import を持たない。
+// 公式 SDK に対応が無い物（版の一覧・版指定の準備・設定の schema・capabilities.modes・contractVersion）はここに作らない（#91）。
 import { isAbsolute } from "node:path";
-import { hostTarget, isForbiddenEntryKey, type PluginSource } from "@agent-hand/bantou-agent-bridge/contract";
-import { buildKurocoOptions, createKurocoPrepareHost, isAllowedSourceUrl, type KurocoPrepareHost } from "@agent-hand/bantou-agent-bridge/kuroco";
-import { KurocoError, type AvailableVersion, type Capabilities, type ModelInfo, type PluginInfo, type PluginSource as KurocoPluginSource, type PreparedInfo, type PreparedRef, type PrepareRequest, type SettingDef, type Target as KurocoTarget } from "@kuroco/contract";
-import { createKuroco } from "@kuroco/runtime";
+import { hostTarget, isForbiddenEntryKey, type CatalogArtifact } from "@agent-hand/bantou-agent-bridge/contract";
+import { KurocoError } from "@kuroco/contract";
+import { kuroco } from "@kuroco/runtime";
 export { KurocoError };
-export type { AvailableVersion, Capabilities, ModelInfo, PluginInfo, KurocoPluginSource, PreparedInfo, PreparedRef, PrepareRequest, SettingDef, KurocoTarget };
+
+/** 公式 SDK の agent の情報（models: key・value・contextWindow?、defaultModel）。型は SDK から引く（複製しない）。 */
+export type AgentInfo = (typeof kuroco)["agents"][string];
+export type ModelInfo = AgentInfo["models"][number];
 export type SettingValue = string | number | boolean;
 
-/** Center が使う準備側の口（agent-bridge の createKurocoPrepareHost と同形。createAgent・start は含めない）。 */
-export type KurocoPort = KurocoPrepareHost & {
-  /** 管理者の追加の処理の間だけ、その source の origin を許す（終わったら成功でも失敗でも外す）。登録に成功した source はカタログの許可に入る。 */
-  withSourceAllowed?<T>(source: KurocoPluginSource, fn: () => Promise<T>): Promise<T>;
-};
+/** Center が使う公式 SDK の操作（配置と照会だけ。createAgent は含めない）。本物は kuroco そのもの。 */
+export type KurocoPort = Pick<typeof kuroco, "loadAgent" | "agents">;
 
-/** 本物の口。store は Center のデータの置き場の下。許す配布元はカタログに登録された物（＋管理者が追加で確かめる source の origin）。資格は渡さない。 */
-export function createCenterKurocoPort(o: { storeDir: string; catalogSources: () => readonly PluginSource[]; log?: (m: string) => void; /** test 用（隔離 HTTPS の CA）。本番は渡さない。 */ credentials?: Parameters<typeof buildKurocoOptions>[0]["credentials"] }): KurocoPort {
-  if (!isAbsolute(o.storeDir)) throw new Error("kuroco port: storeDir は絶対パス");
-  const extra = new Map<string, number>(); // origin → 処理中の数
-  const originOf = (url: string): string | null => { try { const u = new URL(url); return u.protocol === "https:" && !u.username && !u.password ? u.origin : null; } catch { return null; } };
-  const origins = (): string[] => [...new Set([...o.catalogSources().map((s) => originOf(s.url)), ...extra.keys()].filter((x): x is string => !!x))];
-  const options = buildKurocoOptions({ storeDir: o.storeDir, allowedOrigins: [], logger: { warn: o.log, error: o.log } });
-  // 許す一覧は呼び出しごとに引く（登録・削除に追従する）。リダイレクトの各段でも同じ判定。
-  options.resolveSourceAccess = async (url: string) => {
-    if (!isAllowedSourceUrl(url, origins())) return { allowed: false };
-    const cred = await o.credentials?.(url);
-    return { allowed: true, ...(cred ?? {}) };
-  };
-  const host = createKurocoPrepareHost({ storeDir: o.storeDir, allowedOrigins: [] }, createKuroco(options));
-  const withSourceAllowed = async <T>(source: KurocoPluginSource, fn: () => Promise<T>): Promise<T> => {
-    const og = originOf(source.versionListUrl);
-    if (og) extra.set(og, (extra.get(og) ?? 0) + 1);
-    try { return await fn(); } finally {
-      if (og) { const n = (extra.get(og) ?? 1) - 1; if (n <= 0) extra.delete(og); else extra.set(og, n); }
-    }
-  };
-  return {
-    withSourceAllowed,
-    // 追加の確認（登録前）は管理者の操作。その call の間だけ、その source の origin を許す。
-    inspectSource(source, signal) { return withSourceAllowed(source, () => host.inspectSource(source, signal)); },
-    preparePlugin: (req) => host.preparePlugin(req),
-    listModels: (ref, id) => host.listModels(ref, id),
-  };
+/** 本物の口。配置の基点を起動時に 1 回だけ決める（配置先は <baseDir>/.kuroco）。同じ process の createAgent も同じ基点を見る。 */
+export function createCenterKurocoPort(o: { baseDir: string }): KurocoPort {
+  if (!isAbsolute(o.baseDir)) throw new Error("kuroco port: baseDir は絶対パス");
+  kuroco.configure(o.baseDir);
+  return kuroco;
 }
 
 /** Kuroco の受入前の口（test 用の既定）。 */
 export const kurocoNotAccepted: KurocoPort = {
-  async inspectSource() { throw new Error("Kuroco の口が無い"); },
-  async preparePlugin() { throw new Error("Kuroco の口が無い"); },
-  listModels() { return []; },
+  async loadAgent() { throw new Error("Kuroco の口が無い"); },
+  agents: {},
 };
 
-// ---- Bantou の表現 ⇄ Kuroco の表現（口の所だけで変換する）----
-/** Bantou の source（{ type: "https", url }）→ Kuroco の { versionListUrl }。 */
-export const toKurocoSource = (s: PluginSource): KurocoPluginSource => ({ versionListUrl: s.url });
+// ---- カタログの対象（Bantou のカタログ項目の artifacts[].target）----
+export type KurocoTarget = CatalogArtifact["target"];
 
-/** この host の Kuroco Target（os = process.platform、cpu = process.arch、libc = glibc | musl、runtime = 'bun'）。linux の libc は hostTarget の判定に従う。 */
+/** この host の対象（os = process.platform、cpu = process.arch、libc = glibc | musl、runtime = 'bun'）。linux の libc は hostTarget の判定に従う。 */
 export function kurocoHostTarget(): KurocoTarget {
   const [, , libc] = hostTarget().split("-");
   const t: KurocoTarget = { os: process.platform as KurocoTarget["os"], cpu: process.arch as KurocoTarget["cpu"], runtime: "bun" };
@@ -65,17 +39,19 @@ export function kurocoHostTarget(): KurocoTarget {
   return t;
 }
 
-/** カタログ・版一覧の行の対象 row が、host の対象に合うか（row の libc・runtime の省略は不問）。 */
+/** カタログの行の対象 row が、host の対象に合うか（row の libc・runtime の省略は不問）。 */
 export const targetMatches = (host: KurocoTarget, row: KurocoTarget): boolean =>
   host.os === row.os && host.cpu === row.cpu && (row.libc === undefined || host.libc === undefined || row.libc === host.libc) && (row.runtime === undefined || host.runtime === undefined || row.runtime === host.runtime);
 
 /** 対象の完全一致（省略も含めて）。 */
 export const sameTarget = (a: KurocoTarget, b: KurocoTarget): boolean => a.os === b.os && a.cpu === b.cpu && (a.libc ?? null) === (b.libc ?? null) && (a.runtime ?? null) === (b.runtime ?? null);
 
-/** Kuroco の contractVersion（整数）→ Bantou のカタログの semver 文字列（"<n>.0.0"）。 */
-export const contractVersionString = (n: number): string => `${n}.0.0`;
+// ---- 設定・modes の検証（公式 SDK に元データが無い。型は Center が持ち、値の出所は #91 の判断待ち。仮の値は作らない）----
+export type SettingDef = { type: "string" | "number" | "boolean"; default?: SettingValue; required?: boolean; values?: readonly SettingValue[] };
+export type SettingsSchema = Record<string, SettingDef>;
+export type Capabilities = { modes: readonly { id: string }[] };
 
-/** Kuroco の設定値の型検査（values があれば、その中の値だけ）。 */
+/** 設定値の型検査（values があれば、その中の値だけ）。 */
 export function settingValueProblem(d: SettingDef, v: unknown): string | null {
   const t = typeOfValue(d, v);
   if (t) return t;
@@ -90,7 +66,7 @@ function typeOfValue(d: SettingDef, v: unknown): string | null {
   }
 }
 
-/** info の SettingDef の自己整合（values は type の型・default は values 内）。通れば null。 */
+/** SettingDef の自己整合（values は type の型・default は values 内）。通れば null。 */
 export function settingDefProblem(k: string, d: SettingDef): string | null {
   if (isForbiddenEntryKey(k)) return `settings.${k}: この名前の設定は使えない（env・shell・path・auth などの任意の実行）`;
   if (d.values !== undefined) {
@@ -105,15 +81,15 @@ export function settingDefProblem(k: string, d: SettingDef): string | null {
 }
 
 /** required で default が無く、まだ値が入っていないキー（起動の可否は別。状態に「設定が要る」を出すだけ）。 */
-export const missingRequired = (schema: PluginInfo["settings"], settings: Record<string, SettingValue>): string[] =>
+export const missingRequired = (schema: SettingsSchema, settings: Record<string, SettingValue>): string[] =>
   Object.entries(schema).filter(([k, d]) => d.required && d.default === undefined && !Object.hasOwn(settings, k)).map(([k]) => k);
 
 const BANTOU_MODES = ["interactive", "worker"] as const;
 /** capabilities.modes[].id のうち Bantou の execution.modes に対応する物（interactive・worker 以外の id は無視）。 */
 export const bantouModesOf = (c: Capabilities): ("interactive" | "worker")[] => BANTOU_MODES.filter((m) => c.modes.some((x) => x.id === m));
 
-/** execution の確定値が info の設定・能力に従うか（未宣言のキー・型違い・required の欠け・modes が能力外は不可）。 */
-export function executionProblems(exec: { modes: readonly string[]; settings: Record<string, SettingValue> }, info: Pick<PluginInfo, "settings" | "capabilities">): string[] {
+/** execution の確定値が設定・能力に従うか（未宣言のキー・型違い・required の欠け・modes が能力外は不可）。 */
+export function executionProblems(exec: { modes: readonly string[]; settings: Record<string, SettingValue> }, info: { settings: SettingsSchema; capabilities: Capabilities }): string[] {
   const p: string[] = [];
   for (const [k, v] of Object.entries(exec.settings)) {
     const d = Object.hasOwn(info.settings, k) ? info.settings[k] : undefined;

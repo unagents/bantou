@@ -1,7 +1,7 @@
 // エージェントプラグイン管理（external-plugin-catalog §2.2・§3）。カタログの store の前に立ち、入力を共通契約で検証する。
 // 追加は「準備中」として受け、版を決めて採用する関数（別の作業）を注入できる。採用できるまでカタログ（revision）には入れない。
 import { canonicalJson, normalizeSource, pluginId as checkPluginId, validateExecution, type CatalogPlugin, type PluginSource } from "@agent-hand/bantou-agent-bridge/contract";
-import { executionProblems, missingRequired, type PluginInfo } from "./kuroco-port.ts";
+import type { ModelInfo, SettingsSchema } from "./kuroco-port.ts";
 import { PluginCatalogError, type PluginCatalogStore } from "./plugin-catalog-store.ts";
 import { readFileSync } from "node:fs";
 import { atomicWriteSync } from "./atomic-file.ts";
@@ -22,9 +22,9 @@ export interface PluginEntryView {
   state: "ready" | "preparing" | "not-installed" | "failed";
   lastError: string | null;
   /** 採用した版のモデル（Kuroco の PluginInfo.models: id・displayName・default?）。採用前・info が無い間は null。 */
-  models: PluginInfo["models"] | null;
+  models: (ModelInfo & { default: boolean })[] | null;
   /** 採用した版の設定（Kuroco の PluginInfo.settings: key → { type, default?, required? }）。 */
-  settingsSchema: PluginInfo["settings"] | null;
+  settingsSchema: SettingsSchema | null;
   /** 新しい版の検知の最後の時刻（epoch ms）。検知していない・採用前は null。 */
   lastCheckAt: number | null;
   /** 新しい版を採用できず現行を維持している理由（検知の失敗）。成功・未検知は null。 */
@@ -111,11 +111,10 @@ export function createPluginCatalogAdmin(o: {
       const s = st.get(p.pluginId);
       const d = o.distribution?.status(p);
       const m = o.distribution?.infoOf(p) ?? null;
-      const base = { pluginId: p.pluginId, enabled: p.enabled, source: p.source, pluginVersion: p.pluginVersion, contractVersion: p.contractVersion, execution: p.execution, models: m?.models ?? null, settingsSchema: m?.settings ?? null, lastCheckAt: u?.lastCheckAt ?? null, updateError: u?.lastError ?? null };
+      const base = { pluginId: p.pluginId, enabled: p.enabled, source: p.source, pluginVersion: p.pluginVersion, contractVersion: p.contractVersion, execution: p.execution, models: m ? m.models.map((x) => ({ ...x, default: x.key === m.defaultModel })) : null, settingsSchema: null, lastCheckAt: u?.lastCheckAt ?? null, updateError: u?.lastError ?? null };
       if (s) return { ...base, state: s.state, lastError: s.lastError };
       if (d) {
-        const need = d.state === "ready" && m ? missingRequired(m.settings, p.execution.settings) : [];
-        return { ...base, state: d.state, lastError: need.length ? `設定が要る: ${need.join(", ")}` : d.error };
+        return { ...base, state: d.state, lastError: d.error };
       }
       return { ...base, state: o.distribution ? (p.enabled ? "preparing" : "not-installed") : "ready", lastError: null };
     });
@@ -210,10 +209,7 @@ export function createPluginCatalogAdmin(o: {
         const c = cur.plugins.find((x) => x.pluginId === pid);
         if (!c) throw new PluginCatalogError(`未登録の pluginId: ${pid}`);
         if (c.pluginVersion !== read.pluginVersion) { // 読んでいる間に新しい版が採用された: 新しい版の設定スキーマで検証し直す
-          const m = o.distribution?.infoOf(c);
-          if (!m) throw new PluginCatalogError(`版が ${read.pluginVersion} から ${c.pluginVersion} に変わったが、新しい版の manifest が読めず設定を検証できない`);
-          const probs = executionProblems(v.value, m);
-          if (probs.length) throw new PluginCatalogError(`版が ${read.pluginVersion} から ${c.pluginVersion} に変わり、新しい版の設定に合わない: ${probs.join("; ")}`);
+          throw new PluginCatalogError(`版が ${read.pluginVersion} から ${c.pluginVersion} に変わったが、新しい版の設定の schema が公式 SDK に無く検証できない（未対応: #91）`);
         }
         return [{ op: "upsert", plugin: { ...c, execution: v.value } }];
       });
