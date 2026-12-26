@@ -48,13 +48,15 @@ export function carrySettings(old: Record<string, unknown>, schema: SettingsSche
 export interface CenterDistributionOptions {
   /** Kuroco の口（公式 SDK の loadAgent・agents）。 */
   kuroco: KurocoPort;
+  /** 取得を許す配布元の URL の一覧（カタログに登録された全項目の source.url。#84 の Server の準備と同じ範囲）。呼び出しごとに引く。無ければ項目自身の配布元だけ。 */
+  allowedSources?: () => readonly string[];
   /** test 用。既定は kurocoHostTarget()。 */
   target?: KurocoTarget;
   log?: (m: string) => void;
 }
 
 const UNSUPPORTED = "公式 SDK に版の一覧と版指定の準備が無い（未対応: #91）";
-const NOT_ALLOWED = "成果物の URL が許した配布元ではない（https・userinfo なし・項目の配布元と同じ origin だけ）";
+const NOT_ALLOWED = "成果物の URL が許した配布元ではない（https・userinfo なし・カタログに登録された配布元の origin だけ）";
 const UNPROVEN_NAME = "配置した配布物の登録名を証明できない（公式 SDK の loadAgent が登録名を返さない。未対応: #91）";
 
 /** 成果物の URL。artifactId が https の絶対 URL ならそのまま、相対なら配布元の URL を基準に解決する。 */
@@ -88,10 +90,10 @@ export function createCenterPluginDistribution(o: CenterDistributionOptions): Ce
     const sel = selectArtifact(plugin.artifacts);
     if (!sel.ok) return fail(sel.reason);
     const art = sel.art;
-    // 取得の許可: 成果物の URL は、その項目の配布元と同じ origin の https だけ（共通 helper）。外れる URL は Kuroco に渡さない。
+    // 取得の許可: 成果物の URL は、カタログに登録された配布元の origin の https だけ（共通 helper。#84 と同じ範囲）。外れる URL は Kuroco に渡さない。
     let url: string;
     try { url = artifactUrl(plugin.source, art.artifactId); } catch { return fail(NOT_ALLOWED); }
-    if (!isAllowedSourceUrl(url, [plugin.source.url])) return fail(NOT_ALLOWED);
+    if (!isAllowedSourceUrl(url, o.allowedSources ? o.allowedSources() : [plugin.source.url])) return fail(NOT_ALLOWED);
     states.set(plugin.pluginId, { state: "preparing", version, error: null });
     try {
       await kuroco.loadAgent(url, { sha256: art.sha256 });

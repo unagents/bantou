@@ -1,12 +1,19 @@
 // 本物の Kuroco（@kuroco/runtime の公開 singleton）に対する test（#83）。
 // 公開 singleton は取得許可・CA を差し替えられない（試験専用の instance は package の exports に無い）ので、
-// 自己署名 HTTPS での配置の成功はここでは確かめない。通信なしで確かめられる範囲（基点・照会・取得の拒否・配置の失敗）だけを見る。
-import { describe, it, after } from "node:test";
+// 前半は公開 singleton で、通信なしで確かめられる範囲（基点・照会・取得の拒否・配置の失敗）を見る。
+// 後半は自己署名 HTTPS での配置を、試験専用の別 instance（createIsolatedSdkForTest。#84 の fixture と同じ形）で確かめる。CA はその instance だけに渡す。
+import { describe, it, after, before } from "node:test";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { createServer, type Server } from "node:https";
+import type { AddressInfo } from "node:net";
+import { pathToFileURL } from "node:url";
+import { gzipSync } from "node:zlib";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CatalogPlugin } from "@agent-hand/bantou-agent-bridge/contract";
-import { createCenterKurocoPort, KurocoError } from "../src/kuroco-port.ts";
+import { createCenterKurocoPort, KurocoError, type KurocoPort } from "../src/kuroco-port.ts";
 import { createCenterPluginDistribution } from "../src/plugin-catalog-distribution.ts";
 
 const ROOT = mkdtempSync(join(process.cwd(), ".tmp-real-kuroco-"));
@@ -70,5 +77,127 @@ describe("本物の Kuroco（公式 SDK の公開の口）", () => {
     assert.doesNotMatch(s.error!, /登録名を証明できない/);
     assert.equal(dist.infoOf(plugin), null);
     assert.equal(createCenterKurocoPort({ baseDir: d }).agents["demo"], undefined);
+  });
+});
+
+// ---- 試験専用の別 instance と隔離 HTTPS（#84 の catalog-prepare-real-kuroco.test.ts の fixture と同じ形）----
+interface IsolatedSdk {
+  readonly agents: Record<string, { models: { key: string; value: string }[]; defaultModel: string }>;
+  loadAgent(url: string, options?: { sha256?: string }): Promise<void>;
+  configure(baseDir: string): void;
+}
+interface Isolated { sdk: IsolatedSdk; setTestOverrides(config: { resolveSourceAccess?: (url: string) => unknown } | null): void }
+const NUL = String.fromCharCode(0);
+function tarOf(entries: { path: string; data: string }[]): Buffer {
+  const blocks: Buffer[] = [];
+  for (const e of entries) {
+    const data = Buffer.from(e.data);
+    const h = Buffer.alloc(512);
+    h.write(e.path, 0, 100, "utf8");
+    h.write(`0000644${NUL}0000000${NUL}0000000${NUL}`, 100);
+    h.write(data.length.toString(8).padStart(11, "0") + NUL, 124);
+    h.write(`00000000000${NUL}`, 136);
+    h.fill(" ", 148, 156);
+    h.write("0", 156);
+    h.write(`ustar${NUL}00`, 257);
+    let sum = 0;
+    for (const b of h) sum += b;
+    h.write(`${sum.toString(8).padStart(6, "0")}${NUL} `, 148);
+    blocks.push(h, data, Buffer.alloc((512 - (data.length % 512)) % 512));
+  }
+  blocks.push(Buffer.alloc(1024));
+  return Buffer.concat(blocks);
+}
+/** 1 つの agent（alpha）を持つ合成 archive。 */
+const packOf = (version: string): Buffer => gzipSync(tarOf([
+  { path: "manifest.json", data: JSON.stringify({ version, agents: { alpha: { entry: "index.mjs", models: [{ key: "small", value: "m-small" }], defaultModel: "small" } } }) },
+  { path: "index.mjs", data: `export const version = ${JSON.stringify(version)};\n` },
+]));
+const shaOf = (b: Buffer): string => createHash("sha256").update(b).digest("hex");
+const UNPROVEN = /登録名を証明できない.*#91/;
+
+describe("本物の Kuroco（試験専用の別 instance・隔離 HTTPS）", () => {
+  const served = new Map<string, Buffer>();
+  let server: Server;
+  let origin = "";
+  let ca = "";
+  let createIsolatedSdkForTest: () => Isolated;
+
+  before(async () => {
+    const key = join(ROOT, "key.pem"), crt = join(ROOT, "cert.pem");
+    execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", crt, "-days", "2", "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1,DNS:localhost"], { stdio: "ignore" });
+    ca = readFileSync(crt, "utf8");
+    server = createServer({ key: readFileSync(key), cert: ca }, (req, res) => {
+      const a = served.get(req.url ?? "");
+      if (a) { res.writeHead(200); res.end(a); } else { res.writeHead(404); res.end(); }
+    });
+    await new Promise<void>((ok) => server.listen(0, "127.0.0.1", () => ok()));
+    origin = `https://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    // sdk.js は package の exports に無い（試験専用の口）。file の URL で読む。
+    const file = join(import.meta.dirname, "../node_modules/@kuroco/runtime/dist/src/sdk.js");
+    ({ createIsolatedSdkForTest } = (await import(pathToFileURL(file).href)) as { createIsolatedSdkForTest: () => Isolated });
+  });
+  after(async () => {
+    await new Promise<void>((ok) => { server.closeAllConnections?.(); server.close(() => ok()); });
+  });
+
+  const setup = (allowedSources?: () => readonly string[]) => {
+    const d = dir();
+    const iso = createIsolatedSdkForTest();
+    iso.setTestOverrides({ resolveSourceAccess: () => ({ allowed: true, ca }) });
+    iso.sdk.configure(d);
+    const dist = createCenterPluginDistribution({ kuroco: iso.sdk as never as KurocoPort, ...(allowedSources ? { allowedSources } : {}) });
+    const registry = join(d, ".kuroco", "agents.json");
+    const placed = (digest: string): boolean => existsSync(join(d, ".kuroco", "agents", digest, "index.mjs"));
+    return { d, sdk: iso.sdk, dist, registry, placed };
+  };
+  const item = (t: ReturnType<typeof setup>, sourceUrl: string, artifactId: string, sha256: string): CatalogPlugin => ({
+    pluginId: "synthetic-host", enabled: true, source: { type: "https", url: sourceUrl }, pluginVersion: "1.0.0", contractVersion: "1.0.0",
+    artifacts: [{ target: t.dist.target, artifactId, sha256 }],
+    execution: { modes: ["worker"], startupTimeoutMs: 30000, settingsSchemaVersion: 1, settings: {} },
+  }) as never as CatalogPlugin;
+
+  it("採用版の archive は <baseDir>/.kuroco に配置・登録され、照会に agent が出る。ただし distribution は登録名を証明できないので failed（ready にしない）", async () => {
+    const v1 = packOf("1.0.0");
+    served.set("/a/pack.tar.gz", v1);
+    const t = setup();
+    const p = item(t, `${origin}/versions.json`, "a/pack.tar.gz", shaOf(v1));
+    await assert.rejects(t.dist.prepare(p), UNPROVEN);
+    assert.ok(t.placed(shaOf(v1)));
+    assert.ok(readFileSync(t.registry, "utf8").includes(shaOf(v1)));
+    assert.equal(t.sdk.agents["alpha"]?.defaultModel, "small");
+    assert.deepEqual(t.sdk.agents["alpha"]?.models.map((m) => m.key), ["small"]);
+    assert.equal(t.dist.status(p)?.state, "failed");
+    assert.match(t.dist.status(p)!.error!, UNPROVEN);
+    assert.equal(t.dist.infoOf(p), null);
+  });
+
+  it("カタログの sha256 と archive の中身が合わなければ failed（sha256_mismatch）で、何も登録しない", async () => {
+    served.set("/d/pack.tar.gz", packOf("1.0.0"));
+    const t = setup();
+    const p = item(t, `${origin}/versions.json`, "d/pack.tar.gz", "0".repeat(64));
+    await assert.rejects(t.dist.prepare(p), /sha256_mismatch/);
+    assert.equal(t.dist.status(p)?.state, "failed");
+    assert.doesNotMatch(t.dist.status(p)!.error!, UNPROVEN);
+    assert.equal(existsSync(t.registry), false);
+  });
+
+  it("許す配布元の一覧に無い origin の成果物は Kuroco に渡さず failed（何も配置しない）", async () => {
+    const v1 = packOf("1.0.0");
+    served.set("/e/pack.tar.gz", v1);
+    const t = setup(() => ["https://example.test/versions.json"]);
+    const p = item(t, `${origin}/versions.json`, "e/pack.tar.gz", shaOf(v1));
+    await assert.rejects(t.dist.prepare(p), /許した配布元ではない/);
+    assert.equal(t.dist.status(p)?.state, "failed");
+    assert.equal(existsSync(join(t.d, ".kuroco")), false);
+  });
+
+  it("カタログの別項目の配布元の origin にある成果物は取得・配置される（#84 と同じ範囲）", async () => {
+    const v1 = packOf("1.0.1");
+    served.set("/f/pack.tar.gz", v1);
+    const t = setup(() => ["https://example.test/demo/versions.json", `${origin}/other/versions.json`]);
+    const p = item(t, "https://example.test/demo/versions.json", `${origin}/f/pack.tar.gz`, shaOf(v1));
+    await assert.rejects(t.dist.prepare(p), UNPROVEN);
+    assert.ok(t.placed(shaOf(v1)));
   });
 });

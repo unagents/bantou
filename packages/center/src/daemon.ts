@@ -254,7 +254,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   let pluginDistribution: CenterPluginDistribution | null = null;
   let pluginUpdater: PluginUpdater | null = null;
   try {
-    pluginDistribution = createCenterPluginDistribution({ kuroco: createCenterKurocoPort({ baseDir: stateDir }), log });
+    pluginDistribution = createCenterPluginDistribution({ kuroco: createCenterKurocoPort({ baseDir: stateDir }), allowedSources: () => (pluginCatalog?.store?.snapshot().plugins ?? []).map((p) => p.source.url), log });
     pluginCatalog = bootstrapPluginCatalog({ file: join(stateDir, "agent-plugin-catalog.json"), declarations: OFFICIAL_PLUGIN_DECLARATIONS, prepare: (p) => pluginDistribution!.prepare(p), log });
     for (const p of pluginCatalog.store?.snapshot().plugins ?? []) if (p.enabled && !OFFICIAL_PLUGIN_DECLARATIONS.some((d) => d.pluginId === p.pluginId)) pluginDistribution.ensure(p);
     // 新しい安定版の定期の検知と採用（起動は待たない。公式も追加も enabled の全項目）

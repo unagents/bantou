@@ -168,6 +168,27 @@ describe("Center の配置の準備（公式 SDK の loadAgent・agents）", () 
     assert.deepEqual(t.k.log.load.map((x) => x.url), [urlOf("1.0.0")]);
   });
 
+  it("取得の許可: 許す配布元の一覧（カタログの全項目の配布元）を渡すと、別項目の origin は Kuroco に渡し、未知の origin は拒否する。一覧が空なら全て拒否", async () => {
+    const cdn = "https://cdn.test/x/a.tar.gz", unknown = "https://unknown.test/x/a.tar.gz";
+    const run = async (artifactId: string, allowed: readonly string[]) => {
+      const k = fakeKuroco({ ...REG(), [cdn]: archive("1.0.0"), [unknown]: archive("1.0.0") }, { v: false });
+      const dist = createCenterPluginDistribution({ kuroco: k, target: TARGET, allowedSources: () => allowed });
+      const p = plug({ artifacts: [{ target: TARGET, artifactId, sha256: sha("1.0.0") }] });
+      return { k, dist, p };
+    };
+    const catalog = [(SRC as { url: string }).url, "https://cdn.test/other/versions.json"];
+    const a = await run(cdn, catalog);
+    await assert.rejects(a.dist.prepare(a.p), UNPROVEN);
+    assert.deepEqual(a.k.log.load.map((x) => x.url), [cdn]);
+    const b = await run(unknown, catalog);
+    await assert.rejects(b.dist.prepare(b.p), /許した配布元ではない/);
+    assert.equal(b.k.log.load.length, 0);
+    assert.equal(b.dist.status(b.p)?.state, "failed");
+    const c = await run("1.0.0/a.tar.gz", []);
+    await assert.rejects(c.dist.prepare(c.p), /許した配布元ではない/);
+    assert.equal(c.k.log.load.length, 0);
+  });
+
   it("登録名は推測しない: pluginId と同じ名前がある・増えた名前が 1 件・複数・0 件のどれでも ready にせず、info は無い", async () => {
     for (const agents of [{ demo: AGENT, extra: AGENT }, { other: AGENT }, { a: AGENT, b: AGENT }, {}] as Record<string, AgentInfo>[]) {
       const t = mk(REG(agents));
