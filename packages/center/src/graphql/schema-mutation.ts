@@ -32,7 +32,7 @@ export const mutationTypeDefs = /* GraphQL */ `
     """ 保存前の実行 file の検査（版・理由）。 """
     checkAgentExecutable(kind: String!, path: String!): ExecutableCheck!
     """ model は一覧の id（省く = そのエージェントの定義の既定モデル。引数の無い旧い画面は既定のエージェントと既定モデルで作る）。一覧に無い・別の種類・知らないエージェントは断る（extensions.agentCode: unknown_model / wrong_plugin / unknown_agent）。 """
-    createSession(name: String!, path: String, settings: ProjectSettingsInput, agent: String, agentId: String, model: String): Session!
+    createSession(name: String!, path: String, settings: ProjectSettingsInput, agent: String, agentId: String, model: String, kuroco: KurocoSelectionInput): Session!
     """ session の agent を入れ替える（名前つきの agent の id。同じ種類は動いていれば resume で起こし直す。種類が替わる時は acknowledgeNewConversation: true が要り、眠っている・止まっている session だけ） """
     setSessionAgent(name: String!, agentId: String!, acknowledgeNewConversation: Boolean): Session!
     updateSession(name: String!, newName: String, path: String, move: Boolean): Session!
