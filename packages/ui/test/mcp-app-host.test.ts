@@ -22,7 +22,7 @@ const byName = (name: string) =>
 interface Over { callTool?: (name: string, origin: string) => Promise<any> | any; viewOk?: boolean; linkOk?: boolean }
 
 async function setup(over: Over = {}) {
-  const log = { calls: [] as any[], reads: [] as string[], cancels: [] as string[], closes: [] as string[], viewAsks: [] as string[], linkAsks: [] as string[], opened: [] as string[], heights: [] as number[], statuses: [] as string[], logs: [] as any[] };
+  const log = { calls: [] as any[], reads: [] as string[], cancels: [] as string[], closes: [] as string[], viewAsks: [] as string[], linkAsks: [] as string[], opened: [] as string[], heights: [] as number[], statuses: [] as string[], logs: [] as any[], order: [] as string[] };
   let n = 0;
   const deps: McpAppHostDeps = {
     callTool: async (sid, callId, name, args, origin) => {
@@ -34,7 +34,11 @@ async function setup(over: Over = {}) {
       return contract.read.ok.response ?? contract.read.ok;
     },
     cancel: async (_sid, callId) => void log.cancels.push(callId),
-    close: async (sid) => void log.closes.push(sid),
+    close: async (sid) => {
+      log.closes.push(sid);
+      log.order.push("mcpAppClose");
+    },
+    dropView: () => void log.order.push("dropView"),
     confirmViewTool: async (name) => {
       log.viewAsks.push(name);
       return over.viewOk ?? true;
@@ -60,6 +64,7 @@ async function setup(over: Over = {}) {
       waiting.delete(m.id);
     } else if (m.id !== undefined) {
       requests.push(m);
+      log.order.push(m.method);
       void viewT.send({ jsonrpc: "2.0", id: m.id, result: {} });
     } else notes.push(m);
   };
@@ -271,12 +276,13 @@ describe("MCP Apps host: the bridge", () => {
     assert.deepEqual(s.log.statuses, ["CANCELLED"]);
   });
 
-  test("close: ui/resource-teardown, then mcpAppClose, once", async () => {
+  test("close: ui/resource-teardown, then the view is dropped, then mcpAppClose, once", async () => {
     const s = await setup();
     await s.init();
     await s.host.close();
     await s.host.close();
     assert.deepEqual(s.requests.map((m) => m.method), ["ui/resource-teardown"]);
+    assert.deepEqual(s.log.order, ["ui/resource-teardown", "dropView", "mcpAppClose"]);
     assert.deepEqual(s.log.closes, [SID]);
     assert.equal(s.host.closed, true);
     await assert.rejects(s.host.runTool("show_counter", {}));

@@ -42,6 +42,8 @@ export interface McpAppHostDeps {
   /** Asked every time, with the URL shown. */
   confirmOpenLink(href: string): Promise<boolean>;
   openExternal(href: string): Promise<unknown>;
+  /** Called on close after ui/resource-teardown and before `close`: the iframe is dropped here (chapter 6). */
+  dropView?(): void | Promise<void>;
   onHeight?(px: number): void;
   onInitialized?(): void;
   /** `notifications/message` of the View: shown in development only, never sent to the Center. */
@@ -73,7 +75,7 @@ export interface McpAppHost {
   runTool(name: string, args: Record<string, unknown>): Promise<McpAppCallResult>;
   /** Cancels the run in progress, if any. */
   cancelRun(): Promise<void>;
-  /** ui/resource-teardown → the bridge is closed → mcpAppClose. Safe to call twice. */
+  /** ui/resource-teardown → the bridge is closed → `dropView` (the iframe is dropped) → mcpAppClose. Safe to call twice. */
   close(): Promise<void>;
 }
 
@@ -225,6 +227,11 @@ export function createMcpAppHost(opts: McpAppHostOptions, deps: McpAppHostDeps):
         await bridge.close();
       } catch {
         // already closed
+      }
+      try {
+        await deps.dropView?.();
+      } catch {
+        // the Center is told to close all the same
       }
       try {
         await deps.close(appSessionId);

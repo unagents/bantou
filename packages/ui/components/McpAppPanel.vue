@@ -135,6 +135,11 @@ async function openApp(server: string, tool: McpAppTool) {
         onStatus: (status) => {
           if (opened.value?.appSessionId === id) runNote.value = mcpAppStatusText(status);
         },
+        dropView: async () => {
+          if (opened.value?.appSessionId !== id) return;
+          opened.value = null;
+          await nextTick();
+        },
       },
     );
     const src = mcpAppSandboxSrc(platform.mcpAppSandboxUrl?.(), window.location.href, h.policy);
