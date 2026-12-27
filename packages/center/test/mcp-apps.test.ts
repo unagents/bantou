@@ -156,6 +156,13 @@ test("callTool / readResource: 同じ接続にだけ仲介し、許可と visibi
   const small = apps({ maxResultBytes: 8 });
   const s2 = await small.open({ name: "fixture-apps" }, "show_counter");
   assert.equal((await small.callTool({ appSessionId: s2.appSessionId!, callId: "x", name: "plain_echo", arguments: { text: "long enough text" }, origin: "USER" })).status, "TOO_LARGE");
+
+  // readResource の上限は result の上限（html の上限ではない）。result の上限より大きく html の上限より小さい resource は断る。
+  const mid = apps({ maxResultBytes: 32, maxHtmlBytes: 4 * 1024 * 1024 });
+  const s3 = await mid.open({ name: "fixture-apps" }, "show_counter");
+  const over = await mid.readResource(s3.appSessionId!, "ui://fixture-apps/blob.html");
+  assert.equal(over.status, "TOO_LARGE");
+  assert.equal(over.result, null);
 });
 
 test("cancel: 進行中の呼び出しを中止すると CANCELLED で返り、先へ notifications/cancelled が届く", async () => {

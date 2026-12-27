@@ -391,7 +391,7 @@ export function createMcpApps(deps: McpAppsDeps): McpApps {
       const { fail } = await loadSdk();
       try {
         const result = await s.client.readResource({ uri }, { timeout: s.timeoutMs });
-        const status: McpAppStatus = tooLarge(result, maxHtml) ? "TOO_LARGE" : "OK";
+        const status: McpAppStatus = tooLarge(result, maxResult) ? "TOO_LARGE" : "OK";
         note("read", s.target, status);
         return { status, result: status === "OK" ? result : null };
       } catch (e) {
