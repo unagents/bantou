@@ -54,6 +54,8 @@ export interface GraphqlServices {
   log: Logger;
   /** エージェントプラグイン管理（実行カタログ）。無ければ断る。 */
   pluginCatalog?: import("../plugin-catalog-admin.js").PluginCatalogAdmin;
+  /** MCP Apps（登録済みの接続の UI の仲介。docs/design/mcp-apps-host.md）。無ければ mcpApp 系は断る。 */
+  mcpApps?: import("../mcp-apps.js").McpApps;
   /** 名前つきの agent（agents.json）。無ければ namedAgents 系は断る。 */
   namedAgents?: NamedAgentStore;
   /** その agent を使う session の名前（削除の判定と一覧の数）。 */
