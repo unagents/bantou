@@ -69,6 +69,8 @@ const running = ref(false);
 const runNote = ref("");
 let host: McpAppHost | null = null;
 let generation = 0;
+// The close in progress: a later close waits for it, so the old view is dropped in order and a new one is not cleared by it.
+let closing: Promise<void> = Promise.resolve();
 
 // The consent the Host asks for (a tool the View wants to call, a link it wants to open): shown in the panel, one at a time.
 // The request on screen is never replaced (a later one waits its turn), and a press answers only the request it was drawn for:
@@ -195,11 +197,18 @@ const cancelRun = () => void host?.cancelRun().catch(() => {});
 
 /** ui/resource-teardown → the iframe is dropped → mcpAppClose (the host does the first and the last). */
 async function closeApp() {
-  generation++;
+  const mine = ++generation;
   asks.refuseAll();
   const h = host;
   host = null;
-  if (h) await h.close().catch(() => {});
+  if (h) {
+    // Called at once (the host is closed before any await), then chained after the close already in progress.
+    const done = h.close().catch(() => {});
+    closing = closing.then(() => done);
+  }
+  await closing;
+  // A later close or open took over while this one waited: the state is theirs.
+  if (mine !== generation) return;
   opened.value = null;
   opening.value = null;
   running.value = false;
