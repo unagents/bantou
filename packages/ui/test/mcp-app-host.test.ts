@@ -19,7 +19,7 @@ const tick = (ms = 10) => new Promise((r) => setTimeout(r, ms));
 const byName = (name: string) =>
   name === "increment" ? contract.call.viewIncrement.response : name === "show_counter" ? contract.call.userShowCounter.response : name === "model_only" ? contract.call.viewModelOnly.response : contract.call.unknownTool.response;
 
-interface Over { callTool?: (name: string, origin: string) => Promise<any> | any; viewOk?: boolean; linkOk?: boolean }
+interface Over { callTool?: (name: string, origin: string) => Promise<any> | any; viewOk?: boolean; linkOk?: boolean; dropView?: () => void | Promise<void> }
 
 async function setup(over: Over = {}) {
   const log = { calls: [] as any[], reads: [] as string[], cancels: [] as string[], closes: [] as string[], viewAsks: [] as string[], linkAsks: [] as string[], opened: [] as string[], heights: [] as number[], statuses: [] as string[], logs: [] as any[], order: [] as string[] };
@@ -38,7 +38,10 @@ async function setup(over: Over = {}) {
       log.closes.push(sid);
       log.order.push("mcpAppClose");
     },
-    dropView: () => void log.order.push("dropView"),
+    dropView: () => {
+      log.order.push("dropView");
+      return over.dropView?.();
+    },
     confirmViewTool: async (name) => {
       log.viewAsks.push(name);
       return over.viewOk ?? true;
@@ -287,5 +290,18 @@ describe("MCP Apps host: the bridge", () => {
     assert.equal(s.host.closed, true);
     await assert.rejects(s.host.runTool("show_counter", {}));
     assert.equal(s.log.calls.length, 0);
+  });
+
+  test("close: mcpAppClose is still called when dropping the view fails", async () => {
+    const s = await setup({
+      dropView: async () => {
+        throw new Error("drop failed");
+      },
+    });
+    await s.init();
+    await s.host.close();
+    assert.deepEqual(s.log.order, ["ui/resource-teardown", "dropView", "mcpAppClose"]);
+    assert.deepEqual(s.log.closes, [SID]);
+    assert.equal(s.host.closed, true);
   });
 });
