@@ -169,6 +169,61 @@ test.describe("settings: MCP Apps of the saved connections", () => {
     expect(sent.filter((o) => o.op === "McpAppCallTool")).toHaveLength(2);
   });
 
+  test("two requests of the View at once: the one shown stays, the answer goes to the one shown, the next is asked after it", async ({ page }) => {
+    await serveSandbox(page);
+    await openCommon(page);
+    await list(page, APPS);
+    await openOf(page, APPS, "show_counter").click();
+    await expect(by(page, "view")).toHaveAttribute("data-ready", "true");
+
+    // The first request is shown; the second arrives while it is shown and must not replace it.
+    await view(page).locator("#inc").click();
+    await expect(by(page, "ask")).toHaveAttribute("data-kind", "tool");
+    const first = await by(page, "ask").getAttribute("data-ask-id");
+    expect(first).toBeTruthy();
+    await view(page).locator("#link").click();
+    await page.waitForTimeout(300);
+    await expect(by(page, "ask")).toHaveAttribute("data-kind", "tool");
+    await expect(by(page, "ask")).toHaveAttribute("data-ask-id", first!);
+    await expect(by(page, "ask-detail")).toContainText('"by": 1');
+    expect((await opNames(page)).filter((o) => o === "McpAppCallTool")).toEqual([]);
+
+    // The consent goes to the request that was shown: the tool is called, the link is not opened.
+    await by(page, "ask-yes").click();
+    await expect.poll(async () => (await ops(page)).filter((o) => o.op === "McpAppCallTool").length).toBe(1);
+    const call = (await ops(page)).find((o) => o.op === "McpAppCallTool")!;
+    expect(call.variables).toMatchObject({ name: "increment", arguments: { by: 1 }, origin: "VIEW" });
+    expect(await mock(page, (m) => JSON.stringify(m.calls).includes("https://example.com/"))).toBe(false);
+
+    // The waiting request is asked next, as a request of its own; a refusal opens nothing.
+    await expect(by(page, "ask")).toHaveAttribute("data-kind", "link");
+    await expect(by(page, "ask")).not.toHaveAttribute("data-ask-id", first!);
+    await expect(by(page, "ask-detail")).toHaveText("https://example.com/");
+    await by(page, "ask-no").click();
+    await expect(by(page, "ask")).toBeHidden();
+    expect(await mock(page, (m) => JSON.stringify(m.calls).includes("https://example.com/"))).toBe(false);
+    expect((await opNames(page)).filter((o) => o === "McpAppCallTool")).toHaveLength(1);
+  });
+
+  test("closing refuses the request shown and the ones waiting", async ({ page }) => {
+    await serveSandbox(page);
+    await openCommon(page);
+    await list(page, APPS);
+    await openOf(page, APPS, "show_counter").click();
+    await expect(by(page, "view")).toHaveAttribute("data-ready", "true");
+    await view(page).locator("#inc").click();
+    await expect(by(page, "ask")).toHaveAttribute("data-kind", "tool");
+    await view(page).locator("#link").click();
+    await page.waitForTimeout(300);
+
+    await by(page, "close").click();
+    await expect(by(page, "view")).toHaveCount(0);
+    await expect(by(page, "ask")).toBeHidden();
+    await expect.poll(async () => (await opNames(page)).at(-1)).toBe("McpAppClose");
+    expect((await opNames(page)).filter((o) => o === "McpAppCallTool")).toEqual([]);
+    expect(await mock(page, (m) => JSON.stringify(m.calls).includes("https://example.com/"))).toBe(false);
+  });
+
   test("a session's settings ask for the session's connection", async ({ page }) => {
     await page.goto("/");
     await page.locator("[data-testid=session-settings-open][data-name=careery]").click();

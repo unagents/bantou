@@ -7,6 +7,7 @@ import { PostMessageTransport } from "@modelcontextprotocol/ext-apps/app-bridge"
 import { getPlatform } from "~/tauri";
 
 import { openExternalUrl } from "../api";
+import { createMcpAppAskQueue, type McpAppAsk } from "../api/mcp-app-ask";
 import { createMcpAppHost, MCP_APP_MIN_HEIGHT, type McpAppHost } from "../api/mcp-app-host";
 import { MCP_APP_NO_SANDBOX_TEXT, mcpAppSandboxSrc } from "../api/mcp-app-sandbox-util";
 import {
@@ -70,18 +71,17 @@ let host: McpAppHost | null = null;
 let generation = 0;
 
 // The consent the Host asks for (a tool the View wants to call, a link it wants to open): shown in the panel, one at a time.
-interface Ask { kind: "tool" | "link"; text: string; detail: string; resolve(ok: boolean): void }
-const ask = ref<Ask | null>(null);
-function confirm(kind: Ask["kind"], text: string, detail: string): Promise<boolean> {
-  ask.value?.resolve(false);
-  return new Promise<boolean>((resolve) => {
-    ask.value = { kind, text, detail, resolve };
-  });
-}
-function answer(ok: boolean) {
-  const a = ask.value;
-  ask.value = null;
-  a?.resolve(ok);
+// The request on screen is never replaced (a later one waits its turn), and a press answers only the request it was drawn for:
+// the id is read from the DOM the user pressed, so a request that arrives just before the press cannot take the consent.
+const ask = ref<McpAppAsk | null>(null);
+const asks = createMcpAppAskQueue((a) => {
+  ask.value = a;
+});
+const confirm = (kind: McpAppAsk["kind"], text: string, detail: string) => asks.request(kind, text, detail);
+function answer(e: Event, ok: boolean) {
+  const el = e.target instanceof Element ? e.target.closest("[data-ask-id]") : null;
+  const id = Number(el?.getAttribute("data-ask-id"));
+  if (Number.isInteger(id)) asks.answer(id, ok);
 }
 
 const openKey = (server: string, tool: string) => `${server}\n${tool}`;
@@ -191,7 +191,7 @@ const cancelRun = () => void host?.cancelRun().catch(() => {});
 /** ui/resource-teardown → the iframe is dropped → mcpAppClose (the host does the first and the last). */
 async function closeApp() {
   generation++;
-  answer(false);
+  asks.refuseAll();
   const h = host;
   host = null;
   if (h) await h.close().catch(() => {});
@@ -285,12 +285,12 @@ onBeforeUnmount(() => void closeApp());
         :title="`MCP App: ${opened.tool.name}`"
         :data-testid="`${idPrefix}-mcp-app-frame`"
       />
-      <div v-if="ask" class="border-default flex flex-col gap-1 rounded border p-2" :data-testid="`${idPrefix}-mcp-app-ask`" :data-kind="ask.kind">
+      <div v-if="ask" class="border-default flex flex-col gap-1 rounded border p-2" :key="ask.id" :data-testid="`${idPrefix}-mcp-app-ask`" :data-kind="ask.kind" :data-ask-id="ask.id">
         <p class="text-xs">{{ ask.text }}</p>
         <pre class="max-h-32 overflow-auto font-mono text-xs break-all whitespace-pre-wrap" :data-testid="`${idPrefix}-mcp-app-ask-detail`">{{ ask.detail }}</pre>
         <div class="flex justify-end gap-2">
-          <UButton size="xs" color="neutral" variant="subtle" label="許可しない" :data-testid="`${idPrefix}-mcp-app-ask-no`" @click="answer(false)" />
-          <UButton size="xs" :label="ask.kind === 'link' ? '開く' : '実行を許可'" :data-testid="`${idPrefix}-mcp-app-ask-yes`" @click="answer(true)" />
+          <UButton size="xs" color="neutral" variant="subtle" label="許可しない" :data-testid="`${idPrefix}-mcp-app-ask-no`" @click="answer($event, false)" />
+          <UButton size="xs" :label="ask.kind === 'link' ? '開く' : '実行を許可'" :data-testid="`${idPrefix}-mcp-app-ask-yes`" @click="answer($event, true)" />
         </div>
       </div>
       <div class="flex flex-col gap-1">
