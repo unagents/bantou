@@ -161,7 +161,7 @@ export function createMcpApps(deps: McpAppsDeps): McpApps {
   const sessions = new Map<string, AppSession>();
 
   const note = (op: string, target: McpAppTarget, status: McpAppStatus, tool?: string): void =>
-    log(`mcp-apps ${op}: 接続 ${target.name}${target.session ? `（session ${target.session}）` : ""}${tool !== undefined ? ` 道具 ${tool}` : ""} → ${status}`);
+    log(`mcp-apps ${op}: 接続 ${target.name}${tool !== undefined ? ` 道具 ${tool}` : ""} → ${status}`);
 
   /** 設定から接続を解決する。対象外・不正は status で返す。 */
   function resolve(target: McpAppTarget): Resolution {
