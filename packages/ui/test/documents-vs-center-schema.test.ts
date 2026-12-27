@@ -27,6 +27,7 @@ import {
 } from "../api/graphql-docs";
 import { Q_CONVERSATION_PAGE, Q_CONVERSATION_PAGE_OLD } from "../api/conversation";
 import { ALL_SESSION_FIELDS } from "../api/session-fields-util";
+import { mcpAppContractSdl } from "./mcp-app-contract";
 
 const nameOf = (text: string): string => text.match(/^\s*(?:query|mutation|subscription)\s+(\w+)/)?.[1] ?? "";
 /** The documents built from local pieces, as they are sent (for this Center and for the older ones: all are still valid on it). */
@@ -45,7 +46,10 @@ async function sdl(): Promise<string> {
     assert.equal(typeof text, "string", `${file} exports ${name}`);
     parts.push(text as string);
   }
-  return parts.join("\n");
+  const all = parts.join("\n");
+  // The MCP Apps host (#183): until the Center's part (#185) is merged, its documents are checked against the SDL the design fixes
+  // (docs/design/mcp-apps-host.md, chapter 5). Once the Center has it, the Center's own SDL is what they are checked against.
+  return /\bmcpAppTools\b/.test(all) ? all : `${all}\n${mcpAppContractSdl()}`;
 }
 
 const walk = (dir: string): string[] =>

@@ -886,7 +886,7 @@ const stateBadgeColor = computed(() => (status.value ? (attached.value && status
             つないでいる center が起動する全 session に効く。追加指示は各 session の追加指示の前に、参照フォルダは各 session のものと合わせて渡す。center に保存する
           </p>
           <fieldset :disabled="commonBaseline === null" class="min-w-0">
-            <ProjectSettingsFields v-model="common" id-prefix="center-common" :rows="4" no-servers :common-notes="agentNotes" :can-pick="commonCanPick" @error="commonError = $event" />
+            <ProjectSettingsFields v-model="common" id-prefix="center-common" :rows="4" no-servers :mcp-apps="{}" :common-notes="agentNotes" :can-pick="commonCanPick" @error="commonError = $event" />
           </fieldset>
           <fieldset :disabled="commonBaseline === null" class="min-w-0">
             <UFormField
