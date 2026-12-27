@@ -162,6 +162,8 @@ export class MockBantou {
   mcpApps: Seed["mcpApps"] | null = null;
   /** Every MCP Apps operation the webview sent, in order (a test checks that listing and opening call no tool). */
   mcpAppOps: { op: string; variables: Record<string, unknown> }[] = [];
+  /** Per MCP Apps operation name: how long its answer is held back (the operation itself is recorded at once). A test sets it at run time. */
+  mcpAppDelayMs: Record<string, number> = {};
   /** `sessionRequest` reads (request id), `sessionRequestArtifact` reads (`id/name[:capability]`) and `deleteSessionRequest` sends (request id), in order. */
   requestReads: string[] = [];
   artifactReads: string[] = [];
@@ -1525,7 +1527,10 @@ export class MockBantou {
             if (this.centerWithoutInputLock && /\binputLocked\b/.test(query)) {
               throw new MockGqlError('Cannot query field "inputLocked" on type "Session".', "GRAPHQL_VALIDATION_FAILED");
             }
-            result = { data: await this.graphqlOperation(op, variables ?? {}) };
+            const data = await this.graphqlOperation(op, variables ?? {});
+            const held = this.mcpAppDelayMs[op] ?? 0;
+            if (held > 0) await new Promise((r) => setTimeout(r, held));
+            result = { data };
           } catch (e) {
             result = { errors: [{ message: e instanceof Error ? e.message : String(e), ...(e instanceof MockGqlError ? { extensions: { code: e.code, ...e.extra } } : {}) }] };
           }

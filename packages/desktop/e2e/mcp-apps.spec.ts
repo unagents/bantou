@@ -254,6 +254,64 @@ test.describe("settings: MCP Apps of the saved connections", () => {
     expect(sent[2].variables).toMatchObject({ appSessionId: contract.connection.appSessionId });
   });
 
+  test("a run answered after its View was closed and opened again leaves the new View alone", async ({ page }) => {
+    await serveSandbox(page);
+    await openCommon(page);
+    await list(page, APPS);
+    await openOf(page, APPS, "show_counter").click();
+    await expect(by(page, "view")).toHaveAttribute("data-ready", "true");
+
+    // The run's answer is held back; the View is closed and opened again before it arrives.
+    await mock(page, (m) => {
+      m.mcpAppDelayMs = { McpAppCallTool: 1500 };
+    });
+    await by(page, "run").click();
+    await expect.poll(async () => (await opNames(page)).filter((o) => o === "McpAppCallTool").length).toBe(1);
+    await by(page, "close").click();
+    await openOf(page, APPS, "show_counter").click();
+    await expect(by(page, "view")).toHaveAttribute("data-ready", "true");
+    await expect.poll(async () => (await opNames(page)).filter((o) => o === "McpAppOpen").length).toBe(2);
+
+    // The late answer of the old run writes nothing into the new View: no note, nothing running, the value untouched.
+    await page.waitForTimeout(2000);
+    await expect(by(page, "run-note")).toHaveText("");
+    await expect(by(page, "cancel")).toHaveCount(0);
+    await expect(by(page, "run")).toBeEnabled();
+    await expect(view(page).locator("#v")).toHaveText("-");
+
+    // The new View runs on its own.
+    await mock(page, (m) => {
+      m.mcpAppDelayMs = {};
+    });
+    await by(page, "run").click();
+    await expect(by(page, "run-note")).toHaveText("実行した");
+    await expect(view(page).locator("#v")).toHaveText("0");
+    expect((await opNames(page)).filter((o) => o === "McpAppCallTool")).toHaveLength(2);
+  });
+
+  test("opening while a slow close is still answered waits for it, then shows the new View once", async ({ page }) => {
+    await serveSandbox(page);
+    await openCommon(page);
+    await list(page, APPS);
+    await openOf(page, APPS, "show_counter").click();
+    await expect(by(page, "view")).toHaveAttribute("data-ready", "true");
+
+    await mock(page, (m) => {
+      m.mcpAppDelayMs = { McpAppClose: 1200 };
+    });
+    await by(page, "close").click();
+    await expect.poll(async () => (await opNames(page)).at(-1)).toBe("McpAppClose");
+    await openOf(page, APPS, "show_counter").click();
+    await expect(by(page, "view")).toHaveAttribute("data-ready", "true");
+    await expect(view(page).locator("#v")).toHaveText("-");
+
+    // After the slow close has been answered the new View is still there, and the center saw one close, before the second open.
+    await page.waitForTimeout(1500);
+    await expect(by(page, "view")).toHaveCount(1);
+    await expect(by(page, "view")).toHaveAttribute("data-ready", "true");
+    expect(await opNames(page)).toEqual(["McpAppTools", "McpAppOpen", "McpAppClose", "McpAppOpen"]);
+  });
+
   test("a session's settings ask for the session's connection", async ({ page }) => {
     await page.goto("/");
     await page.locator("[data-testid=session-settings-open][data-name=careery]").click();
@@ -264,6 +322,30 @@ test.describe("settings: MCP Apps of the saved connections", () => {
     const sent = await ops(page);
     expect(sent).toHaveLength(1);
     expect(sent[0].variables.target).toMatchObject({ session: "careery", name: APPS });
+  });
+
+  test("closing a session's settings while its View is open closes the View's session once", async ({ page }) => {
+    await serveSandbox(page);
+    await page.goto("/");
+    await page.locator("[data-testid=session-settings-open][data-name=careery]").click();
+    await expect(page.getByTestId("settings-mcp-servers")).toBeVisible();
+    await page.getByTestId("settings-mcp-servers").fill(JSON.stringify(SERVERS, null, 2));
+    await page.locator(`[data-testid="settings-mcp-app-list"][data-name="${APPS}"]`).click();
+    await expect(page.locator(`[data-testid="settings-mcp-app-status"][data-name="${APPS}"]`)).toHaveAttribute("data-kind", "ok");
+    await page.locator(`[data-testid="settings-mcp-app-open"][data-name="${APPS}"][data-tool="show_counter"]`).click();
+    await expect(page.getByTestId("settings-mcp-app-view")).toHaveAttribute("data-ready", "true");
+    expect(await opNames(page)).toEqual(["McpAppTools", "McpAppOpen"]);
+
+    // The dialog goes away with the panel in it: the View is dropped and the center is told once, for this View's session.
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("settings-mcp-servers")).toHaveCount(0);
+    await expect(page.getByTestId("settings-mcp-app-view")).toHaveCount(0);
+    await expect.poll(async () => (await opNames(page)).at(-1)).toBe("McpAppClose");
+    await page.waitForTimeout(500);
+    const sent = await ops(page);
+    expect(sent.map((o) => o.op)).toEqual(["McpAppTools", "McpAppOpen", "McpAppClose"]);
+    expect(sent[2].variables).toMatchObject({ appSessionId: contract.connection.appSessionId });
+    expect(sent[1].variables.target).toMatchObject({ session: "careery", name: APPS });
   });
 });
 

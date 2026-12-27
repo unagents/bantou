@@ -185,12 +185,14 @@ async function run() {
   runNote.value = "";
   try {
     const r = await h.runTool(o.tool.name, args as Record<string, unknown>);
+    // The View was closed (or closed and opened again) while this run waited: the note and the running flag belong to the View shown now.
+    if (host !== h) return;
     if (r.status !== "OK") runNote.value = mcpAppStatusText(r.status);
     else runNote.value = (r.result as { isError?: boolean } | null)?.isError ? "道具が error を返した" : "実行した";
   } catch (e) {
-    runNote.value = e instanceof Error ? e.message : String(e);
+    if (host === h) runNote.value = e instanceof Error ? e.message : String(e);
   } finally {
-    running.value = false;
+    if (host === h) running.value = false;
   }
 }
 const cancelRun = () => void host?.cancelRun().catch(() => {});
