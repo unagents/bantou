@@ -224,6 +224,36 @@ test.describe("settings: MCP Apps of the saved connections", () => {
     expect(await mock(page, (m) => JSON.stringify(m.calls).includes("https://example.com/"))).toBe(false);
   });
 
+  test("opening while the close is still on its way keeps the new View; the old close closes the old session once", async ({ page }) => {
+    await serveSandbox(page);
+    await openCommon(page);
+    await list(page, APPS);
+    await openOf(page, APPS, "show_counter").click();
+    await expect(by(page, "view")).toHaveAttribute("data-ready", "true");
+
+    // Close and open in the same task: the open starts before the close has finished.
+    await page.evaluate(
+      ([closeSel, openSel]) => {
+        (document.querySelector(closeSel) as HTMLElement).click();
+        (document.querySelector(openSel) as HTMLElement).click();
+      },
+      [`[data-testid="${P}-mcp-app-close"]`, `[data-testid="${P}-mcp-app-open"][data-name="${APPS}"][data-tool="show_counter"]`],
+    );
+    await expect.poll(async () => (await opNames(page)).filter((o) => o === "McpAppOpen").length).toBe(2);
+    await expect(by(page, "view")).toHaveCount(1);
+    await expect(by(page, "view")).toHaveAttribute("data-ready", "true");
+    await expect(by(page, "view")).toHaveAttribute("data-tool", "show_counter");
+    await expect(view(page).locator("#v")).toHaveText("-");
+
+    // The old close does not take the new View away afterwards, and it reached the center once, before the second open.
+    await page.waitForTimeout(500);
+    await expect(by(page, "view")).toHaveCount(1);
+    await expect(by(page, "view")).toHaveAttribute("data-ready", "true");
+    const sent = await ops(page);
+    expect(sent.map((o) => o.op)).toEqual(["McpAppTools", "McpAppOpen", "McpAppClose", "McpAppOpen"]);
+    expect(sent[2].variables).toMatchObject({ appSessionId: contract.connection.appSessionId });
+  });
+
   test("a session's settings ask for the session's connection", async ({ page }) => {
     await page.goto("/");
     await page.locator("[data-testid=session-settings-open][data-name=careery]").click();
@@ -245,6 +275,13 @@ test.describe("settings: MCP Apps without a sandbox origin", () => {
     await list(page, APPS);
     await openOf(page, APPS, "show_counter").click();
     await expect(by(page, "no-sandbox")).toBeVisible();
+    await expect(by(page, "view")).toHaveCount(0);
+    expect((await opNames(page)).filter((o) => o === "McpAppCallTool")).toEqual([]);
+
+    // The rest of the settings stays usable: another connection can be listed and the servers field can be edited.
+    await list(page, PLAIN);
+    await expect(by(page, "status", PLAIN)).toHaveAttribute("data-kind", "ok");
+    await expect(page.getByTestId("center-common-mcp-servers")).toBeEditable();
     await expect(by(page, "view")).toHaveCount(0);
     expect((await opNames(page)).filter((o) => o === "McpAppCallTool")).toEqual([]);
   });
