@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { createMcpApps, MCP_APP_MIME, MCP_APPS_EXTENSION, type McpApps, type McpAppsDeps } from "../src/mcp-apps.js";
 import type { ConnectionsData } from "../src/mcp-connections.js";
-import { COUNTER_HTML, COUNTER_URI, SLOW_TEXT, startFixture, type Fixture } from "./mcp-apps-fixture-server.js";
+import { BIG_BYTES, BIG_URI, COUNTER_HTML, COUNTER_URI, SLOW_TEXT, startFixture, type Fixture } from "./mcp-apps-fixture-server.js";
 
 const contract = JSON.parse(readFileSync(join(import.meta.dirname, "fixtures", "mcp-apps", "contract.json"), "utf8")) as {
   tools: { ok: { tools: unknown[]; serverName: string; serverVersion: string; httpStatus: number; status: string } };
@@ -163,6 +163,12 @@ test("callTool / readResource: 同じ接続にだけ仲介し、許可と visibi
   const over = await mid.readResource(s3.appSessionId!, "ui://fixture-apps/blob.html");
   assert.equal(over.status, "TOO_LARGE");
   assert.equal(over.result, null);
+
+  // 既定の上限のままの実寸: 1 MiB より大きく 4 MiB より小さい resource は、readResource では断る。
+  assert.ok(BIG_BYTES > 1024 * 1024 && BIG_BYTES < 4 * 1024 * 1024);
+  const big = await a.readResource(appSessionId, BIG_URI);
+  assert.equal(big.status, "TOO_LARGE");
+  assert.equal(big.result, null);
 });
 
 test("cancel: 進行中の呼び出しを中止すると CANCELLED で返り、先へ notifications/cancelled が届く", async () => {

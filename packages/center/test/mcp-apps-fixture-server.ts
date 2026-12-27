@@ -9,6 +9,9 @@ import type { AddressInfo } from "node:net";
 export const COUNTER_URI = "ui://fixture-apps/counter.html";
 export const COUNTER_HTML = "<!doctype html><html><head><meta charset=\"utf-8\"><title>counter</title></head><body><output id=\"n\"></output></body></html>";
 export const SLOW_TEXT = "__slow__";
+/** 既定の result の上限（1 MiB）より大きく、html の上限（4 MiB）より小さい resource。 */
+export const BIG_URI = "ui://fixture-apps/big.html";
+export const BIG_BYTES = 1536 * 1024;
 
 const obj = (properties?: Record<string, unknown>) => ({ type: "object", ...(properties ? { properties } : {}) });
 
@@ -27,6 +30,7 @@ const RESOURCES: Record<string, Record<string, unknown>> = {
   [COUNTER_URI]: { uri: COUNTER_URI, mimeType: "text/html;profile=mcp-app", text: COUNTER_HTML, _meta: { ui: { csp: { connectDomains: [] }, prefersBorder: true } } },
   "ui://fixture-apps/plain.html": { uri: "ui://fixture-apps/plain.html", mimeType: "text/html", text: "<p>plain</p>" },
   "ui://fixture-apps/blob.html": { uri: "ui://fixture-apps/blob.html", mimeType: "text/html;profile=mcp-app", blob: Buffer.from(COUNTER_HTML).toString("base64") },
+  [BIG_URI]: { uri: BIG_URI, mimeType: "text/html;profile=mcp-app", text: "x".repeat(BIG_BYTES) },
 };
 
 export interface FixtureOptions {
