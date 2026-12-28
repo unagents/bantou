@@ -63,7 +63,7 @@ test("buildSystemInstructions: 出力で master-cap-availability の文面が ma
 });
 
 test("describeSystemInstructions: 既定は 6 件（base-spec, role, availability, memory, coordinator, resession の順）。memory・coordinator は条件付きだと title で分かる", () => {
-  assert.deepEqual(describeSystemInstructions().map((d) => `${d.id}@${d.version}`), ["base-spec@1", "master-cap-role@8", "master-cap-availability@2", "memory@1", "coordinator@5", "resession@4"]);
+  assert.deepEqual(describeSystemInstructions().map((d) => `${d.id}@${d.version}`), ["base-spec@1", "master-cap-role@8", "master-cap-availability@2", "memory@1", "coordinator@5", "resession@5"]);
   assert.ok(describeSystemInstructions()[3]!.title.includes("設定がある session だけ"));
   assert.ok(describeSystemInstructions()[4]!.title.includes("統括の MCP の server"));
 });
@@ -161,7 +161,7 @@ test("基盤仕様: 3 層共通の md は server の指示文の元と同じ内�
 
 test("resession v2: session_resession が付く session（resession: true）だけに付く。最初の入力の本文を読む一本化で、memory の有無で文が変わらず、handoff を引かせない", async () => {
   const { RESESSION_USAGE } = await import("../src/system-instructions.js");
-  assert.equal(partLabel(RESESSION_USAGE), "resession@4");
+  assert.equal(partLabel(RESESSION_USAGE), "resession@5");
   assert.ok(!applicableParts({ session: "s" }).includes(RESESSION_USAGE));
   assert.ok(applicableParts({ session: "s", resession: true }).includes(RESESSION_USAGE));
   const t = RESESSION_USAGE.text({ session: "s", resession: true, memory: true });

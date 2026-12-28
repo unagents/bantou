@@ -48,6 +48,7 @@ import { SessionModelError, resolveExplicit, describeStored, launchRefusal, pinS
 import { INPUT_LOCKED_SLEEP_REASON, restartBlockReason } from "./restart-safety.js";
 import { REPO_DIR, type ProjectRepository, type RepoConnections, type RepoLayout, type RepositoryChoice } from "./project-repo/contract.js";
 import { sessionCwd } from "./project-repo/cwd.js";
+import { MIGRATED_REPOSITORY, prepareRepositoryMigration, type RepositoryMigration } from "./project-repo/migrate.js";
 import { createRepoLayout, type RepoLayoutTools } from "./project-repo/layout.js";
 import { planRepository } from "./project-repo/provision.js";
 
@@ -122,6 +123,12 @@ export interface SavedSession {
    * 無い記録 = この仕組みの前の session（起点は今まで通り path。移行は #228）。前の版は未知の項目として保持するだけ。
    */
   repository?: ProjectRepository;
+  /**
+   * 既存の session を新しい配置へ移す途中の状態（#228。project-repo/migrate.ts）。repository の無い記録にだけ在る。
+   * prepared = <path>/repo は用意済みで、起点はまだ path（次のリセッション・引継ぎつきの起床で替える）。blocked = 用意できなかった（reason）。
+   * center の起動のたびに確かめ直す。前の版は未知の項目として保持するだけ。
+   */
+  repositoryMigration?: RepositoryMigration;
 }
 
 /** スリープの引継ぎの参照。stored = memory は外部記憶（id で読む）、file は center の引継ぎの file（session ごと。id 一致を確かめて読む）。 */
@@ -132,6 +139,8 @@ export interface SleepHandoffRef {
   session?: string;
   /** 真 = agent が書いた引継ぎでなく、center が履歴から作った代替。起こす時の最初の発言に、その旨の 1 文が入る。 */
   fallback?: true;
+  /** 真 = 起点を新しい配置へ替えた起動で渡す引継ぎ（#228）。渡す時の最初の指示に、旧環境の後始末の指示を足す。渡し終えると参照ごと消える。 */
+  migration?: true;
 }
 
 export interface SessionInfo {
@@ -192,6 +201,8 @@ export interface SessionInfo {
   capabilities: AgentCapabilities | null;
   /** プロジェクトのリポジトリの定義。null = この仕組みの前の session（起点は path そのまま）。在る時の起点は <path>/repo。 */
   repository?: ProjectRepository | null;
+  /** 新しい配置への移行の途中の状態（#228）。null = 途中でない（移行済み・新しい session・config 由来）。prepared = 用意済みで切り替え待ち、blocked = 用意できず旧い配置のまま（reason に理由）。 */
+  repositoryMigration?: RepositoryMigration | null;
 }
 
 /** 作成の口が受ける、リポジトリの選び方（contract.ts の RepositoryChoice と同じ形）。 */
@@ -411,6 +422,8 @@ export function createSessionManager(opts: {
   legacyMcp?: LegacyCtx;
   /** プロジェクトのリポジトリの置き場を作る物（省略時は本物の git。test 用に差し替える）。hasRemote・repairMoved（契約の外の手入れ）は、在れば使い、無ければ本物の git。 */
   repoLayout?: RepoLayout & Partial<Pick<RepoLayoutTools, "hasRemote" | "repairMoved">>;
+  /** 既存の session の移行（#228）で、center の起動の時に 1 件の置き場の用意を待つ上限（ms）。省略時は migrate.ts の既定。過ぎた記録は blocked にして起動を進める。 */
+  repoMigrationTimeoutMs?: number;
   /** リポジトリの接続の台帳（GitHub・Gitea。#225・#226）。省略時は、接続の要る選び方（existing・new）を no_connection で断る。 */
   repoConnections?: RepoConnections;
   log: Logger;
@@ -1363,6 +1376,7 @@ export function createSessionManager(opts: {
     agentOptions: optionValuesOf(saved.get(s.project)),
     capabilities: agentAvailability(agentOf(saved.get(s.project)?.agent)).capabilities ?? defaultCapabilities(),
     repository: saved.get(s.project)?.repository ?? null,
+    repositoryMigration: saved.get(s.project)?.repositoryMigration ?? null,
   });
 
   /** 使えないエージェントの session の一覧用の形（起動していない。理由を lastError に入れる）。 */
@@ -1395,6 +1409,7 @@ export function createSessionManager(opts: {
     agentOptions: optionValuesOf(r),
     capabilities: null,
     repository: r.repository ?? null,
+    repositoryMigration: r.repositoryMigration ?? null,
   });
 
   /** 定義の既定モデルの id（無い = 旧い定義。今までどおり CLI の既定）。 */
@@ -1524,6 +1539,40 @@ export function createSessionManager(opts: {
     };
   };
   const addOpts = (s: SavedSession) => (pinModel(s), { wrapper: true as const, agent: agentOf(s.agent), ...(s.agentConfig ? { agentConfig: s.agentConfig } : {}), ...instrOpt(s.settings, agentIdent(s).agentId), ...namedOpt(s), ...(s.repository ? { cwd: sessionCwd(s) } : {}) });
+  /**
+   * 移行（#228）: 新しい置き場を確かめ直す（無ければ作る。path を変えた・消された時）。用意できなければ記録を blocked にして理由を返す。用意できたら null。
+   */
+  const ensureMigrationRepo = async (rec: SavedSession): Promise<string | null> => {
+    const r = await prepareRepositoryMigration(rec.path, repoLayout);
+    if (r.state === "prepared") return null;
+    rec.repositoryMigration = r;
+    await persist().catch((e) => log(`移行の状態を保存できない: ${rec.name} ${(e as Error).message}`));
+    opts.events?.publish({ reason: "updated", name: rec.name });
+    log(`session の移行を見送る（旧い配置のまま）: ${rec.name} ${r.reason ?? ""}`);
+    return r.reason ?? "新しい置き場を用意できない";
+  };
+  /**
+   * 移行（#228）: 記録と起動の登録の起点を <path>/repo に替える（保存は呼び手）。引継ぎの参照と waking を同じ保存に載せる
+   * （渡る前に center が終わっても、restore が同じ引継ぎで新しい起点に起こし直す）。返すのは元に戻す関数（新しい起点で起動できなかった時）。
+   */
+  const switchToRepo = (rec: SavedSession, handoff: SleepHandoffRef): (() => void) => {
+    const prev = { handoff: rec.sleepHandoff, waking: rec.waking };
+    rec.repository = { layout: MIGRATED_REPOSITORY.layout, ref: { ...MIGRATED_REPOSITORY.ref } };
+    delete rec.repositoryMigration;
+    rec.sleepHandoff = { ...handoff, migration: true };
+    rec.waking = true;
+    supervisor.setCwd?.(rec.name, sessionCwd(rec));
+    return () => {
+      const cur = saved.get(rec.name) ?? rec;
+      delete cur.repository;
+      cur.repositoryMigration = { state: "prepared" };
+      if (prev.handoff) cur.sleepHandoff = prev.handoff;
+      else delete cur.sleepHandoff;
+      if (prev.waking === true) cur.waking = true;
+      else delete cur.waking;
+      supervisor.setCwd?.(rec.name, undefined);
+    };
+  };
   /** 元の会話で起こす start の引数（claude は --continue、codex は会話の id を渡す）。 */
   const resumeOpts = (s: Pick<SavedSession, "conversationId">, conversationId: string | undefined = s.conversationId): { resume: true; conversationId?: string } => ({ resume: true, ...(conversationId ? { conversationId } : {}) });
 
@@ -2085,6 +2134,20 @@ export function createSessionManager(opts: {
     const mem = await migrateLegacyMemory(rawCommon, list);
     rawCommon = mem.raw;
     if (halted) return null;
+    // 移行（#228・D11）: repository の無い記録に、session を起こす前に新しい置き場（<path>/repo）を用意する。起点はここでは替えない（旧い配置のまま起こす）。
+    // 用意できない記録は blocked と理由を持つだけで、起動は止めない。状態は起動のたびに置き場から確かめ直すので、ここでは保存しない
+    // （復帰だけで記録の file を書き換えない。次に記録を保存する時に一緒に書かれる）
+    for (const s of [...list, ...agentList]) {
+      if (halted) return null;
+      if (s === null || typeof s !== "object" || s.repository || typeof s.name !== "string" || !SESSION_NAME.test(s.name) || typeof s.path !== "string" || !isAbsolute(s.path)) continue;
+      const before = s.repositoryMigration;
+      const now = await prepareRepositoryMigration(s.path, repoLayout, opts.repoMigrationTimeoutMs);
+      if (before?.state !== now.state || before?.reason !== now.reason) {
+        s.repositoryMigration = now;
+        log(now.state === "prepared" ? `session の移行の用意: 新しい置き場を置いた（起点はまだ替えない）: ${s.name} (${join(s.path, REPO_DIR)})` : `session の移行を見送る（旧い配置のまま）: ${s.name} ${now.reason ?? ""}`);
+      }
+    }
+    if (halted) return null;
     // ---- ここから戻るまで待たない ----
     migStats.n = 0;
     migStats.fresh = 0;
@@ -2547,6 +2610,8 @@ export function createSessionManager(opts: {
               moved = true;
               // git の作業ツリーは絶対 path で繋がるので、移した後に全部の繋ぎを直す（直せなければ下で移動を戻す）
               if (oldRec.repository) await repoLayout.repairMoved(newPath, oldRec.path);
+              // 移行の用意だけ済んだ置き場（#228）も一緒に移るので、繋ぎを直す（直せなくても移動は止めない。切り替える時に確かめ直す）
+              else if (oldRec.repositoryMigration?.state === "prepared") await repoLayout.repairMoved(newPath, oldRec.path).catch((e) => log(`用意済みの置き場の繋ぎを直せない: ${name} ${(e as Error).message}`));
             } else {
               await mkdir(newPath, { recursive: true });
             }
@@ -2629,7 +2694,7 @@ export function createSessionManager(opts: {
             diskAlias.delete(name);
           }
           if (moved) await undo("フォルダの移動を戻す", () => rename(newPath, oldRec.path));
-          if (moved && oldRec.repository) await undo("作業ツリーの繋ぎを戻す", () => repoLayout.repairMoved(oldRec.path, newPath));
+          if (moved && (oldRec.repository || oldRec.repositoryMigration?.state === "prepared")) await undo("作業ツリーの繋ぎを戻す", () => repoLayout.repairMoved(oldRec.path, newPath));
           await undo("元の名前で起動", async () => {
             supervisor.add(toProject(oldRec), addOpts(oldRec));
             if (oldRec.sleeping === true) void notifySleep(name, true);
@@ -2929,11 +2994,14 @@ export function createSessionManager(opts: {
             log(`代替の引継ぎを作れない（引継ぎ無しで起こす）: ${name} ${e instanceof Error ? e.message : String(e)}`);
           }
         }
+        // 移行（#228）: 引継ぎつきの眠りは、この起床で起点を新しい配置へ替える（新しい会話で起きるので、失う会話が無い）。
+        // 引継ぎの無い眠りは旧い配置のまま元の会話で起こす（起きた後に、移行の依頼で移す）。置き場を用意できなければ替えない（blocked）
+        const migrate = !!handoff && !!opts.wakeStartup && !rec.repository && rec.repositoryMigration?.state === "prepared" && (await ensureMigrationRepo(rec)) === null;
         // 引継ぎを取り出して起動の指示にする（身代わりを外す前に。取り出しの間も身代わりが message を預かる。取り出しの上限は memory の読み口が持つ）
         let run: StartupRun | undefined;
         if (handoff && opts.wakeStartup) {
           try {
-            const made = await opts.wakeStartup(name, handoff);
+            const made = await opts.wakeStartup(name, migrate ? { ...handoff, migration: true } : handoff);
             const wakeNo = (wakeNos.get(name) ?? 0) + 1;
             wakeNos.set(name, wakeNo);
             run = {
@@ -2958,13 +3026,17 @@ export function createSessionManager(opts: {
         }
         delete rec.sleeping;
         if (run) rec.waking = true;
+        // 移行（#228）: 起点を替えた記録を、waking・引継ぎの参照と同じ保存に載せる（指示を作れなかった時は替えない）
+        const undoSwitch = migrate && run && handoff ? switchToRepo(rec, handoff) : undefined;
         try {
           await persist();
         } catch (e) {
+          undoSwitch?.();
           rec.sleeping = true;
           delete rec.waking;
           throw new Error(`状態ファイルに保存できない: ${(e as Error).message}`);
         }
+        if (undoSwitch) log(`session の移行: 起点を新しい配置へ替えて起こす: ${name} (${sessionCwd(rec)})`);
         /** 利用者に止められた後の戻し: waking を消し、眠りにも身代わりにも戻さない（止めた印は stop が立てた。引継ぎは残す）。 */
         const backToSleepStopped = async (): Promise<void> => {
           retractRun(run);
@@ -2999,6 +3071,11 @@ export function createSessionManager(opts: {
           if (st.state === "error") throw new Error(st.lastError ?? "起動に失敗");
         } catch (e) {
           plainWakes.delete(name);
+          // 移行（#228）: 新しい起点で起こせなかった。旧い配置に戻す（引継ぎは残る。次に起こす時にもう一度試す）
+          if (undoSwitch) {
+            undoSwitch();
+            log(`session の移行を戻した（新しい起点で起こせなかった。旧い配置のまま）: ${name}`);
+          }
           // 起こせなかった。眠ったままに戻す（フラグと身代わりを元に戻す。引継ぎの参照は記録に残る。身代わりが預かった message を引き継げるように）。止められていれば眠りに戻さない
           if (rec.userStopped !== true) rec.sleeping = true;
           delete rec.waking;
@@ -3080,6 +3157,16 @@ export function createSessionManager(opts: {
     restartFresh: (name, startup) =>
       serial(async () => {
         const rec = savedOrThrow(name);
+        // 移行（#228）: 指示が旧環境の後始末の文つきで作られている時だけ、この起動で起点を新しい配置へ替える。
+        // 止める前に置き場を確かめ直し、用意できなければ止めずに断る（元の会話は動いたまま。記録は blocked）。確かめの間に利用者が止めた時は、下の検査が見る
+        const migrate = startup?.handoff?.migration === true ? startup.handoff : undefined;
+        if (migrate) {
+          const why = rec.repository || rec.repositoryMigration?.state !== "prepared" ? "移行の用意が無い" : await ensureMigrationRepo(rec);
+          if (why !== null) {
+            retractRun(startup);
+            throw new Error(`新しい配置へ移せないので起動し直さない（旧い配置のまま動かす）: ${why}`);
+          }
+        }
         if (rec.sleeping === true) throw new Error(`眠っている session は再起動しない: ${name}`);
         if (rec.userStopped === true) {
           // 利用者が止めた session は起こさない（起こすのは restartSession・明示の start）。起動の準備で積んだ区切りは取り除く
@@ -3116,9 +3203,40 @@ export function createSessionManager(opts: {
           return info(supervisor.status(name));
         }
         let st: RcStatus;
+        /** 移行（#228）で起点を替えた時の、元に戻す関数。 */
+        let undoSwitch: (() => void) | undefined;
         try {
-          st = await startWith(name, {}, startup);
+          let run = startup;
+          if (migrate && startup) {
+            // 起点を替えた記録を、引継ぎの参照・waking と同じ保存に載せてから起動する（渡る前に center が終わっても、restore が同じ引継ぎで新しい起点に起こし直す）
+            undoSwitch = switchToRepo(rec, migrate);
+            await persist();
+            const wakeNo = (wakeNos.get(name) ?? 0) + 1;
+            wakeNos.set(name, wakeNo);
+            run = {
+              ...startup,
+              settle: async (outcome) => {
+                await startup.settle(outcome);
+                // 渡らないまま動かなくなった: 引継ぎを残して眠りに戻す（起床と同じ）。渡った・分からない: 参照を外す（二重に渡さない）
+                if (outcome === "failed") await undelivered(name, wakeNo);
+                else await manager.clearSleepHandoff(name, migrate.id);
+              },
+            };
+            log(`session の移行: 起点を新しい配置へ替えて起動し直す: ${name} (${sessionCwd(rec)})`);
+          }
+          st = await startWith(name, {}, run);
+          // 移行: 投げずに失敗で返る起動（state=error・会話の起動の失敗）も、起点を戻して元の会話で起こし直す
+          if (undoSwitch) {
+            const failed = st.state === "error" ? (st.lastError ?? "起動に失敗") : convFailure(name);
+            if (failed !== undefined) throw new Error(failed);
+          }
         } catch (e) {
+          if (undoSwitch) {
+            // 新しい起点で起動できなかった。記録と起動の登録を旧い配置に戻してから、元の会話で起こし直す（引継ぎは置き場に残る。移行は次のリセッションでもう一度試す）
+            undoSwitch();
+            await persist().catch((pe) => log(`移行の取り消しを保存できない: ${name} ${(pe as Error).message}`));
+            log(`session の移行を戻した（新しい起点で起動できなかった。旧い配置のまま）: ${name}`);
+          }
           // 新しい会話で起動できなかった（startWith が入力の停止を解いている）。止めたままにせず、元の会話（--continue。restore・自動の再起動と同じ起動）で起こし直してから失敗を返す
           log(`session リセッション再起動失敗（元の会話で起動し直す）: ${name} ${(e as Error).message}`);
           if (userStoppedSince(name, stops)) throw e; // 止められた後は元の会話でも起こさない

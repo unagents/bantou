@@ -274,6 +274,9 @@ function rig(fb: { fail?: boolean; real?: boolean; sleepReal?: boolean } = {}) {
     log,
     waitMs: 0,
     conversation: { claudePath: process.execPath, prefixArgs: [FAKE], env: { FAKE_ARGV_OUT: join(dir, "argv.json") } },
+    // この file は代替の引継ぎだけを見る。記録は repository の無い形なので、そのままだと既存の session の移行（#228。引継ぎつきの起床で起点を替え、指示に後始末の文を足す）が重なる。
+    // 移行は project-repo-migrate.test.ts で見るので、ここでは置き場を用意させない（どの記録も blocked = 旧い配置のまま）
+    repoLayout: { exists: async () => false, initLocal: async () => { throw new Error("この test では移行しない"); } } as never,
     namedAgentInfo: (id: string) => (id === "a-cx" ? { kind: "codex", name: "work-codex", isDefault: false } : id === "claude" || id === "codex" ? { kind: id, name: id, isDefault: true } : null),
     namedLaunch: () => undefined,
     fallbackHandoff: async (name: string, reason: string) => {

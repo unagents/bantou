@@ -16,6 +16,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { sessionCwd } from "./project-repo/cwd.js";
+import { migrationAskText, migrationNoteText } from "./project-repo/migrate.js";
 import { digest8 as digest8With, makeEventId as makeEventIdWith, MEMORY_BODY_MAX, redactReason } from "./memory.js";
 import type { SessionInfo, SleepHandoffRef } from "./sessions.js";
 import { DEFAULT_WORDING, type AgentWording } from "./agents/wording.js";
@@ -92,6 +93,8 @@ interface Mark {
   viaNotice?: boolean;
   /** 知らせの道が依頼の文を渡さずに外した（onDropped）。もう会話に入らない。 */
   notDelivered?: boolean;
+  /** 引継ぎは center が履歴から作った代替（移行で、session_resession が付かない種類を起動し直す時）。 */
+  fallback?: true;
 }
 
 /** 印が外れた後も、依頼の文を codex へ渡してしまった時の記録（その turn の session_resession を、依頼の種類で受ける）。 */
@@ -141,6 +144,13 @@ export interface Resessioner {
    * wake の引継ぎ無し・止まっている session の種類替えが使う。保存できなければ投げる。
    */
   makeFallbackHandoff(session: string, reason: string): Promise<SleepHandoffRef>;
+  /**
+   * 新しい配置への移行（#228）の依頼を、動いている session に入れる（投げない）。入れたら asked = true。
+   * requestSleep と同じ判定（印 = スリープ・リセッションの途中、安全確認、確認の画面、作業中）に通る時だけ入れる。通らなければ理由を返す（呼び手が後でもう一度試す）。
+   * session は引継ぎを書いて session_resession で渡す（以後は通常のリセッション。起点は sessions.restartFresh が替える）。
+   * session_resession が付かない種類は、依頼せず center が代替の引継ぎを作って起動し直す。onDropped = 知らせの道が依頼を渡さずに外した。
+   */
+  requestMigration(session: string, o?: { onDropped?: () => void }): Promise<{ asked: boolean; reason?: string }>;
 }
 
 export interface ResessionDeps {
@@ -174,6 +184,8 @@ export interface ResessionDeps {
   startupPending?: (session: string) => boolean;
   /** session の記録を読み終えるまで待つ（SessionManager.whenLoaded。読み終える前の「一覧に無い」で断らない）。 */
   ready?: () => Promise<void>;
+  /** session の添付・発言の記録の置き場（<workspace>/<session>。無ければ undefined）。移行（#228）の後始末の指示で、center の持ち物を挙げるのに使う。 */
+  sessionDir?: (session: string) => string | undefined;
   /** 引継ぎの記録を置く dir（center の状態 dir の下）。 */
   dir: string;
   log: Logger;
@@ -470,14 +482,19 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
    * 引継ぎを取り出して起動の指示を作る（投げない）。取り出せなければ、その事・理由・置き場の文。引数で渡せない長さなら、同じ置き場の文で理由だけ「長すぎて渡せなかった」。
    * 結果（settle）: released = 渡し終えた（deliveredAt・スリープの参照を外す）。unknown = 渡せたか分からない（二重に渡さない為、スリープの参照だけ外す。置き場は残る）。failed = 何もしない（引継ぎは残る。起床なら sessions.wake が眠りに戻す）。
    */
-  const buildStartup = async (session: string, mark: { id: string; stored: "memory" | "file"; session?: string; fallback?: boolean }, kind: "restart" | "wake"): Promise<StartupRun> => {
+  const buildStartup = async (session: string, mark: { id: string; stored: "memory" | "file"; session?: string; fallback?: boolean; migration?: boolean }, kind: "restart" | "wake"): Promise<StartupRun> => {
     // 置き場の鍵は、引継ぎを書いた時の名前（眠ったまま改名した session は今の名前と違う）
     const key = mark.session ?? session;
     let result = await fetchHandoff(key, mark);
     const what = kind === "wake" ? "スリープの起床" : "リセッション";
     if (!result.ok) log(`${what}の引継ぎを取り出せない: session=${session} id=${mark.id} stored=${mark.stored} ${result.reason}`);
     const suffix = deps.firstInputSuffix?.(session);
-    const textOf = (r: Fetched): string => firstInputText({ id: mark.id, stored: mark.stored, session, file: fileOf(key), result: r, kind, ...(mark.fallback ? { fallback: true } : {}) }) + (suffix ? `\n${suffix.text}` : "");
+    // 移行（#228）: 起点を新しい配置へ替える起動は、引継ぎの後ろに旧環境の後始末の指示を足す。
+    // リセッションは記録が prepared の時（restartFresh が替える）、起床は参照に印が在る時（wake が替える・替えた後に渡し直す）
+    const info = deps.info(session);
+    const migrating = info !== undefined && (mark.migration === true || (kind === "restart" && info.repositoryMigration?.state === "prepared"));
+    const note = migrating ? `\n${migrationNoteText({ path: info.path, sessionDir: deps.sessionDir?.(session) })}` : "";
+    const textOf = (r: Fetched): string => firstInputText({ id: mark.id, stored: mark.stored, session, file: fileOf(key), result: r, kind, ...(mark.fallback ? { fallback: true } : {}) }) + note + (suffix ? `\n${suffix.text}` : "");
     let prompt = textOf(result);
     if (!isConv(session) && !canPassPromptAsArg(prompt)) {
       result = { ok: false, reason: "長すぎて渡せなかった" };
@@ -487,6 +504,7 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
     const delivered = result.ok;
     return {
       prompt,
+      handoff: { id: mark.id, stored: mark.stored, ...(mark.session ? { session: mark.session } : {}), ...(mark.fallback ? { fallback: true as const } : {}), ...(migrating ? { migration: true as const } : {}) },
       settle: async (outcome) => {
         if (outcome === "failed") {
           log(`${what}の起動の指示は渡らなかった（引継ぎは残す）: session=${session} id=${mark.id}`);
@@ -714,6 +732,50 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
     },
 
     makeFallbackHandoff: (session, reason) => makeFallback(session, reason),
+
+    async requestMigration(session, o) {
+      const no = (reason: string): { asked: false; reason: string } => ({ asked: false, reason });
+      try {
+        if (deps.ready) await deps.ready();
+        const s = deps.info(session);
+        if (!s || s.source !== "session") return no("対象の session でない");
+        expireAsking(session);
+        const cur = marks.get(session);
+        if ((cur && !isStale(cur)) || fallbackRunning.has(session)) return no("リセッション・スリープの途中");
+        try {
+          check(session, false);
+        } catch (e) {
+          return no(e instanceof Error ? e.message : String(e));
+        }
+        if (deps.startupPending?.(session)) return no(INPUT_LOCKED_REASON);
+        if (s.activity !== "idle" || s.background.subagents > 0 || s.background.tasks > 0) return no(`待機中でない（activity=${s.activity}）`);
+        // 引継ぎを書けない種類（session_resession が付かない）: 依頼せず、center が履歴から作った代替の引継ぎで起動し直す
+        if (wordingFor(s.agent).noResession === true) {
+          // 裏の作業の数が分からない時は、止めて起動し直さない（スリープの依頼と同じ）
+          if (s.backgroundKnown === false) return no("裏の作業が在るか分からない");
+          fallbackRunning.add(session);
+          try {
+            const ref = await makeFallback(session, "新しい配置への移行（この agent には session_resession が付かない）");
+            const after = deps.info(session);
+            if (after === undefined || after.sleeping || marks.has(session)) return no("代替の引継ぎを作る間に状況が変わった");
+            const mark: Mark = { kind: "restart", id: ref.id, stored: ref.stored, phase: "restarting", since: now(), fallback: true };
+            marks.set(session, mark);
+            stopping(session, true);
+            await run(session, mark);
+            return { asked: true };
+          } finally {
+            fallbackRunning.delete(session);
+          }
+        }
+        const text = migrationAskText(s.path, wordingFor(s.agent));
+        // 身代わりが messenger を受ける部品は、知らせと同じ道で会話へ入れる（スリープの依頼と同じ）
+        if (!isConv(session) && s.capabilities?.messenger === "stand-in" && deps.notify?.(session, text, { ttlMs: ASKING_STALE_MS, onDropped: () => o?.onDropped?.() })) return { asked: true };
+        await pasteInput(session, text);
+        return { asked: true };
+      } catch (e) {
+        return no(e instanceof Error ? e.message : String(e));
+      }
+    },
 
     async prepareWake(session, handoff) {
       // 会話の session の区切り（divider reason=wake）は、起こす起動（sessions の Proxy の start）が hub に 1 つ入れる

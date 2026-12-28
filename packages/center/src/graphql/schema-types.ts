@@ -120,6 +120,14 @@ export const typeDefs = /* GraphQL */ `
     capabilities: AgentCapabilities
     """ プロジェクトのリポジトリの定義。null = この仕組みの前の session（起点は path そのまま）。在る時の起点（cap の cwd）は <path>/repo。 """
     repository: ProjectRepository
+    """ 新しい配置への移行の途中の状態（#228）。null = 途中でない（移行済み・新しい session・config 由来）。 """
+    repositoryMigration: RepositoryMigration
+  }
+
+  """ 既存の session を新しい配置（<path>/repo）へ移す途中の状態。state = prepared（置き場は用意済み。次のリセッション・引継ぎつきの起床で起点を替える）/ blocked（用意できず、旧い配置のまま動く。reason に理由）。 """
+  type RepositoryMigration {
+    state: String!
+    reason: String
   }
 
   """ プロジェクトのリポジトリの定義（1 プロジェクトに 1 つ）。layout = 配置の版（今は 1）。 """
