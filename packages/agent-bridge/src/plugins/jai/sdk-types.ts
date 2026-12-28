@@ -23,6 +23,8 @@ export type JaiStartOptions = {
   subagents?: Record<string, never>;
   /** 続きにする会話の id。 */
   resume?: string;
+  /** SDK の許可の mode。無指定は SDK の既定（ask）。 */
+  mode?: "ask" | "auto" | "readOnly";
 };
 
 /** 道具の許可の答え。 */

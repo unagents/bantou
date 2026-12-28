@@ -96,7 +96,7 @@ test("start の項目が橋に渡る（MCP は stdio と http。sse は付けな
   // addon（JAI_ADDON_PATH）は test の環境で変わるので比べない
   const firstParams = { ...t.params()[0]! };
   delete firstParams.addon;
-  assert.deepEqual(firstParams, { agent: "ag-1", model: "jai-a", project: "p1", resume: null, systemPrompt: "inst", instructions: null, cwd: process.cwd(), mcp: ["local", "remote"], mcpServers: { local: { command: "node", args: ["x"] }, remote: { type: "http", url: "http://x" } }, builtinTools: true, toolRuns: 0 });
+  assert.deepEqual(firstParams, { agent: "ag-1", model: "jai-a", project: "p1", resume: null, systemPrompt: "inst", instructions: null, cwd: process.cwd(), mcp: ["local", "remote"], mcpServers: { local: { command: "node", args: ["x"] }, remote: { type: "http", url: "http://x" } }, builtinTools: true, mode: null, toolRuns: 0 });
   await until(() => t.s.state === "ready");
   assert.deepEqual(await t.s.setModel("jai-b"), { ok: true, response: { model: "jai-b" } });
   const mode = await t.s.setPermissionMode("default");
@@ -377,4 +377,15 @@ test("使用量の知らせは onUsage だけに渡し、会話の hub には入
   await until(() => got.length === 2);
   assert.deepEqual(got, [{ measured: true, usedTokens: 12440, runModel: null, runAgeMs: 1 }, { measured: false, runModel: null, runAgeMs: 1 }]);
   assert.ok(!t.events().some((e) => e.kind === "context"));
+});
+
+test("permissionMode が auto の時だけ SDK の options へ mode auto を渡す（bypassPermissions・default は渡さない）", async () => {
+  for (const [permissionMode, want] of [["auto", "auto"], ["bypassPermissions", null], ["default", null]] as const) {
+    const t = setup({ permissionMode });
+    assert.deepEqual(await t.s.start(), { ok: true });
+    t.s.send("params");
+    await until(() => t.params().length === 1);
+    assert.equal(t.params()[0]!.mode, want);
+    await t.s.stop();
+  }
 });

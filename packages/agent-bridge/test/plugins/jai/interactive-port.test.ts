@@ -391,3 +391,14 @@ for (const [label, fail] of [
     await t.h.close();
   });
 }
+
+test("permissionPolicy の mode が auto の時だけ SDK の options へ mode auto を渡す（bypassPermissions・default は渡さない）", async () => {
+  for (const [mode, want] of [["auto", "auto"], ["bypassPermissions", null], ["default", null]] as const) {
+    const t = start({ permissionPolicy: { mode } });
+    await t.until((e) => e.kind === "status" && e.state === "idle");
+    await t.h.send({ text: "params" });
+    const b = JSON.parse((await t.until((e) => e.kind === "assistant_block" && e.block === "text") as { text: string }).text);
+    assert.equal(b.mode, want);
+    await t.h.close();
+  }
+});

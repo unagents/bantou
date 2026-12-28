@@ -89,6 +89,11 @@ describe("jai plugin", () => {
     assert.equal(reached, 0);
     assert.equal(end(evs).result.finalText, "denied worker run: approval is not available");
   });
+  test("worker: permissionPolicy の mode が auto でも SDK の options へ mode を渡さない", async () => {
+    const { inst } = mk();
+    const evs = await all(begin(inst, req({ permissionPolicy: { mode: "auto" }, input: { text: "params" } }), sig()));
+    assert.equal(JSON.parse(end(evs).result.finalText as string).mode, null);
+  });
   test("worker: 許可は permissionPolicy に明示した MCP の道具だけ（境目が 1 通りに読める名前だけ・拒否が先・他は断る）", () => {
     const t = "mcp__bantou__bash";
     const S = ["bantou", "bt_stdio"];

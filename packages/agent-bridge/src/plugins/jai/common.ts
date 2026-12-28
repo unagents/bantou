@@ -113,7 +113,7 @@ export function jaiStdioMcp(defs: McpServerDef[] | undefined, env: Record<string
   return { servers, dropped, unresolved };
 }
 
-export type SessionWiring = Pick<JaiSessionOptions, "emit" | "onProcess" | "onFail" | "onStateChange" | "onTurnStart" | "onSessionId" | "onChildExit" | "onUsage" | "maxRestarts" | "onAsksCancelled"> & { decide: JaiSessionOptions["decide"]; instructions?: string };
+export type SessionWiring = Pick<JaiSessionOptions, "emit" | "onProcess" | "onFail" | "onStateChange" | "onTurnStart" | "onSessionId" | "onChildExit" | "onUsage" | "maxRestarts" | "onAsksCancelled"> & { decide: JaiSessionOptions["decide"]; instructions?: string; mode?: "ask" | "auto" | "readOnly" };
 
 export function makeSession(deps: JaiRunDeps, req: RunRequest, w: SessionWiring): JaiSession {
   const env = { ...deps.launch.env, ...req.env };
@@ -141,6 +141,8 @@ export function makeSession(deps: JaiRunDeps, req: RunRequest, w: SessionWiring)
           builtinTools: true,
           mcpServers: servers,
           subagents: {},
+          // 呼び手が渡した時だけ SDK へ渡す（無指定は SDK の既定 = Ask）
+          ...(w.mode ? { mode: w.mode } : {}),
         },
         notices,
       };

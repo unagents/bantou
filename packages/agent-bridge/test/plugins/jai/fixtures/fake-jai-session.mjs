@@ -110,7 +110,7 @@ function input(p) {
   if (text === "limit") return endRun({ type: "run.limitReached", limit: "turns" });
   if (text === "params") {
     const c = started ?? {};
-    const body = JSON.stringify({ agent: c.agent ?? null, model: model ?? null, project: c.project ?? null, resume: c.resume ?? null, systemPrompt: c.systemPrompt ?? null, instructions: c.instructions ?? null, cwd: c.cwd ?? null, mcp: Object.keys(c.mcpServers ?? {}), mcpServers: c.mcpServers ?? {}, builtinTools: c.builtinTools ?? null, addon: process.env.JAI_ADDON_PATH ?? null, toolRuns });
+    const body = JSON.stringify({ agent: c.agent ?? null, model: model ?? null, project: c.project ?? null, resume: c.resume ?? null, systemPrompt: c.systemPrompt ?? null, instructions: c.instructions ?? null, cwd: c.cwd ?? null, mcp: Object.keys(c.mcpServers ?? {}), mcpServers: c.mcpServers ?? {}, builtinTools: c.builtinTools ?? null, mode: c.mode ?? null, addon: process.env.JAI_ADDON_PATH ?? null, toolRuns });
     say(body);
     return complete(body);
   }

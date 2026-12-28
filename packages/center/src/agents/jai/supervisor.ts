@@ -248,6 +248,8 @@ export function createJaiConversationSupervisor(o: JaiConversationSupervisorOpti
         builtinTools: true,
         mcpServers: servers,
         subagents: {},
+        // 明示の auto の時だけ SDK の mode auto を渡す（bypassPermissions は decide の allow のまま）
+        ...(o.permissionMode === "auto" ? { mode: "auto" as const } : {}),
       },
       notices,
     };
