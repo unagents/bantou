@@ -136,7 +136,7 @@ test("createRepo: org に作る（name と private を送る）", async () => {
   assert.equal(gh.requests[0]!.method, "POST");
   assert.equal(gh.requests[0]!.url, "https://api.github.com/orgs/acme/repos");
   assert.deepEqual(JSON.parse(gh.requests[0]!.body!), { name: "new-repo", private: true });
-  assert.deepEqual(repo, { owner: "acme", name: "new-repo", private: true, defaultBranch: "main" });
+  assert.deepEqual(repo, { owner: "acme", name: "new-repo", private: true, defaultBranch: null });
 });
 
 test("createRepo: 接続の org でない owner は forbidden（GitHub を呼ばない）", async () => {

@@ -119,7 +119,8 @@ export function createGithubProvider(options: GithubProviderOptions): RepoProvid
         }
         const repo = toRemoteRepo(body as RawRepo | null);
         if (!repo) throw new RepoError("failed", `${what}: GitHub の応答の形が想定と違う`);
-        return repo;
+        // 作った直後は空。GitHub は default_branch に既定の名前を返すが、契約は「空のリポジトリは null」
+        return { ...repo, defaultBranch: null };
       });
     },
 
