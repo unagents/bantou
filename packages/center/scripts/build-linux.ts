@@ -1,9 +1,8 @@
 /**
  * Linux 向けの固定版 center（単体バイナリ）を作る。macOS の配布（packages/desktop/scripts/build-sidecar.ts）とは別の入口で、そちらは変えない。
- * 使い方: bun scripts/build-linux.ts [--arch x64|arm64|all] [--outdir <dir>] [--baseline]
+ * 使い方: bun scripts/build-linux.ts [--arch x64|arm64|all] [--outdir <dir>]
  *   --arch      既定 all（x64 と arm64）
  *   --outdir    既定 packages/center/dist-bin/linux（git 管理外）
- *   --baseline  x64 を AVX2 の無い CPU 向け（bun-linux-x64-baseline）で作る
  * 出力: bantou-center-<app の版>-linux-<arch>、SHA256SUMS、manifest.json
  * 版は build-sidecar.ts と同じ契約: packages/desktop/package.json の版を BANTOU_PAIR_APP_VERSION、
  * packages/server/package.json の版を BANTOU_PAIR_SERVER_VERSION として `bun build --compile --env=BANTOU_PAIR_*` で埋め込む。
@@ -24,7 +23,7 @@ const ARCHES = ["x64", "arm64"] as const;
 type Arch = (typeof ARCHES)[number];
 
 function usage(): never {
-  console.error("usage: build-linux.ts [--arch x64|arm64|all] [--outdir <dir>] [--baseline]");
+  console.error("usage: build-linux.ts [--arch x64|arm64|all] [--outdir <dir>]");
   process.exit(2);
 }
 
@@ -55,13 +54,8 @@ function assertEmbedded(file: string, version: string): void {
 function main() {
   let arches: Arch[] = [...ARCHES];
   let outdir = join(centerDir, "dist-bin", "linux");
-  let baseline = false;
   const argv = process.argv.slice(2);
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === "--baseline") {
-      baseline = true;
-      continue;
-    }
     const m = /^(--arch|--outdir)(?:=(.*))?$/.exec(argv[i]!);
     const value = m ? (m[2] ?? argv[++i]) : undefined;
     if (!m || !value) usage();
@@ -85,7 +79,7 @@ function main() {
   mkdirSync(outdir, { recursive: true });
   const files: (UpdateManifestFile & { bunTarget: string })[] = [];
   for (const arch of arches) {
-    const bunTarget = arch === "x64" && baseline ? "bun-linux-x64-baseline" : `bun-linux-${arch}`;
+    const bunTarget = `bun-linux-${arch}`;
     const name = `bantou-center-${version}-linux-${arch}`;
     const dest = join(outdir, name);
     console.log(`Building ${name} (${bunTarget}), app version ${version}, paired server version ${serverVersion}...`);
