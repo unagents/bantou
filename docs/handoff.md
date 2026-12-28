@@ -1593,7 +1593,7 @@ Resume notes for the session developing bantou (compact / session switch).
 - 阻害要因: #202 の PR 217 が親へ統合されていない（sam-http の指示 A により、それまで子 PR へ code を載せない）。sam-http からの統合の連絡と `tsc` の件の方針を待っている。
 - 再開の手順: 追記 9 の「再開の手順」と同じ。
 
-### 追記 11: `build-linux.ts` の tsc を center の依存から解決（2026-12-28、追記 10 の後。この節が #204 の最新）
+### 追記 11: `build-linux.ts` の tsc を center の依存から解決（2026-12-28、追記 10 の後。古い状態。下の「追記 12」が #204 の最新）
 
 - 対象: 合成 worktree `.scratch/bpc-204-compose/wt2`（detached HEAD）。手元 commit `324d01e4`（親は `b11519ac`、push していない）。
 - sam-http の指示（2026-12-28T09:13Z）: Mac の cross build は予備の証拠で、正式な Linux build は #203 だけ。Mac での追加 build はしない。tsc の PATH の件は `build-linux.ts` 側で既存 workspace の依存の実行を明示し、最小の修正にする。#202 と共通の write-set は親への統合の後。
@@ -1612,3 +1612,24 @@ Resume notes for the session developing bantou (compact / session switch).
 - 阻害要因: #202 の PR 217 が親へ統合されていない（それまで子 PR へ code を載せない）。
 - 再開の手順: sam-http から #202 の統合の連絡が来たら、`wt2` の commit（`380542bc`・`b11519ac`・`324d01e4`）を統合後の親の上へ載せ直して #204 の枝へ push する。その前の経緯は追記 9・追記 8 の「再開の手順」を見る。
 - 補足（追記 11 の後、2026-12-28）: worktree `wt-204` に未追跡の `packages/center/src/update-verify.ts`（2026-12-28 17:10 の日付、4477 バイト）が残っている。中身は `wt2` の `380542bc`・`b11519ac`・`324d01e4` の同名 file と一致する（blob `72202a6d`）。この枝の追跡済み file からの import は無い。誰が置いたかは未確認。消していない。`wt2` の commit をこの枝へ載せ直すとき、未追跡 file の上書きで止まる場合は、中身が blob `72202a6d` と一致することを `git hash-object` で確かめてから退避して進める。
+
+### 追記 12: PR 217 の merge 担当を sam-http へ確認中（2026-12-28、追記 11 の後。この節が #204 の最新）
+
+- 対象: 枝 `feat/center-update-linux-204`（worktree `wt-204`、PR #218）。この追記で載せたのはこの文書だけ。code は変えていない。親の枝も変えていない。
+- sam-http の連絡（2026-12-28T09:23Z）: #202 の PR 217（`97d6a10e`）は ready。#202 は独立 review 済みで、docs の差分だけを確認した後に親へ統合する。#204 の先行合成 patch を正式な子へ載せ替える。#201／#203 も条件が一致すれば親への合流を進める。
+- 確認できた事実（`gh pr view 217` と `git ls-remote`、2026-12-28）:
+  - PR 217 は OPEN、draft でない、head `97d6a10e`、base `feat/update-center-server-200`、`mergedAt` は null（未 merge）。
+  - 親の枝 `feat/update-center-server-200` の remote 先頭は `ae4e8a55`。
+  - #204 の枝は local・remote とも `95eca920`（この追記の commit の前）。
+  - `wt2` の先頭は `324d01e4`、その親が `b11519ac`、その親が `65c74d23`。どれも push していない。
+- 実施内容: PR 217 の親への merge を誰が実行するか（BP-C か、sam／PAR-A 側か）、BP-C が行う場合の merge 方式、#201／#203 の親合流の担当を、agent-messenger で sam-http へ確認した（pull 1 通と push の短い通知 1 通、返信待ちを登録）。確認依頼には、`2461085f..97d6a10e` の差分は `docs/ops/update-linux-artifacts.md` の 1 file（+45）だけ、`2461085f` への独立再 review は必須の指摘なし・任意 1 点、親の先行 2 commit と PR 217 の file に重なりなし、と書いた。
+- 未実施・未検証:
+  - PR 217 の merge はしていない（担当が文面から確定できず、取り消しにくいため）。#201／#203 の親合流もしていない。
+  - `380542bc`・`b11519ac`・`324d01e4` は PR #218 に未収載。Issue #204 の終了条件は未達。
+  - 追記 11・追記 10 の「未実施・未検証」の項目すべて。
+- 阻害要因: PR 217 が親へ未統合。merge 担当について sam-http の返信が無い（この追記の時点）。
+- 再開の手順:
+  1. `check_messages` で sam-http の返信を読む。
+  2. BP-C が merge する指示なら、`gh pr view 217` で head が `97d6a10e` のままである事を確かめてから、指定の方式で merge する。他が merge するなら、`git ls-remote origin refs/heads/feat/update-center-server-200` が `ae4e8a55` から進むのを待つ。
+  3. 統合後の親の上へ `wt2` の `380542bc`・`b11519ac`・`324d01e4` を載せ直し、center の `tsc --noEmit` と update 系の test を流してから、#204 の枝へ push する。
+  4. 未追跡の `packages/center/src/update-verify.ts` は、載せ直しで同名 file が入る時に衝突するので、中身が blob `72202a6d` と一致する事を確かめてから扱いを決める。
