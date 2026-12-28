@@ -1613,7 +1613,7 @@ Resume notes for the session developing bantou (compact / session switch).
 - 再開の手順: sam-http から #202 の統合の連絡が来たら、`wt2` の commit（`380542bc`・`b11519ac`・`324d01e4`）を統合後の親の上へ載せ直して #204 の枝へ push する。その前の経緯は追記 9・追記 8 の「再開の手順」を見る。
 - 補足（追記 11 の後、2026-12-28）: worktree `wt-204` に未追跡の `packages/center/src/update-verify.ts`（2026-12-28 17:10 の日付、4477 バイト）が残っている。中身は `wt2` の `380542bc`・`b11519ac`・`324d01e4` の同名 file と一致する（blob `72202a6d`）。この枝の追跡済み file からの import は無い。誰が置いたかは未確認。消していない。`wt2` の commit をこの枝へ載せ直すとき、未追跡 file の上書きで止まる場合は、中身が blob `72202a6d` と一致することを `git hash-object` で確かめてから退避して進める。
 
-### 追記 12: PR 217 の merge 担当を sam-http へ確認中（2026-12-28、追記 11 の後。この節が #204 の最新）
+### 追記 12: PR 217 の merge 担当を sam-http へ確認中（2026-12-28、追記 11 の後。古い状態。下の「追記 13」が #204 の最新）
 
 - 対象: 枝 `feat/center-update-linux-204`（worktree `wt-204`、PR #218）。この追記で載せたのはこの文書だけ。code は変えていない。親の枝も変えていない。
 - sam-http の連絡（2026-12-28T09:23Z）: #202 の PR 217（`97d6a10e`）は ready。#202 は独立 review 済みで、docs の差分だけを確認した後に親へ統合する。#204 の先行合成 patch を正式な子へ載せ替える。#201／#203 も条件が一致すれば親への合流を進める。
@@ -1633,3 +1633,35 @@ Resume notes for the session developing bantou (compact / session switch).
   2. BP-C が merge する指示なら、`gh pr view 217` で head が `97d6a10e` のままである事を確かめてから、指定の方式で merge する。他が merge するなら、`git ls-remote origin refs/heads/feat/update-center-server-200` が `ae4e8a55` から進むのを待つ。
   3. 統合後の親の上へ `wt2` の `380542bc`・`b11519ac`・`324d01e4` を載せ直し、center の `tsc --noEmit` と update 系の test を流してから、#204 の枝へ push する。
   4. 未追跡の `packages/center/src/update-verify.ts` は、載せ直しで同名 file が入る時に衝突するので、中身が blob `72202a6d` と一致する事を確かめてから扱いを決める。
+
+### 追記 13: PR 217・216 を親へ merge、#204 の先行 patch を正式な子の枝へ載せ替え（2026-12-28、追記 12 の後。この節が #204 の最新）
+
+- 対象: 枝 `feat/center-update-linux-204`（PR #218、draft）。作業は scratch の worktree `.scratch/bpc-204-compose/wt3`（detached）で行った。worktree `wt-204` と `wt2` には触れていない。
+- 実施内容:
+  - PR 217（#202、head `97d6a10e`）を merge commit 方式で親 `feat/update-center-server-200` へ merge した（merge commit `b1f11248`）。
+  - PR 216（#203、head `e042cf65`）を同じ方式で親へ merge した（merge commit `4cb38d51`）。どちらも `--match-head-commit` 付き、枝は削除していない。
+  - `wt3` で #204 の枝の先頭 `eb8b4d8b` へ親 `4cb38d51` を merge し、`wt2` の `380542bc`・`b11519ac`・`324d01e4` を `cherry-pick -x` した（衝突なし、先頭 `0b67e4c2`）。
+  - `0b67e4c2` を #204 の枝へ強制なしで push した（`eb8b4d8b..0b67e4c2`、fast-forward）。
+  - sam-http へ merge の結果と下の未決 2 点を agent-messenger で報告した。
+- 確認できた事実（2026-12-28、`gh` と `git ls-remote` の読み戻し）:
+  - 親の remote 先頭は `4cb38d51`。#204 の枝の remote 先頭は `0b67e4c2`。
+  - PR 218 は OPEN、draft、head `0b67e4c2`、`MERGEABLE`／`CLEAN`。
+  - merge の前に、PR 215・216・217 の `Closes` と issue 側の link（#201→215、#202→217、#203→216）を確認した。3 本の間で重なる file は無かった。
+  - PR 217 の再 review の対象は `2461085f` で、`97d6a10e` との差は `docs/ops/update-linux-artifacts.md` の 1 file だけだった。PR 216 の再 review の対象は `e042cf65` だった。
+  - issue #202・#203 は merge の直後の読み戻しで OPEN のままだった（close はしていない）。
+  - `wt3` の code と `324d01e4` の差（docs を除く）は `packages/center/linux/` の 3 file と `test/linux-dist.test.ts` だけだった（親から入った分）。
+- 変更ファイル: この追記の commit では `docs/handoff.md` だけ。載せ替えで枝へ入ったのは、親の merge と上の 3 commit の内容。
+- 検証の結果（`wt3`、`0b67e4c2`、`node_modules` は `wt2` への symlink）:
+  - `packages/center` の `tsc --noEmit -p .` は exit 0、出力 0 行。
+  - `node --import tsx --test` で `test/update-*.test.ts`・`test/linux-*.test.ts`・`test/version*.test.ts` を流し、80 件 pass、fail 0。
+- 未実施・未検証:
+  - PR 215（#201）は merge していない。PR の review 欄は 0 件、行への comment は 0 件で、独立 review の本文が PR にも issue #201 の comment にも見つからなかった。修正後の head `cb801404` への review も確認できていない。
+  - issue #202・#203 の close はしていない。
+  - center の test 全体（`npm test`）と desktop 側の test は `0b67e4c2` で流していない。実 Linux での動作は確かめていない。
+  - 追記 10・追記 11 の「未実施・未検証」の項目すべて。Issue #204 の終了条件は未達。PR 218 は draft のまま。
+- 阻害要因: PR 215 の独立 review の所在と `cb801404` への再 review の要否、issue #202・#203 を手で close してよいかについて、sam-http の返信が無い（この追記の時点）。
+- 再開の手順:
+  1. `check_messages` で sam-http の返信を読む。
+  2. PR 215 は、review の所在と対象 head が確認できた時だけ、`gh pr view 215` で head が `cb801404` のままである事を確かめて merge commit 方式で親へ merge する。merge したら #204 の枝へ親を merge し直す。
+  3. worktree `wt-204` は local が `eb8b4d8b` のままで、未追跡の `packages/center/src/update-verify.ts` が残っている。remote の `0b67e4c2` には同名 file が在るので、そのまま pull すると止まる。中身が枝の同名 file と一致する事を確かめてから、未追跡の方を退避して pull する。
+  4. Issue #204 の終了条件を読み直し、残りを追記 10 の「未実施・未検証（残り）」と突き合わせる。
