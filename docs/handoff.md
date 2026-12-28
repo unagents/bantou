@@ -1611,3 +1611,4 @@ Resume notes for the session developing bantou (compact / session switch).
   - 追記 10 の「未実施・未検証（残り）」の項目すべて。`324d01e4`・`b11519ac`・`380542bc` は PR #218 に未収載。Issue #204 の終了条件は未達。
 - 阻害要因: #202 の PR 217 が親へ統合されていない（それまで子 PR へ code を載せない）。
 - 再開の手順: sam-http から #202 の統合の連絡が来たら、`wt2` の commit（`380542bc`・`b11519ac`・`324d01e4`）を統合後の親の上へ載せ直して #204 の枝へ push する。その前の経緯は追記 9・追記 8 の「再開の手順」を見る。
+- 補足（追記 11 の後、2026-12-28）: worktree `wt-204` に未追跡の `packages/center/src/update-verify.ts`（2026-12-28 17:10 の日付、4477 バイト）が残っている。中身は `wt2` の `380542bc`・`b11519ac`・`324d01e4` の同名 file と一致する（blob `72202a6d`）。この枝の追跡済み file からの import は無い。誰が置いたかは未確認。消していない。`wt2` の commit をこの枝へ載せ直すとき、未追跡 file の上書きで止まる場合は、中身が blob `72202a6d` と一致することを `git hash-object` で確かめてから退避して進める。
