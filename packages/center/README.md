@@ -440,6 +440,7 @@ npm run build:bin -- --target=bun-darwin-arm64 --outfile dist-bin/bantou-center-
 
 - `--target`: `bun-darwin-arm64` / `bun-darwin-x64` / `bun-linux-x64` など bun の compile target。
 - `--outfile`: 既定は `dist-bin/bantou-center`。`dist-bin` は git 管理外。
+- Linux へ配る固定版（x64・arm64、`SHA256SUMS`・`manifest.json` 付き）は `npm run build:linux`。systemd の unit・更新・復旧は `docs/ops/center-linux.md`。
 - 実行: `./dist-bin/bantou-center --transport http --port 7910 --config <path>`。
 - バイナリ内では package.json を読めないため、MCP の server version は `0.0.0` になる。
 - JAI の SDK（非公開）は依存にも binary・app にも入らない。各 host が `node packages/agent-bridge/scripts/jai/sdk.mjs` で置き場（`${XDG_DATA_HOME:-~/.local/share}/bantou/jai-sdk/<版>/`）へ置いた SDK を、実行の時に実行子の中だけで読む。無い host では JAI だけが理由つきで選べない（`docs/ops/release.md` の 1.4 節）。

@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   findJaiAddon, jaiAddonName, jaiAddonVersion, jaiChildEnv, jaiDataRoot, jaiPlaceState, jaiSdkDir, jaiSdkVersion, readJaiModels, resolveJai,
@@ -165,4 +166,22 @@ test("SDK: モデルの一覧は、使う SDK の dir から読む（JAI_SDK_DIR
   assert.deepEqual(readJaiModels(setup({ files, env: { JAI_SDK_DIR: "/o" } })), { mark: "o" });
   assert.deepEqual(readJaiModels(setup({ files: { ...placedFiles(), [join(ROOT, V, "models.json")]: JSON.stringify({ mark: "data" }) } })), { mark: "data" });
   assert.equal(readJaiModels(setup({ files: { "/o/dist/index.js": "" }, env: { JAI_SDK_DIR: "/o" } })), null);
+});
+
+test("SDK: Release の tag は固定 file の tag、無ければ v<version>。不正な tag は断る。資産の名前は tag で変わらない", async () => {
+  const mod = (await import(new URL("../../../scripts/jai/sdk.mjs", import.meta.url).href)) as {
+    readLock: (file: string) => { package: string; version: string; tag?: string };
+    releaseOf: (lock: { package: string; version: string; tag?: string }) => { tag: string; asset: string };
+  };
+  const { tag: _tag, ...base } = JSON.parse(readFileSync(new URL("../../../scripts/jai/sdk.lock.json", import.meta.url), "utf8")) as { version: string; tag?: string };
+  const dir = mkdtempSync(join(tmpdir(), "jai-lock-"));
+  try {
+    const lockOf = (extra: Record<string, unknown> = {}) => { const f = join(dir, "sdk.lock.json"); writeFileSync(f, JSON.stringify({ ...base, ...extra })); return mod.readLock(f); };
+    assert.equal(mod.releaseOf(lockOf()).tag, `v${base.version}`);
+    assert.equal("tag" in lockOf(), false);
+    assert.equal(mod.releaseOf(lockOf({ tag: `sdk-v${base.version}` })).tag, `sdk-v${base.version}`);
+    assert.equal(mod.releaseOf(lockOf({ tag: `v${base.version}` })).tag, `v${base.version}`);
+    assert.equal(mod.releaseOf(lockOf({ tag: `sdk-v${base.version}` })).asset, `jai-tools-agent-sdk-${base.version}.tgz`);
+    for (const bad of ["", "-x", "a b", "a/b", "../x", "latest", "sdk-v0.0.0", "v0.0.0", base.version, `sdk-${base.version}`, `sdk-v${base.version}-x`, 1, null]) assert.throws(() => lockOf({ tag: bad }), `tag ${JSON.stringify(bad)}`);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

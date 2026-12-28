@@ -19,6 +19,13 @@ export function jaiCatalogNow(deps?: JaiSdkDeps): ModelCatalog | null {
   try { return jaiCatalogFrom(readJaiModels(deps)); } catch { return null; }
 }
 
+/**
+ * 固定した版の SDK（sdk.ts の JAI_SDK_PINNED_VERSION）が、組込みの Project の鍵を持ち得るか。版の固定を替える時に一緒に替える。
+ * SDK には組込みの鍵の有無を問う口が無い（上流の docs/builtin-project-key.md 2 節）。true の時、外部の鍵がどこにも無い host では probe は決めつけず、起動の時の SDK の判定に任せる。
+ * 0.2.0 は組込みの鍵を持たない（false）。0.10.1 は持ち得る（true）。
+ */
+export const JAI_SDK_BUILTIN_KEY = true;
+
 /** Project の鍵の在りか（SDK 0.2.0 の読み順の上から）。 */
 export type JaiProjectKeyPlace = "env" | "project_file" | "legacy_profile";
 
@@ -94,6 +101,16 @@ function legacyHasDuplicate(text: string): boolean {
  * project.json の中身（JSON の形・apiKey）は見ない。そこは起動の時の SDK の error に任せる。
  */
 export async function jaiProjectKeyState(env: Record<string, string | undefined>, fs: Pick<HostFs, "exists" | "readFile" | "mode">): Promise<JaiProjectKeyPlace | JaiProjectKeyProblem | null> {
+  const d = await jaiProjectKeyDetail(env, fs);
+  return d === "absent" ? null : d;
+}
+
+/**
+ * jaiProjectKeyState に加えて、鍵が無い時の 2 つを分ける。
+ * "absent" = 外部の鍵がどこにも無い（env が無い・project.json が無い・旧設定の file が無いか profile `jai` が無いか production で apiKey が空）。組込みの鍵を持つ SDK は、この時だけ組込みの鍵へ進む。
+ * null = SDK が組込みの鍵へ進まずに止まる（旧 profile が production でない・旧設定を読めない・JSON や形が崩れている）。上流の docs/builtin-project-key.md 2 節の規則。
+ */
+export async function jaiProjectKeyDetail(env: Record<string, string | undefined>, fs: Pick<HostFs, "exists" | "readFile" | "mode">): Promise<JaiProjectKeyPlace | JaiProjectKeyProblem | "absent" | null> {
   const fromEnv = env.JAI_PROJECT_API_KEY;
   if (fromEnv !== undefined) {
     const key = fromEnv.replace(EDGE_WS, "");
@@ -109,7 +126,7 @@ export async function jaiProjectKeyState(env: Record<string, string | undefined>
     }
     const home = env.HOME || homedir();
     const legacy = join(env.XDG_CONFIG_HOME || join(home, ".config"), "jai-studio", "config.json");
-    if (!(await fs.exists(legacy))) return null;
+    if (!(await fs.exists(legacy))) return "absent";
     const text = await fs.readFile(legacy);
     // 不正な UTF-8 の file は上流の fs::read_to_string が断る（InvalidData。実測）。HostFs の readFile は文字列しか返さず、node の "utf8" は不正な byte を U+FFFD に置き換えて通すので、
     // text に U+FFFD が在れば断る（安全側。字としての U+FFFD を含む正しい UTF-8 の file もここでは区別できないので断る。escape で書いた U+FFFD は置換ではないので見ない）
@@ -129,8 +146,9 @@ export async function jaiProjectKeyState(env: Record<string, string | undefined>
       if (lone(p.env) || lone(p.apiKey) || Object.keys(p).some(lone)) return null;
     }
     const jai = profiles.jai;
-    if (!isRec(jai) || jai.env !== "production") return null;
-    return typeof jai.apiKey === "string" && jai.apiKey.replace(EDGE_WS, "") !== "" ? "legacy_profile" : null;
+    if (!isRec(jai)) return jai === undefined ? "absent" : null;
+    if (jai.env !== "production") return null;
+    return typeof jai.apiKey === "string" && jai.apiKey.replace(EDGE_WS, "") !== "" ? "legacy_profile" : "absent";
   } catch { return null; }
 }
 
@@ -140,6 +158,8 @@ export type CreateJaiPluginOptions = {
   launch: JaiSessionLaunch;
   /** null = 一覧が無い（選べない。probe の使える・使えないには関わらない）。関数なら plugin を作る時に呼ぶ（`() => jaiCatalogNow(sdk)`）。 */
   catalog: ModelCatalog | null | (() => ModelCatalog | null);
+  /** SDK が組込みの Project の鍵を持ち得るか（既定 JAI_SDK_BUILTIN_KEY）。test 用の差し替え。 */
+  builtinKey?: boolean;
   /** test 用の差し替え。 */
   run?: Partial<Pick<JaiRunDeps, "driverFactory" | "readyTimeoutMs" | "turnStartTimeoutMs">>;
 };
@@ -163,9 +183,10 @@ export function createJaiPlugin(o: CreateJaiPluginOptions): AgentPlugin {
           // 認証: SDK 0.2.0 は Project の鍵だけで話す。鍵の在りかの有無だけを見る（値は取り出さない）。個人の認証の file は見ない・要らない。
           // project.json の中身（JSON の形・apiKey）が崩れている時は、ここで決めつけず、起動の時の error（auth_missing と直し方の文）に任せる。
           // env の鍵の文字と project.json の権限は、値を取り出さずに分かるので、ここで「使えない」と答える（SDK は起動で必ず断る）。
-          const key = await jaiProjectKeyState(host.env, deps.fs);
+          const key = await jaiProjectKeyDetail(host.env, deps.fs);
           if (key === "env_empty" || key === "env_chars" || key === "file_perm") return { available: false, code: "auth_missing", reason: KEY_PROBLEM[key] };
-          if (!key) {
+          // 外部の鍵がどこにも無い時: 組込みの鍵を持ち得る SDK なら決めつけない（有無を問う口が無い。無ければ起動の時に SDK が未設定の error で断る）。
+          if (!key || (key === "absent" && !(o.builtinKey ?? JAI_SDK_BUILTIN_KEY))) {
             return { available: false, code: "auth_missing", reason: "JAI の Project の鍵が無い（JAI_PROJECT_API_KEY か、jai-tui の project.json）" };
           }
           // SDK を後から置いた時の一覧は manifest（登録の時に固まる）より新しい。probe の度に置き場から読み直して返す。

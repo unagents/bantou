@@ -62,6 +62,8 @@ export function startInteractive(deps: JaiRunDeps, request: RunRequest, signal: 
   };
   const session = makeSession(deps, request, {
     instructions: request.instructions,
+    // 明示の auto の時だけ SDK の mode auto を渡す（bypassPermissions は下の decide の allow のまま）
+    ...(request.permissionPolicy.mode === "auto" ? { mode: "auto" as const } : {}),
     emit: (outs) => {
       for (const o of outs) {
         const e = toRuntime(o);

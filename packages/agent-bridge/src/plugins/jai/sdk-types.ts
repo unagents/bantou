@@ -4,8 +4,10 @@
  * event の項目は、形の確かめ（event-shape.ts）と読む側（normalizer.ts・supervisor.ts）が使う物だけ。
  */
 
-/** center が SDK に渡す MCP の定義（stdio だけ）。 */
-export type JaiMcpServer = { command: string; args?: string[]; env?: Record<string, string> };
+/** center が SDK に渡す MCP の定義。SDK 0.2.0 の McpStdioServerConfig・McpHttpServerConfig（Streamable HTTP）に合わせる。SSE は SDK が受けない。 */
+export type JaiStdioMcpServer = { type?: "stdio"; command: string; args?: string[]; env?: Record<string, string> };
+export type JaiHttpMcpServer = { type?: "http"; url: string; headers?: Record<string, string> };
+export type JaiMcpServer = JaiStdioMcpServer | JaiHttpMcpServer;
 
 /** 会話を始める時に渡す物のうち、JSON で子 process へ渡せる物。 */
 export type JaiStartOptions = {
@@ -21,6 +23,8 @@ export type JaiStartOptions = {
   subagents?: Record<string, never>;
   /** 続きにする会話の id。 */
   resume?: string;
+  /** SDK の許可の mode。無指定は SDK の既定（ask）。 */
+  mode?: "ask" | "auto" | "readOnly";
 };
 
 /** 道具の許可の答え。 */
