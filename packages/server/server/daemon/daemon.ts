@@ -1,6 +1,5 @@
 import { mkdir } from "node:fs/promises";
 import { hostname, loadavg } from "node:os";
-import { join } from "node:path";
 import { SERVER_VERSION_PATTERN, type MaxParallelState } from "@agent-hand/bantou-protocol";
 import { createAgentHost, type AgentHost } from "../worker/agents";
 import { createCenterAsker, describeCenter, loadCenterBook } from "../stores/centers";
