@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 配布候補のスモーク（.github/workflows/package-smoke.yml と手元で同じ物を流す。説明は docs/ops/ci-package-smoke.md）。
+# 配布候補のスモーク（手元で流す。GitHub Actions の workflow は #213 で廃止。説明は docs/ops/ci-package-smoke.md）。
 #   bash .github/smoke/run.sh server [prepare|pack|install|check|artifact|start]
 #   bash .github/smoke/run.sh macos  [prepare|center-build|center-start|desktop-build|check|desktop-start]
 # 段を省くと順に全部流す。server の置き場は $RUNNER_TEMP か $TMPDIR の下（repo の外）。macos は今の checkout の中で build する。
