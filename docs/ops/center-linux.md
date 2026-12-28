@@ -171,7 +171,8 @@ Go 版 supervisord v0.7.7 arm64 の実物を使い、center の代わりに終�
 - 変えていない物: Server の unit・installer（#201）、`center-update.ts`（#204）、macOS の経路、実機。
 - 検証の結果と未実施は上の 2 節。
 - 決まった事（2026-12-28）: `supervisor/` は `<home>/supervisor` の専用 dir。`CLAUDE_CONFIG_DIR` は雛形に足さない（今の Center の起動環境を保つ）。
-- 残り: 「未検証」の項目（実機を含む）、PR（#203 を閉じる形）。
+- PR: #216（draft、base `feat/update-center-server-200`、`Closes #203`）。作成時点で親に未追従の commit は 0（merge で追従）、`linux-dist.test.ts` は 7 件 pass。Actions は repo で無効のため CI は走っていない。
+- 残り: 「未検証」の項目（実機を含む）、PR #216 の review と draft の解除。
 - 再開の手順: `cd packages/center && node --import tsx --test test/linux-dist.test.ts` → 隔離環境で 1 節を流す → 未検証の項目を埋める。
 
 ### 2026-12-24（旧。#141、PR #142 の配置での記録）
