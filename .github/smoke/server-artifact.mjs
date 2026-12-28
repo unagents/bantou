@@ -98,7 +98,8 @@ await main(async () => {
   const text = readFileSync(bundle, "utf8");
   const flat = text.replace(/\s+/g, "");
   for (const [id, m] of [["claude", claudeModels], ["codex", codexModels]]) {
-    const missing = m.models.filter((x) => !flat.includes(`id:${JSON.stringify(x.id)},label:${JSON.stringify(x.label)},value:${JSON.stringify(x.value)}`)).map((x) => x.id);
+    // flat は空白を全部除いた成果物。探す側も同じ除き方にする（label は "Opus 4.8" のように空白を含む）
+    const missing = m.models.filter((x) => !flat.includes(`id:${JSON.stringify(x.id)},label:${JSON.stringify(x.label)},value:${JSON.stringify(x.value)}`.replace(/\s+/g, ""))).map((x) => x.id);
     assert(missing.length === 0, `モデルの定義（${id} ${m.models.length} 件、source の models.json と同じ）が成果物に在る${missing.length ? `: 無い=${missing.join(",")}` : ""}`);
     assert(new RegExp(`recommendedModelId(\\$\\d+)?=${JSON.stringify(m.recommendedModelId)}`).test(flat), `${id} の既定のモデル（${m.recommendedModelId}）が成果物に在る`);
   }
