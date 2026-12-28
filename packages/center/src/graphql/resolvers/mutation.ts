@@ -10,7 +10,8 @@ import { AGENT_OPTION_MAX_LENGTH, MODEL_MAX_LENGTH, SESSION_NAME, repositoryChoi
 import { RepoError } from "../../project-repo/contract.js";
 import type { GraphqlContext } from "../context.js";
 import { AGENT_GONE, checkExecutable, isKind } from "../../named-agents.js";
-import { namedAgentView } from "./query.js";
+import { namedAgentView, repoFailed } from "./query.js";
+import { RepoError } from "../../project-repo/contract.js";
 import { DefaultAgentError, DefaultModelError } from "../../named-agents.js";
 import { SessionModelError } from "../../session-model.js";
 import { modelForCreate, modelForUpdate } from "../../agent-model-input.js";
@@ -196,6 +197,26 @@ export const mutationResolvers: Record<string, Resolver> = {
     let agent = null;
     if (r.agent) agent = namedAgentView({ ...r.agent, isDefault: false }, services.namedAgentSessions?.(r.agent.id) ?? [], await store.versionOf(r.agent).catch(() => ({ version: null, versionReason: null })), services.agentAuth?.statusOf(r.agent.id), r.agent.method ? r.agent.method.toUpperCase() : null);
     return { ok: r.ok, reason: r.reason, agent };
+  },
+  // Gitea の接続（#226）。password・otp は service の中だけで使う。この resolver は値を log・error・返事に出さない
+  connectGitea: async (_p, args, { services }) => {
+    try {
+      if (!services.repo) throw new RepoError("failed", "リポジトリの接続を扱えない center");
+      const str = (v: unknown): string => (typeof v === "string" ? v : "");
+      const r = await services.repo.connectGitea({ baseUrl: str(args.baseUrl), username: str(args.username), password: str(args.password), ...(typeof args.otp === "string" && args.otp !== "" ? { otp: args.otp } : {}) });
+      return { connection: r.connection, remainingToken: r.remainingToken ?? null, message: r.message ?? null };
+    } catch (e) {
+      throw repoFailed(e);
+    }
+  },
+  disconnectRepoConnection: async (_p, args, { services }) => {
+    try {
+      if (!services.repo) throw new RepoError("failed", "リポジトリの接続を扱えない center");
+      const r = await services.repo.disconnect(String(args.id));
+      return { id: r.id, removed: r.removed, remoteToken: r.remoteToken, tokenName: r.tokenName ?? null, message: r.message ?? null };
+    } catch (e) {
+      throw repoFailed(e);
+    }
   },
   checkAgentExecutable: async (_p, args) => {
     const kind = String(args.kind);

@@ -99,8 +99,9 @@
 > bantouの処理フローの中に閉じた中でのユーザー操作要求は許容。url入れた後に、ユーザー操作必要なのは理解。ブラウザでGItea側で色々準備してtoken貼り付けてみたいにならなければおｋ
 
 - 【確定】Gitea の側での事前の準備と、token の貼り付けはさせない。bantou の流れの中でのユーザーの操作は許す。
-- 【確定】URL の後に、bantou の画面で Gitea の ID・パスワードを入れる。アプリの登録と承認は bantou が続けて行う。
-- 【未検証】この流れが、ブラウザの無い別ホストの center（権限は center に付く）で成り立つか。11 節。
+- 【確定】URL の後に、bantou の画面で Gitea の ID・パスワードを入れる。
+- 【確定・改訂 2026-12-28】その ID・パスワードで、bantou 用の access token を bantou が API で直接作る。Gitea の画面の操作は 0 で、承認の画面は出ない。password は保存しない。当初の決め（アプリの登録と承認を bantou が続けて行う）は、承認に Gitea の画面でのログインが要ると判って（15.2）、利用者がこの形に決め直した。
+- 11 節の懸念（別ホストの center での承認）は、承認の画面を使わないこの形では当たらない。
 
 ## 5. 既存 session の移行（【確定】と【未決】）
 
@@ -134,7 +135,7 @@
 
 1. 付け替えは、明言された向き（ローカル git から、新規作成したリモートへ）だけを対象とする。
 2. 既存 session のフォルダに `repo` という名前が既に在る時は、その session を移さず報告する。
-3. Gitea の ID・パスワードは登録と承認に使うだけで、保存しない。
+3. （確定に変わった。2026-12-28、4.1）Gitea の password は token を作るのに使うだけで、保存しない。
 4. 初回フローでの権限の追加は飛ばせる（飛ばしても「まだ用意しない」で作れる）。
 5. 3.1 の読み（1 session = 1 プロジェクト、PM は 1 本）。
 
@@ -247,3 +248,61 @@
 - 接続の種類ごとの実装は `RepoProvider`（#225 = github、#226 = gitea）。接続の追加の流れは種類ごとに違うので、共通の interface には入れない。
 - git へ渡す認証は `GitAuth`（呼び出しごとの一時の値）。`repo/` の git の設定・remote の URL・credential helper、cap の環境に残さない（6 節の制約）。
 - 置き場の操作は `RepoLayout`（#224 が実装。#227 が `publishTo`、#228 が `initLocal` を使う）。
+
+## 15. 接続の調べ直し（2026-12-28。公式 docs と source の逐語の確認。実機の試験はしていない）
+
+9 節の「要約経由の読み」を、逐語で確かめ直した結果。P4〜P7・11 節の見立てを置き換える。出典は GitHub 公式 docs、Gitea の source（tag v28.5.0 と v1.22.6）と docs。
+
+### 15.1 GitHub
+
+- 【事実】GitHub App の token で org にリポジトリを作れる。要る権限は「Repository creation」(write) か「Administration」(write) のどちらか 1 つ。user access token でも installation access token でも可（REST docs「Create an organization repository」の fine-grained の節、権限表）。
+- 【事実】配る app に秘密鍵を入れてはならない、と GitHub が書いている。installation access token は秘密鍵が要るので使わず、user access token だけで一覧・取得・新規作成を行う形になる。device flow は client id だけで動き、token の更新にも secret は要らない。
+- 【事実】user access token は 8 時間、refresh token は 6 か月。更新のたびに前の物は使えなくなる。6 か月使わないと接続し直しが要る。
+- 【事実】org への install は org の owner だけができる。install の後、`GET /user/installations` を見れば installation が分かる（外から届く戻り先は要らない）。
+- 【事実】リポジトリの権限を求める app では、install の画面に「All repositories／Only select repositories」の選択が必ず出る。隠す・強制する設定は docs に無い。installation の `repository_selection`（`all`／`selected`）は API で読める。
+  - 4 節の決定「追加時に範囲を絞る選択はさせない」は、GitHub の画面の上では実現できない。bantou の側で `selected` の installation を見分けて、理由つきで断る（または警告する）形になる。どちらにするかは【未決】。
+- 【事実】配るには public な GitHub App の登録が要る（private な app は、持ち主の account にしか install できない）。登録は配る側（利用者）の作業。
+- 【事実】git へ token を渡す時、remote の URL に埋める形だけが GitHub の docs に在る。URL に書かずに渡す仕組みは git の側に在る（環境変数 `GIT_CONFIG_COUNT` で credential helper を足す、または `GIT_ASKPASS`）。`http.extraHeader` で認証を渡す事は git が非推奨と書いている。
+- 【未検証】（登録済みの app と試験用の org が要る）`selected` の installation で作ったリポジトリが自動で範囲に入るか。app を入れていない org への作成が断られるか。org が member の作成を禁じている時の動き。credential helper 経由で取得・送信が通るか。
+- OAuth app は採らない見立て: org ごとに付ける形が無く（利用者が入れる全 org に及ぶ）、4 節の「org ごとに追加」と合わない。
+
+### 15.2 Gitea
+
+聞き取りで決めた流れ（URL → ID・パスワード → bantou がアプリを登録 → 承認）を、3 つの形で確かめた。
+
+| 形 | 成り立つか | 妨げ |
+|---|---|---|
+| (i) ID・パスワードで、bantou 用の access token を API で直接作る | 成り立つ。Gitea の画面の操作は 0 | 下の 4 点 |
+| (ii) アプリを登録し、ブラウザで承認する | 登録は自動でできるが、承認は Gitea の画面でのログインと承認が必ず要る（初回）。ブラウザから center の URL へ届く事も要る | (i) の 4 点に加えて、この 2 点 |
+| (iii) アプリを登録し、device flow で承認する | 今の正式版（v28.5.0）では不可。29.0.0（未リリース）から | — |
+
+- 【事実】(ii) の承認の口は Gitea へのログインを求める（`routers/web/web.go` の `reqSignIn`）。つまり bantou の画面で ID・パスワードを入れても、Gitea の画面でもう 1 度ログインと承認が要る。聞き取りで書き手が言った「登録と承認まで bantou が続けて行う」は、この形では正しくなかった。
+- 【事実】利用者の条件（Gitea の側での準備と token の貼り付けをさせない、bantou の流れの中の操作は許す）を満たすのは (i) だけ。
+- 【事実】(i) が使えない設置・account（4 点）:
+  1. Gitea が password での API の認証を止めている（`ENABLE_BASIC_AUTHENTICATION=false`。既定は true）。
+  2. account が security key・passkey を登録している（password での認証が断られる）。
+  3. account が TOTP の 2 要素認証を使っている → 6 桁のコードを一緒に入れれば通る（1 コード 1 回）。
+  4. account が外部の SSO だけで、ローカルの password を持たない。
+- 【事実】(i) で作る token に要る scope は `write:user`・`write:organization`・`write:repository`（source の middleware から。実機では未確認）。token に期限は無い。password は保存しなくてよい。
+- 【確定】(i) を採る（利用者の決定、2026-12-28）。
+- 【未決】(i) が使えない 1・2・4 の時にどうするか（接続できないと理由を出すだけにするか、別の道を用意するか）。
+- 【未検証】（使い捨ての Gitea が要る）上の scope で一覧・取得・新規作成が通るか。TOTP・security key・password の認証を止めた設置での応答。credential helper 経由の取得・送信。
+
+## 16. 書き手が決めた事（2026-12-28。利用者の指示「質問禁止」を受けて、残りの未決を書き手が決めた）
+
+利用者が選んだ物ではない。2〜6 節の決定と 15 節の事実から、書き手が決めて実装を進める。違う時は利用者が直す。
+
+| # | 決めた事 | 理由 |
+|---|---|---|
+| D1 | 7 節の仮置き 1・2・4・5 を、そのまま実装の前提にする（付け替えはローカル git から新規作成したリモートへの向きだけ／`repo` という名前が既に在る session は移さず報告／初回フローの権限の追加は飛ばせる／1 session = 1 プロジェクト） | 聞き取りで示して異論が無かった |
+| D2 | GitHub の接続の形は、GitHub App + device flow + user access token（P4） | 「org ごとに追加」「新規作成が必須」「center に付く（ブラウザは別の機械）」「配る物に秘密鍵を入れない」を全部満たすのがこの形だけ（15.1） |
+| D3 | `selected`（選んだ物だけ）の installation は、接続として受けずに理由つきで断る | 決定「追加時に範囲を絞る選択はさせない」に最も近い。GitHub の画面の選択は隠せない（15.1） |
+| D4 | GitHub の対象は org だけ。個人の account のリポジトリは今回扱わない | 利用者の言葉は「少なくとも org」。足すのは後からできる |
+| D5 | GitHub App の client id は center の設定で渡す（code に埋めない）。app の登録は利用者の作業で、登録が済むまで実機の試験はできない | 登録は GitHub の画面での作業で、書き手にはできない |
+| D6 | Gitea で token を作れない設置・account（password の認証を止めた設置・security key の account・SSO だけの account）は、理由を出して接続を断るだけにする。別の道（token の貼り付け等）は作らない | 利用者の条件「token の貼り付けをさせない」 |
+| D7 | Gitea の TOTP の account は、6 桁のコードを一緒に入れられるようにする（任意の欄） | bantou の流れの中の操作で、利用者が許した範囲 |
+| D8 | Gitea の接続（password の入力）は画面用の口（GraphQL）だけに置き、エージェントが呼べる道具（MCP）には載せない | エージェントが呼ぶと password が会話の記録に残る。既存の秘密の入力（`submitAgentCredential`）と同じ形 |
+| D9 | 同じ Gitea・同じ利用者で接続し直した時は、接続を増やさず token を差し替える | プロジェクトとの対応が切れない |
+| D10 | center の作成の口の `path` は残す（14.3） | 既存の試験と統括の道具が使っている |
+| D11 | 既存 session の新しい構造（`repo/` の空のローカル git）は、新しい center が起動した直後、session を起こす前に作る（P3） | 古い center はその code を持たない。「先に掘っておく」の意図（session が動く前に在る）は満たす |
+| D12 | 移行で会話を黙って失わせない。動いている session はリセッション、眠っている・止まっている session は既存の引継ぎの仕組み（眠りの引継ぎ・center が履歴から作る代替）で新しい起点へ移す | 5 節の決定（会話の引き継ぎはリセッションの仕組み） |

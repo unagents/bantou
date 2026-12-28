@@ -74,6 +74,10 @@ export const mutationTypeDefs = /* GraphQL */ `
     revokeApproval(id: String!): Approval!
     """ Desktop の app が更新で再起動した後に、center につながってから 1 回知らせる（カタログの同期の確かめのきっかけ）。desktop の種類の鍵だけ（他は FORBIDDEN）。center は内部の event を出すだけで、server への書き込みはしない。 """
     reportDesktopUpdated(appVersion: String!, previousVersion: String): Boolean!
+    """ Gitea を接続する。URL と ID・パスワード（TOTP の account は otp に 6 桁のコード）で、center が bantou 用の access token を Gitea の API で直接作って保存する。password・otp は保存せず、log・応答に出さない。同じ設置・同じ利用者の接続が在れば、id を保って token を差し替え、前の token を Gitea の側から消す（消せなかった時は remainingToken にその名前。接続は成功）。接続できない時は理由の文つきの OPERATION_FAILED（extensions.repoCode = forbidden: ID・パスワード・コードの違い、security key・passkey の account、password での API の認証を止めた設置、SSO だけの account / failed: URL の誤り・届かない・Gitea でない・古い）。 """
+    connectGitea(baseUrl: String!, username: String!, password: String!, otp: String): GiteaConnectResult!
+    """ リポジトリの接続を外す。Gitea は Gitea の側の token も消す（消せなかった時は remoteToken = remains と token の名前を返す。password は聞き直さない）。その接続を使うプロジェクトの記録は変えない。 """
+    disconnectRepoConnection(id: String!): RepoDisconnectResult!
     """ center-app に新しい版を調べさせる（ここだけ外へ通信する）。結果を返す。desktop の種類の鍵だけ（他は FORBIDDEN）。 """
     checkCenterUpdate: CenterUpdate!
     """ center の入れ替えを始めさせる（受理して即返す。実行は非同期で、center は止まって全 session が切れる）。version は checkCenterUpdate で確認した版。host は確かめた時の center の host（違えば断る）、acknowledgedSessions は確かめた時に止まってよいとされた作業中の session の名前（始める瞬間の作業中にこれに無い session が在れば、名前を理由にして断る）。desktop の種類の鍵だけ（他は FORBIDDEN）。center-app が断った時は理由の文つきの error（OPERATION_FAILED、version の形の誤りは BAD_USER_INPUT。extensions.updateCode = center-app の code）。 """

@@ -13,6 +13,8 @@ import type { Resessioner } from "./resession.js";
 import { ApprovalError, APPROVAL_STATUSES, DECLINE_REASONS, type Approvals } from "./approvals.js";
 import { buildTaskStatus } from "./task-status.js";
 import { registerSubTools, restrictToSub, type SubDeps } from "./temp/temp-tools.js";
+import type { RepoService } from "./project-repo/service.js";
+import { RepoError } from "./project-repo/contract.js";
 
 type ToolResult = { content: { type: "text"; text: string }[]; isError?: boolean };
 
@@ -27,6 +29,15 @@ async function guard(fn: () => Promise<ToolResult> | ToolResult): Promise<ToolRe
     return await fn();
   } catch (e) {
     return json({ error: e instanceof Error ? e.message : String(e) }, true);
+  }
+}
+
+/** リポジトリの接続の道具用。RepoError は code つきで返す。想定外の Error の文は返さない（何が入っているか分からない）。 */
+async function repoGuard(fn: () => Promise<ToolResult>): Promise<ToolResult> {
+  try {
+    return await fn();
+  } catch (e) {
+    return e instanceof RepoError ? json({ error: e.message, code: e.code }, true) : json({ error: "リポジトリの接続の操作に失敗した", code: "failed" }, true);
   }
 }
 
@@ -81,6 +92,8 @@ export function registerTools(
     launcher?: boolean;
     /** 承認の台帳（読み取りだけ。確定・取り消しの道具は作らない。docs/design/approval-via-center.md P2）。 */
     approvals?: Pick<Approvals, "list">;
+    /** プロジェクトのリポジトリの接続（#226）。無ければ接続の道具は作らない。 */
+    repo?: Pick<RepoService, "list" | "listRepos" | "disconnect">;
   },
 ): void {
   const { supervisor, sessions, remotes, workspace, login } = deps;
@@ -106,6 +119,40 @@ export function registerTools(
       },
       ({ status, session }) =>
         guard(() => json(approvals.list({ status: (status ?? ["asked"]) as never, ...(session ? { session } : {}) }).map(({ notifiedStatus: _n, ...rest }) => rest))),
+    );
+  }
+
+  // -- プロジェクトのリポジトリの接続（#226）。接続の追加は password を受けるので道具にしない（道具の引数は呼んだ agent の会話の記録に残る）。GraphQL の connectGitea で行う --
+  if (deps.repo) {
+    const repo = deps.repo;
+    server.registerTool(
+      "repo_connection_list",
+      {
+        title: "リポジトリの接続の一覧",
+        description:
+          "center に付いているリポジトリの接続（GitHub・Gitea）の一覧を返す。件は { id, kind（github / gitea）, label（画面に出す名前）, baseUrl, owners（リポジトリを作れる owner）, state（ok / needs-reauth = 接続し直しが要る）, reason? }。token などの秘密の値は返さない。接続の追加は利用者が画面で行う（この道具では足せない）",
+      },
+      () => guard(() => json(repo.list())),
+    );
+    server.registerTool(
+      "repo_connection_repos",
+      {
+        title: "接続で見えるリポジトリの一覧",
+        description:
+          "接続（repo_connection_list の id）で見えるリポジトリの一覧を返す。件は { owner, name, private, defaultBranch（空のリポジトリは null）}。Gitea は利用者の物と、入っている org の物。接続が無い・接続し直しが要る・権限が足りない時は { error, code（no_connection / needs_reauth / forbidden / not_found / failed）} で断る",
+        inputSchema: { connection: z.string().min(1).max(100).describe("接続の id") },
+      },
+      ({ connection }) => repoGuard(async () => json(await repo.listRepos(connection))),
+    );
+    server.registerTool(
+      "repo_connection_remove",
+      {
+        title: "リポジトリの接続を外す",
+        description:
+          "接続（repo_connection_list の id）を center から外す。Gitea は Gitea の側の token も消す。返り値は { id, removed, remoteToken（deleted = 接続の先の token も消した / remains = 消せず残った / none = 消す token が無い）, tokenName?, message? }。remains の時は tokenName の token が接続の先に残っている（利用者が接続の先の設定の画面で消す）。その接続を使うプロジェクトの記録は変えない",
+        inputSchema: { id: z.string().min(1).max(100).describe("接続の id") },
+      },
+      ({ id }) => repoGuard(async () => json(await repo.disconnect(id))),
     );
   }
 

@@ -25,11 +25,15 @@ const QUERY_FIELDS = [
   // 会話の表示（C1）
   "conversationPage", "pendingAsks",
   "sessionRequest", "sessionRequestArtifact", "tempChat",
+  // プロジェクトのリポジトリの接続（#226）
+  "repoConnections", "repoConnectionRepos",
 ];
 const MUTATION_FIELDS = [
   "createSession", "updateSession", "sleepSession", "wakeSession", "stopSession", "updateSessionSettings", "updateCenterSettings", "startSessionLogin", "submitSessionLoginCode", "submitAgentCredential",
   "restartSession", "setSessionModel", "setSessionAgentOption", "setServerMaxParallel", "setRemoteAgent", "removeRemoteAgent", "replyWorker", "reportDesktopUpdated","terminalInput", "terminalResize", "attachToSession", "resolveApproval", "rejectApproval", "revokeApproval", "checkCenterUpdate", "startCenterUpdate", "createNamedAgent", "updateNamedAgent", "setDefaultAgent", "deleteNamedAgent", "deleteNamedAgentWithHandover", "checkAgentExecutable", "setSessionAgent", "startAgentLogin", "submitAgentLoginCode", "cancelAgentLogin", "checkAgentLogin",
   "deleteSessionRequest",
+  // プロジェクトのリポジトリの接続（#226）
+  "connectGitea", "disconnectRepoConnection",
   "addAgentPlugin", "setAgentPluginEnabled", "removeAgentPlugin", "setAgentPluginExecution",
   // 会話の表示（C1）
   "sendMessage", "interrupt", "answerAsk", "setPermissionMode", "openTempChat", "closeTempChat",

@@ -34,6 +34,7 @@ import { centerHostOf, coordinatorEntry, ensureCoordinatorState, startCoordinato
 import { SESSION_MCP_PATH, startHttpServer, type HttpHandle } from "./http.js";
 import { createConnectionsStore } from "./mcp-connections.js";
 import { createSecretsStore } from "./mcp-secrets.js";
+import { createRepoService } from "./project-repo/service.js";
 import { existsSync, renameSync } from "node:fs";
 import { createMcpSource } from "./mcp-source.js";
 import { applyOpenspec, launchSchemaOf, schemaSourceFromFile } from "./schema-server.js";
@@ -328,6 +329,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   const convBudget = createBufferBudget();
   const convHub = createConversationHub({ budget: convBudget, observe: (session, e) => agentAuth.observe(session, e as { kind: string; at: number; code?: string; result?: string }) });
   const approvals = await createApprovals(join(stateDir, "approvals.jsonl"), log);
+  // プロジェクトのリポジトリの接続（#226。台帳は状態 dir の repo-connections.json）
+  const repo = createRepoService({ stateDir, log });
   let approvalNotifier: ReturnType<typeof createApprovalNotifier> | undefined;
   const activityTracker = createSessionActivityTracker();
   // resession は後で作る。確認の入力は、リセッション待ちの時は送らない（呼ばれるのは hook の時なので、その時には作られている）
@@ -668,7 +671,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   const catalogSync = createCatalogSyncTrigger(log);
   checkCenterUpdated({ file: join(stateDir, "center-version.json"), current: appVersion(), trigger: catalogSync, log });
   const catalogSyncService = pluginCatalog?.store ? createCatalogSync({ store: pluginCatalog.store, link, trigger: catalogSync, registered: () => registeredServers({ remotes: remotes.servers(), config: config.servers, sessions: sessions.list().map((x) => sessions.serversOf(x.name)) }), stateFile: join(stateDir, "catalog-state.json"), log }) : undefined;
-  const makeServer = (launcher: boolean) => createCenterServer({ config, supervisor, link, sessions, remotes, login, log, launcher, resession, approvals });
+  const makeServer = (launcher: boolean) => createCenterServer({ config, supervisor, link, sessions, remotes, login, log, launcher, resession, approvals, repo });
   if (args.transport === "http") {
     // config に token が無い起動（bantou-center の本番。client は鍵で繋ぐ）は、center 自身が使う token を state dir に 1 度作って使う。client には渡さない
     if (!config.token) config.token = await ensureInternalToken(join(stateDir, "internal-token"));
@@ -709,7 +712,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
         {
           config, supervisor, link, sessions, resession, remotes, remoteAgents, login, core, events, approvals,
           ...(pluginCatalog?.store ? { pluginCatalog: createPluginCatalogAdmin({ store: pluginCatalog.store, ...(pluginDistribution ? { adopt: (r) => pluginDistribution!.adopt(r), distribution: pluginDistribution } : {}), pendingFile: join(stateDir, "agent-plugin-pending.json"), retryBaseMs: 30_000, log, ...(pluginUpdater ? { updater: pluginUpdater } : {}), statuses: () => pluginCatalog!.statuses() }) } : {}),
-          namedAgents, namedAgentSessions, agentHandover, agentLogin, agentAuth, agentCredential,
+          namedAgents, namedAgentSessions, agentHandover, agentLogin, agentAuth, agentCredential, repo,
           catalogSync,
           ...(catalogSyncService ? { catalogSyncStatus: () => catalogSyncService.statuses() } : {}),
           centerUpdate: createCenterUpdate({ currentVersion: appVersion() ?? UNKNOWN_VERSION, working: () => workingSessionsOf(sessions.list()) }),
