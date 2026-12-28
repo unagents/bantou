@@ -2027,7 +2027,7 @@ Resume notes for the session developing bantou (compact / session switch).
   3. 既知事項へ着手する場合は、base `feat/update-center-server-200` の先頭から新しい枝を切る（PR 218 の枝は merge 済みなので続きに使わない）。
   4. `wt`・`wt2`・`wt-real`・枝 `tmp/bpc-204-real-center`・tgz 2 件は、削除の指示が別に出るまで触らない。
 
-### 2026-12-28T19:22Z 追記 28（#204: Issue の終了条件 5 項目の照合。結論は未達、Issue は Close しない。この追記が最新。追記 27 は古い状態）
+### 2026-12-28T19:22Z 追記 28（#204: Issue の終了条件 5 項目の照合。結論は未達、Issue は Close しない。古い状態。最新は追記 29。追記 27 は古い状態）
 
 - 対象: Issue #204、PR 218（merge 済み）、worktree `.scratch/bpc-204-compose/wt3`（detached HEAD）。この追記は docs だけの変更で、手元の commit だけ（push していない。`sam-http` の指示「親develop判断まで追加操作なし」による）。
 - `sam-http` の指示（2026-12-28T19:16:17Z、原文）: 「merge確認。PR218 baseへ追加direct push不要、a7f7f8afは親にSHA/差分のみ引継ぎ。#204終了条件を照合し、未実施/既知7fail/error30/rollback_failedを親へ明示、未達ならCloseしない。Development/Closes/PR履歴確認、不要branchは証跡引継ぎと未commit保全確認まで残す。親develop判断まで追加操作なし。」
@@ -2048,4 +2048,29 @@ Resume notes for the session developing bantou (compact / session switch).
   1. `check_messages` で `sam-http`・`sam` の返信を読む。親の develop 判断が出るまで、push・枝の削除・Issue の Close はしない。
   2. `cd .scratch/bpc-204-compose/wt3 && git status --short && git log --oneline -n 3` で、この追記の commit が手元にあることを確かめる。push の指示が出たら `git push origin HEAD:feat/center-update-linux-204`（fast-forward だけ）。
   3. 未確認の項目へ着手する指示が出たら、base `feat/update-center-server-200` の先頭から新しい枝を切る。
+  4. 保全対象は、削除の指示が別に出るまで触らない。
+
+### 2026-12-28T19:23Z 追記 29（#204: sam-http の未達確認と、追記の保全・親への引継ぎ。この追記が最新。追記 28 は古い状態）
+
+- 対象: Issue #204、PR 218（merge 済み）、worktree `.scratch/bpc-204-compose/wt3`（detached HEAD）。この追記は docs だけの変更で、手元の commit だけ（push していない）。
+- `sam-http` の指示（2026-12-28T19:23:07Z、原文）: 「未達確認。追記は保全して親へ引継ぎ、develop merge/Close禁止。」
+- 実施内容:
+  - 追記 28 の照合結果は `sam-http` へ送信済み（agent-messenger、送信は成功。上の原文がその返信）。
+  - 追記 27〜29 の commit は消さずに残す。親へ渡す差分として、`0853bc02` より後の commit を `git format-patch` で `.scratch/bpc-204-compose/handoff-patches/` に書き出す（git の管理外。この追記の commit の後に実行するので、書き出しの結果と file 名はこの追記には入っていない）。
+  - develop への merge、Issue #204 の Close、push、枝の削除はしていない。
+- 確認できた事実（この追記を書く前の読み取り）: 手元の先頭は `a6c5cac1`（追記 28、親は `a7f7f8af`）。remote の `feat/center-update-linux-204` の追跡枝は `a7f7f8af`（fetch はしていない）。base `feat/update-center-server-200` の追跡枝は `8e191f68` で、`a7f7f8af` を含まない。
+- 親へ引き継ぐ物:
+  - `a7f7f8af`（追記 27。remote の `feat/center-update-linux-204` にある）。
+  - `a6c5cac1`（追記 28）とこの追記 29 の commit（どちらも手元の `wt3` だけにある。remote には無い）。
+  - どれも `docs/handoff.md` だけの変更。base へは push しない（`sam-http` の 19:16Z の指示）。
+  - 未達の内訳と既知事項（fail 7 件、`error:30`、`rollback_failed`、minor 3 件、arm64・CI の未実施）は追記 28 と追記 26。
+- 禁止事項（`sam-http` の指示）: develop への merge、Issue #204 の Close。
+- 保全対象（変更なし。触っていない）: `wt`・`wt2`・`wt-real`・枝 `tmp/bpc-204-real-center`・tgz 2 件・枝 `feat/center-update-linux-204`・`wt3` の手元の commit。今回は中身を読み直していない。
+- 変更ファイル: `docs/handoff.md` のみ。
+- 検証: test・typecheck・実機の試験は実行していない。
+- 未実施・残作業: 親担当が誰かは、この担当では特定できていない（`sam-http` 経由で引き継ぐ）。SHA と patch の所在の `sam-http` への送信は、この追記の後に行う（結果はこの追記には入っていない）。手元だけの commit を remote へ置くかは未決定。追記 28 の「未確認」と既知事項はそのまま。
+- 次に再開する手順:
+  1. `check_messages` で `sam-http`・`sam` の返信を読む。
+  2. `cd .scratch/bpc-204-compose/wt3 && git status --short && git log --oneline -n 4` と `ls ../handoff-patches` で、手元の commit と patch が残っていることを確かめる。
+  3. push の指示が出たときだけ `git push origin HEAD:feat/center-update-linux-204`（fast-forward だけ）。develop への merge と Issue の Close はしない。
   4. 保全対象は、削除の指示が別に出るまで触らない。
