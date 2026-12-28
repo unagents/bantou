@@ -25,6 +25,7 @@ function harness(decide: JaiSessionOptions["decide"]) {
     descendants: () => [],
   };
   const s = createJaiSession({
+    inputIdPrefix: "u-",
     command: "x", args: [], cwd: "/", env: {}, plan: () => ({ options: {} as never }),
     emit: () => {},
     decide,

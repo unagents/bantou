@@ -12,7 +12,7 @@ import { createBufferBudget } from "../src/conversation/buffer-budget.js";
 import { createConversationHub } from "../src/conversation/conversation-hub.js";
 import type { SupervisorState } from "../src/conversation/conversation-supervisor.js";
 import { createProcessGuard, lockFileIn } from "../src/conversation/process-guard.js";
-import { createJaiConversationSupervisor, jaiStdioMcp, type JaiConversationSupervisorOptions } from "../src/agents/jai/supervisor.js";
+import { createJaiConversationSupervisor, jaiMcpServers, type JaiConversationSupervisorOptions } from "../src/agents/jai/supervisor.js";
 import { JAI_DEFAULT_AGENT_ID } from "../src/agents/jai/options.js";
 
 const ROOT = mkdtempSync(join(fileURLToPath(new URL("./", import.meta.url)), ".tmp-jai-supervisor-"));
@@ -87,8 +87,8 @@ test("起動 → hello → start → ready → 最初の発言が流れ、run.co
   assert.equal(await t.s.send("x"), false);
 });
 
-test("start の項目が橋に渡る（MCP は stdio だけ）。setModel は待機中ならすぐ、run 中なら run の終わりに届く。許可の方式は unsupported", async () => {
-  const t = setup({ start: { agent: "ag-1", model: "jai-a", project: "p1", instructions: "inst", mcp: { local: { command: "node", args: ["x"] }, remote: { url: "http://x" } } } });
+test("start の項目が橋に渡る（MCP は stdio と http。sse は付けない）。setModel は待機中ならすぐ、run 中なら run の終わりに届く。許可の方式は unsupported", async () => {
+  const t = setup({ start: { agent: "ag-1", model: "jai-a", project: "p1", instructions: "inst", mcp: { local: { command: "node", args: ["x"] }, remote: { url: "http://x" }, legacy: { type: "sse", url: "http://x/sse" } } } });
   assert.deepEqual(await t.s.start(), { ok: true });
   assert.ok(t.notices().includes("jai_mcp_unsupported"));
   t.s.send("params");
@@ -96,7 +96,7 @@ test("start の項目が橋に渡る（MCP は stdio だけ）。setModel は待
   // addon（JAI_ADDON_PATH）は test の環境で変わるので比べない
   const firstParams = { ...t.params()[0]! };
   delete firstParams.addon;
-  assert.deepEqual(firstParams, { agent: "ag-1", model: "jai-a", project: "p1", resume: null, systemPrompt: "inst", instructions: null, cwd: process.cwd(), mcp: ["local"], mcpServers: { local: { command: "node", args: ["x"] } }, builtinTools: true, toolRuns: 0 });
+  assert.deepEqual(firstParams, { agent: "ag-1", model: "jai-a", project: "p1", resume: null, systemPrompt: "inst", instructions: null, cwd: process.cwd(), mcp: ["local", "remote"], mcpServers: { local: { command: "node", args: ["x"] }, remote: { type: "http", url: "http://x" } }, builtinTools: true, toolRuns: 0 });
   await until(() => t.s.state === "ready");
   assert.deepEqual(await t.s.setModel("jai-b"), { ok: true, response: { model: "jai-b" } });
   const mode = await t.s.setPermissionMode("default");
@@ -114,10 +114,10 @@ test("start の項目が橋に渡る（MCP は stdio だけ）。setModel は待
   t.s.send("params");
   await until(() => t.params().length === 3);
   assert.equal(t.params()[2]!.model, "jai-c");
-  assert.deepEqual(jaiStdioMcp({ a: { command: "x", env: { K: "v" } }, b: { command: "" }, c: "bad" }), { servers: { a: { command: "x", env: { K: "v" } } }, dropped: ["b", "c"], unresolved: [] });
+  assert.deepEqual(jaiMcpServers({ a: { command: "x", env: { K: "v" } }, b: { command: "" }, c: "bad" }), { servers: { a: { command: "x", env: { K: "v" } } }, dropped: ["b", "c"], unresolved: [] });
   // 橋は ${VAR} を展開しないので、center が展開してから渡す。参照先が無い server は付けない
   assert.deepEqual(
-    jaiStdioMcp({ a: { command: "x", args: ["--k=${A}"], env: { K: "${A}", L: "p-${B:-d}" } }, b: { command: "y", env: { K: "${NONE}" } } }, { A: "1" }),
+    jaiMcpServers({ a: { command: "x", args: ["--k=${A}"], env: { K: "${A}", L: "p-${B:-d}" } }, b: { command: "y", env: { K: "${NONE}" } } }, { A: "1" }),
     { servers: { a: { command: "x", args: ["--k=1"], env: { K: "1", L: "p-d" } } }, dropped: [], unresolved: ["b"] },
   );
 });
