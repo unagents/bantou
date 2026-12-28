@@ -1319,11 +1319,12 @@ Resume notes for the session developing bantou (compact / session switch).
   - この追記の作業（文書だけ）: 下の「変更 file」を、統合 branch の code を読んで合わせた。source と test は変えていない。
 - 確認できた事実（この追記の作業で、code と履歴を読んで確かめた物。試験は流していない）:
   - 試験の file が在る: `packages/center/test/project-repo-{layout,session,gitea,github-auth,github-connect,github-git,github-provider,graphql,migrate,publish,publish-session}.test.ts`、`packages/desktop/e2e/project-repo-{connections,create}.spec.ts`。
-  - 試験の相手は、差し替えた fetch・偽の Gitea の HTTP server・一時 dir の本物の git（commit の文と test の file から）。
+  - 試験の相手は、差し替えた fetch・偽の Gitea の HTTP server・一時 dir の本物の git（`project-repo-gitea.test.ts`・`project-repo-github-connect.test.ts` の冒頭の注）。
   - git の振る舞いの実測は git 2.36.1（`layout.ts`・`github/git-auth.ts` の冒頭の注）。
   - Gitea の応答の読みは source の逐語（v1.22.6 と v28.5.0）からで、実機では確かめていない（`gitea.ts` の冒頭の注）。
-  - 付け替えの画面と、移行の状態（`repositoryMigration`）を出す画面は、統合 branch の `packages/ui` に無い。
-- 変更 file（この追記の branch）: `docs/design/project-repository.md`、`docs/design/project-settings.md`、`docs/design/center-graphql-server.md`、`docs/design/resession.md`、`docs/design/sleep-resession.md`、`docs/design/system-instructions.md`、`packages/center/README.md`、`packages/desktop/CLAUDE.md`、`docs/handoff.md`（この追記）。
+  - 付け替えの画面と、移行の状態（`repositoryMigration`）を出す画面は、統合 branch の deb6c441 の時点の `packages/ui` に無い（画面は別の作業で変わり得る）。
+  - 設計の D12 と実装の違い: 続きの会話の id が在る引継ぎ無しの眠りと、止まっている session は、その場では移さず、動き出した後のリセッションで移す（`docs/design/project-repository.md` の 5.1 の 5）。
+- 変更 file（この追記の branch）: `docs/design/project-repository.md`、`docs/design/project-settings.md`、`docs/design/center-graphql-server.md`、`docs/design/resession.md`、`docs/design/sleep-resession.md`、`docs/design/system-instructions.md`、`packages/center/README.md`、`packages/desktop/README.md`、`packages/desktop/CLAUDE.md`、`docs/handoff.md`（この追記）。
 - 検証の結果: この追記の作業では、test・typecheck・E2E を 1 つも流していない（worktree に依存 package を入れていない）。文書は、足した表の列の数と、足した参照先の file・節が在る事だけ確かめた。実装の各 PR の試験の結果は、この文書の書き手は確かめていない（各 PR と CI を見る）。
 - 未実施・未検証（まとめは `docs/design/project-repository.md` の 15.3）:
   - 実物の GitHub への呼び出しは 1 度も行っていない（実装者の報告。GitHub App の登録は利用者の作業で、済んだ記録が無い）: device flow の応答、token の更新、`GET /user`、installation の一覧、org へのリポジトリの新規作成、同じ名前が在る時の 422 の本文、user access token での git の取得・送信。
@@ -1335,6 +1336,7 @@ Resume notes for the session developing bantou (compact / session switch).
   - GitHub App の登録（利用者の作業。public な app、device flow を有効、権限は「Repository creation」か「Administration」の write）と、center の config の `github: { clientId, appSlug }`。済むまで GitHub の実物の試験はできない。
   - 上の未検証の実物での確かめ。
   - 付け替えの画面（#229 の残り）。移行の状態（`blocked` の理由）を出す画面。
+  - 直していない古い記述（この作業の範囲の外。気づいた物）: `packages/center/README.md` の `src/output-style.ts`（今は `src/agents/claude/output-style.ts`）と `master-cap-role@1` などの版、`docs/design/system-instructions.md` の `SYSTEM_INSTRUCTION_PARTS` の並び、`packages/desktop/CLAUDE.md` の設定のタブ（「エージェント」「エージェントプラグイン管理」が無い）、`session_create` の道具の説明と `settings` の説明の文（source。出力スタイルを「session のフォルダ」に書く、と古い形のまま）。
   - 分かっている制限（同 17 節。直していない）: `repo/` が消えた session の起動、「新規に作る」で取得に失敗した時に残るリポジトリ、作成・付け替えの間の他の session の操作の待ち、ほか。
   - 統合 branch の develop への merge とリリース。
 - 再開の手順: 1) `git ls-remote --heads origin feat/project-repository-223 docs/project-repo-223 develop` と `gh pr list --repo unagents/bantou --state all --search "223 in:title,body"` で branch と PR の今の状態を見る。2) `docs/design/project-repository.md` の 5.1・14.5・15.3・17 節を読む。3) 実物の確かめは、使い捨ての Gitea と、登録した GitHub App・試験用の org を用意してから、15.3 の項目を上から行い、結果を同節に書き足す（【未検証】の印は確かめた物だけ外す）。4) 既存 session の移行は、試験用の center で `repository` の無い記録を 1 件作り、center の log の「session の移行の用意」「新しい配置への移行を依頼した」「起点を新しい配置へ替えて」の行で流れを追う。

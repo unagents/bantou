@@ -147,11 +147,12 @@
 4. 戻し: 新しい起点で起動できなかった時は、記録と起点を旧い配置（`prepared`）に戻し、元の会話で起こし直す。引継ぎは置き場に残る。移行は次のリセッションでもう一度試す。指示が渡らないまま動かなくなった時は、引継ぎを残して眠りに戻す（起床と同じ扱い）。
 5. 移らない session:
    - 引継ぎの無い眠り（続きの会話の id は在る）は、旧い配置のまま元の会話で起きる。起きた後に 2 の依頼で移る。
-   - 止まっている session には event が来ないので、依頼は入らない。起動して待機中になった後に移る。D12 の「止まっている session は既存の引継ぎの仕組みで移す」は、この形（起動した後に依頼）で満たす。止まったままの session を center が自分から移す処理は無い。
+   - 止まっている session: 依頼は session の event（turn の終わり・待機中）でだけ試すので、止まっている間は入らない。起動して待機中になった後に、2 の依頼で移る。止まったままの session を center が自分から移す処理は無い。
+   - D12 との違い: D12 は「眠っている・止まっている session は既存の引継ぎの仕組み（眠りの引継ぎ・center が履歴から作る代替）で新しい起点へ移す」と書く。実装は、上の 2 つ（続きの会話の id が在る引継ぎ無しの眠り・止まっている session）を、その場では移さず、動き出した後のリセッションで移す。会話を黙って失わない点は同じ。
    - `blocked` の session は旧い配置のまま動く。
 6. center は `path` の中身を動かさず、消さない。file を移すのは cap（3 の指示）。
 7. `prepared` の session の `path` を移動（`session_update` の `move`）すると、用意済みの置き場も一緒に移り、作業ツリーの繋ぎを直す（直せなくても移動は止めない。切り替えの時に確かめ直す）。
-8. 画面: この branch の画面（`packages/ui`）は `repositoryMigration` を表示しない。`blocked` の理由は center の log と、上の 2 つの口でだけ見える。
+8. 画面: 統合 branch の deb6c441 の時点の画面（`packages/ui`）は `repositoryMigration` を表示しない。`blocked` の理由は center の log と、上の 2 つの口でだけ見える。
 
 ## 6. 今回作らない物（【確定】）
 
@@ -234,7 +235,8 @@
 > - `docs/design/resession.md`・`docs/design/sleep-resession.md`: 移行での使い方の節（起点を替える再起動・起床、移行の指示、戻し）と、部品 `resession` の版。
 > - `docs/design/system-instructions.md`: 部品 `resession` の版（v5）。
 > - `packages/desktop/CLAUDE.md`: 設定の「リポジトリ」のタブ。
-> - `docs/design/master-cap-session.md`・`docs/architecture.md`・`docs/protocol.md`: 読み直して、今の code と食い違う文は見つからなかったので変えていない（`protocol.md` の `path` = project directory は、プロジェクトのパスの意味のまま正しい）。
+> - `packages/desktop/README.md`: 「セッション一覧と追加」に、追加ダイアログと歯車の変更の注。
+> - `docs/design/master-cap-session.md`・`docs/architecture.md`・`docs/protocol.md`: 変えていない。`path`・フォルダ・cwd・起動・`session_create` の語で引いた行を読んだ範囲では、今の code と食い違う文は無かった（全文は読み直していない。`protocol.md` の `path` = project directory は、プロジェクトのパスの意味のまま正しい）。
 
 実装の前に書いた一覧:
 
@@ -273,7 +275,7 @@
 | #244 | #227 | ローカル git から新規リモートへの付け替え（`publishTo` と口） |
 | #230 | #223 | 統合の PR（`feat/project-repository-223`） |
 
-#229 のうち、付け替えの画面はこの branch に無い（付け替えは center の口だけ。17 節）。
+#229 のうち、付け替えの画面は、統合 branch の deb6c441 の時点では無い（付け替えは center の口だけ。17 節）。画面は別の作業で変わり得るので、merge の時に見直す。
 
 ## 14. 契約（親 #223 が固定。子はこれに合わせる）
 
@@ -372,7 +374,7 @@
 
 ### 15.3 リリース後に実物で確かめる物（2026-12-28。【未検証】のまとめ）
 
-実装の試験は、偽の応答（差し替えた fetch・偽の Gitea の HTTP server）と本物の git（一時 dir）で行った物。実物の GitHub・Gitea への呼び出しは 1 度も行っていない（実装者の報告。code の側の根拠: GitHub App の登録は利用者の作業（D5）で、済んだ記録が無い。`gitea.ts` の冒頭に「実機では確かめていない」）。次は全部【未検証】。
+実装の試験は、偽の応答（差し替えた fetch・偽の Gitea の HTTP server）と本物の git（一時 dir）で行った物（`packages/center/test/project-repo-gitea.test.ts`・`project-repo-github-connect.test.ts` の冒頭の注）。実物の GitHub・Gitea への呼び出しは 1 度も行っていない（実装者の報告。code の側の根拠: GitHub App の登録は利用者の作業（D5）で、済んだ記録が無い。`gitea.ts` の冒頭に「実機では確かめていない」）。次は全部【未検証】。
 
 GitHub（登録済みの GitHub App と試験用の org が要る）:
 
@@ -428,6 +430,6 @@ Gitea（使い捨ての Gitea が要る）:
 6. GitHub の installation: 範囲の検査（`all` か・止められていないか・org か）は接続を足す時だけ。後から `selected` に変わった・止められた installation は見分けない（一覧・作成の失敗として出る）。
 7. Gitea の `owners`（リポジトリを作れる owner）は接続した時に 1 回読むだけ。後から入った org・変わった権限は、接続し直すまで反映されない。
 8. 再利用した `repo/` に remote が付いていても記録はローカル git（14.5 の 1）。その session の付け替えは「既に remote が付いている」で断られる。
-9. 付け替えの画面が無い（#229 の残り。center の口は在る）。`repositoryMigration`（移行の途中の状態・`blocked` の理由）を出す画面も無い。
-10. 歯車のダイアログは、リポジトリを持つ session の `path` を表示するだけで、変える欄を出さない（center の口は移動を受ける。14.5 の 2）。
+9. 付け替えの画面が無い（#229 の残り。center の口は在る）。`repositoryMigration`（移行の途中の状態・`blocked` の理由）を出す画面も無い。どちらも統合 branch の deb6c441 の時点。
+10. 歯車のダイアログは、リポジトリを持つ session の `path` を表示するだけで、変える欄を出さない（center の口は移動を受ける。14.5 の 2）。統合 branch の deb6c441 の時点。
 11. 既存の E2E の一式は、開発の機械では全部は流していない（実装者の報告）。足した E2E は `packages/desktop/e2e/project-repo-connections.spec.ts`・`project-repo-create.spec.ts`。

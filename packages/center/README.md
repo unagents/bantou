@@ -225,7 +225,7 @@ center は wrapper 経由の session（master-cap）を起動するたび（新�
 - **置き場と起点**: `session_create` は `path` を作った後、その下に `repo/` を作る（`repo/.bare` = bare のリポジトリ、`repo/.git` = `gitdir: ./.bare` の file、`repo/main/` = 作業ツリー）。session の記録に `repository` を持ち、起点（cap の cwd）は `<path>/repo`。`path` はプロジェクトのパスのまま（一覧・重なりの検査・`path` の表示はこの値）。center の host に git が要る（無ければ `git_unavailable`）。
 - **`repository`（作成時の選び方）**: 省略・`{ mode: "local" }` = 空のローカル git（main に空の最初の commit）を作る。`{ mode: "existing", connection, owner, name }` = 接続の先の既存のリポジトリを取得する。`{ mode: "new", connection, owner, name, private? }` = 接続の先に新規に作ってから取得する（`private` 省略 = true）。接続が無い・接続し直しが要る時は、何かを作る前に断る。
 - **断り**: `{ error, code }`（`isError`）。code は `no_connection` / `needs_reauth` / `exists` / `not_found` / `forbidden` / `git_unavailable` / `layout_conflict` / `failed`。GraphQL では `extensions.repoCode`。
-- **統括の道具で作る session**: `coordinator_session_create` は `session_create` を `path`・`repository` 無しで呼ぶので、`<workspace>/<name>/repo` にローカル git が出来る。
+- **`repository` を渡さない呼び手**: どの呼び手でも、`repository` を省いた作成はローカル git になる（古い画面、他の MCP client、統括の道具）。統括の道具 `coordinator_session_create` は `session_create` を `path`・`repository` 無しで呼ぶので、`<workspace>/<name>/repo` にローカル git が出来る。
 - **削除の後の作り直し**: `session_delete` は `path` も `repo/` も消さない。同じ `path` で作り直すと（名前が同じで `path` を省いた時もこれ）、ローカル git の作成は、残っている `repo/` が上の形ならそのまま使う（中身にも remote にも触らない。記録はローカル git）。形が違う `repo/` と、`existing`・`new` での作成は `layout_conflict` で断る。
 - **`session_update` の `path`**: リポジトリを持つ session は、移動（`move: true`）でだけ変えられる（`move` 無しは error「リポジトリを持つ session の path は、移動（move）でだけ変えられる」）。移動の後、git の作業ツリーの繋ぎを直す（`git worktree repair`。直せなければ移動を戻す）。
 - **出力スタイルの置き場**: `settings.outputStyle` の file は起点の下に書く。リポジトリを持つ session では `<path>/repo/.claude/output-styles/bantou.md`。
