@@ -106,6 +106,7 @@ stdout は MCP の通信路。ログは全て stderr に出る。
 | `keyRanges` | IP / CIDR の配列（`192.168.1.0/24`・`10.0.0.5`・`fd00::/8`） | なし（誰にも鍵を渡さない） | 鍵を渡してよい接続元の IP の範囲（起動時に読む）。範囲内の接続元が `POST /auth/key`（認証なし）で client の鍵（`{ "key": "…" }`）を受け取り、以後 `Authorization: Bearer <鍵>` で `/mcp`・`/events`・`/graphql`・`/sessions/*` を使う。鍵は state dir の `client-keys.json`（hash のみ・0600）に覚える。失効は扱わない |
 | `publicHost` | host（IP か DNS 名） | なし | worker から center へ届く address を手で足す（任意）。下の「worker の宛先（center の居場所）」。無くても動く |
 | `github` | `{ clientId, appSlug }`（`appSlug` は英数字と `-`） | なし | GitHub の接続に使う GitHub App の client id と slug（app の URL `https://github.com/apps/<slug>` の末尾）。秘密の値ではない（client secret・秘密鍵は持たない）。無ければ GitHub の接続の追加だけ断る（他は動く）。接続を足す・使う時に読み直す（center の再起動は要らない）。下記「プロジェクトのリポジトリ」 |
+| `migrateSessions` | boolean | `true` | 既存の session（リポジトリの定義を持たない記録）を、新しい配置（`<path>/repo` 起点）へ移すか。`false` = 起動の時に置き場を用意せず、移行の依頼も入れない（旧い配置のまま）。起動時にだけ読む（center の再起動が要る）。新しく作る session には効かない。`docs/design/project-repository.md` の 18 節 |
 
 ### worker の宛先（center の居場所）
 
@@ -156,7 +157,6 @@ center は wrapper 経由の session（master-cap）を起動するたび（新�
 | `center_settings_update` | `settings`（項目ごとにマージ。`null` で項目を削除。`servers` は共通では持てず、null 以外を渡すと error） | `{ settings }`（更新後の全体。全 session の次の起動から効く） |
 | `session_delete` | `name` | `{ name, deleted }` |
 | `session_list` | なし | `SessionInfo[]` |
-| `session_repository_publish` | `name`, `connection`（接続の id）, `owner`, `repoName`, `private?`（省略 = true） | `SessionInfo`（更新後）。断りは `{ error, code }`。下記「プロジェクトのリポジトリ」 |
 | `repo_connection_list` | なし | 接続の一覧 `[{ id, kind（github / gitea）, label, baseUrl, owners, state（ok / needs-reauth）, reason? }]`。秘密の値は返さない。接続の追加は道具に無い（画面から GraphQL で行う） |
 | `repo_connection_repos` | `connection`（接続の id） | `[{ owner, name, private, defaultBranch（空のリポジトリは null）}]`。断りは `{ error, code }` |
 | `repo_connection_remove` | `id`（接続の id） | `{ id, removed, remoteToken（deleted / remains / none）, tokenName?, message? }` |
@@ -235,7 +235,7 @@ center は wrapper 経由の session（master-cap）を起動するたび（新�
   - GitHub: GitHub App の device flow。config の `github` が要る。1 接続 = 1 org。token は承認した GitHub の利用者ごとに 1 組で、その利用者の接続が共有する。「選んだリポジトリだけ」の install・個人の account・止められた install は接続として受けない。切断しても GitHub の側の承認は残る。
 - **保存**: 状態 dir の `repo-connections.json`（mode 0600。**token を含む**。`{ version: 1, connections, accounts? }`）。壊れている間は書かず、接続の変更を断る（手で直すか消してから接続し直す）。
 - **認証の扱い**: token は `repo/` の git の設定・remote の URL・cap の環境に残さない。git へは、その process の環境変数だけで渡す。cap・サブエージェントがリモートへ送る道は作っていない（`docs/design/project-repository.md` の 6 節）。
-- **付け替え（`session_repository_publish`）**: ローカル git の session のリポジトリを、接続の先に新規に作ったリポジトリへ送り、置き場に remote（origin）を付け、記録の `repository` を替える。向きはこれだけ（既にリモートに在る・既に remote が付いている物は `layout_conflict`）。session は動いたまま。接続の先に作った後で失敗した時は、作ったリポジトリが残る（error の文に入る）。
+- **付け替え（GraphQL の `publishSessionRepository`。MCP の道具には無い。道具はエージェントも呼べるので、center の権限でリモートへ送る操作を載せない）**: ローカル git の session のリポジトリを、接続の先に新規に作ったリポジトリへ送り、置き場に remote（origin）を付け、記録の `repository` を替える。向きはこれだけ（既にリモートに在る・既に remote が付いている物は `layout_conflict`）。session は動いたまま。接続の先に作った後で失敗した時は、作ったリポジトリが残る（error の文に入る）。
 - **この変更の前の session（移行）**: 記録に `repository` の無い session は、今まで通り `path` で起動する。center は起動のたびに `<path>/repo` に空のローカル git を用意し（`repositoryMigration` = `prepared`。置けなければ `blocked` と理由）、次のリセッションの再起動・引継ぎつきの起床で起点を `<path>/repo` に替える。動いている session には、手が空いた時に center が「移行の依頼」を入れる。流れは `docs/design/project-repository.md` の 5.1。center は `path` の中身を動かさない。
 
 ### 再ログイン（session の claude の認証切れ）

@@ -4,7 +4,7 @@ import { OWNER_HEADER, OWNER_PATTERN, OWNER_QUERY, remoteCreateSchema, remoteSen
 import type { RemoteControlSupervisor } from "./remote-control.js";
 import { assertCenterOnly, centerSettingsPatchSchema, projectSettingsPatchSchema, withoutLauncherKeys } from "./project-settings.js";
 import { LOGIN_CODE, type LoginFlow } from "./login.js";
-import { sessionCreateSchema, sessionRepositoryPublishSchema, sessionUpdateSchema, SESSION_NAME, type SessionManager } from "./sessions.js";
+import { sessionCreateSchema, sessionUpdateSchema, SESSION_NAME, type SessionManager } from "./sessions.js";
 import { RepoError } from "./project-repo/contract.js";
 import type { ServerLink } from "./server-link.js";
 import type { Logger } from "./log.js";
@@ -167,6 +167,9 @@ export function registerTools(
     (args) =>
       guard(async () => {
         assertCenterOnly(args.settings, { launcher });
+        // 接続の先を使う選び方（既存から取得・新規に作る）は、この道具では受けない。bantou（center）の権限でリモートを触る操作は、画面の口（GraphQL）だけに置く
+        // （道具はエージェントも呼べる。bantou の権限と、cap・エージェントに公開する権限を分ける決定）。道具から作れるのはローカル git だけ
+        if (args.repository && args.repository.mode !== "local") return json({ error: "接続の先のリポジトリを使う作成（既存から選ぶ・新規に作る）は、この道具では出来ない（画面から行う）。道具から作れるのはローカル git（repository を省く）だけ", code: "forbidden" }, true);
         try {
           return json(await sessions.create(args));
         } catch (e) {
@@ -175,23 +178,6 @@ export function registerTools(
           throw e;
         }
       }),
-  );
-  server.registerTool(
-    "session_repository_publish",
-    {
-      title: "session のリポジトリを新規のリモートへ付け替え",
-      description:
-        "ローカル git の session のリポジトリを、接続（repo_connection_list の id）の先に新規に作ったリポジトリへ付け替える。接続の先に owner/repoName を作り（private 省略 = true）、今の全部の branch と tag を送り、置き場（<path>/repo）に remote（origin）を付け、記録の repository を { kind, connection, owner, name } に替える。session は動いたまま（名前・path・起点・会話は変わらない）。向きはこれだけ（既にリモートに在る・既に remote が付いている物は断る）。返り値は更新後の session。断りは { error, code（layout_conflict / no_connection / needs_reauth / exists / forbidden / not_found / git_unavailable / failed）}。接続の先に作った後で失敗した時は、記録はローカル git のままで、error の文に「owner/repoName は作成済みで、残っている」と入る（その名前でやり直すと exists になる。接続の先で消すか、別の名前でやり直す）。秘密の値は受けず、返さない",
-      inputSchema: sessionRepositoryPublishSchema,
-    },
-    (args) => guard(async () => {
-      try {
-        return json(await sessions.publishRepository(args));
-      } catch (e) {
-        if (e instanceof RepoError) return json({ error: e.message, code: e.code }, true);
-        throw e;
-      }
-    }),
   );
   server.registerTool(
     "session_delete",

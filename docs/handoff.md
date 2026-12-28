@@ -1312,7 +1312,7 @@ Resume notes for the session developing bantou (compact / session switch).
   - #224（PR #235）: 置き場 `<path>/repo`（bare + `main/` の作業ツリー）、session の記録の `repository`、起点 `<path>/repo`、作成時の選び方（ローカル git／既存／新規）、残った置き場の再利用、`path` の移動での作業ツリーの繋ぎ直し。
   - #225（PR #231・#239）: GitHub の接続（GitHub App の device flow・user access token・installation・org ごとの接続・token は承認した利用者ごと）。
   - #226（PR #232）: 接続の台帳（`repo-connections.json`）、Gitea の接続（ID・パスワードから token を API で作る）、接続の MCP の道具と GraphQL。
-  - #227（PR #244）: ローカル git から新規リモートへの付け替え（`session_repository_publish`・`publishSessionRepository`）。
+  - #227（PR #244）: ローカル git から新規リモートへの付け替え（GraphQL の `publishSessionRepository`。MCP の道具は後の直しで外した）。
   - #228（PR #242）: 既存 session の移行（center の起動で置き場を用意 → リセッションの再起動・引継ぎつきの起床で起点を替える）。部品 `resession` は v5。
   - #229（PR #240）: 画面（設定の「リポジトリ」のタブ・初回フローからの接続・作成時の 3 択・歯車の表示）と、その E2E 2 本。
   - 統合の PR は #230（この文書の書き手は番号を履歴から確かめていない）。

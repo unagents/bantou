@@ -226,7 +226,7 @@ export const sessionCreateSchema = {
   settings: projectSettingsPatchSchema.optional().describe("プロジェクトごとの設定（{ instructions?: string, addDirs?: string[], outputStyle?: string, servers?: string[], … }）。instructions は --append-system-prompt、addDirs（参照フォルダ。絶対パス）は --settings の permissions.additionalDirectories で渡し（中の .claude の skill・command・agent も使える）、outputStyle（claude の output style の markdown 本文）は session のフォルダの .claude/output-styles/bantou.md に書いて --settings で選ぶ（再起動・--continue でも付く）。servers（server の名前）はこの session が使う server の範囲（未設定 = 全部、空配列 = 使わない）。mcpServers（追加の MCP の server。Claude Code の mcp.json の mcpServers と同じ形）と memory（外部記憶の MCP の server）は center を起動した所からだけ書ける（他からは error）"),
 };
 
-/** 付け替えの口（session_repository_publish・GraphQL の publishSessionRepository）の入力。秘密の値は受けない。 */
+/** 付け替えの口（GraphQL の publishSessionRepository）の入力。秘密の値は受けない。 */
 export const sessionRepositoryPublishSchema = {
   name: z.string().regex(SESSION_NAME, "英数字と _ - のみ").describe("session の名前"),
   connection: z.string().min(1).max(100).describe("接続の id（repo_connection_list の id）"),
@@ -1572,12 +1572,18 @@ export function createSessionManager(opts: {
    * （渡る前に center が終わっても、restore が同じ引継ぎで新しい起点に起こし直す）。返すのは元に戻す関数（新しい起点で起動できなかった時）。
    */
   const switchToRepo = (rec: SavedSession, handoff: SleepHandoffRef): (() => void) => {
-    const prev = { handoff: rec.sleepHandoff, waking: rec.waking };
+    const prev = { handoff: rec.sleepHandoff, waking: rec.waking, settings: rec.settings };
+    // 旧環境（今までの起点 = プロジェクトのパス）を、この session の参照フォルダに足す。新しい起点は <path>/repo なので、足さないと cap は親フォルダを読み書きできず、
+    // 後始末の指示（作業 file を repo/main へ移す）を実行できない。利用者は後始末の後に、設定の参照フォルダから外せる。上限（20）に達している時は足さない
+    const ownDirs = readSettings(rec.settings).addDirs ?? [];
+    const addOld = !ownDirs.includes(rec.path) && ownDirs.length < 20;
+    if (addOld) rec.settings = mergeSettings(readSettings(rec.settings), { addDirs: [...ownDirs, rec.path] });
     rec.repository = { layout: MIGRATED_REPOSITORY.layout, ref: { ...MIGRATED_REPOSITORY.ref } };
     delete rec.repositoryMigration;
     rec.sleepHandoff = { ...handoff, migration: true };
     rec.waking = true;
     supervisor.setCwd?.(rec.name, sessionCwd(rec));
+    if (addOld) supervisor.setAddDirs(rec.name, composeAddDirs(common, rec.settings));
     return () => {
       const cur = saved.get(rec.name) ?? rec;
       delete cur.repository;
@@ -1586,6 +1592,11 @@ export function createSessionManager(opts: {
       else delete cur.sleepHandoff;
       if (prev.waking === true) cur.waking = true;
       else delete cur.waking;
+      if (addOld) {
+        if (prev.settings) cur.settings = prev.settings;
+        else delete cur.settings;
+        supervisor.setAddDirs(rec.name, composeAddDirs(common, cur.settings));
+      }
       supervisor.setCwd?.(rec.name, undefined);
     };
   };
@@ -2155,6 +2166,11 @@ export function createSessionManager(opts: {
     // （復帰だけで記録の file を書き換えない。次に記録を保存する時に一緒に書かれる）
     for (const s of [...list, ...agentList]) {
       if (halted) return null;
+      // 設定で止めてある時（migrateSessions: false）は用意せず、前の起動が残した途中の状態も外す（依頼のきっかけにしない）
+      if (config.migrateSessions === false) {
+        if (s !== null && typeof s === "object") delete s.repositoryMigration;
+        continue;
+      }
       if (s === null || typeof s !== "object" || s.repository || typeof s.name !== "string" || !SESSION_NAME.test(s.name) || typeof s.path !== "string" || !isAbsolute(s.path)) continue;
       const before = s.repositoryMigration;
       const now = await prepareRepositoryMigration(s.path, repoLayout, opts.repoMigrationTimeoutMs);

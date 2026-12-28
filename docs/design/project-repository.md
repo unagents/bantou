@@ -325,7 +325,7 @@
 4. 認証の渡し方（#224・#225・#226。`layout.ts` の冒頭）: 置き場の実装は `-c credential.helper=` を git に渡してはならない。git は環境変数の設定（`GIT_CONFIG_COUNT`）の後に `-c` を読むので、provider が環境変数で足した helper まで消える（git 2.36.1 で実測）。host の credential helper（keychain 等）を外すのは provider の側で、`GitAuth.env` の先頭に空の `credential.helper` を置く。`GitAuth.env` が `GIT_CONFIG_COUNT` を持たない時だけ、置き場の実装が環境変数で空の helper を足す。
 5. 付け替え（#227。`publishTo`）: 認証つきの git は、置き場（`repo/`）の中では 1 度も走らせない。置き場の hooks・設定は cap が書けるので、そこで走らせると token を読まれる。送るのは、OS の一時 dir に作る center の物の bare（mode 0700 の dir の中、template 無し）から。中身は `objects/info/alternates` で置き場の object を指し、refs は置き場の答えから作る。置き場で走らせる git（認証なし）は hooks を外し、通信の道を閉じる。送る先は空でなければ断る。送るのは全部の branch と tag（force 無し、`--atomic`）。
    - 接続の先に作った後で失敗した時、作ったリポジトリは残る（消す口は無い）。記録はローカル git のまま。記録の保存に失敗した時は、付けた remote を外して記録と置き場を揃える。
-   - 付け替えの口は center だけに在る（MCP の `session_repository_publish`、GraphQL の `publishSessionRepository`）。
+   - 付け替えの口は GraphQL の `publishSessionRepository` だけ（MCP の道具には無い）。
 6. GitHub の token の置き場（#225。`connections.ts`・`github/connect.ts`）: token は接続でなく、承認した GitHub の利用者（account）に 1 組だけ置く。その利用者から足した接続（org ごと）が共有する。refresh token は使うたびに切り替わるので、接続ごとに写しを持つと片方の更新でもう片方が使えなくなるため。account が接続し直しを要る状態なら、それを指す接続は全部 `needs-reauth` に見える。承認し直すと、同じ id のまま戻る。
 7. 接続の追加の口: Gitea（password を受ける）も GitHub（device flow のコードを返す）も、GraphQL だけ（`connectGitea`・`startGithubConnect` ほか）。エージェントが呼べる道具（MCP）には載せない（D8。道具の引数・返り値は会話の記録に残る）。MCP に在るのは一覧・リポジトリの一覧・切断（`repo_connection_list` / `repo_connection_repos` / `repo_connection_remove`）。
 8. 接続の保存: center の状態 dir の `repo-connections.json`（mode 0600。token を持つ）。file が壊れている間は書かない（上書きで token を失わない）。
@@ -433,3 +433,16 @@ Gitea（使い捨ての Gitea が要る）:
 9. （解消。PR #246）付け替えの画面と、移行の状態を出す画面は、歯車のダイアログに足した。
 10. 歯車のダイアログは、リポジトリを持つ session の `path` を表示するだけで、変える欄を出さない（center の口は移動を受ける。14.5 の 2）。
 11. 既存の E2E の一式は、開発の機械では全部は流していない（実装者の報告）。足した E2E は `packages/desktop/e2e/project-repo-connections.spec.ts`・`project-repo-create.spec.ts`。
+
+## 18. 統合の最後の確認で直した事（2026-12-29）
+
+実装者が、利用者の決定と突き合わせて直した。利用者が選んだ物ではない。
+
+1. 付け替え（`publishSessionRepository`）は GraphQL だけにした。MCP の道具 `session_repository_publish` は外した。MCP の道具 `session_create` は、接続の先を使う選び方（既存から選ぶ・新規に作る）を `forbidden` で断り、ローカル git だけ作れる。
+   - 理由: MCP の道具はエージェントも呼べる。center の権限で接続の先にリポジトリを作る・送る・取得する操作を載せると、4 節の決定（bantou が持つ権限と、cap・サブエージェントに公開する権限を分ける）と 6 節（cap がリモートへ送る道は今回作らない）に反する。接続の追加を GraphQL だけにした D8 と同じ扱い。
+2. 移行で起点を替える時、旧環境（今までの起点 = プロジェクトのパス）を、その session の参照フォルダ（`settings.addDirs`）に足す。
+   - 理由: 新しい起点は `<path>/repo` で、足さないと cap は親フォルダを読み書きできず、後始末の指示（作業 file を `repo/main` へ移す）を実行できない。新しい起点で起動できずに戻す時は、足した分も戻す。参照フォルダが上限（20）の時は足さない。後始末の後、利用者は設定の画面で外せる（center は自動では外さない）。
+   - 【未検証】本物のエージェントで、足した参照フォルダで後始末が通るか。参照フォルダの信頼の確認（起動前の関門）で止まらないか（旧環境は今までの起点なので信頼済みのはず、という読みだけ）。
+3. center の設定に `migrateSessions`（既定 true）を足した。false にすると、起動の時に置き場を用意せず、移行の依頼も入れない（旧い配置のまま）。前の起動が残した途中の状態も外す。
+   - 理由: 止める手段が無いと、center を更新した全部の host で移行が自動で始まる。#223 は「稼働中のホストの切り替えは別の承認」としている。承認の後に始めたい host は、先に false にしてから更新する。
+4. 移行の依頼は、その session の一時チャットが在る間は見送る（PR #247。5.1 の依頼の条件に足す）。
