@@ -7,7 +7,8 @@ import { createFetchUpdate } from "./update-fetch.js";
  * Linux で、更新の op（status・check・start）を受けるもの（docs/ops/update-contract.md 7.4・8.4）。
  * macOS では center-app が control socket で受ける op を、同じ JSON の形（update_socket.rs）で返す。
  * 入れ替えそのものは linux/update-center-linux.sh が行う。ここは、それを center とは別の session で起こし、status.json を読むだけ。
- * manifest の取得と署名の検証（契約 7.1）はここに無い。`findUpdate` として外から渡す（#202 の検証関数が入ってから実装する）。
+ * manifest の取得と署名の検証（契約 7.1）は update-fetch.ts の `createFetchUpdate` が行う。`findUpdate` が渡されなければ linuxUpdateOptions がそれを使う。
+ * 対象の arch は x64 だけ（arm64 は実機で未検証なので取得に進めない）。
  */
 
 /** 検証が済んだ、手元に在る新しい binary。 */
@@ -263,7 +264,8 @@ export function linuxUpdateOptions(w: LinuxUpdateWiring): { request?: LinuxUpdat
   if (!findUpdate) {
     if (!w.pubkey) noFetch = "公開鍵が埋め込まれていない";
     else if (!isVersion(w.appVersion)) noFetch = `今の版が分からない（${w.appVersion}）`;
-    else if (w.arch !== "x64" && w.arch !== "arm64") noFetch = `対象でない arch（${w.arch ?? "不明"}）`;
+    // linux-arm64 は実機で未検証なので、取得に進めない（fail closed）。検証が済むまで x64 だけを対象にする。
+    else if (w.arch !== "x64") noFetch = `対象でない arch（${w.arch ?? "不明"}）。Linux の更新は x64 だけが対象`;
     else findUpdate = createFetchUpdate({ pubkey: w.pubkey, dir: join(stateDir, "download"), os: "linux", arch: w.arch, currentVersion: w.appVersion });
   }
   const control = createLinuxUpdateControl({

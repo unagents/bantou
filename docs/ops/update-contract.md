@@ -197,6 +197,7 @@ export interface UpdateManifest {
   - 入れ替え役の起動時に、lock の持ち主が居らず、`status.json` が途中の state なら、前の run が止まったと見る。
   - 止まった state が `downloading`・`checking`・`staging` なら、dl と stage を消して `failed` にする（center は触らない）。
   - `stopping` より後なら、記録を使って rollback と同じ手順で前の版へ戻し、`rolled_back` か `rollback_failed` にする。新しい版のまま続行はしない。
+  - 実装（2026-12-28、`packages/center/linux/update-center-linux.sh` の `recover`）: file を戻した後に `ctl start center`（apply と同じ限定回数のやり直し）で起こし、Running を確かめられた時だけ `rolled_back`（exit 0）。supervisord が応答しない、または起こせない時は、binary は戻っているが起動は未確認なので `rollback_failed`（exit 1）にし、成功として扱わない。
   - これを誰がいつ呼ぶか（unit の起動時か、次の `start` の前か）は未決定。
 
 ### 8.7 受入試験（案。実物で確かめていない arch を成功として扱わない。3 章）

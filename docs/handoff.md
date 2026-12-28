@@ -2105,3 +2105,42 @@ Resume notes for the session developing bantou (compact / session switch).
   3. major 1・2 を直すときは、`git fetch` の後、`feat/update-center-server-200` の先頭から新しい枝と worktree を切る（`wt3` は docs の記録用に残す）。直す所は `update-center-linux.sh` の `:512-513` と `:410-438`、test は `packages/center/linux/test/update-center-linux.test.mjs`。
   4. 親の枝を develop へ入れる時期が決まったら `gdsm3cfy` へ知らせる。
   5. 保全対象（`wt`・`wt2`・`wt-real`・tgz 2 件・枝）は、削除の指示が別に出るまで触らない。
+
+### 2026-12-28T22:54Z 追記 31（#204: 独立レビューの major 1〜3 を手元で修正、関連 test と typecheck が通過。未 commit・未 push。これより前の追記の「major 1・2 は未着手」「major 3 は未決定」は古い）
+
+- 対象: worktree `.scratch/bpc-204-compose/wt3`（枝 `feat/center-update-linux-204` の手元、HEAD `5092624a`、未 push の commit 3 件はそのまま）。今回の変更は作業 tree にあるだけで、commit も push もしていない。
+- 実施内容:
+  - major 1（apply の最初の start が 1 回の失敗で fail する）: `packages/center/linux/update-center-linux.sh` の apply の `ctl start` を `start_old new` に変えた。rollback と同じ限定回数のやり直しを使い、成否は Running で見る。`new` の時は、start を打った後に Exited・Fatal ならやり直さずすぐ失敗にして rollback へ進む（`start_answered` を足し、落ちたと分かれば 5 秒を待ち切らない）。
+  - major 2（recover が監督を呼ばず稼働も見ない）: `.prev` を戻した後、監督が応答するなら `start_old` で起こして Running を確かめた時だけ `rolled_back`・exit 0。起こせなければ `rollback_failed`・exit 1（message に理由）。監督が応答しない時は起こさず、`rolled_back` の message に「center の起動は確かめていない」と書く（この場合は成功扱いのまま。依頼の「確かめられない時は rollback_failed」とは違う判断なので、レビューで要確認）。
+  - major 3（arm64 が取得に進む）: `packages/center/src/update-linux.ts` の `linuxUpdateOptions` で、x64 以外（arm64 を含む）は取得に進めず「対象でない arch」で断る。
+  - test: `packages/center/linux/test/update-center-linux.test.mjs` に 3 件を足した（apply が 1 回断られた start をやり直して succeeded、recover が Stopped の center を起こして rolled_back、recover が起こせず rollback_failed）。既存の recover の test は名前と期待を変えた（trace が空 → stop・start の呼び出しが無い。status の呼び出しは入る）。`packages/center/test/update-linux-pubkey.test.ts` は arm64 を「断る側」へ移した。
+- 変更ファイル（未 commit）: `packages/center/linux/update-center-linux.sh`、`packages/center/src/update-linux.ts`、`packages/center/linux/test/update-center-linux.test.mjs`、`packages/center/test/update-linux-pubkey.test.ts`、`docs/handoff.md`（この追記）。
+- 検証（手元の mac、合成の fixture のみ）: `node --test linux/test/update-center-linux.test.mjs` は 13 件 pass。update-linux の TS 側の test は 20 件 pass。`tsc --noEmit -p tsconfig.json`（packages/center）は exit 0。`sh -n` は最初の編集の時点で通過（その後の `start_old` の変更の後は、test の通過で間接に確かめただけ）。
+- 未実施: 実 Linux（203）での試験、center の全 test、build。`docs/ops/update-contract.md` 8 章と script 冒頭の comment を今回の挙動に合わせる事（未確認・未着手）。`update-linux.ts` 冒頭の「署名検証は未実装」の comment の確認。署名・hash の fail-closed の独立レビュー（委任 2 件は道具の呼び出しだけで終わり、判定は返っていない）。fail 7 件の基点との差の仕分け。
+- 阻害要因・禁止事項: develop への merge と Issue #204 の Close は `sam-http` の 2026-12-28T19:23Z の指示で禁止のまま。commit・push は指示待ち。
+- 次に再開する手順:
+  1. `check_messages` で `sam-http`・board の返信を読む。
+  2. `cd .scratch/bpc-204-compose/wt3 && git status --short && git diff --stat` で未 commit の 5 file を確かめる。
+  3. `cd packages/center && node --test linux/test/update-center-linux.test.mjs` を流して 13 件 pass を再確認する。
+  4. `docs/ops/update-contract.md` 8 章（recover と apply の start）と script 冒頭の comment を今回の挙動に合わせる。
+  5. 指示が出たら commit して `feat/center-update-linux-204` へ push し、PR に追記する。
+  6. 保全対象（`wt`・`wt2`・`wt-real`・tgz 2 件・枝）は、削除の指示が別に出るまで触らない。
+- 2026-12-28T22:55Z 補足（追記 31 の後）: 最終の script に対して `bash -n packages/center/linux/update-center-linux.sh` を流し、通過を確かめた（上の「間接に確かめただけ」は古い）。`sam-http` へ報告を送信済みで、(a) 5 file の commit・push の可否、(b) recover で監督が応答しない時を rollback_failed にするか、(c) update-contract.md 8 章の整合を続けてよいか、の返信待ち。commit・push はしていない。
+
+#### #204 追記 32（2026-12-28T23:05Z、recover の監督無応答を rollback_failed に、文書整合、fail-closed レビュー）
+
+- 対象: worktree `.scratch/bpc-204-compose/wt3`（detached HEAD、基点 `5092624a`）。push 先の枝は `feat/center-update-linux-204`（remote は `a7f7f8af`、HEAD は remote より 3 commit 先で、remote にだけ在る commit は無い）。
+- 実施（`sam-http` の指示 (a)〜(c) による）:
+  - (b) `packages/center/linux/update-center-linux.sh` の `recover`: binary を戻した後、supervisord が応答しない時は `rolled_back` にせず `rollback_failed`（exit 1）にした。文言は「前の binary には戻したが、起動を確かめられない」と、復元済みと起動未確認を分けた。
+  - (c) 文書整合: 同 script の冒頭 comment（取得と署名検証の所在、recover の起動確認、start のやり直し、終了 code 0 の意味）、`packages/center/src/update-linux.ts` の冒頭 comment（`createFetchUpdate` が取得と検証を行う、対象 arch は x64 だけ）、`docs/ops/update-contract.md` 8.6 に recover の実装の 1 行を追記。
+  - test: `packages/center/linux/test/update-center-linux.test.mjs` に「recover: ends rollback_failed when the old binary is back but the supervisor does not answer」を追加。
+- 変更 file（6 件、この追記の時点で未 commit）: `docs/handoff.md`、`docs/ops/update-contract.md`、`packages/center/linux/test/update-center-linux.test.mjs`、`packages/center/linux/update-center-linux.sh`、`packages/center/src/update-linux.ts`、`packages/center/test/update-linux-pubkey.test.ts`。
+- 検証（最終状態の file に対して実行。どの file も test 出力より古い事を mtime で確かめた）:
+  - `node --test linux/test/update-center-linux.test.mjs`: tests 14、pass 14、fail 0（`/tmp/bpc204-final-sh.out`）。
+  - `tsc`（packages/center）: 出力 0 byte（`/tmp/bpc204-final-tsc.out`）。
+  - `bun test test/update-linux-pubkey.test.ts`: 5 pass、0 fail（`/tmp/bpc204-final-pubkey.out`）。
+  - `bash -n packages/center/linux/update-center-linux.sh`: 通過。
+- 独立レビュー（サブ実行 35985、読み取りのみ、test は実行していない）: 取得・検証の fail-closed について blocker・major 無し、minor 3 件。minor の中身はこの追記に転記していない（セッション履歴に在る）。対応もしていない。
+- 未実施・未検証: 実機（隔離環境）での受入試験 8.7、linux-arm64 の検証、`packages/center` の test 全体の実行、recover を誰がいつ呼ぶかの決定。#204 は未達のままで、develop への merge と Close はしない（`sam-http` 2026-12-28T19:23Z の指示）。
+- この追記の時点で commit・push は未実施。指示 (a) の原文を確かめてから行い、結果はこの下に補足する。
+- 再開手順: 1) `wt3` で `git status --short` を見て上の 6 file だけが変更されている事を確かめる。2) 未 commit なら commit し、`git push origin HEAD:feat/center-update-linux-204`（fast-forward のみ、force は使わない）。3) `sam-http` へ結果を報告する。4) minor 3 件の扱いを `sam-http` に確認する。

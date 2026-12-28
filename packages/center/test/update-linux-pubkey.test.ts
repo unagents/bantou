@@ -60,7 +60,8 @@ test("今の版が分からなければ release から取らず、check は断�
 });
 
 test("対象でない arch なら release から取らず、check は断られる", async () => {
-  for (const arch of [undefined, "ia32", "riscv64"]) {
+  // linux-arm64 は実機で未検証なので、対象でない arch として断る。
+  for (const arch of [undefined, "ia32", "riscv64", "arm64"]) {
     const w = wire({ pubkey: FIXTURE_PUBKEY, arch });
     try {
       assert.ok(noFetchLog(w.logs)?.includes("対象でない arch"), w.logs.join(" / "));
@@ -73,7 +74,7 @@ test("対象でない arch なら release から取らず、check は断られ�
 });
 
 test("公開鍵・版・arch が揃えば、release から取らないという記録は出ない", () => {
-  for (const arch of ["x64", "arm64"]) {
+  for (const arch of ["x64"]) {
     const w = wire({ pubkey: FIXTURE_PUBKEY, arch });
     try {
       assert.equal(noFetchLog(w.logs), undefined, w.logs.join(" / "));

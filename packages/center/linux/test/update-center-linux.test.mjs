@@ -124,7 +124,7 @@ test("apply: refuses while an interrupted update is not recovered", (t) => {
   assert.equal(readFileSync(w.at("bin/.bantou-center.prev"), "utf8"), OLD);
 });
 
-test("recover: an update that died after the swap is put back, without calling the supervisor", (t) => {
+test("recover: an update that died after the swap is put back; a center that is Running is not stopped or started", (t) => {
   const w = makeWorld(t);
   writeFileSync(w.at("bin/.bantou-center.prev"), OLD, { mode: 0o755 });
   writeFileSync(w.at("bin/bantou-center"), NEW, { mode: 0o755 });
@@ -139,7 +139,7 @@ test("recover: an update that died after the swap is put back, without calling t
   assert.equal(s.startedAt, "2026-01-01T00:00:00Z");
   assert.equal(w.target(), OLD);
   assert.equal(existsSync(w.at("bin/.bantou-center.prev")), false);
-  assert.equal(readFileSync(w.at("trace"), "utf8"), "");
+  assert.deepEqual(w.actions(), []);
   assert.equal(existsSync(w.at("state/lock")), false);
 });
 
@@ -175,4 +175,64 @@ test("apply: rollback ends rollback_failed when the supervisor keeps refusing th
   assert.equal(w.sv(), "Stopped");
   const starts = w.actions().filter((a) => a === "start center").length;
   assert.ok(starts >= 2 && starts <= 6, `start center was called ${starts} times`);
+});
+
+test("apply: retries a start of the new binary that the supervisor refused once", (t) => {
+  const w = makeWorld(t, { BANTOU_UPDATE_TIMEOUT: "12" });
+  writeFileSync(w.at("refuse"), "1\n");
+  const r = w.run("apply", "--version", "0.1.10", "--binary", w.binary(NEW), "--sha256", sha(NEW));
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(w.status().state, "succeeded");
+  assert.equal(w.target(), NEW);
+  assert.equal(w.sv(), "Running");
+  assert.deepEqual(w.actions(), ["stop center", "start center", "start center"]);
+});
+
+function interrupted(w) {
+  writeFileSync(w.at("bin/.bantou-center.prev"), OLD, { mode: 0o755 });
+  writeFileSync(w.at("bin/bantou-center"), NEW, { mode: 0o755 });
+  writeFileSync(w.at("sv"), "Stopped\n");
+  writeFileSync(w.at("state/status.json"), JSON.stringify({ schema: 1, state: "starting", from: "0.1.9", to: "0.1.10", startedAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:01Z", pid: 999999, message: "", workingSessions: [] }));
+}
+
+test("recover: a stopped center is started on the old binary before rolled_back is written", (t) => {
+  const w = makeWorld(t);
+  interrupted(w);
+  const r = w.run("recover");
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(w.status().state, "rolled_back");
+  assert.equal(w.target(), OLD);
+  assert.equal(w.sv(), "Running");
+  assert.deepEqual(w.actions(), ["start center"]);
+  assert.equal(existsSync(w.at("state/lock")), false);
+});
+
+test("recover: ends rollback_failed when the old binary is back but the center cannot be started", (t) => {
+  const w = makeWorld(t);
+  interrupted(w);
+  writeFileSync(w.at("refuse"), "99\n");
+  const r = w.run("recover");
+  assert.equal(r.status, 1);
+  const s = w.status();
+  assert.equal(s.state, "rollback_failed");
+  assert.match(s.message, /center を起こせない/);
+  assert.equal(w.target(), OLD);
+  assert.equal(w.sv(), "Stopped");
+  assert.ok(w.actions().filter((a) => a === "start center").length >= 1);
+});
+
+test("recover: ends rollback_failed when the old binary is back but the supervisor does not answer", (t) => {
+  const w = makeWorld(t);
+  interrupted(w);
+  rmSync(w.at("sup/supervisord.conf"));
+  const r = w.run("recover");
+  assert.equal(r.status, 1);
+  const s = w.status();
+  assert.equal(s.state, "rollback_failed");
+  assert.match(s.message, /前の binary には戻した/);
+  assert.match(s.message, /監督が応答しない/);
+  assert.equal(w.target(), OLD);
+  assert.equal(existsSync(w.at("bin/.bantou-center.prev")), false);
+  assert.deepEqual(w.actions(), []);
+  assert.equal(existsSync(w.at("state/lock")), false);
 });

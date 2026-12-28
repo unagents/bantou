@@ -4,16 +4,18 @@
 #   update-center-linux.sh recover
 #
 # macOS の入れ替え役（packages/center-app/scripts/update-center.sh）と同じ status.json（schema 1、state の名前）・lock・終了 code を使う。
-# この file が扱うのは、検査済みの file を固定 path に置き換える所だけ。manifest の取得と署名の検証は呼ぶ側（未実装）。
+# この file が扱うのは、検査済みの file を固定 path に置き換える所だけ。manifest の取得と署名の検証は呼ぶ側（packages/center/src/update-linux.ts が update-fetch.ts の createFetchUpdate を使う）。
 #
 # apply の順（括弧は status.json の state）:
 #   検査（checking）→ <bin-dir>/.bantou-center.stage に写す（staging）→ supervisord ctl stop center（stopping。ここから session が止まる）
 #   → 今の binary を .bantou-center.prev に hard link し、stage を rename で bantou-center に置く（replacing。file が無い瞬間を作らない）
-#   → ctl start center（starting）→ Running が続く事と hash を見る（verifying）→ succeeded
+#   → ctl start center（starting。stop 直後に断られた start は限定回数やり直し、成否は Running で見る）→ Running が続く事と hash を見る（verifying）→ succeeded
 #   止める前の失敗は failed（center は動いたまま）。止めた後の失敗は rolling_back → rolled_back、戻せなければ rollback_failed。
 # recover: 途中で死んだ apply の後始末。.bantou-center.prev が在れば、それを bantou-center に rename で戻す（確かめ終わっていない新しい
-#   binary を使わない）。ctl は呼ばない（supervisord が center を起こす前に流す入口。誰がいつ呼ぶかは未決定）。
-# 終了 code: 0 = succeeded（recover は、戻したか、する事が無い）、1 = failed・rolled_back・rollback_failed、2 = state dir を使えない・引数の誤り、
+#   binary を使わない）。戻した後、ctl start center（apply と同じ限定のやり直し）で起こし、
+#   Running を確かめられた時だけ rolled_back。supervisord が応答しない・起こせない時は、binary は戻っているが起動は未確認なので
+#   rollback_failed（exit 1）。誰がいつ呼ぶかは未決定。
+# 終了 code: 0 = succeeded（recover は、戻して center が Running と確かめたか、する事が無い）、1 = failed・rolled_back・rollback_failed、2 = state dir を使えない・引数の誤り、
 #   3 = 別の更新が動いている。
 #
 # sudo・systemctl を使わない。実行 user（既定 bantou）として流す。macOS の bash 3.2 でも動く（test のため）。
@@ -273,8 +275,16 @@ verify_up() {
 #   ctl の exit と出力は log に残すだけで、成否は実際の state（Running）で決める。
 # - 断られたら上限 RB_START_MAX 回までやり直す。TIMEOUT 秒を超えたら失敗。
 RB_START_MAX=5
+# start_answered: start の結果が出た（Running、または Exited・Fatal）。
+start_answered() {
+  local st=""
+  cap st program_state
+  case "$st" in Running | RUNNING | Exited | EXITED | Fatal | FATAL) return 0 ;; esac
+  return 1
+}
 start_old() {
-  local tries=0 end st out rc
+  # 引数 new: apply で新しい binary を起こすとき。start を打った後に Exited・Fatal なら、やり直さずすぐ失敗にする（rollback へ進む）。
+  local tries=0 end st out rc mode="${1:-}"
   end=$(($(date +%s) + TIMEOUT))
   while :; do
     st="$(program_state)"
@@ -282,6 +292,14 @@ start_old() {
       Running | RUNNING) return 0 ;;
       "" | Starting | STARTING | Stopping | STOPPING) ;;
       *)
+        if [ "$mode" = new ] && [ "$tries" -gt 0 ]; then
+          case "$st" in
+            Exited | EXITED | Fatal | FATAL)
+              RB_ERR="center が起動の後に落ちた（state=${st}、ctl start ${tries} 回）"
+              return 1
+              ;;
+          esac
+        fi
         if [ "$tries" -ge "$RB_START_MAX" ]; then
           RB_ERR="ctl start ${PROGRAM} を ${RB_START_MAX} 回 打っても Running にならない（state=${st}）"
           return 1
@@ -291,7 +309,13 @@ start_old() {
         out="$(ctl start "$PROGRAM" 2>&1)" || rc=$?
         out="$(printf '%s\n' "$out" | awk '{gsub(/\033\[[0-9;]*m/,""); printf "%s ", $0}')"
         say "  ctl start ${tries}/${RB_START_MAX} 回目（直前の state=${st}）: exit ${rc} ${out}"
-        if wait_for 5 is_running; then return 0; fi
+        if [ "$mode" = new ]; then
+          # Running か、落ちた（Exited・Fatal）と分かるまで待つ。落ちたなら 5 秒を待ち切らない。
+          wait_for 5 start_answered || true
+          if is_running; then return 0; fi
+        elif wait_for 5 is_running; then
+          return 0
+        fi
         ;;
     esac
     if [ "$(date +%s)" -ge "$end" ]; then
@@ -419,7 +443,19 @@ if [ "$CMD" = recover ]; then
     say "==== recover: ${PREV} が在る（前の更新が確かめの前に止まった。state=${PREV_STATE:-無し}）"
     if mv -f "$PREV" "$TARGET"; then
       rm -f "$STAGE"
-      finish rolled_back "更新が途中で止まっていた（${PREV_STATE:-不明}）。前の binary に戻した"
+      # 戻しただけでは center は止まったままのことがある。監督が応答するなら起こして Running を確かめる。
+      # 監督が応答しないときは起動を確かめられないので、rolled_back にはせず rollback_failed にする。
+      RB_ERR=""
+      REC_ST="$(program_state)"
+      if [ -z "$REC_ST" ]; then
+        finish rollback_failed "更新が途中で止まっていた（${PREV_STATE:-不明}）。前の binary には戻したが、監督が応答しないので center の起動を確かめられない。手で戻す手順は ${LOG} に在る"
+        RC=1
+      elif start_old; then
+        finish rolled_back "更新が途中で止まっていた（${PREV_STATE:-不明}）。前の binary に戻し、center が Running であることを確かめた"
+      else
+        finish rollback_failed "更新が途中で止まっていた（${PREV_STATE:-不明}）。前の binary には戻したが center を起こせない: ${RB_ERR}"
+        RC=1
+      fi
     else
       finish rollback_failed "更新が途中で止まっていた（${PREV_STATE:-不明}）。${PREV} を ${TARGET} に戻せない"
       RC=1
@@ -510,7 +546,9 @@ cap PLACED_SHA sha_of "$TARGET"
 [ "$PLACED_SHA" = "$SHA256" ] || fail "置いた ${TARGET} の hash が違う"
 
 put_status starting
-ctl start "$PROGRAM" || fail "ctl start ${PROGRAM} が失敗した"
+# stop の直後の start は断られることがある（start_old の注記）。1 回の失敗で戻さず、同じやり直しと Running の確かめを使う。
+RB_ERR=""
+start_old new || fail "新しい binary で center を起こせない: ${RB_ERR}"
 
 put_status verifying
 verify_up "$SHA256" || fail "$VERIFY_ERR"
