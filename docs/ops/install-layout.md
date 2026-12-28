@@ -90,7 +90,7 @@ stopwaitsecs=20
 - center を起こし直すかは supervisord が決める（終了 0・2・73・78 は起こし直さない）。systemd が起こし直すのは supervisord 自身の異常終了だけ。
 - `--bind` の既定は `127.0.0.1`。外から受ける host では `render-conf --bind` で指定する。
 - `--config` は必ず明示する（既定は `~/.config/bantou/center.json`。`packages/center/src/args.ts`）。
-- 雛形は `CLAUDE_CONFIG_DIR` を書いていない。Center は `CLAUDE_CONFIG_DIR` が無い時 `~/.claude` を使う（`packages/center/src/agents/claude/named.ts`）ので、HOME の明示で `/opt/bantou/center/.claude` になる。Server と取り違えないよう明示するかは未決。
+- 雛形は `CLAUDE_CONFIG_DIR` を書いていない。Center は `CLAUDE_CONFIG_DIR` が無い時 `~/.claude` を使う（`packages/center/src/agents/claude/named.ts`）ので、HOME の明示で `/opt/bantou/center/.claude` になる。雛形には足さない（2026-12-28 の決定: 今の Center の起動環境を保ち、求められていない環境変数を新設しない）。
 - 更新の入口の program（#204）は config に入れていない。
 
 ## 4. 認証と依存（service ごとに持つ）

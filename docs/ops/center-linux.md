@@ -170,7 +170,8 @@ Go 版 supervisord v0.7.7 arm64 の実物を使い、center の代わりに終�
 - 実施: PR #142（`a11eee1ada08`）から 4 file（`center-linux.sh`・`bantou-center.service.in`・`linux-dist.test.ts`・この文書）だけを取り出し、配置と unit を固定配置 + supervisord へ置き換えた。`supervisord.conf.in` を新設。`install-layout.md` の 3 章と 7 章を合わせた。PR #142 の他の変更（Linux の排他、`build-linux.ts`）は取り込んでいない。
 - 変えていない物: Server の unit・installer（#201）、`center-update.ts`（#204）、macOS の経路、実機。
 - 検証の結果と未実施は上の 2 節。
-- 残り: `supervisor/` の実 path の確定（親）、`CLAUDE_CONFIG_DIR` を config に書くかの判断、systemd の動く隔離環境での試験（Sam が調整）、PR（#203 を閉じる形）。
+- 決まった事（2026-12-28）: `supervisor/` は `<home>/supervisor` の専用 dir。`CLAUDE_CONFIG_DIR` は雛形に足さない（今の Center の起動環境を保つ）。
+- 残り: 「未検証」の項目（実機を含む）、PR（#203 を閉じる形）。
 - 再開の手順: `cd packages/center && node --import tsx --test test/linux-dist.test.ts` → 隔離環境で 1 節を流す → 未検証の項目を埋める。
 
 ### 2026-12-24（旧。#141、PR #142 の配置での記録）
