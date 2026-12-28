@@ -1,0 +1,164 @@
+# Center／Server の更新機構の固定契約（#200、最小版）
+
+親 Issue #200 の子（#201 UPD-E、#202 UPD-B、#203 UPD-D、#204 UPD-C）が共有する契約。決定は 2026-12-28 07:13Z の指示による。「現状」は同日に読み取りで確かめた事実で、確かめていない事は「未確認」と書く。
+
+## 1. 配置（決定）
+
+- Center の実行 file の固定 path は `/opt/bantou/bin/bantou-center`。
+- HOME は Server と Center で分ける（`docs/ops/install-layout.md` 1 章。Server `/opt/bantou/server`、Center `/opt/bantou/center`）。
+- 旧配置の `releases/<版>/` と `current` の symlink は廃止する。
+- unit と installer の固定 path への移行は #203、更新の transaction は #204 が担当する。
+- PR #142 は全体を merge しない。必要な既存の file・commit だけを、出所を照合した上で再利用する。lock の安全機構は維持する。
+
+現状:
+
+- `docs/ops/install-layout.md` 3 章の Center の ExecStart は `/opt/bantou/center/.local/opt/bantou-center/current/bantou-center` で、固定 path とは別（#203 で書き直す）。
+- develop に Center の Linux 用 unit の雛形と installer は無い。
+- 未合流の枝 `feat/center-linux-dist`（7a7d858）と `feat/center-linux-lock`（a11eee1）に `packages/center/linux/`、`scripts/build-linux.ts`、`docs/ops/center-linux.md` がある。枝の unit は `@PREFIX@/current/` を起動し、`center-linux.sh` は `/opt/bantou-center/releases/<版>` と `current`・`previous` の symlink を使う（廃止の対象）。
+
+## 2. 成果物の metadata と署名
+
+決定:
+
+- metadata に OS、arch、実 file の SHA、version を入れる。
+- 既存の署名が binary を対象にしているなら、それを維持し、metadata との結び付きも検証する。
+- 既存の契約で足りない場合は、署名付き manifest を候補とし、根拠を示す。
+- 新しい鍵の作成と鍵の移送はしない。実証は既存のテスト用署名で、隔離した環境で行う。
+
+現状（既存の署名検証方式と公開鍵の所在）:
+
+- Desktop: `packages/desktop/src-tauri/tauri.conf.json` に updater の `endpoints`（GitHub Releases の `latest.json`）と `pubkey` がある。`packages/desktop/scripts/make-latest-json.sh` は `bantou.app.tar.gz.sig`（minisign 署名）を `latest.json` に入れる。platform は `darwin-aarch64` だけ。署名の対象は `bantou.app.tar.gz`。
+- Center（macOS、`packages/center-app/src-tauri/src/update_release.rs`）: release の asset の `digest`（`sha256:`）から dmg の sha256 を取り、更新の実行へ `--sha256` で渡す（`update_run.rs`）。`packages` の `.rs` を `minisign|pubkey` で検索して、該当行は無かった。
+- `packages/center/src/center-update.ts` を `sha256|minisign|signature|pubkey|verify` で検索して、該当行は無かった。
+- Linux（未合流の枝の `build-linux.ts`）: 出力は `bantou-center-<版>-linux-<arch>`、`SHA256SUMS`、`manifest.json`。`manifest.json` に OS・署名・URL の項目は無い。
+
+判定（親担当の読み取りによる。2026-12-28 07:19Z に 7 章の形で確定）:
+
+- 既存の minisign 署名の対象は Desktop の `bantou.app.tar.gz` で、Center の Linux binary を対象にした署名は見つかっていない。
+- よって Linux Center は「既存の契約で足りない」に当たり、署名付き manifest（OS・arch・実 file の SHA・version を載せ、manifest を既存の方式で署名する）が候補になる。採否は 7 章で確定した。
+
+未確認: テスト用署名の鍵の所在、`build-linux.ts` の署名処理の有無、2 枝と develop の衝突。
+
+## 3. 実行確認に使う host（決定）
+
+- Linux x64 は 203 の既存の隔離環境を使う。
+- arm64 は既存の Linux host の経路を確かめてから使う。
+- 正式な本番は変更しない。
+- 実物で確かめていない arch を成功として扱わない。
+
+## 4. Server の採用済み version（#201、決定）
+
+- 親・子のどちらも latest を自動で採らない。
+- 初回に ready になった版を固定する。
+- 採用の記録は既存の状態 HOME の中に置く。`adopted.json` は既存の config／状態 HOME の直下（`server.lock` などと同じ directory）でよい。分けるのは実行コードと workspace で、状態のために新しい directory は強制しない（2026-12-28 07:33Z の指示）。
+- 壊れた記録は明示のエラーにする。
+- unit ごとの更新はしない。
+
+## 5. 着手の順序と write-set
+
+- #201 と #203 は着手できる。#202 と #204 はこの契約の確定後に着手する。
+- #201: `packages/server/bin/supervisor.mjs`、`bin/bantou.mjs`、`server/utils/bantou/update.ts`、`test/server/utils/bantou/update.test.ts`、`scripts/install-service.sh`、`scripts/service/bantou-server.service.in`、`com.unagents.bantou.plist.in`、`docs/ops/server-install.md`。2026-12-28 07:33Z の Sam の承認で追加: `packages/server/bin/adopted.mjs`（新規）、`bin/adopted.d.mts`（新規）、`bin/launcher.mjs`、`bin/launcher.d.mts`、`test/server/utils/bantou/adopted.test.ts`（新規）。
+- #203: `docs/ops/install-layout.md` と、Center の unit 雛形・installer・Go 版 supervisord の config（develop に無く新規。置き場所は未決定）。
+- #202（build・metadata・署名）: `packages/center/scripts/build-linux.ts` など。
+- #204（更新の transaction・socket）: `packages/center/src/center-update.ts` など。
+- #202 と #204 に共通の schema は、親がこの契約 file（7 章）で固定する。子は 7 章の項目名を変えない。
+
+## 6. 未決定
+
+- x64 の canonical artifact を baseline 版にするかどうか（7.3。旧配布と最低 CPU 要件を確かめてから決める）。
+- 共通 schema の型の file（7.6）を誰が作るか（場所と名前は 7.6 で決めた。file はまだ無い）。
+- Linux で入れ替え役（macOS の center-app に当たるもの）を何が担うか（8 章）。
+- テスト用の既存 fixture の所在（7.1。未確認）。
+
+## 7. 確定（2026-12-28 07:19Z の指示による）
+
+### 7.1 Linux の manifest の署名と検証
+
+- 既存の minisign 方式で、manifest の正確な bytes に署名する。
+- 検証の順序: (1) 既に持っている trusted な公開鍵で manifest の署名を検証する。(2) manifest の `version`・`os`・`arch`・`filename`・`sha256`・`size`・`commit` を検証する。(3) artifact を検証する。
+- 新しい鍵は作らない。既存の秘密鍵の探索と移送はしない。
+- 受入は、テスト専用の既存の正規 fixture で行う。
+- 正式な鍵が配備されていない場合、正式な配布は別扱いにする。
+
+### 7.2 共通 schema（#202 が書き、#204 が読む）
+
+- manifest の全体: `version`（app の版。正式な manifest は `X.Y.Z` のみ。公式の更新の parser である `update_release.rs` の `Version::parse` と `update-center.sh` の `is_version` が X.Y.Z のみを通すので、その契約を維持する。接尾辞付きの版（指示で挙がった例は `0.1.127-jaisdk0102.4`）はローカルの版として別扱いにし、この契約では広げない。2026-12-28 07:33Z の指示）、`commit`（build 元の commit）、`files`（配列）。
+- `files` の各要素: `os`、`arch`、`filename`、`sha256`（hex）、`size`（byte 数）。
+- 現状との差: 未合流の枝の `build-linux.ts`（7a7d858、a11eee1 で同じ内容）は各 file に `name`・`arch`・`bunTarget`・`sha256`・`bytes` を持ち、`os` は無い。#202 で上の項目名に合わせる。
+- 署名 file の名前と型の置き場所は 7.6 で定めた。manifest の上記以外の項目は、この契約では定めていない。
+
+### 7.3 x64 の artifact
+
+- x64 は単一の canonical artifact にする。
+- baseline 対応は、旧配布と最低 CPU 要件を確かめた上で最適な方を選ぶ（未確認。6 章）。
+- file 名の衝突を起こさない。現状の枝は `--baseline` の有無に関係なく `bantou-center-<版>-linux-x64` という同じ名前で出力する。
+
+### 7.4 更新用の socket
+
+- path は既存の HOME 配下のもの（`packages/center/src/center-update.ts` の `DEFAULT_CONTROL_SOCKET`。`~/.local/share/bantou/center-update/control.sock`）を使う。
+- service の user 専用にする（0700、`UMask=0077`）。
+- op は既存の契約（`status`・`check`・`start`）を使う。
+
+### 7.5 未合流の枝と分担
+
+- 未合流の枝からは必要な file だけを取り込み、出所を記録する。枝全体の merge はしない。
+- #203 の固定配置（1 章）と競合させない。
+- 子への分担は Sam が行う。親は子へ追加の依頼をしない。
+
+### 7.6 型・file 名・共有 module の場所（2026-12-28 07:21Z の指示により親が決定）
+
+- 共有 module: `packages/center/src/update-manifest.ts`。#202（`packages/center/scripts/build-linux.ts`）と #204（`packages/center/src/center-update.ts`）の両方がここから import する。
+  - 根拠: 両者とも `packages/center` の中にある。`scripts` から `../src/` を import する既存例がある（`scripts/jai-sdk-check.ts`、`scripts/jai-think-check.ts`）。`packages/protocol` は center から `^0.2.0` の版指定で参照されていて、そこへ置くと版上げが絡む。
+  - この file はまだ無い。作る担当は Sam の分担による（6 章）。
+- manifest の file 名: `manifest.json`（未合流の枝の `build-linux.ts` の出力名のまま）。
+- 署名 file の名前: `manifest.json.sig`。既存の形（`bantou.app.tar.gz.sig`。対象の file 名に `.sig` を付ける）に合わせた。
+- 型（項目名は 7.2 のまま）:
+
+```ts
+export interface UpdateManifestFile {
+  os: string; // "linux"
+  arch: string; // "x64" | "arm64"（枝の出力名 `linux-<arch>` の値）
+  filename: string;
+  sha256: string; // hex
+  size: number; // byte 数
+}
+export interface UpdateManifest {
+  version: string;
+  commit: string;
+  files: UpdateManifestFile[];
+}
+```
+
+- 未確認: 未合流の枝の `build-linux.ts` に署名処理は見つかっていない（検索で該当 0 行）。minisign のテスト用 fixture は file 名の検索では見つかっていない。
+
+## 8. #204 向けの既存実装の整理（2026-12-28 に読み取りで確かめた事実）
+
+専任の担当が決まるまでの整理。実装の変更はしていない。
+
+### 8.1 socket（`packages/center-app/src-tauri/src/update_socket.rs`、556 行）
+
+- 1 接続 1 要求。JSON 1 行を受け、JSON 1 行を返す。
+- `{"op":"status"}`・`{"op":"check"}` → `{"ok":true,"status":{…}}`。`{"op":"start","version":"X.Y.Z","workingSessions":[…]}` → `{"ok":true}`。拒否は `{"ok":false,"code":"…","message":"…"}`。
+- この file にある拒否 code: `bad_request`（要求を解釈できない）、`failed`（check の失敗）。start の拒否 code は `update.rs` の `Refusal` から来る（一覧は未確認）。
+- 上限: 要求 64 KiB、要求全体と応答の時間 5 秒、同時接続 32。
+- directory は 0700 で作る（`update_run.rs` の `ensure_dir`）。別の instance が listen 中なら bind しない。居ない instance の socket file は消す。
+
+### 8.2 入れ替え役（`update_run.rs`、282 行）
+
+- 入れ替え役は `update-center.sh`。app の bundle の resource を `~/.local/share/bantou/center-update/` へ複製し、別 session（`setsid`）で動かす。
+- 引数: `--version`、`--url`、`--sha256`、`--working`。
+- 結果は同じ directory の `status.json`（`schema: 1`）。file に出てくる state の語: `downloading`、`staging`、`verifying`、`rolling_back`、`succeeded`、`failed`、`rolled_back`。
+- 未確認: `update-center.sh` の中身と repo 内の置き場所（`packages/center-app/src-tauri/resources` は無い）。
+
+### 8.3 center 側（`packages/center/src/center-update.ts`、370 行）
+
+- center-app の socket への中継。center 自身は入れ替えない。
+- 待ち時間: status 2 秒、start 10 秒、check 60 秒。購読の見直し間隔 1.5 秒。応答 1 行の上限 1 MiB。
+- 画面向けの state: `idle`・`checking`・`available`・`updating`・`succeeded`・`failed`。止まった run の判定 `STALE_RUN_MS` は 10 分。
+- `platform|darwin|linux` で検索して、OS の分岐は無かった。socket が無い時の文言は「常駐の bantou-center.app の下で動いていない」で、macOS の app を前提にしている。
+
+### 8.4 #204 で決める事（未決定）
+
+- Linux で socket を持ち、入れ替えを実行するもの（macOS では center-app）。
+- 7.1 の検証（署名 → manifest → artifact）を行う場所。現状の macOS の経路は sha256 だけを渡す。
+- 固定 path（1 章）での入れ替えと rollback の手順。
