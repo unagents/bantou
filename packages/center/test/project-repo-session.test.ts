@@ -230,7 +230,7 @@ test("claude 以外（codex）の session: 定義は agent-sessions.json の記�
   }
 });
 
-test("repository の無い記録（この仕組みの前の session）: 今まで通り path で起き、記録に定義を足さない", async () => {
+test("repository の無い記録（この仕組みの前の session）: 今まで通り path で起き、記録に定義を足さない（新しい置き場は用意するだけ。#228）", async () => {
   const path = join(dir, "old", "proj");
   mkdirSync(path, { recursive: true });
   const old = { name: "old1", conversation: true, path, permissionMode: "auto", createdAt: "2026-01-01T00:00:00.000Z" };
@@ -244,7 +244,9 @@ test("repository の無い記録（この仕組みの前の session）: 今ま�
   await mgr.start("old1");
   await mgr.restartFresh("old1");
   assert.deepEqual([...new Set(cwds())], [path]);
-  assert.equal(existsSync(join(path, "repo")), false);
+  // #228（D11）: center の起動で新しい置き場は用意される。引継ぎの無い起動し直しでは、起点は替わらない
+  assert.equal(await createRepoLayout().exists(path), true);
+  assert.deepEqual(info?.repositoryMigration, { state: "prepared" });
   // 保存し直しても定義は付かない
   await mgr.updateSettings("old1", { instructions: "x" });
   const rec = savedRecords().find((s) => s.name === "old1");
