@@ -1784,3 +1784,23 @@ test("dispatcher: server-info の workerCapabilities はそのまま載る（能
     await r.cleanup();
   }
 });
+
+test("dispatcher: 終了未確認の印（stop_unconfirmed）のある worker への reply は明示して拒否し、queue に入れない。印の無い worker への reply は通る", async () => {
+  const r = await drig();
+  try {
+    const logs: string[] = [];
+    r.d.log = (m) => void logs.push(m);
+    await seedWorker(r.ws, "w-a", "sess-a");
+    await stateStore(r.ws).put({ worker_id: "w-u", session_id: "sess-u", parent_id: "cap-1", ws: "ws://c/ws", model: "sonnet", stop_unconfirmed: true, last_started_at: null, last_finished_at: null });
+    const dsp = createDispatcher(r.d);
+    const ans = (sid: string) => msg({ protocol: "bantou", callType: "reply", order: "answer", "session-id": sid, content: "x" });
+    await dsp.handle(ans("sess-u"));
+    assert.equal(r.jobs.length, 0);
+    assert.ok(logs.some((l) => l.includes("拒否(前の run の終了を確かめられていない worker は起こし直さない)") && l.includes("worker_id=w-u")), logs.join("\n"));
+    assert.equal((await stateStore(r.ws).findBySession("sess-u"))?.state.stop_unconfirmed, true);
+    await dsp.handle(ans("sess-a"));
+    assert.equal(r.jobs.length, 1);
+  } finally {
+    await r.cleanup();
+  }
+});

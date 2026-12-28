@@ -31,6 +31,8 @@ export interface WorkerState {
   agent_selection?: AgentSelection;
   /** provider 側の会話の id（再開に使う。無ければ session_id）。 */
   provider_session_id?: string;
+  /** 前の run の終了を猶予の内に確かめられなかった印。有る間は reply で起こし直さない。旧い記録には無い。旧い版の server は無視して読める。 */
+  stop_unconfirmed?: true;
   last_started_at: string | null;
   last_finished_at: string | null;
 }
@@ -63,6 +65,7 @@ export function parseWorkerState(d: unknown): WorkerState | undefined {
     (o.schema !== undefined && !isSchemaDiscovery(o.schema)) ||
     (o.agent_selection !== undefined && !isAgentSelection(o.agent_selection)) ||
     (o.provider_session_id !== undefined && !isString(o.provider_session_id)) ||
+    (o.stop_unconfirmed !== undefined && o.stop_unconfirmed !== true) ||
     !isNullableString(o.last_started_at) ||
     !isNullableString(o.last_finished_at)
   ) {
@@ -80,6 +83,7 @@ export function parseWorkerState(d: unknown): WorkerState | undefined {
     ...(o.worker_args !== undefined ? { worker_args: o.worker_args } : {}),
     ...(o.agent_selection !== undefined ? { agent_selection: o.agent_selection } : {}),
     ...(o.provider_session_id !== undefined ? { provider_session_id: o.provider_session_id } : {}),
+    ...(o.stop_unconfirmed === true ? { stop_unconfirmed: true as const } : {}),
     last_started_at: o.last_started_at,
     last_finished_at: o.last_finished_at,
   };
