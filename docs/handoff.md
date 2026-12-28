@@ -1446,3 +1446,20 @@ Resume notes for the session developing bantou (compact / session switch).
   - reviewer が「直す前の偽の NG は log で未確認」とした点: 直す前の log は親の手元に在る（203 の最初の実行。base・head とも「モデルの定義」で NG）。reviewer には渡していなかった。
   - reviewer は読み取りだけの指示だったが、作業の途中で `/tmp/claude-501/` に一時の file を 2 個作って消したと報告した。repo と worktree には触っていない。
 - 段 1 に本当に残る 1 点: version-mix の Linux での完走（旧 Center `v0.1.121` の依存が、203 の既存の経路で取れない）。これが埋まるまで段 1 は未合格で、merge しない。
+
+### 追記: version-mix の Linux での完走と、固定した差分の独立の review（2026-12-29 07 時台 JST。上の追記より新しい。この節が最新）
+
+- 指示（sam-http の直接の message。bantou-board の bb-hsfr8p の GO）: 段 1 の未達の解消を最優先。旧 Center `0.1.121` は既存の正規の pack・cache・経路が使えるかを読み取りで照らす（資格情報を無断で足さない。旧い依存を変えない）。固定した PR の差分と独立の review。lcuvdgow との agent-messenger での調整を許可。段 2〜4 は、足りない判断の点を Sam へ具体案で出し、依存しない準備を並行（勝手な設計の追加はしない）。正式配布・実稼働は、版・host・経路を固定した後だけ。直接の確認が要る操作は迂回せず止めて報告する。
+- 訂正（上の追記の「203 では旧 Center の依存が既存の経路で取れない／認証が無い」）: 読み違いだった。`scripts/version-mix/run.mjs` の 41 行は、非公開の SDK（`@jai-tools/agent-sdk`）が入らない事を前提に、旧 Center の `bun install` の失敗を握って先へ進む。正規の経路は「認証なし・SDK は入らないまま」で、認証は要らない。固まった訳は、203 の `/usr/bin/bun` が 1.3.9 で、`npm.pkg.github.com` の 401（203 から 0.2 秒で返る）で終わらなかった事。`docs/ops/ci.md` の前提は bun 1.4.2（PATH に無ければ npm の bun を入れて `VMIX_BUN` で指す）。
+- 実施（203、node 22.22.0。専用の dir の中に npm の `bun@1.4.2` を入れ、`VMIX_BUN` で指した。host の bun・資格情報・旧い依存には触っていない。専用の dir は終わりに消し、残った process は 0）:
+  - `npm run test:version-mix`: base `ec270025` は 11 件中 pass 11・fail 0（取得と install 8 秒、test 167 秒）。head `cef67e01` は 11 件中 pass 11・fail 0（5 秒、172 秒）。件ごとの結果は同じ。
+- 段 1 の受入の今の状態: `check.sh server`（Linux base / head・Mac head）、center の該当 test（Mac）、artifact smoke（Linux base / head、壊し方 3 件は落ちる）、version-mix（Linux base / head）は通過。
+- 固定した差分（`ec270025`..`cef67e01`）の独立の review（この session の中の新しいサブエージェント、履歴を渡さず、読み取りだけ）: 判定は「承認できる」、重大な指摘は無し。
+  - rename 81 件（source 30 = catalog 2・config 1・daemon 5・stores 6・utils 2・worker 11・workspace 3、test 51）。追加・削除の file は無し。変更 25 件は全部説明がつく。
+  - source の変更行のうち path でない物は `routes/mcp.ts` の comment 1 行だけ。test は path を揃えると削除 178・追加 178 が全部一致し、assertion・test の名前・timeout・期待の値は変わっていない。
+  - 相対 import の先は head に在る（8 file を点検）。`package.json`・`bun.lock`・`packages/protocol/messenger/*`・`nuxt.config.ts`・`tsconfig.json` は未変更。旧い dir の残りは 0。`docs/handoff.md` は追記だけ。
+  - 軽い指摘: 旧 path の残り 2 件（`packages/agent-bridge` の、移す前の出どころを書いた comment）は履歴として残した物。「12 file」と reviewer の数えた 11 の差は `packages/server/scripts/gen-instructions.mjs` の comment の 1 行。
+  - reviewer の自己申告に食い違いが在る: 「環境の設定は Claude Haiku 5.5、system の冒頭の表記は Claude Fable 5.2」。軽いモデルで動いたかは、起こす時の指定（haiku）以上には確かめられていない。
+- lcuvdgow（#204 Center の Linux の更新）との調整: 範囲の理解は一致。相手は `packages/center/linux/`・`packages/center/src` の update の 3 file・`docs/ops/update-contract.md`・`docs/handoff.md` の追記だけで、`packages/server` には触らない。`feat/update-center-server-200` を develop へ入れる時期は未定で、相手は develop への merge を禁じられている。重なりは `docs/handoff.md` と `adopted.test.ts` の置き場（PR #236 の後は `packages/server/test/unit/`）。
+- 未実施: PR #236 の合格の判定と develop への merge（判断待ち）、段 2〜4、版・配布。
+- 再開の手順: sam の返事を読む。merge の GO が出たら、open な branch との衝突の順序を確かめてから、PR #236 を develop へ入れる。
