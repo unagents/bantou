@@ -31,6 +31,11 @@ export interface StartupRun {
   retract?: () => void;
   /** 結果の受け手（1 回だけ呼ぶ。投げても握る）。 */
   settle: (outcome: StartupOutcome) => void | Promise<void>;
+  /**
+   * この指示が渡す引継ぎの参照（リセッション・起床の指示だけ。SleepHandoffRef と同じ形）。migration = 指示に旧環境の後始末の文を足してある（#228。起動する側は起点を新しい配置へ替える）。
+   * 起点を替える起動は、これを記録に控えて、渡る前に center が終わっても同じ引継ぎで起こし直せるようにする。
+   */
+  handoff?: { id: string; stored: "memory" | "file"; session?: string; fallback?: true; migration?: true };
 }
 
 export interface StartupInput {
