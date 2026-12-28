@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { confirmAfterKurocoAuth, KUROCO_AGENT_AUTH_QUERY, kurocoAuthRefusalText, kurocoAuthViewOf, type KurocoAuthAppOutcome, type KurocoAuthGateRefusal, type KurocoAuthState, type KurocoAuthView } from "../api/kuroco-auth-gate";
+import { confirmAfterKurocoAuth, KUROCO_AGENT_AUTH_QUERY, kurocoAuthAppUnavailable, kurocoAuthRefusalText, kurocoAuthViewOf, type KurocoAuthAppOutcome, type KurocoAuthGateRefusal, type KurocoAuthState, type KurocoAuthView } from "../api/kuroco-auth-gate";
 
 const view = (state: KurocoAuthState): KurocoAuthView => ({
   agentName: "demo",
@@ -87,6 +87,19 @@ describe("confirmAfterKurocoAuth: the auth screen", () => {
     const f = fake(["UNCONFIGURED", "INVALID"]);
     await confirmAfterKurocoAuth(f.deps);
     assert.equal(f.calls.filter((c) => c.startsWith("show:")).length, 1);
+  });
+});
+
+describe("kurocoAuthAppUnavailable (the default until the Host has an entry)", () => {
+  test("an agent that needs auth is refused with host-unavailable, and no row is made", async () => {
+    const f = fake(["UNCONFIGURED"]);
+    assert.deepEqual(await confirmAfterKurocoAuth({ ...f.deps, showAuthApp: kurocoAuthAppUnavailable }), { ok: false, reason: "host-unavailable", state: "UNCONFIGURED", authShown: false });
+    assert.deepEqual(f.calls, ["read"]);
+  });
+
+  test("an agent that is already authenticated is still confirmed", async () => {
+    const f = fake(["AUTHENTICATED"]);
+    assert.deepEqual(await confirmAfterKurocoAuth({ ...f.deps, showAuthApp: kurocoAuthAppUnavailable }), { ok: true, value: "row-1", authShown: false });
   });
 });
 

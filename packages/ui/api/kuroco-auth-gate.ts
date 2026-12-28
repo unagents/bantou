@@ -57,6 +57,13 @@ export interface KurocoAuthGateDeps<T> {
   confirm(): Promise<T>;
 }
 
+/**
+ * The `showAuthApp` of a screen whose Host cannot show Kuroco's auth App: it shows nothing and says `unavailable`,
+ * so the gate refuses with `host-unavailable` and no row is made. This is the default until the MCP Apps Host (#183)
+ * has an entry for an App that the SDK serves in-process and tells its caller how the App ended.
+ */
+export const kurocoAuthAppUnavailable = async (): Promise<KurocoAuthAppOutcome> => "unavailable";
+
 export type KurocoAuthGateRefusal = "unknown-agent" | "unsupported" | "bad-contract" | "status-failed" | "cancelled" | "host-unavailable" | "not-authenticated";
 
 export type KurocoAuthGateResult<T> =
