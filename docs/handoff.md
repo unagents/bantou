@@ -1455,7 +1455,7 @@ Resume notes for the session developing bantou (compact / session switch).
   4. 取得元と公開鍵の持ち方が決まったら、`createFindUpdate` を `linuxUpdateOptions` へ渡す配線と test を足す。
   5. 合成 worktree `wt`・`wt2` は、載せ終えたら `git worktree remove --force` で消す。
 
-### 追記 6: 取得先と公開鍵の再利用を親の契約 8.8 に固定（2026-12-28、追記 5 の後。この節が #204 の最新）
+### 追記 6: 取得先と公開鍵の再利用を親の契約 8.8 に固定（2026-12-28、追記 5 の後。古い状態。下の「追記 7」が #204 の最新）
 
 - 対象: 親の枝 `feat/update-center-server-200`（worktree `wt-200-parent`）。#204 の枝 `feat/center-update-linux-204`（worktree `wt-204`、PR #218）の code は、この追記では変えていない。
 - 実施内容:
@@ -1484,3 +1484,32 @@ Resume notes for the session developing bantou (compact / session switch).
   2. `git -C wt-200-parent log --oneline -3` で親の先頭が `0e2f2c4b` 以降である事を確かめ、契約 8.8 を読む。
   3. 決定が出たら、8.8 の「未決定」を決定の内容へ書き換えて親へ push し、合成 worktree `wt2` で取得と配線を fixture の URL と鍵で実装して test する。
   4. #202 が親へ merge された後の手順は、追記 5 の再開の手順 3 以降と同じ。
+
+### 追記 7: 公開鍵の経路と取得する asset を親の契約 8.9 に固定（2026-12-28、追記 6 の後。この節が #204 の最新）
+
+- 対象: 親の枝 `feat/update-center-server-200`（worktree `wt-200-parent`）、#204 の枝 `feat/center-update-linux-204`（worktree `wt-204`）、合成 worktree `.scratch/bpc-204-compose/wt2`（手元だけ）。
+- 経緯: 追記 6 の未決定 1・2 を、sam-http が 2026-12-28 08:40Z に決定した。
+- 実施内容:
+  - 親の `docs/ops/update-contract.md` へ 8.9 を追記し、8.8 の「未決定」の見出しを「決定済み・古い状態」へ書き換えた。commit `ae4e8a55`、push 済み（`0e2f2c4b..ae4e8a55`、force なし、`git ls-remote` で remote の値を読み戻した）。変更は契約 1 file だけ（44 行の追加、1 行の書き換え）。
+  - sam-http へ agent-messenger で報告した。
+- 8.9 の決定:
+  - 公開鍵の単一の正本は `packages/desktop/src-tauri/tauri.conf.json` の `plugins.updater.pubkey`。Linux の center へは build の時に正本から共有または埋め込む。実行の時に Desktop の file を読まない。秘密鍵と新しい鍵は要らない。
+  - manifest・署名・artifact は、#202 の命名のものを、同じ release から、既存の `LATEST_URL` と `DOWNLOAD_PREFIX` で取る。os・arch・version を厳密に選ぶ。検証 NG と asset の不在は fail closed。
+- 確認できた事実（読み取り）:
+  - #202 の枝 `2461085f` の出力名: `bantou-center-<版>-linux-<arch>`（`x64`・`arm64`）、`manifest.json`、`manifest.json.sig`、`SHA256SUMS`。
+  - `update_release.rs` は、asset を `assets[]` の `name` で選び、`browser_download_url` が `DOWNLOAD_PREFIX` で始まり asset の名前で終わるものだけを受ける。
+  - 合成 worktree `wt2` の先頭は `65c74d23`（`380542bc` の上に #202 の `2461085f` を手元で merge したもの）。
+  - peer 一覧（`list_peers` の `scope: repo` 3 件、`scope: all` 35 件）に、#202 の担当と読める session は無かった。sam-http へ担当の peer 名を尋ねた。
+- 未実施・未検証:
+  - 8.9 の具体名の、#202 の担当との照合。
+  - Linux の asset を持つ release の実物の確認。release へ載せる手順は、読んだ範囲では見つかっていない。
+  - build の時に公開鍵を埋め込む実装、取得（download）の実装、`createFindUpdate` を `linuxUpdateOptions` へ渡す配線と、その test。
+  - `380542bc` は `wt-204` にも PR #218 にも入っていない。`wt-204` の未追跡の `packages/center/src/update-verify.ts` もそのまま。
+  - 追記 5 の「未実施・未検証」の各項目。Issue #204 の終了条件は未達。
+- 阻害要因: #202 が親へ merge されていない（`wt-204` と PR #218 へ載せられない）。
+- 再開の手順:
+  1. `mcp__agent-messenger__check_messages` で未読を読む。
+  2. `git -C wt-200-parent log --oneline -3` で親の先頭が `ae4e8a55` 以降である事を確かめ、契約 8.9 を読む。
+  3. sam-http の返信で #202 の担当の peer 名を得て、8.9 の具体名を照合する。結果は 8.9 へ追記する。
+  4. 合成 worktree `wt2`（`git -C .scratch/bpc-204-compose/wt2 log --oneline -3`）で、8.9 の「選び方」1〜6 の取得、build の時の公開鍵の埋め込み、`linuxUpdateOptions` への配線を、fixture の URL と fixture の鍵で実装して test する。
+  5. #202 が親へ merge された後の手順は、追記 5 の再開の手順 3 以降と同じ。
