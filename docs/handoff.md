@@ -1577,7 +1577,7 @@ Resume notes for the session developing bantou (compact / session switch).
 - 阻害要因: #202 の PR 217 が親へ統合されていない（sam-http の指示 A により、それまで子 PR へ code を載せない）。
 - 再開の手順: 追記 8 の「再開の手順」1〜5 と同じ。4 の `bun scripts/build-linux.ts --arch all` は、`packages/center/node_modules/.bin` を PATH に足して流す。
 
-### 追記 10: 取得先の定数を `update_release.rs` と照合（2026-12-28、追記 9 の後。この節が #204 の最新）
+### 追記 10: 取得先の定数を `update_release.rs` と照合（2026-12-28、追記 9 の後。古い状態。下の「追記 11」が #204 の最新）
 
 - 対象: 合成 worktree `.scratch/bpc-204-compose/wt2`（detached HEAD、手元 commit `b11519ac`、push していない）。読み取りだけで、code は変えていない。
 - 実施内容: `packages/center/src/update-fetch.ts` と `packages/center-app/src-tauri/src/update_release.rs` を grep で読み、取得先の定数の値を比べた。
@@ -1592,3 +1592,22 @@ Resume notes for the session developing bantou (compact / session switch).
   - center の test の失敗について分かっている事: 変更前の `65c74d23` でも、失敗した file だけを流すと同じ名前の test が失敗した（node 7 件、bun 4 fail・3 errors）。原因は調べていない。
 - 阻害要因: #202 の PR 217 が親へ統合されていない（sam-http の指示 A により、それまで子 PR へ code を載せない）。sam-http からの統合の連絡と `tsc` の件の方針を待っている。
 - 再開の手順: 追記 9 の「再開の手順」と同じ。
+
+### 追記 11: `build-linux.ts` の tsc を center の依存から解決（2026-12-28、追記 10 の後。この節が #204 の最新）
+
+- 対象: 合成 worktree `.scratch/bpc-204-compose/wt2`（detached HEAD）。手元 commit `324d01e4`（親は `b11519ac`、push していない）。
+- sam-http の指示（2026-12-28T09:13Z）: Mac の cross build は予備の証拠で、正式な Linux build は #203 だけ。Mac での追加 build はしない。tsc の PATH の件は `build-linux.ts` 側で既存 workspace の依存の実行を明示し、最小の修正にする。#202 と共通の write-set は親への統合の後。
+- 実施内容: `packages/center/scripts/build-linux.ts` の protocol の build を、`npm run build`（中身は `tsc`）から、`createRequire(import.meta.url).resolve("typescript/bin/tsc")` で解決した tsc を `node` で実行する形へ変えた（1 file、4 行追加・1 行削除）。
+- 確認できた事実:
+  - 修正前: `tsc` は `packages/center/node_modules/.bin` にだけ在り、root と `packages/protocol` と `packages/server` の `node_modules/.bin` には無かった。`packages/protocol/package.json` からは `typescript/bin/tsc` を解決できず、`packages/center/package.json` からは解決できた。
+  - `packages/protocol/package.json` の `build` script は `tsc` だけ。
+  - `tsc` を PATH から外した状態で、同じ呼び方（center の scripts の位置から解決した tsc を、cwd を `packages/protocol` にして `node` で実行）を写した断片を bun で流し、終了コード 0 だった。
+  - `bun build --no-bundle scripts/build-linux.ts`（変換だけ、binary は作らない）は終了コード 0 だった。
+  - center の `tsc --noEmit -p tsconfig.json` は終了コード 0、`error TS` は 0 件。ただし `tsconfig.json` の `include` は `src` だけで、`scripts/build-linux.ts` は対象に入らない。
+- 変更ファイル: `wt2` の `packages/center/scripts/build-linux.ts`（手元 commit `324d01e4`）。この枝（PR #218）に載せたのはこの文書だけ。
+- 未実施・未検証:
+  - 修正後の `build-linux.ts` 本体は実行していない（sam-http の指示により Mac での追加 build をしない）。本体での確認は #203 の正式な Linux build に委ねる。
+  - `wt2` の symlink でない、通常の `npm install` / `bun install` の配置での tsc の解決は確かめていない（`wt2` の `node_modules` は `wt-204` への symlink）。
+  - 追記 10 の「未実施・未検証（残り）」の項目すべて。`324d01e4`・`b11519ac`・`380542bc` は PR #218 に未収載。Issue #204 の終了条件は未達。
+- 阻害要因: #202 の PR 217 が親へ統合されていない（それまで子 PR へ code を載せない）。
+- 再開の手順: sam-http から #202 の統合の連絡が来たら、`wt2` の commit（`380542bc`・`b11519ac`・`324d01e4`）を統合後の親の上へ載せ直して #204 の枝へ push する。その前の経緯は追記 9・追記 8 の「再開の手順」を見る。
