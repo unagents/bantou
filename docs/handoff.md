@@ -1807,7 +1807,7 @@ Resume notes for the session developing bantou (compact / session switch).
   3. 指示があれば Linux 向けの排他を入れ、`bun run scripts/build-linux.ts` で x64 を作り直して `real/` で同じ 2 回目の command を流し、待ち受けと `/mcp` の http code を見る。
   4. 203 への読み取りと実行は 10 秒で打ち切る。
 
-### 2026-12-28T11:05Z 追記 19（#204: 203 の 10a・10b・11a〜11c の成立と手元の回帰。この追記が最新。追記 18 は古い状態）
+### 2026-12-28T11:05Z 追記 19（#204: 203 の 10a・10b・11a〜11c の成立と手元の回帰。追記 20 より古い状態。「commit と push の成否は未確認」は古い。追記 18 は古い状態）
 
 - 担当: BP-C。worktree `.scratch/bpc-204-compose/wt3`（detached HEAD、先頭 `fc04ee10`）。枝 `feat/center-update-linux-204`、PR 218（OPEN、MERGEABLE、checks は 0 件）。remote の枝の先頭はこの追記を書いた時点で `7ad70876`。
 - `sam` の指示（agent-messenger、追記 18 の後に受信）: #204 単体の 10a・10b・回帰・PR を先に進める。prod には触れない。Linux の state の排他はこの枝で作り直さない。
@@ -1835,3 +1835,23 @@ Resume notes for the session developing bantou (compact / session switch).
   3. 未 push なら `git push origin HEAD:feat/center-update-linux-204`（fast-forward だけ。force は使わない）。
   4. 実物の center の応答確認は、Linux の排他が入った binary を `sam` が指定してから `~/bpc-204-it/real/` で行う。
   5. 203 への読み取りと実行は 10 秒で打ち切る。
+
+### 2026-12-28T11:10Z 追記 20（#204: 追記 19 の commit と push の確認。この追記が最新。追記 19 は古い状態）
+
+- 担当: BP-C。worktree `.scratch/bpc-204-compose/wt3`（detached HEAD）。枝 `feat/center-update-linux-204`、PR 218。
+- 実施内容: 追記 17〜19 と code の 4 file を commit `7d9ece42` にまとめ、`git push origin HEAD:feat/center-update-linux-204` で送った（`7ad70876..7d9ece42`、fast-forward、exit 0）。
+- 確認できた事実（push の後の読み取り）:
+  - `git ls-remote` の枝の先頭は `7d9ece42274413bdf5f0fc61bb3927c8090a5b29` で、手元の HEAD と同じ。
+  - `gh pr view 218` は head `7d9ece42…`、state OPEN、Draft、mergeable MERGEABLE、checks 0 件。
+  - `git status --short` は 0 行。
+- 変更ファイル: この追記と追記 19 の見出しだけ（`docs/handoff.md`）。code は変えていない。この追記自体の commit と push の成否は、次の読み取りで確かめる（再開の手順 2）。
+- 未実施・未検証（追記 19 から変わっていない）:
+  - 実物の center での update（apply・rollback の後に center が応答するか）は未確認。実物の 0.1.127 は Linux で 78 終了のまま（追記 18）。
+  - `packages/center` の test 全体と typecheck は、この変更の後では流していない。arm64 は未実施。
+  - PR 218 は checks が 0 件で、CI の結果は無い。`7d9ece42` に対する独立レビューは未実施。Issue #204 の終了条件は未達。
+  - `sam` への push の報告は、この追記を書いた時点では未送信。
+- 残作業・阻害要因: 実物の center の応答確認は、Linux の排他が入った binary の指定待ち（`sam` の判断）。
+- 再開の手順:
+  1. `check_messages` で `sam` の返信を読む。
+  2. `cd .scratch/bpc-204-compose/wt3 && git status --short && git log --oneline -n 3`、`git ls-remote origin refs/heads/feat/center-update-linux-204` で手元と remote の先頭を比べる。
+  3. 以降は追記 19 の再開の手順 4・5 と同じ。
