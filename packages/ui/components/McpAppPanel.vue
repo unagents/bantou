@@ -10,6 +10,8 @@ import { openExternalUrl } from "../api";
 import { createMcpAppAskQueue, type McpAppAsk } from "../api/mcp-app-ask";
 import { createMcpAppHost, MCP_APP_MIN_HEIGHT, type McpAppHost } from "../api/mcp-app-host";
 import { MCP_APP_NO_SANDBOX_TEXT, mcpAppSandboxSrc } from "../api/mcp-app-sandbox-util";
+import type { McpAppSettled } from "../api/mcp-app-settled";
+import { withMcpAppSettled } from "../api/mcp-app-settled-deps";
 import {
   callMcpAppTool,
   cancelMcpAppCall,
@@ -32,7 +34,11 @@ const props = defineProps<{
   session?: string | null;
   /** The form's text of the extra MCP servers: only the names are taken from it (the Center uses what is saved). */
   serversText: string;
+  /** The id of the caller's request an App is opened for (an auth request). Absent = a normal panel: nothing is observed. */
+  authRequestId?: string | null;
 }>();
+// The end of the request named by authRequestId, once: requestId and outcome only.
+const emit = defineEmits<{ settled: [notice: McpAppSettled] }>();
 
 const names = computed(() => {
   const r = parseServersText(props.serversText);
@@ -96,19 +102,33 @@ async function openApp(server: string, tool: McpAppTool) {
   noSandbox.value = false;
   runNote.value = "";
   argsText.value = "{}";
+  // Read once: a change of the prop during the open cannot move this App to another request.
+  const authId = props.authRequestId;
+  // Before the tracker exists, the end of the auth request is told here, once.
+  let tracked = false;
+  const endEarly = (outcome: McpAppSettled["outcome"]) => {
+    if (!authId || tracked) return;
+    tracked = true;
+    emit("settled", { requestId: authId, outcome });
+  };
   try {
     const r = await openMcpApp(target(server), tool.name);
     if (mine !== generation) {
       if (r.appSessionId) void closeMcpApp(r.appSessionId).catch(() => {});
+      endEarly("closed");
       return;
     }
     if (r.status !== "OK" || !r.appSessionId || !r.resource) {
       openError.value = mcpAppStatusText(r.status === "OK" ? "PROTOCOL" : r.status);
       if (r.appSessionId) void closeMcpApp(r.appSessionId).catch(() => {});
+      endEarly("failed");
       return;
     }
     const id = r.appSessionId;
     const platform = getPlatform();
+    // One tracker per opened App: a late answer or close of an earlier App cannot end a later request.
+    const settled = withMcpAppSettled({ callTool: callMcpAppTool, close: closeMcpApp }, authId, (s) => emit("settled", s));
+    tracked = true;
     const h = createMcpAppHost(
       {
         appSessionId: id,
@@ -118,10 +138,10 @@ async function openApp(server: string, tool: McpAppTool) {
         locale: navigator.language,
       },
       {
-        callTool: callMcpAppTool,
+        callTool: settled.callTool,
         readResource: readMcpAppResource,
         cancel: cancelMcpAppCall,
-        close: closeMcpApp,
+        close: settled.close,
         confirmViewTool: (name, args) => confirm("tool", `UI が道具「${name}」の実行を求めている`, JSON.stringify(args ?? {}, null, 2)),
         confirmOpenLink: (href) => confirm("link", "UI が次の URL を既定の browser で開く事を求めている", href),
         openExternal: (href) => openExternalUrl(href),
@@ -161,6 +181,7 @@ async function openApp(server: string, tool: McpAppTool) {
     if (mine !== generation) return;
     el.src = src;
   } catch (e) {
+    endEarly("failed");
     if (mine === generation) openError.value = e instanceof Error ? e.message : String(e);
   } finally {
     if (mine === generation) opening.value = null;
