@@ -97,7 +97,7 @@ describe("Kuroco agent add: the whole way", () => {
     const w = world({ alpha: "EXPIRED" }, () => outcome);
     const first = await pickAndAdd(w, "alpha");
     assert.deepEqual([first.result.ok, !first.result.ok && first.result.reason, first.result.authShown], [false, "cancelled", true]);
-    assert.deepEqual(w.rows, []);
+    assert.deepEqual(w.rows, [] as KurocoSavedAgent[]);
     assert.equal(w.auth.alpha, "EXPIRED");
 
     outcome = "completed";
