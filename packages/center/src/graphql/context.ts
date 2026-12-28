@@ -66,6 +66,8 @@ export interface GraphqlServices {
   agentAuth?: AgentAuthState;
   /** クレデンシャルの貼り付け（submitAgentCredential の実体）。無ければ断る。 */
   agentCredential?: AgentCredential;
+  /** プロジェクトのリポジトリの接続（#226）。無ければ repoConnections は空、他は断る。 */
+  repo?: import("../project-repo/service.js").RepoService;
   /** 依頼 1 件の詳細（開くたびに OpenSpec MCP を読む。答えを残さない）。 */
   readSessionRequest: (session: string, id: string) => Promise<RequestDetail>;
   /** 成果物の中身（開くたびに読む。残さない）。 */

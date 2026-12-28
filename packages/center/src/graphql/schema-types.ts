@@ -758,4 +758,40 @@ export const typeDefs = /* GraphQL */ `
     revision: Int!
     plugins: [AgentPluginEntry!]!
   }
+  """ プロジェクトのリポジトリの接続 1 件（秘密の値は含めない）。docs/design/project-repository.md の 4 節 """
+  type RepoConnection {
+    id: String!
+    """ github / gitea """
+    kind: String!
+    """ 画面に出す名前（Gitea は 利用者@host） """
+    label: String!
+    baseUrl: String!
+    """ リポジトリを作れる owner（Gitea は利用者と、作れる org） """
+    owners: [String!]!
+    """ ok / needs-reauth（接続し直しが要る） """
+    state: String!
+    """ needs-reauth の理由 """
+    reason: String
+  }
+  """ 接続の先のリポジトリ 1 件。defaultBranch は空のリポジトリで null """
+  type RemoteRepo {
+    owner: String!
+    name: String!
+    private: Boolean!
+    defaultBranch: String
+  }
+  """ Gitea の接続の結果。接続し直しで前の token を Gitea の側から消せなかった時だけ、remainingToken（その token の名前）と message（消し方）が入る（接続自体は成功） """
+  type GiteaConnectResult {
+    connection: RepoConnection!
+    remainingToken: String
+    message: String
+  }
+  """ 接続を外した結果。remoteToken: deleted = 接続の先の token も消した / remains = 消せず残った（tokenName の物。message に消し方） / none = 消す token が無い """
+  type RepoDisconnectResult {
+    id: String!
+    removed: Boolean!
+    remoteToken: String!
+    tokenName: String
+    message: String
+  }
 `;
