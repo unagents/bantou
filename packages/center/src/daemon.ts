@@ -54,6 +54,7 @@ import { createContextUsageTracker } from "./context-usage.js";
 import { createClaudeUsageSource } from "./agents/registry.js";
 import { createLoginFlow } from "./login.js";
 import { createSessionManager } from "./sessions.js";
+import { sessionCwd } from "./project-repo/cwd.js";
 import { createMemoryFile } from "./memory-settings.js";
 import { takeLauncherKey } from "./launcher.js";
 import { backupFileOnce, createJsonListStore, createJsonObjectStore } from "./store.js";
@@ -346,7 +347,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     peerName: capSessionName,
     ownerOf: (name) => {
       const s = sessions.list().find((x) => x.name === name);
-      return s?.path ? { hostname: hostname(), cwd: s.path } : undefined;
+      return s?.path ? { hostname: hostname(), cwd: sessionCwd(s) } : undefined;
     },
   });
   // 一時チャットの記録（孤児掃除の手がかり）。center の起動時に、前の center が残した claude を、記録と照らして止める

@@ -1876,7 +1876,7 @@ test("会話の session（L2）: resume で起こす時、preflight に resumeSe
   config = parseConfig({ workspace: join(dir, "ws"), projects: [], conversationView: true }, join(dir, "c.json"));
   const home = join(dir, "own-home");
   await mkdir(home, { recursive: true });
-  const cwd = join(dir, "ws", "ow1");
+  const cwd = join(dir, "ws", "ow1", "repo"); // session の起点（#224: <path>/repo）
   await writeFile(join(home, ".claude.json"), JSON.stringify({ projects: { [cwd]: { hasTrustDialogAccepted: true } }, oauthAccount: { accountUuid: "acc-B" } }));
   const jsonl = conversationJsonlPath(home, cwd, "s1");
   await mkdir(join(jsonl, ".."), { recursive: true });
@@ -1911,7 +1911,7 @@ test("R35 L3 会話の session の引継ぎの無い wake が関門で拒まれ�
   config = parseConfig({ workspace: join(dir, "ws"), projects: [], conversationView: true }, join(dir, "c.json"));
   const home = join(dir, "own-home-l3");
   await mkdir(home, { recursive: true });
-  const cwd = join(dir, "ws", "ow3");
+  const cwd = join(dir, "ws", "ow3", "repo"); // session の起点（#224: <path>/repo）
   await writeFile(join(home, ".claude.json"), JSON.stringify({ projects: { [cwd]: { hasTrustDialogAccepted: true } }, oauthAccount: { accountUuid: "acc-B" } }));
   const jsonl = conversationJsonlPath(home, cwd, "s1");
   await mkdir(join(jsonl, ".."), { recursive: true });

@@ -1,4 +1,4 @@
-import { mkdir, rename } from "node:fs/promises";
+import { mkdir, rename, rm } from "node:fs/promises";
 import { collapseSessionRows, isOldConversation, moveRow, noteOldConversation, type AgentDeleteHandover, type Move, type SessionRow } from "./agent-delete-handover.js";
 import { claudeTranscriptOutputsAsync, createAttachmentMatcher, findClaudeTranscript, hubIsEmpty, importHistoryIfEmpty, latestClaudeSessionId, readTranscriptTailAsync } from "./conversation/history-import.js";
 import { readSent } from "./conversation/sent-log.js";
@@ -46,6 +46,10 @@ import { agentAvailability, agentOf, conversationFactoryFor, descriptorOf, isCla
 import type { AgentCapabilities } from "./agents/types.js";
 import { SessionModelError, resolveExplicit, describeStored, launchRefusal, pinStoredModel } from "./session-model.js";
 import { INPUT_LOCKED_SLEEP_REASON, restartBlockReason } from "./restart-safety.js";
+import { REPO_DIR, type ProjectRepository, type RepoConnections, type RepoLayout, type RepositoryChoice } from "./project-repo/contract.js";
+import { sessionCwd } from "./project-repo/cwd.js";
+import { createRepoLayout } from "./project-repo/layout.js";
+import { planRepository } from "./project-repo/provision.js";
 
 export const SESSION_NAME = /^[A-Za-z0-9_-]+$/;
 
@@ -113,6 +117,11 @@ export interface SavedSession {
    * 手で書いた file では形が違い得るので、読む時は必ず readRemoteAgents を通す。
    */
   remoteAgents?: RemoteAgentRef[];
+  /**
+   * プロジェクトのリポジトリの定義（#223・#224）。在る記録の起点（cap の cwd）は <path>/repo。path はプロジェクトのパスのまま。
+   * 無い記録 = この仕組みの前の session（起点は今まで通り path。移行は #228）。前の版は未知の項目として保持するだけ。
+   */
+  repository?: ProjectRepository;
 }
 
 /** スリープの引継ぎの参照。stored = memory は外部記憶（id で読む）、file は center の引継ぎの file（session ごと。id 一致を確かめて読む）。 */
@@ -181,11 +190,21 @@ export interface SessionInfo {
   agentOptions?: { key: string; value: string }[];
   /** そのエージェントのできる事。この版の center が使えないエージェントの session は null。 */
   capabilities: AgentCapabilities | null;
+  /** プロジェクトのリポジトリの定義。null = この仕組みの前の session（起点は path そのまま）。在る時の起点は <path>/repo。 */
+  repository?: ProjectRepository | null;
 }
+
+/** 作成の口が受ける、リポジトリの選び方（contract.ts の RepositoryChoice と同じ形）。 */
+export const repositoryChoiceSchema = z.discriminatedUnion("mode", [
+  z.object({ mode: z.literal("local") }),
+  z.object({ mode: z.literal("existing"), connection: z.string().min(1), owner: z.string().min(1), name: z.string().min(1) }),
+  z.object({ mode: z.literal("new"), connection: z.string().min(1), owner: z.string().min(1), name: z.string().min(1), private: z.boolean().optional() }),
+]);
 
 export const sessionCreateSchema = {
   name: z.string().regex(SESSION_NAME, "英数字と _ - のみ"),
   path: z.string().min(1).optional().describe("絶対パス。省略時は <workspace>/<name>（無ければ作る）"),
+  repository: repositoryChoiceSchema.optional().describe("プロジェクトのリポジトリの選び方。省略時は { mode: \"local\" }（ローカル git を作る）。{ mode: \"existing\", connection, owner, name } = 接続の先の既存のリポジトリを取得、{ mode: \"new\", connection, owner, name, private? } = 接続の先に新規に作って取得（private 省略 = true）。置き場は <path>/repo で、session の起点（cwd）は <path>/repo になる"),
   permissionMode: z.enum(PERMISSION_MODES).optional().describe("省略時 auto"),
   start: z.boolean().optional().describe("false = 作って保存するだけで起動しない。省略時は起動する"),
   agent: z.string().optional().describe("エージェントの種類（claude・codex）。省略時は種類と同じ id の行、無ければ行が 1 件だけの時その行"),
@@ -242,7 +261,7 @@ export interface SessionManager {
   stopRestore(why: string): void;
   /** 今の接続の設定（center 共通 + 各 session の mcpServers から呼ぶたびに作る。割り当ての判定と --mcp-config が使う。書く経路は無い）。 */
   mcpConnections(): { data: ConnectionsData; problems: string[] };
-  create(input: { name: string; path?: string; /** 省略 = claude。center が使えないエージェントは理由つきで断る。 */ agent?: string; /** 統括の道具から: エージェントの名前（全体設定で付けた名前。在る時はこの名前の行、無ければ行が 1 件ならその行・複数は断る）。 */ agentName?: string; coordinator?: boolean; /** 名前つきの agent の id。省く = 種類の既定。在る時は種類をその agent に合わせ、食い違う agent の指定・無い id は断る。 */ agentId?: string; /** モデルの一覧の id。省略 = 定義の既定モデル。 */ model?: string; permissionMode?: ProjectConfig["permissionMode"]; settings?: ProjectSettingsPatch; /** false = 作って保存するだけで起動しない。省略 = 起動する。 */ start?: boolean }): Promise<SessionInfo>;
+  create(input: { name: string; path?: string; /** プロジェクトのリポジトリの選び方。省略 = { mode: "local" }。 */ repository?: RepositoryChoice; /** 省略 = claude。center が使えないエージェントは理由つきで断る。 */ agent?: string; /** 統括の道具から: エージェントの名前（全体設定で付けた名前。在る時はこの名前の行、無ければ行が 1 件ならその行・複数は断る）。 */ agentName?: string; coordinator?: boolean; /** 名前つきの agent の id。省く = 種類の既定。在る時は種類をその agent に合わせ、食い違う agent の指定・無い id は断る。 */ agentId?: string; /** モデルの一覧の id。省略 = 定義の既定モデル。 */ model?: string; permissionMode?: ProjectConfig["permissionMode"]; settings?: ProjectSettingsPatch; /** false = 作って保存するだけで起動しない。省略 = 起動する。 */ start?: boolean }): Promise<SessionInfo>;
   /** session の settings を返す（未設定・config 由来の project は `{}`。未定義の name は例外）。 */
   getSettings(name: string): { name: string; settings: ProjectSettings };
   /**
@@ -390,6 +409,10 @@ export function createSessionManager(opts: {
   mcpSource?: () => McpSource | undefined;
   /** 旧設定の接続（builtin・auth.env）を普通の書き方へ移す時の材料（mcp-legacy.ts）。省略時は旧設定の接続を移さない。 */
   legacyMcp?: LegacyCtx;
+  /** プロジェクトのリポジトリの置き場を作る物（省略時は本物の git。test 用に差し替える）。 */
+  repoLayout?: RepoLayout;
+  /** リポジトリの接続の台帳（GitHub・Gitea。#225・#226）。省略時は、接続の要る選び方（existing・new）を no_connection で断る。 */
+  repoConnections?: RepoConnections;
   log: Logger;
   /** 記録を読み終えるのを操作が待つ上限（ms）。既定は load-gate.ts の LOAD_WAIT_MS。 */
   loadWaitMs?: number;
@@ -492,6 +515,7 @@ export function createSessionManager(opts: {
 }): SessionManager {
   const { config, supervisor: tui, store, log } = opts;
   const waitMs = opts.waitMs ?? 15_000;
+  const repoLayout = opts.repoLayout ?? createRepoLayout();
   /**
    * 会話の表示（B11）。hub・buffer-budget・process-guard は center に 1 つずつ（この manager が center に 1 つ）。
    * lock は session の置き場の dir（記録の path）の conversation.lock。conversations は session 名 → supervisor。
@@ -673,7 +697,7 @@ export function createSessionManager(opts: {
     const askBroker = createAskBroker({ session: rec.name, hub: conv.hub, log: (m) => log(m) });
     conv.brokers.set(rec.name, askBroker);
     const env = spec ? { ...spec.env, ...c?.env } : { ...process.env, ...config.remoteControl.env, ...c?.env };
-    const cwd = spec ? spec.cwd : rec.path;
+    const cwd = spec ? spec.cwd : sessionCwd(rec);
     const trust = conv.trust;
     // 部品が自分の記録に持つ「信頼した dir」（X4: codex は config.toml の projects。持ち主は確かめない）。読み方は記述表が持つ
     const launchTrust = descriptorOf(agentOf(rec.agent))?.launchTrust ?? null;
@@ -930,7 +954,7 @@ export function createSessionManager(opts: {
           const dirsOf = async (): Promise<{ home: string; cwd: string }> => {
             const sp = await specOnce();
             const env = sp && sp.ok ? { ...sp.env, ...opts.conversation?.env } : { ...process.env, ...config.remoteControl.env, ...opts.conversation?.env };
-            return { home: env.CLAUDE_CONFIG_DIR || env.HOME || process.env.HOME || "", cwd: sp && sp.ok ? sp.cwd : rec.path };
+            return { home: env.CLAUDE_CONFIG_DIR || env.HOME || process.env.HOME || "", cwd: sp && sp.ok ? sp.cwd : sessionCwd(rec) };
           };
           // E1d MED-2: id が無い claude は、端末の道の --continue と同じ選び方（cwd の project dir の最新の jsonl）で戻る。codex は新しい会話
           if (migrated && o.resume === true && !resumeId && agentCaps(rec.agent)?.history !== "self") {
@@ -1337,6 +1361,7 @@ export function createSessionManager(opts: {
     ...modelView(saved.get(s.project)),
     agentOptions: optionValuesOf(saved.get(s.project)),
     capabilities: agentAvailability(agentOf(saved.get(s.project)?.agent)).capabilities ?? defaultCapabilities(),
+    repository: saved.get(s.project)?.repository ?? null,
   });
 
   /** 使えないエージェントの session の一覧用の形（起動していない。理由を lastError に入れる）。 */
@@ -1368,6 +1393,7 @@ export function createSessionManager(opts: {
     ...modelView(r),
     agentOptions: optionValuesOf(r),
     capabilities: null,
+    repository: r.repository ?? null,
   });
 
   /** 定義の既定モデルの id（無い = 旧い定義。今までどおり CLI の既定）。 */
@@ -1496,7 +1522,7 @@ export function createSessionManager(opts: {
       },
     };
   };
-  const addOpts = (s: SavedSession) => (pinModel(s), { wrapper: true as const, agent: agentOf(s.agent), ...(s.agentConfig ? { agentConfig: s.agentConfig } : {}), ...instrOpt(s.settings, agentIdent(s).agentId), ...namedOpt(s) });
+  const addOpts = (s: SavedSession) => (pinModel(s), { wrapper: true as const, agent: agentOf(s.agent), ...(s.agentConfig ? { agentConfig: s.agentConfig } : {}), ...instrOpt(s.settings, agentIdent(s).agentId), ...namedOpt(s), ...(s.repository ? { cwd: sessionCwd(s) } : {}) });
   /** 元の会話で起こす start の引数（claude は --continue、codex は会話の id を渡す）。 */
   const resumeOpts = (s: Pick<SavedSession, "conversationId">, conversationId: string | undefined = s.conversationId): { resume: true; conversationId?: string } => ({ resume: true, ...(conversationId ? { conversationId } : {}) });
 
@@ -2254,6 +2280,8 @@ export function createSessionManager(opts: {
         const rc = opts.remoteNameConflict?.(name, "create");
         if (rc) throw new Error(rc);
         checkSettings(input.settings, "session");
+        // リポジトリの選び方（省略 = ローカル git）。接続が無い等は、何かを作る前に理由つきで断る
+        const repoPlan = planRepository(input.repository, opts.repoConnections);
         const settings = input.settings ? mergeSettings(undefined, input.settings) : undefined;
         const rec: SavedSession = {
           name,
@@ -2264,6 +2292,7 @@ export function createSessionManager(opts: {
           ...(settings && Object.keys(settings).length ? { settings } : {}),
           ...(agentCaps(agent)?.conversation === true ? { conversation: true as const } : {}),
           createdAt: new Date().toISOString(),
+          repository: repoPlan.repository,
         };
         if (explicitModel) {
           rec.modelId = explicitModel.id;
@@ -2283,7 +2312,16 @@ export function createSessionManager(opts: {
           }
         }
         await mkdir(path, { recursive: true });
-        supervisor.add(toProject(rec), addOpts(rec));
+        // リポジトリの置き場（<path>/repo）を作る。失敗したら作りかけは残らず、記録も足さない（ここで投げる）
+        await repoPlan.place(repoLayout, path);
+        /** この作成で作った置き場を消す（記録を足せなかった時）。 */
+        const dropRepo = (): Promise<void> => rm(join(path, REPO_DIR), { recursive: true, force: true }).catch((e) => log(`リポジトリの置き場を消せない: ${name} ${(e as Error).message}`));
+        try {
+          supervisor.add(toProject(rec), addOpts(rec));
+        } catch (e) {
+          await dropRepo();
+          throw e;
+        }
         // 設定 file の値を記録へ写してから足す（新しい記録の mcpServers / memory は disk に無いので、写した後に入れる）
         adoptMcpFromDisk();
         saved.set(name, rec);
@@ -2292,6 +2330,7 @@ export function createSessionManager(opts: {
         } catch (e) {
           saved.delete(name);
           await supervisor.remove(name);
+          await dropRepo();
           throw new Error(`状態ファイルに保存できない: ${(e as Error).message}`);
         }
         opts.events?.publish({ reason: "created", name });
@@ -3386,7 +3425,7 @@ export function createSessionManager(opts: {
       return serial(() => applyDeferredNow(name));
     },
     sessionsUsingAgent: (agentId: string) => [...new Set([...saved.values(), ...foreign.values()].filter((r) => usesAgent(r, agentId)).map((r) => r.name))],
-    launchDirsUsingAgent: (agentId: string) => [...new Set([...saved.values(), ...foreign.values()].filter((r) => usesAgent(r, agentId)).flatMap((r) => [resolve(r.path), ...composeAddDirs(common, r.settings)]))],
+    launchDirsUsingAgent: (agentId: string) => [...new Set([...saved.values(), ...foreign.values()].filter((r) => usesAgent(r, agentId)).flatMap((r) => [resolve(sessionCwd(r)), ...composeAddDirs(common, r.settings)]))],
     start: async (name, o = {}) => {
       // 自動の道（autostart）は、利用者が止めた session を起こさず、印も消さない（D149。起こすのは明示の start か restartSession だけ）
       if (o.auto === true && saved.get(name)?.userStopped === true) return info(supervisor.status(name));

@@ -35,7 +35,7 @@ for (const decision of ["allow", "deny"] as const) {
       await until("会話の id が記録に入る", 30_000, async () => existsSync(savedFile) && (JSON.parse(readFileSync(savedFile, "utf8")) as { name: string; conversationId?: string }[]).some((r) => r.name === name && r.conversationId === "s1"));
       c.child.kill("SIGTERM");
       await c.exit;
-      plant(projDir(name), "s1");
+      plant(join(projDir(name), "repo"), "s1"); // 会話の記録は session の起点（#224: <path>/repo）の物
       c = await startWithMemory(port);
       const ask = await until("持ち主の確かめの ask が出る", 30_000, async () => (await asksOf(c, name).catch(() => [])).find((a) => a.data.toolName === GATE_OWNER_TOOL));
       assert.equal(ask.data.toolName, GATE_OWNER_TOOL);
