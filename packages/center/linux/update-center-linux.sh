@@ -77,7 +77,24 @@ esac
 
 # ---- 記録（log と status.json。update-center.sh と同じ形） ----
 
-say() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*"; }
+# cap <変数名> <command...>: command の stdout の 1 行目を変数に入れる。コマンド置換の代わりに使う。
+# bash 5.2 は、コマンド置換を展開している最中に来た signal の trap を構文誤り（unexpected EOF）で落とし、その signal を失う
+# （bash 5.2.21 で実測。TERM を 1 回ずつ 30 回送って 14 回）。TERM を受ける区間（apply の trap から成功の直前まで）で通る所では
+# コマンド置換を使わず、cap と SECONDS を使う。cap に渡す command の中で cap を呼ばない（同じ file を使う）。
+cap() {
+  local __n="$1" __l=""
+  shift
+  "$@" >"$CAP" 2>/dev/null
+  IFS= read -r __l <"$CAP" || true
+  printf -v "$__n" '%s' "$__l"
+}
+lower_hex() { printf '%s' "$1" | tr 'A-F' 'a-f'; }
+log_bytes() { wc -c <"$LOG" | tr -d ' '; }
+say() {
+  local t=""
+  cap t date '+%Y-%m-%d %H:%M:%S'
+  echo "${t} $*"
+}
 now_iso() { date -u '+%Y-%m-%dT%H:%M:%SZ'; }
 json_str() {
   printf '"'
@@ -94,12 +111,17 @@ sessions_json() {
   printf '[%s]' "$out"
 }
 write_status() {
-  local tmp="${STATUS}.tmp.$$"
+  local tmp="${STATUS}.tmp.$$" s="" f="" t="" u="" m=""
   WROTE_AT="$SECONDS"
+  cap s json_str "$STATE"
+  cap f json_str "$OLD_VERSION"
+  cap t json_str "$NEW_VERSION"
+  cap u now_iso
+  cap m json_str "$MESSAGE"
   {
-    printf '{"schema":1,"state":%s,"from":%s,"to":%s,' "$(json_str "$STATE")" "$(json_str "$OLD_VERSION")" "$(json_str "$NEW_VERSION")"
-    printf '"startedAt":"%s","updatedAt":"%s","pid":%s,' "$STARTED_AT" "$(now_iso)" "$$"
-    printf '"message":%s,"workingSessions":%s}\n' "$(json_str "$MESSAGE")" "$WORKING_JSON"
+    printf '{"schema":1,"state":%s,"from":%s,"to":%s,' "$s" "$f" "$t"
+    printf '"startedAt":"%s","updatedAt":"%s","pid":%s,' "$STARTED_AT" "$u" "$$"
+    printf '"message":%s,"workingSessions":%s}\n' "$m" "$WORKING_JSON"
   } >"$tmp" && mv -f "$tmp" "$STATUS"
 }
 put_status() {
@@ -132,7 +154,11 @@ lock_alive() {
   now="$(proc_start "$pid")"
   [ -z "$start" ] || [ -z "$now" ] || [ "$now" = "$start" ]
 }
-lock_mine() { [ "$(sed -n 1p "$LOCK" 2>/dev/null)" = "$$" ]; }
+lock_mine() {
+  local p=""
+  { IFS= read -r p <"$LOCK"; } 2>/dev/null || true
+  [ "$p" = "$$" ]
+}
 # take_lock: 0 = 取った、1 = 別の更新が動いている、2 = state dir に書けない。
 take_lock() {
   local mine="${LOCK}.$$" guard="${LOCK}.guard" n=0 rc=1 cur made
@@ -176,11 +202,11 @@ newer() {
 }
 wait_for() {
   local end
-  end=$(($(date +%s) + $1))
+  end=$((SECONDS + $1))
   shift
   while :; do
     if "$@" >/dev/null 2>&1; then return 0; fi
-    [ "$(date +%s)" -ge "$end" ] && return 1
+    [ "$SECONDS" -ge "$end" ] && return 1
     beat
     sleep 1
   done
@@ -195,12 +221,16 @@ ctl() { "$SUPERVISORD" ctl -c "$CONF" "$@"; }
 # Go 版 supervisord 0.7.7 の実物は名前を <group>:<program>（center:center）と出し、行に色の制御文字を付ける。両方を読む。
 program_state() { ctl status "$PROGRAM" 2>/dev/null | awk -v p="$PROGRAM" '{gsub(/\033\[[0-9;]*m/,"")} $1==p || $1==(p ":" p){print $2; exit}'; }
 is_running() {
-  case "$(program_state)" in Running | RUNNING) return 0 ;; esac
+  local st=""
+  cap st program_state
+  case "$st" in Running | RUNNING) return 0 ;; esac
   return 1
 }
 # is_stopped: 監督が答え、program が動いていない。
 is_stopped() {
-  case "$(program_state)" in "" | Running | RUNNING | Starting | STARTING | Stopping | STOPPING) return 1 ;; esac
+  local st=""
+  cap st program_state
+  case "$st" in "" | Running | RUNNING | Starting | STARTING | Stopping | STOPPING) return 1 ;; esac
   return 0
 }
 stays_running() {
@@ -215,16 +245,20 @@ stays_running() {
 # verify_up <hash>: 上限 TIMEOUT 秒の内に Running になり、SETTLE 秒 続き、置いた binary の hash が合う。駄目なら VERIFY_ERR に理由。
 # center の /graphql の応答はまだ見ていない（port と token の読み方が Linux の config で未確認）。
 verify_up() {
+  local st="" h=""
   VERIFY_ERR=""
   if ! wait_for "$TIMEOUT" is_running; then
-    VERIFY_ERR="center が ${TIMEOUT} 秒の内に Running にならない（state=$(program_state)）"
+    cap st program_state
+    VERIFY_ERR="center が ${TIMEOUT} 秒の内に Running にならない（state=${st}）"
     return 1
   fi
   if ! stays_running; then
-    VERIFY_ERR="center が Running のまま ${SETTLE} 秒 続かない（state=$(program_state)）"
+    cap st program_state
+    VERIFY_ERR="center が Running のまま ${SETTLE} 秒 続かない（state=${st}）"
     return 1
   fi
-  if [ "$(sha_of "$TARGET")" != "$1" ]; then
+  cap h sha_of "$TARGET"
+  if [ "$h" != "$1" ]; then
     VERIFY_ERR="${TARGET} の hash が期待の物でない"
     return 1
   fi
@@ -232,6 +266,42 @@ verify_up() {
 }
 
 # ---- 戻す ----
+
+# start_old: 戻した binary で center を起こす。RB_ERR に理由。
+# - ctl start を打つのは、監督が「止まっている」と答えたときだけ（Running なら打たない。Starting・Stopping・応答なしは待つ）。
+# - Go 版 supervisord 0.7.7 は stop の直後の start を「Fail to start process」で断ることがある（実測）。
+#   ctl の exit と出力は log に残すだけで、成否は実際の state（Running）で決める。
+# - 断られたら上限 RB_START_MAX 回までやり直す。TIMEOUT 秒を超えたら失敗。
+RB_START_MAX=5
+start_old() {
+  local tries=0 end st out rc
+  end=$(($(date +%s) + TIMEOUT))
+  while :; do
+    st="$(program_state)"
+    case "$st" in
+      Running | RUNNING) return 0 ;;
+      "" | Starting | STARTING | Stopping | STOPPING) ;;
+      *)
+        if [ "$tries" -ge "$RB_START_MAX" ]; then
+          RB_ERR="ctl start ${PROGRAM} を ${RB_START_MAX} 回 打っても Running にならない（state=${st}）"
+          return 1
+        fi
+        tries=$((tries + 1))
+        rc=0
+        out="$(ctl start "$PROGRAM" 2>&1)" || rc=$?
+        out="$(printf '%s\n' "$out" | awk '{gsub(/\033\[[0-9;]*m/,""); printf "%s ", $0}')"
+        say "  ctl start ${tries}/${RB_START_MAX} 回目（直前の state=${st}）: exit ${rc} ${out}"
+        if wait_for 5 is_running; then return 0; fi
+        ;;
+    esac
+    if [ "$(date +%s)" -ge "$end" ]; then
+      RB_ERR="center を ${TIMEOUT} 秒の内に起こせない（state=$(program_state)、ctl start ${tries} 回）"
+      return 1
+    fi
+    beat
+    sleep 1
+  done
+}
 
 roll_back() {
   RB_ERR=""
@@ -248,10 +318,7 @@ roll_back() {
     RB_ERR="${TARGET} が前の binary でない"
     return 1
   fi
-  if ! ctl start "$PROGRAM"; then
-    RB_ERR="ctl start ${PROGRAM} が失敗した"
-    return 1
-  fi
+  if ! start_old; then return 1; fi
   if ! verify_up "$OLD_SHA"; then
     RB_ERR="$VERIFY_ERR"
     return 1
@@ -286,6 +353,8 @@ fail() {
 }
 on_exit() {
   local rc=$?
+  # trap は cap の途中（stdout が cap の file を向いている間）でも走る。出力を log に向け直す。
+  exec </dev/null >>"$LOG" 2>&1
   if [ "$DONE" = 0 ]; then
     DONE=1
     cleanup "入れ替えの途中で止められた（exit ${rc}）"
@@ -293,6 +362,7 @@ on_exit() {
     if [ "$STOPPED" = 0 ]; then finish failed "後始末の途中で終わった（${LOG}）"; else finish rollback_failed "戻す途中で終わった（${LOG}）"; fi
     drop_lock
   fi
+  rm -f "$CAP"
 }
 
 # ---- 始め ----
@@ -304,6 +374,7 @@ fi
 STATUS="${STATE_DIR}/status.json"
 LOG="${STATE_DIR}/log"
 LOCK="${STATE_DIR}/lock"
+CAP="${STATE_DIR}/.cap.$$" # cap が使う一時 file（終わる時に消す）
 VERSION_FILE="${STATE_DIR}/version" # 成功した更新が書く、今の binary の版
 
 STARTED_AT="$(now_iso)"
@@ -329,6 +400,7 @@ case $? in
     ;;
   *)
     say "別の更新が動いているので始めない（pid $$、${CMD}）" | tee -a "$LOG" >&2
+    rm -f "$CAP"
     exit 3
     ;;
 esac
@@ -362,6 +434,7 @@ if [ "$CMD" = recover ]; then
     esac
   fi
   drop_lock
+  rm -f "$CAP"
   exit "$RC"
 fi
 
@@ -369,7 +442,9 @@ fi
 
 trap on_exit EXIT
 trap 'exit 130' INT TERM HUP
-if [ -f "$LOG" ] && [ "$(wc -c <"$LOG" | tr -d ' ')" -gt 1048576 ]; then
+LOG_BYTES=""
+if [ -f "$LOG" ]; then cap LOG_BYTES log_bytes; fi
+if [[ "$LOG_BYTES" =~ ^[0-9]+$ ]] && [ "$LOG_BYTES" -gt 1048576 ]; then
   tail -n 1000 "$LOG" >"${LOG}.tmp" && mv -f "${LOG}.tmp" "$LOG"
 fi
 exec </dev/null >>"$LOG" 2>&1
@@ -380,7 +455,7 @@ say "==== center の更新: ${OLD_VERSION:-不明} → ${NEW_VERSION}（pid $$�
 put_status checking || fail "status.json を書けない"
 [ -z "$ARG_ERR" ] || fail "$ARG_ERR"
 is_version "$NEW_VERSION" || fail "版の形が X.Y.Z でない: ${NEW_VERSION}"
-SHA256="$(printf '%s' "$SHA256" | tr 'A-F' 'a-f')"
+cap SHA256 lower_hex "$SHA256"
 [[ "$SHA256" =~ ^[0-9a-f]{64}$ ]] || fail "sha256 が 64 桁の hex でない"
 [[ "$TIMEOUT" =~ ^[1-9][0-9]{0,4}$ ]] || fail "BANTOU_UPDATE_TIMEOUT が秒の数でない: ${TIMEOUT}"
 [[ "$SETTLE" =~ ^[0-9]{1,3}$ ]] || fail "BANTOU_UPDATE_SETTLE が秒の数でない: ${SETTLE}"
@@ -393,34 +468,46 @@ if [ "$TIMEOUT" -lt "$STOP_WAIT" ]; then STOP_WAIT="$TIMEOUT"; fi
 if is_version "$OLD_VERSION"; then
   newer "$NEW_VERSION" "$OLD_VERSION" || fail "${NEW_VERSION} は今の版（${OLD_VERSION}）より新しくない"
 fi
-SUM="$(sha_of "$BINARY")"
+SUM=""
+cap SUM sha_of "$BINARY"
 [ "$SUM" = "$SHA256" ] || fail "binary の sha256 が違う（${SUM:-不明}。期待 ${SHA256}）"
-OLD_SHA="$(sha_of "$TARGET")"
+cap OLD_SHA sha_of "$TARGET"
 [ -n "$OLD_SHA" ] || fail "今の ${TARGET} の hash を読めない"
 [ "$OLD_SHA" != "$SHA256" ] || fail "今の ${TARGET} は既に同じ binary"
 [ -w "$BIN_DIR" ] || fail "${BIN_DIR} に書く権限が無い"
-is_running || fail "center が Running でない（state=$(program_state)）"
+ST=""
+if ! is_running; then
+  cap ST program_state
+  fail "center が Running でない（state=${ST}）"
+fi
 say "  検査は全部 通った（今の hash ${OLD_SHA}）"
 
 # stage に置く（bin-dir の中。rename が同じ filesystem になる）
 put_status staging || fail "status.json を書けない"
 rm -f "$STAGE"
 cp "$BINARY" "$STAGE" && chmod 0755 "$STAGE" || fail "stage に写せない: ${STAGE}"
-[ "$(sha_of "$STAGE")" = "$SHA256" ] || fail "stage の binary の hash が違う"
+STAGE_SHA=""
+cap STAGE_SHA sha_of "$STAGE"
+[ "$STAGE_SHA" = "$SHA256" ] || fail "stage の binary の hash が違う"
 lock_mine || fail "lock を別の process に取られた"
 
 # 止める（ここから session が止まる）
 put_status stopping || fail "status.json を書けない"
-T0="$(date +%s)"
+T0="$SECONDS"
 STOPPED=1
 ctl stop "$PROGRAM" || say "  注意: ctl stop が 0 で終わらない"
-wait_for "$STOP_WAIT" is_stopped || fail "ctl stop の後 ${STOP_WAIT} 秒たっても center が止まらない（state=$(program_state)）"
+if ! wait_for "$STOP_WAIT" is_stopped; then
+  cap ST program_state
+  fail "ctl stop の後 ${STOP_WAIT} 秒たっても center が止まらない（state=${ST}）"
+fi
 
 # 入れ替え（PREV を作ってから rename。TARGET が無い瞬間は無い）
 put_status replacing
 ln "$TARGET" "$PREV" || fail "今の binary を ${PREV} に退避できない"
 mv -f "$STAGE" "$TARGET" || fail "新しい binary を ${TARGET} に置けない"
-[ "$(sha_of "$TARGET")" = "$SHA256" ] || fail "置いた ${TARGET} の hash が違う"
+PLACED_SHA=""
+cap PLACED_SHA sha_of "$TARGET"
+[ "$PLACED_SHA" = "$SHA256" ] || fail "置いた ${TARGET} の hash が違う"
 
 put_status starting
 ctl start "$PROGRAM" || fail "ctl start ${PROGRAM} が失敗した"
@@ -429,7 +516,7 @@ put_status verifying
 verify_up "$SHA256" || fail "$VERIFY_ERR"
 DONE=1
 trap '' INT TERM HUP
-say "  stop から Running の確かめまで $(($(date +%s) - T0)) 秒"
+say "  stop から Running の確かめまで $((SECONDS - T0)) 秒"
 printf '%s\n' "$NEW_VERSION" >"${VERSION_FILE}.tmp.$$" && mv -f "${VERSION_FILE}.tmp.$$" "$VERSION_FILE"
 mv -f "$PREV" "$BAK" || rm -f "$PREV"
 finish succeeded

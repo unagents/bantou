@@ -14,7 +14,19 @@ case "${1:-}" in
     echo "center: stopped"
     ;;
   start)
-    if grep -q bad "$W/bin/bantou-center"; then echo Exited >"$W/sv"; else echo Running >"$W/sv"; fi
+    if grep -q bad "$W/bin/bantou-center"; then
+      echo Exited >"$W/sv"
+    else
+      # <world>/refuse holds a count: that many starts of a good binary are refused the way the Go supervisord
+      # refuses a start right after a stop (message on stdout, exit 0, state unchanged).
+      n="$(cat "$W/refuse" 2>/dev/null || echo 0)"
+      if [ "${n:-0}" -gt 0 ]; then
+        echo $((n - 1)) >"$W/refuse"
+        echo "Fail to start program center with error:30: Fail to start process center"
+        exit 0
+      fi
+      echo Running >"$W/sv"
+    fi
     echo "center: started"
     ;;
   *) exit 2 ;;

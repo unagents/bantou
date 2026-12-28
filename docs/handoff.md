@@ -1730,7 +1730,7 @@ Resume notes for the session developing bantou (compact / session switch).
   2. sam-http へ、bun の対照の結果、任意 2 点の判定、最小修正の commit を報告する。
   3. jai-PAR-A と実 Linux 結合試験の枠を調整し、既存の専用経路で計画の下書きの項目を進める（Mac の build と sign はしない）。
 
-### 2026-12-28T09:57Z 追記 16（#204: 追記 15 の push と報告、jai-PAR-A への枠調整の依頼。この追記が最新。追記 15 の「push していない」「報告していない」「枠調整もしていない」は古い）
+### 2026-12-28T09:57Z 追記 16（#204: 追記 15 の push と報告、jai-PAR-A への枠調整の依頼。追記 17 より古い状態。追記 15 の「push していない」「報告していない」「枠調整もしていない」は古い）
 
 - 担当: BP-C。worktree `.scratch/bpc-204-compose/wt3`（detached HEAD）。枝は `feat/center-update-linux-204`、PR 218。
 - 実施内容:
@@ -1749,3 +1749,89 @@ Resume notes for the session developing bantou (compact / session switch).
   1. `check_messages` で sam-http と jai-PAR-A の返信を読む。
   2. `git ls-remote origin refs/heads/feat/center-update-linux-204` と `gh pr view 218` で、枝の先頭がこの追記の commit である事を確かめる。
   3. 枠と経路が決まったら、`.scratch/bpc-204-compose/linux-integration-plan.md` の 4 節の順 1（x64、隔離 dir + Go 版 supervisord の実物、script 単体の項目 1・4・5・6・7・8・9・10・11）から流し、各項目の `status.json`・log・sha256・`ctl status`・終了 code・arch を残す。Mac の build と sign はしない。
+
+### 2026-12-28T10:45Z 追記 17（#204: 203 の実 Linux 結合試験 9b の TERM 対策 (b) と 10 回試験。追記 18 より古い状態。「center の応答（実物の center binary）は見ていない」は古い。追記 16 の「実 Linux 結合試験は 1 項目も実施していない」「jai-PAR-A の返信待ち」は古い）
+
+- 担当: BP-C。worktree `.scratch/bpc-204-compose/wt3`（detached HEAD、先頭 `fc04ee10`）。枝は `feat/center-update-linux-204`、PR 218。remote の枝の先頭は `7ad70876`（追記 16 の commit）で、`fc04ee10` は push していない。
+- 試験の場所: `vagrant@192.168.1.203`（host `proA1706`、x86_64、bash 5.2.21）の隔離 dir `~/bpc-204-it` だけ。監督は Go 版 supervisord の実物。center の binary は sleep するだけの試験用 script。
+- 実施内容:
+  - (b): `packages/center/linux/update-center-linux.sh` で、TERM を受ける区間（apply の trap から成功の直前まで）のコマンド置換を除いた（一時 file と `read` で読む、`SECONDS` を使う）。残るコマンド置換は trap を張る前と、signal を無視している cleanup の中だけ。試験 2 file（`test/fake-supervisord.sh`、`test/update-center-linux.test.mjs`）も合わせて変えた。
+  - 203 の試験用の写し `~/bpc-204-it/src/packages/center/linux/update-center-linux.sh` を新しい版で上書きした。古い版は同じ dir に `update-center-linux.sh.f20633` の名前で残してある。
+  - 9b 流し直し 2（`run-item09r2.sh`）と、9b の 10 回試験（`run-item09r3.sh`、TERM の時点をずらす）を 203 で流した。script の正本は `.scratch/bpc-204-compose/` にある。
+  - `sam` へ途中報告と 10 回試験の結果を agent-messenger で送った（`sam-http` は peer 一覧に無く、宛先なしで届かなかったため）。
+- 確認できた事実:
+  - local 試験（偽の監督、`node --test test/update-center-linux.test.mjs`）: 9 件 pass、fail 0。
+  - 203 の script の sha256 は local と同じ `53b058dd3ceca79bf404cf7be6f53dac6d73d2637389eaa941e51b5c1e489d9b`。
+  - 9b 流し直し 2（10:37:01Z 開始）: starting で TERM を 1 回 → `apply_exit=130`、status は `rolled_back`、binary は元の hash（`1df7a355…`）と一致、center は Running、lock・.prev・stage 無し、version は 0.1.4 のまま。
+  - 9b の 10 回試験（10:38:17Z〜10:40:11Z）: `summary: ok=10 ng=0`。10 回とも TERM を 1 回送り、`apply_exit=130`、`rolled_back`、元の hash と一致、center Running、lock・.prev 無し、version 0.1.4、`unexpected EOF` の増加は 0（前後とも 2 行）。TERM の時点は verifying が 8 回（1・2・4〜9 回目）、starting が 1 回（3 回目）、replacing が 1 回（10 回目）。
+  - 試験の終了後（10:40:25Z）: 試験の process は残っていない。center は Running、lock・.prev 無し、version 0.1.4。
+- 変更ファイル（すべて wt3、未 commit。`git diff --stat` は 3 file、154 行追加・29 行削除）: `packages/center/linux/update-center-linux.sh`、`packages/center/linux/test/fake-supervisord.sh`、`packages/center/linux/test/update-center-linux.test.mjs`。この追記（`docs/handoff.md`）も未 commit。
+- 証拠の所在: 203 の `~/bpc-204-it/evidence/` に `item01 item01b item04-05 item06 item07 item08 item09 item09r item09r2 item09r3 item10-11`。手元の `.scratch/bpc-204-compose/evidence-203/` に在るのは `item01`〜`item09` だけで、`item09r`・`item09r2`・`item09r3`・`item10-11` は手元へ写していない。
+- 未実施・未検証:
+  - この追記は 9b の (b) と 10 回試験だけを扱う。項目 1・4〜8・9（修正前）の結果はこの追記で読み直していない（上の evidence を見る）。
+  - 10a・10b は未確認。arm64 は未実施。center の応答（実物の center binary）は見ていない。
+  - (c) の構造変更には手を付けていない。
+  - (b) の変更は未 commit・未 push。`fc04ee10` も未 push。PR 218 は更新していない。Issue #204 の終了条件は未達。
+- 阻害要因: 次に進める項目について `sam` の返信待ち（この追記の時点で返信なし）。
+- 再開の手順:
+  1. `check_messages` で `sam` の返信を読む。`sam-http` が peer に無い時は `sam` へ送る。
+  2. wt3 で `git status --short` と `shasum -a 256 packages/center/linux/update-center-linux.sh` を見て、変更 3 file と sha `53b058dd…` が残っている事を確かめる。
+  3. 指示があれば、(b) の変更とこの追記を commit し、`fc04ee10` と合わせて #204 の枝へ強制なしで push し、`git ls-remote` と `gh pr view 218` で読み戻す。
+  4. 203 の evidence の残り（`item09r`・`item09r2`・`item09r3`・`item10-11`）を手元の `evidence-203` へ写し、10a・10b の結果を `item10-11` で確かめる。その後に arm64 の扱いを `sam` へ確かめる。
+  5. 203 への読み取りと実行は必ず 10 秒で打ち切る（`ConnectTimeout=3`、長い試験は `nohup setsid` で裏へ回し、出力は後で読む）。
+
+### 2026-12-28T10:56Z 追記 18（#204: 203 で実物の center binary を起動、78 で終了。追記 19 より古い状態。「10a・10b は未確認」「sam の判断待ち」は古い。追記 17 は古い状態）
+
+- 担当: BP-C。worktree `.scratch/bpc-204-compose/wt3`（detached HEAD）。枝 `feat/center-update-linux-204`、PR 218。commit・push はこの追記でもしていない。
+- 実施内容:
+  - 手元の `.scratch/bpc-204-compose/out-all/bantou-center-0.1.127-linux-x64`（sha256 `44043adc9e2afb5dcf9db963844859480b979fbec50b8742e7fd34ec5fcb8e1c`）を 203 の新しい隔離 dir `~/bpc-204-it/real/` へ送り、`real/home/config.json` を置いて 2 回起動した。`w1` と 203 の他の center には触れていない。
+  - 1 回目: `--service --transport http --bind 127.0.0.1:0`。2 回目（10:54:33Z）: `--service --transport http --bind 127.0.0.1 --port 47910`、6 秒で打ち切る形。
+- 確認できた事実:
+  - 2 回目は `center_exit=78`。出力は「state の排他に未対応のため起動しない（排他を無効化して成功にはしない）: /home/vagrant/bpc-204-it/real/home (O_EXLOCK が効いていない)」の 1 行。起動中も 47910 の待ち受けは 0、認証なしの `/mcp` は http code 000。
+  - 1 回目は `Failed to listen at 127.0.0.1:0` で終わった（出力は `real/run1.out`）。
+  - wt3 の `packages/center/src/state-lock.ts` は Darwin の `O_EXLOCK` を使い、src に Linux 向けの排他（flock など）は grep で見つからなかった。`acquireStateLock` の呼び出しは `daemon.ts:127`。
+  - 203 の監督設定の雛形 `supervisord.conf.in` の command は `--bind @BIND@` で、`center-linux.sh` の既定は `BIND="127.0.0.1"`。`w1/sup/supervisord.conf` は `--bind 127.0.0.1:0` で書いてある（試験用に自分で置いた設定）。
+  - 試験後、`real/` を exe に持つ process と 47910 の待ち受けは残っていない。
+  - 203 では別の場所の bantou-center（`/opt/bantou/center/...releases/0.1.127-jaisdk0102.4`、`~/bantou-verify/...0.1.127-jaisdk0101.1`）が `--service` で動いている。この枝との違いは調べていない。
+- 変更ファイル: この追記と追記 17 の見出しだけ（`docs/handoff.md`）。code は変えていない。
+- 未実施・未検証:
+  - wt3 の HEAD から作った binary での起動は未確認（試したのは 0.1.127 の既存の binary）。
+  - 1 回目の失敗が `--bind` に port を付けた書き方によるものかは未確認（2 回目は待ち受けの前に 78 で終わった）。
+  - 実物の center での update（apply・rollback の後に center が応答するか）は未確認。10a・10b は未確認、arm64 は未実施。
+  - 追記 17 の (b) の変更は未 commit・未 push のまま。Issue #204 の終了条件は未達。
+- 阻害要因: 実物の center が Linux で起動しないため、応答の確認へ進めない。直し方（Linux 向けの排他を誰がどの枝で入れるか）は `sam` の判断待ち。
+- 203 に残したもの: `~/bpc-204-it/real/`（`bin/bantou-center`、`home/config.json`、`run1.out`、`run2.out`、`run2.exit`、`log/`）。`rm -r ~/bpc-204-it/real` で元に戻る。
+- 再開の手順:
+  1. `check_messages` で `sam` の返信を読む。
+  2. 203 で動いている jaisdk 版の center が Linux の排他をどう取っているかを、その枝の `state-lock.ts` で読む（読み取りだけ）。
+  3. 指示があれば Linux 向けの排他を入れ、`bun run scripts/build-linux.ts` で x64 を作り直して `real/` で同じ 2 回目の command を流し、待ち受けと `/mcp` の http code を見る。
+  4. 203 への読み取りと実行は 10 秒で打ち切る。
+
+### 2026-12-28T11:05Z 追記 19（#204: 203 の 10a・10b・11a〜11c の成立と手元の回帰。この追記が最新。追記 18 は古い状態）
+
+- 担当: BP-C。worktree `.scratch/bpc-204-compose/wt3`（detached HEAD、先頭 `fc04ee10`）。枝 `feat/center-update-linux-204`、PR 218（OPEN、MERGEABLE、checks は 0 件）。remote の枝の先頭はこの追記を書いた時点で `7ad70876`。
+- `sam` の指示（agent-messenger、追記 18 の後に受信）: #204 単体の 10a・10b・回帰・PR を先に進める。prod には触れない。Linux の state の排他はこの枝で作り直さない。
+- 実施内容:
+  - 203（`vagrant@192.168.1.203`、host `proA1706`、x86_64）の隔離 dir `~/bpc-204-it/w1` で `run-item10r.sh` を流した（2026-12-28T10:47:46Z 開始、update script の sha256 `53b058dd3ceca79bf404cf7be6f53dac6d73d2637389eaa941e51b5c1e489d9b`）。center は sleep するだけの試験用 script、監督は Go 版 supervisord の実物。証跡は 203 の `~/bpc-204-it/evidence/item10r/`。
+  - 手元で `node --test linux/test/update-center-linux.test.mjs` を流した（`packages/center`、node v24.16.0、未 commit の 4 file を含む状態）。log は `.scratch/bpc-204-compose/test-linux-wt3.log`。
+  - `sam` へ 10a・10b の結果を agent-messenger で送った（送信は成功、返信は未着）。
+- 確認できた事実:
+  - 10a（stopping で KILL → recover）: recover は exit 0、state は `failed`（binary は変わっていない）、binary は旧 sha `1df7a355…` と同一、lock・`.prev`・stage は無し、center は Running。
+  - 10b（verifying で KILL → recover）: KILL の時点で binary は新版、`.prev` 在り。recover は exit 0、state は `rolled_back`、binary は旧 sha に戻り、lock・`.prev` は無し。
+  - 11a: 生きた pid の lock では exit 3 で始めない。11b・11c: 死んだ pid の lock と開始時刻が違う lock では exit 0 で lock を片付けた。
+  - 試験後の 203（11:01Z）: center は Running、lock・`.prev`・stage 無し、version 0.1.4。
+  - 手元の回帰: tests 9、pass 9、fail 0、約 32 秒。`bash -n packages/center/linux/update-center-linux.sh` は exit 0。`git diff --check` の出力は空。
+  - `ecdfc802`（#139、flock(2) の排他）は wt3 に `git apply --check` で競合なく当たる（適用はしていない）。
+- 変更ファイル（未 commit だった 4 file。この追記と合わせて commit する）: `docs/handoff.md`、`packages/center/linux/update-center-linux.sh`、`packages/center/linux/test/fake-supervisord.sh`、`packages/center/linux/test/update-center-linux.test.mjs`。code の中身は追記 17 の (b) のまま。
+- 未実施・未検証:
+  - commit と push の成否は、この追記の本文では未確認。`git log --oneline -n 2 origin/feat/center-update-linux-204` と `gh pr view 218 --repo unagents/bantou --json headRefOid` で確かめる。
+  - 実物の center での update（apply・rollback の後に center が応答するか）は未確認。実物の 0.1.127 は Linux で 78 終了のまま（追記 18）。
+  - `packages/center` の test 全体（`npm test`）と typecheck は、この変更の後では流していない。arm64 は未実施。
+  - Issue #204 の終了条件は未達。PR 218 の独立レビューは、この変更に対しては未実施。
+- 203 に残したもの: `~/bpc-204-it/`（`w1`、`evidence/`、`src/`、`real/`）。`real/` は `rm -r ~/bpc-204-it/real` で消せる。prod の center には触れていない。
+- 再開の手順:
+  1. `check_messages` で `sam` の返信を読む。
+  2. `cd .scratch/bpc-204-compose/wt3 && git status --short && git log --oneline -n 3` で commit の有無を、上の 2 command で push の有無を確かめる。
+  3. 未 push なら `git push origin HEAD:feat/center-update-linux-204`（fast-forward だけ。force は使わない）。
+  4. 実物の center の応答確認は、Linux の排他が入った binary を `sam` が指定してから `~/bpc-204-it/real/` で行う。
+  5. 203 への読み取りと実行は 10 秒で打ち切る。

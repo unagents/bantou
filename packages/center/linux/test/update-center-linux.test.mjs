@@ -15,7 +15,7 @@ const OLD = "center old\n";
 const NEW = "center new\n";
 const sha = (s) => createHash("sha256").update(s).digest("hex");
 
-function makeWorld(t) {
+function makeWorld(t, extraEnv = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "update-center-linux-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const at = (...p) => join(root, ...p);
@@ -35,6 +35,7 @@ function makeWorld(t) {
     BANTOU_UPDATE_STATE_DIR: at("state"),
     BANTOU_UPDATE_TIMEOUT: "3",
     BANTOU_UPDATE_SETTLE: "1",
+    ...extraEnv,
   };
   return {
     at,
@@ -138,4 +139,29 @@ test("recover: with nothing left over it changes nothing", (t) => {
   assert.equal(existsSync(w.at("state/status.json")), false);
   assert.equal(w.target(), OLD);
   assert.equal(readFileSync(w.at("trace"), "utf8"), "");
+});
+
+test("apply: rollback retries a start that the supervisor refused once", (t) => {
+  const w = makeWorld(t, { BANTOU_UPDATE_TIMEOUT: "12" });
+  writeFileSync(w.at("refuse"), "1\n");
+  const bad = "center bad\n";
+  const r = w.run("apply", "--version", "0.1.10", "--binary", w.binary(bad), "--sha256", sha(bad));
+  assert.equal(r.status, 1);
+  assert.equal(w.status().state, "rolled_back");
+  assert.equal(w.target(), OLD);
+  assert.equal(w.sv(), "Running");
+  assert.deepEqual(w.actions(), ["stop center", "start center", "stop center", "start center", "start center"]);
+});
+
+test("apply: rollback ends rollback_failed when the supervisor keeps refusing the start", (t) => {
+  const w = makeWorld(t);
+  writeFileSync(w.at("refuse"), "99\n");
+  const bad = "center bad\n";
+  const r = w.run("apply", "--version", "0.1.10", "--binary", w.binary(bad), "--sha256", sha(bad));
+  assert.equal(r.status, 1);
+  assert.equal(w.status().state, "rollback_failed");
+  assert.equal(w.target(), OLD);
+  assert.equal(w.sv(), "Stopped");
+  const starts = w.actions().filter((a) => a === "start center").length;
+  assert.ok(starts >= 2 && starts <= 6, `start center was called ${starts} times`);
 });
