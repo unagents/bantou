@@ -85,7 +85,7 @@ center から `session.maxParallel` を変える時は、config.json の dir に
 - LAN に公開するには `broker.bind`（例 `0.0.0.0`）を明示する。その場合は `broker.token` の設定を推奨する。
 - 例: claude の設定 dir を別の場所にする時は `"env": { "CLAUDE_CONFIG_DIR": "/home/<user>/.claude-agent" }` を指定する（`~` は展開されないので絶対 path で書く）。
 - 旧 `session.command` は廃止。残っていると起動時にエラーになる。`session.claude` を使う。
-- worker の claude（とその子の extraMcp の道具・worker が叩く npx）には、server を起動した npx が自分の起動のために入れた変数を渡さない（`server/utils/bantou/child-env.ts`）。外すのは何を実行するか・どの npm が実行したかを表す物（`npm_config_package` / `call` / `yes` / `workspace` / `workspaces` / `include_workspace_root` / `user_agent` / `npm_version` / `node_gyp` / `global_prefix` / `local_prefix`、`npm_command` / `npm_execpath` / `npm_node_execpath` / `npm_lifecycle_*` / `npm_package_*`）。残すと子の `npx -y <pkg>@<版> ...` が `npm_config_package` を `--package` として読み、`<pkg>@<版>` をコマンドとして探して失敗する。registry（scope 別を含む）・認証・proxy・userconfig・cache・prefix など取得元と取得の仕方の設定、npm_ で始まらない変数は残す。`session.env` に書いた物はそのまま渡す。server 自身の env は変えない（自動更新の npx は従来どおり）。
+- worker の claude（とその子の extraMcp の道具・worker が叩く npx）には、server を起動した npx が自分の起動のために入れた変数を渡さない（`server/worker/child-env.ts`）。外すのは何を実行するか・どの npm が実行したかを表す物（`npm_config_package` / `call` / `yes` / `workspace` / `workspaces` / `include_workspace_root` / `user_agent` / `npm_version` / `node_gyp` / `global_prefix` / `local_prefix`、`npm_command` / `npm_execpath` / `npm_node_execpath` / `npm_lifecycle_*` / `npm_package_*`）。残すと子の `npx -y <pkg>@<版> ...` が `npm_config_package` を `--package` として読み、`<pkg>@<版>` をコマンドとして探して失敗する。registry（scope 別を含む）・認証・proxy・userconfig・cache・prefix など取得元と取得の仕方の設定、npm_ で始まらない変数は残す。`session.env` に書いた物はそのまま渡す。server 自身の env は変えない（自動更新の npx は従来どおり）。
 
 ### 追加の MCP（extraMcp）
 
@@ -248,7 +248,7 @@ npm run dev -- --config <path>
 ```
 
 - server は Nuxt 4（Nitro のみ、UI なし、preset `node-listener`）。`npm run build`（`nuxt build`）が `.output/server/index.mjs` を作り、`bin/bantou.mjs` がそれを import して起動する（Nitro は listen しない）。
-- 実装は `server/utils/bantou/`（Nitro 非依存の純 TS）と `server/plugins/01.bantou.ts`（起動・signal・exit）。
+- 実装は `server/` の下の `daemon/`・`worker/`・`workspace/`・`stores/`・`catalog/`・`config/`・`utils/`（Nitro 非依存の純 TS）と `server/plugins/01.bantou.ts`（起動・signal・exit）。
 - `--config` は `bin/bantou.mjs` が解釈し、パスだけを `NUXT_BANTOU_CONFIG_PATH`（runtimeConfig `bantou.configPath`）へ渡す。config の中身は env に載せない。
 - `npm pack` は `prepack` で build し、`bin` と `.output` を同梱する。runtime 依存は `.output/server/node_modules` に含まれる。
 - JAI の実行子の entry `bin/jai-session.mjs`（git 管理外）も同梱する。`scripts/build-jai-session.mjs` が agent-bridge の `build:jai-session` と同じ入口で作り（build / dev / prepack の先頭。**bun が要る**）、`bin/bantou.mjs` が `bin/jai-entry.mjs` で自分の `binDir` からの絶対 path を内部用の env `BANTOU_JAI_SESSION_ENTRY` に入れて常駐本体へ渡す（外から渡された値は使わない）。SDK・鍵は入れない。配布と host 側の手順は `docs/ops/server-install.md` の「JAI の実行子を server 単独の npm 配布で届ける」。

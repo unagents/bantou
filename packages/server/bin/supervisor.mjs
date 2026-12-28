@@ -1,5 +1,5 @@
 // bantou-server の supervisor。`--supervise` で起動し、子（常駐本体、--serve）を 1 つだけ持つ。Nitro は読まない。
-// （server は自分で更新する: 子（server/utils/bantou/update.ts）が npm の新しい版を見つけると、worker を待って update.json に restart を書き exit 0。
+// （server は自分で更新する: 子（server/daemon/update.ts）が npm の新しい版を見つけると、worker を待って update.json に restart を書き exit 0。
 // center からの更新の指示は protocol 1.x の server を移す時だけ。以下の取り決めは版をまたぐので互換を保つ。）
 // 自己更新では (1) 子が全部終わるのを待って update.json に restart を書き exit 0、(2) supervisor が新版の supervisor へ引き継ぐ
 // （`bantou --handoff-protocol` が "1" を返す版のみ。返さない版は従来どおり子だけ入れ替える）。
