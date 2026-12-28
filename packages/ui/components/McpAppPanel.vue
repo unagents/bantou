@@ -11,7 +11,7 @@ import { createMcpAppAskQueue, type McpAppAsk } from "../api/mcp-app-ask";
 import { createMcpAppHost, MCP_APP_MIN_HEIGHT, type McpAppHost } from "../api/mcp-app-host";
 import { MCP_APP_NO_SANDBOX_TEXT, mcpAppSandboxSrc } from "../api/mcp-app-sandbox-util";
 import type { McpAppSettled } from "../api/mcp-app-settled";
-import { withMcpAppSettled } from "../api/mcp-app-settled-deps";
+import { withMcpAppSettled, createMcpAppAuthOnce } from "../api/mcp-app-settled-deps";
 import {
   callMcpAppTool,
   cancelMcpAppCall,
@@ -39,6 +39,8 @@ const props = defineProps<{
 }>();
 // The end of the request named by authRequestId, once: requestId and outcome only.
 const emit = defineEmits<{ settled: [notice: McpAppSettled] }>();
+// One end per auth request: the same id is not observed twice in this panel (a bounded memory of the newest ids).
+const beginAuth = createMcpAppAuthOnce();
 
 const names = computed(() => {
   const r = parseServersText(props.serversText);
@@ -95,6 +97,9 @@ function answer(e: Event, ok: boolean) {
 const openKey = (server: string, tool: string) => `${server}\n${tool}`;
 
 async function openApp(server: string, tool: McpAppTool) {
+  const auth = beginAuth(props.authRequestId, (s) => emit("settled", s));
+  // The same auth request id again: nothing is closed and nothing is opened, the first App stays as it is.
+  if (auth.repeat) return;
   await closeApp();
   const mine = ++generation;
   opening.value = openKey(server, tool.name);
@@ -103,14 +108,17 @@ async function openApp(server: string, tool: McpAppTool) {
   runNote.value = "";
   argsText.value = "{}";
   // Read once: a change of the prop during the open cannot move this App to another request.
-  const authId = props.authRequestId;
-  // Before the tracker exists, the end of the auth request is told here, once.
-  let tracked = false;
+  // An id that already opened an App here is not observed again: one end per request.
+  // One end per request: the first notice wins (an early end, the tracker, or a failure below).
+  const authId = auth.requestId;
+  const settle = auth.settle;
   const endEarly = (outcome: McpAppSettled["outcome"]) => {
-    if (!authId || tracked) return;
-    tracked = true;
-    emit("settled", { requestId: authId, outcome });
+    if (authId) settle({ requestId: authId, outcome });
   };
+  // What a failure before `host = h` has to close: the Host if it was made, else the app session.
+  let made: { close: () => Promise<unknown> } | undefined;
+  let sessionId: string | undefined;
+  let registered = false;
   try {
     const r = await openMcpApp(target(server), tool.name);
     if (mine !== generation) {
@@ -125,10 +133,10 @@ async function openApp(server: string, tool: McpAppTool) {
       return;
     }
     const id = r.appSessionId;
+    sessionId = id;
     const platform = getPlatform();
     // One tracker per opened App: a late answer or close of an earlier App cannot end a later request.
-    const settled = withMcpAppSettled({ callTool: callMcpAppTool, close: closeMcpApp }, authId, (s) => emit("settled", s));
-    tracked = true;
+    const settled = withMcpAppSettled({ callTool: callMcpAppTool, close: closeMcpApp }, authId, settle);
     const h = createMcpAppHost(
       {
         appSessionId: id,
@@ -164,6 +172,7 @@ async function openApp(server: string, tool: McpAppTool) {
         },
       },
     );
+    made = h;
     const src = mcpAppSandboxSrc(platform.mcpAppSandboxUrl?.(), window.location.href, h.policy);
     if (!src) {
       noSandbox.value = true;
@@ -171,6 +180,7 @@ async function openApp(server: string, tool: McpAppTool) {
       return;
     }
     host = h;
+    registered = true;
     opened.value = { server, tool: r.tool ?? tool, appSessionId: id, height: MCP_APP_MIN_HEIGHT, ready: false };
     await nextTick();
     const el = frame.value;
@@ -182,6 +192,9 @@ async function openApp(server: string, tool: McpAppTool) {
     el.src = src;
   } catch (e) {
     endEarly("failed");
+    // An App that never became the panel's host is closed here, or its session would stay open at the Center.
+    if (made && !registered) void made.close().catch(() => {});
+    else if (!made && sessionId) void closeMcpApp(sessionId).catch(() => {});
     if (mine === generation) openError.value = e instanceof Error ? e.message : String(e);
   } finally {
     if (mine === generation) opening.value = null;
