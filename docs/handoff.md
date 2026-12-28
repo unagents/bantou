@@ -1514,7 +1514,7 @@ Resume notes for the session developing bantou (compact / session switch).
   4. 合成 worktree `wt2`（`git -C .scratch/bpc-204-compose/wt2 log --oneline -3`）で、8.9 の「選び方」1〜6 の取得、build の時の公開鍵の埋め込み、`linuxUpdateOptions` への配線を、fixture の URL と fixture の鍵で実装して test する。
   5. #202 が親へ merge された後の手順は、追記 5 の再開の手順 3 以降と同じ。
 
-### 追記 8: 取得・公開鍵の埋め込み・配線を合成 worktree で先行実装（2026-12-28、追記 7 の後。この節が #204 の最新）
+### 追記 8: 取得・公開鍵の埋め込み・配線を合成 worktree で先行実装（2026-12-28、追記 7 の後。古い状態。下の「追記 9」が #204 の最新）
 
 - 対象: 合成 worktree `.scratch/bpc-204-compose/wt2`（detached HEAD、手元だけ）。#204 の枝 `feat/center-update-linux-204`（worktree `wt-204`、PR #218）の code は、この追記では変えていない。親の枝も変えていない。
 - sam-http の 2026-12-28 09:00Z の指示:
@@ -1551,3 +1551,28 @@ Resume notes for the session developing bantou (compact / session switch).
   3. #202 が親へ統合されたかを `git -C wt-200-parent fetch origin` の後の `git log --oneline -5 origin/feat/update-center-server-200` で確かめる。
   4. 統合された後: `wt-204` を親の先頭へ合わせ、`380542bc` と `b11519ac` の内容を `wt-204` へ載せる（未追跡の `update-verify.ts` との重なりを先に確かめる）。`tsc` と `test/update-*.test.ts`・`test/version.test.ts` を流し、`bun scripts/build-linux.ts --arch all` の 1 回の出力で manifest 1 件と両 arch の公開鍵の埋め込みを確かめてから push する。
   5. 合成 worktree `wt`・`wt2` は、載せ終えたら `git worktree remove --force` で消す。
+
+### 追記 9: `--arch all` の 1 回の出力を clean な tree で確認（2026-12-28、追記 8 の後。この節が #204 の最新）
+
+- 対象: 合成 worktree `.scratch/bpc-204-compose/wt2`（detached HEAD、手元 commit `b11519ac`、push していない）。#204 の枝 `feat/center-update-linux-204`（worktree `wt-204`、PR #218）の code と親の枝は、この追記でも変えていない。
+- 実施内容:
+  - `wt2/packages/center` で `bun scripts/build-linux.ts --arch all --outdir .scratch/bpc-204-compose/out-all` を流した。
+  - 1 回目は失敗（exit 1）。`packages/protocol` の `npm run build` で `tsc` が見つからなかった（exit 127）。出力 dir は作られなかった。log は `.scratch/bpc-204-compose/build-all.log`。
+  - 2 回目は `wt2/packages/center/node_modules/.bin` と `wt2/node_modules/.bin` を PATH の先頭に足して流し、成功（exit 0）。log は `.scratch/bpc-204-compose/build-all-2.log`。code は変えていない。
+- 確認できた事実（2 回目、手元 macOS arm64、bun 1.3.13）:
+  - build の前後とも `wt2` の先頭は `b11519ac`、`git status --porcelain` は 0 行。
+  - 出力は 4 file: `bantou-center-0.1.127-linux-x64`、`bantou-center-0.1.127-linux-arm64`、`manifest.json`、`SHA256SUMS`。`manifest.json` は 1 件。
+  - `manifest.json`: `version` 0.1.127、`serverVersion` 0.15.4、`bunVersion` 1.3.13、`commit` `b11519ac40832a66a0f7c88257a2dc43db9183d7`、`dirty: false`、`files` に x64 と arm64 の 2 件。
+  - sha256: x64 `44043adc9e2afb5dcf9db963844859480b979fbec50b8742e7fd34ec5fcb8e1c`、arm64 `3f44eb0f7c496a533f33314a435806f17e531da2c075225a1b9c6ab9b8fb8904`。`shasum -a 256 -c SHA256SUMS` は 2 件とも OK。manifest の値と `SHA256SUMS` の値は同じ。
+  - 両 arch の binary とも、`tauri.conf.json` の `plugins.updater.pubkey` の出現が 1 件、`process.env.BANTOU_PAIR_UPDATE_PUBKEY` の出現が 0 件。`file` の表示は x64 が ELF x86-64、arm64 が ELF ARM aarch64。
+  - #202 は親へ未統合: `origin/feat/update-linux-artifacts-202`（先頭 `97d6a10e`）に在って `origin/feat/update-center-server-200`（先頭 `ae4e8a55`）に無い commit が 9 件。
+- 追記 8 の「未実施・未検証」のうち、この追記で済んだ物: arm64 の build、`--arch all` の 1 回の出力での確認（指示 B）、clean な tree からの build のやり直し。
+- 未実施・未検証（残り）:
+  - `b11519ac` と `380542bc` は `wt-204` にも PR #218 にも入っていない。`wt-204` の未追跡の `packages/center/src/update-verify.ts` もそのまま。
+  - Linux の実機での binary の実行（手元では起動していない）、release の実物からの取得、正本の公開鍵に対応する鍵で署名した manifest の検証。
+  - `update-fetch.ts` の `LINUX_LATEST_URL`・`LINUX_DOWNLOAD_PREFIX` と `update_release.rs` の値の照合。
+  - center の test 全体の失敗（node の 7 件、bun の 4 fail・3 errors）の原因の調査と修正。
+  - `tsc` が PATH に無い環境で `build-linux.ts` が失敗する件の扱い（手順書に書くか、script 側で解決するか）は未決定。
+  - 追記 5・追記 7 の「未実施・未検証」の残りの項目。Issue #204 の終了条件は未達。
+- 阻害要因: #202 の PR 217 が親へ統合されていない（sam-http の指示 A により、それまで子 PR へ code を載せない）。
+- 再開の手順: 追記 8 の「再開の手順」1〜5 と同じ。4 の `bun scripts/build-linux.ts --arch all` は、`packages/center/node_modules/.bin` を PATH に足して流す。
