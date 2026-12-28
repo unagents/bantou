@@ -1,6 +1,6 @@
 import { AgentRuntimeError, wrapPluginError, type RunErrorCode } from "./errors.ts";
 import type { AgentHandle, AgentInstance, AgentLogger, ApprovalDecision, ApprovalRequest, ProbeResult, RunHooks, RunInput, RunMode, SendReceipt } from "./contract.ts";
-import type { RunEnd, RuntimeEvent } from "./events.ts";
+import { KUROCO_STOP_UNCONFIRMED, type RunEnd, type RuntimeEvent } from "./events.ts";
 import { validateCatalog, type AgentManifest } from "./manifest.ts";
 import { findUnsupportedKeyword, validateAgainstSchema } from "./schema.ts";
 
@@ -295,7 +295,9 @@ export function guardHandle(inner: AgentHandle, signal: AbortSignal, opts: Guard
   /** 閉じ始めた後の run_end: 終わりの理由は cancelled に揃え、会話の id・本文・使用量などは残す。 */
   const closedEnd = (ev: RunEnd, reason: string): RunEnd => ev.decidedBeforeStop === true && ev.result.outcome !== "cancelled"
     ? { ...normalizeEnd(ev, opts, startedAt), decidedBeforeStop: true }
-    : normalizeEnd({ kind: "run_end", result: { ...ev.result, outcome: "cancelled", reason } }, opts, startedAt);
+    : ev.result.outcome === "error" && ev.result.reason === KUROCO_STOP_UNCONFIRMED
+      ? normalizeEnd(ev, opts, startedAt) // 終了を確認できなかった印は cancelled に替えない（止まった証明が無いまま、通常の cancelled に見せない）
+      : normalizeEnd({ kind: "run_end", result: { ...ev.result, outcome: "cancelled", reason } }, opts, startedAt);
   /** stream が終端無しで終わった・例外を投げた。閉じている時は、plugin の close が済むのを待って cancelled で終わる（closeInner が出す）。 */
   const streamDown = (message: string) => {
     streamEnded = true;

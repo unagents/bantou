@@ -203,11 +203,11 @@ export const mutationResolvers: Record<string, Resolver> = {
   },
   createSession: (_p, args, { services }) =>
     run(async () => {
-      const { name, path, settings, agent, agentId, model } = parse(
-        { name: sessionName, path: z.string().min(1).optional(), settings: projectSettingsPatchSchema.optional(), agent: z.string().min(1).optional(), agentId: z.string().min(1).max(64).optional(), model: z.string().min(1).max(MODEL_MAX_LENGTH).optional() },
+      const { name, path, settings, agent, agentId, model, kuroco } = parse(
+        { name: sessionName, path: z.string().min(1).optional(), settings: projectSettingsPatchSchema.optional(), agent: z.string().min(1).optional(), agentId: z.string().min(1).max(64).optional(), model: z.string().min(1).max(MODEL_MAX_LENGTH).optional(), kuroco: z.object({ agent: z.string().min(1), modelKey: z.string().min(1).nullish() }).optional() },
         dropNull(args),
       );
-      return services.sessions.create({ name, ...(path !== undefined ? { path } : {}), ...(settings !== undefined ? { settings } : {}), ...(agent !== undefined ? { agent } : {}), ...(agentId !== undefined ? { agentId } : {}), ...(model !== undefined ? { model } : {}) });
+      return services.sessions.create({ name, ...(path !== undefined ? { path } : {}), ...(settings !== undefined ? { settings } : {}), ...(agent !== undefined ? { agent } : {}), ...(agentId !== undefined ? { agentId } : {}), ...(model !== undefined ? { model } : {}), ...(kuroco !== undefined ? { kuroco: { agent: kuroco.agent, ...(kuroco.modelKey != null ? { modelKey: kuroco.modelKey } : {}) } } : {}) });
     }),
 
   // session の agent を入れ替える（docs/design/named-agents.md 6 章）。動いている session は resession と同じ安全確認を通す

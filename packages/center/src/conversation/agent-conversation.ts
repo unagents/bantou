@@ -11,6 +11,7 @@ import { isDeepStrictEqual } from "node:util";
 import {
   AgentRuntimeError,
   CONVERSATION_CLOSE_GRACE_MS,
+  KUROCO_STOP_UNCONFIRMED,
   type AgentHandle,
   type AgentInstance,
   type ApprovalDecision,
@@ -189,10 +190,10 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
     closeOpenTurn(o.hub, o.session, { sessionId: sessionId ?? "", now, ...(stopped ? { stopped } : {}) });
   };
   /** 止めた為の終わり。turn の途中（busy）だった時だけ中断の印を付ける（待機中に動いていた subagent だけの時は、本体の turn を中断にしない） */
-  const finishStopped = () => {
+  const finishStopped = (next: "stopped" | "failed" = "stopped") => {
     if (state === "busy") interruptOpenTurn(!restarting);
     else closeLeftovers(restarting ? RESTART_INTERRUPT_TEXT : STOP_INTERRUPT_TEXT);
-    finishRun("stopped");
+    finishRun(next);
   };
 
   /** 起動を諦めた（上限を過ぎた）。子が終わるのを待っている間に来る物は、会話に足さない */
@@ -211,7 +212,10 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
         if (stopping) {
           // 止められる前に失敗が決まっていた（decidedBeforeStop）: 失敗の理由を画面の event に 1 回だけ残す。利用者が止めた普通の時（印なし）は変えない
           if (e.decidedBeforeStop === true && e.result.outcome === "error") tellFailure(err?.code ?? "process_exited", err?.message || "agent の process が止まりました");
-          finishStopped();
+          // 止めた後に実行の終了を確認できなかった（印 KUROCO_STOP_UNCONFIRMED）: 止まったと表示せず、失敗を 1 回知らせて failed で終える
+          const unconfirmed = e.result.outcome === "error" && e.result.reason === KUROCO_STOP_UNCONFIRMED;
+          if (unconfirmed) tellFailure(err?.code ?? "process_exited", err?.message || "agent の実行の終了を確認できませんでした");
+          finishStopped(unconfirmed ? "failed" : "stopped");
           resolveReady({ ok: false, reason: "state" });
           return;
         }

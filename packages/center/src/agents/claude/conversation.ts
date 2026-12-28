@@ -3,6 +3,7 @@
  * （agent-bridge の startInteractive）で動かす。stream の組み立て・process の管理・起こし直しは plugin の側。
  * test の差し替え（claudePath・prefixArgs・driverFactory）は plugin の deps へ渡す。
  */
+import { KUROCO_CLOSE_GRACE_MS, KUROCO_CLOSE_TIMEOUT_MS, kurocoAgent, withSessionAttachments } from "../kuroco-conversation.js";
 import { access, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { createRegistry, type AgentDeps, type AgentInstance, type AgentPlugin } from "@agent-hand/bantou-agent-bridge/runtime";
@@ -42,7 +43,9 @@ export function createClaudeConversation(i: ConversationCreateInput): Conversati
   // 起動の組み立てが解決した型付きの option（TUI と同じ中身）を stream の形へ変換する（argv は読み直さない。Issue #126）。組み立てが無い時は permission mode だけ
   const stream = i.launch?.options?.kind === "claude" ? claudeStreamOptsOf(i.launch.options) : { permissionMode: i.permissionMode };
   const plugin = claudeInteractivePlugin({ claudePath, ...(c?.prefixArgs ? { prefixArgs: c.prefixArgs } : {}), ...(c?.driverFactory ? { driverFactory: c.driverFactory } : {}) });
-  const reg = createRegistry([plugin]);
+  // Kuroco の Model で動かす時も、契約の包み（registry）と request の組み立ては同じ物を通す（Issue #135）
+  const k = c?.kuroco;
+  const reg = createRegistry([k ? { manifest: plugin.manifest, create: (d) => kurocoAgent(withSessionAttachments(k, i.sessionDir))(d.approval) } : plugin]);
   const deps = hostDeps(i.log);
   const conv = createAgentConversation({
     session: i.session,
@@ -52,7 +55,10 @@ export function createClaudeConversation(i: ConversationCreateInput): Conversati
     askBroker: i.askBroker,
     ...(i.preflight ? { preflight: i.preflight } : {}),
     agent: (approval) => reg.create("claude", { ...deps, approval }),
+    // Kuroco の時だけ、包みの猶予と stop の待ちを adapter の猶予より長くする（猶予超過の run_end を読むため。他の plugin の既定は変えない）
+    ...(k ? { closeTimeoutMs: KUROCO_CLOSE_TIMEOUT_MS } : {}),
     request: {
+      ...(k ? { closeGraceMs: KUROCO_CLOSE_GRACE_MS } : {}),
       cwd: i.cwd,
       profileRef: "",
       modelValue: stream.model ?? null,

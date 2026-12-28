@@ -42,6 +42,8 @@ import type { RemoteSummary } from "./remotes.js";
 import { STAND_IN_STOP_TIMEOUT_MS } from "./stand-in.js";
 import { createLoadGate } from "./load-gate.js";
 import type { ConversationOverrides } from "./agents/descriptor.js";
+import type { KurocoAgentChoice, KurocoLaunchChoice } from "./agents/kuroco-conversation.js";
+import type { KurocoSelection } from "./kuroco-selection.js";
 import { agentAvailability, agentOf, conversationFactoryFor, descriptorOf, isClaudeKind, probeAgentsFresh, defaultCapabilities } from "./agents/registry.js";
 import type { AgentCapabilities } from "./agents/types.js";
 import { SessionModelError, resolveExplicit, describeStored, launchRefusal, pinStoredModel } from "./session-model.js";
@@ -92,6 +94,8 @@ export interface SavedSession {
   modelId?: string;
   /** モデルを session で選んだ（真）。無い = 定義の既定。同じ定義の中では保ち、別の定義へ替えたら外して新しい既定に戻す。前の版は無視する。 */
   modelOverride?: true;
+  /** Issue #135: 作成時に明示した Kuroco の選択（登録 agent 名・model の key）。無い = 採用していない（今の道のまま）。 */
+  kuroco?: KurocoSelection;
   /**
    * 引継ぎつきで起こしたが、まだ渡ったと分からない（確認の画面で止まっている等）。渡し終えた・渡せたか分からない・眠りに戻した時に外す。
    * これが残ったまま center が終わった時は、次の center が同じ引継ぎで起こし直す（restore）。
@@ -191,6 +195,7 @@ export const sessionCreateSchema = {
   agent: z.string().optional().describe("エージェントの種類（claude・codex）。省略時は種類と同じ id の行、無ければ行が 1 件だけの時その行"),
   agentId: z.string().optional().describe("全体設定のエージェントの id。在ればその行"),
   model: z.string().max(200).optional().describe("モデルの一覧の id（そのエージェントの種類の一覧で照らす。一覧に無い・別の種類の物は断る）。省略時はそのエージェントの定義の既定モデル"),
+  kuroco: z.object({ agent: z.string().min(1), modelKey: z.string().min(1).optional() }).optional().describe("Kuroco の SDK で動かす時だけ: Kuroco に登録された agent 名（完全一致）と model の key（省略時はその agent の既定）。省略 = 今の道のまま"),
   agentName: z.string().optional().describe("全体設定のエージェントの名前（統括の道具から）。coordinator = true と使う"),
   coordinator: z.boolean().optional().describe("統括の道具から: 名前が無い時、行が 1 件ならその行・複数は断る（claude の行を黙って選ばない）"),
   settings: projectSettingsPatchSchema.optional().describe("プロジェクトごとの設定（{ instructions?: string, addDirs?: string[], outputStyle?: string, servers?: string[], … }）。instructions は --append-system-prompt、addDirs（参照フォルダ。絶対パス）は --settings の permissions.additionalDirectories で渡し（中の .claude の skill・command・agent も使える）、outputStyle（claude の output style の markdown 本文）は session のフォルダの .claude/output-styles/bantou.md に書いて --settings で選ぶ（再起動・--continue でも付く）。servers（server の名前）はこの session が使う server の範囲（未設定 = 全部、空配列 = 使わない）。mcpServers（追加の MCP の server。Claude Code の mcp.json の mcpServers と同じ形）と memory（外部記憶の MCP の server）は center を起動した所からだけ書ける（他からは error）"),
@@ -242,7 +247,7 @@ export interface SessionManager {
   stopRestore(why: string): void;
   /** 今の接続の設定（center 共通 + 各 session の mcpServers から呼ぶたびに作る。割り当ての判定と --mcp-config が使う。書く経路は無い）。 */
   mcpConnections(): { data: ConnectionsData; problems: string[] };
-  create(input: { name: string; path?: string; /** 省略 = claude。center が使えないエージェントは理由つきで断る。 */ agent?: string; /** 統括の道具から: エージェントの名前（全体設定で付けた名前。在る時はこの名前の行、無ければ行が 1 件ならその行・複数は断る）。 */ agentName?: string; coordinator?: boolean; /** 名前つきの agent の id。省く = 種類の既定。在る時は種類をその agent に合わせ、食い違う agent の指定・無い id は断る。 */ agentId?: string; /** モデルの一覧の id。省略 = 定義の既定モデル。 */ model?: string; permissionMode?: ProjectConfig["permissionMode"]; settings?: ProjectSettingsPatch; /** false = 作って保存するだけで起動しない。省略 = 起動する。 */ start?: boolean }): Promise<SessionInfo>;
+  create(input: { name: string; path?: string; /** Issue #135: Kuroco を明示して選ぶ（登録 agent 名・model の key）。省略 = 今の道のまま。解決できない選択は旧い道へ落とさず断る。 */ kuroco?: KurocoSelection; /** 省略 = claude。center が使えないエージェントは理由つきで断る。 */ agent?: string; /** 統括の道具から: エージェントの名前（全体設定で付けた名前。在る時はこの名前の行、無ければ行が 1 件ならその行・複数は断る）。 */ agentName?: string; coordinator?: boolean; /** 名前つきの agent の id。省く = 種類の既定。在る時は種類をその agent に合わせ、食い違う agent の指定・無い id は断る。 */ agentId?: string; /** モデルの一覧の id。省略 = 定義の既定モデル。 */ model?: string; permissionMode?: ProjectConfig["permissionMode"]; settings?: ProjectSettingsPatch; /** false = 作って保存するだけで起動しない。省略 = 起動する。 */ start?: boolean }): Promise<SessionInfo>;
   /** session の settings を返す（未設定・config 由来の project は `{}`。未定義の name は例外）。 */
   getSettings(name: string): { name: string; settings: ProjectSettings };
   /**
@@ -478,6 +483,11 @@ export function createSessionManager(opts: {
     codexPath?: string;
     codexPrefixArgs?: string[];
     codexDriverFactory?: CodexInteractiveDeps["driverFactory"];
+    /**
+     * Issue #135: Kuroco の SDK の Model で動かす session の、解決済みの agent 名・model の key を返す（正規の台帳・採用版との対応づけは呼ぶ側。ここは表示名・plugin の id から推測しない）。
+     * undefined = 採用していない（今の道のまま）。ok: false = 採用しているが解決できない（起動を断る。旧い道へは落とさない）。会話の起動のたびに 1 回呼ぶ。
+     */
+    kurocoChoice?: (session: { name: string; agent: SavedSession["agent"]; kind: string; /** 作成時に明示した選択（保存した値のまま）。 */ kuroco?: KurocoSelection }) => KurocoLaunchChoice | undefined;
   };
   /** 一時チャットの関門（POST /temp-gate）の URL（この center の loopback の port。待ち受ける前は undefined）。無ければ一時チャットは開けない。 */
   tempGateUrl?: () => string | undefined;
@@ -563,6 +573,15 @@ export function createSessionManager(opts: {
       if (!rec) return gate.loading ? gate.reason : `session が無い: ${name}`;
       if (agentCaps(rec.agent)?.tempChat === false) return `${agentOf(rec.agent)} の session では一時チャットは使えない（claude の session だけ）`;
       if (rec.conversation !== true || !conv.sessions.get(name)) return `会話の表示で動いている claude の session でない: ${name}`;
+      // Issue #135: Kuroco を採用した session の一時チャットは未対応（sub の壁・sub 用の起動の option が Kuroco の実行に掛からない）。旧い道（claude の直接の起動）で黙って開かず、断る。解決が投げた時も断る
+      if (rec.kuroco !== undefined && !opts.conversation?.kurocoChoice) return `Kuroco の実行で動く session では一時チャットはまだ使えない: ${name}`;
+      if (opts.conversation?.kurocoChoice) {
+        try {
+          if (opts.conversation.kurocoChoice({ name: rec.name, agent: rec.agent, kind: agentOf(rec.agent), ...(rec.kuroco !== undefined ? { kuroco: rec.kuroco } : {}) }) !== undefined) return `Kuroco の実行で動く session では一時チャットはまだ使えない: ${name}`;
+        } catch (e) {
+          return `Kuroco の採用を確かめられないので一時チャットを開けない: ${name} ${e instanceof Error ? e.message : String(e)}`;
+        }
+      }
       // main の次の起動と同じ判定（今の記録の写しに pinModel → launchRefusal。値の無い記録は今の定義の既定で見る。D136）
       return modelRefusalNow(name);
     },
@@ -639,6 +658,31 @@ export function createSessionManager(opts: {
       // B12: 起動の指示は渡らなかった（引継ぎは残す）
       if (firstText !== undefined) opts.startup?.abort(rec.name);
       return;
+    }
+    // Issue #135: Kuroco を採用した session は、外から受け取った解決済みの agent 名・model の key で動かす。解決できない・対象外の時は起動を断る（旧い道へ黙って落とさない）
+    let kuroco: KurocoAgentChoice | undefined;
+    if (c?.kurocoChoice || rec.kuroco !== undefined) {
+      const kind: string = agentOf(rec.agent);
+      let kc: KurocoLaunchChoice | undefined;
+      let why: string | undefined;
+      try {
+        kc = c?.kurocoChoice ? c.kurocoChoice({ name: rec.name, agent: rec.agent, kind, ...(rec.kuroco !== undefined ? { kuroco: rec.kuroco } : {}) }) : { ok: false, error: "Kuroco の選択を解決する口が無い" };
+        // 明示した選択が在るのに採用なし（undefined）が返った時も、旧い道へ落とさず断る
+        if (kc === undefined && rec.kuroco !== undefined) kc = { ok: false, error: "明示した Kuroco の選択が採用されなかった" };
+      } catch (e) {
+        why = `解決に失敗: ${e instanceof Error ? e.message : String(e)}`;
+      }
+      if (kc && !kc.ok) why = kc.error || "agent 名・model の key を解決できない";
+      else if (kc && !kc.agent) why = "agent 名が空";
+      else if (kc && kind !== "claude" && kind !== "codex" && kind !== "jai") why = `${kind} の会話は Kuroco の実行に対応していない`;
+      if (why !== undefined) {
+        log(`会話の起動を組めない（Kuroco の実行を組めない）: ${rec.name} ${why}`);
+        convError.set(rec.name, `起動失敗: Kuroco の実行を組めない: ${why}`);
+        if (spec?.ok) supervisor.conversationRevoke?.(rec.name);
+        if (firstText !== undefined) opts.startup?.abort(rec.name);
+        return;
+      }
+      if (kc?.ok) kuroco = { agent: kc.agent, ...(kc.modelKey ? { modelKey: kc.modelKey } : {}), ...(kc.sdk ? { sdk: kc.sdk } : {}) };
     }
     // L1: conversationLaunch が出した BANTOU_SESSION_TOKEN（止める時に revoke する）
     if (spec) conv.tokens.add(rec.name);
@@ -755,7 +799,7 @@ export function createSessionManager(opts: {
       onSessionId,
       onJaiUsage: (r) => bridge.jaiUsage(r),
       log: (m) => log(m),
-      ...(c ? { overrides: c } : {}),
+      ...(c || kuroco ? { overrides: { ...c, ...(kuroco ? { kuroco } : {}) } } : {}),
     });
     conv.sessions.set(rec.name, s);
     if (firstText !== undefined) firstPending.set(rec.name, s);
@@ -2235,6 +2279,11 @@ export function createSessionManager(opts: {
         }
         const agent = agentOf(kind);
         // モデル: 明示 → 定義の既定。一覧に無い・別の種類は Center の側で断る（別の物に替えない）
+        // Issue #135: Kuroco を明示して選んだ session は、解決の口が無い・会話の道で起きない agent の時は作らない（旧い道へ落とさない）
+        if (input.kuroco !== undefined) {
+          if (!opts.conversation?.kurocoChoice) throw new Error("Kuroco を選べない: この center には Kuroco の選択を解決する口が無い");
+          if (agentCaps(agent)?.conversation !== true) throw new Error(`Kuroco を選べない: ${agent} の session は会話の道で起きない`);
+        }
         const explicitModel = input.model !== undefined && input.model !== "" ? resolveExplicit(agent, input.model) : undefined;
         if (!isClaudeKind(agent)) await probeAgentsFresh();
         const av = agentAvailability(agent);
@@ -2263,6 +2312,7 @@ export function createSessionManager(opts: {
           ...(agentId ? { agentId } : {}),
           ...(settings && Object.keys(settings).length ? { settings } : {}),
           ...(agentCaps(agent)?.conversation === true ? { conversation: true as const } : {}),
+          ...(input.kuroco !== undefined ? { kuroco: { agent: input.kuroco.agent, ...(input.kuroco.modelKey !== undefined ? { modelKey: input.kuroco.modelKey } : {}) } } : {}),
           createdAt: new Date().toISOString(),
         };
         if (explicitModel) {

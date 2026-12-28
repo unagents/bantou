@@ -1,3 +1,4 @@
+import type { KurocoAgentChoice } from "./kuroco-conversation.js";
 import type { JaiUsageReport } from "@agent-hand/bantou-agent-bridge/plugins/jai-usage";
 import type { ClaudeAdapterDeps } from "./claude/adapter.js";
 import type { Logger } from "../log.js";
@@ -23,6 +24,8 @@ export interface ConversationOverrides {
   jaiPath?: string;
   jaiPrefixArgs?: string[];
   jaiDriverFactory?: JaiConversationSupervisorOptions["driverFactory"];
+  /** Kuroco の SDK の Model で動かす時の、採用した agent 名・model の key（Issue #135。配置・設定は管理側）。在る時だけ claude・codex の会話がこの実行を使う。 */
+  kuroco?: KurocoAgentChoice;
 }
 
 /** 会話の道の supervisor を作る時に本体が渡す物。部品は要る物だけ使う。 */

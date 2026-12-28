@@ -51,9 +51,11 @@ export type RunResult = {
   signal?: string | null;
   timedOut?: boolean;
   error?: { code: RunErrorCode; message: string };
-  /** cancelled の理由（読み手が途中でやめた・close など） */
+  /** cancelled の理由（読み手が途中でやめた・close など）。error の時は、止めた後に実行の終了を確認できなかった印 KUROCO_STOP_UNCONFIRMED だけが入る */
   reason?: string;
 };
+/** 猶予を過ぎても実行の終了を確認できなかった run_end の RunResult.reason に入る固定値（実行が止まった証明ではない。読む側は同じ worker・会話を再利用しない判断に使う）。 */
+export const KUROCO_STOP_UNCONFIRMED = "stop_unconfirmed";
 
 /** run の終端。1 run に必ず 1 回（runtime の包みが守る）。seq / at / sessionId は host が付ける。 */
 export type RunEnd = {

@@ -402,6 +402,12 @@ export const typeDefs = /* GraphQL */ `
     coordinator: JSON
   }
 
+  """ Issue #135: Kuroco の SDK で動かす時の選択。agent = Kuroco に登録された agent 名（完全一致）、modelKey = model の key（省略 = その agent の既定）。 """
+  input KurocoSelectionInput {
+    agent: String!
+    modelKey: String
+  }
+
   input CenterSettingsInput {
     instructions: String
     addDirs: [String!]

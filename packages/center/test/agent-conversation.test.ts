@@ -893,6 +893,17 @@ test("利用者が止めた普通の時（印なし）は、失敗の notice を
   assert.equal(t.events().filter((e) => e.kind === "notice").length, 0);
 });
 
+test("止めた後に実行の終了を確認できなかった時（error・stop_unconfirmed）: 失敗の notice を 1 回だけ出し、failed で終わる", async () => {
+  const t = setup({ closeUnconfirmed: true });
+  const s = t.mk();
+  await s.start();
+  await s.stop();
+  const notices = t.events().filter((e) => e.kind === "notice");
+  assert.equal(notices.length, 1, JSON.stringify(notices));
+  assert.equal((notices[0] as { code: string }).code, "timed_out");
+  assert.equal(s.state, "failed");
+});
+
 test("利用者が止めた普通の時（cancelled）は、notice を足さない", async () => {
   const t = setup();
   const s = t.mk();
