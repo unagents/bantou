@@ -14,6 +14,11 @@ export interface GithubConnectionTarget {
 export interface GithubProviderOptions extends GithubAppOptions {
   /** 使える access token を返す（createGithubTokenSource の getAccessToken）。 */
   getAccessToken(connectionId: string): Promise<string>;
+  /**
+   * GitHub が access token を 401 で断った時に、1 回だけ呼ぶ（createGithubTokenSource の refreshRejected）。
+   * 返った token でもう 1 度だけ試す。無ければ 401 はそのまま needs_reauth。
+   */
+  refreshRejected?(connectionId: string, rejected: string): Promise<string>;
   /** 接続の id から org と installation を引く。無ければ undefined。 */
   getConnection(connectionId: string): GithubConnectionTarget | undefined;
 }
@@ -63,21 +68,33 @@ export function createGithubProvider(options: GithubProviderOptions): RepoProvid
     if (!sameLogin(t.orgLogin, owner)) throw new RepoError("forbidden", `この接続は ${t.orgLogin} のもの。別の owner は扱えない`);
   };
 
+  /** token を取って op を行う。GitHub が 401 で断ったら、1 回だけ更新して、もう 1 度だけ行う。 */
+  const withToken = async <T>(connection: string, op: (token: string) => Promise<T>): Promise<T> => {
+    const token = await options.getAccessToken(connection);
+    try {
+      return await op(token);
+    } catch (e) {
+      if (!options.refreshRejected || !(e instanceof RepoError) || e.code !== "needs_reauth") throw e;
+      return op(await options.refreshRejected(connection, token));
+    }
+  };
+
   return {
     kind: "github",
 
     async listRepos(connection) {
       const t = target(connection);
-      const token = await options.getAccessToken(connection);
-      const raws = await apiGetAll<RawRepo | null>(
-        o,
-        token,
-        `${o.apiBase}/user/installations/${t.installationId}/repositories?per_page=100`,
-        "リポジトリの一覧",
-        (body) => {
-          const list = (body as { repositories?: unknown } | null)?.repositories;
-          return Array.isArray(list) ? (list as (RawRepo | null)[]) : null;
-        },
+      const raws = await withToken(connection, (token) =>
+        apiGetAll<RawRepo | null>(
+          o,
+          token,
+          `${o.apiBase}/user/installations/${t.installationId}/repositories?per_page=100`,
+          "リポジトリの一覧",
+          (body) => {
+            const list = (body as { repositories?: unknown } | null)?.repositories;
+            return Array.isArray(list) ? (list as (RawRepo | null)[]) : null;
+          },
+        ),
       );
       const out: RemoteRepo[] = [];
       for (const raw of raws) {
@@ -90,19 +107,20 @@ export function createGithubProvider(options: GithubProviderOptions): RepoProvid
     async createRepo(connection, input) {
       const t = target(connection);
       checkOwner(t, input.owner);
-      const token = await options.getAccessToken(connection);
       const what = "リポジトリの新規作成";
-      const { res, body } = await apiRequest(o, token, "POST", `${o.apiBase}/orgs/${encodeURIComponent(t.orgLogin)}/repos`, what, {
-        name: input.name,
-        private: input.private,
+      return withToken(connection, async (token) => {
+        const { res, body } = await apiRequest(o, token, "POST", `${o.apiBase}/orgs/${encodeURIComponent(t.orgLogin)}/repos`, what, {
+          name: input.name,
+          private: input.private,
+        });
+        if (res.status === 422 && isNameExists(body)) throw new RepoError("exists", `${t.orgLogin}/${input.name} は既に在る`);
+        if (!res.ok) {
+          throw apiError(res, body, what, "（org の設定で、member・app によるリポジトリの作成が禁じられている場合が在る）");
+        }
+        const repo = toRemoteRepo(body as RawRepo | null);
+        if (!repo) throw new RepoError("failed", `${what}: GitHub の応答の形が想定と違う`);
+        return repo;
       });
-      if (res.status === 422 && isNameExists(body)) throw new RepoError("exists", `${t.orgLogin}/${input.name} は既に在る`);
-      if (!res.ok) {
-        throw apiError(res, body, what, "（org の設定で、member・app によるリポジトリの作成が禁じられている場合が在る）");
-      }
-      const repo = toRemoteRepo(body as RawRepo | null);
-      if (!repo) throw new RepoError("failed", `${what}: GitHub の応答の形が想定と違う`);
-      return repo;
     },
 
     async gitAuth(connection, repo): Promise<GitAuth> {

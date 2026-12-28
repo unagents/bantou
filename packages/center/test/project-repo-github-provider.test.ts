@@ -162,6 +162,39 @@ test("createRepo: 断りの対応（422 同名 → exists、403 → forbidden、
   await rejectsRepo(create(new Response("<html>created</html>", { status: 201 })), "failed");
 });
 
+test("401: refreshRejected が在れば 1 回だけ更新して、もう 1 度だけ試す", async () => {
+  const TOKEN2 = "ghu_CCCCaccessTOKEN0000000000000000000002";
+  const calls: string[] = [];
+  const refreshRejected = async (id: string, rejected: string) => {
+    calls.push(`${id}:${rejected === TOKEN}`);
+    return TOKEN2;
+  };
+  const ok = fakeGithub((req) =>
+    req.headers.authorization === `Bearer ${TOKEN2}` ? json(200, { repositories: [{ name: "a", owner: { login: "acme" }, private: false, default_branch: "main" }] }) : json(401, { message: "Bad credentials" }),
+  );
+  assert.equal((await provider(ok, { refreshRejected }).listRepos("c1")).length, 1);
+  assert.equal(ok.requests.length, 2);
+  assert.deepEqual(calls, ["c1:true"]);
+
+  // 新しい token でも 401 なら needs_reauth（3 度目は無い）
+  const still = fakeGithub(() => json(401, { message: "Bad credentials" }));
+  await rejectsRepo(provider(still, { refreshRejected }).createRepo("c1", { owner: "acme", name: "x", private: true }), "needs_reauth");
+  assert.equal(still.requests.length, 2);
+  assert.equal(calls.length, 2);
+
+  // 更新が断られたら、その断りをそのまま通す
+  const refused = fakeGithub(() => json(401, { message: "Bad credentials" }));
+  const p = provider(refused, { refreshRejected: async () => { throw new RepoError("needs_reauth", "refresh token が無効"); } });
+  const e = await rejectsRepo(p.listRepos("c1"), "needs_reauth");
+  assert.match(e.message, /refresh token が無効/);
+  assert.equal(refused.requests.length, 1);
+
+  // 401 以外（403 等）では更新しない
+  const forbidden = fakeGithub(() => json(403, { message: "no" }));
+  await rejectsRepo(provider(forbidden, { refreshRejected }).listRepos("c1"), "forbidden");
+  assert.equal(calls.length, 2);
+});
+
 test("上限の応答は forbidden にせず failed。retry-after を文に入れる", async () => {
   const list = (res: Response) => provider(fakeGithub(() => res)).listRepos("c1");
   const secondary = await rejectsRepo(list(json(403, { message: "You have exceeded a secondary rate limit." }, { "retry-after": "60" })), "failed");

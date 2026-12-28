@@ -227,24 +227,94 @@ test("token source: 接続が違えば別々に更新する", async () => {
   assert.equal(gh.requests.length, 2);
 });
 
-test("token source: 更新の応答を受け取れなかったら needs_reauth。古い refresh token で呼び直さない", async () => {
-  for (const reply of [
-    () => { throw new Error(`socket hang up after sending ${REFRESH}`); },
-    () => json(502, { message: "bad gateway" }),
-    () => new Response("<html>oops</html>", { status: 200 }),
-    () => json(200, { unexpected: true }),
-  ]) {
+const LOST: (() => Response)[] = [
+  () => { throw new Error(`socket hang up after sending ${REFRESH}`); },
+  () => json(502, { message: "bad gateway" }),
+  () => new Response("<html>oops</html>", { status: 200 }),
+  () => json(200, { unexpected: true }),
+];
+
+test("token source: 更新の応答を失っても、期限内の access token はそのまま渡す（接続し直しにしない）", async () => {
+  for (const reply of LOST) {
     const gh = fakeGithub(reply);
     const s = memStore(stored(1000 + 4 * MIN), []); // access token はまだ 4 分残っている
     const lines: string[] = [];
     const src = createGithubTokenSource({ clientId: CLIENT, appSlug: "bantou", fetch: gh.fetch, now: () => 1000, store: s.store, log: (m) => lines.push(m) });
-    const e = await rejectsRepo(src.getAccessToken("c1"), "needs_reauth");
-    assert.equal(s.reauth.length, 1);
+    assert.equal(await src.getAccessToken("c1"), ACCESS);
+    assert.equal(gh.requests.length, 1);
+    assert.equal(s.reauth.length, 0);
     assert.equal(s.tokens!.refreshToken, REFRESH); // 置き場は触らない
-    await rejectsRepo(src.getAccessToken("c1"), "needs_reauth");
-    assert.equal(gh.requests.length, 1, "古い refresh token で呼び直した");
-    assert.deepEqual(leaks([...errTexts(e), ...lines, ...s.reauth], SECRETS), []);
+    assert.deepEqual(leaks(lines, SECRETS), []);
   }
+});
+
+test("token source: 更新の応答を失う（failed）→ 次の更新が成功する", async () => {
+  for (const reply of LOST) {
+    let lost = true;
+    const gh = fakeGithub(() => (lost ? reply() : json(200, tokenBody(ACCESS2, REFRESH2))));
+    const s = memStore(stored(0), []); // access token は期限切れ
+    const lines: string[] = [];
+    const src = createGithubTokenSource({ clientId: CLIENT, appSlug: "bantou", fetch: gh.fetch, now: () => 1000, store: s.store, log: (m) => lines.push(m) });
+    const e = await rejectsRepo(src.getAccessToken("c1"), "failed");
+    assert.equal(s.reauth.length, 0);
+    assert.deepEqual(leaks([...errTexts(e), ...lines], SECRETS), []);
+    lost = false;
+    assert.equal(await src.getAccessToken("c1"), ACCESS2);
+    assert.equal(gh.requests.length, 2);
+    assert.equal(gh.requests[1]!.form.get("refresh_token"), REFRESH); // 同じ refresh token でやり直す
+    assert.equal(s.tokens!.refreshToken, REFRESH2);
+  }
+});
+
+test("token source: 更新の応答を失う → 次の更新が bad_refresh_token → needs_reauth（以後は GitHub を呼ばない）", async () => {
+  let lost = true;
+  const gh = fakeGithub(() => {
+    if (lost) throw new Error("socket hang up");
+    return json(200, { error: "bad_refresh_token", error_description: `The refresh token ${REFRESH} is invalid` });
+  });
+  const s = memStore(stored(0), []);
+  const lines: string[] = [];
+  const src = createGithubTokenSource({ clientId: CLIENT, appSlug: "bantou", fetch: gh.fetch, now: () => 1000, store: s.store, log: (m) => lines.push(m) });
+  await rejectsRepo(src.getAccessToken("c1"), "failed");
+  assert.equal(s.reauth.length, 0);
+  lost = false;
+  const e = await rejectsRepo(src.getAccessToken("c1"), "needs_reauth");
+  assert.equal(s.reauth.length, 1);
+  await rejectsRepo(src.getAccessToken("c1"), "needs_reauth");
+  assert.equal(gh.requests.length, 2, "断られた refresh token で呼び直した");
+  assert.deepEqual(leaks([...errTexts(e), ...lines, ...s.reauth], SECRETS), []);
+});
+
+test("token source: refreshRejected は、期限内でも 1 回更新する。同時の呼び出しは 1 回にまとまる", async () => {
+  const gh = fakeGithub(async () => {
+    await new Promise((r) => setTimeout(r, 5));
+    return json(200, tokenBody(ACCESS2, REFRESH2));
+  });
+  const s = memStore(stored(1000 + 60 * MIN), []);
+  const src = createGithubTokenSource({ clientId: CLIENT, appSlug: "bantou", fetch: gh.fetch, now: () => 1000, store: s.store });
+  // 進行中の物が在っても、順に走る（同じ refresh token を 2 度送らない）
+  const got = await Promise.all([src.getAccessToken("c1"), src.refreshRejected("c1", ACCESS), src.refreshRejected("c1", ACCESS), src.getAccessToken("c1")]);
+  assert.deepEqual(got, [ACCESS, ACCESS2, ACCESS2, ACCESS]);
+  assert.equal(gh.requests.length, 1);
+  assert.equal(s.tokens!.refreshToken, REFRESH2);
+  // 置き場の組が既に別の物なら、更新せずにそれを返す
+  assert.equal(await src.refreshRejected("c1", ACCESS), ACCESS2);
+  assert.equal(gh.requests.length, 1);
+});
+
+test("token source: refreshRejected で GitHub が断れば needs_reauth。応答を失えば failed（断られた token は渡さない）", async () => {
+  let reply: () => Response = () => { throw new Error("socket hang up"); };
+  const gh = fakeGithub(() => reply());
+  const s = memStore(stored(1000 + 60 * MIN), []);
+  const src = createGithubTokenSource({ clientId: CLIENT, appSlug: "bantou", fetch: gh.fetch, now: () => 1000, store: s.store });
+  await rejectsRepo(src.refreshRejected("c1", ACCESS), "failed");
+  assert.equal(s.reauth.length, 0);
+  reply = () => json(200, { error: "bad_refresh_token" });
+  await rejectsRepo(src.refreshRejected("c1", ACCESS), "needs_reauth");
+  assert.equal(s.reauth.length, 1);
+  s.tokens = { accessToken: ACCESS, accessTokenExpiresAt: null, refreshToken: null, refreshTokenExpiresAt: null }; // 更新の手段が無い
+  await rejectsRepo(src.refreshRejected("c1", ACCESS), "needs_reauth");
+  assert.equal(gh.requests.length, 2);
 });
 
 test("token source: 接続し直して組が替われば、また使える", async () => {
