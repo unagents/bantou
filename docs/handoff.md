@@ -2001,7 +2001,7 @@ Resume notes for the session developing bantou (compact / session switch).
   3. merge 後は board（`bb-0qig5g`）へ結果を返し、親担当へ「親統合→develop の判定」と上の既知事項を引き継ぐ。
   4. `wt`・`wt2`・`wt-real`・枝 `tmp/bpc-204-real-center`・tgz 2 件は、削除の指示が別に出るまで触らない。
 
-### 2026-12-28T19:15Z 追記 27（#204: PR 218 を base feat/update-center-server-200 へ merge した結果。この追記が最新。追記 26 は古い状態）
+### 2026-12-28T19:15Z 追記 27（#204: PR 218 を base feat/update-center-server-200 へ merge した結果。古い状態。最新は追記 28。追記 26 は古い状態）
 
 - 対象: 枝 `feat/center-update-linux-204`（PR 218）、worktree `.scratch/bpc-204-compose/wt3`（detached HEAD）。この追記は docs だけの変更で、code の変更は無い。
 - 注意: この追記は PR 218 の merge の後に `feat/center-update-linux-204` へ push した物で、base `feat/update-center-server-200` の merge commit `8e191f68` には入っていない（base に入っているのは追記 26 まで）。base の枝は親担当の枝なので、直接 push していない。
@@ -2026,3 +2026,26 @@ Resume notes for the session developing bantou (compact / session switch).
   2. board の返信を `check_messages` で読み、追加の指示（追記 27 の base への取り込み、既知事項の対応、保全対象の扱い）があればそれに従う。
   3. 既知事項へ着手する場合は、base `feat/update-center-server-200` の先頭から新しい枝を切る（PR 218 の枝は merge 済みなので続きに使わない）。
   4. `wt`・`wt2`・`wt-real`・枝 `tmp/bpc-204-real-center`・tgz 2 件は、削除の指示が別に出るまで触らない。
+
+### 2026-12-28T19:22Z 追記 28（#204: Issue の終了条件 5 項目の照合。結論は未達、Issue は Close しない。この追記が最新。追記 27 は古い状態）
+
+- 対象: Issue #204、PR 218（merge 済み）、worktree `.scratch/bpc-204-compose/wt3`（detached HEAD）。この追記は docs だけの変更で、手元の commit だけ（push していない。`sam-http` の指示「親develop判断まで追加操作なし」による）。
+- `sam-http` の指示（2026-12-28T19:16:17Z、原文）: 「merge確認。PR218 baseへ追加direct push不要、a7f7f8afは親にSHA/差分のみ引継ぎ。#204終了条件を照合し、未実施/既知7fail/error30/rollback_failedを親へ明示、未達ならCloseしない。Development/Closes/PR履歴確認、不要branchは証跡引継ぎと未commit保全確認まで残す。親develop判断まで追加操作なし。」
+- 実施内容: Issue #204 の終了条件の本文（`gh issue view 204`）と、証跡 `bpc-204-it-all.tgz` の項目別 `run.out`、試験計画 `.scratch/bpc-204-compose/linux-integration-plan.md` の項目定義、追記 23〜27 を読み取りだけで突き合わせた。test・実機の試験は実行していない。code・枝・PR・Issue は変えていない。
+- 照合の結論: 5 項目とも全部は満たしていない（未達）。Issue #204 は OPEN のまま、Close していない。
+- 項目別（根拠は 203・linux-x64 の実測と追記 23・24。arm64 は未実施）:
+  1. supervisord 管理下の起動、socket の check/status/start、拒否: 一部だけ確認。supervisord 管理下で center が Running、同時実行は item06 で 2 つ目が終了 3、sha256 違いと新しくない版は item04-05 で `failed`（center は 0.1.1 の Running のまま）。未確認: Linux での既存 socket の check/status/start の経路（試験計画の項目 12 は「未確認」）、更新入口での unauthorized の拒否（実測は `/mcp` の 401 だけ）。
+  2. 停止・固定パス置換・再起動・version と health: 一部だけ確認。実 Center の apply A は `succeeded`、version 0.1.128、Running、token 付き `/mcp` の `initialize` は 200（追記 23・24）。未確認: 新版の取得（ダウンロード）を含む通し、root なし・unit 変更なしの記録。
+  3. 失敗時の回復と中断: 一部だけ確認。sha256 違いは止める前に `failed`、新子の起動失敗は item07 と実 Center の B で `rolled_back`、TERM は item09r3 で 10 回中 ok=10、KILL 後の `recover` は item10-11・item10r で実施。未確認: ダウンロード失敗、署名違いの結合（試験計画の項目 2 は「未確認」）。既知: item08 は `rollback_failed` で center は Exited、item09 の初回も `rollback_failed`。rollback の `ctl start` が 5 回失敗すると center は停止したまま `rollback_failed` で終わる（追記 26 の条件 2）。`error:30` の原因は未特定。
+  4. 成功後の staging/backup の除去、設定・session・cap 状態の維持、nuxt 境界の記録: 一部だけ確認。実 Center の A の後は lock 無し・`.prev` 無し。未確認: `.bak` の除去（試験計画の項目 1 の見込みは「`.prev` → `.bak`」）、設定・session・cap 状態の維持、nuxt 後のアダプタ差替えの境界の記録の所在。
+  5. macOS の回帰、Linux 候補の実試験、PR・SHA: 一部だけ確認。Linux は 203 の x64 だけ実測、arm64 は未実施。macOS の回帰は `packages/center` の `npm test`（`987e618c`、4143 件中 fail 7。追記 24）だけで、実機の回帰は未実施。fail 7 件に「macOS: 外への書き込みは全部止まる」を含み、再実行していない。PR 218 は `MERGED`（merge commit `8e191f68`、head `0853bc02`、base `feat/update-center-server-200`）。CI は走っていない。
+- 紐付けの確認（2026-12-28T19:21Z の読み取り）: PR 218 の本文 1 行目は「Closes #204」。`closingIssuesReferences` は空。Issue #204 は `OPEN`、`closedAt` は null。Development への正式な紐付けは確認できていない。
+- 親へ引き継ぐ物: `a7f7f8af`（追記 27 の commit。remote の `feat/center-update-linux-204` の先頭。base `8e191f68` には入っていない。base へは push しない）。この追記 28 の commit は手元だけにある。
+- 保全対象（変更なし。触っていない）: `wt`（`6a4e7af0`、未 commit・未追跡 4 件）、`wt2`（`324d01e4`）、`wt-real`（枝 `tmp/bpc-204-real-center`、`e304820c`）、tgz 2 件、枝 `feat/center-update-linux-204`。今回は中身を読み直していない（最後の確認は追記 27）。
+- 変更ファイル: `docs/handoff.md` のみ。
+- 未実施・残作業: 上の各項目の「未確認」、`error:30` の原因特定、独立レビューの minor 3 件、arm64、CI、test の fail 7 件の再確認、merge 後の base での build・test。`sam-http` への照合結果の送信はこの追記の後に行う（結果はこの追記には入っていない）。
+- 次に再開する手順:
+  1. `check_messages` で `sam-http`・`sam` の返信を読む。親の develop 判断が出るまで、push・枝の削除・Issue の Close はしない。
+  2. `cd .scratch/bpc-204-compose/wt3 && git status --short && git log --oneline -n 3` で、この追記の commit が手元にあることを確かめる。push の指示が出たら `git push origin HEAD:feat/center-update-linux-204`（fast-forward だけ）。
+  3. 未確認の項目へ着手する指示が出たら、base `feat/update-center-server-200` の先頭から新しい枝を切る。
+  4. 保全対象は、削除の指示が別に出るまで触らない。
