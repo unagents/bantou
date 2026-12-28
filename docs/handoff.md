@@ -1424,7 +1424,7 @@ Resume notes for the session developing bantou (compact / session switch).
   4. script の配備先が決まったら `DEFAULT_LINUX_UPDATE_SCRIPT` を直す。
   5. 合成 worktree `.scratch/bpc-204-compose/wt` は、要らなくなったら `git worktree remove --force` で消す。
 
-### 追記 5: findUpdate と検証 NG の対照試験を合成 worktree で先行（2026-12-28、追記 4 の後。この節が #204 の最新）
+### 追記 5: findUpdate と検証 NG の対照試験を合成 worktree で先行（2026-12-28、追記 4 の後。古い状態。下の「追記 6」が #204 の最新）
 
 - 対象 branch・worktree: `feat/center-update-linux-204`、`wt-204`（head `a7bb2606`、この追記の commit の前）。draft PR #218（base `feat/update-center-server-200`）。
 - 経緯: #202（PR #217）が親へ未 merge のため待機を報告したところ、sam-http から「#202 を別の合成 worktree に一時合流して `findUpdate` と署名の対照試験を先行、子 PR へ #202 の差分は入れない、親 merge まで止めない」の指示を受けた。
@@ -1454,3 +1454,33 @@ Resume notes for the session developing bantou (compact / session switch).
   3. #202 が親へ merge されたら、親を `wt-204` へ merge し、`git am .scratch/bpc-204-compose/findupdate-204.patch`（未追跡の `update-verify.ts` は先に退かす）で載せ、上の test と型検査を流し直してから push する。
   4. 取得元と公開鍵の持ち方が決まったら、`createFindUpdate` を `linuxUpdateOptions` へ渡す配線と test を足す。
   5. 合成 worktree `wt`・`wt2` は、載せ終えたら `git worktree remove --force` で消す。
+
+### 追記 6: 取得先と公開鍵の再利用を親の契約 8.8 に固定（2026-12-28、追記 5 の後。この節が #204 の最新）
+
+- 対象: 親の枝 `feat/update-center-server-200`（worktree `wt-200-parent`）。#204 の枝 `feat/center-update-linux-204`（worktree `wt-204`、PR #218）の code は、この追記では変えていない。
+- 実施内容:
+  - sam-http の 2026-12-28 08:30Z の指示を受け、親の `docs/ops/update-contract.md` の末尾へ「8.8 Linux の更新の取得先と公開鍵」を追記した（22 行の追加、この 1 file だけ）。
+  - commit `0e2f2c4b` を親の枝へ push した（`9eecaf80..0e2f2c4b`、force なし）。push の後に `git ls-remote` で remote の値が `0e2f2c4b` である事を読み戻した。
+  - sam-http へ agent-messenger で報告した（送信済み。返信は未着）。
+  - jai-PAR-A の通知（#202 の PR 217 の head が `2461085f` へ進んだ）を受け、合成 worktree `wt2` で `origin/feat/update-linux-artifacts-202`（`2461085f`）を手元で merge した（`65c74d23`、衝突なし、push していない）。`380542bc` と `findupdate-204.patch` は変えていない。
+  - その `65c74d23` の `packages/center` で、`node --import tsx --test --test-reporter=tap test/update-*.test.ts`（5 file）: 56 件 pass、fail 0。`node_modules/.bin/tsc --noEmit -p tsconfig.json`: error 0（手元 macOS）。
+- 8.8 に書いた決定: 取得先と公開鍵は、既存の Center／Tauri updater の設定と公開鍵を再利用する。新しい鍵と新しい URL は足さない。test は fixture の URL と fixture の公開鍵の注入だけにする。
+- 確認できた事実（親の `9eecaf80` を読み取りで確かめた）:
+  - 取得先は `packages/center-app/src-tauri/src/update_release.rs` の `LATEST_URL` と `DOWNLOAD_PREFIX`。同じ file が組み立てる asset の名前は `bantou_<版>_aarch64.dmg` だけで、Linux の artifact 用の URL の組立は無い。
+  - 公開鍵は `packages/desktop/src-tauri/tauri.conf.json` の `plugins.updater.pubkey`（文字列、152 文字）。同じ場所の `endpoints` は `https://github.com/unagents/bantou/releases/latest/download/latest.json`。
+  - `packages/center-app/src-tauri` の `tauri.conf.json` と `Cargo.toml` に `updater|pubkey|endpoints` の該当行は無い。`packages/center/src` と `packages/center/scripts` に Desktop の設定を読む code は無い。
+- 変更ファイル: 親の `docs/ops/update-contract.md` と、この `docs/handoff.md`（`wt-204`）。
+- テスト・検証: 文書だけの変更なので test は流していない。行ったのは `git diff --check`、追記の読み戻し（8.8 の見出しが 1 件）、push の後の remote の値の読み戻し。
+- 未決定（8.8 に「未決定」と書いた。Sam の判断が要る）:
+  1. Linux の center が公開鍵を得る経路。
+  2. Linux の取得で使う asset の名前（`manifest.json`・`manifest.json.sig`・artifact）と、release の答えからの選び方。
+- 未実施・未検証:
+  - 上の公開鍵に対応する鍵で Linux の manifest に署名した release の実物は、確かめていない。
+  - `380542bc`（`createFindUpdate` ほか）は合成 worktree `wt2` の手元だけに在り、`wt-204` にも PR #218 にも入っていない。`wt-204` の未追跡の `packages/center/src/update-verify.ts` もそのまま。
+  - 取得（download）の実装、`createFindUpdate` を `linuxUpdateOptions` へ渡す配線、追記 5 の「未実施・未検証」の各項目。Issue #204 の終了条件は未達。
+- 阻害要因: 上の未決定 1・2 の決定と、#202 の親への merge を待っている。
+- 再開の手順:
+  1. `mcp__agent-messenger__check_messages` で sam-http の返信（未決定 1・2 の決定か、案を出す指示）を読む。
+  2. `git -C wt-200-parent log --oneline -3` で親の先頭が `0e2f2c4b` 以降である事を確かめ、契約 8.8 を読む。
+  3. 決定が出たら、8.8 の「未決定」を決定の内容へ書き換えて親へ push し、合成 worktree `wt2` で取得と配線を fixture の URL と鍵で実装して test する。
+  4. #202 が親へ merge された後の手順は、追記 5 の再開の手順 3 以降と同じ。
