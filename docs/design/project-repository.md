@@ -166,7 +166,7 @@
 | # | 種別 | 内容 |
 |---|---|---|
 | P1 | 済 | 2 節の概念 7 点を `docs/concept.md` に足すか → 足した（利用者の指示、2026-12-28） |
-| P2 | 未決 | `repo/` の下の git の構成（3.2） |
+| P2 | 書き手が決めた（利用者は未確認） | `repo/` の下の git の構成（3.2）→ 14.1 の形。利用者に見える配置（`repo/main/` と `repo/<名前>/`）は聞き取りの通り |
 | P3 | 未決 | 既存 session の新しい構造を作る時機と主体（5 節） |
 | P4 | 未決 | GitHub の接続の形（GitHub App か OAuth app か）。4 節の「org ごとに追加・新規作成が必須」を満たす形として GitHub App が候補。利用者は形の名前では選んでいない |
 | P5 | 未検証 | GitHub App で org にリポジトリを作るのに要る権限の名前と、追加時の範囲の指定 |
@@ -210,3 +210,40 @@
 | #229 | PRJ-G: 画面（初回フロー・全体設定の接続・作成時の 3 択・付け替え） |
 
 依存: #224 が土台。#225・#226 は契約の固定後に独立。#227 は #224 と接続、#228 は #224、#229 は全部の口に依存する。
+
+## 14. 契約（親 #223 が固定。子はこれに合わせる）
+
+型は `packages/center/src/project-repo/contract.ts`。この節はその説明。利用者が決めた事ではなく、2〜6 節の決定を実装の形に落とした書き手の決めを含む（印を付けた）。
+
+### 14.1 配置の版 1（【書き手の決め】。実測あり）
+
+```
+<プロジェクトのパス>/repo/.bare    bare のリポジトリ（実体）
+<プロジェクトのパス>/repo/.git     file（`gitdir: ./.bare`）
+<プロジェクトのパス>/repo/main/    main ブランチの作業ツリー
+<プロジェクトのパス>/repo/<名前>/  サブエージェント用の作業ツリー
+```
+
+- 比べた案: (A) `repo/main/` を普通の clone にし、作業ツリーを `git -C main worktree add ../<名前>` で切る。(B) 上の形（bare + `.git` の file）。
+- 実測（git 2.36.1、一時 dir）: (A) は `repo/` が git のリポジトリでなく、`repo/` での git の操作が全部失敗する（`-C main` が要る）。(B) は `repo/` で `git worktree add`・`git worktree list`・`git log` が通る。`git status` は (B) でも `repo/` では失敗し（作業ツリーでないため）、`repo/main/` では通る。
+- (B) を採った理由: cap の起点は `repo/` で、「repo から worktree を切って作業させる」をそのまま行えるのが (B) だけ。
+- 注意: `git worktree add --orphan` は git 2.36.1 に無い。空の最初の commit は `commit-tree` で作る。取得は bare の clone なので、remote 追跡の refspec を明示して足す。
+
+### 14.2 記録
+
+- session の記録（`SavedSession`）に `repository?: ProjectRepository` を足す。
+- 無い記録 = この仕組みの前の session。cwd は今まで通り `path`（移行は #228）。
+- 在る記録 = cwd は `<path>/repo`。
+- 古い client が記録を更新しても、この項目を壊さない（未知の項目として保持される今の作りに乗る）。
+
+### 14.3 作成の口
+
+- `session_create`（と GraphQL の作成）に `repository?: RepositoryChoice` を足す。省略 = `{ mode: "local" }`（指定が無ければローカル git、の決定の通り）。
+- 【書き手の決め】center の口の `path` は残す（プロジェクトのパスとして受ける）。利用者の決定は「作成画面のフォルダ欄を無くす」で、画面は `path` を送らなくなる。口から消さない理由は、既存の試験と統括の道具が `path` を使っているため。口からも消すかは利用者の確認が要る。
+- center の host に git が無い時は、理由つきで断る（`git_unavailable`）。
+
+### 14.4 接続と権限
+
+- 接続の種類ごとの実装は `RepoProvider`（#225 = github、#226 = gitea）。接続の追加の流れは種類ごとに違うので、共通の interface には入れない。
+- git へ渡す認証は `GitAuth`（呼び出しごとの一時の値）。`repo/` の git の設定・remote の URL・credential helper、cap の環境に残さない（6 節の制約）。
+- 置き場の操作は `RepoLayout`（#224 が実装。#227 が `publishTo`、#228 が `initLocal` を使う）。
