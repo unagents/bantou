@@ -1955,7 +1955,7 @@ Resume notes for the session developing bantou (compact / session switch).
   3. 203 で再試験が要るときは、`bpc-204-it-all.tgz` を別名の新しい dir へ展開して作り直す（既存稼働の dir と port は使わない）。
   4. 一時の枝を消す指示が出たら、`git worktree remove .scratch/bpc-204-compose/wt-real` の後に `git branch -D tmp/bpc-204-real-center`。
 
-### 2026-12-28T19:13Z 追記 26（#204: PR 218 の独立レビューの結果、board の判断回答 bb-ipeade・bb-0qig5g、保全対象と証跡の記録。この追記が最新。追記 25 は古い状態）
+### 2026-12-28T19:13Z 追記 26（#204: PR 218 の独立レビューの結果、board の判断回答 bb-ipeade・bb-0qig5g、保全対象と証跡の記録。古い状態。最新は追記 27。追記 25 は古い状態）
 
 - 対象: 枝 `feat/center-update-linux-204`（PR 218）、worktree `.scratch/bpc-204-compose/wt3`（detached HEAD）。この追記は docs だけの変更で、code の変更は無い。
 - 実施内容:
@@ -1999,4 +1999,30 @@ Resume notes for the session developing bantou (compact / session switch).
   1. `cd .scratch/bpc-204-compose/wt3 && git status --short && git log --oneline -n 3`、`gh pr view 218 --json state,isDraft,baseRefName,headRefOid,mergeStateStatus` で現状を確かめる。
   2. PR 218 が未 merge なら、base が `feat/update-center-server-200` のままであることを確かめてから Draft を解除し、merge する（develop へ retarget しない）。
   3. merge 後は board（`bb-0qig5g`）へ結果を返し、親担当へ「親統合→develop の判定」と上の既知事項を引き継ぐ。
+  4. `wt`・`wt2`・`wt-real`・枝 `tmp/bpc-204-real-center`・tgz 2 件は、削除の指示が別に出るまで触らない。
+
+### 2026-12-28T19:15Z 追記 27（#204: PR 218 を base feat/update-center-server-200 へ merge した結果。この追記が最新。追記 26 は古い状態）
+
+- 対象: 枝 `feat/center-update-linux-204`（PR 218）、worktree `.scratch/bpc-204-compose/wt3`（detached HEAD）。この追記は docs だけの変更で、code の変更は無い。
+- 注意: この追記は PR 218 の merge の後に `feat/center-update-linux-204` へ push した物で、base `feat/update-center-server-200` の merge commit `8e191f68` には入っていない（base に入っているのは追記 26 まで）。base の枝は親担当の枝なので、直接 push していない。
+- 実施内容:
+  - 追記 26 を commit `0853bc02` として PR 218 の枝へ push した（fast-forward、`4c76c1a0..0853bc02`）。
+  - PR 218 の Draft を解除し（`gh pr ready 218`）、`gh pr merge 218 --merge --match-head-commit 0853bc02…` で base `feat/update-center-server-200` へ merge した。develop へは retarget していない（board の `bb-0qig5g` のとおり）。枝は消していない。
+- 確認できた事実（merge 後の読み取り）:
+  - PR 218 は `MERGED`、`mergedAt` 2026-12-28T19:14:33Z、merge commit `8e191f68e6633b4cb1ea6bad3af3f1da99c04b30`（親は `74a53cfa` と `0853bc02`）。
+  - `origin/feat/update-center-server-200` の先頭は `8e191f68`。`0853bc02` はその祖先。
+  - `0853bc02` と `8e191f68` の tree の差は 0 file（`docs/handoff.md` と `packages/center` も同じ）。
+  - `gh pr checks 218` は「no checks reported」。CI は走っていない。
+  - 保全対象は merge の前後で変わっていない: `wt` は `6a4e7af0`・未 commit／未追跡 4 件、`wt2` は `324d01e4`・0 件、`wt-real` は `e304820c`・0 件。tgz 2 件のサイズは 5622330 バイトと 5381 バイトのまま（sha256 は merge 後に再計算していない。追記 26 の値は 2026-12-28T19:12Z の照合）。
+- 変更ファイル: `docs/handoff.md` のみ。
+- 検証: merge の結果は上の読み取りで確認した。test・typecheck・実機の試験は今回も実行していない（追記 24 の結果のまま。test 全体の失敗 7 件は再実行していない）。merge 後の base の枝での build・test は未実施。
+- 未実施・残作業:
+  - board（`bb-0qig5g`）への merge 結果の報告は、この追記の push の後に送る。送信の結果はこの追記には入っていない。
+  - `error:30` の原因特定、独立レビューの minor 3 件の対応、arm64 での実測、CI、Issue #204 の終了条件の照合（どれも追記 26 のまま未対応）。
+  - 親（`feat/update-center-server-200`）の統合と develop への判定は、既存の親担当の作業（この担当の範囲外）。
+  - この追記 27 を base の枝へ入れるかどうかは未決定（親担当または board の判断）。
+- 次に再開する手順:
+  1. `gh pr view 218 --json state,mergedAt,mergeCommit,baseRefName` と `git ls-remote origin refs/heads/feat/update-center-server-200 refs/heads/feat/center-update-linux-204` で現状を確かめる。
+  2. board の返信を `check_messages` で読み、追加の指示（追記 27 の base への取り込み、既知事項の対応、保全対象の扱い）があればそれに従う。
+  3. 既知事項へ着手する場合は、base `feat/update-center-server-200` の先頭から新しい枝を切る（PR 218 の枝は merge 済みなので続きに使わない）。
   4. `wt`・`wt2`・`wt-real`・枝 `tmp/bpc-204-real-center`・tgz 2 件は、削除の指示が別に出るまで触らない。
