@@ -93,6 +93,28 @@ test("no target, an unreachable center and a too large body are JSON errors, nev
   assert.equal(big.status, 413);
 });
 
+test("connectGitea: the password and the code never reach the relay's log or the answer (center up, down, or answering with a broken body)", async () => {
+  const secret = "gitea-PASSWORD-FAKEFAKEFAKE-0123456789";
+  const otp = "987654";
+  const body = JSON.stringify({ query: "mutation($u:String!,$n:String!,$p:String!,$o:String){ connectGitea(baseUrl:$u, username:$n, password:$p, otp:$o){ connection { id } remainingToken message } }", variables: { u: "https://gitea.example.com", n: "alice", p: secret, o: otp } });
+  const warns: string[] = [];
+  const log = { warn: (m: string) => { warns.push(m); } };
+  const c1 = await fakeCenter((_q, res) => { res.writeHead(500, { "content-type": "text/html" }); res.end("<html>boom</html>"); });
+  const r1 = await createGraphqlRelay({ getTarget: async () => ({ url: c1.url, token: TOKEN, source: "remote" }), log }).forward(body, undefined);
+  const t1 = await text(r1);
+  assert.ok(!t1.includes(secret) && !t1.includes(otp));
+  const r2 = await createGraphqlRelay({ getTarget: async () => ({ url: "http://127.0.0.1:1/mcp", token: TOKEN, source: "remote" }), log }).forward(body, undefined);
+  const t2 = await text(r2);
+  assert.ok(!t2.includes(secret) && !t2.includes(otp));
+  const c3 = await fakeCenter((_q, res) => { res.writeHead(200, { "content-type": "application/json" }); res.end('{"errors":[{"message":"ID・パスワードが違う","extensions":{"code":"OPERATION_FAILED","repoCode":"forbidden"}}]}'); });
+  const r3 = await createGraphqlRelay({ getTarget: async () => ({ url: c3.url, token: TOKEN, source: "remote" }), log }).forward(body, undefined);
+  const t3 = await text(r3);
+  assert.ok(!t3.includes(secret) && !t3.includes(otp));
+  assert.ok(t3.includes("repoCode")); // the center's refusal reaches the screen as it is
+  assert.equal(c3.seen[0]!.body, body); // forwarded as is (the values go to the center only)
+  assert.ok(!warns.join("\n").includes(secret) && !warns.join("\n").includes(otp), warns.join("\n"));
+});
+
 test("submitAgentCredential: the pasted value never reaches the relay's log or the answer (center up, down, or answering with a broken body)", async () => {
   const secret = "sk-ant-oat01-FAKEFAKEFAKEFAKEFAKEFAKE0123456789";
   const body = JSON.stringify({ query: "mutation($a:String!,$c:String!){ submitAgentCredential(agentId:$a, credential:$c){ ok reason } }", variables: { a: "a-1", c: secret } });

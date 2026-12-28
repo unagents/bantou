@@ -66,6 +66,15 @@ export const WEB_ALLOWED_MUTATIONS: readonly string[] = [
   "setAgentPluginEnabled",
   "removeAgentPlugin",
   "setAgentPluginExecution",
+  // the project's repository connections (docs/design/project-repository.md 4): the web does the same as the desktop. The connections
+  // belong to the center, which checks every input itself. `connectGitea` carries a password (and a TOTP code) the same way
+  // `submitAgentCredential` carries a token: only in the variables, forwarded as they are and never logged (the relay records no body)
+  "connectGitea",
+  "disconnectRepoConnection",
+  "startGithubConnect",
+  "completeGithubConnect",
+  "cancelGithubConnect",
+  "addGithubInstallations",
 ];
 const allowed = new Set(WEB_ALLOWED_MUTATIONS);
 
