@@ -182,6 +182,8 @@ export interface ResessionDeps {
   onStopping?: (session: string, stopping: boolean) => void;
   /** 起動の指示がまだ渡っていないか（`startupInput.pending`）。入力の停止が解けていても、確認の画面で止まっている事が在る。省略時は見ない。 */
   startupPending?: (session: string) => boolean;
+  /** その session の一時チャットが開いている・開く途中か。移行の依頼（center が始める起動し直し）は、利用者が一時チャットを使っている間は入れない（起動し直しで一時チャットが閉じるため）。省略時は見ない。 */
+  tempOpen?: (session: string) => boolean;
   /** session の記録を読み終えるまで待つ（SessionManager.whenLoaded。読み終える前の「一覧に無い」で断らない）。 */
   ready?: () => Promise<void>;
   /** session の添付・発言の記録の置き場（<workspace>/<session>。無ければ undefined）。移行（#228）の後始末の指示で、center の持ち物を挙げるのに使う。 */
@@ -748,6 +750,7 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
           return no(e instanceof Error ? e.message : String(e));
         }
         if (deps.startupPending?.(session)) return no(INPUT_LOCKED_REASON);
+        if (deps.tempOpen?.(session)) return no("一時チャットを開いている");
         if (s.activity !== "idle" || s.background.subagents > 0 || s.background.tasks > 0) return no(`待機中でない（activity=${s.activity}）`);
         // 引継ぎを書けない種類（session_resession が付かない）: 依頼せず、center が履歴から作った代替の引継ぎで起動し直す
         if (wordingFor(s.agent).noResession === true) {

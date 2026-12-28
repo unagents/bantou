@@ -364,7 +364,7 @@ test("依頼の出し手: prepared の session に、turn の終わり・待機�
 
 // ---- Resessioner（単体。偽の info・保存・再起動） ----
 
-function unit(over: { info?: Partial<SessionInfo>; notify?: ResessionDeps["notify"] } = {}) {
+function unit(over: { info?: Partial<SessionInfo>; notify?: ResessionDeps["notify"]; tempOpen?: () => boolean } = {}) {
   const dir = newDir();
   const base = { name: "pm1", path: "/p/pm1", state: "connected", sleeping: false, source: "session", activity: "idle", background: { subagents: 0, tasks: 0 }, backgroundKnown: true, remote: { running: 0, waitingReply: 0 }, agent: "claude", repositoryMigration: { state: "prepared" } } as unknown as SessionInfo;
   const state = { info: { ...base, ...(over.info ?? {}) } as SessionInfo };
@@ -382,6 +382,7 @@ function unit(over: { info?: Partial<SessionInfo>; notify?: ResessionDeps["notif
     defer: (fn) => fn(),
     sleepNow: async () => {},
     ...(over.notify ? { notify: over.notify } : {}),
+    ...(over.tempOpen ? { tempOpen: over.tempOpen } : {}),
   });
   const turnEnd = (): void => res.onEvents("pm1", [{ type: "turn-ended", outcome: "complete" }] as unknown as AgentEvent[]);
   return { res, state, inputs, startups, turnEnd };
@@ -947,4 +948,16 @@ test("GraphQL: Session.repositoryMigration に state と reason が出る。途�
     c: { name: "c", repositoryMigration: null },
     d: { name: "d", repositoryMigration: null },
   });
+});
+
+test("requestMigration: 一時チャットを開いている・開く途中の session には入れない（起動し直しで一時チャットが閉じるため）。閉じた後は入る", async () => {
+  let open = true;
+  const u = unit({ tempOpen: () => open });
+  const r = await u.res.requestMigration("pm1");
+  assert.equal(r.asked, false);
+  assert.match(r.reason ?? "", /一時チャット/);
+  assert.equal(u.inputs.length, 0);
+  open = false;
+  assert.deepEqual(await u.res.requestMigration("pm1"), { asked: true });
+  assert.equal(u.inputs.length, 2);
 });

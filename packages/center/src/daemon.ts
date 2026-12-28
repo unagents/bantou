@@ -517,6 +517,11 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   const memoryEvents = createCenterMemoryEvents({ memoryOf: (name) => sessions.memoryOf(name), log });
   // リセッション（引継ぎを残して新しい会話で起動し直す。設計は docs/design/resession.md）
   const resession = createResessioner({
+    // 移行の依頼は、一時チャットを開いている・開く途中の session には入れない（parked も「在る」と数える。閉じ終えた物は数えない。次の機会に入れ直す）
+    tempOpen: (name) => {
+      const t = sessions.temp?.get(name);
+      return t !== undefined && t.state !== "closed";
+    },
     info: (name) => sessions.list().find((x) => x.name === name),
     stallReason: (name) => startupStallReason(supervisor.status(name).startupStall),
     restartFresh: (name, startup) => sessions.restartFresh(name, startup),
