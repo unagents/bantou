@@ -59,8 +59,9 @@ test("付け替え: the destination, the name and private; the confirm says what
   // a connection that needs a new login is listed, and cannot be chosen
   await expect(page.getByRole("option", { name: /old-org/ })).toHaveAttribute("data-disabled", "");
   await page.getByRole("option", { name: "Gitea alice@gitea.example.com / team" }).click();
+  await expect(page.getByRole("listbox")).toHaveCount(0);
   await form.getByTestId("settings-publish-name").fill("careery-repo");
-  await page.screenshot({ path: resolve(SHOT_DIR, "repo-publish-form.png"), fullPage: true });
+  await page.screenshot({ path: resolve(SHOT_DIR, "repo-publish-form.png"), fullPage: true, animations: "disabled" });
   await form.getByTestId("settings-publish-next").click();
 
   // the confirm: where, and plainly what will happen; nothing was sent yet
@@ -178,14 +179,14 @@ test("the move to the new layout: prepared is a plain note, blocked a warning wi
   await expect(gear.getByTestId("settings-migration")).toHaveAttribute("data-state", "prepared");
   await expect(gear.getByTestId("settings-migration")).toContainText("次に手が空いた時のリセッションで新しい配置（repo/ 起点）へ移る");
   await expect(gear.getByTestId("settings-path")).toBeVisible(); // not moved yet: the folder field as before
-  await page.screenshot({ path: resolve(SHOT_DIR, "repo-migration-prepared.png"), fullPage: true });
+  await page.screenshot({ path: resolve(SHOT_DIR, "repo-migration-prepared.png"), fullPage: true, animations: "disabled" });
   await page.keyboard.press("Escape");
   await expect(gear).toBeHidden();
 
   await page.locator("[data-testid=session-settings-open][data-name=stroke-board]").click();
   await expect(gear.getByTestId("settings-migration")).toHaveAttribute("data-state", "blocked");
   await expect(gear.getByTestId("settings-migration")).toContainText(`新しい配置（repo/ 起点）へ移せていない: ${reason}`);
-  await page.screenshot({ path: resolve(SHOT_DIR, "repo-migration-blocked.png"), fullPage: true });
+  await page.screenshot({ path: resolve(SHOT_DIR, "repo-migration-blocked.png"), fullPage: true, animations: "disabled" });
   await page.keyboard.press("Escape");
   await expect(gear).toBeHidden();
 

@@ -763,6 +763,8 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
       center.tools.set("session_list", [...((tool("session_list") ?? []) as { name: string; state: string }[]), made]);
       return json({ createSession: sessionOf(made) }), true;
     }
+    // #229: this fake is a center before `Session.repositoryMigration` (the list's migration marks ask apart from the session list): rejected like the real one
+    else if (/sessions\s*\{/.test(q) && /\brepositoryMigration\b/.test(q)) return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: null, errors: [{ message: 'Cannot query field "repositoryMigration" on type "Session".', extensions: { code: "GRAPHQL_VALIDATION_FAILED" } }] })), true;
     // W39: an older center (no Session.model / effectiveModel, `center_without_model`): asking for them fails validation like the real one
     else if (/sessions\s*\{/.test(q) && tool("center_without_model") && /\b(model|effectiveModel)\b/.test(q)) {
       const field = /\bmodel\b/.test(q) ? "model" : "effectiveModel";

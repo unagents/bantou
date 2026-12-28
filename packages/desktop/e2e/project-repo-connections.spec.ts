@@ -250,7 +250,7 @@ test("GitHub: 「org を足す」 reads the same user's orgs without a new code;
   await expect(gh.getByTestId("repo-github-code")).toHaveCount(0);
   // where the GitHub App is put on the org to add (the center tells it with the orgs)
   await expect(gh.getByTestId("repo-github-install-url")).toHaveText("https://github.com/apps/bantou-e2e/installations/new");
-  await page.screenshot({ path: resolve(SHOT_DIR, "repo-github-add-org.png"), fullPage: true });
+  await page.screenshot({ path: resolve(SHOT_DIR, "repo-github-add-org.png"), fullPage: true, animations: "disabled" });
   await expect(gh.getByTestId("repo-github-installation-acme")).toContainText("接続済み");
   await expect(gh.getByTestId("repo-github-installation-picky").getByRole("checkbox")).toBeDisabled();
   await gh.getByTestId("repo-github-installation-beta").getByRole("checkbox").click();
