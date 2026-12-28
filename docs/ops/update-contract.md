@@ -66,7 +66,8 @@
 ## 6. 未決定
 
 - x64 の canonical artifact を baseline 版にするかどうか（7.3。旧配布と最低 CPU 要件を確かめてから決める）。
-- 共通 schema の TypeScript の型の置き場所（7.2。型の file はまだ作っていない）。
+- 共通 schema の型の file（7.6）を誰が作るか（場所と名前は 7.6 で決めた。file はまだ無い）。
+- Linux で入れ替え役（macOS の center-app に当たるもの）を何が担うか（8 章）。
 - テスト用の既存 fixture の所在（7.1。未確認）。
 
 ## 7. 確定（2026-12-28 07:19Z の指示による）
@@ -84,7 +85,7 @@
 - manifest の全体: `version`（app の版）、`commit`（build 元の commit）、`files`（配列）。
 - `files` の各要素: `os`、`arch`、`filename`、`sha256`（hex）、`size`（byte 数）。
 - 現状との差: 未合流の枝の `build-linux.ts`（7a7d858、a11eee1 で同じ内容）は各 file に `name`・`arch`・`bunTarget`・`sha256`・`bytes` を持ち、`os` は無い。#202 で上の項目名に合わせる。
-- 署名 file の名前と、manifest の上記以外の項目は、この契約では定めていない。
+- 署名 file の名前と型の置き場所は 7.6 で定めた。manifest の上記以外の項目は、この契約では定めていない。
 
 ### 7.3 x64 の artifact
 
@@ -103,3 +104,61 @@
 - 未合流の枝からは必要な file だけを取り込み、出所を記録する。枝全体の merge はしない。
 - #203 の固定配置（1 章）と競合させない。
 - 子への分担は Sam が行う。親は子へ追加の依頼をしない。
+
+### 7.6 型・file 名・共有 module の場所（2026-12-28 07:21Z の指示により親が決定）
+
+- 共有 module: `packages/center/src/update-manifest.ts`。#202（`packages/center/scripts/build-linux.ts`）と #204（`packages/center/src/center-update.ts`）の両方がここから import する。
+  - 根拠: 両者とも `packages/center` の中にある。`scripts` から `../src/` を import する既存例がある（`scripts/jai-sdk-check.ts`、`scripts/jai-think-check.ts`）。`packages/protocol` は center から `^0.2.0` の版指定で参照されていて、そこへ置くと版上げが絡む。
+  - この file はまだ無い。作る担当は Sam の分担による（6 章）。
+- manifest の file 名: `manifest.json`（未合流の枝の `build-linux.ts` の出力名のまま）。
+- 署名 file の名前: `manifest.json.sig`。既存の形（`bantou.app.tar.gz.sig`。対象の file 名に `.sig` を付ける）に合わせた。
+- 型（項目名は 7.2 のまま）:
+
+```ts
+export interface UpdateManifestFile {
+  os: string; // "linux"
+  arch: string; // "x64" | "arm64"（枝の出力名 `linux-<arch>` の値）
+  filename: string;
+  sha256: string; // hex
+  size: number; // byte 数
+}
+export interface UpdateManifest {
+  version: string;
+  commit: string;
+  files: UpdateManifestFile[];
+}
+```
+
+- 未確認: 未合流の枝の `build-linux.ts` に署名処理は見つかっていない（検索で該当 0 行）。minisign のテスト用 fixture は file 名の検索では見つかっていない。
+
+## 8. #204 向けの既存実装の整理（2026-12-28 に読み取りで確かめた事実）
+
+専任の担当が決まるまでの整理。実装の変更はしていない。
+
+### 8.1 socket（`packages/center-app/src-tauri/src/update_socket.rs`、556 行）
+
+- 1 接続 1 要求。JSON 1 行を受け、JSON 1 行を返す。
+- `{"op":"status"}`・`{"op":"check"}` → `{"ok":true,"status":{…}}`。`{"op":"start","version":"X.Y.Z","workingSessions":[…]}` → `{"ok":true}`。拒否は `{"ok":false,"code":"…","message":"…"}`。
+- この file にある拒否 code: `bad_request`（要求を解釈できない）、`failed`（check の失敗）。start の拒否 code は `update.rs` の `Refusal` から来る（一覧は未確認）。
+- 上限: 要求 64 KiB、要求全体と応答の時間 5 秒、同時接続 32。
+- directory は 0700 で作る（`update_run.rs` の `ensure_dir`）。別の instance が listen 中なら bind しない。居ない instance の socket file は消す。
+
+### 8.2 入れ替え役（`update_run.rs`、282 行）
+
+- 入れ替え役は `update-center.sh`。app の bundle の resource を `~/.local/share/bantou/center-update/` へ複製し、別 session（`setsid`）で動かす。
+- 引数: `--version`、`--url`、`--sha256`、`--working`。
+- 結果は同じ directory の `status.json`（`schema: 1`）。file に出てくる state の語: `downloading`、`staging`、`verifying`、`rolling_back`、`succeeded`、`failed`、`rolled_back`。
+- 未確認: `update-center.sh` の中身と repo 内の置き場所（`packages/center-app/src-tauri/resources` は無い）。
+
+### 8.3 center 側（`packages/center/src/center-update.ts`、370 行）
+
+- center-app の socket への中継。center 自身は入れ替えない。
+- 待ち時間: status 2 秒、start 10 秒、check 60 秒。購読の見直し間隔 1.5 秒。応答 1 行の上限 1 MiB。
+- 画面向けの state: `idle`・`checking`・`available`・`updating`・`succeeded`・`failed`。止まった run の判定 `STALE_RUN_MS` は 10 分。
+- `platform|darwin|linux` で検索して、OS の分岐は無かった。socket が無い時の文言は「常駐の bantou-center.app の下で動いていない」で、macOS の app を前提にしている。
+
+### 8.4 #204 で決める事（未決定）
+
+- Linux で socket を持ち、入れ替えを実行するもの（macOS では center-app）。
+- 7.1 の検証（署名 → manifest → artifact）を行う場所。現状の macOS の経路は sha256 だけを渡す。
+- 固定 path（1 章）での入れ替えと rollback の手順。
