@@ -45,6 +45,10 @@ export const queryTypeDefs = /* GraphQL */ `
     pendingApprovals: [Approval!]!
     """ center の更新の今の状態。常駐の center-app の control socket の status だけを読み、外へ通信しない（調べるのは checkCenterUpdate だけ）。socket が無い時も error にせず canUpdate: false で返す。 """
     centerUpdate: CenterUpdate!
+    """ プロジェクトのリポジトリの接続の一覧（center に付く。秘密の値は返さない）。 """
+    repoConnections: [RepoConnection!]!
+    """ 接続で見えるリポジトリの一覧（Gitea は利用者の物と、入っている org の物）。接続が無い・接続し直しが要る・権限が足りない時は OPERATION_FAILED（extensions.repoCode = no_connection / needs_reauth / forbidden / failed）。 """
+    repoConnectionRepos(connection: String!): [RemoteRepo!]!
     """ 承認の台帳（追記の履歴から作った今の状態）。session・status で絞れる。 """
     approvals(session: String, status: [ApprovalStatus!]): [Approval!]!
   }

@@ -9,6 +9,7 @@ import { executableFor, listAgents, settleProbesForList } from "../../agents/reg
 import { catalogFor, refreshCodexCatalog } from "../../agent-catalogs.js";
 import { appVersion } from "../../version.js";
 import { SESSION_NAME } from "../../sessions.js";
+import { RepoError } from "../../project-repo/contract.js";
 import { describeSystemInstructions } from "../../system-instructions.js";
 import { claudeModelChoices } from "@agent-hand/bantou-agent-bridge/plugins/claude";
 
@@ -40,6 +41,14 @@ type Resolver = (parent: unknown, args: Record<string, unknown>, ctx: GraphqlCon
 function fail(e: unknown): never {
   if (e instanceof GraphQLError) throw e;
   throw new GraphQLError(e instanceof Error ? e.message : String(e));
+}
+
+/** リポジトリの接続の失敗（RepoError）を、理由の文と code（extensions.repoCode）つきで返す。文に秘密の値は入っていない（provider の決まり）。 */
+export function repoFailed(e: unknown): GraphQLError {
+  if (e instanceof GraphQLError) return e;
+  if (e instanceof RepoError) return new GraphQLError(e.message, { extensions: { code: "OPERATION_FAILED", repoCode: e.code } });
+  // 想定外の Error の文は返さない（何が入っているか分からない）
+  return new GraphQLError("リポジトリの接続の操作に失敗した", { extensions: { code: "OPERATION_FAILED", repoCode: "failed" } });
 }
 
 /** MCP の道具の `z.string().regex(SESSION_NAME)` と同じ検査。 */
@@ -191,6 +200,15 @@ export const queryResolvers: Record<string, Resolver> = {
   // 常駐の center-app の socket の status だけ（外へ通信しない。socket の不調は canUpdate: false で返し、投げない）
   centerUpdate: (_p, _a, { services }) => services.centerUpdate.view(),
 
+  repoConnections: (_p, _a, { services }) => services.repo?.list() ?? [],
+  repoConnectionRepos: async (_p, args, { services }) => {
+    try {
+      if (!services.repo) throw new RepoError("failed", "リポジトリの接続を扱えない center");
+      return await services.repo.listRepos(String(args.connection));
+    } catch (e) {
+      throw repoFailed(e);
+    }
+  },
   pendingApprovals: (_p, _a, { services }) => services.approvals.list({ status: ["asked"] }),
 
   approvals: (_p, args, { services }) =>

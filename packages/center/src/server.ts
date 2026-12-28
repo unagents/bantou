@@ -35,9 +35,11 @@ export function createCenterServer(deps: {
   resession?: Pick<Resessioner, "requestSleep">;
   /** 承認の台帳（approval_list。読み取りだけ）。 */
   approvals?: Pick<Approvals, "list">;
+  /** プロジェクトのリポジトリの接続（#226）。 */
+  repo?: import("./project-repo/service.js").RepoService;
 }): McpServer {
   const server = new McpServer({ name: "bantou-center", version: packageVersion() });
-  registerTools(server, { ...(deps.resession ? { requestSleep: (name: string) => deps.resession!.requestSleep(name) } : {}), systemInstructions: deps.systemInstructions ?? describeSystemInstructions(), supervisor: deps.supervisor, ...(deps.link ? { link: deps.link } : {}), sessions: deps.sessions, remotes: deps.remotes, login: deps.login, workspace: deps.config.workspace, launcher: deps.launcher === true, ...(deps.approvals ? { approvals: deps.approvals } : {}), ...(deps.log ? { log: deps.log } : {}) });
+  registerTools(server, { ...(deps.resession ? { requestSleep: (name: string) => deps.resession!.requestSleep(name) } : {}), systemInstructions: deps.systemInstructions ?? describeSystemInstructions(), supervisor: deps.supervisor, ...(deps.link ? { link: deps.link } : {}), sessions: deps.sessions, remotes: deps.remotes, login: deps.login, workspace: deps.config.workspace, launcher: deps.launcher === true, ...(deps.approvals ? { approvals: deps.approvals } : {}), ...(deps.repo ? { repo: deps.repo } : {}), ...(deps.log ? { log: deps.log } : {}) });
   return server;
 }
 
