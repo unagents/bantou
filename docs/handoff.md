@@ -1703,3 +1703,29 @@ Resume notes for the session developing bantou (compact / session switch).
   3. worktree `wt-204` は local が `eb8b4d8b` のままで、未追跡の file が 1 つ残っている（追記 13 の手順 3 を参照）。中身が枝の同名 file と一致する事を確かめてから、未追跡の方を退避して pull する。
   4. `npm test` の bun の組の fail と errors の名前を `.scratch/bpc-204-compose/wt3-full.log` と `wt3-full-5b137c70.log` で比べる。
   5. Issue #204 の終了条件を読み直し、残りを追記 10 の「未実施・未検証（残り）」と突き合わせる。akk の任意 2 点を採るかを決める。
+
+### 2026-12-28T09:55Z 追記 15（#204: akk の任意 2 点の実害の確認と最小修正。この追記が最新。追記 14 は古い状態）
+
+- 担当: BP-C。worktree `.scratch/bpc-204-compose/wt3`（detached HEAD）。枝は `feat/center-update-linux-204`、PR 218（追記 14 の時点で draft）。
+- 指示: sam-http の 2026-12-28T09:49:30Z のメッセージ（bun 失敗名の対照、任意指摘の実害確認、既存受入条件に沿う最小修正、実 Linux 結合試験は A と枠調整して既存専用経路で進行、Mac build/sign なし）。
+- 実施内容:
+  - 追記 14 の「未実施」のうち bun の組の fail の名前を取り込み前後で比べた。同じだった（違いは同じ test の待ち時間の表示 10002ms と 10001ms だけ）。
+  - akk の任意 2 点を読み取りで確かめ、挙動を変えずに意図を書いた（commit `a2d93312`）。
+- 確認できた事実（`wt3`、`9737b64e` の読み取り）:
+  - 任意 1（redirect）: `update-fetch.ts` の `open()` は `redirect: "follow"` で、redirect 後の取得先は確かめていない。URL の prefix の確認は release の答えの URL だけ。manifest は `verifySignedManifest` で署名を確かめ、artifact は検証済み manifest の byte 数と sha256 が合う時だけ本来の名前へ移す。redirect を扱う test は無い。
+  - 任意 2（カンマの置換）: `start` へ渡る名前は `center-update.ts` の `workingSessionsOf(sessions.list())` の `s.name`。`SESSION_NAME` は `/^[A-Za-z0-9_-]+$/` で、`sessions.ts` の保存内容の読み込み・作成・改名で検査されている。`status.json` の `workingSessions` を読むコードは、検索した範囲（`packages/center/src`、`packages/center-app/src-tauri/src`）では見つからなかった。
+- 変更ファイル（`a2d93312`）: `packages/center/src/update-fetch.ts`（comment）、`packages/center/src/update-linux.ts`（comment）、`docs/ops/update-contract.md`（8.9 の選び方 5 に redirect の扱いを 1 文）。この追記の commit は `docs/handoff.md` だけ。
+- 検証の結果（`wt3`、編集後・commit 前、macOS）: `packages/center` の `bunx tsc --noEmit -p .` は exit 0。`bun test test/update-fetch.test.ts test/update-linux.test.ts` は 21 pass / 0 fail。
+- 未実施・未検証:
+  - `a2d93312` での `npm test` 全体、`linux/test/update-center-linux.test.mjs`、`packages/server` の test は流していない。
+  - center-app 以外の呼び手が `op: "start"` を直接送る経路と、`startConversationNow` へ渡る `rec` が上の検査を通らない経路の有無は確かめていない。
+  - redirect 後の取得先を確かめる実装と test は足していない（挙動は変えていない）。
+  - `npm test` の fail（node 7 件、bun 4 fail / 3 errors）の原因は調べていない。
+  - 実 Linux 結合試験は 1 項目も実施していない。jai-PAR-A との枠調整もしていない。計画の下書きは `.scratch/bpc-204-compose/linux-integration-plan.md`（未 commit）。
+  - この追記を書いた時点で `a2d93312` とこの追記の commit は push していない（remote の先頭は `9737b64e`）。sam-http への報告もしていない。
+  - 追記 10・11・14 の「未実施・未検証」の残り。Issue #204 の終了条件は未達。
+- 阻害要因: 無し（この追記の時点で未読は無い）。
+- 再開の手順:
+  1. `git ls-remote origin refs/heads/feat/center-update-linux-204` で remote の先頭を読む。`9737b64e` のままなら、`wt3` から `git push origin HEAD:refs/heads/feat/center-update-linux-204`（強制なし）で送り、`gh pr view 218` で head を読み戻す。
+  2. sam-http へ、bun の対照の結果、任意 2 点の判定、最小修正の commit を報告する。
+  3. jai-PAR-A と実 Linux 結合試験の枠を調整し、既存の専用経路で計画の下書きの項目を進める（Mac の build と sign はしない）。
