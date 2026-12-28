@@ -31,7 +31,8 @@ test("render: 既定の値で unit を出す（非 root・HOME と PATH の明�
   ]) assert.ok(lines.includes(want), `${want} が無い\n${r.stdout}`);
   assert.doesNotMatch(body(r.stdout, "#"), /@[A-Z_]+@/);
   // 版ごとの dir・symlink に依らない。center の起動は supervisord の config の側
-  assert.doesNotMatch(body(r.stdout, "#"), /current|releases|bantou-center --service/);
+  // CLAUDE_CONFIG_DIR は雛形に足さない（今の Center の起動環境を保つ）。制御は unix socket だけ
+  assert.doesNotMatch(body(r.stdout, "#"), /current|releases|bantou-center --service|CLAUDE_CONFIG_DIR|inet_http_server/);
 });
 
 test("render-conf: 既定の値で config を出す（unix socket だけ・固定配置の center）", () => {
@@ -53,7 +54,7 @@ test("render-conf: 既定の値で config を出す（unix socket だけ・固�
   const text = body(r.stdout, ";");
   assert.doesNotMatch(text, /@[A-Z_]+@/);
   // pidfile は logfile=/dev/stdout では書かれないので置かない
-  assert.doesNotMatch(text, /inet_http_server|current|releases|service supervise|pidfile/);
+  assert.doesNotMatch(text, /inet_http_server|current|releases|service supervise|pidfile|CLAUDE_CONFIG_DIR/);
 });
 
 test("render-conf: 起こし直さない終了コードは 0 と center の恒久エラー（2・73・78）と一致する", () => {
@@ -91,6 +92,9 @@ test("render: center が断る値・unit を壊す値は、置く前に断る（
     ["--user", "u", "--home", "/h", "--path", "/usr/bin", "--supervisor-dir", "sv"],
     ["--user", "u", "--home", "/h"],
     ["--user", "u", "--home", "/h", "--path", "/usr/bin", "--nope", "x"],
+    // 欄の印（@）を含む値は、後の置換で別の欄に書き換わるので断る
+    ["--user", "u", "--home", "/h/@PATH@", "--path", "/usr/bin"],
+    ["--user", "u", "--home", "/h", "--path", "/usr/bin:/@UNIT@"],
   ];
   for (const args of bad) {
     const r = render(...args);
@@ -106,6 +110,8 @@ test("render-conf: config を壊す値は、置く前に断る（終了 2、何�
     ["--home", "/h", "--path", "/usr/bin", "--config", "rel.json"],
     ["--home", "/h", "--path", "/usr/bin", "--bind", "0.0.0.0 x"],
     ["--home", "/h", "--path", '/usr/bin"x'],
+    ["--home", "/h", "--path", "/usr/bin", "--bind", "@CONFIG@"],
+    ["--home", "/h/@CONFIG@", "--path", "/usr/bin"],
   ];
   for (const args of bad) {
     const r = conf(...args);

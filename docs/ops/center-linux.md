@@ -45,7 +45,7 @@ host の上の配置（既定）:
 /etc/systemd/system/bantou-center.service
 ```
 
-`supervisor/` の場所（`--supervisor-dir`）は親（#200）と調整中で、確定していない。
+`supervisor/` の場所の既定は `<home>/supervisor`（2026-12-28 の決定）。変える時は `--supervisor-dir` で指定する。
 
 ## 1. 初回の導入（Linux の host、root。未実施の手順）
 
@@ -118,20 +118,29 @@ supervisord の config（`supervisord.conf.in`）:
 ## 3. 更新と戻し（未実施の手順）
 
 ```bash
-bash center-linux.sh status                       # 今の binary の hash を控える。今の binary も別の場所へ控える
+bash center-linux.sh status                       # 今の binary の hash を控える
 systemctl stop bantou-center
+# 旧 binary を退避する（同じ dir、root の所有のまま）。hash が status の値と同じ事を見る
+cp -a /opt/bantou/bin/bantou-center /opt/bantou/bin/bantou-center.before-replace
+sha256sum /opt/bantou/bin/bantou-center.before-replace
 cp -a /opt/bantou/center/.local/state/bantou-center /opt/bantou/center/.local/state/bantou-center.bak-$(date +%Y%m%d%H%M)
 bash center-linux.sh place --binary <新しい binary> --sha256 <hash> --replace yes
 systemctl start bantou-center
+# 起動を確かめる（2 節の ctl status が RUNNING、journal に恒久エラーが無い）。確かめた後で退避を消す
+rm /opt/bantou/bin/bantou-center.before-replace
 ```
 
-- 戻し: 止めてから、控えた binary を `place --replace yes` で置き直して start。`previous` は無いので、控えは手順の側で持つ。新しい版が state を書き換えた後に古い版が読める事は確かめていない。
+- 戻し（起動を確かめられなかった時。退避は消さない）: `systemctl stop bantou-center` → `bash center-linux.sh place --binary /opt/bantou/bin/bantou-center.before-replace --sha256 <status で控えた hash> --replace yes` → state を戻すなら `.bak-<日時>` を写し戻す → `systemctl start bantou-center`。
+- この退避は、手で流す `place --replace yes`（初回の移行と手の更新）の為の物。`place` 自身は控えを作らない。通常の更新での退避と巻き戻しは #204 の担当で、この script は持たない。`previous` は無いので、控えは手順の側で持つ。新しい版が state を書き換えた後に古い版が読める事は確かめていない。
 - 雛形が変わった時は `render`・`render-conf` をやり直し、unit は `systemctl daemon-reload`。
 - supervisord の固定版を上げる時は、`center-linux.sh` の版と digest を変え、止めてから `supervisord --replace yes`。
 
 ## 4. 今の host の配置からの移行（未実施。案）
 
 今の host は、人の HOME の user unit と `releases/<版>`・`current` の配置（`install-layout.md` 5 章）。移行は、今の center を止める → state を `/opt/bantou/center/.local/state/bantou-center` へ控えた上で写し、所有を `bantou` にする → 1 章の導入 → 起動を確かめてから古い user unit を無効にする、の順。戻しは、新しい unit を止めて古い user unit を起こす（古い state・binary は消さずに残す）。実機で流していない。
+
+- 旧 binary の退避: 旧配置の binary（`releases/<版>`）と古い user unit は、移行の手順では動かさず消さない。これが退避になる。消すのは、新しい unit での起動を確かめた後。
+- 固定 path に別の hash の `bantou-center` が既に在る時（`place` が `--replace yes` を求める時）は、3 節と同じ退避の command を先に流す。
 
 ## 確かめた事（2026-12-28、作業 Mac。Docker の debian:12、aarch64。supervisord を `bantou` として直接起こした）
 
@@ -153,6 +162,14 @@ Go 版 supervisord v0.7.7 arm64 の実物を使い、center の代わりに終�
   - `systemctl stop` → 1017 ms で `inactive`、center は TERM を受けて終わる。TERM を無視する子では 22 秒で `inactive`（journal に `force to kill the program`）、`Result=success`。
 - `test/linux-dist.test.ts`: 7 件 pass（macOS、node v24.16.0）。
 
+## 権限の境界（`<bin-dir>`。読み取りで確かめた事と、未決の事）
+
+- `center-linux.sh` の `put` は `install -d -m 0755 <bin-dir>` の後、同じ dir の一時 file から `mv -T` で置く。所有者は変えない（`chown` を呼ばない）。1 節のとおり root で流すと、`/opt/bantou/bin` と中の 2 file は root の所有になる。既に在る dir の mode を `install -d` が書き換えるかは確かめていない。
+- script は `<bin-dir>` の中の、置く対象以外の file の所有・mode に触らない。
+- この配置では、service の user（`bantou`）は `/opt/bantou/bin` の中で file を作れず、rename もできない。`bantou` が `bantou-center` を 1 回の rename で置き換える更新（#204）は、このままでは通らない（Linux で流してはいない。mode からの帰結）。
+- `supervisord` は同じ dir に在る。dir を `bantou` が書けるようにすると、`bantou` は `supervisord` も置き換えられる。監督する側を、監督される user から守る境界がここに在る。
+- 未決（親 #200 と調整中。この PR では権限を変えない）: 更新を root の側の入口で行うか、`bantou` が `bantou-center` だけを置き換えられる形にするか。後者の案は、どれも試していない。
+
 ## 未検証
 
 - 再起動をまたぐ自動起動（`enable` は `is-enabled` が `enabled` になる事だけ確かめた）。
@@ -173,6 +190,9 @@ Go 版 supervisord v0.7.7 arm64 の実物を使い、center の代わりに終�
 - 決まった事（2026-12-28）: `supervisor/` は `<home>/supervisor` の専用 dir。`CLAUDE_CONFIG_DIR` は雛形に足さない（今の Center の起動環境を保つ）。
 - PR: #216（draft、base `feat/update-center-server-200`、`Closes #203`）。作成時点で親に未追従の commit は 0（merge で追従）、`linux-dist.test.ts` は 7 件 pass。Actions は repo で無効のため CI は走っていない。
 - 残り: 「未検証」の項目（実機を含む）、PR #216 の review と draft の解除。
+- 独立レビュー（2026-12-28）への対応: `supervisor/` の場所の「調整中」を削除（この文書と `install-layout.md` 3 章）、`install-layout.md` 7 章を 3 章と「確かめた事／未検証」に合わせた、値の `@` を `plain` で断る（直す前の版は `render-conf --bind @CONFIG@` を通していた。対照の出力は作業 Mac の `.cache/b203/ctl/`）、test に `@` の場合と `CLAUDE_CONFIG_DIR`・`inet_http_server` が無い事の assert を足した、3・4 節に旧 binary の退避と復元を書いた、「権限の境界」の節を足した。
+- 入れていない指摘: `put` が置き先の symlink・directory を断らない点（Linux でしか流せないので、試験なしでは入れていない）。
+- Linux の state 排他: この branch の `state-lock.ts` は Darwin の `O_EXLOCK` の値を直に書いている。Linux の排他は PR #142 に在り、ここには取り込んでいない（#142 全体は merge しない。`docs/ops/update-contract.md` 1 章）。
 - 再開の手順: `cd packages/center && node --import tsx --test test/linux-dist.test.ts` → 隔離環境で 1 節を流す → 未検証の項目を埋める。
 
 ### 2026-12-24（旧。#141、PR #142 の配置での記録）
