@@ -6,7 +6,7 @@ import { CenterUpdateRefused, CenterUpdateUnavailable } from "../../center-updat
 import { LOGIN_CODE } from "../../login.js";
 import { centerSettingsPatchSchema, projectSettingsPatchSchema } from "../../project-settings.js";
 import { workerReplySchema } from "../../remotes.js";
-import { AGENT_OPTION_MAX_LENGTH, MODEL_MAX_LENGTH, SESSION_NAME, repositoryChoiceSchema } from "../../sessions.js";
+import { AGENT_OPTION_MAX_LENGTH, MODEL_MAX_LENGTH, SESSION_NAME, repositoryChoiceSchema, sessionRepositoryPublishSchema } from "../../sessions.js";
 import { RepoError } from "../../project-repo/contract.js";
 import type { GraphqlContext } from "../context.js";
 import { AGENT_GONE, checkExecutable, isKind } from "../../named-agents.js";
@@ -231,6 +231,13 @@ export const mutationResolvers: Record<string, Resolver> = {
         dropNull({ ...args, ...(args.repository && typeof args.repository === "object" ? { repository: dropNull(args.repository as Record<string, unknown>) } : {}) }),
       );
       return services.sessions.create({ name, ...(path !== undefined ? { path } : {}), ...(repository !== undefined ? { repository } : {}), ...(settings !== undefined ? { settings } : {}), ...(agent !== undefined ? { agent } : {}), ...(agentId !== undefined ? { agentId } : {}), ...(model !== undefined ? { model } : {}) });
+    }),
+
+  // ローカル git → 新規のリモートへの付け替え（#227）。RepoError は run が extensions.repoCode を付ける
+  publishSessionRepository: (_p, args, { services }) =>
+    run(async () => {
+      const { name, connection, owner, repoName, private: priv } = parse(sessionRepositoryPublishSchema, dropNull(args));
+      return services.sessions.publishRepository({ name, connection, owner, repoName, ...(priv !== undefined ? { private: priv } : {}) });
     }),
 
   // session の agent を入れ替える（docs/design/named-agents.md 6 章）。動いている session は resession と同じ安全確認を通す

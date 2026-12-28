@@ -74,6 +74,8 @@ export const mutationTypeDefs = /* GraphQL */ `
     revokeApproval(id: String!): Approval!
     """ Desktop の app が更新で再起動した後に、center につながってから 1 回知らせる（カタログの同期の確かめのきっかけ）。desktop の種類の鍵だけ（他は FORBIDDEN）。center は内部の event を出すだけで、server への書き込みはしない。 """
     reportDesktopUpdated(appVersion: String!, previousVersion: String): Boolean!
+    """ ローカル git の session のリポジトリを、接続の先に新規に作ったリポジトリへ付け替える（向きはこれだけ）。接続の先に owner/repoName を作り（private を省く = true）、今の全部の branch と tag を送り、置き場に remote（origin）を付け、Session.repository を替える。session は動いたまま（名前・path・起点・会話は変わらない）。断りは OPERATION_FAILED で extensions.repoCode（layout_conflict / no_connection / needs_reauth / exists / forbidden / not_found / git_unavailable / failed）。接続の先に作った後で失敗した時は、repository はローカル git のままで、文に「owner/repoName は作成済みで、残っている」と入る。秘密の値は受けず、返さない。 """
+    publishSessionRepository(name: String!, connection: String!, owner: String!, repoName: String!, private: Boolean): Session!
     """ Gitea を接続する。URL と ID・パスワード（TOTP の account は otp に 6 桁のコード）で、center が bantou 用の access token を Gitea の API で直接作って保存する。password・otp は保存せず、log・応答に出さない。同じ設置・同じ利用者の接続が在れば、id を保って token を差し替え、前の token を Gitea の側から消す（消せなかった時は remainingToken にその名前。接続は成功）。接続できない時は理由の文つきの OPERATION_FAILED（extensions.repoCode = forbidden: ID・パスワード・コードの違い、security key・passkey の account、password での API の認証を止めた設置、SSO だけの account / failed: URL の誤り・届かない・Gitea でない・古い）。 """
     connectGitea(baseUrl: String!, username: String!, password: String!, otp: String): GiteaConnectResult!
     """ リポジトリの接続を外す。Gitea は Gitea の側の token も消す（消せなかった時は remoteToken = remains と token の名前を返す。password は聞き直さない）。その接続を使うプロジェクトの記録は変えない。 """

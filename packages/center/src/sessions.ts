@@ -46,7 +46,7 @@ import { agentAvailability, agentOf, conversationFactoryFor, descriptorOf, isCla
 import type { AgentCapabilities } from "./agents/types.js";
 import { SessionModelError, resolveExplicit, describeStored, launchRefusal, pinStoredModel } from "./session-model.js";
 import { INPUT_LOCKED_SLEEP_REASON, restartBlockReason } from "./restart-safety.js";
-import { REPO_DIR, type ProjectRepository, type RepoConnections, type RepoLayout, type RepositoryChoice } from "./project-repo/contract.js";
+import { REPO_DIR, RepoError, type ProjectRepository, type RepoConnections, type RepoLayout, type RepositoryChoice } from "./project-repo/contract.js";
 import { sessionCwd } from "./project-repo/cwd.js";
 import { createRepoLayout, type RepoLayoutTools } from "./project-repo/layout.js";
 import { planRepository } from "./project-repo/provision.js";
@@ -215,6 +215,15 @@ export const sessionCreateSchema = {
   settings: projectSettingsPatchSchema.optional().describe("プロジェクトごとの設定（{ instructions?: string, addDirs?: string[], outputStyle?: string, servers?: string[], … }）。instructions は --append-system-prompt、addDirs（参照フォルダ。絶対パス）は --settings の permissions.additionalDirectories で渡し（中の .claude の skill・command・agent も使える）、outputStyle（claude の output style の markdown 本文）は session のフォルダの .claude/output-styles/bantou.md に書いて --settings で選ぶ（再起動・--continue でも付く）。servers（server の名前）はこの session が使う server の範囲（未設定 = 全部、空配列 = 使わない）。mcpServers（追加の MCP の server。Claude Code の mcp.json の mcpServers と同じ形）と memory（外部記憶の MCP の server）は center を起動した所からだけ書ける（他からは error）"),
 };
 
+/** 付け替えの口（session_repository_publish・GraphQL の publishSessionRepository）の入力。秘密の値は受けない。 */
+export const sessionRepositoryPublishSchema = {
+  name: z.string().regex(SESSION_NAME, "英数字と _ - のみ").describe("session の名前"),
+  connection: z.string().min(1).max(100).describe("接続の id（repo_connection_list の id）"),
+  owner: z.string().min(1).max(100).describe("新しく作るリポジトリの owner（接続の owners のどれか）"),
+  repoName: z.string().min(1).max(100).describe("新しく作るリポジトリの名前"),
+  private: z.boolean().optional().describe("省略時 true（非公開）"),
+};
+
 export const sessionUpdateSchema = {
   name: z.string().regex(SESSION_NAME, "英数字と _ - のみ"),
   newName: z.string().regex(SESSION_NAME, "英数字と _ - のみ").optional().describe("新しい名前。省略時は名前を変えない"),
@@ -262,6 +271,13 @@ export interface SessionManager {
   /** 今の接続の設定（center 共通 + 各 session の mcpServers から呼ぶたびに作る。割り当ての判定と --mcp-config が使う。書く経路は無い）。 */
   mcpConnections(): { data: ConnectionsData; problems: string[] };
   create(input: { name: string; path?: string; /** プロジェクトのリポジトリの選び方。省略 = { mode: "local" }。 */ repository?: RepositoryChoice; /** 省略 = claude。center が使えないエージェントは理由つきで断る。 */ agent?: string; /** 統括の道具から: エージェントの名前（全体設定で付けた名前。在る時はこの名前の行、無ければ行が 1 件ならその行・複数は断る）。 */ agentName?: string; coordinator?: boolean; /** 名前つきの agent の id。省く = 種類の既定。在る時は種類をその agent に合わせ、食い違う agent の指定・無い id は断る。 */ agentId?: string; /** モデルの一覧の id。省略 = 定義の既定モデル。 */ model?: string; permissionMode?: ProjectConfig["permissionMode"]; settings?: ProjectSettingsPatch; /** false = 作って保存するだけで起動しない。省略 = 起動する。 */ start?: boolean }): Promise<SessionInfo>;
+  /**
+   * ローカル git のプロジェクトのリポジトリを、接続の先に新規に作ったリポジトリへ付け替える（#227。向きはこれだけ）。
+   * 接続の先に作る → 全部の branch と tag を送る → 置き場に remote（origin）を付ける → 記録の定義を替えて保存。session は動いたまま（名前・path・起点・会話は変わらない）。
+   * 断り（RepoError）: 記録がローカル git でない・既に remote が付いている = layout_conflict、接続が無い = no_connection、接続し直しが要る = needs_reauth、同じ名前が在る = exists 等。
+   * 接続の先に作った後の失敗は、記録をローカル git のまま残し、文に「作成済みで残っている」事を入れる（接続の先から消す口は無い）。
+   */
+  publishRepository(input: { name: string; connection: string; owner: string; repoName: string; private?: boolean }): Promise<SessionInfo>;
   /** session の settings を返す（未設定・config 由来の project は `{}`。未定義の name は例外）。 */
   getSettings(name: string): { name: string; settings: ProjectSettings };
   /**
@@ -2350,6 +2366,49 @@ export function createSessionManager(opts: {
         const st = await supervisor.start(name);
         log(`session 作成: ${name} (${path})`);
         return info(await settle(name, st));
+      }),
+
+    publishRepository: (input) =>
+      serial(async () => {
+        const { name } = input;
+        const rec = saved.get(name);
+        if (!rec) {
+          const known = supervisor.list().some((p) => p.project === name);
+          throw new Error(known ? `session_create で作ったものではない（config 由来）: ${name}` : gate.loading ? gate.reason : `未定義の session: ${name}`);
+        }
+        // 向きはローカル git → 新規の先だけ。何かを作る前に断る
+        if (!rec.repository) throw new RepoError("layout_conflict", `リポジトリの定義が無い session（新しい起点へ移す前）: ${name}`);
+        if (rec.repository.ref.kind !== "local") throw new RepoError("layout_conflict", `リポジトリは既に ${rec.repository.ref.kind} に在る: ${name}`);
+        const conn = opts.repoConnections?.get(input.connection);
+        if (!conn) throw new RepoError("no_connection", `接続が無い: ${input.connection}`);
+        if (conn.state === "needs-reauth") throw new RepoError("needs_reauth", `接続し直しが要る: ${conn.label}`);
+        const provider = opts.repoConnections?.provider(conn.kind);
+        if (!provider) throw new RepoError("no_connection", `接続の種類が使えない: ${conn.kind}`);
+        if (await repoLayout.hasRemote(rec.path)) throw new RepoError("layout_conflict", `置き場に既に remote が付いている: ${name}`);
+        const target = { owner: input.owner, name: input.repoName };
+        await provider.createRepo(conn.id, { ...target, private: input.private ?? true });
+        // ここから先の失敗は、接続の先に作った物が残る（消す口は無い）。記録はローカル git のまま
+        const remains = `接続の先のリポジトリ ${target.owner}/${target.name} は作成済みで、残っている（要らなければ接続の先で消す）`;
+        try {
+          // 認証は使い終わりに publishTo が片付ける（失敗しても）
+          await repoLayout.publishTo(rec.path, await provider.gitAuth(conn.id, target));
+        } catch (e) {
+          // 想定外の Error の文は出さない（何が入っているか分からない）
+          throw new RepoError(e instanceof RepoError ? e.code : "failed", `${e instanceof RepoError ? e.message : "付け替えに失敗した"}。${remains}`);
+        }
+        const prev = rec.repository;
+        rec.repository = { layout: 1, ref: { kind: conn.kind, connection: conn.id, ...target } };
+        try {
+          await persist();
+        } catch (e) {
+          rec.repository = prev;
+          // 記録（ローカル git）と置き場を揃える: 付けた remote を外す
+          const undone = await repoLayout.removeOrigin(rec.path).then(() => true, (x: unknown) => (log(`付け替えの取り消し: 置き場の remote を外せない: ${name} ${x instanceof Error ? x.message : String(x)}`), false));
+          throw new RepoError("failed", `状態ファイルに保存できない: ${(e as Error).message}。${undone ? "置き場の remote は外した" : "置き場の remote を外せなかった（置き場に origin が残っている）"}。${remains}`);
+        }
+        opts.events?.publish({ reason: "updated", name });
+        log(`session のリポジトリを付け替え: ${name} → ${conn.kind} ${target.owner}/${target.name}`);
+        return info(supervisor.status(name));
       }),
 
     getSettings: (name) => {
