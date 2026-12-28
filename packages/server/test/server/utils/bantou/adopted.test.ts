@@ -239,3 +239,28 @@ test("launcher: superviseCommand が在れば selfBin でなくそれで supervi
     }
   });
 });
+
+test("supervisor: to（版）の無い restart は拒否し、採用版を変えず直前の版で続ける", async () => {
+  await withWs(async (ws, configPath) => {
+    try {
+      writeAdopted(configPath, { spec: "bantou@9.9.9", version: "9.9.9" });
+      const before = await readFile(adoptedPath(configPath), "utf8");
+      const p = run(ws, configPath, ["update-no-to:specB", "serve"]);
+      await until("2 本目の子", async () => (await starts(ws)).length === 2);
+      await until("2 本目が ready", async () => {
+        const r = await readFile(join(ws, "server.ready"), "utf8").catch(() => "");
+        return r !== "" && JSON.parse(r).pid === (await starts(ws))[1].pid;
+      });
+      const s = (await starts(ws)) as Array<{ pid: number; mode: string; spec?: string }>;
+      assert.equal(s[1].spec, "null", "specB では起動せず、直前の版（自分）で起動する");
+      const f = JSON.parse(await readFile(join(ws, "update.json"), "utf8"));
+      assert.equal(f.state, "failed");
+      assert.match(f.error, /to（版）が無い/);
+      assert.equal(await readFile(adoptedPath(configPath), "utf8"), before, "採用版は変えない");
+      process.emit("SIGTERM");
+      assert.equal(await p, 0);
+    } finally {
+      await killAll(ws);
+    }
+  });
+});

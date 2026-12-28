@@ -614,7 +614,18 @@ export async function runSupervisor(opts) {
       }
       if (!stopping && upd && upd.state === "restart" && typeof upd.spec === "string") {
         await clearOld();
-        const to = typeof upd.to === "string" ? upd.to : null;
+        // to（版）の無い restart は受けない。版が分からないまま起動すると、採用版の version に spec を書く事になる
+        if (typeof upd.to !== "string" || upd.to.length === 0) {
+          log(`更新を拒否、直前の版で続ける: update.json の restart に to（版）が無い (${upd.spec})`);
+          writeAtomic(
+            updatePath,
+            JSON.stringify({ state: "failed", to: upd.spec, error: "更新を拒否: update.json の restart に to（版）が無い", at: new Date().toISOString() }) + "\n",
+          );
+          candidate = lastGood;
+          rollback = true;
+          continue;
+        }
+        const to = upd.to;
         if (opts.handoff !== false) {
           const h = await handoff(upd.spec, to);
           if (h === "promoted") {
