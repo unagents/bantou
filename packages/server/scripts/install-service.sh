@@ -74,7 +74,7 @@ NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]')"
 command -v git >/dev/null || die "git が見つからない"
 
 if [ "$VERSION" != latest ]; then
-  say "警告: --version $VERSION で版を固定する。restart / host 再起動のたびにこの版で起動する（既定は latest。固定は非推奨）。"
+  say "警告: --version $VERSION で unit の版を固定する。採用済みの版（$HOME_DIR/adopted.json）が在る時は、restart / host 再起動でその版が起動し、unit の版では起動しない（既定は latest。固定は非推奨）。"
 fi
 render() { # <template>
   sed -e "s|@USER@|$USER_NAME|g" -e "s|@HOME@|$HOME_DIR|g" -e "s|@VERSION@|$VERSION|g" \
@@ -86,10 +86,10 @@ if [ "$OS" = Linux ]; then EXISTING_UNIT="/etc/systemd/system/$UNIT_NAME.service
 else EXISTING_UNIT="/Library/LaunchDaemons/$PLIST_LABEL.plist"; UNIT_TPL=com.unagents.bantou.plist.in; fi
 if [ -f "$EXISTING_UNIT" ] && [ -f "$TPL_DIR/$UNIT_TPL" ] && [ "$(cat "$EXISTING_UNIT")" != "$(render "$TPL_DIR/$UNIT_TPL")" ]; then
   say "警告: 既存の $EXISTING_UNIT の内容が変わる（今回の版: $VERSION）。"
-  [ "$VERSION" != latest ] || say "警告: --version を付けない再実行は版固定を解除して latest に戻す。"
+  [ "$VERSION" != latest ] || say "警告: --version を付けない再実行は unit の版固定を解除して latest に戻す（採用済みの版は変わらない）。"
   if [ "$NO_START" = 1 ]; then say "警告: --no-start なので今は再起動しない（動いている server には次の restart で反映される）。"
   else say "警告: 反映のため server を restart する。実行中の cap / worker は中断されるので cap が空の時に行う。"; fi
-  say "警告: server が restart され、unit の版（今回: $VERSION）で起動し直す。"
+  say "警告: 採用済みの版（$HOME_DIR/adopted.json）が在る時は restart 後もその版で起動し、--version を変えた再実行では変わらない。記録が無い時だけ unit の版（今回: $VERSION）で起動する。"
 fi
 say "OS=$OS user=$USER_NAME home=$HOME_DIR version=$VERSION npx=$NPX dry-run=$DRY"
 

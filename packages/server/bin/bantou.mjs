@@ -98,9 +98,21 @@ if (!args.serve && !args.supervise) {
   // host 単位の多重起動 guard（1 host に bantou-server は 1 つ。競合なら message を出して exit 1。解放は process 終了時）
   const { guardHostLock } = await import("./host-lock.mjs");
   const releaseHostLock = guardHostLock({ info: { workspace: (() => { try { return launcher.workspaceOf(configPath); } catch { return undefined; } })(), version: packageVersion() } });
+  // 採用済みの版（config と同じ dir の adopted.json）が自分と違えば、その版の supervisor を npx で起動する（unit は書き換えない）。
+  // 記録が無い初回は自分の版で起動する。記録が壊れている・採用済みの版を取得できない時は、別の版へ切り替えずエラーで終わる
+  let superviseCommand;
+  try {
+    const { resolveSuperviseCommand } = await import("./adopted.mjs");
+    superviseCommand = resolveSuperviseCommand({ configPath, selfVersion: packageVersion() });
+    if (superviseCommand) console.log(`${new Date().toISOString()} bantou: 採用済みの版で起動: ${superviseCommand.spec}`);
+  } catch (e) {
+    console.error(`${new Date().toISOString()} bantou: ${e instanceof Error ? e.message : String(e)}`);
+    releaseHostLock();
+    process.exit(1);
+  }
   let code;
   try {
-    code = await launcher.runLauncher({ configPath, selfBin });
+    code = await launcher.runLauncher({ configPath, selfBin, ...(superviseCommand ? { superviseCommand: { cmd: superviseCommand.cmd, args: superviseCommand.args } } : {}) });
   } catch (e) {
     console.error(`${new Date().toISOString()} bantou: ${e instanceof Error ? e.message : String(e)}`);
     releaseHostLock();

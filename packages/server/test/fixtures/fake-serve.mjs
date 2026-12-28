@@ -1,5 +1,5 @@
 // supervisor test 用の偽の子（--serve）。FAKE_WS / FAKE_PLAN（起動ごとの振る舞いの JSON 配列）で動く。
-// 振る舞い: "serve"（ready を書いて待つ）/ "update:<spec>"（ready 後に restart を書いて終了）/ "crash"（ready 前に exit 3）/ "hang"（ready せず居座る）
+// 振る舞い: "serve"（ready を書いて待つ）/ "update:<spec>"（ready 後に restart を書いて終了）/ "update-no-to:<spec>"（to の無い restart を書いて終了）/ "crash"（ready 前に exit 3）/ "hang"（ready せず居座る）
 import { appendFileSync, existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { assertServeAllowed, isAlive } from "../../bin/supervisor.mjs";
@@ -26,6 +26,8 @@ appendFileSync(
   JSON.stringify({
     n,
     mode,
+    // supervisor が渡した spec（自分の版・巻き戻し先は "null"）
+    spec: process.argv[2],
     pid: process.pid,
     readyAtStart,
     lockMatches: lock.pid === sup || lock.next?.pid === sup,
@@ -52,6 +54,13 @@ else if (mode.startsWith("update:")) {
   setTimeout(() => {
     const spec = mode.slice("update:".length);
     writeFileSync(join(ws, "update.json"), JSON.stringify({ state: "restart", to: `v-${spec}`, spec }));
+    cleanup();
+    process.exit(0);
+  }, 200);
+} else if (mode.startsWith("update-no-to:")) {
+  ready();
+  setTimeout(() => {
+    writeFileSync(join(ws, "update.json"), JSON.stringify({ state: "restart", spec: mode.slice("update-no-to:".length) }));
     cleanup();
     process.exit(0);
   }, 200);

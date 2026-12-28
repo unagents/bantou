@@ -11,6 +11,7 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
+import { fixedSpec, readAdopted, specTemplate, writeAdopted } from "./adopted.mjs";
 
 export const LOCK_FILE = "server.lock";
 export const READY_FILE = "server.ready";
@@ -240,6 +241,26 @@ export async function runSupervisor(opts) {
   const readyPath = join(workspace, READY_FILE);
   const updatePath = join(workspace, UPDATE_FILE);
   const exitPath = join(workspace, EXIT_FILE);
+
+  /** 採用版を確定する（config と同じ dir の adopted.json。bin/adopted.mjs）。書けなくても常駐は止めない。 */
+  const adopt = (spec, ver, why) => {
+    try {
+      writeAdopted(configPath, { spec, version: ver });
+      log(`採用版を確定: ${spec}（${why}）`);
+    } catch (e) {
+      log(`採用版を記録できない: ${e.message}`);
+    }
+  };
+  /** 自分の版を採用版にする（config の update.spec の {version} を自分の版に置き換えた固定の spec）。 */
+  const adoptSelf = (why) => adopt(fixedSpec(specTemplate(configPath), version), version, why);
+  /** 記録が在るか。壊れた記録も「在る」と扱い、黙って上書きしない。 */
+  const hasAdopted = () => {
+    try {
+      return readAdopted(configPath) !== undefined;
+    } catch {
+      return true;
+    }
+  };
 
   if (trial) {
     const lock = readLock(workspace);
@@ -528,6 +549,9 @@ export async function runSupervisor(opts) {
       if (!adopted) {
         go = false;
         result = stopping ? 0 : 1;
+      } else {
+        // 旧 supervisor から lock を受けた = 自分の版の子が ready になり更新が成功した
+        adoptSelf("引き継ぎを受けた");
       }
     } else {
       tryUnlink(readyPath);
@@ -547,6 +571,12 @@ export async function runSupervisor(opts) {
       const run = adopted ?? start(trying);
       if (adopted === null) noteChild(run.child);
       adopted = null;
+      // 記録が無い時（初回の導入）: 自分の版の子が ready になったら、その版を採用版にする（待たずに裏で見る）
+      if (trying === null && !hasAdopted()) {
+        awaitReady(run, undefined).then((st) => {
+          if (st === "ready" && !hasAdopted()) adoptSelf("初回の起動");
+        });
+      }
       if (watched) {
         const st = await awaitReady(run, readyTimeoutMs);
         if (st !== "ready") {
@@ -567,6 +597,7 @@ export async function runSupervisor(opts) {
         }
         lastGood = trying;
         tryUnlink(updatePath);
+        adopt(trying, tryingTo ?? trying, "更新後の子が ready");
         log(`更新後の子が ready: ${trying}`);
       }
       const ex = await run.exited;
@@ -583,7 +614,18 @@ export async function runSupervisor(opts) {
       }
       if (!stopping && upd && upd.state === "restart" && typeof upd.spec === "string") {
         await clearOld();
-        const to = typeof upd.to === "string" ? upd.to : null;
+        // to（版）の無い restart は受けない。版が分からないまま起動すると、採用版の version に spec を書く事になる
+        if (typeof upd.to !== "string" || upd.to.length === 0) {
+          log(`更新を拒否、直前の版で続ける: update.json の restart に to（版）が無い (${upd.spec})`);
+          writeAtomic(
+            updatePath,
+            JSON.stringify({ state: "failed", to: upd.spec, error: "更新を拒否: update.json の restart に to（版）が無い", at: new Date().toISOString() }) + "\n",
+          );
+          candidate = lastGood;
+          rollback = true;
+          continue;
+        }
+        const to = upd.to;
         if (opts.handoff !== false) {
           const h = await handoff(upd.spec, to);
           if (h === "promoted") {
