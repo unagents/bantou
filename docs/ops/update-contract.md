@@ -162,3 +162,57 @@ export interface UpdateManifest {
 - Linux で socket を持ち、入れ替えを実行するもの（macOS では center-app）。
 - 7.1 の検証（署名 → manifest → artifact）を行う場所。現状の macOS の経路は sha256 だけを渡す。
 - 固定 path（1 章）での入れ替えと rollback の手順。
+
+### 8.5 既存の入れ替え役の transaction（`packages/center-app/scripts/update-center.sh`、800 行。2026-12-28 に読み取りで確かめた事実）
+
+- state の順: `downloading` → `checking` → `staging` → `stopping` → `replacing` → `starting` → `verifying` → `succeeded`。
+- 止める前（`STOPPED=0`）の失敗は `failed`（center は動いたまま。dl と stage を消す）。止めた後（`STOPPED=1`）の失敗は `rolling_back` → `rolled_back`、戻せなければ `rollback_failed`。
+- 終了 code: 0 = succeeded、1 = failed・rolled_back・rollback_failed、2 = state dir を使えない、3 = 別の更新が動いている。
+- lock: 1 行目が pid、2 行目がその process の開始の時刻。持ち主が居ない lock だけを消す。入れ替えの直前に `lock_mine` で持ち主を確かめる。
+- 検査は center を止める前に全部行う（sha256、版、署名、戻す先になる今の app の署名、空き、stage・bak と app が同じ volume である事）。
+- 入れ替えは `mv` 2 回（今の app を `bak/<時刻>/` へ、stage の app を app の場所へ）。同じ volume なので rename になる。
+- rollback（`roll_back`）: 前の center が動き続けていれば何も変えない。そうでなければ、新しい app を stage へ退け、bak の app を戻し、版と署名を確かめ、起こして同じ確かめをする。
+- 終わり方: `EXIT` の trap（`on_exit`）が、signal や bash の error で終わった時も同じ後始末（`recover`）をする。後始末の間は INT・TERM・HUP を無視する。
+- 再起動時の復元: script に、前の run の続きを自動で行う処理は無い。次の run は、app が無ければ「前の app が bak に在る」と書いて `failed` にする。前の run の dl の残りは消す。
+- 止まった run の判定は読む側が行う。center-app は、途中の state で pid が居なければ `Stalled` と見る（`update_run.rs` の `parse_run`）。center は `updatedAt` が 10 分より古い途中の state を止まったと見る（8.3）。
+- macOS だけの部分: dmg、`hdiutil`、`ditto`、`codesign`、`launchctl bootout`、`open`、Info.plist の版。
+
+### 8.6 Linux の最小具体案（案。未決定。#204 の担当が実物で確かめて確定する）
+
+- 版の形: 正式な manifest の `version` は `X.Y.Z` のみ（7.2 と共有 module のまま。2026-12-28 07:33Z の指示）。
+- 入れ替え役は、center の unit とは別の process にする（center を止めても一緒に止まらない事。macOS では `setsid`）。何がそれを起こすかは未決定（8.4）。
+- state の語・終了 code・lock・`status.json`（`schema: 1`）は 8.5 のものをそのまま使う。center 側（8.3）の読み方を変えない。
+- 順:
+  1. `manifest.json`・`manifest.json.sig`・artifact を取る（`downloading`）。
+  2. 7.1 の順で検証する（`checking`）。署名 → manifest の項目（共有 module `packages/center/src/update-manifest.ts`）→ 自分の `os`・`arch` の要素の `sha256` と `size`。あわせて、今の実行 file の sha256 を記録し、戻す先として使える事、空き、stage・bak と `/opt/bantou/bin` が同じ filesystem である事を確かめる。1 つでも通らなければ止めない。
+  3. stage に置き、実行 bit を付け、sha256 をもう一度確かめる（`staging`）。
+  4. center を止める（`stopping`）。ここから後の失敗は戻す。
+  5. 今の `/opt/bantou/bin/bantou-center` を bak へ rename し、stage の file を固定 path へ rename する（`replacing`）。
+  6. center を起こす（`starting`）。
+  7. 新しい版で応答する事を確かめる（`verifying`）→ `succeeded`。
+- 4 と 6 の止める・起こすの手段: Go 版 supervisord の Unix API を想定する。ただし未確認。repo を `supervisord|unix_http_server|supervisorctl|xmlrpc|RPC2` で検索して、この契約 file の 5 章以外に記述は無かった。socket の path、呼び出しの名前、権限、止めた後に supervisord が自動で起こし直すかどうかは、3 章の隔離環境の実物で確かめてから決める。
+- rollback: 8.5 と同じ判定にする。前の center が動き続けていれば何も変えない。そうでなければ、固定 path の file を退け、bak の file を戻し、sha256 が手順 2 で記録した値と同じ事を確かめ、起こして同じ確かめをする。戻せなければ `rollback_failed` と、手で戻す手順を log に書く。
+- 再起動時の復元（既存の script に無い部分。新規の案）:
+  - 手順 4 の前に、transaction の記録（前の版、前の file の sha256、bak の path、新しい版）を state dir へ一時 file からの rename で書く。
+  - 入れ替え役の起動時に、lock の持ち主が居らず、`status.json` が途中の state なら、前の run が止まったと見る。
+  - 止まった state が `downloading`・`checking`・`staging` なら、dl と stage を消して `failed` にする（center は触らない）。
+  - `stopping` より後なら、記録を使って rollback と同じ手順で前の版へ戻し、`rolled_back` か `rollback_failed` にする。新しい版のまま続行はしない。
+  - これを誰がいつ呼ぶか（unit の起動時か、次の `start` の前か）は未決定。
+
+### 8.7 受入試験（案。実物で確かめていない arch を成功として扱わない。3 章）
+
+隔離環境で、7.1 のテスト専用の fixture を使う。fixture の所在は未確認（6 章）。
+
+1. 正常: 新しい版へ入れ替わり、`succeeded`、固定 path の file の sha256 が manifest の値と同じ、center が新しい版で応答する。
+2. 署名が違う manifest: `failed`。center は止まらず、固定 path の file は変わらない。
+3. manifest の項目の不正（`version` が `X.Y.Z` でない、自分の `os`・`arch` の要素が無い、`sha256`・`size` の形が違う）: `failed`。center は止まらない。
+4. artifact の sha256 または size が manifest と違う: `failed`。center は止まらない。
+5. 新しくない版: 拒否 code `not_newer`（既存の `update.rs` の code）。
+6. 同時に 2 つ: 後の方は終了 code 3、拒否 code `busy`。先の方は影響を受けない。
+7. 止めた後の失敗（新しい版が起きない file を使う）: `rolling_back` → `rolled_back`。固定 path の file の sha256 が前の値に戻り、center が前の版で応答する。
+8. 戻せない場合（bak の file を消しておく）: `rollback_failed`。log に手で戻す手順が在る。
+9. 途中で止める（TERM）: 止める前なら `failed`、止めた後なら `rolled_back`。lock が残らない。
+10. 再起動時の復元: `staging` の途中と `replacing` の途中で入れ替え役を KILL し、次の起動で 8.6 の通りの最後の state になる。
+11. 持ち主が居ない lock: 残った lock が在っても、次の更新を始められる。
+12. socket: directory が 0700、op は `status`・`check`・`start` だけ、別の user から接続できない（7.4）。
+13. x64 と arm64 のそれぞれで 1 と 7 を行う。行っていない arch は「未実施」と記録する。
