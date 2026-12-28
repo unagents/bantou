@@ -47,8 +47,12 @@ export const queryTypeDefs = /* GraphQL */ `
     centerUpdate: CenterUpdate!
     """ プロジェクトのリポジトリの接続の一覧（center に付く。秘密の値は返さない）。 """
     repoConnections: [RepoConnection!]!
-    """ 接続で見えるリポジトリの一覧（Gitea は利用者の物と、入っている org の物）。接続が無い・接続し直しが要る・権限が足りない時は OPERATION_FAILED（extensions.repoCode = no_connection / needs_reauth / forbidden / failed）。 """
+    """ 接続で見えるリポジトリの一覧（Gitea は利用者の物と、入っている org の物。GitHub は接続の org の物）。接続が無い・接続し直しが要る・権限が足りない時は OPERATION_FAILED（extensions.repoCode = no_connection / needs_reauth / forbidden / failed）。 """
     repoConnectionRepos(connection: String!): [RemoteRepo!]!
+    """ GitHub の接続の流れ（startGithubConnect の flowId）の今の状態。authorized なら installation の候補を GitHub から読み直して返す（利用者がブラウザで org に app を入れた後、もう 1 度読めば出る）。流れが無い（期限切れ・取り消し・center の再起動）時は OPERATION_FAILED（extensions.repoCode = not_found）。 """
+    githubConnectStatus(flowId: String!): GithubConnectFlow!
+    """ 既に在る GitHub の接続（repoConnections の id）と同じ利用者で見える installation の候補。org を足す時に、新しいコード無しで使える（addGithubInstallations で足す）。その利用者の接続し直しが要る時は OPERATION_FAILED（repoCode = needs_reauth。startGithubConnect からやり直す）。 """
+    githubInstallations(connection: String!): GithubInstallations!
     """ 承認の台帳（追記の履歴から作った今の状態）。session・status で絞れる。 """
     approvals(session: String, status: [ApprovalStatus!]): [Approval!]!
   }

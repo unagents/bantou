@@ -10,7 +10,7 @@ import { AGENT_OPTION_MAX_LENGTH, MODEL_MAX_LENGTH, SESSION_NAME, repositoryChoi
 import { RepoError } from "../../project-repo/contract.js";
 import type { GraphqlContext } from "../context.js";
 import { AGENT_GONE, checkExecutable, isKind } from "../../named-agents.js";
-import { namedAgentView, repoFailed } from "./query.js";
+import { githubFlowView, githubInstallationIds, namedAgentView, repoFailed } from "./query.js";
 import { DefaultAgentError, DefaultModelError } from "../../named-agents.js";
 import { SessionModelError } from "../../session-model.js";
 import { modelForCreate, modelForUpdate } from "../../agent-model-input.js";
@@ -204,6 +204,32 @@ export const mutationResolvers: Record<string, Resolver> = {
       const str = (v: unknown): string => (typeof v === "string" ? v : "");
       const r = await services.repo.connectGitea({ baseUrl: str(args.baseUrl), username: str(args.username), password: str(args.password), ...(typeof args.otp === "string" && args.otp !== "" ? { otp: args.otp } : {}) });
       return { connection: r.connection, remainingToken: r.remainingToken ?? null, message: r.message ?? null };
+    } catch (e) {
+      throw repoFailed(e);
+    }
+  },
+  // GitHub の接続（#225）。device code は service の中だけに在る。この resolver は user code を log に出さない
+  startGithubConnect: async (_p, _a, { services }) => {
+    try {
+      if (!services.repo) throw new RepoError("failed", "リポジトリの接続を扱えない center");
+      return githubFlowView(await services.repo.github.startConnect());
+    } catch (e) {
+      throw repoFailed(e);
+    }
+  },
+  completeGithubConnect: async (_p, args, { services }) => {
+    try {
+      if (!services.repo) throw new RepoError("failed", "リポジトリの接続を扱えない center");
+      return await services.repo.github.completeConnect(String(args.flowId), githubInstallationIds(args.installationIds));
+    } catch (e) {
+      throw repoFailed(e);
+    }
+  },
+  cancelGithubConnect: (_p, args, { services }) => services.repo?.github.cancelConnect(String(args.flowId)) ?? false,
+  addGithubInstallations: async (_p, args, { services }) => {
+    try {
+      if (!services.repo) throw new RepoError("failed", "リポジトリの接続を扱えない center");
+      return await services.repo.github.addInstallations(String(args.connection), githubInstallationIds(args.installationIds));
     } catch (e) {
       throw repoFailed(e);
     }
