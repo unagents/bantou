@@ -20,7 +20,7 @@ const SIGNATURE_MAX = 64 * 1024;
 
 export type FetchLike = (
   url: string,
-  init: { headers: Record<string, string>; redirect: "follow"; signal: AbortSignal },
+  init: { headers: Record<string, string>; redirect: "manual"; signal: AbortSignal },
 ) => Promise<Response>;
 
 export interface FetchUpdateOptions {
@@ -63,19 +63,36 @@ export function createFetchUpdate(opts: FetchUpdateOptions): () => Promise<Linux
 
   /**
    * 200 の答えを開く。https 以外・200 以外・通信の失敗は投げる。
-   * redirect は追う（GitHub の release asset は別 host へ redirect される）。redirect 後の取得先は確かめない。
+   * redirect は 1 hop ずつ自分で追う（GitHub の release asset は別 host へ redirect される）。
+   * redirect 先は https だけを許し（host は制限しない）、5 回を超えたら投げる。
    * 中身は取得先に依らず、manifest の署名と、検証済み manifest の byte 数・sha256 で確かめる。
    */
   async function open(url: string, accept: string, limitMs: number): Promise<Response> {
     if (!url.startsWith("https://")) fail("取得先が https でない");
-    let res: Response;
-    try {
-      res = await doFetch(url, { headers: { "User-Agent": "bantou-center", Accept: accept }, redirect: "follow", signal: AbortSignal.timeout(limitMs) });
-    } catch {
-      fail("更新の取得先に通信できない");
+    const signal = AbortSignal.timeout(limitMs);
+    let at = url;
+    for (let hop = 0; ; hop++) {
+      let res: Response;
+      try {
+        res = await doFetch(at, { headers: { "User-Agent": "bantou-center", Accept: accept }, redirect: "manual", signal });
+      } catch {
+        fail("更新の取得先に通信できない");
+      }
+      if (res.status === 200) return res;
+      // 使わない答えの body は読まずに捨てる。
+      await res.body?.cancel().catch(() => {});
+      const to = [301, 302, 303, 307, 308].includes(res.status) ? res.headers.get("location") : null;
+      if (!to) fail(`更新の取得先の答えが HTTP ${res.status}`);
+      if (hop >= 5) fail("更新の取得先の redirect が多すぎる");
+      let next: URL;
+      try {
+        next = new URL(to, at);
+      } catch {
+        fail("更新の取得先の redirect 先が読めない");
+      }
+      if (next.protocol !== "https:") fail("更新の取得先の redirect 先が https でない");
+      at = next.href;
     }
-    if (res.status !== 200) fail(`更新の取得先の答えが HTTP ${res.status}`);
-    return res;
   }
 
   /** 答えの body を chunk ごとに渡す。max を超えたら投げる。 */

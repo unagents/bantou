@@ -2152,3 +2152,22 @@ Resume notes for the session developing bantou (compact / session switch).
 - 変えていない物: develop、PR の merge・Close、Actions、既存の稼働サービス、権限。
 - 残作業（未実施）: 隔離環境での受入試験 8.7、linux-arm64 の検証、`packages/center` の test 全体の実行、recover を誰がいつ呼ぶかの決定、独立レビュー（サブ実行 35985）の minor 3 件の扱いの確認。
 - 再開手順: 1) `wt3` で `git status --short` が空で、HEAD が remote の枝と同じ事を確かめる。2) `sam-http` の返答（minor 3 件の扱い、203 隔離検証の進め方）を check_messages で読む。3) 指示が無い作業は始めない。
+
+#### #204 追記 33（2026-12-28T23:15Z、独立レビュー minor 1〜3 の扱い。redirect 先を https に限定。この追記が最新）
+
+- 追記 32 とその補足の「minor 3 件の扱いの確認は未実施」「対応もしていない」は古い状態。最新は下記。対象枝は `feat/center-update-linux-204`、worktree は `.scratch/bpc-204-compose/wt3`（detached HEAD）。
+- 実施内容:
+  - minor 1（redirect 先の HTTP downgrade）: `packages/center/src/update-fetch.ts` の `open()` を `redirect: "manual"` にし、1 hop ずつ自分で追う形に変えた。301・302・303・307・308 で location がある時だけ進み、redirect 先は `new URL(to, at)` で解決して protocol が `https:` でなければ通信せずに投げる。redirect は 5 回まで追い、6 回目の redirect で投げる。host の制限は足していない。timeout の `AbortSignal` は全 hop で 1 つを共有する。使わない答えの body は `cancel` する。型 `FetchLike` の init は `redirect: "manual"` に変えた。
+  - minor 2（caller の版の gate）: 修正なし。`verifySignedManifest` の呼び手 2 か所（`update-fetch.ts`、`update-find.ts`）がどちらも `isVersion` で今の版を先に確かめていると読んだ。
+  - minor 3: 修正なし。対応済みと確認した（確認の中身はセッション履歴に在る。この追記には転記していない）。
+  - 契約文書: `docs/ops/update-contract.md` 8.9 の選び方 5 の「redirect 後の取得先は確かめない」を、上の挙動に合わせて書き換えた。追記の 1715・1722 行付近の「redirect: follow」「redirect 後の取得先を確かめる実装と test は足していない」は古い状態。
+- 変更ファイル: `packages/center/src/update-fetch.ts`、`packages/center/test/update-fetch.test.ts`（redirect の test を 7 件追加）、`docs/ops/update-contract.md`、`docs/handoff.md`。
+- 検証の結果（code と test の変更後、契約文書の書き換え前に実行）:
+  - `bun test test/update-fetch.test.ts`: 19 pass、0 fail。
+  - `bun test test/update*.test.ts`（7 file）: 80 pass、0 fail。
+  - `tsc --noEmit -p tsconfig.json`: exit 0、出力 0 byte。
+  - bun 1.3.13 の fetch で `redirect: "manual"` の答えが status 302、location が読める、body の cancel が通る事を、手元の localhost の server で確かめた。
+- 独立レビュー（サブ実行 37030、読み取りのみ、test は実行していない）: blocker・major 無し、minor 2 点（捨てる答えの body の cancel、test の不足）。2 点とも上の修正に含めた。修正後の再レビューはしていない。
+- 未実施・未検証: node の fetch での `redirect: "manual"` の挙動、実際の GitHub の release asset への取得、隔離環境での受入試験 8.7、linux-arm64 の検証、`packages/center` の test 全体の実行、recover を誰がいつ呼ぶかの決定。#204 は未達のままで、develop への merge と Close はしない（`sam-http` 2026-12-28T19:23Z の指示）。
+- この追記を含む 4 file を 1 つの commit にして同じ枝へ通常 push する。その成否はこの文書に書いていない（`git log origin/feat/center-update-linux-204 -n 2` と `git status --short` で確かめる）。
+- 再開手順: 1) `wt3` で `git status --short` が空で、HEAD が `origin/feat/center-update-linux-204` と同じ事を確かめる。違えば、上の 4 file だけが変更されている事を見てから commit し、`git push origin HEAD:refs/heads/feat/center-update-linux-204`（fast-forward のみ、force は使わない）。2) `sam-http` へ結果を報告し、返答を check_messages で読む。3) 指示が無い作業は始めない。

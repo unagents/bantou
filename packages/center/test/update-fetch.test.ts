@@ -278,3 +278,73 @@ test("取得先が https でない時は通信しない", async () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+/** 決まった答えを返す fetch で 1 回試し、投げた物と、取りに行った URL を返す。 */
+async function redirected(answer: (url: string) => Response): Promise<{ error: unknown; requested: string[] }> {
+  const root = mkdtempSync(join(tmpdir(), "update-fetch-"));
+  try {
+    const requested: string[] = [];
+    const find = createFetchUpdate({
+      pubkey: makeKey().pubkey,
+      dir: join(root, "incoming"),
+      os: "linux",
+      arch: "x64",
+      currentVersion: "0.1.0",
+      latestUrl: LATEST,
+      downloadPrefix: PREFIX,
+      fetch: async (url) => {
+        requested.push(url);
+        return answer(url);
+      },
+    });
+    let error: unknown = null;
+    try {
+      await find();
+    } catch (e) {
+      error = e;
+    }
+    return { error, requested };
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test("redirect 先が https でない時は、そこへ取りに行かない", async () => {
+  const o = await redirected(() => new Response(null, { status: 302, headers: { location: "http://downgrade.invalid/latest" } }));
+  assert.ok(o.error instanceof UpdateManifestError, `UpdateManifestError でない: ${String(o.error)}`);
+  assert.match((o.error as Error).message, /redirect 先が https でない/);
+  assert.deepEqual(o.requested, [LATEST]);
+});
+
+test("https への redirect は別 host でも追う", async () => {
+  const moved = "https://cdn.fixture.invalid/latest";
+  const o = await redirected((url) => (url === LATEST ? new Response(null, { status: 302, headers: { location: moved } }) : new Response("gone", { status: 404 })));
+  assert.ok(o.error instanceof UpdateManifestError, `UpdateManifestError でない: ${String(o.error)}`);
+  assert.match((o.error as Error).message, /HTTP 404/);
+  assert.deepEqual(o.requested, [LATEST, moved]);
+});
+
+for (const to of ["HTTP://downgrade.invalid/latest", "file:///etc/passwd", "data:text/plain,x"]) {
+  test(`redirect 先が ${to.split(":")[0]}: の時は、そこへ取りに行かない`, async () => {
+    const o = await redirected(() => new Response(null, { status: 307, headers: { location: to } }));
+    assert.ok(o.error instanceof UpdateManifestError, `UpdateManifestError でない: ${String(o.error)}`);
+    assert.match((o.error as Error).message, /redirect 先が https でない/);
+    assert.deepEqual(o.requested, [LATEST]);
+  });
+}
+
+test("redirect は 5 回まで追い、6 回目の redirect で止める", async () => {
+  let n = 0;
+  const o = await redirected(() => new Response("moved", { status: 302, headers: { location: `https://cdn.fixture.invalid/hop${++n}` } }));
+  assert.ok(o.error instanceof UpdateManifestError, `UpdateManifestError でない: ${String(o.error)}`);
+  assert.match((o.error as Error).message, /redirect が多すぎる/);
+  assert.equal(o.requested.length, 6);
+  assert.equal(o.requested[5], "https://cdn.fixture.invalid/hop5");
+});
+
+test("location の無い 3xx は追わずに失敗する", async () => {
+  const o = await redirected(() => new Response(null, { status: 302 }));
+  assert.ok(o.error instanceof UpdateManifestError, `UpdateManifestError でない: ${String(o.error)}`);
+  assert.match((o.error as Error).message, /HTTP 302/);
+  assert.deepEqual(o.requested, [LATEST]);
+});

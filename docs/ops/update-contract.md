@@ -274,7 +274,7 @@ export interface UpdateManifest {
 2. 署名を検証した manifest の `version` が、release の `tag_name` の版と同じ事を確かめる。
 3. manifest の `files[]` から、`os` が `linux` で `arch` が自分の arch の 1 件を選ぶ。その `filename` が `bantou-center-<版>-linux-<arch>` と同じ事を確かめる。
 4. `assets[]` から、名前がその `filename` と同じものを選ぶ。
-5. どの asset も、URL が `DOWNLOAD_PREFIX` で始まり、asset の名前で終わる事を確かめる。この確認は release の答えの URL に対するもの。取得は redirect を追い、redirect 後の取得先は確かめない（中身は署名と、検証済み manifest の byte 数・sha256 で確かめる）。
+5. どの asset も、URL が `DOWNLOAD_PREFIX` で始まり、asset の名前で終わる事を確かめる。この確認は release の答えの URL に対するもの。取得は redirect を 1 hop ずつ追い、redirect 先は https だけを許す（host は制限しない。https でない redirect 先へは通信せずに失敗し、redirect が 5 回を超えても失敗する）（中身は署名と、検証済み manifest の byte 数・sha256 で確かめる）。
 6. 1〜5 のどれかが満たされない場合と、検証 NG の場合は、更新しない。
 
 未確認・未実施:
