@@ -75,6 +75,9 @@ export const WEB_ALLOWED_MUTATIONS: readonly string[] = [
   "completeGithubConnect",
   "cancelGithubConnect",
   "addGithubInstallations",
+  // a local git's repository goes to a new remote one (project-repository.md 7): from the project settings, the same as the desktop.
+  // The center checks the session, the connection and the owner itself; no secret is carried
+  "publishSessionRepository",
 ];
 const allowed = new Set(WEB_ALLOWED_MUTATIONS);
 
