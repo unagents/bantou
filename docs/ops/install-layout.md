@@ -161,7 +161,7 @@ HOME と `.claude` を分けるので、次は Server と Center で別々に用
 | `packages/server/scripts/install-service.sh:103` | 既存 user の HOME が違うと止まる | 旧 HOME からの移行（`usermod -d` と dir の移動）を案内するか、移行の mode を足す |
 | `packages/server/scripts/service/bantou-server.service.in` | `@HOME@` の置換だけ。path の変更は不要 | 実機に在る `EnvironmentFile`（oauth-token.env）を雛形か drop-in の手順に入れるかを決める |
 | Center の Linux 用 unit・installer | #203 の branch（`feat/center-supervisord-203`）に、3 章の形の雛形（`packages/center/linux/bantou-center.service.in`・`supervisord.conf.in`）と `center-linux.sh` が在る。develop には無い。実機は人の HOME の user unit のまま | branch を入れる。Linux の state 排他と build の入口（PR #142）は別に要る。隔離環境（container）で確かめた範囲は `docs/ops/center-linux.md` の「確かめた事」に在る。実機、再起動をまたぐ自動起動、本物の center binary での試験と、実機の移行（同 4 節）は未実施 |
-| `packages/center/src/args.ts:4` | `--config` の既定が `~/.config/bantou/center.json` | 変更不要（unit で明示）。サービスモードで `--config` の省略を断るかは検討 |
+| `packages/center/src/args.ts:4` | `--config` の既定が `~/.config/bantou/center.json` | 変更不要（Center は `supervisord.conf` の `command` 行で `--config` を明示する）。サービスモードで `--config` の省略を断るかは検討 |
 | `packages/center/src/agents/claude/named.ts:15`、`agents/codex/adapter.ts:65` | `CLAUDE_CONFIG_DIR`・`CODEX_HOME` が無い時は HOME の下 | 変更不要。Center の雛形では `CLAUDE_CONFIG_DIR` を指定しない（3 章。今の Center の起動環境を保つ） |
 | `packages/center/src/service-mode.ts` | HOME と PATH の明示だけ検査 | HOME が人の HOME でない事までは見ない。検査を足すかは検討 |
 | `packages/center/src/center-update.ts:13`、`packages/center-app/scripts/update-center.sh:40-41` | `~/.local/share/bantou/center-update/` | Mac の bantou-center.app 用。Linux の更新は固定 path の binary の置き換え（`center-linux.sh place --replace yes`。手順は `docs/ops/center-linux.md` 3 節）。更新の入口の program は #204 |
