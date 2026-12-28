@@ -1552,7 +1552,7 @@ Resume notes for the session developing bantou (compact / session switch).
   4. 統合された後: `wt-204` を親の先頭へ合わせ、`380542bc` と `b11519ac` の内容を `wt-204` へ載せる（未追跡の `update-verify.ts` との重なりを先に確かめる）。`tsc` と `test/update-*.test.ts`・`test/version.test.ts` を流し、`bun scripts/build-linux.ts --arch all` の 1 回の出力で manifest 1 件と両 arch の公開鍵の埋め込みを確かめてから push する。
   5. 合成 worktree `wt`・`wt2` は、載せ終えたら `git worktree remove --force` で消す。
 
-### 追記 9: `--arch all` の 1 回の出力を clean な tree で確認（2026-12-28、追記 8 の後。この節が #204 の最新）
+### 追記 9: `--arch all` の 1 回の出力を clean な tree で確認（2026-12-28、追記 8 の後。古い状態。下の「追記 10」が #204 の最新）
 
 - 対象: 合成 worktree `.scratch/bpc-204-compose/wt2`（detached HEAD、手元 commit `b11519ac`、push していない）。#204 の枝 `feat/center-update-linux-204`（worktree `wt-204`、PR #218）の code と親の枝は、この追記でも変えていない。
 - 実施内容:
@@ -1576,3 +1576,19 @@ Resume notes for the session developing bantou (compact / session switch).
   - 追記 5・追記 7 の「未実施・未検証」の残りの項目。Issue #204 の終了条件は未達。
 - 阻害要因: #202 の PR 217 が親へ統合されていない（sam-http の指示 A により、それまで子 PR へ code を載せない）。
 - 再開の手順: 追記 8 の「再開の手順」1〜5 と同じ。4 の `bun scripts/build-linux.ts --arch all` は、`packages/center/node_modules/.bin` を PATH に足して流す。
+
+### 追記 10: 取得先の定数を `update_release.rs` と照合（2026-12-28、追記 9 の後。この節が #204 の最新）
+
+- 対象: 合成 worktree `.scratch/bpc-204-compose/wt2`（detached HEAD、手元 commit `b11519ac`、push していない）。読み取りだけで、code は変えていない。
+- 実施内容: `packages/center/src/update-fetch.ts` と `packages/center-app/src-tauri/src/update_release.rs` を grep で読み、取得先の定数の値を比べた。
+- 確認できた事実:
+  - `update-fetch.ts:14` の `LINUX_LATEST_URL` と `update_release.rs:11` の `LATEST_URL` は、どちらも `https://api.github.com/repos/unagents/bantou/releases/latest`。
+  - `update-fetch.ts:15` の `LINUX_DOWNLOAD_PREFIX` と `update_release.rs:13` の `DOWNLOAD_PREFIX` は、どちらも `https://github.com/unagents/bantou/releases/download/`。
+  - `update-fetch.ts:66` に、取得先が `https://` で始まらなければ失敗にする行が在る。
+- 追記 9 の「未実施・未検証」のうち、この追記で済んだ物: `LINUX_LATEST_URL`・`LINUX_DOWNLOAD_PREFIX` と `update_release.rs` の値の照合（定数の文字列の一致だけ）。
+- 未実施・未検証（残り）:
+  - asset 名の決め方・release の JSON の読み方が `update_release.rs` と揃っているかは比べていない。release の実物からの取得も未実施。
+  - 追記 9 の「未実施・未検証」の残りの項目すべて（`b11519ac`・`380542bc` が PR #218 に未収載、Linux 実機での実行、正本の鍵で署名した manifest の検証、center の test 全体の失敗の原因調査、`tsc` の件の扱い）。Issue #204 の終了条件は未達。
+  - center の test の失敗について分かっている事: 変更前の `65c74d23` でも、失敗した file だけを流すと同じ名前の test が失敗した（node 7 件、bun 4 fail・3 errors）。原因は調べていない。
+- 阻害要因: #202 の PR 217 が親へ統合されていない（sam-http の指示 A により、それまで子 PR へ code を載せない）。sam-http からの統合の連絡と `tsc` の件の方針を待っている。
+- 再開の手順: 追記 9 の「再開の手順」と同じ。
