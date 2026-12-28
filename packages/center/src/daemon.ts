@@ -29,7 +29,7 @@ import { findExecutable, isClaudeKind, resolveClaude, setClaudeCheck, claudeExec
 import { resolveSessionPath } from "./path-env.js";
 import { createCenterUpdate, workingSessionsOf } from "./center-update.js";
 import { centerName } from "./center-name.js";
-import { loadConfig, MIN_TOKEN_LEN } from "./config.js";
+import { loadConfig, loadConfigSync, MIN_TOKEN_LEN } from "./config.js";
 import { centerHostOf, coordinatorEntry, ensureCoordinatorState, startCoordinatorChild, type CoordinatorChild, type CoordinatorMcpState } from "./coordinator-mcp.js";
 import { SESSION_MCP_PATH, startHttpServer, type HttpHandle } from "./http.js";
 import { createConnectionsStore } from "./mcp-connections.js";
@@ -86,6 +86,7 @@ import { createSleepGate, sleepMessageText } from "./sleep-gate.js";
 import { createStandInBridge, wakeOnHeldPolicy } from "./stand-in-bridge.js";
 import { createNoticeStore } from "./notice-store.js";
 import { createResessioner } from "./resession.js";
+import { createMigrationTrigger } from "./project-repo/migrate.js";
 import { createRestartChecker } from "./restart-check.js";
 import { createCenterMemoryEvents } from "./memory-events.js";
 import { expandEnvRefs } from "./mcp-server-def.js";
@@ -330,7 +331,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   const convHub = createConversationHub({ budget: convBudget, observe: (session, e) => agentAuth.observe(session, e as { kind: string; at: number; code?: string; result?: string }) });
   const approvals = await createApprovals(join(stateDir, "approvals.jsonl"), log);
   // プロジェクトのリポジトリの接続（#226。台帳は状態 dir の repo-connections.json）
-  const repo = createRepoService({ stateDir, log });
+  // GitHub App の設定（config の github）は使うたびに読み直す（読めない時は起動時の値）
+  const repo = createRepoService({ stateDir, log, github: { app: () => { try { return loadConfigSync(configPath).github; } catch { return config.github; } } } });
   let approvalNotifier: ReturnType<typeof createApprovalNotifier> | undefined;
   const activityTracker = createSessionActivityTracker();
   // resession は後で作る。確認の入力は、リセッション待ちの時は送らない（呼ばれるのは hook の時なので、その時には作られている）
@@ -545,6 +547,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     // 代替の引継ぎの材料: hub に残っている直近の会話（止めた・眠った session の buffer も残っていれば使う）
     fallbackEvents: (name) => sessions.conversationOf?.(name)?.hub.page(name, { latest: true }, 40).events,
     dir: join(stateDir, "handoffs"),
+    sessionDir: (name) => (config.workspace ? join(config.workspace, name) : undefined),
     log,
   });
   // AgentEvent の配り先。配る順番は今までの onHook と同じ: 作業状態 → 最後の応答 → 外部記憶 → 承認の知らせ直し → リセッション
@@ -575,6 +578,9 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   agentEvents.subscribe((name, evs) => approvalNotifier?.onEvents(name, evs, startupInput.pending(name) || resession.pending(name)));
   // リセッション待ちの session の turn の終わりで再起動（応答は先に返る。実行は次の tick）
   agentEvents.subscribe((name, evs) => resession.onEvents(name, evs));
+  // 既存の session の移行（#228）: 用意済み（prepared）の動いている session に、手が空いた時（turn の終わり・待機中）に移行の依頼を入れる
+  const migrationTrigger = createMigrationTrigger({ state: (name) => infoOf(name)?.repositoryMigration?.state, request: (name, o) => resession.requestMigration(name, o), log });
+  agentEvents.subscribe((name, evs) => migrationTrigger.onEvents(name, evs));
   const remoteAgents = createRemoteAgents({ link, sessions, onSettled: (name) => events.publish({ reason: "changed", name }) });
   const remotes = createRemoteManager({
     link,

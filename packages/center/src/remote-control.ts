@@ -167,6 +167,8 @@ export interface RemoteControlSupervisor {
   setMemory(name: string, memory: MemorySetting | undefined): void;
   /** エージェントごとの設定（agentConfig。model など）を差し替える（次の起動から効く。動いている session は起動し直さない）。 */
   setAgentConfig?(name: string, agentConfig: Record<string, unknown> | undefined): void;
+  /** 起点（cap の cwd）を替える（次の起動から。undefined = project.path に戻す）。既存 session の移行（#228）が、起動し直す前に呼ぶ。 */
+  setCwd?(name: string, cwd: string | undefined): void;
   /** 動いていない登録のエージェントの種類と設定を替える（定義の削除の引き継ぎ。次の起動から効く）。 */
   setAgent?(name: string, agent: AgentId, agentConfig: Record<string, unknown> | undefined): void;
   /**
@@ -839,6 +841,12 @@ export function createRemoteControlSupervisor(opts: {
     get(name).agentConfig = agentConfig;
   };
 
+  const setCwd = (name: string, cwd: string | undefined): void => {
+    const e = get(name);
+    if (cwd) e.cwd = cwd;
+    else delete e.cwd;
+  };
+
   const setAgent = (name: string, agent: AgentId, agentConfig: Record<string, unknown> | undefined): void => {
     const e = get(name);
     if (agentOf(e.agent) !== agentOf(agent)) e.status.claude = exeOf(agent) as ResolvedClaude;
@@ -883,6 +891,7 @@ export function createRemoteControlSupervisor(opts: {
     setOutputStyle,
     setMemory,
     setAgentConfig,
+    setCwd,
     setAgent,
     conversationLaunch: resolveCapLaunchOptions,
     reapOrphans: (name) => reap(name),

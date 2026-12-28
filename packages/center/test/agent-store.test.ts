@@ -77,8 +77,9 @@ test("項目の無い保存は claude として読め、起こされ、保存は
   assert.equal(s.agent, "claude");
   assert.equal(s.capabilities?.label, "Claude");
   // 0.1.102: 印の無い保存は会話の道へ引き継ぐので、会話の印だけ書き足される（agent の項目は書かない）
+  // #228: repository の無い記録には、新しい配置への移行の用意の状態も一緒に書かれる（前の版は未知の項目として保持する）
   const after = JSON.parse(await raw("sessions.json")) as SavedSession[];
-  assert.deepEqual(after.map((r) => ({ ...r, conversationId: undefined })), [{ ...rec("old"), conversation: true, conversationId: undefined }]);
+  assert.deepEqual(after.map((r) => ({ ...r, conversationId: undefined })), [{ ...rec("old"), repositoryMigration: { state: "prepared" }, conversation: true, conversationId: undefined }]);
   assert.equal(after[0].agent, undefined);
 });
 

@@ -121,7 +121,7 @@ export function registerTools(
     );
   }
 
-  // -- プロジェクトのリポジトリの接続（#226）。接続の追加は password を受けるので道具にしない（道具の引数は呼んだ agent の会話の記録に残る）。GraphQL の connectGitea で行う --
+  // -- プロジェクトのリポジトリの接続（#226）。接続の追加は password を受けるので道具にしない（道具の引数は呼んだ agent の会話の記録に残る）。GraphQL の connectGitea で行う。GitHub の接続の追加（#225。device flow のコードを返す）も同じ理由で GraphQL の startGithubConnect だけ --
   if (deps.repo) {
     const repo = deps.repo;
     server.registerTool(
@@ -138,7 +138,7 @@ export function registerTools(
       {
         title: "接続で見えるリポジトリの一覧",
         description:
-          "接続（repo_connection_list の id）で見えるリポジトリの一覧を返す。件は { owner, name, private, defaultBranch（空のリポジトリは null）}。Gitea は利用者の物と、入っている org の物。接続が無い・接続し直しが要る・権限が足りない時は { error, code（no_connection / needs_reauth / forbidden / not_found / failed）} で断る",
+          "接続（repo_connection_list の id）で見えるリポジトリの一覧を返す。件は { owner, name, private, defaultBranch（空のリポジトリは null）}。Gitea は利用者の物と、入っている org の物。GitHub は接続の org の物。接続が無い・接続し直しが要る・権限が足りない時は { error, code（no_connection / needs_reauth / forbidden / not_found / failed）} で断る",
         inputSchema: { connection: z.string().min(1).max(100).describe("接続の id") },
       },
       ({ connection }) => repoGuard(async () => json(await repo.listRepos(connection))),
@@ -148,7 +148,7 @@ export function registerTools(
       {
         title: "リポジトリの接続を外す",
         description:
-          "接続（repo_connection_list の id）を center から外す。Gitea は Gitea の側の token も消す。返り値は { id, removed, remoteToken（deleted = 接続の先の token も消した / remains = 消せず残った / none = 消す token が無い）, tokenName?, message? }。remains の時は tokenName の token が接続の先に残っている（利用者が接続の先の設定の画面で消す）。その接続を使うプロジェクトの記録は変えない",
+          "接続（repo_connection_list の id）を center から外す。Gitea は Gitea の側の token も消す。返り値は { id, removed, remoteToken（deleted = 接続の先の token も消した / remains = 消せず残った / none = 消す token が無い）, tokenName?, message? }。remains の時は tokenName の token が接続の先に残っている（利用者が接続の先の設定の画面で消す）。GitHub は接続の先の承認を消せない: 同じ GitHub の利用者の接続が他に無ければ center の token を消して remains（tokenName は無い。message に GitHub の画面での取り消し方）、他に在れば none。その接続を使うプロジェクトの記録は変えない",
         inputSchema: { id: z.string().min(1).max(100).describe("接続の id") },
       },
       ({ id }) => repoGuard(async () => json(await repo.disconnect(id))),

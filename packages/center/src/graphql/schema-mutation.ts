@@ -78,7 +78,15 @@ export const mutationTypeDefs = /* GraphQL */ `
     publishSessionRepository(name: String!, connection: String!, owner: String!, repoName: String!, private: Boolean): Session!
     """ Gitea を接続する。URL と ID・パスワード（TOTP の account は otp に 6 桁のコード）で、center が bantou 用の access token を Gitea の API で直接作って保存する。password・otp は保存せず、log・応答に出さない。同じ設置・同じ利用者の接続が在れば、id を保って token を差し替え、前の token を Gitea の側から消す（消せなかった時は remainingToken にその名前。接続は成功）。接続できない時は理由の文つきの OPERATION_FAILED（extensions.repoCode = forbidden: ID・パスワード・コードの違い、security key・passkey の account、password での API の認証を止めた設置、SSO だけの account / failed: URL の誤り・届かない・Gitea でない・古い）。 """
     connectGitea(baseUrl: String!, username: String!, password: String!, otp: String): GiteaConnectResult!
-    """ リポジトリの接続を外す。Gitea は Gitea の側の token も消す（消せなかった時は remoteToken = remains と token の名前を返す。password は聞き直さない）。その接続を使うプロジェクトの記録は変えない。 """
+    """ GitHub の接続の追加を始める（GitHub App の device flow）。返った verificationUri を利用者が自分のブラウザ（center と別の機械でよい）で開き、userCode を入れる。center は裏で GitHub に問い合わせ続ける（device code は center の外へ出さない）。状態は githubConnectStatus で読む。流れは center の memory の中だけに在り（同時に 8 個まで。古い物から捨てる）、center を再起動すると消える。既に接続の在る利用者が承認し直すと、その利用者の接続は全部、同じ id のまま ok に戻る（org を選び直さなくてよい）。center に GitHub App が設定されていない（config の github.clientId・github.appSlug）時は OPERATION_FAILED（repoCode = failed）。エージェントが呼べる道具（MCP）には無い（コードを会話の記録に残さない）。 """
+    startGithubConnect: GithubConnectFlow!
+    """ 承認された流れ（state = authorized）で、選んだ installation を接続にする（1 接続 = 1 org）。既に接続の在る org は id を保って更新する。選んだ物を GitHub から読み直して確かめ、1 つでも受けられなければ何も保存しない（repoCode = forbidden: 個人の account・「選んだリポジトリだけ」の install・止められた install / not_found: installation が見えない）。token は承認した GitHub の利用者ごとに 1 組だけ保存し、その利用者の接続が共有する。 """
+    completeGithubConnect(flowId: String!, installationIds: [String!]!): [RepoConnection!]!
+    """ GitHub の接続の流れを捨てる（在れば true）。 """
+    cancelGithubConnect(flowId: String!): Boolean!
+    """ 既に在る GitHub の接続（repoConnections の id）と同じ利用者で、org を足す（githubInstallations の候補から選ぶ。新しいコードは要らない）。確かめ方・断り方は completeGithubConnect と同じ。 """
+    addGithubInstallations(connection: String!, installationIds: [String!]!): [RepoConnection!]!
+    """ リポジトリの接続を外す。Gitea は Gitea の側の token も消す（消せなかった時は remoteToken = remains と token の名前を返す。password は聞き直さない）。GitHub は、同じ GitHub の利用者の接続が他に無ければ center の token を消す（GitHub の側の承認は API で消せないので残る。message に、GitHub の画面での取り消し方）。その接続を使うプロジェクトの記録は変えない。 """
     disconnectRepoConnection(id: String!): RepoDisconnectResult!
     """ center-app に新しい版を調べさせる（ここだけ外へ通信する）。結果を返す。desktop の種類の鍵だけ（他は FORBIDDEN）。 """
     checkCenterUpdate: CenterUpdate!
