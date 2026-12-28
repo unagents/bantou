@@ -1379,3 +1379,26 @@ Resume notes for the session developing bantou (compact / session switch).
 - 試しの worktree と `.vmix` は片付けた。tag `v0.1.121` は origin にも在るので消していない。
 - 未実施: Linux での build と検査、smoke の残りの検査、merge の順序の決定、段 2〜4。
 - 再開の手順: PR #236 の次の comment を読む。smoke の式を直すか（別の Issue にするか）と、Linux での検査の流し方を決める。
+
+### 追記: Linux（203）での隔離受入と段 2 の地図（2026-12-28 23 時台 JST。上の追記より新しい。この節が最新）
+
+- 依頼: sam-http（#234 PR #236 f73f2f94 の Linux 隔離受入、Actions 禁止、検査を弱めない、子の作業を軽いモデルの清浄な session で並行）。
+- 203（`vagrant@192.168.1.203`、node 22.22.0・bun 1.3.9）の `~/bantou-234-accept` に、git bundle から base `ec270025`（`origin/develop`）と head `f73f2f94` を置き、同じ条件で流した。終わりに専用の dir を消し、自分が起こした process が残っていない事を確かめた。
+  - `bash .github/ci/check.sh server`: base・head とも完走。test 517 件で pass 516・fail 0・skip 1、build 通過。test の結果の行 509 行は base と head で全部同じ。
+  - `bash .github/smoke/run.sh server`: base・head とも artifact の段の「モデルの定義」で NG。`ok` / `NG` の行は同じ。既存の式の問題（`server-artifact.mjs` の 98〜101 行。成果物の側だけ空白を除き、空白を含む label と合わない）。直していない。その後の検査は流れていない。
+  - `npm run test:version-mix`: 完了できず。旧 Center（`v0.1.121`）の `bun.lock` が `@jai-tools/agent-sdk` を `npm.pkg.github.com` から取り、203 の vagrant に認証が無いので、旧 Center の `bun install` が終わらない。実物の認証は使わない前提なので止めた。
+- 203 でのつまずき（次に流す人の為）:
+  - `~/.bun/install/cache` は claudeAgent の所有で vagrant が書けない。`BUN_INSTALL_CACHE_DIR` と `BUN_TMPDIR` を専用の dir の中へ向ける。
+  - 固まった runner を `pgrep -f <専用 dir の名前>` で探しても当たらない（命令の文字列に path が無い）。`/proc/<pid>/cwd` が専用の dir の物を探す。上の追記を書いた時点では、1 回目の runner が止まったと読み違えていた（実際は同じ `bun install` で固まったまま生きていた）。
+- 子の作業（どれもこの session の中のサブエージェント。履歴を渡さず、読み取りだけ）:
+  - 子 1（Haiku 5.5、fail の分類）: base が通って head だけ落ちた項目は 0。smoke の NG の訳は「未確認」とした（label の空白に気付いていない。親が同じ式を流して確かめた結果を採る）。
+  - 子 2（Haiku 5.5、契約の差分）: 版・CLI・移した source 30 件の export 行・build の入力・他の package・旧 path の残りの 6 項目とも変化なし。
+  - 子 3（Haiku 5.5、受入の照合）: 数字はログと一致。満たしていない物は artifact smoke・version-mix の完走、merge の順序と責任者。Issue #234 の「test 41 ファイル」の記述が古いとの指摘を受け、Issue の本文を直した。
+- 段 2 の地図（Plan のサブエージェント、読み取りだけ。行は `packages/server/server/daemon/daemon.ts`）:
+  - `startDaemon`・`DaemonDeps`・`Daemon` を `daemon.ts` に残せば、外の import は変わらない。`DispatchDeps` の形を保てば、test は import の path だけの変更で済む。
+  - 9 step（1 step = 1 commit）: 1 `ignoreText` を `utils/text.ts` へ → 2 dispatcher を丸ごと `messenger/dispatcher.ts` へ → 3 `broker.ts` → 4 `lib/sender.ts`・`lib/launch-refusal.ts` → 5 残りの `lib/` と `commands/` の 10 file → 6 `client.ts` → 7 `outbound.ts` → 8 `inbound.ts` → 9 `daemon.ts` に messenger の package の import が無い事の確かめと文書。
+  - step 2 の後は 2 系統に分かれ、同じ file を触らない: A = step 4 → 5（`messenger/dispatcher.ts`・`commands/`・`lib/`）、B = step 3 → 6 → 7 → 8（`daemon.ts` と `messenger/{broker,client,outbound,inbound}.ts`）。系統の中は直列。
+  - 合意した配置に収まらない物（着手の前に置き場の判断が要る）: `brokerUrl`（59-62。使うのは mcp の URL だけ）、`describeMessage`（65-83。order ごとの switch）、`newWorkerId`（86）、`firstLine`（308-312）、同時実行数の書き込み（409-421）、`queue.stop` の包み（498-502）、centers の set / forget の包み（507-523）、起動時の回復（532-631）と `waitSettling`（732-747）。
+  - 純粋な移動にならない所: launch の不正な選択の断り（142-147）は parse と「指示受信」の log より前に走るので、`commands/launch.ts` へ入れると順序と log が変わる。送信の 5 経路（432・444-448・456-460・487-489・525-527）は、停止中の扱い・meta・戻り値・再接続の検出に入るかが違うので、1 つの helper にまとめない。`client.send` の包み（655）は同じ object への代入のまま保つ。`client` の操作は停止の順序に挟まるので、`unsetProtocol` と `close` を別に出す。
+- 未実施: artifact smoke の式の直しとその後の検査の完走、version-mix の Linux での完走、merge の順序と責任者の決定、段 2〜4。
+- 再開の手順: PR #236 の comment（Linux の結果は 2 つ目の担当の comment）への sam の返事を読む。段 2 は、上の「配置に収まらない物」の置き場を決めてから、step 1・2 を始める。
