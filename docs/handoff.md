@@ -1492,3 +1492,31 @@ Resume notes for the session developing bantou (compact / session switch).
   - 動きの差: GET は module が 405 を返す（今は SDK が処理する）。残りの項目は確認中。
 - 未実施: 段 3 の実装（判断 2 点が要る: 元の file に再 export を残すか、`failed` の置き場）、段 4（前提の 2 つ目が成り立たないので、判断が要る）、配布。
 - 再開の手順: `wt-server-layers-234-s2` で `git log --oneline 16051429..HEAD` を見る。段 3・4 は sam の判断の後。統合の前に 203 で全面の回帰を 1 回流す。
+
+### 追記: 段 3 の実装、段 4 の見送り、release の候補（0.15.7）の作成と検査（2026-12-29 08 時台 JST。上の追記より新しい。この節が最新）
+
+- 判断（sam-http の直接の message）:
+  - 段 4 は見送り（A1）。`/mcp` は今の自前の実装のまま。`@nuxtjs/mcp-toolkit` 0.24.3 へ載せ替えると、止められない route（`/mcp/deeplink`・`/mcp/badge.svg`・`/.well-known/*`）が増え、GET `/mcp`・header の無い時の `tools/list`・`initialize` の応答が変わる為。
+  - 段 3 は、元の file に再 export を残さない（B1）。`failed` は共有して重複させない（C1）。
+  - 配布の候補は、正式の 0.15.6（`c0c33ae1`、`origin/release/server-0.15.4`）を基点に、段 1〜3 の差分だけを専用の枝へ載せ直す（D2）。develop の側の 35 commit の一括の取り込みと、既存の Auto の SDK・mode の退行は禁止。develop の上の枝は保全する。
+  - 203 の受入は `/opt/bantou` の外の非 root の隔離で行う（E）。正規の unit の切り替えは、既存の権限の拒否を迂回しない。
+  - publish は、`next` の経路の実証と別の host へ影響が無い事の確かめまで保留。`latest` は変えない。
+- 段 3（この branch の `3f603868`）: `packages/server/shared/` に 7 file（`types/config.ts`・`types/worker.ts`・`types/report.ts`・`utils/defaults.ts`・`utils/validators.ts`・`utils/worker-schema.ts`・`utils/redact.ts`）。使う側は source 12 file・test 22 file の import を相対の path で書き換え。`#shared` の alias は使っていない。子（Claude Haiku の指定、履歴なし、別 worktree `wt-server-layers-234-s3`）が実装し、親が diff を読んで typecheck・全件 test（517 件、fail 0）・build を通してから取り込んだ。段 2 の独立の review の指摘（未使用の import）は `26fff3bd` で直した。
+- この branch（develop の上。head は code が `26fff3bd`）の確かめ: 段 2 の時点の木（`7e7e387c`）は Linux 203 で `check.sh server` 完走（517 件、fail 0、build）・smoke 71/71・壊し方 3 件は exit 1・version-mix 11/11。段 3 を含む木は Mac の全件 test と build だけ。
+- release の候補の枝: `release/server-layers-234`（基点 `c0c33ae1`、head `63e8dfca`、push 済み。worktree `wt-server-layers-234-rel`）。
+  - 段 1〜3 の code の commit 13 個を cherry-pick。handoff の commit は載せていない（`docs/handoff.md` は release の側のまま）。衝突は最初の 1 個の 2 件（`docs/handoff.md` は release の側、`agents-jai.test.ts` は release の側の中身を保って置き場と path だけ直した）。
+  - `packages/server` と `.github/smoke` について、この branch（`26fff3bd`）との差は `package.json` の版と `agents-jai.test.ts`（release の側の中身）だけ。
+  - 版は 0.15.7（`63e8dfca`。`packages/server/package.json` と `bun.lock`）。未使用である事は、registry（2026-12-29 08:10 JST。versions は 0.15.0・0.15.1・0.15.2・0.15.5・0.15.6、dist-tags は latest 0.15.1・next 0.15.6）と origin の全 branch で確かめた。
+- release の候補の検査:
+  - Mac（sandbox の外）: server・center の typecheck 通過。server の全件 test は 518 件で pass 516・fail 0・skip 2。center の該当 test 5 本は 82 件 pass。
+  - Linux 203（`/home/vagrant` の下の専用の dir、非 root、`/opt/bantou` の外。node 22.22.0、bun 1.3.9、version-mix は npm の bun 1.4.2。基点は `c0c33ae1` に smoke の直し 2 件を手元だけで当てた物）:
+    - `check.sh server`: 基点・候補とも完走。test 518 件で pass 517・fail 0・skip 1、build 通過。test の結果の行 510 行は基点と候補で同じ。
+    - artifact smoke: 基点・候補とも exit 0、`ok` 71・`NG` 0。違う行は所要の時間の表示の 1 行だけ。smoke は pack した tgz を専用の dir に展開し、既定でない port・loopback で launcher・supervisor・server を起こして、能力の通知・起動の依頼・停止と起こし直し・SIGTERM まで見るので、隔離での起動の受入を兼ねる。
+    - 壊し方 3 件（候補）: `drop-model`・`protocol-version`・`double-failure` とも exit 1。
+    - version-mix: 基点・候補とも 11 件中 11。
+  - 候補の pack: `bantou-0.15.7.tgz`、sha256 `c1e90af5499a978505462b2d45ff1d35692eab44ac6dd95b52a2e329ae3078e6`（203 で作り、手元の `/tmp/claude-501/b234/l203g/` に写した。203 の専用の dir は消した）。中身は 544 file（`bin`・`.output`・`protocol`・`package.json`・`README.md`）。JAI の SDK の file は入っていない。`shared/` の code は `.output/server/chunks/nitro/nitro.mjs` に束ねられている。`--version` は 0.15.7。
+  - 独立の review（Claude Haiku の指定、履歴なし、読み取りだけ）: 「承認できる」。develop の物の混入なし（変更は 136 path、全部が想定の範囲）。`packages/agent-bridge/src` と `scripts/jai/sdk.lock.json`（0.10.4）は `c0c33ae1` と同じ。段 3 は元の 5 file から消えた 203 行のうち 202 行が `shared/` に同じ内容で在り、残りは `export const failed` だけ。軽い指摘（直していない）: `packages/server/bin/bantou.mjs:51` の comment が `server/config/config.ts` を指す（`NAME_PREFIX_PATTERN` は `shared/utils/defaults.ts` へ移った）、`packages/agent-bridge/docs/bantou-agent-interface.md:569` の行番号が古い。
+- 配布について読み取りで確かめた事: 自己更新は `bantou@latest` だけを見る（`server/daemon/update.ts` 54-56・168 行）。`next` で出しても `latest` を追う host は上がらない。版を固定した host も、`latest` が固定の版より新しくなれば上がる。`packages/desktop/scripts/release.sh` 258-260 行の `npm publish` には `--tag` が無く、既定で `latest` に出る。203 の本番の `bantou-server.service` は `/opt/bantou/server/.local/opt/bantou-pkg/0.15.5/package/bin/bantou.mjs` を node で直接起こしていて（2026-12-29 08:10 JST に読み取り）、npm へ出すだけでは変わらない。
+- していない事: publish、PR #236 の merge、`/opt/bantou`・正規の unit・user bantou の物への操作。
+- 残り: publish の実行者と経路の決定（この session は npm の資格を持たず、確かめてもいない）、203 の正規の unit の切り替えの実行者、候補の軽い指摘 2 件の扱い、develop への統合（Kuroco・Center と合わせた 1 回）。
+- 再開の手順: release の候補は `wt-server-layers-234-rel`（`63e8dfca`）。develop の上の作業は `wt-server-layers-234-s2`。sam の判断を読む。
