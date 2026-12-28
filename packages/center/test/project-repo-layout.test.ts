@@ -177,15 +177,22 @@ test("cloneInto: 認証の値は git の process にだけ渡り、repo の設�
     // 渡った env を記録してから本物の git を呼ぶ
     const seen = join(t.root, "seen.log");
     const spy = join(t.root, "spy-git");
-    writeFileSync(spy, `#!/bin/sh\nprintf '%s|%s\\n' "$BANTOU_TEST_SECRET" "$*" >> "${seen}"\nexec git "$@"\n`, { mode: 0o755 });
+    writeFileSync(spy, `#!/bin/sh\nprintf '%s|%s|%s\\n' "$BANTOU_TEST_SECRET" "$GIT_CONFIG_COUNT:$GIT_CONFIG_KEY_0=$GIT_CONFIG_VALUE_0" "$*" >> "${seen}"\nexec git "$@"\n`, { mode: 0o755 });
     const auth = authOf(remote, { BANTOU_TEST_SECRET: secret });
     await createRepoLayout({ git: spy }).cloneInto(t.project, auth);
     assert.equal(auth.disposed, 1);
-    const calls = readFileSync(seen, "utf8").trim().split("\n").map((l) => ({ secret: l.slice(0, l.indexOf("|")), args: l.slice(l.indexOf("|") + 1) }));
+    const calls = readFileSync(seen, "utf8").trim().split("\n").map((l) => {
+      const [secret, cfg, ...rest] = l.split("|");
+      return { secret, cfg, args: rest.join("|") };
+    });
     // 取得（clone・fetch）にだけ渡る。host の credential helper は外してある
     const withSecret = calls.filter((c) => c.secret === secret);
-    assert.deepEqual(withSecret.map((c) => (/ clone /.test(c.args) ? "clone" : / fetch /.test(c.args) ? "fetch" : c.args)), ["clone", "fetch"]);
-    for (const c of withSecret) assert.match(c.args, /^-c credential\.helper= /);
+    assert.deepEqual(withSecret.map((c) => (/(^| )clone /.test(c.args) ? "clone" : /(^| )fetch /.test(c.args) ? "fetch" : c.args)), ["clone", "fetch"]);
+    // 外し方は環境変数（GitAuth.env が GIT_CONFIG_COUNT を持たない時だけ、ここで空の credential.helper を足す）。`-c` は使わない（provider が環境変数で足した helper まで消すため）
+    for (const c of withSecret) {
+      assert.equal(c.cfg, "1:credential.helper=");
+      assert.doesNotMatch(c.args, /credential\.helper/);
+    }
     // 引数にも出ない
     for (const c of calls) assert.ok(!c.args.includes(secret));
     // repo/ の下のどの file にも残らない

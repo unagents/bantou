@@ -9,8 +9,10 @@
  * - git 2.36 で動く形にする（`git worktree add --orphan`・`git init --initial-branch` を使わない）。
  * - 空の最初の commit の作者は、その commit の時だけ環境変数で渡す。repo の設定に user.name / user.email を書かない
  *   （cap が後で作る commit の作者は、host の git の設定のまま）。
- * - 取得・fetch は `-c credential.helper=` で host の credential helper を外して走らせる
- *   （bantou の認証情報が host の keychain 等に残り、cap がそのまま使える形になるのを避ける）。認証は GitAuth.env だけで渡す。
+ * - 取得・fetch は host の credential helper を外して走らせる（bantou の認証情報が host の keychain 等に残り、cap がそのまま使える形になるのを避ける）。
+ *   外すのは GitAuth.env の側（provider が `GIT_CONFIG_COUNT` の先頭に空の `credential.helper` を置く）。ここで `-c credential.helper=` を足してはならない:
+ *   git は環境変数の設定の後に `-c` を読むので、provider が環境変数で足した helper まで消える（git 2.36.1 で実測）。
+ *   GitAuth.env が `GIT_CONFIG_COUNT` を持たない時（認証の要らない先）だけ、ここで環境変数に空の `credential.helper` を足す。
  * - repo/ は自分で作った時だけ消す（既に在った repo/ には触らない）。
  */
 import { execFile } from "node:child_process";
@@ -190,12 +192,12 @@ export function createRepoLayout(opts: RepoLayoutOptions = {}): RepoLayoutTools 
       try {
         await build(projectPath, async (repo) => {
           // host の credential helper を外す（上の「決め」）。認証は auth.env だけ
-          const noHelper = ["-c", "credential.helper="];
-          await git(repo, [...noHelper, "clone", "--quiet", "--bare", auth.url, BARE_DIR], auth.env);
+          const env = auth.env.GIT_CONFIG_COUNT === undefined ? { ...auth.env, GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "credential.helper", GIT_CONFIG_VALUE_0: "" } : auth.env;
+          await git(repo, ["clone", "--quiet", "--bare", auth.url, BARE_DIR], env);
           // bare の clone は remote 追跡の refspec を持たないので足す。remote の URL は auth.url（秘密の値を含まない）のまま
           await git(repo, bare("config", "remote.origin.url", auth.url));
           await git(repo, bare("config", "remote.origin.fetch", FETCH_REFSPEC));
-          await git(repo, [...noHelper, ...bare("fetch", "--quiet", "origin")], auth.env);
+          await git(repo, bare("fetch", "--quiet", "origin"), env);
           const heads = (await git(repo, bare("for-each-ref", "--format=%(refname)", "refs/heads"))).split("\n").filter(Boolean);
           if (heads.length === 0) {
             // 空のリポジトリ: main に空の最初の commit を作る
