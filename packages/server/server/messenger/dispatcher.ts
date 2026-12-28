@@ -1,13 +1,9 @@
-import { randomBytes, randomUUID } from "node:crypto";
 import type { InboundMessage } from "@unagents/messenger-client";
 import {
   MESSENGER_PROTOCOL,
-  PROTOCOL_NAME,
-  SERVER_VERSION_PATTERN,
   parseServerMessage,
   isCenterEndpoint,
   parseLaunch,
-  checkAgentSelection,
   type CenterEndpoint,
   type WorkerCapabilities,
   type MaxParallelState,
@@ -15,14 +11,24 @@ import {
 } from "@agent-hand/bantou-protocol";
 import { describeCenter } from "../stores/centers";
 import type { CatalogSync } from "../catalog/catalog-sync";
-import { DEFAULT_MAX_PARALLEL, isValidMaxParallel, MAX_PARALLEL_LIMIT } from "../config/config";
 import { redactUrl } from "../utils/log";
-import { isValidCapName, workerDir } from "../utils/paths";
 import { ignoreText } from "../utils/text";
-import { replyPrompt } from "../worker/prompts";
 import type { Job, WorkQueue } from "../worker/queue";
-import { stateStore } from "../stores/state";
-import { resumeInput, type WorkerRunInput } from "../worker/worker";
+import type { WorkerRunInput } from "../worker/worker";
+import { deriveSender } from "./lib/sender";
+import { rejectLaunch } from "./lib/launch-refusal";
+import { launch } from "./commands/launch";
+import { stop } from "./commands/stop";
+import { answer } from "./commands/answer";
+import { approve } from "./commands/approve";
+import { reject } from "./commands/reject";
+import { centerInfo } from "./commands/center-info";
+import { catalogSync } from "./commands/catalog-sync";
+import { catalogResponse } from "./commands/catalog-response";
+import { serverInfo } from "./commands/server-info";
+import { maxParallel } from "./commands/max-parallel";
+
+export { newWorkerId } from "./commands/launch";
 
 /** 受信 message の meta の扱い。bantou = bantou protocol、legacy = meta 無し、other = 他 protocol。 */
 export function classifyMeta(meta: { protocol?: unknown; version?: unknown } | null | undefined): "bantou" | "legacy" | "other" {
@@ -50,9 +56,6 @@ export function describeMessage(msg: ServerMessage): string {
       return "";
   }
 }
-
-/** worker の id（worker の dir の名前）。 */
-export const newWorkerId = (): string => `w-${randomBytes(5).toString("hex")}`;
 
 export interface DispatchDeps {
   workspace: string;
@@ -95,14 +98,10 @@ export interface Dispatcher {
 
 /** center → server の message を処理する。server は断らない（空きが無ければ queue で待たせる）。 */
 export function createDispatcher(d: DispatchDeps): Dispatcher {
-  const rejectLaunch = async (parentId: string, reason: string, detail: string): Promise<void> => {
-    // parent-id が cap の名前として読める時だけ送る。読めなければ log だけ
-    if (!isValidCapName(parentId) || d.sendToCap === undefined) { d.log(`断りの送り先（parent-id）が読めない: reason=${reason}`); return; }
-    await d.sendToCap(parentId, { status: "failed", content: `worker を起こさなかった: ${detail}` }).catch((e: unknown) => d.log(`断りの report を送れない: ${e instanceof Error ? e.message : String(e)}`));
-  };
   const handle: Dispatcher["handle"] = async (m) => {
     if (m.mode === "ping") return;
-    const from = `${m.from_name}(${m.from_id})`;
+    const ctx = deriveSender(m);
+    const { from } = ctx;
     if (classifyMeta(m.meta) === "other") {
       d.log(`無視(他 protocol): from=${from} protocol=${String(m.meta?.protocol)}`);
       return;
@@ -111,7 +110,7 @@ export function createDispatcher(d: DispatchDeps): Dispatcher {
     const cl = parseLaunch(m.text);
     if (cl.kind === "invalid-selection") {
       d.log(`launch を断る（agentSelection が不正）: from=${from} reason=${cl.reason}`);
-      await rejectLaunch(cl.parentId, cl.reason, `agentSelection が不正（${cl.reason}）`);
+      await rejectLaunch(d, cl.parentId, cl.reason, `agentSelection が不正（${cl.reason}）`);
       return;
     }
     const msg = parseServerMessage(m.text);
@@ -120,143 +119,37 @@ export function createDispatcher(d: DispatchDeps): Dispatcher {
       return;
     }
     d.log(`指示受信: ${msg.callType}/${msg.order} from=${from} ${describeMessage(msg)}`.trimEnd());
-    const sender = m.from_name || m.from_id;
-    // center の居場所の覚えの鍵は、送り主の名前だけ（名前が空の送り主の id は登録し直しで変わるので、覚えない）
-    const centerName = m.from_name ? m.from_name : undefined;
     switch (msg.order) {
-      case "launch": {
-        // parent-id は cap の path の名前になる。英数字・_・- だけでない物は launch として扱わない（形に合わない物と同じく無視する。center の覚えも変えない）
-        if (!isValidCapName(msg["parent-id"])) {
-          d.log(`無視(parent-id が cap の名前の形でない): from=${from} parent-id=${ignoreText(msg["parent-id"])}`);
-          return;
-        }
-        // 2.5.0: agentSelection は自分の今の能力で確かめ、知らない plugin / model は待ちに入れる前に断る（別のモデルには替えない）。能力に載せた後で使えなくなった物は起動の時点で断る
-        const sel = msg.agentSelection;
-        if (sel !== undefined) {
-          const chk = d.capabilities === undefined ? ({ ok: false, reason: "unsupported-server" } as const) : checkAgentSelection(d.capabilities(), sel);
-          if (!chk.ok) {
-            const reason = chk.reason === "unsupported-server" ? "unavailable-plugin" : chk.reason;
-            d.log(`launch を断る（agentSelection が今の能力に無い）: from=${from} reason=${reason} plugin=${sel.pluginId}`);
-            await rejectLaunch(msg["parent-id"], reason, `agentSelection を受けられない（${reason}）: plugin=${sel.pluginId} model=${sel.modelId}`);
-            return;
-          }
-        }
-        const workerId = newWorkerId();
-        // center の居場所: launch に `center` が在れば覚えを置き換える。無ければ旧い center（2.0.0）なので覚えを消し、ws 1 個で動く。
-        // 形が崩れた `center` は launch を捨てない: log を出して `center` 無しとして扱う（必須の ws で動かす。覚えも、center の無い launch と同じく消す）。
-        // 名前の無い送り主（centerName が無い）の `center` は覚えない（消えない項目を溜めない）。launch は ws・その launch の center で動かす
-        const center = isCenterEndpoint(msg.center) ? msg.center : undefined;
-        if (msg.center !== undefined && center === undefined) d.log(`launch の center の形が不正（center 無しとして扱い、ws で動かす）: from=${from} parent-id=${msg["parent-id"]}`);
-        if (centerName !== undefined) {
-          if (center !== undefined) d.centers?.set(centerName, center);
-          else d.centers?.forget(centerName);
-        }
-        const input: WorkerRunInput = {
-          workerId,
-          dir: workerDir(d.workspace, msg["parent-id"], workerId),
-          parentId: msg["parent-id"],
-          ws: msg.ws,
-          ...(centerName !== undefined ? { centerName } : {}),
-          ...(center !== undefined ? { center } : {}),
-          ...(msg.schema !== undefined ? { schema: msg.schema } : {}),
-          ...(msg.model !== undefined ? { model: msg.model } : {}),
-          ...(msg.workerArgs !== undefined ? { workerArgs: msg.workerArgs } : {}),
-          ...(sel !== undefined ? { agentSelection: { version: 1 as const, pluginId: sel.pluginId, modelId: sel.modelId, agentOptions: {} } } : {}),
-          mode: "new",
-          sessionId: randomUUID(),
-          prompt: msg.prompt,
-        };
-        d.queue.submit(d.makeJob(input, "launch", () => {}));
+      case "launch":
+        await launch(d, msg, ctx);
         return;
-      }
-      case "stop": {
-        const r = d.queue.stop(msg["parent-id"]);
-        d.log(`停止: parent-id=${msg["parent-id"]} running=${r.running} queued=${r.queued}`);
+      case "stop":
+        await stop(d, msg);
         return;
-      }
       case "answer":
+        await answer(d, msg, ctx);
+        return;
       case "approve":
-      case "reject": {
-        const sessionId = msg["session-id"];
-        // 全部の cap の state.json から探す（旧い workers/ の worker は見ない）
-        const found = await stateStore(d.workspace, d.log).findBySession(sessionId);
-        if (!found) {
-          d.log(`無視(session-id の worker が無い): session-id=${sessionId}`);
-          return;
-        }
-        const input = resumeInput(found, replyPrompt(msg.order, msg.order === "answer" ? msg.content : undefined), centerName);
-        d.queue.submit(d.makeJob(input, "reply", () => {}));
+        await approve(d, msg, ctx);
         return;
-      }
-      case "center-info": {
-        // center の居場所の知らせ（center の起動時・address の変化・聞き直しの答え）。動いている worker の tracker は次の繋ぎ直しから新しい候補を使う。答えない
-        if (centerName !== undefined) {
-          d.centers?.set(centerName, msg.center);
-          void d.catalog?.queryCenter(centerName, "center-info（Center の再接続）").catch((e: unknown) => d.log(`カタログの照会でエラー: ${e instanceof Error ? e.message : String(e)}`));
-        } else d.log(`center-info を覚えない（送り主の名前が無い）: from=${from}`);
+      case "reject":
+        await reject(d, msg, ctx);
         return;
-      }
-      case "catalog-sync": {
-        if (centerName === undefined || d.catalog === undefined) {
-          d.log(`catalog-sync を受けない: from=${from}`);
-          return;
-        }
-        await d.catalog.onNotice(centerName, msg);
+      case "center-info":
+        await centerInfo(d, msg, ctx);
         return;
-      }
-      case "catalog-response": {
-        if (centerName === undefined || d.catalog === undefined) {
-          d.log(`catalog-response を受けない: from=${from}`);
-          return;
-        }
-        await d.catalog.onResponse(centerName, msg);
+      case "catalog-sync":
+        await catalogSync(d, msg, ctx);
         return;
-      }
-      case "server-info": {
-        if (!SERVER_VERSION_PATTERN.test(d.serverVersion)) {
-          d.log(`server-info に答えられない（版が x.y.z でない）: ${d.serverVersion}`);
-          return;
-        }
-        const body = {
-          protocol: PROTOCOL_NAME,
-          callType: "status",
-          order: "server-info",
-          version: d.serverVersion,
-          ...(d.maxParallel !== undefined ? { maxParallel: d.maxParallel.state() } : {}),
-          ...(d.capabilities !== undefined ? { workerCapabilities: d.capabilities() } : {}),
-        };
-        try {
-          await d.replyToSender(sender, JSON.stringify(body));
-          d.log(`返信: to=${sender} server-info version=${d.serverVersion}`);
-        } catch (e) {
-          d.log(`返信失敗: to=${sender} ${e instanceof Error ? e.message : String(e)}`);
-        }
+      case "catalog-response":
+        await catalogResponse(d, msg, ctx);
         return;
-      }
-      case "max-parallel": {
-        const value: unknown = msg.maxParallel;
-        let reply: Record<string, unknown>;
-        const base = { protocol: PROTOCOL_NAME, callType: "invoke", order: "max-parallel", requestId: msg.requestId };
-        if (d.maxParallel === undefined) {
-          reply = { ...base, ok: false, error: "この server は同時実行数を変えられない", maxParallel: { setting: null, default: DEFAULT_MAX_PARALLEL, effective: DEFAULT_MAX_PARALLEL } };
-        } else if (value !== null && !isValidMaxParallel(value)) {
-          reply = { ...base, ok: false, error: `maxParallel は 1〜${MAX_PARALLEL_LIMIT} の整数か null: ${ignoreText(JSON.stringify(value) ?? String(value)).slice(0, 40)}`, maxParallel: d.maxParallel.state() };
-        } else {
-          try {
-            const state = await d.maxParallel.set(value);
-            reply = { ...base, ok: true, maxParallel: state };
-          } catch (e) {
-            reply = { ...base, ok: false, error: `config.json を書けない: ${e instanceof Error ? e.message : String(e)}`, maxParallel: d.maxParallel.state() };
-          }
-        }
-        d.log(`同時実行数の指示: from=${from} requestId=${ignoreText(msg.requestId).slice(0, 64)} ${reply.ok === true ? "ok" : `error=${String(reply.error)}`} ${JSON.stringify(reply.maxParallel)}`);
-        try {
-          await d.replyToSender(sender, JSON.stringify(reply));
-        } catch (e) {
-          d.log(`返信失敗: to=${sender} ${e instanceof Error ? e.message : String(e)}`);
-        }
+      case "server-info":
+        await serverInfo(d, msg, ctx);
         return;
-      }
+      case "max-parallel":
+        await maxParallel(d, msg, ctx);
+        return;
     }
   };
   return { handle };
