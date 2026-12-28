@@ -1357,3 +1357,11 @@ Resume notes for the session developing bantou (compact / session switch).
 2. 旧 path の文中の記述を直すかの方針を決める。
 3. commit し、`bash .github/ci/check.sh server` と center の該当 test を流す。
 4. `develop` 宛の PR を作る。段 2 は Issue #234 の配置に沿って `server/daemon/daemon.ts` の分解から始める。
+
+### 追記: commit・push・PR #236・レビュー依頼（2026-12-28 21 時台 JST。上の #234 の節より新しい。この節が最新）
+
+- 上の節の「commit・push・PR は未実施」は古い。段 1 は commit 3e18743a として `refactor/server-layers-234` に入れ、origin へ push し、`develop` 宛の PR #236 を作った。
+- `bash .github/ci/check.sh server`（commit 3e18743a）: typecheck は通り、test は 517 件で pass 515・fail 0・skip 2。script は「流れた test が 0 件」で止まり、build の段まで進まなかった。手元の node が 24.16.0 で、script が数える `# tests N` の行が出ない為（`docs/ops/ci.md` の前提は node 22）。node 22 での流し直しは未実施。
+- agent-messenger で `sam` にレビューを依頼した（見てほしい点: ディレクトリの割り方、open な PR の branch 5 本との衝突の扱い、文中の旧い path の記述をこの PR で直すか）。返事は未着。
+- 未実施のまま: `.github/smoke/run.sh server`、center の version-mix、文中の旧い path の記述の直し、段 2〜4。
+- 再開の手順: PR #236 の comment と `sam` の返事を読み、指摘に対応する。merge の後、段 2（`server/daemon/daemon.ts` の分解と `server/messenger/` の作成）を Issue #234 の配置に沿って始める。
