@@ -11,4 +11,4 @@ const files = [
 ];
 const out = ["// 自動生成: scripts/gen-instructions.mjs（instructions/*.md と packages/center/instructions/common.md から）。手で直さない。", ""];
 for (const [name, rel] of files) out.push(`export const ${name} = ${JSON.stringify(await readFile(dir(rel), "utf8"))};`, "");
-await writeFile(dir("../server/utils/bantou/instructions.generated.ts"), out.join("\n"));
+await writeFile(dir("../server/worker/instructions.generated.ts"), out.join("\n"));

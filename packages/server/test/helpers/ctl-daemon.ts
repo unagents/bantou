@@ -5,9 +5,9 @@ import { join } from "node:path";
 import { createRegistry, type AgentHandle, type AgentPlugin, type RunRequest, type RuntimeEvent } from "@agent-hand/bantou-agent-bridge/runtime";
 import type { InboundMessage } from "@unagents/messenger-client";
 import { MESSENGER_PROTOCOL } from "@agent-hand/bantou-protocol";
-import { startDaemon, type DaemonDeps } from "../../server/utils/bantou/daemon";
-import { createAgentHost } from "../../server/utils/bantou/agents";
-import { loadConfig } from "../../server/utils/bantou/config";
+import { startDaemon, type DaemonDeps } from "../../server/daemon/daemon";
+import { createAgentHost } from "../../server/worker/agents";
+import { loadConfig } from "../../server/config/config";
 
 export const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const stubMcp: DaemonDeps["startMcp"] = async () => ({ port: 1, close: async () => {} });

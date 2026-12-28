@@ -1,8 +1,8 @@
 import { toNodeListener } from "h3";
 import { defineNitroPlugin, useRuntimeConfig } from "nitropack/runtime";
-import { startDaemon, type Daemon } from "../utils/bantou/daemon";
-import { fatalLine, log } from "../utils/bantou/log";
-import { startMcpListener } from "../utils/bantou/mcp";
+import { startDaemon, type Daemon } from "../daemon/daemon";
+import { fatalLine, log } from "../utils/log";
+import { startMcpListener } from "../workspace/mcp";
 
 /**
  * bantou-server の常駐本体。broker・peer 登録・指示（launch / stop / reply / server-info）の処理を 1 つの plugin で async 直列に起動する。

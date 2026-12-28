@@ -84,7 +84,7 @@ if (mutate === "double-failure") {
 if (mutate === "protocol-version") writeFileSync(pkgFile("protocol/protocol.json"), JSON.stringify({ ...JSON.parse(readFileSync(pkgFile("protocol/protocol.json"), "utf8")), version: "0.0.1" }, null, 2));
 
 // 結果を待つ上限は製品の決まりから導く: 古い登録が残っていた時、最初の送信は「送った」と成功し、OUTBOX_VERIFY_MS の後の確かめで送り直されて届く。その送り直しの間隔の上限（OUTBOX_RETRY_MAX_MS）と余裕を足す。普段は約 6 秒で届き、待ちは条件で終わる
-const outboxSrc = readFileSync(join(REPO, "packages/server/server/utils/bantou/outbox.ts"), "utf8");
+const outboxSrc = readFileSync(join(REPO, "packages/server/server/stores/outbox.ts"), "utf8");
 const outboxConst = (n) => { const m = new RegExp(`export const ${n} = ([0-9_]+);`).exec(outboxSrc); if (!m) fail(`outbox.ts に ${n} が読めない`); return Number(m[1].replaceAll("_", "")); };
 const DELIVER_MS = outboxConst("OUTBOX_VERIFY_MS") + outboxConst("OUTBOX_RETRY_MAX_MS") + 30_000;
 
