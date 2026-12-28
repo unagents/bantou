@@ -1,12 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { hostname, loadavg } from "node:os";
 import { join } from "node:path";
-import {
-  MESSENGER_PROTOCOL,
-  PROTOCOL_NAME,
-  SERVER_VERSION_PATTERN,
-  type MaxParallelState,
-} from "@agent-hand/bantou-protocol";
+import { SERVER_VERSION_PATTERN, type MaxParallelState } from "@agent-hand/bantou-protocol";
 import { createAgentHost, type AgentHost } from "../worker/agents";
 import { createCenterAsker, describeCenter, loadCenterBook } from "../stores/centers";
 import { createCatalogSync, createReconnectWatch, type PrepareStates } from "../catalog/catalog-sync";
@@ -20,7 +15,7 @@ import { buildServerName, readMachineId } from "./name";
 import { createPendingPersister, takePending, type PendingJob } from "../stores/pending";
 import { clearRunning, createRunningBook, killWorkerGroup, orphanGroupAlive, processAlive, readRunning, type KillResult } from "../worker/running";
 import { createNoticeBox } from "../stores/notices";
-import { createOutbox, peerHeardAfter } from "../stores/outbox";
+import { createOutbox } from "../stores/outbox";
 import { createWorkQueue, LOAD_FACTOR, type Job } from "../worker/queue";
 import { createSelfUpdater, type SelfUpdater, type SelfUpdaterDeps } from "./update";
 import { removeReadyFile, writeReadyFile } from "./ready";
@@ -31,9 +26,7 @@ import { firstLine } from "../utils/text";
 import { startServerBroker } from "../messenger/broker";
 import { connectServerClient, createServerClient, unsetServerProtocol, wrapClientSend, type CreateMessengerClient, type MessengerClient } from "../messenger/client";
 import { createDispatcher } from "../messenger/dispatcher";
-
-/** center へ返す protocol の message に付ける messenger の meta（bantou protocol の登録と同じ値）。 */
-export const REPLY_META = { protocol: MESSENGER_PROTOCOL.protocol, version: MESSENGER_PROTOCOL.version };
+import { createOutbound } from "../messenger/outbound";
 
 /** 自分の broker へ接続する URL。全 IF bind の時は loopback。 */
 export function brokerUrl(bind: string, port: number): string {
@@ -155,11 +148,13 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
   let protocolSet = false;
   let closing = false;
 
+  // server からの送信（経路ごとの関数。client は接続の後に使う）
+  const outbound = createOutbound({ client: () => client, rawSend: () => catalogRawSend, isClosing: () => closing });
   // center の居場所の覚え（center の名前ごと。再起動をまたぐ: <workspace>/centers.json）
   const centers = await loadCenterBook(config.workspace, log);
   // center への聞き直し（center-info、center 無し）と、覚えの置き換わりの知らせ（centers.ts の createCenterAsker。値は持たない）
   const asker = createCenterAsker({
-    send: (to) => (closing ? Promise.reject(new Error("停止中")) : client.send(to, JSON.stringify({ protocol: PROTOCOL_NAME, callType: "status", order: "center-info" }), "pull", REPLY_META)),
+    send: (to) => outbound.askCenterInfo(to),
     log,
   });
 
@@ -171,11 +166,7 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
     store: catalogStore,
     preparer: catalogPreparer,
     centers,
-    send: async (to, text) => {
-      if (closing) throw new Error("停止中");
-      // 再接続の検出に入れないため、watch を掛ける前の send で出す
-      await (catalogRawSend ?? client.send.bind(client))(to, text, "pull", REPLY_META);
-    },
+    send: (to, text) => outbound.queryCatalog(to, text),
     ...(deps.prepareStates !== undefined ? { prepareStates: deps.prepareStates } : {}),
     log,
   });
@@ -183,13 +174,9 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
   // server → cap の送信箱（結果・質問・失敗の知らせは file に書いてから送る）。client は接続の後に使う
   const outbox = await createOutbox({
     workspace: config.workspace,
-    send: async (to, text) => {
-      if (closing) throw new Error("停止中");
-      const r = (await client.send(to, text, "pull")) as { to_id?: string };
-      return { to_id: r?.to_id };
-    },
+    send: (to, text) => outbound.outboxSend(to, text),
     brokerVersion: () => brokerVer.version(),
-    peerAlive: async (id, sentAt) => peerHeardAfter((await client.listPeers("all")) as Array<{ id?: string; last_seen?: string }>, id, sentAt),
+    peerAlive: (id, sentAt) => outbound.peerAlive(id, sentAt),
     log,
     ...(deps.outboxTickMs !== undefined ? { tickMs: deps.outboxTickMs, retryMinMs: deps.outboxTickMs, retryMaxMs: deps.outboxTickMs * 4 } : {}),
     ...(deps.outboxVerifyMs !== undefined ? { verifyMs: deps.outboxVerifyMs } : {}),
@@ -214,9 +201,7 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
     settling,
     mcpUrl: () => mcpUrl,
     // server → cap は、ふつうの agent-messenger の message（meta.protocol を付けない）。宛先は parent-id の名前、delivery は pull（本文は受け手が check_messages で読む。push は本文の長さに上限があるので使わない）
-    sendToCap: async (to, body) => {
-      await client.send(to, JSON.stringify(body), "pull");
-    },
+    sendToCap: (to, body) => outbound.sendToCap(to, body),
     log,
   };
   const makeJob = (input: WorkerRunInput, kind: "launch" | "reply", onSettled: () => void): Job => createWorkerJob(workerDeps, input, kind, onSettled);
@@ -252,9 +237,7 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
       },
     },
     // center へは、送ってきた名前に返す（meta 付き）
-    replyToSender: async (to, text) => {
-      await client.send(to, text, "pull", REPLY_META);
-    },
+    replyToSender: (to, text) => outbound.replyToSender(to, text),
     log,
   });
 
