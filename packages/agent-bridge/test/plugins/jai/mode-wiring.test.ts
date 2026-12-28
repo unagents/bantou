@@ -50,4 +50,5 @@ async function seenMode(name: string, permissionPolicy: RunRequest["permissionPo
 test("permissionPolicy が auto の時だけ、SDK の query の options に mode: auto が入る", async () => {
   assert.deepEqual(await seenMode("auto", { mode: "auto" }), { has: true, mode: "auto" });
   assert.deepEqual(await seenMode("default", { mode: "default" }), { has: false, mode: null });
+  assert.deepEqual(await seenMode("bypass", { mode: "bypassPermissions" }), { has: false, mode: null });
 });
