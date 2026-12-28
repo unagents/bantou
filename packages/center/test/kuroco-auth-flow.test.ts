@@ -85,6 +85,13 @@ describe("認証の接合の通し: 行が残らない", () => {
     assert.equal(s.reads(), 1);
   });
 
+  it("認証の App を出した後の失敗: auth-failed で行が無い（Host で出せない、とは扱わない。読み直しもしない）", async () => {
+    const s = stage({ demo: authAgent(OAUTH, "unconfigured").info });
+    assert.deepEqual(await s.add("demo", async () => "failed"), { ok: false, reason: "auth-failed", state: "UNCONFIGURED", authShown: true });
+    assert.deepEqual(s.rows, []);
+    assert.equal(s.reads(), 1);
+  });
+
   it("完了と言われても、読み直して未認証のままなら行が無い（App の言い分だけで確定しない）", async () => {
     const s = stage({ demo: authAgent(OAUTH, "unconfigured").info });
     assert.deepEqual(await s.add("demo", async () => "completed"), { ok: false, reason: "not-authenticated", state: "UNCONFIGURED", authShown: true });

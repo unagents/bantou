@@ -54,9 +54,11 @@ export const kurocoAuthViewOf = (w: KurocoAuthWire): KurocoAuthView => ({
  * How the auth screen ended.
  * - `completed`: the App said it is done (the status is read again; this alone does not confirm the add)
  * - `cancelled`: the user closed it
- * - `unavailable`: the Host cannot show it here (no in-process entry yet, no sandbox on this platform)
+ * - `failed`: the App was shown and ended in a failure (the plugin's auth failed, or the Host's call threw). Not `unavailable`:
+ *   the user did see it. The status is not read again, and the add is not confirmed
+ * - `unavailable`: the Host cannot show it here, found out before anything was shown (no in-process entry yet, no sandbox on this platform)
  */
-export type KurocoAuthAppOutcome = "completed" | "cancelled" | "unavailable";
+export type KurocoAuthAppOutcome = "completed" | "cancelled" | "failed" | "unavailable";
 
 export interface KurocoAuthGateDeps<T> {
   /** Read the agent's auth state from the center. Called once, and once more after the auth screen completed. */
@@ -74,7 +76,7 @@ export interface KurocoAuthGateDeps<T> {
  */
 export const kurocoAuthAppUnavailable = async (): Promise<KurocoAuthAppOutcome> => "unavailable";
 
-export type KurocoAuthGateRefusal = "unknown-agent" | "unsupported" | "bad-contract" | "status-failed" | "cancelled" | "host-unavailable" | "not-authenticated";
+export type KurocoAuthGateRefusal = "unknown-agent" | "unsupported" | "bad-contract" | "status-failed" | "cancelled" | "auth-failed" | "host-unavailable" | "not-authenticated";
 
 export type KurocoAuthGateResult<T> =
   | { ok: true; value: T; /** The auth screen was shown on the way. */ authShown: boolean }
@@ -100,6 +102,7 @@ export async function confirmAfterKurocoAuth<T>(deps: KurocoAuthGateDeps<T>): Pr
   const outcome = await deps.showAuthApp(first);
   if (outcome === "unavailable") return { ok: false, reason: "host-unavailable", state: first.state, authShown: false };
   if (outcome === "cancelled") return { ok: false, reason: "cancelled", state: first.state, authShown: true };
+  if (outcome === "failed") return { ok: false, reason: "auth-failed", state: first.state, authShown: true };
 
   const after = await deps.read();
   if (after.confirmable) return { ok: true, value: await deps.confirm(), authShown: true };
@@ -114,6 +117,7 @@ export function kurocoAuthRefusalText(reason: KurocoAuthGateRefusal): string {
     case "bad-contract": return "このエージェントの認証の宣言を読めません";
     case "status-failed": return "認証の状態を確かめられません";
     case "cancelled": return "認証を中止しました（エージェントは追加していません）";
+    case "auth-failed": return "認証に失敗しました（エージェントは追加していません）";
     case "host-unavailable": return "この画面では認証の画面を出せません";
     case "not-authenticated": return "認証が済んでいません（エージェントは追加していません）";
   }

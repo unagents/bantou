@@ -80,6 +80,12 @@ describe("confirmAfterKurocoAuth: the auth screen", () => {
     assert.deepEqual(f.calls, ["read", "show:UNCONFIGURED"]);
   });
 
+  test("shown, then failed: auth-failed with authShown (not host-unavailable), no second read, no row", async () => {
+    const f = fake(["EXPIRED"], "failed");
+    assert.deepEqual(await confirmAfterKurocoAuth(f.deps), { ok: false, reason: "auth-failed", state: "EXPIRED", authShown: true });
+    assert.deepEqual(f.calls, ["read", "show:EXPIRED"]);
+  });
+
   test("the Host cannot show it: host-unavailable, no row", async () => {
     const f = fake(["INVALID"], "unavailable");
     assert.deepEqual(await confirmAfterKurocoAuth(f.deps), { ok: false, reason: "host-unavailable", state: "INVALID", authShown: false });
@@ -149,7 +155,7 @@ describe("kurocoAuthViewOf", () => {
 
 describe("kurocoAuthRefusalText", () => {
   test("every refusal has its own fixed line", () => {
-    const all: KurocoAuthGateRefusal[] = ["unknown-agent", "unsupported", "bad-contract", "status-failed", "cancelled", "host-unavailable", "not-authenticated"];
+    const all: KurocoAuthGateRefusal[] = ["unknown-agent", "unsupported", "bad-contract", "status-failed", "cancelled", "auth-failed", "host-unavailable", "not-authenticated"];
     const lines = all.map(kurocoAuthRefusalText);
     assert.equal(new Set(lines).size, all.length);
     for (const l of lines) assert.ok(l.length > 0);
