@@ -26,6 +26,7 @@ import { firstLine } from "../utils/text";
 import { startServerBroker } from "../messenger/broker";
 import { connectServerClient, createServerClient, unsetServerProtocol, wrapClientSend, type CreateMessengerClient, type MessengerClient } from "../messenger/client";
 import { createDispatcher } from "../messenger/dispatcher";
+import { createInbound } from "../messenger/inbound";
 import { createOutbound } from "../messenger/outbound";
 
 /** 自分の broker へ接続する URL。全 IF bind の時は loopback。 */
@@ -343,8 +344,8 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
     restore.push(j);
   }
 
-  // 実行中の指示。claude の実行は数分かかるので全体は直列にしない
-  const inflight = new Set<Promise<void>>();
+  // 入れ替えのための終了中（updater が restarting）は、届いた指示を捨てずに queue へ入れる（stop が file に持ち直す）。それ以外の停止中は受けない
+  const inbound = createInbound({ handle: (m) => dispatcher.handle(m), accepting: () => !(closing && !updater?.restarting()), log });
   try {
     // connect / setProtocol の例外はそのまま起動失敗
     client = createServerClient({ createClient: deps.createClient, name, summary: `${hostname()} ${config.workspace}`, noteLog: (m) => brokerVer.noteLog(m), log });
@@ -354,15 +355,7 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
       for (const n of centers.names()) void catalogSync.queryCenter(n, "Server の再接続").catch((e: unknown) => log(`カタログの照会でエラー: ${e instanceof Error ? e.message : String(e)}`));
     });
     catalogRawSend = wrapClientSend(client, watchSend);
-    client.onMessage((m) => {
-      // 入れ替えのための終了中（updater が restarting）は、届いた指示を捨てずに queue へ入れる（stop が file に持ち直す）。それ以外の停止中は受けない
-      if (closing && !updater?.restarting()) return;
-      const p: Promise<void> = dispatcher
-        .handle(m)
-        .catch((e: unknown) => log(`エラー: ${e instanceof Error ? e.message : String(e)}`))
-        .finally(() => inflight.delete(p));
-      inflight.add(p);
-    });
+    inbound.attach(client);
     protocolSet = await connectServerClient(client, { name, protocolDir: deps.protocolDir, log });
   } catch (e) {
     await client?.close().catch(() => {});
@@ -445,13 +438,13 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
       await new Promise<void>((r) => setImmediate(r));
       await waitSettling();
       outbox.close();
-      await Promise.allSettled([...inflight]);
+      await inbound.settle();
       // 入れ替えの終了なら、待っている間に増えた分も含めて file に持ち直す
       await updater?.flush();
       await removeReadyFile(config.workspace).catch(() => {});
       if (protocolSet) await unsetServerProtocol(client, log);
       // 上の待ちの間に届いた指示も file に持ち直す（client を閉じる前の最後）
-      await Promise.allSettled([...inflight]);
+      await inbound.settle();
       await updater?.flush();
       // 待ちを file に持ったまま終える（次の起動で続ける）
       persistPending();
