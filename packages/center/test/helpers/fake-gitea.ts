@@ -3,9 +3,10 @@
  * 応答の形は Gitea の source（tag v1.22.6 と v28.5.0）の逐語に合わせた物。`legacy` = true で v1.22.6 の文、false で v28.5.0 の文。
  * 値はどれも偽物（本物の秘密の値は置かない）。
  */
+import { spawn } from "node:child_process";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { join, normalize } from "node:path";
+import { basename, dirname, join, normalize } from "node:path";
 import type { AddressInfo } from "node:net";
 
 export interface FakeUser {
@@ -53,6 +54,8 @@ export interface FakeGitea {
     maxPage: number;
     /** git の取得に出す bare のリポジトリ（`/<owner>/<name>.git/…` で静的に配る）。 */
     gitDirs: Record<string, string>;
+    /** true = gitDirs を本物の git の smart HTTP（`git http-backend`）で配る（送信も受ける）。false = 静的に配る（取得だけ）。 */
+    smartGit?: boolean;
   };
   close(): Promise<void>;
 }
@@ -119,7 +122,53 @@ export async function startFakeGitea(): Promise<FakeGitea> {
     return { user: uname, basic: true };
   }
 
-  function serveGit(req: IncomingMessage, res: ServerResponse, path: string): boolean {
+  /** smart HTTP: 本物の `git http-backend`（CGI）に渡す。認証を通った要求だけ（REMOTE_USER が在ると送信も受ける）。 */
+  function smartGit(req: IncomingMessage, res: ServerResponse, url: URL, dir: string, rest: string, user: string, raw: Buffer): void {
+    const child = spawn("git", ["http-backend"], {
+      env: {
+        PATH: process.env.PATH ?? "",
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_PROJECT_ROOT: dirname(dir),
+        GIT_HTTP_EXPORT_ALL: "1",
+        PATH_INFO: `/${basename(dir)}/${rest}`,
+        REQUEST_METHOD: req.method ?? "GET",
+        QUERY_STRING: url.search.replace(/^\?/, ""),
+        CONTENT_TYPE: String(req.headers["content-type"] ?? ""),
+        CONTENT_LENGTH: String(raw.length),
+        REMOTE_USER: user,
+        REMOTE_ADDR: "127.0.0.1",
+        ...(req.headers["content-encoding"] ? { HTTP_CONTENT_ENCODING: String(req.headers["content-encoding"]) } : {}),
+        ...(req.headers["git-protocol"] ? { GIT_PROTOCOL: String(req.headers["git-protocol"]) } : {}),
+      },
+    });
+    const out: Buffer[] = [];
+    child.stdout.on("data", (c: Buffer) => out.push(c));
+    child.on("error", () => { if (!res.headersSent) send(res, 500); });
+    child.on("close", () => {
+      if (res.headersSent) return;
+      const all = Buffer.concat(out);
+      const crlf = all.indexOf("\r\n\r\n");
+      const lf = all.indexOf("\n\n");
+      const cut = crlf >= 0 && (lf < 0 || crlf < lf) ? { at: crlf, len: 4 } : { at: lf, len: 2 };
+      if (cut.at < 0) { send(res, 500); return; }
+      let status = 200;
+      const headers: Record<string, string> = {};
+      for (const line of all.subarray(0, cut.at).toString("utf8").split(/\r?\n/)) {
+        const i = line.indexOf(":");
+        if (i < 0) continue;
+        const k = line.slice(0, i).trim();
+        const v = line.slice(i + 1).trim();
+        if (k.toLowerCase() === "status") status = Number(v.split(" ")[0]) || 200;
+        else headers[k] = v;
+      }
+      res.writeHead(status, headers);
+      res.end(all.subarray(cut.at + cut.len));
+    });
+    child.stdin.on("error", () => undefined);
+    child.stdin.end(raw);
+  }
+
+  function serveGit(req: IncomingMessage, res: ServerResponse, path: string, url: URL, raw: Buffer): boolean {
     const m = /^\/([^/]+)\/([^/]+)\.git\/(.*)$/.exec(path);
     if (!m) return false;
     const dir = g.opts.gitDirs[`${m[1]}/${m[2]}`];
@@ -127,6 +176,7 @@ export async function startFakeGitea(): Promise<FakeGitea> {
     let who: { user: string } | null = null;
     try { who = auth(req); } catch { who = null; }
     if (!who) { res.writeHead(401, { "www-authenticate": 'Basic realm="Gitea"' }); res.end(); return true; }
+    if (g.opts.smartGit === true) { smartGit(req, res, url, dir, m[3], who.user, raw); return true; }
     const file = normalize(join(dir, m[3]));
     if (!file.startsWith(dir) || !existsSync(file) || !statSync(file).isFile()) { send(res, 404); return true; }
     res.writeHead(200, { "content-type": "application/octet-stream" });
@@ -140,18 +190,19 @@ export async function startFakeGitea(): Promise<FakeGitea> {
     req.on("end", () => {
       const url = new URL(req.url ?? "/", "http://x");
       const path = url.pathname;
-      const body = Buffer.concat(chunks).toString("utf8");
+      const raw = Buffer.concat(chunks);
+      const body = raw.toString("utf8");
       g.requests.push({ method: req.method ?? "", path, headers: req.headers, body });
       try {
-        handle(req, res, url, path, body);
+        handle(req, res, url, path, body, raw);
       } catch (e) {
         send(res, 500, { message: String(e) });
       }
     });
   });
 
-  function handle(req: IncomingMessage, res: ServerResponse, url: URL, path: string, body: string): void {
-    if (serveGit(req, res, path)) return;
+  function handle(req: IncomingMessage, res: ServerResponse, url: URL, path: string, body: string, raw: Buffer): void {
+    if (serveGit(req, res, path, url, raw)) return;
     if (path === "/api/v1/version") {
       if (g.opts.versionMode === "html") { res.writeHead(404, { "content-type": "text/html" }); res.end("<html>not found</html>"); return; }
       if (g.opts.versionMode === "redirect") { res.writeHead(302, { location: "http://127.0.0.1:1/elsewhere" }); res.end(); return; }

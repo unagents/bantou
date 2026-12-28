@@ -14,9 +14,26 @@
  *   git は環境変数の設定の後に `-c` を読むので、provider が環境変数で足した helper まで消える（git 2.36.1 で実測）。
  *   GitAuth.env が `GIT_CONFIG_COUNT` を持たない時（認証の要らない先）だけ、ここで環境変数に空の `credential.helper` を足す。
  * - repo/ は自分で作った時だけ消す（既に在った repo/ には触らない）。
+ *
+ * 付け替え（publishTo。#227）の決め:
+ * - 認証（GitAuth.env）を持つ git は、置き場（repo/）の中では 1 度も走らせない。置き場の hooks・設定は cap が書ける
+ *   （`hooks/pre-push`・`core.hooksPath`・`http.proxy` など）ので、そこで走らせると token を読まれる。
+ *   送るのは、OS の一時 dir に作る center の物の bare（mode 0700 の dir の中。template 無し = hooks 無し）から。
+ * - 一時の bare へ中身を移すのに `git fetch <置き場の path>` を使わない。fetch は置き場の側で upload-pack を走らせ、upload-pack は置き場の設定を読む。
+ *   git 2.36.1 で実測: 置き場に `extensions.partialClone` と `remote.<名前>.uploadpack` を書き、object を 1 つ欠かすと、
+ *   upload-pack の中の pack-objects が欠けた object を取りに行き（lazy fetch）、`remote.<名前>.uploadpack` の command が center の権限で走る
+ *   （新しい git は upload-pack の lazy fetch を止めたはずだが、どの版からかは確かめていない。
+ *   `uploadpack.packObjectsHook` は、置き場の設定に書いても走らず、利用者の全体の設定に書くと走る。これも git 2.36.1 で実測）。
+ *   代わりに、一時の bare の `objects/info/alternates` を置き場の `objects` に向け、refs は置き場の `for-each-ref` の答えから一時の bare に作る。
+ *   こうすると、送る git（認証つき）が置き場から読むのは object の data だけで、置き場の設定・hooks は読まない（走る git は一時の bare の物）。
+ * - 置き場で走らせる git（認証なし）は、hooks を外し（`-c core.hooksPath=<null>`。`update-ref` は `reference-transaction` の hook を走らせる。同じく実測。
+ *   `git remote remove` は core.hooksPath を読まずに置き場の hooks を走らせるので使わない）、
+ *   通信の道を全部閉じる（`GIT_ALLOW_PROTOCOL` に在り得ない名前。欠けた object の lazy fetch で置き場の設定の command が走るのを止める）。
+ * - 送る先は空でなければ断る（新規に作った先だけが相手）。送るのは全部の branch と tag（force 無し、`--atomic`）。
  */
 import { execFile } from "node:child_process";
-import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { devNull, tmpdir } from "node:os";
 import { dirname, join, relative, isAbsolute } from "node:path";
 import { BARE_DIR, MAIN_WORKTREE, REPO_DIR, RepoError, type GitAuth, type RepoLayout } from "./contract.js";
 
@@ -27,6 +44,13 @@ const INITIAL_IDENT = { name: "bantou", email: "bantou@localhost" };
 const INITIAL_MESSAGE = "initial commit";
 const LOCAL_BRANCH = "main";
 const FETCH_REFSPEC = "+refs/heads/*:refs/remotes/origin/*";
+const ORIGIN = "origin";
+/** 付け替えで送る物（全部の branch と tag。force 無し）。 */
+const PUSH_REFSPECS = ["refs/heads/*:refs/heads/*", "refs/tags/*:refs/tags/*"];
+/** hooks を走らせない（置き場の hooks・core.hooksPath は cap が書ける）。command line の設定は repo の設定に勝つ。 */
+const NO_HOOKS = ["-c", `core.hooksPath=${devNull}`];
+/** 置き場で走らせる git の通信の道を全部閉じる（在り得ない名前だけを許す。設定の protocol.*.allow より強い）。 */
+const NO_TRANSPORT = { GIT_ALLOW_PROTOCOL: "bantou-none" };
 /** 親の process から引き継ぐと、別のリポジトリを触ってしまう環境変数。 */
 const INHERITED_GIT_ENV = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_PREFIX"];
 
@@ -45,6 +69,11 @@ export interface RepoLayoutTools extends RepoLayout {
   /** 置き場の bare に remote が付いているか（調べられなければ false）。 */
   hasRemote(projectPath: string): Promise<boolean>;
   /**
+   * 付け替え（publishTo）が付けた remote（origin）を外す: 設定の remote.origin・remote 追跡の refs・branch の upstream。送った先には触らない。
+   * 記録を保存できなかった時に、記録（ローカル git）と置き場を揃える為に使う。外せなければ RepoError("failed")。
+   */
+  removeOrigin(projectPath: string): Promise<void>;
+  /**
    * プロジェクトのパスを oldProjectPath から projectPath へ移した（rename した）後に、作業ツリーの繋ぎを直す。
    * git の作業ツリーは絶対 path で繋がるので、移すと切れる。repo/ の下の作業ツリー全部と、外に切った作業ツリーの向きを直し、
    * repo/ の下の作業ツリーが git として読める事を確かめる。直せなければ RepoError("failed")。
@@ -56,7 +85,7 @@ export function createRepoLayout(opts: RepoLayoutOptions = {}): RepoLayoutTools 
   const gitBin = opts.git ?? "git";
 
   /** git を 1 回走らせて stdout を返す。失敗は RepoError（git が起こせない = git_unavailable、他 = failed）。 */
-  const git = (cwd: string | undefined, args: string[], extraEnv: Record<string, string> = {}): Promise<string> =>
+  const git = (cwd: string | undefined, args: string[], extraEnv: Record<string, string> = {}, input?: string): Promise<string> =>
     new Promise((ok, ng) => {
       const env: NodeJS.ProcessEnv = { ...process.env };
       for (const k of INHERITED_GIT_ENV) delete env[k];
@@ -70,8 +99,8 @@ export function createRepoLayout(opts: RepoLayoutOptions = {}): RepoLayoutTools 
         const detail = redact(String(stderr).trim() || err.message, secrets);
         ng(new RepoError("failed", `git ${args.find((a) => !a.startsWith("-") && !a.includes("=")) ?? ""} に失敗: ${detail}`));
       });
-      // 入力は渡さない（閉じる。入力を待つ git を止めない）
-      child.stdin?.end();
+      // 入力は渡した物だけ（無ければ閉じる。入力を待つ git を止めない）
+      child.stdin?.end(input ?? "");
     });
 
   /** git が使えるか（無い・起こせない・答えが git の版でない = git_unavailable）。 */
@@ -134,7 +163,27 @@ export function createRepoLayout(opts: RepoLayoutOptions = {}): RepoLayoutTools 
     await git(repo, bare("worktree", "add", MAIN_WORKTREE, branch));
   };
 
+  /** 置き場で走らせる git（認証なし）: hooks を外し、通信の道を閉じる。 */
+  const local = (repo: string, args: string[], input?: string): Promise<string> => git(repo, [`--git-dir=${BARE_DIR}`, ...NO_HOOKS, ...args], NO_TRANSPORT, input);
+
+  const removeOrigin = async (projectPath: string): Promise<void> => {
+    const repo = join(projectPath, REPO_DIR);
+    if (!(await local(repo, ["remote"])).split("\n").includes(ORIGIN)) return;
+    // `git remote remove` は使わない: core.hooksPath を読まず、置き場の hooks/reference-transaction を走らせる（git 2.36.1 で実測）。同じ事を 1 つずつ行う
+    const tracking = (await local(repo, ["for-each-ref", "--format=%(refname)", `refs/remotes/${ORIGIN}`])).split("\n").filter(Boolean);
+    if (tracking.length > 0) await local(repo, ["update-ref", "--stdin"], tracking.map((r) => `delete ${r}\n`).join(""));
+    // upstream が origin の branch（無ければ git は 1 で終わる）
+    const upstreams = (await local(repo, ["config", "--get-regexp", "^branch\\..*\\.remote$"]).catch(() => "")).split("\n").filter((l) => l.endsWith(` ${ORIGIN}`));
+    for (const l of upstreams) {
+      const key = l.slice(0, l.length - ` ${ORIGIN}`.length);
+      await local(repo, ["config", "--unset", key]);
+      await local(repo, ["config", "--unset", `${key.slice(0, -".remote".length)}.merge`]).catch(() => undefined);
+    }
+    await local(repo, ["config", "--remove-section", `remote.${ORIGIN}`]);
+  };
+
   return {
+    removeOrigin,
     // 版 1 の形: .bare が bare のリポジトリ、.git が `gitdir: ./.bare` の file、main/ が作業ツリー（.git の file を持ち、bare の側に登録が在り、git として読める）
     exists: async (projectPath) => {
       const repo = join(projectPath, REPO_DIR);
@@ -215,8 +264,58 @@ export function createRepoLayout(opts: RepoLayoutOptions = {}): RepoLayoutTools 
       }
     },
 
-    publishTo: async () => {
-      throw new RepoError("failed", "ローカル git から新規のリモートへの付け替えは、まだ実装していない（#227）");
+    publishTo: async (projectPath, auth: GitAuth) => {
+      const repo = join(projectPath, REPO_DIR);
+      let tmp: string | undefined;
+      try {
+        await ensureGit();
+        if (!(await stat(join(repo, BARE_DIR)).then((s) => s.isDirectory(), () => false))) throw new RepoError("layout_conflict", `リポジトリの置き場が無い: ${repo}`);
+        // ローカル git → 新規の先、の向きだけ。既に origin が在る置き場は断る
+        if ((await local(repo, ["remote"])).split("\n").includes(ORIGIN)) throw new RepoError("layout_conflict", `置き場に既に remote（${ORIGIN}）が付いている: ${repo}`);
+        // 送る物を今の refs から決める（この後に cap が進めた分は送らない。remote 追跡の refs もこの値で作る）
+        const refs = (await local(repo, ["for-each-ref", "--format=%(objectname) %(refname)", "refs/heads", "refs/tags"]))
+          .split("\n")
+          .filter(Boolean)
+          .map((l) => ({ oid: l.slice(0, l.indexOf(" ")), ref: l.slice(l.indexOf(" ") + 1) }));
+        const heads = refs.filter((r) => r.ref.startsWith("refs/heads/"));
+        if (heads.length === 0) throw new RepoError("failed", "送るブランチが無い");
+        const objects = join(await realpath(join(repo, BARE_DIR)), "objects");
+        if (/[\n\r]/.test(objects) || objects.startsWith('"')) throw new RepoError("failed", "置き場の path に使えない文字が在る");
+
+        // center の物の一時の bare（mkdtemp は mode 0700）。template 無し（host の template の hooks も入れない）
+        tmp = await mkdtemp(join(tmpdir(), "bantou-publish-"));
+        const send = join(tmp, "send.git");
+        await git(tmp, ["init", "--quiet", "--bare", "--template=", send]);
+        await mkdir(join(send, "objects", "info"), { recursive: true });
+        await writeFile(join(send, "objects", "info", "alternates"), `${objects}\n`);
+        await git(send, ["update-ref", "--stdin"], {}, refs.map((r) => `create ${r.ref} ${r.oid}\n`).join(""));
+
+        // ここだけ認証つき。cwd は一時の bare（置き場ではない）。host の credential helper は cloneInto と同じ決まりで外す
+        const env = auth.env.GIT_CONFIG_COUNT === undefined ? { ...auth.env, GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "credential.helper", GIT_CONFIG_VALUE_0: "" } : auth.env;
+        if ((await git(send, [...NO_HOOKS, "ls-remote", auth.url], env)).trim() !== "") throw new RepoError("failed", "送る先のリポジトリが空でない（新規に作った空のリポジトリにだけ送れる）");
+        await git(send, [...NO_HOOKS, "push", "--quiet", "--atomic", auth.url, ...PUSH_REFSPECS], env);
+
+        // 置き場に remote を付ける（認証なし・通信なし）。URL は auth.url（秘密の値を含まない）
+        try {
+          await local(repo, ["config", `remote.${ORIGIN}.url`, auth.url]);
+          await local(repo, ["config", `remote.${ORIGIN}.fetch`, FETCH_REFSPEC]);
+          await local(repo, ["update-ref", "--stdin"], heads.map((r) => `update refs/remotes/${ORIGIN}/${r.ref.slice("refs/heads/".length)} ${r.oid}\n`).join(""));
+          // main の upstream（未設定の時だけ）
+          if (heads.some((r) => r.ref === `refs/heads/${LOCAL_BRANCH}`) && !(await local(repo, ["config", "--get-regexp", `^branch\\.${LOCAL_BRANCH}\\.(remote|merge)$`]).catch(() => ""))) {
+            await local(repo, ["config", `branch.${LOCAL_BRANCH}.remote`, ORIGIN]);
+            await local(repo, ["config", `branch.${LOCAL_BRANCH}.merge`, `refs/heads/${LOCAL_BRANCH}`]);
+          }
+        } catch (e) {
+          // 置き場を元（remote 無し）に戻す。送った先はそのまま残る
+          await removeOrigin(projectPath).catch(() => undefined);
+          throw new RepoError(e instanceof RepoError ? e.code : "failed", `送った後に、置き場へ remote を付けられなかった（置き場は元に戻した）: ${(e as Error).message}`);
+        }
+      } catch (e) {
+        throw e instanceof RepoError ? e : new RepoError("failed", `付け替えに失敗: ${(e as Error).message}`);
+      } finally {
+        if (tmp !== undefined) await rm(tmp, { recursive: true, force: true }).catch(() => undefined);
+        await auth.dispose().catch(() => undefined);
+      }
     },
   };
 }

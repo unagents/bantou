@@ -410,7 +410,7 @@ export function createSessionManager(opts: {
   /** 旧設定の接続（builtin・auth.env）を普通の書き方へ移す時の材料（mcp-legacy.ts）。省略時は旧設定の接続を移さない。 */
   legacyMcp?: LegacyCtx;
   /** プロジェクトのリポジトリの置き場を作る物（省略時は本物の git。test 用に差し替える）。hasRemote・repairMoved（契約の外の手入れ）は、在れば使い、無ければ本物の git。 */
-  repoLayout?: RepoLayout & Partial<Pick<RepoLayoutTools, "hasRemote" | "repairMoved">>;
+  repoLayout?: RepoLayout & Partial<Pick<RepoLayoutTools, "hasRemote" | "repairMoved" | "removeOrigin">>;
   /** リポジトリの接続の台帳（GitHub・Gitea。#225・#226）。省略時は、接続の要る選び方（existing・new）を no_connection で断る。 */
   repoConnections?: RepoConnections;
   log: Logger;
@@ -516,7 +516,7 @@ export function createSessionManager(opts: {
   const { config, supervisor: tui, store, log } = opts;
   const waitMs = opts.waitMs ?? 15_000;
   const realRepoLayout = createRepoLayout();
-  const repoLayout: RepoLayoutTools = { hasRemote: realRepoLayout.hasRemote, repairMoved: realRepoLayout.repairMoved, ...(opts.repoLayout ?? realRepoLayout) };
+  const repoLayout: RepoLayoutTools = { hasRemote: realRepoLayout.hasRemote, repairMoved: realRepoLayout.repairMoved, removeOrigin: realRepoLayout.removeOrigin, ...(opts.repoLayout ?? realRepoLayout) };
   /**
    * 会話の表示（B11）。hub・buffer-budget・process-guard は center に 1 つずつ（この manager が center に 1 つ）。
    * lock は session の置き場の dir（記録の path）の conversation.lock。conversations は session 名 → supervisor。
