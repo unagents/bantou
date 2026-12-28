@@ -1365,3 +1365,17 @@ Resume notes for the session developing bantou (compact / session switch).
 - agent-messenger で `sam` にレビューを依頼した（見てほしい点: ディレクトリの割り方、open な PR の branch 5 本との衝突の扱い、文中の旧い path の記述をこの PR で直すか）。返事は未着。
 - 未実施のまま: `.github/smoke/run.sh server`、center の version-mix、文中の旧い path の記述の直し、段 2〜4。
 - 再開の手順: PR #236 の comment と `sam` の返事を読み、指摘に対応する。merge の後、段 2（`server/daemon/daemon.ts` の分解と `server/messenger/` の作成）を Issue #234 の配置に沿って始める。
+
+### 追記: sam のレビューへの対応（2026-12-28 21 時台 JST。上の追記より新しい。この節が最新）
+
+- sam のレビュー（PR #236 の comment）: 配置は段 1 として妥当。Approve ではない。求められた物は、node 22 での検査・center の該当 test・version-mix・artifact smoke、現行の文書と comment の path の直し、既存 branch との衝突の事前の照合。利用者の了承を得て対応した。
+- 文書の直し（commit 8e728bbe）: 現行の文書と comment 12 ファイルの旧い path 29 箇所を移動先に合わせた。変えていない物: `docs/history`・`packages/server/docs/history`・`reports`・この file の過去の節・`test/fixtures/prev-*`、移す前の出どころを書いた comment 2 箇所（`packages/agent-bridge/src/plugins/claude/run.ts`・`test/plugins/claude/argv-cases.ts`）。
+- node 22.22.3 での結果（commit 8e728bbe。Mac、sandbox の外）:
+  - `bash .github/ci/check.sh server`: 完走。typecheck 通過、test 517 件で pass 515・fail 0・skip 2、build 通過。上の追記の「node 24 で件数の確かめで止まった」は node 22 では起きない。
+  - `packages/center` の該当 test 5 本: 82 件 pass。
+  - `bash .github/smoke/run.sh server`: artifact の段で `NG モデルの定義（claude 20 件…）` で落ちた。成果物の `nitro.mjs` にはモデルの定義が在る。`server-artifact.mjs` の式が、成果物の側だけ空白を全部除いてから、空白の入った label（`"Opus 4.8"`）と突き合わせる為に合わない（同じ式を手元で流して false、label の空白を除くと true）。この式は develop と同じで、この branch が変えたのは `outbox.ts` の path の 1 行だけ。最初の NG で止まるので、その後の検査（起動・停止・SIGTERM の時間）は流れていない。直していない。
+  - `npm run test:version-mix`: 11 件中 pass 2・fail 9。同じ環境で `origin/develop`（ec270025）も流し、件ごとの結果は同じ（pass 2・fail 9、同じ 9 件）。落ちた 8 件は公開版 0.13.0 の Server が `機械の ID を読めない（ioreg）: spawnSync ioreg ENOENT` で起きない物、1 件は `時間切れ: codex の起動と番号の記録`。Linux では流していない。
+- 衝突の事前の照合（試しの merge。対象の branch には触っていない。括弧の中は develop へ merge した時の数）: `feat/kuroco-rc2-integration-91` 18（5）、`feat/center-launch-refusal-135` 17（5）、`feat/85-server-worker-fixed-sdk` 6（0）、`feat/84-server-sync-fixed-sdk` 3（0）、`feat/center-update-linux-204` 2（0）、`hotfix/jai-sdk-mode-auto`（#222）1（1）。どれも旧い path（`server/utils/bantou/`・`test/server/`）に file は戻らなかった。増えた衝突は、各 branch が旧い path に足した新しい file の置き場と、移した `daemon.ts`・`agents.ts`・`worker.ts`・`catalog-prepare.ts` の中身。merge の順序と責任者は決めていない。
+- 試しの worktree と `.vmix` は片付けた。tag `v0.1.121` は origin にも在るので消していない。
+- 未実施: Linux での build と検査、smoke の残りの検査、merge の順序の決定、段 2〜4。
+- 再開の手順: PR #236 の次の comment を読む。smoke の式を直すか（別の Issue にするか）と、Linux での検査の流し方を決める。
