@@ -48,7 +48,7 @@ function parseArgs(argv) {
   return { config, serve, supervise, version, handoffProtocol, namePrefix };
 }
 
-/** 名前の prefix（英小文字・数字 1〜16 文字。server/utils/bantou/config.ts NAME_PREFIX_PATTERN と同じ）。 */
+/** 名前の prefix（英小文字・数字 1〜16 文字。server/config/config.ts NAME_PREFIX_PATTERN と同じ）。 */
 const NAME_PREFIX_PATTERN = /^[a-z0-9]{1,16}$/;
 
 const args = parseArgs(process.argv.slice(2));
