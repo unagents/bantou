@@ -1729,3 +1729,23 @@ Resume notes for the session developing bantou (compact / session switch).
   1. `git ls-remote origin refs/heads/feat/center-update-linux-204` で remote の先頭を読む。`9737b64e` のままなら、`wt3` から `git push origin HEAD:refs/heads/feat/center-update-linux-204`（強制なし）で送り、`gh pr view 218` で head を読み戻す。
   2. sam-http へ、bun の対照の結果、任意 2 点の判定、最小修正の commit を報告する。
   3. jai-PAR-A と実 Linux 結合試験の枠を調整し、既存の専用経路で計画の下書きの項目を進める（Mac の build と sign はしない）。
+
+### 2026-12-28T09:57Z 追記 16（#204: 追記 15 の push と報告、jai-PAR-A への枠調整の依頼。この追記が最新。追記 15 の「push していない」「報告していない」「枠調整もしていない」は古い）
+
+- 担当: BP-C。worktree `.scratch/bpc-204-compose/wt3`（detached HEAD）。枝は `feat/center-update-linux-204`、PR 218。
+- 実施内容:
+  - `a2d93312` と追記 15 の commit `44245071` を #204 の枝へ強制なしで push した（`9737b64e..44245071`）。
+  - sam-http へ、bun の対照の結果、任意 2 点の判定、最小修正の commit、push の結果、未実施の項目を agent-messenger で報告した。
+  - jai-PAR-A へ、実 Linux 結合試験の枠調整を agent-messenger で依頼した（使える枠、環境へ入る既存の専用経路、触ってはいけない物、Go 版 supervisord の実物と fixture の有無、arm64 の host の経路）。
+- 確認できた事実（push の後の `git ls-remote` と `gh pr view 218` の読み戻し）: remote の先頭と PR 218 の head はともに `44245071`。PR 218 は OPEN、draft、`MERGEABLE`／`CLEAN`。この追記の commit はその後に積んだ物で、上の読み戻しの対象でない。
+- 変更ファイル: この追記の commit は `docs/handoff.md` だけ。
+- 検証: この追記では test を流していない。
+- 未実施・未検証:
+  - sam-http と jai-PAR-A の返信は、この追記の時点で届いていない。
+  - 実 Linux 結合試験は 1 項目も実施していない。環境へ入る経路、fixture の所在、arm64 の扱いは未確認。
+  - 追記 15 の「未実施・未検証」のうち、push・報告・枠調整の依頼を除く全項目。Issue #204 の終了条件は未達。PR 218 は draft のまま。
+- 阻害要因: jai-PAR-A の返信待ち（枠と経路が決まるまで実 Linux 結合試験へ進めない）。
+- 再開の手順:
+  1. `check_messages` で sam-http と jai-PAR-A の返信を読む。
+  2. `git ls-remote origin refs/heads/feat/center-update-linux-204` と `gh pr view 218` で、枝の先頭がこの追記の commit である事を確かめる。
+  3. 枠と経路が決まったら、`.scratch/bpc-204-compose/linux-integration-plan.md` の 4 節の順 1（x64、隔離 dir + Go 版 supervisord の実物、script 単体の項目 1・4・5・6・7・8・9・10・11）から流し、各項目の `status.json`・log・sha256・`ctl status`・終了 code・arch を残す。Mac の build と sign はしない。
