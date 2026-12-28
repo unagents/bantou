@@ -7,10 +7,10 @@ import { buildSchema } from "../src/graphql/schema.js";
 import type { GraphqlContext, GraphqlServices } from "../src/graphql/context.js";
 import { readAgentAuth } from "../src/kuroco-auth.ts";
 import { AGENT } from "./fake-kuroco.ts";
-import { ALL, OAUTH, SECRET, agentsPort, authAgent } from "./fake-kuroco-auth.ts";
+import { ALL, NONE, OAUTH, SECRET, agentsPort, authAgent } from "./fake-kuroco-auth.ts";
 
 const schema = buildSchema();
-const Q = `query KurocoAgentAuth($agentName: String!) { kurocoAgentAuth(agentName: $agentName) { agentName state methods { kind id label } confirmable needsAuth } }`;
+const Q = `query KurocoAgentAuth($agentName: String!) { kurocoAgentAuth(agentName: $agentName) { agentName state methods { type id label } method expiresAt detail confirmable needsAuth } }`;
 
 const ask = (services: Partial<GraphqlServices>, agentName: unknown, client?: GraphqlContext["client"]): Promise<ExecutionResult> =>
   graphql({ schema, source: Q, variableValues: { agentName }, contextValue: { services: services as GraphqlServices, launcher: false, ...(client ? { client } : {}) } satisfies GraphqlContext });
@@ -23,17 +23,18 @@ describe("query kurocoAgentAuth", () => {
     assert.equal(r.errors, undefined);
     assert.deepEqual(JSON.parse(JSON.stringify(r.data)), {
       kurocoAgentAuth: {
-        agentName: "demo", state: "UNCONFIGURED", confirmable: false, needsAuth: true,
-        methods: [{ kind: "OAUTH", id: "browser", label: "ブラウザでログイン" }, { kind: "DEVICE_CODE", id: "device", label: "デバイスコード" }, { kind: "FORM", id: "api-key", label: "API キー" }],
+        agentName: "demo", state: "UNCONFIGURED", method: null, expiresAt: null, detail: null, confirmable: false, needsAuth: true,
+        methods: [{ type: "OAUTH", id: "browser", label: "ブラウザでログイン" }, { type: "DEVICE_CODE", id: "device", label: "デバイスコード" }, { type: "FORM", id: "api-key", label: "API キー" }],
       },
     });
   });
 
   it("認証済みは confirmable、auth の無い agent は UNSUPPORTED、登録名が無ければ UNKNOWN_AGENT（どれも失敗にしない）", async () => {
-    const s = withAgents({ ok: authAgent(OAUTH, "authenticated").info, legacy: AGENT });
+    const s = withAgents({ ok: authAgent(OAUTH, "authenticated").info, legacy: AGENT, undeclared: authAgent(null).info });
     const pick = async (n: string) => { const r = await ask(s, n); assert.equal(r.errors, undefined); const v = (r.data as { kurocoAgentAuth: { state: string; confirmable: boolean; needsAuth: boolean } }).kurocoAgentAuth; return [v.state, v.confirmable, v.needsAuth]; };
     assert.deepEqual(await pick("ok"), ["AUTHENTICATED", true, false]);
     assert.deepEqual(await pick("legacy"), ["UNSUPPORTED", false, false]);
+    assert.deepEqual(await pick("undeclared"), ["UNSUPPORTED", false, false]);
     assert.deepEqual(await pick("ghost"), ["UNKNOWN_AGENT", false, false]);
   });
 
@@ -45,7 +46,7 @@ describe("query kurocoAgentAuth", () => {
   });
 
   it("鍵の種類で分けない（desktop でない鍵でも読める）", async () => {
-    const r = await ask(withAgents({ ok: authAgent(null).info }), "ok", { kind: "web" } as GraphqlContext["client"]);
+    const r = await ask(withAgents({ ok: authAgent(NONE).info }), "ok", { kind: "web" } as GraphqlContext["client"]);
     assert.equal(r.errors, undefined);
     assert.equal((r.data as { kurocoAgentAuth: { state: string } }).kurocoAgentAuth.state, "NOT_REQUIRED");
   });

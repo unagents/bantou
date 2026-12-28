@@ -5,7 +5,10 @@ import { confirmAfterKurocoAuth, KUROCO_AGENT_AUTH_QUERY, kurocoAuthAppUnavailab
 const view = (state: KurocoAuthState): KurocoAuthView => ({
   agentName: "demo",
   state,
-  methods: [{ kind: "oauth", id: "browser", label: "ブラウザでログイン" }],
+  methods: [{ type: "oauth", id: "browser", label: "ブラウザでログイン" }],
+  method: null,
+  expiresAt: null,
+  detail: null,
   confirmable: state === "NOT_REQUIRED" || state === "AUTHENTICATED",
   needsAuth: state === "UNCONFIGURED" || state === "EXPIRED" || state === "INVALID",
 });
@@ -124,19 +127,21 @@ describe("confirmAfterKurocoAuth: errors", () => {
 });
 
 describe("kurocoAuthViewOf", () => {
-  test("the center's enum names become this screen's kinds, in order; an unknown kind is dropped", () => {
+  test("the center's enum names become this screen's types, in order; an unknown type is dropped; absent extras become null", () => {
     const v = kurocoAuthViewOf({
       agentName: "demo", state: "UNCONFIGURED", confirmable: false, needsAuth: true,
-      methods: [{ kind: "OAUTH", id: "b", label: "B" }, { kind: "PASSKEY", id: "p", label: "P" }, { kind: "DEVICE_CODE", id: "d", label: "D" }, { kind: "FORM", id: "f", label: "F" }, { kind: "constructor", id: "c", label: "C" }],
+      methods: [{ type: "OAUTH", id: "b", label: "B" }, { type: "PASSKEY", id: "p", label: "P" }, { type: "DEVICE_CODE", id: "d", label: "D" }, { type: "FORM", id: "f", label: "F" }, { type: "constructor", id: "c", label: "C" }],
+      expiresAt: "2027-01-01T00:00:00Z",
     });
     assert.deepEqual(v, {
       agentName: "demo", state: "UNCONFIGURED", confirmable: false, needsAuth: true,
-      methods: [{ kind: "oauth", id: "b", label: "B" }, { kind: "deviceCode", id: "d", label: "D" }, { kind: "form", id: "f", label: "F" }],
+      methods: [{ type: "oauth", id: "b", label: "B" }, { type: "deviceCode", id: "d", label: "D" }, { type: "form", id: "f", label: "F" }],
+      method: null, expiresAt: "2027-01-01T00:00:00Z", detail: null,
     });
   });
 
   test("the document asks for the fields the view needs, and nothing that could carry a credential", () => {
-    for (const f of ["agentName", "state", "methods", "kind", "id", "label", "confirmable", "needsAuth"]) assert.ok(KUROCO_AGENT_AUTH_QUERY.includes(f), f);
+    for (const f of ["agentName", "state", "methods", "type", "id", "label", "method", "expiresAt", "detail", "confirmable", "needsAuth"]) assert.ok(KUROCO_AGENT_AUTH_QUERY.includes(f), f);
     assert.ok(!/fields|secret|token|url|code\b/i.test(KUROCO_AGENT_AUTH_QUERY));
     assert.match(KUROCO_AGENT_AUTH_QUERY, /^query /);
   });

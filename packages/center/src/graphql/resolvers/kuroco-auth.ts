@@ -10,9 +10,9 @@ type Resolver = (parent: unknown, args: Record<string, unknown>, ctx: GraphqlCon
 /** 登録名の長さの上限（Kuroco の登録名より十分に長い。長すぎる入力を service へ渡さない）。 */
 const NAME_MAX = 200;
 
-export const kurocoAuthResolvers: { Query: Record<string, Resolver>; KurocoAgentAuthMethodKind: Record<string, string> } = {
+export const kurocoAuthResolvers: { Query: Record<string, Resolver>; KurocoAgentAuthMethodType: Record<string, string> } = {
   // GraphQL の enum の名前と内部の値の写し（内部は plugin の宣言の綴り）
-  KurocoAgentAuthMethodKind: { FORM: "form", OAUTH: "oauth", DEVICE_CODE: "deviceCode" },
+  KurocoAgentAuthMethodType: { FORM: "form", OAUTH: "oauth", DEVICE_CODE: "deviceCode" },
   Query: {
     kurocoAgentAuth: (_p, args, { services }) => {
       const agentName = args.agentName;

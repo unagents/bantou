@@ -1,19 +1,26 @@
 // Pure part of "add a Kuroco agent" (#143): the gate that lets the add be confirmed only after the agent is authenticated.
-// No import of the app, so a test can load it. Provisional contract: the states mirror the center's `kuroco-auth.ts`
-// (taken from the unagents/kuroco #23/#24 agreement); replace both when Kuroco fixes its types.
+// No import of the app, so a test can load it. The states and method types mirror the center's `kuroco-auth.ts`, which copies
+// Kuroco's contract candidate (unagents/kuroco PR #27, commit 02195089); both go when a Kuroco with auth is pinned.
 //
 // What this screen does NOT do: it has no login form, sends no credential, and never calls `authenticate`.
 // The auth screen is Kuroco's common MCP App, shown by the MCP Apps Host (#183). This gate only asks an injected
 // `showAuthApp` to show it and to say how it ended, then reads the status again. The row is made by `confirm`, last.
 
 export type KurocoAuthState = "UNKNOWN_AGENT" | "UNSUPPORTED" | "NOT_REQUIRED" | "AUTHENTICATED" | "UNCONFIGURED" | "EXPIRED" | "INVALID" | "BAD_CONTRACT" | "STATUS_FAILED";
-export type KurocoAuthMethodKind = "form" | "oauth" | "deviceCode";
+export type KurocoAuthMethodType = "form" | "oauth" | "deviceCode";
 
 /** What the center says about one registered agent name (no form field, URL, code or secret is in it). */
 export interface KurocoAuthView {
   agentName: string;
   state: KurocoAuthState;
-  methods: { kind: KurocoAuthMethodKind; id: string; label: string }[];
+  /** Declared methods, in order. Empty when nothing is declared, when it cannot be read, and when no auth is needed. */
+  methods: { type: KurocoAuthMethodType; id: string; label: string }[];
+  /** The method the state is about (when the plugin says). */
+  method: string | null;
+  /** When the credential expires (UTC ISO 8601; when the plugin says). */
+  expiresAt: string | null;
+  /** The plugin's non-secret line for the user (when it gives one). */
+  detail: string | null;
   /** The add may be confirmed (NOT_REQUIRED, AUTHENTICATED). */
   confirmable: boolean;
   /** The auth screen is to be shown (UNCONFIGURED, EXPIRED, INVALID). */
@@ -21,21 +28,24 @@ export interface KurocoAuthView {
 }
 
 /** The read the center answers (`kurocoAgentAuth`). */
-export const KUROCO_AGENT_AUTH_QUERY = `query KurocoAgentAuth($agentName: String!) { kurocoAgentAuth(agentName: $agentName) { agentName state methods { kind id label } confirmable needsAuth } }`;
+export const KUROCO_AGENT_AUTH_QUERY = `query KurocoAgentAuth($agentName: String!) { kurocoAgentAuth(agentName: $agentName) { agentName state methods { type id label } method expiresAt detail confirmable needsAuth } }`;
 
-/** The answer as it comes: the method kinds are the center's enum names (FORM, OAUTH, DEVICE_CODE). */
-export type KurocoAuthWire = Omit<KurocoAuthView, "methods"> & { methods: { kind: string; id: string; label: string }[] };
+/** The answer as it comes: the method types are the center's enum names (FORM, OAUTH, DEVICE_CODE). */
+export type KurocoAuthWire = Omit<KurocoAuthView, "methods" | "method" | "expiresAt" | "detail"> & { methods: { type: string; id: string; label: string }[]; method?: string | null; expiresAt?: string | null; detail?: string | null };
 
-const KIND_OF_WIRE: Record<string, KurocoAuthMethodKind> = { FORM: "form", OAUTH: "oauth", DEVICE_CODE: "deviceCode" };
+const TYPE_OF_WIRE: Record<string, KurocoAuthMethodType> = { FORM: "form", OAUTH: "oauth", DEVICE_CODE: "deviceCode" };
 
-/** The wire answer as the gate's view. A method kind this screen does not know is dropped (Kuroco's App shows the methods, not this screen). */
+/** The wire answer as the gate's view. A method type this screen does not know is dropped (Kuroco's App shows the methods, not this screen). */
 export const kurocoAuthViewOf = (w: KurocoAuthWire): KurocoAuthView => ({
   agentName: w.agentName,
   state: w.state,
   methods: w.methods.flatMap((m) => {
-    const kind = Object.hasOwn(KIND_OF_WIRE, m.kind) ? KIND_OF_WIRE[m.kind] : undefined;
-    return kind ? [{ kind, id: m.id, label: m.label }] : [];
+    const type = Object.hasOwn(TYPE_OF_WIRE, m.type) ? TYPE_OF_WIRE[m.type] : undefined;
+    return type ? [{ type, id: m.id, label: m.label }] : [];
   }),
+  method: w.method ?? null,
+  expiresAt: w.expiresAt ?? null,
+  detail: w.detail ?? null,
   confirmable: w.confirmable,
   needsAuth: w.needsAuth,
 });
