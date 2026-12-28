@@ -166,6 +166,9 @@ Go 版 supervisord v0.7.7 arm64 の実物を使い、center の代わりに終�
 
 - `center-linux.sh` の `put` は `install -d -m 0755 <bin-dir>` の後、同じ dir の一時 file から `mv -T` で置く。所有者は変えない（`chown` を呼ばない）。1 節のとおり root で流すと、`/opt/bantou/bin` と中の 2 file は root の所有になる。既に在る dir の mode を `install -d` が書き換えるかは確かめていない。
 - script は `<bin-dir>` の中の、置く対象以外の file の所有・mode に触らない。
+- 置き先が通常 file でない時の `place`（2026-12-28、debian:12 の使い捨て container、root で実行。拒否の検査は足していない）:
+  - 別の hash の file を指す symlink: `--replace` 無しは終了 2 で何も変えない。`--replace yes` は symlink 自体を通常 file（`0755`）に置き換え、link 先の file の中身は変わらなかった。
+  - directory（空、中身あり）: `--replace yes` でも終了 1（`mv` が断る）。directory と中の file は残った。一時 file `.bantou-center.tmp.<pid>` が `<bin-dir>` に残るので、手で消す。
 - この配置では、service の user（`bantou`）は `/opt/bantou/bin` の中で file を作れず、rename もできない。`bantou` が `bantou-center` を 1 回の rename で置き換える更新（#204）は、このままでは通らない（Linux で流してはいない。mode からの帰結）。
 - `supervisord` は同じ dir に在る。dir を `bantou` が書けるようにすると、`bantou` は `supervisord` も置き換えられる。監督する側を、監督される user から守る境界がここに在る。
 - 未決（親 #200 と調整中。この PR では権限を変えない）: 更新を root の側の入口で行うか、`bantou` が `bantou-center` だけを置き換えられる形にするか。後者の案は、どれも試していない。
