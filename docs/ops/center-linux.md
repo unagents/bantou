@@ -2,7 +2,7 @@
 
 Issue #203（親 #200）。元は #141（PR #142）の文書で、配置と unit を #203 の形へ置き換えた。macOS の配布（launchd、`docs/ops/center-server.md`）は変えていない。設置の契約は `docs/ops/install-layout.md`。
 
-**実機への配備は未実施。systemd からの起動もこの形では未確認。** 下の「確かめた事」は、作業 Mac の Docker（debian:12、aarch64）の中で supervisord を直接起こした結果。実機の停止・sudo・再起動は、利用者の承認を得てから行う。
+**実機への配備は未実施。systemd からの起動は、systemd の動く container の中でだけ確かめた。** 下の「確かめた事」は、作業 Mac の Docker（debian:12、aarch64）の中で supervisord を直接起こした結果。実機の停止・sudo・再起動は、利用者の承認を得てから行う。
 
 ## 構成
 
@@ -145,11 +145,17 @@ Go 版 supervisord v0.7.7 arm64 の実物を使い、center の代わりに終�
 - 実行: supervisord と center は user `bantou`、center の cwd は `/opt/bantou/center`、環境変数は `HOME`・`PATH`・`PWD`・`OLDPWD` だけ。
 - 起こし直し（`startsecs=0` の雛形）: 即時の終了 78・73・2・0 は、どれも起動 1 回で `Exited` のまま。即時の終了 1 は 40 秒で 8 回起動され、正常に戻すと操作なしで `Running` に戻った。3 秒後の終了 78・0 は起こし直さず、3 秒後の終了 1 は起こし直す。`kill -9` の後は起こし直された。
 - 停止: supervisord への SIGTERM で、center は TERM を受けて 1 秒で終わり、supervisord は終了 0。TERM を無視する子は 22 秒後に KILL され、supervisord は終了 0。
+- systemd からの起動（systemd 252 が PID 1 の `--privileged` の container。`render` した unit を `enable --now`。center は代わりの script）:
+  - `active (running)`、`is-enabled` は `enabled`。MainPID は `/opt/bantou/bin/supervisord`、supervisord と center は user `bantou`、center の cwd は `/opt/bantou/center`。socket は `srwx------ bantou:bantou`。supervisord と center の log は journal に出た。
+  - center の環境変数は `HOME`・`PATH` のほか、systemd が足す `LANG`・`LOGNAME`・`USER`・`INVOCATION_ID`・`JOURNAL_STREAM`・`SYSTEMD_EXEC_PID`。
+  - center を `kill -9` → supervisord が起こし直す（unit の `NRestarts` は 0 のまま）。即時の終了 78 → 起動 1 回で `Exited`、unit は `active` のまま。
+  - supervisord を `kill -9` → 2 秒後に古い center は残っていない。11 秒後には `NRestarts=1` で supervisord と center が起き、center は `Running`。
+  - `systemctl stop` → 1017 ms で `inactive`、center は TERM を受けて終わる。TERM を無視する子では 22 秒で `inactive`（journal に `force to kill the program`）、`Result=success`。
 - `test/linux-dist.test.ts`: 7 件 pass（macOS、node v24.16.0）。
 
 ## 未検証
 
-- systemd からの起動（unit の `ExecStart`・`KillMode=mixed`・journal への log・`enable`）。
+- 再起動をまたぐ自動起動（`enable` は `is-enabled` が `enabled` になる事だけ確かめた）。
 - 実機（Linux の host）への配備と、4 節の移行・戻し。
 - 本物の center の binary での起動（Linux の排他と build の入口がこの branch に無い）。
 - amd64 の supervisord の実行（取得と digest の照合だけ確かめた）。
