@@ -1392,7 +1392,7 @@ Resume notes for the session developing bantou (compact / session switch).
   4. #202 が親へ merge されたら、親を `wt-204` へ merge し、`update-verify.ts` とその test を commit する。
   5. 合成 worktree `.scratch/bpc-204-compose/wt` は、要らなくなったら `git worktree remove --force` で消す。
 
-### 追記 4: Linux の handle を center の起動へつなぐ配線（2026-12-28、追記 3 の後。この節が #204 の最新）
+### 追記 4: Linux の handle を center の起動へつなぐ配線（2026-12-28、追記 3 の後。古い状態。下の「追記 5」が #204 の最新）
 
 - 対象 branch・worktree: `feat/center-update-linux-204`、`wt-204`。draft PR #218（base `feat/update-center-server-200`）。
 - 追記 3 の後に済んだ事: PR #218 の本文を head `76821a23` に合わせて更新し、読み戻した。sam-http から「起動配線進行、`Closes #204` 維持」の指示を受けた（2026-12-28T08:16Z）。
@@ -1423,3 +1423,34 @@ Resume notes for the session developing bantou (compact / session switch).
   3. #202 が親へ merge されたら、親を `wt-204` へ merge し、`update-verify.ts` とその test を commit し、`findUpdate` を実装して `daemon.ts` の `linuxUpdateOptions` へ渡す。
   4. script の配備先が決まったら `DEFAULT_LINUX_UPDATE_SCRIPT` を直す。
   5. 合成 worktree `.scratch/bpc-204-compose/wt` は、要らなくなったら `git worktree remove --force` で消す。
+
+### 追記 5: findUpdate と検証 NG の対照試験を合成 worktree で先行（2026-12-28、追記 4 の後。この節が #204 の最新）
+
+- 対象 branch・worktree: `feat/center-update-linux-204`、`wt-204`（head `a7bb2606`、この追記の commit の前）。draft PR #218（base `feat/update-center-server-200`）。
+- 経緯: #202（PR #217）が親へ未 merge のため待機を報告したところ、sam-http から「#202 を別の合成 worktree に一時合流して `findUpdate` と署名の対照試験を先行、子 PR へ #202 の差分は入れない、親 merge まで止めない」の指示を受けた。
+- 実施内容（合成 worktree の中だけ。push なし。`wt-204` の code は変えていない）:
+  - 合成 worktree `.scratch/bpc-204-compose/wt2` を新しく作った。`a7bb2606` を detached で切り、`origin/feat/update-linux-artifacts-202`（`bb3bd743`）を手元で merge した（`a79a49a1`）。`node_modules` と `packages/center/node_modules` は `wt-204` への symlink。
+  - その上の手元だけの commit `380542bc`（4 file、432 行の追加）:
+    - `packages/center/src/update-find.ts`（新規）: `createFindUpdate`。手元の dir の manifest・署名・artifact を、契約 7.1 の順（署名 → manifest の中身・os と arch の file・版 → artifact の byte 数と sha256）で検証する。
+    - `packages/center/src/update-verify.ts`（`wt-204` の未追跡の file と同一）。
+    - `packages/center/src/update-linux.ts`: `doCheck` が失敗した時に `latest` を捨てる（前に通った候補で start させない）。
+    - `packages/center/test/update-find.test.ts`（新規、16 件）。
+  - 同じ commit の patch: `.scratch/bpc-204-compose/findupdate-204.patch`。
+  - 古い合成 worktree `.scratch/bpc-204-compose/wt` は、#202 が古いので使っていない（消していない）。
+- 確認できた事実（`wt2`、commit の前の同じ内容、`packages/center`、手元 macOS）:
+  - `node --import tsx --test --test-reporter=tap test/update-find.test.ts`: 16 件 pass、fail 0。
+  - 同じ指定で `update-find` 以外の `test/update-*.test.ts`（`update-linux-wiring`・`update-linux`・`update-manifest`・`update-signing`）: 33 件 pass、fail 0。
+  - `node_modules/.bin/tsc --noEmit -p tsconfig.json`: error 0（include は `src` だけなので test の file は対象外）。
+- 未 commit で `wt-204` に残る file: `packages/center/src/update-verify.ts`（未追跡。#202 が親へ入るまで commit しない）。
+- 未実施・未検証:
+  - `380542bc` の内容は `wt-204` にも PR #218 にも入っていない（#202 の file に依存するため）。
+  - `createFindUpdate` を `daemon.ts` の `linuxUpdateOptions` へ渡す配線は無い。そのため Linux の check は今も `failed` を返す。
+  - dir へ manifest・署名・artifact を置く手段（取得元）と、公開鍵の持ち方は未実装。`update-find.ts` は、契約で定まっていないとして扱っていない。
+  - Linux の実機、本物の supervisord（#203）との結合、script の配備先の決定、macOS 既存経路の回帰の全体、全件 test、CI（Actions は無効）、review。
+  - Issue #204 の終了条件は未達。
+- 再開の手順:
+  1. `mcp__agent-messenger__check_messages` で sam-http の指示を読む。
+  2. `cd wt-204 && git status --short && git log --oneline -4`、`git -C .scratch/bpc-204-compose/wt2 log --oneline -3`（repo の root から）で状態を確かめる。
+  3. #202 が親へ merge されたら、親を `wt-204` へ merge し、`git am .scratch/bpc-204-compose/findupdate-204.patch`（未追跡の `update-verify.ts` は先に退かす）で載せ、上の test と型検査を流し直してから push する。
+  4. 取得元と公開鍵の持ち方が決まったら、`createFindUpdate` を `linuxUpdateOptions` へ渡す配線と test を足す。
+  5. 合成 worktree `wt`・`wt2` は、載せ終えたら `git worktree remove --force` で消す。
