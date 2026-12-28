@@ -864,6 +864,8 @@ export const typeDefs = /* GraphQL */ `
   type GithubInstallations {
     """ 承認した GitHub の利用者の login """
     login: String!
+    """ org へ GitHub App を入れる画面の URL（入れた後、読み直すと installations に出る）。null = GitHub App が設定されていない """
+    installUrl: String
     installations: [GithubInstallation!]!
   }
 `;

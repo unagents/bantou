@@ -246,7 +246,7 @@ export const queryResolvers: Record<string, Resolver> = {
     try {
       if (!services.repo) throw new RepoError("failed", "リポジトリの接続を扱えない center");
       const r = await services.repo.github.installations(String(args.connection));
-      return { login: r.login, installations: r.installations.map(githubInstallationView) };
+      return { login: r.login, installUrl: r.installUrl ?? null, installations: r.installations.map(githubInstallationView) };
     } catch (e) {
       throw repoFailed(e);
     }
