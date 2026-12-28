@@ -1889,7 +1889,7 @@ Resume notes for the session developing bantou (compact / session switch).
   2. `cd .scratch/bpc-204-compose/wt3 && git status --short && git log --oneline -n 3`、`git ls-remote origin refs/heads/feat/center-update-linux-204` で手元と remote の先頭を比べる。
   3. build 元の指定を受けたら、その commit から linux-x64 を build し、203 の `~/bpc-204-it/real/` で単体の起動（78 にならないこと）を先に確かめる。その後に apply・rollback と応答確認へ進む（追記 19 の再開の手順 4・5）。
 
-### 2026-12-28T13:16Z 追記 23（#204: 実 Center での apply・rollback を 203 の隔離 dir で確認。この追記が最新。追記 22 は古い状態）
+### 2026-12-28T13:16Z 追記 23（#204: 実 Center での apply・rollback を 203 の隔離 dir で確認。古い状態。最新は追記 24）
 
 - 担当: BP-C。worktree `.scratch/bpc-204-compose/wt3`（detached HEAD）。枝 `feat/center-update-linux-204`、PR 218。
 - 実施内容: `sam-http` の指示に沿い、Linux の排他を含む commit `e304820c`（一時の枝 `tmp/bpc-204-real-center`）から linux-x64 を build し、203 の `~/bpc-204-it/real/` だけで apply（A）と rollback（B）を流した（13:13:06Z〜13:13:32Z、script `real/run-real01.sh`）。`w1` と本番には触れていない。Actions は使っていない。結果は agent-messenger で `sam-http` に送信した（13:14Z 過ぎ、返信は未着）。
@@ -1908,3 +1908,26 @@ Resume notes for the session developing bantou (compact / session switch).
   2. `cd .scratch/bpc-204-compose/wt3 && git status --short && git log --oneline -n 3`、`git ls-remote origin refs/heads/feat/center-update-linux-204` で手元と remote の先頭を比べる。
   3. 気づき 1 を直す指示が出たら、`packages/center/linux/update-center-linux.sh` の 381 行目の redirect の順を直し、`state/version` の無い dir で初回 apply を流して stderr が空になることを 203 の `real/` で確かめる。
   4. 片付けの指示が出たら、203 で `real` の supervisord を止めてから `~/bpc-204-it/real/` を消す（`w1` は別の指示があるまで残す）。
+
+### 2026-12-28T13:33Z 追記 24（#204: 気づき 1 の修正の push、認証付き /mcp・typecheck・test 全体の結果、203 の real/ の撤収。この追記が最新。追記 23 は古い状態）
+
+- 担当: BP-C。worktree `.scratch/bpc-204-compose/wt3`（detached HEAD）。枝 `feat/center-update-linux-204`、PR 218（未 merge）。
+- 実施内容: `sam-http` の指示を受け、追記 23 の気づき 1 を直して回帰 test を足し、`987e618c` として PR 218 の枝へ push した。認証付きの `/mcp`、typecheck、`npm test` を流した。203 の `~/bpc-204-it/real/` を止めて削除した。`sam-http` へ報告と確認 2 点を送った（返信は未着）。
+- 確認できた事実:
+  - 修正: `packages/center/linux/update-center-linux.sh` の 381 行目の redirect の順を入れ替えた。回帰 test は `packages/center/linux/test/update-center-linux.test.mjs` に追加し、この file の 10 件が pass（fail 0）。
+  - push: `987e618c` は手元と remote の先頭が一致（13:30Z の `git ls-remote` で確認）。
+  - 認証付きの `/mcp`（203 の `real/`、削除前）: token 無しと誤った token は 401、正しい token の `initialize` は 200、`serverInfo` は `bantou-center` 0.2.0。
+  - typecheck: `packages/center` で `npm run typecheck` が exit 0（`987e618c`）。
+  - `npm test`（`packages/center`、`987e618c`）: 4143 件中 fail 7。4 件は引継ぎ文書に既知の失敗として名前が載っている物（`ensureNoBrowser`、「一時チャットのモデル」2 件、「macOS: 外への書き込みは全部止まる」）。3 件（`remote-agent-lifecycle`、`remote-agent-link`、「往復の通数」）は `@agent-hand/bantou-agent-bridge`・`@agent-hand/bantou-protocol` が見つからないという理由で落ちた。この worktree には `node_modules/@agent-hand` も `packages/agent-bridge`・`packages/protocol` の `dist` も無い。この 3 件が落ちた file は `987e618c` の変更 2 file に含まれない。
+  - 気づき 2: rollback 時の `ctl start` の打ち直しは script の設計どおり（271〜298 行目、`RB_START_MAX` 回まで）。
+  - 撤収: `real` の supervisord を shutdown（13:30:30Z、47910 の待ち受けは 0）。process 0 件を確かめてから `~/bpc-204-it/real/` を削除（13:30:59Z、削除前 510M、`real_exists=no`）。`w1` の supervisord と 17910 の待ち受けは動いたまま。
+  - 証跡: 削除前に 10 件を手元の `.scratch/bpc-204-compose/evidence-203-real/real-evidence.tgz` に写した（`evidence/` の 5 file、`state/log`、`state/status.json`、`state/version`、`sup/supervisord.log`、`run-real01.sh`）。git には入れていない。
+  - 一時の枝 `tmp/bpc-204-real-center` は remote に無く、手元だけにある。
+- 変更ファイル: `packages/center/linux/update-center-linux.sh`、`packages/center/linux/test/update-center-linux.test.mjs`（`987e618c`）、この追記と追記 23 の見出し（`docs/handoff.md`）。この追記自体の push の成否は、再開の手順 2 で確かめる。
+- 未実施・未検証: 修正後の script での初回 apply を 203 の実機で流す確認（`real/` を消したので未実施。確認は回帰 test だけ）。`error:30` の原因。test の 3 件が基点の commit でも落ちるか。arm64。`7d9ece42` と `987e618c` への独立レビュー。CI の結果。Issue #204 の終了条件。
+- 残作業・阻害要因: `sam-http` の返信待ち。確認 1 は独立レビューの依頼先（履歴と引継ぎ文書から特定できなかった）。確認 2 は撤収の範囲（203 の `~/bpc-204-it/` に残る `w1`・`bin`・`src`・`evidence`・`trap-repro`・`run-item*.sh` と、手元の枝 `tmp/bpc-204-real-center` を消すか）。指示があるまで触らない。
+- 再開の手順:
+  1. `check_messages` で `sam-http`・`sam` の返信を読む。
+  2. `cd .scratch/bpc-204-compose/wt3 && git status --short && git log --oneline -n 3`、`git ls-remote origin refs/heads/feat/center-update-linux-204` で手元と remote の先頭を比べる。
+  3. レビューの依頼先が示されたら、PR 218 の `7d9ece42` と `987e618c` を対象に依頼する。
+  4. 撤収の指示が出たら、203 で `w1` の supervisord を止め、process 0 件を確かめてから指示された範囲だけを消す。
