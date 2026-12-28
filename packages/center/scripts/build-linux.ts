@@ -12,6 +12,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { MANIFEST_NAME, type UpdateManifestFile } from "../src/update-manifest.js";
@@ -95,7 +96,9 @@ function main() {
   const dirty = text("git", ["status", "--porcelain"], repoDir) !== "";
 
   console.log("Building packages/protocol...");
-  execFileSync("npm", ["run", "build"], { cwd: join(packagesDir, "protocol"), stdio: "inherit" });
+  // protocol の build script は `tsc` だけ。tsc は center の devDependencies（typescript）から解決し、PATH に tsc が在るかに頼らない（protocol 側に node_modules/.bin/tsc が無い配置が在る）。
+  const tsc = createRequire(import.meta.url).resolve("typescript/bin/tsc");
+  execFileSync("node", [tsc], { cwd: join(packagesDir, "protocol"), stdio: "inherit" });
 
   mkdirSync(outdir, { recursive: true });
   const files: (UpdateManifestFile & { bunTarget: string })[] = [];
