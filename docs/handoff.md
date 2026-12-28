@@ -1932,7 +1932,7 @@ Resume notes for the session developing bantou (compact / session switch).
   3. レビューの依頼先が示されたら、PR 218 の `7d9ece42` と `987e618c` を対象に依頼する。
   4. 撤収の指示が出たら、203 で `w1` の supervisord を止め、process 0 件を確かめてから指示された範囲だけを消す。
 
-### 2026-12-28T13:38Z 追記 25（#204: 203 の専用一時領域の撤収。この追記が最新。追記 24 は古い状態）
+### 2026-12-28T13:38Z 追記 25（#204: 203 の専用一時領域の撤収。古い状態。最新は追記 26。追記 24 は古い状態）
 
 - 担当: BP-C。worktree `.scratch/bpc-204-compose/wt3`（detached HEAD）。枝 `feat/center-update-linux-204`、PR 218（未 merge）。
 - 実施内容: `sam-http` の撤収指示に沿い、203 の自担当の隔離領域だけを止めて消した。code は変えていない。
@@ -1954,3 +1954,49 @@ Resume notes for the session developing bantou (compact / session switch).
   2. `cd .scratch/bpc-204-compose/wt3 && git status --short && git log --oneline -n 3`、`git ls-remote origin refs/heads/feat/center-update-linux-204` で手元と remote の先頭を比べる。
   3. 203 で再試験が要るときは、`bpc-204-it-all.tgz` を別名の新しい dir へ展開して作り直す（既存稼働の dir と port は使わない）。
   4. 一時の枝を消す指示が出たら、`git worktree remove .scratch/bpc-204-compose/wt-real` の後に `git branch -D tmp/bpc-204-real-center`。
+
+### 2026-12-28T19:13Z 追記 26（#204: PR 218 の独立レビューの結果、board の判断回答 bb-ipeade・bb-0qig5g、保全対象と証跡の記録。この追記が最新。追記 25 は古い状態）
+
+- 対象: 枝 `feat/center-update-linux-204`（PR 218）、worktree `.scratch/bpc-204-compose/wt3`（detached HEAD）。この追記は docs だけの変更で、code の変更は無い。
+- 実施内容:
+  - PR 218 の独立レビューを、会話履歴を持たないサブエージェントへ委任した（読み取りのみ。test は実行していない）。
+  - board（bantou-board、送信元 sam-http）の判断回答 `bb-ipeade` と `bb-0qig5g` を受けた。
+  - `wt`・`wt2`・`wt-real` と一時の枝の中身が他の枝にあるかを、読み取りだけで確かめた。
+- 独立レビューの結果（判定: 条件付きで受入可。blocker 無し、major 無し。対象は `feat/update-center-server-200` 系の開発枝への merge で、main・本番・正式配布は対象外）:
+  - 条件 1: `error:30` は未解消の既知事項として残す。開発枝への merge は妨げないが、main・本番・正式配布の判断材料にはしない。
+  - 条件 2: rollback の `ctl start` が 5 回すべて失敗した場合、center が停止したまま `rollback_failed` で終わることを、設計上の終了状態として受け入れる。成功と記録したまま停止する経路は、レビューが読んだ範囲では見つからなかった。
+  - `error:30` の評価: 証跡では 13:13:20 の `ctl start 1/5` が失敗し、13:13:26 の `2/5` で成功（約 6 秒。`wait_for 5` と `sleep 1` に矛盾しない）。`status.json` は `rolled_back`、lock と `.prev` は無し。原因は未特定（推定: 新 binary が exit 78 で落ちた直後に supervisord が「既に started」と答えた）。再現環境の作り直しは不要との判定。
+  - minor 3 件（未対応。既知事項として残す）:
+    - `packages/center/linux/update-center-linux.sh:513`: apply 側の最初の `ctl start` は retry せず即 `fail` する。同じ `error:30` が新 binary の初回 start で出ると、起動できたかもしれない更新を rollback する。
+    - 同 410–438 行: `recover` は `.prev` を戻すが supervisor を呼ばない。crash 後は binary が戻っても center は止まったままになる。
+    - `packages/center/linux/test/update-center-linux.test.mjs:177`: 全回拒否の test は start 回数が 2〜6 なら通り、`RB_START_MAX=5` をちょうど検査していない。
+  - レビューの未確認: `cap` 関数本体と `7d9ece42` の diff 全文、`packages/center` の test 全体・typecheck・CI、Issue #204 の終了条件本文、arm64、認証付き `/mcp` の 200 応答の log、`bpc-204-it-all.tgz` 内の item 別 log、実測 script の sha256 と現行 script の照合。
+- board の判断回答:
+  - `bb-ipeade`: 独立レビューの後に merge 可（原文は「既承認develop merge可」）。
+  - `bb-0qig5g`: PR 218 の base は `feat/update-center-server-200` のまま維持し、develop へ直接 retarget しない。独立レビューの条件を満たした後に既存 base へ merge 可。親統合→develop の判定は別途、既存の親担当へ引き継ぐ。未 commit 4 件とどの枝にも無い先頭は保全し、削除不可。tgz は今の `.scratch/bpc-204-compose/` に保持し、SHA・サイズ・再現手順を handoff へ記録する（移動不要）。不要な再試験はしない。
+- 証跡（git の管理外。作業ディレクトリ `bantou` からの相対パス。移動・削除しない）:
+  - `.scratch/bpc-204-compose/evidence-203-final/bpc-204-it-all.tgz`: 5622330 バイト、sha256 `6e74051a86cb31de0b4d78e2e0419b16b4e29a49def7e1c4cd64eaf18c5fa3a8`（203 の試験 dir 全体の写し、binary を含む）。
+  - `.scratch/bpc-204-compose/evidence-203-real/real-evidence.tgz`: 5381 バイト、sha256 `46941853b05e8d66015061fde704f2cb19a1ddeca104753aca825c0420756b7d`（実 Center での apply A・rollback B の log）。
+  - 照合: `shasum -a 256 <tgz>` と `stat -f %z <tgz>`（2026-12-28T19:12Z に上の値と一致）。
+  - 再現手順: 再試験が要るときだけ、`bpc-204-it-all.tgz` を 203 の別名の新しい dir へ展開して作り直す（既存稼働の dir と port は使わない）。実 Center での A・B の手順と観測は追記 23、認証付き `/mcp` と test 全体は追記 24 を参照。今回は再試験していない。
+- 保全対象（削除不可。追記 25 の再開手順 4「一時の枝を消す」は取り消す）:
+  - `.scratch/bpc-204-compose/wt`: detached HEAD `6a4e7af0`、未 commit・未追跡 4 件（`packages/center/src/center-update.ts` が変更、`src/update-linux.ts`・`src/update-verify.ts`・`test/update-linux.test.ts` が未追跡）。
+  - `.scratch/bpc-204-compose/wt2`: detached HEAD `324d01e4`、未 commit 0 件。
+  - `.scratch/bpc-204-compose/wt-real`: 枝 `tmp/bpc-204-real-center`（`e304820c`、手元だけ）、未 commit 0 件。
+- 確認できた事実（読み取りのみ）:
+  - `e304820c` は `ecdfc802` と patch-id が同じで、`ecdfc802` は `origin/deploy/203-jai-sdk-0.10.1` などの remote の枝に含まれる。
+  - `wt2` の単独 commit 3 件（`380542bc`・`b11519ac`・`324d01e4`）は、同じ patch が PR 218 の枝にある（`324d01e4` は `0b67e4c2` と patch-id が同じ）。
+  - `wt` の未 commit 4 件のうち 3 件は `wt3`（`4c76c1a0`）と同じ内容、`update-linux.ts` は PR 218 の枝の履歴 `405a45e1` と同じ blob。
+  - `wt`・`wt2` にあって PR 218 の枝に無い残りは merge commit `6a4e7af0`・`65c74d23`・`a79a49a1`（どれも `origin/feat/update-linux-artifacts-202` の取り込み）。衝突解決の中身は比べていない。
+  - PR 218 は 2026-12-28T19:12Z 時点で OPEN の Draft、base `feat/update-center-server-200`、`MERGEABLE`／`CLEAN`、先頭 `4c76c1a0`。base の枝は `origin/develop` に入っておらず、これを head にした PR は無い。
+- 変更ファイル: `docs/handoff.md` のみ。
+- 検証: 今回は test・typecheck・実機の試験を実行していない（追記 24 の結果のまま。test 全体の失敗 7 件は再実行していない）。
+- 未実施・残作業:
+  - この追記を書いた時点で、PR 218 の Draft 解除と merge は未実施。実施した場合は次の追記に結果を書く。
+  - `error:30` の原因特定、minor 3 件の対応、arm64 での実測、CI、Issue #204 の終了条件の照合。
+  - 親（`feat/update-center-server-200`）の統合と develop への判定は、既存の親担当の作業（この担当の範囲外）。
+- 次に再開する手順:
+  1. `cd .scratch/bpc-204-compose/wt3 && git status --short && git log --oneline -n 3`、`gh pr view 218 --json state,isDraft,baseRefName,headRefOid,mergeStateStatus` で現状を確かめる。
+  2. PR 218 が未 merge なら、base が `feat/update-center-server-200` のままであることを確かめてから Draft を解除し、merge する（develop へ retarget しない）。
+  3. merge 後は board（`bb-0qig5g`）へ結果を返し、親担当へ「親統合→develop の判定」と上の既知事項を引き継ぐ。
+  4. `wt`・`wt2`・`wt-real`・枝 `tmp/bpc-204-real-center`・tgz 2 件は、削除の指示が別に出るまで触らない。
