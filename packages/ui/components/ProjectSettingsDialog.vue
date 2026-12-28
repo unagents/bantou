@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { getSessionSettings, sessionPathHints, sessionRestart, updateSession, updateSessionSettings } from "../api";
 import type { Session } from "../types";
+import { repoConnectionList, sessionRepository } from "../api/repo";
+import { repositoryLines, type ProjectRepository, type RepoConnection } from "../api/repo-util";
 import { agentName, agentOf, agentUnusable } from "../composables/agentView";
 import { draftError, draftOf, emptyDraft, toUpdate, type SettingsDraft } from "../composables/sessionInstructions";
 
@@ -24,6 +26,22 @@ const canPick = ref(false);
 const nameInput = ref("");
 const pathInput = ref("");
 const moveDir = ref(true);
+// The project's repository (project-repository.md 3.2・14.2): shown, not changed here. null: a session before it, or a center that
+// does not tell (the folder field stays as it was). With one, the path is the project's (the session starts in `<path>/repo`).
+const repository = ref<ProjectRepository | null>(null);
+const repoConnections = ref<RepoConnection[] | null>(null);
+const repoLines = computed(() => (repository.value ? repositoryLines(repository.value, repoConnections.value) : null));
+async function readRepository(name: string) {
+  repository.value = null;
+  repoConnections.value = null;
+  const r = await sessionRepository(name).catch(() => null);
+  if (name !== props.name || !open.value) return;
+  repository.value = r;
+  // the folder field is not shown with a repository: what was typed into it before this answer is not saved
+  if (r) pathInput.value = props.path ?? "";
+  // the connection's name, for a remote one
+  if (r && r.ref.kind !== "local") repoConnections.value = await repoConnectionList().catch(() => null);
+}
 
 watch(
   open,
@@ -34,6 +52,7 @@ watch(
     nameInput.value = props.name;
     pathInput.value = props.path ?? "";
     moveDir.value = true;
+    void readRepository(props.name);
     sessionPathHints().then((h) => (canPick.value = h.canPick)).catch(() => (canPick.value = false));
     try {
       saved.value = draftOf(await getSessionSettings(props.name));
@@ -129,7 +148,22 @@ async function saveAndRestart() {
         <UFormField label="名前" :error="nameError ?? undefined" help="英数字と _ - のみ。center の一覧にある他の名前とは重複できない">
           <UInput v-model="nameInput" class="w-full" data-testid="settings-name" />
         </UFormField>
+        <div v-if="repository && repoLines" class="border-cork-border flex min-w-0 flex-col gap-1 rounded border p-2 text-sm" data-testid="settings-repository" :data-kind="repository.ref.kind">
+          <div class="flex min-w-0 flex-wrap gap-x-2">
+            <span class="text-cork-muted shrink-0">プロジェクトのパス</span>
+            <span class="min-w-0 font-mono break-all" data-testid="settings-project-path">{{ path || "（center が返していない）" }}</span>
+          </div>
+          <div class="flex min-w-0 flex-wrap gap-x-2">
+            <span class="text-cork-muted shrink-0">リポジトリ</span>
+            <span class="min-w-0 break-all" data-testid="settings-repository-line">
+              {{ repoLines.kind }}<template v-if="repoLines.connection">（{{ repoLines.connection }}）</template>
+              <span v-if="repoLines.repo" class="font-mono">{{ repoLines.repo }}</span>
+            </span>
+          </div>
+          <p class="text-cork-muted text-xs">ここでは変えられない。session はこのパスの下の repo/ で動く</p>
+        </div>
         <UFormField
+          v-else
           label="フォルダ"
           :help="
             canPick

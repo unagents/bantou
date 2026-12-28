@@ -7,6 +7,7 @@ import { centerConnection } from "./center";
 import { DEFAULT_AGENT } from "../composables/agentView";
 import { graphql, targetKey } from "./graphql";
 import { resetNamedAgentCompat } from "./named-agents-compat";
+import { repoSupport, type RepositoryChoice } from "./repo-util";
 import { createSessionFieldsFallback } from "./session-fields-util";
 import { subscribeSessionsChanged } from "./sessions-stream";
 import {
@@ -132,6 +133,7 @@ export const onSessionsChanged = sharedStream<SessionsChange>((emit) =>
     if (c.reason === "changed" && c.name === "") {
       askSession.forget();
       resetNamedAgentCompat();
+      repoSupport.reset();
     }
     emit(c);
   }),
@@ -186,27 +188,34 @@ export async function listSessionChanges(session: string): Promise<SessionChange
  * Create a session on the center (`createSession`). `settings` is the project settings to start with;
  * `path` is the folder on the center's host (blank / omitted: not sent, the center uses `<workspace>/<name>`).
  * `agent` is the agent to run (omitted / claude: not sent).
+ * `repository` is the repository choice (omitted / local: not sent, the center makes a local git).
  */
-export const createSession = async (name: string, settings?: ProjectSettings, path?: string, agent?: string): Promise<Session> => {
+export const createSession = async (name: string, settings?: ProjectSettings, path?: string, agent?: string, repository?: RepositoryChoice): Promise<Session> => {
   // claude is the default: the argument is not sent for it (a center older than the agents rejects an argument it does not know)
   const other = agent && agent !== DEFAULT_AGENT ? agent : null;
-  const vars = { name, path: path?.trim() || null, settings: settings ?? null, ...(other ? { agent: other } : {}) };
-  return toSession((await askSession((f) => graphql.request<{ createSession: GqlSession }>(mCreateSession(f, !!other), vars))).createSession);
+  const repo = repoVar(repository);
+  const vars = { name, path: path?.trim() || null, settings: settings ?? null, ...(other ? { agent: other } : {}), ...repo };
+  return toSession((await askSession((f) => graphql.request<{ createSession: GqlSession }>(mCreateSession(f, !!other, "repository" in repo), vars))).createSession);
 };
 
+/** The `repository` variable of a create: only for 既存 / 新規 (a center before the argument is then never sent it for a local git). */
+const repoVar = (r?: RepositoryChoice): { repository?: RepositoryChoice } => (r && r.mode !== "local" ? { repository: r } : {});
+
 /** Create a session with a named agent (`agentId`, its kind decides the agent). For a non-default named agent only. */
-export const createSessionWithAgentId = async (name: string, agentId: string, settings?: ProjectSettings, path?: string, model?: string | null): Promise<Session & { modelPassed: boolean }> => {
-  const vars = { name, path: path?.trim() || null, settings: settings ?? null, agentId };
+export const createSessionWithAgentId = async (name: string, agentId: string, settings?: ProjectSettings, path?: string, model?: string | null, repository?: RepositoryChoice): Promise<Session & { modelPassed: boolean }> => {
+  const repo = repoVar(repository);
+  const withRepo = "repository" in repo;
+  const vars = { name, path: path?.trim() || null, settings: settings ?? null, agentId, ...repo };
   if (model) {
     try {
-      const r = await askSession((f) => graphql.request<{ createSession: GqlSession }>(mCreateSessionWithAgentId(f, true), { ...vars, model }));
+      const r = await askSession((f) => graphql.request<{ createSession: GqlSession }>(mCreateSessionWithAgentId(f, true, withRepo), { ...vars, model }));
       return { ...toSession(r.createSession), modelPassed: true };
     } catch (e) {
       // a center without the `model` argument rejects the document (it did not run): create as before, the caller sets the model afterwards
-      if (!(isSchemaRejection(e) && /argument "model"|"model" on type "Mutation"|Unknown argument/i.test(e instanceof Error ? e.message : String(e)))) throw e;
+      if (!(isSchemaRejection(e) && /argument "model"|"model" on type "Mutation"|Unknown argument/i.test(e instanceof Error ? e.message : String(e))) || /"repository"/.test(e instanceof Error ? e.message : String(e))) throw e;
     }
   }
-  return { ...toSession((await askSession((f) => graphql.request<{ createSession: GqlSession }>(mCreateSessionWithAgentId(f), vars))).createSession), modelPassed: false };
+  return { ...toSession((await askSession((f) => graphql.request<{ createSession: GqlSession }>(mCreateSessionWithAgentId(f, false, withRepo), vars))).createSession), modelPassed: false };
 };
 
 /**
