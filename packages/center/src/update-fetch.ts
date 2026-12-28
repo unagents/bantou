@@ -61,7 +61,11 @@ export function createFetchUpdate(opts: FetchUpdateOptions): () => Promise<Linux
   const timeoutMs = opts.timeoutMs ?? 20_000;
   const artifactTimeoutMs = opts.artifactTimeoutMs ?? 600_000;
 
-  /** 200 の答えを開く。https 以外・200 以外・通信の失敗は投げる。 */
+  /**
+   * 200 の答えを開く。https 以外・200 以外・通信の失敗は投げる。
+   * redirect は追う（GitHub の release asset は別 host へ redirect される）。redirect 後の取得先は確かめない。
+   * 中身は取得先に依らず、manifest の署名と、検証済み manifest の byte 数・sha256 で確かめる。
+   */
   async function open(url: string, accept: string, limitMs: number): Promise<Response> {
     if (!url.startsWith("https://")) fail("取得先が https でない");
     let res: Response;

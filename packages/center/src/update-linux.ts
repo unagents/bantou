@@ -176,6 +176,7 @@ export function createLinuxUpdateControl(opts: LinuxUpdateControlOptions): Linux
     if (!newerThan(version, opts.appVersion)) return refused("not_newer", `${version} は、今の版より新しくない`);
     const args = ["apply", "--version", version, "--binary", latest.binary, "--sha256", latest.sha256];
     // script は session 名をカンマ区切りで受ける。名前の中のカンマは区切りと紛れるので空白にする。
+    // center が渡す名前は SESSION_NAME（英数字と _ -）の検査を通るのでカンマを含まない。この置換は op を直接送る呼び手への備え。
     const names = (working as string[]).map((s) => s.replace(/,/g, " ")).filter((s) => s !== "");
     if (names.length > 0) args.push("--working", names.join(","));
     launched = true;
