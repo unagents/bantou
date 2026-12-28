@@ -216,3 +216,25 @@ export interface UpdateManifest {
 11. 持ち主が居ない lock: 残った lock が在っても、次の更新を始められる。
 12. socket: directory が 0700、op は `status`・`check`・`start` だけ、別の user から接続できない（7.4）。
 13. x64 と arm64 のそれぞれで 1 と 7 を行う。行っていない arch は「未実施」と記録する。
+
+### 8.8 Linux の更新の取得先と公開鍵（2026-12-28 08:30Z の Sam の指示で固定）
+
+決定:
+
+- 取得先と公開鍵は、既存の Center／Tauri updater の設定と公開鍵を再利用する（署名の信頼元は同じ）。新しい鍵と新しい URL は足さない。
+- test は、fixture の URL と fixture の公開鍵を注入するだけにする。本番の URL と鍵を test から使わない。
+
+現状（2026-12-28 に親の枝 `9eecaf80` を読み取りで確かめた事実）:
+
+- 取得先: `packages/center-app/src-tauri/src/update_release.rs` の `LATEST_URL`（`https://api.github.com/repos/unagents/bantou/releases/latest`）と `DOWNLOAD_PREFIX`（`https://github.com/unagents/bantou/releases/download/`）。asset の URL が `DOWNLOAD_PREFIX` で始まる事を確かめている。
+- 同じ file が組み立てる asset の名前は `bantou_<版>_aarch64.dmg` だけ。Linux の artifact 用の URL の組立は、既存の実装に無い。
+- 公開鍵: `packages/desktop/src-tauri/tauri.conf.json` の `plugins.updater.pubkey`（文字列、152 文字）。同じ場所の `endpoints` は `https://github.com/unagents/bantou/releases/latest/download/latest.json`。
+- `packages/center-app/src-tauri` の `tauri.conf.json` と `Cargo.toml` を `updater|pubkey|endpoints` で検索して、該当行は無かった。
+- `packages/center/src` と `packages/center/scripts` を `tauri\.conf\.json|desktop/src-tauri` で検索して、該当行は無かった。center から Desktop の設定を読む code は無い。
+
+未決定（#204 の担当が案を出し、Sam が決める）:
+
+- Linux の center が公開鍵を得る経路（既存の実装に無い）。値の正本は上の `plugins.updater.pubkey` とし、写しを別の正本として持たない。
+- Linux の取得で使う asset の名前（`manifest.json`・`manifest.json.sig`・artifact）と、release の答えからの選び方。URL は `DOWNLOAD_PREFIX` で始まるものだけを受ける想定。
+
+未確認: 上の公開鍵に対応する鍵で Linux の manifest に署名した release は、まだ無い（実物で確かめていない）。
