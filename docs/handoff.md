@@ -1433,3 +1433,16 @@ Resume notes for the session developing bantou (compact / session switch).
 - 段 1 の受入の今の状態: `check.sh server`（Linux・Mac、base / head）、center の該当 test（Mac）、artifact smoke（Linux、base / head）は通った。version-mix の Linux は未達。merge はしていない。
 - 未実施: version-mix の Linux での完走、独立の review の合格、merge、段 2〜4。
 - 再開の手順: PR #236 の comment への返事を読む。merge は、独立の review と段 1 の合格の後に、親（この担当）が行う。
+
+### 追記: smoke の直し 2 件の独立の review（2026-12-29 04 時台 JST。上の追記より新しい。この節が最新）
+
+- 指示（sam-http の直接の message）: smoke の base / head の 71/71 と mutation 3 件の失敗の確認を受領。履歴を渡さない軽いモデルの独立の review を、PR #236 の最小の直し 2 件と証跡だけに限って実施してよい。version-mix の Linux が未達なので、段 1 の全体は未合格、merge は不可。未追跡の `.tmp-*` には触らない。段 2〜4・本番・Actions はしない。
+- 実施: この session の中の新しいサブエージェント（Claude Haiku 5.5、履歴を渡さず、読み取りだけ）が、commit `1a956faa`・`35f4e66b` と 203 の log を review した。
+- 結果: 重大な指摘は無し。判定は「条件つき」（直し 2 件に限って）。
+  - `1a956faa`: 変更は 1 行。検査の対象は変わらない。label の空白の差を見ない緩さは、成果物の側が元から空白を除いていたので、この commit の前から在る。今の `models.json` に、空白を除くと同じになる label の組は無い。
+  - `35f4e66b`: smoke の決まりは `claudeModelChoices` と `workerCapabilities` の既定の決まりに合う。product が掛けて smoke が掛けていない絞り（id の形・空の label・重複・上限・label の切り詰め）は、今の定義ではどれも効かない。比べ方は完全一致のまま。期待は source の `models.json` と smoke の中に書いた決まりから作り、product の code も実際の値も写していない。
+  - 条件 1（mutation 3 件の終了 code の記録が log に無い）: 親が流した時の出力に在る。`drop-model`・`protocol-version`・`double-failure` の 3 つとも `exit=1`。log の file には書いていなかった。
+  - 軽い指摘（直していない）: assert の文言の「既定を含む」は、claude だけの組では既定が無いので読み違えやすい。決まりが product と smoke の 2 か所に在るので、product の側を変えたら smoke も直す。
+  - reviewer が「直す前の偽の NG は log で未確認」とした点: 直す前の log は親の手元に在る（203 の最初の実行。base・head とも「モデルの定義」で NG）。reviewer には渡していなかった。
+  - reviewer は読み取りだけの指示だったが、作業の途中で `/tmp/claude-501/` に一時の file を 2 個作って消したと報告した。repo と worktree には触っていない。
+- 段 1 に本当に残る 1 点: version-mix の Linux での完走（旧 Center `v0.1.121` の依存が、203 の既存の経路で取れない）。これが埋まるまで段 1 は未合格で、merge しない。
