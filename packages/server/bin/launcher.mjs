@@ -42,7 +42,8 @@ export function workspaceOf(configPath) {
 
 /**
  * launcher 本体。終了コードを返す。
- * opts: configPath / selfBin（supervisor を持つ bin。`--supervise` で起動する） / pollMs? / pid? / env? / log?
+ * opts: configPath / selfBin（supervisor を持つ bin。`--supervise` で起動する） / pollMs? / pid? / env? / log? /
+ *   superviseCommand?({cmd,args}。在れば selfBin の代わりにこれで supervisor を起動する)
  */
 export async function runLauncher(opts) {
   const { configPath, selfBin } = opts;
@@ -72,7 +73,9 @@ export async function runLauncher(opts) {
     return lock && lock.launcher === me ? lock : undefined;
   };
 
-  const child = spawn(process.execPath, [selfBin, "--supervise", "--config", configPath], {
+  // 既定は同 package の `--supervise`。superviseCommand が在れば（起動入口が採用済みの版を読んだ時）その版の supervisor を起動する
+  const sc = opts.superviseCommand ?? { cmd: process.execPath, args: [selfBin, "--supervise", "--config", configPath] };
+  const child = spawn(sc.cmd, sc.args, {
     stdio: "inherit",
     env: { ...env, BANTOU_LAUNCHER_PID: String(me) },
   });
