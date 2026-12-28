@@ -2050,7 +2050,7 @@ Resume notes for the session developing bantou (compact / session switch).
   3. 未確認の項目へ着手する指示が出たら、base `feat/update-center-server-200` の先頭から新しい枝を切る。
   4. 保全対象は、削除の指示が別に出るまで触らない。
 
-### 2026-12-28T19:23Z 追記 29（#204: sam-http の未達確認と、追記の保全・親への引継ぎ。この追記が最新。追記 28 は古い状態）
+### 2026-12-28T19:23Z 追記 29（#204: sam-http の未達確認と、追記の保全・親への引継ぎ。追記 30 が最新で、この追記は古い状態）
 
 - 対象: Issue #204、PR 218（merge 済み）、worktree `.scratch/bpc-204-compose/wt3`（detached HEAD）。この追記は docs だけの変更で、手元の commit だけ（push していない）。
 - `sam-http` の指示（2026-12-28T19:23:07Z、原文）: 「未達確認。追記は保全して親へ引継ぎ、develop merge/Close禁止。」
@@ -2074,3 +2074,34 @@ Resume notes for the session developing bantou (compact / session switch).
   2. `cd .scratch/bpc-204-compose/wt3 && git status --short && git log --oneline -n 4` と `ls ../handoff-patches` で、手元の commit と patch が残っていることを確かめる。
   3. push の指示が出たときだけ `git push origin HEAD:feat/center-update-linux-204`（fast-forward だけ）。develop への merge と Issue の Close はしない。
   4. 保全対象は、削除の指示が別に出るまで触らない。
+
+### 2026-12-28T22:40Z 追記 30（#204: board の指示 bb-p0h65n、親統合の独立レビューの結果、Server 担当との調整。この追記が最新。追記 29 は古い状態）
+
+- 対象: Issue #204（OPEN）、PR 218（merge 済み、merge commit `8e191f68`）、親の枝 `feat/update-center-server-200`、worktree `.scratch/bpc-204-compose/wt3`（detached HEAD）。この追記は docs だけの変更で、手元の commit だけ（push していない）。
+- 受けた指示（bantou-board 経由、`sam-http` 発、2026-12-28T22:30:41Z、instructionId `bb-p0h65n`、要旨）: 正式配布・稼働まで GO。更新／rollback の必要最小の残り（error30・rollback_failed、Linux/arm64、基点との fail 差）を既存の証跡で仕分け、不要な再試験は禁止。親統合を固定して独立 review。正式版に必要な残範囲と実環境の正規更新経路を先に確認。Server 担当 `gdsm3cfy` と競合調整。現行 Auto 0.15.6 の切替権限拒否を迂回しない。Actions・Mac 正式 build・別仕様なし。作業が無くなった時点で Sam へ最終報告。
+- 実施内容:
+  - board へ開始の報告を返信した（22:30Z 台）。
+  - 親統合を `8e191f68e6633b4cb1ea6bad3af3f1da99c04b30` に固定し、独立レビューを 2 回依頼した。1 回目（Sub-14）は判定を返さず終了。2 回目（Sub-15）が判定を返した。どちらも読み取りだけで、test・build は実行していない。
+  - Server 担当 `gdsm3cfy`（#234、PR #236）から返事を受けた（22:33:46Z）。
+- 独立レビュー（Sub-15）の判定: 条件付き受入可（対象は本番の Linux x64 に限る。linux-arm64 の正式配布は不可）。blocker なし（読んだ範囲）。
+  - major 1: `packages/center/linux/update-center-linux.sh:512-513`。apply 側の最初の `ctl start` は retry せず 1 回の失敗で rollback に入る。rollback 側は `RB_START_MAX=5`（`:275-294`）でやり直す。配布前に apply も同じ retry にするか、対象 host で初回 start が `error:30` にならない実測が必要、という判定。
+  - major 2: 同 file `:410-438`。`recover` は `.prev` を戻して `rolled_back` を書くが、supervisord を呼ばず hash も見ない。配布前に修正するか、呼ぶ時点を「supervisord が center を起こす前」だけに固定するまで正式手順に入れない、という判定。
+  - major 3: `packages/center/src/update-linux.ts:266-267`。arch が arm64 でも取得に進み、未検証の arm64 を実行時に拒否していない。
+  - minor: `succeeded` の条件に `/graphql` の版応答が無い（`:245-246`、`:515-522`）。rollback が常に `ctl stop` する（`:306-308`）。契約 7.4 の更新用 socket を Linux は作らずプロセス内処理。止める前の transaction 記録が無い。`update-linux.ts:10` のコメントと契約 8.9 末尾が古い。shell は引数の sha256 だけを見て署名は呼ぶ側の責務（`:7`、`:471-476`）。
+  - 既知事項の判定: (a) rollback の 1 回目 `error:30` は既知事項で可。(b) 5 回失敗で `rollback_failed` は既知事項で可（成功と記録したまま停止、ではない）。(c) apply の start の retry 無しは配布前に修正が必要。(d) `recover` は配布前に修正が必要、または入口の固定。(e) test の回数の検査は既知事項で可（test は未読のため指摘そのものは未確認）。
+  - macOS: 読んだ diff では `packages/center-app` は変わっていない。`linuxUpdateOptions` は linux 以外で `{}` を返す（`update-linux.ts:251`）。
+  - レビューが読めなかった物: `update-fetch.ts`・`update-verify.ts`・`update-signature.ts`・`update-manifest.ts` と対応 test（署名・hash・size の fail closed は未確認）、`update-center-linux.test.mjs`、`fake-supervisord.sh`、`docs/ops/update-linux-artifacts.md`、契約 1〜6 章、GraphQL の更新 API の許可範囲。
+- 既存の証跡での仕分け（再試験なし）:
+  - `rollback_failed`: 203 の証跡 item08（center が 60 秒の内に Running にならない、state=Exited）と item09b（途中で止められた、exit 130）に記録がある。この 2 件が意図した失敗注入かどうかは、この追記では読み直していない（試験計画との照合は追記 26・28）。
+  - arch: 証跡の試験機の記録は x86_64 だけ。arm64 の実測は無い。
+  - 基点との fail 差（`npm test` の fail 7 件）: 未仕分け。基点での同じ test の結果を、この追記では確認していない。
+- Server 担当 `gdsm3cfy` の返事（要旨）: 枝 `refactor/server-layers-234`（head `cef67e01`、PR #236 は develop 宛・open）。こちらの範囲（`packages/center/linux/`、`center-update.ts`・`update-linux.ts`・`update-verify.ts`、`docs/ops/update-contract.md`）には触らない。`feat/update-center-server-200` へは書かない。重なりは `docs/handoff.md` と `adopted.test.ts` の置き場（PR #236 の後は `packages/server/test/unit/`）。203 では `~/bantou-234-accept` と loopback の空き port だけを使う。依頼: 親の枝を develop へ入れる時期が決まったら知らせる。
+- 変更ファイル: `docs/handoff.md` のみ。code は変えていない。
+- 検証: test・typecheck・build・実機の試験は実行していない。
+- 未実施・残作業: major 1・2 の修正と test（未着手）。major 3 の扱い（arm64 を実行時に拒否するか、配布物を x64 に限るか）は未決定。署名・hash の検証経路のレビュー。fail 7 件の基点との差の仕分け。実環境の正規更新経路の確認。正式版の配布と実受入。develop への merge と Issue #204 の Close は `sam-http` の 19:23Z の指示で禁止のまま（解除の指示は受けていない）。
+- 次に再開する手順:
+  1. `check_messages` で board・`sam-http`・`gdsm3cfy` の返信を読む。
+  2. `cd .scratch/bpc-204-compose/wt3 && git status --short && git log --oneline -n 4` で手元の commit を確かめる。
+  3. major 1・2 を直すときは、`git fetch` の後、`feat/update-center-server-200` の先頭から新しい枝と worktree を切る（`wt3` は docs の記録用に残す）。直す所は `update-center-linux.sh` の `:512-513` と `:410-438`、test は `packages/center/linux/test/update-center-linux.test.mjs`。
+  4. 親の枝を develop へ入れる時期が決まったら `gdsm3cfy` へ知らせる。
+  5. 保全対象（`wt`・`wt2`・`wt-real`・tgz 2 件・枝）は、削除の指示が別に出るまで触らない。
