@@ -643,7 +643,7 @@ test("保存: Gitea の接続と同じ file に並ぶ。account の無い古い�
   assert.equal(readFileSync(join(dir, REPO_CONNECTIONS_FILE), "utf8"), beforeRaw);
   assert.deepEqual(store.accounts().map((a) => a.id), ["github-user-1001"]);
 
-  // account の記録だけが無い file（account を知らない古い center が書き戻した後）: 接続は needs-reauth で出る。同じ利用者の承認し直しで、同じ id のまま戻る
+  // account の記録だけが無い file: 接続は needs-reauth で出る。同じ利用者の承認し直しで、同じ id のまま戻る
   const dir2 = newDir();
   const lost = fileOf(dir);
   delete lost.accounts;
@@ -654,6 +654,19 @@ test("保存: Gitea の接続と同じ file に並ぶ。account の無い古い�
   await authorize(svc3, w, ALICE);
   assert.deepEqual(svc3.list(), [acme]);
   assert.deepEqual(await svc3.listRepos(acme.id), []);
+
+  // 古い center（#226 の code）が書き戻した file: account も、接続の指し先も落ちている。ok のまま見せず、接続し直しの状態にする。
+  // 承認し直して同じ org を選ぶと、同じ id のまま戻る
+  const dir4 = newDir();
+  const stripped = { version: 1, connections: fileOf(dir).connections.map(({ account: _a, ...c }) => c) };
+  writeFileSync(join(dir4, REPO_CONNECTIONS_FILE), JSON.stringify(stripped), { mode: 0o600 });
+  const svc5 = service(t, w, dir4);
+  assert.deepEqual(svc5.list().map((c) => [c.id, c.state, c.reason]), [[acme.id, "needs-reauth", "認証の記録が無い。接続し直しが要る"]]);
+  await rejectsWith(svc5.listRepos(acme.id), "needs_reauth");
+  const flow5 = await authorize(svc5, w, ALICE);
+  assert.equal(svc5.list()[0].state, "needs-reauth"); // 指し先が無いので、承認だけでは戻らない
+  assert.deepEqual(await svc5.github.completeConnect(flow5, [11]), [acme]);
+  assert.deepEqual(await svc5.listRepos(acme.id), []);
 
   // 壊れた account の入った file は上書きしない（token を失わない）
   const dir3 = newDir();

@@ -280,6 +280,17 @@ export function createGithub(deps: GithubDeps): Github {
   };
   store.register(provider);
 
+  // account を指していない GitHub の接続（account を知らない古い center が file を書き戻すと、指し先も落ちる）は、
+  // どの token も使えない。ok のまま見せず、接続し直しの状態にする（承認し直して同じ org を選ぶと、同じ id のまま戻る）
+  for (const c of store.list()) {
+    if (c.kind !== "github" || c.state !== "ok" || store.accountOf(c.id) !== undefined) continue;
+    try {
+      store.markNeedsReauth(c.id, "認証の記録が無い。接続し直しが要る");
+    } catch (e) {
+      log(`github: 接続 ${c.id} の状態を保存できない: ${messageOf(e, "error")}`);
+    }
+  }
+
   /** token の持ち主（GitHub の利用者）を確かめる。 */
   async function fetchUser(rt: Runtime, token: string): Promise<GithubUser> {
     const o = resolveGithubOptions(rt.opts);
