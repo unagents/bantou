@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { MANIFEST_NAME, MANIFEST_SIGNATURE_NAME, parseUpdateManifest } from "../src/update-manifest.js";
+import { verifyUpdaterSignature } from "../src/update-signature.js";
 
 const FIXTURES = fileURLToPath(new URL("./fixtures/update-signing/", import.meta.url));
 const VERIFY = fileURLToPath(new URL("../scripts/verify-updater.mjs", import.meta.url));
@@ -69,4 +70,21 @@ test("sign-manifest.mjs は鍵の指定が無ければ落ち、既存の署名�
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("共有の検証関数は fixture の署名を通す", () => {
+  const r = verifyUpdaterSignature(readFileSync(PUBKEY, "utf8"), readFileSync(MANIFEST), readFileSync(SIGNATURE, "utf8"));
+  assert.deepEqual(r, { keyid_match: true, file_signature_ok: true, trusted_comment_ok: true });
+});
+
+test("共有の検証関数は改変した bytes を拒む", () => {
+  const data = Buffer.concat([readFileSync(MANIFEST), Buffer.from(" ")]);
+  const r = verifyUpdaterSignature(readFileSync(PUBKEY, "utf8"), data, readFileSync(SIGNATURE, "utf8"));
+  assert.equal(r.keyid_match, true);
+  assert.equal(r.file_signature_ok, false);
+});
+
+test("共有の検証関数は形の崩れた入力で Error を投げる", () => {
+  assert.throws(() => verifyUpdaterSignature("", readFileSync(MANIFEST), readFileSync(SIGNATURE, "utf8")), Error);
+  assert.throws(() => verifyUpdaterSignature(readFileSync(PUBKEY, "utf8"), readFileSync(MANIFEST), "AAAA"), Error);
 });
