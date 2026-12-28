@@ -48,7 +48,7 @@ import { SessionModelError, resolveExplicit, describeStored, launchRefusal, pinS
 import { INPUT_LOCKED_SLEEP_REASON, restartBlockReason } from "./restart-safety.js";
 import { REPO_DIR, type ProjectRepository, type RepoConnections, type RepoLayout, type RepositoryChoice } from "./project-repo/contract.js";
 import { sessionCwd } from "./project-repo/cwd.js";
-import { createRepoLayout } from "./project-repo/layout.js";
+import { createRepoLayout, type RepoLayoutTools } from "./project-repo/layout.js";
 import { planRepository } from "./project-repo/provision.js";
 
 export const SESSION_NAME = /^[A-Za-z0-9_-]+$/;
@@ -409,8 +409,8 @@ export function createSessionManager(opts: {
   mcpSource?: () => McpSource | undefined;
   /** 旧設定の接続（builtin・auth.env）を普通の書き方へ移す時の材料（mcp-legacy.ts）。省略時は旧設定の接続を移さない。 */
   legacyMcp?: LegacyCtx;
-  /** プロジェクトのリポジトリの置き場を作る物（省略時は本物の git。test 用に差し替える）。 */
-  repoLayout?: RepoLayout;
+  /** プロジェクトのリポジトリの置き場を作る物（省略時は本物の git。test 用に差し替える）。hasRemote・repairMoved（契約の外の手入れ）は、在れば使い、無ければ本物の git。 */
+  repoLayout?: RepoLayout & Partial<Pick<RepoLayoutTools, "hasRemote" | "repairMoved">>;
   /** リポジトリの接続の台帳（GitHub・Gitea。#225・#226）。省略時は、接続の要る選び方（existing・new）を no_connection で断る。 */
   repoConnections?: RepoConnections;
   log: Logger;
@@ -515,7 +515,8 @@ export function createSessionManager(opts: {
 }): SessionManager {
   const { config, supervisor: tui, store, log } = opts;
   const waitMs = opts.waitMs ?? 15_000;
-  const repoLayout = opts.repoLayout ?? createRepoLayout();
+  const realRepoLayout = createRepoLayout();
+  const repoLayout: RepoLayoutTools = { hasRemote: realRepoLayout.hasRemote, repairMoved: realRepoLayout.repairMoved, ...(opts.repoLayout ?? realRepoLayout) };
   /**
    * 会話の表示（B11）。hub・buffer-budget・process-guard は center に 1 つずつ（この manager が center に 1 つ）。
    * lock は session の置き場の dir（記録の path）の conversation.lock。conversations は session 名 → supervisor。
@@ -2313,9 +2314,11 @@ export function createSessionManager(opts: {
         }
         await mkdir(path, { recursive: true });
         // リポジトリの置き場（<path>/repo）を作る。失敗したら作りかけは残らず、記録も足さない（ここで投げる）
-        await repoPlan.place(repoLayout, path);
-        /** この作成で作った置き場を消す（記録を足せなかった時）。 */
-        const dropRepo = (): Promise<void> => rm(join(path, REPO_DIR), { recursive: true, force: true }).catch((e) => log(`リポジトリの置き場を消せない: ${name} ${(e as Error).message}`));
+        const placed = await repoPlan.place(repoLayout, path);
+        // 既に在った置き場をそのまま使った（削除の後に同じ path で作り直した時など）。中身にも remote にも触らない。記録はローカル git のまま
+        if (placed === "reused") log(`session 作成: 既に在るリポジトリの置き場をそのまま使う: ${name} (${join(path, REPO_DIR)})${(await repoLayout.hasRemote(path)) ? "。remote が付いているが、記録はローカル git のまま（remote には触らない）" : ""}`);
+        /** この作成で作った置き場を消す（記録を足せなかった時）。在った物を使った時は消さない。 */
+        const dropRepo = (): Promise<void> => placed === "reused" ? Promise.resolve() : rm(join(path, REPO_DIR), { recursive: true, force: true }).catch((e) => log(`リポジトリの置き場を消せない: ${name} ${(e as Error).message}`));
         try {
           supervisor.add(toProject(rec), addOpts(rec));
         } catch (e) {
@@ -2481,6 +2484,8 @@ export function createSessionManager(opts: {
           // 移動は今のフォルダの中へはできない（親 dir を作ってから rename が失敗し、空 dir が残る）
           const rel = relative(resolve(rec.path), newPath);
           if (input.move === true && rel !== "" && !rel.startsWith("..") && !isAbsolute(rel)) throw new Error(`今のフォルダの配下へは移動できない: ${newPath}（${rec.path}）`);
+          // リポジトリを持つ session は、新しい path を作るだけの変更を断る（新しい path に repo/ が無く、黙ってリポジトリとの対応が切れる）
+          if (rec.repository && input.move !== true) throw new Error("リポジトリを持つ session の path は、移動（move）でだけ変えられる");
         }
         if (!renaming && !moving) throw new Error("変更が無い: newName か今と違う path を指定する");
 
@@ -2540,6 +2545,8 @@ export function createSessionManager(opts: {
               await mkdir(dirname(newPath), { recursive: true });
               await rename(oldRec.path, newPath);
               moved = true;
+              // git の作業ツリーは絶対 path で繋がるので、移した後に全部の繋ぎを直す（直せなければ下で移動を戻す）
+              if (oldRec.repository) await repoLayout.repairMoved(newPath, oldRec.path);
             } else {
               await mkdir(newPath, { recursive: true });
             }
@@ -2622,6 +2629,7 @@ export function createSessionManager(opts: {
             diskAlias.delete(name);
           }
           if (moved) await undo("フォルダの移動を戻す", () => rename(newPath, oldRec.path));
+          if (moved && oldRec.repository) await undo("作業ツリーの繋ぎを戻す", () => repoLayout.repairMoved(oldRec.path, newPath));
           await undo("元の名前で起動", async () => {
             supervisor.add(toProject(oldRec), addOpts(oldRec));
             if (oldRec.sleeping === true) void notifySleep(name, true);

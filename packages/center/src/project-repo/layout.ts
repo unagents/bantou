@@ -14,8 +14,8 @@
  * - repo/ は自分で作った時だけ消す（既に在った repo/ には触らない）。
  */
 import { execFile } from "node:child_process";
-import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { dirname, join, relative, isAbsolute } from "node:path";
 import { BARE_DIR, MAIN_WORKTREE, REPO_DIR, RepoError, type GitAuth, type RepoLayout } from "./contract.js";
 
 /** repo/.git の中身。 */
@@ -38,7 +38,19 @@ export interface RepoLayoutOptions {
 /** 秘密の値（GitAuth.env の値）を文から消す。 */
 const redact = (text: string, secrets: readonly string[]): string => secrets.reduce((t, s) => (s.length >= 4 ? t.split(s).join("***") : t), text);
 
-export function createRepoLayout(opts: RepoLayoutOptions = {}): RepoLayout {
+/** RepoLayout に、置き場の手入れ（契約の外。center の中だけで使う）を足した物。 */
+export interface RepoLayoutTools extends RepoLayout {
+  /** 置き場の bare に remote が付いているか（調べられなければ false）。 */
+  hasRemote(projectPath: string): Promise<boolean>;
+  /**
+   * プロジェクトのパスを oldProjectPath から projectPath へ移した（rename した）後に、作業ツリーの繋ぎを直す。
+   * git の作業ツリーは絶対 path で繋がるので、移すと切れる。repo/ の下の作業ツリー全部と、外に切った作業ツリーの向きを直し、
+   * repo/ の下の作業ツリーが git として読める事を確かめる。直せなければ RepoError("failed")。
+   */
+  repairMoved(projectPath: string, oldProjectPath: string): Promise<void>;
+}
+
+export function createRepoLayout(opts: RepoLayoutOptions = {}): RepoLayoutTools {
   const gitBin = opts.git ?? "git";
 
   /** git を 1 回走らせて stdout を返す。失敗は RepoError（git が起こせない = git_unavailable、他 = failed）。 */
@@ -121,15 +133,47 @@ export function createRepoLayout(opts: RepoLayoutOptions = {}): RepoLayout {
   };
 
   return {
+    // 版 1 の形: .bare が bare のリポジトリ、.git が `gitdir: ./.bare` の file、main/ が作業ツリー（.git の file を持ち、bare の側に登録が在る）
     exists: async (projectPath) => {
       const repo = join(projectPath, REPO_DIR);
       try {
         if (!(await stat(join(repo, BARE_DIR))).isDirectory()) return false;
         if (!(await stat(join(repo, MAIN_WORKTREE))).isDirectory()) return false;
         if (!(await stat(join(repo, ".git"))).isFile()) return false;
-        return (await readFile(join(repo, ".git"), "utf8")).trim() === GIT_FILE.trim();
+        if ((await readFile(join(repo, ".git"), "utf8")).trim() !== GIT_FILE.trim()) return false;
+        if (!(await stat(join(repo, MAIN_WORKTREE, ".git"))).isFile()) return false;
+        if (!(await stat(join(repo, BARE_DIR, "worktrees", MAIN_WORKTREE))).isDirectory()) return false;
+        return (await git(repo, bare("rev-parse", "--is-bare-repository"))).trim() === "true";
       } catch {
         return false;
+      }
+    },
+
+    hasRemote: async (projectPath) => {
+      try {
+        return (await git(join(projectPath, REPO_DIR), bare("remote"))).trim() !== "";
+      } catch {
+        return false;
+      }
+    },
+
+    repairMoved: async (projectPath, oldProjectPath) => {
+      const repo = join(projectPath, REPO_DIR);
+      const oldRepo = join(oldProjectPath, REPO_DIR);
+      try {
+        // bare の側の登録（.bare/worktrees/<id>/gitdir = 作業ツリーの .git の絶対 path）から、repo/ と一緒に移った作業ツリーの今の場所を出す
+        const ids = await readdir(join(repo, BARE_DIR, "worktrees")).catch(() => [] as string[]);
+        const moved: string[] = [];
+        for (const id of ids) {
+          const was = dirname((await readFile(join(repo, BARE_DIR, "worktrees", id, "gitdir"), "utf8")).trim());
+          const rel = relative(oldRepo, was);
+          if (rel !== "" && !rel.startsWith("..") && !isAbsolute(rel)) moved.push(join(repo, rel));
+        }
+        // path を渡した物は両方の向きを直す。渡さない物（repo/ の外に切った作業ツリー）は、作業ツリーの側の向きだけ直る
+        await git(repo, bare("worktree", "repair", ...moved));
+        for (const wt of moved) await git(wt, ["rev-parse", "--git-dir"]);
+      } catch (e) {
+        throw e instanceof RepoError ? e : new RepoError("failed", `作業ツリーの繋ぎを直せない: ${repo} (${(e as Error).message})`);
       }
     },
 

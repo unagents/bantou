@@ -343,6 +343,140 @@ test("create: path に repo が既に在れば layout_conflict で断り、在�
   assert.deepEqual(savedRecords(), []);
 });
 
+test("create: 削除の後に同じ名前（同じ path）で作り直すと、残っていた版 1 の置き場をそのまま使う（中身が残り、commit は増えない）", async () => {
+  const logs: string[] = [];
+  const { mgr, cwds } = setup({ log: (m: string) => void logs.push(m) });
+  await mgr.create({ name: "r1" });
+  const repo = join(dir, "ws", "r1", "repo");
+  writeFileSync(join(repo, "main", "work.txt"), "work");
+  git(join(repo, "main"), ["add", "work.txt"]);
+  git(join(repo, "main"), ["commit", "--quiet", "-m", "work"]);
+  git(repo, ["worktree", "add", "--quiet", "-b", "sub", "sub"]);
+  const head = git(repo, ["rev-parse", "main"]);
+  await mgr.delete("r1");
+  assert.ok(existsSync(join(repo, "main", "work.txt")), "削除は path を消さない");
+  const r = await mgr.create({ name: "r1" });
+  assert.deepEqual(r.repository, { layout: 1, ref: { kind: "local" } });
+  assert.deepEqual(savedRecords().find((s) => s.name === "r1")?.repository, { layout: 1, ref: { kind: "local" } });
+  assert.equal(git(repo, ["rev-parse", "main"]), head);
+  assert.equal(git(repo, ["rev-list", "--count", "main"]), "2");
+  assert.equal(readFileSync(join(repo, "main", "work.txt"), "utf8"), "work");
+  assert.ok(existsSync(join(repo, "sub")));
+  assert.deepEqual(cwds(), [repo, repo]);
+  assert.ok(logs.some((l) => l.includes("既に在るリポジトリの置き場をそのまま使う: r1") && !l.includes("remote")));
+});
+
+test("create: そのまま使う置き場に remote が付いていても、記録はローカル git のまま（remote に触らず、log に 1 行）。保存に失敗しても在った置き場は消さない", async () => {
+  const remotes = join(dir, "remotes");
+  const c = fakeConnections(remotes, [CONN]);
+  seedRemote(c.urlOf({ owner: "org1", name: "app" }), "main");
+  const logs: string[] = [];
+  const { mgr } = setup({ repoConnections: c.connections, log: (m: string) => void logs.push(m) });
+  await mgr.create({ name: "r2", repository: { mode: "existing", connection: "c1", owner: "org1", name: "app" } });
+  const repo = join(dir, "ws", "r2", "repo");
+  await mgr.delete("r2");
+  const r = await mgr.create({ name: "r2" });
+  assert.deepEqual(r.repository, { layout: 1, ref: { kind: "local" } });
+  assert.equal(git(repo, ["config", "--get", "remote.origin.url"]), c.urlOf({ owner: "org1", name: "app" }));
+  const line = logs.filter((l) => l.includes("既に在るリポジトリの置き場をそのまま使う: r2"));
+  assert.equal(line.length, 1);
+  assert.match(line[0]!, /remote が付いているが、記録はローカル git のまま/);
+  assert.ok(!line[0]!.includes(c.SECRET));
+  // 在った置き場を使う作成が保存で失敗しても、置き場は消さない
+  await mgr.delete("r2");
+  const { rmSync, renameSync } = await import("node:fs");
+  renameSync(join(dir, "sessions.json"), join(dir, "sessions.json.keep"));
+  mkdirSync(join(dir, "sessions.json"));
+  await assert.rejects(mgr.create({ name: "r2" }), /状態ファイルに保存できない/);
+  assert.equal(readFileSync(join(repo, "main", "README.md"), "utf8"), "hello\n");
+  rmSync(join(dir, "sessions.json"), { recursive: true });
+});
+
+test("create: existing・new は、repo/ が在れば（版 1 の形でも）layout_conflict で断る。接続の先には作らない", async () => {
+  const remotes = join(dir, "remotes");
+  mkdirSync(remotes, { recursive: true });
+  const c = fakeConnections(remotes, [CONN]);
+  seedRemote(c.urlOf({ owner: "org1", name: "app" }), "main");
+  const { mgr } = setup({ repoConnections: c.connections });
+  await mgr.create({ name: "r3" });
+  const repo = join(dir, "ws", "r3", "repo");
+  const head = git(repo, ["rev-parse", "main"]);
+  await mgr.delete("r3");
+  await refuses(mgr.create({ name: "r3", repository: { mode: "existing", connection: "c1", owner: "org1", name: "app" } }), "layout_conflict");
+  await refuses(mgr.create({ name: "r3", repository: { mode: "new", connection: "c1", owner: "me", name: "fresh" } }), "layout_conflict");
+  assert.deepEqual(c.calls, []);
+  assert.equal(existsSync(c.urlOf({ owner: "me", name: "fresh" })), false);
+  assert.equal(git(repo, ["rev-parse", "main"]), head);
+  assert.deepEqual(mgr.list(), []);
+});
+
+test("create: 版 1 の形でない repo（.bare が無い・main が作業ツリーでない・.git の中身が違う）は、ローカル git でも layout_conflict", async () => {
+  const { mgr } = setup();
+  const layout = createRepoLayout();
+  const mk = async (name: string, breakIt: (repo: string) => void): Promise<void> => {
+    const path = join(dir, "odd", name);
+    mkdirSync(path, { recursive: true });
+    await layout.initLocal(path);
+    breakIt(join(path, "repo"));
+    assert.equal(await layout.exists(path), false, name);
+    await refuses(mgr.create({ name, path }), "layout_conflict");
+  };
+  const { rmSync } = await import("node:fs");
+  await mk("o1", (repo) => rmSync(join(repo, ".bare"), { recursive: true }));
+  await mk("o2", (repo) => rmSync(join(repo, "main", ".git")));
+  await mk("o3", (repo) => writeFileSync(join(repo, ".git"), "gitdir: ./elsewhere\n"));
+  await mk("o4", (repo) => rmSync(join(repo, "main"), { recursive: true }));
+  assert.deepEqual(mgr.list(), []);
+  assert.deepEqual(savedRecords(), []);
+});
+
+test("update（path の変更）: リポジトリを持つ session は move でだけ変えられる。move は作業ツリーの繋ぎを全部直す", async () => {
+  const { mgr, added, cwds } = setup();
+  await mgr.create({ name: "u1" });
+  const old = join(dir, "ws", "u1");
+  writeFileSync(join(old, "repo", "main", "work.txt"), "work");
+  git(join(old, "repo"), ["worktree", "add", "--quiet", "-b", "sub", "sub"]);
+  // 新しい path を作るだけの変更は断り、何も変えない
+  await assert.rejects(mgr.update({ name: "u1", path: join(dir, "new-only") }), /リポジトリを持つ session の path は、移動（move）でだけ変えられる/);
+  await assert.rejects(mgr.update({ name: "u1", newName: "u2", path: join(dir, "new-only") }), /移動（move）でだけ変えられる/);
+  assert.equal(existsSync(join(dir, "new-only")), false);
+  assert.equal(mgr.list().find((s) => s.name === "u1")?.path, old);
+  assert.equal(savedRecords().find((s) => s.name === "u1")?.path, old);
+  assert.deepEqual(cwds(), [join(old, "repo")]);
+  // 移動
+  const np = join(dir, "moved", "u1");
+  const r = await mgr.update({ name: "u1", path: np, move: true });
+  assert.equal(r.path, np);
+  assert.deepEqual(r.repository, { layout: 1, ref: { kind: "local" } });
+  assert.equal(existsSync(old), false);
+  assert.equal(added.u1?.cwd, join(np, "repo"));
+  assert.equal(cwds().at(-1), join(np, "repo"));
+  assert.equal(await createRepoLayout().exists(np), true);
+  // main も、切ってあった作業ツリーも、移した先で git として動く
+  assert.equal(git(join(np, "repo", "main"), ["status", "--porcelain"]), "?? work.txt");
+  assert.equal(git(join(np, "repo", "sub"), ["rev-parse", "--abbrev-ref", "HEAD"]), "sub");
+  const listed = git(join(np, "repo"), ["worktree", "list", "--porcelain"]);
+  assert.ok(listed.includes(`worktree ${join(np, "repo", "main")}`) && listed.includes(`worktree ${join(np, "repo", "sub")}`), listed);
+  assert.ok(!listed.includes(old) && !/prunable/.test(listed), listed);
+});
+
+test("update（move）: 作業ツリーの繋ぎを直せなければ、移動を戻して何も変えない", async () => {
+  const real = createRepoLayout();
+  let fail = true;
+  const repoLayout = { ...real, repairMoved: async (to: string, from: string) => { if (fail) { fail = false; throw new RepoError("failed", "直せない"); } return real.repairMoved(to, from); } };
+  const { mgr } = setup({ repoLayout });
+  await mgr.create({ name: "u3" });
+  const old = join(dir, "ws", "u3");
+  const np = join(dir, "moved3");
+  await assert.rejects(mgr.update({ name: "u3", path: np, move: true }), /session を更新できない（元に戻した）: 直せない/);
+  assert.equal(existsSync(np), false);
+  assert.equal(mgr.list().find((s) => s.name === "u3")?.path, old);
+  assert.equal(savedRecords().find((s) => s.name === "u3")?.path, old);
+  assert.equal(await real.exists(old), true);
+  assert.equal(git(join(old, "repo", "main"), ["status", "--porcelain"]), "");
+  assert.ok(!/prunable/.test(git(join(old, "repo"), ["worktree", "list", "--porcelain"])));
+});
+
 test("create: git が使えなければ git_unavailable で断り、記録も repo/ も残さない", async () => {
   const { mgr } = setup({ repoLayout: createRepoLayout({ git: join(dir, "no-such-git") }) });
   await refuses(mgr.create({ name: "g1" }), "git_unavailable");
