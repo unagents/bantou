@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { isValidCapName, isValidWorkerId } from "../../shared/utils/validators";
 
 /**
  * 置き場（<workspace> の下）:
@@ -7,21 +8,6 @@ import { join } from "node:path";
  *   <cap の名前>/state.json       その cap の worker の記録（server が書く・読む。1 cap に 1 file）
  *   <cap の名前>/jsonl/           claude の出力（worker の id ごとに 1 file）
  */
-
-/** 名前の形（英数字・`_`・`-` だけ）。worker の id と cap の名前に使う（`/`・`..` を path にしない）。 */
-export const NAME_PATTERN = /^[A-Za-z0-9_-]+$/;
-
-/** worker の id。worker の dir の名前になる（server が作る）。 */
-export const WORKER_ID_PATTERN = NAME_PATTERN;
-
-export function isValidWorkerId(v: unknown): v is string {
-  return typeof v === "string" && WORKER_ID_PATTERN.test(v);
-}
-
-/** cap の名前（launch の parent-id）。cap の path の名前になる。 */
-export function isValidCapName(v: unknown): v is string {
-  return typeof v === "string" && NAME_PATTERN.test(v);
-}
 
 /** cap の path。名前が不正なら投げる。 */
 export function capDir(workspace: string, capName: string): string {

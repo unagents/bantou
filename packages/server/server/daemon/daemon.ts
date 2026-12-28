@@ -7,7 +7,8 @@ import { createCenterAsker, describeCenter, loadCenterBook } from "../stores/cen
 import { createCatalogSync, createReconnectWatch, type PrepareStates } from "../catalog/catalog-sync";
 import { createCatalogPreparer, pluginStoreRoot, type CatalogPreparer } from "../catalog/catalog-prepare";
 import { loadCatalogStore } from "../stores/catalog-store";
-import { availableCpus, DEFAULT_MAX_PARALLEL, loadConfig, writeConfigMaxParallel } from "../config/config";
+import { availableCpus, loadConfig, writeConfigMaxParallel } from "../config/config";
+import { DEFAULT_MAX_PARALLEL } from "../../shared/utils/defaults";
 import { log } from "../utils/log";
 import { setBashWorkspace } from "../workspace/bash";
 import { type McpListener } from "../workspace/mcp";

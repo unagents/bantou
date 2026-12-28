@@ -4,13 +4,14 @@ import assert from "node:assert/strict";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { DEFAULT_SESSION, DEFAULT_UPDATE, type Config } from "../../server/config/config";
+import { DEFAULT_SESSION, DEFAULT_UPDATE } from "../../shared/utils/defaults";
+import type { Config } from "../../shared/types/config";
 import { createAgentHost } from "../../server/worker/agents";
 import { dropStateStore, stateStore } from "../../server/stores/state";
 import { createWorkerJob, resumeInput, type WorkerDeps, type WorkerRunInput } from "../../server/worker/worker";
 import { WORKER_GUIDE } from "../../server/worker/prompts";
-import { WORKER_SCHEMA_JSON } from "../../server/worker/result";
-import type { CapMessage, CapReport } from "../../server/worker/result";
+import { WORKER_SCHEMA_JSON } from "../../shared/utils/worker-schema";
+import type { CapMessage, CapReport } from "../../shared/types/report";
 import type { Tracker } from "../../server/worker/tracker";
 
 const FAKE = `#!/usr/bin/env node

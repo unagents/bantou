@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createStateStore, dropStateStore, parseWorkerState, stateStore, type WorkerState } from "../../server/stores/state";
+import { createStateStore, dropStateStore, parseWorkerState, stateStore } from "../../server/stores/state";
+import type { WorkerState } from "../../shared/types/worker";
 
 const sample = (id: string, session: string, cap = "cap-1"): WorkerState => ({
   worker_id: id,

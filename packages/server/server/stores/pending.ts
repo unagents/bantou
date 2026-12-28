@@ -3,7 +3,8 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { isCenterEndpoint, isSchemaDiscovery, isWorkerArgs, parseAgentSelection } from "@agent-hand/bantou-protocol";
 const isAgentSelection = (v: unknown): boolean => parseAgentSelection(v).ok;
-import { isValidCapName, isValidWorkerId, workerDir } from "../utils/paths";
+import { workerDir } from "../utils/paths";
+import { isValidCapName, isValidWorkerId } from "../../shared/utils/validators";
 import type { Job } from "../worker/queue";
 import type { WorkerRunInput } from "../worker/worker";
 

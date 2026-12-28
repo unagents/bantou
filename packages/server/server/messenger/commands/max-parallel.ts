@@ -1,5 +1,6 @@
 import { PROTOCOL_NAME, type ServerMessage } from "@agent-hand/bantou-protocol";
-import { DEFAULT_MAX_PARALLEL, isValidMaxParallel, MAX_PARALLEL_LIMIT } from "../../config/config";
+import { DEFAULT_MAX_PARALLEL, MAX_PARALLEL_LIMIT } from "../../../shared/utils/defaults";
+import { isValidMaxParallel } from "../../../shared/utils/validators";
 import { ignoreText } from "../../utils/text";
 import type { DispatchDeps } from "../dispatcher";
 import type { SenderInfo } from "../lib/sender";

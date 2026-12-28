@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadConfig, DEFAULT_MAX_PARALLEL, DEFAULT_SESSION, writeConfigMaxParallel } from "../../server/config/config";
+import { loadConfig, writeConfigMaxParallel } from "../../server/config/config";
+import { DEFAULT_MAX_PARALLEL, DEFAULT_SESSION } from "../../shared/utils/defaults";
 
 async function load(obj: unknown) {
   const dir = await mkdtemp(join(tmpdir(), "bantou-config-test-"));

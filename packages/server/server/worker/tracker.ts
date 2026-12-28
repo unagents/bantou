@@ -9,7 +9,7 @@
  * 候補が置き換わった時（refresh）、使っている 1 本が新しい候補に無ければ閉じて繋ぎ直す。
  * 候補が無い（旧い center の launch）時は ws 1 個が唯一の候補。
  */
-import { redactIn, redactUrl } from "../utils/log";
+import { redactIn, redactUrl } from "../../shared/utils/redact";
 
 /** 書く間隔（ms）。 */
 export const TRACKER_INTERVAL_MS = 5000;

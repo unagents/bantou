@@ -1,4 +1,6 @@
-import { RESERVED_MCP_NAMES, normalizeMcpName, type Config } from "../config/config";
+import { normalizeMcpName } from "../config/config";
+import { RESERVED_MCP_NAMES } from "../../shared/utils/defaults";
+import type { Config } from "../../shared/types/config";
 
 export interface ExtraMcpResult {
   /** `--mcp-config` に渡す JSON の mcpServers に足す stdio 定義。 */

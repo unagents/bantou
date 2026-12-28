@@ -10,7 +10,8 @@ import type { RunRequest } from "@agent-hand/bantou-agent-bridge/runtime";
 import type { RuntimeEvent } from "@agent-hand/bantou-agent-bridge/runtime/events";
 import { JAI_SDK_PINNED_VERSION, JAI_SDK_STAMP, jaiAddonName } from "@agent-hand/bantou-agent-bridge/plugins/jai";
 import { createAgentHost, JAI_SESSION_ENTRY_ENV, serverJaiPlugin } from "../../server/worker/agents";
-import { DEFAULT_SESSION, DEFAULT_UPDATE, type Config } from "../../server/config/config";
+import { DEFAULT_SESSION, DEFAULT_UPDATE } from "../../shared/utils/defaults";
+import type { Config } from "../../shared/types/config";
 
 const fixture = fileURLToPath(new URL("../../../agent-bridge/test/plugins/jai/fixtures/fake-jai-session.mjs", import.meta.url));
 const tmp = mkdtempSync(join(tmpdir(), "bantou-server-jai-"));

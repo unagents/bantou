@@ -3,126 +3,12 @@ import { availableParallelism } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
 import { isValidPluginId } from "@agent-hand/bantou-protocol";
-
-export const DEFAULT_BROKER = {
-  port: 7901,
-  bind: "127.0.0.1",
-  discovery: "on",
-  token: "",
-} as const;
-
-/** worker の bash 道具の受け口（MCP）。既定は固定 port（worker は server の再起動をまたいで生きうるので、変わらない値にする）。 */
-export const DEFAULT_MCP = {
-  port: 7902,
-  bind: "127.0.0.1",
-} as const;
-
-/**
- * 自己更新。spec は取得元（{version} を版に置き換えて npx の --package に渡す）。
- * checkIntervalMs は最新版を見る間隔、maxWaitMs は動いている worker を待つ上限（越えたら残りを止めて進む。既定は claude の 1 run の上限と同じ 30 分）。
- */
-export const DEFAULT_UPDATE = {
-  spec: "bantou@{version}",
-  checkIntervalMs: 600_000,
-  maxWaitMs: 1_800_000,
-} as const;
-
-/** 名前の prefix（英小文字・数字 1〜16 文字）。 */
-export const NAME_PREFIX_PATTERN = /^[a-z0-9]{1,16}$/;
-
-/** `claude --permission-mode` の選択肢。 */
-export const PERMISSION_MODES = [
-  "acceptEdits",
-  "auto",
-  "bypassPermissions",
-  "manual",
-  "dontAsk",
-  "plan",
-] as const;
+import { DEFAULT_AGENTS_ALLOWED, DEFAULT_BROKER, DEFAULT_MAX_PARALLEL, DEFAULT_MCP, DEFAULT_SESSION, DEFAULT_UPDATE, MAX_PARALLEL_LIMIT, NAME_PREFIX_PATTERN, PERMISSION_MODES, RESERVED_MCP_NAMES } from "../../shared/utils/defaults";
+import type { Config, ExtraMcpServer, ExtraMcpTarget, SessionConfig } from "../../shared/types/config";
+import { isValidMaxParallel } from "../../shared/utils/validators";
 
 /** この host の CPU 数。 */
 export const availableCpus = (): number => availableParallelism();
-
-/** 同時に動かす worker の数の既定（CPU 数に依らない固定値）。 */
-export const DEFAULT_MAX_PARALLEL = 6;
-/** 同時に動かす worker の数の上限（config.json と center からの指示の両方）。 */
-export const MAX_PARALLEL_LIMIT = 32;
-
-/** session.maxParallel に置ける値か（1〜32 の整数）。 */
-export function isValidMaxParallel(v: unknown): v is number {
-  return typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= MAX_PARALLEL_LIMIT;
-}
-
-export const DEFAULT_SESSION = {
-  claude: "claude",
-  permissionMode: "auto",
-  timeoutMs: 1_800_000,
-  allowedTools: [] as string[],
-  disallowedTools: [] as string[],
-  extraArgs: [] as string[],
-  capBashSandbox: false,
-  env: {} as Record<string, string>,
-};
-
-export interface SessionConfig {
-  /** claude 実行ファイル。 */
-  claude: string;
-  /** `--permission-mode` に渡す値。 */
-  permissionMode: string;
-  /** 1 回の実行の打ち切り時間（ms）。 */
-  timeoutMs: number;
-  /** 空でなければ `--allowedTools`。 */
-  allowedTools: string[];
-  /** 空でなければ `--disallowedTools`。 */
-  disallowedTools: string[];
-  /** `--` の前にそのまま付ける追加引数。 */
-  extraArgs: string[];
-  /** true なら worker の `claude -p` の Bash sandbox を claude の設定のまま（有効だと、sandbox 下の Bash が起動した子は、その Bash を持つ claude の終了で消える。server が cap を起こしていた時の実測で、worker では未計測）。false（既定）は `--settings` に `{"sandbox":{"enabled":false}}` を入れて切る。どちらでも `--settings` に remember の plugin を切る enabledPlugins が入る。 */
-  capBashSandbox: boolean;
-  /** 同時に動かす worker の数（reply の起こし直しも数える）。効いている値（config.json の値、無ければ既定 6）。 */
-  maxParallel: number;
-  /** config.json の session.maxParallel（無ければ null）。 */
-  maxParallelSetting?: number | null;
-  /** spawn する claude に追加で渡す環境変数。自身の環境変数に上書きで合成する。 */
-  env: Record<string, string>;
-}
-
-/** server が組む MCP の名前（追加の道具は同名にできない）。 */
-export const RESERVED_MCP_NAMES = ["bantou", "openspec"] as const;
-
-export type ExtraMcpTarget = "cap" | "worker";
-
-/** 追加の stdio MCP の道具（手元で動く物）。鍵を要する接続は扱わない。 */
-export interface ExtraMcpServer {
-  command: string;
-  args: string[];
-  env: Record<string, string>;
-  /** 載せる側。省略は両方。 */
-  targets: ExtraMcpTarget[];
-}
-
-export interface Config {
-  /** workspace フォルダの絶対パス。 */
-  workspace: string;
-  /** 内蔵 messenger broker の設定。 */
-  broker: { port: number; bind: string; discovery: "on" | "off"; token: string };
-  /** worker の bash 道具の受け口（MCP over HTTP、/mcp）。 */
-  mcp: { port: number; bind: string };
-  /** headless 実行（claude -p）の設定。 */
-  session: SessionConfig;
-  /** 自己更新の設定。 */
-  update: { spec: string; checkIntervalMs: number; maxWaitMs: number };
-  /** agent-messenger に登録する名前の prefix。起動 option --name-prefix が優先。 */
-  namePrefix?: string;
-  /** worker に載せる追加の stdio MCP。name → 定義。 */
-  extraMcp?: Record<string, ExtraMcpServer>;
-  /** openspec-mcp の URL（http）。無ければ worker の mcp-config に openspec を足さない。 */
-  openspecUrl?: string;
-  /** この server が動かしてよい agent（plugin id）。既定は ["claude"]。Codex・JAI はここに書いた時だけ動く（center からは変えられない）。 */
-  agents?: { allowed: string[] };
-}
-
-export const DEFAULT_AGENTS_ALLOWED: readonly string[] = ["claude"];
 
 function parseAgents(v: unknown, path: string): Config["agents"] {
   if (v === undefined) return { allowed: [...DEFAULT_AGENTS_ALLOWED] };

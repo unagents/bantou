@@ -5,7 +5,8 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { createStateStore, type WorkerState } from "../../server/stores/state";
+import { createStateStore } from "../../server/stores/state";
+import type { WorkerState } from "../../shared/types/worker";
 
 const PREV = "04ea9074";
 const pkgDir = join(dirname(fileURLToPath(import.meta.url)), "../..");
