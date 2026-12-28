@@ -14,7 +14,6 @@ import { ApprovalError, APPROVAL_STATUSES, DECLINE_REASONS, type Approvals } fro
 import { buildTaskStatus } from "./task-status.js";
 import { registerSubTools, restrictToSub, type SubDeps } from "./temp/temp-tools.js";
 import type { RepoService } from "./project-repo/service.js";
-import { RepoError } from "./project-repo/contract.js";
 
 type ToolResult = { content: { type: "text"; text: string }[]; isError?: boolean };
 

@@ -366,6 +366,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   }).then((r) => { if (r.killed > 0 || r.skipped > 0) log(`一時チャットの孤児を掃除: 止めた ${r.killed} / 触らない ${r.skipped}`); }).catch((e) => log(`一時チャットの孤児掃除に失敗: ${(e as Error).message}`));
   sweepTempTmpDirs(stateDir); // 前の center が残した一時チャットの TMPDIR
   const sessions = createSessionManager({
+    // 作成時の「既存から選ぶ・新規に作る」が使う接続の台帳（#226）
+    repoConnections: repo.connections,
     handover: agentHandover,
     tempTrace,
     tempStateDir: stateDir,

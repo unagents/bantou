@@ -11,7 +11,6 @@ import { RepoError } from "../../project-repo/contract.js";
 import type { GraphqlContext } from "../context.js";
 import { AGENT_GONE, checkExecutable, isKind } from "../../named-agents.js";
 import { namedAgentView, repoFailed } from "./query.js";
-import { RepoError } from "../../project-repo/contract.js";
 import { DefaultAgentError, DefaultModelError } from "../../named-agents.js";
 import { SessionModelError } from "../../session-model.js";
 import { modelForCreate, modelForUpdate } from "../../agent-model-input.js";
