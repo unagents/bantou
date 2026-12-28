@@ -27,12 +27,16 @@ const QUERY_FIELDS = [
   "sessionRequest", "sessionRequestArtifact", "tempChat",
   // Kuroco の agent ごとの認証の照会（#143）
   "kurocoAgentAuth",
+  // 保存した Kuroco の agent（#238）
+  "kurocoAgents",
 ];
 const MUTATION_FIELDS = [
   "createSession", "updateSession", "sleepSession", "wakeSession", "stopSession", "updateSessionSettings", "updateCenterSettings", "startSessionLogin", "submitSessionLoginCode", "submitAgentCredential",
   "restartSession", "setSessionModel", "setSessionAgentOption", "setServerMaxParallel", "setRemoteAgent", "removeRemoteAgent", "replyWorker", "reportDesktopUpdated","terminalInput", "terminalResize", "attachToSession", "resolveApproval", "rejectApproval", "revokeApproval", "checkCenterUpdate", "startCenterUpdate", "createNamedAgent", "updateNamedAgent", "setDefaultAgent", "deleteNamedAgent", "deleteNamedAgentWithHandover", "checkAgentExecutable", "setSessionAgent", "startAgentLogin", "submitAgentLoginCode", "cancelAgentLogin", "checkAgentLogin",
   "deleteSessionRequest",
   "addAgentPlugin", "setAgentPluginEnabled", "removeAgentPlugin", "setAgentPluginExecution",
+  // 保存した Kuroco の agent（#238）
+  "createKurocoAgent", "removeKurocoAgent",
   // 会話の表示（C1）
   "sendMessage", "interrupt", "answerAsk", "setPermissionMode", "openTempChat", "closeTempChat",
 ];

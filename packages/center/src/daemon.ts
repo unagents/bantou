@@ -12,6 +12,7 @@ import { startPluginUpdater, type PluginUpdater } from "./plugin-catalog-update.
 import { createCenterPluginDistribution, type CenterPluginDistribution } from "./plugin-catalog-distribution.js";
 import { createCenterKurocoPort, type KurocoPort } from "./kuroco-port.js";
 import { readAgentAuth } from "./kuroco-auth.js";
+import { createKurocoAgentStore } from "./kuroco-agents.js";
 import { OFFICIAL_PLUGIN_DECLARATIONS } from "./official-plugin-declarations.js";
 import { catalogFor, selectionSourceOf } from "./agent-catalogs.js";
 import { settingsHasToken } from "./agent-home-switch.js";
@@ -713,6 +714,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
           config, supervisor, link, sessions, resession, remotes, remoteAgents, login, core, events, approvals,
           ...(pluginCatalog?.store ? { pluginCatalog: createPluginCatalogAdmin({ store: pluginCatalog.store, ...(pluginDistribution ? { adopt: (r) => pluginDistribution!.adopt(r), distribution: pluginDistribution } : {}), pendingFile: join(stateDir, "agent-plugin-pending.json"), retryBaseMs: 30_000, log, ...(pluginUpdater ? { updater: pluginUpdater } : {}), statuses: () => pluginCatalog!.statuses() }) } : {}),
           ...(kurocoPort ? { kurocoAuth: (agentName: string) => readAgentAuth(kurocoPort!, agentName, { log }) } : {}),
+          // 保存した Kuroco の agent（#238）。保存は認証の関門（readAgentAuth）を通る。登録の一覧と名前つきの agent の名前は、保存のたびに引く
+          ...(kurocoPort && pluginDistribution ? { kurocoAgents: createKurocoAgentStore({ dir: stateDir, readAuth: (agentName) => readAgentAuth(kurocoPort!, agentName, { log }), registered: () => pluginDistribution!.registeredAgents(), otherNames: async () => (await namedAgents.list()).map((a) => a.name), log }) } : {}),
           namedAgents, namedAgentSessions, agentHandover, agentLogin, agentAuth, agentCredential,
           catalogSync,
           ...(catalogSyncService ? { catalogSyncStatus: () => catalogSyncService.statuses() } : {}),

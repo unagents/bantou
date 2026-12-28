@@ -33,6 +33,9 @@ export const WEB_ALLOWED_MUTATIONS: readonly string[] = [
   "setServerMaxParallel",
   // named agents: the web does the same as the desktop (decision U1 = B); the center checks the path itself
   "createNamedAgent",
+  // a saved Kuroco agent (#238): same basis as the named agents; the center's auth gate decides whether a row is made
+  "createKurocoAgent",
+  "removeKurocoAgent",
   "updateNamedAgent",
   "setDefaultAgent",
   "deleteNamedAgent",
