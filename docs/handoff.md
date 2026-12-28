@@ -1343,7 +1343,7 @@ Resume notes for the session developing bantou (compact / session switch).
   5. 通ったら commit・push し、PR を出す。
 - 手元の merge を戻す時: `git reset --keep d2b81c03`（未 commit の変更は保たれる）。
 
-### 追記 2: merge を外し、署名の検証は合成 worktree で確認（2026-12-28、上の追記の後。この節が #204 の最新）
+### 追記 2: merge を外し、署名の検証は合成 worktree で確認（2026-12-28、上の追記の後。古い状態。下の「追記 3」が #204 の最新）
 
 - 上の追記からの訂正: PR は提出済み（draft PR #218、base `feat/update-center-server-200`、head `d2b81c03`）。`wt-204` の手元 merge `ed3e4560` は `git reset --keep d2b81c03` で外した。`wt-204` の HEAD は `d2b81c03`。
 - sam-http の指示（2026-12-28T07:56Z）: #202 側で「純粋な検証関数 + CLI の薄い wrapper」へ分ける。#204 は外部の node コマンドに頼らず import する。PR #218 に #202 の差分を混ぜない。手元だけ別の合成 worktree で両方の SHA を検証する。#202 が親へ merge された後に、通常の親 merge で取り込む。署名以外の既存 op の接続・rollback を先に進める。案A・案B の問いはこの指示で決着した。
@@ -1370,3 +1370,24 @@ Resume notes for the session developing bantou (compact / session switch).
   3. `update-verify.ts` 以外（`center-update.ts`・`update-linux.ts`・`update-linux.test.ts`・`docs/handoff.md`）を commit・push し、PR #218 の本文の未実施の節を更新する。
   4. #202 が親（`feat/update-center-server-200`）へ merge されたら、親を `wt-204` へ merge し、`update-verify.ts` と、その test を足して commit する。
   5. 合成 worktree が要らなくなったら `git worktree remove --force .scratch/bpc-204-compose/wt` で消す。`wt-204` の `node_modules` と `packages/protocol/dist` は git の対象外。
+
+### 追記 3: op の送り先の差し替えと Linux の handle を commit・push（2026-12-28、追記 2 の後。この節が #204 の最新）
+
+- 対象 branch・worktree: `feat/center-update-linux-204`、`wt-204`。draft PR #218（base `feat/update-center-server-200`）。
+- 実施内容: 追記 2 の変更 file のうち `update-verify.ts` 以外の 4 file を `405a45e1` として commit し、force なしで origin へ push した（`d2b81c03..405a45e1`）。PR #218 の head が `405a45e1` である事を `gh pr view` で読み戻した。この追記自体は、その後の docs だけの commit で入れる。
+- 確認できた事実（commit の前、`wt-204` 単独、`packages/center` で実行）:
+  - `bunx tsc -p tsconfig.json --noEmit` の error は 1 件で、未 commit の `src/update-verify.ts`（`./update-signature.js` が無い）だけ。それ以外は 0 件。
+  - `node --import tsx --test --test-timeout=20000 test/center-update.test.ts test/update-linux.test.ts` は 28 件 pass、fail 0。
+  - `node --test linux/test/update-center-linux.test.mjs` は 7 件 pass。
+- 未 commit で残る file: `packages/center/src/update-verify.ts`（未追跡。#202 が親へ入るまで commit しない）。
+- 未実施・未検証:
+  - PR #218 の本文の更新（この追記を書いた時点では未実施。古い本文は head を `d2b81c03` と書いている）。
+  - `update-linux.ts` の handle を center の起動へつなぐ配線（`createCenterUpdate` へ `request` を渡す所は無い）。
+  - `update-verify.ts` の test と使い手、Linux 実機、本物の supervisord（#203）との結合、macOS 既存経路の回帰の全体、全件 test、CI（Actions は無効）、review。
+  - Issue #204 の終了条件は未達。`Closes #204` を外すかどうかは sam-http の返事待ち。
+- 再開の手順:
+  1. `mcp__agent-messenger__check_messages` で sam-http の指示を読む。
+  2. `cd wt-204 && git status --short && git log --oneline -4` で状態を確かめ、`gh pr view 218 --json headRefOid,body` で PR の本文が最新の head を指しているかを確かめる（古ければ更新する）。
+  3. `update-linux.ts` の handle を center の起動へつなぐ配線を実装し、test を足して流す。
+  4. #202 が親へ merge されたら、親を `wt-204` へ merge し、`update-verify.ts` とその test を commit する。
+  5. 合成 worktree `.scratch/bpc-204-compose/wt` は、要らなくなったら `git worktree remove --force` で消す。
