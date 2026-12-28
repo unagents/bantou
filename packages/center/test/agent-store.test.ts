@@ -86,7 +86,7 @@ test("claude の session を作っても、claude の記録に agent の項目�
   const { mgr } = setup();
   await mgr.create({ name: "a", agent: "claude" });
   const saved = JSON.parse(await raw("sessions.json")) as SavedSession[];
-  assert.deepEqual(Object.keys(saved[0]).filter((k) => k !== "conversationId").sort(), ["conversation", "createdAt", "name", "path", "permissionMode"]);
+  assert.deepEqual(Object.keys(saved[0]).filter((k) => k !== "conversationId").sort(), ["conversation", "createdAt", "name", "path", "permissionMode", "repository"]);
   await assert.rejects(raw("agent-sessions.json"));
 });
 

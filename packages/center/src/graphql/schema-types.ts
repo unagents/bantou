@@ -118,6 +118,31 @@ export const typeDefs = /* GraphQL */ `
     modelRestartReason: String
     """ そのエージェントのできる事。この版の center が使えないエージェントの session は null（理由は lastError）。 """
     capabilities: AgentCapabilities
+    """ プロジェクトのリポジトリの定義。null = この仕組みの前の session（起点は path そのまま）。在る時の起点（cap の cwd）は <path>/repo。 """
+    repository: ProjectRepository
+  }
+
+  """ プロジェクトのリポジトリの定義（1 プロジェクトに 1 つ）。layout = 配置の版（今は 1）。 """
+  type ProjectRepository {
+    layout: Int!
+    ref: RepositoryRef!
+  }
+
+  """ リポジトリの在りか。kind = local（ローカル git だけ。他の項目は null）/ github / gitea（connection = 接続の id、owner・name = 先のリポジトリ）。 """
+  type RepositoryRef {
+    kind: String!
+    connection: String
+    owner: String
+    name: String
+  }
+
+  """ 作成時のリポジトリの選び方。mode = local（ローカル git を作る）/ existing（接続の先の既存のリポジトリを取得）/ new（接続の先に新規に作って取得。private 省略 = true）。existing・new は connection・owner・name が要る。 """
+  input RepositoryChoiceInput {
+    mode: String!
+    connection: String
+    owner: String
+    name: String
+    private: Boolean
   }
 
   """ エージェントのできる事のうち画面が使う物。 """

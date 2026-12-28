@@ -15,6 +15,7 @@ import type { AgentEvent } from "./agents/types.js";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { sessionCwd } from "./project-repo/cwd.js";
 import { digest8 as digest8With, makeEventId as makeEventIdWith, MEMORY_BODY_MAX, redactReason } from "./memory.js";
 import type { SessionInfo, SleepHandoffRef } from "./sessions.js";
 import { DEFAULT_WORDING, type AgentWording } from "./agents/wording.js";
@@ -348,7 +349,7 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
     }
     const body = buildFallbackHandoff({
       session,
-      path: s.path ?? "",
+      path: s.path ? sessionCwd(s) : "",
       agent: s.agent ?? "claude",
       ...(s.agentName ? { agentName: s.agentName } : {}),
       state: s.state,

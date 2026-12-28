@@ -2,6 +2,7 @@ import type { AgentEventHub } from "./agents/events-hub.js";
 import { createClaudeUsageSource, isClaudeKind } from "./agents/registry.js";
 import { createContextUsageTracker, jaiKeyField, type ContextUsageTracker, type UsageTarget } from "./context-usage.js";
 import type { SessionInfo } from "./sessions.js";
+import { sessionCwd } from "./project-repo/cwd.js";
 
 /**
  * 使用量の配線（daemon.ts が使う。test も同じ物を通す）。
@@ -23,7 +24,7 @@ export function wireContextUsage(opts: {
     opts
       .list()
       .filter((s) => s.source === "session")
-      .map((s) => ({ name: s.name, path: s.path, startedAt: s.startedAt, running: s.state === "starting" || s.state === "connected", freshStart: !isClaudeKind(s.agent), ...jaiKeyField(s.agent, s.model) }));
+      .map((s) => ({ name: s.name, path: sessionCwd(s), startedAt: s.startedAt, running: s.state === "starting" || s.state === "connected", freshStart: !isClaudeKind(s.agent), ...jaiKeyField(s.agent, s.model) }));
   const contextUsage = createContextUsageTracker({ targets, onChange: opts.publishContext });
   contextUsage.attach(opts.agentEvents);
   const raw = createClaudeUsageSource({

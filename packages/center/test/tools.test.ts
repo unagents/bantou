@@ -247,6 +247,34 @@ test("session_create: start: false は SessionManager へ渡る（本物の sche
   await c2.close();
 });
 
+test("session_create: repository（リポジトリの選び方。#224）は SessionManager へ渡り、リポジトリの断りは code つきの isError で返る", async () => {
+  const { RepoError } = await import("../src/project-repo/contract.js");
+  const seen: unknown[] = [];
+  const { client, close } = await connect({}, {
+    sessions: {
+      create: async (i: { name: string }) => {
+        seen.push(i);
+        if (i.name === "bad") throw new RepoError("no_connection", "接続が無い: c1");
+        return { name: i.name } as never;
+      },
+    },
+  });
+  const tool = (await client.listTools()).tools.find((t) => t.name === "session_create")!;
+  assert.ok("repository" in (tool.inputSchema.properties as object), "schema に repository が在る");
+  await client.callTool({ name: "session_create", arguments: { name: "pm1" } });
+  await client.callTool({ name: "session_create", arguments: { name: "pm2", repository: { mode: "new", connection: "c1", owner: "me", name: "r" } } });
+  assert.equal("repository" in (seen[0] as object), false, "省略は渡さない（ローカル git）");
+  assert.deepEqual((seen[1] as { repository?: unknown }).repository, { mode: "new", connection: "c1", owner: "me", name: "r" });
+  const bad = await client.callTool({ name: "session_create", arguments: { name: "bad", repository: { mode: "existing", connection: "c1", owner: "me", name: "r" } } });
+  assert.equal(bad.isError, true);
+  assert.deepEqual(JSON.parse(text(bad)), { error: "接続が無い: c1", code: "no_connection" });
+  // 形の違う選び方は schema で断る（SessionManager を呼ばない）
+  const odd = await client.callTool({ name: "session_create", arguments: { name: "pm3", repository: { mode: "existing" } } });
+  assert.equal(odd.isError, true);
+  assert.equal(seen.length, 3);
+  await close();
+});
+
 test("session_create / session_delete / session_list は SessionManager に委譲し、例外は isError", async () => {
   const { client, close } = await connect({}, {
     sessions: { create: async (i) => { if (i.name === "dup") throw new Error("name が既に使われている: dup"); return { name: i.name, path: "/p", state: "starting" } as never; } },

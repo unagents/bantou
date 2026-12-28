@@ -502,3 +502,45 @@ test("gitAuth: URL に認証を入れず、その git の process の環境変�
 
   await auth.dispose();
 });
+
+test("継ぎ目: Gitea の provider の認証で、置き場（RepoLayout.cloneInto）が取得できる。置き場の設定に token が残らない", async (t) => {
+  try {
+    await run("git", ["--version"]);
+  } catch {
+    t.skip("git が無い");
+    return;
+  }
+  const { createRepoLayout } = await import("../src/project-repo/layout.js");
+  const { svc } = fresh();
+  const info = await connect(svc);
+  const token = gitea.tokens[0].sha1;
+  const provider = svc.connections.provider("gitea");
+  assert.ok(provider);
+
+  const work = join(root, `seam-${(dirSeq += 1)}`);
+  mkdirSync(work, { recursive: true });
+  const env = { PATH: process.env.PATH ?? "", HOME: work, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" };
+  const git = (args: string[], cwd: string) => run("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd, env, timeout: 30_000 });
+  const src = join(work, "src");
+  mkdirSync(src);
+  await git(["init", "-q"], src);
+  await git(["checkout", "-q", "-b", "main"], src);
+  writeFileSync(join(src, "README.md"), "seam\n");
+  await git(["add", "."], src);
+  await git(["commit", "-q", "-m", "first"], src);
+  const bare = join(work, "seam.git");
+  await git(["clone", "-q", "--bare", src, bare], work);
+  await git(["update-server-info"], bare);
+  gitea.opts.gitDirs["alice/seam"] = bare;
+
+  const project = join(work, "project");
+  mkdirSync(project);
+  gitea.requests.length = 0;
+  // provider の認証（環境変数の credential helper）が、置き場の取得（clone と fetch）で消されずに効く
+  await createRepoLayout().cloneInto(project, await provider.gitAuth(info.id, { owner: "alice", name: "seam" }));
+  assert.equal(readFileSync(join(project, "repo", "main", "README.md"), "utf8"), "seam\n");
+  assert.ok(gitea.requests.some((r) => r.headers.authorization === `Basic ${Buffer.from(`alice:${token}`).toString("base64")}`));
+  const config = readFileSync(join(project, "repo", ".bare", "config"), "utf8");
+  assert.ok(!config.includes(token));
+  assert.ok(!/credential|extraheader/i.test(config));
+});

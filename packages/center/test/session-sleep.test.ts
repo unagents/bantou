@@ -1182,7 +1182,9 @@ test("sleep: 身代わりが常設の session（codex）は、古い登録を待
 });
 
 test("sleep: codex を眠らせている間、同時の操作は上限（600ms）を待たされない。眠って起きた後に身代わりの登録が増えない", async () => {
-  const g = setupGated({ peerPresent: async () => true, peerGoneTimeoutMs: 600, peerGonePollMs: 10, isStandIn: (n: string) => n === "cx" });
+  // 測るのは「眠りの待ちに create が巻き込まれない」事。リポジトリの置き場を作る git の時間（#224）は測る対象でないので、dir を作るだけの物に差し替える
+  const repoLayout = { exists: async () => false, initLocal: async (p: string) => void (await mkdir(join(p, "repo"))), cloneInto: async () => {}, publishTo: async () => {} };
+  const g = setupGated({ peerPresent: async () => true, peerGoneTimeoutMs: 600, peerGonePollMs: 10, isStandIn: (n: string) => n === "cx", repoLayout });
   await g.mgr.create({ name: "cx" });
   const t0 = Date.now();
   await Promise.all([g.mgr.sleep("cx"), g.mgr.create({ name: "other" })]);

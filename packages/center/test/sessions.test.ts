@@ -102,6 +102,15 @@ const setup = (extra: Partial<Parameters<typeof createSessionManager>[0]> = {}) 
   return { ...fs, store, centerStore, mgr, seen };
 };
 
+/**
+ * リポジトリの定義の無い記録（#224 の前に作った session）を置く。最初の操作（restore）の前に呼ぶ。
+ * path を「新しい path を作るだけ」で変える動きは、この記録でだけ残る（リポジトリを持つ session は move でだけ変えられる）。
+ */
+const seedLegacy = async (...names: string[]): Promise<void> => {
+  for (const n of names) await mkdir(join(dir, "ws", n), { recursive: true });
+  await writeFile(join(dir, "sessions.json"), JSON.stringify(names.map((n) => ({ name: n, conversation: true, path: join(dir, "ws", n), permissionMode: "auto", createdAt: new Date().toISOString() }))));
+};
+
 // E2-3 で消す（端末の道: supervisor.start・add の呼びの assert）。会話の道の同じ性質は conversation-resession-b13・conversation-parity-w137・session-rename-conversation 等が確かめる
 test.skip("create: path 省略は <workspace>/<name> を作り、起動して保存する。config の projects には書かない", async () => {
   const { mgr, calls } = setup();
@@ -517,7 +526,8 @@ test("update: 名前と path を同時に変更。settings（instructions / addD
   const np = join(dir, "both");
   const r = await mgr.update({ name: "pm1", newName: "pm2", path: np, move: true });
   assert.equal(r.name, "pm2");
-  assert.deepEqual(opts.add.pm2, { wrapper: true, agent: "claude", instructions: "日本語で", addDirs: ["/ref/x"] });
+  // 起点は移した先の <path>/repo（#224）
+  assert.deepEqual(opts.add.pm2, { wrapper: true, agent: "claude", instructions: "日本語で", addDirs: ["/ref/x"], cwd: join(np, "repo") });
   assert.deepEqual(mgr.getSettings("pm2").settings, { instructions: "日本語で", addDirs: ["/ref/x"] });
   assert.deepEqual((await savedOf()).map((s) => s.name), ["a", "pm2", "z"]);
 });
@@ -588,8 +598,9 @@ test.skip("update: remotes の付け替えが失敗したら全部戻し、updat
 });
 
 test("update: 復元(restore)は更新後の名前・path で行われる", async () => {
+  // 新しい path を作るだけの変更は、リポジトリの定義の無い記録でだけ通る（#224）
+  await seedLegacy("pm1");
   const a = setup();
-  await a.mgr.create({ name: "pm1" });
   const np = join(dir, "np");
   await a.mgr.update({ name: "pm1", newName: "pm2", path: np });
   const b = setup();
@@ -613,7 +624,7 @@ test("create / update(newName): remote 記録と衝突する名前は理由付�
   await assert.rejects(mgr.update({ name: "pm1", newName: "held" }), /remote 記録が残っている/);
   assert.deepEqual(calls, []);
   assert.deepEqual((await savedOf()).map((s) => s.name), ["pm1"]);
-  await mgr.update({ name: "pm1", path: join(dir, "p-only") }); // path だけの変更では名前の衝突は見ない
+  await mgr.update({ name: "pm1", path: join(dir, "p-only"), move: true }); // path だけの変更では名前の衝突は見ない（リポジトリを持つ session の path は move でだけ変えられる。#224）
   assert.ok(seen.some(([n, m]) => n === "held" && m === "rename"));
   assert.ok(!seen.some(([n, m]) => n === "pm1" && m === "rename"));
   assert.deepEqual(olds.slice(-1), ["pm1"]); // rename の判定には改名元の名前を渡す（create は渡さない）
@@ -631,8 +642,11 @@ test("update: remotes の付け替えが付け替えた後に例外（persist �
 });
 
 test("update: move: true で今のフォルダの配下へは移動できない。検証で拒否し、何も止めず、dir も作らない（move なしの配下 path は許す）", async () => {
+  // move なしの path の変更まで確かめるので、リポジトリの定義の無い記録で行う（#224。リポジトリを持つ session の動きは project-repo-session.test.ts）
+  await seedLegacy("pm1");
   const { mgr, calls } = setup();
-  const created = await mgr.create({ name: "pm1" });
+  await mgr.restore();
+  const created = mgr.list().find((s) => s.name === "pm1")!;
   calls.length = 0;
   const inside = join(created.path, "sub", "deeper");
   await assert.rejects(mgr.update({ name: "pm1", path: inside, move: true }), /配下へは移動できない/);
@@ -1876,7 +1890,7 @@ test("会話の session（L2）: resume で起こす時、preflight に resumeSe
   config = parseConfig({ workspace: join(dir, "ws"), projects: [], conversationView: true }, join(dir, "c.json"));
   const home = join(dir, "own-home");
   await mkdir(home, { recursive: true });
-  const cwd = join(dir, "ws", "ow1");
+  const cwd = join(dir, "ws", "ow1", "repo"); // session の起点（#224: <path>/repo）
   await writeFile(join(home, ".claude.json"), JSON.stringify({ projects: { [cwd]: { hasTrustDialogAccepted: true } }, oauthAccount: { accountUuid: "acc-B" } }));
   const jsonl = conversationJsonlPath(home, cwd, "s1");
   await mkdir(join(jsonl, ".."), { recursive: true });
@@ -1911,7 +1925,7 @@ test("R35 L3 会話の session の引継ぎの無い wake が関門で拒まれ�
   config = parseConfig({ workspace: join(dir, "ws"), projects: [], conversationView: true }, join(dir, "c.json"));
   const home = join(dir, "own-home-l3");
   await mkdir(home, { recursive: true });
-  const cwd = join(dir, "ws", "ow3");
+  const cwd = join(dir, "ws", "ow3", "repo"); // session の起点（#224: <path>/repo）
   await writeFile(join(home, ".claude.json"), JSON.stringify({ projects: { [cwd]: { hasTrustDialogAccepted: true } }, oauthAccount: { accountUuid: "acc-B" } }));
   const jsonl = conversationJsonlPath(home, cwd, "s1");
   await mkdir(join(jsonl, ".."), { recursive: true });
