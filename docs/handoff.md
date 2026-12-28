@@ -1463,3 +1463,32 @@ Resume notes for the session developing bantou (compact / session switch).
 - lcuvdgow（#204 Center の Linux の更新）との調整: 範囲の理解は一致。相手は `packages/center/linux/`・`packages/center/src` の update の 3 file・`docs/ops/update-contract.md`・`docs/handoff.md` の追記だけで、`packages/server` には触らない。`feat/update-center-server-200` を develop へ入れる時期は未定で、相手は develop への merge を禁じられている。重なりは `docs/handoff.md` と `adopted.test.ts` の置き場（PR #236 の後は `packages/server/test/unit/`）。
 - 未実施: PR #236 の合格の判定と develop への merge（判断待ち）、段 2〜4、版・配布。
 - 再開の手順: sam の返事を読む。merge の GO が出たら、open な branch との衝突の順序を確かめてから、PR #236 を develop へ入れる。
+
+### 追記: 段 1 の merge の保留と、段 2（daemon.ts の分解）の実装（2026-12-29 08 時台 JST。上の追記より新しい。この節が最新）
+
+- 対象: branch `refactor/server-layers-234-stage2`（PR #236 の head `16051429` から）、worktree `wt-server-layers-234-s2`。段 1 の branch `refactor/server-layers-234` は `16051429` で凍結し、これ以上 commit を足さない。
+- 経過（sam-http の直接の message）:
+  - 22:43Z: 段 1 の develop への merge を承認（Linux の version-mix 11/11、独立の review、smoke 71/71 と壊し方 3 件を受けて）。
+  - 22:44Z: merge の順序を修正。PR #236 を先に入れると open な branch の衝突が 18・17 に増えるので、develop への merge は保留。段 1 の固定の head から段 2〜4 の親 branch と子の worktree で並行に進め、Kuroco・Center の統合と合わせて 1 回の統合にする。**PR #236 は merge していない。**
+  - 置き場の判断 1〜11 を採用: `brokerUrl`・同時実行数の書き込み・`queue.stop` の包み・centers の包み・起動時の回復と `waitSettling` は `daemon.ts` に残す。`describeMessage` と、agentSelection が不正な launch の断りは `dispatcher.ts` に残す（今の順序を保つ）。`newWorkerId` は `commands/launch.ts`、`firstLine` は `utils/text.ts`。送信は経路ごとの関数のまま。messenger の package を import できるのは source の `messenger/` だけ（test は対象外）。段 3 は合意した 7 個だけ、未判定の物は server に残す。段 4 は 3 前提を確かめ、成り立てば今の動きを保って載せ替え、成り立たなければ根拠を示して止める。
+  - 配布: 正式の Server は既存の Auto と同じ npm の `next` の経路を候補にする。`latest`（今、共有の自動更新が見ている）は変えない。他の host へ自動で反映されない事を実際の code・設定で読み取りで確かめてから、版を決めて配布する（今回は 203 だけ。旧 0.15.x は上書きしない）。
+- 段 2 の実装（各 commit で server の typecheck と関連の test、center の typecheck と `startDaemon` を使う test を流して fail 0）:
+  - `87826733` step 1: `ignoreText`・`firstLine` を `server/utils/text.ts` へ。
+  - `c8d7d4a4` step 2: dispatcher を `server/messenger/dispatcher.ts` へ丸ごと。`daemon.ts` から消えた 255 行のうち import でない行は、全部 `dispatcher.ts` に同じ内容で在る。
+  - `5f6a6115` step 3: broker の起動を `server/messenger/broker.ts` へ。
+  - `a9d6178d` step 6: client の作成・send の包み（同じ object の上）・接続・protocol の解除を `server/messenger/client.ts` へ。順序は 作成 → 包み → 受け口の登録 → connect → setProtocol のまま。
+  - `20d8754c` step 7: 送信の 5 経路と peer の生存の確かめを `server/messenger/outbound.ts` へ。経路ごとの違い（停止中の扱い・meta・戻り値・包む前の send）は変えていない。`REPLY_META` も移した。
+  - `9c5ba062` step 8: 受け口の登録と実行中の処理の待ちを `server/messenger/inbound.ts` へ。
+  - `a5e94f00` step 4・5: order ごとの処理を `commands/`（10 file、1 file = 1 order）と `lib/`（5 file）へ。別の worktree（`wt-server-layers-234-s2a`、branch `refactor/server-layers-234-stage2-a`）で子（Claude Haiku の指定、履歴なし。編集と typecheck だけ）が実装し、親が diff を読んで test（118 件、fail 0）を流してから commit・取り込み。
+  - 系統 B（step 3・6・7・8）は親が実装した（危険度が高いので、軽いモデルの子には渡していない）。
+- 結果: `daemon.ts` は 805 → 477 行。`@unagents/*` を import する source は `server/messenger/` の `broker.ts`・`client.ts`・`inbound.ts`・`dispatcher.ts`・`lib/sender.ts`（後の 3 つは型だけ）。`daemon/broker-version.ts` は comment で触れるだけ。
+- 統合の後の確かめ（Mac、node 24.16.0、sandbox の外）: `packages/server` の typecheck 通過、全件 test は 517 件で pass 515・fail 0・skip 2（段 1 と同じ数）。smoke の `double-failure` が探す文は `daemon.ts` に 1 箇所のまま在る。
+- 未実施（段 2）: Linux 203 での `check.sh server`・artifact smoke と壊し方 3 件・version-mix（全面の回帰は統合の時に 1 回。sam-http の指示）、段 2 の独立の review、現行の文書の path の記述（`daemon.ts` の中身を指す物）の見直し。
+- 段 3 の準備（読み取りの調査、子・Haiku の指定）: 7 個の symbol は node の built-in にも server の code にも依らない。`interpretStructured` は `result.ts` の export していない helper `failed` を使う（`failed` は他の 2 関数も使う）。consumer は config 系 20 file・worker の型 7・report の型 6・worker-schema 4・validators 5・redact 3。`packages/center` は移す symbol を使っていない。`tsconfig.json` に `#shared` の paths は無く、test（tsx）は相対 import が安全。元の file に再 export を残すと、`server/utils/` の 6 個（`redactUrl`・`redactIn`・`NAME_PATTERN`・`WORKER_ID_PATTERN`・`isValidWorkerId`・`isValidCapName`）が auto-import で重なる（unimport の warn。error ではない）。
+- 段 4 の 3 前提（読み取りの調査、子・Haiku の指定。`@nuxtjs/mcp-toolkit` 0.24.3 の dist を読んだ）:
+  - Origin の検査: 成り立つ（Origin の header が無ければ通す。worker は付けない）。claude の CLI 自身が付けるかは未確認。
+  - 自動で増える route を止められるか: **止められない**。`/mcp/deeplink`・`/mcp/badge.svg`・`/.well-known/*`・`/mcp/.well-known/*` は無条件に登録され、止める設定が無い（`module.mjs` 357-358・438-442）。止められるのは auto-import・llms・sessions（既定で off）だけ。
+  - listen しない構成で動くか: code の上では成り立つ（実走は未実施）。
+  - 動きの差: GET は module が 405 を返す（今は SDK が処理する）。残りの項目は確認中。
+- 未実施: 段 3 の実装（判断 2 点が要る: 元の file に再 export を残すか、`failed` の置き場）、段 4（前提の 2 つ目が成り立たないので、判断が要る）、配布。
+- 再開の手順: `wt-server-layers-234-s2` で `git log --oneline 16051429..HEAD` を見る。段 3・4 は sam の判断の後。統合の前に 203 で全面の回帰を 1 回流す。
