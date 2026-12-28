@@ -84,12 +84,12 @@ async function connect(link: Partial<ServerLink> = {}, mgrs: { sessions?: Partia
 
 const text = (r: unknown): string => (r as { content: { text: string }[] }).content[0].text;
 
-test("外向けの tool は 22 個。remote_create / remote_stop / remote_send は無い", async () => {
+test("外向けの tool は 21 個。remote_create / remote_stop / remote_send は無い", async () => {
   const { client, close } = await connect();
   const names = (await client.listTools()).tools.map((t) => t.name).sort();
   assert.deepEqual(names, [
     "center_info", "center_settings_get", "center_settings_update", "rc_list", "rc_start", "rc_status", "rc_stop", "remote_list", "remote_wait", "server_list",
-    "session_create", "session_delete", "session_list", "session_login", "session_login_code", "session_repository_publish", "session_settings_get", "session_settings_update", "session_sleep", "session_update", "session_wake", "worker_reply",
+    "session_create", "session_delete", "session_list", "session_login", "session_login_code", "session_settings_get", "session_settings_update", "session_sleep", "session_update", "session_wake", "worker_reply",
   ]);
   for (const gone of ["remote_create", "remote_send", "remote_stop"]) assert.ok(!names.includes(gone), gone);
   await close();
@@ -262,16 +262,20 @@ test("session_create: repository（リポジトリの選び方。#224）は Sess
   const tool = (await client.listTools()).tools.find((t) => t.name === "session_create")!;
   assert.ok("repository" in (tool.inputSchema.properties as object), "schema に repository が在る");
   await client.callTool({ name: "session_create", arguments: { name: "pm1" } });
-  await client.callTool({ name: "session_create", arguments: { name: "pm2", repository: { mode: "new", connection: "c1", owner: "me", name: "r" } } });
+  await client.callTool({ name: "session_create", arguments: { name: "pm2", repository: { mode: "local" } } });
   assert.equal("repository" in (seen[0] as object), false, "省略は渡さない（ローカル git）");
-  assert.deepEqual((seen[1] as { repository?: unknown }).repository, { mode: "new", connection: "c1", owner: "me", name: "r" });
-  const bad = await client.callTool({ name: "session_create", arguments: { name: "bad", repository: { mode: "existing", connection: "c1", owner: "me", name: "r" } } });
-  assert.equal(bad.isError, true);
-  assert.deepEqual(JSON.parse(text(bad)), { error: "接続が無い: c1", code: "no_connection" });
+  assert.deepEqual((seen[1] as { repository?: unknown }).repository, { mode: "local" });
+  // 接続の先を使う選び方（新規に作る・既存から取得）は、道具では受けない（SessionManager を呼ばない）。bantou の権限でリモートを触る操作は画面の口（GraphQL）だけ
+  for (const mode of ["new", "existing"]) {
+    const no = await client.callTool({ name: "session_create", arguments: { name: `no-${mode}`, repository: { mode, connection: "c1", owner: "me", name: "r" } } });
+    assert.equal(no.isError, true);
+    assert.equal((JSON.parse(text(no)) as { code: string }).code, "forbidden");
+  }
+  assert.equal(seen.length, 2);
   // 形の違う選び方は schema で断る（SessionManager を呼ばない）
   const odd = await client.callTool({ name: "session_create", arguments: { name: "pm3", repository: { mode: "existing" } } });
   assert.equal(odd.isError, true);
-  assert.equal(seen.length, 3);
+  assert.equal(seen.length, 2);
   await close();
 });
 

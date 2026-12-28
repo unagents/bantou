@@ -338,45 +338,15 @@ const info = (name: string, extra: Record<string, unknown> = {}) => ({
 });
 const REF = { kind: "gitea", connection: "c1", owner: "org1", name: "app" };
 
-test("session_repository_publish（MCP の道具）: 入力を publishRepository に渡し、更新後の session を返す。断りは { error, code }。秘密の値の項目は無い", async () => {
-  const calls: Record<string, unknown>[] = [];
-  let fail: Error | undefined;
-  const sessions = {
-    list: () => [],
-    publishRepository: async (i: Record<string, unknown>) => {
-      calls.push(i);
-      if (fail) throw fail;
-      return info(String(i.name), { repository: { layout: 1, ref: REF } });
-    },
-  };
+test("付け替えは MCP の道具に無い（GraphQL の publishSessionRepository だけ）。道具はエージェントも呼べるので、bantou の権限でリモートへ送る操作を載せない", async () => {
   const server = new McpServer({ name: "t", version: "0" });
-  registerTools(server, { supervisor: { list: () => [] } as never, sessions: sessions as never, remotes: {} as never });
+  registerTools(server, { supervisor: { list: () => [] } as never, sessions: { list: () => [] } as never, remotes: {} as never });
   const [ct, st] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "t", version: "0" });
   await Promise.all([server.connect(st), client.connect(ct)]);
-  const text = (r: unknown): string => (r as { content: { text: string }[] }).content[0]!.text;
-
-  const tool = (await client.listTools()).tools.find((x) => x.name === "session_repository_publish");
-  assert.ok(tool);
-  assert.deepEqual(Object.keys((tool.inputSchema as { properties: Record<string, unknown> }).properties).sort(), ["connection", "name", "owner", "private", "repoName"]);
-  assert.deepEqual([...((tool.inputSchema as { required?: string[] }).required ?? [])].sort(), ["connection", "name", "owner", "repoName"]);
-  assert.doesNotMatch(JSON.stringify(tool.inputSchema), /password|token|otp|secret/i);
-
-  const ok = await client.callTool({ name: "session_repository_publish", arguments: { name: "p1", connection: "c1", owner: "org1", repoName: "app" } });
-  assert.notEqual(ok.isError, true);
-  assert.deepEqual((JSON.parse(text(ok)) as { repository: unknown }).repository, { layout: 1, ref: REF });
-  assert.deepEqual(calls, [{ name: "p1", connection: "c1", owner: "org1", repoName: "app" }]);
-  await client.callTool({ name: "session_repository_publish", arguments: { name: "p1", connection: "c1", owner: "org1", repoName: "app", private: false } });
-  assert.equal(calls[1]!.private, false);
-
-  fail = new RepoError("failed", "git push に失敗: x。接続の先のリポジトリ org1/app は作成済みで、残っている（要らなければ接続の先で消す）");
-  const ng = await client.callTool({ name: "session_repository_publish", arguments: { name: "p1", connection: "c1", owner: "org1", repoName: "app" } });
-  assert.equal(ng.isError, true);
-  assert.deepEqual(JSON.parse(text(ng)), { error: fail.message, code: "failed" });
-  fail = new Error("未定義の session: p1");
-  const ng2 = await client.callTool({ name: "session_repository_publish", arguments: { name: "p1", connection: "c1", owner: "org1", repoName: "app" } });
-  assert.equal(ng2.isError, true);
-  assert.deepEqual(JSON.parse(text(ng2)), { error: "未定義の session: p1" });
+  const names = (await client.listTools()).tools.map((x) => x.name);
+  assert.equal(names.includes("session_repository_publish"), false);
+  assert.equal(names.some((n) => /publish/.test(n)), false);
   await client.close();
 });
 

@@ -95,6 +95,12 @@ export const configSchema = z
     logDir: absPath.optional(),
     /** session_create で path を省いた時の置き場所の親（<workspace>/<name>）。起動時の session は立てない。 */
     workspace: absPath.optional(),
+    /**
+     * 既存の session（リポジトリの定義を持たない記録）を、新しい配置（<path>/repo 起点）へ移すか（#228）。既定は true。
+     * false = 起動の時に置き場を用意せず、移行の依頼も入れない（旧い配置のまま動かす）。稼働中の host で、移行を承認の後に始めたい時に使う。
+     * 起動時にだけ読む（center の再起動が要る）。新しく作る session には効かない（常に新しい配置）。
+     */
+    migrateSessions: z.boolean().default(true),
     /** http transport の `/mcp` が要求する Bearer token。stdio では使わない。無い・短い時は http が起動しない。 */
     token: z.string().optional(),
     /**
@@ -145,6 +151,8 @@ export interface Config {
   logDir: string;
   /** session_create で path 省略時の親 dir（未設定なら undefined。その時 path は必須）。 */
   workspace?: string;
+  /** 既存の session を新しい配置（<path>/repo 起点）へ移すか（#228）。false = 移さない（旧い配置のまま）。無い = 移す。 */
+  migrateSessions?: boolean;
   /** http transport の Bearer token（未設定なら undefined）。 */
   token?: string;
   /** worker から center へ届く address を手で足す host（未設定なら undefined。候補は interface から集める）。 */

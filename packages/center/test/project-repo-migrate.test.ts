@@ -104,6 +104,8 @@ interface RigOpts {
   fallback?: boolean;
   /** center の起動で 1 件の置き場の用意を待つ上限。 */
   prepareTimeoutMs?: number;
+  /** 設定で移行を止める（migrateSessions: false）。 */
+  noMigrate?: boolean;
 }
 function rig(o: RigOpts) {
   const { dir } = o;
@@ -116,7 +118,7 @@ function rig(o: RigOpts) {
   // 偽の codex の前に、起きた作業 dir を書く 1 枚を挟む
   const codexWrap = join(dir, "codex-wrap.mjs");
   writeFileSync(codexWrap, `import { appendFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(codexCwds)}, process.cwd() + "\\n");\nawait import(${JSON.stringify(FAKE_CODEX)});\n`);
-  const config = parseConfig({ workspace: join(dir, "ws"), projects: [], conversationView: true }, join(dir, "c.json"));
+  const config = parseConfig({ workspace: join(dir, "ws"), projects: [], conversationView: true, ...(o.noMigrate ? { migrateSessions: false } : {}) }, join(dir, "c.json"));
   const tui = fakeTui();
   const logs: string[] = [];
   const log = (m: string) => void logs.push(m);
@@ -647,6 +649,8 @@ test("断られる間（worker の返事待ち）は旧い配置のまま動き�
   await r.resession.request("w1", HANDOFF);
   await until(() => r.cwds().at(-1) === join(path, "repo"), 10000, "switched");
   assert.deepEqual(r.info("w1").repository, REPO);
+  // 旧環境（今までの起点）が、この session の参照フォルダに足されている（新しい起点の cap が後始末で親フォルダを読み書きできる）
+  assert.deepEqual((r.saved("w1")?.settings as { addDirs?: string[] } | undefined)?.addDirs, [path]);
 });
 
 test("新しい起点で起動できなかった時: 記録と起点を旧い配置に戻し、元の会話で起こし直す。次のリセッションで移る", async () => {
@@ -960,4 +964,17 @@ test("requestMigration: 一時チャットを開いている・開く途中の s
   open = false;
   assert.deepEqual(await u.res.requestMigration("pm1"), { asked: true });
   assert.equal(u.inputs.length, 2);
+});
+
+test("設定で止める（migrateSessions: false）: 起動で置き場を用意せず、前の起動が残した途中の状態も外す。旧い配置のまま起きる", async () => {
+  const dir = newDir();
+  const path = join(dir, "old", "s1");
+  mkdirSync(path, { recursive: true });
+  const r = rig({ dir, noMigrate: true, records: [{ ...legacy("s1", path), repositoryMigration: { state: "prepared" } }] });
+  await r.mgr.restore();
+  await ready(r, "s1");
+  assert.equal(existsSync(join(path, "repo")), false);
+  assert.equal(r.info("s1").repositoryMigration, null);
+  assert.equal(r.info("s1").repository, null);
+  assert.deepEqual([...new Set(r.cwds())], [path]);
 });
