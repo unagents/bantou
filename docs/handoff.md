@@ -1413,7 +1413,8 @@ Resume notes for the session developing bantou (compact / session switch).
 - 未実施・未検証:
   - `findUpdate` の実装と接続（manifest の取得、hash・署名の検証）、その test。#202 の共有の署名 verifier（候補 `bb3bd743`、review 手配中と sam-http から聞いている）が親へ入ってから。
   - Linux の実機での試験（この配線は macOS で platform を引数で渡して確かめただけ）、本物の supervisord（#203、PR #216）との結合、script の配備先の決定。
-  - `linux/test/update-center-linux.test.mjs` はこの commit では流していない（script は変えていない。追記 3 の時点で 7 件 pass）。
+  - （解消済み。commit `59f35571` の push の後に実行）`node --test linux/test/update-center-linux.test.mjs` は `59f35571` で 7 件 pass、fail 0。
+  - #202（PR #217）は 2026-12-28 の確認時点で draft の open。親 `feat/update-center-server-200` は `9eecaf80` で、#202 は未 merge。
   - macOS 既存経路の回帰の全体、全件 test、CI（Actions は無効）、review。
   - Issue #204 の終了条件は未達。
 - 再開の手順:
