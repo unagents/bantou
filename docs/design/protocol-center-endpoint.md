@@ -13,7 +13,7 @@
 | 宛先の決め方 | host は `publicHost`。無ければ loopback・wildcard 以外の `--bind`。どちらも無ければ宛先無し | `packages/center/src/worker-ws.ts:103-114`、`config.ts:100-105` |
 | 宛先の運び方 | launch の `ws`（必須の文字列 1 個。URL に派生 token 入り） | `daemon.ts:235`、`remotes.ts:312-316`、`messenger/protocol.json:9,17` |
 | `publicHost` の出どころ | desktop の「接続設定の IP」（`bind`）をそのまま書く。center 自体は `0.0.0.0` で待つ | `packages/desktop/src-tauri/src/center.rs:31,188-190` |
-| 書く側 | tracker は **server の process の中**で worker の実行ごとに 1 個。`ws` の 1 個に繋ぎ、切れたら 5 秒ごとに同じ URL へ繋ぎ直す（上限無し） | `packages/server/server/utils/bantou/tracker.ts:12,56-65,71`、`worker.ts:79` |
+| 書く側 | tracker は **server の process の中**で worker の実行ごとに 1 個。`ws` の 1 個に繋ぎ、切れたら 5 秒ごとに同じ URL へ繋ぎ直す（上限無し） | `packages/server/server/worker/tracker.ts:12,56-65,71`、`worker.ts:79` |
 | 宛先の持ち越し | `ws` を worker の `state.json` と `pending-jobs.json` に生で持つ。answer / approve / reject の起こし直しは launch の時の `ws` を使う | `state.ts:17`、`worker.ts:176`、`pending.ts:24` |
 | center の判定 | worker の ws がつながっている間（切れて 15 秒まで）と、最後の書き込みから 60 秒以内 = running。それ以外・1 回も無ければ stopped | `worker-ws.ts:11,57-60` |
 | 受け口の認証 | 派生 token（`workerTokenOf`）。旧い形（center の token）も `/ws/worker` だけ受ける | `worker-ws.ts:97,147` |
@@ -195,7 +195,7 @@ center が自分の居場所を申告する object。どの案でも同じ形を
 | 旧い `state.json`（center の名前が無い）の起こし直し | answer / approve / reject の送り主の名前を center の名前として使う（覚えが在れば新しい候補で繋ぐ。無ければ `ws` 1 個） |
 | server の覚えの保存 | `<workspace>/centers.json`（0600。`state.json`・`pending-jobs.json` と同じ流儀で、派生 token が生で入る） |
 | `hosts` の IPv6 | `[]` を付けない IP の文字列で運ぶ。URL を組む側（server）が `[]` を付ける |
-| 版の違いの警告行 | 版が違う組（2.0.0 と 2.1.0）で、server が受ける本文に警告行が付かない事を、実 broker の test で固定した（`packages/server/test/server/utils/bantou/protocol-compat.test.ts`） |
+| 版の違いの警告行 | 版が違う組（2.0.0 と 2.1.0）で、server が受ける本文に警告行が付かない事を、実 broker の test で固定した（`packages/server/test/unit/protocol-compat.test.ts`） |
 
 ### 8.2 残した事（今回入れていない）
 
@@ -211,6 +211,6 @@ center が自分の居場所を申告する object。どの案でも同じ形を
 
 ### 8.3 messenger の版を上げる時
 
-- 「版の違う組で、server が受ける本文に警告行が付かない」事は、repo の test（`packages/server/test/server/utils/bantou/protocol-compat.test.ts`）が、repo の依存の版（今は client・broker とも 0.10.0）で確かめる。
+- 「版の違う組で、server が受ける本文に警告行が付かない」事は、repo の test（`packages/server/test/unit/protocol-compat.test.ts`）が、repo の依存の版（今は client・broker とも 0.10.0）で確かめる。
 - 0.12.3 の client・broker で同じ結果だった事（`docs/protocol.md`）は、2026-12-02 に手で 1 回流した記録で、test としては残っていない。
 - center・server が使う library（`@unagents/messenger-client`・`@unagents/messenger-broker`）の版を上げる時は、この test を流し直す。落ちたら、警告行の付き方が変わっている。

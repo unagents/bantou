@@ -2,10 +2,10 @@
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createBuiltinRegistry } from "@agent-hand/bantou-agent-bridge/plugins";
-import { createAgentHost } from "../../server/utils/bantou/agents";
-import { DEFAULT_SESSION, DEFAULT_UPDATE, type Config } from "../../server/utils/bantou/config";
-import { createRunningBook } from "../../server/utils/bantou/running";
-import { createWorkerJob } from "../../server/utils/bantou/worker";
+import { createAgentHost } from "../../server/worker/agents";
+import { DEFAULT_SESSION, DEFAULT_UPDATE, type Config } from "../../server/config/config";
+import { createRunningBook } from "../../server/worker/running";
+import { createWorkerJob } from "../../server/worker/worker";
 const sel = (pluginId: string, modelId: string) => ({ version: 1 as const, pluginId, modelId, agentOptions: {} });
 
 const ws = process.argv[2]!;

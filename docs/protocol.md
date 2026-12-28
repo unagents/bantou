@@ -30,7 +30,7 @@ Changing the definition needs a new protocol
 - If the versions differ, agent-messenger prefixes the text of the server's
   messages to the center with a line `[agent-messenger warning] ...`; the
   center strips such lines before parsing. The text a server receives is not
-  prefixed (`packages/server/test/server/utils/bantou/protocol-compat.test.ts`
+  prefixed (`packages/server/test/unit/protocol-compat.test.ts`
   checks it against a real broker with the bundled client 0.10.0; the same
   scenario gave the same result with client and broker 0.12.3 on 2026-12-02,
   run once by hand and not kept as a test; rerun the test when the messenger

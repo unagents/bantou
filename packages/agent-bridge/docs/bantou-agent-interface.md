@@ -316,7 +316,7 @@ type AgentErrorCode =
 `schema_version_mismatch`・`invalid_manifest`・`duplicate_agent` は実行基盤の登録の中の事で、利用側には `availability` の `available:false`（`internal_error`）として出る。message に資格情報・env の値・実行 file の path を入れない。
 
 ## 6. 現行利用箇所との対応表
-この表は path を縮めて書く。`agent-conversation.ts`・`agent-events.ts`・`history-import.ts` は `center/src/conversation/` の下、`supervisor.ts` は `center/src/agents/jai/supervisor.ts`、`resolvers/conversation.ts`・`schema-conversation.ts`・`schema-mutation.ts` は `center/src/graphql/` の下、`sessions.ts` は `center/src/sessions.ts`、`descriptor.ts` は `center/src/agents/descriptor.ts`、`usage-wiring.ts` は `center/src/usage-wiring.ts`、`contract.ts` は `agent-bridge/src/runtime/contract.ts`、`temp/…` は `center/src/temp/` の下、`worker.ts` と `server/.../` は `server/server/utils/bantou/` の下、`runtime/…` は `agent-bridge/src/runtime/` の下。縮めない path は付録A。
+この表は path を縮めて書く。`agent-conversation.ts`・`agent-events.ts`・`history-import.ts` は `center/src/conversation/` の下、`supervisor.ts` は `center/src/agents/jai/supervisor.ts`、`resolvers/conversation.ts`・`schema-conversation.ts`・`schema-mutation.ts` は `center/src/graphql/` の下、`sessions.ts` は `center/src/sessions.ts`、`descriptor.ts` は `center/src/agents/descriptor.ts`、`usage-wiring.ts` は `center/src/usage-wiring.ts`、`contract.ts` は `agent-bridge/src/runtime/contract.ts`、`temp/…` は `center/src/temp/` の下、`worker.ts` と `server/.../` は `server/server/worker/` の下、`runtime/…` は `agent-bridge/src/runtime/` の下。縮めない path は付録A。
 
 | # | 機能 | 現行（基点での位置） | 新I/F |
 |---|---|---|---|
@@ -380,7 +380,7 @@ type AgentErrorCode =
 
 ## 8. 既存互換の受入条件
 実装の Issue は次を満たす事を、既存のテスト（付録A）と E2E で確かめる。
-1. 利用側の共通コード（`conversation/`・`graphql/`・`temp/`・`server/server/utils/bantou/worker.ts`）に、エージェント名での分岐、PID、CLI の引数、生の出力の解釈が無い。
+1. 利用側の共通コード（`conversation/`・`graphql/`・`temp/`・`server/server/worker/worker.ts`）に、エージェント名での分岐、PID、CLI の引数、生の出力の解釈が無い。
 2. GraphQL の schema（`schema-conversation.ts`・`schema-mutation.ts` の該当の操作）と、その結果の値（`SendResult.result` の `ok`・`interrupted`・`refused`・`not_running`・`locked`、`AnswerAskResult.result` の `ok`・`already_resolved`・`invalid`・`unknown`）が変わらない。
 3. 会話の event の列（hub に入る kind と順序）が、同じ入力に対して今と同じ。逐次出力→確定、Tool Call→結果、問い→答えの順が保たれる。
 4. 6章の表の全行が、対応する新 I/F の操作だけで動く。表に無い経路でエージェントを起こす箇所が残らない。
@@ -444,19 +444,19 @@ type AgentErrorCode =
 既存テスト: `center/test/remote-control.test.ts`・`remote-control-conversation-launch.test.ts`・`service-supervisor.test.ts`・`agents-codex-adapter.test.ts`・`agents-codex-launch.test.ts`・`agents-codex-notice.test.ts`・`agents-codex-delivery.test.ts`・`agents-codex-signals.test.ts`・`jai-adapter.test.ts`・`claude-notice-*.test.ts`・`notice-*.test.ts`・`held-notice-wake.test.ts`・`session-sleep*.test.ts`・`sleep-gate-*.test.ts`・`resession.test.ts`・`resession-description.test.ts`・`session-model*.test.ts`。
 
 ### A.4 Worker（Server）
-この節の `worker.ts` は `server/server/utils/bantou/worker.ts`。
+この節の `worker.ts` は `server/server/worker/worker.ts`。
 
 | 位置 | 呼出元 | 目的 | 入力 | 結果・副作用 | 失敗 | タイミング | 新I/F |
 |---|---|---|---|---|---|---|---|
-| `server/server/utils/bantou/worker.ts:226`（`inst.start`） | Worker の queue | 1 回の実行を始める | `instructions`（`:233`）・`outputSchema`（`:235`）・`resumeRef`／`newSessionId`（`:242`）・`timeoutMs`（`:244`）・cwd・モデル・許可 | handle | 起動の失敗は結果の error | 実行ごと | `start`（mode は worker） |
+| `server/server/worker/worker.ts:226`（`inst.start`） | Worker の queue | 1 回の実行を始める | `instructions`（`:233`）・`outputSchema`（`:235`）・`resumeRef`／`newSessionId`（`:242`）・`timeoutMs`（`:244`）・cwd・モデル・許可 | handle | 起動の失敗は結果の error | 実行ごと | `start`（mode は worker） |
 | `worker.ts:262`（`for await (const ev of handle.events)`） | 同上 | 出力を読み、構造化の結果・最後の文・会話の id を取る | 無し | `run_end` の結果 | `timed_out`・`crashed`・`output_invalid` ほか | `timeoutMs` まで | `events`・`run_end`（`structuredOutput`・`finalText`） |
 | `worker.ts:127`（`agentAbort`）・`:191`（子が終わるまで枠を返さない） | 中止・時間切れ | 実行を止め、終わりを待つ | 無し | queue の枠を返す | 無し | 子の終わりまで | `start` の `signal`・`close` と、`released`（子の片付けまで待つ。`run_end` より後になり得る。6章 #20） |
 | `worker.ts:269`（`handle.close`） | 実行の終わり | 後始末 | 無し | 無し | 握りつぶす | `DEFAULT_CLOSE_GRACE_MS` | `close` |
 | `worker.ts:367`（`providerSessionId` を state へ） | 次の実行 | 続きに使う会話の id を覚える | 無し | state の保存 | 無し | 実行の終わり | `conversationRef` |
-| `server/server/utils/bantou/agents.ts:57` | 実行の中 | 問いを全部 deny する | 無し | deny | 無し | 問いのたび | BantouAgent の中（worker は問いを出さない） |
-| `server/server/utils/bantou/running.ts:92`（`ps -o lstart= -p`） | 実行中の記録 | pid の使い回しを見分ける | pid | 起動の時刻 | 読めない時は不明 | 起動・復帰の時 | `runToken`（保存は Bantou。7章）と `terminate`。利用側は pid を持たない |
+| `server/server/worker/agents.ts:57` | 実行の中 | 問いを全部 deny する | 無し | deny | 無し | 問いのたび | BantouAgent の中（worker は問いを出さない） |
+| `server/server/worker/running.ts:92`（`ps -o lstart= -p`） | 実行中の記録 | pid の使い回しを見分ける | pid | 起動の時刻 | 読めない時は不明 | 起動・復帰の時 | `runToken`（保存は Bantou。7章）と `terminate`。利用側は pid を持たない |
 
-既存テスト: `server/test/server/utils/bantou/worker.test.ts`・`worker-pin.test.ts`・`worker-log-chain.test.ts`・`agent-abort.test.ts`・`agent-switch.test.ts`・`agent-switch-more.test.ts`・`agents-probe.test.ts`・`agents-capabilities.test.ts`・`running.test.ts`・`orphan-agents.test.ts`・`queue.test.ts`、`agent-bridge/test/plugins/claude/worker*.test.ts`・`codex/run*.test.ts`。
+既存テスト: `server/test/unit/worker.test.ts`・`worker-pin.test.ts`・`worker-log-chain.test.ts`・`agent-abort.test.ts`・`agent-switch.test.ts`・`agent-switch-more.test.ts`・`agents-probe.test.ts`・`agents-capabilities.test.ts`・`running.test.ts`・`orphan-agents.test.ts`・`queue.test.ts`、`agent-bridge/test/plugins/claude/worker*.test.ts`・`codex/run*.test.ts`。
 
 ### A.5 確かめ・モデル・認証・使用量・履歴
 | 位置 | 呼出元 | 目的 | 結果・失敗 | 新I/F |
@@ -495,10 +495,10 @@ type AgentErrorCode =
 | Desktop の sidecar（`desktop/src-tauri/src/center.rs:701` の `.sidecar(SIDECAR_NAME)`） | Center そのものの起動 |
 | `desktop/src-tauri/src/center_snippet.rs:156`（`build_claude_command`） | 利用者が貼る接続の command の文を作るだけで、実行しない |
 | `center/src/service-supervisor.ts:68`（`spawn(command, args)`） | Center 自身を launchd の下で起こす見張り |
-| `center/src/center-name.ts:22`・`server/server/utils/bantou/name.ts:19`（`ioreg`） | 名前の key を作る為に機械の id を読む |
+| `center/src/center-name.ts:22`・`server/server/daemon/name.ts:19`（`ioreg`） | 名前の key を作る為に機械の id を読む |
 | `center/src/path-env.ts:29`（login shell への問い合わせ） | PATH を取るだけ。エージェントへ渡す env の元で、env の filter は Bantou の側（7章） |
-| `server/server/utils/bantou/update.ts:41`（`npx` で最新版の確認） | Server 自身の更新 |
-| `server/server/utils/bantou/workspace.ts:88`（MCP tool `prepare_workspace` の `execFile`） | Worker の作業の環境（worktree）の用意。実行の前に Bantou が済ませ、結果の `cwd` を `start` に渡す |
+| `server/server/daemon/update.ts:41`（`npx` で最新版の確認） | Server 自身の更新 |
+| `server/server/workspace/workspace.ts:88`（MCP tool `prepare_workspace` の `execFile`） | Worker の作業の環境（worktree）の用意。実行の前に Bantou が済ませ、結果の `cwd` を `start` に渡す |
 
 追加の走査（2026-12-22。基点と同じ tree。`packages/` の下の test 以外の source で、`spawn`・`spawnSync`・`execFile`・`execFileSync`・`fork`・`Command::new`・`Bun.spawn`・`child_process` を含む file）で見つかった子 process。build・検査の script、e2e、Center の app（`center-app`）、Desktop、Server の起動口の物で、エージェントの実行ではないので BantouAgent に入れない。
 
@@ -566,7 +566,7 @@ type AgentErrorCode =
 | `center/src/agent-catalogs.ts`・`center/src/agent-model-input.ts`・`center/src/agents-migrate.ts`・`center/src/session-model.ts` | 種類ごとのモデルの catalog を引く、保存済みのモデルの移行、session のモデルの決まり（`runtime` の `ModelCatalog`・`classifyStoredModel`・`ModelSelectionErrorCode` ほか） | 一覧は `models`。選び方・保存・移行は Bantou（7章） |
 | `center/src/context-usage.ts` | context の使用量の型（`plugins/shared` の `ContextUsage`・`UsageTarget`） | `usage` の event |
 | `center/src/conversation/ask-broker.ts:15`・`:145`（`ASK_RUN_ENDED`） | 実行が終わって問いが取り消された事を、理由の印で見分ける | 4.5 の問いの取り消し。`AskBroker` は Bantou（7章） |
-| `server/server/utils/bantou/result.ts:1`（`RunResult`。`:69` `interpretClaudeResult`・`:77` `interpretAgentResult`） | Worker の結果を cap への文に直す | `run_end` の結果を読む側。文への直しは Bantou |
-| `server/server/utils/bantou/claude.ts:36`（`killGroup`。plugin の型・関数の再 export も持つ） | Worker の中止で process group へ signal を送る（`worker.ts:136` SIGTERM・`:142` SIGKILL。子を持つのは Claude 以外の時だけで、`worker.ts:249`） | `close`・`terminate`。利用側は pid も signal も持たない |
-| `center/src/kuroco-port.ts`・`center/src/official-plugin-declarations.ts`・`center/src/plugin-catalog-admin.ts`・`center/src/plugin-catalog-bootstrap.ts`・`center/src/plugin-catalog-distribution.ts`・`center/src/plugin-catalog-store.ts`・`center/src/plugin-catalog-update.ts`、`server/server/utils/bantou/catalog-prepare.ts:3` | プラグインのカタログの検証・保存・配布と、Kuroco での事前配置（`contract`・`kuroco` の subpath） | 対象外。プラグインの配布と準備で、実行の操作ではない。この文書の I/F に入れない |
-| `center/scripts/build-bin.ts`・`center/scripts/jai-sdk-check.ts`・`desktop/scripts/build-sidecar.ts`・`protocol/src/guards.ts`・`protocol/src/server.ts`・`server/server/utils/bantou/catalog-store.ts` | comment に名前が出るだけ（import は無い） | 対象外 |
+| `server/server/worker/result.ts:1`（`RunResult`。`:69` `interpretClaudeResult`・`:77` `interpretAgentResult`） | Worker の結果を cap への文に直す | `run_end` の結果を読む側。文への直しは Bantou |
+| `server/server/worker/claude.ts:36`（`killGroup`。plugin の型・関数の再 export も持つ） | Worker の中止で process group へ signal を送る（`worker.ts:136` SIGTERM・`:142` SIGKILL。子を持つのは Claude 以外の時だけで、`worker.ts:249`） | `close`・`terminate`。利用側は pid も signal も持たない |
+| `center/src/kuroco-port.ts`・`center/src/official-plugin-declarations.ts`・`center/src/plugin-catalog-admin.ts`・`center/src/plugin-catalog-bootstrap.ts`・`center/src/plugin-catalog-distribution.ts`・`center/src/plugin-catalog-store.ts`・`center/src/plugin-catalog-update.ts`、`server/server/catalog/catalog-prepare.ts:3` | プラグインのカタログの検証・保存・配布と、Kuroco での事前配置（`contract`・`kuroco` の subpath） | 対象外。プラグインの配布と準備で、実行の操作ではない。この文書の I/F に入れない |
+| `center/scripts/build-bin.ts`・`center/scripts/jai-sdk-check.ts`・`desktop/scripts/build-sidecar.ts`・`protocol/src/guards.ts`・`protocol/src/server.ts`・`server/server/stores/catalog-store.ts` | comment に名前が出るだけ（import は無い） | 対象外 |

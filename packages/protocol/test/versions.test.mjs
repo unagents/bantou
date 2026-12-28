@@ -1,7 +1,7 @@
 // 版ごとの定義 hash の記録（messenger/versions.json）と、今の定義の突き合わせ。
 // 定義（protocol.json / PROTOCOL.md）を変えたのに版を上げ忘れると、ここが落ちる。
 // hash は agent-messenger の protocolHash と同じ: sha256(canonicalJSON({ manifest: <protocol.json を parse した値>, doc: <PROTOCOL.md の文字列> }))。
-// server が登録する hash と同じことは packages/server/test/server/utils/bantou/protocol-registration.test.ts が実 broker で確かめる。
+// server が登録する hash と同じことは packages/server/test/unit/protocol-registration.test.ts が実 broker で確かめる。
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";

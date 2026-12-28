@@ -148,7 +148,7 @@ test("ws の口: Authorization: Bearer でも通る。token が違う・無い�
 // 新しい server × 新しい center（center の候補・派生 token）、新しい server × 旧い center（ws 1 個・派生 token）、旧い形の token（center の token そのまま）。
 
 test("互換: server の tracker が、center の候補（届かない候補 + 届く候補）・ws 1 個（派生 token）・旧い形の token のどれでも ws の口に書ける。token が違えば開かない", async () => {
-  const { createTracker } = (await import("../../server/server/utils/bantou/tracker")) as typeof import("../../server/server/utils/bantou/tracker");
+  const { createTracker } = (await import("../../server/server/worker/tracker")) as typeof import("../../server/server/worker/tracker");
   const { centerWsUrls } = await import("@agent-hand/bantou-protocol");
   const s = await start();
   const trackers: Array<{ close(): void }> = [];

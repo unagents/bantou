@@ -84,7 +84,7 @@ if (mutate === "double-failure") {
 if (mutate === "protocol-version") writeFileSync(pkgFile("protocol/protocol.json"), JSON.stringify({ ...JSON.parse(readFileSync(pkgFile("protocol/protocol.json"), "utf8")), version: "0.0.1" }, null, 2));
 
 // 結果を待つ上限は製品の決まりから導く: 古い登録が残っていた時、最初の送信は「送った」と成功し、OUTBOX_VERIFY_MS の後の確かめで送り直されて届く。その送り直しの間隔の上限（OUTBOX_RETRY_MAX_MS）と余裕を足す。普段は約 6 秒で届き、待ちは条件で終わる
-const outboxSrc = readFileSync(join(REPO, "packages/server/server/utils/bantou/outbox.ts"), "utf8");
+const outboxSrc = readFileSync(join(REPO, "packages/server/server/stores/outbox.ts"), "utf8");
 const outboxConst = (n) => { const m = new RegExp(`export const ${n} = ([0-9_]+);`).exec(outboxSrc); if (!m) fail(`outbox.ts に ${n} が読めない`); return Number(m[1].replaceAll("_", "")); };
 const DELIVER_MS = outboxConst("OUTBOX_VERIFY_MS") + outboxConst("OUTBOX_RETRY_MAX_MS") + 30_000;
 
@@ -98,7 +98,8 @@ await main(async () => {
   const text = readFileSync(bundle, "utf8");
   const flat = text.replace(/\s+/g, "");
   for (const [id, m] of [["claude", claudeModels], ["codex", codexModels]]) {
-    const missing = m.models.filter((x) => !flat.includes(`id:${JSON.stringify(x.id)},label:${JSON.stringify(x.label)},value:${JSON.stringify(x.value)}`)).map((x) => x.id);
+    // flat は空白を全部除いた成果物。探す側も同じ除き方にする（label は "Opus 4.8" のように空白を含む）
+    const missing = m.models.filter((x) => !flat.includes(`id:${JSON.stringify(x.id)},label:${JSON.stringify(x.label)},value:${JSON.stringify(x.value)}`.replace(/\s+/g, ""))).map((x) => x.id);
     assert(missing.length === 0, `モデルの定義（${id} ${m.models.length} 件、source の models.json と同じ）が成果物に在る${missing.length ? `: 無い=${missing.join(",")}` : ""}`);
     assert(new RegExp(`recommendedModelId(\\$\\d+)?=${JSON.stringify(m.recommendedModelId)}`).test(flat), `${id} の既定のモデル（${m.recommendedModelId}）が成果物に在る`);
   }
@@ -205,7 +206,19 @@ await main(async () => {
 
   const expectedAgents = (which) => {
     const m = { claude: claudeModels, codex: codexModels };
-    return which.map((id) => ({ pluginId: id, models: m[id].models.map((x) => ({ modelId: x.id, label: x.label })), defaultModelId: m[id].recommendedModelId }));
+    // 能力に載せる行の決まり（#160。unit test: agents-claude-model-list.test.ts・agents-capabilities.test.ts）:
+    // claude は版つきの実 ID（`claude-` で始まる id）の行だけ。1 行も無ければ default を除いた行。他の plugin は全部の行。
+    // defaultModelId は、推奨が載せた行に在る時だけ。
+    const shown = (id) => {
+      if (id !== "claude") return m[id].models;
+      const versioned = m[id].models.filter((x) => x.id.startsWith("claude-"));
+      return versioned.length > 0 ? versioned : m[id].models.filter((x) => x.id !== "default");
+    };
+    return which.map((id) => {
+      const models = shown(id);
+      const rec = m[id].recommendedModelId;
+      return { pluginId: id, models: models.map((x) => ({ modelId: x.id, label: x.label })), ...(models.some((x) => x.id === rec) ? { defaultModelId: rec } : {}) };
+    });
   };
   const caps = async (srv, label) => {
     const c = peer(srv, `center-${label}`);

@@ -155,7 +155,7 @@ test("生成物: instructions.generated.ts は md と一致する（md を直し
 });
 
 test("基盤仕様: 3 層共通の md は server の指示文の元と同じ内容（server の md は共通の文面を持たない）", () => {
-  const serverGen = readFileSync(new URL("../../server/server/utils/bantou/instructions.generated.ts", import.meta.url), "utf8");
+  const serverGen = readFileSync(new URL("../../server/server/worker/instructions.generated.ts", import.meta.url), "utf8");
   assert.ok(serverGen.includes(JSON.stringify(COMMON_MD)));
 });
 

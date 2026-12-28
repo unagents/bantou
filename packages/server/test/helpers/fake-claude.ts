@@ -4,12 +4,12 @@
  */
 import { createRegistry, type AgentRegistry, type AgentDeps, type AgentHandle, type AgentPlugin, type RunRequest, type RunResult, type RuntimeEvent } from "@agent-hand/bantou-agent-bridge/runtime";
 import { basename, dirname } from "node:path";
-import { jsonlFile } from "../../server/utils/bantou/paths";
-import { DEFAULT_SESSION, DEFAULT_UPDATE } from "../../server/utils/bantou/config";
-import { killGroup, type ClaudeRunOptions, type ClaudeRunResult } from "../../server/utils/bantou/claude";
-import { createAgentHost, type AgentHost } from "../../server/utils/bantou/agents";
-import type { Config } from "../../server/utils/bantou/config";
-import { SERVER_ALLOWED_TOOLS, SERVER_DISALLOWED_TOOLS, STOP_GRACE_MS } from "../../server/utils/bantou/worker";
+import { jsonlFile } from "../../server/utils/paths";
+import { DEFAULT_SESSION, DEFAULT_UPDATE } from "../../server/config/config";
+import { killGroup, type ClaudeRunOptions, type ClaudeRunResult } from "../../server/worker/claude";
+import { createAgentHost, type AgentHost } from "../../server/worker/agents";
+import type { Config } from "../../server/config/config";
+import { SERVER_ALLOWED_TOOLS, SERVER_DISALLOWED_TOOLS, STOP_GRACE_MS } from "../../server/worker/worker";
 
 export interface FakeRunner {
   run(o: ClaudeRunOptions): Promise<ClaudeRunResult>;

@@ -1304,3 +1304,162 @@ Resume notes for the session developing bantou (compact / session switch).
 - 変更 file（この追記の分）: `docs/handoff.md` だけ。試験は流していない（docs だけの変更）。
 - 未実施・未検証: 上の追記の一覧から変わらない。
 - 再開の手順: 寄せる差分を足すなら、`remote-control.ts` の `conversationLaunch`（710 行目〜）が採る値と各 adapter の `buildLaunch` を読み、`packages/center/test/launch-options-parity.test.ts` と `launch-options-single-entry.test.ts` を先に流してから変える。
+
+## Issue #234: server/utils/bantou の層を分ける（2026-12-28 時点。段 1 の差分を作成、commit・push・PR は未実施）
+
+- 対象: branch `refactor/server-layers-234`（`origin/develop` ec270025 から）、worktree `wt-server-layers-234`。全体の案と最終の配置・規則は Issue #234 の本文が正本。
+- 段は 4 つ（1 = 既存ファイルの移動だけ、2 = `daemon.ts` を分解して `server/messenger/` を作る、3 = `shared/` への切り出し、4 = `/mcp` を `@nuxtjs/mcp-toolkit` へ載せ替え）。この節は段 1 だけ。段 2〜4 は未着手。
+
+### 実施した事（段 1）
+
+- `packages/server/server/utils/bantou/` の 30 ファイルを `git mv` で移した（中身は import の path だけ変更）。
+  - `server/daemon/`: `daemon`・`ready`・`update`・`name`・`broker-version`
+  - `server/worker/`: `worker`・`queue`・`tracker`・`running`・`claude`・`child-env`・`agents`・`extra-mcp`・`result`・`prompts`・`instructions.generated`
+  - `server/workspace/`: `bash`・`workspace`・`mcp`（`mcp.ts` は段 4 まで丸ごとここに置く。`server/routes/mcp.ts` も残す）
+  - `server/stores/`: `state`・`pending`・`centers`・`catalog-store`・`notices`・`outbox`
+  - `server/catalog/`: `catalog-sync`・`catalog-prepare`
+  - `server/config/`: `config`
+  - `server/utils/`: `log`・`paths`
+- import の path を直した file: server の source（移した物と `plugins/01.bantou.ts`・`routes/mcp.ts`）、`packages/server/test/` の test・helpers・fixtures（`fixtures/prev-*` は前の版の写しなので触っていない）、`packages/center/test/` の 5 ファイル。
+- import でない path の文字列を直した file: `packages/server/scripts/gen-instructions.mjs`（書き先）、`packages/center/test/version-mix/server-main.ts`（動的 import の起点と file 名）、`.github/smoke/server-artifact.mjs`（`outbox.ts` を読む path）。
+- test の 51 ファイルを `packages/server/test/server/utils/bantou/` から `packages/server/test/unit/` へ `git mv` で移した（Nuxt の公式の置き方: `test/unit/` = Nuxt の runtime を使わない Node の test。利用者の指示「nuxt のルール」に依る）。場所に依る相対 path 164 箇所（import・`new URL(...)`・`join(..., "../../../..")` の形）を直した。`test/helpers/`・`test/fixtures/` は動かしていない。
+
+### 確かめた事
+
+- `packages/server` の `typecheck`: 移動の前後とも通る（前は `packages/protocol` の build が先に要る）。
+- 差分の中身: `docs/handoff.md` を除く変更行は 376 行（188 組）。import の指定子でない物は 5 組だけで、どれも上の「import でない path の文字列」の 3 ファイルの行（`git diff HEAD -U0 -M` で確認）。
+- `packages/server` の `test`（sandbox の外で実行、517 件）: 移動の前は pass 513・fail 2・skip 2。移動と直しを全部終えた後の全件は pass 508・fail 8・skip 1。
+  - 前後で結果が変わった test は `daemon 送信箱 (O8)` の組と、`jai-pack.test.ts` の 1 件だけ。他の test の pass・fail は同じ。
+  - `daemon 送信箱 (O8)` は、前が fail 2 件、途中の実行が fail 0 件、最後の実行が fail 7 件で、落ちる物が実行ごとに違う。落ち方は後片付けの `rmdir` の `ENOTEMPTY`。移動の前から落ちる揺れだが、原因は調べていない。
+  - `jai-pack.test.ts` の「作った実行子は node で起動でき…（未 build なら skip）」は、前は skip、最後の実行では fail。間に `npm run build` を流して `bin/jai-session.mjs`（git の管理外）が出来た為に skip でなくなった。期待は `{t:"error",kind:"internal",message:"Missing SDK agent"}`、実際は `at:"command"` が付く。この test と実行子は移した file を読まない。develop で build した時に同じく落ちるかは確かめていない。
+- test を `test/unit/` へ移した後（`bin/jai-session.mjs` は消してから）の `packages/server` の全件: 517 件、pass 515・fail 0・skip 2。移動の前と比べて変わったのは、前に落ちていた `daemon 送信箱 (O8)` の 2 件が通った事だけ。`typecheck` も通る。この節の中で最新の結果はこれ。
+- `packages/center` の `typecheck`: 通る（直した center の test の `typeof import(...)` の path を含む）。
+- `packages/center` の test のうち server の path を import する 5 本（`remotes`・`worker-ws`・`remote-agent-lifecycle`・`remote-agent-link`・`system-instructions`）: 82 件 pass。移動の前の結果は取っていない。
+- `packages/server` の `build`（`gen-instructions.mjs` と `nuxt build`）: 通る。`instructions.generated.ts` は新しい場所に同じ中身で出る。
+
+### 未実施・未検証
+
+- commit・push・PR は未実施（差分は worktree に在るだけ。source 30 件と test 51 件の rename は stage 済み、中身の直しは未 stage）。
+- `.github/ci/check.sh server`（HEAD を写して流す検証）は commit が無いので流していない。
+- `.github/smoke/run.sh server` は流していない（`check.sh server prepare` が HEAD を写すので、commit の前は移動の後の中身を見ない）。確かめたのは、`server-artifact.mjs` が読む 2 つの定数が新しい path の `outbox.ts` から読める事、手元の build の `.output/server/chunks/nitro/nitro.mjs` が同じ場所に在り、`--mutate double-failure` が探す文が 1 箇所在る事だけ。
+- `packages/center` の version-mix（`npm run test:version-mix`）は流していない。
+- 文中に旧 path（`server/utils/bantou/...`）が残る箇所は直していない（方針の合意が要る）: `packages/server/README.md`、`packages/server/server/routes/mcp.ts` と `packages/server/scripts/gen-instructions.mjs` の comment、`packages/server/bin/bantou.mjs`・`supervisor.mjs` の comment、`packages/agent-bridge/docs/bantou-agent-interface.md`、`packages/agent-bridge/src/plugins/claude/run.ts` と `test/plugins/claude/argv-cases.ts` の comment、`packages/protocol/test/versions.test.mjs` の comment、`docs/`・`docs/design/`・`docs/ops/` の記述。
+- 文中に旧い test の path（`packages/server/test/server/utils/bantou/...`）が残る箇所も直していない: `docs/protocol.md`、`docs/design/protocol-center-endpoint.md`、`packages/protocol/test/versions.test.mjs` の comment、`packages/agent-bridge/docs/bantou-agent-interface.md`、`reports/report-openspec-mcp-spec.md`、この file の過去の節。
+
+### 残作業・阻害要因
+
+- open な PR のうち server の差分を持つ branch が 5 本在り、段 1 の後は merge で衝突し得る（`feat/kuroco-rc2-integration-91`・`feat/center-launch-refusal-135`・`feat/85-server-worker-fixed-sdk`・`feat/84-server-sync-fixed-sdk`・`feat/center-update-linux-204`）。
+- 手元の bun は 1.3.13（`docs/ops/ci.md` は 1.4.2）。sandbox の中では `bun install` に `BUN_TMPDIR` と `BUN_INSTALL_CACHE_DIR` の指定が要り、server の test は git の初期化と port の待受が弾かれて多数落ちる（sandbox の外で流す）。
+
+### 次に再開する手順
+
+1. `wt-server-layers-234` で `git status` を見て、段 1 の差分が残っている事を確かめる。
+2. 旧 path の文中の記述を直すかの方針を決める。
+3. commit し、`bash .github/ci/check.sh server` と center の該当 test を流す。
+4. `develop` 宛の PR を作る。段 2 は Issue #234 の配置に沿って `server/daemon/daemon.ts` の分解から始める。
+
+### 追記: commit・push・PR #236・レビュー依頼（2026-12-28 21 時台 JST。上の #234 の節より新しい。この節が最新）
+
+- 上の節の「commit・push・PR は未実施」は古い。段 1 は commit 3e18743a として `refactor/server-layers-234` に入れ、origin へ push し、`develop` 宛の PR #236 を作った。
+- `bash .github/ci/check.sh server`（commit 3e18743a）: typecheck は通り、test は 517 件で pass 515・fail 0・skip 2。script は「流れた test が 0 件」で止まり、build の段まで進まなかった。手元の node が 24.16.0 で、script が数える `# tests N` の行が出ない為（`docs/ops/ci.md` の前提は node 22）。node 22 での流し直しは未実施。
+- agent-messenger で `sam` にレビューを依頼した（見てほしい点: ディレクトリの割り方、open な PR の branch 5 本との衝突の扱い、文中の旧い path の記述をこの PR で直すか）。返事は未着。
+- 未実施のまま: `.github/smoke/run.sh server`、center の version-mix、文中の旧い path の記述の直し、段 2〜4。
+- 再開の手順: PR #236 の comment と `sam` の返事を読み、指摘に対応する。merge の後、段 2（`server/daemon/daemon.ts` の分解と `server/messenger/` の作成）を Issue #234 の配置に沿って始める。
+
+### 追記: sam のレビューへの対応（2026-12-28 21 時台 JST。上の追記より新しい。この節が最新）
+
+- sam のレビュー（PR #236 の comment）: 配置は段 1 として妥当。Approve ではない。求められた物は、node 22 での検査・center の該当 test・version-mix・artifact smoke、現行の文書と comment の path の直し、既存 branch との衝突の事前の照合。利用者の了承を得て対応した。
+- 文書の直し（commit 8e728bbe）: 現行の文書と comment 12 ファイルの旧い path 29 箇所を移動先に合わせた。変えていない物: `docs/history`・`packages/server/docs/history`・`reports`・この file の過去の節・`test/fixtures/prev-*`、移す前の出どころを書いた comment 2 箇所（`packages/agent-bridge/src/plugins/claude/run.ts`・`test/plugins/claude/argv-cases.ts`）。
+- node 22.22.3 での結果（commit 8e728bbe。Mac、sandbox の外）:
+  - `bash .github/ci/check.sh server`: 完走。typecheck 通過、test 517 件で pass 515・fail 0・skip 2、build 通過。上の追記の「node 24 で件数の確かめで止まった」は node 22 では起きない。
+  - `packages/center` の該当 test 5 本: 82 件 pass。
+  - `bash .github/smoke/run.sh server`: artifact の段で `NG モデルの定義（claude 20 件…）` で落ちた。成果物の `nitro.mjs` にはモデルの定義が在る。`server-artifact.mjs` の式が、成果物の側だけ空白を全部除いてから、空白の入った label（`"Opus 4.8"`）と突き合わせる為に合わない（同じ式を手元で流して false、label の空白を除くと true）。この式は develop と同じで、この branch が変えたのは `outbox.ts` の path の 1 行だけ。最初の NG で止まるので、その後の検査（起動・停止・SIGTERM の時間）は流れていない。直していない。
+  - `npm run test:version-mix`: 11 件中 pass 2・fail 9。同じ環境で `origin/develop`（ec270025）も流し、件ごとの結果は同じ（pass 2・fail 9、同じ 9 件）。落ちた 8 件は公開版 0.13.0 の Server が `機械の ID を読めない（ioreg）: spawnSync ioreg ENOENT` で起きない物、1 件は `時間切れ: codex の起動と番号の記録`。Linux では流していない。
+- 衝突の事前の照合（試しの merge。対象の branch には触っていない。括弧の中は develop へ merge した時の数）: `feat/kuroco-rc2-integration-91` 18（5）、`feat/center-launch-refusal-135` 17（5）、`feat/85-server-worker-fixed-sdk` 6（0）、`feat/84-server-sync-fixed-sdk` 3（0）、`feat/center-update-linux-204` 2（0）、`hotfix/jai-sdk-mode-auto`（#222）1（1）。どれも旧い path（`server/utils/bantou/`・`test/server/`）に file は戻らなかった。増えた衝突は、各 branch が旧い path に足した新しい file の置き場と、移した `daemon.ts`・`agents.ts`・`worker.ts`・`catalog-prepare.ts` の中身。merge の順序と責任者は決めていない。
+- 試しの worktree と `.vmix` は片付けた。tag `v0.1.121` は origin にも在るので消していない。
+- 未実施: Linux での build と検査、smoke の残りの検査、merge の順序の決定、段 2〜4。
+- 再開の手順: PR #236 の次の comment を読む。smoke の式を直すか（別の Issue にするか）と、Linux での検査の流し方を決める。
+
+### 追記: Linux（203）での隔離受入と段 2 の地図（2026-12-28 23 時台 JST。上の追記より新しい。この節が最新）
+
+- 依頼: sam-http（#234 PR #236 f73f2f94 の Linux 隔離受入、Actions 禁止、検査を弱めない、子の作業を軽いモデルの清浄な session で並行）。
+- 203（`vagrant@192.168.1.203`、node 22.22.0・bun 1.3.9）の `~/bantou-234-accept` に、git bundle から base `ec270025`（`origin/develop`）と head `f73f2f94` を置き、同じ条件で流した。終わりに専用の dir を消し、自分が起こした process が残っていない事を確かめた。
+  - `bash .github/ci/check.sh server`: base・head とも完走。test 517 件で pass 516・fail 0・skip 1、build 通過。test の結果の行 509 行は base と head で全部同じ。
+  - `bash .github/smoke/run.sh server`: base・head とも artifact の段の「モデルの定義」で NG。`ok` / `NG` の行は同じ。既存の式の問題（`server-artifact.mjs` の 98〜101 行。成果物の側だけ空白を除き、空白を含む label と合わない）。直していない。その後の検査は流れていない。
+  - `npm run test:version-mix`: 完了できず。旧 Center（`v0.1.121`）の `bun.lock` が `@jai-tools/agent-sdk` を `npm.pkg.github.com` から取り、203 の vagrant に認証が無いので、旧 Center の `bun install` が終わらない。実物の認証は使わない前提なので止めた。
+- 203 でのつまずき（次に流す人の為）:
+  - `~/.bun/install/cache` は claudeAgent の所有で vagrant が書けない。`BUN_INSTALL_CACHE_DIR` と `BUN_TMPDIR` を専用の dir の中へ向ける。
+  - 固まった runner を `pgrep -f <専用 dir の名前>` で探しても当たらない（命令の文字列に path が無い）。`/proc/<pid>/cwd` が専用の dir の物を探す。上の追記を書いた時点では、1 回目の runner が止まったと読み違えていた（実際は同じ `bun install` で固まったまま生きていた）。
+- 子の作業（どれもこの session の中のサブエージェント。履歴を渡さず、読み取りだけ）:
+  - 子 1（Haiku 5.5、fail の分類）: base が通って head だけ落ちた項目は 0。smoke の NG の訳は「未確認」とした（label の空白に気付いていない。親が同じ式を流して確かめた結果を採る）。
+  - 子 2（Haiku 5.5、契約の差分）: 版・CLI・移した source 30 件の export 行・build の入力・他の package・旧 path の残りの 6 項目とも変化なし。
+  - 子 3（Haiku 5.5、受入の照合）: 数字はログと一致。満たしていない物は artifact smoke・version-mix の完走、merge の順序と責任者。Issue #234 の「test 41 ファイル」の記述が古いとの指摘を受け、Issue の本文を直した。
+- 段 2 の地図（Plan のサブエージェント、読み取りだけ。行は `packages/server/server/daemon/daemon.ts`）:
+  - `startDaemon`・`DaemonDeps`・`Daemon` を `daemon.ts` に残せば、外の import は変わらない。`DispatchDeps` の形を保てば、test は import の path だけの変更で済む。
+  - 9 step（1 step = 1 commit）: 1 `ignoreText` を `utils/text.ts` へ → 2 dispatcher を丸ごと `messenger/dispatcher.ts` へ → 3 `broker.ts` → 4 `lib/sender.ts`・`lib/launch-refusal.ts` → 5 残りの `lib/` と `commands/` の 10 file → 6 `client.ts` → 7 `outbound.ts` → 8 `inbound.ts` → 9 `daemon.ts` に messenger の package の import が無い事の確かめと文書。
+  - step 2 の後は 2 系統に分かれ、同じ file を触らない: A = step 4 → 5（`messenger/dispatcher.ts`・`commands/`・`lib/`）、B = step 3 → 6 → 7 → 8（`daemon.ts` と `messenger/{broker,client,outbound,inbound}.ts`）。系統の中は直列。
+  - 合意した配置に収まらない物（着手の前に置き場の判断が要る）: `brokerUrl`（59-62。使うのは mcp の URL だけ）、`describeMessage`（65-83。order ごとの switch）、`newWorkerId`（86）、`firstLine`（308-312）、同時実行数の書き込み（409-421）、`queue.stop` の包み（498-502）、centers の set / forget の包み（507-523）、起動時の回復（532-631）と `waitSettling`（732-747）。
+  - 純粋な移動にならない所: launch の不正な選択の断り（142-147）は parse と「指示受信」の log より前に走るので、`commands/launch.ts` へ入れると順序と log が変わる。送信の 5 経路（432・444-448・456-460・487-489・525-527）は、停止中の扱い・meta・戻り値・再接続の検出に入るかが違うので、1 つの helper にまとめない。`client.send` の包み（655）は同じ object への代入のまま保つ。`client` の操作は停止の順序に挟まるので、`unsetProtocol` と `close` を別に出す。
+- 未実施: artifact smoke の式の直しとその後の検査の完走、version-mix の Linux での完走、merge の順序と責任者の決定、段 2〜4。
+- 再開の手順: PR #236 の comment（Linux の結果は 2 つ目の担当の comment）への sam の返事を読む。段 2 は、上の「配置に収まらない物」の置き場を決めてから、step 1・2 を始める。
+
+### 追記: sam-http の判断の回答と smoke の検査式の直し（2026-12-29 04 時台 JST。上の追記より新しい。この節が最新）
+
+- 判断の回答（sam-http。bantou-board の bb-ub7k17 の内容を、sam-http が直接の message で「記載の範囲で着手 GO」とした）:
+  - 段 1 は、artifact smoke の検査式の最小の直しだけ、既存の Issue（#234）の範囲で進めてよい。
+  - 旧 Center `v0.1.121` の取得は、既存の公式の成果物・既に認められた経路だけ。取れなければ version-mix は未達と記録する（受入の条件を黙って外さない。実物の秘密・認証は足さない）。
+  - merge の責任者は親。独立の review と段 1 の合格の前は merge・draft の解除をしない。
+  - 段 2〜4、配置に収まらない 8 個の置き場、dispatcher の見直しは、今は着手しない。
+  - 現行の auto の作業とは別で、混ぜない。Actions・本番・正式配布はしない。
+- 実施（commit 1a956faa）: `.github/smoke/server-artifact.mjs` のモデルの定義の検査で、探す文にも成果物と同じ空白の除き方（`.replace(/\s+/g, "")`）を掛けた（1 行と comment 1 行）。検査の対象（全モデルの id・label・value）は変えていない。
+- 確かめ（203、node 22.22.0・bun 1.3.9。base は `ec270025` に同じ直しを 203 の手元だけで当てた物、head は `1a956faa`。専用の dir は終わりに消し、残った process は 0）:
+  - base・head とも、「モデルの定義」を含む 16 個の検査が `ok` になった（中身・モデル・schema・dependencies・protocol の版と hash・秘密・test の file・絶対 path・`--version`・起動・server-info の版）。
+  - base・head とも、次の検査 `caps-claude+codex: workerCapabilities が定義と同じ（…モデル 21 件、既定を含む）` で NG になり、そこで止まった。`ok` / `NG` の行は base と head で同じ。
+  - この NG の訳: smoke の `expectedAgents`（207〜210 行）は `models.json` の全部（claude 20 件）と `recommendedModelId`（`sonnet`）を期待する。実際の `workerCapabilities` は、版つきの実 ID の 15 件だけで、claude の `defaultModelId` は無い。これは今の unit test が定める動き（`test/unit/agents-claude-model-list.test.ts` の「能力の通知には版つきの実 ID だけが載り…」、`agents-capabilities.test.ts` の「推奨が載せた models に無い時は defaultModelId を省く」）と合う。smoke の期待の側が古い（#160 の後）。
+  - この 2 つ目は、判断の回答の「検査式の最小の直し」（モデルの定義の式）とは別の検査なので、直していない。直すには smoke の側に「どの ID を能力に載せるか」の決まりを書く事になる。
+  - その後の検査（残りの能力の組・起動の依頼・停止と起こし直し・SIGTERM の時間・残った process）は、base でも head でもまだ流れていない。
+- version-mix: 未達と記録する。203 では旧 Center `v0.1.121` の依存（`@jai-tools/agent-sdk`、`npm.pkg.github.com`）が既存の経路で取れなかった。Mac（node 22.22.3）では取れて流れ、base と head は件ごとに同じ（pass 2・fail 9）。受入の条件は外していない。
+- 未実施: smoke の 2 つ目の NG の扱い、その後の検査の完走、version-mix の Linux での完走、merge。
+- 再開の手順: sam の返事を読む。2 つ目の NG を直す指示が出たら、`expectedAgents` を今の能力の決まり（unit test の 2 件）に合わせる。
+
+### 追記: smoke の 2 つ目の検査の直しと、artifact smoke の完走（2026-12-29 04 時台 JST。上の追記より新しい。この節が最新）
+
+- 指示（sam-http の直接の message）: PR #236 の次の smoke も、既存の #160 の契約・unit test に期待の値を揃える最小の直しで進める。版つきの 15 ID・既定なしを仕様として照らす（今の値の追認や、検査を弱める事はしない）。base / head を同じ条件で流し、残りの smoke の通過・未達を記録する。version-mix は未達のまま。段 2〜4・merge・本番・Actions はしない。PR は通常の open のままでよい。
+- 実施（commit 35f4e66b）: `.github/smoke/server-artifact.mjs` の `expectedAgents` を、#160 の決まりを `models.json` に当てて作る形にした。決まり = claude は `claude-` で始まる id の行だけ（1 行も無ければ default を除いた行）、他の plugin は全部の行、`defaultModelId` は推奨が載せた行に在る時だけ（`packages/agent-bridge/src/plugins/claude/model-list.ts` の `claudeModelChoices`、`packages/server/server/worker/agents.ts` の `workerCapabilities`、unit test の `agents-claude-model-list.test.ts`・`agents-capabilities.test.ts`）。比べ方（JSON の完全一致）は変えていない。今の `models.json` では claude 15 件・既定なし、codex 1 件・既定 `gpt-5.4`。
+- 確かめ（203、node 22.22.0・bun 1.3.9。base は `ec270025` に smoke の直し 2 件を 203 の手元だけで当てた物、head は `35f4e66b`。専用の dir は終わりに消し、残った process は 0）:
+  - `bash .github/smoke/run.sh server`: base・head とも exit 0。`ok` 71 個・`NG` 0 個。`ok` の行は base と head で同じ（process の番号と時間を除いて差分 0）。中身・能力の通知 4 組・起動の依頼・停止と起こし直し・SIGTERM の時間・残った process まで流れた。
+  - 検査を弱めていない事の確かめ（head の成果物で、`docs/ops/ci.md` に在る 3 つ）: `--mutate drop-model` は「モデルの定義…無い=opus」で落ちる、`--mutate protocol-version` は「protocol.json の版…」で落ちる、`--mutate double-failure` は「起こし直した後に cap が受けた message は 2 本（3 本）」で落ちる。
+- version-mix: 未達のまま（上の追記のとおり）。
+- 段 1 の受入の今の状態: `check.sh server`（Linux・Mac、base / head）、center の該当 test（Mac）、artifact smoke（Linux、base / head）は通った。version-mix の Linux は未達。merge はしていない。
+- 未実施: version-mix の Linux での完走、独立の review の合格、merge、段 2〜4。
+- 再開の手順: PR #236 の comment への返事を読む。merge は、独立の review と段 1 の合格の後に、親（この担当）が行う。
+
+### 追記: smoke の直し 2 件の独立の review（2026-12-29 04 時台 JST。上の追記より新しい。この節が最新）
+
+- 指示（sam-http の直接の message）: smoke の base / head の 71/71 と mutation 3 件の失敗の確認を受領。履歴を渡さない軽いモデルの独立の review を、PR #236 の最小の直し 2 件と証跡だけに限って実施してよい。version-mix の Linux が未達なので、段 1 の全体は未合格、merge は不可。未追跡の `.tmp-*` には触らない。段 2〜4・本番・Actions はしない。
+- 実施: この session の中の新しいサブエージェント（Claude Haiku 5.5、履歴を渡さず、読み取りだけ）が、commit `1a956faa`・`35f4e66b` と 203 の log を review した。
+- 結果: 重大な指摘は無し。判定は「条件つき」（直し 2 件に限って）。
+  - `1a956faa`: 変更は 1 行。検査の対象は変わらない。label の空白の差を見ない緩さは、成果物の側が元から空白を除いていたので、この commit の前から在る。今の `models.json` に、空白を除くと同じになる label の組は無い。
+  - `35f4e66b`: smoke の決まりは `claudeModelChoices` と `workerCapabilities` の既定の決まりに合う。product が掛けて smoke が掛けていない絞り（id の形・空の label・重複・上限・label の切り詰め）は、今の定義ではどれも効かない。比べ方は完全一致のまま。期待は source の `models.json` と smoke の中に書いた決まりから作り、product の code も実際の値も写していない。
+  - 条件 1（mutation 3 件の終了 code の記録が log に無い）: 親が流した時の出力に在る。`drop-model`・`protocol-version`・`double-failure` の 3 つとも `exit=1`。log の file には書いていなかった。
+  - 軽い指摘（直していない）: assert の文言の「既定を含む」は、claude だけの組では既定が無いので読み違えやすい。決まりが product と smoke の 2 か所に在るので、product の側を変えたら smoke も直す。
+  - reviewer が「直す前の偽の NG は log で未確認」とした点: 直す前の log は親の手元に在る（203 の最初の実行。base・head とも「モデルの定義」で NG）。reviewer には渡していなかった。
+  - reviewer は読み取りだけの指示だったが、作業の途中で `/tmp/claude-501/` に一時の file を 2 個作って消したと報告した。repo と worktree には触っていない。
+- 段 1 に本当に残る 1 点: version-mix の Linux での完走（旧 Center `v0.1.121` の依存が、203 の既存の経路で取れない）。これが埋まるまで段 1 は未合格で、merge しない。
+
+### 追記: version-mix の Linux での完走と、固定した差分の独立の review（2026-12-29 07 時台 JST。上の追記より新しい。この節が最新）
+
+- 指示（sam-http の直接の message。bantou-board の bb-hsfr8p の GO）: 段 1 の未達の解消を最優先。旧 Center `0.1.121` は既存の正規の pack・cache・経路が使えるかを読み取りで照らす（資格情報を無断で足さない。旧い依存を変えない）。固定した PR の差分と独立の review。lcuvdgow との agent-messenger での調整を許可。段 2〜4 は、足りない判断の点を Sam へ具体案で出し、依存しない準備を並行（勝手な設計の追加はしない）。正式配布・実稼働は、版・host・経路を固定した後だけ。直接の確認が要る操作は迂回せず止めて報告する。
+- 訂正（上の追記の「203 では旧 Center の依存が既存の経路で取れない／認証が無い」）: 読み違いだった。`scripts/version-mix/run.mjs` の 41 行は、非公開の SDK（`@jai-tools/agent-sdk`）が入らない事を前提に、旧 Center の `bun install` の失敗を握って先へ進む。正規の経路は「認証なし・SDK は入らないまま」で、認証は要らない。固まった訳は、203 の `/usr/bin/bun` が 1.3.9 で、`npm.pkg.github.com` の 401（203 から 0.2 秒で返る）で終わらなかった事。`docs/ops/ci.md` の前提は bun 1.4.2（PATH に無ければ npm の bun を入れて `VMIX_BUN` で指す）。
+- 実施（203、node 22.22.0。専用の dir の中に npm の `bun@1.4.2` を入れ、`VMIX_BUN` で指した。host の bun・資格情報・旧い依存には触っていない。専用の dir は終わりに消し、残った process は 0）:
+  - `npm run test:version-mix`: base `ec270025` は 11 件中 pass 11・fail 0（取得と install 8 秒、test 167 秒）。head `cef67e01` は 11 件中 pass 11・fail 0（5 秒、172 秒）。件ごとの結果は同じ。
+- 段 1 の受入の今の状態: `check.sh server`（Linux base / head・Mac head）、center の該当 test（Mac）、artifact smoke（Linux base / head、壊し方 3 件は落ちる）、version-mix（Linux base / head）は通過。
+- 固定した差分（`ec270025`..`cef67e01`）の独立の review（この session の中の新しいサブエージェント、履歴を渡さず、読み取りだけ）: 判定は「承認できる」、重大な指摘は無し。
+  - rename 81 件（source 30 = catalog 2・config 1・daemon 5・stores 6・utils 2・worker 11・workspace 3、test 51）。追加・削除の file は無し。変更 25 件は全部説明がつく。
+  - source の変更行のうち path でない物は `routes/mcp.ts` の comment 1 行だけ。test は path を揃えると削除 178・追加 178 が全部一致し、assertion・test の名前・timeout・期待の値は変わっていない。
+  - 相対 import の先は head に在る（8 file を点検）。`package.json`・`bun.lock`・`packages/protocol/messenger/*`・`nuxt.config.ts`・`tsconfig.json` は未変更。旧い dir の残りは 0。`docs/handoff.md` は追記だけ。
+  - 軽い指摘: 旧 path の残り 2 件（`packages/agent-bridge` の、移す前の出どころを書いた comment）は履歴として残した物。「12 file」と reviewer の数えた 11 の差は `packages/server/scripts/gen-instructions.mjs` の comment の 1 行。
+  - reviewer の自己申告に食い違いが在る: 「環境の設定は Claude Haiku 5.5、system の冒頭の表記は Claude Fable 5.2」。軽いモデルで動いたかは、起こす時の指定（haiku）以上には確かめられていない。
+- lcuvdgow（#204 Center の Linux の更新）との調整: 範囲の理解は一致。相手は `packages/center/linux/`・`packages/center/src` の update の 3 file・`docs/ops/update-contract.md`・`docs/handoff.md` の追記だけで、`packages/server` には触らない。`feat/update-center-server-200` を develop へ入れる時期は未定で、相手は develop への merge を禁じられている。重なりは `docs/handoff.md` と `adopted.test.ts` の置き場（PR #236 の後は `packages/server/test/unit/`）。
+- 未実施: PR #236 の合格の判定と develop への merge（判断待ち）、段 2〜4、版・配布。
+- 再開の手順: sam の返事を読む。merge の GO が出たら、open な branch との衝突の順序を確かめてから、PR #236 を develop へ入れる。

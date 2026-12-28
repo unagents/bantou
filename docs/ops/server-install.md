@@ -320,7 +320,7 @@ npm publish <dir>/bantou-0.15.2.tgz                  # 検査した tgz をそ�
 
 - `packages/desktop/scripts/release.sh` は、develop の server の版が npm に無ければ desktop の release の中で同じ検査と publish を行う（`docs/ops/release.md`）。**版を上げた commit が develop に入ると、次の desktop の release が server も公開する。** server だけ先に出す時は上の手順を手で流す。
 - `npm publish` は取り消せない。`latest` で出すと、`latest` を追う全ての server が `update.checkIntervalMs`（既定 10 分）以内に自己更新で上がる（4 節「版の更新」）。
-- 初回の対象 host だけへ先に届ける案（**未検証**。`server/utils/bantou/update.ts` を読んだ限り、自己更新は `latest` の版が今の版より新しい時だけ動く）: `npm publish <tgz> --tag next` で出して `latest` を 0.15.1 のままにし、初回の対象 host の unit だけ `--version 0.15.2` で置き直す。全体へ広げる時に `npm dist-tag add bantou@0.15.2 latest`。どちらで出すかは公開の担当が決める。
+- 初回の対象 host だけへ先に届ける案（**未検証**。`server/daemon/update.ts` を読んだ限り、自己更新は `latest` の版が今の版より新しい時だけ動く）: `npm publish <tgz> --tag next` で出して `latest` を 0.15.1 のままにし、初回の対象 host の unit だけ `--version 0.15.2` で置き直す。全体へ広げる時に `npm dist-tag add bantou@0.15.2 latest`。どちらで出すかは公開の担当が決める。
 
 ### host 側: SDK 0.10.2 を置く
 
