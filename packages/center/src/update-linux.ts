@@ -148,12 +148,15 @@ export function createLinuxUpdateControl(opts: LinuxUpdateControlOptions): Linux
     try {
       const c = await opts.findUpdate();
       if (!isVersion(c.version) || !SHA256_RE.test(c.sha256) || !isAbsolute(c.binary)) {
+        latest = null;
         return refused("failed", "取得した更新の内容が正しくない");
       }
       latest = { version: c.version, binary: c.binary, sha256: c.sha256 };
       checkedAt = new Date().toISOString();
       return { ok: true };
     } catch (e) {
+      // 検証が通らなかった時は、前に通った候補も捨てる（古い候補で start させない）。
+      latest = null;
       return refused("failed", why(e));
     }
   }
