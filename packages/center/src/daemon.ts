@@ -29,11 +29,12 @@ import { findExecutable, isClaudeKind, resolveClaude, setClaudeCheck, claudeExec
 import { resolveSessionPath } from "./path-env.js";
 import { createCenterUpdate, workingSessionsOf } from "./center-update.js";
 import { centerName } from "./center-name.js";
-import { loadConfig, MIN_TOKEN_LEN } from "./config.js";
+import { loadConfig, loadConfigSync, MIN_TOKEN_LEN } from "./config.js";
 import { centerHostOf, coordinatorEntry, ensureCoordinatorState, startCoordinatorChild, type CoordinatorChild, type CoordinatorMcpState } from "./coordinator-mcp.js";
 import { SESSION_MCP_PATH, startHttpServer, type HttpHandle } from "./http.js";
 import { createConnectionsStore } from "./mcp-connections.js";
 import { createSecretsStore } from "./mcp-secrets.js";
+import { createRepoService } from "./project-repo/service.js";
 import { existsSync, renameSync } from "node:fs";
 import { createMcpSource } from "./mcp-source.js";
 import { applyOpenspec, launchSchemaOf, schemaSourceFromFile } from "./schema-server.js";
@@ -54,6 +55,7 @@ import { createContextUsageTracker } from "./context-usage.js";
 import { createClaudeUsageSource } from "./agents/registry.js";
 import { createLoginFlow } from "./login.js";
 import { createSessionManager } from "./sessions.js";
+import { sessionCwd } from "./project-repo/cwd.js";
 import { createMemoryFile } from "./memory-settings.js";
 import { takeLauncherKey } from "./launcher.js";
 import { backupFileOnce, createJsonListStore, createJsonObjectStore } from "./store.js";
@@ -84,6 +86,7 @@ import { createSleepGate, sleepMessageText } from "./sleep-gate.js";
 import { createStandInBridge, wakeOnHeldPolicy } from "./stand-in-bridge.js";
 import { createNoticeStore } from "./notice-store.js";
 import { createResessioner } from "./resession.js";
+import { createMigrationTrigger } from "./project-repo/migrate.js";
 import { createRestartChecker } from "./restart-check.js";
 import { createCenterMemoryEvents } from "./memory-events.js";
 import { expandEnvRefs } from "./mcp-server-def.js";
@@ -327,6 +330,9 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   const convBudget = createBufferBudget();
   const convHub = createConversationHub({ budget: convBudget, observe: (session, e) => agentAuth.observe(session, e as { kind: string; at: number; code?: string; result?: string }) });
   const approvals = await createApprovals(join(stateDir, "approvals.jsonl"), log);
+  // プロジェクトのリポジトリの接続（#226。台帳は状態 dir の repo-connections.json）
+  // GitHub App の設定（config の github）は使うたびに読み直す（読めない時は起動時の値）
+  const repo = createRepoService({ stateDir, log, github: { app: () => { try { return loadConfigSync(configPath).github; } catch { return config.github; } } } });
   let approvalNotifier: ReturnType<typeof createApprovalNotifier> | undefined;
   const activityTracker = createSessionActivityTracker();
   // resession は後で作る。確認の入力は、リセッション待ちの時は送らない（呼ばれるのは hook の時なので、その時には作られている）
@@ -346,7 +352,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     peerName: capSessionName,
     ownerOf: (name) => {
       const s = sessions.list().find((x) => x.name === name);
-      return s?.path ? { hostname: hostname(), cwd: s.path } : undefined;
+      return s?.path ? { hostname: hostname(), cwd: sessionCwd(s) } : undefined;
     },
   });
   // 一時チャットの記録（孤児掃除の手がかり）。center の起動時に、前の center が残した claude を、記録と照らして止める
@@ -362,6 +368,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   }).then((r) => { if (r.killed > 0 || r.skipped > 0) log(`一時チャットの孤児を掃除: 止めた ${r.killed} / 触らない ${r.skipped}`); }).catch((e) => log(`一時チャットの孤児掃除に失敗: ${(e as Error).message}`));
   sweepTempTmpDirs(stateDir); // 前の center が残した一時チャットの TMPDIR
   const sessions = createSessionManager({
+    // 作成時の「既存から選ぶ・新規に作る」が使う接続の台帳（#226）
+    repoConnections: repo.connections,
     handover: agentHandover,
     tempTrace,
     tempStateDir: stateDir,
@@ -509,6 +517,11 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   const memoryEvents = createCenterMemoryEvents({ memoryOf: (name) => sessions.memoryOf(name), log });
   // リセッション（引継ぎを残して新しい会話で起動し直す。設計は docs/design/resession.md）
   const resession = createResessioner({
+    // 移行の依頼は、一時チャットを開いている・開く途中の session には入れない（parked も「在る」と数える。閉じ終えた物は数えない。次の機会に入れ直す）
+    tempOpen: (name) => {
+      const t = sessions.temp?.get(name);
+      return t !== undefined && t.state !== "closed";
+    },
     info: (name) => sessions.list().find((x) => x.name === name),
     stallReason: (name) => startupStallReason(supervisor.status(name).startupStall),
     restartFresh: (name, startup) => sessions.restartFresh(name, startup),
@@ -539,6 +552,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     // 代替の引継ぎの材料: hub に残っている直近の会話（止めた・眠った session の buffer も残っていれば使う）
     fallbackEvents: (name) => sessions.conversationOf?.(name)?.hub.page(name, { latest: true }, 40).events,
     dir: join(stateDir, "handoffs"),
+    sessionDir: (name) => (config.workspace ? join(config.workspace, name) : undefined),
     log,
   });
   // AgentEvent の配り先。配る順番は今までの onHook と同じ: 作業状態 → 最後の応答 → 外部記憶 → 承認の知らせ直し → リセッション
@@ -569,6 +583,9 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   agentEvents.subscribe((name, evs) => approvalNotifier?.onEvents(name, evs, startupInput.pending(name) || resession.pending(name)));
   // リセッション待ちの session の turn の終わりで再起動（応答は先に返る。実行は次の tick）
   agentEvents.subscribe((name, evs) => resession.onEvents(name, evs));
+  // 既存の session の移行（#228）: 用意済み（prepared）の動いている session に、手が空いた時（turn の終わり・待機中）に移行の依頼を入れる
+  const migrationTrigger = createMigrationTrigger({ state: (name) => infoOf(name)?.repositoryMigration?.state, request: (name, o) => resession.requestMigration(name, o), log });
+  agentEvents.subscribe((name, evs) => migrationTrigger.onEvents(name, evs));
   const remoteAgents = createRemoteAgents({ link, sessions, onSettled: (name) => events.publish({ reason: "changed", name }) });
   const remotes = createRemoteManager({
     link,
@@ -667,7 +684,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   const catalogSync = createCatalogSyncTrigger(log);
   checkCenterUpdated({ file: join(stateDir, "center-version.json"), current: appVersion(), trigger: catalogSync, log });
   const catalogSyncService = pluginCatalog?.store ? createCatalogSync({ store: pluginCatalog.store, link, trigger: catalogSync, registered: () => registeredServers({ remotes: remotes.servers(), config: config.servers, sessions: sessions.list().map((x) => sessions.serversOf(x.name)) }), stateFile: join(stateDir, "catalog-state.json"), log }) : undefined;
-  const makeServer = (launcher: boolean) => createCenterServer({ config, supervisor, link, sessions, remotes, login, log, launcher, resession, approvals });
+  const makeServer = (launcher: boolean) => createCenterServer({ config, supervisor, link, sessions, remotes, login, log, launcher, resession, approvals, repo });
   if (args.transport === "http") {
     // config に token が無い起動（bantou-center の本番。client は鍵で繋ぐ）は、center 自身が使う token を state dir に 1 度作って使う。client には渡さない
     if (!config.token) config.token = await ensureInternalToken(join(stateDir, "internal-token"));
@@ -708,7 +725,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
         {
           config, supervisor, link, sessions, resession, remotes, remoteAgents, login, core, events, approvals,
           ...(pluginCatalog?.store ? { pluginCatalog: createPluginCatalogAdmin({ store: pluginCatalog.store, ...(pluginDistribution ? { adopt: (r) => pluginDistribution!.adopt(r), distribution: pluginDistribution } : {}), pendingFile: join(stateDir, "agent-plugin-pending.json"), retryBaseMs: 30_000, log, ...(pluginUpdater ? { updater: pluginUpdater } : {}), statuses: () => pluginCatalog!.statuses() }) } : {}),
-          namedAgents, namedAgentSessions, agentHandover, agentLogin, agentAuth, agentCredential,
+          namedAgents, namedAgentSessions, agentHandover, agentLogin, agentAuth, agentCredential, repo,
           catalogSync,
           ...(catalogSyncService ? { catalogSyncStatus: () => catalogSyncService.statuses() } : {}),
           centerUpdate: createCenterUpdate({ currentVersion: appVersion() ?? UNKNOWN_VERSION, working: () => workingSessionsOf(sessions.list()) }),

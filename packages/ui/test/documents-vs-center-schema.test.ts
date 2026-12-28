@@ -117,6 +117,11 @@ describe("the screens' documents against the Center's schema", () => {
     for (const n of ["AgentModels", "AgentOptions", "SetSessionModel", "SleepSessionAck", "SendMessage", "AnswerAsk", "NamedAgents", "UpdateNamedAgent", "ConversationPage"]) assert.ok(names.includes(n), n);
   });
 
+  test("the repository documents are among them (the connections, Gitea, the GitHub flow, a session's repository)", () => {
+    const names = collect().docs.map((d) => nameOf(d.text));
+    for (const n of ["RepoConnections", "RepoConnectionRepos", "ConnectGitea", "DisconnectRepoConnection", "StartGithubConnect", "GithubConnectStatus", "CompleteGithubConnect", "CancelGithubConnect", "GithubInstallations", "GithubInstallationsPlain", "AddGithubInstallations", "SessionRepository", "SessionMigrations", "PublishSessionRepository"]) assert.ok(names.includes(n), n);
+  });
+
   // The documents the former docs-center-schema.test.ts checked, built by calling the document functions (model display, create with a
   // model / agent id, wake, set model, the change notice). Listed by name so that none of them drops out of the check unnoticed.
   test("the model / create / wake / change-notice documents, built from the functions, are valid", async () => {
@@ -127,6 +132,9 @@ describe("the screens' documents against the Center's schema", () => {
       "mCreateSessionWithAgentId(true)": mCreateSessionWithAgentId(f, true),
       "mCreateSessionWithAgentId(false)": mCreateSessionWithAgentId(f, false),
       "mCreateSession(true)": mCreateSession(f, true),
+      "mCreateSession(repository)": mCreateSession(f, false, true),
+      "mCreateSessionWithAgentId(model, repository)": mCreateSessionWithAgentId(f, true, true),
+      "mCreateSessionWithAgentId(repository)": mCreateSessionWithAgentId(f, false, true),
       "mWakeSession": mWakeSession(f),
       "M_SET_SESSION_MODEL": M_SET_SESSION_MODEL,
       "M_SET_SESSION_MODEL_INTERRUPT": M_SET_SESSION_MODEL_INTERRUPT,
@@ -134,6 +142,7 @@ describe("the screens' documents against the Center's schema", () => {
     };
     assert.deepEqual(Object.keys(docs), [
       "qSessions", "mCreateSessionWithAgentId(true)", "mCreateSessionWithAgentId(false)", "mCreateSession(true)",
+      "mCreateSession(repository)", "mCreateSessionWithAgentId(model, repository)", "mCreateSessionWithAgentId(repository)",
       "mWakeSession", "M_SET_SESSION_MODEL", "M_SET_SESSION_MODEL_INTERRUPT", "S_SESSIONS_CHANGED",
     ]);
     for (const [name, d] of Object.entries(docs)) assert.deepEqual(gql.validate(schema, gql.parse(d)).map((e) => e.message), [], name);

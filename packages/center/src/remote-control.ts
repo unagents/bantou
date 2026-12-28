@@ -154,7 +154,7 @@ export interface RemoteControlSupervisor {
    * 実行中に project を足す（起動はしない）。同名は拒否。remove で外せるのはこの add で足したものだけ。
    * wrapper: true なら pty wrapper 経由の対話型（`claude --remote-control`）で起動する。省略は従来の `claude remote-control`。
    */
-  add(project: ProjectConfig, opts?: { wrapper?: boolean; instructions?: string; addDirs?: string[]; outputStyle?: string; memory?: MemorySetting; stop?: StopStrategy; agent?: AgentId; agentConfig?: Record<string, unknown>; named?: NamedLaunch; namedResolve?: NamedResolve }): void;
+  add(project: ProjectConfig, opts?: { wrapper?: boolean; instructions?: string; addDirs?: string[]; outputStyle?: string; memory?: MemorySetting; stop?: StopStrategy; agent?: AgentId; agentConfig?: Record<string, unknown>; named?: NamedLaunch; namedResolve?: NamedResolve; /** 起点（cap の cwd）。省略時は project.path。プロジェクトのリポジトリを持つ session は <path>/repo。 */ cwd?: string }): void;
   /** add で足した project を停止して外す。config 由来の project は外せない。 */
   remove(name: string): Promise<void>;
   /** 追加指示（`--append-system-prompt` の値）を差し替える。次の起動から効く（動いている session は起動し直さない）。空で無し。 */
@@ -167,6 +167,8 @@ export interface RemoteControlSupervisor {
   setMemory(name: string, memory: MemorySetting | undefined): void;
   /** エージェントごとの設定（agentConfig。model など）を差し替える（次の起動から効く。動いている session は起動し直さない）。 */
   setAgentConfig?(name: string, agentConfig: Record<string, unknown> | undefined): void;
+  /** 起点（cap の cwd）を替える（次の起動から。undefined = project.path に戻す）。既存 session の移行（#228）が、起動し直す前に呼ぶ。 */
+  setCwd?(name: string, cwd: string | undefined): void;
   /** 動いていない登録のエージェントの種類と設定を替える（定義の削除の引き継ぎ。次の起動から効く）。 */
   setAgent?(name: string, agent: AgentId, agentConfig: Record<string, unknown> | undefined): void;
   /**
@@ -245,6 +247,8 @@ interface Entry {
   /** login の流れの最中（resetLogin から成功・失敗・終わりまで）の期限（epoch ms）。この間だけ認証 URL を loginUrl に載せる。 */
   loginUntil?: number;
   project: ProjectConfig;
+  /** 起点（cap の cwd）。無ければ project.path。 */
+  cwd?: string;
   status: RcStatus;
   child: ChildLike | null;
   timer: NodeJS.Timeout | null;
@@ -770,7 +774,7 @@ export function createRemoteControlSupervisor(opts: {
       plan = await adapter.buildLaunch(
         {
           session: name,
-          cwd: e.project.path,
+          cwd: e.cwd ?? e.project.path,
           mode: { kind: "new" },
           ...(model ? { model } : {}),
           ...(e.agentConfig ? { agentConfig: e.agentConfig } : {}),
@@ -818,15 +822,16 @@ export function createRemoteControlSupervisor(opts: {
     const env = { ...plan.env };
     for (const k of Object.keys(env)) if (k.startsWith(MCP_KEY_ENV_PREFIX)) delete env[k];
     delete env[LAUNCHER_KEY_ENV];
-    return { ok: true, command: plan.command, args: plan.args, env, cwd: e.project.path, ...(plan.options ? { options: plan.options } : {}), permissionMode, addDirs };
+    return { ok: true, command: plan.command, args: plan.args, env, cwd: e.cwd ?? e.project.path, ...(plan.options ? { options: plan.options } : {}), permissionMode, addDirs };
   };
 
-  const add = (project: ProjectConfig, addOpts: { wrapper?: boolean; instructions?: string; addDirs?: string[]; outputStyle?: string; memory?: MemorySetting; stop?: StopStrategy; agent?: AgentId; agentConfig?: Record<string, unknown>; named?: NamedLaunch; namedResolve?: NamedResolve } = {}): void => {
+  const add = (project: ProjectConfig, addOpts: { wrapper?: boolean; instructions?: string; addDirs?: string[]; outputStyle?: string; memory?: MemorySetting; stop?: StopStrategy; agent?: AgentId; agentConfig?: Record<string, unknown>; named?: NamedLaunch; namedResolve?: NamedResolve; cwd?: string } = {}): void => {
     if (entries.has(project.name)) throw new Error(`project が既に存在: ${project.name}`);
     if (addOpts.wrapper && !opts.wrapper) throw new Error("wrapper の設定が無いので wrapper 起動の project は足せない");
     const entry = newEntry(project, addOpts.wrapper === true, addOpts.instructions, addOpts.addDirs, addOpts.outputStyle, addOpts.memory ?? null, addOpts.stop, addOpts.agent, addOpts.agentConfig);
     if (addOpts.named && (addOpts.named.executable || Object.keys(addOpts.named.env ?? {}).length > 0)) entry.named = addOpts.named;
     if (addOpts.namedResolve) entry.namedResolve = addOpts.namedResolve;
+    if (addOpts.cwd) entry.cwd = addOpts.cwd;
     entries.set(project.name, entry);
     if (addOpts.wrapper) opts.wrapper?.core.register(project.name);
     dynamic.add(project.name);
@@ -834,6 +839,12 @@ export function createRemoteControlSupervisor(opts: {
 
   const setAgentConfig = (name: string, agentConfig: Record<string, unknown> | undefined): void => {
     get(name).agentConfig = agentConfig;
+  };
+
+  const setCwd = (name: string, cwd: string | undefined): void => {
+    const e = get(name);
+    if (cwd) e.cwd = cwd;
+    else delete e.cwd;
   };
 
   const setAgent = (name: string, agent: AgentId, agentConfig: Record<string, unknown> | undefined): void => {
@@ -880,6 +891,7 @@ export function createRemoteControlSupervisor(opts: {
     setOutputStyle,
     setMemory,
     setAgentConfig,
+    setCwd,
     setAgent,
     conversationLaunch: resolveCapLaunchOptions,
     reapOrphans: (name) => reap(name),

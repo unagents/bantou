@@ -31,8 +31,8 @@ export const mutationTypeDefs = /* GraphQL */ `
     setAgentPluginExecution(pluginId: String!, execution: JSON!): AgentPluginCatalog!
     """ 保存前の実行 file の検査（版・理由）。 """
     checkAgentExecutable(kind: String!, path: String!): ExecutableCheck!
-    """ model は一覧の id（省く = そのエージェントの定義の既定モデル。引数の無い旧い画面は既定のエージェントと既定モデルで作る）。一覧に無い・別の種類・知らないエージェントは断る（extensions.agentCode: unknown_model / wrong_plugin / unknown_agent）。 """
-    createSession(name: String!, path: String, settings: ProjectSettingsInput, agent: String, agentId: String, model: String): Session!
+    """ model は一覧の id（省く = そのエージェントの定義の既定モデル。引数の無い旧い画面は既定のエージェントと既定モデルで作る）。一覧に無い・別の種類・知らないエージェントは断る（extensions.agentCode: unknown_model / wrong_plugin / unknown_agent）。repository はプロジェクトのリポジトリの選び方（省く = ローカル git を作る）。置き場は <path>/repo で、session の起点はそこになる。断りは extensions.repoCode（no_connection / needs_reauth / exists / not_found / forbidden / git_unavailable / layout_conflict / failed）。 """
+    createSession(name: String!, path: String, settings: ProjectSettingsInput, agent: String, agentId: String, model: String, repository: RepositoryChoiceInput): Session!
     """ session の agent を入れ替える（名前つきの agent の id。同じ種類は動いていれば resume で起こし直す。種類が替わる時は acknowledgeNewConversation: true が要り、眠っている・止まっている session だけ） """
     setSessionAgent(name: String!, agentId: String!, acknowledgeNewConversation: Boolean): Session!
     updateSession(name: String!, newName: String, path: String, move: Boolean): Session!
@@ -74,6 +74,20 @@ export const mutationTypeDefs = /* GraphQL */ `
     revokeApproval(id: String!): Approval!
     """ Desktop の app が更新で再起動した後に、center につながってから 1 回知らせる（カタログの同期の確かめのきっかけ）。desktop の種類の鍵だけ（他は FORBIDDEN）。center は内部の event を出すだけで、server への書き込みはしない。 """
     reportDesktopUpdated(appVersion: String!, previousVersion: String): Boolean!
+    """ ローカル git の session のリポジトリを、接続の先に新規に作ったリポジトリへ付け替える（向きはこれだけ）。接続の先に owner/repoName を作り（private を省く = true）、今の全部の branch と tag を送り、置き場に remote（origin）を付け、Session.repository を替える。session は動いたまま（名前・path・起点・会話は変わらない）。断りは OPERATION_FAILED で extensions.repoCode（layout_conflict / no_connection / needs_reauth / exists / forbidden / not_found / git_unavailable / failed）。接続の先に作った後で失敗した時は、repository はローカル git のままで、文に「owner/repoName は作成済みで、残っている」と入る。秘密の値は受けず、返さない。 """
+    publishSessionRepository(name: String!, connection: String!, owner: String!, repoName: String!, private: Boolean): Session!
+    """ Gitea を接続する。URL と ID・パスワード（TOTP の account は otp に 6 桁のコード）で、center が bantou 用の access token を Gitea の API で直接作って保存する。password・otp は保存せず、log・応答に出さない。同じ設置・同じ利用者の接続が在れば、id を保って token を差し替え、前の token を Gitea の側から消す（消せなかった時は remainingToken にその名前。接続は成功）。接続できない時は理由の文つきの OPERATION_FAILED（extensions.repoCode = forbidden: ID・パスワード・コードの違い、security key・passkey の account、password での API の認証を止めた設置、SSO だけの account / failed: URL の誤り・届かない・Gitea でない・古い）。 """
+    connectGitea(baseUrl: String!, username: String!, password: String!, otp: String): GiteaConnectResult!
+    """ GitHub の接続の追加を始める（GitHub App の device flow）。返った verificationUri を利用者が自分のブラウザ（center と別の機械でよい）で開き、userCode を入れる。center は裏で GitHub に問い合わせ続ける（device code は center の外へ出さない）。状態は githubConnectStatus で読む。流れは center の memory の中だけに在り（同時に 8 個まで。古い物から捨てる）、center を再起動すると消える。既に接続の在る利用者が承認し直すと、その利用者の接続は全部、同じ id のまま ok に戻る（org を選び直さなくてよい）。center に GitHub App が設定されていない（config の github.clientId・github.appSlug）時は OPERATION_FAILED（repoCode = failed）。エージェントが呼べる道具（MCP）には無い（コードを会話の記録に残さない）。 """
+    startGithubConnect: GithubConnectFlow!
+    """ 承認された流れ（state = authorized）で、選んだ installation を接続にする（1 接続 = 1 org）。既に接続の在る org は id を保って更新する。選んだ物を GitHub から読み直して確かめ、1 つでも受けられなければ何も保存しない（repoCode = forbidden: 個人の account・「選んだリポジトリだけ」の install・止められた install / not_found: installation が見えない）。token は承認した GitHub の利用者ごとに 1 組だけ保存し、その利用者の接続が共有する。 """
+    completeGithubConnect(flowId: String!, installationIds: [String!]!): [RepoConnection!]!
+    """ GitHub の接続の流れを捨てる（在れば true）。 """
+    cancelGithubConnect(flowId: String!): Boolean!
+    """ 既に在る GitHub の接続（repoConnections の id）と同じ利用者で、org を足す（githubInstallations の候補から選ぶ。新しいコードは要らない）。確かめ方・断り方は completeGithubConnect と同じ。 """
+    addGithubInstallations(connection: String!, installationIds: [String!]!): [RepoConnection!]!
+    """ リポジトリの接続を外す。Gitea は Gitea の側の token も消す（消せなかった時は remoteToken = remains と token の名前を返す。password は聞き直さない）。GitHub は、同じ GitHub の利用者の接続が他に無ければ center の token を消す（GitHub の側の承認は API で消せないので残る。message に、GitHub の画面での取り消し方）。その接続を使うプロジェクトの記録は変えない。 """
+    disconnectRepoConnection(id: String!): RepoDisconnectResult!
     """ center-app に新しい版を調べさせる（ここだけ外へ通信する）。結果を返す。desktop の種類の鍵だけ（他は FORBIDDEN）。 """
     checkCenterUpdate: CenterUpdate!
     """ center の入れ替えを始めさせる（受理して即返す。実行は非同期で、center は止まって全 session が切れる）。version は checkCenterUpdate で確認した版。host は確かめた時の center の host（違えば断る）、acknowledgedSessions は確かめた時に止まってよいとされた作業中の session の名前（始める瞬間の作業中にこれに無い session が在れば、名前を理由にして断る）。desktop の種類の鍵だけ（他は FORBIDDEN）。center-app が断った時は理由の文つきの error（OPERATION_FAILED、version の形の誤りは BAD_USER_INPUT。extensions.updateCode = center-app の code）。 """

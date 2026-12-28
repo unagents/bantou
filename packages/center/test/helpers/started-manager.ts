@@ -16,6 +16,6 @@ function started<T extends { restore(...a: never[]): Promise<void> }>(m: T, keys
   }
   return m;
 }
-const SESSION_OPS = ["create", "update", "delete", "updateSettings", "updateCenterSettings", "setModel", "setAgent", "setAgentOption", "setRemoteAgent", "sleep", "wake", "clearSleepHandoff", "restartFresh", "start", "stop", "noteConversation", "runHandover", "settleFor", "applyDeferred", "beforeSend", "whenLoaded"] as const satisfies readonly (keyof SessionManager)[];
+const SESSION_OPS = ["create", "publishRepository", "update", "delete", "updateSettings", "updateCenterSettings", "setModel", "setAgent", "setAgentOption", "setRemoteAgent", "sleep", "wake", "clearSleepHandoff", "restartFresh", "start", "stop", "noteConversation", "runHandover", "settleFor", "applyDeferred", "beforeSend", "whenLoaded"] as const satisfies readonly (keyof SessionManager)[];
 export const createStartedManager = (opts: Parameters<typeof createSessionManager>[0]): SessionManager => started(createSessionManager(opts), SESSION_OPS);
 export const createStartedRemotes = (opts: Parameters<typeof createRemoteManager>[0]): RemoteManager => started(createRemoteManager(opts), ["send", "stop", "reply", "wait", "renameSession", "whenLoaded"]);

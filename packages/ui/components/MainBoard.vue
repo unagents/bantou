@@ -250,6 +250,7 @@ defineExpose({ openCenter, openCenterUpdate });
                     data-testid="side-auth"
                     :data-auth="g.auth"
                   />
+                  <SessionMigrationMark :name="g.name" />
                   <SessionProgressMark v-if="g.progress" :progress="g.progress" :background-known="g.backgroundKnown" class="ml-auto" />
                   <SessionActivityMark v-if="g.activity" :activity="g.activity" :waiting-reply="g.remoteWaiting" :issues="g.remoteIssues" :class="g.progress ? '' : 'ml-auto'" />
                   <!-- 眠っている session はコンテキスト残量が意味を持たない: 同じ位置にスリープ表示を出す -->

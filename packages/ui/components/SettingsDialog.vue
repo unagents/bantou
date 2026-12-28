@@ -16,6 +16,7 @@ import {
   centerSetSettings,
   centerStatus,
 } from "../api";
+import { repoSupported } from "../api/repo";
 import { commonNotes } from "../composables/agentView";
 import { isRemoteOnly } from "../composables/centerRole";
 import { draftError, draftOf, emptyDraft, toCenterUpdate, type SettingsDraft } from "../composables/sessionInstructions";
@@ -376,7 +377,10 @@ const sidecarVisible = computed(() => !remoteOnly.value || !!settings.value?.ena
 const anyDirty = computed(() => dirty.value || commonDirty.value);
 
 // The center view's tabs. Each settings tab is marked while it has a change not saved yet.
-type CenterTab = "status" | "local" | "common" | "openspec" | "agents" | "plugins";
+type CenterTab = "status" | "local" | "common" | "openspec" | "agents" | "repo" | "plugins";
+// 「リポジトリ」 only for a center that has the repository connections (an older one: no tab, the screen is as it was).
+const repoTabVisible = ref(false);
+watch(open, (v) => v && props.view === "center" && void repoSupported().then((ok) => (repoTabVisible.value = ok)), { immediate: true });
 const tab = ref<CenterTab>("status");
 const commonTabDirty = computed(
   () =>
@@ -392,6 +396,7 @@ const tabDirty = computed<Record<CenterTab, boolean>>(() => ({
   common: commonTabDirty.value,
   openspec: openspecTabDirty.value,
   agents: false,
+  repo: false,
   plugins: false,
 }));
 // "この PC の center" only while this PC's center is used (settings.enabled); without it the tab goes (and, if it was
@@ -405,10 +410,12 @@ const tabItems = computed(() =>
       { value: "common", label: "共通の設定" },
       { value: "openspec", label: "OpenSpec" },
       { value: "agents", label: "エージェント" },
+      { value: "repo", label: "リポジトリ" },
       { value: "plugins", label: "エージェントプラグイン管理" },
     ] as const
   )
     .filter((t) => t.value !== "local" || localTabVisible.value)
+    .filter((t) => t.value !== "repo" || repoTabVisible.value)
     .map((t) => ({ ...t })),
 );
 watch(localTabVisible, (v) => {
@@ -918,6 +925,9 @@ const stateBadgeColor = computed(() => (status.value ? (attached.value && status
         </section>
         <section v-if="tab === 'agents'" class="flex flex-col gap-2" data-testid="center-agents-section">
           <NamedAgentsSection ref="namedAgentsSection" :active="open && tab === 'agents'" @left="onAgentsLeft" @resumed="onAgentsResumed" />
+        </section>
+        <section v-if="tab === 'repo'" class="flex flex-col gap-2" data-testid="center-repo-section">
+          <RepoConnectionsSection :active="open && tab === 'repo'" />
         </section>
         <section v-if="tab === 'plugins'" class="flex flex-col gap-2" data-testid="center-plugins-section">
           <AgentPluginsSection :active="open && tab === 'plugins'" />

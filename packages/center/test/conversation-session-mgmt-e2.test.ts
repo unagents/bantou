@@ -132,7 +132,8 @@ test("E2g1-3 updateSettings: 項目ごとのマージ（省略は変えない・
 });
 
 const styleOf = (r: { dir: string }, name: string): string | null => {
-  const d = join(r.dir, "ws", name, ".claude", "output-styles");
+  // 書く先は session の起点（#224: <path>/repo）
+  const d = join(r.dir, "ws", name, "repo", ".claude", "output-styles");
   if (!existsSync(d)) return null;
   const fs = readdirSync(d);
   return fs.length ? readFileSync(join(d, fs[0]!), "utf8") : null;

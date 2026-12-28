@@ -5,6 +5,7 @@ import type { RemoteControlSupervisor } from "./remote-control.js";
 import { assertCenterOnly, centerSettingsPatchSchema, projectSettingsPatchSchema, withoutLauncherKeys } from "./project-settings.js";
 import { LOGIN_CODE, type LoginFlow } from "./login.js";
 import { sessionCreateSchema, sessionUpdateSchema, SESSION_NAME, type SessionManager } from "./sessions.js";
+import { RepoError } from "./project-repo/contract.js";
 import type { ServerLink } from "./server-link.js";
 import type { Logger } from "./log.js";
 import { DEFAULT_WORDING, type AgentWording } from "./agents/wording.js";
@@ -12,6 +13,7 @@ import type { Resessioner } from "./resession.js";
 import { ApprovalError, APPROVAL_STATUSES, DECLINE_REASONS, type Approvals } from "./approvals.js";
 import { buildTaskStatus } from "./task-status.js";
 import { registerSubTools, restrictToSub, type SubDeps } from "./temp/temp-tools.js";
+import type { RepoService } from "./project-repo/service.js";
 
 type ToolResult = { content: { type: "text"; text: string }[]; isError?: boolean };
 
@@ -26,6 +28,15 @@ async function guard(fn: () => Promise<ToolResult> | ToolResult): Promise<ToolRe
     return await fn();
   } catch (e) {
     return json({ error: e instanceof Error ? e.message : String(e) }, true);
+  }
+}
+
+/** リポジトリの接続の道具用。RepoError は code つきで返す。想定外の Error の文は返さない（何が入っているか分からない）。 */
+async function repoGuard(fn: () => Promise<ToolResult>): Promise<ToolResult> {
+  try {
+    return await fn();
+  } catch (e) {
+    return e instanceof RepoError ? json({ error: e.message, code: e.code }, true) : json({ error: "リポジトリの接続の操作に失敗した", code: "failed" }, true);
   }
 }
 
@@ -80,6 +91,8 @@ export function registerTools(
     launcher?: boolean;
     /** 承認の台帳（読み取りだけ。確定・取り消しの道具は作らない。docs/design/approval-via-center.md P2）。 */
     approvals?: Pick<Approvals, "list">;
+    /** プロジェクトのリポジトリの接続（#226）。無ければ接続の道具は作らない。 */
+    repo?: Pick<RepoService, "list" | "listRepos" | "disconnect">;
   },
 ): void {
   const { supervisor, sessions, remotes, workspace, login } = deps;
@@ -108,6 +121,40 @@ export function registerTools(
     );
   }
 
+  // -- プロジェクトのリポジトリの接続（#226）。接続の追加は password を受けるので道具にしない（道具の引数は呼んだ agent の会話の記録に残る）。GraphQL の connectGitea で行う。GitHub の接続の追加（#225。device flow のコードを返す）も同じ理由で GraphQL の startGithubConnect だけ --
+  if (deps.repo) {
+    const repo = deps.repo;
+    server.registerTool(
+      "repo_connection_list",
+      {
+        title: "リポジトリの接続の一覧",
+        description:
+          "center に付いているリポジトリの接続（GitHub・Gitea）の一覧を返す。件は { id, kind（github / gitea）, label（画面に出す名前）, baseUrl, owners（リポジトリを作れる owner）, state（ok / needs-reauth = 接続し直しが要る）, reason? }。token などの秘密の値は返さない。接続の追加は利用者が画面で行う（この道具では足せない）",
+      },
+      () => guard(() => json(repo.list())),
+    );
+    server.registerTool(
+      "repo_connection_repos",
+      {
+        title: "接続で見えるリポジトリの一覧",
+        description:
+          "接続（repo_connection_list の id）で見えるリポジトリの一覧を返す。件は { owner, name, private, defaultBranch（空のリポジトリは null）}。Gitea は利用者の物と、入っている org の物。GitHub は接続の org の物。接続が無い・接続し直しが要る・権限が足りない時は { error, code（no_connection / needs_reauth / forbidden / not_found / failed）} で断る",
+        inputSchema: { connection: z.string().min(1).max(100).describe("接続の id") },
+      },
+      ({ connection }) => repoGuard(async () => json(await repo.listRepos(connection))),
+    );
+    server.registerTool(
+      "repo_connection_remove",
+      {
+        title: "リポジトリの接続を外す",
+        description:
+          "接続（repo_connection_list の id）を center から外す。Gitea は Gitea の側の token も消す。返り値は { id, removed, remoteToken（deleted = 接続の先の token も消した / remains = 消せず残った / none = 消す token が無い）, tokenName?, message? }。remains の時は tokenName の token が接続の先に残っている（利用者が接続の先の設定の画面で消す）。GitHub は接続の先の承認を消せない: 同じ GitHub の利用者の接続が他に無ければ center の token を消して remains（tokenName は無い。message に GitHub の画面での取り消し方）、他に在れば none。その接続を使うプロジェクトの記録は変えない",
+        inputSchema: { id: z.string().min(1).max(100).describe("接続の id") },
+      },
+      ({ id }) => repoGuard(async () => json(await repo.disconnect(id))),
+    );
+  }
+
   // -- A. center 上の session（番頭が使う） --
   server.registerTool(
     "session_create",
@@ -120,7 +167,16 @@ export function registerTools(
     (args) =>
       guard(async () => {
         assertCenterOnly(args.settings, { launcher });
-        return json(await sessions.create(args));
+        // 接続の先を使う選び方（既存から取得・新規に作る）は、この道具では受けない。bantou（center）の権限でリモートを触る操作は、画面の口（GraphQL）だけに置く
+        // （道具はエージェントも呼べる。bantou の権限と、cap・エージェントに公開する権限を分ける決定）。道具から作れるのはローカル git だけ
+        if (args.repository && args.repository.mode !== "local") return json({ error: "接続の先のリポジトリを使う作成（既存から選ぶ・新規に作る）は、この道具では出来ない（画面から行う）。道具から作れるのはローカル git（repository を省く）だけ", code: "forbidden" }, true);
+        try {
+          return json(await sessions.create(args));
+        } catch (e) {
+          // リポジトリの断り（RepoError）は code つきで返す（画面が文を選ぶ鍵）
+          if (e instanceof RepoError) return json({ error: e.message, code: e.code }, true);
+          throw e;
+        }
       }),
   );
   server.registerTool(

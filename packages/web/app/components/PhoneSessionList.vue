@@ -174,6 +174,7 @@ const notWhole = computed(() => listNotice(centerList.value) !== null);
               data-testid="side-auth"
               :data-auth="g.auth"
             />
+            <SessionMigrationMark :name="g.name" large />
             <SessionProgressMark v-if="g.progress" :progress="g.progress" :background-known="g.backgroundKnown" class="ml-auto" />
             <SessionActivityMark v-if="g.activity" :activity="g.activity" :waiting-reply="g.remoteWaiting" :issues="g.remoteIssues" :class="g.progress ? '' : 'ml-auto'" />
             <!-- As on the desktop's row: a sleeping session shows "スリープ" where its context left would be. -->

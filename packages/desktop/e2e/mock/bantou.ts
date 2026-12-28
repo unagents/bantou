@@ -69,7 +69,7 @@ class MockGqlError extends Error {
   constructor(
     message: string,
     readonly code: string,
-    readonly extra: { reason?: string; missing?: string[]; agentCode?: string } = {},
+    readonly extra: { reason?: string; missing?: string[]; agentCode?: string; repoCode?: string } = {},
   ) {
     super(message);
   }
@@ -307,6 +307,43 @@ export class MockBantou {
   private agentLoginBefore: Record<string, unknown> = {};
   /** W41: the `agentId` of each createSession (undefined: not sent). */
   createAgentIds: unknown[] = [];
+  /** #229: the center's repository connections; null (the default, so the older specs keep their screen) = an older center (no such query, no `repository` argument). */
+  repoConnections: Record<string, unknown>[] | null = null;
+  /** #229: `repoConnectionRepos` by connection id: the repositories, or the center's refusal. */
+  repoRepos: Record<string, Record<string, unknown>[] | { message: string; repoCode: string }> = {};
+  /** #229: what each createSession carried as `repository` (undefined: not sent) and as `path`. */
+  createRepositories: { repository: unknown; path: unknown }[] = [];
+  /** #229: createSession is refused with this (the center's refusal of the repository). */
+  createRepoError: { message: string; repoCode: string } | null = null;
+  /** #229: each session's `repository` (absent: null, a session before the repositories). */
+  sessionRepositories: Record<string, unknown> = {};
+  /** #229: each session's `repositoryMigration` by name; null (the default) = a center without the field (the read is rejected). */
+  repoMigrations: Record<string, { state: string; reason: string | null }> | null = null;
+  /** #229: `publishSessionRepository` is refused with this (the center's refusal); null = it publishes. */
+  publishError: { message: string; repoCode: string } | null = null;
+  /** #229: while true, `publishSessionRepository` does not answer (the push is going on). */
+  publishHold = false;
+  /** #229: what each `publishSessionRepository` carried. */
+  publishCalls: Record<string, unknown>[] = [];
+  /** #229: `connectGitea` is refused with this; null = it connects. */
+  giteaConnectError: { message: string; repoCode: string } | null = null;
+  /** #229: `connectGitea` answers with this (the old token could not be removed on the Gitea side). */
+  giteaRemaining: { remainingToken: string; message: string } | null = null;
+  /** #229: what each `connectGitea` carried (the mock keeps it so that a spec can see it was sent once; the screen must keep none of it). */
+  giteaCalls: Record<string, unknown>[] = [];
+  /** #229: `startGithubConnect` is refused with this (the GitHub App is not set on the center). */
+  githubStartError: string | null = null;
+  /** #229: the GitHub flow as `githubConnectStatus` answers it (a spec moves its `state`); null = none (not_found). */
+  githubFlow: Record<string, unknown> | null = null;
+  /** #229: the installation candidates (of an authorized flow, and of `githubInstallations`). */
+  githubCandidates: Record<string, unknown>[] = [];
+  /** #229: `githubInstallations` / `addGithubInstallations` are refused with this (e.g. needs_reauth). */
+  githubInstallationsError: { message: string; repoCode: string } | null = null;
+  githubStatusReads = 0;
+  githubCancelled: string[] = [];
+  githubCompleted: { flowId?: unknown; connection?: unknown; installationIds: unknown }[] = [];
+  /** #229: what `disconnectRepoConnection` answers by id (default: the other side's token was removed too). */
+  repoDisconnectResults: Record<string, { remoteToken: string; tokenName?: string | null; message?: string | null }> = {};
   /** What each `createSession` request carried: the `agent` variable (undefined: no such argument) and whether the document names the argument. */
   createRequests: { agent: unknown; documentHasAgent: boolean }[] = [];
   /** W33: what each `setSessionModel` carried. */
@@ -866,6 +903,81 @@ export class MockBantou {
     return { catalogId: "c", revision: 1, plugins: structuredClone(this.agentPlugins) };
   }
   /** The answer's `data` of one GraphQL query / mutation (`ui/api/graphql-docs.ts`), by operation name. A refusal throws (it becomes `errors`). */
+  /** #229: the repository connections of the center (GitHub's device flow and Gitea's password are stood in for by the fields above). */
+  private repoOp(op: string, v: Record<string, unknown>): unknown {
+    const field = op[0]!.toLowerCase() + op.slice(1);
+    if (!this.repoConnections) throw new MockGqlError(`Cannot query field "${field}" on type "${/^(RepoConnections|RepoConnectionRepos|GithubConnectStatus|GithubInstallations)$/.test(op) ? "Query" : "Mutation"}".`, "GRAPHQL_VALIDATION_FAILED");
+    const refuse = (e: { message: string; repoCode: string }): never => {
+      throw new MockGqlError(e.message, "OPERATION_FAILED", { repoCode: e.repoCode });
+    };
+    const flowAnswer = () => {
+      const f = this.githubFlow!;
+      return { userCode: null, verificationUri: null, login: null, message: null, ...structuredClone(f), installations: f.state === "authorized" ? structuredClone(this.githubCandidates) : null };
+    };
+    const connect = (ids: string[]) =>
+      ids.map((id) => {
+        const c = this.githubCandidates.find((x) => x.installationId === id);
+        if (!c) return refuse({ message: "選んだ installation が見えない（org への install が済んでいるか確かめる）", repoCode: "not_found" });
+        if (!c.acceptable) return refuse({ message: `${c.login}: ${c.reason}`, repoCode: "forbidden" });
+        const row = { id: (c.connection as string | null) ?? `gh-${c.login}`, kind: "github", label: c.login, baseUrl: "https://github.com", owners: [c.login], state: "ok", reason: null };
+        this.repoConnections = [...this.repoConnections!.filter((x) => x.id !== row.id), row];
+        c.connection = row.id;
+        return structuredClone(row);
+      });
+    switch (op) {
+      case "RepoConnections":
+        return { repoConnections: structuredClone(this.repoConnections) };
+      case "RepoConnectionRepos": {
+        const r = this.repoRepos[v.connection as string] ?? [];
+        if (!Array.isArray(r)) return refuse(r);
+        return { repoConnectionRepos: structuredClone(r) };
+      }
+      case "ConnectGitea": {
+        this.giteaCalls.push(structuredClone(v));
+        if (this.giteaConnectError) return refuse(this.giteaConnectError);
+        const host = String(v.baseUrl).replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+        const row = { id: `gitea-${v.username}`, kind: "gitea", label: `${v.username}@${host}`, baseUrl: v.baseUrl, owners: [v.username], state: "ok", reason: null };
+        this.repoConnections = [...this.repoConnections.filter((x) => x.id !== row.id), row];
+        return { connectGitea: { connection: structuredClone(row), remainingToken: this.giteaRemaining?.remainingToken ?? null, message: this.giteaRemaining?.message ?? null } };
+      }
+      case "DisconnectRepoConnection": {
+        const had = this.repoConnections.some((c) => c.id === v.id);
+        this.repoConnections = this.repoConnections.filter((c) => c.id !== v.id);
+        const r = this.repoDisconnectResults[v.id as string] ?? { remoteToken: "deleted" };
+        return { disconnectRepoConnection: { id: v.id, removed: had, remoteToken: r.remoteToken, tokenName: r.tokenName ?? null, message: r.message ?? null } };
+      }
+      case "StartGithubConnect":
+        if (this.githubStartError) return refuse({ message: this.githubStartError, repoCode: "failed" });
+        this.githubFlow = { flowId: `flow-${Date.now()}`, state: "waiting", userCode: "WDJB-MJHT", verificationUri: "https://github.com/login/device", expiresAt: Date.now() + 900_000, installUrl: "https://github.com/apps/bantou-e2e/installations/new" };
+        return { startGithubConnect: flowAnswer() };
+      case "GithubConnectStatus":
+        this.githubStatusReads++;
+        if (!this.githubFlow || this.githubFlow.flowId !== v.flowId) return refuse({ message: "接続の流れが無い（期限切れ・取り消し・center の再起動）", repoCode: "not_found" });
+        return { githubConnectStatus: flowAnswer() };
+      case "CompleteGithubConnect": {
+        if (!this.githubFlow || this.githubFlow.flowId !== v.flowId) return refuse({ message: "接続の流れが無い（期限切れ・取り消し・center の再起動）", repoCode: "not_found" });
+        this.githubCompleted.push({ flowId: v.flowId, installationIds: v.installationIds });
+        const rows = connect(v.installationIds as string[]);
+        this.githubFlow = null;
+        return { completeGithubConnect: rows };
+      }
+      case "CancelGithubConnect": {
+        this.githubCancelled.push(v.flowId as string);
+        const had = this.githubFlow?.flowId === v.flowId;
+        if (had) this.githubFlow = null;
+        return { cancelGithubConnect: had };
+      }
+      case "GithubInstallations":
+        if (this.githubInstallationsError) return refuse(this.githubInstallationsError);
+        return { githubInstallations: { login: "alice", installUrl: "https://github.com/apps/bantou-e2e/installations/new", installations: structuredClone(this.githubCandidates) } };
+      case "AddGithubInstallations":
+        if (this.githubInstallationsError) return refuse(this.githubInstallationsError);
+        this.githubCompleted.push({ connection: v.connection, installationIds: v.installationIds });
+        return { addGithubInstallations: connect(v.installationIds as string[]) };
+    }
+    throw new Error(`mock: no repository operation ${op}`);
+  }
+
   private async graphqlOperation(op: string, v: Record<string, unknown>): Promise<unknown> {
     const name = v.name as string;
     switch (op) {
@@ -1107,7 +1219,41 @@ export class MockBantou {
       case "CheckAgentLogin":
         if (!this.agentLoginSupported) throw new MockGqlError(`Cannot query field "${op[0].toLowerCase() + op.slice(1)}" on type "Mutation".`, "GRAPHQL_VALIDATION_FAILED");
         return await this.namedAgentOp(op, v);
+      case "RepoConnections":
+      case "RepoConnectionRepos":
+      case "ConnectGitea":
+      case "DisconnectRepoConnection":
+      case "StartGithubConnect":
+      case "GithubConnectStatus":
+      case "CompleteGithubConnect":
+      case "CancelGithubConnect":
+      case "GithubInstallations":
+      case "AddGithubInstallations":
+        return this.repoOp(op, v);
+      case "SessionMigrations":
+        if (!this.repoMigrations) throw new MockGqlError('Cannot query field "repositoryMigration" on type "Session".', "GRAPHQL_VALIDATION_FAILED");
+        return { sessions: { sessions: Object.entries(this.repoMigrations).map(([name, repositoryMigration]) => ({ name, repositoryMigration: structuredClone(repositoryMigration) })) } };
+      case "PublishSessionRepository": {
+        if (!this.repoConnections) throw new MockGqlError('Cannot query field "publishSessionRepository" on type "Mutation".', "GRAPHQL_VALIDATION_FAILED");
+        this.publishCalls.push(structuredClone(v));
+        while (this.publishHold) await new Promise((r) => setTimeout(r, 20));
+        if (this.publishError) throw new MockGqlError(this.publishError.message, "OPERATION_FAILED", { repoCode: this.publishError.repoCode });
+        const kind = (this.repoConnections.find((c) => c.id === v.connection)?.kind as string | undefined) ?? "gitea";
+        this.sessionRepositories[v.name as string] = { layout: 1, ref: { kind, connection: v.connection, owner: v.owner, name: v.repoName } };
+        return { publishSessionRepository: { name: v.name, repository: structuredClone(this.sessionRepositories[v.name as string]) } };
+      }
+      case "SessionRepository":
+        if (!this.repoConnections) throw new MockGqlError('Cannot query field "repository" on type "Session".', "GRAPHQL_VALIDATION_FAILED");
+        return { session: { name: v.name, repository: this.sessionRepositories[v.name as string] ?? null } };
       case "CreateSession":
+        if ("repository" in v && !this.repoConnections) throw new MockGqlError('Unknown argument "repository" on field "Mutation.createSession".', "GRAPHQL_VALIDATION_FAILED");
+        this.createRepositories.push({ repository: v.repository, path: v.path });
+        if (this.createRepoError) throw new MockGqlError(this.createRepoError.message, "OPERATION_FAILED", { repoCode: this.createRepoError.repoCode });
+        if (this.repoConnections) {
+          const r = (v.repository ?? { mode: "local" }) as { mode: string; connection?: string; owner?: string; name?: string };
+          const kind = r.mode === "local" ? "local" : ((this.repoConnections.find((c) => c.id === r.connection)?.kind as string | undefined) ?? "gitea");
+          this.sessionRepositories[v.name as string] = { layout: 1, ref: r.mode === "local" ? { kind, connection: null, owner: null, name: null } : { kind, connection: r.connection, owner: r.owner, name: r.name } };
+        }
         this.createRequests.push({ agent: v.agent, documentHasAgent: "agent" in v });
         this.createAgentIds.push(v.agentId);
         if (this.centerWithoutAgents && "agent" in v) throw new MockGqlError('Unknown argument "agent" on field "Mutation.createSession".', "GRAPHQL_VALIDATION_FAILED");

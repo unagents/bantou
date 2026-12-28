@@ -6,10 +6,11 @@ import { CenterUpdateRefused, CenterUpdateUnavailable } from "../../center-updat
 import { LOGIN_CODE } from "../../login.js";
 import { centerSettingsPatchSchema, projectSettingsPatchSchema } from "../../project-settings.js";
 import { workerReplySchema } from "../../remotes.js";
-import { AGENT_OPTION_MAX_LENGTH, MODEL_MAX_LENGTH, SESSION_NAME } from "../../sessions.js";
+import { AGENT_OPTION_MAX_LENGTH, MODEL_MAX_LENGTH, SESSION_NAME, repositoryChoiceSchema, sessionRepositoryPublishSchema } from "../../sessions.js";
+import { RepoError } from "../../project-repo/contract.js";
 import type { GraphqlContext } from "../context.js";
 import { AGENT_GONE, checkExecutable, isKind } from "../../named-agents.js";
-import { namedAgentView } from "./query.js";
+import { githubFlowView, githubInstallationIds, namedAgentView, repoFailed } from "./query.js";
 import { DefaultAgentError, DefaultModelError } from "../../named-agents.js";
 import { SessionModelError } from "../../session-model.js";
 import { modelForCreate, modelForUpdate } from "../../agent-model-input.js";
@@ -17,7 +18,8 @@ import { modelForCreate, modelForUpdate } from "../../agent-model-input.js";
 /** 失敗は OPERATION_FAILED のまま（古い画面の為）。定義の失敗は extensions.agentCode に code（model_required / unknown_model / wrong_plugin / catalog_unavailable / default_required）を付ける。 */
 const opFailed = (e: unknown): GraphQLError => {
   const agentCode = e instanceof DefaultModelError || e instanceof DefaultAgentError || e instanceof SessionModelError ? e.code : undefined;
-  return new GraphQLError(e instanceof Error ? e.message : String(e), { extensions: { code: "OPERATION_FAILED", ...(agentCode ? { agentCode } : {}) } });
+  // リポジトリの断り（RepoError）は extensions.repoCode に code を付ける
+  return new GraphQLError(e instanceof Error ? e.message : String(e), { extensions: { code: "OPERATION_FAILED", ...(agentCode ? { agentCode } : {}), ...(e instanceof RepoError ? { repoCode: e.code } : {}) } });
 };
 
 /**
@@ -195,6 +197,52 @@ export const mutationResolvers: Record<string, Resolver> = {
     if (r.agent) agent = namedAgentView({ ...r.agent, isDefault: false }, services.namedAgentSessions?.(r.agent.id) ?? [], await store.versionOf(r.agent).catch(() => ({ version: null, versionReason: null })), services.agentAuth?.statusOf(r.agent.id), r.agent.method ? r.agent.method.toUpperCase() : null);
     return { ok: r.ok, reason: r.reason, agent };
   },
+  // Gitea の接続（#226）。password・otp は service の中だけで使う。この resolver は値を log・error・返事に出さない
+  connectGitea: async (_p, args, { services }) => {
+    try {
+      if (!services.repo) throw new RepoError("failed", "リポジトリの接続を扱えない center");
+      const str = (v: unknown): string => (typeof v === "string" ? v : "");
+      const r = await services.repo.connectGitea({ baseUrl: str(args.baseUrl), username: str(args.username), password: str(args.password), ...(typeof args.otp === "string" && args.otp !== "" ? { otp: args.otp } : {}) });
+      return { connection: r.connection, remainingToken: r.remainingToken ?? null, message: r.message ?? null };
+    } catch (e) {
+      throw repoFailed(e);
+    }
+  },
+  // GitHub の接続（#225）。device code は service の中だけに在る。この resolver は user code を log に出さない
+  startGithubConnect: async (_p, _a, { services }) => {
+    try {
+      if (!services.repo) throw new RepoError("failed", "リポジトリの接続を扱えない center");
+      return githubFlowView(await services.repo.github.startConnect());
+    } catch (e) {
+      throw repoFailed(e);
+    }
+  },
+  completeGithubConnect: async (_p, args, { services }) => {
+    try {
+      if (!services.repo) throw new RepoError("failed", "リポジトリの接続を扱えない center");
+      return await services.repo.github.completeConnect(String(args.flowId), githubInstallationIds(args.installationIds));
+    } catch (e) {
+      throw repoFailed(e);
+    }
+  },
+  cancelGithubConnect: (_p, args, { services }) => services.repo?.github.cancelConnect(String(args.flowId)) ?? false,
+  addGithubInstallations: async (_p, args, { services }) => {
+    try {
+      if (!services.repo) throw new RepoError("failed", "リポジトリの接続を扱えない center");
+      return await services.repo.github.addInstallations(String(args.connection), githubInstallationIds(args.installationIds));
+    } catch (e) {
+      throw repoFailed(e);
+    }
+  },
+  disconnectRepoConnection: async (_p, args, { services }) => {
+    try {
+      if (!services.repo) throw new RepoError("failed", "リポジトリの接続を扱えない center");
+      const r = await services.repo.disconnect(String(args.id));
+      return { id: r.id, removed: r.removed, remoteToken: r.remoteToken, tokenName: r.tokenName ?? null, message: r.message ?? null };
+    } catch (e) {
+      throw repoFailed(e);
+    }
+  },
   checkAgentExecutable: async (_p, args) => {
     const kind = String(args.kind);
     if (!isKind(kind)) return { ok: false, kind: null, resolvedPath: null, version: null, reason: `種類が不明（${kind}）`, warning: null };
@@ -203,11 +251,19 @@ export const mutationResolvers: Record<string, Resolver> = {
   },
   createSession: (_p, args, { services }) =>
     run(async () => {
-      const { name, path, settings, agent, agentId, model } = parse(
-        { name: sessionName, path: z.string().min(1).optional(), settings: projectSettingsPatchSchema.optional(), agent: z.string().min(1).optional(), agentId: z.string().min(1).max(64).optional(), model: z.string().min(1).max(MODEL_MAX_LENGTH).optional() },
-        dropNull(args),
+      const { name, path, settings, agent, agentId, model, repository } = parse(
+        { name: sessionName, path: z.string().min(1).optional(), settings: projectSettingsPatchSchema.optional(), agent: z.string().min(1).optional(), agentId: z.string().min(1).max(64).optional(), model: z.string().min(1).max(MODEL_MAX_LENGTH).optional(), repository: repositoryChoiceSchema.optional() },
+        // repository の中の null も「指定なし」にする（input の省略可の項目）
+        dropNull({ ...args, ...(args.repository && typeof args.repository === "object" ? { repository: dropNull(args.repository as Record<string, unknown>) } : {}) }),
       );
-      return services.sessions.create({ name, ...(path !== undefined ? { path } : {}), ...(settings !== undefined ? { settings } : {}), ...(agent !== undefined ? { agent } : {}), ...(agentId !== undefined ? { agentId } : {}), ...(model !== undefined ? { model } : {}) });
+      return services.sessions.create({ name, ...(path !== undefined ? { path } : {}), ...(repository !== undefined ? { repository } : {}), ...(settings !== undefined ? { settings } : {}), ...(agent !== undefined ? { agent } : {}), ...(agentId !== undefined ? { agentId } : {}), ...(model !== undefined ? { model } : {}) });
+    }),
+
+  // ローカル git → 新規のリモートへの付け替え（#227）。RepoError は run が extensions.repoCode を付ける
+  publishSessionRepository: (_p, args, { services }) =>
+    run(async () => {
+      const { name, connection, owner, repoName, private: priv } = parse(sessionRepositoryPublishSchema, dropNull(args));
+      return services.sessions.publishRepository({ name, connection, owner, repoName, ...(priv !== undefined ? { private: priv } : {}) });
     }),
 
   // session の agent を入れ替える（docs/design/named-agents.md 6 章）。動いている session は resession と同じ安全確認を通す

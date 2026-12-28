@@ -5,6 +5,7 @@
 - 範囲: 設計。ui / desktop のスリープのボタン（作業中は押せない。`packages/ui/composables/sleepButton.ts` ほか）だけ code・test を変えた。center 側（`packages/center`）は設計のまま。`packages/memory` は触れない。
 - 書き方: 【事実】は repo の code / docs を開いて確かめた事（`file:行`、repo root からの path）。【推測】は確かめていない解釈。【未確認】は実測が要る事。
 - 並行 task: `origin/feat/app-restart-check`（`docs/design/app-restart-check.md`、399c5b0）と同じ file を触る。関係は 6 節。
+- 改訂（2026-12-28、#228）: 引継ぎつきの起床を、既存の session を新しい配置（`<path>/repo`）へ移すのにも使う。その時の起床は、眠る前と違う作業 dir で起きる。中身は **10 節**。
 - 既存の流儀: `docs/design/resession.md`（リセッション）と同じ形。保存・取り出し・最初の入力はリセッションの部品をそのまま使う。
 
 - 改訂（2026-12）: 起動の指示（引数で渡す）の仕組み（add-startup-input-lock）: 起動し直した直後の最初の指示は、SessionStart の hook を待って pty へ貼り付ける形をやめ、claude の起動引数（`-- <指示文>`）で渡す。起動の前に利用者の入力を止め（input-lock。`packages/center/src/input-lock.ts`）、指示が transcript に user の行として書かれたら（released）解く。60 秒で自動で解ける。渡し終えた扱い（sleepHandoff を外す）は released の時。部品は `startup-input.ts`（released / failed / unknown の受け手）（2026-12 改訂 2: 入力の停止が解けた事と、指示が渡った事を分けた。確認の画面・60 秒で解けても未配達のまま待ち、書かれる前に claude が終わったら同じ指示で起こし直す。状態ごとの扱いは `packages/center/README.md` の「起動直後の指示と入力の停止」の表が正）。下の本文の「SessionStart を待って最初の入力で渡す」は決定の経緯として残してあり、今の形は「引数で渡す」。
@@ -244,3 +245,14 @@ claude を止める時（改名・スリープ・リセッション・center の
 
 - 同じ作業 dir の 2 つの session が同じ文の起動の指示を渡すと、片方の transcript の行で、もう片方も早く released になりうる（照合は本文の一致だけ）。
 - 承認の知らせが、起動の指示と重なりうる。
+
+## 10. 移行での起床（2026-12-28、#228。起点を替える起床）
+
+設計の記録は `docs/design/project-repository.md` の 5 節・5.1、リセッションの側は `docs/design/resession.md` の 12 節。`packages/center/src/sessions.ts` の `wake` を読んで書いた。実機では確かめていない。
+
+- 対象: 記録に `repository` が無く、`repositoryMigration` が `prepared` の、眠っている session。
+- 引継ぎつきの眠り（`sleepHandoff` が在る）: この起床で起点（cwd）を `<path>/repo` に替える。起床は元々新しい会話で起きるので、失う会話が無い。起動の指示は、引継ぎと、その後ろの「移行の指示」（旧環境の後始末）。記録の `repository`・引継ぎの参照（移行の印つき）・`waking` を 1 回の保存に載せる。渡る前に center が終わった時は、次の center が同じ引継ぎで新しい起点に起こし直す。
+- 引継ぎも続きの会話の id も無い眠り: center が履歴から代替の引継ぎを作るので、上と同じく起点を替える。
+- 引継ぎの無い眠り（続きの会話の id は在る）: 旧い配置のまま、元の会話で起こす。起きた後、手が空いた時に center が移行の依頼を入れる（リセッションで移る）。
+- 起床の直前に置き場を確かめ直す。用意できなければ起点を替えず（記録は `blocked`）、旧い配置のまま起こす。起動の指示を作れなかった時も替えない。
+- 記録を保存できなかった時は、起点を替える前の状態に戻して、眠ったままにする。渡らないまま動かなくなった時の扱い（引継ぎを残して眠りに戻す）は、今までの起床と同じ。

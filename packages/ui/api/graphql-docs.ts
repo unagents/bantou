@@ -55,12 +55,15 @@ export const Q_REMOTES = "query Remotes { remotes { remote_id session server sta
 export const Q_REMOTES_SERVERS = "query Servers { servers { name host protocol lastSeen } }";
 export const Q_RC_STATUS = "query RcStatus { rcStatus { project path state pid sessionUrl restarts lastError } }";
 
-/** `withAgent`: the request names an agent (`agent: String`); a center older than the agents does not know the argument, so it is left out for claude. */
-export const mCreateSession = (f?: SessionFieldSet, withAgent = false) =>
-  `mutation CreateSession($name: String!, $path: String, $settings: ProjectSettingsInput${withAgent ? ", $agent: String" : ""}) { createSession(name: $name, path: $path, settings: $settings${withAgent ? ", agent: $agent" : ""}) { ${sessionFields(f)} } }`;
+/**
+ * `withAgent`: the request names an agent (`agent: String`); a center older than the agents does not know the argument, so it is left out for claude.
+ * `withRepo`: the request names the repository choice (`repository`; only for a center with the repository connections, and only for 既存 / 新規: nothing said = a local git).
+ */
+export const mCreateSession = (f?: SessionFieldSet, withAgent = false, withRepo = false) =>
+  `mutation CreateSession($name: String!, $path: String, $settings: ProjectSettingsInput${withAgent ? ", $agent: String" : ""}${withRepo ? ", $repository: RepositoryChoiceInput" : ""}) { createSession(name: $name, path: $path, settings: $settings${withAgent ? ", agent: $agent" : ""}${withRepo ? ", repository: $repository" : ""}) { ${sessionFields(f)} } }`;
 /** createSession with a named agent (`agentId`; a center with `namedAgents` only). */
-export const mCreateSessionWithAgentId = (f?: SessionFieldSet, withModel = false) =>
-  `mutation CreateSession($name: String!, $path: String, $settings: ProjectSettingsInput, $agentId: String${withModel ? ", $model: String" : ""}) { createSession(name: $name, path: $path, settings: $settings, agentId: $agentId${withModel ? ", model: $model" : ""}) { ${sessionFields(f)} } }`;
+export const mCreateSessionWithAgentId = (f?: SessionFieldSet, withModel = false, withRepo = false) =>
+  `mutation CreateSession($name: String!, $path: String, $settings: ProjectSettingsInput, $agentId: String${withModel ? ", $model: String" : ""}${withRepo ? ", $repository: RepositoryChoiceInput" : ""}) { createSession(name: $name, path: $path, settings: $settings, agentId: $agentId${withModel ? ", model: $model" : ""}${withRepo ? ", repository: $repository" : ""}) { ${sessionFields(f)} } }`;
 export const mUpdateSession = (f?: SessionFieldSet) => `mutation UpdateSession($name: String!, $newName: String, $path: String, $move: Boolean) { updateSession(name: $name, newName: $newName, path: $path, move: $move) { ${sessionFields(f)} } }`;
 /** Only used with the user's acknowledgement: a center before this argument rejects the document, so the plain one above stays for the normal sleep. */
 export const M_SLEEP_SESSION_ACK = "mutation SleepSessionAck($name: String!, $ack: Boolean) { sleepSession(name: $name, acknowledgeUnknownBackground: $ack) { name state accepted sleeping pending } }";

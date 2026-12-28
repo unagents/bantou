@@ -108,6 +108,26 @@ test("refusal: submitAgentCredential and namedAgentChanged pass, and the refusal
   assert.ok(!JSON.stringify(refused).includes("SECRET-VALUE"));
 });
 
+test("refusal: the repository connections pass (connectGitea like submitAgentCredential), and a refusal never carries the password", () => {
+  const q = "mutation M($u: String!, $n: String!, $p: String!, $o: String) { connectGitea(baseUrl: $u, username: $n, password: $p, otp: $o) { connection { id } remainingToken message } }";
+  assert.equal(graphqlRefusal(body(q, { u: "https://gitea.example.com", n: "alice", p: "PASSWORD-SECRET-VALUE", o: "123456" })), undefined);
+  assert.equal(graphqlRefusal(body('mutation { disconnectRepoConnection(id: "c1") { id removed remoteToken } }')), undefined);
+  assert.equal(graphqlRefusal(body("mutation { startGithubConnect { flowId state userCode verificationUri } }")), undefined);
+  assert.equal(graphqlRefusal(body('mutation { completeGithubConnect(flowId: "f", installationIds: ["1"]) { id } }')), undefined);
+  assert.equal(graphqlRefusal(body('mutation { cancelGithubConnect(flowId: "f") }')), undefined);
+  assert.equal(graphqlRefusal(body('mutation { addGithubInstallations(connection: "c1", installationIds: ["1"]) { id } }')), undefined);
+  assert.equal(graphqlRefusal(body('mutation { publishSessionRepository(name: "s", connection: "c1", owner: "o", repoName: "s", private: true) { name repository { layout } } }')), undefined);
+  assert.equal(graphqlRefusal(body("mutation M($n: String!, $c: String!, $o: String!, $r: String!, $p: Boolean) { publishSessionRepository(name: $n, connection: $c, owner: $o, repoName: $r, private: $p) { name } }", { n: "s", c: "c1", o: "o", r: "s", p: true })), undefined);
+  // the reads are queries: they pass as every query does
+  assert.equal(graphqlRefusal(body('query { repoConnections { id kind label } repoConnectionRepos(connection: "c1") { owner name } githubConnectStatus(flowId: "f") { state } githubInstallations(connection: "c1") { login } }')), undefined);
+  // createSession with the repository choice passes (no center-only key is in it)
+  assert.equal(graphqlRefusal(body("mutation M($n: String!, $r: RepositoryChoiceInput) { createSession(name: $n, repository: $r) { name } }", { n: "s", r: { mode: "new", connection: "c1", owner: "o", name: "s", private: true } })), undefined);
+  // a refused document that carries the password must not echo it
+  const refused = graphqlRefusal(body("mutation M($p: String!) { deleteSession(name: $p) }", { p: "PASSWORD-SECRET-VALUE" }));
+  assert.equal(refused?.status, 403);
+  assert.ok(!JSON.stringify(refused).includes("SECRET-VALUE"));
+});
+
 test("refusal: deleteSessionRequest (a request of the changes list) passes, by name or variable, while a session deletion stays refused", () => {
   assert.equal(graphqlRefusal(body('mutation { deleteSessionRequest(session: "s", id: "r") { id title change } }')), undefined);
   assert.equal(graphqlRefusal(body("mutation M($s: String!, $i: String!) { deleteSessionRequest(session: $s, id: $i) { id } }", { s: "s", i: "r" })), undefined);

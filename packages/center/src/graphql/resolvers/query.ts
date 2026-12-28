@@ -9,6 +9,8 @@ import { executableFor, listAgents, settleProbesForList } from "../../agents/reg
 import { catalogFor, refreshCodexCatalog } from "../../agent-catalogs.js";
 import { appVersion } from "../../version.js";
 import { SESSION_NAME } from "../../sessions.js";
+import { RepoError } from "../../project-repo/contract.js";
+import type { GithubConnectFlowView, GithubInstallationView } from "../../project-repo/github/index.js";
 import { describeSystemInstructions } from "../../system-instructions.js";
 import { claudeModelChoices } from "@agent-hand/bantou-agent-bridge/plugins/claude";
 
@@ -40,6 +42,37 @@ type Resolver = (parent: unknown, args: Record<string, unknown>, ctx: GraphqlCon
 function fail(e: unknown): never {
   if (e instanceof GraphQLError) throw e;
   throw new GraphQLError(e instanceof Error ? e.message : String(e));
+}
+
+/** リポジトリの接続の失敗（RepoError）を、理由の文と code（extensions.repoCode）つきで返す。文に秘密の値は入っていない（provider の決まり）。 */
+/** GitHub の installation の候補を GraphQL の形にする（id は文字列。Int の幅を超えても壊れない）。 */
+export const githubInstallationView = (i: GithubInstallationView) => ({ installationId: String(i.installationId), login: i.login, acceptable: i.acceptable, reason: i.reason ?? null, connection: i.connection ?? null });
+/** GitHub の接続の流れを GraphQL の形にする。 */
+export const githubFlowView = (f: GithubConnectFlowView) => ({
+  flowId: f.flowId,
+  state: f.state,
+  userCode: f.userCode ?? null,
+  verificationUri: f.verificationUri ?? null,
+  expiresAt: f.expiresAt,
+  installUrl: f.installUrl,
+  login: f.login ?? null,
+  installations: f.installations ? f.installations.map(githubInstallationView) : null,
+  message: f.message ?? null,
+});
+/** 画面から来た installation の id（数字の文字列）を数にする。形が違えば断る。 */
+export function githubInstallationIds(v: unknown): number[] {
+  const list = Array.isArray(v) ? v : [];
+  return list.map((x) => {
+    if (typeof x !== "string" || !/^[1-9][0-9]{0,15}$/.test(x)) throw new RepoError("failed", "installation の id の形でない");
+    return Number(x);
+  });
+}
+
+export function repoFailed(e: unknown): GraphQLError {
+  if (e instanceof GraphQLError) return e;
+  if (e instanceof RepoError) return new GraphQLError(e.message, { extensions: { code: "OPERATION_FAILED", repoCode: e.code } });
+  // 想定外の Error の文は返さない（何が入っているか分からない）
+  return new GraphQLError("リポジトリの接続の操作に失敗した", { extensions: { code: "OPERATION_FAILED", repoCode: "failed" } });
 }
 
 /** MCP の道具の `z.string().regex(SESSION_NAME)` と同じ検査。 */
@@ -191,6 +224,33 @@ export const queryResolvers: Record<string, Resolver> = {
   // 常駐の center-app の socket の status だけ（外へ通信しない。socket の不調は canUpdate: false で返し、投げない）
   centerUpdate: (_p, _a, { services }) => services.centerUpdate.view(),
 
+  repoConnections: (_p, _a, { services }) => services.repo?.list() ?? [],
+  repoConnectionRepos: async (_p, args, { services }) => {
+    try {
+      if (!services.repo) throw new RepoError("failed", "リポジトリの接続を扱えない center");
+      return await services.repo.listRepos(String(args.connection));
+    } catch (e) {
+      throw repoFailed(e);
+    }
+  },
+  // GitHub の接続の流れ（#225）。返す物に token・device code は無い
+  githubConnectStatus: async (_p, args, { services }) => {
+    try {
+      if (!services.repo) throw new RepoError("failed", "リポジトリの接続を扱えない center");
+      return githubFlowView(await services.repo.github.connectStatus(String(args.flowId)));
+    } catch (e) {
+      throw repoFailed(e);
+    }
+  },
+  githubInstallations: async (_p, args, { services }) => {
+    try {
+      if (!services.repo) throw new RepoError("failed", "リポジトリの接続を扱えない center");
+      const r = await services.repo.github.installations(String(args.connection));
+      return { login: r.login, installUrl: r.installUrl ?? null, installations: r.installations.map(githubInstallationView) };
+    } catch (e) {
+      throw repoFailed(e);
+    }
+  },
   pendingApprovals: (_p, _a, { services }) => services.approvals.list({ status: ["asked"] }),
 
   approvals: (_p, args, { services }) =>

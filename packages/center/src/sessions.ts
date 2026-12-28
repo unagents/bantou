@@ -1,4 +1,4 @@
-import { mkdir, rename } from "node:fs/promises";
+import { mkdir, rename, rm } from "node:fs/promises";
 import { collapseSessionRows, isOldConversation, moveRow, noteOldConversation, type AgentDeleteHandover, type Move, type SessionRow } from "./agent-delete-handover.js";
 import { claudeTranscriptOutputsAsync, createAttachmentMatcher, findClaudeTranscript, hubIsEmpty, importHistoryIfEmpty, latestClaudeSessionId, readTranscriptTailAsync } from "./conversation/history-import.js";
 import { readSent } from "./conversation/sent-log.js";
@@ -46,6 +46,11 @@ import { agentAvailability, agentOf, conversationFactoryFor, descriptorOf, isCla
 import type { AgentCapabilities } from "./agents/types.js";
 import { SessionModelError, resolveExplicit, describeStored, launchRefusal, pinStoredModel } from "./session-model.js";
 import { INPUT_LOCKED_SLEEP_REASON, restartBlockReason } from "./restart-safety.js";
+import { REPO_DIR, RepoError, type ProjectRepository, type RepoConnections, type RepoLayout, type RepositoryChoice } from "./project-repo/contract.js";
+import { sessionCwd } from "./project-repo/cwd.js";
+import { MIGRATED_REPOSITORY, prepareRepositoryMigration, type RepositoryMigration } from "./project-repo/migrate.js";
+import { createRepoLayout, type RepoLayoutTools } from "./project-repo/layout.js";
+import { planRepository } from "./project-repo/provision.js";
 
 export const SESSION_NAME = /^[A-Za-z0-9_-]+$/;
 
@@ -113,6 +118,17 @@ export interface SavedSession {
    * 手で書いた file では形が違い得るので、読む時は必ず readRemoteAgents を通す。
    */
   remoteAgents?: RemoteAgentRef[];
+  /**
+   * プロジェクトのリポジトリの定義（#223・#224）。在る記録の起点（cap の cwd）は <path>/repo。path はプロジェクトのパスのまま。
+   * 無い記録 = この仕組みの前の session（起点は今まで通り path。移行は #228）。前の版は未知の項目として保持するだけ。
+   */
+  repository?: ProjectRepository;
+  /**
+   * 既存の session を新しい配置へ移す途中の状態（#228。project-repo/migrate.ts）。repository の無い記録にだけ在る。
+   * prepared = <path>/repo は用意済みで、起点はまだ path（次のリセッション・引継ぎつきの起床で替える）。blocked = 用意できなかった（reason）。
+   * center の起動のたびに確かめ直す。前の版は未知の項目として保持するだけ。
+   */
+  repositoryMigration?: RepositoryMigration;
 }
 
 /** スリープの引継ぎの参照。stored = memory は外部記憶（id で読む）、file は center の引継ぎの file（session ごと。id 一致を確かめて読む）。 */
@@ -123,6 +139,8 @@ export interface SleepHandoffRef {
   session?: string;
   /** 真 = agent が書いた引継ぎでなく、center が履歴から作った代替。起こす時の最初の発言に、その旨の 1 文が入る。 */
   fallback?: true;
+  /** 真 = 起点を新しい配置へ替えた起動で渡す引継ぎ（#228）。渡す時の最初の指示に、旧環境の後始末の指示を足す。渡し終えると参照ごと消える。 */
+  migration?: true;
 }
 
 export interface SessionInfo {
@@ -181,11 +199,23 @@ export interface SessionInfo {
   agentOptions?: { key: string; value: string }[];
   /** そのエージェントのできる事。この版の center が使えないエージェントの session は null。 */
   capabilities: AgentCapabilities | null;
+  /** プロジェクトのリポジトリの定義。null = この仕組みの前の session（起点は path そのまま）。在る時の起点は <path>/repo。 */
+  repository?: ProjectRepository | null;
+  /** 新しい配置への移行の途中の状態（#228）。null = 途中でない（移行済み・新しい session・config 由来）。prepared = 用意済みで切り替え待ち、blocked = 用意できず旧い配置のまま（reason に理由）。 */
+  repositoryMigration?: RepositoryMigration | null;
 }
+
+/** 作成の口が受ける、リポジトリの選び方（contract.ts の RepositoryChoice と同じ形）。 */
+export const repositoryChoiceSchema = z.discriminatedUnion("mode", [
+  z.object({ mode: z.literal("local") }),
+  z.object({ mode: z.literal("existing"), connection: z.string().min(1), owner: z.string().min(1), name: z.string().min(1) }),
+  z.object({ mode: z.literal("new"), connection: z.string().min(1), owner: z.string().min(1), name: z.string().min(1), private: z.boolean().optional() }),
+]);
 
 export const sessionCreateSchema = {
   name: z.string().regex(SESSION_NAME, "英数字と _ - のみ"),
   path: z.string().min(1).optional().describe("絶対パス。省略時は <workspace>/<name>（無ければ作る）"),
+  repository: repositoryChoiceSchema.optional().describe("プロジェクトのリポジトリの選び方。省略時は { mode: \"local\" }（ローカル git を作る）。{ mode: \"existing\", connection, owner, name } = 接続の先の既存のリポジトリを取得、{ mode: \"new\", connection, owner, name, private? } = 接続の先に新規に作って取得（private 省略 = true）。置き場は <path>/repo で、session の起点（cwd）は <path>/repo になる"),
   permissionMode: z.enum(PERMISSION_MODES).optional().describe("省略時 auto"),
   start: z.boolean().optional().describe("false = 作って保存するだけで起動しない。省略時は起動する"),
   agent: z.string().optional().describe("エージェントの種類（claude・codex）。省略時は種類と同じ id の行、無ければ行が 1 件だけの時その行"),
@@ -194,6 +224,15 @@ export const sessionCreateSchema = {
   agentName: z.string().optional().describe("全体設定のエージェントの名前（統括の道具から）。coordinator = true と使う"),
   coordinator: z.boolean().optional().describe("統括の道具から: 名前が無い時、行が 1 件ならその行・複数は断る（claude の行を黙って選ばない）"),
   settings: projectSettingsPatchSchema.optional().describe("プロジェクトごとの設定（{ instructions?: string, addDirs?: string[], outputStyle?: string, servers?: string[], … }）。instructions は --append-system-prompt、addDirs（参照フォルダ。絶対パス）は --settings の permissions.additionalDirectories で渡し（中の .claude の skill・command・agent も使える）、outputStyle（claude の output style の markdown 本文）は session のフォルダの .claude/output-styles/bantou.md に書いて --settings で選ぶ（再起動・--continue でも付く）。servers（server の名前）はこの session が使う server の範囲（未設定 = 全部、空配列 = 使わない）。mcpServers（追加の MCP の server。Claude Code の mcp.json の mcpServers と同じ形）と memory（外部記憶の MCP の server）は center を起動した所からだけ書ける（他からは error）"),
+};
+
+/** 付け替えの口（GraphQL の publishSessionRepository）の入力。秘密の値は受けない。 */
+export const sessionRepositoryPublishSchema = {
+  name: z.string().regex(SESSION_NAME, "英数字と _ - のみ").describe("session の名前"),
+  connection: z.string().min(1).max(100).describe("接続の id（repo_connection_list の id）"),
+  owner: z.string().min(1).max(100).describe("新しく作るリポジトリの owner（接続の owners のどれか）"),
+  repoName: z.string().min(1).max(100).describe("新しく作るリポジトリの名前"),
+  private: z.boolean().optional().describe("省略時 true（非公開）"),
 };
 
 export const sessionUpdateSchema = {
@@ -242,7 +281,14 @@ export interface SessionManager {
   stopRestore(why: string): void;
   /** 今の接続の設定（center 共通 + 各 session の mcpServers から呼ぶたびに作る。割り当ての判定と --mcp-config が使う。書く経路は無い）。 */
   mcpConnections(): { data: ConnectionsData; problems: string[] };
-  create(input: { name: string; path?: string; /** 省略 = claude。center が使えないエージェントは理由つきで断る。 */ agent?: string; /** 統括の道具から: エージェントの名前（全体設定で付けた名前。在る時はこの名前の行、無ければ行が 1 件ならその行・複数は断る）。 */ agentName?: string; coordinator?: boolean; /** 名前つきの agent の id。省く = 種類の既定。在る時は種類をその agent に合わせ、食い違う agent の指定・無い id は断る。 */ agentId?: string; /** モデルの一覧の id。省略 = 定義の既定モデル。 */ model?: string; permissionMode?: ProjectConfig["permissionMode"]; settings?: ProjectSettingsPatch; /** false = 作って保存するだけで起動しない。省略 = 起動する。 */ start?: boolean }): Promise<SessionInfo>;
+  create(input: { name: string; path?: string; /** プロジェクトのリポジトリの選び方。省略 = { mode: "local" }。 */ repository?: RepositoryChoice; /** 省略 = claude。center が使えないエージェントは理由つきで断る。 */ agent?: string; /** 統括の道具から: エージェントの名前（全体設定で付けた名前。在る時はこの名前の行、無ければ行が 1 件ならその行・複数は断る）。 */ agentName?: string; coordinator?: boolean; /** 名前つきの agent の id。省く = 種類の既定。在る時は種類をその agent に合わせ、食い違う agent の指定・無い id は断る。 */ agentId?: string; /** モデルの一覧の id。省略 = 定義の既定モデル。 */ model?: string; permissionMode?: ProjectConfig["permissionMode"]; settings?: ProjectSettingsPatch; /** false = 作って保存するだけで起動しない。省略 = 起動する。 */ start?: boolean }): Promise<SessionInfo>;
+  /**
+   * ローカル git のプロジェクトのリポジトリを、接続の先に新規に作ったリポジトリへ付け替える（#227。向きはこれだけ）。
+   * 接続の先に作る → 全部の branch と tag を送る → 置き場に remote（origin）を付ける → 記録の定義を替えて保存。session は動いたまま（名前・path・起点・会話は変わらない）。
+   * 断り（RepoError）: 記録がローカル git でない・既に remote が付いている = layout_conflict、接続が無い = no_connection、接続し直しが要る = needs_reauth、同じ名前が在る = exists 等。
+   * 接続の先に作った後の失敗は、記録をローカル git のまま残し、文に「作成済みで残っている」事を入れる（接続の先から消す口は無い）。
+   */
+  publishRepository(input: { name: string; connection: string; owner: string; repoName: string; private?: boolean }): Promise<SessionInfo>;
   /** session の settings を返す（未設定・config 由来の project は `{}`。未定義の name は例外）。 */
   getSettings(name: string): { name: string; settings: ProjectSettings };
   /**
@@ -390,6 +436,12 @@ export function createSessionManager(opts: {
   mcpSource?: () => McpSource | undefined;
   /** 旧設定の接続（builtin・auth.env）を普通の書き方へ移す時の材料（mcp-legacy.ts）。省略時は旧設定の接続を移さない。 */
   legacyMcp?: LegacyCtx;
+  /** プロジェクトのリポジトリの置き場を作る物（省略時は本物の git。test 用に差し替える）。hasRemote・repairMoved（契約の外の手入れ）は、在れば使い、無ければ本物の git。 */
+  repoLayout?: RepoLayout & Partial<Pick<RepoLayoutTools, "hasRemote" | "repairMoved" | "removeOrigin">>;
+  /** 既存の session の移行（#228）で、center の起動の時に 1 件の置き場の用意を待つ上限（ms）。省略時は migrate.ts の既定。過ぎた記録は blocked にして起動を進める。 */
+  repoMigrationTimeoutMs?: number;
+  /** リポジトリの接続の台帳（GitHub・Gitea。#225・#226）。省略時は、接続の要る選び方（existing・new）を no_connection で断る。 */
+  repoConnections?: RepoConnections;
   log: Logger;
   /** 記録を読み終えるのを操作が待つ上限（ms）。既定は load-gate.ts の LOAD_WAIT_MS。 */
   loadWaitMs?: number;
@@ -492,6 +544,8 @@ export function createSessionManager(opts: {
 }): SessionManager {
   const { config, supervisor: tui, store, log } = opts;
   const waitMs = opts.waitMs ?? 15_000;
+  const realRepoLayout = createRepoLayout();
+  const repoLayout: RepoLayoutTools = { hasRemote: realRepoLayout.hasRemote, repairMoved: realRepoLayout.repairMoved, removeOrigin: realRepoLayout.removeOrigin, ...(opts.repoLayout ?? realRepoLayout) };
   /**
    * 会話の表示（B11）。hub・buffer-budget・process-guard は center に 1 つずつ（この manager が center に 1 つ）。
    * lock は session の置き場の dir（記録の path）の conversation.lock。conversations は session 名 → supervisor。
@@ -673,7 +727,7 @@ export function createSessionManager(opts: {
     const askBroker = createAskBroker({ session: rec.name, hub: conv.hub, log: (m) => log(m) });
     conv.brokers.set(rec.name, askBroker);
     const env = spec ? { ...spec.env, ...c?.env } : { ...process.env, ...config.remoteControl.env, ...c?.env };
-    const cwd = spec ? spec.cwd : rec.path;
+    const cwd = spec ? spec.cwd : sessionCwd(rec);
     const trust = conv.trust;
     // 部品が自分の記録に持つ「信頼した dir」（X4: codex は config.toml の projects。持ち主は確かめない）。読み方は記述表が持つ
     const launchTrust = descriptorOf(agentOf(rec.agent))?.launchTrust ?? null;
@@ -930,7 +984,7 @@ export function createSessionManager(opts: {
           const dirsOf = async (): Promise<{ home: string; cwd: string }> => {
             const sp = await specOnce();
             const env = sp && sp.ok ? { ...sp.env, ...opts.conversation?.env } : { ...process.env, ...config.remoteControl.env, ...opts.conversation?.env };
-            return { home: env.CLAUDE_CONFIG_DIR || env.HOME || process.env.HOME || "", cwd: sp && sp.ok ? sp.cwd : rec.path };
+            return { home: env.CLAUDE_CONFIG_DIR || env.HOME || process.env.HOME || "", cwd: sp && sp.ok ? sp.cwd : sessionCwd(rec) };
           };
           // E1d MED-2: id が無い claude は、端末の道の --continue と同じ選び方（cwd の project dir の最新の jsonl）で戻る。codex は新しい会話
           if (migrated && o.resume === true && !resumeId && agentCaps(rec.agent)?.history !== "self") {
@@ -1337,6 +1391,8 @@ export function createSessionManager(opts: {
     ...modelView(saved.get(s.project)),
     agentOptions: optionValuesOf(saved.get(s.project)),
     capabilities: agentAvailability(agentOf(saved.get(s.project)?.agent)).capabilities ?? defaultCapabilities(),
+    repository: saved.get(s.project)?.repository ?? null,
+    repositoryMigration: saved.get(s.project)?.repositoryMigration ?? null,
   });
 
   /** 使えないエージェントの session の一覧用の形（起動していない。理由を lastError に入れる）。 */
@@ -1368,6 +1424,8 @@ export function createSessionManager(opts: {
     ...modelView(r),
     agentOptions: optionValuesOf(r),
     capabilities: null,
+    repository: r.repository ?? null,
+    repositoryMigration: r.repositoryMigration ?? null,
   });
 
   /** 定義の既定モデルの id（無い = 旧い定義。今までどおり CLI の既定）。 */
@@ -1496,7 +1554,52 @@ export function createSessionManager(opts: {
       },
     };
   };
-  const addOpts = (s: SavedSession) => (pinModel(s), { wrapper: true as const, agent: agentOf(s.agent), ...(s.agentConfig ? { agentConfig: s.agentConfig } : {}), ...instrOpt(s.settings, agentIdent(s).agentId), ...namedOpt(s) });
+  const addOpts = (s: SavedSession) => (pinModel(s), { wrapper: true as const, agent: agentOf(s.agent), ...(s.agentConfig ? { agentConfig: s.agentConfig } : {}), ...instrOpt(s.settings, agentIdent(s).agentId), ...namedOpt(s), ...(s.repository ? { cwd: sessionCwd(s) } : {}) });
+  /**
+   * 移行（#228）: 新しい置き場を確かめ直す（無ければ作る。path を変えた・消された時）。用意できなければ記録を blocked にして理由を返す。用意できたら null。
+   */
+  const ensureMigrationRepo = async (rec: SavedSession): Promise<string | null> => {
+    const r = await prepareRepositoryMigration(rec.path, repoLayout);
+    if (r.state === "prepared") return null;
+    rec.repositoryMigration = r;
+    await persist().catch((e) => log(`移行の状態を保存できない: ${rec.name} ${(e as Error).message}`));
+    opts.events?.publish({ reason: "updated", name: rec.name });
+    log(`session の移行を見送る（旧い配置のまま）: ${rec.name} ${r.reason ?? ""}`);
+    return r.reason ?? "新しい置き場を用意できない";
+  };
+  /**
+   * 移行（#228）: 記録と起動の登録の起点を <path>/repo に替える（保存は呼び手）。引継ぎの参照と waking を同じ保存に載せる
+   * （渡る前に center が終わっても、restore が同じ引継ぎで新しい起点に起こし直す）。返すのは元に戻す関数（新しい起点で起動できなかった時）。
+   */
+  const switchToRepo = (rec: SavedSession, handoff: SleepHandoffRef): (() => void) => {
+    const prev = { handoff: rec.sleepHandoff, waking: rec.waking, settings: rec.settings };
+    // 旧環境（今までの起点 = プロジェクトのパス）を、この session の参照フォルダに足す。新しい起点は <path>/repo なので、足さないと cap は親フォルダを読み書きできず、
+    // 後始末の指示（作業 file を repo/main へ移す）を実行できない。利用者は後始末の後に、設定の参照フォルダから外せる。上限（20）に達している時は足さない
+    const ownDirs = readSettings(rec.settings).addDirs ?? [];
+    const addOld = !ownDirs.includes(rec.path) && ownDirs.length < 20;
+    if (addOld) rec.settings = mergeSettings(readSettings(rec.settings), { addDirs: [...ownDirs, rec.path] });
+    rec.repository = { layout: MIGRATED_REPOSITORY.layout, ref: { ...MIGRATED_REPOSITORY.ref } };
+    delete rec.repositoryMigration;
+    rec.sleepHandoff = { ...handoff, migration: true };
+    rec.waking = true;
+    supervisor.setCwd?.(rec.name, sessionCwd(rec));
+    if (addOld) supervisor.setAddDirs(rec.name, composeAddDirs(common, rec.settings));
+    return () => {
+      const cur = saved.get(rec.name) ?? rec;
+      delete cur.repository;
+      cur.repositoryMigration = { state: "prepared" };
+      if (prev.handoff) cur.sleepHandoff = prev.handoff;
+      else delete cur.sleepHandoff;
+      if (prev.waking === true) cur.waking = true;
+      else delete cur.waking;
+      if (addOld) {
+        if (prev.settings) cur.settings = prev.settings;
+        else delete cur.settings;
+        supervisor.setAddDirs(rec.name, composeAddDirs(common, cur.settings));
+      }
+      supervisor.setCwd?.(rec.name, undefined);
+    };
+  };
   /** 元の会話で起こす start の引数（claude は --continue、codex は会話の id を渡す）。 */
   const resumeOpts = (s: Pick<SavedSession, "conversationId">, conversationId: string | undefined = s.conversationId): { resume: true; conversationId?: string } => ({ resume: true, ...(conversationId ? { conversationId } : {}) });
 
@@ -2058,6 +2161,25 @@ export function createSessionManager(opts: {
     const mem = await migrateLegacyMemory(rawCommon, list);
     rawCommon = mem.raw;
     if (halted) return null;
+    // 移行（#228・D11）: repository の無い記録に、session を起こす前に新しい置き場（<path>/repo）を用意する。起点はここでは替えない（旧い配置のまま起こす）。
+    // 用意できない記録は blocked と理由を持つだけで、起動は止めない。状態は起動のたびに置き場から確かめ直すので、ここでは保存しない
+    // （復帰だけで記録の file を書き換えない。次に記録を保存する時に一緒に書かれる）
+    for (const s of [...list, ...agentList]) {
+      if (halted) return null;
+      // 設定で止めてある時（migrateSessions: false）は用意せず、前の起動が残した途中の状態も外す（依頼のきっかけにしない）
+      if (config.migrateSessions === false) {
+        if (s !== null && typeof s === "object") delete s.repositoryMigration;
+        continue;
+      }
+      if (s === null || typeof s !== "object" || s.repository || typeof s.name !== "string" || !SESSION_NAME.test(s.name) || typeof s.path !== "string" || !isAbsolute(s.path)) continue;
+      const before = s.repositoryMigration;
+      const now = await prepareRepositoryMigration(s.path, repoLayout, opts.repoMigrationTimeoutMs);
+      if (before?.state !== now.state || before?.reason !== now.reason) {
+        s.repositoryMigration = now;
+        log(now.state === "prepared" ? `session の移行の用意: 新しい置き場を置いた（起点はまだ替えない）: ${s.name} (${join(s.path, REPO_DIR)})` : `session の移行を見送る（旧い配置のまま）: ${s.name} ${now.reason ?? ""}`);
+      }
+    }
+    if (halted) return null;
     // ---- ここから戻るまで待たない ----
     migStats.n = 0;
     migStats.fresh = 0;
@@ -2254,6 +2376,8 @@ export function createSessionManager(opts: {
         const rc = opts.remoteNameConflict?.(name, "create");
         if (rc) throw new Error(rc);
         checkSettings(input.settings, "session");
+        // リポジトリの選び方（省略 = ローカル git）。接続が無い等は、何かを作る前に理由つきで断る
+        const repoPlan = planRepository(input.repository, opts.repoConnections);
         const settings = input.settings ? mergeSettings(undefined, input.settings) : undefined;
         const rec: SavedSession = {
           name,
@@ -2264,6 +2388,7 @@ export function createSessionManager(opts: {
           ...(settings && Object.keys(settings).length ? { settings } : {}),
           ...(agentCaps(agent)?.conversation === true ? { conversation: true as const } : {}),
           createdAt: new Date().toISOString(),
+          repository: repoPlan.repository,
         };
         if (explicitModel) {
           rec.modelId = explicitModel.id;
@@ -2283,7 +2408,18 @@ export function createSessionManager(opts: {
           }
         }
         await mkdir(path, { recursive: true });
-        supervisor.add(toProject(rec), addOpts(rec));
+        // リポジトリの置き場（<path>/repo）を作る。失敗したら作りかけは残らず、記録も足さない（ここで投げる）
+        const placed = await repoPlan.place(repoLayout, path);
+        // 既に在った置き場をそのまま使った（削除の後に同じ path で作り直した時など）。中身にも remote にも触らない。記録はローカル git のまま
+        if (placed === "reused") log(`session 作成: 既に在るリポジトリの置き場をそのまま使う: ${name} (${join(path, REPO_DIR)})${(await repoLayout.hasRemote(path)) ? "。remote が付いているが、記録はローカル git のまま（remote には触らない）" : ""}`);
+        /** この作成で作った置き場を消す（記録を足せなかった時）。在った物を使った時は消さない。 */
+        const dropRepo = (): Promise<void> => placed === "reused" ? Promise.resolve() : rm(join(path, REPO_DIR), { recursive: true, force: true }).catch((e) => log(`リポジトリの置き場を消せない: ${name} ${(e as Error).message}`));
+        try {
+          supervisor.add(toProject(rec), addOpts(rec));
+        } catch (e) {
+          await dropRepo();
+          throw e;
+        }
         // 設定 file の値を記録へ写してから足す（新しい記録の mcpServers / memory は disk に無いので、写した後に入れる）
         adoptMcpFromDisk();
         saved.set(name, rec);
@@ -2292,6 +2428,7 @@ export function createSessionManager(opts: {
         } catch (e) {
           saved.delete(name);
           await supervisor.remove(name);
+          await dropRepo();
           throw new Error(`状態ファイルに保存できない: ${(e as Error).message}`);
         }
         opts.events?.publish({ reason: "created", name });
@@ -2308,6 +2445,49 @@ export function createSessionManager(opts: {
         const st = await supervisor.start(name);
         log(`session 作成: ${name} (${path})`);
         return info(await settle(name, st));
+      }),
+
+    publishRepository: (input) =>
+      serial(async () => {
+        const { name } = input;
+        const rec = saved.get(name);
+        if (!rec) {
+          const known = supervisor.list().some((p) => p.project === name);
+          throw new Error(known ? `session_create で作ったものではない（config 由来）: ${name}` : gate.loading ? gate.reason : `未定義の session: ${name}`);
+        }
+        // 向きはローカル git → 新規の先だけ。何かを作る前に断る
+        if (!rec.repository) throw new RepoError("layout_conflict", `リポジトリの定義が無い session（新しい起点へ移す前）: ${name}`);
+        if (rec.repository.ref.kind !== "local") throw new RepoError("layout_conflict", `リポジトリは既に ${rec.repository.ref.kind} に在る: ${name}`);
+        const conn = opts.repoConnections?.get(input.connection);
+        if (!conn) throw new RepoError("no_connection", `接続が無い: ${input.connection}`);
+        if (conn.state === "needs-reauth") throw new RepoError("needs_reauth", `接続し直しが要る: ${conn.label}`);
+        const provider = opts.repoConnections?.provider(conn.kind);
+        if (!provider) throw new RepoError("no_connection", `接続の種類が使えない: ${conn.kind}`);
+        if (await repoLayout.hasRemote(rec.path)) throw new RepoError("layout_conflict", `置き場に既に remote が付いている: ${name}`);
+        const target = { owner: input.owner, name: input.repoName };
+        await provider.createRepo(conn.id, { ...target, private: input.private ?? true });
+        // ここから先の失敗は、接続の先に作った物が残る（消す口は無い）。記録はローカル git のまま
+        const remains = `接続の先のリポジトリ ${target.owner}/${target.name} は作成済みで、残っている（要らなければ接続の先で消す）`;
+        try {
+          // 認証は使い終わりに publishTo が片付ける（失敗しても）
+          await repoLayout.publishTo(rec.path, await provider.gitAuth(conn.id, target));
+        } catch (e) {
+          // 想定外の Error の文は出さない（何が入っているか分からない）
+          throw new RepoError(e instanceof RepoError ? e.code : "failed", `${e instanceof RepoError ? e.message : "付け替えに失敗した"}。${remains}`);
+        }
+        const prev = rec.repository;
+        rec.repository = { layout: 1, ref: { kind: conn.kind, connection: conn.id, ...target } };
+        try {
+          await persist();
+        } catch (e) {
+          rec.repository = prev;
+          // 記録（ローカル git）と置き場を揃える: 付けた remote を外す
+          const undone = await repoLayout.removeOrigin(rec.path).then(() => true, (x: unknown) => (log(`付け替えの取り消し: 置き場の remote を外せない: ${name} ${x instanceof Error ? x.message : String(x)}`), false));
+          throw new RepoError("failed", `状態ファイルに保存できない: ${(e as Error).message}。${undone ? "置き場の remote は外した" : "置き場の remote を外せなかった（置き場に origin が残っている）"}。${remains}`);
+        }
+        opts.events?.publish({ reason: "updated", name });
+        log(`session のリポジトリを付け替え: ${name} → ${conn.kind} ${target.owner}/${target.name}`);
+        return info(supervisor.status(name));
       }),
 
     getSettings: (name) => {
@@ -2442,6 +2622,8 @@ export function createSessionManager(opts: {
           // 移動は今のフォルダの中へはできない（親 dir を作ってから rename が失敗し、空 dir が残る）
           const rel = relative(resolve(rec.path), newPath);
           if (input.move === true && rel !== "" && !rel.startsWith("..") && !isAbsolute(rel)) throw new Error(`今のフォルダの配下へは移動できない: ${newPath}（${rec.path}）`);
+          // リポジトリを持つ session は、新しい path を作るだけの変更を断る（新しい path に repo/ が無く、黙ってリポジトリとの対応が切れる）
+          if (rec.repository && input.move !== true) throw new Error("リポジトリを持つ session の path は、移動（move）でだけ変えられる");
         }
         if (!renaming && !moving) throw new Error("変更が無い: newName か今と違う path を指定する");
 
@@ -2501,6 +2683,10 @@ export function createSessionManager(opts: {
               await mkdir(dirname(newPath), { recursive: true });
               await rename(oldRec.path, newPath);
               moved = true;
+              // git の作業ツリーは絶対 path で繋がるので、移した後に全部の繋ぎを直す（直せなければ下で移動を戻す）
+              if (oldRec.repository) await repoLayout.repairMoved(newPath, oldRec.path);
+              // 移行の用意だけ済んだ置き場（#228）も一緒に移るので、繋ぎを直す（直せなくても移動は止めない。切り替える時に確かめ直す）
+              else if (oldRec.repositoryMigration?.state === "prepared") await repoLayout.repairMoved(newPath, oldRec.path).catch((e) => log(`用意済みの置き場の繋ぎを直せない: ${name} ${(e as Error).message}`));
             } else {
               await mkdir(newPath, { recursive: true });
             }
@@ -2583,6 +2769,7 @@ export function createSessionManager(opts: {
             diskAlias.delete(name);
           }
           if (moved) await undo("フォルダの移動を戻す", () => rename(newPath, oldRec.path));
+          if (moved && (oldRec.repository || oldRec.repositoryMigration?.state === "prepared")) await undo("作業ツリーの繋ぎを戻す", () => repoLayout.repairMoved(oldRec.path, newPath));
           await undo("元の名前で起動", async () => {
             supervisor.add(toProject(oldRec), addOpts(oldRec));
             if (oldRec.sleeping === true) void notifySleep(name, true);
@@ -2882,11 +3069,14 @@ export function createSessionManager(opts: {
             log(`代替の引継ぎを作れない（引継ぎ無しで起こす）: ${name} ${e instanceof Error ? e.message : String(e)}`);
           }
         }
+        // 移行（#228）: 引継ぎつきの眠りは、この起床で起点を新しい配置へ替える（新しい会話で起きるので、失う会話が無い）。
+        // 引継ぎの無い眠りは旧い配置のまま元の会話で起こす（起きた後に、移行の依頼で移す）。置き場を用意できなければ替えない（blocked）
+        const migrate = !!handoff && !!opts.wakeStartup && !rec.repository && rec.repositoryMigration?.state === "prepared" && (await ensureMigrationRepo(rec)) === null;
         // 引継ぎを取り出して起動の指示にする（身代わりを外す前に。取り出しの間も身代わりが message を預かる。取り出しの上限は memory の読み口が持つ）
         let run: StartupRun | undefined;
         if (handoff && opts.wakeStartup) {
           try {
-            const made = await opts.wakeStartup(name, handoff);
+            const made = await opts.wakeStartup(name, migrate ? { ...handoff, migration: true } : handoff);
             const wakeNo = (wakeNos.get(name) ?? 0) + 1;
             wakeNos.set(name, wakeNo);
             run = {
@@ -2911,13 +3101,17 @@ export function createSessionManager(opts: {
         }
         delete rec.sleeping;
         if (run) rec.waking = true;
+        // 移行（#228）: 起点を替えた記録を、waking・引継ぎの参照と同じ保存に載せる（指示を作れなかった時は替えない）
+        const undoSwitch = migrate && run && handoff ? switchToRepo(rec, handoff) : undefined;
         try {
           await persist();
         } catch (e) {
+          undoSwitch?.();
           rec.sleeping = true;
           delete rec.waking;
           throw new Error(`状態ファイルに保存できない: ${(e as Error).message}`);
         }
+        if (undoSwitch) log(`session の移行: 起点を新しい配置へ替えて起こす: ${name} (${sessionCwd(rec)})`);
         /** 利用者に止められた後の戻し: waking を消し、眠りにも身代わりにも戻さない（止めた印は stop が立てた。引継ぎは残す）。 */
         const backToSleepStopped = async (): Promise<void> => {
           retractRun(run);
@@ -2952,6 +3146,11 @@ export function createSessionManager(opts: {
           if (st.state === "error") throw new Error(st.lastError ?? "起動に失敗");
         } catch (e) {
           plainWakes.delete(name);
+          // 移行（#228）: 新しい起点で起こせなかった。旧い配置に戻す（引継ぎは残る。次に起こす時にもう一度試す）
+          if (undoSwitch) {
+            undoSwitch();
+            log(`session の移行を戻した（新しい起点で起こせなかった。旧い配置のまま）: ${name}`);
+          }
           // 起こせなかった。眠ったままに戻す（フラグと身代わりを元に戻す。引継ぎの参照は記録に残る。身代わりが預かった message を引き継げるように）。止められていれば眠りに戻さない
           if (rec.userStopped !== true) rec.sleeping = true;
           delete rec.waking;
@@ -3033,6 +3232,16 @@ export function createSessionManager(opts: {
     restartFresh: (name, startup) =>
       serial(async () => {
         const rec = savedOrThrow(name);
+        // 移行（#228）: 指示が旧環境の後始末の文つきで作られている時だけ、この起動で起点を新しい配置へ替える。
+        // 止める前に置き場を確かめ直し、用意できなければ止めずに断る（元の会話は動いたまま。記録は blocked）。確かめの間に利用者が止めた時は、下の検査が見る
+        const migrate = startup?.handoff?.migration === true ? startup.handoff : undefined;
+        if (migrate) {
+          const why = rec.repository || rec.repositoryMigration?.state !== "prepared" ? "移行の用意が無い" : await ensureMigrationRepo(rec);
+          if (why !== null) {
+            retractRun(startup);
+            throw new Error(`新しい配置へ移せないので起動し直さない（旧い配置のまま動かす）: ${why}`);
+          }
+        }
         if (rec.sleeping === true) throw new Error(`眠っている session は再起動しない: ${name}`);
         if (rec.userStopped === true) {
           // 利用者が止めた session は起こさない（起こすのは restartSession・明示の start）。起動の準備で積んだ区切りは取り除く
@@ -3069,9 +3278,40 @@ export function createSessionManager(opts: {
           return info(supervisor.status(name));
         }
         let st: RcStatus;
+        /** 移行（#228）で起点を替えた時の、元に戻す関数。 */
+        let undoSwitch: (() => void) | undefined;
         try {
-          st = await startWith(name, {}, startup);
+          let run = startup;
+          if (migrate && startup) {
+            // 起点を替えた記録を、引継ぎの参照・waking と同じ保存に載せてから起動する（渡る前に center が終わっても、restore が同じ引継ぎで新しい起点に起こし直す）
+            undoSwitch = switchToRepo(rec, migrate);
+            await persist();
+            const wakeNo = (wakeNos.get(name) ?? 0) + 1;
+            wakeNos.set(name, wakeNo);
+            run = {
+              ...startup,
+              settle: async (outcome) => {
+                await startup.settle(outcome);
+                // 渡らないまま動かなくなった: 引継ぎを残して眠りに戻す（起床と同じ）。渡った・分からない: 参照を外す（二重に渡さない）
+                if (outcome === "failed") await undelivered(name, wakeNo);
+                else await manager.clearSleepHandoff(name, migrate.id);
+              },
+            };
+            log(`session の移行: 起点を新しい配置へ替えて起動し直す: ${name} (${sessionCwd(rec)})`);
+          }
+          st = await startWith(name, {}, run);
+          // 移行: 投げずに失敗で返る起動（state=error・会話の起動の失敗）も、起点を戻して元の会話で起こし直す
+          if (undoSwitch) {
+            const failed = st.state === "error" ? (st.lastError ?? "起動に失敗") : convFailure(name);
+            if (failed !== undefined) throw new Error(failed);
+          }
         } catch (e) {
+          if (undoSwitch) {
+            // 新しい起点で起動できなかった。記録と起動の登録を旧い配置に戻してから、元の会話で起こし直す（引継ぎは置き場に残る。移行は次のリセッションでもう一度試す）
+            undoSwitch();
+            await persist().catch((pe) => log(`移行の取り消しを保存できない: ${name} ${(pe as Error).message}`));
+            log(`session の移行を戻した（新しい起点で起動できなかった。旧い配置のまま）: ${name}`);
+          }
           // 新しい会話で起動できなかった（startWith が入力の停止を解いている）。止めたままにせず、元の会話（--continue。restore・自動の再起動と同じ起動）で起こし直してから失敗を返す
           log(`session リセッション再起動失敗（元の会話で起動し直す）: ${name} ${(e as Error).message}`);
           if (userStoppedSince(name, stops)) throw e; // 止められた後は元の会話でも起こさない
@@ -3386,7 +3626,7 @@ export function createSessionManager(opts: {
       return serial(() => applyDeferredNow(name));
     },
     sessionsUsingAgent: (agentId: string) => [...new Set([...saved.values(), ...foreign.values()].filter((r) => usesAgent(r, agentId)).map((r) => r.name))],
-    launchDirsUsingAgent: (agentId: string) => [...new Set([...saved.values(), ...foreign.values()].filter((r) => usesAgent(r, agentId)).flatMap((r) => [resolve(r.path), ...composeAddDirs(common, r.settings)]))],
+    launchDirsUsingAgent: (agentId: string) => [...new Set([...saved.values(), ...foreign.values()].filter((r) => usesAgent(r, agentId)).flatMap((r) => [resolve(sessionCwd(r)), ...composeAddDirs(common, r.settings)]))],
     start: async (name, o = {}) => {
       // 自動の道（autostart）は、利用者が止めた session を起こさず、印も消さない（D149。起こすのは明示の start か restartSession だけ）
       if (o.auto === true && saved.get(name)?.userStopped === true) return info(supervisor.status(name));
