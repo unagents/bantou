@@ -1485,7 +1485,7 @@ Resume notes for the session developing bantou (compact / session switch).
   3. 決定が出たら、8.8 の「未決定」を決定の内容へ書き換えて親へ push し、合成 worktree `wt2` で取得と配線を fixture の URL と鍵で実装して test する。
   4. #202 が親へ merge された後の手順は、追記 5 の再開の手順 3 以降と同じ。
 
-### 追記 7: 公開鍵の経路と取得する asset を親の契約 8.9 に固定（2026-12-28、追記 6 の後。この節が #204 の最新）
+### 追記 7: 公開鍵の経路と取得する asset を親の契約 8.9 に固定（2026-12-28、追記 6 の後。古い状態。下の「追記 8」が #204 の最新）
 
 - 対象: 親の枝 `feat/update-center-server-200`（worktree `wt-200-parent`）、#204 の枝 `feat/center-update-linux-204`（worktree `wt-204`）、合成 worktree `.scratch/bpc-204-compose/wt2`（手元だけ）。
 - 経緯: 追記 6 の未決定 1・2 を、sam-http が 2026-12-28 08:40Z に決定した。
@@ -1513,3 +1513,41 @@ Resume notes for the session developing bantou (compact / session switch).
   3. sam-http の返信で #202 の担当の peer 名を得て、8.9 の具体名を照合する。結果は 8.9 へ追記する。
   4. 合成 worktree `wt2`（`git -C .scratch/bpc-204-compose/wt2 log --oneline -3`）で、8.9 の「選び方」1〜6 の取得、build の時の公開鍵の埋め込み、`linuxUpdateOptions` への配線を、fixture の URL と fixture の鍵で実装して test する。
   5. #202 が親へ merge された後の手順は、追記 5 の再開の手順 3 以降と同じ。
+
+### 追記 8: 取得・公開鍵の埋め込み・配線を合成 worktree で先行実装（2026-12-28、追記 7 の後。この節が #204 の最新）
+
+- 対象: 合成 worktree `.scratch/bpc-204-compose/wt2`（detached HEAD、手元だけ）。#204 の枝 `feat/center-update-linux-204`（worktree `wt-204`、PR #218）の code は、この追記では変えていない。親の枝も変えていない。
+- sam-http の 2026-12-28 09:00Z の指示:
+  - A: `build-linux.ts` の公開鍵の埋め込みは、#202 の PR 217 が親へ統合された後に #204 から足す。今は合成 worktree での先行実装と試験に留め、子 PR に混ぜない。
+  - B: `--arch all` の 1 回の出力から、同じ manifest 1 件で確定する。
+  - C: #202 は Actions を使わない配布の手順書のみ（jai-PAR-A の `97d6a10e` で実装済みとの連絡）。正式公開は対象外。
+  - 取得と配線は止めずに続ける。
+- 実施内容:
+  - `wt2` の `65c74d23` の上に、手元 commit `b11519ac` を作った（push していない。7 file、618 行の追加、6 行の削除）。同じ内容の patch を `.scratch/bpc-204-compose/fetch-pubkey-204.patch`（768 行）に保存した。
+  - `packages/center/src/update-fetch.ts`（新規、198 行）: `createFetchUpdate`、`LINUX_LATEST_URL`、`LINUX_DOWNLOAD_PREFIX`。
+  - `packages/center/src/version.ts`: `updatePubkey()`（`process.env.BANTOU_PAIR_UPDATE_PUBKEY` を読む。base64 の 1 行で 4096 文字以下の時だけ返す）。
+  - `packages/center/src/update-linux.ts`: `linuxUpdateOptions` が `pubkey`・`arch` を受け、`findUpdate` が渡されず、公開鍵・X.Y.Z の版・arch（`x64`／`arm64`）が揃った時だけ `createFetchUpdate` を使う。揃わなければ `findUpdate` を渡さず、理由を log に出す。
+  - `packages/center/src/daemon.ts`: `updatePubkey` を import し、`linuxUpdateOptions` の呼び出しの行を変えた。
+  - `packages/center/scripts/build-linux.ts`: `packages/desktop/src-tauri/tauri.conf.json` の `plugins.updater.pubkey` を読み、`BANTOU_PAIR_UPDATE_PUBKEY` として `bun build --compile --env=BANTOU_PAIR_*` へ渡す。`assertEmbedded` が、公開鍵の埋め込みと、置き換わっていない参照が無い事を見る。
+  - test の新規 2 file: `test/update-fetch.test.ts`（280 行）、`test/update-linux-pubkey.test.ts`（84 行）。
+  - 比較用の worktree `.scratch/bpc-204-compose/base` を作り、比べた後に symlink 2 本を外して `git worktree remove` で消した。
+- テスト・検証の結果（すべて手元 macOS、`wt2`）:
+  - `node_modules/.bin/tsc --noEmit -p tsconfig.json`: error 0。
+  - `node --import tsx --test test/update-*.test.ts test/version.test.ts`: 73 件 pass、fail 0、skip 0。
+  - Linux x64 の build（commit の前の作業ツリーで実行。manifest は `commit` が `65c74d23`、`dirty: true`）: `.scratch/bpc-204-compose/out-pubkey/bantou-center-0.1.127-linux-x64`。binary の中に、正本の公開鍵（152 文字）の出現が 1 件、`process.env.BANTOU_PAIR_UPDATE_PUBKEY` の出現が 0 件。
+  - center の test 全体（`npm test`）: 失敗（exit 1）。node の段は 4136 件中 pass 4058・fail 7・skip 71。bun の段は 11 pass・4 fail・3 errors。log は `.scratch/bpc-204-compose/center-test-all.log`。
+  - 変更の無い `65c74d23` で、失敗した file だけを流した結果: node は 75 件中 pass 68・fail 7、bun は 11 pass・4 fail・3 errors。失敗した test 名は変更の後と一致した（比べたのは失敗した file の範囲だけ）。失敗の内容は、権限の mode、`@agent-hand/bantou-protocol` が見つからない、macOS sandbox、bun の `node:sqlite`、SSE の待ちの時間切れ。原因は調べていない。
+- 未実施・未検証:
+  - `b11519ac` は `wt-204` にも PR #218 にも入っていない。`380542bc` も同じ。`wt-204` の未追跡の `packages/center/src/update-verify.ts` もそのまま。
+  - arm64 の build。`--arch all` の 1 回の出力での確認（指示 B）。commit `b11519ac` の clean な tree からの build のやり直し。
+  - Linux の実機での binary の実行、release の実物からの取得、正本の公開鍵に対応する鍵で署名した manifest の検証。test は fixture の URL と fixture の鍵だけ。
+  - `update-fetch.ts` の `LINUX_LATEST_URL`・`LINUX_DOWNLOAD_PREFIX` と `update_release.rs` の値の照合は、この追記の作業では読み直していない。
+  - center の test 全体の失敗（上の 7 件と bun の 4 fail・3 errors）の原因の調査と修正。
+  - 追記 5・追記 7 の「未実施・未検証」の残りの項目。Issue #204 の終了条件は未達。
+- 阻害要因: #202 の PR 217 が親へ統合されていない（指示 A により、それまで子 PR へ載せない）。
+- 再開の手順:
+  1. `mcp__agent-messenger__check_messages` で未読を読む。
+  2. `git -C .scratch/bpc-204-compose/wt2 log --oneline -3` で先頭が `b11519ac` である事を確かめる。無ければ `fetch-pubkey-204.patch` と `findupdate-204.patch` から戻す。
+  3. #202 が親へ統合されたかを `git -C wt-200-parent fetch origin` の後の `git log --oneline -5 origin/feat/update-center-server-200` で確かめる。
+  4. 統合された後: `wt-204` を親の先頭へ合わせ、`380542bc` と `b11519ac` の内容を `wt-204` へ載せる（未追跡の `update-verify.ts` との重なりを先に確かめる）。`tsc` と `test/update-*.test.ts`・`test/version.test.ts` を流し、`bun scripts/build-linux.ts --arch all` の 1 回の出力で manifest 1 件と両 arch の公開鍵の埋め込みを確かめてから push する。
+  5. 合成 worktree `wt`・`wt2` は、載せ終えたら `git worktree remove --force` で消す。
