@@ -1304,3 +1304,69 @@ Resume notes for the session developing bantou (compact / session switch).
 - 変更 file（この追記の分）: `docs/handoff.md` だけ。試験は流していない（docs だけの変更）。
 - 未実施・未検証: 上の追記の一覧から変わらない。
 - 再開の手順: 寄せる差分を足すなら、`remote-control.ts` の `conversationLaunch`（710 行目〜）が採る値と各 adapter の `buildLaunch` を読み、`packages/center/test/launch-options-parity.test.ts` と `launch-options-single-entry.test.ts` を先に流してから変える。
+
+## #204 Linux の center 更新（BP-C）
+
+### 追記: #202 の枝の手元 merge と検証の接続の不整合（2026-12-28 17 時台 JST。古い状態。下の「追記 2」が #204 の最新）
+
+- 対象 branch・worktree: `feat/center-update-linux-204`、`wt-204`（担当 BP-C）。PR は未提出。
+- 実施内容:
+  - `wt-204` で `bun install --frozen-lockfile` と `packages/protocol` の build（`bun run build`）を行った。どちらも git の対象外。
+  - `origin/feat/update-linux-artifacts-202`（#202）を手元で merge した（`ed3e4560`、`--no-ff`）。push はしていない。remote の `origin/feat/center-update-linux-204` は `d2b81c03` のまま。
+  - sam-http へ、下の不整合の直し方（案A・案B）の判断を依頼した。この追記の時点で返信は無い。
+- 確認できた事実:
+  - #202 とは `9eecaf80` で分岐。両方が触る file は 0 件で、merge は衝突なく終わった。
+  - merge 後の `node --import tsx --test --test-timeout=20000 test/update-signing.test.ts test/center-update.test.ts test/update-linux.test.ts`（`packages/center` で実行）は 33 件 pass、fail 0。
+  - `node --test linux/test/update-center-linux.test.mjs` は 7 件 pass（merge の前に実行。merge の後は流していない）。
+  - merge 後の `bunx tsc -p tsconfig.json --noEmit` は error 1 件: `src/update-verify.ts(8,40): error TS7016`（`../scripts/verify-updater.mjs` の型宣言が無い）。
+  - #202 の `packages/center/scripts/verify-updater.mjs` は CLI 専用（`process.argv` を読み、最後に `process.exit`）で export が無い。`src/update-verify.ts` が import する `verifyUpdaterSignature(pubkey, bytes, sig)` は存在しない。
+  - `src/update-verify.ts` を使う src・test は無い。`src/center-update.ts` の `request` option も、`update-linux.ts` を参照する所はコメントだけで、実際の接続は無い。
+- 変更 file（未 commit）:
+  - `packages/center/src/center-update.ts`（`CenterUpdateOptions.request` を足し、op の送り先を差し替えられるようにした。6 行追加・3 行削除）
+  - `packages/center/src/update-linux.ts`（新規）
+  - `packages/center/src/update-verify.ts`（新規）
+  - `packages/center/test/update-linux.test.ts`（新規、9 件）
+  - `docs/handoff.md`（この追記）
+- 未実施・未検証:
+  - typecheck は通っていない（上の 1 件）。
+  - `update-verify.ts` の動作（署名の検証、版の比較、artifact の突き合わせ）は test が無く未検証。
+  - `update-linux.ts` の handle を center の起動へつなぐ配線、実機の Linux での入れ替え、compile 済みの center に `.mjs` が同梱されるかの確認。
+  - 全件 test、PR の作成、review。
+- 阻害要因: `verify-updater.mjs` は #202 の write-set なので、直し方は sam の判断待ち。
+  - 案A: `verify-updater.mjs` に `verifyUpdaterSignature` を export し、CLI 部分は直接実行の時だけ動かす。型宣言（`.d.mts`）も要る。
+  - 案B: #204 側から node で CLI を子プロセスとして起こす。#202 の file は触らない。
+- 再開の手順:
+  1. `mcp__agent-messenger__check_messages` で sam-http の返信（案A か案B か）を読む。
+  2. `cd wt-204 && git status --short && git log --oneline -3` で、HEAD が `ed3e4560` で上の未 commit の file が残っている事を確かめる。
+  3. 決まった案で `update-verify.ts` と検証の接続を直し、`update-verify.ts` の test を足す。
+  4. `cd packages/center && bunx tsc -p tsconfig.json --noEmit` と、上の `node --import tsx --test ...` を流す。
+  5. 通ったら commit・push し、PR を出す。
+- 手元の merge を戻す時: `git reset --keep d2b81c03`（未 commit の変更は保たれる）。
+
+### 追記 2: merge を外し、署名の検証は合成 worktree で確認（2026-12-28、上の追記の後。この節が #204 の最新）
+
+- 上の追記からの訂正: PR は提出済み（draft PR #218、base `feat/update-center-server-200`、head `d2b81c03`）。`wt-204` の手元 merge `ed3e4560` は `git reset --keep d2b81c03` で外した。`wt-204` の HEAD は `d2b81c03`。
+- sam-http の指示（2026-12-28T07:56Z）: #202 側で「純粋な検証関数 + CLI の薄い wrapper」へ分ける。#204 は外部の node コマンドに頼らず import する。PR #218 に #202 の差分を混ぜない。手元だけ別の合成 worktree で両方の SHA を検証する。#202 が親へ merge された後に、通常の親 merge で取り込む。署名以外の既存 op の接続・rollback を先に進める。案A・案B の問いはこの指示で決着した。
+- 実施内容:
+  - `packages/center/src/update-verify.ts` の import を `../scripts/verify-updater.mjs` から `./update-signature.js`（#202 の file）へ向け直した。
+  - 合成 worktree `.scratch/bpc-204-compose/wt`（detached、`d2b81c03` に `origin/feat/update-linux-artifacts-202` を `--no-ff` で merge した `6a4e7af0`）を作り、`wt-204` の未 commit の 4 file を copy して検証した。枝は動かしておらず、push もしていない。
+- 確認できた事実（合成 worktree、`packages/center` で実行）:
+  - `bunx tsc -p tsconfig.json --noEmit` は error 0。
+  - `node --import tsx --test --test-timeout=20000 test/update-signing.test.ts test/center-update.test.ts test/update-linux.test.ts` は 36 件 pass、fail 0。
+  - `node --test linux/test/update-center-linux.test.mjs` は 7 件 pass。
+- 変更 file（`wt-204`、この追記の時点では未 commit）:
+  - `packages/center/src/center-update.ts`（`CenterUpdateOptions.request` の追加。6 行追加・3 行削除）
+  - `packages/center/src/update-linux.ts`（新規）
+  - `packages/center/test/update-linux.test.ts`（新規、9 件）
+  - `packages/center/src/update-verify.ts`（新規。#202 の `update-signature.ts` が無いと typecheck が通らないので、#202 が親へ入るまで commit しない）
+  - `docs/handoff.md`（この追記）
+- 未実施・未検証:
+  - `update-verify.ts` を直接呼ぶ test は無い（署名の検証・版の比較・artifact の突き合わせは未検証）。使い手も無い。
+  - `update-linux.ts` の handle を center の起動へつなぐ配線、Linux 実機、本物の supervisord（#203）との結合、macOS 既存経路の回帰の全体、全件 test、CI（この repo では Actions が無効）。
+  - Issue #204 の終了条件は未達。PR #218 の本文の `Closes #204` を外すかどうかは sam-http に確認中。
+- 再開の手順:
+  1. `mcp__agent-messenger__check_messages` で sam-http の指示を読む。
+  2. `cd wt-204 && git status --short && git log --oneline -3` で、HEAD と未 commit の file を確かめる。
+  3. `update-verify.ts` 以外（`center-update.ts`・`update-linux.ts`・`update-linux.test.ts`・`docs/handoff.md`）を commit・push し、PR #218 の本文の未実施の節を更新する。
+  4. #202 が親（`feat/update-center-server-200`）へ merge されたら、親を `wt-204` へ merge し、`update-verify.ts` と、その test を足して commit する。
+  5. 合成 worktree が要らなくなったら `git worktree remove --force .scratch/bpc-204-compose/wt` で消す。`wt-204` の `node_modules` と `packages/protocol/dist` は git の対象外。
