@@ -1,3 +1,8 @@
+<script lang="ts">
+/** The sessions whose 付け替え is going on now. Kept outside the component: closing the dialog and opening it again does not offer a second one. */
+const running = ref<string[]>([]);
+</script>
+
 <script setup lang="ts">
 // 付け替え (docs/design/project-repository.md 7): a project whose repository is a local git gets a new repository at a connection
 // (GitHub / Gitea), all its branches and tags are sent, and the project's repository becomes that one. The only direction; the
@@ -26,7 +31,7 @@ const isPrivate = ref(true);
 const block = computed(() => publishBlock({ target: target.value, repoName: repoName.value }));
 const confirming = ref(false);
 const confirmText = computed(() => (target.value ? publishConfirmLines({ target: target.value, repoName: repoName.value, private: isPrivate.value }) : null));
-const busy = ref(false);
+const busy = computed(() => running.value.includes(props.name));
 const error = ref<string | null>(null);
 const connectionsOpen = ref(false);
 
@@ -40,7 +45,8 @@ function start() {
 async function publish() {
   const t = target.value;
   if (busy.value || !t || block.value) return;
-  busy.value = true;
+  const session = props.name;
+  running.value = [...running.value, session];
   error.value = null;
   try {
     const name = repoName.value.trim();
@@ -51,14 +57,15 @@ async function publish() {
     error.value = repoErrorText(e);
     confirming.value = false;
   } finally {
-    busy.value = false;
+    running.value = running.value.filter((n) => n !== session);
   }
 }
 </script>
 
 <template>
   <div class="flex min-w-0 flex-col gap-2" data-testid="settings-publish" :data-open="open">
-    <div v-if="!open" class="flex min-w-0 flex-wrap items-center gap-2">
+    <p v-if="busy && !open" class="text-cork-muted text-xs" data-testid="settings-publish-running">付け替えている…（branch と tag を送るので、時間がかかる事がある）</p>
+    <div v-else-if="!open" class="flex min-w-0 flex-wrap items-center gap-2">
       <UButton size="xs" variant="soft" color="neutral" icon="i-lucide-cloud-upload" label="リモートへ付け替える" class="pointer-coarse:min-h-11" data-testid="settings-publish-open" @click="start" />
       <span class="text-cork-muted min-w-0 text-xs">GitHub・Gitea に新規のリポジトリを作って、このローカル git を送る</span>
     </div>
