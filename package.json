@@ -8,9 +8,9 @@
     "test:version-mix": "node scripts/version-mix/run.mjs"
   },
   "overrides": {
-    "@kuroco/contract": "https://raw.githubusercontent.com/unagents/kuroco/7a5d267d209e021dc9b4b38b11f63171d1f452e0/candidates/7fccc6f43a4b64ef4203150fb817a77bac085e92/kuroco-contract-0.1.0-rc.2.tgz"
+    "@kuroco/contract": "https://raw.githubusercontent.com/unagents/kuroco/1be6e01e6e778f3bae5efe755e200fd24f9bc80b/candidates/09bb9171f83c56467f3f363cc0bdf00e5c234b6e/kuroco-contract-0.1.0.tgz"
   },
   "resolutions": {
-    "@kuroco/contract": "https://raw.githubusercontent.com/unagents/kuroco/7a5d267d209e021dc9b4b38b11f63171d1f452e0/candidates/7fccc6f43a4b64ef4203150fb817a77bac085e92/kuroco-contract-0.1.0-rc.2.tgz"
+    "@kuroco/contract": "https://raw.githubusercontent.com/unagents/kuroco/1be6e01e6e778f3bae5efe755e200fd24f9bc80b/candidates/09bb9171f83c56467f3f363cc0bdf00e5c234b6e/kuroco-contract-0.1.0.tgz"
   }
 }

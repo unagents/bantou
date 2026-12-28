@@ -209,7 +209,7 @@ describe("本物の Kuroco（試験専用の別 instance・隔離 HTTPS）", () 
   const ledgerOf = (file: string): Record<string, { source: string; version: string; sha256: string }> =>
     (JSON.parse(readFileSync(file, "utf8")) as { agents: Record<string, { source: string; version: string; sha256: string }> }).agents;
 
-  it("反例（#91）: 1 回の loadAgent が 2 つの agent を登録しても返り値は無く、照会は models・defaultModel だけで由来・版・hash を出さない（台帳には在る）", async () => {
+  it("反例（#91）: 1 回の loadAgent が 2 つの agent を登録しても返り値は無く、照会は models・defaultModel・auth だけで由来・版・hash を出さない（台帳には在る）", async () => {
     const other = packWith("9.9.9", ["other"]);
     const pack = packWith("2.0.0", ["alpha", "beta"]);
     served.set("/g/other.tar.gz", other);
@@ -219,7 +219,15 @@ describe("本物の Kuroco（試験専用の別 instance・隔離 HTTPS）", () 
     const returned: unknown = await t.sdk.loadAgent(`${origin}/g/pack.tar.gz`, { sha256: shaOf(pack) });
     assert.equal(returned, undefined);
     assert.deepEqual(Object.keys(t.sdk.agents).sort(), ["alpha", "beta", "other"]);
-    for (const name of ["alpha", "beta", "other"]) assert.deepEqual(Object.keys(t.sdk.agents[name]!).sort(), ["defaultModel", "models"]);
+    for (const name of ["alpha", "beta", "other"]) {
+      const info = t.sdk.agents[name]!;
+      assert.deepEqual(Object.keys(info).sort(), ["auth", "defaultModel", "models"]);
+      // auth（0.1.0 で増えた口）は形だけ確かめる。由来・版・hash はここにも出ない
+      const auth = info.auth as { schema?: unknown; status?: unknown; authenticate?: unknown };
+      assert.ok("schema" in auth);
+      assert.equal(typeof auth.status, "function");
+      assert.equal(typeof auth.authenticate, "function");
+    }
     // 台帳の file には名前ごとの由来・版・hash が在る（公開の口には出ない）
     const ledger = ledgerOf(t.registry);
     for (const name of ["alpha", "beta"]) {
