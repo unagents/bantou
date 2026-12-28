@@ -25,6 +25,8 @@ const QUERY_FIELDS = [
   // 会話の表示（C1）
   "conversationPage", "pendingAsks",
   "sessionRequest", "sessionRequestArtifact", "tempChat",
+  // Kuroco の agent ごとの認証の照会（#143）
+  "kurocoAgentAuth",
 ];
 const MUTATION_FIELDS = [
   "createSession", "updateSession", "sleepSession", "wakeSession", "stopSession", "updateSessionSettings", "updateCenterSettings", "startSessionLogin", "submitSessionLoginCode", "submitAgentCredential",

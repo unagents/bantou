@@ -10,7 +10,8 @@ import { bootstrapPluginCatalog, type PluginCatalogHandle } from "./plugin-catal
 import { createPluginCatalogAdmin } from "./plugin-catalog-admin.js";
 import { startPluginUpdater, type PluginUpdater } from "./plugin-catalog-update.js";
 import { createCenterPluginDistribution, type CenterPluginDistribution } from "./plugin-catalog-distribution.js";
-import { createCenterKurocoPort } from "./kuroco-port.js";
+import { createCenterKurocoPort, type KurocoPort } from "./kuroco-port.js";
+import { readAgentAuth } from "./kuroco-auth.js";
 import { OFFICIAL_PLUGIN_DECLARATIONS } from "./official-plugin-declarations.js";
 import { catalogFor, selectionSourceOf } from "./agent-catalogs.js";
 import { settingsHasToken } from "./agent-home-switch.js";
@@ -253,8 +254,11 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   let pluginCatalog: PluginCatalogHandle | null = null;
   let pluginDistribution: CenterPluginDistribution | null = null;
   let pluginUpdater: PluginUpdater | null = null;
+  // Kuroco の口（配置と照会）。認証の照会（#143）も同じ口を見る
+  let kurocoPort: KurocoPort | null = null;
   try {
-    pluginDistribution = createCenterPluginDistribution({ kuroco: createCenterKurocoPort({ baseDir: stateDir }), allowedSources: () => (pluginCatalog?.store?.snapshot().plugins ?? []).map((p) => p.source.url), log });
+    kurocoPort = createCenterKurocoPort({ baseDir: stateDir });
+    pluginDistribution = createCenterPluginDistribution({ kuroco: kurocoPort, allowedSources: () => (pluginCatalog?.store?.snapshot().plugins ?? []).map((p) => p.source.url), log });
     pluginCatalog = bootstrapPluginCatalog({ file: join(stateDir, "agent-plugin-catalog.json"), declarations: OFFICIAL_PLUGIN_DECLARATIONS, prepare: (p) => pluginDistribution!.prepare(p), log });
     for (const p of pluginCatalog.store?.snapshot().plugins ?? []) if (p.enabled && !OFFICIAL_PLUGIN_DECLARATIONS.some((d) => d.pluginId === p.pluginId)) pluginDistribution.ensure(p);
     // 新しい安定版の定期の検知と採用（起動は待たない。公式も追加も enabled の全項目）
@@ -708,6 +712,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
         {
           config, supervisor, link, sessions, resession, remotes, remoteAgents, login, core, events, approvals,
           ...(pluginCatalog?.store ? { pluginCatalog: createPluginCatalogAdmin({ store: pluginCatalog.store, ...(pluginDistribution ? { adopt: (r) => pluginDistribution!.adopt(r), distribution: pluginDistribution } : {}), pendingFile: join(stateDir, "agent-plugin-pending.json"), retryBaseMs: 30_000, log, ...(pluginUpdater ? { updater: pluginUpdater } : {}), statuses: () => pluginCatalog!.statuses() }) } : {}),
+          ...(kurocoPort ? { kurocoAuth: (agentName: string) => readAgentAuth(kurocoPort!, agentName, { log }) } : {}),
           namedAgents, namedAgentSessions, agentHandover, agentLogin, agentAuth, agentCredential,
           catalogSync,
           ...(catalogSyncService ? { catalogSyncStatus: () => catalogSyncService.statuses() } : {}),
