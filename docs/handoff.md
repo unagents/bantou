@@ -2171,3 +2171,32 @@ Resume notes for the session developing bantou (compact / session switch).
 - 未実施・未検証: node の fetch での `redirect: "manual"` の挙動、実際の GitHub の release asset への取得、隔離環境での受入試験 8.7、linux-arm64 の検証、`packages/center` の test 全体の実行、recover を誰がいつ呼ぶかの決定。#204 は未達のままで、develop への merge と Close はしない（`sam-http` 2026-12-28T19:23Z の指示）。
 - この追記を含む 4 file を 1 つの commit にして同じ枝へ通常 push する。その成否はこの文書に書いていない（`git log origin/feat/center-update-linux-204 -n 2` と `git status --short` で確かめる）。
 - 再開手順: 1) `wt3` で `git status --short` が空で、HEAD が `origin/feat/center-update-linux-204` と同じ事を確かめる。違えば、上の 4 file だけが変更されている事を見てから commit し、`git push origin HEAD:refs/heads/feat/center-update-linux-204`（fast-forward のみ、force は使わない）。2) `sam-http` へ結果を報告し、返答を check_messages で読む。3) 指示が無い作業は始めない。
+
+#### #204 追記 34（2026-12-28T23:42Z、203 の隔離環境 `bpc-204-it2` での再試験。項目 9・10・11。この追記が最新。追記 33 の「隔離環境での受入試験 8.7 は未実施」は、下の 3 項目に限って古い）
+
+- 対象: host `proA1706`（192.168.1.203、x86_64）の `~/bpc-204-it2`（`src/COMMIT` は `0b9dba03`）。試験した script は `src/packages/center/linux/update-center-linux.sh`（sha256 `84436a354a65e02ba6a7a292e4fb5bda2da83b362d7bee2426bceed41d098a98`）。作業 dir は `w1`、監督は `bin/supervisord`（設定は `w1/sup/supervisord.conf`）。center は `sleep` するだけの試験用 script で、center の応答は見ていない。
+- 結果（どれも 203 の `evidence/<項目>/run.out` を読み取って確かめた）:
+  - 項目 9（`run-item09r3.sh`、23:35:53Z 開始）: `summary: ok=10 ng=0 eof_after=0`。途中で読めた 8 回は、verifying で TERM、`apply_exit=130`、`rolled_back`、旧 sha と一致、1 回 12〜13 秒だった。9・10 回目の行は個別には読んでおらず、summary で見た。
+  - 項目 11（`run-item10r2.sh` の前半、23:39:46Z 開始）: 11a（生きた pid、開始時刻の行が空の lock）は `recover_exit=3` で lock が残った。11b（死んだ pid の lock）と 11c（生きた pid だが開始時刻が違う lock）は `recover_exit=0` で lock が消えた。
+  - 項目 10a（同 script、stopping の段で KILL → recover）: `state_at_kill=stopping`、`apply_exit=137`、`left_in_group=0`、`recover_exit=0`、state は `failed`（message「更新が途中で止まっていた（stopping）。binary は変わっていない」）、`same_as_old=yes`。
+  - 項目 10b（同 script、verifying の段で KILL → recover）: `state_at_kill=verifying`、`apply_exit=137`、`target_is_new=yes`、`recover_exit=0`、state は `rolled_back`、`same_as_old=yes`。
+- やり直しの経緯: `run-item10r.sh`（23:38:41Z）は項目 11 の 3 件が上と同じ exit code だったが、10a で stopping を捕まえられず（`state_at_kill=failed`、`apply_exit=1`、KILL は送っていない）、10b を流さずに終わった。遅延用の包みを `w1/slow10` に作り直した `run-item10r2.sh` で通した（原因の詳細はセッション履歴に在り、この追記には転記していない）。`run-item09.sh`・`run-item09r.sh`・`run-item09r2.sh`・`run-item10.sh`・`run-item01b.sh` は `evidence` に `run.out` が無い。
+- 注意: `run-item10r2.sh` の 10b の最後の行「recover は ctl を呼ばない。…」は script に書いた固定の文で、今の recover（監督が応答すれば center を起こす）とは合っていない。10b の recover の直後に center がどの binary で動いていたかは、この行からは分からず、確かめていない。
+- 203 の最終状態（23:41:42Z に読み取り）: `state/version` は 0.1.2、target の sha は `78198cf74fab…`（旧）、lock 無し、`.prev` 無し、center は Running（pid 2733240、uptime 0:01:36）、17910 は待ち受け 1 件、試験 script の process は 0。center は 10b の後に起動し直されている（後始末の中身はセッション履歴に在る）。
+- 変更ファイル: `docs/handoff.md`（この追記のみ）。203 の `~/bpc-204-it2` には試験 script・`evidence`・`w1/new09r3`・`w1/new10r`・`w1/slow10` などを作った。削除はしていない。
+- 未実施・未検証: 実物の center binary（`build:linux` の成果物）での 1・7 と応答の確認、center の `check` → `start` を通す 2・3・4（size）・5・6・12、13 の arm64、`packages/center` の test 全体、recover を誰がいつ呼ぶかの決定、追記 33 の修正後の再レビュー結果（サブ実行 37179）の転記。項目 1・4〜8 の `bpc-204-it2` での結果はこの追記に書いていない（`evidence/item01`・`item04-05`・`item06`・`item07r`・`item08r` に在る）。#204 は未達のままで、develop への merge と Close はしない（`sam-http` 2026-12-28T19:23Z の指示）。
+- この追記は未 commit・未 push。
+- 再開手順: 1) `check_messages` で `sam-http` の返答を読む。2) `cd .scratch/bpc-204-compose/wt3 && git status --short` で `docs/handoff.md` だけが変更されている事を確かめる。3) 指示が出たら commit し、`git push origin HEAD:refs/heads/feat/center-update-linux-204`（fast-forward のみ、force は使わない）。4) 203 の状態は `ssh vagrant@192.168.1.203` で `~/bpc-204-it2/evidence` を読み取りで確かめる（読み取りは 10 秒の timeout を付ける）。5) 残りの項目は指示が出てから始める。
+
+#### #204 追記 35（2026-12-28、commit `0b9dba03` の修正後の再レビュー結果の転記。この追記が最新。追記 34 の「未実施: 再レビュー結果（サブ実行 37179）の転記」はこの追記で古い）
+
+- 対象: `0b9dba03`（`packages/center/src/update-fetch.ts` の `open()` を `redirect: "manual"` にして 1 hop ずつ追う変更、`packages/center/test/update-fetch.test.ts` の test 7 件、`docs/ops/update-contract.md` の 8.9 の選び方 5）。独立レビュー担当（サブ実行 37179、読み取りのみ）の最終確認。
+- 判定: 問題無し。blocker・major・minor はどれも無し。
+- レビュー担当が `git show` の hunk で見た事:
+  - 実装: 最初の URL が `https://` でなければ fetch しない。301・302・303・307・308 かつ location がある時だけ `new URL(to, at)` で解決し、protocol が `https:` でなければ次の fetch をせず失敗する。`hop >= 5` の redirect 応答では進まない（fetch は最大 6 回、redirect の追跡は 5 回）。timeout の AbortSignal は loop の外で 1 つ。200 以外は `res.body?.cancel()` の後に捨てる。この差分は body の上限・署名・sha256 の関数に手を入れていない（hunk `@@ -63,19 +63,36 @@`）。
+  - 退行: 見えない。200 は即 return、location の無い 200 以外は従来の message「更新の取得先の答えが HTTP <status>」、通信例外は「更新の取得先に通信できない」。
+  - test 7 件: assert は実装と矛盾しない（非 https の `http://`・`HTTP:`・`file:`・`data:` は fetch が最初の 1 回のみ、https の別 host は追う、上限は fetch 6 回で「redirect が多すぎる」、location の無い 302 は `HTTP 302`）（hunk `@@ -278,3 +278,73 @@`）。
+  - 契約文書: `docs/ops/update-contract.md:277` の 1 文は実装と一致する。
+- レビュー担当が読めなかった物・確かめていない物: worktree の file の直接 read は失敗し、行の特定は `git show` の hunk による。同 commit の `docs/handoff.md` の +19 行は未読。test は実行していない（通ったとは言えない）。実際の fetch が `redirect: "manual"` で 3xx と Location を返す事は mock では未確認（レビュー担当の推測）。
+- 変更ファイル: `docs/handoff.md`（追記 34 と、この追記）。未 commit・未 push。
+- 未実施・未検証と再開手順は追記 34 と同じ（この転記の 1 件だけが済んだ）。#204 は未達のままで、develop への merge と Close はしない。
