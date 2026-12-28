@@ -155,7 +155,7 @@ export function disconnectResultText(c: Pick<RepoConnection, "kind" | "label">, 
   const tail = r.message ? `\n${r.message}` : "";
   if (c.kind === "github") {
     return r.remoteToken === "none"
-      ? `${head}。同じ GitHub の利用者の接続が他に在るので、center の token は残した${tail}`
+      ? `${head}。同じ GitHub の利用者の接続が他に在るので、center の token は残した（GitHub の側の承認も残っている）${tail}`
       : `${head}。GitHub の側の承認は残っている${tail}`;
   }
   if (r.remoteToken === "deleted") return `${head}。Gitea の側の token も消した${tail}`;

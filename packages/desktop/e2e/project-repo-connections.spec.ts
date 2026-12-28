@@ -271,7 +271,17 @@ test("narrow (390px): the list and the GitHub flow fit the width", async ({ page
   expect(await fits("repo-connections")).toBe(true);
   await page.screenshot({ path: resolve(SHOT_DIR, "repo-connections-narrow.png"), fullPage: true });
   await section.getByTestId("repo-connection-h2").getByTestId("repo-connection-reauth").click();
-  await expect(page.getByTestId("repo-github")).toHaveAttribute("data-state", "waiting");
+  const gh = page.getByTestId("repo-github");
+  await expect(gh).toHaveAttribute("data-state", "waiting");
   expect(await fits("repo-github")).toBe(true);
   await page.screenshot({ path: resolve(SHOT_DIR, "repo-github-narrow.png"), fullPage: true });
+  // 接続し直す: authorized again = the user's connections are back (the center saves the token then); closing needs no org
+  await mock(page, (m) => {
+    m.githubFlow!.state = "authorized";
+    m.githubFlow!.login = "alice";
+    m.repoConnections = m.repoConnections!.map((c) => ({ ...c, state: "ok", reason: null }));
+  });
+  await expect(gh.getByTestId("repo-github-restored")).toBeVisible({ timeout: 15_000 });
+  await gh.getByTestId("repo-github-cancel").click();
+  await expect(section.getByTestId("repo-connection-h2").getByTestId("repo-connection-state")).toHaveText("接続済み");
 });

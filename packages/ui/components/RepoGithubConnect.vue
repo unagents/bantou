@@ -243,6 +243,7 @@ onBeforeUnmount(() => {
       </div>
     </template>
 
+    <p v-if="connection && state === 'authorized' && !lost" class="text-xs" data-testid="repo-github-restored">承認し直したので、この利用者の接続は元に戻った。このまま閉じてよい（org を足す時だけ、下から選ぶ）</p>
     <template v-if="candidates && !lost">
       <p v-if="!flow && login" class="text-cork-muted text-xs" data-testid="repo-github-login">GitHub の利用者 {{ login }} で見える org</p>
       <template v-if="flow">

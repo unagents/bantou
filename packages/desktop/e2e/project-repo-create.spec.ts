@@ -16,6 +16,7 @@ type M = {
   agentLoginSupported: boolean;
   namedAgents: Record<string, unknown>[] | null;
   centerAgents: Record<string, unknown>[];
+  pickedDirectory: string | null;
   repoConnections: Record<string, unknown>[] | null;
   repoRepos: Record<string, unknown>;
   createRepositories: { repository: unknown; path: unknown }[];
@@ -72,9 +73,21 @@ test("no connection: the folder field is gone, まだ用意しない is chosen a
   await expect(conns.getByTestId("repo-add-github")).toBeVisible();
   await expect(conns.getByTestId("repo-add-gitea")).toBeVisible();
   await expect(conns.getByTestId("repo-connections-empty")).toBeVisible();
+  // a Gitea is connected from there (the form over the connections over the create dialog)
+  await conns.getByTestId("repo-add-gitea").click();
+  const form = page.getByTestId("repo-gitea-form");
+  await form.getByTestId("repo-gitea-url").fill("https://gitea.example.com");
+  await form.getByTestId("repo-gitea-username").fill("alice");
+  await form.getByTestId("repo-gitea-password").fill("pw-e2e");
+  await form.getByTestId("repo-gitea-submit").click();
+  await expect(conns.getByTestId("repo-connection-gitea-alice")).toBeVisible();
   await conns.getByTestId("repo-connections-close").click();
   await expect(conns).toHaveCount(0);
   await expect(dlg.getByTestId("add-name")).toHaveValue("proj-1"); // what was typed is still there
+  // the create dialog has the new connection at once: the hint is gone, and its one owner is the destination
+  await expect(dlg.getByTestId("add-repo-none")).toHaveCount(0);
+  await expect(dlg.getByTestId("add-repo-target")).toContainText("Gitea alice@gitea.example.com / alice");
+  await expect(dlg.getByTestId("add-create")).toBeEnabled();
 
   await mode(page, "まだ用意しない").click();
   await dlg.getByTestId("add-create").click();
@@ -157,18 +170,22 @@ test("新規: the destination, the name (the session's until typed over), privat
   expect(sent.agents.at(-1)).toBe("a1"); // with a named agent the same choice goes along
 });
 
-test("a center before the repositories: the dialog is as it was (the folder field, no choice; session-path.spec.ts has the folder itself)", async ({ page }) => {
+test("a center before the repositories: the dialog is as it was (the folder field, no choice), and the folder is sent", async ({ page }) => {
   const dlg = await openAdd(page);
   await expect(dlg.getByTestId("add-folder")).toBeVisible();
   await expect(dlg.getByTestId("add-repo-mode")).toHaveCount(0);
   await dlg.getByTestId("add-name").fill("proj-old");
+  // the folder is still chosen here, and sent
+  await mock(page, (m) => void (m.pickedDirectory = "/Users/me/work/proj-old"));
+  await dlg.getByTestId("add-folder").click();
+  await expect(dlg.getByTestId("add-folder")).toHaveValue("/Users/me/work/proj-old");
   await dlg.getByTestId("add-create").click();
   await expect(dlg).toBeHidden();
-  expect(await mock(page, (m) => m.createRepositories)).toEqual([{ path: null }]);
+  expect(await mock(page, (m) => m.createRepositories)).toEqual([{ path: "/Users/me/work/proj-old" }]);
   // the project settings keep the folder field, and the center's settings have no 「リポジトリ」 tab
   await page.locator("[data-testid=session-settings-open][data-name=proj-old]").click();
   const gear = page.getByTestId("settings-dialog");
-  await expect(gear.getByTestId("settings-path")).toBeVisible();
+  await expect(gear.getByTestId("settings-path")).toHaveValue("/Users/me/work/proj-old");
   await expect(gear.getByTestId("settings-repository")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await page.getByTestId("open-center").click();
