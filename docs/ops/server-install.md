@@ -118,10 +118,18 @@ host 再起動後は OS が自動で起動し、server が peer 登録して cen
 - 待つ時間: 動いている worker を最大 `update.maxWaitMs`（既定 30 分）待つ。worker が無ければ見つけてすぐ替わる。
 - 動いている worker: 上限までに終わった worker の結果は普段どおり cap に返る。上限を越えた worker は止められ、その結果は cap に送られない。待ちの間に届いた launch・返事は `pending-jobs.json` に残り、新しい版の server が続きを流す。
 - 起こした直後・待ちから外す書き込みの前に server が落ちると、起動し直した時にその job が 1 回余分に走り得る（Claude も plugin の job も同じ条件。余分に走るのは最大 1 回で、結果の知らせは走った run ごとに 1 回＝最大 2 つ届く）。待ちの順（queue）は変えない。
-- 止めたい時: 自己更新を切る設定は無い（`update.spec` は `{version}` を含む必要があり、固定版は書けない）。`--version` で固定しても自己更新は動き、restart / host 再起動のたびに固定版で起動し直してから、また最新版へ上がる。公開を避けられない時は、cap が空の時間に公開するか、`update.maxWaitMs` を長くして worker が止められないようにする。
+- 止めたい時: 自己更新を切る設定は無い（`update.spec` は `{version}` を含む必要があり、固定版は書けない）。`--version` で固定しても自己更新は動き、上がった後の restart / host 再起動では採用済みの版（下記）で起動する。公開を避けられない時は、cap が空の時間に公開するか、`update.maxWaitMs` を長くして worker が止められないようにする。
 
-- 既定の `latest` なら、自己更新で上がった版が restart / host 再起動後も保たれる（`npx -y bantou@latest`）。
-- `--version` で固定した場合、自己更新で上がった版は **restart / host 再起動で一度固定版に戻る**（その後、次の確認でまた最新版へ上がる）。固定版自体を上げたい時は script を新しい `--version` 付きで再実行する（unit が変わり restart される。script が警告を出す）。固定は非推奨。
+#### 採用済みの版（`adopted.json`）
+
+server は、起動に成功した版を `adopted.json` に記録し、次の起動でその版を使う。unit の `npx` が指す版（`latest` でも `--version` の固定版でも）と記録の版が違う時は、記録の版で起動する。
+
+- 場所: `config.json` と同じ dir（`workspace` を別の dir にしていても、workspace には置かない）。中身は `{spec, version, at}` で、`spec` は `npx --package` に渡す固定の版（`update.spec` の `{version}` を置き換えた物。既定は `bantou@<版>`）。
+- 書かれる時: その版の server が ready になった後。記録が無い初回の起動、自己更新の成功、次期 supervisor への引き継ぎの成功の 3 つ。記録が在る時の通常の起動と、更新の失敗（前の版へ巻き戻した時）では書き換えない。
+- 起動の時: 起動入口は記録を読み、記録が無いか記録の版が自分と同じなら自分で起動する。違う版なら、その版を `npx` で取得して `--version` の答えが記録と合う事を確かめてから、その版で起動する（`server.log` に「採用済みの版で起動」と出る）。
+- 起動しない時: 記録が読めない・壊れている、記録の版を取得できない、取得物の版が記録と合わない。この時は別の版（`latest` や unit の版）では起動せず、理由を `server.log` に出して終了する。
+- 記録を外したい時: server を止めて `adopted.json` を消すと、次の起動は unit の `npx` が指す版で起動し、ready になったその版が新しい記録になる。
+- `--version` の固定: 自己更新で上がった版は restart / host 再起動後も保たれる（固定版へは戻らない）。固定は非推奨のまま。
 
 ### 多重起動 guard（host lock）
 
