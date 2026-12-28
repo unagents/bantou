@@ -54,6 +54,8 @@ export interface GraphqlServices {
   log: Logger;
   /** エージェントプラグイン管理（実行カタログ）。無ければ断る。 */
   pluginCatalog?: import("../plugin-catalog-admin.js").PluginCatalogAdmin;
+  /** Kuroco の agent ごとの認証の照会（#143。照会だけ）。無ければ断る。 */
+  kurocoAuth?: (agentName: string) => Promise<import("../kuroco-auth.js").AgentAuthView>;
   /** 名前つきの agent（agents.json）。無ければ namedAgents 系は断る。 */
   namedAgents?: NamedAgentStore;
   /** その agent を使う session の名前（削除の判定と一覧の数）。 */
