@@ -6,6 +6,7 @@
  * 出力: bantou-center-<app の版>-linux-<arch>、SHA256SUMS、manifest.json
  * 版は build-sidecar.ts と同じ契約: packages/desktop/package.json の版を BANTOU_PAIR_APP_VERSION、
  * packages/server/package.json の版を BANTOU_PAIR_SERVER_VERSION として `bun build --compile --env=BANTOU_PAIR_*` で埋め込む。
+ * 更新の公開鍵は packages/desktop/src-tauri/tauri.conf.json の plugins.updater.pubkey を BANTOU_PAIR_UPDATE_PUBKEY として同じ仕組みで埋め込む（docs/ops/update-contract.md 8.9）。
  * 手順と確かめ方: docs/ops/center-linux.md
  */
 import { execFileSync } from "node:child_process";
@@ -35,14 +36,33 @@ function versionOf(name: string): string {
   return pkg.version;
 }
 
+/**
+ * 更新の manifest の署名を検証する公開鍵。単一の正本は packages/desktop/src-tauri/tauri.conf.json の plugins.updater.pubkey（docs/ops/update-contract.md 8.9）。
+ * build の時にここから読んで埋め込む。写しを別の正本として持たない。
+ */
+function updatePubkeyOf(): string {
+  const conf = JSON.parse(readFileSync(join(packagesDir, "desktop", "src-tauri", "tauri.conf.json"), "utf8")) as { plugins?: { updater?: { pubkey?: unknown } } };
+  const pubkey = conf.plugins?.updater?.pubkey;
+  if (typeof pubkey !== "string" || pubkey.length > 4096 || !/^[A-Za-z0-9+/]+={0,2}$/.test(pubkey)) {
+    throw new Error("packages/desktop/src-tauri/tauri.conf.json の plugins.updater.pubkey が base64 の 1 行ではない");
+  }
+  return pubkey;
+}
+
 const text = (cmd: string, args: string[], cwd: string): string => execFileSync(cmd, args, { cwd, encoding: "utf8" }).trim();
 
 /**
  * 版が実際に埋め込まれた事を、出来た binary の中身で確かめる（binary は実行時に package.json を読めず、Linux の binary はこの Mac で動かせない）。
  * src/version.ts の `process.env.BANTOU_PAIR_APP_VERSION` が版の文字列に置き換わっている事、置き換わらない参照が残っていない事を見る。
  */
-function assertEmbedded(file: string, version: string): void {
+function assertEmbedded(file: string, version: string, pubkey: string): void {
   const buf = readFileSync(file);
+  if (!buf.includes(Buffer.from(`opts.envValue : "${pubkey}"`))) {
+    throw new Error(`${file}: 更新の公開鍵の埋め込みが見つからない（src/version.ts の参照か bun の出力の形が変わった）`);
+  }
+  if (buf.includes(Buffer.from("process.env.BANTOU_PAIR_UPDATE_PUBKEY"))) {
+    throw new Error(`${file}: 置き換わっていない process.env.BANTOU_PAIR_UPDATE_PUBKEY が残っている`);
+  }
   if (!buf.includes(Buffer.from(`opts.envValue : "${version}"`))) {
     throw new Error(`${file}: app の版 ${version} の埋め込みが見つからない（src/version.ts の参照か bun の出力の形が変わった）`);
   }
@@ -69,6 +89,7 @@ function main() {
   // manifest の version は X.Y.Z のみ（src/update-manifest.ts の読み手と同じ形）。suffix 付きの版では成果物を作らない。
   if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`packages/desktop/package.json の版 ${version} は X.Y.Z の形ではない（suffix 付きの版は正式な成果物にしない）`);
   const serverVersion = versionOf("server");
+  const pubkey = updatePubkeyOf();
   const bunVersion = text("bun", ["--version"], centerDir);
   const commit = text("git", ["rev-parse", "HEAD"], repoDir);
   const dirty = text("git", ["status", "--porcelain"], repoDir) !== "";
@@ -87,10 +108,10 @@ function main() {
     execFileSync(
       "bun",
       ["build", "--compile", join(centerDir, "src", "cli.ts"), "--target", bunTarget, "--env=BANTOU_PAIR_*", "--outfile", dest],
-      { cwd: centerDir, stdio: "inherit", env: { ...process.env, BANTOU_PAIR_SERVER_VERSION: serverVersion, BANTOU_PAIR_APP_VERSION: version } },
+      { cwd: centerDir, stdio: "inherit", env: { ...process.env, BANTOU_PAIR_SERVER_VERSION: serverVersion, BANTOU_PAIR_APP_VERSION: version, BANTOU_PAIR_UPDATE_PUBKEY: pubkey } },
     );
     chmodSync(dest, 0o755);
-    assertEmbedded(dest, version);
+    assertEmbedded(dest, version, pubkey);
     const buf = readFileSync(dest);
     files.push({ os: "linux", arch, filename: name, sha256: createHash("sha256").update(buf).digest("hex"), size: buf.length, bunTarget });
   }

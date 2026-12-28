@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
+import { createFetchUpdate } from "./update-fetch.js";
 
 /**
  * Linux で、更新の op（status・check・start）を受けるもの（docs/ops/update-contract.md 7.4・8.4）。
@@ -228,6 +229,11 @@ export interface LinuxUpdateWiring {
   appVersion: string;
   /** center の state dir（config の親）。 */
   centerStateDir: string;
+  /** 既に持っている trusted な公開鍵（build の時に埋め込んだ物）。無ければ release から取らない。 */
+  pubkey?: string | undefined;
+  /** process.arch。 */
+  arch?: string | undefined;
+  /** 渡せば、release から取る既定の代わりに使う（test 用）。 */
   findUpdate?: () => Promise<LinuxUpdateCandidate>;
   exists?: (path: string) => boolean;
   log?: (msg: string) => void;
@@ -250,12 +256,22 @@ export function linuxUpdateOptions(w: LinuxUpdateWiring): { request?: LinuxUpdat
   }
   const envDir = w.env.BANTOU_UPDATE_STATE_DIR;
   const stateDir = envDir && isAbsolute(envDir) ? envDir : join(w.centerStateDir, "center-update");
+  // 取得（契約 8.9）: 公開鍵・版・arch が揃った時だけ release から取る。揃わなければ findUpdate を渡さず、check は断られる（fail closed）。
+  let findUpdate = w.findUpdate;
+  let noFetch: string | null = null;
+  if (!findUpdate) {
+    if (!w.pubkey) noFetch = "公開鍵が埋め込まれていない";
+    else if (!isVersion(w.appVersion)) noFetch = `今の版が分からない（${w.appVersion}）`;
+    else if (w.arch !== "x64" && w.arch !== "arm64") noFetch = `対象でない arch（${w.arch ?? "不明"}）`;
+    else findUpdate = createFetchUpdate({ pubkey: w.pubkey, dir: join(stateDir, "download"), os: "linux", arch: w.arch, currentVersion: w.appVersion });
+  }
   const control = createLinuxUpdateControl({
     appVersion: w.appVersion,
     script,
     stateDir,
-    ...(w.findUpdate ? { findUpdate: w.findUpdate } : {}),
+    ...(findUpdate ? { findUpdate } : {}),
   });
   w.log?.(`center の更新: Linux の入れ替え役を使う（script ${script}、state ${stateDir}）`);
+  if (noFetch) w.log?.(`center の更新: release から取らない（${noFetch}）。更新の確認は使えない`);
   return { request: async (req) => ({ ...(await control.handle(req)) }) };
 }
