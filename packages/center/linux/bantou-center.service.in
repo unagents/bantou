@@ -1,0 +1,37 @@
+# bantou center（Linux、systemd の system unit）。packages/center/linux/center-linux.sh render が @...@ を埋める。
+# systemd は固定配置の Go 版 supervisord を起こし、supervisord が固定配置の center（--service）を監督する。
+# 手順と、各設定の理由: docs/ops/center-linux.md
+[Unit]
+Description=bantou center (supervisord + http service)
+# network-online は待たない（待ち受けは起動時の bind だけ。外への接続は center が自分で試し直す）
+After=network.target
+# supervisord 自身の異常終了が続く時は 5 分に 5 回で止める（止まった後は systemctl reset-failed と start）
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+# center のサービスモードは root を断る（終了 78）。supervisord も center も同じ非 root の user で動かす
+User=@USER@
+Group=@GROUP@
+WorkingDirectory=@HOME@
+# HOME と PATH は明示する。center は login shell に問い合わせない
+Environment=HOME=@HOME@
+Environment=PATH=@PATH@
+# -d を付けない（foreground）。center を起こし直すかは supervisord の config（exitcodes）が決める
+ExecStart=@BIN_DIR@/supervisord -c @SUPERVISOR_DIR@/supervisord.conf
+# supervisord 自身の異常終了だけ起こし直す
+Restart=on-failure
+RestartSec=5
+# 停止は supervisord だけに SIGTERM（supervisord が center を止める。上限は config の stopwaitsecs=20）。30 秒で残りを SIGKILL
+KillSignal=SIGTERM
+KillMode=mixed
+TimeoutStopSec=30
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=@UNIT@
+# supervisord は socket の mode を自分で設定しない。umask で実行 user だけに絞る（state・log も同じ）
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

@@ -39,13 +39,16 @@ unit は雛形（`packages/server/scripts/service/bantou-server.service.in`）�
 
 ## 3. Center の配置
 
-develop には Center の Linux 用の unit の雛形も installer も無い（7 章）。下は、今 host で動いている配置（5 章。HOME の下の `.local/opt/bantou-center` と `.local/state/bantou-center`）を、HOME だけ替えて写した形。installer を作る時に確定する。
+固定の実行 path に置く（#203）。版ごとの dir も `current` の symlink も作らない。systemd は固定配置の Go 版 supervisord を起こし、supervisord が固定配置の center を監督する。unit と supervisord の config の雛形、配置の script は `packages/center/linux/`、手順と各設定の理由は `docs/ops/center-linux.md`。実機には未配備で、今 host で動いている配置（5 章）とは違う。
 
 ```
+/opt/bantou/bin/               binary の固定の置き場（Server・Center の HOME の外）
+  supervisord                  Go 版 supervisord（ochinchina/supervisord v0.7.7。digest は center-linux.sh が持つ）
+  bantou-center
 /opt/bantou/center/            HOME = WorkingDirectory（750）
-  .local/opt/bantou-center/
-    releases/<版>/bantou-center
-    current -> releases/<版>
+  supervisor/                  700。場所は親（#200）と調整中
+    supervisord.conf           600
+    supervisord.sock           unix socket（実行 user だけ。TCP の管理 port は開けない）
   .local/state/bantou-center/  状態 dir（700）
     center.json                --config で渡す file。状態はこの file と同じ dir に置かれる
     center-logs/               logDir の既定（config と同じ dir の center-logs。packages/center/src/config.ts）
@@ -54,42 +57,41 @@ develop には Center の Linux 用の unit の雛形も installer も無い（7
   .local/bin/claude
 ```
 
-unit の例（system unit。値は設置時に埋める）:
+unit の要点（全文は `center-linux.sh render` の出力）:
 
 ```ini
-[Unit]
-Description=bantou center (http service)
-After=network.target
-StartLimitIntervalSec=300
-StartLimitBurst=5
-
 [Service]
-Type=simple
 User=bantou
 Group=bantou
 WorkingDirectory=/opt/bantou/center
 Environment=HOME=/opt/bantou/center
-Environment=CLAUDE_CONFIG_DIR=/opt/bantou/center/.claude
-Environment=PATH=/opt/bantou/center/.local/bin:/usr/local/bin:/usr/bin:/bin
-ExecStart=/opt/bantou/center/.local/opt/bantou-center/current/bantou-center --service --transport http --bind 0.0.0.0 --config /opt/bantou/center/.local/state/bantou-center/center.json
+ExecStart=/opt/bantou/bin/supervisord -c /opt/bantou/center/supervisor/supervisord.conf
 Restart=on-failure
-RestartSec=5
-RestartPreventExitStatus=2 73 78
-KillSignal=SIGTERM
 KillMode=mixed
-TimeoutStopSec=20
-StandardOutput=journal
-StandardError=journal
-SyslogIdentifier=bantou-center
+TimeoutStopSec=30
 UMask=0077
-
-[Install]
-WantedBy=multi-user.target
 ```
 
-- 今の unit との違いは `User=`・`Group=` の追加、path、`CLAUDE_CONFIG_DIR` の明示、`WantedBy`（user unit の `default.target` から `multi-user.target`）。
-- `CLAUDE_CONFIG_DIR` を書く理由: Center は `CLAUDE_CONFIG_DIR` が無い時 `~/.claude` を使う（`packages/center/src/agents/claude/named.ts`）。HOME の明示だけでも同じ場所になるが、Server と取り違えないよう unit に書く。
+supervisord の config の要点（全文は `center-linux.sh render-conf` の出力）:
+
+```ini
+[unix_http_server]
+file=/opt/bantou/center/supervisor/supervisord.sock
+
+[program:center]
+command=/opt/bantou/bin/bantou-center --service --transport http --bind 127.0.0.1 --config /opt/bantou/center/.local/state/bantou-center/center.json
+environment=HOME="/opt/bantou/center",PATH="..."
+autorestart=unexpected
+exitcodes=0,2,73,78
+startsecs=0
+stopwaitsecs=20
+```
+
+- center を起こし直すかは supervisord が決める（終了 0・2・73・78 は起こし直さない）。systemd が起こし直すのは supervisord 自身の異常終了だけ。
+- `--bind` の既定は `127.0.0.1`。外から受ける host では `render-conf --bind` で指定する。
 - `--config` は必ず明示する（既定は `~/.config/bantou/center.json`。`packages/center/src/args.ts`）。
+- 雛形は `CLAUDE_CONFIG_DIR` を書いていない。Center は `CLAUDE_CONFIG_DIR` が無い時 `~/.claude` を使う（`packages/center/src/agents/claude/named.ts`）ので、HOME の明示で `/opt/bantou/center/.claude` になる。Server と取り違えないよう明示するかは未決。
+- 更新の入口の program（#204）は config に入れていない。
 
 ## 4. 認証と依存（service ごとに持つ）
 
@@ -158,11 +160,11 @@ HOME と `.claude` を分けるので、次は Server と Center で別々に用
 | `packages/server/scripts/install-service.sh:53-54` | 既定の HOME が `/home/$USER_NAME`（macOS は `/Users/$USER_NAME`） | Linux の既定を `/opt/bantou/server` に。親 `/opt/bantou` を `bantou` の所有（`755`、非再帰）で作る |
 | `packages/server/scripts/install-service.sh:103` | 既存 user の HOME が違うと止まる | 旧 HOME からの移行（`usermod -d` と dir の移動）を案内するか、移行の mode を足す |
 | `packages/server/scripts/service/bantou-server.service.in` | `@HOME@` の置換だけ。path の変更は不要 | 実機に在る `EnvironmentFile`（oauth-token.env）を雛形か drop-in の手順に入れるかを決める |
-| Center の Linux 用 unit・installer | develop に無い。実機の unit の頭は `packages/center/linux/center-linux.sh` と `docs/ops/center-linux.md` を指すが、どちらも develop に無い | 3 章の形（system unit、`User=bantou`、`/opt/bantou/center`）で作る／develop へ入れる。今の物は人の HOME の user unit を作る |
+| Center の Linux 用 unit・installer | #203 の branch（`feat/center-supervisord-203`）に、3 章の形の雛形（`packages/center/linux/bantou-center.service.in`・`supervisord.conf.in`）と `center-linux.sh` が在る。develop には無い。実機は人の HOME の user unit のまま | branch を入れる。Linux の state 排他と build の入口（PR #142）は別に要る。systemd の動く隔離環境での試験と、実機の移行（`docs/ops/center-linux.md` 4 節）は未実施 |
 | `packages/center/src/args.ts:4` | `--config` の既定が `~/.config/bantou/center.json` | 変更不要（unit で明示）。サービスモードで `--config` の省略を断るかは検討 |
 | `packages/center/src/agents/claude/named.ts:15`、`agents/codex/adapter.ts:65` | `CLAUDE_CONFIG_DIR`・`CODEX_HOME` が無い時は HOME の下 | 変更不要（unit で明示）。 |
 | `packages/center/src/service-mode.ts` | HOME と PATH の明示だけ検査 | HOME が人の HOME でない事までは見ない。検査を足すかは検討 |
-| `packages/center/src/center-update.ts:13`、`packages/center-app/scripts/update-center.sh:40-41` | `~/.local/share/bantou/center-update/` | Mac の bantou-center.app 用。Linux の更新の手順（`releases/`・`current` の付け替え）は別に要る |
+| `packages/center/src/center-update.ts:13`、`packages/center-app/scripts/update-center.sh:40-41` | `~/.local/share/bantou/center-update/` | Mac の bantou-center.app 用。Linux の更新は固定 path の binary の置き換え（`center-linux.sh place --replace yes`。手順は `docs/ops/center-linux.md` 3 節）。更新の入口の program は #204 |
 | `install-service.sh`・unit の test | 旧既定を前提にした検査が在れば | 既定を変える時に一緒に直す |
 
 ## 8. 資料の旧 path の整理

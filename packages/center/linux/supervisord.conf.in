@@ -1,0 +1,30 @@
+; bantou center の監督（Go 版 supervisord。ochinchina/supervisord の固定版）。packages/center/linux/center-linux.sh render-conf が @...@ を埋める。
+; 手順と、各設定の理由: docs/ops/center-linux.md
+; inet_http_server は置かない（TCP の管理 port を開けない）。操作は unix socket だけ。
+
+[unix_http_server]
+file=@SUPERVISOR_DIR@/supervisord.sock
+
+[supervisord]
+logfile=/dev/stdout
+logfile_maxbytes=0
+identifier=@UNIT@
+
+[supervisorctl]
+serverurl=unix://@SUPERVISOR_DIR@/supervisord.sock
+
+[program:center]
+command=@BIN_DIR@/bantou-center --service --transport http --bind @BIND@ --config @CONFIG@
+directory=@HOME@
+environment=HOME="@HOME@",PATH="@PATH@"
+autostart=true
+; 0 と、center の恒久エラー（2 引数の誤り・73 port か state が使用中・78 設定や起動条件の誤り）は起こし直さない
+autorestart=unexpected
+exitcodes=0,2,73,78
+; 0 にしないと、起動から 1 秒以内の終了は exitcodes を見ずに起動失敗として数えられ、恒久エラーでも 3 回起こし直される
+startsecs=0
+stopsignal=TERM
+stopwaitsecs=20
+stdout_logfile=/dev/stdout
+stdout_logfile_maxbytes=0
+redirect_stderr=true
