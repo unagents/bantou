@@ -1421,3 +1421,15 @@ Resume notes for the session developing bantou (compact / session switch).
 - version-mix: 未達と記録する。203 では旧 Center `v0.1.121` の依存（`@jai-tools/agent-sdk`、`npm.pkg.github.com`）が既存の経路で取れなかった。Mac（node 22.22.3）では取れて流れ、base と head は件ごとに同じ（pass 2・fail 9）。受入の条件は外していない。
 - 未実施: smoke の 2 つ目の NG の扱い、その後の検査の完走、version-mix の Linux での完走、merge。
 - 再開の手順: sam の返事を読む。2 つ目の NG を直す指示が出たら、`expectedAgents` を今の能力の決まり（unit test の 2 件）に合わせる。
+
+### 追記: smoke の 2 つ目の検査の直しと、artifact smoke の完走（2026-12-29 04 時台 JST。上の追記より新しい。この節が最新）
+
+- 指示（sam-http の直接の message）: PR #236 の次の smoke も、既存の #160 の契約・unit test に期待の値を揃える最小の直しで進める。版つきの 15 ID・既定なしを仕様として照らす（今の値の追認や、検査を弱める事はしない）。base / head を同じ条件で流し、残りの smoke の通過・未達を記録する。version-mix は未達のまま。段 2〜4・merge・本番・Actions はしない。PR は通常の open のままでよい。
+- 実施（commit 35f4e66b）: `.github/smoke/server-artifact.mjs` の `expectedAgents` を、#160 の決まりを `models.json` に当てて作る形にした。決まり = claude は `claude-` で始まる id の行だけ（1 行も無ければ default を除いた行）、他の plugin は全部の行、`defaultModelId` は推奨が載せた行に在る時だけ（`packages/agent-bridge/src/plugins/claude/model-list.ts` の `claudeModelChoices`、`packages/server/server/worker/agents.ts` の `workerCapabilities`、unit test の `agents-claude-model-list.test.ts`・`agents-capabilities.test.ts`）。比べ方（JSON の完全一致）は変えていない。今の `models.json` では claude 15 件・既定なし、codex 1 件・既定 `gpt-5.4`。
+- 確かめ（203、node 22.22.0・bun 1.3.9。base は `ec270025` に smoke の直し 2 件を 203 の手元だけで当てた物、head は `35f4e66b`。専用の dir は終わりに消し、残った process は 0）:
+  - `bash .github/smoke/run.sh server`: base・head とも exit 0。`ok` 71 個・`NG` 0 個。`ok` の行は base と head で同じ（process の番号と時間を除いて差分 0）。中身・能力の通知 4 組・起動の依頼・停止と起こし直し・SIGTERM の時間・残った process まで流れた。
+  - 検査を弱めていない事の確かめ（head の成果物で、`docs/ops/ci.md` に在る 3 つ）: `--mutate drop-model` は「モデルの定義…無い=opus」で落ちる、`--mutate protocol-version` は「protocol.json の版…」で落ちる、`--mutate double-failure` は「起こし直した後に cap が受けた message は 2 本（3 本）」で落ちる。
+- version-mix: 未達のまま（上の追記のとおり）。
+- 段 1 の受入の今の状態: `check.sh server`（Linux・Mac、base / head）、center の該当 test（Mac）、artifact smoke（Linux、base / head）は通った。version-mix の Linux は未達。merge はしていない。
+- 未実施: version-mix の Linux での完走、独立の review の合格、merge、段 2〜4。
+- 再開の手順: PR #236 の comment への返事を読む。merge は、独立の review と段 1 の合格の後に、親（この担当）が行う。
