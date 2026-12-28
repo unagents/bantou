@@ -133,7 +133,7 @@ export function createRepoLayout(opts: RepoLayoutOptions = {}): RepoLayoutTools 
   };
 
   return {
-    // 版 1 の形: .bare が bare のリポジトリ、.git が `gitdir: ./.bare` の file、main/ が作業ツリー（.git の file を持ち、bare の側に登録が在る）
+    // 版 1 の形: .bare が bare のリポジトリ、.git が `gitdir: ./.bare` の file、main/ が作業ツリー（.git の file を持ち、bare の側に登録が在り、git として読める）
     exists: async (projectPath) => {
       const repo = join(projectPath, REPO_DIR);
       try {
@@ -143,7 +143,9 @@ export function createRepoLayout(opts: RepoLayoutOptions = {}): RepoLayoutTools 
         if ((await readFile(join(repo, ".git"), "utf8")).trim() !== GIT_FILE.trim()) return false;
         if (!(await stat(join(repo, MAIN_WORKTREE, ".git"))).isFile()) return false;
         if (!(await stat(join(repo, BARE_DIR, "worktrees", MAIN_WORKTREE))).isDirectory()) return false;
-        return (await git(repo, bare("rev-parse", "--is-bare-repository"))).trim() === "true";
+        if ((await git(repo, bare("rev-parse", "--is-bare-repository"))).trim() !== "true") return false;
+        // 繋ぎが切れた作業ツリー（置き場を手で移した後など）は版 1 の形と見ない
+        return (await git(join(repo, MAIN_WORKTREE), ["rev-parse", "--is-inside-work-tree"])).trim() === "true";
       } catch {
         return false;
       }

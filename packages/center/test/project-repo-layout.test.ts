@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createRepoLayout } from "../src/project-repo/layout.js";
 import { RepoError, type GitAuth } from "../src/project-repo/contract.js";
@@ -266,6 +266,29 @@ test("プロジェクトのパスが無い: failed で断る（git が無い、�
     await refuses(createRepoLayout().cloneInto(missing, auth), "failed");
     assert.equal(auth.disposed, 1);
     assert.equal(existsSync(missing), false);
+  } finally {
+    t.done();
+  }
+});
+
+test("exists: 繋ぎの切れた置き場（直さずに移した物）は版 1 の形と見ない。repairMoved で直すと見る（外に切った作業ツリーも読める）", async () => {
+  const t = fresh();
+  try {
+    const layout = createRepoLayout();
+    await layout.initLocal(t.project);
+    git(t.repo, ["worktree", "add", "--quiet", "-b", "sub", "sub"]);
+    const outside = join(t.root, "outside-wt");
+    git(t.repo, ["worktree", "add", "--quiet", "-b", "out", outside]);
+    assert.equal(await layout.hasRemote(t.project), false);
+    const moved = join(t.root, "moved");
+    renameSync(t.project, moved);
+    assert.equal(await layout.exists(moved), false);
+    await layout.repairMoved(moved, t.project);
+    assert.equal(await layout.exists(moved), true);
+    assert.equal(git(join(moved, "repo", "main"), ["status", "--porcelain"]), "");
+    assert.equal(git(join(moved, "repo", "sub"), ["rev-parse", "--abbrev-ref", "HEAD"]), "sub");
+    assert.equal(git(outside, ["rev-parse", "--abbrev-ref", "HEAD"]), "out");
+    assert.ok(!/prunable/.test(git(join(moved, "repo"), ["worktree", "list", "--porcelain"])));
   } finally {
     t.done();
   }

@@ -477,6 +477,23 @@ test("update（move）: 作業ツリーの繋ぎを直せなければ、移動�
   assert.ok(!/prunable/.test(git(join(old, "repo"), ["worktree", "list", "--porcelain"])));
 });
 
+test("update（move）: 繋ぎを直した後の段で失敗しても、移動を戻し、元の場所の作業ツリーが全部読める", async () => {
+  const { mgr } = setup({ renameRemoteSession: (o: string) => { if (o === "u4") throw new Error("付け替え失敗"); } });
+  await mgr.create({ name: "u4" });
+  const old = join(dir, "ws", "u4");
+  git(join(old, "repo"), ["worktree", "add", "--quiet", "-b", "sub", "sub"]);
+  const np = join(dir, "moved4");
+  await assert.rejects(mgr.update({ name: "u4", newName: "u5", path: np, move: true }), /session を更新できない（元に戻した）: 付け替え失敗/);
+  assert.equal(existsSync(np), false);
+  assert.equal(mgr.list().find((s) => s.name === "u4")?.path, old);
+  assert.equal(savedRecords().find((s) => s.name === "u4")?.path, old);
+  assert.equal(await createRepoLayout().exists(old), true);
+  assert.equal(git(join(old, "repo", "main"), ["status", "--porcelain"]), "");
+  assert.equal(git(join(old, "repo", "sub"), ["rev-parse", "--abbrev-ref", "HEAD"]), "sub");
+  const listed = git(join(old, "repo"), ["worktree", "list", "--porcelain"]);
+  assert.ok(!listed.includes(np) && !/prunable/.test(listed), listed);
+});
+
 test("create: git が使えなければ git_unavailable で断り、記録も repo/ も残さない", async () => {
   const { mgr } = setup({ repoLayout: createRepoLayout({ git: join(dir, "no-such-git") }) });
   await refuses(mgr.create({ name: "g1" }), "git_unavailable");
