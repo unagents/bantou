@@ -35,7 +35,8 @@ before(async () => {
   gitea = await startFakeGitea();
 });
 after(async () => {
-  await gitea.close();
+  // port を開けず before が落ちた時も、一時 dir は消す
+  await (gitea as FakeGitea | undefined)?.close();
   rmSync(root, { recursive: true, force: true });
 });
 
