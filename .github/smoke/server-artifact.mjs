@@ -206,7 +206,19 @@ await main(async () => {
 
   const expectedAgents = (which) => {
     const m = { claude: claudeModels, codex: codexModels };
-    return which.map((id) => ({ pluginId: id, models: m[id].models.map((x) => ({ modelId: x.id, label: x.label })), defaultModelId: m[id].recommendedModelId }));
+    // 能力に載せる行の決まり（#160。unit test: agents-claude-model-list.test.ts・agents-capabilities.test.ts）:
+    // claude は版つきの実 ID（`claude-` で始まる id）の行だけ。1 行も無ければ default を除いた行。他の plugin は全部の行。
+    // defaultModelId は、推奨が載せた行に在る時だけ。
+    const shown = (id) => {
+      if (id !== "claude") return m[id].models;
+      const versioned = m[id].models.filter((x) => x.id.startsWith("claude-"));
+      return versioned.length > 0 ? versioned : m[id].models.filter((x) => x.id !== "default");
+    };
+    return which.map((id) => {
+      const models = shown(id);
+      const rec = m[id].recommendedModelId;
+      return { pluginId: id, models: models.map((x) => ({ modelId: x.id, label: x.label })), ...(models.some((x) => x.id === rec) ? { defaultModelId: rec } : {}) };
+    });
   };
   const caps = async (srv, label) => {
     const c = peer(srv, `center-${label}`);
