@@ -29,7 +29,7 @@ import { findExecutable, isClaudeKind, resolveClaude, setClaudeCheck, claudeExec
 import { resolveSessionPath } from "./path-env.js";
 import { createCenterUpdate, workingSessionsOf } from "./center-update.js";
 import { centerName } from "./center-name.js";
-import { loadConfig, MIN_TOKEN_LEN } from "./config.js";
+import { loadConfig, loadConfigSync, MIN_TOKEN_LEN } from "./config.js";
 import { centerHostOf, coordinatorEntry, ensureCoordinatorState, startCoordinatorChild, type CoordinatorChild, type CoordinatorMcpState } from "./coordinator-mcp.js";
 import { SESSION_MCP_PATH, startHttpServer, type HttpHandle } from "./http.js";
 import { createConnectionsStore } from "./mcp-connections.js";
@@ -331,7 +331,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   const convHub = createConversationHub({ budget: convBudget, observe: (session, e) => agentAuth.observe(session, e as { kind: string; at: number; code?: string; result?: string }) });
   const approvals = await createApprovals(join(stateDir, "approvals.jsonl"), log);
   // プロジェクトのリポジトリの接続（#226。台帳は状態 dir の repo-connections.json）
-  const repo = createRepoService({ stateDir, log });
+  // GitHub App の設定（config の github）は使うたびに読み直す（読めない時は起動時の値）
+  const repo = createRepoService({ stateDir, log, github: { app: () => { try { return loadConfigSync(configPath).github; } catch { return config.github; } } } });
   let approvalNotifier: ReturnType<typeof createApprovalNotifier> | undefined;
   const activityTracker = createSessionActivityTracker();
   // resession は後で作る。確認の入力は、リセッション待ちの時は送らない（呼ばれるのは hook の時なので、その時には作られている）
