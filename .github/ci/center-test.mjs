@@ -1,5 +1,5 @@
 // center の test を流す（cwd は packages/center。check.sh が呼ぶ）。外す物が無ければ `npm test` そのもの。
-// 公開の Linux の runner で成り立たない test だけを、名前と理由を出して外す（一覧と流す場所は docs/ops/ci.md）。
+// macOS 以外で成り立たない test だけを、名前と理由を出して外す（一覧と流す場所は docs/ops/ci.md）。
 // 外す理由が無くなった時・外す test が見つからない時は、この script が落ちる（古い一覧のまま緑にしない）。
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
@@ -71,7 +71,7 @@ const results = [
   await run(process.execPath, [...base, ...kept.filter((f) => !SERIAL.test(f)).map(path)]),
   serial.length === 0 || (await run(process.execPath, [...base, "--test-concurrency=1", ...serial.map(path)])),
   await run("npm", ["run", "test:bun"]),
-  // 番人そのものの test（packages/center/scripts/test.mjs と同じ。公開の job でも流す。件数は check.sh の「# tests N」に数えられる）
+  // 番人そのものの test（packages/center/scripts/test.mjs と同じ。check.sh の center の組でも流す。件数は check.sh の「# tests N」に数えられる）
   await run(process.execPath, ["--test", join("..", "..", "scripts", "test-guard", "cli-guard.test.mjs")]),
 ];
 process.exit(results.every(Boolean) ? 0 : 1);

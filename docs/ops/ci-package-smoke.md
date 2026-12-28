@@ -1,23 +1,24 @@
-# 配布候補のスモーク（GitHub Actions、手動）
+# 配布候補のスモーク（手元で流す）
 
-配布する物を公開の標準 runner で build し、起動する所まで見る。workflow は `.github/workflows/package-smoke.yml`、流す中身は `.github/smoke/`（#16）。PR ごとの検証は `docs/ops/ci.md`。
+配布する物を手元で build し、起動する所まで見る。流す中身は `.github/smoke/`（#16）。PR ごとの検証は `docs/ops/ci.md`。GitHub Actions の workflow（`package-smoke.yml`）は #213 で廃止した。
 
-**公開・署名・配備はしない。** 成果物は runner の一時領域だけで使い、upload しない。
+**公開・署名・配備はしない。** 成果物は流した host の一時領域と checkout の中だけで使い、upload しない。
 
 ## 流し方
 
 ```bash
-gh workflow run package-smoke.yml -R unagents/bantou --ref <branch>
+bash .github/smoke/run.sh server
+bash .github/smoke/run.sh macos
 ```
 
-2 つの job は独立で、片方が落ちても、もう片方は最後まで走る。上限は各 30 分。
+2 つの組（server・macos）は独立で、別々に流す。
 
 ## 何を見るか
 
-| job | runner | 見る物 |
+| 組 | 流す所 | 見る物 |
 | --- | --- | --- |
-| linux-server | `ubuntu-24.04` | npm package `bantou` を `npm pack` し、repo の外の dir に install して起動する |
-| macos-apps | `macos-15`（標準の arm64） | 署名なしの Center の binary と Desktop（`bantou.app`）を build して起動する |
+| server | node 22 と bun 1.4.2 の在る host | npm package `bantou` を `npm pack` し、repo の外の dir に install して起動する |
+| macos | arm64 の Mac（Rust と Xcode の command line tools も要る） | 署名なしの Center の binary と Desktop（`bantou.app`）を build して起動する |
 
 どちらも、成果物に鍵・token・認証の file・非公開の SDK が入っていない事を先に調べる（`check-artifact.mjs`。見つけた場所と種類だけを出し、値は出さない）。
 
@@ -55,8 +56,8 @@ node --test .github/smoke/smoke.test.mjs   # 検査の script だけの確かめ
 - 要る物: node 22 系と bun 1.4.2。macos は Rust と Xcode の command line tools も要る。
 - `server` は commit 済みの中身を `$TMPDIR/bantou-smoke` に写して流す。
 - build の前に、自分の出力先（`$TMPDIR/bantou-smoke` の中、`dist-bin`、`src-tauri` の `binaries` と `target/release/bundle`）を消す。前の実行の成果物は見ない。
-- `macos` は今の checkout の中で build する。重いので、稼働中の center や app が在る Mac では流さず、Actions の結果を見る。
+- `macos` は今の checkout の中で build する。重いので、稼働中の center や app が在る Mac では流さない。流せない時は合格にせず、未検証として記録する。
 
 ## 戻し方
 
-`.github/workflows/package-smoke.yml` と `.github/smoke/` を消す PR を `develop` に入れる。製品の code は変えていないので、ほかに戻す物は無い。
+`.github/smoke/` を消す PR を `develop` に入れる。製品の code は変えていないので、ほかに戻す物は無い。

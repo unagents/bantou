@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 公開の検証の 1 job 分（.github/workflows/pr-checks.yml と手元で同じ物を流す。説明は docs/ops/ci.md）。
+# 検証の 1 job 分（手元で流す。GitHub Actions の workflow は #213 で廃止。説明は docs/ops/ci.md）。
 #   bash .github/ci/check.sh <center|server|contracts|screens> [prepare|typecheck|test|build|all]
 # 置き場: $BANTOU_CI_DIR（無ければ $RUNNER_TEMP か $TMPDIR の下の bantou-ci）/<job>。all（既定）は、自分で作った置き場だけを終わりに消す。
 set -euo pipefail
