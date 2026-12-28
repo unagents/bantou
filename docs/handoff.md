@@ -1304,3 +1304,216 @@ Resume notes for the session developing bantou (compact / session switch).
 - 変更 file（この追記の分）: `docs/handoff.md` だけ。試験は流していない（docs だけの変更）。
 - 未実施・未検証: 上の追記の一覧から変わらない。
 - 再開の手順: 寄せる差分を足すなら、`remote-control.ts` の `conversationLaunch`（710 行目〜）が採る値と各 adapter の `buildLaunch` を読み、`packages/center/test/launch-options-parity.test.ts` と `launch-options-single-entry.test.ts` を先に流してから変える。
+
+### 追記: #83 Center の kuroco の口を公式 SDK へ置き換え・PR #208 の review 対応（2026-12-26 JST。#83 についてはこの節が最新）
+
+- 対象 branch・worktree: `feat/83-center-official-kuroco`、`wt-bt-k-core2-83`（担当 jai-BT-K-CORE2）。draft PR #208（https://github.com/unagents/bantou/pull/208）。merge はしていない。
+- commit（基点 a0674ef4 の後ろ）: 540dcbe0（口の置き換え）、01348a25（試験を新しい口へ）、6f65b2af（review 対応 1〜3）、6c288152（real-kuroco 試験の書き換え）。6c288152 まで origin へ push 済み。この追記は、その後ろの docs だけの commit。
+- 実施内容（sam-http の review、2026-12-26 受領への対応）:
+  1. 登録名の推測を削除した。`plugin-catalog-distribution.ts` は、pluginId と同名の既登録 agent を採る事も、load の前後で増えた 1 件を採る事もしない。配置できても ready にせず、failed と理由（登録名を証明できない・#91）を出す。
+  2. 取得の origin 許可を戻した。`packages/agent-bridge/src/contract/source.ts` に `isAllowedSourceUrl` を置き、Center は `loadAgent` の前に成果物の URL を検証する。許すのは項目自身の配布元の origin だけ。#84 側はカタログ全項目の origin を許すので、Center の方が狭い（揃えるかは Sam の判断待ち）。
+  3. `plugin-catalog-admin.ts` で models を key→id・value→displayName・default へ明示変換した（読み手 `packages/ui/api/agent-plugin-util.ts` の `AgentPluginModels` の形に合わせた）。
+  4. #91 に「loadAgent が void で登録名・版・hash の対応を返さない」問題と最小案を記録した（issuecomment-8079977174）。#135 に「確実な名前対応未確定」を共有した（issuecomment-8079977556）。上流の変更は未承認。
+  5. `plugin-catalog-real-kuroco.test.ts` を、公式 SDK の公開の口で確かめられる範囲（4 件）へ書き換えた。
+- 確認できた事実:
+  - 固定候補 `@kuroco/runtime` 0.1.0-rc.2 の `loadAgent` は `Promise<void>`。台帳（`<baseDir>/.kuroco/agents.json`）は名前ごとに source・version・sha256 を持つが、`agents` が返すのは models と defaultModel だけ。
+  - `@kuroco/runtime` の入口が export するのは `kuroco` だけで、`createIsolatedSdkForTest` は入口に無い（package.json の exports は `.` だけ）。公開の口では取得に CA を渡せないので、自己署名 HTTPS で実配置まで通す試験は書けていない。
+- 変更 file（a0674ef4..6c288152）: `packages/center/src/kuroco-port.ts`・`plugin-catalog-distribution.ts`・`plugin-catalog-admin.ts`、`packages/center/test/fake-kuroco.ts`・`plugin-catalog-{distribution,update,admin,real-kuroco}.test.ts`、`packages/agent-bridge/src/contract/source.ts`、`packages/agent-bridge/test/contract/source-allowed.test.ts`。正確な一覧は `git diff --stat a0674ef4..HEAD` で確かめる。
+- 試験・検証（手元の macOS、各 1 回）:
+  - center の typecheck: 終了コード 0。
+  - center の `plugin-catalog-distribution`・`-update`・`-admin`・`-real-kuroco` の 4 file: 58 件 pass。
+  - agent-bridge: 25 件 pass・typecheck 通過（6f65b2af の commit 前の実行。流した file の範囲は記録していない）。
+- 未実施・未検証:
+  - 実 SDK での配置の成功経路（取得・展開・登録）。real-kuroco の 4 件は、台帳の読み取り・拒否・取得失敗だけ。
+  - ready になる項目が無いので、models の wire 変換の値を確かめる試験は無い。UI の実画面での互換も未確認（型の読み合わせだけ）。
+  - center・agent-bridge の全件試験。`remote-agent-lifecycle` の失敗（`packages/server/server/utils/bantou/catalog-prepare.ts` が `@agent-hand/bantou-agent-bridge/kuroco` から `buildKurocoOptions` を import できない）が基点 a0674ef4 でも出るかの比較。
+  - adopt・discover・設定の schema（#91 待ち）。
+- 残作業・阻害要因: #91（loadAgent の返り値で検証済み agent 名を返す案）が決まるまで、#83 は ready・models・設定の表示が成立しない。PR #208 は draft のまま review 待ち。
+- 再開の手順:
+  1. `gh pr view 208 -R unagents/bantou --json state,isDraft,headRefOid` で PR の状態と head を確かめる。
+  2. `git -C wt-bt-k-core2-83 status --short --branch` と `git -C wt-bt-k-core2-83 log --oneline -n 6` で local と origin が同じか確かめる。
+  3. `bun run --cwd wt-bt-k-core2-83/packages/center node --import tsx --test --test-timeout=60000 test/plugin-catalog-distribution.test.ts test/plugin-catalog-update.test.ts test/plugin-catalog-admin.test.ts test/plugin-catalog-real-kuroco.test.ts` を流してから変える。
+  4. #91 の結論が出たら、`plugin-catalog-distribution.ts` の「登録名を証明できない」の分岐を、返ってきた agent 名で ready にする形へ変え、models の変換値の試験を足す。
+
+### 追記 2: #83 source 許可の統一・実 SDK の隔離 HTTPS 試験・Development の連結（2026-12-26 JST。#83 についてはこの節が最新で、上の節の「origin 許可は項目自身だけ」「実 SDK の成功経路は書けていない」「58 件」は古い）
+
+- 対象 branch・worktree: `feat/83-center-official-kuroco`、`wt-bt-k-core2-83`。draft PR #208。merge はしていない。
+- commit: 上の節の後ろに 9bf5f401（上の節の追記）、7d4452f9（source 許可の統一と実 SDK 試験）。7d4452f9 まで origin へ push 済み。この追記は、その後ろの docs だけの commit。
+- 実施内容（sam-http の 2026-12-26T00:24:31Z の指示への対応）:
+  1. 取得を許す配布元を、#84 と同じ「カタログに登録された全項目の配布元の origin 一覧」に揃えた。`createCenterPluginDistribution` に `allowedSources` を足し、`daemon.ts` が store の全項目の `source.url` を渡す。`allowedSources` を渡さない呼び出しでは項目自身の配布元だけを許す。判定は共通 helper `isAllowedSourceUrl` のまま。認証・redirect は足していない。
+  2. `plugin-catalog-distribution.test.ts` に、別項目の origin は Kuroco に渡し、未知の origin と空の一覧は拒否する試験を足した。
+  3. `plugin-catalog-real-kuroco.test.ts` に、試験専用の別 instance（`createIsolatedSdkForTest`。package の exports に無いので `dist/src/sdk.js` を file の URL で読む）と自己署名の隔離 HTTPS の試験を 4 件足した（配置・登録、sha256 の不一致、許可外の origin の拒否、別項目の origin の許可）。公開本体は公式 singleton のまま。
+  4. GraphQL の `addCloseIssueReferences` で PR #208 と #83 を連結した。外す時は `removeCloseIssueReferences`。
+  5. PR #208 の本文を現状へ差し替えた。
+- 確認できた事実:
+  - 試験専用の別 instance では、archive は `<baseDir>/.kuroco/agents/<sha256>/` に配置され、台帳に登録され、`agents` に出る。それでも distribution は登録名を証明できないので failed にする（ready になる項目は無い）。
+  - PR #208 の `closingIssuesReferences` に #83、#83 の `closedByPullRequestsReferences` に #208 が出る（読み戻し）。#83 は OPEN、PR は draft。
+  - PR 本文の差し替えは読み戻しで確認した（head 7d4452f9 の時点）。
+- 変更 file（9bf5f401..7d4452f9）: `packages/center/src/daemon.ts`・`plugin-catalog-distribution.ts`、`packages/center/test/plugin-catalog-distribution.test.ts`・`plugin-catalog-real-kuroco.test.ts`。
+- 試験・検証（手元の macOS、各 1 回、commit 前の同じ内容）:
+  - center の typecheck: 終了コード 0。
+  - `plugin-catalog-real-kuroco.test.ts`: 8 件 pass・fail 0。
+  - `plugin-catalog-distribution`・`-update`・`-admin` の 3 file: 終了コード 0（dot 表示で流したので件数は数えていない）。
+- 未実施・未検証:
+  - 公開 singleton（本番と同じ instance）での配置の成功経路。成功経路を確かめたのは試験専用の別 instance だけ。
+  - models の wire 変換の値の試験、UI の実画面での互換。
+  - center・agent-bridge の全件試験。agent-bridge は 6f65b2af の commit 前の実行以降、再実行していない。`remote-agent-lifecycle` の失敗の基点 a0674ef4 との比較。
+  - adopt・discover・設定の schema（#91 待ち）。
+- 残作業・阻害要因:
+  - #91 が決まるまで ready・models・設定の表示は成立しない。PR #208 は最終完成ではなく draft のまま。
+  - 最小案（loadAgent の返り値で登録した agent の name・version・sha256 を返す案、版ごとに URL が変わる時の source identity と版指定の案）は 2026-12-26 に sam-http へ報告した（pull 配信、送信成功を確認。返信は未着）。#91 へ comment として追記するかは Sam の判断待ちで、#91 には投稿していない。現行 SDK が同名・別 source の登録をどう扱うかは未確認。上流の実装はしていない。
+- 再開の手順:
+  1. `gh pr view 208 -R unagents/bantou --json state,isDraft,headRefOid,closingIssuesReferences` で PR の状態・head・連結を確かめる。
+  2. `git -C wt-bt-k-core2-83 status --short --branch` と `git -C wt-bt-k-core2-83 log --oneline -n 6` で local と origin が同じか確かめる。
+  3. 上の節の再開の手順 3 の 4 file の試験を流してから変える。
+  4. sam-http の返信（最小案の扱い、#91 への追記の要否）を `check_messages` で確かめ、指示された範囲だけ進める。
+
+### 追記 3: #91 への提案の追記・#135/#85 への契約引渡し・停止（2026-12-26 JST。#83 についてはこの節が最新で、上の節の「#91 には投稿していない」「同名・別 source の扱いは未確認」「返信は未着」は古い）
+
+- 対象 branch・worktree: `feat/83-center-official-kuroco`、`wt-bt-k-core2-83`。draft PR #208。merge はしていない。
+- commit: 上の節の後ろに 00b6caa0（追記 2）。この追記は、その後ろの docs だけの commit。コードの変更は 7d4452f9 が最後。
+- 受けた指示（sam-http、2026-12-26T00:32:23Z）: #91 の最小案 2 は提案として追記可。上流改修は本人へ承認を確認中で、着手しない。PR #208 は draft、#135・#85 へ契約を引き渡し、docs のみ commit して停止。
+- 実施内容:
+  1. #91 に、版ごとに URL が変わる時の source identity・版指定を「提案（未承認）」として追記した（issuecomment-8080243095）。任意文字列の sourceId（案 A）はなりすましの余地があるので単独では採らず、信頼済みの台帳の配布元 URL に archive の URL を束縛する案 C を基本に、公式 repo の URL の正規化（案 B）の併用を検討、という比較を書いた。版の期待値・hash・登録結果の返却は、既存の loadAgent の中の変更として書いた。
+  2. #135（issuecomment-8080243535）と #85（issuecomment-8080244133）に、確定した契約と未確定・未検証を分けて引き渡した。
+- 確認できた事実（固定候補 `@kuroco/runtime` 0.1.0-rc.2 の `dist/src/sdk.js` の読み。行番号は dist のもの）:
+  - 台帳の source は loadAgent に渡した URL の href（354 行）。
+  - 同名の agent が別の source で登録済みなら `agent_name_taken` で拒否する（398〜401 行）。
+  - 同じ source の再 load は更新で、新しい asset に無い agent は台帳から外す（403〜406 行）。
+  - 配置先は digest ごと（386 行）で、前の版の file は残る。`removeAgent` も file を消さない。
+- 変更 file: `docs/handoff.md` だけ。
+- 試験・検証: この節の作業では試験を流していない（コードの変更なし）。直近の結果は追記 2 のまま。
+- 未実施・未検証: 追記 2 の一覧のまま。加えて、版ごとに URL を変えた更新は #83 の試験では流していない（上はコードの読み。sam-http によれば #84 の実 SDK 試験で同 URL の版更新と別 URL の拒否は実証済みだが、こちらでは確かめていない）。案 C の path の範囲、案 B の正規化規則の具体形は未定。
+- 残作業・阻害要因: 上流（Kuroco）の改修は本人の承認待ちで未着手。承認と #91 の結論が出るまで、#83 は全項目が ready にならず最終完成ではない。PR #208 は draft のまま。作業は指示により停止中。
+- 再開の手順:
+  1. `check_messages` で sam-http の指示（上流改修の承認の結果、#91 の結論）を確かめる。指示が無ければ進めない。
+  2. `gh pr view 208 -R unagents/bantou --json state,isDraft,headRefOid,closingIssuesReferences` と `git -C wt-bt-k-core2-83 status --short --branch` で PR と local の状態を確かめる。
+  3. 追記 1 の再開の手順 3 の 4 file の試験を流してから変える。
+  4. loadAgent が登録結果を返す版が固定候補になったら、`plugin-catalog-distribution.ts` の「登録名を証明できない」の分岐を、返ってきた agent 名で ready にする形へ変え、models の変換値の試験を足す。
+
+### 追記 4: #83 Kuroco に登録済みの全 agent（実名とモデル）を一覧に出す `registeredAgents`（2026-12-27 JST。#83 についてはこの節が最新で、追記 3 の「作業は指示により停止中」「コードの変更は 7d4452f9 が最後」は古い）
+
+- 対象 branch・worktree: `feat/83-center-official-kuroco`、`wt-bt-k-core2-83`。draft PR #208。merge はしていない。
+- commit: HEAD は 46c22cce（実 SDK の試験の追加）。この節のコードの変更（12 file）と、この追記は、46c22cce の次の commit にまとめる（sam-http が 2026-12-26T15:50:03Z に draft PR #208 への通常の commit・push を許可）。その commit は d23d0172（`46c22cce..d23d0172` で push 済み。push の出力と `git status --short --branch` で確認）。この追記の文言の直しは、その次の文書だけの commit に入る。
+- 実施内容:
+  1. 乗せ先を読み取りで比べた。`agents`（`AgentInfo`）は共有 UI の種類選択（`fetchAgents`・`fetchKindModels`）が直接使い、`remoteAgentServers` は Server の能力通知なので、どちらも採らなかった。既存の `agentPluginCatalog` に全体の一覧として足した。
+  2. Center: `CenterPluginDistribution.registeredAgents()` が Kuroco の `agents` を名前順で返す（`[{ agentName, models, defaultModel }]`。models・defaultModel は `kuroco-port.ts` の `AgentInfo` のまま）。`PluginCatalogView.registeredAgents`（`[{ agentName, models: [{ id, label }], defaultModelId }]`、照会の口が無い時は null）を足し、GraphQL の `AgentPluginCatalog.registeredAgents: [AgentPluginRegisteredAgent!]` に出した（最初は無型の `JSON` と `{ id, displayName, default }` で書いたが、下の 5 で型つきへ直した。古い形は残っていない）。項目ごとの `models` は null のまま（配布物と登録名を結べない。#91）。
+  3. center-client・UI: 既存の `FIELDS` には足さず、別 query `AGENT_PLUGIN_REGISTERED_AGENTS_QUERY` で読む（古い Center でこの読みだけが落ち、一覧は落ちない形）。`AgentPluginsSection.vue` に「登録済みのエージェント」の節（`data-testid="agent-plugin-registered"`）を足した。
+  4. jai-203-sam-3（#135 / PR #207 担当）から、#83 が登録 agent の列挙、または session の agent/model から Kuroco の登録名・model key を選ぶ処理を実装しているかの問い合わせを受けた（2026-12-26T15:47:46Z）。回答の内容: 列挙は上の `registeredAgents()`（未 commit）、選ぶ処理は実装も予定もしていない、daemon.ts と createSessionManager は触っていない。返信は送信済み（pull 配信。送信の応答で確認）。相手の開封・返事は未確認。sam-http へも進捗を報告し、commit・push の可否を問い合わせた。
+  5. sam-http の返事（2026-12-26T15:50:03Z）: draft PR #208 への通常の commit・push は可。無型 JSON を新契約にする事は未承認で、既存の GraphQL の model 型の再利用を検討する。`registeredAgents` の field・別 query・UI の節が既存の agents・namedAgents・model 一覧の経路より必要な根拠を Issue #91 に明記する。独立した UI を増やす事自体をゴールにしない。B/C へ実型と SHA を渡す。draft 維持、merge なし、実 API・実鍵なし。これを受けて、GraphQL に `type AgentPluginRegisteredAgent { agentName: String!, models: [AgentModel!]!, defaultModelId: String }` を足し、models は既存の `AgentModel { id, label }` を再利用した（id = Kuroco の model key、label = 表示名、defaultModelId = Kuroco の既定の model key）。Center の view、center-client、UI（docs・util・節・試験）を同じ形に直した。
+- 変更 file（未 commit）: `packages/center/src/plugin-catalog-distribution.ts`・`plugin-catalog-admin.ts`・`graphql/schema-types.ts`、`packages/center/test/plugin-catalog-distribution.test.ts`・`plugin-catalog-real-kuroco.test.ts`、`packages/center-client/src/agent-plugins.ts`、`packages/ui/api/agent-plugin-docs.ts`・`agent-plugin-util.ts`・`agent-plugins.ts`、`packages/ui/components/AgentPluginsSection.vue`、`packages/ui/composables/agentPlugins.ts`、`packages/ui/test/agent-plugins.test.ts`、と、この `docs/handoff.md`。
+- 試験・検証（この Mac）:
+  - Center の型検査（`bun run --cwd packages/center typecheck`）: 終了コード 0。
+  - Center の試験 3 file（`bun run --cwd packages/center node --import tsx --test --test-timeout=60000 test/plugin-catalog-distribution.test.ts test/plugin-catalog-admin.test.ts test/plugin-catalog-real-kuroco.test.ts`）: 54 件 pass、fail 0。
+  - `test/graphql.test.ts`（同じ起動方法）: 10 件 pass、fail 0。
+  - center-client の型検査: 終了コード 0。
+  - UI の `test/agent-plugins.test.ts`: 18 件 pass、2 件 fail。この 2 件は差分の無い `wt-bt-k-a-develop` でも同じ行で落ちた（この差分が原因ではない、という判断の根拠はその照合だけ。原因は調べていない）。
+  - 試験の起動で `bun --cwd=... x tsx --test <3 file>` は file を 1 つの引数と解釈して「Could not find」で落ちる。上の `node --import tsx --test` の形で流す。
+  - web の型検査（`bun run --cwd packages/web typecheck`。`nuxt prepare && tsc --noEmit && nuxt typecheck`）: 終了コード 0（Duplicated imports の WARN のみ）。
+  - UI 単体の型検査: 実行できていない。`packages/ui/package.json` に `typecheck` スクリプトが無い（`Script not found`）。
+  - 型つきへ直した後の流し直し（上の 54 件・10 件は直す前の結果）: Center の型検査は終了コード 0。Center の試験 4 file（上の 3 file と `test/graphql.test.ts`）は 64 件 pass、fail 0。center-client の型検査は終了コード 0。web の型検査は終了コード 0。UI の `test/agent-plugins.test.ts` は 18 件 pass、2 件 fail（87 行目と 198 行目。直す前と同じ 2 件）。既存の一覧表示の試験（list・operations の残り・row details など）は pass のまま。
+- 未実施・未検証: UI 単体の型検査（スクリプトが無い）、web の e2e、Center・UI の試験全体の流し直し、desktop での画面の目視、commit・push、CI。`packages/web/e2e/stack.ts` の偽の Center は `registeredAgents` を返さないので、e2e ではこの節は出ないはず（読みだけで、流して確かめていない）。追記 2・3 の未実施の一覧もそのまま残る。
+- 残作業・阻害要因: #91 の結論と上流（Kuroco）の改修が出るまで、項目ごとの models・設定は出せず、#83 は最終完成ではない。PR #208 は draft のまま。commit・push は sam-http が許可済み（上の 5）。Issue #91 への根拠の明記は済み（https://github.com/unagents/bantou/issues/91#issuecomment-8097099845）。B（#135 担当の jai-203-sam-3）へは実型と SHA d23d0172 を送信済み（pull 配信。開封・返事は未確認）。C（#84 担当）は宛先を特定できず未連絡で、sam-http へ中継を頼む。sam-http への終了報告は送信済み（文書だけの commit 303237b0 を push した後）。その後の往復（2026-12-26T15:54Z〜15:56Z）: (a) jai-203-sam-3 から、#135 は `registeredAgents()` の Center 内の型（agentName・models の key/value・defaultModel）で足り、view・GraphQL の型（id・label）は使わない、追加で頼みたい型・口は今のところ無い、との返事。確認 2 つへ回答済み: 46c22cce から 303237b0 まで `kuroco-port.ts`・`daemon.ts`・`sessions.ts` に差分は無く、`createCenterKurocoPort` は `kuroco.configure(o.baseDir)` を呼ぶまま（agent-bridge の `startKurocoAgent` が同じ登録状態を見るかは流して確かめていない）。PR #208 が base へ入る時期は #83 側では決められず sam-http の判断待ち。(b) sam-http から、既存の `AgentModel` の再利用は妥当、C は #84/#85 担当の jai-203-sam-2（uzdb86qg）、新規追加は Sam の実 diff レビューまで保全、との指示。(c) C へ実型・SHA と、配布物（`plugins`）と登録一覧（`registeredAgents`）の区別を送信済み（pull 配信。開封・返事は未確認）。この (a)〜(c) の記述は 303237b0 より後の追記で、**未 commit・未 push**（保全の指示のため、作業 tree の `docs/handoff.md` だけに差分がある）。この文より前の「C は宛先を特定できず未連絡」は古い。(d) 2026-12-26T15:59Z、jai-203-sam-3 から #135 の型の連絡: `sessions.create` に `kuroco?: { agent: string; modelKey?: string }` を足す案で、照らす先は `registeredAgents()` の戻り値、純関数の引数の型は `{ agentName: string; models: readonly { key: string; value: unknown }[]; defaultModel: string }[]`（補正コメント https://github.com/unagents/bantou/issues/135#issuecomment-8097201303 ）。回答を送信済み: 宣言 `PreparedAgent`（`plugin-catalog-distribution.ts:13`）と食い違いは無い、変える予定は無い、変える時は先に連絡する。`defaultModel` が実行時に空・未定義になり得るかは確かめていない（view 側は `?? null` で受けている）。(d) も **未 commit・未 push**。(e) 2026-12-26T16:19Z、jai-203-sam-3 から #135 / PR #207 の head 通知（返信は不要との事で、返信していない）: branch `feat/center-kuroco-sdk-call-135` の head は 8e613c22（draft、base は `feat/kuroco-fixed-sdk-81`）。公開 I/F の追加は session 作成の選択欄 `kuroco?: { agent; modelKey? }` だけで、新規 `packages/center/src/kuroco-selection.ts` の `kurocoChoiceFrom(registered)` は登録一覧を引数で受ける。`registeredAgents()` への接続はしておらず、PR #208 の合流後に行うとの事。#83 と重なる file は `packages/center/src/graphql/schema-types.ts`（先方は `input KurocoSelectionInput` の追加 6 行）で、合流時に競合し得る。先方の報告では、先方の branch の typecheck は編集前後とも exit 2・32 行（`kuroco-port.ts` 26 件、`plugin-catalog-distribution.ts` 6 件、原因は未確認）。この worktree の Center の型検査は終了コード 0 だったので結果が食い違うが、こちらでは原因を調べていない（先方の branch を読んでも流してもいない）。検証記録は https://github.com/unagents/bantou/pull/207#issuecomment-8097598248 。(e) も **未 commit・未 push**。PR #208 の CI は `gh pr checks 208` が `no checks reported` を返し、check は報告されていない。#135 が `registeredAgents()` を呼ぶなら、先に commit・push が要る。
+- 再開の手順:
+  1. `check_messages` で sam-http と jai-203-sam-3 の返事を確かめる。
+  2. `git -C wt-bt-k-core2-83 status --short --branch` と `git -C wt-bt-k-core2-83 diff --stat` で、上の 12 file と `docs/handoff.md` の差分が残っている事を確かめる。
+  3. 上の試験 3 file と `test/graphql.test.ts`、`bun test test/agent-plugins.test.ts`（`packages/ui`）を流し直す。
+  4. web の e2e を流す（web の型検査は通過済み。差分を変えたら流し直す）。e2e で節を確かめるなら `stack.ts` の偽の応答に `registeredAgents` を足す。
+  5. commit・push は d23d0172 で済み。以降は sam-http のレビュー結果と Issue #91 のコメントへの返事に従う（既存の経路で足りるという判断なら field・別 query・節を外す）。C（#84 担当）の宛先が分かれば実型と SHA を送る。`gh pr checks 208 --repo unagents/bantou` で CI を見る。
+
+### 追記 5: PR #208 本文の現行契約への更新・公開 singleton での実経路の隔離実証・#91 へのまとめ（2026-12-27 JST。#83 についてはこの節が最新で、追記 2 の「公開 singleton での配置の成功経路は未検証」「ready になる項目は無い」、追記 4 の再開の手順は古い）
+
+- 対象 branch・worktree: `feat/83-center-official-kuroco`、`wt-bt-k-core2-83`。draft PR #208（base `feat/kuroco-fixed-sdk-81`、head 303237b0）。merge はしていない。
+- commit: この節の作業ではコードも文書も commit・push していない。HEAD は 303237b0 のまま。`docs/handoff.md` の差分（追記 4 の (a)〜(e) とこの追記 5）は **未 commit・未 push**。
+- 受けた指示（sam-http、2026-12-26T16:20:43Z）: PR #208 の本文を現在の契約へ更新する。公式 SDK の公開 singleton での load → agents → createAgent（合成モデル）の実経路と同一基点の対照、`adopt/discover/settings` を未対応で止める理由と必要最小仕様を #91 にまとめる。未達を #83 の終了扱いにしない。PR #207 と合成した型検査・選択経路の実証は隔離でのみ。追加の UI 機能は不要。区切りと見込みを報告。
+- 実施内容:
+  1. head 303237b0 で Center の試験 4 file（`plugin-catalog-distribution`・`plugin-catalog-admin`・`plugin-catalog-real-kuroco`・`graphql`）を流し直した。
+  2. 隔離の実証の試験を追跡外に書いて流した（`packages/center/.tmp-proof-83/proof.test.ts`。127.0.0.1 の自己署名 HTTPS、証明書は `NODE_EXTRA_CA_CERTS` で渡す。合成モデルは同梱の `@kuroco/contract` の `defineModel` で作る）。
+  3. PR #208 の本文を置き換えた。先頭の `Closes #83` を `Refs #83` に替え、現在の契約・未対応・検証・未実施を書いた。旧本文は `packages/center/.tmp-proof-83/pr208-body-before.md`、新本文は同じ dir の `pr208-body-after.md`。戻す時は `gh pr edit 208 --repo unagents/bantou --body-file <旧本文>`。
+  4. #91 にまとめを投稿した（https://github.com/unagents/bantou/issues/91#issuecomment-8097785210 。原稿は同じ dir の `issue91-comment.md`）。必要最小仕様は「提案（未承認）」として書いた。
+- 確認できた事実:
+  - Center の試験 4 file: 64 件 pass・fail 0（head 303237b0）。
+  - 隔離の実証: 1 件 pass・fail 0。公開 singleton で Center の `prepare` → `ready` → `registeredAgents` が `alpha` 1 件 → `createAgent("alpha", { cwd })` → 合成モデルの生成まで進んだ。合成モデルの `query` は message 0 件で終端し、plugin 側には渡した `cwd` が届いた。別基点では登録が見えず、`createAgent` は `not registered` で失敗した。
+  - PR #208 の本文の先頭が `Refs #83`、draft、head 303237b0 である事は読み戻しで確認した。
+- 変更 file: 追跡内は `docs/handoff.md` だけ。追跡外に `packages/center/.tmp-proof-83/`（`proof.test.ts`・`key.pem`・`cert.pem`・`pr208-body-before.md`・`pr208-body-after.md`・`issue91-comment.md`）。
+- 未実施・未検証:
+  - PR 本文から `Closes #83` を外したが、追記 2 の 4 で `addCloseIssueReferences` により付けた PR #208 と #83 の連結は **残っている**（本文の置き換え後に `gh pr view 208 --json closingIssuesReferences` で #83 が出る事を読み戻した）。このまま merge すると #83 が閉じ得るので、本文の「この PR の merge では #83 を閉じない」はまだ成り立っていない。外す操作（`removeCloseIssueReferences`）は実行していない。sam-http の回答（2026-12-26T16:30:22Z）: 正式な Development の紐付けは **外さない**。PR #208 は draft・未完で merge しない、という前提で扱う（merge する段になったら、#83 を閉じてよいかを改めて確かめる事）。
+  - PR #207 と合成した型検査・選択経路の実証（隔離でのみ行う。未着手）。
+  - 既存の管理機能の回帰の照合、center・agent-bridge の全件試験。
+  - 合成モデルなので、実 plugin の実行（message の流れ）は確かめていない。隔離の実証の試験は commit していない（常設にするかは未決）。
+  - #91 の投稿は、投稿時の出力（URL）だけで確認した。本文の読み戻しはしていない。
+  - 追記 4 の未実施の一覧（UI 単体の型検査、web の e2e、画面の目視、CI）もそのまま残る。
+- 残作業・阻害要因: `adopt`・`discover`・settings・項目ごとの models は #83 の未達のまま（理由と必要最小仕様は #91）。PR #208 を親へ合流させるかは sam-http の判断。一時 dir `packages/center/.tmp-proof-83/` は追跡外で残っているので、`git add -A` で巻き込まない。消すかどうかは sam-http の返事で決める。
+- 再開の手順:
+  1. `check_messages` で sam-http の返事を確かめる。
+  2. `gh pr view 208 --repo unagents/bantou --json isDraft,headRefOid,closingIssuesReferences` で、draft・head と、#83 との連結が残っているかを確かめる。残っていれば sam-http に伝え、指示があれば `removeCloseIssueReferences` で外す。
+  3. `git -C wt-bt-k-core2-83 status --short --branch` で、`docs/handoff.md` の差分と追跡外の `packages/center/.tmp-proof-83/` だけが出る事を確かめる。
+  4. PR #207 との合成は、この worktree ではなく別の隔離 worktree で行う（`feat/83-center-official-kuroco` と `feat/center-kuroco-sdk-call-135` を合わせ、Center の型検査と、`kurocoChoiceFrom(registeredAgents())` の選択経路を流す）。push しない。`packages/center/src/graphql/schema-types.ts` は競合し得る。
+  5. 隔離の実証を流し直す時: `env NODE_EXTRA_CA_CERTS=<worktree の絶対パス>/packages/center/.tmp-proof-83/cert.pem bun run --cwd wt-bt-k-core2-83/packages/center node --import tsx --test --test-timeout=60000 .tmp-proof-83/proof.test.ts`（証明書の期限は作成から 2 日）。
+
+### 追記 6（#83）: PR #207 との隔離合成・公開 singleton の実証を既存の試験へ整理（2026-12-27 JST。#83 についてはこの節が最新で、追記 5 の「PR #207 と合成した…未着手」「隔離の実証の試験は commit していない（常設にするかは未決）」「変更 file: 追跡内は `docs/handoff.md` だけ」と再開の手順 3〜5 は古い）
+
+- 対象 branch・worktree: `feat/83-center-official-kuroco`、`wt-bt-k-core2-83`。draft PR #208（head 303237b0）。merge はしていない。
+- 受けた指示（sam-http、2026-12-26T16:30:22Z）: A 正式な Development の紐付けは外さない（PR #208 は draft・未完で merge しない）。B `docs/handoff` のみ通常の commit・push 可。C 実証の合成 fixture を再現可能な既存の試験へ整理する（秘密・証明書の実データや暫定 file を commit しない）、所有中の scratch だけ保全。PR #207 との隔離合成・回帰確認は継続可。`adopt`・`discover`・settings の設計は、本人がエージェント config 設定口の仕様を相談中なので、勝手に決めず未合意として止める。新規 UI・公開 API の追加なし。
+- 実施内容:
+  1. PR #207（`origin/feat/center-kuroco-sdk-call-135`、8e613c22）との合成を、別の隔離 worktree `.scratch/bt-k-core2-83-merge207/wt`（detached、303237b0 から）で `git merge --no-commit --no-ff` した。commit・push はしていない。隔離 worktree で `bun install --frozen-lockfile` と `packages/protocol` の build を行った。
+  2. 公開 singleton の実証を、既存の `packages/center/test/plugin-catalog-real-kuroco.test.ts` の末尾へ 1 件として組み込んだ。公開 singleton は CA を差し替えられないので、同じ file の `before` が毎回作る自己署名の証明書を `NODE_EXTRA_CA_CERTS` で渡した子 process（`node --import tsx`）で流す。証明書と子 script は試験の一時 dir（`.tmp-real-kuroco-*`。`after` で消える）に作るので、追跡内に証明書の実データは入らない。
+- 確認できた事実:
+  - 隔離合成: 競合なしで自動 merge できた。protocol の build 後、Center の型検査は終了コード 0、試験 6 file（`kuroco-selection`・`kuroco-selection-sessions`・`plugin-catalog-distribution`・`plugin-catalog-admin`・`plugin-catalog-real-kuroco`・`graphql`）は 77 件 pass・fail 0。build 前の型検査の終了コード 2 と試験 4 file の読み込み失敗は、隔離 worktree に `packages/protocol/dist` が無かった時のもの。
+  - 合成後の `packages/center/src` を `kurocoChoiceFrom` で検索した結果は、定義のある `kuroco-selection.ts` だけだった。`registeredAgents()` と #135 の選択をつなぐ呼び出しは見つかっていない。この配線は足していない（設計判断を含むため）。
+  - `wt-bt-k-core2-83`（合成なし）: `plugin-catalog-real-kuroco.test.ts` 単体は 16 件 pass・fail 0。Center の試験 4 file は 65 件 pass・fail 0（追記 5 の 64 件に、公開 singleton の 1 件が増えた）。Center の型検査は終了コード 0。
+  - 公開 singleton の試験が確かめる事: 配置前は空 → `prepare` で `ready`・配置済み・`infoOf` は null → `listAgents` と `registeredAgents` が `alpha` 1 件 → `createAgent("alpha", { cwd })` → 合成モデルの生成（`query` は message 0 件で終端、plugin 側に渡した `cwd` が届く）→ 同じ基点の別 instance は同じ登録を見る、別基点では見えず `createAgent` は `not registered` で失敗、基点を戻すと再び見える。
+- 変更 file: 追跡内は `docs/handoff.md` と `packages/center/test/plugin-catalog-real-kuroco.test.ts`（+87 行ほど）。試験 file は **未 commit・未 push**（sam-http の B は `docs/handoff` のみなので、可否を問い合わせる）。追跡外に `packages/center/.tmp-proof-83/`（暫定の実証・証明書・本文の控え。commit しない）と、隔離 worktree `.scratch/bt-k-core2-83-merge207/wt`。
+- 未実施・未検証:
+  - 合成後の試験は上の 6 file だけ。center・agent-bridge の全件試験（`bun run test`）は、合成あり・なしのどちらも流していない。
+  - 既存の管理機能の回帰の照合は、上の試験 4 file の範囲だけ。
+  - 合成モデルなので、実 plugin の実行（message の流れ）は確かめていない。
+  - 新しい試験は macOS のこの host でだけ流した。CI（`openssl` と子 process の `tsx` が要る）では流していない。
+  - #91 の投稿の本文の読み戻し、追記 4 の未実施の一覧（UI 単体の型検査、web の e2e、画面の目視、CI）はそのまま残る。
+- 残作業・阻害要因: `adopt`・`discover`・settings・項目ごとの models は #83 の未達のまま（設計は未合意として止めている）。`registeredAgents()` と #135 の選択の配線は未実装。PR #208 と #83 の連結は残したまま（追記 5 の該当行を参照）。
+- 再開の手順:
+  1. `check_messages` で sam-http の返事（試験 file の commit・push の可否）を確かめる。
+  2. `git -C wt-bt-k-core2-83 status --short --branch` で、試験 file の差分と追跡外の `packages/center/.tmp-proof-83/` が出る事を確かめる。commit する時は file を名指しで `git add` する（`git add -A` は使わない）。
+  3. 試験を流し直す時: `bun run --cwd wt-bt-k-core2-83/packages/center node --import tsx --test --test-timeout=60000 test/plugin-catalog-distribution.test.ts test/plugin-catalog-admin.test.ts test/plugin-catalog-real-kuroco.test.ts test/graphql.test.ts`（環境変数の指定は不要）。
+  4. 隔離合成を流し直す時は `.scratch/bt-k-core2-83-merge207/wt` を使う（merge は未 commit の状態）。要らなくなったら `git -C wt-bt-k-core2-83 worktree remove --force /Users/koube/work/orchestration/bantou/.scratch/bt-k-core2-83-merge207/wt` で消す。
+
+### 追記 7（#83）: `registeredAgents`→#135 の接合を隔離合成で検証・center の全件試験の結果（2026-12-27 JST。#83 についてはこの節が最新で、追記 6 の「試験 file は未 commit・未 push」「head 303237b0」「この配線は足していない」「center の全件試験は合成なしでも流していない」と再開の手順 1 は古い）
+
+- 対象 branch・worktree: `feat/83-center-official-kuroco`、`wt-bt-k-core2-83`。draft PR #208 の head は 25d5a3f6（公開 singleton の試験を常設にした commit）。merge はしていない。この追記の時点で作業 tree の追跡内の差分は `docs/handoff.md` だけ。
+- 受けた判断（sam-http、2026-12-26T16:41Z 台）: A カタログ／登録口が無い時は `kurocoChoice` を渡さない。B 接合の差分は隔離合成 worktree だけに置く（PR #208 へは混ぜない）。C 隔離合成で試験 6 file を流してよい。#135 担当（`jai-203-sam-3`）とは「両 PR の親合流後に #135 側が接合を 1 回だけ置く」で読みが一致している。
+- 実施内容（隔離合成 worktree `.scratch/bt-k-core2-83-merge207/wt` だけ。303237b0 + 8e613c22 の `git merge --no-commit --no-ff` の上。commit・push なし）:
+  1. `packages/center/src/daemon.ts` に import を 1 行足した: `import { kurocoChoiceFrom } from "./kuroco-selection.js";`
+  2. 同 file の `conversation` の行を次へ替えた: `conversation: { trustStore, budget: convBudget, hub: convHub, ...(pluginDistribution ? { kurocoChoice: kurocoChoiceFrom(((d) => () => d.registeredAgents())(pluginDistribution)) } : {}) },`
+  3. 差分と結果を `jai-203-sam-3` と sam-http へ送った（区切り報告 4・5）。
+- 確認できた事実（隔離合成）:
+  - Center の型検査（`npm --prefix .scratch/bt-k-core2-83-merge207/wt/packages/center run typecheck`）は終了コード 0。
+  - 試験 6 file（`kuroco-selection`・`kuroco-selection-sessions`・`plugin-catalog-distribution`・`plugin-catalog-admin`・`plugin-catalog-real-kuroco`・`graphql`）は 77 件 pass・fail 0。試験「解決の口が無い center では、選択つきの作成を断る（session を作らない）」も pass。
+  - 拒否の箇所は合成後の `sessions.ts` 2283〜2284 行（「Kuroco を選べない: この center には Kuroco の選択を解決する口が無い」）。これはコードの読み取り。
+- center の全件試験（合成なし、`wt-bt-k-core2-83`、`node scripts/test.mjs`）: **終了コード 1**。
+  - 並列の組: tests 4070・pass 3983・fail 10・cancelled 6・skipped 71。失敗 16 件: `agent-login`（ensureNoBrowser、384 !== 420）、`remote-agent-lifecycle`・`remote-agent-link`（file 単位）、`session-model-reject` 2 件（「center の state dir が分からない」）、`sessions`（flushPersists、60 秒の時間切れ）、`stand-in-cleanup`（子が終わらない）、`stand-in-rename-reg`・`stand-in-spool`・`stand-in`（60 秒の時間切れ）、`temp-daemon` 2 件（hook の待ちの timeout、ECONNRESET）、`temp-gate`・`temp-lifetime`（時間切れ）、`temp-sandbox` 2 件。
+  - 通しの組: 17 件 pass・fail 0。番人の組: 6 件 pass・fail 0。
+  - bun の組: 11 pass・4 fail・3 errors。`graphql-subscription`・`graphql-subscription-leak` は「test() inside another test() is not yet implemented in Bun」、`codex-copy-sqlite` は「No such built-in module: node:sqlite」、`conn-guard` は「[plain] 読まれない SSE は stallMs で破棄される」が 10 秒の待ちで fail。
+  - 失敗の名前に、この branch が変えた試験 file（`plugin-catalog-*`）は無い。bun の組の 4 file・`agent-login.test.ts`・`packages/center/scripts`・`src/temp`・`src/stand-in` は親 `origin/feat/kuroco-fixed-sdk-81` との差分に無い。
+  - `remote-agent-*` の 2 file は、`packages/server` の `catalog-prepare.ts` が `@agent-hand/bantou-agent-bridge/kuroco` から `buildKurocoOptions` を import できずに落ちている（この branch は `packages/server` を変えていない）。
+  - この実行は途中で一度 SIGSTOP で止められている。また `stand-in-rename-reg.test.ts` の子 process（上限 60 秒に対し 7 分以上、出力なし）1 つにこちらが SIGTERM を送った。時間切れの失敗はこれらの影響を含みうる。
+- 変更 file: 追跡内は `docs/handoff.md`（この追記）だけ。隔離合成 worktree の `daemon.ts` の 2 か所は未 commit。追跡外の `packages/center/.tmp-proof-83/`（証明書・本文の控え・暫定の試験。commit しない）はそのまま残る。
+- 未実施・未検証:
+  - 全件試験の失敗の原因は **どれも未特定**。親 branch 単体で同じく落ちるかは流して確かめていない。
+  - `daemon.ts` で `pluginDistribution` が実際に null になる経路を通す試験、`registeredAgents()` が実データを返す状態で daemon 経由の session 作成までを通す試験は流していない。
+  - 合成後の center・agent-bridge の全件試験、agent-bridge の全件試験（合成なし）は流していない。
+  - 追記 6 の未実施の残り（実 plugin の実行、CI での新しい試験、UI 単体の型検査、web の e2e、画面の目視）はそのまま。
+- 残作業・阻害要因: 接合は PR #208 に入れない（親合流後に #135 側が置く）。`adopt`・`discover`・settings・項目ごとの models は未合意のまま止めている。全件試験の失敗の切り分けは未着手。
+- 再開の手順:
+  1. `check_messages` で sam-http と `jai-203-sam-3` の返事を確かめる。
+  2. 全件試験の切り分け: 親 `origin/feat/kuroco-fixed-sdk-81` の worktree で、失敗した file だけを `bun run --cwd <worktree>/packages/center node --import tsx --test --test-timeout=60000 test/<file>` で流し、同じく落ちるかを見る。まず `test/remote-agent-link.test.ts` と `test/agent-login.test.ts`（短時間で終わる）から。途中で止めずに流す。
+  3. 隔離合成の接合を見直す時は `git -C .scratch/bt-k-core2-83-merge207/wt diff -- packages/center/src/daemon.ts` で 2 か所を確かめる。
+  4. 全件試験の出力の控えは `.jai-command-runs/1798302871665-77496-2493/stdout`・`stderr`（追跡外）。
+- 追記 7 の後の状態（2026-12-27 JST。上の再開の手順 2 より新しい）: 追記 7 は commit ea9d6643 として push 済み（25d5a3f6..ea9d6643）。その後 sam-http へ区切り報告 6（全件試験の確定結果）を送り、手順 2 の親基点との対照を行ってよいかを問い合わせた。**返事は未着**。返事があるまで対照は流さない（指示の外の作業をしない）。
+- 追記 7 の後の状態 2（2026-12-27 JST。上の行より新しく、「返事は未着」「対照は流さない」は古い）:
+  - この行は commit fe5ff76f（ea9d6643..fe5ff76f、`docs/handoff.md` の 1 行だけ）として push 済み。その後に読んだ sam-http の返事（2026-12-26T16:47:33Z）: 親基点の対照は `remote-agent-link`・`agent-login` の 2 file だけ可。親差分の無い環境／Bun 系は原因分類を記録し、同条件で再現すれば今回の回帰とは別。SIGSTOP／SIGTERM を受けた時間切れは確定的失敗と断定せず、既存失敗の全件反復は不要。実 SDK 接合に関係する差だけ追い、結果を #91 に記録。PR #208 は ea9d6643 保全、採用／設定口の合意まで正式 merge しない。
+  - 実施した対照（単独実行、途中で止めていない。コマンドは `bun run --cwd <worktree>/packages/center node --import tsx --test --test-timeout=60000 test/<file>`）: 親 a0674ef4（`wt-bt-k-core2-81`、merge-base と同じ）と #83 fe5ff76f（`wt-bt-k-core2-83`）の両方で、`test/agent-login.test.ts` は tests 22・pass 21・fail 1（`ensureNoBrowser`、`384 !== 420`、283 行）、`test/remote-agent-link.test.ts` は file の読み込みで失敗（`packages/server/server/utils/bantou/catalog-prepare.ts` 3 行目、`buildKurocoOptions` の export が無い）。2 件とも親基点で同条件のまま再現したので、#83 の差分による回帰とは別として扱う。
+  - 条件: 親の worktree は `packages/protocol/dist` が無く、build 前の `agent-login` は `ERR_MODULE_NOT_FOUND` だった（対照に数えていない）。`bun run --cwd wt-bt-k-core2-81/packages/protocol build` をしてから流した。`dist` は `.gitignore` の対象で、build 後の `git -C wt-bt-k-core2-81 status` に差分は無い。この `dist` は親の worktree に残っている。
+  - #91 へ記録済み: https://github.com/unagents/bantou/issues/91#issuecomment-8098216349 （本文の控えは追跡外の `packages/center/.tmp-proof-83/issue91-comment-3.md`）。
+  - 未確認: `ensureNoBrowser` の値が食い違う原因。`remote-agent-lifecycle`・`session-model-reject`・bun の組の 4 file・時間切れの各 file は親基点で流していない（Sam の指示で全件反復は不要）。`packages/server` の import を直す作業はしていない。
+  - sam-http の返事（2026-12-26T16:50:56Z）: fe5ff76f（docs のみ）はそのままで可。この「状態 2」の追記も docs のみの通常 push 可。追加の全件試験の反復は不要。親基点の fail と未検証を明記して保全する。`adopt`・`discover`・settings の設計判断待ちは別件で、正式合流は保留。この返事を受けて、この追記を `docs/handoff.md` だけの commit として push する（commit の番号は `git -C wt-bt-k-core2-83 log -1` で確かめる。force push はしない）。
+  - 再開の手順: (1) `check_messages` で sam-http の指示を確かめる（`adopt`・`discover`・settings の設計判断が出るまで #83 のコードは変えない）。(2) `git -C wt-bt-k-core2-83 status --short --branch` で、追跡内に差分が無く origin と揃っている事を確かめる。(3) PR #208 は draft のまま、採用／設定口の合意まで merge しない。接合は親合流後に #135 側が置く。(4) 全件試験は反復しない。親基点で再現した 2 件（`agent-login` の `ensureNoBrowser`、`remote-agent-link` の `buildKurocoOptions`）は #83 の回帰とは別の分類で、原因の修正は未着手。

@@ -58,4 +58,8 @@ export interface AgentPluginCatalogSync {
   notified: CatalogRef | null;
   plugins: PluginPrepareStatus[];
 }
+/** One agent registered at Kuroco (the real name and its models). Not tied to a catalog entry: the distribution it came from cannot be told. */
+export interface RegisteredAgent { agentName: string; models: { id: string; label: string }[]; defaultModelId: string | null }
+/** A separate document: an older center without the field fails only this read, not the list. null: the center cannot ask Kuroco. */
+export const AGENT_PLUGIN_REGISTERED_AGENTS_QUERY = `query AgentPluginRegisteredAgents { agentPluginCatalog { registeredAgents { agentName models { id label } defaultModelId } } }`;
 export const AGENT_PLUGIN_CATALOG_SYNC_QUERY = `query AgentPluginCatalogSync { agentPluginCatalogSync { server applied { catalogId revision } matchesMaster notified { catalogId revision } plugins { pluginId pluginVersion state reason } } }`;

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import * as docs from "../api/agent-plugin-docs";
 import * as client from "../../center-client/src/agent-plugins";
-import { appliedLabel, matchLabel, notifiedLabel, prepareLabel, type AgentPluginCatalogSync, buildSource, emptySourceForm, FORBIDDEN_TEXT, lastCheckLabel, modelsLabel, parseSettingField, settingDraft, settingFields, sourceLabel, stateLabel, versionLabel, type AgentPluginCatalog, type AgentPluginEntry, type AgentPluginSettingField } from "../api/agent-plugin-util";
+import { appliedLabel, matchLabel, notifiedLabel, prepareLabel, type AgentPluginCatalogSync, buildSource, emptySourceForm, FORBIDDEN_TEXT, lastCheckLabel, modelsLabel, registeredModelsLabel, parseSettingField, settingDraft, settingFields, sourceLabel, stateLabel, versionLabel, type AgentPluginCatalog, type AgentPluginEntry, type AgentPluginSettingField } from "../api/agent-plugin-util";
 import type { AgentPluginApi } from "../api/agent-plugins";
 import { createAgentPlugins } from "../composables/agentPlugins";
 
@@ -166,6 +166,25 @@ describe("row details", () => {
   });
 });
 
+
+describe("registered agents (Kuroco)", () => {
+  test("loads next to the catalog; null, a read failure or an older center leaves it null without a screen error", async () => {
+    const agents = [{ agentName: "alpha", models: [{ id: "s", label: "small" }, { id: "l", label: "large" }], defaultModelId: "s" }];
+    const m = createAgentPlugins(fake({ listRegisteredAgents: async () => agents }).api);
+    await m.load();
+    assert.deepEqual(JSON.parse(JSON.stringify(m.registeredAgents.value)), agents);
+    assert.equal(registeredModelsLabel(m.registeredAgents.value![0]!), "small（既定）, large");
+    assert.equal(registeredModelsLabel({ agentName: "x", models: [], defaultModelId: null }), null);
+    const overs: Partial<AgentPluginApi>[] = [{ listRegisteredAgents: async () => null }, { listRegisteredAgents: async () => { throw new Error("no field"); } }, {}];
+    for (const over of overs) {
+      const x = createAgentPlugins(fake(over).api);
+      await x.load();
+      assert.equal(x.registeredAgents.value, null);
+      assert.equal(x.loadError.value, null);
+      assert.equal(x.plugins.value.length, 2);
+    }
+  });
+});
 
 describe("per-server sync status (#84)", () => {
   const sync = (o: Partial<AgentPluginCatalogSync> = {}): AgentPluginCatalogSync => ({ server: "srv1", applied: { catalogId: "c", revision: 4 }, matchesMaster: false, notified: { catalogId: "c", revision: 5 }, plugins: [{ pluginId: "p1", pluginVersion: "1.0.0", state: "ready", reason: null }, { pluginId: "p2", pluginVersion: null, state: "preparing", reason: null }, { pluginId: "p3", pluginVersion: null, state: "failed", reason: "hash mismatch" }], ...o });

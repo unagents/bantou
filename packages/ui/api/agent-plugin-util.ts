@@ -31,6 +31,13 @@ export type AgentPluginModels = { id: string; displayName: string; default?: boo
 export type AgentPluginSettingsSchema = Record<string, { type: "string" | "number" | "boolean"; default?: string | number | boolean; required?: boolean; values?: (string | number | boolean)[] }>;
 export type AgentPluginSettingField = { key: string } & AgentPluginSettingsSchema[string];
 export interface AgentPluginCatalog { catalogId: string; revision: number; plugins: AgentPluginEntry[] }
+/** One agent registered at Kuroco (the real name and its models). Not tied to a catalog entry: the distribution it came from cannot be told. */
+export interface RegisteredAgent { agentName: string; models: { id: string; label: string }[]; defaultModelId: string | null }
+/** The models of a registered agent as one line, the default one marked. null: no models. */
+export function registeredModelsLabel(a: RegisteredAgent): string | null {
+  if (!a.models.length) return null;
+  return a.models.map((x) => (x.id === a.defaultModelId ? `${x.label}（既定）` : x.label)).join(", ");
+}
 
 export interface SourceForm { url: string }
 export const emptySourceForm = (): SourceForm => ({ url: "" });

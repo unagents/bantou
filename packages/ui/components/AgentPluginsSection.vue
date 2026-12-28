@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { agentPluginApi } from "../api/agent-plugins";
-import { buildSource, emptySourceForm, FORBIDDEN_TEXT, appliedLabel, lastCheckLabel, matchLabel, notifiedLabel, prepareLabel, modelsLabel, parseSettingField, settingDraft, settingFields, sourceLabel, stateLabel, versionLabel, type AgentPluginEntry, type AgentPluginSettingField } from "../api/agent-plugin-util";
+import { buildSource, emptySourceForm, FORBIDDEN_TEXT, appliedLabel, lastCheckLabel, matchLabel, notifiedLabel, prepareLabel, modelsLabel, registeredModelsLabel, parseSettingField, settingDraft, settingFields, sourceLabel, stateLabel, versionLabel, type AgentPluginEntry, type AgentPluginSettingField } from "../api/agent-plugin-util";
 import { createAgentPlugins } from "../composables/agentPlugins";
 
 /** エージェントプラグイン管理 (external-plugin-catalog §3): list, add, enable / disable, remove, run settings. Apart from the agents section. */
 const props = defineProps<{ active: boolean }>();
 const m = createAgentPlugins(agentPluginApi);
-const { plugins, syncs, loading, loadError, readOnly, opError, busy } = m;
+const { plugins, syncs, registeredAgents, loading, loadError, readOnly, opError, busy } = m;
 
 watch(() => props.active, (a) => a && void m.load(), { immediate: true });
 
@@ -102,6 +102,16 @@ async function saveSettings(e: AgentPluginEntry) {
         </div>
       </li>
     </ul>
+    <div v-if="registeredAgents?.length" class="flex flex-col gap-1" data-testid="agent-plugin-registered">
+      <span class="text-sm font-medium">登録済みのエージェント</span>
+      <p class="text-cork-muted text-xs">Kuroco に登録済みの全体です。どのプラグインの配布物から来たかは分かりません。</p>
+      <ul class="flex flex-col gap-1 text-xs">
+        <li v-for="a in registeredAgents" :key="a.agentName" class="flex flex-wrap items-center gap-x-2" data-testid="agent-plugin-registered-agent" :data-agent-name="a.agentName">
+          <span class="font-medium">{{ a.agentName }}</span>
+          <span v-if="registeredModelsLabel(a)" class="text-cork-muted" data-testid="agent-plugin-registered-models">モデル: {{ registeredModelsLabel(a) }}</span>
+        </li>
+      </ul>
+    </div>
     <div v-if="syncs.length" class="flex flex-col gap-2" data-testid="agent-plugin-sync">
       <span class="text-sm font-medium">Server への適用</span>
       <div v-for="s in syncs" :key="s.server" class="border-cork-border flex flex-col gap-1 rounded border p-2 text-xs" data-testid="agent-plugin-sync-server" :data-server="s.server">

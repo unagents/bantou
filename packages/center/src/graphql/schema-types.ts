@@ -727,7 +727,7 @@ export const typeDefs = /* GraphQL */ `
     """ ready / preparing / not-installed / failed """
     state: String!
     lastError: String
-    """ 採用した版のモデル [{ id, displayName, default? }]（Kuroco の ModelInfo）。default は省略可で 0 件もある。採用前は null。 """
+    """ 採用した版のモデル [{ id, displayName, default? }]（Kuroco の ModelInfo）。default は省略可で 0 件もある。採用前は null。今は常に null（配布物と登録名を結べない）。登録済みの全体は AgentPluginCatalog.registeredAgents。 """
     models: JSON
     """ 採用した版の設定（Kuroco の settings）{ key: { type: string|number|boolean, default?, required? } }。採用前は null。 """
     settingsSchema: JSON
@@ -753,9 +753,17 @@ export const typeDefs = /* GraphQL */ `
     notified: CatalogRef
     plugins: [PluginPrepareStatus!]!
   }
+  """ Kuroco に登録済みの agent 1 件。agentName = Kuroco の登録名（起動に使う実名）。models の id = Kuroco の model key、label = 表示名。defaultModelId は Kuroco の既定の model key（無ければ null）。カタログ項目との対応は持たない。 """
+  type AgentPluginRegisteredAgent {
+    agentName: String!
+    models: [AgentModel!]!
+    defaultModelId: String
+  }
   type AgentPluginCatalog {
     catalogId: String!
     revision: Int!
     plugins: [AgentPluginEntry!]!
+    """ Kuroco に登録済みの全 agent（名前順）。照会の口が無い時は null。どの項目の配布物から来たかは結べないので、項目ごとの models の代わりにここへ出す。 """
+    registeredAgents: [AgentPluginRegisteredAgent!]
   }
 `;
