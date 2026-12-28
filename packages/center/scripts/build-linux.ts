@@ -72,6 +72,8 @@ function main() {
   }
 
   const version = versionOf("desktop");
+  // manifest の version は X.Y.Z のみ（src/update-manifest.ts の読み手と同じ形）。suffix 付きの版では成果物を作らない。
+  if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`packages/desktop/package.json の版 ${version} は X.Y.Z の形ではない（suffix 付きの版は正式な成果物にしない）`);
   const serverVersion = versionOf("server");
   const bunVersion = text("bun", ["--version"], centerDir);
   const commit = text("git", ["rev-parse", "HEAD"], repoDir);
