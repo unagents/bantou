@@ -2144,3 +2144,11 @@ Resume notes for the session developing bantou (compact / session switch).
 - 未実施・未検証: 実機（隔離環境）での受入試験 8.7、linux-arm64 の検証、`packages/center` の test 全体の実行、recover を誰がいつ呼ぶかの決定。#204 は未達のままで、develop への merge と Close はしない（`sam-http` 2026-12-28T19:23Z の指示）。
 - この追記の時点で commit・push は未実施。指示 (a) の原文を確かめてから行い、結果はこの下に補足する。
 - 再開手順: 1) `wt3` で `git status --short` を見て上の 6 file だけが変更されている事を確かめる。2) 未 commit なら commit し、`git push origin HEAD:feat/center-update-linux-204`（fast-forward のみ、force は使わない）。3) `sam-http` へ結果を報告する。4) minor 3 件の扱いを `sam-http` に確認する。
+
+#### #204 追記 32 の補足（2026-12-28T23:06Z、commit・push の結果）
+
+- 追記 32 の「commit・push は未実施」は古い状態。最新: 追記 32 の 6 file を commit `77965139` にまとめ、`feat/center-update-linux-204` へ通常 push した（`a7f7f8af..77965139`、force 無し。push 後に HEAD と `origin/feat/center-update-linux-204` が同じ `77965139` である事を確かめた）。
+- この補足そのものは別の commit で同じ枝へ push する。その push の成否はこの文書に書いていない（`git log origin/feat/center-update-linux-204 -n 2` で確かめる）。
+- 変えていない物: develop、PR の merge・Close、Actions、既存の稼働サービス、権限。
+- 残作業（未実施）: 隔離環境での受入試験 8.7、linux-arm64 の検証、`packages/center` の test 全体の実行、recover を誰がいつ呼ぶかの決定、独立レビュー（サブ実行 35985）の minor 3 件の扱いの確認。
+- 再開手順: 1) `wt3` で `git status --short` が空で、HEAD が remote の枝と同じ事を確かめる。2) `sam-http` の返答（minor 3 件の扱い、203 隔離検証の進め方）を check_messages で読む。3) 指示が無い作業は始めない。
