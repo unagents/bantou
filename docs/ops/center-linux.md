@@ -138,6 +138,9 @@ systemctl start bantou-center
 Go 版 supervisord v0.7.7 arm64 の実物を使い、center の代わりに終了コードを選べる script を `bantou-center` として置いた。
 
 - 設置: 取得物の sha256 は script の arm64 の値と一致。改変した binary と arch 違いは終了 2 で断り、正しい物は置き、2 回目は「同じ hash」で何もしない。`place` は hash 違いと、別 hash で `--replace` 無しを終了 2 で断り、`--replace yes` で置き換えた。
+- `--binary` 無しの取得: 公式の release から取り、digest が一致して置かれた。2 回目は「同じ hash」で何もしない。置いた物の `version` は `v0.7.7`（commit `6fd3c4c`）。
+- amd64 の取得物: 14311584 bytes、sha256 は script の amd64 の値と一致し、`--arch amd64` で置けた（実行はしていない）。
+- `systemd-analyze verify`: `render` した unit に対して出力なし、終了 0（systemd は動かしていない container）。
 - socket: `srwx------ bantou:bantou`。TCP の待ち受けは 0。`nobody` からの ctl は permission denied。
 - 実行: supervisord と center は user `bantou`、center の cwd は `/opt/bantou/center`、環境変数は `HOME`・`PATH`・`PWD`・`OLDPWD` だけ。
 - 起こし直し（`startsecs=0` の雛形）: 即時の終了 78・73・2・0 は、どれも起動 1 回で `Exited` のまま。即時の終了 1 は 40 秒で 8 回起動され、正常に戻すと操作なしで `Running` に戻った。3 秒後の終了 78・0 は起こし直さず、3 秒後の終了 1 は起こし直す。`kill -9` の後は起こし直された。
@@ -146,10 +149,10 @@ Go 版 supervisord v0.7.7 arm64 の実物を使い、center の代わりに終�
 
 ## 未検証
 
-- systemd からの起動（unit の `ExecStart`・`KillMode=mixed`・journal への log・`enable`）。`systemd-analyze verify` もこの unit では流していない。
+- systemd からの起動（unit の `ExecStart`・`KillMode=mixed`・journal への log・`enable`）。
 - 実機（Linux の host）への配備と、4 節の移行・戻し。
 - 本物の center の binary での起動（Linux の排他と build の入口がこの branch に無い）。
-- amd64 の supervisord（digest は release API の値を写しただけ）。`supervisord` の `--binary` 無しの取得（試験は先に取った file を渡した）。
+- amd64 の supervisord の実行（取得と digest の照合だけ確かめた）。
 - 実際の session を持った状態での停止（20 秒の上限）。
 - center の全 test・typecheck（clone に `node_modules` が無い）。CI（Actions は repo で無効）。
 
