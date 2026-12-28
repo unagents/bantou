@@ -42,7 +42,8 @@ export function readLock(file = LOCK_FILE) {
     throw new Error(`固定 file の形が違う: ${basename(file)}`);
   }
   if (!/^\d+\.\d+\.\d+$/.test(v?.zod?.version ?? "") || !/^sha512-[A-Za-z0-9+/]+={0,2}$/.test(v?.zod?.integrity ?? "")) throw new Error(`固定 file の zod の形が違う: ${basename(file)}`);
-  return { package: v.package, version: v.version, sha256: v.sha256, zod: { version: v.zod.version, integrity: v.zod.integrity } };
+  if (v.tag !== undefined && v.tag !== `v${v.version}` && v.tag !== `sdk-v${v.version}`) throw new Error(`固定 file の tag の形が違う: ${basename(file)}`);
+  return { package: v.package, version: v.version, sha256: v.sha256, ...(v.tag !== undefined ? { tag: v.tag } : {}), zod: { version: v.zod.version, integrity: v.zod.integrity } };
 }
 
 export const SOURCE_ENV = "BANTOU_JAI_SDK_REPO";
@@ -59,8 +60,8 @@ export function readSource(env = process.env) {
   return v;
 }
 
-/** Release の tag と資産の名前（npm pack の名前の付け方）。 */
-export const releaseOf = (lock) => ({ tag: `v${lock.version}`, asset: `${lock.package.slice(1).replace("/", "-")}-${lock.version}.tgz` });
+/** Release の tag と資産の名前（npm pack の名前の付け方）。tag は固定 file に書いた値、無ければ v<version>。 */
+export const releaseOf = (lock) => ({ tag: lock.tag ?? `v${lock.version}`, asset: `${lock.package.slice(1).replace("/", "-")}-${lock.version}.tgz` });
 const sha256 = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
 
 /** 置き場の状態。完了の印・版・入口がそろって ok。 */
