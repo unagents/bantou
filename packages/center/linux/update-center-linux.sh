@@ -378,7 +378,7 @@ CAP="${STATE_DIR}/.cap.$$" # cap が使う一時 file（終わる時に消す）
 VERSION_FILE="${STATE_DIR}/version" # 成功した更新が書く、今の binary の版
 
 STARTED_AT="$(now_iso)"
-OLD_VERSION="$(tr -d '[:space:]' <"$VERSION_FILE" 2>/dev/null)"
+OLD_VERSION="$(tr -d '[:space:]' 2>/dev/null <"$VERSION_FILE")" # 2> を先に置く（初回は file が無く、shell の誤り表示を出さない）
 WORKING_JSON="$(sessions_json "$WORKING")"
 STATE=""
 MESSAGE=""

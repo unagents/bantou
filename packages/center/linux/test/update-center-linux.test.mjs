@@ -70,6 +70,17 @@ test("apply: replaces the binary, restarts the program and ends succeeded", (t) 
   assert.equal(readFileSync(w.at("state/version"), "utf8").trim(), "0.1.10");
 });
 
+test("apply: the first update, with no state/version yet, prints no shell error", (t) => {
+  const w = makeWorld(t);
+  assert.equal(existsSync(w.at("state/version")), false);
+  const r = w.run("apply", "--version", "0.1.10", "--binary", w.binary(NEW), "--sha256", sha(NEW));
+  assert.equal(r.status, 0, r.stderr);
+  assert.doesNotMatch(r.stderr, /No such file or directory/);
+  assert.doesNotMatch(r.stderr, /state\/version/);
+  assert.equal(w.status().state, "succeeded");
+  assert.equal(readFileSync(w.at("state/version"), "utf8").trim(), "0.1.10");
+});
+
 test("apply: a wrong sha256 fails before the center is stopped", (t) => {
   const w = makeWorld(t);
   const r = w.run("apply", "--version", "0.1.10", "--binary", w.binary(NEW), "--sha256", sha("other"));
