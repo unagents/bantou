@@ -32,10 +32,10 @@
 - `packages/center/src/center-update.ts` を `sha256|minisign|signature|pubkey|verify` で検索して、該当行は無かった。
 - Linux（未合流の枝の `build-linux.ts`）: 出力は `bantou-center-<版>-linux-<arch>`、`SHA256SUMS`、`manifest.json`。`manifest.json` に OS・署名・URL の項目は無い。
 
-判定（親担当の読み取りによる。承認待ち）:
+判定（親担当の読み取りによる。2026-12-28 07:19Z に 7 章の形で確定）:
 
 - 既存の minisign 署名の対象は Desktop の `bantou.app.tar.gz` で、Center の Linux binary を対象にした署名は見つかっていない。
-- よって Linux Center は「既存の契約で足りない」に当たり、署名付き manifest（OS・arch・実 file の SHA・version を載せ、manifest を既存の方式で署名する）が候補になる。採否は未決定。
+- よって Linux Center は「既存の契約で足りない」に当たり、署名付き manifest（OS・arch・実 file の SHA・version を載せ、manifest を既存の方式で署名する）が候補になる。採否は 7 章で確定した。
 
 未確認: テスト用署名の鍵の所在、`build-linux.ts` の署名処理の有無、2 枝と develop の衝突。
 
@@ -59,9 +59,47 @@
 - #201 と #203 は着手できる。#202 と #204 はこの契約の確定後に着手する。
 - #201: `packages/server/bin/supervisor.mjs`、`bin/bantou.mjs`、`server/utils/bantou/update.ts`、`test/server/utils/bantou/update.test.ts`、`scripts/install-service.sh`、`scripts/service/bantou-server.service.in`、`com.unagents.bantou.plist.in`、`docs/ops/server-install.md`。
 - #203: `docs/ops/install-layout.md` と、Center の unit 雛形・installer・Go 版 supervisord の config（develop に無く新規。置き場所は未決定）。
-- #202・#204 の write-set は未確定。
+- #202（build・metadata・署名）: `packages/center/scripts/build-linux.ts` など。
+- #204（更新の transaction・socket）: `packages/center/src/center-update.ts` など。
+- #202 と #204 に共通の schema は、親がこの契約 file（7 章）で固定する。子は 7 章の項目名を変えない。
 
 ## 6. 未決定
 
-- Linux Center の署名の形（2 章の判定の採否）。
-- `--baseline` の file 名、更新用 socket の path の所有と権限、2 枝からの取り込み方。
+- x64 の canonical artifact を baseline 版にするかどうか（7.3。旧配布と最低 CPU 要件を確かめてから決める）。
+- 共通 schema の TypeScript の型の置き場所（7.2。型の file はまだ作っていない）。
+- テスト用の既存 fixture の所在（7.1。未確認）。
+
+## 7. 確定（2026-12-28 07:19Z の指示による）
+
+### 7.1 Linux の manifest の署名と検証
+
+- 既存の minisign 方式で、manifest の正確な bytes に署名する。
+- 検証の順序: (1) 既に持っている trusted な公開鍵で manifest の署名を検証する。(2) manifest の `version`・`os`・`arch`・`filename`・`sha256`・`size`・`commit` を検証する。(3) artifact を検証する。
+- 新しい鍵は作らない。既存の秘密鍵の探索と移送はしない。
+- 受入は、テスト専用の既存の正規 fixture で行う。
+- 正式な鍵が配備されていない場合、正式な配布は別扱いにする。
+
+### 7.2 共通 schema（#202 が書き、#204 が読む）
+
+- manifest の全体: `version`（app の版）、`commit`（build 元の commit）、`files`（配列）。
+- `files` の各要素: `os`、`arch`、`filename`、`sha256`（hex）、`size`（byte 数）。
+- 現状との差: 未合流の枝の `build-linux.ts`（7a7d858、a11eee1 で同じ内容）は各 file に `name`・`arch`・`bunTarget`・`sha256`・`bytes` を持ち、`os` は無い。#202 で上の項目名に合わせる。
+- 署名 file の名前と、manifest の上記以外の項目は、この契約では定めていない。
+
+### 7.3 x64 の artifact
+
+- x64 は単一の canonical artifact にする。
+- baseline 対応は、旧配布と最低 CPU 要件を確かめた上で最適な方を選ぶ（未確認。6 章）。
+- file 名の衝突を起こさない。現状の枝は `--baseline` の有無に関係なく `bantou-center-<版>-linux-x64` という同じ名前で出力する。
+
+### 7.4 更新用の socket
+
+- path は既存の HOME 配下のもの（`packages/center/src/center-update.ts` の `DEFAULT_CONTROL_SOCKET`。`~/.local/share/bantou/center-update/control.sock`）を使う。
+- service の user 専用にする（0700、`UMask=0077`）。
+- op は既存の契約（`status`・`check`・`start`）を使う。
+
+### 7.5 未合流の枝と分担
+
+- 未合流の枝からは必要な file だけを取り込み、出所を記録する。枝全体の merge はしない。
+- #203 の固定配置（1 章）と競合させない。
+- 子への分担は Sam が行う。親は子へ追加の依頼をしない。
