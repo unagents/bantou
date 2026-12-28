@@ -9,6 +9,7 @@
 1. build（秘密を扱わない）: binary、`SHA256SUMS`、`manifest.json` を作る。
 2. 署名（build とは別の工程）: `manifest.json` から `manifest.json.sig` を作る。
 3. 検証（公開鍵だけ）: `manifest.json` と `manifest.json.sig` を確かめる。
+4. 既存の正式 release へ載せる（手順の記録だけ。この Issue では実行しない）。
 
 ## 1. build
 
@@ -69,6 +70,49 @@ cd <出力dir> && sha256sum -c SHA256SUMS
 
 - 読み手の検証の順序は契約 7.1: (1) manifest の署名、(2) manifest の項目、(3) artifact。
 
+## 4. 既存の正式 release へ載せる
+
+手順の記録だけ。#202 では実行しない（正式な公開は対象外）。GitHub Actions は使わず、手元の `gh` で行う。release は新しく作らず、既にある正式 release に asset を足す。
+
+載せる asset（5 件。名前は変えない）:
+
+- `bantou-center-<app の版>-linux-x64`
+- `bantou-center-<app の版>-linux-arm64`
+- `SHA256SUMS`
+- `manifest.json`
+- `manifest.json.sig`
+
+条件:
+
+- 5 件は、同じ 1 回の `--arch all` の出力 dir から取る。arch を 1 つずつ別に build した出力を混ぜない（`manifest.json` の `files[]` が 1 件だけになり、`SHA256SUMS` も別の内容になる）。
+- 載せる前に、その出力 dir で 3 章の検証（`verify-updater.mjs` と `sha256sum -c SHA256SUMS`）を通す。
+- 載せた後に build も署名もやり直さない。やり直したら、5 件すべてを同じ出力から載せ直す。
+
+```sh
+# 1. 同名の asset が既に無い事を確かめる
+gh release view <tag> --json assets --jq '.assets[].name'
+
+# 2. 載せる（<出力dir> は --arch all の 1 回の出力）
+gh release upload <tag> \
+  <出力dir>/bantou-center-<app の版>-linux-x64 \
+  <出力dir>/bantou-center-<app の版>-linux-arm64 \
+  <出力dir>/SHA256SUMS <出力dir>/manifest.json <出力dir>/manifest.json.sig
+
+# 3. 読み戻す（<空のdir> は新しく作った空の dir）
+gh release download <tag> -D <空のdir> \
+  -p 'bantou-center-*-linux-*' -p SHA256SUMS -p manifest.json -p manifest.json.sig
+
+# 4. 読み戻したものを確かめる
+cmp <出力dir>/manifest.json <空のdir>/manifest.json
+cmp <出力dir>/manifest.json.sig <空のdir>/manifest.json.sig
+(cd <空のdir> && sha256sum -c SHA256SUMS)
+node scripts/verify-updater.mjs <公開鍵file> <空のdir>/manifest.json <空のdir>/manifest.json.sig
+```
+
+- 1 で同名の asset が在れば、載せずに止まる。`--clobber` は使わない（既存の asset を先に消すので、upload に失敗すると元の asset が失われる）。
+- 4 の 4 つすべてが終了コード 0 の時だけ、載せた asset を正しいものとして扱う。
+- 最後の `node` は `packages/center` で実行する。
+
 ## テスト用の fixture
 
 - `packages/center/test/fixtures/update-signing/`: `manifest.json`、`manifest.json.sig`、`updater-fixture.key.pub`。
@@ -80,3 +124,4 @@ cd <出力dir> && sha256sum -c SHA256SUMS
 - `build-linux.ts` による Linux の実 build（この文書を書いた時点で未実行）。
 - 正式な鍵での署名。
 - baseline 対応（契約 7.3、6 章）。
+- 4 章の手順（release への upload と読み戻し）。この文書を書いた時点で未実行。
