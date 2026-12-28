@@ -1304,3 +1304,39 @@ Resume notes for the session developing bantou (compact / session switch).
 - 変更 file（この追記の分）: `docs/handoff.md` だけ。試験は流していない（docs だけの変更）。
 - 未実施・未検証: 上の追記の一覧から変わらない。
 - 再開の手順: 寄せる差分を足すなら、`remote-control.ts` の `conversationLaunch`（710 行目〜）が採る値と各 adapter の `buildLaunch` を読み、`packages/center/test/launch-options-parity.test.ts` と `launch-options-single-entry.test.ts` を先に流してから変える。
+
+## #223 プロジェクトとリポジトリ（2026-12-28。統合 branch に実装済み。develop への merge・リリース・実物での確かめは未実施）
+
+- 対象: Issue #223（親）と子 #224〜#229。統合 branch `feat/project-repository-223`。この追記は文書だけを直した branch `docs/project-repo-223`（worktree `wt-prj-docs-223`、基点は統合 branch の deb6c441）で書いた。設計の記録は `docs/design/project-repository.md`（聞き取り・決定・契約・実装した形・制限）。
+- 実施内容（統合 branch に入っている物。merge commit は `git log --merges` で読める）:
+  - #224（PR #235）: 置き場 `<path>/repo`（bare + `main/` の作業ツリー）、session の記録の `repository`、起点 `<path>/repo`、作成時の選び方（ローカル git／既存／新規）、残った置き場の再利用、`path` の移動での作業ツリーの繋ぎ直し。
+  - #225（PR #231・#239）: GitHub の接続（GitHub App の device flow・user access token・installation・org ごとの接続・token は承認した利用者ごと）。
+  - #226（PR #232）: 接続の台帳（`repo-connections.json`）、Gitea の接続（ID・パスワードから token を API で作る）、接続の MCP の道具と GraphQL。
+  - #227（PR #244）: ローカル git から新規リモートへの付け替え（`session_repository_publish`・`publishSessionRepository`）。
+  - #228（PR #242）: 既存 session の移行（center の起動で置き場を用意 → リセッションの再起動・引継ぎつきの起床で起点を替える）。部品 `resession` は v5。
+  - #229（PR #240）: 画面（設定の「リポジトリ」のタブ・初回フローからの接続・作成時の 3 択・歯車の表示）と、その E2E 2 本。
+  - 統合の PR は #230（この文書の書き手は番号を履歴から確かめていない）。
+  - この追記の作業（文書だけ）: 下の「変更 file」を、統合 branch の code を読んで合わせた。source と test は変えていない。
+- 確認できた事実（この追記の作業で、code と履歴を読んで確かめた物。試験は流していない）:
+  - 試験の file が在る: `packages/center/test/project-repo-{layout,session,gitea,github-auth,github-connect,github-git,github-provider,graphql,migrate,publish,publish-session}.test.ts`、`packages/desktop/e2e/project-repo-{connections,create}.spec.ts`。
+  - 試験の相手は、差し替えた fetch・偽の Gitea の HTTP server・一時 dir の本物の git（`project-repo-gitea.test.ts`・`project-repo-github-connect.test.ts` の冒頭の注）。
+  - git の振る舞いの実測は git 2.36.1（`layout.ts`・`github/git-auth.ts` の冒頭の注）。
+  - Gitea の応答の読みは source の逐語（v1.22.6 と v28.5.0）からで、実機では確かめていない（`gitea.ts` の冒頭の注）。
+  - 付け替えの画面と、移行の状態（`repositoryMigration`）を出す画面は、統合 branch の deb6c441 の時点の `packages/ui` に無い（画面は別の作業で変わり得る）。
+  - 設計の D12 と実装の違い: 続きの会話の id が在る引継ぎ無しの眠りと、止まっている session は、その場では移さず、動き出した後のリセッションで移す（`docs/design/project-repository.md` の 5.1 の 5）。
+- 変更 file（この追記の branch）: `docs/design/project-repository.md`、`docs/design/project-settings.md`、`docs/design/center-graphql-server.md`、`docs/design/resession.md`、`docs/design/sleep-resession.md`、`docs/design/system-instructions.md`、`packages/center/README.md`、`packages/desktop/README.md`、`packages/desktop/CLAUDE.md`、`docs/handoff.md`（この追記）。
+- 検証の結果: この追記の作業では、test・typecheck・E2E を 1 つも流していない（worktree に依存 package を入れていない）。文書は、足した表の列の数と、足した参照先の file・節が在る事だけ確かめた。実装の各 PR の試験の結果は、この文書の書き手は確かめていない（各 PR と CI を見る）。
+- 未実施・未検証（まとめは `docs/design/project-repository.md` の 15.3）:
+  - 実物の GitHub への呼び出しは 1 度も行っていない（実装者の報告。GitHub App の登録は利用者の作業で、済んだ記録が無い）: device flow の応答、token の更新、`GET /user`、installation の一覧、org へのリポジトリの新規作成、同じ名前が在る時の 422 の本文、user access token での git の取得・送信。
+  - 実物の Gitea への呼び出しは 1 度も行っていない（実装者の報告）: token の作成と scope が利用者・org の一覧と新規作成に足りるか、Basic の password の欄に token を入れた token の削除、TOTP・security key・password の認証を止めた設置での失敗の応答、送信。
+  - 移行: `<path>/repo` で起きた cap が親フォルダを読み書きできるか（旧環境の後始末）、本物のエージェントが移行の依頼と移行の指示に従うか、codex での依頼 → リセッションの通し、JAI の session。
+  - 既存の E2E の一式は、開発の機械では全部は流していない（実装者の報告）。
+  - 利用者の確認: 書き手が決めた事（同 16 節の D1〜D12、14.5）は、利用者が確認していない。
+- 残作業・阻害要因:
+  - GitHub App の登録（利用者の作業。public な app、device flow を有効、権限は「Repository creation」か「Administration」の write）と、center の config の `github: { clientId, appSlug }`。済むまで GitHub の実物の試験はできない。
+  - 上の未検証の実物での確かめ。
+  - 付け替えの画面（#229 の残り）。移行の状態（`blocked` の理由）を出す画面。
+  - 直していない古い記述（この作業の範囲の外。気づいた物）: `packages/center/README.md` の `src/output-style.ts`（今は `src/agents/claude/output-style.ts`）と `master-cap-role@1` などの版、`docs/design/system-instructions.md` の `SYSTEM_INSTRUCTION_PARTS` の並び、`packages/desktop/CLAUDE.md` の設定のタブ（「エージェント」「エージェントプラグイン管理」が無い）、`session_create` の道具の説明と `settings` の説明の文（source。出力スタイルを「session のフォルダ」に書く、と古い形のまま）。
+  - 分かっている制限（同 17 節。直していない）: `repo/` が消えた session の起動、「新規に作る」で取得に失敗した時に残るリポジトリ、作成・付け替えの間の他の session の操作の待ち、ほか。
+  - 統合 branch の develop への merge とリリース。
+- 再開の手順: 1) `git ls-remote --heads origin feat/project-repository-223 docs/project-repo-223 develop` と `gh pr list --repo unagents/bantou --state all --search "223 in:title,body"` で branch と PR の今の状態を見る。2) `docs/design/project-repository.md` の 5.1・14.5・15.3・17 節を読む。3) 実物の確かめは、使い捨ての Gitea と、登録した GitHub App・試験用の org を用意してから、15.3 の項目を上から行い、結果を同節に書き足す（【未検証】の印は確かめた物だけ外す）。4) 既存 session の移行は、試験用の center で `repository` の無い記録を 1 件作り、center の log の「session の移行の用意」「新しい配置への移行を依頼した」「起点を新しい配置へ替えて」の行で流れを追う。

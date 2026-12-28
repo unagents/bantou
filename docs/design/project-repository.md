@@ -4,6 +4,7 @@
 - 範囲: 利用者への聞き取りで決まった事の記録。code・設定は変えていない。既存の文書は `docs/concept.md` に「プロジェクト」節を足しただけ。
 - 書き方: 【確定】は利用者が答えた事（原文つき）。【仮置き】は書き手が置いた前提で、利用者は確認していない。【未決】は決まっていない事。【未検証】は実測していない事。【事実】は repo の文書・code、公式 docs、実機を開いて確かめた事。
 - 実装の issue: 13 節。
+- 改訂（2026-12-28、#223 の実装の後）: 上の「code・設定は変えていない」は聞き取りの時点の記述。その後 #224〜#229 で実装した（統合 branch `feat/project-repository-223`）。実装で決まった事・変わった事は、5.1・10・12・13・14.5・15.3・17 節に足した。聞き取りの記録（0〜9 節）は書き換えず、変わった所に注を付けた。実物の GitHub・Gitea に対する確かめは 1 度も行っていない（15.3）。
 
 ## 0. 利用者の指示（原文）
 
@@ -70,7 +71,9 @@
 - 【確定】cap の起点は `repo/`。
 - 【確定】worktree はプロジェクト直下に散らさず、`repo/` の下に置く。
 - 【未決】`repo/` の下の細部（`main/` の置き方、worktree を切る git の構成）。利用者は「まだ確定ではない」と言っている。実装の前に決める。
+  - 注（2026-12-28）: 書き手が決めて実装した（14.1。P2）。利用者は確認していない。
 - 【確定】新しく作るプロジェクトの置き場所はユーザーが指定しない。center が自分の管理下に名前で作り、作成画面のフォルダ欄は無くす。
+  - 注（2026-12-28、#229）: 作成画面は、リポジトリの接続を持つ center に対してはフォルダ欄を出さず、`path` を送らない（`packages/ui/components/AddSessionDialog.vue`）。接続の口を持たない古い center に対してだけ、フォルダ欄が残る。center の口の `path` は残した（14.3・D10）。
 - 【確定】既存の session は、今の session のフォルダをそのままプロジェクトのパスとし、その下に `repo/` を作る。
 
 ### 3.3 作成時の選択
@@ -105,6 +108,8 @@
 
 ## 5. 既存 session の移行（【確定】と【未決】）
 
+> 注（2026-12-28、#228）: この節の【事実】は実装の前の物。【未決】は書き手が決めて（D11）実装した。実装した形は 5.1。
+
 > この実装を加えるとcenterを再起動することになるはず。で、center再起動時に構造を新規の構成に合わせる必要があるはず。その流れで移行すべきでは？具体的には、center再起動前に、既存の環境には、新環境向けの構造を先に掘っておいて、center再起動後に担当capに旧環境の後始末を指示として対応させるとか？
 
 > セッションにリセッション指示出して、復旧後をリセッションからの復旧扱いにすれば対応できるのでは？
@@ -118,6 +123,36 @@
 - 【事実】center は、動いている worker・worker の返答待ち・利用者の入力待ちが在る session のリセッションを断る（同 11 節）。その session は手が空くまで旧配置のまま動く。新旧の配置が並ぶ期間が在る。
 - 【未決】新しい構造を「center の再起動の前」に作るのは誰か。利用者の原文は再起動の前だが、古い center はその code を持たない。新しい center が起動直後に作る形か、更新の手順の中で作る形かは決めていない。
 - 【未検証】リセッションが claude 以外の session（JAI・codex）で同じに動くか。
+
+### 5.1 実装した形（2026-12-28、#228。`packages/center/src/project-repo/migrate.ts`・`sessions.ts`・`resession.ts` を読んで書いた）
+
+対象は、記録に `repository` の無い session（この仕組みの前の session）。状態は記録の `repositoryMigration`（`prepared` / `blocked` と `reason`）に持ち、`session_list` と GraphQL の `Session.repositoryMigration` に出る。移り終えた記録には `repository`（ローカル git）が入り、`repositoryMigration` は無くなる。
+
+1. 用意（D11）: center の起動の直後、session を起こす前に、対象の記録ごとに `<path>/repo` へ空のローカル git を置く。
+   - 置けた・版 1 の形で既に在る → `prepared`。
+   - `repo` という名前が在って版 1 の形でない → 触らずに `blocked`（D1）。git が無い・書けない・1 件 30 秒で終わらない時も `blocked`。
+   - `blocked` でも center の起動は止めない。状態は起動のたびに置き場から確かめ直す。
+   - この時点では起点を替えない。session は旧い配置（起点 = `path`）のまま起きる。
+2. 依頼: `prepared` の session が turn を終えた時・待機中になった時に、center が入力へ 1 行の「移行の依頼」を入れる（`createMigrationTrigger` → `resession.requestMigration`）。
+   - 入れない時: リセッション・スリープの途中、今のリセッションの安全確認に通らない、起動の指示が渡る前、待機中でない、サブエージェント・裏の処理が動いている。次の event でもう一度試す。
+   - 入れた後、移っていなければ 30 分後から入れ直す。
+   - session は引継ぎを書いて `session_resession` で渡す（今のリセッションの流れのまま）。
+   - `session_resession` が付かない種類（今は JAI）は依頼せず、center が履歴から作った代替の引継ぎで起動し直す。裏の作業の有無が分からない時は行わない。
+3. 切り替え: 次の 2 つの起動が、`prepared` の session の起点を `<path>/repo` に替える。
+   - リセッションの再起動（`sessions.restartFresh`）。center の依頼による物に限らない。`prepared` の session のリセッションは、利用者・session が始めた物も起点を替える。
+   - 引継ぎつきの眠りからの起床（`sessions.wake`）。引継ぎも続きの会話の id も無い眠りは、center が代替の引継ぎを作るので、これに当たる。
+   - 替える直前に置き場を確かめ直す。用意できなければ `blocked` にする。リセッションは session を止めずに断り（元の会話は動いたまま）、起床は旧い配置のまま起こす。
+   - 記録の `repository`・引継ぎの参照・`waking` を 1 回の保存に載せてから起動する（渡る前に center が終わっても、次の center が同じ引継ぎで新しい起点に起こし直す）。
+   - 最初の入力は、引継ぎと、その後ろの「移行の指示」（旧環境の後始末。`migrationNoteText`）。指示は、`path` の直下の作業 file を `repo/main` へ移して commit する事、center の持ち物（`conversation.lock` など）と `<path>/.git` を移さない事、移さなかった物を消さずに利用者へ報告する事。
+4. 戻し: 新しい起点で起動できなかった時は、記録と起点を旧い配置（`prepared`）に戻し、元の会話で起こし直す。引継ぎは置き場に残る。移行は次のリセッションでもう一度試す。指示が渡らないまま動かなくなった時は、引継ぎを残して眠りに戻す（起床と同じ扱い）。
+5. 移らない session:
+   - 引継ぎの無い眠り（続きの会話の id は在る）は、旧い配置のまま元の会話で起きる。起きた後に 2 の依頼で移る。
+   - 止まっている session: 依頼は session の event（turn の終わり・待機中）でだけ試すので、止まっている間は入らない。起動して待機中になった後に、2 の依頼で移る。止まったままの session を center が自分から移す処理は無い。
+   - D12 との違い: D12 は「眠っている・止まっている session は既存の引継ぎの仕組み（眠りの引継ぎ・center が履歴から作る代替）で新しい起点へ移す」と書く。実装は、上の 2 つ（続きの会話の id が在る引継ぎ無しの眠り・止まっている session）を、その場では移さず、動き出した後のリセッションで移す。会話を黙って失わない点は同じ。
+   - `blocked` の session は旧い配置のまま動く。
+6. center は `path` の中身を動かさず、消さない。file を移すのは cap（3 の指示）。
+7. `prepared` の session の `path` を移動（`session_update` の `move`）すると、用意済みの置き場も一緒に移り、作業ツリーの繋ぎを直す（直せなくても移動は止めない。切り替えの時に確かめ直す）。
+8. 画面: 統合 branch の deb6c441 の時点の画面（`packages/ui`）は `repositoryMigration` を表示しない。`blocked` の理由は center の log と、上の 2 つの口でだけ見える。
 
 ## 6. 今回作らない物（【確定】）
 
@@ -150,6 +185,8 @@
 
 ## 9. 調べた事実（出典）
 
+> 注（2026-12-28）: 聞き取りの時点（実装の前）の事実。#223 の実装で次が変わった: `path` は作成の後も移動（move）で変えられ、リポジトリを持つ session の cwd は `<path>/repo`（14.2・14.5）。center は git を呼ぶ（`packages/center/src/project-repo/layout.ts` が `git init`・`git clone` ほかを走らせる）。作成画面のフォルダ欄は 3.2 の注のとおり。
+
 - 【事実】今は session の記録が `path`（cap の cwd）と設定を 1 対 1 で持つ。`path` は作成時にだけ決まり変更しない。作成画面に「フォルダ」欄が在る（`docs/design/project-settings.md`「session のフォルダ（path）」）。
 - 【事実】center の code に `git init`・`git clone` の呼び出しは無い（`packages/center/src` を検索）。
 - 【事実】初回の流れは在る。エージェントが 0 件の時に追加の wizard が開く（`packages/ui/components/AgentsFirstRun.vue`）。
@@ -167,16 +204,18 @@
 | # | 種別 | 内容 |
 |---|---|---|
 | P1 | 済 | 2 節の概念 7 点を `docs/concept.md` に足すか → 足した（利用者の指示、2026-12-28） |
-| P2 | 書き手が決めた（利用者は未確認） | `repo/` の下の git の構成（3.2）→ 14.1 の形。利用者に見える配置（`repo/main/` と `repo/<名前>/`）は聞き取りの通り |
-| P3 | 未決 | 既存 session の新しい構造を作る時機と主体（5 節） |
-| P4 | 未決 | GitHub の接続の形（GitHub App か OAuth app か）。4 節の「org ごとに追加・新規作成が必須」を満たす形として GitHub App が候補。利用者は形の名前では選んでいない |
-| P5 | 未検証 | GitHub App で org にリポジトリを作るのに要る権限の名前と、追加時の範囲の指定 |
-| P6 | 未検証 | 別ホストの center での Gitea の承認（11 節） |
-| P7 | 未検証 | Gitea の登録の口の認証（2 要素認証・パスワード無効の設置） |
-| P8 | 未検証 | リセッションでの起点の切り替えが JAI・codex の session で動くか |
-| P9 | 未確認 | 7 節の仮置き 5 点 |
+| P2 | 書き手が決めて実装した（利用者は未確認） | `repo/` の下の git の構成（3.2）→ 14.1 の形。利用者に見える配置（`repo/main/` と `repo/<名前>/`）は聞き取りの通り。実装は #224（`layout.ts`）。git 2.36.1 で実測 |
+| P3 | 書き手が決めて実装した（D11。利用者は未確認） | 既存 session の新しい構造を作る時機と主体（5 節）→ 新しい center が起動の直後、session を起こす前に作る。実装は #228（5.1） |
+| P4 | 書き手が決めて実装した（D2。利用者は未確認）。実物では未検証 | GitHub の接続の形 → GitHub App + device flow + user access token。実装は #225。実物の GitHub への呼び出しは 1 度も行っていない（15.3） |
+| P5 | 権限の名前は公式 docs で確認（15.1）。範囲の指定は書き手が決めて実装した（D3）。実物では未検証 | 要る権限は「Repository creation」(write) か「Administration」(write)。`selected` の installation・個人の account・止められた installation は接続として受けずに断る（`github/installations.ts`）。GitHub App の登録は利用者の作業（D5）で、済むまで実物の試験はできない |
+| P6 | 当たらなくなった | 別ホストの center での Gitea の承認（11 節）。承認の画面を使わない形（4.1）に決まったため |
+| P7 | 書き手が決めて実装した（D6・D7。利用者は未確認）。実物では未検証 | Gitea の認証の失敗の扱い → TOTP は 6 桁のコードの欄、他（password の認証を止めた設置・security key・SSO だけ）は理由を出して断る。応答の読みは Gitea の source の逐語から（`gitea.ts` の冒頭）。試験は偽の Gitea に対してだけ |
+| P8 | 実装した。実機では未検証 | 起点の切り替えは種類を問わない作り。`session_resession` が付かない種類（JAI）は center が作る代替の引継ぎで起動し直す（5.1）。codex・JAI の実機での確かめは行っていない（15.3） |
+| P9 | 一部は書き手が前提にした（D1） | 7 節の仮置き 5 点。3 は確定（4.1）。1・2・4・5 は D1 で実装の前提にした。利用者は確認していない |
 
 ## 11. Gitea の承認が成り立つかの懸念（【未検証】）
+
+> 注（2026-12-28）: この節は置き換えられた。利用者が 15.2 の (i)（承認の画面を使わず、ID・パスワードから token を API で直接作る）に決めた（4.1）ので、下の懸念は当たらない。下の文は経緯として残す。
 
 - 権限は center に付く（4 節）。center が別ホストに在る時、ユーザーのブラウザは center のホストに無い。
 - 確かめられた戻り先は `http://127.0.0.1` だけ。ブラウザが center と別の機械に在ると、この戻り先は center に届かない。
@@ -186,9 +225,20 @@
   - 承認の画面を挟まず、ID・パスワードで得た認証から bantou 用の token を作る（「token を貼らせない」は満たすが、「承認」の形は変わる）。
 - どれを採るかは実測の後に利用者が決める。
 
-## 12. 既存文書との不整合（調整していない）
+## 12. 既存文書との不整合（2026-12-28 に調整した）
 
-この設計を実装すると、次の記述と食い違う。どれも編集していない。対応は実装の issue の中で、利用者の合意を得て行う。
+> 注（2026-12-28、#223）: 下の一覧は実装の前に書いた物（「どれも編集していない」は当時の状態）。実装の後、code に合わせて次を直した。古い記述は消さず、日付つきの注・節を足す形にした。
+>
+> - `docs/design/project-settings.md`: 「session のフォルダ（path）」に改訂の注（作成画面の 3 択・起点は `<path>/repo`・`path` の変更の決まり・歯車の表示・断りの code）。`outputStyle` の行に書く先の注。
+> - `packages/center/README.md`: `session_create` の `repository`、`SessionInfo` の `repository`・`repositoryMigration`、起点、`session_update` の path の決まり、削除の後の作り直し、接続の道具、付け替えの道具、状態 dir の `repo-connections.json`、config の `github`。
+> - `docs/design/center-graphql-server.md`: 2.3 に、リポジトリの query・mutation・field の表。
+> - `docs/design/resession.md`・`docs/design/sleep-resession.md`: 移行での使い方の節（起点を替える再起動・起床、移行の指示、戻し）と、部品 `resession` の版。
+> - `docs/design/system-instructions.md`: 部品 `resession` の版（v5）。
+> - `packages/desktop/CLAUDE.md`: 設定の「リポジトリ」のタブ。
+> - `packages/desktop/README.md`: 「セッション一覧と追加」に、追加ダイアログと歯車の変更の注。
+> - `docs/design/master-cap-session.md`・`docs/architecture.md`・`docs/protocol.md`: 変えていない。`path`・フォルダ・cwd・起動・`session_create` の語で引いた行を読んだ範囲では、今の code と食い違う文は無かった（全文は読み直していない。`protocol.md` の `path` = project directory は、プロジェクトのパスの意味のまま正しい）。
+
+実装の前に書いた一覧:
 
 - `docs/design/project-settings.md`「session のフォルダ（path）」: 作成画面のフォルダ欄・絶対パスの入力・`path` は cap の cwd で変更しない、と書いている。フォルダ欄は無くなり、cap の cwd は `path` の下の `repo/` になる。
 - `docs/design/master-cap-session.md`: session のフォルダと起動の記述。
@@ -211,6 +261,21 @@
 | #229 | PRJ-G: 画面（初回フロー・全体設定の接続・作成時の 3 択・付け替え） |
 
 依存: #224 が土台。#225・#226 は契約の固定後に独立。#227 は #224 と接続、#228 は #224、#229 は全部の口に依存する。
+
+実装の PR（2026-12-28。merge commit は統合 branch `feat/project-repository-223` の履歴に在る。#230 だけは履歴から確かめていない）:
+
+| PR | issue | 内容 |
+|---|---|---|
+| #231 | #225 | GitHub の provider（device flow・token の更新・installation・`RepoProvider`・git の認証） |
+| #232 | #226 | 接続の台帳、Gitea の接続、接続の MCP の道具と GraphQL |
+| #235 | #224 | 置き場（`RepoLayout`）、記録の `repository`、起点 `<path>/repo`、作成時の選び方 |
+| #239 | #225 | GitHub の接続の流れを台帳と GraphQL へ繋ぐ。認証の持ち主（account） |
+| #240 | #229 | 画面（接続の設定・初回フロー・作成時の 3 択） |
+| #242 | #228 | 既存 session の移行 |
+| #244 | #227 | ローカル git から新規リモートへの付け替え（`publishTo` と口） |
+| #230 | #223 | 統合の PR（`feat/project-repository-223`） |
+
+#229 のうち、付け替えの画面は、統合 branch の deb6c441 の時点では無い（付け替えは center の口だけ。17 節）。画面は別の作業で変わり得るので、merge の時に見直す。
 
 ## 14. 契約（親 #223 が固定。子はこれに合わせる）
 
@@ -249,6 +314,23 @@
 - git へ渡す認証は `GitAuth`（呼び出しごとの一時の値）。`repo/` の git の設定・remote の URL・credential helper、cap の環境に残さない（6 節の制約）。
 - 置き場の操作は `RepoLayout`（#224 が実装。#227 が `publishTo`、#228 が `initLocal` を使う）。
 
+### 14.5 実装で足した決まり（2026-12-28。【書き手の決め】。14.1〜14.4 の文に無かった物。code を読んで書いた）
+
+1. 残った置き場の再利用（#224。`provision.ts`）: session の削除は `path` を消さないので、同じ `path` で作り直すと `repo/` が在る。
+   - ローカル git（省略・`local`）で作る時、`repo/` が版 1 の形ならそのまま使う。中身にも remote にも触らない。記録はローカル git になる（置き場に remote が付いていても。center の log に 1 行出る）。
+   - 版 1 の形でない `repo/` は `layout_conflict` で断る。`existing`・`new` は、`repo/` が在れば常に `layout_conflict`（接続の先に作る前に断る）。
+   - 記録を足せなかった時、作成が消すのは自分で作った `repo/` だけ。再利用した物は消さない。
+2. `path` の変更（#224。`sessions.ts` の update）: リポジトリを持つ session の `path` は、移動（`move: true`）でだけ変えられる。新しい `path` を作るだけの変更は断る（`repo/` が付いて来ず、リポジトリとの対応が切れるため）。移動の後、作業ツリーの繋ぎを `git worktree repair` で直す（git の作業ツリーは絶対 path で繋がる）。直せなければ移動を戻す。
+3. 断りの出し方: `RepoError` の code（`no_connection` / `needs_reauth` / `exists` / `not_found` / `forbidden` / `git_unavailable` / `layout_conflict` / `failed`）を、GraphQL は `extensions.repoCode`（`extensions.code` は `OPERATION_FAILED`）、MCP の道具は `{ error, code }` で返す。画面はこの code で文を選ぶ。
+4. 認証の渡し方（#224・#225・#226。`layout.ts` の冒頭）: 置き場の実装は `-c credential.helper=` を git に渡してはならない。git は環境変数の設定（`GIT_CONFIG_COUNT`）の後に `-c` を読むので、provider が環境変数で足した helper まで消える（git 2.36.1 で実測）。host の credential helper（keychain 等）を外すのは provider の側で、`GitAuth.env` の先頭に空の `credential.helper` を置く。`GitAuth.env` が `GIT_CONFIG_COUNT` を持たない時だけ、置き場の実装が環境変数で空の helper を足す。
+5. 付け替え（#227。`publishTo`）: 認証つきの git は、置き場（`repo/`）の中では 1 度も走らせない。置き場の hooks・設定は cap が書けるので、そこで走らせると token を読まれる。送るのは、OS の一時 dir に作る center の物の bare（mode 0700 の dir の中、template 無し）から。中身は `objects/info/alternates` で置き場の object を指し、refs は置き場の答えから作る。置き場で走らせる git（認証なし）は hooks を外し、通信の道を閉じる。送る先は空でなければ断る。送るのは全部の branch と tag（force 無し、`--atomic`）。
+   - 接続の先に作った後で失敗した時、作ったリポジトリは残る（消す口は無い）。記録はローカル git のまま。記録の保存に失敗した時は、付けた remote を外して記録と置き場を揃える。
+   - 付け替えの口は center だけに在る（MCP の `session_repository_publish`、GraphQL の `publishSessionRepository`）。
+6. GitHub の token の置き場（#225。`connections.ts`・`github/connect.ts`）: token は接続でなく、承認した GitHub の利用者（account）に 1 組だけ置く。その利用者から足した接続（org ごと）が共有する。refresh token は使うたびに切り替わるので、接続ごとに写しを持つと片方の更新でもう片方が使えなくなるため。account が接続し直しを要る状態なら、それを指す接続は全部 `needs-reauth` に見える。承認し直すと、同じ id のまま戻る。
+7. 接続の追加の口: Gitea（password を受ける）も GitHub（device flow のコードを返す）も、GraphQL だけ（`connectGitea`・`startGithubConnect` ほか）。エージェントが呼べる道具（MCP）には載せない（D8。道具の引数・返り値は会話の記録に残る）。MCP に在るのは一覧・リポジトリの一覧・切断（`repo_connection_list` / `repo_connection_repos` / `repo_connection_remove`）。
+8. 接続の保存: center の状態 dir の `repo-connections.json`（mode 0600。token を持つ）。file が壊れている間は書かない（上書きで token を失わない）。
+9. GitHub App の設定: center の config の `github: { clientId, appSlug }`（D5）。使うたびに読み直す。無い center は、接続の追加を始める所で断る（既に在る接続の一覧・切断は動く）。
+
 ## 15. 接続の調べ直し（2026-12-28。公式 docs と source の逐語の確認。実機の試験はしていない）
 
 9 節の「要約経由の読み」を、逐語で確かめ直した結果。P4〜P7・11 節の見立てを置き換える。出典は GitHub 公式 docs、Gitea の source（tag v28.5.0 と v1.22.6）と docs。
@@ -261,6 +343,7 @@
 - 【事実】org への install は org の owner だけができる。install の後、`GET /user/installations` を見れば installation が分かる（外から届く戻り先は要らない）。
 - 【事実】リポジトリの権限を求める app では、install の画面に「All repositories／Only select repositories」の選択が必ず出る。隠す・強制する設定は docs に無い。installation の `repository_selection`（`all`／`selected`）は API で読める。
   - 4 節の決定「追加時に範囲を絞る選択はさせない」は、GitHub の画面の上では実現できない。bantou の側で `selected` の installation を見分けて、理由つきで断る（または警告する）形になる。どちらにするかは【未決】。
+    - 注（2026-12-28）: 書き手が「断る」に決めて実装した（D3。`github/installations.ts`）。利用者は確認していない。
 - 【事実】配るには public な GitHub App の登録が要る（private な app は、持ち主の account にしか install できない）。登録は配る側（利用者）の作業。
 - 【事実】git へ token を渡す時、remote の URL に埋める形だけが GitHub の docs に在る。URL に書かずに渡す仕組みは git の側に在る（環境変数 `GIT_CONFIG_COUNT` で credential helper を足す、または `GIT_ASKPASS`）。`http.extraHeader` で認証を渡す事は git が非推奨と書いている。
 - 【未検証】（登録済みの app と試験用の org が要る）`selected` の installation で作ったリポジトリが自動で範囲に入るか。app を入れていない org への作成が断られるか。org が member の作成を禁じている時の動き。credential helper 経由で取得・送信が通るか。
@@ -286,7 +369,35 @@
 - 【事実】(i) で作る token に要る scope は `write:user`・`write:organization`・`write:repository`（source の middleware から。実機では未確認）。token に期限は無い。password は保存しなくてよい。
 - 【確定】(i) を採る（利用者の決定、2026-12-28）。
 - 【未決】(i) が使えない 1・2・4 の時にどうするか（接続できないと理由を出すだけにするか、別の道を用意するか）。
+  - 注（2026-12-28）: 書き手が「理由を出して断るだけ」に決めて実装した（D6。3 の TOTP は D7）。利用者は確認していない。
 - 【未検証】（使い捨ての Gitea が要る）上の scope で一覧・取得・新規作成が通るか。TOTP・security key・password の認証を止めた設置での応答。credential helper 経由の取得・送信。
+
+### 15.3 リリース後に実物で確かめる物（2026-12-28。【未検証】のまとめ）
+
+実装の試験は、偽の応答（差し替えた fetch・偽の Gitea の HTTP server）と本物の git（一時 dir）で行った物（`packages/center/test/project-repo-gitea.test.ts`・`project-repo-github-connect.test.ts` の冒頭の注）。実物の GitHub・Gitea への呼び出しは 1 度も行っていない（実装者の報告。code の側の根拠: GitHub App の登録は利用者の作業（D5）で、済んだ記録が無い。`gitea.ts` の冒頭に「実機では確かめていない」）。次は全部【未検証】。
+
+GitHub（登録済みの GitHub App と試験用の org が要る）:
+
+- device flow の応答（コードの発行、承認待ち・`slow_down`・期限切れ・拒否、token の応答の形）。
+- token の更新（refresh token の切り替わり。応答を失った時のやり直し）。
+- `GET /user`、`GET /user/installations`、installation のリポジトリの一覧の応答の形。
+- org へのリポジトリの新規作成（`POST /orgs/{org}/repos`）。同じ名前が在る時の 422 の本文（今は `errors[]` の `field = name` と `already exists` の文で見分ける）。
+- user access token での git の取得・送信（HTTPS。利用者名 `x-access-token`、環境変数の credential helper）。
+- 15.1 の【未検証】の 4 点（`selected` の installation・app を入れていない org・member の作成を禁じた org・credential helper）。
+
+Gitea（使い捨ての Gitea が要る）:
+
+- token の作成（`POST /api/v1/users/{username}/tokens`）と、付けた scope（`write:user`・`write:organization`・`write:repository`）で利用者と org の一覧・新規作成が通るか。
+- token の削除（Basic の password の欄に token を入れる形）。
+- 認証の失敗の応答（TOTP・security key・password の認証を止めた設置・SSO だけの account）。版による文の違い。
+- 取得・送信（credential helper）と、付け替えの送信。
+
+移行・エージェント:
+
+- `<path>/repo` で起きた cap が、親フォルダ（`path`）を読み書きできるか（旧環境の後始末に要る。エージェントの権限・sandbox の設定に依る）。
+- 本物のエージェントが、移行の依頼（引継ぎを書いて `session_resession`）と、移行の指示（旧環境の後始末）に従うか。
+- codex の session での、依頼 → リセッション → 新しい起点での起動の通し。
+- JAI の session（代替の引継ぎでの起動し直し）。
 
 ## 16. 書き手が決めた事（2026-12-28。利用者の指示「質問禁止」を受けて、残りの未決を書き手が決めた）
 
@@ -306,3 +417,19 @@
 | D10 | center の作成の口の `path` は残す（14.3） | 既存の試験と統括の道具が使っている |
 | D11 | 既存 session の新しい構造（`repo/` の空のローカル git）は、新しい center が起動した直後、session を起こす前に作る（P3） | 古い center はその code を持たない。「先に掘っておく」の意図（session が動く前に在る）は満たす |
 | D12 | 移行で会話を黙って失わせない。動いている session はリセッション、眠っている・止まっている session は既存の引継ぎの仕組み（眠りの引継ぎ・center が履歴から作る代替）で新しい起点へ移す | 5 節の決定（会話の引き継ぎはリセッションの仕組み） |
+
+## 17. 分かっている制限（2026-12-28。実装の中で見つけた物。直していない）
+
+印の無い物は code を読んで確かめた。「実装者の報告」は、この節の書き手が code から確かめられなかった物。
+
+1. `repo/` が消えた session: 記録に `repository` が在る session の起点は `<path>/repo` で、center は起動の時に `repo/` が在るかを確かめず、作り直さない（復帰で作るのは `path` まで）。`repo/` が無いまま起動を試みる。その時に出る文は原因（`repo/` が無い）を示さない（実装者の報告。文は実測していない）。
+2. 「新規に作る」で作成した時、接続の先に作った後の取得が失敗すると、接続の先のリポジトリが残る（`provision.ts`。消す口は無い）。session は作られない。同じ名前でやり直すと `exists` になる。
+3. 作成（`create`）と付け替え（`publishRepository`）は、session の操作の直列の列（`serial`）の中で接続の先の API と git を走らせる。終わるまで、他の session の操作（作成・更新・起床など）は待つ。
+4. `path` 自体が git の作業ツリーだった session: 移行は `<path>/.git` に触らず、履歴を `repo/` へ移さない（移行の指示も「`<path>/.git` は移さない」と書く）。`repo/` は空の最初の commit から始まる。
+5. GitHub の token: 期限の前に取り消された token は、API の呼び出しでは 401 で接続し直しの状態になるが、git の認証（`gitAuth`）は GitHub に確かめずに token を渡すので、git の失敗（`failed`）としてだけ表に出る。
+6. GitHub の installation: 範囲の検査（`all` か・止められていないか・org か）は接続を足す時だけ。後から `selected` に変わった・止められた installation は見分けない（一覧・作成の失敗として出る）。
+7. Gitea の `owners`（リポジトリを作れる owner）は接続した時に 1 回読むだけ。後から入った org・変わった権限は、接続し直すまで反映されない。
+8. 再利用した `repo/` に remote が付いていても記録はローカル git（14.5 の 1）。その session の付け替えは「既に remote が付いている」で断られる。
+9. 付け替えの画面が無い（#229 の残り。center の口は在る）。`repositoryMigration`（移行の途中の状態・`blocked` の理由）を出す画面も無い。どちらも統合 branch の deb6c441 の時点。
+10. 歯車のダイアログは、リポジトリを持つ session の `path` を表示するだけで、変える欄を出さない（center の口は移動を受ける。14.5 の 2）。統合 branch の deb6c441 の時点。
+11. 既存の E2E の一式は、開発の機械では全部は流していない（実装者の報告）。足した E2E は `packages/desktop/e2e/project-repo-connections.spec.ts`・`project-repo-create.spec.ts`。
