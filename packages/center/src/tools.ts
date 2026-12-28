@@ -5,6 +5,7 @@ import type { RemoteControlSupervisor } from "./remote-control.js";
 import { assertCenterOnly, centerSettingsPatchSchema, projectSettingsPatchSchema, withoutLauncherKeys } from "./project-settings.js";
 import { LOGIN_CODE, type LoginFlow } from "./login.js";
 import { sessionCreateSchema, sessionUpdateSchema, SESSION_NAME, type SessionManager } from "./sessions.js";
+import { RepoError } from "./project-repo/contract.js";
 import type { ServerLink } from "./server-link.js";
 import type { Logger } from "./log.js";
 import { DEFAULT_WORDING, type AgentWording } from "./agents/wording.js";
@@ -120,7 +121,13 @@ export function registerTools(
     (args) =>
       guard(async () => {
         assertCenterOnly(args.settings, { launcher });
-        return json(await sessions.create(args));
+        try {
+          return json(await sessions.create(args));
+        } catch (e) {
+          // リポジトリの断り（RepoError）は code つきで返す（画面が文を選ぶ鍵）
+          if (e instanceof RepoError) return json({ error: e.message, code: e.code }, true);
+          throw e;
+        }
       }),
   );
   server.registerTool(
