@@ -1871,7 +1871,7 @@ Resume notes for the session developing bantou (compact / session switch).
   2. `cd .scratch/bpc-204-compose/wt3 && git status --short && git log --oneline -n 3`、`git ls-remote origin refs/heads/feat/center-update-linux-204` で手元と remote の先頭を比べる。
   3. 以降は追記 19 の再開の手順 4・5 と同じ。
 
-### 2026-12-28T13:10Z 追記 22（#204: sam-http の復旧後の照会への回答と、Linux の排他の所在の確認。この追記が最新。追記 21 は古い状態）
+### 2026-12-28T13:10Z 追記 22（#204: sam-http の復旧後の照会への回答と、Linux の排他の所在の確認。古い状態。最新は追記 23）
 
 - 担当: BP-C。worktree `.scratch/bpc-204-compose/wt3`（detached HEAD）。枝 `feat/center-update-linux-204`、PR 218。
 - 実施内容: `sam-http`（13:05Z、復旧後）の照会に agent-messenger で 2 通回答した（即答と続報）。読み取りだけを行い、code と 203 は変えていない。
@@ -1888,3 +1888,23 @@ Resume notes for the session developing bantou (compact / session switch).
   1. `check_messages` で `sam-http`・`sam` の返信を読む。
   2. `cd .scratch/bpc-204-compose/wt3 && git status --short && git log --oneline -n 3`、`git ls-remote origin refs/heads/feat/center-update-linux-204` で手元と remote の先頭を比べる。
   3. build 元の指定を受けたら、その commit から linux-x64 を build し、203 の `~/bpc-204-it/real/` で単体の起動（78 にならないこと）を先に確かめる。その後に apply・rollback と応答確認へ進む（追記 19 の再開の手順 4・5）。
+
+### 2026-12-28T13:16Z 追記 23（#204: 実 Center での apply・rollback を 203 の隔離 dir で確認。この追記が最新。追記 22 は古い状態）
+
+- 担当: BP-C。worktree `.scratch/bpc-204-compose/wt3`（detached HEAD）。枝 `feat/center-update-linux-204`、PR 218。
+- 実施内容: `sam-http` の指示に沿い、Linux の排他を含む commit `e304820c`（一時の枝 `tmp/bpc-204-real-center`）から linux-x64 を build し、203 の `~/bpc-204-it/real/` だけで apply（A）と rollback（B）を流した（13:13:06Z〜13:13:32Z、script `real/run-real01.sh`）。`w1` と本番には触れていない。Actions は使っていない。結果は agent-messenger で `sam-http` に送信した（13:14Z 過ぎ、返信は未着）。
+- 確認できた事実（13:13Z〜13:14Z の読み取り）:
+  - A（apply）: 試験用 script から `e304820c` の実 binary（sha256 `e66ee82d6dc64ddb1df3898bf19d2f2f036bd2fe61e4623a2dc8b007f7c5cd36`）へ。`state/log` は staging → stopping → replacing → starting → verifying → succeeded、「stop から Running の確かめまで 5 秒」。`afterA` の記録は version 0.1.128、ctl は Running、lock 無し、`.prev` 無し、`listen47910=1`、token 無しの `/mcp` は 401。
+  - B（rollback）: 旧 0.1.127 の binary（sha256 `44043adc9e2afb5dcf9db963844859480b979fbec50b8742e7fd34ec5fcb8e1c`、`status.json` の表記は from 0.1.128 to 0.1.129）へ apply。`supervisord.log` に「state の排他に未対応のため起動しない … (O_EXLOCK が効いていない)」と `exit status 78`。update script は exit 1、`status.json` は `rolled_back`（「center が Running のまま 3 秒 続かない（state=Exited）。前の binary に戻した」）。`afterB` の記録は binary の sha が `e66ee82d6dc6` のまま、version 0.1.128 のまま、lock 無し、`.prev` 無し、Running、`/mcp` 401。
+  - 気づき 1（未修正）: 初回 apply の stderr に `update-center-linux.sh: line 381: .../state/version: No such file or directory` が出た。381 行目は `<"$VERSION_FILE" 2>/dev/null` の順。A は succeeded で version は 0.1.128 と書かれた。
+  - 気づき 2（未修正）: rollback の `ctl start` は 1/5 回目が `Fail to start program center with error:30`、2/5 回目（13:13:26）で成功した。
+  - 13:14:00Z の状態: `real` の center は Running（pid 2234797）、`w1` の center は Running（pid 2111801、試験用 script のまま）、`run-real01.sh` は終了済み。
+- 変更ファイル: この追記と追記 22 の見出しだけ（`docs/handoff.md`）。code は変えていない。この追記自体の push の成否は、再開の手順 2 で確かめる。
+- 検証の実施結果: 上記 A・B（203、linux-x64、1 回ずつ）。証跡は 203 の `~/bpc-204-it/real/evidence/`（`run-real01.log`、`applyA.out`、`applyB.out`）と `real/state/log`、`real/sup/supervisord.log`。
+- 未実施・未検証: 気づき 1・2 の修正と原因の特定、token 付きでの `/mcp` の応答、arm64、`packages/center` の test 全体と typecheck、`7d9ece42` への独立レビュー、CI の結果、Issue #204 の終了条件。`e304820c` は PR 218 の枝には入っていない（実 Center の確認用の build 元）。一時の枝 `tmp/bpc-204-real-center` が remote にあるかは、この追記では確かめていない。203 の `real/` は片付けていない（center も動いたまま）。
+- 残作業・阻害要因: `sam-http` の指示待ち。仰いだ判断は、気づき 1 の修正を入れるか。PR 218 を Draft から外す時期と独立レビューの担当も未定。
+- 再開の手順:
+  1. `check_messages` で `sam-http`・`sam` の返信を読む。
+  2. `cd .scratch/bpc-204-compose/wt3 && git status --short && git log --oneline -n 3`、`git ls-remote origin refs/heads/feat/center-update-linux-204` で手元と remote の先頭を比べる。
+  3. 気づき 1 を直す指示が出たら、`packages/center/linux/update-center-linux.sh` の 381 行目の redirect の順を直し、`state/version` の無い dir で初回 apply を流して stderr が空になることを 203 の `real/` で確かめる。
+  4. 片付けの指示が出たら、203 で `real` の supervisord を止めてから `~/bpc-204-it/real/` を消す（`w1` は別の指示があるまで残す）。
