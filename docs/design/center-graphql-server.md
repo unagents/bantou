@@ -228,7 +228,7 @@ center（GraphQL を持つ backend の server。program は 1 つ、起動の形
 
 | 名前 | 返す物（今の画面が使う型） | 今の元 |
 |---|---|---|
-| `sessions` | `SessionList`（`sessions[]`、`reachable`、`reason`）。`Session` = name / state / sessionUrl / source / lastError / path / contextUsage / instructions / activity / activityAt / background / remote / auth / loginUrl / loginError / sleeping | MCP `session_list`、`list_sessions`・`refresh_sessions` |
+| `sessions` | `SessionList`（`sessions[]`、`reachable`、`reason`）。`Session` = name / state / sessionUrl / source / lastError / path / contextUsage / instructions / activity / activityAt / background / remote / auth / loginUrl / loginError / sleeping。2026-12-28（#223）に `repository`・`repositoryMigration` を足した（下の「プロジェクトのリポジトリ」） | MCP `session_list`、`list_sessions`・`refresh_sessions` |
 | `session(name)` | 1 session | 同上 |
 | `sessionChanges(session)` | session と同名の OpenSpec store で、status が draft でない requirement のうち change が在る物を、**依頼（requirement）1 件 1 行**で `list` の順のまま返す（change 名でまとめない。同じ change の依頼は同じ `name` の行が複数出る）。`SessionChange` = requirementId（依頼の id。行の識別子。`sessionRequest` で詳細を開く）・name（change 名）・title（その依頼の title。無ければ null）・status（その依頼自身の、list が返す導出済みの値 todo / plan / doing / done。まとめない。知らない値・無い時は null）。更新の通知は無く、画面（desktop の changes 一覧）が見えている間、15 秒ごとに取り直す（窓が隠れている間は取らず、見えた時にすぐ 1 回取る。間隔は `packages/ui/composables/sessionChangesPoller.ts` の `SESSION_CHANGES_REFRESH_MS`）。取り直しの間は今の一覧を出したままにし、失敗した時は最後に取れた一覧を残す。status・requirementId の無い古い center には、画面が field を除いて聞き直す | OpenSpec MCP `list`（artifact `requirement`、`filter: { key: status, value: draft, not: true }`） |
 | `sessionRequest(session, id)` | 依頼 1 件の詳細 `SessionRequestDetail`（id・title・lane・project・kind・protocol・tags・change・updatedAt（ISO 8601）・body・steps・history・artifacts・missingSources・deletable）。開くたびに OpenSpec MCP の `list` → `show`（requirement、id）→ `status`（requirement の uuid）を読み、何も残さない（同時の要求の分け合いもしない）。lane は `list` の status の語（`show` の status では上書きしない）。project・kind・protocol・tags は本文先頭の frontmatter から読み（binone の server と同じ規則。無い時は空で本文は全文）、body は frontmatter を切った後。成果物は `status` の順のまま、present = status が done、specs は capability ごと。承認は成果物の文書の frontmatter に `approval: approved` と実在する `approved_at` が在る時だけ（日付つき）。読めない物は null にして、原因を `missingSources`（item・artifact・service・kind・reason・detail）に出す（空にしない。OpenSpec MCP に届かない時も同じ）。steps と history は常に空で、読む元が無い事（history は reason `no_source`）を `missingSources` で示す。archive 済みの change は `status` が答えないので、`list` の成果物の鍵から schema の順で作り、specs は読めない行。依頼が無ければ `NOT_FOUND`。鍵の種類で分けない | OpenSpec MCP `list`・`show`・`status`（・`schemas`） |
@@ -246,8 +246,8 @@ center（GraphQL を持つ backend の server。program は 1 つ、起動の形
 
 | 名前 | 内容 | 今の元 |
 |---|---|---|
-| `createSession(name, path?, settings?)` | session を作る（`Session` を返す） | `session_create` |
-| `updateSession(name, newName?, path?, move?)` | 改名・path の変更 | `session_update` |
+| `createSession(name, path?, settings?)` | session を作る（`Session` を返す）。2026-12-28（#223）: 引数 `repository`（`RepositoryChoiceInput`）を足した（下の「プロジェクトのリポジトリ」。今の引数は `name, path, settings, agent, agentId, model, repository`） | `session_create` |
+| `updateSession(name, newName?, path?, move?)` | 改名・path の変更。リポジトリを持つ session の path は `move: true` でだけ変えられる（2026-12-28、#223） | `session_update` |
 | `sleepSession(name)` / `wakeSession(name)` | スリープ・起こす。`sleepSession` は「受理して即返す」形（5 節） | `session_sleep` / `session_wake` |
 | `updateSessionSettings(name, settings)` | project 設定の更新（`null` で項目を消す） | `session_settings_update` |
 | `updateCenterSettings(settings)` | center 共通の設定 | `center_settings_update` |
@@ -283,6 +283,29 @@ center 自身は入れ替えられないので、親の bantou-center.app が持
 状態の決め方: 入れ替えが途中の段階なら `updating`（ただし入れ替え役が止まっていれば `failed`: run の `pid` が生きていない（`process.kill(pid, 0)`、EPERM は生きている）、または `updatedAt` が 10 分より古い。`pid` が無い・読めない時は `updatedAt` だけで見る。`step` は止まった段階、`message` は「更新が途中で止まりました（段階: …）」）、調べている間は `checking`、結果が `succeeded` なら `succeeded`、`failed` / `rolled_back` / `rollback_failed` なら `failed`（結果の後に新しく調べた時は調べた結果を優先。結果の時刻が分からない時は結果を残す）、`latestVersion` が `currentVersion` より新しければ `available`、他は `idle`。socket を待つ上限は status 2 秒・start 10 秒・check 60 秒。作業中の一覧は、動いている（眠っても止まってもいない）session の `activity`（working / needs-input / unknown）と、未完了の remote の指示（`remote`）から作る。
 
 mutation は `mcp` の種類の鍵・鍵の素性が無い呼び出しを `FORBIDDEN` で断る。session の token は `/graphql` に入れない（401）。
+
+**プロジェクトのリポジトリ（`docs/design/project-repository.md`。2026-12-28、#223。実装は `src/project-repo/`・`src/graphql/schema-{types,query,mutation}.ts`）**
+
+内容は schema の説明の文から取った。失敗は `OPERATION_FAILED` で、理由の code が `extensions.repoCode`（`no_connection` / `needs_reauth` / `exists` / `not_found` / `forbidden` / `git_unavailable` / `layout_conflict` / `failed`）に入る。秘密の値（token・password・device code）は受けた後どこにも返さない。
+
+| 種別 | 名前 | 内容 |
+|---|---|---|
+| Mutation | `createSession(…, repository?)` | `repository`（`RepositoryChoiceInput`: `mode` = `local` / `existing` / `new`、`connection`・`owner`・`name`・`private`）はプロジェクトのリポジトリの選び方。省く = ローカル git を作る。置き場は `<path>/repo` で、session の起点はそこになる |
+| Field | `Session.repository` | プロジェクトのリポジトリの定義（`ProjectRepository`: `layout`（配置の版。今は 1）と `ref`（`kind` = `local` / `github` / `gitea`、`connection`・`owner`・`name`））。null = この仕組みの前の session（起点は path そのまま）。在る時の起点（cap の cwd）は `<path>/repo` |
+| Field | `Session.repositoryMigration` | 新しい配置への移行の途中の状態（`state` = `prepared`（置き場は用意済み。次のリセッション・引継ぎつきの起床で起点を替える）/ `blocked`（用意できず、旧い配置のまま動く。`reason` に理由））。null = 途中でない（移行済み・新しい session・config 由来） |
+| Query | `repoConnections` | 接続の一覧（center に付く。`RepoConnection`: `id`・`kind`（github / gitea）・`label`・`baseUrl`・`owners`（リポジトリを作れる owner）・`state`（ok / needs-reauth）・`reason`）。秘密の値は返さない |
+| Query | `repoConnectionRepos(connection)` | 接続で見えるリポジトリの一覧（`RemoteRepo`: `owner`・`name`・`private`・`defaultBranch`）。Gitea は利用者の物と、入っている org の物。GitHub は接続の org の物 |
+| Mutation | `connectGitea(baseUrl, username, password, otp?)` | Gitea を接続する。URL と ID・パスワード（TOTP の account は `otp` に 6 桁のコード）で、center が bantou 用の access token を Gitea の API で直接作って保存する。password・otp は保存せず、log・応答に出さない。同じ設置・同じ利用者の接続が在れば、id を保って token を差し替え、前の token を Gitea の側から消す（消せなかった時は `remainingToken` にその名前。接続は成功）。返すのは `GiteaConnectResult`（`connection`・`remainingToken`・`message`） |
+| Mutation | `disconnectRepoConnection(id)` | 接続を外す。Gitea は Gitea の側の token も消す（消せなかった時は `remoteToken` = `remains` と token の名前）。GitHub は、同じ GitHub の利用者の接続が他に無ければ center の token を消す（GitHub の側の承認は API で消せないので残る）。その接続を使うプロジェクトの記録は変えない。返すのは `RepoDisconnectResult`（`id`・`removed`・`remoteToken`（deleted / remains / none）・`tokenName`・`message`） |
+| Mutation | `startGithubConnect` | GitHub の接続の追加を始める（GitHub App の device flow）。返った `verificationUri` を利用者が自分のブラウザ（center と別の機械でよい）で開き、`userCode` を入れる。center は裏で GitHub に問い合わせ続ける（device code は center の外へ出さない）。流れは center の memory の中だけに在り（同時に 8 個まで）、center を再起動すると消える。既に接続の在る利用者が承認し直すと、その利用者の接続は全部、同じ id のまま ok に戻る。center に GitHub App が設定されていない（config の `github.clientId`・`github.appSlug`）時は断る |
+| Query | `githubConnectStatus(flowId)` | 流れの今の状態（`GithubConnectFlow`: `state` = waiting / authorized / expired / denied / failed、`userCode`・`verificationUri`（waiting の間だけ）・`expiresAt`・`installUrl`・`login`・`installations`・`message`）。authorized なら installation の候補を GitHub から読み直して返す。流れが無い時は `repoCode` = `not_found` |
+| Mutation | `completeGithubConnect(flowId, installationIds)` | 承認された流れで、選んだ installation を接続にする（1 接続 = 1 org）。既に接続の在る org は id を保って更新する。選んだ物を GitHub から読み直して確かめ、1 つでも受けられなければ何も保存しない（個人の account・「選んだリポジトリだけ」の install・止められた install は `forbidden`）。token は承認した GitHub の利用者ごとに 1 組だけ保存し、その利用者の接続が共有する |
+| Mutation | `cancelGithubConnect(flowId)` | 流れを捨てる（在れば true） |
+| Query | `githubInstallations(connection)` | 既に在る GitHub の接続と同じ利用者で見える installation の候補（`GithubInstallations`: `login` と `installations`）。org を足す時に、新しいコード無しで使える。その利用者の接続し直しが要る時は `needs_reauth` |
+| Mutation | `addGithubInstallations(connection, installationIds)` | 既に在る GitHub の接続と同じ利用者で、org を足す。確かめ方・断り方は `completeGithubConnect` と同じ |
+| Mutation | `publishSessionRepository(name, connection, owner, repoName, private?)` | ローカル git の session のリポジトリを、接続の先に新規に作ったリポジトリへ付け替える（向きはこれだけ）。接続の先に `owner/repoName` を作り（`private` を省く = true）、今の全部の branch と tag を送り、置き場に remote（origin）を付け、`Session.repository` を替える。session は動いたまま。接続の先に作った後で失敗した時は、repository はローカル git のままで、文に「owner/repoName は作成済みで、残っている」と入る |
+
+接続の追加（`connectGitea`・`startGithubConnect`〜`addGithubInstallations`）は GraphQL にだけ在り、MCP の道具には無い（password・コードを会話の記録に残さない）。MCP に在るのは `repo_connection_list` / `repo_connection_repos` / `repo_connection_remove` / `session_repository_publish`。
 
 **Subscription**
 
