@@ -1856,7 +1856,7 @@ Resume notes for the session developing bantou (compact / session switch).
   2. `cd .scratch/bpc-204-compose/wt3 && git status --short && git log --oneline -n 3`、`git ls-remote origin refs/heads/feat/center-update-linux-204` で手元と remote の先頭を比べる。
   3. 以降は追記 19 の再開の手順 4・5 と同じ。
 
-### 2026-12-28T11:15Z 追記 21（#204: 追記 20 の push の確認と sam への報告。この追記が最新。追記 20 は古い状態）
+### 2026-12-28T11:15Z 追記 21（#204: 追記 20 の push の確認と sam への報告。追記 22 より古い状態。追記 20 は古い状態）
 
 - 担当: BP-C。worktree `.scratch/bpc-204-compose/wt3`（detached HEAD）。枝 `feat/center-update-linux-204`、PR 218。
 - 実施内容:
@@ -1870,3 +1870,21 @@ Resume notes for the session developing bantou (compact / session switch).
   1. `check_messages` で `sam` の返信を読む。
   2. `cd .scratch/bpc-204-compose/wt3 && git status --short && git log --oneline -n 3`、`git ls-remote origin refs/heads/feat/center-update-linux-204` で手元と remote の先頭を比べる。
   3. 以降は追記 19 の再開の手順 4・5 と同じ。
+
+### 2026-12-28T13:10Z 追記 22（#204: sam-http の復旧後の照会への回答と、Linux の排他の所在の確認。この追記が最新。追記 21 は古い状態）
+
+- 担当: BP-C。worktree `.scratch/bpc-204-compose/wt3`（detached HEAD）。枝 `feat/center-update-linux-204`、PR 218。
+- 実施内容: `sam-http`（13:05Z、復旧後）の照会に agent-messenger で 2 通回答した（即答と続報）。読み取りだけを行い、code と 203 は変えていない。
+- 確認できた事実（13:06Z の読み取り）:
+  - 追記 21 の push は成立していた。手元の HEAD、`git ls-remote` の枝の先頭、`gh pr view 218` の head はいずれも `8c5d2a63f06a02695747b0c1d9a527d5fc01bf06`。`git status --short` は 0 行。
+  - PR 218 は OPEN、Draft、MERGEABLE、checks 0 件。
+  - Linux の排他 `ecdfc802`（#139、flock(2)、`state-lock.ts` と test 2 file）は、この枝の HEAD にも `origin/main`（`45809970`）にも入っていない。`origin/main` の `state-lock.ts` は Darwin の `O_EXLOCK` だけ。
+  - `ecdfc802` を含む remote の枝（先頭 8 件まで表示）: `deploy/203-jai-sdk-0.10.1`、`feat/83-rc2-admin-ui`、`feat/center-kuroco-rc2-exec-135`、`feat/center-launch-refusal-135`、`feat/center-linux-lock`、`feat/codex-kuroco-rc2-plugin-134`、`feat/jai-kuroco-wiring-91`、`feat/kuroco-rc2-integration-91`。
+  - 203 の `~/bpc-204-it/w1` の center は試験用 script のまま Running（pid 2111801）、lock 無し、`.prev` 無し、version 0.1.4。`real/bin/bantou-center`（106821952 bytes）と `real/home/config.json`（106 bytes）は残っている。
+- 変更ファイル: この追記と追記 21 の見出しだけ（`docs/handoff.md`）。この追記自体の push の成否は、再開の手順 2 で確かめる。
+- 未実施・未検証: 追記 19〜21 から変わっていない（実物の center での update 後の応答、`packages/center` の test 全体と typecheck、arm64、`7d9ece42` への独立レビュー、CI の結果、Issue #204 の終了条件）。`ecdfc802` を含む build が Linux で起動するかも未確認。
+- 残作業・阻害要因: `sam-http` の指示待ち。仰いだ判断は (1) 実 Center の応答確認に使う build 元（`feat/center-linux-lock` の先頭、この枝に `ecdfc802` を cherry-pick した一時の枝、または別の commit）、(2) PR 218 を Draft から外す時期と独立レビューの担当。指定が無ければ実 Center の検証には着手しない。本番切替と Actions は行わない。
+- 再開の手順:
+  1. `check_messages` で `sam-http`・`sam` の返信を読む。
+  2. `cd .scratch/bpc-204-compose/wt3 && git status --short && git log --oneline -n 3`、`git ls-remote origin refs/heads/feat/center-update-linux-204` で手元と remote の先頭を比べる。
+  3. build 元の指定を受けたら、その commit から linux-x64 を build し、203 の `~/bpc-204-it/real/` で単体の起動（78 にならないこと）を先に確かめる。その後に apply・rollback と応答確認へ進む（追記 19 の再開の手順 4・5）。
