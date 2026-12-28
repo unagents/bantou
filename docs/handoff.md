@@ -1402,3 +1402,22 @@ Resume notes for the session developing bantou (compact / session switch).
   - 純粋な移動にならない所: launch の不正な選択の断り（142-147）は parse と「指示受信」の log より前に走るので、`commands/launch.ts` へ入れると順序と log が変わる。送信の 5 経路（432・444-448・456-460・487-489・525-527）は、停止中の扱い・meta・戻り値・再接続の検出に入るかが違うので、1 つの helper にまとめない。`client.send` の包み（655）は同じ object への代入のまま保つ。`client` の操作は停止の順序に挟まるので、`unsetProtocol` と `close` を別に出す。
 - 未実施: artifact smoke の式の直しとその後の検査の完走、version-mix の Linux での完走、merge の順序と責任者の決定、段 2〜4。
 - 再開の手順: PR #236 の comment（Linux の結果は 2 つ目の担当の comment）への sam の返事を読む。段 2 は、上の「配置に収まらない物」の置き場を決めてから、step 1・2 を始める。
+
+### 追記: sam-http の判断の回答と smoke の検査式の直し（2026-12-29 04 時台 JST。上の追記より新しい。この節が最新）
+
+- 判断の回答（sam-http。bantou-board の bb-ub7k17 の内容を、sam-http が直接の message で「記載の範囲で着手 GO」とした）:
+  - 段 1 は、artifact smoke の検査式の最小の直しだけ、既存の Issue（#234）の範囲で進めてよい。
+  - 旧 Center `v0.1.121` の取得は、既存の公式の成果物・既に認められた経路だけ。取れなければ version-mix は未達と記録する（受入の条件を黙って外さない。実物の秘密・認証は足さない）。
+  - merge の責任者は親。独立の review と段 1 の合格の前は merge・draft の解除をしない。
+  - 段 2〜4、配置に収まらない 8 個の置き場、dispatcher の見直しは、今は着手しない。
+  - 現行の auto の作業とは別で、混ぜない。Actions・本番・正式配布はしない。
+- 実施（commit 1a956faa）: `.github/smoke/server-artifact.mjs` のモデルの定義の検査で、探す文にも成果物と同じ空白の除き方（`.replace(/\s+/g, "")`）を掛けた（1 行と comment 1 行）。検査の対象（全モデルの id・label・value）は変えていない。
+- 確かめ（203、node 22.22.0・bun 1.3.9。base は `ec270025` に同じ直しを 203 の手元だけで当てた物、head は `1a956faa`。専用の dir は終わりに消し、残った process は 0）:
+  - base・head とも、「モデルの定義」を含む 16 個の検査が `ok` になった（中身・モデル・schema・dependencies・protocol の版と hash・秘密・test の file・絶対 path・`--version`・起動・server-info の版）。
+  - base・head とも、次の検査 `caps-claude+codex: workerCapabilities が定義と同じ（…モデル 21 件、既定を含む）` で NG になり、そこで止まった。`ok` / `NG` の行は base と head で同じ。
+  - この NG の訳: smoke の `expectedAgents`（207〜210 行）は `models.json` の全部（claude 20 件）と `recommendedModelId`（`sonnet`）を期待する。実際の `workerCapabilities` は、版つきの実 ID の 15 件だけで、claude の `defaultModelId` は無い。これは今の unit test が定める動き（`test/unit/agents-claude-model-list.test.ts` の「能力の通知には版つきの実 ID だけが載り…」、`agents-capabilities.test.ts` の「推奨が載せた models に無い時は defaultModelId を省く」）と合う。smoke の期待の側が古い（#160 の後）。
+  - この 2 つ目は、判断の回答の「検査式の最小の直し」（モデルの定義の式）とは別の検査なので、直していない。直すには smoke の側に「どの ID を能力に載せるか」の決まりを書く事になる。
+  - その後の検査（残りの能力の組・起動の依頼・停止と起こし直し・SIGTERM の時間・残った process）は、base でも head でもまだ流れていない。
+- version-mix: 未達と記録する。203 では旧 Center `v0.1.121` の依存（`@jai-tools/agent-sdk`、`npm.pkg.github.com`）が既存の経路で取れなかった。Mac（node 22.22.3）では取れて流れ、base と head は件ごとに同じ（pass 2・fail 9）。受入の条件は外していない。
+- 未実施: smoke の 2 つ目の NG の扱い、その後の検査の完走、version-mix の Linux での完走、merge。
+- 再開の手順: sam の返事を読む。2 つ目の NG を直す指示が出たら、`expectedAgents` を今の能力の決まり（unit test の 2 件）に合わせる。
