@@ -1,15 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import {
-  KEEP_ENTRIES,
-  capDir,
-  capStateFile,
-  isValidCapName,
-  jsonlDir,
-  jsonlFile,
-  runLogDir,
-  workerDir,
-} from "../../server/utils/paths";
+import { KEEP_ENTRIES, capDir, capStateFile, jsonlDir, jsonlFile, runLogDir, workerDir } from "../../server/utils/paths";
+import { isValidCapName } from "../../shared/utils/validators";
 
 test("paths: cap の path は <workspace>/<cap の名前>/、worker の dir はその下の <worker の id>/", () => {
   assert.equal(capDir("/ws", "cap-1"), "/ws/cap-1");

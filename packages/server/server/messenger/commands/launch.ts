@@ -4,7 +4,8 @@ import {
   checkAgentSelection,
   type ServerMessage,
 } from "@agent-hand/bantou-protocol";
-import { isValidCapName, workerDir } from "../../utils/paths";
+import { workerDir } from "../../utils/paths";
+import { isValidCapName } from "../../../shared/utils/validators";
 import { ignoreText } from "../../utils/text";
 import type { WorkerRunInput } from "../../worker/worker";
 import type { DispatchDeps } from "../dispatcher";

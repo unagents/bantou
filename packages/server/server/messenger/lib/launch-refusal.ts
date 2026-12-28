@@ -1,4 +1,4 @@
-import { isValidCapName } from "../../utils/paths";
+import { isValidCapName } from "../../../shared/utils/validators";
 import type { DispatchDeps } from "../dispatcher";
 
 /** launch を断る（worker は起こさず、parent-id が読めれば failed の report を返す）。 */

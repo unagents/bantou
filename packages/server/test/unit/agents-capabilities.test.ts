@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { createRegistry, type AgentPlugin } from "@agent-hand/bantou-agent-bridge/runtime";
 import { isWorkerCapabilities, CAPABILITY_MAX_MODELS, CAPABILITY_MAX_AGENTS } from "@agent-hand/bantou-protocol";
 import { createAgentHost } from "../../server/worker/agents";
-import { DEFAULT_SESSION, DEFAULT_UPDATE, type Config } from "../../server/config/config";
+import { DEFAULT_SESSION, DEFAULT_UPDATE } from "../../shared/utils/defaults";
+import type { Config } from "../../shared/types/config";
 
 const cfg = (allowed: string[]): Config => ({
   workspace: "", broker: { port: 0, bind: "127.0.0.1", discovery: "off", token: "" }, mcp: { port: 0, bind: "127.0.0.1" },

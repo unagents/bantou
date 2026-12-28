@@ -4,7 +4,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { createStateStore, type WorkerState } from "../../server/stores/state";
+import { createStateStore } from "../../server/stores/state";
+import type { WorkerState } from "../../shared/types/worker";
 import { capDir, capStateFile } from "../../server/utils/paths";
 
 // 前の公開版（3e58eeed）の state.ts・paths.ts を git から取り出して使う（commit しない。置き場は test の間だけ）

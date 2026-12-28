@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { RunResult } from "@agent-hand/bantou-agent-bridge/runtime";
-import { WORKER_SCHEMA, WORKER_SCHEMA_JSON, interpretClaudeResult } from "../../server/worker/result";
+import { interpretClaudeResult } from "../../server/worker/result";
+import { WORKER_SCHEMA, WORKER_SCHEMA_JSON } from "../../shared/utils/worker-schema";
 
 const ok = (structuredOutput: unknown, sessionId = "sess-1"): { r: RunResult; sid: string } => ({ r: { outcome: "ok", providerSessionId: sessionId, finalText: "", ...(structuredOutput !== undefined ? { structuredOutput } : {}), durationMs: 1 } as RunResult, sid: sessionId });
 const interpretResult = (x: { r: RunResult; sid: string }) => interpretClaudeResult(x.r, x.sid);

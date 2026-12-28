@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadConfig, type Config } from "../../server/config/config";
+import { loadConfig } from "../../server/config/config";
+import type { Config } from "../../shared/types/config";
 import { buildExtraMcp } from "../../server/worker/extra-mcp";
 
 async function load(extraMcp: unknown) {

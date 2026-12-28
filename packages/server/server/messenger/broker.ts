@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { startBroker } from "@unagents/messenger-broker";
-import type { Config } from "../config/config";
+import type { Config } from "../../shared/types/config";
 
 /** 内蔵の messenger broker を起こす。止めるのは返した物の close（呼び出し側が順序を決める）。 */
 export async function startServerBroker(config: Config["broker"], workspace: string, log: (msg: string) => void): Promise<Awaited<ReturnType<typeof startBroker>>> {

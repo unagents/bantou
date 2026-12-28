@@ -10,7 +10,8 @@ import type { AgentDeps, AgentPlugin, AgentRegistry, CliProcess, ProbeResult, Ru
 import { CAPABILITY_LABEL_MAX_LENGTH, CAPABILITY_MAX_AGENTS, CAPABILITY_MAX_MODELS, isValidModelId, isValidPluginId, type WorkerCapabilities } from "@agent-hand/bantou-protocol";
 import { claudeModelChoices } from "@agent-hand/bantou-agent-bridge/plugins/claude";
 import { stripNpxEnv } from "./child-env";
-import { DEFAULT_AGENTS_ALLOWED, type Config } from "../config/config";
+import { DEFAULT_AGENTS_ALLOWED } from "../../shared/utils/defaults";
+import type { Config } from "../../shared/types/config";
 
 /** probe を取り直す間隔（ms）。probe は重いので、答える度には行わない。 */
 export const PROBE_INTERVAL_MS = 5 * 60 * 1000;

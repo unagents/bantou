@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import { createRegistry, type AgentPlugin } from "@agent-hand/bantou-agent-bridge/runtime";
 import { isWorkerCapabilities } from "@agent-hand/bantou-protocol";
 import { createAgentHost } from "../../server/worker/agents";
-import { DEFAULT_SESSION, DEFAULT_UPDATE, type Config } from "../../server/config/config";
+import { DEFAULT_SESSION, DEFAULT_UPDATE } from "../../shared/utils/defaults";
+import type { Config } from "../../shared/types/config";
 
 const VERSIONED: [string, string][] = [
   ["claude-fable-5-2", "Fable 5.2"], ["claude-opus-5-6", "Opus 5.6"], ["claude-opus-5-5", "Opus 5.5"],

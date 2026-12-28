@@ -23,7 +23,8 @@ import { CENTERS_FILE } from "../../server/stores/centers";
 import type { ClaudeRunOptions, ClaudeRunResult } from "../../server/worker/claude";
 import type { Job } from "../../server/worker/queue";
 import { APPROVE_PROMPT, REJECT_PROMPT } from "../../server/worker/prompts";
-import { dropStateStore, stateStore, type WorkerState } from "../../server/stores/state";
+import { dropStateStore, stateStore } from "../../server/stores/state";
+import type { WorkerState } from "../../shared/types/worker";
 import type { WorkerRunInput } from "../../server/worker/worker";
 
 const protocolDir = fileURLToPath(new URL("../../../protocol/messenger", import.meta.url));

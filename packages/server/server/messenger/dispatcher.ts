@@ -11,7 +11,7 @@ import {
 } from "@agent-hand/bantou-protocol";
 import { describeCenter } from "../stores/centers";
 import type { CatalogSync } from "../catalog/catalog-sync";
-import { redactUrl } from "../utils/log";
+import { redactUrl } from "../../shared/utils/redact";
 import { ignoreText } from "../utils/text";
 import type { Job, WorkQueue } from "../worker/queue";
 import type { WorkerRunInput } from "../worker/worker";
