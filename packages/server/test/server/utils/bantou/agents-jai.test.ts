@@ -8,7 +8,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { RunRequest } from "@agent-hand/bantou-agent-bridge/runtime";
 import type { RuntimeEvent } from "@agent-hand/bantou-agent-bridge/runtime/events";
-import { JAI_SDK_PINNED_VERSION, JAI_SDK_STAMP, jaiAddonName } from "@agent-hand/bantou-agent-bridge/plugins/jai";
+import { defaultJaiSdkDeps, JAI_SDK_PINNED_VERSION, JAI_SDK_STAMP, jaiAddonName, nodeJaiSessionLaunch } from "@agent-hand/bantou-agent-bridge/plugins/jai";
+import { createJaiPlugin, jaiCatalogNow } from "@agent-hand/bantou-agent-bridge/plugins/jai/plugin";
 import { createAgentHost, JAI_SESSION_ENTRY_ENV, serverJaiPlugin } from "../../../../server/utils/bantou/agents";
 import { DEFAULT_SESSION, DEFAULT_UPDATE, type Config } from "../../../../server/utils/bantou/config";
 
@@ -107,7 +108,7 @@ test("失敗系: SDK が無い・版違い・一覧が無い・鍵が無い時�
     ["版違い", { ...ok, JAI_SDK_HOME: place("sdk-wrong", { version: "0.0.1" }) }, ["unsupported_platform", "executable_missing", "catalog_unavailable"]],
     ["一覧が無い", { ...ok, JAI_SDK_HOME: place("sdk-nomodels", { models: false }) }, ["catalog_unavailable"]],
     ["鍵が空", { JAI_PROJECT_API_KEY: "", JAI_SDK_HOME: place("sdk-nokey") }, ["auth_missing"]],
-    ["鍵が無い", { JAI_SDK_HOME: place("sdk-nokey2") }, ["auth_missing"]],
+    // 「鍵が無い」（外部の鍵がどこにも無い）は SDK の組込みの鍵の有無で答えが分かれるので、下の test で両方を見る
   ];
   for (const [name, env, codes] of cases) {
     const logs: string[] = [];
@@ -123,6 +124,34 @@ test("失敗系: SDK が無い・版違い・一覧が無い・鍵が無い時�
     } finally {
       if (saved !== undefined) process.env.JAI_PROJECT_API_KEY = saved;
     }
+  }
+});
+
+test("外部の鍵がどこにも無い時: 組込みの鍵を持ち得る SDK（既定）は決めつけず、持たない SDK は auth_missing で使えない", async () => {
+  const saved = process.env.JAI_PROJECT_API_KEY;
+  delete process.env.JAI_PROJECT_API_KEY;
+  try {
+    // 既定（serverJaiPlugin。組込みの鍵を持ち得る）: 外部の鍵が無いだけでは auth_missing にしない
+    const h = await host(cfg(["jai"], { JAI_SDK_HOME: place("sdk-nokey2") }), fixture);
+    const c = h.check("jai", "m", { requireModel: true });
+    assert.notEqual(c.ok === false && c.code, "auth_missing", "既定は auth_missing と決めつけない");
+    assert.deepEqual(c, { ok: true, pluginId: "jai", modelId: "m", modelValue: "mv" });
+    assert.deepEqual(h.workerCapabilities().agents.map((a) => a.pluginId), ["jai"]);
+
+    // 認証の手段が実際に無い（組込みの鍵を持たない SDK・外部の鍵も無い）: auth_missing で使えない
+    const conf = cfg(["jai"], { JAI_SDK_HOME: place("sdk-nokey3") });
+    const env = { ...process.env, ...conf.session.env };
+    const sdk = { ...defaultJaiSdkDeps(), env };
+    const plugin = createJaiPlugin({ sdk, launch: nodeJaiSessionLaunch(fixture, env), catalog: () => jaiCatalogNow(sdk), builtinKey: false });
+    const h2 = createAgentHost({ config: conf, log: () => {}, builtin: { include: { claude: false, codex: false }, jai: plugin } });
+    await h2.start();
+    h2.stop();
+    const c2 = h2.check("jai", "m", { requireModel: true });
+    assert.equal(c2.ok === false && c2.code, "auth_missing");
+    assert.ok(c2.ok === false && !c2.message.includes(tmp), "理由に path を出さない");
+    assert.deepEqual(h2.workerCapabilities().agents, []);
+  } finally {
+    if (saved !== undefined) process.env.JAI_PROJECT_API_KEY = saved;
   }
 });
 
