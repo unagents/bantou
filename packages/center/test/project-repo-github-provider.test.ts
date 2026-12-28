@@ -46,6 +46,7 @@ test("installation: 頁を辿り、org で all の物だけを受ける。受け
     installations: [
       { id: 1, account: { login: "acme", type: "Organization" }, repository_selection: "all", suspended_at: null },
       { id: 2, account: { login: "alice", type: "User" }, repository_selection: "all", suspended_at: null },
+      null, // 形の違う要素は飛ばす
     ],
   };
   const page2 = {
@@ -103,6 +104,7 @@ test("listRepos: installation のリポジトリを頁を辿って全部返す",
             repositories: [
               { name: "a", owner: { login: "acme" }, private: false, default_branch: "main" },
               { name: "b", owner: { login: "acme" }, private: true, default_branch: null },
+              null, // 形の違う要素は飛ばす
             ],
           },
           { link: '<https://api.github.com/user/installations/42/repositories?per_page=100&page=2>; rel="next"' },
@@ -157,6 +159,7 @@ test("createRepo: 断りの対応（422 同名 → exists、403 → forbidden、
   await rejectsRepo(create(json(500, { message: "boom" })), "failed");
   await rejectsRepo(create(new Response(`<html>${TOKEN}</html>`, { status: 502 })), "failed");
   await rejectsRepo(create(json(201, { unexpected: true })), "failed");
+  await rejectsRepo(create(new Response("<html>created</html>", { status: 201 })), "failed");
 });
 
 test("上限の応答は forbidden にせず failed。retry-after を文に入れる", async () => {
@@ -187,6 +190,7 @@ test("gitAuth: URL に秘密の値は無く、credential は環境変数だけ�
   assert.equal(auth.url, "https://github.com/acme/site.git");
   assert.deepEqual(Object.keys(auth.env).sort(), [
     "BANTOU_GITHUB_GIT_TOKEN",
+    "GIT_ASKPASS",
     "GIT_CONFIG_COUNT",
     "GIT_CONFIG_KEY_0",
     "GIT_CONFIG_KEY_1",
@@ -195,6 +199,7 @@ test("gitAuth: URL に秘密の値は無く、credential は環境変数だけ�
     "GIT_TERMINAL_PROMPT",
   ]);
   assert.equal(auth.env.GIT_TERMINAL_PROMPT, "0");
+  assert.equal(auth.env.GIT_ASKPASS, "");
   assert.equal(auth.env.GIT_CONFIG_COUNT, "2");
   assert.equal(auth.env.GIT_CONFIG_KEY_0, "credential.helper");
   assert.equal(auth.env.GIT_CONFIG_VALUE_0, "");

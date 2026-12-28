@@ -32,7 +32,8 @@ interface RawInstallation {
   suspended_at?: unknown;
 }
 
-function toCandidate(raw: RawInstallation): GithubInstallationCandidate | null {
+function toCandidate(raw: RawInstallation | null): GithubInstallationCandidate | null {
+  if (!raw || typeof raw !== "object") return null;
   const login = raw.account?.login;
   if (typeof raw.id !== "number" || typeof login !== "string") return null;
   const accountType = typeof raw.account?.type === "string" ? raw.account.type : "";
@@ -51,9 +52,9 @@ function toCandidate(raw: RawInstallation): GithubInstallationCandidate | null {
 /** user access token で見える、この app の installation の一覧（受けられない物も理由つきで返す）。 */
 export async function listGithubInstallations(options: GithubAppOptions, accessToken: string): Promise<GithubInstallationCandidate[]> {
   const o = resolveGithubOptions(options);
-  const raws = await apiGetAll<RawInstallation>(o, accessToken, `${o.apiBase}/user/installations?per_page=100`, "installation の一覧", (body) => {
+  const raws = await apiGetAll<RawInstallation | null>(o, accessToken, `${o.apiBase}/user/installations?per_page=100`, "installation の一覧", (body) => {
     const list = (body as { installations?: unknown } | null)?.installations;
-    return Array.isArray(list) ? (list as RawInstallation[]) : null;
+    return Array.isArray(list) ? (list as (RawInstallation | null)[]) : null;
   });
   const out: GithubInstallationCandidate[] = [];
   for (const raw of raws) {

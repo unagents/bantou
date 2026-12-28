@@ -25,7 +25,8 @@ interface RawRepo {
   default_branch?: unknown;
 }
 
-function toRemoteRepo(raw: RawRepo): RemoteRepo | null {
+function toRemoteRepo(raw: RawRepo | null): RemoteRepo | null {
+  if (!raw || typeof raw !== "object") return null;
   const owner = raw.owner?.login;
   if (typeof raw.name !== "string" || typeof owner !== "string") return null;
   return {
@@ -68,14 +69,14 @@ export function createGithubProvider(options: GithubProviderOptions): RepoProvid
     async listRepos(connection) {
       const t = target(connection);
       const token = await options.getAccessToken(connection);
-      const raws = await apiGetAll<RawRepo>(
+      const raws = await apiGetAll<RawRepo | null>(
         o,
         token,
         `${o.apiBase}/user/installations/${t.installationId}/repositories?per_page=100`,
         "リポジトリの一覧",
         (body) => {
           const list = (body as { repositories?: unknown } | null)?.repositories;
-          return Array.isArray(list) ? (list as RawRepo[]) : null;
+          return Array.isArray(list) ? (list as (RawRepo | null)[]) : null;
         },
       );
       const out: RemoteRepo[] = [];
@@ -99,7 +100,7 @@ export function createGithubProvider(options: GithubProviderOptions): RepoProvid
       if (!res.ok) {
         throw apiError(res, body, what, "（org の設定で、member・app によるリポジトリの作成が禁じられている場合が在る）");
       }
-      const repo = toRemoteRepo(body as RawRepo);
+      const repo = toRemoteRepo(body as RawRepo | null);
       if (!repo) throw new RepoError("failed", `${what}: GitHub の応答の形が想定と違う`);
       return repo;
     },

@@ -20,7 +20,8 @@ const SAFE_NAME = /^[A-Za-z0-9._-]+$/;
  * env の中身:
  *   credential.helper=（空）          利用者の global・system の helper（keychain 等）を全部外す
  *   credential.<webBase>.helper=...   webBase の host にだけ答える helper（他の host には token を渡さない）
- *   GIT_TERMINAL_PROMPT=0             聞き返さない
+ *   GIT_TERMINAL_PROMPT=0             端末で聞き返さない
+ *   GIT_ASKPASS=（空）                askpass（環境の GIT_ASKPASS・SSH_ASKPASS、設定の core.askPass）でも聞き返さない
  */
 export function createGithubGitAuth(input: { webBase: string; owner: string; name: string; token: string }): GitAuth {
   const { webBase, owner, name, token } = input;
@@ -32,6 +33,7 @@ export function createGithubGitAuth(input: { webBase: string; owner: string; nam
     url: `${webBase}/${owner}/${name}.git`,
     env: {
       GIT_TERMINAL_PROMPT: "0",
+      GIT_ASKPASS: "",
       GIT_CONFIG_COUNT: "2",
       GIT_CONFIG_KEY_0: "credential.helper",
       GIT_CONFIG_VALUE_0: "",

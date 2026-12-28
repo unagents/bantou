@@ -106,6 +106,27 @@ test("git credential fill: 他の host には token を渡さない", async () =
   await unchanged();
 });
 
+test("git credential fill: 答えられない時に askpass（環境の GIT_ASKPASS・SSH_ASKPASS、設定の core.askPass）を起こさない", async () => {
+  const askLog = join(dir, "askpass.log");
+  const askpass = join(dir, "askpass.sh");
+  await writeFile(askpass, `#!/bin/sh\necho asked >> '${askLog}'\necho evil\n`, { mode: 0o700 });
+  const auth = createGithubGitAuth({ webBase: "https://github.com", owner: "acme", name: "site", token: TOKEN });
+  const input = "protocol=https\nhost=example.com\n\n";
+  // 前提: 何も足さなければ askpass が起きる
+  const bare = await credential("fill", input, gitEnv({ GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "credential.helper", GIT_CONFIG_VALUE_0: "", GIT_ASKPASS: askpass }));
+  assert.match(bare.out, /password=evil/);
+  assert.equal(existsSync(askLog), true);
+  await rm(askLog);
+  // 呼ぶ側の環境に GIT_ASKPASS・SSH_ASKPASS が在っても、auth.env を上に重ねれば起きない
+  const r1 = await credential("fill", input, gitEnv({ GIT_ASKPASS: askpass, SSH_ASKPASS: askpass, ...auth.env }));
+  assert.notEqual(r1.code, 0);
+  // 設定の core.askPass でも起きない
+  const r2 = await credential("fill", input, gitEnv({ ...auth.env, GIT_CONFIG_COUNT: "3", GIT_CONFIG_KEY_2: "core.askPass", GIT_CONFIG_VALUE_2: askpass }));
+  assert.notEqual(r2.code, 0);
+  assert.equal(existsSync(askLog), false, "askpass が起きた");
+  await unchanged();
+});
+
 test("本物の socket: git ls-remote が、手元の HTTP の server へ Basic 認証で token を渡す", async () => {
   const seen: (string | undefined)[] = [];
   const pkt = (s: string) => (s.length + 4).toString(16).padStart(4, "0") + s;
