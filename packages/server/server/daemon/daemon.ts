@@ -40,6 +40,7 @@ import { removeReadyFile, writeReadyFile } from "./ready";
 import { stateStore } from "../stores/state";
 import { createWorkerJob, resumeInput, STOP_GRACE_MS, type WorkerDeps, type WorkerRunInput } from "../worker/worker";
 import { createBrokerVersion } from "./broker-version";
+import { firstLine, ignoreText } from "../utils/text";
 
 /** center へ返す protocol の message に付ける messenger の meta（bantou protocol の登録と同じ値）。 */
 export const REPLY_META = { protocol: MESSENGER_PROTOCOL.protocol, version: MESSENGER_PROTOCOL.version };
@@ -48,11 +49,6 @@ export const REPLY_META = { protocol: MESSENGER_PROTOCOL.protocol, version: MESS
 export function classifyMeta(meta: { protocol?: unknown; version?: unknown } | null | undefined): "bantou" | "legacy" | "other" {
   if (meta === undefined || meta === null) return "legacy";
   return meta.protocol === MESSENGER_PROTOCOL.protocol ? "bantou" : "other";
-}
-
-/** 無視ログ用に本文を 1 行・最大 120 文字へ整形する。 */
-export function ignoreText(text: string): string {
-  return text.replace(/\s+/g, " ").trim().slice(0, 120);
 }
 
 /** 自分の broker へ接続する URL。全 IF bind の時は loopback。 */
@@ -304,13 +300,6 @@ export interface Daemon {
 }
 
 /** daemon が使う外部資源。/mcp の listener は Nitro の h3App が要るので plugin から渡す。 */
-/** 知らせの文に入れる、本文の最初の 1 行（空の行は飛ばす。長ければ切る）。 */
-export function firstLine(text: string, max = 80): string {
-  const line = text.split(/\r?\n/).map((l) => l.trim()).find((l) => l !== "") ?? "";
-  const chars = [...line];
-  return chars.length > max ? `${chars.slice(0, max).join("")}…` : line;
-}
-
 export interface DaemonDeps {
   /** bantou protocol 定義（protocol.json を含む dir）。空なら protocol 登録を行わず名前待受のみ。 */
   protocolDir?: string;
