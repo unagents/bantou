@@ -35,7 +35,11 @@ export function inspectUpdaterSignature(pubkeyText: string, data: Uint8Array, si
   const globalSig = Buffer.from(sigLines[3], "base64");
   if (pkRaw.length < 42) throw new Error("公開鍵の形が不正（長さが足りない）");
   if (sRaw.length < 74 || globalSig.length < 64) throw new Error("署名の形が不正（長さが足りない）");
+  const pubkeyAlg = pkRaw.subarray(0, 2).toString();
   const alg = sRaw.subarray(0, 2).toString();
+  // minisign の algorithm: 公開鍵は "Ed"、署名は "Ed"（legacy）か "ED"（prehash）。それ以外は拒む。
+  if (pubkeyAlg !== "Ed") throw new Error("公開鍵の algorithm が未対応");
+  if (alg !== "Ed" && alg !== "ED") throw new Error("署名の algorithm が未対応");
   const sig = sRaw.subarray(10, 74);
   const key = createPublicKey({
     key: Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), pkRaw.subarray(10, 42)]),

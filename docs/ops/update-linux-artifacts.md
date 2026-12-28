@@ -36,7 +36,7 @@ npm run build:linux
 
 ```sh
 npm run sign:manifest -- <出力dir> --pubkey <公開鍵file>
-# 直接: node scripts/sign-manifest.mjs <出力dir> [--pubkey <公開鍵file>]
+# 直接: node scripts/sign-manifest.mjs <出力dir> --pubkey <公開鍵file>
 ```
 
 - 既存の Tauri signer（`tauri signer sign`）で `manifest.json` の正確な bytes に署名し、同じ dir に `manifest.json.sig` を作る。
@@ -46,7 +46,8 @@ npm run sign:manifest -- <出力dir> --pubkey <公開鍵file>
   - `TAURI_BIN`（tauri CLI。既定 `tauri`）
 - 鍵と password の値は出力しない。値を command の引数に書かない。
 - 古い `manifest.json.sig` は署名の前に消す。
-- `--pubkey` を付けると、署名の後に公開鍵で検証する。検証に失敗すると署名を消して止まる。
+- `--pubkey` は必須。署名の後に公開鍵で検証する。検証に失敗すると署名を消して止まる。
+- 署名の前に `manifest.json` を `parseUpdateManifest` で確かめる。契約を満たさない manifest と、`dirty` が `true` の manifest には署名しない。
 - 新しい鍵は作らない。既存の秘密鍵の探索と移送はしない（契約 7.1）。
 
 ## 3. 検証

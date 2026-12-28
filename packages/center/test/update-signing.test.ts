@@ -88,3 +88,79 @@ test("共有の検証関数は形の崩れた入力で Error を投げる", () =
   assert.throws(() => verifyUpdaterSignature("", readFileSync(MANIFEST), readFileSync(SIGNATURE, "utf8")), Error);
   assert.throws(() => verifyUpdaterSignature(readFileSync(PUBKEY, "utf8"), readFileSync(MANIFEST), "AAAA"), Error);
 });
+
+// --- PR 217 review: 署名前の契約検査、--pubkey 必須、未対応の algorithm の拒否 ---
+
+// 鍵の値は偽物。TAURI_BIN は署名を作らない command（署名の工程まで進めば「tauri signer sign が失敗した」で落ちる）
+function runSign(manifestText: string, args: string[]): { status: number | null; stderr: string; signatureKept: boolean } {
+  const dir = mkdtempSync(join(tmpdir(), "update-signing-"));
+  try {
+    writeFileSync(join(dir, MANIFEST_NAME), manifestText);
+    copyFileSync(SIGNATURE, join(dir, MANIFEST_SIGNATURE_NAME));
+    const env = { ...process.env, TAURI_SIGNING_PRIVATE_KEY: "not-a-key", TAURI_BIN: "false" };
+    const r = spawnSync("node", [SIGN, dir, ...args], { encoding: "utf8", env });
+    const kept = existsSync(join(dir, MANIFEST_SIGNATURE_NAME)) && readFileSync(join(dir, MANIFEST_SIGNATURE_NAME)).equals(readFileSync(SIGNATURE));
+    return { status: r.status, stderr: r.stderr, signatureKept: kept };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("sign-manifest.mjs は契約を満たさない manifest に署名しない", () => {
+  const m = JSON.parse(readFileSync(MANIFEST, "utf8")) as Record<string, unknown>;
+  const r = runSign(JSON.stringify({ ...m, version: "0.1" }), ["--pubkey", PUBKEY]);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /契約を満たさない/);
+  assert.doesNotMatch(r.stderr, /tauri signer sign/);
+  assert.equal(r.signatureKept, true);
+});
+
+test("sign-manifest.mjs は dirty が true の manifest に署名しない", () => {
+  const m = JSON.parse(readFileSync(MANIFEST, "utf8")) as Record<string, unknown>;
+  const r = runSign(JSON.stringify({ ...m, dirty: true }), ["--pubkey", PUBKEY]);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /dirty/);
+  assert.doesNotMatch(r.stderr, /tauri signer sign/);
+  assert.equal(r.signatureKept, true);
+});
+
+test("sign-manifest.mjs は --pubkey が無ければ署名しない", () => {
+  const r = runSign(readFileSync(MANIFEST, "utf8"), []);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /--pubkey/);
+  assert.doesNotMatch(r.stderr, /tauri signer sign/);
+  assert.equal(r.signatureKept, true);
+});
+
+test("対照: 契約を満たす manifest と --pubkey なら署名の工程まで進む", () => {
+  const r = runSign(readFileSync(MANIFEST, "utf8"), ["--pubkey", PUBKEY]);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /tauri signer sign が失敗した/);
+  assert.equal(r.signatureKept, false);
+});
+
+// 公開鍵・署名の 2 行目（base64）の先頭 2 byte が algorithm
+function withAlgorithm(text: string, alg: string): string {
+  const lines = Buffer.from(text.trim(), "base64").toString("utf8").split("\n");
+  const raw = Buffer.from(lines[1], "base64");
+  raw.write(alg, 0, 2, "latin1");
+  lines[1] = raw.toString("base64");
+  return Buffer.from(lines.join("\n")).toString("base64");
+}
+
+test("共有の検証関数は未対応の署名 algorithm を拒む", () => {
+  const sig = withAlgorithm(readFileSync(SIGNATURE, "utf8"), "XX");
+  assert.throws(() => verifyUpdaterSignature(readFileSync(PUBKEY, "utf8"), readFileSync(MANIFEST), sig), /署名の algorithm が未対応/);
+});
+
+test("共有の検証関数は未対応の公開鍵 algorithm を拒む", () => {
+  const pub = withAlgorithm(readFileSync(PUBKEY, "utf8"), "XX");
+  assert.throws(() => verifyUpdaterSignature(pub, readFileSync(MANIFEST), readFileSync(SIGNATURE, "utf8")), /公開鍵の algorithm が未対応/);
+});
+
+test("対照: algorithm を legacy の Ed に書き換えた署名は Error にならず、検証が落ちる", () => {
+  const sig = withAlgorithm(readFileSync(SIGNATURE, "utf8"), "Ed");
+  const r = verifyUpdaterSignature(readFileSync(PUBKEY, "utf8"), readFileSync(MANIFEST), sig);
+  assert.equal(r.keyid_match, true);
+  assert.equal(r.file_signature_ok, false);
+});
