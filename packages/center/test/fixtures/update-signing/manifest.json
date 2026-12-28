@@ -1,0 +1,20 @@
+{
+  "version": "0.1.81",
+  "commit": "0123456789abcdef0123456789abcdef01234567",
+  "files": [
+    {
+      "os": "linux",
+      "arch": "x64",
+      "filename": "bantou-center-0.1.81-linux-x64",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "size": 1000
+    },
+    {
+      "os": "linux",
+      "arch": "arm64",
+      "filename": "bantou-center-0.1.81-linux-arm64",
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "size": 2000
+    }
+  ]
+}
