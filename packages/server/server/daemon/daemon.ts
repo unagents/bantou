@@ -1,8 +1,6 @@
 import { mkdir } from "node:fs/promises";
 import { hostname, loadavg } from "node:os";
 import { join } from "node:path";
-import { createMessengerClient } from "@unagents/messenger-client";
-import type { MessengerClient } from "@unagents/messenger-client";
 import {
   MESSENGER_PROTOCOL,
   PROTOCOL_NAME,
@@ -31,6 +29,7 @@ import { createWorkerJob, STOP_GRACE_MS, type WorkerDeps, type WorkerRunInput } 
 import { createBrokerVersion } from "./broker-version";
 import { firstLine } from "../utils/text";
 import { startServerBroker } from "../messenger/broker";
+import { connectServerClient, createServerClient, unsetServerProtocol, wrapClientSend, type CreateMessengerClient, type MessengerClient } from "../messenger/client";
 import { createDispatcher } from "../messenger/dispatcher";
 
 /** center へ返す protocol の message に付ける messenger の meta（bantou protocol の登録と同じ値）。 */
@@ -73,7 +72,7 @@ export interface DaemonDeps {
   /** 採用版の準備（#84 EP-U4a。テストで差し替える。省略時は workspace の plugin-cache に host の読み取り設定で用意する）。 */
   preparer?: CatalogPreparer;
   /** agent-messenger の client の作り方（テストで差し替える）。 */
-  createClient?: typeof createMessengerClient;
+  createClient?: CreateMessengerClient;
   /** 自己更新の入れ替えのための終了を頼む（plugin の shutdown）。未指定なら自己更新は動かさない。 */
   requestExit?: (reason: string) => void;
   /** 最新版の見方（テストで差し替える。既定は npx）。 */
@@ -364,35 +363,14 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
   // 実行中の指示。claude の実行は数分かかるので全体は直列にしない
   const inflight = new Set<Promise<void>>();
   try {
-    // 接続先は agent-messenger の通常の解決（env → config → UDP 発見 → ローカル fallback）に任せる。
-    // broker は同じ名前の登録を断らない（同じ pid・同じ hostname の古い登録だけ外す）。SIGKILL 等で落ちた前の登録は heartbeat の期限（60〜90 秒）まで表に残り、その間は同じ名前が並ぶ（center は名前を peer の id に解決して送る）。
     // connect / setProtocol の例外はそのまま起動失敗
-    client = (deps.createClient ?? createMessengerClient)({
-      name,
-      summary: `${hostname()} ${config.workspace}`,
-      autoStartBroker: false,
-      log: (m) => {
-        brokerVer.noteLog(m);
-        log(`messenger: ${m}`);
-      },
-    });
+    client = createServerClient({ createClient: deps.createClient, name, summary: `${hostname()} ${config.workspace}`, noteLog: (m) => brokerVer.noteLog(m), log });
     // 再接続の合図: messenger-client 0.10.0 に接続状態の合図が無いので、送信の失敗の後の最初の成功を再接続とみなして Center へカタログを照会する
     const watchSend = createReconnectWatch(() => {
       if (closing) return;
       for (const n of centers.names()) void catalogSync.queryCenter(n, "Server の再接続").catch((e: unknown) => log(`カタログの照会でエラー: ${e instanceof Error ? e.message : String(e)}`));
     });
-    const rawSend = client.send.bind(client);
-    catalogRawSend = rawSend;
-    client.send = async (...args: Parameters<typeof rawSend>) => {
-      try {
-        const r = await rawSend(...args);
-        watchSend(true);
-        return r;
-      } catch (e) {
-        watchSend(false, e);
-        throw e;
-      }
-    };
+    catalogRawSend = wrapClientSend(client, watchSend);
     client.onMessage((m) => {
       // 入れ替えのための終了中（updater が restarting）は、届いた指示を捨てずに queue へ入れる（stop が file に持ち直す）。それ以外の停止中は受けない
       if (closing && !updater?.restarting()) return;
@@ -402,15 +380,7 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
         .finally(() => inflight.delete(p));
       inflight.add(p);
     });
-    await client.connect();
-    log(`peer 登録: name=${name} id=${client.peer.id}`);
-    if (deps.protocolDir) {
-      const info = await client.setProtocol(deps.protocolDir);
-      protocolSet = true;
-      log(`protocol 登録: ${info.name}@${info.version} hash=${info.hash} dir=${deps.protocolDir}`);
-    } else {
-      log("protocol 未指定のため登録しない（名前待受のみ）");
-    }
+    protocolSet = await connectServerClient(client, { name, protocolDir: deps.protocolDir, log });
   } catch (e) {
     await client?.close().catch(() => {});
     await mcp.close().catch(() => {});
@@ -496,12 +466,7 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
       // 入れ替えの終了なら、待っている間に増えた分も含めて file に持ち直す
       await updater?.flush();
       await removeReadyFile(config.workspace).catch(() => {});
-      if (protocolSet) {
-        await client.unsetProtocol().then(
-          () => log("protocol 解除"),
-          (e: unknown) => log(`protocol 解除失敗: ${e instanceof Error ? e.message : String(e)}`),
-        );
-      }
+      if (protocolSet) await unsetServerProtocol(client, log);
       // 上の待ちの間に届いた指示も file に持ち直す（client を閉じる前の最後）
       await Promise.allSettled([...inflight]);
       await updater?.flush();
