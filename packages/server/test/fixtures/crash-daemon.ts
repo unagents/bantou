@@ -3,7 +3,7 @@
 import { access } from "node:fs/promises";
 import { hostWithRunner } from "../helpers/fake-claude";
 import { join } from "node:path";
-import { startDaemon, type DaemonDeps } from "../../server/utils/bantou/daemon";
+import { startDaemon, type DaemonDeps } from "../../server/daemon/daemon";
 
 const configPath = process.argv[2]!;
 const ws = join(configPath, "..", "ws");

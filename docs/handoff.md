@@ -1304,3 +1304,56 @@ Resume notes for the session developing bantou (compact / session switch).
 - 変更 file（この追記の分）: `docs/handoff.md` だけ。試験は流していない（docs だけの変更）。
 - 未実施・未検証: 上の追記の一覧から変わらない。
 - 再開の手順: 寄せる差分を足すなら、`remote-control.ts` の `conversationLaunch`（710 行目〜）が採る値と各 adapter の `buildLaunch` を読み、`packages/center/test/launch-options-parity.test.ts` と `launch-options-single-entry.test.ts` を先に流してから変える。
+
+## Issue #234: server/utils/bantou の層を分ける（2026-12-28 時点。段 1 の差分を作成、commit・push・PR は未実施）
+
+- 対象: branch `refactor/server-layers-234`（`origin/develop` ec270025 から）、worktree `wt-server-layers-234`。全体の案と最終の配置・規則は Issue #234 の本文が正本。
+- 段は 4 つ（1 = 既存ファイルの移動だけ、2 = `daemon.ts` を分解して `server/messenger/` を作る、3 = `shared/` への切り出し、4 = `/mcp` を `@nuxtjs/mcp-toolkit` へ載せ替え）。この節は段 1 だけ。段 2〜4 は未着手。
+
+### 実施した事（段 1）
+
+- `packages/server/server/utils/bantou/` の 30 ファイルを `git mv` で移した（中身は import の path だけ変更）。
+  - `server/daemon/`: `daemon`・`ready`・`update`・`name`・`broker-version`
+  - `server/worker/`: `worker`・`queue`・`tracker`・`running`・`claude`・`child-env`・`agents`・`extra-mcp`・`result`・`prompts`・`instructions.generated`
+  - `server/workspace/`: `bash`・`workspace`・`mcp`（`mcp.ts` は段 4 まで丸ごとここに置く。`server/routes/mcp.ts` も残す）
+  - `server/stores/`: `state`・`pending`・`centers`・`catalog-store`・`notices`・`outbox`
+  - `server/catalog/`: `catalog-sync`・`catalog-prepare`
+  - `server/config/`: `config`
+  - `server/utils/`: `log`・`paths`
+- import の path を直した file: server の source（移した物と `plugins/01.bantou.ts`・`routes/mcp.ts`）、`packages/server/test/` の test・helpers・fixtures（`fixtures/prev-*` は前の版の写しなので触っていない）、`packages/center/test/` の 5 ファイル。
+- import でない path の文字列を直した file: `packages/server/scripts/gen-instructions.mjs`（書き先）、`packages/center/test/version-mix/server-main.ts`（動的 import の起点と file 名）、`.github/smoke/server-artifact.mjs`（`outbox.ts` を読む path）。
+- test の 51 ファイルを `packages/server/test/server/utils/bantou/` から `packages/server/test/unit/` へ `git mv` で移した（Nuxt の公式の置き方: `test/unit/` = Nuxt の runtime を使わない Node の test。利用者の指示「nuxt のルール」に依る）。場所に依る相対 path 164 箇所（import・`new URL(...)`・`join(..., "../../../..")` の形）を直した。`test/helpers/`・`test/fixtures/` は動かしていない。
+
+### 確かめた事
+
+- `packages/server` の `typecheck`: 移動の前後とも通る（前は `packages/protocol` の build が先に要る）。
+- 差分の中身: `docs/handoff.md` を除く変更行は 376 行（188 組）。import の指定子でない物は 5 組だけで、どれも上の「import でない path の文字列」の 3 ファイルの行（`git diff HEAD -U0 -M` で確認）。
+- `packages/server` の `test`（sandbox の外で実行、517 件）: 移動の前は pass 513・fail 2・skip 2。移動と直しを全部終えた後の全件は pass 508・fail 8・skip 1。
+  - 前後で結果が変わった test は `daemon 送信箱 (O8)` の組と、`jai-pack.test.ts` の 1 件だけ。他の test の pass・fail は同じ。
+  - `daemon 送信箱 (O8)` は、前が fail 2 件、途中の実行が fail 0 件、最後の実行が fail 7 件で、落ちる物が実行ごとに違う。落ち方は後片付けの `rmdir` の `ENOTEMPTY`。移動の前から落ちる揺れだが、原因は調べていない。
+  - `jai-pack.test.ts` の「作った実行子は node で起動でき…（未 build なら skip）」は、前は skip、最後の実行では fail。間に `npm run build` を流して `bin/jai-session.mjs`（git の管理外）が出来た為に skip でなくなった。期待は `{t:"error",kind:"internal",message:"Missing SDK agent"}`、実際は `at:"command"` が付く。この test と実行子は移した file を読まない。develop で build した時に同じく落ちるかは確かめていない。
+- test を `test/unit/` へ移した後（`bin/jai-session.mjs` は消してから）の `packages/server` の全件: 517 件、pass 515・fail 0・skip 2。移動の前と比べて変わったのは、前に落ちていた `daemon 送信箱 (O8)` の 2 件が通った事だけ。`typecheck` も通る。この節の中で最新の結果はこれ。
+- `packages/center` の `typecheck`: 通る（直した center の test の `typeof import(...)` の path を含む）。
+- `packages/center` の test のうち server の path を import する 5 本（`remotes`・`worker-ws`・`remote-agent-lifecycle`・`remote-agent-link`・`system-instructions`）: 82 件 pass。移動の前の結果は取っていない。
+- `packages/server` の `build`（`gen-instructions.mjs` と `nuxt build`）: 通る。`instructions.generated.ts` は新しい場所に同じ中身で出る。
+
+### 未実施・未検証
+
+- commit・push・PR は未実施（差分は worktree に在るだけ。source 30 件と test 51 件の rename は stage 済み、中身の直しは未 stage）。
+- `.github/ci/check.sh server`（HEAD を写して流す検証）は commit が無いので流していない。
+- `.github/smoke/run.sh server` は流していない（`check.sh server prepare` が HEAD を写すので、commit の前は移動の後の中身を見ない）。確かめたのは、`server-artifact.mjs` が読む 2 つの定数が新しい path の `outbox.ts` から読める事、手元の build の `.output/server/chunks/nitro/nitro.mjs` が同じ場所に在り、`--mutate double-failure` が探す文が 1 箇所在る事だけ。
+- `packages/center` の version-mix（`npm run test:version-mix`）は流していない。
+- 文中に旧 path（`server/utils/bantou/...`）が残る箇所は直していない（方針の合意が要る）: `packages/server/README.md`、`packages/server/server/routes/mcp.ts` と `packages/server/scripts/gen-instructions.mjs` の comment、`packages/server/bin/bantou.mjs`・`supervisor.mjs` の comment、`packages/agent-bridge/docs/bantou-agent-interface.md`、`packages/agent-bridge/src/plugins/claude/run.ts` と `test/plugins/claude/argv-cases.ts` の comment、`packages/protocol/test/versions.test.mjs` の comment、`docs/`・`docs/design/`・`docs/ops/` の記述。
+- 文中に旧い test の path（`packages/server/test/server/utils/bantou/...`）が残る箇所も直していない: `docs/protocol.md`、`docs/design/protocol-center-endpoint.md`、`packages/protocol/test/versions.test.mjs` の comment、`packages/agent-bridge/docs/bantou-agent-interface.md`、`reports/report-openspec-mcp-spec.md`、この file の過去の節。
+
+### 残作業・阻害要因
+
+- open な PR のうち server の差分を持つ branch が 5 本在り、段 1 の後は merge で衝突し得る（`feat/kuroco-rc2-integration-91`・`feat/center-launch-refusal-135`・`feat/85-server-worker-fixed-sdk`・`feat/84-server-sync-fixed-sdk`・`feat/center-update-linux-204`）。
+- 手元の bun は 1.3.13（`docs/ops/ci.md` は 1.4.2）。sandbox の中では `bun install` に `BUN_TMPDIR` と `BUN_INSTALL_CACHE_DIR` の指定が要り、server の test は git の初期化と port の待受が弾かれて多数落ちる（sandbox の外で流す）。
+
+### 次に再開する手順
+
+1. `wt-server-layers-234` で `git status` を見て、段 1 の差分が残っている事を確かめる。
+2. 旧 path の文中の記述を直すかの方針を決める。
+3. commit し、`bash .github/ci/check.sh server` と center の該当 test を流す。
+4. `develop` 宛の PR を作る。段 2 は Issue #234 の配置に沿って `server/daemon/daemon.ts` の分解から始める。

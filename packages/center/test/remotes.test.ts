@@ -615,7 +615,7 @@ test("launch の host の log: 候補が 2 個以上の時、ws・schema が使�
 test("往復の通数（center の実物 × server の実物）: 起動時の聞き直し → 答え 1 通。同じ中身なら、届かないままでも聞き直さない。center の address の変化で知らせ 1 通 → server は 1 回だけ聞き直せる", async () => {
   const { createServerLink } = await import("../src/server-link.js");
   const { parseServerMessage } = await import("@agent-hand/bantou-protocol");
-  const { createCenterAsker, loadCenterBook } = (await import("../../server/server/utils/bantou/centers")) as typeof import("../../server/server/utils/bantou/centers");
+  const { createCenterAsker, loadCenterBook } = (await import("../../server/server/stores/centers")) as typeof import("../../server/server/stores/centers");
   const { mkdtemp, rm } = await import("node:fs/promises");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
