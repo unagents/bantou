@@ -12,6 +12,7 @@ import { createMcpAppHost, MCP_APP_MIN_HEIGHT, type McpAppHost } from "../api/mc
 import { MCP_APP_NO_SANDBOX_TEXT, mcpAppSandboxSrc } from "../api/mcp-app-sandbox-util";
 import type { McpAppSettled } from "../api/mcp-app-settled";
 import { withMcpAppSettled, createMcpAppAuthOnce } from "../api/mcp-app-settled-deps";
+import { mcpAppArgsForConfirm } from "../api/mcp-app-util";
 import {
   callMcpAppTool,
   cancelMcpAppCall,
@@ -150,7 +151,10 @@ async function openApp(server: string, tool: McpAppTool) {
         readResource: readMcpAppResource,
         cancel: cancelMcpAppCall,
         close: settled.close,
-        confirmViewTool: (name, args) => confirm("tool", `UI が道具「${name}」の実行を求めている`, JSON.stringify(args ?? {}, null, 2)),
+        confirmViewTool: (name, args) => {
+          const schema = lists[server]?.result?.tools?.find((t) => t.name === name)?.inputSchema;
+          return confirm("tool", `UI が道具「${name}」の実行を求めている`, mcpAppArgsForConfirm(args, schema));
+        },
         confirmOpenLink: (href) => confirm("link", "UI が次の URL を既定の browser で開く事を求めている", href),
         openExternal: (href) => openExternalUrl(href),
         onHeight: (px) => {

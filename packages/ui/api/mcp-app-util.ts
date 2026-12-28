@@ -74,3 +74,68 @@ export const MCP_APP_STATUS_TEXT: Record<McpAppStatus, string> = {
   CANCELLED: "中止した",
 };
 export const mcpAppStatusText = (status: string): string => (MCP_APP_STATUS_TEXT as Record<string, string>)[status] ?? `不明な状態（${status}）`;
+
+const SECRET_KEY_RE = /token|secret|password|passwd|authorization|credential|cookie|api[_\-\s]*key|private[_\-\s]*key/i;
+const REDACTED_VALUE = "（非表示）";
+const MAX_DEPTH = 32;
+
+function isSecretKey(key: string): boolean {
+  return SECRET_KEY_RE.test(key);
+}
+
+function isSecretSchema(schema: unknown, key: string): boolean {
+  if (!schema || typeof schema !== "object") return false;
+  const s = schema as Record<string, unknown>;
+  const prop = s.properties && typeof s.properties === "object"
+    ? (s.properties as Record<string, unknown>)[key]
+    : undefined;
+  if (!prop || typeof prop !== "object") return false;
+  const p = prop as Record<string, unknown>;
+  if (p.writeOnly === true) return true;
+  if (typeof p.format === "string" && p.format.toLowerCase() === "password") return true;
+  return false;
+}
+
+function sanitizeArgs(val: unknown, schema: unknown, depth: number, seen: Set<unknown>): unknown {
+  if (depth >= MAX_DEPTH) return "（省略）";
+  if (val === null || typeof val !== "object") return val;
+  if (seen.has(val)) return "[Circular]";
+  seen.add(val);
+  try {
+    if (Array.isArray(val)) {
+      const itemSchema = schema && typeof schema === "object" ? (schema as Record<string, unknown>).items : undefined;
+      return val.map((item) => sanitizeArgs(item, itemSchema, depth + 1, seen));
+    }
+    const res: Record<string, unknown> = {};
+    const s = schema && typeof schema === "object" ? (schema as Record<string, unknown>) : undefined;
+    const props = s && s.properties && typeof s.properties === "object" ? (s.properties as Record<string, unknown>) : undefined;
+    for (const [k, v] of Object.entries(val)) {
+      if (isSecretKey(k) || isSecretSchema(schema, k)) {
+        res[k] = REDACTED_VALUE;
+      } else {
+        const childSchema = props ? props[k] : undefined;
+        res[k] = sanitizeArgs(v, childSchema, depth + 1, seen);
+      }
+    }
+    return res;
+  } finally {
+    seen.delete(val);
+  }
+}
+
+/**
+ * Confirm dialog text for tool arguments called by View.
+ * Sensitive values are masked based on inputSchema (format: password, writeOnly) and secret key names.
+ */
+export function mcpAppArgsForConfirm(args: unknown, inputSchema?: unknown): string {
+  try {
+    if (args === undefined || args === null) return "{}";
+    if (typeof args !== "object") {
+      return JSON.stringify(args, null, 2) ?? String(args);
+    }
+    const sanitized = sanitizeArgs(args, inputSchema, 0, new Set());
+    return JSON.stringify(sanitized, null, 2) ?? "{}";
+  } catch {
+    return "{}";
+  }
+}
