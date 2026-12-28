@@ -1304,3 +1304,699 @@ Resume notes for the session developing bantou (compact / session switch).
 - 変更 file（この追記の分）: `docs/handoff.md` だけ。試験は流していない（docs だけの変更）。
 - 未実施・未検証: 上の追記の一覧から変わらない。
 - 再開の手順: 寄せる差分を足すなら、`remote-control.ts` の `conversationLaunch`（710 行目〜）が採る値と各 adapter の `buildLaunch` を読み、`packages/center/test/launch-options-parity.test.ts` と `launch-options-single-entry.test.ts` を先に流してから変える。
+
+## #204 Linux の center 更新（BP-C）
+
+### 追記: #202 の枝の手元 merge と検証の接続の不整合（2026-12-28 17 時台 JST。古い状態。下の「追記 2」が #204 の最新）
+
+- 対象 branch・worktree: `feat/center-update-linux-204`、`wt-204`（担当 BP-C）。PR は未提出。
+- 実施内容:
+  - `wt-204` で `bun install --frozen-lockfile` と `packages/protocol` の build（`bun run build`）を行った。どちらも git の対象外。
+  - `origin/feat/update-linux-artifacts-202`（#202）を手元で merge した（`ed3e4560`、`--no-ff`）。push はしていない。remote の `origin/feat/center-update-linux-204` は `d2b81c03` のまま。
+  - sam-http へ、下の不整合の直し方（案A・案B）の判断を依頼した。この追記の時点で返信は無い。
+- 確認できた事実:
+  - #202 とは `9eecaf80` で分岐。両方が触る file は 0 件で、merge は衝突なく終わった。
+  - merge 後の `node --import tsx --test --test-timeout=20000 test/update-signing.test.ts test/center-update.test.ts test/update-linux.test.ts`（`packages/center` で実行）は 33 件 pass、fail 0。
+  - `node --test linux/test/update-center-linux.test.mjs` は 7 件 pass（merge の前に実行。merge の後は流していない）。
+  - merge 後の `bunx tsc -p tsconfig.json --noEmit` は error 1 件: `src/update-verify.ts(8,40): error TS7016`（`../scripts/verify-updater.mjs` の型宣言が無い）。
+  - #202 の `packages/center/scripts/verify-updater.mjs` は CLI 専用（`process.argv` を読み、最後に `process.exit`）で export が無い。`src/update-verify.ts` が import する `verifyUpdaterSignature(pubkey, bytes, sig)` は存在しない。
+  - `src/update-verify.ts` を使う src・test は無い。`src/center-update.ts` の `request` option も、`update-linux.ts` を参照する所はコメントだけで、実際の接続は無い。
+- 変更 file（未 commit）:
+  - `packages/center/src/center-update.ts`（`CenterUpdateOptions.request` を足し、op の送り先を差し替えられるようにした。6 行追加・3 行削除）
+  - `packages/center/src/update-linux.ts`（新規）
+  - `packages/center/src/update-verify.ts`（新規）
+  - `packages/center/test/update-linux.test.ts`（新規、9 件）
+  - `docs/handoff.md`（この追記）
+- 未実施・未検証:
+  - typecheck は通っていない（上の 1 件）。
+  - `update-verify.ts` の動作（署名の検証、版の比較、artifact の突き合わせ）は test が無く未検証。
+  - `update-linux.ts` の handle を center の起動へつなぐ配線、実機の Linux での入れ替え、compile 済みの center に `.mjs` が同梱されるかの確認。
+  - 全件 test、PR の作成、review。
+- 阻害要因: `verify-updater.mjs` は #202 の write-set なので、直し方は sam の判断待ち。
+  - 案A: `verify-updater.mjs` に `verifyUpdaterSignature` を export し、CLI 部分は直接実行の時だけ動かす。型宣言（`.d.mts`）も要る。
+  - 案B: #204 側から node で CLI を子プロセスとして起こす。#202 の file は触らない。
+- 再開の手順:
+  1. `mcp__agent-messenger__check_messages` で sam-http の返信（案A か案B か）を読む。
+  2. `cd wt-204 && git status --short && git log --oneline -3` で、HEAD が `ed3e4560` で上の未 commit の file が残っている事を確かめる。
+  3. 決まった案で `update-verify.ts` と検証の接続を直し、`update-verify.ts` の test を足す。
+  4. `cd packages/center && bunx tsc -p tsconfig.json --noEmit` と、上の `node --import tsx --test ...` を流す。
+  5. 通ったら commit・push し、PR を出す。
+- 手元の merge を戻す時: `git reset --keep d2b81c03`（未 commit の変更は保たれる）。
+
+### 追記 2: merge を外し、署名の検証は合成 worktree で確認（2026-12-28、上の追記の後。古い状態。下の「追記 3」が #204 の最新）
+
+- 上の追記からの訂正: PR は提出済み（draft PR #218、base `feat/update-center-server-200`、head `d2b81c03`）。`wt-204` の手元 merge `ed3e4560` は `git reset --keep d2b81c03` で外した。`wt-204` の HEAD は `d2b81c03`。
+- sam-http の指示（2026-12-28T07:56Z）: #202 側で「純粋な検証関数 + CLI の薄い wrapper」へ分ける。#204 は外部の node コマンドに頼らず import する。PR #218 に #202 の差分を混ぜない。手元だけ別の合成 worktree で両方の SHA を検証する。#202 が親へ merge された後に、通常の親 merge で取り込む。署名以外の既存 op の接続・rollback を先に進める。案A・案B の問いはこの指示で決着した。
+- 実施内容:
+  - `packages/center/src/update-verify.ts` の import を `../scripts/verify-updater.mjs` から `./update-signature.js`（#202 の file）へ向け直した。
+  - 合成 worktree `.scratch/bpc-204-compose/wt`（detached、`d2b81c03` に `origin/feat/update-linux-artifacts-202` を `--no-ff` で merge した `6a4e7af0`）を作り、`wt-204` の未 commit の 4 file を copy して検証した。枝は動かしておらず、push もしていない。
+- 確認できた事実（合成 worktree、`packages/center` で実行）:
+  - `bunx tsc -p tsconfig.json --noEmit` は error 0。
+  - `node --import tsx --test --test-timeout=20000 test/update-signing.test.ts test/center-update.test.ts test/update-linux.test.ts` は 36 件 pass、fail 0。
+  - `node --test linux/test/update-center-linux.test.mjs` は 7 件 pass。
+- 変更 file（`wt-204`、この追記の時点では未 commit）:
+  - `packages/center/src/center-update.ts`（`CenterUpdateOptions.request` の追加。6 行追加・3 行削除）
+  - `packages/center/src/update-linux.ts`（新規）
+  - `packages/center/test/update-linux.test.ts`（新規、9 件）
+  - `packages/center/src/update-verify.ts`（新規。#202 の `update-signature.ts` が無いと typecheck が通らないので、#202 が親へ入るまで commit しない）
+  - `docs/handoff.md`（この追記）
+- 未実施・未検証:
+  - `update-verify.ts` を直接呼ぶ test は無い（署名の検証・版の比較・artifact の突き合わせは未検証）。使い手も無い。
+  - `update-linux.ts` の handle を center の起動へつなぐ配線、Linux 実機、本物の supervisord（#203）との結合、macOS 既存経路の回帰の全体、全件 test、CI（この repo では Actions が無効）。
+  - Issue #204 の終了条件は未達。PR #218 の本文の `Closes #204` を外すかどうかは sam-http に確認中。
+- 再開の手順:
+  1. `mcp__agent-messenger__check_messages` で sam-http の指示を読む。
+  2. `cd wt-204 && git status --short && git log --oneline -3` で、HEAD と未 commit の file を確かめる。
+  3. `update-verify.ts` 以外（`center-update.ts`・`update-linux.ts`・`update-linux.test.ts`・`docs/handoff.md`）を commit・push し、PR #218 の本文の未実施の節を更新する。
+  4. #202 が親（`feat/update-center-server-200`）へ merge されたら、親を `wt-204` へ merge し、`update-verify.ts` と、その test を足して commit する。
+  5. 合成 worktree が要らなくなったら `git worktree remove --force .scratch/bpc-204-compose/wt` で消す。`wt-204` の `node_modules` と `packages/protocol/dist` は git の対象外。
+
+### 追記 3: op の送り先の差し替えと Linux の handle を commit・push（2026-12-28、追記 2 の後。古い状態。下の「追記 4」が #204 の最新）
+
+- 対象 branch・worktree: `feat/center-update-linux-204`、`wt-204`。draft PR #218（base `feat/update-center-server-200`）。
+- 実施内容: 追記 2 の変更 file のうち `update-verify.ts` 以外の 4 file を `405a45e1` として commit し、force なしで origin へ push した（`d2b81c03..405a45e1`）。PR #218 の head が `405a45e1` である事を `gh pr view` で読み戻した。この追記自体は、その後の docs だけの commit で入れる。
+- 確認できた事実（commit の前、`wt-204` 単独、`packages/center` で実行）:
+  - `bunx tsc -p tsconfig.json --noEmit` の error は 1 件で、未 commit の `src/update-verify.ts`（`./update-signature.js` が無い）だけ。それ以外は 0 件。
+  - `node --import tsx --test --test-timeout=20000 test/center-update.test.ts test/update-linux.test.ts` は 28 件 pass、fail 0。
+  - `node --test linux/test/update-center-linux.test.mjs` は 7 件 pass。
+- 未 commit で残る file: `packages/center/src/update-verify.ts`（未追跡。#202 が親へ入るまで commit しない）。
+- 未実施・未検証:
+  - PR #218 の本文の更新（この追記を書いた時点では未実施。古い本文は head を `d2b81c03` と書いている）。
+  - `update-linux.ts` の handle を center の起動へつなぐ配線（`createCenterUpdate` へ `request` を渡す所は無い）。
+  - `update-verify.ts` の test と使い手、Linux 実機、本物の supervisord（#203）との結合、macOS 既存経路の回帰の全体、全件 test、CI（Actions は無効）、review。
+  - Issue #204 の終了条件は未達。`Closes #204` を外すかどうかは sam-http の返事待ち。
+- 再開の手順:
+  1. `mcp__agent-messenger__check_messages` で sam-http の指示を読む。
+  2. `cd wt-204 && git status --short && git log --oneline -4` で状態を確かめ、`gh pr view 218 --json headRefOid,body` で PR の本文が最新の head を指しているかを確かめる（古ければ更新する）。
+  3. `update-linux.ts` の handle を center の起動へつなぐ配線を実装し、test を足して流す。
+  4. #202 が親へ merge されたら、親を `wt-204` へ merge し、`update-verify.ts` とその test を commit する。
+  5. 合成 worktree `.scratch/bpc-204-compose/wt` は、要らなくなったら `git worktree remove --force` で消す。
+
+### 追記 4: Linux の handle を center の起動へつなぐ配線（2026-12-28、追記 3 の後。古い状態。下の「追記 5」が #204 の最新）
+
+- 対象 branch・worktree: `feat/center-update-linux-204`、`wt-204`。draft PR #218（base `feat/update-center-server-200`）。
+- 追記 3 の後に済んだ事: PR #218 の本文を head `76821a23` に合わせて更新し、読み戻した。sam-http から「起動配線進行、`Closes #204` 維持」の指示を受けた（2026-12-28T08:16Z）。
+- 実施内容（この追記と同じ commit）:
+  - `packages/center/src/update-linux.ts` に `linuxUpdateOptions` と `DEFAULT_LINUX_UPDATE_SCRIPT` を足した。Linux で、入れ替えの script が在る時だけ `createCenterUpdate` へ渡す `request` を返す。それ以外は空を返し、既存の control socket の経路のまま。
+  - `packages/center/src/daemon.ts` の `createCenterUpdate` の呼び出しへ `...linuxUpdateOptions(...)` を足した。
+  - `packages/center/test/update-linux-wiring.test.ts`（新規、6 件）。
+- 決めた事と暫定:
+  - script の path は env の `BANTOU_UPDATE_SCRIPT`、無ければ `/opt/bantou/bin/update-center-linux.sh`。この既定は暫定で、契約（`docs/ops/update-contract.md`）にも配布物の定義にも記載が無い。#203 の担当（JAI280-TS）からは、`/opt/bantou/bin` は root 所有で、配置の方針は親で調整中と聞いている。決まったら既定を直す。
+  - state dir は env の `BANTOU_UPDATE_STATE_DIR`（絶対 path）、無ければ center の state dir の下の `center-update`。
+  - `findUpdate`（取得と署名の検証）は渡していない。そのため Linux では check は `failed` を返し、画面から更新を始める事はまだできない。
+- 確認できた事実（commit の前、`wt-204` 単独、`packages/center`、手元 macOS）:
+  - `node --import tsx --test --test-reporter=tap test/update-linux-wiring.test.ts test/update-linux.test.ts test/center-update.test.ts`: 34 件 pass、fail 0。
+  - `node --import tsx --test test/daemon-smoke.test.ts`: 1 件 pass。
+  - `./node_modules/.bin/tsc --noEmit -p tsconfig.json`: error は 1 件で、未追跡の `src/update-verify.ts`（`./update-signature.js` が無い）だけ。`tsconfig.json` の include は `src` だけなので、test の file は型検査の対象外。
+  - `npx tsc` は別の package を引いて動かない。`./node_modules/.bin/tsc` か `bunx tsc` を使う。
+- 未 commit で残る file: `packages/center/src/update-verify.ts`（未追跡。#202 が親へ入るまで commit しない）。
+- 未実施・未検証:
+  - `findUpdate` の実装と接続（manifest の取得、hash・署名の検証）、その test。#202 の共有の署名 verifier（候補 `bb3bd743`、review 手配中と sam-http から聞いている）が親へ入ってから。
+  - Linux の実機での試験（この配線は macOS で platform を引数で渡して確かめただけ）、本物の supervisord（#203、PR #216）との結合、script の配備先の決定。
+  - （解消済み。commit `59f35571` の push の後に実行）`node --test linux/test/update-center-linux.test.mjs` は `59f35571` で 7 件 pass、fail 0。
+  - #202（PR #217）は 2026-12-28 の確認時点で draft の open。親 `feat/update-center-server-200` は `9eecaf80` で、#202 は未 merge。
+  - macOS 既存経路の回帰の全体、全件 test、CI（Actions は無効）、review。
+  - Issue #204 の終了条件は未達。
+- 再開の手順:
+  1. `mcp__agent-messenger__check_messages` で sam-http の指示を読む。
+  2. `cd wt-204 && git status --short && git log --oneline -4`、`gh pr view 218 --json headRefOid,body` で状態を確かめる。
+  3. #202 が親へ merge されたら、親を `wt-204` へ merge し、`update-verify.ts` とその test を commit し、`findUpdate` を実装して `daemon.ts` の `linuxUpdateOptions` へ渡す。
+  4. script の配備先が決まったら `DEFAULT_LINUX_UPDATE_SCRIPT` を直す。
+  5. 合成 worktree `.scratch/bpc-204-compose/wt` は、要らなくなったら `git worktree remove --force` で消す。
+
+### 追記 5: findUpdate と検証 NG の対照試験を合成 worktree で先行（2026-12-28、追記 4 の後。古い状態。下の「追記 6」が #204 の最新）
+
+- 対象 branch・worktree: `feat/center-update-linux-204`、`wt-204`（head `a7bb2606`、この追記の commit の前）。draft PR #218（base `feat/update-center-server-200`）。
+- 経緯: #202（PR #217）が親へ未 merge のため待機を報告したところ、sam-http から「#202 を別の合成 worktree に一時合流して `findUpdate` と署名の対照試験を先行、子 PR へ #202 の差分は入れない、親 merge まで止めない」の指示を受けた。
+- 実施内容（合成 worktree の中だけ。push なし。`wt-204` の code は変えていない）:
+  - 合成 worktree `.scratch/bpc-204-compose/wt2` を新しく作った。`a7bb2606` を detached で切り、`origin/feat/update-linux-artifacts-202`（`bb3bd743`）を手元で merge した（`a79a49a1`）。`node_modules` と `packages/center/node_modules` は `wt-204` への symlink。
+  - その上の手元だけの commit `380542bc`（4 file、432 行の追加）:
+    - `packages/center/src/update-find.ts`（新規）: `createFindUpdate`。手元の dir の manifest・署名・artifact を、契約 7.1 の順（署名 → manifest の中身・os と arch の file・版 → artifact の byte 数と sha256）で検証する。
+    - `packages/center/src/update-verify.ts`（`wt-204` の未追跡の file と同一）。
+    - `packages/center/src/update-linux.ts`: `doCheck` が失敗した時に `latest` を捨てる（前に通った候補で start させない）。
+    - `packages/center/test/update-find.test.ts`（新規、16 件）。
+  - 同じ commit の patch: `.scratch/bpc-204-compose/findupdate-204.patch`。
+  - 古い合成 worktree `.scratch/bpc-204-compose/wt` は、#202 が古いので使っていない（消していない）。
+- 確認できた事実（`wt2`、commit の前の同じ内容、`packages/center`、手元 macOS）:
+  - `node --import tsx --test --test-reporter=tap test/update-find.test.ts`: 16 件 pass、fail 0。
+  - 同じ指定で `update-find` 以外の `test/update-*.test.ts`（`update-linux-wiring`・`update-linux`・`update-manifest`・`update-signing`）: 33 件 pass、fail 0。
+  - `node_modules/.bin/tsc --noEmit -p tsconfig.json`: error 0（include は `src` だけなので test の file は対象外）。
+- 未 commit で `wt-204` に残る file: `packages/center/src/update-verify.ts`（未追跡。#202 が親へ入るまで commit しない）。
+- 未実施・未検証:
+  - `380542bc` の内容は `wt-204` にも PR #218 にも入っていない（#202 の file に依存するため）。
+  - `createFindUpdate` を `daemon.ts` の `linuxUpdateOptions` へ渡す配線は無い。そのため Linux の check は今も `failed` を返す。
+  - dir へ manifest・署名・artifact を置く手段（取得元）と、公開鍵の持ち方は未実装。`update-find.ts` は、契約で定まっていないとして扱っていない。
+  - Linux の実機、本物の supervisord（#203）との結合、script の配備先の決定、macOS 既存経路の回帰の全体、全件 test、CI（Actions は無効）、review。
+  - Issue #204 の終了条件は未達。
+- 再開の手順:
+  1. `mcp__agent-messenger__check_messages` で sam-http の指示を読む。
+  2. `cd wt-204 && git status --short && git log --oneline -4`、`git -C .scratch/bpc-204-compose/wt2 log --oneline -3`（repo の root から）で状態を確かめる。
+  3. #202 が親へ merge されたら、親を `wt-204` へ merge し、`git am .scratch/bpc-204-compose/findupdate-204.patch`（未追跡の `update-verify.ts` は先に退かす）で載せ、上の test と型検査を流し直してから push する。
+  4. 取得元と公開鍵の持ち方が決まったら、`createFindUpdate` を `linuxUpdateOptions` へ渡す配線と test を足す。
+  5. 合成 worktree `wt`・`wt2` は、載せ終えたら `git worktree remove --force` で消す。
+
+### 追記 6: 取得先と公開鍵の再利用を親の契約 8.8 に固定（2026-12-28、追記 5 の後。古い状態。下の「追記 7」が #204 の最新）
+
+- 対象: 親の枝 `feat/update-center-server-200`（worktree `wt-200-parent`）。#204 の枝 `feat/center-update-linux-204`（worktree `wt-204`、PR #218）の code は、この追記では変えていない。
+- 実施内容:
+  - sam-http の 2026-12-28 08:30Z の指示を受け、親の `docs/ops/update-contract.md` の末尾へ「8.8 Linux の更新の取得先と公開鍵」を追記した（22 行の追加、この 1 file だけ）。
+  - commit `0e2f2c4b` を親の枝へ push した（`9eecaf80..0e2f2c4b`、force なし）。push の後に `git ls-remote` で remote の値が `0e2f2c4b` である事を読み戻した。
+  - sam-http へ agent-messenger で報告した（送信済み。返信は未着）。
+  - jai-PAR-A の通知（#202 の PR 217 の head が `2461085f` へ進んだ）を受け、合成 worktree `wt2` で `origin/feat/update-linux-artifacts-202`（`2461085f`）を手元で merge した（`65c74d23`、衝突なし、push していない）。`380542bc` と `findupdate-204.patch` は変えていない。
+  - その `65c74d23` の `packages/center` で、`node --import tsx --test --test-reporter=tap test/update-*.test.ts`（5 file）: 56 件 pass、fail 0。`node_modules/.bin/tsc --noEmit -p tsconfig.json`: error 0（手元 macOS）。
+- 8.8 に書いた決定: 取得先と公開鍵は、既存の Center／Tauri updater の設定と公開鍵を再利用する。新しい鍵と新しい URL は足さない。test は fixture の URL と fixture の公開鍵の注入だけにする。
+- 確認できた事実（親の `9eecaf80` を読み取りで確かめた）:
+  - 取得先は `packages/center-app/src-tauri/src/update_release.rs` の `LATEST_URL` と `DOWNLOAD_PREFIX`。同じ file が組み立てる asset の名前は `bantou_<版>_aarch64.dmg` だけで、Linux の artifact 用の URL の組立は無い。
+  - 公開鍵は `packages/desktop/src-tauri/tauri.conf.json` の `plugins.updater.pubkey`（文字列、152 文字）。同じ場所の `endpoints` は `https://github.com/unagents/bantou/releases/latest/download/latest.json`。
+  - `packages/center-app/src-tauri` の `tauri.conf.json` と `Cargo.toml` に `updater|pubkey|endpoints` の該当行は無い。`packages/center/src` と `packages/center/scripts` に Desktop の設定を読む code は無い。
+- 変更ファイル: 親の `docs/ops/update-contract.md` と、この `docs/handoff.md`（`wt-204`）。
+- テスト・検証: 文書だけの変更なので test は流していない。行ったのは `git diff --check`、追記の読み戻し（8.8 の見出しが 1 件）、push の後の remote の値の読み戻し。
+- 未決定（8.8 に「未決定」と書いた。Sam の判断が要る）:
+  1. Linux の center が公開鍵を得る経路。
+  2. Linux の取得で使う asset の名前（`manifest.json`・`manifest.json.sig`・artifact）と、release の答えからの選び方。
+- 未実施・未検証:
+  - 上の公開鍵に対応する鍵で Linux の manifest に署名した release の実物は、確かめていない。
+  - `380542bc`（`createFindUpdate` ほか）は合成 worktree `wt2` の手元だけに在り、`wt-204` にも PR #218 にも入っていない。`wt-204` の未追跡の `packages/center/src/update-verify.ts` もそのまま。
+  - 取得（download）の実装、`createFindUpdate` を `linuxUpdateOptions` へ渡す配線、追記 5 の「未実施・未検証」の各項目。Issue #204 の終了条件は未達。
+- 阻害要因: 上の未決定 1・2 の決定と、#202 の親への merge を待っている。
+- 再開の手順:
+  1. `mcp__agent-messenger__check_messages` で sam-http の返信（未決定 1・2 の決定か、案を出す指示）を読む。
+  2. `git -C wt-200-parent log --oneline -3` で親の先頭が `0e2f2c4b` 以降である事を確かめ、契約 8.8 を読む。
+  3. 決定が出たら、8.8 の「未決定」を決定の内容へ書き換えて親へ push し、合成 worktree `wt2` で取得と配線を fixture の URL と鍵で実装して test する。
+  4. #202 が親へ merge された後の手順は、追記 5 の再開の手順 3 以降と同じ。
+
+### 追記 7: 公開鍵の経路と取得する asset を親の契約 8.9 に固定（2026-12-28、追記 6 の後。古い状態。下の「追記 8」が #204 の最新）
+
+- 対象: 親の枝 `feat/update-center-server-200`（worktree `wt-200-parent`）、#204 の枝 `feat/center-update-linux-204`（worktree `wt-204`）、合成 worktree `.scratch/bpc-204-compose/wt2`（手元だけ）。
+- 経緯: 追記 6 の未決定 1・2 を、sam-http が 2026-12-28 08:40Z に決定した。
+- 実施内容:
+  - 親の `docs/ops/update-contract.md` へ 8.9 を追記し、8.8 の「未決定」の見出しを「決定済み・古い状態」へ書き換えた。commit `ae4e8a55`、push 済み（`0e2f2c4b..ae4e8a55`、force なし、`git ls-remote` で remote の値を読み戻した）。変更は契約 1 file だけ（44 行の追加、1 行の書き換え）。
+  - sam-http へ agent-messenger で報告した。
+- 8.9 の決定:
+  - 公開鍵の単一の正本は `packages/desktop/src-tauri/tauri.conf.json` の `plugins.updater.pubkey`。Linux の center へは build の時に正本から共有または埋め込む。実行の時に Desktop の file を読まない。秘密鍵と新しい鍵は要らない。
+  - manifest・署名・artifact は、#202 の命名のものを、同じ release から、既存の `LATEST_URL` と `DOWNLOAD_PREFIX` で取る。os・arch・version を厳密に選ぶ。検証 NG と asset の不在は fail closed。
+- 確認できた事実（読み取り）:
+  - #202 の枝 `2461085f` の出力名: `bantou-center-<版>-linux-<arch>`（`x64`・`arm64`）、`manifest.json`、`manifest.json.sig`、`SHA256SUMS`。
+  - `update_release.rs` は、asset を `assets[]` の `name` で選び、`browser_download_url` が `DOWNLOAD_PREFIX` で始まり asset の名前で終わるものだけを受ける。
+  - 合成 worktree `wt2` の先頭は `65c74d23`（`380542bc` の上に #202 の `2461085f` を手元で merge したもの）。
+  - peer 一覧（`list_peers` の `scope: repo` 3 件、`scope: all` 35 件）に、#202 の担当と読める session は無かった。sam-http へ担当の peer 名を尋ねた。
+- 未実施・未検証:
+  - 8.9 の具体名の、#202 の担当との照合。
+  - Linux の asset を持つ release の実物の確認。release へ載せる手順は、読んだ範囲では見つかっていない。
+  - build の時に公開鍵を埋め込む実装、取得（download）の実装、`createFindUpdate` を `linuxUpdateOptions` へ渡す配線と、その test。
+  - `380542bc` は `wt-204` にも PR #218 にも入っていない。`wt-204` の未追跡の `packages/center/src/update-verify.ts` もそのまま。
+  - 追記 5 の「未実施・未検証」の各項目。Issue #204 の終了条件は未達。
+- 阻害要因: #202 が親へ merge されていない（`wt-204` と PR #218 へ載せられない）。
+- 再開の手順:
+  1. `mcp__agent-messenger__check_messages` で未読を読む。
+  2. `git -C wt-200-parent log --oneline -3` で親の先頭が `ae4e8a55` 以降である事を確かめ、契約 8.9 を読む。
+  3. sam-http の返信で #202 の担当の peer 名を得て、8.9 の具体名を照合する。結果は 8.9 へ追記する。
+  4. 合成 worktree `wt2`（`git -C .scratch/bpc-204-compose/wt2 log --oneline -3`）で、8.9 の「選び方」1〜6 の取得、build の時の公開鍵の埋め込み、`linuxUpdateOptions` への配線を、fixture の URL と fixture の鍵で実装して test する。
+  5. #202 が親へ merge された後の手順は、追記 5 の再開の手順 3 以降と同じ。
+
+### 追記 8: 取得・公開鍵の埋め込み・配線を合成 worktree で先行実装（2026-12-28、追記 7 の後。古い状態。下の「追記 9」が #204 の最新）
+
+- 対象: 合成 worktree `.scratch/bpc-204-compose/wt2`（detached HEAD、手元だけ）。#204 の枝 `feat/center-update-linux-204`（worktree `wt-204`、PR #218）の code は、この追記では変えていない。親の枝も変えていない。
+- sam-http の 2026-12-28 09:00Z の指示:
+  - A: `build-linux.ts` の公開鍵の埋め込みは、#202 の PR 217 が親へ統合された後に #204 から足す。今は合成 worktree での先行実装と試験に留め、子 PR に混ぜない。
+  - B: `--arch all` の 1 回の出力から、同じ manifest 1 件で確定する。
+  - C: #202 は Actions を使わない配布の手順書のみ（jai-PAR-A の `97d6a10e` で実装済みとの連絡）。正式公開は対象外。
+  - 取得と配線は止めずに続ける。
+- 実施内容:
+  - `wt2` の `65c74d23` の上に、手元 commit `b11519ac` を作った（push していない。7 file、618 行の追加、6 行の削除）。同じ内容の patch を `.scratch/bpc-204-compose/fetch-pubkey-204.patch`（768 行）に保存した。
+  - `packages/center/src/update-fetch.ts`（新規、198 行）: `createFetchUpdate`、`LINUX_LATEST_URL`、`LINUX_DOWNLOAD_PREFIX`。
+  - `packages/center/src/version.ts`: `updatePubkey()`（`process.env.BANTOU_PAIR_UPDATE_PUBKEY` を読む。base64 の 1 行で 4096 文字以下の時だけ返す）。
+  - `packages/center/src/update-linux.ts`: `linuxUpdateOptions` が `pubkey`・`arch` を受け、`findUpdate` が渡されず、公開鍵・X.Y.Z の版・arch（`x64`／`arm64`）が揃った時だけ `createFetchUpdate` を使う。揃わなければ `findUpdate` を渡さず、理由を log に出す。
+  - `packages/center/src/daemon.ts`: `updatePubkey` を import し、`linuxUpdateOptions` の呼び出しの行を変えた。
+  - `packages/center/scripts/build-linux.ts`: `packages/desktop/src-tauri/tauri.conf.json` の `plugins.updater.pubkey` を読み、`BANTOU_PAIR_UPDATE_PUBKEY` として `bun build --compile --env=BANTOU_PAIR_*` へ渡す。`assertEmbedded` が、公開鍵の埋め込みと、置き換わっていない参照が無い事を見る。
+  - test の新規 2 file: `test/update-fetch.test.ts`（280 行）、`test/update-linux-pubkey.test.ts`（84 行）。
+  - 比較用の worktree `.scratch/bpc-204-compose/base` を作り、比べた後に symlink 2 本を外して `git worktree remove` で消した。
+- テスト・検証の結果（すべて手元 macOS、`wt2`）:
+  - `node_modules/.bin/tsc --noEmit -p tsconfig.json`: error 0。
+  - `node --import tsx --test test/update-*.test.ts test/version.test.ts`: 73 件 pass、fail 0、skip 0。
+  - Linux x64 の build（commit の前の作業ツリーで実行。manifest は `commit` が `65c74d23`、`dirty: true`）: `.scratch/bpc-204-compose/out-pubkey/bantou-center-0.1.127-linux-x64`。binary の中に、正本の公開鍵（152 文字）の出現が 1 件、`process.env.BANTOU_PAIR_UPDATE_PUBKEY` の出現が 0 件。
+  - center の test 全体（`npm test`）: 失敗（exit 1）。node の段は 4136 件中 pass 4058・fail 7・skip 71。bun の段は 11 pass・4 fail・3 errors。log は `.scratch/bpc-204-compose/center-test-all.log`。
+  - 変更の無い `65c74d23` で、失敗した file だけを流した結果: node は 75 件中 pass 68・fail 7、bun は 11 pass・4 fail・3 errors。失敗した test 名は変更の後と一致した（比べたのは失敗した file の範囲だけ）。失敗の内容は、権限の mode、`@agent-hand/bantou-protocol` が見つからない、macOS sandbox、bun の `node:sqlite`、SSE の待ちの時間切れ。原因は調べていない。
+- 未実施・未検証:
+  - `b11519ac` は `wt-204` にも PR #218 にも入っていない。`380542bc` も同じ。`wt-204` の未追跡の `packages/center/src/update-verify.ts` もそのまま。
+  - arm64 の build。`--arch all` の 1 回の出力での確認（指示 B）。commit `b11519ac` の clean な tree からの build のやり直し。
+  - Linux の実機での binary の実行、release の実物からの取得、正本の公開鍵に対応する鍵で署名した manifest の検証。test は fixture の URL と fixture の鍵だけ。
+  - `update-fetch.ts` の `LINUX_LATEST_URL`・`LINUX_DOWNLOAD_PREFIX` と `update_release.rs` の値の照合は、この追記の作業では読み直していない。
+  - center の test 全体の失敗（上の 7 件と bun の 4 fail・3 errors）の原因の調査と修正。
+  - 追記 5・追記 7 の「未実施・未検証」の残りの項目。Issue #204 の終了条件は未達。
+- 阻害要因: #202 の PR 217 が親へ統合されていない（指示 A により、それまで子 PR へ載せない）。
+- 再開の手順:
+  1. `mcp__agent-messenger__check_messages` で未読を読む。
+  2. `git -C .scratch/bpc-204-compose/wt2 log --oneline -3` で先頭が `b11519ac` である事を確かめる。無ければ `fetch-pubkey-204.patch` と `findupdate-204.patch` から戻す。
+  3. #202 が親へ統合されたかを `git -C wt-200-parent fetch origin` の後の `git log --oneline -5 origin/feat/update-center-server-200` で確かめる。
+  4. 統合された後: `wt-204` を親の先頭へ合わせ、`380542bc` と `b11519ac` の内容を `wt-204` へ載せる（未追跡の `update-verify.ts` との重なりを先に確かめる）。`tsc` と `test/update-*.test.ts`・`test/version.test.ts` を流し、`bun scripts/build-linux.ts --arch all` の 1 回の出力で manifest 1 件と両 arch の公開鍵の埋め込みを確かめてから push する。
+  5. 合成 worktree `wt`・`wt2` は、載せ終えたら `git worktree remove --force` で消す。
+
+### 追記 9: `--arch all` の 1 回の出力を clean な tree で確認（2026-12-28、追記 8 の後。古い状態。下の「追記 10」が #204 の最新）
+
+- 対象: 合成 worktree `.scratch/bpc-204-compose/wt2`（detached HEAD、手元 commit `b11519ac`、push していない）。#204 の枝 `feat/center-update-linux-204`（worktree `wt-204`、PR #218）の code と親の枝は、この追記でも変えていない。
+- 実施内容:
+  - `wt2/packages/center` で `bun scripts/build-linux.ts --arch all --outdir .scratch/bpc-204-compose/out-all` を流した。
+  - 1 回目は失敗（exit 1）。`packages/protocol` の `npm run build` で `tsc` が見つからなかった（exit 127）。出力 dir は作られなかった。log は `.scratch/bpc-204-compose/build-all.log`。
+  - 2 回目は `wt2/packages/center/node_modules/.bin` と `wt2/node_modules/.bin` を PATH の先頭に足して流し、成功（exit 0）。log は `.scratch/bpc-204-compose/build-all-2.log`。code は変えていない。
+- 確認できた事実（2 回目、手元 macOS arm64、bun 1.3.13）:
+  - build の前後とも `wt2` の先頭は `b11519ac`、`git status --porcelain` は 0 行。
+  - 出力は 4 file: `bantou-center-0.1.127-linux-x64`、`bantou-center-0.1.127-linux-arm64`、`manifest.json`、`SHA256SUMS`。`manifest.json` は 1 件。
+  - `manifest.json`: `version` 0.1.127、`serverVersion` 0.15.4、`bunVersion` 1.3.13、`commit` `b11519ac40832a66a0f7c88257a2dc43db9183d7`、`dirty: false`、`files` に x64 と arm64 の 2 件。
+  - sha256: x64 `44043adc9e2afb5dcf9db963844859480b979fbec50b8742e7fd34ec5fcb8e1c`、arm64 `3f44eb0f7c496a533f33314a435806f17e531da2c075225a1b9c6ab9b8fb8904`。`shasum -a 256 -c SHA256SUMS` は 2 件とも OK。manifest の値と `SHA256SUMS` の値は同じ。
+  - 両 arch の binary とも、`tauri.conf.json` の `plugins.updater.pubkey` の出現が 1 件、`process.env.BANTOU_PAIR_UPDATE_PUBKEY` の出現が 0 件。`file` の表示は x64 が ELF x86-64、arm64 が ELF ARM aarch64。
+  - #202 は親へ未統合: `origin/feat/update-linux-artifacts-202`（先頭 `97d6a10e`）に在って `origin/feat/update-center-server-200`（先頭 `ae4e8a55`）に無い commit が 9 件。
+- 追記 8 の「未実施・未検証」のうち、この追記で済んだ物: arm64 の build、`--arch all` の 1 回の出力での確認（指示 B）、clean な tree からの build のやり直し。
+- 未実施・未検証（残り）:
+  - `b11519ac` と `380542bc` は `wt-204` にも PR #218 にも入っていない。`wt-204` の未追跡の `packages/center/src/update-verify.ts` もそのまま。
+  - Linux の実機での binary の実行（手元では起動していない）、release の実物からの取得、正本の公開鍵に対応する鍵で署名した manifest の検証。
+  - `update-fetch.ts` の `LINUX_LATEST_URL`・`LINUX_DOWNLOAD_PREFIX` と `update_release.rs` の値の照合。
+  - center の test 全体の失敗（node の 7 件、bun の 4 fail・3 errors）の原因の調査と修正。
+  - `tsc` が PATH に無い環境で `build-linux.ts` が失敗する件の扱い（手順書に書くか、script 側で解決するか）は未決定。
+  - 追記 5・追記 7 の「未実施・未検証」の残りの項目。Issue #204 の終了条件は未達。
+- 阻害要因: #202 の PR 217 が親へ統合されていない（sam-http の指示 A により、それまで子 PR へ code を載せない）。
+- 再開の手順: 追記 8 の「再開の手順」1〜5 と同じ。4 の `bun scripts/build-linux.ts --arch all` は、`packages/center/node_modules/.bin` を PATH に足して流す。
+
+### 追記 10: 取得先の定数を `update_release.rs` と照合（2026-12-28、追記 9 の後。古い状態。下の「追記 11」が #204 の最新）
+
+- 対象: 合成 worktree `.scratch/bpc-204-compose/wt2`（detached HEAD、手元 commit `b11519ac`、push していない）。読み取りだけで、code は変えていない。
+- 実施内容: `packages/center/src/update-fetch.ts` と `packages/center-app/src-tauri/src/update_release.rs` を grep で読み、取得先の定数の値を比べた。
+- 確認できた事実:
+  - `update-fetch.ts:14` の `LINUX_LATEST_URL` と `update_release.rs:11` の `LATEST_URL` は、どちらも `https://api.github.com/repos/unagents/bantou/releases/latest`。
+  - `update-fetch.ts:15` の `LINUX_DOWNLOAD_PREFIX` と `update_release.rs:13` の `DOWNLOAD_PREFIX` は、どちらも `https://github.com/unagents/bantou/releases/download/`。
+  - `update-fetch.ts:66` に、取得先が `https://` で始まらなければ失敗にする行が在る。
+- 追記 9 の「未実施・未検証」のうち、この追記で済んだ物: `LINUX_LATEST_URL`・`LINUX_DOWNLOAD_PREFIX` と `update_release.rs` の値の照合（定数の文字列の一致だけ）。
+- 未実施・未検証（残り）:
+  - asset 名の決め方・release の JSON の読み方が `update_release.rs` と揃っているかは比べていない。release の実物からの取得も未実施。
+  - 追記 9 の「未実施・未検証」の残りの項目すべて（`b11519ac`・`380542bc` が PR #218 に未収載、Linux 実機での実行、正本の鍵で署名した manifest の検証、center の test 全体の失敗の原因調査、`tsc` の件の扱い）。Issue #204 の終了条件は未達。
+  - center の test の失敗について分かっている事: 変更前の `65c74d23` でも、失敗した file だけを流すと同じ名前の test が失敗した（node 7 件、bun 4 fail・3 errors）。原因は調べていない。
+- 阻害要因: #202 の PR 217 が親へ統合されていない（sam-http の指示 A により、それまで子 PR へ code を載せない）。sam-http からの統合の連絡と `tsc` の件の方針を待っている。
+- 再開の手順: 追記 9 の「再開の手順」と同じ。
+
+### 追記 11: `build-linux.ts` の tsc を center の依存から解決（2026-12-28、追記 10 の後。古い状態。下の「追記 12」が #204 の最新）
+
+- 対象: 合成 worktree `.scratch/bpc-204-compose/wt2`（detached HEAD）。手元 commit `324d01e4`（親は `b11519ac`、push していない）。
+- sam-http の指示（2026-12-28T09:13Z）: Mac の cross build は予備の証拠で、正式な Linux build は #203 だけ。Mac での追加 build はしない。tsc の PATH の件は `build-linux.ts` 側で既存 workspace の依存の実行を明示し、最小の修正にする。#202 と共通の write-set は親への統合の後。
+- 実施内容: `packages/center/scripts/build-linux.ts` の protocol の build を、`npm run build`（中身は `tsc`）から、`createRequire(import.meta.url).resolve("typescript/bin/tsc")` で解決した tsc を `node` で実行する形へ変えた（1 file、4 行追加・1 行削除）。
+- 確認できた事実:
+  - 修正前: `tsc` は `packages/center/node_modules/.bin` にだけ在り、root と `packages/protocol` と `packages/server` の `node_modules/.bin` には無かった。`packages/protocol/package.json` からは `typescript/bin/tsc` を解決できず、`packages/center/package.json` からは解決できた。
+  - `packages/protocol/package.json` の `build` script は `tsc` だけ。
+  - `tsc` を PATH から外した状態で、同じ呼び方（center の scripts の位置から解決した tsc を、cwd を `packages/protocol` にして `node` で実行）を写した断片を bun で流し、終了コード 0 だった。
+  - `bun build --no-bundle scripts/build-linux.ts`（変換だけ、binary は作らない）は終了コード 0 だった。
+  - center の `tsc --noEmit -p tsconfig.json` は終了コード 0、`error TS` は 0 件。ただし `tsconfig.json` の `include` は `src` だけで、`scripts/build-linux.ts` は対象に入らない。
+- 変更ファイル: `wt2` の `packages/center/scripts/build-linux.ts`（手元 commit `324d01e4`）。この枝（PR #218）に載せたのはこの文書だけ。
+- 未実施・未検証:
+  - 修正後の `build-linux.ts` 本体は実行していない（sam-http の指示により Mac での追加 build をしない）。本体での確認は #203 の正式な Linux build に委ねる。
+  - `wt2` の symlink でない、通常の `npm install` / `bun install` の配置での tsc の解決は確かめていない（`wt2` の `node_modules` は `wt-204` への symlink）。
+  - 追記 10 の「未実施・未検証（残り）」の項目すべて。`324d01e4`・`b11519ac`・`380542bc` は PR #218 に未収載。Issue #204 の終了条件は未達。
+- 阻害要因: #202 の PR 217 が親へ統合されていない（それまで子 PR へ code を載せない）。
+- 再開の手順: sam-http から #202 の統合の連絡が来たら、`wt2` の commit（`380542bc`・`b11519ac`・`324d01e4`）を統合後の親の上へ載せ直して #204 の枝へ push する。その前の経緯は追記 9・追記 8 の「再開の手順」を見る。
+- 補足（追記 11 の後、2026-12-28）: worktree `wt-204` に未追跡の `packages/center/src/update-verify.ts`（2026-12-28 17:10 の日付、4477 バイト）が残っている。中身は `wt2` の `380542bc`・`b11519ac`・`324d01e4` の同名 file と一致する（blob `72202a6d`）。この枝の追跡済み file からの import は無い。誰が置いたかは未確認。消していない。`wt2` の commit をこの枝へ載せ直すとき、未追跡 file の上書きで止まる場合は、中身が blob `72202a6d` と一致することを `git hash-object` で確かめてから退避して進める。
+
+### 追記 12: PR 217 の merge 担当を sam-http へ確認中（2026-12-28、追記 11 の後。古い状態。下の「追記 13」が #204 の最新）
+
+- 対象: 枝 `feat/center-update-linux-204`（worktree `wt-204`、PR #218）。この追記で載せたのはこの文書だけ。code は変えていない。親の枝も変えていない。
+- sam-http の連絡（2026-12-28T09:23Z）: #202 の PR 217（`97d6a10e`）は ready。#202 は独立 review 済みで、docs の差分だけを確認した後に親へ統合する。#204 の先行合成 patch を正式な子へ載せ替える。#201／#203 も条件が一致すれば親への合流を進める。
+- 確認できた事実（`gh pr view 217` と `git ls-remote`、2026-12-28）:
+  - PR 217 は OPEN、draft でない、head `97d6a10e`、base `feat/update-center-server-200`、`mergedAt` は null（未 merge）。
+  - 親の枝 `feat/update-center-server-200` の remote 先頭は `ae4e8a55`。
+  - #204 の枝は local・remote とも `95eca920`（この追記の commit の前）。
+  - `wt2` の先頭は `324d01e4`、その親が `b11519ac`、その親が `65c74d23`。どれも push していない。
+- 実施内容: PR 217 の親への merge を誰が実行するか（BP-C か、sam／PAR-A 側か）、BP-C が行う場合の merge 方式、#201／#203 の親合流の担当を、agent-messenger で sam-http へ確認した（pull 1 通と push の短い通知 1 通、返信待ちを登録）。確認依頼には、`2461085f..97d6a10e` の差分は `docs/ops/update-linux-artifacts.md` の 1 file（+45）だけ、`2461085f` への独立再 review は必須の指摘なし・任意 1 点、親の先行 2 commit と PR 217 の file に重なりなし、と書いた。
+- 未実施・未検証:
+  - PR 217 の merge はしていない（担当が文面から確定できず、取り消しにくいため）。#201／#203 の親合流もしていない。
+  - `380542bc`・`b11519ac`・`324d01e4` は PR #218 に未収載。Issue #204 の終了条件は未達。
+  - 追記 11・追記 10 の「未実施・未検証」の項目すべて。
+- 阻害要因: PR 217 が親へ未統合。merge 担当について sam-http の返信が無い（この追記の時点）。
+- 再開の手順:
+  1. `check_messages` で sam-http の返信を読む。
+  2. BP-C が merge する指示なら、`gh pr view 217` で head が `97d6a10e` のままである事を確かめてから、指定の方式で merge する。他が merge するなら、`git ls-remote origin refs/heads/feat/update-center-server-200` が `ae4e8a55` から進むのを待つ。
+  3. 統合後の親の上へ `wt2` の `380542bc`・`b11519ac`・`324d01e4` を載せ直し、center の `tsc --noEmit` と update 系の test を流してから、#204 の枝へ push する。
+  4. 未追跡の `packages/center/src/update-verify.ts` は、載せ直しで同名 file が入る時に衝突するので、中身が blob `72202a6d` と一致する事を確かめてから扱いを決める。
+
+### 追記 13: PR 217・216 を親へ merge、#204 の先行 patch を正式な子の枝へ載せ替え（2026-12-28、追記 12 の後。追記 14 より古い状態）
+
+- 対象: 枝 `feat/center-update-linux-204`（PR #218、draft）。作業は scratch の worktree `.scratch/bpc-204-compose/wt3`（detached）で行った。worktree `wt-204` と `wt2` には触れていない。
+- 実施内容:
+  - PR 217（#202、head `97d6a10e`）を merge commit 方式で親 `feat/update-center-server-200` へ merge した（merge commit `b1f11248`）。
+  - PR 216（#203、head `e042cf65`）を同じ方式で親へ merge した（merge commit `4cb38d51`）。どちらも `--match-head-commit` 付き、枝は削除していない。
+  - `wt3` で #204 の枝の先頭 `eb8b4d8b` へ親 `4cb38d51` を merge し、`wt2` の `380542bc`・`b11519ac`・`324d01e4` を `cherry-pick -x` した（衝突なし、先頭 `0b67e4c2`）。
+  - `0b67e4c2` を #204 の枝へ強制なしで push した（`eb8b4d8b..0b67e4c2`、fast-forward）。
+  - sam-http へ merge の結果と下の未決 2 点を agent-messenger で報告した。
+- 確認できた事実（2026-12-28、`gh` と `git ls-remote` の読み戻し）:
+  - 親の remote 先頭は `4cb38d51`。#204 の枝の remote 先頭は `0b67e4c2`。
+  - PR 218 は OPEN、draft、head `0b67e4c2`、`MERGEABLE`／`CLEAN`。
+  - merge の前に、PR 215・216・217 の `Closes` と issue 側の link（#201→215、#202→217、#203→216）を確認した。3 本の間で重なる file は無かった。
+  - PR 217 の再 review の対象は `2461085f` で、`97d6a10e` との差は `docs/ops/update-linux-artifacts.md` の 1 file だけだった。PR 216 の再 review の対象は `e042cf65` だった。
+  - issue #202・#203 は merge の直後の読み戻しで OPEN のままだった（close はしていない）。
+  - `wt3` の code と `324d01e4` の差（docs を除く）は `packages/center/linux/` の 3 file と `test/linux-dist.test.ts` だけだった（親から入った分）。
+- 変更ファイル: この追記の commit では `docs/handoff.md` だけ。載せ替えで枝へ入ったのは、親の merge と上の 3 commit の内容。
+- 検証の結果（`wt3`、`0b67e4c2`、`node_modules` は `wt2` への symlink）:
+  - `packages/center` の `tsc --noEmit -p .` は exit 0、出力 0 行。
+  - `node --import tsx --test` で `test/update-*.test.ts`・`test/linux-*.test.ts`・`test/version*.test.ts` を流し、80 件 pass、fail 0。
+- 未実施・未検証:
+  - PR 215（#201）は merge していない。PR の review 欄は 0 件、行への comment は 0 件で、独立 review の本文が PR にも issue #201 の comment にも見つからなかった。修正後の head `cb801404` への review も確認できていない。
+  - issue #202・#203 の close はしていない。
+  - center の test 全体（`npm test`）と desktop 側の test は `0b67e4c2` で流していない。実 Linux での動作は確かめていない。
+  - 追記 10・追記 11 の「未実施・未検証」の項目すべて。Issue #204 の終了条件は未達。PR 218 は draft のまま。
+- 阻害要因: PR 215 の独立 review の所在と `cb801404` への再 review の要否、issue #202・#203 を手で close してよいかについて、sam-http の返信が無い（この追記の時点）。
+- 再開の手順:
+  1. `check_messages` で sam-http の返信を読む。
+  2. PR 215 は、review の所在と対象 head が確認できた時だけ、`gh pr view 215` で head が `cb801404` のままである事を確かめて merge commit 方式で親へ merge する。merge したら #204 の枝へ親を merge し直す。
+  3. worktree `wt-204` は local が `eb8b4d8b` のままで、未追跡の `packages/center/src/update-verify.ts` が残っている。remote の `0b67e4c2` には同名 file が在るので、そのまま pull すると止まる。中身が枝の同名 file と一致する事を確かめてから、未追跡の方を退避して pull する。
+  4. Issue #204 の終了条件を読み直し、残りを追記 10 の「未実施・未検証（残り）」と突き合わせる。
+
+### 追記 14: PR 215 を親へ merge、issue #201 を close、#204 へ親 `74a53cfa` を取り込み（2026-12-28、追記 13 の後。この節が #204 の最新）
+
+- 対象: 枝 `feat/center-update-linux-204`（PR #218、draft）。作業は scratch の worktree `.scratch/bpc-204-compose/wt3`（detached）で行った。worktree `wt-204` には触れていない。
+- 実施内容:
+  - PR 215（#201、head `cb801404`）を merge commit 方式で親 `feat/update-center-server-200` へ merge した（merge commit `74a53cfa`、mergedAt 2026-12-28T09:39:12Z）。JAI280-TS の再 review comment 8145968023（head `cb801404`、合格、必須指摘なし）を確認した後に行った。
+  - issue #201 を手で close した（closedAt 2026-12-28T09:39:39Z、COMPLETED）。
+  - `wt3` で #204 の枝の先頭 `5736c786` へ親 `74a53cfa` を merge した（`merge_rc=0`、merge commit `5b137c70`）。親から入ったのは `packages/server` の `bin/adopted.mjs`・`test/server/utils/bantou/adopted.test.ts` など 10 file。
+  - `5b137c70` を #204 の枝へ強制なしで push した（`5736c786..5b137c70`、fast-forward）。
+  - sam-http へ PR 215 の merge、issue #201 の close、PR 218 の review 受領を agent-messenger で報告した（push の前の時点の報告）。
+- 確認できた事実（2026-12-28、`gh` と `git ls-remote` の読み戻し）:
+  - PR 215 は MERGED。issue #201 は CLOSED。
+  - push の後、#204 の枝の remote 先頭と PR 218 の head はともに `5b137c70`。PR 218 は OPEN、draft、`MERGEABLE`／`CLEAN`。
+  - PR 218 の独立 review を akk（akkx5skm）から受けた（comment 8146054629、対象 head `5736c786`、差分 `4cb38d51...5736c786`）。判定は「必須の指摘なし、任意の提案 2 点」。Issue #204 の終了条件の達成は判定していないとの事。`5b137c70` は review の対象でない。
+    - 任意 1: `update-fetch.ts:69` は `redirect: "follow"`。redirect 後の取得先は確かめていない。意図を comment か契約に書く提案。
+    - 任意 2: `update-linux.ts:179` は session 名のカンマを空白に置き換えるので、`status.json` の `workingSessions` が元の名前と一致しない場合がある。
+  - akk の環境では `tsc --noEmit` が `error TS` 8 行だった（`../agent-bridge` の `@kuroco/*` の解決と `src/plugin-catalog-distribution.ts`）。BP-C の `wt3` では下の通り 0 行で、差の原因は確かめていない。
+- 変更ファイル: この追記の commit では `docs/handoff.md` だけ（`5b137c70` の上に載る）。
+- 検証の結果（`wt3`、`5b137c70`、macOS）:
+  - `packages/center` の `npm run typecheck` は exit 0、`error TS` 0 行。
+  - `node --test linux/test/update-center-linux.test.mjs` は 7 件 pass。`scripts/test.mjs` は `test/*.test.ts` だけを拾うので、この file は `npm test` では流れない。
+  - `packages/server` の `test/server/utils/bantou/adopted.test.ts` は 14 件 pass。`packages/server/node_modules` が無く `--import tsx` は `ERR_MODULE_NOT_FOUND` になったので、`packages/center/node_modules/tsx/dist/loader.mjs` を指定して流した。
+  - `packages/center` の `npm test` は exit 1。node の組は 4143 件中 fail 7 で、7 件とも取り込み前の `5736c786` でも fail していた（今回だけの fail は 0 件）。bun の組は前後とも 11 pass / 4 fail / 3 errors。
+- 未実施・未検証:
+  - bun の組の fail と errors は、名前を前後で比べられたのが 1 件だけ。残りが同じものかは確かめていない。
+  - `npm test` の fail（node 7 件、bun 4 fail / 3 errors）の原因は調べていない。
+  - akk の任意の提案 2 点には対応していない。
+  - `packages/server` の test 全体、desktop 側の test は `5b137c70` で流していない。実 Linux・実 Go supervisord・実 release での動作は確かめていない。
+  - Linux 結合試験の計画の下書きは `.scratch/bpc-204-compose/linux-integration-plan.md`（未 commit）。実物では 1 項目も実施していない。
+  - issue #202・#203 の状態は追記 13 の後に読み直していない。
+  - 追記 10・追記 11 の「未実施・未検証」の項目すべて。Issue #204 の終了条件は未達。PR 218 は draft のまま。
+- 阻害要因: 無し（この追記の時点で sam-http からの未読は無い）。
+- 再開の手順:
+  1. `check_messages` で sam-http の返信を読む。
+  2. `git ls-remote origin refs/heads/feat/center-update-linux-204` と `gh pr view 218` で、枝の先頭がこの追記の commit である事を確かめる。
+  3. worktree `wt-204` は local が `eb8b4d8b` のままで、未追跡の file が 1 つ残っている（追記 13 の手順 3 を参照）。中身が枝の同名 file と一致する事を確かめてから、未追跡の方を退避して pull する。
+  4. `npm test` の bun の組の fail と errors の名前を `.scratch/bpc-204-compose/wt3-full.log` と `wt3-full-5b137c70.log` で比べる。
+  5. Issue #204 の終了条件を読み直し、残りを追記 10 の「未実施・未検証（残り）」と突き合わせる。akk の任意 2 点を採るかを決める。
+
+### 2026-12-28T09:55Z 追記 15（#204: akk の任意 2 点の実害の確認と最小修正。この追記が最新。追記 14 は古い状態）
+
+- 担当: BP-C。worktree `.scratch/bpc-204-compose/wt3`（detached HEAD）。枝は `feat/center-update-linux-204`、PR 218（追記 14 の時点で draft）。
+- 指示: sam-http の 2026-12-28T09:49:30Z のメッセージ（bun 失敗名の対照、任意指摘の実害確認、既存受入条件に沿う最小修正、実 Linux 結合試験は A と枠調整して既存専用経路で進行、Mac build/sign なし）。
+- 実施内容:
+  - 追記 14 の「未実施」のうち bun の組の fail の名前を取り込み前後で比べた。同じだった（違いは同じ test の待ち時間の表示 10002ms と 10001ms だけ）。
+  - akk の任意 2 点を読み取りで確かめ、挙動を変えずに意図を書いた（commit `a2d93312`）。
+- 確認できた事実（`wt3`、`9737b64e` の読み取り）:
+  - 任意 1（redirect）: `update-fetch.ts` の `open()` は `redirect: "follow"` で、redirect 後の取得先は確かめていない。URL の prefix の確認は release の答えの URL だけ。manifest は `verifySignedManifest` で署名を確かめ、artifact は検証済み manifest の byte 数と sha256 が合う時だけ本来の名前へ移す。redirect を扱う test は無い。
+  - 任意 2（カンマの置換）: `start` へ渡る名前は `center-update.ts` の `workingSessionsOf(sessions.list())` の `s.name`。`SESSION_NAME` は `/^[A-Za-z0-9_-]+$/` で、`sessions.ts` の保存内容の読み込み・作成・改名で検査されている。`status.json` の `workingSessions` を読むコードは、検索した範囲（`packages/center/src`、`packages/center-app/src-tauri/src`）では見つからなかった。
+- 変更ファイル（`a2d93312`）: `packages/center/src/update-fetch.ts`（comment）、`packages/center/src/update-linux.ts`（comment）、`docs/ops/update-contract.md`（8.9 の選び方 5 に redirect の扱いを 1 文）。この追記の commit は `docs/handoff.md` だけ。
+- 検証の結果（`wt3`、編集後・commit 前、macOS）: `packages/center` の `bunx tsc --noEmit -p .` は exit 0。`bun test test/update-fetch.test.ts test/update-linux.test.ts` は 21 pass / 0 fail。
+- 未実施・未検証:
+  - `a2d93312` での `npm test` 全体、`linux/test/update-center-linux.test.mjs`、`packages/server` の test は流していない。
+  - center-app 以外の呼び手が `op: "start"` を直接送る経路と、`startConversationNow` へ渡る `rec` が上の検査を通らない経路の有無は確かめていない。
+  - redirect 後の取得先を確かめる実装と test は足していない（挙動は変えていない）。
+  - `npm test` の fail（node 7 件、bun 4 fail / 3 errors）の原因は調べていない。
+  - 実 Linux 結合試験は 1 項目も実施していない。jai-PAR-A との枠調整もしていない。計画の下書きは `.scratch/bpc-204-compose/linux-integration-plan.md`（未 commit）。
+  - この追記を書いた時点で `a2d93312` とこの追記の commit は push していない（remote の先頭は `9737b64e`）。sam-http への報告もしていない。
+  - 追記 10・11・14 の「未実施・未検証」の残り。Issue #204 の終了条件は未達。
+- 阻害要因: 無し（この追記の時点で未読は無い）。
+- 再開の手順:
+  1. `git ls-remote origin refs/heads/feat/center-update-linux-204` で remote の先頭を読む。`9737b64e` のままなら、`wt3` から `git push origin HEAD:refs/heads/feat/center-update-linux-204`（強制なし）で送り、`gh pr view 218` で head を読み戻す。
+  2. sam-http へ、bun の対照の結果、任意 2 点の判定、最小修正の commit を報告する。
+  3. jai-PAR-A と実 Linux 結合試験の枠を調整し、既存の専用経路で計画の下書きの項目を進める（Mac の build と sign はしない）。
+
+### 2026-12-28T09:57Z 追記 16（#204: 追記 15 の push と報告、jai-PAR-A への枠調整の依頼。追記 17 より古い状態。追記 15 の「push していない」「報告していない」「枠調整もしていない」は古い）
+
+- 担当: BP-C。worktree `.scratch/bpc-204-compose/wt3`（detached HEAD）。枝は `feat/center-update-linux-204`、PR 218。
+- 実施内容:
+  - `a2d93312` と追記 15 の commit `44245071` を #204 の枝へ強制なしで push した（`9737b64e..44245071`）。
+  - sam-http へ、bun の対照の結果、任意 2 点の判定、最小修正の commit、push の結果、未実施の項目を agent-messenger で報告した。
+  - jai-PAR-A へ、実 Linux 結合試験の枠調整を agent-messenger で依頼した（使える枠、環境へ入る既存の専用経路、触ってはいけない物、Go 版 supervisord の実物と fixture の有無、arm64 の host の経路）。
+- 確認できた事実（push の後の `git ls-remote` と `gh pr view 218` の読み戻し）: remote の先頭と PR 218 の head はともに `44245071`。PR 218 は OPEN、draft、`MERGEABLE`／`CLEAN`。この追記の commit はその後に積んだ物で、上の読み戻しの対象でない。
+- 変更ファイル: この追記の commit は `docs/handoff.md` だけ。
+- 検証: この追記では test を流していない。
+- 未実施・未検証:
+  - sam-http と jai-PAR-A の返信は、この追記の時点で届いていない。
+  - 実 Linux 結合試験は 1 項目も実施していない。環境へ入る経路、fixture の所在、arm64 の扱いは未確認。
+  - 追記 15 の「未実施・未検証」のうち、push・報告・枠調整の依頼を除く全項目。Issue #204 の終了条件は未達。PR 218 は draft のまま。
+- 阻害要因: jai-PAR-A の返信待ち（枠と経路が決まるまで実 Linux 結合試験へ進めない）。
+- 再開の手順:
+  1. `check_messages` で sam-http と jai-PAR-A の返信を読む。
+  2. `git ls-remote origin refs/heads/feat/center-update-linux-204` と `gh pr view 218` で、枝の先頭がこの追記の commit である事を確かめる。
+  3. 枠と経路が決まったら、`.scratch/bpc-204-compose/linux-integration-plan.md` の 4 節の順 1（x64、隔離 dir + Go 版 supervisord の実物、script 単体の項目 1・4・5・6・7・8・9・10・11）から流し、各項目の `status.json`・log・sha256・`ctl status`・終了 code・arch を残す。Mac の build と sign はしない。
+
+### 2026-12-28T10:45Z 追記 17（#204: 203 の実 Linux 結合試験 9b の TERM 対策 (b) と 10 回試験。追記 18 より古い状態。「center の応答（実物の center binary）は見ていない」は古い。追記 16 の「実 Linux 結合試験は 1 項目も実施していない」「jai-PAR-A の返信待ち」は古い）
+
+- 担当: BP-C。worktree `.scratch/bpc-204-compose/wt3`（detached HEAD、先頭 `fc04ee10`）。枝は `feat/center-update-linux-204`、PR 218。remote の枝の先頭は `7ad70876`（追記 16 の commit）で、`fc04ee10` は push していない。
+- 試験の場所: `vagrant@192.168.1.203`（host `proA1706`、x86_64、bash 5.2.21）の隔離 dir `~/bpc-204-it` だけ。監督は Go 版 supervisord の実物。center の binary は sleep するだけの試験用 script。
+- 実施内容:
+  - (b): `packages/center/linux/update-center-linux.sh` で、TERM を受ける区間（apply の trap から成功の直前まで）のコマンド置換を除いた（一時 file と `read` で読む、`SECONDS` を使う）。残るコマンド置換は trap を張る前と、signal を無視している cleanup の中だけ。試験 2 file（`test/fake-supervisord.sh`、`test/update-center-linux.test.mjs`）も合わせて変えた。
+  - 203 の試験用の写し `~/bpc-204-it/src/packages/center/linux/update-center-linux.sh` を新しい版で上書きした。古い版は同じ dir に `update-center-linux.sh.f20633` の名前で残してある。
+  - 9b 流し直し 2（`run-item09r2.sh`）と、9b の 10 回試験（`run-item09r3.sh`、TERM の時点をずらす）を 203 で流した。script の正本は `.scratch/bpc-204-compose/` にある。
+  - `sam` へ途中報告と 10 回試験の結果を agent-messenger で送った（`sam-http` は peer 一覧に無く、宛先なしで届かなかったため）。
+- 確認できた事実:
+  - local 試験（偽の監督、`node --test test/update-center-linux.test.mjs`）: 9 件 pass、fail 0。
+  - 203 の script の sha256 は local と同じ `53b058dd3ceca79bf404cf7be6f53dac6d73d2637389eaa941e51b5c1e489d9b`。
+  - 9b 流し直し 2（10:37:01Z 開始）: starting で TERM を 1 回 → `apply_exit=130`、status は `rolled_back`、binary は元の hash（`1df7a355…`）と一致、center は Running、lock・.prev・stage 無し、version は 0.1.4 のまま。
+  - 9b の 10 回試験（10:38:17Z〜10:40:11Z）: `summary: ok=10 ng=0`。10 回とも TERM を 1 回送り、`apply_exit=130`、`rolled_back`、元の hash と一致、center Running、lock・.prev 無し、version 0.1.4、`unexpected EOF` の増加は 0（前後とも 2 行）。TERM の時点は verifying が 8 回（1・2・4〜9 回目）、starting が 1 回（3 回目）、replacing が 1 回（10 回目）。
+  - 試験の終了後（10:40:25Z）: 試験の process は残っていない。center は Running、lock・.prev 無し、version 0.1.4。
+- 変更ファイル（すべて wt3、未 commit。`git diff --stat` は 3 file、154 行追加・29 行削除）: `packages/center/linux/update-center-linux.sh`、`packages/center/linux/test/fake-supervisord.sh`、`packages/center/linux/test/update-center-linux.test.mjs`。この追記（`docs/handoff.md`）も未 commit。
+- 証拠の所在: 203 の `~/bpc-204-it/evidence/` に `item01 item01b item04-05 item06 item07 item08 item09 item09r item09r2 item09r3 item10-11`。手元の `.scratch/bpc-204-compose/evidence-203/` に在るのは `item01`〜`item09` だけで、`item09r`・`item09r2`・`item09r3`・`item10-11` は手元へ写していない。
+- 未実施・未検証:
+  - この追記は 9b の (b) と 10 回試験だけを扱う。項目 1・4〜8・9（修正前）の結果はこの追記で読み直していない（上の evidence を見る）。
+  - 10a・10b は未確認。arm64 は未実施。center の応答（実物の center binary）は見ていない。
+  - (c) の構造変更には手を付けていない。
+  - (b) の変更は未 commit・未 push。`fc04ee10` も未 push。PR 218 は更新していない。Issue #204 の終了条件は未達。
+- 阻害要因: 次に進める項目について `sam` の返信待ち（この追記の時点で返信なし）。
+- 再開の手順:
+  1. `check_messages` で `sam` の返信を読む。`sam-http` が peer に無い時は `sam` へ送る。
+  2. wt3 で `git status --short` と `shasum -a 256 packages/center/linux/update-center-linux.sh` を見て、変更 3 file と sha `53b058dd…` が残っている事を確かめる。
+  3. 指示があれば、(b) の変更とこの追記を commit し、`fc04ee10` と合わせて #204 の枝へ強制なしで push し、`git ls-remote` と `gh pr view 218` で読み戻す。
+  4. 203 の evidence の残り（`item09r`・`item09r2`・`item09r3`・`item10-11`）を手元の `evidence-203` へ写し、10a・10b の結果を `item10-11` で確かめる。その後に arm64 の扱いを `sam` へ確かめる。
+  5. 203 への読み取りと実行は必ず 10 秒で打ち切る（`ConnectTimeout=3`、長い試験は `nohup setsid` で裏へ回し、出力は後で読む）。
+
+### 2026-12-28T10:56Z 追記 18（#204: 203 で実物の center binary を起動、78 で終了。追記 19 より古い状態。「10a・10b は未確認」「sam の判断待ち」は古い。追記 17 は古い状態）
+
+- 担当: BP-C。worktree `.scratch/bpc-204-compose/wt3`（detached HEAD）。枝 `feat/center-update-linux-204`、PR 218。commit・push はこの追記でもしていない。
+- 実施内容:
+  - 手元の `.scratch/bpc-204-compose/out-all/bantou-center-0.1.127-linux-x64`（sha256 `44043adc9e2afb5dcf9db963844859480b979fbec50b8742e7fd34ec5fcb8e1c`）を 203 の新しい隔離 dir `~/bpc-204-it/real/` へ送り、`real/home/config.json` を置いて 2 回起動した。`w1` と 203 の他の center には触れていない。
+  - 1 回目: `--service --transport http --bind 127.0.0.1:0`。2 回目（10:54:33Z）: `--service --transport http --bind 127.0.0.1 --port 47910`、6 秒で打ち切る形。
+- 確認できた事実:
+  - 2 回目は `center_exit=78`。出力は「state の排他に未対応のため起動しない（排他を無効化して成功にはしない）: /home/vagrant/bpc-204-it/real/home (O_EXLOCK が効いていない)」の 1 行。起動中も 47910 の待ち受けは 0、認証なしの `/mcp` は http code 000。
+  - 1 回目は `Failed to listen at 127.0.0.1:0` で終わった（出力は `real/run1.out`）。
+  - wt3 の `packages/center/src/state-lock.ts` は Darwin の `O_EXLOCK` を使い、src に Linux 向けの排他（flock など）は grep で見つからなかった。`acquireStateLock` の呼び出しは `daemon.ts:127`。
+  - 203 の監督設定の雛形 `supervisord.conf.in` の command は `--bind @BIND@` で、`center-linux.sh` の既定は `BIND="127.0.0.1"`。`w1/sup/supervisord.conf` は `--bind 127.0.0.1:0` で書いてある（試験用に自分で置いた設定）。
+  - 試験後、`real/` を exe に持つ process と 47910 の待ち受けは残っていない。
+  - 203 では別の場所の bantou-center（`/opt/bantou/center/...releases/0.1.127-jaisdk0102.4`、`~/bantou-verify/...0.1.127-jaisdk0101.1`）が `--service` で動いている。この枝との違いは調べていない。
+- 変更ファイル: この追記と追記 17 の見出しだけ（`docs/handoff.md`）。code は変えていない。
+- 未実施・未検証:
+  - wt3 の HEAD から作った binary での起動は未確認（試したのは 0.1.127 の既存の binary）。
+  - 1 回目の失敗が `--bind` に port を付けた書き方によるものかは未確認（2 回目は待ち受けの前に 78 で終わった）。
+  - 実物の center での update（apply・rollback の後に center が応答するか）は未確認。10a・10b は未確認、arm64 は未実施。
+  - 追記 17 の (b) の変更は未 commit・未 push のまま。Issue #204 の終了条件は未達。
+- 阻害要因: 実物の center が Linux で起動しないため、応答の確認へ進めない。直し方（Linux 向けの排他を誰がどの枝で入れるか）は `sam` の判断待ち。
+- 203 に残したもの: `~/bpc-204-it/real/`（`bin/bantou-center`、`home/config.json`、`run1.out`、`run2.out`、`run2.exit`、`log/`）。`rm -r ~/bpc-204-it/real` で元に戻る。
+- 再開の手順:
+  1. `check_messages` で `sam` の返信を読む。
+  2. 203 で動いている jaisdk 版の center が Linux の排他をどう取っているかを、その枝の `state-lock.ts` で読む（読み取りだけ）。
+  3. 指示があれば Linux 向けの排他を入れ、`bun run scripts/build-linux.ts` で x64 を作り直して `real/` で同じ 2 回目の command を流し、待ち受けと `/mcp` の http code を見る。
+  4. 203 への読み取りと実行は 10 秒で打ち切る。
+
+### 2026-12-28T11:05Z 追記 19（#204: 203 の 10a・10b・11a〜11c の成立と手元の回帰。追記 20 より古い状態。「commit と push の成否は未確認」は古い。追記 18 は古い状態）
+
+- 担当: BP-C。worktree `.scratch/bpc-204-compose/wt3`（detached HEAD、先頭 `fc04ee10`）。枝 `feat/center-update-linux-204`、PR 218（OPEN、MERGEABLE、checks は 0 件）。remote の枝の先頭はこの追記を書いた時点で `7ad70876`。
+- `sam` の指示（agent-messenger、追記 18 の後に受信）: #204 単体の 10a・10b・回帰・PR を先に進める。prod には触れない。Linux の state の排他はこの枝で作り直さない。
+- 実施内容:
+  - 203（`vagrant@192.168.1.203`、host `proA1706`、x86_64）の隔離 dir `~/bpc-204-it/w1` で `run-item10r.sh` を流した（2026-12-28T10:47:46Z 開始、update script の sha256 `53b058dd3ceca79bf404cf7be6f53dac6d73d2637389eaa941e51b5c1e489d9b`）。center は sleep するだけの試験用 script、監督は Go 版 supervisord の実物。証跡は 203 の `~/bpc-204-it/evidence/item10r/`。
+  - 手元で `node --test linux/test/update-center-linux.test.mjs` を流した（`packages/center`、node v24.16.0、未 commit の 4 file を含む状態）。log は `.scratch/bpc-204-compose/test-linux-wt3.log`。
+  - `sam` へ 10a・10b の結果を agent-messenger で送った（送信は成功、返信は未着）。
+- 確認できた事実:
+  - 10a（stopping で KILL → recover）: recover は exit 0、state は `failed`（binary は変わっていない）、binary は旧 sha `1df7a355…` と同一、lock・`.prev`・stage は無し、center は Running。
+  - 10b（verifying で KILL → recover）: KILL の時点で binary は新版、`.prev` 在り。recover は exit 0、state は `rolled_back`、binary は旧 sha に戻り、lock・`.prev` は無し。
+  - 11a: 生きた pid の lock では exit 3 で始めない。11b・11c: 死んだ pid の lock と開始時刻が違う lock では exit 0 で lock を片付けた。
+  - 試験後の 203（11:01Z）: center は Running、lock・`.prev`・stage 無し、version 0.1.4。
+  - 手元の回帰: tests 9、pass 9、fail 0、約 32 秒。`bash -n packages/center/linux/update-center-linux.sh` は exit 0。`git diff --check` の出力は空。
+  - `ecdfc802`（#139、flock(2) の排他）は wt3 に `git apply --check` で競合なく当たる（適用はしていない）。
+- 変更ファイル（未 commit だった 4 file。この追記と合わせて commit する）: `docs/handoff.md`、`packages/center/linux/update-center-linux.sh`、`packages/center/linux/test/fake-supervisord.sh`、`packages/center/linux/test/update-center-linux.test.mjs`。code の中身は追記 17 の (b) のまま。
+- 未実施・未検証:
+  - commit と push の成否は、この追記の本文では未確認。`git log --oneline -n 2 origin/feat/center-update-linux-204` と `gh pr view 218 --repo unagents/bantou --json headRefOid` で確かめる。
+  - 実物の center での update（apply・rollback の後に center が応答するか）は未確認。実物の 0.1.127 は Linux で 78 終了のまま（追記 18）。
+  - `packages/center` の test 全体（`npm test`）と typecheck は、この変更の後では流していない。arm64 は未実施。
+  - Issue #204 の終了条件は未達。PR 218 の独立レビューは、この変更に対しては未実施。
+- 203 に残したもの: `~/bpc-204-it/`（`w1`、`evidence/`、`src/`、`real/`）。`real/` は `rm -r ~/bpc-204-it/real` で消せる。prod の center には触れていない。
+- 再開の手順:
+  1. `check_messages` で `sam` の返信を読む。
+  2. `cd .scratch/bpc-204-compose/wt3 && git status --short && git log --oneline -n 3` で commit の有無を、上の 2 command で push の有無を確かめる。
+  3. 未 push なら `git push origin HEAD:feat/center-update-linux-204`（fast-forward だけ。force は使わない）。
+  4. 実物の center の応答確認は、Linux の排他が入った binary を `sam` が指定してから `~/bpc-204-it/real/` で行う。
+  5. 203 への読み取りと実行は 10 秒で打ち切る。
+
+### 2026-12-28T11:10Z 追記 20（#204: 追記 19 の commit と push の確認。追記 21 より古い状態。「sam への push の報告は未送信」は古い。追記 19 は古い状態）
+
+- 担当: BP-C。worktree `.scratch/bpc-204-compose/wt3`（detached HEAD）。枝 `feat/center-update-linux-204`、PR 218。
+- 実施内容: 追記 17〜19 と code の 4 file を commit `7d9ece42` にまとめ、`git push origin HEAD:feat/center-update-linux-204` で送った（`7ad70876..7d9ece42`、fast-forward、exit 0）。
+- 確認できた事実（push の後の読み取り）:
+  - `git ls-remote` の枝の先頭は `7d9ece42274413bdf5f0fc61bb3927c8090a5b29` で、手元の HEAD と同じ。
+  - `gh pr view 218` は head `7d9ece42…`、state OPEN、Draft、mergeable MERGEABLE、checks 0 件。
+  - `git status --short` は 0 行。
+- 変更ファイル: この追記と追記 19 の見出しだけ（`docs/handoff.md`）。code は変えていない。この追記自体の commit と push の成否は、次の読み取りで確かめる（再開の手順 2）。
+- 未実施・未検証（追記 19 から変わっていない）:
+  - 実物の center での update（apply・rollback の後に center が応答するか）は未確認。実物の 0.1.127 は Linux で 78 終了のまま（追記 18）。
+  - `packages/center` の test 全体と typecheck は、この変更の後では流していない。arm64 は未実施。
+  - PR 218 は checks が 0 件で、CI の結果は無い。`7d9ece42` に対する独立レビューは未実施。Issue #204 の終了条件は未達。
+  - `sam` への push の報告は、この追記を書いた時点では未送信。
+- 残作業・阻害要因: 実物の center の応答確認は、Linux の排他が入った binary の指定待ち（`sam` の判断）。
+- 再開の手順:
+  1. `check_messages` で `sam` の返信を読む。
+  2. `cd .scratch/bpc-204-compose/wt3 && git status --short && git log --oneline -n 3`、`git ls-remote origin refs/heads/feat/center-update-linux-204` で手元と remote の先頭を比べる。
+  3. 以降は追記 19 の再開の手順 4・5 と同じ。
+
+### 2026-12-28T11:15Z 追記 21（#204: 追記 20 の push の確認と sam への報告。追記 22 より古い状態。追記 20 は古い状態）
+
+- 担当: BP-C。worktree `.scratch/bpc-204-compose/wt3`（detached HEAD）。枝 `feat/center-update-linux-204`、PR 218。
+- 実施内容:
+  - 追記 20 を commit `b97d34d2` として push した（`7d9ece42..b97d34d2`、fast-forward、exit 0）。
+  - `sam` へ agent-messenger で push の結果を報告した（送信は成功、返信は未着）。報告に書いた枝の先頭は `b97d34d2`。この追記 21 の commit はその 1 つ先で、docs だけ。
+- 確認できた事実: 追記 20 の push の後、`git ls-remote` の枝の先頭は `b97d34d2686fc24de411c1355967b2e774c5b1c3` で手元の HEAD と同じ、`git status --short` は 0 行。`gh pr view 218` は `7d9ece42` の時点の読み取りだけ（OPEN、Draft、MERGEABLE、checks 0 件）。
+- 変更ファイル: この追記と追記 20 の見出しだけ（`docs/handoff.md`）。code は変えていない。この追記自体の push の成否は、再開の手順 2 で確かめる。
+- 未実施・未検証: 追記 19・20 から変わっていない（実物の center での update 後の応答、`packages/center` の test 全体と typecheck、arm64、`7d9ece42` への独立レビュー、CI の結果、Issue #204 の終了条件）。
+- 残作業・阻害要因: `sam` の返信待ち。仰いだ判断は (1) 実物の center の応答確認に使う、Linux の排他が入った binary の指定、(2) PR 218 を Draft から外す時期と独立レビューの担当。
+- 再開の手順:
+  1. `check_messages` で `sam` の返信を読む。
+  2. `cd .scratch/bpc-204-compose/wt3 && git status --short && git log --oneline -n 3`、`git ls-remote origin refs/heads/feat/center-update-linux-204` で手元と remote の先頭を比べる。
+  3. 以降は追記 19 の再開の手順 4・5 と同じ。
+
+### 2026-12-28T13:10Z 追記 22（#204: sam-http の復旧後の照会への回答と、Linux の排他の所在の確認。古い状態。最新は追記 23）
+
+- 担当: BP-C。worktree `.scratch/bpc-204-compose/wt3`（detached HEAD）。枝 `feat/center-update-linux-204`、PR 218。
+- 実施内容: `sam-http`（13:05Z、復旧後）の照会に agent-messenger で 2 通回答した（即答と続報）。読み取りだけを行い、code と 203 は変えていない。
+- 確認できた事実（13:06Z の読み取り）:
+  - 追記 21 の push は成立していた。手元の HEAD、`git ls-remote` の枝の先頭、`gh pr view 218` の head はいずれも `8c5d2a63f06a02695747b0c1d9a527d5fc01bf06`。`git status --short` は 0 行。
+  - PR 218 は OPEN、Draft、MERGEABLE、checks 0 件。
+  - Linux の排他 `ecdfc802`（#139、flock(2)、`state-lock.ts` と test 2 file）は、この枝の HEAD にも `origin/main`（`45809970`）にも入っていない。`origin/main` の `state-lock.ts` は Darwin の `O_EXLOCK` だけ。
+  - `ecdfc802` を含む remote の枝（先頭 8 件まで表示）: `deploy/203-jai-sdk-0.10.1`、`feat/83-rc2-admin-ui`、`feat/center-kuroco-rc2-exec-135`、`feat/center-launch-refusal-135`、`feat/center-linux-lock`、`feat/codex-kuroco-rc2-plugin-134`、`feat/jai-kuroco-wiring-91`、`feat/kuroco-rc2-integration-91`。
+  - 203 の `~/bpc-204-it/w1` の center は試験用 script のまま Running（pid 2111801）、lock 無し、`.prev` 無し、version 0.1.4。`real/bin/bantou-center`（106821952 bytes）と `real/home/config.json`（106 bytes）は残っている。
+- 変更ファイル: この追記と追記 21 の見出しだけ（`docs/handoff.md`）。この追記自体の push の成否は、再開の手順 2 で確かめる。
+- 未実施・未検証: 追記 19〜21 から変わっていない（実物の center での update 後の応答、`packages/center` の test 全体と typecheck、arm64、`7d9ece42` への独立レビュー、CI の結果、Issue #204 の終了条件）。`ecdfc802` を含む build が Linux で起動するかも未確認。
+- 残作業・阻害要因: `sam-http` の指示待ち。仰いだ判断は (1) 実 Center の応答確認に使う build 元（`feat/center-linux-lock` の先頭、この枝に `ecdfc802` を cherry-pick した一時の枝、または別の commit）、(2) PR 218 を Draft から外す時期と独立レビューの担当。指定が無ければ実 Center の検証には着手しない。本番切替と Actions は行わない。
+- 再開の手順:
+  1. `check_messages` で `sam-http`・`sam` の返信を読む。
+  2. `cd .scratch/bpc-204-compose/wt3 && git status --short && git log --oneline -n 3`、`git ls-remote origin refs/heads/feat/center-update-linux-204` で手元と remote の先頭を比べる。
+  3. build 元の指定を受けたら、その commit から linux-x64 を build し、203 の `~/bpc-204-it/real/` で単体の起動（78 にならないこと）を先に確かめる。その後に apply・rollback と応答確認へ進む（追記 19 の再開の手順 4・5）。
+
+### 2026-12-28T13:16Z 追記 23（#204: 実 Center での apply・rollback を 203 の隔離 dir で確認。古い状態。最新は追記 24）
+
+- 担当: BP-C。worktree `.scratch/bpc-204-compose/wt3`（detached HEAD）。枝 `feat/center-update-linux-204`、PR 218。
+- 実施内容: `sam-http` の指示に沿い、Linux の排他を含む commit `e304820c`（一時の枝 `tmp/bpc-204-real-center`）から linux-x64 を build し、203 の `~/bpc-204-it/real/` だけで apply（A）と rollback（B）を流した（13:13:06Z〜13:13:32Z、script `real/run-real01.sh`）。`w1` と本番には触れていない。Actions は使っていない。結果は agent-messenger で `sam-http` に送信した（13:14Z 過ぎ、返信は未着）。
+- 確認できた事実（13:13Z〜13:14Z の読み取り）:
+  - A（apply）: 試験用 script から `e304820c` の実 binary（sha256 `e66ee82d6dc64ddb1df3898bf19d2f2f036bd2fe61e4623a2dc8b007f7c5cd36`）へ。`state/log` は staging → stopping → replacing → starting → verifying → succeeded、「stop から Running の確かめまで 5 秒」。`afterA` の記録は version 0.1.128、ctl は Running、lock 無し、`.prev` 無し、`listen47910=1`、token 無しの `/mcp` は 401。
+  - B（rollback）: 旧 0.1.127 の binary（sha256 `44043adc9e2afb5dcf9db963844859480b979fbec50b8742e7fd34ec5fcb8e1c`、`status.json` の表記は from 0.1.128 to 0.1.129）へ apply。`supervisord.log` に「state の排他に未対応のため起動しない … (O_EXLOCK が効いていない)」と `exit status 78`。update script は exit 1、`status.json` は `rolled_back`（「center が Running のまま 3 秒 続かない（state=Exited）。前の binary に戻した」）。`afterB` の記録は binary の sha が `e66ee82d6dc6` のまま、version 0.1.128 のまま、lock 無し、`.prev` 無し、Running、`/mcp` 401。
+  - 気づき 1（未修正）: 初回 apply の stderr に `update-center-linux.sh: line 381: .../state/version: No such file or directory` が出た。381 行目は `<"$VERSION_FILE" 2>/dev/null` の順。A は succeeded で version は 0.1.128 と書かれた。
+  - 気づき 2（未修正）: rollback の `ctl start` は 1/5 回目が `Fail to start program center with error:30`、2/5 回目（13:13:26）で成功した。
+  - 13:14:00Z の状態: `real` の center は Running（pid 2234797）、`w1` の center は Running（pid 2111801、試験用 script のまま）、`run-real01.sh` は終了済み。
+- 変更ファイル: この追記と追記 22 の見出しだけ（`docs/handoff.md`）。code は変えていない。この追記自体の push の成否は、再開の手順 2 で確かめる。
+- 検証の実施結果: 上記 A・B（203、linux-x64、1 回ずつ）。証跡は 203 の `~/bpc-204-it/real/evidence/`（`run-real01.log`、`applyA.out`、`applyB.out`）と `real/state/log`、`real/sup/supervisord.log`。
+- 未実施・未検証: 気づき 1・2 の修正と原因の特定、token 付きでの `/mcp` の応答、arm64、`packages/center` の test 全体と typecheck、`7d9ece42` への独立レビュー、CI の結果、Issue #204 の終了条件。`e304820c` は PR 218 の枝には入っていない（実 Center の確認用の build 元）。一時の枝 `tmp/bpc-204-real-center` が remote にあるかは、この追記では確かめていない。203 の `real/` は片付けていない（center も動いたまま）。
+- 残作業・阻害要因: `sam-http` の指示待ち。仰いだ判断は、気づき 1 の修正を入れるか。PR 218 を Draft から外す時期と独立レビューの担当も未定。
+- 再開の手順:
+  1. `check_messages` で `sam-http`・`sam` の返信を読む。
+  2. `cd .scratch/bpc-204-compose/wt3 && git status --short && git log --oneline -n 3`、`git ls-remote origin refs/heads/feat/center-update-linux-204` で手元と remote の先頭を比べる。
+  3. 気づき 1 を直す指示が出たら、`packages/center/linux/update-center-linux.sh` の 381 行目の redirect の順を直し、`state/version` の無い dir で初回 apply を流して stderr が空になることを 203 の `real/` で確かめる。
+  4. 片付けの指示が出たら、203 で `real` の supervisord を止めてから `~/bpc-204-it/real/` を消す（`w1` は別の指示があるまで残す）。
+
+### 2026-12-28T13:33Z 追記 24（#204: 気づき 1 の修正の push、認証付き /mcp・typecheck・test 全体の結果、203 の real/ の撤収。古い状態。最新は追記 25。追記 23 は古い状態）
+
+- 担当: BP-C。worktree `.scratch/bpc-204-compose/wt3`（detached HEAD）。枝 `feat/center-update-linux-204`、PR 218（未 merge）。
+- 実施内容: `sam-http` の指示を受け、追記 23 の気づき 1 を直して回帰 test を足し、`987e618c` として PR 218 の枝へ push した。認証付きの `/mcp`、typecheck、`npm test` を流した。203 の `~/bpc-204-it/real/` を止めて削除した。`sam-http` へ報告と確認 2 点を送った（返信は未着）。
+- 確認できた事実:
+  - 修正: `packages/center/linux/update-center-linux.sh` の 381 行目の redirect の順を入れ替えた。回帰 test は `packages/center/linux/test/update-center-linux.test.mjs` に追加し、この file の 10 件が pass（fail 0）。
+  - push: `987e618c` は手元と remote の先頭が一致（13:30Z の `git ls-remote` で確認）。
+  - 認証付きの `/mcp`（203 の `real/`、削除前）: token 無しと誤った token は 401、正しい token の `initialize` は 200、`serverInfo` は `bantou-center` 0.2.0。
+  - typecheck: `packages/center` で `npm run typecheck` が exit 0（`987e618c`）。
+  - `npm test`（`packages/center`、`987e618c`）: 4143 件中 fail 7。4 件は引継ぎ文書に既知の失敗として名前が載っている物（`ensureNoBrowser`、「一時チャットのモデル」2 件、「macOS: 外への書き込みは全部止まる」）。3 件（`remote-agent-lifecycle`、`remote-agent-link`、「往復の通数」）は `@agent-hand/bantou-agent-bridge`・`@agent-hand/bantou-protocol` が見つからないという理由で落ちた。この worktree には `node_modules/@agent-hand` も `packages/agent-bridge`・`packages/protocol` の `dist` も無い。この 3 件が落ちた file は `987e618c` の変更 2 file に含まれない。
+  - 気づき 2: rollback 時の `ctl start` の打ち直しは script の設計どおり（271〜298 行目、`RB_START_MAX` 回まで）。
+  - 撤収: `real` の supervisord を shutdown（13:30:30Z、47910 の待ち受けは 0）。process 0 件を確かめてから `~/bpc-204-it/real/` を削除（13:30:59Z、削除前 510M、`real_exists=no`）。`w1` の supervisord と 17910 の待ち受けは動いたまま。
+  - 証跡: 削除前に 10 件を手元の `.scratch/bpc-204-compose/evidence-203-real/real-evidence.tgz` に写した（`evidence/` の 5 file、`state/log`、`state/status.json`、`state/version`、`sup/supervisord.log`、`run-real01.sh`）。git には入れていない。
+  - 一時の枝 `tmp/bpc-204-real-center` は remote に無く、手元だけにある。
+- 変更ファイル: `packages/center/linux/update-center-linux.sh`、`packages/center/linux/test/update-center-linux.test.mjs`（`987e618c`）、この追記と追記 23 の見出し（`docs/handoff.md`）。この追記自体の push の成否は、再開の手順 2 で確かめる。
+- 未実施・未検証: 修正後の script での初回 apply を 203 の実機で流す確認（`real/` を消したので未実施。確認は回帰 test だけ）。`error:30` の原因。test の 3 件が基点の commit でも落ちるか。arm64。`7d9ece42` と `987e618c` への独立レビュー。CI の結果。Issue #204 の終了条件。
+- 残作業・阻害要因: `sam-http` の返信待ち。確認 1 は独立レビューの依頼先（履歴と引継ぎ文書から特定できなかった）。確認 2 は撤収の範囲（203 の `~/bpc-204-it/` に残る `w1`・`bin`・`src`・`evidence`・`trap-repro`・`run-item*.sh` と、手元の枝 `tmp/bpc-204-real-center` を消すか）。指示があるまで触らない。
+- 再開の手順:
+  1. `check_messages` で `sam-http`・`sam` の返信を読む。
+  2. `cd .scratch/bpc-204-compose/wt3 && git status --short && git log --oneline -n 3`、`git ls-remote origin refs/heads/feat/center-update-linux-204` で手元と remote の先頭を比べる。
+  3. レビューの依頼先が示されたら、PR 218 の `7d9ece42` と `987e618c` を対象に依頼する。
+  4. 撤収の指示が出たら、203 で `w1` の supervisord を止め、process 0 件を確かめてから指示された範囲だけを消す。
+
+### 2026-12-28T13:38Z 追記 25（#204: 203 の専用一時領域の撤収。古い状態。最新は追記 26。追記 24 は古い状態）
+
+- 担当: BP-C。worktree `.scratch/bpc-204-compose/wt3`（detached HEAD）。枝 `feat/center-update-linux-204`、PR 218（未 merge）。
+- 実施内容: `sam-http` の撤収指示に沿い、203 の自担当の隔離領域だけを止めて消した。code は変えていない。
+- 確認できた事実:
+  - 13:35:48Z（停止前の読み取り）: `~/bpc-204-it` に属する process は 3 つ（supervisord pid 1981053、試験用 center の `sleep 1000000` pid 2111801、起動元の `bash -s` pid 1981051）。`real/` は無い。479xx の待ち受けは無い。
+  - 13:36:13Z: `w1` の supervisord を unix socket 経由の `ctl shutdown` で止めた（`Succeed to shutdown`）。上の 3 pid は消えた。
+  - 13:36:38Z: `/home/vagrant/bpc-204-it` は実 dir（owner vagrant、symlink 0、配下の mount 0、使用中の process なし）。
+  - 13:36:58Z: 手元の写しの file 数と 203 側の file 数（socket 1 個を除く）が 129 で一致したのを条件に `rm -rf -- /home/vagrant/bpc-204-it` を実行（exit 0、dir は無くなった）。`$HOME` の直下に `bpc-204` を含む名前は残っていない。
+  - 既存稼働として停止前に控えた 8 pid（146086、146192、3105426、3105440、3106116、3128436、3129706、3714718）は、停止後と削除後のどちらでも残っていた。
+  - 証跡の写し（手元、git の管理外）: `.scratch/bpc-204-compose/evidence-203-final/bpc-204-it-all.tgz`（168 件、5622330 byte、sha256 の先頭 `6e74051a86cb31de`）と `.scratch/bpc-204-compose/evidence-203-real/real-evidence.tgz`（11 件、sha256 の先頭 `46941853b05e8d66`）。
+- 残した物（消していない）:
+  - 手元の枝 `tmp/bpc-204-real-center`（`e304820c`）と worktree `.scratch/bpc-204-compose/wt-real`。`e304820c` を含む remote 追跡枝は無く、PR 218 の枝の祖先でもないので、消すと参照を失う。remote に `tmp/bpc-204*` の枝は無い（`git ls-remote` で確認）。
+  - 上の証跡の tgz 2 つ。
+- 変更ファイル: この追記と追記 24 の見出しだけ（`docs/handoff.md`）。
+- 未実施・未検証: 追記 24 の未実施の項目はそのまま。rollback の `ctl start` 1 回目の `error:30` の原因は未特定（観測は 203・linux-x64・1 回だけ）。203 での撤収後の再試験は行っていない（試験環境が無くなった）。
+- 残作業・阻害要因: `sam-http` の指示待ち。`e304820c` と一時の枝・worktree の扱い、証跡の tgz の保管先、PR 218 の独立レビューと merge の判断。
+- 再開の手順:
+  1. `check_messages` で `sam-http`・`sam` の返信を読む。
+  2. `cd .scratch/bpc-204-compose/wt3 && git status --short && git log --oneline -n 3`、`git ls-remote origin refs/heads/feat/center-update-linux-204` で手元と remote の先頭を比べる。
+  3. 203 で再試験が要るときは、`bpc-204-it-all.tgz` を別名の新しい dir へ展開して作り直す（既存稼働の dir と port は使わない）。
+  4. 一時の枝を消す指示が出たら、`git worktree remove .scratch/bpc-204-compose/wt-real` の後に `git branch -D tmp/bpc-204-real-center`。
+
+### 2026-12-28T19:13Z 追記 26（#204: PR 218 の独立レビューの結果、board の判断回答 bb-ipeade・bb-0qig5g、保全対象と証跡の記録。この追記が最新。追記 25 は古い状態）
+
+- 対象: 枝 `feat/center-update-linux-204`（PR 218）、worktree `.scratch/bpc-204-compose/wt3`（detached HEAD）。この追記は docs だけの変更で、code の変更は無い。
+- 実施内容:
+  - PR 218 の独立レビューを、会話履歴を持たないサブエージェントへ委任した（読み取りのみ。test は実行していない）。
+  - board（bantou-board、送信元 sam-http）の判断回答 `bb-ipeade` と `bb-0qig5g` を受けた。
+  - `wt`・`wt2`・`wt-real` と一時の枝の中身が他の枝にあるかを、読み取りだけで確かめた。
+- 独立レビューの結果（判定: 条件付きで受入可。blocker 無し、major 無し。対象は `feat/update-center-server-200` 系の開発枝への merge で、main・本番・正式配布は対象外）:
+  - 条件 1: `error:30` は未解消の既知事項として残す。開発枝への merge は妨げないが、main・本番・正式配布の判断材料にはしない。
+  - 条件 2: rollback の `ctl start` が 5 回すべて失敗した場合、center が停止したまま `rollback_failed` で終わることを、設計上の終了状態として受け入れる。成功と記録したまま停止する経路は、レビューが読んだ範囲では見つからなかった。
+  - `error:30` の評価: 証跡では 13:13:20 の `ctl start 1/5` が失敗し、13:13:26 の `2/5` で成功（約 6 秒。`wait_for 5` と `sleep 1` に矛盾しない）。`status.json` は `rolled_back`、lock と `.prev` は無し。原因は未特定（推定: 新 binary が exit 78 で落ちた直後に supervisord が「既に started」と答えた）。再現環境の作り直しは不要との判定。
+  - minor 3 件（未対応。既知事項として残す）:
+    - `packages/center/linux/update-center-linux.sh:513`: apply 側の最初の `ctl start` は retry せず即 `fail` する。同じ `error:30` が新 binary の初回 start で出ると、起動できたかもしれない更新を rollback する。
+    - 同 410–438 行: `recover` は `.prev` を戻すが supervisor を呼ばない。crash 後は binary が戻っても center は止まったままになる。
+    - `packages/center/linux/test/update-center-linux.test.mjs:177`: 全回拒否の test は start 回数が 2〜6 なら通り、`RB_START_MAX=5` をちょうど検査していない。
+  - レビューの未確認: `cap` 関数本体と `7d9ece42` の diff 全文、`packages/center` の test 全体・typecheck・CI、Issue #204 の終了条件本文、arm64、認証付き `/mcp` の 200 応答の log、`bpc-204-it-all.tgz` 内の item 別 log、実測 script の sha256 と現行 script の照合。
+- board の判断回答:
+  - `bb-ipeade`: 独立レビューの後に merge 可（原文は「既承認develop merge可」）。
+  - `bb-0qig5g`: PR 218 の base は `feat/update-center-server-200` のまま維持し、develop へ直接 retarget しない。独立レビューの条件を満たした後に既存 base へ merge 可。親統合→develop の判定は別途、既存の親担当へ引き継ぐ。未 commit 4 件とどの枝にも無い先頭は保全し、削除不可。tgz は今の `.scratch/bpc-204-compose/` に保持し、SHA・サイズ・再現手順を handoff へ記録する（移動不要）。不要な再試験はしない。
+- 証跡（git の管理外。作業ディレクトリ `bantou` からの相対パス。移動・削除しない）:
+  - `.scratch/bpc-204-compose/evidence-203-final/bpc-204-it-all.tgz`: 5622330 バイト、sha256 `6e74051a86cb31de0b4d78e2e0419b16b4e29a49def7e1c4cd64eaf18c5fa3a8`（203 の試験 dir 全体の写し、binary を含む）。
+  - `.scratch/bpc-204-compose/evidence-203-real/real-evidence.tgz`: 5381 バイト、sha256 `46941853b05e8d66015061fde704f2cb19a1ddeca104753aca825c0420756b7d`（実 Center での apply A・rollback B の log）。
+  - 照合: `shasum -a 256 <tgz>` と `stat -f %z <tgz>`（2026-12-28T19:12Z に上の値と一致）。
+  - 再現手順: 再試験が要るときだけ、`bpc-204-it-all.tgz` を 203 の別名の新しい dir へ展開して作り直す（既存稼働の dir と port は使わない）。実 Center での A・B の手順と観測は追記 23、認証付き `/mcp` と test 全体は追記 24 を参照。今回は再試験していない。
+- 保全対象（削除不可。追記 25 の再開手順 4「一時の枝を消す」は取り消す）:
+  - `.scratch/bpc-204-compose/wt`: detached HEAD `6a4e7af0`、未 commit・未追跡 4 件（`packages/center/src/center-update.ts` が変更、`src/update-linux.ts`・`src/update-verify.ts`・`test/update-linux.test.ts` が未追跡）。
+  - `.scratch/bpc-204-compose/wt2`: detached HEAD `324d01e4`、未 commit 0 件。
+  - `.scratch/bpc-204-compose/wt-real`: 枝 `tmp/bpc-204-real-center`（`e304820c`、手元だけ）、未 commit 0 件。
+- 確認できた事実（読み取りのみ）:
+  - `e304820c` は `ecdfc802` と patch-id が同じで、`ecdfc802` は `origin/deploy/203-jai-sdk-0.10.1` などの remote の枝に含まれる。
+  - `wt2` の単独 commit 3 件（`380542bc`・`b11519ac`・`324d01e4`）は、同じ patch が PR 218 の枝にある（`324d01e4` は `0b67e4c2` と patch-id が同じ）。
+  - `wt` の未 commit 4 件のうち 3 件は `wt3`（`4c76c1a0`）と同じ内容、`update-linux.ts` は PR 218 の枝の履歴 `405a45e1` と同じ blob。
+  - `wt`・`wt2` にあって PR 218 の枝に無い残りは merge commit `6a4e7af0`・`65c74d23`・`a79a49a1`（どれも `origin/feat/update-linux-artifacts-202` の取り込み）。衝突解決の中身は比べていない。
+  - PR 218 は 2026-12-28T19:12Z 時点で OPEN の Draft、base `feat/update-center-server-200`、`MERGEABLE`／`CLEAN`、先頭 `4c76c1a0`。base の枝は `origin/develop` に入っておらず、これを head にした PR は無い。
+- 変更ファイル: `docs/handoff.md` のみ。
+- 検証: 今回は test・typecheck・実機の試験を実行していない（追記 24 の結果のまま。test 全体の失敗 7 件は再実行していない）。
+- 未実施・残作業:
+  - この追記を書いた時点で、PR 218 の Draft 解除と merge は未実施。実施した場合は次の追記に結果を書く。
+  - `error:30` の原因特定、minor 3 件の対応、arm64 での実測、CI、Issue #204 の終了条件の照合。
+  - 親（`feat/update-center-server-200`）の統合と develop への判定は、既存の親担当の作業（この担当の範囲外）。
+- 次に再開する手順:
+  1. `cd .scratch/bpc-204-compose/wt3 && git status --short && git log --oneline -n 3`、`gh pr view 218 --json state,isDraft,baseRefName,headRefOid,mergeStateStatus` で現状を確かめる。
+  2. PR 218 が未 merge なら、base が `feat/update-center-server-200` のままであることを確かめてから Draft を解除し、merge する（develop へ retarget しない）。
+  3. merge 後は board（`bb-0qig5g`）へ結果を返し、親担当へ「親統合→develop の判定」と上の既知事項を引き継ぐ。
+  4. `wt`・`wt2`・`wt-real`・枝 `tmp/bpc-204-real-center`・tgz 2 件は、削除の指示が別に出るまで触らない。

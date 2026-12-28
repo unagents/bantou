@@ -25,3 +25,16 @@ export function appVersion(opts: { envValue?: string | undefined } = {}): string
   const v = "envValue" in opts ? opts.envValue : process.env.BANTOU_PAIR_APP_VERSION;
   return v !== undefined && APP_VERSION.test(v) ? v : undefined;
 }
+
+const UPDATE_PUBKEY = /^[A-Za-z0-9+/]+={0,2}$/;
+
+/**
+ * 更新の manifest の署名を検証する公開鍵（Tauri updater の .pub の中身。base64 の 1 行）。docs/ops/update-contract.md 8.9。
+ * Linux の build（scripts/build-linux.ts）が `bun build --compile --env=BANTOU_PAIR_*` で埋め込む。実行の時に file や release から読まない。
+ * 埋め込みの無い center は undefined（更新の確認は使えない）。
+ * 注意: bun の埋め込みは `process.env.BANTOU_PAIR_UPDATE_PUBKEY` というリテラルを置き換えるので、この参照は変えない。
+ */
+export function updatePubkey(opts: { envValue?: string | undefined } = {}): string | undefined {
+  const v = "envValue" in opts ? opts.envValue : process.env.BANTOU_PAIR_UPDATE_PUBKEY;
+  return v !== undefined && v.length <= 4096 && UPDATE_PUBKEY.test(v) ? v : undefined;
+}
