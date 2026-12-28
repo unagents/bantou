@@ -11,7 +11,7 @@ import { hostWithRunner, type FakeRunner } from "../helpers/fake-claude";
 import { dropStateStore, stateStore, type WorkerState } from "../../server/stores/state";
 import type { Tracker, TrackerOptions } from "../../server/worker/tracker";
 import type { InboundMessage } from "@unagents/messenger-client";
-import { createDispatcher } from "../../server/daemon/daemon";
+import { createDispatcher } from "../../server/messenger/dispatcher";
 import { createWorkQueue } from "../../server/worker/queue";
 import { createWorkerJob, resumeInput, type WorkerDeps, type WorkerRunInput } from "../../server/worker/worker";
 

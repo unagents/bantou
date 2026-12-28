@@ -12,15 +12,8 @@ import { fileURLToPath } from "node:url";
 import { toNodeListener, createApp, defineEventHandler, toWebRequest } from "h3";
 import type { InboundMessage } from "@unagents/messenger-client";
 import { MESSENGER_PROTOCOL } from "@agent-hand/bantou-protocol";
-import {
-  REPLY_META,
-  classifyMeta,
-  createDispatcher,
-  describeMessage,
-  startDaemon,
-  type DaemonDeps,
-  type DispatchDeps,
-} from "../../server/daemon/daemon";
+import { REPLY_META, startDaemon, type DaemonDeps } from "../../server/daemon/daemon";
+import { classifyMeta, createDispatcher, describeMessage, type DispatchDeps } from "../../server/messenger/dispatcher";
 import { loadConfig } from "../../server/config/config";
 import { handleMcpRequest, startMcpListener } from "../../server/workspace/mcp";
 import { buildServerName } from "../../server/daemon/name";
