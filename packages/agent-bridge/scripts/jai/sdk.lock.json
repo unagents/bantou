@@ -1,6 +1,7 @@
 {
   "package": "@jai-tools/agent-sdk",
   "version": "0.10.3",
+  "tag": "sdk-v0.10.3",
   "sha256": "d2ed2ee2ee3de65f1356553f77d72c48d02e10e9a5bc0e5a6fa7a30bfda61289",
   "zod": {
     "version": "4.6.7",
