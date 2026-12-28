@@ -1,17 +1,23 @@
 <script setup lang="ts">
 // U1 (named-agents A.4): the one way to add an agent — used by the settings list's 「追加」 and the first run.
 // Steps: kind → name (the kind's name filled in) → login → done. The row is made at 「保存」 of the name step.
+// #237: a registered Kuroco agent can be picked at the kind step too. Its flow is its own (kind → name → done): the auth gate of #143
+// comes first and the row is made last (`kurocoAgentAdd`), so a refusal leaves no row. The built-in kinds' flow above is not changed.
 import { fetchAgents, type CenterAgent } from "../api";
 import { fetchNoLoginKinds } from "../api/agent-options";
 import { kindModelsOf } from "../api/agent-model-logic";
 import { nextAgentColor } from "../composables/agentView";
+import { fetchKurocoCandidates, kurocoAgentAdd } from "../api/kuroco-agents";
+import { kurocoAuthLine, kurocoFreeName, type KurocoCandidate, type KurocoSavedAgent } from "../api/kuroco-agent-add";
+import { fetchKurocoAgentAuth } from "../api/kuroco-auth";
+import type { KurocoAuthView } from "../api/kuroco-auth-gate";
 import { agentErrorText, agentExecutableCheck, fetchKindModels, namedAgentCreate, type KindModels, type NamedAgent, type NamedAgentKind } from "../api/center";
 
 const open = defineModel<boolean>("open", { required: true });
 /** `paste`: the center takes a pasted credential (false: an older one). `canLogin`: it can log an agent in at all (a still older one cannot: saved, and closed). */
 const props = withDefaults(defineProps<{ existing: string[]; /** false: the center has no default-model choice (an older one): no model field, and the save goes without it. */ models?: boolean; paste?: boolean; canLogin?: boolean; /** The colours the rows use now (null: a center older than 0.1.112, no colour to choose). */ existingColors?: string[] | null }>(), { paste: true, canLogin: true, existingColors: null, models: true });
 /** `changed`: an agent was made, or logged in (the list reads again). */
-const emit = defineEmits<{ changed: [agent: NamedAgent] }>();
+const emit = defineEmits<{ changed: [agent: NamedAgent]; /** #237: a registered Kuroco agent was saved (it is not a named-agent row). */ kurocoChanged: [agent: KurocoSavedAgent] }>();
 
 type Step = "kind" | "name" | "login" | "done";
 const step = ref<Step>("kind");
@@ -37,6 +43,72 @@ const saving = ref(false);
 const error = ref<string | null>(null);
 const checkResult = ref<{ ok: boolean; text: string; warning?: string | null } | null>(null);
 const checking = ref(false);
+// ---- #237: a registered Kuroco agent ----
+/** The registered Kuroco agents to offer. Empty on a center that cannot tell them: the kind step is then as it was. */
+const kurocoList = ref<KurocoCandidate[]>([]);
+/** The picked Kuroco agent (null: a built-in kind is picked). */
+const kurocoPick = ref<KurocoCandidate | null>(null);
+/** The model key to save (undefined: the agent's default at launch). */
+const kurocoModel = ref<string | undefined>(undefined);
+/** The picked agent's auth state. undefined: being read. null: the read failed. */
+const kurocoAuth = ref<KurocoAuthView | null | undefined>(undefined);
+const kurocoLine = computed(() => (kurocoAuth.value ? kurocoAuthLine(kurocoAuth.value) : null));
+const kurocoCreated = ref<KurocoSavedAgent | null>(null);
+const kurocoModelItems = computed(() => (kurocoPick.value?.models ?? []).map((m) => ({ label: m.id === kurocoPick.value?.defaultModelId ? `${m.label}（既定）` : m.label, value: m.id })));
+/** The add is refused before it is tried: the state is being read, or says the agent cannot be added now. */
+const kurocoBlocked = computed(() => kurocoAuth.value === undefined || kurocoLine.value?.tone === "blocked");
+/** A failed read or an older center gives no candidates (the kind step stays as it was). */
+function loadKurocoCandidates() {
+  void fetchKurocoCandidates().then((l) => (kurocoList.value = l));
+}
+function pickKind(k: NamedAgentKind) {
+  kurocoPick.value = null;
+  if (kind.value === k) name.value = freeName(k);
+  kind.value = k;
+}
+function pickKuroco(c: KurocoCandidate) {
+  kurocoPick.value = c;
+  kurocoModel.value = c.defaultModelId ?? undefined;
+  name.value = kurocoFreeName(c.agentName, props.existing);
+  error.value = null;
+}
+async function readKurocoAuth() {
+  const c = kurocoPick.value;
+  if (!c) return;
+  kurocoAuth.value = undefined;
+  try {
+    const v = await fetchKurocoAgentAuth(c.agentName);
+    if (kurocoPick.value === c) kurocoAuth.value = v;
+  } catch {
+    if (kurocoPick.value === c) kurocoAuth.value = null;
+  }
+}
+function next() {
+  error.value = null;
+  step.value = "name";
+  if (kurocoPick.value) void readKurocoAuth();
+}
+async function saveKuroco() {
+  const c = kurocoPick.value;
+  if (!c || !trimmed.value || nameError.value || saving.value || kurocoBlocked.value) return;
+  saving.value = true;
+  error.value = null;
+  try {
+    const r = await kurocoAgentAdd({ name: trimmed.value, agentName: c.agentName, modelKey: kurocoModel.value ?? null });
+    if (r.ok) {
+      kurocoCreated.value = r.agent;
+      emit("kurocoChanged", r.agent);
+      step.value = "done";
+    } else {
+      error.value = r.text;
+      // the state may have changed on the way (the auth screen, an expiry): show it as it is now
+      void readKurocoAuth();
+    }
+  } finally {
+    saving.value = false;
+  }
+}
+
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^.*?OPERATION_FAILED:?\s*/, "");
 
 /** The kinds this screen knows how to install. The center's other kinds (`agents`, e.g. JAI) follow them. */
@@ -54,7 +126,7 @@ const missing = (k: string) => kindInfo(k)?.available === false;
 const picked = computed(() => KINDS.value.find((k) => k.value === kind.value) ?? KNOWN[0]!);
 const trimmed = computed(() => name.value.trim());
 const nameError = computed(() => (trimmed.value && !created.value && props.existing.includes(trimmed.value) ? "既に使われている名前" : null));
-const canNext = computed(() => !missing(kind.value) || !!checkResult.value?.ok);
+const canNext = computed(() => !!kurocoPick.value || !missing(kind.value) || !!checkResult.value?.ok);
 
 /** A name no row has: the kind's own, else `kind-2`, `kind-3`... (so the red 「既に使われている名前」 is not there at the start). */
 const freeName = (k: string) => {
@@ -69,7 +141,10 @@ onMounted(() => {
   noLoginRead = fetchNoLoginKinds().catch(() => []);
   void noLoginRead.then((l) => (noLogin.value = l));
   name.value = freeName(kind.value);
+  loadKurocoCandidates();
 });
+// #237: read at each opening too (the wizard stays mounted while closed, and the registered agents change in the plugin screen)
+watch(open, (v) => { if (v) loadKurocoCandidates(); });
 watch(kind, (k) => {
   modelId.value = null;
   name.value = freeName(k);
@@ -125,7 +200,7 @@ function onOpen(v: boolean) {
 }
 const close = () => onOpen(false);
 // short: on a 320px wide phone a longer title runs under the ×
-const steps = computed(() => (noLogin.value.includes(kind.value) ? 2 : 3));
+const steps = computed(() => (kurocoPick.value || noLogin.value.includes(kind.value) ? 2 : 3));
 const STEP_TEXT = computed<Record<Step, string | undefined>>(() => ({ kind: `1/${steps.value} 使うエージェントを選ぶ`, name: `2/${steps.value} 名前を決める`, login: "3/3 ログインする", done: undefined }));
 </script>
 
@@ -140,15 +215,29 @@ const STEP_TEXT = computed<Record<Step, string | undefined>>(() => ({ kind: `1/$
               :key="k.value"
               type="button"
               class="border-cork-border flex min-h-11 items-center gap-2 rounded border p-2 text-left text-sm"
-              :class="kind === k.value ? 'border-primary bg-cork-surface' : ''"
+              :class="!kurocoPick && kind === k.value ? 'border-primary bg-cork-surface' : ''"
               :data-testid="`wizard-kind-${k.value}`"
-              @click="kind = k.value"
+              @click="pickKind(k.value)"
             >
               <span class="font-medium">{{ k.label }}</span>
               <span v-if="missing(k.value)" class="text-cork-warning-text text-xs">実行 file が見つからない</span>
             </button>
           </div>
-          <div v-if="missing(kind)" class="flex flex-col gap-2" data-testid="wizard-missing">
+          <div v-if="kurocoList.length" class="flex flex-col gap-2" data-testid="wizard-kuroco-agents">
+            <p class="text-cork-muted text-xs">プラグインのエージェント（エージェントプラグイン管理で登録した物）</p>
+            <button
+              v-for="c in kurocoList"
+              :key="c.agentName"
+              type="button"
+              class="border-cork-border flex min-h-11 items-center gap-2 rounded border p-2 text-left text-sm"
+              :class="kurocoPick?.agentName === c.agentName ? 'border-primary bg-cork-surface' : ''"
+              :data-testid="`wizard-kuroco-${c.agentName}`"
+              @click="pickKuroco(c)"
+            >
+              <span class="font-medium break-all">{{ c.agentName }}</span>
+            </button>
+          </div>
+          <div v-if="!kurocoPick && missing(kind)" class="flex flex-col gap-2" data-testid="wizard-missing">
             <p class="text-cork-muted text-xs">実行 file が見つからない。{{ picked.install }}。入れた場所が分かる時は path を指定する</p>
             <div class="flex gap-2">
               <UInput v-model="path" class="min-w-0 flex-1 font-mono" placeholder="実行 file の path" data-testid="wizard-path" />
@@ -159,7 +248,25 @@ const STEP_TEXT = computed<Record<Step, string | undefined>>(() => ({ kind: `1/$
           </div>
           <div class="flex justify-end gap-2">
             <UButton variant="ghost" color="neutral" label="やめる" data-testid="wizard-cancel" @click="close" />
-            <UButton label="次へ" :disabled="!canNext" data-testid="wizard-next" @click="step = 'name'" />
+            <UButton label="次へ" :disabled="!canNext" data-testid="wizard-next" @click="next" />
+          </div>
+        </template>
+
+        <template v-else-if="step === 'name' && kurocoPick">
+          <p class="text-cork-muted text-xs break-all" data-testid="wizard-kuroco-picked">プラグインのエージェント: {{ kurocoPick.agentName }}</p>
+          <UFormField label="名前" :error="nameError ?? undefined">
+            <UInput v-model="name" class="w-full" data-testid="wizard-name" @keydown.enter="saveKuroco" />
+          </UFormField>
+          <UFormField v-if="kurocoModelItems.length" label="モデル" description="選んだモデルで session が始まる">
+            <USelect v-model="kurocoModel" :items="kurocoModelItems" class="w-full" data-testid="wizard-kuroco-model" />
+          </UFormField>
+          <p v-if="kurocoAuth === undefined" class="text-cork-muted text-xs" data-testid="wizard-kuroco-auth" data-tone="reading">認証の状態を確かめています</p>
+          <p v-else-if="kurocoLine" class="text-xs whitespace-pre-wrap" :class="kurocoLine.tone === 'ok' ? 'text-cork-muted' : kurocoLine.tone === 'needed' ? 'text-cork-warning-text' : 'text-cork-danger-text'" data-testid="wizard-kuroco-auth" :data-tone="kurocoLine.tone" :data-state="kurocoAuth?.state">{{ kurocoLine.text }}</p>
+          <p v-else class="text-cork-danger-text text-xs" data-testid="wizard-kuroco-auth" data-tone="failed">認証の状態を確かめられません。追加の時にもう一度確かめます</p>
+          <p v-if="error" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="wizard-error">{{ error }}</p>
+          <div class="flex justify-end gap-2">
+            <UButton variant="ghost" color="neutral" label="戻る" :disabled="saving" @click="step = 'kind'" />
+            <UButton label="追加" :loading="saving" :disabled="!trimmed || !!nameError || saving || kurocoBlocked" data-testid="wizard-save" @click="saveKuroco" />
           </div>
         </template>
 
@@ -186,6 +293,13 @@ const STEP_TEXT = computed<Record<Step, string | undefined>>(() => ({ kind: `1/$
           <p class="text-cork-muted text-xs">ここで閉じても「{{ created.name }}」は残る。ログインはいつでも出来る（center の設定 → エージェント）</p>
           <div class="flex justify-end">
             <UButton variant="ghost" color="neutral" label="閉じる" data-testid="wizard-close-login" @click="close" />
+          </div>
+        </template>
+
+        <template v-else-if="kurocoCreated">
+          <p class="text-sm" data-testid="wizard-done">「{{ kurocoCreated.name }}」を追加できた</p>
+          <div class="flex justify-end">
+            <UButton label="閉じる" data-testid="wizard-close" @click="close" />
           </div>
         </template>
 

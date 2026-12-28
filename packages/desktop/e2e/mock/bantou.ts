@@ -238,6 +238,16 @@ export class MockBantou {
   /** The kind of the key this desktop calls the center with: an `mcp` key cannot resolve (the center answers FORBIDDEN). */
   approvalKeyKind: "desktop" | "mcp" = "desktop";
   /** The agent plugin catalog (`agentPluginCatalog` and its 4 mutations; writes need a desktop key). */
+  /**
+   * #237: the agents registered at Kuroco (`agentPluginCatalog.registeredAgents`). null: a center that cannot tell them
+   * (the query is refused, like an older center), so the add-agent screen offers none.
+   */
+  kurocoRegistered: { agentName: string; models: { id: string; label: string }[]; defaultModelId: string | null }[] | null = null;
+  /** #143: the auth state of a registered agent by name (`kurocoAgentAuth`). A name that is not here: UNKNOWN_AGENT. */
+  kurocoAuthStates: Record<string, string> = {};
+  /** #238: the saved Kuroco agents, and the save calls in order. */
+  kurocoAgents: { id: string; name: string; agentName: string; modelKey: string | null; createdAt: string }[] = [];
+  kurocoCreateCalls: Record<string, unknown>[] = [];
   /** The per-server sync status (#84; `agentPluginCatalogSync`). */
   agentPluginSync: Record<string, unknown>[] = [
     { server: "srv-a", applied: { catalogId: "c", revision: 1 }, matchesMaster: true, notified: null, plugins: [{ pluginId: "codex", pluginVersion: "1.2.0", state: "ready", reason: null }] },
@@ -1253,6 +1263,39 @@ export class MockBantou {
         this.feedSubs("ApprovalsChanged", { approvalsChanged: { reason: e.status, approval: structuredClone(e) } });
         return { [op === "ResolveApproval" ? "resolveApproval" : op === "RejectApproval" ? "rejectApproval" : "revokeApproval"]: structuredClone(e) };
       }
+      case "AgentPluginRegisteredAgents": {
+        if (this.kurocoRegistered === null) throw new MockGqlError('Cannot query field "registeredAgents" on type "AgentPluginCatalog".', "GRAPHQL_VALIDATION_FAILED");
+        return { agentPluginCatalog: { registeredAgents: structuredClone(this.kurocoRegistered) } };
+      }
+      case "KurocoAgentAuth": {
+        const agentName = v.agentName as string;
+        const state = this.kurocoAuthStates[agentName] ?? "UNKNOWN_AGENT";
+        const declared = !["UNKNOWN_AGENT", "UNSUPPORTED", "NOT_REQUIRED"].includes(state);
+        return {
+          kurocoAgentAuth: {
+            agentName, state, methods: declared ? [{ type: "OAUTH", id: "browser", label: "ブラウザでログイン" }] : [], method: null, expiresAt: null, detail: null,
+            confirmable: state === "NOT_REQUIRED" || state === "AUTHENTICATED", needsAuth: ["UNCONFIGURED", "EXPIRED", "INVALID"].includes(state),
+          },
+        };
+      }
+      case "KurocoAgents":
+        return { kurocoAgents: structuredClone(this.kurocoAgents) };
+      case "CreateKurocoAgent": {
+        this.kurocoCreateCalls.push(structuredClone(v));
+        const agentName = v.agentName as string;
+        // the center's own auth gate (#238): only an agent that needs no auth, or is authenticated, is saved
+        const state = this.kurocoAuthStates[agentName] ?? "UNKNOWN_AGENT";
+        if (state !== "NOT_REQUIRED" && state !== "AUTHENTICATED") throw new MockGqlError(`${agentName}: 認証が済んでいない`, "OPERATION_FAILED", { reason: "KUROCO_AUTH_REQUIRED" });
+        if (this.kurocoAgents.some((a) => a.name === name)) throw new MockGqlError(`名前「${name}」は使われている`, "OPERATION_FAILED");
+        const a = { id: `k-${this.kurocoAgents.length + 1}`, name, agentName, modelKey: (v.modelKey as string | null | undefined) ?? null, createdAt: "2026-12-28T12:00:00.000Z" };
+        this.kurocoAgents.push(a);
+        return { createKurocoAgent: structuredClone(a) };
+      }
+      case "RemoveKurocoAgent": {
+        const n = this.kurocoAgents.length;
+        this.kurocoAgents = this.kurocoAgents.filter((a) => a.id !== v.id);
+        return { removeKurocoAgent: this.kurocoAgents.length < n };
+      }
       default:
         throw new Error(`unknown GraphQL operation: ${op}`);
     }
@@ -1472,7 +1515,8 @@ export class MockBantou {
             if (!this.agents112 && this.namedAgents && (/\bisNewSessionDefault\b/.test(query) || op === "SetDefaultAgent" || (/\bcolor\b/.test(query) && /NamedAgent|CheckAgentLogin/.test(op)))) {
               throw new MockGqlError('Cannot query field "color" on type "NamedAgent".', "GRAPHQL_VALIDATION_FAILED");
             }
-            if (!this.agentsModel && op !== "RemoteAgentServers" && (/\bdefaultModelId\b|\bdefaultModelUsable\b/.test(query) || op === "AgentModels")) {
+            // `defaultModelId` of a registered Kuroco agent (#237) is another type's field: not the named agents' one that an older center lacks
+            if (!this.agentsModel && op !== "RemoteAgentServers" && op !== "AgentPluginRegisteredAgents" && (/\bdefaultModelId\b|\bdefaultModelUsable\b/.test(query) || op === "AgentModels")) {
               throw new MockGqlError('Cannot query field "defaultModelId" on type "NamedAgent".', "GRAPHQL_VALIDATION_FAILED");
             }
             if (!this.agentsV2 && this.namedAgents && /\bloginStatus\b/.test(query) && op !== "SubmitAgentCredential") {
