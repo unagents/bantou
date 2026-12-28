@@ -1634,7 +1634,7 @@ Resume notes for the session developing bantou (compact / session switch).
   3. 統合後の親の上へ `wt2` の `380542bc`・`b11519ac`・`324d01e4` を載せ直し、center の `tsc --noEmit` と update 系の test を流してから、#204 の枝へ push する。
   4. 未追跡の `packages/center/src/update-verify.ts` は、載せ直しで同名 file が入る時に衝突するので、中身が blob `72202a6d` と一致する事を確かめてから扱いを決める。
 
-### 追記 13: PR 217・216 を親へ merge、#204 の先行 patch を正式な子の枝へ載せ替え（2026-12-28、追記 12 の後。この節が #204 の最新）
+### 追記 13: PR 217・216 を親へ merge、#204 の先行 patch を正式な子の枝へ載せ替え（2026-12-28、追記 12 の後。追記 14 より古い状態）
 
 - 対象: 枝 `feat/center-update-linux-204`（PR #218、draft）。作業は scratch の worktree `.scratch/bpc-204-compose/wt3`（detached）で行った。worktree `wt-204` と `wt2` には触れていない。
 - 実施内容:
@@ -1665,3 +1665,41 @@ Resume notes for the session developing bantou (compact / session switch).
   2. PR 215 は、review の所在と対象 head が確認できた時だけ、`gh pr view 215` で head が `cb801404` のままである事を確かめて merge commit 方式で親へ merge する。merge したら #204 の枝へ親を merge し直す。
   3. worktree `wt-204` は local が `eb8b4d8b` のままで、未追跡の `packages/center/src/update-verify.ts` が残っている。remote の `0b67e4c2` には同名 file が在るので、そのまま pull すると止まる。中身が枝の同名 file と一致する事を確かめてから、未追跡の方を退避して pull する。
   4. Issue #204 の終了条件を読み直し、残りを追記 10 の「未実施・未検証（残り）」と突き合わせる。
+
+### 追記 14: PR 215 を親へ merge、issue #201 を close、#204 へ親 `74a53cfa` を取り込み（2026-12-28、追記 13 の後。この節が #204 の最新）
+
+- 対象: 枝 `feat/center-update-linux-204`（PR #218、draft）。作業は scratch の worktree `.scratch/bpc-204-compose/wt3`（detached）で行った。worktree `wt-204` には触れていない。
+- 実施内容:
+  - PR 215（#201、head `cb801404`）を merge commit 方式で親 `feat/update-center-server-200` へ merge した（merge commit `74a53cfa`、mergedAt 2026-12-28T09:39:12Z）。JAI280-TS の再 review comment 8145968023（head `cb801404`、合格、必須指摘なし）を確認した後に行った。
+  - issue #201 を手で close した（closedAt 2026-12-28T09:39:39Z、COMPLETED）。
+  - `wt3` で #204 の枝の先頭 `5736c786` へ親 `74a53cfa` を merge した（`merge_rc=0`、merge commit `5b137c70`）。親から入ったのは `packages/server` の `bin/adopted.mjs`・`test/server/utils/bantou/adopted.test.ts` など 10 file。
+  - `5b137c70` を #204 の枝へ強制なしで push した（`5736c786..5b137c70`、fast-forward）。
+  - sam-http へ PR 215 の merge、issue #201 の close、PR 218 の review 受領を agent-messenger で報告した（push の前の時点の報告）。
+- 確認できた事実（2026-12-28、`gh` と `git ls-remote` の読み戻し）:
+  - PR 215 は MERGED。issue #201 は CLOSED。
+  - push の後、#204 の枝の remote 先頭と PR 218 の head はともに `5b137c70`。PR 218 は OPEN、draft、`MERGEABLE`／`CLEAN`。
+  - PR 218 の独立 review を akk（akkx5skm）から受けた（comment 8146054629、対象 head `5736c786`、差分 `4cb38d51...5736c786`）。判定は「必須の指摘なし、任意の提案 2 点」。Issue #204 の終了条件の達成は判定していないとの事。`5b137c70` は review の対象でない。
+    - 任意 1: `update-fetch.ts:69` は `redirect: "follow"`。redirect 後の取得先は確かめていない。意図を comment か契約に書く提案。
+    - 任意 2: `update-linux.ts:179` は session 名のカンマを空白に置き換えるので、`status.json` の `workingSessions` が元の名前と一致しない場合がある。
+  - akk の環境では `tsc --noEmit` が `error TS` 8 行だった（`../agent-bridge` の `@kuroco/*` の解決と `src/plugin-catalog-distribution.ts`）。BP-C の `wt3` では下の通り 0 行で、差の原因は確かめていない。
+- 変更ファイル: この追記の commit では `docs/handoff.md` だけ（`5b137c70` の上に載る）。
+- 検証の結果（`wt3`、`5b137c70`、macOS）:
+  - `packages/center` の `npm run typecheck` は exit 0、`error TS` 0 行。
+  - `node --test linux/test/update-center-linux.test.mjs` は 7 件 pass。`scripts/test.mjs` は `test/*.test.ts` だけを拾うので、この file は `npm test` では流れない。
+  - `packages/server` の `test/server/utils/bantou/adopted.test.ts` は 14 件 pass。`packages/server/node_modules` が無く `--import tsx` は `ERR_MODULE_NOT_FOUND` になったので、`packages/center/node_modules/tsx/dist/loader.mjs` を指定して流した。
+  - `packages/center` の `npm test` は exit 1。node の組は 4143 件中 fail 7 で、7 件とも取り込み前の `5736c786` でも fail していた（今回だけの fail は 0 件）。bun の組は前後とも 11 pass / 4 fail / 3 errors。
+- 未実施・未検証:
+  - bun の組の fail と errors は、名前を前後で比べられたのが 1 件だけ。残りが同じものかは確かめていない。
+  - `npm test` の fail（node 7 件、bun 4 fail / 3 errors）の原因は調べていない。
+  - akk の任意の提案 2 点には対応していない。
+  - `packages/server` の test 全体、desktop 側の test は `5b137c70` で流していない。実 Linux・実 Go supervisord・実 release での動作は確かめていない。
+  - Linux 結合試験の計画の下書きは `.scratch/bpc-204-compose/linux-integration-plan.md`（未 commit）。実物では 1 項目も実施していない。
+  - issue #202・#203 の状態は追記 13 の後に読み直していない。
+  - 追記 10・追記 11 の「未実施・未検証」の項目すべて。Issue #204 の終了条件は未達。PR 218 は draft のまま。
+- 阻害要因: 無し（この追記の時点で sam-http からの未読は無い）。
+- 再開の手順:
+  1. `check_messages` で sam-http の返信を読む。
+  2. `git ls-remote origin refs/heads/feat/center-update-linux-204` と `gh pr view 218` で、枝の先頭がこの追記の commit である事を確かめる。
+  3. worktree `wt-204` は local が `eb8b4d8b` のままで、未追跡の file が 1 つ残っている（追記 13 の手順 3 を参照）。中身が枝の同名 file と一致する事を確かめてから、未追跡の方を退避して pull する。
+  4. `npm test` の bun の組の fail と errors の名前を `.scratch/bpc-204-compose/wt3-full.log` と `wt3-full-5b137c70.log` で比べる。
+  5. Issue #204 の終了条件を読み直し、残りを追記 10 の「未実施・未検証（残り）」と突き合わせる。akk の任意 2 点を採るかを決める。
