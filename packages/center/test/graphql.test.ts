@@ -27,6 +27,8 @@ const QUERY_FIELDS = [
   "sessionRequest", "sessionRequestArtifact", "tempChat",
   // プロジェクトのリポジトリの接続（#226）
   "repoConnections", "repoConnectionRepos",
+  // GitHub の接続の流れ（#225）
+  "githubConnectStatus", "githubInstallations",
 ];
 const MUTATION_FIELDS = [
   "createSession", "updateSession", "sleepSession", "wakeSession", "stopSession", "updateSessionSettings", "updateCenterSettings", "startSessionLogin", "submitSessionLoginCode", "submitAgentCredential",
@@ -34,6 +36,8 @@ const MUTATION_FIELDS = [
   "deleteSessionRequest",
   // プロジェクトのリポジトリの接続（#226）
   "connectGitea", "disconnectRepoConnection",
+  // GitHub の接続の流れ（#225）
+  "startGithubConnect", "completeGithubConnect", "cancelGithubConnect", "addGithubInstallations",
   "addAgentPlugin", "setAgentPluginEnabled", "removeAgentPlugin", "setAgentPluginExecution",
   // 会話の表示（C1）
   "sendMessage", "interrupt", "answerAsk", "setPermissionMode", "openTempChat", "closeTempChat",

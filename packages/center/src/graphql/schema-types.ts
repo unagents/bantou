@@ -788,10 +788,10 @@ export const typeDefs = /* GraphQL */ `
     id: String!
     """ github / gitea """
     kind: String!
-    """ 画面に出す名前（Gitea は 利用者@host） """
+    """ 画面に出す名前（Gitea は 利用者@host。GitHub は org の login） """
     label: String!
     baseUrl: String!
-    """ リポジトリを作れる owner（Gitea は利用者と、作れる org） """
+    """ リポジトリを作れる owner（Gitea は利用者と、作れる org。GitHub は接続の org だけ） """
     owners: [String!]!
     """ ok / needs-reauth（接続し直しが要る） """
     state: String!
@@ -811,12 +811,51 @@ export const typeDefs = /* GraphQL */ `
     remainingToken: String
     message: String
   }
-  """ 接続を外した結果。remoteToken: deleted = 接続の先の token も消した / remains = 消せず残った（tokenName の物。message に消し方） / none = 消す token が無い """
+  """ 接続を外した結果。remoteToken: deleted = 接続の先の token も消した / remains = 消せず残った（tokenName の物。message に消し方） / none = 消す token が無い。GitHub は接続の先の承認を消せない: remains = center の token は消した（GitHub の側の承認は残る。message に取り消し方。tokenName は無い）/ none = 同じ GitHub の利用者の接続が他に在り、token は center に残した """
   type RepoDisconnectResult {
     id: String!
     removed: Boolean!
     remoteToken: String!
     tokenName: String
     message: String
+  }
+  """ GitHub App の installation の候補 1 件（GitHub の接続の追加で選ぶ物） """
+  type GithubInstallation {
+    """ installation の id（数字の文字列） """
+    installationId: String!
+    """ org（または利用者）の login """
+    login: String!
+    """ 接続として受けられるか（org で、全リポジトリが対象で、止められていない） """
+    acceptable: Boolean!
+    """ 受けられない理由（個人の account・「選んだリポジトリだけ」の install・止められた install） """
+    reason: String
+    """ 既にこの org の接続が在る時、その接続の id（選ぶと、id を保って更新する） """
+    connection: String
+  }
+  """ GitHub の接続の流れ（device flow）の今の状態。秘密の値（token・device code）は含めない。流れは center の memory の中だけに在り、center を再起動すると消える """
+  type GithubConnectFlow {
+    flowId: String!
+    """ waiting = 利用者がまだコードを入れていない / authorized = 承認された（installations から選べる）/ expired = コードの期限切れ / denied = 利用者が断った / failed = 失敗（message に理由） """
+    state: String!
+    """ 利用者が verificationUri で入れるコード（waiting の間だけ。短い間だけ効く認証の値なので、log・エージェントの会話に残さない） """
+    userCode: String
+    """ 利用者が自分のブラウザ（center と別の機械でよい）で開く URL（waiting の間だけ） """
+    verificationUri: String
+    """ epoch ms。waiting = コードの期限 / authorized = 流れを捨てる時刻 / 他 = 状態を残す期限 """
+    expiresAt: Float!
+    """ org へ GitHub App を入れる画面の URL（入れた後、状態を読み直すと installations に出る） """
+    installUrl: String!
+    """ 承認した GitHub の利用者の login（authorized の時） """
+    login: String
+    """ installation の候補（authorized の時だけ。読むたびに GitHub から取り直す） """
+    installations: [GithubInstallation!]
+    """ expired・denied・failed の理由 """
+    message: String
+  }
+  """ 既に在る GitHub の接続と同じ利用者で見える installation の候補 """
+  type GithubInstallations {
+    """ 承認した GitHub の利用者の login """
+    login: String!
+    installations: [GithubInstallation!]!
   }
 `;

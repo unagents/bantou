@@ -112,6 +112,11 @@ export const configSchema = z
     brokerUrl: z.string().url().optional(),
     /** 0.1.102 から効かない（読み捨て。古い設定 file のため key だけ残す）。全 session は会話の表示。false の時は起動の log に警告。 */
     conversationView: z.boolean().default(true),
+    /**
+     * GitHub の接続（#225）に使う GitHub App。client id と slug（app の URL `https://github.com/apps/<slug>` の末尾）。秘密の値ではない（client secret・秘密鍵は持たない）。
+     * 無ければ GitHub の接続の追加は断る（他は動く）。接続を足す・使う時に読み直す（center の再起動は要らない）。
+     */
+    github: z.object({ clientId: z.string().min(1), appSlug: z.string().regex(/^[A-Za-z0-9-]+$/, "英数字と - のみ") }).optional(),
   })
   .superRefine((cfg, ctx) => {
     for (const key of ["projects", "servers"] as const) {
@@ -152,6 +157,8 @@ export interface Config {
   brokerUrl?: string;
   /** 会話の表示（stream-json の supervisor）で claude の新しい session を起こすか（既定 true。false で端末の道）。 */
   conversationView: boolean;
+  /** GitHub の接続に使う GitHub App（未設定なら undefined。GitHub の接続の追加は断る）。 */
+  github?: { clientId: string; appSlug: string };
 }
 
 /** zod の検証結果から Config を作る（logDir の既定は config と同じ場所の center-logs）。 */
