@@ -192,7 +192,8 @@ sha_of() {
 # 監督への操作は unix socket の ctl だけ（#203 の config。TCP の管理 port は無い）。
 ctl() { "$SUPERVISORD" ctl -c "$CONF" "$@"; }
 # program_state: ctl status の 2 列目（Running・Stopped・Exited・Fatal など）。監督に届かなければ空。
-program_state() { ctl status "$PROGRAM" 2>/dev/null | awk -v p="$PROGRAM" '$1==p{print $2; exit}'; }
+# Go 版 supervisord 0.7.7 の実物は名前を <group>:<program>（center:center）と出し、行に色の制御文字を付ける。両方を読む。
+program_state() { ctl status "$PROGRAM" 2>/dev/null | awk -v p="$PROGRAM" '{gsub(/\033\[[0-9;]*m/,"")} $1==p || $1==(p ":" p){print $2; exit}'; }
 is_running() {
   case "$(program_state)" in Running | RUNNING) return 0 ;; esac
   return 1
