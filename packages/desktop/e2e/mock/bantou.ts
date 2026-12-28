@@ -317,6 +317,14 @@ export class MockBantou {
   createRepoError: { message: string; repoCode: string } | null = null;
   /** #229: each session's `repository` (absent: null, a session before the repositories). */
   sessionRepositories: Record<string, unknown> = {};
+  /** #229: each session's `repositoryMigration` by name; null (the default) = a center without the field (the read is rejected). */
+  repoMigrations: Record<string, { state: string; reason: string | null }> | null = null;
+  /** #229: `publishSessionRepository` is refused with this (the center's refusal); null = it publishes. */
+  publishError: { message: string; repoCode: string } | null = null;
+  /** #229: while true, `publishSessionRepository` does not answer (the push is going on). */
+  publishHold = false;
+  /** #229: what each `publishSessionRepository` carried. */
+  publishCalls: Record<string, unknown>[] = [];
   /** #229: `connectGitea` is refused with this; null = it connects. */
   giteaConnectError: { message: string; repoCode: string } | null = null;
   /** #229: `connectGitea` answers with this (the old token could not be removed on the Gitea side). */
@@ -961,7 +969,7 @@ export class MockBantou {
       }
       case "GithubInstallations":
         if (this.githubInstallationsError) return refuse(this.githubInstallationsError);
-        return { githubInstallations: { login: "alice", installations: structuredClone(this.githubCandidates) } };
+        return { githubInstallations: { login: "alice", installUrl: "https://github.com/apps/bantou-e2e/installations/new", installations: structuredClone(this.githubCandidates) } };
       case "AddGithubInstallations":
         if (this.githubInstallationsError) return refuse(this.githubInstallationsError);
         this.githubCompleted.push({ connection: v.connection, installationIds: v.installationIds });
@@ -1222,6 +1230,18 @@ export class MockBantou {
       case "GithubInstallations":
       case "AddGithubInstallations":
         return this.repoOp(op, v);
+      case "SessionMigrations":
+        if (!this.repoMigrations) throw new MockGqlError('Cannot query field "repositoryMigration" on type "Session".', "GRAPHQL_VALIDATION_FAILED");
+        return { sessions: { sessions: Object.entries(this.repoMigrations).map(([name, repositoryMigration]) => ({ name, repositoryMigration: structuredClone(repositoryMigration) })) } };
+      case "PublishSessionRepository": {
+        if (!this.repoConnections) throw new MockGqlError('Cannot query field "publishSessionRepository" on type "Mutation".', "GRAPHQL_VALIDATION_FAILED");
+        this.publishCalls.push(structuredClone(v));
+        while (this.publishHold) await new Promise((r) => setTimeout(r, 20));
+        if (this.publishError) throw new MockGqlError(this.publishError.message, "OPERATION_FAILED", { repoCode: this.publishError.repoCode });
+        const kind = (this.repoConnections.find((c) => c.id === v.connection)?.kind as string | undefined) ?? "gitea";
+        this.sessionRepositories[v.name as string] = { layout: 1, ref: { kind, connection: v.connection, owner: v.owner, name: v.repoName } };
+        return { publishSessionRepository: { name: v.name, repository: structuredClone(this.sessionRepositories[v.name as string]) } };
+      }
       case "SessionRepository":
         if (!this.repoConnections) throw new MockGqlError('Cannot query field "repository" on type "Session".', "GRAPHQL_VALIDATION_FAILED");
         return { session: { name: v.name, repository: this.sessionRepositories[v.name as string] ?? null } };

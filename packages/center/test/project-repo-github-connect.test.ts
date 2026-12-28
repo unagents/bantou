@@ -498,6 +498,7 @@ test("1 人の利用者の 2 つの org: token は account に 1 組だけ。更
   w.installations.alice.push(inst(13, "gamma"), inst(24, "picky", { selection: "selected" }));
   const cands = await svc2.github.installations(acme.id);
   assert.equal(cands.login, "alice");
+  assert.equal(cands.installUrl, "https://github.com/apps/bantou-test/installations/new");
   assert.deepEqual(cands.installations.map((i) => [i.login, i.acceptable, i.connection]), [["acme", true, acme.id], ["beta", true, beta.id], ["gamma", true, undefined], ["picky", false, undefined]]);
   await rejectsWith(svc2.github.addInstallations(acme.id, [24]), "forbidden");
   const [gamma] = await svc2.github.addInstallations(acme.id, [13]);
@@ -734,8 +735,8 @@ test("GraphQL: startGithubConnect・githubConnectStatus・completeGithubConnect�
 
   // 既に在る接続から org を足す
   w.installations.alice.push(inst(12, "beta"));
-  const cands = (await exec("query($c: String!) { githubInstallations(connection: $c) { login installations { installationId login acceptable connection } } }", { c: id })).data!.githubInstallations;
-  assert.deepEqual(cands, { login: "alice", installations: [{ installationId: "11", login: "acme", acceptable: true, connection: id }, { installationId: "21", login: "picky", acceptable: false, connection: null }, { installationId: "12", login: "beta", acceptable: true, connection: null }] });
+  const cands = (await exec("query($c: String!) { githubInstallations(connection: $c) { login installUrl installations { installationId login acceptable connection } } }", { c: id })).data!.githubInstallations;
+  assert.deepEqual(cands, { login: "alice", installUrl: "https://github.com/apps/bantou-test/installations/new", installations: [{ installationId: "11", login: "acme", acceptable: true, connection: id }, { installationId: "21", login: "picky", acceptable: false, connection: null }, { installationId: "12", login: "beta", acceptable: true, connection: null }] });
   const added = (await exec("mutation($c: String!, $i: [String!]!) { addGithubInstallations(connection: $c, installationIds: $i) { id label state } }", { c: id, i: ["12"] })).data!.addGithubInstallations;
   assert.deepEqual(added, [{ id: added[0].id, label: "beta", state: "ok" }]);
   assert.equal((await exec("query($c: String!) { githubInstallations(connection: $c) { login } }", { c: "github-none" })).errors?.[0].extensions?.repoCode, "no_connection");

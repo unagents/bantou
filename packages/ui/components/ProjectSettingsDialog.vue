@@ -2,7 +2,8 @@
 import { getSessionSettings, sessionPathHints, sessionRestart, updateSession, updateSessionSettings } from "../api";
 import type { Session } from "../types";
 import { repoConnectionList, sessionRepository } from "../api/repo";
-import { repositoryLines, type ProjectRepository, type RepoConnection } from "../api/repo-util";
+import { migrationNote, repositoryLines, type ProjectRepository, type RepoConnection } from "../api/repo-util";
+import { useRepoMigrations } from "../composables/repoMigrations";
 import { agentName, agentOf, agentUnusable } from "../composables/agentView";
 import { draftError, draftOf, emptyDraft, toUpdate, type SettingsDraft } from "../composables/sessionInstructions";
 
@@ -26,14 +27,31 @@ const canPick = ref(false);
 const nameInput = ref("");
 const pathInput = ref("");
 const moveDir = ref(true);
-// The project's repository (project-repository.md 3.2・14.2): shown, not changed here. null: a session before it, or a center that
+// The project's repository (project-repository.md 3.2・14.2): shown; the one change here is 付け替え (a local git goes to a new remote one). null: a session before it, or a center that
 // does not tell (the folder field stays as it was). With one, the path is the project's (the session starts in `<path>/repo`).
 const repository = ref<ProjectRepository | null>(null);
 const repoConnections = ref<RepoConnection[] | null>(null);
 const repoLines = computed(() => (repository.value ? repositoryLines(repository.value, repoConnections.value) : null));
+/** What the 付け替え did (said under the repository's lines, which show the new one then). */
+const published = ref<string | null>(null);
+async function onPublished(r: ProjectRepository | null, text: string) {
+  const name = props.name;
+  published.value = text;
+  emit("updated");
+  // the answer's repository is shown as it is (reading again would take the lines away for a moment); without one it is read
+  if (!r) return void readRepository(name);
+  repository.value = r;
+  const l = await repoConnectionList().catch(() => null);
+  if (name === props.name && open.value) repoConnections.value = l;
+}
+// A session before the repositories, on its way to the new layout (project-repository.md 5): it has no repository yet, so the note
+// goes with the folder field. Read apart from the session list (a center without the field shows nothing).
+const migrations = useRepoMigrations();
+const migration = computed(() => (repository.value ? null : migrationNote(migrations.rows.value[props.name])));
 async function readRepository(name: string) {
   repository.value = null;
   repoConnections.value = null;
+  published.value = null;
   const r = await sessionRepository(name).catch(() => null);
   if (name !== props.name || !open.value) return;
   repository.value = r;
@@ -53,6 +71,7 @@ watch(
     pathInput.value = props.path ?? "";
     moveDir.value = true;
     void readRepository(props.name);
+    void migrations.reload();
     sessionPathHints().then((h) => (canPick.value = h.canPick)).catch(() => (canPick.value = false));
     try {
       saved.value = draftOf(await getSessionSettings(props.name));
@@ -160,7 +179,9 @@ async function saveAndRestart() {
               <span v-if="repoLines.repo" class="font-mono">{{ repoLines.repo }}</span>
             </span>
           </div>
-          <p class="text-cork-muted text-xs">ここでは変えられない。session はこのパスの下の repo/ で動く</p>
+          <p class="text-cork-muted text-xs">{{ repository.ref.kind === "local" ? "session はこのパスの下の repo/ で動く" : "ここでは変えられない。session はこのパスの下の repo/ で動く" }}</p>
+          <p v-if="published" class="text-xs break-all" data-testid="settings-publish-done">{{ published }}</p>
+          <RepoPublishSection v-if="repository.ref.kind === 'local'" :key="`publish-${name}`" :name="name" @published="onPublished" />
         </div>
         <UFormField
           v-else
@@ -173,6 +194,10 @@ async function saveAndRestart() {
         >
           <PathField v-model="pathInput" :can-pick="canPick" placeholder="（center が返していない）" testid="settings-path" @error="actionError = $event" />
         </UFormField>
+        <div v-if="migration" class="flex min-w-0 flex-col gap-0.5 text-xs" role="status" data-testid="settings-migration" :data-state="migration.warn ? 'blocked' : 'prepared'">
+          <p class="break-words whitespace-pre-wrap" :class="migration.warn ? 'text-cork-warning-text' : 'text-cork-muted'">{{ migration.text }}</p>
+          <p v-if="migration.sub" class="text-cork-muted">{{ migration.sub }}</p>
+        </div>
         <p v-if="pathChanged" class="text-cork-muted text-xs" data-testid="settings-path-note">
           フォルダを変えると以前の会話は引き継がれず新しい会話で始まる（移動チェックの有無に関わらず。claude の --continue が効かない）。名前だけの変更なら会話は続く
         </p>

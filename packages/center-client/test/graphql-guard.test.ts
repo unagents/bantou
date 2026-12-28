@@ -116,6 +116,8 @@ test("refusal: the repository connections pass (connectGitea like submitAgentCre
   assert.equal(graphqlRefusal(body('mutation { completeGithubConnect(flowId: "f", installationIds: ["1"]) { id } }')), undefined);
   assert.equal(graphqlRefusal(body('mutation { cancelGithubConnect(flowId: "f") }')), undefined);
   assert.equal(graphqlRefusal(body('mutation { addGithubInstallations(connection: "c1", installationIds: ["1"]) { id } }')), undefined);
+  assert.equal(graphqlRefusal(body('mutation { publishSessionRepository(name: "s", connection: "c1", owner: "o", repoName: "s", private: true) { name repository { layout } } }')), undefined);
+  assert.equal(graphqlRefusal(body("mutation M($n: String!, $c: String!, $o: String!, $r: String!, $p: Boolean) { publishSessionRepository(name: $n, connection: $c, owner: $o, repoName: $r, private: $p) { name } }", { n: "s", c: "c1", o: "o", r: "s", p: true })), undefined);
   // the reads are queries: they pass as every query does
   assert.equal(graphqlRefusal(body('query { repoConnections { id kind label } repoConnectionRepos(connection: "c1") { owner name } githubConnectStatus(flowId: "f") { state } githubInstallations(connection: "c1") { login } }')), undefined);
   // createSession with the repository choice passes (no center-only key is in it)

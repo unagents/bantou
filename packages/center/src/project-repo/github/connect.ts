@@ -88,8 +88,8 @@ export interface Github {
   completeConnect(flowId: string, installationIds: number[]): Promise<RepoConnectionInfo[]>;
   /** 流れを捨てる（在れば true）。 */
   cancelConnect(flowId: string): boolean;
-  /** 既に在る接続と同じ GitHub の利用者で見える installation の候補（新しい device code は要らない）。 */
-  installations(connectionId: string): Promise<{ login: string; installations: GithubInstallationView[] }>;
+  /** 既に在る接続と同じ GitHub の利用者で見える installation の候補（新しい device code は要らない）。installUrl = org へ GitHub App を入れる画面の URL。 */
+  installations(connectionId: string): Promise<{ login: string; installUrl: string; installations: GithubInstallationView[] }>;
   /** 既に在る接続と同じ GitHub の利用者で、org を足す。 */
   addInstallations(connectionId: string, installationIds: number[]): Promise<RepoConnectionInfo[]>;
   /** 接続を外す。同じ利用者の接続が他に無ければ、center の token も消す。 */
@@ -536,7 +536,7 @@ export function createGithub(deps: GithubDeps): Github {
     async installations(connectionId) {
       const { rt, accountId, login } = accountOfConnection(connectionId);
       const list = await withAccountToken(rt, accountId, (token) => listGithubInstallations(rt.opts, token));
-      return { login, installations: list.map((c) => viewOf(rt, c)) };
+      return { login, installUrl: githubInstallUrl(rt.opts), installations: list.map((c) => viewOf(rt, c)) };
     },
 
     async addInstallations(connectionId, installationIds) {
