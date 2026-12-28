@@ -50,14 +50,14 @@
 
 - 親・子のどちらも latest を自動で採らない。
 - 初回に ready になった版を固定する。
-- 採用の記録は既存の状態 HOME の中に置く。
+- 採用の記録は既存の状態 HOME の中に置く。`adopted.json` は既存の config／状態 HOME の直下（`server.lock` などと同じ directory）でよい。分けるのは実行コードと workspace で、状態のために新しい directory は強制しない（2026-12-28 07:33Z の指示）。
 - 壊れた記録は明示のエラーにする。
 - unit ごとの更新はしない。
 
 ## 5. 着手の順序と write-set
 
 - #201 と #203 は着手できる。#202 と #204 はこの契約の確定後に着手する。
-- #201: `packages/server/bin/supervisor.mjs`、`bin/bantou.mjs`、`server/utils/bantou/update.ts`、`test/server/utils/bantou/update.test.ts`、`scripts/install-service.sh`、`scripts/service/bantou-server.service.in`、`com.unagents.bantou.plist.in`、`docs/ops/server-install.md`。
+- #201: `packages/server/bin/supervisor.mjs`、`bin/bantou.mjs`、`server/utils/bantou/update.ts`、`test/server/utils/bantou/update.test.ts`、`scripts/install-service.sh`、`scripts/service/bantou-server.service.in`、`com.unagents.bantou.plist.in`、`docs/ops/server-install.md`。2026-12-28 07:33Z の Sam の承認で追加: `packages/server/bin/adopted.mjs`（新規）、`bin/adopted.d.mts`（新規）、`bin/launcher.mjs`、`bin/launcher.d.mts`、`test/server/utils/bantou/adopted.test.ts`（新規）。
 - #203: `docs/ops/install-layout.md` と、Center の unit 雛形・installer・Go 版 supervisord の config（develop に無く新規。置き場所は未決定）。
 - #202（build・metadata・署名）: `packages/center/scripts/build-linux.ts` など。
 - #204（更新の transaction・socket）: `packages/center/src/center-update.ts` など。
@@ -82,7 +82,7 @@
 
 ### 7.2 共通 schema（#202 が書き、#204 が読む）
 
-- manifest の全体: `version`（app の版）、`commit`（build 元の commit）、`files`（配列）。
+- manifest の全体: `version`（app の版。正式な manifest は `X.Y.Z` のみ。公式の更新の parser である `update_release.rs` の `Version::parse` と `update-center.sh` の `is_version` が X.Y.Z のみを通すので、その契約を維持する。接尾辞付きの版（指示で挙がった例は `0.1.127-jaisdk0102.4`）はローカルの版として別扱いにし、この契約では広げない。2026-12-28 07:33Z の指示）、`commit`（build 元の commit）、`files`（配列）。
 - `files` の各要素: `os`、`arch`、`filename`、`sha256`（hex）、`size`（byte 数）。
 - 現状との差: 未合流の枝の `build-linux.ts`（7a7d858、a11eee1 で同じ内容）は各 file に `name`・`arch`・`bunTarget`・`sha256`・`bytes` を持ち、`os` は無い。#202 で上の項目名に合わせる。
 - 署名 file の名前と型の置き場所は 7.6 で定めた。manifest の上記以外の項目は、この契約では定めていない。
