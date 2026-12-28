@@ -26,10 +26,12 @@ export function mcpAppLinkHref(url: unknown): string | null {
   }
 }
 
-/** `_meta.ui.csp` of the UI resource (undefined = the restrictive default). */
+/**
+ * `_meta.ui.csp` of the UI resource (undefined = the restrictive default). `meta` is what the Center answers as `resource.meta`:
+ * the content of `_meta.ui` itself (`{ csp, permissions, domain, prefersBorder }`), not wrapped in `ui` again.
+ */
 export function mcpAppResourceCsp(meta: unknown): unknown {
-  const ui = meta && typeof meta === "object" ? (meta as Record<string, unknown>).ui : undefined;
-  return ui && typeof ui === "object" ? (ui as Record<string, unknown>).csp : undefined;
+  return meta && typeof meta === "object" && !Array.isArray(meta) ? (meta as Record<string, unknown>).csp : undefined;
 }
 
 export interface McpAppHostDeps {

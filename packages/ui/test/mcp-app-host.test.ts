@@ -105,7 +105,12 @@ describe("MCP Apps host: pure helpers", () => {
   });
   test("csp of the resource", () => {
     assert.equal(mcpAppResourceCsp(null), undefined);
-    assert.deepEqual(mcpAppResourceCsp({ ui: { csp: { connectDomains: ["https://a.example"] } } }), { connectDomains: ["https://a.example"] });
+    // The Center answers `resource.meta` as the content of `_meta.ui` (packages/center/test/mcp-apps.test.ts).
+    assert.deepEqual(mcpAppResourceCsp({ csp: { connectDomains: ["https://a.example"] }, prefersBorder: true }), { connectDomains: ["https://a.example"] });
+    assert.equal(mcpAppResourceCsp({ prefersBorder: true }), undefined);
+    // Wrapped once more in `ui` is not the Center's shape: nothing is read from it.
+    assert.equal(mcpAppResourceCsp({ ui: { csp: { connectDomains: ["https://a.example"] } } }), undefined);
+    for (const v of [undefined, "csp", 1, []]) assert.equal(mcpAppResourceCsp(v), undefined);
   });
 });
 
