@@ -8,6 +8,7 @@
 - 改訂（2026-11-23）: 引継ぎの「保存先」と「新しい session への渡し方」を組み直す。基点は `develop` d9990c4（0.1.61）。0.1.61 には `session_resession` の実装が既にある（`packages/center/src/resession.ts`、`packages/memory/server/mcp/tools/handoff.ts` ほか）。改訂の中身は **10 節**（今の作りの正確な把握・差分・決定番号 U1〜U9 との関係・新しい未決 U10〜）。3.2・3.4・5・7・8 の該当箇所には「改訂」の印を付けた。印の無い所は変えていない。
 - 書き方: 【事実】は repo の code / docs を開いて確かめた事（`file:行`。code は `packages/center/src/` からの相対でなく repo root からの path で書く）。【推測】は確かめていない解釈。【未確認】は実測が要る事。
 - 他 branch の参照: `origin/docs/session-ondemand-design`（以下「休止の設計」。`docs/history/20261120-2240-session-ondemand-design/design.md`。develop に未 merge）の節番号で引く。行番号ではなく節番号。
+- 改訂（2026-12-28、#228）: リセッションを、既存の session を新しい配置（`<path>/repo`）へ移すのにも使う。再起動が同じ作業 dir で行われる前提（2.1・10.1）は、移行の時だけ当たらない。中身は **12 節**。部品 `resession` は v5。
 - 他 branch の参照 2: 「spec」= `origin/docs/memory-requirement-spec`（commit `270f101`）の `docs/design/memory-requirement-spec.md`。`spec:行` はその file の行。6.2 で照合した。
 
 - 改訂（2026-12）: 起動の指示（引数で渡す）の仕組み（add-startup-input-lock）: 起動し直した直後の最初の指示は、SessionStart の hook を待って pty へ貼り付ける形をやめ、claude の起動引数（`-- <指示文>`）で渡す。起動の前に利用者の入力を止め（input-lock。`packages/center/src/input-lock.ts`）、指示が transcript に user の行として書かれたら（released）解く。60 秒で自動で解ける。渡し終えた扱い（記録の deliveredAt）は released の時。部品は `startup-input.ts`（released / failed / unknown の受け手）（2026-12 改訂 2: 入力の停止が解けた事と、指示が渡った事を分けた。確認の画面・60 秒で解けても未配達のまま待ち、書かれる前に claude が終わったら同じ指示で起こし直す。状態ごとの扱いは `packages/center/README.md` の「起動直後の指示と入力の停止」の表が正）。下の本文の「SessionStart を待って最初の入力で渡す」は決定の経緯として残してあり、今の形は「引数で渡す」。
@@ -523,3 +524,20 @@ center の process 内の印（`Mark`）が、保存先（`stored`）と id を�
 - 釦は、眠っている・止まっている・起動中・center とつながらない session でも押せない（理由は title）。確かめを閉じる操作は、スリープの確かめと同じ（`UModal` の既定。戻る操作では閉じない）。
 - 部品 `resession`（v4 のまま）に足した決まり: (1) 利用者の指示と読むのは頼まれた時だけ（質問・ほかの話の中の言葉は含まない）。(2) 待つ間は、指示を受けている事を記録に書く。(3) center が断るのは動いている worker・worker_reply の未返答・利用者の入力待ちだけで、自分が起こしたサブエージェントと裏の処理は見ていない。無い事を自分で確かめてから呼ぶ。(4) 受理の後、再起動の前に別の発言や知らせが届いたら受理は見送られている。応じた後、指示が生きていればもう一度呼ぶ。
 - 受理の返事（`restart` の文）にも、起動し直す前に別の発言や知らせが届いたら受理は見送られている事と、応じた後にもう一度呼ぶ事を書く（部品の 1 行だけでは、本物の claude が呼び直さなかった）。スリープの返事は変えない: 見送りは利用者の画面に出て、その後の呼びはスリープでなくリセッションとして受けるため。
+
+## 12. 移行での使い方（2026-12-28、#228。起点を替える再起動）
+
+設計の記録は `docs/design/project-repository.md` の 5 節・5.1。ここはリセッションの側から見た差分だけを書く。`packages/center/src/resession.ts`・`sessions.ts`・`project-repo/migrate.ts`・`system-instructions.ts` を読んで書いた。実機（本物のエージェント）では確かめていない。
+
+- 対象: 記録に `repository` が無く、`repositoryMigration` が `prepared`（center が起動の時に `<path>/repo` を用意できた）の session。
+- center からの依頼: 対象の session が turn を終えた時・待機中になった時に、center が入力へ「移行の依頼」の 1 行（`[bantou] 移行の依頼`。`migrationAskText`）を入れる（`requestMigration`）。利用者の許可は要らない、と文に書いてある。session は引継ぎを書いて `session_resession` で渡す。安全確認（11 節の `check`）はそのまま通す。入れない条件と入れ直しの間は `project-repository.md` の 5.1。
+- `session_resession` が付かない種類（今は JAI）: 依頼せず、center が履歴から作った代替の引継ぎで、同じ再起動を行う。
+- 起点の切り替え: `prepared` の session のリセッションの再起動は、center の依頼による物でなくても、起点（cwd）を `<path>/repo` に替える。
+  - 起動の指示を作る時（`buildStartup`）、引継ぎの後ろに「移行の指示」（旧環境の後始末。`migrationNoteText`）を足す。
+  - `sessions.restartFresh` は、止める前に置き場を確かめ直す。用意できなければ止めずに断る（元の会話は動いたまま。記録は `blocked`）。
+  - 止めた後、記録の `repository`（ローカル git）・引継ぎの参照・`waking` を 1 回の保存に載せ、新しい起点で新しい会話を起動する。会話の保存先は cwd ごとなので、ここから先の会話は新しい起点の物になる。
+- 失敗した時:
+  - 新しい起点で起動できなかった → 記録と起点を旧い配置に戻し、元の会話を `--continue` で起こす（10 節の「新しい会話の起動に失敗したら元の会話」と同じ道）。引継ぎは置き場に残り、移行は次のリセッションでもう一度試す。
+  - 指示が渡らないまま動かなくなった → 引継ぎを残して眠りに戻す（起床と同じ扱い）。渡った・分からない時は引継ぎの参照を外す（二重に渡さない）。
+- 部品 `resession` の v5（`system-instructions.ts`。v4 に 2 行足した）: (1) 入力に「移行の依頼」の 1 行が来たら center の指示として読み、同じ道具 `session_resession` で引継ぎを渡す（今すぐ呼べない時の待ち方・断られた時の呼び直しは、利用者がリセッションを指示した時と同じ）。受理の後は短く「再起動する」とだけ言って turn を終える。file の移動は起動し直した後の指示で行う。(2) 再起動した最初の入力の、引継ぎの後ろに「移行の指示」が付いていたら、引継ぎを読んだ後、続きの作業の前に、その指示を 1 回行う。
+- 代替の引継ぎ（center が履歴から作る物）に書く作業 dir は、起点（リポジトリを持つ session では `<path>/repo`）。
