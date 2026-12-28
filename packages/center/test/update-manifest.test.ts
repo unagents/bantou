@@ -67,9 +67,7 @@ test("JSON でない・UTF-8 でない・object でない物を拒む", () => {
 });
 
 test("version と commit の形を確かめる", () => {
-  for (const version of [undefined, 1, "", "v0.1.81", "0.1", "0.1.81.2", "0.1.81-", "0.1.81+build", "0.1.81-rc_1", "latest"]) rejects({ ...good(), version }, /version/);
-  // 接尾辞付きの版は、center に埋め込む版（version.ts の APP_VERSION）と同じ形として通す。
-  for (const version of ["0.1.81-rc1", "0.1.127-jaisdk0102.4"]) assert.equal(parseUpdateManifest(JSON.stringify({ ...good(), version })).version, version);
+  for (const version of [undefined, 1, "", "v0.1.81", "0.1", "0.1.81-rc1", "latest"]) rejects({ ...good(), version }, /version/);
   for (const commit of [undefined, "", "abc1234", COMMIT.toUpperCase(), `${COMMIT}0`, "g".repeat(40)]) rejects({ ...good(), commit }, /commit/);
 });
 

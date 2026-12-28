@@ -82,7 +82,7 @@
 
 ### 7.2 共通 schema（#202 が書き、#204 が読む）
 
-- manifest の全体: `version`（app の版。形は `X.Y.Z` または `X.Y.Z-接尾辞`で、`packages/center/src/version.ts` の `APP_VERSION`・`packages/desktop/scripts/build-sidecar.ts` の `versionOf` と同じ。比較は `center-update.ts` の `isNewer` が X.Y.Z の数だけで行い、接尾辞は見ない）、`commit`（build 元の commit）、`files`（配列）。
+- manifest の全体: `version`（app の版）、`commit`（build 元の commit）、`files`（配列）。
 - `files` の各要素: `os`、`arch`、`filename`、`sha256`（hex）、`size`（byte 数）。
 - 現状との差: 未合流の枝の `build-linux.ts`（7a7d858、a11eee1 で同じ内容）は各 file に `name`・`arch`・`bunTarget`・`sha256`・`bytes` を持ち、`os` は無い。#202 で上の項目名に合わせる。
 - 署名 file の名前と型の置き場所は 7.6 で定めた。manifest の上記以外の項目は、この契約では定めていない。

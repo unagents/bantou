@@ -17,7 +17,7 @@ export interface UpdateManifestFile {
   size: number; // byte 数
 }
 export interface UpdateManifest {
-  version: string; // app の版（X.Y.Z、または X.Y.Z-接尾辞）
+  version: string; // app の版（X.Y.Z）
   commit: string; // build 元の commit（小文字の hex 40 桁）
   files: UpdateManifestFile[];
 }
@@ -30,9 +30,7 @@ export class UpdateManifestError extends Error {
   }
 }
 
-// app の版の形。center に版を埋め込む側（packages/desktop/scripts/build-sidecar.ts の versionOf）と同じ形にする。
-// 比較（center-update.ts の isNewer）は X.Y.Z の数だけを見て、接尾辞は見ない。
-const VERSION = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
+const VERSION = /^\d+\.\d+\.\d+$/;
 const COMMIT = /^[0-9a-f]{40}$/;
 const SHA256 = /^[0-9a-f]{64}$/;
 const TOKEN = /^[a-z0-9_]+$/;
