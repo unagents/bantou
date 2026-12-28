@@ -7,11 +7,14 @@ import {
   M_COMPLETE_GITHUB_CONNECT,
   M_CONNECT_GITEA,
   M_DISCONNECT_REPO_CONNECTION,
+  M_PUBLISH_SESSION_REPOSITORY,
   M_START_GITHUB_CONNECT,
   Q_GITHUB_CONNECT_STATUS,
   Q_GITHUB_INSTALLATIONS,
+  Q_GITHUB_INSTALLATIONS_PLAIN,
   Q_REPO_CONNECTION_REPOS,
   Q_REPO_CONNECTIONS,
+  Q_SESSION_MIGRATIONS,
   Q_SESSION_REPOSITORY,
   repoSupport,
   secretSafeErrorText,
@@ -22,6 +25,7 @@ import {
   type RemoteRepo,
   type RepoConnection,
   type RepoDisconnectResult,
+  type RepositoryMigration,
 } from "./repo-util";
 
 /**
@@ -72,8 +76,16 @@ export const githubConnectComplete = async (flowId: string, installationIds: str
   (await graphql.request<{ completeGithubConnect: RepoConnection[] }>(M_COMPLETE_GITHUB_CONNECT, { flowId, installationIds })).completeGithubConnect;
 export const githubConnectCancel = async (flowId: string): Promise<boolean> =>
   (await graphql.request<{ cancelGithubConnect: boolean }>(M_CANCEL_GITHUB_CONNECT, { flowId })).cancelGithubConnect;
-export const githubInstallationList = async (connection: string): Promise<GithubInstallations> =>
-  (await graphql.request<{ githubInstallations: GithubInstallations }>(Q_GITHUB_INSTALLATIONS, { connection })).githubInstallations;
+/** The orgs of a connection's user. A center whose answer has no `installUrl` is asked again without it (the URL is then not shown). */
+export async function githubInstallationList(connection: string): Promise<GithubInstallations> {
+  try {
+    return (await graphql.request<{ githubInstallations: GithubInstallations }>(Q_GITHUB_INSTALLATIONS, { connection })).githubInstallations;
+  } catch (e) {
+    if (!isSchemaRejection(e)) throw e;
+    const r = (await graphql.request<{ githubInstallations: Omit<GithubInstallations, "installUrl"> }>(Q_GITHUB_INSTALLATIONS_PLAIN, { connection })).githubInstallations;
+    return { ...r, installUrl: null };
+  }
+}
 export const githubInstallationsAdd = async (connection: string, installationIds: string[]): Promise<RepoConnection[]> =>
   (await graphql.request<{ addGithubInstallations: RepoConnection[] }>(M_ADD_GITHUB_INSTALLATIONS, { connection, installationIds })).addGithubInstallations;
 
@@ -86,6 +98,37 @@ export async function sessionRepository(name: string): Promise<ProjectRepository
   } catch (e) {
     if (!isSchemaRejection(e)) throw e;
     repoSupport.set(key, false);
+    return null;
+  }
+}
+
+/**
+ * 付け替え: the session's local git goes to a new repository at the connection (all branches and tags), and the session's repository
+ * becomes that one. It can take long (a push); nothing here gives up on it. A refusal is thrown as the center said it (`repoCode`).
+ */
+export async function sessionRepositoryPublish(input: { name: string; connection: string; owner: string; repoName: string; private: boolean }): Promise<ProjectRepository | null> {
+  try {
+    return (await graphql.request<{ publishSessionRepository: { repository: ProjectRepository | null } }>(M_PUBLISH_SESSION_REPOSITORY, { ...input, repoName: input.repoName.trim() })).publishSessionRepository.repository;
+  } catch (e) {
+    if (isSchemaRejection(e)) throw new Error("この center は付け替えに対応していない（center を更新すると使える）");
+    throw e;
+  }
+}
+
+/**
+ * Every session's migration state by name (only the sessions that have one). `null`: the center does not tell (an older one;
+ * remembered apart from the connections, and not asked again until the sessions' stream reopens). Any other failure is thrown.
+ */
+export async function sessionMigrations(): Promise<Record<string, RepositoryMigration> | null> {
+  const key = await targetKey();
+  if (repoSupport.migration(key) === false) return null;
+  try {
+    const r = await graphql.request<{ sessions: { sessions: { name: string; repositoryMigration: RepositoryMigration | null }[] } }>(Q_SESSION_MIGRATIONS);
+    repoSupport.setMigration(key, true);
+    return Object.fromEntries(r.sessions.sessions.flatMap((s) => (s.repositoryMigration ? [[s.name, s.repositoryMigration] as const] : [])));
+  } catch (e) {
+    if (!isSchemaRejection(e)) throw e;
+    repoSupport.setMigration(key, false);
     return null;
   }
 }

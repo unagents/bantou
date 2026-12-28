@@ -16,7 +16,7 @@ const emit = defineEmits<{ done: [rows: RepoConnection[]]; cancel: [] }>();
 
 const flow = ref<GithubConnectFlow | null>(null);
 /** The orgs read without a flow (`connection` given). */
-const installs = ref<{ login: string; installations: GithubInstallation[] } | null>(null);
+const installs = ref<{ login: string; installUrl: string | null; installations: GithubInstallation[] } | null>(null);
 const picked = ref<string[]>([]);
 const busy = ref(false);
 const reloading = ref(false);
@@ -36,6 +36,8 @@ let completed = false;
 const state = computed(() => flow.value?.state ?? null);
 const candidates = computed<GithubInstallation[] | null>(() => (flow.value ? (flow.value.state === "authorized" ? (flow.value.installations ?? []) : null) : (installs.value?.installations ?? null)));
 const login = computed(() => flow.value?.login ?? installs.value?.login ?? null);
+/** Where the GitHub App is put on an org: the flow's, or (an org is added without a flow) the one read with the orgs. */
+const installUrl = computed(() => flow.value?.installUrl ?? installs.value?.installUrl ?? null);
 const failed = computed(() => lost.value || (!!state.value && GITHUB_FLOW_DONE.includes(state.value)));
 
 function schedule() {
@@ -179,7 +181,7 @@ async function openUrl(url: string | null | undefined) {
   }
 }
 async function copy(what: "url" | "code" | "install") {
-  const v = what === "url" ? flow.value?.verificationUri : what === "code" ? flow.value?.userCode : flow.value?.installUrl;
+  const v = what === "url" ? flow.value?.verificationUri : what === "code" ? flow.value?.userCode : installUrl.value;
   if (!v) return;
   try {
     await navigator.clipboard.writeText(v);
@@ -246,10 +248,10 @@ onBeforeUnmount(() => {
     <p v-if="connection && state === 'authorized' && !lost" class="text-xs" data-testid="repo-github-restored">承認し直したので、この利用者の接続は元に戻った。このまま閉じてよい（org を足す時だけ、下から選ぶ）</p>
     <template v-if="candidates && !lost">
       <p v-if="!flow && login" class="text-cork-muted text-xs" data-testid="repo-github-login">GitHub の利用者 {{ login }} で見える org</p>
-      <template v-if="flow">
-        <p class="text-xs">使う org に GitHub App が入っていなければ、下の URL で入れてから「再読み込み」を押す（「All repositories」を選ぶ）</p>
+      <template v-if="installUrl">
+        <p class="text-xs">{{ flow ? "使う" : "足したい" }} org に GitHub App が入っていなければ、下の URL で入れてから「再読み込み」を押す（「All repositories」を選ぶ）</p>
         <div class="flex min-w-0 flex-wrap items-center gap-2">
-          <a :href="flow.installUrl" target="_blank" rel="noopener noreferrer" class="text-primary min-w-0 flex-1 font-mono text-xs break-all" data-testid="repo-github-install-url" @click.prevent="openUrl(flow.installUrl)">{{ flow.installUrl }}</a>
+          <a :href="installUrl" target="_blank" rel="noopener noreferrer" class="text-primary min-w-0 flex-1 font-mono text-xs break-all" data-testid="repo-github-install-url" @click.prevent="openUrl(installUrl)">{{ installUrl }}</a>
           <UButton size="xs" variant="soft" :label="copied === 'install' ? '写した' : '写す'" data-testid="repo-github-copy-install" @click="copy('install')" />
         </div>
       </template>

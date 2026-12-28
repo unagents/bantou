@@ -119,7 +119,7 @@ describe("the screens' documents against the Center's schema", () => {
 
   test("the repository documents are among them (the connections, Gitea, the GitHub flow, a session's repository)", () => {
     const names = collect().docs.map((d) => nameOf(d.text));
-    for (const n of ["RepoConnections", "RepoConnectionRepos", "ConnectGitea", "DisconnectRepoConnection", "StartGithubConnect", "GithubConnectStatus", "CompleteGithubConnect", "CancelGithubConnect", "GithubInstallations", "AddGithubInstallations", "SessionRepository"]) assert.ok(names.includes(n), n);
+    for (const n of ["RepoConnections", "RepoConnectionRepos", "ConnectGitea", "DisconnectRepoConnection", "StartGithubConnect", "GithubConnectStatus", "CompleteGithubConnect", "CancelGithubConnect", "GithubInstallations", "GithubInstallationsPlain", "AddGithubInstallations", "SessionRepository", "SessionMigrations", "PublishSessionRepository"]) assert.ok(names.includes(n), n);
   });
 
   // The documents the former docs-center-schema.test.ts checked, built by calling the document functions (model display, create with a

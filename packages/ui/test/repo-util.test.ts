@@ -13,6 +13,11 @@ import {
   githubPollMs,
   M_CONNECT_GITEA,
   mergeRepoRows,
+  migrationBlockedTip,
+  migrationNote,
+  publishBlock,
+  publishConfirmLines,
+  publishTargets,
   otpError,
   repoChoiceOf,
   repoErrorText,
@@ -92,6 +97,49 @@ describe("repository connections: texts", () => {
     assert.equal(repoSupport.get("b"), true);
     repoSupport.reset();
     assert.equal(repoSupport.get("a"), undefined);
+  });
+
+  test("the migration field is known apart from the connections (a center may have one and not the other)", () => {
+    repoSupport.reset();
+    repoSupport.set("a", true);
+    repoSupport.setMigration("a", false);
+    assert.equal(repoSupport.get("a"), true);
+    assert.equal(repoSupport.migration("a"), false);
+    assert.equal(repoSupport.migration("b"), undefined);
+    repoSupport.reset();
+    assert.equal(repoSupport.migration("a"), undefined);
+  });
+});
+
+describe("付け替え and the move to the new layout", () => {
+  test("only the owners of a connection that is fine are destinations", () => {
+    assert.deepEqual(publishTargets([gitea, github]).map((t) => t.label), ["Gitea alice@gitea.example.com / alice", "Gitea alice@gitea.example.com / team"]);
+    assert.deepEqual(publishTargets([github]), []);
+  });
+
+  test("a destination and a name are needed; the confirm says where, what happens and that it cannot be undone here", () => {
+    const [target] = publishTargets([gitea]);
+    assert.equal(publishBlock({ target: null, repoName: "web" }), "付け替え先を選ぶ");
+    assert.equal(publishBlock({ target: target!, repoName: "  " }), "リポジトリの名前を入れる");
+    assert.equal(publishBlock({ target: target!, repoName: "web" }), null);
+    const c = publishConfirmLines({ target: target!, repoName: " web ", private: true });
+    assert.equal(c.head, "Gitea alice@gitea.example.com / alice/web（private）へ付け替えますか");
+    assert.match(c.lines.join("\n"), /新しいリポジトリを作り、今の全部の branch と tag を送る/);
+    assert.match(c.lines.join("\n"), /名前・フォルダ・会話は変わらない/);
+    assert.match(c.lines.join("\n"), /元（ローカル git）へ戻せない/);
+    assert.match(publishConfirmLines({ target: target!, repoName: "web", private: false }).head, /（public）/);
+  });
+
+  test("prepared is a plain note, blocked a warning with the center's reason; the list marks only blocked", () => {
+    assert.equal(migrationNote(null), null);
+    assert.deepEqual(migrationNote({ state: "prepared", reason: null }), { warn: false, text: "この session は、次に手が空いた時のリセッションで新しい配置（repo/ 起点）へ移る", sub: null });
+    const b = migrationNote({ state: "blocked", reason: "repo という名前が既に在る" });
+    assert.equal(b?.warn, true);
+    assert.equal(b?.text, "新しい配置（repo/ 起点）へ移せていない: repo という名前が既に在る");
+    assert.equal(migrationNote({ state: "other", reason: null }), null);
+    assert.equal(migrationBlockedTip({ state: "prepared", reason: null }), null);
+    assert.equal(migrationBlockedTip({ state: "blocked", reason: "git が無い" }), "新しい配置へ移せていない: git が無い");
+    assert.equal(migrationBlockedTip(undefined), null);
   });
 });
 

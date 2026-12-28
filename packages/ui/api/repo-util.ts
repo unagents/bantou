@@ -59,12 +59,19 @@ export interface GithubConnectFlow {
 }
 export interface GithubInstallations {
   login: string;
+  /** Where the GitHub App is put on an org. null: the center does not tell (an older one, or no GitHub App). */
+  installUrl: string | null;
   installations: GithubInstallation[];
 }
 /** The repository of a project (`Session.repository`). */
 export interface ProjectRepository {
   layout: number;
   ref: { kind: string; connection: string | null; owner: string | null; name: string | null };
+}
+/** A session on its way to the new layout (`Session.repositoryMigration`): `prepared` / `blocked` (with the center's reason). */
+export interface RepositoryMigration {
+  state: string;
+  reason: string | null;
 }
 /** What the create dialog chose. `local` is not sent (the center makes a local git when nothing is said). */
 export type RepositoryChoice =
@@ -87,20 +94,31 @@ export const M_START_GITHUB_CONNECT = `mutation StartGithubConnect { startGithub
 export const Q_GITHUB_CONNECT_STATUS = `query GithubConnectStatus($flowId: String!) { githubConnectStatus(flowId: $flowId) { ${GITHUB_FLOW_FIELDS} } }`;
 export const M_COMPLETE_GITHUB_CONNECT = `mutation CompleteGithubConnect($flowId: String!, $installationIds: [String!]!) { completeGithubConnect(flowId: $flowId, installationIds: $installationIds) { ${REPO_CONNECTION_FIELDS} } }`;
 export const M_CANCEL_GITHUB_CONNECT = "mutation CancelGithubConnect($flowId: String!) { cancelGithubConnect(flowId: $flowId) }";
-export const Q_GITHUB_INSTALLATIONS = `query GithubInstallations($connection: String!) { githubInstallations(connection: $connection) { login installations { ${GITHUB_INSTALLATION_FIELDS} } } }`;
+export const Q_GITHUB_INSTALLATIONS = `query GithubInstallations($connection: String!) { githubInstallations(connection: $connection) { login installUrl installations { ${GITHUB_INSTALLATION_FIELDS} } } }`;
+/** The same for a center whose answer has no `installUrl`. */
+export const Q_GITHUB_INSTALLATIONS_PLAIN = `query GithubInstallationsPlain($connection: String!) { githubInstallations(connection: $connection) { login installations { ${GITHUB_INSTALLATION_FIELDS} } } }`;
 export const M_ADD_GITHUB_INSTALLATIONS = `mutation AddGithubInstallations($connection: String!, $installationIds: [String!]!) { addGithubInstallations(connection: $connection, installationIds: $installationIds) { ${REPO_CONNECTION_FIELDS} } }`;
 /** One session's repository. A request of its own: a center without the field rejects only this one. */
 export const Q_SESSION_REPOSITORY = "query SessionRepository($name: String!) { session(name: $name) { name repository { layout ref { kind connection owner name } } } }";
+/** Every session's migration state. A request of its own (not the session list's, not `SessionRepository`): a center without the field rejects only this one. */
+export const Q_SESSION_MIGRATIONS = "query SessionMigrations { sessions { sessions { name repositoryMigration { state reason } } } }";
+/** A local git's repository goes to a new one at a connection (the only direction). The answer carries the session's repository as it is now. */
+export const M_PUBLISH_SESSION_REPOSITORY =
+  "mutation PublishSessionRepository($name: String!, $connection: String!, $owner: String!, $repoName: String!, $private: Boolean) { publishSessionRepository(name: $name, connection: $connection, owner: $owner, repoName: $repoName, private: $private) { name repository { layout ref { kind connection owner name } } } }";
 
 // -- what is known about a center -------------------------------------------------------------------------------------------
 
 /** Per center (`key` = the endpoint's URL): false = it has no repository connections (an older one). Absent: not asked yet. */
 const support = new Map<string, boolean>();
+/** The same for `Session.repositoryMigration` (a center may have the connections and not this field). */
+const migrations = new Map<string, boolean>();
 export const repoSupport = {
   get: (key: string): boolean | undefined => support.get(key),
   set: (key: string, v: boolean): void => void support.set(key, v),
+  migration: (key: string): boolean | undefined => migrations.get(key),
+  setMigration: (key: string, v: boolean): void => void migrations.set(key, v),
   /** The center at the same URL may be another version now (the sessions' stream reopened): ask again. */
-  reset: (): void => support.clear(),
+  reset: (): void => (support.clear(), migrations.clear()),
 };
 
 // -- texts --------------------------------------------------------------------------------------------------------------
@@ -251,6 +269,40 @@ export function repoChoiceOf(
   if (!name) return { block: "リポジトリの名前を入れると作成できる", choice: local };
   return { block: null, choice: { mode: "new", connection: s.target.connection, owner: s.target.owner, name, private: s.private } };
 }
+
+// -- 付け替え (a local git goes to a new remote repository) ----------------------------------------------------------------------
+
+/** Where a local git can go now: the owners of the connections that are fine. */
+export const publishTargets = (connections: RepoConnection[]): RepoTarget[] => repoTargets(connections).filter((t) => !t.disabled);
+/** Why the 付け替え cannot be asked for yet (null: fine). */
+export function publishBlock(s: { target: RepoTarget | null; repoName: string }): string | null {
+  if (!s.target) return "付け替え先を選ぶ";
+  if (!s.repoName.trim()) return "リポジトリの名前を入れる";
+  return null;
+}
+/** What the confirm step says before anything is done: the destination, then what happens and what does not. */
+export function publishConfirmLines(s: { target: RepoTarget; repoName: string; private: boolean }): { head: string; lines: string[] } {
+  return {
+    head: `${s.target.label}/${s.repoName.trim()}（${s.private ? "private" : "public"}）へ付け替えますか`,
+    lines: [
+      "付け替え先に新しいリポジトリを作り、今の全部の branch と tag を送る",
+      "プロジェクトの名前・フォルダ・会話は変わらない（session は動いたまま）",
+      "この画面からは元（ローカル git）へ戻せない",
+    ],
+  };
+}
+
+// -- the move to the new layout -----------------------------------------------------------------------------------------------
+
+/** The project settings' note of a session on its way to the new layout. `warn`: it could not be prepared (the center's reason is in the text). */
+export function migrationNote(m: RepositoryMigration | null | undefined): { warn: boolean; text: string; sub: string | null } | null {
+  if (!m) return null;
+  if (m.state === "prepared") return { warn: false, text: "この session は、次に手が空いた時のリセッションで新しい配置（repo/ 起点）へ移る", sub: null };
+  if (m.state === "blocked") return { warn: true, text: `新しい配置（repo/ 起点）へ移せていない: ${m.reason ?? "理由は center が返していない"}`, sub: "旧い配置のまま動く。center の次の起動でもう一度試す" };
+  return null;
+}
+/** The mark of the session list: only a session that could not be prepared (null: no mark). */
+export const migrationBlockedTip = (m: RepositoryMigration | null | undefined): string | null => (m?.state === "blocked" ? `新しい配置へ移せていない: ${m.reason ?? "理由は center が返していない"}` : null);
 
 /** The read-only lines of the project settings: the kind, and for a remote one the connection and `owner/name`. */
 export function repositoryLines(repo: ProjectRepository, connections: RepoConnection[] | null): { kind: string; connection: string | null; repo: string | null } {
