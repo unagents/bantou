@@ -1371,7 +1371,7 @@ Resume notes for the session developing bantou (compact / session switch).
   4. #202 が親（`feat/update-center-server-200`）へ merge されたら、親を `wt-204` へ merge し、`update-verify.ts` と、その test を足して commit する。
   5. 合成 worktree が要らなくなったら `git worktree remove --force .scratch/bpc-204-compose/wt` で消す。`wt-204` の `node_modules` と `packages/protocol/dist` は git の対象外。
 
-### 追記 3: op の送り先の差し替えと Linux の handle を commit・push（2026-12-28、追記 2 の後。この節が #204 の最新）
+### 追記 3: op の送り先の差し替えと Linux の handle を commit・push（2026-12-28、追記 2 の後。古い状態。下の「追記 4」が #204 の最新）
 
 - 対象 branch・worktree: `feat/center-update-linux-204`、`wt-204`。draft PR #218（base `feat/update-center-server-200`）。
 - 実施内容: 追記 2 の変更 file のうち `update-verify.ts` 以外の 4 file を `405a45e1` として commit し、force なしで origin へ push した（`d2b81c03..405a45e1`）。PR #218 の head が `405a45e1` である事を `gh pr view` で読み戻した。この追記自体は、その後の docs だけの commit で入れる。
@@ -1390,4 +1390,35 @@ Resume notes for the session developing bantou (compact / session switch).
   2. `cd wt-204 && git status --short && git log --oneline -4` で状態を確かめ、`gh pr view 218 --json headRefOid,body` で PR の本文が最新の head を指しているかを確かめる（古ければ更新する）。
   3. `update-linux.ts` の handle を center の起動へつなぐ配線を実装し、test を足して流す。
   4. #202 が親へ merge されたら、親を `wt-204` へ merge し、`update-verify.ts` とその test を commit する。
+  5. 合成 worktree `.scratch/bpc-204-compose/wt` は、要らなくなったら `git worktree remove --force` で消す。
+
+### 追記 4: Linux の handle を center の起動へつなぐ配線（2026-12-28、追記 3 の後。この節が #204 の最新）
+
+- 対象 branch・worktree: `feat/center-update-linux-204`、`wt-204`。draft PR #218（base `feat/update-center-server-200`）。
+- 追記 3 の後に済んだ事: PR #218 の本文を head `76821a23` に合わせて更新し、読み戻した。sam-http から「起動配線進行、`Closes #204` 維持」の指示を受けた（2026-12-28T08:16Z）。
+- 実施内容（この追記と同じ commit）:
+  - `packages/center/src/update-linux.ts` に `linuxUpdateOptions` と `DEFAULT_LINUX_UPDATE_SCRIPT` を足した。Linux で、入れ替えの script が在る時だけ `createCenterUpdate` へ渡す `request` を返す。それ以外は空を返し、既存の control socket の経路のまま。
+  - `packages/center/src/daemon.ts` の `createCenterUpdate` の呼び出しへ `...linuxUpdateOptions(...)` を足した。
+  - `packages/center/test/update-linux-wiring.test.ts`（新規、6 件）。
+- 決めた事と暫定:
+  - script の path は env の `BANTOU_UPDATE_SCRIPT`、無ければ `/opt/bantou/bin/update-center-linux.sh`。この既定は暫定で、契約（`docs/ops/update-contract.md`）にも配布物の定義にも記載が無い。#203 の担当（JAI280-TS）からは、`/opt/bantou/bin` は root 所有で、配置の方針は親で調整中と聞いている。決まったら既定を直す。
+  - state dir は env の `BANTOU_UPDATE_STATE_DIR`（絶対 path）、無ければ center の state dir の下の `center-update`。
+  - `findUpdate`（取得と署名の検証）は渡していない。そのため Linux では check は `failed` を返し、画面から更新を始める事はまだできない。
+- 確認できた事実（commit の前、`wt-204` 単独、`packages/center`、手元 macOS）:
+  - `node --import tsx --test --test-reporter=tap test/update-linux-wiring.test.ts test/update-linux.test.ts test/center-update.test.ts`: 34 件 pass、fail 0。
+  - `node --import tsx --test test/daemon-smoke.test.ts`: 1 件 pass。
+  - `./node_modules/.bin/tsc --noEmit -p tsconfig.json`: error は 1 件で、未追跡の `src/update-verify.ts`（`./update-signature.js` が無い）だけ。`tsconfig.json` の include は `src` だけなので、test の file は型検査の対象外。
+  - `npx tsc` は別の package を引いて動かない。`./node_modules/.bin/tsc` か `bunx tsc` を使う。
+- 未 commit で残る file: `packages/center/src/update-verify.ts`（未追跡。#202 が親へ入るまで commit しない）。
+- 未実施・未検証:
+  - `findUpdate` の実装と接続（manifest の取得、hash・署名の検証）、その test。#202 の共有の署名 verifier（候補 `bb3bd743`、review 手配中と sam-http から聞いている）が親へ入ってから。
+  - Linux の実機での試験（この配線は macOS で platform を引数で渡して確かめただけ）、本物の supervisord（#203、PR #216）との結合、script の配備先の決定。
+  - `linux/test/update-center-linux.test.mjs` はこの commit では流していない（script は変えていない。追記 3 の時点で 7 件 pass）。
+  - macOS 既存経路の回帰の全体、全件 test、CI（Actions は無効）、review。
+  - Issue #204 の終了条件は未達。
+- 再開の手順:
+  1. `mcp__agent-messenger__check_messages` で sam-http の指示を読む。
+  2. `cd wt-204 && git status --short && git log --oneline -4`、`gh pr view 218 --json headRefOid,body` で状態を確かめる。
+  3. #202 が親へ merge されたら、親を `wt-204` へ merge し、`update-verify.ts` とその test を commit し、`findUpdate` を実装して `daemon.ts` の `linuxUpdateOptions` へ渡す。
+  4. script の配備先が決まったら `DEFAULT_LINUX_UPDATE_SCRIPT` を直す。
   5. 合成 worktree `.scratch/bpc-204-compose/wt` は、要らなくなったら `git worktree remove --force` で消す。

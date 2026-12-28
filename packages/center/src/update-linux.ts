@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { closeSync, mkdirSync, openSync, readFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 
 /**
@@ -212,4 +212,47 @@ export function createLinuxUpdateControl(opts: LinuxUpdateControlOptions): Linux
       }
     },
   };
+}
+
+/** script の既定の置き場所（暫定。script の BIN_DIR の既定に合わせた。配備先は契約でまだ決まっていない）。 */
+export const DEFAULT_LINUX_UPDATE_SCRIPT = "/opt/bantou/bin/update-center-linux.sh";
+
+export interface LinuxUpdateWiring {
+  /** process.platform。 */
+  platform: string;
+  env: Record<string, string | undefined>;
+  /** 動いている center の版。 */
+  appVersion: string;
+  /** center の state dir（config の親）。 */
+  centerStateDir: string;
+  findUpdate?: () => Promise<LinuxUpdateCandidate>;
+  exists?: (path: string) => boolean;
+  log?: (msg: string) => void;
+}
+
+export type LinuxUpdateRequest = (req: Record<string, unknown>, timeoutMs: number) => Promise<Record<string, unknown>>;
+
+/**
+ * center の起動時に、createCenterUpdate へ足す options を作る。
+ * Linux で、入れ替えの script が在る時だけ request を返す。それ以外は空（既存の control socket の経路のまま）。
+ * script は env の BANTOU_UPDATE_SCRIPT、無ければ DEFAULT_LINUX_UPDATE_SCRIPT。state dir は env の BANTOU_UPDATE_STATE_DIR、無ければ center の state dir の下の center-update。
+ */
+export function linuxUpdateOptions(w: LinuxUpdateWiring): { request?: LinuxUpdateRequest } {
+  if (w.platform !== "linux") return {};
+  const exists = w.exists ?? existsSync;
+  const script = w.env.BANTOU_UPDATE_SCRIPT || DEFAULT_LINUX_UPDATE_SCRIPT;
+  if (!isAbsolute(script) || !exists(script)) {
+    w.log?.(`center の更新: 入れ替えの script が無い（${script}）。画面からの更新は使えない`);
+    return {};
+  }
+  const envDir = w.env.BANTOU_UPDATE_STATE_DIR;
+  const stateDir = envDir && isAbsolute(envDir) ? envDir : join(w.centerStateDir, "center-update");
+  const control = createLinuxUpdateControl({
+    appVersion: w.appVersion,
+    script,
+    stateDir,
+    ...(w.findUpdate ? { findUpdate: w.findUpdate } : {}),
+  });
+  w.log?.(`center の更新: Linux の入れ替え役を使う（script ${script}、state ${stateDir}）`);
+  return { request: async (req) => ({ ...(await control.handle(req)) }) };
 }

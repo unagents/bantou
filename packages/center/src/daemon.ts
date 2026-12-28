@@ -28,6 +28,7 @@ import { assertPortFree, PortInUseError, portInUseMessage } from "./port-check.j
 import { findExecutable, isClaudeKind, resolveClaude, setClaudeCheck, claudeExecutableProblem, disableLoginShellDiscovery } from "./agents/registry.js";
 import { resolveSessionPath } from "./path-env.js";
 import { createCenterUpdate, workingSessionsOf } from "./center-update.js";
+import { linuxUpdateOptions } from "./update-linux.js";
 import { centerName } from "./center-name.js";
 import { loadConfig, MIN_TOKEN_LEN } from "./config.js";
 import { centerHostOf, coordinatorEntry, ensureCoordinatorState, startCoordinatorChild, type CoordinatorChild, type CoordinatorMcpState } from "./coordinator-mcp.js";
@@ -711,7 +712,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
           namedAgents, namedAgentSessions, agentHandover, agentLogin, agentAuth, agentCredential,
           catalogSync,
           ...(catalogSyncService ? { catalogSyncStatus: () => catalogSyncService.statuses() } : {}),
-          centerUpdate: createCenterUpdate({ currentVersion: appVersion() ?? UNKNOWN_VERSION, working: () => workingSessionsOf(sessions.list()) }),
+          centerUpdate: createCenterUpdate({ currentVersion: appVersion() ?? UNKNOWN_VERSION, working: () => workingSessionsOf(sessions.list()), ...linuxUpdateOptions({ platform: process.platform, env: process.env, appVersion: appVersion() ?? UNKNOWN_VERSION, centerStateDir: stateDir, log }) }),
           ...(config.workspace ? { workspace: config.workspace } : {}), log,
           listSessionChanges: coalesceBySession((session) => listSessionChangesWithStatus(session, { url: sessions.getCenterSettings().settings.openspecUrl, schema: schemaOf() })),
           // 依頼の詳細・成果物・削除（開くたびに OpenSpec MCP を読む。答えを残さず、同時の要求の分け合いもしない）
