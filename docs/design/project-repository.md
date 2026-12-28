@@ -152,7 +152,7 @@
    - `blocked` の session は旧い配置のまま動く。
 6. center は `path` の中身を動かさず、消さない。file を移すのは cap（3 の指示）。
 7. `prepared` の session の `path` を移動（`session_update` の `move`）すると、用意済みの置き場も一緒に移り、作業ツリーの繋ぎを直す（直せなくても移動は止めない。切り替えの時に確かめ直す）。
-8. 画面: 統合 branch の deb6c441 の時点の画面（`packages/ui`）は `repositoryMigration` を表示しない。`blocked` の理由は center の log と、上の 2 つの口でだけ見える。
+8. 画面: 歯車のダイアログが `repositoryMigration` を出す（`prepared` は「次のリセッションで新しい配置へ移る」の注、`blocked` は理由つきの警告）。`blocked` の session は一覧にも印が出る（PR #246）。
 
 ## 6. 今回作らない物（【確定】）
 
@@ -275,7 +275,7 @@
 | #244 | #227 | ローカル git から新規リモートへの付け替え（`publishTo` と口） |
 | #230 | #223 | 統合の PR（`feat/project-repository-223`） |
 
-#229 のうち、付け替えの画面は、統合 branch の deb6c441 の時点では無い（付け替えは center の口だけ。17 節）。画面は別の作業で変わり得るので、merge の時に見直す。
+#229 の付け替えの画面と移行の状態の表示は、PR #246 で足した（歯車のダイアログ）。
 
 ## 14. 契約（親 #223 が固定。子はこれに合わせる）
 
@@ -430,6 +430,6 @@ Gitea（使い捨ての Gitea が要る）:
 6. GitHub の installation: 範囲の検査（`all` か・止められていないか・org か）は接続を足す時だけ。後から `selected` に変わった・止められた installation は見分けない（一覧・作成の失敗として出る）。
 7. Gitea の `owners`（リポジトリを作れる owner）は接続した時に 1 回読むだけ。後から入った org・変わった権限は、接続し直すまで反映されない。
 8. 再利用した `repo/` に remote が付いていても記録はローカル git（14.5 の 1）。その session の付け替えは「既に remote が付いている」で断られる。
-9. 付け替えの画面が無い（#229 の残り。center の口は在る）。`repositoryMigration`（移行の途中の状態・`blocked` の理由）を出す画面も無い。どちらも統合 branch の deb6c441 の時点。
-10. 歯車のダイアログは、リポジトリを持つ session の `path` を表示するだけで、変える欄を出さない（center の口は移動を受ける。14.5 の 2）。統合 branch の deb6c441 の時点。
+9. （解消。PR #246）付け替えの画面と、移行の状態を出す画面は、歯車のダイアログに足した。
+10. 歯車のダイアログは、リポジトリを持つ session の `path` を表示するだけで、変える欄を出さない（center の口は移動を受ける。14.5 の 2）。
 11. 既存の E2E の一式は、開発の機械では全部は流していない（実装者の報告）。足した E2E は `packages/desktop/e2e/project-repo-connections.spec.ts`・`project-repo-create.spec.ts`。

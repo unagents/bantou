@@ -1322,7 +1322,7 @@ Resume notes for the session developing bantou (compact / session switch).
   - 試験の相手は、差し替えた fetch・偽の Gitea の HTTP server・一時 dir の本物の git（`project-repo-gitea.test.ts`・`project-repo-github-connect.test.ts` の冒頭の注）。
   - git の振る舞いの実測は git 2.36.1（`layout.ts`・`github/git-auth.ts` の冒頭の注）。
   - Gitea の応答の読みは source の逐語（v1.22.6 と v28.5.0）からで、実機では確かめていない（`gitea.ts` の冒頭の注）。
-  - 付け替えの画面と、移行の状態（`repositoryMigration`）を出す画面は、統合 branch の deb6c441 の時点の `packages/ui` に無い（画面は別の作業で変わり得る）。
+  - 付け替えの画面と、移行の状態（`repositoryMigration`）の表示は、この追記の後の PR #246 で歯車のダイアログに足した。
   - 設計の D12 と実装の違い: 続きの会話の id が在る引継ぎ無しの眠りと、止まっている session は、その場では移さず、動き出した後のリセッションで移す（`docs/design/project-repository.md` の 5.1 の 5）。
 - 変更 file（この追記の branch）: `docs/design/project-repository.md`、`docs/design/project-settings.md`、`docs/design/center-graphql-server.md`、`docs/design/resession.md`、`docs/design/sleep-resession.md`、`docs/design/system-instructions.md`、`packages/center/README.md`、`packages/desktop/README.md`、`packages/desktop/CLAUDE.md`、`docs/handoff.md`（この追記）。
 - 検証の結果: この追記の作業では、test・typecheck・E2E を 1 つも流していない（worktree に依存 package を入れていない）。文書は、足した表の列の数と、足した参照先の file・節が在る事だけ確かめた。実装の各 PR の試験の結果は、この文書の書き手は確かめていない（各 PR と CI を見る）。
