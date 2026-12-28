@@ -90,9 +90,9 @@ export function normalizeGiteaBaseUrl(input: string): string {
   return `${u.protocol}//${u.host}${u.pathname.replace(/\/+$/, "")}`;
 }
 
-/** `1.22.6`・`28.5.0`・`11.0.1+gitea-1.22.0` から Gitea としての [major, minor]。読めなければ null。 */
+/** `1.22.6`・`28.5.0` から [major, minor]。読めなければ null。 */
 function giteaVersionOf(v: string): [number, number] | null {
-  const m = /\+gitea-(\d+)\.(\d+)/.exec(v) ?? /^v?(\d+)\.(\d+)/.exec(v);
+  const m = /^v?(\d+)\.(\d+)/.exec(v);
   return m ? [Number(m[1]), Number(m[2])] : null;
 }
 

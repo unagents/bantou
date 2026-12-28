@@ -175,11 +175,6 @@ test("接続: OTP は X-Gitea-OTP で 1 回だけ送る", async () => {
     gitea.opts.versionMode = "signin";
     assert.equal((await connect(svc)).state, "ok");
   });
-  test("接続: Forgejo の版の形（<版>+gitea-<Gitea の版>）は Gitea の版で判定する", async () => {
-    const { svc } = fresh();
-    gitea.opts.version = "11.0.1+gitea-1.22.0";
-    assert.equal((await connect(svc)).state, "ok");
-  });
 }
 
 test("接続: token を作った後で失敗したら、作りかけの token を Gitea の側から消す（password は送り直さない）", async () => {
