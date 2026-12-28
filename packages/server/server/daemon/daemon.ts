@@ -1,7 +1,6 @@
 import { mkdir } from "node:fs/promises";
 import { hostname, loadavg } from "node:os";
 import { join } from "node:path";
-import { startBroker } from "@unagents/messenger-broker";
 import { createMessengerClient } from "@unagents/messenger-client";
 import type { MessengerClient } from "@unagents/messenger-client";
 import {
@@ -31,6 +30,7 @@ import { stateStore } from "../stores/state";
 import { createWorkerJob, STOP_GRACE_MS, type WorkerDeps, type WorkerRunInput } from "../worker/worker";
 import { createBrokerVersion } from "./broker-version";
 import { firstLine } from "../utils/text";
+import { startServerBroker } from "../messenger/broker";
 import { createDispatcher } from "../messenger/dispatcher";
 
 /** center へ返す protocol の message に付ける messenger の meta（bantou protocol の登録と同じ値）。 */
@@ -109,18 +109,7 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
   // worker の記録（cap ごとの state.json）。この process の daemon・worker・bash の道具が同じ物を使う
   const states = stateStore(config.workspace, log);
 
-  const { port: wantPort, bind, discovery, token } = config.broker;
-  const broker = await startBroker({
-    port: wantPort,
-    bind,
-    token,
-    discovery: discovery === "on",
-    stateFile: join(config.workspace, "broker.json"),
-  });
-  log(`broker 起動: port=${broker.port} bind=${bind} discovery=${discovery} token=${token ? "有" : "無"} id=${broker.id}`);
-  if (!["127.0.0.1", "::1", "localhost"].includes(bind) && token === "") {
-    log(`警告: token 無しで ${bind} に bind。LAN から誰でも指示を送れる`);
-  }
+  const broker = await startServerBroker(config.broker, config.workspace, log);
 
   let mcp: McpListener;
   try {
