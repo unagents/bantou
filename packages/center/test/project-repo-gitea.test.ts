@@ -55,7 +55,7 @@ function fresh(): { svc: RepoService; dir: string } {
 }
 const service = (dir: string): RepoService => createRepoService({ stateDir: dir, log: (m) => logs.push(m), timeoutMs: 5000 });
 const connect = (svc: RepoService, over: Partial<{ baseUrl: string; username: string; password: string; otp: string }> = {}) =>
-  svc.connectGitea({ baseUrl: gitea.url, username: "alice", password: PASSWORD, ...over });
+  svc.connectGitea({ baseUrl: gitea.url, username: "alice", password: PASSWORD, ...over }).then((r) => r.connection);
 
 /** RepoError の code を確かめ、文を返す。 */
 async function rejectsWith(p: Promise<unknown>, code: RepoErrorCode): Promise<string> {
@@ -197,6 +197,20 @@ test("同じ設置・同じ利用者を接続し直すと、id を保って toke
   assert.equal(gitea.tokens.length, 1);
   assert.notEqual(gitea.tokens[0].sha1, firstToken);
   assert.deepEqual(await svc.listRepos(first.id), []);
+
+  // 前の token を消せない時: 接続し直しは成功し、残った token の名前を結果に入れる
+  const stale = gitea.tokens[0].name;
+  gitea.opts.refuseDelete = true;
+  const third = await svc.connectGitea({ baseUrl: gitea.url, username: "alice", password: PASSWORD });
+  assert.equal(third.connection.id, first.id);
+  assert.equal(third.connection.state, "ok");
+  assert.equal(third.remainingToken, stale);
+  assert.ok(third.message?.includes(stale));
+  assertNoSecret(JSON.stringify(third), "接続の結果");
+  assert.equal(svc.list().length, 1);
+  // 消せた時は remainingToken・message が無い
+  gitea.opts.refuseDelete = false;
+  assert.deepEqual(Object.keys(await svc.connectGitea({ baseUrl: gitea.url, username: "alice", password: PASSWORD })), ["connection"]);
 });
 
 test("一覧: 利用者の物と org の物を、頁を最後まで読んで返す（server が 1 頁の件数を下げても取りこぼさない）。空のリポジトリは defaultBranch が null", async () => {
@@ -361,7 +375,7 @@ test("GraphQL: connectGitea・repoConnections・repoConnectionRepos・disconnect
     seen.push(JSON.stringify(r));
     return JSON.parse(JSON.stringify(r)) as { data?: Record<string, never>; errors?: { message: string; extensions?: Record<string, unknown> }[] };
   };
-  const CONNECT = "mutation($u: String!, $n: String!, $p: String!, $o: String) { connectGitea(baseUrl: $u, username: $n, password: $p, otp: $o) { id kind label baseUrl owners state reason } }";
+  const CONNECT = "mutation($u: String!, $n: String!, $p: String!, $o: String) { connectGitea(baseUrl: $u, username: $n, password: $p, otp: $o) { connection { id kind label baseUrl owners state reason } remainingToken message } }";
 
   const bad = await exec(CONNECT, { u: gitea.url, n: "alice", p: "fake-wrong-password" });
   assert.equal(bad.errors?.[0].extensions?.code, "OPERATION_FAILED");
@@ -370,7 +384,10 @@ test("GraphQL: connectGitea・repoConnections・repoConnectionRepos・disconnect
 
   const ok = await exec(CONNECT, { u: gitea.url, n: "alice", p: PASSWORD });
   assert.equal(ok.errors, undefined);
-  const conn = (ok.data as unknown as { connectGitea: { id: string } }).connectGitea;
+  const res = (ok.data as unknown as { connectGitea: { connection: { id: string }; remainingToken: string | null; message: string | null } }).connectGitea;
+  assert.equal(res.remainingToken, null);
+  assert.equal(res.message, null);
+  const conn = res.connection;
   assert.deepEqual(conn, { id: conn.id, kind: "gitea", label: `alice@${gitea.host}`, baseUrl: gitea.url, owners: ["alice"], state: "ok", reason: null });
 
   const list = await exec("{ repoConnections { id kind state owners } }");

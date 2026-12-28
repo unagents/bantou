@@ -59,6 +59,8 @@ export interface FakeGitea {
 
 const TOKEN_BYTES = "0123456789abcdef";
 let seq = 0;
+// token の id は使い回さない（本物の Gitea と同じ。消した後に同じ id を配ると、差し替えの判定が狂う）
+let tokenSeq = 100;
 /** 偽の token（40 桁の 16 進。見て偽物と分かる形）。 */
 const fakeSha = (): string => {
   seq++;
@@ -175,7 +177,7 @@ export async function startFakeGitea(): Promise<FakeGitea> {
       if (req.method === "POST" && !m[2]) {
         const b = json();
         if (g.tokens.some((t) => t.user === target && t.name === b.name)) return err(res, 400, "access token name has been used already");
-        const t = { id: g.tokens.length + 101, name: String(b.name), sha1: fakeSha(), user: target, scopes: (b.scopes as string[]) ?? [] };
+        const t = { id: (tokenSeq += 1), name: String(b.name), sha1: fakeSha(), user: target, scopes: (b.scopes as string[]) ?? [] };
         g.tokens.push(t);
         return send(res, 201, { id: t.id, name: t.name, sha1: t.sha1, token_last_eight: t.sha1.slice(-8), scopes: t.scopes });
       }

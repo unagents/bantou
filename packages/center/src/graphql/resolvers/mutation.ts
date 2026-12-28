@@ -201,7 +201,8 @@ export const mutationResolvers: Record<string, Resolver> = {
     try {
       if (!services.repo) throw new RepoError("failed", "リポジトリの接続を扱えない center");
       const str = (v: unknown): string => (typeof v === "string" ? v : "");
-      return await services.repo.connectGitea({ baseUrl: str(args.baseUrl), username: str(args.username), password: str(args.password), ...(typeof args.otp === "string" && args.otp !== "" ? { otp: args.otp } : {}) });
+      const r = await services.repo.connectGitea({ baseUrl: str(args.baseUrl), username: str(args.username), password: str(args.password), ...(typeof args.otp === "string" && args.otp !== "" ? { otp: args.otp } : {}) });
+      return { connection: r.connection, remainingToken: r.remainingToken ?? null, message: r.message ?? null };
     } catch (e) {
       throw repoFailed(e);
     }

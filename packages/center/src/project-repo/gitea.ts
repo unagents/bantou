@@ -47,9 +47,16 @@ export interface GiteaDisconnectResult {
   message?: string;
 }
 
+/** 接続の結果。接続し直しで前の token を Gitea の側から消せなかった時は、その名前を remainingToken に入れる（接続自体は成功）。 */
+export interface GiteaConnectResult {
+  connection: RepoConnectionInfo;
+  remainingToken?: string;
+  message?: string;
+}
+
 export interface Gitea {
   provider: RepoProvider;
-  connect(input: GiteaConnectInput): Promise<RepoConnectionInfo>;
+  connect(input: GiteaConnectInput): Promise<GiteaConnectResult>;
   disconnect(id: string): Promise<GiteaDisconnectResult>;
 }
 
@@ -347,9 +354,14 @@ export function createGitea(deps: { store: RepoConnectionStore; log?: Logger; fe
         store.put(info, { token, tokenId, tokenName, username: login } satisfies GiteaSecret);
         saved = true;
         if (oldSecret && typeof oldSecret.tokenId === "number" && oldSecret.tokenId !== tokenId) {
-          if (!(await deleteToken(baseUrl, login, token, oldSecret.tokenId))) log(`Gitea の接続 ${info.id}: 前の token（${String(oldSecret.tokenName ?? "")}）を Gitea の側から消せなかった`);
+          // 前の token を消す（Basic の password の欄に新しい token。password・OTP は送り直さない）。消せなくても接続し直しは成功
+          if (!(await deleteToken(baseUrl, login, token, oldSecret.tokenId))) {
+            const remainingToken = typeof oldSecret.tokenName === "string" ? oldSecret.tokenName : "";
+            log(`Gitea の接続 ${info.id}: 前の token（${remainingToken}）を Gitea の側から消せなかった`);
+            return { connection: info, remainingToken, message: `Gitea の側の前の token「${remainingToken}」は消せなかった。Gitea の設定（アプリケーション）の画面で消せる` };
+          }
         }
-        return info;
+        return { connection: info };
       } catch (e) {
         // 保存まで行けなかった token を Gitea の側に残さない
         if (!saved && !(await deleteToken(baseUrl, username, token, tokenId))) log(`Gitea の接続に失敗: 作りかけの token（${tokenName}）を Gitea の側から消せなかった`);

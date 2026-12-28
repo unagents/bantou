@@ -780,6 +780,12 @@ export const typeDefs = /* GraphQL */ `
     private: Boolean!
     defaultBranch: String
   }
+  """ Gitea の接続の結果。接続し直しで前の token を Gitea の側から消せなかった時だけ、remainingToken（その token の名前）と message（消し方）が入る（接続自体は成功） """
+  type GiteaConnectResult {
+    connection: RepoConnection!
+    remainingToken: String
+    message: String
+  }
   """ 接続を外した結果。remoteToken: deleted = 接続の先の token も消した / remains = 消せず残った（tokenName の物。message に消し方） / none = 消す token が無い """
   type RepoDisconnectResult {
     id: String!

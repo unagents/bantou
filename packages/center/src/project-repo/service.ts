@@ -6,7 +6,7 @@
 import type { Logger } from "../log.js";
 import { RepoError, type RemoteRepo, type RepoConnectionInfo, type RepoConnections } from "./contract.js";
 import { createRepoConnectionStore } from "./connections.js";
-import { createGitea, type GiteaConnectInput, type GiteaDisconnectResult } from "./gitea.js";
+import { createGitea, type GiteaConnectInput, type GiteaConnectResult, type GiteaDisconnectResult } from "./gitea.js";
 
 /** 切断の結果（種類を問わない形。Gitea の token の後始末の結果を含む）。 */
 export type RepoDisconnectResult = GiteaDisconnectResult;
@@ -16,7 +16,7 @@ export interface RepoService {
   connections: RepoConnections;
   list(): RepoConnectionInfo[];
   /** Gitea を接続する（password・OTP はこの呼び出しの間だけ使い、保存しない）。 */
-  connectGitea(input: GiteaConnectInput): Promise<RepoConnectionInfo>;
+  connectGitea(input: GiteaConnectInput): Promise<GiteaConnectResult>;
   /** 接続を外す（外した先の token の後始末の結果を返す）。 */
   disconnect(id: string): Promise<RepoDisconnectResult>;
   /** 接続で見えるリポジトリの一覧。 */
