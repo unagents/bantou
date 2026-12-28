@@ -300,12 +300,3 @@ test("exists: 繋ぎの切れた置き場（直さずに移した物）は版 1 
     t.done();
   }
 });
-
-test("publishTo: まだ実装していない（#227）", async () => {
-  const t = fresh();
-  try {
-    await refuses(createRepoLayout().publishTo(t.project, authOf("unused")), "failed");
-  } finally {
-    t.done();
-  }
-});

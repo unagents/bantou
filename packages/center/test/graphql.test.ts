@@ -35,7 +35,7 @@ const MUTATION_FIELDS = [
   "restartSession", "setSessionModel", "setSessionAgentOption", "setServerMaxParallel", "setRemoteAgent", "removeRemoteAgent", "replyWorker", "reportDesktopUpdated","terminalInput", "terminalResize", "attachToSession", "resolveApproval", "rejectApproval", "revokeApproval", "checkCenterUpdate", "startCenterUpdate", "createNamedAgent", "updateNamedAgent", "setDefaultAgent", "deleteNamedAgent", "deleteNamedAgentWithHandover", "checkAgentExecutable", "setSessionAgent", "startAgentLogin", "submitAgentLoginCode", "cancelAgentLogin", "checkAgentLogin",
   "deleteSessionRequest",
   // プロジェクトのリポジトリの接続（#226）
-  "connectGitea", "disconnectRepoConnection",
+  "connectGitea", "disconnectRepoConnection", "publishSessionRepository",
   // GitHub の接続の流れ（#225）
   "startGithubConnect", "completeGithubConnect", "cancelGithubConnect", "addGithubInstallations",
   "addAgentPlugin", "setAgentPluginEnabled", "removeAgentPlugin", "setAgentPluginExecution",
