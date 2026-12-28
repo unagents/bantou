@@ -1909,7 +1909,7 @@ Resume notes for the session developing bantou (compact / session switch).
   3. 気づき 1 を直す指示が出たら、`packages/center/linux/update-center-linux.sh` の 381 行目の redirect の順を直し、`state/version` の無い dir で初回 apply を流して stderr が空になることを 203 の `real/` で確かめる。
   4. 片付けの指示が出たら、203 で `real` の supervisord を止めてから `~/bpc-204-it/real/` を消す（`w1` は別の指示があるまで残す）。
 
-### 2026-12-28T13:33Z 追記 24（#204: 気づき 1 の修正の push、認証付き /mcp・typecheck・test 全体の結果、203 の real/ の撤収。この追記が最新。追記 23 は古い状態）
+### 2026-12-28T13:33Z 追記 24（#204: 気づき 1 の修正の push、認証付き /mcp・typecheck・test 全体の結果、203 の real/ の撤収。古い状態。最新は追記 25。追記 23 は古い状態）
 
 - 担当: BP-C。worktree `.scratch/bpc-204-compose/wt3`（detached HEAD）。枝 `feat/center-update-linux-204`、PR 218（未 merge）。
 - 実施内容: `sam-http` の指示を受け、追記 23 の気づき 1 を直して回帰 test を足し、`987e618c` として PR 218 の枝へ push した。認証付きの `/mcp`、typecheck、`npm test` を流した。203 の `~/bpc-204-it/real/` を止めて削除した。`sam-http` へ報告と確認 2 点を送った（返信は未着）。
@@ -1931,3 +1931,26 @@ Resume notes for the session developing bantou (compact / session switch).
   2. `cd .scratch/bpc-204-compose/wt3 && git status --short && git log --oneline -n 3`、`git ls-remote origin refs/heads/feat/center-update-linux-204` で手元と remote の先頭を比べる。
   3. レビューの依頼先が示されたら、PR 218 の `7d9ece42` と `987e618c` を対象に依頼する。
   4. 撤収の指示が出たら、203 で `w1` の supervisord を止め、process 0 件を確かめてから指示された範囲だけを消す。
+
+### 2026-12-28T13:38Z 追記 25（#204: 203 の専用一時領域の撤収。この追記が最新。追記 24 は古い状態）
+
+- 担当: BP-C。worktree `.scratch/bpc-204-compose/wt3`（detached HEAD）。枝 `feat/center-update-linux-204`、PR 218（未 merge）。
+- 実施内容: `sam-http` の撤収指示に沿い、203 の自担当の隔離領域だけを止めて消した。code は変えていない。
+- 確認できた事実:
+  - 13:35:48Z（停止前の読み取り）: `~/bpc-204-it` に属する process は 3 つ（supervisord pid 1981053、試験用 center の `sleep 1000000` pid 2111801、起動元の `bash -s` pid 1981051）。`real/` は無い。479xx の待ち受けは無い。
+  - 13:36:13Z: `w1` の supervisord を unix socket 経由の `ctl shutdown` で止めた（`Succeed to shutdown`）。上の 3 pid は消えた。
+  - 13:36:38Z: `/home/vagrant/bpc-204-it` は実 dir（owner vagrant、symlink 0、配下の mount 0、使用中の process なし）。
+  - 13:36:58Z: 手元の写しの file 数と 203 側の file 数（socket 1 個を除く）が 129 で一致したのを条件に `rm -rf -- /home/vagrant/bpc-204-it` を実行（exit 0、dir は無くなった）。`$HOME` の直下に `bpc-204` を含む名前は残っていない。
+  - 既存稼働として停止前に控えた 8 pid（146086、146192、3105426、3105440、3106116、3128436、3129706、3714718）は、停止後と削除後のどちらでも残っていた。
+  - 証跡の写し（手元、git の管理外）: `.scratch/bpc-204-compose/evidence-203-final/bpc-204-it-all.tgz`（168 件、5622330 byte、sha256 の先頭 `6e74051a86cb31de`）と `.scratch/bpc-204-compose/evidence-203-real/real-evidence.tgz`（11 件、sha256 の先頭 `46941853b05e8d66`）。
+- 残した物（消していない）:
+  - 手元の枝 `tmp/bpc-204-real-center`（`e304820c`）と worktree `.scratch/bpc-204-compose/wt-real`。`e304820c` を含む remote 追跡枝は無く、PR 218 の枝の祖先でもないので、消すと参照を失う。remote に `tmp/bpc-204*` の枝は無い（`git ls-remote` で確認）。
+  - 上の証跡の tgz 2 つ。
+- 変更ファイル: この追記と追記 24 の見出しだけ（`docs/handoff.md`）。
+- 未実施・未検証: 追記 24 の未実施の項目はそのまま。rollback の `ctl start` 1 回目の `error:30` の原因は未特定（観測は 203・linux-x64・1 回だけ）。203 での撤収後の再試験は行っていない（試験環境が無くなった）。
+- 残作業・阻害要因: `sam-http` の指示待ち。`e304820c` と一時の枝・worktree の扱い、証跡の tgz の保管先、PR 218 の独立レビューと merge の判断。
+- 再開の手順:
+  1. `check_messages` で `sam-http`・`sam` の返信を読む。
+  2. `cd .scratch/bpc-204-compose/wt3 && git status --short && git log --oneline -n 3`、`git ls-remote origin refs/heads/feat/center-update-linux-204` で手元と remote の先頭を比べる。
+  3. 203 で再試験が要るときは、`bpc-204-it-all.tgz` を別名の新しい dir へ展開して作り直す（既存稼働の dir と port は使わない）。
+  4. 一時の枝を消す指示が出たら、`git worktree remove .scratch/bpc-204-compose/wt-real` の後に `git branch -D tmp/bpc-204-real-center`。
