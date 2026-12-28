@@ -232,9 +232,52 @@ export interface UpdateManifest {
 - `packages/center-app/src-tauri` の `tauri.conf.json` と `Cargo.toml` を `updater|pubkey|endpoints` で検索して、該当行は無かった。
 - `packages/center/src` と `packages/center/scripts` を `tauri\.conf\.json|desktop/src-tauri` で検索して、該当行は無かった。center から Desktop の設定を読む code は無い。
 
-未決定（#204 の担当が案を出し、Sam が決める）:
+未決定だった事（2026-12-28 08:40Z に Sam が決定した。決定は下の 8.9。この一覧は古い状態）:
 
 - Linux の center が公開鍵を得る経路（既存の実装に無い）。値の正本は上の `plugins.updater.pubkey` とし、写しを別の正本として持たない。
 - Linux の取得で使う asset の名前（`manifest.json`・`manifest.json.sig`・artifact）と、release の答えからの選び方。URL は `DOWNLOAD_PREFIX` で始まるものだけを受ける想定。
 
 未確認: 上の公開鍵に対応する鍵で Linux の manifest に署名した release は、まだ無い（実物で確かめていない）。
+
+### 8.9 Linux の公開鍵の経路と、取得する asset（2026-12-28 08:40Z の Sam の決定で固定）
+
+決定（公開鍵）:
+
+- 公開鍵の単一の正本は `packages/desktop/src-tauri/tauri.conf.json` の `plugins.updater.pubkey`（公開の値）。
+- Linux の center へは、build の時に正本から共有または埋め込む。
+- 実行の時に Desktop の file を読まない。秘密鍵と新しい鍵は要らない。
+
+決定（取得）:
+
+- manifest・署名・artifact は、#202 の正式な命名のものを、同じ release から、既存の `LATEST_URL` と `DOWNLOAD_PREFIX` で取る。
+- 対象の os・arch・version の asset を厳密に選ぶ。
+- 検証 NG と、asset が存在しない場合は fail closed（更新しない）。
+
+既存の配布 URL の構造（`packages/center-app/src-tauri/src/update_release.rs` を読み取りで確かめた事実）:
+
+- release の答えは `LATEST_URL` から取る。版は `tag_name` から読む（先頭の `v` は外す）。
+- asset は答えの `assets[]` から `name` で選び、`browser_download_url` が `DOWNLOAD_PREFIX` で始まり、かつ asset の名前で終わるものだけを受ける。
+- 同じ file の test の答えの例では、asset の URL は `<DOWNLOAD_PREFIX>v<版>/<asset の名前>`（例: `https://github.com/unagents/bantou/releases/download/v0.1.81/bantou_0.1.81_aarch64.dmg`）。
+- 同じ例の release は `latest.json` という asset も持つ。下の Linux の名前と重ならない。
+
+#202 の出力の具体名（#202 の枝 `2461085f` の `packages/center/scripts/build-linux.ts`・`sign-manifest.mjs`・`docs/ops/update-linux-artifacts.md` を読み取りで確かめた事実）:
+
+- artifact: `bantou-center-<版>-linux-<arch>`。`<arch>` は `x64` か `arm64`。`<版>` は `packages/desktop/package.json` の版（`X.Y.Z`）。
+- manifest: `manifest.json`。項目は `version`、`commit`、`files[]`（`os`、`arch`、`filename`、`sha256`、`size`）。`--arch` の既定は `all`（x64 と arm64）。
+- 署名: `manifest.json.sig`。
+- `SHA256SUMS` も出る。読み手の検証は 7.1 の順（署名 → manifest の項目 → artifact）。
+
+選び方（上の決定と事実からの帰結。#204 が実装する）:
+
+1. `LATEST_URL` の答えの `assets[]` から、名前が `manifest.json` と `manifest.json.sig` のものを選ぶ。
+2. 署名を検証した manifest の `version` が、release の `tag_name` の版と同じ事を確かめる。
+3. manifest の `files[]` から、`os` が `linux` で `arch` が自分の arch の 1 件を選ぶ。その `filename` が `bantou-center-<版>-linux-<arch>` と同じ事を確かめる。
+4. `assets[]` から、名前がその `filename` と同じものを選ぶ。
+5. どの asset も、URL が `DOWNLOAD_PREFIX` で始まり、asset の名前で終わる事を確かめる。
+6. 1〜5 のどれかが満たされない場合と、検証 NG の場合は、更新しない。
+
+未確認・未実施:
+
+- Linux の asset（`manifest.json`・`manifest.json.sig`・`bantou-center-<版>-linux-<arch>`）を持つ release は、実物で確かめていない。release へ載せる手順も、読んだ範囲では見つかっていない。
+- build の時に公開鍵を埋め込む実装と、取得（download）の実装は、まだ無い。
+- 上の具体名は #202 の担当との照合の前（照合の結果はこの節へ追記する）。
