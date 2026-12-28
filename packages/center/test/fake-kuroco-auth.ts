@@ -1,6 +1,6 @@
 // 認証つきの agent の fixture（#143。契約候補の写し: src/kuroco-auth.ts）。test 専用（src からは import しない）。
 // 公式 SDK 0.1.0-rc.2 の AgentInfo に auth は無いので、ここで足して KurocoPort の agents の形に載せる。
-// 宣言は Kuroco の契約候補（unagents/kuroco PR #27、commit 02195089）の形: 方式は type / id / label、form の項目は required・secret が必須。
+// 宣言は Kuroco の契約候補（unagents/kuroco PR #27、commit c95433a3e1e52b7366859b15a72dbe4fbd66514a）の形: 方式は type / id / label、form の項目は required・secret が必須。
 // 秘密・URL・code に見立てた値は SECRET の 1 語だけ。照会の結果・log にこの語が出ない事を test が確かめる。
 import type { AgentInfo, KurocoPort } from "../src/kuroco-port.ts";
 import type { AuthSchema, AuthState } from "../src/kuroco-auth.ts";

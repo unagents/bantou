@@ -1,6 +1,6 @@
 // Kuroco の agent ごとの認証の照会（#143。契約候補の写し）。Kuroco の口は fixture（fake-kuroco-auth.ts）。
 // 確かめる事: form / oauth / deviceCode、未対応・認証不要・未設定・期限切れ・無効の区別、形の合わない宣言と状態、status() の失敗と時間切れ、秘密を通さない事、
-// 写しの検査が Kuroco の契約候補の fixture（test/fixtures/kuroco-auth/。unagents/kuroco commit 02195089 の packages/contract/fixtures/auth/ の写し）と同じ合否になる事。
+// 写しの検査が Kuroco の契約候補の fixture（test/fixtures/kuroco-auth/。unagents/kuroco commit c95433a3e1e52b7366859b15a72dbe4fbd66514a の packages/contract/fixtures/auth/ の写し）と同じ合否になる事。
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

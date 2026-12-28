@@ -1,6 +1,6 @@
 // Kuroco の agent ごとの認証の照会（#143。上位の契約は unagents/kuroco #23・#24）。
 //
-// 【契約候補の写し】ここの型と検査は、Kuroco の契約候補（unagents/kuroco PR #27、commit 02195089、
+// 【契約候補の写し】ここの型と検査は、Kuroco の契約候補（unagents/kuroco PR #27、commit c95433a3e1e52b7366859b15a72dbe4fbd66514a、
 // docs/auth-contract.md・packages/contract/src/auth.ts）のうち、Bantou が読む分（宣言 schema と AuthStatus）を写した物。
 // Bantou が pin している公式 SDK（0.1.0-rc.2）の @kuroco/contract にはまだ無いので import できない。
 // 認証つきの版を pin したら、写しを消して @kuroco/contract の型と validateAuthSchema・validateAuthStatus へ替える。

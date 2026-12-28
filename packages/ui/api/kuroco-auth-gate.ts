@@ -1,6 +1,6 @@
 // Pure part of "add a Kuroco agent" (#143): the gate that lets the add be confirmed only after the agent is authenticated.
 // No import of the app, so a test can load it. The states and method types mirror the center's `kuroco-auth.ts`, which copies
-// Kuroco's contract candidate (unagents/kuroco PR #27, commit 02195089); both go when a Kuroco with auth is pinned.
+// Kuroco's contract candidate (unagents/kuroco PR #27, commit c95433a3e1e52b7366859b15a72dbe4fbd66514a); both go when a Kuroco with auth is pinned.
 //
 // What this screen does NOT do: it has no login form, sends no credential, and never calls `authenticate`.
 // The auth screen is Kuroco's common MCP App, shown by the MCP Apps Host (#183). This gate only asks an injected
