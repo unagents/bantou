@@ -56,14 +56,23 @@ const target = (name: string) => (props.session && name !== props.internalTarget
 interface ListState { loading: boolean; result?: McpAppToolsResult | null; error?: string }
 const lists = reactive<Record<string, ListState>>({});
 
-async function loadTools(name: string) {
-  if (lists[name]?.loading) return;
+// The list being fetched, per name: a second call during the fetch waits for the same one (the automatic open of an auth request
+// must not read the list before it has arrived). The press of the button during a fetch still starts nothing new.
+const listLoads = new Map<string, Promise<void>>();
+function loadTools(name: string): Promise<void> {
+  if (lists[name]?.loading) return listLoads.get(name) ?? Promise.resolve();
   lists[name] = { loading: true };
-  try {
-    lists[name] = { loading: false, result: await fetchMcpAppTools(target(name)) };
-  } catch (e) {
-    lists[name] = { loading: false, error: e instanceof Error ? e.message : String(e) };
-  }
+  const p: Promise<void> = (async () => {
+    try {
+      lists[name] = { loading: false, result: await fetchMcpAppTools(target(name)) };
+    } catch (e) {
+      lists[name] = { loading: false, error: e instanceof Error ? e.message : String(e) };
+    }
+  })().finally(() => {
+    if (listLoads.get(name) === p) listLoads.delete(name);
+  });
+  listLoads.set(name, p);
+  return p;
 }
 const listKind = (s: ListState) => (s.error ? "error" : s.result === null ? "absent" : s.result ? mcpAppListKind(s.result.status) : "");
 const listText = (s: ListState) =>
