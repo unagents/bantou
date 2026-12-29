@@ -2264,3 +2264,22 @@ Resume notes for the session developing bantou (compact / session switch).
 - 未実施・未検証: lock の本体（159〜188 行目、400〜428 行目）の全文の読み取り（grep の該当行のみ見た）。recover の caller の決定・実装・試験。追記 36 の未実施はそのまま残る（`state-lock.ts` の Linux 対応、新版側の build、実 binary での受入項目、arm64、`packages/center` の test 全体）。#204 は未達のままで、develop への merge と Close はしない（2026-12-28T19:23Z の `sam-http` の指示）。
 - この追記は未 commit・未 push。
 - 再開手順: 1) `check_messages` で `sam-http` の返答を読む（問い: state-lock の Linux 対応、handoff の commit・push の可否、recover の caller の置き場、`downloading` を誰が書くか）。2) 指示が出たら実装し、`update-center-linux.test.mjs` に試験を足す。3) 追記 36 の再開手順 3) 以降へ続ける。
+
+#### #204 追記 40（2026-12-29T00:16Z、起動時の二段復旧の隔離実証。製品 code は未変更。この追記が最新。追記 39 の再開手順は古い）
+
+- 対象: branch `feat/center-update-linux-204`、worktree `.scratch/bpc-204-compose/wt3`。実証用の file は worktree の外の `.scratch/bpc-204-compose/demo-recover2/`（`two-stage.sh`、`demo.sh`、`worlds/`。git 管理外）。
+- 経緯: `sam-http` の指示（2026-12-29T00:08Z）。apply の前の recover だけでは OS 再起動後に回復できないので不足。子 center の起動前に中断を検出して旧 binary を戻し、監督の起動後に確かめたときだけ `rolled_back` にする最小手順を提案・隔離実証する。現行 `recover` は ctl 依存なので無条件の ExecStartPre では呼ばない。別サービスや監督の追加は不可。次回 apply の前の recover は補完のみ。
+- 提案（未実装。決定ではない）:
+  - 一段目 pre（子 center の起動前、ctl を使わない）: `.prev` が在れば、旧 binary の sha256 を目印 `<state>/recover-pending` に書いてから `mv -f .prev -> bantou-center`、`.stage` を消し、state を `rolling_back` に留める。`.prev` も目印も無く state が途中の段なら `failed`（binary は変えない）。目印だけ在れば何も変えない。
+  - 二段目 post（監督の起動後）: 目印が在るときだけ、`ctl status` が Running で settle 後も Running、かつ binary の sha256 が目印と同じなら `rolled_back`、それ以外は `rollback_failed`。目印を消す。start・stop は呼ばない。
+- 実施内容と結果（`bash demo.sh`、終了コード 0。監督は既存の `test/fake-supervisord.sh` の複写で、監督が子を起こした結果は `sv` file への書き込みで代用した）:
+  - A verifying で中断 → pre: `rolling_back`・旧 binary・目印あり → 旧 binary が Running → post: `rolled_back`。
+  - B starting で中断 → pre: `rolling_back` → 旧 binary が Exited → post: `rollback_failed`。
+  - C 何も残っていない → pre・post とも何も変えない（status.json は作られない）。
+  - D pre が 2 回走る → `rolling_back` のまま、post で `rolled_back`。
+  - E stopping で中断、`.prev` なし → pre: `failed`、binary は不変。post は何もしない。
+  - F 比較: 現行 `recover` を監督が応答しない状態で呼ぶ → exit 1、`rollback_failed`。その後に監督が旧 binary を Running にしても state は `rollback_failed` のまま。
+  - A〜F の全てで trace に ctl の start・stop は 0 件。実証の後、wt3 の `git status --short` は空、HEAD は `ab2ff4a3`。
+- 未実施・未検証: health（`/graphql`）と旧 version の確認（既存 script の `verify_up` も Running と hash まで。実証も同じ）。実物の systemd unit・Go supervisord 0.7.7 の起動順での確認（pre と post を unit・既存 program のどこに置くかは未決定・未実証）。pre の `mv` の途中での電源断。lock が残った状態との組み合わせ。apply と pre・post の同時実行。製品 code への組み込みと `update-center-linux.test.mjs` への試験の追加。`downloading` は script が書かない state で、契約 8.6 との不一致は追記 39 の評価のまま。追記 36 の未実施（`c0c33ae1` 基点での Linux lock の再利用、新版側の build、実 binary での受入項目、署名、arm64、`packages/center` の test 全体）も残る。#204 は未達で、develop への merge と Close はしない。
+- 変更ファイル: `docs/handoff.md`（この追記）。製品 code と test は変えていない。203 には接続していない。
+- 再開手順: 1) `check_messages` で `sam-http` の返答を読む（問い: pre・post の置き場、health と version の確認方法、製品 code への組み込みの可否）。2) 再現は `cd .scratch/bpc-204-compose/demo-recover2 && bash demo.sh`。3) 指示が出たら `update-center-linux.sh` に組み込み、`update-center-linux.test.mjs` に A〜E の試験を足す。4) 追記 36 の再開手順 3) 以降へ続ける。
