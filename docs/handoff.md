@@ -1263,3 +1263,9 @@ Resume notes for the session developing bantou (compact / session switch).
   3. 203 の実機で、unit を render して置き、更新を途中で止めた状態から起動し、`rolled_back` になる事と、起動しない時に unit が失敗する事を確かめる。
   4. 結果を #204 に記録し、この節を更新して sam-http へ報告する。
 - 最新の状態（2026-12-29。この節の見出しと「対象」の「commit 前」「未 commit」、および「未実施」のうち commit を置き換える）: `release/center-update-204` に local commit 済み（c0c33ae1 の直上の 1 commit。SHA は `git log -n 1` で見る）。この commit は 36 file で、この節の二段 recover の分に加え、worktree に残っていた #204 の未 commit の変更も含む（内訳は `git show --stat HEAD`）。upstream は未設定で、push・PR は未実施。実機の systemd での実証、center の test 全体と typecheck、CI も未実施のまま。
+- 最新の状態 2（2026-12-29。上の「最新の状態」の「local commit 済み」「push・PR は未実施」を置き換える。見出しの「commit 前の状態」も古い）: `release/center-update-204` を通常 push し（force なし）、`release/server-0.15.4` 宛ての draft PR #255（https://github.com/unagents/bantou/pull/255）を出した。PR 作成時の head は 31ab7dcd（f1e076e9 の上に、#204 の範囲外だった docs/ops/server-install.md を base c0c33ae1 の内容へ戻す commit）で、その上にこの追記の commit が載る。
+  - 検証: CI と同じ手順（`.github/ci/check.sh center`）で typecheck rc=0（f1e076e9 で実施。31ab7dcd 以降は docs だけの変更で、再実施していない）。test は rc=1 で、落ちる test の名前は HEAD（f1e076e9）と base（c0c33ae1）で同じ 12 件（HEAD だけ 0、base だけ 0）。独立レビュー（読み取りのみ）は、秘密の混入・署名検証の省略・tauri.conf.json の改変は見当たらないと報告した。
+  - 未実施: 実 systemd の host での recover-pre / recover-post の実証。GitHub Actions（pr-checks.yml は develop 宛ての PR だけで起動するため、#255 では自動では走らない）。
+  - 203（vagrant@192.168.1.203、proA1706）の現状（読み取りだけで確認）: linger=yes、user systemd は degraded、`~/bpc-204-it` は無い（supervisord の実物も無い）。稼働中の center（/opt/bantou/center/.local/opt/bantou-center/current）には触れていない。
+  - 制約: develop への merge と Issue の Close は禁止（sam-http の指示）。#255 は draft のまま。
+  - 次に再開する手順: (1) sam-http の指示を check_messages で確かめる。(2) 実証の指示があれば、203 の稼働中の center とは別の場所（例 `~/bpc-204-it`）に BIN_DIR / STATE_DIR / supervisord を置き、user unit で recover-pre → supervisord → recover-post を流して status.json と終了コードを証跡に残す。(3) 結果を #255 とこの節に記録して sam-http へ報告する。
