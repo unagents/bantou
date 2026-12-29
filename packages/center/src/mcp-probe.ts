@@ -54,6 +54,8 @@ export function classify(e: unknown, StreamableHTTPError: new (...a: never[]) =>
     return { kind: "protocol" };
   }
   if (e instanceof Error && e.name === "TypeError" && e.message === "fetch failed") return { kind: "unreachable" };
+  // bun の fetch は接続の失敗を TypeError でなく code つきの Error で投げる（bun 1.3.13 で実測した 2 つだけ）
+  if (e instanceof Error && e.name === "Error" && ((e as { code?: unknown }).code === "ConnectionRefused" || (e as { code?: unknown }).code === "ECONNRESET")) return { kind: "unreachable" };
   if (e instanceof Error && e.name === "UnauthorizedError") return { kind: "auth", httpStatus: 401 };
   return { kind: "protocol" };
 }
