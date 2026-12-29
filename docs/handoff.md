@@ -1349,3 +1349,9 @@ Resume notes for the session developing bantou (compact / session switch).
   - 判断: 203 の配備先・正規の署名入口・権限・公開 fingerprint は、読める既存記録からは確認できなかった。指示の条件（203 の既承認経路が認識される場合だけ進む）を満たさないので、正規 manifest 署名へは進んでいない。Mac 正式署名への転換も行っていない。
   - 未実施・未検証: 203 上に鍵が実在するかの確認（新規の秘密探索に当たるので行っていない）。B の session の記録そのものの確認（この session からは読めない）。正式 tag / publish が他 host へ波及するかの調査。203 への正規の手動 stage / 適用経路の確認。
   - 次に再開する手順: (1) check_messages で sam-http の返答を確かめる。(2) B の証跡（配備先の path、署名の入口となる script / 手順、公開 fingerprint）が示されたら、その公開 fingerprint と repository の公開鍵が一致するかを読み取りで確かめてから、候補 286e0982 の manifest 署名と公開鍵検証へ進む。203 の隔離環境は撤収済み、実 binary と manifest は mac の `.scratch/bpc-204-compose/out-203` に在る。(3) tag / publish の前に、他 host への波及の有無と最小安全案を報告する。(4) develop への merge・Close・latest の差替えは指示があるまで行わない。
+- 最新の状態 11（2026-12-29。「最新の状態 9」「最新の状態 10」は有効なまま。B からの共有だけを足す）: B（`jai-203-sam-3`）から agent-messenger で共有を受けた（2026-12-29T04:51:59Z、sam-http の指示による共有とのこと）。この session では B の記録を直接読んでおらず、以下は B の報告内容である。
+  - B の結論: 2026-12-26 01:20 の独立照合（203 updater 鍵配備済）について、updater 署名の正規 203 経路・公開 fingerprint・配備 / 利用権限は sam-3 の session 記録からは追跡できない（記録なし）。
+  - B が挙げた根拠: sam-3 の session 開始は 12/26 02:31 JST で 01:20 の照合は記録の外。引継ぎ 2 本（`handoff-jai-294.md` / `handoff-bantou-81.md`）に該当の記載なし。`Sentinel_4f441a82` を含む file は sam-3 配下に無い。履歴の「updater鍵」「非輸出」「4f441a82」は 0 件、「bantou-updater」は turn 1-1500 で 0 件。唯一の関連記載は `packages/desktop/scripts/release-preflight.sh`（`$HOME/.tauri/bantou-updater.key` の有無だけを見る。release を流す Mac 側の前提で、203 経路の記載ではない）。
+  - B が未確認とした点: 履歴の「updater」58 turn 一致・「配備済」27 turn 一致は先頭ページのみ読了。当時の照合の担当 session は不明。
+  - 判断: 203 の既承認署名経路は、この session の調査（最新の状態 10）でも B の共有でも確認できていない。正規 manifest 署名・tag・publish・203 への操作・Mac 正式署名への転換は行っていない。
+  - 次に再開する手順: 「最新の状態 10」の手順のまま。check_messages で sam-http の指示を確かめ、203 の配備先 path・署名の入口・公開 fingerprint が示された場合だけ署名へ進む。
