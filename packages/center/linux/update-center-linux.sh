@@ -37,6 +37,7 @@ SETTLE="${BANTOU_UPDATE_SETTLE:-3}" # Running が続くのを見る秒
 BEAT="${BANTOU_UPDATE_BEAT:-60}"
 PROGRAM="center"
 STOP_WAIT=30 # supervisord の stopwaitsecs=20 より長く
+RETRY_TIMEOUT=10 # recover-post の確かめ直し（前回が rollback_failed）で待つ上限の秒
 
 TARGET="${BIN_DIR}/bantou-center"
 STAGE="${BIN_DIR}/.bantou-center.stage"
@@ -438,7 +439,8 @@ esac
 # recover-pre: supervisord が起きる前。ctl は使えないので file だけを戻し、確かめが要る印（PENDING。中身は戻す binary の hash）を置く。
 #   戻せない時は exit 1（確かめ終わっていない新しい binary で起こさない）。
 # recover-post: supervisord が起きた後。印が在る時だけ、Running が続く事と hash を確かめて rolled_back / rollback_failed を書く。
-#   確かめられなければ exit 1（unit は失敗になる）。印は結果を書いたら消す（起こし直しの度に繰り返さない）。
+#   確かめられなければ exit 1（unit は失敗になる）。印は確かめられた時（rolled_back）にだけ消す。
+#   rollback_failed の間は印を残し、unit の起こし直し（Restart=）の度に確かめ直して失敗させる（起きていない center で unit を active にしない）。
 PENDING="${STATE_DIR}/recover-pending"
 if [ "$CMD" = recover-pre ] || [ "$CMD" = recover-post ]; then
   exec </dev/null >>"$LOG" 2>&1
@@ -475,16 +477,21 @@ if [ "$CMD" = recover-pre ] || [ "$CMD" = recover-post ]; then
     WANT=""
     { IFS= read -r WANT <"$PENDING"; } 2>/dev/null || true
     say "==== recover-post: 戻した binary で center が起きたかを確かめる"
+    # 起こし直しでの確かめ直し（前回が rollback_failed）は待ちを短くする。
+    # TIMEOUT（60 秒）のまま待つと 1 回が約 65 秒になり、unit の StartLimit（300 秒に 5 回）に掛からず起こし直しが止まらない。
+    if [ "$PREV_STATE" = rollback_failed ] && [[ "$TIMEOUT" =~ ^[0-9]+$ ]] && [ "$TIMEOUT" -gt "$RETRY_TIMEOUT" ]; then
+      TIMEOUT="$RETRY_TIMEOUT"
+    fi
     if ! [[ "$WANT" =~ ^[0-9a-f]{64}$ ]]; then
       finish rollback_failed "前の binary には戻したが、確かめに使う hash を読めない（${PENDING}）"
       RC=1
     elif verify_up "$WANT"; then
       finish rolled_back "更新が途中で止まっていた。前の binary に戻し、center が Running であることを確かめた"
+      rm -f "$PENDING"
     else
       finish rollback_failed "前の binary には戻したが center の起動を確かめられない: ${VERIFY_ERR}"
       RC=1
     fi
-    rm -f "$PENDING"
   fi
   drop_lock
   rm -f "$CAP"

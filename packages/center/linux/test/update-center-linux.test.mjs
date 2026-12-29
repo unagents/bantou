@@ -282,8 +282,23 @@ test("recover-post: after recover-pre, a center that is not Running ends rollbac
   assert.equal(s.state, "rollback_failed");
   assert.match(s.message, /前の binary には戻した/);
   assert.equal(w.target(), OLD);
-  assert.equal(existsSync(w.at("state/recover-pending")), false);
+  assert.equal(readFileSync(w.at("state/recover-pending"), "utf8").trim(), sha(OLD));
   assert.deepEqual(w.actions(), []);
+  // a restart of the unit checks again and keeps failing while the center is down
+  const again = w.run("recover-pre");
+  assert.equal(again.status, 0, again.stderr);
+  assert.equal(w.status().state, "rollback_failed");
+  const again2 = w.run("recover-post");
+  assert.equal(again2.status, 1);
+  assert.equal(w.status().state, "rollback_failed");
+  assert.equal(readFileSync(w.at("state/recover-pending"), "utf8").trim(), sha(OLD));
+  // once the center is Running on the old binary the next start ends rolled_back and drops the mark
+  writeFileSync(w.at("sv"), "Running\n");
+  const ok = w.run("recover-post");
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.equal(w.status().state, "rolled_back");
+  assert.equal(existsSync(w.at("state/recover-pending")), false);
+  assert.equal(existsSync(w.at("state/lock")), false);
 });
 
 test("recover-pre / recover-post: with nothing left over they change nothing", (t) => {

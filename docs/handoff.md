@@ -1278,3 +1278,14 @@ Resume notes for the session developing bantou (compact / session switch).
   - 検証の未実施: この追記は docs だけで、test・typecheck は再実施していない。GitHub Actions は #255 では走っていない。
   - 制約: develop への merge と Issue の Close は禁止（sam-http の指示）。#255 は draft のまま。
   - 次に再開する手順: (1) check_messages で sam-http の返事（C の食い違いを直すか、203 の残りを消すか）を確かめる。(2) 直す指示なら `recover-post` と test（`linux/test/update-center-linux.test.mjs`）を変え、`run-sd2.sh` の C を 203 で流し直す。(3) 消す指示なら 203 で unit file と `~/bpc-204-it` を消し、`systemctl --user daemon-reload` を行う。
+- 最新の状態 4（2026-12-29。上の「最新の状態 3」の「C で見つかった食い違い（未修正）」「直すかは未決定」「次に再開する手順」を置き換える）: sam-http の指示（`rollback_failed` の間は `recover-pending` を残し、unit の起こし直しの度に `recover-post` が確かめ直して unit を失敗させる）で直した。
+  - 変更: `packages/center/linux/update-center-linux.sh` の `recover-post` は、確かめられた時（`rolled_back`）にだけ `recover-pending` を消す。前回が `rollback_failed` の確かめ直しは待ちの上限を `RETRY_TIMEOUT=10` 秒に縮める（60 秒のままだと 1 回が約 65 秒になり、雛形の `StartLimitIntervalSec=300` / `StartLimitBurst=5` に掛からず起こし直しが止まらないため）。雛形の unit の値は変えていない。`packages/center/linux/test/update-center-linux.test.mjs` に、確かめ直しが失敗し続ける事と、center が Running になれば `rolled_back` で印が消える事の確認を足した。
+  - test: `packages/center` で `node --test linux/test/update-center-linux.test.mjs` は 19 pass / 0 fail。
+  - 203 の実 systemd での再実測（user unit `bpc-204-it-center`、`~/bpc-204-it/sd1`、証跡は 203 の `~/bpc-204-it/evidence/sd4/run.out` 226 行。測った script の sha256 はこの commit の物と一致）:
+    - A（通常の起動）: start は rc=0、`recover-pending` 無し。
+    - B（prev が残った状態からの起動）: start は rc=0（4 秒）、binary は旧へ戻り、`recover-pending` と prev は残らない。
+    - C（戻した binary が終了 1）: start は rc=1（60 秒）、`status.json` は `rollback_failed`、`recover-pending` は残る。起こし直しは約 10 秒ごとに失敗し、nrestarts=5 で止まった（journal に `Start request repeated too quickly`）。unit は failed のまま、その後 80 秒の観測で変化なし。center が起きていないまま unit が active になる動きは出なかった。
+  - 実測後の 203: unit `bpc-204-it-center` は inactive / disabled、`~/bpc-204-it/sd1` の process は 0 件。unit file（`~/.config/systemd/user`）と `~/bpc-204-it` は残してある（消してよいかは未回答）。`~/bpc-204-it2` とその supervisord（pid 2711504）も残っている。稼働中の center（pid 2437618）は実測の前後で同じ pid。
+  - 未実施・未検証: typecheck と他の test は再実施していない。GitHub Actions は #255 では走っていない。第三者レビューは未実施。203 の後片付けは未実施。start-limit で止まった後に手で復旧する手順（`systemctl reset-failed` など）は docs に書いていない。
+  - 制約: develop への merge と Issue の Close は禁止（sam-http の指示）。#255 は draft のまま。
+  - 次に再開する手順: (1) `git log -n 1` と remote の `release/center-update-204` が同じ commit かを見る（違えば通常 push。force は使わない）。(2) check_messages で sam-http の返事（レビュー、203 の残りを消すか）を確かめる。(3) 消す指示なら 203 で unit file と `~/bpc-204-it` を消し、`systemctl --user daemon-reload` を行う。
