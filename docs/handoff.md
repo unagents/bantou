@@ -1269,3 +1269,12 @@ Resume notes for the session developing bantou (compact / session switch).
   - 203（vagrant@192.168.1.203、proA1706）の現状（読み取りだけで確認）: linger=yes、user systemd は degraded、`~/bpc-204-it` は無い（supervisord の実物も無い）。稼働中の center（/opt/bantou/center/.local/opt/bantou-center/current）には触れていない。
   - 制約: develop への merge と Issue の Close は禁止（sam-http の指示）。#255 は draft のまま。
   - 次に再開する手順: (1) sam-http の指示を check_messages で確かめる。(2) 実証の指示があれば、203 の稼働中の center とは別の場所（例 `~/bpc-204-it`）に BIN_DIR / STATE_DIR / supervisord を置き、user unit で recover-pre → supervisord → recover-post を流して status.json と終了コードを証跡に残す。(3) 結果を #255 とこの節に記録して sam-http へ報告する。
+- 最新の状態 3（2026-12-29。上の「最新の状態 2」の「未実施: 実 systemd の host での recover-pre / recover-post の実証」と「203 の現状」を置き換える）: 203（vagrant@192.168.1.203）の実 systemd で実測した。user unit `bpc-204-it-center`（enable なし）、場所は `~/bpc-204-it/sd1`、supervisord は実物、center は代わりの script。証跡は作業ディレクトリの `.scratch/bpc-204-compose/evidence-203-sd2/run.out`（165 行、repo の外）。
+  - A（通常の起動）: 成功。
+  - B（`.bantou-center.prev` が残った状態からの起動）: `recover-pre` が前の binary へ戻し、`recover-post` が 3 秒後に `rolled_back` を書いた。unit は active、`recover-pending` と prev は残らない。
+  - C（戻した binary が終了 1）: `recover-post` が 60 秒後に `rollback_failed` を書き、ExecStartPost は status=1、`systemctl --user start` は rc=1。ここまでは雛形の注記どおり。
+  - C で見つかった食い違い（未修正）: `Restart=on-failure` の 2 回目の起動（nrestarts=1）では、center が exit status 1 のまま unit が active になった。原因は `update-center-linux.sh` の `recover-post` が結果を書いた後に `recover-pending` を消す事で、2 回目は印が無く、何も確かめずに 0 で終わる。`status.json` は `rollback_failed` のまま残る。雛形の注記「確かめられなければ unit は失敗」は 1 回目にだけ当てはまる。直すか（例: `rollback_failed` の間は起こし直しでも失敗させる、または注記と docs を実際の動きへ合わせる）は未決定で、sam-http に尋ねる。
+  - 実測後の 203: unit `bpc-204-it-center` は inactive / disabled。unit file（`~/.config/systemd/user`）と `~/bpc-204-it` は残してある（未削除）。以前の実測の `~/bpc-204-it2` とその supervisord（pid 2711504）も残っている。稼働中の center（pid 2437618）は実測の前後で同じ pid。
+  - 検証の未実施: この追記は docs だけで、test・typecheck は再実施していない。GitHub Actions は #255 では走っていない。
+  - 制約: develop への merge と Issue の Close は禁止（sam-http の指示）。#255 は draft のまま。
+  - 次に再開する手順: (1) check_messages で sam-http の返事（C の食い違いを直すか、203 の残りを消すか）を確かめる。(2) 直す指示なら `recover-post` と test（`linux/test/update-center-linux.test.mjs`）を変え、`run-sd2.sh` の C を 203 で流し直す。(3) 消す指示なら 203 で unit file と `~/bpc-204-it` を消し、`systemctl --user daemon-reload` を行う。
