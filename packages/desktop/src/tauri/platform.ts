@@ -1,3 +1,4 @@
+import { convertFileSrc } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { error, info, warn } from "@tauri-apps/plugin-log";
@@ -31,6 +32,8 @@ export interface Platform {
   log(level: "info" | "warn" | "error", message: string): Promise<void>;
   /** The window this code runs in: its label and an event listener scoped to it. */
   currentWindow(): { label: string; listen(event: string, handler: () => void): Promise<UnlistenFn> };
+  /** The URL of the MCP Apps sandbox proxy: an origin of its own (the `mcpappsandbox` scheme, src-tauri/src/mcp_app_sandbox.rs). */
+  mcpAppSandboxUrl?(): string | null;
 }
 
 const logWrite = { info, warn, error } as const;
@@ -51,6 +54,7 @@ const tauriPlatform: Platform = {
     const win = getCurrentWebviewWindow();
     return { label: win.label, listen: (event, handler) => win.listen(event, () => handler()) };
   },
+  mcpAppSandboxUrl: () => convertFileSrc("", "mcpappsandbox"),
 };
 
 export const getPlatform = (): Platform => tauriPlatform;

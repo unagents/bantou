@@ -29,6 +29,11 @@ export type RequestSeed = {
 };
 
 export interface Seed {
+  /**
+   * The MCP Apps host of the center (docs/design/mcp-apps-host.md chapter 5), answered from the contract fixture. Absent = an older
+   * center without the API (the documents are refused). `tools` by connection name, `open` and `call` by tool name.
+   */
+  mcpApps?: { sandboxUrl?: string; tools?: Record<string, unknown>; open?: Record<string, unknown>; call?: Record<string, unknown> };
   /** Requests of the changes list by id (a row's `requirementId`; a row without an entry here gets a plain request). */
   requests?: Record<string, RequestSeed>;
   /** A center older than `SessionChange.requirementId`: a query asking for it fails GraphQL validation as a whole. */
@@ -154,6 +159,11 @@ export class MockBantou {
   sessionChangesResponses: string[] = [];
   centerWithoutRequirementId = false;
   centerWithoutRequestDetail = false;
+  mcpApps: Seed["mcpApps"] | null = null;
+  /** Every MCP Apps operation the webview sent, in order (a test checks that listing and opening call no tool). */
+  mcpAppOps: { op: string; variables: Record<string, unknown> }[] = [];
+  /** Per MCP Apps operation name: how long its answer is held back (the operation itself is recorded at once). A test sets it at run time. */
+  mcpAppDelayMs: Record<string, number> = {};
   /** `sessionRequest` reads (request id), `sessionRequestArtifact` reads (`id/name[:capability]`) and `deleteSessionRequest` sends (request id), in order. */
   requestReads: string[] = [];
   artifactReads: string[] = [];
@@ -362,6 +372,7 @@ export class MockBantou {
     this.requests = structuredClone(seed.requests ?? {});
     this.centerWithoutRequirementId = seed.centerWithoutRequirementId ?? false;
     this.centerWithoutRequestDetail = seed.centerWithoutRequestDetail ?? false;
+    this.mcpApps = seed.mcpApps ?? null;
     this.centerWithoutChangeTitle = seed.centerWithoutChangeTitle ?? false;
     this.centerWithoutChangeStatus = seed.centerWithoutChangeStatus ?? false;
     this.protocolFeaturesUnsupported = seed.protocolFeaturesUnsupported ?? false;
@@ -1296,6 +1307,25 @@ export class MockBantou {
         this.kurocoAgents = this.kurocoAgents.filter((a) => a.id !== v.id);
         return { removeKurocoAgent: this.kurocoAgents.length < n };
       }
+      case "McpAppTools":
+      case "McpAppOpen":
+      case "McpAppCallTool":
+      case "McpAppReadResource":
+      case "McpAppCancel":
+      case "McpAppClose": {
+        const apps = this.mcpApps;
+        const field = op.charAt(0).toLowerCase() + op.slice(1);
+        if (!apps) throw new MockGqlError(`Cannot query field "${field}" on type "${op === "McpAppTools" ? "Query" : "Mutation"}".`, "GRAPHQL_VALIDATION_FAILED");
+        this.mcpAppOps.push({ op, variables: structuredClone(v) });
+        const target = (v.target ?? {}) as { session?: string; name?: string };
+        if (op === "McpAppTools")
+          return { mcpAppTools: structuredClone(apps.tools?.[target.name ?? ""] ?? { status: "NOT_FOUND", httpStatus: null, serverName: null, serverVersion: null, configHash: null, tools: [] }) };
+        if (op === "McpAppOpen")
+          return { mcpAppOpen: structuredClone(apps.open?.[String(v.toolName)] ?? { status: "NO_UI", appSessionId: null, configHash: null, tool: null, resource: null }) };
+        if (op === "McpAppCallTool") return { mcpAppCallTool: structuredClone(apps.call?.[String(v.name)] ?? { status: "NOT_FOUND", result: null }) };
+        if (op === "McpAppReadResource") return { mcpAppReadResource: { status: "NOT_FOUND", result: null } };
+        return { [field]: true };
+      }
       default:
         throw new Error(`unknown GraphQL operation: ${op}`);
     }
@@ -1541,7 +1571,10 @@ export class MockBantou {
             if (this.centerWithoutInputLock && /\binputLocked\b/.test(query)) {
               throw new MockGqlError('Cannot query field "inputLocked" on type "Session".', "GRAPHQL_VALIDATION_FAILED");
             }
-            result = { data: await this.graphqlOperation(op, variables ?? {}) };
+            const data = await this.graphqlOperation(op, variables ?? {});
+            const held = this.mcpAppDelayMs[op] ?? 0;
+            if (held > 0) await new Promise((r) => setTimeout(r, held));
+            result = { data };
           } catch (e) {
             result = { errors: [{ message: e instanceof Error ? e.message : String(e), ...(e instanceof MockGqlError ? { extensions: { code: e.code, ...e.extra } } : {}) }] };
           }
