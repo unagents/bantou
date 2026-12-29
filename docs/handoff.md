@@ -1520,3 +1520,21 @@ Resume notes for the session developing bantou (compact / session switch).
 - していない事: publish、PR #236 の merge、`/opt/bantou`・正規の unit・user bantou の物への操作。
 - 残り: publish の実行者と経路の決定（この session は npm の資格を持たず、確かめてもいない）、203 の正規の unit の切り替えの実行者、候補の軽い指摘 2 件の扱い、develop への統合（Kuroco・Center と合わせた 1 回）。
 - 再開の手順: release の候補は `wt-server-layers-234-rel`（`63e8dfca`）。develop の上の作業は `wt-server-layers-234-s2`。sam の判断を読む。
+
+### 追記: 0.15.7 の publish の試みと停止（2026-12-29 11 時台 JST。上の追記より新しい。この節が最新）
+
+- npm の認証と権限（2026-12-29 09:15 JST 頃。非秘密の出力だけ）: この Mac の実行 user で `npm whoami` は `tamamushi`、`npm owner ls bantou` も `tamamushi` の 1 人。`npm publish ./bantou-0.15.7.tgz --tag next --dry-run` は error なし（544 file、npm の shasum `2b7b5f7c94a2f8777c0a0964fd31d3171ad9eb5b`）。dry-run の後、dist-tags（latest 0.15.1・next 0.15.6）と versions は変わっていない。
+- sam-http の指示（02:30Z）: 0.15.7 の正式の公開を承認、実行の指示。直前に whoami / owner・0.15.7 の未使用・dist-tags・pack の sha256 を確かめ、同じ tgz だけを `npm publish ./bantou-0.15.7.tgz --tag next`。
+- 直前の確かめ（02:30:53Z）: 全部条件どおり（whoami と owner は `tamamushi`、dist-tags は latest 0.15.1・next 0.15.6、0.15.7 は E404、pack の sha256 は `c1e90af5499a978505462b2d45ff1d35692eab44ac6dd95b52a2e329ae3078e6`）。
+- 実行: 上の命令を単独で流した所、Claude Code の auto mode の分類器が実行の前に拒否した（表示の理由は Destructive or Unwanted Actions）。npm は起きていない。拒否の後の読み直し（02:31:11Z）で、dist-tags は変わらず、0.15.7 は E404 のまま。**0.15.7 は未公開。**
+- 迂回はしていない（別の tool・小分け・script・別の session への依頼で同じ publish を通す事はしない）。sam-http の指示（02:32Z）: 安全の拒否を尊重し、迂回・再試行はしない。pack と証跡を保全して終える。利用者本人の正規の承認がこの session に届いた時だけ、その条件で受け入れる。203 は変更なし。
+- 保全（git の管理外。commit しない）: `/Users/koube/work/orchestration/bantou/.scratch/server-layers-234/`。`candidate-0.15.7-203/bantou-0.15.7.tgz` と `SHA256SUMS`、203 の log（候補と基点、段 2 の develop の木、段 1 の version-mix と smoke）、`README.md`。秘密の形の文字列が無い事は grep で見た。
+- 片付け: 子の worktree `wt-server-layers-234-s2a`・`wt-server-layers-234-s3` と、その local の branch（`refactor/server-layers-234-stage2-a`・`refactor/server-layers-234-stage3`）は消した（中身はこの branch に取り込み済み）。203 の専用の dir は消してあり、残った process は無い。
+- 残っている物:
+  - worktree: `wt-server-layers-234`（PR #236、head `16051429`。`packages/center/test/` の下に、別の session が作ったと見ている未追跡の `.tmp-*` が在る。触っていない）、`wt-server-layers-234-s2`（この branch）、`wt-server-layers-234-rel`（release の候補、head `63e8dfca`）。
+  - branch（origin に在る）: `refactor/server-layers-234`、`refactor/server-layers-234-stage2`、`release/server-layers-234`。
+- 未達: 0.15.7 の publish、203 の正規の unit の切り替えと実稼働の受入、develop への統合（PR #236 と段 2・3）、候補の軽い指摘 2 件（`bin/bantou.mjs:51` の comment、`packages/agent-bridge/docs/bantou-agent-interface.md:569` の行番号）。
+- 再開の手順:
+  1. publish は、利用者本人の承認が在る時だけ。直前に `npm whoami`・`npm owner ls bantou`・`npm view bantou dist-tags`・`npm view bantou@0.15.7 version`（E404 である事）・保全した tgz の sha256 を確かめてから、`npm publish ./bantou-0.15.7.tgz --tag next`（`--tag` を省かない。省くと latest に出て、latest を追う全部の host が上がる）。
+  2. publish の後: dist-tags（latest が 0.15.1 のまま・next が 0.15.7）、registry の shasum（dry-run では `2b7b5f7c…`）、tarball を取り直した sha256 と `c1e90af5…78e6` の照合。
+  3. 203 の正規の unit の切り替えは、実行者と手順が決まってから（既存の権限の拒否を迂回しない。旧 0.15.x を上書きしない置き方）。
