@@ -1311,3 +1311,14 @@ Resume notes for the session developing bantou (compact / session switch).
   - 注意: この mac には `timeout` コマンドが無い（`sh: timeout: command not found`）。`timeout` を付けた検索は実行されず、空の結果は「該当なし」の根拠にならない。上限は道具側の timeout で付ける。
   - 制約: develop への merge と Issue の Close は禁止（sam-http の指示）。#255 は draft のまま。指示があるまで release への書き込みはしない。
   - 次に再開する手順: (1) `.scratch/bpc-204-compose/wt-rel` で `git status -sb` を見て origin と同じ commit かを確かめる（進んでいれば通常 push。force は使わない）。(2) check_messages で sam-http の返事（(a) か (b) か）を確かめる。(3) (a) なら `release.sh` と `docs/ops/release.md`・`update-linux-artifacts.md` に Linux 成果物の build・署名・upload を足し、test を流す。(b) なら upload の前に対象 release・file・hash を sam-http に示して承認を得る。(4) 結果をこの節に追記して sam-http へ報告する。
+- 最新の状態 7（2026-12-29。上の「最新の状態 6」の「報告」「未実施・未検証」のうち署名に関する部分と「次に再開する手順」を置き換える）: HEAD d0005cb3（追記前。origin と一致、未 commit なし）で、隔離 test-key による manifest の署名と検証を実測した。コードの変更は無い。
+  - 実測（書き込みは作業ディレクトリの `.scratch/bpc-204-compose` の中だけ。git には入れていない）:
+    1. test-key: `.scratch/bpc-204-compose/testkey` に作成（`test.key`・`test.key.pub`、password は空）。本番鍵ではない。
+    2. 署名: `test/fixtures/update-signing/manifest.json` を `.scratch/bpc-204-compose/sign-out` へ複製し、`scripts/sign-manifest.mjs <dir> --pubkey <pub>`（`TAURI_SIGNING_PRIVATE_KEY_PATH`・`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`・`TAURI_BIN` を指定）で rc=0。`manifest.json.sig` は 400 bytes。
+    3. 検証（`node --import tsx scripts/verify-updater.mjs <pub> <file> <sig>`）: 正しい公開鍵は rc=0（keyid・file 署名・trusted comment すべて ok）。別の公開鍵（fixture の `updater-fixture.key.pub`）は rc=1（keyid 不一致）。`version` を書き換えた manifest は rc=1（file 署名 NG）。
+    4. test: `node --test linux/test/update-center-linux.test.mjs` は 19 pass / 0 fail。更新まわりの既存 test は 80 件 pass（この session の前半で実施。この追記の時点では流し直していない）。
+  - 確認できた事実: `0.1.128` は tag・release とも未使用（確認した時点）。`build-linux.ts` は `X.Y.Z` 以外の版では成果物を作らず、`packages/desktop/package.json` は `0.1.127-jaisdk0102.6` のまま。
+  - 未実施・未検証: 署名したのは fixture を複製した manifest で、`build-linux.ts` による正規 manifest の生成は実測していない。本番鍵での署名、公開 release への Linux 成果物の upload、実 release を取得先にした Linux 実更新の E2E、第三者レビューは未実施。GitHub Actions は #255 では走っていない。`~/bpc-204-build-597ef5ad` と `~/bpc-204-it2` の後片付けは状態 5 の記述から変えていない。
+  - 報告: 上の内容と実配布の残条件を agent-messenger で sam-http（p7e45uq8）へ pull で送信済み。残条件は (a) desktop の版を bare `X.Y.Z` にする、(b) その版で `build-linux.ts` → 本番鍵で `sign-manifest.mjs`、(c) `releases/latest` になる release に Linux binary・`manifest.json`・`manifest.json.sig` を載せる、(d) 既存 center-v release 2 件はそのままでは更新元にならない。(a)〜(c) を進めてよいかの指示を求めた。返事は未着。
+  - 制約: develop への merge と Issue の Close は禁止（sam-http の指示）。#255 は draft のまま。指示があるまで版の変更、release・tag への書き込みはしない。
+  - 次に再開する手順: (1) `.scratch/bpc-204-compose/wt-rel` で `git status -sb` を見て origin と同じ commit かを確かめる（進んでいれば通常 push。force は使わない）。(2) check_messages で sam-http の返事を確かめる。(3) 進めてよい指示なら、版を bare `X.Y.Z` にした上で `bun scripts/build-linux.ts --outdir <scratch>` で正規 manifest を作り、まず test-key で署名と検証を実測してから、本番鍵と release への upload は指示された範囲だけ行う。(4) 指示が無ければ release には書き込まず、結果を sam-http へ報告する。
