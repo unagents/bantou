@@ -11,13 +11,15 @@ import { fetchKurocoCandidates, kurocoAgentAdd } from "../api/kuroco-agents";
 import { kurocoAuthLine, kurocoFreeName, type KurocoCandidate, type KurocoSavedAgent } from "../api/kuroco-agent-add";
 import { fetchKurocoAgentAuth } from "../api/kuroco-auth";
 import type { KurocoAuthView } from "../api/kuroco-auth-gate";
+import { createKurocoWizardAuthApp, kurocoAuthTarget, type KurocoWizardAuthSession } from "../api/kuroco-wizard-auth";
+import type { McpAppAdapter } from "../api/mcp-app-settled";
 import { agentErrorText, agentExecutableCheck, fetchKindModels, namedAgentCreate, type KindModels, type NamedAgent, type NamedAgentKind } from "../api/center";
 
 const open = defineModel<boolean>("open", { required: true });
 /** `paste`: the center takes a pasted credential (false: an older one). `canLogin`: it can log an agent in at all (a still older one cannot: saved, and closed). */
-const props = withDefaults(defineProps<{ existing: string[]; /** false: the center has no default-model choice (an older one): no model field, and the save goes without it. */ models?: boolean; paste?: boolean; canLogin?: boolean; /** The colours the rows use now (null: a center older than 0.1.112, no colour to choose). */ existingColors?: string[] | null }>(), { paste: true, canLogin: true, existingColors: null, models: true });
+const props = withDefaults(defineProps<{ existing: string[]; /** false: the center has no default-model choice (an older one): no model field, and the save goes without it. */ models?: boolean; paste?: boolean; canLogin?: boolean; /** The colours the rows use now (null: a center older than 0.1.112, no colour to choose). */ existingColors?: string[] | null; /** #254: the Host adapter for Kuroco's auth App. null: this screen cannot show it. */ mcpAppHost?: McpAppAdapter | null }>(), { paste: true, canLogin: true, existingColors: null, models: true, mcpAppHost: null });
 /** `changed`: an agent was made, or logged in (the list reads again). */
-const emit = defineEmits<{ changed: [agent: NamedAgent]; /** #237: a registered Kuroco agent was saved (it is not a named-agent row). */ kurocoChanged: [agent: KurocoSavedAgent] }>();
+const emit = defineEmits<{ changed: [agent: NamedAgent]; /** #237: a registered Kuroco agent was saved (it is not a named-agent row). */ kurocoChanged: [agent: KurocoSavedAgent]; /** #254: Kuroco's auth App was shown for the picked name. */ kurocoAuthShown: [session: KurocoWizardAuthSession] }>();
 
 type Step = "kind" | "name" | "login" | "done";
 const step = ref<Step>("kind");
@@ -54,6 +56,7 @@ const kurocoModel = ref<string | undefined>(undefined);
 const kurocoAuth = ref<KurocoAuthView | null | undefined>(undefined);
 const kurocoLine = computed(() => (kurocoAuth.value ? kurocoAuthLine(kurocoAuth.value) : null));
 const kurocoCreated = ref<KurocoSavedAgent | null>(null);
+let kurocoAuthReq = 0;
 const kurocoModelItems = computed(() => (kurocoPick.value?.models ?? []).map((m) => ({ label: m.id === kurocoPick.value?.defaultModelId ? `${m.label}（既定）` : m.label, value: m.id })));
 /** The add is refused before it is tried: the state is being read, or says the agent cannot be added now. */
 const kurocoBlocked = computed(() => kurocoAuth.value === undefined || kurocoLine.value?.tone === "blocked");
@@ -94,7 +97,13 @@ async function saveKuroco() {
   saving.value = true;
   error.value = null;
   try {
-    const r = await kurocoAgentAdd({ name: trimmed.value, agentName: c.agentName, modelKey: kurocoModel.value ?? null });
+    const showAuthApp = createKurocoWizardAuthApp({
+      host: props.mcpAppHost,
+      agentName: c.agentName,
+      nextRequestId: () => `kuroco-auth-${++kurocoAuthReq}`,
+      onShown: (session) => emit("kurocoAuthShown", session),
+    });
+    const r = await kurocoAgentAdd({ name: trimmed.value, agentName: c.agentName, modelKey: kurocoModel.value ?? null }, showAuthApp);
     if (r.ok) {
       kurocoCreated.value = r.agent;
       emit("kurocoChanged", r.agent);
@@ -263,6 +272,7 @@ const STEP_TEXT = computed<Record<Step, string | undefined>>(() => ({ kind: `1/$
           <p v-if="kurocoAuth === undefined" class="text-cork-muted text-xs" data-testid="wizard-kuroco-auth" data-tone="reading">認証の状態を確かめています</p>
           <p v-else-if="kurocoLine" class="text-xs whitespace-pre-wrap" :class="kurocoLine.tone === 'ok' ? 'text-cork-muted' : kurocoLine.tone === 'needed' ? 'text-cork-warning-text' : 'text-cork-danger-text'" data-testid="wizard-kuroco-auth" :data-tone="kurocoLine.tone" :data-state="kurocoAuth?.state">{{ kurocoLine.text }}</p>
           <p v-else class="text-cork-danger-text text-xs" data-testid="wizard-kuroco-auth" data-tone="failed">認証の状態を確かめられません。追加の時にもう一度確かめます</p>
+          <McpAppPanel v-if="kurocoPick" id-prefix="wizard-kuroco" servers-text="" :internal-target="kurocoAuthTarget(kurocoPick.agentName)" />
           <p v-if="error" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="wizard-error">{{ error }}</p>
           <div class="flex justify-end gap-2">
             <UButton variant="ghost" color="neutral" label="戻る" :disabled="saving" @click="step = 'kind'" />

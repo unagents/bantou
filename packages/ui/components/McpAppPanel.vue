@@ -37,6 +37,8 @@ const props = defineProps<{
   serversText: string;
   /** The id of the caller's request an App is opened for (an auth request). Absent = a normal panel: nothing is observed. */
   authRequestId?: string | null;
+  /** #254: an internal reserved target name (Kuroco's auth App). Listed as it is, not taken from the settings text, and asked without a session. */
+  internalTarget?: string | null;
 }>();
 // The end of the request named by authRequestId, once: requestId and outcome only.
 const emit = defineEmits<{ settled: [notice: McpAppSettled] }>();
@@ -45,9 +47,10 @@ const beginAuth = createMcpAppAuthOnce();
 
 const names = computed(() => {
   const r = parseServersText(props.serversText);
-  return "value" in r && r.value ? Object.keys(r.value) : [];
+  const fromText = "value" in r && r.value ? Object.keys(r.value) : [];
+  return props.internalTarget ? [props.internalTarget, ...fromText.filter((n) => n !== props.internalTarget)] : fromText;
 });
-const target = (name: string) => (props.session ? { session: props.session, name } : { name });
+const target = (name: string) => (props.session && name !== props.internalTarget ? { session: props.session, name } : { name });
 
 // ---- the list (chapter 7)
 interface ListState { loading: boolean; result?: McpAppToolsResult | null; error?: string }
