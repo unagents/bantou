@@ -5,6 +5,9 @@
 import { readdirSync } from "node:fs";
 import { guardRealClis, runChild } from "../../../scripts/test-guard/cli-guard.mjs";
 
+// 起こした shell の umask に結果を左右させない（file の mode を見る test が在る。0077 の shell だと agent-login・temp-sandbox が落ちる）。この process と子だけに効く
+process.umask(0o022);
+
 // 本物の claude・codex を test から起こさせない（PATH・~/.local/bin に、呼ばれたら落ちる番人を置く）
 guardRealClis();
 
