@@ -2200,3 +2200,67 @@ Resume notes for the session developing bantou (compact / session switch).
 - レビュー担当が読めなかった物・確かめていない物: worktree の file の直接 read は失敗し、行の特定は `git show` の hunk による。同 commit の `docs/handoff.md` の +19 行は未読。test は実行していない（通ったとは言えない）。実際の fetch が `redirect: "manual"` で 3xx と Location を返す事は mock では未確認（レビュー担当の推測）。
 - 変更ファイル: `docs/handoff.md`（追記 34 と、この追記）。未 commit・未 push。
 - 未実施・未検証と再開手順は追記 34 と同じ（この転記の 1 件だけが済んだ）。#204 は未達のままで、develop への merge と Close はしない。
+
+#### #204 追記 36（2026-12-29T00:05Z、203 で旧版 0.1.127 の実 binary を build し通常起動を実測。Linux では終了コード 78 で起動しない。この追記が最新。追記 34 の「未実施: 実物の center binary での 1・7 と応答の確認」は、下の範囲に限って古い）
+
+- 対象: branch `feat/center-update-linux-204`、worktree `.scratch/bpc-204-compose/wt3`（HEAD `597ef5ad`、origin の同 branch も `597ef5ad`）。host `proA1706`（192.168.1.203、x86_64）の `~/bpc-204-build-597ef5ad`。
+- 実施内容: 203 で `597ef5ad` の source から `build:linux` を流し、旧版 0.1.127 の実 binary `out-old/bantou-center-0.1.127-linux-x64`（107354117 byte）を作った。その binary を専用の HOME と他担当と重ならない port（17931）で起動して実測した。source の読み取りは wt3 で行った。
+- 確認できた事実:
+  - build: `build.exit=0`、`install.exit=0`。sha256 は `SHA256SUMS`・`manifest.json`・実測の 3 つが一致（`82176904…a03aa3`）。manifest の commit は `597ef5ad…`、`dirty: false`。
+  - `--help` と `--version` は実 binary に無い。どちらも usage を出して終了コード 2（HOME への書き込みは無し）。usage は `bantou-center [--config <path>] [--transport stdio|http] [--port <n>] [--bind <addr>] [--service]`（`packages/center/src/args.ts`）。
+  - config が無い path を渡すと起動せず、終了コード 1。
+  - config を置いた通常起動は終了コード 78。log は「state の排他に未対応のため起動しない（排他を無効化して成功にはしない）: … (O_EXLOCK が効いていない)」。port 17931 の待受は無し。
+  - 原因: `packages/center/src/state-lock.ts` は Darwin の `O_EXLOCK`（`0x20`、11 行目）だけを前提に排他を取り、効かなければ 82 行目で `invalid`（終了 78）を投げる。呼び出しは `daemon.ts:127` の `acquireStateLock(stateDir)`。Linux 用の分岐は無い。
+  - `0b9dba03` と `597ef5ad` の差は `docs/handoff.md` だけ。`state-lock.ts` に Linux の排他はどちらにも無い。
+  - `packages/center/src` に `/health` などの health 専用の HTTP 経路は `git grep` では見つからなかった。
+  - 203 では他担当の center（`bantou-verify`、port 7901・7902・7910・36329）が動いていた。これには触れていない。
+- 帰結: 今の branch の center は Linux で起動しないので、実 binary での受入項目（1・7 と応答の確認、`check` → `start` を通す 2・3・4・5・6・12）は、`state-lock.ts` に Linux の排他を入れるまで進められない。追記 34 までの隔離環境の結果は、center を `sleep` する試験用 script に置き換えた物で、この問題には当たっていなかった。
+- 変更ファイル: `docs/handoff.md`（この追記のみ）。製品 code と test は変えていない。203 には `~/bpc-204-build-597ef5ad`（`old`・`out-old`・`run-help` など）を作った。削除はしていない。
+- 未実施・未検証: 新版側の build（`out-new` は無い）と、その起動の実測（同じ所で止まる見込みだが推測）。`state-lock.ts` の Linux 対応（方式は未決定。`sam-http` の指示待ち）。実 binary での受入項目の全部。13 の arm64。`packages/center` の test 全体。recover を誰がいつ呼ぶかの決定（サブ実行 38499 の調査結果はこの追記に転記していない）。#204 は未達のままで、develop への merge と Close はしない（`sam-http` 2026-12-28T19:23Z の指示）。
+- この追記は未 commit・未 push。
+- 再開手順: 1) `check_messages` で `sam-http` の返答を読む。2) `cd .scratch/bpc-204-compose/wt3 && git status --short` で `docs/handoff.md` だけが変更されている事を確かめる。3) Linux の排他の方式について指示が出たら `packages/center/src/state-lock.ts` を直し、関連 test と typecheck を通す。4) 203 の `~/bpc-204-build-597ef5ad` で build し直し、port 17931 と専用の HOME で通常起動を実測する（他担当の center と port 79xx には触れない。読み取りは 10 秒の timeout を付ける）。5) 起動できてから、実 binary での受入項目へ進む。commit と push は指示が出てから（fast-forward のみ、force は使わない）。
+
+#### #204 追記 37（2026-12-29T00:06Z、recover の caller 調査の結果。読み取りのみ。この追記が最新。追記 36 の「未実施: recover を誰がいつ呼ぶかの決定（サブ実行 38499 の調査結果はこの追記に転記していない）」は、調査の部分に限って古い）
+
+- 対象: branch `feat/center-update-linux-204`、worktree `.scratch/bpc-204-compose/wt3`（HEAD `597ef5ad`）。
+- 実施内容: サブ実行 38499（recover の caller 調査）は報告本文を返さずに終わったので、結果は無い。同じ調査を `git grep -n -i recover` で取り直した（対象は `packages/center/src`・`packages/center/linux`・`packages/center/scripts`・`desktop/src-tauri`・`server`・`plugin`・`docs/ops`）。
+- 確認できた事実:
+  - 結論: 本番で `recover` を呼ぶ caller は無い。
+  - `packages/center/linux/update-center-linux.sh` に subcommand `recover` が在る（73 行目の `apply | recover`、本体は 432 行目から）。`apply` は `.prev` が残っていると「先に recover を流す」と言って拒否する（503 行目）。
+  - script 以外で `recover` を呼ぶのは試験 `packages/center/linux/test/update-center-linux.test.mjs` だけ。`packages/center/src` の一致は `recoverTokenBackups`（token の復旧）で別物。
+  - `center-linux.sh`・`supervisord.conf.in`・`bantou-center.service.in`・`desktop/src-tauri`・`server`・`plugin` に一致は無い。
+  - `docs/ops` の一致は `update-contract.md` の 175 行目（`EXIT` の trap が同じ後始末をする）と 200 行目（実装の説明）の 2 件だけ。KILL の後に誰がいつ `recover` を呼ぶかを定めた行は、この検索では見つからなかった。
+- 変更ファイル: `docs/handoff.md`（追記 36 とこの追記）。製品 code と test は変えていない。203 には接続していない。
+- 未実施・未検証: `update-contract.md` の 175・200 行目の前後の本文の読み取り。`recover` を誰がいつ呼ぶかの決定と、その実装・試験。最小の修正案の作成（契約の本文を読んでいないので出していない）。追記 36 の未実施はそのまま残る（`state-lock.ts` の Linux 対応、新版側の build、実 binary での受入項目、arm64、`packages/center` の test 全体）。#204 は未達のままで、develop への merge と Close はしない。
+- この追記は未 commit・未 push。
+- 再開手順: 1) `check_messages` で `sam-http` の返答を読む。2) `sed -n '165,205p' docs/ops/update-contract.md` で契約の該当節を読み、caller の案（center の起動時、`apply` の前、運用者の手作業のどれか）を決める材料にする。3) 指示が出たら実装し、`update-center-linux.test.mjs` に試験を足す。4) 追記 36 の再開手順 3) 以降へ続ける。
+
+#### #204 追記 38（2026-12-29T00:07Z、契約 8.5・8.6 の該当節と recover の本体の読み取り。読み取りのみ。この追記が最新。追記 37 の「未実施: update-contract.md の 175・200 行目の前後の本文の読み取り」は古い）
+
+- 対象: branch `feat/center-update-linux-204`、worktree `.scratch/bpc-204-compose/wt3`。
+- 実施内容: `docs/ops/update-contract.md` の 165〜205 行目と、`packages/center/linux/update-center-linux.sh` の 432〜470 行目を読んだ。
+- 確認できた事実:
+  - 契約 8.6 の末尾に「これを誰がいつ呼ぶか（unit の起動時か、次の `start` の前か）は未決定」と書いてある。本番の caller が無い事（追記 37）は、契約上も未決定の項目である。
+  - 契約 175 行目の `recover` は 8.5（macOS の `update-center.sh` の `EXIT` の trap の後始末）の記述で、Linux の subcommand の呼び出し元を定めた行ではない。
+  - script の `recover`（432〜470 行目）: `.prev` が在れば `mv -f` で戻し、監督が応答しなければ `rollback_failed`（RC=1）、`start_old` が通れば `rolled_back`、通らなければ `rollback_failed`（RC=1）。`.prev` が無く state が `checking`・`staging`・`stopping`・`replacing`・`starting`・`verifying`・`rolling_back` なら `failed` にする。ここまでは契約 8.6 の「実装」の行と合う。
+  - 差: 契約 8.6 の案は `downloading`・`checking`・`staging` を `failed` にするとしているが、script 467 行目の case に `downloading` は無い。470 行目より後は読んでいないので、別の場所で扱っているかは未確認。
+- caller の案（推測。未実装・未検証。決定ではない）: 入れ替え役を起こす側が、`apply` の前に必ず `recover` を 1 回流す。`apply` は `.prev` が残ると拒否する（503 行目）ので、この順なら拒否に当たらない。unit の起動時に呼ぶ案は、`recover` 自身が `ctl start center` を呼ぶので、起動の中から起動を呼ぶ形になる懸念がある（実物では確かめていない）。入れ替え役を何が起こすかは契約 8.4 で未決定なので、caller の置き場はその決定に依存する。
+- 変更ファイル: `docs/handoff.md`（追記 36〜38）。製品 code と test は変えていない。203 には接続していない。
+- 未実施・未検証: script の 470 行目より後（lock の扱いを含む）の読み取り。`downloading` の扱いの確認。caller の決定・実装・試験。追記 36 の未実施はそのまま残る（`state-lock.ts` の Linux 対応、新版側の build、実 binary での受入項目、arm64、`packages/center` の test 全体）。#204 は未達のままで、develop への merge と Close はしない。
+- この追記は未 commit・未 push。
+- 再開手順: 1) `check_messages` で `sam-http` の返答を読む（問い: state-lock の Linux 対応、handoff の commit・push の可否、recover の caller の置き場）。2) `sed -n '470,505p' packages/center/linux/update-center-linux.sh` で recover の残りと `downloading` の扱いを確かめる。3) 指示が出たら実装し、`update-center-linux.test.mjs` に試験を足す。4) 追記 36 の再開手順 3) 以降へ続ける。
+
+#### #204 追記 39（2026-12-29T00:07Z、recover の残りと downloading の扱いの読み取り。読み取りのみ。この追記が最新。追記 38 の「未実施: script の 470 行目より後の読み取り。downloading の扱いの確認」は古い）
+
+- 対象: branch `feat/center-update-linux-204`、worktree `.scratch/bpc-204-compose/wt3`。
+- 実施内容: `packages/center/linux/update-center-linux.sh` の 470〜510 行目を読み、`downloading` と lock 関連の行を grep した。
+- 確認できた事実:
+  - `downloading` は script に 1 件も出てこない（`grep -n -E downloading` が 0 件）。apply は `--binary` で渡された file を検査する所から始まり、最初に書く state は `checking`（491 行目）。契約 8.6 の案にある `downloading` の state を、この script は書かない。
+  - recover は 472〜474 行目で `drop_lock`、`rm -f "$CAP"`、`exit "$RC"` で終わる。
+  - apply は 503 行目で、`.prev` が在れば「前の更新が途中で止まっている。先に recover を流す」と書いて fail する。528 行目で `lock_mine` を確かめる。
+  - lock 関連の行: `lock_mine` 159 行目、lock を取る処理 166〜177 行目、`drop_lock` 188 行目、`LOCK="${STATE_DIR}/lock"` 400 行目、`exit 3` 428 行目。
+- 契約との差（決定が要る。この担当は変えていない）: 契約 8.6 の手順 1（`downloading`）と「止まった state が `downloading`・`checking`・`staging` なら failed」の `downloading` の部分は、script の範囲外になっている。取得を誰が行い `downloading` を誰が書くかは、入れ替え役を何が起こすか（契約 8.4、未決定）と同じ所で決まる。
+- 変更ファイル: `docs/handoff.md`（追記 36〜39）。製品 code と test は変えていない。203 には接続していない。
+- 未実施・未検証: lock の本体（159〜188 行目、400〜428 行目）の全文の読み取り（grep の該当行のみ見た）。recover の caller の決定・実装・試験。追記 36 の未実施はそのまま残る（`state-lock.ts` の Linux 対応、新版側の build、実 binary での受入項目、arm64、`packages/center` の test 全体）。#204 は未達のままで、develop への merge と Close はしない（2026-12-28T19:23Z の `sam-http` の指示）。
+- この追記は未 commit・未 push。
+- 再開手順: 1) `check_messages` で `sam-http` の返答を読む（問い: state-lock の Linux 対応、handoff の commit・push の可否、recover の caller の置き場、`downloading` を誰が書くか）。2) 指示が出たら実装し、`update-center-linux.test.mjs` に試験を足す。3) 追記 36 の再開手順 3) 以降へ続ける。
