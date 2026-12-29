@@ -1355,3 +1355,8 @@ Resume notes for the session developing bantou (compact / session switch).
   - B が未確認とした点: 履歴の「updater」58 turn 一致・「配備済」27 turn 一致は先頭ページのみ読了。当時の照合の担当 session は不明。
   - 判断: 203 の既承認署名経路は、この session の調査（最新の状態 10）でも B の共有でも確認できていない。正規 manifest 署名・tag・publish・203 への操作・Mac 正式署名への転換は行っていない。
   - 次に再開する手順: 「最新の状態 10」の手順のまま。check_messages で sam-http の指示を確かめ、203 の配備先 path・署名の入口・公開 fingerprint が示された場合だけ署名へ進む。
+- 最新の状態 12（2026-12-29。「最新の状態 9」〜「最新の状態 11」は有効なまま。B からの 2 通目の共有だけを足す。「最新の状態 10」の「未実施・未検証」のうち「203 上に鍵が実在するかの確認」は、B の報告により下記の範囲で置き換える）: B（`jai-203-sam-3`）から agent-messenger で 2 通目の共有を受けた（2026-12-29T04:53:23Z。sam-http の 04:52:47Z の指示により 1 回のみ実施したとのこと）。この session では 203 に接続しておらず、以下は B の報告内容である。
+  - B の実測: 対象は `$HOME/.tauri/bantou-updater.key` の一点。実行 user=vagrant、host=proA1706、通常権限。exists=yes / symlink=no / regular file=yes / owner=vagrant / group=vagrant / mode=600 / 実行 user から読み取り可（`test -r`）=yes。実施したのは `stat` と `test -e/-L/-f/-r` のみ。
+  - B が未実施・未確認とした点: 内容・鍵値・環境変数の読取、公開 fingerprint、署名実行、探索（find / grep）、昇格、他 user の HOME、本番変更。
+  - 判断: 203 に鍵 file が在ることは B の報告で分かったが、その鍵が repository の公開鍵と対になるか（公開 fingerprint）、署名の正規の入口となる script / 手順、配備と利用の承認の記録は、引き続き確認できていない。sam-http から署名へ進む指示も受けていない。正規 manifest 署名・tag・publish・203 への操作・Mac 正式署名への転換は行っていない。
+  - 次に再開する手順: (1) check_messages で sam-http の指示を確かめる。(2) 署名へ進む指示が出た場合は、指示された入口と範囲だけで行い、署名後に repository の公開鍵で検証して一致を確かめる（不一致なら公開へ進まない）。対象の実 binary と manifest は mac の `.scratch/bpc-204-compose/out-203` に在り、203 の隔離環境は撤収済み。(3) tag / publish の前に他 host への波及と最小安全案を報告する。(4) develop への merge・Close・latest の差替えは指示があるまで行わない。
