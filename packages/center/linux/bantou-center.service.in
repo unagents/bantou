@@ -1,34 +1,44 @@
 # bantou center（Linux、systemd の system unit）。packages/center/linux/center-linux.sh render が @...@ を埋める。
+# systemd は固定配置の Go 版 supervisord を起こし、supervisord が固定配置の center（--service）を監督する。
 # 手順と、各設定の理由: docs/ops/center-linux.md
 [Unit]
-Description=bantou center (http service)
+Description=bantou center (supervisord + http service)
 # network-online は待たない（待ち受けは起動時の bind だけ。外への接続は center が自分で試し直す）
 After=network.target
-# 異常終了が続く時は 5 分に 5 回で止める（止まった後は systemctl reset-failed と start）
+# supervisord 自身の異常終了が続く時は 5 分に 5 回で止める（止まった後は systemctl reset-failed と start）
 StartLimitIntervalSec=300
 StartLimitBurst=5
 
 [Service]
 Type=simple
-# サービスモードは root を断る（終了 78）。専用の非 root の user で動かす
+# center のサービスモードは root を断る（終了 78）。supervisord も center も同じ非 root の user で動かす
 User=@USER@
 Group=@GROUP@
 WorkingDirectory=@HOME@
 # HOME と PATH は明示する。center は login shell に問い合わせない
 Environment=HOME=@HOME@
 Environment=PATH=@PATH@
-ExecStart=@PREFIX@/current/bantou-center --service --transport http --bind @BIND@ --config @CONFIG@
-# 異常終了だけ起こし直す。2（引数の誤り）・73（port か state が使用中）・78（設定・起動条件の誤り）は直すまで起こし直さない
+# 更新の script（update-center-linux.sh）が見る場所。unit と同じ値を渡す
+Environment=BANTOU_UPDATE_BIN_DIR=@BIN_DIR@
+Environment=BANTOU_UPDATE_HOME=@HOME@
+Environment=BANTOU_UPDATE_CONF=@SUPERVISOR_DIR@/supervisord.conf
+# 更新が確かめの前に止まっていた時は、supervisord を起こす前に前の binary へ戻す（戻せなければ起こさない）
+ExecStartPre=@BIN_DIR@/update-center-linux.sh recover-pre
+# -d を付けない（foreground）。center を起こし直すかは supervisord の config（exitcodes）が決める
+ExecStart=@BIN_DIR@/supervisord -c @SUPERVISOR_DIR@/supervisord.conf
+# 戻した時だけ、center が Running になった事を確かめて結果を書く（確かめられなければ unit は失敗）
+ExecStartPost=@BIN_DIR@/update-center-linux.sh recover-post
+# supervisord 自身の異常終了だけ起こし直す
 Restart=on-failure
 RestartSec=5
-RestartPreventExitStatus=2 73 78
-# 停止は center だけに SIGTERM（center が session の子を順に止める）。20 秒で残りを SIGKILL（launchd の ExitTimeOut と同じ長さ）
+# 停止は supervisord だけに SIGTERM（supervisord が center を止める。上限は config の stopwaitsecs=20）。30 秒で残りを SIGKILL
 KillSignal=SIGTERM
 KillMode=mixed
-TimeoutStopSec=20
+TimeoutStopSec=30
 StandardOutput=journal
 StandardError=journal
 SyslogIdentifier=@UNIT@
+# supervisord は socket の mode を自分で設定しない。umask で実行 user だけに絞る（state・log も同じ）
 UMask=0077
 
 [Install]

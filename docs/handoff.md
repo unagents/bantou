@@ -1241,3 +1241,25 @@ Resume notes for the session developing bantou (compact / session switch).
   2. B の build script で版を埋めた x64 の binary を作り、hash を記録する。
   3. 指定実機で、配備の前に LC-C の不変条件を照合してから、B の手順で stage・switch・unit の配置を行い、起動・73・78・停止・rollback を確かめる。既存 Server の MainPID・NRestarts が変わったら即停止して Sam へ報告する。
   4. 結果を #139 に記録し、この節を更新して Sam へ報告する。
+
+## Issue #204: Linux Center の更新 script の二段 recover（BP-C、2026-12-29。未完了。commit 前の状態）
+
+- 対象: worktree `.scratch/bpc-204-compose/wt-rel`、branch `release/center-update-204`、HEAD c0c33ae1 の上の未 commit の変更。
+- 実施内容:
+  - `packages/center/linux/update-center-linux.sh` に `recover-pre` / `recover-post` を追加した。`recover-pre` は supervisord が起きる前に呼ばれ、`.bantou-center.prev` が在る時だけ、`recover-pending`（戻す binary の hash）を先に置いてから prev を `bantou-center` へ戻し、state を `rolling_back` にする。戻せなければ `rollback_failed` で exit 1。`recover-post` は印が在る時だけ、Running と hash を確かめて `rolled_back` / `rollback_failed`（exit 1）を書き、印を消す。別の更新が lock を持つ時は両方 exit 0。
+  - `packages/center/linux/bantou-center.service.in` に `ExecStartPre`（recover-pre）と `ExecStartPost`（recover-post）を足した。
+  - `packages/center/linux/center-linux.sh`、`packages/center/scripts/build-linux.ts` を、更新の script を `<bin-dir>` へ置く経路に合わせて変えた。
+  - docs: `docs/ops/center-linux.md`（unit 設定表・置く物の表・host 上の配置）、`docs/ops/update-contract.md`（誰がいつ呼ぶか・確認の範囲）。
+- 変更 file（この節の作業分）: 上の 4 file と docs 2 file、`packages/center/linux/test/update-center-linux.test.mjs`、`packages/center/test/linux-dist.test.ts`、`docs/handoff.md`。
+- 検証（2026-12-29、macOS）:
+  - `bash -n` は `update-center-linux.sh`・`center-linux.sh` とも通る。
+  - `packages/center` で `node --test linux/test/update-center-linux.test.mjs`: tests 19、pass 19、fail 0（fake の supervisord）。
+  - `packages/center` で `bun test test/linux-dist.test.ts`: 7 pass、0 fail。
+- 未実施・未検証: 実物の systemd の unit からの `recover-pre` / `recover-post` の呼び出し（203 の非 root の unit での実証）。この変更を載せた後の center の test 全体と typecheck。CI。commit・push・PR。
+- 制約: develop への merge と Issue の Close は禁止（sam-http、message 818225）。
+- 再開の手順:
+  1. `git -C .scratch/bpc-204-compose/wt-rel status --short` で未 commit の有無を見る。残っていれば上の 2 つの test を流してから commit する。
+  2. center の test 全体と typecheck を流す。
+  3. 203 の実機で、unit を render して置き、更新を途中で止めた状態から起動し、`rolled_back` になる事と、起動しない時に unit が失敗する事を確かめる。
+  4. 結果を #204 に記録し、この節を更新して sam-http へ報告する。
+- 最新の状態（2026-12-29。この節の見出しと「対象」の「commit 前」「未 commit」、および「未実施」のうち commit を置き換える）: `release/center-update-204` に local commit 済み（c0c33ae1 の直上の 1 commit。SHA は `git log -n 1` で見る）。この commit は 36 file で、この節の二段 recover の分に加え、worktree に残っていた #204 の未 commit の変更も含む（内訳は `git show --stat HEAD`）。upstream は未設定で、push・PR は未実施。実機の systemd での実証、center の test 全体と typecheck、CI も未実施のまま。
