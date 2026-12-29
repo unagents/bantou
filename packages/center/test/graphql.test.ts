@@ -29,6 +29,8 @@ const QUERY_FIELDS = [
   "kurocoAgentAuth",
   // 保存した Kuroco の agent（#238）
   "kurocoAgents",
+  // MCP Apps（docs/design/mcp-apps-host.md 5 章）
+  "mcpAppTools",
 ];
 const MUTATION_FIELDS = [
   "createSession", "updateSession", "sleepSession", "wakeSession", "stopSession", "updateSessionSettings", "updateCenterSettings", "startSessionLogin", "submitSessionLoginCode", "submitAgentCredential",
@@ -39,6 +41,8 @@ const MUTATION_FIELDS = [
   "createKurocoAgent", "removeKurocoAgent",
   // 会話の表示（C1）
   "sendMessage", "interrupt", "answerAsk", "setPermissionMode", "openTempChat", "closeTempChat",
+  // MCP Apps（docs/design/mcp-apps-host.md 5 章）
+  "mcpAppOpen", "mcpAppCallTool", "mcpAppReadResource", "mcpAppCancel", "mcpAppClose",
 ];
 const SUBSCRIPTION_FIELDS = ["sessionsChanged", "sessionMessage", "terminalOutput", "remotesChanged", "centerStatus", "approvalsChanged", "centerUpdateChanged", "namedAgentChanged", "conversation"];
 

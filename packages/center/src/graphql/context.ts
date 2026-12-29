@@ -58,6 +58,8 @@ export interface GraphqlServices {
   kurocoAuth?: (agentName: string) => Promise<import("../kuroco-auth.js").AgentAuthView>;
   /** 名前をつけて保存した Kuroco の agent（#238。保存は認証の関門を通る）。無ければ断る。 */
   kurocoAgents?: import("../kuroco-agents.js").KurocoAgentStore;
+  /** MCP Apps（登録済みの接続の UI の仲介。docs/design/mcp-apps-host.md）。無ければ mcpApp 系は断る。 */
+  mcpApps?: import("../mcp-apps.js").McpApps;
   /** 名前つきの agent（agents.json）。無ければ namedAgents 系は断る。 */
   namedAgents?: NamedAgentStore;
   /** その agent を使う session の名前（削除の判定と一覧の数）。 */

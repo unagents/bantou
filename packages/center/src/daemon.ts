@@ -36,6 +36,7 @@ import { centerHostOf, coordinatorEntry, ensureCoordinatorState, startCoordinato
 import { SESSION_MCP_PATH, startHttpServer, type HttpHandle } from "./http.js";
 import { createConnectionsStore } from "./mcp-connections.js";
 import { createSecretsStore } from "./mcp-secrets.js";
+import { createMcpApps } from "./mcp-apps.js";
 import { existsSync, renameSync } from "node:fs";
 import { createMcpSource } from "./mcp-source.js";
 import { applyOpenspec, launchSchemaOf, schemaSourceFromFile } from "./schema-server.js";
@@ -180,6 +181,13 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   // connections は旧設定 mcp-connections.json（M1 の CLI）の移行元。鍵は旧来の鍵の file（CLI が書く）
   const connections = createConnectionsStore(dirname(resolve(configPath)), log);
   const mcpSecrets = createSecretsStore(dirname(resolve(configPath)), log);
+  // MCP Apps（設定画面から登録済みの接続の UI を開く）。設定と鍵は呼ばれるたびに今の値を読む。sessions は後で作るので、呼ばれる時に参照する
+  const mcpApps = createMcpApps({
+    connections: () => sessions.mcpConnections().data,
+    secret: (name) => mcpSecrets.get(name)?.value,
+    log,
+    clientVersion: appVersion() ?? UNKNOWN_VERSION,
+  });
   const supervisor = createRemoteControlSupervisor({
     // 外部記憶は普通の設定（center-settings.json / sessions.json の memory）。sessions は supervisor の後に作るので、呼ばれる時に参照する
     memoryOf: (name) => sessions.memoryOf(name),
@@ -609,6 +617,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     closing = true;
     log(`終了開始: ${reason}`);
     pluginUpdater?.close();
+    mcpApps.closeAll();
     pluginCatalog?.close();
     const hard = setTimeout(() => {
       log("終了処理が間に合わず強制終了");
@@ -716,7 +725,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
           ...(kurocoPort ? { kurocoAuth: (agentName: string) => readAgentAuth(kurocoPort!, agentName, { log }) } : {}),
           // 保存した Kuroco の agent（#238）。保存は認証の関門（readAgentAuth）を通る。登録の一覧と名前つきの agent の名前は、保存のたびに引く
           ...(kurocoPort && pluginDistribution ? { kurocoAgents: createKurocoAgentStore({ dir: stateDir, readAuth: (agentName) => readAgentAuth(kurocoPort!, agentName, { log }), registered: () => pluginDistribution!.registeredAgents(), otherNames: async () => (await namedAgents.list()).map((a) => a.name), log }) } : {}),
-          namedAgents, namedAgentSessions, agentHandover, agentLogin, agentAuth, agentCredential,
+          namedAgents, namedAgentSessions, agentHandover, agentLogin, agentAuth, agentCredential, mcpApps,
           catalogSync,
           ...(catalogSyncService ? { catalogSyncStatus: () => catalogSyncService.statuses() } : {}),
           centerUpdate: createCenterUpdate({ currentVersion: appVersion() ?? UNKNOWN_VERSION, working: () => workingSessionsOf(sessions.list()) }),
