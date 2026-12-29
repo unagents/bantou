@@ -1403,3 +1403,11 @@ Resume notes for the session developing bantou (compact / session switch).
   - 変更ファイル: `docs/handoff.md`（この項の追記のみ）。main / develop は変更していない。既存の release、203 の状態・backup・signer、他の worktree にも触れていない。再ビルドと署名もしていない。
   - 残作業・阻害要因: 受渡 dir は、cap から「受渡 dir は未使用」「既存の rollback script は保全済み」の確認が来るまで残す（sam-http の指示）。撤収は指示を受けてから行う。Issue #204 は未達の条件が残るので OPEN のままにする。
   - 次に再開する手順: (1) check_messages で sam-http の指示を確かめる。(2) 撤収の指示が来たら、203 で `/var/tmp/bantou-center-handoff-0.1.128` だけを対象に、center の PID と NRestarts が変わらないことを前後で確かめて片付ける。(3) 残条件（latest 経由の取得、develop merge、Close）は指示があるまで着手しない。
+- 最新の状態 18（2026-12-29T05:46Z。この項が最新。「最新の状態 17」の「受渡 dir は残す」「撤収は指示を受けてから行う」は古い状態で、撤収は下記のとおり実施済み。それ以外の項は有効なまま）: sam-http の撤収指示を受け、203 の受渡 dir `/var/tmp/bantou-center-handoff-0.1.128` を片付けた。対象 branch は `release/center-update-204`（worktree は mac の `.scratch/bpc-204-compose/wt-rel`）。
+  - 実施内容: vagrant@203 で、受渡 dir だけを対象に削除した（05:46:00Z）。削除前に使用中の process が無いこと（`precheck=ok in_use=0`）を確かめた。
+  - 確認できた事実（mac の `.scratch/bpc-204-compose/record-128/remove.log`）: `rm_rc=0`、`exists_after=no`。center は削除の前後とも MainPID=2950896、NRestarts=0、active で変化なし。`/var/tmp` の他の受渡 dir（`bantou-handoff-0.15.4`、`jai-center-handoff-0102.3`、`jai-center-handoff-0102.4`）は前後で同じ 3 件が残っている。空き容量は 125G から 126G。
+  - 証跡: mac の `.scratch/bpc-204-compose/record-128/`（`remove.log`、`REMOVED`、`HANDOFF.SHA256.from203`、`comment.md`、`COMMENTED`）。`COMMENTED` は 05:43:52Z で、`comment.md`（状態 17 の内容の要約）を投稿した時刻の控え。
+  - 変更ファイル: `docs/handoff.md`（この項の追記のみ）。main / develop、release `v0.1.128`、203 の center・backup・signer・他の受渡 dir、他の worktree には触れていない。再ビルドと署名もしていない。
+  - 未実施・未検証（#204 の残条件。状態 17 から変わらない）: `releases/latest` 経由の実取得（v0.1.128 は latest ではない）、本番での自動更新の経路の実行、本番での rollback の実行、arm64 binary の起動、develop への merge、Issue の Close。
+  - 残作業・阻害要因: Issue #204 と PR #255 は、既存の自動更新の条件が未達のため OPEN のまま（sam-http の指示）。mac の `.scratch/bpc-204-compose` は証跡として残している。
+  - 次に再開する手順: (1) check_messages で sam-http の指示を確かめる。(2) 残条件は指示があるまで着手しない。着手する場合は、まず `releases/latest` を v0.1.128 へ向けてよいかの判断を sam-http に仰ぐ。(3) develop merge と Close は指示が出るまで行わない。
