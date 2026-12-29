@@ -236,6 +236,8 @@ function readStatus(res: Record<string, unknown>): SocketStatus {
 
 export interface CenterUpdateOptions {
   socketPath?: string;
+  /** op の送り先。無ければ socketPath の control socket（macOS の center-app）。Linux では update-linux.ts の handle を渡す。応答の形は socket と同じ。 */
+  request?: (req: Record<string, unknown>, timeoutMs: number) => Promise<Record<string, unknown>>;
   /** 動いている center の版（app の版。version.ts の appVersion）。数の版として読めない時（UNKNOWN_VERSION）は、更新が在るとは言わない。 */
   currentVersion: string;
   host?: string;
@@ -262,6 +264,7 @@ export interface CenterUpdate {
 
 export function createCenterUpdate(opts: CenterUpdateOptions): CenterUpdate {
   const path = opts.socketPath ?? DEFAULT_CONTROL_SOCKET;
+  const request = opts.request ?? ((req: Record<string, unknown>, ms: number) => socketRequest(path, req, ms));
   const host = opts.host ?? hostname();
   const statusMs = opts.statusTimeoutMs ?? STATUS_TIMEOUT_MS;
   const startMs = opts.startTimeoutMs ?? START_TIMEOUT_MS;
@@ -308,7 +311,7 @@ export function createCenterUpdate(opts: CenterUpdateOptions): CenterUpdate {
 
   async function view(): Promise<CenterUpdateView> {
     try {
-      return build(readStatus(await socketRequest(path, { op: "status" }, statusMs)));
+      return build(readStatus(await request({ op: "status" }, statusMs)));
     } catch (e) {
       return unavailable(e instanceof CenterUpdateUnavailable ? e.message : e instanceof Error ? `center-app が状態を返せない（${e.message}）` : NOT_RESIDENT_REASON);
     }
@@ -317,7 +320,7 @@ export function createCenterUpdate(opts: CenterUpdateOptions): CenterUpdate {
   return {
     view,
     async check() {
-      const v = build(readStatus(await socketRequest(path, { op: "check" }, checkMs)));
+      const v = build(readStatus(await request({ op: "check" }, checkMs)));
       notify();
       return v;
     },
@@ -326,7 +329,7 @@ export function createCenterUpdate(opts: CenterUpdateOptions): CenterUpdate {
       const working = opts.working().map((w) => w.name);
       const extra = working.filter((n) => !acknowledged.includes(n));
       if (extra.length > 0) throw new CenterUpdateRefused("sessions_changed", `確かめた後に作業中の session が増えました: ${extra.join(", ")}。もう一度確かめてください`);
-      const res = await socketRequest(path, { op: "start", version, workingSessions: working }, startMs);
+      const res = await request({ op: "start", version, workingSessions: working }, startMs);
       if (res.ok !== true) throw new CenterUpdateRefused(str(res.code) ?? "failed", str(res.message) ?? "center-app が開始を断った");
       notify();
     },
