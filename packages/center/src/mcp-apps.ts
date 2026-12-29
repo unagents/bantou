@@ -10,6 +10,10 @@ import { configHash, effectiveRaw, TIMEOUT_DEFAULT_MS, validateConnection, visib
 import { buildHeaders, classify } from "./mcp-probe.js";
 import { isLegacyConnection, isStdioDef, serverDefIssues } from "./mcp-server-def.js";
 import type { ProbeKind } from "./mcp-status.js";
+import type { AuthMcpAppSource } from "@kuroco/runtime/mcp-app";
+
+/** Kuroco の認証 App（in-process）を指す内部専用の target.name の接頭辞。続きは encodeURIComponent(登録 agent 名)。設定の接続名には使えない。 */
+export const KUROCO_AUTH_TARGET_PREFIX = "__kuroco_auth__:";
 
 export const MCP_APPS_EXTENSION = "io.modelcontextprotocol/ui";
 export const MCP_APP_MIME = "text/html;profile=mcp-app";
@@ -76,6 +80,8 @@ export interface McpAppsDeps {
   maxSessions?: number;
   maxHtmlBytes?: number;
   maxResultBytes?: number;
+  /** Kuroco の認証 App の供給元（kuroco の agents）。target.name が KUROCO_AUTH_TARGET_PREFIX で始まる時だけ読む。省略・null = 使えない。 */
+  kurocoAuth?: () => AuthMcpAppSource | null;
 }
 
 export interface McpApps {
@@ -110,6 +116,8 @@ interface Resolved {
   timeoutMs: number;
   allowed: (toolName: string) => boolean;
   hash: string;
+  /** Kuroco の認証 App（in-process）。在る時は url・headers を使わない。 */
+  local?: { agent: string; auth: AuthMcpAppSource["agents"][string]["auth"] };
 }
 type Resolution = { status: "OK"; conn: Resolved; hash: string } | { status: Exclude<McpAppStatus, "OK">; hash: string };
 
@@ -131,6 +139,19 @@ interface AppSession {
   tools: Map<string, McpAppTool>;
   calls: Map<string, AbortController>;
   timer?: NodeJS.Timeout;
+}
+
+/** Kuroco の認証 App を process の中で開く（外へは接続しない）。見せるのは対象の agent だけ。close でその App の試行が終わる。 */
+async function connectKurocoAuth(local: NonNullable<Resolved["local"]>): Promise<AppClient> {
+  const { createAuthMcpApp } = await import("@kuroco/runtime/mcp-app");
+  const app = createAuthMcpApp({ agents: { [local.agent]: { auth: local.auth } } });
+  return {
+    getServerVersion: () => undefined,
+    listTools: async () => ({ tools: [...app.tools] }),
+    readResource: async ({ uri }) => ({ ...app.readResource(uri) }),
+    callTool: async ({ name, arguments: args }) => ({ ...(await app.callTool(name, args)) }),
+    close: () => app.close(),
+  };
 }
 
 /** 道具の `_meta` から UI の metadata を読む（`_meta.ui.resourceUri`、無ければ非推奨の `_meta["ui/resourceUri"]`）。 */
@@ -166,6 +187,24 @@ export function createMcpApps(deps: McpAppsDeps): McpApps {
   /** 設定から接続を解決する。対象外・不正は status で返す。 */
   function resolve(target: McpAppTarget): Resolution {
     const raw = effectiveRaw(deps.connections(), target.session)[target.name];
+    if (target.name.startsWith(KUROCO_AUTH_TARGET_PREFIX)) {
+      // 内部専用の名前。設定に同じ名前の接続が在る・session 付き・正規の形でない・登録に無い agent は拒否する
+      if (raw !== undefined || target.session !== undefined) return { status: "CONFIG_ERROR", hash: "" };
+      const enc = target.name.slice(KUROCO_AUTH_TARGET_PREFIX.length);
+      let agent: string;
+      try {
+        agent = decodeURIComponent(enc);
+      } catch {
+        return { status: "CONFIG_ERROR", hash: "" };
+      }
+      if (agent === "" || encodeURIComponent(agent) !== enc) return { status: "CONFIG_ERROR", hash: "" };
+      const source = deps.kurocoAuth?.() ?? null;
+      if (!source) return { status: "UNREACHABLE", hash: "" };
+      const info = Object.hasOwn(source.agents, agent) ? source.agents[agent] : undefined;
+      if (!info || !isRec(info.auth)) return { status: "CONFIG_ERROR", hash: "" };
+      const hash = hashOf({ kurocoAuth: agent });
+      return { status: "OK", hash, conn: { url: "", headers: {}, timeoutMs: TIMEOUT_DEFAULT_MS, allowed: () => true, hash, local: { agent, auth: info.auth } } };
+    }
     if (!isRec(raw)) return { status: "CONFIG_ERROR", hash: "" };
     const rawHash = hashOf(raw);
     if (isLegacyConnection(raw)) {
@@ -215,6 +254,7 @@ export function createMcpApps(deps: McpAppsDeps): McpApps {
       ]);
       return {
         connect: async (c: Resolved): Promise<AppClient> => {
+          if (c.local) return connectKurocoAuth(c.local);
           const client = new Client(
             { name: "bantou-center", version: deps.clientVersion ?? "1" },
             { capabilities: { extensions: { [MCP_APPS_EXTENSION]: { mimeTypes: [MCP_APP_MIME] } } } as never },

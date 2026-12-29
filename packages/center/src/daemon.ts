@@ -187,6 +187,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     secret: (name) => mcpSecrets.get(name)?.value,
     log,
     clientVersion: appVersion() ?? UNKNOWN_VERSION,
+    // Kuroco の認証 App（in-process）。kurocoPort は後で作るので、呼ばれる時に参照する（開けなかった時は null）
+    kurocoAuth: () => kurocoPort,
   });
   const supervisor = createRemoteControlSupervisor({
     // 外部記憶は普通の設定（center-settings.json / sessions.json の memory）。sessions は supervisor の後に作るので、呼ばれる時に参照する
