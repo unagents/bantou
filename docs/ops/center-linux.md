@@ -120,6 +120,26 @@ supervisord の config（`supervisord.conf.in`）:
 - 上流の README は、ctl が unix socket に未対応と書いている。v0.7.7 の実物では、`-c` でも `-s unix://<socket>` でも `status` が返った。
 - 恒久エラーで止まった center は `Exited` のまま残り、supervisord は生きているので systemd は `active` のままになる。`systemctl status` だけでは分からない。`ctl status` と journal で見て、直してから `ctl start center`。
 
+### 起こし直しの上限で止まった後の復旧（#204）
+
+unit が `failed` で、journal に `Start request repeated too quickly` が在る時（5 分に 5 回の上限）。root で流す。
+
+```bash
+systemctl status bantou-center                 # failed である事を見る
+journalctl -u bantou-center -n 100 --no-pager  # 失敗した段（ExecStartPre / ExecStart / ExecStartPost）を見る
+d=/opt/bantou/center/.local/state/bantou-center/center-update
+cat $d/status.json; tail -n 40 $d/log; ls -A $d
+# 原因を直してから
+systemctl reset-failed bantou-center
+systemctl start bantou-center
+```
+
+- `reset-failed` を流さないと、上限に掛かった unit は `start` を受け付けない。
+- `status.json` が `rollback_failed` で `recover-pending` が残っている間は、起こす度に `recover-post` が確かめ直す（待ちは 10 秒）。確かめるのは、center が Running を続ける事と、binary の sha256 が `recover-pending` の中身と同じ事。確かめられなければ unit はまた失敗する。
+- 戻した binary（hash が `recover-pending` と同じ）のまま原因を直した時は、上の `reset-failed` と `start` だけでよい。確かめられれば `recover-post` が `rolled_back` を書き、`recover-pending` を消す。
+- 手で別の binary を置いた時は、hash が `recover-pending` と合わないので、そのままでは `rollback_failed` が続く。`center-update/` を別の場所へ写してから `recover-pending` を消し、`reset-failed` と `start` を流す。`recover-pending` が無ければ `recover-post` は何もしない（script の読み取り）。この時は script が起動を確かめないので、`ctl status` が Running である事と journal を手で見る。
+- 確かめた範囲（2026-12-29、203 の user unit、隔離した dir）: 別の binary の hash を持つ `recover-pending` が残ったまま起こすと `recover-post` が `rollback_failed` を書いて unit は失敗した。`recover-pending`・`status.json`・`lock`・`.cap.*` を消して `reset-failed` と `start` を流すと unit は active になった（NRestarts=0）。`recover-pending` だけを消す形と、system unit（`/opt/bantou`）では確かめていない。
+
 ## 3. 更新と戻し（未実施の手順）
 
 ```bash
