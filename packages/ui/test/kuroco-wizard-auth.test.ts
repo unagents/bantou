@@ -32,7 +32,7 @@ function fakeHost() {
     },
     close: async () => {},
   };
-  return { host, calls, answer: (i: number, r: unknown) => waits[i].done(r) };
+  return { host, calls, answer: (i: number, r: unknown) => waits[i]!.done(r) };
 }
 
 function run(agentName: string, states: KurocoAuthState[], host: McpAppAdapter | null) {
@@ -75,7 +75,7 @@ describe("createKurocoWizardAuthApp", () => {
     const h = fakeHost();
     const w = run("alpha", ["UNCONFIGURED", "AUTHENTICATED"], h.host);
     await tick();
-    const session = w.shown[0];
+    const session = w.shown[0]!;
     assert.equal(session.agentName, "alpha");
     assert.deepEqual(w.views, ["alpha"]);
     const p = session.call("kuroco_auth_start", { agent: session.agentName });
@@ -93,20 +93,20 @@ describe("createKurocoWizardAuthApp", () => {
     const h = fakeHost();
     const w = run("alpha", ["EXPIRED"], h.host);
     await tick();
-    const p = w.shown[0].call("kuroco_auth_cancel", {});
+    const p = w.shown[0]!.call("kuroco_auth_cancel", {});
     h.answer(0, cancelled);
     await p;
     const r = await w.result;
     assert.deepEqual([r.ok, !r.ok && r.reason], [false, "cancelled"]);
     assert.deepEqual(w.rows, []);
-    assert.equal(w.shown[0].agentName, "alpha");
+    assert.equal(w.shown[0]!.agentName, "alpha");
   });
 
   test("failed: no row", async () => {
     const h = fakeHost();
     const w = run("alpha", ["INVALID"], h.host);
     await tick();
-    const p = w.shown[0].call("kuroco_auth_start", {});
+    const p = w.shown[0]!.call("kuroco_auth_start", {});
     h.answer(0, failed);
     await p;
     const r = await w.result;
