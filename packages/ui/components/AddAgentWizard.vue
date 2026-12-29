@@ -71,6 +71,10 @@ function endKurocoAuth(outcome: McpAppAuthOutcome) {
 function onKurocoSettled(s: McpAppSettled) {
   if (s.requestId === kurocoAuthRequestId.value) endKurocoAuth(mcpAppAuthOutcomeOf(s.outcome));
 }
+/** The Panel cannot show an App here at all (a center without the list): the pending request ends as unavailable. */
+function onKurocoUnavailable(requestId: string) {
+  if (requestId === kurocoAuthRequestId.value) endKurocoAuth("unavailable");
+}
 onBeforeUnmount(() => endKurocoAuth("cancelled"));
 const kurocoModelItems = computed(() => (kurocoPick.value?.models ?? []).map((m) => ({ label: m.id === kurocoPick.value?.defaultModelId ? `${m.label}（既定）` : m.label, value: m.id })));
 /** The add is refused before it is tried: the state is being read, or says the agent cannot be added now. */
@@ -291,7 +295,7 @@ const STEP_TEXT = computed<Record<Step, string | undefined>>(() => ({ kind: `1/$
           <p v-if="kurocoAuth === undefined" class="text-cork-muted text-xs" data-testid="wizard-kuroco-auth" data-tone="reading">認証の状態を確かめています</p>
           <p v-else-if="kurocoLine" class="text-xs whitespace-pre-wrap" :class="kurocoLine.tone === 'ok' ? 'text-cork-muted' : kurocoLine.tone === 'needed' ? 'text-cork-warning-text' : 'text-cork-danger-text'" data-testid="wizard-kuroco-auth" :data-tone="kurocoLine.tone" :data-state="kurocoAuth?.state">{{ kurocoLine.text }}</p>
           <p v-else class="text-cork-danger-text text-xs" data-testid="wizard-kuroco-auth" data-tone="failed">認証の状態を確かめられません。追加の時にもう一度確かめます</p>
-          <McpAppPanel v-if="kurocoPick" id-prefix="wizard-kuroco" servers-text="" :internal-target="kurocoAuthTarget(kurocoPick.agentName)" :auth-request-id="kurocoAuthRequestId" @settled="onKurocoSettled" />
+          <McpAppPanel v-if="kurocoPick" id-prefix="wizard-kuroco" servers-text="" :internal-target="kurocoAuthTarget(kurocoPick.agentName)" :auth-request-id="kurocoAuthRequestId" @settled="onKurocoSettled" @unavailable="onKurocoUnavailable" />
           <p v-if="error" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="wizard-error">{{ error }}</p>
           <div class="flex justify-end gap-2">
             <UButton variant="ghost" color="neutral" label="戻る" :disabled="saving" @click="step = 'kind'" />

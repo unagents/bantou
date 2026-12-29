@@ -41,7 +41,7 @@ const props = defineProps<{
   internalTarget?: string | null;
 }>();
 // The end of the request named by authRequestId, once: requestId and outcome only.
-const emit = defineEmits<{ settled: [notice: McpAppSettled] }>();
+const emit = defineEmits<{ settled: [notice: McpAppSettled]; unavailable: [requestId: string] }>();
 // One end per auth request: the same id is not observed twice in this panel (a bounded memory of the newest ids).
 const beginAuth = createMcpAppAuthOnce();
 
@@ -289,6 +289,12 @@ async function autoOpen(requestId: string, name: string) {
     if (lists[name]?.result?.status !== "OK") await loadTools(name);
     if (mine !== autoRun) return;
     const result = lists[name]?.result;
+    // The center does not know the list at all (an older one): no App can be shown here, which is not a failed auth.
+    if (result === null) {
+      autoPending = null;
+      emit("unavailable", requestId);
+      return;
+    }
     if (result?.status !== "OK") return fail("");
     const tool = result.tools.find((t) => mcpAppToolKind(t) === "ui");
     if (!tool) return fail("認証の UI を持つ道具が無い");
