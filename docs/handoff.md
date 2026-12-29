@@ -1298,3 +1298,16 @@ Resume notes for the session developing bantou (compact / session switch).
   - 未実施・未検証: この追記と a772a0dc は docs だけで、typecheck と test は再実施していない。delta review（第三者レビュー）は未実施。GitHub Actions は #255 では走っていない。bare 版・署名・Latest 経路は実測していない。`~/bpc-204-build-597ef5ad` と `~/bpc-204-it2` の後片付けは未実施。
   - 制約: develop への merge と Issue の Close は禁止（sam-http の指示）。#255 は draft のまま。
   - 次に再開する手順: (1) `.scratch/bpc-204-compose/wt-rel` で `git status -sb` を見て、`release/center-update-204` が origin より進んでいれば通常 push する（force は使わない）。(2) check_messages で sam-http の指示を確かめ、結果（実 binary の起動、撤収、復旧手順の追記）を報告する。(3) 指示があれば 203 の `~/bpc-204-build-597ef5ad` と `~/bpc-204-it2` を読み取りで確かめてから消す。(4) delta review と typecheck を行い、結果を #255 とこの節に記録する。
+- 最新の状態 6（2026-12-29。上の「最新の状態 5」の「未実施・未検証」のうち typecheck・test・delta review・「bare 版・署名・Latest 経路は実測していない」、および「次に再開する手順」を置き換える）: HEAD d0005cb3（追記前。origin と一致）で typecheck と linux の test を流し直し、既存 release と配布契約（`docs/ops/update-contract.md` 8.8・8.9）を読み取りだけで照合して sam-http へ報告した。code の変更は無い。
+  - 検証: `packages/center` の typecheck は protocol の build 後に rc=0、error 0 件（build 前は `@agent-hand/bantou-protocol` を解決できず error 39 件）。`node --test linux/test/update-center-linux.test.mjs` は 19 pass / 0 fail。delta（`rollback_failed` の間は印を残す、確かめ直しの待ち 10 秒、その test）は差分を自分で読んだだけで、第三者レビューは未実施のまま。
+  - 照合で確認できた事実（release への書き込みはしていない）:
+    1. 取得先: Linux の更新は `releases/latest` の `tag_name` を版として読む。現在の latest は `v0.1.127` で、その資産に `manifest.json`・`manifest.json.sig` は無い（`latest.json` の platforms は `darwin-aarch64` だけ）。契約 8.8 では asset 不在は fail closed。
+    2. 署名: `center-v0.1.127-jaisdk0102.5` と `.6` の資産は binary・`manifest.json`・`SHA256SUMS` の 3 点で、`manifest.json.sig` が無い。
+    3. manifest の項目名: 既存 `.6` は `appVersion`・`serverVersion`・`bunVersion`・`commit`・`dirty`・`files[]`（`name`・`arch`・`bunTarget`・`sha256`・`bytes`）。契約 8.9 と `build-linux.ts` の出力（`version`、`files[].os`・`filename`・`size`）と一致しない。
+    4. 版の形: `build-linux.ts` は `X.Y.Z` 以外の版では成果物を作らない。`packages/desktop/package.json` は `0.1.127-jaisdk0102.6`、`packages/center/package.json` は `0.2.0`。tag も `center-v…` で bare `X.Y.Z` ではない。
+    5. 公開手順: `packages/desktop/scripts/release.sh` は Linux 向け Center の成果物（`manifest.json`・`.sig`）を作らず upload もしない。載るのは dmg・`bantou.app.tar.gz`・その sig・`latest.json`。`docs/ops/update-linux-artifacts.md` 4 章（既存の正式 release への upload）は「未実行」のまま。
+  - 報告: 上の内容を agent-messenger で sam-http（p7e45uq8）へ pull で送信済み。(a) bare `X.Y.Z` の正式 release に署名付き manifest を載せる手順を `release.sh` に組み込む、(b) 既存の `v0.1.127` へ手動 upload する、のどちらで進めるかの指示を求めた。返事は未着。
+  - 未実施・未検証: 正式 release への Linux 成果物の作成・署名・upload。実 release を取得先にした Linux 実更新の E2E。第三者レビュー。GitHub Actions は #255 では走っていない。`~/bpc-204-build-597ef5ad` と `~/bpc-204-it2` の後片付けは状態 5 の記述から変えていない。
+  - 注意: この mac には `timeout` コマンドが無い（`sh: timeout: command not found`）。`timeout` を付けた検索は実行されず、空の結果は「該当なし」の根拠にならない。上限は道具側の timeout で付ける。
+  - 制約: develop への merge と Issue の Close は禁止（sam-http の指示）。#255 は draft のまま。指示があるまで release への書き込みはしない。
+  - 次に再開する手順: (1) `.scratch/bpc-204-compose/wt-rel` で `git status -sb` を見て origin と同じ commit かを確かめる（進んでいれば通常 push。force は使わない）。(2) check_messages で sam-http の返事（(a) か (b) か）を確かめる。(3) (a) なら `release.sh` と `docs/ops/release.md`・`update-linux-artifacts.md` に Linux 成果物の build・署名・upload を足し、test を流す。(b) なら upload の前に対象 release・file・hash を sam-http に示して承認を得る。(4) 結果をこの節に追記して sam-http へ報告する。
