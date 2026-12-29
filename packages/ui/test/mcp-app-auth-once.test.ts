@@ -116,7 +116,7 @@ describe("mcp app auth once (one end per auth request in the Panel)", () => {
     a.auth.fail();
     await a.close();
     assert.deepEqual(p.seen, [{ requestId: "parent-1", outcome: "failed" }]);
-    assert.deepEqual(Object.keys(p.seen[0]).sort(), ["outcome", "requestId"]);
+    assert.deepEqual(Object.keys(p.seen[0]!).sort(), ["outcome", "requestId"]);
     assert.ok(!JSON.stringify(p.seen).includes("secret"));
     assert.equal(p.log.closes[0], "sess-1");
   });

@@ -39,7 +39,7 @@ function createFakeHost() {
       log.closes++;
     },
   };
-  return { host, log, answer: (i: number, r: unknown) => waits[i].done(r), reject: (i: number, e: Error) => waits[i].fail(e) };
+  return { host, log, answer: (i: number, r: unknown) => waits[i]!.done(r), reject: (i: number, e: Error) => waits[i]!.fail(e) };
 }
 
 function setup() {
@@ -191,7 +191,7 @@ describe("mcp app settled tracker (state of the callTool result)", () => {
       s.answer(0, answer);
       await p;
       assert.equal(s.seen.length, 1);
-      assert.deepEqual(Object.keys(s.seen[0]).sort(), [...SETTLED_KEYS].sort());
+      assert.deepEqual(Object.keys(s.seen[0]!).sort(), [...SETTLED_KEYS].sort());
       const text = JSON.stringify(s.seen[0]);
       for (const word of ["secret", "agent-x", "auth_", "cat-x", "authenticated", "kuroco"]) assert.equal(text.includes(word), false, word);
     }
@@ -226,7 +226,7 @@ describe("mcp app auth entry (showAuthApp on the tracker, 4 outcomes)", () => {
     const s = entrySetup();
     let got: string | null = null;
     const run = s.show().then((o) => (got = o));
-    const app = s.sessions[0];
+    const app = s.sessions[0]!;
     assert.equal(app.requestId, "open-1");
     const p1 = app.call("kuroco_auth_start", { agent: "agent-x" });
     s.answer(0, INTERACTION);
@@ -243,7 +243,7 @@ describe("mcp app auth entry (showAuthApp on the tracker, 4 outcomes)", () => {
   test("auth_cancelled resolves cancelled", async () => {
     const s = entrySetup();
     const run = s.show();
-    const p = s.sessions[0].call("kuroco_auth_cancel", {});
+    const p = s.sessions[0]!.call("kuroco_auth_cancel", {});
     s.answer(0, CANCELLED);
     await p;
     assert.equal(await run, "cancelled");
@@ -252,7 +252,7 @@ describe("mcp app auth entry (showAuthApp on the tracker, 4 outcomes)", () => {
   test("closed while pending: cancelled, the adapter's close is called once, the late answer goes back unchanged", async () => {
     const s = entrySetup();
     const run = s.show();
-    const app = s.sessions[0];
+    const app = s.sessions[0]!;
     const p = app.call("kuroco_auth_start", {});
     await app.close();
     assert.equal(await run, "cancelled");
@@ -264,7 +264,7 @@ describe("mcp app auth entry (showAuthApp on the tracker, 4 outcomes)", () => {
   test("failed resolves failed, never unavailable", async () => {
     const s = entrySetup();
     const run = s.show();
-    const p = s.sessions[0].call("kuroco_auth_start", {});
+    const p = s.sessions[0]!.call("kuroco_auth_start", {});
     s.answer(0, FAILED);
     await p;
     assert.equal(await run, "failed");
@@ -273,7 +273,7 @@ describe("mcp app auth entry (showAuthApp on the tracker, 4 outcomes)", () => {
   test("a throw of callTool: failed once, thrown on to the View only, no retry, only the outcome word comes out", async () => {
     const s = entrySetup();
     const run = s.show();
-    const p = s.sessions[0].call("kuroco_auth_start", {});
+    const p = s.sessions[0]!.call("kuroco_auth_start", {});
     s.reject(0, new Error("boom-secret"));
     await assert.rejects(p, /boom-secret/);
     const o = await run;
@@ -286,11 +286,11 @@ describe("mcp app auth entry (showAuthApp on the tracker, 4 outcomes)", () => {
     const run1 = s.show();
     const run2 = s.show();
     assert.deepEqual(s.sessions.map((x) => x.requestId), ["open-1", "open-2"]);
-    const p2 = s.sessions[1].call("kuroco_auth_cancel", {});
+    const p2 = s.sessions[1]!.call("kuroco_auth_cancel", {});
     s.answer(0, CANCELLED);
     await p2;
     assert.equal(await run2, "cancelled");
-    const p1 = s.sessions[0].call("kuroco_auth_start", {});
+    const p1 = s.sessions[0]!.call("kuroco_auth_start", {});
     s.answer(1, DONE);
     await p1;
     assert.equal(await run1, "completed");

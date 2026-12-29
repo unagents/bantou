@@ -125,12 +125,12 @@ describe("MCP Apps host with the settled tracker: synthetic end to end", () => {
     await s.host.runTool("show_counter", {});
     await s.host.runTool("show_counter", {});
     await tick();
-    assert.deepEqual(s.seen, []);
+    assert.deepEqual(s.seen, [] as McpAppSettled[]);
     await s.host.close();
     await tick();
     assert.equal(s.seen.length, 1);
-    assert.equal(s.seen[0].requestId, "parent-1");
-    assert.equal(s.seen[0].outcome, "closed");
+    assert.equal(s.seen[0]!.requestId, "parent-1");
+    assert.equal(s.seen[0]!.outcome, "closed");
     assert.deepEqual(s.log.closes, [SID]);
   });
 

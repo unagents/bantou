@@ -34,7 +34,7 @@ function setup(requestId: string | null) {
     },
   };
   const deps = withMcpAppSettled(raw, requestId, (s) => void seen.push(s));
-  return { seen, log, raw, deps, answer: (i: number, r: Answer) => waits[i].done(r), reject: (i: number, e: Error) => waits[i].fail(e) };
+  return { seen, log, raw, deps, answer: (i: number, r: Answer) => waits[i]!.done(r), reject: (i: number, e: Error) => waits[i]!.fail(e) };
 }
 const call = (s: ReturnType<typeof setup>, origin: "USER" | "VIEW" = "VIEW", n = 1) => s.deps.callTool("sess-1", `call-${n}`, "tool-x", { secret: "arg-secret" }, origin);
 
