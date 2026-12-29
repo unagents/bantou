@@ -266,7 +266,54 @@ watch(
     noSandbox.value = false;
   },
 );
-onBeforeUnmount(() => void closeApp());
+// #254: an auth request for the internal target opens its App by itself (the list, then the first tool with a UI): once per request id.
+// A panel without both props never comes here. A change or the unmount drops the old run: closed, and told as cancelled if no App was opened yet.
+let autoRun = 0;
+let autoPending: string | null = null;
+function dropAuto() {
+  autoRun++;
+  const id = autoPending;
+  autoPending = null;
+  if (id) emit("settled", { requestId: id, outcome: "cancelled" });
+}
+async function autoOpen(requestId: string, name: string) {
+  const mine = ++autoRun;
+  autoPending = requestId;
+  const fail = (text: string) => {
+    if (mine !== autoRun) return;
+    autoPending = null;
+    if (text) openError.value = text;
+    emit("settled", { requestId, outcome: "failed" });
+  };
+  try {
+    if (lists[name]?.result?.status !== "OK") await loadTools(name);
+    if (mine !== autoRun) return;
+    const result = lists[name]?.result;
+    if (result?.status !== "OK") return fail("");
+    const tool = result.tools.find((t) => mcpAppToolKind(t) === "ui");
+    if (!tool) return fail("認証の UI を持つ道具が無い");
+    // From here the open itself tells the end (its own early end, or the tracker of the opened App).
+    autoPending = null;
+    await openApp(name, tool);
+  } catch (e) {
+    fail(e instanceof Error ? e.message : String(e));
+  }
+}
+watch(
+  () => [props.authRequestId ?? null, props.internalTarget ?? null] as const,
+  ([id, name], old) => {
+    if (old?.[0] && old[1]) {
+      dropAuto();
+      void closeApp();
+    }
+    if (id && name && id !== old?.[0]) void autoOpen(id, name);
+  },
+  { immediate: true },
+);
+onBeforeUnmount(() => {
+  dropAuto();
+  void closeApp();
+});
 </script>
 
 <template>
