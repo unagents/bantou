@@ -65,9 +65,9 @@ rm -rf "$WORK"
 
 - **`--home /opt/bantou/server` は必ず付ける**（設置契約。`docs/ops/install-layout.md`）。script の既定は今も user=`bantou`、home=`/home/bantou`（macOS は `/Users/bantou`）のままで、既定の変更は実装側の残作業（同資料の「実装が要る箇所」）。親 dir `/opt/bantou` は先に作る（`sudo install -d -m 755 /opt/bantou`。script が親 dir を作るかは未確認の為）。親は `bantou` の所有にする契約なので、user `bantou` が出来た後（script の後）に `sudo chown bantou:bantou /opt/bantou` を流す（`-R` は付けない。user `bantou` が既に在る host は、最初から `sudo install -d -m 755 -o bantou -g bantou /opt/bantou` でよい）。version の既定は `latest`。**`--version` での固定は非推奨**（下記）。
 - やること: ユーザー作成（パスワードログイン不可。HOME が先にあって所有が違えば `chown` で bantou にする。**HOME 直下の 1 つだけで再帰しない**）→ bantou から node が実行できるか検査 → HOME 配下の雛形（`.claude` `.config/git` `.agent-messenger` `.local/bin`、`server.log` を bantou 所有・`640` で先に作成）→ `config.json` / `gitconfig` 生成 → unit（plist）配置 → enable・起動 → 「次に手でやること」を表示。
-- `latest` が既定なのは、server の自己更新（npm の最新版へ自分で上がる。§4「版の更新」）と整合するため。unit の `ExecStart` は `npx -y --prefer-online bantou@<version>` で（`--prefer-online` は npx の cache にある古い版で起動しないよう registry に問い直す。無いと restart で cache の古い版が起動することがある。既存の unit は script の再実行で入る。それまでは server の自己更新が npm の最新版へ上げる。protocol 1.x の server だけは center の `update_server` が移す）、採用済みの版の記録（`adopted.json`。§4「採用済みの版」）が無い時は、restart / host 再起動でこの版を起動する。記録が在る時は記録の版で起動し、unit の版（`latest` でも `--version` の固定版でも）へは戻らない。`--version` を変えて再実行しても記録の版は変わらない。
+- `latest` が既定なのは、server の自己更新（npm の最新版へ自分で上がる。§4「版の更新」）と整合するため。unit の `ExecStart` は `npx -y --prefer-online bantou@<version>` で（`--prefer-online` は npx の cache にある古い版で起動しないよう registry に問い直す。無いと restart で cache の古い版が起動することがある。既存の unit は script の再実行で入る。それまでは server の自己更新が npm の最新版へ上げる。protocol 1.x の server だけは center の `update_server` が移す）、restart / host 再起動のたびにこの版を起動する。`latest` なら自己更新後も追従する。`--version` で固定すると、自己更新で版を上げても **restart / host 再起動で固定版に戻る**。
 - 冪等: 既存のユーザー・config.json・gitconfig・認証は上書きしない。HOME が違う既存ユーザーには die する。unit は内容が変わった時だけ置き換えて **restart する**。内容が同じなら start のみ。
-  - 特に **`--version` で固定して設置した後に、`--version` 無しで再実行すると unit が `latest` に変わり restart される**（逆に `--version` を付け直しても同じ）。script は設置の作業に入る**前**に「既存 unit の内容が変わる / restart する / 採用済みの版が在ればその版で起動し、`--version` の再実行では変わらない（記録が無い時だけ unit の版で起動する）」を警告表示する。確認だけなら `--dry-run`。
+  - 特に **`--version` で固定して設置した後に、`--version` 無しで再実行すると unit が `latest` に変わり restart される**（逆に `--version` を付け直しても同じ）。script は設置の作業に入る**前**に「既存 unit の内容が変わる / restart する / unit の版で起動し直す（自己更新で上がった版から戻る）」を警告表示する。確認だけなら `--dry-run`。
   - restart で実行中の cap / worker は中断されるので、再実行は cap が空の時に行う。
   - `--no-start`: unit の配置と enable までで起動しない（移行で caps を移してから起動する用。6.1）。
   - 値の検査: `--broker-port` / `--mcp-port` は 0..65535 の整数、`--discovery` は `on` / `off`、`--broker` は `http(s)://host[:port]` 形式でなければ die する。
@@ -118,18 +118,10 @@ host 再起動後は OS が自動で起動し、server が peer 登録して cen
 - 待つ時間: 動いている worker を最大 `update.maxWaitMs`（既定 30 分）待つ。worker が無ければ見つけてすぐ替わる。
 - 動いている worker: 上限までに終わった worker の結果は普段どおり cap に返る。上限を越えた worker は止められ、その結果は cap に送られない。待ちの間に届いた launch・返事は `pending-jobs.json` に残り、新しい版の server が続きを流す。
 - 起こした直後・待ちから外す書き込みの前に server が落ちると、起動し直した時にその job が 1 回余分に走り得る（Claude も plugin の job も同じ条件。余分に走るのは最大 1 回で、結果の知らせは走った run ごとに 1 回＝最大 2 つ届く）。待ちの順（queue）は変えない。
-- 止めたい時: 自己更新を切る設定は無い（`update.spec` は `{version}` を含む必要があり、固定版は書けない）。`--version` で固定しても自己更新は動き、上がった後の restart / host 再起動では採用済みの版（下記）で起動する。公開を避けられない時は、cap が空の時間に公開するか、`update.maxWaitMs` を長くして worker が止められないようにする。
+- 止めたい時: 自己更新を切る設定は無い（`update.spec` は `{version}` を含む必要があり、固定版は書けない）。`--version` で固定しても自己更新は動き、restart / host 再起動のたびに固定版で起動し直してから、また最新版へ上がる。公開を避けられない時は、cap が空の時間に公開するか、`update.maxWaitMs` を長くして worker が止められないようにする。
 
-#### 採用済みの版（`adopted.json`）
-
-server は、起動に成功した版を `adopted.json` に記録し、次の起動でその版を使う。unit の `npx` が指す版（`latest` でも `--version` の固定版でも）と記録の版が違う時は、記録の版で起動する。
-
-- 場所: `config.json` と同じ dir（`workspace` を別の dir にしていても、workspace には置かない）。中身は `{spec, version, at}` で、`spec` は `npx --package` に渡す固定の版（`update.spec` の `{version}` を置き換えた物。既定は `bantou@<版>`）。
-- 書かれる時: その版の server が ready になった後。記録が無い初回の起動、自己更新の成功、次期 supervisor への引き継ぎの成功の 3 つ。記録が在る時の通常の起動と、更新の失敗（前の版へ巻き戻した時）では書き換えない。
-- 起動の時: 起動入口は記録を読み、記録が無いか記録の版が自分と同じなら自分で起動する。違う版なら、その版を `npx` で取得して `--version` の答えが記録と合う事を確かめてから、その版で起動する（`server.log` に「採用済みの版で起動」と出る）。
-- 起動しない時: 記録が読めない・壊れている、記録の版を取得できない、取得物の版が記録と合わない。この時は別の版（`latest` や unit の版）では起動せず、理由を `server.log` に出して終了する。
-- 記録を外したい時: server を止めて `adopted.json` を消すと、次の起動は unit の `npx` が指す版で起動し、ready になったその版が新しい記録になる。
-- `--version` の固定: 自己更新で上がった版は restart / host 再起動後も保たれる（固定版へは戻らない）。固定は非推奨のまま。
+- 既定の `latest` なら、自己更新で上がった版が restart / host 再起動後も保たれる（`npx -y bantou@latest`）。
+- `--version` で固定した場合、自己更新で上がった版は **restart / host 再起動で一度固定版に戻る**（その後、次の確認でまた最新版へ上がる）。固定版自体を上げたい時は script を新しい `--version` 付きで再実行する（unit が変わり restart される。script が警告を出す）。固定は非推奨。
 
 ### 多重起動 guard（host lock）
 
