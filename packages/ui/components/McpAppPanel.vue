@@ -37,17 +37,20 @@ const props = defineProps<{
   serversText: string;
   /** The id of the caller's request an App is opened for (an auth request). Absent = a normal panel: nothing is observed. */
   authRequestId?: string | null;
+  /** #254: an internal reserved target name (Kuroco's auth App). Listed as it is, not taken from the settings text, and asked without a session. */
+  internalTarget?: string | null;
 }>();
 // The end of the request named by authRequestId, once: requestId and outcome only.
-const emit = defineEmits<{ settled: [notice: McpAppSettled] }>();
+const emit = defineEmits<{ settled: [notice: McpAppSettled]; unavailable: [requestId: string] }>();
 // One end per auth request: the same id is not observed twice in this panel (a bounded memory of the newest ids).
 const beginAuth = createMcpAppAuthOnce();
 
 const names = computed(() => {
   const r = parseServersText(props.serversText);
-  return "value" in r && r.value ? Object.keys(r.value) : [];
+  const fromText = "value" in r && r.value ? Object.keys(r.value) : [];
+  return props.internalTarget ? [props.internalTarget, ...fromText.filter((n) => n !== props.internalTarget)] : fromText;
 });
-const target = (name: string) => (props.session ? { session: props.session, name } : { name });
+const target = (name: string) => (props.session && name !== props.internalTarget ? { session: props.session, name } : { name });
 
 // ---- the list (chapter 7)
 interface ListState { loading: boolean; result?: McpAppToolsResult | null; error?: string }
@@ -263,7 +266,60 @@ watch(
     noSandbox.value = false;
   },
 );
-onBeforeUnmount(() => void closeApp());
+// #254: an auth request for the internal target opens its App by itself (the list, then the first tool with a UI): once per request id.
+// A panel without both props never comes here. A change or the unmount drops the old run: closed, and told as cancelled if no App was opened yet.
+let autoRun = 0;
+let autoPending: string | null = null;
+function dropAuto() {
+  autoRun++;
+  const id = autoPending;
+  autoPending = null;
+  if (id) emit("settled", { requestId: id, outcome: "cancelled" });
+}
+async function autoOpen(requestId: string, name: string) {
+  const mine = ++autoRun;
+  autoPending = requestId;
+  const fail = (text: string) => {
+    if (mine !== autoRun) return;
+    autoPending = null;
+    if (text) openError.value = text;
+    emit("settled", { requestId, outcome: "failed" });
+  };
+  try {
+    if (lists[name]?.result?.status !== "OK") await loadTools(name);
+    if (mine !== autoRun) return;
+    const result = lists[name]?.result;
+    // The center does not know the list at all (an older one): no App can be shown here, which is not a failed auth.
+    if (result === null) {
+      autoPending = null;
+      emit("unavailable", requestId);
+      return;
+    }
+    if (result?.status !== "OK") return fail("");
+    const tool = result.tools.find((t) => mcpAppToolKind(t) === "ui");
+    if (!tool) return fail("認証の UI を持つ道具が無い");
+    // From here the open itself tells the end (its own early end, or the tracker of the opened App).
+    autoPending = null;
+    await openApp(name, tool);
+  } catch (e) {
+    fail(e instanceof Error ? e.message : String(e));
+  }
+}
+watch(
+  () => [props.authRequestId ?? null, props.internalTarget ?? null] as const,
+  ([id, name], old) => {
+    if (old?.[0] && old[1]) {
+      dropAuto();
+      void closeApp();
+    }
+    if (id && name && id !== old?.[0]) void autoOpen(id, name);
+  },
+  { immediate: true },
+);
+onBeforeUnmount(() => {
+  dropAuto();
+  void closeApp();
+});
 </script>
 
 <template>

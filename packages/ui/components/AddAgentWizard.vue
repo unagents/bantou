@@ -11,6 +11,8 @@ import { fetchKurocoCandidates, kurocoAgentAdd } from "../api/kuroco-agents";
 import { kurocoAuthLine, kurocoFreeName, type KurocoCandidate, type KurocoSavedAgent } from "../api/kuroco-agent-add";
 import { fetchKurocoAgentAuth } from "../api/kuroco-auth";
 import type { KurocoAuthView } from "../api/kuroco-auth-gate";
+import { kurocoAuthTarget } from "../api/kuroco-wizard-auth";
+import { mcpAppAuthOutcomeOf, type McpAppAuthOutcome, type McpAppSettled } from "../api/mcp-app-settled";
 import { agentErrorText, agentExecutableCheck, fetchKindModels, namedAgentCreate, type KindModels, type NamedAgent, type NamedAgentKind } from "../api/center";
 
 const open = defineModel<boolean>("open", { required: true });
@@ -54,6 +56,26 @@ const kurocoModel = ref<string | undefined>(undefined);
 const kurocoAuth = ref<KurocoAuthView | null | undefined>(undefined);
 const kurocoLine = computed(() => (kurocoAuth.value ? kurocoAuthLine(kurocoAuth.value) : null));
 const kurocoCreated = ref<KurocoSavedAgent | null>(null);
+let kurocoAuthReq = 0;
+/** #254: the id of the auth request the Panel is asked to observe (null: none pending). */
+const kurocoAuthRequestId = ref<string | null>(null);
+let kurocoAuthResolve: ((o: McpAppAuthOutcome) => void) | null = null;
+/** Ends the pending auth request once (none pending: nothing happens). */
+function endKurocoAuth(outcome: McpAppAuthOutcome) {
+  const resolve = kurocoAuthResolve;
+  kurocoAuthResolve = null;
+  kurocoAuthRequestId.value = null;
+  resolve?.(outcome);
+}
+/** The Panel's end of an App: only the pending request's own id ends it. */
+function onKurocoSettled(s: McpAppSettled) {
+  if (s.requestId === kurocoAuthRequestId.value) endKurocoAuth(mcpAppAuthOutcomeOf(s.outcome));
+}
+/** The Panel cannot show an App here at all (a center without the list): the pending request ends as unavailable. */
+function onKurocoUnavailable(requestId: string) {
+  if (requestId === kurocoAuthRequestId.value) endKurocoAuth("unavailable");
+}
+onBeforeUnmount(() => endKurocoAuth("cancelled"));
 const kurocoModelItems = computed(() => (kurocoPick.value?.models ?? []).map((m) => ({ label: m.id === kurocoPick.value?.defaultModelId ? `${m.label}（既定）` : m.label, value: m.id })));
 /** The add is refused before it is tried: the state is being read, or says the agent cannot be added now. */
 const kurocoBlocked = computed(() => kurocoAuth.value === undefined || kurocoLine.value?.tone === "blocked");
@@ -94,7 +116,16 @@ async function saveKuroco() {
   saving.value = true;
   error.value = null;
   try {
-    const r = await kurocoAgentAdd({ name: trimmed.value, agentName: c.agentName, modelKey: kurocoModel.value ?? null });
+    // #254: the Panel below is the one open and the one end. A view of another name shows nothing.
+    const showAuthApp = async (view: KurocoAuthView): Promise<McpAppAuthOutcome> => {
+      if (view.agentName !== c.agentName || kurocoPick.value !== c) return "unavailable";
+      endKurocoAuth("cancelled");
+      return new Promise<McpAppAuthOutcome>((resolve) => {
+        kurocoAuthResolve = resolve;
+        kurocoAuthRequestId.value = `kuroco-auth-${++kurocoAuthReq}`;
+      });
+    };
+    const r = await kurocoAgentAdd({ name: trimmed.value, agentName: c.agentName, modelKey: kurocoModel.value ?? null }, showAuthApp);
     if (r.ok) {
       kurocoCreated.value = r.agent;
       emit("kurocoChanged", r.agent);
@@ -196,6 +227,7 @@ function cancelPending() {
 defineExpose({ cancelPending });
 function onOpen(v: boolean) {
   if (!v) cancelPending();
+  if (!v) endKurocoAuth("cancelled");
   open.value = v;
 }
 const close = () => onOpen(false);
@@ -263,6 +295,7 @@ const STEP_TEXT = computed<Record<Step, string | undefined>>(() => ({ kind: `1/$
           <p v-if="kurocoAuth === undefined" class="text-cork-muted text-xs" data-testid="wizard-kuroco-auth" data-tone="reading">認証の状態を確かめています</p>
           <p v-else-if="kurocoLine" class="text-xs whitespace-pre-wrap" :class="kurocoLine.tone === 'ok' ? 'text-cork-muted' : kurocoLine.tone === 'needed' ? 'text-cork-warning-text' : 'text-cork-danger-text'" data-testid="wizard-kuroco-auth" :data-tone="kurocoLine.tone" :data-state="kurocoAuth?.state">{{ kurocoLine.text }}</p>
           <p v-else class="text-cork-danger-text text-xs" data-testid="wizard-kuroco-auth" data-tone="failed">認証の状態を確かめられません。追加の時にもう一度確かめます</p>
+          <McpAppPanel v-if="kurocoPick" id-prefix="wizard-kuroco" servers-text="" :internal-target="kurocoAuthTarget(kurocoPick.agentName)" :auth-request-id="kurocoAuthRequestId" @settled="onKurocoSettled" @unavailable="onKurocoUnavailable" />
           <p v-if="error" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="wizard-error">{{ error }}</p>
           <div class="flex justify-end gap-2">
             <UButton variant="ghost" color="neutral" label="戻る" :disabled="saving" @click="step = 'kind'" />
