@@ -137,6 +137,14 @@ export const agentMarkText = (s: (Pick<Session, "agent" | "capabilities"> & Agen
 export const FROZEN = "frozen-at-conversation-start";
 export const FROZEN_NOTE = "変えた内容は、次の新しい会話から効きます";
 
+export const EVERY_LAUNCH = "every-launch";
+/** #94: an agent other than the default one whose instructions are read again on every start (JAI on a center that tells so). */
+export const RESTART_APPLIES_NOTE = "次回起動から適用。再起動で今の会話に反映";
+
+/** The note for such an agent; null for the default agent, a frozen agent (an older center's JAI, codex), or unknown capabilities. */
+export const instructionsRestartNote = (agent: { id: string; instructions?: string } | null | undefined): string | null =>
+  agent && agent.id !== DEFAULT_AGENT && agent.instructions === EVERY_LAUNCH ? RESTART_APPLIES_NOTE : null;
+
 /** Notes for the center-wide settings: which agents a setting does not reach (empty when the center has claude only). */
 export function commonNotes(agents: CenterAgent[]): { outputStyle: string | null; instructions: string | null } {
   const noStyle = agents.filter((a) => a.capabilities?.outputStyle === false);

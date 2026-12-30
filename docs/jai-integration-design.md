@@ -96,7 +96,7 @@ interface AgentDescriptor {
 | `path.ts` | 実行 file の確かめ |
 | `wording.ts` | 画面の語 |
 
-能力の値（仮説を含む）: `remoteUrl: false`、`backgroundCount: false`、`outputStyle: false`、`messenger: "stand-in"`、`centerModel: false`、`conversation: true`、`tempChat: false`、`login: false`（認証は jai-tui の保存情報。bantou は扱わない）。`conversationId` と `instructions` は橋の作りで決まる（仮説: `agent-assigned`、`frozen-at-conversation-start`）。
+能力の値（仮説を含む）: `remoteUrl: false`、`backgroundCount: false`、`outputStyle: false`、`messenger: "stand-in"`、`centerModel: false`、`conversation: true`、`tempChat: false`、`login: false`（認証は jai-tui の保存情報。bantou は扱わない）。`conversationId` と `instructions` は橋の作りで決まる（`agent-assigned`。`instructions` は `every-launch`: 起動のたびに SDK の `systemPrompt` へ渡し、同じ会話の続きでも最初の request から届く。固定の SDK で確かめた。#94）。
 
 ## 4. 設定画面のオプションの流れ
 

@@ -378,3 +378,24 @@ test("使用量の知らせは onUsage だけに渡し、会話の hub には入
   assert.deepEqual(got, [{ measured: true, usedTokens: 12440, runModel: null, runAgeMs: 1 }, { measured: false, runModel: null, runAgeMs: 1 }]);
   assert.ok(!t.events().some((e) => e.kind === "context"));
 });
+
+test("#94: 同じ会話の続きの起動でも、その時の指示が systemPrompt に載る。指示が無ければ載せない（古い指示を残さない）。発言の本文には混ぜない", async () => {
+  const a = setup({ resumeSessionId: "jc-9", start: { agent: "ag-1", instructions: "new-inst" } });
+  assert.deepEqual(await a.s.start(), { ok: true });
+  assert.equal(a.s.sessionId, "jc-9");
+  a.s.send("params");
+  await until(() => a.params().length === 1);
+  assert.equal(a.params()[0]!.resume, "jc-9");
+  assert.equal(a.params()[0]!.systemPrompt, "new-inst");
+  assert.equal(a.params()[0]!.instructions, null);
+  assert.deepEqual(a.events().flatMap((e) => (e.kind === "user_message" ? [e.text] : [])), ["params"]);
+  await a.s.stop();
+  const b = setup({ resumeSessionId: "jc-9", start: { agent: "ag-1" } });
+  assert.deepEqual(await b.s.start(), { ok: true });
+  assert.equal(b.s.sessionId, "jc-9");
+  b.s.send("params");
+  await until(() => b.params().length === 1);
+  assert.equal(b.params()[0]!.resume, "jc-9");
+  assert.equal(b.params()[0]!.systemPrompt, null);
+  assert.equal(b.params()[0]!.instructions, null);
+});

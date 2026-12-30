@@ -342,7 +342,7 @@ test("query agents: center が使えるエージェントの一覧（claude と 
     assert.equal(agents[2].id, "jai");
     assert.equal(agents[2].label, "JAI");
     assert.equal(agents[2].available, agents[2].reason === null, "選べない時は理由が出る");
-    assert.deepEqual(agents[2].capabilities, { label: "JAI", remoteUrl: false, backgroundCount: false, outputStyle: false, instructions: "frozen-at-conversation-start" });
+    assert.deepEqual(agents[2].capabilities, { label: "JAI", remoteUrl: false, backgroundCount: false, outputStyle: false, instructions: "every-launch" });
     assert.equal(agents[1].id, "codex");
     assert.equal(agents[1].label, "Codex");
     assert.equal(agents[1].available, agents[1].reason === null, "選べない時は理由が出る");
