@@ -734,7 +734,7 @@ const FLOW_HTML = "<!doctype html><html><head><meta charset='utf-8'></head><body
   "el('back').onclick=function(){call('flow_cancel',{registrationId:'synthetic-1'}).then(function(){return call('flow_settings',{})}).then(function(){el('form').hidden=true;state('list again')}).catch(bad)};" +
   "el('submit').onclick=function(){call('flow_submit',{uri:'" + FLOW_FORM + "?command=sample',values:{account:el('account').value}}).then(function(s){state(s.status);setTimeout(function(){poll(s.registrationId)},300)}).catch(bad)};" +
   "el('command').onclick=function(){call('flow_run_command',{}).then(function(){state('ran')}).catch(bad)};" +
-  "rq('ui/initialize',{protocolVersion:'2026-01-26',appInfo:{name:'fixture-flow',version:'0.0.1'},appCapabilities:{}}).then(function(){parent.postMessage({jsonrpc:'2.0',method:'ui/notifications/initialized',params:{}},'*')});" +
+  "rq('ui/initialize',{protocolVersion:'2026-01-26',appInfo:{name:'fixture-flow',version:'0.0.1'},appCapabilities:{}}).then(function(){parent.postMessage({jsonrpc:'2.0',method:'ui/notifications/initialized',params:{}},'*');parent.postMessage({jsonrpc:'2.0',method:'ui/notifications/size-changed',params:{height:260}},'*')});" +
   "</script></body></html>";
 const flowOk = (structuredContent: object) => ({ status: "OK", result: { content: [], structuredContent, isError: false } });
 const flowApps: NonNullable<Seed["mcpApps"]> = {
@@ -742,7 +742,7 @@ const flowApps: NonNullable<Seed["mcpApps"]> = {
   tools: { [APPS]: { ...contract.tools.ok, tools: FLOW_TOOLS }, [PLAIN]: contract.tools.plainServer, broken: contract.tools.unreachable },
   open: { flow_settings: { ...contract.open.ok, tool: FLOW_TOOLS[0], resource: { uri: FLOW_SETTINGS, mimeType: "text/html;profile=mcp-app", html: FLOW_HTML, meta: null } } },
   call: {
-    flow_settings: { status: "OK", result: { content: [{ type: "resource_link", uri: FLOW_FORM + "?command=sample", name: "sample" }], structuredContent: {}, isError: false } },
+    flow_settings: { status: "OK", result: { content: [{ type: "resource_link", uri: FLOW_FORM, name: "sample" }], structuredContent: {}, isError: false } },
     flow_cancel: flowOk({ registrationId: "synthetic-1", status: "cancelled" }),
     flow_start: flowOk({ uri: FLOW_FORM + "?command=sample" }),
     flow_submit: flowOk({ registrationId: "synthetic-1", status: "waiting" }),

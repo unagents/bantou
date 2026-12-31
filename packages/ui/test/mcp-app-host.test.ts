@@ -240,7 +240,7 @@ describe("MCP Apps host: the bridge", () => {
     await ask({ callTool: () => linked([good], { isError: true }) }, (s) => s.host.runTool("entry", {}));
     await ask({ callTool: () => ({ ...linked([good]), status: "STALE" }) }, (s) => s.host.runTool("entry", {}));
     await ask({ callTool: () => linked([good]), settingsEntry: undefined }, (s) => s.host.runTool("entry", {}));
-    const bad = ["", null, 1, "ui://s/oth", "ui://s/other/", "ui://s/other/x", "ui://s/x/../other", "ui://u@s/other", "ui://S/other", "ui://s/%6fther", " ui://s/other", "https://s/other", "ui://t/other"];
+    const bad = ["", null, 1, "ui://s/other#x", "ui://s/other?a=1#x", "ui://s/oth", "ui://s/other/", "ui://s/other/x", "ui://s/x/../other", "ui://u@s/other", "ui://S/other", "ui://s/%6fther", " ui://s/other", "https://s/other", "ui://t/other"];
     await ask({ callTool: () => linked(bad) }, (s) => s.host.runTool("entry", {}));
     await ask({ callTool: () => ({ status: "OK", result: { content: [{ type: "text", text: good }, null], structuredContent: { uri: good } } }) }, (s) => s.host.runTool("entry", {}));
   });

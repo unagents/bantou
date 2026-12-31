@@ -57,12 +57,12 @@ export const MCP_APP_TOOL_KIND_TEXT: Record<McpAppToolKind, string> = { denied: 
 export const mcpAppViewMayCall = (t: Pick<McpAppTool, "visibility" | "allowed">): boolean => t.allowed && t.visibility.includes("app");
 
 /**
- * A `ui://` URI without its query and fragment: the screens of one UI resource, compared as a whole and never by a prefix.
- * null = not a plain `ui://<name>/<path>` (user info, a port, an escape, a dot segment, an empty segment, a space).
+ * A `ui://` URI without its query: the screens of one UI resource, compared as a whole and never by a prefix.
+ * null = not a plain `ui://<name>/<path>` (a fragment, user info, a port, an escape, a dot segment, an empty segment, a space).
  */
 function uiBase(uri: unknown): string | null {
-  if (typeof uri !== "string" || uri.length > 2048 || /[\s\\\u0000-\u001f\u007f]/.test(uri)) return null;
-  const base = uri.replace(/[?#].*$/, "");
+  if (typeof uri !== "string" || uri.length > 2048 || /[#\s\\\u0000-\u001f\u007f]/.test(uri)) return null;
+  const base = uri.replace(/\?.*$/, "");
   return /^ui:\/\/[\w.~-]+(\/[\w.~-]+)*$/.test(base) && !/\/\.{1,2}(\/|$)/.test(base) ? base : null;
 }
 

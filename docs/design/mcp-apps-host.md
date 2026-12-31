@@ -121,7 +121,7 @@ extend type Mutation {
 - 利用者の実行の順: Host → View `ui/notifications/tool-input` → `mcpAppCallTool` → Host → View `ui/notifications/tool-result`（中止は `ui/notifications/tool-cancelled`）。`tool-input-partial` は送らない。
 - View からの `tools/call` は、その `appSessionId` で道具ごとに最初の 1 回、利用者の同意を取る。同意は保存しない（閉じたら消える）。例外は次の「設定画面として開いた App」だけ。
 - 設定画面として開いた App（#274、理由は `docs/adr/0001-settings-app-steps-without-consent.md`）: 利用者が接続の「設定」ボタンで開き、一覧の `configHash` と直接起動の宣言が open の応答と合った App では、次の `tools/call` に同意を取らない。効くのはその `appSessionId` だけで、`origin` は `VIEW` のまま送る。
-  - 画面専用の道具: ボタンを押した時の一覧に在り、`allowed` が true、`visibility` が `["app"]` だけで、`uiResourceUri`（query と fragment を除く）がこの App に紐付いた画面と同じ物。紐付く画面は、直接起動の道具が宣言した `uiResourceUri` と、Host 自身がその道具を `origin: USER` で呼んだ成功の結果の `content` に在る、標準の `resource_link` の `uri`。どちらも `ui://<名前>/<path>` の形だけを受け、全体の一致で比べる（前方一致はしない）。View の `tools/call` の結果と、View が `resources/read` で読んだ画面からは紐付かない。
+  - 画面専用の道具: ボタンを押した時の一覧に在り、`allowed` が true、`visibility` が `["app"]` だけで、`uiResourceUri`（query を除く）がこの App に紐付いた画面と同じ物。紐付く画面は、直接起動の道具が宣言した `uiResourceUri` と、Host 自身がその道具を `origin: USER` で呼んだ成功の結果の `content` に在る、標準の `resource_link` の `uri`。どちらも `ui://<名前>/<path>` の形だけを受け（fragment 付きは不正）、全体の一致で比べる（前方一致はしない）。View の `tools/call` の結果と、View が `resources/read` で読んだ画面からは紐付かない。
   - 一覧へ戻る操作: 直接起動の道具そのものを、引数なしで呼び直す時。
   - 上以外の道具の同意、`FORBIDDEN` / `STALE` / `CLOSED` の扱い、取消、`ui/open-link` と `auth-webview/open` の同意は変わらない。
 - View → Host の扱い:
