@@ -211,6 +211,40 @@ describe("MCP Apps host: the bridge", () => {
     assert.equal(s.log.calls.length, 0);
   });
 
+  const link = (uri: unknown) => ({ type: "resource_link", uri, name: "screen" });
+  const linked = (uris: unknown[], more: object = {}) => ({ status: "OK", result: { content: uris.map(link), ...more } });
+
+  test("#274: the screen the Host's own run of the entry point links to is bound: its app-only steps need no consent", async () => {
+    const s = await setup({ tools: SETTINGS_TOOLS, settingsEntry: "entry", callTool: (n) => (n === "entry" ? linked(["ui://s/other?command=a"]) : okCall()), viewOk: false });
+    await s.init();
+    assert.ok((await s.rq("tools/call", { name: "other_screen", arguments: {} })).error);
+    await s.host.runTool("entry", {});
+    assert.ok((await s.rq("tools/call", { name: "other_screen", arguments: {} })).result);
+    // A tool the agent may call too is asked for, linked or not.
+    assert.ok((await s.rq("tools/call", { name: "both", arguments: {} })).error);
+    assert.deepEqual(s.log.viewAsks, ["other_screen", "both"]);
+  });
+
+  test("#274: a link the View's own call got, a failed run, another tool's run, or a link that is not exactly the screen binds nothing", async () => {
+    const ask = async (over: Over, run: (s: Awaited<ReturnType<typeof setup>>) => Promise<unknown>) => {
+      const s = await setup({ tools: SETTINGS_TOOLS, settingsEntry: "entry", viewOk: false, ...over });
+      await s.init();
+      await run(s);
+      const before = s.log.viewAsks.length;
+      assert.ok((await s.rq("tools/call", { name: "other_screen", arguments: {} })).error);
+      assert.equal(s.log.viewAsks.length, before + 1);
+    };
+    const good = "ui://s/other";
+    await ask({ callTool: () => linked([good]) }, (s) => s.rq("tools/call", { name: "entry", arguments: {} }));
+    await ask({ callTool: () => linked([good]) }, (s) => s.host.runTool("both", {}));
+    await ask({ callTool: () => linked([good], { isError: true }) }, (s) => s.host.runTool("entry", {}));
+    await ask({ callTool: () => ({ ...linked([good]), status: "STALE" }) }, (s) => s.host.runTool("entry", {}));
+    await ask({ callTool: () => linked([good]), settingsEntry: undefined }, (s) => s.host.runTool("entry", {}));
+    const bad = ["", null, 1, "ui://s/oth", "ui://s/other/", "ui://s/other/x", "ui://s/x/../other", "ui://u@s/other", "ui://S/other", "ui://s/%6fther", " ui://s/other", "https://s/other", "ui://t/other"];
+    await ask({ callTool: () => linked(bad) }, (s) => s.host.runTool("entry", {}));
+    await ask({ callTool: () => ({ status: "OK", result: { content: [{ type: "text", text: good }, null], structuredContent: { uri: good } } }) }, (s) => s.host.runTool("entry", {}));
+  });
+
   test("#274: an App not opened by the settings button asks for the same tools, whatever the View says of itself", async () => {
     const s = await setup({ tools: SETTINGS_TOOLS, callTool: okCall, viewOk: false });
     await s.init();

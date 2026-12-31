@@ -56,16 +56,25 @@ export const MCP_APP_TOOL_KIND_TEXT: Record<McpAppToolKind, string> = { denied: 
 /** The View may call this tool (its visibility has "app"); the Center checks the same and answers FORBIDDEN otherwise. */
 export const mcpAppViewMayCall = (t: Pick<McpAppTool, "visibility" | "allowed">): boolean => t.allowed && t.visibility.includes("app");
 
-/** A `ui://` URI without its query and fragment: the screens of one UI resource. null = not a UI resource. */
-const uiBase = (uri: string | null | undefined): string | null => (uri?.startsWith("ui://") ? uri.replace(/[?#].*$/s, "") : null);
+/**
+ * A `ui://` URI without its query and fragment: the screens of one UI resource, compared as a whole and never by a prefix.
+ * null = not a plain `ui://<name>/<path>` (user info, a port, an escape, a dot segment, an empty segment, a space).
+ */
+function uiBase(uri: unknown): string | null {
+  if (typeof uri !== "string" || uri.length > 2048 || /[\s\\\u0000-\u001f\u007f]/.test(uri)) return null;
+  const base = uri.replace(/[?#].*$/, "");
+  return /^ui:\/\/[\w.~-]+(\/[\w.~-]+)*$/.test(base) && !/\/\.{1,2}(\/|$)/.test(base) ? base : null;
+}
 
 /**
- * #274: the screens bound to an App the user opened by the settings button of its connection. Only what the Host has from the server's
- * own declaration is a source; what the View reads or says never adds one (docs/adr/0001).
+ * #274: the screens bound to an App the user opened by the settings button of its connection: the one the entry point declares and,
+ * with `result`, the ones its answer links to (the standard `resource_link` content). The caller gives only the answer of the Host's own
+ * run (origin USER); what the View calls, reads or says never adds a screen (docs/adr/0001).
  */
-export function mcpAppSettingsScreens(entry: Pick<McpAppTool, "uiResourceUri">): ReadonlySet<string> {
-  const own = uiBase(entry.uiResourceUri);
-  return new Set(own ? [own] : []);
+export function mcpAppSettingsScreens(entry: Pick<McpAppTool, "uiResourceUri">, result?: unknown): string[] {
+  const r = (result ?? {}) as { content?: unknown; isError?: unknown };
+  const links = !r.isError && Array.isArray(r.content) ? r.content.filter((c) => c?.type === "resource_link").map((c) => c.uri) : [];
+  return [entry.uiResourceUri, ...links].map(uiBase).filter((u) => u !== null);
 }
 
 /**

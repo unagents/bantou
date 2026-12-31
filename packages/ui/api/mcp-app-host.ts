@@ -145,7 +145,7 @@ export function createMcpAppHost(opts: McpAppHostOptions, deps: McpAppHostDeps):
   let running: string | null = null;
   const consented = new Set<string>();
   const settingsEntry = opts.settingsEntry === undefined ? undefined : opts.tools?.find((t) => t.name === opts.settingsEntry);
-  const settingsScreens = settingsEntry && mcpAppSettingsScreens(settingsEntry);
+  const settingsScreens = new Set(settingsEntry ? mcpAppSettingsScreens(settingsEntry) : []);
   // The consent in progress of each tool: the requests of the View that wait for it are counted (#268).
   interface Asking { result: Promise<boolean>; waiters: number; stop: AbortController }
   const asking = new Map<string, Asking>();
@@ -241,7 +241,7 @@ export function createMcpAppHost(opts: McpAppHostOptions, deps: McpAppHostDeps):
     const args = params.arguments ?? {};
     const known = opts.tools?.find((t) => t.name === name);
     if (known && !mcpAppViewMayCall(known)) throw new Error(mcpAppStatusText("FORBIDDEN"));
-    const settingsStep = !!known && !!settingsEntry && !!settingsScreens && mcpAppSettingsStep(settingsEntry, settingsScreens, known, args);
+    const settingsStep = !!known && !!settingsEntry && mcpAppSettingsStep(settingsEntry, settingsScreens, known, args);
     if (!settingsStep && !consented.has(name)) {
       if (!(await consent(name, args, extra?.signal))) throw new Error("利用者が実行を許可しなかった");
       // The request ended right after the yes: nothing is called for it, so the yes is not kept for the next call either.
@@ -355,6 +355,8 @@ export function createMcpAppHost(opts: McpAppHostOptions, deps: McpAppHostDeps):
         await bridge.sendToolInput({ arguments: args });
         const r = await deps.callTool(appSessionId, callId, name, args, "USER");
         if (closed) return r;
+        // #274: before the View gets the answer, the screens it links to are bound to this App.
+        if (r.status === "OK" && settingsEntry?.name === name) for (const u of mcpAppSettingsScreens(settingsEntry, r.result)) settingsScreens.add(u);
         if (r.status === "OK" && r.result && typeof r.result === "object") await bridge.sendToolResult(r.result as never);
         else {
           if (r.status !== "OK") deps.onStatus?.(r.status);
