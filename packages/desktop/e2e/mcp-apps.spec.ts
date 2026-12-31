@@ -173,6 +173,11 @@ test.describe("settings: MCP Apps of the saved connections", () => {
     const shown = by(page, "view");
     await expect(shown).toHaveAttribute("data-ready", "true");
     await expect(shown).toHaveAttribute("data-screen", "true");
+    // The internal names (connection / tool) are not shown on the screen; back is.
+    await expect(by(page, "title")).toHaveCount(0);
+    await expect(shown).not.toContainText(`${APPS} /`);
+    await expect(by(page, "close")).toBeVisible();
+    await expect(by(page, "close")).toHaveText("MCPツールへ戻る");
     await expect(view(page).locator("#v")).toHaveText("0");
     await expect(by(page, "args")).toHaveCount(0);
     await expect(by(page, "run")).toHaveCount(0);

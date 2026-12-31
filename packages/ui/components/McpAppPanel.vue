@@ -408,7 +408,8 @@ onBeforeUnmount(() => void closeApp());
     >
       <div class="flex items-center gap-2" :class="screen ? 'bg-default sticky top-0 z-10 py-1' : ''">
         <UButton v-if="screen" size="xs" color="neutral" variant="subtle" icon="i-lucide-arrow-left" label="MCPツールへ戻る" :data-testid="`${idPrefix}-mcp-app-close`" @click="closeApp" />
-        <span class="text-xs font-semibold">{{ opened.server }} / {{ opened.tool.title || opened.tool.name }}</span>
+        <!-- #265 (screen): the connection and tool names are internal; the screen shows back only. -->
+        <span v-if="!screen" class="text-xs font-semibold" :data-testid="`${idPrefix}-mcp-app-title`">{{ opened.server }} / {{ opened.tool.title || opened.tool.name }}</span>
         <UButton v-if="!screen" class="ml-auto" size="xs" color="neutral" variant="subtle" label="閉じる" :data-testid="`${idPrefix}-mcp-app-close`" @click="closeApp" />
       </div>
       <iframe
