@@ -450,6 +450,25 @@ test.describe("settings: a direct entry point whose UI cannot be opened", () => 
   });
 });
 
+test.describe("settings: a direct entry point whose connection changed since its list was read", () => {
+  // The answer of the open carries another configHash than the list the button was drawn from.
+  const changed = Object.fromEntries(Object.entries(mcpApps.open ?? {}).map(([k, v]) => [k, { ...(v as object), configHash: "cfg-changed" }]));
+  test.use({ seed: { ...boardSeed, mcpApps: { ...mcpApps, open: changed } } });
+
+  test("#261 E6: the open is told as stale, its session is closed and the tool is not run", async ({ page }) => {
+    await serveSandbox(page);
+    await openCommon(page);
+    await direct(page, APPS).click();
+    await expect(by(page, "open-error")).toHaveText("接続の設定が変わった。開き直す");
+    await expect(by(page, "view")).toHaveCount(0);
+    await expect.poll(async () => await opNames(page)).toEqual(["McpAppOpen", "McpAppClose"]);
+    await page.waitForTimeout(500);
+    const sent = await ops(page);
+    expect(sent.map((o) => o.op)).toEqual(["McpAppOpen", "McpAppClose"]);
+    expect(sent[1].variables).toMatchObject({ appSessionId: contract.connection.appSessionId });
+  });
+});
+
 test.describe("settings: MCP Apps without a sandbox origin", () => {
   test.use({ seed: { ...boardSeed, mcpApps: { ...mcpApps, sandboxUrl: "" } } });
 

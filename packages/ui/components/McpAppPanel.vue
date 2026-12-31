@@ -9,7 +9,7 @@ import { getPlatform } from "~/tauri";
 import { openExternalUrl } from "../api";
 import { createMcpAppAskQueue, type McpAppAsk } from "../api/mcp-app-ask";
 import { createMcpAppAuthView } from "../api/mcp-app-auth-view";
-import { createMcpAppLists, mcpAppOnce } from "../api/mcp-app-direct";
+import { createMcpAppLists, mcpAppDirectStillDeclared, mcpAppOnce } from "../api/mcp-app-direct";
 import { createMcpAppHost, MCP_APP_MIN_HEIGHT, type McpAppHost } from "../api/mcp-app-host";
 import { MCP_APP_NO_SANDBOX_TEXT, mcpAppSandboxSrc } from "../api/mcp-app-sandbox-util";
 import type { McpAppSettled } from "../api/mcp-app-settled";
@@ -59,7 +59,8 @@ const target = (name: string) => (props.session ? { session: props.session, name
 
 // ---- the list (chapter 7)
 interface ListState { loading: boolean; result?: McpAppToolsResult | null; error?: string }
-const lists = reactive<Record<string, ListState>>({});
+// A Map: a connection may have any saved name (`__proto__`, `constructor`), which an object would mix with its inherited keys.
+const lists = reactive(new Map<string, ListState>());
 
 // The newest read of each connection wins, and an answer for a connection that is no longer listed is dropped (api/mcp-app-direct.ts).
 const listReads = createMcpAppLists(lists, (name) => fetchMcpAppTools(target(name)));
@@ -73,7 +74,7 @@ function loadDirect() {
 watch([() => props.serversText, () => props.directEntries], loadDirect, { immediate: true });
 /** The declared direct entry point of a connection, once its tools are read: null = none, not allowed, not read, or more than one. */
 const directTool = (name: string): McpAppTool | null => {
-  const r = lists[name]?.result;
+  const r = lists.get(name)?.result;
   return r?.status === "OK" ? mcpAppDirectEntry(r.tools) : null;
 };
 /** The settings button of a connection: opens the declared tool's UI, then runs the tool once after the initialization. */
@@ -167,6 +168,15 @@ async function openApp(server: string, tool: McpAppTool, direct = false) {
       endEarly("failed");
       return;
     }
+    // #261: the declaration the settings button was drawn from is checked against this answer before anything runs by itself.
+    // A connection whose settings or declaration changed since its list was read is told as STALE: its session is closed, no Host
+    // is made and no tool is called. An open by hand is not checked here (nothing runs without a press).
+    if (direct && !mcpAppDirectStillDeclared(lists.get(server)?.result, tool, r)) {
+      openError.value = mcpAppStatusText("STALE");
+      void closeMcpApp(r.appSessionId).catch(() => {});
+      endEarly("failed");
+      return;
+    }
     const id = r.appSessionId;
     sessionId = id;
     const platform = getPlatform();
@@ -176,7 +186,7 @@ async function openApp(server: string, tool: McpAppTool, direct = false) {
       {
         appSessionId: id,
         resource: { html: r.resource.html, meta: r.resource.meta },
-        tools: lists[server]?.result?.tools,
+        tools: lists.get(server)?.result?.tools,
         platform: platform.centerSidecar === false ? "web" : "desktop",
         locale: navigator.language,
       },
@@ -186,7 +196,7 @@ async function openApp(server: string, tool: McpAppTool, direct = false) {
         cancel: cancelMcpAppCall,
         close: settled.close,
         confirmViewTool: (name, args) => {
-          const schema = lists[server]?.result?.tools?.find((t) => t.name === name)?.inputSchema;
+          const schema = lists.get(server)?.result?.tools?.find((t) => t.name === name)?.inputSchema;
           return confirm("tool", `UI が道具「${name}」の実行を求めている`, mcpAppArgsForConfirm(args, schema));
         },
         confirmOpenLink: (href, to) =>
@@ -306,7 +316,7 @@ watch(
   () => props.session,
   () => {
     void closeApp();
-    for (const k of Object.keys(lists)) delete lists[k];
+    lists.clear();
     loadDirect();
     openError.value = "";
     noSandbox.value = false;
@@ -328,24 +338,24 @@ onBeforeUnmount(() => void closeApp());
           color="neutral"
           variant="subtle"
           label="道具の一覧を取得"
-          :loading="lists[name]?.loading"
+          :loading="lists.get(name)?.loading"
           :data-testid="`${idPrefix}-mcp-app-list`"
           :data-name="name"
           @click="loadTools(name)"
         />
         <span
-          v-if="lists[name] && !lists[name].loading"
+          v-if="lists.get(name) && !lists.get(name)!.loading"
           class="text-xs"
-          :class="listKind(lists[name]) === 'ok' ? 'text-cork-muted' : 'text-cork-danger-text'"
+          :class="listKind(lists.get(name)!) === 'ok' ? 'text-cork-muted' : 'text-cork-danger-text'"
           :data-testid="`${idPrefix}-mcp-app-status`"
           :data-name="name"
-          :data-kind="listKind(lists[name])"
-        >{{ listText(lists[name]) }}</span>
+          :data-kind="listKind(lists.get(name)!)"
+        >{{ listText(lists.get(name)!) }}</span>
       </div>
-      <ul v-if="lists[name]?.result?.status === 'OK'" class="flex flex-col gap-0.5 pl-3">
-        <li v-if="!lists[name].result!.tools.length" class="text-cork-muted text-xs">道具は無い</li>
+      <ul v-if="lists.get(name)?.result?.status === 'OK'" class="flex flex-col gap-0.5 pl-3">
+        <li v-if="!lists.get(name)!.result!.tools.length" class="text-cork-muted text-xs">道具は無い</li>
         <li
-          v-for="t in lists[name].result!.tools"
+          v-for="t in lists.get(name)!.result!.tools"
           :key="t.name"
           class="flex items-center gap-2 text-xs"
           :data-testid="`${idPrefix}-mcp-app-tool`"

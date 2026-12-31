@@ -9,8 +9,8 @@ import { join } from "node:path";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 
 import { createMcpAppHost, type McpAppHost, type McpAppHostDeps } from "../api/mcp-app-host";
-import { createMcpAppLists, mcpAppOnce, type McpAppListState } from "../api/mcp-app-direct";
-import { mcpAppDirectEntry, type McpAppToolsResult } from "../api/mcp-app-util";
+import { createMcpAppLists, mcpAppDirectStillDeclared, mcpAppOnce, type McpAppListState } from "../api/mcp-app-direct";
+import { mcpAppDirectEntry, type McpAppTool, type McpAppToolsResult } from "../api/mcp-app-util";
 
 const contract = JSON.parse(readFileSync(join(import.meta.dirname, "..", "..", "center", "test", "fixtures", "mcp-apps", "contract.json"), "utf8"));
 const unwrap = (v: any) => v?.response ?? v;
@@ -22,7 +22,7 @@ const tick = (ms = 10) => new Promise((r) => setTimeout(r, ms));
 
 describe("direct entry point: the lists of the connections (E3)", () => {
   test("every connection is read once, each answer stays under its own name with its configHash, and no tool is called", async () => {
-    const lists: Record<string, McpAppListState> = {};
+    const lists = new Map<string, McpAppListState>();
     const asked: string[] = [];
     const l = createMcpAppLists(lists, async (name) => {
       asked.push(name);
@@ -30,14 +30,14 @@ describe("direct entry point: the lists of the connections (E3)", () => {
     });
     await l.loadAll(["with-entry", "plain"]);
     assert.deepEqual(asked, ["with-entry", "plain"]);
-    assert.equal(lists["with-entry"]?.result?.configHash, "hash-entry");
-    assert.equal(lists["plain"]?.result?.configHash, "hash-plain");
-    assert.equal(mcpAppDirectEntry(lists["with-entry"]?.result?.tools ?? [])?.name, "show_counter");
-    assert.equal(mcpAppDirectEntry(lists["plain"]?.result?.tools ?? []), null);
+    assert.equal(lists.get("with-entry")?.result?.configHash, "hash-entry");
+    assert.equal(lists.get("plain")?.result?.configHash, "hash-plain");
+    assert.equal(mcpAppDirectEntry(lists.get("with-entry")?.result?.tools ?? [])?.name, "show_counter");
+    assert.equal(mcpAppDirectEntry(lists.get("plain")?.result?.tools ?? []), null);
   });
 
   test("the newest read wins: an earlier answer that arrives later does not replace it", async () => {
-    const lists: Record<string, McpAppListState> = {};
+    const lists = new Map<string, McpAppListState>();
     const gates: ((r: McpAppToolsResult) => void)[] = [];
     const l = createMcpAppLists(lists, () => new Promise<McpAppToolsResult>((res) => gates.push(res)));
     const first = l.loadAll(["a"]);
@@ -47,12 +47,12 @@ describe("direct entry point: the lists of the connections (E3)", () => {
     await second;
     gates[0]?.({ ...TOOLS_OK, configHash: "old" });
     await first;
-    assert.equal(lists["a"]?.result?.configHash, "new");
-    assert.equal(mcpAppDirectEntry(lists["a"]?.result?.tools ?? []), null);
+    assert.equal(lists.get("a")?.result?.configHash, "new");
+    assert.equal(mcpAppDirectEntry(lists.get("a")?.result?.tools ?? []), null);
   });
 
   test("a connection that is no longer named is forgotten, also when its answer arrives later; a failed read stays with its own name", async () => {
-    const lists: Record<string, McpAppListState> = {};
+    const lists = new Map<string, McpAppListState>();
     let late: (r: McpAppToolsResult) => void = () => {};
     const l = createMcpAppLists(lists, (name) => {
       if (name === "gone") return new Promise<McpAppToolsResult>((res) => (late = res));
@@ -64,14 +64,14 @@ describe("direct entry point: the lists of the connections (E3)", () => {
     await l.loadAll(["bad", "good"]);
     late({ ...TOOLS_OK, configHash: "late" });
     await first;
-    assert.deepEqual(Object.keys(lists).sort(), ["bad", "good"]);
-    assert.equal(lists["bad"]?.error, "read failed");
-    assert.equal(lists["bad"]?.result, undefined);
-    assert.equal(lists["good"]?.result?.configHash, "h");
+    assert.deepEqual([...lists.keys()].sort(), ["bad", "good"]);
+    assert.equal(lists.get("bad")?.error, "read failed");
+    assert.equal(lists.get("bad")?.result, undefined);
+    assert.equal(lists.get("good")?.result?.configHash, "h");
   });
 
   test("the list button while a read is in progress asks nothing more", async () => {
-    const lists: Record<string, McpAppListState> = {};
+    const lists = new Map<string, McpAppListState>();
     let n = 0;
     let release: (r: McpAppToolsResult) => void = () => {};
     const l = createMcpAppLists(lists, () => {
@@ -81,10 +81,67 @@ describe("direct entry point: the lists of the connections (E3)", () => {
     const p = l.load("a");
     await l.load("a");
     assert.equal(n, 1);
-    assert.equal(lists["a"]?.loading, true);
+    assert.equal(lists.get("a")?.loading, true);
     release(TOOLS_OK);
     await p;
-    assert.equal(lists["a"]?.loading, false);
+    assert.equal(lists.get("a")?.loading, false);
+  });
+});
+
+describe("direct entry point: a connection of any saved name (E3)", () => {
+  test("names an object inherits (__proto__, constructor, toString) are read, replaced by the newest read and forgotten as any other name", async () => {
+    const lists = new Map<string, McpAppListState>();
+    const special = ["__proto__", "constructor", "toString", "hasOwnProperty"];
+    const l = createMcpAppLists(lists, async (name) => ({ ...TOOLS_OK, configHash: `hash-${name}` }));
+    // nothing is there before a read: an inherited key is not taken for a list
+    for (const n of special) assert.equal(lists.get(n), undefined);
+    await l.loadAll(special);
+    assert.deepEqual([...lists.keys()], special);
+    for (const n of special) {
+      assert.equal(lists.get(n)?.loading, false);
+      assert.equal(lists.get(n)?.result?.configHash, `hash-${n}`);
+      assert.equal(mcpAppDirectEntry(lists.get(n)?.result?.tools ?? [])?.name, "show_counter");
+    }
+    await l.loadAll(["constructor"]);
+    assert.deepEqual([...lists.keys()], ["constructor"]);
+
+    // the newest read of a special name wins, and a forgotten one drops its late answer
+    const gated = new Map<string, McpAppListState>();
+    const gates: ((r: McpAppToolsResult) => void)[] = [];
+    const g = createMcpAppLists(gated, () => new Promise<McpAppToolsResult>((res) => gates.push(res)));
+    const first = g.loadAll(["__proto__"]);
+    const second = g.loadAll(["__proto__"]);
+    gates[1]?.({ ...TOOLS_PLAIN, configHash: "new" });
+    await second;
+    gates[0]?.({ ...TOOLS_OK, configHash: "old" });
+    await first;
+    assert.equal(gated.get("__proto__")?.result?.configHash, "new");
+    const third = g.loadAll(["__proto__"]);
+    await g.loadAll([]);
+    gates[2]?.({ ...TOOLS_OK, configHash: "late" });
+    await third;
+    assert.equal(gated.size, 0);
+  });
+});
+
+describe("direct entry point: the declaration is checked against the answer of the open (E6)", () => {
+  test("an open answer that no longer matches the list the button was drawn from is not run by itself", () => {
+    const tool = mcpAppDirectEntry(TOOLS_OK.tools);
+    assert.ok(tool);
+    const open = { configHash: OPEN.configHash as string, tool: OPEN.tool as McpAppTool };
+    assert.equal(mcpAppDirectStillDeclared(TOOLS_OK, tool, open), true);
+    // the settings of the connection changed since the list was read
+    assert.equal(mcpAppDirectStillDeclared(TOOLS_OK, tool, { ...open, configHash: "cfg-other" }), false);
+    // the declaration is gone, the tool is no longer allowed, its UI is another resource, or it is another tool
+    assert.equal(mcpAppDirectStillDeclared(TOOLS_OK, tool, { ...open, tool: { ...open.tool, globalEntrypoint: false } }), false);
+    assert.equal(mcpAppDirectStillDeclared(TOOLS_OK, tool, { ...open, tool: { ...open.tool, allowed: false } }), false);
+    assert.equal(mcpAppDirectStillDeclared(TOOLS_OK, tool, { ...open, tool: { ...open.tool, uiResourceUri: "ui://fixture-apps/other.html" } }), false);
+    assert.equal(mcpAppDirectStillDeclared(TOOLS_OK, tool, { ...open, tool: { ...open.tool, name: "other" } }), false);
+    assert.equal(mcpAppDirectStillDeclared(TOOLS_OK, tool, { ...open, tool: null }), false);
+    // no list to check against
+    assert.equal(mcpAppDirectStillDeclared(null, tool, open), false);
+    assert.equal(mcpAppDirectStillDeclared(undefined, tool, open), false);
+    assert.equal(mcpAppDirectStillDeclared({ ...TOOLS_OK, status: "UNREACHABLE" }, tool, open), false);
   });
 });
 
