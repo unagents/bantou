@@ -38,7 +38,7 @@ function makeKey(): Key {
   };
 }
 
-const LATEST = "https://fixture.invalid/api/releases/latest";
+const LATEST = "https://fixture.invalid/api/releases";
 const PREFIX = "https://fixture.invalid/releases/download/";
 const NEXT = "0.2.0";
 const NAME = `bantou-center-${NEXT}-linux-x64`;
@@ -70,6 +70,8 @@ interface World {
   assets: { name: string; browser_download_url: unknown }[];
   /** URL → 答え。無い URL は 404。 */
   bodies: Map<string, { status: number; body: Buffer }>;
+  /** 一覧に在る、ほかの release。 */
+  others: unknown[];
   /** release の答えを丸ごと差し替える時だけ入れる。 */
   latest?: { status: number; body: Buffer };
 }
@@ -88,7 +90,7 @@ function setManifest(w: World, manifest: Buffer): void {
 
 function good(): World {
   const key = makeKey();
-  const w: World = { key, pubkey: key.pubkey, tag: `v${NEXT}`, assets: [], bodies: new Map() };
+  const w: World = { key, pubkey: key.pubkey, tag: `v${NEXT}`, assets: [], bodies: new Map(), others: [] };
   setManifest(w, manifestOf());
   setAsset(w, NAME, ARTIFACT);
   // 既存の release に在る、Linux の更新と関係の無い asset。
@@ -114,7 +116,7 @@ async function attempt(change?: (w: World) => void, opts: { arch?: string; curre
     const requested: string[] = [];
     const fake: FetchLike = async (url) => {
       requested.push(url);
-      const hit = url === LATEST ? (w.latest ?? { status: 200, body: Buffer.from(JSON.stringify({ tag_name: w.tag, assets: w.assets })) }) : w.bodies.get(url);
+      const hit = url === LATEST ? (w.latest ?? { status: 200, body: Buffer.from(JSON.stringify([...w.others, { tag_name: w.tag, assets: w.assets }])) }) : w.bodies.get(url);
       if (!hit) return new Response("not found", { status: 404 });
       return new Response(new Uint8Array(hit.body), { status: hit.status });
     };
@@ -125,7 +127,7 @@ async function attempt(change?: (w: World) => void, opts: { arch?: string; curre
       os: "linux",
       arch: opts.arch ?? "x64",
       currentVersion: opts.current ?? "0.1.0",
-      latestUrl: LATEST,
+      releasesUrl: LATEST,
       downloadPrefix: PREFIX,
       fetch: fake,
     });
@@ -170,15 +172,31 @@ test("通る場合: manifest・署名・artifact を置き、検証を通った�
   });
 });
 
-test("release の答えが 200 でない・JSON でない・tag が版でない時は取らない", async () => {
+test("release の答えが 200 でない・JSON でない・一覧でない・tag が版でない時は取らない", async () => {
   refused(await attempt((w) => (w.latest = { status: 403, body: Buffer.from("{}") })), /HTTP 403/);
   refused(await attempt((w) => (w.latest = { status: 200, body: Buffer.from("<html>") })), /JSON でない/);
-  refused(await attempt((w) => (w.tag = "nightly")), /版でない tag/);
-  refused(await attempt((w) => (w.tag = 3)), /tag が無い/);
+  refused(await attempt((w) => (w.latest = { status: 200, body: Buffer.from("{}") })), /一覧でない/);
+  for (const tag of ["nightly", 3, NEXT, `center-v${NEXT}`, `v${NEXT}-rc1`]) refused(await attempt((w) => (w.tag = tag)), /公開済みの版が無い/);
+});
+
+test("Linux の manifest を持つ版のうち、最も新しい物を選ぶ。Mac だけの新版・draft・prerelease・別の形の tag は候補にしない", async () => {
+  const linux = [{ name: MANIFEST_NAME, browser_download_url: "https://elsewhere.invalid/x" }];
+  const o = await attempt((w) => w.others.push(
+    { tag_name: "v0.9.0", assets: [{ name: "latest.json" }, { name: "bantou_0.9.0_aarch64.dmg" }] },
+    { tag_name: "v0.8.0", draft: true, assets: linux },
+    { tag_name: "v0.7.0", prerelease: true, assets: linux },
+    { tag_name: "center-v0.6.0-x.1", assets: linux },
+    { tag_name: "v0.1.99", assets: linux },
+    null,
+  ));
+  assert.equal(o.error, null);
+  assert.equal(o.candidate?.version, NEXT);
+  // 並びでなく版で選ぶ。新しい Linux の版が壊れていても、古い版へは戻らない
+  refused(await attempt((w) => w.others.push({ tag_name: "v0.10.0", assets: linux }, { tag_name: "v0.9.0", assets: linux })), /URL が想定と違う/);
 });
 
 test("manifest か署名の asset が無い・複数在る時は取らない", async () => {
-  refused(await attempt((w) => (w.assets = w.assets.filter((a) => a.name !== MANIFEST_NAME))), /manifest\.json が無い/);
+  refused(await attempt((w) => (w.assets = w.assets.filter((a) => a.name !== MANIFEST_NAME))), /公開済みの版が無い/);
   refused(await attempt((w) => (w.assets = w.assets.filter((a) => a.name !== MANIFEST_SIGNATURE_NAME))), /manifest\.json\.sig が無い/);
   refused(await attempt((w) => w.assets.push({ name: MANIFEST_NAME, browser_download_url: urlOf(MANIFEST_NAME) })), /複数ある/);
 });
@@ -265,7 +283,7 @@ test("取得先が https でない時は通信しない", async () => {
       os: "linux",
       arch: "x64",
       currentVersion: "0.1.0",
-      latestUrl: "http://fixture.invalid/latest",
+      releasesUrl: "http://fixture.invalid/latest",
       downloadPrefix: PREFIX,
       fetch: async () => {
         called++;
@@ -290,7 +308,7 @@ async function redirected(answer: (url: string) => Response): Promise<{ error: u
       os: "linux",
       arch: "x64",
       currentVersion: "0.1.0",
-      latestUrl: LATEST,
+      releasesUrl: LATEST,
       downloadPrefix: PREFIX,
       fetch: async (url) => {
         requested.push(url);

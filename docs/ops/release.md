@@ -14,6 +14,7 @@ bantou の desktop（`bantou.app`・`bantou-center.app`・web の版）を出す
 - 今の状態（2026-12-20）: 0.1.115 は公開済み（JAI の設定を model だけにする修正と、auto で動かす修正まで入っている）。次に出す版は 0.1.116 以降。下の例の版は、出す版に読み替える。
 - 次の版には、JAI を SDK で動かす修正が入る（上の 4 項）。SDK 0.2.0 からは Project の鍵（`JAI_PROJECT_API_KEY` か jai-tui の `project.json`）が要り、個人の認証の file では動かない（`docs/ops/jai-setup.md`）。
 - 主 repo は GitHub `unagents/bantou`。Gitea は読み取り専用の mirror で、push しない。
+- Linux の Center を単独で出す時と、既に在る tag へ Mac の成果物を足す時は、この file ではなく `docs/ops/release-by-os.md`（#276）。`release.sh` と preflight は、その版の release か tag が在ると止まる。
 
 ## 1. 流す Mac を決める（preflight）
 

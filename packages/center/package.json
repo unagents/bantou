@@ -11,7 +11,10 @@
   "scripts": {
     "build": "node scripts/gen-instructions.mjs && tsc -p tsconfig.json",
     "build:bin": "node scripts/gen-instructions.mjs && bun scripts/build-bin.ts",
-    "build:linux": "node scripts/gen-instructions.mjs && bun scripts/build-linux.ts",
+    "build:linux:x64": "node scripts/gen-instructions.mjs && bun scripts/build-linux.ts --arch x64 --outdir dist-bin/linux-x64",
+    "build:linux:arm64": "node scripts/gen-instructions.mjs && bun scripts/build-linux.ts --arch arm64 --outdir dist-bin/linux-arm64",
+    "build:mac:arm64": "bun ../desktop/scripts/build-sidecar.ts --target aarch64-apple-darwin && node ../desktop/scripts/prebuilt-sidecar.mjs write",
+    "merge:linux": "node scripts/merge-linux.mjs",
     "sign:manifest": "node scripts/sign-manifest.mjs",
     "dev": "node --import tsx src/cli.ts",
     "test": "node scripts/test.mjs",

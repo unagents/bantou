@@ -6,23 +6,25 @@
 
 ## 流れ
 
-1. build（秘密を扱わない）: binary、`SHA256SUMS`、`manifest.json` を作る。
+1. build（秘密を扱わない）: arch ごとに build し、照合して binary 2 件、`SHA256SUMS`、`manifest.json` にまとめる。
 2. 署名（build とは別の工程）: `manifest.json` から `manifest.json.sig` を作る。
 3. 検証（公開鍵だけ）: `manifest.json` と `manifest.json.sig` を確かめる。
-4. 既存の正式 release へ載せる（手順の記録だけ。この Issue では実行しない）。
+4. 正式 release へ載せる（`docs/ops/release-by-os.md`。Mac の公開を待たない）。
 
 ## 1. build
 
 `packages/center` で実行する。
 
 ```sh
-npm run build:linux
-# 直接: bun scripts/build-linux.ts [--arch x64|arm64|all] [--outdir <dir>]
+npm run build:linux:x64      # dist-bin/linux-x64
+npm run build:linux:arm64    # dist-bin/linux-arm64
+npm run merge:linux -- --sha <build した commit> --x64 dist-bin/linux-x64 --arm64 dist-bin/linux-arm64 --outdir <出力dir>
 ```
 
-- `--arch` の既定は `all`（x64 と arm64）。`--outdir` の既定は `packages/center/dist-bin/linux`。
+- 一括の入口は無い（#276）。2 つは別の host で build してよいが、commit と bun の版は揃える。
+- `merge:linux` は build をしない。版・commit・server の版・bun の版・hash・埋め込んだ公開鍵を照合し、合わない時と `<出力dir>` が既に在る時は断る。以降の章の `<出力dir>` はこの dir を指す。
 - 先に `packages/protocol` を build する（script の中で `npm run build` を呼ぶ）。
-- 出力:
+- 各 build の出力（`manifest.json` と `SHA256SUMS` は、その arch の 1 件だけ）:
   - `bantou-center-<app の版>-linux-<arch>`（bun target は `bun-linux-<arch>`）
   - `SHA256SUMS`（`sha256sum -c SHA256SUMS` で読める形）
   - `manifest.json`
@@ -70,9 +72,9 @@ cd <出力dir> && sha256sum -c SHA256SUMS
 
 - 読み手の検証の順序は契約 7.1: (1) manifest の署名、(2) manifest の項目、(3) artifact。
 
-## 4. 既存の正式 release へ載せる
+## 4. 正式 release へ載せる
 
-手順の記録だけ。#202 では実行しない（正式な公開は対象外）。GitHub Actions は使わず、手元の `gh` で行う。release は新しく作らず、既にある正式 release に asset を足す。
+**入口は `docs/ops/release-by-os.md` の `publish-center-assets.mjs --os linux`（#276）。** release が無ければ作り、在れば足す。下の条件・照合・読み戻しは script が行う。この章の command は、既に在る release へ手で足す時の記録（#202）。GitHub Actions は使わない。
 
 載せる asset（5 件。名前は変えない）:
 
@@ -84,7 +86,7 @@ cd <出力dir> && sha256sum -c SHA256SUMS
 
 条件:
 
-- 5 件は、同じ 1 回の `--arch all` の出力 dir から取る。arch を 1 つずつ別に build した出力を混ぜない（`manifest.json` の `files[]` が 1 件だけになり、`SHA256SUMS` も別の内容になる）。
+- 5 件は、`merge:linux` の 1 つの出力 dir から取る。arch ごとの build の `manifest.json` と `SHA256SUMS` は 1 件だけなので、そのまま載せない。
 - 載せる前に、その出力 dir で 3 章の検証（`verify-updater.mjs` と `sha256sum -c SHA256SUMS`）を通す。
 - 載せた後に build も署名もやり直さない。やり直したら、5 件すべてを同じ出力から載せ直す。
 

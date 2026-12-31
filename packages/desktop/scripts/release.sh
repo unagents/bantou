@@ -70,7 +70,7 @@ gh auth status >/dev/null 2>&1 || { echo "error: gh is not logged in to github.c
 mkdir -p "$REL_DIR"
 [[ -e "$WORK" || -e "$OUT" ]] && { echo "error: $WORK or $OUT already exists (left by an earlier run?)" >&2; exit 1; }
 if gh release view "v$VERSION" -R unagents/bantou >/dev/null 2>&1; then
-  echo "error: release v$VERSION already exists" >&2
+  echo "error: release v$VERSION already exists (to add the Mac artifacts to it, see docs/ops/release-by-os.md)" >&2
   exit 1
 fi
 
