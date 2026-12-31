@@ -938,7 +938,8 @@ const stateBadgeColor = computed(() => (status.value ? (attached.value && status
                 size="xs"
                 color="neutral"
                 variant="subtle"
-                label="開く"
+                icon="i-lucide-settings"
+                label="設定"
                 :disabled="mcpDirectPanel?.directBusy()"
                 data-testid="mcp-tools-direct-open"
                 :data-name="server"
@@ -946,7 +947,8 @@ const stateBadgeColor = computed(() => (status.value ? (attached.value && status
               />
             </template>
           </McpToolsSection>
-          <McpAppPanel ref="mcpDirectPanel" id-prefix="center-common" :session="null" :servers-text="common.mcpServers" :direct-entries="tab === 'mcp'" />
+          <!-- #265: no list of connections and tools here (the table above is the list); the opened App is laid over this dialog. -->
+          <McpAppPanel ref="mcpDirectPanel" id-prefix="center-common" :session="null" :servers-text="common.mcpServers" :direct-entries="tab === 'mcp'" overlay />
           <p v-if="commonError" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="center-mcp-error">
             center から読めない・保存できない: {{ commonError }}
           </p>

@@ -45,6 +45,11 @@ const props = defineProps<{
    * until the user presses the list button.
    */
   directEntries?: boolean;
+  /**
+   * #265: the caller draws the connections itself (the MCPツール tab): the list of connections and tools is not drawn here (the tools are
+   * still read, see directEntries), and the opened View is laid over the caller's dialog, without the arguments and the run button.
+   */
+  overlay?: boolean;
 }>();
 // The end of the request named by authRequestId, once: requestId and outcome only.
 const emit = defineEmits<{ settled: [notice: McpAppSettled] }>();
@@ -331,6 +336,7 @@ onBeforeUnmount(() => void closeApp());
 
 <template>
   <div v-if="names.length" class="flex flex-col gap-2" :data-testid="`${idPrefix}-mcp-apps`">
+    <template v-if="!overlay">
     <p class="text-cork-muted text-xs">
       接続の道具と UI（MCP Apps）。保存済みの設定の接続を対象にする（未保存の変更は反映されない）。一覧の取得と「開く」は道具を実行しない。
     </p>
@@ -386,9 +392,21 @@ onBeforeUnmount(() => void closeApp());
         </li>
       </ul>
     </div>
+    </template>
     <p v-if="openError" class="text-cork-danger-text text-xs" :data-testid="`${idPrefix}-mcp-app-open-error`">{{ openError }}</p>
     <p v-if="noSandbox" class="text-cork-danger-text text-xs" :data-testid="`${idPrefix}-mcp-app-no-sandbox`">{{ MCP_APP_NO_SANDBOX_TEXT }}</p>
-    <section v-if="opened" class="border-default flex flex-col gap-2 rounded border p-2" :data-testid="`${idPrefix}-mcp-app-view`" :data-tool="opened.tool.name" :data-ready="opened.ready">
+    <!-- #265 (overlay): the same View, laid over the caller's dialog. `fixed` is held by the dialog's content (it is translated), so the
+         View covers the dialog and nothing else; the dialog below keeps its state and is shown again when the View is closed. -->
+    <section
+      v-if="opened"
+      :class="overlay ? 'bg-default fixed inset-0 z-10 flex flex-col gap-2 overflow-y-auto p-4 sm:p-6' : 'border-default flex flex-col gap-2 rounded border p-2'"
+      :role="overlay ? 'dialog' : undefined"
+      :aria-label="overlay ? `MCP App: ${opened.tool.title || opened.tool.name}` : undefined"
+      :data-overlay="!!overlay"
+      :data-testid="`${idPrefix}-mcp-app-view`"
+      :data-tool="opened.tool.name"
+      :data-ready="opened.ready"
+    >
       <div class="flex items-center gap-2">
         <span class="text-xs font-semibold">{{ opened.server }} / {{ opened.tool.title || opened.tool.name }}</span>
         <UButton class="ml-auto" size="xs" color="neutral" variant="subtle" label="閉じる" :data-testid="`${idPrefix}-mcp-app-close`" @click="closeApp" />
@@ -410,7 +428,7 @@ onBeforeUnmount(() => void closeApp());
           <UButton size="xs" :label="ask.kind === 'link' ? '開く' : '実行を許可'" :data-testid="`${idPrefix}-mcp-app-ask-yes`" @click="answer($event, true)" />
         </div>
       </div>
-      <div class="flex flex-col gap-1">
+      <div v-if="!overlay" class="flex flex-col gap-1">
         <label class="text-cork-muted text-xs">引数（JSON の object）</label>
         <UTextarea v-model="argsText" :rows="2" autoresize :maxrows="10" class="w-full font-mono text-xs" spellcheck="false" :data-testid="`${idPrefix}-mcp-app-args`" />
         <div class="flex items-center gap-2">
@@ -419,6 +437,13 @@ onBeforeUnmount(() => void closeApp());
           <UButton size="xs" label="実行" :loading="running" :disabled="running" :data-testid="`${idPrefix}-mcp-app-run`" @click="run" />
         </div>
       </div>
+      <!-- overlay: no arguments and no run button (the tool was run once by the open); what the run or the Host says is still shown -->
+      <div v-else class="flex items-center gap-2">
+        <p class="text-cork-muted mr-auto text-xs" :data-testid="`${idPrefix}-mcp-app-run-note`">{{ runNote }}</p>
+        <UButton v-if="running" size="xs" color="neutral" variant="subtle" label="中止" :data-testid="`${idPrefix}-mcp-app-cancel`" @click="cancelRun" />
+      </div>
     </section>
+    <!-- overlay: while the View is shown the dialog below is kept tall enough for it (a short tab would leave the View a short box) -->
+    <div v-if="overlay && opened" class="h-[60dvh]" aria-hidden="true" />
   </div>
 </template>
