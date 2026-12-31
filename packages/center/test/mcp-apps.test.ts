@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { createMcpApps, MCP_APP_MIME, MCP_APPS_EXTENSION, type McpApps, type McpAppsDeps } from "../src/mcp-apps.js";
+import { createMcpApps, MCP_APP_MIME, MCP_APPS_EXTENSION, toAppTool, type McpApps, type McpAppsDeps } from "../src/mcp-apps.js";
 import type { ConnectionsData } from "../src/mcp-connections.js";
 import { BIG_BYTES, BIG_URI, COUNTER_HTML, COUNTER_URI, SLOW_TEXT, startFixture, type Fixture } from "./mcp-apps-fixture-server.js";
 
@@ -65,6 +65,40 @@ test("tools: 契約の tools.ok と同じ一覧を返し、道具は呼ばない
   assert.equal(fx.calls.length, before);
   const caps = (fx.initializeParams.at(-1)?.capabilities ?? {}) as { extensions?: Record<string, unknown> };
   assert.deepEqual(caps.extensions?.[MCP_APPS_EXTENSION], { mimeTypes: [MCP_APP_MIME] });
+});
+
+test("tools: 直接起動の宣言（globalEntrypoint）は resourceUri と entrypoints の type=global の両方が有る時だけ true（#261 E1）", async () => {
+  const yes = () => true;
+  const ge = (meta: unknown, allowed: (n: string) => boolean = yes) => toAppTool({ name: "t", inputSchema: { type: "object" }, ...(meta !== undefined ? { _meta: meta } : {}) }, allowed);
+  const uri = "ui://x/app.html";
+  assert.equal(ge({ ui: { resourceUri: uri, entrypoints: [{ type: "global" }] } })?.globalEntrypoint, true);
+  assert.equal(ge({ ui: { resourceUri: uri, entrypoints: [{ type: "other" }, { type: "global" }] } })?.globalEntrypoint, true);
+  // 宣言なし
+  assert.equal(ge(undefined)?.globalEntrypoint, false);
+  assert.equal(ge({ ui: { resourceUri: uri } })?.globalEntrypoint, false);
+  assert.equal(ge({ ui: { resourceUri: uri, entrypoints: [] } })?.globalEntrypoint, false);
+  // URI なし（非推奨の形だけの URI も対象にしない）
+  assert.equal(ge({ ui: { entrypoints: [{ type: "global" }] } })?.globalEntrypoint, false);
+  assert.equal(ge({ "ui/resourceUri": uri, ui: { entrypoints: [{ type: "global" }] } })?.globalEntrypoint, false);
+  // 空文字・開けない URI（mcpAppOpen が INVALID_URI にする形）・文字列でない URI
+  for (const badUri of ["", " ", "http://x/app.html", "https://x/app.html", "ui:/x/app.html", "UI://x/app.html", " ui://x/app.html", "file:///x", 1, null, { uri }, [uri]]) {
+    assert.equal(ge({ ui: { resourceUri: badUri, entrypoints: [{ type: "global" }] } })?.globalEntrypoint, false, JSON.stringify(badUri));
+  }
+  // 不正な entrypoint
+  for (const bad of ["global", { type: "global" }, ["global"], [null], [{ type: 1 }], [{ kind: "global" }], true, 1, null]) {
+    assert.equal(ge({ ui: { resourceUri: uri, entrypoints: bad } })?.globalEntrypoint, false, JSON.stringify(bad));
+  }
+  // 異なる type だけ
+  assert.equal(ge({ ui: { resourceUri: uri, entrypoints: [{ type: "inline" }, { type: "Global" }] } })?.globalEntrypoint, false);
+  // 通常の定義は失われず、allowed とは独立に同じ道具へ付く
+  const t = toAppTool({ name: "n", title: "T", description: "d", inputSchema: { type: "object" }, _meta: { ui: { resourceUri: uri, visibility: ["app"], entrypoints: [{ type: "global" }] } } }, () => false);
+  assert.deepEqual(t, { name: "n", title: "T", description: "d", inputSchema: { type: "object" }, uiResourceUri: uri, visibility: ["app"], allowed: false, globalEntrypoint: true });
+  // fixture の server を通した一覧: 宣言付きは show_counter だけ。一覧だけでは道具を呼ばない
+  const before = fx.calls.length;
+  const r = await apps().tools({ name: "fixture-apps" });
+  assert.equal(r.tools.length, 7);
+  assert.deepEqual(r.tools.filter((x) => x.globalEntrypoint).map((x) => x.name), ["show_counter"]);
+  assert.equal(fx.calls.length, before);
 });
 
 test("tools: 普通の設定 type http も対象。stdio と sse は UNSUPPORTED_TRANSPORT、無い名前は CONFIG_ERROR", async () => {

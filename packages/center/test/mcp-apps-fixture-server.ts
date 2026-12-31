@@ -16,7 +16,7 @@ export const BIG_BYTES = 1536 * 1024;
 const obj = (properties?: Record<string, unknown>) => ({ type: "object", ...(properties ? { properties } : {}) });
 
 const TOOLS: unknown[] = [
-  { name: "show_counter", title: "Counter", description: "counter の値を返し、UI で表示する", inputSchema: obj({ label: { type: "string" } }), _meta: { ui: { resourceUri: COUNTER_URI } } },
+  { name: "show_counter", title: "Counter", description: "counter の値を返し、UI で表示する", inputSchema: obj({ label: { type: "string" } }), _meta: { ui: { resourceUri: COUNTER_URI, entrypoints: [{ type: "global" }] } } },
   { name: "increment", description: "counter を増やす（View からだけ呼べる）", inputSchema: obj({ by: { type: "integer" } }), _meta: { ui: { visibility: ["app"] } } },
   { name: "model_only", description: "View からは呼べない道具", inputSchema: obj(), _meta: { ui: { visibility: ["model"] } } },
   { name: "plain_echo", description: "UI の無い普通の道具", inputSchema: obj({ text: { type: "string" } }) },

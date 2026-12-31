@@ -67,6 +67,7 @@ type McpAppTool {
   uiResourceUri: String        # _meta.ui.resourceUri。無ければ非推奨の _meta["ui/resourceUri"]
   visibility: [String!]!       # "model" / "app"。省略時は両方
   allowed: Boolean!            # 既存の tools.allow / deny を通るか
+  globalEntrypoint: Boolean!   # _meta.ui.resourceUri と _meta.ui.entrypoints の type=global の両方が有る（直接起動の宣言、#261）
 }
 type McpAppToolsResult {
   status: McpAppStatus!

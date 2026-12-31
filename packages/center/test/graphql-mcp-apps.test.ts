@@ -52,7 +52,7 @@ async function call(source: string, variableValues: Record<string, unknown> = {}
   return JSON.parse(JSON.stringify(r)) as Res;
 }
 
-const TOOL = "name title description inputSchema uiResourceUri visibility allowed";
+const TOOL = "name title description inputSchema uiResourceUri visibility allowed globalEntrypoint";
 
 test("mcpAppTools: 契約の tools.ok と同じ形で返し、道具は呼ばない", async () => {
   const before = fx.calls.length;

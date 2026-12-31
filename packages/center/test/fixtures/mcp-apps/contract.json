@@ -17,7 +17,8 @@
           "inputSchema": { "type": "object", "properties": { "label": { "type": "string" } } },
           "uiResourceUri": "ui://fixture-apps/counter.html",
           "visibility": ["model", "app"],
-          "allowed": true
+          "allowed": true,
+          "globalEntrypoint": true
         },
         {
           "name": "increment",
@@ -26,7 +27,8 @@
           "inputSchema": { "type": "object", "properties": { "by": { "type": "integer" } } },
           "uiResourceUri": null,
           "visibility": ["app"],
-          "allowed": true
+          "allowed": true,
+          "globalEntrypoint": false
         },
         {
           "name": "model_only",
@@ -35,7 +37,8 @@
           "inputSchema": { "type": "object" },
           "uiResourceUri": null,
           "visibility": ["model"],
-          "allowed": true
+          "allowed": true,
+          "globalEntrypoint": false
         },
         {
           "name": "plain_echo",
@@ -44,7 +47,8 @@
           "inputSchema": { "type": "object", "properties": { "text": { "type": "string" } } },
           "uiResourceUri": null,
           "visibility": ["model", "app"],
-          "allowed": true
+          "allowed": true,
+          "globalEntrypoint": false
         },
         {
           "name": "denied_ui",
@@ -53,7 +57,8 @@
           "inputSchema": { "type": "object" },
           "uiResourceUri": "ui://fixture-apps/counter.html",
           "visibility": ["model", "app"],
-          "allowed": false
+          "allowed": false,
+          "globalEntrypoint": false
         },
         {
           "name": "bad_uri",
@@ -62,7 +67,8 @@
           "inputSchema": { "type": "object" },
           "uiResourceUri": "https://example.invalid/app.html",
           "visibility": ["model", "app"],
-          "allowed": true
+          "allowed": true,
+          "globalEntrypoint": false
         },
         {
           "name": "bad_mime",
@@ -71,7 +77,8 @@
           "inputSchema": { "type": "object" },
           "uiResourceUri": "ui://fixture-apps/plain.html",
           "visibility": ["model", "app"],
-          "allowed": true
+          "allowed": true,
+          "globalEntrypoint": false
         }
       ]
     },
@@ -82,7 +89,7 @@
       "serverVersion": "0.0.1",
       "configHash": "cfg-0002",
       "tools": [
-        { "name": "echo", "title": null, "description": "MCP Apps 非対応のサーバーの道具", "inputSchema": { "type": "object" }, "uiResourceUri": null, "visibility": ["model", "app"], "allowed": true }
+        { "name": "echo", "title": null, "description": "MCP Apps 非対応のサーバーの道具", "inputSchema": { "type": "object" }, "uiResourceUri": null, "visibility": ["model", "app"], "allowed": true, "globalEntrypoint": false }
       ]
     },
     "unsupportedTransport": { "status": "UNSUPPORTED_TRANSPORT", "httpStatus": null, "serverName": null, "serverVersion": null, "configHash": "cfg-0003", "tools": [] },
@@ -103,7 +110,8 @@
         "inputSchema": { "type": "object", "properties": { "label": { "type": "string" } } },
         "uiResourceUri": "ui://fixture-apps/counter.html",
         "visibility": ["model", "app"],
-        "allowed": true
+        "allowed": true,
+        "globalEntrypoint": true
       },
       "resource": {
         "uri": "ui://fixture-apps/counter.html",

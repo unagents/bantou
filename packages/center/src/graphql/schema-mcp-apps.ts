@@ -22,6 +22,8 @@ export const mcpAppsTypeDefs = /* GraphQL */ `
     visibility: [String!]!
     """ 既存の tools.allow / deny を通るか。 """
     allowed: Boolean!
+    """ 直接起動の宣言（_meta.ui.resourceUri と _meta.ui.entrypoints の type=global の両方）が有るか。 """
+    globalEntrypoint: Boolean!
   }
   type McpAppToolsResult {
     status: McpAppStatus!

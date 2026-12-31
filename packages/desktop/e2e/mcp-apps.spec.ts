@@ -61,7 +61,12 @@ const serveSandbox = (page: Page) =>
     }),
   );
 
-const openCommon = async (page: Page) => {
+/**
+ * Open the MCPツール tab of the center settings. #261: showing the tab reads the tools of every saved connection once (`reads` = how many
+ * of them reach the mock: 0 against a center without the API). That read is checked here (McpAppTools only, one per connection, no tool
+ * call) and then forgotten, so each test below counts only what its own presses send.
+ */
+const openCommon = async (page: Page, reads = 3) => {
   await page.goto("/");
   // the connections are the saved center-wide ones, shown in the MCPツール tab
   await page.evaluate((servers) => {
@@ -71,7 +76,16 @@ const openCommon = async (page: Page) => {
   await page.getByRole("tab", { name: "MCPツール", exact: true }).click();
   await expect(page.getByTestId("mcp-tools-list")).toBeVisible();
   await expect(page.getByTestId("center-common-mcp-apps")).toBeVisible();
+  await expect(by(page, "status")).toHaveCount(3);
+  const sent = await ops(page);
+  expect(sent.map((o) => o.op)).toEqual(Array(reads).fill("McpAppTools"));
+  expect(sent.map((o) => (o.variables.target as { name: string }).name).sort()).toEqual(reads ? [APPS, PLAIN, "broken"].sort() : []);
+  await mock(page, (m) => {
+    m.mcpAppOps.length = 0;
+  });
 };
+/** #261: the button of a connection's row in the MCPツール list, shown only where the server declares a direct entry point. */
+const direct = (page: Page, name?: string) => page.locator(`[data-testid="mcp-tools-direct-open"]${name ? `[data-name="${name}"]` : ""}`);
 const P = "center-common";
 const by = (page: Page, id: string, name?: string) => page.locator(`[data-testid="${P}-mcp-app-${id}"]${name ? `[data-name="${name}"]` : ""}`);
 /** The "open" button of one tool. */
@@ -86,8 +100,10 @@ const view = (page: Page) => page.frameLocator(`[data-testid="${P}-mcp-app-frame
 test.describe("settings: MCP Apps of the saved connections", () => {
   test.use({ seed: { ...boardSeed, mcpApps } });
 
-  test("nothing is asked of the center until a button is pressed; listing shows the tools and offers the UI only where there is one", async ({ page }) => {
+  test("showing the tab reads the tools of each connection and calls none; listing again shows the tools and offers the UI only where there is one", async ({ page }) => {
+    // openCommon checks the read of the tab (one McpAppTools per connection, nothing else); after it nothing more is asked until a press.
     await openCommon(page);
+    await page.waitForTimeout(300);
     expect(await opNames(page)).toEqual([]);
     await list(page, APPS);
     await expect(by(page, "status", APPS)).toHaveAttribute("data-kind", "ok");
@@ -109,6 +125,7 @@ test.describe("settings: MCP Apps of the saved connections", () => {
     await expect(by(page, "status", "broken")).not.toHaveAttribute("data-kind", "ok");
     await expect(page.locator(`[data-testid="${P}-mcp-app-tool"][data-name="broken"]`)).toHaveCount(0);
 
+    await expect.poll(async () => (await opNames(page)).length).toBe(3);
     const sent = await ops(page);
     expect(sent.map((o) => o.op)).toEqual(["McpAppTools", "McpAppTools", "McpAppTools"]);
     expect(sent.map((o) => (o.variables.target as { name: string }).name)).toEqual([APPS, PLAIN, "broken"]);
@@ -315,6 +332,73 @@ test.describe("settings: MCP Apps of the saved connections", () => {
     expect(await opNames(page)).toEqual(["McpAppTools", "McpAppOpen", "McpAppClose", "McpAppOpen"]);
   });
 
+  // ---- #261: the direct entry point of a connection (E3 to E7)
+
+  test("#261 E3/E4: the button is shown only for the connection that declares a direct entry point, and pressing it does not open the row", async ({ page }) => {
+    await serveSandbox(page);
+    // E3: openCommon has checked that showing the tab read each connection once, with no tool call and no press of a list button.
+    await openCommon(page);
+    await expect(direct(page)).toHaveCount(1);
+    await expect(direct(page, APPS)).toBeVisible();
+    await expect(direct(page, PLAIN)).toHaveCount(0);
+    await expect(direct(page, "broken")).toHaveCount(0);
+
+    const row = page.locator(`[data-testid="mcp-tools-row"][data-name="${APPS}"]`);
+    await expect(row).toHaveAttribute("data-open", "false");
+    await direct(page, APPS).click();
+    await expect(by(page, "view")).toHaveAttribute("data-ready", "true");
+    await expect(row).toHaveAttribute("data-open", "false");
+    await expect(page.getByTestId("mcp-tools-row-detail")).toHaveCount(0);
+  });
+
+  test("#261 E5/E6/E7: one press opens the declared tool's UI, runs the tool once after the initialization, and close ends the session", async ({ page }) => {
+    await serveSandbox(page);
+    await openCommon(page);
+    await direct(page, APPS).click();
+    await expect(by(page, "view")).toHaveAttribute("data-ready", "true");
+    await expect(by(page, "view")).toHaveAttribute("data-tool", "show_counter");
+    // The result of the one run reaches the View, with no further press.
+    await expect(view(page).locator("#v")).toHaveText("0");
+    await page.waitForTimeout(500);
+    let sent = await ops(page);
+    expect(sent.map((o) => o.op)).toEqual(["McpAppOpen", "McpAppCallTool"]);
+    expect(sent[0].variables).toMatchObject({ target: { name: APPS }, toolName: "show_counter" });
+    expect(sent[1].variables).toMatchObject({ appSessionId: contract.connection.appSessionId, name: "show_counter", arguments: {}, origin: "USER" });
+    expect(sent[1].variables.arguments).toEqual({});
+
+    // The run by hand is as before: one more call per press.
+    await by(page, "run").click();
+    await expect.poll(async () => (await opNames(page)).filter((o) => o === "McpAppCallTool").length).toBe(2);
+
+    await by(page, "close").click();
+    await expect(by(page, "view")).toHaveCount(0);
+    await expect.poll(async () => (await opNames(page)).at(-1)).toBe("McpAppClose");
+    sent = await ops(page);
+    expect(sent.at(-1)!.variables).toMatchObject({ appSessionId: contract.connection.appSessionId });
+    expect(sent.filter((o) => o.op === "McpAppOpen")).toHaveLength(1);
+    expect(sent.filter((o) => o.op === "McpAppCallTool")).toHaveLength(2);
+  });
+
+  test("#261 E7: the direct run answered after its View was closed reaches nothing and is not run again", async ({ page }) => {
+    await serveSandbox(page);
+    await openCommon(page);
+    await mock(page, (m) => {
+      m.mcpAppDelayMs = { McpAppCallTool: 1500 };
+    });
+    await direct(page, APPS).click();
+    await expect.poll(async () => (await opNames(page)).filter((o) => o === "McpAppCallTool").length).toBe(1);
+    await by(page, "close").click();
+    await expect(by(page, "view")).toHaveCount(0);
+    await expect.poll(async () => (await opNames(page)).includes("McpAppClose")).toBe(true);
+
+    await page.waitForTimeout(2000);
+    await expect(by(page, "view")).toHaveCount(0);
+    const names = await opNames(page);
+    expect(names.filter((o) => o === "McpAppOpen")).toHaveLength(1);
+    expect(names.filter((o) => o === "McpAppCallTool")).toHaveLength(1);
+    expect(names.filter((o) => o === "McpAppClose")).toHaveLength(1);
+  });
+
   test("a session's settings ask for the session's connection", async ({ page }) => {
     await page.goto("/");
     await page.locator("[data-testid=session-settings-open][data-name=careery]").click();
@@ -352,6 +436,39 @@ test.describe("settings: MCP Apps of the saved connections", () => {
   });
 });
 
+test.describe("settings: a direct entry point whose UI cannot be opened", () => {
+  test.use({ seed: { ...boardSeed, mcpApps: { ...mcpApps, open: {} } } });
+
+  test("#261 E5: the failure is shown and the tool is not run", async ({ page }) => {
+    await serveSandbox(page);
+    await openCommon(page);
+    await direct(page, APPS).click();
+    await expect(by(page, "open-error")).toBeVisible();
+    await expect(by(page, "view")).toHaveCount(0);
+    await page.waitForTimeout(500);
+    expect(await opNames(page)).toEqual(["McpAppOpen"]);
+  });
+});
+
+test.describe("settings: a direct entry point whose connection changed since its list was read", () => {
+  // The answer of the open carries another configHash than the list the button was drawn from.
+  const changed = Object.fromEntries(Object.entries(mcpApps.open ?? {}).map(([k, v]) => [k, { ...(v as object), configHash: "cfg-changed" }]));
+  test.use({ seed: { ...boardSeed, mcpApps: { ...mcpApps, open: changed } } });
+
+  test("#261 E6: the open is told as stale, its session is closed and the tool is not run", async ({ page }) => {
+    await serveSandbox(page);
+    await openCommon(page);
+    await direct(page, APPS).click();
+    await expect(by(page, "open-error")).toHaveText("接続の設定が変わった。開き直す");
+    await expect(by(page, "view")).toHaveCount(0);
+    await expect.poll(async () => await opNames(page)).toEqual(["McpAppOpen", "McpAppClose"]);
+    await page.waitForTimeout(500);
+    const sent = await ops(page);
+    expect(sent.map((o) => o.op)).toEqual(["McpAppOpen", "McpAppClose"]);
+    expect(sent[1].variables).toMatchObject({ appSessionId: contract.connection.appSessionId });
+  });
+});
+
 test.describe("settings: MCP Apps without a sandbox origin", () => {
   test.use({ seed: { ...boardSeed, mcpApps: { ...mcpApps, sandboxUrl: "" } } });
 
@@ -376,7 +493,8 @@ test.describe("settings: MCP Apps against a center without the API", () => {
   test.use({ seed: boardSeed });
 
   test("listing says the center does not support it", async ({ page }) => {
-    await openCommon(page);
+    await openCommon(page, 0);
+    await expect(direct(page)).toHaveCount(0);
     await list(page, APPS);
     await expect(by(page, "status", APPS)).toHaveAttribute("data-kind", "absent");
     await expect(page.locator(`[data-testid="${P}-mcp-app-tool"]`)).toHaveCount(0);
