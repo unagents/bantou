@@ -18,7 +18,7 @@ import {
 } from "../api";
 import { commonNotes } from "../composables/agentView";
 import { isRemoteOnly } from "../composables/centerRole";
-import { draftError, draftOf, emptyDraft, toCenterUpdate, type SettingsDraft } from "../composables/sessionInstructions";
+import { draftError, draftOf, emptyDraft, serversText, toCenterUpdate, type SettingsDraft } from "../composables/sessionInstructions";
 import { cloneGuardrailDraft, guardrailDraftError, guardrailDraftOf, guardrailUpdate, type GuardrailRow } from "../composables/guardrailSchemas";
 import { workerArgsOf, workerArgsUpdate } from "../composables/workerArgs";
 import type { CenterConnectSnippets, CenterConnection, CenterIpStatus, CenterSettings, CenterStatus } from "../types";
@@ -155,6 +155,14 @@ async function loadCommon() {
   } catch (e) {
     commonError.value = String(e);
   }
+}
+// The MCPツール tab: a form saves its one connection at once (not with the dialog's 保存). Only `mcpServers` goes, so the other
+// settings on the center and the unsaved edits of the other tabs stay as they are. Throws on failure (the form shows it).
+async function saveMcpServers(servers: Record<string, unknown>) {
+  const r = await centerCommonSettingsUpdate({ mcpServers: servers });
+  const text = serversText(r.settings.mcpServers);
+  common.value.mcpServers = text;
+  if (commonBaseline.value) commonBaseline.value.mcpServers = text;
 }
 // Throws on failure (save() names which part failed).
 async function saveCommon() {
@@ -376,7 +384,7 @@ const sidecarVisible = computed(() => !remoteOnly.value || !!settings.value?.ena
 const anyDirty = computed(() => dirty.value || commonDirty.value);
 
 // The center view's tabs. Each settings tab is marked while it has a change not saved yet.
-type CenterTab = "status" | "local" | "common" | "openspec" | "agents" | "plugins";
+type CenterTab = "status" | "local" | "common" | "mcp" | "openspec" | "agents" | "plugins";
 const tab = ref<CenterTab>("status");
 const commonTabDirty = computed(
   () =>
@@ -390,6 +398,8 @@ const tabDirty = computed<Record<CenterTab, boolean>>(() => ({
   status: false,
   local: dirty.value,
   common: commonTabDirty.value,
+  // a form of the MCPツール tab saves at once: nothing waits for the dialog's 保存
+  mcp: false,
   openspec: openspecTabDirty.value,
   agents: false,
   plugins: false,
@@ -403,6 +413,7 @@ const tabItems = computed(() =>
       { value: "status", label: "状態" },
       { value: "local", label: "この PC の center" },
       { value: "common", label: "共通の設定" },
+      { value: "mcp", label: "MCPツール" },
       { value: "openspec", label: "OpenSpec" },
       { value: "agents", label: "エージェント" },
       { value: "plugins", label: "エージェントプラグイン管理" },
@@ -886,7 +897,7 @@ const stateBadgeColor = computed(() => (status.value ? (attached.value && status
             つないでいる center が起動する全 session に効く。追加指示は各 session の追加指示の前に、参照フォルダは各 session のものと合わせて渡す。center に保存する
           </p>
           <fieldset :disabled="commonBaseline === null" class="min-w-0">
-            <ProjectSettingsFields v-model="common" id-prefix="center-common" :rows="4" no-servers :mcp-apps="{}" :common-notes="agentNotes" :can-pick="commonCanPick" @error="commonError = $event" />
+            <ProjectSettingsFields v-model="common" id-prefix="center-common" :rows="4" no-servers no-mcp-servers :common-notes="agentNotes" :can-pick="commonCanPick" @error="commonError = $event" />
           </fieldset>
           <fieldset :disabled="commonBaseline === null" class="min-w-0">
             <UFormField
@@ -913,6 +924,13 @@ const stateBadgeColor = computed(() => (status.value ? (attached.value && status
           </fieldset>
           <p v-if="guardrailDraftError(guardrail)" class="text-cork-danger-text text-xs" data-testid="center-openspec-problem">{{ guardrailDraftError(guardrail) }}</p>
           <p v-if="commonError" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="center-openspec-error">
+            center から読めない・保存できない: {{ commonError }}
+          </p>
+        </section>
+        <section v-show="tab === 'mcp'" class="flex flex-col gap-2" data-testid="center-mcp-tools-section">
+          <McpToolsSection :text="common.mcpServers" :disabled="commonBaseline === null" :save="saveMcpServers" />
+          <McpAppPanel id-prefix="center-common" :session="null" :servers-text="common.mcpServers" />
+          <p v-if="commonError" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="center-mcp-error">
             center から読めない・保存できない: {{ commonError }}
           </p>
         </section>

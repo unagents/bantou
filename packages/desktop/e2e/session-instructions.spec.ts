@@ -642,7 +642,9 @@ test.describe("external memory and extra MCP servers on a screen connected to an
     await mock(page, remoteSeed);
     const dlg = await openCommon(page);
     await expect(page.getByTestId("center-common-section-instructions")).toBeVisible();
-    for (const id of ["center-common-section-memory", "center-common-memory", "center-common-section-mcp-servers", "center-common-mcp-servers"]) await expect(dlg.getByTestId(id)).toBeVisible();
+    for (const id of ["center-common-section-memory", "center-common-memory"]) await expect(dlg.getByTestId(id)).toBeVisible();
+    // the center-wide MCP connections are in the MCPツール tab (settings-mcp-servers.spec.ts)
+    await expect(dlg.getByTestId("center-common-section-mcp-servers")).toHaveCount(0);
     await expect.poll(async () => { try { return JSON.parse(await dlg.getByTestId("center-common-memory").inputValue()); } catch { return undefined; } }).toEqual(MEM);
     await page.keyboard.press("Escape");
     await page.locator("[data-testid=session-settings-open][data-name=careery]").click();
