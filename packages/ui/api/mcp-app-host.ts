@@ -34,6 +34,9 @@ export function mcpAppResourceCsp(meta: unknown): unknown {
   return meta && typeof meta === "object" && !Array.isArray(meta) ? (meta as Record<string, unknown>).csp : undefined;
 }
 
+/** Where a link the View asks for is opened: the default browser, or the app's own auth view (an App opened for an auth request). */
+export type McpAppLinkTarget = "browser" | "auth";
+
 export interface McpAppHostDeps {
   callTool(appSessionId: string, callId: string, name: string, args: unknown, origin: McpAppCallOrigin): Promise<McpAppCallResult>;
   readResource(appSessionId: string, uri: string): Promise<McpAppReadResult>;
@@ -41,9 +44,11 @@ export interface McpAppHostDeps {
   close(appSessionId: string): Promise<unknown>;
   /** Asked once per tool for this app session, before the first `tools/call` of the View. */
   confirmViewTool(name: string, args: unknown): Promise<boolean>;
-  /** Asked every time, with the URL shown. */
-  confirmOpenLink(href: string): Promise<boolean>;
+  /** Asked every time, with the URL shown. `target` says where it will be opened. */
+  confirmOpenLink(href: string, target: McpAppLinkTarget): Promise<boolean>;
   openExternal(href: string): Promise<unknown>;
+  /** Opens the URL in the app's own auth view. Absent = this shell has none: an auth request's link is then an error. */
+  openAuthView?(href: string): Promise<unknown>;
   /** Called on close after ui/resource-teardown and before `close`: the iframe is dropped here (chapter 6). */
   dropView?(): void | Promise<void>;
   onHeight?(px: number): void;
@@ -61,6 +66,8 @@ export interface McpAppHostOptions {
   /** The tools of the connection, when known: a tool the View may not call is refused before the consent. */
   tools?: McpAppTool[];
   platform: "web" | "desktop";
+  /** The App was opened for an auth request: its links go to the auth view, never to the default browser. */
+  authRequest?: boolean;
   hostVersion?: string;
   locale?: string;
 }
@@ -170,9 +177,14 @@ export function createMcpAppHost(opts: McpAppHostOptions, deps: McpAppHostDeps):
     open();
     const href = mcpAppLinkHref(params?.url);
     if (!href) return { isError: true };
-    if (!(await deps.confirmOpenLink(href))) return { isError: true };
+    const target: McpAppLinkTarget = opts.authRequest ? "auth" : "browser";
+    // An auth request never falls back to the default browser: a shell without an auth view answers an error, before any consent.
+    const openAuthView = deps.openAuthView;
+    if (target === "auth" && !openAuthView) return { isError: true };
+    if (!(await deps.confirmOpenLink(href, target))) return { isError: true };
     try {
-      await deps.openExternal(href);
+      if (target === "auth" && openAuthView) await openAuthView(href);
+      else await deps.openExternal(href);
       return {};
     } catch {
       return { isError: true };

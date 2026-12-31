@@ -126,7 +126,7 @@ extend type Mutation {
 | `ui/initialize` / `ui/notifications/initialized` / `ping` | 応じる。hostContext に接続の設定・鍵・session の中身を入れない |
 | `tools/call` | 同意の後 `mcpAppCallTool(origin: VIEW)` |
 | `resources/read` | `mcpAppReadResource` |
-| `ui/open-link` | `http:` / `https:` だけ。毎回 URL を見せて同意を取り、既定の browser で開く |
+| `ui/open-link` | `http:` / `https:` だけ。毎回 URL を見せて同意を取る。通常の App は既定の browser で開く。認可の要求（`authRequestId`）で開いた App は bantou の認可用の窓（main とは別の窓、Tauri の command 無し、cookie / storage は main と分ける）で開き、既定の browser へは代替しない。認可用の窓が無い shell（Web）では同意を出さずに error を返す。認可用の窓は 1 つだけで、要求の終わり（完了・取消・失敗・閉じる）で閉じる。利用者が窓を閉じても要求は終わらず、App の表示に戻る |
 | `ui/notifications/size-changed` | 高さだけ、上限つきで反映 |
 | `ui/request-display-mode` | `inline` だけ |
 | `ui/message` / `ui/update-model-context` | 設定画面には会話が無いので hostCapabilities に載せず、error を返す |

@@ -112,7 +112,44 @@ async function openApp(server: string, tool: McpAppTool) {
   // An id that already opened an App here is not observed again: one end per request.
   // One end per request: the first notice wins (an early end, the tracker, or a failure below).
   const authId = auth.requestId;
-  const settle = auth.settle;
+  // The auth view of this open (an auth request only): one window at a time, closed when the request ends (completed,
+  // cancelled, failed or closed). After the end nothing more is opened. A window the user closed is only forgotten:
+  // the App stays as it is and the request ends by the App's own answer or by closing the App.
+  const authWebview = getPlatform().authWebview;
+  let authLabel: string | null = null;
+  let authEnded = false;
+  let unlistenAuth: (() => void) | null = null;
+  const closeAuthView = () => {
+    const label = authLabel;
+    authLabel = null;
+    unlistenAuth?.();
+    unlistenAuth = null;
+    if (label) void authWebview?.close(label).catch(() => {});
+  };
+  const settle = (s: McpAppSettled) => {
+    authEnded = true;
+    closeAuthView();
+    auth.settle(s);
+  };
+  const openAuthView = async (href: string) => {
+    if (!authWebview || authEnded) throw new Error("認可用の窓を開けない");
+    closeAuthView();
+    const label = await authWebview.open(href);
+    if (authEnded) {
+      void authWebview.close(label).catch(() => {});
+      throw new Error("認可用の窓を開けない");
+    }
+    authLabel = label;
+    const un = await authWebview.onClosed((gone) => {
+      if (gone !== label || authLabel !== label) return;
+      authLabel = null;
+      unlistenAuth?.();
+      unlistenAuth = null;
+    });
+    // The request ended, the window went away or another one was opened while the listener was being set.
+    if (authLabel === label && !unlistenAuth) unlistenAuth = un;
+    else un();
+  };
   const endEarly = (outcome: McpAppSettled["outcome"]) => {
     if (authId) settle({ requestId: authId, outcome });
   };
@@ -145,6 +182,7 @@ async function openApp(server: string, tool: McpAppTool) {
         tools: lists[server]?.result?.tools,
         platform: platform.centerSidecar === false ? "web" : "desktop",
         locale: navigator.language,
+        authRequest: !!authId,
       },
       {
         callTool: settled.callTool,
@@ -155,8 +193,10 @@ async function openApp(server: string, tool: McpAppTool) {
           const schema = lists[server]?.result?.tools?.find((t) => t.name === name)?.inputSchema;
           return confirm("tool", `UI が道具「${name}」の実行を求めている`, mcpAppArgsForConfirm(args, schema));
         },
-        confirmOpenLink: (href) => confirm("link", "UI が次の URL を既定の browser で開く事を求めている", href),
+        confirmOpenLink: (href, to) =>
+          confirm("link", to === "auth" ? "UI が次の URL を bantou の認可用の窓で開く事を求めている" : "UI が次の URL を既定の browser で開く事を求めている", href),
         openExternal: (href) => openExternalUrl(href),
+        openAuthView: authWebview ? openAuthView : undefined,
         onHeight: (px) => {
           if (opened.value?.appSessionId === id) opened.value.height = px;
         },

@@ -19,10 +19,10 @@ const tick = (ms = 10) => new Promise((r) => setTimeout(r, ms));
 const byName = (name: string) =>
   name === "increment" ? contract.call.viewIncrement.response : name === "show_counter" ? contract.call.userShowCounter.response : name === "model_only" ? contract.call.viewModelOnly.response : contract.call.unknownTool.response;
 
-interface Over { callTool?: (name: string, origin: string) => Promise<any> | any; viewOk?: boolean; linkOk?: boolean; dropView?: () => void | Promise<void> }
+interface Over { callTool?: (name: string, origin: string) => Promise<any> | any; viewOk?: boolean; linkOk?: boolean; dropView?: () => void | Promise<void>; authRequest?: boolean; authView?: "ok" | "throw" }
 
 async function setup(over: Over = {}) {
-  const log = { calls: [] as any[], reads: [] as string[], cancels: [] as string[], closes: [] as string[], viewAsks: [] as string[], linkAsks: [] as string[], opened: [] as string[], heights: [] as number[], statuses: [] as string[], logs: [] as any[], order: [] as string[] };
+  const log = { calls: [] as any[], reads: [] as string[], cancels: [] as string[], closes: [] as string[], viewAsks: [] as string[], linkAsks: [] as string[], opened: [] as string[], linkArgs: [] as unknown[][], authOpened: [] as unknown[][], heights: [] as number[], statuses: [] as string[], logs: [] as any[], order: [] as string[] };
   let n = 0;
   const deps: McpAppHostDeps = {
     callTool: async (sid, callId, name, args, origin) => {
@@ -46,17 +46,27 @@ async function setup(over: Over = {}) {
       log.viewAsks.push(name);
       return over.viewOk ?? true;
     },
-    confirmOpenLink: async (href) => {
-      log.linkAsks.push(href);
+    confirmOpenLink: async (...a) => {
+      log.linkAsks.push(a[0]);
+      log.linkArgs.push(a);
       return over.linkOk ?? true;
     },
     openExternal: async (href) => void log.opened.push(href),
+    // Absent unless asked for: a shell without an auth view (the web).
+    ...(over.authView
+      ? {
+          openAuthView: async (...a: unknown[]) => {
+            log.authOpened.push(a);
+            if (over.authView === "throw") throw new Error("no window");
+          },
+        }
+      : {}),
     onHeight: (px) => void log.heights.push(px),
     onStatus: (s) => void log.statuses.push(s),
     onLog: (level, data) => void log.logs.push({ level, data }),
     newCallId: () => `call-${++n}`,
   };
-  const host = createMcpAppHost({ appSessionId: SID, resource: OPEN.resource, tools: TOOLS, platform: "desktop" }, deps);
+  const host = createMcpAppHost({ appSessionId: SID, resource: OPEN.resource, tools: TOOLS, platform: "desktop", ...(over.authRequest ? { authRequest: true } : {}) }, deps);
   const [hostT, viewT] = InMemoryTransport.createLinkedPair();
   const waiting = new Map<number, (m: any) => void>();
   const notes: any[] = [];
@@ -308,5 +318,85 @@ describe("MCP Apps host: the bridge", () => {
     assert.deepEqual(s.log.order, ["ui/resource-teardown", "dropView", "mcpAppClose"]);
     assert.deepEqual(s.log.closes, [SID]);
     assert.equal(s.host.closed, true);
+  });
+});
+
+// #183: the link of an App opened for an auth request goes to the app's own auth view, never to the default browser.
+describe("MCP Apps host: ui/open-link of an auth request", () => {
+  const URL_OK = "https://auth.example.com/authorize?state=abc";
+  const link = async (s: Awaited<ReturnType<typeof setup>>, url: unknown) => (await s.rq("ui/open-link", { url })).result;
+
+  test("with an auth view: asked with the target auth, opened in the auth view only", async () => {
+    const s = await setup({ authRequest: true, authView: "ok" });
+    await s.init();
+    assert.ok(!(await link(s, URL_OK)).isError);
+    assert.ok(!(await link(s, URL_OK)).isError);
+    assert.deepEqual(s.log.linkArgs, [[URL_OK, "auth"], [URL_OK, "auth"]]);
+    assert.deepEqual(s.log.authOpened, [[URL_OK], [URL_OK]]);
+    assert.equal(s.log.opened.length, 0);
+  });
+
+  test("without an auth view: an error before any consent, and the default browser is not used", async () => {
+    const s = await setup({ authRequest: true });
+    await s.init();
+    assert.equal((await link(s, URL_OK)).isError, true);
+    assert.equal(s.log.linkArgs.length, 0);
+    assert.equal(s.log.opened.length, 0);
+    assert.equal(s.log.authOpened.length, 0);
+  });
+
+  test("consent refused: nothing is opened anywhere", async () => {
+    const s = await setup({ authRequest: true, authView: "ok", linkOk: false });
+    await s.init();
+    assert.equal((await link(s, URL_OK)).isError, true);
+    assert.deepEqual(s.log.linkArgs, [[URL_OK, "auth"]]);
+    assert.equal(s.log.authOpened.length, 0);
+    assert.equal(s.log.opened.length, 0);
+  });
+
+  test("the auth view fails: an error, with no fallback to the default browser", async () => {
+    const s = await setup({ authRequest: true, authView: "throw" });
+    await s.init();
+    assert.equal((await link(s, URL_OK)).isError, true);
+    assert.deepEqual(s.log.authOpened, [[URL_OK]]);
+    assert.equal(s.log.opened.length, 0);
+  });
+
+  test("an ordinary App keeps the default browser even where an auth view exists", async () => {
+    const s = await setup({ authView: "ok" });
+    await s.init();
+    assert.ok(!(await link(s, URL_OK)).isError);
+    assert.deepEqual(s.log.linkArgs, [[URL_OK, "browser"]]);
+    assert.deepEqual(s.log.opened, [URL_OK]);
+    assert.equal(s.log.authOpened.length, 0);
+  });
+
+  test("a URL that is refused stays refused for an auth request", async () => {
+    const s = await setup({ authRequest: true, authView: "ok" });
+    await s.init();
+    const long = "https://example.com/" + "a".repeat(2029);
+    assert.equal(long.length, 2049);
+    for (const url of ["javascript:alert(1)", "file:///etc/passwd", "https://user:pass@example.com/", "mcpappsandbox://localhost/", long, "", 1, null]) {
+      // A url that is not a string may be refused by the bridge itself (a JSON-RPC error) before the Host's handler.
+      const m = await s.rq("ui/open-link", { url });
+      assert.ok(m.error !== undefined || m.result?.isError === true, String(url).slice(0, 40));
+    }
+    assert.equal(s.log.linkArgs.length, 0);
+    assert.equal(s.log.authOpened.length, 0);
+    assert.equal(s.log.opened.length, 0);
+  });
+
+  test("only the URL and the target leave the Host; the answer carries nothing", async () => {
+    const s = await setup({ authRequest: true, authView: "ok" });
+    await s.init();
+    const r = await link(s, URL_OK);
+    assert.deepEqual(r, {});
+    const out = JSON.stringify([s.log.linkArgs, s.log.authOpened]);
+    assert.equal(out, JSON.stringify([[[URL_OK, "auth"]], [[URL_OK]]]));
+    assert.ok(!out.includes(SID));
+    // No tool, read or close was caused by the link.
+    assert.equal(s.log.calls.length, 0);
+    assert.equal(s.log.reads.length, 0);
+    assert.equal(s.log.closes.length, 0);
   });
 });

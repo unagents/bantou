@@ -1,4 +1,5 @@
 mod attachment;
+mod auth_webview;
 mod center;
 mod center_graphql;
 mod center_key;
@@ -87,6 +88,8 @@ pub fn run() {
             attachment::session_attach_pick,
             launch::relaunch_app,
             launch::launch_lan_blocked,
+            auth_webview::auth_webview_open,
+            auth_webview::auth_webview_close,
         ])
         .on_page_load(|webview, payload| {
             // A page that loads again (reload) numbers its GraphQL requests from 1 again: the old ones cannot be cancelled any more.
@@ -101,6 +104,7 @@ pub fn run() {
                 window.state::<center_graphql::GraphqlFetches>().abort_window(window.label());
                 #[cfg(target_os = "macos")]
                 workspace::deregister_traffic_light_window(window);
+                auth_webview::on_window_destroyed(window);
             }
         })
         .setup(|app| {

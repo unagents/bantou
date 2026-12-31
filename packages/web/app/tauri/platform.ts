@@ -30,6 +30,12 @@ export interface Platform {
   log(level: "info" | "warn" | "error", message: string): Promise<void>;
   /** The window this code runs in: its label and an event listener scoped to it. */
   currentWindow(): { label: string; listen(event: string, handler: () => void): Promise<UnlistenFn> };
+  /** The auth view of the desktop shell (see the desktop's platform.ts). The web has none: an auth request's link is an error. */
+  readonly authWebview?: {
+    open(href: string): Promise<string>;
+    close(label: string): Promise<void>;
+    onClosed(handler: (label: string) => void): Promise<UnlistenFn>;
+  };
 }
 
 const none: UnlistenFn = () => {};
