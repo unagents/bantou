@@ -1,7 +1,7 @@
 # ADR 0001: リリースの署名を uv で実行する script に統一する
 
 - 日付: 2027-01-01
-- 状態: 提案（#278 の review 待ち）。**正式な鍵を apple-platform-py に読ませる事は、まだ承認されていない**
+- 状態: 提案（#278 の review 待ち）。**正式な鍵での署名は、まだ承認されていない**
 
 ## 背景
 
@@ -65,9 +65,28 @@
 | 案 | 得られる事 | 残る事 |
 |---|---|---|
 | A: PyPI の wheel をそのまま使う | 公開元と commit まで証明つき | source からの build は公開者の workflow を信じる |
-| B: 照合済みの source から自分で隔離 build した wheel に固定する（推奨） | build した環境と source を自分で確かめられる | wheel の置き場と、版を上げるたびの build が要る |
+| B: 照合済みの source から自分で隔離 build した wheel に固定する（採用） | build した環境と source を自分で確かめられる | wheel の置き場と、版を上げるたびの build が要る |
 
-B の手順の案（**未実施**）: sdist（`f6fdcb4a06a4caa89eecc3e296273bb84028dbd37da69dd231bfdf15fad67dd2`）を、鍵の無い使い捨ての Linux x86_64 container で、Rust 1.94.0 と同梱の `Cargo.lock` を使って build する。出来た wheel の SHA-256 を lock に入れ、互換の試験を流してから使う。Mac 用の wheel は作らない。正式な署名は 203 で行うため。
+B を選んだ（2027-01-01、Sam の判断）。A の wheel に正式な鍵は渡さない。
+
+## 自分で build した wheel
+
+手順は `scripts/release/wheel/build.sh`。鍵の無い使い捨ての linux/amd64 container で、入力を取って hash を照合し、network を切ってから build する。Mac 用は作らない。
+
+| 固定した物 | 値 |
+|---|---|
+| source（sdist）の SHA-256 | `f6fdcb4a06a4caa89eecc3e296273bb84028dbd37da69dd231bfdf15fad67dd2` |
+| `Cargo.lock` の SHA-256 | `5bc00232282822a1254cf52bf25c468b68a4d3e3c8c1bf855b7dcec730f535e9` |
+| Rust 1.94.0 の SHA-256 | `e8fa4185f3ef6ae32725ff638b1ecdbff28f5d651dc0b3111e2539350d03b15a` |
+| build の Python package | `scripts/release/wheel/build-requirements.txt`（hash つき） |
+| base image | `quay.io/pypa/manylinux_2_28_x86_64@sha256:25f75f7332e4b98ba5076ee23a4214d7e4234a558dd926fc547dac0b6f7400be` |
+| **出来た wheel の SHA-256** | `2e63d5a04c6b675439703f9f3b526847a0181ad4e5747bf6efa46910e63206a3` |
+
+- PyPI の wheel との差は、native library と、`RECORD`・`WHEEL` だけ。Python の file は同じ。
+- sdist には git の情報が無いので、`apple_platform.versions()` の上流の commit は `unknown` になる。
+- 最小の動作: Linux x86_64 の container（uv 0.9.18）で、uv がこの wheel を lock つきで読み込み、合成鍵で `sign-mac-app.py` の署名と検証が 1 回通った。出力は Mac の `codesign --verify --deep --strict` にも通った。
+- 再現性（もう一度 build して同じ hash になるか）は**未確認**。
+- 供給の方式は未決定。決まるまで、`sign-mac-*.py` の lock は PyPI の wheel を指したままで、正式な鍵には使えない。
 
 ## 比べた案
 
