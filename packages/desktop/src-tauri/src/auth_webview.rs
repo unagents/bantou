@@ -109,8 +109,10 @@ pub fn auth_webview_close(app: tauri::AppHandle, webview: tauri::WebviewWindow, 
     on_main(&app, move |app| {
         if let Some(window) = app.get_webview_window(&label) {
             // `destroy` cannot be cancelled by `prevent_close`, and still emits `Destroyed`.
-            let _ = window.destroy();
+            // A window that could not be destroyed is still there: the caller must not take it as closed.
+            window.destroy().map_err(CommandError::other)?;
         }
+        // No window with this label: already closed, which is not a failure.
         Ok(())
     })?
 }

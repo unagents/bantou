@@ -5,53 +5,110 @@
 /** What the shell offers (Platform.authWebview): `open` answers the label of the window, `onClosed` tells every auth window that went away. */
 export interface McpAppAuthWebview {
   open(href: string): Promise<string>;
+  /** Fails when the window is still there. A label with no window is not a failure. */
   close(label: string): Promise<void>;
   onClosed(handler: (label: string) => void): Promise<() => void>;
 }
 
 export interface McpAppAuthView {
-  /** Opens the auth window for href (the one before it is closed). Throws when there is no auth view or the request has ended. */
+  /**
+   * Opens the auth window for href (the one before it is closed first). Throws when there is no auth view, the request has
+   * ended, a later open took its place, or a window before it could not be closed; a window that arrives too late is closed.
+   */
   open(href: string): Promise<void>;
-  /** The request ended: the window is closed, and nothing more is opened. */
+  /** The request ended: every window is closed, also one still being opened, and nothing more is opened. */
   end(): void;
 }
 
 const REFUSED = "認可用の窓を開けない";
 
+interface View {
+  label: string;
+  unlisten: (() => void) | null;
+}
+
 export function createMcpAppAuthView(webview: McpAppAuthWebview | undefined): McpAppAuthView {
-  let current: string | null = null;
+  let current: View | null = null;
   let ended = false;
-  let unlisten: (() => void) | null = null;
-  const closeView = () => {
-    const label = current;
+  // Each open takes a number; only the latest one may keep its window.
+  let latest = 0;
+  // The closes still under way. An open waits for them, so the old window is gone before the new one is made.
+  let closing: Promise<void> = Promise.resolve();
+  // Windows whose close failed: they may still be there. The next open and the end try them again.
+  const leftover = new Set<string>();
+  const close = (label: string) => {
+    if (!webview) return;
+    let done: Promise<void>;
+    try {
+      done = webview.close(label).then(
+        () => {},
+        () => {
+          leftover.add(label);
+        },
+      );
+    } catch {
+      leftover.add(label);
+      done = Promise.resolve();
+    }
+    closing = Promise.all([closing, done]).then(() => {});
+  };
+  const retry = () => {
+    for (const label of [...leftover]) {
+      leftover.delete(label);
+      close(label);
+    }
+  };
+  const drop = () => {
+    const view = current;
     current = null;
-    unlisten?.();
-    unlisten = null;
-    if (label) void webview?.close(label).catch(() => {});
+    if (!view) return;
+    view.unlisten?.();
+    view.unlisten = null;
+    close(view.label);
   };
   return {
     open: async (href) => {
       if (!webview || ended) throw new Error(REFUSED);
-      closeView();
+      const mine = ++latest;
+      const stale = () => ended || mine !== latest;
+      drop();
+      retry();
+      await closing;
+      if (stale()) throw new Error(REFUSED);
+      // A window before this one is still there: a second one is not made.
+      if (leftover.size > 0) throw new Error(REFUSED);
       const label = await webview.open(href);
-      if (ended) {
-        void webview.close(label).catch(() => {});
+      // The request ended or a later open came while this window was being made: it is not kept.
+      if (stale()) {
+        close(label);
         throw new Error(REFUSED);
       }
-      current = label;
-      const un = await webview.onClosed((gone) => {
-        if (gone !== label || current !== label) return;
-        current = null;
-        unlisten?.();
-        unlisten = null;
-      });
-      // The request ended, the window went away or another one was opened while the listener was being set.
-      if (current === label && !unlisten) unlisten = un;
+      const view: View = { label, unlisten: null };
+      current = view;
+      let un: () => void;
+      try {
+        un = await webview.onClosed((gone) => {
+          if (gone !== label) return;
+          if (current === view) current = null;
+          view.unlisten?.();
+          view.unlisten = null;
+        });
+      } catch {
+        // Without the listener the window is not kept. If it is no longer the current one, it was closed or went away already.
+        if (current === view) {
+          current = null;
+          close(label);
+        }
+        throw new Error(REFUSED);
+      }
+      // The request ended, the window went away or another open came while the listener was being set.
+      if (current === view) view.unlisten = un;
       else un();
     },
     end: () => {
       ended = true;
-      closeView();
+      drop();
+      retry();
     },
   };
 }
