@@ -224,6 +224,49 @@ test.describe("settings: extra MCP servers and external memory (the desktop that
     expect((sess[0] as { settings: Record<string, unknown> }).settings).not.toHaveProperty("mcpServers");
   });
 
+  test("empty-string arguments and names like __proto__ are saved as typed: the argument rows keep their count and order, only the remove button drops one", async ({ page }) => {
+    await page.goto("/");
+    await mock(page, (m) => {
+      m.centerCommonSettings = { mcpServers: { keep: { command: "node", args: ["-e", "", "tail"] } } };
+    });
+    // compared as JSON text made in the page: a key named __proto__ must not pass through an object copy on the way to the test
+    const saved = (name: string) =>
+      page.evaluate((n) => JSON.stringify(((window as unknown as { __BANTOU_MOCK__: Mock }).__BANTOU_MOCK__.centerCommonSettings.mcpServers as Record<string, unknown>)[n]), name);
+    await openMcp(page);
+    // a saved empty-string argument stays when other values are edited
+    let keep = await openRow(page, "keep");
+    await expect(field(keep, "mcp-tool-arg")).toHaveCount(3);
+    await expect(field(keep, "mcp-tool-arg").nth(1)).toHaveValue("");
+    await field(keep, "mcp-tool-command").fill("bun");
+    await keep.getByTestId("mcp-tool-env-add").click();
+    await field(keep, "mcp-tool-env-name").last().fill("__proto__");
+    await field(keep, "mcp-tool-env-value").last().fill("proto-value");
+    await keep.getByTestId("mcp-tool-env-add").click();
+    await field(keep, "mcp-tool-env-name").last().fill("constructor");
+    await field(keep, "mcp-tool-env-value").last().fill("c-value");
+    await keep.getByTestId("mcp-tool-save").click();
+    await expect(row(page, "keep").getByTestId("mcp-tool-form")).toHaveCount(0);
+    expect(await saved("keep")).toBe('{"command":"bun","args":["-e","","tail"],"env":{"__proto__":"proto-value","constructor":"c-value"}}');
+
+    // shown again as saved; the remove button drops its row, and a row added and left empty is an empty-string argument
+    keep = await openRow(page, "keep");
+    await expect(field(keep, "mcp-tool-arg")).toHaveCount(3);
+    await expect(field(keep, "mcp-tool-env-name")).toHaveCount(2);
+    await expect(field(keep, "mcp-tool-env-name").first()).toHaveValue("__proto__");
+    await expect(field(keep, "mcp-tool-env-value").first()).toHaveValue("proto-value");
+    await keep.getByTestId("mcp-tool-arg-remove").nth(1).click();
+    await keep.getByTestId("mcp-tool-arg-add").click();
+    await expect(field(keep, "mcp-tool-arg")).toHaveCount(3);
+    await keep.getByTestId("mcp-tool-save").click();
+    await expect(row(page, "keep").getByTestId("mcp-tool-form")).toHaveCount(0);
+    expect(await saved("keep")).toBe('{"command":"bun","args":["-e","tail",""],"env":{"__proto__":"proto-value","constructor":"c-value"}}');
+
+    // the same for an HTTP header
+    await addHttp(page, "web", { url: "https://p.example/mcp", headers: JSON.parse('{"__proto__":"h-value"}') as Record<string, string> });
+    expect(await saved("web")).toBe('{"type":"http","url":"https://p.example/mcp","headers":{"__proto__":"h-value"}}');
+    expect(await saved("keep")).toBe('{"command":"bun","args":["-e","tail",""],"env":{"__proto__":"proto-value","constructor":"c-value"}}');
+  });
+
   test("the old memory setting ({ url, token, agentId }) shows as an MCP server entry with its Bearer header, and stays when saving", async ({ page }) => {
     await page.goto("/");
     await mock(page, (m) => {

@@ -48,7 +48,8 @@ const error = ref<string | null>(null);
 
 /** The rows as an object: rows with nothing typed are dropped. A row without a name, or a name written twice, is a problem. */
 function pairsValue(rows: Pair[], label: string): { value: Record<string, string> } | { error: string } {
-  const out: Record<string, string> = {};
+  // no prototype: a name like `__proto__` is kept as a plain key instead of being dropped by the setter of {}
+  const out: Record<string, string> = Object.create(null);
   for (const r of rows) {
     const key = r.key.trim();
     if (!key && !r.value) continue;
@@ -76,7 +77,8 @@ function build(): { name: string; def: Record<string, unknown> } | { error: stri
     // a saved stdio entry without `type` stays without it
     if (props.isNew || props.def?.type !== undefined) def.type = "stdio";
     def.command = command.value.trim();
-    const list = args.value.filter((a) => a !== "");
+    // every row is one argument, in order: an empty row is an empty-string argument (only the remove button drops a row)
+    const list = [...args.value];
     if (list.length) def.args = list;
     else delete def.args;
     if (Object.keys(e.value).length) def.env = e.value;
