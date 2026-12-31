@@ -174,6 +174,11 @@ test.describe("settings: MCP Apps of the saved connections", () => {
     await expect(view(page).locator("#v")).toHaveText("0");
     await expect(by(page, "args")).toHaveCount(0);
     await expect(by(page, "run")).toHaveCount(0);
+    // The one run of the open has been answered, and its success is not told (no "実行した" of the run by hand).
+    await expect.poll(async () => (await opNames(page)).filter((o) => o === "McpAppCallTool").length).toBe(1);
+    await page.waitForTimeout(300);
+    await expect(by(page, "run-note")).toHaveCount(0);
+    await expect(shown).not.toContainText("実行した");
 
     // The View covers the dialog: the same box, and it is what is on top at the middle of the dialog and where 追加 is.
     const dialog = page.locator(DIALOG);

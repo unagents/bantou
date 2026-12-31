@@ -438,8 +438,9 @@ onBeforeUnmount(() => void closeApp());
         </div>
       </div>
       <!-- overlay: no arguments and no run button (the tool was run once by the open); what the run or the Host says is still shown -->
-      <div v-else class="flex items-center gap-2">
-        <p class="text-cork-muted mr-auto text-xs" :data-testid="`${idPrefix}-mcp-app-run-note`">{{ runNote }}</p>
+      <!-- the success of that one run is not told ("実行した" is a word of the run by hand): only a failure, what the Host says, and the cancel of a run still going -->
+      <div v-else-if="running || (runNote && runNote !== '実行した')" class="flex items-center gap-2">
+        <p class="text-cork-muted mr-auto text-xs" :data-testid="`${idPrefix}-mcp-app-run-note`">{{ runNote === '実行した' ? '' : runNote }}</p>
         <UButton v-if="running" size="xs" color="neutral" variant="subtle" label="中止" :data-testid="`${idPrefix}-mcp-app-cancel`" @click="cancelRun" />
       </div>
     </section>
