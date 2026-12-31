@@ -17,6 +17,22 @@ after(() => rmSync(root, { recursive: true, force: true }));
 const sha = (s) => createHash("sha256").update(s).digest("hex");
 let seq = 0;
 
+test("npx の -c / --package を継いだ環境でも、子の中の npx が動く（#287）", async () => {
+  const pkg = join(root, "nested-pkg");
+  mkdirSync(pkg, { recursive: true });
+  const marker = join(root, "nested-ran");
+  writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "nested-pkg", version: "1.0.0", bin: { "nested-pkg": "cli.sh" } }));
+  writeFileSync(join(pkg, "cli.sh"), `#!/bin/sh\necho "$KEEP_ME|$npm_config_yes|$*" > ${marker}\n`);
+  chmodSync(join(pkg, "cli.sh"), 0o755);
+  const f = fixture(`#!/bin/sh\nexec npx --offline --yes ${pkg} "$@"\n`);
+  const env = { ...process.env, HOME: root, npm_config_cache: join(root, "npm-cache"), npm_config_call: "exec bantou-center", npm_config_package: "bantou-center@1.2.3", npm_config_yes: "true", KEEP_ME: "kept" };
+  const before = { ...env };
+  const r = await run({ resolve: f.resolve, env, argv: ["hello"] });
+  assert.equal(r.code, 0);
+  assert.equal(readFileSync(marker, "utf8"), "kept|true|hello\n");
+  assert.deepEqual(env, before);
+});
+
 /** arch 別 package の代わりを作り、それを指す resolve を返す。 */
 function fixture(script, { name = "bantou-center-linux-arm64", version = "1.2.3", sha256 } = {}) {
   const base = join(root, `f${++seq}`);
