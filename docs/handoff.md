@@ -1404,3 +1404,34 @@ Resume notes for the session developing bantou (compact / session switch).
 - 再開の手順:
   1. PR #210 の state を読む。merge 済みなら、Issue #186 の state を読み、Superbash の clone で `git worktree remove .scratch/bantou186/wt` と `.scratch/bantou186/fx` の削除を行う（自分が作った物だけ。他の作業の成果には触れない）。
   2. 未 merge で指摘が在れば、追記 46 の再開の手順 2 と同じ。
+
+### 追記 50（2026-12-31 UTC、#269）: MCP Apps Host の標準テーマ情報を実装し、対象の単体試験まで確認した（最新の状態。#269 の最初の追記）
+
+- branch `fix/269-host-theme`、worktree `wt-269-host-theme`。基点は `b28d89bc`（`release/0.1.130` の head と一致を確認して `gh issue develop 269 --base release/0.1.130` で作った枝。Issue #269 の Development に連結済み）。
+- 根拠にした指示: Board 中継の instruction `bb-jnoqlq`（from `sam-http`、2026-12-31 16:44Z）。範囲は、既存色から標準 variables への対応、Host の初期 context と setHostContext、McpAppPanel の実 DOM テーマ監視、関連単体試験だけ。仮の設定項目は増やさない。テーマ変化通知は fixture で確認。実画面結合は #226 候補の受領後に別途。全件試験と重い build は不要。
+- 実施内容:
+  - 新規 `packages/ui/api/mcp-app-theme.ts`: 既存の `--color-cork-*` から標準 key への対応表 `MCP_APP_THEME_COLORS`（12 個）、送らない色の一覧 `MCP_APP_THEME_UNMAPPED`（`--color-cork-accent-hover` の 1 個）、document から theme と色の計算値を読む `mcpAppThemeFrom` / `readMcpAppTheme`、host context の形にする `mcpAppThemeContext`。theme は `data-theme`、無ければ root の `dark` / `light` class。どちらも無ければ theme の key を入れない。
+  - `packages/ui/api/mcp-app-host.ts`: options に `theme` を足し、初期 hostContext に `theme` と `styles.variables` を入れる。`setTheme(theme)` を足した。Host が context 全体を保持して `AppBridge.setHostContext` へ渡す。connect の前は保持だけで、connect の後に渡す。close の後は何もしない。許可処理・link・auth view の行は変えていない。
+  - `packages/ui/components/McpAppPanel.vue`: `createMcpAppHost` へ `theme: readMcpAppTheme()` を渡す。`documentElement` の `class` / `data-theme` を見る MutationObserver を 1 つ足し、unmount で解除する。template は変えていない。
+  - `docs/design/mcp-apps-host.md` の View → Host の表の `ui/initialize` の行へ、テーマの扱いを足した。
+- 確認できた事実:
+  - SDK（`@modelcontextprotocol/ext-apps`）の `McpUiHostContextSchema` は、`styles.variables` の標準でない key を `unrecognized_keys` で拒否し、`theme` は `light` / `dark` 以外を拒否する（probe を実行して確認）。
+  - `AppBridge.setHostContext` は渡した context で自分の context を置き換え、変わった key だけを `ui/notifications/host-context-changed` で送る（配布物の実装を読み、試験でも確認）。
+  - `packages/ui/nuxt.config.ts` の colorMode は `preference: "dark"` / `fallback: "dark"` の固定。`main.css` の `--color-cork-*` は 13 個で、値は 1 組だけ（light 用の値は無い）。
+  - Board への返信 `bb-jnoqlq` では「13 個すべて」を対応させる予定と書いたが、実装は 12 個で、`--color-cork-accent-hover` は意味の合う標準 key が無いので送らない。
+- 変更 file: `packages/ui/api/mcp-app-theme.ts`（新規）、`packages/ui/api/mcp-app-host.ts`、`packages/ui/components/McpAppPanel.vue`、`packages/ui/test/mcp-app-theme.test.ts`（新規）、`packages/ui/test/mcp-app-host.test.ts`、`docs/design/mcp-apps-host.md`、`docs/handoff.md`（この追記）。
+- 検証（実施済み）:
+  - `packages/ui` で `bun test test/mcp-app-*.test.ts`: 12 file、158 pass、0 fail。追加した試験は、対応表（main.css の 13 個が対応か不送のどちらかに入る事、key の重複なし、SDK の schema が通る事、値が main.css の値である事）、theme の読み取り、初期の hostContext、変更通知（変わった key だけ・同じ値では通知なし）、connect の前の変更、close の後、theme を読まない View の既存動作。
+  - `tsc --noEmit --strict --noUncheckedIndexedAccess --skipLibCheck`（`packages/center-client` の tsc を使用）を `api/mcp-app-theme.ts` と `api/mcp-app-host.ts` の 2 file に: 終了コード 0。
+- 未実施・未検証:
+  - `McpAppPanel.vue` の変更（初期値の受け渡しと MutationObserver）は、試験でも型検査でも確認していない。`nuxt typecheck` / `vue-tsc` は流していない。
+  - 実画面での確認、E2E（`packages/desktop/e2e/mcp-apps.spec.ts`）、build は行っていない。実際の View が variables を適用して描く事も見ていない。
+  - colorMode が dark 固定なので、今の画面では theme の変化は起きない。変更通知は Host の単体試験の fixture でだけ確認した。
+  - `mcp-app-*` 以外の単体試験は流していない。
+  - draft PR はこの追記の commit の後に作る。番号と状態は Issue #269 の Development が正。
+- 残作業・阻害要因: 実画面結合は #226 候補の受領後に別途（Board の指示）。阻害要因は無い。
+- 元へ戻す手順（未実演）: この枝の commit を revert する。remote の枝を基点へ戻すなら `git push origin b28d89bc:fix/269-host-theme --force-with-lease`。
+- 再開の手順:
+  1. `gh pr list --repo unagents/bantou --head fix/269-host-theme` で PR の番号と状態を読む。無ければ `gh pr create --draft --base release/0.1.130` で作る（本文の先頭は `Closes #269`）。
+  2. `packages/desktop` で `bun run typecheck` を流し、`McpAppPanel.vue` の変更を確認する。
+  3. #226 候補の受領後、実画面で View を開き、`ui/initialize` の応答の hostContext に `theme` と `styles.variables` が入る事を確認する。
