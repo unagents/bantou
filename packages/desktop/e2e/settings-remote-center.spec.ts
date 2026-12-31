@@ -77,7 +77,11 @@ test.describe("settings dialog: sidecar OFF + remote connection", () => {
     await expect(dlg.getByTestId("center-common-section-add-dirs")).toBeVisible();
     await expect(dlg.getByTestId("center-common-add-dir-add")).toHaveText("パスを入力して追加");
     // memory / mcpServers are center-wide settings kept on the center's host: shown and saved on every screen, remote included
-    for (const id of ["center-common-section-mcp-servers", "center-common-mcp-servers", "center-common-section-memory", "center-common-memory"]) await expect(dlg.getByTestId(id)).toBeVisible();
+    for (const id of ["center-common-section-memory", "center-common-memory"]) await expect(dlg.getByTestId(id)).toBeVisible();
+    // the center-wide MCP connections have their own tab, remote included
+    await expect(dlg.getByTestId("center-common-section-mcp-servers")).toHaveCount(0);
+    await dlg.getByRole("tab", { name: "MCPツール", exact: true }).click();
+    await expect(dlg.getByTestId("mcp-tools-add")).toBeEnabled();
     // with no sidecar there is no 「この PC の center」 tab, and the own center's fields are not there
     await expect(dlg.getByRole("tab", { name: "この PC の center", exact: true })).toHaveCount(0);
     for (const id of SIDECAR_LOCAL) await expect(dlg.getByTestId(id)).toHaveCount(0);

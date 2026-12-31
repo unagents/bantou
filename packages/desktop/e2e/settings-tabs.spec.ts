@@ -13,14 +13,14 @@ test.describe("header: 接続 and center open their own views", () => {
     await expect(dlg.getByTestId("center-tabs")).toHaveCount(0);
   });
 
-  test("center opens the center view; the 4 tabs switch the panels", async ({ page }) => {
+  test("center opens the center view; the 5 tabs switch the panels", async ({ page }) => {
     await enableCenter(page);
     await page.getByTestId("open-center").click();
     const dlg = page.getByTestId("settings-dialog");
     await expect(dlg).toHaveAttribute("data-view", "center");
     // the testid on the UTabs items is not rendered on the triggers (see report): find them by role and label
     const tab = (name: string) => dlg.getByRole("tab", { name, exact: true });
-    for (const t of ["状態", "この PC の center", "共通の設定", "OpenSpec"]) await expect(tab(t)).toBeVisible();
+    for (const t of ["状態", "この PC の center", "共通の設定", "MCPツール", "OpenSpec"]) await expect(tab(t)).toBeVisible();
     await expect(dlg.getByTestId("center-tab-panel-status")).toBeVisible();
     await tab("この PC の center").click();
     await expect(dlg.getByTestId("center-tab-panel-local")).toBeVisible();
@@ -28,8 +28,13 @@ test.describe("header: 接続 and center open their own views", () => {
     await tab("共通の設定").click();
     await expect(dlg.getByTestId("center-common-section")).toBeVisible();
     await expect(dlg.getByTestId("center-tab-panel-local")).toBeHidden();
+    await tab("MCPツール").click();
+    await expect(dlg.getByTestId("center-mcp-tools-section")).toBeVisible();
+    await expect(dlg.getByTestId("mcp-tools-add")).toBeVisible();
+    await expect(dlg.getByTestId("center-common-section")).toBeHidden();
     await tab("OpenSpec").click();
     await expect(dlg.getByTestId("center-openspec-section")).toBeVisible();
+    await expect(dlg.getByTestId("center-mcp-tools-section")).toBeHidden();
     await expect(dlg.getByTestId("center-common-section")).toBeHidden();
   });
 
@@ -47,7 +52,7 @@ test.describe("header: 接続 and center open their own views", () => {
     const dlg = page.getByTestId("settings-dialog");
     await expect(dlg).toHaveAttribute("data-view", "center");
     const tab = (name: string) => dlg.getByRole("tab", { name, exact: true });
-    for (const t of ["状態", "共通の設定", "OpenSpec"]) await expect(tab(t)).toBeVisible();
+    for (const t of ["状態", "共通の設定", "MCPツール", "OpenSpec"]) await expect(tab(t)).toBeVisible();
     await expect(tab("この PC の center")).toHaveCount(0);
     await expect(dlg.getByTestId("center-local-off")).toHaveCount(0);
   });

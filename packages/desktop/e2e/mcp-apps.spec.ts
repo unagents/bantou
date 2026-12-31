@@ -63,10 +63,13 @@ const serveSandbox = (page: Page) =>
 
 const openCommon = async (page: Page) => {
   await page.goto("/");
+  // the connections are the saved center-wide ones, shown in the MCPツール tab
+  await page.evaluate((servers) => {
+    (window as unknown as { __BANTOU_MOCK__: { centerCommonSettings: Record<string, unknown> } }).__BANTOU_MOCK__.centerCommonSettings = { mcpServers: servers };
+  }, SERVERS.mcpServers);
   await page.getByTestId("open-center").click();
-  await page.getByRole("tab", { name: "共通の設定" }).click();
-  await expect(page.getByTestId("center-common-mcp-servers")).toBeVisible();
-  await page.getByTestId("center-common-mcp-servers").fill(JSON.stringify(SERVERS, null, 2));
+  await page.getByRole("tab", { name: "MCPツール", exact: true }).click();
+  await expect(page.getByTestId("mcp-tools-list")).toBeVisible();
   await expect(page.getByTestId("center-common-mcp-apps")).toBeVisible();
 };
 const P = "center-common";
@@ -363,7 +366,7 @@ test.describe("settings: MCP Apps without a sandbox origin", () => {
     // The rest of the settings stays usable: another connection can be listed and the servers field can be edited.
     await list(page, PLAIN);
     await expect(by(page, "status", PLAIN)).toHaveAttribute("data-kind", "ok");
-    await expect(page.getByTestId("center-common-mcp-servers")).toBeEditable();
+    await expect(page.getByTestId("mcp-tools-add")).toBeEnabled();
     await expect(by(page, "view")).toHaveCount(0);
     expect((await opNames(page)).filter((o) => o === "McpAppCallTool")).toEqual([]);
   });

@@ -12,6 +12,8 @@ const props = defineProps<{
   canPick?: boolean;
   /** Hide the 使う server section: the center-wide settings have none (it is set per session only). */
   noServers?: boolean;
+  /** Hide the extra MCP servers section: the center-wide ones are edited in the MCPツール tab of the center view. */
+  noMcpServers?: boolean;
   /** The form is a session's (an entry may be null: drops the center-wide server of that name for this session). */
   sessionScope?: boolean;
   /** Show the MCP Apps of the saved connections under the extra MCP servers: `session` = that session's, absent = the Center-wide ones. Not given = not shown (a session not created yet). */
@@ -173,7 +175,7 @@ async function pickAdd() {
       <p v-if="commonNotes?.outputStyle" class="text-cork-muted text-xs" data-testid="common-output-style-agent-note">{{ commonNotes.outputStyle }}</p>
       <p class="text-cork-muted text-xs" :data-testid="`${idPrefix}-output-style-note`">{{ INSTRUCTIONS_NOTE }}</p>
     </section>
-    <section class="flex flex-col gap-1" :data-testid="`${idPrefix}-section-mcp-servers`">
+    <section v-if="!noMcpServers" class="flex flex-col gap-1" :data-testid="`${idPrefix}-section-mcp-servers`">
       <h3 class="text-sm font-semibold">追加の MCP の server</h3>
       <p class="text-cork-muted text-xs">
         {{ sessionScope ? 'この session の起動に載せる' : '全 session の起動に載せる' }} MCP の server。Claude Code の mcp.json と同じ形（{ "mcpServers": { 名前: 設定 } }）で書く。stdio は command・args・env、http / sse は type・url・headers（Authorization: Bearer … もそのまま書ける）。統括の組み込みの接続は "bantou-coordinator": { "transport": "builtin", "builtin": "coordinator" }{{ sessionScope ? '。共通と同じ名前はこちらで置き換え、null でこの session では外す' : '' }}。空なら無し
