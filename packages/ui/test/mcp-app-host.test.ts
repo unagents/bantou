@@ -19,7 +19,7 @@ const tick = (ms = 10) => new Promise((r) => setTimeout(r, ms));
 const byName = (name: string) =>
   name === "increment" ? contract.call.viewIncrement.response : name === "show_counter" ? contract.call.userShowCounter.response : name === "model_only" ? contract.call.viewModelOnly.response : contract.call.unknownTool.response;
 
-interface Over { callTool?: (name: string, origin: string) => Promise<any> | any; viewOk?: boolean; linkOk?: boolean; dropView?: () => void | Promise<void>; linkGate?: Promise<boolean>; authView?: "ok" | "throw" }
+interface Over { callTool?: (name: string, origin: string) => Promise<any> | any; viewOk?: boolean; linkOk?: boolean; dropView?: () => void | Promise<void>; linkGate?: Promise<boolean>; authView?: "ok" | "throw"; realCallId?: boolean }
 
 async function setup(over: Over = {}) {
   const log = { calls: [] as any[], reads: [] as string[], cancels: [] as string[], closes: [] as string[], viewAsks: [] as string[], linkAsks: [] as string[], opened: [] as string[], linkArgs: [] as unknown[][], authOpened: [] as unknown[][], authClosed: [] as unknown[][], heights: [] as number[], statuses: [] as string[], logs: [] as any[], order: [] as string[] };
@@ -67,7 +67,8 @@ async function setup(over: Over = {}) {
     onHeight: (px) => void log.heights.push(px),
     onStatus: (s) => void log.statuses.push(s),
     onLog: (level, data) => void log.logs.push({ level, data }),
-    newCallId: () => `call-${++n}`,
+    // Absent when asked for: the Host then makes the call id itself.
+    ...(over.realCallId ? {} : { newCallId: () => `call-${++n}` }),
   };
   const host = createMcpAppHost({ appSessionId: SID, resource: OPEN.resource, tools: TOOLS, platform: "desktop" }, deps);
   const [hostT, viewT] = InMemoryTransport.createLinkedPair();
@@ -446,5 +447,58 @@ describe("MCP Apps host: the auth view (auth-webview/open, auth-webview/close)",
     assert.equal(s.log.calls.length, 0);
     assert.equal(s.log.reads.length, 0);
     assert.equal(s.log.closes.length, 0);
+  });
+});
+
+/** Runs fn with `globalThis.crypto` replaced, and puts the real one back. */
+async function withCrypto(value: object, fn: () => Promise<void>): Promise<void> {
+  const real = Object.getOwnPropertyDescriptor(globalThis, "crypto");
+  Object.defineProperty(globalThis, "crypto", { value, configurable: true, writable: true });
+  try {
+    await fn();
+  } finally {
+    if (real) Object.defineProperty(globalThis, "crypto", real);
+    else delete (globalThis as { crypto?: unknown }).crypto;
+  }
+}
+
+const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+// #183: a Web shell over plain HTTP is not a secure context, and crypto.randomUUID is missing there.
+describe("MCP Apps host: the call id", () => {
+  test("without crypto.randomUUID a tools/call of the View still runs, each call with a v4 UUID of its own", async () => {
+    const real = globalThis.crypto;
+    await withCrypto({ getRandomValues: (a: Uint8Array) => real.getRandomValues(a) }, async () => {
+      const s = await setup({ realCallId: true });
+      await s.init();
+      const a = await s.rq("tools/call", { name: "increment", arguments: { by: 1 } });
+      assert.deepEqual(a.result?.structuredContent, { count: 1 }, JSON.stringify(a));
+      const b = await s.rq("tools/call", { name: "increment", arguments: { by: 1 } });
+      assert.ok(b.result, JSON.stringify(b));
+      assert.deepEqual(s.log.calls.map((c) => [c.sid, c.name, c.origin]), [[SID, "increment", "VIEW"], [SID, "increment", "VIEW"]]);
+      const ids = s.log.calls.map((c) => c.callId as string);
+      for (const id of ids) assert.match(id, UUID_V4);
+      assert.notEqual(ids[0], ids[1]);
+    });
+  });
+
+  test("with crypto.randomUUID the call id is the one it gives", async () => {
+    const real = globalThis.crypto;
+    const given: string[] = [];
+    const randomUUID = () => {
+      const v = real.randomUUID();
+      given.push(v);
+      return v;
+    };
+    await withCrypto({ randomUUID, getRandomValues: (a: Uint8Array) => real.getRandomValues(a) }, async () => {
+      const s = await setup({ realCallId: true });
+      await s.init();
+      const a = await s.rq("tools/call", { name: "increment", arguments: { by: 1 } });
+      assert.deepEqual(a.result?.structuredContent, { count: 1 }, JSON.stringify(a));
+      const ids = s.log.calls.map((c) => c.callId as string);
+      assert.equal(ids.length, 1);
+      assert.deepEqual(ids, given);
+      assert.match(ids[0]!, UUID_V4);
+    });
   });
 });
