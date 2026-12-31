@@ -1,0 +1,11 @@
+rustc 1.94.0 (4a4ef493e 2026-03-02)
+cargo 1.94.0 (85eff7c80 2026-01-15)
+gcc (GCC) 14.2.1 20250110 (Red Hat 14.2.1-11)
+GNU ld version 2.41-4.el8_10.1
+Python 3.12.16
+auditwheel 6.8.2 installed at
+/opt/_internal/pipx/venvs/auditwheel/lib/python3.14/site-packages/auditwheel
+(python 3.14)
+Cargo.lock 5bc00232282822a1254cf52bf25c468b68a4d3e3c8c1bf855b7dcec730f535e9  Cargo.lock
+f6fdcb4a06a4caa89eecc3e296273bb84028dbd37da69dd231bfdf15fad67dd2  apple_platform_py-0.1.0.tar.gz
+e8fa4185f3ef6ae32725ff638b1ecdbff28f5d651dc0b3111e2539350d03b15a  rust-1.94.0-x86_64-unknown-linux-gnu.tar.xz

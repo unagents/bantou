@@ -42,11 +42,11 @@ npm run sign:manifest -- <出力dir> --pubkey <公開鍵file>
 # 直接: node scripts/sign-manifest.mjs <出力dir> --pubkey <公開鍵file>
 ```
 
-- 既存の Tauri signer（`tauri signer sign`）で `manifest.json` の正確な bytes に署名し、同じ dir に `manifest.json.sig` を作る。
+- `scripts/release/sign-updater.py`（uv で実行。`tauri signer sign` と同じ形式）で `manifest.json` の正確な bytes に署名し、同じ dir に `manifest.json.sig` を作る。
 - 環境変数:
   - `TAURI_SIGNING_PRIVATE_KEY_PATH` または `TAURI_SIGNING_PRIVATE_KEY`（どちらも無ければ止まる。鍵は作らない）
   - `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`
-  - `TAURI_BIN`（tauri CLI。既定 `tauri`）
+- PATH に `uv` が要る。tauri CLI は要らない。初回は依存と、合う版が無ければ Python を取得する。
 - 鍵と password の値は出力しない。値を command の引数に書かない。
 - 古い `manifest.json.sig` は署名の前に消す。
 - `--pubkey` は必須。署名の後に公開鍵で検証する。検証に失敗すると署名を消して止まる。
