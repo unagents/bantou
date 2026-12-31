@@ -1,3 +1,4 @@
+import { convertFileSrc } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { error, info, warn } from "@tauri-apps/plugin-log";
@@ -31,6 +32,18 @@ export interface Platform {
   log(level: "info" | "warn" | "error", message: string): Promise<void>;
   /** The window this code runs in: its label and an event listener scoped to it. */
   currentWindow(): { label: string; listen(event: string, handler: () => void): Promise<UnlistenFn> };
+  /**
+   * The auth view: a window of the app, apart from the main one, that shows an outside auth page (src-tauri/src/auth_webview.rs).
+   * `open` answers the label of the window, `close` is fine for a window already gone, `onClosed` tells every auth window that went away.
+   * Absent: this shell has none, and an auth request's link is an error (it is never opened in the default browser).
+   */
+  readonly authWebview?: {
+    open(href: string, owner: string): Promise<string>;
+    close(label: string): Promise<void>;
+    onClosed(handler: (label: string) => void): Promise<UnlistenFn>;
+  };
+  /** The URL of the MCP Apps sandbox proxy: an origin of its own (the `mcpappsandbox` scheme, src-tauri/src/mcp_app_sandbox.rs). */
+  mcpAppSandboxUrl?(): string | null;
 }
 
 const logWrite = { info, warn, error } as const;
@@ -50,6 +63,12 @@ const tauriPlatform: Platform = {
   currentWindow: () => {
     const win = getCurrentWebviewWindow();
     return { label: win.label, listen: (event, handler) => win.listen(event, () => handler()) };
+  },
+  mcpAppSandboxUrl: () => convertFileSrc("", "mcpappsandbox"),
+  authWebview: {
+    open: (href, owner) => getTransport().invoke<string>("auth_webview_open", { url: href, owner }),
+    close: (label) => getTransport().invoke<void>("auth_webview_close", { label }),
+    onClosed: (handler) => getTransport().listen<{ label: string }>("auth-webview-closed", (p) => handler(p.label)),
   },
 };
 

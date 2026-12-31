@@ -1,0 +1,81 @@
+<!doctype html>
+<!--
+  The Sandbox proxy of the MCP Apps host (specification 2026-01-26, "Sandbox proxy"). It is served from an origin other than the
+  Host's, with the Content-Security-Policy header taken from the `csp` query (the desktop: src-tauri/src/mcp_app_sandbox.rs).
+  It only relays: it makes no request of its own and never answers one.
+-->
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>MCP App sandbox</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: transparent; }
+      iframe { display: block; border: 0; width: 100%; height: 100%; }
+    </style>
+  </head>
+  <body>
+    <script>
+      (function () {
+        "use strict";
+        var host = window.parent;
+        if (!host || host === window) return;
+        var PREFIX = "ui/notifications/sandbox-";
+        var ALLOW = { camera: "camera", microphone: "microphone", geolocation: "geolocation", clipboardWrite: "clipboard-write" };
+        var hostOrigin = null; // the origin that sent the resource; later messages of the Host must come from it
+        var inner = null;
+
+        function toHost(message) {
+          try {
+            host.postMessage(message, hostOrigin && hostOrigin !== "null" ? hostOrigin : "*");
+          } catch (e) {
+            host.postMessage(message, "*"); // an origin the engine does not accept as a target (a custom scheme)
+          }
+        }
+
+        function load(params) {
+          if (typeof params.html !== "string") return;
+          var f = document.createElement("iframe");
+          f.setAttribute("sandbox", typeof params.sandbox === "string" ? params.sandbox : "allow-scripts allow-same-origin allow-forms");
+          var allow = [];
+          var p = params.permissions;
+          if (p && typeof p === "object") for (var k in ALLOW) if (Object.prototype.hasOwnProperty.call(p, k) && p[k]) allow.push(ALLOW[k]);
+          if (allow.length) f.setAttribute("allow", allow.join("; "));
+          inner = f;
+          document.body.appendChild(f);
+          var doc = null;
+          try { doc = f.contentDocument; } catch (e) { doc = null; }
+          if (doc) {
+            doc.open();
+            doc.write(params.html);
+            doc.close();
+          } else {
+            f.srcdoc = params.html;
+          }
+        }
+
+        window.addEventListener("message", function (ev) {
+          var d = ev.data;
+          var sandboxMethod = !!d && typeof d === "object" && typeof d.method === "string" && d.method.indexOf(PREFIX) === 0;
+          if (ev.source === host) {
+            if (sandboxMethod) {
+              if (d.method === PREFIX + "resource-ready" && !inner) {
+                hostOrigin = ev.origin;
+                load(d.params || {});
+              }
+              return;
+            }
+            if (!inner || !inner.contentWindow || ev.origin !== hostOrigin) return;
+            inner.contentWindow.postMessage(d, "*");
+            return;
+          }
+          if (inner && ev.source === inner.contentWindow) {
+            if (sandboxMethod) return; // the View must not speak for the Sandbox
+            toHost(d);
+          }
+        });
+
+        toHost({ jsonrpc: "2.0", method: PREFIX + "proxy-ready", params: {} });
+      })();
+    </script>
+  </body>
+</html>
