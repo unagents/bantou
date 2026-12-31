@@ -703,6 +703,84 @@ test.describe("settings: MCP Apps against a center without the API", () => {
   });
 });
 
+// #274: a synthetic settings App with a registration in it (list, form, waiting for the authorization, done). The declarations have the shape
+// superbash 0.7.2 gives (the entry point and the start: a UI, visibility omitted; the steps: a UI, app-only; a command runner: no UI).
+// The names are made up, nothing is registered and no secret is sent.
+const FLOW_SETTINGS = "ui://fixture-flow/settings";
+const FLOW_FORM = "ui://fixture-flow/enroll";
+const flowTool = (name: string, uiResourceUri: string | null, visibility: string[], more: object = {}) => ({
+  name, title: null, description: null, inputSchema: { type: "object" }, uiResourceUri, visibility, allowed: true, globalEntrypoint: false, ...more,
+});
+const FLOW_TOOLS = [
+  flowTool("flow_settings", FLOW_SETTINGS, ["model", "app"], { globalEntrypoint: true }),
+  flowTool("flow_start", FLOW_FORM, ["model", "app"]),
+  flowTool("flow_submit", FLOW_FORM, ["app"]),
+  flowTool("flow_status", FLOW_FORM, ["app"]),
+  flowTool("flow_run_command", null, ["model", "app"]),
+];
+const FLOW_HTML = "<!doctype html><html><head><meta charset='utf-8'></head><body><p id='state'>list</p><button id='start'>登録</button><button id='command'>command</button>" +
+  "<form id='form' hidden><h1 id='title'></h1><input id='account' value='synthetic-account'><button id='submit' type='button'>送信</button></form><script>" +
+  "var n=1,p={};function rq(m,a){var id=n++;parent.postMessage({jsonrpc:'2.0',id:id,method:m,params:a},'*');return new Promise(function(r){p[id]=r})}" +
+  "function call(t,a){return rq('tools/call',{name:t,arguments:a}).then(function(d){if(!d.result)throw new Error('refused');return d.result.structuredContent})}" +
+  "function el(i){return document.getElementById(i)}function state(v){el('state').textContent=v}function bad(){state('error')}" +
+  "addEventListener('message',function(e){var d=e.data;if(!d||d.jsonrpc!=='2.0')return;if(d.id!==undefined&&!d.method&&p[d.id]){p[d.id](d);delete p[d.id];return}" +
+  "if(d.method==='ui/resource-teardown'&&d.id!==undefined)parent.postMessage({jsonrpc:'2.0',id:d.id,result:{}},'*')});" +
+  "function poll(id){call('flow_status',{registrationId:id}).then(function(s){state(s.status)}).catch(bad)}" +
+  "el('start').onclick=function(){call('flow_start',{command:'sample'}).then(function(s){return rq('resources/read',{uri:s.uri})}).then(function(d){" +
+  "el('title').textContent=new DOMParser().parseFromString(d.result.contents[0].text,'text/html').title;el('form').hidden=false;state('form')}).catch(bad)};" +
+  "el('submit').onclick=function(){call('flow_submit',{uri:'" + FLOW_FORM + "?command=sample',values:{account:el('account').value}}).then(function(s){state(s.status);setTimeout(function(){poll(s.registrationId)},300)}).catch(bad)};" +
+  "el('command').onclick=function(){call('flow_run_command',{}).then(function(){state('ran')}).catch(bad)};" +
+  "rq('ui/initialize',{protocolVersion:'2026-01-26',appInfo:{name:'fixture-flow',version:'0.0.1'},appCapabilities:{}}).then(function(){parent.postMessage({jsonrpc:'2.0',method:'ui/notifications/initialized',params:{}},'*')});" +
+  "</script></body></html>";
+const flowOk = (structuredContent: object) => ({ status: "OK", result: { content: [], structuredContent, isError: false } });
+const flowApps: NonNullable<Seed["mcpApps"]> = {
+  sandboxUrl: SANDBOX_URL,
+  tools: { [APPS]: { ...contract.tools.ok, tools: FLOW_TOOLS }, [PLAIN]: contract.tools.plainServer, broken: contract.tools.unreachable },
+  open: { flow_settings: { ...contract.open.ok, tool: FLOW_TOOLS[0], resource: { uri: FLOW_SETTINGS, mimeType: "text/html;profile=mcp-app", html: FLOW_HTML, meta: null } } },
+  call: {
+    flow_settings: flowOk({}),
+    flow_start: flowOk({ uri: FLOW_FORM + "?command=sample" }),
+    flow_submit: flowOk({ registrationId: "synthetic-1", status: "waiting" }),
+    flow_status: flowOk({ registrationId: "synthetic-1", status: "completed" }),
+    flow_run_command: flowOk({}),
+  },
+  read: { [FLOW_FORM + "?command=sample"]: { status: "OK", result: { contents: [{ uri: FLOW_FORM + "?command=sample", mimeType: "text/html;profile=mcp-app", text: "<title>合成の登録</title>" }] } } },
+};
+
+test.describe("#274: a registration inside the settings App", () => {
+  test.use({ seed: { ...boardSeed, mcpApps: flowApps } });
+
+  // The state before the change: every step of the registration is asked for once.
+  test("T1 (before): which steps show the consent to run", async ({ page }, testInfo) => {
+    await serveSandbox(page);
+    await openCommon(page);
+    await direct(page, APPS).click();
+    await expect(by(page, "view")).toHaveAttribute("data-ready", "true");
+    const v = view(page);
+    const asked: string[] = [];
+    /** Press, answer the consent if one is shown before the View reaches the state, and wait for the state. */
+    const step = async (press: (() => Promise<void>) | null, state: string) => {
+      await press?.();
+      const ask = by(page, "ask");
+      const reached = v.locator("#state").and(v.getByText(state, { exact: true }));
+      await expect(ask).toBeVisible({ timeout: 3000 }).catch(() => {});
+      if (await ask.isVisible()) {
+        asked.push((await ask.locator("p").innerText()).replace(/^.*「(.+)」.*$/, "$1"));
+        await page.screenshot({ path: testInfo.outputPath("274-before-" + asked.length + "-" + asked.at(-1) + ".png") });
+        await by(page, "ask-yes").click();
+      }
+      await expect(reached).toBeVisible();
+    };
+    await step(() => v.locator("#start").click(), "form");
+    await expect(v.locator("#title")).toHaveText("合成の登録");
+    await step(() => v.locator("#submit").click(), "waiting");
+    await step(null, "completed");
+    testInfo.annotations.push({ type: "274-asked", description: asked.join(",") });
+    console.log("274 asked:", asked.join(","));
+    expect(asked).toEqual(["flow_start", "flow_submit", "flow_status"]);
+  });
+});
+
 // #269 (the last synthesis check, Board bb-4rmcxa): the canonical answers of superbash (the isolated b308806a binary), captured outside
 // this repository, are given to the IPC fixture as they are. The files are only read and their digests are checked against the
 // SHA256SUMS beside them. Runs only where BANTOU_CAPTURE_226 names the capture directory. Nothing is registered: the test stops at
