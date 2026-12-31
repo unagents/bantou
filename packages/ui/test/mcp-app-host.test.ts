@@ -264,6 +264,30 @@ describe("MCP Apps host: the bridge", () => {
     assert.deepEqual(s.log.viewAsks, ["increment"]);
   });
 
+  test("#268: the View's call ends right after the yes: nothing is called, and the yes is not kept for the next call", async () => {
+    // The end of the request is moved microtask by microtask across the moment the yes arrives.
+    let uncalled = 0;
+    for (let k = 0; k < 16; k++) {
+      let yes: (v: boolean) => void = () => {};
+      const s = await setup({ viewGate: new Promise<boolean>((r) => (yes = r)) });
+      await s.init();
+      const c = s.rqId("tools/call", { name: "increment", arguments: { by: 1 } });
+      await tick();
+      yes(true);
+      for (let i = 0; i < k; i++) await Promise.resolve();
+      await s.nt("notifications/cancelled", { requestId: c.id, reason: "timeout" });
+      await tick();
+      // The call had already left: the cancel of a running call is another test.
+      if (s.log.calls.length) continue;
+      uncalled++;
+      const again = await s.rq("tools/call", { name: "increment", arguments: { by: 1 } });
+      assert.ok(again.result, `k=${k} ${JSON.stringify(again)}`);
+      assert.deepEqual(s.log.viewAsks, ["increment", "increment"], `k=${k}`);
+      assert.equal(s.log.calls.length, 1, `k=${k}`);
+    }
+    assert.ok(uncalled > 0);
+  });
+
   test("#268: ui/open-link ends while its consent is open: withdrawn, and a yes that comes later opens nothing", async () => {
     let yes: (v: boolean) => void = () => {};
     const s = await setup({ linkGate: new Promise<boolean>((r) => (yes = r)) });

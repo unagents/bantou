@@ -221,6 +221,8 @@ export function createMcpAppHost(opts: McpAppHostOptions, deps: McpAppHostDeps):
     if (known && !mcpAppViewMayCall(known)) throw new Error(mcpAppStatusText("FORBIDDEN"));
     if (!consented.has(name)) {
       if (!(await consent(name, args, extra?.signal))) throw new Error("利用者が実行を許可しなかった");
+      // The request ended right after the yes: nothing is called for it, so the yes is not kept for the next call either.
+      withdrawn(extra?.signal);
       consented.add(name);
     }
     open();
