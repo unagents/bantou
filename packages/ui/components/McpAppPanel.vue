@@ -46,6 +46,12 @@ const props = defineProps<{
    * until the user presses the list button.
    */
   directEntries?: boolean;
+  /**
+   * #265: the caller draws the connections itself (the MCPツール tab): the list of connections and tools is not drawn here (the tools are
+   * still read, see directEntries), and the opened View is a screen of the caller's dialog (the caller hides its own list while appOpen),
+   * without the arguments and the run button. No layer and no second dialog: the View is in the flow, as tall as it reports.
+   */
+  screen?: boolean;
 }>();
 // The end of the request named by authRequestId, once: requestId and outcome only.
 const emit = defineEmits<{ settled: [notice: McpAppSettled] }>();
@@ -85,7 +91,7 @@ async function openDirect(name: string) {
   const t = at?.status === "OK" ? mcpAppDirectEntry(at.tools) : null;
   if (at && t && !opening.value) await openApp(name, t, at);
 }
-defineExpose({ directTool, openDirect, directBusy: () => !!opening.value });
+defineExpose({ directTool, openDirect, directBusy: () => !!opening.value, appOpen: () => !!opened.value });
 const listKind = (s: ListState) => (s.error ? "error" : s.result === null ? "absent" : s.result ? mcpAppListKind(s.result.status) : "");
 const listText = (s: ListState) =>
   s.error ? `取得に失敗した: ${s.error}` : s.result === null ? "つないでいる center は UI の表示に対応していない" : s.result ? mcpAppStatusText(s.result.status) : "";
@@ -118,7 +124,18 @@ const ask = ref<McpAppAsk | null>(null);
 const asks = createMcpAppAskQueue((a) => {
   ask.value = a;
 });
-const confirm = (kind: McpAppAsk["kind"], text: string, detail: string) => asks.request(kind, text, detail);
+// #268: `signal` is the View's request the consent is for; when that request ends (timed out, cancelled) the consent leaves the screen.
+const confirm = (kind: McpAppAsk["kind"], text: string, detail: string, signal?: AbortSignal) => asks.request(kind, text, detail, signal);
+// #268: the consent is drawn above the View; the modal may be scrolled past it, so each new one is scrolled into sight.
+const askEl = ref<HTMLElement | null>(null);
+watch(
+  () => ask.value?.id,
+  async (id) => {
+    if (id === undefined) return;
+    await nextTick();
+    askEl.value?.scrollIntoView?.({ block: "center" });
+  },
+);
 function answer(e: Event, ok: boolean) {
   const el = e.target instanceof Element ? e.target.closest("[data-ask-id]") : null;
   const id = Number(el?.getAttribute("data-ask-id"));
@@ -208,12 +225,12 @@ async function openApp(server: string, tool: McpAppTool, directList?: NonNullabl
         readResource: readMcpAppResource,
         cancel: cancelMcpAppCall,
         close: settled.close,
-        confirmViewTool: (name, args) => {
+        confirmViewTool: (name, args, signal) => {
           const schema = lists.get(server)?.result?.tools?.find((t) => t.name === name)?.inputSchema;
-          return confirm("tool", `UI が道具「${name}」の実行を求めている`, mcpAppArgsForConfirm(args, schema));
+          return confirm("tool", `UI が道具「${name}」の実行を求めている`, mcpAppArgsForConfirm(args, schema), signal);
         },
-        confirmOpenLink: (href, to) =>
-          confirm("link", to === "auth" ? "UI が次の URL を bantou の認可用の窓で開く事を求めている" : "UI が次の URL を既定の browser で開く事を求めている", href),
+        confirmOpenLink: (href, to, signal) =>
+          confirm("link", to === "auth" ? "UI が次の URL を bantou の認可用の窓で開く事を求めている" : "UI が次の URL を既定の browser で開く事を求めている", href, signal),
         openExternal: (href) => openExternalUrl(href),
         authView: authWebview ? authView : undefined,
         onHeight: (px) => {
@@ -352,6 +369,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div v-if="names.length" class="flex flex-col gap-2" :data-testid="`${idPrefix}-mcp-apps`">
+    <template v-if="!screen">
     <p class="text-cork-muted text-xs">
       接続の道具と UI（MCP Apps）。保存済みの設定の接続を対象にする（未保存の変更は反映されない）。一覧の取得と「開く」は道具を実行しない。
     </p>
@@ -407,12 +425,33 @@ onBeforeUnmount(() => {
         </li>
       </ul>
     </div>
+    </template>
     <p v-if="openError" class="text-cork-danger-text text-xs" :data-testid="`${idPrefix}-mcp-app-open-error`">{{ openError }}</p>
     <p v-if="noSandbox" class="text-cork-danger-text text-xs" :data-testid="`${idPrefix}-mcp-app-no-sandbox`">{{ MCP_APP_NO_SANDBOX_TEXT }}</p>
-    <section v-if="opened" class="border-default flex flex-col gap-2 rounded border p-2" :data-testid="`${idPrefix}-mcp-app-view`" :data-tool="opened.tool.name" :data-ready="opened.ready">
-      <div class="flex items-center gap-2">
-        <span class="text-xs font-semibold">{{ opened.server }} / {{ opened.tool.title || opened.tool.name }}</span>
-        <UButton class="ml-auto" size="xs" color="neutral" variant="subtle" label="閉じる" :data-testid="`${idPrefix}-mcp-app-close`" @click="closeApp" />
+    <!-- #265 (screen): the same View, in the flow of the caller's dialog (the caller hides its list while the View is shown). The iframe
+         is as tall as the View reports; the dialog's body scrolls when that is taller than the dialog may be, and the bar with back stays. -->
+    <section
+      v-if="opened"
+      :class="screen ? 'flex flex-col gap-2' : 'border-default flex flex-col gap-2 rounded border p-2'"
+      :data-screen="!!screen"
+      :data-testid="`${idPrefix}-mcp-app-view`"
+      :data-tool="opened.tool.name"
+      :data-ready="opened.ready"
+    >
+      <div class="flex items-center gap-2" :class="screen ? 'bg-default sticky top-0 z-10 py-1' : ''">
+        <UButton v-if="screen" size="xs" color="neutral" variant="subtle" icon="i-lucide-arrow-left" label="MCPツールへ戻る" :data-testid="`${idPrefix}-mcp-app-close`" @click="closeApp" />
+        <!-- #265 (screen): the connection and tool names are internal; the screen shows back only. -->
+        <span v-if="!screen" class="text-xs font-semibold" :data-testid="`${idPrefix}-mcp-app-title`">{{ opened.server }} / {{ opened.tool.title || opened.tool.name }}</span>
+        <UButton v-if="!screen" class="ml-auto" size="xs" color="neutral" variant="subtle" label="閉じる" :data-testid="`${idPrefix}-mcp-app-close`" @click="closeApp" />
+      </div>
+      <!-- #268: the consent is above the View (a View taller than the screen pushed it out of sight) and stays in sight while the modal scrolls. -->
+      <div v-if="ask" ref="askEl" class="border-default bg-default ring-primary sticky top-0 z-10 flex flex-col gap-1 rounded border p-2 ring-2" role="alert" :key="ask.id" :data-testid="`${idPrefix}-mcp-app-ask`" :data-kind="ask.kind" :data-ask-id="ask.id">
+        <p class="text-xs font-semibold">{{ ask.text }}</p>
+        <pre class="max-h-32 overflow-auto font-mono text-xs break-all whitespace-pre-wrap" :data-testid="`${idPrefix}-mcp-app-ask-detail`">{{ ask.detail }}</pre>
+        <div class="flex justify-end gap-2">
+          <UButton size="xs" color="neutral" variant="subtle" label="許可しない" :data-testid="`${idPrefix}-mcp-app-ask-no`" @click="answer($event, false)" />
+          <UButton size="xs" :label="ask.kind === 'link' ? '開く' : '実行を許可'" :data-testid="`${idPrefix}-mcp-app-ask-yes`" @click="answer($event, true)" />
+        </div>
       </div>
       <iframe
         ref="frame"
@@ -423,15 +462,7 @@ onBeforeUnmount(() => {
         :title="`MCP App: ${opened.tool.name}`"
         :data-testid="`${idPrefix}-mcp-app-frame`"
       />
-      <div v-if="ask" class="border-default flex flex-col gap-1 rounded border p-2" :key="ask.id" :data-testid="`${idPrefix}-mcp-app-ask`" :data-kind="ask.kind" :data-ask-id="ask.id">
-        <p class="text-xs">{{ ask.text }}</p>
-        <pre class="max-h-32 overflow-auto font-mono text-xs break-all whitespace-pre-wrap" :data-testid="`${idPrefix}-mcp-app-ask-detail`">{{ ask.detail }}</pre>
-        <div class="flex justify-end gap-2">
-          <UButton size="xs" color="neutral" variant="subtle" label="許可しない" :data-testid="`${idPrefix}-mcp-app-ask-no`" @click="answer($event, false)" />
-          <UButton size="xs" :label="ask.kind === 'link' ? '開く' : '実行を許可'" :data-testid="`${idPrefix}-mcp-app-ask-yes`" @click="answer($event, true)" />
-        </div>
-      </div>
-      <div class="flex flex-col gap-1">
+      <div v-if="!screen" class="flex flex-col gap-1">
         <label class="text-cork-muted text-xs">引数（JSON の object）</label>
         <UTextarea v-model="argsText" :rows="2" autoresize :maxrows="10" class="w-full font-mono text-xs" spellcheck="false" :data-testid="`${idPrefix}-mcp-app-args`" />
         <div class="flex items-center gap-2">
@@ -439,6 +470,12 @@ onBeforeUnmount(() => {
           <UButton v-if="running" size="xs" color="neutral" variant="subtle" label="中止" :data-testid="`${idPrefix}-mcp-app-cancel`" @click="cancelRun" />
           <UButton size="xs" label="実行" :loading="running" :disabled="running" :data-testid="`${idPrefix}-mcp-app-run`" @click="run" />
         </div>
+      </div>
+      <!-- screen: no arguments and no run button (the tool was run once by the open); what the run or the Host says is still shown -->
+      <!-- the success of that one run is not told ("実行した" is a word of the run by hand): only a failure, what the Host says, and the cancel of a run still going -->
+      <div v-else-if="running || (runNote && runNote !== '実行した')" class="flex items-center gap-2">
+        <p class="text-cork-muted mr-auto text-xs" :data-testid="`${idPrefix}-mcp-app-run-note`">{{ runNote === '実行した' ? '' : runNote }}</p>
+        <UButton v-if="running" size="xs" color="neutral" variant="subtle" label="中止" :data-testid="`${idPrefix}-mcp-app-cancel`" @click="cancelRun" />
       </div>
     </section>
   </div>

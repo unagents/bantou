@@ -20,11 +20,13 @@ const tick = (ms = 10) => new Promise((r) => setTimeout(r, ms));
 const byName = (name: string) =>
   name === "increment" ? contract.call.viewIncrement.response : name === "show_counter" ? contract.call.userShowCounter.response : name === "model_only" ? contract.call.viewModelOnly.response : contract.call.unknownTool.response;
 
-interface Over { callTool?: (name: string, origin: string) => Promise<any> | any; viewOk?: boolean; linkOk?: boolean; dropView?: () => void | Promise<void>; linkGate?: Promise<boolean>; authView?: "ok" | "throw"; realCallId?: boolean; theme?: McpAppHostTheme; beforeConnect?: (host: McpAppHost) => void }
+interface Over { callTool?: (name: string, origin: string) => Promise<any> | any; viewOk?: boolean; viewGate?: Promise<boolean>; linkOk?: boolean; dropView?: () => void | Promise<void>; linkGate?: Promise<boolean>; authView?: "ok" | "throw"; realCallId?: boolean; theme?: McpAppHostTheme; beforeConnect?: (host: McpAppHost) => void }
 
 async function setup(over: Over = {}) {
   const log = { calls: [] as any[], reads: [] as string[], cancels: [] as string[], closes: [] as string[], viewAsks: [] as string[], linkAsks: [] as string[], opened: [] as string[], linkArgs: [] as unknown[][], authOpened: [] as unknown[][], authClosed: [] as unknown[][], heights: [] as number[], statuses: [] as string[], logs: [] as any[], order: [] as string[] };
   let n = 0;
+  // #268: the signal each consent was asked with (the View's request it is for).
+  const signals = { view: [] as (AbortSignal | undefined)[], link: [] as (AbortSignal | undefined)[] };
   const deps: McpAppHostDeps = {
     callTool: async (sid, callId, name, args, origin) => {
       log.calls.push({ sid, callId, name, args, origin });
@@ -43,13 +45,16 @@ async function setup(over: Over = {}) {
       log.order.push("dropView");
       return over.dropView?.();
     },
-    confirmViewTool: async (name) => {
+    confirmViewTool: async (name, _args, signal) => {
       log.viewAsks.push(name);
-      return over.viewOk ?? true;
+      signals.view.push(signal);
+      return over.viewGate ?? over.viewOk ?? true;
     },
     confirmOpenLink: async (...a) => {
       log.linkAsks.push(a[0]);
-      log.linkArgs.push(a);
+      signals.link.push(a[2]);
+      // The third argument is the signal of the View's request (#268): kept apart, what leaves the Host is the first two.
+      log.linkArgs.push(a.slice(0, 2));
       return over.linkGate ?? over.linkOk ?? true;
     },
     openExternal: async (href) => void log.opened.push(href),
@@ -104,7 +109,7 @@ async function setup(over: Over = {}) {
     await tick();
     return r;
   };
-  return { host, log, notes, requests, rq, rqId, nt, init };
+  return { host, log, signals, notes, requests, rq, rqId, nt, init };
 }
 
 describe("MCP Apps host: pure helpers", () => {
@@ -219,6 +224,101 @@ describe("MCP Apps host: the bridge", () => {
     assert.deepEqual(s.log.cancels, [s.log.calls[0].callId]);
     release(contract.call.cancelled.response);
     await tick();
+  });
+
+  test("#268: the View's call ends while its consent is open: the consent is withdrawn, and a yes that comes later calls nothing", async () => {
+    let yes: (v: boolean) => void = () => {};
+    const s = await setup({ viewGate: new Promise<boolean>((r) => (yes = r)) });
+    await s.init();
+    const c = s.rqId("tools/call", { name: "increment", arguments: { by: 1 } });
+    await tick();
+    assert.deepEqual(s.log.viewAsks, ["increment"]);
+    assert.equal(s.signals.view[0]?.aborted, false);
+    // What the View's SDK sends when its request times out.
+    await s.nt("notifications/cancelled", { requestId: c.id, reason: "timeout" });
+    await tick();
+    assert.equal(s.signals.view[0]?.aborted, true);
+    yes(true);
+    await tick();
+    assert.equal(s.log.calls.length, 0);
+    assert.equal(s.log.cancels.length, 0);
+    // The withdrawn consent consented to nothing: the next call of the same tool is asked again.
+    const again = await s.rq("tools/call", { name: "increment", arguments: { by: 1 } });
+    assert.ok(again.result, JSON.stringify(again));
+    assert.deepEqual(s.log.viewAsks, ["increment", "increment"]);
+    assert.equal(s.log.calls.length, 1);
+  });
+
+  test("#268: two calls wait for one consent and one of them ends: the consent stays for the other", async () => {
+    let yes: (v: boolean) => void = () => {};
+    const s = await setup({ viewGate: new Promise<boolean>((r) => (yes = r)) });
+    await s.init();
+    const a = s.rqId("tools/call", { name: "increment", arguments: { by: 1 } });
+    const b = s.rqId("tools/call", { name: "increment", arguments: { by: 1 } });
+    await tick();
+    assert.deepEqual(s.log.viewAsks, ["increment"]);
+    await s.nt("notifications/cancelled", { requestId: a.id, reason: "timeout" });
+    await tick();
+    assert.equal(s.signals.view[0]?.aborted, false);
+    yes(true);
+    assert.ok((await b.done).result);
+    assert.equal(s.log.calls.length, 1);
+    assert.deepEqual(s.log.viewAsks, ["increment"]);
+  });
+
+  test("#268: the View's call ends right after the yes: nothing is called, and the yes is not kept for the next call", async () => {
+    // The end of the request is moved microtask by microtask across the moment the yes arrives.
+    let uncalled = 0;
+    for (let k = 0; k < 16; k++) {
+      let yes: (v: boolean) => void = () => {};
+      const s = await setup({ viewGate: new Promise<boolean>((r) => (yes = r)) });
+      await s.init();
+      const c = s.rqId("tools/call", { name: "increment", arguments: { by: 1 } });
+      await tick();
+      yes(true);
+      for (let i = 0; i < k; i++) await Promise.resolve();
+      await s.nt("notifications/cancelled", { requestId: c.id, reason: "timeout" });
+      await tick();
+      // The call had already left: the cancel of a running call is another test.
+      if (s.log.calls.length) continue;
+      uncalled++;
+      const again = await s.rq("tools/call", { name: "increment", arguments: { by: 1 } });
+      assert.ok(again.result, `k=${k} ${JSON.stringify(again)}`);
+      assert.deepEqual(s.log.viewAsks, ["increment", "increment"], `k=${k}`);
+      assert.equal(s.log.calls.length, 1, `k=${k}`);
+    }
+    assert.ok(uncalled > 0);
+  });
+
+  test("#268: ui/open-link ends while its consent is open: withdrawn, and a yes that comes later opens nothing", async () => {
+    let yes: (v: boolean) => void = () => {};
+    const s = await setup({ linkGate: new Promise<boolean>((r) => (yes = r)) });
+    await s.init();
+    const c = s.rqId("ui/open-link", { url: "https://example.com/" });
+    await tick();
+    assert.equal(s.signals.link[0]?.aborted, false);
+    await s.nt("notifications/cancelled", { requestId: c.id, reason: "timeout" });
+    await tick();
+    assert.equal(s.signals.link[0]?.aborted, true);
+    yes(true);
+    await tick();
+    assert.equal(s.log.opened.length, 0);
+  });
+
+  test("#268: auth-webview/open ends while its consent is open: withdrawn, and a yes that comes later opens no window", async () => {
+    let yes: (v: boolean) => void = () => {};
+    const s = await setup({ authView: "ok", linkGate: new Promise<boolean>((r) => (yes = r)) });
+    await s.init();
+    const c = s.rqId("auth-webview/open", { id: "a1", url: "https://example.com/" });
+    await tick();
+    assert.equal(s.signals.link[0]?.aborted, false);
+    await s.nt("notifications/cancelled", { requestId: c.id, reason: "timeout" });
+    await tick();
+    assert.equal(s.signals.link[0]?.aborted, true);
+    yes(true);
+    await tick();
+    assert.equal(s.log.authOpened.length, 0);
+    assert.equal(s.log.opened.length, 0);
   });
 
   test("resources/read goes to the Center", async () => {
