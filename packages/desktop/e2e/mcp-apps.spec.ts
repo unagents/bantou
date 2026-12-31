@@ -180,27 +180,37 @@ test.describe("settings: MCP Apps of the saved connections", () => {
     await expect(by(page, "run-note")).toHaveCount(0);
     await expect(shown).not.toContainText("実行した");
 
-    // The View covers the dialog: the same box, and it is what is on top at the middle of the dialog and where 追加 is.
+    // The View is a layer of its own inside the dialog: the dialog stays inside the viewport whatever size the View reports, the layer
+    // is smaller than the dialog (the settings stay visible around it, behind the backdrop), and the iframe fills what is left of the
+    // layer (the View scrolls in its own document; the height it reports is not used here).
     const dialog = page.locator(DIALOG);
     await expect(dialog).toHaveCount(1);
+    const vp = page.viewportSize()!;
+    const boxes = async () => ({ d: (await dialog.boundingBox())!, o: (await shown.boundingBox())!, f: (await by(page, "frame").boundingBox())! });
     await expect
       .poll(async () => {
-        const d = (await dialog.boundingBox())!;
-        const o = (await shown.boundingBox())!;
-        return Math.max(Math.abs(d.x - o.x), Math.abs(d.y - o.y), Math.abs(d.width - o.width), Math.abs(d.height - o.height));
+        const { d, o, f } = await boxes();
+        return (
+          d.y >= 0 && d.y + d.height <= vp.height && d.x >= 0 && d.x + d.width <= vp.width &&
+          o.x - d.x >= 8 && o.y - d.y >= 8 && d.x + d.width - (o.x + o.width) >= 8 && d.y + d.height - (o.y + o.height) >= 8 &&
+          f.y >= o.y && f.y + f.height <= o.y + o.height && f.height >= o.height - 80
+        );
       })
-      .toBeLessThanOrEqual(1);
+      .toBe(true);
+    const { o: layer, f: frame } = await boxes();
+    expect(layer.height).toBeGreaterThan(vp.height / 2);
+    expect(frame.width).toBeGreaterThan(300);
+    expect(await by(page, "frame").evaluate((el) => (el as HTMLElement).style.height)).toBe("");
+    // What is on top: the View at the middle of the dialog, and the View or its backdrop where 追加 is (the dialog below takes no press).
     const covered = await page.evaluate(
       ({ viewSel, sels }) =>
         sels.map((sel) => {
           const r = document.querySelector(sel)!.getBoundingClientRect();
           return !!document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest(viewSel);
         }),
-      { viewSel: '[data-testid="center-common-mcp-app-view"]', sels: [DIALOG, '[data-testid="mcp-tools-add"]'] },
+      { viewSel: '[data-testid="center-common-mcp-app-view"], [data-testid="center-common-mcp-app-backdrop"]', sels: [DIALOG, '[data-testid="mcp-tools-add"]'] },
     );
     expect(covered).toEqual([true, true]);
-    const frame = (await by(page, "frame").boundingBox())!;
-    expect(frame.width).toBeGreaterThan(300);
 
     // Close: the App's session ends, and the same dialog is there as it was left (the tab, the table, the opened form).
     await by(page, "close").click();
@@ -221,6 +231,21 @@ test.describe("settings: MCP Apps of the saved connections", () => {
     expect(names.filter((o) => o === "McpAppOpen")).toHaveLength(1);
     expect(names.filter((o) => o === "McpAppCallTool")).toHaveLength(1);
     expect(names.filter((o) => o === "McpAppClose")).toHaveLength(1);
+  });
+
+  test("#265: the MCPツール tab saves in its own forms only: the common save button is not drawn there, and is on the other tabs", async ({ page }) => {
+    await openCommon(page);
+    const dialog = page.locator(DIALOG);
+    await expect(dialog.getByTestId("settings-save")).toHaveCount(0);
+    // the forms of the tab keep their own save
+    const row = page.locator(`[data-testid="mcp-tools-row"][data-name="${APPS}"]`);
+    await row.getByTestId("mcp-tools-row-toggle").click();
+    await expect(row.getByTestId("mcp-tool-save")).toBeVisible();
+    await expect(dialog.getByTestId("settings-save")).toHaveCount(0);
+    await page.getByRole("tab", { name: "共通の設定", exact: true }).click();
+    await expect(dialog.getByTestId("settings-save")).toBeVisible();
+    await page.getByRole("tab", { name: "MCPツール", exact: true }).click();
+    await expect(dialog.getByTestId("settings-save")).toHaveCount(0);
   });
 
   test("a session's settings list the tools of each connection on a press and offer the UI only where there is one", async ({ page }) => {

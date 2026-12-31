@@ -126,6 +126,9 @@ test.describe("settings: extra MCP servers and external memory (the desktop that
     const sent = (await centerUpdates(page)).map((a) => (a as { arguments: { settings: Record<string, unknown> } }).arguments.settings);
     expect(sent).toHaveLength(2);
     for (const s of sent) expect(Object.keys(s)).toEqual(["mcpServers"]);
+    // #265: the MCPツール tab has no common save button; on another tab it is there and nothing is left unsaved
+    await expect(page.getByTestId("settings-save")).toHaveCount(0);
+    await page.getByRole("tab", { name: "共通の設定", exact: true }).click();
     await expect(page.getByTestId("settings-save")).toBeDisabled();
     await closeDialog(page);
 
@@ -147,6 +150,9 @@ test.describe("settings: extra MCP servers and external memory (the desktop that
     await expect(field(tools, "mcp-tool-arg").last()).toHaveValue("@example/tools-mcp");
     await expect(field(tools, "mcp-tool-env-name")).toHaveValue("TOOLS_KEY");
     await expect(field(tools, "mcp-tool-env-value")).toHaveValue("stdio-secret-123");
+    // #265: the MCPツール tab has no common save button; on another tab it is there and nothing is left unsaved
+    await expect(page.getByTestId("settings-save")).toHaveCount(0);
+    await page.getByRole("tab", { name: "共通の設定", exact: true }).click();
     await expect(page.getByTestId("settings-save")).toBeDisabled();
   });
 

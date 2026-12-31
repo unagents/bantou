@@ -397,9 +397,12 @@ onBeforeUnmount(() => void closeApp());
     <p v-if="noSandbox" class="text-cork-danger-text text-xs" :data-testid="`${idPrefix}-mcp-app-no-sandbox`">{{ MCP_APP_NO_SANDBOX_TEXT }}</p>
     <!-- #265 (overlay): the same View, laid over the caller's dialog. `fixed` is held by the dialog's content (it is translated), so the
          View covers the dialog and nothing else; the dialog below keeps its state and is shown again when the View is closed. -->
+    <!-- The layer is smaller than the dialog and has a dimmed backdrop: the settings stay visible behind it. It never scrolls itself and
+         never grows with the View: the iframe fills what is left of the layer and the View scrolls inside its own document. -->
+    <div v-if="overlay && opened" class="fixed inset-0 z-10 bg-black/40" aria-hidden="true" :data-testid="`${idPrefix}-mcp-app-backdrop`" />
     <section
       v-if="opened"
-      :class="overlay ? 'bg-default fixed inset-0 z-10 flex flex-col gap-2 overflow-y-auto p-4 sm:p-6' : 'border-default flex flex-col gap-2 rounded border p-2'"
+      :class="overlay ? 'bg-default ring-default fixed inset-3 z-20 flex flex-col gap-2 overflow-hidden rounded-lg p-3 shadow-xl ring sm:inset-6' : 'border-default flex flex-col gap-2 rounded border p-2'"
       :role="overlay ? 'dialog' : undefined"
       :aria-label="overlay ? `MCP App: ${opened.tool.title || opened.tool.name}` : undefined"
       :data-overlay="!!overlay"
@@ -414,7 +417,8 @@ onBeforeUnmount(() => void closeApp());
       <iframe
         ref="frame"
         class="w-full rounded border-0 bg-white"
-        :style="{ height: `${opened.height}px` }"
+        :class="overlay ? 'min-h-0 flex-1' : ''"
+        :style="overlay ? undefined : { height: `${opened.height}px` }"
         sandbox="allow-scripts allow-same-origin"
         referrerpolicy="no-referrer"
         :title="`MCP App: ${opened.tool.name}`"
@@ -444,7 +448,8 @@ onBeforeUnmount(() => void closeApp());
         <UButton v-if="running" size="xs" color="neutral" variant="subtle" label="中止" :data-testid="`${idPrefix}-mcp-app-cancel`" @click="cancelRun" />
       </div>
     </section>
-    <!-- overlay: while the View is shown the dialog below is kept tall enough for it (a short tab would leave the View a short box) -->
-    <div v-if="overlay && opened" class="h-[60dvh]" aria-hidden="true" />
+    <!-- overlay: while the View is shown the dialog below is as tall as a dialog may be (its own max-height, inside the viewport), so a
+         short tab does not leave the View a short box. The dialog cannot pass that limit, whatever size the View reports. -->
+    <div v-if="overlay && opened" class="h-[100dvh]" aria-hidden="true" />
   </div>
 </template>

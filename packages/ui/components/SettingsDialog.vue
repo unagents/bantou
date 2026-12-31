@@ -960,7 +960,10 @@ const stateBadgeColor = computed(() => (status.value ? (attached.value && status
           <AgentPluginsSection :active="open && tab === 'plugins'" />
         </section>
         <p v-if="error" class="text-cork-danger-text text-xs" data-testid="settings-error">{{ error }}</p>
+        <!-- #265: the MCPツール tab saves in its own forms only, so the common save button is not drawn there. What the other tabs
+             hold unsaved is kept (their marks stay on the tabs) and is saved from any of them. -->
         <UButton
+          v-if="tab !== 'mcp'"
           class="self-end"
           icon="i-lucide-save"
           label="保存"
