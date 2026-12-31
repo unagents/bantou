@@ -5,6 +5,10 @@
 // run: origin USER) and by a `tools/call` of the View after the user's consent (origin VIEW).
 import { AppBridge } from "@modelcontextprotocol/ext-apps/app-bridge";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
+import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
+import { z } from "zod";
+
+import type { McpAppAuthView } from "./mcp-app-auth-view";
 
 import { buildMcpAppCsp, mcpAppHtmlWithCsp } from "./mcp-app-sandbox-util";
 import { mcpAppStatusText, mcpAppViewMayCall, type McpAppCallOrigin, type McpAppCallResult, type McpAppReadResult, type McpAppStatus, type McpAppTool } from "./mcp-app-util";
@@ -34,8 +38,20 @@ export function mcpAppResourceCsp(meta: unknown): unknown {
   return meta && typeof meta === "object" && !Array.isArray(meta) ? (meta as Record<string, unknown>).csp : undefined;
 }
 
-/** Where a link the View asks for is opened: the default browser, or the app's own auth view (an App opened for an auth request). */
+/** Where a URL the View asks for is opened: the default browser (`ui/open-link`), or the app's own auth view (`auth-webview/open`). */
 export type McpAppLinkTarget = "browser" | "auth";
+
+/**
+ * The Host's own extension for the auth view. The capability `experimental["auth-webview"] = { available }` is always shown;
+ * `auth-webview/open { id, url }` and `auth-webview/close { id }` answer `{}`. There is no fallback to the default browser.
+ */
+export const MCP_APP_AUTH_WEBVIEW = "auth-webview";
+/** The id is the View's own name of one open: a string that is not empty, at most this long. */
+export const MCP_APP_AUTH_ID_MAX = 128;
+const AuthOpenRequest = z.object({ method: z.literal("auth-webview/open"), params: z.object({ id: z.string(), url: z.string() }) });
+const AuthCloseRequest = z.object({ method: z.literal("auth-webview/close"), params: z.object({ id: z.string() }) });
+// One fixed text for every refusal: nothing of the shell (a window label, an owner) reaches the View.
+const AUTH_REFUSED = "認可用の窓を開けない";
 
 export interface McpAppHostDeps {
   callTool(appSessionId: string, callId: string, name: string, args: unknown, origin: McpAppCallOrigin): Promise<McpAppCallResult>;
@@ -47,8 +63,8 @@ export interface McpAppHostDeps {
   /** Asked every time, with the URL shown. `target` says where it will be opened. */
   confirmOpenLink(href: string, target: McpAppLinkTarget): Promise<boolean>;
   openExternal(href: string): Promise<unknown>;
-  /** Opens the URL in the app's own auth view. Absent = this shell has none: an auth request's link is then an error. */
-  openAuthView?(href: string): Promise<unknown>;
+  /** The app's own auth view. Absent = this shell has none: `auth-webview/open` is then an error, before any consent. */
+  authView?: Pick<McpAppAuthView, "open" | "close">;
   /** Called on close after ui/resource-teardown and before `close`: the iframe is dropped here (chapter 6). */
   dropView?(): void | Promise<void>;
   onHeight?(px: number): void;
@@ -66,8 +82,6 @@ export interface McpAppHostOptions {
   /** The tools of the connection, when known: a tool the View may not call is refused before the consent. */
   tools?: McpAppTool[];
   platform: "web" | "desktop";
-  /** The App was opened for an auth request: its links go to the auth view, never to the default browser. */
-  authRequest?: boolean;
   hostVersion?: string;
   locale?: string;
 }
@@ -107,7 +121,7 @@ export function createMcpAppHost(opts: McpAppHostOptions, deps: McpAppHostDeps):
   const bridge = new AppBridge(
     null,
     { name: "bantou", version: opts.hostVersion ?? "0" },
-    { openLinks: {}, serverTools: {}, serverResources: {}, logging: {} },
+    { openLinks: {}, serverTools: {}, serverResources: {}, logging: {}, experimental: { [MCP_APP_AUTH_WEBVIEW]: { available: !!deps.authView } } },
     { hostContext: { displayMode: "inline", availableDisplayModes: ["inline"], platform: opts.platform, ...(opts.locale ? { locale: opts.locale } : {}) } },
   );
 
@@ -177,19 +191,51 @@ export function createMcpAppHost(opts: McpAppHostOptions, deps: McpAppHostDeps):
     open();
     const href = mcpAppLinkHref(params?.url);
     if (!href) return { isError: true };
-    const target: McpAppLinkTarget = opts.authRequest ? "auth" : "browser";
-    // An auth request never falls back to the default browser: a shell without an auth view answers an error, before any consent.
-    const openAuthView = deps.openAuthView;
-    if (target === "auth" && !openAuthView) return { isError: true };
-    if (!(await deps.confirmOpenLink(href, target))) return { isError: true };
+    // An ordinary link always goes to the default browser, also where an auth view exists.
+    if (!(await deps.confirmOpenLink(href, "browser"))) return { isError: true };
     try {
-      if (target === "auth" && openAuthView) await openAuthView(href);
-      else await deps.openExternal(href);
+      await deps.openExternal(href);
       return {};
     } catch {
       return { isError: true };
     }
   };
+
+  // The auth view. Each open takes a number; a consent that ends after a later open or after a close of its id opens nothing.
+  // This path never reaches `openExternal`. The result of a tool is not looked at here: the window is closed by the View's
+  // close, by a later open, or by the end of the request (the owner of `authView` ends it).
+  let authTurn = 0;
+  let authLatest: string | null = null;
+  const authId = (v: unknown): string | null => (typeof v === "string" && v.length > 0 && v.length <= MCP_APP_AUTH_ID_MAX ? v : null);
+  bridge.setRequestHandler(AuthOpenRequest, async (req) => {
+    open();
+    const authView = deps.authView;
+    if (!authView) throw new McpError(ErrorCode.InvalidRequest, AUTH_REFUSED);
+    const id = authId(req.params.id);
+    const href = mcpAppLinkHref(req.params.url);
+    if (!id || !href) throw new McpError(ErrorCode.InvalidParams, AUTH_REFUSED);
+    const mine = ++authTurn;
+    authLatest = id;
+    if (!(await deps.confirmOpenLink(href, "auth"))) throw new McpError(ErrorCode.InvalidRequest, AUTH_REFUSED);
+    if (closed || mine !== authTurn) throw new McpError(ErrorCode.InvalidRequest, AUTH_REFUSED);
+    try {
+      await authView.open(id, href);
+    } catch {
+      throw new McpError(ErrorCode.InternalError, AUTH_REFUSED);
+    }
+    return {};
+  });
+  bridge.setRequestHandler(AuthCloseRequest, async (req) => {
+    const id = authId(req.params.id);
+    if (!id) throw new McpError(ErrorCode.InvalidParams, AUTH_REFUSED);
+    // Only the id of the latest open closes anything; an old, unknown or repeated id is answered and nothing is done.
+    if (id === authLatest) {
+      authLatest = null;
+      authTurn++;
+      deps.authView?.close(id);
+    }
+    return {};
+  });
 
   return {
     bridge,

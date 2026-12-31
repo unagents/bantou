@@ -118,7 +118,6 @@ async function openApp(server: string, tool: McpAppTool) {
   // the App stays as it is and the request ends by the App's own answer or by closing the App.
   const authWebview = getPlatform().authWebview;
   const authView = createMcpAppAuthView(authWebview);
-  const openAuthView = authView.open;
   const settle = (s: McpAppSettled) => {
     authView.end();
     auth.settle(s);
@@ -155,7 +154,6 @@ async function openApp(server: string, tool: McpAppTool) {
         tools: lists[server]?.result?.tools,
         platform: platform.centerSidecar === false ? "web" : "desktop",
         locale: navigator.language,
-        authRequest: !!authId,
       },
       {
         callTool: settled.callTool,
@@ -169,7 +167,7 @@ async function openApp(server: string, tool: McpAppTool) {
         confirmOpenLink: (href, to) =>
           confirm("link", to === "auth" ? "UI が次の URL を bantou の認可用の窓で開く事を求めている" : "UI が次の URL を既定の browser で開く事を求めている", href),
         openExternal: (href) => openExternalUrl(href),
-        openAuthView: authWebview ? openAuthView : undefined,
+        authView: authWebview ? authView : undefined,
         onHeight: (px) => {
           if (opened.value?.appSessionId === id) opened.value.height = px;
         },

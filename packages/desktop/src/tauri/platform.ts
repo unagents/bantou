@@ -38,7 +38,7 @@ export interface Platform {
    * Absent: this shell has none, and an auth request's link is an error (it is never opened in the default browser).
    */
   readonly authWebview?: {
-    open(href: string): Promise<string>;
+    open(href: string, owner: string): Promise<string>;
     close(label: string): Promise<void>;
     onClosed(handler: (label: string) => void): Promise<UnlistenFn>;
   };
@@ -66,7 +66,7 @@ const tauriPlatform: Platform = {
   },
   mcpAppSandboxUrl: () => convertFileSrc("", "mcpappsandbox"),
   authWebview: {
-    open: (href) => getTransport().invoke<string>("auth_webview_open", { url: href }),
+    open: (href, owner) => getTransport().invoke<string>("auth_webview_open", { url: href, owner }),
     close: (label) => getTransport().invoke<void>("auth_webview_close", { label }),
     onClosed: (handler) => getTransport().listen<{ label: string }>("auth-webview-closed", (p) => handler(p.label)),
   },

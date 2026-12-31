@@ -32,7 +32,7 @@ export interface Platform {
   currentWindow(): { label: string; listen(event: string, handler: () => void): Promise<UnlistenFn> };
   /** The auth view of the desktop shell (see the desktop's platform.ts). The web has none: an auth request's link is an error. */
   readonly authWebview?: {
-    open(href: string): Promise<string>;
+    open(href: string, owner: string): Promise<string>;
     close(label: string): Promise<void>;
     onClosed(handler: (label: string) => void): Promise<UnlistenFn>;
   };
