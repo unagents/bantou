@@ -51,7 +51,9 @@ window.__TAURI_INTERNALS__ = {
   runCallback(id: number, payload: unknown) {
     callbacks.get(id)?.(payload);
   },
-  convertFileSrc(p: string) {
+  convertFileSrc(p: string, protocol = "asset") {
+    // The MCP Apps sandbox proxy (src/tauri/platform.ts): the seed's URL of another origin, "" = no sandbox here.
+    if (protocol === "mcpappsandbox") return (window as unknown as { __BANTOU_E2E_SEED__?: { mcpApps?: { sandboxUrl?: string } } }).__BANTOU_E2E_SEED__?.mcpApps?.sandboxUrl ?? "";
     return p;
   },
 };

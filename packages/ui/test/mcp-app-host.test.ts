@@ -1,0 +1,504 @@
+// The Host side of an MCP App (docs/design/mcp-apps-host.md chapter 6), driven as a View would over an in-memory transport.
+// The Center's answers are the contract fixture (packages/center/test/fixtures/mcp-apps/contract.json).
+import { describe, test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+
+import { createMcpAppHost, mcpAppHeight, mcpAppLinkHref, mcpAppResourceCsp, MCP_APP_MAX_HEIGHT, MCP_APP_MIN_HEIGHT, type McpAppHostDeps } from "../api/mcp-app-host";
+
+const contract = JSON.parse(readFileSync(join(import.meta.dirname, "..", "..", "center", "test", "fixtures", "mcp-apps", "contract.json"), "utf8"));
+const unwrap = (v: any) => v?.response ?? v;
+const TOOLS = unwrap(contract.tools.ok).tools;
+const OPEN = unwrap(contract.open.ok);
+const SID = "app-0001";
+const tick = (ms = 10) => new Promise((r) => setTimeout(r, ms));
+
+const byName = (name: string) =>
+  name === "increment" ? contract.call.viewIncrement.response : name === "show_counter" ? contract.call.userShowCounter.response : name === "model_only" ? contract.call.viewModelOnly.response : contract.call.unknownTool.response;
+
+interface Over { callTool?: (name: string, origin: string) => Promise<any> | any; viewOk?: boolean; linkOk?: boolean; dropView?: () => void | Promise<void>; linkGate?: Promise<boolean>; authView?: "ok" | "throw"; realCallId?: boolean }
+
+async function setup(over: Over = {}) {
+  const log = { calls: [] as any[], reads: [] as string[], cancels: [] as string[], closes: [] as string[], viewAsks: [] as string[], linkAsks: [] as string[], opened: [] as string[], linkArgs: [] as unknown[][], authOpened: [] as unknown[][], authClosed: [] as unknown[][], heights: [] as number[], statuses: [] as string[], logs: [] as any[], order: [] as string[] };
+  let n = 0;
+  const deps: McpAppHostDeps = {
+    callTool: async (sid, callId, name, args, origin) => {
+      log.calls.push({ sid, callId, name, args, origin });
+      return over.callTool ? over.callTool(name, origin) : byName(name);
+    },
+    readResource: async (_sid, uri) => {
+      log.reads.push(uri);
+      return contract.read.ok.response ?? contract.read.ok;
+    },
+    cancel: async (_sid, callId) => void log.cancels.push(callId),
+    close: async (sid) => {
+      log.closes.push(sid);
+      log.order.push("mcpAppClose");
+    },
+    dropView: () => {
+      log.order.push("dropView");
+      return over.dropView?.();
+    },
+    confirmViewTool: async (name) => {
+      log.viewAsks.push(name);
+      return over.viewOk ?? true;
+    },
+    confirmOpenLink: async (...a) => {
+      log.linkAsks.push(a[0]);
+      log.linkArgs.push(a);
+      return over.linkGate ?? over.linkOk ?? true;
+    },
+    openExternal: async (href) => void log.opened.push(href),
+    // Absent unless asked for: a shell without an auth view (the web).
+    ...(over.authView
+      ? {
+          authView: {
+            open: async (...a: unknown[]) => {
+              log.authOpened.push(a);
+              if (over.authView === "throw") throw new Error("no window");
+            },
+            close: (...a: unknown[]) => void log.authClosed.push(a),
+          },
+        }
+      : {}),
+    onHeight: (px) => void log.heights.push(px),
+    onStatus: (s) => void log.statuses.push(s),
+    onLog: (level, data) => void log.logs.push({ level, data }),
+    // Absent when asked for: the Host then makes the call id itself.
+    ...(over.realCallId ? {} : { newCallId: () => `call-${++n}` }),
+  };
+  const host = createMcpAppHost({ appSessionId: SID, resource: OPEN.resource, tools: TOOLS, platform: "desktop" }, deps);
+  const [hostT, viewT] = InMemoryTransport.createLinkedPair();
+  const waiting = new Map<number, (m: any) => void>();
+  const notes: any[] = [];
+  const requests: any[] = [];
+  viewT.onmessage = (m: any) => {
+    if (m.method === undefined) {
+      waiting.get(m.id)?.(m);
+      waiting.delete(m.id);
+    } else if (m.id !== undefined) {
+      requests.push(m);
+      log.order.push(m.method);
+      void viewT.send({ jsonrpc: "2.0", id: m.id, result: {} });
+    } else notes.push(m);
+  };
+  await viewT.start();
+  await host.connect(hostT);
+  let id = 1;
+  const rqId = (method: string, params: unknown) => {
+    const my = id++;
+    const done = new Promise<any>((res) => waiting.set(my, res));
+    void viewT.send({ jsonrpc: "2.0", id: my, method, params } as any);
+    return { id: my, done };
+  };
+  const rq = (method: string, params: unknown) => rqId(method, params).done;
+  const nt = (method: string, params: unknown) => viewT.send({ jsonrpc: "2.0", method, params } as any);
+  const init = async () => {
+    const r = await rq("ui/initialize", { protocolVersion: "2026-01-26", appInfo: { name: "fixture-counter", version: "0.0.1" }, appCapabilities: {} });
+    await nt("ui/notifications/initialized", {});
+    await tick();
+    return r;
+  };
+  return { host, log, notes, requests, rq, rqId, nt, init };
+}
+
+describe("MCP Apps host: pure helpers", () => {
+  test("height: only a number, within the limits", () => {
+    assert.equal(mcpAppHeight(10), MCP_APP_MIN_HEIGHT);
+    assert.equal(mcpAppHeight(300.2), 301);
+    assert.equal(mcpAppHeight(1e9), MCP_APP_MAX_HEIGHT);
+    for (const v of [NaN, Infinity, -1, "300", null, undefined]) assert.equal(mcpAppHeight(v), null);
+  });
+  test("link: http / https only, no credentials", () => {
+    assert.equal(mcpAppLinkHref("https://example.com/"), "https://example.com/");
+    assert.equal(mcpAppLinkHref("http://example.com/a?b=1"), "http://example.com/a?b=1");
+    for (const v of ["javascript:alert(1)", "file:///etc/passwd", "data:text/html,x", "tauri://localhost/", "https://u:p@example.com/", "not a url", "", 1, null]) assert.equal(mcpAppLinkHref(v), null, String(v));
+  });
+  test("csp of the resource", () => {
+    assert.equal(mcpAppResourceCsp(null), undefined);
+    // The Center answers `resource.meta` as the content of `_meta.ui` (packages/center/test/mcp-apps.test.ts).
+    assert.deepEqual(mcpAppResourceCsp({ csp: { connectDomains: ["https://a.example"] }, prefersBorder: true }), { connectDomains: ["https://a.example"] });
+    assert.equal(mcpAppResourceCsp({ prefersBorder: true }), undefined);
+    // Wrapped once more in `ui` is not the Center's shape: nothing is read from it.
+    assert.equal(mcpAppResourceCsp({ ui: { csp: { connectDomains: ["https://a.example"] } } }), undefined);
+    for (const v of [undefined, "csp", 1, []]) assert.equal(mcpAppResourceCsp(v), undefined);
+  });
+});
+
+describe("MCP Apps host: the bridge", () => {
+  test("opening and initializing call no tool; the host context carries nothing of the connection", async () => {
+    const s = await setup();
+    await s.nt("ui/notifications/sandbox-proxy-ready", {});
+    await tick();
+    const ready = s.notes.filter((m) => m.method === "ui/notifications/sandbox-resource-ready");
+    assert.equal(ready.length, 1);
+    assert.ok(ready[0].params.html.startsWith('<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;') || ready[0].params.html.startsWith('<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src \'none\''));
+    assert.ok(ready[0].params.html.endsWith(OPEN.resource.html));
+    assert.equal(ready[0].params.permissions, undefined);
+    await s.nt("ui/notifications/sandbox-proxy-ready", {});
+    await tick();
+    assert.equal(s.notes.filter((m) => m.method === "ui/notifications/sandbox-resource-ready").length, 1);
+
+    assert.equal(s.host.initialized, false);
+    const r = await s.init();
+    assert.equal(s.host.initialized, true);
+    const res = r.result;
+    assert.ok(res, JSON.stringify(r));
+    assert.equal(res.hostCapabilities.message, undefined);
+    assert.equal(res.hostCapabilities.updateModelContext, undefined);
+    assert.equal(res.hostCapabilities.downloadFile, undefined);
+    assert.ok(res.hostCapabilities.openLinks);
+    assert.deepEqual(Object.keys(res.hostContext).sort(), ["availableDisplayModes", "displayMode", "platform"]);
+    assert.deepEqual(res.hostContext.availableDisplayModes, ["inline"]);
+    assert.ok(!JSON.stringify(res).includes(SID));
+    assert.equal(s.log.calls.length, 0);
+    assert.equal(s.log.reads.length, 0);
+  });
+
+  test("a tools/call of the View: consent once per tool, then origin VIEW", async () => {
+    const s = await setup();
+    await s.init();
+    const a = await s.rq("tools/call", { name: "increment", arguments: { by: 1 } });
+    assert.deepEqual(a.result.structuredContent, { count: 1 });
+    const b = await s.rq("tools/call", { name: "increment", arguments: { by: 1 } });
+    assert.ok(b.result);
+    assert.deepEqual(s.log.viewAsks, ["increment"]);
+    assert.deepEqual(s.log.calls.map((c) => [c.sid, c.name, c.origin, c.args]), [[SID, "increment", "VIEW", { by: 1 }], [SID, "increment", "VIEW", { by: 1 }]]);
+    assert.notEqual(s.log.calls[0].callId, s.log.calls[1].callId);
+  });
+
+  test("consent refused: no call, and it is asked again the next time", async () => {
+    const s = await setup({ viewOk: false });
+    await s.init();
+    const a = await s.rq("tools/call", { name: "increment", arguments: { by: 1 } });
+    assert.ok(a.error);
+    await s.rq("tools/call", { name: "increment", arguments: { by: 1 } });
+    assert.deepEqual(s.log.viewAsks, ["increment", "increment"]);
+    assert.equal(s.log.calls.length, 0);
+  });
+
+  test("a tool the View may not call is refused before the consent", async () => {
+    const s = await setup();
+    await s.init();
+    for (const name of ["model_only", "denied_ui"]) assert.ok((await s.rq("tools/call", { name, arguments: {} })).error, name);
+    assert.equal(s.log.viewAsks.length, 0);
+    assert.equal(s.log.calls.length, 0);
+  });
+
+  test("the Center's refusal reaches the View as an error without the Center's detail", async () => {
+    const s = await setup({ callTool: () => contract.call.closed.response });
+    await s.init();
+    const a = await s.rq("tools/call", { name: "increment", arguments: { by: 1 } });
+    assert.ok(a.error);
+    assert.deepEqual(s.log.statuses, ["CLOSED"]);
+    const u = await s.rq("tools/call", { name: "no_such_tool", arguments: {} });
+    assert.ok(u.error);
+  });
+
+  test("a tool error (isError) is a result, not a protocol error", async () => {
+    const s = await setup({ callTool: () => contract.call.toolError.response });
+    await s.init();
+    const a = await s.rq("tools/call", { name: "increment", arguments: { by: "x" } });
+    assert.equal(a.result.isError, true);
+  });
+
+  test("the View cancels its call: the Center is told", async () => {
+    let release: (v: any) => void = () => {};
+    const s = await setup({ callTool: () => new Promise((r) => (release = r)) });
+    await s.init();
+    const c = s.rqId("tools/call", { name: "increment", arguments: { by: 1 } });
+    await tick();
+    assert.equal(s.log.calls.length, 1);
+    await s.nt("notifications/cancelled", { requestId: c.id, reason: "user" });
+    await tick();
+    assert.deepEqual(s.log.cancels, [s.log.calls[0].callId]);
+    release(contract.call.cancelled.response);
+    await tick();
+  });
+
+  test("resources/read goes to the Center", async () => {
+    const s = await setup();
+    await s.init();
+    const r = await s.rq("resources/read", { uri: "ui://fixture-apps/counter.html" });
+    assert.ok(r.result, JSON.stringify(r));
+    assert.deepEqual(s.log.reads, ["ui://fixture-apps/counter.html"]);
+  });
+
+  test("ui/open-link: http(s) only, asked every time", async () => {
+    const s = await setup();
+    await s.init();
+    assert.ok(!(await s.rq("ui/open-link", { url: "https://example.com/" })).result.isError);
+    assert.ok(!(await s.rq("ui/open-link", { url: "https://example.com/" })).result.isError);
+    assert.deepEqual(s.log.linkAsks, ["https://example.com/", "https://example.com/"]);
+    assert.deepEqual(s.log.opened, ["https://example.com/", "https://example.com/"]);
+    for (const url of ["javascript:alert(1)", "file:///etc/passwd", "tauri://localhost/"]) {
+      const r = await s.rq("ui/open-link", { url });
+      assert.ok(r.error || r.result.isError, url);
+    }
+    assert.equal(s.log.linkAsks.length, 2);
+    assert.equal(s.log.opened.length, 2);
+
+    const d = await setup({ linkOk: false });
+    await d.init();
+    assert.equal((await d.rq("ui/open-link", { url: "https://example.com/" })).result.isError, true);
+    assert.equal(d.log.opened.length, 0);
+  });
+
+  test("what the settings screen does not have is an error; the display mode stays inline; the height is limited", async () => {
+    const s = await setup();
+    await s.init();
+    assert.ok((await s.rq("ui/message", { role: "user", content: [{ type: "text", text: "x" }] })).error);
+    assert.ok((await s.rq("ui/update-model-context", { content: [{ type: "text", text: "x" }] })).error);
+    assert.ok((await s.rq("ui/download-file", { contents: [] })).error);
+    assert.ok((await s.rq("sampling/createMessage", { messages: [], maxTokens: 1 })).error);
+    assert.ok((await s.rq("no/such-method", {})).error);
+    assert.deepEqual((await s.rq("ui/request-display-mode", { mode: "fullscreen" })).result, { mode: "inline" });
+    await s.nt("ui/notifications/size-changed", { width: 5000, height: 99999 });
+    await s.nt("ui/notifications/size-changed", { width: 10, height: 240 });
+    await s.nt("notifications/message", { level: "info", data: "hello" });
+    await tick();
+    assert.deepEqual(s.log.heights, [MCP_APP_MAX_HEIGHT, 240]);
+    assert.deepEqual(s.log.logs, [{ level: "info", data: "hello" }]);
+    assert.equal(s.log.calls.length, 0);
+  });
+
+  test("the user's run: tool-input, the Center (origin USER), tool-result", async () => {
+    const s = await setup();
+    await assert.rejects(s.host.runTool("show_counter", { label: "a" }));
+    assert.equal(s.log.calls.length, 0);
+    await s.init();
+    const r = await s.host.runTool("show_counter", { label: "a" });
+    await tick();
+    assert.equal(r.status, "OK");
+    assert.deepEqual(s.log.calls.map((c) => [c.name, c.origin, c.args]), [["show_counter", "USER", { label: "a" }]]);
+    assert.equal(s.log.viewAsks.length, 0);
+    const m = s.notes.map((x) => x.method).filter((x) => x.startsWith("ui/notifications/tool-"));
+    assert.deepEqual(m, ["ui/notifications/tool-input", "ui/notifications/tool-result"]);
+    assert.deepEqual(s.notes.find((x) => x.method === "ui/notifications/tool-input").params.arguments, { label: "a" });
+    assert.deepEqual(s.notes.find((x) => x.method === "ui/notifications/tool-result").params.structuredContent, { count: 0 });
+  });
+
+  test("the user's run, cancelled: mcpAppCancel with its callId, then tool-cancelled", async () => {
+    let release: (v: any) => void = () => {};
+    const s = await setup({ callTool: () => new Promise((r) => (release = r)) });
+    await s.init();
+    const p = s.host.runTool("show_counter", {});
+    await tick();
+    await assert.rejects(s.host.runTool("show_counter", {}));
+    await s.host.cancelRun();
+    assert.deepEqual(s.log.cancels, [s.log.calls[0].callId]);
+    release(contract.call.cancelled.response);
+    assert.equal((await p).status, "CANCELLED");
+    await tick();
+    const m = s.notes.map((x) => x.method).filter((x) => x.startsWith("ui/notifications/tool-"));
+    assert.deepEqual(m, ["ui/notifications/tool-input", "ui/notifications/tool-cancelled"]);
+    assert.deepEqual(s.log.statuses, ["CANCELLED"]);
+  });
+
+  test("close: ui/resource-teardown, then the view is dropped, then mcpAppClose, once", async () => {
+    const s = await setup();
+    await s.init();
+    await s.host.close();
+    await s.host.close();
+    assert.deepEqual(s.requests.map((m) => m.method), ["ui/resource-teardown"]);
+    assert.deepEqual(s.log.order, ["ui/resource-teardown", "dropView", "mcpAppClose"]);
+    assert.deepEqual(s.log.closes, [SID]);
+    assert.equal(s.host.closed, true);
+    await assert.rejects(s.host.runTool("show_counter", {}));
+    assert.equal(s.log.calls.length, 0);
+  });
+
+  test("close: mcpAppClose is still called when dropping the view fails", async () => {
+    const s = await setup({
+      dropView: async () => {
+        throw new Error("drop failed");
+      },
+    });
+    await s.init();
+    await s.host.close();
+    assert.deepEqual(s.log.order, ["ui/resource-teardown", "dropView", "mcpAppClose"]);
+    assert.deepEqual(s.log.closes, [SID]);
+    assert.equal(s.host.closed, true);
+  });
+});
+
+// #183: the auth view has methods of its own (`auth-webview/open`, `auth-webview/close`). `ui/open-link` always goes to the
+// default browser, and the auth methods never do.
+describe("MCP Apps host: the auth view (auth-webview/open, auth-webview/close)", () => {
+  const URL_OK = "https://auth.example.com/authorize?state=abc";
+  type S = Awaited<ReturnType<typeof setup>>;
+  const open = (s: S, id: unknown, url: unknown) => s.rq("auth-webview/open", { id, url });
+  const close = (s: S, id: unknown) => s.rq("auth-webview/close", { id });
+
+  test("the capability tells whether the shell has an auth view", async () => {
+    const a = await setup({ authView: "ok" });
+    assert.deepEqual((await a.init()).result.hostCapabilities.experimental, { "auth-webview": { available: true } });
+    const b = await setup();
+    assert.deepEqual((await b.init()).result.hostCapabilities.experimental, { "auth-webview": { available: false } });
+  });
+
+  test("with an auth view: asked with the target auth, opened in the auth view only", async () => {
+    const s = await setup({ authView: "ok" });
+    await s.init();
+    assert.deepEqual((await open(s, "a1", URL_OK)).result, {});
+    assert.deepEqual((await open(s, "a2", URL_OK)).result, {});
+    assert.deepEqual(s.log.linkArgs, [[URL_OK, "auth"], [URL_OK, "auth"]]);
+    assert.deepEqual(s.log.authOpened, [["a1", URL_OK], ["a2", URL_OK]]);
+    assert.equal(s.log.opened.length, 0);
+  });
+
+  test("without an auth view: an error before any consent, and the default browser is not used", async () => {
+    const s = await setup();
+    await s.init();
+    const m = await open(s, "a1", URL_OK);
+    assert.ok(m.error !== undefined);
+    assert.ok(!JSON.stringify(m).includes("auth.example.com"));
+    assert.equal(s.log.linkArgs.length, 0);
+    assert.equal(s.log.opened.length, 0);
+    assert.equal(s.log.authOpened.length, 0);
+  });
+
+  test("consent refused: an error, nothing is opened anywhere", async () => {
+    const s = await setup({ authView: "ok", linkOk: false });
+    await s.init();
+    assert.ok((await open(s, "a1", URL_OK)).error !== undefined);
+    assert.deepEqual(s.log.linkArgs, [[URL_OK, "auth"]]);
+    assert.equal(s.log.authOpened.length, 0);
+    assert.equal(s.log.opened.length, 0);
+  });
+
+  test("the auth view fails: an error, with no fallback to the default browser", async () => {
+    const s = await setup({ authView: "throw" });
+    await s.init();
+    const m = await open(s, "a1", URL_OK);
+    assert.ok(m.error !== undefined);
+    assert.ok(!JSON.stringify(m).includes("no window"));
+    assert.deepEqual(s.log.authOpened, [["a1", URL_OK]]);
+    assert.equal(s.log.opened.length, 0);
+  });
+
+  test("ui/open-link keeps the default browser even where an auth view exists", async () => {
+    const s = await setup({ authView: "ok" });
+    await s.init();
+    assert.ok(!(await s.rq("ui/open-link", { url: URL_OK })).result.isError);
+    assert.deepEqual(s.log.linkArgs, [[URL_OK, "browser"]]);
+    assert.deepEqual(s.log.opened, [URL_OK]);
+    assert.equal(s.log.authOpened.length, 0);
+  });
+
+  test("a URL or an id that is refused: an error, no consent, nothing opened", async () => {
+    const s = await setup({ authView: "ok" });
+    await s.init();
+    const long = "https://example.com/" + "a".repeat(2029);
+    assert.equal(long.length, 2049);
+    for (const url of ["javascript:alert(1)", "file:///etc/passwd", "https://user:pass@example.com/", "mcpappsandbox://localhost/", long, "", 1, null]) {
+      assert.ok((await open(s, "a1", url)).error !== undefined, String(url).slice(0, 40));
+    }
+    for (const id of ["", "x".repeat(300), 1, null]) {
+      assert.ok((await open(s, id, URL_OK)).error !== undefined, String(id).slice(0, 40));
+      assert.ok((await close(s, id)).error !== undefined, String(id).slice(0, 40));
+    }
+    assert.equal(s.log.linkArgs.length, 0);
+    assert.equal(s.log.authOpened.length, 0);
+    assert.equal(s.log.authClosed.length, 0);
+    assert.equal(s.log.opened.length, 0);
+  });
+
+  test("close: only the id of the latest open closes; an old, unknown or repeated id is answered and nothing is done", async () => {
+    const s = await setup({ authView: "ok" });
+    await s.init();
+    assert.deepEqual((await close(s, "never-opened")).result, {});
+    await open(s, "a1", URL_OK);
+    await open(s, "a2", URL_OK);
+    assert.deepEqual((await close(s, "a1")).result, {});
+    assert.equal(s.log.authClosed.length, 0);
+    assert.deepEqual((await close(s, "a2")).result, {});
+    assert.deepEqual(s.log.authClosed, [["a2"]]);
+    assert.deepEqual((await close(s, "a2")).result, {});
+    assert.deepEqual(s.log.authClosed, [["a2"]]);
+  });
+
+  test("a close while the consent is open: the open is an error and no window is made", async () => {
+    let answer!: (ok: boolean) => void;
+    const s = await setup({ authView: "ok", linkGate: new Promise<boolean>((r) => (answer = r)) });
+    await s.init();
+    const opening = open(s, "a1", URL_OK);
+    await tick();
+    assert.deepEqual(s.log.linkArgs, [[URL_OK, "auth"]]);
+    assert.deepEqual((await close(s, "a1")).result, {});
+    answer(true);
+    assert.ok((await opening).error !== undefined);
+    assert.equal(s.log.authOpened.length, 0);
+    assert.equal(s.log.opened.length, 0);
+  });
+
+  test("only the id, the URL and the target leave the Host; the answer carries nothing", async () => {
+    const s = await setup({ authView: "ok" });
+    await s.init();
+    assert.deepEqual((await open(s, "a1", URL_OK)).result, {});
+    assert.deepEqual((await close(s, "a1")).result, {});
+    const out = JSON.stringify([s.log.linkArgs, s.log.authOpened, s.log.authClosed]);
+    assert.equal(out, JSON.stringify([[[URL_OK, "auth"]], [["a1", URL_OK]], [["a1"]]]));
+    assert.ok(!out.includes(SID));
+    // No tool, read or close of the App was caused by the auth view.
+    assert.equal(s.log.calls.length, 0);
+    assert.equal(s.log.reads.length, 0);
+    assert.equal(s.log.closes.length, 0);
+  });
+});
+
+/** Runs fn with `globalThis.crypto` replaced, and puts the real one back. */
+async function withCrypto(value: object, fn: () => Promise<void>): Promise<void> {
+  const real = Object.getOwnPropertyDescriptor(globalThis, "crypto");
+  Object.defineProperty(globalThis, "crypto", { value, configurable: true, writable: true });
+  try {
+    await fn();
+  } finally {
+    if (real) Object.defineProperty(globalThis, "crypto", real);
+    else delete (globalThis as { crypto?: unknown }).crypto;
+  }
+}
+
+const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+// #183: a Web shell over plain HTTP is not a secure context, and crypto.randomUUID is missing there.
+describe("MCP Apps host: the call id", () => {
+  test("without crypto.randomUUID a tools/call of the View still runs, each call with a v4 UUID of its own", async () => {
+    const real = globalThis.crypto;
+    await withCrypto({ getRandomValues: (a: Uint8Array) => real.getRandomValues(a) }, async () => {
+      const s = await setup({ realCallId: true });
+      await s.init();
+      const a = await s.rq("tools/call", { name: "increment", arguments: { by: 1 } });
+      assert.deepEqual(a.result?.structuredContent, { count: 1 }, JSON.stringify(a));
+      const b = await s.rq("tools/call", { name: "increment", arguments: { by: 1 } });
+      assert.ok(b.result, JSON.stringify(b));
+      assert.deepEqual(s.log.calls.map((c) => [c.sid, c.name, c.origin]), [[SID, "increment", "VIEW"], [SID, "increment", "VIEW"]]);
+      const ids = s.log.calls.map((c) => c.callId as string);
+      for (const id of ids) assert.match(id, UUID_V4);
+      assert.notEqual(ids[0], ids[1]);
+    });
+  });
+
+  test("with crypto.randomUUID the call id is the one it gives", async () => {
+    const real = globalThis.crypto;
+    const given: string[] = [];
+    const randomUUID = () => {
+      const v = real.randomUUID();
+      given.push(v);
+      return v;
+    };
+    await withCrypto({ randomUUID, getRandomValues: (a: Uint8Array) => real.getRandomValues(a) }, async () => {
+      const s = await setup({ realCallId: true });
+      await s.init();
+      const a = await s.rq("tools/call", { name: "increment", arguments: { by: 1 } });
+      assert.deepEqual(a.result?.structuredContent, { count: 1 }, JSON.stringify(a));
+      const ids = s.log.calls.map((c) => c.callId as string);
+      assert.equal(ids.length, 1);
+      assert.deepEqual(ids, given);
+      assert.match(ids[0]!, UUID_V4);
+    });
+  });
+});

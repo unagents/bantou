@@ -1,4 +1,5 @@
 mod attachment;
+mod auth_webview;
 mod center;
 mod center_graphql;
 mod center_key;
@@ -6,6 +7,7 @@ mod center_mcp;
 mod center_snippet;
 mod error;
 mod launch;
+mod mcp_app_sandbox;
 mod menu;
 mod os_events;
 mod terminal;
@@ -64,6 +66,8 @@ pub fn run() {
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        // The MCP Apps sandbox proxy: an origin of its own, with no capability (see mcp_app_sandbox.rs).
+        .register_uri_scheme_protocol(mcp_app_sandbox::SCHEME, |_ctx, request| mcp_app_sandbox::respond(&request))
         .manage(os_events::OsEvents::default())
         .manage(center::Center::default())
         .manage(center_graphql::GraphqlFetches::default())
@@ -84,6 +88,8 @@ pub fn run() {
             attachment::session_attach_pick,
             launch::relaunch_app,
             launch::launch_lan_blocked,
+            auth_webview::auth_webview_open,
+            auth_webview::auth_webview_close,
         ])
         .on_page_load(|webview, payload| {
             // A page that loads again (reload) numbers its GraphQL requests from 1 again: the old ones cannot be cancelled any more.
@@ -98,6 +104,7 @@ pub fn run() {
                 window.state::<center_graphql::GraphqlFetches>().abort_window(window.label());
                 #[cfg(target_os = "macos")]
                 workspace::deregister_traffic_light_window(window);
+                auth_webview::on_window_destroyed(window);
             }
         })
         .setup(|app| {
