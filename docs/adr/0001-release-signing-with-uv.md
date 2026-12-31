@@ -27,6 +27,7 @@
 | 依存 | cryptography 51.0.1、cffi 2.1.1、pycparser 3.12、typing-extensions 4.16.0 | なし |
 | 中身 | Python だけ。wheel と sdist の Python は同じ | apple-codesign 0.29.0 の native library。上流は commit `2312b1e5` |
 
+- 検証に使う `asn1crypto` 1.5.1 は、https://github.com/wbond/asn1crypto の MIT の library。Python だけで、依存は無い。wheel の中身は sdist と tag `1.5.1` の source に一致する。PyPI の attestation は無い（2022 年の公開）。秘密鍵は渡さない。
 - 203 の現行の手順は、同じ apple-codesign 0.29.0 の rcodesign を使う。
 - sdist に入っている apple-codesign の source は、上流の commit `2312b1e5` と `.gitignore` 以外で差が無い。
 - 203 で使うのは manylinux_2_28 x86_64 の wheel。
@@ -46,8 +47,18 @@
 - **証明されない事**: この file がその source から build された事。SLSA の build provenance は PyPI の attestation に無く、GitHub の attestation の API も 404 だった。
 - 状況の証拠: その commit の `wheels.yml` は、同じ run の中で source から wheel を build して公開する。run の build と公開の job は成功している。
 - source の照合: その commit の submodule は上流の `2312b1e5`。sdist の中身は、その commit と上流の tree に対して、package の metadata と `.gitignore` などの設定以外で差が無い。
-- 弱い所: tag の commit には検証できる署名が無い。workflow は外部の action を commit でなく tag や branch で指している。
+- 弱い所: tag にも、それが指す commit にも、検証できる署名が無い。workflow は外部の action を commit でなく tag や branch で指している。
 - `py-minisign` の wheel の attestation も通った（`x13a/py-minisign`、`publish.yml`、`refs/tags/v0.21.1`、`d1c09a41da54726d598caf52c6151bd310bfc6bf`）。中身は Python だけで、source と照合できる。
+
+## rcodesign の検証との差
+
+| 項目 | rcodesign verify（上流 `2312b1e5` の `verify.rs`） | この script |
+|---|---|---|
+| 全 page の hash と CodeDirectory | 見る | rcodesign と同じ library で見る |
+| CMS の署名 | 署名者ごとに見る。署名者が 0 人でも問題にしない | 署名者がちょうど 1 人で、署名と中身の digest が合う事 |
+| 署名者の証明書 | 見ない（証明書の chain は TODO） | 渡した証明書と SHA-256 で一致する事 |
+| timestamp | 見ない | 1 つ在り、この署名の物で、用途が TSA だけの証明書から Apple Root CA まで繋がる事 |
+| dmg | 対象外 | CMS と timestamp は app と同じ。中身は入力と 1 byte ずつ比べる |
 
 ## 正式な鍵を読ませる前に決める事
 
@@ -69,10 +80,11 @@ B の手順の案（**未実施**）: sdist（`f6fdcb4a06a4caa89eecc3e296273bb84
 ## 互換の確認（合成鍵）
 
 - minisign: 鍵 2 種（空の password と空でない password）、対象 2 種、鍵の渡し方 2 種、署名の道具 2 種（Tauri CLI 2.11.4 と `sign-updater.py`）の 16 通りを、`minisign-verify` 0.2.5（tauri-plugin-updater 2.10.1 と同じ呼び方）と Center の Node verifier で検証し、すべて通った。
-- Mac の app: 公開済み v0.1.131 の `bantou.app` を合成証明書で署名し直した。identifier、flags、entitlements、digest、runtime version、封の数、designated requirement の形は公開物と同じ。違いは証明書、署名の size、署名時刻だけ。macOS の `codesign --verify --deep --strict` に通った。
+- Mac の app: 公開済み v0.1.131 の `bantou.app` と `bantou-center.app` を合成証明書で署名し直した。identifier、flags、entitlements、digest、runtime version、封の数、designated requirement の形は公開物と同じ。違いは証明書、署名の size、署名時刻だけ。macOS の `codesign --verify --deep --strict` に通った。
 - Mac の dmg: 公開済み v0.1.131 の dmg の複製に署名し、`codesign --verify --strict` に通った。v0.1.131 の dmg 自体は未署名。
+- 取り直す script と 2027-01-01 の出力は `docs/history/20270101-0500-uv-signing/`。
 - 否定: 改竄、違う鍵、違う password、壊れた鍵、用途の違う証明書、名前が同じ別の証明書、ad-hoc、届かない TSA、lock の hash の改竄を拒む。
-- timestamp: 無い物、別の署名の物、署名者が空の物、署名を壊した物、信頼しない root の物を拒む。
+- timestamp: 無い物、別の署名の物、署名者が空の物、署名を壊した物、用途の違う証明書の物、信頼しない root の物を拒む。
 - 公開済み v0.1.131 の `bantou.app` は、証明書の照合と Apple の timestamp の検証を含む新しい検証に通った。
 
 ## 残る危険

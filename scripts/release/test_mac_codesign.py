@@ -31,7 +31,9 @@ sys.dont_write_bytecode = True
 import apple_platform as ap  # noqa: E402
 import cms_verify as cv  # noqa: E402
 import mac_codesign as mc  # noqa: E402
-from asn1crypto import cms  # noqa: E402
+from asn1crypto import cms, x509  # noqa: E402
+from cryptography.hazmat.primitives import hashes, serialization  # noqa: E402
+from cryptography.hazmat.primitives.asymmetric import padding  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 
@@ -120,6 +122,7 @@ class MacCodesign(unittest.TestCase):
         cls.twin = make_identity(cls.keys, "twin", cn="synthetic")
         cls.ca = make_identity(cls.keys, "ca", "ca")
         cls.tsa = make_identity(cls.keys, "tsa", "timeStamping", issuer=cls.ca)
+        cls.stray_tsa = make_identity(cls.keys, "stray-tsa", "timeStamping")
         cls.bad_tsa = make_identity(cls.keys, "bad-tsa", "timeStamping,codeSigning", issuer=cls.ca)
 
     def setUp(self) -> None:
@@ -238,9 +241,6 @@ class MacCodesign(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             r = self.run_script("app", self.app, self.out, tsa=tsa)
             self.assertEqual(r.returncode, 0, r.stderr)
-        with synthetic_tsa(self.dir, self.bad_tsa, self.ca[0]) as bad:
-            r = self.run_script("app", self.app, self.out.parent / "bad.app", tsa=bad)
-            self.assertEqual(r.returncode, 1)
 
         # 署名済みの 2 つの Mach-O から CMS を取り出し、token だけを差し替える
         def blobs(name: str) -> dict[int, bytes]:
@@ -280,6 +280,25 @@ class MacCodesign(unittest.TestCase):
         for edit, message in ((empty_signers, "署名者が 1 人でない"), (flip_signature, "証明書で検証できない")):
             with self.assertRaisesRegex(cv.CmsError, message):
                 cv.verify_timestamp(edited(edit), signature, tsa)
+
+        def signed_by(identity: tuple[Path, Path]):
+            """同じ TSTInfo に、別の証明書で正しく署名し直す。"""
+            def edit(data) -> None:
+                certificate = x509.Certificate.load(ssl.PEM_cert_to_DER_cert(identity[0].read_text()))
+                key = serialization.load_pem_private_key(identity[1].read_bytes(), None)
+                signer = data["signer_infos"][0]
+                issuer = {"issuer": certificate.issuer, "serial_number": certificate.serial_number}
+                signer["sid"] = cms.SignerIdentifier({"issuer_and_serial_number": issuer})
+                signer["signature"] = key.sign(signer["signed_attrs"].untag().dump(), padding.PKCS1v15(), hashes.SHA256())
+                ca = x509.Certificate.load(ssl.PEM_cert_to_DER_cert(self.ca[0].read_text()))
+                data["certificates"] = cms.CertificateSet([cms.CertificateChoices("certificate", c) for c in (certificate, ca)])
+            return edit
+
+        cv.verify_timestamp(edited(signed_by(self.tsa)), signature, tsa)
+        with self.assertRaisesRegex(cv.CmsError, "用途が違う"):
+            cv.verify_timestamp(edited(signed_by(self.bad_tsa)), signature, tsa)
+        with self.assertRaisesRegex(cv.CmsError, "root に繋がらない"):
+            cv.verify_timestamp(edited(signed_by(self.stray_tsa)), signature, tsa)
         with self.assertRaisesRegex(cv.CmsError, "中身と合わない"):
             cv.verify_code_cms(original, nested[cv.CODE_DIRECTORY], identity.der, tsa)
 
