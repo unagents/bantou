@@ -15,7 +15,7 @@ systemd（system unit bantou-center-npx、User=bantou）
 ```
 
 - 監督は systemd が直接行う。supervisord は挟まない。
-- 起動ラッパーは network へ取りに行かない。host の CPU に合う arch 別 package の binary を探し、sha256 を package の metadata と照合してから、引数・環境・stdio をそのまま渡して起こす。対応は linux/x64 と linux/arm64 だけで、他は 1 行を stderr に出して終了 78。
+- 起動ラッパーは network へ取りに行かない。host の CPU に合う arch 別 package の binary を探し、sha256 を package の metadata と照合してから、引数・環境・stdio をそのまま渡して起こす（例外: npx が足す `npm_config_call` と `npm_config_package` は除く。#287）。対応は linux/x64 と linux/arm64 だけで、他は 1 行を stderr に出して終了 78。
 - 版が `latest` の unit は、起こし直す度にその時点の npm の `latest` を 1 度だけ確定し、その版だけを起こす。固定版（`x.y.z`）の unit は、起こし直しても版は変わらない。
 - state・config・workspace は HOME の下に在り、package（npx の cache、`<HOME>/.npm/_npx`）の外。版が替わっても消えない。
 
