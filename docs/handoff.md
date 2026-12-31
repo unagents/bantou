@@ -1435,3 +1435,22 @@ Resume notes for the session developing bantou (compact / session switch).
   1. `gh pr list --repo unagents/bantou --head fix/269-host-theme` で PR の番号と状態を読む。無ければ `gh pr create --draft --base release/0.1.130` で作る（本文の先頭は `Closes #269`）。
   2. `packages/desktop` で `bun run typecheck` を流し、`McpAppPanel.vue` の変更を確認する。
   3. #226 候補の受領後、実画面で View を開き、`ui/initialize` の応答の hostContext に `theme` と `styles.variables` が入る事を確認する。
+
+### 追記 51（2026-12-31 UTC、#269）: draft PR #271 を作成した（最新の状態。#269 の追記 50 の「draft PR はこの追記の commit の後に作る」と、再開の手順 1 を置き換える。追記 50 の未実施の項目は変わらない）
+
+- branch `fix/269-host-theme`、worktree `wt-269-host-theme`。この追記の前の HEAD は `7a066f12`（追記 50 の commit。push 済みで、remote の枝の head と一致を `git ls-remote` で確認）。
+- 実施内容: `git push origin fix/269-host-theme`（`b28d89bc..7a066f12`）。`gh pr create --draft --base release/0.1.130 --head fix/269-host-theme` で PR #271 を作った（本文の先頭は `Closes #269`）。
+- 確認できた事実（作成直後の読み戻し、16:50Z）: PR #271 は OPEN・draft・base `release/0.1.130`・head `7a066f12`。Issue #269 は OPEN で、`closedByPullRequestsReferences` は空（PR と Issue の閉じる紐付けは出ていない）。枝 `fix/269-host-theme` は `gh issue develop` で Issue #269 の Development に連結済み（追記 50）。
+- 変更 file: `docs/handoff.md`（この追記）。code の変更は無い。
+- 検証: 上の読み戻しだけ。試験はこの回は流し直していない（追記 50 の commit の直前に `bun test test/mcp-app-*.test.ts` が 158 pass、0 fail）。
+- 未実施・未検証:
+  - 追記 50 の未実施の項目すべて（`McpAppPanel.vue` の変更の型検査と試験、`nuxt typecheck`、E2E、実画面、build、`mcp-app-*` 以外の単体試験）。
+  - PR #271 と Issue #269 の閉じる紐付け（GraphQL の `addCloseIssueReferences`）は行っていない。指示が無いので、要否を Board / Sam へ尋ねる。
+  - PR #271 の CI の結果は見ていない。review・merge は行っていない。
+  - Board への完了の報告はこの追記の commit の後に送る。成否は agent-messenger の記録が正。
+- 残作業・阻害要因: 紐付けの要否の回答待ち。実画面結合は #226 候補の受領後に別途。阻害要因は無い。
+- 元へ戻す手順（未実演）: PR は `gh pr close 271 --repo unagents/bantou`。枝は追記 50 の手順。
+- 再開の手順:
+  1. `gh pr view 271 --repo unagents/bantou --json state,isDraft,statusCheckRollup` で PR の状態と CI を読む。
+  2. 紐付けの指示が在れば、追記 49（#186）と同じ形で `addCloseIssueReferences`（input は `issueId` と `pullRequestIds`）を実行して読み戻す。
+  3. 追記 50 の再開の手順 2・3。
