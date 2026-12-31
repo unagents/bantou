@@ -20,7 +20,7 @@ const tick = (ms = 10) => new Promise((r) => setTimeout(r, ms));
 const byName = (name: string) =>
   name === "increment" ? contract.call.viewIncrement.response : name === "show_counter" ? contract.call.userShowCounter.response : name === "model_only" ? contract.call.viewModelOnly.response : contract.call.unknownTool.response;
 
-interface Over { callTool?: (name: string, origin: string) => Promise<any> | any; viewOk?: boolean; viewGate?: Promise<boolean>; linkOk?: boolean; dropView?: () => void | Promise<void>; linkGate?: Promise<boolean>; authView?: "ok" | "throw"; realCallId?: boolean; theme?: McpAppHostTheme; beforeConnect?: (host: McpAppHost) => void }
+interface Over { callTool?: (name: string, origin: string) => Promise<any> | any; viewOk?: boolean; viewGate?: Promise<boolean>; linkOk?: boolean; dropView?: () => void | Promise<void>; linkGate?: Promise<boolean>; authView?: "ok" | "throw"; realCallId?: boolean; theme?: McpAppHostTheme; tools?: any[]; settingsEntry?: string; beforeConnect?: (host: McpAppHost) => void }
 
 async function setup(over: Over = {}) {
   const log = { calls: [] as any[], reads: [] as string[], cancels: [] as string[], closes: [] as string[], viewAsks: [] as string[], linkAsks: [] as string[], opened: [] as string[], linkArgs: [] as unknown[][], authOpened: [] as unknown[][], authClosed: [] as unknown[][], heights: [] as number[], statuses: [] as string[], logs: [] as any[], order: [] as string[] };
@@ -76,7 +76,7 @@ async function setup(over: Over = {}) {
     // Absent when asked for: the Host then makes the call id itself.
     ...(over.realCallId ? {} : { newCallId: () => `call-${++n}` }),
   };
-  const host = createMcpAppHost({ appSessionId: SID, resource: OPEN.resource, tools: TOOLS, platform: "desktop", ...(over.theme ? { theme: over.theme } : {}) }, deps);
+  const host = createMcpAppHost({ appSessionId: SID, resource: OPEN.resource, tools: over.tools ?? TOOLS, settingsEntry: over.settingsEntry, platform: "desktop", ...(over.theme ? { theme: over.theme } : {}) }, deps);
   const [hostT, viewT] = InMemoryTransport.createLinkedPair();
   const waiting = new Map<number, (m: any) => void>();
   const notes: any[] = [];
@@ -175,6 +175,133 @@ describe("MCP Apps host: the bridge", () => {
     assert.deepEqual(s.log.viewAsks, ["increment"]);
     assert.deepEqual(s.log.calls.map((c) => [c.sid, c.name, c.origin, c.args]), [[SID, "increment", "VIEW", { by: 1 }], [SID, "increment", "VIEW", { by: 1 }]]);
     assert.notEqual(s.log.calls[0].callId, s.log.calls[1].callId);
+  });
+
+  // #274: the entry point and the start have the shape superbash declares; the names are made up.
+  const uiTool = (name: string, uiResourceUri: string | null, visibility: string[], allowed = true) => ({ name, title: null, description: null, inputSchema: { type: "object" }, uiResourceUri, visibility, allowed, globalEntrypoint: name === "entry" });
+  const SETTINGS_TOOLS = [
+    uiTool("entry", "ui://s/settings", ["model", "app"]),
+    uiTool("step", "ui://s/settings?part=1", ["app"]),
+    uiTool("both", "ui://s/settings", ["model", "app"]),
+    uiTool("other_screen", "ui://s/other", ["app"]),
+    uiTool("no_ui", null, ["app"]),
+    uiTool("not_ui", "https://s/settings", ["app"]),
+    uiTool("model_step", "ui://s/settings", ["model"]),
+    uiTool("denied_step", "ui://s/settings", ["app"], false),
+  ];
+  const okCall = () => ({ status: "OK", result: { content: [] } });
+
+  test("#274: a settings App runs the app-only steps of its own screen and the entry point again without the consent, as origin VIEW", async () => {
+    const s = await setup({ tools: SETTINGS_TOOLS, settingsEntry: "entry", callTool: okCall, viewOk: false });
+    await s.init();
+    for (const name of ["step", "entry"]) assert.ok((await s.rq("tools/call", { name, arguments: {} })).result, name);
+    assert.deepEqual(s.log.viewAsks, []);
+    assert.deepEqual(s.log.calls.map((c) => [c.sid, c.name, c.origin]), [[SID, "step", "VIEW"], [SID, "entry", "VIEW"]]);
+  });
+
+  test("#274: everything else in a settings App is asked for or refused as before, also after the View read that screen", async () => {
+    const s = await setup({ tools: SETTINGS_TOOLS, settingsEntry: "entry", callTool: okCall, viewOk: false });
+    await s.init();
+    assert.ok((await s.rq("resources/read", { uri: "ui://s/other" })).result);
+    for (const name of ["both", "other_screen", "no_ui", "not_ui", "unknown"]) assert.ok((await s.rq("tools/call", { name, arguments: {} })).error, name);
+    assert.ok((await s.rq("tools/call", { name: "entry", arguments: { x: 1 } })).error);
+    assert.deepEqual(s.log.viewAsks, ["both", "other_screen", "no_ui", "not_ui", "unknown", "entry"]);
+    for (const name of ["model_step", "denied_step"]) assert.ok((await s.rq("tools/call", { name, arguments: {} })).error, name);
+    assert.equal(s.log.viewAsks.length, 6);
+    assert.equal(s.log.calls.length, 0);
+  });
+
+  const link = (uri: unknown) => ({ type: "resource_link", uri, name: "screen" });
+  const linked = (uris: unknown[], more: object = {}) => ({ status: "OK", result: { content: uris.map(link), ...more } });
+
+  test("#274: the screen the Host's own run of the entry point links to is bound: its app-only steps need no consent", async () => {
+    const s = await setup({ tools: SETTINGS_TOOLS, settingsEntry: "entry", callTool: (n) => (n === "entry" ? linked(["ui://s/other?command=a"]) : okCall()), viewOk: false });
+    await s.init();
+    assert.ok((await s.rq("tools/call", { name: "other_screen", arguments: {} })).error);
+    await s.host.runTool("entry", {});
+    assert.ok((await s.rq("tools/call", { name: "other_screen", arguments: {} })).result);
+    // A tool the agent may call too is asked for, linked or not.
+    assert.ok((await s.rq("tools/call", { name: "both", arguments: {} })).error);
+    assert.deepEqual(s.log.viewAsks, ["other_screen", "both"]);
+  });
+
+  test("#274: a link the View's own call got, a failed run, another tool's run, or a link that is not exactly the screen binds nothing", async () => {
+    const ask = async (over: Over, run: (s: Awaited<ReturnType<typeof setup>>) => Promise<unknown>) => {
+      const s = await setup({ tools: SETTINGS_TOOLS, settingsEntry: "entry", viewOk: false, ...over });
+      await s.init();
+      await run(s);
+      const before = s.log.viewAsks.length;
+      assert.ok((await s.rq("tools/call", { name: "other_screen", arguments: {} })).error);
+      assert.equal(s.log.viewAsks.length, before + 1);
+    };
+    const good = "ui://s/other";
+    await ask({ callTool: () => linked([good]) }, (s) => s.rq("tools/call", { name: "entry", arguments: {} }));
+    await ask({ callTool: () => linked([good]) }, (s) => s.host.runTool("both", {}));
+    await ask({ callTool: () => linked([good], { isError: true }) }, (s) => s.host.runTool("entry", {}));
+    await ask({ callTool: () => ({ ...linked([good]), status: "STALE" }) }, (s) => s.host.runTool("entry", {}));
+    await ask({ callTool: () => linked([good]), settingsEntry: undefined }, (s) => s.host.runTool("entry", {}));
+    const bad = ["", null, 1, "ui://s/other#x", "ui://s/other?a=1#x", "ui://s/oth", "ui://s/other/", "ui://s/other/x", "ui://s/x/../other", "ui://u@s/other", "ui://S/other", "ui://s/%6fther", " ui://s/other", "https://s/other", "ui://t/other"];
+    await ask({ callTool: () => linked(bad) }, (s) => s.host.runTool("entry", {}));
+    await ask({ callTool: () => ({ status: "OK", result: { content: [{ type: "text", text: good }, null], structuredContent: { uri: good } } }) }, (s) => s.host.runTool("entry", {}));
+  });
+
+  test("#274: a screen URI without a path binds nothing, declared or linked", async () => {
+    for (const uri of ["ui://s", "ui://s/", "ui://s?a=1", "ui://"]) {
+      const tools = [uiTool("entry", uri, ["model", "app"]), uiTool("step", uri, ["app"])];
+      const s = await setup({ tools, settingsEntry: "entry", callTool: () => linked([uri]), viewOk: false });
+      await s.init();
+      await s.host.runTool("entry", {});
+      assert.ok((await s.rq("tools/call", { name: "step", arguments: {} })).error, uri);
+      assert.deepEqual(s.log.viewAsks, ["step"], uri);
+    }
+  });
+
+  test("#274: a run the user cancelled binds nothing when its OK comes late; the next run does", async () => {
+    let release: (v: any) => void = () => {};
+    const s = await setup({ tools: SETTINGS_TOOLS, settingsEntry: "entry", callTool: (n) => (n === "entry" ? new Promise((r) => (release = r)) : okCall()), viewOk: false });
+    await s.init();
+    const late = s.host.runTool("entry", {});
+    await tick();
+    await s.host.cancelRun();
+    release(linked(["ui://s/other"]));
+    assert.equal((await late).status, "OK");
+    assert.ok((await s.rq("tools/call", { name: "other_screen", arguments: {} })).error);
+    assert.deepEqual(s.log.viewAsks, ["other_screen"]);
+    const next = s.host.runTool("entry", {});
+    await tick();
+    release(linked(["ui://s/other"]));
+    await next;
+    assert.ok((await s.rq("tools/call", { name: "other_screen", arguments: {} })).result);
+    assert.equal(s.log.viewAsks.length, 1);
+  });
+
+  test("#274: an App not opened by the settings button asks for the same tools, whatever the View says of itself", async () => {
+    const s = await setup({ tools: SETTINGS_TOOLS, callTool: okCall, viewOk: false });
+    await s.init();
+    for (const name of ["step", "entry"]) assert.ok((await s.rq("tools/call", { name, arguments: {}, origin: "USER", settingsEntry: "entry", _meta: { userGesture: true } })).error, name);
+    assert.deepEqual(s.log.viewAsks, ["step", "entry"]);
+    assert.equal(s.log.calls.length, 0);
+  });
+
+  test("#274: a step without the consent is still cancelled, refused by the Center when stale, and not run after the close", async () => {
+    let release: (v: any) => void = () => {};
+    const s = await setup({ tools: SETTINGS_TOOLS, settingsEntry: "entry", callTool: () => new Promise((r) => (release = r)) });
+    await s.init();
+    const c = s.rqId("tools/call", { name: "step", arguments: {} });
+    await tick();
+    await s.nt("notifications/cancelled", { requestId: c.id, reason: "user" });
+    await tick();
+    assert.deepEqual(s.log.cancels, [s.log.calls[0].callId]);
+    release(contract.call.cancelled.response);
+
+    const t = await setup({ tools: SETTINGS_TOOLS, settingsEntry: "entry", callTool: () => contract.call.stale.response });
+    await t.init();
+    assert.ok((await t.rq("tools/call", { name: "step", arguments: {} })).error);
+    assert.deepEqual(t.log.statuses, ["STALE"]);
+    await t.host.close();
+    // The closed Host takes nothing more from the View.
+    await assert.rejects(t.nt("tools/call", { name: "step", arguments: {} }));
+    assert.equal(t.log.calls.length, 1);
   });
 
   test("consent refused: no call, and it is asked again the next time", async () => {

@@ -703,6 +703,134 @@ test.describe("settings: MCP Apps against a center without the API", () => {
   });
 });
 
+// #274: a synthetic settings App with a registration in it (list, form, waiting for the authorization, done). The declarations have the shape
+// superbash 0.7.2 gives (the entry point and the start: a UI, visibility omitted; the steps: a UI, app-only; a command runner: no UI).
+// The names are made up, nothing is registered and no secret is sent.
+const FLOW_SETTINGS = "ui://fixture-flow/settings";
+const FLOW_FORM = "ui://fixture-flow/enroll";
+const flowTool = (name: string, uiResourceUri: string | null, visibility: string[], more: object = {}) => ({
+  name, title: null, description: null, inputSchema: { type: "object" }, uiResourceUri, visibility, allowed: true, globalEntrypoint: false, ...more,
+});
+const FLOW_TOOLS = [
+  flowTool("flow_settings", FLOW_SETTINGS, ["model", "app"], { globalEntrypoint: true }),
+  flowTool("flow_start", FLOW_FORM, ["model", "app"]),
+  flowTool("flow_submit", FLOW_FORM, ["app"]),
+  flowTool("flow_status", FLOW_FORM, ["app"]),
+  flowTool("flow_cancel", FLOW_FORM, ["app"]),
+  flowTool("flow_run_command", null, ["model", "app"]),
+];
+const FLOW_HTML = "<!doctype html><html><head><meta charset='utf-8'></head><body><p id='state'>list</p><button id='start'>登録</button><button id='tool'>登録（道具）</button><button id='command'>command</button><button id='back'>一覧へ戻る</button>" +
+  "<form id='form' hidden><h1 id='title'></h1><input id='account' value='synthetic-account'><button id='submit' type='button'>送信</button></form><script>" +
+  "var n=1,p={};function rq(m,a){var id=n++;parent.postMessage({jsonrpc:'2.0',id:id,method:m,params:a},'*');return new Promise(function(r){p[id]=r})}" +
+  "function call(t,a){return rq('tools/call',{name:t,arguments:a}).then(function(d){if(!d.result)throw new Error('refused');return d.result.structuredContent})}" +
+  "function el(i){return document.getElementById(i)}function state(v){el('state').textContent=v}function bad(){state('error')}" +
+  "addEventListener('message',function(e){var d=e.data;if(!d||d.jsonrpc!=='2.0')return;if(d.id!==undefined&&!d.method&&p[d.id]){p[d.id](d);delete p[d.id];return}" +
+  "if(d.method==='ui/resource-teardown'&&d.id!==undefined)parent.postMessage({jsonrpc:'2.0',id:d.id,result:{}},'*')});" +
+  "function poll(id){call('flow_status',{registrationId:id}).then(function(s){state(s.status)}).catch(bad)}" +
+  "function form(uri){return rq('resources/read',{uri:uri}).then(function(d){" +
+  "el('title').textContent=new DOMParser().parseFromString(d.result.contents[0].text,'text/html').title;el('form').hidden=false;state('form')})}" +
+  "el('start').onclick=function(){form('" + FLOW_FORM + "?command=sample').catch(bad)};" +
+  "el('tool').onclick=function(){call('flow_start',{command:'sample'}).then(function(s){return form(s.uri)}).catch(bad)};" +
+  "el('back').onclick=function(){call('flow_cancel',{registrationId:'synthetic-1'}).then(function(){return call('flow_settings',{})}).then(function(){el('form').hidden=true;state('list again')}).catch(bad)};" +
+  "el('submit').onclick=function(){call('flow_submit',{uri:'" + FLOW_FORM + "?command=sample',values:{account:el('account').value}}).then(function(s){state(s.status);setTimeout(function(){poll(s.registrationId)},300)}).catch(bad)};" +
+  "el('command').onclick=function(){call('flow_run_command',{}).then(function(){state('ran')}).catch(bad)};" +
+  "rq('ui/initialize',{protocolVersion:'2026-01-26',appInfo:{name:'fixture-flow',version:'0.0.1'},appCapabilities:{}}).then(function(){parent.postMessage({jsonrpc:'2.0',method:'ui/notifications/initialized',params:{}},'*');parent.postMessage({jsonrpc:'2.0',method:'ui/notifications/size-changed',params:{height:260}},'*')});" +
+  "</script></body></html>";
+const flowOk = (structuredContent: object) => ({ status: "OK", result: { content: [], structuredContent, isError: false } });
+const flowApps: NonNullable<Seed["mcpApps"]> = {
+  sandboxUrl: SANDBOX_URL,
+  tools: { [APPS]: { ...contract.tools.ok, tools: FLOW_TOOLS }, [PLAIN]: contract.tools.plainServer, broken: contract.tools.unreachable },
+  open: { flow_settings: { ...contract.open.ok, tool: FLOW_TOOLS[0], resource: { uri: FLOW_SETTINGS, mimeType: "text/html;profile=mcp-app", html: FLOW_HTML, meta: null } } },
+  call: {
+    flow_settings: { status: "OK", result: { content: [{ type: "resource_link", uri: FLOW_FORM, name: "sample" }], structuredContent: {}, isError: false } },
+    flow_cancel: flowOk({ registrationId: "synthetic-1", status: "cancelled" }),
+    flow_start: flowOk({ uri: FLOW_FORM + "?command=sample" }),
+    flow_submit: flowOk({ registrationId: "synthetic-1", status: "waiting" }),
+    flow_status: flowOk({ registrationId: "synthetic-1", status: "completed" }),
+    flow_run_command: flowOk({}),
+  },
+  read: { [FLOW_FORM + "?command=sample"]: { status: "OK", result: { contents: [{ uri: FLOW_FORM + "?command=sample", mimeType: "text/html;profile=mcp-app", text: "<title>合成の登録</title>" }] } } },
+};
+
+const calls = async (page: Page) => (await ops(page)).filter((o) => o.op === "McpAppCallTool").map((o) => [o.variables.name, o.variables.origin]);
+const openFlow = async (page: Page) => {
+  await serveSandbox(page);
+  await openCommon(page);
+  await direct(page, APPS).click();
+  await expect(by(page, "view")).toHaveAttribute("data-ready", "true");
+  // The one run of the open has been answered: its links are known to the Host.
+  await expect.poll(() => calls(page)).toEqual([["flow_settings", "USER"]]);
+  await page.waitForTimeout(300);
+};
+const askedFor = (page: Page, tool: string) => expect(by(page, "ask")).toContainText("「" + tool + "」");
+
+test.describe("#274: a registration inside the settings App", () => {
+  test.use({ seed: { ...boardSeed, mcpApps: flowApps } });
+
+  test("form, submit, status, cancel and back to the list run with no consent, all as origin VIEW", async ({ page }, testInfo) => {
+    await openFlow(page);
+    // Any consent that is ever drawn is counted, also one that leaves the screen at once.
+    await page.evaluate(() => {
+      const w = window as unknown as { asks274: number };
+      w.asks274 = 0;
+      new MutationObserver((ms) => {
+        for (const m of ms) for (const n of m.addedNodes) if (n instanceof Element && (n.matches("[data-ask-id]") || n.querySelector("[data-ask-id]"))) w.asks274++;
+      }).observe(document.body, { childList: true, subtree: true });
+    });
+    const v = view(page);
+    await v.locator("#start").click();
+    await expect(v.locator("#title")).toHaveText("合成の登録");
+    await page.screenshot({ path: testInfo.outputPath("274-after-1-form.png") });
+    await v.locator("#submit").click();
+    await expect(v.locator("#state")).toHaveText("completed");
+    await page.screenshot({ path: testInfo.outputPath("274-after-2-completed.png") });
+    await v.locator("#back").click();
+    await expect(v.locator("#state")).toHaveText("list again");
+    expect(await page.evaluate(() => (window as unknown as { asks274: number }).asks274)).toBe(0);
+    expect(await calls(page)).toEqual([["flow_settings", "USER"], ["flow_submit", "VIEW"], ["flow_status", "VIEW"], ["flow_cancel", "VIEW"], ["flow_settings", "VIEW"]]);
+  });
+
+  test("a tool the agent may call too, and a tool without a UI, are still asked for; a refusal calls nothing", async ({ page }, testInfo) => {
+    await openFlow(page);
+    const v = view(page);
+    for (const [button, tool] of [["#tool", "flow_start"], ["#command", "flow_run_command"]] as const) {
+      await v.locator(button).click();
+      await askedFor(page, tool);
+      if (tool === "flow_run_command") await page.screenshot({ path: testInfo.outputPath("274-after-3-command-still-asked.png") });
+      await by(page, "ask-no").click();
+      await expect(by(page, "ask")).toBeHidden();
+    }
+    expect(await calls(page)).toEqual([["flow_settings", "USER"]]);
+  });
+
+  test("the same App opened by hand in a session's settings still asks for its steps, also after the run", async ({ page }) => {
+    await serveSandbox(page);
+    await openSession(page);
+    await S.list(page, APPS);
+    await S.openOf(page, APPS, "flow_settings").click();
+    await expect(S.by(page, "view")).toHaveAttribute("data-ready", "true");
+    await S.by(page, "run").click();
+    await expect(S.by(page, "run-note")).toHaveText("実行した");
+    await S.view(page).locator("#start").click();
+    await S.view(page).locator("#submit").click();
+    await expect(S.by(page, "ask")).toContainText("「flow_submit」");
+    expect(await calls(page)).toEqual([["flow_settings", "USER"]]);
+  });
+});
+
+test.describe("#274: a server whose entry point links to no screen", () => {
+  test.use({ seed: { ...boardSeed, mcpApps: { ...flowApps, call: { ...flowApps.call, flow_settings: flowOk({}) } } } });
+
+  test("reading the form does not bind it: the submit is asked for", async ({ page }) => {
+    await openFlow(page);
+    await view(page).locator("#start").click();
+    await expect(view(page).locator("#title")).toHaveText("合成の登録");
+    await view(page).locator("#submit").click();
+    await askedFor(page, "flow_submit");
+    expect(await calls(page)).toEqual([["flow_settings", "USER"]]);
+  });
+});
+
 // #269 (the last synthesis check, Board bb-4rmcxa): the canonical answers of superbash (the isolated b308806a binary), captured outside
 // this repository, are given to the IPC fixture as they are. The files are only read and their digests are checked against the
 // SHA256SUMS beside them. Runs only where BANTOU_CAPTURE_226 names the capture directory. Nothing is registered: the test stops at

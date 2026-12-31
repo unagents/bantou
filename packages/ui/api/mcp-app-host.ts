@@ -2,7 +2,8 @@
 // MCP Apps API. No `~` import and every outside effect is in `deps`, so a test drives it over an in-memory transport.
 //
 // Creating a host, connecting it and loading the View never call a tool. A tool is called only by `runTool` (the user pressed
-// run: origin USER) and by a `tools/call` of the View after the user's consent (origin VIEW).
+// run: origin USER) and by a `tools/call` of the View after the user's consent (origin VIEW). #274: in an App opened by the settings
+// button of its connection, the steps of its own screens need no consent (still origin VIEW; docs/adr/0001).
 import { AppBridge } from "@modelcontextprotocol/ext-apps/app-bridge";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
@@ -12,7 +13,7 @@ import type { McpAppAuthView } from "./mcp-app-auth-view";
 
 import { buildMcpAppCsp, mcpAppHtmlWithCsp } from "./mcp-app-sandbox-util";
 import { mcpAppThemeContext, type McpAppHostTheme } from "./mcp-app-theme";
-import { mcpAppStatusText, mcpAppViewMayCall, type McpAppCallOrigin, type McpAppCallResult, type McpAppReadResult, type McpAppStatus, type McpAppTool } from "./mcp-app-util";
+import { mcpAppSettingsScreens, mcpAppSettingsStep, mcpAppStatusText, mcpAppViewMayCall, type McpAppCallOrigin, type McpAppCallResult, type McpAppReadResult, type McpAppStatus, type McpAppTool } from "./mcp-app-util";
 
 export const MCP_APP_MIN_HEIGHT = 80;
 export const MCP_APP_MAX_HEIGHT = 800;
@@ -85,6 +86,11 @@ export interface McpAppHostOptions {
   resource: { html: string; meta?: unknown };
   /** The tools of the connection, when known: a tool the View may not call is refused before the consent. */
   tools?: McpAppTool[];
+  /**
+   * #274: the name of the direct entry point, when the user opened this App by the settings button of its connection and the declaration
+   * was checked against the answer of the open. Given by the Host's caller only: nothing the View sends sets it.
+   */
+  settingsEntry?: string;
   platform: "web" | "desktop";
   hostVersion?: string;
   locale?: string;
@@ -137,7 +143,11 @@ export function createMcpAppHost(opts: McpAppHostOptions, deps: McpAppHostDeps):
   let closed = false;
   let resourceSent = false;
   let running: string | null = null;
+  // #274: the run the user cancelled. An answer that still comes for it binds no screen.
+  let cancelledRun: string | null = null;
   const consented = new Set<string>();
+  const settingsEntry = opts.settingsEntry === undefined ? undefined : opts.tools?.find((t) => t.name === opts.settingsEntry);
+  const settingsScreens = new Set(settingsEntry ? mcpAppSettingsScreens(settingsEntry) : []);
   // The consent in progress of each tool: the requests of the View that wait for it are counted (#268).
   interface Asking { result: Promise<boolean>; waiters: number; stop: AbortController }
   const asking = new Map<string, Asking>();
@@ -233,7 +243,8 @@ export function createMcpAppHost(opts: McpAppHostOptions, deps: McpAppHostDeps):
     const args = params.arguments ?? {};
     const known = opts.tools?.find((t) => t.name === name);
     if (known && !mcpAppViewMayCall(known)) throw new Error(mcpAppStatusText("FORBIDDEN"));
-    if (!consented.has(name)) {
+    const settingsStep = !!known && !!settingsEntry && mcpAppSettingsStep(settingsEntry, settingsScreens, known, args);
+    if (!settingsStep && !consented.has(name)) {
       if (!(await consent(name, args, extra?.signal))) throw new Error("利用者が実行を許可しなかった");
       // The request ended right after the yes: nothing is called for it, so the yes is not kept for the next call either.
       withdrawn(extra?.signal);
@@ -346,6 +357,8 @@ export function createMcpAppHost(opts: McpAppHostOptions, deps: McpAppHostDeps):
         await bridge.sendToolInput({ arguments: args });
         const r = await deps.callTool(appSessionId, callId, name, args, "USER");
         if (closed) return r;
+        // #274: before the View gets the answer, the screens it links to are bound to this App.
+        if (r.status === "OK" && callId !== cancelledRun && settingsEntry?.name === name) for (const u of mcpAppSettingsScreens(settingsEntry, r.result)) settingsScreens.add(u);
         if (r.status === "OK" && r.result && typeof r.result === "object") await bridge.sendToolResult(r.result as never);
         else {
           if (r.status !== "OK") deps.onStatus?.(r.status);
@@ -360,7 +373,9 @@ export function createMcpAppHost(opts: McpAppHostOptions, deps: McpAppHostDeps):
       }
     },
     async cancelRun() {
-      if (running && !closed) await deps.cancel(appSessionId, running);
+      if (!running || closed) return;
+      cancelledRun = running;
+      await deps.cancel(appSessionId, running);
     },
     async close() {
       if (closed) return;

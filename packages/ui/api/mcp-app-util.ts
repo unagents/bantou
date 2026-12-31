@@ -56,6 +56,39 @@ export const MCP_APP_TOOL_KIND_TEXT: Record<McpAppToolKind, string> = { denied: 
 /** The View may call this tool (its visibility has "app"); the Center checks the same and answers FORBIDDEN otherwise. */
 export const mcpAppViewMayCall = (t: Pick<McpAppTool, "visibility" | "allowed">): boolean => t.allowed && t.visibility.includes("app");
 
+/**
+ * A `ui://` URI without its query: the screens of one UI resource, compared as a whole and never by a prefix.
+ * null = not a plain `ui://<name>/<path>` (no path, a fragment, user info, a port, an escape, a dot segment, an empty segment, a space).
+ */
+function uiBase(uri: unknown): string | null {
+  if (typeof uri !== "string" || uri.length > 2048 || /[#\s\\\u0000-\u001f\u007f]/.test(uri)) return null;
+  const base = uri.replace(/\?.*$/, "");
+  return /^ui:\/\/[\w.~-]+(\/[\w.~-]+)+$/.test(base) && !/\/\.{1,2}(\/|$)/.test(base) ? base : null;
+}
+
+/**
+ * #274: the screens bound to an App the user opened by the settings button of its connection: the one the entry point declares and,
+ * with `result`, the ones its answer links to (the standard `resource_link` content). The caller gives only the answer of the Host's own
+ * run (origin USER); what the View calls, reads or says never adds a screen (docs/adr/0001).
+ */
+export function mcpAppSettingsScreens(entry: Pick<McpAppTool, "uiResourceUri">, result?: unknown): string[] {
+  const r = (result ?? {}) as { content?: unknown; isError?: unknown };
+  const links = !r.isError && Array.isArray(r.content) ? r.content.filter((c) => c?.type === "resource_link").map((c) => c.uri) : [];
+  return [entry.uiResourceUri, ...links].map(uiBase).filter((u) => u !== null);
+}
+
+/**
+ * #274: whether a `tools/call` of the View in a settings App runs without "allow this run":
+ * the entry point itself, called again with no arguments (back to the list), or a tool only the App may call (visibility is "app" alone)
+ * whose UI resource is one of the bound screens. Every other tool is asked for as before.
+ */
+export function mcpAppSettingsStep(entry: Pick<McpAppTool, "name">, screens: ReadonlySet<string>, tool: McpAppTool, args: unknown): boolean {
+  if (!mcpAppViewMayCall(tool)) return false;
+  if (tool.name === entry.name) return !!args && typeof args === "object" && !Array.isArray(args) && Object.keys(args).length === 0;
+  const uri = uiBase(tool.uiResourceUri);
+  return tool.visibility.every((v) => v === "app") && uri !== null && screens.has(uri);
+}
+
 /** The text shown for a status. It never carries the server's error text, URL, header or key (the Center does not send them). */
 export const MCP_APP_STATUS_TEXT: Record<McpAppStatus, string> = {
   OK: "取得できた",
