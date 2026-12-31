@@ -94,7 +94,7 @@ node scripts/release/publish-center-assets.mjs --os mac --version $V --sha $SHA 
 
 ## 画面からの Linux の更新の制限
 
-画面からの更新は GitHub の Latest を読む。Linux を先に出した間は新版が見つからず、Mac を先に出した間は「manifest.json が無い」で断る。どちらも動いている center は変わらず、両 OS が揃えば使える。
+0.1.131 までの版は GitHub の Latest を読む。Linux を先に出した間は新版が見つからず、Mac を先に出した間は「manifest.json が無い」で断る。どちらも動いている center は変わらず、両 OS が揃えば使える。次の版からは release の一覧で Linux の最新版を選ぶので、Mac を待たない。
 
 ## 未確認
 

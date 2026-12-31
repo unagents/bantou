@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { applyRelease, assetNames, checkArtifacts, planRelease } from "../../../scripts/release/center-assets.mjs";
 // @ts-expect-error 型の無い script
 import { publishNpm } from "../../../scripts/release/publish-center-npm.mjs";
-import { createFetchUpdate, LINUX_DOWNLOAD_PREFIX, LINUX_LATEST_URL } from "../src/update-fetch.js";
+import { createFetchUpdate, LINUX_DOWNLOAD_PREFIX, LINUX_RELEASES_URL } from "../src/update-fetch.js";
 
 type Os = "linux" | "mac";
 const hex = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
@@ -157,14 +157,13 @@ function world(t: TestContext) {
     assert.match(r.assets.find((a) => a.name === `bantou_${version}_aarch64.dmg`)?.digest ?? "", /^sha256:[0-9a-f]{64}$/);
     return version;
   };
-  /** 既存の Linux の更新（update-fetch.ts。GitHub の Latest を読む）。本物の code を偽の答えに当てる。 */
-  const oldLinuxUpdater = async (currentVersion: string) => {
+  /** 画面からの Linux の更新（update-fetch.ts。release の一覧を読む）。本物の code を偽の答えに当てる。 */
+  const linuxUpdater = async (currentVersion: string) => {
     const find = createFetchUpdate({
       pubkey: key.pubkey, dir: join(root, "incoming"), os: "linux", arch: "x64", currentVersion,
       fetch: async (url) => {
-        if (url === LINUX_LATEST_URL) {
-          const r = hub.find(hub.latest!)!;
-          return new Response(JSON.stringify({ tag_name: r.tag_name, assets: r.assets.map((a) => ({ name: a.name, browser_download_url: `${LINUX_DOWNLOAD_PREFIX}${r.tag_name}/${a.name}` })) }));
+        if (url === LINUX_RELEASES_URL) {
+          return new Response(JSON.stringify(hub.releases.map((r) => ({ ...r, assets: r.assets.map((a) => ({ name: a.name, browser_download_url: `${LINUX_DOWNLOAD_PREFIX}${r.tag_name}/${a.name}` })) }))));
         }
         const [tag, name] = url.slice(LINUX_DOWNLOAD_PREFIX.length).split("/");
         const a = hub.find(tag!)?.assets.find((x) => x.name === name);
@@ -173,7 +172,7 @@ function world(t: TestContext) {
     });
     return (await find()).version;
   };
-  return { root, key, hub, build, release, macSees, oldLinuxUpdater };
+  return { root, key, hub, build, release, macSees, linuxUpdater };
 }
 
 /** 両 OS が揃った旧版が Latest、という今の状態から始める。 */
@@ -195,15 +194,14 @@ test("linux が先: mac は旧版のまま動き、後から同じ tag へ mac �
   assert.equal(w.hub.tags.get(`v${NEW}`), SHA[NEW]);
   assert.equal(w.hub.latest, `v${OLD}`);
   assert.equal(w.macSees(), OLD);
-  // 既知の制限: 既存の Linux の更新は Latest（旧版）を読むので、mac が出るまで新版を見つけない
-  await assert.rejects(w.oldLinuxUpdater(OLD), /新しくない/);
+  assert.equal(await w.linuxUpdater(OLD), NEW); // mac の公開を待たない
 
   const linux = new Map(w.hub.find(`v${NEW}`)!.assets.map((a) => [a.name, a.digest]));
   await w.release("mac", NEW, w.build("mac", NEW));
   assert.deepEqual(names(w, NEW), both(NEW));
   assert.equal(w.macSees(), NEW);
   for (const [name, digest] of linux) assert.equal(w.hub.find(`v${NEW}`)!.assets.find((a) => a.name === name)!.digest, digest);
-  assert.equal(await w.oldLinuxUpdater(OLD), NEW);
+  assert.equal(await w.linuxUpdater(OLD), NEW);
   assert.deepEqual(names(w, OLD), both(OLD)); // 旧版の配布物は残る
 });
 
@@ -211,8 +209,9 @@ test("mac が先: 新版を出せて、後から linux を足しても Latest �
   const w = await withOld(t);
   await w.release("mac", NEW, w.build("mac", NEW));
   assert.equal(w.macSees(), NEW);
-  // 既知の制限: 既存の Linux の更新は Latest を読むので、linux が足されるまで理由つきで断る（何も入れ替えない）
-  await assert.rejects(w.oldLinuxUpdater(OLD), /manifest\.json が無い/);
+  // mac だけの新版は候補にならない。旧い linux の版からは、今の最新の linux 版へ上がれる
+  assert.equal(await w.linuxUpdater("0.1.9"), OLD);
+  await assert.rejects(w.linuxUpdater(OLD), /新しくない/);
 
   w.hub.writes.length = 0;
   await w.release("linux", NEW, w.build("linux", NEW));
@@ -220,7 +219,7 @@ test("mac が先: 新版を出せて、後から linux を足しても Latest �
   assert.ok(w.hub.writes.every((c) => c.startsWith("release upload ")));
   assert.match(w.hub.writes.at(-1)!, /\/manifest\.json /); // manifest は最後
   assert.equal(w.macSees(), NEW);
-  assert.equal(await w.oldLinuxUpdater(OLD), NEW);
+  assert.equal(await w.linuxUpdater(OLD), NEW);
 });
 
 test("再実行: 同じ成果物なら何も書かない。build し直した物は上書きせずに断る", async (t) => {

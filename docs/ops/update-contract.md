@@ -221,6 +221,13 @@ export interface UpdateManifest {
 
 ### 8.8 Linux の更新の取得先と公開鍵（2026-12-28 08:30Z の Sam の指示で固定）
 
+改訂（2026-12-31 20:07Z の Sam の指示。#276）: Linux は `LATEST_URL` を使わない。Latest は Mac の公開先を指すため。
+
+- 取得先は、同じ repo の release の一覧（`https://api.github.com/repos/unagents/bantou/releases?per_page=100`）。
+- 候補は、tag が `vX.Y.Z` で、draft でも prerelease でもなく、`manifest.json` を持つ release。そのうち版が最も新しい 1 件を選ぶ。
+- 選んだ release の検証（8.9 の 1〜6）、`DOWNLOAD_PREFIX`、公開鍵は変えない。検証が落ちた時は更新せず、古い版へ戻らない。
+- 下の決定と 8.9 の `LATEST_URL` は、Linux では、この選び方に読み替える。Mac は変えない。
+
 決定:
 
 - 取得先と公開鍵は、既存の Center／Tauri updater の設定と公開鍵を再利用する（署名の信頼元は同じ）。新しい鍵と新しい URL は足さない。

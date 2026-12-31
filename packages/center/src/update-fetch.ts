@@ -6,12 +6,13 @@ import { createHash } from "node:crypto";
 import { closeSync, mkdirSync, openSync, renameSync, rmSync, writeSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { createFindUpdate } from "./update-find.js";
-import { isVersion, type LinuxUpdateCandidate } from "./update-linux.js";
+import { isVersion, newerThan, type LinuxUpdateCandidate } from "./update-linux.js";
 import { MANIFEST_NAME, MANIFEST_SIGNATURE_NAME, UpdateManifestError } from "./update-manifest.js";
 import { verifySignedManifest } from "./update-verify.js";
 
-// 値は packages/center-app/src-tauri/src/update_release.rs の LATEST_URL・DOWNLOAD_PREFIX と同じ（8.8: 新しい URL を足さない）。
-export const LINUX_LATEST_URL = "https://api.github.com/repos/unagents/bantou/releases/latest";
+// GitHub の Latest は Mac の公開先を指すので使わない。同じ repo の release の一覧から、Linux の manifest を持つ最新の版を選ぶ（8.8 の #276 の改訂）。
+// 一覧は新しい順の 100 件まで見る。DOWNLOAD_PREFIX は packages/center-app/src-tauri/src/update_release.rs と同じ値。
+export const LINUX_RELEASES_URL = "https://api.github.com/repos/unagents/bantou/releases?per_page=100";
 export const LINUX_DOWNLOAD_PREFIX = "https://github.com/unagents/bantou/releases/download/";
 
 const RELEASE_MAX = 4 * 1024 * 1024; // update_release.rs の --max-filesize と同じ
@@ -34,8 +35,8 @@ export interface FetchUpdateOptions {
   arch: string;
   /** 動いている center の版（X.Y.Z）。 */
   currentVersion: string;
-  /** 既定は LINUX_LATEST_URL。test は fixture の URL を渡す。 */
-  latestUrl?: string;
+  /** 既定は LINUX_RELEASES_URL。test は fixture の URL を渡す。 */
+  releasesUrl?: string;
   /** 既定は LINUX_DOWNLOAD_PREFIX。test は fixture の URL を渡す。 */
   downloadPrefix?: string;
   /** 既定は globalThis.fetch。 */
@@ -53,9 +54,25 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
+/**
+ * release の一覧から、Linux の manifest を持つ公開済みの版（tag が vX.Y.Z）のうち、版が最も新しい 1 件を選ぶ。
+ * Mac だけの release・draft・prerelease・版でない tag は候補にしない。選んだ物の検証が落ちても、古い版へは戻らない。
+ */
+function newestLinuxRelease(list: unknown[]): { version: string; assets: unknown[] } {
+  let best: { version: string; assets: unknown[] } | null = null;
+  for (const r of list) {
+    if (!isRecord(r) || r.draft === true || r.prerelease === true || typeof r.tag_name !== "string" || !Array.isArray(r.assets)) continue;
+    const version = r.tag_name.slice(1);
+    if (!r.tag_name.startsWith("v") || !isVersion(version)) continue;
+    if (!r.assets.some((a) => isRecord(a) && a.name === MANIFEST_NAME)) continue;
+    if (!best || newerThan(version, best.version)) best = { version, assets: r.assets };
+  }
+  return best ?? fail(`Linux の ${MANIFEST_NAME} を持つ公開済みの版が無い`);
+}
+
 /** createLinuxUpdateControl の findUpdate に渡す関数を作る。呼ぶ度に release を取り直して全部検証する。 */
 export function createFetchUpdate(opts: FetchUpdateOptions): () => Promise<LinuxUpdateCandidate> {
-  const latestUrl = opts.latestUrl ?? LINUX_LATEST_URL;
+  const releasesUrl = opts.releasesUrl ?? LINUX_RELEASES_URL;
   const prefix = opts.downloadPrefix ?? LINUX_DOWNLOAD_PREFIX;
   const doFetch: FetchLike = opts.fetch ?? ((url, init) => fetch(url, init));
   const timeoutMs = opts.timeoutMs ?? 20_000;
@@ -176,25 +193,20 @@ export function createFetchUpdate(opts: FetchUpdateOptions): () => Promise<Linux
     if (!isAbsolute(opts.dir)) fail("更新の dir が絶対 path でない");
     if (!isVersion(opts.currentVersion)) fail(`今の版（${opts.currentVersion}）を読めない`);
 
-    // release の答え: 版は tag_name（先頭の v は外す）。
-    let release: unknown;
+    // release の一覧: 版は tag_name（先頭の v は外す）。
+    let list: unknown;
     try {
-      release = JSON.parse((await bytes(latestUrl, "application/vnd.github+json", RELEASE_MAX, "release の答え")).toString("utf8"));
+      list = JSON.parse((await bytes(releasesUrl, "application/vnd.github+json", RELEASE_MAX, "release の答え")).toString("utf8"));
     } catch (e) {
       if (e instanceof UpdateManifestError) throw e;
       fail("release の答えを読めない（JSON でない）");
     }
-    if (!isRecord(release)) fail("release の答えを読めない（object でない）");
-    const tag = (release as Record<string, unknown>).tag_name;
-    if (typeof tag !== "string") fail("release の答えを読めない（tag が無い）");
-    const tagVersion = (tag as string).startsWith("v") ? (tag as string).slice(1) : (tag as string);
-    if (!isVersion(tagVersion)) fail(`release の答えを読めない（版でない tag: ${tag}）`);
-    const assets = (release as Record<string, unknown>).assets;
-    if (!Array.isArray(assets)) fail("release の答えを読めない（assets が無い）");
+    if (!Array.isArray(list)) fail("release の答えを読めない（一覧でない）");
+    const { version: tagVersion, assets } = newestLinuxRelease(list as unknown[]);
 
     // 1. manifest と署名。5. URL の確認は assetUrl の中。
-    const manifestUrl = assetUrl(assets as unknown[], MANIFEST_NAME);
-    const signatureUrl = assetUrl(assets as unknown[], MANIFEST_SIGNATURE_NAME);
+    const manifestUrl = assetUrl(assets, MANIFEST_NAME);
+    const signatureUrl = assetUrl(assets, MANIFEST_SIGNATURE_NAME);
     const manifest = await bytes(manifestUrl, "application/octet-stream", MANIFEST_MAX, MANIFEST_NAME);
     const signature = (await bytes(signatureUrl, "application/octet-stream", SIGNATURE_MAX, MANIFEST_SIGNATURE_NAME)).toString("utf8");
 
@@ -206,7 +218,7 @@ export function createFetchUpdate(opts: FetchUpdateOptions): () => Promise<Linux
     const expected = `bantou-center-${tagVersion}-${opts.os}-${opts.arch}`;
     if (verified.file.filename !== expected) fail(`manifest の filename（${verified.file.filename}）が ${expected} でない`);
     // 4. 同名の asset。
-    const artifactUrl = assetUrl(assets as unknown[], expected);
+    const artifactUrl = assetUrl(assets, expected);
 
     mkdirSync(opts.dir, { recursive: true, mode: 0o700 });
     await download(artifactUrl, join(opts.dir, expected), verified.file.size, verified.file.sha256, expected);
