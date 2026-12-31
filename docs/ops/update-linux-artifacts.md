@@ -9,7 +9,7 @@
 1. build（秘密を扱わない）: binary、`SHA256SUMS`、`manifest.json` を作る。
 2. 署名（build とは別の工程）: `manifest.json` から `manifest.json.sig` を作る。
 3. 検証（公開鍵だけ）: `manifest.json` と `manifest.json.sig` を確かめる。
-4. 既存の正式 release へ載せる（手順の記録だけ。この Issue では実行しない）。
+4. 正式 release へ載せる（`docs/ops/release-by-os.md`。Mac の公開を待たない）。
 
 ## 1. build
 
@@ -70,9 +70,9 @@ cd <出力dir> && sha256sum -c SHA256SUMS
 
 - 読み手の検証の順序は契約 7.1: (1) manifest の署名、(2) manifest の項目、(3) artifact。
 
-## 4. 既存の正式 release へ載せる
+## 4. 正式 release へ載せる
 
-手順の記録だけ。#202 では実行しない（正式な公開は対象外）。GitHub Actions は使わず、手元の `gh` で行う。release は新しく作らず、既にある正式 release に asset を足す。
+**入口は `docs/ops/release-by-os.md` の `publish-center-assets.mjs --os linux`（#276）。** release が無ければ作り、在れば足す。下の条件・照合・読み戻しは script が行う。この章の command は、既に在る release へ手で足す時の記録（#202）。GitHub Actions は使わない。
 
 載せる asset（5 件。名前は変えない）:
 
