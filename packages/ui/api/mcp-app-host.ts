@@ -11,6 +11,7 @@ import { z } from "zod";
 import type { McpAppAuthView } from "./mcp-app-auth-view";
 
 import { buildMcpAppCsp, mcpAppHtmlWithCsp } from "./mcp-app-sandbox-util";
+import { mcpAppThemeContext, type McpAppHostTheme } from "./mcp-app-theme";
 import { mcpAppStatusText, mcpAppViewMayCall, type McpAppCallOrigin, type McpAppCallResult, type McpAppReadResult, type McpAppStatus, type McpAppTool } from "./mcp-app-util";
 
 export const MCP_APP_MIN_HEIGHT = 80;
@@ -87,6 +88,8 @@ export interface McpAppHostOptions {
   platform: "web" | "desktop";
   hostVersion?: string;
   locale?: string;
+  /** #269: the theme of the screen at the open, given as the standard `theme` and `styles.variables` of the host context. */
+  theme?: McpAppHostTheme;
 }
 
 export interface McpAppHost {
@@ -101,11 +104,18 @@ export interface McpAppHost {
   runTool(name: string, args: Record<string, unknown>): Promise<McpAppCallResult>;
   /** Cancels the run in progress, if any. */
   cancelRun(): Promise<void>;
+  /**
+   * #269: the theme of the screen changed. The View is told by the standard `ui/notifications/host-context-changed`, with only the
+   * keys that changed (the same theme again sends nothing). Before `connect` it is only kept; after `close` it does nothing.
+   */
+  setTheme(theme: McpAppHostTheme): void;
   /** ui/resource-teardown → the bridge is closed → `dropView` (the iframe is dropped) → mcpAppClose. Safe to call twice. */
   close(): Promise<void>;
 }
 
 const TEARDOWN_TIMEOUT_MS = 1500;
+
+type HostContext = Parameters<AppBridge["setHostContext"]>[0];
 
 /** A v4 UUID. `crypto.randomUUID` is missing outside a secure context (a Web shell over plain HTTP); `getRandomValues` is not. */
 function makeCallId(): string {
@@ -133,12 +143,16 @@ export function createMcpAppHost(opts: McpAppHostOptions, deps: McpAppHostDeps):
   const asking = new Map<string, Asking>();
 
   // No `message` / `updateModelContext` / `downloadFile` / `sampling`: the settings screen has no conversation. The host context
-  // carries nothing of the connection (no settings, key or session).
+  // carries nothing of the connection (no settings, key or session). #269: it carries the theme of the screen (colors only).
+  const baseContext: HostContext = { displayMode: "inline", availableDisplayModes: ["inline"], platform: opts.platform, ...(opts.locale ? { locale: opts.locale } : {}) };
+  // The whole context is kept here: AppBridge.setHostContext replaces its own with what it is given and notifies the difference.
+  let hostContext: HostContext = { ...baseContext, ...mcpAppThemeContext(opts.theme) };
+  let connected = false;
   const bridge = new AppBridge(
     null,
     { name: "bantou", version: opts.hostVersion ?? "0" },
     { openLinks: {}, serverTools: {}, serverResources: {}, logging: {}, experimental: { [MCP_APP_AUTH_WEBVIEW]: { available: !!deps.authView } } },
-    { hostContext: { displayMode: "inline", availableDisplayModes: ["inline"], platform: opts.platform, ...(opts.locale ? { locale: opts.locale } : {}) } },
+    { hostContext },
   );
 
   const fail = (status: McpAppStatus): never => {
@@ -310,7 +324,18 @@ export function createMcpAppHost(opts: McpAppHostOptions, deps: McpAppHostDeps):
     get closed() {
       return closed;
     },
-    connect: (transport) => bridge.connect(transport),
+    async connect(transport) {
+      await bridge.connect(transport);
+      connected = true;
+      // A theme that changed while the transport was not connected yet (nothing is sent when it did not change).
+      if (!closed) bridge.setHostContext(hostContext);
+    },
+    setTheme(theme) {
+      if (closed) return;
+      hostContext = { ...baseContext, ...mcpAppThemeContext(theme) };
+      // A notification needs the transport: before `connect` the context is only kept, and `connect` gives it to the bridge.
+      if (connected) bridge.setHostContext(hostContext);
+    },
     async runTool(name, args) {
       open();
       if (!initialized) throw new Error("UI の準備がまだ終わっていない");

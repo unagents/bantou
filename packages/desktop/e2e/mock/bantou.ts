@@ -33,7 +33,7 @@ export interface Seed {
    * The MCP Apps host of the center (docs/design/mcp-apps-host.md chapter 5), answered from the contract fixture. Absent = an older
    * center without the API (the documents are refused). `tools` by connection name, `open` and `call` by tool name.
    */
-  mcpApps?: { sandboxUrl?: string; tools?: Record<string, unknown>; open?: Record<string, unknown>; call?: Record<string, unknown> };
+  mcpApps?: { sandboxUrl?: string; tools?: Record<string, unknown>; open?: Record<string, unknown>; call?: Record<string, unknown>; read?: Record<string, unknown> };
   /** Requests of the changes list by id (a row's `requirementId`; a row without an entry here gets a plain request). */
   requests?: Record<string, RequestSeed>;
   /** A center older than `SessionChange.requirementId`: a query asking for it fails GraphQL validation as a whole. */
@@ -1280,7 +1280,8 @@ export class MockBantou {
         if (op === "McpAppOpen")
           return { mcpAppOpen: structuredClone(apps.open?.[String(v.toolName)] ?? { status: "NO_UI", appSessionId: null, configHash: null, tool: null, resource: null }) };
         if (op === "McpAppCallTool") return { mcpAppCallTool: structuredClone(apps.call?.[String(v.name)] ?? { status: "NOT_FOUND", result: null }) };
-        if (op === "McpAppReadResource") return { mcpAppReadResource: { status: "NOT_FOUND", result: null } };
+        // `read` by uri (a resource the View asks for after it opened); without an entry the resource is not found.
+        if (op === "McpAppReadResource") return { mcpAppReadResource: structuredClone(apps.read?.[String(v.uri)] ?? { status: "NOT_FOUND", result: null }) };
         return { [field]: true };
       }
       default:

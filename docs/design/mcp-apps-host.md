@@ -124,7 +124,7 @@ extend type Mutation {
 
 | method | 扱い |
 |---|---|
-| `ui/initialize` / `ui/notifications/initialized` / `ping` | 応じる。hostContext に接続の設定・鍵・session の中身を入れない |
+| `ui/initialize` / `ui/notifications/initialized` / `ping` | 応じる。hostContext に接続の設定・鍵・session の中身を入れない。#269: hostContext には画面のテーマを標準の `theme`（`light` / `dark`）と `styles.variables` で入れる。色だけで、既存の `--color-cork-*` のうち 12 個を標準の key へ対応させる（対応表は `packages/ui/api/mcp-app-theme.ts`。`--color-cork-accent-hover` は対応する標準の key が無いので送らない）。bantou 独自の key は足さない。画面のテーマが変わったら `ui/notifications/host-context-changed` で変わった key だけを送る |
 | `tools/call` | 同意の後 `mcpAppCallTool(origin: VIEW)` |
 | `resources/read` | `mcpAppReadResource` |
 | `ui/open-link` | `http:` / `https:` だけ（userinfo 付きと 2048 字超は不可）。毎回 URL を見せて同意を取り、常に既定の browser で開く。認可用の窓へは行かない |

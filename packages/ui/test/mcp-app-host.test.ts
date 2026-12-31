@@ -7,7 +7,8 @@ import { join } from "node:path";
 
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 
-import { createMcpAppHost, mcpAppHeight, mcpAppLinkHref, mcpAppResourceCsp, MCP_APP_MAX_HEIGHT, MCP_APP_MIN_HEIGHT, type McpAppHostDeps } from "../api/mcp-app-host";
+import { createMcpAppHost, mcpAppHeight, mcpAppLinkHref, mcpAppResourceCsp, MCP_APP_MAX_HEIGHT, MCP_APP_MIN_HEIGHT, type McpAppHost, type McpAppHostDeps } from "../api/mcp-app-host";
+import type { McpAppHostTheme } from "../api/mcp-app-theme";
 
 const contract = JSON.parse(readFileSync(join(import.meta.dirname, "..", "..", "center", "test", "fixtures", "mcp-apps", "contract.json"), "utf8"));
 const unwrap = (v: any) => v?.response ?? v;
@@ -19,7 +20,7 @@ const tick = (ms = 10) => new Promise((r) => setTimeout(r, ms));
 const byName = (name: string) =>
   name === "increment" ? contract.call.viewIncrement.response : name === "show_counter" ? contract.call.userShowCounter.response : name === "model_only" ? contract.call.viewModelOnly.response : contract.call.unknownTool.response;
 
-interface Over { callTool?: (name: string, origin: string) => Promise<any> | any; viewOk?: boolean; viewGate?: Promise<boolean>; linkOk?: boolean; dropView?: () => void | Promise<void>; linkGate?: Promise<boolean>; authView?: "ok" | "throw"; realCallId?: boolean }
+interface Over { callTool?: (name: string, origin: string) => Promise<any> | any; viewOk?: boolean; viewGate?: Promise<boolean>; linkOk?: boolean; dropView?: () => void | Promise<void>; linkGate?: Promise<boolean>; authView?: "ok" | "throw"; realCallId?: boolean; theme?: McpAppHostTheme; beforeConnect?: (host: McpAppHost) => void }
 
 async function setup(over: Over = {}) {
   const log = { calls: [] as any[], reads: [] as string[], cancels: [] as string[], closes: [] as string[], viewAsks: [] as string[], linkAsks: [] as string[], opened: [] as string[], linkArgs: [] as unknown[][], authOpened: [] as unknown[][], authClosed: [] as unknown[][], heights: [] as number[], statuses: [] as string[], logs: [] as any[], order: [] as string[] };
@@ -75,7 +76,7 @@ async function setup(over: Over = {}) {
     // Absent when asked for: the Host then makes the call id itself.
     ...(over.realCallId ? {} : { newCallId: () => `call-${++n}` }),
   };
-  const host = createMcpAppHost({ appSessionId: SID, resource: OPEN.resource, tools: TOOLS, platform: "desktop" }, deps);
+  const host = createMcpAppHost({ appSessionId: SID, resource: OPEN.resource, tools: TOOLS, platform: "desktop", ...(over.theme ? { theme: over.theme } : {}) }, deps);
   const [hostT, viewT] = InMemoryTransport.createLinkedPair();
   const waiting = new Map<number, (m: any) => void>();
   const notes: any[] = [];
@@ -91,6 +92,7 @@ async function setup(over: Over = {}) {
     } else notes.push(m);
   };
   await viewT.start();
+  over.beforeConnect?.(host);
   await host.connect(hostT);
   let id = 1;
   const rqId = (method: string, params: unknown) => {
@@ -600,5 +602,69 @@ describe("MCP Apps host: the call id", () => {
       assert.deepEqual(ids, given);
       assert.match(ids[0]!, UUID_V4);
     });
+  });
+});
+
+// #269: the theme of the screen in the standard host context (`theme`, `styles.variables`) and its change.
+describe("MCP Apps host: the theme", () => {
+  const VARS = { "--color-background-primary": "#020617", "--color-text-primary": "#f1f5f9" } as const;
+  const DARK: McpAppHostTheme = { theme: "dark", variables: { ...VARS } };
+  const changed = (s: { notes: any[] }) => s.notes.filter((m) => m.method === "ui/notifications/host-context-changed");
+
+  test("the answer of ui/initialize carries the theme and the variables, and nothing else is added", async () => {
+    const s = await setup({ theme: DARK });
+    const res = (await s.init()).result;
+    assert.deepEqual(Object.keys(res.hostContext).sort(), ["availableDisplayModes", "displayMode", "platform", "styles", "theme"]);
+    assert.equal(res.hostContext.theme, "dark");
+    assert.deepEqual(res.hostContext.styles, { variables: VARS });
+    assert.equal(changed(s).length, 0);
+  });
+
+  test("without a theme the host context has no theme key", async () => {
+    const s = await setup();
+    const res = (await s.init()).result;
+    assert.equal("theme" in res.hostContext, false);
+    assert.equal("styles" in res.hostContext, false);
+  });
+
+  test("a change is told once with only the keys that changed; the same theme again tells nothing", async () => {
+    const s = await setup({ theme: DARK });
+    await s.init();
+    s.host.setTheme({ theme: "light", variables: { ...VARS } });
+    await tick();
+    assert.deepEqual(changed(s).map((m) => m.params), [{ theme: "light" }]);
+    s.host.setTheme({ theme: "light", variables: { ...VARS } });
+    await tick();
+    assert.equal(changed(s).length, 1);
+    s.host.setTheme({ theme: "light", variables: { ...VARS, "--color-text-primary": "#000000" } });
+    await tick();
+    assert.equal(changed(s).length, 2);
+    assert.deepEqual(changed(s)[1].params, { styles: { variables: { ...VARS, "--color-text-primary": "#000000" } } });
+  });
+
+  test("a theme set before connect is the one ui/initialize answers", async () => {
+    const s = await setup({ theme: DARK, beforeConnect: (h) => h.setTheme({ theme: "light", variables: { ...VARS } }) });
+    const res = (await s.init()).result;
+    assert.equal(res.hostContext.theme, "light");
+  });
+
+  test("after close a change tells nothing", async () => {
+    const s = await setup({ theme: DARK });
+    await s.init();
+    await s.host.close();
+    s.host.setTheme({ theme: "light", variables: {} });
+    await tick();
+    assert.equal(changed(s).length, 0);
+  });
+
+  test("a View that does not read the theme works as before", async () => {
+    const s = await setup({ theme: DARK });
+    await s.init();
+    const a = await s.rq("tools/call", { name: "increment", arguments: { by: 1 } });
+    assert.deepEqual(a.result.structuredContent, { count: 1 });
+    s.host.setTheme({ theme: "light", variables: {} });
+    await tick();
+    const r = await s.host.runTool("show_counter", {});
+    assert.equal(r.status, "OK");
   });
 });

@@ -11,6 +11,7 @@ import { createMcpAppAskQueue, type McpAppAsk } from "../api/mcp-app-ask";
 import { createMcpAppAuthView } from "../api/mcp-app-auth-view";
 import { createMcpAppLists, mcpAppDirectStillDeclared, mcpAppOnce } from "../api/mcp-app-direct";
 import { createMcpAppHost, MCP_APP_MIN_HEIGHT, type McpAppHost } from "../api/mcp-app-host";
+import { readMcpAppTheme } from "../api/mcp-app-theme";
 import { MCP_APP_NO_SANDBOX_TEXT, mcpAppSandboxSrc } from "../api/mcp-app-sandbox-util";
 import type { McpAppSettled } from "../api/mcp-app-settled";
 import { withMcpAppSettled, createMcpAppAuthOnce } from "../api/mcp-app-settled-deps";
@@ -99,6 +100,12 @@ const listText = (s: ListState) =>
 interface Opened { server: string; tool: McpAppTool; appSessionId: string; height: number; ready: boolean }
 const opened = ref<Opened | null>(null);
 const frame = ref<HTMLIFrameElement | null>(null);
+// #269: where the View is shown (the root element of this panel). The background drawn behind it is read from here upward.
+const instance = getCurrentInstance();
+const placement = (): Element | null => {
+  const el = instance?.proxy?.$el as Node | null | undefined;
+  return el instanceof Element ? el : (el?.parentElement ?? null);
+};
 const opening = ref<string | null>(null);
 const openError = ref("");
 const noSandbox = ref(false);
@@ -210,6 +217,8 @@ async function openApp(server: string, tool: McpAppTool, directList?: NonNullabl
         tools: lists.get(server)?.result?.tools,
         platform: platform.centerSidecar === false ? "web" : "desktop",
         locale: navigator.language,
+        // #269: the theme of the screen as it is now (the standard host context; colors only).
+        theme: readMcpAppTheme(document, placement()),
       },
       {
         callTool: settled.callTool,
@@ -344,6 +353,18 @@ watch(
   },
 );
 onBeforeUnmount(() => void closeApp());
+
+// #269: the theme of the screen is what the root element says (its class / data-theme). A change is given to the View shown now;
+// the Host sends nothing when the theme it reads is the same.
+let themeWatch: MutationObserver | null = null;
+onMounted(() => {
+  themeWatch = new MutationObserver(() => host?.setTheme(readMcpAppTheme(document, placement())));
+  themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "data-theme"] });
+});
+onBeforeUnmount(() => {
+  themeWatch?.disconnect();
+  themeWatch = null;
+});
 </script>
 
 <template>

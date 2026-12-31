@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
@@ -699,5 +700,115 @@ test.describe("settings: MCP Apps against a center without the API", () => {
     await S.list(page, APPS);
     await expect(S.by(page, "status", APPS)).toHaveAttribute("data-kind", "absent");
     await expect(page.locator(`[data-testid="${S.P}-mcp-app-tool"]`)).toHaveCount(0);
+  });
+});
+
+// #269 (the last synthesis check, Board bb-4rmcxa): the canonical answers of superbash (the isolated b308806a binary), captured outside
+// this repository, are given to the IPC fixture as they are. The files are only read and their digests are checked against the
+// SHA256SUMS beside them. Runs only where BANTOU_CAPTURE_226 names the capture directory. Nothing is registered: the test stops at
+// the first screen of the registration (no submit, no OAuth).
+const CAPTURE = process.env.BANTOU_CAPTURE_226 ?? "";
+type RawTool = { name: string; title?: string; description?: string; inputSchema?: unknown; _meta?: { ui?: { resourceUri?: string; visibility?: string[]; entrypoints?: { type?: string }[] } } };
+const canonical = () => {
+  const bytes = (rel: string) => readFileSync(path.join(CAPTURE, rel));
+  const digests: Record<string, string> = {};
+  for (const dir of ["refetch", "refetch-register"])
+    for (const line of bytes(`${dir}/SHA256SUMS`).toString("utf8").split("\n")) {
+      const m = /^([0-9a-f]{64})\s+(\S+)$/.exec(line.trim());
+      if (!m) continue;
+      const got = createHash("sha256").update(bytes(`${dir}/${m[2]}`)).digest("hex");
+      if (got !== m[1]) throw new Error(`digest mismatch: ${dir}/${m[2]}`);
+      digests[`${dir}/${m[2]}`] = got;
+    }
+  const text = (rel: string) => {
+    if (!digests[rel]) throw new Error(`no digest for ${rel}`);
+    return bytes(rel).toString("utf8");
+  };
+  const tools = (JSON.parse(text("refetch/tools-list.result.json")).tools as RawTool[]).map((t) => {
+    const ui = t._meta?.ui ?? {};
+    return {
+      name: t.name,
+      title: t.title ?? null,
+      description: t.description ?? null,
+      inputSchema: t.inputSchema ?? { type: "object" },
+      uiResourceUri: ui.resourceUri ?? null,
+      visibility: ui.visibility ?? ["model", "app"],
+      allowed: true,
+      globalEntrypoint: (ui.entrypoints ?? []).some((e) => e?.type === "global"),
+    };
+  });
+  const settingsTool = tools.find((t) => t.name === "open_settings")!;
+  const registerResult = JSON.parse(text("refetch-register/register_tool.github.result.json"));
+  const readMeta = JSON.parse(text("refetch-register/register.github.read.meta.json")) as { uri: string; mimeType: string };
+  const request = JSON.parse(text("refetch-register/register_tool.github.request.json")) as { name: string; arguments: Record<string, unknown> };
+  const seed: NonNullable<Seed["mcpApps"]> = {
+    sandboxUrl: SANDBOX_URL,
+    tools: { [APPS]: { ...contract.tools.ok, serverName: "superbash", tools }, [PLAIN]: contract.tools.plainServer, broken: contract.tools.unreachable },
+    open: {
+      open_settings: {
+        ...contract.open.ok,
+        tool: settingsTool,
+        resource: { uri: settingsTool.uiResourceUri, mimeType: "text/html;profile=mcp-app", html: text("refetch/settings.html"), meta: null },
+      },
+    },
+    call: {
+      open_settings: { status: "OK", result: JSON.parse(text("refetch/open_settings.result.real.json")) },
+      register_tool: { status: "OK", result: registerResult },
+    },
+    read: { [readMeta.uri]: { status: "OK", result: { contents: [{ uri: readMeta.uri, mimeType: readMeta.mimeType, text: text("refetch-register/register.github.initial.html") }] } } },
+  };
+  return { seed, digests, request, uri: readMeta.uri, registerResult };
+};
+const CANON = CAPTURE ? canonical() : null;
+
+test.describe("#269: the canonical superbash answers through the IPC fixture", () => {
+  test.skip(!CANON, "BANTOU_CAPTURE_226 is not set");
+  test.use({ seed: { ...boardSeed, mcpApps: CANON?.seed ?? mcpApps } });
+
+  test("the settings View lists the commands, and the GitHub register button leads, after the consent, to the real first screen", async ({ page }, testInfo) => {
+    const c = CANON!;
+    expect(c.digests["refetch/settings.html"]).toBe("1d2b46f22b7a1500572c24a80ae00f05009519cf1982b65a1321bd22fb91062e");
+    expect(c.digests["refetch/register.html"]).toBe("cf613709a06e8779bb5fb71c119b8a4e6ec78d6cbba8764211bef0e33fa41de8");
+    expect(c.uri).toBe("ui://superbash/register?command=github");
+    expect(c.registerResult.structuredContent.uri).toBe(c.uri);
+
+    await serveSandbox(page);
+    await openCommon(page);
+    await expect(direct(page)).toHaveCount(1);
+    await direct(page, APPS).click();
+    await expect(by(page, "view")).toHaveAttribute("data-ready", "true");
+    await expect(by(page, "view")).toHaveAttribute("data-tool", "open_settings");
+    const v = view(page);
+    await expect(v.locator("#settings")).toHaveAttribute("data-state", "list");
+    await expect(v.locator("#settings-items tr")).toHaveCount(4);
+    const row = v.locator('#settings-items tr[data-command="github"]');
+    await expect(row).toHaveAttribute("data-credential-status", "unregistered");
+    await expect(row.locator("button")).toHaveText("登録");
+    // #269: the View got the theme of the screen in the standard host context and applied it to its document.
+    const applied = await v.locator("html").evaluate((el) => ({ theme: el.getAttribute("data-theme"), bg: (el as HTMLElement).style.getPropertyValue("--color-background-primary") }));
+    testInfo.annotations.push({ type: "269-applied", description: JSON.stringify(applied) });
+    await page.screenshot({ path: testInfo.outputPath("269-1-settings-list.png") });
+
+    await row.locator("button").click();
+    await expect(by(page, "ask")).toHaveAttribute("data-kind", "tool");
+    expect((await ops(page)).filter((o) => o.variables.name === "register_tool")).toEqual([]);
+    await page.screenshot({ path: testInfo.outputPath("269-2-register-consent.png") });
+    await by(page, "ask-yes").click();
+
+    // The real first screen: the title of the captured HTML, read through resources/read. Its submit button is shown and not pressed.
+    await expect(v.locator("#register-view")).toBeVisible();
+    await expect(v.locator("#screen h1")).toHaveText("GitHub App 接続");
+    await expect(v.locator("#submit")).toBeVisible();
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: testInfo.outputPath("269-3-register-first-screen.png") });
+
+    const sent = await ops(page);
+    testInfo.annotations.push({ type: "269-ops", description: JSON.stringify(sent.map((o) => [o.op, o.variables.name ?? o.variables.uri ?? o.variables.toolName])) });
+    expect(sent.map((o) => o.op)).toEqual(["McpAppOpen", "McpAppCallTool", "McpAppCallTool", "McpAppReadResource"]);
+    expect(sent[1].variables).toMatchObject({ name: "open_settings", arguments: {}, origin: "USER" });
+    expect(sent[2].variables).toMatchObject({ name: c.request.name, arguments: c.request.arguments, origin: "VIEW" });
+    expect(sent[3].variables).toMatchObject({ uri: c.uri });
+    expect(applied.theme).toBe("dark");
+    expect(applied.bg).not.toBe("");
   });
 });
