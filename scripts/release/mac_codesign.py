@@ -18,11 +18,10 @@ from pathlib import Path
 from xml.parsers.expat import ExpatError
 
 import apple_platform as ap
+from cms_verify import APPLE_TSA, CMS_SIGNATURE, CODE_DIRECTORY, CmsError, Tsa, read_superblob, verify_code_cms
 
 CERT_ENV = "BANTOU_CODESIGN_CERT_PATH"
 KEY_ENV = "BANTOU_CODESIGN_KEY_PATH"
-# rcodesign の既定と同じ Apple の TSA
-TIMESTAMP_URL = "http://timestamp.apple.com/ts01"
 
 REPO = Path(__file__).resolve().parents[2]
 # 署名してよい app の bundle ID と entitlements（tauri.conf.json の bundle.macOS.entitlements と同じ file）
@@ -90,15 +89,17 @@ def read_info(app: Path) -> dict:
         raise SignError(f"Contents/Info.plist を読めない: {app}") from None
 
 
-def check_cms(signature: dict, identity: Identity, name: str, timestamp: bool) -> None:
-    cms = signature.get("cms")
-    require(cms, f"{name}: 証明書つきの署名でない（ad-hoc か未署名）")
-    signers = cms["signers"]
-    require(len(signers) == 1 and signers[0]["signature_verifies"], f"{name}: 署名を証明書で検証できない（鍵の組が違う）")
-    require(any("Code Signing" in c.get("apple_extended_key_usages", []) for c in cms["certificates"]), f"{name}: 証明書の用途がコード署名でない")
-    if timestamp:
-        token = signers[0].get("time_stamp_token")
-        require(token and all(s["signature_verifies"] for s in token["signers"]), f"{name}: timestamp が無いか、検証できない")
+def check_cms(signature: dict, path: Path, offset: int, identity: Identity, name: str, tsa: Tsa | None) -> None:
+    require(signature.get("cms"), f"{name}: 証明書つきの署名でない（ad-hoc か未署名）")
+    with path.open("rb") as f:
+        f.seek(offset)
+        blobs = read_superblob(f.read())
+    require(CODE_DIRECTORY in blobs and CMS_SIGNATURE in blobs, f"{name}: 署名の blob が足りない")
+    try:
+        verify_code_cms(blobs[CMS_SIGNATURE][8:], blobs[CODE_DIRECTORY], identity.der, tsa)
+    except CmsError as e:
+        raise SignError(f"{name}: {e}") from None
+    require(any("Code Signing" in c.get("apple_extended_key_usages", []) for c in signature["cms"]["certificates"]), f"{name}: 証明書の用途がコード署名でない")
     directory = signature["code_directory"]
     require(directory["digest_type"] == "sha256", f"{name}: digest が sha256 でない")
 
@@ -111,13 +112,13 @@ def slot(signature: dict, name: str) -> str:
     return ""
 
 
-def signature_of(entities: list[dict], kind: str) -> dict:
+def entity_of(entities: list[dict], kind: str) -> dict:
     found = [e["entity"][kind] for e in entities if isinstance(e["entity"], dict) and kind in e["entity"]]
     require(len(found) == 1, "1 arch の署名でない（universal binary は対象外）")
-    return found[0].get("signature") or {}
+    return found[0]
 
 
-def verify_app(app: Path, identity: Identity, *, timestamp: bool) -> None:
+def verify_app(app: Path, identity: Identity, tsa: Tsa | None) -> None:
     """署名済みの .app の全 Mach-O と、封をした全 file を確かめる。"""
     info = read_info(app)
     bundle_id = info.get("CFBundleIdentifier")
@@ -129,10 +130,11 @@ def verify_app(app: Path, identity: Identity, *, timestamp: bool) -> None:
 
     cdhashes = {}
     for name in binaries:
-        problems = ap.verify_macho(app / name)
-        require(not problems, f"{name}: 署名の検証に通らない")
-        signature = signature_of(ap.read_signature(app / name), "mach_o")
-        check_cms(signature, identity, name, timestamp)
+        entity = entity_of(ap.read_signature(app / name), "mach_o")
+        signature = entity.get("signature") or {}
+        offset = int(entity.get("macho_signature_start_offset", "0").split(" / ")[0])
+        check_cms(signature, app / name, offset, identity, name, tsa)
+        require(not ap.verify_macho(app / name), f"{name}: 署名の検証に通らない")
         directory = signature["code_directory"]
         identifier = bundle_id if name == main else Path(name).name
         require(directory["identifier"] == identifier, f"{name}: identifier が {identifier} でない")
@@ -167,10 +169,11 @@ def verify_app(app: Path, identity: Identity, *, timestamp: bool) -> None:
     apple_verify(["--deep", "--strict"], app)
 
 
-def verify_dmg(dmg: Path, source: Path, identity: Identity, *, timestamp: bool) -> None:
+def verify_dmg(dmg: Path, source: Path, identity: Identity, tsa: Tsa | None) -> None:
     """署名済みの dmg の署名と、中身が入力から変わっていない事を確かめる。"""
-    signature = signature_of(ap.read_signature(dmg), "dmg")
-    check_cms(signature, identity, dmg.name, timestamp)
+    entity = entity_of(ap.read_signature(dmg), "dmg")
+    signature = entity.get("signature") or {}
+    check_cms(signature, dmg, entity.get("code_signature_offset", 0), identity, dmg.name, tsa)
     directory = signature["code_directory"]
     require(directory["identifier"] == dmg.stem, f"identifier が {dmg.stem} でない")
     require(directory["flags"] == "CodeSignatureFlags(0x0)", "flags が付いている")
@@ -206,7 +209,7 @@ def produce(out: Path, make: Callable[[Path], None]) -> None:
         shutil.rmtree(work, ignore_errors=True)
 
 
-def sign_app(src: Path, out: Path, timestamp_url: str) -> Identity:
+def sign_app(src: Path, out: Path, tsa: Tsa | None) -> Identity:
     require(src.is_dir() and not src.is_symlink(), f"入力の .app が無い: {src}")
     require(out.suffix == ".app", "--out は .app の path にする")
     require(not out.resolve().is_relative_to(src.resolve()), "--out を入力の中には置けない")
@@ -228,36 +231,36 @@ def sign_app(src: Path, out: Path, timestamp_url: str) -> Identity:
             )
             for name in binaries
         }
-        ap.sign(work, signer=identity.signer(), paths=paths, timestamp_url=timestamp_url)
-        verify_app(work, identity, timestamp=timestamp_url != "none")
+        ap.sign(work, signer=identity.signer(), paths=paths, timestamp_url=tsa.url if tsa else "none")
+        verify_app(work, identity, tsa)
 
     produce(out, make)
     return identity
 
 
-def sign_dmg(src: Path, out: Path, timestamp_url: str) -> Identity:
+def sign_dmg(src: Path, out: Path, tsa: Tsa | None) -> Identity:
     require(src.is_file() and not src.is_symlink() and ap.path_type(src) == "dmg", f"入力が dmg でない: {src}")
     require(out.suffix == ".dmg", "--out は .dmg の path にする")
-    require(not signature_of(ap.read_signature(src), "dmg"), "入力の dmg が既に署名済み")
+    require(not entity_of(ap.read_signature(src), "dmg").get("signature"), "入力の dmg が既に署名済み")
     identity = Identity()
 
     def make(work: Path) -> None:
         shutil.copyfile(src, work)
-        ap.sign(work, signer=identity.signer(), binary_identifier=out.stem, timestamp_url=timestamp_url)
-        verify_dmg(work, src, identity, timestamp=timestamp_url != "none")
+        ap.sign(work, signer=identity.signer(), binary_identifier=out.stem, timestamp_url=tsa.url if tsa else "none")
+        verify_dmg(work, src, identity, tsa)
 
     produce(out, make)
     return identity
 
 
-def main(prog: str, what: str, sign: Callable[[Path, Path, str], Identity]) -> int:
+def main(prog: str, what: str, sign: Callable[[Path, Path, Tsa | None], Identity], tsa: Tsa | None = APPLE_TSA) -> int:
+    """正式な入口は常に Apple の TSA を使う。tsa を替えられるのは、この関数を呼ぶ試験だけ。"""
     parser = argparse.ArgumentParser(prog=prog, description=f"{what} にコード署名する")
     parser.add_argument("source", type=Path, help=f"未署名の {what}（変えない）")
     parser.add_argument("--out", type=Path, required=True, help=f"まだ無い {what} の path")
-    parser.add_argument("--timestamp-url", default=TIMESTAMP_URL, help='TSA の URL。"none" は付けない（試験用）')
     args = parser.parse_args()
     try:
-        identity = sign(args.source, args.out, args.timestamp_url)
+        identity = sign(args.source, args.out, tsa)
     except SignError as e:
         print(f"{prog}: {e}", file=sys.stderr)
         return 1

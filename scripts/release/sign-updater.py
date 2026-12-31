@@ -87,12 +87,12 @@ def write_atomic(path: Path, data: bytes) -> None:
 
 
 def sign(artifact: Path, pubkey: Path) -> Path:
+    # 古い署名を成功と取り違えないよう、他の入力を読む前に消す（どの理由で失敗しても .sig は残らない）
+    signature = artifact.with_name(f"{artifact.name}.sig")
+    signature.unlink(missing_ok=True)
     if not artifact.is_file():
         raise SignError(f"対象の file が無い: {artifact}")
-    signature = artifact.with_name(f"{artifact.name}.sig")
     public_key = load_public_key(pubkey)
-    # 古い署名を成功と取り違えないよう、先に消す
-    signature.unlink(missing_ok=True)
 
     data = artifact.read_bytes()
     with load_secret_key() as key:

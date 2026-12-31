@@ -258,6 +258,8 @@ test("sign-updater.py は失敗したら .sig を残さず、鍵と password を
       ["違う password", other.pub, signingEnv(other, { TAURI_SIGNING_PRIVATE_KEY_PASSWORD: "wrong-pass" }), /秘密鍵を開けない/],
       ["壊れた鍵", key.pub, signingEnv(key, { TAURI_SIGNING_PRIVATE_KEY_PATH: broken }), /秘密鍵の形が不正/],
       ["鍵が 2 つ", key.pub, signingEnv(key, { TAURI_SIGNING_PRIVATE_KEY: secrets[1] }), /両方が在る/],
+      ["公開鍵が無い", join(dir, "none.pub"), signingEnv(key), /公開鍵を読めない/],
+      ["壊れた公開鍵", broken, signingEnv(key), /公開鍵の形が不正/],
       ["鍵が無い", key.pub, signingEnv(key, { TAURI_SIGNING_PRIVATE_KEY_PATH: "" }), /鍵は作らない/],
     ];
     for (const [name, pub, env, message] of cases) {

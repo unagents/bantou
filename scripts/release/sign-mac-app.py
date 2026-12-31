@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.12,<3.14"
-# dependencies = ["apple-platform-py==0.1.0"]
+# dependencies = ["apple-platform-py==0.1.0", "asn1crypto==1.5.1", "cryptography==51.0.1"]
 # ///
 """.app にコード署名し、検証まで通った複製を --out に置く。入力は変えない。
 

@@ -1,7 +1,7 @@
 # ADR 0001: リリースの署名を uv で実行する script に統一する
 
 - 日付: 2027-01-01
-- 状態: 提案（#278 の review 待ち）
+- 状態: 提案（#278 の review 待ち）。**正式な鍵を apple-platform-py に読ませる事は、まだ承認されていない**
 
 ## 背景
 
@@ -14,6 +14,8 @@
 - Mac の app と dmg: `sign-mac-app.py` と `sign-mac-dmg.py`。`apple-platform-py` 0.1.0 を使う。
 - 依存は script の隣の `<script>.py.lock` に、間接の依存まで hash つきで固定する。
 - 鍵、証明書、公開鍵、署名の形式、検証の契約は変えない。
+- コード署名の検証は、署名した library だけに頼らない。`cms_verify.py` が `asn1crypto` 1.5.1（MIT）と `cryptography` 51.0.1 で CMS と timestamp を検証する。
+- 正式な入口は常に Apple の TSA を使い、timestamp を省く引数を持たない。
 - script がする事は、入力の照合、署名、署名の検証だけ。製品の試験は流さない。
 
 ## 採用した library
@@ -29,6 +31,33 @@
 - sdist に入っている apple-codesign の source は、上流の commit `2312b1e5` と `.gitignore` 以外で差が無い。
 - 203 で使うのは manylinux_2_28 x86_64 の wheel。
 
+## 配布物の来歴（2027-01-01 に確認）
+
+`pypi-attestations` 0.0.32 の `verify pypi --repository <repo> pypi:<file>` で、次の 2 つの wheel の attestation を検証した。どちらも通り、違う repo を指定すると落ちた。
+
+| 項目 | manylinux_2_28 x86_64 | macOS arm64 |
+|---|---|---|
+| SHA-256 | `f020b5c7d35935520477eff92a2d008fc2c80ba86505c3aae0f8841cca4ab406` | `7bfcea8d9e8067f0fa4f4a13a4c7436eace6817987464b82ac8e34da0ee95cd9` |
+| 公開者 | GitHub の `kyleavery/apple-platform-py`、environment `pypi` | 同じ |
+| workflow | `.github/workflows/wheels.yml`、GitHub が用意した runner、run 31552174718 | 同じ |
+| ref と commit | `refs/tags/v0.1.0`、`7d1b6759e3c0c2d96296f732e0e7aaffb99a9d06` | 同じ |
+
+- **証明される事**: この hash の file を、この commit の workflow が PyPI に公開した。種類は PyPI の publish attestation（`https://docs.pypi.org/attestations/publish/v1`）。
+- **証明されない事**: この file がその source から build された事。SLSA の build provenance は PyPI の attestation に無く、GitHub の attestation の API も 404 だった。
+- 状況の証拠: その commit の `wheels.yml` は、同じ run の中で source から wheel を build して公開する。run の build と公開の job は成功している。
+- source の照合: その commit の submodule は上流の `2312b1e5`。sdist の中身は、その commit と上流の tree に対して、package の metadata と `.gitignore` などの設定以外で差が無い。
+- 弱い所: tag の commit には検証できる署名が無い。workflow は外部の action を commit でなく tag や branch で指している。
+- `py-minisign` の wheel の attestation も通った（`x13a/py-minisign`、`publish.yml`、`refs/tags/v0.21.1`、`d1c09a41da54726d598caf52c6151bd310bfc6bf`）。中身は Python だけで、source と照合できる。
+
+## 正式な鍵を読ませる前に決める事
+
+| 案 | 得られる事 | 残る事 |
+|---|---|---|
+| A: PyPI の wheel をそのまま使う | 公開元と commit まで証明つき | source からの build は公開者の workflow を信じる |
+| B: 照合済みの source から自分で隔離 build した wheel に固定する（推奨） | build した環境と source を自分で確かめられる | wheel の置き場と、版を上げるたびの build が要る |
+
+B の手順の案（**未実施**）: sdist（`f6fdcb4a06a4caa89eecc3e296273bb84028dbd37da69dd231bfdf15fad67dd2`）を、鍵の無い使い捨ての Linux x86_64 container で、Rust 1.94.0 と同梱の `Cargo.lock` を使って build する。出来た wheel の SHA-256 を lock に入れ、互換の試験を流してから使う。Mac 用の wheel は作らない。正式な署名は 203 で行うため。
+
 ## 比べた案
 
 | 案 | 採らない理由 |
@@ -42,11 +71,12 @@
 - minisign: 鍵 2 種（空の password と空でない password）、対象 2 種、鍵の渡し方 2 種、署名の道具 2 種（Tauri CLI 2.11.4 と `sign-updater.py`）の 16 通りを、`minisign-verify` 0.2.5（tauri-plugin-updater 2.10.1 と同じ呼び方）と Center の Node verifier で検証し、すべて通った。
 - Mac の app: 公開済み v0.1.131 の `bantou.app` を合成証明書で署名し直した。identifier、flags、entitlements、digest、runtime version、封の数、designated requirement の形は公開物と同じ。違いは証明書、署名の size、署名時刻だけ。macOS の `codesign --verify --deep --strict` に通った。
 - Mac の dmg: 公開済み v0.1.131 の dmg の複製に署名し、`codesign --verify --strict` に通った。v0.1.131 の dmg 自体は未署名。
-- 否定: 改竄、違う鍵、違う password、壊れた鍵、用途の違う証明書、ad-hoc、届かない TSA、lock の hash の改竄を拒む。
+- 否定: 改竄、違う鍵、違う password、壊れた鍵、用途の違う証明書、名前が同じ別の証明書、ad-hoc、届かない TSA、lock の hash の改竄を拒む。
+- timestamp: 無い物、別の署名の物、署名者が空の物、署名を壊した物、信頼しない root の物を拒む。
+- 公開済み v0.1.131 の `bantou.app` は、証明書の照合と Apple の timestamp の検証を含む新しい検証に通った。
 
 ## 残る危険
 
-- apple-platform-py の wheel の native library が、公開された source から build された物である事は確かめられない。hash の固定が保証するのは、毎回同じ物を使う事だけ。
 - どちらの library も利用の実績が少ない。版を上げる時は、上の互換の確認をやり直す。
 - 初回の実行は PyPI への接続が要る。合う版の Python が無ければ、uv がそれも取得する。
 - 203 での実行と、正式な鍵での署名は確かめていない。
