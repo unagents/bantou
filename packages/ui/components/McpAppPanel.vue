@@ -214,7 +214,9 @@ async function openApp(server: string, tool: McpAppTool, directList?: NonNullabl
       {
         appSessionId: id,
         resource: { html: r.resource.html, meta: r.resource.meta },
-        tools: lists.get(server)?.result?.tools,
+        // #274: a settings App is judged by the list its button was pressed on (its configHash was checked above), not by a later read.
+        tools: directList ? directList.tools : lists.get(server)?.result?.tools,
+        settingsEntry: direct ? tool.name : undefined,
         platform: platform.centerSidecar === false ? "web" : "desktop",
         locale: navigator.language,
         // #269: the theme of the screen as it is now (the standard host context; colors only).

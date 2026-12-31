@@ -119,13 +119,17 @@ extend type Mutation {
 - `_meta.ui.permissions` は初版では付与しない（`allow` 属性を付けない）。
 - 設定画面を開く・一覧を見る・UI を開くだけでは道具を呼ばない。道具の実行は、利用者が引数を確かめて実行を押した時（`origin: USER`）と、View からの `tools/call`（`origin: VIEW`）だけ。
 - 利用者の実行の順: Host → View `ui/notifications/tool-input` → `mcpAppCallTool` → Host → View `ui/notifications/tool-result`（中止は `ui/notifications/tool-cancelled`）。`tool-input-partial` は送らない。
-- View からの `tools/call` は、その `appSessionId` で道具ごとに最初の 1 回、利用者の同意を取る。同意は保存しない（閉じたら消える）。
+- View からの `tools/call` は、その `appSessionId` で道具ごとに最初の 1 回、利用者の同意を取る。同意は保存しない（閉じたら消える）。例外は次の「設定画面として開いた App」だけ。
+- 設定画面として開いた App（#274、理由は `docs/adr/0001-settings-app-steps-without-consent.md`）: 利用者が接続の「設定」ボタンで開き、一覧の `configHash` と直接起動の宣言が open の応答と合った App では、次の `tools/call` に同意を取らない。効くのはその `appSessionId` だけで、`origin` は `VIEW` のまま送る。
+  - 画面専用の道具: ボタンを押した時の一覧に在り、`allowed` が true、`visibility` が `["app"]` だけで、`uiResourceUri`（query と fragment を除く）がこの App に紐付いた画面と同じ物。紐付く画面は、直接起動の道具が宣言した `uiResourceUri`。View が `resources/read` で読んだだけの画面は紐付かない。
+  - 一覧へ戻る操作: 直接起動の道具そのものを、引数なしで呼び直す時。
+  - 上以外の道具の同意、`FORBIDDEN` / `STALE` / `CLOSED` の扱い、取消、`ui/open-link` と `auth-webview/open` の同意は変わらない。
 - View → Host の扱い:
 
 | method | 扱い |
 |---|---|
 | `ui/initialize` / `ui/notifications/initialized` / `ping` | 応じる。hostContext に接続の設定・鍵・session の中身を入れない。#269: hostContext には画面のテーマを標準の `theme`（`light` / `dark`）と `styles.variables` で入れる。色だけで、既存の `--color-cork-*` のうち 12 個を標準の key へ対応させる（対応表は `packages/ui/api/mcp-app-theme.ts`。`--color-cork-accent-hover` は対応する標準の key が無いので送らない）。bantou 独自の key は足さない。画面のテーマが変わったら `ui/notifications/host-context-changed` で変わった key だけを送る |
-| `tools/call` | 同意の後 `mcpAppCallTool(origin: VIEW)` |
+| `tools/call` | 同意の後 `mcpAppCallTool(origin: VIEW)`。設定画面として開いた App の例外は上のとおり（#274） |
 | `resources/read` | `mcpAppReadResource` |
 | `ui/open-link` | `http:` / `https:` だけ（userinfo 付きと 2048 字超は不可）。毎回 URL を見せて同意を取り、常に既定の browser で開く。認可用の窓へは行かない |
 | `auth-webview/open`（拡張） | params `{ id, url }`、成功の result `{}`。Host は hostCapabilities の `experimental["auth-webview"].available` で使えるかを常に示す（Desktop は true、Web は false）。false の shell では同意を出さずに error を返し、既定の browser へは代替しない。url の検査は `ui/open-link` と同じ。同意の後、bantou の認可用の窓（main とは別の窓、Tauri の command 無し、cookie / storage は main と分ける）で開く。同意の拒否と窓の失敗は error で、既定の browser へは代替しない。`id` は View が付ける不透明な文字列（空は不可）で、Host は View ごとに最新の `id` だけを覚える。新しい open は同じ View の前の窓を閉じてから開く。認可用の窓は app 全体で 1 つだけで、別の View の窓が在る間の open は error。View へ窓の label は返さない |

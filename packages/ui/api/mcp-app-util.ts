@@ -56,6 +56,30 @@ export const MCP_APP_TOOL_KIND_TEXT: Record<McpAppToolKind, string> = { denied: 
 /** The View may call this tool (its visibility has "app"); the Center checks the same and answers FORBIDDEN otherwise. */
 export const mcpAppViewMayCall = (t: Pick<McpAppTool, "visibility" | "allowed">): boolean => t.allowed && t.visibility.includes("app");
 
+/** A `ui://` URI without its query and fragment: the screens of one UI resource. null = not a UI resource. */
+const uiBase = (uri: string | null | undefined): string | null => (uri?.startsWith("ui://") ? uri.replace(/[?#].*$/s, "") : null);
+
+/**
+ * #274: the screens bound to an App the user opened by the settings button of its connection. Only what the Host has from the server's
+ * own declaration is a source; what the View reads or says never adds one (docs/adr/0001).
+ */
+export function mcpAppSettingsScreens(entry: Pick<McpAppTool, "uiResourceUri">): ReadonlySet<string> {
+  const own = uiBase(entry.uiResourceUri);
+  return new Set(own ? [own] : []);
+}
+
+/**
+ * #274: whether a `tools/call` of the View in a settings App runs without "allow this run":
+ * the entry point itself, called again with no arguments (back to the list), or a tool only the App may call (visibility is "app" alone)
+ * whose UI resource is one of the bound screens. Every other tool is asked for as before.
+ */
+export function mcpAppSettingsStep(entry: Pick<McpAppTool, "name">, screens: ReadonlySet<string>, tool: McpAppTool, args: unknown): boolean {
+  if (!mcpAppViewMayCall(tool)) return false;
+  if (tool.name === entry.name) return !!args && typeof args === "object" && !Array.isArray(args) && Object.keys(args).length === 0;
+  const uri = uiBase(tool.uiResourceUri);
+  return tool.visibility.every((v) => v === "app") && uri !== null && screens.has(uri);
+}
+
 /** The text shown for a status. It never carries the server's error text, URL, header or key (the Center does not send them). */
 export const MCP_APP_STATUS_TEXT: Record<McpAppStatus, string> = {
   OK: "取得できた",
