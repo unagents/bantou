@@ -9,6 +9,7 @@ import { getPlatform } from "~/tauri";
 import { openExternalUrl } from "../api";
 import { createMcpAppAskQueue, type McpAppAsk } from "../api/mcp-app-ask";
 import { createMcpAppAuthView } from "../api/mcp-app-auth-view";
+import { createMcpAppLists, mcpAppOnce } from "../api/mcp-app-direct";
 import { createMcpAppHost, MCP_APP_MIN_HEIGHT, type McpAppHost } from "../api/mcp-app-host";
 import { MCP_APP_NO_SANDBOX_TEXT, mcpAppSandboxSrc } from "../api/mcp-app-sandbox-util";
 import type { McpAppSettled } from "../api/mcp-app-settled";
@@ -60,25 +61,14 @@ const target = (name: string) => (props.session ? { session: props.session, name
 interface ListState { loading: boolean; result?: McpAppToolsResult | null; error?: string }
 const lists = reactive<Record<string, ListState>>({});
 
-// The newest read of each connection: an answer of an earlier read (the settings before a save) does not replace a later one.
-const listSeq: Record<string, number> = {};
-async function loadTools(name: string, again = false) {
-  if (lists[name]?.loading && !again) return;
-  const seq = (listSeq[name] = (listSeq[name] ?? 0) + 1);
-  lists[name] = { loading: true };
-  try {
-    const result = await fetchMcpAppTools(target(name));
-    if (listSeq[name] === seq) lists[name] = { loading: false, result };
-  } catch (e) {
-    if (listSeq[name] === seq) lists[name] = { loading: false, error: e instanceof Error ? e.message : String(e) };
-  }
-}
+// The newest read of each connection wins, and an answer for a connection that is no longer listed is dropped (api/mcp-app-direct.ts).
+const listReads = createMcpAppLists(lists, (name) => fetchMcpAppTools(target(name)));
+const loadTools = (name: string) => listReads.load(name);
 
 // ---- the direct entry points (#261): each answer is kept under its own connection name (with its configHash), and reading calls no tool.
 function loadDirect() {
   if (!props.directEntries) return;
-  for (const k of Object.keys(lists)) if (!names.value.includes(k)) delete lists[k];
-  for (const n of names.value) void loadTools(n, true);
+  void listReads.loadAll(names.value);
 }
 watch(() => props.serversText, loadDirect, { immediate: true });
 /** The declared direct entry point of a connection, once its tools are read: null = none, not allowed, not read, or more than one. */
@@ -133,7 +123,7 @@ const openKey = (server: string, tool: string) => `${server}\n${tool}`;
  */
 async function openApp(server: string, tool: McpAppTool, direct = false) {
   // One run per open: a View that initializes again does not run the tool again.
-  let directRan = false;
+  const directOnce = mcpAppOnce();
   const auth = beginAuth(props.authRequestId, (s) => emit("settled", s));
   // The same auth request id again: nothing is closed and nothing is opened, the first App stays as it is.
   if (auth.repeat) return;
@@ -210,10 +200,11 @@ async function openApp(server: string, tool: McpAppTool, direct = false) {
           const o = opened.value;
           if (o?.appSessionId !== id) return;
           o.ready = true;
-          if (!direct || directRan) return;
-          directRan = true;
+          if (!direct) return;
           // The declared tool of this open, on the Host of this open only (a closed or replaced View gets nothing).
-          if (host === h) void runWith(h, tool.name, {});
+          directOnce(() => {
+            if (host === h) void runWith(h, tool.name, {});
+          });
         },
         onLog: (level, data) => {
           if (import.meta.dev) console.debug(`[mcp-app ${level}]`, data);
