@@ -1,9 +1,10 @@
-// manifest.json を既存の Tauri signer（minisign 形式を base64 で包んだもの）で署名し、manifest.json.sig を作る。
+// manifest.json を Tauri updater と同じ形式（minisign 形式を base64 で包んだもの）で署名し、manifest.json.sig を作る。
+// 署名の本体は scripts/release/sign-updater.py（uv で実行。Mac の更新用 tar.gz と共通）。
 // build（build-linux.ts）とは別の、配布前の独立した工程。鍵は作らない。
 // 使い方: node scripts/sign-manifest.mjs <出力dir> --pubkey <公開鍵file>
-//   秘密鍵   : TAURI_SIGNING_PRIVATE_KEY_PATH または TAURI_SIGNING_PRIVATE_KEY（tauri が直接読む）
+//   秘密鍵   : TAURI_SIGNING_PRIVATE_KEY_PATH または TAURI_SIGNING_PRIVATE_KEY（sign-updater.py が直接読む）
 //   password : TAURI_SIGNING_PRIVATE_KEY_PASSWORD
-//   tauri CLI: TAURI_BIN（既定 "tauri"）
+//   uv       : PATH に在る uv
 // 鍵と password の値は出力しない。署名の前に manifest を共通の契約（parseUpdateManifest）で確かめ、
 // 署名の後に verify-updater.mjs で公開鍵による検証をする（--pubkey は必須）。
 import { execFileSync } from "node:child_process";
@@ -15,6 +16,7 @@ import { parseUpdateManifest } from "../src/update-manifest.ts";
 // src/update-manifest.ts の MANIFEST_NAME / MANIFEST_SIGNATURE_NAME と同じ値（test で照合する）
 export const MANIFEST_NAME = "manifest.json";
 export const MANIFEST_SIGNATURE_NAME = "manifest.json.sig";
+const SIGNER = fileURLToPath(new URL("../../../scripts/release/sign-updater.py", import.meta.url));
 
 function fail(message) {
   console.error(`sign-manifest: ${message}`);
@@ -57,10 +59,10 @@ function main() {
   rmSync(signature, { force: true });
 
   try {
-    // 出力は表示しない（鍵・password を画面に残さない）
-    execFileSync(process.env.TAURI_BIN ?? "tauri", ["signer", "sign", manifest], { stdio: "ignore" });
+    // stderr は理由を見せるために通す（sign-updater.py は鍵・password の値を出さない）
+    execFileSync("uv", ["run", "--quiet", "--locked", "--script", SIGNER, manifest, "--pubkey", resolve(pubkey)], { stdio: ["ignore", "ignore", "inherit"] });
   } catch (e) {
-    fail(`tauri signer sign が失敗した（status ${e.status ?? "なし"}${e.code ? `、${e.code}` : ""}）`);
+    fail(`sign-updater.py が失敗した（status ${e.status ?? "なし"}${e.code ? `、${e.code}` : ""}）`);
   }
   if (!existsSync(signature)) fail(`${signature} が作られなかった`);
 
