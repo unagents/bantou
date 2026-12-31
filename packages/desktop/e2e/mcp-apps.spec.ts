@@ -244,6 +244,53 @@ test.describe("settings: MCP Apps of the saved connections", () => {
     expect(await mock(page, (m) => JSON.stringify(m.calls).includes("https://example.com/"))).toBe(false);
   });
 
+  test("#268: the consent is drawn above the View; when the View's request ends it leaves the screen, and nothing is called for it", async ({ page }, testInfo) => {
+    await serveSandbox(page);
+    await openCommon(page);
+    await list(page, APPS);
+    await openOf(page, APPS, "show_counter").click();
+    await expect(by(page, "view")).toHaveAttribute("data-ready", "true");
+
+    // The View asks for a tool: the consent is in sight, above the View, in the same settings modal.
+    await view(page).locator("#inc").click();
+    await expect(by(page, "ask")).toHaveAttribute("data-kind", "tool");
+    await expect(by(page, "ask")).toBeInViewport();
+    await expect(page.getByTestId("mcp-tools-list")).toBeVisible();
+    const askBox = (await by(page, "ask").boundingBox())!;
+    const frameBox = (await by(page, "frame").boundingBox())!;
+    expect(askBox.y + askBox.height).toBeLessThanOrEqual(frameBox.y);
+    await page.screenshot({ path: testInfo.outputPath("268-1-ask-above-view.png") });
+
+    // The View's request ends (what the View's SDK sends when its request times out): the consent leaves the screen, nothing is sent.
+    await view(page)
+      .locator("#inc")
+      .evaluate(() => {
+        const w = window as unknown as { n: number };
+        parent.postMessage({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: w.n - 1, reason: "timeout" } }, "*");
+      });
+    await expect(by(page, "ask")).toBeHidden();
+    await page.screenshot({ path: testInfo.outputPath("268-2-ask-withdrawn.png") });
+    expect((await opNames(page)).filter((o) => o === "McpAppCallTool")).toEqual([]);
+    await expect(by(page, "view")).toHaveAttribute("data-ready", "true");
+
+    // The withdrawn consent consented to nothing: the next request is asked again, and only its own yes calls the tool.
+    await view(page).locator("#inc").click();
+    await expect(by(page, "ask")).toHaveAttribute("data-kind", "tool");
+    expect((await opNames(page)).filter((o) => o === "McpAppCallTool")).toEqual([]);
+    await by(page, "ask-yes").click();
+    await expect(view(page).locator("#v")).toHaveText("1");
+    expect((await opNames(page)).filter((o) => o === "McpAppCallTool")).toHaveLength(1);
+
+    // The consent of a link is drawn in the same place.
+    await view(page).locator("#link").click();
+    await expect(by(page, "ask")).toHaveAttribute("data-kind", "link");
+    await expect(by(page, "ask")).toBeInViewport();
+    await page.screenshot({ path: testInfo.outputPath("268-3-link-ask.png") });
+    await by(page, "ask-no").click();
+    await expect(by(page, "ask")).toBeHidden();
+    expect(await mock(page, (m) => JSON.stringify(m.calls).includes("https://example.com/"))).toBe(false);
+  });
+
   test("opening while the close is still on its way keeps the new View; the old close closes the old session once", async ({ page }) => {
     await serveSandbox(page);
     await openCommon(page);

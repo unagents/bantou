@@ -111,7 +111,18 @@ const ask = ref<McpAppAsk | null>(null);
 const asks = createMcpAppAskQueue((a) => {
   ask.value = a;
 });
-const confirm = (kind: McpAppAsk["kind"], text: string, detail: string) => asks.request(kind, text, detail);
+// #268: `signal` is the View's request the consent is for; when that request ends (timed out, cancelled) the consent leaves the screen.
+const confirm = (kind: McpAppAsk["kind"], text: string, detail: string, signal?: AbortSignal) => asks.request(kind, text, detail, signal);
+// #268: the consent is drawn above the View; the modal may be scrolled past it, so each new one is scrolled into sight.
+const askEl = ref<HTMLElement | null>(null);
+watch(
+  () => ask.value?.id,
+  async (id) => {
+    if (id === undefined) return;
+    await nextTick();
+    askEl.value?.scrollIntoView?.({ block: "center" });
+  },
+);
 function answer(e: Event, ok: boolean) {
   const el = e.target instanceof Element ? e.target.closest("[data-ask-id]") : null;
   const id = Number(el?.getAttribute("data-ask-id"));
@@ -199,12 +210,12 @@ async function openApp(server: string, tool: McpAppTool, directList?: NonNullabl
         readResource: readMcpAppResource,
         cancel: cancelMcpAppCall,
         close: settled.close,
-        confirmViewTool: (name, args) => {
+        confirmViewTool: (name, args, signal) => {
           const schema = lists.get(server)?.result?.tools?.find((t) => t.name === name)?.inputSchema;
-          return confirm("tool", `UI が道具「${name}」の実行を求めている`, mcpAppArgsForConfirm(args, schema));
+          return confirm("tool", `UI が道具「${name}」の実行を求めている`, mcpAppArgsForConfirm(args, schema), signal);
         },
-        confirmOpenLink: (href, to) =>
-          confirm("link", to === "auth" ? "UI が次の URL を bantou の認可用の窓で開く事を求めている" : "UI が次の URL を既定の browser で開く事を求めている", href),
+        confirmOpenLink: (href, to, signal) =>
+          confirm("link", to === "auth" ? "UI が次の URL を bantou の認可用の窓で開く事を求めている" : "UI が次の URL を既定の browser で開く事を求めている", href, signal),
         openExternal: (href) => openExternalUrl(href),
         authView: authWebview ? authView : undefined,
         onHeight: (px) => {
@@ -393,6 +404,15 @@ onBeforeUnmount(() => void closeApp());
         <span class="text-xs font-semibold">{{ opened.server }} / {{ opened.tool.title || opened.tool.name }}</span>
         <UButton class="ml-auto" size="xs" color="neutral" variant="subtle" label="閉じる" :data-testid="`${idPrefix}-mcp-app-close`" @click="closeApp" />
       </div>
+      <!-- #268: the consent is above the View (a View taller than the screen pushed it out of sight) and stays in sight while the modal scrolls. -->
+      <div v-if="ask" ref="askEl" class="border-default bg-default ring-primary sticky top-0 z-10 flex flex-col gap-1 rounded border p-2 ring-2" role="alert" :key="ask.id" :data-testid="`${idPrefix}-mcp-app-ask`" :data-kind="ask.kind" :data-ask-id="ask.id">
+        <p class="text-xs font-semibold">{{ ask.text }}</p>
+        <pre class="max-h-32 overflow-auto font-mono text-xs break-all whitespace-pre-wrap" :data-testid="`${idPrefix}-mcp-app-ask-detail`">{{ ask.detail }}</pre>
+        <div class="flex justify-end gap-2">
+          <UButton size="xs" color="neutral" variant="subtle" label="許可しない" :data-testid="`${idPrefix}-mcp-app-ask-no`" @click="answer($event, false)" />
+          <UButton size="xs" :label="ask.kind === 'link' ? '開く' : '実行を許可'" :data-testid="`${idPrefix}-mcp-app-ask-yes`" @click="answer($event, true)" />
+        </div>
+      </div>
       <iframe
         ref="frame"
         class="w-full rounded border-0 bg-white"
@@ -402,14 +422,6 @@ onBeforeUnmount(() => void closeApp());
         :title="`MCP App: ${opened.tool.name}`"
         :data-testid="`${idPrefix}-mcp-app-frame`"
       />
-      <div v-if="ask" class="border-default flex flex-col gap-1 rounded border p-2" :key="ask.id" :data-testid="`${idPrefix}-mcp-app-ask`" :data-kind="ask.kind" :data-ask-id="ask.id">
-        <p class="text-xs">{{ ask.text }}</p>
-        <pre class="max-h-32 overflow-auto font-mono text-xs break-all whitespace-pre-wrap" :data-testid="`${idPrefix}-mcp-app-ask-detail`">{{ ask.detail }}</pre>
-        <div class="flex justify-end gap-2">
-          <UButton size="xs" color="neutral" variant="subtle" label="許可しない" :data-testid="`${idPrefix}-mcp-app-ask-no`" @click="answer($event, false)" />
-          <UButton size="xs" :label="ask.kind === 'link' ? '開く' : '実行を許可'" :data-testid="`${idPrefix}-mcp-app-ask-yes`" @click="answer($event, true)" />
-        </div>
-      </div>
       <div class="flex flex-col gap-1">
         <label class="text-cork-muted text-xs">引数（JSON の object）</label>
         <UTextarea v-model="argsText" :rows="2" autoresize :maxrows="10" class="w-full font-mono text-xs" spellcheck="false" :data-testid="`${idPrefix}-mcp-app-args`" />

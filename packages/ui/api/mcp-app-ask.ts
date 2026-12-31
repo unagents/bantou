@@ -13,8 +13,13 @@ export interface McpAppAsk {
 export const MCP_APP_ASK_MAX_WAITING = 8;
 
 export interface McpAppAskQueue {
-  /** Resolves when the user answers this very request, or false when it is refused (queue full, or everything refused). */
-  request(kind: McpAppAsk["kind"], text: string, detail: string): Promise<boolean>;
+  /**
+   * Resolves when the user answers this very request, or false when it is refused (queue full, or everything refused).
+   * `signal` (#268): the request of the View this consent is for. When it is aborted (the View's request timed out or was
+   * cancelled) the consent is withdrawn: it leaves the screen or the line, the next one is shown, and it resolves false. A press
+   * drawn for it afterwards answers nothing (its id is no longer the one on screen).
+   */
+  request(kind: McpAppAsk["kind"], text: string, detail: string, signal?: AbortSignal): Promise<boolean>;
   /** Answers the request on screen if `id` is its id. false = that request is not the one on screen (nothing happens). */
   answer(id: number, ok: boolean): boolean;
   /** Refuses the request on screen and all that wait (the app is closed). */
@@ -36,12 +41,30 @@ export function createMcpAppAskQueue(onShown: (ask: McpAppAsk | null) => void): 
     onShown(e ? e.ask : null);
   };
   return {
-    request(kind, text, detail) {
+    request(kind, text, detail, signal) {
       return new Promise<boolean>((resolve) => {
-        const e: Entry = { ask: { id: ++seq, kind, text, detail }, resolve };
+        // Already withdrawn: never shown.
+        if (signal?.aborted) return resolve(false);
+        const e: Entry = {
+          ask: { id: ++seq, kind, text, detail },
+          resolve: (ok) => {
+            signal?.removeEventListener("abort", withdraw);
+            resolve(ok);
+          },
+        };
+        const withdraw = () => {
+          if (shown === e) show(waiting.shift() ?? null);
+          else {
+            const i = waiting.indexOf(e);
+            if (i < 0) return;
+            waiting.splice(i, 1);
+          }
+          e.resolve(false);
+        };
         if (!shown) show(e);
         else if (waiting.length < MCP_APP_ASK_MAX_WAITING) waiting.push(e);
-        else resolve(false);
+        else return resolve(false);
+        signal?.addEventListener("abort", withdraw, { once: true });
       });
     },
     answer(id, ok) {

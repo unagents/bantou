@@ -79,7 +79,8 @@ async function setup(over: Over = {}) {
       return true;
     },
     confirmOpenLink: async (...a: unknown[]) => {
-      log.linkArgs.push(a);
+      // The third argument is the signal of the View's request (#268): what leaves the Host is the first two.
+      log.linkArgs.push(a.slice(0, 2));
       return over.linkOk ?? true;
     },
     openExternal: async (...a: unknown[]) => void log.browser.push(a),
