@@ -8,6 +8,7 @@ import { getPlatform } from "~/tauri";
 
 import { openExternalUrl } from "../api";
 import { createMcpAppAskQueue, type McpAppAsk } from "../api/mcp-app-ask";
+import { createMcpAppAuthView } from "../api/mcp-app-auth-view";
 import { createMcpAppHost, MCP_APP_MIN_HEIGHT, type McpAppHost } from "../api/mcp-app-host";
 import { MCP_APP_NO_SANDBOX_TEXT, mcpAppSandboxSrc } from "../api/mcp-app-sandbox-util";
 import type { McpAppSettled } from "../api/mcp-app-settled";
@@ -116,39 +117,11 @@ async function openApp(server: string, tool: McpAppTool) {
   // cancelled, failed or closed). After the end nothing more is opened. A window the user closed is only forgotten:
   // the App stays as it is and the request ends by the App's own answer or by closing the App.
   const authWebview = getPlatform().authWebview;
-  let authLabel: string | null = null;
-  let authEnded = false;
-  let unlistenAuth: (() => void) | null = null;
-  const closeAuthView = () => {
-    const label = authLabel;
-    authLabel = null;
-    unlistenAuth?.();
-    unlistenAuth = null;
-    if (label) void authWebview?.close(label).catch(() => {});
-  };
+  const authView = createMcpAppAuthView(authWebview);
+  const openAuthView = authView.open;
   const settle = (s: McpAppSettled) => {
-    authEnded = true;
-    closeAuthView();
+    authView.end();
     auth.settle(s);
-  };
-  const openAuthView = async (href: string) => {
-    if (!authWebview || authEnded) throw new Error("認可用の窓を開けない");
-    closeAuthView();
-    const label = await authWebview.open(href);
-    if (authEnded) {
-      void authWebview.close(label).catch(() => {});
-      throw new Error("認可用の窓を開けない");
-    }
-    authLabel = label;
-    const un = await authWebview.onClosed((gone) => {
-      if (gone !== label || authLabel !== label) return;
-      authLabel = null;
-      unlistenAuth?.();
-      unlistenAuth = null;
-    });
-    // The request ended, the window went away or another one was opened while the listener was being set.
-    if (authLabel === label && !unlistenAuth) unlistenAuth = un;
-    else un();
   };
   const endEarly = (outcome: McpAppSettled["outcome"]) => {
     if (authId) settle({ requestId: authId, outcome });
