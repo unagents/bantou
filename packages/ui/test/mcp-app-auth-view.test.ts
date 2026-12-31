@@ -137,13 +137,20 @@ function manual(opts: { listenFails?: boolean } = {}) {
   const pending = new Map<string, (label: string) => void>();
   let listeners = 0;
   let closeFails = false;
+  // What the shell was asked and when a close was over, in order.
+  const events: string[] = [];
+  let closeGate: Promise<void> | null = null;
   const webview: McpAppAuthWebview = {
     open: (href) => {
       log.open.push(href);
+      events.push(`open ${href}`);
       return new Promise<string>((r) => pending.set(href, r));
     },
     close: async (label) => {
       log.close.push(label);
+      events.push(`close ${label}`);
+      if (closeGate) await closeGate;
+      events.push(`closed ${label}`);
       if (closeFails) throw new Error("still there");
     },
     onClosed: async () => {
@@ -162,6 +169,18 @@ function manual(opts: { listenFails?: boolean } = {}) {
     failClose: (fails: boolean) => {
       closeFails = fails;
     },
+    events,
+    /** The next closes are not over until the returned function is called. */
+    holdClose: () => {
+      let release!: () => void;
+      closeGate = new Promise<void>((r) => {
+        release = r;
+      });
+      return () => {
+        closeGate = null;
+        release();
+      };
+    },
     appear: (href: string, label: string) => {
       const r = pending.get(href);
       assert.ok(r, `no open under way for ${href}`);
@@ -179,9 +198,12 @@ describe("MCP Apps auth view: opens that overlap", () => {
     await tick();
     const b = v.open("b", URL_B);
     await tick();
-    assert.deepEqual(f.log.open, [URL_A, URL_B]);
+    // The second open waits for the answer to the first: the shell has one open of this owner under way.
+    assert.deepEqual(f.log.open, [URL_A]);
     f.appear(URL_A, "auth-a");
     await assert.rejects(a);
+    await tick();
+    assert.deepEqual(f.log.open, [URL_A, URL_B]);
     f.appear(URL_B, "auth-b");
     await b;
     assert.deepEqual(f.log.close, ["auth-a"]);
@@ -192,18 +214,69 @@ describe("MCP Apps auth view: opens that overlap", () => {
     assert.equal(f.listeners(), 0);
   });
 
-  test("two opens under way, the second window appears first: the late first one is closed, the second stays", async () => {
+  test("the late first window cannot be closed: the second open makes no window; once it can be closed, the next open makes one", async () => {
     const f = manual();
     const v = createMcpAppAuthView(f.webview);
     const a = v.open("a", URL_A);
     await tick();
     const b = v.open("b", URL_B);
     await tick();
-    f.appear(URL_B, "auth-b");
-    await b;
-    assert.deepEqual(f.log.close, []);
+    f.failClose(true);
     f.appear(URL_A, "auth-a");
     await assert.rejects(a);
+    await assert.rejects(b);
+    assert.deepEqual(f.log, { open: [URL_A], close: ["auth-a"] });
+    f.failClose(false);
+    const c = v.open("c", URL_B);
+    await tick();
+    assert.deepEqual(f.log, { open: [URL_A, URL_B], close: ["auth-a", "auth-a"] });
+    f.appear(URL_B, "auth-b");
+    await c;
+    assert.equal(f.listeners(), 1);
+  });
+
+  test("three opens under way: the one in the middle never reaches the shell", async () => {
+    const f = manual();
+    const v = createMcpAppAuthView(f.webview);
+    const a = v.open("a", URL_A);
+    await tick();
+    const b = v.open("b", URL_B);
+    await tick();
+    const c = v.open("c", URL_A);
+    await tick();
+    assert.deepEqual(f.log.open, [URL_A]);
+    f.appear(URL_A, "auth-a");
+    await assert.rejects(a);
+    await assert.rejects(b);
+    await tick();
+    assert.deepEqual(f.log, { open: [URL_A, URL_A], close: ["auth-a"] });
+    f.appear(URL_A, "auth-c");
+    await c;
+    assert.deepEqual(f.log.close, ["auth-a"]);
+    assert.equal(f.listeners(), 1);
+  });
+
+  // #183: the shell keeps one window per owner. An open sent while the one before is still under way could be refused by
+  // the shell, or its window could be taken away by the late one.
+  test("the second open is not sent to the shell until the first is answered and its late window is closed", async () => {
+    const f = manual();
+    const v = createMcpAppAuthView(f.webview);
+    const a = v.open("a", URL_A);
+    await tick();
+    const b = v.open("b", URL_B);
+    await tick();
+    assert.deepEqual(f.events, [`open ${URL_A}`]);
+    const release = f.holdClose();
+    f.appear(URL_A, "auth-a");
+    await assert.rejects(a);
+    await tick();
+    // The late window is still being closed: the second open waits.
+    assert.deepEqual(f.events, [`open ${URL_A}`, "close auth-a"]);
+    release();
+    await tick();
+    assert.deepEqual(f.events, [`open ${URL_A}`, "close auth-a", "closed auth-a", `open ${URL_B}`]);
+    f.appear(URL_B, "auth-b");
+    await b;
     assert.deepEqual(f.log.close, ["auth-a"]);
     assert.equal(f.listeners(), 1);
     v.end();
@@ -226,7 +299,7 @@ describe("MCP Apps auth view: opens that overlap", () => {
     assert.equal(f.listeners(), 1);
   });
 
-  test("the request ends with two opens under way: both windows are closed, both opens fail, nothing is opened after", async () => {
+  test("the request ends with two opens under way: the late window is closed, both opens fail, the second never reaches the shell, nothing is opened after", async () => {
     const f = manual();
     const v = createMcpAppAuthView(f.webview);
     const a = v.open("a", URL_A);
@@ -234,15 +307,14 @@ describe("MCP Apps auth view: opens that overlap", () => {
     const b = v.open("b", URL_B);
     await tick();
     v.end();
-    f.appear(URL_B, "auth-b");
     f.appear(URL_A, "auth-a");
     await assert.rejects(a);
     await assert.rejects(b);
     await tick();
-    assert.deepEqual([...f.log.close].sort(), ["auth-a", "auth-b"]);
+    assert.deepEqual(f.log, { open: [URL_A], close: ["auth-a"] });
     assert.equal(f.listeners(), 0);
     await assert.rejects(v.open("a", URL_A));
-    assert.deepEqual(f.log.open, [URL_A, URL_B]);
+    assert.deepEqual(f.log.open, [URL_A]);
   });
 
   test("the request ends in the same turn as the open: no window is made", async () => {
@@ -337,6 +409,18 @@ function owned() {
   };
 }
 
+/** Runs fn with `globalThis.crypto` replaced, and puts the real one back. */
+async function withCrypto(value: object, fn: () => Promise<void>): Promise<void> {
+  const real = Object.getOwnPropertyDescriptor(globalThis, "crypto");
+  Object.defineProperty(globalThis, "crypto", { value, configurable: true, writable: true });
+  try {
+    await fn();
+  } finally {
+    if (real) Object.defineProperty(globalThis, "crypto", real);
+    else delete (globalThis as { crypto?: unknown }).crypto;
+  }
+}
+
 // #183: the View names each open with an id; a close is honoured only for the id of the latest open.
 describe("MCP Apps auth view: the id of an open", () => {
   test("a close with the id of the latest open closes the window", async () => {
@@ -426,6 +510,31 @@ describe("MCP Apps auth view: the id of an open", () => {
     assert.notEqual(owners[0], owners[2]);
     // The id of the View never reaches the shell.
     assert.deepEqual(f.log.open.map((a) => a.length), [2, 2, 2]);
+  });
+
+  // #183: a Web shell over plain HTTP is not a secure context, and crypto.randomUUID is missing there.
+  test("without an auth view no owner is made: a shell without crypto.randomUUID still gets its auth view", async () => {
+    await withCrypto({}, async () => {
+      const v = createMcpAppAuthView(undefined);
+      assert.equal(v.available, false);
+      await assert.rejects(v.open("a", URL_A));
+      v.close("a");
+      v.end();
+    });
+  });
+
+  test("with an auth view and no crypto.randomUUID the owner is made from getRandomValues", async () => {
+    const real = globalThis.crypto;
+    const f = owned();
+    await withCrypto({ getRandomValues: (a: Uint8Array) => real.getRandomValues(a) }, async () => {
+      const v = createMcpAppAuthView(f.webview);
+      const w = createMcpAppAuthView(f.webview);
+      await v.open("a", URL_A);
+      await w.open("a", URL_A);
+    });
+    const owners = f.log.open.map((a) => String(a[1]));
+    for (const o of owners) assert.match(o, /^[0-9a-f]{32}$/);
+    assert.notEqual(owners[0], owners[1]);
   });
 
   test("available tells whether the shell has an auth view", () => {
