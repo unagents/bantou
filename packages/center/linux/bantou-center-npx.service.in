@@ -1,0 +1,40 @@
+# bantou center の systemd system unit 雛形（npx の入口。#273）。packages/center/linux/center-npx.sh render が @...@ を埋める。
+# 手順と各設定の理由: docs/ops/center-npx.md。設計: docs/design/center-npx-systemd.md
+# 既存の入口（bantou-center.service.in。supervisord + 固定 binary）とは別の unit。同じ state で両方を同時に動かさない。
+[Unit]
+Description=bantou center via npx (user @USER@, bantou-center@@VERSION@)
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=@USER@
+Group=@GROUP@
+WorkingDirectory=@HOME@
+Environment=HOME=@HOME@
+Environment=PATH=@PATH@
+UMask=0077
+# 画面からの更新（固定 path の binary を入れ替える script）は、この入口では使わない。版は npx が決める。
+# center は BANTOU_UPDATE_SCRIPT が絶対 path でなければ更新を使わない（update-linux.ts の linuxUpdateOptions）。空にすると既定の path を見るので、値を書く
+Environment=BANTOU_UPDATE_SCRIPT=disabled-by-npx-unit
+# 起動の前に registry へ版を問う（latest の時だけ。固定版の unit では render が外す）。--prefer-online だけでは、registry に届かない時に
+# cache の古い版で起きる。空の cache で問えば、届かない時は npm が失敗し、unit も失敗する。RuntimeDirectory は起動の度に空で作り直される
+RuntimeDirectory=bantou-center-npx
+ExecStartPre=@NPM@ view bantou-center@@VERSION@ version --cache=%t/bantou-center-npx/npm-check --fetch-retries=0 --fetch-timeout=20000
+# --prefer-online: npx の cache に在る古い版で起きないよう、registry に版を問い直す（latest の時に効く）
+# 版が latest の時は、この unit を起こし直す度にその時点の latest を取る。固定版の時は起こし直しても版は変わらない
+# -c と exec: npx に直に bin を起こさせると間に sh が残り、npx が渡す SIGTERM がそこで止まって center へ届かない
+ExecStart=@NPX@ -y --prefer-online --package=bantou-center@@VERSION@ -c "exec bantou-center --service --transport http --bind @BIND@ --config @CONFIG@"
+# 0 は on-failure では起こし直さない。2 引数の誤り・73 port か state が使用中・78 設定や起動条件の誤り（起動ラッパーの断りも 78）は起こし直さない
+Restart=on-failure
+RestartSec=10
+RestartPreventExitStatus=2 73 78
+# main pid は npx。npx が SIGTERM を起動ラッパーへ、起動ラッパーが center へ渡す
+KillSignal=SIGTERM
+KillMode=mixed
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target
