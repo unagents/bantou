@@ -90,4 +90,56 @@ describe("mcp app ask queue", () => {
     q.refuseAll();
     assert.deepEqual(await Promise.all([first, ...waiting]), Array(MCP_APP_ASK_MAX_WAITING + 1).fill(false));
   });
+
+  test("#268: the request on screen is withdrawn by its signal: refused, the next one is shown, a late press answers nothing", async () => {
+    const { q, now } = setup();
+    const stop = new AbortController();
+    const a = q.request("tool", "A", "a", stop.signal);
+    const first = now()!;
+    const b = q.request("link", "B", "b");
+    stop.abort();
+    assert.equal(await a, false);
+    assert.equal(now()!.text, "B");
+    // A press drawn for the withdrawn request does not consent to the one shown now.
+    assert.equal(q.answer(first.id, true), false);
+    assert.equal(await state(b), "pending");
+    assert.equal(q.answer(now()!.id, true), true);
+    assert.equal(await b, true);
+    assert.equal(now(), null);
+  });
+
+  test("#268: a waiting request is withdrawn by its signal: it is never shown, and the one on screen stays", async () => {
+    const { q, shown, now } = setup();
+    const stop = new AbortController();
+    const a = q.request("tool", "A", "a");
+    const first = now()!;
+    const b = q.request("tool", "B", "b", stop.signal);
+    const c = q.request("tool", "C", "c");
+    stop.abort();
+    assert.equal(await b, false);
+    assert.deepEqual(now(), first);
+    assert.equal(await state(a), "pending");
+    assert.equal(q.answer(first.id, true), true);
+    assert.equal(now()!.text, "C");
+    assert.equal(q.answer(now()!.id, false), true);
+    assert.equal(await c, false);
+    assert.ok(!shown.some((x) => x?.text === "B"));
+  });
+
+  test("#268: a signal already aborted shows nothing; a signal aborted after the answer changes nothing", async () => {
+    const { q, shown, now } = setup();
+    const gone = new AbortController();
+    gone.abort();
+    assert.equal(await q.request("tool", "A", "a", gone.signal), false);
+    assert.deepEqual(shown, []);
+
+    const stop = new AbortController();
+    const b = q.request("tool", "B", "b", stop.signal);
+    const c = q.request("tool", "C", "c");
+    assert.equal(q.answer(now()!.id, true), true);
+    assert.equal(await b, true);
+    stop.abort();
+    assert.equal(now()!.text, "C");
+    assert.equal(await state(c), "pending");
+  });
 });

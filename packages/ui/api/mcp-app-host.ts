@@ -58,10 +58,13 @@ export interface McpAppHostDeps {
   readResource(appSessionId: string, uri: string): Promise<McpAppReadResult>;
   cancel(appSessionId: string, callId: string): Promise<unknown>;
   close(appSessionId: string): Promise<unknown>;
-  /** Asked once per tool for this app session, before the first `tools/call` of the View. */
-  confirmViewTool(name: string, args: unknown): Promise<boolean>;
-  /** Asked every time, with the URL shown. `target` says where it will be opened. */
-  confirmOpenLink(href: string, target: McpAppLinkTarget): Promise<boolean>;
+  /**
+   * Asked once per tool for this app session, before the first `tools/call` of the View. `signal` (#268) is aborted when no
+   * request of the View waits for this consent any more (timed out or cancelled): the consent is to leave the screen.
+   */
+  confirmViewTool(name: string, args: unknown, signal?: AbortSignal): Promise<boolean>;
+  /** Asked every time, with the URL shown. `target` says where it will be opened. `signal`: aborted when the View's request ended (#268). */
+  confirmOpenLink(href: string, target: McpAppLinkTarget, signal?: AbortSignal): Promise<boolean>;
   openExternal(href: string): Promise<unknown>;
   /** The app's own auth view. Absent = this shell has none: `auth-webview/open` is then an error, before any consent. */
   authView?: Pick<McpAppAuthView, "open" | "close">;
@@ -125,7 +128,9 @@ export function createMcpAppHost(opts: McpAppHostOptions, deps: McpAppHostDeps):
   let resourceSent = false;
   let running: string | null = null;
   const consented = new Set<string>();
-  const asking = new Map<string, Promise<boolean>>();
+  // The consent in progress of each tool: the requests of the View that wait for it are counted (#268).
+  interface Asking { result: Promise<boolean>; waiters: number; stop: AbortController }
+  const asking = new Map<string, Asking>();
 
   // No `message` / `updateModelContext` / `downloadFile` / `sampling`: the settings screen has no conversation. The host context
   // carries nothing of the connection (no settings, key or session).
@@ -143,6 +148,53 @@ export function createMcpAppHost(opts: McpAppHostOptions, deps: McpAppHostDeps):
   const open = () => {
     if (closed) throw new Error(mcpAppStatusText("CLOSED"));
   };
+
+  // #268: a request of the View that timed out or was cancelled (`notifications/cancelled` aborts its signal) runs nothing more.
+  const WITHDRAWN = "要求は取り下げられた";
+  const withdrawn = (signal?: AbortSignal) => {
+    if (signal?.aborted) throw new Error(WITHDRAWN);
+  };
+  /**
+   * The consent for one tool, shared by the requests that ask for it at the same time. A request whose signal is aborted stops
+   * waiting at once; when the last one stops, the consent itself is withdrawn (`stop`), so a press that comes later consents to
+   * nothing and calls nothing.
+   */
+  function consent(name: string, args: unknown, signal?: AbortSignal): Promise<boolean> {
+    withdrawn(signal);
+    let a = asking.get(name);
+    if (!a) {
+      const stop = new AbortController();
+      const made: Asking = { waiters: 0, stop, result: Promise.resolve(false) };
+      made.result = deps.confirmViewTool(name, args, stop.signal).finally(() => {
+        if (asking.get(name) === made) asking.delete(name);
+      });
+      asking.set(name, made);
+      a = made;
+    }
+    const mine = a;
+    mine.waiters++;
+    if (!signal) return mine.result;
+    return new Promise<boolean>((resolve, reject) => {
+      const onAbort = () => {
+        if (--mine.waiters === 0) {
+          if (asking.get(name) === mine) asking.delete(name);
+          mine.stop.abort();
+        }
+        reject(new Error(WITHDRAWN));
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      mine.result.then(
+        (ok) => {
+          signal.removeEventListener("abort", onAbort);
+          resolve(ok);
+        },
+        (e) => {
+          signal.removeEventListener("abort", onAbort);
+          reject(e);
+        },
+      );
+    });
+  }
 
   bridge.onsandboxready = () => {
     if (resourceSent || closed) return;
@@ -168,15 +220,14 @@ export function createMcpAppHost(opts: McpAppHostOptions, deps: McpAppHostDeps):
     const known = opts.tools?.find((t) => t.name === name);
     if (known && !mcpAppViewMayCall(known)) throw new Error(mcpAppStatusText("FORBIDDEN"));
     if (!consented.has(name)) {
-      let ask = asking.get(name);
-      if (!ask) {
-        ask = deps.confirmViewTool(name, args).finally(() => asking.delete(name));
-        asking.set(name, ask);
-      }
-      if (!(await ask)) throw new Error("利用者が実行を許可しなかった");
+      if (!(await consent(name, args, extra?.signal))) throw new Error("利用者が実行を許可しなかった");
+      // The request ended right after the yes: nothing is called for it, so the yes is not kept for the next call either.
+      withdrawn(extra?.signal);
       consented.add(name);
     }
     open();
+    // The listener below is not told of an abort that already happened: checked here, before anything is called.
+    withdrawn(extra?.signal);
     const callId = newCallId();
     const onAbort = () => void deps.cancel(appSessionId, callId).catch(() => {});
     extra?.signal?.addEventListener("abort", onAbort, { once: true });
@@ -198,12 +249,14 @@ export function createMcpAppHost(opts: McpAppHostOptions, deps: McpAppHostDeps):
     return r.result as never;
   };
 
-  bridge.onopenlink = async (params) => {
+  bridge.onopenlink = async (params, extra) => {
     open();
     const href = mcpAppLinkHref(params?.url);
     if (!href) return { isError: true };
     // An ordinary link always goes to the default browser, also where an auth view exists.
-    if (!(await deps.confirmOpenLink(href, "browser"))) return { isError: true };
+    if (!(await deps.confirmOpenLink(href, "browser", extra?.signal))) return { isError: true };
+    // #268: the View's request ended while the consent was open: nothing is opened.
+    if (closed || extra?.signal?.aborted) return { isError: true };
     try {
       await deps.openExternal(href);
       return {};
@@ -218,7 +271,7 @@ export function createMcpAppHost(opts: McpAppHostOptions, deps: McpAppHostDeps):
   let authTurn = 0;
   let authLatest: string | null = null;
   const authId = (v: unknown): string | null => (typeof v === "string" && v.length > 0 && v.length <= MCP_APP_AUTH_ID_MAX ? v : null);
-  bridge.setRequestHandler(AuthOpenRequest, async (req) => {
+  bridge.setRequestHandler(AuthOpenRequest, async (req, extra) => {
     open();
     const authView = deps.authView;
     if (!authView) throw new McpError(ErrorCode.InvalidRequest, AUTH_REFUSED);
@@ -227,8 +280,8 @@ export function createMcpAppHost(opts: McpAppHostOptions, deps: McpAppHostDeps):
     if (!id || !href) throw new McpError(ErrorCode.InvalidParams, AUTH_REFUSED);
     const mine = ++authTurn;
     authLatest = id;
-    if (!(await deps.confirmOpenLink(href, "auth"))) throw new McpError(ErrorCode.InvalidRequest, AUTH_REFUSED);
-    if (closed || mine !== authTurn) throw new McpError(ErrorCode.InvalidRequest, AUTH_REFUSED);
+    if (!(await deps.confirmOpenLink(href, "auth", extra?.signal))) throw new McpError(ErrorCode.InvalidRequest, AUTH_REFUSED);
+    if (closed || mine !== authTurn || extra?.signal?.aborted) throw new McpError(ErrorCode.InvalidRequest, AUTH_REFUSED);
     try {
       await authView.open(id, href);
     } catch {
