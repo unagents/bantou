@@ -79,8 +79,10 @@ const directTool = (name: string): McpAppTool | null => {
 };
 /** The settings button of a connection: opens the declared tool's UI, then runs the tool once after the initialization. */
 async function openDirect(name: string) {
-  const t = directTool(name);
-  if (t && !opening.value) await openApp(name, t, true);
+  // The list as it is at the press: the open is checked against this one, not against a list read while the open waits.
+  const at = lists.get(name)?.result;
+  const t = at?.status === "OK" ? mcpAppDirectEntry(at.tools) : null;
+  if (at && t && !opening.value) await openApp(name, t, at);
 }
 defineExpose({ directTool, openDirect, directBusy: () => !!opening.value });
 const listKind = (s: ListState) => (s.error ? "error" : s.result === null ? "absent" : s.result ? mcpAppListKind(s.result.status) : "");
@@ -122,7 +124,9 @@ const openKey = (server: string, tool: string) => `${server}\n${tool}`;
  * `direct` (#261): the tool is a declared direct entry point opened by the settings button of its connection. After the View is
  * initialized the tool is run once with no arguments (origin USER), with no further press; a failure to open or to initialize runs nothing.
  */
-async function openApp(server: string, tool: McpAppTool, direct = false) {
+async function openApp(server: string, tool: McpAppTool, directList?: NonNullable<ListState["result"]>) {
+  // #261: given only by the settings button, with the list the button was pressed on.
+  const direct = !!directList;
   // One run per open: a View that initializes again does not run the tool again.
   const directOnce = mcpAppOnce();
   const auth = beginAuth(props.authRequestId, (s) => emit("settled", s));
@@ -171,7 +175,7 @@ async function openApp(server: string, tool: McpAppTool, direct = false) {
     // #261: the declaration the settings button was drawn from is checked against this answer before anything runs by itself.
     // A connection whose settings or declaration changed since its list was read is told as STALE: its session is closed, no Host
     // is made and no tool is called. An open by hand is not checked here (nothing runs without a press).
-    if (direct && !mcpAppDirectStillDeclared(lists.get(server)?.result, tool, r)) {
+    if (direct && !mcpAppDirectStillDeclared(directList, tool, r)) {
       openError.value = mcpAppStatusText("STALE");
       void closeMcpApp(r.appSessionId).catch(() => {});
       endEarly("failed");
