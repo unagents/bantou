@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, test } from "node:test";
 
 import * as docs from "../api/mcp-app-docs";
-import { MCP_APP_STATUS_TEXT, mcpAppListKind, mcpAppStatusText, mcpAppToolKind, mcpAppViewMayCall } from "../api/mcp-app-util";
+import { MCP_APP_STATUS_TEXT, mcpAppDirectEntry, mcpAppListKind, mcpAppStatusText, mcpAppToolKind, mcpAppViewMayCall } from "../api/mcp-app-util";
 import type { McpAppStatus, McpAppTool } from "../api/mcp-app-util";
 import { mcpAppContractFixture, mcpAppContractSdl } from "./mcp-app-contract";
 
@@ -79,6 +79,19 @@ describe("MCP Apps host: what the list shows", () => {
     assert.equal(mcpAppViewMayCall(by.denied_ui as McpAppTool), false);
     assert.equal(fx.call.viewModelOnly.response.status, "FORBIDDEN");
     assert.equal(fx.call.denied.response.status, "FORBIDDEN");
+  });
+
+  test("the direct entry point of a connection: declared, with a UI and allowed; none is chosen among several (#261 E4)", () => {
+    const tools = fx.tools.ok.tools as McpAppTool[];
+    assert.equal(mcpAppDirectEntry(tools)?.name, "show_counter");
+    assert.equal(mcpAppDirectEntry(fx.tools.plainServer.tools as McpAppTool[]), null);
+    assert.equal(mcpAppDirectEntry([]), null);
+    const entry = tools.find((t) => t.name === "show_counter") as McpAppTool;
+    assert.equal(mcpAppDirectEntry([{ ...entry, allowed: false }]), null);
+    assert.equal(mcpAppDirectEntry([{ ...entry, uiResourceUri: null }]), null);
+    assert.equal(mcpAppDirectEntry([{ ...entry, globalEntrypoint: false }]), null);
+    // More than one declared entry point: which one to open is not decided (the Issue), so none is chosen.
+    assert.equal(mcpAppDirectEntry([entry, { ...entry, name: "other_entry" }]), null);
   });
 
   test("every status of the fixture and of the design's enum has a text", () => {

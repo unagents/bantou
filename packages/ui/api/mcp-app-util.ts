@@ -141,3 +141,12 @@ export function mcpAppArgsForConfirm(args: unknown, inputSchema?: unknown): stri
     return "{}";
   }
 }
+
+/**
+ * The direct entry point of a connection (#261): the tool the server declares as one (`globalEntrypoint`), with a UI resource, that is
+ * allowed. null when there is none, and also when more than one is declared: which one to open is not decided, so none is chosen.
+ */
+export function mcpAppDirectEntry(tools: readonly McpAppTool[]): McpAppTool | null {
+  const found = tools.filter((t) => t.globalEntrypoint === true && !!t.uiResourceUri && t.allowed === true);
+  return found.length === 1 ? found[0]! : null;
+}

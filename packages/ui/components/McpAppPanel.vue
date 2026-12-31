@@ -13,7 +13,7 @@ import { createMcpAppHost, MCP_APP_MIN_HEIGHT, type McpAppHost } from "../api/mc
 import { MCP_APP_NO_SANDBOX_TEXT, mcpAppSandboxSrc } from "../api/mcp-app-sandbox-util";
 import type { McpAppSettled } from "../api/mcp-app-settled";
 import { withMcpAppSettled, createMcpAppAuthOnce } from "../api/mcp-app-settled-deps";
-import { mcpAppArgsForConfirm } from "../api/mcp-app-util";
+import { mcpAppArgsForConfirm, mcpAppDirectEntry } from "../api/mcp-app-util";
 import {
   callMcpAppTool,
   cancelMcpAppCall,
@@ -38,6 +38,12 @@ const props = defineProps<{
   serversText: string;
   /** The id of the caller's request an App is opened for (an auth request). Absent = a normal panel: nothing is observed. */
   authRequestId?: string | null;
+  /**
+   * #261: read the tools of every saved connection when the panel is shown and when the saved connections change (initialize +
+   * tools/list only, no tool is called), so the caller can tell which connection declares a direct entry point. Absent = nothing is read
+   * until the user presses the list button.
+   */
+  directEntries?: boolean;
 }>();
 // The end of the request named by authRequestId, once: requestId and outcome only.
 const emit = defineEmits<{ settled: [notice: McpAppSettled] }>();
@@ -54,15 +60,38 @@ const target = (name: string) => (props.session ? { session: props.session, name
 interface ListState { loading: boolean; result?: McpAppToolsResult | null; error?: string }
 const lists = reactive<Record<string, ListState>>({});
 
-async function loadTools(name: string) {
-  if (lists[name]?.loading) return;
+// The newest read of each connection: an answer of an earlier read (the settings before a save) does not replace a later one.
+const listSeq: Record<string, number> = {};
+async function loadTools(name: string, again = false) {
+  if (lists[name]?.loading && !again) return;
+  const seq = (listSeq[name] = (listSeq[name] ?? 0) + 1);
   lists[name] = { loading: true };
   try {
-    lists[name] = { loading: false, result: await fetchMcpAppTools(target(name)) };
+    const result = await fetchMcpAppTools(target(name));
+    if (listSeq[name] === seq) lists[name] = { loading: false, result };
   } catch (e) {
-    lists[name] = { loading: false, error: e instanceof Error ? e.message : String(e) };
+    if (listSeq[name] === seq) lists[name] = { loading: false, error: e instanceof Error ? e.message : String(e) };
   }
 }
+
+// ---- the direct entry points (#261): each answer is kept under its own connection name (with its configHash), and reading calls no tool.
+function loadDirect() {
+  if (!props.directEntries) return;
+  for (const k of Object.keys(lists)) if (!names.value.includes(k)) delete lists[k];
+  for (const n of names.value) void loadTools(n, true);
+}
+watch(() => props.serversText, loadDirect, { immediate: true });
+/** The declared direct entry point of a connection, once its tools are read: null = none, not allowed, not read, or more than one. */
+const directTool = (name: string): McpAppTool | null => {
+  const r = lists[name]?.result;
+  return r?.status === "OK" ? mcpAppDirectEntry(r.tools) : null;
+};
+/** The settings button of a connection: opens the declared tool's UI, then runs the tool once after the initialization. */
+async function openDirect(name: string) {
+  const t = directTool(name);
+  if (t && !opening.value) await openApp(name, t, true);
+}
+defineExpose({ directTool, openDirect, directBusy: () => !!opening.value });
 const listKind = (s: ListState) => (s.error ? "error" : s.result === null ? "absent" : s.result ? mcpAppListKind(s.result.status) : "");
 const listText = (s: ListState) =>
   s.error ? `取得に失敗した: ${s.error}` : s.result === null ? "つないでいる center は UI の表示に対応していない" : s.result ? mcpAppStatusText(s.result.status) : "";
@@ -98,7 +127,13 @@ function answer(e: Event, ok: boolean) {
 
 const openKey = (server: string, tool: string) => `${server}\n${tool}`;
 
-async function openApp(server: string, tool: McpAppTool) {
+/**
+ * `direct` (#261): the tool is a declared direct entry point opened by the settings button of its connection. After the View is
+ * initialized the tool is run once with no arguments (origin USER), with no further press; a failure to open or to initialize runs nothing.
+ */
+async function openApp(server: string, tool: McpAppTool, direct = false) {
+  // One run per open: a View that initializes again does not run the tool again.
+  let directRan = false;
   const auth = beginAuth(props.authRequestId, (s) => emit("settled", s));
   // The same auth request id again: nothing is closed and nothing is opened, the first App stays as it is.
   if (auth.repeat) return;
@@ -172,7 +207,13 @@ async function openApp(server: string, tool: McpAppTool) {
           if (opened.value?.appSessionId === id) opened.value.height = px;
         },
         onInitialized: () => {
-          if (opened.value?.appSessionId === id) opened.value.ready = true;
+          const o = opened.value;
+          if (o?.appSessionId !== id) return;
+          o.ready = true;
+          if (!direct || directRan) return;
+          directRan = true;
+          // The declared tool of this open, on the Host of this open only (a closed or replaced View gets nothing).
+          if (host === h) void runWith(h, tool.name, {});
         },
         onLog: (level, data) => {
           if (import.meta.dev) console.debug(`[mcp-app ${level}]`, data);
@@ -230,10 +271,15 @@ async function run() {
     runNote.value = "引数は JSON の object で書く";
     return;
   }
+  await runWith(h, o.tool.name, args as Record<string, unknown>);
+}
+
+/** One run of the user (the run button, or the direct entry point after the initialization): the note and the flag of the View shown now. */
+async function runWith(h: McpAppHost, name: string, args: Record<string, unknown>) {
   running.value = true;
   runNote.value = "";
   try {
-    const r = await h.runTool(o.tool.name, args as Record<string, unknown>);
+    const r = await h.runTool(name, args);
     // The View was closed (or closed and opened again) while this run waited: the note and the running flag belong to the View shown now.
     if (host !== h) return;
     if (r.status !== "OK") runNote.value = mcpAppStatusText(r.status);
@@ -270,6 +316,7 @@ watch(
   () => {
     void closeApp();
     for (const k of Object.keys(lists)) delete lists[k];
+    loadDirect();
     openError.value = "";
     noSandbox.value = false;
   },
