@@ -126,7 +126,9 @@ extend type Mutation {
 | `ui/initialize` / `ui/notifications/initialized` / `ping` | 応じる。hostContext に接続の設定・鍵・session の中身を入れない |
 | `tools/call` | 同意の後 `mcpAppCallTool(origin: VIEW)` |
 | `resources/read` | `mcpAppReadResource` |
-| `ui/open-link` | `http:` / `https:` だけ。毎回 URL を見せて同意を取る。通常の App は既定の browser で開く。認可の要求（`authRequestId`）で開いた App は bantou の認可用の窓（main とは別の窓、Tauri の command 無し、cookie / storage は main と分ける）で開き、既定の browser へは代替しない。認可用の窓が無い shell（Web）では同意を出さずに error を返す。認可用の窓は 1 つだけで、要求の終わり（完了・取消・失敗・閉じる）で閉じる。利用者が窓を閉じても要求は終わらず、App の表示に戻る |
+| `ui/open-link` | `http:` / `https:` だけ（userinfo 付きと 2048 字超は不可）。毎回 URL を見せて同意を取り、常に既定の browser で開く。認可用の窓へは行かない |
+| `auth-webview/open`（拡張） | params `{ id, url }`、成功の result `{}`。Host は hostCapabilities の `experimental["auth-webview"].available` で使えるかを常に示す（Desktop は true、Web は false）。false の shell では同意を出さずに error を返し、既定の browser へは代替しない。url の検査は `ui/open-link` と同じ。同意の後、bantou の認可用の窓（main とは別の窓、Tauri の command 無し、cookie / storage は main と分ける）で開く。同意の拒否と窓の失敗は error で、既定の browser へは代替しない。`id` は View が付ける不透明な文字列（空は不可）で、Host は View ごとに最新の `id` だけを覚える。新しい open は同じ View の前の窓を閉じてから開く。認可用の窓は app 全体で 1 つだけで、別の View の窓が在る間の open は error。View へ窓の label は返さない |
+| `auth-webview/close`（拡張） | params `{ id }`、result `{}`。`id` が最新の open の `id` と一致する時だけ閉じる（同意待ち・開く途中ならその open を取り消す）。古い `id`・未知の `id`・二重の close は何もせず成功。Host は道具の結果の status を閉じる判断に使わない。teardown・panel の終了・要求の終わり（完了・取消・失敗）では `id` に関係なく閉じ、その後の open は拒否する |
 | `ui/notifications/size-changed` | 高さだけ、上限つきで反映 |
 | `ui/request-display-mode` | `inline` だけ |
 | `ui/message` / `ui/update-model-context` | 設定画面には会話が無いので hostCapabilities に載せず、error を返す |
