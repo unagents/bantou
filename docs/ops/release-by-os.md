@@ -27,18 +27,20 @@ SHA=<版上げの commit。40 桁>
 | `packages/desktop` | `build:mac:arm64` | Desktop の未署名の実行 file の build（203 の desktop の段と同じ。center も build する） | `src-tauri/target/aarch64-apple-darwin/release/` |
 | `packages/desktop` | `sign:mac:app` | app の code signing | 下の契約 |
 | `packages/desktop` | `sign:mac:updater` | 更新用の tar.gz の署名 | 下の契約 |
+| `packages/desktop` | `sign:mac:dmg` | dmg の code signing。今の公開物の dmg は未署名なので、手順では使わない | 下の契約 |
 
 `bantou-center.app` の実行 file は、203 では `packages/center-app` で `bun run tauri build --target aarch64-apple-darwin --no-bundle` を流して作る。`build:bin` は開発用で、版と公開鍵が入らないので配らない。
 
 ### 署名の入口の契約（実装は #278）
 
-**`sign:mac:app` と `sign:mac:updater` の呼び先は、#278 が合流するまで無い。** それまでは失敗して終わる。
+**`sign:mac:*` の 3 つの呼び先は、#278 が合流するまで無い。** それまでは失敗して終わる。依存は script の隣の `<script>.py.lock` で固定する（#278 が置く）。
 
 | 入口 | 引数 | 成功した時に在る物 |
 |---|---|---|
 | `sign:manifest` | `<出力dir> --pubkey <公開鍵file>`（今と同じ） | `<出力dir>/manifest.json.sig` |
 | `sign:mac:updater` | `<bantou.app.tar.gz> --pubkey <公開鍵file>` | 隣の `bantou.app.tar.gz.sig` |
 | `sign:mac:app` | `<未署名の .app> --out <まだ無い .app の path>` | 署名済みの `.app`。入力は変えない |
+| `sign:mac:dmg` | `<未署名の .dmg> --out <まだ無い .dmg の path>` | 署名済みの `.dmg`。入力は変えない |
 
 - する事は、入力の照合・署名・署名の検証だけ。製品の試験は流さない。
 - 終了コード 0 は、署名の検証まで通った時だけ。それ以外は 0 以外で終わり、新しい出力を残さない。
