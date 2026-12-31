@@ -94,6 +94,12 @@ const listText = (s: ListState) =>
 interface Opened { server: string; tool: McpAppTool; appSessionId: string; height: number; ready: boolean }
 const opened = ref<Opened | null>(null);
 const frame = ref<HTMLIFrameElement | null>(null);
+// #269: where the View is shown (the root element of this panel). The background drawn behind it is read from here upward.
+const instance = getCurrentInstance();
+const placement = (): Element | null => {
+  const el = instance?.proxy?.$el as Node | null | undefined;
+  return el instanceof Element ? el : (el?.parentElement ?? null);
+};
 const opening = ref<string | null>(null);
 const openError = ref("");
 const noSandbox = ref(false);
@@ -195,7 +201,7 @@ async function openApp(server: string, tool: McpAppTool, directList?: NonNullabl
         platform: platform.centerSidecar === false ? "web" : "desktop",
         locale: navigator.language,
         // #269: the theme of the screen as it is now (the standard host context; colors only).
-        theme: readMcpAppTheme(),
+        theme: readMcpAppTheme(document, placement()),
       },
       {
         callTool: settled.callTool,
@@ -335,7 +341,7 @@ onBeforeUnmount(() => void closeApp());
 // the Host sends nothing when the theme it reads is the same.
 let themeWatch: MutationObserver | null = null;
 onMounted(() => {
-  themeWatch = new MutationObserver(() => host?.setTheme(readMcpAppTheme()));
+  themeWatch = new MutationObserver(() => host?.setTheme(readMcpAppTheme(document, placement())));
   themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "data-theme"] });
 });
 onBeforeUnmount(() => {

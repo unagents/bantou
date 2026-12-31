@@ -7,7 +7,7 @@ import { join } from "node:path";
 
 import { McpUiHostContextSchema } from "@modelcontextprotocol/ext-apps/app-bridge";
 
-import { MCP_APP_THEME_COLORS, MCP_APP_THEME_UNMAPPED, mcpAppThemeContext, mcpAppThemeFrom, type McpAppThemeSource } from "../api/mcp-app-theme";
+import { MCP_APP_THEME_COLORS, MCP_APP_THEME_UNMAPPED, mcpAppPlacedBackground, mcpAppThemeContext, mcpAppThemeFrom, type McpAppThemeSource } from "../api/mcp-app-theme";
 
 const CSS = readFileSync(join(import.meta.dirname, "..", "assets", "css", "main.css"), "utf8");
 const DEFINED = new Map([...CSS.matchAll(/^\s*(--color-cork-[a-z-]+)\s*:\s*([^;]+);/gm)].map((m) => [m[1]!, m[2]!.trim()]));
@@ -22,8 +22,10 @@ describe("MCP Apps theme: the colors", () => {
   test("every existing color of main.css is either given as one standard key or listed as not sent", () => {
     assert.equal(DEFINED.size, 13);
     const sources = MCP_APP_THEME_COLORS.map(([s]) => s);
-    assert.equal(new Set(sources).size, sources.length);
-    assert.deepEqual([...sources, ...MCP_APP_THEME_UNMAPPED].sort(), [...DEFINED.keys()].sort());
+    // The one line color of main.css is given as both standard line keys; every other color is given once.
+    assert.deepEqual(sources.filter((s, i) => sources.indexOf(s) !== i), ["--color-cork-border"]);
+    assert.deepEqual(MCP_APP_THEME_COLORS.filter(([s]) => s === "--color-cork-border").map(([, k]) => k), ["--color-border-primary", "--color-border-secondary"]);
+    assert.deepEqual([...new Set(sources), ...MCP_APP_THEME_UNMAPPED].sort(), [...DEFINED.keys()].sort());
   });
 
   test("each color goes to a key of its own, and the SDK accepts every key (a key that is not standard is refused)", () => {
@@ -67,5 +69,35 @@ describe("MCP Apps theme: light or dark", () => {
       theme: "light",
       styles: { variables: { "--color-text-primary": "#000" } },
     });
+  });
+});
+
+// #269: the first background color is the one of the place the View is shown in (a modal), not the one of the page.
+describe("MCP Apps theme: the background of the place of the View", () => {
+  const MODAL = "oklch(0.208 0.042 265.755)";
+
+  test("the first color that draws something, from the place of the View upward", () => {
+    assert.equal(mcpAppPlacedBackground(["rgba(0, 0, 0, 0)", "transparent", "", MODAL, "rgb(2, 6, 23)"]), MODAL);
+    assert.equal(mcpAppPlacedBackground(["rgb(2, 6, 23)"]), "rgb(2, 6, 23)");
+    assert.equal(mcpAppPlacedBackground(["rgba(15, 23, 42, 1)"]), "rgba(15, 23, 42, 1)");
+    assert.equal(mcpAppPlacedBackground(["oklch(0.2 0.04 265 / 0)", "color(srgb 0 0 0 / 0%)", MODAL]), MODAL);
+  });
+
+  test("nothing draws, or the first color that draws is seen through: not known", () => {
+    assert.equal(mcpAppPlacedBackground([]), "");
+    assert.equal(mcpAppPlacedBackground(["rgba(0, 0, 0, 0)", "transparent"]), "");
+    assert.equal(mcpAppPlacedBackground(["rgba(15, 23, 42, 0.75)", MODAL]), "");
+    assert.equal(mcpAppPlacedBackground(["oklch(0.2 0.04 265 / 50%)", MODAL]), "");
+    assert.equal(mcpAppPlacedBackground(["x".repeat(201)]), "");
+  });
+
+  test("it is given as the first background color and changes no other key; not known = the color of the page stays", () => {
+    const page = mcpAppThemeFrom(source({ classes: ["dark"] }));
+    const placed = mcpAppThemeFrom({ ...source({ classes: ["dark"] }), backgrounds: () => ["rgba(0, 0, 0, 0)", MODAL] });
+    assert.deepEqual(placed, { ...page, variables: { ...page.variables, "--color-background-primary": MODAL } });
+    assert.equal(placed.variables["--color-border-secondary"], DEFINED.get("--color-cork-border"));
+    assert.ok(McpUiHostContextSchema.safeParse(mcpAppThemeContext(placed)).success);
+    const unknown: string[][] = [[], ["transparent"], ["rgba(1, 2, 3, 0.5)"]];
+    for (const colors of unknown) assert.deepEqual(mcpAppThemeFrom({ ...source({ classes: ["dark"] }), backgrounds: () => colors }), page);
   });
 });
