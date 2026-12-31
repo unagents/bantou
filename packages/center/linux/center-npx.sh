@@ -60,10 +60,9 @@ case "$CMD" in
     IFS=: read -r -a PARTS <<<"$PATH_VALUE"
     for p in "${PARTS[@]}"; do [[ "$p" == /* ]] || die "--path の要素は絶対パスにする: $p"; done
     case ":$PATH_VALUE:" in *":$(dirname "$NPX"):"*) ;; *) die "--path に npx の dir が無い（node を見つけられない）: $(dirname "$NPX")" ;; esac
-    # 固定版は cache に在っても同じ版なので、起動の前の問い合わせは要らない
-    PRE=()
-    [ "$VERSION" = latest ] || PRE=(-e '/^ExecStartPre=/d' -e '/^RuntimeDirectory=/d')
-    OUT="$(sed ${PRE[@]+"${PRE[@]}"} -e "s|@NPM@|$(dirname "$NPX")/npm|g" -e "s|@USER@|$USER_NAME|g" -e "s|@GROUP@|$GROUP_NAME|g" -e "s|@HOME@|$HOME_DIR|g" -e "s|@PATH@|$PATH_VALUE|g" \
+    # 固定版は cache に在っても同じ版なので、起動の前の確定は要らない
+    if [ "$VERSION" = latest ]; then KEEP=LATEST DROP=PINNED; else KEEP=PINNED DROP=LATEST; fi
+    OUT="$(sed -e "/^@$DROP@/d" -e "s|^@$KEEP@||" -e "s|@NPM@|$(dirname "$NPX")/npm|g" -e "s|@USER@|$USER_NAME|g" -e "s|@GROUP@|$GROUP_NAME|g" -e "s|@HOME@|$HOME_DIR|g" -e "s|@PATH@|$PATH_VALUE|g" \
       -e "s|@NPX@|$NPX|g" -e "s|@VERSION@|$VERSION|g" -e "s|@BIND@|$BIND|g" -e "s|@CONFIG@|$CONFIG|g" "$HERE/bantou-center-npx.service.in")"
     # 埋めていない欄が残っていれば断る（注釈の行は見ない）
     LEFT="$(printf '%s\n' "$OUT" | grep -v '^#' | grep -cE '@[A-Z_]+@' || true)"

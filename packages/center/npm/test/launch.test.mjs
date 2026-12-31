@@ -36,7 +36,7 @@ function fixture(script, { name = "bantou-center-linux-arm64", version = "1.2.3"
 function run(o) {
   let text = "";
   const proc = o.proc ?? new EventEmitter();
-  return main({ platform: "linux", arch: "arm64", argv: [], selfVersion: "1.2.3", proc, stderr: { write: (s) => (text += s) }, ...o }).then((code) => ({ code, text, proc }));
+  return main({ platform: "linux", arch: "arm64", argv: [], env: {}, selfVersion: "1.2.3", proc, stderr: { write: (s) => (text += s) }, ...o }).then((code) => ({ code, text, proc }));
 }
 
 test("対応表: linux の x64 と arm64 だけ", () => {
@@ -74,6 +74,16 @@ test("入口と arch 別 package の版が違えば 78", async () => {
   const r = await run({ resolve: f.resolve });
   assert.equal(r.code, EXIT_CONFIG);
   assert.match(r.text, /version mismatch: launcher 1\.2\.3, bantou-center-linux-arm64 1\.2\.4/);
+});
+
+test("確定した版と違えば起こさず 78。同じなら起こす", async () => {
+  const f = fixture("#!/bin/sh\nexit 0\n");
+  for (const v of ["1.2.4", ""]) {
+    const r = await run({ resolve: f.resolve, env: { BANTOU_CENTER_EXPECT_VERSION: v }, spawnFn: () => assert.fail("起こした") });
+    assert.equal(r.code, EXIT_CONFIG);
+    assert.match(r.text, /version mismatch: expected/);
+  }
+  assert.equal((await run({ resolve: f.resolve, env: { BANTOU_CENTER_EXPECT_VERSION: "1.2.3" } })).code, 0);
 });
 
 test("引数をそのまま渡し、終了コードをそのまま返す", async () => {
@@ -134,6 +144,11 @@ test("build-npm: 3 つの package を作る（版・arch・sha256・実行 bit�
   assert.equal(r.status, 0, r.stderr);
   const launcher = JSON.parse(readFileSync(join(out, "bantou-center", "package.json"), "utf8"));
   assert.equal(launcher.version, "9.8.7");
+  const license = readFileSync(join(here, "..", "..", "..", "..", "LICENSE"), "utf8");
+  for (const name of ["bantou-center", "bantou-center-linux-x64", "bantou-center-linux-arm64"]) {
+    assert.equal(JSON.parse(readFileSync(join(out, name, "package.json"), "utf8")).license, "MIT");
+    assert.equal(readFileSync(join(out, name, "LICENSE"), "utf8"), license);
+  }
   assert.deepEqual(launcher.bin, { "bantou-center": "bin/bantou-center.mjs" });
   assert.deepEqual(launcher.optionalDependencies, { "bantou-center-linux-x64": "9.8.7", "bantou-center-linux-arm64": "9.8.7" });
   for (const f of manifest.files) {
@@ -145,7 +160,7 @@ test("build-npm: 3 つの package を作る（版・arch・sha256・実行 bit�
   }
   // 作った package を、生成した入口の lib から起こせる（resolve は出力の dir を指す）
   const { main: built } = await import(join(out, "bantou-center", "lib", "launch.mjs"));
-  const code = await built({ platform: "linux", arch: "x64", argv: [], proc: new EventEmitter(), stderr: { write() {} }, resolve: (id) => join(out, id) });
+  const code = await built({ platform: "linux", arch: "x64", argv: [], env: {}, proc: new EventEmitter(), stderr: { write() {} }, resolve: (id) => join(out, id) });
   assert.equal(code, 0);
 });
 

@@ -71,6 +71,7 @@
 - 【決定】入口の package は `bantou-center`（scope 無し。Server の `bantou` と同じ流儀）。`bin` は `bantou-center`。中身は node の起動ラッパーだけ。
 - 【決定】arch 別の package は `bantou-center-linux-x64` と `bantou-center-linux-arm64`。それぞれ `os: ["linux"]` と `cpu` を宣言し、正式成果物の binary 1 個と、その sha256・元の file 名・app の版を書いた metadata を持つ。
 - 【決定】入口の package は arch 別の 2 つを `optionalDependencies` に、同じ版の厳密指定で持つ。npm は host に合う方だけを入れる。
+- 【決定】3 つの package の `license` は MIT とし、repo の `LICENSE` を同梱する。repo の `LICENSE`、`packages/` の各 package、公開済みの `bantou` の `license` がどれも MIT なので、それに揃える。
 - 【決定】3 つの package の版は app の版（binary に埋まる版。今なら 0.1.131）と同じにする。`npx bantou-center@0.1.131` が app 0.1.131 を起こす、という対応を保つ。
 - 【未確認】約 105 MB の binary を持つ package を公開 npm が受けるか、取得に掛かる時間。隔離 registry での pack・publish・取得の所要は T4 で測る。公開 npm の上限は公開の担当と確かめる。受けられない時の代案（release asset を取りに行く形）は、#273 の「同梱元以外のバイナリを取得・実行しない」に反するので、採らずに Sam へ戻す。
 
@@ -79,7 +80,7 @@
 - 【決定】arch の選択: `process.platform` と `process.arch` を読み、`linux` + `x64` / `arm64` だけを受ける。対応表に無い組は、対応する組を並べた 1 行を stderr に出して終了 78（Center の「起動条件の誤り」と同じ番号で、unit は起こし直さない）。
 - 【決定】binary の解決: 対応する arch 別 package を `require.resolve` で探すだけ。network へ取りに行かない。別の path や環境変数で binary を差し替える口は作らない。見つからない時（optional の導入が落ちた時）は、理由を stderr に出して終了 78。
 - 【決定】起動の前に、binary の sha256 を arch 別 package の metadata の値と照合する。合わなければ起こさず終了 78。
-- 【決定】引数: ラッパーは自分用の引数を持たず、全部をそのまま binary へ渡す。環境変数と cwd も変えずに渡す。stdio は `inherit`。
+- 【決定】引数: ラッパーは自分用の引数を持たず、全部をそのまま binary へ渡す。ラッパーが読む環境変数は `BANTOU_CENTER_EXPECT_VERSION`（3.5）だけ。環境変数と cwd も変えずに渡す。stdio は `inherit`。
 - 【決定】signal: SIGTERM・SIGINT・SIGHUP を受けたら同じ signal を子へ送り、子の終了を待つ。ラッパーは自分から先に終わらない。
 - 【決定】終了: 子が終了コードで終われば同じ番号で終わる。子が signal で死んだ時は `128 + 番号` で終わる。子を起こせなかった時は理由を出して終了 78。
 - 【決定】公開前の検査: arch 別 package を作る script は、release の `manifest.json` / `SHA256SUMS` の値と binary の sha256 が合わなければ止まる。binary は build し直さず、203 の正式成果物をそのまま入れる。
@@ -87,7 +88,7 @@
 ### 3.4 起動の形（latest と固定版）
 
 - 【決定】`ExecStart` は Server と同じく npx で起こす。
-  - 最新版: `npx -y --prefer-online --package=bantou-center@latest -c "exec bantou-center --service --config <config>"`
+  - 最新版: `npx -y --prefer-online --package=bantou-center@<起動の度に確定した latest の版> -c "exec bantou-center --service --config <config>"`
   - 固定版: `npx -y --prefer-online --package=bantou-center@<版> -c "exec bantou-center --service --config <config>"`
   - `-c` と `exec` は、停止の signal を center へ届かせる為に要る（2.6）。Server の unit とはここだけ違う。
 - 【決定】`latest` か固定版かは、unit を描く時の引数 1 つで決める（既定は `latest`）。固定版の unit では、再起動しても版は変わらない。
@@ -100,9 +101,13 @@
 - 【決定】停止は `KillSignal=SIGTERM`、`KillMode=mixed`、`TimeoutStopSec=30`（現行の unit と同じ値）。main pid の npx が SIGTERM を起動ラッパーへ渡し、起動ラッパーが center へ渡す（2.6）。`KillMode=control-group` は採らない。systemd と起動ラッパーの両方から center へ SIGTERM が届き、center は signal を `process.once` で受けるので、2 回目で後始末の途中に落ちうる。
 - 【決定】取得失敗は明示して失敗させる。registry に届かない時、版が無い時に、cache の古い版で黙って起きない事を完了条件にする。
 - 【実測】`--prefer-online` だけでは、registry に届かない時に約 70 秒後に cache の版で起きた。`npm view --prefer-online` も cache の値を返して 0 で終わった。
-- 【決定】`latest` の unit は、`ExecStartPre` で空の cache（`RuntimeDirectory` の下。起動の度に作り直される）を使って registry へ版を問う。届かなければ npm が 1 で終わり、unit も失敗する。再試行はせず（`--fetch-retries=0`）、応答待ちは 20 秒まで。
-- 【決定】固定版の unit では問わない。cache に在っても指定と同じ版で、古い版で起きる事が無い。registry が止まっていても起きられる。
-- 【残る隙間】`ExecStartPre` が通った直後、npx が版を問うまでの間に registry が落ちると、cache の版で起きうる。起きた版は journal の `起動: app の版` で分かる。
+- 【決定】`latest` の unit は、起動の度に版を 1 度だけ確定し、同じ起動をその厳密な版に固定する。
+  - 確定: `ExecStartPre` が空の cache（`RuntimeDirectory` の下。起動の度に作り直される）で registry へ `latest` を問い、`x.y.z` の形の答えだけを file に書く。届かなければ unit が失敗する。再試行はせず（`--fetch-retries=0`）、応答待ちは 20 秒まで。
+  - 起動: `ExecStart` はその file の版で `npx --package=bantou-center@<確定した版>` を起こす。npx へ `latest` は渡さない。その版を取得できなければ npx が失敗し、別の版へは落ちない。
+  - 照合: 確定した版を `BANTOU_CENTER_EXPECT_VERSION` で起動ラッパーへ渡す。入っている版と違えば終了 78。
+- 【実測】確定だけを足して npx へ `latest` を渡す形では、確定の直後に registry が落ちると、約 72 秒後に cache の旧版で起きた。上の形では旧版の起動は 0 回だった。
+- 【事実】確定した版が既に cache に在れば、確定の直後に registry が落ちてもその版で起きる。その時点の最新版と同じなので、旧版への後戻りではない。
+- 【決定】固定版の unit では確定をしない。cache に在っても指定と同じ版なので、registry が止まっていても起きられる。
 - 【決定】重複起動の防止は、unit が 1 つである事と、Center の state の排他（終了 73、起こし直さない）の 2 段。
 - 【決定】state は再起動で消えない。state・config・workspace は package の外（HOME の下）に在り、npx の cache の入れ替えとは別。
 

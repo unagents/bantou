@@ -24,9 +24,10 @@ test("render: 既定の値で unit を出す（非 root・latest・npx が main 
     "Environment=PATH=/usr/local/bin:/usr/bin:/bin",
     "Environment=BANTOU_UPDATE_SCRIPT=disabled-by-npx-unit",
     "RuntimeDirectory=bantou-center-npx",
-    "ExecStartPre=/usr/bin/npm view bantou-center@latest version --cache=%t/bantou-center-npx/npm-check --fetch-retries=0 --fetch-timeout=20000",
-    // exec が無いと sh が残り、SIGTERM が center へ届かない
-    `ExecStart=/usr/bin/npx -y --prefer-online --package=bantou-center@latest -c "exec bantou-center --service --transport http --bind 127.0.0.1 --config ${CONFIG}"`,
+    // 版を 1 度だけ確定し、同じ起動の npx をその版に固定する。npx へ latest は渡さない
+    `ExecStartPre=/bin/sh -c '/usr/bin/npm view bantou-center@latest version --cache="$$RUNTIME_DIRECTORY/npm-check" --fetch-retries=0 --fetch-timeout=20000 | grep -Ex "[0-9]+[.][0-9]+[.][0-9]+" > "$$RUNTIME_DIRECTORY/version"'`,
+    // -c の exec が無いと sh が残り、SIGTERM が center へ届かない
+    `ExecStart=/bin/sh -c 'read -r v < "$$RUNTIME_DIRECTORY/version" && echo "npm latest: $$v" && export BANTOU_CENTER_EXPECT_VERSION="$$v" && exec /usr/bin/npx -y --prefer-online --package="bantou-center@$$v" -c "exec bantou-center --service --transport http --bind 127.0.0.1 --config ${CONFIG}"'`,
     "Restart=on-failure",
     "KillSignal=SIGTERM",
     "KillMode=mixed",
@@ -54,7 +55,8 @@ test("render: 固定版と各値の指定が ExecStart と unit に入る", () =
     "WorkingDirectory=/srv/center",
     'ExecStart=/opt/node/bin/npx -y --prefer-online --package=bantou-center@0.1.131 -c "exec bantou-center --service --transport http --bind 0.0.0.0 --config /srv/center/c.json"',
   ]) assert.ok(lines.includes(want), `${want} が無い\n${r.stdout}`);
-  // 固定版は registry の版を問わない
+  // 固定版は registry の版を問わない。ExecStart は 1 つだけ
+  assert.equal(lines.filter((l) => l.startsWith("ExecStart=")).length, 1);
   assert.doesNotMatch(body(r.stdout), /ExecStartPre|RuntimeDirectory/);
 });
 

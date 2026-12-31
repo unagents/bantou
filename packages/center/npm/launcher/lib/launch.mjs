@@ -77,7 +77,7 @@ function runChild(binary, argv, proc, spawnFn, err) {
 
 /**
  * ラッパーの入口。終了コードを返す（process.exit は呼ばない）。引数の差し替えは test 用。
- * @param {{platform?:string, arch?:string, argv?:string[], resolve?:(id:string)=>string, stderr?:{write:(s:string)=>unknown}, proc?:NodeJS.Process, spawnFn?:typeof spawn, selfVersion?:string}} [o]
+ * @param {{platform?:string, arch?:string, argv?:string[], env?:Record<string,string|undefined>, resolve?:(id:string)=>string, stderr?:{write:(s:string)=>unknown}, proc?:NodeJS.Process, spawnFn?:typeof spawn, selfVersion?:string}} [o]
  */
 export async function main(o = {}) {
   const platform = o.platform ?? process.platform;
@@ -104,6 +104,12 @@ export async function main(o = {}) {
   }
   if (found.version !== selfVersion) {
     err(`version mismatch: launcher ${selfVersion}, ${name} ${found.version}`);
+    return EXIT_CONFIG;
+  }
+  // latest の unit は、起動の前に確定した版をここへ渡す。違う版が入っていたら起こさない
+  const expected = (o.env ?? process.env).BANTOU_CENTER_EXPECT_VERSION;
+  if (expected !== undefined && expected !== selfVersion) {
+    err(`version mismatch: expected ${JSON.stringify(expected)}, launcher ${selfVersion}`);
     return EXIT_CONFIG;
   }
   let actual;

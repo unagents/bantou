@@ -19,14 +19,15 @@ UMask=0077
 # 画面からの更新（固定 path の binary を入れ替える script）は、この入口では使わない。版は npx が決める。
 # center は BANTOU_UPDATE_SCRIPT が絶対 path でなければ更新を使わない（update-linux.ts の linuxUpdateOptions）。空にすると既定の path を見るので、値を書く
 Environment=BANTOU_UPDATE_SCRIPT=disabled-by-npx-unit
-# 起動の前に registry へ版を問う（latest の時だけ。固定版の unit では render が外す）。--prefer-online だけでは、registry に届かない時に
-# cache の古い版で起きる。空の cache で問えば、届かない時は npm が失敗し、unit も失敗する。RuntimeDirectory は起動の度に空で作り直される
-RuntimeDirectory=bantou-center-npx
-ExecStartPre=@NPM@ view bantou-center@@VERSION@ version --cache=%t/bantou-center-npx/npm-check --fetch-retries=0 --fetch-timeout=20000
-# --prefer-online: npx の cache に在る古い版で起きないよう、registry に版を問い直す（latest の時に効く）
-# 版が latest の時は、この unit を起こし直す度にその時点の latest を取る。固定版の時は起こし直しても版は変わらない
+# 行頭の @LATEST@ は版が latest の unit だけ、@PINNED@ は固定版の unit だけに残る（render が選ぶ）。
+# latest: 起動の度に registry の latest を 1 度だけ確定し、同じ起動の npx をその厳密な版に固定する。
+#   npx へ latest を渡すと、registry に届かない時に cache の古い版で起きる。確定は空の cache で行う（RuntimeDirectory は起動の度に空で作り直される）。
+#   確定できなければ ExecStartPre が失敗する。確定した版を取得できなければ npx が、入った版が違えば起動ラッパーが失敗する。
+@LATEST@RuntimeDirectory=bantou-center-npx
+@LATEST@ExecStartPre=/bin/sh -c '@NPM@ view bantou-center@latest version --cache="$$RUNTIME_DIRECTORY/npm-check" --fetch-retries=0 --fetch-timeout=20000 | grep -Ex "[0-9]+[.][0-9]+[.][0-9]+" > "$$RUNTIME_DIRECTORY/version"'
 # -c と exec: npx に直に bin を起こさせると間に sh が残り、npx が渡す SIGTERM がそこで止まって center へ届かない
-ExecStart=@NPX@ -y --prefer-online --package=bantou-center@@VERSION@ -c "exec bantou-center --service --transport http --bind @BIND@ --config @CONFIG@"
+@LATEST@ExecStart=/bin/sh -c 'read -r v < "$$RUNTIME_DIRECTORY/version" && echo "npm latest: $$v" && export BANTOU_CENTER_EXPECT_VERSION="$$v" && exec @NPX@ -y --prefer-online --package="bantou-center@$$v" -c "exec bantou-center --service --transport http --bind @BIND@ --config @CONFIG@"'
+@PINNED@ExecStart=@NPX@ -y --prefer-online --package=bantou-center@@VERSION@ -c "exec bantou-center --service --transport http --bind @BIND@ --config @CONFIG@"
 # 0 は on-failure では起こし直さない。2 引数の誤り・73 port か state が使用中・78 設定や起動条件の誤り（起動ラッパーの断りも 78）は起こし直さない
 Restart=on-failure
 RestartSec=10

@@ -8,15 +8,15 @@ Issue #273。設計と決定の理由は `docs/design/center-npx-systemd.md`。�
 
 ```
 systemd（system unit bantou-center-npx、User=bantou）
-  ├ （latest の時だけ、起動の前）/usr/bin/npm view bantou-center@latest version --cache=<空の dir>
-  └ /usr/bin/npx -y --prefer-online --package=bantou-center@<latest か x.y.z> -c "exec bantou-center --service --transport http --bind <addr> --config <file>"
+  ├ （latest の時だけ、起動の前）npm view bantou-center@latest version を空の cache で問い、版を確定する
+  └ /usr/bin/npx -y --prefer-online --package=bantou-center@<確定した版か、固定版> -c "exec bantou-center --service --transport http --bind <addr> --config <file>"
       └ node の起動ラッパー（package bantou-center の bin）
           └ bantou-center の単体 binary（package bantou-center-linux-<x64|arm64> の中。正式成果物と同じ file）
 ```
 
 - 監督は systemd が直接行う。supervisord は挟まない。
 - 起動ラッパーは network へ取りに行かない。host の CPU に合う arch 別 package の binary を探し、sha256 を package の metadata と照合してから、引数・環境・stdio をそのまま渡して起こす。対応は linux/x64 と linux/arm64 だけで、他は 1 行を stderr に出して終了 78。
-- 版が `latest` の unit は、起こし直す度にその時点の npm の `latest` を取る。固定版（`x.y.z`）の unit は、起こし直しても版は変わらない。
+- 版が `latest` の unit は、起こし直す度にその時点の npm の `latest` を 1 度だけ確定し、その版だけを起こす。固定版（`x.y.z`）の unit は、起こし直しても版は変わらない。
 - state・config・workspace は HOME の下に在り、package（npx の cache、`<HOME>/.npm/_npx`）の外。版が替わっても消えない。
 
 ## 既存の入口との違い
@@ -94,10 +94,10 @@ systemctl stop bantou-center-npx       # SIGTERM。待ちは 30 秒
 
 ```bash
 systemctl restart bantou-center-npx
-journalctl -u bantou-center-npx -n 30 --no-pager | grep '起動: app の版'   # 起きた版を見る
+journalctl -u bantou-center-npx -n 30 --no-pager | grep -E 'npm latest|起動: app の版'   # 確定した版と、起きた版を見る
 ```
 
-版は journal の `起動: app の版 <版>` と GraphQL の `centerVersion` で確かめる。
+`systemctl restart` の終了 0 は、版の確定までの成功を示す。その後の取得が失敗した時も 0 なので、起きた版を必ず見る。版は journal の `起動: app の版 <版>` と GraphQL の `centerVersion` で確かめる。
 
 ### 固定版へ替える・戻す
 
@@ -117,7 +117,9 @@ unit の設定: `Restart=on-failure`、`RestartSec=10`、`RestartPreventExitStat
 
 - 起動ラッパーの断りは、journal に `bantou-center (npm launcher): ...` の 1 行で出る。
 - `latest` の unit は、registry に届かない時に cache の古い版では起きない。`systemctl restart` が 1 で終わり、journal に `npm error code ECONNREFUSED` などが出る。旧版は止まった後なので、**registry に届かない間は center が止まったままになる**。隔離環境では約 42 秒で `failed` になった。急ぐ時は、cache に在る版の固定版 unit へ替えれば起こせる（起動まで 1 分強掛かる）。
-- center が異常終了した時の自動の起こし直しも、同じ確認を通る。
+- 確定の直後に registry が落ちた時も、旧版では起きない。npx が確定した版を取得できずに失敗する（journal に `npm error code ETARGET` など）。隔離環境では `failed` まで約 125 秒。確定した版が既に cache に在れば、その版で起きる。
+- center が異常終了した時の自動の起こし直しも、同じ確定を通る。
+- npx の cache（`<HOME>/.npm/_npx`）には、起こした版ごとに dir が増える（1 つ約 105 MB）。自動では消えない。
 - 上限で `failed` になった後（journal に `Start request repeated too quickly`）は、原因を直してから:
 
 ```bash
@@ -152,15 +154,17 @@ node packages/center/scripts/build-npm.mjs --manifest <dir>/manifest.json --bind
 | 見た事 | 結果 |
 |---|---|
 | `systemctl restart` だけの版上げ | 0.1.130 → 0.1.131。MainPID が替わり、config と目印の file の hash、state の file 一覧は同じ |
-| 停止（3 回と restart） | center の `終了開始: SIGTERM` と `終了` が毎回出た。停止後の process と cgroup の残りは 0 |
+| 停止（3 回と restart） | center の `終了開始: SIGTERM` と `終了` が毎回出た。停止後の process と cgroup の残りは 0。起動直後の停止も 16 回見て残り 0（最初の 1 回だけ、固定版の停止の瞬間に process が 1 件見えた。cgroup の残りは 0 で、再現せず、正体は未確認） |
+| 版の確定の直後に registry を停止（cache は 0.1.130 だけ、確定は 0.1.131） | 0.1.130 の起動 0 回、0.1.131 の起動 0 回。`failed` で止まり、復帰後に 0.1.131 で起きた。修正前の unit では同じ試験で 0.1.130 が起きた |
+| 版の確定の直後に registry を停止（cache に 0.1.131 在り） | 確定した 0.1.131 で起きた（72 秒） |
 | registry 停止中の restart（cache に 0.1.131 在り） | 終了 1。center は 1 度も起きず、`failed` で止まる。復帰後に `reset-failed` と `start` で起きた |
-| 固定版 | registry の latest が 0.1.131 でも 0.1.130 のまま。registry 停止中も 72 秒で起きた |
+| 固定版 | registry の latest が 0.1.131 でも 0.1.130 のまま。registry 停止中も 73 秒で起きた |
 | center の SIGKILL | 自動で起こし直し |
 | 同じ port・state の 2 つ目 | 終了 73。1 つ目はそのまま |
 | 壊れた config、binary の改変 | 終了 78。起こし直さない |
 | 未対応 arch | 終了 78 と理由の 1 行。実機ではなく、起動ラッパーへ `riscv64` を渡して確かめた |
 
-単体試験: `linux-npx-dist.test.ts` 5 件、`linux-dist.test.ts` 7 件、`launch.test.mjs` 13 件が通った。前の 2 つは別 worktree（`wt-204`）の `tsx` を借りて流した。
+単体試験: `linux-npx-dist.test.ts` 5 件、`linux-dist.test.ts` 7 件、`launch.test.mjs` 14 件が通った。前の 2 つは別 worktree（`wt-204`）の `tsx` を借りて流した。
 
 ## 未検証
 

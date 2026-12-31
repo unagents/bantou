@@ -49,7 +49,9 @@ for (const name of [LAUNCHER, ...ARCHES.map(archPackage)]) {
   if (existsSync(join(opts.outdir, name))) fail(`${join(opts.outdir, name)} already exists`);
 }
 
-const common = { version, license: "UNLICENSED", repository: { type: "git", url: "git+https://github.com/unagents/bantou.git" } };
+const common = { version, license: "MIT", repository: { type: "git", url: "git+https://github.com/unagents/bantou.git" } };
+const licenseFile = join(centerDir, "..", "..", "LICENSE");
+if (!existsSync(licenseFile)) fail(`missing ${licenseFile}`);
 const writeJson = (file, value) => writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`);
 
 for (const e of entries) {
@@ -58,6 +60,7 @@ for (const e of entries) {
   const dest = join(dir, "bin", "bantou-center");
   copyFileSync(join(opts.bindir, e.filename), dest);
   chmodSync(dest, 0o755);
+  copyFileSync(licenseFile, join(dir, "LICENSE"));
   writeJson(join(dir, "package.json"), {
     name: archPackage(e.arch),
     ...common,
@@ -74,6 +77,7 @@ mkdirSync(dir, { recursive: true });
 cpSync(join(centerDir, "npm", "launcher", "bin"), join(dir, "bin"), { recursive: true });
 cpSync(join(centerDir, "npm", "launcher", "lib"), join(dir, "lib"), { recursive: true });
 chmodSync(join(dir, "bin", "bantou-center.mjs"), 0o755);
+copyFileSync(licenseFile, join(dir, "LICENSE"));
 writeJson(join(dir, "package.json"), {
   name: LAUNCHER,
   ...common,
