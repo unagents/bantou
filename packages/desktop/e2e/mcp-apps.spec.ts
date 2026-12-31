@@ -387,15 +387,23 @@ test.describe("settings: MCP Apps of the saved connections", () => {
   test("#268: the consent is drawn above the View; when the View's request ends it leaves the screen, and nothing is called for it", async ({ page }, testInfo) => {
     await serveSandbox(page);
     await openCommon(page);
-    await list(page, APPS);
-    await openOf(page, APPS, "show_counter").click();
+    // #265: the App of the tab is opened by the row's settings button, which runs the declared tool once.
+    await direct(page, APPS).click();
     await expect(by(page, "view")).toHaveAttribute("data-ready", "true");
+    await expect.poll(async () => (await opNames(page)).filter((o) => o === "McpAppCallTool").length).toBe(1);
+    await expect(view(page).locator("#v")).toHaveText("0");
+    // That run is forgotten: what follows counts only what the View's requests send.
+    await mock(page, (m) => {
+      m.mcpAppOps.length = 0;
+    });
 
     // The View asks for a tool: the consent is in sight, above the View, in the same settings modal.
     await view(page).locator("#inc").click();
     await expect(by(page, "ask")).toHaveAttribute("data-kind", "tool");
     await expect(by(page, "ask")).toBeInViewport();
-    await expect(page.getByTestId("mcp-tools-list")).toBeVisible();
+    // #265: the App replaces the table inside the one settings dialog; the consent is in that dialog.
+    await expect(page.locator(DIALOG)).toHaveCount(1);
+    await expect(page.locator(DIALOG).locator('[data-testid="center-common-mcp-app-ask"]')).toHaveCount(1);
     const askBox = (await by(page, "ask").boundingBox())!;
     const frameBox = (await by(page, "frame").boundingBox())!;
     expect(askBox.y + askBox.height).toBeLessThanOrEqual(frameBox.y);
