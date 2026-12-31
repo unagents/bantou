@@ -1,0 +1,130 @@
+/**
+ * 認証用の page の中継（#286。契約は docs/design/mcp-auth-relay.md）。
+ * 登録済みの MCP 接続の `GET credential/form/<id>` と `GET credential/callback` だけを読む。
+ * - 宛先は接続の設定からだけ決める。要求から受けるのは、接続の名前（と session 名）・form の id・callback の query だけ。
+ * - redirect は追わない。接続の header・鍵と、呼び出し元の header は送らない。
+ * - 接続名と status だけを log に出す。form の id・query・本文・先の error の文は出さない。
+ */
+import { effectiveRaw, type ConnectionsData } from "./mcp-connections.js";
+import { isLegacyConnection, isStdioDef } from "./mcp-server-def.js";
+
+export const MCP_AUTH_PREFIX = "/mcp-auth/";
+export const MCP_AUTH_TIMEOUT_MS = 15_000;
+export const MCP_AUTH_MAX_BYTES = 256 * 1024;
+export const MCP_AUTH_MAX_QUERY = 4096;
+
+/**
+ * 先の CSP に必ず重ねる制限（複数の CSP は全部が効く）。この page は Web の画面と同じ origin で開くので、先の CSP が無い・緩い時も
+ * script を動かさず、`sandbox`（allow-same-origin なし）で Web の API を同じ origin として呼べなくする。
+ */
+export const MCP_AUTH_CSP = "sandbox allow-forms; script-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
+
+export interface McpAuthReply {
+  status: number;
+  headers: Record<string, string>;
+  body: string;
+}
+export interface McpAuthRoute {
+  session?: string;
+  name: string;
+  /** 接続の URL の隣に作る path（固定の語と検査済みの id だけ）。 */
+  page: string;
+  callback: boolean;
+}
+
+const ROUTE = /^\/mcp-auth\/(?:common|session\/([A-Za-z0-9_-]+))\/([A-Za-z0-9_-]+)\/credential\/(?:form\/([A-Za-z0-9]{1,128})|(callback))$/;
+
+/** 正規化も復号もしない生の path を見る。`%`・`..`・`//`・末尾の `/` は形に合わない。 */
+export function parseMcpAuthPath(rawPath: string): McpAuthRoute | undefined {
+  const m = ROUTE.exec(rawPath);
+  if (!m) return undefined;
+  return { ...(m[1] !== undefined ? { session: m[1] } : {}), name: m[2], page: m[3] !== undefined ? `credential/form/${m[3]}` : "credential/callback", callback: m[4] !== undefined };
+}
+
+const FAILED = "認証の画面を読めませんでした。bantou の画面に戻って、登録をやり直してください。";
+const pageReply = (status: number, text: string): McpAuthReply => ({ status, headers: safeHeaders("text/plain; charset=utf-8", null), body: text });
+
+function safeHeaders(type: string, csp: string | null): Record<string, string> {
+  return {
+    "content-type": type,
+    "content-security-policy": csp ? `${csp}, ${MCP_AUTH_CSP}` : `default-src 'none', ${MCP_AUTH_CSP}`,
+    "cache-control": "no-store",
+    "referrer-policy": "no-referrer",
+    "x-content-type-options": "nosniff",
+  };
+}
+
+export const mcpAuthNotFound = (): McpAuthReply => pageReply(404, "not found");
+export const mcpAuthMethodNotAllowed = (): McpAuthReply => {
+  const r = pageReply(405, "method not allowed");
+  return { ...r, headers: { ...r.headers, allow: "GET" } };
+};
+
+/** 登録済みの http の接続の URL から、最後の segment（MCP の endpoint）を page に替えた URL。 */
+function pageUrl(data: ConnectionsData, route: McpAuthRoute): URL | undefined {
+  const raw = effectiveRaw(data, route.session)[route.name];
+  if (!raw || (isLegacyConnection(raw) ? raw.transport !== "http" : isStdioDef(raw) || raw.type !== "http")) return undefined;
+  let base: URL;
+  try {
+    base = new URL(String(raw.url));
+  } catch {
+    return undefined;
+  }
+  if (base.protocol !== "http:" && base.protocol !== "https:") return undefined;
+  const dir = base.pathname.replace(/\/+$/, "").replace(/[^/]*$/, "");
+  return new URL(`${base.origin}${dir || "/"}${route.page}`);
+}
+
+/** 上限までの本文。超えたら undefined（残りは読まない）。 */
+async function readCapped(res: Response): Promise<string | undefined> {
+  if (!res.body) return "";
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = res.body.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return Buffer.concat(chunks).toString("utf8");
+    size += value.byteLength;
+    if (size > MCP_AUTH_MAX_BYTES) {
+      await reader.cancel().catch(() => {});
+      return undefined;
+    }
+    chunks.push(value);
+  }
+}
+
+export interface McpAuthRelayDeps {
+  /** その時の接続の設定。呼ぶたびに読み直す。 */
+  connections: () => ConnectionsData;
+  log?: (m: string) => void;
+  timeoutMs?: number;
+}
+export type McpAuthRelay = (route: McpAuthRoute, query: string) => Promise<McpAuthReply>;
+
+export function createMcpAuthRelay(deps: McpAuthRelayDeps): McpAuthRelay {
+  return async (route, query) => {
+    const done = (r: McpAuthReply, why = ""): McpAuthReply => {
+      deps.log?.(`mcp-auth ${route.callback ? "callback" : "form"}: 接続 ${route.name} → ${r.status}${why && ` (${why})`}`);
+      return r;
+    };
+    if (query.length > MCP_AUTH_MAX_QUERY) return done(pageReply(414, "query too long"));
+    const url = pageUrl(deps.connections(), route);
+    if (!url) return done(mcpAuthNotFound(), "対象の接続が無い");
+    if (route.callback) url.search = query;
+    try {
+      const res = await fetch(url, { method: "GET", redirect: "manual", headers: { accept: "text/html" }, signal: AbortSignal.timeout(deps.timeoutMs ?? MCP_AUTH_TIMEOUT_MS) });
+      const type = res.headers.get("content-type") ?? "";
+      // 1xx・3xx と、page でない応答は渡さない（Location も渡さない）
+      if (res.status < 200 || (res.status >= 300 && res.status < 400) || !/^text\/(html|plain)\s*(;|$)/i.test(type)) {
+        await res.body?.cancel().catch(() => {});
+        return done(pageReply(502, FAILED), "page でない応答");
+      }
+      const body = await readCapped(res);
+      if (body === undefined) return done(pageReply(502, FAILED), "大きすぎる");
+      return done({ status: res.status, headers: safeHeaders(type, res.headers.get("content-security-policy")), body });
+    } catch {
+      // error の文は URL を含み得るので読まない
+      return done(pageReply(502, FAILED), "つながらない");
+    }
+  };
+}

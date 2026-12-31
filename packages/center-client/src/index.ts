@@ -141,6 +141,7 @@ export {
 } from "./client.ts";
 export { maskSecrets, formsOf, MIN_FORM_LEN } from "./secrets.ts";
 export { GRAPHQL_SEGMENT, MAX_GRAPHQL_BYTES, createGraphqlRelay, type GraphqlRelay, type GraphqlRelayOptions, type GraphqlReply } from "./graphql.ts";
+export { MCP_AUTH_MAX_QUERY, MCP_AUTH_WEB_PREFIX, createMcpAuthRelay, type McpAuthPage, type McpAuthRelay, type McpAuthRelayOptions } from "./mcp-auth.ts";
 export { WEB_ALLOWED_MUTATIONS, graphqlRefusal, type GuardRefusal } from "./graphql-guard.ts";
 export { MASK, maskGraphqlAnswer } from "./graphql-secrets.ts";
 export { MAX_BODY_BYTES, drainBody, readBodyLimited, readBytesLimited, type BodyRead, type BytesRead } from "./body.ts";

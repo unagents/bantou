@@ -44,7 +44,7 @@ export function mcpAppResourceCsp(meta: unknown): unknown {
 export type McpAppLinkTarget = "browser" | "auth";
 
 /**
- * The Host's own extension for the auth view. The capability `experimental["auth-webview"] = { available }` is always shown;
+ * The Host's own extension for the auth view. The capability `experimental["auth-webview"] = { available }` is always shown by the desktop and never by the Web (#286);
  * `auth-webview/open { id, url }` and `auth-webview/close { id }` answer `{}`. There is no fallback to the default browser.
  */
 export const MCP_APP_AUTH_WEBVIEW = "auth-webview";
@@ -158,10 +158,13 @@ export function createMcpAppHost(opts: McpAppHostOptions, deps: McpAppHostDeps):
   // The whole context is kept here: AppBridge.setHostContext replaces its own with what it is given and notifies the difference.
   let hostContext: HostContext = { ...baseContext, ...mcpAppThemeContext(opts.theme) };
   let connected = false;
+  // #286: the Web has no auth view and says nothing of it, so a View may use the standard `ui/open-link`. The desktop always says
+  // whether it has one: `false` means "no fallback".
+  const authCapability = opts.platform === "web" && !deps.authView ? {} : { [MCP_APP_AUTH_WEBVIEW]: { available: !!deps.authView } };
   const bridge = new AppBridge(
     null,
     { name: "bantou", version: opts.hostVersion ?? "0" },
-    { openLinks: {}, serverTools: {}, serverResources: {}, logging: {}, experimental: { [MCP_APP_AUTH_WEBVIEW]: { available: !!deps.authView } } },
+    { openLinks: {}, serverTools: {}, serverResources: {}, logging: {}, experimental: authCapability },
     { hostContext },
   );
 

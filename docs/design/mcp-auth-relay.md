@@ -1,0 +1,74 @@
+# MCP の認証用の page の中継（#286）
+
+登録済みの MCP 接続が出す認証用の page を、Bantou Web の既存の認証済みの入口から読める様にする。新しい公開先・常駐は足さない。
+page の意味（state の照合・1 回限り・期限・接続元の分離）は MCP server だけが持つ。Bantou は中身を読まない。
+
+## 1. 流れ
+
+```
+端末の browser
+  → Web の公開 URL（既存の Cloudflare Access、nginx、全 route の守り: 共有鍵 → JWT → Origin）
+  → GET /api/mcp-auth/<範囲>/<接続名>/credential/...      packages/web、center-client の mcp-auth.ts
+  → GET /mcp-auth/<範囲>/<接続名>/credential/...          packages/center の mcp-auth-relay.ts（Web が Center の token を付ける）
+  → GET <登録済みの接続の URL の隣>/credential/...         MCP server
+```
+
+1. 利用者が MCP App で登録を始め、App が標準の `ui/open-link` で form の URL を開く。
+2. form の page から、利用者の操作で provider へ進む（POST）。
+3. 利用者が provider で同意すると、browser が callback の URL へ戻る。provider から Bantou へ直接は来ない。
+4. MCP server が state を照合して完了する。App は今まで通り道具で状態を読む。
+
+## 2. URL
+
+| 接続 | MCP server に渡す入口（例: `--callback-base-url`） |
+|---|---|
+| Center 共通の接続 | `https://<Web の host>/api/mcp-auth/common/<接続名>` |
+| session の接続 | `https://<Web の host>/api/mcp-auth/session/<session 名>/<接続名>` |
+
+- 入口に `?`・`#`・`@` を含めない。範囲は query でなく path で表す。
+- 範囲は App を開いた接続と同じ物にする。session の上書きで URL が違う事が在る。
+- 前置きを外すのは Bantou の役で、MCP server は `/credential/form/<id>` と `/credential/callback` をそのまま受ける。
+- 宛先は、接続の URL の最後の segment を page に替えた物（`https://h/tools/mcp` なら `https://h/tools/credential/...`）。
+
+## 3. 通す物と断る物
+
+- 通すのは `GET` の `credential/form/<英数字 1〜128 字>` と `credential/callback` だけ。生の path を固定の形と比べ、復号も正規化もしない。配布する Center（bun）では runtime が先に `..` を畳むが、畳んだ後の path を同じ形と比べるので、届くのは許された page だけ。Web（node）は畳まずに断る。
+- `/mcp`・他の path・`..`・`%`・`//`・末尾の `/` は 404。他の method は 405（守りの Origin 検査が先に 403 にする事が在る）。
+- 宛先は接続の設定だけで決める。未登録・その範囲に無い接続・stdio・sse は 404。
+- Center の口は外向けの認証が要る。種類が `mcp` の鍵は 403。
+- redirect は追わず、`Location` も渡さず 502。html / plain でない応答、256 KiB 超、15 秒超も 502。
+- MCP server へ送るのは、path と、callback の query（4096 字まで。中身は見ない）だけ。browser の Cookie・Authorization・転送の header と、接続の設定の header・鍵は送らない。
+
+## 4. 応答の header
+
+page は Web の画面と同じ origin で開く。MCP server の page が画面の権限で動かない様に、次を固定で守る。
+
+- 先の `Content-Security-Policy` をそのまま残し、`sandbox allow-forms; script-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'` を重ねる。複数の CSP は全部が効くので、緩む事は無い。先に無ければ `default-src 'none'` も足す。
+- `allow-same-origin` を付けないので、page からの POST は `Origin: null` になり、Web の Origin 検査が断る。
+- `Cache-Control: no-store`・`Referrer-Policy: no-referrer`・`X-Content-Type-Options: nosniff` は常に付ける。
+- 他の header（`Set-Cookie` を含む）は渡さない。
+
+## 5. 記録
+
+- form の id・`code`・`state`・本文・先の error の文を、Center と Web の log に出さない。Center は接続名と status、Web は status だけを出す。
+- GraphQL・道具の結果・台帳は通らない。
+- **nginx の既定の access log は query を残す。** 使う前に `docs/ops/web-install.md` 6 章の `location /api/mcp-auth/` を入れる。
+
+## 6. 認可の画面の開き方
+
+- Web の Host は `experimental["auth-webview"]` を示さない。App は標準の `ui/open-link` を使える。毎回の URL の確認は変わらない。
+- Desktop は今まで通り `available` を常に示し、`false`・拒否・失敗を既定の browser で代替しない。
+
+## 7. Cloudflare Access
+
+[公式文書](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/)（2027-01-01 に確認）による。
+
+- application の cookie の `SameSite` は管理者が選び、既定は `None`。provider から戻る時は他の site からの top-level の GET なので、`None` と `Lax` では送られ、`Strict` では送られない。`Strict` にしない。
+- Cookie Path の設定を有効にすると path ごとに再認証になる。画面と `/api/mcp-auth/` で認証が分かれるので、有効にしない。
+- **未確認**: 認証が切れていた時、再ログインの後に query 付きの元の URL へ戻るか。この文書には記述が無い。戻らない時、登録は完了せず期限で終わり、やり直しになる。実環境の設定値と合わせて #214 で確かめる。
+
+## 8. まだ出来ない事
+
+- **この経路だけでは、スマートフォンの Web から登録を完走できない。** Web には MCP App を隔離して表示する Sandbox が無く、App を開く mutation も Web の許可の一覧に無い。別の Issue で扱う。
+- その時、5 つの mutation を無条件に許可しない。`origin: USER` を偽ると一般の道具まで呼べる。Center か Web の server 側で、設定 App 専用の操作に制約する。
+- 本物の MCP server・provider・端末での確認は Superbash #214 で行う。

@@ -12,6 +12,7 @@ import { CommandError, createCommands, toCommandError, type CommandHandler, type
 import { CENTER_SESSION_MESSAGE_EVENT, createCenterEvents, type CenterEvents } from "./events.ts";
 import { createFileSettingsStore } from "./file-store.ts";
 import { createGraphqlRelay, type GraphqlRelay } from "./graphql.ts";
+import { createMcpAuthRelay, type McpAuthRelay } from "./mcp-auth.ts";
 import { createCenterMcp, type CenterMcp, type McpLogger } from "./mcp.ts";
 import { HEALTH_REASON, kindOfText, type HealthKind } from "./unreachable.ts";
 import { createRedactor, type Redactor } from "./redact.ts";
@@ -73,6 +74,8 @@ export interface CenterClient {
   readonly attachments: ReturnType<typeof createAttachments>;
   /** `POST /api/graphql`: the browser's GraphQL document forwarded to the center's `/graphql` with the center's token. */
   readonly graphql: GraphqlRelay;
+  /** `GET /api/mcp-auth/...`: the auth pages of a registered MCP connection, read through the center (#286). */
+  readonly mcpAuth: McpAuthRelay;
   /** Command table (name -> handler). Its keys are the allow-list of `rpc`. */
   readonly commands: CommandTable;
   readonly redactor: Redactor;
@@ -117,6 +120,7 @@ export function createCenterClient(opts: CenterClientOptions = {}): CenterClient
   const terminal = createTerminals({ getTarget: () => settings.selectTarget(), fetch: opts.fetch, log: logger });
   const attachments = createAttachments(terminal, { fetch: opts.fetch, log: logger });
   const graphql = createGraphqlRelay({ getTarget: () => settings.selectTarget(), fetch: opts.fetch, log: logger, redactor });
+  const mcpAuth = createMcpAuthRelay({ getTarget: () => settings.selectTarget(), fetch: opts.fetch, log: logger });
 
   // A connection failure never carries its raw text (it is the fixed sentence of its kind from where it fails, see
   // unreachable.ts); what the center answered (HTTP body, GraphQL errors, a tool's error) passes as is. Secrets are masked.
@@ -248,6 +252,7 @@ export function createCenterClient(opts: CenterClientOptions = {}): CenterClient
     terminal,
     attachments,
     graphql,
+    mcpAuth,
     commands: raw,
     redactor,
     safeText,

@@ -20,7 +20,7 @@ const tick = (ms = 10) => new Promise((r) => setTimeout(r, ms));
 const byName = (name: string) =>
   name === "increment" ? contract.call.viewIncrement.response : name === "show_counter" ? contract.call.userShowCounter.response : name === "model_only" ? contract.call.viewModelOnly.response : contract.call.unknownTool.response;
 
-interface Over { callTool?: (name: string, origin: string) => Promise<any> | any; viewOk?: boolean; viewGate?: Promise<boolean>; linkOk?: boolean; dropView?: () => void | Promise<void>; linkGate?: Promise<boolean>; authView?: "ok" | "throw"; realCallId?: boolean; theme?: McpAppHostTheme; tools?: any[]; settingsEntry?: string; beforeConnect?: (host: McpAppHost) => void }
+interface Over { callTool?: (name: string, origin: string) => Promise<any> | any; viewOk?: boolean; viewGate?: Promise<boolean>; linkOk?: boolean; dropView?: () => void | Promise<void>; linkGate?: Promise<boolean>; authView?: "ok" | "throw"; platform?: "web" | "desktop"; realCallId?: boolean; theme?: McpAppHostTheme; tools?: any[]; settingsEntry?: string; beforeConnect?: (host: McpAppHost) => void }
 
 async function setup(over: Over = {}) {
   const log = { calls: [] as any[], reads: [] as string[], cancels: [] as string[], closes: [] as string[], viewAsks: [] as string[], linkAsks: [] as string[], opened: [] as string[], linkArgs: [] as unknown[][], authOpened: [] as unknown[][], authClosed: [] as unknown[][], heights: [] as number[], statuses: [] as string[], logs: [] as any[], order: [] as string[] };
@@ -76,7 +76,7 @@ async function setup(over: Over = {}) {
     // Absent when asked for: the Host then makes the call id itself.
     ...(over.realCallId ? {} : { newCallId: () => `call-${++n}` }),
   };
-  const host = createMcpAppHost({ appSessionId: SID, resource: OPEN.resource, tools: over.tools ?? TOOLS, settingsEntry: over.settingsEntry, platform: "desktop", ...(over.theme ? { theme: over.theme } : {}) }, deps);
+  const host = createMcpAppHost({ appSessionId: SID, resource: OPEN.resource, tools: over.tools ?? TOOLS, settingsEntry: over.settingsEntry, platform: over.platform ?? "desktop", ...(over.theme ? { theme: over.theme } : {}) }, deps);
   const [hostT, viewT] = InMemoryTransport.createLinkedPair();
   const waiting = new Map<number, (m: any) => void>();
   const notes: any[] = [];
@@ -567,6 +567,14 @@ describe("MCP Apps host: the auth view (auth-webview/open, auth-webview/close)",
     assert.deepEqual((await a.init()).result.hostCapabilities.experimental, { "auth-webview": { available: true } });
     const b = await setup();
     assert.deepEqual((await b.init()).result.hostCapabilities.experimental, { "auth-webview": { available: false } });
+  });
+
+  test("#286: the Web says nothing of an auth view, so a View may use the standard link; the auth methods stay an error", async () => {
+    const s = await setup({ platform: "web" });
+    const caps = (await s.init()).result.hostCapabilities;
+    assert.equal("auth-webview" in (caps.experimental ?? {}), false);
+    assert.deepEqual(caps.openLinks, {});
+    assert.ok((await open(s, "a1", URL_OK)).error);
   });
 
   test("with an auth view: asked with the target auth, opened in the auth view only", async () => {
