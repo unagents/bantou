@@ -70,7 +70,7 @@ function loadDirect() {
   if (!props.directEntries) return;
   void listReads.loadAll(names.value);
 }
-watch(() => props.serversText, loadDirect, { immediate: true });
+watch([() => props.serversText, () => props.directEntries], loadDirect, { immediate: true });
 /** The declared direct entry point of a connection, once its tools are read: null = none, not allowed, not read, or more than one. */
 const directTool = (name: string): McpAppTool | null => {
   const r = lists[name]?.result;

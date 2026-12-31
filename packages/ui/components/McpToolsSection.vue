@@ -78,7 +78,8 @@ async function submitEdit(name: string, def: Record<string, unknown>) {
           <span class="truncate font-mono">{{ n }}</span>
         </button>
         <!-- the right end of a row, outside the toggle button (Issue #261 puts its button here) -->
-        <slot name="row-actions" :name="n" />
+        <!-- the connection name goes as `server`: on a <slot>, `name` is the name of the slot itself and cannot carry a value -->
+        <slot name="row-actions" :server="n" />
         </div>
         <div v-if="opened === n" class="px-2 pb-2" data-testid="mcp-tools-row-detail">
           <McpToolForm v-if="editable(n)" :is-new="false" :name="n" :def="defOf(n)" :existing-names="names" :submit="submitEdit" @cancel="opened = null" />

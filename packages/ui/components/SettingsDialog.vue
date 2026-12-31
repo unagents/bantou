@@ -209,6 +209,8 @@ watch(open, (v) => (v ? void load() : stopPolling()), { immediate: true });
 // waiting for a code is cancelled (switching tabs is not).
 // Called from the modal's own close (before the content goes away), not from a watcher on `open`.
 const namedAgentsSection = ref<{ cancelPending: () => void } | null>(null);
+// #261: the MCP Apps panel of the MCPツール tab: it knows which connection declares a direct entry point and opens it.
+const mcpDirectPanel = ref<{ directTool: (name: string) => unknown; openDirect: (name: string) => Promise<void>; directBusy: () => boolean } | null>(null);
 /** W77 (L-b): logins left starting or waiting for a code when the agents tab was left; cancelled only on an explicit close. */
 const leftLogins = ref<string[]>([]);
 function onAgentsLeft(ids: string[]) {
@@ -928,8 +930,23 @@ const stateBadgeColor = computed(() => (status.value ? (attached.value && status
           </p>
         </section>
         <section v-show="tab === 'mcp'" class="flex flex-col gap-2" data-testid="center-mcp-tools-section">
-          <McpToolsSection :text="common.mcpServers" :disabled="commonBaseline === null" :save="saveMcpServers" />
-          <McpAppPanel id-prefix="center-common" :session="null" :servers-text="common.mcpServers" />
+          <McpToolsSection :text="common.mcpServers" :disabled="commonBaseline === null" :save="saveMcpServers">
+            <!-- #261: a connection whose server declares a direct entry point gets one button: it opens the UI and runs the tool once. -->
+            <template #row-actions="{ server }">
+              <UButton
+                v-if="mcpDirectPanel?.directTool(server)"
+                size="xs"
+                color="neutral"
+                variant="subtle"
+                label="開く"
+                :disabled="mcpDirectPanel?.directBusy()"
+                data-testid="mcp-tools-direct-open"
+                :data-name="server"
+                @click="mcpDirectPanel?.openDirect(server)"
+              />
+            </template>
+          </McpToolsSection>
+          <McpAppPanel ref="mcpDirectPanel" id-prefix="center-common" :session="null" :servers-text="common.mcpServers" :direct-entries="tab === 'mcp'" />
           <p v-if="commonError" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="center-mcp-error">
             center から読めない・保存できない: {{ commonError }}
           </p>
