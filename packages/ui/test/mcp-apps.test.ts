@@ -58,6 +58,11 @@ describe("MCP Apps host: what the list shows", () => {
   test("the fixture's tools: with a UI, without one, not allowed; a tool without a UI stays in the list", () => {
     const tools = fx.tools.ok.tools as McpAppTool[];
     assert.equal(tools.length, 7);
+    // #261 E2: the Center's fixture values of the direct entry point reach the UI's type as they are
+    assert.ok([...tools, ...(fx.tools.plainServer.tools as McpAppTool[]), fx.open.ok.tool as McpAppTool].every((t) => typeof t.globalEntrypoint === "boolean"));
+    assert.deepEqual(tools.filter((t) => t.globalEntrypoint).map((t) => [t.name, t.uiResourceUri, t.allowed]), [["show_counter", "ui://fixture-apps/counter.html", true]]);
+    assert.equal((fx.open.ok.tool as McpAppTool).globalEntrypoint, true);
+    assert.deepEqual((fx.tools.plainServer.tools as McpAppTool[]).map((t) => t.globalEntrypoint), [false]);
     const kinds = Object.fromEntries(tools.map((t) => [t.name, mcpAppToolKind(t)]));
     assert.equal(kinds.show_counter, "ui");
     assert.equal(kinds.increment, "plain");

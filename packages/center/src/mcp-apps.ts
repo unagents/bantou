@@ -37,6 +37,8 @@ export interface McpAppTool {
   uiResourceUri: string | null;
   visibility: string[];
   allowed: boolean;
+  /** 直接起動の宣言（`_meta.ui.resourceUri` と `_meta.ui.entrypoints` の type=global の両方が有る）。 */
+  globalEntrypoint: boolean;
 }
 export interface McpAppToolsResult {
   status: McpAppStatus;
@@ -149,6 +151,8 @@ export function toAppTool(raw: unknown, allowed: (name: string) => boolean): Mcp
     uiResourceUri: uri,
     visibility: vis,
     allowed: allowed(raw.name),
+    // 直接起動の宣言は標準の形だけを読む（非推奨の `_meta["ui/resourceUri"]` だけの道具は対象にしない）
+    globalEntrypoint: typeof ui.resourceUri === "string" && Array.isArray(ui.entrypoints) && ui.entrypoints.some((e) => isRec(e) && e.type === "global"),
   };
 }
 

@@ -17,6 +17,8 @@ export interface McpAppTool {
   uiResourceUri: string | null;
   visibility: string[];
   allowed: boolean;
+  /** The server declares this tool as a direct entry point (`_meta.ui.resourceUri` and `_meta.ui.entrypoints` with type "global"). */
+  globalEntrypoint: boolean;
 }
 export interface McpAppToolsResult {
   status: McpAppStatus;
