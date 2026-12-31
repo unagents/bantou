@@ -15,9 +15,39 @@ V=0.1.132
 SHA=<版上げの commit。40 桁>
 ```
 
+## package.json の入口
+
+| package | script | する事 | 出力 |
+|---|---|---|---|
+| `packages/center` | `build:linux:x64` | Linux x64 の build | `dist-bin/linux-x64/` |
+| `packages/center` | `build:linux:arm64` | Linux arm64 の build | `dist-bin/linux-arm64/` |
+| `packages/center` | `build:mac:arm64` | Mac の app に入れる center の build（203 の sidecar の段と同じ） | `packages/desktop/src-tauri/binaries/` |
+| `packages/center` | `merge:linux` | Linux の 2 件の照合と manifest の合成。build はしない | `--outdir` |
+| `packages/center` | `sign:manifest` | Linux の manifest の署名 | `manifest.json.sig` |
+| `packages/desktop` | `build:mac:arm64` | Desktop の未署名の実行 file の build（203 の desktop の段と同じ。center も build する） | `src-tauri/target/aarch64-apple-darwin/release/` |
+| `packages/desktop` | `sign:mac:app` | app の code signing | 下の契約 |
+| `packages/desktop` | `sign:mac:updater` | 更新用の tar.gz の署名 | 下の契約 |
+
+`bantou-center.app` の実行 file は、203 では `packages/center-app` で `bun run tauri build --target aarch64-apple-darwin --no-bundle` を流して作る。`build:bin` は開発用で、版と公開鍵が入らないので配らない。
+
+### 署名の入口の契約（実装は #278）
+
+**`sign:mac:app` と `sign:mac:updater` の呼び先は、#278 が合流するまで無い。** それまでは失敗して終わる。
+
+| 入口 | 引数 | 成功した時に在る物 |
+|---|---|---|
+| `sign:manifest` | `<出力dir> --pubkey <公開鍵file>`（今と同じ） | `<出力dir>/manifest.json.sig` |
+| `sign:mac:updater` | `<bantou.app.tar.gz> --pubkey <公開鍵file>` | 隣の `bantou.app.tar.gz.sig` |
+| `sign:mac:app` | `<未署名の .app> --out <まだ無い .app の path>` | 署名済みの `.app`。入力は変えない |
+
+- する事は、入力の照合・署名・署名の検証だけ。製品の試験は流さない。
+- 終了コード 0 は、署名の検証まで通った時だけ。それ以外は 0 以外で終わり、新しい出力を残さない。
+- 鍵と password は環境変数か file の path で受け、引数の値・log・出力に出さない。
+- 更新の署名は既存の公開鍵で検証できる物にする。`publish-center-assets.mjs` が公開の前に同じ公開鍵でもう一度検証する。
+
 ## Linux
 
-1. build と署名: `docs/ops/update-linux-artifacts.md` の 1〜3 章（正規の 203 の経路）。x64 と arm64 は 1 回の `--arch all` で作る。
+1. build・合成・署名・検証: `docs/ops/update-linux-artifacts.md` の 1〜3 章（正規の 203 の経路）。`<出力 dir>` は `merge:linux` の出力。
 2. GitHub へ出す。1 行目は検査と予定の表示だけ。
 
 ```bash
@@ -37,7 +67,7 @@ GitHub の Latest は動かない。Mac の利用者には旧版が見え続け�
 
 ## Mac
 
-1. build と署名: 正規の 203 の経路で 4 件（dmg、`bantou.app.tar.gz`、`.sig`、`latest.json`）を作る。`latest.json` は `packages/desktop/scripts/make-latest-json.sh`。成果物の検査（JAI の SDK、agent plugin、code signing）は `docs/ops/release.md` の 1.4 節と `desktop-signing.md` に従い、この入口の前に済ませる。
+1. build と署名: 正規の 203 の経路で 4 件（dmg、`bantou.app.tar.gz`、`.sig`、`latest.json`）を作る。順は「build → app の組み立て → `sign:mac:app` → tar.gz → `sign:mac:updater` → dmg」。app の組み立て・tar.gz・dmg は 203 に在る script で行い、この repo には無い。`latest.json` は `packages/desktop/scripts/make-latest-json.sh`。成果物の検査（JAI の SDK、agent plugin、code signing）は `docs/ops/release.md` の 1.4 節と `desktop-signing.md` に従い、この入口の前に済ませる。
 2. 出す。4 件を読み戻した後に、GitHub の Latest をこの版へ動かす。
 
 ```bash
@@ -45,7 +75,7 @@ node scripts/release/publish-center-assets.mjs --os mac --version $V --sha $SHA 
 node scripts/release/publish-center-assets.mjs --os mac --version $V --sha $SHA --dir <成果物の dir> --execute
 ```
 
-3. cask を更新する時は、別に `packages/desktop/scripts/publish-cask.sh` を流す。
+3. この入口は cask を更新しない。更新する時は、別に `packages/desktop/scripts/publish-cask.sh` を流す。
 
 `release.sh` は、develop の版上げから Mac の公開までを通しで行う時の入口。その版の release か tag が既に在る時は使えない。`release.sh` で出した版へ Linux を足す時は、上の Linux の手順を使う。
 
@@ -63,6 +93,12 @@ node scripts/release/publish-center-assets.mjs --os mac --version $V --sha $SHA 
 ## 画面からの Linux の更新の制限
 
 画面からの更新は GitHub の Latest を読む。Linux を先に出した間は新版が見つからず、Mac を先に出した間は「manifest.json が無い」で断る。どちらも動いている center は変わらず、両 OS が揃えば使える。
+
+## 未確認
+
+- `--execute` での本物の GitHub・npm への書き込み。隔離した試験の gh は偽物で、`--latest=false` の効き方は gh の説明と `v0.1.128` の実例による。
+- 203 の node と gh の版で、この script が動く事。
+- 公開 npm が約 105 MB の package を受ける事。
 
 ## 試験
 

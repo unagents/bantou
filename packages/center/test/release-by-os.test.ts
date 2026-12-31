@@ -195,6 +195,8 @@ test("linux が先: mac は旧版のまま動き、後から同じ tag へ mac �
   assert.equal(w.hub.tags.get(`v${NEW}`), SHA[NEW]);
   assert.equal(w.hub.latest, `v${OLD}`);
   assert.equal(w.macSees(), OLD);
+  // 既知の制限: 既存の Linux の更新は Latest（旧版）を読むので、mac が出るまで新版を見つけない
+  await assert.rejects(w.oldLinuxUpdater(OLD), /新しくない/);
 
   const linux = new Map(w.hub.find(`v${NEW}`)!.assets.map((a) => [a.name, a.digest]));
   await w.release("mac", NEW, w.build("mac", NEW));

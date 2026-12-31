@@ -18,7 +18,20 @@ Mac と Linux は同じソース・同じ版・同じ tag を使う。build・�
 | ソースの SHA の記録 | asset の中には無い | `manifest.json` の `commit` |
 | 新版の探し方 | Desktop: `releases/latest/download/latest.json`。Center: `releases/latest` の dmg（`update_release.rs`） | 画面からの更新: `releases/latest` の `manifest.json`（`update-fetch.ts`）。npx の入口: npm の `latest`（#273） |
 
+版ごとの配布物を参照する箇所:
+
+| 箇所 | 参照先 |
+|---|---|
+| Desktop の updater（`tauri.conf.json`、`lib.rs`） | Latest の `latest.json`。その中の URL は tag 固定 |
+| Mac の Center の更新確認（`update_release.rs`） | Latest の dmg |
+| Mac の Center の入れ替え（`update-center.sh`） | 渡された tag 固定の dmg |
+| Mac の Center の pkg（`service.rs` の `PKG_PREFIX`） | tag 固定の `bantou_<版>_aarch64.pkg`。この pkg を持つ release は無い（全 release を読んだ） |
+| Homebrew の cask | tag 固定の dmg。tap の版は 0.1.127 |
+| Linux の画面からの更新（`update-linux.ts` → `update-fetch.ts`） | Latest の `manifest.json`。x64 だけで、arm64 は取得の前に断る |
+| Linux の入れ替え・installer（`update-center-linux.sh`、`center-linux.sh`） | release を見ない。手元の binary を受け取る |
+
 - `v0.1.128` は Linux の 5 件だけで公開され、Latest は `v0.1.127` のままだった。`v0.1.129` から `v0.1.131` は 9 件とも揃っている。
+- `v0.1.131` は 17:43:31Z に公開され、Mac の 4 件は 17:54:20Z に足された。公開後の追記は実例が在る（release は `immutable: false`）。
 - `v0.1.131` の commit は main の祖先でない。この版は、develop を版上げして main を早送りする `release.sh` の経路では出ていない。
 - `release.sh` は、同じ版の release が在る時と、develop が既にその版の時に止まる。自分で版上げの commit を作るので、既に在る tag の SHA から成果物を足す事には使えない。
 - `update-linux-artifacts.md` の 4 章は、既に在る release への追記だけを書いていて、Linux から始められなかった。
@@ -30,15 +43,16 @@ Mac と Linux は同じソース・同じ版・同じ tag を使う。build・�
 3. **上書きしない。** 同名の asset は、digest が同じなら飛ばし、違えば何も書かずに止まる。
 4. **GitHub の Latest は Mac の公開先を指す。** Linux の入口は Latest を動かさない（作る時に `--latest=false` を明示する）。Mac の入口は、4 件を載せて読み戻した後、最後に Latest を動かす。途中で落ちても、既存の Mac は旧版を見続ける。
 5. **Linux の最新版は npm の `latest` が指す。** `scripts/release/publish-center-npm.mjs` が、#273 の `build-npm.mjs` の出力を正式な成果物と照合し、arch 別の 2 つ、入口の `bantou-center` の順で出す。途中で落ちても、入口の `latest` は旧版のまま。
-6. **書き込みは `--execute` を付けた時だけ。** 付けなければ検査と予定の表示で終わる。
+6. **build の入口は arch ごとに分ける。** Linux x64、Linux arm64、Mac arm64 の 3 つで、一括の入口は置かない。Linux の `manifest.json` は 2 件で 1 つなので、配布の前に `merge:linux` が照合して作る。
+7. **書き込みは `--execute` を付けた時だけ。** 付けなければ検査と予定の表示で終わる。
 
 ## 4. 残る制限
 
-画面からの Linux の更新（`update-fetch.ts`）は、今も GitHub の Latest を読む。#273 の npx の入口には当てはまらない。
+画面からの Linux の更新（`update-fetch.ts`、x64 だけ）は、今も GitHub の Latest を読む。#273 の npx の入口には当てはまらない。
 
 | 出した順 | 画面からの Linux の更新 |
 |---|---|
-| Linux が先 | Mac が出るまで新版を見つけない |
+| Linux が先 | Mac が出るまで、旧版を見て「今の版より新しくない」で断る |
 | Mac が先 | Linux が足されるまで「release に manifest.json が無い」で断る。動いている center は変わらない |
 
 直すには取得先を変える必要があり、更新の契約（`docs/ops/update-contract.md` 8.8）の変更になる。既に配った版の挙動は変えられない。この Issue では変えず、判断を Sam に渡す。
