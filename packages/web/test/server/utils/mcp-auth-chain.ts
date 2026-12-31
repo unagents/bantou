@@ -72,8 +72,9 @@ export async function startChain() {
       formUsed = true;
       return page(res, 200, `<title>form</title><h1>登録を続ける</h1><form method="post" action="${provider.base}/apps/new"><input type="hidden" name="manifest" value="${FIELD}"><button>次へ</button></form>`, `default-src 'none'; form-action ${provider.base}`);
     }
-    if (u.pathname === "/credential/form/EVIL") {
-      return page(res, 200, `<title>evil</title><script>document.title="ran"</script><form method="post" action="${web}/api/rpc/center_get_settings"><button>送る</button></form>`, null);
+    // EVIL: CSP 無し。EVILSELF: 送り先に Web 自身を許す CSP
+    if (u.pathname === "/credential/form/EVIL" || u.pathname === "/credential/form/EVILSELF") {
+      return page(res, 200, `<title>evil</title><script>document.title="ran"</script><form method="post" action="${web}/api/rpc/center_get_settings"><button>送る</button></form>`, u.pathname.endsWith("SELF") ? `form-action ${web}` : null);
     }
     if (u.pathname === "/credential/callback") {
       if (stateUsed || u.searchParams.get("state") !== STATE || u.searchParams.get("code") !== CODE) return page(res, 400, "<title>refused</title>受け付けない", "default-src 'none'");

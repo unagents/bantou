@@ -44,6 +44,7 @@ page の意味（state の照合・1 回限り・期限・接続元の分離）�
 page は Web の画面と同じ origin で開く。MCP server の page が画面の権限で動かない様に、次を固定で守る。
 
 - 先の `Content-Security-Policy` をそのまま残し、`sandbox allow-forms; script-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'` を重ねる。複数の CSP は全部が効くので、緩む事は無い。先に無ければ `default-src 'none'` も足す。
+- `form-action` は `default-src` を継がない。先の CSP に、送り先を host まで決めた `form-action` が無ければ（無い、`*`、`https:` だけ、`'self'` など）、`form-action 'none'` を足して送信を閉じる。page の表示は変わらないので、form を持たない callback はそのまま出る。
 - `allow-same-origin` を付けないので、page からの POST は `Origin: null` になり、Web の Origin 検査が断る。
 - `Cache-Control: no-store`・`Referrer-Policy: no-referrer`・`X-Content-Type-Options: nosniff` は常に付ける。
 - 他の header（`Set-Cookie` を含む）は渡さない。
@@ -52,7 +53,7 @@ page は Web の画面と同じ origin で開く。MCP server の page が画面
 
 - form の id・`code`・`state`・本文・先の error の文を、Center と Web の log に出さない。Center は接続名と status、Web は status だけを出す。
 - GraphQL・道具の結果・台帳は通らない。
-- **nginx の既定の access log は query を残す。** 使う前に `docs/ops/web-install.md` 6 章の `location /api/mcp-auth/` を入れる。
+- nginx は `location /api/mcp-auth` の access log と error log を切る（`docs/ops/web-install.md` 6 章。`setup-root.sh` が作る conf に入っている）。**前からの設置は、流し直すまで `code`・`state` を残す。**
 
 ## 6. 認可の画面の開き方
 

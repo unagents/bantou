@@ -28,10 +28,27 @@ test("#286: form, consent and callback on a phone", async ({ browser }, info) =>
   await context.close();
 });
 
-test("#286: a page without its own CSP runs no script and cannot post to the Web's API", async ({ browser }, info) => {
+test("#286: a page without its own CSP runs no script and sends no form", async ({ browser }, info) => {
   const context = await browser.newContext({ ...info.project.use, extraHTTPHeaders: chain.headers });
   const page = await context.newPage();
+  const violations: string[] = [];
+  const sent: string[] = [];
+  page.on("console", (m) => violations.push(m.text()));
+  page.on("request", (r) => sent.push(`${r.method()} ${new URL(r.url()).pathname}`));
   await page.goto(`${chain.web}${chain.prefix}/credential/form/EVIL`);
+  await expect(page).toHaveTitle("evil");
+  // `click` would wait for the navigation of the submit, which is blocked and never comes: a press at the place does not
+  const box = (await page.getByRole("button", { name: "送る" }).boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await expect.poll(() => violations.some((v) => v.includes("form-action"))).toBe(true);
+  expect(sent.filter((s) => s.startsWith("POST"))).toEqual([]);
+  await context.close();
+});
+
+test("#286: a page whose CSP names the Web itself still cannot use the Web's API", async ({ browser }, info) => {
+  const context = await browser.newContext({ ...info.project.use, extraHTTPHeaders: chain.headers });
+  const page = await context.newPage();
+  await page.goto(`${chain.web}${chain.prefix}/credential/form/EVILSELF`);
   await expect(page).toHaveTitle("evil");
   const answer = page.waitForResponse((r) => r.url().includes("/api/rpc/"));
   await page.getByRole("button", { name: "送る" }).click();

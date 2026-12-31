@@ -44,10 +44,22 @@ export function parseMcpAuthPath(rawPath: string): McpAuthRoute | undefined {
 const FAILED = "認証の画面を読めませんでした。bantou の画面に戻って、登録をやり直してください。";
 const pageReply = (status: number, text: string): McpAuthReply => ({ status, headers: safeHeaders("text/plain; charset=utf-8", null), body: text });
 
+/**
+ * 先の CSP が form の送り先を host まで決めているか。`form-action` は `default-src` を継がないので、無ければどこへでも送れる。
+ * 1 つの policy の中では最初の `form-action` だけが効く。
+ */
+function limitsForms(csp: string): boolean {
+  return csp.split(",").some((policy) => {
+    const d = policy.split(";").map((x) => x.trim().split(/\s+/)).find((x) => x[0]!.toLowerCase() === "form-action");
+    return d !== undefined && d.slice(1).every((v) => v.toLowerCase() === "'none'" || /^https?:\/\/(?:[a-z0-9-]+(?:\.[a-z0-9-]+)*|\[[0-9a-f:]+\])(?::\d+)?(?:\/\S*)?$/i.test(v));
+  });
+}
+
 function safeHeaders(type: string, csp: string | null): Record<string, string> {
+  const own = csp && limitsForms(csp) ? MCP_AUTH_CSP : `${MCP_AUTH_CSP}; form-action 'none'`;
   return {
     "content-type": type,
-    "content-security-policy": csp ? `${csp}, ${MCP_AUTH_CSP}` : `default-src 'none', ${MCP_AUTH_CSP}`,
+    "content-security-policy": csp ? `${csp}, ${own}` : `default-src 'none', ${own}`,
     "cache-control": "no-store",
     "referrer-policy": "no-referrer",
     "x-content-type-options": "nosniff",

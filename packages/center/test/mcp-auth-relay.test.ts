@@ -126,8 +126,22 @@ test("認証が無い・違う要求は 401、道具用の鍵は 403", async () 
 test("先の CSP が無くても script と同じ origin を禁じる", async () => {
   answer = { status: 200, headers: { "content-type": "text/html" }, body: "<script>1</script>" };
   const r = await raw(`/mcp-auth/common/sb/credential/form/${FORM}`);
-  assert.equal(r.headers["content-security-policy"], `default-src 'none', ${MCP_AUTH_CSP}`);
+  assert.equal(r.headers["content-security-policy"], `default-src 'none', ${MCP_AUTH_CSP}; form-action 'none'`);
   assert.equal(r.headers["cache-control"], "no-store");
+});
+
+test("先の CSP が form の送り先を host まで決めていなければ、送信を閉じる。決めていればそのまま", async () => {
+  const cspOf = async (csp: string, page = `form/${FORM}`) => {
+    answer = { status: 200, headers: { "content-type": "text/html", "content-security-policy": csp }, body: "x" };
+    const r = await raw(`/mcp-auth/common/sb/credential/${page}`);
+    assert.equal(r.status, 200, csp);
+    return String(r.headers["content-security-policy"]);
+  };
+  for (const open of ["default-src 'none'", "default-src 'none'; form-action *", "form-action https:", "form-action 'self'", "form-action https://*.invalid", "form-action https://a.invalid https:", "form-action *; form-action https://a.invalid", "x-form-action https://a.invalid"])
+    assert.equal(await cspOf(open), `${open}, ${MCP_AUTH_CSP}; form-action 'none'`);
+  for (const limited of [FORM_CSP, "form-action 'none'", "Form-Action https://a.invalid:8443/x http://127.0.0.1:1", "default-src 'none', form-action https://a.invalid"])
+    assert.equal(await cspOf(limited), `${limited}, ${MCP_AUTH_CSP}`);
+  assert.equal(await cspOf("default-src 'none'", "callback?code=1&state=2"), `default-src 'none', ${MCP_AUTH_CSP}; form-action 'none'`);
 });
 
 test("先の 4xx は page のまま渡し、redirect・page でない物・大き過ぎる物・不通は 502。どれも値を log に残さない", async () => {

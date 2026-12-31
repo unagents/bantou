@@ -750,6 +750,12 @@ $NG_ALLOW
             gzip               off;
             proxy_read_timeout 3600s;
             proxy_set_header   X-Bantou-Proxy-Key "$PROXY_KEY";
+            # MCP の認証用の page（docs/design/mcp-auth-relay.md）: 要求の行（form の id、query の code・state）を記録しない。他の設定は外側の location から継ぐ
+            location /api/mcp-auth {
+                access_log off;
+                error_log  /dev/null crit;
+                proxy_pass http://127.0.0.1:$PORT;
+            }
         }
     }
 }
@@ -914,6 +920,12 @@ server {
         gzip               off;
         proxy_read_timeout 3600s;
         include $KEY_FILE;
+        # MCP の認証用の page（docs/design/mcp-auth-relay.md）: 要求の行（form の id、query の code・state）を記録しない。他の設定は外側の location から継ぐ
+        location /api/mcp-auth {
+            access_log off;
+            error_log  /dev/null crit;
+            proxy_pass http://127.0.0.1:$PORT;
+        }
     }
 }
 NGX
