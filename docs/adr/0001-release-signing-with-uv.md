@@ -86,7 +86,11 @@ B を選んだ（2027-01-01、Sam の判断）。A の wheel に正式な鍵は�
 - sdist には git の情報が無いので、`apple_platform.versions()` の上流の commit は `unknown` になる。
 - 最小の動作: Linux x86_64 の container（uv 0.9.18）で、uv がこの wheel を lock つきで読み込み、合成鍵で `sign-mac-app.py` の署名と検証が 1 回通った。出力は Mac の `codesign --verify --deep --strict` にも通った。
 - 再現性（もう一度 build して同じ hash になるか）は**未確認**。
-- 供給の方式は未決定。決まるまで、`sign-mac-*.py` の lock は PyPI の wheel を指したままで、正式な鍵には使えない。
+- 供給: この wheel を生成物のまま `scripts/release/wheel/` に 1 つだけ commit する（10,007,413 byte）。`sign-mac-*.py` の lock が相対 path と hash で指すので、clone と uv だけで使える。版を上げるたびに repo の履歴が約 10 MB 増える。
+- license: wheel に LICENSE（Apache-2.0）、NOTICE、MPL-2.0 の本文が入っている。MPL の部分の source は、NOTICE が指す上流と、PyPI の sdist で公開されている。
+- 混入の検査: 秘密値、user 名、build した Mac の path は無い。native library に container の汎用の path（`/inputs/vendor/<crate>` など）が残っている。人や host を特定する物ではないので、残したまま採用した。
+- 正式な鍵の制限: 証明書が正式な物の時、`mac_codesign.py` は読み込んだ native library の SHA-256（`560f0d50d96761ed197289d56b6eee075f6f579840db6cb26aa60c50f537a1d8`）を見て、違えば鍵を読ませずに止まる。
+- 環境の制限: Linux x86_64 はこの wheel、Mac arm64 は PyPI の wheel（合成鍵の試験だけ）。ほかの環境には library を入れないので、import に失敗して止まる。
 
 ## 比べた案
 

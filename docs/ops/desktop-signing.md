@@ -132,7 +132,15 @@ release.sh は署名ビルドの後に `codesign -d -r-` で app の DR を表�
 
 ## 11. uv で署名する（#278）
 
-203（Linux）でも Mac でも動く。macOS の `codesign` と Keychain は署名に使わない。判断の理由は `docs/adr/0001-release-signing-with-uv.md`。**203 での実行と、正式な鍵での署名は未確認。正式な鍵は、ADR の「正式な鍵を読ませる前に決める事」が決まるまで使わない。**
+203（Linux）でも Mac でも動く。macOS の `codesign` と Keychain は署名に使わない。判断の理由は `docs/adr/0001-release-signing-with-uv.md`。**203 での実行と、正式な鍵での署名は未確認。正式な鍵での署名は、承認を受けるまでしない。**
+
+app と dmg の正式な署名は Linux x86_64 だけで行う。library は `scripts/release/wheel/` に固定した wheel で、正式な証明書を他の library で使おうとすると止まる。
+
+署名する環境で、鍵を使わずに読み込みだけを確かめる（repo の root で。終了コード 0 と使い方の表示が出る）。
+
+```bash
+uv run --locked --script scripts/release/sign-mac-app.py --help
+```
 
 前提: PATH に `uv`。初回は PyPI、app と dmg の署名では毎回 `timestamp.apple.com` に繋がる事。
 

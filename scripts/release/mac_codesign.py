@@ -18,6 +18,7 @@ from pathlib import Path
 from xml.parsers.expat import ExpatError
 
 import apple_platform as ap
+from apple_platform import _native
 from cms_verify import APPLE_TSA, CMS_SIGNATURE, CODE_DIRECTORY, CmsError, Tsa, read_superblob, verify_code_cms
 
 CERT_ENV = "BANTOU_CODESIGN_CERT_PATH"
@@ -30,6 +31,12 @@ ENTITLEMENTS = {
     "jp.grrow.bantou-center": REPO / "packages/center-app/src-tauri/Entitlements.plist",
 }
 MACHO_MAGICS = {bytes.fromhex(m) for m in ("cffaedfe", "cefaedfe", "feedfacf", "feedface", "cafebabe", "cafebabf")}
+
+
+# 正式な証明書「bantou code signing (203)」。この鍵は、下の native library にだけ読ませる
+FORMAL_CERT_SHA256 = "df908742156b3e0635a5d4841b5c0a7e539b5b778879167c5fd2d38515abb3fe"
+# scripts/release/wheel/ に固定した Linux x86_64 の wheel の中の _native_lib.so（ADR 0001）
+TRUSTED_LIBRARY_SHA256 = "560f0d50d96761ed197289d56b6eee075f6f579840db6cb26aa60c50f537a1d8"
 
 
 class SignError(Exception):
@@ -57,6 +64,9 @@ class Identity:
         self.sha256 = hashlib.sha256(self.der).hexdigest()
 
     def signer(self) -> ap.Signer:
+        # PyPI の wheel や、環境変数で差し替えた library に正式な鍵を渡さない
+        if self.sha256 == FORMAL_CERT_SHA256 and file_sha256(Path(_native.library_path)) != TRUSTED_LIBRARY_SHA256:
+            raise SignError("正式な鍵は、repo に固定した Linux x86_64 の wheel でだけ使える")
         return ap.Signer(pem=ap.PemKey(files=[self.cert, self.key]))
 
 

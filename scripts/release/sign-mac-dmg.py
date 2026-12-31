@@ -1,6 +1,15 @@
 # /// script
 # requires-python = ">=3.12,<3.14"
-# dependencies = ["apple-platform-py==0.1.0", "asn1crypto==1.5.1", "cryptography==51.0.1"]
+# dependencies = [
+#   "apple-platform-py==0.1.0 ; (sys_platform == 'linux' and platform_machine == 'x86_64') or (sys_platform == 'darwin' and platform_machine == 'arm64')",
+#   "asn1crypto==1.5.1",
+#   "cryptography==51.0.1",
+# ]
+#
+# # Linux x86_64 は、照合済みの source から自分で作った wheel を使う（ADR 0001）。Mac は PyPI の wheel で、合成鍵の試験だけに使う。
+# # ほかの環境には入れない（import に失敗して止まる）。
+# [tool.uv.sources]
+# apple-platform-py = { path = "wheel/apple_platform_py-0.1.0-py3-none-manylinux_2_28_x86_64.whl", marker = "sys_platform == 'linux'" }
 # ///
 """.dmg にコード署名し、検証まで通った複製を --out に置く。入力は変えない。
 

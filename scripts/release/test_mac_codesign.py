@@ -1,6 +1,15 @@
 # /// script
 # requires-python = ">=3.12,<3.14"
-# dependencies = ["apple-platform-py==0.1.0", "asn1crypto==1.5.1", "cryptography==51.0.1"]
+# dependencies = [
+#   "apple-platform-py==0.1.0 ; (sys_platform == 'linux' and platform_machine == 'x86_64') or (sys_platform == 'darwin' and platform_machine == 'arm64')",
+#   "asn1crypto==1.5.1",
+#   "cryptography==51.0.1",
+# ]
+#
+# # Linux x86_64 は、照合済みの source から自分で作った wheel を使う（ADR 0001）。Mac は PyPI の wheel で、合成鍵の試験だけに使う。
+# # ほかの環境には入れない（import に失敗して止まる）。
+# [tool.uv.sources]
+# apple-platform-py = { path = "wheel/apple_platform_py-0.1.0-py3-none-manylinux_2_28_x86_64.whl", marker = "sys_platform == 'linux'" }
 # ///
 """sign-mac-app.py・sign-mac-dmg.py の試験。証明書と鍵は毎回その場で作る合成の物。TSA も 127.0.0.1 に立てる合成の物で、外には繋がない。
 
@@ -200,6 +209,11 @@ class MacCodesign(unittest.TestCase):
         broken = self.dir / "broken.key"
         broken.write_text(self.good[1].read_text()[:400])
         self.assert_refused(self.run_script("app", self.app, self.out, (self.good[0], broken)), "sign-mac-app: ")
+
+    @unittest.skipIf(sys.platform == "linux", "Linux の library は正式な鍵に使える物")
+    def test_keeps_the_formal_key_from_other_libraries(self) -> None:
+        with mock.patch.object(mc, "FORMAL_CERT_SHA256", fingerprint(self.good[0])):
+            self.assert_refused(self.run_script("app", self.app, self.out), "固定した Linux x86_64 の wheel でだけ")
 
     def test_refuses_bad_input(self) -> None:
         self.assert_refused(self.run_script("app", self.dir / "none.app", self.out), "入力の .app が無い")
