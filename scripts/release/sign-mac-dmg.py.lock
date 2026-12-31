@@ -1,0 +1,18 @@
+version = 1
+revision = 3
+requires-python = ">=3.12, <3.14"
+
+[manifest]
+requirements = [{ name = "apple-platform-py", specifier = "==0.1.0" }]
+
+[[package]]
+name = "apple-platform-py"
+version = "0.1.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/ff/b4/570727b83ae0c2b4f99e941dfc1ed5af8bc1175fb994c7992a29f6a4713b/apple_platform_py-0.1.0.tar.gz", hash = "sha256:f6fdcb4a06a4caa89eecc3e296273bb84028dbd37da69dd231bfdf15fad67dd2", size = 2982224, upload-time = "2026-08-12T01:09:11.383Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/1d/40/8d644798e95f6ec0ddc484f5864ebac4e4f546820c7a4522f853956699df/apple_platform_py-0.1.0-py3-none-macosx_11_0_arm64.whl", hash = "sha256:7bfcea8d9e8067f0fa4f4a13a4c7436eace6817987464b82ac8e34da0ee95cd9", size = 9121664, upload-time = "2026-08-12T01:09:02.161Z" },
+    { url = "https://files.pythonhosted.org/packages/07/76/d9371e244d80d50b09b72439d03b0e30358a2446788558d11628972df422/apple_platform_py-0.1.0-py3-none-manylinux_2_28_aarch64.whl", hash = "sha256:e58fd33949b1a40140de7f1a179b09310a4c938ef8f12ae205b65895ed687e7b", size = 10178292, upload-time = "2026-08-12T01:09:04.693Z" },
+    { url = "https://files.pythonhosted.org/packages/a6/29/eaa5abbcff19a4f106a66fd4a9c7dbfb0bc0ffb7adbc69e267e24a18aa33/apple_platform_py-0.1.0-py3-none-manylinux_2_28_x86_64.whl", hash = "sha256:f020b5c7d35935520477eff92a2d008fc2c80ba86505c3aae0f8841cca4ab406", size = 10013664, upload-time = "2026-08-12T01:09:06.81Z" },
+    { url = "https://files.pythonhosted.org/packages/36/51/d05f2dff74003e63a546c57cb2e50a8cf630e53af9082e9fe0d1d6506b8d/apple_platform_py-0.1.0-py3-none-win_amd64.whl", hash = "sha256:1f17b9ac84f552920f03667543236d32c0115232b55a9dc44e6f000b98e436ba", size = 8500938, upload-time = "2026-08-12T01:09:09.363Z" },
+]

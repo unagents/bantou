@@ -129,3 +129,33 @@ release.sh は署名ビルドの後に `codesign -d -r-` で app の DR を表�
 - 原因: 会話の子 process は center 自身（`bantou-center jai-session`）で、hardened runtime（`flags=0x10000(runtime)`）で署名され、entitlement が無い。addon は SDK の build 物（adhoc・linker-signed）。library validation は、platform binary か同じ Team ID の library しか読ませない。自己署名の identity には Team ID が無く、addon を同じ identity で署名し直しても通らない（実測）。
 - 直し: `packages/desktop/src-tauri/Entitlements.plist` と `packages/center-app/src-tauri/Entitlements.plist`（`com.apple.security.cs.disable-library-validation`）を作り、両方の `tauri.conf.json` の `bundle.macOS.entitlements` で指す。tauri が app と sidecar（`bantou-center` など）をこの entitlement つきで署名する。
 - 確かめ: 出来た app で `codesign -d --entitlements - <app>/Contents/MacOS/bantou-center` に `disable-library-validation` が出る事と、docs/ops/jai-setup.md の 6.1 節の verify が OK になる事。
+
+## 11. uv で署名する（#278）
+
+203（Linux）でも Mac でも動く。macOS の `codesign` と Keychain は署名に使わない。判断の理由は `docs/adr/0001-release-signing-with-uv.md`。**203 での実行と、正式な鍵での署名は未確認。**
+
+前提: PATH に `uv`。初回は PyPI、app と dmg の署名では毎回 `timestamp.apple.com` に繋がる事。
+
+| 環境変数 | 中身 |
+|---|---|
+| `BANTOU_CODESIGN_CERT_PATH` | 証明書の PEM の path |
+| `BANTOU_CODESIGN_KEY_PATH` | 秘密鍵の PEM の path（PKCS#8、暗号化なし） |
+| `TAURI_SIGNING_PRIVATE_KEY_PATH` または `TAURI_SIGNING_PRIVATE_KEY` | 更新の署名の秘密鍵（今と同じ。片方だけ） |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | その password |
+
+repo の root で、この順に流す。
+
+```bash
+# 1. 2 つの .app に署名する。--out は未だ無い path
+uv run --locked --script scripts/release/sign-mac-app.py <未署名の bantou.app> --out <出力 dir>/bantou.app
+uv run --locked --script scripts/release/sign-mac-app.py <未署名の bantou-center.app> --out <出力 dir>/bantou-center.app
+# 2. 署名済みの .app から bantou.app.tar.gz と dmg を作る（この script の範囲外）
+# 3. 更新用の tar.gz に署名する
+uv run --locked --script scripts/release/sign-updater.py <出力 dir>/bantou.app.tar.gz --pubkey <公開鍵file>
+```
+
+- dmg 自体の署名は `sign-mac-dmg.py <未署名の .dmg> --out <未だ無い .dmg>`。今の公開物の dmg は未署名で、公開の手順には入れていない。
+- 終了コード 0 は、署名と検証が両方通った時だけ。失敗した時は新しい出力を残さず、入力も変えない。
+- app の検証は、全 Mach-O の証明書つきの署名、runtime、entitlements、identifier、designated requirement、timestamp と、封をした全 file の hash を見る。Mac で流した時は `codesign --verify` も通す。
+- 成功した時に、使った証明書の SHA-256 が出る。前の版と同じ事を確かめる。違う証明書だと designated requirement が変わり、ローカルネットワークの許可が外れる。
+- 試験: `uv run --locked --script scripts/release/test_mac_codesign.py`（`openssl` が要る。合成の証明書を使い、TSA には繋がない）。更新の署名の試験は `packages/center/test/update-signing.test.ts`。
