@@ -159,18 +159,20 @@ test.describe("settings: MCP Apps of the saved connections", () => {
     await expect(table).not.toContainText("https://");
   });
 
-  test("#265: the App is laid over the settings dialog, with no arguments and no run button; closing it shows the dialog again as it was", async ({ page }) => {
+  test("#265: the App is shown inside the same settings dialog in place of the table, with no arguments and no run button; going back shows the table as it was", async ({ page }) => {
     await serveSandbox(page);
     await openCommon(page);
-    // A state of the dialog below: the form of another connection is open.
+    // A state of the tab: the form of another connection is open.
     const other = page.locator(`[data-testid="mcp-tools-row"][data-name="${PLAIN}"]`);
     await other.getByTestId("mcp-tools-row-toggle").click();
     await expect(other).toHaveAttribute("data-open", "true");
+    const dialog = page.locator(DIALOG);
+    await expect(dialog).toHaveCount(1);
 
     await direct(page, APPS).click();
     const shown = by(page, "view");
     await expect(shown).toHaveAttribute("data-ready", "true");
-    await expect(shown).toHaveAttribute("data-overlay", "true");
+    await expect(shown).toHaveAttribute("data-screen", "true");
     await expect(view(page).locator("#v")).toHaveText("0");
     await expect(by(page, "args")).toHaveCount(0);
     await expect(by(page, "run")).toHaveCount(0);
@@ -180,53 +182,39 @@ test.describe("settings: MCP Apps of the saved connections", () => {
     await expect(by(page, "run-note")).toHaveCount(0);
     await expect(shown).not.toContainText("実行した");
 
-    // The View is a layer of its own inside the dialog: the dialog stays inside the viewport whatever size the View reports, the layer
-    // is smaller than the dialog (the settings stay visible around it, behind the backdrop), and the iframe fills what is left of the
-    // layer (the View scrolls in its own document; the height it reports is not used here).
-    const dialog = page.locator(DIALOG);
+    // The same dialog, and the View is a part of its flow: no second dialog, no layer, no backdrop.
     await expect(dialog).toHaveCount(1);
+    await expect(dialog.locator('[data-testid="center-common-mcp-app-view"]')).toHaveCount(1);
+    await expect(by(page, "backdrop")).toHaveCount(0);
+    await expect(shown).not.toHaveAttribute("role", "dialog");
+    expect(await shown.evaluate((el) => getComputedStyle(el).position)).not.toBe("fixed");
+    // The table and the tabs are not shown while the App is (they are kept), and there is no common save button.
+    await expect(page.getByTestId("mcp-tools-list")).toBeHidden();
+    await expect(page.getByTestId("mcp-tools-add")).toBeHidden();
+    await expect(page.getByTestId("center-tabs")).toBeHidden();
+    await expect(dialog.getByTestId("settings-save")).toHaveCount(0);
+    // The dialog stays inside the viewport, and the iframe is as tall as the View says (no stretched box).
     const vp = page.viewportSize()!;
-    const boxes = async () => ({ d: (await dialog.boundingBox())!, o: (await shown.boundingBox())!, f: (await by(page, "frame").boundingBox())! });
     await expect
       .poll(async () => {
-        const { d, o, f } = await boxes();
-        return (
-          d.y >= 0 && d.y + d.height <= vp.height && d.x >= 0 && d.x + d.width <= vp.width &&
-          o.x - d.x >= 8 && o.y - d.y >= 8 && d.x + d.width - (o.x + o.width) >= 8 && d.y + d.height - (o.y + o.height) >= 8 &&
-          f.y >= o.y && f.y + f.height <= o.y + o.height && f.height >= o.height - 80
-        );
+        const d = (await dialog.boundingBox())!;
+        const o = (await shown.boundingBox())!;
+        const f = (await by(page, "frame").boundingBox())!;
+        const h = await by(page, "frame").evaluate((el) => parseFloat((el as HTMLElement).style.height));
+        return d.y >= 0 && d.y + d.height <= vp.height && d.x >= 0 && d.x + d.width <= vp.width && o.x >= d.x && o.x + o.width <= d.x + d.width && f.width > 300 && h > 0 && Math.abs(f.height - h) <= 1;
       })
       .toBe(true);
-    const { o: layer, f: frame } = await boxes();
-    expect(layer.height).toBeGreaterThan(vp.height / 2);
-    expect(frame.width).toBeGreaterThan(300);
-    expect(await by(page, "frame").evaluate((el) => (el as HTMLElement).style.height)).toBe("");
-    // What is on top: the View at the middle of the dialog, and the View or its backdrop where 追加 is (the dialog below takes no press).
-    const covered = await page.evaluate(
-      ({ viewSel, sels }) =>
-        sels.map((sel) => {
-          const r = document.querySelector(sel)!.getBoundingClientRect();
-          return !!document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest(viewSel);
-        }),
-      { viewSel: '[data-testid="center-common-mcp-app-view"], [data-testid="center-common-mcp-app-backdrop"]', sels: [DIALOG, '[data-testid="mcp-tools-add"]'] },
-    );
-    expect(covered).toEqual([true, true]);
 
-    // Close: the App's session ends, and the same dialog is there as it was left (the tab, the table, the opened form).
+    // Back: the App's session ends, and the same dialog shows the tab as it was left (the tabs, the table, the opened form).
     await by(page, "close").click();
     await expect(shown).toHaveCount(0);
     await expect.poll(async () => (await opNames(page)).at(-1)).toBe("McpAppClose");
     await expect(dialog).toHaveCount(1);
+    await expect(page.getByTestId("center-tabs")).toBeVisible();
     await expect(page.getByTestId("mcp-tools-list")).toBeVisible();
     await expect(other).toHaveAttribute("data-open", "true");
     await expect(other.getByTestId("mcp-tools-row-detail")).toBeVisible();
     await expect(page.getByTestId("mcp-tools-add")).toBeVisible();
-    const onTop = await page.evaluate((sel) => {
-      const el = document.querySelector(sel)!;
-      const r = el.getBoundingClientRect();
-      return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
-    }, '[data-testid="mcp-tools-add"]');
-    expect(onTop).toBe(true);
     const names = await opNames(page);
     expect(names.filter((o) => o === "McpAppOpen")).toHaveLength(1);
     expect(names.filter((o) => o === "McpAppCallTool")).toHaveLength(1);

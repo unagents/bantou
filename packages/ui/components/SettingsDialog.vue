@@ -210,7 +210,7 @@ watch(open, (v) => (v ? void load() : stopPolling()), { immediate: true });
 // Called from the modal's own close (before the content goes away), not from a watcher on `open`.
 const namedAgentsSection = ref<{ cancelPending: () => void } | null>(null);
 // #261: the MCP Apps panel of the MCPツール tab: it knows which connection declares a direct entry point and opens it.
-const mcpDirectPanel = ref<{ directTool: (name: string) => unknown; openDirect: (name: string) => Promise<void>; directBusy: () => boolean } | null>(null);
+const mcpDirectPanel = ref<{ directTool: (name: string) => unknown; openDirect: (name: string) => Promise<void>; directBusy: () => boolean; appOpen: () => boolean } | null>(null);
 /** W77 (L-b): logins left starting or waiting for a code when the agents tab was left; cancelled only on an explicit close. */
 const leftLogins = ref<string[]>([]);
 function onAgentsLeft(ids: string[]) {
@@ -388,6 +388,8 @@ const anyDirty = computed(() => dirty.value || commonDirty.value);
 // The center view's tabs. Each settings tab is marked while it has a change not saved yet.
 type CenterTab = "status" | "local" | "common" | "mcp" | "openspec" | "agents" | "plugins";
 const tab = ref<CenterTab>("status");
+// #265: while the settings App of a connection is open, the MCPツール tab shows the App in place of the tabs and the table (both are kept).
+const mcpAppShown = computed(() => tab.value === "mcp" && !!mcpDirectPanel.value?.appOpen());
 const commonTabDirty = computed(
   () =>
     commonBaseline.value !== null &&
@@ -703,6 +705,7 @@ const stateBadgeColor = computed(() => (status.value ? (attached.value && status
         />
       </div>
       <div v-else-if="settings" class="flex min-w-0 flex-col gap-4" data-testid="settings-dialog" data-view="center">
+        <div v-show="!mcpAppShown" class="min-w-0">
         <UTabs
           ref="centerTabs"
           v-model="tab"
@@ -727,6 +730,7 @@ const stateBadgeColor = computed(() => (status.value ? (attached.value && status
             />
           </template>
         </UTabs>
+        </div>
         <div v-show="tab === 'status'" class="flex flex-col gap-4" data-testid="center-tab-panel-status">
           <CenterStatusPanel :active="open" :check-update-on-open="checkUpdateOnOpen" :check-update-request="checkUpdateRequest" />
           <div v-if="settings.enabled" class="border-cork-border flex flex-col gap-2 border-t pt-3" data-testid="center-status-section">
@@ -930,7 +934,7 @@ const stateBadgeColor = computed(() => (status.value ? (attached.value && status
           </p>
         </section>
         <section v-show="tab === 'mcp'" class="flex flex-col gap-2" data-testid="center-mcp-tools-section">
-          <McpToolsSection :text="common.mcpServers" :disabled="commonBaseline === null" :save="saveMcpServers">
+          <McpToolsSection v-show="!mcpAppShown" :text="common.mcpServers" :disabled="commonBaseline === null" :save="saveMcpServers">
             <!-- #261: a connection whose server declares a direct entry point gets one button: it opens the UI and runs the tool once. -->
             <template #row-actions="{ server }">
               <UButton
@@ -947,8 +951,8 @@ const stateBadgeColor = computed(() => (status.value ? (attached.value && status
               />
             </template>
           </McpToolsSection>
-          <!-- #265: no list of connections and tools here (the table above is the list); the opened App is laid over this dialog. -->
-          <McpAppPanel ref="mcpDirectPanel" id-prefix="center-common" :session="null" :servers-text="common.mcpServers" :direct-entries="tab === 'mcp'" overlay />
+          <!-- #265: no list of connections and tools here (the table above is the list); the opened App is shown in this dialog in place of the tabs and the table, and going back shows them again as they were. -->
+          <McpAppPanel ref="mcpDirectPanel" id-prefix="center-common" :session="null" :servers-text="common.mcpServers" :direct-entries="tab === 'mcp'" screen />
           <p v-if="commonError" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="center-mcp-error">
             center から読めない・保存できない: {{ commonError }}
           </p>
