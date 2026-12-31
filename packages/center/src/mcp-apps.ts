@@ -135,6 +135,9 @@ interface AppSession {
   timer?: NodeJS.Timeout;
 }
 
+/** UI resource の URI として開ける形か（`ui://` で始まる）。`mcpAppOpen` の INVALID_URI と直接起動の宣言で同じ検査を使う。 */
+const isUiUri = (uri: string): boolean => uri.startsWith("ui://");
+
 /** 道具の `_meta` から UI の metadata を読む（`_meta.ui.resourceUri`、無ければ非推奨の `_meta["ui/resourceUri"]`）。 */
 export function toAppTool(raw: unknown, allowed: (name: string) => boolean): McpAppTool | undefined {
   if (!isRec(raw) || typeof raw.name !== "string") return undefined;
@@ -152,7 +155,7 @@ export function toAppTool(raw: unknown, allowed: (name: string) => boolean): Mcp
     visibility: vis,
     allowed: allowed(raw.name),
     // 直接起動の宣言は標準の形だけを読む（非推奨の `_meta["ui/resourceUri"]` だけの道具は対象にしない）
-    globalEntrypoint: typeof ui.resourceUri === "string" && Array.isArray(ui.entrypoints) && ui.entrypoints.some((e) => isRec(e) && e.type === "global"),
+    globalEntrypoint: typeof ui.resourceUri === "string" && isUiUri(ui.resourceUri) && Array.isArray(ui.entrypoints) && ui.entrypoints.some((e) => isRec(e) && e.type === "global"),
   };
 }
 
@@ -330,7 +333,7 @@ export function createMcpApps(deps: McpAppsDeps): McpApps {
         if (!tool) return done("NOT_FOUND");
         if (!tool.allowed) return done("FORBIDDEN", tool);
         if (tool.uiResourceUri === null) return done("NO_UI", tool);
-        if (!tool.uiResourceUri.startsWith("ui://")) return done("INVALID_URI", tool);
+        if (!isUiUri(tool.uiResourceUri)) return done("INVALID_URI", tool);
         const res = await client.readResource({ uri: tool.uiResourceUri }, { timeout: r.conn.timeoutMs });
         const contents = Array.isArray(res.contents) ? res.contents.filter(isRec) : [];
         const c = contents.find((x) => x.uri === tool.uiResourceUri) ?? contents[0];

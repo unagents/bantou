@@ -80,6 +80,10 @@ test("tools: 直接起動の宣言（globalEntrypoint）は resourceUri と entr
   // URI なし（非推奨の形だけの URI も対象にしない）
   assert.equal(ge({ ui: { entrypoints: [{ type: "global" }] } })?.globalEntrypoint, false);
   assert.equal(ge({ "ui/resourceUri": uri, ui: { entrypoints: [{ type: "global" }] } })?.globalEntrypoint, false);
+  // 空文字・開けない URI（mcpAppOpen が INVALID_URI にする形）・文字列でない URI
+  for (const badUri of ["", " ", "http://x/app.html", "https://x/app.html", "ui:/x/app.html", "UI://x/app.html", " ui://x/app.html", "file:///x", 1, null, { uri }, [uri]]) {
+    assert.equal(ge({ ui: { resourceUri: badUri, entrypoints: [{ type: "global" }] } })?.globalEntrypoint, false, JSON.stringify(badUri));
+  }
   // 不正な entrypoint
   for (const bad of ["global", { type: "global" }, ["global"], [null], [{ type: 1 }], [{ kind: "global" }], true, 1, null]) {
     assert.equal(ge({ ui: { resourceUri: uri, entrypoints: bad } })?.globalEntrypoint, false, JSON.stringify(bad));
