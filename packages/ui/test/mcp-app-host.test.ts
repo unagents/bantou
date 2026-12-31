@@ -245,6 +245,36 @@ describe("MCP Apps host: the bridge", () => {
     await ask({ callTool: () => ({ status: "OK", result: { content: [{ type: "text", text: good }, null], structuredContent: { uri: good } } }) }, (s) => s.host.runTool("entry", {}));
   });
 
+  test("#274: a screen URI without a path binds nothing, declared or linked", async () => {
+    for (const uri of ["ui://s", "ui://s/", "ui://s?a=1", "ui://"]) {
+      const tools = [uiTool("entry", uri, ["model", "app"]), uiTool("step", uri, ["app"])];
+      const s = await setup({ tools, settingsEntry: "entry", callTool: () => linked([uri]), viewOk: false });
+      await s.init();
+      await s.host.runTool("entry", {});
+      assert.ok((await s.rq("tools/call", { name: "step", arguments: {} })).error, uri);
+      assert.deepEqual(s.log.viewAsks, ["step"], uri);
+    }
+  });
+
+  test("#274: a run the user cancelled binds nothing when its OK comes late; the next run does", async () => {
+    let release: (v: any) => void = () => {};
+    const s = await setup({ tools: SETTINGS_TOOLS, settingsEntry: "entry", callTool: (n) => (n === "entry" ? new Promise((r) => (release = r)) : okCall()), viewOk: false });
+    await s.init();
+    const late = s.host.runTool("entry", {});
+    await tick();
+    await s.host.cancelRun();
+    release(linked(["ui://s/other"]));
+    assert.equal((await late).status, "OK");
+    assert.ok((await s.rq("tools/call", { name: "other_screen", arguments: {} })).error);
+    assert.deepEqual(s.log.viewAsks, ["other_screen"]);
+    const next = s.host.runTool("entry", {});
+    await tick();
+    release(linked(["ui://s/other"]));
+    await next;
+    assert.ok((await s.rq("tools/call", { name: "other_screen", arguments: {} })).result);
+    assert.equal(s.log.viewAsks.length, 1);
+  });
+
   test("#274: an App not opened by the settings button asks for the same tools, whatever the View says of itself", async () => {
     const s = await setup({ tools: SETTINGS_TOOLS, callTool: okCall, viewOk: false });
     await s.init();

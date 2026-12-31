@@ -143,6 +143,8 @@ export function createMcpAppHost(opts: McpAppHostOptions, deps: McpAppHostDeps):
   let closed = false;
   let resourceSent = false;
   let running: string | null = null;
+  // #274: the run the user cancelled. An answer that still comes for it binds no screen.
+  let cancelledRun: string | null = null;
   const consented = new Set<string>();
   const settingsEntry = opts.settingsEntry === undefined ? undefined : opts.tools?.find((t) => t.name === opts.settingsEntry);
   const settingsScreens = new Set(settingsEntry ? mcpAppSettingsScreens(settingsEntry) : []);
@@ -356,7 +358,7 @@ export function createMcpAppHost(opts: McpAppHostOptions, deps: McpAppHostDeps):
         const r = await deps.callTool(appSessionId, callId, name, args, "USER");
         if (closed) return r;
         // #274: before the View gets the answer, the screens it links to are bound to this App.
-        if (r.status === "OK" && settingsEntry?.name === name) for (const u of mcpAppSettingsScreens(settingsEntry, r.result)) settingsScreens.add(u);
+        if (r.status === "OK" && callId !== cancelledRun && settingsEntry?.name === name) for (const u of mcpAppSettingsScreens(settingsEntry, r.result)) settingsScreens.add(u);
         if (r.status === "OK" && r.result && typeof r.result === "object") await bridge.sendToolResult(r.result as never);
         else {
           if (r.status !== "OK") deps.onStatus?.(r.status);
@@ -371,7 +373,9 @@ export function createMcpAppHost(opts: McpAppHostOptions, deps: McpAppHostDeps):
       }
     },
     async cancelRun() {
-      if (running && !closed) await deps.cancel(appSessionId, running);
+      if (!running || closed) return;
+      cancelledRun = running;
+      await deps.cancel(appSessionId, running);
     },
     async close() {
       if (closed) return;
