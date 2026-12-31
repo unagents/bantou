@@ -72,6 +72,33 @@ test("版・commit・bun・server・公開鍵・hash・dirty・arch が合わな
   assert.ok(!readdirSync(w.root).some((n) => n.startsWith("out")));
 });
 
+test("sidecar の記録: 同じ commit・同じ中身の時だけ通す", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "prebuilt-sidecar-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const bin = join(root, "src-tauri", "binaries");
+  mkdirSync(join(root, "scripts"));
+  mkdirSync(bin, { recursive: true });
+  const script = join(root, "scripts", "prebuilt-sidecar.mjs");
+  writeFileSync(script, readFileSync(at("../../desktop/scripts/prebuilt-sidecar.mjs")));
+  writeFileSync(join(root, "package.json"), '{"version":"0.2.0"}');
+  const git = (...a: string[]) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...a], { cwd: root });
+  const commit = () => assert.equal(git("commit", "-q", "--allow-empty", "-m", "x").status, 0);
+  const run = (mode: string) => spawnSync(process.execPath, [script, mode], { encoding: "utf8" });
+  const center = join(bin, "bantou-center-aarch64-apple-darwin");
+  git("init", "-q");
+  commit();
+  assert.match(run("check").stderr, /先に packages\/center/);
+  writeFileSync(center, "a");
+  writeFileSync(join(bin, "bantou-pty-wrapper-aarch64-apple-darwin"), "b");
+  assert.equal(run("write").status, 0);
+  assert.equal(run("check").status, 0);
+  writeFileSync(center, "changed");
+  assert.match(run("check").stderr, /違う/);
+  writeFileSync(center, "a");
+  commit();
+  assert.match(run("check").stderr, /違う/); // 前の commit の物
+});
+
 test("正式な build の入口は arch ごとの個別だけで、呼び先が在り、出力の dir が分かれている", () => {
   const center = json(at("../package.json")).scripts as Record<string, string>;
   const desktop = json(at("../../desktop/package.json")).scripts as Record<string, string>;
@@ -79,8 +106,13 @@ test("正式な build の入口は arch ごとの個別だけで、呼び先が�
   assert.deepEqual(official(center), ["build:linux:arm64", "build:linux:x64", "build:mac:arm64"]);
   assert.deepEqual(official(desktop), ["build:mac:arm64"]);
   for (const arch of ["x64", "arm64"]) assert.match(center[`build:linux:${arch}`]!, new RegExp(`build-linux\\.ts --arch ${arch} --outdir dist-bin/linux-${arch}$`));
-  assert.match(center["build:mac:arm64"]!, /build-sidecar\.ts --target aarch64-apple-darwin$/);
-  assert.match(desktop["build:mac:arm64"]!, /^tauri build --target aarch64-apple-darwin --no-bundle$/);
+  // Mac の sidecar は center の入口が 1 回だけ作る。desktop の入口は、同じ commit の物かを見て使い、作り直さない
+  assert.match(center["build:mac:arm64"]!, /build-sidecar\.ts --target aarch64-apple-darwin && node \S+prebuilt-sidecar\.mjs write$/);
+  const [check, build] = desktop["build:mac:arm64"]!.split(" && tauri ");
+  assert.equal(check, "node scripts/prebuilt-sidecar.mjs check");
+  const over = JSON.parse(/^build --target aarch64-apple-darwin --no-bundle --config '(.+)'$/.exec(build!)![1]!);
+  const before = json(at("../../desktop/src-tauri/tauri.conf.json")).build.beforeBuildCommand as string;
+  assert.equal(`bun run build:sidecar && ${over.build.beforeBuildCommand}`, before); // 元の設定との差は sidecar の作り直しだけ
   for (const k of [...official(center), "merge:linux", "sign:manifest"]) {
     for (const p of center[k]!.match(/\S+\.(ts|mjs)/g)!) assert.ok(existsSync(at(`../${p}`)), `${k}: ${p}`);
   }

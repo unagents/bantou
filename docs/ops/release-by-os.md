@@ -21,13 +21,15 @@ SHA=<版上げの commit。40 桁>
 |---|---|---|---|
 | `packages/center` | `build:linux:x64` | Linux x64 の build | `dist-bin/linux-x64/` |
 | `packages/center` | `build:linux:arm64` | Linux arm64 の build | `dist-bin/linux-arm64/` |
-| `packages/center` | `build:mac:arm64` | Mac の app に入れる center の build（203 の sidecar の段と同じ） | `packages/desktop/src-tauri/binaries/` |
+| `packages/center` | `build:mac:arm64` | Mac の app に入れる center の build（203 の sidecar の段と同じ）。作った commit と hash も記録する | `packages/desktop/src-tauri/binaries/` |
 | `packages/center` | `merge:linux` | Linux の 2 件の照合と manifest の合成。build はしない | `--outdir` |
 | `packages/center` | `sign:manifest` | Linux の manifest の署名 | `manifest.json.sig` |
-| `packages/desktop` | `build:mac:arm64` | Desktop の未署名の実行 file の build（203 の desktop の段と同じ。center も build する） | `src-tauri/target/aarch64-apple-darwin/release/` |
+| `packages/desktop` | `build:mac:arm64` | Desktop の未署名の実行 file の build。center は作り直さず、上の出力を使う | `src-tauri/target/aarch64-apple-darwin/release/` |
 | `packages/desktop` | `sign:mac:app` | app の code signing | 下の契約 |
 | `packages/desktop` | `sign:mac:updater` | 更新用の tar.gz の署名 | 下の契約 |
 | `packages/desktop` | `sign:mac:dmg` | dmg の code signing。今の公開物の dmg は未署名なので、手順では使わない | 下の契約 |
+
+Mac は `packages/center` の `build:mac:arm64` → `packages/desktop` の `build:mac:arm64` の順に流す。逆の順、前の commit の sidecar、書き換わった sidecar では、desktop の入口が build の前に止まる。203 に在る `build.sh`（0.1.131 で使用）はこの入口を使わず、sidecar を同じ path へ 2 回作る。
 
 `bantou-center.app` の実行 file は、203 では `packages/center-app` で `bun run tauri build --target aarch64-apple-darwin --no-bundle` を流して作る。`build:bin` は開発用で、版と公開鍵が入らないので配らない。
 

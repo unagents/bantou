@@ -10,7 +10,7 @@
     "preview": "nuxt preview",
     "postinstall": "nuxt prepare",
     "build:sidecar": "bun scripts/build-sidecar.ts",
-    "build:mac:arm64": "tauri build --target aarch64-apple-darwin --no-bundle",
+    "build:mac:arm64": "node scripts/prebuilt-sidecar.mjs check && tauri build --target aarch64-apple-darwin --no-bundle --config '{\"build\":{\"beforeBuildCommand\":\"bun run generate\"}}'",
     "sign:mac:app": "uv run --locked --script ../../scripts/release/sign-mac-app.py",
     "sign:mac:dmg": "uv run --locked --script ../../scripts/release/sign-mac-dmg.py",
     "sign:mac:updater": "uv run --locked --script ../../scripts/release/sign-updater.py",
