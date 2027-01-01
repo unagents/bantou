@@ -62,7 +62,8 @@ Web とは別の origin の page（proxy）が、その中の iframe で View �
 - **埋め込み**: `frame-ancestors` は `parentOrigin` だけ。
 - **CSP**: query は、画面側の `buildMcpAppCsp` が作る文と全体が一致する物だけを受け、違えば既定の制限にする。App が宣言した source のうち、`parentOrigin` の host を指す物は port を問わず除く。`'self'` も除く。tunnel と Access は port を分けないので、Sandbox の port の他の path は Web に届き得るため。
 - **内側の iframe**: Web と host 名が同じ（port だけ違う）時は、`allow-scripts allow-forms` に固定し、View を opaque origin で動かす。仕様は、内側の `sandbox` を Host が決める事を認めている（`sandbox-resource-ready` の `sandbox`）。server が設定から決めて page に書くので、message では緩められない。host 名が違う時と Desktop は、今までどおり `allow-same-origin` を含む。
-- **View との message**: 内側が opaque の時、View の origin は `null` で、宛先の origin を指定できない。page は、自分が作った iframe の window で、origin が `null` で、JSON-RPC 2.0 の形の message だけを中継する。iframe が最初の文書から別の文書へ移ったら、両方向の中継を止める。1 つの page は 1 つの View だけを動かす。
+- **View との message**: 内側が opaque の時、window と origin（`null`）では、iframe が移った先の文書を見分けられない。page は View の HTML の先頭に短い script を置き、最初の文書が作った `MessagePort` を 1 つだけ受け取る。受け取りは一度だけで、page ごとの使い捨ての値で最初の文書の物と確かめる。page から window へ port を送る事は無い。以後の中継は両方向ともこの port だけで行い、JSON-RPC 2.0 の形の物だけを通す。port は文書に結び付くので、移った先の文書は 1 件も送れず、受け取れない。View からは `window.parent` が port に見え、公式の SDK はそのまま動く。1 つの page は 1 つの View だけを動かす。
+- **移動先の読み込み**: App が宣言していない origin への移動は、page の CSP の `frame-src` で読み込まれない。`frameDomains` に宣言した origin へは移れるが、上のとおり中継されない。
 - **message の照合**: 画面は、iframe の window で、かつ Sandbox の origin からの message だけを受け、送り先もその origin に限る。page は、親の window で、かつ `parentOrigin` からの message だけを受け、送り先も限る。
 - **port が落ちた時**: page は自分の origin を設定と比べ、違えば何もしない。Access が port を落として Web の origin へ redirect しても、View は親の origin では動かない。
 

@@ -9,6 +9,8 @@
   origin of the first resource-ready is kept.
   `data-inner`: the `sandbox` of the inner iframe, when the web fixes it. It is used where the Host is on the same host name (cookies are
   shared by every port): without `allow-same-origin` the View runs in an opaque origin and has no cookie. No message can loosen it.
+  There the View is spoken to over a MessagePort of its first document, not over the window: a page the frame is moved to later has
+  the same window and the same origin "null", but no port, so none of its messages is relayed and it receives none.
 -->
 <html>
   <head>
@@ -34,6 +36,8 @@
         var hostOrigin = fixed || null; // the origin that sent the resource; later messages of the Host must come from it
         var opaque = (fixed && origins.getAttribute("data-inner")) || null;
         var inner = null;
+        var port = null; // opaque only: the end of the View's first document
+        var ticket = opaque && Array.prototype.join.call(window.crypto.getRandomValues(new Uint32Array(4)), "-"); // known to that document only
         var loaded = false; // one View per page
 
         function toHost(message) {
@@ -42,6 +46,19 @@
           } catch (e) {
             if (!fixed) host.postMessage(message, "*"); // an origin the engine does not accept as a target (a custom scheme)
           }
+        }
+
+        // Runs first in the View's document (opaque only). `window.parent` becomes the port, so a View that posts to its parent and
+        // compares `event.source` with it (the SDK does both) works unchanged.
+        function bindToDocument(ticket) {
+          document.currentScript.remove();
+          var channel = new MessageChannel();
+          var mine = channel.port1;
+          var post = mine.postMessage.bind(mine);
+          window.parent.postMessage(ticket, "*", [channel.port2]);
+          mine.postMessage = function (message) { post(message); };
+          mine.onmessage = function (ev) { window.dispatchEvent(new MessageEvent("message", { data: ev.data, source: mine })); };
+          window.parent = mine;
         }
 
         function load(params) {
@@ -54,12 +71,8 @@
           if (allow.length) f.setAttribute("allow", allow.join("; "));
           if (opaque) {
             f.setAttribute("sandbox", opaque);
-            f.srcdoc = params.html;
-            // The View is the first document of this frame only: a frame that went elsewhere is not spoken to any more.
-            var loads = 0;
-            f.addEventListener("load", function () {
-              if (++loads > 1) inner = null;
-            });
+            // after the doctype, before anything of the View
+            f.srcdoc = "<!doctype html><script>(" + bindToDocument + ")(" + JSON.stringify(ticket) + ")<\/script>" + params.html.replace(/^\s*<!doctype html>/i, "");
             inner = f;
             loaded = true;
             document.body.appendChild(f);
@@ -79,9 +92,18 @@
           }
         }
 
+        function isSandboxMethod(d) {
+          return !!d && typeof d === "object" && typeof d.method === "string" && d.method.indexOf(PREFIX) === 0;
+        }
+        function fromView(d) {
+          if (isSandboxMethod(d)) return; // the View must not speak for the Sandbox
+          if (opaque && (!d || typeof d !== "object" || d.jsonrpc !== "2.0")) return;
+          toHost(d);
+        }
+
         window.addEventListener("message", function (ev) {
           var d = ev.data;
-          var sandboxMethod = !!d && typeof d === "object" && typeof d.method === "string" && d.method.indexOf(PREFIX) === 0;
+          var sandboxMethod = isSandboxMethod(d);
           if (ev.source === host) {
             if (fixed && ev.origin !== fixed) return;
             if (sandboxMethod) {
@@ -92,13 +114,21 @@
               return;
             }
             if (!inner || !inner.contentWindow || ev.origin !== hostOrigin) return;
-            inner.contentWindow.postMessage(d, "*");
+            if (opaque) {
+              if (port) port.postMessage(d);
+            } else inner.contentWindow.postMessage(d, "*");
             return;
           }
           if (inner && ev.source === inner.contentWindow) {
-            if (sandboxMethod) return; // the View must not speak for the Sandbox
-            if (opaque && (ev.origin !== "null" || !d || typeof d !== "object" || d.jsonrpc !== "2.0")) return;
-            toHost(d);
+            if (opaque) {
+              // Only the port is taken from the window, once. The first document makes it and sends it before any script of the View runs;
+              // the ticket tells it from a later document's, whatever the order of arrival. No port is ever sent to the window.
+              if (port || ev.origin !== "null" || d !== ticket || !ev.ports[0]) return;
+              port = ev.ports[0];
+              port.onmessage = function (e) { fromView(e.data); };
+              return;
+            }
+            fromView(d);
           }
         });
 

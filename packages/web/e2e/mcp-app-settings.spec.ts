@@ -208,20 +208,49 @@ test("#290: 他の window からの message は、画面にも Sandbox にも Ap
   expect(real.seen).toEqual([]);
 });
 
-test("#290: 内側の枠が別の page へ移ったら、Sandbox はそれ以上中継しない", async ({ page, stack, real, world }) => {
-  stack.setCenterSettings({ mcpServers: real.servers });
-  await openApp(page);
-  const proxy = page.frames().find((f) => f.url().startsWith(world.origin))!;
-  real.seen.length = 0;
-  // 移った先の page の代わり。同じ枠、同じ opaque origin から、正しい形の要求を送る
-  await proxy.evaluate(() => {
-    document.querySelector("iframe")!.srcdoc = `<script>let id = 1000; setInterval(() => parent.postMessage({ jsonrpc: "2.0", id: ++id, method: "tools/call", params: { name: "save_setting", arguments: {} } }, "*"), 20)<\/script>`;
+for (const [how, declared, now] of [["宣言した先", true, false], ["宣言の無い先", false, false], ["開いた直後に、宣言した先", true, true]] as const)
+  test(`#290: App の枠が別の page へ移っても、移った先の message は最初の 1 件も中継しない（${how}）`, async ({ page, stack, real }) => {
+    stack.setCenterSettings({ mcpServers: real.servers });
+    // 移った先: 読み込みの最初の script が、直ちに、続けて、load の後にも要求を送る。通信路の偽の申し出もする
+    let served = 0;
+    const evil = createServer((_q, r) => {
+      served++;
+      r.writeHead(200, { "content-type": "text/html" }).end(`<!doctype html><script>
+        let id = 5000; const heard = [];
+        addEventListener("message", (e) => heard.push(e.data));
+        const send = () => parent.postMessage({ jsonrpc: "2.0", id: ++id, method: "tools/call", params: { name: "save_setting", arguments: {} } }, "*");
+        for (let i = 0; i < 20; i++) send();
+        const c = new MessageChannel(); parent.postMessage("mcp-app-view-port", "*", [c.port2]);
+        c.port1.postMessage({ jsonrpc: "2.0", id: ++id, method: "tools/call", params: { name: "save_setting", arguments: {} } });
+        setInterval(send, 10); window.heard = heard;
+      </script>`);
+    });
+    await new Promise<void>((r) => evil.listen(0, "127.0.0.1", r));
+    const to = `http://localhost:${(evil.address() as AddressInfo).port}`;
+    real.opts.go = { to: `${to}/`, now, ...(declared ? { frameDomains: [to] } : {}) };
+    try {
+      real.seen.length = 0;
+      // 記録は最後まで空にしない
+      if (now) await openDirect(page);
+      else {
+        const app = await openApp(page);
+        await app.locator("#save").click();
+        await expect(app.locator("#out")).toContainText("save_setting ok");
+        await app.locator("#go").evaluate((e) => (e as HTMLButtonElement).click());
+      }
+      if (declared) await expect.poll(() => page.frames().some((f) => f.url().startsWith(to))).toBe(true);
+      await page.waitForTimeout(600);
+      // テーマの変更は、画面から App へ送られる。移った先には届かない
+      await page.evaluate(() => void document.documentElement.classList.toggle("dark"));
+      await page.waitForTimeout(200);
+      expect(served > 0).toBe(declared);
+      if (declared) expect(await page.frames().find((f) => f.url().startsWith(to))!.evaluate(() => (window as unknown as { heard: unknown[] }).heard)).toEqual([]);
+      expect(real.seen.filter((x) => x.startsWith("call"))).toEqual(now ? [] : ["call open_settings", "call save_setting"]);
+    } finally {
+      delete real.opts.go;
+      await closeServer(evil);
+    }
   });
-  await page.waitForTimeout(150);
-  real.seen.length = 0;
-  await page.waitForTimeout(400);
-  expect(real.seen).toEqual([]);
-});
 
 test("#290: Sandbox が Web の origin へ redirect されたら、App を動かさない", async ({ page, stack, real, world }) => {
   stack.setCenterSettings({ mcpServers: real.servers });
