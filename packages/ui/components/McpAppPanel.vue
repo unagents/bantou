@@ -2,8 +2,6 @@
 // The MCP Apps of the saved connections (docs/design/mcp-apps-host.md chapters 6 and 7): list the tools of a connection, open the UI
 // of a tool in the sandbox iframe, run the tool. Nothing is asked of the Center until the user presses a button, and listing and
 // opening never call a tool: a tool is called by the run button (origin USER) or by the View after the user's consent (origin VIEW).
-import { PostMessageTransport } from "@modelcontextprotocol/ext-apps/app-bridge";
-
 import { getPlatform } from "~/tauri";
 
 import { openExternalUrl } from "../api";
@@ -12,7 +10,8 @@ import { createMcpAppAuthView } from "../api/mcp-app-auth-view";
 import { createMcpAppLists, mcpAppDirectStillDeclared, mcpAppOnce } from "../api/mcp-app-direct";
 import { createMcpAppHost, MCP_APP_MIN_HEIGHT, type McpAppHost } from "../api/mcp-app-host";
 import { readMcpAppTheme } from "../api/mcp-app-theme";
-import { MCP_APP_NO_SANDBOX_TEXT, MCP_APP_SANDBOX, MCP_APP_SANDBOX_OPAQUE, mcpAppSandboxSrc } from "../api/mcp-app-sandbox-util";
+import { MCP_APP_NO_SANDBOX_TEXT, mcpAppSandboxSrc } from "../api/mcp-app-sandbox-util";
+import { mcpAppFrameTransport } from "../api/mcp-app-transport";
 import type { McpAppSettled } from "../api/mcp-app-settled";
 import { withMcpAppSettled, createMcpAppAuthOnce } from "../api/mcp-app-settled-deps";
 import { mcpAppArgsForConfirm, mcpAppDirectEntry } from "../api/mcp-app-util";
@@ -106,8 +105,6 @@ const placement = (): Element | null => {
   const el = instance?.proxy?.$el as Node | null | undefined;
   return el instanceof Element ? el : (el?.parentElement ?? null);
 };
-// #290: on the web the sandbox page has the Web's own address and runs in an opaque origin.
-const opaqueSandbox = getPlatform().mcpAppSandboxOpaque === true;
 const opening = ref<string | null>(null);
 const openError = ref("");
 const noSandbox = ref(false);
@@ -264,7 +261,14 @@ async function openApp(server: string, tool: McpAppTool, directList?: NonNullabl
       },
     );
     made = h;
-    const src = mcpAppSandboxSrc(platform.mcpAppSandboxUrl?.(), window.location.href, h.policy, opaqueSandbox);
+    // #290: the web asks its server for the address. A close or another open may have come meanwhile: this App is then closed here.
+    const sandboxUrl = await platform.mcpAppSandboxUrl?.();
+    if (mine !== generation) {
+      void h.close().catch(() => {});
+      endEarly("closed");
+      return;
+    }
+    const src = mcpAppSandboxSrc(sandboxUrl, window.location.href, h.policy);
     if (!src) {
       noSandbox.value = true;
       void h.close().catch(() => {});
@@ -278,7 +282,7 @@ async function openApp(server: string, tool: McpAppTool, directList?: NonNullabl
     const win = el?.contentWindow;
     if (mine !== generation || !el || !win) return;
     // Listen first, then load the proxy: its `sandbox-proxy-ready` must not be missed.
-    await h.connect(new PostMessageTransport(win, win));
+    await h.connect(mcpAppFrameTransport(win, platform.centerSidecar === false ? new URL(src).origin : null));
     if (mine !== generation) return;
     el.src = src;
   } catch (e) {
@@ -461,7 +465,7 @@ onBeforeUnmount(() => {
         ref="frame"
         class="w-full rounded border-0 bg-white"
         :style="{ height: `${opened.height}px` }"
-        :sandbox="opaqueSandbox ? MCP_APP_SANDBOX_OPAQUE : MCP_APP_SANDBOX"
+        sandbox="allow-scripts allow-same-origin"
         referrerpolicy="no-referrer"
         :title="`MCP App: ${opened.tool.name}`"
         :data-testid="`${idPrefix}-mcp-app-frame`"

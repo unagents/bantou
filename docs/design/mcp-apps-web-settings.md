@@ -3,7 +3,7 @@
 [mcp-apps-host.md](./mcp-apps-host.md)（以下「親の契約」）の API と Host を使い、Web では接続の「設定」ボタンから開く App だけを動かす。Desktop の動作は変えない。認証用の page の中継は #286 が扱う。
 
 > [!IMPORTANT]
-> 3 章の Sandbox は**試験版**で、仕様 2026-01-26 の MUST を 1 つ満たさない。標準に準拠した汎用の Host ではない。この例外を採るかは、Sam の review と利用者の判断を待つ。4 章の境界は、どちらの Sandbox でも同じ。
+> Sandbox は仕様 2026-01-26 のとおり、Web と別の origin に置く。今の方針は、同じ host の別の port（2027-01-01、利用者の判断）。**配信側の設定を 3 つ変えるまで使えず、変えた後も App は親の cookie を書き足せる**（3 章の「cookie」）。実環境には適用していない。
 
 ## 1. 照合の結果
 
@@ -24,9 +24,10 @@
 
 ```mermaid
 sequenceDiagram
-  participant V as View（opaque origin）
+  participant V as View（Sandbox の origin）
   participant B as Web の画面（Host）
   participant W as Web backend
+  participant S as Sandbox の待ち受け
   participant C as Center
   participant M as MCP server
   B->>W: mcpAppOpen(settingsOnly: true)
@@ -35,8 +36,10 @@ sequenceDiagram
   C->>M: tools/list、resources/read
   C->>C: 唯一の直接起動の道具かを検査し、利用者に固定した App session を作る
   C-->>B: appSessionId、HTML
-  B->>W: GET /api/mcp-app-sandbox?csp=...
-  W-->>B: proxy の page（CSP に sandbox を足す）
+  B->>W: GET /api/mcp-app-sandbox
+  W-->>B: Sandbox の URL
+  B->>S: iframe で GET（csp の query）
+  S-->>B: proxy の page（CSP、親と自分の origin）
   B->>V: HTML
   B->>C: 直接起動の道具を引数なしで実行（W を経由）
   C->>C: 結果の resource_link を画面として紐付ける
@@ -47,58 +50,55 @@ sequenceDiagram
 
 ## 3. Sandbox
 
-公開先を増やさず、Web と同じ host の `GET /api/mcp-app-sandbox` が、Desktop と同じ proxy の page を返す。page は opaque origin で動く。
+Web とは別の origin の page（proxy）が、その中の iframe で View を動かす。page は Desktop と同じ `packages/ui/mcp-app/sandbox-proxy.html`。iframe の属性は仕様のとおり `allow-scripts allow-same-origin`。
 
-- 応答の CSP に `sandbox allow-scripts` と `frame-ancestors 'self'` を足す。`allow-same-origin` は与えない。画面側の iframe の属性からも外す。
-- `csp` の query は、画面側の `buildMcpAppCsp` が作る文と全体が一致する物だけを受ける。宣言の domain を読み取り、同じ builder で組み直して比べる。知らない directive、keyword、scheme、重複、順の違いは一致しないので、既定の制限に替える。
-- Web では policy から `'self'` を除く。`'self'` は Web 自身を指し、Chromium では View が Web の file を script として読めた。
-- App が `_meta.ui.csp` で Web 自身の host（それを含む `*.` も）を宣言しても、policy から除く。除かないと、opaque origin からでも要求が Web に届いた（応答は読めない）。比べる相手は要求の `Host` で、守りが `Origin` と比べるのと同じ値。読めない `Host` では宣言を全て捨てる。Web の config に公開 hostname の項目は無いので、それとの照合はしていない。
-- 既存の守り（共有鍵、Access の JWT）の内側に置く。
-
-仕様 2026-01-26 の「Sandbox proxy」との関係は次のとおり。
-
-| 仕様 | この実装 |
+| 仕様 2026-01-26（MUST） | この実装 |
 |---|---|
-| Host と Sandbox の origin は違う（MUST） | 満たす。Sandbox の origin は `null` |
-| Sandbox は `allow-scripts` と `allow-same-origin` を持つ（MUST） | **`allow-same-origin` を満たさない**。同じ host で与えると View が Web の API を利用者の権限で呼べる |
+| Host と Sandbox の origin は違う | 設定で決める。同じ origin は、設定の検査と画面の両方で拒否する |
+| Sandbox は `allow-scripts` と `allow-same-origin` を持つ | 満たす |
 
-この差で View は `localStorage`、`sessionStorage`、cookie、IndexedDB を使えない。View から出る要求の `Origin` は `null` になる。
+- **待ち受け**: bantou-web と同じ process の、別の port。守り、API、画面の file は無い。答えるのは設定の path への `GET` と `HEAD` だけで、`Host` も照合する。cookie と `Authorization` は読まず、log にも出さない。
+- **設定**: config の `mcpAppSandbox`（`url`、`parentOrigin`、`port`）。無い時、待ち受けられない時、`parentOrigin` 以外で開いた画面では、App を表示しない。同じ origin や opaque origin で代わりに開く道は無い。
+- **埋め込み**: `frame-ancestors` は `parentOrigin` だけ。
+- **CSP**: query は、画面側の `buildMcpAppCsp` が作る文と全体が一致する物だけを受け、違えば既定の制限にする。App が宣言した source のうち、`parentOrigin` の host を指す物は port を問わず除く。
+- **message の照合**: 画面は、iframe の window で、かつ Sandbox の origin からの message だけを受け、送り先もその origin に限る。page は、親の window で、かつ `parentOrigin` からの message だけを受け、送り先も限る。
+- **port が落ちた時**: page は自分の origin を設定と比べ、違えば何もしない。Access が port を落として Web の origin へ redirect しても、View は親の origin では動かない。
 
-Superbash の公開済みの最新版 v0.7.4（`4c394623b765ebc2e0c83ce0886f203073fc638f`）の `packages/superbash/mcp-app/` を読んだ。`register.js` と `settings.js`、同梱の SDK に、保存域、cookie、`fetch`、`XMLHttpRequest`、`WebSocket`、外の script・style の参照は無い。通信は全て Host との `postMessage` で、この App はこの差の影響を受けない。他の App は確かめていない。
+配信の雛形は `docs/ops/web-setup/mcp-app-sandbox.md`。認証の外に置く。page は秘密も利用者の情報も持たず、`frame-ancestors` で Web だけが埋め込める。Access の login page は `X-Frame-Options: DENY` と `frame-ancestors 'none'` を返すので（2027-01-01 に実測）、内側に置くと login が要る時に iframe の中で進めない。
 
-同じ版の実物の page を、この Sandbox と本物の Center で動かした（Chromium と WebKit）。一覧、登録の画面、追加の入力、完了、一覧へ戻る、まで同意なしで通る。道具の宣言と URI は v0.7.4 の `src/mcp/apps.rs` の写し、道具の結果は合成で、Superbash の server は動かしていない。画面の URI は `ui://superbash/register` に `?command=` か `?step=` を付けた物だけで、`open_settings` の `resource_link` に全て紐付く。`register_tool` は model にも見せる道具なので Web では拒否するが、v0.7.4 の設定画面は使わない。
+### 配信の条件（Cloudflare）
 
-### 別 origin の専用 proxy との比較
-
-| | 同じ host、opaque origin（試験版） | 別の hostname の専用 proxy |
-|---|---|---|
-| 仕様の MUST | `allow-same-origin` を満たさない | 両方を満たせる |
-| View の保存域 | 使えない | 使える。全ての App が同じ origin を共有するので、App ごとに分けるなら hostname も分ける |
-| 公開先 | 増えない | 1 つ増える |
-| 認証 | 今の守りの内側 | page に秘密も API も無いので、認証の外に置く案と、Access の application を足す案が在る |
-
-別の hostname で要る変更（実施していない）:
-
-- Cloudflare: DNS の record と tunnel の Public Hostname を 1 つずつ。認証の内側に置くなら Access の application も 1 つ。
-- nginx: その `server_name` の block を足し、proxy の page の `GET` だけを通す。`setup-root.sh` が受ける hostname は今 1 つだけ。
-- Web: config に Sandbox の URL の項目を足し、画面へ渡す。page の `frame-ancestors` は Web の origin を名指しする。Web の API はその hostname では応じない様にする。
-- Center と 4 章の境界は変わらない。画面側の `mcpAppSandboxSrc` は別 origin の URL を今も受ける。
-
-既存の DNS、tunnel、nginx の仕組みで供給できる形だが、公開先と運用の変更が要る。Access の内側に置いた時、iframe の中で login の redirect が通るかは確かめていない。
-
-### 測定
-
-使い捨ての page で測った結果（2027-01-01、Playwright の Chromium と WebKit）:
-
-| 確かめた事 | 結果 |
+| 確かめた事 | 根拠 |
 |---|---|
-| `proxy-ready`、`resource-ready`、`ui/initialize` の往復 | 両方で通る。Host が見る `event.origin` は `null` |
-| 親の document、`localStorage` | 両方で `SecurityError` |
-| cookie | 読めない（Chromium は例外、WebKit は空） |
-| `fetch` で Web の API を呼ぶ | 両方で失敗し、要求は届かない |
-| 属性に `allow-same-origin` が残った時 | 応答の CSP が効き、origin は `null` のまま |
+| 8443 は Cloudflare が中継する HTTPS の port | [Network ports](https://developers.cloudflare.com/fundamentals/reference/network-ports/)。実測でも応答する |
+| 8443 も今は Access の login へ送られる | 実測（302） |
+| Access は port を区別せず、要求の port を外して既定の port へ redirect する | [Application paths](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/app-paths/) |
+| 特定の path だけを認証の外に出せる（public path override） | 同じ頁 |
+| tunnel の規則の照合は hostname と path。port の記載は無い | [Configuration file](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/local-management/configuration-file/) |
 
-`PostMessageTransport` は origin でなく `event.source` で相手を確かめるので、bridge は変えない。
+override した path で port が保たれるかは、文書に無く、確かめていない。
+
+### cookie
+
+cookie は port で分かれない。合成の cookie で、同じ host の別の port の page（`allow-same-origin`）から測った（2027-01-01、Chromium と WebKit で同じ）。
+
+| 親の `CF_Authorization` | 読む | 上書き | `Path=/api` で同名を足す |
+|---|---|---|---|
+| HttpOnly なし | できた | できた | できた |
+| HttpOnly あり | できない | 本物は残った | **できた**。親の `/api` への要求で、本物より前に送られた |
+
+- HttpOnly が無いと、外への通信を宣言した App が、利用者の認証を読んで持ち出せる。**HttpOnly は必須**。[Access の文書](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/)では、新しい application の既定は off。実際の値は確かめていない。
+- HttpOnly が在っても、App は同名の cookie を足して、親の認証を使えなくする恐れがある。page の側では防げない。値を偽っても、Web は Access の署名と許可された email を検証するので、他人にはなれない。Cloudflare が 2 つの内どちらを使うかは確かめていない。
+- `CF_AppSession` は `HttpOnly`、`Path=/`、`Domain` なし（実測）。Web 自身は cookie を使わない。
+- 別の hostname なら、親の cookie に `Domain` が無い限り、読み書きのどちらも起きない。
+
+### CSRF
+
+Web の守りは、変更系の要求の `Origin` を port まで含めて `Host` と比べる。Sandbox の origin からの要求は 403 になる（試験あり）。View から Web への通信は CSP でも止まる。
+
+### 確かめた App
+
+Superbash v0.7.4（`4c394623b765ebc2e0c83ce0886f203073fc638f`）の実物の page を、この Sandbox と本物の Center で動かした（Chromium と WebKit）。一覧、登録の画面、追加の入力、完了、一覧へ戻る、まで同意なしで通る。道具の宣言と URI は v0.7.4 の `src/mcp/apps.rs` の写し、道具の結果は合成で、Superbash の server は動かしていない。画面の URI は `ui://superbash/register` に `?command=` か `?step=` を付けた物だけで、`open_settings` の `resource_link` に全て紐付く。`register_tool` は model にも見せる道具なので Web では拒否するが、v0.7.4 の設定画面は使わない。
 
 ## 4. Center の境界
 
@@ -145,4 +145,5 @@ Desktop の側を変えないのは、Web の物を除くと、Web の利用者�
 ## 6. 確かめていない事
 
 - 本物の Superbash の server との結合（3 章の確認は page だけが実物）。
+- 3 章の「配信の条件」と「cookie」で、確かめていないと書いた事。
 - 実際のスマートフォン、iOS Safari、Cloudflare Access の内側での表示と GitHub の認可（Superbash #214 で確認）。

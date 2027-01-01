@@ -29,6 +29,7 @@ $("general").onclick = async () => show(await rq("tools/call", { name: "general"
 (async () => {
   const p = [self.origin]; const t = (f) => { try { f(); p.push("reached"); } catch { p.push("blocked"); } };
   t(() => top.document.title); t(() => localStorage.length);
+  p.push(document.cookie.includes("CF_Authorization=") ? "auth-readable" : "auth-hidden");
   await fetch(document.referrer || "/api/me").then(() => p.push("reached"), () => p.push("blocked"));
   const reach = ${JSON.stringify(reach ?? null)};
   if (reach) {

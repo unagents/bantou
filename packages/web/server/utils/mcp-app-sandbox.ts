@@ -1,56 +1,57 @@
-import { buildMcpAppCsp } from "../../../ui/api/mcp-app-sandbox-util";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { McpAppSandboxConfig } from "./config/web-config";
+import { mcpAppSandboxPolicy } from "./mcp-app-sandbox-policy";
 
-// MCP Apps の Sandbox の応答の policy（docs/design/mcp-apps-web-settings.md 3 章）。
+// MCP Apps の Sandbox の origin（docs/design/mcp-apps-web-settings.md 3 章）。Web の守り・API・静的 file とは別の待ち受けで、
+// 答えるのは desktop と同じ proxy の page 1 枚だけ。秘密も利用者の情報も持たないので、認証の外に置く。
 
-const MAX_POLICY_BYTES = 16 * 1024;
+const ORIGIN_SLOT = '<meta name="mcp-app-host-origin" content="" data-own="" />';
 
-/**
- * Host（画面側の buildMcpAppCsp）が組んだ文その物だけを受ける。宣言の domain を読み取って同じ builder で組み直し、全体が一致しない物は捨てる。
- * 知らない directive・keyword・scheme、重複、順の違い、余分な空白は、どれも一致しない。
- */
-function hostPolicy(query: unknown): string | undefined {
-  if (typeof query !== "string" || query.length > MAX_POLICY_BYTES) return undefined;
-  const words = new Map(query.split("; ").map((d) => [d.split(" ", 1)[0]!, d.split(" ").slice(1)]));
-  const list = (name: string, fixed: number) => (words.get(name) ?? []).slice(fixed);
-  const csp = {
-    resourceDomains: list("script-src", 2), // 'self' 'unsafe-inline' の後ろ
-    connectDomains: list("connect-src", 0),
-    frameDomains: list("frame-src", 0),
-    baseUriDomains: list("base-uri", 0),
+export function createMcpAppSandboxHandler(config: McpAppSandboxConfig, proxyHtml: string): (req: IncomingMessage, res: ServerResponse) => void {
+  const parts = proxyHtml.split(ORIGIN_SLOT);
+  if (parts.length !== 2) throw new Error("Sandbox の page に親の origin を書く所が無い");
+  const page = Buffer.from(parts.join(`<meta name="mcp-app-host-origin" content="${config.parentOrigin}" data-own="${new URL(config.url).origin}" />`));
+  const { hostname, pathname } = new URL(config.url);
+  return (req, res) => {
+    const refuse = (status: number, headers: Record<string, string> = {}) => void res.writeHead(status, { "cache-control": "no-store", "content-length": "0", ...headers }).end();
+    // body は読まない。受ける method には要らず、残りは接続ごと捨てる
+    if (req.method !== "GET" && req.method !== "HEAD") return refuse(405, { allow: "GET, HEAD", connection: "close" });
+    // port は見ない（前段の中継が落とす事が在る）。cookie と Authorization は、host が同じなら必ず届くが、読まず、log にも出さない
+    if (req.headers.host?.toLowerCase().replace(/:\d+$/, "") !== hostname) return refuse(421);
+    const at = (req.url ?? "").indexOf("?");
+    const path = at < 0 ? req.url : req.url!.slice(0, at);
+    if (path !== pathname) return refuse(404);
+    const csp = new URLSearchParams(at < 0 ? "" : req.url!.slice(at + 1)).getAll("csp");
+    res.writeHead(200, {
+      "content-type": "text/html; charset=utf-8",
+      "content-length": String(page.length),
+      "content-security-policy": mcpAppSandboxPolicy(csp.length === 1 ? csp[0] : undefined, config.parentOrigin),
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "no-referrer",
+      // no-transform: 途中の配信が page に script を足さない様にする
+      "cache-control": "no-store, no-transform",
+    });
+    res.end(req.method === "HEAD" ? undefined : page);
   };
-  return buildMcpAppCsp(csp) === query ? query : undefined;
 }
 
-/** 要求の Host（守りの checkOrigin が Origin と比べるのと同じ値）の host 名。port と末尾の点を除いた小文字。読めなければ undefined。 */
-function hostnameOf(host: string | undefined): string | undefined {
-  if (!host || !/^[a-z0-9.-]+(?::\d{1,5})?$/i.test(host)) return undefined;
-  try {
-    return new URL(`http://${host}`).hostname.replace(/\.$/, "") || undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/** source が Web 自身の host を指すか（scheme と port は問わない。`*.` は下の階層の全て）。host 名は browser と同じ形に揃えて比べる。 */
-function pointsAt(source: string, hostname: string): boolean {
-  const m = /^[a-z]+:\/\/(\*\.)?([^/:]+)/i.exec(source);
-  if (!m) return false;
-  const named = m[1] ? m[2]!.toLowerCase() : hostnameOf(m[2]);
-  return m[1] ? hostname.endsWith(`.${named}`) : named === undefined || named === hostname;
-}
+let running: McpAppSandboxConfig | undefined;
 
 /**
- * 応答の Content-Security-Policy。Web 自身を指す source（`'self'` と、App が宣言した Web の host）を除く（残りが無ければ `'none'`）。
- * `host` は要求の Host。読めない時は宣言を全て捨て、既定にする。
- * `sandbox` に allow-same-origin が無いので page は opaque origin で動き、Web の document・cookie・API に届かない。
+ * 待ち受けを始める。page は動的に読む: Nitro は `.html` を取り込んだ chunk の書き換えを止めるので、主の chunk に入ると Web の静的 file が 404 になる。
+ * 待ち受けられなければ log に出し、Web はそのまま動く（App は表示しない）。
  */
-export function mcpAppSandboxPolicy(query: unknown, host: string | undefined): string {
-  const hostname = hostnameOf(host);
-  const policy = (hostname && hostPolicy(query)) || buildMcpAppCsp(undefined);
-  const own = policy.split("; ").map((d) => {
-    const [name, ...words] = d.split(" ");
-    const rest = words.filter((w) => w !== "'self'" && !(hostname && pointsAt(w, hostname)));
-    return [name, ...(rest.length ? rest : ["'none'"])].join(" ");
+export async function startMcpAppSandbox(config: McpAppSandboxConfig & { host: string }): Promise<Server> {
+  const { default: proxyHtml } = await import("../../../ui/mcp-app/sandbox-proxy.html");
+  const server = createServer(createMcpAppSandboxHandler(config, proxyHtml));
+  server.on("error", (e: NodeJS.ErrnoException) => {
+    running = undefined;
+    console.error(`[mcp-app-sandbox] 待ち受けられない（${e.code ?? "unknown"}）。MCP App は表示しない`);
   });
-  return [...own, "frame-ancestors 'self'", "sandbox allow-scripts"].join("; ");
+  server.listen(config.port, config.host, () => void (running = config));
+  server.on("close", () => void (running = undefined));
+  return server;
 }
+
+/** 画面へ渡す Sandbox の URL。待ち受けていない時と、親の origin でない Host で開かれた画面には null（App は表示しない）。 */
+export const mcpAppSandboxUrlFor = (host: string | undefined): string | null => (running && host?.toLowerCase() === new URL(running.parentOrigin).host ? running.url : null);

@@ -1,55 +1,103 @@
 import { createHash } from "node:crypto";
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
-import type { Page } from "@playwright/test";
-import { expect, test } from "./fixtures";
-import type { Stack } from "./stack";
+import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
+import { createServer as createNetServer, type AddressInfo } from "node:net";
+import { expect, test as base, type Page } from "@playwright/test";
+import { startStack, type Stack } from "./stack";
 import { startSettingsCenter, type SettingsCenter } from "../test/server/utils/mcp-app-center";
 import { superbashCall, superbashRead, superbashSettingsHtml, SUPERBASH_TOOLS } from "../test/server/utils/superbash-074";
 import { closeServer } from "../test/server/utils/guard/helpers";
 
 // #290: phone の設定画面 → 接続の「設定」→ App → 画面専用の道具 → 戻る → 閉じる。設定の読み書きは stack の偽 Center が、
 // mcpApp* は本物の Center（GraphQL・mcp-apps）と合成の MCP server が答える。MCP_APP_SHOTS=<dir> で画面を残す。
-let real: SettingsCenter;
-let superbash: SettingsCenter | undefined;
+// Sandbox は本番と同じ形: Web と同じ host の別 port（edge。nginx の代わりに cookie と Authorization を落として中継する）→ Sandbox 専用の待ち受け。
+const freePort = () =>
+  new Promise<number>((resolve) => {
+    const s = createNetServer().listen(0, "127.0.0.1", () => {
+      const p = (s.address() as AddressInfo).port;
+      s.close(() => resolve(p));
+    });
+  });
+const PATH = "/mcp-app-sandbox";
 // 公開済みの Superbash v0.7.4 の packages/superbash/mcp-app を置いた dir。在る時だけ、実物の page を Sandbox で動かす
 const SUPERBASH_APP = process.env.SUPERBASH_074_APP;
-let fake: NonNullable<Stack["center"]["override"]>;
-let current: SettingsCenter;
-test.beforeEach(() => void (current = real));
-test.beforeAll(async ({ stack }) => {
-  real = await startSettingsCenter();
-  if (SUPERBASH_APP) {
-    const html = superbashSettingsHtml(SUPERBASH_APP);
-    superbash = await startSettingsCenter({ tools: SUPERBASH_TOOLS, call: superbashCall, read: (uri) => superbashRead(uri, html) });
-  }
-  fake = stack.center.override!;
-  stack.center.override = (method, req, res) => {
-    const body = stack.center.log.at(-1)?.body as { query?: string } | undefined;
+
+interface World {
+  stack: Stack;
+  real: SettingsCenter;
+  superbash?: SettingsCenter;
+  current: SettingsCenter;
+  /** Sandbox の公開の origin。 */
+  origin: string;
+  /** Sandbox の待ち受けの port（edge の後ろ）。 */
+  inner: number;
+  /** 置き換えると、edge の代わりに答える。 */
+  edge?: (req: IncomingMessage, res: ServerResponse) => void;
+}
+async function join(w: Pick<World, "stack" | "current">) {
+  const fake = w.stack.center.override!;
+  w.stack.center.override = (method, req, res) => {
+    const body = w.stack.center.log.at(-1)?.body as { query?: string } | undefined;
     if (!body?.query || !/\bmcpApp[A-Z]/.test(body.query)) return fake(method, req, res);
-    void current.pass(req.headers, body).then((r) => res.writeHead(r.status, { "content-type": "application/json" }).end(r.text), () => res.destroy());
+    void w.current.pass(req.headers, body).then((r) => res.writeHead(r.status, { "content-type": "application/json" }).end(r.text), () => res.destroy());
     return true;
   };
-});
-// stack は worker で共有なので、後の spec のために戻す
-test.afterAll(async ({ stack }) => {
-  stack.center.override = fake;
-  stack.setCenterSettings({});
-  await real?.close();
-  await superbash?.close();
+}
+const test = base.extend<{ baseURL: string; extraHTTPHeaders: Record<string, string>; stack: Stack; real: SettingsCenter; fresh: void }, { world: World }>({
+  world: [
+    // eslint-disable-next-line no-empty-pattern
+    async ({}, use) => {
+      const w = {} as World;
+      const edge = createServer((req, res) => {
+        if (w.edge) return w.edge(req, res);
+        const { cookie: _c, authorization: _a, "cf-access-jwt-assertion": _j, "x-bantou-proxy-key": _k, ...headers } = req.headers;
+        req.pipe(httpRequest({ host: "127.0.0.1", port: w.inner, method: req.method, path: req.url, headers }, (r) => r.pipe(res.writeHead(r.statusCode!, r.headers))).on("error", () => res.destroy()));
+      });
+      await new Promise<void>((r) => edge.listen(0, "127.0.0.1", r));
+      w.origin = `http://127.0.0.1:${(edge.address() as AddressInfo).port}`;
+      w.inner = await freePort();
+      w.real = w.current = await startSettingsCenter();
+      if (SUPERBASH_APP) {
+        const html = superbashSettingsHtml(SUPERBASH_APP);
+        w.superbash = await startSettingsCenter({ tools: SUPERBASH_TOOLS, call: superbashCall, read: (uri) => superbashRead(uri, html) });
+      }
+      w.stack = await startStack((_c, webPort) => ({ MCP_APP_SANDBOX: JSON.stringify({ url: w.origin + PATH, parentOrigin: `http://127.0.0.1:${webPort}`, port: w.inner }) }));
+      await join(w);
+      await use(w);
+      await w.stack.close();
+      await w.real.close();
+      await w.superbash?.close();
+      await closeServer(edge);
+    },
+    { scope: "worker" },
+  ],
+  stack: async ({ world }, use) => use(world.stack),
+  real: async ({ world }, use) => use(world.real),
+  fresh: [
+    async ({ world }, use) => {
+      world.current = world.real;
+      await use();
+      delete world.edge;
+    },
+    { auto: true },
+  ],
+  baseURL: async ({ world }, use) => use(world.stack.base),
+  extraHTTPHeaders: async ({ world }, use) => use(world.stack.headers),
 });
 
-async function openApp(page: Page, name = "demo") {
+async function openDirect(page: Page, name = "demo") {
   await page.goto("/");
   await page.getByTestId("open-center").click();
   await page.getByTestId("center-tabs").getByRole("tab", { name: "MCPツール", exact: true }).click();
   await page.locator(`[data-testid="mcp-tools-direct-open"][data-name="${name}"]`).click();
+}
+async function openApp(page: Page, name = "demo") {
+  await openDirect(page, name);
   const app = page.frameLocator('[data-testid="center-common-mcp-app-frame"]').frameLocator("iframe");
   await expect(app.locator("#count")).toHaveText("設定 3 件");
   return app;
 }
 
-test("#290: 設定 → App → 画面専用の道具 → 戻る → 閉じる", async ({ page, stack }, info) => {
+test("#290: 設定 → App → 画面専用の道具 → 戻る → 閉じる", async ({ page, stack, real, world }, info) => {
   const shot = async (n: string) => void (process.env.MCP_APP_SHOTS && (await page.screenshot({ path: `${process.env.MCP_APP_SHOTS}/${info.project.name}-${n}.png` })));
   stack.setCenterSettings({ mcpServers: real.servers });
   real.seen.length = 0;
@@ -77,14 +125,37 @@ test("#290: 設定 → App → 画面専用の道具 → 戻る → 閉じる", 
   expect(real.seen.filter((s) => s.startsWith("call"))).toEqual(["call open_settings", "call save_setting"]);
 });
 
-test("#290: View は opaque origin で、Web の画面・保存域・API に届かない", async ({ page, stack }) => {
+test("#290: View は Web と別の origin で、保存域を使え、Web の画面・API・HttpOnly の認証 cookie に届かない", async ({ page, context, stack, real, world }) => {
   stack.setCenterSettings({ mcpServers: real.servers });
+  await context.addCookies([{ name: "CF_Authorization", value: "synthetic", url: stack.base, httpOnly: true }]);
   const app = await openApp(page);
-  await expect(app.locator("#probe")).toHaveText("null blocked blocked blocked");
-  await expect(page.getByTestId("center-common-mcp-app-frame")).toHaveAttribute("sandbox", "allow-scripts");
+  await expect(app.locator("#probe")).toHaveText(`${world.origin} blocked reached auth-hidden blocked`);
+  await expect(page.getByTestId("center-common-mcp-app-frame")).toHaveAttribute("sandbox", "allow-scripts allow-same-origin");
 });
 
-test("#290: App が CSP で Web 自身を宣言しても、View の要求は Web に届かない", async ({ page, stack }) => {
+test("#290: Sandbox が Web の origin へ redirect されたら、App を動かさない", async ({ page, stack, real, world }) => {
+  stack.setCenterSettings({ mcpServers: real.servers });
+  // Access が port を落として既定の port へ送る時の形。行き先の Web の origin でも、同じ page が返る
+  world.edge = (req, res) => void res.writeHead(302, { location: stack.base + req.url }).end();
+  const html = await (await fetch(`http://127.0.0.1:${world.inner}${PATH}`)).text();
+  expect(html).toContain(`data-own="${world.origin}"`);
+  await page.route(`${stack.base}${PATH}*`, (r) => r.fulfill({ contentType: "text/html", body: html }));
+  await page.addInitScript(() => {
+    if (top === self) addEventListener("message", (e) => void ((window as unknown as { heard: string[] }).heard ??= []).push(e.origin), true);
+  });
+  real.seen.length = 0;
+  await openDirect(page);
+  const view = page.getByTestId("center-common-mcp-app-view");
+  await expect(view).toBeVisible();
+  await expect.poll(() => page.frames().some((f) => f.url().startsWith(stack.base + PATH))).toBe(true);
+  await page.waitForTimeout(800);
+  await expect(view).toHaveAttribute("data-ready", "false");
+  expect(await page.evaluate(() => (window as unknown as { heard?: string[] }).heard ?? [])).toEqual([]);
+  expect(await page.frames().find((f) => f.url().startsWith(stack.base + PATH))!.evaluate(() => document.querySelectorAll("iframe").length)).toBe(0);
+  expect(real.seen.filter((x) => x.startsWith("call"))).toEqual([]);
+});
+
+test("#290: App が CSP で Web 自身を宣言しても、View の要求は Web に届かない", async ({ page, stack, real, world }) => {
   stack.setCenterSettings({ mcpServers: real.servers });
   const reached: string[] = [];
   page.on("response", (r) => void (r.url().includes("reach=") && reached.push(r.url())));
@@ -98,7 +169,7 @@ test("#290: App が CSP で Web 自身を宣言しても、View の要求は Web
   expect(reached).toEqual([]);
 });
 
-test("#290: 一般の道具は、利用者が許可しても Center が拒否する", async ({ page, stack }) => {
+test("#290: 一般の道具は、利用者が許可しても Center が拒否する", async ({ page, stack, real, world }) => {
   stack.setCenterSettings({ mcpServers: real.servers });
   const app = await openApp(page);
   real.seen.length = 0;
@@ -108,7 +179,7 @@ test("#290: 一般の道具は、利用者が許可しても Center が拒否す
   expect(real.seen).toEqual([]);
 });
 
-test("#290: 守りの外と偽の origin は通らず、利用者の識別は browser が変えられない", async ({ page, stack }) => {
+test("#290: 守りの外と偽の origin は通らず、利用者の識別は browser が変えられない", async ({ page, stack, real, world }) => {
   const query = `mutation { mcpAppOpen(target: { name: "demo" }, toolName: "open_settings", settingsOnly: true) { status } }`;
   const post = (headers: Record<string, string>) => page.request.post(`${stack.base}/api/graphql`, { headers, data: { query } });
   real.subjects.length = 0;
@@ -116,6 +187,8 @@ test("#290: 守りの外と偽の origin は通らず、利用者の識別は br
   expect((await post({ origin: "null" })).status()).toBe(403);
   // 素の fetch: Playwright の context は共有鍵と JWT を必ず付ける。鍵だけ（JWT 無し）の要求も止まる
   const key = { "x-bantou-proxy-key": stack.headers["x-bantou-proxy-key"]! };
+  // Sandbox の origin（同じ host の別 port）からの要求も、他の origin と同じく止まる
+  expect((await post({ origin: world.origin })).status()).toBe(403);
   for (const [headers, status] of [[{}, 403], [key, 401]] as [Record<string, string>, number][]) {
     expect((await fetch(`${stack.base}/api/mcp-app-sandbox`, { headers })).status).toBe(status);
     expect((await fetch(`${stack.base}/api/graphql`, { method: "POST", headers: { ...headers, origin: stack.base, "content-type": "application/json" }, body: JSON.stringify({ query }) })).status).toBe(status);
@@ -127,8 +200,8 @@ test("#290: 守りの外と偽の origin は通らず、利用者の識別は br
   expect(real.subjects).toEqual([createHash("sha256").update(me.email).digest("hex")]);
 });
 
-test("#290: 他の origin の画面は Sandbox の page を枠に入れられない", async ({ page, stack }) => {
-  const evil = createServer((_q, r) => r.writeHead(200, { "content-type": "text/html" }).end(`<script>addEventListener("message", () => (document.title = "got"))</script><iframe src="${stack.base}/api/mcp-app-sandbox"></iframe>`));
+test("#290: 他の origin の画面は Sandbox の page を枠に入れられない", async ({ page, stack, real, world }) => {
+  const evil = createServer((_q, r) => r.writeHead(200, { "content-type": "text/html" }).end(`<script>addEventListener("message", () => (document.title = "got"))</script><iframe src="${world.origin}${PATH}"></iframe>`));
   await new Promise<void>((r) => evil.listen(0, "127.0.0.1", r));
   const refused: string[] = [];
   page.on("console", (m) => void (/frame-ancestors/.test(m.text()) && refused.push(m.text())));
@@ -138,14 +211,50 @@ test("#290: 他の origin の画面は Sandbox の page を枠に入れられな
   await closeServer(evil);
 });
 
-test("#290: Superbash v0.7.4 の実物の page で、一覧 → 登録 → 追加の入力 → 完了 → 一覧へ戻る", async ({ page, stack }, info) => {
-  test.skip(!superbash, "SUPERBASH_074_APP が無い");
-  current = superbash!;
-  stack.setCenterSettings({ mcpServers: superbash!.servers });
+test("#290: Sandbox の待ち受けは GET と HEAD の page 1 枚だけで、Web の API・画面・秘密を持たない", async ({ world, stack }) => {
+  const at = (path: string, init?: RequestInit) => fetch(`http://127.0.0.1:${world.inner}${path}`, init);
+  const ok = await at(PATH, { headers: { cookie: "CF_Authorization=MARK-COOKIE", authorization: "Bearer MARK-AUTH" } });
+  expect(ok.status).toBe(200);
+  expect(ok.headers.get("set-cookie")).toBeNull();
+  expect(ok.headers.get("access-control-allow-origin")).toBeNull();
+  expect(ok.headers.get("cache-control")).toBe("no-store, no-transform");
+  expect(ok.headers.get("content-security-policy")).toContain(`frame-ancestors ${stack.base}`);
+  expect(await ok.text()).not.toContain("MARK-");
+  const head = await at(PATH, { method: "HEAD" });
+  expect([head.status, await head.text()]).toEqual([200, ""]);
+  for (const method of ["POST", "PUT", "DELETE", "OPTIONS", "PATCH"]) expect((await at(PATH, { method })).status, method).toBe(405);
+  for (const path of ["/", "/api/me", "/api/graphql", "/api/health", `${PATH}/`, `${PATH}/x`, `${PATH}/../api/me`, "/_nuxt/", "//mcp-app-sandbox"]) expect((await at(path)).status, path).toBe(404);
+  // 宛先の host が違う要求（DNS の付け替え）には答えない
+  const other = await new Promise<number>((resolve) => httpRequest({ host: "127.0.0.1", port: world.inner, path: PATH, headers: { host: "evil.example" } }, (r) => (r.resume(), resolve(r.statusCode!))).end());
+  expect(other).toBe(421);
+});
+
+test("#290: Sandbox の設定が無い Web では App を表示せず、道具も呼ばない（同じ origin で代わりに開かない）", async ({ browser, real, world }, info) => {
+  const stack = await startStack();
+  try {
+    await join({ stack, current: real });
+    stack.setCenterSettings({ mcpServers: real.servers });
+    const context = await browser.newContext({ ...info.project.use, baseURL: stack.base, extraHTTPHeaders: stack.headers });
+    const page = await context.newPage();
+    real.seen.length = 0;
+    await openDirect(page);
+    await expect(page.getByTestId("center-common-mcp-app-no-sandbox")).toBeVisible();
+    await expect(page.locator("iframe")).toHaveCount(0);
+    expect(real.seen.filter((x) => x.startsWith("call"))).toEqual([]);
+    await context.close();
+  } finally {
+    await stack.close();
+  }
+  expect(world.current).toBe(real);
+});
+
+test("#290: Superbash v0.7.4 の実物の page で、一覧 → 登録 → 追加の入力 → 完了 → 一覧へ戻る", async ({ page, stack, real, world }, info) => {
+  test.skip(!world.superbash, "SUPERBASH_074_APP が無い");
+  world.current = world.superbash!;
+  stack.setCenterSettings({ mcpServers: world.superbash!.servers });
   const shot = async (n: string) => void (process.env.MCP_APP_SHOTS && (await page.screenshot({ path: `${process.env.MCP_APP_SHOTS}/${info.project.name}-superbash-${n}.png` })));
   const errors: string[] = [];
-  // WebKit は、隔離で届かない frame に触れた記録（proxy が例外を受けて srcdoc に替える所）も page の error として出す
-  page.on("pageerror", (e) => void (/^Blocked a frame at .* from accessing a frame at "null"/.test(e.message) || errors.push(e.message)));
+  page.on("pageerror", (e) => void errors.push(e.message));
   await page.goto("/");
   await page.getByTestId("open-center").click();
   await page.getByTestId("center-tabs").getByRole("tab", { name: "MCPツール", exact: true }).click();
@@ -160,11 +269,16 @@ test("#290: Superbash v0.7.4 の実物の page で、一覧 → 登録 → 追�
   await app.locator("#submit").click();
   await expect(app.locator("#screen")).toContainText("追加の入力");
   await app.locator('#screen input[name="code"]').fill("synthetic");
+  await shot("3-step");
   await app.locator("#submit").click();
   await expect(app.locator("#register-view")).toContainText("登録が完了した");
-  await shot("3-done");
+  await shot("4-done");
   await app.locator("#back").click();
   await expect(app.locator("#settings")).toHaveAttribute("data-state", "list");
   await expect(page.getByTestId("center-common-mcp-app-ask")).toHaveCount(0);
+  // 一覧の高さが画面へ届いてから撮る
+  const frameHeight = async () => (await page.getByTestId("center-common-mcp-app-frame").boundingBox())!.height;
+  await expect.poll(async () => (await frameHeight()) >= (await app.locator("#settings").evaluate((e) => e.getBoundingClientRect().bottom))).toBe(true);
+  await shot("5-back");
   expect(errors).toEqual([]);
 });

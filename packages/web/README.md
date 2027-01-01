@@ -36,6 +36,7 @@ JSON, mode `600`. All values below are placeholders.
 |---|---|---|
 | `center.url` / `center.token` | yes | the center (`http(s)` URL, no userinfo) and its Bearer token |
 | `listen.host` / `listen.port` | set them | listen address and port. Set `127.0.0.1`; the Nitro default is all interfaces |
+| `mcpAppSandbox` | optional | the origin that shows MCP Apps: `url`, `parentOrigin`, `port`. Without it the Web shows no App. See `docs/ops/web-setup/mcp-app-sandbox.md` before setting it |
 | `guard.team` / `guard.aud` | yes | Cloudflare Access team name and application AUD tag |
 | `guard.allowedEmails` | yes | allowed emails (array), checked in addition to Access |
 | `guard.proxyKey` | yes | shared key the reverse proxy sends in `X-Bantou-Proxy-Key` |

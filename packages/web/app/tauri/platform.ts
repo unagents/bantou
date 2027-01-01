@@ -36,10 +36,8 @@ export interface Platform {
     close(label: string): Promise<void>;
     onClosed(handler: (label: string) => void): Promise<UnlistenFn>;
   };
-  /** The URL of the MCP Apps sandbox proxy (server/api/mcp-app-sandbox.get.ts). It has the Web's own address. */
-  mcpAppSandboxUrl?(): string | null;
-  /** That page runs in an opaque origin, apart from the Web (docs/design/mcp-apps-web-settings.md). */
-  readonly mcpAppSandboxOpaque?: boolean;
+  /** The URL of the MCP Apps sandbox proxy: a host name of its own (docs/design/mcp-apps-web-settings.md). null: this Web has none, and no App is shown. */
+  mcpAppSandboxUrl?(): string | null | Promise<string | null>;
 }
 
 const none: UnlistenFn = () => {};
@@ -81,8 +79,12 @@ const browserPlatform: Platform = {
     }),
   log: async (level, message) => console[level](message),
   currentWindow: () => ({ label: "web", listen: async () => none }),
-  mcpAppSandboxUrl: () => new URL("/api/mcp-app-sandbox", location.href).href,
-  mcpAppSandboxOpaque: true,
+  mcpAppSandboxUrl: async () => {
+    const r = await fetch("/api/mcp-app-sandbox", { credentials: "same-origin" });
+    if (!r.ok) throw new Error("UI を隔離する origin を確かめられない");
+    const { url } = (await r.json()) as { url: string | null };
+    return url;
+  },
 };
 
 export const getPlatform = (): Platform => browserPlatform;

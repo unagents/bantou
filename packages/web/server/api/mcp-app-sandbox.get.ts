@@ -1,15 +1,8 @@
-import { defineEventHandler, getQuery, getRequestHost, setResponseHeaders } from "h3";
-import proxyHtml from "../../../ui/mcp-app/sandbox-proxy.html";
-import { mcpAppSandboxPolicy } from "../utils/mcp-app-sandbox";
+import { defineEventHandler, getRequestHost, setResponseHeader } from "h3";
+import { mcpAppSandboxUrlFor } from "../utils/mcp-app-sandbox";
 
-// MCP Apps の Sandbox の proxy の page（desktop と同じ file）。守りの内側に在り、opaque origin で動く。
+// 画面が App を表示する Sandbox の URL。無ければ null で、画面は App を表示しない（同じ origin では表示しない）。
 export default defineEventHandler((event) => {
-  setResponseHeaders(event, {
-    "content-type": "text/html; charset=utf-8",
-    "content-security-policy": mcpAppSandboxPolicy(getQuery(event).csp, getRequestHost(event)),
-    "x-content-type-options": "nosniff",
-    "referrer-policy": "no-referrer",
-    "cache-control": "no-store",
-  });
-  return proxyHtml;
+  setResponseHeader(event, "cache-control", "no-store");
+  return { url: mcpAppSandboxUrlFor(getRequestHost(event)) };
 });

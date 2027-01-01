@@ -3,10 +3,15 @@
   The Sandbox proxy of the MCP Apps host (specification 2026-01-26, "Sandbox proxy"). It is served from an origin other than the
   Host's, with the Content-Security-Policy header taken from the `csp` query (the desktop: src-tauri/src/mcp_app_sandbox.rs).
   It only relays: it makes no request of its own and never answers one.
+  The web serves it from an origin of its own and writes two exact origins into `mcp-app-host-origin` (#290): the Host's (a message of the
+  parent window from another origin is ignored, and nothing is sent to another origin) and the page's own (`data-own`: the page does
+  nothing when it was moved to another origin, such as the Host's own by a redirect that drops the port). Empty (the desktop): the
+  origin of the first resource-ready is kept.
 -->
 <html>
   <head>
     <meta charset="utf-8" />
+    <meta name="mcp-app-host-origin" content="" data-own="" />
     <title>MCP App sandbox</title>
     <style>
       html, body { margin: 0; height: 100%; background: transparent; }
@@ -21,14 +26,17 @@
         if (!host || host === window) return;
         var PREFIX = "ui/notifications/sandbox-";
         var ALLOW = { camera: "camera", microphone: "microphone", geolocation: "geolocation", clipboardWrite: "clipboard-write" };
-        var hostOrigin = null; // the origin that sent the resource; later messages of the Host must come from it
+        var origins = document.querySelector('meta[name="mcp-app-host-origin"]');
+        var fixed = origins.getAttribute("content");
+        if (fixed && origins.getAttribute("data-own") !== window.location.origin) return;
+        var hostOrigin = fixed || null; // the origin that sent the resource; later messages of the Host must come from it
         var inner = null;
 
         function toHost(message) {
           try {
             host.postMessage(message, hostOrigin && hostOrigin !== "null" ? hostOrigin : "*");
           } catch (e) {
-            host.postMessage(message, "*"); // an origin the engine does not accept as a target (a custom scheme)
+            if (!fixed) host.postMessage(message, "*"); // an origin the engine does not accept as a target (a custom scheme)
           }
         }
 
@@ -57,6 +65,7 @@
           var d = ev.data;
           var sandboxMethod = !!d && typeof d === "object" && typeof d.method === "string" && d.method.indexOf(PREFIX) === 0;
           if (ev.source === host) {
+            if (fixed && ev.origin !== fixed) return;
             if (sandboxMethod) {
               if (d.method === PREFIX + "resource-ready" && !inner) {
                 hostOrigin = ev.origin;

@@ -1,5 +1,5 @@
 import { readFileSync, statSync } from "node:fs";
-import { checkWebConfig, DEFAULT_LISTEN_HOST, MIN_CENTER_TOKEN_LEN } from "../../../bin/web-config-check.mjs";
+import { checkMcpAppSandbox, checkWebConfig, DEFAULT_LISTEN_HOST, MIN_CENTER_TOKEN_LEN } from "../../../bin/web-config-check.mjs";
 
 /**
  * 起動時の config の file（env `BANTOU_WEB_CONFIG` が指す JSON）。bin の `--config <path>` がこの env に入れる。
@@ -12,7 +12,8 @@ import { checkWebConfig, DEFAULT_LISTEN_HOST, MIN_CENTER_TOKEN_LEN } from "../..
  *   "center": { "url": "https://center.example.invalid/mcp", "token": "<token>" },   // 必須
  *   "listen": { "host": "127.0.0.1", "port": 3000 },                                 // 必須（port 必須、host の既定 127.0.0.1）
  *   "guard":  { "team": "<team>", "aud": "<aud>", "allowedEmails": ["a@example.invalid"],
- *               "proxyKey": "<key>", "certsUrl": "<url>" }                           // 欠けると守りが 500 で止める（certsUrl は任意）
+ *               "proxyKey": "<key>", "certsUrl": "<url>" },                          // 欠けると守りが 500 で止める（certsUrl は任意）
+ *   "mcpAppSandbox": { "url": "https://<Web の host>:8443/mcp-app-sandbox", "parentOrigin": "https://<Web の host>", "port": 3001 } // 任意。無ければ MCP App を表示しない
  * }
  *
  * error の文は「どの項目がどう誤りか」だけを書き、値（token・鍵）は出さない。
@@ -25,6 +26,14 @@ export interface WebConfig {
   readonly listen: { readonly host: string; readonly port: number };
   /** 守りの値を env の形（CF_TEAM など）にした物。loadGuardConfig がそのまま検証する（欠けは 500） */
   readonly guardEnv: Readonly<Record<string, string | undefined>>;
+  readonly mcpAppSandbox?: McpAppSandboxConfig;
+}
+
+/** MCP Apps の Sandbox の origin（docs/design/mcp-apps-web-settings.md 3 章）。 */
+export interface McpAppSandboxConfig {
+  readonly url: string;
+  readonly parentOrigin: string;
+  readonly port: number;
 }
 
 export class WebConfigError extends Error {
@@ -120,4 +129,24 @@ export function getWebConfig(env: NodeJS.ProcessEnv = process.env): WebConfig | 
     console.error(`[config] ${cachedError.message}`);
     throw cachedError;
   }
+}
+
+/**
+ * Sandbox の設定と待ち受けの host。config の file が在ればその値だけ、無ければ env の `MCP_APP_SANDBOX`（同じ形の JSON。試験用）。
+ * 無い時は undefined。env の誤りは投げる（file の誤りは getWebConfig が投げる）。
+ */
+export function mcpAppSandboxConfig(env: NodeJS.ProcessEnv = process.env): (McpAppSandboxConfig & { host: string }) | undefined {
+  const file = getWebConfig(env);
+  if (file) return file.mcpAppSandbox && { ...file.mcpAppSandbox, host: file.listen.host };
+  if (!env.MCP_APP_SANDBOX) return undefined;
+  const errors: string[] = [];
+  let json: unknown;
+  try {
+    json = JSON.parse(env.MCP_APP_SANDBOX);
+  } catch {
+    throw new WebConfigError("MCP_APP_SANDBOX: JSON として読めない");
+  }
+  const c = checkMcpAppSandbox(json, undefined, (m: string) => void errors.push(m)) as McpAppSandboxConfig | undefined;
+  if (errors.length > 0 || !c) throw new WebConfigError(errors.join("\n"));
+  return { ...c, host: DEFAULT_LISTEN_HOST };
 }
