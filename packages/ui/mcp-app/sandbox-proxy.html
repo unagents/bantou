@@ -7,11 +7,13 @@
   parent window from another origin is ignored, and nothing is sent to another origin) and the page's own (`data-own`: the page does
   nothing when it was moved to another origin, such as the Host's own by a redirect that drops the port). Empty (the desktop): the
   origin of the first resource-ready is kept.
+  `data-inner`: the `sandbox` of the inner iframe, when the web fixes it. It is used where the Host is on the same host name (cookies are
+  shared by every port): without `allow-same-origin` the View runs in an opaque origin and has no cookie. No message can loosen it.
 -->
 <html>
   <head>
     <meta charset="utf-8" />
-    <meta name="mcp-app-host-origin" content="" data-own="" />
+    <meta name="mcp-app-host-origin" content="" data-own="" data-inner="" />
     <title>MCP App sandbox</title>
     <style>
       html, body { margin: 0; height: 100%; background: transparent; }
@@ -30,7 +32,9 @@
         var fixed = origins.getAttribute("content");
         if (fixed && origins.getAttribute("data-own") !== window.location.origin) return;
         var hostOrigin = fixed || null; // the origin that sent the resource; later messages of the Host must come from it
+        var opaque = (fixed && origins.getAttribute("data-inner")) || null;
         var inner = null;
+        var loaded = false; // one View per page
 
         function toHost(message) {
           try {
@@ -48,7 +52,21 @@
           var p = params.permissions;
           if (p && typeof p === "object") for (var k in ALLOW) if (Object.prototype.hasOwnProperty.call(p, k) && p[k]) allow.push(ALLOW[k]);
           if (allow.length) f.setAttribute("allow", allow.join("; "));
+          if (opaque) {
+            f.setAttribute("sandbox", opaque);
+            f.srcdoc = params.html;
+            // The View is the first document of this frame only: a frame that went elsewhere is not spoken to any more.
+            var loads = 0;
+            f.addEventListener("load", function () {
+              if (++loads > 1) inner = null;
+            });
+            inner = f;
+            loaded = true;
+            document.body.appendChild(f);
+            return;
+          }
           inner = f;
+          loaded = true;
           document.body.appendChild(f);
           var doc = null;
           try { doc = f.contentDocument; } catch (e) { doc = null; }
@@ -67,7 +85,7 @@
           if (ev.source === host) {
             if (fixed && ev.origin !== fixed) return;
             if (sandboxMethod) {
-              if (d.method === PREFIX + "resource-ready" && !inner) {
+              if (d.method === PREFIX + "resource-ready" && !loaded) {
                 hostOrigin = ev.origin;
                 load(d.params || {});
               }
@@ -79,6 +97,7 @@
           }
           if (inner && ev.source === inner.contentWindow) {
             if (sandboxMethod) return; // the View must not speak for the Sandbox
+            if (opaque && (ev.origin !== "null" || !d || typeof d !== "object" || d.jsonrpc !== "2.0")) return;
             toHost(d);
           }
         });

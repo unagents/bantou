@@ -5,12 +5,19 @@ import { mcpAppSandboxPolicy } from "./mcp-app-sandbox-policy";
 // MCP Apps の Sandbox の origin（docs/design/mcp-apps-web-settings.md 3 章）。Web の守り・API・静的 file とは別の待ち受けで、
 // 答えるのは desktop と同じ proxy の page 1 枚だけ。秘密も利用者の情報も持たないので、認証の外に置く。
 
-const ORIGIN_SLOT = '<meta name="mcp-app-host-origin" content="" data-own="" />';
+const ORIGIN_SLOT = '<meta name="mcp-app-host-origin" content="" data-own="" data-inner="" />';
+
+/**
+ * 内側の iframe の `sandbox`（仕様 2026-01-26 の `sandbox-resource-ready` の `sandbox` に当たる）。Web と host 名が同じ時だけ、page に固定する。
+ * cookie は port で分かれないので、`allow-same-origin` を与えると View が Web の認証の cookie を読む・隠す・消す事ができる。
+ * host 名が違う時は空で、page の既定（Desktop と同じ）になる。
+ */
+const innerSandbox = (config: McpAppSandboxConfig): string => (new URL(config.url).hostname === new URL(config.parentOrigin).hostname ? "allow-scripts allow-forms" : "");
 
 export function createMcpAppSandboxHandler(config: McpAppSandboxConfig, proxyHtml: string): (req: IncomingMessage, res: ServerResponse) => void {
   const parts = proxyHtml.split(ORIGIN_SLOT);
   if (parts.length !== 2) throw new Error("Sandbox の page に親の origin を書く所が無い");
-  const page = Buffer.from(parts.join(`<meta name="mcp-app-host-origin" content="${config.parentOrigin}" data-own="${new URL(config.url).origin}" />`));
+  const page = Buffer.from(parts.join(`<meta name="mcp-app-host-origin" content="${config.parentOrigin}" data-own="${new URL(config.url).origin}" data-inner="${innerSandbox(config)}" />`));
   const { hostname, pathname } = new URL(config.url);
   return (req, res) => {
     const refuse = (status: number, headers: Record<string, string> = {}) => void res.writeHead(status, { "cache-control": "no-store", "content-length": "0", ...headers }).end();

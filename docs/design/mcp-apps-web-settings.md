@@ -3,7 +3,7 @@
 [mcp-apps-host.md](./mcp-apps-host.md)（以下「親の契約」）の API と Host を使い、Web では接続の「設定」ボタンから開く App だけを動かす。Desktop の動作は変えない。認証用の page の中継は #286 が扱う。
 
 > [!IMPORTANT]
-> Sandbox は仕様 2026-01-26 のとおり、Web と別の origin に置く。今の方針は、同じ host の別の port（2027-01-01、利用者の判断）。**配信側の設定を 3 つ変えるまで使えず、変えた後も App は親の cookie を書き足せる**（3 章の「cookie」）。実環境には適用していない。
+> Sandbox は仕様 2026-01-26 のとおり、Web と別の origin に置く。今の方針は、同じ host の別の port（2027-01-01、利用者の判断）。**配信側の設定を変えるまで使えない**（3 章の「配信の条件」）。この形では、App は `localStorage` や cookie などの保存域を使えない。実環境には適用していない。
 
 ## 1. 照合の結果
 
@@ -50,17 +50,19 @@ sequenceDiagram
 
 ## 3. Sandbox
 
-Web とは別の origin の page（proxy）が、その中の iframe で View を動かす。page は Desktop と同じ `packages/ui/mcp-app/sandbox-proxy.html`。iframe の属性は仕様のとおり `allow-scripts allow-same-origin`。
+Web とは別の origin の page（proxy）が、その中の iframe で View を動かす。page は Desktop と同じ `packages/ui/mcp-app/sandbox-proxy.html`。外側の iframe の属性は仕様のとおり `allow-scripts allow-same-origin`。
 
 | 仕様 2026-01-26（MUST） | この実装 |
 |---|---|
 | Host と Sandbox の origin は違う | 設定で決める。同じ origin は、設定の検査と画面の両方で拒否する |
-| Sandbox は `allow-scripts` と `allow-same-origin` を持つ | 満たす |
+| Sandbox は `allow-scripts` と `allow-same-origin` を持つ | 満たす（外側の iframe） |
 
 - **待ち受け**: bantou-web と同じ process の、別の port。守り、API、画面の file は無い。答えるのは設定の path への `GET` と `HEAD` だけで、`Host` も照合する。cookie と `Authorization` は読まず、log にも出さない。
 - **設定**: config の `mcpAppSandbox`（`url`、`parentOrigin`、`port`）。無い時、待ち受けられない時、`parentOrigin` 以外で開いた画面では、App を表示しない。同じ origin や opaque origin で代わりに開く道は無い。
 - **埋め込み**: `frame-ancestors` は `parentOrigin` だけ。
 - **CSP**: query は、画面側の `buildMcpAppCsp` が作る文と全体が一致する物だけを受け、違えば既定の制限にする。App が宣言した source のうち、`parentOrigin` の host を指す物は port を問わず除く。`'self'` も除く。tunnel と Access は port を分けないので、Sandbox の port の他の path は Web に届き得るため。
+- **内側の iframe**: Web と host 名が同じ（port だけ違う）時は、`allow-scripts allow-forms` に固定し、View を opaque origin で動かす。仕様は、内側の `sandbox` を Host が決める事を認めている（`sandbox-resource-ready` の `sandbox`）。server が設定から決めて page に書くので、message では緩められない。host 名が違う時と Desktop は、今までどおり `allow-same-origin` を含む。
+- **View との message**: 内側が opaque の時、View の origin は `null` で、宛先の origin を指定できない。page は、自分が作った iframe の window で、origin が `null` で、JSON-RPC 2.0 の形の message だけを中継する。iframe が最初の文書から別の文書へ移ったら、両方向の中継を止める。1 つの page は 1 つの View だけを動かす。
 - **message の照合**: 画面は、iframe の window で、かつ Sandbox の origin からの message だけを受け、送り先もその origin に限る。page は、親の window で、かつ `parentOrigin` からの message だけを受け、送り先も限る。
 - **port が落ちた時**: page は自分の origin を設定と比べ、違えば何もしない。Access が port を落として Web の origin へ redirect しても、View は親の origin では動かない。
 
@@ -80,17 +82,22 @@ override した path で port が保たれるかは、文書に無く、確か�
 
 ### cookie
 
-cookie は port で分かれない。合成の cookie で、同じ host の別の port の page（`allow-same-origin`）から測った（2027-01-01、Chromium と WebKit で同じ）。
+cookie は port で分かれない。内側に `allow-same-origin` を与えた時、合成の cookie で、同じ host の別の port の View から次の事ができた（2027-01-01）。
 
-| 親の `CF_Authorization` | 読む | 上書き | `Path=/api` で同名を足す |
-|---|---|---|---|
-| HttpOnly なし | できた | できた | できた |
-| HttpOnly あり | できない | 本物は残った | **できた**。親の `/api` への要求で、本物より前に送られた |
+| 親の `CF_Authorization` | 読む | 上書き・削除 | `Path=/api` で同名を足す | cookie を 400 個足す |
+|---|---|---|---|---|
+| HttpOnly なし | できた | できた | できた | Chromium は本物が消えた。WebKit は残った |
+| HttpOnly あり | できない | できない | **できた**。親の `/api` への要求で、本物より前に送られた | 同じ |
 
-- HttpOnly が無いと、外への通信を宣言した App が、利用者の認証を読んで持ち出せる。**HttpOnly は必須**。[Access の文書](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/)では、新しい application の既定は off。実際の値は確かめていない。
-- HttpOnly が在っても、App は同名の cookie を足して、親の認証を使えなくする恐れがある。page の側では防げない。値を偽っても、Web は Access の署名と許可された email を検証するので、他人にはなれない。Cloudflare が 2 つの内どちらを使うかは確かめていない。
+このため、host 名が同じ時は内側を opaque origin にする。その時は、HttpOnly の有無に関わらず、上の操作はどれも親の cookie に影響しない（両方の browser で試験あり）。
+
+- HttpOnly は、この対策が破れた時の備えとして勧める。[Access の文書](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/)では、新しい application の既定は off。実際の値は確かめていない。
 - `CF_AppSession` は `HttpOnly`、`Path=/`、`Domain` なし（実測）。Web 自身は cookie を使わない。
-- 別の hostname なら、親の cookie に `Domain` が無い限り、読み書きのどちらも起きない。
+- 別の hostname では、内側は `allow-same-origin` を持つ。親の cookie に `Domain` が無い限り、読み書きは起きない。
+
+### App の保存域
+
+host 名が同じ時、App は `localStorage`、`sessionStorage`、IndexedDB、cookie を使えない。使おうとすると例外になる。App から出る要求の `Origin` は `null`。保存域に頼る App をこの形で動かす方法は無く、別の hostname が要る。
 
 ### CSRF
 

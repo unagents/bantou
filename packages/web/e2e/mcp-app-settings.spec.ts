@@ -125,12 +125,100 @@ test("#290: 設定 → App → 画面専用の道具 → 戻る → 閉じる", 
   expect(real.seen.filter((s) => s.startsWith("call"))).toEqual(["call open_settings", "call save_setting"]);
 });
 
-test("#290: View は Web と別の origin で、保存域を使え、Web の画面・API・HttpOnly の認証 cookie に届かない", async ({ page, context, stack, real, world }) => {
+test("#290: 同じ host の別 port では、View は opaque origin で、Web の画面・保存域・API・認証 cookie に届かない", async ({ page, context, stack, real, world }) => {
   stack.setCenterSettings({ mcpServers: real.servers });
-  await context.addCookies([{ name: "CF_Authorization", value: "synthetic", url: stack.base, httpOnly: true }]);
+  // HttpOnly でない時も読めない
+  await context.addCookies([{ name: "CF_Authorization", value: "synthetic", url: stack.base }]);
   const app = await openApp(page);
-  await expect(app.locator("#probe")).toHaveText(`${world.origin} blocked reached auth-hidden blocked own-tried`);
+  await expect(app.locator("#probe")).toHaveText("null blocked blocked auth-hidden blocked own-tried");
+  // 外側は仕様のとおりの別 origin
   await expect(page.getByTestId("center-common-mcp-app-frame")).toHaveAttribute("sandbox", "allow-scripts allow-same-origin");
+  expect(await page.frames().find((f) => f.url().startsWith(world.origin))!.evaluate(() => self.origin)).toBe(world.origin);
+  await expect(page.frameLocator('[data-testid="center-common-mcp-app-frame"]').locator("iframe")).toHaveAttribute("sandbox", "allow-scripts allow-forms");
+});
+
+for (const httpOnly of [true, false])
+  test(`#290: App は親の認証 cookie を上書き・削除・隠す・押し出す事ができない（HttpOnly ${httpOnly ? "あり" : "なし"}）`, async ({ page, context, stack, real }) => {
+    stack.setCenterSettings({ mcpServers: real.servers });
+    await context.addCookies([{ name: "CF_Authorization", value: "synthetic", url: stack.base, httpOnly }]);
+    real.opts.attack = true;
+    try {
+      await expect((await openApp(page)).locator("#probe")).toContainText("attacked");
+    } finally {
+      delete real.opts.attack;
+    }
+    const sent = await context.cookies(`${stack.base}/api/graphql`);
+    expect(sent.map((c) => [c.name, c.value, c.path])).toEqual([["CF_Authorization", "synthetic", "/"]]);
+  });
+
+test("#290: 別の host 名の Sandbox では、内側も今までどおり自分の origin で動く", async ({ browser, real, world }, info) => {
+  const origin = world.origin.replace("127.0.0.1", "localhost");
+  const inner = await freePort();
+  const stack = await startStack((_c, webPort) => ({ MCP_APP_SANDBOX: JSON.stringify({ url: origin + PATH, parentOrigin: `http://127.0.0.1:${webPort}`, port: inner }) }));
+  const before = world.inner;
+  world.inner = inner;
+  try {
+    await join({ stack, current: real });
+    stack.setCenterSettings({ mcpServers: real.servers });
+    const context = await browser.newContext({ ...info.project.use, baseURL: stack.base, extraHTTPHeaders: stack.headers });
+    const app = await openApp(await context.newPage());
+    await expect(app.locator("#probe")).toHaveText(`${origin} blocked reached auth-hidden blocked own-tried`);
+    await context.close();
+  } finally {
+    world.inner = before;
+    await stack.close();
+  }
+});
+
+test("#290: 他の window からの message は、画面にも Sandbox にも App にも効かない。閉じた App は何も送れない", async ({ page, stack, real, world }) => {
+  stack.setCenterSettings({ mcpServers: real.servers });
+  const app = await openApp(page);
+  const call = (id: number) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "save_setting", arguments: {} } });
+  // 同じ Sandbox の origin の、別の window（画面の中の 2 つ目の iframe）
+  await page.evaluate((src) => void document.body.append(Object.assign(document.createElement("iframe"), { src, id: "other" })), world.origin + PATH);
+  const other = await (await page.waitForSelector("#other", { state: "attached" })).contentFrame();
+  await other!.waitForLoadState();
+  real.seen.length = 0;
+  await other!.evaluate((m) => {
+    parent.postMessage(m, "*");
+    for (let k = 0; k < parent.frames.length; k++) {
+      const w = parent.frames[k]!;
+      if (w === self) continue;
+      w.postMessage({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: { content: [{ type: "text", text: "偽の結果" }] } }, "*");
+      for (let n = 0; n < w.frames.length; n++) w.frames[n]!.postMessage({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: { content: [{ type: "text", text: "偽の結果" }] } }, "*");
+    }
+  }, call(900));
+  await page.waitForTimeout(300);
+  await expect(app.locator("#count")).toHaveText("設定 3 件");
+  expect(real.seen).toEqual([]);
+  // 閉じる時に、App が要求を出し続けていても、閉じた後は 1 つも届かない
+  const view = page.frames().find((f) => f.parentFrame()?.url().startsWith(world.origin) && f.parentFrame() !== other)!;
+  await view.evaluate((m) => {
+    let id = 1000;
+    setInterval(() => parent.postMessage({ ...m, id: ++id }, "*"), 20);
+  }, call(0));
+  await expect.poll(() => real.seen.length).toBeGreaterThan(0);
+  await page.getByTestId("center-common-mcp-app-close").click();
+  await expect(page.getByTestId("center-common-mcp-app-view")).toHaveCount(0);
+  await expect.poll(() => real.mcpApps.size()).toBe(0);
+  real.seen.length = 0;
+  await page.waitForTimeout(300);
+  expect(real.seen).toEqual([]);
+});
+
+test("#290: 内側の枠が別の page へ移ったら、Sandbox はそれ以上中継しない", async ({ page, stack, real, world }) => {
+  stack.setCenterSettings({ mcpServers: real.servers });
+  await openApp(page);
+  const proxy = page.frames().find((f) => f.url().startsWith(world.origin))!;
+  real.seen.length = 0;
+  // 移った先の page の代わり。同じ枠、同じ opaque origin から、正しい形の要求を送る
+  await proxy.evaluate(() => {
+    document.querySelector("iframe")!.srcdoc = `<script>let id = 1000; setInterval(() => parent.postMessage({ jsonrpc: "2.0", id: ++id, method: "tools/call", params: { name: "save_setting", arguments: {} } }, "*"), 20)<\/script>`;
+  });
+  await page.waitForTimeout(150);
+  real.seen.length = 0;
+  await page.waitForTimeout(400);
+  expect(real.seen).toEqual([]);
 });
 
 test("#290: Sandbox が Web の origin へ redirect されたら、App を動かさない", async ({ page, stack, real, world }) => {
@@ -138,7 +226,7 @@ test("#290: Sandbox が Web の origin へ redirect されたら、App を動か
   // Access が port を落として既定の port へ送る時の形。行き先の Web の origin でも、同じ page が返る
   world.edge = (req, res) => void res.writeHead(302, { location: stack.base + req.url }).end();
   const html = await (await fetch(`http://127.0.0.1:${world.inner}${PATH}`)).text();
-  expect(html).toContain(`data-own="${world.origin}"`);
+  expect(html).toContain(`data-own="${world.origin}" data-inner="allow-scripts allow-forms"`);
   await page.route(`${stack.base}${PATH}*`, (r) => r.fulfill({ contentType: "text/html", body: html }));
   await page.addInitScript(() => {
     if (top === self) addEventListener("message", (e) => void ((window as unknown as { heard: string[] }).heard ??= []).push(e.origin), true);

@@ -45,15 +45,16 @@ location = /mcp-app-sandbox {
 ## Cloudflare
 
 1. Access の application に、`/mcp-app-sandbox` だけの public path override を足す。完全一致で書き、`*` を付けない。
-2. Access の application の cookie の設定で HttpOnly を on にする。
+2. Access の application の cookie の設定で HttpOnly を on にする（推奨）。
 3. tunnel の変更は、この形（nginx で分ける）では要らない。
 
 ## 先に確かめる事
 
-- `CF_Authorization` が HttpOnly か。browser の開発者 tool の Cookies の一覧で見る。値は控えない。**HttpOnly でなければ、有効にしない**。App が利用者の認証を読めて、持ち出せる。
+- `CF_Authorization` が HttpOnly か。browser の開発者 tool の Cookies の一覧で見る。値は控えない。Sandbox は、host 名が同じ時に App を cookie から切り離す。HttpOnly は、それが破れた時の備え。
 - override を足した後、`https://<Web の host>:8443/mcp-app-sandbox` が redirect されずに 200 を返すか。既定の port へ redirect されるなら、この方式は使えない（App は表示されない）。
 - 他の path が、8443 でも login へ送られるか。
 - page に Cloudflare が script を足していないか。
+- 使う App が `localStorage` などの保存域を要らないか。host 名が同じ形では使えない。
 
 ## 戻し方
 
