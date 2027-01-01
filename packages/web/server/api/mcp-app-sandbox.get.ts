@@ -1,4 +1,4 @@
-import { defineEventHandler, getQuery, setResponseHeaders } from "h3";
+import { defineEventHandler, getQuery, getRequestHost, setResponseHeaders } from "h3";
 import proxyHtml from "../../../ui/mcp-app/sandbox-proxy.html";
 import { mcpAppSandboxPolicy } from "../utils/mcp-app-sandbox";
 
@@ -6,7 +6,7 @@ import { mcpAppSandboxPolicy } from "../utils/mcp-app-sandbox";
 export default defineEventHandler((event) => {
   setResponseHeaders(event, {
     "content-type": "text/html; charset=utf-8",
-    "content-security-policy": mcpAppSandboxPolicy(getQuery(event).csp),
+    "content-security-policy": mcpAppSandboxPolicy(getQuery(event).csp, getRequestHost(event)),
     "x-content-type-options": "nosniff",
     "referrer-policy": "no-referrer",
     "cache-control": "no-store",

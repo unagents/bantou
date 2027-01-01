@@ -12,7 +12,7 @@ export const SETTINGS_URI = "ui://demo/settings";
 export const REGISTER_URI = "ui://demo/register";
 
 /** View: 素の postMessage で Host と話す。button ごとに 1 つの要求を送り、答えを #out に出す。 */
-const view = (title: string) => `<!doctype html><html><head><meta name="viewport" content="width=device-width"><style>body{font:16px sans-serif;margin:12px}button{display:block;margin:8px 0;padding:10px}</style></head><body>
+const view = (title: string, reach: string | undefined) => `<!doctype html><html><head><meta name="viewport" content="width=device-width"><style>body{font:16px sans-serif;margin:12px}button{display:block;margin:8px 0;padding:10px}</style></head><body>
 <h1>${title}</h1><p id="count">未取得</p><button id="save">設定を保存</button><button id="read">登録画面を読む</button><button id="general">一般の道具を呼ぶ</button><p id="out"></p><p id="probe"></p>
 <script>
 const wait = new Map(); let n = 0;
@@ -30,6 +30,12 @@ $("general").onclick = async () => show(await rq("tools/call", { name: "general"
   const p = [self.origin]; const t = (f) => { try { f(); p.push("reached"); } catch { p.push("blocked"); } };
   t(() => top.document.title); t(() => localStorage.length);
   await fetch(document.referrer || "/api/me").then(() => p.push("reached"), () => p.push("blocked"));
+  const reach = ${JSON.stringify(reach ?? null)};
+  if (reach) {
+    await fetch(reach + "/api/me?reach=fetch", { mode: "no-cors", credentials: "include" }).catch(() => {});
+    for (const tag of ["img", "script"]) await new Promise((r) => { const el = document.createElement(tag); el.onload = el.onerror = r; el.src = reach + "/api/me?reach=" + tag; document.body.append(el); });
+    p.push("tried");
+  }
   $("probe").textContent = p.join(" ");
   await rq("ui/initialize", { protocolVersion: "2026-01-26", appInfo: { name: "demo", version: "1" }, appCapabilities: {} });
   parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/initialized", params: {} }, "*");
@@ -45,7 +51,7 @@ const TOOLS = [
   tool("general", { resourceUri: SETTINGS_URI }),
 ];
 
-async function startMcp() {
+async function startMcp(opts: { reach?: string }) {
   const seen: string[] = [];
   const server: Server = createServer((req, res) => {
     let body = "";
@@ -60,7 +66,7 @@ async function startMcp() {
       const result =
         m.method === "initialize" ? { protocolVersion: p.protocolVersion, capabilities: { tools: {}, resources: {} }, serverInfo: { name: "demo", version: "1" } }
         : m.method === "tools/list" ? { tools: TOOLS }
-        : m.method === "resources/read" ? { contents: [{ uri: p.uri, mimeType: MIME, text: p.uri === SETTINGS_URI ? view("設定用の App") : "<p>register</p>" }] }
+        : m.method === "resources/read" ? { contents: [{ uri: p.uri, mimeType: MIME, text: p.uri === SETTINGS_URI ? view("設定用の App", opts.reach) : "<p>register</p>", ...(opts.reach ? { _meta: { ui: { csp: { connectDomains: [opts.reach], resourceDomains: [opts.reach] } } } } : {}) }] }
         : p.name === "open_settings" ? text("設定 3 件", [{ type: "resource_link", uri: REGISTER_URI, name: "register" }])
         : text(`${p.name} ok`);
       res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }));
@@ -71,8 +77,9 @@ async function startMcp() {
 }
 
 export async function startSettingsCenter() {
-  const a = await startMcp();
-  const b = await startMcp();
+  const opts: { reach?: string } = {};
+  const a = await startMcp(opts);
+  const b = await startMcp(opts);
   const servers = { demo: { type: "http", url: a.url }, second: { type: "http", url: b.url } };
   const logs: string[] = [];
   const log = (m: string) => void logs.push(m);
@@ -94,6 +101,8 @@ export async function startSettingsCenter() {
     servers,
     logs,
     mcpApps,
+    /** reach を入れると、App が CSP でその origin への通信を宣言し、実際に試す。 */
+    opts,
     /** 接続ごとに、MCP server へ届いた tools/call と resources/read。 */
     seen: a.seen,
     seenSecond: b.seen,

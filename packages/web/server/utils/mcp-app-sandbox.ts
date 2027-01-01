@@ -17,15 +17,25 @@ function accepted(policy: string): boolean {
   });
 }
 
+/** source が Web 自身の host を指すか（port は問わない。`*.` は下の階層の全て）。 */
+function pointsAt(source: string, hostname: string): boolean {
+  const m = /^[a-z]+:\/\/(\*\.)?([^/:]+)/i.exec(source);
+  if (!m) return false;
+  const named = m[2]!.toLowerCase();
+  return m[1] ? hostname.endsWith(`.${named}`) : hostname === named;
+}
+
 /**
- * 応答の Content-Security-Policy。Web では `'self'` が Web 自身を指すので除く（残りが無ければ `'none'`）。
+ * 応答の Content-Security-Policy。Web 自身を指す source（`'self'` と、App が宣言した Web の host）を除く（残りが無ければ `'none'`）。
+ * `host` は要求の Host。読めない時は宣言を全て捨て、既定にする。
  * `sandbox` に allow-same-origin が無いので page は opaque origin で動き、Web の document・cookie・API に届かない。
  */
-export function mcpAppSandboxPolicy(query: unknown): string {
-  const policy = typeof query === "string" && accepted(query) ? query : DEFAULT_POLICY;
+export function mcpAppSandboxPolicy(query: unknown, host: string | undefined): string {
+  const hostname = /^([a-z0-9.-]+?)\.?(?::\d+)?$/i.exec(host ?? "")?.[1]?.toLowerCase();
+  const policy = hostname && typeof query === "string" && accepted(query) ? query : DEFAULT_POLICY;
   const own = policy.split(";").map((d) => {
     const [name, ...words] = d.trim().split(" ");
-    const rest = words.filter((w) => w !== "'self'");
+    const rest = words.filter((w) => w !== "'self'" && !(hostname && pointsAt(w, hostname)));
     return [name, ...(rest.length ? rest : ["'none'"])].join(" ");
   });
   return [...own, "frame-ancestors 'self'", "sandbox allow-scripts"].join("; ");

@@ -3,23 +3,30 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
+import type { Stack } from "./stack";
 import { startSettingsCenter, type SettingsCenter } from "../test/server/utils/mcp-app-center";
 import { closeServer } from "../test/server/utils/guard/helpers";
 
 // #290: phone の設定画面 → 接続の「設定」→ App → 画面専用の道具 → 戻る → 閉じる。設定の読み書きは stack の偽 Center が、
 // mcpApp* は本物の Center（GraphQL・mcp-apps）と合成の MCP server が答える。MCP_APP_SHOTS=<dir> で画面を残す。
 let real: SettingsCenter;
+let fake: NonNullable<Stack["center"]["override"]>;
 test.beforeAll(async ({ stack }) => {
   real = await startSettingsCenter();
-  const fake = stack.center.override!;
+  fake = stack.center.override!;
   stack.center.override = (method, req, res) => {
     const body = stack.center.log.at(-1)?.body as { query?: string } | undefined;
     if (!body?.query || !/\bmcpApp[A-Z]/.test(body.query)) return fake(method, req, res);
-    void real.pass(req.headers, body).then((r) => res.writeHead(r.status, { "content-type": "application/json" }).end(r.text));
+    void real.pass(req.headers, body).then((r) => res.writeHead(r.status, { "content-type": "application/json" }).end(r.text), () => res.destroy());
     return true;
   };
 });
-test.afterAll(async () => real?.close());
+// stack は worker で共有なので、後の spec のために戻す
+test.afterAll(async ({ stack }) => {
+  stack.center.override = fake;
+  stack.setCenterSettings({});
+  await real?.close();
+});
 
 async function openApp(page: Page, name = "demo") {
   await page.goto("/");
@@ -64,6 +71,20 @@ test("#290: View は opaque origin で、Web の画面・保存域・API に届�
   const app = await openApp(page);
   await expect(app.locator("#probe")).toHaveText("null blocked blocked blocked");
   await expect(page.getByTestId("center-common-mcp-app-frame")).toHaveAttribute("sandbox", "allow-scripts");
+});
+
+test("#290: App が CSP で Web 自身を宣言しても、View の要求は Web に届かない", async ({ page, stack }) => {
+  stack.setCenterSettings({ mcpServers: real.servers });
+  const reached: string[] = [];
+  page.on("response", (r) => void (r.url().includes("reach=") && reached.push(r.url())));
+  real.opts.reach = stack.base;
+  try {
+    const app = await openApp(page);
+    await expect(app.locator("#probe")).toContainText("tried");
+  } finally {
+    delete real.opts.reach;
+  }
+  expect(reached).toEqual([]);
 });
 
 test("#290: 一般の道具は、利用者が許可しても Center が拒否する", async ({ page, stack }) => {

@@ -52,6 +52,7 @@ sequenceDiagram
 - 応答の CSP に `sandbox allow-scripts` と `frame-ancestors 'self'` を足す。`allow-same-origin` は与えない。画面側の iframe の属性からも外す。
 - `csp` の query は Desktop の `mcp_app_sandbox.rs` と同じ規則で検査し、合わなければ既定の制限に替える。
 - Web では policy から `'self'` を除く。`'self'` は Web 自身を指し、Chromium では View が Web の file を script として読めた。
+- App が `_meta.ui.csp` で Web 自身の host（それを含む `*.` も）を宣言しても、policy から除く。除かないと、opaque origin からでも要求が Web に届いた（応答は読めない）。
 - 既存の守り（共有鍵、Access の JWT）の内側に置く。
 
 仕様 2026-01-26 の「Sandbox proxy」との関係は次のとおり。
@@ -63,7 +64,7 @@ sequenceDiagram
 
 この差で View は `localStorage`、`sessionStorage`、cookie、IndexedDB を使えない。View から出る要求の `Origin` は `null` になる。
 
-Superbash の公開済みの最新版 v0.7.4（`4c394623b765ebc2e0c83ce0886f203073fc638f`）の `packages/superbash/mcp-app/` を読んだ。`register.js` と `settings.js`、同梱の SDK に、保存域、cookie、`fetch`、`XMLHttpRequest`、`WebSocket`、外の script・style の参照は無い。通信は全て Host との `postMessage` で、この App はこの差の影響を受けない。他の App は確かめていない。
+Superbash の公開済みの最新版 v0.7.4（`4c394623b765ebc2e0c83ce0886f203073fc638f`）の `packages/superbash/mcp-app/` を静的に読んだ（この Sandbox で動かしてはいない）。`register.js` と `settings.js`、同梱の SDK に、保存域、cookie、`fetch`、`XMLHttpRequest`、`WebSocket`、外の script・style の参照は無い。通信は全て Host との `postMessage` で、この App はこの差の影響を受けない。他の App は確かめていない。
 
 ### 別 origin の専用 proxy との比較
 
@@ -130,4 +131,5 @@ Superbash の公開済みの最新版 v0.7.4（`4c394623b765ebc2e0c83ce0886f2030
 
 ## 6. 確かめていない事
 
+- 本物の Superbash の App をこの Sandbox で動かした時の動作。試験の App は合成。
 - 実際のスマートフォン、iOS Safari、Cloudflare Access の内側での表示と GitHub の認可（Superbash #214 で確認）。
