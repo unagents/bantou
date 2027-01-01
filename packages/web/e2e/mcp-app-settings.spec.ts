@@ -129,7 +129,7 @@ test("#290: View は Web と別の origin で、保存域を使え、Web の画�
   stack.setCenterSettings({ mcpServers: real.servers });
   await context.addCookies([{ name: "CF_Authorization", value: "synthetic", url: stack.base, httpOnly: true }]);
   const app = await openApp(page);
-  await expect(app.locator("#probe")).toHaveText(`${world.origin} blocked reached auth-hidden blocked`);
+  await expect(app.locator("#probe")).toHaveText(`${world.origin} blocked reached auth-hidden blocked own-tried`);
   await expect(page.getByTestId("center-common-mcp-app-frame")).toHaveAttribute("sandbox", "allow-scripts allow-same-origin");
 });
 
@@ -167,6 +167,25 @@ test("#290: App が CSP で Web 自身を宣言しても、View の要求は Web
     delete real.opts.reach;
   }
   expect(reached).toEqual([]);
+});
+
+test("#290: Sandbox の port の他の path が Web に届く配信でも、View の要求は Web に届かない", async ({ page, stack, real, world }) => {
+  stack.setCenterSettings({ mcpServers: real.servers });
+  // tunnel と Access は port を分けないので、nginx の雛形では page 以外の path は Web へ行く
+  const { port } = new URL(stack.base);
+  const leaked: string[] = [];
+  world.edge = (req, res) => {
+    const own = req.url!.startsWith(PATH);
+    if (!own) leaked.push(req.url!);
+    const headers = own ? { host: req.headers.host } : { ...req.headers, host: new URL(stack.base).host };
+    req.pipe(httpRequest({ host: "127.0.0.1", port: own ? world.inner : port, method: req.method, path: req.url, headers }, (r) => r.pipe(res.writeHead(r.statusCode!, r.headers))));
+  };
+  // この配信で実際に Web へ届く事（試験が空振りでない事）
+  expect((await page.request.get(`${world.origin}/api/me`)).status()).toBe(200);
+  leaked.length = 0;
+  const app = await openApp(page);
+  await expect(app.locator("#probe")).toContainText("own-tried");
+  expect(leaked).toEqual([]);
 });
 
 test("#290: 一般の道具は、利用者が許可しても Center が拒否する", async ({ page, stack, real, world }) => {

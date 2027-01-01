@@ -39,15 +39,15 @@ function pointsAt(source: string, hostname: string): boolean {
 }
 
 /**
- * Sandbox の page の Content-Security-Policy。Desktop と同じ形に、埋め込める親（Web の origin だけ）を足す。
- * App が宣言した source のうち Web の host を指す物は除く（残りが無ければ `'none'`）。Web の host は設定の `parentOrigin` で決まる。
+ * Sandbox の page の Content-Security-Policy。埋め込める親は Web の origin だけ。
+ * `'self'` と、App が宣言した source のうち Web の host を指す物は除く（残りが無ければ `'none'`）。Sandbox の port の他の path は、前段の中継で Web に届き得る。Web の host は設定の `parentOrigin` で決まる。
  */
 export function mcpAppSandboxPolicy(query: unknown, parentOrigin: string): string {
   const parent = canonicalHost(new URL(parentOrigin).hostname)!;
   const policy = hostPolicy(query) ?? buildMcpAppCsp(undefined);
   const own = policy.split("; ").map((d) => {
     const [name, ...words] = d.split(" ");
-    const rest = words.filter((w) => !pointsAt(w, parent));
+    const rest = words.filter((w) => w !== "'self'" && !pointsAt(w, parent));
     return [name, ...(rest.length ? rest : ["'none'"])].join(" ");
   });
   return [...own, `frame-ancestors ${parentOrigin}`].join("; ");

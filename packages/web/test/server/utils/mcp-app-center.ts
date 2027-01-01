@@ -37,6 +37,10 @@ $("general").onclick = async () => show(await rq("tools/call", { name: "general"
     for (const tag of ["img", "script"]) await new Promise((r) => { const el = document.createElement(tag); el.onload = el.onerror = r; el.src = reach + "/api/me?reach=" + tag; document.body.append(el); });
     p.push("tried");
   }
+  // 自分の origin の相対 URL。Sandbox の port の他の path が Web に届く配信でも、要求を出せない事を見る
+  await fetch("/api/me?own=fetch").catch(() => {});
+  for (const tag of ["img", "script"]) await new Promise((r) => { const el = document.createElement(tag); el.onload = el.onerror = r; el.src = "/api/me?own=" + tag; document.body.append(el); });
+  p.push("own-tried");
   $("probe").textContent = p.join(" ");
   await rq("ui/initialize", { protocolVersion: "2026-01-26", appInfo: { name: "demo", version: "1" }, appCapabilities: {} });
   parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/initialized", params: {} }, "*");

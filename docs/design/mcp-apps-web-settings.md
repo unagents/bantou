@@ -60,7 +60,7 @@ Web とは別の origin の page（proxy）が、その中の iframe で View �
 - **待ち受け**: bantou-web と同じ process の、別の port。守り、API、画面の file は無い。答えるのは設定の path への `GET` と `HEAD` だけで、`Host` も照合する。cookie と `Authorization` は読まず、log にも出さない。
 - **設定**: config の `mcpAppSandbox`（`url`、`parentOrigin`、`port`）。無い時、待ち受けられない時、`parentOrigin` 以外で開いた画面では、App を表示しない。同じ origin や opaque origin で代わりに開く道は無い。
 - **埋め込み**: `frame-ancestors` は `parentOrigin` だけ。
-- **CSP**: query は、画面側の `buildMcpAppCsp` が作る文と全体が一致する物だけを受け、違えば既定の制限にする。App が宣言した source のうち、`parentOrigin` の host を指す物は port を問わず除く。
+- **CSP**: query は、画面側の `buildMcpAppCsp` が作る文と全体が一致する物だけを受け、違えば既定の制限にする。App が宣言した source のうち、`parentOrigin` の host を指す物は port を問わず除く。`'self'` も除く。tunnel と Access は port を分けないので、Sandbox の port の他の path は Web に届き得るため。
 - **message の照合**: 画面は、iframe の window で、かつ Sandbox の origin からの message だけを受け、送り先もその origin に限る。page は、親の window で、かつ `parentOrigin` からの message だけを受け、送り先も限る。
 - **port が落ちた時**: page は自分の origin を設定と比べ、違えば何もしない。Access が port を落として Web の origin へ redirect しても、View は親の origin では動かない。
 
@@ -94,7 +94,9 @@ cookie は port で分かれない。合成の cookie で、同じ host の別�
 
 ### CSRF
 
-Web の守りは、変更系の要求の `Origin` を port まで含めて `Host` と比べる。Sandbox の origin からの要求は 403 になる（試験あり）。View から Web への通信は CSP でも止まる。
+- View からの送信は、CSP の `connect-src` と、外側の iframe に `allow-forms` が無い事で止まる。
+- Web の守りは、変更系の要求の `Origin` を `Host` と比べる。Sandbox の port から Web の port への要求は 403 になる（試験あり）。
+- Sandbox の port の他の path から Web に届く要求は、nginx が `Host` の port を落とす時だけ 403 になる。今の conf の `$host` は落とす。`$http_host` に変えると、`Origin` と一致して通る。
 
 ### 確かめた App
 
