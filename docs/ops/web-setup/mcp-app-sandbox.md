@@ -19,6 +19,7 @@ browser ── https://<Web の host>/ ─────────────�
 ```
 
 - 項目が無ければ Sandbox は待ち受けず、Web では App を表示しない。
+- 項目が在ると、変更系の要求は `parentOrigin` からだけ通る。他の住所でも Web を使っているなら、そこからは変更できなくなる。
 - Sandbox は bantou-web と同じ process の別の port で、`listen.host` に待ち受ける。
 
 ## nginx
@@ -38,8 +39,6 @@ location = /mcp-app-sandbox {
     access_log off;                  # query に App の CSP の宣言が載る
 }
 ```
-
-既存の `location /` の `proxy_set_header Host $host;` は変えない。`$http_host` にすると port が残り、8443 からの変更系の要求が Web の Origin の守りを通る。
 
 `setup-root.sh` は nginx の conf を書き直すので、手で足した block は流し直すと消える。script への取り込みは、同じ file を変える PR #289 の後に行う。
 

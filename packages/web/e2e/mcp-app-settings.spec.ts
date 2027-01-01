@@ -208,6 +208,14 @@ test("#290: 守りの外と偽の origin は通らず、利用者の識別は br
   const key = { "x-bantou-proxy-key": stack.headers["x-bantou-proxy-key"]! };
   // Sandbox の origin（同じ host の別 port）からの要求も、他の origin と同じく止まる
   expect((await post({ origin: world.origin })).status()).toBe(403);
+  // 前段が Host の port を落とさない配信。Origin と Host は一致するが、設定の parentOrigin と違うので止まる
+  const kept = (origin: string) =>
+    new Promise<number>((resolve, reject) => {
+      const headers = { ...stack.headers, host: new URL(origin).host, origin, "content-type": "application/json" };
+      httpRequest({ host: "127.0.0.1", port: new URL(stack.base).port, method: "POST", path: "/api/graphql", headers }, (r) => (r.resume(), resolve(r.statusCode!))).on("error", reject).end(JSON.stringify({ query: "{ __typename }" }));
+    });
+  expect(await kept(world.origin)).toBe(403);
+  expect(await kept(stack.base)).toBe(200);
   for (const [headers, status] of [[{}, 403], [key, 401]] as [Record<string, string>, number][]) {
     expect((await fetch(`${stack.base}/api/mcp-app-sandbox`, { headers })).status).toBe(status);
     expect((await fetch(`${stack.base}/api/graphql`, { method: "POST", headers: { ...headers, origin: stack.base, "content-type": "application/json" }, body: JSON.stringify({ query }) })).status).toBe(status);

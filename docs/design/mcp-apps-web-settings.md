@@ -95,8 +95,8 @@ cookie は port で分かれない。合成の cookie で、同じ host の別�
 ### CSRF
 
 - View からの送信は、CSP の `connect-src` と、外側の iframe に `allow-forms` が無い事で止まる。
-- Web の守りは、変更系の要求の `Origin` を `Host` と比べる。Sandbox の port から Web の port への要求は 403 になる（試験あり）。
-- Sandbox の port の他の path から Web に届く要求は、nginx が `Host` の port を落とす時だけ 403 になる。今の conf の `$host` は落とす。`$http_host` に変えると、`Origin` と一致して通る。
+- Web の守りは、変更系の要求の `Origin` を `Host` と比べる。`mcpAppSandbox` の設定が在る Web では、`parentOrigin` との完全一致も要る。Sandbox の port の他の path から Web に届き、`Host` に port が残っていても、403 になる（試験あり）。
+- その Web では、`parentOrigin` 以外の住所（LAN の名前など）で開いた画面からの変更も 403 になる。設定が無い Web は変わらない。
 
 ### 確かめた App
 

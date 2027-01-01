@@ -1,7 +1,7 @@
 import { createError, defineEventHandler, getHeader, getRequestHost, type EventHandler } from "h3";
 import { loadGuardConfig, type GuardConfig } from "./config";
 import { GuardError } from "./errors";
-import { getWebConfig } from "../config/web-config";
+import { getWebConfig, mcpAppSandboxConfig } from "../config/web-config";
 import { JwksCache } from "./jwks";
 import { verifyAccessJwt, type AccessIdentity } from "./jwt";
 import { checkOrigin } from "./origin";
@@ -10,6 +10,8 @@ import { checkProxyKey, PROXY_KEY_HEADER } from "./proxy-key";
 export interface Guard {
   readonly config: GuardConfig;
   readonly jwks: JwksCache;
+  /** Web の公開の origin（config の mcpAppSandbox.parentOrigin）。在れば、変更系はこの Origin だけを通す。 */
+  readonly parentOrigin?: string;
 }
 
 declare module "h3" {
@@ -25,10 +27,10 @@ declare module "h3" {
 export function createGuardHandler(getGuard: () => Guard): EventHandler {
   return defineEventHandler(async (event) => {
     try {
-      const { config, jwks } = getGuard();
+      const { config, jwks, parentOrigin } = getGuard();
       checkProxyKey(getHeader(event, PROXY_KEY_HEADER), config.proxyKey);
       event.context.access = await verifyAccessJwt(getHeader(event, "cf-access-jwt-assertion"), config, jwks);
-      checkOrigin(event.method, getHeader(event, "origin"), getRequestHost(event));
+      checkOrigin(event.method, getHeader(event, "origin"), getRequestHost(event), parentOrigin);
     } catch (e) {
       if (e instanceof GuardError) throw createError({ statusCode: e.status, statusMessage: e.code });
       throw createError({ statusCode: 500, statusMessage: "guard_error" });
@@ -42,14 +44,16 @@ let cached: Guard | undefined;
 export function guardFromEnv(env: NodeJS.ProcessEnv = process.env): Guard {
   if (cached) return cached;
   let source: NodeJS.ProcessEnv;
+  let parentOrigin: string | undefined;
   try {
     const file = getWebConfig(env);
     source = file ? { ...file.guardEnv } : env;
+    parentOrigin = mcpAppSandboxConfig(env)?.parentOrigin;
   } catch {
     throw new GuardError(500, "guard_misconfigured");
   }
   const config = loadGuardConfig(source);
-  cached = { config, jwks: new JwksCache({ url: config.certsUrl }) };
+  cached = { config, jwks: new JwksCache({ url: config.certsUrl }), ...(parentOrigin !== undefined ? { parentOrigin } : {}) };
   return cached;
 }
 

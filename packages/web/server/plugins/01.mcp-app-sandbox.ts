@@ -2,7 +2,8 @@ import { defineNitroPlugin } from "nitropack/runtime";
 import { mcpAppSandboxConfig } from "../utils/config/web-config";
 import { startMcpAppSandbox } from "../utils/mcp-app-sandbox";
 
-// MCP Apps の Sandbox を、Web とは別の port で待ち受ける。設定が無い・誤っている時は待ち受けず、App は表示されない。
+// MCP Apps の Sandbox を、Web とは別の port で待ち受ける。設定が無い時は待ち受けず、App は表示されない。
+// 設定が誤っている時も待ち受けない（守りが全要求を 500 で拒む）。
 export default defineNitroPlugin((nitro) => {
   let config;
   try {

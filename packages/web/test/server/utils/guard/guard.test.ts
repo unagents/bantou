@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { loadGuardConfig } from "../../../../server/utils/guard/config";
 import { GuardError } from "../../../../server/utils/guard/errors";
+import { checkOrigin } from "../../../../server/utils/guard/origin";
 import {
   ALLOWED, AUD, PROXY_KEY, goodClaims, makeGuard, makeKey, sign, startApp, startJwks,
   type TestKey,
@@ -166,6 +167,41 @@ describe("web guard", () => {
     const text = await res.text();
     for (const secret of [PROXY_KEY, AUD]) assert.ok(!text.includes(secret));
   });
+});
+
+describe("#290 Sandbox を別の origin で配る Web の Origin の照合", () => {
+  const parent = "https://web.example";
+  const passes = (origin: string | undefined, host: string, expected?: string, method = "POST") => {
+    try {
+      checkOrigin(method, origin, host, expected);
+      return true;
+    } catch (e) {
+      assert.ok(e instanceof GuardError && e.status === 403);
+      return false;
+    }
+  };
+
+  it("Sandbox の port からの変更は、Host に port が残っていても拒否する", () => {
+    for (const host of ["web.example:8443", "web.example"]) for (const m of ["POST", "PUT", "PATCH", "DELETE"]) assert.equal(passes("https://web.example:8443", host, parent, m), false, `${m} ${host}`);
+    assert.equal(passes(parent, "web.example", parent), true);
+  });
+
+  it("parentOrigin と完全に一致しない Origin は、Host と一致しても拒否する", () => {
+    for (const [origin, host] of [["http://web.example", "web.example"], ["https://WEB.example", "web.example"], ["https://web.example/", "web.example"], ["https://other.example", "other.example"], ["null", "web.example"], [undefined, "web.example"]] as const)
+      assert.equal(passes(origin, host, parent), false, String(origin));
+  });
+
+  it("Host との照合も残る: parentOrigin と一致しても、Host が違えば拒否する", () => {
+    for (const host of ["web.example:8443", "evil.example"]) assert.equal(passes(parent, host, parent), false, host);
+  });
+
+  it("設定が無い Web は今までどおり", () => {
+    assert.equal(passes("https://web.example:8443", "web.example:8443"), true);
+    assert.equal(passes("http://lan.example:3000", "lan.example:3000"), true);
+    assert.equal(passes("https://web.example:8443", "web.example"), false);
+  });
+
+  it("読むだけの要求は Origin を見ない", () => assert.equal(passes("https://web.example:8443", "web.example:8443", parent, "GET"), true));
 });
 
 describe("loadGuardConfig", () => {
