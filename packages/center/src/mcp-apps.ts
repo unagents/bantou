@@ -82,6 +82,14 @@ export interface McpAppsDeps {
   maxResultBytes?: number;
 }
 
+/** Web の利用者の open で、上限に達していて自分の App session も無い。他の持ち主の物は閉じない。 */
+export class McpAppCapacityError extends Error {
+  constructor() {
+    super("同時に開ける App の上限に達している。時間をおいて開き直す");
+    this.name = "McpAppCapacityError";
+  }
+}
+
 export interface McpApps {
   tools(target: McpAppTarget): Promise<McpAppToolsResult>;
   /** caller = Web の利用者（Desktop は省く）。settingsOnly は caller の有る時だけ、かつ必ず true。 */
@@ -270,6 +278,20 @@ export function createMcpApps(deps: McpAppsDeps): McpApps {
     void s.client.close().catch(() => {});
   }
 
+  /**
+   * 1 つ開ける様に、上限を超える分を古い物から閉じる。Web の利用者が閉じるのは自分の物だけで、無ければ断る。
+   * Desktop は今までどおり、持ち主を問わず古い物から閉じる（Web の利用者が上限まで開いても、Desktop は開ける）。
+   */
+  function makeRoom(caller: McpAppCaller | undefined, dryRun = false): void {
+    while (sessions.size >= maxSessions) {
+      const oldest = [...sessions.values()].find((s) => !caller || ownedBy(s.web?.owner, caller));
+      if (!oldest) throw new McpAppCapacityError();
+      if (dryRun) return;
+      drop(oldest);
+      note("evict", oldest.target, "CLOSED");
+    }
+  }
+
   function touch(s: AppSession): void {
     clearTimeout(s.timer);
     s.timer = setTimeout(() => {
@@ -337,6 +359,8 @@ export function createMcpApps(deps: McpAppsDeps): McpApps {
       // Web の利用者と settingsOnly は必ず組。片方だけ・識別が不正な要求は、先へつながずに断る
       if (caller ? !owner || settingsOnly !== true : settingsOnly === true) return done("FORBIDDEN");
       if (r.status !== "OK") return done(r.status);
+      // 断ると分かっている open では、先へつながない（何も閉じない。閉じるのは開ける時だけ）
+      makeRoom(caller, true);
       const { connect, fail } = await loadSdk();
       let client: AppClient | undefined;
       let keep = false;
@@ -360,12 +384,7 @@ export function createMcpApps(deps: McpAppsDeps): McpApps {
         else return done("INVALID_RESOURCE", tool);
         if (Buffer.byteLength(html, "utf8") > maxHtml) return done("TOO_LARGE", tool);
         const meta = isRec(c._meta) && isRec(c._meta.ui) ? c._meta.ui : null;
-        // 上限を超える分は古い物から閉じる
-        while (sessions.size >= maxSessions) {
-          const oldest = sessions.values().next().value as AppSession;
-          drop(oldest);
-          note("evict", oldest.target, "CLOSED");
-        }
+        makeRoom(caller);
         const s: AppSession = { id: randomUUID(), target: { ...target }, hash: r.hash, timeoutMs: r.conn.timeoutMs, client, tools: new Map(tools.map((t) => [t.name, t])), calls: new Map() };
         if (owner) s.web = { owner, entry: tool.name, screens: new Set([uiBase(tool.uiResourceUri)].filter((u) => u !== null)) };
         sessions.set(s.id, s);
@@ -374,6 +393,7 @@ export function createMcpApps(deps: McpAppsDeps): McpApps {
         note("open", target, "OK", toolName);
         return { status: "OK", appSessionId: s.id, configHash: r.hash, tool, resource: { uri: tool.uiResourceUri, mimeType: MCP_APP_MIME, html, meta } };
       } catch (e) {
+        if (e instanceof McpAppCapacityError) throw e;
         return done(fail(e).status);
       } finally {
         if (!keep) void client?.close().catch(() => {});

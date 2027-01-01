@@ -51,7 +51,10 @@ const TOOLS = [
   tool("general", { resourceUri: SETTINGS_URI }),
 ];
 
-async function startMcp(opts: { reach?: string }) {
+/** 合成の server の代わりに答える物（Superbash の照合用）。 */
+export interface OtherApp { tools: unknown[]; call(name: string, args: Record<string, unknown>): unknown; read(uri: string): string }
+
+async function startMcp(opts: { reach?: string }, other?: OtherApp) {
   const seen: string[] = [];
   const server: Server = createServer((req, res) => {
     let body = "";
@@ -65,7 +68,8 @@ async function startMcp(opts: { reach?: string }) {
       const text = (t: string, more: unknown[] = []) => ({ content: [{ type: "text", text: t }, ...more] });
       const result =
         m.method === "initialize" ? { protocolVersion: p.protocolVersion, capabilities: { tools: {}, resources: {} }, serverInfo: { name: "demo", version: "1" } }
-        : m.method === "tools/list" ? { tools: TOOLS }
+        : m.method === "tools/list" ? { tools: other?.tools ?? TOOLS }
+        : other ? (m.method === "resources/read" ? { contents: [{ uri: p.uri, mimeType: MIME, text: other.read(p.uri) }] } : other.call(p.name, p.arguments ?? {}))
         : m.method === "resources/read" ? { contents: [{ uri: p.uri, mimeType: MIME, text: p.uri === SETTINGS_URI ? view("設定用の App", opts.reach) : "<p>register</p>", ...(opts.reach ? { _meta: { ui: { csp: { connectDomains: [opts.reach], resourceDomains: [opts.reach] } } } } : {}) }] }
         : p.name === "open_settings" ? text("設定 3 件", [{ type: "resource_link", uri: REGISTER_URI, name: "register" }])
         : text(`${p.name} ok`);
@@ -76,9 +80,9 @@ async function startMcp(opts: { reach?: string }) {
   return { server, seen, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp` };
 }
 
-export async function startSettingsCenter() {
+export async function startSettingsCenter(other?: OtherApp) {
   const opts: { reach?: string } = {};
-  const a = await startMcp(opts);
+  const a = await startMcp(opts, other);
   const b = await startMcp(opts);
   const servers = { demo: { type: "http", url: a.url }, second: { type: "http", url: b.url } };
   const logs: string[] = [];

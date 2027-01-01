@@ -30,8 +30,38 @@ test("Host の形でない policy は既定に替える（sandbox の上書き�
     "default-src 'none'\r\nX-Other: 1",
     `default-src 'none'; img-src https://${"a".repeat(17000)}`,
     ["default-src 'none'", "default-src 'none'"],
+    // builder が作る文を 1 か所だけ変えた物
+    ...[
+      (p: string) => p.replace("https://api.example", "data:"),
+      (p: string) => p.replace("https://api.example", "blob:"),
+      (p: string) => p.replace("https://api.example", "https:"),
+      (p: string) => p.replace("https://api.example", "ftp://api.example"),
+      (p: string) => p.replace("https://api.example", "javascript://api.example"),
+      (p: string) => p.replace("https://api.example", "api.example"),
+      (p: string) => p.replace("https://api.example", "https://*"),
+      (p: string) => p.replace("https://api.example", "'strict-dynamic'"),
+      (p: string) => p.replace("https://api.example", "'none' https://api.example"),
+      (p: string) => p.replace("https://api.example", "https://api.example https://api.example"),
+      (p: string) => p.replace("'unsafe-inline'", "'unsafe-inline' 'unsafe-hashes'"),
+      (p: string) => p.replace("'unsafe-inline'", "'unsafe-inline' data:"),
+      (p: string) => p.replace("object-src 'none'", "object-src https://cdn.example"),
+      (p: string) => p.replace("img-src 'self' data:", "img-src 'self' data: https://other.example"),
+      (p: string) => p.replace("connect-src", "CONNECT-SRC"),
+      (p: string) => p.replace("connect-src", " connect-src"),
+      (p: string) => `${p}; connect-src https://other.example`,
+      (p: string) => `${p}; object-src 'none'`,
+      (p: string) => `${p};`,
+      (p: string) => p.replace("default-src 'none'; ", "default-src 'none'; default-src 'none'; "),
+      (p: string) => p.split("; ").reverse().join("; "),
+      (p: string) => p.split("; ").slice(0, -1).join("; "),
+    ].map((change) => {
+      const good = buildMcpAppCsp({ resourceDomains: ["https://cdn.example"], connectDomains: ["https://api.example"] });
+      assert.notEqual(mcpAppSandboxPolicy(good, HOST), DEFAULT);
+      assert.notEqual(change(good), good);
+      return change(good);
+    }),
   ])
-    assert.equal(mcpAppSandboxPolicy(bad, HOST), DEFAULT, String(bad).slice(0, 60));
+    assert.equal(mcpAppSandboxPolicy(bad, HOST), DEFAULT, String(bad).slice(0, 400));
 });
 
 test("App が宣言した Web 自身の host は、どの directive からも除く", () => {
@@ -42,6 +72,19 @@ test("App が宣言した Web 自身の host は、どの directive からも除
   const other = ["https://cdn.web.example", "https://notweb.example", "https://*.web.example"];
   const q = mcpAppSandboxPolicy(buildMcpAppCsp({ connectDomains: other }), "web.example");
   assert.ok(q.includes(`connect-src ${other.join(" ")};`), q);
+});
+
+test("Web 自身の host は、書き方が違っても除く", () => {
+  const only = (source: string, host: string) => mcpAppSandboxPolicy(buildMcpAppCsp({ connectDomains: [source] }), host).includes("connect-src 'none'");
+  for (const [source, host] of [
+    ["https://web.example", "WEB.EXAMPLE"],
+    ["https://web.example", "web.example.:443"],
+    ["https://web.example:*", "web.example"],
+    ["http://127.1:8787", "127.0.0.1:8787"],
+    ["http://2130706433", "127.0.0.1"],
+    ["http://0x7f.0.0.1", "127.0.0.1"],
+  ] as const) assert.ok(only(source, host), `${source} ${host}`);
+  assert.ok(!only("https://api.example", HOST));
 });
 
 test("Host を読めない要求では、宣言を使わない", () => {

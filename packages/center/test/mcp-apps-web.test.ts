@@ -9,7 +9,7 @@ import { buildSchema } from "../src/graphql/schema.js";
 import { createGraphqlHandler } from "../src/graphql/server.js";
 import { startHttpServer, type HttpHandle } from "../src/http.js";
 import { uiBase, WEB_SUBJECT_HEADER, webSubjectOf, type McpAppCaller } from "../src/mcp-app-settings.js";
-import { createMcpApps, type McpAppCallOrigin, type McpApps, type McpAppsDeps } from "../src/mcp-apps.js";
+import { createMcpApps, McpAppCapacityError, type McpAppCallOrigin, type McpApps, type McpAppsDeps } from "../src/mcp-apps.js";
 import type { ConnectionsData } from "../src/mcp-connections.js";
 import { startFixture, type Fixture, type FixtureOptions } from "./mcp-apps-fixture-server.js";
 
@@ -389,4 +389,69 @@ test("HTTP: header と鍵が持ち主になり、不正・重複の header は D
   assert.equal((await post(CLOSE, { id: d.appSessionId }, [SUB_A])).mcpAppClose, false);
   assert.equal((await post(READ, { id: d.appSessionId, uri: OTHER }, [], "Bearer web-two")).mcpAppReadResource.status, "OK");
   assert.equal((await post(CLOSE, { id: d.appSessionId }, [])).mcpAppClose, true);
+});
+
+const B: McpAppCaller = { key: "key-1", subject: SUB_B };
+const openDesktop = async (env: Env) => (await env.apps.open({ name: "web" }, "settings")).appSessionId!;
+const alive = async (env: Env, id: string, caller?: McpAppCaller) => (await env.apps.readResource(id, LIST, caller)).status === "OK";
+
+test("上限: Web の open は自分の古い物だけを閉じ、他の利用者と Desktop の物を残す", async () => {
+  const env = await setup({}, { maxSessions: 4 });
+  const desktop = await openDesktop(env);
+  const b = await openWeb(env, "settings", B);
+  const a1 = await openWeb(env);
+  const a2 = await openWeb(env);
+  const a3 = await openWeb(env);
+  assert.equal(env.apps.size(), 4);
+  assert.deepEqual([await alive(env, desktop), await alive(env, b, B), await alive(env, a1, A), await alive(env, a2, A), await alive(env, a3, A)], [true, true, false, true, true]);
+});
+
+test("上限: 自分の物が無い Web の open は容量の error で断り、何も閉じず、先へもつながない", async () => {
+  const env = await setup({}, { maxSessions: 2 });
+  const desktop = await openDesktop(env);
+  const b = await openWeb(env, "settings", B);
+  const before = env.fx.methods.length;
+  for (const caller of [A, { key: "key-2", subject: SUB_B }]) await assert.rejects(env.apps.open({ name: "web" }, "settings", true, caller), McpAppCapacityError);
+  assert.equal(env.fx.methods.length, before);
+  assert.deepEqual([env.apps.size(), await alive(env, desktop), await alive(env, b, B)], [2, true, true]);
+  // 空けば開ける
+  env.apps.close(b, B);
+  assert.ok(await openWeb(env));
+  assert.ok(await alive(env, desktop));
+});
+
+test("上限: 失敗する Web の open は、自分の物も閉じない", async () => {
+  const env = await setup({}, { maxSessions: 1 });
+  const a = await openWeb(env);
+  assert.equal((await env.apps.open({ name: "web" }, "shared", true, A)).status, "FORBIDDEN");
+  assert.ok(await alive(env, a, A));
+});
+
+test("上限: 同時の open でも、空きの 1 つを取れなかった側は他の物を閉じずに断られる", async () => {
+  const env = await setup({}, { maxSessions: 2 });
+  const desktop = await openDesktop(env);
+  const r = await Promise.allSettled([env.apps.open({ name: "web" }, "settings", true, A), env.apps.open({ name: "web" }, "settings", true, B)]);
+  assert.deepEqual(r.map((x) => x.status).sort(), ["fulfilled", "rejected"]);
+  assert.ok((r.find((x) => x.status === "rejected") as PromiseRejectedResult).reason instanceof McpAppCapacityError);
+  assert.deepEqual([env.apps.size(), await alive(env, desktop)], [2, true]);
+});
+
+test("上限: Desktop の open は今までどおり、持ち主を問わず最も古い物を閉じる", async () => {
+  const env = await setup({}, { maxSessions: 2 });
+  const a = await openWeb(env);
+  const d1 = await openDesktop(env);
+  const d2 = await openDesktop(env);
+  assert.deepEqual([await alive(env, a, A), await alive(env, d1), await alive(env, d2)], [false, true, true]);
+  await openDesktop(env);
+  assert.deepEqual([await alive(env, d1), await alive(env, d2)], [false, true]);
+});
+
+test("上限: GraphQL では容量の error の文を返し、利用者の識別を含めない", async () => {
+  const env = await setup({}, { maxSessions: 1 });
+  await openDesktop(env);
+  const contextValue = { services: { mcpApps: env.apps } as unknown as GraphqlServices, launcher: false, client: { kind: "desktop", id: "key-1" }, webSubject: SUB_A } as GraphqlContext;
+  const r = await graphql({ schema: buildSchema(), source: 'mutation { mcpAppOpen(target: { name: "web" }, toolName: "settings", settingsOnly: true) { status } }', contextValue });
+  assert.equal(r.errors?.[0]?.extensions.code, "OPERATION_FAILED");
+  assert.match(r.errors![0]!.message, /上限/);
+  assert.ok(!JSON.stringify(r).includes(SUB_A));
 });

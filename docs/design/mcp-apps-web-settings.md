@@ -50,9 +50,9 @@ sequenceDiagram
 公開先を増やさず、Web と同じ host の `GET /api/mcp-app-sandbox` が、Desktop と同じ proxy の page を返す。page は opaque origin で動く。
 
 - 応答の CSP に `sandbox allow-scripts` と `frame-ancestors 'self'` を足す。`allow-same-origin` は与えない。画面側の iframe の属性からも外す。
-- `csp` の query は Desktop の `mcp_app_sandbox.rs` と同じ規則で検査し、合わなければ既定の制限に替える。
+- `csp` の query は、画面側の `buildMcpAppCsp` が作る文と全体が一致する物だけを受ける。宣言の domain を読み取り、同じ builder で組み直して比べる。知らない directive、keyword、scheme、重複、順の違いは一致しないので、既定の制限に替える。
 - Web では policy から `'self'` を除く。`'self'` は Web 自身を指し、Chromium では View が Web の file を script として読めた。
-- App が `_meta.ui.csp` で Web 自身の host（それを含む `*.` も）を宣言しても、policy から除く。除かないと、opaque origin からでも要求が Web に届いた（応答は読めない）。
+- App が `_meta.ui.csp` で Web 自身の host（それを含む `*.` も）を宣言しても、policy から除く。除かないと、opaque origin からでも要求が Web に届いた（応答は読めない）。比べる相手は要求の `Host` で、守りが `Origin` と比べるのと同じ値。読めない `Host` では宣言を全て捨てる。Web の config に公開 hostname の項目は無いので、それとの照合はしていない。
 - 既存の守り（共有鍵、Access の JWT）の内側に置く。
 
 仕様 2026-01-26 の「Sandbox proxy」との関係は次のとおり。
@@ -64,7 +64,9 @@ sequenceDiagram
 
 この差で View は `localStorage`、`sessionStorage`、cookie、IndexedDB を使えない。View から出る要求の `Origin` は `null` になる。
 
-Superbash の公開済みの最新版 v0.7.4（`4c394623b765ebc2e0c83ce0886f203073fc638f`）の `packages/superbash/mcp-app/` を静的に読んだ（この Sandbox で動かしてはいない）。`register.js` と `settings.js`、同梱の SDK に、保存域、cookie、`fetch`、`XMLHttpRequest`、`WebSocket`、外の script・style の参照は無い。通信は全て Host との `postMessage` で、この App はこの差の影響を受けない。他の App は確かめていない。
+Superbash の公開済みの最新版 v0.7.4（`4c394623b765ebc2e0c83ce0886f203073fc638f`）の `packages/superbash/mcp-app/` を読んだ。`register.js` と `settings.js`、同梱の SDK に、保存域、cookie、`fetch`、`XMLHttpRequest`、`WebSocket`、外の script・style の参照は無い。通信は全て Host との `postMessage` で、この App はこの差の影響を受けない。他の App は確かめていない。
+
+同じ版の実物の page を、この Sandbox と本物の Center で動かした（Chromium と WebKit）。一覧、登録の画面、追加の入力、完了、一覧へ戻る、まで同意なしで通る。道具の宣言と URI は v0.7.4 の `src/mcp/apps.rs` の写し、道具の結果は合成で、Superbash の server は動かしていない。画面の URI は `ui://superbash/register` に `?command=` か `?step=` を付けた物だけで、`open_settings` の `resource_link` に全て紐付く。`register_tool` は model にも見せる道具なので Web では拒否するが、v0.7.4 の設定画面は使わない。
 
 ### 別 origin の専用 proxy との比較
 
@@ -124,12 +126,23 @@ Superbash の公開済みの最新版 v0.7.4（`4c394623b765ebc2e0c83ce0886f2030
 - 上以外は、同意の有無に関わらず `FORBIDDEN`。Desktop なら同意して呼べる道具（`visibility` に `"model"` を含む物）も Web では呼べない。
 - `settingsOnly: true` で利用者の識別が無い要求は `FORBIDDEN`。
 
+### 同時に開ける数
+
+上限は全体で 8 つのまま（親の契約 5 章 7）。上限に達した時に閉じる物だけを、開く側で分ける。
+
+| 開く側 | 閉じる物 |
+|---|---|
+| Web の利用者 | 自分の最も古い App session。無ければ何も閉じず、容量の error（`OPERATION_FAILED`）で断る |
+| Desktop | 今までどおり、持ち主を問わず最も古い物。Web の利用者の物も閉じ得る |
+
+Desktop の側を変えないのは、Web の物を除くと、Web の利用者が 8 つ開いた時に Desktop が開けなくなるため。失敗する open は、自分の物も閉じない。
+
 ## 5. 残る制限
 
-- 同時に開ける App session は、利用者を問わず全体で 8 つ（親の契約 5 章 7）。Web の利用者が多く開くと、他の利用者や Desktop の古い App が閉じる。中身には届かない。
+- Web の利用者や Desktop が 8 つを使っている間、App を 1 つも開いていない Web の利用者は開けない。閉じるか、無操作の期限（10 分）で空く。
 - `mcpAppTools`（道具の一覧）は query なので、今までどおり Web からも読める。
 
 ## 6. 確かめていない事
 
-- 本物の Superbash の App をこの Sandbox で動かした時の動作。試験の App は合成。
+- 本物の Superbash の server との結合（3 章の確認は page だけが実物）。
 - 実際のスマートフォン、iOS Safari、Cloudflare Access の内側での表示と GitHub の認可（Superbash #214 で確認）。

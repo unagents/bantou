@@ -6,7 +6,7 @@
  */
 import { GraphQLError } from "graphql";
 import type { McpAppCaller } from "../../mcp-app-settings.js";
-import type { McpApps } from "../../mcp-apps.js";
+import { McpAppCapacityError, type McpApps } from "../../mcp-apps.js";
 import { SESSION_NAME } from "../../sessions.js";
 import type { GraphqlContext } from "../context.js";
 
@@ -43,7 +43,9 @@ export const mcpAppsResolvers: { Query: Record<string, Resolver>; Mutation: Reco
     mcpAppTools: (_p, args, ctx) => appsOf(ctx).tools(targetOf(args.target)),
   },
   Mutation: {
-    mcpAppOpen: (_p, args, ctx) => appsOf(ctx).open(targetOf(args.target), text(args.toolName, "toolName"), args.settingsOnly === true, callerOf(ctx)),
+    mcpAppOpen: (_p, args, ctx) => appsOf(ctx).open(targetOf(args.target), text(args.toolName, "toolName"), args.settingsOnly === true, callerOf(ctx)).catch((e: unknown) => {
+        throw e instanceof McpAppCapacityError ? new GraphQLError(e.message, { extensions: { code: "OPERATION_FAILED" } }) : e;
+      }),
     mcpAppCallTool: (_p, args, ctx) =>
       appsOf(ctx).callTool({
         appSessionId: text(args.appSessionId, "appSessionId"),

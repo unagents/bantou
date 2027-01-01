@@ -5,19 +5,29 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
 import type { Stack } from "./stack";
 import { startSettingsCenter, type SettingsCenter } from "../test/server/utils/mcp-app-center";
+import { superbashCall, superbashRead, superbashSettingsHtml, SUPERBASH_TOOLS } from "../test/server/utils/superbash-074";
 import { closeServer } from "../test/server/utils/guard/helpers";
 
 // #290: phone の設定画面 → 接続の「設定」→ App → 画面専用の道具 → 戻る → 閉じる。設定の読み書きは stack の偽 Center が、
 // mcpApp* は本物の Center（GraphQL・mcp-apps）と合成の MCP server が答える。MCP_APP_SHOTS=<dir> で画面を残す。
 let real: SettingsCenter;
+let superbash: SettingsCenter | undefined;
+// 公開済みの Superbash v0.7.4 の packages/superbash/mcp-app を置いた dir。在る時だけ、実物の page を Sandbox で動かす
+const SUPERBASH_APP = process.env.SUPERBASH_074_APP;
 let fake: NonNullable<Stack["center"]["override"]>;
+let current: SettingsCenter;
+test.beforeEach(() => void (current = real));
 test.beforeAll(async ({ stack }) => {
   real = await startSettingsCenter();
+  if (SUPERBASH_APP) {
+    const html = superbashSettingsHtml(SUPERBASH_APP);
+    superbash = await startSettingsCenter({ tools: SUPERBASH_TOOLS, call: superbashCall, read: (uri) => superbashRead(uri, html) });
+  }
   fake = stack.center.override!;
   stack.center.override = (method, req, res) => {
     const body = stack.center.log.at(-1)?.body as { query?: string } | undefined;
     if (!body?.query || !/\bmcpApp[A-Z]/.test(body.query)) return fake(method, req, res);
-    void real.pass(req.headers, body).then((r) => res.writeHead(r.status, { "content-type": "application/json" }).end(r.text), () => res.destroy());
+    void current.pass(req.headers, body).then((r) => res.writeHead(r.status, { "content-type": "application/json" }).end(r.text), () => res.destroy());
     return true;
   };
 });
@@ -26,6 +36,7 @@ test.afterAll(async ({ stack }) => {
   stack.center.override = fake;
   stack.setCenterSettings({});
   await real?.close();
+  await superbash?.close();
 });
 
 async function openApp(page: Page, name = "demo") {
@@ -125,4 +136,35 @@ test("#290: 他の origin の画面は Sandbox の page を枠に入れられな
   await expect.poll(() => refused.length).toBeGreaterThan(0);
   expect(await page.title()).not.toBe("got");
   await closeServer(evil);
+});
+
+test("#290: Superbash v0.7.4 の実物の page で、一覧 → 登録 → 追加の入力 → 完了 → 一覧へ戻る", async ({ page, stack }, info) => {
+  test.skip(!superbash, "SUPERBASH_074_APP が無い");
+  current = superbash!;
+  stack.setCenterSettings({ mcpServers: superbash!.servers });
+  const shot = async (n: string) => void (process.env.MCP_APP_SHOTS && (await page.screenshot({ path: `${process.env.MCP_APP_SHOTS}/${info.project.name}-superbash-${n}.png` })));
+  const errors: string[] = [];
+  // WebKit は、隔離で届かない frame に触れた記録（proxy が例外を受けて srcdoc に替える所）も page の error として出す
+  page.on("pageerror", (e) => void (/^Blocked a frame at .* from accessing a frame at "null"/.test(e.message) || errors.push(e.message)));
+  await page.goto("/");
+  await page.getByTestId("open-center").click();
+  await page.getByTestId("center-tabs").getByRole("tab", { name: "MCPツール", exact: true }).click();
+  await page.locator('[data-testid="mcp-tools-direct-open"][data-name="demo"]').click();
+  const app = page.frameLocator('[data-testid="center-common-mcp-app-frame"]').frameLocator("iframe");
+  await expect(app.locator("#settings")).toHaveAttribute("data-state", "list");
+  await shot("1-list");
+  await app.locator("#settings-items").getByRole("button", { name: "登録" }).click();
+  await expect(app.locator("#screen")).toContainText("probe の登録");
+  await app.locator('#screen input[name="target"]').fill("synthetic");
+  await shot("2-register");
+  await app.locator("#submit").click();
+  await expect(app.locator("#screen")).toContainText("追加の入力");
+  await app.locator('#screen input[name="code"]').fill("synthetic");
+  await app.locator("#submit").click();
+  await expect(app.locator("#register-view")).toContainText("登録が完了した");
+  await shot("3-done");
+  await app.locator("#back").click();
+  await expect(app.locator("#settings")).toHaveAttribute("data-state", "list");
+  await expect(page.getByTestId("center-common-mcp-app-ask")).toHaveCount(0);
+  expect(errors).toEqual([]);
 });
