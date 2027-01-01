@@ -1,0 +1,107 @@
+import { createHash } from "node:crypto";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./fixtures";
+import { startSettingsCenter, type SettingsCenter } from "../test/server/utils/mcp-app-center";
+import { closeServer } from "../test/server/utils/guard/helpers";
+
+// #290: phone の設定画面 → 接続の「設定」→ App → 画面専用の道具 → 戻る → 閉じる。設定の読み書きは stack の偽 Center が、
+// mcpApp* は本物の Center（GraphQL・mcp-apps）と合成の MCP server が答える。MCP_APP_SHOTS=<dir> で画面を残す。
+let real: SettingsCenter;
+test.beforeAll(async ({ stack }) => {
+  real = await startSettingsCenter();
+  const fake = stack.center.override!;
+  stack.center.override = (method, req, res) => {
+    const body = stack.center.log.at(-1)?.body as { query?: string } | undefined;
+    if (!body?.query || !/\bmcpApp[A-Z]/.test(body.query)) return fake(method, req, res);
+    void real.pass(req.headers, body).then((r) => res.writeHead(r.status, { "content-type": "application/json" }).end(r.text));
+    return true;
+  };
+});
+test.afterAll(async () => real?.close());
+
+async function openApp(page: Page, name = "demo") {
+  await page.goto("/");
+  await page.getByTestId("open-center").click();
+  await page.getByTestId("center-tabs").getByRole("tab", { name: "MCPツール", exact: true }).click();
+  await page.locator(`[data-testid="mcp-tools-direct-open"][data-name="${name}"]`).click();
+  const app = page.frameLocator('[data-testid="center-common-mcp-app-frame"]').frameLocator("iframe");
+  await expect(app.locator("#count")).toHaveText("設定 3 件");
+  return app;
+}
+
+test("#290: 設定 → App → 画面専用の道具 → 戻る → 閉じる", async ({ page, stack }, info) => {
+  const shot = async (n: string) => void (process.env.MCP_APP_SHOTS && (await page.screenshot({ path: `${process.env.MCP_APP_SHOTS}/${info.project.name}-${n}.png` })));
+  stack.setCenterSettings({ mcpServers: real.servers });
+  real.seen.length = 0;
+  await page.goto("/");
+  await page.getByTestId("open-center").click();
+  await page.getByTestId("center-tabs").getByRole("tab", { name: "MCPツール", exact: true }).click();
+  await expect(page.getByTestId("mcp-tools-direct-open").first()).toBeVisible();
+  await shot("1-settings");
+  const app = await openApp(page);
+  await shot("2-app");
+  await app.locator("#save").click();
+  await expect(app.locator("#out")).toContainText("save_setting ok");
+  await expect(page.getByTestId("center-common-mcp-app-ask")).toHaveCount(0);
+  await shot("3-tool");
+  await app.locator("#read").click();
+  await expect(app.locator("#out")).toContainText("register");
+  await page.getByTestId("center-common-mcp-app-close").click();
+  await expect(page.getByTestId("center-common-mcp-app-view")).toHaveCount(0);
+  await expect(page.getByTestId("mcp-tools-direct-open").first()).toBeVisible();
+  await expect.poll(() => real.mcpApps.size()).toBe(0);
+  await shot("4-back");
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("settings-dialog")).toHaveCount(0);
+  await shot("5-closed");
+  expect(real.seen.filter((s) => s.startsWith("call"))).toEqual(["call open_settings", "call save_setting"]);
+});
+
+test("#290: View は opaque origin で、Web の画面・保存域・API に届かない", async ({ page, stack }) => {
+  stack.setCenterSettings({ mcpServers: real.servers });
+  const app = await openApp(page);
+  await expect(app.locator("#probe")).toHaveText("null blocked blocked blocked");
+  await expect(page.getByTestId("center-common-mcp-app-frame")).toHaveAttribute("sandbox", "allow-scripts");
+});
+
+test("#290: 一般の道具は、利用者が許可しても Center が拒否する", async ({ page, stack }) => {
+  stack.setCenterSettings({ mcpServers: real.servers });
+  const app = await openApp(page);
+  real.seen.length = 0;
+  await app.locator("#general").click();
+  await page.getByTestId("center-common-mcp-app-ask-yes").click();
+  await expect(app.locator("#out")).toHaveText("error");
+  expect(real.seen).toEqual([]);
+});
+
+test("#290: 守りの外と偽の origin は通らず、利用者の識別は browser が変えられない", async ({ page, stack }) => {
+  const query = `mutation { mcpAppOpen(target: { name: "demo" }, toolName: "open_settings", settingsOnly: true) { status } }`;
+  const post = (headers: Record<string, string>) => page.request.post(`${stack.base}/api/graphql`, { headers, data: { query } });
+  real.subjects.length = 0;
+  expect((await post({ origin: "https://evil.example" })).status()).toBe(403);
+  expect((await post({ origin: "null" })).status()).toBe(403);
+  // 素の fetch: Playwright の context は共有鍵と JWT を必ず付ける。鍵だけ（JWT 無し）の要求も止まる
+  const key = { "x-bantou-proxy-key": stack.headers["x-bantou-proxy-key"]! };
+  for (const [headers, status] of [[{}, 403], [key, 401]] as [Record<string, string>, number][]) {
+    expect((await fetch(`${stack.base}/api/mcp-app-sandbox`, { headers })).status).toBe(status);
+    expect((await fetch(`${stack.base}/api/graphql`, { method: "POST", headers: { ...headers, origin: stack.base, "content-type": "application/json" }, body: JSON.stringify({ query }) })).status).toBe(status);
+  }
+  expect(real.subjects).toEqual([]);
+  const ok = await post({ origin: stack.base, "x-bantou-web-subject": "f".repeat(64) });
+  expect((await ok.json()).data.mcpAppOpen.status).toBe("OK");
+  const me = (await (await page.request.get(`${stack.base}/api/me`)).json()) as { email: string };
+  expect(real.subjects).toEqual([createHash("sha256").update(me.email).digest("hex")]);
+});
+
+test("#290: 他の origin の画面は Sandbox の page を枠に入れられない", async ({ page, stack }) => {
+  const evil = createServer((_q, r) => r.writeHead(200, { "content-type": "text/html" }).end(`<script>addEventListener("message", () => (document.title = "got"))</script><iframe src="${stack.base}/api/mcp-app-sandbox"></iframe>`));
+  await new Promise<void>((r) => evil.listen(0, "127.0.0.1", r));
+  const refused: string[] = [];
+  page.on("console", (m) => void (/frame-ancestors/.test(m.text()) && refused.push(m.text())));
+  await page.goto(`http://127.0.0.1:${(evil.address() as AddressInfo).port}/`);
+  await expect.poll(() => refused.length).toBeGreaterThan(0);
+  expect(await page.title()).not.toBe("got");
+  await closeServer(evil);
+});

@@ -4,8 +4,10 @@
  * - 接続の URL・header・鍵は結果に含めない。先の error の文も読まない（mcp-probe.ts の classify と同じ分類だけ返す）。
  * - 一覧（tools）と open は道具を呼ばない。道具を呼ぶのは callTool だけ。
  * - サーバーごとの分岐（名前・URL・道具名での特別扱い）は書かない。
+ * - Web の利用者の要求（caller 有り）は、設定用の App の範囲だけを通す（docs/design/mcp-apps-web-settings.md 4 章、規則は mcp-app-settings.ts）。
  */
 import { createHash, randomUUID } from "node:crypto";
+import { directEntry, linkedScreens, ownedBy, ownerOf, settingsCallAllowed, uiBase, type McpAppCaller, type McpAppOwner } from "./mcp-app-settings.js";
 import { configHash, effectiveRaw, TIMEOUT_DEFAULT_MS, validateConnection, visibleToolNames, type ConnectionsData } from "./mcp-connections.js";
 import { buildHeaders, classify } from "./mcp-probe.js";
 import { isLegacyConnection, isStdioDef, serverDefIssues } from "./mcp-server-def.js";
@@ -82,11 +84,12 @@ export interface McpAppsDeps {
 
 export interface McpApps {
   tools(target: McpAppTarget): Promise<McpAppToolsResult>;
-  open(target: McpAppTarget, toolName: string): Promise<McpAppOpenResult>;
-  callTool(input: { appSessionId: string; callId: string; name: string; arguments?: unknown; origin: McpAppCallOrigin }): Promise<McpAppJsonResult>;
-  readResource(appSessionId: string, uri: string): Promise<McpAppJsonResult>;
-  cancel(appSessionId: string, callId: string): boolean;
-  close(appSessionId: string): boolean;
+  /** caller = Web の利用者（Desktop は省く）。settingsOnly は caller の有る時だけ、かつ必ず true。 */
+  open(target: McpAppTarget, toolName: string, settingsOnly?: boolean, caller?: McpAppCaller): Promise<McpAppOpenResult>;
+  callTool(input: { appSessionId: string; callId: string; name: string; arguments?: unknown; origin: McpAppCallOrigin }, caller?: McpAppCaller): Promise<McpAppJsonResult>;
+  readResource(appSessionId: string, uri: string, caller?: McpAppCaller): Promise<McpAppJsonResult>;
+  cancel(appSessionId: string, callId: string, caller?: McpAppCaller): boolean;
+  close(appSessionId: string, caller?: McpAppCaller): boolean;
   /** Center の終了時。開いている接続を全部閉じる。 */
   closeAll(): void;
   /** 開いている数（試験と診断）。 */
@@ -133,6 +136,8 @@ interface AppSession {
   tools: Map<string, McpAppTool>;
   calls: Map<string, AbortController>;
   timer?: NodeJS.Timeout;
+  /** Web の利用者が開いた制限つきの session だけが持つ。screens = 紐付いた画面（query を除いた URI）。 */
+  web?: { owner: McpAppOwner; entry: string; screens: Set<string> };
 }
 
 /** UI resource の URI として開ける形か（`ui://` で始まる）。`mcpAppOpen` の INVALID_URI と直接起動の宣言で同じ検査を使う。 */
@@ -276,9 +281,15 @@ export function createMcpApps(deps: McpAppsDeps): McpApps {
     s.timer.unref();
   }
 
-  /** appSessionId から接続を引く。閉じた・知らない ID は CLOSED、設定が変わっていたら閉じて STALE。 */
-  function live(id: string): AppSession | "CLOSED" | "STALE" {
+  /** 呼び出し元が扱える session。持ち主が違う物は無い物と同じ（期限にも触れない）。 */
+  function owned(id: string, caller: McpAppCaller | undefined): AppSession | undefined {
     const s = sessions.get(id);
+    return s && ownedBy(s.web?.owner, caller) ? s : undefined;
+  }
+
+  /** appSessionId から接続を引く。閉じた・知らない・持ち主の違う ID は CLOSED、設定が変わっていたら閉じて STALE。 */
+  function live(id: string, caller: McpAppCaller | undefined): AppSession | "CLOSED" | "STALE" {
+    const s = owned(id, caller);
     if (!s) return "CLOSED";
     const r = resolve(s.target);
     if (r.status !== "OK" || r.hash !== s.hash) {
@@ -316,12 +327,15 @@ export function createMcpApps(deps: McpAppsDeps): McpApps {
       }
     },
 
-    async open(target, toolName) {
+    async open(target, toolName, settingsOnly, caller) {
       const r = resolve(target);
       const done = (status: McpAppStatus, tool: McpAppTool | null = null): McpAppOpenResult => {
         note("open", target, status, toolName);
         return { status, appSessionId: null, configHash: r.hash, tool, resource: null };
       };
+      const owner = caller && ownerOf(caller);
+      // Web の利用者と settingsOnly は必ず組。片方だけ・識別が不正な要求は、先へつながずに断る
+      if (caller ? !owner || settingsOnly !== true : settingsOnly === true) return done("FORBIDDEN");
       if (r.status !== "OK") return done(r.status);
       const { connect, fail } = await loadSdk();
       let client: AppClient | undefined;
@@ -329,7 +343,9 @@ export function createMcpApps(deps: McpAppsDeps): McpApps {
       try {
         client = await connect(r.conn);
         const tools = await listAll(client, r.conn);
-        const tool = tools.find((t) => t.name === toolName);
+        const entry = owner && directEntry(tools);
+        if (owner && entry?.name !== toolName) return done("FORBIDDEN");
+        const tool = entry ?? tools.find((t) => t.name === toolName);
         if (!tool) return done("NOT_FOUND");
         if (!tool.allowed) return done("FORBIDDEN", tool);
         if (tool.uiResourceUri === null) return done("NO_UI", tool);
@@ -351,6 +367,7 @@ export function createMcpApps(deps: McpAppsDeps): McpApps {
           note("evict", oldest.target, "CLOSED");
         }
         const s: AppSession = { id: randomUUID(), target: { ...target }, hash: r.hash, timeoutMs: r.conn.timeoutMs, client, tools: new Map(tools.map((t) => [t.name, t])), calls: new Map() };
+        if (owner) s.web = { owner, entry: tool.name, screens: new Set([uiBase(tool.uiResourceUri)].filter((u) => u !== null)) };
         sessions.set(s.id, s);
         touch(s);
         keep = true;
@@ -363,14 +380,15 @@ export function createMcpApps(deps: McpAppsDeps): McpApps {
       }
     },
 
-    async callTool({ appSessionId, callId, name, arguments: args, origin }) {
-      const s = live(appSessionId);
+    async callTool({ appSessionId, callId, name, arguments: args, origin }, caller) {
+      const s = live(appSessionId, caller);
       if (typeof s === "string") return { status: s, result: null };
       const done = (status: McpAppStatus, result: unknown = null): McpAppJsonResult => {
         note(`call(${origin})`, s.target, status, name);
         return { status, result };
       };
       const tool = s.tools.get(name);
+      if (s.web && (!tool || !settingsCallAllowed(s.web.entry, s.web.screens, tool, args, origin))) return done("FORBIDDEN");
       if (!tool) return done("NOT_FOUND");
       if (!tool.allowed) return done("FORBIDDEN");
       if (origin === "VIEW" && !tool.visibility.includes("app")) return done("FORBIDDEN");
@@ -383,6 +401,8 @@ export function createMcpApps(deps: McpAppsDeps): McpApps {
         const result = await s.client.callTool({ name, ...(isRec(args) ? { arguments: args } : {}) }, undefined, { timeout: s.timeoutMs, signal: ac.signal });
         if (ac.signal.aborted) return done("CANCELLED");
         if (tooLarge(result, maxResult)) return done("TOO_LARGE");
+        // 画面を紐付けるのは、利用者の起点で呼んだ直接起動の道具の結果だけ（docs/adr/0001）
+        if (s.web && origin === "USER" && name === s.web.entry) for (const u of linkedScreens(result)) s.web.screens.add(u);
         return done("OK", result);
       } catch (e) {
         if (ac.signal.aborted) return done(sessions.get(s.id) === s ? "CANCELLED" : "CLOSED");
@@ -392,9 +412,16 @@ export function createMcpApps(deps: McpAppsDeps): McpApps {
       }
     },
 
-    async readResource(appSessionId, uri) {
-      const s = live(appSessionId);
+    async readResource(appSessionId, uri, caller) {
+      const s = live(appSessionId, caller);
       if (typeof s === "string") return { status: s, result: null };
+      if (s.web) {
+        const screen = uiBase(uri);
+        if (screen === null || !s.web.screens.has(screen)) {
+          note("read", s.target, "FORBIDDEN");
+          return { status: "FORBIDDEN", result: null };
+        }
+      }
       const { fail } = await loadSdk();
       try {
         const result = await s.client.readResource({ uri }, { timeout: s.timeoutMs });
@@ -408,16 +435,16 @@ export function createMcpApps(deps: McpAppsDeps): McpApps {
       }
     },
 
-    cancel(appSessionId, callId) {
-      const ac = sessions.get(appSessionId)?.calls.get(callId);
+    cancel(appSessionId, callId, caller) {
+      const ac = owned(appSessionId, caller)?.calls.get(callId);
       if (!ac) return false;
       // SDK が中止の時に先へ notifications/cancelled を送る
       ac.abort();
       return true;
     },
 
-    close(appSessionId) {
-      const s = sessions.get(appSessionId);
+    close(appSessionId, caller) {
+      const s = owned(appSessionId, caller);
       if (!s) return false;
       drop(s);
       note("close", s.target, "CLOSED");

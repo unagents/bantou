@@ -249,3 +249,17 @@ test("the allow list has the plugin catalog mutations (and refuses a similar nam
   }
   assert.equal(graphqlRefusal(body(`mutation { addAgentPluginX(pluginId: "a") { revision } }`))?.status, 403);
 });
+
+test("refusal: the MCP Apps mutations need the web user, and an open needs the literal settingsOnly: true (#290)", () => {
+  const user = "a".repeat(64);
+  const open = (arg: string) => body(`mutation { mcpAppOpen(target: { name: "x" }, toolName: "t"${arg}) { status } }`);
+  assert.equal(graphqlRefusal(open(", settingsOnly: true"), user), undefined);
+  for (const arg of ["", ", settingsOnly: false", ", settingsOnly: null", ', settingsOnly: "true"']) assert.equal(graphqlRefusal(open(arg), user)?.status, 403, arg);
+  assert.equal(graphqlRefusal(body('mutation M($s: Boolean) { mcpAppOpen(target: { name: "x" }, toolName: "t", settingsOnly: $s) { status } }', { s: true }), user)?.status, 403);
+  // every open in the document is checked, whatever its alias
+  assert.equal(graphqlRefusal(body('mutation { a: mcpAppOpen(target: { name: "x" }, toolName: "t", settingsOnly: true) { status } b: mcpAppOpen(target: { name: "x" }, toolName: "t") { status } }'), user)?.status, 403);
+  for (const f of ['mcpAppCallTool(appSessionId: "a", callId: "c", name: "n", origin: VIEW) { status }', 'mcpAppReadResource(appSessionId: "a", uri: "ui://a/b") { status }', 'mcpAppCancel(appSessionId: "a", callId: "c")', 'mcpAppClose(appSessionId: "a")']) {
+    assert.equal(graphqlRefusal(body(`mutation { ${f} }`), user), undefined, f);
+    for (const bad of [undefined, "", "alice@example.test", user.toUpperCase()]) assert.equal(graphqlRefusal(body(`mutation { ${f} }`), bad)?.status, 403, f);
+  }
+});

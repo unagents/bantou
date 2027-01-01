@@ -44,6 +44,8 @@ export interface Platform {
   };
   /** The URL of the MCP Apps sandbox proxy: an origin of its own (the `mcpappsandbox` scheme, src-tauri/src/mcp_app_sandbox.rs). */
   mcpAppSandboxUrl?(): string | null;
+  /** Whether that page runs in an opaque origin (the web only, #290). */
+  readonly mcpAppSandboxOpaque?: boolean;
 }
 
 const logWrite = { info, warn, error } as const;

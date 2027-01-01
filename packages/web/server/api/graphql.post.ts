@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { defineEventHandler, getRequestHeader, sendStream, setResponseHeaders, setResponseStatus } from "h3";
 import { MAX_GRAPHQL_BYTES, readBodyLimited } from "bantou-center-client";
 import { getCenterClient } from "../utils/center/client";
@@ -18,7 +19,10 @@ export default defineEventHandler(async (event) => {
   const gone = () => ac.abort();
   event.node.req.on("close", gone);
   event.node.res.on("close", gone);
-  const reply = await getCenterClient().graphql.forward(body.text, getRequestHeader(event, "accept"), ac.signal);
+  // 守りが確かめた利用者。center は設定用の App をこの利用者に固定する（#290）。browser の header は使わない
+  const email = event.context.access?.email;
+  const subject = email ? createHash("sha256").update(email).digest("hex") : undefined;
+  const reply = await getCenterClient().graphql.forward(body.text, getRequestHeader(event, "accept"), ac.signal, subject);
   const isSse = (reply.headers["content-type"] ?? "").toLowerCase().startsWith("text/event-stream");
   setResponseStatus(event, reply.status);
   setResponseHeaders(event, { ...reply.headers, "x-accel-buffering": "no" });

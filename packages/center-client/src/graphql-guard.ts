@@ -66,8 +66,20 @@ export const WEB_ALLOWED_MUTATIONS: readonly string[] = [
   "setAgentPluginEnabled",
   "removeAgentPlugin",
   "setAgentPluginExecution",
+  // the settings App of a connection (#290, docs/design/mcp-apps-web-settings.md): only with the user's subject, and an open only with `settingsOnly: true` (see below). The center limits what the App may do
+  "mcpAppOpen",
+  "mcpAppCallTool",
+  "mcpAppReadResource",
+  "mcpAppCancel",
+  "mcpAppClose",
 ];
 const allowed = new Set(WEB_ALLOWED_MUTATIONS);
+const MCP_APP_MUTATIONS: ReadonlySet<string> = new Set(["mcpAppOpen", "mcpAppCallTool", "mcpAppReadResource", "mcpAppCancel", "mcpAppClose"]);
+
+/** The header that tells the center which web user a request is for (packages/center/src/graphql/context.ts). Set by the backend only. */
+export const WEB_SUBJECT_HEADER = "x-bantou-web-subject";
+/** A subject: the SHA-256 (hex) of the verified email. */
+export const isWebSubject = (v: unknown): v is string => typeof v === "string" && /^[0-9a-f]{64}$/.test(v);
 
 /** Mutations whose `settings` argument can carry a center-only key. */
 const SETTINGS_MUTATIONS: ReadonlySet<string> = new Set(["createSession", "updateSessionSettings", "updateCenterSettings"]);
@@ -79,8 +91,8 @@ export interface GuardRefusal {
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** The reason a POST body is refused, or undefined to forward it. Holds no value of the request. */
-export function graphqlRefusal(bodyText: string): GuardRefusal | undefined {
+/** The reason a POST body is refused, or undefined to forward it. Holds no value of the request. `subject`: the verified web user (needed by the MCP Apps mutations only). */
+export function graphqlRefusal(bodyText: string, subject?: string): GuardRefusal | undefined {
   let json: unknown;
   try {
     json = JSON.parse(bodyText);
@@ -98,13 +110,13 @@ export function graphqlRefusal(bodyText: string): GuardRefusal | undefined {
   // every mutation in the document is checked, whichever `operationName` selects
   for (const def of doc.definitions) {
     if (def.kind !== Kind.OPERATION_DEFINITION || def.operation !== "mutation") continue;
-    const r = mutationRefusal(def, variables);
+    const r = mutationRefusal(def, variables, subject);
     if (r) return r;
   }
   return undefined;
 }
 
-function mutationRefusal(op: OperationDefinitionNode, variables: Record<string, unknown>): GuardRefusal | undefined {
+function mutationRefusal(op: OperationDefinitionNode, variables: Record<string, unknown>, subject: string | undefined): GuardRefusal | undefined {
   for (const sel of op.selectionSet.selections) {
     // a fragment at the root could bring in a field not checked here
     if (sel.kind !== Kind.FIELD) return { status: 403, message: "mutation の直下に fragment は使えない" };
@@ -112,6 +124,13 @@ function mutationRefusal(op: OperationDefinitionNode, variables: Record<string, 
     const name = field.name.value;
     if (name === "__typename") continue;
     if (!allowed.has(name)) return { status: 403, message: `web からは呼べない mutation: ${name}` };
+    if (MCP_APP_MUTATIONS.has(name)) {
+      if (!isWebSubject(subject)) return { status: 403, message: "利用者を確かめられない要求では App を使えない" };
+      // a literal, not a variable: a center that does not know the argument (an older one, which would open without limits) refuses the document
+      const only = field.arguments?.find((a) => a.name.value === "settingsOnly")?.value;
+      if (name === "mcpAppOpen" && !(only?.kind === Kind.BOOLEAN && only.value)) return { status: 403, message: "web から開けるのは設定用の App だけ（settingsOnly: true が要る）" };
+      continue;
+    }
     if (!SETTINGS_MUTATIONS.has(name)) continue;
     const arg = field.arguments?.find((a) => a.name.value === "settings");
     if (!arg) continue;

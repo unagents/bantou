@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 
-import { buildMcpAppCsp, mcpAppCspSources, mcpAppHtmlWithCsp, mcpAppSandboxSrc } from "../api/mcp-app-sandbox-util";
+import { buildMcpAppCsp, mcpAppCspSources, mcpAppHtmlWithCsp, mcpAppSandboxSrc, MCP_APP_SANDBOX_OPAQUE } from "../api/mcp-app-sandbox-util";
 
 const DEFAULT =
   "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' data:; " +
@@ -75,6 +75,13 @@ describe("MCP Apps host: the proxy's URL", () => {
     assert.ok(mcpAppSandboxSrc("https://bantou.example:8443/", "https://bantou.example/", policy), "another port is another origin");
   });
 
+  test("#290: the Host's own address only for a page that runs in an opaque origin", () => {
+    const own = "https://bantou.example/api/mcp-app-sandbox";
+    assert.ok(mcpAppSandboxSrc(own, "https://bantou.example/", policy, true)?.startsWith(`${own}?csp=`));
+    assert.equal(mcpAppSandboxSrc(own, "https://bantou.example/", policy), null);
+    for (const u of ["about:blank", "data:text/html,x", "blob:https://bantou.example/1", "javascript:alert(1)"]) assert.equal(mcpAppSandboxSrc(u, "https://bantou.example/", policy, true), null, u);
+    assert.ok(!MCP_APP_SANDBOX_OPAQUE.includes("allow-same-origin"));
+  });
   test("no sandbox, the Host's own origin, or not a place to load: null", () => {
     for (const s of [undefined, null, "", "not a url", "https://bantou.example/sandbox.html", "HTTPS://BANTOU.example/x", "javascript:alert(1)", "data:text/html,x", "about:blank", "blob:https://x.example/1", "file:///tmp/x.html"])
       assert.equal(mcpAppSandboxSrc(s, "https://bantou.example/app", policy), null, String(s));

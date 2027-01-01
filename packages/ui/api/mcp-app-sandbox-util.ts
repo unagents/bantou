@@ -65,17 +65,23 @@ const NOT_A_SANDBOX = ["javascript:", "data:", "blob:", "about:", "file:"];
 /**
  * The URL of the outer iframe: the sandbox proxy with the policy in its `csp` query. null = no View can be shown here: no sandbox
  * URL is provided, it is not a URL, or it is the Host's own origin (the specification requires a different origin).
+ * `opaque` (the web, #290): the page is served under the Host's address but runs in an opaque origin (the answer's CSP `sandbox` and
+ * `MCP_APP_SANDBOX_OPAQUE` on the iframe), so the Host's own address is accepted.
  */
-export function mcpAppSandboxSrc(sandboxUrl: string | null | undefined, hostUrl: string, policy: string): string | null {
+export function mcpAppSandboxSrc(sandboxUrl: string | null | undefined, hostUrl: string, policy: string, opaque = false): string | null {
   if (!sandboxUrl) return null;
   const s = site(sandboxUrl);
   const h = site(hostUrl);
-  if (!s || !h || s.site === h.site || NOT_A_SANDBOX.includes(s.scheme)) return null;
+  if (!s || !h || (s.site === h.site && !opaque) || NOT_A_SANDBOX.includes(s.scheme)) return null;
   const u = new URL(sandboxUrl);
   u.hash = "";
   u.search = `${u.search ? `${u.search}&` : "?"}csp=${encodeURIComponent(policy)}`;
   return u.href;
 }
+
+/** The `sandbox` attribute of the outer iframe: of a sandbox with an origin of its own, and of one in an opaque origin (never `allow-same-origin`). */
+export const MCP_APP_SANDBOX = "allow-scripts allow-same-origin";
+export const MCP_APP_SANDBOX_OPAQUE = "allow-scripts";
 
 /** Shown where a View would be, when `mcpAppSandboxSrc` answers null. */
 export const MCP_APP_NO_SANDBOX_TEXT = "この環境では UI を表示できない（UI を隔離する別 origin が用意されていない）";

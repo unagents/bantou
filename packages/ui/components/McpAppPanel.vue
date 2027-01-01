@@ -12,7 +12,7 @@ import { createMcpAppAuthView } from "../api/mcp-app-auth-view";
 import { createMcpAppLists, mcpAppDirectStillDeclared, mcpAppOnce } from "../api/mcp-app-direct";
 import { createMcpAppHost, MCP_APP_MIN_HEIGHT, type McpAppHost } from "../api/mcp-app-host";
 import { readMcpAppTheme } from "../api/mcp-app-theme";
-import { MCP_APP_NO_SANDBOX_TEXT, mcpAppSandboxSrc } from "../api/mcp-app-sandbox-util";
+import { MCP_APP_NO_SANDBOX_TEXT, MCP_APP_SANDBOX, MCP_APP_SANDBOX_OPAQUE, mcpAppSandboxSrc } from "../api/mcp-app-sandbox-util";
 import type { McpAppSettled } from "../api/mcp-app-settled";
 import { withMcpAppSettled, createMcpAppAuthOnce } from "../api/mcp-app-settled-deps";
 import { mcpAppArgsForConfirm, mcpAppDirectEntry } from "../api/mcp-app-util";
@@ -106,6 +106,8 @@ const placement = (): Element | null => {
   const el = instance?.proxy?.$el as Node | null | undefined;
   return el instanceof Element ? el : (el?.parentElement ?? null);
 };
+// #290: on the web the sandbox page has the Web's own address and runs in an opaque origin.
+const opaqueSandbox = getPlatform().mcpAppSandboxOpaque === true;
 const opening = ref<string | null>(null);
 const openError = ref("");
 const noSandbox = ref(false);
@@ -184,7 +186,7 @@ async function openApp(server: string, tool: McpAppTool, directList?: NonNullabl
   let sessionId: string | undefined;
   let registered = false;
   try {
-    const r = await openMcpApp(target(server), tool.name);
+    const r = await openMcpApp(target(server), tool.name, getPlatform().centerSidecar === false);
     if (mine !== generation) {
       if (r.appSessionId) void closeMcpApp(r.appSessionId).catch(() => {});
       endEarly("closed");
@@ -262,7 +264,7 @@ async function openApp(server: string, tool: McpAppTool, directList?: NonNullabl
       },
     );
     made = h;
-    const src = mcpAppSandboxSrc(platform.mcpAppSandboxUrl?.(), window.location.href, h.policy);
+    const src = mcpAppSandboxSrc(platform.mcpAppSandboxUrl?.(), window.location.href, h.policy, opaqueSandbox);
     if (!src) {
       noSandbox.value = true;
       void h.close().catch(() => {});
@@ -459,7 +461,7 @@ onBeforeUnmount(() => {
         ref="frame"
         class="w-full rounded border-0 bg-white"
         :style="{ height: `${opened.height}px` }"
-        sandbox="allow-scripts allow-same-origin"
+        :sandbox="opaqueSandbox ? MCP_APP_SANDBOX_OPAQUE : MCP_APP_SANDBOX"
         referrerpolicy="no-referrer"
         :title="`MCP App: ${opened.tool.name}`"
         :data-testid="`${idPrefix}-mcp-app-frame`"
