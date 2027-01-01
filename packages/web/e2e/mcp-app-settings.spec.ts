@@ -77,6 +77,8 @@ const test = base.extend<{ baseURL: string; extraHTTPHeaders: Record<string, str
       world.current = world.real;
       await use();
       delete world.edge;
+      // 閉じずに終わった試験の App を、次の試験の数え方に残さない
+      world.real.mcpApps.closeAll();
     },
     { auto: true },
   ],
