@@ -1,8 +1,9 @@
 // 認証用の form の自動の送信（#286、docs/adr/0002）。本物の http.ts と中継を、独立の合成 server で確かめる。値は全て合成。
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createServer, request, type IncomingMessage, type OutgoingHttpHeaders } from "node:http";
-import type { AddressInfo } from "node:net";
+import { createServer as createRawServer, type AddressInfo, type Socket } from "node:net";
 import { after, before, beforeEach, test } from "node:test";
 import { startHttpServer, type HttpHandle } from "../src/http.js";
 import { autoSubmitCsp, createMcpAuthGrants, MCP_AUTH_GRANT_MS, MCP_AUTH_MAX_GRANTS, MCP_AUTH_SUBMIT_HASH as HASH, type McpAuthGrants } from "../src/mcp-auth-grant.js";
@@ -98,8 +99,8 @@ test("許可と移動の両方が揃う 1 回だけ自動になる。上流へ�
   assert.deepEqual([r.status, r.csp, r.body], [200, `${AUTO_PAGE}, ${AUTO_CSP}`, "<form>page</form>"]);
   assert.ok(!AUTO_CSP.includes("allow-same-origin") && !AUTO_CSP.includes("unsafe"));
   assert.deepEqual([r.headers["cache-control"], r.headers["referrer-policy"], r.headers["x-content-type-options"], r.headers["set-cookie"]], ["no-store", "no-referrer", "nosniff", undefined]);
-  // user-agent は bun が自分の名を足す（browser の物ではない）
-  const { host: _h, connection: _c, "user-agent": agent, ...sent } = seen[0]!;
+  // user-agent と accept-encoding は bun が自分の値を足す（browser の物ではない）
+  const { host: _h, connection: _c, "user-agent": agent, "accept-encoding": _e, ...sent } = seen[0]!;
   assert.ok(agent === undefined || agent.startsWith("Bun/"));
   assert.deepEqual(sent, { accept: "text/html", "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" });
   seen.length = 0;
@@ -120,13 +121,18 @@ test("登録済みの接続でも、渡していない form・設定の無い接
   await manual("共通に渡した物を session で読む", get(form("on", "session/p1")));
 });
 
-test("移動の印が無い・違う、利用者が違う・無い・不正、期限切れ、設定の変更では手動。許可は残らない", async () => {
+test("移動の印が無い、利用者が違う、期限切れ、設定の変更では手動で、許可は残らない。印か利用者の形が違えば断り、許可も form も残る", async () => {
   const { "x-bantou-web-navigation": _n, ...noNav } = nav();
   const { "x-bantou-web-subject": _s, ...noSubject } = nav();
+  give();
+  for (const h of [{ ...nav(), "x-bantou-web-navigation": "iframe" }, { ...nav(), "x-bantou-web-navigation": "" }, { ...nav(), "x-bantou-web-navigation": ["document", "document"] }, noSubject, nav("x"), { ...nav(), "x-bantou-web-subject": [ALICE, BOB] }] as OutgoingHttpHeaders[]) assert.equal((await get(form(), h)).status, 403, JSON.stringify(h));
+  assert.equal(seen.length, 0);
+  assert.equal((await get(form())).csp, `${AUTO_PAGE}, ${AUTO_CSP}`);
+  seen.length = 0;
   const bad: [string, OutgoingHttpHeaders][] = [
-    ["印が無い", noNav], ["印の値が違う", { ...nav(), "x-bantou-web-navigation": "iframe" }], ["印が重なる", { ...nav(), "x-bantou-web-navigation": ["document", "document"] }],
+    ["印が無い", noNav],
     ["browser の印だけ", { ...noNav, "sec-fetch-mode": "navigate", "sec-fetch-dest": "document", "sec-fetch-site": "same-origin" }],
-    ["利用者が無い", noSubject], ["利用者が不正", nav("x")], ["他の利用者", nav(BOB)],
+    ["他の利用者", nav(BOB)],
   ];
   for (const [why, h] of bad) {
     give();
@@ -186,6 +192,106 @@ test("上流の答えが契約と違えば、script を動かさない", async (
   assert.ok(metadata().every((m) => m[0] === "navigate" && m[1] === "document"));
 });
 
+/** 終わらない本文を、読まれる限り送る相手。bun の中の server は切断が分からないので、別の node で動かす。 */
+const ENDLESS = `
+  const s = require("node:net").createServer((c) => {
+    let n = 0;
+    c.on("error", () => {}).on("close", () => console.log("closed " + n));
+    c.once("data", () => {
+      c.write("HTTP/1.1 200 OK\\r\\ncontent-type: text/html\\r\\ntransfer-encoding: chunked\\r\\n\\r\\n");
+      const part = "10000\\r\\n" + "x".repeat(65536) + "\\r\\n";
+      const pump = () => { while (!c.destroyed && n < 2 ** 30) { n += 65536; if (!c.write(part)) return void c.once("drain", pump); } };
+      pump();
+    });
+  }).listen(0, "127.0.0.1", () => console.log("port " + s.address().port));
+`;
+
+test("終わらない大きな本文: 上限を超えた所で 502 にし、接続も切る。残りを読み続けない", async () => {
+  const sender = spawn("node", ["-e", ENDLESS], { stdio: ["ignore", "pipe", "inherit"] });
+  let out = "";
+  sender.stdout.setEncoding("utf8").on("data", (d) => (out += d));
+  const line = async (re: RegExp) => {
+    for (let i = 0; i < 200; i++) {
+      const m = re.exec(out);
+      if (m) return Number(m[1]);
+      await new Promise((f) => setTimeout(f, 25));
+    }
+    throw new Error(`出ない: ${re} ${out}`);
+  };
+  try {
+    const url = `http://127.0.0.1:${await line(/port (\d+)/)}/mcp`;
+    for (const name of ["on", "off"]) {
+      (data.common[name] as Record<string, unknown>).url = url;
+      give(name);
+      out = "";
+      assert.equal((await get(form(name))).status, 502);
+      const sent = await line(/closed (\d+)/);
+      assert.ok(sent < 128 * 1024 * 1024, `${name}: 切れるまでに ${sent} byte`);
+    }
+  } finally {
+    sender.kill();
+  }
+});
+
+test("途中の切断・時間切れ・不正な status は 502。手動でも自動でも同じで、その後も動く", async () => {
+  let answerRaw: (s: Socket) => void = () => {};
+  const open = new Set<Socket>();
+  const server = createRawServer((s) => {
+    open.add(s);
+    s.on("error", () => {}).once("data", () => answerRaw(s));
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`;
+  const head = (more = "", status = "200 OK") => `HTTP/1.1 ${status}\r\ncontent-type: text/html\r\n${more}\r\n`;
+  const cases: [string, (s: Socket) => void, slow?: boolean][] = [
+    ["長さだけ大きい", (s) => void s.write(head(`content-length: ${2 ** 30}\r\n`) + "x".repeat(300 * 1024))],
+    ["途中で切れる", (s) => void s.write(head("content-length: 100\r\n") + "abc", () => s.destroy())],
+    ["chunked の途中で切れる", (s) => void s.write(head("transfer-encoding: chunked\r\n") + "3\r\nabc\r\n", () => s.destroy())],
+    ["header の前に切れる", (s) => void s.destroy()],
+    ["本文が止まる", (s) => void s.write(head("content-length: 100\r\n") + "abc"), true],
+    ["答えない", () => {}, true],
+    ["101", (s) => void s.write("HTTP/1.1 101 Switching Protocols\r\nupgrade: x\r\nconnection: upgrade\r\n\r\n")],
+    ["HTTP でない", (s) => void s.end("garbage\r\n\r\n")],
+    ...["600 X", "999 X", "304 Not Modified"].map((st): [string, (s: Socket) => void] => [st, (s) => void s.end(head("content-length: 0\r\nconnection: close\r\n", st))]),
+  ];
+  try {
+    for (const name of ["on", "off"]) {
+      const c = data.common[name] as Record<string, unknown>;
+      const good = c.url;
+      c.url = url;
+      for (const [why, f, slow] of cases) {
+        answerRaw = f;
+        give(name);
+        const t = performance.now();
+        const r = await get(form(name));
+        const ms = performance.now() - t;
+        assert.deepEqual([r.status, r.csp.includes("allow-scripts")], [502, false], `${name}: ${why}`);
+        // 中継の時間の上限は、この試験では 1 秒
+        assert.ok(slow ? ms > 900 && ms < 2500 : ms < 900, `${name}: ${why} ${ms} ms`);
+      }
+      c.url = good;
+    }
+    give();
+    assert.equal((await get(form())).csp, `${AUTO_PAGE}, ${AUTO_CSP}`);
+  } finally {
+    for (const s of open) s.destroy();
+    server.close();
+  }
+});
+
+test("許可の取り消しは、その許可だけに効く", async () => {
+  const ref = { name: "on", page: `credential/form/${id}` };
+  const who = { key: keyId, subject: ALICE };
+  const old = grants.give(ref, who);
+  const now = grants.give(ref, who);
+  old();
+  assert.equal((await get(form())).csp, `${AUTO_PAGE}, ${AUTO_CSP}`, "置き換わった後の古い取り消しは効かない");
+  now();
+  grants.give(ref, who)();
+  seen.length = 0;
+  await manual("取り消した後", get(form()));
+});
+
 test("callback では許可を使わず、移動の印も送らない", async () => {
   give();
   const r = await get("/mcp-auth/common/on/credential/callback?code=1&state=2");
@@ -217,8 +323,11 @@ test("設定: https の origin の配列だけを受ける。無い物・旧形�
     assert.ok(!issues[0]!.includes("a.example"));
     assert.deepEqual(autoSubmitOriginsOf(def(v)), []);
   }
-  assert.equal(serverDefIssues(def([TO], "sse")).length, 1);
-  assert.equal(serverDefIssues({ command: "x", authAutoSubmitOrigins: [TO] }).length, 1);
+  // 設定の画面は見えない項目を残して保存するので、接続方式を変えても保存でき、効かない
+  for (const other of [def([TO], "sse"), { command: "x", authAutoSubmitOrigins: [TO] }]) {
+    assert.deepEqual(serverDefIssues(other), []);
+    assert.deepEqual(autoSubmitOriginsOf(other), []);
+  }
   assert.deepEqual(autoSubmitOriginsOf({ ...def([TO]), transport: "http" }), []);
   const mcp = buildSessionMcp(data, { get: () => undefined } as never, "p2");
   assert.deepEqual(Object.keys(mcp.servers).sort(), ["empty", "off", "on"]);

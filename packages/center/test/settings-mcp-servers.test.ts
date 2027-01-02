@@ -163,6 +163,28 @@ test("mcpServers: stdio と Bearer 付き http を共通と session ごとに保
   await b.sup.shutdown();
 });
 
+test("mcpServers: authAutoSubmitOrigins は、他の項目の編集・読み直しの後も残り、起動の --mcp-config には載らない（docs/adr/0002）", async () => {
+  const AUTO = { ...HTTP, authAutoSubmitOrigins: ["https://provider.example"] };
+  const { sup, mgr } = boot();
+  await mgr.restore();
+  await mgr.updateCenterSettings({ mcpServers: { auto: AUTO, tools: STDIO } } as never);
+  // 画面と同じ: 読んだ一覧の 1 件の url だけを変えて、全体を書き戻す
+  const read = mgr.getCenterSettings().settings as { mcpServers: Record<string, Record<string, unknown>> };
+  await mgr.updateCenterSettings({ mcpServers: { ...read.mcpServers, auto: { ...read.mcpServers.auto, url: "https://moved.example/mcp" } } } as never);
+  await mgr.create({ name: "pm1", start: false });
+  const want = { ...AUTO, url: "https://moved.example/mcp" };
+  assert.deepEqual((await readJson("center-settings.json")).mcpServers.auto, want);
+  await go(sup, "pm1");
+  assert.deepEqual(expand(mcpOf(launches[0]!.args).auto, launches[0]!.env), { ...HTTP, url: "https://moved.example/mcp" });
+  assert.ok(!JSON.stringify(launches).includes("authAutoSubmit"));
+  await sup.shutdown();
+  const b = boot();
+  await b.mgr.restore();
+  assert.deepEqual((b.mgr.getCenterSettings().settings as typeof read).mcpServers.auto, want);
+  await assert.rejects(b.mgr.updateCenterSettings({ mcpServers: { auto: { ...AUTO, authAutoSubmitOrigins: ["https://provider.example/x"] } } } as never), /authAutoSubmitOrigins/);
+  await b.sup.shutdown();
+});
+
 test("mcpServers: session の同じ名前は共通を丸ごと置き換える（stdio と http を混ぜない）。null で共通の server をその session では外す。統括の MCP の server の 1 項目も同じ欄で書ける", async () => {
   const { sup, mgr } = boot();
   await mgr.restore();

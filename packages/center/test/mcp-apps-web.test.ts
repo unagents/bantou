@@ -459,20 +459,20 @@ test("上限: GraphQL では容量の error の文を返し、利用者の識別
 // #286 T5: 設定用の App が受け取った form の URL だけを、その接続の中継の path にする
 const FORM_ID = "MARKFORM0286";
 const WEB = "https://web.example.test";
-async function authEnv() {
+async function authEnv(deps: Partial<McpAppsDeps> = {}) {
   let url = "";
   const waiting = (u: unknown, more: Record<string, unknown> = {}) => ({ content: [{ type: "text", text: "waiting" }], structuredContent: { status: "waiting", action: { type: "open", url: u } }, ...more });
   const box = { answer: () => waiting(url) as unknown };
-  const env = await setup({ results: { settings: () => link(`${SETUP}?from=list`), setup_step: () => box.answer() } as never });
+  const env = await setup({ results: { settings: () => link(`${SETUP}?from=list`), setup_step: () => box.answer() } as never }, deps);
   const origin = new URL(env.fx.url).origin;
   url = `${origin}/credential/form/${FORM_ID}`;
   const id = await openWeb(env);
   await call(env, id, "settings", "USER");
-  const give = async (u: unknown, more?: Record<string, unknown>) => {
+  const give = async (u: unknown, more?: Record<string, unknown>, session = id) => {
     box.answer = () => waiting(u, more);
-    assert.equal(await call(env, id, "setup_step", "VIEW"), "OK");
+    assert.equal(await call(env, session, "setup_step", "VIEW"), "OK");
   };
-  return { env, id, url, origin, give, page: (u: string, caller: McpAppCaller | undefined = A, session = id, web: string | undefined = WEB) => env.apps.authPage(session, u, caller, web) };
+  return { env, id, url, origin, give, waiting, answer: (f: () => unknown) => void (box.answer = f), page: (u: string, caller: McpAppCaller | undefined = A, session = id, web: string | undefined = WEB) => env.apps.authPage(session, u, caller, web) };
 }
 const RELAY = `/api/mcp-auth/common/web/credential/form/${FORM_ID}`;
 
@@ -564,6 +564,75 @@ test("authPage: 渡した URL は session が終わるまで戻らない。数�
     await t.give(at(n));
     assert.equal(t.page(at(n)), null, String(n));
   }
+});
+
+test("authPage: 自動の許可は、今の操作の form にだけ出し、次の操作・中止・終了で取り消す。状態の保持だけでは消えない", async () => {
+  const live = new Set<string>();
+  const grants = { give: (f: { page: string }) => (live.add(f.page), () => void live.delete(f.page)), take: () => [] };
+  const t = await authEnv({ authGrants: grants, maxSessions: 2 });
+  const P = (n: string) => `credential/form/${n}`;
+  let n = 0;
+  /** 登録を始めて form を受け取るまで。 */
+  const begin = async (id = t.id) => {
+    const f = `AUTO${++n}`;
+    await t.give(`${t.origin}/credential/form/${f}`, {}, id);
+    return { f, page: () => t.page(`${t.origin}/credential/form/${f}`, A, id) };
+  };
+  const given = async (id = t.id) => {
+    const b = await begin(id);
+    assert.ok(b.page());
+    assert.deepEqual([...live], [P(b.f)]);
+  };
+  await given();
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(live.size, 1, "何もしなければ残る");
+  for (const [who, caller] of INTRUDERS) {
+    t.env.apps.cancel(t.id, "none", caller);
+    t.env.apps.close(t.id, caller);
+    t.env.apps.authPage(t.id, t.url, caller);
+    await t.env.apps.callTool({ appSessionId: t.id, callId: `x${who}`, name: "setup_step", origin: "VIEW" }, caller);
+    assert.equal(live.size, 1, `${who} には取り消せない`);
+  }
+  await call(t.env, t.id, "setup_step", "VIEW");
+  assert.equal(live.size, 0, "次の道具の呼び出し");
+  await given();
+  await call(t.env, t.id, "model_only", "VIEW");
+  assert.equal(live.size, 0, "断られる呼び出しでも");
+  await given();
+  t.env.apps.cancel(t.id, "none", A);
+  assert.equal(live.size, 0, "中止");
+  await given();
+  await given();
+  const before = await begin();
+  await call(t.env, t.id, "list_step", "VIEW");
+  assert.ok(before.page(), "path は今までどおり渡す");
+  assert.equal(live.size, 0, "前の操作の form は手動");
+  const stopped = await begin();
+  t.env.apps.cancel(t.id, "none", A);
+  assert.ok(stopped.page());
+  assert.equal(live.size, 0, "中止の後に渡した form も手動");
+
+  // 遅れて届く前の操作の結果
+  let release = () => {};
+  const late = `${t.origin}/credential/form/LATE`;
+  t.answer(async () => (await new Promise<void>((r) => (release = r)), t.waiting(late)));
+  const pending = call(t.env, t.id, "setup_step", "VIEW");
+  await new Promise((r) => setTimeout(r, 30));
+  await call(t.env, t.id, "list_step", "VIEW");
+  release();
+  assert.equal(await pending, "OK");
+  assert.ok(t.page(late));
+  assert.equal(live.size, 0, "遅れて届いた form は手動");
+
+  await given();
+  t.env.apps.close(t.id, A);
+  assert.equal(live.size, 0, "終了");
+  const second = await openWeb(t.env);
+  await call(t.env, second, "settings", "USER");
+  await given(second);
+  await openWeb(t.env);
+  await openWeb(t.env);
+  assert.equal(live.size, 0, "上限で閉じられた");
 });
 
 test("Web の origin の header: origin そのものの形だけを読み、/graphql の mutation まで届く。GET では呼べない", async () => {

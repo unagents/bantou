@@ -70,7 +70,7 @@ export function serverDefIssues(v: unknown): string[] {
   if (v.args !== undefined && !(Array.isArray(v.args) && v.args.every((a) => typeof a === "string"))) out.push("args は文字列の配列");
   if (v.env !== undefined && !isStrRecord(v.env)) out.push("env は文字列の値の object");
   if (v.headers !== undefined && !isStrRecord(v.headers)) out.push("headers は文字列の値の object");
-  if (v[AUTH_AUTO_SUBMIT_KEY] !== undefined && !(v.type === "http" && isAutoSubmitList(v[AUTH_AUTO_SUBMIT_KEY]))) out.push(`${AUTH_AUTO_SUBMIT_KEY} は http の server にだけ書ける、https の origin（path なし）の配列（${AUTO_SUBMIT_MAX} 個以内）`);
+  if (v[AUTH_AUTO_SUBMIT_KEY] !== undefined && !isAutoSubmitList(v[AUTH_AUTO_SUBMIT_KEY])) out.push(`${AUTH_AUTO_SUBMIT_KEY} は https の origin（path なし）の配列（${AUTO_SUBMIT_MAX} 個以内。効くのは http の server だけ）`);
   return out;
 }
 

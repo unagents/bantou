@@ -61,10 +61,20 @@ mcpAppAuthPage が path を返す → Center が許可を 1 件残す（利用�
 ```
 
 - Web は browser の header をそのまま渡さない。確かめた結果の固定の値だけを付け、条件を欠けば何も付けない。その時は MCP server へも `Sec-Fetch-` の header を 1 つも送らない。browser が `X-Bantou-` の header を送っても使わない。`Sec-Fetch-User` は送らない browser が在るので見ない。
-- 許可は、条件を満たさない GET でも最初の 1 回で消える。callback には効かない。
+- Web は `Sec-Fetch-` と先読みの印を見て、form への要求を 3 つに分ける。callback は分けず、今までどおり通す。
+
+  | 要求 | 扱い |
+  |---|---|
+  | `navigate`・`document`・`same-origin` が揃う | 画面からの移動。許可が在れば自動 |
+  | 住所の直接の入力、別の site からの link、`Sec-Fetch-` が無いか一部だけ | 手動の page |
+  | `navigate` でない `Mode`、`document` でない `Dest`、`Sec-Purpose`・`Purpose` などの先読みの印 | 403。Center にも MCP server にも送らないので、form も許可も残る |
+- Center は、`X-Bantou-Web-Navigation` か利用者の識別の形が違う要求を 403 で断る。この時も form と許可は残る。
+- MCP server へ届く GET では、自動にならない時も許可は消える。callback には効かない。
+- 許可は App の操作に結ぶ。`mcpAppAuthPage` へ渡した URL が、その App session の一番新しい操作の結果に在った時だけ残す。次の道具の呼び出し（断る物も含む）・中止・form の受け渡し・session の終了（閉じる、無操作、上限、設定の変更）で取り消す。path を渡す条件（6 章）は変わらない。
 - MCP server の答えが 200 の html で、CSP が 1 つだけで、`script-src` が固定の hash だけ、`form-action` が設定に書いた origin の 1 つだけの時に、重ねる CSP を次に替える。違えば今までの CSP のままなので、script は動かず、button を押す page になる。
 
   `sandbox allow-forms allow-scripts; default-src 'none'; script-src <固定の hash>; form-action <その origin>; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`
+- form の本文は 256 KiB を超えた所で読むのをやめ、接続を切る。読み方は node と bun で違う（`mcp-auth-grant.ts` の `getForm`）。node の `fetch` は `Sec-Fetch-Mode: cors` を必ず付け、bun の `node:http` は時間切れが効かない。
 - `allow-same-origin` は付けない。script が動いても opaque origin のままで、Web の cookie・保存領域・API は読めない。
 - 固定の script は次の 1 つで、前後に空白も改行も無い。Center は hash だけを持ち（`MCP_AUTH_SUBMIT_HASH`）、page の本文は見ない。
 

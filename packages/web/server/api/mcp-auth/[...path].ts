@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { isPlainNavigation } from "bantou-center-client";
 import { defineEventHandler, setResponseHeaders, setResponseStatus } from "h3";
 import { getCenterClient } from "../../utils/center/client";
 
@@ -7,9 +6,9 @@ import { getCenterClient } from "../../utils/center/client";
 // method・path・query の検査は center-client の mcp-auth が行う。全 method をここで受けて、GET 以外は 405 にする。
 // 投げない（Nitro の error の log に、code・state の付いた URL を残さない）。
 export default defineEventHandler(async (event) => {
-  // 守りが確かめた利用者を、画面からの通常の移動の時だけ伝える（docs/adr/0002）。browser の header はそのまま渡さない
-  const email = isPlainNavigation(event.node.req.headers) ? event.context.access?.email : undefined;
-  const r = await getCenterClient().mcpAuth.get(event.method, event.node.req.url ?? "", email && createHash("sha256").update(email).digest("hex"));
+  // browser の header は、先読みや枠の中の要求を断り、画面からの移動かを見分けるためだけに使う（docs/adr/0002）。先へは渡さない
+  const email = event.context.access?.email;
+  const r = await getCenterClient().mcpAuth.get(event.method, event.node.req.url ?? "", { headers: event.node.req.headers, subject: email && createHash("sha256").update(email).digest("hex") });
   setResponseStatus(event, r.status);
   setResponseHeaders(event, r.headers);
   return r.body;

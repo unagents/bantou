@@ -24,8 +24,8 @@ export interface McpAuthFormRef {
   page: string;
 }
 export interface McpAuthGrants {
-  /** 渡した form の許可を残す。接続の設定に送り先が無い時と、数の上限の時は残さない（手動になる）。 */
-  give(form: McpAuthFormRef, caller: McpAppCaller): void;
+  /** 渡した form の許可を残す。接続の設定に送り先が無い時と、数の上限の時は残さない（手動になる）。返す関数で、その許可だけを取り消す。 */
+  give(form: McpAuthFormRef, caller: McpAppCaller): () => void;
   /** 許可を取り出して消す。合わない要求でも消える。返すのは許された送り先の origin で、許可が無ければ空。 */
   take(form: McpAuthFormRef, caller: McpAppCaller | undefined): readonly string[];
 }
@@ -44,7 +44,13 @@ export function createMcpAuthGrants(deps: { connections: () => ConnectionsData; 
       for (const [k, g] of grants) if (g.until <= t) grants.delete(k);
       const owner = ownerOf(caller);
       const c = connection(form);
-      if (owner && c.origins.length && grants.size < MCP_AUTH_MAX_GRANTS) grants.set(keyOf(form), { owner, hash: c.hash, until: t + MCP_AUTH_GRANT_MS });
+      if (!owner || !c.origins.length || grants.size >= MCP_AUTH_MAX_GRANTS) return () => {};
+      const key = keyOf(form);
+      const grant = { owner, hash: c.hash, until: t + MCP_AUTH_GRANT_MS };
+      grants.set(key, grant);
+      return () => {
+        if (grants.get(key) === grant) grants.delete(key);
+      };
     },
     take(form, caller) {
       const key = keyOf(form);
@@ -78,35 +84,94 @@ export function autoSubmitCsp(csp: string | null, origins: readonly string[]): s
   return `sandbox allow-forms allow-scripts; default-src 'none'; script-src ${MCP_AUTH_SUBMIT_HASH}; form-action ${to[0]}; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`;
 }
 
+/** MCP server の答え。本文は read を呼ぶまで読まない。read か drop のどちらかを必ず呼ぶ。 */
+export interface FormAnswer {
+  status: number;
+  type: string;
+  csp: string | null;
+  /** 上限までの本文。超えたら接続を切って undefined。途中で切れた・時間切れは投げる。 */
+  read(): Promise<string | undefined>;
+  drop(): void;
+}
+
 /**
  * form の page を MCP server から読む。redirect は追わない。navigation = 通常の移動と確かめた要求で、その印の 2 つの header を足す。
- * fetch は使わない: node の fetch は `Sec-Fetch-Mode: cors` を必ず付けるので、印を送れず、印を見る MCP server は手動の page も断る。
+ * 読み方は runtime で分ける（どちらも test/mcp-auth-auto.test.ts が node と bun で確かめる）。
+ * - node: fetch は `Sec-Fetch-Mode: cors` を必ず付けるので使えない。印を送れず、印を見る MCP server は手動の page も断る。
+ * - bun: fetch は付けない。node:http の方は、答えない相手の時間切れが効かず、途中でやめても接続が切れない（bun 1.3.13）。
  */
-export function getForm(url: URL, signal: AbortSignal, navigation: boolean): Promise<Response> {
+export const getForm = (url: URL, signal: AbortSignal, navigation: boolean, maxBytes: number): Promise<FormAnswer> => {
+  const headers = { accept: "text/html", ...(navigation ? { "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" } : {}) };
+  return process.versions.bun ? getByFetch(url, signal, headers, maxBytes) : getByHttp(url, signal, headers, maxBytes);
+};
+
+/** fetch で読む。header は渡した物に、runtime が付ける物が足される。 */
+export async function getByFetch(url: URL, signal: AbortSignal, headers: Record<string, string>, maxBytes: number): Promise<FormAnswer> {
+  // bun の fetch は、本文を cancel しても接続を切らず、残りを全部 memory へ読み続ける（1.3.13）。やめる時は要求ごと中止する
+  const stop = new AbortController();
+  const res = await fetch(url, { method: "GET", redirect: "manual", headers, signal: AbortSignal.any([signal, stop.signal]) });
+  return {
+    status: res.status,
+    type: res.headers.get("content-type") ?? "",
+    csp: res.headers.get("content-security-policy"),
+    async read() {
+      if (!res.body) return "";
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      const reader = res.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return Buffer.concat(chunks).toString("utf8");
+        size += value.byteLength;
+        if (size > maxBytes) {
+          stop.abort();
+          return undefined;
+        }
+        chunks.push(value);
+      }
+    },
+    drop: () => stop.abort(),
+  };
+}
+
+function getByHttp(url: URL, signal: AbortSignal, headers: Record<string, string>, maxBytes: number): Promise<FormAnswer> {
   return new Promise((resolve, reject) => {
     const req = (url.protocol === "https:" ? httpsRequest : httpRequest)(
       url,
-      { method: "GET", agent: false, signal, headers: { accept: "text/html", ...(navigation ? { "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" } : {}) } },
+      { method: "GET", agent: false, signal, headers },
       (res) => {
-        const headers = new Headers();
-        for (const k of ["content-type", "content-security-policy"]) {
-          const v = res.headers[k];
-          if (typeof v === "string") headers.set(k, v);
-        }
-        const body = new ReadableStream<Uint8Array>({
-          start(c) {
-            res.on("data", (b: Buffer) => c.enqueue(new Uint8Array(b)));
-            res.on("end", () => c.close());
-            res.on("error", (e) => c.error(e));
+        const one = (k: "content-type" | "content-security-policy"): string | null => {
+          const v: unknown = res.headers[k];
+          return typeof v === "string" ? v : Array.isArray(v) ? v.join(", ") : null;
+        };
+        // 読み始める前の切断で process を落とさない。読む側は for await が投げる
+        res.on("error", () => {});
+        resolve({
+          status: res.statusCode ?? 0,
+          type: one("content-type") ?? "",
+          csp: one("content-security-policy"),
+          async read() {
+            const chunks: Buffer[] = [];
+            let size = 0;
+            // 1 つずつ取り出すので、読まない分は socket で止まる。途中で抜けると接続も切れる
+            for await (const c of res as AsyncIterable<Buffer>) {
+              size += c.byteLength;
+              if (size > maxBytes) return void req.destroy();
+              chunks.push(c);
+            }
+            if (!res.complete) throw new Error("途中で切れた");
+            return Buffer.concat(chunks).toString("utf8");
           },
-          cancel: () => void res.destroy(),
+          drop: () => void req.destroy(),
         });
-        const status = res.statusCode ?? 502;
-        // 本文を持てない status に本文を渡すと、Response が投げる（node）
-        resolve(new Response([204, 205, 304].includes(status) ? null : body, { status, headers }));
       },
     );
     req.on("error", reject);
+    // 切り替えの申し出（101）は page ではない
+    req.on("upgrade", (_res, socket) => {
+      socket.destroy();
+      reject(new Error("upgrade"));
+    });
     req.end();
   });
 }

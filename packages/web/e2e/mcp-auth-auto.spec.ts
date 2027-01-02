@@ -99,7 +99,7 @@ test("別の site からの link と、住所の直接の入力では、button �
 });
 
 for (const how of ["iframe", "fetch"] as const)
-  test(`${how} で読んでも、自動の page にならず、送られない`, async ({ page, chain: c }) => {
+  test(`${how} で読む要求は断り、form も許可も使わない`, async ({ page, chain: c }) => {
     await onWeb(page, c);
     const path = await c.register("on");
     await page.evaluate(
@@ -110,9 +110,11 @@ for (const how of ["iframe", "fetch"] as const)
       [how, path],
     );
     await page.waitForTimeout(1000);
-    expect(c.gets).toHaveLength(1);
-    expect(c.posts).toHaveLength(0);
-    expect(marks(c)).not.toContain(AUTO);
+    expect([c.gets.length, c.posts.length]).toEqual([0, 0]);
+    // 本当の移動は、その後でも自動になる
+    await go(page, path);
+    await expect(page).toHaveTitle("provider");
+    expect([marks(c), c.posts.length]).toEqual([[AUTO], 1]);
   });
 
 for (const [kind, what] of [["evil", "MCP server が自分で許した別の script"], ["extra", "固定の script に混ぜた他の script"], ["dest", "許可に無い宛先"]] as const)

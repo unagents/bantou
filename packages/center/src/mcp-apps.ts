@@ -156,7 +156,26 @@ interface AppSession {
   calls: Map<string, AbortController>;
   timer?: NodeJS.Timeout;
   /** Web の利用者が開いた制限つきの session だけが持つ。screens = 紐付いた画面（query を除いた URI）、forms = 画面専用の道具の結果に在った form の URL（新しい物だけ）、given = 渡し済みの中継の path（session が終わるまで残す）。 */
-  web?: { owner: McpAppOwner; entry: string; screens: Set<string>; forms: string[]; given: Set<string> };
+  web?: { owner: McpAppOwner; entry: string; screens: Set<string>; forms: string[]; given: Set<string>; acts: WebActs };
+}
+
+/**
+ * 自動の送信（docs/adr/0002）を、今の操作だけに結ぶための記録。count = 道具の呼び出し・中止・form の受け渡しの数、
+ * latest = 一番新しい操作の結果に在った form の URL、revoke = 渡した許可の取り消し。
+ */
+interface WebActs {
+  count: number;
+  latest: readonly string[];
+  revoke?: () => void;
+}
+/** 次の操作が始まった・session が終わった: 前の操作の許可と、まだ渡していない資格を無くす。 */
+function nextAct(s: { web?: { acts: WebActs } }): number {
+  const a = s.web?.acts;
+  if (!a) return 0;
+  a.latest = [];
+  a.revoke?.();
+  a.revoke = undefined;
+  return ++a.count;
 }
 
 /** UI resource の URI として開ける形か（`ui://` で始まる）。`mcpAppOpen` の INVALID_URI と直接起動の宣言で同じ検査を使う。 */
@@ -283,6 +302,7 @@ export function createMcpApps(deps: McpAppsDeps): McpApps {
 
   function drop(s: AppSession): void {
     sessions.delete(s.id);
+    nextAct(s);
     clearTimeout(s.timer);
     for (const ac of s.calls.values()) ac.abort();
     s.calls.clear();
@@ -397,7 +417,7 @@ export function createMcpApps(deps: McpAppsDeps): McpApps {
         const meta = isRec(c._meta) && isRec(c._meta.ui) ? c._meta.ui : null;
         makeRoom(caller);
         const s: AppSession = { id: randomUUID(), target: { ...target }, hash: r.hash, timeoutMs: r.conn.timeoutMs, client, tools: new Map(tools.map((t) => [t.name, t])), calls: new Map() };
-        if (owner) s.web = { owner, entry: tool.name, screens: new Set([uiBase(tool.uiResourceUri)].filter((u) => u !== null)), forms: [], given: new Set() };
+        if (owner) s.web = { owner, entry: tool.name, screens: new Set([uiBase(tool.uiResourceUri)].filter((u) => u !== null)), forms: [], given: new Set(), acts: { count: 0, latest: [] } };
         sessions.set(s.id, s);
         touch(s);
         keep = true;
@@ -414,6 +434,7 @@ export function createMcpApps(deps: McpAppsDeps): McpApps {
     async callTool({ appSessionId, callId, name, arguments: args, origin }, caller) {
       const s = live(appSessionId, caller);
       if (typeof s === "string") return { status: s, result: null };
+      const act = nextAct(s);
       const done = (status: McpAppStatus, result: unknown = null): McpAppJsonResult => {
         note(`call(${origin})`, s.target, status, name);
         return { status, result };
@@ -434,7 +455,12 @@ export function createMcpApps(deps: McpAppsDeps): McpApps {
         if (tooLarge(result, maxResult)) return done("TOO_LARGE");
         // 画面を紐付けるのは、利用者の起点で呼んだ直接起動の道具の結果だけ（docs/adr/0001）
         if (s.web && origin === "USER" && name === s.web.entry) for (const u of linkedScreens(result)) s.web.screens.add(u);
-        if (s.web && name !== s.web.entry) s.web.forms = [...new Set([...s.web.forms, ...formUrlsIn(result)])].slice(-MAX_FORMS);
+        if (s.web && name !== s.web.entry) {
+          const urls = formUrlsIn(result);
+          s.web.forms = [...new Set([...s.web.forms, ...urls])].slice(-MAX_FORMS);
+          // 待つ間に次の操作が始まっていたら、遅れて届いたこの結果の form は自動にしない
+          if (s.web.acts.count === act) s.web.acts.latest = urls;
+        }
         return done("OK", result);
       } catch (e) {
         if (ac.signal.aborted) return done(sessions.get(s.id) === s ? "CANCELLED" : "CLOSED");
@@ -470,14 +496,16 @@ export function createMcpApps(deps: McpAppsDeps): McpApps {
     authPage(appSessionId, url, caller, webOrigin) {
       const s = live(appSessionId, caller);
       if (typeof s === "string" || !s.web) return null;
-      const { forms, given } = s.web;
+      const { forms, given, acts } = s.web;
+      const auto = acts.latest.includes(url);
+      nextAct(s);
       const path = forms.includes(url) ? authPagePath(deps.connections(), s.target, url, webOrigin) : undefined;
       // 同じ form は内部の URL でも公開の URL でも同じ path になるので、path で 1 回だけにする
       const ok = path !== undefined && !given.has(path) && given.size < MAX_GIVEN_FORMS;
       if (ok) {
         given.add(path);
         const form = parseMcpAuthPath(path.slice("/api".length));
-        if (form && caller) deps.authGrants?.give(form, caller);
+        if (auto && form && caller) acts.revoke = deps.authGrants?.give(form, caller);
       }
       // url と path は form の id を含むので log に出さない
       note("auth-page", s.target, ok ? "OK" : "FORBIDDEN");
@@ -485,7 +513,10 @@ export function createMcpApps(deps: McpAppsDeps): McpApps {
     },
 
     cancel(appSessionId, callId, caller) {
-      const ac = owned(appSessionId, caller)?.calls.get(callId);
+      const s = owned(appSessionId, caller);
+      if (!s) return false;
+      nextAct(s);
+      const ac = s.calls.get(callId);
       if (!ac) return false;
       // SDK が中止の時に先へ notifications/cancelled を送る
       ac.abort();
