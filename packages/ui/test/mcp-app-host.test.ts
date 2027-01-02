@@ -331,6 +331,48 @@ describe("MCP Apps host: the bridge", () => {
     }
   });
 
+  test("#290: another act, or the end of the time, while the center is asked: the late answer opens nothing by itself", async () => {
+    const late = async (what: string, act: (x: FormApp) => unknown, asks = [FORM]) => {
+      let answer!: (v: string) => void;
+      const x = await formApp({}, () => new Promise((r) => (answer = r)));
+      await x.call();
+      const link = x.s.rqId("ui/open-link", { url: FORM });
+      await tick();
+      await act({ ...x, link } as never);
+      await tick();
+      answer(PAGE);
+      await link.done;
+      assert.deepEqual([x.s.log.forms, x.s.log.linkAsks], [[], asks], what);
+    };
+    await late("another call", (x) => x.call("step", false));
+    await late("another pressed call", (x) => ((x.clock.t += 4999), x.call()));
+    await late("another link", (x) => x.open("https://docs.example/"), ["https://docs.example/", FORM]);
+    await late("a link that is not valid", (x) => x.s.rq("ui/open-link", { url: "javascript:alert(1)" }));
+    await late("a run of the Host", (x) => x.s.host.runTool("entry", {}));
+    await late("the time is over", (x) => (x.clock.t += 5001));
+  });
+
+  test("#290: a link request cancelled while the center is asked goes nowhere and asks nothing", async () => {
+    let answer!: (v: string) => void;
+    const x = await formApp({}, () => new Promise((r) => (answer = r)));
+    await x.call();
+    const link = x.s.rqId("ui/open-link", { url: FORM });
+    await tick();
+    await x.s.nt("notifications/cancelled", { requestId: link.id, reason: "user" });
+    await tick();
+    answer(PAGE);
+    await tick();
+    assert.deepEqual([x.s.log.forms, x.s.log.linkAsks], [[], []]);
+  });
+
+  test("#290: a link that is not valid uses the press up too", async () => {
+    const x = await formApp();
+    await x.call();
+    await x.s.rq("ui/open-link", { url: "javascript:alert(1)" });
+    assert.equal(await x.open(), false);
+    assert.deepEqual([x.s.log.forms, x.s.log.linkAsks], [[], [FORM]]);
+  });
+
   test("#290: an App closed while the center is asked goes nowhere", async () => {
     let answer!: (v: string) => void;
     const x = await formApp({}, () => new Promise((r) => (answer = r)));

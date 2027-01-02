@@ -337,14 +337,15 @@ export function createMcpAppHost(opts: McpAppHostOptions, deps: McpAppHostDeps):
 
   bridge.onopenlink = async (params, extra) => {
     open();
+    const granted = grant;
+    const mine = nextAct(); // one press, one link, whatever it is
     const href = mcpAppLinkHref(params?.url);
     if (!href) return { isError: true };
-    const granted = grant;
-    nextAct(); // one press, one link
     if (granted && deps.authForm && deps.authForm.now() <= granted.until && granted.hrefs.has(href)) {
       const path = await deps.authForm.page(appSessionId, href).catch(() => null);
       if (closed || extra?.signal?.aborted) return { isError: true };
-      if (isMcpAppAuthFormPath(path)) {
+      // Another act, or the end of the time, while the center was asked: the answer is late and opens nothing by itself.
+      if (mine === acts && deps.authForm.now() <= granted.until && isMcpAppAuthFormPath(path)) {
         deps.authForm.go(path);
         return {};
       }
