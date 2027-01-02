@@ -41,7 +41,6 @@ const text = (v: unknown, field: string): string => {
 export const mcpAppsResolvers: { Query: Record<string, Resolver>; Mutation: Record<string, Resolver> } = {
   Query: {
     mcpAppTools: (_p, args, ctx) => appsOf(ctx).tools(targetOf(args.target)),
-    mcpAppAuthPage: (_p, args, ctx) => appsOf(ctx).authPage(text(args.appSessionId, "appSessionId"), text(args.url, "url"), callerOf(ctx)),
   },
   Mutation: {
     mcpAppOpen: (_p, args, ctx) => appsOf(ctx).open(targetOf(args.target), text(args.toolName, "toolName"), args.settingsOnly === true, callerOf(ctx)).catch((e: unknown) => {
@@ -56,6 +55,7 @@ export const mcpAppsResolvers: { Query: Record<string, Resolver>; Mutation: Reco
         origin: args.origin as Origin,
       } as Parameters<McpApps["callTool"]>[0], callerOf(ctx)),
     mcpAppReadResource: (_p, args, ctx) => appsOf(ctx).readResource(text(args.appSessionId, "appSessionId"), text(args.uri, "uri"), callerOf(ctx)),
+    mcpAppAuthPage: (_p, args, ctx) => appsOf(ctx).authPage(text(args.appSessionId, "appSessionId"), text(args.url, "url"), callerOf(ctx), ctx.webOrigin),
     mcpAppCancel: (_p, args, ctx) => appsOf(ctx).cancel(String(args.appSessionId), String(args.callId), callerOf(ctx)),
     mcpAppClose: (_p, args, ctx) => appsOf(ctx).close(String(args.appSessionId), callerOf(ctx)),
   },

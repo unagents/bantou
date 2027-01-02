@@ -57,21 +57,27 @@ page は Web の画面と同じ origin で開く。MCP server の page が画面
 
 ## 6. 認可の画面の開き方
 
-- Web の Host は `experimental["auth-webview"]` を示さない。App は標準の `ui/open-link` を使える。毎回の URL の確認は変わらない。
+- Web の Host は `experimental["auth-webview"]` を示さない。App は標準の `ui/open-link` を使える。URL の確認は毎回出す。例外は、下の条件を全部満たす認証用の form だけ。
 - Desktop は今まで通り `available` を常に示し、`false`・拒否・失敗を既定の browser で代替しない。
 
 ### 設定用の App からの受け渡し（T5）
 
-MCP server は自分の住所で form の URL を作るので、そのままでは端末の loopback などを指す。Web の画面は、App が開こうとする URL を Center に見せ、中継の path を受け取って開く。
+MCP server は自分の住所で form の URL を作るので、そのままでは端末の loopback などを指す。Web の画面は、App が開こうとする URL を Center に見せ、中継の path を受け取って、確認を出さずに同じ tab で移る。
 
-- `mcpAppAuthPage(appSessionId, url)` が `/api/mcp-auth/<範囲>/<接続名>/credential/form/<id>` を返す。開く先はいつも、App を開いた接続の中継。
+- mutation `mcpAppAuthPage(appSessionId, url)` が `/api/mcp-auth/<範囲>/<接続名>/credential/form/<id>` を返す。開く先はいつも、App を開いた接続の中継。渡した URL は使用済みになるので、query にはしない。
 - 返すのは次の全部を満たす時だけ。1 つでも欠ければ `null` で、画面は今までどおり URL を見せて同意を取る。
   1. その App session が生きていて、同じ鍵・同じ利用者の物。Desktop は対象外。
   2. その session の画面専用の道具の結果（`structuredContent`）に、同じ URL が在った。View が作った URL は受けない。
-  3. その URL をまだ渡していない。1 つの URL に渡すのは 1 回だけ（App が画面を何度も開けない様にする）。form 自身の 1 回限りと期限は、MCP server が見る。
-  4. その接続の form の page の URL と同じか、path がこの接続の中継の入口の下。query・fragment・userinfo は不可。
-- 一般の外部リンクと、provider の画面への直接の link は変わらない。
-- **届くのは form まで。** provider からの戻り先は MCP server が決めるので、2 章の入口を MCP server に渡すまで、戻りは届かない。
+  3. その URL をまだ渡していない。使用済みの記録は session が終わるまで捨てず、1 つの session で 64 件に達したら以後は渡さない。form 自身の 1 回限りと期限は、MCP server が見る。
+  4. URL が次のどちらかと、文字列として完全に同じ。
+     - 登録済みの接続の form の page の URL
+     - この Web の公開の origin + この接続の中継の path（MCP server に 2 章の入口を渡した時）。origin は、Web の backend が守りで `Host` との一致を確かめた `Origin` を `X-Bantou-Web-Origin` で Center へ伝えた物で、無ければ一致しない。
+- 一般の外部リンクと、provider の画面への直接の link は変わらない。form の page の CSP と HTML も変えない。
+
+**まだ出来ない事**
+
+- 届くのは form まで。provider からの戻り先は MCP server が決めるので、2 章の入口を渡すまで、戻りは届かない。
+- 同じ tab で移ると App は消え、登録の状態の問い合わせも止まる。Superbash 0.7.4 は、callback を受けた後、次の `register_status` で登録を完了する。戻りが届く様になっても、問い合わせを続ける物が無ければ、登録は期限で終わる。
 
 ## 7. Cloudflare Access
 

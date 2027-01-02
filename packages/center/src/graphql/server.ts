@@ -5,7 +5,7 @@ import { clientIdentityOf } from "../client-identity.js";
 import { GRAPHQL_PATH } from "../http.js";
 import { LAUNCHER_HEADER, launcherMatches } from "../launcher.js";
 import type { Logger } from "../log.js";
-import { WEB_SUBJECT_HEADER, webSubjectOf } from "../mcp-app-settings.js";
+import { WEB_ORIGIN_HEADER, WEB_SUBJECT_HEADER, webOriginOf, webSubjectOf } from "../mcp-app-settings.js";
 import type { GraphqlContext, GraphqlServices } from "./context.js";
 import { buildSchema } from "./schema.js";
 
@@ -37,7 +37,8 @@ export function createGraphqlHandler(services: GraphqlServices, log: Logger, opt
       const client = clientIdentityOf(req);
       // 不正な値（null）を「無い」と取り違えない
       const webSubject = webSubjectOf(req.headers[WEB_SUBJECT_HEADER]);
-      return { services, launcher: launcherMatches(req.headers[LAUNCHER_HEADER], opts.launcherKey), ...(client ? { client } : {}), ...(webSubject !== undefined ? { webSubject } : {}) };
+      const webOrigin = webOriginOf(req.headers[WEB_ORIGIN_HEADER]);
+      return { services, launcher: launcherMatches(req.headers[LAUNCHER_HEADER], opts.launcherKey), ...(client ? { client } : {}), ...(webSubject !== undefined ? { webSubject } : {}), ...(webOrigin !== undefined ? { webOrigin } : {}) };
     },
     // yoga 自身の log は使わない（console に出る）。想定外の error は mask する時に center の log へ残す
     logging: false,

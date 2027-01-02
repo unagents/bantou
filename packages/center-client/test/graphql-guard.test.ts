@@ -258,8 +258,24 @@ test("refusal: the MCP Apps mutations need the web user, and an open needs the l
   assert.equal(graphqlRefusal(body('mutation M($s: Boolean) { mcpAppOpen(target: { name: "x" }, toolName: "t", settingsOnly: $s) { status } }', { s: true }), user)?.status, 403);
   // every open in the document is checked, whatever its alias
   assert.equal(graphqlRefusal(body('mutation { a: mcpAppOpen(target: { name: "x" }, toolName: "t", settingsOnly: true) { status } b: mcpAppOpen(target: { name: "x" }, toolName: "t") { status } }'), user)?.status, 403);
-  for (const f of ['mcpAppCallTool(appSessionId: "a", callId: "c", name: "n", origin: VIEW) { status }', 'mcpAppReadResource(appSessionId: "a", uri: "ui://a/b") { status }', 'mcpAppCancel(appSessionId: "a", callId: "c")', 'mcpAppClose(appSessionId: "a")']) {
+  for (const f of ['mcpAppCallTool(appSessionId: "a", callId: "c", name: "n", origin: VIEW) { status }', 'mcpAppReadResource(appSessionId: "a", uri: "ui://a/b") { status }', 'mcpAppAuthPage(appSessionId: "a", url: "u")', 'mcpAppCancel(appSessionId: "a", callId: "c")', 'mcpAppClose(appSessionId: "a")']) {
     assert.equal(graphqlRefusal(body(`mutation { ${f} }`), user), undefined, f);
     for (const bad of [undefined, "", "alice@example.test", user.toUpperCase()]) assert.equal(graphqlRefusal(body(`mutation { ${f} }`), bad)?.status, 403, f);
   }
+});
+
+test("#286: the checked origin is told to the center only with a verified user", async () => {
+  const seen: Record<string, string>[] = [];
+  const relay = createGraphqlRelay({
+    getTarget: async () => ({ url: "http://center.invalid/mcp", token: "t", source: "remote" }) as never,
+    fetch: (async (_u: unknown, init: { headers: Record<string, string> }) => {
+      seen.push(init.headers);
+      return new Response('{"data":{}}', { status: 200, headers: { "content-type": "application/json" } });
+    }) as never,
+  });
+  const ask = async (subject?: string, origin?: string) => void (await relay.forward(JSON.stringify({ query: "{ __typename }" }), undefined, undefined, subject, origin));
+  await ask("a".repeat(64), "https://web.example.test");
+  await ask(undefined, "https://web.example.test");
+  await ask("a".repeat(64));
+  assert.deepEqual(seen.map((h) => h["x-bantou-web-origin"]), ["https://web.example.test", undefined, undefined]);
 });

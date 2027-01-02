@@ -98,7 +98,7 @@ export interface McpApps {
   callTool(input: { appSessionId: string; callId: string; name: string; arguments?: unknown; origin: McpAppCallOrigin }, caller?: McpAppCaller): Promise<McpAppJsonResult>;
   readResource(appSessionId: string, uri: string, caller?: McpAppCaller): Promise<McpAppJsonResult>;
   /** 認証用の form の URL を Web の中継の path にする。その session の道具の結果に在った、この接続の form だけで、1 つの URL に 1 回だけ。他は null（Desktop は常に null）。 */
-  authPage(appSessionId: string, url: string, caller?: McpAppCaller): string | null;
+  authPage(appSessionId: string, url: string, caller?: McpAppCaller, webOrigin?: string): string | null;
   cancel(appSessionId: string, callId: string, caller?: McpAppCaller): boolean;
   close(appSessionId: string, caller?: McpAppCaller): boolean;
   /** Center の終了時。開いている接続を全部閉じる。 */
@@ -107,8 +107,10 @@ export interface McpApps {
   size(): number;
 }
 
-/** 1 つの session で覚える form の URL の数。 */
+/** まだ渡していない form の URL を覚える数（新しい物だけ）。 */
 const MAX_FORMS = 8;
+/** 1 つの session で渡せる form の数。使用済みの記録は session が終わるまで捨てないので、達したら以後は渡さない。 */
+export const MAX_GIVEN_FORMS = 64;
 
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const hashOf = (v: unknown): string => createHash("sha256").update(JSON.stringify(v) ?? "").digest("hex").slice(0, 32);
@@ -150,8 +152,8 @@ interface AppSession {
   tools: Map<string, McpAppTool>;
   calls: Map<string, AbortController>;
   timer?: NodeJS.Timeout;
-  /** Web の利用者が開いた制限つきの session だけが持つ。screens = 紐付いた画面（query を除いた URI）、forms = 画面専用の道具の結果に在った form の URL、given = 渡し済みの物（どちらも新しい物だけ）。 */
-  web?: { owner: McpAppOwner; entry: string; screens: Set<string>; forms: string[]; given: string[] };
+  /** Web の利用者が開いた制限つきの session だけが持つ。screens = 紐付いた画面（query を除いた URI）、forms = 画面専用の道具の結果に在った form の URL（新しい物だけ）、given = 渡し済みの物（session が終わるまで残す）。 */
+  web?: { owner: McpAppOwner; entry: string; screens: Set<string>; forms: string[]; given: Set<string> };
 }
 
 /** UI resource の URI として開ける形か（`ui://` で始まる）。`mcpAppOpen` の INVALID_URI と直接起動の宣言で同じ検査を使う。 */
@@ -392,7 +394,7 @@ export function createMcpApps(deps: McpAppsDeps): McpApps {
         const meta = isRec(c._meta) && isRec(c._meta.ui) ? c._meta.ui : null;
         makeRoom(caller);
         const s: AppSession = { id: randomUUID(), target: { ...target }, hash: r.hash, timeoutMs: r.conn.timeoutMs, client, tools: new Map(tools.map((t) => [t.name, t])), calls: new Map() };
-        if (owner) s.web = { owner, entry: tool.name, screens: new Set([uiBase(tool.uiResourceUri)].filter((u) => u !== null)), forms: [], given: [] };
+        if (owner) s.web = { owner, entry: tool.name, screens: new Set([uiBase(tool.uiResourceUri)].filter((u) => u !== null)), forms: [], given: new Set() };
         sessions.set(s.id, s);
         touch(s);
         keep = true;
@@ -432,7 +434,7 @@ export function createMcpApps(deps: McpAppsDeps): McpApps {
         // 状態の問い合わせは同じ URL を返し続けるので、渡し済みの物は数えない
         if (s.web && name !== s.web.entry) {
           const { given } = s.web;
-          s.web.forms = [...new Set([...s.web.forms, ...formUrlsIn(result).filter((u) => !given.includes(u))])].slice(-MAX_FORMS);
+          s.web.forms = [...new Set([...s.web.forms, ...formUrlsIn(result).filter((u) => !given.has(u))])].slice(-MAX_FORMS);
         }
         return done("OK", result);
       } catch (e) {
@@ -466,12 +468,12 @@ export function createMcpApps(deps: McpAppsDeps): McpApps {
       }
     },
 
-    authPage(appSessionId, url, caller) {
+    authPage(appSessionId, url, caller, webOrigin) {
       const s = live(appSessionId, caller);
-      const path = typeof s !== "string" && s.web?.forms.includes(url) ? authPagePath(deps.connections(), s.target, url) : undefined;
+      const path = typeof s !== "string" && s.web?.forms.includes(url) && s.web.given.size < MAX_GIVEN_FORMS ? authPagePath(deps.connections(), s.target, url, webOrigin) : undefined;
       if (path && typeof s !== "string" && s.web) {
         s.web.forms = s.web.forms.filter((u) => u !== url);
-        s.web.given = [...s.web.given, url].slice(-MAX_FORMS);
+        s.web.given.add(url);
       }
       // url と path は form の id を含むので log に出さない
       if (typeof s !== "string") note("auth-page", s.target, path ? "OK" : "FORBIDDEN");
