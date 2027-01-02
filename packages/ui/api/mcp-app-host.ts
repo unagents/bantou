@@ -38,6 +38,8 @@ export const MCP_APP_PRESS_MS = 5000;
 export const MCP_APP_PRESS_WORD_MS = 1000;
 /** #290: how long after the press its call may still answer. */
 export const MCP_APP_PRESS_RESULT_MS = 30_000;
+/** #290: how long the screen counts as on its way to the form. It is still here after that when the user stopped it or came back. */
+export const MCP_APP_LEAVE_MS = 60_000;
 
 /** #290: the http(s) addresses in the structured result of a successful call, as `mcpAppLinkHref` writes them. The text is not read. */
 export function mcpAppResultHrefs(result: unknown): ReadonlySet<string> {
@@ -192,6 +194,12 @@ export function createMcpAppHost(opts: McpAppHostOptions, deps: McpAppHostDeps):
   let grant: { hrefs: ReadonlySet<string>; until: number } | null = null;
   let word: { id: unknown; press: number; at: number } | null = null;
   let usedPress = 0;
+  // #290: the screen is on its way to the form (the page may be slow to come). A call of the View in this time, such as its next question for
+  // the status, would be a later act to the center, which takes away what it gave for this form. It is refused here and not sent.
+  let leavingUntil = -Infinity;
+  const notLeaving = () => {
+    if (deps.authForm && deps.authForm.now() < leavingUntil) throw new Error("認証の画面へ移っている");
+  };
   let acts = 0;
   /** Another act begins: what the press before it opened is over, also for a call that has not answered yet. */
   const nextAct = () => {
@@ -302,6 +310,9 @@ export function createMcpAppHost(opts: McpAppHostOptions, deps: McpAppHostDeps):
     const fresh = !!word && extra?.requestId === word.id && at - word.at <= MCP_APP_PRESS_WORD_MS && word.press > usedPress;
     if (word && fresh) usedPress = word.press;
     word = null;
+    // The user presses something in the View that is still shown (a cancel, for one): this is the later act.
+    if (fresh) leavingUntil = -Infinity;
+    notLeaving();
     const known = opts.tools?.find((t) => t.name === name);
     if (known && !mcpAppViewMayCall(known)) throw new Error(mcpAppStatusText("FORBIDDEN"));
     const settingsStep = !!known && !!settingsEntry && mcpAppSettingsStep(settingsEntry, settingsScreens, known, args);
@@ -314,6 +325,7 @@ export function createMcpAppHost(opts: McpAppHostOptions, deps: McpAppHostDeps):
     open();
     // The listener below is not told of an abort that already happened: checked here, before anything is called.
     withdrawn(extra?.signal);
+    notLeaving(); // the consent may have taken the time in which another link went
     const callId = newCallId();
     const onAbort = () => void deps.cancel(appSessionId, callId).catch(() => {});
     extra?.signal?.addEventListener("abort", onAbort, { once: true });
@@ -349,6 +361,7 @@ export function createMcpAppHost(opts: McpAppHostOptions, deps: McpAppHostDeps):
       // Another act, or the end of the time, while the center was asked: the answer is late and opens nothing by itself.
       if (mine === acts && deps.authForm.now() <= granted.until && isMcpAppAuthFormPath(path)) {
         deps.authForm.go(path);
+        leavingUntil = deps.authForm.now() + MCP_APP_LEAVE_MS;
         return {};
       }
     }
@@ -429,6 +442,7 @@ export function createMcpAppHost(opts: McpAppHostOptions, deps: McpAppHostDeps):
       if (!initialized) throw new Error("UI の準備がまだ終わっていない");
       if (running) throw new Error("実行中の呼び出しがある");
       nextAct();
+      leavingUntil = -Infinity;
       const callId = newCallId();
       running = callId;
       try {

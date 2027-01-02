@@ -362,6 +362,27 @@ test("#290 T6: 2 本目の指は、登録の押下として数えない", async 
   }
 });
 
+for (const ms of [1500, 3000])
+  test(`#290 T6: form の page が ${ms} ms 遅れる間、App が状態を読む道具は Center へ届かず、そのまま form へ移る`, async ({ page, stack, real }) => {
+    stack.setCenterSettings({ mcpServers: real.servers });
+    real.opts.poll = "settled";
+    try {
+      await page.route("**/credential/form/*", async (route) => {
+        await new Promise((r) => setTimeout(r, ms));
+        await route.continue();
+      });
+      const asked = await watchAsk(page);
+      const app = await openApp(page);
+      real.seen.length = 0;
+      await app.locator("#register").click();
+      await throughForm(page, stack, real);
+      expect(asked).toEqual([]);
+      expect(real.seen).toEqual(["call save_setting", "form"]);
+    } finally {
+      delete real.opts.poll;
+    }
+  });
+
 test("#290 T6: MCP server が Web の中継の URL を返す時も、確認なしに同じ form へ移る。他の Web の中継の URL では確認を出す", async ({ page, stack, real }) => {
   stack.setCenterSettings({ mcpServers: real.servers });
   try {

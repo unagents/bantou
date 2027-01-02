@@ -378,6 +378,63 @@ describe("MCP Apps host: the bridge", () => {
     assert.deepEqual([x.s.log.forms, x.s.log.linkAsks], [[], [FORM]]);
   });
 
+  test("#290: on the way to the form, the calls of the View are refused and not sent; a press of the user, and the end of the time, let them through", async () => {
+    const left = async (over: Over = {}) => {
+      const x = await formApp(over);
+      await x.call();
+      assert.equal(await x.open(), true);
+      const sent = x.s.log.calls.length;
+      return { ...x, more: () => x.s.log.calls.length - sent };
+    };
+    const failed = (r: any) => !!r.error || r.result?.isError === true;
+
+    const poll = await left();
+    for (const t of [0, 1000, 58_999]) {
+      poll.clock.t += t;
+      assert.equal(failed(await poll.call("step", false)), true);
+      assert.equal(failed(await poll.call("step", 1)), true, "the press already used");
+    }
+    assert.deepEqual([poll.more(), poll.s.log.cancels, poll.s.log.statuses, poll.s.log.viewAsks], [0, [], [], []]);
+    // reading a screen is no act to the center; a link is asked for as before and the center is not asked about it
+    await poll.s.rq("resources/read", { uri: "ui://fixture/step" });
+    assert.equal(poll.s.log.reads.length, 1);
+    assert.equal(await poll.open("https://docs.example/"), false);
+    assert.deepEqual([poll.s.log.linkAsks, poll.s.log.forms], [["https://docs.example/"], [PAGE]]);
+    // still here after the time (the user stopped the page): the View works again
+    poll.clock.t += 1;
+    assert.equal(failed(await poll.call("step", false)), false);
+    assert.equal(poll.more(), 1);
+
+    const pressed = await left();
+    assert.equal(failed(await pressed.call()), false);
+    assert.equal(failed(await pressed.call("step", false)), false);
+    assert.equal(pressed.more(), 2);
+
+    const run = await left();
+    await run.s.host.runTool("entry", {});
+    assert.equal(failed(await run.call("step", false)), false);
+    assert.equal(run.more(), 2);
+  });
+
+  test("#290: a call that waited for its consent while the screen left is not sent; where the form was only asked for, nothing is held", async () => {
+    let yes!: (v: boolean) => void;
+    const x = await formApp({ viewGate: new Promise((r) => (yes = r)) });
+    const waits = x.callId("both", false);
+    await tick();
+    await x.call();
+    assert.equal(await x.open(), true);
+    yes(true);
+    assert.ok((await waits.done).error ?? (await waits.done).result?.isError);
+    assert.deepEqual(x.s.log.calls.map((c: any) => c.name ?? c[2]).filter((n: string) => n === "both"), []);
+
+    const asked = await formApp({}, async () => null);
+    await asked.call();
+    assert.equal(await asked.open(), false);
+    const before = asked.s.log.calls.length;
+    await asked.call("step", false);
+    assert.equal(asked.s.log.calls.length, before + 1);
+  });
+
   test("#290: an App closed while the center is asked goes nowhere", async () => {
     let answer!: (v: string) => void;
     const x = await formApp({}, () => new Promise((r) => (answer = r)));
