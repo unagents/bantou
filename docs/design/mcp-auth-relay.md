@@ -45,6 +45,7 @@ page は Web の画面と同じ origin で開く。MCP server の page が画面
 
 - 先の `Content-Security-Policy` をそのまま残し、`sandbox allow-forms; script-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'` を重ねる。複数の CSP は全部が効くので、緩む事は無い。先に無ければ `default-src 'none'` も足す。
 - `form-action` は `default-src` を継がない。先の CSP に、送り先を host まで決めた `form-action` が無ければ（無い、`*`、`https:` だけ、`'self'` など）、`form-action 'none'` を足して送信を閉じる。page の表示は変わらないので、form を持たない callback はそのまま出る。
+- form の page だけは `sandbox` に `allow-popups`・`allow-popups-to-escape-sandbox` を足し、`frame-ancestors` を `'self'` にする。Web の画面が枠の中に出し、App を閉じずに続けるため。provider は枠の中では表示できないので、HTML の先頭に `<base target="_blank">` を足し、送信と link を新しい tab で開く。page の中身を変えるのはこの 1 点だけで、callback の page は変えない。
 - `allow-same-origin` を付けないので、page からの POST は `Origin: null` になり、Web の Origin 検査が断る。
 - `Cache-Control: no-store`・`Referrer-Policy: no-referrer`・`X-Content-Type-Options: nosniff` は常に付ける。
 - 他の header（`Set-Cookie` を含む）は渡さない。

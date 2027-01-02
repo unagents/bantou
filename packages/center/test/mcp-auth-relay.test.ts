@@ -4,7 +4,7 @@ import { createServer, request, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, beforeEach, test } from "node:test";
 import { startHttpServer, type HttpHandle } from "../src/http.js";
-import { createMcpAuthRelay, MCP_AUTH_CSP, MCP_AUTH_MAX_BYTES } from "../src/mcp-auth-relay.js";
+import { createMcpAuthRelay, MCP_AUTH_CSP, MCP_AUTH_FORM_CSP, MCP_AUTH_MAX_BYTES, openInNewTab } from "../src/mcp-auth-relay.js";
 import type { ConnectionsData } from "../src/mcp-connections.js";
 
 const TOKEN = "test-token-0123456789";
@@ -74,14 +74,16 @@ const noMarks = () => {
 test("form と callback だけが、登録済みの接続の隣の page へ届く。header は必要な物だけ", async () => {
   const f = await raw(`/mcp-auth/common/sb/credential/form/${FORM}?x=1`, "GET", { ...auth, cookie: "CF_Authorization=jwt", "x-forwarded-for": "1.2.3.4" });
   assert.equal(f.status, 200);
-  assert.equal(f.body, "<form>page</form>");
-  assert.equal(f.headers["content-security-policy"], `${FORM_CSP}, ${MCP_AUTH_CSP}`);
+  assert.equal(f.body, '<base target="_blank"><form>page</form>');
+  assert.equal(f.headers["content-security-policy"], `${FORM_CSP}, ${MCP_AUTH_FORM_CSP}`);
   assert.equal(f.headers["cache-control"], "no-store");
   assert.equal(f.headers["referrer-policy"], "no-referrer");
   assert.equal(f.headers["set-cookie"], undefined);
   assert.equal(f.headers["x-other"], undefined);
   const c = await raw(`/mcp-auth/common/old/credential/callback?code=${CODE}&state=${STATE}%2B`);
   assert.equal(c.status, 200);
+  assert.equal(c.body, "<form>page</form>", "callback の page は変えない");
+  assert.equal(c.headers["content-security-policy"], `${FORM_CSP}, ${MCP_AUTH_CSP}`);
   await raw("/mcp-auth/common/deep/credential/callback");
   await raw(`/mcp-auth/session/p1/only/credential/form/${FORM}`);
   assert.deepEqual(seen.map((s) => `${s.method} ${s.url}`), [
@@ -126,7 +128,7 @@ test("認証が無い・違う要求は 401、道具用の鍵は 403", async () 
 test("先の CSP が無くても script と同じ origin を禁じる", async () => {
   answer = { status: 200, headers: { "content-type": "text/html" }, body: "<script>1</script>" };
   const r = await raw(`/mcp-auth/common/sb/credential/form/${FORM}`);
-  assert.equal(r.headers["content-security-policy"], `default-src 'none', ${MCP_AUTH_CSP}; form-action 'none'`);
+  assert.equal(r.headers["content-security-policy"], `default-src 'none', ${MCP_AUTH_FORM_CSP}; form-action 'none'`);
   assert.equal(r.headers["cache-control"], "no-store");
 });
 
@@ -138,9 +140,9 @@ test("先の CSP が form の送り先を host まで決めていなければ、
     return String(r.headers["content-security-policy"]);
   };
   for (const open of ["default-src 'none'", "default-src 'none'; form-action *", "form-action https:", "form-action 'self'", "form-action https://*.invalid", "form-action https://a.invalid https:", "form-action *; form-action https://a.invalid", "x-form-action https://a.invalid"])
-    assert.equal(await cspOf(open), `${open}, ${MCP_AUTH_CSP}; form-action 'none'`);
+    assert.equal(await cspOf(open), `${open}, ${MCP_AUTH_FORM_CSP}; form-action 'none'`);
   for (const limited of [FORM_CSP, "form-action 'none'", "Form-Action https://a.invalid:8443/x http://127.0.0.1:1", "default-src 'none', form-action https://a.invalid"])
-    assert.equal(await cspOf(limited), `${limited}, ${MCP_AUTH_CSP}`);
+    assert.equal(await cspOf(limited), `${limited}, ${MCP_AUTH_FORM_CSP}`);
   assert.equal(await cspOf("default-src 'none'", "callback?code=1&state=2"), `default-src 'none', ${MCP_AUTH_CSP}; form-action 'none'`);
 });
 
@@ -159,4 +161,12 @@ test("先の 4xx は page のまま渡し、redirect・page でない物・大�
   assert.equal(seen.length, 4);
   assert.equal((await raw(`/mcp-auth/common/down/credential/callback?code=${CODE}&state=${STATE}`)).status, 502);
   noMarks();
+});
+
+test("form の page の既定の開き先は新しい tab。head の先頭、無ければ doctype の後、どちらも無ければ先頭に置く", () => {
+  const b = '<base target="_blank">';
+  assert.equal(openInNewTab('<!doctype html><html><head><meta charset="utf-8"><base target="_self"></head>'), `<!doctype html><html><head>${b}<meta charset="utf-8"><base target="_self"></head>`);
+  assert.equal(openInNewTab('<HEAD lang="a"><p>'), `<HEAD lang="a">${b}<p>`);
+  assert.equal(openInNewTab("<!DOCTYPE html><header>x</header>"), `<!DOCTYPE html>${b}<header>x</header>`);
+  assert.equal(openInNewTab("<p>"), `${b}<p>`);
 });
