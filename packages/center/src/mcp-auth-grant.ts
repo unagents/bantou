@@ -79,14 +79,14 @@ export function autoSubmitCsp(csp: string | null, origins: readonly string[]): s
 }
 
 /**
- * 通常の移動と確かめた要求を、その印の 2 つの header だけを足して MCP server へ送る。redirect は追わない。
- * fetch は使わない: node の fetch は `Sec-Fetch-Mode` を `cors` に書き換える。
+ * form の page を MCP server から読む。redirect は追わない。navigation = 通常の移動と確かめた要求で、その印の 2 つの header を足す。
+ * fetch は使わない: node の fetch は `Sec-Fetch-Mode: cors` を必ず付けるので、印を送れず、印を見る MCP server は手動の page も断る。
  */
-export function getAsNavigation(url: URL, signal: AbortSignal): Promise<Response> {
+export function getForm(url: URL, signal: AbortSignal, navigation: boolean): Promise<Response> {
   return new Promise((resolve, reject) => {
     const req = (url.protocol === "https:" ? httpsRequest : httpRequest)(
       url,
-      { method: "GET", agent: false, signal, headers: { accept: "text/html", "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" } },
+      { method: "GET", agent: false, signal, headers: { accept: "text/html", ...(navigation ? { "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" } : {}) } },
       (res) => {
         const headers = new Headers();
         for (const k of ["content-type", "content-security-policy"]) {

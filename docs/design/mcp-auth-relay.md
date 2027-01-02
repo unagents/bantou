@@ -60,7 +60,7 @@ mcpAppAuthPage が path を返す → Center が許可を 1 件残す（利用�
   → GET <MCP server>        2 つが在る時だけ、自動で送る page を返す
 ```
 
-- Web は browser の header をそのまま渡さない。確かめた結果の固定の値だけを付け、条件を欠けば何も付けない。browser が `X-Bantou-` の header を送っても使わない。`Sec-Fetch-User` は送らない browser が在るので見ない。
+- Web は browser の header をそのまま渡さない。確かめた結果の固定の値だけを付け、条件を欠けば何も付けない。その時は MCP server へも `Sec-Fetch-` の header を 1 つも送らない。browser が `X-Bantou-` の header を送っても使わない。`Sec-Fetch-User` は送らない browser が在るので見ない。
 - 許可は、条件を満たさない GET でも最初の 1 回で消える。callback には効かない。
 - MCP server の答えが 200 の html で、CSP が 1 つだけで、`script-src` が固定の hash だけ、`form-action` が設定に書いた origin の 1 つだけの時に、重ねる CSP を次に替える。違えば今までの CSP のままなので、script は動かず、button を押す page になる。
 

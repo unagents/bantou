@@ -78,12 +78,13 @@ const give = (name = "on", o: { session?: string; subject?: string; key?: string
   grants.give({ ...(o.session ? { session: o.session } : {}), name, page: `credential/form/${id}` }, { key: o.key ?? keyId, subject: o.subject ?? ALICE });
 const form = (name = "on", scope = "common") => `/mcp-auth/${scope}/${name}/credential/form/${id}`;
 const metadata = () => seen.map((h) => [h["sec-fetch-mode"], h["sec-fetch-dest"]]);
-/** 今までと同じ手動の page で、上流へ移動の印を送っていない。 */
+/** 今までと同じ手動の page で、上流へ Sec-Fetch の header を 1 つも送っていない（node の fetch は cors を付けてしまい、印を見る MCP server が断る）。 */
 const manual = async (why: string, r: ReturnType<typeof get>) => {
   const x = await r;
   assert.equal(x.status, 200, why);
   assert.equal(x.csp, `${AUTO_PAGE}, ${MCP_AUTH_CSP}`, why);
-  assert.ok(!seen.some((h) => h["sec-fetch-mode"] === "navigate" || h["sec-fetch-dest"] !== undefined), why);
+  const names = seen.flatMap((h) => Object.keys(h)).filter((k) => k.startsWith("sec-"));
+  assert.deepEqual(names, [], why);
 };
 
 test("固定の script の hash は、設計文書の script の物", () => {
@@ -187,7 +188,9 @@ test("上流の答えが契約と違えば、script を動かさない", async (
 
 test("callback では許可を使わず、移動の印も送らない", async () => {
   give();
-  await manual("callback", get("/mcp-auth/common/on/credential/callback?code=1&state=2"));
+  const r = await get("/mcp-auth/common/on/credential/callback?code=1&state=2");
+  assert.deepEqual([r.status, r.csp], [200, `${AUTO_PAGE}, ${MCP_AUTH_CSP}`]);
+  assert.ok(seen[0]!["sec-fetch-mode"] !== "navigate" && seen[0]!["sec-fetch-dest"] === undefined);
   assert.equal((await get(form())).csp, `${AUTO_PAGE}, ${AUTO_CSP}`);
 });
 

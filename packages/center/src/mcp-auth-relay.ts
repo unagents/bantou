@@ -6,7 +6,7 @@
  * - 接続名と status だけを log に出す。form の id・query・本文・先の error の文は出さない。
  */
 import type { McpAppCaller } from "./mcp-app-settings.js";
-import { autoSubmitCsp, getAsNavigation, type McpAuthGrants } from "./mcp-auth-grant.js";
+import { autoSubmitCsp, getForm, type McpAuthGrants } from "./mcp-auth-grant.js";
 import { effectiveRaw, type ConnectionsData } from "./mcp-connections.js";
 import { isLegacyConnection, isStdioDef } from "./mcp-server-def.js";
 
@@ -164,7 +164,7 @@ export function createMcpAuthRelay(deps: McpAuthRelayDeps): McpAuthRelay {
     const origins = route.callback ? [] : (deps.grants?.take(route, navigator) ?? []);
     try {
       const signal = AbortSignal.timeout(deps.timeoutMs ?? MCP_AUTH_TIMEOUT_MS);
-      const res = origins.length ? await getAsNavigation(url, signal) : await fetch(url, { method: "GET", redirect: "manual", headers: { accept: "text/html" }, signal });
+      const res = route.callback ? await fetch(url, { method: "GET", redirect: "manual", headers: { accept: "text/html" }, signal }) : await getForm(url, signal, origins.length > 0);
       const type = res.headers.get("content-type") ?? "";
       // 1xx・3xx と、page でない応答は渡さない（Location も渡さない）
       if (res.status < 200 || (res.status >= 300 && res.status < 400) || !/^text\/(html|plain)\s*(;|$)/i.test(type)) {
