@@ -158,7 +158,7 @@ export interface Stack {
   close(): Promise<void>;
 }
 
-export async function startStack(extraEnv: (center: FakeCenter) => Record<string, string> = () => ({})): Promise<Stack> {
+export async function startStack(extraEnv: (center: FakeCenter, webPort: number) => Record<string, string> = () => ({})): Promise<Stack> {
   const key = makeKey("e2e-kid");
   const jwks = await startJwks([key]);
   const center = await FakeCenter.start("e2e-center-token-0123456789");
@@ -803,7 +803,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
       WEB_SETTINGS_FILE: settingsFile,
       HOST: "127.0.0.1",
       PORT: String(port),
-      ...extraEnv(center),
+      ...extraEnv(center, port),
     },
   });
   let log = "";

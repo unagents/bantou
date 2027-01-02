@@ -2,7 +2,7 @@
 // called only by `callMcpAppTool`. An older center without the API: `fetchMcpAppTools` answers null (the list is not shown, no error).
 import { graphql } from "./graphql";
 import { isSchemaRejection } from "./session-changes-util";
-import { M_MCP_APP_CALL_TOOL, M_MCP_APP_CANCEL, M_MCP_APP_CLOSE, M_MCP_APP_OPEN, M_MCP_APP_READ_RESOURCE, Q_MCP_APP_TOOLS } from "./mcp-app-docs";
+import { M_MCP_APP_CALL_TOOL, M_MCP_APP_CANCEL, M_MCP_APP_CLOSE, M_MCP_APP_OPEN, M_MCP_APP_OPEN_SETTINGS, M_MCP_APP_READ_RESOURCE, Q_MCP_APP_TOOLS } from "./mcp-app-docs";
 import type { McpAppCallOrigin, McpAppCallResult, McpAppOpenResult, McpAppReadResult, McpAppTarget, McpAppToolsResult } from "./mcp-app-util";
 
 export * from "./mcp-app-docs";
@@ -19,9 +19,9 @@ export async function fetchMcpAppTools(target: McpAppTarget): Promise<McpAppTool
     throw e;
   }
 }
-/** Opens the connection and reads the tool's UI resource. Does not call the tool. */
-export const openMcpApp = async (target: McpAppTarget, toolName: string) =>
-  (await graphql.request<{ mcpAppOpen: McpAppOpenResult }>(M_MCP_APP_OPEN, { target: targetVar(target), toolName })).mcpAppOpen;
+/** Opens the connection and reads the tool's UI resource. Does not call the tool. `settingsOnly` (the web, #290): the center opens the direct entry point only. */
+export const openMcpApp = async (target: McpAppTarget, toolName: string, settingsOnly = false) =>
+  (await graphql.request<{ mcpAppOpen: McpAppOpenResult }>(settingsOnly ? M_MCP_APP_OPEN_SETTINGS : M_MCP_APP_OPEN, { target: targetVar(target), toolName })).mcpAppOpen;
 export const callMcpAppTool = async (appSessionId: string, callId: string, name: string, args: unknown, origin: McpAppCallOrigin) =>
   (await graphql.request<{ mcpAppCallTool: McpAppCallResult }>(M_MCP_APP_CALL_TOOL, { appSessionId, callId, name, arguments: args ?? null, origin })).mcpAppCallTool;
 export const readMcpAppResource = async (appSessionId: string, uri: string) =>

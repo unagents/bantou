@@ -75,6 +75,10 @@ describe("MCP Apps host: the proxy's URL", () => {
     assert.ok(mcpAppSandboxSrc("https://bantou.example:8443/", "https://bantou.example/", policy), "another port is another origin");
   });
 
+  test("#290: the web's sandbox on another port of the same host is another origin; the same origin is refused", () => {
+    assert.ok(mcpAppSandboxSrc("https://bantou.example:8443/mcp-app-sandbox", "https://bantou.example/", policy)?.startsWith("https://bantou.example:8443/mcp-app-sandbox?csp="));
+    for (const own of ["https://bantou.example/mcp-app-sandbox", "https://bantou.example:443/mcp-app-sandbox"]) assert.equal(mcpAppSandboxSrc(own, "https://bantou.example/", policy), null);
+  });
   test("no sandbox, the Host's own origin, or not a place to load: null", () => {
     for (const s of [undefined, null, "", "not a url", "https://bantou.example/sandbox.html", "HTTPS://BANTOU.example/x", "javascript:alert(1)", "data:text/html,x", "about:blank", "blob:https://x.example/1", "file:///tmp/x.html"])
       assert.equal(mcpAppSandboxSrc(s, "https://bantou.example/app", policy), null, String(s));

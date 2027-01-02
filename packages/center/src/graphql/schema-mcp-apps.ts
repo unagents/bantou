@@ -52,8 +52,11 @@ export const mcpAppsTypeDefs = /* GraphQL */ `
     mcpAppTools(target: McpAppTargetInput!): McpAppToolsResult!
   }
   extend type Mutation {
-    """ 接続を開き、その道具の UI の resource を読む（道具は呼ばない）。 """
-    mcpAppOpen(target: McpAppTargetInput!, toolName: String!): McpAppOpenResult!
+    """
+    接続を開き、その道具の UI の resource を読む（道具は呼ばない）。
+    settingsOnly は Web の設定画面用で、唯一の直接起動の道具だけを開く。Web の利用者は true が必須、それ以外が true を送ると FORBIDDEN。
+    """
+    mcpAppOpen(target: McpAppTargetInput!, toolName: String!, settingsOnly: Boolean): McpAppOpenResult!
     """ appSessionId の接続にだけ tools/call を送る。 """
     mcpAppCallTool(appSessionId: ID!, callId: ID!, name: String!, arguments: JSON, origin: McpAppCallOrigin!): McpAppCallResult!
     """ 同じ接続への resources/read。 """

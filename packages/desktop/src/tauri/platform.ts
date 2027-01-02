@@ -43,7 +43,7 @@ export interface Platform {
     onClosed(handler: (label: string) => void): Promise<UnlistenFn>;
   };
   /** The URL of the MCP Apps sandbox proxy: an origin of its own (the `mcpappsandbox` scheme, src-tauri/src/mcp_app_sandbox.rs). */
-  mcpAppSandboxUrl?(): string | null;
+  mcpAppSandboxUrl?(): string | null | Promise<string | null>;
 }
 
 const logWrite = { info, warn, error } as const;

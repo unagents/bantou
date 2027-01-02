@@ -83,4 +83,6 @@ export interface GraphqlContext {
   launcher: boolean;
   /** 呼び出し元の鍵の種類（http.ts の認証の結果）。無ければ確定・取り消しは断る。 */
   client?: ClientIdentity;
+  /** Web の利用者の識別（WEB_SUBJECT_HEADER）。undefined = header が無い（Desktop）、null = 在るが不正（制限つきのまま断る）。 */
+  webSubject?: string | null;
 }

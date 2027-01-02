@@ -8,7 +8,7 @@ import { clipBody, scrub } from "./mcp.ts";
 import { Readable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import { centerUrl } from "./events.ts";
-import { graphqlRefusal } from "./graphql-guard.ts";
+import { graphqlRefusal, isWebSubject, WEB_SUBJECT_HEADER } from "./graphql-guard.ts";
 import { dropUnchangedSecrets, maskGraphqlAnswer, type SettingsRef } from "./graphql-secrets.ts";
 import { redactUrl } from "./normalize.ts";
 import type { Redactor } from "./redact.ts";
@@ -39,8 +39,8 @@ export interface GraphqlRelayOptions {
 }
 
 export interface GraphqlRelay {
-  /** Forward one POST. `accept` is the browser's (`text/event-stream` for a subscription). Never throws: a failure is a JSON `{ errors }` reply. */
-  forward(body: string, accept: string | undefined, signal?: AbortSignal): Promise<GraphqlReply>;
+  /** Forward one POST. `accept` is the browser's (`text/event-stream` for a subscription). `subject`: the verified user, told to the center (#290). Never throws: a failure is a JSON `{ errors }` reply. */
+  forward(body: string, accept: string | undefined, signal?: AbortSignal, subject?: string): Promise<GraphqlReply>;
 }
 
 const jsonReply = (status: number, message: string): GraphqlReply => {
@@ -123,12 +123,12 @@ export function createGraphqlRelay(opts: GraphqlRelayOptions): GraphqlRelay {
   }
 
   return {
-    async forward(body, accept, signal) {
+    async forward(body, accept, signal, subject) {
       if (Buffer.byteLength(body) > MAX_GRAPHQL_BYTES) return jsonReply(413, "body が大きすぎる");
       if (opts.guard !== false) {
         // an item sent back as the web was shown it (`***`) is unchanged: drop it before the center-only check
         body = await dropUnchangedSecrets(body, fetchCurrent);
-        const refused = graphqlRefusal(body);
+        const refused = graphqlRefusal(body, subject);
         if (refused) return jsonReply(refused.status, refused.message);
       }
       const target = await opts.getTarget();
@@ -144,6 +144,7 @@ export function createGraphqlRelay(opts: GraphqlRelayOptions): GraphqlRelay {
       if (signal?.aborted) return jsonReply(499, "client closed");
       signal?.addEventListener("abort", () => ac.abort(), { once: true });
       const headers: Record<string, string> = { "content-type": "application/json", accept: accept ?? "application/json" };
+      if (isWebSubject(subject)) headers[WEB_SUBJECT_HEADER] = subject;
       if (target.token) headers.authorization = `Bearer ${target.token}`;
       let res: Response;
       try {

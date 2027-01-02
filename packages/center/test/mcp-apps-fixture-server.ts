@@ -39,6 +39,12 @@ export interface FixtureOptions {
   /** tools/list の 1 ページの数（既定 3。ページを辿る事の確認）。 */
   pageSize?: number;
   serverName?: string;
+  /** 道具の一覧を差し替える（省略時は上の 7 つ）。 */
+  tools?: unknown[];
+  /** 足す画面の URI（中身は COUNTER_HTML）。 */
+  screens?: string[];
+  /** 道具ごとの tools/call の結果を差し替える。 */
+  results?: Record<string, () => unknown>;
 }
 
 export interface Fixture {
@@ -47,14 +53,17 @@ export interface Fixture {
   calls: Array<{ name: string; arguments: unknown }>;
   cancelled: unknown[];
   methods: string[];
+  /** resources/read で読まれた URI。 */
+  reads: string[];
   close(): Promise<void>;
 }
 
 export async function startFixture(opts: FixtureOptions = {}): Promise<Fixture> {
   const pageSize = opts.pageSize ?? 3;
+  const tools = opts.tools ?? TOOLS;
   let counter = 0;
   const waiting = new Map<unknown, () => void>();
-  const fx: Omit<Fixture, "url" | "close"> = { initializeParams: [], calls: [], cancelled: [], methods: [] };
+  const fx: Omit<Fixture, "url" | "close"> = { initializeParams: [], calls: [], cancelled: [], methods: [], reads: [] };
 
   const send = (res: ServerResponse, status: number, body?: unknown): void => {
     if (body === undefined) {
@@ -78,15 +87,19 @@ export async function startFixture(opts: FixtureOptions = {}): Promise<Fixture> 
       case "tools/list": {
         const start = params.cursor === undefined ? 0 : Number(params.cursor);
         const end = start + pageSize;
-        return ok({ tools: TOOLS.slice(start, end), ...(end < TOOLS.length ? { nextCursor: String(end) } : {}) });
+        return ok({ tools: tools.slice(start, end), ...(end < tools.length ? { nextCursor: String(end) } : {}) });
       }
       case "resources/read": {
-        const r = RESOURCES[String(params.uri)];
+        const uri = String(params.uri);
+        fx.reads.push(uri);
+        const r = opts.screens?.includes(uri) ? { uri, mimeType: "text/html;profile=mcp-app", text: COUNTER_HTML } : RESOURCES[uri];
         return r ? ok({ contents: [r] }) : fail(-32002, "resource not found");
       }
       case "tools/call": {
         const args = (params.arguments ?? {}) as Record<string, unknown>;
         fx.calls.push({ name: String(params.name), arguments: params.arguments });
+        const replaced = opts.results?.[String(params.name)];
+        if (replaced) return ok(await replaced());
         const text = (t: string, structuredContent?: unknown) => ok({ content: [{ type: "text", text: t }], ...(structuredContent !== undefined ? { structuredContent } : {}) });
         switch (params.name) {
           case "show_counter":

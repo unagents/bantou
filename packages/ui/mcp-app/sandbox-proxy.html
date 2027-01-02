@@ -3,10 +3,19 @@
   The Sandbox proxy of the MCP Apps host (specification 2026-01-26, "Sandbox proxy"). It is served from an origin other than the
   Host's, with the Content-Security-Policy header taken from the `csp` query (the desktop: src-tauri/src/mcp_app_sandbox.rs).
   It only relays: it makes no request of its own and never answers one.
+  The web serves it from an origin of its own and writes two exact origins into `mcp-app-host-origin` (#290): the Host's (a message of the
+  parent window from another origin is ignored, and nothing is sent to another origin) and the page's own (`data-own`: the page does
+  nothing when it was moved to another origin, such as the Host's own by a redirect that drops the port). Empty (the desktop): the
+  origin of the first resource-ready is kept.
+  `data-inner`: the `sandbox` of the inner iframe, when the web fixes it. It is used where the Host is on the same host name (cookies are
+  shared by every port): without `allow-same-origin` the View runs in an opaque origin and has no cookie. No message can loosen it.
+  There the View is spoken to over a MessagePort of its first document, not over the window: a page the frame is moved to later has
+  the same window and the same origin "null", but no port, so none of its messages is relayed and it receives none.
 -->
 <html>
   <head>
     <meta charset="utf-8" />
+    <meta name="mcp-app-host-origin" content="" data-own="" data-inner="" />
     <title>MCP App sandbox</title>
     <style>
       html, body { margin: 0; height: 100%; background: transparent; }
@@ -21,15 +30,35 @@
         if (!host || host === window) return;
         var PREFIX = "ui/notifications/sandbox-";
         var ALLOW = { camera: "camera", microphone: "microphone", geolocation: "geolocation", clipboardWrite: "clipboard-write" };
-        var hostOrigin = null; // the origin that sent the resource; later messages of the Host must come from it
+        var origins = document.querySelector('meta[name="mcp-app-host-origin"]');
+        var fixed = origins.getAttribute("content");
+        if (fixed && origins.getAttribute("data-own") !== window.location.origin) return;
+        var hostOrigin = fixed || null; // the origin that sent the resource; later messages of the Host must come from it
+        var opaque = (fixed && origins.getAttribute("data-inner")) || null;
         var inner = null;
+        var port = null; // opaque only: the end of the View's first document
+        var ticket = opaque && Array.prototype.join.call(window.crypto.getRandomValues(new Uint32Array(4)), "-"); // known to that document only
+        var loaded = false; // one View per page
 
         function toHost(message) {
           try {
             host.postMessage(message, hostOrigin && hostOrigin !== "null" ? hostOrigin : "*");
           } catch (e) {
-            host.postMessage(message, "*"); // an origin the engine does not accept as a target (a custom scheme)
+            if (!fixed) host.postMessage(message, "*"); // an origin the engine does not accept as a target (a custom scheme)
           }
+        }
+
+        // Runs first in the View's document (opaque only). `window.parent` becomes the port, so a View that posts to its parent and
+        // compares `event.source` with it (the SDK does both) works unchanged.
+        function bindToDocument(ticket) {
+          document.currentScript.remove();
+          var channel = new MessageChannel();
+          var mine = channel.port1;
+          var post = mine.postMessage.bind(mine);
+          window.parent.postMessage(ticket, "*", [channel.port2]);
+          mine.postMessage = function (message) { post(message); };
+          mine.onmessage = function (ev) { window.dispatchEvent(new MessageEvent("message", { data: ev.data, source: mine })); };
+          window.parent = mine;
         }
 
         function load(params) {
@@ -40,7 +69,17 @@
           var p = params.permissions;
           if (p && typeof p === "object") for (var k in ALLOW) if (Object.prototype.hasOwnProperty.call(p, k) && p[k]) allow.push(ALLOW[k]);
           if (allow.length) f.setAttribute("allow", allow.join("; "));
+          if (opaque) {
+            f.setAttribute("sandbox", opaque);
+            // after the doctype, before anything of the View
+            f.srcdoc = "<!doctype html><script>(" + bindToDocument + ")(" + JSON.stringify(ticket) + ")<\/script>" + params.html.replace(/^\s*<!doctype html>/i, "");
+            inner = f;
+            loaded = true;
+            document.body.appendChild(f);
+            return;
+          }
           inner = f;
+          loaded = true;
           document.body.appendChild(f);
           var doc = null;
           try { doc = f.contentDocument; } catch (e) { doc = null; }
@@ -53,24 +92,43 @@
           }
         }
 
+        function isSandboxMethod(d) {
+          return !!d && typeof d === "object" && typeof d.method === "string" && d.method.indexOf(PREFIX) === 0;
+        }
+        function fromView(d) {
+          if (isSandboxMethod(d)) return; // the View must not speak for the Sandbox
+          if (opaque && (!d || typeof d !== "object" || d.jsonrpc !== "2.0")) return;
+          toHost(d);
+        }
+
         window.addEventListener("message", function (ev) {
           var d = ev.data;
-          var sandboxMethod = !!d && typeof d === "object" && typeof d.method === "string" && d.method.indexOf(PREFIX) === 0;
+          var sandboxMethod = isSandboxMethod(d);
           if (ev.source === host) {
+            if (fixed && ev.origin !== fixed) return;
             if (sandboxMethod) {
-              if (d.method === PREFIX + "resource-ready" && !inner) {
+              if (d.method === PREFIX + "resource-ready" && !loaded) {
                 hostOrigin = ev.origin;
                 load(d.params || {});
               }
               return;
             }
             if (!inner || !inner.contentWindow || ev.origin !== hostOrigin) return;
-            inner.contentWindow.postMessage(d, "*");
+            if (opaque) {
+              if (port) port.postMessage(d);
+            } else inner.contentWindow.postMessage(d, "*");
             return;
           }
           if (inner && ev.source === inner.contentWindow) {
-            if (sandboxMethod) return; // the View must not speak for the Sandbox
-            toHost(d);
+            if (opaque) {
+              // Only the port is taken from the window, once. The first document makes it and sends it before any script of the View runs;
+              // the ticket tells it from a later document's, whatever the order of arrival. No port is ever sent to the window.
+              if (port || ev.origin !== "null" || d !== ticket || !ev.ports[0]) return;
+              port = ev.ports[0];
+              port.onmessage = function (e) { fromView(e.data); };
+              return;
+            }
+            fromView(d);
           }
         });
 
