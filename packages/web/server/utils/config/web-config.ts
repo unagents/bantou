@@ -13,7 +13,7 @@ import { checkMcpAppSandbox, checkWebConfig, DEFAULT_LISTEN_HOST, MIN_CENTER_TOK
  *   "listen": { "host": "127.0.0.1", "port": 3000 },                                 // 必須（port 必須、host の既定 127.0.0.1）
  *   "guard":  { "team": "<team>", "aud": "<aud>", "allowedEmails": ["a@example.invalid"],
  *               "proxyKey": "<key>", "certsUrl": "<url>" },                          // 欠けると守りが 500 で止める（certsUrl は任意）
- *   "mcpAppSandbox": { "url": "https://<Web の host>:8443/mcp-app-sandbox", "parentOrigin": "https://<Web の host>", "port": 3001 } // 任意。無ければ MCP App を表示しない
+ *   "mcpAppSandbox": { "url": "https://<Web の host>:8443/mcp-app-sandbox", "parentOrigin": "https://<Web の host>", "port": 3001 } // 任意（外の Worker が配る時は port の代わりに "external": true）。無ければ MCP App を表示しない
  * }
  *
  * error の文は「どの項目がどう誤りか」だけを書き、値（token・鍵）は出さない。
@@ -33,7 +33,8 @@ export interface WebConfig {
 export interface McpAppSandboxConfig {
   readonly url: string;
   readonly parentOrigin: string;
-  readonly port: number;
+  /** 待ち受ける port。無い時は、外（Cloudflare の Worker）が page を配る。 */
+  readonly port?: number;
 }
 
 export class WebConfigError extends Error {

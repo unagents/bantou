@@ -12,7 +12,7 @@ const CENTER_KEYS = new Set(["url", "token"]);
 const LISTEN_KEYS = new Set(["host", "port"]);
 const GUARD_KEYS = new Set(["team", "aud", "allowedEmails", "proxyKey", "certsUrl"]);
 
-const SANDBOX_KEYS = new Set(["url", "parentOrigin", "port"]);
+const SANDBOX_KEYS = new Set(["url", "parentOrigin", "port", "external"]);
 
 /** query・fragment・user の無い URL か。https だけ。http は試験用の loopback だけ。 */
 function plainUrl(v) {
@@ -24,14 +24,14 @@ function plainUrl(v) {
     return undefined;
   }
   if (u.href !== v && u.href !== `${v}/`) return undefined;
-  if (u.search || u.hash || u.username || u.password || !/^(?:\/[A-Za-z0-9_-]+)*\/?$/.test(u.pathname)) return undefined;
+  if (u.search || u.hash || u.username || u.password || !/^(?:\/[A-Za-z0-9_-]+(?:\.[A-Za-z0-9]+)?)*\/?$/.test(u.pathname)) return undefined;
   const local = u.hostname === "localhost" || u.hostname === "127.0.0.1";
   return u.protocol === "https:" || (u.protocol === "http:" && local) ? u : undefined;
 }
 
 /**
  * MCP Apps の Sandbox の設定（docs/design/mcp-apps-web-settings.md 3 章）。`url` = Sandbox の page の公開の URL、`parentOrigin` = Web の公開の
- * origin、`port` = この host で Sandbox だけが待ち受ける port。Web と同じ origin は受けない（host が同じなら port を変える）。
+ * origin、`port` = この host で Sandbox だけが待ち受ける port。`external: true` = page は外（Cloudflare の Worker）が配り、待ち受けない（`port` は書かない）。Web と同じ origin は受けない（host が同じなら port を変える）。
  */
 export function checkMcpAppSandbox(json, listenPort, err) {
   if (!isObj(json)) return void err("mcpAppSandbox: url・parentOrigin・port を持つオブジェクトで書く");
@@ -40,10 +40,15 @@ export function checkMcpAppSandbox(json, listenPort, err) {
   const url = plainUrl(json.url);
   let parent = plainUrl(json.parentOrigin);
   if (parent && parent.pathname !== "/") parent = undefined;
-  if (!url) err("mcpAppSandbox.url: https の URL を書く（query を付けない。path は英数字と - _ だけ）");
+  if (!url) err("mcpAppSandbox.url: https の URL を書く（query を付けない。path は英数字と - _ と拡張子だけ）");
   if (!parent) err("mcpAppSandbox.parentOrigin: https の origin だけを書く（path を付けない）");
   if (url && parent && url.origin === parent.origin) err("mcpAppSandbox.url: parentOrigin と違う origin（host か port）にする");
-  const { port } = json;
+  const { port, external } = json;
+  if (external !== undefined && external !== true) err("mcpAppSandbox.external: true と書くか、項目を消す");
+  if (external === true) {
+    if (port !== undefined) err("mcpAppSandbox.port: external の時は書かない（待ち受けない）");
+    return url && parent ? { url: url.href, parentOrigin: parent.origin } : undefined;
+  }
   if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535) err("mcpAppSandbox.port: 1〜65535 の整数で書く");
   else if (port === listenPort) err("mcpAppSandbox.port: listen.port と違う port にする");
   return url && parent ? { url: url.href, parentOrigin: parent.origin, port } : undefined;

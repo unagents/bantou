@@ -96,6 +96,9 @@ test("設定: 別の origin だけを受ける。同じ host は port が違え�
   };
   assert.deepEqual(check({}), { errors: [], config: { url: "https://web.example:8443/mcp-app-sandbox", parentOrigin: "https://web.example", port: 3001 } });
   assert.deepEqual(check({ url: "https://app.example" }).config?.url, "https://app.example/");
+  // 外の Worker が配る時: 明示した時だけ port を省ける
+  const page = "https://web.example:8443/mcp-app-sandbox/index.html";
+  assert.deepEqual(check({ url: page, port: undefined, external: true }), { errors: [], config: { url: page, parentOrigin: "https://web.example" } });
   for (const bad of [
     { url: "https://web.example/mcp-app-sandbox" },
     { url: "https://web.example:443/mcp-app-sandbox" },
@@ -112,5 +115,11 @@ test("設定: 別の origin だけを受ける。同じ host は port が違え�
     { port: "3001" },
     { port: 0 },
     { extra: 1 },
+    { port: undefined },
+    { external: true },
+    { port: undefined, external: false },
+    { port: undefined, external: "true" },
+    { url: "https://web.example/mcp-app-sandbox/index.html", port: undefined, external: true },
+    { url: "https://web.example:8443/..html" },
   ]) assert.ok(check(bad).errors.length > 0, JSON.stringify(bad));
 });

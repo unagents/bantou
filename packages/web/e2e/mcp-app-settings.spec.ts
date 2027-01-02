@@ -1,10 +1,13 @@
 import { createHash } from "node:crypto";
 import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
 import { createServer as createNetServer, type AddressInfo } from "node:net";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { expect, test as base, type Page } from "@playwright/test";
 import { startStack, type Stack } from "./stack";
 import { startSettingsCenter, type SettingsCenter } from "../test/server/utils/mcp-app-center";
 import { superbashCall, superbashRead, superbashSettingsHtml, SUPERBASH_TOOLS } from "../test/server/utils/superbash-074";
+import { createSandboxWorker } from "../sandbox-worker/worker";
 import { closeServer } from "../test/server/utils/guard/helpers";
 
 // #290: phone の設定画面 → 接続の「設定」→ App → 画面専用の道具 → 戻る → 閉じる。設定の読み書きは stack の偽 Center が、
@@ -168,6 +171,32 @@ test("#290: 別の host 名の Sandbox では、内側も今までどおり自�
     await context.close();
   } finally {
     world.inner = before;
+    await stack.close();
+  }
+});
+
+test("#290: 外の Worker が page を配る Web で、App を開き、画面専用の道具を使い、戻る", async ({ browser, real, world }, info) => {
+  const url = `${world.origin}/mcp-app-sandbox/index.html`;
+  const stack = await startStack((_c, webPort) => ({ MCP_APP_SANDBOX: JSON.stringify({ url, parentOrigin: `http://127.0.0.1:${webPort}`, external: true }) }));
+  const worker = createSandboxWorker({ url, parentOrigin: stack.base }, readFileSync(fileURLToPath(new URL("../../ui/mcp-app/sandbox-proxy.html", import.meta.url)), "utf8"));
+  // Cloudflare の代わり: Worker は https の要求だけを受ける
+  world.edge = async (req, res) => {
+    const r = worker.fetch(new Request(`https://${req.headers.host}${req.url}`, { method: req.method }));
+    res.writeHead(r.status, Object.fromEntries(r.headers)).end(Buffer.from(await r.arrayBuffer()));
+  };
+  try {
+    await join({ stack, current: real });
+    stack.setCenterSettings({ mcpServers: real.servers });
+    const context = await browser.newContext({ ...info.project.use, baseURL: stack.base, extraHTTPHeaders: stack.headers });
+    const page = await context.newPage();
+    const app = await openApp(page);
+    await expect(app.locator("#probe")).toHaveText("null blocked blocked auth-hidden blocked own-tried");
+    await app.locator("#save").click();
+    await expect(app.locator("#out")).toContainText("save_setting ok");
+    await page.getByTestId("center-common-mcp-app-close").click();
+    await expect(page.getByTestId("mcp-tools-direct-open").first()).toBeVisible();
+    await context.close();
+  } finally {
     await stack.close();
   }
 });

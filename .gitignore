@@ -22,3 +22,6 @@ packages/agent-bridge/dist/
 /.vmix/
 /.vmix-tmp/
 .tmp-worker-parity-*
+
+# MCP App の Sandbox の Worker の artifact（packages/web の build:sandbox-worker が作る。host 名を含む）
+packages/web/.sandbox-worker/
