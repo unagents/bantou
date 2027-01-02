@@ -20,10 +20,10 @@ const tick = (ms = 10) => new Promise((r) => setTimeout(r, ms));
 const byName = (name: string) =>
   name === "increment" ? contract.call.viewIncrement.response : name === "show_counter" ? contract.call.userShowCounter.response : name === "model_only" ? contract.call.viewModelOnly.response : contract.call.unknownTool.response;
 
-interface Over { callTool?: (name: string, origin: string) => Promise<any> | any; viewOk?: boolean; viewGate?: Promise<boolean>; linkOk?: boolean; dropView?: () => void | Promise<void>; linkGate?: Promise<boolean>; authView?: "ok" | "throw"; platform?: "web" | "desktop"; realCallId?: boolean; theme?: McpAppHostTheme; tools?: any[]; settingsEntry?: string; beforeConnect?: (host: McpAppHost) => void }
+interface Over { callTool?: (name: string, origin: string) => Promise<any> | any; viewOk?: boolean; viewGate?: Promise<boolean>; linkOk?: boolean; dropView?: () => void | Promise<void>; linkGate?: Promise<boolean>; authView?: "ok" | "throw"; platform?: "web" | "desktop"; realCallId?: boolean; theme?: McpAppHostTheme; tools?: any[]; settingsEntry?: string; beforeConnect?: (host: McpAppHost) => void; authForm?: { now: () => number; page: (sid: string, href: string) => Promise<string | null> } }
 
 async function setup(over: Over = {}) {
-  const log = { calls: [] as any[], reads: [] as string[], cancels: [] as string[], closes: [] as string[], viewAsks: [] as string[], linkAsks: [] as string[], opened: [] as string[], linkArgs: [] as unknown[][], authOpened: [] as unknown[][], authClosed: [] as unknown[][], heights: [] as number[], statuses: [] as string[], logs: [] as any[], order: [] as string[] };
+  const log = { calls: [] as any[], reads: [] as string[], cancels: [] as string[], closes: [] as string[], viewAsks: [] as string[], linkAsks: [] as string[], opened: [] as string[], linkArgs: [] as unknown[][], authOpened: [] as unknown[][], authClosed: [] as unknown[][], heights: [] as number[], statuses: [] as string[], logs: [] as any[], forms: [] as string[], order: [] as string[] };
   let n = 0;
   // #268: the signal each consent was asked with (the View's request it is for).
   const signals = { view: [] as (AbortSignal | undefined)[], link: [] as (AbortSignal | undefined)[] };
@@ -70,6 +70,7 @@ async function setup(over: Over = {}) {
           },
         }
       : {}),
+    ...(over.authForm ? { authForm: { ...over.authForm, go: (path: string) => void log.forms.push(path) } } : {}),
     onHeight: (px) => void log.heights.push(px),
     onStatus: (s) => void log.statuses.push(s),
     onLog: (level, data) => void log.logs.push({ level, data }),
@@ -109,7 +110,7 @@ async function setup(over: Over = {}) {
     await tick();
     return r;
   };
-  return { host, log, signals, notes, requests, rq, rqId, nt, init };
+  return { host, log, signals, notes, requests, rq, rqId, nextId: () => id, nt, init };
 }
 
 describe("MCP Apps host: pure helpers", () => {
@@ -209,6 +210,242 @@ describe("MCP Apps host: the bridge", () => {
     for (const name of ["model_step", "denied_step"]) assert.ok((await s.rq("tools/call", { name, arguments: {} })).error, name);
     assert.equal(s.log.viewAsks.length, 6);
     assert.equal(s.log.calls.length, 0);
+  });
+
+  // #290: what one press inside the View may open: the form that was in the result of the call it made, at once, once, and only when the
+  // center knows it. `press` = the Sandbox page's word for the call that follows, as the transport gives it to the Host.
+  const FORM = "http://127.0.0.1:7391/credential/form/abc123";
+  const PAGE = "/api/mcp-auth/common/sb/credential/form/abc123";
+  const formResult = (url: unknown = FORM, more: object = {}) => ({ status: "OK", result: { content: [], structuredContent: { status: "waiting", action: { type: "open", url } }, ...more } });
+  const formApp = async (over: Over = {}, page: (sid: string, href: string) => Promise<string | null> = async () => PAGE) => {
+    const clock = { t: 100_000 };
+    const s = await setup({ tools: SETTINGS_TOOLS, settingsEntry: "entry", callTool: () => formResult(), linkOk: false, platform: "web", authForm: { now: () => clock.t, page }, ...over });
+    await s.init();
+    // press: true = a new press, a number = that press, false = none
+    let presses = 0;
+    const callId = (name = "step", press: boolean | number = true, args: object = {}) => {
+      // the id the next request gets: the Sandbox page tells it before the request itself
+      const probe = s.nextId();
+      if (press !== false) s.host.userPressed(probe, press === true ? ++presses : press);
+      return s.rqId("tools/call", { name, arguments: args });
+    };
+    return { s, clock, callId, call: (...a: Parameters<typeof callId>) => callId(...a).done, open: async (url = FORM) => (await s.rq("ui/open-link", { url })).result?.isError !== true };
+  };
+  type FormApp = Awaited<ReturnType<typeof formApp>>;
+  const refused = async (what: string, over: Over, act: (x: FormApp) => Promise<unknown>, url = FORM) => {
+    const x = await formApp(over);
+    await act(x);
+    assert.equal(await x.open(url), false, what);
+    assert.deepEqual([x.s.log.forms, x.s.log.linkAsks], [[], [new URL(url).href]], what);
+  };
+
+  test("#290: the form in the result of the pressed call is opened without the consent, once", async () => {
+    const asked: unknown[] = [];
+    const x = await formApp({}, async (...a) => (asked.push(a), PAGE));
+    await x.call();
+    assert.equal(await x.open(), true);
+    assert.deepEqual([asked, x.s.log.forms, x.s.log.linkAsks, x.s.log.opened], [[[SID, FORM]], [PAGE], [], []]);
+    assert.equal(await x.open(), false);
+    assert.deepEqual([asked.length, x.s.log.forms.length, x.s.log.linkAsks], [1, 1, [FORM]]);
+    // the screen is read between the press and the call, and the next press is on its own
+    x.clock.t += 300;
+    await x.s.rq("resources/read", { uri: "ui://fixture/step" });
+    await x.call();
+    await x.s.rq("resources/read", { uri: "ui://fixture/step" });
+    assert.equal(await x.open(), true);
+  });
+
+  test("#290: asked for as before: no press, an old press, or a press that was for something else", async () => {
+    await refused("nothing was called", {}, async () => {});
+    await refused("a call with no press", {}, (x) => x.call("step", false));
+    await refused("a press said for another request", {}, async (x) => (x.s.host.userPressed(99_999, 1), x.call("step", false)));
+    await refused("the link comes late", {}, async (x) => (await x.call(), (x.clock.t += 5001)));
+    await refused("a later call with no press", {}, async (x) => (await x.call(), x.call("step", false)));
+    await refused("a second call of one press", {}, async (x) => (await x.call(), (x.clock.t += 1000), x.call("step", 1)));
+    await refused("a second call of one press, long after", {}, async (x) => (await x.call(), (x.clock.t += 60_000), x.call("step", 1)));
+    await refused("a press before the last one used", {}, async (x) => (await x.call("step", 5), x.call("step", 4)));
+    for (const press of [undefined, null, "2", NaN, Infinity, 1.5, 0, -1]) await refused(`no number of a press: ${String(press)}`, {}, (x) => (x.s.host.userPressed(x.s.nextId(), press), x.call("step", false)));
+    await refused("a call of its own after the press went to a tool that is asked for", { viewOk: true }, async (x) => (await x.call("both"), (x.clock.t += 1000), x.call("step", 1)));
+    // the call the word was for never came to the Host (not valid, for one), and the View uses its id again later
+    await refused("an old word of a press", {}, async (x) => (x.s.host.userPressed(x.s.nextId(), 1), (x.clock.t += 1001), x.call("step", false)));
+    await refused("a run of the Host after the call", {}, async (x) => (await x.call(), x.s.host.runTool("entry", {})));
+    await refused("a tool the agent may call too", { viewOk: true }, (x) => x.call("both"));
+    await refused("opened by hand", { settingsEntry: undefined, viewOk: true }, (x) => x.call());
+    await refused("the desktop", { authForm: undefined, platform: "desktop" }, (x) => x.call());
+  });
+
+  test("#290: asked for as before: the call failed, was cancelled, or its result has another address", async () => {
+    await refused("a status", { callTool: () => ({ status: "TIMEOUT", result: null }) }, (x) => x.call());
+    await refused("isError", { callTool: () => formResult(FORM, { isError: true }) }, (x) => x.call());
+    await refused("another address", { callTool: () => formResult("http://127.0.0.1:7391/credential/form/other") }, (x) => x.call());
+    await refused("no address", { callTool: okCall }, (x) => x.call());
+    await refused("the address is in the text only", { callTool: () => ({ status: "OK", result: { content: [{ type: "text", text: FORM }] } }) }, (x) => x.call());
+    await refused("an ordinary link that was in the result is not a form", { authForm: { now: () => 0, page: async () => null }, callTool: () => formResult("https://docs.example/") }, (x) => x.call(), "https://docs.example/");
+    let answer!: (v: unknown) => void;
+    await refused("cancelled", { callTool: () => new Promise((r) => (answer = r)) }, async (x) => {
+      const c = x.callId();
+      await tick();
+      await x.s.nt("notifications/cancelled", { requestId: c.id, reason: "user" });
+      await tick();
+      answer(formResult());
+      await tick();
+    });
+  });
+
+  test("#290: a slow answer, and two calls at once: only the newest call counts, within its time", async () => {
+    const answers: ((v: unknown) => void)[] = [];
+    const slow = await formApp({ callTool: () => new Promise((r) => answers.push(r)) });
+    const a = slow.callId();
+    await tick();
+    slow.clock.t += 30_001;
+    answers[0]!(formResult());
+    await a.done;
+    assert.equal(await slow.open(), false);
+
+    answers.length = 0;
+    const two = await formApp({ callTool: () => new Promise((r) => answers.push(r)) });
+    const first = two.callId();
+    await tick();
+    const second = two.callId("step", false);
+    await tick();
+    answers[1]!(formResult());
+    answers[0]!(formResult());
+    await Promise.all([first.done, second.done]);
+    assert.equal(await two.open(), false);
+    assert.deepEqual(two.s.log.forms, []);
+  });
+
+  test("#290: one link uses the press up, whatever it was", async () => {
+    const x = await formApp();
+    await x.call();
+    assert.equal(await x.open("https://docs.example/"), false);
+    assert.equal(await x.open(), false);
+    assert.deepEqual([x.s.log.forms, x.s.log.linkAsks], [[], ["https://docs.example/", FORM]]);
+  });
+
+  test("#290: an address the center does not know, a failure, or an answer that is not a form of the relay: asked for as before", async () => {
+    const bad = [null, "", FORM, "https://evil.example/credential/form/a", "//evil.example/api/mcp-auth/common/sb/credential/form/a", "/api/mcp-auth/common/sb/credential/callback", "/api/graphql", "/api/mcp-auth/common/../x/credential/form/a", `${PAGE}?a=1`, `${PAGE}#a`, `${PAGE}/`, "/api/mcp-auth/common/s%62/credential/form/a", "javascript:alert(1)"];
+    for (const answer of [...bad, "throw"]) {
+      const x = await formApp({}, async () => {
+        if (answer === "throw") throw new Error("down");
+        return answer as string | null;
+      });
+      await x.call();
+      assert.equal(await x.open(), false, String(answer));
+      assert.deepEqual([x.s.log.forms, x.s.log.linkAsks], [[], [FORM]], String(answer));
+    }
+  });
+
+  test("#290: another act, or the end of the time, while the center is asked: the late answer opens nothing by itself", async () => {
+    const late = async (what: string, act: (x: FormApp) => unknown, asks = [FORM]) => {
+      let answer!: (v: string) => void;
+      const x = await formApp({}, () => new Promise((r) => (answer = r)));
+      await x.call();
+      const link = x.s.rqId("ui/open-link", { url: FORM });
+      await tick();
+      await act({ ...x, link } as never);
+      await tick();
+      answer(PAGE);
+      await link.done;
+      assert.deepEqual([x.s.log.forms, x.s.log.linkAsks], [[], asks], what);
+    };
+    await late("another call", (x) => x.call("step", false));
+    await late("another pressed call", (x) => ((x.clock.t += 4999), x.call()));
+    await late("another link", (x) => x.open("https://docs.example/"), ["https://docs.example/", FORM]);
+    await late("a link that is not valid", (x) => x.s.rq("ui/open-link", { url: "javascript:alert(1)" }));
+    await late("a run of the Host", (x) => x.s.host.runTool("entry", {}));
+    await late("the time is over", (x) => (x.clock.t += 5001));
+  });
+
+  test("#290: a link request cancelled while the center is asked goes nowhere and asks nothing", async () => {
+    let answer!: (v: string) => void;
+    const x = await formApp({}, () => new Promise((r) => (answer = r)));
+    await x.call();
+    const link = x.s.rqId("ui/open-link", { url: FORM });
+    await tick();
+    await x.s.nt("notifications/cancelled", { requestId: link.id, reason: "user" });
+    await tick();
+    answer(PAGE);
+    await tick();
+    assert.deepEqual([x.s.log.forms, x.s.log.linkAsks], [[], []]);
+  });
+
+  test("#290: a link that is not valid uses the press up too", async () => {
+    const x = await formApp();
+    await x.call();
+    await x.s.rq("ui/open-link", { url: "javascript:alert(1)" });
+    assert.equal(await x.open(), false);
+    assert.deepEqual([x.s.log.forms, x.s.log.linkAsks], [[], [FORM]]);
+  });
+
+  test("#290: on the way to the form, the calls of the View are refused and not sent; a press of the user, and the end of the time, let them through", async () => {
+    const left = async (over: Over = {}) => {
+      const x = await formApp(over);
+      await x.call();
+      assert.equal(await x.open(), true);
+      const sent = x.s.log.calls.length;
+      return { ...x, more: () => x.s.log.calls.length - sent };
+    };
+    const failed = (r: any) => !!r.error || r.result?.isError === true;
+
+    const poll = await left();
+    for (const t of [0, 1000, 58_999]) {
+      poll.clock.t += t;
+      assert.equal(failed(await poll.call("step", false)), true);
+      assert.equal(failed(await poll.call("step", 1)), true, "the press already used");
+    }
+    assert.deepEqual([poll.more(), poll.s.log.cancels, poll.s.log.statuses, poll.s.log.viewAsks], [0, [], [], []]);
+    // reading a screen is no act to the center; a link is asked for as before and the center is not asked about it
+    await poll.s.rq("resources/read", { uri: "ui://fixture/step" });
+    assert.equal(poll.s.log.reads.length, 1);
+    assert.equal(await poll.open("https://docs.example/"), false);
+    assert.deepEqual([poll.s.log.linkAsks, poll.s.log.forms], [["https://docs.example/"], [PAGE]]);
+    // still here after the time (the user stopped the page): the View works again
+    poll.clock.t += 1;
+    assert.equal(failed(await poll.call("step", false)), false);
+    assert.equal(poll.more(), 1);
+
+    const pressed = await left();
+    assert.equal(failed(await pressed.call()), false);
+    assert.equal(failed(await pressed.call("step", false)), false);
+    assert.equal(pressed.more(), 2);
+
+    const run = await left();
+    await run.s.host.runTool("entry", {});
+    assert.equal(failed(await run.call("step", false)), false);
+    assert.equal(run.more(), 2);
+  });
+
+  test("#290: a call that waited for its consent while the screen left is not sent; where the form was only asked for, nothing is held", async () => {
+    let yes!: (v: boolean) => void;
+    const x = await formApp({ viewGate: new Promise((r) => (yes = r)) });
+    const waits = x.callId("both", false);
+    await tick();
+    await x.call();
+    assert.equal(await x.open(), true);
+    yes(true);
+    assert.ok((await waits.done).error ?? (await waits.done).result?.isError);
+    assert.deepEqual(x.s.log.calls.map((c: any) => c.name ?? c[2]).filter((n: string) => n === "both"), []);
+
+    const asked = await formApp({}, async () => null);
+    await asked.call();
+    assert.equal(await asked.open(), false);
+    const before = asked.s.log.calls.length;
+    await asked.call("step", false);
+    assert.equal(asked.s.log.calls.length, before + 1);
+  });
+
+  test("#290: an App closed while the center is asked goes nowhere", async () => {
+    let answer!: (v: string) => void;
+    const x = await formApp({}, () => new Promise((r) => (answer = r)));
+    await x.call();
+    void x.s.rq("ui/open-link", { url: FORM });
+    await tick();
+    const closing = x.s.host.close();
+    answer(PAGE);
+    await closing;
+    await tick();
+    assert.deepEqual([x.s.log.forms, x.s.log.linkAsks], [[], []]);
   });
 
   const link = (uri: unknown) => ({ type: "resource_link", uri, name: "screen" });

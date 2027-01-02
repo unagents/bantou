@@ -62,7 +62,7 @@ Web とは別の origin の page（proxy）が、その中の iframe で View �
 - **埋め込み**: `frame-ancestors` は `parentOrigin` だけ。
 - **CSP**: query は、画面側の `buildMcpAppCsp` が作る文と全体が一致する物だけを受け、違う時、重複や他の項目が在る時、長すぎる時は既定の制限にする。App が宣言した source のうち、`parentOrigin` の host を指す物は port を問わず除く。`'self'` も除く。tunnel と Access は port を分けないので、Sandbox の port の他の path は Web に届き得るため。
 - **内側の iframe**: Web と host 名が同じ（port だけ違う）時は、`allow-scripts allow-forms` に固定し、View を opaque origin で動かす。仕様は、内側の `sandbox` を Host が決める事を認めている（`sandbox-resource-ready` の `sandbox`）。server が設定から決めて page に書くので、message では緩められない。host 名が違う時と Desktop は、今までどおり `allow-same-origin` を含む。
-- **View との message**: 内側が opaque の時、window と origin（`null`）では、iframe が移った先の文書を見分けられない。page は View の HTML の先頭に短い script を置き、最初の文書が作った `MessagePort` を 1 つだけ受け取る。受け取りは一度だけで、page ごとの使い捨ての値で最初の文書の物と確かめる。page から window へ port を送る事は無い。以後の中継は両方向ともこの port だけで行い、JSON-RPC 2.0 の形の物だけを通す。port は文書に結び付くので、移った先の文書は 1 件も送れず、受け取れない。View からは `window.parent` が port に見え、公式の SDK はそのまま動く。1 つの page は 1 つの View だけを動かす。
+- **View との message**: 内側が opaque の時、window と origin（`null`）では、iframe が移った先の文書を見分けられない。page は View の HTML の先頭に短い script を置き、最初の文書が作った `MessagePort` を 1 つだけ受け取る。受け取りは一度だけで、page ごとの使い捨ての値で最初の文書の物と確かめる。page から window へ port を送る事は無い。以後の中継は port だけで行い（View へ送る物と、View から受ける物の 2 本）、JSON-RPC 2.0 の形の物だけを通す。port は文書に結び付くので、移った先の文書は 1 件も送れず、受け取れない。View からは `window.parent` が port に見え、公式の SDK はそのまま動く。1 つの page は 1 つの View だけを動かす。
 - **移動先の読み込み**: App が宣言していない origin への移動は、page の CSP の `frame-src` で読み込まれない。`frameDomains` に宣言した origin へは移れるが、上のとおり中継されない。
 - **message の照合**: 画面は、iframe の window で、かつ Sandbox の origin からの message だけを受け、送り先もその origin に限る。page は、親の window で、かつ `parentOrigin` からの message だけを受け、送り先も限る。
 - **port が落ちた時**: page は自分の origin を設定と比べ、違えば何もしない。Access が port を落として Web の origin へ redirect しても、View は親の origin では動かない。
@@ -130,6 +130,7 @@ Superbash v0.7.4（`4c394623b765ebc2e0c83ce0886f203073fc638f`）の実物の pag
 | `mcpAppCallTool` | 直接起動の道具を引数なし（または空の object）で呼ぶ。または `VIEW` で、`visibility` が `["app"]` だけで、`uiResourceUri` が紐付いた画面の道具を呼ぶ |
 | `mcpAppReadResource` | 紐付いた画面の URI |
 | `mcpAppCancel` / `mcpAppClose` | 自分の App session |
+| `mcpAppAuthPage` | 自分の App session で、中継した道具の結果に在った form の URL。1 つの URL に 1 回だけ（[mcp-auth-relay.md](./mcp-auth-relay.md)） |
 
 - 紐付いた画面は、直接起動の道具の `uiResourceUri` と、Center が中継した直接起動の成功の結果に在る `resource_link`。比べ方は ADR 0001 と同じ（query を除いた全体の一致）。View の申告や、他の道具の結果からは紐付かない。
 - 利用者の識別が不正な要求は、header が無い物とは扱わず、`mcpAppOpen` は `FORBIDDEN`、他は `CLOSED` か `false` にする。
@@ -146,6 +147,35 @@ Superbash v0.7.4（`4c394623b765ebc2e0c83ce0886f203073fc638f`）の実物の pag
 | Desktop | 今までどおり、持ち主を問わず最も古い物。Web の利用者の物も閉じ得る |
 
 Desktop の側を変えないのは、Web の物を除くと、Web の利用者が 8 つ開いた時に Desktop が開けなくなるため。失敗する open は、自分の物も閉じない。
+
+### 登録から認証の form へ
+
+Web の設定 App で利用者が登録を押すと、確認を挟まず、同じ tab で認証の form へ移る。App は今までどおり標準の `ui/open-link` で form の URL を渡すだけで、画面は次を全て満たす時だけ確認を省く。
+
+1. 接続の「設定」ボタンから開いた App の**中を利用者が押し**、その直後に、画面専用の道具（4 章）が 1 つ呼ばれた。
+2. その呼び出しが 30 秒以内に成功し、結果の `structuredContent` に、開こうとする URL その物が在った。
+3. 結果から 5 秒以内の、最初の `ui/open-link` である。1 回の押下で 1 回だけ使える。失敗、`isError`、取消、次の道具の呼び出し、別の link、画面を閉じた時に無くなる。4 の答えを待つ間に別の操作が在った時と、答えが 5 秒の期限を過ぎた時も、移らない。
+4. Center の `mcpAppAuthPage` が、その URL に対する Web 自身の中継の path を返した。Center が見る条件は [mcp-auth-relay.md](./mcp-auth-relay.md)。
+5. 返った path が、中継の form の形（`/api/mcp-auth/.../credential/form/<英数字>`）に一致する。
+
+1 つでも欠ければ、今までの URL の確認を出す。普通の外部リンク、任意の URL、`model` にも見せる道具の同意、Desktop は変わらない。古い Center では 4 が失敗するので、確認が出る。
+
+App の中の押下かどうかは、Sandbox の page が決める。
+
+- **数え方**: page が View の HTML の先頭に置く script（3 章）が、利用者の押下だけを 1 回ずつ数える。指とマウスは `pointerup`（主の button と 1 本目の指だけ。右や中の button、2 本目の指は数えない）、key は Enter と空白の最初の `keydown` で、どれも browser が本物と印を付けた物（`isTrusted`）に限る。`click` は使わない。key を押し続けると、本物の印の付いた物が何度も出るため。
+- **伝え方**: 押下と View の要求は、View の script が届かない `MessagePort` で page へ送る。View は同じ realm で動き、組み込みの関数を全て差し替えられるので、この port では event を受けず、使う関数は View の script より先に取っておく。
+- **知らせ**: 親の画面の押下（「設定」ボタンなど）は、View の文書にも、別の origin の page の `navigator.userActivation` にも現れない。page は、5 秒以内の押下と印の両方が在る時だけ、中継する `tools/call` の前に、その要求の id と押下の番号を画面へ知らせる（`ui/notifications/sandbox-user-activation`）。View が同じ形の message を送っても、page が捨てる。
+- **使い方**: 画面は、Sandbox の window と origin からの知らせだけを受け、1 秒以内に届いた同じ id の呼び出しにだけ使う。1 つの番号で数える呼び出しは、道具や結果に関わらず 1 つだけ。2 つ目は押下として数えない。別の押下なら、間が短くても数える。番号の無い知らせ（前の版の page）は使わない。
+- 押下から呼び出しまでの間に画面を読んでもよいが、約 5 秒を過ぎると確認が出る。読み上げの機能などが `click` だけを起こす時も、確認が出る。
+
+この知らせを使うのは、Sandbox の host 名が Web と同じ時（View が opaque origin で動く時）だけである。host 名が違う時は、View が Sandbox の page と同じ origin になり、page の名で知らせを偽れるので、今までの確認を出す。
+
+この知らせは Sandbox の page の変更なので、**Worker の artifact の作り直しと再配備が要る**。前の page のままでは 1 が成り立たず、今までの確認が出る。
+
+- App が渡す URL が端末の loopback の住所でも、移る先は Web の中継になる。画面と log に元の URL を出さない。
+- form へ移ると決めた後は、page が来るまで、App からの道具の呼び出しを Center へ送らずに断る。App が自動で状態を読むと、Center にはそれが次の操作になり、この form のために渡した物が消えるため。利用者が App の中を新しく押した時、画面の側から道具を実行した時、60 秒を過ぎた時は、断るのをやめる。画面を読む事、普通の link、画面を閉じる事は変わらない。
+- 新しい tab は使わない。server の答えを待った後に開く tab は、browser が止める事が在る。
+- 移ると App は画面から消える。provider から戻った後の完了は、MCP server の側で決まる。provider のログインと同意は今までどおり要る。
 
 ## 5. 残る制限
 

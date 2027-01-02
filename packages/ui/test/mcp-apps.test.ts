@@ -24,8 +24,8 @@ describe("MCP Apps host: documents", () => {
 
   test("the six documents are valid on the design's schema", () => {
     const all = Object.entries(docs);
-    assert.deepEqual(all.map(([k]) => k).sort(), ["M_MCP_APP_CALL_TOOL", "M_MCP_APP_CANCEL", "M_MCP_APP_CLOSE", "M_MCP_APP_OPEN", "M_MCP_APP_OPEN_SETTINGS", "M_MCP_APP_READ_RESOURCE", "Q_MCP_APP_TOOLS"]);
-    for (const [name, d] of all) if (name !== "M_MCP_APP_OPEN_SETTINGS") assert.deepEqual(gql.validate(schema, gql.parse(d)).map((e) => e.message), [], name);
+    assert.deepEqual(all.map(([k]) => k).sort(), ["M_MCP_APP_AUTH_PAGE", "M_MCP_APP_CALL_TOOL", "M_MCP_APP_CANCEL", "M_MCP_APP_CLOSE", "M_MCP_APP_OPEN", "M_MCP_APP_OPEN_SETTINGS", "M_MCP_APP_READ_RESOURCE", "Q_MCP_APP_TOOLS"]);
+    for (const [name, d] of all) if (name !== "M_MCP_APP_OPEN_SETTINGS" && name !== "M_MCP_APP_AUTH_PAGE") assert.deepEqual(gql.validate(schema, gql.parse(d)).map((e) => e.message), [], name);
   });
 
   test("#290: the open of the web differs only by settingsOnly, which a center without the argument refuses", () => {

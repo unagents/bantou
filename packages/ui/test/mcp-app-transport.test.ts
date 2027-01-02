@@ -49,6 +49,22 @@ test("the web: a message of another window is left to its own listeners", async 
   await t.close();
 });
 
+test("the web: the Sandbox page's word of a press is given to the Host and is not a message of the protocol", async () => {
+  const { win } = frame();
+  const pressed: unknown[] = [];
+  const t = mcpAppFrameTransport(win, ORIGIN, (id, press) => pressed.push([id, press]));
+  let heard = 0;
+  t.onmessage = () => void heard++;
+  await t.start();
+  const press = (source: unknown, origin: string) => bus.dispatchEvent(Object.assign(new Event("message"), { source, origin, data: { jsonrpc: "2.0", method: "ui/notifications/sandbox-user-activation", params: { id: 7, press: 3 } } }));
+  press({}, ORIGIN);
+  press(win, "https://bantou.example");
+  assert.deepEqual(pressed, []);
+  press(win, ORIGIN);
+  assert.deepEqual([pressed, heard], [[[7, 3]], 0]);
+  await t.close();
+});
+
 test("the desktop: the source window alone, as before", async () => {
   const { win, sent } = frame();
   const t = mcpAppFrameTransport(win, null);

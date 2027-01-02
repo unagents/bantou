@@ -11,6 +11,7 @@
   shared by every port): without `allow-same-origin` the View runs in an opaque origin and has no cookie. No message can loosen it.
   There the View is spoken to over a MessagePort of its first document, not over the window: a page the frame is moved to later has
   the same window and the same origin "null", but no port, so none of its messages is relayed and it receives none.
+  What the View sends comes over a second port that no script of the View can reach. The presses of the user (#290) come over it too.
 -->
 <html>
   <head>
@@ -36,7 +37,10 @@
         var hostOrigin = fixed || null; // the origin that sent the resource; later messages of the Host must come from it
         var opaque = (fixed && origins.getAttribute("data-inner")) || null;
         var inner = null;
-        var port = null; // opaque only: the end of the View's first document
+        var port = null; // opaque only: the way to the View's first document
+        var fromPort = null; // opaque only: the way from it
+        var presses = 0; // opaque only (#290): the presses of the user inside the View, and when the last one came
+        var pressedAt = 0;
         var ticket = opaque && Array.prototype.join.call(window.crypto.getRandomValues(new Uint32Array(4)), "-"); // known to that document only
         var loaded = false; // one View per page
 
@@ -48,15 +52,31 @@
           }
         }
 
-        // Runs first in the View's document (opaque only). `window.parent` becomes the port, so a View that posts to its parent and
+        // Runs first in the View's document (opaque only). `window.parent` becomes a port, so a View that posts to its parent and
         // compares `event.source` with it (the SDK does both) works unchanged.
+        // `send` is the way to this page. The View runs in the same realm and may replace every built-in, so nothing here may hand it that port:
+        // the function is strict (no `caller`), no event ever fires on the port (`window.event`), and what is used after this moment is
+        // taken now. `isTrusted` is an own property that cannot be redefined.
         function bindToDocument(ticket) {
+          "use strict";
           document.currentScript.remove();
-          var channel = new MessageChannel();
-          var mine = channel.port1;
-          var post = mine.postMessage.bind(mine);
-          window.parent.postMessage(ticket, "*", [channel.port2]);
-          mine.postMessage = function (message) { post(message); };
+          var down = new MessageChannel();
+          var up = new MessageChannel();
+          var mine = down.port1;
+          var send = up.port1.postMessage.bind(up.port1);
+          var getter = function (type, name) {
+            return Function.prototype.call.bind(Object.getOwnPropertyDescriptor(type.prototype, name).get);
+          };
+          var key = getter(KeyboardEvent, "key");
+          var repeat = getter(KeyboardEvent, "repeat");
+          var button = getter(MouseEvent, "button");
+          var primary = getter(PointerEvent, "isPrimary");
+          // One message for each press of the user, before the View hears of it: the main button or the first finger, as for a click. Not
+          // `click` itself: a key held down makes many.
+          window.addEventListener("pointerup", function (ev) { if (ev.isTrusted && primary(ev) && button(ev) === 0) send(null); }, true);
+          window.addEventListener("keydown", function (ev) { if (ev.isTrusted && !repeat(ev) && (key(ev) === "Enter" || key(ev) === " ")) send(null); }, true);
+          window.parent.postMessage(ticket, "*", [down.port2, up.port2]);
+          mine.postMessage = function (message) { send({ message: message }); };
           mine.onmessage = function (ev) { window.dispatchEvent(new MessageEvent("message", { data: ev.data, source: mine })); };
           window.parent = mine;
         }
@@ -98,6 +118,11 @@
         function fromView(d) {
           if (isSandboxMethod(d)) return; // the View must not speak for the Sandbox
           if (opaque && (!d || typeof d !== "object" || d.jsonrpc !== "2.0")) return;
+          // Opaque only (#290; elsewhere the View shares the origin of this page and could forge it): tells the Host which press of the user
+          // this call comes with. The Host takes one call for each press. A press in the Host is not one: it reaches neither the View's
+          // document nor the activation of this page, as the Host is of another origin. The View cannot say it: see above.
+          if (opaque && d.method === "tools/call" && presses && window.performance.now() - pressedAt <= 5000 && navigator.userActivation && navigator.userActivation.isActive)
+            toHost({ jsonrpc: "2.0", method: PREFIX + "user-activation", params: { id: d.id, press: presses } });
           toHost(d);
         }
 
@@ -121,11 +146,16 @@
           }
           if (inner && ev.source === inner.contentWindow) {
             if (opaque) {
-              // Only the port is taken from the window, once. The first document makes it and sends it before any script of the View runs;
+              // Only the two ports are taken from the window, once. The first document makes it and sends them before any script of the View runs;
               // the ticket tells it from a later document's, whatever the order of arrival. No port is ever sent to the window.
-              if (port || ev.origin !== "null" || d !== ticket || !ev.ports[0]) return;
+              if (port || ev.origin !== "null" || d !== ticket || ev.ports.length !== 2) return;
               port = ev.ports[0];
-              port.onmessage = function (e) { fromView(e.data); };
+              fromPort = ev.ports[1];
+              fromPort.onmessage = function (e) {
+                if (e.data) return fromView(e.data.message);
+                presses++;
+                pressedAt = window.performance.now();
+              };
               return;
             }
             fromView(d);
