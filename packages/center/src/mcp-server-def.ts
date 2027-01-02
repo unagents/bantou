@@ -29,6 +29,32 @@ export const isLegacyConnection = (v: unknown): boolean => isRec(v) && Object.ha
 export const isStdioDef = (d: McpServerDef): boolean => d.type === undefined || d.type === "stdio";
 
 /**
+ * 認証用の form を自動で送ってよい先の origin（docs/adr/0002）。Center だけが使う項目で、agent の起動の設定には載せない。
+ */
+export const AUTH_AUTO_SUBMIT_KEY = "authAutoSubmitOrigins";
+const AUTO_SUBMIT_MAX = 8;
+const isHttpsOrigin = (v: unknown): boolean => {
+  if (typeof v !== "string" || v.length > 300 || !v.startsWith("https://") || v.includes("*")) return false;
+  try {
+    return new URL(v).origin === v;
+  } catch {
+    return false;
+  }
+};
+const isAutoSubmitList = (v: unknown): v is string[] => Array.isArray(v) && v.length <= AUTO_SUBMIT_MAX && v.every(isHttpsOrigin);
+/** 接続に書いてある送り先。http の普通の設定だけ。無い・形が違う・旧形式は空（自動にしない）。 */
+export function autoSubmitOriginsOf(raw: unknown): readonly string[] {
+  if (!isRec(raw) || isLegacyConnection(raw) || raw.type !== "http") return [];
+  const v = raw[AUTH_AUTO_SUBMIT_KEY];
+  return isAutoSubmitList(v) ? v : [];
+}
+/** agent の起動の設定に載せる形（Center だけが使う項目を除く）。 */
+export function withoutCenterKeys(def: McpServerDef): McpServerDef {
+  const { [AUTH_AUTO_SUBMIT_KEY]: _, ...rest } = def;
+  return rest;
+}
+
+/**
  * 普通の MCP の設定 1 件の検査。claude が起動できない形だけを断る（誤りの文に値は含めない）。
  * - object であること。type は書くなら文字列。
  * - stdio（type 無しか "stdio"）は command（空でない文字列）。args は文字列の配列、env は文字列の値の object。
@@ -44,6 +70,7 @@ export function serverDefIssues(v: unknown): string[] {
   if (v.args !== undefined && !(Array.isArray(v.args) && v.args.every((a) => typeof a === "string"))) out.push("args は文字列の配列");
   if (v.env !== undefined && !isStrRecord(v.env)) out.push("env は文字列の値の object");
   if (v.headers !== undefined && !isStrRecord(v.headers)) out.push("headers は文字列の値の object");
+  if (v[AUTH_AUTO_SUBMIT_KEY] !== undefined && !isAutoSubmitList(v[AUTH_AUTO_SUBMIT_KEY])) out.push(`${AUTH_AUTO_SUBMIT_KEY} は https の origin（path なし）の配列（${AUTO_SUBMIT_MAX} 個以内。効くのは http の server だけ）`);
   return out;
 }
 

@@ -12,7 +12,7 @@
 import { effectiveRaw, isPlain, validateAny, type ConnectionsData, type McpConnection } from "./mcp-connections.js";
 import { isCoordinatorEntry } from "./coordinator-mcp.js";
 import { claudeAllowRule, claudeDenyRule, claudeEnvRef, toClaudeEntry } from "./agents/registry.js";
-import { createSecretAlloc, headerOf, isStdioDef, memoryDefOf, type McpServerDef, type SecretAlloc } from "./mcp-server-def.js";
+import { createSecretAlloc, headerOf, isStdioDef, memoryDefOf, withoutCenterKeys, type McpServerDef, type SecretAlloc } from "./mcp-server-def.js";
 import type { SecretsStore } from "./mcp-secrets.js";
 import { BANTOU_SERVER_KEY, MEMORY_SERVER_KEY, MESSENGER_SERVER_KEY } from "./wrapper.js";
 
@@ -62,7 +62,7 @@ export function buildSessionMcp(
     }
     const c = v.value;
     if (isPlain(c)) {
-      out.servers[name] = toClaudeEntry(c, alloc);
+      out.servers[name] = toClaudeEntry(withoutCenterKeys(c), alloc);
       if (coordinator !== null && isCoordinatorEntry(c, coordinator)) out.coordinator = true;
       out.allow.push(claudeAllowRule(name));
       out.attached.push(name);
@@ -102,7 +102,7 @@ export const MEMORY_SECRET_ENV_PREFIX = "BANTOU_MEMORY_SECRET_";
  */
 export function memoryEntry(def: McpServerDef, session: string, alloc: SecretAlloc = createSecretAlloc(MEMORY_SECRET_ENV_PREFIX)): { entry: McpServerDef; env: Record<string, string> } {
   // 旧形式 { url, token, agentId } も読み替える（token を argv に出さない）
-  const d: McpServerDef = { ...(memoryDefOf(def) ?? def) };
+  const d: McpServerDef = withoutCenterKeys(memoryDefOf(def) ?? def);
   if (!isStdioDef(d) && headerOf(d.headers, "X-Agent-Id") === undefined) d.headers = { ...((d.headers as Record<string, string> | undefined) ?? {}), "X-Agent-Id": session };
   return { entry: toClaudeEntry(d, alloc), env: alloc.env };
 }

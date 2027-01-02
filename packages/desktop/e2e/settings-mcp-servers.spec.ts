@@ -230,6 +230,21 @@ test.describe("settings: extra MCP servers and external memory (the desktop that
     expect((sess[0] as { settings: Record<string, unknown> }).settings).not.toHaveProperty("mcpServers");
   });
 
+  test("an item the form does not show (authAutoSubmitOrigins, docs/adr/0002) stays when that connection or another one is edited", async ({ page }) => {
+    await page.goto("/");
+    await mock(page, (m) => {
+      m.centerCommonSettings = { mcpServers: { web: { type: "http", url: "https://tools.example/mcp", headers: { Authorization: "Bearer old-token" }, authAutoSubmitOrigins: ["https://provider.example"] } } };
+    });
+    const web = { type: "http", url: "https://tools.example/mcp", headers: { Authorization: "Bearer new-token" }, authAutoSubmitOrigins: ["https://provider.example"] };
+    await openMcp(page);
+    await field(await openRow(page, "web"), "mcp-tool-header-value").fill("Bearer new-token");
+    await row(page, "web").getByTestId("mcp-tool-save").click();
+    await expect(row(page, "web").getByTestId("mcp-tool-form")).toHaveCount(0);
+    expect(await mock(page, (m) => m.centerCommonSettings.mcpServers)).toEqual({ web });
+    await addStdio(page, "tools", STDIO);
+    expect(await mock(page, (m) => m.centerCommonSettings.mcpServers)).toEqual({ web, tools: STDIO_SAVED });
+  });
+
   test("empty-string arguments and names like __proto__ are saved as typed: the argument rows keep their count and order, only the remove button drops one", async ({ page }) => {
     await page.goto("/");
     await mock(page, (m) => {

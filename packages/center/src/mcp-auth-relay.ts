@@ -5,6 +5,8 @@
  * - redirect は追わない。接続の header・鍵と、呼び出し元の header は送らない。
  * - 接続名と status だけを log に出す。form の id・query・本文・先の error の文は出さない。
  */
+import type { McpAppCaller } from "./mcp-app-settings.js";
+import { autoSubmitCsp, getByFetch, getForm, type McpAuthGrants } from "./mcp-auth-grant.js";
 import { effectiveRaw, type ConnectionsData } from "./mcp-connections.js";
 import { isLegacyConnection, isStdioDef } from "./mcp-server-def.js";
 
@@ -55,8 +57,9 @@ function limitsForms(csp: string): boolean {
   });
 }
 
-function safeHeaders(type: string, csp: string | null): Record<string, string> {
-  const own = csp && limitsForms(csp) ? MCP_AUTH_CSP : `${MCP_AUTH_CSP}; form-action 'none'`;
+/** auto = 自動で送る page に重ねる CSP（autoSubmitCsp）。無ければ script を動かさない。 */
+function safeHeaders(type: string, csp: string | null, auto?: string): Record<string, string> {
+  const own = auto ?? (csp && limitsForms(csp) ? MCP_AUTH_CSP : `${MCP_AUTH_CSP}; form-action 'none'`);
   return {
     "content-type": type,
     "content-security-policy": csp ? `${csp}, ${own}` : `default-src 'none', ${own}`,
@@ -66,6 +69,8 @@ function safeHeaders(type: string, csp: string | null): Record<string, string> {
   };
 }
 
+/** Web が付ける印か利用者の識別の形が違う要求。MCP server へも許可へも届かせない。 */
+export const mcpAuthRefused = (): McpAuthReply => pageReply(403, "この要求では認証の画面を開けません。");
 export const mcpAuthNotFound = (): McpAuthReply => pageReply(404, "not found");
 export const mcpAuthMethodNotAllowed = (): McpAuthReply => {
   const r = pageReply(405, "method not allowed");
@@ -118,34 +123,19 @@ export function authPagePath(data: ConnectionsData, target: { session?: string; 
   return url === own.href || (webOrigin !== undefined && url === webOrigin + web) ? web : undefined;
 }
 
-/** 上限までの本文。超えたら undefined（残りは読まない）。 */
-async function readCapped(res: Response): Promise<string | undefined> {
-  if (!res.body) return "";
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  const reader = res.body.getReader();
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) return Buffer.concat(chunks).toString("utf8");
-    size += value.byteLength;
-    if (size > MCP_AUTH_MAX_BYTES) {
-      await reader.cancel().catch(() => {});
-      return undefined;
-    }
-    chunks.push(value);
-  }
-}
-
 export interface McpAuthRelayDeps {
   /** その時の接続の設定。呼ぶたびに読み直す。 */
   connections: () => ConnectionsData;
   log?: (m: string) => void;
   timeoutMs?: number;
+  /** form を自動で送る許可（docs/adr/0002）。無ければ常に手動。 */
+  grants?: McpAuthGrants;
 }
-export type McpAuthRelay = (route: McpAuthRoute, query: string) => Promise<McpAuthReply>;
+/** navigator = Web が「画面からの通常の移動」と確かめた要求の利用者。確かめていなければ渡さない。 */
+export type McpAuthRelay = (route: McpAuthRoute, query: string, navigator?: McpAppCaller) => Promise<McpAuthReply>;
 
 export function createMcpAuthRelay(deps: McpAuthRelayDeps): McpAuthRelay {
-  return async (route, query) => {
+  return async (route, query, navigator) => {
     const done = (r: McpAuthReply, why = ""): McpAuthReply => {
       deps.log?.(`mcp-auth ${route.callback ? "callback" : "form"}: 接続 ${route.name} → ${r.status}${why && ` (${why})`}`);
       return r;
@@ -154,17 +144,21 @@ export function createMcpAuthRelay(deps: McpAuthRelayDeps): McpAuthRelay {
     const url = pageUrl(deps.connections(), route);
     if (!url) return done(mcpAuthNotFound(), "対象の接続が無い");
     if (route.callback) url.search = query;
+    // 合わない要求でも、許可はここで消える
+    const origins = route.callback ? [] : (deps.grants?.take(route, navigator) ?? []);
     try {
-      const res = await fetch(url, { method: "GET", redirect: "manual", headers: { accept: "text/html" }, signal: AbortSignal.timeout(deps.timeoutMs ?? MCP_AUTH_TIMEOUT_MS) });
-      const type = res.headers.get("content-type") ?? "";
+      const signal = AbortSignal.timeout(deps.timeoutMs ?? MCP_AUTH_TIMEOUT_MS);
+      const res = await (route.callback ? getByFetch(url, signal, { accept: "text/html" }, MCP_AUTH_MAX_BYTES) : getForm(url, signal, origins.length > 0, MCP_AUTH_MAX_BYTES));
+      const { status, type, csp } = res;
       // 1xx・3xx と、page でない応答は渡さない（Location も渡さない）
-      if (res.status < 200 || (res.status >= 300 && res.status < 400) || !/^text\/(html|plain)\s*(;|$)/i.test(type)) {
-        await res.body?.cancel().catch(() => {});
+      if (status < 200 || (status >= 300 && status < 400) || status > 599 || !/^text\/(html|plain)\s*(;|$)/i.test(type)) {
+        res.drop();
         return done(pageReply(502, FAILED), "page でない応答");
       }
-      const body = await readCapped(res);
+      const body = await res.read();
       if (body === undefined) return done(pageReply(502, FAILED), "大きすぎる");
-      return done({ status: res.status, headers: safeHeaders(type, res.headers.get("content-security-policy")), body });
+      const auto = origins.length && status === 200 && /^text\/html\s*(;|$)/i.test(type) ? autoSubmitCsp(csp, origins) : undefined;
+      return done({ status, headers: safeHeaders(type, csp, auto), body }, auto && "自動の送信");
     } catch {
       // error の文は URL を含み得るので読まない
       return done(pageReply(502, FAILED), "つながらない");

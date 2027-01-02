@@ -6,7 +6,9 @@ import type { AddressInfo } from "node:net";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { KEY_KINDS, KEY_PATH, type ClientKeys, type KeyKind } from "./client-keys.js";
 import { clientIdentityOf, setClientIdentity, type ClientIdentity } from "./client-identity.js";
-import { MCP_AUTH_PREFIX, mcpAuthMethodNotAllowed, mcpAuthNotFound, parseMcpAuthPath, type McpAuthRelay, type McpAuthReply } from "./mcp-auth-relay.js";
+import { WEB_SUBJECT_HEADER, webSubjectOf } from "./mcp-app-settings.js";
+import { WEB_NAVIGATION_HEADER, WEB_NAVIGATION_VALUE } from "./mcp-auth-grant.js";
+import { MCP_AUTH_PREFIX, mcpAuthMethodNotAllowed, mcpAuthNotFound, mcpAuthRefused, parseMcpAuthPath, type McpAuthRelay, type McpAuthReply } from "./mcp-auth-relay.js";
 import { LAUNCHER_HEADER, launcherMatches } from "./launcher.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
@@ -525,7 +527,12 @@ export async function startHttpServer(opts: {
     let r: McpAuthReply;
     if (req.method !== "GET") r = mcpAuthMethodNotAllowed();
     else if (!route) r = mcpAuthNotFound();
-    else r = await relay(route, q < 0 ? "" : url.slice(q + 1));
+    else {
+      const mark = req.headers[WEB_NAVIGATION_HEADER];
+      const subject = mark === WEB_NAVIGATION_VALUE ? webSubjectOf(req.headers[WEB_SUBJECT_HEADER]) : undefined;
+      if (mark !== undefined && !subject) r = mcpAuthRefused();
+      else r = await relay(route, q < 0 ? "" : url.slice(q + 1), subject ? { key: clientIdentityOf(req)?.id ?? null, subject } : undefined);
+    }
     if (res.destroyed) return;
     res.writeHead(r.status, r.headers);
     res.end(r.body);

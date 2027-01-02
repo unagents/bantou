@@ -36,6 +36,7 @@ import { SESSION_MCP_PATH, startHttpServer, type HttpHandle } from "./http.js";
 import { createConnectionsStore } from "./mcp-connections.js";
 import { createSecretsStore } from "./mcp-secrets.js";
 import { createMcpApps } from "./mcp-apps.js";
+import { createMcpAuthGrants } from "./mcp-auth-grant.js";
 import { createMcpAuthRelay } from "./mcp-auth-relay.js";
 import { existsSync, renameSync } from "node:fs";
 import { createMcpSource } from "./mcp-source.js";
@@ -182,7 +183,9 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   const connections = createConnectionsStore(dirname(resolve(configPath)), log);
   const mcpSecrets = createSecretsStore(dirname(resolve(configPath)), log);
   // MCP Apps（設定画面から登録済みの接続の UI を開く）。設定と鍵は呼ばれるたびに今の値を読む。sessions は後で作るので、呼ばれる時に参照する
+  const authGrants = createMcpAuthGrants({ connections: () => sessions.mcpConnections().data });
   const mcpApps = createMcpApps({
+    authGrants,
     connections: () => sessions.mcpConnections().data,
     secret: (name) => mcpSecrets.get(name)?.value,
     log,
@@ -690,7 +693,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     const keyRange = createRangeCheck(config.keyRanges ?? []);
     http = await startHttpServer({
       isConversation: isConversationSession,
-      mcpAuth: createMcpAuthRelay({ connections: () => sessions.mcpConnections().data, log }),
+      mcpAuth: createMcpAuthRelay({ connections: () => sessions.mcpConnections().data, log, grants: authGrants }),
       clientKeys,
       keyRange,
       createServer: (launcher) => makeServer(launcher === true),
