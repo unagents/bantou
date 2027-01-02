@@ -68,7 +68,7 @@ MCP server は自分の住所で form の URL を作るので、そのままで�
 - 返すのは次の全部を満たす時だけ。1 つでも欠ければ `null` で、画面は今までどおり URL を見せて同意を取る。
   1. その App session が生きていて、同じ鍵・同じ利用者の物。Desktop は対象外。
   2. その session の画面専用の道具の結果（`structuredContent`）に、同じ URL が在った。View が作った URL は受けない。
-  3. その URL をまだ渡していない。使用済みの記録は session が終わるまで捨てず、1 つの session で 64 件に達したら以後は渡さない。form 自身の 1 回限りと期限は、MCP server が見る。
+  3. その form をまだ渡していない。記録は中継の path で持つので、同じ form を接続の URL と Web の公開の URL のどちらで示しても、合わせて 1 回だけ。使用済みの記録は session が終わるまで捨てず、1 つの session で 64 件に達したら以後は渡さない。form 自身の 1 回限りと期限は、MCP server が見る。
   4. URL が次のどちらかと、文字列として完全に同じ。
      - 登録済みの接続の form の page の URL
      - この Web の公開の origin + この接続の中継の path（MCP server に 2 章の入口を渡した時）。origin は、Web の backend が守りで `Host` との一致を確かめた `Origin` を `X-Bantou-Web-Origin` で Center へ伝えた物で、無ければ一致しない。

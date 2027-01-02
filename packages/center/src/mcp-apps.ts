@@ -152,7 +152,7 @@ interface AppSession {
   tools: Map<string, McpAppTool>;
   calls: Map<string, AbortController>;
   timer?: NodeJS.Timeout;
-  /** Web の利用者が開いた制限つきの session だけが持つ。screens = 紐付いた画面（query を除いた URI）、forms = 画面専用の道具の結果に在った form の URL（新しい物だけ）、given = 渡し済みの物（session が終わるまで残す）。 */
+  /** Web の利用者が開いた制限つきの session だけが持つ。screens = 紐付いた画面（query を除いた URI）、forms = 画面専用の道具の結果に在った form の URL（新しい物だけ）、given = 渡し済みの中継の path（session が終わるまで残す）。 */
   web?: { owner: McpAppOwner; entry: string; screens: Set<string>; forms: string[]; given: Set<string> };
 }
 
@@ -431,11 +431,7 @@ export function createMcpApps(deps: McpAppsDeps): McpApps {
         if (tooLarge(result, maxResult)) return done("TOO_LARGE");
         // 画面を紐付けるのは、利用者の起点で呼んだ直接起動の道具の結果だけ（docs/adr/0001）
         if (s.web && origin === "USER" && name === s.web.entry) for (const u of linkedScreens(result)) s.web.screens.add(u);
-        // 状態の問い合わせは同じ URL を返し続けるので、渡し済みの物は数えない
-        if (s.web && name !== s.web.entry) {
-          const { given } = s.web;
-          s.web.forms = [...new Set([...s.web.forms, ...formUrlsIn(result).filter((u) => !given.has(u))])].slice(-MAX_FORMS);
-        }
+        if (s.web && name !== s.web.entry) s.web.forms = [...new Set([...s.web.forms, ...formUrlsIn(result)])].slice(-MAX_FORMS);
         return done("OK", result);
       } catch (e) {
         if (ac.signal.aborted) return done(sessions.get(s.id) === s ? "CANCELLED" : "CLOSED");
@@ -470,14 +466,15 @@ export function createMcpApps(deps: McpAppsDeps): McpApps {
 
     authPage(appSessionId, url, caller, webOrigin) {
       const s = live(appSessionId, caller);
-      const path = typeof s !== "string" && s.web?.forms.includes(url) && s.web.given.size < MAX_GIVEN_FORMS ? authPagePath(deps.connections(), s.target, url, webOrigin) : undefined;
-      if (path && typeof s !== "string" && s.web) {
-        s.web.forms = s.web.forms.filter((u) => u !== url);
-        s.web.given.add(url);
-      }
+      if (typeof s === "string" || !s.web) return null;
+      const { forms, given } = s.web;
+      const path = forms.includes(url) ? authPagePath(deps.connections(), s.target, url, webOrigin) : undefined;
+      // 同じ form は内部の URL でも公開の URL でも同じ path になるので、path で 1 回だけにする
+      const ok = path !== undefined && !given.has(path) && given.size < MAX_GIVEN_FORMS;
+      if (ok) given.add(path);
       // url と path は form の id を含むので log に出さない
-      if (typeof s !== "string") note("auth-page", s.target, path ? "OK" : "FORBIDDEN");
-      return path ?? null;
+      note("auth-page", s.target, ok ? "OK" : "FORBIDDEN");
+      return ok ? path : null;
     },
 
     cancel(appSessionId, callId, caller) {

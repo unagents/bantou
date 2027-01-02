@@ -490,9 +490,16 @@ test("authPage: 道具の結果に在った、この接続の form だけを中�
     await t.give(other + RELAY);
     assert.equal(t.page(other + RELAY), null, other);
   }
-  await t.give(`https://web.example.test${RELAY}`);
-  assert.equal(t.env.apps.authPage(t.id, WEB + RELAY, A), null, "origin の分からない要求");
-  assert.equal(t.page(WEB + RELAY), RELAY);
+  // 同じ form を公開の URL で示しても、もう渡さない
+  await t.give(WEB + RELAY);
+  assert.equal(t.page(WEB + RELAY), null);
+  const next = await authEnv();
+  await next.give(WEB + RELAY);
+  assert.equal(next.env.apps.authPage(next.id, WEB + RELAY, A), null, "origin の分からない要求");
+  assert.equal(next.page(WEB + RELAY), RELAY);
+  // 逆の順でも同じ
+  await next.give(next.url);
+  assert.equal(next.page(next.url), null);
   assert.ok(t.env.logs.some((l) => l.includes("auth-page")));
   assert.ok(!t.env.logs.join("\n").includes(FORM_ID));
 });
