@@ -85,4 +85,6 @@ export interface GraphqlContext {
   client?: ClientIdentity;
   /** Web の利用者の識別（WEB_SUBJECT_HEADER）。undefined = header が無い（Desktop）、null = 在るが不正（制限つきのまま断る）。 */
   webSubject?: string | null;
+  /** Web の公開の origin（WEB_ORIGIN_HEADER）。Web backend が守りで確かめた物。無い・形が違えば undefined。 */
+  webOrigin?: string;
 }

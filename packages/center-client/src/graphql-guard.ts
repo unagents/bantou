@@ -70,14 +70,18 @@ export const WEB_ALLOWED_MUTATIONS: readonly string[] = [
   "mcpAppOpen",
   "mcpAppCallTool",
   "mcpAppReadResource",
+  // #286: the relay's path for a form the App was given (packages/center/src/mcp-apps.ts authPage); it spends the URL
+  "mcpAppAuthPage",
   "mcpAppCancel",
   "mcpAppClose",
 ];
 const allowed = new Set(WEB_ALLOWED_MUTATIONS);
-const MCP_APP_MUTATIONS: ReadonlySet<string> = new Set(["mcpAppOpen", "mcpAppCallTool", "mcpAppReadResource", "mcpAppCancel", "mcpAppClose"]);
+const MCP_APP_MUTATIONS: ReadonlySet<string> = new Set(["mcpAppOpen", "mcpAppCallTool", "mcpAppReadResource", "mcpAppAuthPage", "mcpAppCancel", "mcpAppClose"]);
 
 /** The header that tells the center which web user a request is for (packages/center/src/graphql/context.ts). Set by the backend only. */
 export const WEB_SUBJECT_HEADER = "x-bantou-web-subject";
+/** The header that tells the center the public origin of this Web (#286): the `Origin` the guard has checked. Set by the backend only. */
+export const WEB_ORIGIN_HEADER = "x-bantou-web-origin";
 /** A subject: the SHA-256 (hex) of the verified email. */
 export const isWebSubject = (v: unknown): v is string => typeof v === "string" && /^[0-9a-f]{64}$/.test(v);
 

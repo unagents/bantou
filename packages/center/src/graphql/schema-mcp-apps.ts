@@ -61,6 +61,11 @@ export const mcpAppsTypeDefs = /* GraphQL */ `
     mcpAppCallTool(appSessionId: ID!, callId: ID!, name: String!, arguments: JSON, origin: McpAppCallOrigin!): McpAppCallResult!
     """ 同じ接続への resources/read。 """
     mcpAppReadResource(appSessionId: ID!, uri: String!): McpAppReadResult!
+    """
+    設定用の App が開こうとする認証用の form の URL を、Web の中継の path（/api/mcp-auth/...）にする。
+    その App の道具の結果に在った、この接続の form だけで、1 つの URL に 1 回だけ（渡すと使用済みになる）。他の URL、他の利用者、Desktop は null。
+    """
+    mcpAppAuthPage(appSessionId: ID!, url: String!): String
     """ 進行中の callId を中止する（その呼び出しは CANCELLED で返る）。進行中でなければ false。 """
     mcpAppCancel(appSessionId: ID!, callId: ID!): Boolean!
     """ 接続を閉じる。元から無ければ false。 """

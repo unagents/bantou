@@ -20,9 +20,10 @@ export default defineEventHandler(async (event) => {
   event.node.req.on("close", gone);
   event.node.res.on("close", gone);
   // 守りが確かめた利用者。center は設定用の App をこの利用者に固定する（#290）。browser の header は使わない
+  // Origin は守りがこの Web の host（と parentOrigin）に一致すると確かめた物（#286）
   const email = event.context.access?.email;
   const subject = email ? createHash("sha256").update(email).digest("hex") : undefined;
-  const reply = await getCenterClient().graphql.forward(body.text, getRequestHeader(event, "accept"), ac.signal, subject);
+  const reply = await getCenterClient().graphql.forward(body.text, getRequestHeader(event, "accept"), ac.signal, subject, getRequestHeader(event, "origin"));
   const isSse = (reply.headers["content-type"] ?? "").toLowerCase().startsWith("text/event-stream");
   setResponseStatus(event, reply.status);
   setResponseHeaders(event, { ...reply.headers, "x-accel-buffering": "no" });

@@ -123,7 +123,7 @@ extend type Mutation {
 - 設定画面として開いた App（#274、理由は `docs/adr/0001-settings-app-steps-without-consent.md`）: 利用者が接続の「設定」ボタンで開き、一覧の `configHash` と直接起動の宣言が open の応答と合った App では、次の `tools/call` に同意を取らない。効くのはその `appSessionId` だけで、`origin` は `VIEW` のまま送る。
   - 画面専用の道具: ボタンを押した時の一覧に在り、`allowed` が true、`visibility` が `["app"]` だけで、`uiResourceUri`（query を除く）がこの App に紐付いた画面と同じ物。紐付く画面は、直接起動の道具が宣言した `uiResourceUri` と、Host 自身がその道具を `origin: USER` で呼んだ成功の結果の `content` に在る、標準の `resource_link` の `uri`。どちらも `ui://<名前>/<path>` の形だけを受け（fragment 付きは不正）、全体の一致で比べる（前方一致はしない）。View の `tools/call` の結果と、View が `resources/read` で読んだ画面からは紐付かない。
   - 一覧へ戻る操作: 直接起動の道具そのものを、引数なしで呼び直す時。
-  - 上以外の道具の同意、`FORBIDDEN` / `STALE` / `CLOSED` の扱い、取消、`ui/open-link` と `auth-webview/open` の同意は変わらない。
+  - 上以外の道具の同意、`FORBIDDEN` / `STALE` / `CLOSED` の扱い、取消、`ui/open-link` と `auth-webview/open` の同意は変わらない（Web の認証用の form だけは、下の表の例外）。
 - View → Host の扱い:
 
 | method | 扱い |
@@ -131,7 +131,7 @@ extend type Mutation {
 | `ui/initialize` / `ui/notifications/initialized` / `ping` | 応じる。hostContext に接続の設定・鍵・session の中身を入れない。#269: hostContext には画面のテーマを標準の `theme`（`light` / `dark`）と `styles.variables` で入れる。色だけで、既存の `--color-cork-*` のうち 12 個を標準の key へ対応させる（対応表は `packages/ui/api/mcp-app-theme.ts`。`--color-cork-accent-hover` は対応する標準の key が無いので送らない）。bantou 独自の key は足さない。画面のテーマが変わったら `ui/notifications/host-context-changed` で変わった key だけを送る |
 | `tools/call` | 同意の後 `mcpAppCallTool(origin: VIEW)`。設定画面として開いた App の例外は上のとおり（#274） |
 | `resources/read` | `mcpAppReadResource` |
-| `ui/open-link` | `http:` / `https:` だけ（userinfo 付きと 2048 字超は不可）。毎回 URL を見せて同意を取り、常に既定の browser で開く。認可用の窓へは行かない |
+| `ui/open-link` | `http:` / `https:` だけ（userinfo 付きと 2048 字超は不可）。毎回 URL を見せて同意を取り、常に既定の browser で開く。認可用の窓へは行かない。例外は 1 つ: Web の設定用の App が、登録済みの接続の認証用の form を開く時は、同意を取らずに中継の page へ移る（#286 の T5、[mcp-auth-relay.md](mcp-auth-relay.md) 6 章） |
 | `auth-webview/open`（拡張） | params `{ id, url }`、成功の result `{}`。Desktop の Host は hostCapabilities の `experimental["auth-webview"].available` で使えるかを常に示す。Web の Host は key を示さず、View は標準の `ui/open-link` を使える（#286、[mcp-auth-relay.md](mcp-auth-relay.md)）。認可用の窓が無い shell では同意を出さずに error を返し、既定の browser へは代替しない。url の検査は `ui/open-link` と同じ。同意の後、bantou の認可用の窓（main とは別の窓、Tauri の command 無し、cookie / storage は main と分ける）で開く。同意の拒否と窓の失敗は error で、既定の browser へは代替しない。`id` は View が付ける不透明な文字列（空は不可）で、Host は View ごとに最新の `id` だけを覚える。新しい open は同じ View の前の窓を閉じてから開く。認可用の窓は app 全体で 1 つだけで、別の View の窓が在る間の open は error。View へ窓の label は返さない |
 | `auth-webview/close`（拡張） | params `{ id }`、result `{}`。`id` が最新の open の `id` と一致する時だけ閉じる（同意待ち・開く途中ならその open を取り消す）。古い `id`・未知の `id`・二重の close は何もせず成功。Host は道具の結果の status を閉じる判断に使わない。teardown・panel の終了・要求の終わり（完了・取消・失敗）では `id` に関係なく閉じ、その後の open は拒否する |
 | `ui/notifications/size-changed` | 高さだけ、上限つきで反映 |

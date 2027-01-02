@@ -26,6 +26,18 @@ export function webSubjectOf(header: string | string[] | undefined): string | nu
   return typeof header === "string" && SUBJECT.test(header) ? header : null;
 }
 
+/** Web backend が、守りで確かめた Web の公開の origin（変更系の要求の `Origin`）を載せる header。 */
+export const WEB_ORIGIN_HEADER = "x-bantou-web-origin";
+/** header の値を読む。origin そのものの形でなければ undefined。 */
+export function webOriginOf(header: string | string[] | undefined): string | undefined {
+  if (typeof header !== "string" || header.length > 300 || !/^https?:\/\//.test(header)) return undefined;
+  try {
+    return new URL(header).origin === header ? header : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** App session の持ち主にできる形か。できなければ undefined。 */
 export function ownerOf(caller: McpAppCaller): McpAppOwner | undefined {
   const { key, subject } = caller;
