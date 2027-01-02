@@ -50,6 +50,11 @@ export const mcpAppsTypeDefs = /* GraphQL */ `
   extend type Query {
     """ 接続の道具の一覧（initialize と tools/list だけ。道具は呼ばない）。 """
     mcpAppTools(target: McpAppTargetInput!): McpAppToolsResult!
+    """
+    設定用の App が開こうとする認証用の form の URL を、Web の中継の path（/api/mcp-auth/...）にする。
+    その App の道具の結果に在った、この接続の form だけで、1 つの URL に 1 回だけ。他の URL、他の利用者、Desktop は null。
+    """
+    mcpAppAuthPage(appSessionId: ID!, url: String!): String
   }
   extend type Mutation {
     """

@@ -41,6 +41,7 @@ const text = (v: unknown, field: string): string => {
 export const mcpAppsResolvers: { Query: Record<string, Resolver>; Mutation: Record<string, Resolver> } = {
   Query: {
     mcpAppTools: (_p, args, ctx) => appsOf(ctx).tools(targetOf(args.target)),
+    mcpAppAuthPage: (_p, args, ctx) => appsOf(ctx).authPage(text(args.appSessionId, "appSessionId"), text(args.url, "url"), callerOf(ctx)),
   },
   Mutation: {
     mcpAppOpen: (_p, args, ctx) => appsOf(ctx).open(targetOf(args.target), text(args.toolName, "toolName"), args.settingsOnly === true, callerOf(ctx)).catch((e: unknown) => {

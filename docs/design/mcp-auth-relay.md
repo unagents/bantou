@@ -60,6 +60,19 @@ page は Web の画面と同じ origin で開く。MCP server の page が画面
 - Web の Host は `experimental["auth-webview"]` を示さない。App は標準の `ui/open-link` を使える。毎回の URL の確認は変わらない。
 - Desktop は今まで通り `available` を常に示し、`false`・拒否・失敗を既定の browser で代替しない。
 
+### 設定用の App からの受け渡し（T5）
+
+MCP server は自分の住所で form の URL を作るので、そのままでは端末の loopback などを指す。Web の画面は、App が開こうとする URL を Center に見せ、中継の path を受け取って開く。
+
+- `mcpAppAuthPage(appSessionId, url)` が `/api/mcp-auth/<範囲>/<接続名>/credential/form/<id>` を返す。開く先はいつも、App を開いた接続の中継。
+- 返すのは次の全部を満たす時だけ。1 つでも欠ければ `null` で、画面は今までどおり URL を見せて同意を取る。
+  1. その App session が生きていて、同じ鍵・同じ利用者の物。Desktop は対象外。
+  2. その session の画面専用の道具の結果（`structuredContent`）に、同じ URL が在った。View が作った URL は受けない。
+  3. その URL をまだ渡していない。1 つの URL に渡すのは 1 回だけ（App が画面を何度も開けない様にする）。form 自身の 1 回限りと期限は、MCP server が見る。
+  4. その接続の form の page の URL と同じか、path がこの接続の中継の入口の下。query・fragment・userinfo は不可。
+- 一般の外部リンクと、provider の画面への直接の link は変わらない。
+- **届くのは form まで。** provider からの戻り先は MCP server が決めるので、2 章の入口を MCP server に渡すまで、戻りは届かない。
+
 ## 7. Cloudflare Access
 
 [公式文書](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/)（2027-01-01 に確認）による。

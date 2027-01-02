@@ -455,3 +455,87 @@ test("上限: GraphQL では容量の error の文を返し、利用者の識別
   assert.match(r.errors![0]!.message, /上限/);
   assert.ok(!JSON.stringify(r).includes(SUB_A));
 });
+
+// #286 T5: 設定用の App が受け取った form の URL だけを、その接続の中継の path にする
+const FORM_ID = "MARKFORM0286";
+async function authEnv() {
+  let url = "";
+  const waiting = (u: unknown, more: Record<string, unknown> = {}) => ({ content: [{ type: "text", text: "waiting" }], structuredContent: { status: "waiting", action: { type: "open", url: u } }, ...more });
+  const box = { answer: () => waiting(url) as unknown };
+  const env = await setup({ results: { settings: () => link(`${SETUP}?from=list`), setup_step: () => box.answer() } as never });
+  const origin = new URL(env.fx.url).origin;
+  url = `${origin}/credential/form/${FORM_ID}`;
+  const id = await openWeb(env);
+  await call(env, id, "settings", "USER");
+  const give = async (u: unknown, more?: Record<string, unknown>) => {
+    box.answer = () => waiting(u, more);
+    assert.equal(await call(env, id, "setup_step", "VIEW"), "OK");
+  };
+  return { env, id, url, origin, give, page: (u: string, caller: McpAppCaller | undefined = A, session = id) => env.apps.authPage(session, u, caller) };
+}
+const RELAY = `/api/mcp-auth/common/web/credential/form/${FORM_ID}`;
+
+test("authPage: 道具の結果に在った、この接続の form だけを中継の path にする。log に id を残さない", async () => {
+  const t = await authEnv();
+  assert.equal(t.page(t.url), null, "結果に在る前は断る");
+  await t.give(t.url);
+  assert.equal(t.page(t.url), RELAY);
+  // 渡すのは 1 回だけ。状態の問い合わせが同じ URL を返しても戻らない
+  assert.equal(t.page(t.url), null);
+  await t.give(t.url);
+  assert.equal(t.page(t.url), null);
+  // MCP server が入口を知っている時（--callback-base-url）。host は見ない
+  await t.give(`https://web.example.test${RELAY}`);
+  assert.equal(t.page(`https://web.example.test${RELAY}`), RELAY);
+  assert.ok(t.env.logs.some((l) => l.includes("auth-page")));
+  assert.ok(!t.env.logs.join("\n").includes(FORM_ID));
+});
+
+test("authPage: 他の利用者・Desktop・閉じた session・設定の変わった接続には渡さない", async () => {
+  const t = await authEnv();
+  await t.give(t.url);
+  for (const [who, caller] of INTRUDERS) assert.equal(t.env.apps.authPage(t.id, t.url, caller), null, who);
+  // 同じ接続でも別の session では使えない
+  assert.equal(t.page(t.url, A, await openWeb(t.env)), null);
+  // Desktop が自分で開いた session も対象外
+  const desk = await t.env.apps.open({ name: "web" }, "settings");
+  await t.env.apps.callTool({ appSessionId: desk.appSessionId!, callId: "d1", name: "setup_step", origin: "VIEW" });
+  assert.equal(t.env.apps.authPage(desk.appSessionId!, t.url), null);
+  await t.give(`${t.origin}/credential/form/SECOND`);
+  assert.equal(t.page(t.url), RELAY, "断られた要求は使った事にならない");
+  t.env.data.now = { version: 1, common: { web: { transport: "http", url: "http://127.0.0.1:1/mcp" } }, sessions: {} } as unknown as ConnectionsData;
+  assert.equal(t.page(`${t.origin}/credential/form/SECOND`), null);
+});
+
+test("authPage: 結果に在っても、この接続の form でない URL は渡さない", async () => {
+  const t = await authEnv();
+  const f = `credential/form/${FORM_ID}`;
+  for (const bad of [
+    `https://evil.example.test/${f}`, `${t.origin}/other/${f}`, `${t.origin}/mcp`, `${t.origin}/credential/callback`, `${t.url}?a=1`, `${t.url}#a`, `${t.url}/`, `${t.origin}/credential/form/a-b`,
+    `${t.origin}//${f}`, `${t.origin}/x/../${f}`, `${t.origin}/%2e/${f}`, t.url.replace("http://", "http://u:p@"), `https://web.example.test/api/mcp-auth/common/other/${f}`, `https://web.example.test/api/mcp-auth/session/p1/web/${f}`, `javascript:${t.url}`, "https://github.com/login",
+  ]) {
+    await t.give(bad);
+    assert.equal(t.page(bad), null, bad);
+  }
+  // 失敗の結果と、text だけに在る URL は数えない
+  await t.give(t.url, { isError: true });
+  assert.equal(t.page(t.url), null);
+});
+
+test("authPage: session の接続は session の中継になる。GraphQL は識別の無い要求に null を返す", async () => {
+  const t = await authEnv();
+  const entry2 = (t.env.data.now.common as Record<string, unknown>).web;
+  t.env.data.now = { version: 1, common: {}, sessions: { p1: { web: entry2 } } } as unknown as ConnectionsData;
+  const o = await t.env.apps.open({ name: "web", session: "p1" }, "settings", true, A);
+  const id = o.appSessionId!;
+  await call(t.env, id, "settings", "USER");
+  await call(t.env, id, "setup_step", "VIEW");
+  const want = `/api/mcp-auth/session/p1/web/credential/form/${FORM_ID}`;
+  const ask = async (ctx: Record<string, unknown>) => {
+    const r = await graphql({ schema: buildSchema(), source: "query($i: ID!, $u: String!){ mcpAppAuthPage(appSessionId: $i, url: $u) }", variableValues: { i: id, u: t.url }, contextValue: { services: { mcpApps: t.env.apps }, launcher: false, client: { kind: "desktop", id: "key-1" }, ...ctx } as unknown as GraphqlContext });
+    assert.equal(r.errors, undefined);
+    return r.data?.mcpAppAuthPage;
+  };
+  for (const ctx of [{}, { webSubject: null }, { webSubject: SUB_B }, { webSubject: SUB_A, client: undefined }]) assert.equal(await ask(ctx), null);
+  assert.equal(await ask({ webSubject: SUB_A }), want);
+});

@@ -87,6 +87,37 @@ function pageUrl(data: ConnectionsData, route: McpAuthRoute): URL | undefined {
   return new URL(`${base.origin}${dir || "/"}${route.page}`);
 }
 
+const FORM_URL = /^https?:\/\/[A-Za-z0-9.:[\]-]+((?:\/[A-Za-z0-9._~-]+)*\/credential\/form\/([A-Za-z0-9]{1,128}))$/;
+
+/** 道具の結果の中の、form の URL の形の文字列（`structuredContent` だけを見る）。 */
+export function formUrlsIn(result: unknown): string[] {
+  const out: string[] = [];
+  const walk = (v: unknown, depth: number): void => {
+    if (typeof v === "string") {
+      if (v.length <= 2048 && FORM_URL.test(v)) out.push(v);
+    } else if (typeof v === "object" && v !== null && depth < 8) for (const x of Object.values(v)) walk(x, depth + 1);
+  };
+  const r = result as { isError?: unknown; structuredContent?: unknown } | null | undefined;
+  if (r && !r.isError) walk(r.structuredContent, 0);
+  return out;
+}
+
+/**
+ * form の URL を、Web から見た中継の path にする（#286 の T5）。この接続の form の page そのものか、host を除いてこの接続の中継の
+ * 入口の下の物（MCP server が入口を知っている時）だけ。違えば undefined。
+ */
+export function authPagePath(data: ConnectionsData, target: { session?: string; name: string }, url: string): string | undefined {
+  const m = FORM_URL.exec(url);
+  if (!m) return undefined;
+  const scope = target.session === undefined ? "common" : `session/${target.session}`;
+  const path = `${MCP_AUTH_PREFIX}${scope}/${target.name}/credential/form/${m[2]}`;
+  const route = parseMcpAuthPath(path);
+  const own = route && pageUrl(data, route);
+  if (!own) return undefined;
+  const web = `/api${path}`;
+  return m[1] === web || url === own.href ? web : undefined;
+}
+
 /** 上限までの本文。超えたら undefined（残りは読まない）。 */
 async function readCapped(res: Response): Promise<string | undefined> {
   if (!res.body) return "";

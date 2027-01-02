@@ -26,7 +26,7 @@ const QUERY_FIELDS = [
   "conversationPage", "pendingAsks",
   "sessionRequest", "sessionRequestArtifact", "tempChat",
   // MCP Apps（docs/design/mcp-apps-host.md 5 章）
-  "mcpAppTools",
+  "mcpAppTools", "mcpAppAuthPage",
 ];
 const MUTATION_FIELDS = [
   "createSession", "updateSession", "sleepSession", "wakeSession", "stopSession", "updateSessionSettings", "updateCenterSettings", "startSessionLogin", "submitSessionLoginCode", "submitAgentCredential",

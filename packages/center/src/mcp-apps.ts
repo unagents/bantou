@@ -9,6 +9,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { directEntry, linkedScreens, ownedBy, ownerOf, settingsCallAllowed, uiBase, type McpAppCaller, type McpAppOwner } from "./mcp-app-settings.js";
 import { configHash, effectiveRaw, TIMEOUT_DEFAULT_MS, validateConnection, visibleToolNames, type ConnectionsData } from "./mcp-connections.js";
+import { authPagePath, formUrlsIn } from "./mcp-auth-relay.js";
 import { buildHeaders, classify } from "./mcp-probe.js";
 import { isLegacyConnection, isStdioDef, serverDefIssues } from "./mcp-server-def.js";
 import type { ProbeKind } from "./mcp-status.js";
@@ -96,6 +97,8 @@ export interface McpApps {
   open(target: McpAppTarget, toolName: string, settingsOnly?: boolean, caller?: McpAppCaller): Promise<McpAppOpenResult>;
   callTool(input: { appSessionId: string; callId: string; name: string; arguments?: unknown; origin: McpAppCallOrigin }, caller?: McpAppCaller): Promise<McpAppJsonResult>;
   readResource(appSessionId: string, uri: string, caller?: McpAppCaller): Promise<McpAppJsonResult>;
+  /** 認証用の form の URL を Web の中継の path にする。その session の道具の結果に在った、この接続の form だけで、1 つの URL に 1 回だけ。他は null（Desktop は常に null）。 */
+  authPage(appSessionId: string, url: string, caller?: McpAppCaller): string | null;
   cancel(appSessionId: string, callId: string, caller?: McpAppCaller): boolean;
   close(appSessionId: string, caller?: McpAppCaller): boolean;
   /** Center の終了時。開いている接続を全部閉じる。 */
@@ -103,6 +106,9 @@ export interface McpApps {
   /** 開いている数（試験と診断）。 */
   size(): number;
 }
+
+/** 1 つの session で覚える form の URL の数。 */
+const MAX_FORMS = 8;
 
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const hashOf = (v: unknown): string => createHash("sha256").update(JSON.stringify(v) ?? "").digest("hex").slice(0, 32);
@@ -144,8 +150,8 @@ interface AppSession {
   tools: Map<string, McpAppTool>;
   calls: Map<string, AbortController>;
   timer?: NodeJS.Timeout;
-  /** Web の利用者が開いた制限つきの session だけが持つ。screens = 紐付いた画面（query を除いた URI）。 */
-  web?: { owner: McpAppOwner; entry: string; screens: Set<string> };
+  /** Web の利用者が開いた制限つきの session だけが持つ。screens = 紐付いた画面（query を除いた URI）、forms = 画面専用の道具の結果に在った form の URL、given = 渡し済みの物（どちらも新しい物だけ）。 */
+  web?: { owner: McpAppOwner; entry: string; screens: Set<string>; forms: string[]; given: string[] };
 }
 
 /** UI resource の URI として開ける形か（`ui://` で始まる）。`mcpAppOpen` の INVALID_URI と直接起動の宣言で同じ検査を使う。 */
@@ -386,7 +392,7 @@ export function createMcpApps(deps: McpAppsDeps): McpApps {
         const meta = isRec(c._meta) && isRec(c._meta.ui) ? c._meta.ui : null;
         makeRoom(caller);
         const s: AppSession = { id: randomUUID(), target: { ...target }, hash: r.hash, timeoutMs: r.conn.timeoutMs, client, tools: new Map(tools.map((t) => [t.name, t])), calls: new Map() };
-        if (owner) s.web = { owner, entry: tool.name, screens: new Set([uiBase(tool.uiResourceUri)].filter((u) => u !== null)) };
+        if (owner) s.web = { owner, entry: tool.name, screens: new Set([uiBase(tool.uiResourceUri)].filter((u) => u !== null)), forms: [], given: [] };
         sessions.set(s.id, s);
         touch(s);
         keep = true;
@@ -423,6 +429,11 @@ export function createMcpApps(deps: McpAppsDeps): McpApps {
         if (tooLarge(result, maxResult)) return done("TOO_LARGE");
         // 画面を紐付けるのは、利用者の起点で呼んだ直接起動の道具の結果だけ（docs/adr/0001）
         if (s.web && origin === "USER" && name === s.web.entry) for (const u of linkedScreens(result)) s.web.screens.add(u);
+        // 状態の問い合わせは同じ URL を返し続けるので、渡し済みの物は数えない
+        if (s.web && name !== s.web.entry) {
+          const { given } = s.web;
+          s.web.forms = [...new Set([...s.web.forms, ...formUrlsIn(result).filter((u) => !given.includes(u))])].slice(-MAX_FORMS);
+        }
         return done("OK", result);
       } catch (e) {
         if (ac.signal.aborted) return done(sessions.get(s.id) === s ? "CANCELLED" : "CLOSED");
@@ -453,6 +464,18 @@ export function createMcpApps(deps: McpAppsDeps): McpApps {
         note("read", s.target, f.status);
         return { status: f.status, result: null };
       }
+    },
+
+    authPage(appSessionId, url, caller) {
+      const s = live(appSessionId, caller);
+      const path = typeof s !== "string" && s.web?.forms.includes(url) ? authPagePath(deps.connections(), s.target, url) : undefined;
+      if (path && typeof s !== "string" && s.web) {
+        s.web.forms = s.web.forms.filter((u) => u !== url);
+        s.web.given = [...s.web.given, url].slice(-MAX_FORMS);
+      }
+      // url と path は form の id を含むので log に出さない
+      if (typeof s !== "string") note("auth-page", s.target, path ? "OK" : "FORBIDDEN");
+      return path ?? null;
     },
 
     cancel(appSessionId, callId, caller) {
