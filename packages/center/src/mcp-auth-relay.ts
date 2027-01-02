@@ -18,18 +18,6 @@ export const MCP_AUTH_MAX_QUERY = 4096;
  * script を動かさず、`sandbox`（allow-same-origin なし）で Web の API を同じ origin として呼べなくする。
  */
 export const MCP_AUTH_CSP = "sandbox allow-forms; script-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
-/**
- * form の page だけの制限。Web の画面が枠の中に出し、送信と link は新しい tab で開く（provider は枠の中では表示できない）。
- * 新しい tab は sandbox を継がない。送信の `Origin` は今までどおり `null`。
- */
-export const MCP_AUTH_FORM_CSP = "sandbox allow-forms allow-popups allow-popups-to-escape-sandbox; script-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'";
-
-/** page の既定の開き先を新しい tab にする。最初の `base` の target が効くので、head の先頭に置く。 */
-export function openInNewTab(html: string): string {
-  const at = /<head(?:\s[^>]*)?>/i.exec(html) ?? /^\s*<!doctype[^>]*>/i.exec(html);
-  const i = at ? at.index + at[0].length : 0;
-  return `${html.slice(0, i)}<base target="_blank">${html.slice(i)}`;
-}
 
 export interface McpAuthReply {
   status: number;
@@ -67,8 +55,8 @@ function limitsForms(csp: string): boolean {
   });
 }
 
-function safeHeaders(type: string, csp: string | null, base = MCP_AUTH_CSP): Record<string, string> {
-  const own = csp && limitsForms(csp) ? base : `${base}; form-action 'none'`;
+function safeHeaders(type: string, csp: string | null): Record<string, string> {
+  const own = csp && limitsForms(csp) ? MCP_AUTH_CSP : `${MCP_AUTH_CSP}; form-action 'none'`;
   return {
     "content-type": type,
     "content-security-policy": csp ? `${csp}, ${own}` : `default-src 'none', ${own}`,
@@ -176,9 +164,7 @@ export function createMcpAuthRelay(deps: McpAuthRelayDeps): McpAuthRelay {
       }
       const body = await readCapped(res);
       if (body === undefined) return done(pageReply(502, FAILED), "大きすぎる");
-      const csp = res.headers.get("content-security-policy");
-      if (route.callback) return done({ status: res.status, headers: safeHeaders(type, csp), body });
-      return done({ status: res.status, headers: safeHeaders(type, csp, MCP_AUTH_FORM_CSP), body: /^text\/html/i.test(type) ? openInNewTab(body) : body });
+      return done({ status: res.status, headers: safeHeaders(type, res.headers.get("content-security-policy")), body });
     } catch {
       // error の文は URL を含み得るので読まない
       return done(pageReply(502, FAILED), "つながらない");

@@ -56,7 +56,6 @@ export async function startChain() {
         res.end(`<!doctype html><meta name="viewport" content="width=device-width"><title>provider</title><h1>合成の provider</h1><a id="allow" href="/allow">同意する</a>`);
         return;
       }
-      if (req.url === "/plain") return void res.writeHead(200, { "content-type": "text/html" }).end("<p>plain</p>");
       res.writeHead(302, { location: `${web}${prefix}/credential/callback?code=${CODE}&state=${STATE}` }).end();
     });
   });
@@ -68,8 +67,8 @@ export async function startChain() {
   const sb = await listen((req, res) => {
     const u = new URL(req.url ?? "/", "http://x");
     upstream.push(`${req.method} ${u.pathname}`);
-    if (u.pathname === "/credential/form/FRAMED" || u.pathname === `/credential/form/${FORM_ID}`) {
-      if (formUsed && !u.pathname.endsWith("FRAMED")) return page(res, 400, "<title>used</title>使用済み", "default-src 'none'");
+    if (u.pathname === `/credential/form/${FORM_ID}`) {
+      if (formUsed) return page(res, 400, "<title>used</title>使用済み", "default-src 'none'");
       formUsed = true;
       return page(res, 200, `<title>form</title><h1>登録を続ける</h1><form method="post" action="${provider.base}/apps/new"><input type="hidden" name="manifest" value="${FIELD}"><button>次へ</button></form>`, `default-src 'none'; form-action ${provider.base}`);
     }

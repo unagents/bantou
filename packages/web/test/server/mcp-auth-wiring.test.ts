@@ -55,7 +55,7 @@ describe("認証用の page の経路（#286）: Web → Center → 合成の MC
   it("form と callback が届き、header が保たれ、2 度目は先の 400 がそのまま返る", async () => {
     const f = await raw(`${c.prefix}/credential/form/${FORM_ID}`);
     assert.equal(f.status, 200);
-    assert.match(String(f.headers["content-security-policy"]), /form-action http:\/\/127\.0\.0\.1:\d+, sandbox allow-forms allow-popups allow-popups-to-escape-sandbox; script-src 'none'.* frame-ancestors 'self'$/);
+    assert.match(String(f.headers["content-security-policy"]), /form-action http:\/\/127\.0\.0\.1:\d+, sandbox allow-forms; script-src 'none'/);
     assert.equal(f.headers["cache-control"], "no-store");
     assert.equal(f.headers["referrer-policy"], "no-referrer");
     assert.equal((await raw(`${c.prefix}/credential/form/${FORM_ID}`)).status, 400);
