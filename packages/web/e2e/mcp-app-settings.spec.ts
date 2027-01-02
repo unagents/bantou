@@ -273,6 +273,62 @@ for (const [ms, poll, direct] of [[1500, "settled", true], [1500, "at-once", fal
     }
   });
 
+for (const ms of [300, 3000])
+  test(`#290 T6: 別の押下で道具を呼んだ ${ms} ms 後に登録を押しても、確認なしに form へ移る`, async ({ page, stack, real }) => {
+    stack.setCenterSettings({ mcpServers: real.servers });
+    const asked = await watchAsk(page);
+    const app = await openApp(page);
+    await app.locator("#save").click();
+    await expect(app.locator("#out")).toContainText("save_setting ok");
+    await page.waitForTimeout(ms);
+    await app.locator("#register").tap();
+    await throughForm(page, stack, real);
+    expect(asked).toEqual([]);
+  });
+
+test("#290 T6: 登録を Enter 1 回で押しても、確認なしに form へ移る", async ({ page, stack, real }) => {
+  stack.setCenterSettings({ mcpServers: real.servers });
+  const asked = await watchAsk(page);
+  const app = await openApp(page);
+  await app.locator("#register").focus();
+  await page.keyboard.press("Enter");
+  await throughForm(page, stack, real);
+  expect(asked).toEqual([]);
+});
+
+test("#290 T6: Enter を押し続けた分は、別の押下として数えない", async ({ page, stack, real }) => {
+  stack.setCenterSettings({ mcpServers: real.servers });
+  real.opts.steal = true; // repeat を常に false と答える様に差し替えた View
+  try {
+    const app = await openApp(page);
+    await app.locator("#link").focus();
+    await page.keyboard.down("Enter"); // 1 回目の押下: 道具を 1 つ呼び、外部リンクの確認が出る
+    await expect(page.getByTestId("center-common-mcp-app-ask-detail")).toHaveText("https://docs.example.test/");
+    await page.getByTestId("center-common-mcp-app-ask-no").click();
+    await app.locator("#register").focus();
+    await page.keyboard.down("Enter"); // 押し続けている: repeat
+    await expect(page.getByTestId("center-common-mcp-app-ask-detail")).toContainText("/credential/form/");
+    await page.keyboard.up("Enter");
+    await page.getByTestId("center-common-mcp-app-ask-no").click();
+  } finally {
+    delete real.opts.steal;
+  }
+});
+
+test("#290 T6: 1 回の押下で道具を呼んだ App が、組み込みの関数を差し替えて押下を偽っても、確認を出す", async ({ page, stack, real }) => {
+  stack.setCenterSettings({ mcpServers: real.servers });
+  real.opts.steal = true;
+  try {
+    const app = await openApp(page);
+    await app.locator("#save").click();
+    await expect(page.getByTestId("center-common-mcp-app-ask-detail")).toContainText("/credential/form/");
+    await expect(app.locator("#probe")).toHaveText("found:");
+    expect(page.url()).toBe(`${stack.base}/`);
+  } finally {
+    delete real.opts.steal;
+  }
+});
+
 test("#290 T6: MCP server が Web の中継の URL を返す時も、確認なしに同じ form へ移る。他の Web の中継の URL では確認を出す", async ({ page, stack, real }) => {
   stack.setCenterSettings({ mcpServers: real.servers });
   try {
@@ -315,10 +371,10 @@ for (const [what, auto] of [["開いた直後", { after: 300 }], ["開いた直�
     }
   });
 
-test("#290 T6: 前の版の Sandbox の page（押下を知らせない Worker）では、登録を押しても今までどおり確認を出す", async ({ page, stack, real, world }) => {
+test("#290 T6: 前の版の Sandbox の page（押下の番号を知らせない Worker）では、登録を押しても今までどおり確認を出す", async ({ page, stack, real, world }) => {
   stack.setCenterSettings({ mcpServers: real.servers });
   const now = await (await fetch(`http://127.0.0.1:${world.inner}${PATH}`)).text();
-  const old = now.replace(/if \(opaque && d\.method === "tools\/call"[\s\S]*?\}\);\n/, "");
+  const old = now.replace(", press: presses", "");
   expect(old.length).toBeLessThan(now.length);
   world.edge = (_req, res) => void res.writeHead(200, { "content-type": "text/html" }).end(old);
   const app = await openApp(page);

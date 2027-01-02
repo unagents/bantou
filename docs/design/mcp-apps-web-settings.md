@@ -62,7 +62,7 @@ Web とは別の origin の page（proxy）が、その中の iframe で View �
 - **埋め込み**: `frame-ancestors` は `parentOrigin` だけ。
 - **CSP**: query は、画面側の `buildMcpAppCsp` が作る文と全体が一致する物だけを受け、違う時、重複や他の項目が在る時、長すぎる時は既定の制限にする。App が宣言した source のうち、`parentOrigin` の host を指す物は port を問わず除く。`'self'` も除く。tunnel と Access は port を分けないので、Sandbox の port の他の path は Web に届き得るため。
 - **内側の iframe**: Web と host 名が同じ（port だけ違う）時は、`allow-scripts allow-forms` に固定し、View を opaque origin で動かす。仕様は、内側の `sandbox` を Host が決める事を認めている（`sandbox-resource-ready` の `sandbox`）。server が設定から決めて page に書くので、message では緩められない。host 名が違う時と Desktop は、今までどおり `allow-same-origin` を含む。
-- **View との message**: 内側が opaque の時、window と origin（`null`）では、iframe が移った先の文書を見分けられない。page は View の HTML の先頭に短い script を置き、最初の文書が作った `MessagePort` を 1 つだけ受け取る。受け取りは一度だけで、page ごとの使い捨ての値で最初の文書の物と確かめる。page から window へ port を送る事は無い。以後の中継は両方向ともこの port だけで行い、JSON-RPC 2.0 の形の物だけを通す。port は文書に結び付くので、移った先の文書は 1 件も送れず、受け取れない。View からは `window.parent` が port に見え、公式の SDK はそのまま動く。1 つの page は 1 つの View だけを動かす。
+- **View との message**: 内側が opaque の時、window と origin（`null`）では、iframe が移った先の文書を見分けられない。page は View の HTML の先頭に短い script を置き、最初の文書が作った `MessagePort` を 1 つだけ受け取る。受け取りは一度だけで、page ごとの使い捨ての値で最初の文書の物と確かめる。page から window へ port を送る事は無い。以後の中継は port だけで行い（View へ送る物と、View から受ける物の 2 本）、JSON-RPC 2.0 の形の物だけを通す。port は文書に結び付くので、移った先の文書は 1 件も送れず、受け取れない。View からは `window.parent` が port に見え、公式の SDK はそのまま動く。1 つの page は 1 つの View だけを動かす。
 - **移動先の読み込み**: App が宣言していない origin への移動は、page の CSP の `frame-src` で読み込まれない。`frameDomains` に宣言した origin へは移れるが、上のとおり中継されない。
 - **message の照合**: 画面は、iframe の window で、かつ Sandbox の origin からの message だけを受け、送り先もその origin に限る。page は、親の window で、かつ `parentOrigin` からの message だけを受け、送り先も限る。
 - **port が落ちた時**: page は自分の origin を設定と比べ、違えば何もしない。Access が port を落として Web の origin へ redirect しても、View は親の origin では動かない。
@@ -160,7 +160,13 @@ Web の設定 App で利用者が登録を押すと、確認を挟まず、同�
 
 1 つでも欠ければ、今までの URL の確認を出す。普通の外部リンク、任意の URL、`model` にも見せる道具の同意、Desktop は変わらない。古い Center では 4 が失敗するので、確認が出る。
 
-App の中の押下かどうかは、Sandbox の page が決める。browser は、押された文書とその親に押下の印（`navigator.userActivation`、最長 5 秒）を付ける。Sandbox の page は Web と別の origin なので、親の画面の押下（「設定」ボタンなど）では印が付かない。page は印が在る時だけ、中継する `tools/call` の前に、その要求の id を画面へ知らせる（`ui/notifications/sandbox-user-activation`）。View が同じ形の message を送っても、page が捨てる。画面は、Sandbox の window と origin からの知らせだけを受け、1 秒以内に届いた同じ id の呼び出しにだけ使う。1 回の押下の印が残る 5 秒の間の 2 つ目の呼び出しは、押下として数えない。押下から呼び出しまでの間に画面を読んでもよいが、印が切れる約 5 秒を過ぎると確認が出る。
+App の中の押下かどうかは、Sandbox の page が決める。
+
+- **数え方**: page が View の HTML の先頭に置く script（3 章）が、利用者の押下だけを 1 回ずつ数える。指とマウスは `pointerup`、key は Enter と空白の最初の `keydown` で、どれも browser が本物と印を付けた物（`isTrusted`）に限る。`click` は使わない。key を押し続けると、本物の印の付いた物が何度も出るため。
+- **伝え方**: 押下と View の要求は、View の script が届かない `MessagePort` で page へ送る。View は同じ realm で動き、組み込みの関数を全て差し替えられるので、この port では event を受けず、使う関数は View の script より先に取っておく。
+- **知らせ**: 親の画面の押下（「設定」ボタンなど）は、View の文書にも、別の origin の page の `navigator.userActivation` にも現れない。page は、5 秒以内の押下と印の両方が在る時だけ、中継する `tools/call` の前に、その要求の id と押下の番号を画面へ知らせる（`ui/notifications/sandbox-user-activation`）。View が同じ形の message を送っても、page が捨てる。
+- **使い方**: 画面は、Sandbox の window と origin からの知らせだけを受け、1 秒以内に届いた同じ id の呼び出しにだけ使う。1 つの番号で数える呼び出しは、道具や結果に関わらず 1 つだけ。2 つ目は押下として数えない。別の押下なら、間が短くても数える。番号の無い知らせ（前の版の page）は使わない。
+- 押下から呼び出しまでの間に画面を読んでもよいが、約 5 秒を過ぎると確認が出る。読み上げの機能などが `click` だけを起こす時も、確認が出る。
 
 この知らせを使うのは、Sandbox の host 名が Web と同じ時（View が opaque origin で動く時）だけである。host 名が違う時は、View が Sandbox の page と同じ origin になり、page の名で知らせを偽れるので、今までの確認を出す。
 

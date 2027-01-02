@@ -32,7 +32,7 @@ export function mcpAppLinkHref(url: unknown): string | null {
   }
 }
 
-/** #290: how long the activation of a press may last in a browser, and how long the link may come after the result. */
+/** #290: how long the link may come after the result. */
 export const MCP_APP_PRESS_MS = 5000;
 /** #290: how long the word of a press waits for its call, which the Sandbox page sends right after it. */
 export const MCP_APP_PRESS_WORD_MS = 1000;
@@ -135,8 +135,11 @@ export interface McpAppHostOptions {
 }
 
 export interface McpAppHost {
-  /** #290: the `tools/call` of this request id comes with a press of the user inside the View (said by the Sandbox page, not by the View). */
-  userPressed(requestId: unknown): void;
+  /**
+   * #290: the `tools/call` of this request id comes with a press of the user inside the View (said by the Sandbox page, not by the View).
+   * `press`: the number of that press, from 1 up. A page that gives none is an older one: its word is not taken.
+   */
+  userPressed(requestId: unknown, press: unknown): void;
   readonly bridge: AppBridge;
   /** The Content-Security-Policy of the View (also the `csp` query of the sandbox URL). */
   readonly policy: string;
@@ -187,8 +190,8 @@ export function createMcpAppHost(opts: McpAppHostOptions, deps: McpAppHostDeps):
   // #290: what one press of the user may still open: the addresses in the result of the one call it made, for a short time and once.
   // Any other call, any link, a failure, a cancel and the close take it away.
   let grant: { hrefs: ReadonlySet<string>; until: number } | null = null;
-  let word: { id: unknown; at: number } | null = null;
-  let pressedAt = -Infinity;
+  let word: { id: unknown; press: number; at: number } | null = null;
+  let usedPress = 0;
   let acts = 0;
   /** Another act begins: what the press before it opened is over, also for a call that has not answered yet. */
   const nextAct = () => {
@@ -295,11 +298,10 @@ export function createMcpAppHost(opts: McpAppHostOptions, deps: McpAppHostDeps):
     const args = params.arguments ?? {};
     const mine = nextAct();
     const at = deps.authForm?.now() ?? 0;
-    const active = !!deps.authForm && !!word && extra?.requestId === word.id && at - word.at <= MCP_APP_PRESS_WORD_MS;
-    // The activation of one press outlives the call it made: a call in that time may be the View's own, so it is not taken for a press.
-    const fresh = active && at - pressedAt >= MCP_APP_PRESS_MS;
+    // One press, one call, whatever the call is and however it ends: a second call of the same press may be the View's own.
+    const fresh = !!word && extra?.requestId === word.id && at - word.at <= MCP_APP_PRESS_WORD_MS && word.press > usedPress;
+    if (word && fresh) usedPress = word.press;
     word = null;
-    if (active) pressedAt = at;
     const known = opts.tools?.find((t) => t.name === name);
     if (known && !mcpAppViewMayCall(known)) throw new Error(mcpAppStatusText("FORBIDDEN"));
     const settingsStep = !!known && !!settingsEntry && mcpAppSettingsStep(settingsEntry, settingsScreens, known, args);
@@ -401,8 +403,8 @@ export function createMcpAppHost(opts: McpAppHostOptions, deps: McpAppHostDeps):
   return {
     bridge,
     policy,
-    userPressed(requestId) {
-      if (deps.authForm) word = { id: requestId, at: deps.authForm.now() };
+    userPressed(requestId, press) {
+      word = deps.authForm && typeof press === "number" && Number.isSafeInteger(press) ? { id: requestId, press, at: deps.authForm.now() } : null;
     },
     get initialized() {
       return initialized;

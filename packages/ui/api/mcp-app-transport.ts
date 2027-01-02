@@ -7,17 +7,17 @@ import { PostMessageTransport } from "@modelcontextprotocol/ext-apps/app-bridge"
  * before the transport sees it, and a message of the Host is delivered to that origin only. null = the source window alone is checked
  * (the desktop, whose sandbox is a custom scheme).
  *
- * `onPressed`: the Sandbox page says that the `tools/call` of this id, which follows, came with a press of the user inside the View. The
- * page drops every `ui/notifications/sandbox-` message of the View, so the View cannot say it itself.
+ * `onPressed`: the Sandbox page says that the `tools/call` of this id, which follows, came with a press of the user inside the View, and
+ * which one. The page drops every `ui/notifications/sandbox-` message of the View, so the View cannot say it itself.
  */
-export function mcpAppFrameTransport(win: Window, origin: string | null, onPressed?: (requestId: unknown) => void): PostMessageTransport {
+export function mcpAppFrameTransport(win: Window, origin: string | null, onPressed?: (requestId: unknown, press: unknown) => void): PostMessageTransport {
   if (origin === null) return new PostMessageTransport(win, win);
   const drop = (ev: MessageEvent) => {
     if (ev.source !== win) return;
     if (ev.origin !== origin) return ev.stopImmediatePropagation();
     if (ev.data?.method !== "ui/notifications/sandbox-user-activation") return;
     ev.stopImmediatePropagation(); // for this Host alone, not a message of the protocol
-    onPressed?.(ev.data.params?.id);
+    onPressed?.(ev.data.params?.id, ev.data.params?.press);
   };
   class ExactOriginTransport extends PostMessageTransport {
     override async start(): Promise<void> {

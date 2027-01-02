@@ -221,10 +221,12 @@ describe("MCP Apps host: the bridge", () => {
     const clock = { t: 100_000 };
     const s = await setup({ tools: SETTINGS_TOOLS, settingsEntry: "entry", callTool: () => formResult(), linkOk: false, platform: "web", authForm: { now: () => clock.t, page }, ...over });
     await s.init();
-    const callId = (name = "step", press = true, args: object = {}) => {
+    // press: true = a new press, a number = that press, false = none
+    let presses = 0;
+    const callId = (name = "step", press: boolean | number = true, args: object = {}) => {
       // the id the next request gets: the Sandbox page tells it before the request itself
       const probe = s.nextId();
-      if (press) s.host.userPressed(probe);
+      if (press !== false) s.host.userPressed(probe, press === true ? ++presses : press);
       return s.rqId("tools/call", { name, arguments: args });
     };
     return { s, clock, callId, call: (...a: Parameters<typeof callId>) => callId(...a).done, open: async (url = FORM) => (await s.rq("ui/open-link", { url })).result?.isError !== true };
@@ -246,7 +248,7 @@ describe("MCP Apps host: the bridge", () => {
     assert.equal(await x.open(), false);
     assert.deepEqual([asked.length, x.s.log.forms.length, x.s.log.linkAsks], [1, 1, [FORM]]);
     // the screen is read between the press and the call, and the next press is on its own
-    x.clock.t += 5000;
+    x.clock.t += 300;
     await x.s.rq("resources/read", { uri: "ui://fixture/step" });
     await x.call();
     await x.s.rq("resources/read", { uri: "ui://fixture/step" });
@@ -256,13 +258,16 @@ describe("MCP Apps host: the bridge", () => {
   test("#290: asked for as before: no press, an old press, or a press that was for something else", async () => {
     await refused("nothing was called", {}, async () => {});
     await refused("a call with no press", {}, (x) => x.call("step", false));
-    await refused("a press said for another request", {}, async (x) => (x.s.host.userPressed(99_999), x.call("step", false)));
+    await refused("a press said for another request", {}, async (x) => (x.s.host.userPressed(99_999, 1), x.call("step", false)));
     await refused("the link comes late", {}, async (x) => (await x.call(), (x.clock.t += 5001)));
     await refused("a later call with no press", {}, async (x) => (await x.call(), x.call("step", false)));
-    await refused("a second call in the activation of one press", {}, async (x) => (await x.call(), (x.clock.t += 1000), x.call()));
-    await refused("a call of its own in the activation of a press for a tool that is asked for", { viewOk: true }, async (x) => (await x.call("both"), (x.clock.t += 1000), x.call()));
+    await refused("a second call of one press", {}, async (x) => (await x.call(), (x.clock.t += 1000), x.call("step", 1)));
+    await refused("a second call of one press, long after", {}, async (x) => (await x.call(), (x.clock.t += 60_000), x.call("step", 1)));
+    await refused("a press before the last one used", {}, async (x) => (await x.call("step", 5), x.call("step", 4)));
+    for (const press of [undefined, null, "2", NaN, Infinity, 1.5, 0, -1]) await refused(`no number of a press: ${String(press)}`, {}, (x) => (x.s.host.userPressed(x.s.nextId(), press), x.call("step", false)));
+    await refused("a call of its own after the press went to a tool that is asked for", { viewOk: true }, async (x) => (await x.call("both"), (x.clock.t += 1000), x.call("step", 1)));
     // the call the word was for never came to the Host (not valid, for one), and the View uses its id again later
-    await refused("an old word of a press", {}, async (x) => (x.s.host.userPressed(x.s.nextId()), (x.clock.t += 1001), x.call("step", false)));
+    await refused("an old word of a press", {}, async (x) => (x.s.host.userPressed(x.s.nextId(), 1), (x.clock.t += 1001), x.call("step", false)));
     await refused("a run of the Host after the call", {}, async (x) => (await x.call(), x.s.host.runTool("entry", {})));
     await refused("a tool the agent may call too", { viewOk: true }, (x) => x.call("both"));
     await refused("opened by hand", { settingsEntry: undefined, viewOk: true }, (x) => x.call());
