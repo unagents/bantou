@@ -329,6 +329,39 @@ test("#290 T6: 1 回の押下で道具を呼んだ App が、組み込みの関�
   }
 });
 
+for (const button of ["right", "middle"] as const)
+  test(`#290 T6: App の中の ${button} の button は、登録の押下として数えない`, async ({ page, stack, real }) => {
+    stack.setCenterSettings({ mcpServers: real.servers });
+    real.opts.steal = true;
+    try {
+      const app = await openApp(page);
+      await app.locator("#count").click({ button });
+      await expect(page.getByTestId("center-common-mcp-app-ask-detail")).toContainText("/credential/form/");
+      expect(page.url()).toBe(`${stack.base}/`);
+    } finally {
+      delete real.opts.steal;
+    }
+  });
+
+test("#290 T6: 2 本目の指は、登録の押下として数えない", async ({ page, stack, real, browserName }) => {
+  test.skip(browserName !== "chromium", "2 本の指の本物の入力を作れるのは Chromium だけ");
+  stack.setCenterSettings({ mcpServers: real.servers });
+  real.opts.steal = true;
+  try {
+    const app = await openApp(page);
+    const box = (await app.locator("#count").boundingBox())!;
+    const at = (id: number, dx: number) => ({ x: box.x + dx, y: box.y + box.height / 2, id });
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at(0, 10)] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at(0, 10), at(1, 60)] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [at(1, 60)] });
+    await expect(page.getByTestId("center-common-mcp-app-ask-detail")).toContainText("/credential/form/");
+    expect(page.url()).toBe(`${stack.base}/`);
+  } finally {
+    delete real.opts.steal;
+  }
+});
+
 test("#290 T6: MCP server が Web の中継の URL を返す時も、確認なしに同じ form へ移る。他の Web の中継の URL では確認を出す", async ({ page, stack, real }) => {
   stack.setCenterSettings({ mcpServers: real.servers });
   try {

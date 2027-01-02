@@ -162,7 +162,7 @@ Web の設定 App で利用者が登録を押すと、確認を挟まず、同�
 
 App の中の押下かどうかは、Sandbox の page が決める。
 
-- **数え方**: page が View の HTML の先頭に置く script（3 章）が、利用者の押下だけを 1 回ずつ数える。指とマウスは `pointerup`、key は Enter と空白の最初の `keydown` で、どれも browser が本物と印を付けた物（`isTrusted`）に限る。`click` は使わない。key を押し続けると、本物の印の付いた物が何度も出るため。
+- **数え方**: page が View の HTML の先頭に置く script（3 章）が、利用者の押下だけを 1 回ずつ数える。指とマウスは `pointerup`（主の button と 1 本目の指だけ。右や中の button、2 本目の指は数えない）、key は Enter と空白の最初の `keydown` で、どれも browser が本物と印を付けた物（`isTrusted`）に限る。`click` は使わない。key を押し続けると、本物の印の付いた物が何度も出るため。
 - **伝え方**: 押下と View の要求は、View の script が届かない `MessagePort` で page へ送る。View は同じ realm で動き、組み込みの関数を全て差し替えられるので、この port では event を受けず、使う関数は View の script より先に取っておく。
 - **知らせ**: 親の画面の押下（「設定」ボタンなど）は、View の文書にも、別の origin の page の `navigator.userActivation` にも現れない。page は、5 秒以内の押下と印の両方が在る時だけ、中継する `tools/call` の前に、その要求の id と押下の番号を画面へ知らせる（`ui/notifications/sandbox-user-activation`）。View が同じ形の message を送っても、page が捨てる。
 - **使い方**: 画面は、Sandbox の window と origin からの知らせだけを受け、1 秒以内に届いた同じ id の呼び出しにだけ使う。1 つの番号で数える呼び出しは、道具や結果に関わらず 1 つだけ。2 つ目は押下として数えない。別の押下なら、間が短くても数える。番号の無い知らせ（前の版の page）は使わない。

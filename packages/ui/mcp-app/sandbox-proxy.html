@@ -64,13 +64,16 @@
           var up = new MessageChannel();
           var mine = down.port1;
           var send = up.port1.postMessage.bind(up.port1);
-          var getter = function (name) {
-            return Function.prototype.call.bind(Object.getOwnPropertyDescriptor(KeyboardEvent.prototype, name).get);
+          var getter = function (type, name) {
+            return Function.prototype.call.bind(Object.getOwnPropertyDescriptor(type.prototype, name).get);
           };
-          var key = getter("key");
-          var repeat = getter("repeat");
-          // One message for each press of the user, before the View hears of it. Not `click`: a key held down makes many.
-          window.addEventListener("pointerup", function (ev) { if (ev.isTrusted) send(null); }, true);
+          var key = getter(KeyboardEvent, "key");
+          var repeat = getter(KeyboardEvent, "repeat");
+          var button = getter(MouseEvent, "button");
+          var primary = getter(PointerEvent, "isPrimary");
+          // One message for each press of the user, before the View hears of it: the main button or the first finger, as for a click. Not
+          // `click` itself: a key held down makes many.
+          window.addEventListener("pointerup", function (ev) { if (ev.isTrusted && primary(ev) && button(ev) === 0) send(null); }, true);
           window.addEventListener("keydown", function (ev) { if (ev.isTrusted && !repeat(ev) && (key(ev) === "Enter" || key(ev) === " ")) send(null); }, true);
           window.parent.postMessage(ticket, "*", [down.port2, up.port2]);
           mine.postMessage = function (message) { send({ message: message }); };
