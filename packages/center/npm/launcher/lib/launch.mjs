@@ -1,5 +1,5 @@
 // bantou-center の npm 起動ラッパーの本体（#273）。設計: docs/design/center-npx-systemd.md 3.3
-// する事: host の platform / arch に合う arch 別 package の binary を探し、sha256 を照合して、引数・環境・stdio をそのまま渡して起こす。
+// する事: host の platform / arch に合う arch 別 package の binary を探し、sha256 を照合して、引数・環境（npm_config_call と npm_config_package は除く）・stdio をそのまま渡して起こす。
 // しない事: network からの取得、別 path や環境変数での binary の差し替え。
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -18,6 +18,17 @@ export const TARGETS = Object.freeze({
 });
 /** 子へそのまま渡す signal（center が後始末に使う 3 つ）。 */
 export const FORWARDED_SIGNALS = Object.freeze(["SIGTERM", "SIGINT", "SIGHUP"]);
+
+/**
+ * 子へ渡す環境。npx は自分の `-c` と `--package` を npm_config_call / npm_config_package として子へ渡す。
+ * 残すと center が起こす全ての npx（MCP server など）が失敗するので、この 2 つだけを外す（#287）。元の env は変えない。
+ */
+export function childEnv(env) {
+  const out = { ...env };
+  delete out.npm_config_call;
+  delete out.npm_config_package;
+  return out;
+}
 
 export function targetPackage(platform, arch) {
   return TARGETS[`${platform}-${arch}`] ?? null;
@@ -45,9 +56,9 @@ function ownVersion() {
   return JSON.parse(readFileSync(join(here, "..", "package.json"), "utf8")).version;
 }
 
-function runChild(binary, argv, proc, spawnFn, err) {
+function runChild(binary, argv, env, proc, spawnFn, err) {
   return new Promise((done) => {
-    const child = spawnFn(binary, argv, { stdio: "inherit" });
+    const child = spawnFn(binary, argv, { stdio: "inherit", env });
     const handlers = FORWARDED_SIGNALS.map((s) => {
       const h = () => {
         try {
@@ -123,5 +134,5 @@ export async function main(o = {}) {
     err(`sha256 mismatch for ${found.binary}: expected ${found.sha256}, got ${actual}`);
     return EXIT_CONFIG;
   }
-  return runChild(found.binary, argv, proc, o.spawnFn ?? spawn, err);
+  return runChild(found.binary, argv, childEnv(o.env ?? process.env), proc, o.spawnFn ?? spawn, err);
 }

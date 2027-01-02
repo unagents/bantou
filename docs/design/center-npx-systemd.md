@@ -80,7 +80,7 @@
 - 【決定】arch の選択: `process.platform` と `process.arch` を読み、`linux` + `x64` / `arm64` だけを受ける。対応表に無い組は、対応する組を並べた 1 行を stderr に出して終了 78（Center の「起動条件の誤り」と同じ番号で、unit は起こし直さない）。
 - 【決定】binary の解決: 対応する arch 別 package を `require.resolve` で探すだけ。network へ取りに行かない。別の path や環境変数で binary を差し替える口は作らない。見つからない時（optional の導入が落ちた時）は、理由を stderr に出して終了 78。
 - 【決定】起動の前に、binary の sha256 を arch 別 package の metadata の値と照合する。合わなければ起こさず終了 78。
-- 【決定】引数: ラッパーは自分用の引数を持たず、全部をそのまま binary へ渡す。ラッパーが読む環境変数は `BANTOU_CENTER_EXPECT_VERSION`（3.5）だけ。環境変数と cwd も変えずに渡す。stdio は `inherit`。
+- 【決定】引数: ラッパーは自分用の引数を持たず、全部をそのまま binary へ渡す。ラッパーが読む環境変数は `BANTOU_CENTER_EXPECT_VERSION`（3.5）だけ。cwd は変えずに渡す。環境変数も変えずに渡すが、例外として `npm_config_call` と `npm_config_package` だけは除く（npx が自分の `-c` と `--package` を子へ渡す物で、残すと center が起こす npx が失敗する。#287）。stdio は `inherit`。
 - 【決定】signal: SIGTERM・SIGINT・SIGHUP を受けたら同じ signal を子へ送り、子の終了を待つ。ラッパーは自分から先に終わらない。
 - 【決定】終了: 子が終了コードで終われば同じ番号で終わる。子が signal で死んだ時は `128 + 番号` で終わる。子を起こせなかった時は理由を出して終了 78。
 - 【決定】公開前の検査: arch 別 package を作る script は、release の `manifest.json` / `SHA256SUMS` の値と binary の sha256 が合わなければ止まる。binary は build し直さず、203 の正式成果物をそのまま入れる。
