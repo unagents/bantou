@@ -2,7 +2,7 @@
 // called only by `callMcpAppTool`. An older center without the API: `fetchMcpAppTools` answers null (the list is not shown, no error).
 import { graphql } from "./graphql";
 import { isSchemaRejection } from "./session-changes-util";
-import { M_MCP_APP_CALL_TOOL, M_MCP_APP_CANCEL, M_MCP_APP_CLOSE, M_MCP_APP_OPEN, M_MCP_APP_OPEN_SETTINGS, M_MCP_APP_READ_RESOURCE, Q_MCP_APP_TOOLS } from "./mcp-app-docs";
+import { M_MCP_APP_CALL_TOOL, M_MCP_APP_CANCEL, M_MCP_APP_CLOSE, M_MCP_APP_OPEN, M_MCP_APP_OPEN_SETTINGS, M_MCP_APP_READ_RESOURCE, M_MCP_APP_AUTH_PAGE, Q_MCP_APP_TOOLS } from "./mcp-app-docs";
 import type { McpAppCallOrigin, McpAppCallResult, McpAppOpenResult, McpAppReadResult, McpAppTarget, McpAppToolsResult } from "./mcp-app-util";
 
 export * from "./mcp-app-docs";
@@ -28,5 +28,13 @@ export const readMcpAppResource = async (appSessionId: string, uri: string) =>
   (await graphql.request<{ mcpAppReadResource: McpAppReadResult }>(M_MCP_APP_READ_RESOURCE, { appSessionId, uri })).mcpAppReadResource;
 export const cancelMcpAppCall = async (appSessionId: string, callId: string) =>
   (await graphql.request<{ mcpAppCancel: boolean }>(M_MCP_APP_CANCEL, { appSessionId, callId })).mcpAppCancel;
+/** #290: where the web opens the auth form the View asks to open, or null (not such a form, or an older center: the link is asked for as before). */
+export async function mcpAppAuthPage(appSessionId: string, url: string): Promise<string | null> {
+  try {
+    return (await graphql.request<{ mcpAppAuthPage: string | null }>(M_MCP_APP_AUTH_PAGE, { appSessionId, url })).mcpAppAuthPage;
+  } catch {
+    return null;
+  }
+}
 export const closeMcpApp = async (appSessionId: string) =>
   (await graphql.request<{ mcpAppClose: boolean }>(M_MCP_APP_CLOSE, { appSessionId })).mcpAppClose;

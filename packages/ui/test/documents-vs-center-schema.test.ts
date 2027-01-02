@@ -40,7 +40,7 @@ const built = [
 async function sdl(): Promise<string> {
   const dir = join(root, "center", "src", "graphql");
   const parts: string[] = [];
-  for (const [file, name] of [["schema-types.ts", "typeDefs"], ["schema-query.ts", "queryTypeDefs"], ["schema-mutation.ts", "mutationTypeDefs"], ["schema-subscription.ts", "subscriptionTypeDefs"], ["schema-request.ts", "requestTypeDefs"], ["schema-conversation.ts", "conversationTypeDefs"]] as const) {
+  for (const [file, name] of [["schema-types.ts", "typeDefs"], ["schema-query.ts", "queryTypeDefs"], ["schema-mutation.ts", "mutationTypeDefs"], ["schema-subscription.ts", "subscriptionTypeDefs"], ["schema-request.ts", "requestTypeDefs"], ["schema-conversation.ts", "conversationTypeDefs"], ["schema-mcp-apps.ts", "mcpAppsTypeDefs"]] as const) {
     const m = (await import(join(dir, file))) as Record<string, string>;
     const text = m[name];
     assert.equal(typeof text, "string", `${file} exports ${name}`);

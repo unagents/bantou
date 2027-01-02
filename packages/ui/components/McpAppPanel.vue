@@ -20,6 +20,7 @@ import {
   cancelMcpAppCall,
   closeMcpApp,
   fetchMcpAppTools,
+  mcpAppAuthPage,
   MCP_APP_TOOL_KIND_TEXT,
   mcpAppListKind,
   mcpAppStatusText,
@@ -234,6 +235,17 @@ async function openApp(server: string, tool: McpAppTool, directList?: NonNullabl
           confirm("link", to === "auth" ? "UI が次の URL を bantou の認可用の窓で開く事を求めている" : "UI が次の URL を既定の browser で開く事を求めている", href, signal),
         openExternal: (href) => openExternalUrl(href),
         authView: authWebview ? authView : undefined,
+        authForm:
+          platform.centerSidecar === false
+            ? {
+                pressed: () => navigator.userActivation?.isActive === true,
+                page: mcpAppAuthPage,
+                // In this tab: a new tab would need another press (a browser stops one that is opened after an answer of the server).
+                go: (path) => {
+                  if (opened.value?.appSessionId === id) window.location.assign(path);
+                },
+              }
+            : undefined,
         onHeight: (px) => {
           if (opened.value?.appSessionId === id) opened.value.height = px;
         },

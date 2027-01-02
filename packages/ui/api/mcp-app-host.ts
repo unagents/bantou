@@ -13,7 +13,7 @@ import type { McpAppAuthView } from "./mcp-app-auth-view";
 
 import { buildMcpAppCsp, mcpAppHtmlWithCsp } from "./mcp-app-sandbox-util";
 import { mcpAppThemeContext, type McpAppHostTheme } from "./mcp-app-theme";
-import { mcpAppSettingsScreens, mcpAppSettingsStep, mcpAppStatusText, mcpAppViewMayCall, type McpAppCallOrigin, type McpAppCallResult, type McpAppReadResult, type McpAppStatus, type McpAppTool } from "./mcp-app-util";
+import { isMcpAppAuthFormPath, mcpAppSettingsScreens, mcpAppSettingsStep, mcpAppStatusText, mcpAppViewMayCall, type McpAppCallOrigin, type McpAppCallResult, type McpAppReadResult, type McpAppStatus, type McpAppTool } from "./mcp-app-util";
 
 export const MCP_APP_MIN_HEIGHT = 80;
 export const MCP_APP_MAX_HEIGHT = 800;
@@ -68,6 +68,18 @@ export interface McpAppHostDeps {
   /** Asked every time, with the URL shown. `target` says where it will be opened. `signal`: aborted when the View's request ended (#268). */
   confirmOpenLink(href: string, target: McpAppLinkTarget, signal?: AbortSignal): Promise<boolean>;
   openExternal(href: string): Promise<unknown>;
+  /**
+   * #290: the auth form of a registration, where the screen itself goes with no consent (the web). Used only in a settings App, for one
+   * `ui/open-link` after a press of the user that made the View call a tool of its own screens, and only for an address `page` answers:
+   * the center knows it as a form of this connection that it relayed to this App. Everything else is asked for as before.
+   */
+  authForm?: {
+    /** Whether the user is pressing something right now (the transient activation of the browser). */
+    pressed(): boolean;
+    page(appSessionId: string, href: string): Promise<string | null>;
+    /** Goes to the form in this tab. */
+    go(path: string): void;
+  };
   /** The app's own auth view. Absent = this shell has none: `auth-webview/open` is then an error, before any consent. */
   authView?: Pick<McpAppAuthView, "open" | "close">;
   /** Called on close after ui/resource-teardown and before `close`: the iframe is dropped here (chapter 6). */
@@ -146,6 +158,8 @@ export function createMcpAppHost(opts: McpAppHostOptions, deps: McpAppHostDeps):
   // #274: the run the user cancelled. An answer that still comes for it binds no screen.
   let cancelledRun: string | null = null;
   const consented = new Set<string>();
+  // #290: the user pressed something in the settings App and no link was opened for it yet.
+  let pressed = false;
   const settingsEntry = opts.settingsEntry === undefined ? undefined : opts.tools?.find((t) => t.name === opts.settingsEntry);
   const settingsScreens = new Set(settingsEntry ? mcpAppSettingsScreens(settingsEntry) : []);
   // The consent in progress of each tool: the requests of the View that wait for it are counted (#268).
@@ -247,6 +261,7 @@ export function createMcpAppHost(opts: McpAppHostOptions, deps: McpAppHostDeps):
     const known = opts.tools?.find((t) => t.name === name);
     if (known && !mcpAppViewMayCall(known)) throw new Error(mcpAppStatusText("FORBIDDEN"));
     const settingsStep = !!known && !!settingsEntry && mcpAppSettingsStep(settingsEntry, settingsScreens, known, args);
+    if (settingsStep && deps.authForm?.pressed()) pressed = true;
     if (!settingsStep && !consented.has(name)) {
       if (!(await consent(name, args, extra?.signal))) throw new Error("利用者が実行を許可しなかった");
       // The request ended right after the yes: nothing is called for it, so the yes is not kept for the next call either.
@@ -281,6 +296,15 @@ export function createMcpAppHost(opts: McpAppHostOptions, deps: McpAppHostDeps):
     open();
     const href = mcpAppLinkHref(params?.url);
     if (!href) return { isError: true };
+    if (pressed && deps.authForm) {
+      pressed = false; // one press, one form
+      const path = await deps.authForm.page(appSessionId, href).catch(() => null);
+      if (closed || extra?.signal?.aborted) return { isError: true };
+      if (isMcpAppAuthFormPath(path)) {
+        deps.authForm.go(path);
+        return {};
+      }
+    }
     // An ordinary link always goes to the default browser, also where an auth view exists.
     if (!(await deps.confirmOpenLink(href, "browser", extra?.signal))) return { isError: true };
     // #268: the View's request ended while the consent was open: nothing is opened.

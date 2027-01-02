@@ -26,10 +26,10 @@ export const SUPERBASH_TOOLS = [
 ];
 
 const LIST = { tools: [{ name: "probe", description: null, available: true, unavailable_reason: null, credentialStatus: "unregistered" }] };
-export function superbashCall(name: string, args: Record<string, unknown>): unknown {
+export function superbashCall(name: string, args: Record<string, unknown>, formUrl?: string): unknown {
   const ok = (structuredContent: unknown, more: unknown[] = []) => ({ content: [{ type: "text", text: JSON.stringify(structuredContent) }, ...more], structuredContent, isError: false });
   if (name === "open_settings") return ok(LIST, [{ type: "resource_link", uri: REGISTER, name: "superbash-register", description: "登録画面を表示する共通 App（MCP Apps）", mimeType: MIME }]);
-  if (name === "register_submit") return ok(args.stepId ? { registrationId: "r1", status: "waiting" } : { registrationId: "r1", status: "input_required", uri: STEP, stepId: "s1" });
+  if (name === "register_submit") return ok((args.values as Record<string, unknown> | undefined)?.target === "auth" ? { registrationId: "r1", status: "waiting", action: { type: "open", url: formUrl } } : args.stepId ? { registrationId: "r1", status: "waiting" } : { registrationId: "r1", status: "input_required", uri: STEP, stepId: "s1" });
   if (name === "register_status") return ok({ registrationId: "r1", status: "completed" });
   if (name === "register_cancel") return ok({ registrationId: "r1", status: "cancelled" });
   return ok({});

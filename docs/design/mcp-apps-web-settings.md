@@ -130,6 +130,7 @@ Superbash v0.7.4（`4c394623b765ebc2e0c83ce0886f203073fc638f`）の実物の pag
 | `mcpAppCallTool` | 直接起動の道具を引数なし（または空の object）で呼ぶ。または `VIEW` で、`visibility` が `["app"]` だけで、`uiResourceUri` が紐付いた画面の道具を呼ぶ |
 | `mcpAppReadResource` | 紐付いた画面の URI |
 | `mcpAppCancel` / `mcpAppClose` | 自分の App session |
+| `mcpAppAuthPage` | 自分の App session で、中継した道具の結果に在った form の URL。1 つの URL に 1 回だけ（[mcp-auth-relay.md](./mcp-auth-relay.md)） |
 
 - 紐付いた画面は、直接起動の道具の `uiResourceUri` と、Center が中継した直接起動の成功の結果に在る `resource_link`。比べ方は ADR 0001 と同じ（query を除いた全体の一致）。View の申告や、他の道具の結果からは紐付かない。
 - 利用者の識別が不正な要求は、header が無い物とは扱わず、`mcpAppOpen` は `FORBIDDEN`、他は `CLOSED` か `false` にする。
@@ -146,6 +147,21 @@ Superbash v0.7.4（`4c394623b765ebc2e0c83ce0886f203073fc638f`）の実物の pag
 | Desktop | 今までどおり、持ち主を問わず最も古い物。Web の利用者の物も閉じ得る |
 
 Desktop の側を変えないのは、Web の物を除くと、Web の利用者が 8 つ開いた時に Desktop が開けなくなるため。失敗する open は、自分の物も閉じない。
+
+### 登録から認証の form へ
+
+Web の設定 App で利用者が登録を押すと、確認を挟まず、同じ tab で認証の form へ移る。App は今までどおり標準の `ui/open-link` で form の URL を渡すだけで、画面は次を全て満たす時だけ確認を省く。
+
+1. 接続の「設定」ボタンから開いた App で、画面専用の道具（4 章）を、利用者の操作の直後に呼んだ。操作の有無は browser の `navigator.userActivation` で見る。
+2. その操作の後の、最初の `ui/open-link` である。1 回の操作で 1 回だけ使える。
+3. Center の `mcpAppAuthPage` が、その URL に対する Web 自身の中継の path を返した。Center が見る条件は [mcp-auth-relay.md](./mcp-auth-relay.md)。
+4. 返った path が、中継の form の形（`/api/mcp-auth/.../credential/form/<英数字>`）に一致する。
+
+1 つでも欠ければ、今までの URL の確認を出す。普通の外部リンク、任意の URL、`model` にも見せる道具の同意、Desktop は変わらない。古い Center では 3 が失敗するので、確認が出る。
+
+- App が渡す URL が端末の loopback の住所でも、移る先は Web の中継になる。画面と log に元の URL を出さない。
+- 新しい tab は使わない。server の答えを待った後に開く tab は、browser が止める事が在る。
+- 移ると App は画面から消える。provider から戻った後の完了は、MCP server の側で決まる。provider のログインと同意は今までどおり要る。
 
 ## 5. 残る制限
 

@@ -89,6 +89,13 @@ export function mcpAppSettingsStep(entry: Pick<McpAppTool, "name">, screens: Rea
   return tool.visibility.every((v) => v === "app") && uri !== null && screens.has(uri);
 }
 
+/**
+ * #290: whether `path` is an auth form of the web's own relay (docs/design/mcp-auth-relay.md chapter 2): the one address the web goes to
+ * without asking. The center decides which form; this only keeps the screen from going anywhere else.
+ */
+export const isMcpAppAuthFormPath = (path: unknown): path is string =>
+  typeof path === "string" && /^\/api\/mcp-auth\/(?:common|session\/[A-Za-z0-9_-]+)\/[A-Za-z0-9_-]+\/credential\/form\/[A-Za-z0-9]{1,128}$/.test(path);
+
 /** The text shown for a status. It never carries the server's error text, URL, header or key (the Center does not send them). */
 export const MCP_APP_STATUS_TEXT: Record<McpAppStatus, string> = {
   OK: "取得できた",

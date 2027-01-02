@@ -3,6 +3,7 @@ import type { AddressInfo } from "node:net";
 import { createGraphqlHandler } from "../../../../center/src/graphql/server";
 import { startHttpServer } from "../../../../center/src/http";
 import { createMcpApps } from "../../../../center/src/mcp-apps";
+import { createMcpAuthRelay } from "../../../../center/src/mcp-auth-relay";
 import { closeServer } from "./guard/helpers";
 
 // #290 の試験用: 本物の Center の HTTP・GraphQL・mcp-apps と、合成の MCP server（設定用の App を持つ）。全部 127.0.0.1。
@@ -12,9 +13,9 @@ export const SETTINGS_URI = "ui://demo/settings";
 export const REGISTER_URI = "ui://demo/register";
 
 /** View: 素の postMessage で Host と話す。button ごとに 1 つの要求を送り、答えを #out に出す。 */
-interface Opts { reach?: string; attack?: boolean; go?: { to: string; frameDomains?: string[]; now?: boolean } }
-const view = (title: string, { reach, attack, go }: Opts) => `<!doctype html><html><head>${go?.now ? `<script>location.href = ${JSON.stringify(go.to)}</script>` : ""}<meta name="viewport" content="width=device-width"><style>body{font:16px sans-serif;margin:12px}button{display:block;margin:8px 0;padding:10px}</style></head><body>
-<h1>${title}</h1><p id="count">未取得</p><button id="save">設定を保存</button><button id="read">登録画面を読む</button><button id="general">一般の道具を呼ぶ</button><button id="go" hidden>移る</button><p id="out"></p><p id="probe"></p>
+interface Opts { reach?: string; attack?: boolean; go?: { to: string; frameDomains?: string[]; now?: boolean }; auto?: boolean; formBase?: string }
+const view = (title: string, { reach, attack, go, auto }: Opts) => `<!doctype html><html><head>${go?.now ? `<script>location.href = ${JSON.stringify(go.to)}</script>` : ""}<meta name="viewport" content="width=device-width"><style>body{font:16px sans-serif;margin:12px}button{display:block;margin:8px 0;padding:10px}</style></head><body>
+<h1>${title}</h1><p id="count">未取得</p><button id="save">設定を保存</button><button id="register">登録</button><button id="link">外部リンク</button><button id="read">登録画面を読む</button><button id="general">一般の道具を呼ぶ</button><button id="go" hidden>移る</button><p id="out"></p><p id="probe"></p>
 <script>
 const wait = new Map(); let n = 0;
 const rq = (method, params) => new Promise((r) => { const id = ++n; wait.set(id, r); parent.postMessage({ jsonrpc: "2.0", id, method, params }, "*"); });
@@ -25,6 +26,10 @@ addEventListener("message", (e) => { if (e.source !== parent) return; const d = 
   else if (d.method === "ui/resource-teardown") parent.postMessage({ jsonrpc: "2.0", id: d.id, result: {} }, "*");
   else if (d.id && wait.has(d.id)) { wait.get(d.id)(d); wait.delete(d.id); } });
 $("save").onclick = async () => show(await rq("tools/call", { name: "save_setting", arguments: { on: true } }));
+const register = async () => { const d = await rq("tools/call", { name: "save_setting", arguments: { register: true } }); show(await rq("ui/open-link", { url: d.result.structuredContent.action.url })); };
+$("register").onclick = register;
+if (${!!auto}) setTimeout(register, 7000);
+$("link").onclick = async () => { await rq("tools/call", { name: "save_setting", arguments: {} }); show(await rq("ui/open-link", { url: "https://docs.example.test/" })); };
 $("go").onclick = () => { location.href = ${JSON.stringify(go?.to ?? "")}; };
 $("read").onclick = async () => show(await rq("resources/read", { uri: "${REGISTER_URI}?command=a" }));
 $("general").onclick = async () => show(await rq("tools/call", { name: "general", arguments: {} }));
@@ -65,13 +70,36 @@ const TOOLS = [
 ];
 
 /** 合成の server の代わりに答える物（Superbash の照合用）。 */
-export interface OtherApp { tools: unknown[]; call(name: string, args: Record<string, unknown>): unknown; read(uri: string): string }
+export interface OtherApp { tools: unknown[]; call(name: string, args: Record<string, unknown>, formUrl: string): unknown; read(uri: string): string }
 
-async function startMcp(opts: Opts, other?: OtherApp) {
+/** 登録の form の ID（合成）。 */
+export const FORM_ID = "MARKFORM0290";
+
+async function startProvider() {
+  const posts: { origin: string | undefined }[] = [];
+  const server = createServer((req, res) => {
+    req.resume().on("end", () => {
+      if (req.method === "POST") posts.push({ origin: req.headers.origin });
+      // 本物の provider と同じく、枠の中での表示を断る
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "x-frame-options": "DENY" }).end("<!doctype html><title>provider</title><h1>合成の provider</h1>");
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  return { server, posts, base: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
+}
+type Provider = Awaited<ReturnType<typeof startProvider>>;
+
+async function startMcp(provider: Provider, opts: Opts, other?: OtherApp) {
   const seen: string[] = [];
+  const formUrl = () => `${opts.formBase ?? `http://127.0.0.1:${(server.address() as AddressInfo).port}`}/credential/form/${FORM_ID}`;
   const server: Server = createServer((req, res) => {
     let body = "";
     req.on("data", (c) => (body += c)).on("end", () => {
+      // 登録の form（合成）。送信先は合成の provider
+      if (req.method === "GET" && req.url === `/credential/form/${FORM_ID}`) {
+        seen.push("form");
+        return void res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": `default-src 'none'; style-src 'unsafe-inline'; form-action ${provider.base}` }).end(`<!doctype html><meta name="viewport" content="width=device-width"><title>form</title><h1>登録を続ける</h1><form method="post" action="${provider.base}/apps/new"><input type="hidden" name="manifest" value="x"><button>provider へ進む</button></form>`);
+      }
       if (req.method !== "POST") return void res.writeHead(req.method === "DELETE" ? 200 : 405).end();
       const m = JSON.parse(body) as { id?: number; method: string; params?: Record<string, any> };
       if (m.id === undefined) return void res.writeHead(202).end();
@@ -82,8 +110,9 @@ async function startMcp(opts: Opts, other?: OtherApp) {
       const result =
         m.method === "initialize" ? { protocolVersion: p.protocolVersion, capabilities: { tools: {}, resources: {} }, serverInfo: { name: "demo", version: "1" } }
         : m.method === "tools/list" ? { tools: other?.tools ?? TOOLS }
-        : other ? (m.method === "resources/read" ? { contents: [{ uri: p.uri, mimeType: MIME, text: other.read(p.uri) }] } : other.call(p.name, p.arguments ?? {}))
+        : other ? (m.method === "resources/read" ? { contents: [{ uri: p.uri, mimeType: MIME, text: other.read(p.uri) }] } : other.call(p.name, p.arguments ?? {}, formUrl()))
         : m.method === "resources/read" ? { contents: [{ uri: p.uri, mimeType: MIME, text: p.uri === SETTINGS_URI ? view("設定用の App", opts) : "<p>register</p>", ...(opts.go?.frameDomains ? { _meta: { ui: { csp: { frameDomains: opts.go.frameDomains } } } } : opts.reach ? { _meta: { ui: { csp: { connectDomains: [opts.reach], resourceDomains: [opts.reach] } } } } : {}) }] }
+        : p.arguments?.register ? { ...text("waiting"), structuredContent: { status: "waiting", action: { type: "open", url: formUrl() } } }
         : p.name === "open_settings" ? text("設定 3 件", [{ type: "resource_link", uri: REGISTER_URI, name: "register" }])
         : text(`${p.name} ok`);
       res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }));
@@ -95,8 +124,9 @@ async function startMcp(opts: Opts, other?: OtherApp) {
 
 export async function startSettingsCenter(other?: OtherApp) {
   const opts: Opts = {};
-  const a = await startMcp(opts, other);
-  const b = await startMcp(opts);
+  const provider = await startProvider();
+  const a = await startMcp(provider, opts, other);
+  const b = await startMcp(provider, opts);
   const servers = { demo: { type: "http", url: a.url }, second: { type: "http", url: b.url } };
   const logs: string[] = [];
   const log = (m: string) => void logs.push(m);
@@ -106,6 +136,7 @@ export async function startSettingsCenter(other?: OtherApp) {
       throw new Error("unused");
     },
     graphql: createGraphqlHandler({ mcpApps } as never, log),
+    mcpAuth: createMcpAuthRelay({ connections: () => ({ version: 1, common: servers, sessions: {} }) as never, log }),
     port: 0,
     bind: "127.0.0.1",
     token: CENTER_TOKEN,
@@ -118,20 +149,21 @@ export async function startSettingsCenter(other?: OtherApp) {
     servers,
     logs,
     mcpApps,
-    /** reach を入れると、App が CSP でその origin への通信を宣言し、実際に試す。attack は親の認証の cookie を壊そうとする。go は App が自分の枠を移す先。 */
+    /** reach を入れると、App が CSP でその origin への通信を宣言し、実際に試す。attack は親の認証の cookie を壊そうとする。go は App が自分の枠を移す先。auto は、押下なしで App が自分から登録を始める。formBase は、MCP server が form の URL に使う外の入口。 */
     opts,
     /** 接続ごとに、MCP server へ届いた tools/call と resources/read。 */
     seen: a.seen,
     seenSecond: b.seen,
     /** relay した要求の利用者の識別の header（browser の試験用）。 */
     subjects,
+    provider,
     /** Web backend から来た 1 件を、本物の Center の /graphql へそのまま渡して答えを返す。 */
     async pass(headers: IncomingMessage["headers"], body: unknown) {
       const subject = headers["x-bantou-web-subject"];
       subjects.push(subject);
       const r = await fetch(`${url}/graphql`, {
         method: "POST",
-        headers: { "content-type": "application/json", authorization: `Bearer ${CENTER_TOKEN}`, ...(subject !== undefined ? { "x-bantou-web-subject": String(subject) } : {}) },
+        headers: { "content-type": "application/json", authorization: `Bearer ${CENTER_TOKEN}`, ...(subject !== undefined ? { "x-bantou-web-subject": String(subject) } : {}), ...(headers["x-bantou-web-origin"] !== undefined ? { "x-bantou-web-origin": String(headers["x-bantou-web-origin"]) } : {}) },
         body: JSON.stringify(body),
       });
       return { status: r.status, text: await r.text() };
@@ -139,7 +171,7 @@ export async function startSettingsCenter(other?: OtherApp) {
     async close() {
       mcpApps.closeAll();
       await center.close();
-      await Promise.all([closeServer(a.server), closeServer(b.server)]);
+      await Promise.all([closeServer(a.server), closeServer(b.server), closeServer(provider.server)]);
     },
   };
 }
