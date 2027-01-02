@@ -37,7 +37,7 @@ page の意味（state の照合・1 回限り・期限・接続元の分離）�
 - 宛先は接続の設定だけで決める。未登録・その範囲に無い接続・stdio・sse は 404。
 - Center の口は外向けの認証が要る。種類が `mcp` の鍵は 403。
 - redirect は追わず、`Location` も渡さず 502。html / plain でない応答、256 KiB 超、15 秒超も 502。
-- MCP server へ送るのは、path と、callback の query（4096 字まで。中身は見ない）だけ。browser の Cookie・Authorization・転送の header と、接続の設定の header・鍵は送らない。
+- MCP server へ送るのは、path と、callback の query（4096 字まで。中身は見ない）だけ。browser の Cookie・Authorization・転送の header と、接続の設定の header・鍵は送らない。例外は、4 章の自動の送信で付ける固定の値の 2 つの header。
 
 ## 4. 応答の header
 
@@ -48,6 +48,28 @@ page は Web の画面と同じ origin で開く。MCP server の page が画面
 - `allow-same-origin` を付けないので、page からの POST は `Origin: null` になり、Web の Origin 検査が断る。
 - `Cache-Control: no-store`・`Referrer-Policy: no-referrer`・`X-Content-Type-Options: nosniff` は常に付ける。
 - 他の header（`Set-Cookie` を含む）は渡さない。
+
+### form を自動で送る時（opt-in）
+
+理由と設定の項目は [ADR 0002](../adr/0002-auth-form-auto-submit.md)。既定では動かず、上の header がそのまま付く。
+
+```
+mcpAppAuthPage が path を返す → Center が許可を 1 件残す（利用者・接続の設定・form、60 秒）
+  → GET /api/mcp-auth/...   Web が通常の移動かを確かめ、利用者の識別と X-Bantou-Web-Navigation: document を付ける
+  → GET /mcp-auth/...       Center が許可を取り出して消す。揃えば Sec-Fetch-Mode: navigate と Sec-Fetch-Dest: document を付ける
+  → GET <MCP server>        2 つが在る時だけ、自動で送る page を返す
+```
+
+- Web は browser の header をそのまま渡さない。確かめた結果の固定の値だけを付け、条件を欠けば何も付けない。browser が `X-Bantou-` の header を送っても使わない。`Sec-Fetch-User` は送らない browser が在るので見ない。
+- 許可は、条件を満たさない GET でも最初の 1 回で消える。callback には効かない。
+- MCP server の答えが 200 の html で、CSP が 1 つだけで、`script-src` が固定の hash だけ、`form-action` が設定に書いた origin の 1 つだけの時に、重ねる CSP を次に替える。違えば今までの CSP のままなので、script は動かず、button を押す page になる。
+
+  `sandbox allow-forms allow-scripts; default-src 'none'; script-src <固定の hash>; form-action <その origin>; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`
+- `allow-same-origin` は付けない。script が動いても opaque origin のままで、Web の cookie・保存領域・API は読めない。
+- 固定の script は次の 1 つで、前後に空白も改行も無い。Center は hash だけを持ち（`MCP_AUTH_SUBMIT_HASH`）、page の本文は見ない。
+
+  `if(window.top===window.self&&document.prerendering!==true){document.querySelector("button").disabled=true;HTMLFormElement.prototype.submit.call(document.forms[0])}`
+- MCP server の page は、form を 1 つと、手動の button を常に置く。Center は POST を作らず、送り先の名前で分けない。
 
 ## 5. 記録
 
@@ -72,7 +94,7 @@ MCP server は自分の住所で form の URL を作るので、そのままで�
   4. URL が次のどちらかと、文字列として完全に同じ。
      - 登録済みの接続の form の page の URL
      - この Web の公開の origin + この接続の中継の path（MCP server に 2 章の入口を渡した時）。origin は、Web の backend が守りで `Host` との一致を確かめた `Origin` を `X-Bantou-Web-Origin` で Center へ伝えた物で、無ければ一致しない。
-- 一般の外部リンクと、provider の画面への直接の link は変わらない。form の page の CSP と HTML も変えない。
+- 一般の外部リンクと、provider の画面への直接の link は変わらない。form の page の HTML も変えない。CSP が変わるのは、4 章の自動の送信の時だけ。
 
 **まだ出来ない事**
 

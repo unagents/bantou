@@ -368,6 +368,7 @@ session の起動の `--mcp-config` に、bantou 自身の MCP のほかに**追
 
 - **全 session 共通**: center 共通の設定（状態 dir の `center-settings.json`）の `mcpServers`。全 session の起動に載る。
 - **session ごと**: その session の設定（状態 dir の `sessions.json` の、その session の `settings.mcpServers`）。その session の起動にだけ載る。共通と同じ名前を書くとその session ではそれで置き換え（項目を混ぜない）、`null` を書くと共通の server をその session では外す。
+- **認証の form の自動の送信（任意）**: http の接続に `authAutoSubmitOrigins`（`https` の origin の配列。既定は無し = 自動にしない）を書くと、Web の設定用の App で登録を押した後の form を、その origin へ自動で送れる。agent の起動の設定には載らない（`docs/adr/0002-auth-form-auto-submit.md`）。
 - **設定する所**: center を起動した所。desktop の sidecar の center なら、その desktop の設定の画面で書く。全 session 共通の分は設定の「MCPツール」タブで、接続ごとのフォーム（接続名・接続方式・URL・HTTPヘッダー / コマンド・引数・環境変数）で追加・編集し、フォームの保存でその接続をすぐ保存する。session ごとの分は session の歯車のプロジェクト設定の「追加の MCP の server」欄に `{ "mcpServers": { ... } }` を書く（mcp.json から貼れる。保存は 1 回）。どちらも開き直すと書いた値（header の値も）がそのまま出る。別 host の center に繋いでいる desktop と web には欄が出ず、書けない（center も断る。上記「起動元」）。center を動かしている host で上の 2 つの file を直接書いてもよい（center は呼び出しの度に file を読むので再起動は要らず、次に起動する session から載る。動いている session の `--mcp-config` は変わらない。center の保存は file の今の値に重ねて書くので、直接の書き換えを巻き戻さない。ただし取り込みから保存（一時 file → rename）までのごく短い間に file を書き換えると、その書き換えは失われる）。file が壊れて読めない間は割り当て無し（何も載せない）。**障害時の挙動**: `center-settings.json` が消えると共通の server は空になり、`sessions.json` が壊れて読めない間は全 session の割り当て（統括の道具を含む）が外れる（直せば次の呼び出しから戻る）。
 
 ```jsonc
