@@ -36,6 +36,7 @@ import { SESSION_MCP_PATH, startHttpServer, type HttpHandle } from "./http.js";
 import { createConnectionsStore } from "./mcp-connections.js";
 import { createSecretsStore } from "./mcp-secrets.js";
 import { createMcpApps } from "./mcp-apps.js";
+import { createMcpAuthRelay } from "./mcp-auth-relay.js";
 import { existsSync, renameSync } from "node:fs";
 import { createMcpSource } from "./mcp-source.js";
 import { applyOpenspec, launchSchemaOf, schemaSourceFromFile } from "./schema-server.js";
@@ -689,6 +690,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     const keyRange = createRangeCheck(config.keyRanges ?? []);
     http = await startHttpServer({
       isConversation: isConversationSession,
+      mcpAuth: createMcpAuthRelay({ connections: () => sessions.mcpConnections().data, log }),
       clientKeys,
       keyRange,
       createServer: (launcher) => makeServer(launcher === true),

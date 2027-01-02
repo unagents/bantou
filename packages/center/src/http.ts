@@ -6,6 +6,7 @@ import type { AddressInfo } from "node:net";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { KEY_KINDS, KEY_PATH, type ClientKeys, type KeyKind } from "./client-keys.js";
 import { clientIdentityOf, setClientIdentity, type ClientIdentity } from "./client-identity.js";
+import { MCP_AUTH_PREFIX, mcpAuthMethodNotAllowed, mcpAuthNotFound, parseMcpAuthPath, type McpAuthRelay, type McpAuthReply } from "./mcp-auth-relay.js";
 import { LAUNCHER_HEADER, launcherMatches } from "./launcher.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
@@ -195,6 +196,8 @@ export async function startHttpServer(opts: {
   workerTracker?: WorkerTracker;
   /** GraphQL の handler（graphql/server.ts）。渡すと POST・GET /graphql を外向け token で提供する（subscription は SSE）。 */
   graphql?: (req: IncomingMessage, res: ServerResponse) => Promise<void>;
+  /** 登録済みの MCP 接続の認証用の page の中継（mcp-auth-relay.ts、#286）。渡すと GET /mcp-auth/... を外向け token で提供する。 */
+  mcpAuth?: McpAuthRelay;
   /** client の鍵（client-keys.ts）。渡すと、外向けの経路（/mcp・/events・/graphql・core route）は token に加えて発行済みの鍵も通す。 */
   clientKeys?: ClientKeys;
   /** 鍵を渡してよい接続元か（client-keys.ts の createRangeCheck）。clientKeys と一緒に渡すと POST KEY_PATH を提供する。 */
@@ -506,9 +509,35 @@ export async function startHttpServer(opts: {
     sendJson(res, 200, { ok: false, notice: CONVERSATION_VIEW_NOTICE });
   };
 
+  /** 認証用の page の中継（#286）。Web の backend（desktop の種類の認証）だけが使う。path は正規化しない生の形で見る。 */
+  const handleMcpAuth = async (req: IncomingMessage, res: ServerResponse, rawPath: string, relay: McpAuthRelay): Promise<void> => {
+    if (!externalAuthOk(req)) {
+      sendJson(res, 401, { error: "unauthorized" }, { "www-authenticate": "Bearer" });
+      return;
+    }
+    if (clientIdentityOf(req)?.kind !== "desktop" || (allowed && !allowed.hosts.includes(req.headers.host ?? ""))) {
+      sendJson(res, 403, { error: "forbidden" });
+      return;
+    }
+    const url = req.url ?? "";
+    const q = url.indexOf("?");
+    const route = parseMcpAuthPath(rawPath);
+    let r: McpAuthReply;
+    if (req.method !== "GET") r = mcpAuthMethodNotAllowed();
+    else if (!route) r = mcpAuthNotFound();
+    else r = await relay(route, q < 0 ? "" : url.slice(q + 1));
+    if (res.destroyed) return;
+    res.writeHead(r.status, r.headers);
+    res.end(r.body);
+  };
+
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const [rawPath, query = ""] = (req.url ?? "").split("?", 2);
     const path = normalizePath(rawPath);
+    if (opts.mcpAuth && rawPath.startsWith(MCP_AUTH_PREFIX)) {
+      await handleMcpAuth(req, res, rawPath, opts.mcpAuth);
+      return;
+    }
     const coreMatch = opts.core ? CORE_PATH.exec(path) : null;
     const statusLineMatch = opts.onStatusLine && opts.sessionAuth ? STATUS_LINE_PATH.exec(path) : null;
     const hookMatch = opts.onHook && opts.sessionAuth ? HOOK_PATH.exec(path) : null;
@@ -724,6 +753,11 @@ export async function startHttpServer(opts: {
     };
     res.once("finish", () => {
       if (res.statusCode >= 200 && res.statusCode < 300) return;
+      // 認証用の page は、path（form の id）も本文も残さない（#286）
+      if ((req.url ?? "").startsWith(MCP_AUTH_PREFIX)) {
+        log(`HTTP ${req.method ?? "?"} ${MCP_AUTH_PREFIX}… -> ${res.statusCode}`);
+        return;
+      }
       log(`HTTP ${req.method ?? "?"} ${(req.url ?? "").split("?", 1)[0]} -> ${res.statusCode}: ${httpReason(reason, res.statusMessage)} (from ${req.socket.remoteAddress ?? "?"})`);
     });
   };

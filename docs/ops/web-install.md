@@ -292,6 +292,13 @@ server {
         include <nginx-conf-dir>/bantou-proxy-key.conf;
 
         # Cf-Access-Jwt-Assertion は上書き・削除しない（そのまま backend へ渡す）
+
+        # MCP の認証用の page: 要求の行（form の id、query の code・state）を記録しない
+        location /api/mcp-auth {
+            access_log off;
+            error_log  /dev/null crit;
+            proxy_pass http://127.0.0.1:<web-port>;
+        }
     }
 }
 ```
@@ -309,6 +316,7 @@ server {
 | `Host` | `proxy_set_header Host $host` | 変更系の `Origin` 検査が `Host` と比べる |
 
 - **access log の format に header の値（`$http_cf_access_jwt_assertion`・`$http_x_bantou_proxy_key` など `$http_*`）を入れない**。JWT と共有鍵がログに残る。
+- **MCP の認証用の page（`/api/mcp-auth`、`docs/design/mcp-auth-relay.md`）の要求の行を記録しない**。path の form の id と、query の `code`・`state` がログに残る。上の例の中の `location /api/mcp-auth` がその設定で、header などは外側の `location /` から継ぐ（この中に `proxy_set_header` を書くと継がなくなる）。error log も要求の行を残すので切る。`setup-root.sh` が作る conf には入っている。前からの設置は流し直すまで入らない。前段の中継（reverse proxy・tunnel）の要求の記録も同じに扱う。
 - 他の vhost と同居する時は、`default_server` に Host の合わない要求が行って、他の app に届かないか確認する。既存の site が `listen 80 default_server` を明示していないと、`:80` の既定は読み込みの順で最初の server block になる。この block を既存より前に読まれる file 名で置くと、IP 宛てや知らない Host の要求がこの block の `deny` で 403 になる（既存の答えが変わる）。既存より後ろに読まれる名前（例 `zz-bantou-web`）で置き、前後で IP 宛てと既存の server_name 宛ての status が変わらない事を確かめる。
 - 確かめ: 中継元から `Host: <web-hostname>` で `/` を要求し、backend の答え（JWT 無しなら `401 jwt_missing`）が返る事（nginx の既定の頁や 404 でない事）。
 - `nginx -t` が通ってから reload する。設置の前後で、既存の URL の応答が変わらない事を確かめる（8 章 5）。
