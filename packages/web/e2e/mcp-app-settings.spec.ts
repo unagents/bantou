@@ -244,6 +244,35 @@ for (const [readMs, direct] of [[0, true], [3500, true], [6000, false]] as const
     }
   });
 
+// App は登録の後に状態を読み続ける（Superbash #214）。Center の答えを待つ間に別の道具を呼ぶと、そこで許可は無くなる
+for (const [ms, poll, direct] of [[1500, "settled", true], [1500, "at-once", false], [5500, "settled", false]] as const)
+  test(`#290 T6: form を確かめる答えが ${ms} ms 遅れ、App が状態を読み始めるのが link の${poll === "settled" ? "答えの後" : "答えの前"}なら、${direct ? "確認なしに form へ移る" : "確認を出す"}`, async ({ page, stack, real }) => {
+    stack.setCenterSettings({ mcpServers: real.servers });
+    real.opts.poll = poll;
+    try {
+      let held = 0;
+      await page.route("**/api/graphql", async (route) => {
+        if (/mcpAppAuthPage/.test(route.request().postData() ?? "")) {
+          held++;
+          await new Promise((r) => setTimeout(r, ms));
+        }
+        await route.continue();
+      });
+      const asked = await watchAsk(page);
+      await (await openApp(page)).locator("#register").click();
+      if (direct) {
+        await throughForm(page, stack, real);
+        expect(asked).toEqual([]);
+      } else {
+        await expect(page.getByTestId("center-common-mcp-app-ask-detail")).toContainText("/credential/form/");
+        expect(page.url()).toBe(`${stack.base}/`);
+      }
+      expect(held).toBe(1);
+    } finally {
+      delete real.opts.poll;
+    }
+  });
+
 test("#290 T6: MCP server が Web の中継の URL を返す時も、確認なしに同じ form へ移る。他の Web の中継の URL では確認を出す", async ({ page, stack, real }) => {
   stack.setCenterSettings({ mcpServers: real.servers });
   try {
