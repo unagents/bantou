@@ -9,7 +9,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { directEntry, linkedScreens, ownedBy, ownerOf, settingsCallAllowed, uiBase, type McpAppCaller, type McpAppOwner } from "./mcp-app-settings.js";
 import { configHash, effectiveRaw, TIMEOUT_DEFAULT_MS, validateConnection, visibleToolNames, type ConnectionsData } from "./mcp-connections.js";
-import { authPagePath, formUrlsIn } from "./mcp-auth-relay.js";
+import type { McpAuthGrants } from "./mcp-auth-grant.js";
+import { authPagePath, formUrlsIn, parseMcpAuthPath } from "./mcp-auth-relay.js";
 import { buildHeaders, classify } from "./mcp-probe.js";
 import { isLegacyConnection, isStdioDef, serverDefIssues } from "./mcp-server-def.js";
 import type { ProbeKind } from "./mcp-status.js";
@@ -76,6 +77,8 @@ export interface McpAppsDeps {
   secret: (name: string) => string | undefined;
   /** 接続名・道具名・status だけを出す。 */
   log?: (m: string) => void;
+  /** 渡した form を自動で送る許可の置き場（docs/adr/0002）。無ければ常に手動。 */
+  authGrants?: McpAuthGrants;
   clientVersion?: string;
   idleMs?: number;
   maxSessions?: number;
@@ -471,7 +474,11 @@ export function createMcpApps(deps: McpAppsDeps): McpApps {
       const path = forms.includes(url) ? authPagePath(deps.connections(), s.target, url, webOrigin) : undefined;
       // 同じ form は内部の URL でも公開の URL でも同じ path になるので、path で 1 回だけにする
       const ok = path !== undefined && !given.has(path) && given.size < MAX_GIVEN_FORMS;
-      if (ok) given.add(path);
+      if (ok) {
+        given.add(path);
+        const form = parseMcpAuthPath(path.slice("/api".length));
+        if (form && caller) deps.authGrants?.give(form, caller);
+      }
       // url と path は form の id を含むので log に出さない
       note("auth-page", s.target, ok ? "OK" : "FORBIDDEN");
       return ok ? path : null;

@@ -1,0 +1,224 @@
+// 認証用の form の自動の送信（#286、docs/adr/0002）。本物の http.ts と中継を、独立の合成 server で確かめる。値は全て合成。
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { createServer, request, type IncomingMessage, type OutgoingHttpHeaders } from "node:http";
+import type { AddressInfo } from "node:net";
+import { after, before, beforeEach, test } from "node:test";
+import { startHttpServer, type HttpHandle } from "../src/http.js";
+import { autoSubmitCsp, createMcpAuthGrants, MCP_AUTH_GRANT_MS, MCP_AUTH_MAX_GRANTS, MCP_AUTH_SUBMIT_HASH as HASH, type McpAuthGrants } from "../src/mcp-auth-grant.js";
+import { createMcpAuthRelay, MCP_AUTH_CSP } from "../src/mcp-auth-relay.js";
+import type { ConnectionsData } from "../src/mcp-connections.js";
+import { buildSessionMcp, memoryEntry } from "../src/mcp-session.js";
+import { autoSubmitOriginsOf, serverDefIssues } from "../src/mcp-server-def.js";
+
+const TOKEN = "test-token-0123456789";
+const TO = "https://provider.invalid";
+const AUTO_PAGE = `default-src 'none'; form-action ${TO}; script-src ${HASH}; frame-ancestors 'none'`;
+const AUTO_CSP = `sandbox allow-forms allow-scripts; default-src 'none'; script-src ${HASH}; form-action ${TO}; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`;
+const ALICE = "a".repeat(64);
+const BOB = "b".repeat(64);
+const nav = (subject = ALICE) => ({ authorization: `Bearer ${TOKEN}`, "x-bantou-web-subject": subject, "x-bantou-web-navigation": "document" });
+
+const seen: IncomingMessage["headers"][] = [];
+const logs: string[] = [];
+let answer: { status: number; headers: OutgoingHttpHeaders; body: string };
+const upstream = createServer((req, res) => {
+  seen.push(req.headers);
+  res.writeHead(answer.status, answer.headers).end(answer.body);
+});
+const clock = { t: 1000 };
+let data: ConnectionsData;
+let grants: McpAuthGrants;
+let center: HttpHandle;
+let at = "";
+
+before(async () => {
+  await new Promise<void>((r) => upstream.listen(0, "127.0.0.1", r));
+  at = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`;
+  const log = (m: string) => void logs.push(m);
+  grants = createMcpAuthGrants({ connections: () => data, now: () => clock.t });
+  center = await startHttpServer({
+    createServer: () => { throw new Error("unused"); },
+    mcpAuth: createMcpAuthRelay({ connections: () => data, log, grants, timeoutMs: 1000 }),
+    port: 0, bind: "127.0.0.1", token: TOKEN, log,
+  });
+});
+after(async () => {
+  await center.close();
+  upstream.closeAllConnections();
+  upstream.close();
+});
+let n = 0;
+let id = "";
+beforeEach(() => {
+  seen.length = logs.length = 0;
+  id = `MARKAUTO${++n}`;
+  data = {
+    version: 1,
+    common: {
+      on: { type: "http", url: `${at}/mcp`, headers: { "X-Secret": "conn-secret" }, authAutoSubmitOrigins: [TO] },
+      off: { type: "http", url: `${at}/mcp` },
+      empty: { type: "http", url: `${at}/mcp`, authAutoSubmitOrigins: [] },
+    },
+    sessions: { p1: { on: { type: "http", url: `${at}/mcp` } } },
+  } as unknown as ConnectionsData;
+  answer = { status: 200, headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": AUTO_PAGE, "set-cookie": "a=b" }, body: "<form>page</form>" };
+});
+
+const get = (path: string, headers: OutgoingHttpHeaders = nav()) =>
+  new Promise<{ status: number; csp: string; headers: IncomingMessage["headers"]; body: string }>((ok, ng) => {
+    const q = request({ host: "127.0.0.1", port: center.port, path, headers }, (res) => {
+      let body = "";
+      res.setEncoding("utf8").on("data", (c) => (body += c)).on("end", () => ok({ status: res.statusCode ?? 0, csp: String(res.headers["content-security-policy"]), headers: res.headers, body }));
+    });
+    q.on("error", ng).end();
+  });
+const keyId = `token`;
+const give = (name = "on", o: { session?: string; subject?: string; key?: string } = {}) =>
+  grants.give({ ...(o.session ? { session: o.session } : {}), name, page: `credential/form/${id}` }, { key: o.key ?? keyId, subject: o.subject ?? ALICE });
+const form = (name = "on", scope = "common") => `/mcp-auth/${scope}/${name}/credential/form/${id}`;
+const metadata = () => seen.map((h) => [h["sec-fetch-mode"], h["sec-fetch-dest"]]);
+/** 今までと同じ手動の page で、上流へ移動の印を送っていない。 */
+const manual = async (why: string, r: ReturnType<typeof get>) => {
+  const x = await r;
+  assert.equal(x.status, 200, why);
+  assert.equal(x.csp, `${AUTO_PAGE}, ${MCP_AUTH_CSP}`, why);
+  assert.ok(!seen.some((h) => h["sec-fetch-mode"] === "navigate" || h["sec-fetch-dest"] !== undefined), why);
+};
+
+test("固定の script の hash は、設計文書の script の物", () => {
+  const script = `if(window.top===window.self&&document.prerendering!==true){document.querySelector("button").disabled=true;HTMLFormElement.prototype.submit.call(document.forms[0])}`;
+  assert.equal(HASH, `'sha256-${createHash("sha256").update(script).digest("base64")}'`);
+});
+
+test("許可と移動の両方が揃う 1 回だけ自動になる。上流へは固定の 2 つの header だけを足し、鍵も利用者も送らない", async () => {
+  give();
+  const r = await get(form(), { ...nav(), cookie: "CF_Authorization=jwt", "sec-fetch-site": "evil", "x-forwarded-for": "1.2.3.4" });
+  assert.deepEqual([r.status, r.csp, r.body], [200, `${AUTO_PAGE}, ${AUTO_CSP}`, "<form>page</form>"]);
+  assert.ok(!AUTO_CSP.includes("allow-same-origin") && !AUTO_CSP.includes("unsafe"));
+  assert.deepEqual([r.headers["cache-control"], r.headers["referrer-policy"], r.headers["x-content-type-options"], r.headers["set-cookie"]], ["no-store", "no-referrer", "nosniff", undefined]);
+  // user-agent は bun が自分の名を足す（browser の物ではない）
+  const { host: _h, connection: _c, "user-agent": agent, ...sent } = seen[0]!;
+  assert.ok(agent === undefined || agent.startsWith("Bun/"));
+  assert.deepEqual(sent, { accept: "text/html", "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" });
+  seen.length = 0;
+  await manual("2 回目", get(form()));
+  assert.ok(logs.some((l) => l.includes("自動の送信")));
+  for (const m of [id, ALICE, "conn-secret", TO]) assert.ok(!logs.join("\n").includes(m), m);
+});
+
+test("登録済みの接続でも、渡していない form・設定の無い接続・違う範囲では自動にしない", async () => {
+  await manual("渡していない", get(form()));
+  for (const name of ["off", "empty"]) {
+    give(name);
+    await manual(name, get(form(name)));
+  }
+  give("on", { session: "p1" });
+  await manual("session が共通を置き換えた", get(form("on", "session/p1")));
+  give();
+  await manual("共通に渡した物を session で読む", get(form("on", "session/p1")));
+});
+
+test("移動の印が無い・違う、利用者が違う・無い・不正、期限切れ、設定の変更では手動。許可は残らない", async () => {
+  const { "x-bantou-web-navigation": _n, ...noNav } = nav();
+  const { "x-bantou-web-subject": _s, ...noSubject } = nav();
+  const bad: [string, OutgoingHttpHeaders][] = [
+    ["印が無い", noNav], ["印の値が違う", { ...nav(), "x-bantou-web-navigation": "iframe" }], ["印が重なる", { ...nav(), "x-bantou-web-navigation": ["document", "document"] }],
+    ["browser の印だけ", { ...noNav, "sec-fetch-mode": "navigate", "sec-fetch-dest": "document", "sec-fetch-site": "same-origin" }],
+    ["利用者が無い", noSubject], ["利用者が不正", nav("x")], ["他の利用者", nav(BOB)],
+  ];
+  for (const [why, h] of bad) {
+    give();
+    await manual(why, get(form(), h));
+    await manual(`${why} の後の正しい要求`, get(form()));
+  }
+  give("on", { key: "key-other" });
+  await manual("他の鍵", get(form()));
+  give();
+  clock.t += MCP_AUTH_GRANT_MS;
+  await manual("期限切れ", get(form()));
+  give();
+  (data.common.on as Record<string, unknown>).headers = { "X-Secret": "changed" };
+  await manual("渡した後に設定が変わった", get(form()));
+  // 認証の無い要求は許可に届かない
+  give();
+  assert.equal((await get(form(), { ...nav(), authorization: "Bearer no" })).status, 401);
+  assert.equal((await get(form())).csp, `${AUTO_PAGE}, ${AUTO_CSP}`);
+});
+
+test("上流の答えが契約と違えば、script を動かさない", async () => {
+  const withCsp = async (csp: string | string[] | undefined) => {
+    answer.headers = { "content-type": "text/html", ...(csp === undefined ? {} : { "content-security-policy": csp }) };
+    give();
+    return (await get(form())).csp;
+  };
+  const other = `'sha256-${createHash("sha256").update("evil()").digest("base64")}'`;
+  for (const csp of [
+    undefined, "default-src 'none'", `form-action ${TO}`, `script-src ${HASH}`,
+    ...[other, `${HASH} ${other}`, `${HASH} 'unsafe-inline'`, "'unsafe-inline'", "'none'", "*"].map((s) => `script-src ${s}; form-action ${TO}`),
+    ...[`${TO}/`, `${TO}/apps/new`, "https://other.invalid", `${TO} https://other.invalid`, "https://*.invalid", "*", "'self'", "http://provider.invalid", ""].map((s) => `script-src ${HASH}; form-action ${s}`),
+    `script-src ${HASH}; script-src 'unsafe-inline'; form-action ${TO}`, `script-src ${HASH}; script-src-elem 'unsafe-inline'; form-action ${TO}`, `script-src ${HASH}; form-action ${TO}; form-action *`,
+    [`script-src ${HASH}; form-action ${TO}`, "default-src 'none'"],
+  ]) {
+    const got = await withCsp(csp);
+    assert.ok(!got.includes("allow-scripts") && got.includes(MCP_AUTH_CSP), JSON.stringify(csp));
+  }
+  for (const [status, type] of [[204, "text/html"], [400, "text/html"], [201, "text/html"], [200, "text/plain"]] as const) {
+    answer = { status, headers: { "content-type": type, "content-security-policy": AUTO_PAGE }, body: status === 204 ? "" : "x" };
+    give();
+    const r = await get(form());
+    assert.deepEqual([r.status, r.csp], [status, `${AUTO_PAGE}, ${MCP_AUTH_CSP}`]);
+  }
+  // redirect は追わず、大きすぎる物・page でない物も今までと同じ 502
+  const before = seen.length;
+  for (const a of [
+    { status: 302, headers: { location: `${at}/elsewhere`, "content-type": "text/html", "content-security-policy": AUTO_PAGE }, body: "" },
+    { status: 200, headers: { "content-type": "application/json" }, body: "{}" },
+    { status: 200, headers: { "content-type": "text/html", "content-security-policy": AUTO_PAGE }, body: "x".repeat(300 * 1024) },
+  ]) {
+    answer = a;
+    give();
+    const r = await get(form());
+    assert.deepEqual([r.status, r.headers.location, r.csp.includes("allow-scripts")], [502, undefined, false]);
+  }
+  assert.equal(seen.length, before + 3);
+  assert.ok(metadata().every((m) => m[0] === "navigate" && m[1] === "document"));
+});
+
+test("callback では許可を使わず、移動の印も送らない", async () => {
+  give();
+  await manual("callback", get("/mcp-auth/common/on/credential/callback?code=1&state=2"));
+  assert.equal((await get(form())).csp, `${AUTO_PAGE}, ${AUTO_CSP}`);
+});
+
+test("許可の数には上限が在り、期限が切れた物から空く", () => {
+  const g = createMcpAuthGrants({ connections: () => data, now: () => clock.t });
+  const ref = (i: number) => ({ name: "on", page: `credential/form/f${i}` });
+  const who = { key: "k", subject: ALICE };
+  for (let i = 0; i <= MCP_AUTH_MAX_GRANTS; i++) g.give(ref(i), who);
+  assert.deepEqual(g.take(ref(MCP_AUTH_MAX_GRANTS), who), []);
+  clock.t += MCP_AUTH_GRANT_MS;
+  g.give(ref(1000), who);
+  assert.deepEqual(g.take(ref(1000), who), [TO]);
+  g.give(ref(1), { key: null, subject: ALICE });
+  assert.deepEqual(g.take(ref(1), { key: null, subject: ALICE }), []);
+  assert.equal(autoSubmitCsp(null, [TO]), undefined);
+});
+
+test("設定: https の origin の配列だけを受ける。無い物・旧形式・http 以外は自動にしない。agent の起動の設定には載らない", () => {
+  const def = (v: unknown, type = "http") => ({ type, url: "http://127.0.0.1:1/mcp", ...(v === undefined ? {} : { authAutoSubmitOrigins: v }) });
+  for (const v of [undefined, [], [TO], [TO, "https://a.example:8443"]]) assert.deepEqual(serverDefIssues(def(v)), [], JSON.stringify(v));
+  for (const v of [null, TO, {}, [1], ["*"], ["https://*.example"], [`${TO}/`], [`${TO}/x`], ["http://a.example"], ["HTTPS://a.example"], ["https://u@a.example"], ["https:"], ["null"], Array(9).fill(TO)]) {
+    const issues = serverDefIssues(def(v));
+    assert.equal(issues.length, 1, JSON.stringify(v));
+    assert.ok(!issues[0]!.includes("a.example"));
+    assert.deepEqual(autoSubmitOriginsOf(def(v)), []);
+  }
+  assert.equal(serverDefIssues(def([TO], "sse")).length, 1);
+  assert.equal(serverDefIssues({ command: "x", authAutoSubmitOrigins: [TO] }).length, 1);
+  assert.deepEqual(autoSubmitOriginsOf({ ...def([TO]), transport: "http" }), []);
+  const mcp = buildSessionMcp(data, { get: () => undefined } as never, "p2");
+  assert.deepEqual(Object.keys(mcp.servers).sort(), ["empty", "off", "on"]);
+  assert.ok(!JSON.stringify([mcp, memoryEntry(def([TO]), "p2")]).includes("authAutoSubmit"));
+  assert.equal((data.common.on as Record<string, unknown>).authAutoSubmitOrigins !== undefined, true);
+});
