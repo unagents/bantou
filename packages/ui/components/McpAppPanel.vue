@@ -238,7 +238,7 @@ async function openApp(server: string, tool: McpAppTool, directList?: NonNullabl
         authForm:
           platform.centerSidecar === false
             ? {
-                pressed: () => navigator.userActivation?.isActive === true,
+                now: () => performance.now(),
                 page: mcpAppAuthPage,
                 // In this tab: a new tab would need another press (a browser stops one that is opened after an answer of the server).
                 go: (path) => {
@@ -294,7 +294,10 @@ async function openApp(server: string, tool: McpAppTool, directList?: NonNullabl
     const win = el?.contentWindow;
     if (mine !== generation || !el || !win) return;
     // Listen first, then load the proxy: its `sandbox-proxy-ready` must not be missed.
-    await h.connect(mcpAppFrameTransport(win, platform.centerSidecar === false ? new URL(src).origin : null));
+    const sandbox = platform.centerSidecar === false ? new URL(src) : null;
+    // #290: the word of a press is taken only where the View runs in an opaque origin (the same host name as the web). On another host name
+    // the View shares the origin of the Sandbox page and could speak in its name.
+    await h.connect(mcpAppFrameTransport(win, sandbox?.origin ?? null, sandbox?.hostname === window.location.hostname ? h.userPressed : undefined));
     if (mine !== generation) return;
     el.src = src;
   } catch (e) {

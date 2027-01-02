@@ -152,12 +152,19 @@ Desktop の側を変えないのは、Web の物を除くと、Web の利用者�
 
 Web の設定 App で利用者が登録を押すと、確認を挟まず、同じ tab で認証の form へ移る。App は今までどおり標準の `ui/open-link` で form の URL を渡すだけで、画面は次を全て満たす時だけ確認を省く。
 
-1. 接続の「設定」ボタンから開いた App で、画面専用の道具（4 章）を、利用者の操作の直後に呼んだ。操作の有無は browser の `navigator.userActivation` で見る。
-2. その操作の後の、最初の `ui/open-link` である。1 回の操作で 1 回だけ使える。
-3. Center の `mcpAppAuthPage` が、その URL に対する Web 自身の中継の path を返した。Center が見る条件は [mcp-auth-relay.md](./mcp-auth-relay.md)。
-4. 返った path が、中継の form の形（`/api/mcp-auth/.../credential/form/<英数字>`）に一致する。
+1. 接続の「設定」ボタンから開いた App の**中を利用者が押し**、その直後に、画面専用の道具（4 章）が 1 つ呼ばれた。
+2. その呼び出しが 30 秒以内に成功し、結果の `structuredContent` に、開こうとする URL その物が在った。
+3. 結果から 5 秒以内の、最初の `ui/open-link` である。1 回の押下で 1 回だけ使える。失敗、`isError`、取消、次の道具の呼び出し、別の link、画面を閉じた時に無くなる。
+4. Center の `mcpAppAuthPage` が、その URL に対する Web 自身の中継の path を返した。Center が見る条件は [mcp-auth-relay.md](./mcp-auth-relay.md)。
+5. 返った path が、中継の form の形（`/api/mcp-auth/.../credential/form/<英数字>`）に一致する。
 
-1 つでも欠ければ、今までの URL の確認を出す。普通の外部リンク、任意の URL、`model` にも見せる道具の同意、Desktop は変わらない。古い Center では 3 が失敗するので、確認が出る。
+1 つでも欠ければ、今までの URL の確認を出す。普通の外部リンク、任意の URL、`model` にも見せる道具の同意、Desktop は変わらない。古い Center では 4 が失敗するので、確認が出る。
+
+App の中の押下かどうかは、Sandbox の page が決める。browser は、押された文書とその親に押下の印（`navigator.userActivation`、最長 5 秒）を付ける。Sandbox の page は Web と別の origin なので、親の画面の押下（「設定」ボタンなど）では印が付かない。page は印が在る時だけ、中継する `tools/call` の前に、その要求の id を画面へ知らせる（`ui/notifications/sandbox-user-activation`）。View が同じ形の message を送っても、page が捨てる。画面は、Sandbox の window と origin からの知らせだけを受け、1 秒以内に届いた同じ id の呼び出しにだけ使う。1 回の押下の印が残る 5 秒の間の 2 つ目の呼び出しは、押下として数えない。押下から呼び出しまでの間に画面を読んでもよいが、印が切れる約 5 秒を過ぎると確認が出る。
+
+この知らせを使うのは、Sandbox の host 名が Web と同じ時（View が opaque origin で動く時）だけである。host 名が違う時は、View が Sandbox の page と同じ origin になり、page の名で知らせを偽れるので、今までの確認を出す。
+
+この知らせは Sandbox の page の変更なので、**Worker の artifact の作り直しと再配備が要る**。前の page のままでは 1 が成り立たず、今までの確認が出る。
 
 - App が渡す URL が端末の loopback の住所でも、移る先は Web の中継になる。画面と log に元の URL を出さない。
 - 新しい tab は使わない。server の答えを待った後に開く tab は、browser が止める事が在る。

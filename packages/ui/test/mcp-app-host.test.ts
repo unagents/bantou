@@ -20,7 +20,7 @@ const tick = (ms = 10) => new Promise((r) => setTimeout(r, ms));
 const byName = (name: string) =>
   name === "increment" ? contract.call.viewIncrement.response : name === "show_counter" ? contract.call.userShowCounter.response : name === "model_only" ? contract.call.viewModelOnly.response : contract.call.unknownTool.response;
 
-interface Over { callTool?: (name: string, origin: string) => Promise<any> | any; viewOk?: boolean; viewGate?: Promise<boolean>; linkOk?: boolean; dropView?: () => void | Promise<void>; linkGate?: Promise<boolean>; authView?: "ok" | "throw"; platform?: "web" | "desktop"; realCallId?: boolean; theme?: McpAppHostTheme; tools?: any[]; settingsEntry?: string; beforeConnect?: (host: McpAppHost) => void; authForm?: { pressed: () => boolean; page: (sid: string, href: string) => Promise<string | null> } }
+interface Over { callTool?: (name: string, origin: string) => Promise<any> | any; viewOk?: boolean; viewGate?: Promise<boolean>; linkOk?: boolean; dropView?: () => void | Promise<void>; linkGate?: Promise<boolean>; authView?: "ok" | "throw"; platform?: "web" | "desktop"; realCallId?: boolean; theme?: McpAppHostTheme; tools?: any[]; settingsEntry?: string; beforeConnect?: (host: McpAppHost) => void; authForm?: { now: () => number; page: (sid: string, href: string) => Promise<string | null> } }
 
 async function setup(over: Over = {}) {
   const log = { calls: [] as any[], reads: [] as string[], cancels: [] as string[], closes: [] as string[], viewAsks: [] as string[], linkAsks: [] as string[], opened: [] as string[], linkArgs: [] as unknown[][], authOpened: [] as unknown[][], authClosed: [] as unknown[][], heights: [] as number[], statuses: [] as string[], logs: [] as any[], forms: [] as string[], order: [] as string[] };
@@ -110,7 +110,7 @@ async function setup(over: Over = {}) {
     await tick();
     return r;
   };
-  return { host, log, signals, notes, requests, rq, rqId, nt, init };
+  return { host, log, signals, notes, requests, rq, rqId, nextId: () => id, nt, init };
 }
 
 describe("MCP Apps host: pure helpers", () => {
@@ -212,68 +212,136 @@ describe("MCP Apps host: the bridge", () => {
     assert.equal(s.log.calls.length, 0);
   });
 
-  // #290: the auth form of a registration is gone to at once, for one press in the settings App and only at the address the center answers.
+  // #290: what one press inside the View may open: the form that was in the result of the call it made, at once, once, and only when the
+  // center knows it. `press` = the Sandbox page's word for the call that follows, as the transport gives it to the Host.
   const FORM = "http://127.0.0.1:7391/credential/form/abc123";
   const PAGE = "/api/mcp-auth/common/sb/credential/form/abc123";
-  const openLink = async (s: Awaited<ReturnType<typeof setup>>, url = FORM) => (await s.rq("ui/open-link", { url })).result?.isError !== true;
+  const formResult = (url: unknown = FORM, more: object = {}) => ({ status: "OK", result: { content: [], structuredContent: { status: "waiting", action: { type: "open", url } }, ...more } });
   const formApp = async (over: Over = {}, page: (sid: string, href: string) => Promise<string | null> = async () => PAGE) => {
-    const at = { pressed: true };
-    const s = await setup({ tools: SETTINGS_TOOLS, settingsEntry: "entry", callTool: okCall, linkOk: false, platform: "web", authForm: { pressed: () => at.pressed, page }, ...over });
+    const clock = { t: 100_000 };
+    const s = await setup({ tools: SETTINGS_TOOLS, settingsEntry: "entry", callTool: () => formResult(), linkOk: false, platform: "web", authForm: { now: () => clock.t, page }, ...over });
     await s.init();
-    return { s, at };
+    const callId = (name = "step", press = true, args: object = {}) => {
+      // the id the next request gets: the Sandbox page tells it before the request itself
+      const probe = s.nextId();
+      if (press) s.host.userPressed(probe);
+      return s.rqId("tools/call", { name, arguments: args });
+    };
+    return { s, clock, callId, call: (...a: Parameters<typeof callId>) => callId(...a).done, open: async (url = FORM) => (await s.rq("ui/open-link", { url })).result?.isError !== true };
+  };
+  type FormApp = Awaited<ReturnType<typeof formApp>>;
+  const refused = async (what: string, over: Over, act: (x: FormApp) => Promise<unknown>, url = FORM) => {
+    const x = await formApp(over);
+    await act(x);
+    assert.equal(await x.open(url), false, what);
+    assert.deepEqual([x.s.log.forms, x.s.log.linkAsks], [[], [new URL(url).href]], what);
   };
 
-  test("#290: after a press in the settings App the form is opened without the consent, once per press", async () => {
+  test("#290: the form in the result of the pressed call is opened without the consent, once", async () => {
     const asked: unknown[] = [];
-    const { s } = await formApp({}, async (...a) => (asked.push(a), PAGE));
-    await s.rq("tools/call", { name: "step", arguments: {} });
-    assert.equal(await openLink(s), true);
-    assert.deepEqual([asked, s.log.forms, s.log.linkAsks, s.log.opened], [[[SID, FORM]], [PAGE], [], []]);
-    // the same press opens nothing more: the link is asked for
-    assert.equal(await openLink(s), false);
-    assert.deepEqual([asked.length, s.log.forms.length, s.log.linkAsks], [1, 1, [FORM]]);
+    const x = await formApp({}, async (...a) => (asked.push(a), PAGE));
+    await x.call();
+    assert.equal(await x.open(), true);
+    assert.deepEqual([asked, x.s.log.forms, x.s.log.linkAsks, x.s.log.opened], [[[SID, FORM]], [PAGE], [], []]);
+    assert.equal(await x.open(), false);
+    assert.deepEqual([asked.length, x.s.log.forms.length, x.s.log.linkAsks], [1, 1, [FORM]]);
+    // the screen is read between the press and the call, and the next press is on its own
+    x.clock.t += 5000;
+    await x.s.rq("resources/read", { uri: "ui://fixture/step" });
+    await x.call();
+    await x.s.rq("resources/read", { uri: "ui://fixture/step" });
+    assert.equal(await x.open(), true);
   });
 
-  test("#290: no press, a tool that needs the consent, no settings App, or no screen for it: the link is asked for as before", async () => {
-    const cases: [string, Over, (x: { s: Awaited<ReturnType<typeof setup>>; at: { pressed: boolean } }) => Promise<unknown>][] = [
-      ["nothing was called", {}, async () => {}],
-      ["the call was not by a press", {}, async ({ s, at }) => ((at.pressed = false), s.rq("tools/call", { name: "step", arguments: {} }))],
-      ["a tool the agent may call too", { viewOk: true }, async ({ s }) => s.rq("tools/call", { name: "both", arguments: {} })],
-      ["opened by hand", { settingsEntry: undefined, viewOk: true }, async ({ s }) => s.rq("tools/call", { name: "step", arguments: {} })],
-      ["the desktop", { authForm: undefined, platform: "desktop" }, async ({ s }) => s.rq("tools/call", { name: "step", arguments: {} })],
-    ];
-    for (const [what, over, act] of cases) {
-      const x = await formApp(over);
-      await act(x);
-      assert.equal(await openLink(x.s), false, what);
-      assert.deepEqual([x.s.log.forms, x.s.log.linkAsks], [[], [FORM]], what);
-    }
+  test("#290: asked for as before: no press, an old press, or a press that was for something else", async () => {
+    await refused("nothing was called", {}, async () => {});
+    await refused("a call with no press", {}, (x) => x.call("step", false));
+    await refused("a press said for another request", {}, async (x) => (x.s.host.userPressed(99_999), x.call("step", false)));
+    await refused("the link comes late", {}, async (x) => (await x.call(), (x.clock.t += 5001)));
+    await refused("a later call with no press", {}, async (x) => (await x.call(), x.call("step", false)));
+    await refused("a second call in the activation of one press", {}, async (x) => (await x.call(), (x.clock.t += 1000), x.call()));
+    await refused("a call of its own in the activation of a press for a tool that is asked for", { viewOk: true }, async (x) => (await x.call("both"), (x.clock.t += 1000), x.call()));
+    // the call the word was for never came to the Host (not valid, for one), and the View uses its id again later
+    await refused("an old word of a press", {}, async (x) => (x.s.host.userPressed(x.s.nextId()), (x.clock.t += 1001), x.call("step", false)));
+    await refused("a run of the Host after the call", {}, async (x) => (await x.call(), x.s.host.runTool("entry", {})));
+    await refused("a tool the agent may call too", { viewOk: true }, (x) => x.call("both"));
+    await refused("opened by hand", { settingsEntry: undefined, viewOk: true }, (x) => x.call());
+    await refused("the desktop", { authForm: undefined, platform: "desktop" }, (x) => x.call());
+  });
+
+  test("#290: asked for as before: the call failed, was cancelled, or its result has another address", async () => {
+    await refused("a status", { callTool: () => ({ status: "TIMEOUT", result: null }) }, (x) => x.call());
+    await refused("isError", { callTool: () => formResult(FORM, { isError: true }) }, (x) => x.call());
+    await refused("another address", { callTool: () => formResult("http://127.0.0.1:7391/credential/form/other") }, (x) => x.call());
+    await refused("no address", { callTool: okCall }, (x) => x.call());
+    await refused("the address is in the text only", { callTool: () => ({ status: "OK", result: { content: [{ type: "text", text: FORM }] } }) }, (x) => x.call());
+    await refused("an ordinary link that was in the result is not a form", { authForm: { now: () => 0, page: async () => null }, callTool: () => formResult("https://docs.example/") }, (x) => x.call(), "https://docs.example/");
+    let answer!: (v: unknown) => void;
+    await refused("cancelled", { callTool: () => new Promise((r) => (answer = r)) }, async (x) => {
+      const c = x.callId();
+      await tick();
+      await x.s.nt("notifications/cancelled", { requestId: c.id, reason: "user" });
+      await tick();
+      answer(formResult());
+      await tick();
+    });
+  });
+
+  test("#290: a slow answer, and two calls at once: only the newest call counts, within its time", async () => {
+    const answers: ((v: unknown) => void)[] = [];
+    const slow = await formApp({ callTool: () => new Promise((r) => answers.push(r)) });
+    const a = slow.callId();
+    await tick();
+    slow.clock.t += 30_001;
+    answers[0]!(formResult());
+    await a.done;
+    assert.equal(await slow.open(), false);
+
+    answers.length = 0;
+    const two = await formApp({ callTool: () => new Promise((r) => answers.push(r)) });
+    const first = two.callId();
+    await tick();
+    const second = two.callId("step", false);
+    await tick();
+    answers[1]!(formResult());
+    answers[0]!(formResult());
+    await Promise.all([first.done, second.done]);
+    assert.equal(await two.open(), false);
+    assert.deepEqual(two.s.log.forms, []);
+  });
+
+  test("#290: one link uses the press up, whatever it was", async () => {
+    const x = await formApp();
+    await x.call();
+    assert.equal(await x.open("https://docs.example/"), false);
+    assert.equal(await x.open(), false);
+    assert.deepEqual([x.s.log.forms, x.s.log.linkAsks], [[], ["https://docs.example/", FORM]]);
   });
 
   test("#290: an address the center does not know, a failure, or an answer that is not a form of the relay: asked for as before", async () => {
     const bad = [null, "", FORM, "https://evil.example/credential/form/a", "//evil.example/api/mcp-auth/common/sb/credential/form/a", "/api/mcp-auth/common/sb/credential/callback", "/api/graphql", "/api/mcp-auth/common/../x/credential/form/a", `${PAGE}?a=1`, `${PAGE}#a`, `${PAGE}/`, "/api/mcp-auth/common/s%62/credential/form/a", "javascript:alert(1)"];
     for (const answer of [...bad, "throw"]) {
-      const { s } = await formApp({}, async () => {
+      const x = await formApp({}, async () => {
         if (answer === "throw") throw new Error("down");
         return answer as string | null;
       });
-      await s.rq("tools/call", { name: "step", arguments: {} });
-      assert.equal(await openLink(s), false, String(answer));
-      assert.deepEqual([s.log.forms, s.log.linkAsks], [[], [FORM]], String(answer));
+      await x.call();
+      assert.equal(await x.open(), false, String(answer));
+      assert.deepEqual([x.s.log.forms, x.s.log.linkAsks], [[], [FORM]], String(answer));
     }
   });
 
   test("#290: an App closed while the center is asked goes nowhere", async () => {
     let answer!: (v: string) => void;
-    const { s } = await formApp({}, () => new Promise((r) => (answer = r)));
-    await s.rq("tools/call", { name: "step", arguments: {} });
-    void s.rq("ui/open-link", { url: FORM });
+    const x = await formApp({}, () => new Promise((r) => (answer = r)));
+    await x.call();
+    void x.s.rq("ui/open-link", { url: FORM });
     await tick();
-    const closing = s.host.close();
+    const closing = x.s.host.close();
     answer(PAGE);
     await closing;
     await tick();
-    assert.deepEqual([s.log.forms, s.log.linkAsks], [[], []]);
+    assert.deepEqual([x.s.log.forms, x.s.log.linkAsks], [[], []]);
   });
 
   const link = (uri: unknown) => ({ type: "resource_link", uri, name: "screen" });

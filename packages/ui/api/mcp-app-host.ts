@@ -32,6 +32,29 @@ export function mcpAppLinkHref(url: unknown): string | null {
   }
 }
 
+/** #290: how long the activation of a press may last in a browser, and how long the link may come after the result. */
+export const MCP_APP_PRESS_MS = 5000;
+/** #290: how long the word of a press waits for its call, which the Sandbox page sends right after it. */
+export const MCP_APP_PRESS_WORD_MS = 1000;
+/** #290: how long after the press its call may still answer. */
+export const MCP_APP_PRESS_RESULT_MS = 30_000;
+
+/** #290: the http(s) addresses in the structured result of a successful call, as `mcpAppLinkHref` writes them. The text is not read. */
+export function mcpAppResultHrefs(result: unknown): ReadonlySet<string> {
+  const r = result as { isError?: unknown; structuredContent?: unknown };
+  const out = new Set<string>();
+  let left = 2000;
+  const walk = (v: unknown, depth: number): void => {
+    if (--left < 0 || depth > 8) return;
+    if (typeof v === "string") {
+      const href = mcpAppLinkHref(v);
+      if (href) out.add(href);
+    } else if (v && typeof v === "object") for (const x of Object.values(v)) walk(x, depth + 1);
+  };
+  if (!r.isError) walk(r.structuredContent, 0);
+  return out;
+}
+
 /**
  * `_meta.ui.csp` of the UI resource (undefined = the restrictive default). `meta` is what the Center answers as `resource.meta`:
  * the content of `_meta.ui` itself (`{ csp, permissions, domain, prefersBorder }`), not wrapped in `ui` again.
@@ -69,13 +92,14 @@ export interface McpAppHostDeps {
   confirmOpenLink(href: string, target: McpAppLinkTarget, signal?: AbortSignal): Promise<boolean>;
   openExternal(href: string): Promise<unknown>;
   /**
-   * #290: the auth form of a registration, where the screen itself goes with no consent (the web). Used only in a settings App, for one
-   * `ui/open-link` after a press of the user that made the View call a tool of its own screens, and only for an address `page` answers:
-   * the center knows it as a form of this connection that it relayed to this App. Everything else is asked for as before.
+   * #290: the auth form of a registration, where the screen itself goes with no consent (the web). Used only in a settings App:
+   * a press of the user inside the View makes it call one tool of its own screens, that call succeeds, and the very next `ui/open-link`
+   * is an address that was in its result. `page` must know the address too: the center answers only for a form of this connection that it
+   * relayed to this App. Everything else is asked for as before.
    */
   authForm?: {
-    /** Whether the user is pressing something right now (the transient activation of the browser). */
-    pressed(): boolean;
+    /** Milliseconds, never going back. */
+    now(): number;
     page(appSessionId: string, href: string): Promise<string | null>;
     /** Goes to the form in this tab. */
     go(path: string): void;
@@ -111,6 +135,8 @@ export interface McpAppHostOptions {
 }
 
 export interface McpAppHost {
+  /** #290: the `tools/call` of this request id comes with a press of the user inside the View (said by the Sandbox page, not by the View). */
+  userPressed(requestId: unknown): void;
   readonly bridge: AppBridge;
   /** The Content-Security-Policy of the View (also the `csp` query of the sandbox URL). */
   readonly policy: string;
@@ -158,8 +184,17 @@ export function createMcpAppHost(opts: McpAppHostOptions, deps: McpAppHostDeps):
   // #274: the run the user cancelled. An answer that still comes for it binds no screen.
   let cancelledRun: string | null = null;
   const consented = new Set<string>();
-  // #290: the user pressed something in the settings App and no link was opened for it yet.
-  let pressed = false;
+  // #290: what one press of the user may still open: the addresses in the result of the one call it made, for a short time and once.
+  // Any other call, any link, a failure, a cancel and the close take it away.
+  let grant: { hrefs: ReadonlySet<string>; until: number } | null = null;
+  let word: { id: unknown; at: number } | null = null;
+  let pressedAt = -Infinity;
+  let acts = 0;
+  /** Another act begins: what the press before it opened is over, also for a call that has not answered yet. */
+  const nextAct = () => {
+    grant = null;
+    return ++acts;
+  };
   const settingsEntry = opts.settingsEntry === undefined ? undefined : opts.tools?.find((t) => t.name === opts.settingsEntry);
   const settingsScreens = new Set(settingsEntry ? mcpAppSettingsScreens(settingsEntry) : []);
   // The consent in progress of each tool: the requests of the View that wait for it are counted (#268).
@@ -258,10 +293,16 @@ export function createMcpAppHost(opts: McpAppHostOptions, deps: McpAppHostDeps):
     open();
     const name = String(params.name);
     const args = params.arguments ?? {};
+    const mine = nextAct();
+    const at = deps.authForm?.now() ?? 0;
+    const active = !!deps.authForm && !!word && extra?.requestId === word.id && at - word.at <= MCP_APP_PRESS_WORD_MS;
+    // The activation of one press outlives the call it made: a call in that time may be the View's own, so it is not taken for a press.
+    const fresh = active && at - pressedAt >= MCP_APP_PRESS_MS;
+    word = null;
+    if (active) pressedAt = at;
     const known = opts.tools?.find((t) => t.name === name);
     if (known && !mcpAppViewMayCall(known)) throw new Error(mcpAppStatusText("FORBIDDEN"));
     const settingsStep = !!known && !!settingsEntry && mcpAppSettingsStep(settingsEntry, settingsScreens, known, args);
-    if (settingsStep && deps.authForm?.pressed()) pressed = true;
     if (!settingsStep && !consented.has(name)) {
       if (!(await consent(name, args, extra?.signal))) throw new Error("利用者が実行を許可しなかった");
       // The request ended right after the yes: nothing is called for it, so the yes is not kept for the next call either.
@@ -278,6 +319,8 @@ export function createMcpAppHost(opts: McpAppHostOptions, deps: McpAppHostDeps):
       const r = await deps.callTool(appSessionId, callId, name, args, "VIEW");
       if (r.status !== "OK") fail(r.status);
       if (!r.result || typeof r.result !== "object") fail("PROTOCOL");
+      const now = deps.authForm?.now() ?? 0;
+      if (fresh && settingsStep && !closed && mine === acts && !extra?.signal?.aborted && now - at <= MCP_APP_PRESS_RESULT_MS) grant = { hrefs: mcpAppResultHrefs(r.result), until: now + MCP_APP_PRESS_MS };
       return r.result as never;
     } finally {
       extra?.signal?.removeEventListener("abort", onAbort);
@@ -296,8 +339,9 @@ export function createMcpAppHost(opts: McpAppHostOptions, deps: McpAppHostDeps):
     open();
     const href = mcpAppLinkHref(params?.url);
     if (!href) return { isError: true };
-    if (pressed && deps.authForm) {
-      pressed = false; // one press, one form
+    const granted = grant;
+    nextAct(); // one press, one link
+    if (granted && deps.authForm && deps.authForm.now() <= granted.until && granted.hrefs.has(href)) {
       const path = await deps.authForm.page(appSessionId, href).catch(() => null);
       if (closed || extra?.signal?.aborted) return { isError: true };
       if (isMcpAppAuthFormPath(path)) {
@@ -356,6 +400,9 @@ export function createMcpAppHost(opts: McpAppHostOptions, deps: McpAppHostDeps):
   return {
     bridge,
     policy,
+    userPressed(requestId) {
+      if (deps.authForm) word = { id: requestId, at: deps.authForm.now() };
+    },
     get initialized() {
       return initialized;
     },
@@ -378,6 +425,7 @@ export function createMcpAppHost(opts: McpAppHostOptions, deps: McpAppHostDeps):
       open();
       if (!initialized) throw new Error("UI の準備がまだ終わっていない");
       if (running) throw new Error("実行中の呼び出しがある");
+      nextAct();
       const callId = newCallId();
       running = callId;
       try {
@@ -401,12 +449,14 @@ export function createMcpAppHost(opts: McpAppHostOptions, deps: McpAppHostDeps):
     },
     async cancelRun() {
       if (!running || closed) return;
+      nextAct();
       cancelledRun = running;
       await deps.cancel(appSessionId, running);
     },
     async close() {
       if (closed) return;
       closed = true;
+      nextAct();
       if (initialized) {
         try {
           await bridge.teardownResource({}, { timeout: TEARDOWN_TIMEOUT_MS });

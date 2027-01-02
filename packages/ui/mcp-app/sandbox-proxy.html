@@ -98,6 +98,11 @@
         function fromView(d) {
           if (isSandboxMethod(d)) return; // the View must not speak for the Sandbox
           if (opaque && (!d || typeof d !== "object" || d.jsonrpc !== "2.0")) return;
+          // Opaque only (#290; elsewhere the View shares the origin of this page and could forge it): tells the Host that this call comes
+          // with a press inside the View. A press in the View activates this
+          // page (its ancestor); a press in the Host does not, as the Host is of another origin. The View cannot say it: see above.
+          if (opaque && d.method === "tools/call" && navigator.userActivation && navigator.userActivation.isActive)
+            toHost({ jsonrpc: "2.0", method: PREFIX + "user-activation", params: { id: d.id } });
           toHost(d);
         }
 

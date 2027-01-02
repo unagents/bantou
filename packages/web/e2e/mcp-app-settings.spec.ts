@@ -108,6 +108,9 @@ async function openApp(page: Page, name = "demo") {
   return app;
 }
 
+// trace の記録は全ての枠の中で評価を走らせ、browser はそれを枠の中の押下とみなす。押下の有無を見る試験が意味を失うので、この file では記録しない。
+test.use({ trace: "off" });
+
 test("#290: 設定 → App → 画面専用の道具 → 戻る → 閉じる", async ({ page, stack, real, world }, info) => {
   const shot = async (n: string) => void (process.env.MCP_APP_SHOTS && (await page.screenshot({ path: `${process.env.MCP_APP_SHOTS}/${info.project.name}-${n}.png` })));
   stack.setCenterSettings({ mcpServers: real.servers });
@@ -162,7 +165,7 @@ for (const httpOnly of [true, false])
     expect(sent.map((c) => [c.name, c.value, c.path])).toEqual([["CF_Authorization", "synthetic", "/"]]);
   });
 
-test("#290: 別の host 名の Sandbox では、内側も今までどおり自分の origin で動く", async ({ browser, real, world }, info) => {
+test("#290: 別の host 名の Sandbox では、内側も今までどおり自分の origin で動く。押下の知らせを page の名で偽れるので、form でも確認を出す", async ({ browser, real, world }, info) => {
   const origin = world.origin.replace("127.0.0.1", "localhost");
   const inner = await freePort();
   const stack = await startStack((_c, webPort) => ({ MCP_APP_SANDBOX: JSON.stringify({ url: origin + PATH, parentOrigin: `http://127.0.0.1:${webPort}`, port: inner }) }));
@@ -172,8 +175,19 @@ test("#290: 別の host 名の Sandbox では、内側も今までどおり自�
     await join({ stack, current: real });
     stack.setCenterSettings({ mcpServers: real.servers });
     const context = await browser.newContext({ ...info.project.use, baseURL: stack.base, extraHTTPHeaders: stack.headers });
-    const app = await openApp(await context.newPage());
+    const page = await context.newPage();
+    const app = await openApp(page);
     await expect(app.locator("#probe")).toHaveText(`${origin} blocked reached auth-hidden blocked own-tried`);
+    // View は page と同じ origin なので、page の中に script を置き、次の要求（initialize の次なので id 2）の押下の知らせを page の window から先に送れる
+    await app.locator("body").evaluate(() => {
+      const s = parent.document.createElement("script");
+      s.textContent = `parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/sandbox-user-activation", params: { id: 2 } }, "*"); document.title = "forged"`;
+      parent.document.head.append(s);
+    });
+    await app.locator("#register").click();
+    await expect(page.getByTestId("center-common-mcp-app-ask-detail")).toContainText("/credential/form/");
+    expect(await page.frames().find((f) => f.url().startsWith(origin))!.title()).toBe("forged");
+    expect(page.url()).toBe(`${stack.base}/`);
     await context.close();
   } finally {
     world.inner = before;
@@ -209,6 +223,27 @@ test("#290 T6: 登録の押下 1 回で、確認なしに、同じ tab で認証
   expect(asked).toEqual([]);
 });
 
+// Superbash #214 の順: 押下 → 画面を読む → App が自分で道具を呼ぶ → form。browser の押下の有効時間は約 5 秒
+for (const [readMs, direct] of [[0, true], [3500, true], [6000, false]] as const)
+  test(`#290 T6: 1 回の押下の後に画面を読んでから登録を始める App（読む時間 ${readMs} ms）では、${direct ? "確認なしに form へ移る" : "確認を出す"}`, async ({ page, stack, real }) => {
+    stack.setCenterSettings({ mcpServers: real.servers });
+    real.opts.readMs = readMs;
+    try {
+      const asked = await watchAsk(page);
+      await (await openApp(page)).locator("#tap").click();
+      if (direct) {
+        await throughForm(page, stack, real);
+        expect(asked).toEqual([]);
+      } else {
+        await page.waitForTimeout(readMs);
+        await expect(page.getByTestId("center-common-mcp-app-ask-detail")).toContainText("/credential/form/");
+        expect(page.url()).toBe(`${stack.base}/`);
+      }
+    } finally {
+      delete real.opts.readMs;
+    }
+  });
+
 test("#290 T6: MCP server が Web の中継の URL を返す時も、確認なしに同じ form へ移る。他の Web の中継の URL では確認を出す", async ({ page, stack, real }) => {
   stack.setCenterSettings({ mcpServers: real.servers });
   try {
@@ -235,18 +270,32 @@ test("#290 T6: 普通の外部リンクは、押下の直後でも今までど�
   await expect(app.locator("#out")).toContainText("isError");
 });
 
-test("#290 T6: 利用者が押していない App の要求では、form でも確認を出す", async ({ page, stack, real }) => {
+// 設定を開いた親の画面の押下は、App の中の押下ではない。browser の押下の有効時間（5 秒）の中でも外でも、App が自分から始めた登録では確認を出す。
+// App の枠には触れない: Playwright の評価は、その枠の押下とみなされる。
+for (const [what, auto] of [["開いた直後", { after: 300 }], ["開いた直後に、押下の知らせを偽る", { after: 300, forge: true }], ["押下の有効時間の後", { after: 7000 }]] as const)
+  test(`#290 T6: 利用者が App の中で押していない要求では、form でも確認を出す（${what}）`, async ({ page, stack, real }) => {
+    stack.setCenterSettings({ mcpServers: real.servers });
+    real.opts.auto = auto;
+    try {
+      await openDirect(page);
+      await page.waitForTimeout(auto.after + 1500);
+      await expect(page.getByTestId("center-common-mcp-app-ask-detail")).toContainText("/credential/form/");
+      expect(page.url()).toBe(`${stack.base}/`);
+    } finally {
+      delete real.opts.auto;
+    }
+  });
+
+test("#290 T6: 前の版の Sandbox の page（押下を知らせない Worker）では、登録を押しても今までどおり確認を出す", async ({ page, stack, real, world }) => {
   stack.setCenterSettings({ mcpServers: real.servers });
-  real.opts.auto = true;
-  try {
-    await openApp(page);
-    // 設定を開いた押下の有効時間（5 秒）が切れた後に、App が自分から始める。待つ間は page に触れない（Playwright の評価は押下とみなされる）
-    await page.waitForTimeout(8000);
-    await expect(page.getByTestId("center-common-mcp-app-ask")).toBeVisible();
-    expect(page.url()).toBe(`${stack.base}/`);
-  } finally {
-    delete real.opts.auto;
-  }
+  const now = await (await fetch(`http://127.0.0.1:${world.inner}${PATH}`)).text();
+  const old = now.replace(/if \(opaque && d\.method === "tools\/call"[\s\S]*?\}\);\n/, "");
+  expect(old.length).toBeLessThan(now.length);
+  world.edge = (_req, res) => void res.writeHead(200, { "content-type": "text/html" }).end(old);
+  const app = await openApp(page);
+  await app.locator("#register").click();
+  await expect(page.getByTestId("center-common-mcp-app-ask-detail")).toContainText("/credential/form/");
+  expect(page.url()).toBe(`${stack.base}/`);
 });
 
 test("#290 T6: Superbash v0.7.4 の実物の page で、登録の押下から確認なしに form へ移る", async ({ page, stack, world }, info) => {
